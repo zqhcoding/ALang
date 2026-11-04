@@ -25,6 +25,7 @@
 #include "compiler/pass/bytecode_passes.h"
 
 #include "common/common.h"
+#include "common/diagnostic.h"
 #include "common/env_limits.h"
 #include "ops/ops_name.h"
 #include "native/native_class.h"
@@ -226,9 +227,8 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
     size_t initializerPairCount = 0;
     if (initializerList != nullptr) {
       if (isSingleSymbolImport) {
-        ReportError(parser_->filename(), lineno, stmt->columnStart,
-                    "symbol import does not support module initializer");
-        exit(EXIT_FAILURE);
+        frontend::RaiseFrontendFatal(parser_->filename(), lineno, stmt->columnStart, 1,
+                                     "symbol import does not support module initializer");
       }
       if (initializerList->type == ExprType_List) {
         const auto &listExpr = initializerList->expr.List;
@@ -236,8 +236,8 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
           ExprConstPtr elem = listExpr.values[i];
           if (elem == nullptr || elem->type != ExprType_Call || elem->expr.Call.function == nullptr ||
               elem->expr.Call.function->type != ExprType_Name) {
-            ReportError(parser_->filename(), lineno, stmt->columnStart, "invalid module initializer");
-            exit(EXIT_FAILURE);
+            frontend::RaiseFrontendFatal(parser_->filename(), lineno, stmt->columnStart, 1,
+                                         "invalid module initializer");
           }
           const auto &varName = *elem->expr.Call.function->expr.Name.identifier;
           Constant nameConst;
@@ -376,8 +376,8 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
   std::string moduleFile = moduleLoader_->FindModuleFile(moduleName, filename_);
   if (moduleFile.empty()) {
     LOG_E << "Module '" << moduleName << "' not found";
-    ReportError(parser_->filename(), lineno, stmt->columnStart, "module '" + moduleName + "' not found");
-    exit(EXIT_FAILURE);
+    frontend::RaiseFrontendFatal(parser_->filename(), lineno, stmt->columnStart, 1,
+                                 "module '" + moduleName + "' not found");
   }
 
   // Normalize the path for dedup (resolves ../../ relative segments)
@@ -547,8 +547,7 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
     chainMsg << "  Module '" << moduleName << "' is already being compiled, creating a circular dependency.";
 
     LOG_E << "Circular import detected: module '" << moduleName << "' creates circular dependency";
-    ReportError(parser_->filename(), lineno, stmt->columnStart, chainMsg.str());
-    exit(EXIT_FAILURE);
+    frontend::RaiseFrontendFatal(parser_->filename(), lineno, stmt->columnStart, 1, chainMsg.str());
   }
 
   LOG_D << "Loading module: " << moduleName << " from " << moduleFile;
@@ -824,8 +823,8 @@ void Compiler::EmitExternStore(const std::string &name, int lineno, int colStart
   if (symIndex != -1 && depth > 0) {
     // The target slot may be a const binding in the enclosing scope.
     if (IsSymbolConst(foundCodeIndex, symIndex)) {
-      ReportError(parser_->filename(), lineno, colStart, colLen, "cannot assign to constant '" + name + "'");
-      exit(EXIT_FAILURE);
+      frontend::RaiseFrontendFatal(parser_->filename(), lineno, colStart, colLen,
+                                   "cannot assign to constant '" + name + "'");
     }
     ssize_t upvalIndex = UpvalueIndexForName(name);
     PropagateFreeVar(name, depth);
@@ -842,8 +841,8 @@ void Compiler::EmitExternStore(const std::string &name, int lineno, int colStart
   auto globalIndex = FindGlobalSymbolIndex(name);
   // A module-level const binding rejects extern writes as well.
   if (IsSymbolConst(0, globalIndex)) {
-    ReportError(parser_->filename(), lineno, colStart, colLen, "cannot assign to constant '" + name + "'");
-    exit(EXIT_FAILURE);
+    frontend::RaiseFrontendFatal(parser_->filename(), lineno, colStart, colLen,
+                                 "cannot assign to constant '" + name + "'");
   }
   if (funcNameToCodeIndex_.count(name) > 0) {
     moduleFuncRebindNames_.insert(name);
@@ -863,8 +862,8 @@ bool Compiler::CompileExtern(StmtConstPtr stmt) {
   for (size_t i = 0; i < stmt->stmt.Extern.len; ++i) {
     ExprConstPtr nameExpr = stmt->stmt.Extern.names[i];
     if (nameExpr->type != ExprType_Name || nameExpr->expr.Name.identifier == nullptr) {
-      ReportError(parser_->filename(), stmt->lineStart, stmt->columnStart, "'extern' requires a variable name.");
-      exit(EXIT_FAILURE);
+      frontend::RaiseFrontendFatal(parser_->filename(), stmt->lineStart, stmt->columnStart, 1,
+                                   "'extern' requires a variable name.");
     }
     const std::string &name = *nameExpr->expr.Name.identifier;
     // A declaration following a local assignment of the same name does not

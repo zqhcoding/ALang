@@ -25,6 +25,7 @@
 #include "compiler/pass/bytecode_passes.h"
 
 #include "common/common.h"
+#include "common/diagnostic.h"
 #include "common/env_limits.h"
 #include "ops/ops_name.h"
 #include "native/native_class.h"
@@ -171,9 +172,8 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
     // A 'const' declaration must create its own binding: redeclaring an
     // existing name as const would silently keep it mutable (spec 3.4).
     if (stmt->stmt.Assign.isConst && FindSymbolIndex(targetName) != -1 && !IsOuterScopeSymbol(targetName)) {
-      ReportError(parser_->filename(), lineno, target->columnStart, targetColLen,
-                  "const declaration of '" + targetName + "' conflicts with an existing variable");
-      exit(EXIT_FAILURE);
+      frontend::RaiseFrontendFatal(parser_->filename(), lineno, target->columnStart, targetColLen,
+                                   "const declaration of '" + targetName + "' conflicts with an existing variable");
     }
 
     // But exclude symbols from outer scopes that were added for closure access
@@ -202,9 +202,8 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
     if (localIndex != -1 && !IsOuterScopeSymbol(targetName)) {
       // A const binding rejects every later store (spec 3.4).
       if (IsSymbolConst(CurrentCodeIndex(), localIndex)) {
-        ReportError(parser_->filename(), lineno, target->columnStart, targetColLen,
-                    "cannot assign to constant '" + targetName + "'");
-        exit(EXIT_FAILURE);
+        frontend::RaiseFrontendFatal(parser_->filename(), lineno, target->columnStart, targetColLen,
+                                     "cannot assign to constant '" + targetName + "'");
       }
       // A variable's annotation constrains EVERY assignment, not just the
       // initializer -- a plain reassign must satisfy the stored annotation.
@@ -225,9 +224,8 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
         std::string guide, badName;
         ConstType vt = ResolveTypeAnnotation(stmt->stmt.Assign.typeName, ann, baseLegal, guide, badName);
         if (!baseLegal) {
-          ReportError(parser_->filename(), stmt->stmt.Assign.typeName->lineStart,
-                      stmt->stmt.Assign.typeName->columnStart, AnnotationNameError(badName, guide));
-          exit(EXIT_FAILURE);
+          frontend::RaiseFrontendFatal(parser_->filename(), stmt->stmt.Assign.typeName->lineStart,
+                                       stmt->stmt.Assign.typeName->columnStart, 1, AnnotationNameError(badName, guide));
         }
         auto &cd = CurrentCode();
         if (symIdx >= cd.varTypes.size()) {
@@ -352,11 +350,10 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
                        .colLen = targetColLen};
       if (localIndex == -1) {  // Not used before.
         if (CurrentCode().type == CodeFunction && OuterNameWasRead(targetName)) {
-          ReportError(parser_->filename(), lineno, target->columnStart, targetColLen,
-                      "assignment to '" + targetName + "' creates a local, but an outer '" + targetName +
-                        "' was read earlier in this scope; declare 'extern " + targetName +
-                        "' to write the outer variable (spec 6.7)");
-          exit(EXIT_FAILURE);
+          frontend::RaiseFrontendFatal(parser_->filename(), lineno, target->columnStart, targetColLen,
+                                       "assignment to '" + targetName + "' creates a local, but an outer '" +
+                                         targetName + "' was read earlier in this scope; declare 'extern " +
+                                         targetName + "' to write the outer variable (spec 6.7)");
         }
         localIndex = AddSymbol(targetName);
         if (stmt->stmt.Assign.isConst) {
@@ -382,9 +379,8 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
         std::string guide, badName;
         ConstType vt = ResolveTypeAnnotation(stmt->stmt.Assign.typeName, ann, baseLegal, guide, badName);
         if (!baseLegal) {
-          ReportError(parser_->filename(), stmt->stmt.Assign.typeName->lineStart,
-                      stmt->stmt.Assign.typeName->columnStart, AnnotationNameError(badName, guide));
-          exit(EXIT_FAILURE);
+          frontend::RaiseFrontendFatal(parser_->filename(), stmt->stmt.Assign.typeName->lineStart,
+                                       stmt->stmt.Assign.typeName->columnStart, 1, AnnotationNameError(badName, guide));
         }
         auto &cd = CurrentCode();
         if (symIdx >= cd.varTypes.size()) {
@@ -440,8 +436,7 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
         const auto &attrName = *attr->expr.Name.identifier;
         std::string privErrorMsg;
         if (IsPrivateAccess(entityName, attrName, privErrorMsg)) {
-          ReportError(parser_->filename(), lineno, target->columnStart, privErrorMsg);
-          exit(EXIT_FAILURE);
+          frontend::RaiseFrontendFatal(parser_->filename(), lineno, target->columnStart, 1, privErrorMsg);
         }
       }
 
@@ -526,8 +521,8 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
       }
 
       if (!entityLoaded) {
-        ReportError(parser_->filename(), lineno, target->columnStart, "'" + entityName + "' not defined");
-        exit(EXIT_FAILURE);
+        frontend::RaiseFrontendFatal(parser_->filename(), lineno, target->columnStart, 1,
+                                     "'" + entityName + "' not defined");
       }
 
       // Now stack: [..., value, object]
@@ -602,9 +597,9 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
     }
   }
 
-  ReportError(parser_->filename(), lineno, target->columnStart, targetColLen,
-              "unsupported assignment target " + ToString(target) + ": slice assignment is not supported (SPEC 9.7)");
-  exit(EXIT_FAILURE);
+  frontend::RaiseFrontendFatal(
+    parser_->filename(), lineno, target->columnStart, targetColLen,
+    "unsupported assignment target " + ToString(target) + ": slice assignment is not supported (SPEC 9.7)");
 }
 
 bool Compiler::CompileMultiAssign(StmtConstPtr stmt) {
@@ -687,11 +682,10 @@ bool Compiler::CompileMultiAssign(StmtConstPtr stmt) {
       }
       if (symIdx == -1) {
         if (CurrentCode().type == CodeFunction && OuterNameWasRead(name)) {
-          ReportError(parser_->filename(), lineno, target->columnStart, target->columnEnd - target->columnStart,
-                      "multiple assignment to '" + name + "' creates a local, but an outer '" + name +
-                        "' was read earlier in this scope; declare 'extern " + name +
-                        "' to write the outer variable (spec 6.7)");
-          exit(EXIT_FAILURE);
+          frontend::RaiseFrontendFatal(
+            parser_->filename(), lineno, target->columnStart, target->columnEnd - target->columnStart,
+            "multiple assignment to '" + name + "' creates a local, but an outer '" + name +
+              "' was read earlier in this scope; declare 'extern " + name + "' to write the outer variable (spec 6.7)");
         }
         symIdx = AddSymbol(name);
         CurrentCode().localDeclNames.insert(name);
@@ -711,9 +705,8 @@ bool Compiler::CompileMultiAssign(StmtConstPtr stmt) {
           std::string guide, badName;
           vt = ResolveTypeAnnotation(typeAnn, ann, baseLegal, guide, badName);
           if (!baseLegal) {
-            ReportError(parser_->filename(), typeAnn->lineStart, typeAnn->columnStart,
-                        AnnotationNameError(badName, guide));
-            exit(EXIT_FAILURE);
+            frontend::RaiseFrontendFatal(parser_->filename(), typeAnn->lineStart, typeAnn->columnStart, 1,
+                                         AnnotationNameError(badName, guide));
           }
           auto &cd = CurrentCode();
           if (static_cast<size_t>(symIdx) >= cd.varTypes.size()) {
@@ -729,9 +722,9 @@ bool Compiler::CompileMultiAssign(StmtConstPtr stmt) {
       } else if (!IsOuterScopeSymbol(name)) {
         // A const binding rejects every later store, multi-assign included.
         if (IsSymbolConst(CurrentCodeIndex(), symIdx)) {
-          ReportError(parser_->filename(), lineno, target->columnStart, target->columnEnd - target->columnStart,
-                      "cannot assign to constant '" + name + "'");
-          exit(EXIT_FAILURE);
+          frontend::RaiseFrontendFatal(parser_->filename(), lineno, target->columnStart,
+                                       target->columnEnd - target->columnStart,
+                                       "cannot assign to constant '" + name + "'");
         }
         // A stored annotation constrains every assignment, element stores
         // included -- same rule as the plain name-store path in CompileAssign.
@@ -803,11 +796,11 @@ bool Compiler::CompileMultiAssign(StmtConstPtr stmt) {
         lastInst_ = storeAttr;
       } else {
         LOG_E << "Attribute name must be a Name expression in multi-assign";
-        exit(EXIT_FAILURE);
+        throw frontend::FrontendFatal("attribute name must be a Name expression in multi-assign");
       }
     } else {
       LOG_E << "Invalid target type in multi-assign: " << ToString(target);
-      exit(EXIT_FAILURE);
+      throw frontend::FrontendFatal("invalid target type in multi-assign: " + ToString(target));
     }
   }
 
@@ -984,10 +977,10 @@ bool Compiler::CompileAugAssign(StmtConstPtr stmt) {
         if (index == -1) {
           // Create new local variable
           if (CurrentCode().type == CodeFunction && OuterNameWasRead(name)) {
-            ReportError(parser_->filename(), lineno, target->columnStart, targetColLen,
-                        "augmented assignment to '" + name + "' creates a local, but an outer '" + name +
-                          "' was read; declare 'extern " + name + "' to write the outer variable (spec 6.7)");
-            exit(EXIT_FAILURE);
+            frontend::RaiseFrontendFatal(parser_->filename(), lineno, target->columnStart, targetColLen,
+                                         "augmented assignment to '" + name + "' creates a local, but an outer '" +
+                                           name + "' was read; declare 'extern " + name +
+                                           "' to write the outer variable (spec 6.7)");
           }
           index = AddSymbol(name);
           CurrentCode().localDeclNames.insert(name);
@@ -1010,9 +1003,8 @@ bool Compiler::CompileAugAssign(StmtConstPtr stmt) {
         } else {
           // A const binding rejects augmented assignment too (spec 3.4).
           if (IsSymbolConst(CurrentCodeIndex(), index)) {
-            ReportError(parser_->filename(), lineno, target->columnStart, targetColLen,
-                        "cannot assign to constant '" + name + "'");
-            exit(EXIT_FAILURE);
+            frontend::RaiseFrontendFatal(parser_->filename(), lineno, target->columnStart, targetColLen,
+                                         "cannot assign to constant '" + name + "'");
           }
           InstCall storeLocal = {.inst = UseDictAccess() ? Inst_StoreName : Inst_StoreLocal,
                                  .offset = index,
@@ -1082,8 +1074,8 @@ bool Compiler::CompileAugAssign(StmtConstPtr stmt) {
     // already emitted above, so silently returning true would run the
     // target's side effects and drop the computed result. Reject at compile
     // time instead, aligned with plain assignment's invalid-target check.
-    ReportError(parser_->filename(), lineno, target->columnStart, targetColLen, "invalid augmented-assignment target");
-    exit(EXIT_FAILURE);
+    frontend::RaiseFrontendFatal(parser_->filename(), lineno, target->columnStart, targetColLen,
+                                 "invalid augmented-assignment target");
   }
 
   return true;
@@ -1197,11 +1189,11 @@ bool Compiler::CompileGraph(StmtConstPtr stmt) {
   // nested-call context is never wired): reject them at compile time with
   // the top-level promotion as the workaround (SPEC 18.8.4 note).
   if (CurrentCode().type == CodeGraph) {
-    ReportError(parser_->filename(), lineno, name->columnStart,
-                name->columnEnd > name->columnStart ? name->columnEnd - name->columnStart : 1,
-                "nested graph definitions are not supported; define '" + graphName +
-                  "' at the top level and call it from the enclosing graph once graph context propagation lands");
-    exit(EXIT_FAILURE);
+    frontend::RaiseFrontendFatal(
+      parser_->filename(), lineno, name->columnStart,
+      name->columnEnd > name->columnStart ? name->columnEnd - name->columnStart : 1,
+      "nested graph definitions are not supported; define '" + graphName +
+        "' at the top level and call it from the enclosing graph once graph context propagation lands");
   }
   // Insert graph name into the symbol table.
   auto graphSymIndex = FindGlobalSymbolIndex(graphName);
@@ -1246,8 +1238,7 @@ bool Compiler::CompileGraph(StmtConstPtr stmt) {
       graphCode->argNames.emplace_back(argName);
       graphCode->argDefaults.emplace_back(Constant());
     } else {
-      ReportError(parser_->filename(), lineno, name->columnStart, "invalid graph parameters.");
-      exit(EXIT_FAILURE);
+      frontend::RaiseFrontendFatal(parser_->filename(), lineno, name->columnStart, 1, "invalid graph parameters.");
     }
     // Add graph arguments name at the front of symbol pool.
     auto index = FindSymbolIndex(argName);
@@ -1256,9 +1247,9 @@ bool Compiler::CompileGraph(StmtConstPtr stmt) {
       index = AddSymbol(argName);
       graphCode->localDeclNames.insert(argName);
     } else {
-      ReportError(parser_->filename(), lineno, name->columnStart,
-                  "invalid graph parameter[" + std::to_string(i) + "]: " + argName + ", already defined before.");
-      exit(EXIT_FAILURE);
+      frontend::RaiseFrontendFatal(
+        parser_->filename(), lineno, name->columnStart, 1,
+        "invalid graph parameter[" + std::to_string(i) + "]: " + argName + ", already defined before.");
     }
     graphCode->argIndexes.emplace_back(index);
   }
@@ -1467,16 +1458,14 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
       Constant defaultValue;
       std::string err;
       if (!BuildConstDefaultTree(argStmt->stmt.Assign.value, defaultValue, err)) {
-        ReportError(parser_->filename(), argStmt->stmt.Assign.value->lineStart, argStmt->stmt.Assign.value->columnStart,
-                    err);
-        exit(EXIT_FAILURE);
+        frontend::RaiseFrontendFatal(parser_->filename(), argStmt->stmt.Assign.value->lineStart,
+                                     argStmt->stmt.Assign.value->columnStart, 1, err);
       }
       LOG_D << "default param (aggregate): " << argName;
       funcCode->argNames.emplace_back(argName);
       funcCode->argDefaults.emplace_back(std::move(defaultValue));
     } else {
-      ReportError(parser_->filename(), lineno, funcColStart, "invalid function parameters.");
-      exit(EXIT_FAILURE);
+      frontend::RaiseFrontendFatal(parser_->filename(), lineno, funcColStart, 1, "invalid function parameters.");
     }
     // Add function arguments name at the front of symbol pool.
     auto index = FindSymbolIndex(argName);
@@ -1485,9 +1474,9 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
       index = AddSymbol(argName);
       funcCode->localDeclNames.insert(argName);
     } else {
-      ReportError(parser_->filename(), lineno, funcColStart,
-                  "invalid function parameter[" + std::to_string(i) + "]: " + argName + ", already defined before.");
-      exit(EXIT_FAILURE);
+      frontend::RaiseFrontendFatal(
+        parser_->filename(), lineno, funcColStart, 1,
+        "invalid function parameter[" + std::to_string(i) + "]: " + argName + ", already defined before.");
     }
     funcCode->argIndexes.emplace_back(index);
   }
@@ -1498,9 +1487,9 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
       funcCode->returnType = *funcStmt.returnType->expr.Name.identifier;
       std::string canonical, guide;
       if (!LegalAnnotationName(funcCode->returnType, canonical, guide)) {
-        ReportError(parser_->filename(), funcStmt.returnType->lineStart, funcStmt.returnType->columnStart,
-                    AnnotationNameError(funcCode->returnType, guide));
-        exit(EXIT_FAILURE);
+        frontend::RaiseFrontendFatal(parser_->filename(), funcStmt.returnType->lineStart,
+                                     funcStmt.returnType->columnStart, 1,
+                                     AnnotationNameError(funcCode->returnType, guide));
       }
       LOG_D << "return type: " << funcCode->returnType;
     } else if (funcStmt.returnType->type == ExprType_TypeAnnotated &&
@@ -1509,14 +1498,13 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
       funcCode->returnType = *funcStmt.returnType->expr.TypeAnnotated.baseType->expr.Name.identifier;
       std::string canonical, guide;
       if (!LegalAnnotationName(funcCode->returnType, canonical, guide)) {
-        ReportError(parser_->filename(), funcStmt.returnType->lineStart, funcStmt.returnType->columnStart,
-                    AnnotationNameError(funcCode->returnType, guide));
-        exit(EXIT_FAILURE);
+        frontend::RaiseFrontendFatal(parser_->filename(), funcStmt.returnType->lineStart,
+                                     funcStmt.returnType->columnStart, 1,
+                                     AnnotationNameError(funcCode->returnType, guide));
       }
       LOG_D << "return type (parameterized): " << funcCode->returnType;
     } else {
-      ReportError(parser_->filename(), lineno, funcColStart, "invalid return type annotation.");
-      exit(EXIT_FAILURE);
+      frontend::RaiseFrontendFatal(parser_->filename(), lineno, funcColStart, 1, "invalid return type annotation.");
     }
   }
 

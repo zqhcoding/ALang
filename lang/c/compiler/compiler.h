@@ -18,6 +18,7 @@
 #define __PARSER_COMPILER_COMPILER_H__
 
 #include "common/common.h"
+#include "common/diagnostic.h"
 #include "common/platform.h"
 #include "common/stable_vector.h"
 #include <algorithm>
@@ -1063,7 +1064,7 @@ inline ssize_t FindStringPoolIndex(std::vector<std::string> &stringPool, const s
   auto index = std::distance(stringPool.cbegin(), iter);
   if (index < 0) {
     LOG_E << "Not found symbol, index should not be negative " << index << ", name: " << name;
-    exit(EXIT_FAILURE);
+    throw frontend::FrontendFatal("not found symbol, index should not be negative");
   }
   return index;
 }

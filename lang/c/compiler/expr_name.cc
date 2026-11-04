@@ -24,6 +24,7 @@
 #include "compiler/pass/bytecode_passes.h"
 
 #include "common/common.h"
+#include "common/diagnostic.h"
 #include "common/env_limits.h"
 #include "ops/ops_name.h"
 #include "native/native_class.h"
@@ -174,9 +175,8 @@ bool Compiler::CompileName(ExprConstPtr expr) {
           // SPEC 13.6.1: recover() consumes (or misses) an in-flight panic -
           // outside a finally block the call is a silent programming error,
           // rejected here instead of returning a misleading void at runtime.
-          ReportError(parser_->filename(), lineno, expr->columnStart,
-                      "recover() is only allowed inside a finally block (SPEC 13.6.1)");
-          exit(EXIT_FAILURE);
+          frontend::RaiseFrontendFatal(parser_->filename(), lineno, expr->columnStart, 1,
+                                       "recover() is only allowed inside a finally block (SPEC 13.6.1)");
         }
         InstCall load = {.inst = Inst_LoadIntrin,
                          .offset = localIndex,
@@ -390,9 +390,8 @@ bool Compiler::CompileName(ExprConstPtr expr) {
         // SPEC 13.6.1: recover() consumes (or misses) an in-flight panic -
         // outside a finally block the call is a silent programming error,
         // rejected here instead of returning a misleading void at runtime.
-        ReportError(parser_->filename(), lineno, expr->columnStart,
-                    "recover() is only allowed inside a finally block (SPEC 13.6.1)");
-        exit(EXIT_FAILURE);
+        frontend::RaiseFrontendFatal(parser_->filename(), lineno, expr->columnStart, 1,
+                                     "recover() is only allowed inside a finally block (SPEC 13.6.1)");
       }
       InstCall load = {.inst = Inst_LoadIntrin,
                        .offset = globalIndex,

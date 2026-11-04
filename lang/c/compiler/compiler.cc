@@ -157,7 +157,7 @@ void Compiler::Compile() {
   StmtPtr module = parser_->ParseCode();
   if (walker_ == nullptr) {
     LOG_E << "AST walker should not be null.";
-    exit(EXIT_FAILURE);
+    throw frontend::FrontendFatal("AST walker should not be null.");
   }
   CollectModuleTopLevelNames(module);
   walker_->Visit(module);

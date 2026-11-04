@@ -24,6 +24,7 @@
 #include "compiler/pass/bytecode_passes.h"
 
 #include "common/common.h"
+#include "common/diagnostic.h"
 #include "common/env_limits.h"
 #include "ops/ops_name.h"
 #include "native/native_class.h"
@@ -100,7 +101,7 @@ ssize_t Compiler::FindGlobalSymbolIndex(const std::string &name) {
   ssize_t index = std::distance(globalSymbolPool.cbegin(), iter);
   if (index < 0) {
     LOG_E << "Not found symbol, index should not be negative " << index << ", name: " << name;
-    exit(EXIT_FAILURE);
+    throw frontend::FrontendFatal("not found symbol, index should not be negative");
   }
   return index;
 }
@@ -419,7 +420,7 @@ ssize_t Compiler::FindConstantIndex(const std::string &str, int kind) {
   ssize_t index = std::distance(currentConstantPool.cbegin(), iter);
   if (index < 0) {
     LOG_E << "Not found constant, index should not be negative " << index << ", str: " << str;
-    exit(EXIT_FAILURE);
+    throw frontend::FrontendFatal("not found constant, index should not be negative");
   }
   return index;
 }

@@ -25,6 +25,7 @@
 #include "compiler/pass/bytecode_passes.h"
 
 #include "common/common.h"
+#include "common/diagnostic.h"
 #include "common/env_limits.h"
 #include "ops/ops_name.h"
 #include "native/native_class.h"
@@ -241,16 +242,16 @@ bool Compiler::CompileTypeDecl(StmtConstPtr stmt) {
   const auto &name = stmt->stmt.TypeDecl.name;
   const auto lineno = name->lineStart;
   if (name->type != ExprType_Name) {
-    ReportError(parser_->filename(), lineno, name->columnStart, "type declaration requires a variable name.");
-    exit(EXIT_FAILURE);
+    frontend::RaiseFrontendFatal(parser_->filename(), lineno, name->columnStart, 1,
+                                 "type declaration requires a variable name.");
   }
   const auto &varName = *name->expr.Name.identifier;
   LOG_D << "type declaration: " << varName;
   // Add to symbol pool (similar to assignment, but no value stored).
   const auto index = FindSymbolIndex(varName);
   if (index != -1) {
-    ReportError(parser_->filename(), lineno, name->columnStart, "variable '" + varName + "' already declared.");
-    exit(EXIT_FAILURE);
+    frontend::RaiseFrontendFatal(parser_->filename(), lineno, name->columnStart, 1,
+                                 "variable '" + varName + "' already declared.");
   }
   const auto symIndex = AddSymbol(varName);
   CurrentCode().localDeclNames.insert(varName);
@@ -259,12 +260,11 @@ bool Compiler::CompileTypeDecl(StmtConstPtr stmt) {
     MarkSymbolConst(CurrentCodeIndex(), symIndex);
   }
   if (CurrentCode().type == CodeFunction && OuterNameWasRead(varName)) {
-    ReportError(parser_->filename(), lineno, name->columnStart,
-                name->columnEnd > name->columnStart ? name->columnEnd - name->columnStart : 1,
-                "type declaration of '" + varName + "' creates a local, but an outer '" + varName +
-                  "' was read earlier in this scope; declare 'extern " + varName +
-                  "' to write the outer variable (spec 6.7)");
-    exit(EXIT_FAILURE);
+    frontend::RaiseFrontendFatal(parser_->filename(), lineno, name->columnStart,
+                                 name->columnEnd > name->columnStart ? name->columnEnd - name->columnStart : 1,
+                                 "type declaration of '" + varName + "' creates a local, but an outer '" + varName +
+                                   "' was read earlier in this scope; declare 'extern " + varName +
+                                   "' to write the outer variable (spec 6.7)");
   }
   LOG_D << "symbol index: " << symIndex;
 
@@ -276,9 +276,8 @@ bool Compiler::CompileTypeDecl(StmtConstPtr stmt) {
   std::string guide, badName;
   varType = ResolveTypeAnnotation(typeNameExpr, ann, baseLegal, guide, badName);
   if (!baseLegal) {
-    ReportError(parser_->filename(), typeNameExpr->lineStart, typeNameExpr->columnStart,
-                AnnotationNameError(badName, guide));
-    exit(EXIT_FAILURE);
+    frontend::RaiseFrontendFatal(parser_->filename(), typeNameExpr->lineStart, typeNameExpr->columnStart, 1,
+                                 AnnotationNameError(badName, guide));
   }
   auto &cd = CurrentCode();
   if (static_cast<size_t>(symIndex) >= cd.varTypes.size()) {
@@ -650,10 +649,9 @@ void Compiler::ValidateTypeAnnotation(const std::string &varName, size_t symInde
         break;
     }
 
-    ReportError(
-      parser_->filename(), valueExpr->lineStart, valueExpr->columnStart,
+    frontend::RaiseFrontendFatal(
+      parser_->filename(), valueExpr->lineStart, valueExpr->columnStart, 1,
       "type mismatch for variable '" + varName + "': expected '" + annStr + "' but inferred '" + inferredStr + "'.");
-    exit(EXIT_FAILURE);
   }
 }
 

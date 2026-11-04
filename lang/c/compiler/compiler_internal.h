@@ -10,6 +10,7 @@
 #include <string>
 
 #include "common/common.h"
+#include "common/diagnostic.h"
 #include "compiler/compiler.h"
 
 namespace lang {
@@ -41,20 +42,17 @@ inline int64_t ParseIntLiteralOrDie(const std::string &value, const std::string 
   }
   if (base == 10 && value.size() >= digitStart + 2 && value[digitStart] == '0' && value[digitStart + 1] >= '0' &&
       value[digitStart + 1] <= '9') {
-    ReportError(filename, line, col, colLen,
-                "invalid integer literal '" + value +
-                  "': leading zeros are not allowed "
-                  "(decimal literals have no octal form; use 0x, 0o or 0b prefixed literals)");
-    exit(EXIT_FAILURE);
+    frontend::RaiseFrontendFatal(filename, line, col, colLen,
+                                 "invalid integer literal '" + value +
+                                   "': leading zeros are not allowed "
+                                   "(decimal literals have no octal form; use 0x, 0o or 0b prefixed literals)");
   }
   try {
     return ParseInt64Literal(value.substr(digitsBegin), base);
   } catch (const std::out_of_range &ex) {
-    ReportError(filename, line, col, colLen, ex.what());
-    exit(EXIT_FAILURE);
+    frontend::RaiseFrontendFatal(filename, line, col, colLen, ex.what());
   } catch (const std::invalid_argument &ex) {
-    ReportError(filename, line, col, colLen, ex.what());
-    exit(EXIT_FAILURE);
+    frontend::RaiseFrontendFatal(filename, line, col, colLen, ex.what());
   }
 }
 
@@ -73,22 +71,20 @@ inline double ParseFloatLiteralOrDie(const std::string &value, const std::string
   size_t digitStart = (!value.empty() && (value[0] == '-' || value[0] == '+')) ? 1 : 0;
   if (value.size() >= digitStart + 2 && value[digitStart] == '0' && value[digitStart + 1] >= '0' &&
       value[digitStart + 1] <= '9') {
-    ReportError(filename, line, col, colLen,
-                "invalid float literal '" + value +
-                  "': leading zeros are not allowed "
-                  "(decimal literals have no octal form; use decimal or 0x hex)");
-    exit(EXIT_FAILURE);
+    frontend::RaiseFrontendFatal(filename, line, col, colLen,
+                                 "invalid float literal '" + value +
+                                   "': leading zeros are not allowed "
+                                   "(decimal literals have no octal form; use decimal or 0x hex)");
   }
   errno = 0;
   char *end = nullptr;
   double result = strtod(value.c_str(), &end);
   if (end == value.c_str()) {
-    ReportError(filename, line, col, colLen, "invalid float literal '" + value + "'");
-    exit(EXIT_FAILURE);
+    frontend::RaiseFrontendFatal(filename, line, col, colLen, "invalid float literal '" + value + "'");
   }
   if (errno == ERANGE && (result == HUGE_VAL || result == -HUGE_VAL)) {
-    ReportError(filename, line, col, colLen, "invalid float literal '" + value + "': magnitude out of double range");
-    exit(EXIT_FAILURE);
+    frontend::RaiseFrontendFatal(filename, line, col, colLen,
+                                 "invalid float literal '" + value + "': magnitude out of double range");
   }
   return result;
 }

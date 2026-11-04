@@ -25,6 +25,7 @@
 #include "compiler/pass/bytecode_passes.h"
 
 #include "common/common.h"
+#include "common/diagnostic.h"
 #include "common/env_limits.h"
 #include "ops/ops_name.h"
 #include "native/native_class.h"
@@ -83,17 +84,15 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
       // Private access check: block calls to _-prefix methods from outside
       std::string privErrorMsg;
       if (IsPrivateAccess(entityName, funcName, privErrorMsg)) {
-        ReportError(parser_->filename(), lineno, funcNameExpr->columnStart, privErrorMsg);
-        exit(EXIT_FAILURE);
+        frontend::RaiseFrontendFatal(parser_->filename(), lineno, funcNameExpr->columnStart, 1, privErrorMsg);
       }
 
       // Support ops.xxx for tensor operations.
       if (entityName == lexer::ToStr(KwId_ops) && FindSymbolIndex(entityName) == -1) {
         // Ops don't support keyword arguments
         if (attrHasKw) {
-          ReportError(parser_->filename(), lineno, funcNameExpr->columnStart,
-                      "ops functions do not support keyword arguments");
-          exit(EXIT_FAILURE);
+          frontend::RaiseFrontendFatal(parser_->filename(), lineno, funcNameExpr->columnStart, 1,
+                                       "ops functions do not support keyword arguments");
         }
         LOG_D << "Call ops." << funcName;
         const auto index = ops::MatchOp(funcName.c_str());
@@ -134,14 +133,12 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
           if (funcName == "recover" && finallyBodyDepth_ == 0) {
             // SPEC 13.6.1: recover() outside a finally block is rejected
             // exactly like the bare call form.
-            ReportError(parser_->filename(), lineno, funcNameExpr->columnStart,
-                        "recover() is only allowed inside a finally block (SPEC 13.6.1)");
-            exit(EXIT_FAILURE);
+            frontend::RaiseFrontendFatal(parser_->filename(), lineno, funcNameExpr->columnStart, 1,
+                                         "recover() is only allowed inside a finally block (SPEC 13.6.1)");
           }
           if (attrHasKw) {
-            ReportError(parser_->filename(), lineno, funcNameExpr->columnStart,
-                        "intrinsic function '" + funcName + "' does not support keyword arguments");
-            exit(EXIT_FAILURE);
+            frontend::RaiseFrontendFatal(parser_->filename(), lineno, funcNameExpr->columnStart, 1,
+                                         "intrinsic function '" + funcName + "' does not support keyword arguments");
           }
           int callColLen = expr->columnEnd - expr->columnStart;
           if (callColLen < 1) {
@@ -184,9 +181,8 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
           ssize_t modLocal = FindRealLocalIndex(entityName);
           ssize_t modGlobal = (modLocal == -1) ? FindGlobalSymbolIndex(entityName) : -1;
           if (modLocal == -1 && modGlobal == -1) {
-            ReportError(parser_->filename(), lineno, funcNameExpr->columnStart,
-                        "module '" + entityName + "' not found");
-            exit(EXIT_FAILURE);
+            frontend::RaiseFrontendFatal(parser_->filename(), lineno, funcNameExpr->columnStart, 1,
+                                         "module '" + entityName + "' not found");
           }
           int callColLen = expr->columnEnd - expr->columnStart;
           if (callColLen < 1) {
@@ -216,10 +212,10 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
             const auto &init = classInitIter->second;
             if (attrHasKw) {
               if (attrPosArgs.size() > init.attrNames.size()) {
-                ReportError(parser_->filename(), lineno, expr->columnStart, callColLen,
-                            "too many arguments (" + std::to_string(attrPosArgs.size()) + ") for class '" + funcName +
-                              "' (max: " + std::to_string(init.attrNames.size()) + ")");
-                exit(EXIT_FAILURE);
+                frontend::RaiseFrontendFatal(parser_->filename(), lineno, expr->columnStart, callColLen,
+                                             "too many arguments (" + std::to_string(attrPosArgs.size()) +
+                                               ") for class '" + funcName +
+                                               "' (max: " + std::to_string(init.attrNames.size()) + ")");
               }
               std::unordered_set<std::string> covered;
               for (size_t i = 0; i < attrPosArgs.size() && i < init.attrNames.size(); ++i) {
@@ -234,34 +230,30 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                   }
                 }
                 if (!known) {
-                  ReportError(parser_->filename(), lineno, expr->columnStart, callColLen,
-                              "class '" + funcName + "' has no attribute named '" + kw.first + "'");
-                  exit(EXIT_FAILURE);
+                  frontend::RaiseFrontendFatal(parser_->filename(), lineno, expr->columnStart, callColLen,
+                                               "class '" + funcName + "' has no attribute named '" + kw.first + "'");
                 }
                 covered.insert(kw.first);
               }
               for (size_t i = 0; i < init.attrNames.size(); ++i) {
                 if (!init.hasDefault[i] && covered.count(init.attrNames[i]) == 0) {
-                  ReportError(parser_->filename(), lineno, expr->columnStart, callColLen,
-                              "initializer must provide value for attribute '" + init.attrNames[i] + "' (class '" +
-                                funcName + "' has no default value)");
-                  exit(EXIT_FAILURE);
+                  frontend::RaiseFrontendFatal(parser_->filename(), lineno, expr->columnStart, callColLen,
+                                               "initializer must provide value for attribute '" + init.attrNames[i] +
+                                                 "' (class '" + funcName + "' has no default value)");
                 }
               }
             } else {
               const auto &nsArgsList = expr->expr.Call.list->expr.List;
               if (nsArgsList.len > init.attrNames.size()) {
-                ReportError(parser_->filename(), lineno, expr->columnStart, callColLen,
-                            "too many arguments (" + std::to_string(nsArgsList.len) + ") for class '" + funcName +
-                              "' (max: " + std::to_string(init.attrNames.size()) + ")");
-                exit(EXIT_FAILURE);
+                frontend::RaiseFrontendFatal(parser_->filename(), lineno, expr->columnStart, callColLen,
+                                             "too many arguments (" + std::to_string(nsArgsList.len) + ") for class '" +
+                                               funcName + "' (max: " + std::to_string(init.attrNames.size()) + ")");
               }
               for (size_t i = nsArgsList.len; i < init.attrNames.size(); ++i) {
                 if (!init.hasDefault[i]) {
-                  ReportError(parser_->filename(), lineno, expr->columnStart, callColLen,
-                              "initializer must provide value for attribute '" + init.attrNames[i] + "' (class '" +
-                                funcName + "' has no default value)");
-                  exit(EXIT_FAILURE);
+                  frontend::RaiseFrontendFatal(parser_->filename(), lineno, expr->columnStart, callColLen,
+                                               "initializer must provide value for attribute '" + init.attrNames[i] +
+                                                 "' (class '" + funcName + "' has no default value)");
                 }
               }
             }
@@ -399,8 +391,8 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
         // Load 'this' object
         ssize_t thisIndex = FindSymbolIndex("this");
         if (thisIndex == -1) {
-          ReportError(parser_->filename(), lineno, funcNameExpr->columnStart, "'this' not defined in current context");
-          exit(EXIT_FAILURE);
+          frontend::RaiseFrontendFatal(parser_->filename(), lineno, funcNameExpr->columnStart, 1,
+                                       "'this' not defined in current context");
         }
         int callColLen = expr->columnEnd - expr->columnStart;
         if (callColLen < 1) {
@@ -571,8 +563,8 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
               AddInstruction(loadEntity);
               LOG_D << "Load class attr for method call: this." << entityName;
             } else {
-              ReportError(parser_->filename(), lineno, funcNameExpr->columnStart, "'this' not found in class method");
-              exit(EXIT_FAILURE);
+              frontend::RaiseFrontendFatal(parser_->filename(), lineno, funcNameExpr->columnStart, 1,
+                                           "'this' not found in class method");
             }
           } else {
             // Found in parent scope. Only a real local of that scope
@@ -801,13 +793,12 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
     if (CurrentCode().type == CodeGraph && FindSymbolIndex(funcName) == -1) {
       auto gidx = FindGlobalSymbolIndex(funcName);
       if (gidx != -1 && graphSymbolIndexes_.count(gidx) > 0) {
-        ReportError(
+        frontend::RaiseFrontendFatal(
           parser_->filename(), lineno, funcNameExpr->columnStart,
           funcNameExpr->columnEnd > funcNameExpr->columnStart ? funcNameExpr->columnEnd - funcNameExpr->columnStart : 1,
           "calling graph '" + funcName +
             "' from inside another graph is not supported yet (nested graph context is not propagated); "
             "inline the body or restructure with ops nodes (SPEC 18.8.4)");
-        exit(EXIT_FAILURE);
       }
     }
 
@@ -842,16 +833,14 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
         // SPEC 13.6.1: recover() consumes (or misses) an in-flight panic -
         // outside a finally block the call is a silent programming error,
         // rejected here instead of returning a misleading void at runtime.
-        ReportError(parser_->filename(), lineno, funcNameExpr->columnStart,
-                    "recover() is only allowed inside a finally block (SPEC 13.6.1)");
-        exit(EXIT_FAILURE);
+        frontend::RaiseFrontendFatal(parser_->filename(), lineno, funcNameExpr->columnStart, 1,
+                                     "recover() is only allowed inside a finally block (SPEC 13.6.1)");
       }
       // Only a whitelist of intrinsics accept keyword arguments; the rest reject them.
       bool intrinsicAllowsKw = (funcName == "sorted");
       if (hasKeywordArgs && !intrinsicAllowsKw) {
-        ReportError(parser_->filename(), lineno, funcNameExpr->columnStart,
-                    "intrinsic function '" + funcName + "' does not support keyword arguments");
-        exit(EXIT_FAILURE);
+        frontend::RaiseFrontendFatal(parser_->filename(), lineno, funcNameExpr->columnStart, 1,
+                                     "intrinsic function '" + funcName + "' does not support keyword arguments");
       }
       int callColLen = expr->columnEnd - expr->columnStart;
       if (callColLen < 1) {
@@ -947,9 +936,9 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
       // class name is not in declaredClasses_.
       auto classInfoIter = classInfos_.find(actualClassName);
       if (classInfoIter == classInfos_.end() && declaredClasses_.count(actualClassName) > 0) {
-        ReportError(parser_->filename(), lineno, callSpanStart, callSpanLen,
-                    "class '" + actualClassName + "' is still being compiled and cannot be instantiated yet");
-        exit(EXIT_FAILURE);
+        frontend::RaiseFrontendFatal(
+          parser_->filename(), lineno, callSpanStart, callSpanLen,
+          "class '" + actualClassName + "' is still being compiled and cannot be instantiated yet");
       }
       const ClassInfo info = (classInfoIter != classInfos_.end()) ? classInfoIter->second : ClassInfo();
 
@@ -998,9 +987,8 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
         if (nameSpanLen < 1) {
           nameSpanLen = 1;
         }
-        ReportError(parser_->filename(), lineno, funcNameExpr->columnStart, nameSpanLen,
-                    "class '" + funcName + "' symbol not found");
-        exit(EXIT_FAILURE);
+        frontend::RaiseFrontendFatal(parser_->filename(), lineno, funcNameExpr->columnStart, nameSpanLen,
+                                     "class '" + funcName + "' symbol not found");
       }
 
       // Check if this has parentheses (expr->expr.Call.list != nullptr means Call expression)
@@ -1168,10 +1156,10 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
             const auto &init = initIter->second;
             std::string importedClassName = actualClassName;
             if (runPosArgs.size() > init.attrNames.size()) {
-              ReportError(parser_->filename(), lineno, expr->columnStart, callColLen,
-                          "too many arguments (" + std::to_string(runPosArgs.size()) + ") for class '" +
-                            importedClassName + "' (max: " + std::to_string(init.attrNames.size()) + ")");
-              exit(EXIT_FAILURE);
+              frontend::RaiseFrontendFatal(parser_->filename(), lineno, expr->columnStart, callColLen,
+                                           "too many arguments (" + std::to_string(runPosArgs.size()) +
+                                             ") for class '" + importedClassName +
+                                             "' (max: " + std::to_string(init.attrNames.size()) + ")");
             }
             std::unordered_set<std::string> covered;
             for (size_t i = 0; i < runPosArgs.size() && i < init.attrNames.size(); ++i) {
@@ -1186,18 +1174,17 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                 }
               }
               if (!known) {
-                ReportError(parser_->filename(), lineno, expr->columnStart, callColLen,
-                            "class '" + importedClassName + "' has no attribute named '" + kw.first + "'");
-                exit(EXIT_FAILURE);
+                frontend::RaiseFrontendFatal(
+                  parser_->filename(), lineno, expr->columnStart, callColLen,
+                  "class '" + importedClassName + "' has no attribute named '" + kw.first + "'");
               }
               covered.insert(kw.first);
             }
             for (size_t i = 0; i < init.attrNames.size(); ++i) {
               if (!init.hasDefault[i] && covered.count(init.attrNames[i]) == 0) {
-                ReportError(parser_->filename(), lineno, expr->columnStart, callColLen,
-                            "initializer must provide value for attribute '" + init.attrNames[i] + "' (class '" +
-                              importedClassName + "' has no default value)");
-                exit(EXIT_FAILURE);
+                frontend::RaiseFrontendFatal(parser_->filename(), lineno, expr->columnStart, callColLen,
+                                             "initializer must provide value for attribute '" + init.attrNames[i] +
+                                               "' (class '" + importedClassName + "' has no default value)");
               }
             }
           }
@@ -1310,10 +1297,9 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
               }
             }
             if (!hasValue) {
-              ReportError(parser_->filename(), lineno, expr->columnStart, callColLen,
-                          "initializer must provide value for attribute '" + attrName + "' (class '" + actualClassName +
-                            "' has no default value)");
-              exit(EXIT_FAILURE);
+              frontend::RaiseFrontendFatal(parser_->filename(), lineno, expr->columnStart, callColLen,
+                                           "initializer must provide value for attribute '" + attrName + "' (class '" +
+                                             actualClassName + "' has no default value)");
             }
           }
         }
@@ -1340,17 +1326,16 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
             const auto &init = initIter->second;
             std::string importedClassName = aliasToClass_[funcName];
             if (argsList.len > init.attrNames.size()) {
-              ReportError(parser_->filename(), lineno, expr->columnStart, callColLen,
-                          "too many arguments (" + std::to_string(argsList.len) + ") for class '" + importedClassName +
-                            "' (max: " + std::to_string(init.attrNames.size()) + ")");
-              exit(EXIT_FAILURE);
+              frontend::RaiseFrontendFatal(parser_->filename(), lineno, expr->columnStart, callColLen,
+                                           "too many arguments (" + std::to_string(argsList.len) + ") for class '" +
+                                             importedClassName + "' (max: " + std::to_string(init.attrNames.size()) +
+                                             ")");
             }
             for (size_t i = argsList.len; i < init.attrNames.size(); ++i) {
               if (!init.hasDefault[i]) {
-                ReportError(parser_->filename(), lineno, expr->columnStart, callColLen,
-                            "initializer must provide value for attribute '" + init.attrNames[i] + "' (class '" +
-                              importedClassName + "' has no default value)");
-                exit(EXIT_FAILURE);
+                frontend::RaiseFrontendFatal(parser_->filename(), lineno, expr->columnStart, callColLen,
+                                             "initializer must provide value for attribute '" + init.attrNames[i] +
+                                               "' (class '" + importedClassName + "' has no default value)");
               }
             }
           }
@@ -1372,10 +1357,9 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
         }
         // Check args count <= attr count (allow fewer, fill with defaults)
         if (argsList.len > info.attrNames.size()) {
-          ReportError(parser_->filename(), lineno, expr->columnStart, callColLen,
-                      "too many arguments (" + std::to_string(argsList.len) + ") for class '" + actualClassName +
-                        "' (max: " + std::to_string(info.attrNames.size()) + ")");
-          exit(EXIT_FAILURE);
+          frontend::RaiseFrontendFatal(parser_->filename(), lineno, expr->columnStart, callColLen,
+                                       "too many arguments (" + std::to_string(argsList.len) + ") for class '" +
+                                         actualClassName + "' (max: " + std::to_string(info.attrNames.size()) + ")");
         }
 
         // Native class path: info.classCodeIndex == static_cast<size_t>(-1) sentinel.
@@ -1433,9 +1417,8 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
           }
         }
         if (classCodeIdx == -1) {
-          ReportError(parser_->filename(), lineno, expr->columnStart, callColLen,
-                      "class '" + actualClassName + "' code not found");
-          exit(EXIT_FAILURE);
+          frontend::RaiseFrontendFatal(parser_->filename(), lineno, expr->columnStart, callColLen,
+                                       "class '" + actualClassName + "' code not found");
         }
         const auto &classCode = codes()[classCodeIdx];
         const auto &classSymbols = symbolPool(classCodeIdx);
@@ -1530,10 +1513,9 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
               AddInstruction(loadVoid);
             } else {
               // No default - should have been provided by user or inherited constant
-              ReportError(parser_->filename(), lineno, expr->columnStart, callColLen,
-                          "initializer must provide value for attribute '" + sym + "' (class '" + actualClassName +
-                            "' has no default value)");
-              exit(EXIT_FAILURE);
+              frontend::RaiseFrontendFatal(parser_->filename(), lineno, expr->columnStart, callColLen,
+                                           "initializer must provide value for attribute '" + sym + "' (class '" +
+                                             actualClassName + "' has no default value)");
             }
           } else if (iter->second.first) {
             // User provided value - compile it

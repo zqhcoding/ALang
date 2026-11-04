@@ -23,6 +23,7 @@
 #include "compiler/pass/bytecode_passes.h"
 
 #include "common/common.h"
+#include "common/diagnostic.h"
 #include "common/env_limits.h"
 #include "ops/ops_name.h"
 #include "native/native_class.h"
@@ -366,8 +367,7 @@ bool Compiler::CompileAttribute(ExprConstPtr expr) {
       const auto &attrName = *attr->expr.Name.identifier;
       std::string privErrorMsg;
       if (IsPrivateAccess(entityName, attrName, privErrorMsg)) {
-        ReportError(parser_->filename(), lineno, expr->columnStart, privErrorMsg);
-        exit(EXIT_FAILURE);
+        frontend::RaiseFrontendFatal(parser_->filename(), lineno, expr->columnStart, 1, privErrorMsg);
       }
     }
 
@@ -386,8 +386,8 @@ bool Compiler::CompileAttribute(ExprConstPtr expr) {
     if (entityName == "this") {
       ssize_t thisIndex = FindSymbolIndex("this");
       if (thisIndex == -1) {
-        ReportError(parser_->filename(), lineno, expr->columnStart, "'this' not defined in current context");
-        exit(EXIT_FAILURE);
+        frontend::RaiseFrontendFatal(parser_->filename(), lineno, expr->columnStart, 1,
+                                     "'this' not defined in current context");
       }
       InstCall loadThis = {.inst = Inst_LoadLocal,
                            .offset = thisIndex,

@@ -24,6 +24,7 @@
 #include "compiler/pass/bytecode_passes.h"
 
 #include "common/common.h"
+#include "common/diagnostic.h"
 #include "common/env_limits.h"
 #include "ops/ops_name.h"
 #include "native/native_class.h"
@@ -174,9 +175,9 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
           // below would index an empty vector. Inheritance from native classes is
           // unsupported (SPEC sec.7.11) -- reject with a guiding compile error.
           if (baseInfo.classCodeIndex == static_cast<size_t>(-1)) {
-            ReportError(parser_->filename(), lineno, name->columnStart, nameColLen,
-                        "class '" + className + "' cannot inherit native class '" + baseName + "' (not supported yet)");
-            exit(EXIT_FAILURE);
+            frontend::RaiseFrontendFatal(
+              parser_->filename(), lineno, name->columnStart, nameColLen,
+              "class '" + className + "' cannot inherit native class '" + baseName + "' (not supported yet)");
           }
 
           // Copy base class attributes and defaults (symbol order preserved)
@@ -443,11 +444,11 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
         // A method sharing its class's name reads like a constructor, so
         // reject the definition outright.
         if (mName == className) {
-          ReportError(parser_->filename(), methodName->lineStart, methodName->columnStart, methodColLen,
-                      "method '" + mName +
-                        "' cannot share its class's name: objects are constructed through "
-                        "attribute initializers, no method is invoked at construction (SPEC 7.2)");
-          exit(EXIT_FAILURE);
+          frontend::RaiseFrontendFatal(parser_->filename(), methodName->lineStart, methodName->columnStart,
+                                       methodColLen,
+                                       "method '" + mName +
+                                         "' cannot share its class's name: objects are constructed through "
+                                         "attribute initializers, no method is invoked at construction (SPEC 7.2)");
         }
 
         InstCall defineMethod = {.inst = Inst_DefineFunc,
@@ -581,9 +582,9 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
               // the parameter required) and failed calls at runtime with
               // "missing required argument" -- reject at compile time the
               // same way module-level functions are.
-              ReportError(parser_->filename(), argStmt->lineStart, argStmt->stmt.Assign.value->columnStart, 1,
-                          "method parameter default must be a literal (SPEC sec.6.2.1)");
-              exit(EXIT_FAILURE);
+              frontend::RaiseFrontendFatal(parser_->filename(), argStmt->lineStart,
+                                           argStmt->stmt.Assign.value->columnStart, 1,
+                                           "method parameter default must be a literal (SPEC sec.6.2.1)");
             }
             if (argStmt->stmt.Assign.value->type == ExprType_Literal) {
               const auto &literal = argStmt->stmt.Assign.value->expr.Literal;
@@ -894,9 +895,8 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
         if (attrSpanLen < 1) {
           attrSpanLen = 1;
         }
-        ReportError(parser_->filename(), lineno, attr.second->columnStart, attrSpanLen,
-                    "attribute '" + attr.first + "' symbol not found in class");
-        exit(EXIT_FAILURE);
+        frontend::RaiseFrontendFatal(parser_->filename(), lineno, attr.second->columnStart, attrSpanLen,
+                                     "attribute '" + attr.first + "' symbol not found in class");
       }
 
       // Compile the default value expression in the class context
@@ -981,9 +981,9 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
           case Inst_LoadConst: {
             if (copiedInst.offset >= 0) {
               if (static_cast<size_t>(copiedInst.offset) >= parentCode->constants.size()) {
-                ReportError(parser_->filename(), lineno, name->columnStart, nameColLen,
-                            "attribute '" + attr.first + "' initializer references an out-of-range constant");
-                exit(EXIT_FAILURE);
+                frontend::RaiseFrontendFatal(
+                  parser_->filename(), lineno, name->columnStart, nameColLen,
+                  "attribute '" + attr.first + "' initializer references an out-of-range constant");
               }
               const auto &srcConst = parentCode->constants[static_cast<size_t>(copiedInst.offset)];
               size_t newIdx = codes_[classCodeIndex].constants.size();
@@ -1007,10 +1007,9 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
               const auto &symName = parentSymbols[static_cast<size_t>(copiedInst.offset)];
               auto childSymIt = codes_[classCodeIndex].symbolIndex.find(symName);
               if (childSymIt == codes_[classCodeIndex].symbolIndex.end()) {
-                ReportError(parser_->filename(), lineno, name->columnStart, nameColLen,
-                            "attribute '" + attr.first + "' initializer references '" + symName +
-                              "' which is not inherited by class '" + className + "'");
-                exit(EXIT_FAILURE);
+                frontend::RaiseFrontendFatal(parser_->filename(), lineno, name->columnStart, nameColLen,
+                                             "attribute '" + attr.first + "' initializer references '" + symName +
+                                               "' which is not inherited by class '" + className + "'");
               }
               copiedInst.offset = childSymIt->second;
             }
@@ -1026,11 +1025,10 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
             // These reference module-local code indexes that cannot be
             // expressed in this module's bytecode without cloning the whole
             // referenced code closure.
-            ReportError(parser_->filename(), lineno, name->columnStart, nameColLen,
-                        "attribute '" + attr.first +
-                          "' initializer references module-local code, which is not "
-                          "supported for cross-module inheritance yet");
-            exit(EXIT_FAILURE);
+            frontend::RaiseFrontendFatal(parser_->filename(), lineno, name->columnStart, nameColLen,
+                                         "attribute '" + attr.first +
+                                           "' initializer references module-local code, which is not "
+                                           "supported for cross-module inheritance yet");
           default:
             break;  // Stack-only or globally indexed: copy verbatim
         }

@@ -24,6 +24,7 @@
 #include "compiler/pass/bytecode_passes.h"
 
 #include "common/common.h"
+#include "common/diagnostic.h"
 #include "common/env_limits.h"
 #include "ops/ops_name.h"
 #include "native/native_class.h"
@@ -49,9 +50,8 @@ bool Compiler::CompileKwPair(ExprConstPtr expr) {
   }
   // KwPair nodes should only appear inside argument lists, never as standalone expressions.
   // If reached here, it means a keyword arg pair was encountered outside a call context.
-  ReportError(parser_->filename(), expr->lineStart, expr->columnStart,
-              "keyword argument pair cannot be used as a standalone expression");
-  exit(EXIT_FAILURE);
+  frontend::RaiseFrontendFatal(parser_->filename(), expr->lineStart, expr->columnStart, 1,
+                               "keyword argument pair cannot be used as a standalone expression");
 }
 
 bool Compiler::CompileCo(ExprConstPtr expr) {
@@ -63,8 +63,8 @@ bool Compiler::CompileCo(ExprConstPtr expr) {
 
   auto *callExpr = expr->expr.Co.call;
   if (callExpr == nullptr || callExpr->type != ExprType_Call) {
-    ReportError(parser_->filename(), expr->lineStart, expr->columnStart, "'co' requires a function call");
-    exit(EXIT_FAILURE);
+    frontend::RaiseFrontendFatal(parser_->filename(), expr->lineStart, expr->columnStart, 1,
+                                 "'co' requires a function call");
   }
 
   // Keyword arguments in a co call: only the module-level-function shape can
@@ -88,10 +88,9 @@ bool Compiler::CompileCo(ExprConstPtr expr) {
     const auto &attr = callExpr->expr.Call.function->expr.Attribute;
     const auto &attrName = *attr.attribute->expr.Name.identifier;
     if (coHasKwArgs) {
-      ReportError(parser_->filename(), callExpr->lineStart, callExpr->columnStart,
-                  "keyword arguments in a co call require a module-level function; '" + attrName +
-                    "' is a method or module call");
-      exit(EXIT_FAILURE);
+      frontend::RaiseFrontendFatal(parser_->filename(), callExpr->lineStart, callExpr->columnStart, 1,
+                                   "keyword arguments in a co call require a module-level function; '" + attrName +
+                                     "' is a method or module call");
     }
 
     // Native-module function call: co http.get(...) / co http.serve(...).
@@ -257,10 +256,9 @@ bool Compiler::CompileCo(ExprConstPtr expr) {
     auto symIndex = FindGlobalSymbolIndex(funcName);
     if (symIndex >= 0 && symIndex < intrinsicSize_) {
       if (coHasKwArgs) {
-        ReportError(parser_->filename(), callExpr->lineStart, callExpr->columnStart,
-                    "keyword arguments in a co call require a module-level function; '" + funcName +
-                      "' is an intrinsic coroutine wrapper");
-        exit(EXIT_FAILURE);
+        frontend::RaiseFrontendFatal(parser_->filename(), callExpr->lineStart, callExpr->columnStart, 1,
+                                     "keyword arguments in a co call require a module-level function; '" + funcName +
+                                       "' is an intrinsic coroutine wrapper");
       }
       isIntrinsicCoro = true;
 
@@ -402,10 +400,9 @@ bool Compiler::CompileCo(ExprConstPtr expr) {
   if (isBareMethodCoro) {
     const auto &bareFuncName = *callExpr->expr.Call.function->expr.Name.identifier;
     if (coHasKwArgs) {
-      ReportError(
-        parser_->filename(), callExpr->lineStart, callExpr->columnStart,
+      frontend::RaiseFrontendFatal(
+        parser_->filename(), callExpr->lineStart, callExpr->columnStart, 1,
         "keyword arguments in a co call require a module-level function; '" + bareFuncName + "' is a method call");
-      exit(EXIT_FAILURE);
     }
     // Bare-name method coroutine: co methodName(args)
     // Compile as method-call pattern: LoadLocal(this) + LoadConst("methodName") + args + Inst_Co
@@ -476,9 +473,8 @@ bool Compiler::CompileCo(ExprConstPtr expr) {
     // guards above already rejected every non-function shape, so an unknown
     // callee name here means the function is not resolvable at compile time.
     if (callExpr->expr.Call.function->type != ExprType_Name) {
-      ReportError(parser_->filename(), callExpr->lineStart, callExpr->columnStart,
-                  "keyword arguments in a co call require a module-level function");
-      exit(EXIT_FAILURE);
+      frontend::RaiseFrontendFatal(parser_->filename(), callExpr->lineStart, callExpr->columnStart, 1,
+                                   "keyword arguments in a co call require a module-level function");
     }
     const auto &funcName = *callExpr->expr.Call.function->expr.Name.identifier;
     // The static de-kwargs below validates the arguments against the
@@ -494,31 +490,27 @@ bool Compiler::CompileCo(ExprConstPtr expr) {
     if (CurrentCode().type == CodeFunction) {
       const auto coLocalIndex = FindSymbolIndex(funcName);
       if (coLocalIndex != -1 && !IsOuterScopeSymbol(funcName)) {
-        ReportError(parser_->filename(), callExpr->lineStart, callExpr->columnStart,
-                    "keyword arguments in a co call require a module-level function; '" + funcName +
-                      "' resolves to a local or parameter binding at the call site");
-        exit(EXIT_FAILURE);
+        frontend::RaiseFrontendFatal(parser_->filename(), callExpr->lineStart, callExpr->columnStart, 1,
+                                     "keyword arguments in a co call require a module-level function; '" + funcName +
+                                       "' resolves to a local or parameter binding at the call site");
       }
       if (coShadowScopeIndex != -1 && shadowDepth > 0 &&
           codes_[shadowFoundCodeIndex].localDeclNames.count(funcName) > 0) {
-        ReportError(parser_->filename(), callExpr->lineStart, callExpr->columnStart,
-                    "keyword arguments in a co call require a module-level function; '" + funcName +
-                      "' resolves to an enclosing scope binding at the call site");
-        exit(EXIT_FAILURE);
+        frontend::RaiseFrontendFatal(parser_->filename(), callExpr->lineStart, callExpr->columnStart, 1,
+                                     "keyword arguments in a co call require a module-level function; '" + funcName +
+                                       "' resolves to an enclosing scope binding at the call site");
       }
     }
     if (moduleFuncRebindNames_.count(funcName) > 0) {
-      ReportError(parser_->filename(), callExpr->lineStart, callExpr->columnStart,
-                  "keyword arguments in a co call require a module-level function; '" + funcName +
-                    "' has been reassigned at module level before this call");
-      exit(EXIT_FAILURE);
+      frontend::RaiseFrontendFatal(parser_->filename(), callExpr->lineStart, callExpr->columnStart, 1,
+                                   "keyword arguments in a co call require a module-level function; '" + funcName +
+                                     "' has been reassigned at module level before this call");
     }
     auto codeIter = funcNameToCodeIndex_.find(funcName);
     if (codeIter == funcNameToCodeIndex_.end()) {
-      ReportError(parser_->filename(), callExpr->lineStart, callExpr->columnStart,
-                  "keyword arguments in a co call require a module-level function; '" + funcName +
-                    "' is not resolvable at compile time");
-      exit(EXIT_FAILURE);
+      frontend::RaiseFrontendFatal(parser_->filename(), callExpr->lineStart, callExpr->columnStart, 1,
+                                   "keyword arguments in a co call require a module-level function; '" + funcName +
+                                     "' is not resolvable at compile time");
     }
     std::vector<ExprConstPtr> positionalArgs;
     std::vector<std::pair<std::string, ExprConstPtr>> keywordPairs;

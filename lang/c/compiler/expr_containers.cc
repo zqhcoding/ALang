@@ -24,6 +24,7 @@
 #include "compiler/pass/bytecode_passes.h"
 
 #include "common/common.h"
+#include "common/diagnostic.h"
 #include "common/env_limits.h"
 #include "ops/ops_name.h"
 #include "native/native_class.h"
@@ -262,10 +263,9 @@ size_t Compiler::DeKwargsAndEmitArgs(const Code &targetCode, size_t thisSlotOffs
   }
   // Check positional arg count doesn't exceed params
   if (positionalArgs.size() > userParamCount) {
-    ReportError(parser_->filename(), lineno, colStart, colLen,
-                "too many positional arguments (" + std::to_string(positionalArgs.size()) + ") for function '" +
-                  funcName + "' (max: " + std::to_string(userParamCount) + ")");
-    exit(EXIT_FAILURE);
+    frontend::RaiseFrontendFatal(parser_->filename(), lineno, colStart, colLen,
+                                 "too many positional arguments (" + std::to_string(positionalArgs.size()) +
+                                   ") for function '" + funcName + "' (max: " + std::to_string(userParamCount) + ")");
   }
   // Fill keyword args
   for (const auto &kw : keywordPairs) {
@@ -277,14 +277,13 @@ size_t Compiler::DeKwargsAndEmitArgs(const Code &targetCode, size_t thisSlotOffs
       }
     }
     if (paramIdx == -1) {
-      ReportError(parser_->filename(), lineno, colStart, colLen,
-                  "function '" + funcName + "' has no parameter named '" + kw.first + "'");
-      exit(EXIT_FAILURE);
+      frontend::RaiseFrontendFatal(parser_->filename(), lineno, colStart, colLen,
+                                   "function '" + funcName + "' has no parameter named '" + kw.first + "'");
     }
     if (filledNames.count(kw.first)) {
-      ReportError(parser_->filename(), lineno, colStart, colLen,
-                  "parameter '" + kw.first + "' already provided as " + filledNames[kw.first] + " argument");
-      exit(EXIT_FAILURE);
+      frontend::RaiseFrontendFatal(
+        parser_->filename(), lineno, colStart, colLen,
+        "parameter '" + kw.first + "' already provided as " + filledNames[kw.first] + " argument");
     }
     reorderedArgs[paramIdx] = kw.second;
     filledNames[kw.first] = "keyword";
@@ -309,9 +308,9 @@ size_t Compiler::DeKwargsAndEmitArgs(const Code &targetCode, size_t thisSlotOffs
           continue;
         }
       }
-      ReportError(parser_->filename(), lineno, colStart, colLen,
-                  "missing required argument '" + argNames[pi + thisSlotOffset] + "' for function '" + funcName + "'");
-      exit(EXIT_FAILURE);
+      frontend::RaiseFrontendFatal(
+        parser_->filename(), lineno, colStart, colLen,
+        "missing required argument '" + argNames[pi + thisSlotOffset] + "' for function '" + funcName + "'");
     }
     CallExprHandler(reorderedArgs[pi]);
   }
@@ -472,9 +471,8 @@ bool Compiler::EmitParentClassMethodCall(const std::string &targetClassName, boo
     }
   }
   if (parentClassCode == nullptr) {
-    ReportError(parser_->filename(), lineno, expr->columnStart, callColLen,
-                "class '" + targetClassName + "' code not found");
-    exit(EXIT_FAILURE);
+    frontend::RaiseFrontendFatal(parser_->filename(), lineno, expr->columnStart, callColLen,
+                                 "class '" + targetClassName + "' code not found");
   }
   const std::vector<Code> *methodOwner = nullptr;
   const Code *parentMethodCode = FindMethodCodeForKwargs(*parentClassCode, ownerCodes, funcName, &methodOwner, 0);
@@ -493,10 +491,9 @@ bool Compiler::EmitParentClassMethodCall(const std::string &targetClassName, boo
           << " reordered args";
   } else {
     // Unknown method across the whole MRO - can't de-kwargs statically
-    ReportError(
+    frontend::RaiseFrontendFatal(
       parser_->filename(), lineno, expr->columnStart, callColLen,
       "cannot resolve keyword arguments for method '" + funcName + "' on parent class '" + targetClassName + "'");
-    exit(EXIT_FAILURE);
   }
   return true;
 }

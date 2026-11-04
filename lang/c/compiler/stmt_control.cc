@@ -23,6 +23,7 @@
 #include "compiler/pass/bytecode_passes.h"
 
 #include "common/common.h"
+#include "common/diagnostic.h"
 #include "common/env_limits.h"
 #include "ops/ops_name.h"
 #include "native/native_class.h"
@@ -232,8 +233,8 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
   const auto &body = stmt->stmt.For.body;
 
   if (element->type != ExprType_Name) {
-    ReportError(parser_->filename(), stmt->lineStart, stmt->columnStart, "for loop element must be a variable name");
-    exit(EXIT_FAILURE);
+    frontend::RaiseFrontendFatal(parser_->filename(), stmt->lineStart, stmt->columnStart, 1,
+                                 "for loop element must be a variable name");
   }
   const auto &elemName = *element->expr.Name.identifier;
   const auto lineno = element->lineStart;
@@ -264,12 +265,11 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
     elemRouteExtern = true;
   } else if (elemSymbolIsNew) {
     if (CurrentCode().type == CodeFunction && OuterNameWasRead(elemName)) {
-      ReportError(parser_->filename(), lineno, element->columnStart,
-                  element->columnEnd > element->columnStart ? element->columnEnd - element->columnStart : 1,
-                  "for-in element '" + elemName + "' creates a local, but an outer '" + elemName +
-                    "' was read earlier in this scope; declare 'extern " + elemName +
-                    "' to write the outer variable (spec 6.7)");
-      exit(EXIT_FAILURE);
+      frontend::RaiseFrontendFatal(
+        parser_->filename(), lineno, element->columnStart,
+        element->columnEnd > element->columnStart ? element->columnEnd - element->columnStart : 1,
+        "for-in element '" + elemName + "' creates a local, but an outer '" + elemName +
+          "' was read earlier in this scope; declare 'extern " + elemName + "' to write the outer variable (spec 6.7)");
     }
     elemIndex = AddSymbol(elemName);
     CurrentCode().localDeclNames.insert(elemName);
@@ -277,10 +277,10 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
   } else if (IsSymbolConst(CurrentCodeIndex(), elemIndex)) {
     // The reused element slot is a const binding: every iteration stores into
     // it, which a const binding forbids (spec 3.4).
-    ReportError(parser_->filename(), lineno, element->columnStart,
-                element->columnEnd > element->columnStart ? element->columnEnd - element->columnStart : 1,
-                "cannot assign to constant '" + elemName + "'");
-    exit(EXIT_FAILURE);
+    frontend::RaiseFrontendFatal(
+      parser_->filename(), lineno, element->columnStart,
+      element->columnEnd > element->columnStart ? element->columnEnd - element->columnStart : 1,
+      "cannot assign to constant '" + elemName + "'");
   } else {
     // Reused non-const slot: the loop makes it a written local binding even
     // when the pool entry itself was only an attribute name string.
@@ -914,8 +914,8 @@ bool Compiler::CompileBreak(StmtConstPtr stmt) {
   // loop exit is still lexically inside them, so their protection must stay
   // armed for the code after the loop.
   if (pendingBreakJumps_.empty() || loopTryDepths_.empty() || pendingLoopCodeIndices_.back() != CurrentCodeIndex()) {
-    ReportError(parser_->filename(), stmt->lineStart, stmt->columnStart, "break statement not inside a loop");
-    exit(EXIT_FAILURE);
+    frontend::RaiseFrontendFatal(parser_->filename(), stmt->lineStart, stmt->columnStart, 1,
+                                 "break statement not inside a loop");
   }
   const size_t loopEntryDepth = loopTryDepths_.back();
   for (size_t ti = enclosingTries_.size(); ti-- > loopEntryDepth;) {
@@ -970,8 +970,8 @@ bool Compiler::CompileContinue(StmtConstPtr stmt) {
   // loop condition/increment is still lexically inside them, so their
   // protection must stay armed.
   if (pendingContinueJumps_.empty() || loopTryDepths_.empty() || pendingLoopCodeIndices_.back() != CurrentCodeIndex()) {
-    ReportError(parser_->filename(), stmt->lineStart, stmt->columnStart, "continue statement not inside a loop");
-    exit(EXIT_FAILURE);
+    frontend::RaiseFrontendFatal(parser_->filename(), stmt->lineStart, stmt->columnStart, 1,
+                                 "continue statement not inside a loop");
   }
   const size_t loopEntryDepth = loopTryDepths_.back();
   for (size_t ti = enclosingTries_.size(); ti-- > loopEntryDepth;) {
