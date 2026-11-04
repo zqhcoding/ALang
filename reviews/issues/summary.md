@@ -440,6 +440,7 @@
 | 189 | 协程运行时（spawn 协程完成语义 × 根帧派发 × 守卫交互） | 高 | **tofix**（2026-10-16 当轮修复 `b1d2051f`：切片以耗尽根壳（instsCount=0）顶置结束时按 DONE 完成并捕获返回值，删除重派发循环本体而非放宽 FrameCodeSane；park_swap 守卫 + chaos 在 stress+GC1 下转绿；二次 FA SLABDEAD 捕获的根因分类见 #191）2026-10-16 深挖定案：bust 帧为 spawn 协程的**根帧；**2026-10-28 专项实施落树待验收：完成判定统一 CoroutineStackExhausted（slice.cc 三出口点纳入根壳形态 depth1+CodeModule+instsCount=0，根壳永不进派发——零指令重派发窗口结构性消除），returnModuleToCaller 审计=recycle 命名空间分支仅 depth≥2 服务、根壳 depth1 不可达无行为差；新守卫 test_co_root_shell_complete（64 立即返回 spawn 结果/DONE + void 体）×默认+stress 双绿，park_swap_invariant rounds=40 维持绿）****（instsCount=0 设计约定）在函数帧返回后被派发——完成判定 `frameDepth_==0` 对 spawn 协程永不可达（根帧恒在）→ 0 指令重派发循环；增强转储定案（非 park 竞窗非误报）；两轮修复尝试（双形态豁免/零豁免）均撤销，定案方向 = 完成语义改 `frameDepth_<=1` + returnModuleToCaller 审计，待专项；复现率随机器负载 0-100%） | 根帧顶置被派发 → guard 受控 bust（防真实腐坏）；关联 SIGBUS 面（wait_chain stress） | 2026-10-16 | tests/coroutine/test_co_park_swap_invariant.al（RED 守卫）+ test_co_mn_chaos.al + 增强转储配方（issue 内） |
 | 257 | gc/并发（M:N worker 侧 cycle 候选筛查 CanBeCycleMember 无锁读 × 主线程 GcUnref/FreeObject 释放路径并发：screen→claim TOCTOU，Slab Free × 原子写 UAF 级第二报告） | 高 | **open（2026-11-03 蓝军 TSan 审计新立：A/B 确证窗口被本批 a2d19f0e/fa0a2b8f 候选快速路径放大——HEAD 4/4 rc=139 vs 基线 aba7f2a9 2/8；触发=channel_select_object_handoff（帧拆除×模块变量镜像覆写）；447210d1 关闭 claim 后 race，screen 读本身未覆盖）** | M:N 帧拆除×模块变量写并发应用可野读/野写；候选记账污染级联 #233 | 2026-11-03 | tests/coroutine/test_co_channel_select_object_handoff.al（TSan 直跑）；issue_257 |
 | 258 | vm/并发（TSan coroutine 全类目扫描残留竞争族三件：A=upvalue 关闭/读取并发、B=LangJitLoopTick 计数器 write/write、C=跨 worker 共享对象 attr 路径——A/B 确证全部先于本批） | 中高 | **open（2026-11-03 蓝军 TSan 审计新立：族 A test_co_anonymous_forms/timer_closure_capture、族 B test_co_introspection、族 C test_co_shared_object_race；基线同现=既有缺口非本批回归；族 C 待语言层承诺定案；另有 9 用例甄别为 TSan 慢化预算超时非竞争，与 #231 同型）** | 取消/返回×worker 读 upvalue、双 worker loop-tick 并写、共享实例 attr 并发——各按族定级 | 2026-11-03 | tests/coroutine/test_co_anonymous_forms.al 等（TSan 直跑）；issue_258 |
+| 259 | vm/gc（单线程 fs.listDir × re.search 递归交错腐坏 slab/容器状态） | 高 | **open（2026-11-04 下游验证新立：HEAD `770a61de` 已落 RED 复现；freeloop 单元套件 4 个 grep/tools 测试稳定崩，dump 早于 logging 改动）** | 递归 walk 中 listDir+search 交错 ~50-60 次后 SIGSEGV/SIGBUS；三面首触=分配期 SlabAllocator::Alloc / walk 期 VM::HandleListMethod 野指针 / 下游 teardown SlabAllocator::Free→GcCollector::FreeObject→VM::~VM；`gc rounds: none`、`recent frees: none` | 2026-11-04 | tests/gc/test_gc_listdir_search_interleave_churn.al（RED）+ freeloop test_tools_basics/test_tools_grep_cap/test_tools_grep_window/test_grep_walker_limits；issue_259 |
 
 ## 阶段 8 蓝军审计与验收（2026-10-10）
 
@@ -572,3 +573,7 @@
 - **#257**（高）：M:N worker 侧 cycle 候选筛查与本批候选快速路径窗口放大（TSan A/B：HEAD 4/4 vs 基线 2/8，Slab Free × 原子写 UAF 级）。
 - **#258**（中高）：TSan 扫描残留竞争族三件（upvalue 关闭/读取、LangJitLoopTick 计数器、共享对象 attr——A/B 确证先于本批；族 C 待语言层承诺定案）。
 - **协议教训**：套件 runner 不回收测试 stderr——TSan 报告在套件日志恒计 0，竞争甄别必须直跑捕获；已记入 #258 甄别节。
+
+## 后续新立（2026-11-04）
+
+- **#259**（高）：单线程 `fs.listDir` × `re.search` 递归交错腐坏 slab/容器状态。HEAD `770a61de` 已落 RED 复现；下游 freeloop 4 个 grep/tools 用例稳定崩（teardown 面），dump 早于 logging 改动。单线程隔离矩阵：walk-only / search-only / flat-search 均存活，只有 listDir+search 跨递归帧交错必崩；`gc rounds: none`。详见 `issue_259_listdir_search_slab_corruption_20261104.md`。
