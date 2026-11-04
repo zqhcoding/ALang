@@ -18,6 +18,14 @@
 #include <unordered_map>
 #include <vector>
 
+#ifdef _WIN32
+// windows.h defines GetObject as the wingdi macro GetObjectA/W; the Slot
+// object accessor below shares the name and would be silently mangled.
+#if defined(GetObject)
+#undef GetObject
+#endif
+#endif
+
 namespace fs = std::filesystem;
 
 namespace lang {

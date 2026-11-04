@@ -27,6 +27,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 #else
+#include <windows.h>
 #include <io.h>
 // fd-0 shims carried from the vm.cc preamble (the sync stdin reader and the
 // readiness callback are shared between the POSIX and Windows arms).
