@@ -1960,6 +1960,47 @@ void TraceCompiler::CompileLoadSubscriptFloat(const IrNode &node, IrRef result) 
 // intern-pool char pointer, or null -> side exit. The result is a BARE
 // GcString pointer; stores of this ref build a kTagInternedString slot
 // without refcount adoption (see CompileStoreLocal's borrow branch).
+// Stack-slot offset of a caller-saved register inside the 9-push save block
+// that the runtime-helper call sequences build (RAX pushed first = highest
+// address). `scratch` is the per-ABI reserved frame above the pushes (Win64
+// shadow space 0x28, SysV alignment 8). Returns -1 for callee-saved registers,
+// which stay live in the register across the call.
+static int32_t PushedRegSlotOffset(X86Emitter::Reg reg, int32_t scratch) {
+  int32_t idx;
+  switch (reg) {
+    case X86Emitter::RAX:
+      idx = 8;
+      break;
+    case X86Emitter::RCX:
+      idx = 7;
+      break;
+    case X86Emitter::RDX:
+      idx = 6;
+      break;
+    case X86Emitter::RSI:
+      idx = 5;
+      break;
+    case X86Emitter::RDI:
+      idx = 4;
+      break;
+    case X86Emitter::R8:
+      idx = 3;
+      break;
+    case X86Emitter::R9:
+      idx = 2;
+      break;
+    case X86Emitter::R10:
+      idx = 1;
+      break;
+    case X86Emitter::R11:
+      idx = 0;
+      break;
+    default:
+      return -1;  // callee-saved: still live in the register
+  }
+  return scratch + idx * 8;
+}
+
 void TraceCompiler::CompileLoadSubscriptString(const IrNode &node, IrRef result) {
   X86Emitter::Reg entityReg = GetGpReg(node.operandA);
   X86Emitter::Reg indexReg = GetGpReg(node.operandB);
@@ -1980,42 +2021,7 @@ void TraceCompiler::CompileLoadSubscriptString(const IrNode &node, IrRef result)
   // (same discipline as CompileCallMethodRuntime) so clobbering during arg
   // setup cannot corrupt them. Push order RAX..R11 puts RAX at the highest
   // address; entityReg/indexReg map to their slot offsets below.
-  auto PushSlotOff = [](X86Emitter::Reg reg) -> int32_t {
-    int32_t idx;
-    switch (reg) {
-      case X86Emitter::RAX:
-        idx = 8;
-        break;
-      case X86Emitter::RCX:
-        idx = 7;
-        break;
-      case X86Emitter::RDX:
-        idx = 6;
-        break;
-      case X86Emitter::RSI:
-        idx = 5;
-        break;
-      case X86Emitter::RDI:
-        idx = 4;
-        break;
-      case X86Emitter::R8:
-        idx = 3;
-        break;
-      case X86Emitter::R9:
-        idx = 2;
-        break;
-      case X86Emitter::R10:
-        idx = 1;
-        break;
-      case X86Emitter::R11:
-        idx = 0;
-        break;
-      default:
-        idx = -1;
-        break;  // callee-saved: still live in the register
-    }
-    return idx < 0 ? -1 : 0x28 + idx * 8;
-  };
+  auto PushSlotOff = [](X86Emitter::Reg reg) -> int32_t { return PushedRegSlotOffset(reg, 0x28); };
   int32_t entityOff = PushSlotOff(entityReg);
   int32_t indexOff = PushSlotOff(indexReg);
 #ifdef _WIN32
@@ -2096,16 +2102,48 @@ void TraceCompiler::CompileLoadSubscriptDict(const IrNode &node, IrRef result) {
 #endif
 #ifdef _WIN32
   emitter_.EmitSubRegImm32(X86Emitter::RSP, 0x28);
-  emitter_.EmitMovRegReg(X86Emitter::RCX, entityReg);
-  emitter_.EmitMovRegReg(X86Emitter::RDX, indexReg);
+#else
+  emitter_.EmitSubRegImm32(X86Emitter::RSP, 8);
+#endif
+  // Stage the args from the push slots (see CompileLoadSubscriptString):
+  // when the index source lives in the register a previous arg mov writes
+  // (RCX/RDX on Win64, RDI/RSI on SysV), the direct register read would
+  // observe the clobbered value - on Win64's smaller pool this hit for real
+  // and stored/loaded with the entity pointer in place of the index.
+  const int32_t loadScratch =
+#ifdef _WIN32
+    0x28;
+#else
+    8;
+#endif
+  int32_t entityOff = PushedRegSlotOffset(entityReg, loadScratch);
+  int32_t indexOff = PushedRegSlotOffset(indexReg, loadScratch);
+#ifdef _WIN32
+  if (entityOff >= 0) {
+    emitter_.EmitMovRegMem(X86Emitter::RCX, X86Emitter::RSP, entityOff);
+  } else {
+    emitter_.EmitMovRegReg(X86Emitter::RCX, entityReg);
+  }
+  if (indexOff >= 0) {
+    emitter_.EmitMovRegMem(X86Emitter::RDX, X86Emitter::RSP, indexOff);
+  } else {
+    emitter_.EmitMovRegReg(X86Emitter::RDX, indexReg);
+  }
   emitter_.EmitLeaRegRegImm8(X86Emitter::R8, X86Emitter::RSP, 0x20);
   emitter_.EmitMovRegImm64(X86Emitter::RAX, reinterpret_cast<uint64_t>(JitLoadSubscriptDict));
   emitter_.EmitCallReg(X86Emitter::RAX);
   EmitCmpDwordMemImm(X86Emitter::RSP, 0x20, 0);
 #else
-  emitter_.EmitSubRegImm32(X86Emitter::RSP, 8);
-  emitter_.EmitMovRegReg(X86Emitter::RDI, entityReg);
-  emitter_.EmitMovRegReg(X86Emitter::RSI, indexReg);
+  if (entityOff >= 0) {
+    emitter_.EmitMovRegMem(X86Emitter::RDI, X86Emitter::RSP, entityOff);
+  } else {
+    emitter_.EmitMovRegReg(X86Emitter::RDI, entityReg);
+  }
+  if (indexOff >= 0) {
+    emitter_.EmitMovRegMem(X86Emitter::RSI, X86Emitter::RSP, indexOff);
+  } else {
+    emitter_.EmitMovRegReg(X86Emitter::RSI, indexReg);
+  }
   emitter_.EmitLeaRegRegImm8(X86Emitter::RDX, X86Emitter::RSP, 0);
   emitter_.EmitMovRegImm64(X86Emitter::RAX, reinterpret_cast<uint64_t>(JitLoadSubscriptDict));
   emitter_.EmitCallReg(X86Emitter::RAX);
@@ -2170,20 +2208,57 @@ void TraceCompiler::CompileStoreSubscriptDict(const IrNode &node) {
 #else
   exitStackFixup_[node.exitId] = 9 * 8 + 8;
 #endif
+  // Stage the args from the push slots (see CompileLoadSubscriptDict): the
+  // entity mov would clobber a key/value source living in RCX/RDX (Win64)
+  // or RDI/RSI (SysV) before their mov reads it.
 #ifdef _WIN32
   emitter_.EmitSubRegImm32(X86Emitter::RSP, 0x28);
-  emitter_.EmitMovRegReg(X86Emitter::RCX, entityReg);
-  emitter_.EmitMovRegReg(X86Emitter::RDX, keyReg);
-  emitter_.EmitMovRegReg(X86Emitter::R8, valueReg);
+  {
+    int32_t entityOff = PushedRegSlotOffset(entityReg, 0x28);
+    int32_t keyOff = PushedRegSlotOffset(keyReg, 0x28);
+    int32_t valueOff = PushedRegSlotOffset(valueReg, 0x28);
+    if (entityOff >= 0) {
+      emitter_.EmitMovRegMem(X86Emitter::RCX, X86Emitter::RSP, entityOff);
+    } else {
+      emitter_.EmitMovRegReg(X86Emitter::RCX, entityReg);
+    }
+    if (keyOff >= 0) {
+      emitter_.EmitMovRegMem(X86Emitter::RDX, X86Emitter::RSP, keyOff);
+    } else {
+      emitter_.EmitMovRegReg(X86Emitter::RDX, keyReg);
+    }
+    if (valueOff >= 0) {
+      emitter_.EmitMovRegMem(X86Emitter::R8, X86Emitter::RSP, valueOff);
+    } else {
+      emitter_.EmitMovRegReg(X86Emitter::R8, valueReg);
+    }
+  }
   emitter_.EmitLeaRegRegImm8(X86Emitter::R9, X86Emitter::RSP, 0x20);
   emitter_.EmitMovRegImm64(X86Emitter::RAX, reinterpret_cast<uint64_t>(JitStoreSubscriptDict));
   emitter_.EmitCallReg(X86Emitter::RAX);
   EmitCmpDwordMemImm(X86Emitter::RSP, 0x20, 0);
 #else
   emitter_.EmitSubRegImm32(X86Emitter::RSP, 8);
-  emitter_.EmitMovRegReg(X86Emitter::RDI, entityReg);
-  emitter_.EmitMovRegReg(X86Emitter::RSI, keyReg);
-  emitter_.EmitMovRegReg(X86Emitter::RDX, valueReg);
+  {
+    int32_t entityOff = PushedRegSlotOffset(entityReg, 8);
+    int32_t keyOff = PushedRegSlotOffset(keyReg, 8);
+    int32_t valueOff = PushedRegSlotOffset(valueReg, 8);
+    if (entityOff >= 0) {
+      emitter_.EmitMovRegMem(X86Emitter::RDI, X86Emitter::RSP, entityOff);
+    } else {
+      emitter_.EmitMovRegReg(X86Emitter::RDI, entityReg);
+    }
+    if (keyOff >= 0) {
+      emitter_.EmitMovRegMem(X86Emitter::RSI, X86Emitter::RSP, keyOff);
+    } else {
+      emitter_.EmitMovRegReg(X86Emitter::RSI, keyReg);
+    }
+    if (valueOff >= 0) {
+      emitter_.EmitMovRegMem(X86Emitter::RDX, X86Emitter::RSP, valueOff);
+    } else {
+      emitter_.EmitMovRegReg(X86Emitter::RDX, valueReg);
+    }
+  }
   emitter_.EmitLeaRegRegImm8(X86Emitter::RCX, X86Emitter::RSP, 0);
   emitter_.EmitMovRegImm64(X86Emitter::RAX, reinterpret_cast<uint64_t>(JitStoreSubscriptDict));
   emitter_.EmitCallReg(X86Emitter::RAX);
