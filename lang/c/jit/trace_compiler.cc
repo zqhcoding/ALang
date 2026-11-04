@@ -544,6 +544,12 @@ void TraceCompiler::EmitLoopTickSlowPath(size_t loopBodyStart) {
   emitter_.EmitPopReg(X86Emitter::RCX);
   emitter_.EmitPopReg(X86Emitter::RAX);
 #endif
+  // The yield decision is the helper's return value in R11 (RAX is restored
+  // from the saved slot below the pops). Nothing between the call and here
+  // preserves the flags the Jcc consumes - the stack adjust's ADD leaves
+  // ZF=0, making the branch unconditionally taken - so test the result
+  // explicitly (arm64 does EmitCmpRegImm(X17,0) before its Bcond).
+  emitter_.EmitTestRegReg(X86Emitter::R11, X86Emitter::R11);
   loopTickSlowJnePatchOffset_ = emitter_.CurrentOffset() + 2;
   emitter_.EmitJcc(0x05, 0);  // JNE -> yield stub (patched in Compile)
   // No yield: the helper already reset the counter; re-run the check, which
@@ -1470,6 +1476,16 @@ void TraceCompiler::CompileGuardCmp(const IrNode &node) {
     X86Emitter::XmmReg srcA = GetXmmReg(node.operandA);
     X86Emitter::XmmReg srcB = GetXmmReg(node.operandB);
     emitter_.EmitUcomisdXmmXmm(srcA, srcB);
+  } else if (node.operandA.type == IR_PTR || node.operandA.type == IR_BOOL) {
+    // Interned-pointer equality guards (the string-subscript guard family
+    // compares interned char/const-string pointers) and bool compares: full
+    // 64-bit GP compare, mirroring the arm64 backend's
+    // IR_INT || IR_BOOL || IR_PTR handling. Without a real compare the Jcc
+    // below reads whatever flags the preceding instructions left behind and
+    // the guard never (or always) fires - silent wrong values.
+    X86Emitter::Reg srcA = GetGpReg(node.operandA);
+    X86Emitter::Reg srcB = GetGpReg(node.operandB);
+    emitter_.EmitCmpRegReg(srcA, srcB);
   }
 
   size_t patchOffset = emitter_.CurrentOffset() + 2;
@@ -2120,7 +2136,17 @@ void TraceCompiler::CompileLoadSubscriptDict(const IrNode &node, IrRef result) {
   emitter_.EmitPopReg(X86Emitter::RAX);
 
   X86Emitter::Reg resultReg = AllocGpReg(result);
+#ifdef _WIN32
+  // The helper stages the 64-bit result at [rsp+0] of the pre-teardown
+  // frame (the status dword lives at [rsp+0x20]); after the 0x28 release
+  // and the nine pops that slot sits at rsp-112. rsp-80 is the STATUS slot
+  // - reading it there returned the zero status plus stale bytes as the
+  // loaded value (silent wrong ints on Win64). The SysV frame stages both
+  // at [rsp+0], so rsp-80 is correct there.
+  emitter_.EmitMovRegMem(resultReg, X86Emitter::RSP, -112);
+#else
   emitter_.EmitMovRegMem(resultReg, X86Emitter::RSP, -80);
+#endif
 }
 
 // Dict subscript store via the runtime helper (may rehash inside the
