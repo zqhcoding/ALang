@@ -27,13 +27,13 @@ tests/SPEC/<chapter>_<name>/<section>_<name>/<subsection>_<name>/test_<purpose>.
 
 ## Coverage Map
 
-Counts are `test_*.al` files per chapter directory (refreshed 2026-11-02 after the
-spec restructure into the 5-part / 24-chapter layout).
+Counts are `test_*.al` files per chapter directory (refreshed 2026-11-04 after the
+spec restructure into the 5-part / 25-chapter layout).
 
 | Spec Chapter | Test Directory | Files | Notes |
 |---|---|---|---|
 | Part 1 — 语言核心 | | | |
-| 1 — 注释 | 1_comments/ | 4 | |
+| 1 — 注释 | 1_comments/ | 6 | 3_doc_comment covers §1.3 (semantics-free doc comments, attachment shapes) |
 | 2 — 字面量 | 2_literals/ | 6 | |
 | 3 — 变量与类型 | 3_variables/ | 12 | 3.5 const (was 3.4.1) → 5_const/; 3.6 void / 3.7 参数化注解 / 3.8 类型推断 migrated from old 18.2/18.4/18.5 |
 | 4 — 运算符与表达式 | 4_operators/ | 32 | 4.10 运算符优先级 (old ch15) → 10_precedence/; 4.11 符号速查表 is reference tables (non-testable) |
@@ -53,6 +53,7 @@ spec restructure into the 5-part / 24-chapter layout).
 | 16 — 标准库模块 | 16_stdlib_modules/ | 44 | dirs numbered per 16.1-16.18 (1_conventions … 17_codec, 18_logging); signal (16.16) covered by tests/signal/ |
 | Part 4 — 工具与运行时 | | | |
 | 17 — CLI 与运行方式 | 17_cli/ | 2 | main options test covers 17.1-17.5 (old ch25); 6_shebang ↔ 17.6 (old 17.3) |
+| 24 — 语言服务（als） | 24_language_server/ | 1 | 1_check covers the §24.1 --check contract; formatter red lines are guarded in tests/lsp + tests/ut/lsp |
 | 18 — 环境变量 | 18_env_vars/ | 1 | one test covers 18.1/18.2/18.5/18.6; AL_LOG_* (18.4) covered by C++ UT tests/ut/log/; AL_VM_WATCHDOG (18.3.1) not mirrored |
 | 19 — 实现架构 | 19_runtime/ | 1 | 7_bytecode_cache/ covers 19.7 (old ch20); rest is non-testable implementation detail, JIT (19.6) covered by tests/jit/ |
 | 20 — 原生模块开发（C API） | — | 0 | covered by tests/native_module/ + 16_stdlib_modules/ |

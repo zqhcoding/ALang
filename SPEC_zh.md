@@ -63,8 +63,8 @@ ALang 是一门**字节码解释型 + JIT 即时编译**编程语言，支持函
 | 第一部分 · 语言核心 | 1 注释 · 2 字面量 · 3 变量与类型 · 4 运算符与表达式 · 5 控制流 · 6 函数 · 7 类 · 8 异常与错误处理 |
 | 第二部分 · 程序组织 | 9 列表 · 10 字符串 · 11 字典 · 12 集合 · 13 模块与包 · 14 协程与并发 |
 | 第三部分 · 标准库 | 15 内置函数 · 16 标准库模块 |
-| 第四部分 · 工具与运行时 | 17 CLI 与运行方式 · 18 环境变量 · 19 实现架构 · 20 原生模块开发 |
-| 第五部分 · 参考与附录 | 21 语法速查 · 22 命名约定 · 23 附录：完整示例 · 24 版本信息 |
+| 第四部分 · 工具与运行时 | 17 CLI 与运行方式 · 18 环境变量 · 19 实现架构 · 20 原生模块开发 · 24 语言服务（als） |
+| 第五部分 · 参考与附录 | 21 语法速查 · 22 命名约定 · 23 附录：完整示例 · 25 版本信息 |
 
 ---
 
@@ -173,6 +173,32 @@ for i : arr {
 - 内容全部被词法分析器忽略，不产生任何 Token（与 `/* */` 同理）
 - 适合临时禁用大段代码，或作为多行注释使用
 - 三引号注释与字符串字面量 `''`（空字符串）不冲突：仅当连续三个相同引号时才触发
+
+### 1.3 文档注释
+
+**文档注释**是紧贴声明上方的一段连续 `#` 单行注释块。它对解释器完全是普通注释
+（不改变任何语义）；工具链（als 语言服务的 hover 与补全）把它识别为该声明的文档
+并对外提供。
+
+```al
+# 计算两个数的和。
+# 参数：
+#   a - 左操作数
+#   b - 右操作数
+# 返回：a + b
+function add(a, b) {
+    return a + b
+}
+
+# 最大重试次数
+const kMaxRetry = 3
+```
+
+**识别规则：**
+- 注释块与声明之间不允许出现空行（出现空行则视为独立注释块，不附着于声明）
+- 文档注释块附着于紧随其后的第一个声明（函数、类、图、`const`/变量声明、类成员）
+- 块内每行去掉前导 `#` 与一个可选空白后按原样拼接为文档文本
+- 文档注释不参与编译产物，不影响运行行为，仅在工具链元数据中出现
 
 ---
 
@@ -16460,7 +16486,56 @@ result = math.factorial(5)
 import config(environment="production")
 <: %"Environment: {config.environment}\n"
 ```
-## 24. 版本信息
+## 24. 语言服务（als）
+
+`als` 是 ALang 官方语言服务器（clangd 的 ALang 等价物）。它与解释器共用同一前端
+（lexer/parser/compiler），诊断语义同源；对外采用 LSP 3.17 over stdio，任何 LSP
+客户端均可连接。
+
+### 24.1 命令行形态
+
+| 命令 | 行为 |
+|---|---|
+| `als` | 启动语言服务器（stdin/stdout 上的 LSP JSON-RPC）；stdin 为 TTY 时打印提示并退出 |
+| `als --check <file>` | 单文件诊断：输出 JSON 诊断数组，退出码 0/1（有错误为 1）；`--semantic` 追加编译级诊断 |
+| `als --gen-stubs --out <dir>` | 生成桩/清单文件（modules.json / stdlib.json / intrinsics.json / builtins.json） |
+| `als --version` | 版本号 |
+
+`--check` 的诊断对象字段：`file`、`line`（1-based）、`col`（1-based）、`len`（字节）、
+`severity`（`error`/`warning`）、`message`。语法级诊断启用语句级错误恢复：单文件
+报告多条诊断（上限 50 条），第一条之后的语句错误不再互相遮蔽。
+
+### 24.2 能力矩阵
+
+- 文本同步：全量（`TextDocumentSyncKind.Full`）
+- 诊断：`publishDiagnostics`（解析级，随 `--semantic` 语义扩展）
+- 大纲/符号：`documentSymbol`（层级）、`workspace/symbol`
+- 折叠：`foldingRange`（块级）
+- 选区：`selectionRange`（AST 节点链）
+- 语义着色：`semanticTokens/full`（词法级：keyword/operator/comment/string/number）
+- 格式化：`documentFormattingProvider`、`documentRangeFormattingProvider`
+- 位置编码：`positionEncodings` 协商，优先 `utf-8`（字节列直通），回退 `utf-16`
+
+### 24.3 格式化规则
+
+als 格式化器是保留注释的 token 级格式化器，规则固定：
+
+- 4 空格缩进；`{` 保留在头部同行；多行块的 `}` 独占一行，`} else {` / `} elif ... {` 保持同行
+- 二元运算符两侧各一空格；逗号后一空格；`(`/`[` 紧贴调用目标；一元运算符紧贴操作数
+- 切片冒号紧凑（`s[1:3]`）；其余冒号两侧空格（`x : int`、`a ? b : c`）
+- 注释内容与空行原样保留；不重排长行；不做引号归一（字符串按原文切片回放）
+- 源码中写在同一行的块（`if x { return 1 }`）保持单行
+- **红线**：格式化幂等（对输出再格式化结果不变）；注释保留
+
+### 24.4 工具链测试
+
+als 的一致性测试位于 `tests/lsp/`（真实 stdio 拉起 als 的 ALang 脚本化 JSON-RPC
+断言）与 `tests/ut/lsp/`（JSON-RPC 分帧、格式化幂等的 C++ 单元测试）；前端复用层
+（`Frontend::Parse`）的测试位于 `tests/ut/frontend/`。
+
+---
+
+## 25. 版本信息
 
 - **语言版本**: v0.1（构建脚本 `build.sh` 注入 `LANG_VERSION`；CMake `project` 版本 1.0 不驱动语言版本号）
 - **实现能力与限制**：支持 Trace-based JIT（x86-64 与 ARM64 双后端，含 Apple Silicon W^X、Windows Win64 ABI），覆盖整数/浮点算术、对象属性、方法内联、类初始化缓存等优化。支持 `co`/`yield`/`waitGroup` 协程与 socket/http/fs/os/time 等 I/O 集成。标准库提供 re/socket/http/math/array/fs/path/time/os/json/pty/sys/debug 模块（原生）与 logging 模块（ALang 源码）。限制：模块循环导入不支持；JIT 不支持字符串操作、异常处理、dict/set 操作、多重继承属性重映射等（详见 §19.6.8）。

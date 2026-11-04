@@ -62,8 +62,8 @@ Identifiers (variable, function, class, and module names) must follow these rule
 | Part 1 · Language Core | 1 Comments · 2 Literals · 3 Variables and Types · 4 Operators and Expressions · 5 Control Flow · 6 Functions · 7 Classes · 8 Exceptions and Errors |
 | Part 2 · Program Organization | 9 Lists · 10 Strings · 11 Dicts · 12 Sets · 13 Modules and Packages · 14 Coroutines and Concurrency |
 | Part 3 · Standard Library | 15 Built-in Functions · 16 Standard Library Modules |
-| Part 4 · Tooling and Runtime | 17 CLI and Execution Modes · 18 Environment Variables · 19 Implementation Architecture · 20 Native Module Development |
-| Part 5 · Reference and Appendix | 21 Syntax Reference · 22 Naming Conventions · 23 Appendix: Full Examples · 24 Version Information |
+| Part 4 · Tooling and Runtime | 17 CLI and Execution Modes · 18 Environment Variables · 19 Implementation Architecture · 20 Native Module Development · 24 Language Server (als) |
+| Part 5 · Reference and Appendix | 21 Syntax Reference · 22 Naming Conventions · 23 Appendix: Full Examples · 25 Version Information |
 
 ---
 
@@ -172,6 +172,38 @@ for i : arr {
 - The content is entirely ignored by the lexer and produces no tokens (same as `/* */`)
 - Suitable for temporarily disabling large blocks of code or as multi-line comments
 - Triple quotes do not conflict with the empty string literal `''`: only three consecutive identical quotes trigger a block comment
+
+### 1.3 Documentation Comments
+
+A **documentation comment** is a run of consecutive `#` single-line comments
+directly above a declaration. To the interpreter it is an ordinary comment
+(no semantic effect); tooling (the als language server's hover and
+completion) recognizes it as the declaration's documentation and surfaces
+it.
+
+```al
+# Compute the sum of two numbers.
+# Parameters:
+#   a - left operand
+#   b - right operand
+# Returns: a + b
+function add(a, b) {
+    return a + b
+}
+
+# Maximum retry count
+const kMaxRetry = 3
+```
+
+**Recognition rules:**
+- No blank line between the comment run and the declaration (a blank line
+  makes it a standalone comment run, not attached documentation)
+- The run attaches to the first declaration that follows (function, class,
+  graph, `const`/variable declaration, class member)
+- Each line's text is taken verbatim after stripping the leading `#` and one
+  optional whitespace character
+- Documentation comments never reach compiled artifacts and never affect
+  runtime behavior; they exist only as tooling metadata
 
 ---
 
@@ -16229,7 +16261,69 @@ result = math.factorial(5)
 import config(environment="production")
 <: %"Environment: {config.environment}\n"
 ```
-## 24. Version Information
+## 24. Language Server (als)
+
+`als` is the official ALang language server (the ALang equivalent of
+clangd). It shares the interpreter's frontend (lexer/parser/compiler), so
+diagnostics are semantically identical; it speaks LSP 3.17 over stdio and
+works with any LSP client.
+
+### 24.1 Command-Line Forms
+
+| Command | Behaviour |
+|---|---|
+| `als` | Run the language server (LSP JSON-RPC over stdin/stdout); prints a hint and exits when stdin is a TTY |
+| `als --check <file>` | One-shot diagnostics: prints a JSON array of diagnostics, exit code 0/1 (1 when errors); `--semantic` adds compiler-level diagnostics |
+| `als --gen-stubs --out <dir>` | Generate stub/manifest files (modules.json / stdlib.json / intrinsics.json / builtins.json) |
+| `als --version` | Print the version |
+
+`--check` diagnostic object fields: `file`, `line` (1-based), `col`
+(1-based), `len` (bytes), `severity` (`error`/`warning`), `message`.
+Syntax-level diagnostics use statement-level error recovery: one file
+reports multiple diagnostics (capped at 50), so later statement errors are
+no longer hidden by the first one.
+
+### 24.2 Capability Matrix
+
+- Text sync: full (`TextDocumentSyncKind.Full`)
+- Diagnostics: `publishDiagnostics` (parse level; `--semantic` extends to compile level)
+- Outline/symbols: `documentSymbol` (hierarchical), `workspace/symbol`
+- Folding: `foldingRange` (block level)
+- Selection: `selectionRange` (AST node chains)
+- Semantic highlighting: `semanticTokens/full` (lexical: keyword/operator/comment/string/number)
+- Formatting: `documentFormattingProvider`, `documentRangeFormattingProvider`
+- Position encoding: negotiated via `positionEncodings`; `utf-8` preferred
+  (byte columns pass through), `utf-16` fallback
+
+### 24.3 Formatting Rules
+
+The als formatter is a comment-preserving token-level formatter with fixed
+rules:
+
+- 4-space indent; `{` stays on its header line; a multi-line block's `}`
+  gets its own line, `} else {` / `} elif ... {` stay on one line
+- One space around binary operators; one space after commas; `(`/`[` hug
+  their call target; unary operators hug their operand
+- Slice colons stay compact (`s[1:3]`); all other colons are spaced
+  (`x : int`, `a ? b : c`)
+- Comment content and blank lines are preserved verbatim; long lines are
+  never re-wrapped; no quote normalization (string literals re-emit their
+  original source slices)
+- Blocks written on one source line (`if x { return 1 }`) stay single-line
+- **Red lines**: formatting is idempotent (formatting its own output
+  changes nothing); comments are preserved
+
+### 24.4 Tooling Tests
+
+als consistency tests live in `tests/lsp/` (ALang scripts driving the real
+als over stdio with scripted JSON-RPC assertions) and `tests/ut/lsp/`
+(C++ unit tests for JSON-RPC framing and formatter idempotency); the
+reusable frontend layer (`Frontend::Parse`) is covered by
+`tests/ut/frontend/`.
+
+---
+
+## 25. Version Information
 
 - **Language version**: v0.1 (injected as `LANG_VERSION` by the build script `build.sh`; the CMake `project` version 1.0 does not drive the language version)
 - **Capabilities and limitations**: a trace-based JIT (x86-64 and ARM64 backends, including Apple Silicon W^X and the Windows Win64 ABI) covering int/float arithmetic, object attributes, method inlining, class-init caching, and related optimizations. `co`/`yield`/`waitGroup` coroutines integrate with socket/http/fs/os/time I/O. The standard library provides the native re/socket/http/math/array/fs/path/time/os/json/pty/sys/debug modules and the ALang-source logging module. Limitations: circular imports are unsupported; the JIT does not support string operations, exception handling, dict/set operations, multiple-inheritance attribute remapping, etc. (details in §19.6.8).
