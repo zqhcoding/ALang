@@ -51,3 +51,9 @@ output/bin/al -j=disable tests/jit/test_str_subscript_trace.al         # rc=0（
 ## 证据
 
 - 数值探针输出（sumZ=41 vs 4000）内嵌本单；raw 输出为临时文件不入树。
+
+## 追加面（2026-11-04 w2 矩阵）
+
+- **同族第二张**：`jit/test_subscript_dict_trace.al`（dict-subscript trace，`3b095e87`）在 w2（x86-64 MSVC）三模式全败：`AssertionError: per-window sum 0,2,..,38 = 380`（grand 总和错值，静默）；同一测试在 ub（x86-64 gcc）与本机（arm64）均绿——同一 x86-64 家族在不同工具链下表现分叉，指向 arch 相关编码错误叠加工具链优化差异。
+- **矩阵上下文噪声注记**：`jit/test_if_else_trace.al` 在 w2 矩阵三模式报红但直跑 PASS（`ifelse-trace-ok`）——矩阵上下文抖动，非本族稳态失败；甄别时以直跑为准。
+- 嫌疑面收敛：#260 主案（str 下标 else 比较）+ 本追加（dict 下标累加）均为「下标 trace 家族 × x86 后端」，与 `c3530a21`（char borrow slot）/`0274438b`/`3b095e87` 的 x86 编码相关；建议红方以 x86 汇编对照 arm64 排查同形状的槽位分配与旗标读取。
