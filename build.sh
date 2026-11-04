@@ -341,6 +341,11 @@ collect_to_dir() {
   # Copy al binary
   cp "${BUILD_DIR}/lang/al" "${target_dir}/bin/al"
 
+  # als language server (docs/design/als.md): bin/als next to ../lib
+  if [ -f "${BUILD_DIR}/lang/als" ]; then
+    cp "${BUILD_DIR}/lang/als" "${target_dir}/bin/als"
+  fi
+
   # Copy native modules (alphabetical) + libhv dependency
   cp "${BUILD_DIR}/modules/array/libarray${SHARED_LIB_EXT}" "${target_dir}/lib/libarray${SHARED_LIB_EXT}"
   cp "${BUILD_DIR}/modules/codec/libcodec${SHARED_LIB_EXT}" "${target_dir}/lib/libcodec${SHARED_LIB_EXT}"

@@ -74,7 +74,7 @@ $categories = @(
     "string", "class", "class/cross_module_import", "logging", "module",
     "fs", "time", "os", "json", "math", "sys", "signal", "debug", "path",
     "io", "exception", "graph", "error", "integration", "cache", "void", "builtin", "repl",
-    "coroutine", "socket", "http", "pty", "gc", "re", "error_lineno", "jit", "native",
+    "coroutine", "socket", "http", "pty", "gc", "re", "lsp", "error_lineno", "jit", "native",
     "native_module", "module_dedup", "watchdog", "fuzz"
 )
 
@@ -895,7 +895,7 @@ function RunTestRound {
                     if ($needsLangObj) {
                         # Compile every language runtime .cc into this UT binary.
                         $langSrcs = Get-ChildItem -Path (Join-Path $projectRoot "lang") -Recurse -Filter "*.cc" |
-                            Where-Object { $_.FullName -notmatch 'CMakeFiles|\\cli\\|\\api\\' }
+                            Where-Object { $_.FullName -notmatch 'CMakeFiles|\\cli\\|\\api\\|\\lsp\\main\.cc' }
                         # cl's /Fo dir mode names each .obj after the source
                         # basename, so duplicate basenames (e.g. compiler/pass/
                         # pass.cc vs ir/pass/pass.cc) silently overwrite each
@@ -988,7 +988,7 @@ function RunTestRound {
                     # (lang/CMakeLists.txt): MSVC defaults the main thread to 1MB and
                     # the parse-depth UT's 1000-level recursive descent overflows
                     # before the AL_PARSE_DEPTH counter can report a clean error.
-                    $clCmd = "cl.exe /nologo /std:c++20 /O2 /EHsc /Zc:preprocessor /DNOMINMAX /wd4819 /wd4996 /wd4146 /wd4101 /wd4267 /wd4244 /wd4018 /wd4068 $objDirArg /Fe`"$outBin`" /I`"$vmDir`" /I`"$projectRoot\lang`" /I`"$projectRoot\lang\c`" /I`"$projectRoot\lang\c\compiler`" /I`"$projectRoot\lang\ir`" /I`"$projectRoot\lang\rt`" $srcArgs /link ws2_32.lib /STACK:8388608"
+                    $clCmd = "cl.exe /nologo /std:c++20 /O2 /EHsc /Zc:preprocessor /DNOMINMAX /wd4819 /wd4996 /wd4146 /wd4101 /wd4267 /wd4244 /wd4018 /wd4068 $objDirArg /Fe`"$outBin`" /I`"$vmDir`" /I`"$projectRoot\lang`" /I`"$projectRoot\lang\c`" /I`"$projectRoot\lang\c\compiler`" /I`"$projectRoot\lang\ir`" /I`"$projectRoot\lang\rt`" /I`"$projectRoot\modules\json\cjson-src`" $srcArgs /link ws2_32.lib /STACK:8388608"
                     if ($script:vcvarsBatch) {
                         $clCmd = "call `"$($script:vcvarsBatch)`" >nul 2>&1 && $clCmd"
                     }

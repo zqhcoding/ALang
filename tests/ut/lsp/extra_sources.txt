@@ -1,0 +1,16 @@
+# tests/ut/lsp needs the lexer (format lexing), the position table, the
+# diagnostic sink, the JSON-RPC framing layer and the vendored cJSON.
+# Paths are relative to the project root.
+lang/common/diagnostic.cc
+lang/lsp/position.cc
+lang/c/lexer/lexer.cc
+lang/c/lexer/keyword.cc
+lang/c/lexer/operator.cc
+lang/c/lexer/separator.cc
+lang/c/lexer/identifier.cc
+lang/c/lexer/comment.cc
+lang/c/lexer/literal.cc
+lang/c/lexer/token.cc
+lang/lsp/jsonrpc.cc
+lang/lsp/formatter.cc
+tests/ut/lsp/cjson_c_compat.cc

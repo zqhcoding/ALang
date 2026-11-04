@@ -1,0 +1,121 @@
+/**
+ * Copyright 2024 ZQH
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+// als entry point (docs/design/als.md sec.1):
+//   als                       language server over stdio (LSP 3.17)
+//   als --check <file>        one-shot JSON diagnostics
+//   als --gen-stubs --out DIR stub/manifest generation
+//   als --version             version banner
+// A bare `als` with a TTY stdin prints a hint and exits (the server must
+// never hang waiting on an interactive terminal).
+
+#include <cstdio>
+#include <cstring>
+#include <string>
+
+#include "common/common.h"
+#include "lsp/check.h"
+#include "lsp/gen_stubs.h"
+#include "lsp/server.h"
+
+#ifdef _WIN32
+#include <io.h>
+#define ALS_ISATTY(fd) _isatty(fd)
+#else
+#include <unistd.h>
+#define ALS_ISATTY(fd) isatty(fd)
+#endif
+
+namespace {
+
+void PrintUsage() {
+  std::fprintf(stderr,
+               "als - ALang language server\n"
+               "usage:\n"
+               "  als                        run the LSP server over stdio\n"
+               "  als --check <file.al>      print JSON diagnostics for one file\n"
+               "  als --gen-stubs --out DIR  generate stub/manifest files into DIR\n"
+               "  als --version              print the version\n");
+}
+
+}  // namespace
+
+int main(int argc, char **argv) {
+  std::string version = "dev";
+#ifdef LANG_VERSION
+  version = LANG_VERSION;
+#endif
+
+  if (argc >= 2) {
+    const std::string arg1 = argv[1];
+    if (arg1 == "--version" || arg1 == "-v") {
+      std::fprintf(stdout, "als %s\n", version.c_str());
+      return 0;
+    }
+    if (arg1 == "--help" || arg1 == "-h") {
+      PrintUsage();
+      return 0;
+    }
+    if (arg1 == "--check") {
+      if (argc < 3) {
+        std::fprintf(stderr, "als: --check requires a file argument\n");
+        return 2;
+      }
+      return lang::lsp::RunCheck(argv[2], argc >= 4 && std::strcmp(argv[3], "--semantic") == 0);
+    }
+    if (arg1 == "--gen-stubs") {
+      std::string outDir;
+      for (int i = 2; i < argc - 1; ++i) {
+        if (std::strcmp(argv[i], "--out") == 0) {
+          outDir = argv[i + 1];
+        }
+      }
+      if (outDir.empty()) {
+        std::fprintf(stderr, "als: --gen-stubs requires --out <dir>\n");
+        return 2;
+      }
+      std::string err;
+      if (!lang::lsp::RunGenStubs(outDir, &err)) {
+        std::fprintf(stderr, "als: %s\n", err.c_str());
+        return 1;
+      }
+      return 0;
+    }
+    if (arg1 == "--gen-stubs-native") {
+      // Internal: subprocess mode that dlopens ONE native module and dumps
+      // its registry as JSON on stdout (docs/design/als.md: dlopen only
+      // happens in generation subprocesses, never in the server).
+      if (argc < 3) {
+        return 2;
+      }
+      return lang::lsp::RunGenStubsNative(argv[2]);
+    }
+    std::fprintf(stderr, "als: unknown argument '%s'\n", arg1.c_str());
+    PrintUsage();
+    return 2;
+  }
+
+  // Server mode. Guard: an interactive stdin means no LSP client is
+  // attached; waiting would strand the user's terminal.
+  if (ALS_ISATTY(0)) {
+    std::fprintf(stderr, "als: stdin is a terminal; the language server speaks LSP over stdio.\n");
+    PrintUsage();
+    return 1;
+  }
+
+  lang::lsp::LspServer server("als", version);
+  return server.Run();
+}

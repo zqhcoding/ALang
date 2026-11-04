@@ -1,0 +1,2 @@
+# The vendored cJSON headers (JSON-RPC layer).
+-I $PROJECT_ROOT/modules/json/cjson-src

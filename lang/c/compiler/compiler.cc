@@ -282,84 +282,95 @@ void Compiler::InitNativeClasses() {
   }
 }
 
+// Intrinsic/global builtin names in IntrinsicType enum order (intrinsic.h:
+// literal_type.list entries first, then the print..all additions below).
+// Exposed as data so `als --gen-stubs` (intrinsics.json) shares the exact
+// list instead of duplicating it.
+extern const char *const kCompilerIntrinsicNames[] = {
+  "bool",
+  "int",
+  "float",
+  "str",
+  "fstr",
+  "bytes",
+  "list",
+  "set",
+  "dict",
+  "tensor",
+  "void",
+  "print",
+  "assert",
+  "eval",
+  "exec",
+  "readLine",
+  "type",
+  "len",
+  "range",
+  "chr",
+  "ord",
+  "abs",
+  "min",
+  "max",
+  "exit",
+  "registerExitHandler",
+  "input",
+  "feedInput",
+  "setRawMode",
+  "readRaw",
+  "waitGroup",
+  "waitAll",
+  "waitAny",
+  "channel",
+  "channelSelect",
+  "panic",
+  "recover",
+  "mutex",
+  "atomic",
+  "coScope",
+  "coroutines",
+  "println",
+  "eprint",
+  "repr",
+  "isinstance",
+  "hasattr",
+  "getattr",
+  "setattr",
+  "delattr",
+  "hash",
+  "id",
+  "hex",
+  "oct",
+  "bin",
+  "sorted",
+  "reversed",
+  "enumerate",
+  "zip",
+  "map",
+  "filter",
+  "sum",
+  "iter",
+  "next",
+  "callable",
+  "dir",
+  "vars",
+  "open",
+  "format",
+  "any",
+  "all",
+};
+extern const size_t kCompilerIntrinsicNameCount = sizeof(kCompilerIntrinsicNames) / sizeof(kCompilerIntrinsicNames[0]);
+
 void Compiler::InitIntrinsicSymbols() {
   // Preset intrinsic symbols in global symbol pool for
   // bool/int/float/str/fstr/tensor, and so on.
   // Must match enum order in intrinsic.h (generated from literal_type.list + print)
-  AddGlobalSymbol(lexer::ToStr(LiteralId_bool));
-  AddGlobalSymbol(lexer::ToStr(LiteralId_int));
-  AddGlobalSymbol(lexer::ToStr(LiteralId_float));
-  AddGlobalSymbol(lexer::ToStr(LiteralId_str));
-  AddGlobalSymbol(lexer::ToStr(LiteralId_fstr));
-  AddGlobalSymbol(lexer::ToStr(LiteralId_bytes));
-  AddGlobalSymbol(lexer::ToStr(LiteralId_list));
-  AddGlobalSymbol(lexer::ToStr(LiteralId_set));
-  AddGlobalSymbol(lexer::ToStr(LiteralId_dict));
-  AddGlobalSymbol(lexer::ToStr(LiteralId_tensor));
-  AddGlobalSymbol(lexer::ToStr(LiteralId_void));
-  AddGlobalSymbol("print");
-  AddGlobalSymbol("assert");
-  AddGlobalSymbol("eval");
-  AddGlobalSymbol("exec");
-  AddGlobalSymbol("readLine");
-  AddGlobalSymbol("type");
-  AddGlobalSymbol("len");
-  AddGlobalSymbol("range");
-  AddGlobalSymbol("chr");
-  AddGlobalSymbol("ord");
-  AddGlobalSymbol("abs");
-  AddGlobalSymbol("min");
-  AddGlobalSymbol("max");
-  AddGlobalSymbol("exit");
-  AddGlobalSymbol("registerExitHandler");
-  AddGlobalSymbol("input");
-  AddGlobalSymbol("feedInput");
-  AddGlobalSymbol("setRawMode");
-  AddGlobalSymbol("readRaw");
-  AddGlobalSymbol("waitGroup");
-  AddGlobalSymbol("waitAll");
-  AddGlobalSymbol("waitAny");
-  AddGlobalSymbol("channel");
-  AddGlobalSymbol("channelSelect");
-  AddGlobalSymbol("panic");
-  AddGlobalSymbol("recover");
-  AddGlobalSymbol("mutex");
-  AddGlobalSymbol("atomic");
-  AddGlobalSymbol("coScope");
-  AddGlobalSymbol("coroutines");
-  AddGlobalSymbol("println");
-  AddGlobalSymbol("eprint");
-  AddGlobalSymbol("repr");
-  AddGlobalSymbol("isinstance");
-  AddGlobalSymbol("hasattr");
-  AddGlobalSymbol("getattr");
-  AddGlobalSymbol("setattr");
-  AddGlobalSymbol("delattr");
-  AddGlobalSymbol("hash");
-  AddGlobalSymbol("id");
-  AddGlobalSymbol("hex");
-  AddGlobalSymbol("oct");
-  AddGlobalSymbol("bin");
-  AddGlobalSymbol("sorted");
-  AddGlobalSymbol("reversed");
-  AddGlobalSymbol("enumerate");
-  AddGlobalSymbol("zip");
-  AddGlobalSymbol("map");
-  AddGlobalSymbol("filter");
-  AddGlobalSymbol("sum");
-  AddGlobalSymbol("iter");
-  AddGlobalSymbol("next");
-  AddGlobalSymbol("callable");
-  AddGlobalSymbol("dir");
-  AddGlobalSymbol("vars");
+  for (size_t i = 0; i < kCompilerIntrinsicNameCount; ++i) {
+    AddGlobalSymbol(kCompilerIntrinsicNames[i]);
+  }
   // "open" stays in the pool as an index placeholder: InstLoadIntrin
   // switches on the symbol offset with the IntrinsicType enum, so removing
   // it would shift every later builtin. The call dispatch rejects it with
   // a guiding error (SPEC sec.12.3: file access lives in fs.open).
-  AddGlobalSymbol("open");
-  AddGlobalSymbol("format");
-  AddGlobalSymbol("any");
-  AddGlobalSymbol("all");
   intrinsicSize_ = symbolPool(0).size();
 }
 

@@ -52,6 +52,16 @@ endif()
 add_executable(al cli/main.cc cli/options.cc cli/self_extract.cc cli/pack.cc)
 target_link_libraries(al ${ALANG_OBJ})
 
+# Create als language server (docs/design/als.md): links the same object
+# set as al plus the lang/lsp sources (frontend facade, position model,
+# JSON-RPC over the vendored cJSON, feature handlers, formatter, stub
+# generation). Output goes next to al so bin/als -> ../lib keeps serving
+# module lookup for --gen-stubs.
+file(GLOB_RECURSE ALS_LSP_SRC_FILES RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} CONFIGURE_DEPENDS "lsp/*.cc")
+add_executable(als ${ALS_LSP_SRC_FILES} ${PROJECT_SOURCE_DIR}/modules/json/cjson-src/cJSON.c)
+target_link_libraries(als ${ALANG_OBJ})
+target_include_directories(als PRIVATE ${PROJECT_SOURCE_DIR}/modules/json/cjson-src)
+
 # MSVC defaults the main thread to a 1MB stack; deeply nested-but-legal code
 # would crash in the recursive-descent parser before the AL_PARSE_DEPTH
 # depth counter can report a clean error. Raise to 8MB to match
@@ -64,6 +74,7 @@ endif()
 # Pass version from build.sh to C++ code
 if(DEFINED LANG_VERSION)
   target_compile_definitions(al PRIVATE LANG_VERSION="${LANG_VERSION}")
+  target_compile_definitions(als PRIVATE LANG_VERSION="${LANG_VERSION}")
 endif()
 
 # Create shared library. target_compile_options(lang PRIVATE -fPIC)

@@ -275,6 +275,12 @@ struct Code {
 };
 typedef Code *CodePtr;
 
+// Intrinsic/global builtin names in IntrinsicType enum order (the
+// InitIntrinsicSymbols preset). Shared data: `als --gen-stubs` builds its
+// intrinsics manifest from the same table.
+extern const char *const kCompilerIntrinsicNames[];
+extern const size_t kCompilerIntrinsicNameCount;
+
 class Compiler {
  public:
   explicit Compiler(const std::string &filename, bool singleFunctionMode = false, bool forceGraphMode = false,

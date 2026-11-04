@@ -1,0 +1,272 @@
+/**
+ * Copyright 2024 ZQH
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+#include "lsp/index.h"
+
+#include "lsp/gen_stubs.h"
+
+#include <algorithm>
+#include <cctype>
+#include <filesystem>
+#include <fstream>
+
+#include "lsp/jsonrpc.h"
+#include "lsp/protocol.h"
+#include "parser/ast_node.h"
+
+namespace fs = std::filesystem;
+
+namespace lang {
+namespace lsp {
+
+namespace {
+
+using jsonrpc::GetObjectField;
+using jsonrpc::GetStringField;
+
+std::string ReadFileText(const std::string &path) {
+  std::ifstream in(path, std::ios::binary);
+  if (!in.is_open()) {
+    return "";
+  }
+  return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+}
+
+std::string ToLower(const std::string &s) {
+  std::string out;
+  out.reserve(s.size());
+  for (char c : s) {
+    out.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+  }
+  return out;
+}
+
+const std::string *ExprNameText(parser::ExprConstPtr expr) {
+  if (expr != nullptr && expr->type == parser::ExprType_Name) {
+    return expr->expr.Name.identifier;
+  }
+  return nullptr;
+}
+
+}  // namespace
+
+void WorkspaceIndex::LoadStubs(const std::string &dir) {
+  stubEntries_.clear();
+  if (dir.empty()) {
+    return;
+  }
+  const std::string dirPath = dir;
+
+  // modules.json: native module functions (name/arity level, design risk
+  // table: "stub first version name/arity level").
+  {
+    jsonrpc::JsonPtr root = jsonrpc::ParseJson(ReadFileText(dirPath + "/modules.json"), nullptr);
+    if (root != nullptr && cJSON_IsArray(root.get())) {
+      for (const cJSON *mod = root->child; mod != nullptr; mod = mod->next) {
+        const char *modName = GetStringField(mod, "name");
+        if (modName == nullptr) {
+          continue;
+        }
+        const cJSON *funcs = GetObjectField(mod, "functions");
+        if (funcs == nullptr || !cJSON_IsArray(funcs)) {
+          continue;
+        }
+        for (const cJSON *fn = funcs->child; fn != nullptr; fn = fn->next) {
+          const char *name = GetStringField(fn, "name");
+          if (name == nullptr) {
+            continue;
+          }
+          IndexEntry e;
+          e.name = name;
+          e.kind = protocol::kSymbolKindFunction;
+          e.containerName = modName;
+          e.detail = "module " + std::string(modName);
+          stubEntries_.push_back(std::move(e));
+        }
+      }
+    }
+  }
+
+  // stdlib.json: source module functions/classes.
+  {
+    jsonrpc::JsonPtr root = jsonrpc::ParseJson(ReadFileText(dirPath + "/stdlib.json"), nullptr);
+    if (root != nullptr && cJSON_IsArray(root.get())) {
+      for (const cJSON *mod = root->child; mod != nullptr; mod = mod->next) {
+        const char *modName = GetStringField(mod, "name");
+        if (modName == nullptr) {
+          continue;
+        }
+        const cJSON *funcs = GetObjectField(mod, "functions");
+        if (funcs != nullptr && cJSON_IsArray(funcs)) {
+          for (const cJSON *fn = funcs->child; fn != nullptr; fn = fn->next) {
+            const char *name = GetStringField(fn, "name");
+            if (name == nullptr) {
+              continue;
+            }
+            IndexEntry e;
+            e.name = name;
+            e.kind = protocol::kSymbolKindFunction;
+            e.containerName = modName;
+            e.detail = "stdlib " + std::string(modName);
+            stubEntries_.push_back(std::move(e));
+          }
+        }
+        const cJSON *classes = GetObjectField(mod, "classes");
+        if (classes != nullptr && cJSON_IsArray(classes)) {
+          for (const cJSON *cls = classes->child; cls != nullptr; cls = cls->next) {
+            const char *name = GetStringField(cls, "name");
+            if (name == nullptr) {
+              continue;
+            }
+            IndexEntry e;
+            e.name = name;
+            e.kind = protocol::kSymbolKindClass;
+            e.containerName = modName;
+            e.detail = "stdlib " + std::string(modName);
+            stubEntries_.push_back(std::move(e));
+          }
+        }
+      }
+    }
+  }
+
+  // intrinsics.json: global intrinsic functions.
+  {
+    jsonrpc::JsonPtr root = jsonrpc::ParseJson(ReadFileText(dirPath + "/intrinsics.json"), nullptr);
+    const cJSON *names = GetObjectField(root.get(), "names");
+    if (names != nullptr && cJSON_IsArray(names)) {
+      for (const cJSON *n = names->child; n != nullptr; n = n->next) {
+        if (!cJSON_IsString(n)) {
+          continue;
+        }
+        IndexEntry e;
+        e.name = n->valuestring;
+        e.kind = protocol::kSymbolKindFunction;
+        e.detail = "intrinsic";
+        stubEntries_.push_back(std::move(e));
+      }
+    }
+  }
+
+  // builtins.json: VM builtin methods per value type.
+  {
+    jsonrpc::JsonPtr root = jsonrpc::ParseJson(ReadFileText(dirPath + "/builtins.json"), nullptr);
+    if (root != nullptr && cJSON_IsObject(root.get())) {
+      for (const cJSON *typeSet = root->child; typeSet != nullptr; typeSet = typeSet->next) {
+        if (!cJSON_IsArray(typeSet)) {
+          continue;
+        }
+        for (const cJSON *m = typeSet->child; m != nullptr; m = m->next) {
+          if (!cJSON_IsString(m)) {
+            continue;
+          }
+          IndexEntry e;
+          e.name = m->valuestring;
+          e.kind = protocol::kSymbolKindMethod;
+          e.containerName = typeSet->string != nullptr ? typeSet->string : "";
+          e.detail = std::string(typeSet->string != nullptr ? typeSet->string : "") + " method";
+          stubEntries_.push_back(std::move(e));
+        }
+      }
+    }
+  }
+}
+
+void WorkspaceIndex::RebuildOpenDocuments(const DocumentStore &store) {
+  documentEntries_.clear();
+  for (const auto &kv : store.AllDocs()) {
+    const DocumentStore::Doc &doc = kv.second;
+    if (!doc.analyzed || doc.parse.module == nullptr) {
+      continue;
+    }
+    const auto &body = doc.parse.module->stmt.Module;
+    for (size_t i = 0; i < body.len; ++i) {
+      const parser::StmtNode *stmt = body.body[i];
+      if (stmt == nullptr) {
+        continue;
+      }
+      IndexEntry e;
+      if (stmt->type == parser::StmtType_Function || stmt->type == parser::StmtType_Graph) {
+        const std::string *name = ExprNameText(stmt->stmt.Function.name);
+        if (name == nullptr) {
+          continue;
+        }
+        e.name = *name;
+        e.kind = protocol::kSymbolKindFunction;
+      } else if (stmt->type == parser::StmtType_Class) {
+        const std::string *name = ExprNameText(stmt->stmt.Class.name);
+        if (name == nullptr) {
+          continue;
+        }
+        e.name = *name;
+        e.kind = protocol::kSymbolKindClass;
+      } else if (stmt->type == parser::StmtType_Assign) {
+        const std::string *name = ExprNameText(stmt->stmt.Assign.target);
+        if (name == nullptr) {
+          continue;
+        }
+        e.name = *name;
+        e.kind = stmt->stmt.Assign.isConst ? protocol::kSymbolKindConstant : protocol::kSymbolKindVariable;
+      } else {
+        continue;
+      }
+      e.detail = doc.path.empty() ? doc.uri : doc.path;
+      documentEntries_.push_back(std::move(e));
+    }
+  }
+}
+
+std::vector<IndexEntry> WorkspaceIndex::Search(const std::string &query, size_t cap) const {
+  const std::string needle = ToLower(query);
+  std::vector<IndexEntry> out;
+  // Open-document symbols rank before stub knowledge.
+  for (const auto &e : documentEntries_) {
+    if (out.size() >= cap) {
+      return out;
+    }
+    if (needle.empty() || ToLower(e.name).find(needle) != std::string::npos) {
+      out.push_back(e);
+    }
+  }
+  for (const auto &e : stubEntries_) {
+    if (out.size() >= cap) {
+      return out;
+    }
+    if (needle.empty() || ToLower(e.name).find(needle) != std::string::npos) {
+      out.push_back(e);
+    }
+  }
+  return out;
+}
+
+std::string ProbeStubDir() {
+  std::error_code ec;
+  if (const char *env = std::getenv("ALS_STUBS_DIR")) {
+    if (env[0] != '\0' && fs::exists(env, ec)) {
+      return std::string(env);
+    }
+  }
+  const fs::path exeDir = fs::path(SelfExecutablePath()).parent_path();
+  for (const fs::path &cand : {exeDir / ".." / "lib" / ".stubs", exeDir / ".." / ".." / "stdlib" / ".stubs"}) {
+    if (fs::exists(cand / "modules.json", ec) || fs::exists(cand / "intrinsics.json", ec)) {
+      return cand.lexically_normal().string();
+    }
+  }
+  return "";
+}
+
+}  // namespace lsp
+}  // namespace lang

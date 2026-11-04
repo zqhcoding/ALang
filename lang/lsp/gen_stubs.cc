@@ -1,0 +1,598 @@
+/**
+ * Copyright 2024 ZQH
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+#include "lsp/gen_stubs.h"
+
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <string>
+#include <vector>
+
+#include "api/lang_module.h"
+#include "cJSON.h"
+#include "lsp/frontend.h"
+#include "lsp/jsonrpc.h"
+#include "parser/ast_node.h"
+
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <dlfcn.h>
+#endif
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
+
+namespace fs = std::filesystem;
+
+namespace lang {
+namespace compiler {
+// InitIntrinsicSymbols' name table, defined in compiler.cc; shared with
+// als --gen-stubs so the intrinsics manifest cannot drift from the pool.
+extern const char *const kCompilerIntrinsicNames[];
+extern const size_t kCompilerIntrinsicNameCount;
+}  // namespace compiler
+
+namespace lsp {
+
+namespace {
+
+using jsonrpc::AddToObject;
+using jsonrpc::NewArray;
+using jsonrpc::NewInt;
+using jsonrpc::NewObject;
+using jsonrpc::NewString;
+
+// ---- native subprocess: recording module API -----------------------------
+
+struct NativeRegistry {
+  struct Func {
+    std::string name;
+    int argCount = 0;
+    std::vector<std::string> argNames;
+  };
+  std::vector<Func> funcs;
+};
+
+NativeRegistry *gRegistry = nullptr;
+
+LangSlot StubMakeInt(int64_t) {
+  LangSlot s{};
+  s.type = LANG_SLOT_INT;
+  return s;
+}
+LangSlot StubMakeFloat(double) {
+  LangSlot s{};
+  s.type = LANG_SLOT_FLOAT;
+  return s;
+}
+LangSlot StubMakeBool(int) {
+  LangSlot s{};
+  s.type = LANG_SLOT_BOOL;
+  return s;
+}
+LangSlot StubMakeString(const char *str) {
+  LangSlot s{};
+  s.type = LANG_SLOT_STRING;
+  s.value.strVal = str;
+  return s;
+}
+LangSlot StubMakeVoid() {
+  LangSlot s{};
+  s.type = LANG_SLOT_VOID;
+  return s;
+}
+LangSlot StubMakeList(LangModuleApi *) {
+  LangSlot s{};
+  s.type = LANG_SLOT_OBJECT;
+  return s;
+}
+LangSlot StubMakeDict(LangModuleApi *) {
+  LangSlot s{};
+  s.type = LANG_SLOT_OBJECT;
+  return s;
+}
+LangSlot StubMakeSet(LangModuleApi *) {
+  LangSlot s{};
+  s.type = LANG_SLOT_OBJECT;
+  return s;
+}
+LangSlot StubMakeObject(LangModuleApi *) {
+  LangSlot s{};
+  s.type = LANG_SLOT_OBJECT;
+  return s;
+}
+LangSlot StubMakePtr(void *) {
+  LangSlot s{};
+  s.type = LANG_SLOT_PTR;
+  return s;
+}
+
+void StubRegisterFunction(LangModuleApi *, const char *name, LangNativeFunc, int argCount) {
+  if (gRegistry != nullptr && name != nullptr) {
+    NativeRegistry::Func f;
+    f.name = name;
+    f.argCount = argCount;
+    gRegistry->funcs.push_back(std::move(f));
+  }
+}
+
+void StubRegisterObjectMethod(LangModuleApi *, void *, const char *name, LangNativeFunc, int argCount) {
+  StubRegisterFunction(nullptr, name, nullptr, argCount);
+}
+
+void StubRegisterFunctionN(LangModuleApi *, const char *name, LangNativeFunc, int argCount,
+                           const char *const *argNames) {
+  if (gRegistry != nullptr && name != nullptr) {
+    NativeRegistry::Func f;
+    f.name = name;
+    f.argCount = argCount;
+    if (argNames != nullptr) {
+      for (int i = 0; i < argCount; ++i) {
+        if (argNames[i] == nullptr) {
+          break;
+        }
+        f.argNames.emplace_back(argNames[i]);
+      }
+    }
+    gRegistry->funcs.push_back(std::move(f));
+  }
+}
+
+bool StubFalse(LangModuleApi *) { return false; }
+
+LangSlot StubGetAttr(LangModuleApi *, void *, const char *) {
+  LangSlot s{};
+  s.type = LANG_SLOT_VOID;
+  return s;
+}
+
+// Populate a module API whose registration calls are recorded and whose
+// remaining entry points are inert stubs. Modules only touch these during
+// LangModuleInit registration; inert values keep any unexpected call from
+// crashing the subprocess.
+void PopulateRecordingApi(LangModuleApi *api) {
+  std::memset(api, 0, sizeof(*api));
+  api->version = LANG_MODULE_API_VERSION;
+  api->RegisterFunction = StubRegisterFunction;
+  api->RegisterFunctionN = StubRegisterFunctionN;
+  api->RegisterObjectMethod = StubRegisterObjectMethod;
+  api->MakeInt = StubMakeInt;
+  api->MakeFloat = StubMakeFloat;
+  api->MakeBool = StubMakeBool;
+  api->MakeString = StubMakeString;
+  api->MakeVoid = StubMakeVoid;
+  api->MakeList = StubMakeList;
+  api->MakeDict = StubMakeDict;
+  api->MakeSet = StubMakeSet;
+  api->MakeObject = StubMakeObject;
+  api->MakePtr = StubMakePtr;
+  api->MakeBytes = nullptr;  // never needed at registration time
+  api->GetAttr = StubGetAttr;
+  api->IsVmShuttingDown = StubFalse;
+}
+
+cJSON *RegistryToJson(const std::string &moduleName, const NativeRegistry &reg) {
+  cJSON *root = NewObject();
+  AddToObject(root, "name", NewString(moduleName.c_str()));
+  cJSON *funcs = NewArray();
+  for (const auto &f : reg.funcs) {
+    cJSON *item = NewObject();
+    AddToObject(item, "name", NewString(f.name.c_str()));
+    AddToObject(item, "argCount", NewInt(f.argCount));
+    cJSON *names = NewArray();
+    for (const auto &n : f.argNames) {
+      jsonrpc::AddToArray(names, NewString(n.c_str()));
+    }
+    AddToObject(item, "argNames", names);
+    jsonrpc::AddToArray(funcs, item);
+  }
+  AddToObject(root, "functions", funcs);
+  return root;
+}
+
+// ---- stdlib source stubs ---------------------------------------------------
+
+const std::string *ExprNameText(parser::ExprConstPtr expr) {
+  if (expr != nullptr && expr->type == parser::ExprType_Name) {
+    return expr->expr.Name.identifier;
+  }
+  return nullptr;
+}
+
+cJSON *StdlibModuleToJson(const std::string &moduleName, const frontend::ParseOutcome &outcome) {
+  cJSON *root = NewObject();
+  AddToObject(root, "name", NewString(moduleName.c_str()));
+  cJSON *functions = NewArray();
+  cJSON *classes = NewArray();
+  if (outcome.module != nullptr) {
+    const auto &body = outcome.module->stmt.Module;
+    for (size_t i = 0; i < body.len; ++i) {
+      const parser::StmtNode *stmt = body.body[i];
+      if (stmt == nullptr) {
+        continue;
+      }
+      if (stmt->type == parser::StmtType_Function || stmt->type == parser::StmtType_Graph) {
+        const std::string *name = ExprNameText(stmt->stmt.Function.name);
+        cJSON *item = NewObject();
+        AddToObject(item, "name", NewString(name != nullptr ? name->c_str() : "<anonymous>"));
+        cJSON *argNames = NewArray();
+        for (size_t a = 0; a < stmt->stmt.Function.argsLen; ++a) {
+          const parser::StmtNode *arg = stmt->stmt.Function.args[a];
+          const std::string *argName =
+            arg != nullptr && arg->type == parser::StmtType_Assign ? ExprNameText(arg->stmt.Assign.target) : nullptr;
+          jsonrpc::AddToArray(argNames, NewString(argName != nullptr ? argName->c_str() : ""));
+        }
+        AddToObject(item, "argNames", argNames);
+        AddToObject(item, "kind", NewString(stmt->type == parser::StmtType_Graph ? "graph" : "function"));
+        jsonrpc::AddToArray(functions, item);
+      } else if (stmt->type == parser::StmtType_Class) {
+        const std::string *name = ExprNameText(stmt->stmt.Class.name);
+        cJSON *item = NewObject();
+        AddToObject(item, "name", NewString(name != nullptr ? name->c_str() : "<class>"));
+        cJSON *methods = NewArray();
+        cJSON *attrs = NewArray();
+        for (size_t m = 0; m < stmt->stmt.Class.len; ++m) {
+          const parser::StmtNode *member = stmt->stmt.Class.body[m];
+          if (member == nullptr) {
+            continue;
+          }
+          if (member->type == parser::StmtType_Function) {
+            const std::string *mname = ExprNameText(member->stmt.Function.name);
+            jsonrpc::AddToArray(methods, NewString(mname != nullptr ? mname->c_str() : ""));
+          } else if (member->type == parser::StmtType_Assign) {
+            const std::string *aname = ExprNameText(member->stmt.Assign.target);
+            jsonrpc::AddToArray(attrs, NewString(aname != nullptr ? aname->c_str() : ""));
+          }
+        }
+        AddToObject(item, "methods", methods);
+        AddToObject(item, "attributes", attrs);
+        jsonrpc::AddToArray(classes, item);
+      }
+    }
+  }
+  AddToObject(root, "functions", functions);
+  AddToObject(root, "classes", classes);
+  return root;
+}
+
+// ---- intrinsics manifest ---------------------------------------------------
+
+// ---- VM builtin method manifest --------------------------------------------
+// Extracted from the dispatch chains in lang/c/vm/core/builtin/
+// (rg -o 'method == "[a-zA-Z_]+"' <type>_methods.cc | sort -u). Refresh
+// when adding builtin methods; richer metadata (signatures, docs) arrives
+// with the optional module metadata API planned for a later stage.
+struct BuiltinMethodSet {
+  const char *type;
+  const char *const *methods;
+  size_t count;
+};
+
+const char *const kStringMethods[] = {
+  "byte",   "bytes", "char",   "contains",   "count",      "endsWith", "endswith", "find",    "len",
+  "length", "lower", "lstrip", "rFind",      "rStrip",     "repeat",   "replace",  "reverse", "rfind",
+  "rstrip", "slice", "split",  "startsWith", "startswith", "strip",    "trim",     "upper"};
+const char *const kListMethods[] = {"append",  "clear", "contains", "count", "empty",    "filter",    "first",
+                                    "flatten", "index", "insert",   "join",  "last",     "len",       "length",
+                                    "map",     "max",   "min",      "pop",   "push",     "reduce",    "remove",
+                                    "reverse", "slice", "sort",     "sum",   "toString", "to_string", "unique"};
+const char *const kDictMethods[] = {"clear",  "contains", "copy",   "empty", "filter",   "get",       "has",
+                                    "insert", "items",    "join",   "keys",  "map",      "merge",     "pop",
+                                    "put",    "reduce",   "remove", "slice", "toString", "to_string", "values"};
+const char *const kSetMethods[] = {"add",    "clear",  "contains",     "copy",      "difference", "empty",
+                                   "filter", "has",    "intersection", "join",      "map",        "pop",
+                                   "remove", "toList", "to_list",      "to_string", "toString",   "union"};
+const char *const kBytesMethods[] = {"decode", "hex"};
+
+const BuiltinMethodSet kBuiltinSets[] = {
+  {"string", kStringMethods, sizeof(kStringMethods) / sizeof(kStringMethods[0])},
+  {"list", kListMethods, sizeof(kListMethods) / sizeof(kListMethods[0])},
+  {"dict", kDictMethods, sizeof(kDictMethods) / sizeof(kDictMethods[0])},
+  {"set", kSetMethods, sizeof(kSetMethods) / sizeof(kSetMethods[0])},
+  {"bytes", kBytesMethods, sizeof(kBytesMethods) / sizeof(kBytesMethods[0])},
+};
+
+// ---- shared helpers --------------------------------------------------------
+
+bool WriteFileIfChanged(const fs::path &path, const std::string &content, std::string *err) {
+  std::error_code ec;
+  fs::create_directories(path.parent_path(), ec);
+  if (ec) {
+    if (err != nullptr) {
+      *err = "cannot create " + path.parent_path().string() + ": " + ec.message();
+    }
+    return false;
+  }
+  std::FILE *f = std::fopen(path.string().c_str(), "wb");
+  if (f == nullptr) {
+    if (err != nullptr) {
+      *err = "cannot open " + path.string() + " for writing";
+    }
+    return false;
+  }
+  std::fputs(content.c_str(), f);
+  std::fputc('\n', f);
+  std::fclose(f);
+  return true;
+}
+
+// Shared libraries that ride along as DEPENDENCIES of real modules
+// (TLS/OpenSSL for http, the event loop for libhttp) and carry no
+// LangModuleInit; probing them only prints noise.
+bool IsKnownDependencyLib(const fs::path &p) {
+  const std::string stem = p.stem().string();
+  static const char *const kDeps[] = {"libcrypto", "libssl", "libhv", "libgcc_s", "libstdc++"};
+  for (const char *d : kDeps) {
+    if (stem == d) {
+      return true;
+    }
+  }
+  return stem.rfind("libcrypto", 0) == 0 || stem.rfind("libssl", 0) == 0;
+}
+
+bool HasSharedLibExt(const fs::path &p) {
+#ifdef _WIN32
+  return p.extension() == ".dll";
+#elif defined(__APPLE__)
+  return p.extension() == ".dylib";
+#else
+  return p.extension() == ".so";
+#endif
+}
+
+// Run `als --gen-stubs-native <module>` (ourselves) and capture its stdout
+// JSON. Using a subprocess keeps a broken module from killing generation.
+bool RunNativeSubprocess(const std::string &selfExe, const std::string &modulePath, std::string *jsonOut,
+                         std::string *err) {
+  std::string cmd = "\"" + selfExe + "\" --gen-stubs-native \"" + modulePath + "\"";
+#ifdef _WIN32
+  std::FILE *pipe = _popen(cmd.c_str(), "rb");
+#else
+  std::FILE *pipe = ::popen(cmd.c_str(), "r");
+#endif
+  if (pipe == nullptr) {
+    if (err != nullptr) {
+      *err = "popen failed for " + modulePath;
+    }
+    return false;
+  }
+  std::string out;
+  char buf[4096];
+  size_t n = 0;
+  while ((n = std::fread(buf, 1, sizeof(buf), pipe)) > 0) {
+    out.append(buf, n);
+  }
+#ifdef _WIN32
+  const int rc = _pclose(pipe);
+#else
+  const int rc = ::pclose(pipe);
+#endif
+  if (rc != 0) {
+    if (err != nullptr) {
+      *err = "native stub subprocess failed for " + modulePath + " (exit " + std::to_string(rc) + ")";
+    }
+    return false;
+  }
+  *jsonOut = std::move(out);
+  return true;
+}
+
+}  // namespace
+
+std::string SelfExecutablePath() {
+#ifdef _WIN32
+  char path[MAX_PATH] = {0};
+  GetModuleFileNameA(nullptr, path, MAX_PATH);
+  return std::string(path);
+#elif defined(__APPLE__)
+  uint32_t size = 0;
+  _NSGetExecutablePath(nullptr, &size);
+  std::string path(size, '\0');
+  _NSGetExecutablePath(&path[0], &size);
+  return std::string(path.c_str());
+#else
+  return std::filesystem::read_symlink("/proc/self/exe").string();
+#endif
+}
+
+// Defined out-of-line so the compiler's intrinsic preset stays the single
+// source of truth (compiler.cc owns the list, exposed as data there).
+const char *const *CompilerIntrinsicNames(size_t *count) {
+  // Defined in lang/c/compiler/compiler.cc (InitIntrinsicSymbols' data).
+  *count = lang::compiler::kCompilerIntrinsicNameCount;
+  return lang::compiler::kCompilerIntrinsicNames;
+}
+
+int RunGenStubsNative(const std::string &modulePath) {
+  NativeRegistry registry;
+  gRegistry = &registry;
+
+#ifdef _WIN32
+  HMODULE handle = LoadLibraryA(modulePath.c_str());
+  if (handle == nullptr) {
+    std::fprintf(stderr, "gen-stubs-native: LoadLibrary failed: %s\n", modulePath.c_str());
+    return 1;
+  }
+  auto init =
+    reinterpret_cast<int (*)(LangModuleApi *)>(reinterpret_cast<void *>(GetProcAddress(handle, "LangModuleInit")));
+#else
+  void *handle = dlopen(modulePath.c_str(), RTLD_NOW | RTLD_LOCAL);
+  if (handle == nullptr) {
+    std::fprintf(stderr, "gen-stubs-native: dlopen failed: %s (%s)\n", modulePath.c_str(), dlerror());
+    return 1;
+  }
+  auto init = reinterpret_cast<int (*)(LangModuleApi *)>(dlsym(handle, "LangModuleInit"));
+#endif
+  if (init == nullptr) {
+    std::fprintf(stderr, "gen-stubs-native: LangModuleInit not found in %s\n", modulePath.c_str());
+#ifdef _WIN32
+    FreeLibrary(handle);
+#else
+    dlclose(handle);
+#endif
+    return 1;
+  }
+
+  LangModuleApi api{};
+  PopulateRecordingApi(&api);
+  const int rc = init(&api);
+  // The module may have started background threads (event-loop watchers);
+  // never let them run past the dump.
+  if (rc != 0) {
+    std::fprintf(stderr, "gen-stubs-native: LangModuleInit returned %d for %s\n", rc, modulePath.c_str());
+  }
+
+  fs::path p(modulePath);
+  std::string moduleName = p.stem().string();
+  if (moduleName.rfind("lib", 0) == 0) {
+    moduleName.erase(0, 3);
+  }
+  cJSON *root = RegistryToJson(moduleName, registry);
+  const std::string text = jsonrpc::PrintJson(root);
+  cJSON_Delete(root);
+  std::fputs(text.c_str(), stdout);
+  std::fputc('\n', stdout);
+  std::fflush(stdout);
+  std::_Exit(0);
+  return 0;
+}
+
+bool RunGenStubs(const std::string &outDir, std::string *err) {
+  const fs::path out(outDir);
+  const std::string selfExe = SelfExecutablePath();
+  const fs::path exeDir = fs::path(selfExe).parent_path();
+  const fs::path libDir = exeDir / ".." / "lib";
+
+  // ---- modules.json: native modules via subprocesses --------------------
+  {
+    cJSON *modules = NewArray();
+    std::error_code ec;
+    if (fs::exists(libDir, ec)) {
+      for (const auto &entry : fs::directory_iterator(libDir, ec)) {
+        const fs::path &p = entry.path();
+        if (!HasSharedLibExt(p) || IsKnownDependencyLib(p)) {
+          continue;
+        }
+        std::string json;
+        std::string subErr;
+        if (!RunNativeSubprocess(selfExe, p.string(), &json, &subErr)) {
+          // A module that cannot load is recorded with the failure; the
+          // rest of generation continues.
+          cJSON *item = NewObject();
+          AddToObject(item, "name", NewString(p.stem().string().c_str()));
+          AddToObject(item, "error", NewString(subErr.c_str()));
+          jsonrpc::AddToArray(modules, item);
+          continue;
+        }
+        jsonrpc::JsonPtr parsed = jsonrpc::ParseJson(json, nullptr);
+        if (parsed == nullptr) {
+          cJSON *item = NewObject();
+          AddToObject(item, "name", NewString(p.stem().string().c_str()));
+          AddToObject(item, "error", NewString("subprocess produced invalid JSON"));
+          jsonrpc::AddToArray(modules, item);
+          continue;
+        }
+        jsonrpc::AddToArray(modules, parsed.release());
+      }
+    }
+    const std::string text = jsonrpc::PrintJson(modules);
+    cJSON_Delete(modules);
+    if (!WriteFileIfChanged(out / "modules.json", text, err)) {
+      return false;
+    }
+  }
+
+  // ---- stdlib.json: source modules (.al next to the binary, plus a
+  // stdlib/ directory next to the executable's grandparent when running
+  // in-tree) --------------------------------------------------------------
+  {
+    cJSON *modules = NewArray();
+    std::error_code ec;
+    std::vector<fs::path> sourceDirs;
+    if (fs::exists(libDir, ec)) {
+      sourceDirs.push_back(libDir);
+    }
+    const fs::path repoStdlib = exeDir / ".." / ".." / "stdlib";
+    if (fs::exists(repoStdlib, ec)) {
+      sourceDirs.push_back(repoStdlib);
+    }
+    std::vector<std::string> done;
+    for (const auto &dir : sourceDirs) {
+      for (const auto &entry : fs::directory_iterator(dir, ec)) {
+        const fs::path &p = entry.path();
+        if (p.extension() != ".al") {
+          continue;
+        }
+        const std::string moduleName = p.stem().string();
+        if (std::find(done.begin(), done.end(), moduleName) != done.end()) {
+          continue;
+        }
+        done.push_back(moduleName);
+        frontend::ParseOutcome outcome = frontend::ParseFile(p.string(), frontend::ParseOptions{});
+        cJSON *item = StdlibModuleToJson(moduleName, outcome);
+        outcome.Close();
+        jsonrpc::AddToArray(modules, item);
+      }
+    }
+    const std::string text = jsonrpc::PrintJson(modules);
+    cJSON_Delete(modules);
+    if (!WriteFileIfChanged(out / "stdlib.json", text, err)) {
+      return false;
+    }
+  }
+
+  // ---- intrinsics.json ----------------------------------------------------
+  {
+    size_t count = 0;
+    const char *const *names = CompilerIntrinsicNames(&count);
+    cJSON *root = NewObject();
+    cJSON *arr = NewArray();
+    for (size_t i = 0; i < count; ++i) {
+      jsonrpc::AddToArray(arr, NewString(names[i]));
+    }
+    AddToObject(root, "names", arr);
+    const std::string text = jsonrpc::PrintJson(root);
+    cJSON_Delete(root);
+    if (!WriteFileIfChanged(out / "intrinsics.json", text, err)) {
+      return false;
+    }
+  }
+
+  // ---- builtins.json -------------------------------------------------------
+  {
+    cJSON *root = NewObject();
+    for (const auto &set : kBuiltinSets) {
+      cJSON *arr = NewArray();
+      for (size_t i = 0; i < set.count; ++i) {
+        jsonrpc::AddToArray(arr, NewString(set.methods[i]));
+      }
+      AddToObject(root, set.type, arr);
+    }
+    const std::string text = jsonrpc::PrintJson(root);
+    cJSON_Delete(root);
+    if (!WriteFileIfChanged(out / "builtins.json", text, err)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+}  // namespace lsp
+}  // namespace lang

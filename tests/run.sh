@@ -276,7 +276,7 @@ state_has_pass() {
 # The authoritative category list. Order is presentation order for --list
 # and the execution order of a full round; entries without a top-level
 # tests/<name> directory resolve to tests/coroutine/<name>.
-ALL_CATEGORIES="basic lexer parser operators type_annot control_flow functions list array dict set string class class/cross_module_import logging module fs time os json math codec sys signal debug path io exception graph error integration cache void builtin repl coroutine eventloop socket http pty gc re error_lineno jit native native_module module_dedup watchdog fuzz"
+ALL_CATEGORIES="basic lexer parser operators type_annot control_flow functions list array dict set string class class/cross_module_import logging module lsp fs time os json math codec sys signal debug path io exception graph error integration cache void builtin repl coroutine eventloop socket http pty gc re error_lineno jit native native_module module_dedup watchdog fuzz"
 
 # category_dir <name>  — resolve a category to its directory (global SUBDIR)
 category_dir() {
@@ -929,7 +929,7 @@ run_test_round() {
 
     build_ut_lang_archive() {
         local srcs
-        srcs=$(find "$PROJECT_ROOT/lang" -name '*.cc' -not -path '*CMakeFiles*' -not -path '*/cli/*' -not -path '*/api/*' | sort)
+        srcs=$(find "$PROJECT_ROOT/lang" -name '*.cc' -not -path '*CMakeFiles*' -not -path '*/cli/*' -not -path '*/api/*' -not -path '*/lsp/main.cc' | sort)
         echo "  Building language-runtime archive for heavy UTs ..."
         local obj_dir="$SUITE_TMP_DIR/alang_ut_langobj.d"
         rm -rf "$obj_dir" "$UT_LANG_LIB"
@@ -951,7 +951,9 @@ run_test_round() {
             # with "function body not available"; with LTO the call sites defer
             # resolution to the link stage, matching how the main CMake build
             # compiles them. Fat objects keep plain `ar` usable for the archive.
-            c++ -std=c++17 -O2 -g0 -flto=auto -c "$src" -o "$obj" -I "$PROJECT_ROOT/lang" -I "$PROJECT_ROOT/lang/c" -I "$PROJECT_ROOT/lang/ir" -I "$PROJECT_ROOT/lang/rt" -I "$PROJECT_ROOT/lang/c/compiler" 2>> "$obj_dir/build_err.txt"
+            # modules/json/cjson-src: the lang/lsp JSON-RPC layer includes
+            # the vendored cJSON headers.
+            c++ -std=c++17 -O2 -g0 -flto=auto -c "$src" -o "$obj" -I "$PROJECT_ROOT/lang" -I "$PROJECT_ROOT/lang/c" -I "$PROJECT_ROOT/lang/ir" -I "$PROJECT_ROOT/lang/rt" -I "$PROJECT_ROOT/lang/c/compiler" -I "$PROJECT_ROOT/modules/json/cjson-src" 2>> "$obj_dir/build_err.txt"
             if [ $? -ne 0 ]; then
                 echo "    ⚡ c++ failed for: $src" >&2
                 ls -ld "$obj_dir" >&2 2>&1 || true
@@ -1049,7 +1051,7 @@ run_test_round() {
                 # -flto=auto: the archive objects are LTO IR (see the archive
                 # build above); the link stage resolves the cross-TU
                 # always_inline handlers here.
-                if ! c++ -std=c++17 -O2 -flto=auto -o "$ut_bin" $test_srcs "$UT_LANG_LIB" -I "$vm_dir" -I "$PROJECT_ROOT/lang" -I "$PROJECT_ROOT/lang/c" -I "$PROJECT_ROOT/lang/ir" -I "$PROJECT_ROOT/lang/rt" -I "$PROJECT_ROOT/lang/c/compiler" $ut_link_libs 2>&1; then
+                if ! c++ -std=c++17 -O2 -flto=auto -o "$ut_bin" $test_srcs "$UT_LANG_LIB" -I "$vm_dir" -I "$PROJECT_ROOT/lang" -I "$PROJECT_ROOT/lang/c" -I "$PROJECT_ROOT/lang/ir" -I "$PROJECT_ROOT/lang/rt" -I "$PROJECT_ROOT/lang/c/compiler" -I "$PROJECT_ROOT/modules/json/cjson-src" $ut_link_libs 2>&1; then
                     echo "    ⚡ Build failed for $ut_name"
                     failed_tests+=("ut/$ut_name")
                     ut_total=$((ut_total + 1))

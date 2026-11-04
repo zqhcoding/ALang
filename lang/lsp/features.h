@@ -1,0 +1,79 @@
+/**
+ * Copyright 2024 ZQH
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+// LSP feature computations over a parsed document (docs/design/als.md
+// sec.2, the features/*.cc modules). One file per feature family; all
+// position math goes through lsp/protocol.h (byte spans in, negotiated
+// encoding out). Entry points take the parse outcome and document text;
+// none of them retain AST references past the call.
+//
+// M2 set: symbols.cc (documentSymbol), folding.cc (foldingRange),
+// selection.cc (selectionRange), semantic_tokens.cc (lexical
+// semanticTokens), formatting.cc (document/range formatting on top of
+// formatter.{h,cc}). Later milestones add hover/definition/references/
+// completion/signature/rename/code_actions/inlay/hierarchy here.
+
+#ifndef __LSP_FEATURES_H__
+#define __LSP_FEATURES_H__
+
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "cJSON.h"
+#include "lsp/document.h"
+#include "lsp/position.h"
+
+namespace lang {
+namespace lsp {
+
+// ---- documentSymbol (features/symbols.cc) ---------------------------------
+
+// Hierarchical symbols of one document (module -> decls -> members).
+cJSON *BuildDocumentSymbols(const DocumentStore::Doc &doc, frontend::CharEncoding enc);
+
+// ---- foldingRange (features/folding.cc) -----------------------------------
+
+cJSON *BuildFoldingRanges(const DocumentStore::Doc &doc);
+
+// ---- selectionRange (features/selection.cc) -------------------------------
+
+// Chain of enclosing AST nodes for each requested position (LSP wants one
+// SelectionRange linked list per position, in request order). Positions
+// arrive as (1-based line, 0-based byte col).
+cJSON *BuildSelectionRanges(const DocumentStore::Doc &doc, const std::vector<std::pair<int, int>> &positions,
+                            frontend::CharEncoding enc);
+
+// ---- semanticTokens, lexical (features/semantic_tokens.cc) ----------------
+
+cJSON *BuildSemanticTokensLexical(const DocumentStore::Doc &doc, frontend::CharEncoding enc);
+
+// ---- formatting (features/formatting.cc) ----------------------------------
+
+// Whole-document formatting: one full-range TextEdit carrying the
+// formatted text. Returns a JSON array of edits; declines broken input
+// through `err` (empty array + err set).
+cJSON *BuildFormattingEdits(const DocumentStore::Doc &doc, frontend::CharEncoding enc, std::string *err);
+
+// Range formatting: one TextEdit covering the requested LSP range with
+// those lines reformatted.
+cJSON *BuildRangeFormattingEdits(const DocumentStore::Doc &doc, const cJSON *range, frontend::CharEncoding enc,
+                                 std::string *err);
+
+}  // namespace lsp
+}  // namespace lang
+
+#endif  // __LSP_FEATURES_H__
