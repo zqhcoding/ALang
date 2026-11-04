@@ -18,6 +18,17 @@
 #include <unordered_map>
 #include <vector>
 
+#ifdef _WIN32
+// windows.h is included AFTER vm.h (and slot.h) in this unit, so the
+// top-of-slot.h guard has already run when wingdi defines GetObjectA/W -
+// the macro is live again here and would silently rename the
+// Slot::GetObject accessor below. Undefine it once more after the include
+// block; the slot.h guard stays for the include orders it does cover.
+#if defined(GetObject)
+#undef GetObject
+#endif
+#endif
+
 namespace fs = std::filesystem;
 
 namespace lang {
