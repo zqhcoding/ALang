@@ -18,7 +18,7 @@ LangSlot FsCopyTree(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot FsMkdir(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot FsRmdir(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot FsListdir(LangModuleApi *api, LangSlot *args, int argc);
-LangSlot FsScandir(LangModuleApi *api, LangSlot *args, int argc);
+LangSlot FsScanDir(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot FsWalk(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot FsIsdir(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot FsIsfile(LangModuleApi *api, LangSlot *args, int argc);

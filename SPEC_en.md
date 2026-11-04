@@ -7480,7 +7480,7 @@ Blocking function list (`dual-mode`):
 - `pty.read`, `pty.readBytes`
 - `time.sleep`
 
-Synchronous operations (never yield, `sync`): `fs.writeBytes`/`appendFile`/`removeFile`/`removeTree`/`copyTree`/`rename`/`mkDir`/`removeDir`/`listDir`/`scandir`/`walk`/`exists`/`isDir`/`isFile`/`isLink`/`size`/`stat`/`realpath`/`chmod`/`touch`/`open`, `socket.tcpListen`/`tcpSend`/`tcpClose`/`udpBind`/`udpSendTo`/`udpClose`, `http.streamWrite`/`streamEnd`, `pty.spawn`/`write`/`poll`/`pid`/`wait`/`kill`/`close`/`setSize`/`getSize`, `os.getEnv`/`setEnv`/`unsetEnv`/`getCwd`/`chDir`/`uname`/`pid`/`ppid`/`getTermSize`/`uid`/`gid`/`hostname`/`chmod`/`kill`, `time.time*`/`now`/`strftime`/`localTime`/`gmTime`/`clock`/`monotonic*`.
+Synchronous operations (never yield, `sync`): `fs.writeBytes`/`appendFile`/`removeFile`/`removeTree`/`copyTree`/`rename`/`mkDir`/`removeDir`/`listDir`/`scanDir`/`walk`/`exists`/`isDir`/`isFile`/`isLink`/`size`/`stat`/`realpath`/`chmod`/`touch`/`open`, `socket.tcpListen`/`tcpSend`/`tcpClose`/`udpBind`/`udpSendTo`/`udpClose`, `http.streamWrite`/`streamEnd`, `pty.spawn`/`write`/`poll`/`pid`/`wait`/`kill`/`close`/`setSize`/`getSize`, `os.getEnv`/`setEnv`/`unsetEnv`/`getCwd`/`chDir`/`uname`/`pid`/`ppid`/`getTermSize`/`uid`/`gid`/`hostname`/`chmod`/`kill`, `time.time*`/`now`/`strftime`/`localTime`/`gmTime`/`clock`/`monotonic*`.
 
 **Type-checking convention**
 
@@ -9671,7 +9671,7 @@ import fs
 | `fs.listDir(path)` | `(str) -> list[str]` | sync | lists directory entry names (basenames only, `.`/`..` excluded, order unspecified) |
 | `fs.walk(path)` | `(str) -> iterator` | sync | a lazy top-down directory-tree traversal yielding `[dirPath, dirs, files]` per step |
 | `fs.size(path)` | `(str) -> int` | sync | the file size (bytes); a directory returns `-1` (avoiding misleading inode sizes) |
-| `fs.scandir(path)` | `(str) -> list[dict]` | sync | lists directory entries as dicts (name/isDir/isFile/isLink/hidden/size; one traversal, efficient) |
+| `fs.scanDir(path)` | `(str) -> list[dict]` | sync | lists directory entries as dicts (name/isDir/isFile/isLink/hidden/size; one traversal, efficient) |
 | `fs.stat(path)` | `(str) -> dict` | sync | file metadata dict (size/mode/mtime/ctime/atime etc., following symlinks) |
 | `fs.realpath(path)` | `(str) -> str` | sync | resolves to an absolute path (normalizes `.`/`..`, resolves symlinks of existing components; does not expand `~`) |
 | `fs.chmod(path, mode)` | `(str, int) -> void` | sync | changes permission bits (POSIX `chmod(2)`; unsupported on Windows, throws `OSError`) |
@@ -10265,7 +10265,7 @@ try {
 }
 ```
 
-##### `fs.scandir(path)`
+##### `fs.scanDir(path)`
 
 **Signature**: `(path: str) -> list[dict]`
 
@@ -10288,7 +10288,7 @@ try {
 
 **Versus `fs.listDir`**:
 - `fs.listDir` returns `list[str]` (names only, no type information)
-- `fs.scandir` returns `list[dict]` (with type and size, efficient in one traversal)
+- `fs.scanDir` returns `list[dict]` (with type and size, efficient in one traversal)
 - Neither sorts (use `.sort()` when needed)
 
 **Exceptions**:
@@ -10305,7 +10305,7 @@ try {
 import fs
 
 # case 1: telling files from directories
-entries = fs.scandir("/tmp")
+entries = fs.scanDir("/tmp")
 for entry : entries {
   if entry["isDir"] {
     <: "[DIR]  " + entry["name"]
@@ -10316,7 +10316,7 @@ for entry : entries {
 
 # case 2: list only files
 files = []
-for entry : fs.scandir("/tmp") {
+for entry : fs.scanDir("/tmp") {
   if entry["isFile"] {
     files.append(entry["name"])
   }

@@ -7642,7 +7642,7 @@ fs 模块中接收路径参数的函数（**除 `fs.realpath` 外**）自动应�
 - `pty.read`、`pty.readBytes`
 - `time.sleep`
 
-同步操作（不让出协程，`同步`）：`fs.writeBytes`/`appendFile`/`removeFile`/`removeTree`/`copyTree`/`rename`/`mkDir`/`removeDir`/`listDir`/`scandir`/`walk`/`exists`/`isDir`/`isFile`/`isLink`/`size`/`stat`/`realpath`/`chmod`/`touch`/`open`、`socket.tcpListen`/`tcpSend`/`tcpClose`/`udpBind`/`udpSendTo`/`udpClose`、`http.streamWrite`/`streamEnd`、`pty.spawn`/`write`/`poll`/`pid`/`wait`/`kill`/`close`/`setSize`/`getSize`、`os.getEnv`/`setEnv`/`unsetEnv`/`getCwd`/`chDir`/`uname`/`pid`/`ppid`/`getTermSize`/`uid`/`gid`/`hostname`/`chmod`/`kill`、`time.time*`/`now`/`strftime`/`localTime`/`gmTime`/`clock`/`monotonic*`。
+同步操作（不让出协程，`同步`）：`fs.writeBytes`/`appendFile`/`removeFile`/`removeTree`/`copyTree`/`rename`/`mkDir`/`removeDir`/`listDir`/`scanDir`/`walk`/`exists`/`isDir`/`isFile`/`isLink`/`size`/`stat`/`realpath`/`chmod`/`touch`/`open`、`socket.tcpListen`/`tcpSend`/`tcpClose`/`udpBind`/`udpSendTo`/`udpClose`、`http.streamWrite`/`streamEnd`、`pty.spawn`/`write`/`poll`/`pid`/`wait`/`kill`/`close`/`setSize`/`getSize`、`os.getEnv`/`setEnv`/`unsetEnv`/`getCwd`/`chDir`/`uname`/`pid`/`ppid`/`getTermSize`/`uid`/`gid`/`hostname`/`chmod`/`kill`、`time.time*`/`now`/`strftime`/`localTime`/`gmTime`/`clock`/`monotonic*`。
 
 **类型转换约定**
 
@@ -9834,7 +9834,7 @@ import fs
 | `fs.listDir(path)` | `(str) -> list[str]` | 同步 | 列出目录条目名（仅 basename，排除 `.`/`..`，顺序未定义） |
 | `fs.walk(path)` | `(str) -> iterator` | 同步 | 惰性自顶向下遍历目录树，每次 yield `[dirPath, dirs, files]` |
 | `fs.size(path)` | `(str) -> int` | 同步 | 返回文件大小（字节）；目录返 `-1`（避免 inode 大小误导） |
-| `fs.scandir(path)` | `(str) -> list[dict]` | 同步 | 列出目录条目为 dict（含 name/isDir/isFile/isLink/hidden/size，单次遍历高效） |
+| `fs.scanDir(path)` | `(str) -> list[dict]` | 同步 | 列出目录条目为 dict（含 name/isDir/isFile/isLink/hidden/size，单次遍历高效） |
 | `fs.stat(path)` | `(str) -> dict` | 同步 | 返回文件元数据 dict（size/mode/mtime/ctime/atime 等，跟随符号链接） |
 | `fs.realpath(path)` | `(str) -> str` | 同步 | 解析为绝对路径（归一化 `.`/`..`，解析存在组件的符号链接；不展开 `~`） |
 | `fs.chmod(path, mode)` | `(str, int) -> void` | 同步 | 修改权限位（POSIX `chmod(2)`；Windows 不支持，抛 `OSError`） |
@@ -10428,7 +10428,7 @@ try {
 }
 ```
 
-##### `fs.scandir(path)`
+##### `fs.scanDir(path)`
 
 **签名**：`(path: str) -> list[dict]`
 
@@ -10451,7 +10451,7 @@ try {
 
 **与 `fs.listDir` 的区别**：
 - `fs.listDir` 返 `list[str]`（仅名字，无类型信息）
-- `fs.scandir` 返 `list[dict]`（含类型与大小，单次遍历高效）
+- `fs.scanDir` 返 `list[dict]`（含类型与大小，单次遍历高效）
 - 两者都不排序（如需排序请 `.sort()`）
 
 **异常**：
@@ -10468,7 +10468,7 @@ try {
 import fs
 
 # 用例 1：区分文件与目录
-entries = fs.scandir("/tmp")
+entries = fs.scanDir("/tmp")
 for entry : entries {
   if entry["isDir"] {
     <: "[DIR]  " + entry["name"]
@@ -10479,7 +10479,7 @@ for entry : entries {
 
 # 用例 2：仅列出文件
 files = []
-for entry : fs.scandir("/tmp") {
+for entry : fs.scanDir("/tmp") {
   if entry["isFile"] {
     files.append(entry["name"])
   }

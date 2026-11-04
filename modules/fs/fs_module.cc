@@ -41,7 +41,7 @@ AL_API int LangModuleInit(LangModuleApi *api) {
   }
   api->RegisterFunction(api, "removeDir", FsRmdir, 1);
   api->RegisterFunction(api, "listDir", FsListdir, 1);
-  api->RegisterFunction(api, "scandir", FsScandir, 1);
+  api->RegisterFunction(api, "scanDir", FsScanDir, 1);
   api->RegisterFunction(api, "walk", FsWalk, 1);
   api->RegisterFunction(api, "isDir", FsIsdir, 1);
   api->RegisterFunction(api, "isFile", FsIsfile, 1);

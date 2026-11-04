@@ -112,7 +112,7 @@ int main() {
   // keeping the marker outside makes the asserted code unambiguous.
 
   // Case 1: std::runtime_error from the factory converts to a catchable
-  // RuntimeError (the fs.scandir crash class). Old behavior: SIGABRT.
+  // RuntimeError (the fs.scanDir crash class). Old behavior: SIGABRT.
   const int stdCase = RunCase(
     "r = \"\"\ntry {\n  o = Boom()\n} catch e {\n  r = \"caught\"\n}\nif r == \"caught\" {\n  exit(0)\n}\nexit(3)\n",
     BoomKind::StdException);

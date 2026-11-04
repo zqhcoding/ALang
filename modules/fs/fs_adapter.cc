@@ -1988,7 +1988,7 @@ LangSlot FsListdir(LangModuleApi *api, LangSlot *args, int argc) {
   FindClose(hFind);
 #else
   DIR *dir = nullptr;
-  // EINTR on open: transient, POSIX-retryable (see FsScandir).
+  // EINTR on open: transient, POSIX-retryable (see FsScanDir).
   int openEintr = 0;
   while (true) {
     dir = opendir(resolvedPath.c_str());
@@ -2393,9 +2393,9 @@ LangSlot FsIsWritable(LangModuleApi *api, LangSlot *args, int argc) {
   return api->MakeBool(PlatformIsWritable(resolvedPath.c_str()) ? 1 : 0);
 }
 
-LangSlot FsScandir(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot FsScanDir(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
-    api->ThrowTypedError(api, "TypeError", "scandir requires a string path");
+    api->ThrowTypedError(api, "TypeError", "scanDir requires a string path");
     return api->MakeVoid();
   }
   std::string origPath = args[0].value.strVal;
@@ -2409,18 +2409,18 @@ LangSlot FsScandir(LangModuleApi *api, LangSlot *args, int argc) {
     if (PlatformStat(resolvedPath.c_str(), &st) != 0) {
       int err = errno;
       if (err == ENOENT) {
-        ThrowFsErrnoError(api, "FileNotFoundError", "scandir: directory does not exist", origPath, err);
+        ThrowFsErrnoError(api, "FileNotFoundError", "scanDir: directory does not exist", origPath, err);
       } else if (err == ENOTDIR) {
-        ThrowFsErrnoError(api, "NotADirectoryError", "scandir: path is not a directory", origPath, err);
+        ThrowFsErrnoError(api, "NotADirectoryError", "scanDir: path is not a directory", origPath, err);
       } else if (err == EACCES || err == EPERM) {
-        ThrowFsErrnoError(api, "PermissionError", "scandir: permission denied", origPath, err);
+        ThrowFsErrnoError(api, "PermissionError", "scanDir: permission denied", origPath, err);
       } else {
-        ThrowFsErrnoError(api, "OSError", "scandir: cannot inspect path", origPath, err);
+        ThrowFsErrnoError(api, "OSError", "scanDir: cannot inspect path", origPath, err);
       }
       return api->MakeList(api);
     }
     if (!S_ISDIR(st.st_mode)) {
-      ThrowFsErrnoError(api, "NotADirectoryError", "scandir: path is not a directory", origPath, ENOTDIR);
+      ThrowFsErrnoError(api, "NotADirectoryError", "scanDir: path is not a directory", origPath, ENOTDIR);
       return api->MakeList(api);
     }
   }
@@ -2463,13 +2463,13 @@ LangSlot FsScandir(LangModuleApi *api, LangSlot *args, int argc) {
     // path instead of returning an empty list that mimics "genuinely empty".
     int err = ec.value();
     if (err == ENOENT) {
-      ThrowFsErrnoError(api, "FileNotFoundError", "scandir: directory does not exist", origPath, err);
+      ThrowFsErrnoError(api, "FileNotFoundError", "scanDir: directory does not exist", origPath, err);
     } else if (err == ENOTDIR) {
-      ThrowFsErrnoError(api, "NotADirectoryError", "scandir: path is not a directory", origPath, err);
+      ThrowFsErrnoError(api, "NotADirectoryError", "scanDir: path is not a directory", origPath, err);
     } else if (err == EACCES || err == EPERM) {
-      ThrowFsErrnoError(api, "PermissionError", "scandir: permission denied", origPath, err);
+      ThrowFsErrnoError(api, "PermissionError", "scanDir: permission denied", origPath, err);
     } else {
-      ThrowFsErrnoError(api, "OSError", "scandir: cannot list path", origPath, err);
+      ThrowFsErrnoError(api, "OSError", "scanDir: cannot list path", origPath, err);
     }
     return api->MakeList(api);
   }
@@ -2511,7 +2511,7 @@ LangSlot FsScandir(LangModuleApi *api, LangSlot *args, int argc) {
         continue;
       }
 #endif
-      ThrowFsErrnoError(api, "OSError", "scandir: cannot list path", origPath, ec.value());
+      ThrowFsErrnoError(api, "OSError", "scanDir: cannot list path", origPath, ec.value());
       return result;
     }
     incEintr = 0;

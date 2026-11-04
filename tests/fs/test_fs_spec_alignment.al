@@ -1,4 +1,4 @@
-# SPEC 12.3.6 alignment guards for fs walk/stat/scandir/readBytes/mkDir/f.iter
+# SPEC 12.3.6 alignment guards for fs walk/stat/scanDir/readBytes/mkDir/f.iter
 # Every error path asserts the exact exception type (no bare catches).
 import fs
 import sys
@@ -180,15 +180,15 @@ c6 = co ExpectWriteBytesType()
 assert(c6.result == "type_error", "writeBytes(str) should throw TypeError, got: " + c6.result)
 assert(fs.readFile(tmp + "/wb.txt") == "original", "failed writeBytes must not truncate the target")
 
-# --- scandir: directory entries report size -1 (SPEC 12.3.6) ---
-entries = fs.scandir(tmp + "/w")
+# --- scanDir: directory entries report size -1 (SPEC 12.3.6) ---
+entries = fs.scanDir(tmp + "/w")
 rootEntrySize = void
 for e : entries {
     if e["name"] == "a" {
         rootEntrySize = e["size"]
     }
 }
-assert(rootEntrySize == -1, "scandir directory size should be -1, got: " + str(rootEntrySize))
+assert(rootEntrySize == -1, "scanDir directory size should be -1, got: " + str(rootEntrySize))
 
 # --- chmod on a missing path -> FileNotFoundError (POSIX only) ---
 if sys.platform != "windows" {

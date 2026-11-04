@@ -16,7 +16,7 @@ fs.writeFile(bad, "x")
 # round-trip assert covers both directions: writeFile constructing the
 # path from a UTF-8 string, and the listing converting the native name
 # back to UTF-8.
-entries = fs.scandir(dir)
+entries = fs.scanDir(dir)
 found = false
 for e : entries {
     if e["name"] == badName {

@@ -74,7 +74,7 @@ if dumpDir == void || dumpDir == "" {
     dumpDir = tmpBase + "/alang_crash"
 }
 if fs.exists(dumpDir) {
-    for e : fs.scandir(dumpDir) {
+    for e : fs.scanDir(dumpDir) {
         if e["name"].startsWith("al_watchdog_dump_") {
             fs.removeFile(dumpDir + "/" + e["name"])
         }
@@ -94,7 +94,7 @@ assert(out.find("CHILD-DONE") >= 0, "child did not survive the registered stall:
 assert(out.find("barrier straggler") < 0, "wait-point member was treated as a straggler:\n" + out)
 dumpLeft = false
 if fs.exists(dumpDir) {
-    for e : fs.scandir(dumpDir) {
+    for e : fs.scanDir(dumpDir) {
         if e["name"].startsWith("al_watchdog_dump_") {
             dumpLeft = true
         }

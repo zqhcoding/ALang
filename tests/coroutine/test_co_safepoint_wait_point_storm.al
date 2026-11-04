@@ -76,7 +76,7 @@ if dumpDir == void || dumpDir == "" {
     dumpDir = tmpBase + "/alang_crash"
 }
 if fs.exists(dumpDir) {
-    for e : fs.scandir(dumpDir) {
+    for e : fs.scanDir(dumpDir) {
         if e["name"].startsWith("al_watchdog_dump_") {
             fs.removeFile(dumpDir + "/" + e["name"])
         }
@@ -89,7 +89,7 @@ out = os.popen("cd " + tmpBase + " && " + sys.executable + " " + childPath + " 2
 assert(out.find("STORM-DONE") >= 0, "child did not survive the bracket storm:\n" + out)
 dumpLeft = false
 if fs.exists(dumpDir) {
-    for e : fs.scandir(dumpDir) {
+    for e : fs.scanDir(dumpDir) {
         if e["name"].startsWith("al_watchdog_dump_") {
             dumpLeft = true
         }

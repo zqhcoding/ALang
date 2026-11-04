@@ -1,4 +1,4 @@
-# SPEC sec.12.3.6: fs.listDir throws on error (was returning []), fs.scandir new
+# SPEC sec.12.3.6: fs.listDir throws on error (was returning []), fs.scanDir new
 import fs
 
 # Test 1: listDir on non-existent throws FileNotFoundError
@@ -45,11 +45,11 @@ try {
   assert(false, "should throw TypeError, got: " + type(e).name)
 }
 
-# Test 5: scandir returns list[dict] with type info
+# Test 5: scanDir returns list[dict] with type info
 fs.mkDir("/tmp/test_scandir", existOk=true)
 fs.writeFile("/tmp/test_scandir/file.txt", "hello")
 fs.mkDir("/tmp/test_scandir/subdir", existOk=true)
-entries = fs.scandir("/tmp/test_scandir")
+entries = fs.scanDir("/tmp/test_scandir")
 assert(entries.len == 2, "should have 2 entries")
 foundFile = false
 foundDir = false
@@ -66,13 +66,13 @@ for entry : entries {
     foundDir = true
   }
 }
-assert(foundFile, "file.txt not found in scandir")
-assert(foundDir, "subdir not found in scandir")
+assert(foundFile, "file.txt not found in scanDir")
+assert(foundDir, "subdir not found in scanDir")
 fs.removeTree("/tmp/test_scandir")
 
-# Test 6: scandir on non-existent throws FileNotFoundError
+# Test 6: scanDir on non-existent throws FileNotFoundError
 try {
-  fs.scandir("/nonexistent_dir_xyz123")
+  fs.scanDir("/nonexistent_dir_xyz123")
   assert(false, "should throw FileNotFoundError")
 } catch e : FileNotFoundError {
   # expected

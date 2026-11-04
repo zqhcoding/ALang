@@ -2,7 +2,7 @@
 # Repro: SlabAllocator::Refill faults walking the shared freelist chain.
 #
 # Downstream trigger shape (FreeAccess file manager): clicking the A-pane
-# fans out into fs.scandir -> per-entry row dicts + a preview read, all on
+# fans out into fs.scanDir -> per-entry row dicts + a preview read, all on
 # M:N executor workers while the UI frame keeps allocating. The access
 # violation lands in SlabAllocator::Refill's bounded-batch walk of the
 # bucket's shared freelist (the cut->next chain loop) on an executor
@@ -11,7 +11,7 @@
 #
 # stdlib-only load shape pinned here (mirrors the app's runtime surface):
 #   - AL_CO_MAXPROCS=4 executor workers run five coroutine families,
-#     ticked per round through channels: a scanner (fs.scandir -> row
+#     ticked per round through channels: a scanner (fs.scanDir -> row
 #     dicts + strings), a preview reader (fs.readFile -> string building),
 #     a bytes reader (fs.readBytes -> GcBytes churn), an instance/dict/
 #     list churner with fat multi-attr objects (UI cell shapes), and a
@@ -92,7 +92,7 @@ class Cell {
 function Scanner(dir, model, tick, out) {
     while true {
         tick.recv()
-        entries = fs.scandir(dir)
+        entries = fs.scanDir(dir)
         rows = []
         total = 0
         for e : entries {

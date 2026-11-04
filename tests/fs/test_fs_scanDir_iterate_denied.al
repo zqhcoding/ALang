@@ -1,10 +1,10 @@
-# fs.scandir on a directory that can be stat'ed but cannot be iterated
+# fs.scanDir on a directory that can be stat'ed but cannot be iterated
 # (EACCES on opendir) must throw the SPEC 12.3.6 error taxonomy.
 #
 # Intended behavior (SPEC 12.3.6 exception table): PermissionError on EACCES.
 # Observed behavior before the fix: the directory_iterator error_code is
 # never checked after construction, so the iteration failure is swallowed
-# and scandir returns an EMPTY list with no exception. Downstream callers
+# and scanDir returns an EMPTY list with no exception. Downstream callers
 # then render a fake "empty directory" for a directory that actually has
 # files, with no error surfaced anywhere.
 #
@@ -15,7 +15,7 @@
 #
 # fs.chmod is applied asynchronously, so every permission transition is
 # followed by a bounded poll on fs.stat before the next step relies on it.
-# scandir is a synchronous operation, so the error assertion runs on the
+# scanDir is a synchronous operation, so the error assertion runs on the
 # calling coroutine directly (no `co`) to keep the state transitions
 # strictly ordered.
 import fs
@@ -80,7 +80,7 @@ if sys.platform != "windows" {
 
     function ExpectScandirError() {
         try {
-            fs.scandir(tmp + "/locked")
+            fs.scanDir(tmp + "/locked")
             return "should_have_thrown"
         } catch e : PermissionError {
             return "permission_denied"
@@ -91,7 +91,7 @@ if sys.platform != "windows" {
         }
     }
 
-    # The pre-check inside scandir stats the directory itself, which must
+    # The pre-check inside scanDir stats the directory itself, which must
     # still succeed for a mode-000 dir (stat does not need read permission
     # on the target). Document that precondition explicitly.
     info = fs.stat(tmp + "/locked")
@@ -100,7 +100,7 @@ if sys.platform != "windows" {
     if !privileged {
         r = ExpectScandirError()
         assert(r == "permission_denied",
-               "scandir on a stat-able but unreadable dir must throw PermissionError, got: " + r)
+               "scanDir on a stat-able but unreadable dir must throw PermissionError, got: " + r)
     }
 
     fs.chmod(tmp + "/locked", 448)
@@ -109,9 +109,9 @@ if sys.platform != "windows" {
     }
 }
 
-entries = fs.scandir(tmp + "/locked")
+entries = fs.scanDir(tmp + "/locked")
 assert(entries.len == 1, "readable dir must list exactly its entry, got: " + str(entries.len))
-assert(entries[0]["name"] == "x.txt", "scandir entry name mismatch: " + entries[0]["name"])
+assert(entries[0]["name"] == "x.txt", "scanDir entry name mismatch: " + entries[0]["name"])
 
 fs.removeTree(tmp)
 <: "PASS"

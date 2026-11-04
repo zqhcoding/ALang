@@ -75,7 +75,7 @@ if dumpDir == void || dumpDir == "" {
 
 # Pre-clean stale watchdog dumps so the post-run scan names THIS run's file.
 if fs.exists(dumpDir) {
-    for e : fs.scandir(dumpDir) {
+    for e : fs.scanDir(dumpDir) {
         if e["name"].startsWith("al_watchdog_dump_") {
             fs.removeFile(dumpDir + "/" + e["name"])
         }
@@ -99,7 +99,7 @@ out = os.popen(runPrefix + childEnv + " '" + sys.executable + "' '" + childPath 
 assert(out.find("CHILD-DONE") < 0, "child finished normally - watchdog did not fire:\n" + out)
 
 dumpName = ""
-for e : fs.scandir(dumpDir) {
+for e : fs.scanDir(dumpDir) {
     if e["name"].startsWith("al_watchdog_dump_") {
         dumpName = e["name"]
     }

@@ -1,4 +1,4 @@
-# Test: fs.stat / fs.scandir platform file attributes (hidden/system).
+# Test: fs.stat / fs.scanDir platform file attributes (hidden/system).
 #
 # Platform contract (SPEC 12.3.6): the fields exist on EVERY platform; on
 # Windows they carry the native FILE_ATTRIBUTE semantics, on POSIX they are
@@ -22,17 +22,17 @@ assert(st["hidden"] == false, "POSIX hidden is false, got " + str(st["hidden"]))
 assert(st["system"] == false, "POSIX system is false, got " + str(st["system"]))
 assert(st["isFile"] == true, "isFile sanity")
 
-# scandir carries the hidden field per entry
-entries = fs.scandir(dirPath)
+# scanDir carries the hidden field per entry
+entries = fs.scanDir(dirPath)
 found = false
 for entry : entries {
     if entry["name"] == "normal.txt" {
         found = true
-        assert(entry["hidden"] == false, "scandir entry hidden false on POSIX")
+        assert(entry["hidden"] == false, "scanDir entry hidden false on POSIX")
     }
-    assert(entry["hidden"] == false, "every scandir entry has hidden=false on POSIX")
+    assert(entry["hidden"] == false, "every scanDir entry has hidden=false on POSIX")
 }
-assert(found, "scandir returned the probe file")
+assert(found, "scanDir returned the probe file")
 
 fs.removeFile(normalPath)
 fs.removeDir(dirPath)
