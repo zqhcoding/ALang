@@ -57,3 +57,8 @@ output/bin/al -j=disable tests/jit/test_str_subscript_trace.al         # rc=0（
 - **同族第二张**：`jit/test_subscript_dict_trace.al`（dict-subscript trace，`3b095e87`）在 w2（x86-64 MSVC）三模式全败：`AssertionError: per-window sum 0,2,..,38 = 380`（grand 总和错值，静默）；同一测试在 ub（x86-64 gcc）与本机（arm64）均绿——同一 x86-64 家族在不同工具链下表现分叉，指向 arch 相关编码错误叠加工具链优化差异。
 - **矩阵上下文噪声注记**：`jit/test_if_else_trace.al` 在 w2 矩阵三模式报红但直跑 PASS（`ifelse-trace-ok`）——矩阵上下文抖动，非本族稳态失败；甄别时以直跑为准。
 - 嫌疑面收敛：#260 主案（str 下标 else 比较）+ 本追加（dict 下标累加）均为「下标 trace 家族 × x86 后端」，与 `c3530a21`（char borrow slot）/`0274438b`/`3b095e87` 的 x86 编码相关；建议红方以 x86 汇编对照 arm64 排查同形状的槽位分配与旗标读取。
+
+## 追加面二（2026-11-04 w2 干净轮 @ `06268146`）
+
+- **`test_if_else_trace.al`（2049851f 覆盖扩展形状锁）在 w2 三模式全败**：程序输出正确（`ifelse-trace-ok`，rc=0），但 `.expected` 的 `Trace IR` 段比对失败——`--jit-dump` 在 x86-64 上**零 dump 输出**（recording 在发 IR 前 abort）。arm64 上同形状正常产出 IR。即 x86 后端对这些形状连录制完成都做不到，与主案的误编译同属「下标/if-else trace × x86 后端」缺陷家族。
+- 修复锚点汇总：str 下标（ub+w2 双 x86 工具链误编译，静默错值）、dict 下标（w2 误编译，ub 绿）、if-else 形状（双 x86 录制 abort，无 IR）。arm64 全绿——按 13f82cc8 的先例做 x86 与 arm64 的代码生成对照（条件码/槽位分配/exit-kind 分类）。

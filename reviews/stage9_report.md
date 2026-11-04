@@ -340,3 +340,21 @@ deep_return_forest）→ #212 → tofix_207 open 面。
 - **协议教训**：套件 runner 不回收测试 stderr，TSan 报告在套件日志恒计 0——竞争甄别必须逐用例直跑捕获 stderr。
 
 **遗留队列（更新）**：#257/#258（新立）→ #256（红方已修正根因方向：信道 send-park 丢失唤醒，修复由认领方跟进）→ #222/#225/#223-Linux（远端复核）→ #220 Linux 增长面 → #233 残留面 / #239 / #240 / #241 / #253 / #234 设计项 → #202/#171（atui `_provider` 漂移外部依赖）。
+
+## 审计轮三（2026-11-04，w2/ub 实机日 + 第三方上报）
+
+**构建修复（本机改+提交，bundle 送远端验证）**：
+- `cab9d112`：stdio.cc 补 windows.h（stdin 路径从 vm.cc 抽取时丢失——MSVC 全量 DWORD/HANDLE/ReadConsoleInput 未声明）；native_class_plugin.cc TU 级 #undef GetObject（wingdi 宏碰撞）。w2 build.ps1 rc=0。
+- `6f6c114d`：**slot.h 顶部守卫式 #undef**——重档 UT 构建未定义 SKIP_RUN_TENSOR → vm.h 拉入 executor 链 → kernel_lib.h 的 windows.h 抢在 slot.h 前定义宏 → 声明被改写 GetObjectA → 9 张重档 UT 全灭（C2039）。主构建靠 tensor 门跳链侥幸存活，**开 RUN_TENSOR 的 Windows 主构建同雷潜伏**。w2 干净轮 UT 9 张全绿 + BUILDFAILS=0 收口。
+- `b56d00ab`：run.ps1 UT 构建失败输出落盘（First-40 窗口被 50+ 源文件 cl 回显占满吞错误——本次三角定位的关键工具）+ fs 符号链接夹具 skip 臂 os.exit 笔误改 exit 内建。
+- `（测试修复）`sfx app-tag 夹具硬编码 /tmp 在 Windows 重根到 cwd 盘——改 TMPDIR/TEMP/仓库本地三级回退。
+
+**w2 干净轮（jit,fs + WithSuites @ 06268146）**：UT 全绿、mem_suite PASS、fs 绿；残余失败 = **#260 家族三张**（str 下标误编译 sumZ=41/4000、dict 下标总和错值、if-else 形状 x86 录制 abort 零 IR——双 x86 工具链交叉证据，arm64 全绿）。
+
+**新立**：#261（Windows popen cmd /c 引号契约失守——四测试脸同根：dup_kwarg/graph_nested_reject/repl_stdin_contract/logging_stream_target；遮蔽 #254/#242 守卫的 Windows 真实状态；spawn argv 为对照通道）、#262（第三方上报：App 内核 spawn 子进程 >~450B 帧应答后死亡、≤~410B 存活、裸 al 父进程同帧存活；今日批内二进制触发——证据补全清单在单，复现走 tests/handover）。
+
+**#259 事件**：770a61de 落盘预期红守卫（listDir×search 递归交织 slab 腐坏，单线程确定性 SIGSEGV）——蓝军本机 rc=139 复现；红方同日自立案（7747d43b，吸收蓝军 03:39Z dump 证据），蓝军代立文件撤销。**该单为当前最高危 open（致命级）**。
+
+**ub 终态**：同步至 06268146；门禁双轮 1251/1254（3 失败 = #259/#256 预期红 + #260）；mem_suite **29/29**（#220 Linux 增长面 string_join/deep_return_forest 翻绿）；#223 取证守卫 Linux 面 rc=0（uuid/build-id 断言过）；#225 ASan 轻档 UT ×4 rc=0（行已翻 resolved）。
+
+**遗留队列（更新）**：**#259（致命，红方认领中）→ #260（致命，x86 JIT 三面）→ #262（高，证据补全）→ #261（中高）→ #256 → #222（w2 safepoint_pool 五探针直跑待补——本轮 UT 全绿含 safepoint_pool，注意二者非同一物：套件 UT=编译直跑，#222 验收=工单配方五探针）→ #233 残留 / #239 / #240 / #241 / #253 / #234 → #202/#171（atui 外部依赖）**。
