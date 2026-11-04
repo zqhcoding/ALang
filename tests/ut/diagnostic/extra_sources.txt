@@ -1,0 +1,3 @@
+# tests/ut/diagnostic needs the diagnostic sink implementation (thread-local
+# sink attach + RaiseFrontendFatal). Paths are relative to the project root.
+lang/common/diagnostic.cc

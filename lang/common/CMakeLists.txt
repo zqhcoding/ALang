@@ -2,7 +2,7 @@
 # every consumer compiles the same single-instance implementation in.
 find_package(Threads REQUIRED)
 
-add_library(common_obj OBJECT logger.cc)
+add_library(common_obj OBJECT logger.cc diagnostic.cc)
 
 target_link_libraries(common_obj PUBLIC Threads::Threads)
 
