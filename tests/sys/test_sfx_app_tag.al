@@ -27,7 +27,14 @@ os.setEnv("AL_APP_TAG", "")
 assert(os.getEnv("AL_APP_TAG", "") == "", "plain run starts without AL_APP_TAG")
 
 # ---- branch 2: a packed artifact carries its app tag ----------------------
-tmp = "/tmp/al_test_apptag_" + str(os.pid())
+# Temp base must honor the platform: TMPDIR on POSIX, TEMP on windows, and a
+# repo-local scratch dir as the last resort (a hardcoded "/tmp" silently
+# re-roots to the cwd drive on windows and the pack fails).
+tmp = os.getEnv("TMPDIR", os.getEnv("TEMP", ""))
+if tmp == "" {
+    tmp = ".tmp_sfx_apptag"
+}
+tmp = tmp + "/al_test_apptag_" + str(os.pid())
 fs.mkDir(tmp, true, false)
 
 # The child prints both env values; os.getEnv returns "" when unset.
