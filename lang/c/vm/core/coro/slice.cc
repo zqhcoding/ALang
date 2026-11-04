@@ -596,6 +596,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
             InstCall inst = {(Inst)instType, offset, (ssize_t)(e->ip_ - 1)->lineno, (e->ip_ - 1)->colStart,
                              (e->ip_ - 1)->colLen};
             bool ok = e->jitRecorder_->RecordInstruction(inst, offset);
+            e->jitRecInstClaimed_ = ok;
             if (!ok) {
               uint64_t abortKey = JitHotKey(e->frame_->code, static_cast<size_t>(e->jitRecorder_->startPc_));
               // Reset the hot counter so an environmentally interrupted

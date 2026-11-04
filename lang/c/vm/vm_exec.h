@@ -275,6 +275,16 @@ struct VMExec {
   Uint64FlatSet untraceable_;
   jit::TraceRecorder *jitRecorder_{nullptr};
   bool jitRecording_{false};
+  // True for the one dispatch currently executing an instruction the
+  // recorder claimed (RecordInstruction returned true). A claimed
+  // compare-jump whose branch is taken is EXPECTED to jump - the recorder
+  // already emitted the flipped guard and its continuation record - so the
+  // fused compare handlers must not treat that jump as an unrecordable
+  // branch and kill the recording (the old behavior made every recording
+  // that started on a taken-branch iteration die + ban the loop; traces
+  // only survived when the hot threshold happened to fire on a
+  // fall-through iteration).
+  bool jitRecInstClaimed_{false};
   // Per-trace fitness: {entries, guardExits} since the trace's last
   // (re)compilation, keyed by the loop's JitHotKey. Guard exits that are rare
   // relative to entries (e.g. a branch condition flipping once per N

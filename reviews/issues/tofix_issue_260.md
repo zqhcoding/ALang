@@ -31,9 +31,19 @@
    dict load/store 两侧镜像字符串路径的 push 槽暂存（`PushedRegSlotOffset`
    提升为文件静态助手，双 ABI）。此缺陷自 `3b095e87`（dict-subscript traces）
    起潜伏，此前被缺陷 3 的 load 坏值掩盖（错误总和不炸 KeyError）。
+5. **taken-branch 比较的认领被解释器误杀（w2 .jitdump 零 IR 面，结构性）**：
+   recorder 认领 taken-branch 的比较跳转后（guard 反转 + expectedNextPc=
+   跳转目标，`trace_recorder.cc:1843` 注释即此设计），解释器继续执行同一条
+   比较指令时 `jitRecording_` 仍为 true → `fused.cc` 两处「未认领却跳转」
+   防御 abort 把**自己刚认领的分支**当不可录制形状 → 录制死 + 循环 ban。
+   此前三平台绿全是**相位运气**（热点阈值恰落在 fall-through 迭代——w2 的
+   计数相位落在 j=0（第一次迭代即 taken）→ 双循环全灭 ban；ub/arm64 相位落
+   在 j==3 的 fall-through → 内层成功）。修复 = 分派层记录当前指令是否被
+   recorder 认领（`vm_exec.h jitRecInstClaimed_`，slice.cc 记录 hook 设置），
+   两处 fused abort 检查该旗标后放行认领分支。
 
-if-else 形状 w2 矩阵零 dump 面：录制是架构无关的，指向 record_prologue 时序敏感
-abort（矩阵负载上下文），直跑已 PASS；修复 1-4 后按 w2 矩阵复测定性（见验证节）。
+if-else 形状 w2 矩阵零 dump 面即缺陷 5（非矩阵抖动——套件 `.jitdump` 模式
+三轮稳定复现，`--jit-dump` 零 IR + JITSTATS `unspecified=2` 双 ban）。
 
 ## 修复
 
@@ -48,10 +58,12 @@ abort（矩阵负载上下文），直跑已 PASS；修复 1-4 后按 w2 矩阵�
   修复后 rc=0；`test_subscript_dict_trace.al`、`test_if_else_trace.al` rc=0；
   `-j=disable` 解释器对照 rc=0；jit 类目 `--only jit` 65/65 ×3 轮全绿（两轮补丁
   各自验证）。
-- 本机 arm64：jit 类目 65/65（后端未动，无回归）。
+- 本机 arm64：jit 类目 65/65 ×3 轮（后端未动，无回归）；JITSTATS 健康形态
+  （内层 compileOk、外层 jump.2 设计性 abort）与 ub 一致。
 - w2（x86-64 MSVC）：隔离探针矩阵——store-only（修复前 bad=37029 → 修复后
-  ok）、load-only ok、dict/str/if-else 三守卫直跑全绿（含 Win64 布局专属的
-  缺陷 3/4 面）。
+  ok）、load-only ok、dict/str/if-else 三守卫直跑全绿；**jit 类目套件
+  65/65 全绿（含此前 .jitdump 零 IR 的两测试）**。
 - benchmark：本机 M4 当日被并行会话负载污染（负载均值 6+，pty 套件在跑），
-  基准数字不可判读；改动面为 x86 后端 + tick 慢路径单指令 + dict 实参布置，
-  arm64 代码生成零触碰——批次收尾静默窗口复测后按基线带内确认。
+  基准数字不可判读；改动面为 x86 后端 + tick 慢路径单指令 + dict 实参布置 +
+  录制认领旗标（bool），arm64 代码生成零触碰——批次收尾静默窗口复测后按基线
+  带内确认。

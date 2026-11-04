@@ -764,7 +764,11 @@ void VM::InstCompareLocalConstJumpFalse(ssize_t offset) {
   }
 
   if (!res) {
-    if (E().jitRecording_ && E().jitRecorder_ != nullptr) {
+    // Skip the unrecordable-branch kill when the recorder claimed THIS
+    // dispatch: the taken jump is the continuation it recorded (flipped
+    // guard + expectedNextPc), so the branch is representable and the
+    // recording must survive (vm_exec.h jitRecInstClaimed_).
+    if (E().jitRecording_ && E().jitRecorder_ != nullptr && !E().jitRecInstClaimed_) {
       uint64_t abortKey = JitHotKey(E().frame_->code, static_cast<size_t>(E().jitRecorder_->startPc_));
       E().untraceable_.Insert(abortKey);
       E().hotCounters_.erase(abortKey);
@@ -1374,7 +1378,8 @@ void __attribute__((always_inline)) VM::InstCompareLocalLocalJumpFalse(ssize_t o
   bool res = CompareSlots(lhs, rhs, compareOp);
 
   if (!res) {
-    if (E().jitRecording_ && E().jitRecorder_ != nullptr) {
+    // Same claimed-dispatch exemption as InstCompareLocalConstJumpFalse.
+    if (E().jitRecording_ && E().jitRecorder_ != nullptr && !E().jitRecInstClaimed_) {
       uint64_t abortKey = JitHotKey(E().frame_->code, static_cast<size_t>(E().jitRecorder_->startPc_));
       E().untraceable_.Insert(abortKey);
       E().hotCounters_.erase(abortKey);
