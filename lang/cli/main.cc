@@ -429,7 +429,14 @@ static void PrintCrashStack(CONTEXT *ctx) {
   SymSetOptions(SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS | SYMOPT_LOAD_LINES | SYMOPT_FAIL_CRITICAL_ERRORS);
   char modPath[MAX_PATH] = {0};
   GetModuleFileNameA(nullptr, modPath, MAX_PATH);
-  std::string symPath = fs::path(modPath).parent_path().string();  // PDBs sit next to al.exe
+  // PDBs sit next to al.exe. Pure string truncation: the SEH filter must
+  // never run code that can throw (std::filesystem conversions route
+  // through the ANSI codepage and can fail on unrepresentable names).
+  std::string symPath(modPath);
+  size_t lastSlash = symPath.find_last_of("\\/");
+  if (lastSlash != std::string::npos) {
+    symPath.resize(lastSlash);
+  }
   if (!SymInitialize(proc, symPath.c_str(), TRUE)) {
     fprintf(stderr, "[CRASH]   stack trace: SymInitialize failed (%lu)\n", GetLastError());
     return;
@@ -711,401 +718,432 @@ int main(int argc, char **argv) {
 #ifdef _WIN32
   SetUnhandledExceptionFilter(HandleCrash);
 #endif
-  // Cheap probe before option parsing: does this binary carry a self-extract
-  // payload? A packed single-file app is its own entry program, so a missing
-  // positional script argument is valid there (POSIX argp would otherwise
-  // print usage and exit). Plain `al prog.al` runs only pay a 96-byte tail
-  // read; they never act on the trailer.
-  std::string sfxSelfExe = sfx::SelfExePath();
-  bool isSfxBinary = sfx::DetectSfxTrailer(sfxSelfExe);
-  struct arguments args = GetOptions(argc, argv, isSfxBinary);
+  // Everything from here on runs inside a top-level envelope: startup
+  // (options, SFX extraction, compile, VM construction, module preload),
+  // the run itself and the scope-exit teardown. An escaping exception must
+  // surface as a reported error with a clean non-zero exit - never as an
+  // unhandled abort with no diagnostic.
+  try {
+    // Cheap probe before option parsing: does this binary carry a self-extract
+    // payload? A packed single-file app is its own entry program, so a missing
+    // positional script argument is valid there (POSIX argp would otherwise
+    // print usage and exit). Plain `al prog.al` runs only pay a 96-byte tail
+    // read; they never act on the trailer.
+    std::string sfxSelfExe = sfx::SelfExePath();
+    bool isSfxBinary = sfx::DetectSfxTrailer(sfxSelfExe);
+    struct arguments args = GetOptions(argc, argv, isSfxBinary);
 
-  LOG_D << "scriptFile: " << args.scriptFile << ", " << args.lex << ", " << args.parse << ", " << args.compile << ", "
-        << args.silent << ", " << args.interpret << ", " << args.output;
+    LOG_D << "scriptFile: " << args.scriptFile << ", " << args.lex << ", " << args.parse << ", " << args.compile << ", "
+          << args.silent << ", " << args.interpret << ", " << args.output;
 
-  // --- Distribution lifecycle (--install / --uninstall / --version) ---
-  // Terminal actions: they never run a program or create a bundle, so they
-  // dispatch before every script/branch path. The packed-app parser only
-  // sets one of them and keeps every other token as an app argument, so a
-  // program argument alongside the flag cannot reach this point.
-  if (args.installApp || args.uninstallApp || args.versionApp) {
-    if (args.installApp && args.uninstallApp) {
-      std::cerr << "--install and --uninstall are mutually exclusive" << std::endl;
-      return EXIT_FAILURE;
-    }
-    if (args.codeString != nullptr || strcmp(args.scriptFile, "?") != 0) {
-      std::cerr << "--install/--uninstall take no program argument" << std::endl;
-      return EXIT_FAILURE;
-    }
-    if (args.versionApp) {
-      sfx::SfxTrailer trailer;
-      std::string tag = "app";
-      std::string ver = "dev";
-      if (sfx::ReadSfxTrailer(sfxSelfExe, trailer)) {
-        if (!trailer.appTag.empty()) {
-          tag = trailer.appTag;
-        }
-        if (!trailer.appVersion.empty()) {
-          ver = trailer.appVersion;
-        }
+    // --- Distribution lifecycle (--install / --uninstall / --version) ---
+    // Terminal actions: they never run a program or create a bundle, so they
+    // dispatch before every script/branch path. The packed-app parser only
+    // sets one of them and keeps every other token as an app argument, so a
+    // program argument alongside the flag cannot reach this point.
+    if (args.installApp || args.uninstallApp || args.versionApp) {
+      if (args.installApp && args.uninstallApp) {
+        std::cerr << "--install and --uninstall are mutually exclusive" << std::endl;
+        return EXIT_FAILURE;
       }
-      std::cout << tag << " " << ver << std::endl;
-      return EXIT_SUCCESS;
-    }
-    return args.installApp ? appinstall::DoInstall(sfxSelfExe) : appinstall::DoUninstall(sfxSelfExe);
-  }
-
-  // Scan native class plugins (compiler-agnostic metadata).
-  if (const char *nativeClassDir = std::getenv("AL_NATIVE_CLASS_PATH")) {
-    native::InitNativeClassPlugins(nativeClassDir);
-  }
-  // Register built-in native classes (must happen before cache check and VM construction).
-  native::RegisterException();
-
-  // --- Self-extracting single-file app branch ---
-  // Runs only when the trailer is present and no script/code argument was
-  // given: everything after `--` is forwarded to the embedded program as
-  // script options. Validate + extract into the content-addressed cache, then
-  // run the bundle from the extraction root.
-  if (isSfxBinary && args.interpret && args.codeString == nullptr && strcmp(args.scriptFile, "?") == 0) {
-    std::string extractRoot;
-    std::string sfxErr;
-    if (!sfx::ExtractIfNeeded(sfxSelfExe, extractRoot, sfxErr)) {
-      std::cerr << "invalid self-extracting executable: " << sfxErr << std::endl;
-      return EXIT_FAILURE;
-    }
-    // Windows: LoadLibrary does not search a dependent DLL's own directory,
-    // so the extraction root must be on PATH for bundled DLL dependencies.
-    sfx::PrependPathEnv(extractRoot);
-    // Advertise the deployment form to the embedded program through the
-    // environment: the runner injects the trailer's app tag and release
-    // string so apps can tailor UI (e.g. About hints and the shown version)
-    // to the packed single-file form without a dedicated runtime probe.
-    // Injection overwrites any inherited value.
-    sfx::SfxTrailer trailer;
-    if (sfx::ReadSfxTrailer(sfxSelfExe, trailer)) {
-#ifdef _WIN32
-      SetEnvironmentVariableA("AL_APP_TAG", trailer.appTag.c_str());
-      SetEnvironmentVariableA("AL_APP_VERSION", trailer.appVersion.c_str());
-      SetEnvironmentVariableA("AL_APP_DIR", extractRoot.c_str());
-#else
-      setenv("AL_APP_TAG", trailer.appTag.c_str(), 1);
-      setenv("AL_APP_VERSION", trailer.appVersion.c_str(), 1);
-      setenv("AL_APP_DIR", extractRoot.c_str(), 1);
-#endif
-    }
-    LOG_D << "SFX payload ready at: " << extractRoot;
-    LoadedModules loaded = LoadBundleModules(extractRoot, args);
-    ExecuteLoadedModulesAt(loaded, args.scriptOpts, extractRoot + "/main.alc");
-    return 0;
-  }
-
-  // Determine input source: code string or file
-  std::string filename;
-  bool usingCodeString = (args.codeString != nullptr);
-  if (usingCodeString) {
-    filename = "<code-string>";
-    StoreSource(filename, args.codeString);
-  }
-
-  // Timing instrumentation
-  auto tStart = std::chrono::high_resolution_clock::now();
-  auto tLexerStart = tStart;
-  auto tLexerEnd = tStart;
-  auto tParserStart = tStart;
-  auto tParserEnd = tStart;
-  auto tCompilerStart = tStart;
-  auto tCompilerEnd = tStart;
-  auto tVmStart = tStart;
-  auto tVmEnd = tStart;
-  auto tCacheStart = tStart;
-  auto tCacheEnd = tStart;
-
-  // Auto-detect: if --code not explicitly used, check if args[0] is a file
-  bool isAlcFile = false;
-  bool isAlbBundle = false;
-  if (!usingCodeString) {
-    const std::string arg0 = args.scriptFile;
-    // Check for .alc bytecode cache file
-    isAlcFile = (arg0.size() >= 4 && arg0.substr(arg0.size() - 4) == ".alc");
-    if (args.fromCache && !isAlcFile) {
-      // --from-cache forces .alc mode for any file
-      isAlcFile = true;
-    }
-    // Check for .alb bundle directory
-    if (!isAlcFile) {
-      try {
-        isAlbBundle = fs::is_directory(arg0) && fs::exists(fs::path(arg0) / "manifest.alb");
-      } catch (...) {
-        isAlbBundle = false;
+      if (args.codeString != nullptr || strcmp(args.scriptFile, "?") != 0) {
+        std::cerr << "--install/--uninstall take no program argument" << std::endl;
+        return EXIT_FAILURE;
       }
-    }
-    // If it ends with .al OR exists as a file, treat as source file
-    bool isFile = (arg0.size() >= 3 && arg0.substr(arg0.size() - 3) == ".al");
-    if (!isFile && !isAlcFile && !isAlbBundle) {
-      try {
-        isFile = fs::exists(arg0);
-      } catch (...) {
-        isFile = false;
-      }
-    }
-    if (!isFile && !isAlcFile && !isAlbBundle) {
-      // Treat as code string
-      usingCodeString = true;
-      args.codeString = args.scriptFile;
-      filename = "<code-string>";
-    }
-  }
-
-  // Resolve filename for file input
-  if (!usingCodeString) {
-    const std::string filenameArg = args.scriptFile;
-    const auto path = fs::path(filenameArg);
-    try {
-      filename = fs::canonical(path).string();
-    } catch (fs::filesystem_error &ex) {
-      std::cout << "wrong path: " << path << std::endl;
-      exit(EXIT_FAILURE);
-    }
-  }
-
-  // Extract module name from filename (for cache).
-  // fs::path().stem() handles both '/' and '\' separators, so the basename is
-  // the same on every platform even when filename is a Windows backslash path.
-  std::string mainModuleName;
-  if (!usingCodeString) {
-    mainModuleName = fs::path(filename).stem().string();
-  }
-
-  // --- Standalone .alc execution ---
-  if (isAlcFile && args.interpret) {
-    LoadedModules loaded = LoadAlcWithDependencies(filename, args);
-    ExecuteLoadedModules(loaded, args.scriptOpts, filename);
-    return 0;
-  }
-
-  // --- Bundle execution (.alb directory) ---
-  if (isAlbBundle && args.interpret) {
-    LoadedModules loaded = LoadBundleModules(filename, args);
-    ExecuteLoadedModules(loaded, args.scriptOpts, filename);
-    return 0;
-  }
-
-  // Bytecode caching variables
-  std::vector<compiler::Code> cachedCodes;
-  std::vector<compiler::CachedDiagnostic> cachedDiagnostics;
-  compiler::CachedHeader cachedHeader;
-  bool useMainCache = false;
-  compiler::BytecodeCache mainCache;
-  std::string cachePath;
-
-  if (!usingCodeString && args.bytecodeCache && args.interpret) {
-    // Check cache BEFORE running lexer/parser/compiler
-    std::string entryDir = fs::path(filename).parent_path().string();
-    cachePath = mainCache.GetCachePath(mainModuleName, filename, entryDir);
-    if (mainCache.IsValid(cachePath, filename)) {
-      tCacheStart = std::chrono::high_resolution_clock::now();
-      if (mainCache.Load(cachePath, cachedCodes, cachedHeader, &cachedDiagnostics)) {
-        useMainCache = true;
-        tCacheEnd = std::chrono::high_resolution_clock::now();
-        // Replay the compile diagnostics the fresh compile emitted (spec 6.7):
-        // a cache hit must print the same warnings the compile would have.
-        // The source must be readable for the caret layout; ReportWarning's
-        // own suppression env still applies.
-        if (std::filesystem::exists(filename)) {
-          for (const auto &diag : cachedDiagnostics) {
-            ReportWarning(diag.filename, static_cast<int>(diag.line), static_cast<int>(diag.col),
-                          static_cast<int>(diag.colLen), diag.message);
+      if (args.versionApp) {
+        sfx::SfxTrailer trailer;
+        std::string tag = "app";
+        std::string ver = "dev";
+        if (sfx::ReadSfxTrailer(sfxSelfExe, trailer)) {
+          if (!trailer.appTag.empty()) {
+            tag = trailer.appTag;
+          }
+          if (!trailer.appVersion.empty()) {
+            ver = trailer.appVersion;
           }
         }
-        LOG_D << "Loaded main program from cache: " << cachePath;
+        std::cout << tag << " " << ver << std::endl;
+        return EXIT_SUCCESS;
+      }
+      return args.installApp ? appinstall::DoInstall(sfxSelfExe) : appinstall::DoUninstall(sfxSelfExe);
+    }
+
+    // Scan native class plugins (compiler-agnostic metadata).
+    if (const char *nativeClassDir = std::getenv("AL_NATIVE_CLASS_PATH")) {
+      native::InitNativeClassPlugins(nativeClassDir);
+    }
+    // Register built-in native classes (must happen before cache check and VM construction).
+    native::RegisterException();
+
+    // --- Self-extracting single-file app branch ---
+    // Runs only when the trailer is present and no script/code argument was
+    // given: everything after `--` is forwarded to the embedded program as
+    // script options. Validate + extract into the content-addressed cache, then
+    // run the bundle from the extraction root.
+    if (isSfxBinary && args.interpret && args.codeString == nullptr && strcmp(args.scriptFile, "?") == 0) {
+      std::string extractRoot;
+      std::string sfxErr;
+      if (!sfx::ExtractIfNeeded(sfxSelfExe, extractRoot, sfxErr)) {
+        std::cerr << "invalid self-extracting executable: " << sfxErr << std::endl;
+        return EXIT_FAILURE;
+      }
+      // Windows: LoadLibrary does not search a dependent DLL's own directory,
+      // so the extraction root must be on PATH for bundled DLL dependencies.
+      sfx::PrependPathEnv(extractRoot);
+      // Advertise the deployment form to the embedded program through the
+      // environment: the runner injects the trailer's app tag and release
+      // string so apps can tailor UI (e.g. About hints and the shown version)
+      // to the packed single-file form without a dedicated runtime probe.
+      // Injection overwrites any inherited value.
+      sfx::SfxTrailer trailer;
+      if (sfx::ReadSfxTrailer(sfxSelfExe, trailer)) {
+#ifdef _WIN32
+        SetEnvironmentVariableA("AL_APP_TAG", trailer.appTag.c_str());
+        SetEnvironmentVariableA("AL_APP_VERSION", trailer.appVersion.c_str());
+        SetEnvironmentVariableA("AL_APP_DIR", extractRoot.c_str());
+#else
+        setenv("AL_APP_TAG", trailer.appTag.c_str(), 1);
+        setenv("AL_APP_VERSION", trailer.appVersion.c_str(), 1);
+        setenv("AL_APP_DIR", extractRoot.c_str(), 1);
+#endif
+      }
+      LOG_D << "SFX payload ready at: " << extractRoot;
+      LoadedModules loaded = LoadBundleModules(extractRoot, args);
+      ExecuteLoadedModulesAt(loaded, args.scriptOpts, extractRoot + "/main.alc");
+      return 0;
+    }
+
+    // Determine input source: code string or file
+    std::string filename;
+    bool usingCodeString = (args.codeString != nullptr);
+    if (usingCodeString) {
+      filename = "<code-string>";
+      StoreSource(filename, args.codeString);
+    }
+
+    // Timing instrumentation
+    auto tStart = std::chrono::high_resolution_clock::now();
+    auto tLexerStart = tStart;
+    auto tLexerEnd = tStart;
+    auto tParserStart = tStart;
+    auto tParserEnd = tStart;
+    auto tCompilerStart = tStart;
+    auto tCompilerEnd = tStart;
+    auto tVmStart = tStart;
+    auto tVmEnd = tStart;
+    auto tCacheStart = tStart;
+    auto tCacheEnd = tStart;
+
+    // Auto-detect: if --code not explicitly used, check if args[0] is a file
+    bool isAlcFile = false;
+    bool isAlbBundle = false;
+    if (!usingCodeString) {
+      const std::string arg0 = args.scriptFile;
+      // Check for .alc bytecode cache file
+      isAlcFile = (arg0.size() >= 4 && arg0.substr(arg0.size() - 4) == ".alc");
+      if (args.fromCache && !isAlcFile) {
+        // --from-cache forces .alc mode for any file
+        isAlcFile = true;
+      }
+      // Check for .alb bundle directory
+      if (!isAlcFile) {
+        try {
+          isAlbBundle = fs::is_directory(arg0) && fs::exists(fs::path(arg0) / "manifest.alb");
+        } catch (...) {
+          isAlbBundle = false;
+        }
+      }
+      // If it ends with .al OR exists as a file, treat as source file
+      bool isFile = (arg0.size() >= 3 && arg0.substr(arg0.size() - 3) == ".al");
+      if (!isFile && !isAlcFile && !isAlbBundle) {
+        try {
+          isFile = fs::exists(arg0);
+        } catch (...) {
+          isFile = false;
+        }
+      }
+      if (!isFile && !isAlcFile && !isAlbBundle) {
+        // Treat as code string
+        usingCodeString = true;
+        args.codeString = args.scriptFile;
+        filename = "<code-string>";
       }
     }
-  }
 
-  lexer::Lexer *lexer = nullptr;
-  parser::Parser *parser = nullptr;
-  compiler::Compiler *compiler = nullptr;
-
-  // Compile phases (skip if using cache)
-  if (!useMainCache) {
-    // Lexer phase
-    tLexerStart = std::chrono::high_resolution_clock::now();
-    if (usingCodeString) {
-      lexer = new lexer::Lexer(args.codeString);
-    } else {
-      lexer = new lexer::Lexer(filename);
+    // Resolve filename for file input
+    if (!usingCodeString) {
+      const std::string filenameArg = args.scriptFile;
+      const auto path = fs::path(filenameArg);
+      try {
+        filename = fs::canonical(path).string();
+      } catch (fs::filesystem_error &ex) {
+        std::cout << "wrong path: " << path << std::endl;
+        exit(EXIT_FAILURE);
+      }
     }
 
-    if (args.lex && !args.silent) {
-      lexer->Dump();
-    }
-    tLexerEnd = std::chrono::high_resolution_clock::now();
-
-    // Parser phase
-    tParserStart = tLexerEnd;
-    parser = new parser::Parser(lexer);
-    parser->ParseCode();
-    tParserEnd = std::chrono::high_resolution_clock::now();
-
-    if (args.parse && !args.silent) {
-      parser->DumpAst();
+    // Extract module name from filename (for cache).
+    // fs::path().stem() handles both '/' and '\' separators, so the basename is
+    // the same on every platform even when filename is a Windows backslash path.
+    std::string mainModuleName;
+    if (!usingCodeString) {
+      mainModuleName = fs::path(filename).stem().string();
     }
 
-    // Compiler phase
-    tCompilerStart = tParserEnd;
-    compiler::Compiler::SetBytecodeCacheEnabled(args.bytecodeCache);
-    compiler = new compiler::Compiler(parser);
-    compiler->Compile();
-    tCompilerEnd = std::chrono::high_resolution_clock::now();
-
-    if (args.compile && !args.silent) {
-      compiler->Dump();
+    // --- Standalone .alc execution ---
+    if (isAlcFile && args.interpret) {
+      LoadedModules loaded = LoadAlcWithDependencies(filename, args);
+      ExecuteLoadedModules(loaded, args.scriptOpts, filename);
+      return 0;
     }
 
-    // Save to cache (if not using cache, create new cache)
-    if (!usingCodeString && args.bytecodeCache && compiler != nullptr) {
+    // --- Bundle execution (.alb directory) ---
+    if (isAlbBundle && args.interpret) {
+      LoadedModules loaded = LoadBundleModules(filename, args);
+      ExecuteLoadedModules(loaded, args.scriptOpts, filename);
+      return 0;
+    }
+
+    // Bytecode caching variables
+    std::vector<compiler::Code> cachedCodes;
+    std::vector<compiler::CachedDiagnostic> cachedDiagnostics;
+    compiler::CachedHeader cachedHeader;
+    bool useMainCache = false;
+    compiler::BytecodeCache mainCache;
+    std::string cachePath;
+
+    if (!usingCodeString && args.bytecodeCache && args.interpret) {
+      // Check cache BEFORE running lexer/parser/compiler
       std::string entryDir = fs::path(filename).parent_path().string();
-      std::string saveCachePath = mainCache.GetCachePath(mainModuleName, filename, entryDir);
-      const std::vector<compiler::Code> codesSnapshot(compiler->codes().begin(), compiler->codes().end());
-      mainCache.Save(saveCachePath, codesSnapshot, mainModuleName, filename, compiler->warnings());
-      LOG_D << "Saved main program to cache: " << saveCachePath;
+      cachePath = mainCache.GetCachePath(mainModuleName, filename, entryDir);
+      if (mainCache.IsValid(cachePath, filename)) {
+        tCacheStart = std::chrono::high_resolution_clock::now();
+        if (mainCache.Load(cachePath, cachedCodes, cachedHeader, &cachedDiagnostics)) {
+          useMainCache = true;
+          tCacheEnd = std::chrono::high_resolution_clock::now();
+          // Replay the compile diagnostics the fresh compile emitted (spec 6.7):
+          // a cache hit must print the same warnings the compile would have.
+          // The source must be readable for the caret layout; ReportWarning's
+          // own suppression env still applies.
+          if (std::filesystem::exists(filename)) {
+            for (const auto &diag : cachedDiagnostics) {
+              ReportWarning(diag.filename, static_cast<int>(diag.line), static_cast<int>(diag.col),
+                            static_cast<int>(diag.colLen), diag.message);
+            }
+          }
+          LOG_D << "Loaded main program from cache: " << cachePath;
+        }
+      }
     }
-  } else {
-    // Using cache - dump cached bytecode if requested
-    if (args.compile && !args.silent) {
-      compiler::BytecodeCache::Dump(cachedCodes, cachedHeader.moduleName);
 
-      // Dump transitive module caches via BFS walk using dependency list
-      std::unordered_set<std::string> dumpedModules;
-      dumpedModules.insert(cachedHeader.moduleName);
-      std::vector<std::string> dumpQueue = cachedHeader.dependencies;
+    lexer::Lexer *lexer = nullptr;
+    parser::Parser *parser = nullptr;
+    compiler::Compiler *compiler = nullptr;
 
-      parser::ModuleLoader moduleLoader;
-      while (!dumpQueue.empty()) {
-        std::string modName = dumpQueue.back();
-        dumpQueue.pop_back();
-        if (dumpedModules.count(modName)) {
-          continue;
-        }
-        dumpedModules.insert(modName);
+    // Compile phases (skip if using cache)
+    if (!useMainCache) {
+      // Lexer phase
+      tLexerStart = std::chrono::high_resolution_clock::now();
+      if (usingCodeString) {
+        lexer = new lexer::Lexer(args.codeString);
+      } else {
+        lexer = new lexer::Lexer(filename);
+      }
 
-        compiler::BytecodeCache modCache;
-        std::vector<compiler::Code> modCodes;
-        compiler::CachedHeader modHeader;
-        std::string modCachePath;
-        // Find the .al source file to derive the .alc cache path
-        std::string modAlPath = moduleLoader.FindAlModuleFile(modName, cachedHeader.sourcePath);
-        if (modAlPath.empty()) {
-          // Entry-escaped module: anchor under the cached main's entry dir.
-          modAlPath =
-            compiler::ResolveEntryModuleFile(modName, fs::path(cachedHeader.sourcePath).parent_path().string());
-        }
-        if (modAlPath.empty()) {
-          continue;
-        }
-        modCachePath =
-          modCache.GetCachePath(modName, modAlPath, fs::path(cachedHeader.sourcePath).parent_path().string());
-        if (modCache.IsValid(modCachePath, modAlPath) && modCache.Load(modCachePath, modCodes, modHeader)) {
-          compiler::BytecodeCache::Dump(modCodes, modName);
-          // Add this module's dependencies to the queue
-          for (const auto &dep : modHeader.dependencies) {
-            if (!dumpedModules.count(dep)) {
-              dumpQueue.push_back(dep);
+      if (args.lex && !args.silent) {
+        lexer->Dump();
+      }
+      tLexerEnd = std::chrono::high_resolution_clock::now();
+
+      // Parser phase
+      tParserStart = tLexerEnd;
+      parser = new parser::Parser(lexer);
+      parser->ParseCode();
+      tParserEnd = std::chrono::high_resolution_clock::now();
+
+      if (args.parse && !args.silent) {
+        parser->DumpAst();
+      }
+
+      // Compiler phase
+      tCompilerStart = tParserEnd;
+      compiler::Compiler::SetBytecodeCacheEnabled(args.bytecodeCache);
+      compiler = new compiler::Compiler(parser);
+      compiler->Compile();
+      tCompilerEnd = std::chrono::high_resolution_clock::now();
+
+      if (args.compile && !args.silent) {
+        compiler->Dump();
+      }
+
+      // Save to cache (if not using cache, create new cache)
+      if (!usingCodeString && args.bytecodeCache && compiler != nullptr) {
+        std::string entryDir = fs::path(filename).parent_path().string();
+        std::string saveCachePath = mainCache.GetCachePath(mainModuleName, filename, entryDir);
+        const std::vector<compiler::Code> codesSnapshot(compiler->codes().begin(), compiler->codes().end());
+        mainCache.Save(saveCachePath, codesSnapshot, mainModuleName, filename, compiler->warnings());
+        LOG_D << "Saved main program to cache: " << saveCachePath;
+      }
+    } else {
+      // Using cache - dump cached bytecode if requested
+      if (args.compile && !args.silent) {
+        compiler::BytecodeCache::Dump(cachedCodes, cachedHeader.moduleName);
+
+        // Dump transitive module caches via BFS walk using dependency list
+        std::unordered_set<std::string> dumpedModules;
+        dumpedModules.insert(cachedHeader.moduleName);
+        std::vector<std::string> dumpQueue = cachedHeader.dependencies;
+
+        parser::ModuleLoader moduleLoader;
+        while (!dumpQueue.empty()) {
+          std::string modName = dumpQueue.back();
+          dumpQueue.pop_back();
+          if (dumpedModules.count(modName)) {
+            continue;
+          }
+          dumpedModules.insert(modName);
+
+          compiler::BytecodeCache modCache;
+          std::vector<compiler::Code> modCodes;
+          compiler::CachedHeader modHeader;
+          std::string modCachePath;
+          // Find the .al source file to derive the .alc cache path
+          std::string modAlPath = moduleLoader.FindAlModuleFile(modName, cachedHeader.sourcePath);
+          if (modAlPath.empty()) {
+            // Entry-escaped module: anchor under the cached main's entry dir.
+            modAlPath =
+              compiler::ResolveEntryModuleFile(modName, fs::path(cachedHeader.sourcePath).parent_path().string());
+          }
+          if (modAlPath.empty()) {
+            continue;
+          }
+          modCachePath =
+            modCache.GetCachePath(modName, modAlPath, fs::path(cachedHeader.sourcePath).parent_path().string());
+          if (modCache.IsValid(modCachePath, modAlPath) && modCache.Load(modCachePath, modCodes, modHeader)) {
+            compiler::BytecodeCache::Dump(modCodes, modName);
+            // Add this module's dependencies to the queue
+            for (const auto &dep : modHeader.dependencies) {
+              if (!dumpedModules.count(dep)) {
+                dumpQueue.push_back(dep);
+              }
             }
           }
         }
       }
     }
-  }
 
-  // --- Bundle creation (--bundle) ---
-  // Shares the packer's BuildBundleDir (module-name validation + error
-  // handling included); the old inline copy had neither.
-  if (args.createBundle && compiler != nullptr) {
-    std::string bundleDir = args.bundleOutput ? args.bundleOutput : (mainModuleName + ".alb");
-    std::string bundleErr;
-    size_t moduleCount = 0;
-    if (!pack::BuildBundleDir(compiler, mainModuleName, bundleDir, bundleErr, &moduleCount)) {
-      std::cerr << "" << bundleErr << std::endl;
+    // --- Bundle creation (--bundle) ---
+    // Shares the packer's BuildBundleDir (module-name validation + error
+    // handling included); the old inline copy had neither.
+    if (args.createBundle && compiler != nullptr) {
+      std::string bundleDir = args.bundleOutput ? args.bundleOutput : (mainModuleName + ".alb");
+      std::string bundleErr;
+      size_t moduleCount = 0;
+      if (!pack::BuildBundleDir(compiler, mainModuleName, bundleDir, bundleErr, &moduleCount)) {
+        std::cerr << "" << bundleErr << std::endl;
+        delete lexer;
+        delete parser;
+        delete compiler;
+        return EXIT_FAILURE;
+      }
+
+      std::cout << "Bundle created: " << bundleDir << " (" << moduleCount << " modules)" << std::endl;
+
+      // Clean up and exit
       delete lexer;
       delete parser;
       delete compiler;
-      return EXIT_FAILURE;
+      return EXIT_SUCCESS;
     }
 
-    std::cout << "Bundle created: " << bundleDir << " (" << moduleCount << " modules)" << std::endl;
-
-    // Clean up and exit
-    delete lexer;
-    delete parser;
-    delete compiler;
-    return EXIT_SUCCESS;
-  }
-
-  // --- Single-file app packing (--pack) ---
-  // Implies bundle compilation (BuildBundleDir runs inside PackApp); the
-  // packed image carries the interpreter + bundle + native-library closure.
-  if (args.packApp && compiler != nullptr) {
-    std::string packOutput = (args.output != nullptr && strcmp(args.output, "?") != 0) ? args.output : mainModuleName;
-    int packRc = pack::PackApp(compiler, mainModuleName, filename, packOutput, args.packLibs, args.silent,
-                               args.appTag == nullptr ? std::string() : std::string(args.appTag),
-                               args.appVersion == nullptr ? std::string() : std::string(args.appVersion));
-    delete lexer;
-    delete parser;
-    delete compiler;
-    return packRc;
-  }
-
-  // VM execution
-  if (args.interpret) {
-    tVmStart = tCompilerEnd;
-    auto tVmConstructStart = tVmStart;
-
-    // Use cachedCodes or compiler codes
-    const std::vector<compiler::Code> codesToRun =
-      useMainCache ? cachedCodes : std::vector<compiler::Code>(compiler->codes().begin(), compiler->codes().end());
-
-    // Pass correct filename to VM
-    std::string vmFilename = useMainCache ? cachedHeader.sourcePath : filename;
-    auto vm = vm::VM(codesToRun, vmFilename);
-    if (!useMainCache && compiler != nullptr) {
-      vm.PreLoadModules(compiler->moduleCodesMap());
-    }
-    vm.SetScriptOpts(args.scriptOpts);
-    vm.SetScriptFilename(vmFilename);
-    vm.SetJitEnabled(args.jitEnabled);
-    vm.SetJitDump(args.jitDump);
-    auto tVmConstructEnd = std::chrono::high_resolution_clock::now();
-    vm.Run();
-    auto tVmRunEnd = std::chrono::high_resolution_clock::now();
-    tVmEnd = tVmRunEnd;
-
-    // Refcount balance report (AL_REF_BALANCE_REPORT=1, test invariant):
-    // the per-node ref ledger is final once Run returns. Print every hot
-    // node whose ref and unref counts diverge - a churn node that took
-    // hundreds of refs and released a different number carries a lost
-    // reference (the premature-free family). The test driver spawns the
-    // workload as a child with this flag and asserts an empty report.
-    // Stop the workers and close the deferred-release books first: container
-    // structs detached since the last drain still hold their element pins
-    // (nested structures cascade one level per drain), which would otherwise
-    // read as lost references.
-    if (std::getenv("AL_REF_BALANCE_REPORT") != nullptr) {
-      vm.PrepareRefcountLedgerReport();
-      lang::vm::memdbg::DumpRefBalanceReport();
+    // --- Single-file app packing (--pack) ---
+    // Implies bundle compilation (BuildBundleDir runs inside PackApp); the
+    // packed image carries the interpreter + bundle + native-library closure.
+    if (args.packApp && compiler != nullptr) {
+      std::string packOutput = (args.output != nullptr && strcmp(args.output, "?") != 0) ? args.output : mainModuleName;
+      int packRc = pack::PackApp(compiler, mainModuleName, filename, packOutput, args.packLibs, args.silent,
+                                 args.appTag == nullptr ? std::string() : std::string(args.appTag),
+                                 args.appVersion == nullptr ? std::string() : std::string(args.appVersion));
+      delete lexer;
+      delete parser;
+      delete compiler;
+      return packRc;
     }
 
-    // Print detailed timing if requested
-    if (args.timing) {
-      auto tEnd = tVmEnd;
+    // VM execution
+    if (args.interpret) {
+      tVmStart = tCompilerEnd;
+      auto tVmConstructStart = tVmStart;
+
+      // Use cachedCodes or compiler codes
+      const std::vector<compiler::Code> codesToRun =
+        useMainCache ? cachedCodes : std::vector<compiler::Code>(compiler->codes().begin(), compiler->codes().end());
+
+      // Pass correct filename to VM
+      std::string vmFilename = useMainCache ? cachedHeader.sourcePath : filename;
+      auto vm = vm::VM(codesToRun, vmFilename);
+      if (!useMainCache && compiler != nullptr) {
+        vm.PreLoadModules(compiler->moduleCodesMap());
+      }
+      vm.SetScriptOpts(args.scriptOpts);
+      vm.SetScriptFilename(vmFilename);
+      vm.SetJitEnabled(args.jitEnabled);
+      vm.SetJitDump(args.jitDump);
+      auto tVmConstructEnd = std::chrono::high_resolution_clock::now();
+      vm.Run();
+      auto tVmRunEnd = std::chrono::high_resolution_clock::now();
+      tVmEnd = tVmRunEnd;
+
+      // Refcount balance report (AL_REF_BALANCE_REPORT=1, test invariant):
+      // the per-node ref ledger is final once Run returns. Print every hot
+      // node whose ref and unref counts diverge - a churn node that took
+      // hundreds of refs and released a different number carries a lost
+      // reference (the premature-free family). The test driver spawns the
+      // workload as a child with this flag and asserts an empty report.
+      // Stop the workers and close the deferred-release books first: container
+      // structs detached since the last drain still hold their element pins
+      // (nested structures cascade one level per drain), which would otherwise
+      // read as lost references.
+      if (std::getenv("AL_REF_BALANCE_REPORT") != nullptr) {
+        vm.PrepareRefcountLedgerReport();
+        lang::vm::memdbg::DumpRefBalanceReport();
+      }
+
+      // Print detailed timing if requested
+      if (args.timing) {
+        auto tEnd = tVmEnd;
+        double lexerMs = useMainCache ? 0.0 : ToMs(tLexerEnd - tLexerStart);
+        double parserMs = useMainCache ? 0.0 : ToMs(tParserEnd - tParserStart);
+        double compilerMs = useMainCache ? 0.0 : ToMs(tCompilerEnd - tCompilerStart);
+        double cacheLoadMs = useMainCache ? ToMs(tCacheEnd - tCacheStart) : 0.0;
+        double vmConstructMs = ToMs(tVmConstructEnd - tVmConstructStart);
+        double vmRunMs = ToMs(tVmRunEnd - tVmConstructEnd);
+        double vmTotalMs = ToMs(tVmEnd - tVmStart);
+        double totalMs = ToMs(tEnd - tStart);
+        double startupMs = ToMs(tLexerStart - tStart);
+
+        std::cout << "\n=== Phase Timing Report ===\n";
+        std::cout << "Startup (before lexer): " << startupMs << " ms (" << (startupMs / totalMs * 100) << "%)\n";
+        if (useMainCache) {
+          std::cout << "Cache Load:  " << cacheLoadMs << " ms (" << (cacheLoadMs / totalMs * 100) << "%)\n";
+        } else {
+          std::cout << "Lexer:    " << lexerMs << " ms (" << (lexerMs / totalMs * 100) << "%)\n";
+          std::cout << "Parser:   " << parserMs << " ms (" << (parserMs / totalMs * 100) << "%)\n";
+          std::cout << "Compiler: " << compilerMs << " ms (" << (compilerMs / totalMs * 100) << "%)\n";
+        }
+        std::cout << "VM Construct: " << vmConstructMs << " ms (" << (vmConstructMs / totalMs * 100) << "%)\n";
+        std::cout << "VM Run:       " << vmRunMs << " ms (" << (vmRunMs / totalMs * 100) << "%)\n";
+        std::cout << "VM Total:     " << vmTotalMs << " ms (" << (vmTotalMs / totalMs * 100) << "%)\n";
+        std::cout << "Total:    " << totalMs << " ms\n";
+        std::cout << "===========================\n";
+      }
+    } else if (args.timing) {
+      // Print timing for non-interpret mode
+      auto tEnd = tCompilerEnd;
       double lexerMs = useMainCache ? 0.0 : ToMs(tLexerEnd - tLexerStart);
       double parserMs = useMainCache ? 0.0 : ToMs(tParserEnd - tParserStart);
       double compilerMs = useMainCache ? 0.0 : ToMs(tCompilerEnd - tCompilerStart);
       double cacheLoadMs = useMainCache ? ToMs(tCacheEnd - tCacheStart) : 0.0;
-      double vmConstructMs = ToMs(tVmConstructEnd - tVmConstructStart);
-      double vmRunMs = ToMs(tVmRunEnd - tVmConstructEnd);
-      double vmTotalMs = ToMs(tVmEnd - tVmStart);
       double totalMs = ToMs(tEnd - tStart);
       double startupMs = ToMs(tLexerStart - tStart);
 
@@ -1118,44 +1156,33 @@ int main(int argc, char **argv) {
         std::cout << "Parser:   " << parserMs << " ms (" << (parserMs / totalMs * 100) << "%)\n";
         std::cout << "Compiler: " << compilerMs << " ms (" << (compilerMs / totalMs * 100) << "%)\n";
       }
-      std::cout << "VM Construct: " << vmConstructMs << " ms (" << (vmConstructMs / totalMs * 100) << "%)\n";
-      std::cout << "VM Run:       " << vmRunMs << " ms (" << (vmRunMs / totalMs * 100) << "%)\n";
-      std::cout << "VM Total:     " << vmTotalMs << " ms (" << (vmTotalMs / totalMs * 100) << "%)\n";
       std::cout << "Total:    " << totalMs << " ms\n";
       std::cout << "===========================\n";
     }
-  } else if (args.timing) {
-    // Print timing for non-interpret mode
-    auto tEnd = tCompilerEnd;
-    double lexerMs = useMainCache ? 0.0 : ToMs(tLexerEnd - tLexerStart);
-    double parserMs = useMainCache ? 0.0 : ToMs(tParserEnd - tParserStart);
-    double compilerMs = useMainCache ? 0.0 : ToMs(tCompilerEnd - tCompilerStart);
-    double cacheLoadMs = useMainCache ? ToMs(tCacheEnd - tCacheStart) : 0.0;
-    double totalMs = ToMs(tEnd - tStart);
-    double startupMs = ToMs(tLexerStart - tStart);
 
-    std::cout << "\n=== Phase Timing Report ===\n";
-    std::cout << "Startup (before lexer): " << startupMs << " ms (" << (startupMs / totalMs * 100) << "%)\n";
-    if (useMainCache) {
-      std::cout << "Cache Load:  " << cacheLoadMs << " ms (" << (cacheLoadMs / totalMs * 100) << "%)\n";
-    } else {
-      std::cout << "Lexer:    " << lexerMs << " ms (" << (lexerMs / totalMs * 100) << "%)\n";
-      std::cout << "Parser:   " << parserMs << " ms (" << (parserMs / totalMs * 100) << "%)\n";
-      std::cout << "Compiler: " << compilerMs << " ms (" << (compilerMs / totalMs * 100) << "%)\n";
+    // Clean up (parser before lexer: some Name expressions reference Token strings)
+    if (parser != nullptr) {
+      delete parser;
     }
-    std::cout << "Total:    " << totalMs << " ms\n";
-    std::cout << "===========================\n";
+    if (lexer != nullptr) {
+      delete lexer;
+    }
+    if (compiler != nullptr) {
+      delete compiler;
+    }
+    return 0;
+  } catch (const lang::vm::Exception &e) {
+    // ALang error escaping the envelope outside Run's own handling (e.g.
+    // ImportError during module preload): report in the standard shape and
+    // fail cleanly - locals destruct through the unwind.
+    std::string fn = !e.filename().empty() ? e.filename() : std::string("main");
+    ::ReportException(fn, static_cast<int>(e.lineno()), e.colStart(), e.colLen(), e.className(), e.what());
+    return EXIT_FAILURE;
+  } catch (const std::exception &e) {
+    std::fprintf(stderr, "fatal: %s\n", e.what());
+    return EXIT_FAILURE;
+  } catch (...) {
+    std::fprintf(stderr, "fatal: unknown error\n");
+    return EXIT_FAILURE;
   }
-
-  // Clean up (parser before lexer: some Name expressions reference Token strings)
-  if (parser != nullptr) {
-    delete parser;
-  }
-  if (lexer != nullptr) {
-    delete lexer;
-  }
-  if (compiler != nullptr) {
-    delete compiler;
-  }
-  return 0;
 }

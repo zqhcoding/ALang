@@ -909,132 +909,144 @@ void VM::MnWorkerLoop() {
       sched_->workerPhase_.push_back(&phase);
     }
   }
-  for (;;) {
-    MnEnterSafepointIfRequested();
-    if (fatalPanicPending_.load(std::memory_order_acquire)) {
-      // A worker hit an unrecovered panic (SPEC 13.6): the coordinator is
-      // killing the process - workers must not dismantle shared state, so
-      // just stop dispatching. No user code may run after the panic printed.
-      break;
-    }
-    MaybeSimulateBarrierStraggler();
-    HeapFrame *hf = nullptr;
-    bool finishPopped = false;
-    {
-      std::unique_lock<std::mutex> lock(sched_->mu_);
-      if (sched_->shutdown_ && (!sched_->drainOnShutdown_ || sched_->AllQueuesEmpty())) {
+  // Any exception escaping the dispatch loop on a worker thread means the
+  // scheduler's invariants are already broken and no coordinator-side
+  // recovery can be coordinated safely: report and stop the process hard
+  // (std::_Exit skips teardown the broken state could not survive).
+  try {
+    for (;;) {
+      MnEnterSafepointIfRequested();
+      if (fatalPanicPending_.load(std::memory_order_acquire)) {
+        // A worker hit an unrecovered panic (SPEC 13.6): the coordinator is
+        // killing the process - workers must not dismantle shared state, so
+        // just stop dispatching. No user code may run after the panic printed.
         break;
       }
-      hf = sched_->PopFor(workerId, popTick);
-      ++popTick;
-      if (hf == nullptr) {
-        ++sched_->idleCount_;
-        phase.store(0, std::memory_order_relaxed);
-        sched_->cv_.wait(lock,
-                         [this] { return sched_->shutdown_ || !sched_->AllQueuesEmpty() || sched_->gcRequested_; });
-        phase.store(4, std::memory_order_relaxed);
-        --sched_->idleCount_;
+      MaybeSimulateBarrierStraggler();
+      HeapFrame *hf = nullptr;
+      bool finishPopped = false;
+      {
+        std::unique_lock<std::mutex> lock(sched_->mu_);
         if (sched_->shutdown_ && (!sched_->drainOnShutdown_ || sched_->AllQueuesEmpty())) {
           break;
-        }
-        if (sched_->AllQueuesEmpty()) {
-          continue;  // woken for a safepoint request
         }
         hf = sched_->PopFor(workerId, popTick);
         ++popTick;
         if (hf == nullptr) {
-          continue;
+          ++sched_->idleCount_;
+          phase.store(0, std::memory_order_relaxed);
+          sched_->cv_.wait(lock,
+                           [this] { return sched_->shutdown_ || !sched_->AllQueuesEmpty() || sched_->gcRequested_; });
+          phase.store(4, std::memory_order_relaxed);
+          --sched_->idleCount_;
+          if (sched_->shutdown_ && (!sched_->drainOnShutdown_ || sched_->AllQueuesEmpty())) {
+            break;
+          }
+          if (sched_->AllQueuesEmpty()) {
+            continue;  // woken for a safepoint request
+          }
+          hf = sched_->PopFor(workerId, popTick);
+          ++popTick;
+          if (hf == nullptr) {
+            continue;
+          }
+        }
+        // Queue hygiene: stale entries for a coroutine that is already owned
+        // (RUNNING) or parked again (WAITING) are dropped here - its runner or
+        // wakeup path will re-enqueue it. Ownership itself is claimed inside
+        // RunCoroSlice (READY/SUSPENDED -> RUNNING CAS), which arbitrates when
+        // a duplicate queue entry let two workers pull the same frame: exactly
+        // one wins the slice, the loser just drops the entry. DONE entries are
+        // finished OUTSIDE the lock (FinishCoro takes sched_->mu_).
+        if (hf->state == CORO_DONE) {
+          finishPopped = true;
+        } else if (hf->state == CORO_RUNNING || hf->state == CORO_WAITING ||
+                   hf->parkTeardown.load(std::memory_order_seq_cst)) {
+          // Mid-park-teardown frames (a waker may have flipped them READY
+          // while the parking thread still holds their stack) are dropped
+          // here too: the teardown flush re-enqueues them after the stack
+          // swap-back. EnqueueRunnable's deferral keeps fresh entries out;
+          // this drop covers any stale entry enqueued before that gate.
+          if (CoroTraceEnabled()) {
+            std::fprintf(stderr, "[COROTRACE] pop-drop hf=%p id=%llu state=%d\n", (void *)hf,
+                         (unsigned long long)hf->logCoroId, (int)hf->state);
+          }
+          hf = nullptr;
         }
       }
-      // Queue hygiene: stale entries for a coroutine that is already owned
-      // (RUNNING) or parked again (WAITING) are dropped here - its runner or
-      // wakeup path will re-enqueue it. Ownership itself is claimed inside
-      // RunCoroSlice (READY/SUSPENDED -> RUNNING CAS), which arbitrates when
-      // a duplicate queue entry let two workers pull the same frame: exactly
-      // one wins the slice, the loser just drops the entry. DONE entries are
-      // finished OUTSIDE the lock (FinishCoro takes sched_->mu_).
-      if (hf->state == CORO_DONE) {
-        finishPopped = true;
-      } else if (hf->state == CORO_RUNNING || hf->state == CORO_WAITING ||
-                 hf->parkTeardown.load(std::memory_order_seq_cst)) {
-        // Mid-park-teardown frames (a waker may have flipped them READY
-        // while the parking thread still holds their stack) are dropped
-        // here too: the teardown flush re-enqueues them after the stack
-        // swap-back. EnqueueRunnable's deferral keeps fresh entries out;
-        // this drop covers any stale entry enqueued before that gate.
+      if (finishPopped) {
+        FinishCoro(hf);
+        continue;
+      }
+      if (hf == nullptr) {
+        continue;
+      }
+      if (CoroTraceEnabled()) {
+        std::fprintf(stderr, "[COROTRACE %lld] worker-run hf=%p id=%llu state=%d\n",
+                     (long long)(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                   std::chrono::steady_clock::now().time_since_epoch())
+                                   .count() %
+                                 1000000),
+                     (void *)hf, (unsigned long long)hf->logCoroId, (int)hf->state);
+      }
+      phase.store(4, std::memory_order_relaxed);
+      // Worker-busy census: covers the pop-run-post-slice window. The
+      // quiescence deadlock check reads it because a frame between the slice
+      // end and its re-enqueue is invisible to every queue scan yet may still
+      // act as a waker.
+      mnWorkersBusy_.fetch_add(1, std::memory_order_acq_rel);
+      {
+        // Worker top-level slice: no observer exists on this thread, so faults
+        // take the sliceNoObserver containment inside RunCoroSlice. The guard
+        // (not a bare flag set/clear) keeps the marker exception-safe: a slice
+        // that escapes via a non-contained unwind must not leave the marker
+        // set for the next popped frame.
+        SliceFaultClassifyGuard classifyGuard(E(), nullptr, true);
+        RunCoroSlice(hf, StressSliceSize());
+      }
+      // Stress scheduling: slices are shrunk (see StressSliceSize) and each is
+      // followed by a forced worker hand-off, so coroutines migrate threads at
+      // every opportunity and race windows widen far beyond production timing
+      // (repro amplifier for low-probability M:N races: AL_CO_SCHED_STRESS=on
+      // turns "1 failure in 100 runs" into "failure on most runs of the same
+      // test").
+      if (mnStress_) {
+        std::this_thread::yield();
+      }
+      phase.store(0, std::memory_order_relaxed);
+      // A frame whose in-slice claim was lost (another runner took it between
+      // our pop and the claim) is still RUNNING on its owner thread: leave
+      // affinity and scheduling of it to that owner.
+      if (hf->state != CORO_RUNNING) {
+        hf->lastRunner.store(workerId, std::memory_order_relaxed);
         if (CoroTraceEnabled()) {
-          std::fprintf(stderr, "[COROTRACE] pop-drop hf=%p id=%llu state=%d\n", (void *)hf,
+          std::fprintf(stderr, "[COROTRACE] post-slice hf=%p id=%llu state=%d\n", (void *)hf,
                        (unsigned long long)hf->logCoroId, (int)hf->state);
         }
-        hf = nullptr;
+        if (hf->state == CORO_READY || hf->state == CORO_SUSPENDED) {
+          // Route through EnqueueRunnable, never the raw queue push: this
+          // re-enqueue can execute arbitrarily late (the worker may have been
+          // preempted between the slice return and here), and by then the
+          // frame may already be parked again in a LATER slice whose teardown
+          // still holds its stack - the state read above then reflects that
+          // later cycle. EnqueueRunnable's park-teardown deferral hands the
+          // push to that teardown's flush, which runs after the stack
+          // swap-back, instead of queueing a frame a popper would claim with
+          // an empty stack.
+          EnqueueRunnable(hf);
+        } else if (hf->state == CORO_DONE) {
+          FinishCoro(hf);
+        }
       }
+      // CORO_WAITING: parked mid-slice; completion re-enqueues via CoroUnblock.
+      mnWorkersBusy_.fetch_sub(1, std::memory_order_acq_rel);
     }
-    if (finishPopped) {
-      FinishCoro(hf);
-      continue;
-    }
-    if (hf == nullptr) {
-      continue;
-    }
-    if (CoroTraceEnabled()) {
-      std::fprintf(stderr, "[COROTRACE %lld] worker-run hf=%p id=%llu state=%d\n",
-                   (long long)(std::chrono::duration_cast<std::chrono::milliseconds>(
-                                 std::chrono::steady_clock::now().time_since_epoch())
-                                 .count() %
-                               1000000),
-                   (void *)hf, (unsigned long long)hf->logCoroId, (int)hf->state);
-    }
-    phase.store(4, std::memory_order_relaxed);
-    // Worker-busy census: covers the pop-run-post-slice window. The
-    // quiescence deadlock check reads it because a frame between the slice
-    // end and its re-enqueue is invisible to every queue scan yet may still
-    // act as a waker.
-    mnWorkersBusy_.fetch_add(1, std::memory_order_acq_rel);
-    {
-      // Worker top-level slice: no observer exists on this thread, so faults
-      // take the sliceNoObserver containment inside RunCoroSlice. The guard
-      // (not a bare flag set/clear) keeps the marker exception-safe: a slice
-      // that escapes via a non-contained unwind must not leave the marker
-      // set for the next popped frame.
-      SliceFaultClassifyGuard classifyGuard(E(), nullptr, true);
-      RunCoroSlice(hf, StressSliceSize());
-    }
-    // Stress scheduling: slices are shrunk (see StressSliceSize) and each is
-    // followed by a forced worker hand-off, so coroutines migrate threads at
-    // every opportunity and race windows widen far beyond production timing
-    // (repro amplifier for low-probability M:N races: AL_CO_SCHED_STRESS=on
-    // turns "1 failure in 100 runs" into "failure on most runs of the same
-    // test").
-    if (mnStress_) {
-      std::this_thread::yield();
-    }
-    phase.store(0, std::memory_order_relaxed);
-    // A frame whose in-slice claim was lost (another runner took it between
-    // our pop and the claim) is still RUNNING on its owner thread: leave
-    // affinity and scheduling of it to that owner.
-    if (hf->state != CORO_RUNNING) {
-      hf->lastRunner.store(workerId, std::memory_order_relaxed);
-      if (CoroTraceEnabled()) {
-        std::fprintf(stderr, "[COROTRACE] post-slice hf=%p id=%llu state=%d\n", (void *)hf,
-                     (unsigned long long)hf->logCoroId, (int)hf->state);
-      }
-      if (hf->state == CORO_READY || hf->state == CORO_SUSPENDED) {
-        // Route through EnqueueRunnable, never the raw queue push: this
-        // re-enqueue can execute arbitrarily late (the worker may have been
-        // preempted between the slice return and here), and by then the
-        // frame may already be parked again in a LATER slice whose teardown
-        // still holds its stack - the state read above then reflects that
-        // later cycle. EnqueueRunnable's park-teardown deferral hands the
-        // push to that teardown's flush, which runs after the stack
-        // swap-back, instead of queueing a frame a popper would claim with
-        // an empty stack.
-        EnqueueRunnable(hf);
-      } else if (hf->state == CORO_DONE) {
-        FinishCoro(hf);
-      }
-    }
-    // CORO_WAITING: parked mid-slice; completion re-enqueues via CoroUnblock.
-    mnWorkersBusy_.fetch_sub(1, std::memory_order_acq_rel);
+  } catch (const std::exception &e) {
+    std::fprintf(stderr, "[FATAL] scheduler worker thread exception: %s\n", e.what());
+    std::_Exit(EXIT_FAILURE);
+  } catch (...) {
+    std::fprintf(stderr, "[FATAL] scheduler worker thread unknown exception\n");
+    std::_Exit(EXIT_FAILURE);
   }
   {
     std::lock_guard<std::mutex> lock(sched_->mu_);

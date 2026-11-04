@@ -15,6 +15,7 @@
  */
 
 #include "parser/module_loader.h"
+#include "common/path_utf8.h"
 
 #include <cstdlib>
 #include <filesystem>
@@ -87,8 +88,13 @@ ModuleLoader::ModuleLoader() {
 
 void ModuleLoader::SetEntryDirectory(const std::string &entryDir) {
   if (!entryDir.empty()) {
-    std::string canonical = fs::weakly_canonical(entryDir).string();
-    if (canonical.empty() || canonical == "." || !fs::is_directory(canonical)) {
+    // Non-throwing probing throughout: a path that cannot be canonicalized
+    // or stat'ed falls back to the cwd, never a process-fatal error.
+    std::error_code ec;
+    fs::path canonicalPath = fs::weakly_canonical(Utf8ToPath(entryDir), ec);
+    std::string canonical = ec ? std::string() : PathToU8(canonicalPath);
+    bool isDir = !ec && fs::is_directory(canonicalPath, ec) && !ec;
+    if (canonical.empty() || canonical == "." || !isDir) {
 #ifdef _WIN32
       char cwdBuf[MAX_PATH];
       if (_getcwd(cwdBuf, sizeof(cwdBuf)) != nullptr) {
@@ -209,23 +215,37 @@ std::string ModuleLoader::FindModuleFile(const std::string &moduleName, const st
   return "";
 }
 
+// Probe one module-search candidate: canonicalize, test existence and
+// return the UTF-8 form. All filesystem probing uses the non-throwing
+// overloads - a search root that cannot be probed (permissions, bad
+// encoding) is skipped, never a process-fatal error.
+static bool ProbeCandidate(const fs::path &dir, const std::string &leaf, std::string &out) {
+  std::error_code ec;
+  fs::path candidate = fs::weakly_canonical(dir / Utf8ToPath(leaf), ec);
+  if (ec) {
+    return false;
+  }
+  const bool exists = fs::exists(candidate, ec);
+  if (ec || !exists) {
+    return false;
+  }
+  out = PathToU8(candidate);
+  return true;
+}
+
 std::string ModuleLoader::FindAlModuleFile(const std::string &moduleName, const std::string &currentFile) {
   std::string moduleFile = moduleName + ".al";
 
+  std::string found;
   // Search relative to current file's directory
-  if (!currentFile.empty()) {
-    fs::path currentDir = fs::path(currentFile).parent_path();
-    fs::path candidate = fs::weakly_canonical(currentDir / moduleFile);
-    if (fs::exists(candidate)) {
-      return candidate.string();
-    }
+  if (!currentFile.empty() && ProbeCandidate(Utf8ToPath(currentFile).parent_path(), moduleFile, found)) {
+    return found;
   }
 
   // Search in import paths
   for (const auto &path : importPaths_) {
-    fs::path candidate = fs::weakly_canonical(fs::path(path) / moduleFile);
-    if (fs::exists(candidate)) {
-      return candidate.string();
+    if (ProbeCandidate(Utf8ToPath(path), moduleFile, found)) {
+      return found;
     }
   }
 
@@ -235,31 +255,29 @@ std::string ModuleLoader::FindAlModuleFile(const std::string &moduleName, const 
 std::string ModuleLoader::FindAlcModuleFile(const std::string &moduleName, const std::string &currentFile) {
   std::string moduleFile = moduleName + ".alc";
 
+  std::string found;
   // Search relative to current file's directory (same order as FindAlModuleFile)
   if (!currentFile.empty()) {
-    fs::path currentDir = fs::path(currentFile).parent_path();
-    fs::path candidate = fs::weakly_canonical(currentDir / moduleFile);
-    if (fs::exists(candidate)) {
-      return candidate.string();
+    const fs::path currentDir = Utf8ToPath(currentFile).parent_path();
+    if (ProbeCandidate(currentDir, moduleFile, found)) {
+      return found;
     }
     // Also check .alc/ cache directory structure under current file's directory
-    fs::path cacheCandidate = fs::weakly_canonical(currentDir / ".alc" / moduleFile);
-    if (fs::exists(cacheCandidate)) {
-      return cacheCandidate.string();
+    if (ProbeCandidate(currentDir, ".alc/" + moduleFile, found)) {
+      return found;
     }
   }
 
   // Search in import paths
   for (const auto &path : importPaths_) {
+    const fs::path root = Utf8ToPath(path);
     // Direct search: importPath/<moduleName>.alc
-    fs::path candidate = fs::weakly_canonical(fs::path(path) / moduleFile);
-    if (fs::exists(candidate)) {
-      return candidate.string();
+    if (ProbeCandidate(root, moduleFile, found)) {
+      return found;
     }
     // Cache directory search: importPath/.alc/<moduleName>.alc
-    fs::path cacheCandidate = fs::weakly_canonical(fs::path(path) / ".alc" / moduleFile);
-    if (fs::exists(cacheCandidate)) {
-      return cacheCandidate.string();
+    if (ProbeCandidate(root, ".alc/" + moduleFile, found)) {
+      return found;
     }
   }
 
@@ -281,21 +299,17 @@ std::string ModuleLoader::FindNativeModuleFile(const std::string &moduleName, co
   for (const char *kLibExt : kLibExts) {
     // Try both lib<name>.<ext> and <name>.<ext> patterns
     std::string patterns[] = {"lib" + moduleName + kLibExt, moduleName + kLibExt};
+    std::string found;
     for (const auto &moduleFile : patterns) {
       // Search relative to current file's directory
-      if (!currentFile.empty()) {
-        fs::path currentDir = fs::path(currentFile).parent_path();
-        fs::path candidate = fs::weakly_canonical(currentDir / moduleFile);
-        if (fs::exists(candidate)) {
-          return candidate.string();
-        }
+      if (!currentFile.empty() && ProbeCandidate(Utf8ToPath(currentFile).parent_path(), moduleFile, found)) {
+        return found;
       }
 
       // Search in import paths
       for (const auto &path : importPaths_) {
-        fs::path candidate = fs::weakly_canonical(fs::path(path) / moduleFile);
-        if (fs::exists(candidate)) {
-          return candidate.string();
+        if (ProbeCandidate(Utf8ToPath(path), moduleFile, found)) {
+          return found;
         }
       }
     }

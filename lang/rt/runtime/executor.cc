@@ -68,10 +68,18 @@ size_t GetEnvThreadPoolSize() {
   const size_t kDefaultThreadPoolSize = 1;
   constexpr char kThreadPoolSizeEnvName[] = "AL_GRAPH_THREAD_POOL_SIZE";
   const char *poolSizeStr = std::getenv(kThreadPoolSizeEnvName);
-  if (poolSizeStr == nullptr) {
+  if (poolSizeStr == nullptr || poolSizeStr[0] == '\0') {
     return kDefaultThreadPoolSize;
   }
-  return std::stoul(poolSizeStr);
+  // Non-throwing parse: knob-style env vars tolerate garbage with a warning
+  // instead of throwing (an escaping std::stoul would terminate the process).
+  char *end = nullptr;
+  const long long parsed = std::strtoll(poolSizeStr, &end, 10);
+  if (end == poolSizeStr || *end != '\0' || parsed < 1) {
+    LOG_E << "invalid " << kThreadPoolSizeEnvName << " '" << poolSizeStr << "', using default";
+    return kDefaultThreadPoolSize;
+  }
+  return static_cast<size_t>(parsed);
 }
 
 void ProcessMakeTuple(ALTensor *makeTupleNode) {

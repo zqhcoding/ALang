@@ -1733,16 +1733,30 @@ class GcCollector {
     growthFactor_ = 2.0;
     gcThreshold_ = 100000;  // Initial threshold (same as the fixed default)
     fixedMode_ = false;
-    // If AL_GC_THRESHOLD is set, use fixed-threshold mode
+    // If AL_GC_THRESHOLD is set, use fixed-threshold mode. Non-throwing
+    // parsing: this runs inside the collector's one-time init, where an
+    // escaping exception would terminate the process at first GC use.
     const char *env = std::getenv("AL_GC_THRESHOLD");
-    if (env != nullptr) {
-      gcThreshold_ = std::stoi(env);
-      fixedMode_ = true;
+    if (env != nullptr && env[0] != '\0') {
+      char *end = nullptr;
+      const long long parsed = std::strtoll(env, &end, 10);
+      if (end != env && *end == '\0') {
+        gcThreshold_ = static_cast<size_t>(parsed);
+        fixedMode_ = true;
+      } else {
+        std::fprintf(stderr, "[gc] invalid AL_GC_THRESHOLD '%s', ignoring\n", env);
+      }
     }
     // If AL_GC_GROWTH is set, override growth factor (adaptive mode)
     const char *growthEnv = std::getenv("AL_GC_GROWTH");
-    if (growthEnv != nullptr) {
-      growthFactor_ = std::stod(growthEnv);
+    if (growthEnv != nullptr && growthEnv[0] != '\0') {
+      char *end = nullptr;
+      const double parsed = std::strtod(growthEnv, &end);
+      if (end != growthEnv && *end == '\0') {
+        growthFactor_ = parsed;
+      } else {
+        std::fprintf(stderr, "[gc] invalid AL_GC_GROWTH '%s', ignoring\n", growthEnv);
+      }
     }
     // Adaptive-mode cap on the per-round allocation budget. liveCount x
     // growthFactor lets a sustained burst accumulate garbage proportional
@@ -1753,8 +1767,14 @@ class GcCollector {
     // AL_GC_THRESHOLD is unaffected).
     gcMaxThreshold_ = 4000000;
     const char *maxEnv = std::getenv("AL_GC_MAX_THRESHOLD");
-    if (maxEnv != nullptr) {
-      gcMaxThreshold_ = std::stoi(maxEnv);
+    if (maxEnv != nullptr && maxEnv[0] != '\0') {
+      char *end = nullptr;
+      const long long parsed = std::strtoll(maxEnv, &end, 10);
+      if (end != maxEnv && *end == '\0') {
+        gcMaxThreshold_ = static_cast<size_t>(parsed);
+      } else {
+        std::fprintf(stderr, "[gc] invalid AL_GC_MAX_THRESHOLD '%s', ignoring\n", maxEnv);
+      }
     }
   }
 

@@ -416,43 +416,53 @@ void SysMon::SysmonLoop() {
   constexpr int64_t kHangCheckEveryMs = 500;
   int64_t lastHangCheckMs = 0;
   bool hangCheckArmed = false;
-  while (running_.load(std::memory_order_relaxed)) {
-    std::unique_lock<std::mutex> lock(wakeMutex_);
-    wakeCv_.wait_for(lock, std::chrono::microseconds(kPollUs),
-                     [this] { return !running_.load(std::memory_order_relaxed); });
-    lock.unlock();
-    if (!running_.load(std::memory_order_relaxed)) {
-      break;
-    }
-    // On-demand diagnostic dump: kill -USR2 <pid> makes the signal handler
-    // raise g_dumpRequested; the sysmon thread builds the state dump here
-    // (never in the signal handler) and writes it without aborting.
-    // POSIX only: g_dumpRequested rides on the SIGUSR2 handler (no signal
-    // equivalent on Windows).
+  // Observer thread: an escaping exception has no ALang frame to surface
+  // through and would terminate the process silently - report and stop hard.
+  try {
+    while (running_.load(std::memory_order_relaxed)) {
+      std::unique_lock<std::mutex> lock(wakeMutex_);
+      wakeCv_.wait_for(lock, std::chrono::microseconds(kPollUs),
+                       [this] { return !running_.load(std::memory_order_relaxed); });
+      lock.unlock();
+      if (!running_.load(std::memory_order_relaxed)) {
+        break;
+      }
+      // On-demand diagnostic dump: kill -USR2 <pid> makes the signal handler
+      // raise g_dumpRequested; the sysmon thread builds the state dump here
+      // (never in the signal handler) and writes it without aborting.
+      // POSIX only: g_dumpRequested rides on the SIGUSR2 handler (no signal
+      // equivalent on Windows).
 #ifndef _WIN32
-    if (g_dumpRequested.exchange(false, std::memory_order_acq_rel)) {
-      RequestDump();
-    }
+      if (g_dumpRequested.exchange(false, std::memory_order_acq_rel)) {
+        RequestDump();
+      }
 #endif
 
-    // Sysmon observation pass: targeted slice preemption, local-queue
-    // retake, GC-safepoint nudge. The slice fair-share authority.
-    SysmonPoll();
+      // Sysmon observation pass: targeted slice preemption, local-queue
+      // retake, GC-safepoint nudge. The slice fair-share authority.
+      SysmonPoll();
 
-    // Classic hang-abort checks at their 500ms real-time cadence (watchdog
-    // feature, opt-out via AL_VM_WATCHDOG=off).
-    const auto nowSteadyMs = static_cast<int64_t>(
-      std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
-        .count());
-    if (!hangCheckArmed) {
-      lastHangCheckMs = nowSteadyMs;
-      hangCheckArmed = true;
-    } else if (nowSteadyMs - lastHangCheckMs >= kHangCheckEveryMs) {
-      lastHangCheckMs = nowSteadyMs;
-      if (WatchdogEnabled()) {
-        RunHangChecks();
+      // Classic hang-abort checks at their 500ms real-time cadence (watchdog
+      // feature, opt-out via AL_VM_WATCHDOG=off).
+      const auto nowSteadyMs = static_cast<int64_t>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+          .count());
+      if (!hangCheckArmed) {
+        lastHangCheckMs = nowSteadyMs;
+        hangCheckArmed = true;
+      } else if (nowSteadyMs - lastHangCheckMs >= kHangCheckEveryMs) {
+        lastHangCheckMs = nowSteadyMs;
+        if (WatchdogEnabled()) {
+          RunHangChecks();
+        }
       }
     }
+  } catch (const std::exception &e) {
+    std::fprintf(stderr, "[FATAL] sysmon thread exception: %s\n", e.what());
+    std::_Exit(EXIT_FAILURE);
+  } catch (...) {
+    std::fprintf(stderr, "[FATAL] sysmon thread unknown exception\n");
+    std::_Exit(EXIT_FAILURE);
   }
 }
 

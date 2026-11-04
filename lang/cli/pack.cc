@@ -447,7 +447,8 @@ std::string FindDumpbin() {
     return "";
   }
   std::string vswhere = std::string(pf86) + "\\Microsoft Visual Studio\\Installer\\vswhere.exe";
-  if (!fs::exists(vswhere)) {
+  std::error_code existsEc;
+  if (!fs::exists(vswhere, existsEc) || existsEc) {
     return "";
   }
   // _popen runs via `cmd /c`, which strips the first and last quote when the
@@ -653,10 +654,11 @@ bool CloseDylibDependencies(const std::vector<std::string> &roots, FlatFiles &fl
         // Skip the header line (the first entry is the file itself) and
         // unresolvable @-prefixed install names (@rpath has no single
         // resolution here — warn, matching the v1 contract).
+        std::error_code depEc;
         if (!token.empty() && token[0] != '@' && token != file && token.find(".dylib") != std::string::npos) {
           if (IsSystemDylib(token)) {
             // inbox system library: skip
-          } else if (fs::is_regular_file(token)) {
+          } else if (fs::is_regular_file(token, depEc) && !depEc) {
             if (flat.seenPaths.count(token) == 0) {
               flat.Add(fs::path(token).filename().string(), token);
               queue.push_back(token);

@@ -681,7 +681,21 @@ void HttpHvPostStreamAsync(const char *url, const char *body, int bodyLen, HttpH
     }
   }
 
-  std::thread thr(HttpDoPostStreamSync, task);
+  std::thread thr(
+    [](HttpStreamTask *t) {
+      // Detached service thread: an escaping exception would terminate the
+      // process with no diagnostic - report and stop hard instead.
+      try {
+        HttpDoPostStreamSync(t);
+      } catch (const std::exception &e) {
+        fprintf(stderr, "[FATAL] http request worker exception: %s\n", e.what());
+        std::_Exit(EXIT_FAILURE);
+      } catch (...) {
+        fprintf(stderr, "[FATAL] http request worker unknown exception\n");
+        std::_Exit(EXIT_FAILURE);
+      }
+    },
+    task);
   thr.detach();
 }
 

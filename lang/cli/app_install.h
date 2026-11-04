@@ -154,7 +154,14 @@ inline std::string ResolveInstallName(const std::string &selfExe) {
     }
   }
   if (name.empty()) {
-    name = fs::path(selfExe).filename().string();
+    // Pure string extraction: no std::filesystem round-trip (the ANSI
+    // codepage conversion can fail on unrepresentable names).
+    std::string exeName = selfExe;
+    const size_t lastSlash = exeName.find_last_of("/\\");
+    if (lastSlash != std::string::npos) {
+      exeName = exeName.substr(lastSlash + 1);
+    }
+    name = exeName;
   }
 #ifdef _WIN32
   const std::string kExeSuffix = ".exe";

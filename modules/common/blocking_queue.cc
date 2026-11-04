@@ -56,6 +56,21 @@ BlockingWorkQueue::BlockingWorkQueue() {
 }
 
 void BlockingWorkQueue::WorkerLoop() {
+  // Service thread envelope: a work item throwing a non-ALang exception has
+  // no frame to surface through and would terminate the process silently -
+  // report and stop hard instead.
+  try {
+    WorkerLoopBody();
+  } catch (const std::exception &e) {
+    fprintf(stderr, "[FATAL] blocking-queue worker exception: %s\n", e.what());
+    std::_Exit(EXIT_FAILURE);
+  } catch (...) {
+    fprintf(stderr, "[FATAL] blocking-queue worker unknown exception\n");
+    std::_Exit(EXIT_FAILURE);
+  }
+}
+
+void BlockingWorkQueue::WorkerLoopBody() {
   while (true) {
     WorkItem item;
     {

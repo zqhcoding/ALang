@@ -629,8 +629,30 @@ void VM::InstNewObject(ssize_t offset) {
     // Native constructors receive the call site for their exception metadata:
     // filename() resolves the executing frame's module file, while filename_
     // is the entry script and goes stale for calls from imported modules.
-    Slot result =
-      entry.factory(this, initArgsVec, filename(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    Slot result;
+    try {
+      result =
+        entry.factory(this, initArgsVec, filename(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    } catch (const Exception &) {
+      if (argsSize > 8) {
+        delete[] initArgs;
+      }
+      throw;
+    } catch (const std::exception &e) {
+      // Convert non-ALang std exceptions escaping a native factory into a
+      // catchable RuntimeError - never let them reach std::terminate.
+      if (argsSize > 8) {
+        delete[] initArgs;
+      }
+      throw RuntimeError(std::string("native class constructor failed: ") + e.what(), GetCurrentFileName(),
+                         GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    } catch (...) {
+      if (argsSize > 8) {
+        delete[] initArgs;
+      }
+      throw RuntimeError("native class constructor failed: unknown error", GetCurrentFileName(), GetCurrentLineno(),
+                         GetCurrentColStart(), GetCurrentColLen());
+    }
     if (argsSize > 8) {
       delete[] initArgs;
     }

@@ -1602,11 +1602,25 @@ void GcCollector::CallFinalizer(GcHeader *obj) {
     GcGuard _g;
     try {
       nativeFunc(api, args, 0);
-    } catch (...) {
+    } catch (const Exception &) {
       api->heapFrame = savedHeapFrame;
       api->resumeContext = savedResumeContext;
       api->namespaceObj = savedNamespaceObj;
       throw;
+    } catch (const std::exception &e) {
+      api->heapFrame = savedHeapFrame;
+      api->resumeContext = savedResumeContext;
+      api->namespaceObj = savedNamespaceObj;
+      // A native finalizer can fire mid-sweep or during teardown, where no
+      // ALang frame exists to receive an error and an escaping exception
+      // would terminate the process. Report loudly and let the destroy
+      // cascade continue: a failing destructor must not block reclamation.
+      std::fprintf(stderr, "[FATAL] native finalizer failed: %s\n", e.what());
+    } catch (...) {
+      api->heapFrame = savedHeapFrame;
+      api->resumeContext = savedResumeContext;
+      api->namespaceObj = savedNamespaceObj;
+      std::fprintf(stderr, "[FATAL] native finalizer failed: unknown error\n");
     }
     api->heapFrame = savedHeapFrame;
     api->resumeContext = savedResumeContext;

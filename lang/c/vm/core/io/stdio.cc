@@ -41,6 +41,8 @@
 #endif
 #include <algorithm>
 #include <chrono>
+#include <cstdio>
+#include <cstdlib>
 #include <deque>
 #include <mutex>
 #include <string>
@@ -1534,56 +1536,66 @@ void VM::EnsureStdinWatcher() {
 // won at any time) and wakes parked readers; console queries never block.
 void VM::StdinPipeReaderLoop(VM *vm, HANDLE hStdin) {
   char buf[4096];
-  for (;;) {
-    if (vm->stdinPipeReaderStop_.load(std::memory_order_acquire)) {
-      return;
-    }
-    DWORD n = 0;
-    BOOL ok = ReadFile(hStdin, buf, sizeof(buf), &n, nullptr);
-    if (vm->stdinPipeReaderStop_.load(std::memory_order_acquire)) {
-      // CancelIoEx abort at VM teardown: no EOF bookkeeping - the VM is
-      // dying and its members must not be touched beyond the stop check.
-      return;
-    }
-    // Records won by the parser before this read are earlier stream data:
-    // drain them before pushing the chunk (and before the EOF sentinel).
-    HANDLE hConIn = static_cast<HANDLE>(GetConsoleInputSource());
-    if (hConIn != INVALID_HANDLE_VALUE && hConIn != hStdin) {
-      DrainConsoleRecords(vm, hConIn);
-    }
-    if (!ok || n == 0) {
-      // EOF (write end closed): ReadFile has already delivered every byte
-      // buffered before the close, in order. A held BOM prefix is real
-      // data (the stream cannot continue to decide the BOM) - emit it
-      // before the EOF sentinel.
-      std::string pending;
-      if (vm->FlushStdinBomPending(pending)) {
-        vm->PushInputQueue(std::move(pending));
+  // Service thread: an escaping exception has no ALang frame to surface
+  // through and would terminate the process silently - report and stop hard.
+  try {
+    for (;;) {
+      if (vm->stdinPipeReaderStop_.load(std::memory_order_acquire)) {
+        return;
       }
-      vm->PushInputQueue("");
-      vm->MarkInputClosed();
-      break;
+      DWORD n = 0;
+      BOOL ok = ReadFile(hStdin, buf, sizeof(buf), &n, nullptr);
+      if (vm->stdinPipeReaderStop_.load(std::memory_order_acquire)) {
+        // CancelIoEx abort at VM teardown: no EOF bookkeeping - the VM is
+        // dying and its members must not be touched beyond the stop check.
+        return;
+      }
+      // Records won by the parser before this read are earlier stream data:
+      // drain them before pushing the chunk (and before the EOF sentinel).
+      HANDLE hConIn = static_cast<HANDLE>(GetConsoleInputSource());
+      if (hConIn != INVALID_HANDLE_VALUE && hConIn != hStdin) {
+        DrainConsoleRecords(vm, hConIn);
+      }
+      if (!ok || n == 0) {
+        // EOF (write end closed): ReadFile has already delivered every byte
+        // buffered before the close, in order. A held BOM prefix is real
+        // data (the stream cannot continue to decide the BOM) - emit it
+        // before the EOF sentinel.
+        std::string pending;
+        if (vm->FlushStdinBomPending(pending)) {
+          vm->PushInputQueue(std::move(pending));
+        }
+        vm->PushInputQueue("");
+        vm->MarkInputClosed();
+        break;
+      }
+      std::string chunk(buf, n);
+      vm->StripStdinBomCrossChunk(chunk);
+      if (!chunk.empty()) {
+        vm->PushInputQueue(std::move(chunk));
+      }
+      // Wake parked readers on the loop thread (PostCallback also wakes the
+      // loop itself on Windows). If no loop exists yet, queued bytes stay
+      // visible to every consumer's pre-park re-check.
+      if (vm->GetEventLoop() != nullptr) {
+        lang::PostCallback(
+          vm->GetEventLoop(),
+          [](void *ctx) {
+            auto *v = static_cast<VM *>(ctx);
+            for (auto *hf : v->TakeStdinBlockedCoros()) {
+              v->CoroUnblock(hf, nullptr);
+            }
+            lang::StopEventLoop(v->GetEventLoop());
+          },
+          vm);
+      }
     }
-    std::string chunk(buf, n);
-    vm->StripStdinBomCrossChunk(chunk);
-    if (!chunk.empty()) {
-      vm->PushInputQueue(std::move(chunk));
-    }
-    // Wake parked readers on the loop thread (PostCallback also wakes the
-    // loop itself on Windows). If no loop exists yet, queued bytes stay
-    // visible to every consumer's pre-park re-check.
-    if (vm->GetEventLoop() != nullptr) {
-      lang::PostCallback(
-        vm->GetEventLoop(),
-        [](void *ctx) {
-          auto *v = static_cast<VM *>(ctx);
-          for (auto *hf : v->TakeStdinBlockedCoros()) {
-            v->CoroUnblock(hf, nullptr);
-          }
-          lang::StopEventLoop(v->GetEventLoop());
-        },
-        vm);
-    }
+  } catch (const std::exception &e) {
+    std::fprintf(stderr, "[FATAL] stdin reader thread exception: %s\n", e.what());
+    std::_Exit(EXIT_FAILURE);
+  } catch (...) {
+    std::fprintf(stderr, "[FATAL] stdin reader thread unknown exception\n");
+    std::_Exit(EXIT_FAILURE);
   }
 }
 

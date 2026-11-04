@@ -52,6 +52,7 @@ class BlockingWorkQueue {
   ~BlockingWorkQueue() = delete;
 
   void WorkerLoop();
+  void WorkerLoopBody();
 
   std::vector<std::thread> workers_;
   std::queue<WorkItem> queue_;

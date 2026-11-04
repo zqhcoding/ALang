@@ -1,6 +1,7 @@
 #pragma once
 #ifdef _WIN32
 #include <windows.h>
+#include "common/path_utf8.h"
 #include <string>
 #include <vector>
 #include <filesystem>
@@ -26,7 +27,8 @@ inline DWORD RvaToFileOffset(void *base, DWORD rva) {
 
 inline std::vector<std::string> GetDllImports(const std::string &dllPath) {
   std::vector<std::string> imports;
-  HANDLE hFile = CreateFileA(dllPath.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+  HANDLE hFile = CreateFileW(lang::common::U8ToWide(dllPath.c_str()).c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+                             OPEN_EXISTING, 0, nullptr);
   if (hFile == INVALID_HANDLE_VALUE) return imports;
 
   DWORD fileSize = GetFileSize(hFile, nullptr);
@@ -78,17 +80,27 @@ done:
   return imports;
 }
 
-inline std::string CheckMissingDependency(const std::string &dllPath) {
-  std::string libDir = std::filesystem::path(dllPath).parent_path().string();
+inline std::string CheckMissingDependency(const std::string &dllPath, const std::wstring &fullPath) {
+  // The module directory by string truncation of the absolute wide path:
+  // routing the UTF-8 path through std::filesystem's narrow forms would
+  // reinterpret it with the ANSI codepage.
+  std::wstring libDir = fullPath;
+  const size_t lastSlash = libDir.find_last_of(L"/\\");
+  if (lastSlash != std::wstring::npos) {
+    libDir.resize(lastSlash);
+  } else {
+    libDir.clear();
+  }
   auto imports = GetDllImports(dllPath);
   for (const auto &dll : imports) {
     // Probe under the same restricted policy as LoadModuleWithDeps (module
     // directory + system directory), so the report reflects what the isolated
     // load can actually resolve instead of whatever an unchecked bare name
     // would pick up from the executable directory, the cwd or PATH.
-    std::string candidate = (std::filesystem::path(libDir) / dll).string();
+    std::wstring candidate =
+      libDir.empty() ? std::wstring(dll.begin(), dll.end()) : libDir + L"\\" + std::wstring(dll.begin(), dll.end());
     HMODULE h =
-      LoadLibraryExA(candidate.c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
+      LoadLibraryExW(candidate.c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
     if (!h) {
       return dll;
     }
@@ -100,15 +112,16 @@ inline std::string CheckMissingDependency(const std::string &dllPath) {
 inline ModuleLoadResult LoadModuleWithDeps(const std::string &dllPath) {
   ModuleLoadResult result;
 
+  // Convert the UTF-8 module path to wide and load through the W API: the
+  // ANSI variants reinterpret the bytes with the system codepage and garble
+  // non-ASCII install paths before any loader search even starts.
+  std::wstring widePath = lang::common::U8ToWide(dllPath.c_str());
   // LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR derives the dependency search root from
   // the path passed here, so the path must be absolute - a relative one would
   // anchor the search at the process cwd.
-  std::string fullPath = dllPath;
-  char absBuf[MAX_PATH];
-  DWORD absLen = GetFullPathNameA(dllPath.c_str(), MAX_PATH, absBuf, nullptr);
-  if (absLen > 0 && absLen < MAX_PATH) {
-    fullPath.assign(absBuf, absLen);
-  }
+  wchar_t absBuf[MAX_PATH];
+  DWORD absLen = GetFullPathNameW(widePath.c_str(), MAX_PATH, absBuf, nullptr);
+  std::wstring fullPath = (absLen > 0 && absLen < MAX_PATH) ? std::wstring(absBuf, absLen) : widePath;
 
   // Search ONLY the module's own directory (a packed app extracts its whole
   // dependency closure flat into one root) plus the system directory. The
@@ -118,7 +131,7 @@ inline ModuleLoadResult LoadModuleWithDeps(const std::string &dllPath) {
   // portable software) silently shadows the packed ones and crashes the
   // process later deep inside unrelated code.
   result.handle = static_cast<void *>(
-    LoadLibraryExA(fullPath.c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32));
+    LoadLibraryExW(fullPath.c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32));
 
   if (result.handle) return result;
 
@@ -131,7 +144,7 @@ inline ModuleLoadResult LoadModuleWithDeps(const std::string &dllPath) {
   LocalFree(msgBuf);
 
   if (result.errorCode == ERROR_MOD_NOT_FOUND) {
-    result.missingDep = CheckMissingDependency(dllPath);
+    result.missingDep = CheckMissingDependency(dllPath, fullPath);
   }
 
   return result;

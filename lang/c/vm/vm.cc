@@ -266,7 +266,16 @@ void VM::CleanupCoroNativeContexts() {
     if (hf->coroNativeContextWrapped.load(std::memory_order_relaxed)) {
       auto *entry = static_cast<CoroNativeContextEntry *>(hf->coroNativeContext.load(std::memory_order_relaxed));
       if (entry->cleanup != nullptr) {
-        entry->cleanup(entry->ctx);
+        // Teardown path (same containment contract as RunExitHandlers): a
+        // throwing module cleanup is reported and must not abort the
+        // release sweep it runs inside.
+        try {
+          entry->cleanup(entry->ctx);
+        } catch (const std::exception &e) {
+          std::fprintf(stderr, "[FATAL] coroutine native cleanup failed: %s\n", e.what());
+        } catch (...) {
+          std::fprintf(stderr, "[FATAL] coroutine native cleanup failed: unknown error\n");
+        }
       }
       delete entry;
       hf->coroNativeContext.store(nullptr, std::memory_order_relaxed);
@@ -283,7 +292,13 @@ void VM::CleanupCoroNativeContexts() {
   }
   for (auto *entry : deferred) {
     if (entry->cleanup != nullptr) {
-      entry->cleanup(entry->ctx);
+      try {
+        entry->cleanup(entry->ctx);
+      } catch (const std::exception &e) {
+        std::fprintf(stderr, "[FATAL] coroutine native cleanup failed: %s\n", e.what());
+      } catch (...) {
+        std::fprintf(stderr, "[FATAL] coroutine native cleanup failed: unknown error\n");
+      }
     }
     delete entry;
   }

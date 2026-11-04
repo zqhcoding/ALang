@@ -19,6 +19,7 @@
 // module preloading, extracted verbatim from vm.cc.
 #include "vm/vm.h"
 #include "common/logger.h"
+#include "common/path_utf8.h"
 #include "compiler/cache/module_path.h"
 
 #include <filesystem>
@@ -27,6 +28,18 @@
 
 namespace lang {
 namespace vm {
+
+// Canonicalize a module file path for dedup/registration keys. Non-throwing:
+// on any filesystem error fall back to the input string (the key stays
+// stable per input value, which is all the dedup map needs).
+static std::string CanonicalPathKey(const std::string &pathStr) {
+  std::error_code ec;
+  std::filesystem::path canon = std::filesystem::weakly_canonical(Utf8ToPath(pathStr), ec);
+  if (ec) {
+    return pathStr;
+  }
+  return PathToU8(canon);
+}
 
 void VM::InstImportModule(ssize_t offset) {
   const auto packed = static_cast<uint64_t>(offset);
@@ -98,7 +111,8 @@ void VM::InstImportModule(ssize_t offset) {
         // Also try standard .alc/ cache structure (GetCachePath-style, basename)
         compiler::BytecodeCache pathCache;
         alcFile = pathCache.GetCachePath(moduleName, currentSourcePath, nativeModuleLoader_.GetEntryDirectory());
-        if (!std::filesystem::exists(alcFile)) {
+        std::error_code existsEc;
+        if (!std::filesystem::exists(Utf8ToPath(alcFile), existsEc) || existsEc) {
           alcFile.clear();
         }
       }
@@ -116,7 +130,7 @@ void VM::InstImportModule(ssize_t offset) {
 
     // Dedup by canonical file path: check if same .al file was already loaded under a different name
     {
-      std::string canonicalPath = std::filesystem::weakly_canonical(moduleFile).string();
+      std::string canonicalPath = CanonicalPathKey(moduleFile);
       auto pathIter = moduleSourcePathToIndex_.find(canonicalPath);
       if (pathIter != moduleSourcePathToIndex_.end()) {
         moduleCodeIndex = pathIter->second;
@@ -170,7 +184,7 @@ void VM::InstImportModule(ssize_t offset) {
 
     // Register file path for future dedup checks
     if (moduleCodeIndex != 0 && !moduleFile.empty()) {
-      moduleSourcePathToIndex_[std::filesystem::weakly_canonical(moduleFile).string()] = moduleCodeIndex;
+      moduleSourcePathToIndex_[CanonicalPathKey(moduleFile)] = moduleCodeIndex;
     }
   }
 
@@ -252,7 +266,7 @@ size_t VM::LoadModuleCodes(const std::vector<Code> &moduleCodes, const std::stri
     // module resolution) regardless of how the path entered the system.
     // Only module codes carry a path in name; class/function codes have plain
     // names ("P", "P::Get") that must not be turned into cwd-relative paths.
-    dst.name = src.type == CodeModule ? std::filesystem::weakly_canonical(src.name).string() : src.name;
+    dst.name = src.type == CodeModule ? CanonicalPathKey(src.name) : src.name;
     dst.symbols = src.symbols;
     dst.symbolIndex = src.symbolIndex;
     dst.baseClassNames = src.baseClassNames;
@@ -298,7 +312,7 @@ size_t VM::LoadModuleCodes(const std::vector<Code> &moduleCodes, const std::stri
     dst.varAnnotations = src.varAnnotations;
     dst.argDefaults = src.argDefaults;
     StabilizeConstants(dst.argDefaults);
-    dst.sourceFile = std::filesystem::weakly_canonical(src.sourceFile).string();
+    dst.sourceFile = CanonicalPathKey(src.sourceFile);
     dst.returnType = src.returnType;
     dst.freeVarNames = src.freeVarNames;
     dst.symbolPrivate = src.symbolPrivate;
@@ -478,7 +492,7 @@ void VM::PreLoadModules(const std::unordered_map<std::string, std::vector<Code>>
     // Try to resolve file path and register for dedup checks
     std::string modFilePath = nativeModuleLoader_.FindAlModuleFile(moduleName, filename_);
     if (!modFilePath.empty()) {
-      moduleSourcePathToIndex_[std::filesystem::weakly_canonical(modFilePath).string()] = baseIdx;
+      moduleSourcePathToIndex_[CanonicalPathKey(modFilePath)] = baseIdx;
     }
   }
 }

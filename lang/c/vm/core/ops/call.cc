@@ -160,6 +160,19 @@ Slot VM::CallNative(LangNativeFunc nativeFunc, LangModuleApi *apiStruct, LangSlo
   LOG_D << "NATIVE-CALL> CallNative native=" << (void *)nativeFunc << " argc=" << argc << CoroTag();
   try {
     resultSlot = nativeFunc(apiStruct, langArgs, argc);
+  } catch (const Exception &) {
+    LOG_D << "NATIVE-CALL< CallNative THREW native=" << (void *)nativeFunc << CoroTag();
+    // Designed ALang error flow (api->ThrowError & friends): rethrow as-is.
+    CleanupUnconsumedArgs(langArgs, static_cast<size_t>(argc));
+    throw;
+  } catch (const std::exception &e) {
+    LOG_D << "NATIVE-CALL< CallNative THREW native=" << (void *)nativeFunc << CoroTag();
+    // A non-ALang std exception escaping a native module must never cross
+    // into the dispatch loop uncaught (it would reach std::terminate).
+    // Convert it to a catchable RuntimeError at the call site's position.
+    CleanupUnconsumedArgs(langArgs, static_cast<size_t>(argc));
+    throw RuntimeError(std::string("native call failed: ") + e.what(), GetCurrentFileName(), GetCurrentLineno(),
+                       GetCurrentColStart(), GetCurrentColLen());
   } catch (...) {
     LOG_D << "NATIVE-CALL< CallNative THREW native=" << (void *)nativeFunc << CoroTag();
     // nativeFunc threw: langArgs' LangFuncRef / strdup'd strings and leftover
@@ -167,7 +180,8 @@ Slot VM::CallNative(LangNativeFunc nativeFunc, LangModuleApi *apiStruct, LangSlo
     // Free them now, before ~LangSlotScopeGuard (in the caller) discards the
     // tracking sets via PopLangSlotScope - otherwise they leak.
     CleanupUnconsumedArgs(langArgs, static_cast<size_t>(argc));
-    throw;
+    throw RuntimeError("native call failed: unknown error", GetCurrentFileName(), GetCurrentLineno(),
+                       GetCurrentColStart(), GetCurrentColLen());
   }
 
   LOG_D << "NATIVE-CALL< CallNative returned native=" << (void *)nativeFunc << CoroTag();
@@ -1687,6 +1701,18 @@ void VM::InstCallMethod(ssize_t offset) {
             << CoroTag();
       try {
         resultSlot = nativeFunc(apiStruct, langArgs.data(), static_cast<int>(argsSize));
+      } catch (const Exception &) {
+        LOG_D << "NATIVE-CALL< CallMethod THREW name=" << methodName << CoroTag();
+        // Designed ALang error flow: rethrow as-is.
+        CleanupUnconsumedArgs(langArgs.data(), argsSize);
+        throw;
+      } catch (const std::exception &e) {
+        LOG_D << "NATIVE-CALL< CallMethod THREW name=" << methodName << CoroTag();
+        // Convert non-ALang std exceptions to a catchable RuntimeError at
+        // the call site's position - never let them reach std::terminate.
+        CleanupUnconsumedArgs(langArgs.data(), argsSize);
+        throw RuntimeError(std::string("native method '") + methodName + "' failed: " + e.what(), GetCurrentFileName(),
+                           GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       } catch (...) {
         LOG_D << "NATIVE-CALL< CallMethod THREW name=" << methodName << CoroTag();
         // nativeFunc threw: langArgs' LangFuncRef / strdup'd strings and the
@@ -1695,7 +1721,8 @@ void VM::InstCallMethod(ssize_t offset) {
         // sets are still intact and before ~LangSlotScopeGuard discards them -
         // otherwise they leak (e.g. streaming http.post whose chunkCb throws).
         CleanupUnconsumedArgs(langArgs.data(), argsSize);
-        throw;
+        throw RuntimeError(std::string("native method '") + methodName + "' failed: unknown error",
+                           GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
       LOG_D << "NATIVE-CALL< CallMethod returned name=" << methodName << CoroTag();
 
@@ -3968,6 +3995,18 @@ Result VM::Run(const std::vector<Argument> &args) {
     ::ReportException(fn, line, colStart, colLen, className, msg);
     // Release GC heap before exit - exit() skips ~VM(), so without this all
     // GC objects and manually-refcounted extensions would leak (ASAN reports).
+    MnShutdownWorkers(false);
+    RunExitHandlers();
+    EmergencyReleaseAll();
+    exit(EXIT_FAILURE);
+  } catch (const std::exception &e) {
+    // Non-ALang std exception escaping dispatch (import/filesystem surfaces,
+    // conversion paths): report with the current position and exit cleanly -
+    // nothing may propagate out of Run into std::terminate. Must stay AFTER
+    // the Exception& handler above: lang::vm::Exception derives from
+    // std::exception, and SystemExit reaches the designed flow there.
+    ::ReportException(GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen(),
+                      "InternalError", e.what());
     MnShutdownWorkers(false);
     RunExitHandlers();
     EmergencyReleaseAll();

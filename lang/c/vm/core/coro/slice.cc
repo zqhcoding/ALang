@@ -1558,7 +1558,18 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
       // deferred fatal must not fire for this coroutine at teardown.
       hf->scopeObserved.store(true, std::memory_order_release);
       Slot resultCopy = hf->result;
-      hf->onComplete(resultCopy, true);
+      // The completion observer runs with no ALang frame to receive an
+      // error (the coroutine is already DONE): a native observer throwing
+      // is reported loudly and must not escape into the scheduler or
+      // terminate the process. The hook is cleared either way so a broken
+      // observer cannot be re-entered.
+      try {
+        hf->onComplete(resultCopy, true);
+      } catch (const std::exception &e) {
+        std::fprintf(stderr, "[FATAL] coroutine completion callback failed: %s\n", e.what());
+      } catch (...) {
+        std::fprintf(stderr, "[FATAL] coroutine completion callback failed: unknown error\n");
+      }
       hf->onComplete = nullptr;
     }
   } else if (E().frameDepth_ == 0 ||
@@ -1607,7 +1618,16 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
     if (hf->onComplete) {
       GcGuard onCompleteGuard;
       Slot resultCopy = hf->result;
-      hf->onComplete(resultCopy, false);
+      // Same containment as the fault path above: no ALang frame exists at
+      // coroutine completion, so an escaping observer exception is reported
+      // and contained instead of terminating the process.
+      try {
+        hf->onComplete(resultCopy, false);
+      } catch (const std::exception &e) {
+        std::fprintf(stderr, "[FATAL] coroutine completion callback failed: %s\n", e.what());
+      } catch (...) {
+        std::fprintf(stderr, "[FATAL] coroutine completion callback failed: unknown error\n");
+      }
       hf->onComplete = nullptr;
     }
   } else {
