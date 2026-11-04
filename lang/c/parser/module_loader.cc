@@ -32,6 +32,7 @@
 #include <climits>
 
 #include "common/common.h"
+#include "common/diagnostic.h"
 #include "common/logger.h"
 #include "lexer/lexer.h"
 #include "parser/parser.h"
@@ -139,8 +140,7 @@ ModuleInfo *ModuleLoader::LoadModule(const std::string &moduleName, const std::s
   if (filepath.empty()) {
     std::stringstream ss;
     ss << "cannot find module '" << moduleName << "'";
-    ReportError(currentFile, 0, 0, 1, ss.str());
-    exit(EXIT_FAILURE);
+    frontend::RaiseFrontendFatal(currentFile, 0, 0, 1, ss.str());
   }
 
   // Check if native module (any shared-library extension)
@@ -341,8 +341,7 @@ ModuleInfo *ModuleLoader::ParseModuleFile(const std::string &filepath, const std
   if (moduleStmt == nullptr || moduleStmt->type != StmtType_Module) {
     std::stringstream ss;
     ss << "failed to parse module '" << moduleName << "'";
-    ReportError(filepath, 0, 0, 1, ss.str());
-    exit(EXIT_FAILURE);
+    frontend::RaiseFrontendFatal(filepath, 0, 0, 1, ss.str());
   }
 
   // Create ModuleInfo

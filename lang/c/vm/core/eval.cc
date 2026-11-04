@@ -645,10 +645,10 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
   if (!fromCache) {
     // Step 1: Lex + Parse + Compile. A malformed string must throw a
     // RuntimeError (survivable, catchable by the evaluator's caller), never
-    // exit() the whole VM.
+    // exit() the whole VM. FrontendFatal (a runtime_error subclass) is the
+    // containerized fatal path from every lexer/parser/compiler defect.
     auto *evalLexer = new lexer::Lexer(codeStr, "<eval>");
     auto *evalParser = new parser::Parser(evalLexer);
-    evalParser->SetExitOnParseError(false);
     try {
       evalParser->ParseCode();
     } catch (std::exception &ex) {

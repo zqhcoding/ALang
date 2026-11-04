@@ -1,4 +1,5 @@
 # parser + lexer sources needed to link the parser UT
+lang/common/diagnostic.cc
 lang/c/parser/parser.cc
 lang/c/parser/ast_node.cc
 lang/c/lexer/lexer.cc

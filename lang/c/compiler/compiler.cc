@@ -20,6 +20,7 @@
 #include "compiler/pass/bytecode_passes.h"
 
 #include "common/common.h"
+#include "common/diagnostic.h"
 #include "common/env_limits.h"
 #include "ops/ops_name.h"
 #include "native/native_class.h"
@@ -64,19 +65,16 @@ bool Compiler::IsBytecodeCacheEnabled() { return bytecodeCacheEnabled_; }
 // ~13-frames-per-level precedence chain).
 constexpr int kDefaultMaxExprDepth = 1000;
 
-// Depth-limit diagnostic. Mirrors the parser's nesting-limit policy: whole-
-// program compilation reports and exits (fatal compile diagnostic); an
-// eval/exec string reports the same message but throws std::runtime_error so
-// the VM's eval boundary converts it into a catchable RuntimeError.
+// Depth-limit diagnostic. Containerized fatal path: with a diagnostic sink
+// attached the diagnostic is recorded; otherwise it prints byte-identically
+// and FrontendFatal propagates (the CLI top level exits, the eval boundary
+// converts the runtime_error subclass into a catchable RuntimeError).
 void Compiler::ReportExprDepthExceeded(ExprConstPtr expr) {
   std::stringstream ss;
   ss << "expression nesting too deep to compile (limit " << maxExprDepth_ << ")";
-  ReportError(parser_->filename(), expr != nullptr ? expr->lineStart : 0, expr != nullptr ? expr->columnStart : 0,
-              expr != nullptr ? std::max(1, expr->columnEnd - expr->columnStart) : 1, ss.str());
-  if (parser_ != nullptr && !parser_->exitOnParseError()) {
-    throw std::runtime_error(ss.str());
-  }
-  exit(EXIT_FAILURE);
+  frontend::RaiseFrontendFatal(parser_->filename(), expr != nullptr ? expr->lineStart : 0,
+                               expr != nullptr ? expr->columnStart : 0,
+                               expr != nullptr ? std::max(1, expr->columnEnd - expr->columnStart) : 1, ss.str());
 }
 
 const char *ToStr(CodeType type) {
