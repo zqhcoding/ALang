@@ -11979,6 +11979,7 @@ code = os.system("kill -9 $$")  # self-kill
 | `ValueError` | `popen` output contains invalid UTF-8 (with `.position`; in the streaming-read path `.position` is always `-1`) |
 **Edge cases**:
 - A nonexistent command: the shell returns a non-zero exit code and prints "command not found" to stderr; stdout is empty → `popen` returns `""`
+- **Windows quoting contract**: the command string is expanded via `cmd /c`, and `cmd /c` strips leading/trailing quote characters — a command starting with a quoted executable path (e.g. `"C:\Program Files\app.exe" --flag "value"`) must be wrapped in one extra pair of quotes to survive intact; `popen`/`popenBytes`/`system` normalize this automatically (commands whose first token is quoted get one extra wrapping pair, idempotent for an already double-quoted command), leaving POSIX `/bin/sh -c` semantics untouched. For structured arguments without shell quoting concerns prefer `os.spawn(argv)` — its argv-array channel does not go through cmd expansion
 - Binary output (e.g. `printf '\377'`): `popen` throws `ValueError` — use `popenBytes` for raw bytes
 - Multi-line output: newlines preserved
 - The child's stdout is fully read into memory before returning (**no size cap**; huge output may exhaust memory — use `pty.spawn` for streaming)

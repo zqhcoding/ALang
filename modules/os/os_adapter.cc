@@ -108,6 +108,39 @@ static bool IsValidPopenMode(const char *mode) {
   return strcmp(mode, "r") == 0 || strcmp(mode, "w") == 0;
 }
 
+#ifdef _WIN32
+// cmd.exe /c strips the first and last quote characters of its argument
+// unless the exact-two-quotes preservation rule applies, so a command that
+// starts with a quoted executable path loses its outer quotes and cmd
+// reports the mangled tail as unrecognized. Wrapping the whole command in
+// one extra pair of quotes makes cmd strip the ADDED pair and hand the
+// original string to CreateProcess verbatim. Idempotent for an already
+// double-quoted command; commands without a leading quote are unchanged.
+static std::wstring PopenCmdForCmd(std::wstring cmd) {
+  if (cmd.size() >= 2 && cmd[0] == L'"' && cmd[1] == L'"') {
+    return cmd;
+  }
+  if (!cmd.empty() && cmd[0] == L'"') {
+    return L"\"" + cmd + L"\"";
+  }
+  return cmd;
+}
+
+// Narrow twin of PopenCmdForCmd for system(): the CRT runs the command via
+// `cmd /c`, whose leading/trailing quote stripping mangles a command that
+// starts with a quoted path the same way. Quote insertion is pure ASCII, so
+// the UTF-8 bytes stay untouched.
+static std::string SystemCmdForCmd(std::string cmd) {
+  if (cmd.size() >= 2 && cmd[0] == '"' && cmd[1] == '"') {
+    return cmd;
+  }
+  if (!cmd.empty() && cmd[0] == '"') {
+    return "\"" + cmd + "\"";
+  }
+  return cmd;
+}
+#endif
+
 LangSlot OsGetenv(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "getEnv requires (name: str[, default: any])");
@@ -211,7 +244,10 @@ LangSlot OsSystem(LangModuleApi *api, LangSlot *args, int argc) {
     api->BeginNativeWait(api);
 #ifdef _WIN32
     ConsoleModeGuard consoleModeGuard;
-    result = system(args[0].value.strVal);
+    // system() routes through `cmd /c` - apply the same leading-quote
+    // normalization as popen (see SystemCmdForCmd).
+    std::string wrappedCmd = SystemCmdForCmd(args[0].value.strVal);
+    result = system(wrappedCmd.c_str());
     // SPEC: exit codes are 0-255. Windows cmd.exe can return arbitrary
     // values (e.g., 9009 for "command not found"). Mask to 0-255 for
     // cross-platform consistency.
@@ -250,7 +286,8 @@ LangSlot OsSystem(LangModuleApi *api, LangSlot *args, int argc) {
         auto *oc = (OsAsyncContext *)c;
 #ifdef _WIN32
         ConsoleModeGuard consoleModeGuard;
-        oc->resultInt = static_cast<long>(system(oc->cmd) & 0xFF);
+        std::string wrappedCmd = SystemCmdForCmd(oc->cmd != nullptr ? oc->cmd : "");
+        oc->resultInt = static_cast<long>(system(wrappedCmd.c_str()) & 0xFF);
 #else
         int raw = system(oc->cmd);
         if (WIFEXITED(raw)) {
@@ -362,7 +399,7 @@ LangSlot OsPopen(LangModuleApi *api, LangSlot *args, int argc) {
     // in CP_ACP, so we convert it back to UTF-8 after reading.
     std::wstring wcmd = U8ToWide(args[0].value.strVal);
     std::wstring wmode = U8ToWide(modeStr);
-    FILE *fp = _wpopen(wcmd.c_str(), wmode.c_str());
+    FILE *fp = _wpopen(PopenCmdForCmd(wcmd).c_str(), wmode.c_str());
 #else
     FILE *fp = popen(args[0].value.strVal, modeStr);
 #endif
@@ -425,7 +462,7 @@ LangSlot OsPopen(LangModuleApi *api, LangSlot *args, int argc) {
         // verbatim, matching the synchronous path.
         std::wstring wcmd = U8ToWide(oc->cmd);
         std::wstring wmode = U8ToWide(oc->mode);
-        FILE *fp = _wpopen(wcmd.c_str(), wmode.c_str());
+        FILE *fp = _wpopen(PopenCmdForCmd(wcmd).c_str(), wmode.c_str());
 #else
         FILE *fp = popen(oc->cmd, oc->mode);
 #endif
@@ -532,7 +569,7 @@ LangSlot OsPopenBytes(LangModuleApi *api, LangSlot *args, int argc) {
     // ANSI codepage (CP_ACP) and garble them.
     std::wstring wcmd = U8ToWide(args[0].value.strVal);
     std::wstring wmode = U8ToWide(modeStr);
-    FILE *fp = _wpopen(wcmd.c_str(), wmode.c_str());
+    FILE *fp = _wpopen(PopenCmdForCmd(wcmd).c_str(), wmode.c_str());
 #else
     FILE *fp = popen(args[0].value.strVal, modeStr);
 #endif
@@ -578,7 +615,7 @@ LangSlot OsPopenBytes(LangModuleApi *api, LangSlot *args, int argc) {
         // chars verbatim; _popen would garble them via the ANSI codepage.
         std::wstring wcmd = U8ToWide(oc->cmd);
         std::wstring wmode = U8ToWide(oc->mode);
-        FILE *fp = _wpopen(wcmd.c_str(), wmode.c_str());
+        FILE *fp = _wpopen(PopenCmdForCmd(wcmd).c_str(), wmode.c_str());
 #else
         FILE *fp = popen(oc->cmd, oc->mode);
 #endif

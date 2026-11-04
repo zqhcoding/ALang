@@ -12146,6 +12146,7 @@ code = os.system("kill -9 $$")  # 自杀
 
 **边界情形**：
 - 命令不存在：shell 返非零退出码，stderr 输出"command not found"；stdout 为空 → `popen` 返 `""`
+- **Windows 引号契约**：命令串经 `cmd /c` 展开，而 `cmd /c` 会对首尾引号做剥除处理——以带引号路径开头的命令串（如 `"C:\Program Files\app.exe" --flag "value"`）必须整体再包一对引号才能完整传递；`popen`/`popenBytes`/`system` 的实现层已自动归一（首 token 带引号时外包一对引号，对已双引号包裹的命令幂等），POSIX `/bin/sh -c` 语义不受影响。结构化参数（免 shell 引号转义）优先用 `os.spawn(argv)`，其 argv 数组通道不经 cmd 展开
 - 二进制输出（如 `printf '\377'`）：`popen` 抛 `ValueError`，用 `popenBytes` 获取原始字节
 - 多行输出：保留换行符
 - 子进程 stdout 全量读取到内存后返回（**无大小上限**，极大输出可能耗尽内存；如需流式处理请用 `pty.spawn`）
