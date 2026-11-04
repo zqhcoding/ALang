@@ -5,7 +5,7 @@
 - 类别：原生模块 os（popen Windows 实现的命令行引号契约）
 - 风险：中高（凡用 popen 拉子进程并携带带空格路径或带引号参数的 ALang 代码，Windows 上静默失败或报误导性 cmd 错误；POSIX 上正常——跨平台应用直接踩）
 - 日期：2026-11-04
-- 状态：open（红方认领）
+- 状态：tofix（2026-11-04 红方修复落树，见 `tofix_issue_261.md`；w2 四脸转绿待验收）
 
 ## 观测行为（实测，w2 Windows 11 / MSVC，HEAD `b56d00ab`）
 
