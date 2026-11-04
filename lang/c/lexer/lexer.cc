@@ -22,6 +22,7 @@
 #include <sstream>
 
 #include "common/common.h"
+#include "common/diagnostic.h"
 #include "common/logger.h"
 
 namespace lang {
@@ -215,8 +216,8 @@ void Lexer::ExpandFString(const Token &fstrToken) {
         }
       }
       if (endBrace == std::string::npos) {
-        ReportError(filename_, fstrToken.lineStart, fstrToken.columnStart, "unmatched '{' in f-string");
-        exit(EXIT_FAILURE);
+        frontend::RaiseFrontendFatal(filename_, fstrToken.lineStart, fstrToken.columnStart, 1,
+                                     "unmatched '{' in f-string");
       }
       std::string expr = content.substr(pos + 1, endBrace - pos - 1);
       if (!expr.empty()) {
@@ -276,8 +277,8 @@ void Lexer::ExpandFString(const Token &fstrToken) {
         continue;
       }
       // Single } in f-string text -> error
-      ReportError(filename_, fstrToken.lineStart, fstrToken.columnStart, "unexpected '}' in f-string");
-      exit(EXIT_FAILURE);
+      frontend::RaiseFrontendFatal(filename_, fstrToken.lineStart, fstrToken.columnStart, 1,
+                                   "unexpected '}' in f-string");
 
     } else {
       if (c == '\n') {
@@ -440,15 +441,13 @@ const Token Lexer::TokenInLine() {
   } else {
     ss << "unrecognized character '" << line_[column_] << "'";
   }
-  ReportError(filename_, lineno_, column_, ss.str());
-  exit(EXIT_FAILURE);
+  frontend::RaiseFrontendFatal(filename_, lineno_, column_, 1, ss.str());
 }
 
 void Lexer::OpenFile(const std::string &filename) {
   sourceFileStream_.open(filename);
   if ((sourceFileStream_.rdstate() & std::ifstream::failbit) != 0) {
-    ReportError(filename, 0, 0, 1, "fail to open file.");
-    exit(EXIT_FAILURE);
+    frontend::RaiseFrontendFatal(filename, 0, 0, 1, "fail to open file.");
   }
 }
 
@@ -461,8 +460,7 @@ void Lexer::ReadLine() {
       LOG_D << "Reach end of file for " << filename_;
       eof_ = true;
     } else if ((sourceFileStream_.rdstate() & std::ifstream::failbit) != 0) {
-      ReportError(filename_, lineno_, 0, "fail to read line.");
-      exit(EXIT_FAILURE);
+      frontend::RaiseFrontendFatal(filename_, lineno_, 0, 1, "fail to read line.");
     }
   } else {
     std::getline(sourceStringStream_, line_, '\n');
@@ -471,8 +469,7 @@ void Lexer::ReadLine() {
       LOG_D << "Reach end of string lines";
       eof_ = true;
     } else if ((sourceStringStream_.rdstate() & std::ifstream::failbit) != 0) {
-      ReportError(filename_, lineno_, 0, "fail to read line.");
-      exit(EXIT_FAILURE);
+      frontend::RaiseFrontendFatal(filename_, lineno_, 0, 1, "fail to read line.");
     }
   }
   // Strip a trailing '\r' (CRLF line ending). getline splits on '\n' only,
@@ -539,8 +536,8 @@ Token Lexer::GetLiteral() {
     // Exception here. The token name carries a ready-made message when the
     // scanner diagnosed a specific defect (e.g. trailing-dot float, issue
     // #13); otherwise it is the generic malformed-literal error.
-    ReportError(filename_, lineno_, column_, tok.name.empty() ? "unexpected literal string format." : tok.name);
-    exit(EXIT_FAILURE);
+    frontend::RaiseFrontendFatal(filename_, lineno_, column_, 1,
+                                 tok.name.empty() ? "unexpected literal string format." : tok.name);
   }
   if (tok.type != TokenType_ContinuousString) {
     return tok;
@@ -560,10 +557,9 @@ Token Lexer::GetLiteral() {
   for (EVER) {
     if (eof_) {
       // Exception here.
-      ReportError(filename_, lineno, column,
-                  "unexpected end of file during "
-                  "scanning multiple lines string.");
-      exit(EXIT_FAILURE);
+      frontend::RaiseFrontendFatal(filename_, lineno, column, 1,
+                                   "unexpected end of file during "
+                                   "scanning multiple lines string.");
     }
     ReadLine();
     const char *column = strchr(line_.c_str(), *tok.data.str);
@@ -612,8 +608,8 @@ Token Lexer::GetBlockComment() {
   tok.name.assign(start, remaining);
   for (EVER) {
     if (eof_) {
-      ReportError(filename_, tok.lineStart, tok.columnStart, "unexpected end of file during scanning block comment.");
-      exit(EXIT_FAILURE);
+      frontend::RaiseFrontendFatal(filename_, tok.lineStart, tok.columnStart, 1,
+                                   "unexpected end of file during scanning block comment.");
     }
     ReadLine();
     end = strstr(line_.c_str(), "*/");
@@ -670,9 +666,8 @@ Token Lexer::GetTripleQuoteComment() {
   tok.name.assign(start, remaining);
   for (EVER) {
     if (eof_) {
-      ReportError(filename_, tok.lineStart, tok.columnStart,
-                  "unexpected end of file during scanning triple-quote comment.");
-      exit(EXIT_FAILURE);
+      frontend::RaiseFrontendFatal(filename_, tok.lineStart, tok.columnStart, 1,
+                                   "unexpected end of file during scanning triple-quote comment.");
     }
     ReadLine();
     end = strstr(line_.c_str(), closeSeq.c_str());
@@ -737,8 +732,7 @@ std::string Lexer::UnescapeLiteral(const std::string &str, bool isBytes, const c
     auto colPos = column_ - (str.size() - escPos) - 1;
     std::stringstream es;
     es << head << ": '" << str << "', position: " << escPos << ", col: " << colPos;
-    ReportError(filename_, lineno_, colPos, es.str());
-    exit(EXIT_FAILURE);
+    frontend::RaiseFrontendFatal(filename_, lineno_, static_cast<int>(colPos), 1, es.str());
   };
 
   while (it != str.cend()) {

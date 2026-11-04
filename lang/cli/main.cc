@@ -31,6 +31,7 @@
 #endif
 #include "compiler/compiler.h"
 #include "common/crash_stack.h"
+#include "common/diagnostic.h"
 #include "compiler/cache/bytecode_cache.h"
 #include "compiler/cache/bundle_cache.h"
 #include "app_install.h"
@@ -1177,6 +1178,12 @@ int main(int argc, char **argv) {
     // fail cleanly - locals destruct through the unwind.
     std::string fn = !e.filename().empty() ? e.filename() : std::string("main");
     ::ReportException(fn, static_cast<int>(e.lineno()), e.colStart(), e.colLen(), e.className(), e.what());
+    return EXIT_FAILURE;
+  } catch (const frontend::FrontendFatal &) {
+    // Containerized frontend fatal (lexer/parser/compiler): the diagnostic
+    // already went to stdout at the raise site (no diagnostic sink is
+    // attached in CLI mode). Mirror the historical exit(EXIT_FAILURE)
+    // without a second report; must precede the std::exception arm.
     return EXIT_FAILURE;
   } catch (const std::exception &e) {
     std::fprintf(stderr, "fatal: %s\n", e.what());
