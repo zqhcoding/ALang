@@ -15528,6 +15528,15 @@ api->SetAdd(api, &set, args[3]);
 
 These are exceptions because they do not return a `LangSlot` — they store the argument's value into a container. The `Slot` stored in the container owns an independent `GcRef`, while the original `args[i]`'s reference releases normally via `CleanupLangSlotArgs`.
 
+Note that the sinks above are **consuming**: besides the independent reference stored in the container, they also release the pin carried by `val` (a Make* handout pin or an argument pin, via `ConsumeLangSlotGCRef`). Feeding them a **raw borrow** slot — an object the module holds no pin for, such as a receiver obtained through `api->namespaceObj` in a method callback — releases one reference too many, drifting the object's refcount toward a premature free (use-after-free). Raw borrows must go through the **non-consuming** sink:
+
+```cpp
+// SetAttrBorrow: identical storage semantics to SetAttr (the stored slot
+// owns an independent GcRef), but releases no pin from val - intended for
+// raw borrows such as api->namespaceObj.
+api->SetAttrBorrow(api, matchObj, "re", selfSlot);
+```
+
 #### The correct way to return an argument's value
 
 To return an argument's value, create a new one through `Make*`:

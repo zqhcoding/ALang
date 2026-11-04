@@ -902,6 +902,18 @@ static void ApiSetAttr(LangModuleApi *api, void *objPtr, const char *attrName, L
   ConsumeLangSlotGCRef(val, nullptr, 0);
 }
 
+static void ApiSetAttrBorrow(LangModuleApi *api, void *objPtr, const char *attrName, LangSlot val) {
+  auto *vm = static_cast<VM *>(api->vm);
+  auto *obj = static_cast<Object *>(objPtr);
+  // Non-consuming sink: the stored attribute slot takes its own reference
+  // via ConvertLangSlotToVmSlot (objects +1 GcRef), but `val` is a raw
+  // borrow the caller does not own - releasing a "handout pin" here would
+  // steal a reference from the object's legitimate owners and drift the
+  // refcount toward a premature free (see ApiSetAttr for the consuming
+  // counterpart and lang_module.h for the contract).
+  obj->attrs.Insert(vm->InternName(attrName), ConvertLangSlotToVmSlot(vm, val));
+}
+
 // Container-kind introspection: 0=plain, 1=list, 2=dict, 3=set
 static int ApiGetContainerKind(LangModuleApi *api, void *objPtr) {
   (void)api;
@@ -1646,6 +1658,7 @@ void PopulateModuleApi(LangModuleApi *api, VM *vm, Object *namespaceObj) {
   api->SetWindowResizeHook = ApiSetWindowResizeHook;
   api->GetAttr = ApiGetAttr;
   api->SetAttr = ApiSetAttr;
+  api->SetAttrBorrow = ApiSetAttrBorrow;
   api->RegisterObjectMethod = ApiRegisterObjectMethod;
   api->RegisterObjectMethodN = ApiRegisterObjectMethodN;
   api->DictIter = ApiDictIter;

@@ -191,9 +191,13 @@ static LangSlot BuildMatchObject(LangModuleApi *api, const char *text, pcre2_mat
   // Store original text; expose it publicly as .string per SPEC (m.string)
   api->SetAttr(api, obj.value.objVal, "__text", api->MakeString(text));
   api->SetAttr(api, obj.value.objVal, "string", api->MakeString(text));
-  // Source compiled RegexObject (.re); void when built by module-level functions
+  // Source compiled RegexObject (.re); void when built by module-level functions.
+  // The slot is a raw borrow of the receiver (api->namespaceObj) - the module
+  // holds no pin for it - so the back-reference must go through the
+  // non-consuming sink; SetAttr would release a handout pin nobody took and
+  // drift the regex refcount toward a premature free.
   if (srcRegex.type == LANG_SLOT_OBJECT) {
-    api->SetAttr(api, obj.value.objVal, "re", srcRegex);
+    api->SetAttrBorrow(api, obj.value.objVal, "re", srcRegex);
   }
 
   // Store group count
@@ -1094,7 +1098,10 @@ LangSlot ReRegexFindAll(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 // Compiled-regex lazy findIter. Same state as the module-level version, plus
-// the source regex slot for m.re back-references.
+// the source regex object for m.re back-references. The regex is pinned via
+// RetainObject for the iterator's lifetime: nativeCtx must not rely on GC
+// reachability (MakeNativeIterator contract), and between next() calls the
+// only owners may be user locals that can go out of scope.
 struct ReRegexFindIterCtx {
   LangModuleApi *api;
   pcre2_code *re;
@@ -1102,7 +1109,7 @@ struct ReRegexFindIterCtx {
   size_t textLen;
   PCRE2_SIZE nextOffset;
   bool done;
-  void *regexObj;  // owning RegexObject (GC-pinned via match objects' .re attr)
+  void *regexObj;  // owning RegexObject (retained for the iterator lifetime)
 };
 
 static bool ReRegexFindIterNext(void *userCtx, LangSlot *out) {
@@ -1139,6 +1146,9 @@ static void ReRegexFindIterDestroy(void *userCtx) {
   if (c->re != nullptr) {
     pcre2_code_free(c->re);
   }
+  if (c->regexObj != nullptr) {
+    c->api->ReleaseObject(c->api, c->regexObj);
+  }
   free(c->text);
   delete c;
 }
@@ -1163,6 +1173,11 @@ LangSlot ReRegexFindIter(LangModuleApi *api, LangSlot *args, int argc) {
   if (re == nullptr) {
     return MakeVoidResult();
   }
+
+  // Pin the source regex for the iterator's lifetime (released in
+  // ReRegexFindIterDestroy): the iterator ctx stores a raw pointer, and
+  // nothing else guarantees the regex outlives the lazy iteration.
+  api->RetainObject(api, regexObj);
 
   auto *ctx = new ReRegexFindIterCtx();
   ctx->api = api;

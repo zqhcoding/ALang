@@ -526,6 +526,19 @@ struct LangModuleApi {
   // struct tail so it does not shift the offset of any existing member
   // (keeps the module ABI stable).
   void (*EnsureNativeModuleLoaded)(LangModuleApi *api, const char *moduleName);
+
+  // Store an object attribute WITHOUT consuming a Make*/argument handout
+  // pin. The stored attribute slot takes its own GC reference (identical
+  // storage semantics to SetAttr); the difference is on the value side:
+  // SetAttr treats `val` as a pin-carrying slot (Make* handout or argument)
+  // and releases that pin, so feeding it a raw borrow steals a reference
+  // from the object's legitimate owners. Use this function when `val` is a
+  // raw borrow the module does not own - e.g. a receiver handed back through
+  // api->namespaceObj - and the attribute must keep it alive (m.re back-
+  // reference). Appending a LANG_SLOT_VOID slot is a no-op. Appended at the
+  // struct tail so it does not shift the offset of any existing member
+  // (keeps the module ABI stable).
+  void (*SetAttrBorrow)(LangModuleApi *api, void *objPtr, const char *attrName, LangSlot val);
 };
 
 // ---------- Module entry point ----------

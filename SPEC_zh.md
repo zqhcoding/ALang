@@ -15741,6 +15741,14 @@ api->SetAdd(api, &set, args[3]);
 
 这些函数是例外，因为它们不返回 `LangSlot`，而是将参数值存入容器。容器中存储的 `Slot` 拥有独立的 `GcRef`，而原始 `args[i]` 的引用由 `CleanupLangSlotArgs` 正常释放。
 
+注意上述 sink 是**消费型**的：除容器内存储的独立引用外，它们还会释放 `val` 所携带的 Make* 交接 pin 或参数 pin（`ConsumeLangSlotGCRef`）。因此向这些 sink 传入**裸借用**槽（模块不持有其 pin 的对象，例如方法回调里经 `api->namespaceObj` 拿到的接收者）会多释放一次引用，使对象引用计数漂移、提前释放（use-after-free）。对裸借用必须使用**非消费型** sink：
+
+```cpp
+// SetAttrBorrow：存储语义与 SetAttr 相同（容器内槽位持有独立 GcRef），
+// 但不释放 val 的任何 pin —— 专用于 api->namespaceObj 等裸借用。
+api->SetAttrBorrow(api, matchObj, "re", selfSlot);
+```
+
 #### 正确返回参数值的方法
 
 如果需要返回参数值，必须通过 `Make*` 创建新值：
