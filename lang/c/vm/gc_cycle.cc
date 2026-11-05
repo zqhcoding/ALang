@@ -159,63 +159,57 @@ void GcCollector::CycleTableReset(size_t wantEntries) {
   cycleUsed_.clear();
 }
 
-// Exact-match probe; nullptr when h was never visited this round. The load
-// factor contract (0.7 max, maintained by the emplace path) guarantees a
-// free bucket terminates every probe chain.
-GcCollector::CycleSlot *GcCollector::CycleSlotFind(GcHeader *h) {
-  if (cycleTable_.empty()) {
-    return nullptr;
-  }
-  const size_t mask = cycleTable_.size() - 1;
-  size_t idx = CycleHash(h) & mask;
-  while (cycleTable_[idx].h != nullptr) {
-    if (cycleTable_[idx].h == h) {
-      return &cycleTable_[idx];
-    }
-    idx = (idx + 1) & mask;
-  }
-  return nullptr;
-}
-
 void GcCollector::GrowCycleTable() {
   std::vector<CycleSlot> old;
   old.swap(cycleTable_);
+  std::vector<uint32_t> oldUsed;
+  oldUsed.swap(cycleUsed_);
   cycleTable_.assign(old.size() * 2, CycleSlot{});
-  cycleUsed_.clear();
   const size_t mask = cycleTable_.size() - 1;
-  for (const CycleSlot &s : old) {
-    if (s.h == nullptr) {
-      continue;
-    }
+  // Rehash in cycleUsed_ insertion order: every slot's usedPos ordinal
+  // (its position in that vector) must survive the growth unchanged, since
+  // arena entries and pending entries name nodes through it.
+  for (uint32_t oldIdx : oldUsed) {
+    CycleSlot s = old[oldIdx];
     size_t idx = CycleHash(s.h) & mask;
     while (cycleTable_[idx].h != nullptr) {
       idx = (idx + 1) & mask;
     }
+    s.usedPos = static_cast<uint32_t>(cycleUsed_.size());
     cycleTable_[idx] = s;
     cycleUsed_.push_back(static_cast<uint32_t>(idx));
   }
 }
 
-// Probe-and-insert. Growth rehashes the occupied entries into a doubled
-// table - every CycleSlot reference held by the caller is invalidated across
-// any emplace, so call sites must re-find after inserting (the same
-// discipline the unordered_map version's comments enforced).
-GcCollector::CycleSlot &GcCollector::CycleSlotEmplace(GcHeader *h) {
+// Probe-and-insert; grows (rehash) when the 0.7 load factor is exceeded.
+// Any CycleSlot reference held by the caller is invalidated across an
+// emplace (the table vector moves on growth) - call sites that must touch
+// a slot after more visits go through the stable usedPos handle
+// {cycleUsed_[usedPos]} instead of holding the reference.
+GcCollector::CycleSlot &GcCollector::CycleSlotEmplace(GcHeader *h, bool *fresh) {
   const size_t mask = cycleTable_.size() - 1;
   size_t idx = CycleHash(h) & mask;
   while (cycleTable_[idx].h != nullptr) {
     if (cycleTable_[idx].h == h) {
+      if (fresh != nullptr) {
+        *fresh = false;
+      }
       return cycleTable_[idx];
     }
     idx = (idx + 1) & mask;
   }
   if ((cycleUsed_.size() + 1) * 10 > cycleTable_.size() * 7) {
     GrowCycleTable();
-    return CycleSlotEmplace(h);
+    return CycleSlotEmplace(h, fresh);
   }
-  cycleTable_[idx].h = h;
+  if (fresh != nullptr) {
+    *fresh = true;
+  }
+  CycleSlot &s = cycleTable_[idx];
+  s.h = h;
+  s.usedPos = static_cast<uint32_t>(cycleUsed_.size());
   cycleUsed_.push_back(static_cast<uint32_t>(idx));
-  return cycleTable_[idx];
+  return s;
 }
 
 void GcCollector::CycleRound() {
@@ -272,21 +266,28 @@ void GcCollector::CycleRound() {
   // slice estimate and let the emplace path grow (rehash) on truncated
   // rounds.
   CycleTableReset(snapshot.size() * 8 + 64);
-  std::vector<GcHeader *> pending;
-  std::vector<GcHeader *> visitedList;
+  std::vector<uint32_t> pending;
+  bool lastVisitFresh = false;
 
-  auto visit = [&](GcHeader *h) {
+  // Visit a node: emplace-or-find its slot in one probe (the merged form of
+  // the old find-then-emplace pair), initialize the rc snapshot only on the
+  // fresh path, and queue new nodes for expansion. Returns the slot, or
+  // nullptr when the node is skipped (null / interned / module namespace);
+  // lastVisitFresh reports whether THIS call created the slot.
+  auto visit = [&](GcHeader *h) -> CycleSlot * {
+    lastVisitFresh = false;
     if (h == nullptr || IsInterned(h) || (h->sweepGrace.load(std::memory_order_relaxed) & kModuleNsFlag) != 0) {
-      return;
+      return nullptr;
     }
-    if (CycleSlotFind(h) != nullptr) {
-      return;
+    bool fresh = false;
+    CycleSlot &slot = CycleSlotEmplace(h, &fresh);
+    if (fresh) {
+      slot.rc = static_cast<int32_t>(h->refcount.load(std::memory_order_acquire) & ~kInternedFlag);
+      slot.claimed = (h->sweepGrace.load(std::memory_order_relaxed) & kDestroyDeferredFlag) != 0;
+      pending.push_back(slot.usedPos);
+      lastVisitFresh = true;
     }
-    CycleSlot &slot = CycleSlotEmplace(h);
-    slot.rc = static_cast<int32_t>(h->refcount.load(std::memory_order_acquire) & ~kInternedFlag);
-    slot.claimed = (h->sweepGrace.load(std::memory_order_relaxed) & kDestroyDeferredFlag) != 0;
-    pending.push_back(h);
-    visitedList.push_back(h);
+    return &slot;
   };
 
   // Edge visitor: count=true registers an internal edge (parent-owned
@@ -298,13 +299,18 @@ void GcCollector::CycleRound() {
   // Counted edges append to the child arena in one contiguous burst per
   // node (walkChildren never recurses - children are queued), so the node's
   // [childStart, childCount) arena range is exactly its edge list for the
-  // propagation fixpoint. Any emplace may grow the table and invalidate
-  // every slot reference, so bookkeeping re-finds through the probe after
-  // each visit call.
-  auto walkChildren = [&](GcHeader *cur) {
-    CycleSlot *curSlot = CycleSlotFind(cur);
-    curSlot->childStart = static_cast<uint32_t>(cycleChildren_.size());
-    curSlot->childCount = 0;
+  // propagation fixpoint. The arena stores usedPos ordinals, so the edge
+  // target is reachable later without a probe; childCount is derived from
+  // the arena run length after the walk instead of being incremented per
+  // edge, and cur is addressed through its stable usedPos handle (slot
+  // references would dangle across the walk's emplaces).
+  auto walkChildren = [&](uint32_t curPos) {
+    GcHeader *cur = cycleTable_[cycleUsed_[curPos]].h;
+    {
+      CycleSlot &curSlot = cycleTable_[cycleUsed_[curPos]];
+      curSlot.childStart = static_cast<uint32_t>(cycleChildren_.size());
+      curSlot.childCount = 0;
+    }
     ForEachGcChild(
       vm_, cur,
       [&](const Slot &s) {
@@ -328,12 +334,10 @@ void GcCollector::CycleRound() {
                 continue;
               }
               const bool count = extSole && uv->refcount.load(std::memory_order_relaxed) == 1;
-              visit(target);
+              CycleSlot *targetSlot = visit(target);
               if (count) {
-                CycleSlot *targetSlot = CycleSlotFind(target);
                 targetSlot->internalIn += 1;
-                cycleChildren_.push_back(target);
-                CycleSlotFind(cur)->childCount += 1;
+                cycleChildren_.push_back(targetSlot->usedPos);
               }
             } else if (uv->stackPtr != nullptr) {
               // Open upvalue: the reference lives in a live frame slot
@@ -348,24 +352,22 @@ void GcCollector::CycleRound() {
           return;
         }
         // Object slots hold real references (ReleaseChildSlot unrefs them).
-        visit(ch);
-        CycleSlot *chSlot = CycleSlotFind(ch);
+        CycleSlot *chSlot = visit(ch);
         chSlot->internalIn += 1;
-        cycleChildren_.push_back(ch);
-        CycleSlotFind(cur)->childCount += 1;
+        cycleChildren_.push_back(chSlot->usedPos);
       },
       [&](GcHeader *ch, bool refHeld) {
         if (ch == nullptr || IsInterned(ch) || (ch->sweepGrace.load(std::memory_order_relaxed) & kModuleNsFlag) != 0) {
           return;
         }
-        visit(ch);
+        CycleSlot *chSlot = visit(ch);
         if (refHeld) {
-          CycleSlot *chSlot = CycleSlotFind(ch);
           chSlot->internalIn += 1;
-          cycleChildren_.push_back(ch);
-          CycleSlotFind(cur)->childCount += 1;
+          cycleChildren_.push_back(chSlot->usedPos);
         }
       });
+    CycleSlot &curSlot = cycleTable_[cycleUsed_[curPos]];
+    curSlot.childCount = static_cast<uint32_t>(cycleChildren_.size()) - curSlot.childStart;
   };
 
   // Entries that passed identity validation and entered the visited graph:
@@ -383,7 +385,7 @@ void GcCollector::CycleRound() {
   // candidate flags are untouched, the tail requeues them for a later round.
   std::vector<CandidateEntry> deferred;
   for (const auto &entry : snapshot) {
-    if (visitedList.size() >= kCycleVisitedBudgetPerRound) {
+    if (cycleUsed_.size() >= kCycleVisitedBudgetPerRound) {
       // Defensive twin of the BFS-loop budget check: with the slice cap
       // below the budget this never fires, but the invariant must hold if
       // the slice constant is ever raised past the budget.
@@ -433,13 +435,11 @@ void GcCollector::CycleRound() {
     if ((static_cast<int64_t>(h->refcount.load(std::memory_order_acquire) & ~kInternedFlag)) <= 0) {
       continue;
     }
-    const bool fresh = CycleSlotFind(h) == nullptr;
-    visit(h);
+    CycleSlot *entrySlot = visit(h);
     // The snapshot entry carries one collector pin (BufferCandidate): the
     // liveness math must not count it as an external reference.
-    CycleSlot *entrySlot = CycleSlotFind(h);
     if (entrySlot != nullptr) {
-      if (!fresh) {
+      if (!lastVisitFresh) {
         ++roundAcc_.islandDupEntries;
       }
       entrySlot->entryCount += 1;
@@ -452,7 +452,7 @@ void GcCollector::CycleRound() {
     // wholesale free.)
   }
   while (!pending.empty()) {
-    if (visitedList.size() >= kCycleVisitedBudgetPerRound) {
+    if (cycleUsed_.size() >= kCycleVisitedBudgetPerRound) {
       // Visited-budget truncation: stopping here can only UNDERCOUNT internal
       // edges (fewer expansions = fewer counted edges), so the verdict over
       // the visited set stays alive-biased - a doubtful island leaks to a
@@ -460,11 +460,11 @@ void GcCollector::CycleRound() {
       // snapshot entry was already visited in the validation pass above.
       break;
     }
-    GcHeader *cur = pending.back();
+    uint32_t curPos = pending.back();
     pending.pop_back();
-    walkChildren(cur);
+    walkChildren(curPos);
   }
-  const size_t visitedCount = visitedList.size();
+  const size_t visitedCount = cycleUsed_.size();
 
   // ---- 4. Root-anchor census (lazy) + liveness fixpoint ----
   //
@@ -490,8 +490,8 @@ void GcCollector::CycleRound() {
   // same order the FULL mark's GcMarkRoots always has (this runs in the
   // collection body, scheduler lock released, every ALang thread parked).
   bool anyMathDead = false;
-  for (GcHeader *h : visitedList) {
-    const CycleSlot &n = *CycleSlotFind(h);
+  for (uint32_t idx : cycleUsed_) {
+    const CycleSlot &n = cycleTable_[idx];
     if (!n.claimed && (n.rc - n.internalIn) <= 0) {
       anyMathDead = true;
       break;
@@ -518,14 +518,15 @@ void GcCollector::CycleRound() {
     CensusRootSink censusSink{censusRoots, vm_};
     vm_->ForEachRootSlot(censusSink);
     if (faultPhantomEdges) {
-      for (GcHeader *h : visitedList) {
-        if (censusRoots.find(h) != censusRoots.end()) {
-          CycleSlotFind(h)->internalIn += 1;
+      for (uint32_t idx : cycleUsed_) {
+        CycleSlot &n = cycleTable_[idx];
+        if (censusRoots.find(n.h) != censusRoots.end()) {
+          n.internalIn += 1;
         }
       }
     }
-    for (GcHeader *h : visitedList) {
-      if (censusRoots.find(h) != censusRoots.end()) {
+    for (uint32_t idx : cycleUsed_) {
+      if (censusRoots.find(cycleTable_[idx].h) != censusRoots.end()) {
         roundAcc_.censusNamed += 1;
       }
     }
@@ -540,14 +541,14 @@ void GcCollector::CycleRound() {
     if (censusDebug) {
       size_t byType[GcType_Count] = {};
       size_t savedSeen = 0;
-      for (GcHeader *h : visitedList) {
-        if (censusRoots.find(h) == censusRoots.end()) {
+      for (uint32_t idx : cycleUsed_) {
+        CycleSlot &n = cycleTable_[idx];
+        if (censusRoots.find(n.h) == censusRoots.end()) {
           continue;
         }
-        if (h->type < GcType_Count) {
-          byType[h->type] += 1;
+        if (n.h->type < GcType_Count) {
+          byType[n.h->type] += 1;
         }
-        const CycleSlot &n = *CycleSlotFind(h);
         if (!n.claimed && (n.rc - n.internalIn) <= 0) {
           ++savedSeen;
         }
@@ -570,16 +571,16 @@ void GcCollector::CycleRound() {
   // their targets (the holder is a live external node as far as the target
   // is concerned). Claimed (already dying) nodes stay dead either way - a
   // destroy is in flight and any island containing them is dropped below.
-  std::vector<GcHeader *> worklist;
-  for (GcHeader *h : visitedList) {
-    CycleSlot &n = *CycleSlotFind(h);
+  std::vector<uint32_t> worklist;
+  for (uint32_t idx : cycleUsed_) {
+    CycleSlot &n = cycleTable_[idx];
     if (n.claimed) {
       n.alive = false;
     } else {
       // censusRoots is populated whenever the census walk ran (the fault
       // seam needs it too); the OVERRIDE it drives is gated on censusOn so
       // the escape hatch really restores the pure rc arithmetic.
-      const bool censusHit = censusOn && !censusRoots.empty() && censusRoots.find(h) != censusRoots.end();
+      const bool censusHit = censusOn && !censusRoots.empty() && censusRoots.find(n.h) != censusRoots.end();
       const bool mathAlive = (n.rc - n.internalIn) > 0;
       n.alive = mathAlive || censusHit;
       if (censusHit && !mathAlive) {
@@ -589,38 +590,44 @@ void GcCollector::CycleRound() {
       }
     }
     if (n.alive) {
-      worklist.push_back(h);
+      worklist.push_back(idx);
     }
   }
   // Propagation walks each alive node's counted-edge arena range. No emplace
-  // happens here (nothing new is visited), so slot references are stable.
+  // happens here (nothing new is visited), so slot references are stable and
+  // the arena's usedPos ordinals resolve targets directly - no probes.
   while (!worklist.empty()) {
-    GcHeader *h = worklist.back();
+    const CycleSlot &hs = cycleTable_[worklist.back()];
     worklist.pop_back();
-    const CycleSlot &hs = *CycleSlotFind(h);
     const uint32_t childEnd = hs.childStart + hs.childCount;
     for (uint32_t ci = hs.childStart; ci < childEnd; ++ci) {
-      GcHeader *child = cycleChildren_[ci];
-      CycleSlot &c = *CycleSlotFind(child);
+      const uint32_t childIdx = cycleUsed_[cycleChildren_[ci]];
+      CycleSlot &c = cycleTable_[childIdx];
       if (c.alive) {
         continue;
       }
       c.internalIn -= 1;
       if (!c.claimed && (c.rc - c.internalIn) > 0) {
         c.alive = true;
-        worklist.push_back(child);
+        worklist.push_back(childIdx);
       }
     }
   }
 
   // ---- 5. Island reclamation ----
-  std::vector<GcHeader *> island;
-  for (GcHeader *h : visitedList) {
-    if (!CycleSlotFind(h)->alive) {
-      island.push_back(h);
+  // Island members are table indices (the table is frozen after the BFS -
+  // every pass below reads the header through its slot).
+  std::vector<uint32_t> island;
+  for (uint32_t idx : cycleUsed_) {
+    if (!cycleTable_[idx].alive) {
+      island.push_back(idx);
     }
   }
-  std::unordered_set<GcHeader *> islandSet(island.begin(), island.end());
+  std::unordered_set<GcHeader *> islandSet;
+  islandSet.reserve(island.size());
+  for (uint32_t idx : island) {
+    islandSet.insert(cycleTable_[idx].h);
+  }
   // Conservative cross-check: a claimed (already dying) member or an rc
   // snapshot mismatch against a GcGuard-region mutator drops the WHOLE
   // island for this round - a leak retried later, never a premature free.
@@ -633,8 +640,9 @@ void GcCollector::CycleRound() {
   // naming it.
   bool safe = !island.empty();
   size_t dropDiagPrinted = 0;
-  for (GcHeader *h : island) {
-    const CycleSlot &n = *CycleSlotFind(h);
+  for (uint32_t idx : island) {
+    GcHeader *h = cycleTable_[idx].h;
+    const CycleSlot &n = cycleTable_[idx];
     const bool isSnapshot = processedSet.find(h) != processedSet.end();
     const int64_t pinned = isSnapshot ? 1 : 0;
     if (n.claimed) {
@@ -674,13 +682,14 @@ void GcCollector::CycleRound() {
   {
     memdbg::CycleIslandNs nsRecs[3];
     size_t nsSeen = 0;
-    for (GcHeader *h : island) {
+    for (uint32_t idx : island) {
+      GcHeader *h = cycleTable_[idx].h;
       if (!vm_->IsModuleNamespace(h)) {
         continue;
       }
       if (nsSeen < 3) {
         auto *o = reinterpret_cast<Object *>(h);
-        const CycleSlot &n = *CycleSlotFind(h);
+        const CycleSlot &n = cycleTable_[idx];
         memdbg::CycleIslandNs &rec = nsRecs[nsSeen];
         const size_t nameLen = o->className.size() < sizeof(rec.name) - 1 ? o->className.size() : sizeof(rec.name) - 1;
         std::memcpy(rec.name, o->className.c_str(), nameLen);
@@ -704,25 +713,25 @@ void GcCollector::CycleRound() {
     // so no island member is referenced by a survivor).
     std::vector<GcHeader *> censusPinned;
     if (!censusRoots.empty()) {
-      for (GcHeader *h : visitedList) {
-        const CycleSlot &n = *CycleSlotFind(h);
-        if (n.alive && (n.rc - n.internalIn) <= 0 && censusRoots.find(h) != censusRoots.end()) {
-          h->refcount.fetch_add(1, std::memory_order_relaxed);
-          censusPinned.push_back(h);
+      for (uint32_t idx : cycleUsed_) {
+        CycleSlot &n = cycleTable_[idx];
+        if (n.alive && (n.rc - n.internalIn) <= 0 && censusRoots.find(n.h) != censusRoots.end()) {
+          n.h->refcount.fetch_add(1, std::memory_order_relaxed);
+          censusPinned.push_back(n.h);
         }
       }
     }
     // Pin before any finalizer/slot release: island members reference each
     // other, so the release passes must not cascade into recursive frees
     // (identical ordering to the forensic sweep's free sequence).
-    for (GcHeader *h : island) {
-      h->refcount.store(0x7FFFFFFF, std::memory_order_relaxed);
+    for (uint32_t idx : island) {
+      cycleTable_[idx].h->refcount.store(0x7FFFFFFF, std::memory_order_relaxed);
     }
-    for (GcHeader *h : island) {
-      CallFinalizer(h);
+    for (uint32_t idx : island) {
+      CallFinalizer(cycleTable_[idx].h);
     }
-    for (GcHeader *h : island) {
-      UnrefChildSlots(h);
+    for (uint32_t idx : island) {
+      UnrefChildSlots(cycleTable_[idx].h);
     }
     // Reap dead upvalues BEFORE the free loop: releasing island slots may
     // have retired closures whose (dead) upvalues still hold captured
@@ -733,13 +742,13 @@ void GcCollector::CycleRound() {
       vm_->ReapDeadUpvalues();
     }
     sweepBuffer_.clear();
-    for (GcHeader *h : island) {
-      sweepBuffer_.push_back(h);  // EndSweep's deferred-destroy drain skips these
+    for (uint32_t idx : island) {
+      sweepBuffer_.push_back(cycleTable_[idx].h);  // EndSweep's deferred-destroy drain skips these
     }
     memdbg::SetRecordFreePath(1);
     memdbg::SetRecordFreeFrame(0, 0, false);
-    for (GcHeader *h : island) {
-      FreeObject(h);
+    for (uint32_t idx : island) {
+      FreeObject(cycleTable_[idx].h);
     }
     memdbg::SetRecordFreePath(0);
     // Release the census pins: the island members' release passes are done,

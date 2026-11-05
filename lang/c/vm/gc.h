@@ -1683,8 +1683,19 @@ class GcCollector {
   // open-addressing flat table replaces the per-round unordered_map (a node
   // allocation plus rehash churn per visited object dominated the round's
   // cost) and the child arena replaces the per-node children vectors.
-  // Deliberately NO GcHeader change: the forensic stamp byte and the
-  // offset-based identity probes depend on the exact 32-byte header layout.
+  //
+  // Deliberately NO GcHeader change, and the header stays off-limits for
+  // round state: the 32-byte layout is load-bearing forensics - the
+  // registered stamp byte (offset 9) backs the AL_MARK_VERIFY push check,
+  // the candidate generation (offsets 10..11) is the ONLY defense against
+  // the freed-then-reused slot ABA (re-checked against the live header
+  // every round entry validation), and raw-offset probes read the header
+  // qwords directly - so the header can neither be extended nor have any
+  // of its bytes dual-purposed. If round state ever needs to live in the
+  // header, sweepGrace bits 9..30 (free above the flags, below the
+  // destroy-claim bit 31) are the only compliant carrier; a slot-index memo
+  // placed there is deliberately NOT built - the table indirection below
+  // measured fast enough once every per-edge probe was restructured away.
   struct CycleSlot {
     GcHeader *h = nullptr;    // nullptr = empty bucket
     int32_t rc = 0;           // refcount snapshot at visit (pin-adjusted)
@@ -1692,19 +1703,29 @@ class GcCollector {
     uint32_t childStart = 0;  // cycleChildren_ range [childStart, +childCount)
     uint32_t childCount = 0;
     uint32_t entryCount = 0;  // snapshot entries naming this node (diagnostic)
+    uint32_t usedPos = 0;  // insertion ordinal in cycleUsed_ (stable: growth rebuilds that vector in insertion order)
     bool alive = false;
     bool claimed = false;
   };
   std::vector<CycleSlot> cycleTable_;
-  std::vector<uint32_t> cycleUsed_;  // occupied bucket indices (per-round reset)
-  std::vector<GcHeader *> cycleChildren_;
+  // Occupied table indices in EMPLACE (insertion) order - the stable handle
+  // for post-visit access. Table growth rehashes buckets (any CycleSlot
+  // reference or bucket index dangles across an emplace), but a slot's
+  // position here never changes and the slot carries that position
+  // (usedPos), so {cycleTable_[cycleUsed_[usedPos]]} addresses a node at
+  // any time without a probe.
+  std::vector<uint32_t> cycleUsed_;
+  // Counted-edge arena: per-node contiguous runs of usedPos ordinals (one
+  // entry per internal edge, in visit order) - half the footprint of a
+  // pointer arena and probe-free for the propagation fixpoint.
+  std::vector<uint32_t> cycleChildren_;
   // Drop all round state: reset the occupied buckets (or grow the table when
   // wantEntries exceeds the previous high-water mark) and clear the arena.
   void CycleTableReset(size_t wantEntries);
-  // Exact-match probe; nullptr when h was never visited this round.
-  CycleSlot *CycleSlotFind(GcHeader *h);
   // Probe-and-insert; grows (rehash) when the 0.7 load factor is exceeded.
-  CycleSlot &CycleSlotEmplace(GcHeader *h);
+  // *fresh (when non-null) reports whether a new slot was created - the
+  // merged form replaces the find-then-emplace double probe per visit.
+  CycleSlot &CycleSlotEmplace(GcHeader *h, bool *fresh = nullptr);
   void GrowCycleTable();
   static size_t CycleHash(GcHeader *h);
   // Deferred data-child pin releases (see Object::SetDataChild): SetDataChild
