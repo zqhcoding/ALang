@@ -1214,11 +1214,18 @@ void GcCollector::EmitStatsTrace() {
                slab_.MallocAllocBytes() - slab_.MallocFreeBytes());
   // Round accounting (kind/phases/victim classes) accompanies every stats
   // sample so a capture session can attribute wall time without a crash.
+  // rcFreed is the RC-driven destroy count since the previous sample (the
+  // eager zero path, the candidate-pin floor claim, the round-deferred
+  // drain) - beside freedTotal (the cycle island) it measures how much
+  // reclamation flows through plain RC versus the cycle collector.
+  const uint64_t rcDeaths = rcDeathCount_.load(std::memory_order_relaxed);
+  const uint64_t rcFreedDelta = rcDeaths - rcDeathEmitted_;
+  rcDeathEmitted_ = rcDeaths;
   std::fprintf(stderr,
                "[GCROUND] kind=%s freedTotal=%llu rc0=%llu rc>0=%llu graced=%llu kept=%llu ambig=%llu "
                "roots=%lldms mark=%lldms sweep=%lldms adjust=%lldms reap=%lldms verify=%lldms drain=%lldms "
                "prune=%lldms cands=%llu visited=%llu island=%llu dropClaimed=%llu dropMismatch=%llu dup=%llu "
-               "census=%llu/%llu pins=%llu total=%lldms\n",
+               "census=%llu/%llu pins=%llu rcFreed=%llu total=%lldms\n",
                roundAcc_.kind == 1 ? "drain" : "collect", (unsigned long long)roundAcc_.freedTotal,
                (unsigned long long)roundAcc_.freedRcZero, (unsigned long long)roundAcc_.freedRcPositive,
                (unsigned long long)roundAcc_.gracedCount, (unsigned long long)roundAcc_.keptAliveCount,
@@ -1230,7 +1237,7 @@ void GcCollector::EmitStatsTrace() {
                (unsigned long long)roundAcc_.islandDropClaimed, (unsigned long long)roundAcc_.islandDropRcMismatch,
                (unsigned long long)roundAcc_.islandDupEntries, (unsigned long long)roundAcc_.censusNamed,
                (unsigned long long)roundAcc_.censusSaved, (unsigned long long)roundAcc_.pinReleases,
-               (long long)roundAcc_.totalMs);
+               (unsigned long long)rcFreedDelta, (long long)roundAcc_.totalMs);
   {
     // Shared-freelist residency per bucket (barrier-quiesced): pages grow
     // while the shared freelist stays empty = the frees never land here.

@@ -1609,6 +1609,15 @@ class GcCollector {
   // Whether the queued-candidate backlog crossed kCycleBacklogPressure (the
   // arrival gate's pacing bypass). Lock-free for the same reason.
   bool BacklogOverPressure();
+  // Reclamation census: RC-driven destroys (the eager zero path, the
+  // candidate-pin floor claim, the round-deferred drain) counted for the
+  // round trace's rcFreed figure; the cycle island's freedTotal is the
+  // counterpart numerator. Together they measure how much reclamation
+  // actually flows through the cycle collector versus plain RC. Public
+  // because the inline GcUnrefImpl free function notes every RC death.
+  std::atomic<uint64_t> rcDeathCount_{0};
+  uint64_t rcDeathEmitted_{0};  // EmitStatsTrace only (register mutex held)
+  void NoteRcDeath() { rcDeathCount_.fetch_add(1, std::memory_order_relaxed); }
   void RemoveTempRoot(GcHeader *h) {
     if (GcCycleModeOn() && h != nullptr) {
       // No-candidate: dropping the collector's own pin is bookkeeping, not a
@@ -1668,6 +1677,34 @@ class GcCollector {
   // The production cycle round: newborn prune + trial deletion over the
   // candidate buffer + island reclamation. Defined in gc_cycle.cc.
   void CycleRound();
+  // Round-local scan state for cycle rounds, reused across rounds: an
+  // open-addressing flat table replaces the per-round unordered_map (a node
+  // allocation plus rehash churn per visited object dominated the round's
+  // cost) and the child arena replaces the per-node children vectors.
+  // Deliberately NO GcHeader change: the forensic stamp byte and the
+  // offset-based identity probes depend on the exact 32-byte header layout.
+  struct CycleSlot {
+    GcHeader *h = nullptr;    // nullptr = empty bucket
+    int32_t rc = 0;           // refcount snapshot at visit (pin-adjusted)
+    int32_t internalIn = 0;   // edges counted as internal
+    uint32_t childStart = 0;  // cycleChildren_ range [childStart, +childCount)
+    uint32_t childCount = 0;
+    uint32_t entryCount = 0;  // snapshot entries naming this node (diagnostic)
+    bool alive = false;
+    bool claimed = false;
+  };
+  std::vector<CycleSlot> cycleTable_;
+  std::vector<uint32_t> cycleUsed_;  // occupied bucket indices (per-round reset)
+  std::vector<GcHeader *> cycleChildren_;
+  // Drop all round state: reset the occupied buckets (or grow the table when
+  // wantEntries exceeds the previous high-water mark) and clear the arena.
+  void CycleTableReset(size_t wantEntries);
+  // Exact-match probe; nullptr when h was never visited this round.
+  CycleSlot *CycleSlotFind(GcHeader *h);
+  // Probe-and-insert; grows (rehash) when the 0.7 load factor is exceeded.
+  CycleSlot &CycleSlotEmplace(GcHeader *h);
+  void GrowCycleTable();
+  static size_t CycleHash(GcHeader *h);
   // Deferred data-child pin releases (see Object::SetDataChild): SetDataChild
   // detaches push the outgoing child here; every safepoint round drains the
   // list barrier-quiesced (GcUnrefNoCandidate - bookkeeping, not a mutator
@@ -2417,12 +2454,14 @@ inline void GcUnrefImpl(GcHeader *h, bool trackCandidate) {
       // drain, which runs barrier-quiesced. A late claim whose object the
       // sweep already collected is absorbed: the sweep pinned toFree
       // refcounts, and EndSweep skips entries whose object joined toFree.
+      gc.NoteRcDeath();
       gc.DeferFree(h);
       return;
     }
     // Capture the destroying frame before the cascade: the free ring is tiny
     // and the ref ring rolls over under churn, so the dead-object bust must
     // always be able to name the frame that drove this rc to zero.
+    gc.NoteRcDeath();
     gc.NoteRcDestroyFrame();
     gc.CallFinalizer(h);
     gc.UnrefChildSlots(h);
@@ -2464,6 +2503,7 @@ inline void GcUnrefImpl(GcHeader *h, bool trackCandidate) {
         // context owned exactly the one unit the pin held, and the queued
         // entry is retired by the round's flag check.
         h->sweepGrace.fetch_and(~kCandidateFlag, std::memory_order_acq_rel);
+        gc.NoteRcDeath();
         if (gc.SweepInProgress()) {
           // The claim marks the destroy; EndSweep's barrier-quiesced drain
           // runs the cascade (memory stays intact for the round's snapshot
