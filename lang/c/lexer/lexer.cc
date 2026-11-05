@@ -127,6 +127,16 @@ const std::vector<Token> &Lexer::Tokens() {
     if (token.IsSeparatorSpace()) {
       continue;
     }
+    // Track open-bracket depth over real separators only (the indent
+    // machinery's phony } carries no brace). Strings/comments/f-strings are
+    // other token types, so their bracket characters never count.
+    const bool depthSeparator = token.type == TokenType_Separator && token.name != "}[PHONY]";
+    const bool opensBracket =
+      depthSeparator &&
+      (token.data.sp == SpId_LeftBrace || token.data.sp == SpId_LeftParenthesis || token.data.sp == SpId_LeftBracket);
+    const bool closesBracket =
+      depthSeparator && (token.data.sp == SpId_RightBrace || token.data.sp == SpId_RightParenthesis ||
+                         token.data.sp == SpId_RightBracket);
     // Expand f-string into string concatenation tokens (the parser wants
     // the token run; the formatter opts out to keep source-faithful slices).
     if (token.type == TokenType_Literal && token.data.lt == LiteralId_fstr && !keepFStringRaw_) {
@@ -134,6 +144,11 @@ const std::vector<Token> &Lexer::Tokens() {
     } else {
       LOG_D << "# token: " << token.name << "\t\t\t[" << ToStr(&token) << "]";
       tokens_.emplace_back(std::move(token));
+    }
+    if (opensBracket) {
+      ++bracketDepth_;
+    } else if (closesBracket && bracketDepth_ > 0) {
+      --bracketDepth_;
     }
   }
   scanned_ = true;
@@ -299,6 +314,14 @@ void Lexer::ExpandFString(const Token &fstrToken) {
 // If block end, return true.
 bool Lexer::HandleNewLineIndent() {
   column_ += SkipWhiteSpace(line_.c_str() + column_);
+  if (bracketDepth_ > 0) {
+    // Inside open brackets the layout is bracket-scoped: the new line's
+    // indentation registers nothing (no indent block, no phony } on the
+    // later dedent) - a dict literal's trailing colon must not capture the
+    // next line as a Python-style block body.
+    LOG_D << "Inside open brackets (depth " << bracketDepth_ << "), indent ignored";
+    return false;
+  }
   if (column_ == 0 && indents_.empty()) {  // No indent at all.
     // Ignore.
     LOG_D << "No indent at all, column_: " << column_;

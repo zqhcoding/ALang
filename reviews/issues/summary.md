@@ -607,3 +607,4 @@
 - **#264 立案（中，预期红）**：wait_chain_native_stack w2 单 worker 确定性 AV（4/4 rc=0xC0000005 空输出）；bisect：1d2e3708 与 c00a89af 均 4/4 AV、mac ×3 绿、并行轮全绿——早于本批全部提交，挂 w2 预期红，跟进方向入单。
 - mutex_atomic_contract stress 偶发红：w2 单跑 stress 环境 ×3 rc=0——套件轮时序抖动，非确定性，续观。
 - **#265 立案（中，预期红守卫）**：parser——dict 字面量键值冒号后换行（`{"k":\n "v"}`）解析状态错乱，报 `can not handle token: [Separator: }]` 指向收口 `}`（逗号后换行正常、`[]` 后换行正常，仅 `{}` 冒号后位置失守）；守卫 tests/parser/test_dict_newline_after_colon.al 挂 .expected 入库，修复后删 expected 转正；详见 issue_265。
+- **#265 → tofix**：审查修正工单根因——非「`{}` 内换行按分隔符/恢复路径」问题，而是 `IsIndentBlockStart()` 把行尾 `:` 一律当 Python 风格缩进块起始，dict 冒号被误捕获，dedent 注入 `}[PHONY]` 伪 token 炸在收口。修复：Lexer 增 `bracketDepth_`（Tokens() 发射点计数，排除伪 token），`HandleNewLineIndent()` 括号未闭时纯布局直返；SPEC_zh/en §4.11.7 补「括号内换行为纯布局」条款。守卫 rc=0 转绿，parser 26/26×2 + 波及面（basic/control_flow/functions/class/type_annot/lsp/repl/json）双轮全绿，lexer UT 通过。见 `tofix_issue_265.md`。

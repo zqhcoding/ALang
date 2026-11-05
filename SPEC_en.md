@@ -1376,6 +1376,8 @@ if 0 < x && x < 10 {
 
 **Note:** a `;` at the end of a statement is a **compile error** — the message is `"semicolons are not used as separators for statements or expressions. use whitespace and newlines instead — remove ';'"`. Semicolons are only legal as optional argument separators inside module initializer parentheses (§13.2), equivalent to `,`.
 
+**Newlines inside brackets are pure layout:** inside the paired expression brackets `()` and `[]`, and inside the `{}` literals (dict/set), newlines and indentation carry no syntax - the code may continue on the next line right after `{`, after `,`, and after the key-value `:` (the lexer keeps its indent-block machinery off while any bracket is open). Note that a line-ending `:` only starts an indent block (Python-style `function f():` body) at STATEMENT level with no bracket open; inside brackets it is an ordinary key-value or annotation separator.
+
 #### 4.11.8 Comment Symbols
 
 | Symbol | Purpose | Example |

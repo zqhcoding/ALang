@@ -93,6 +93,12 @@ class Lexer {
   bool scanned_{false};
   bool supportIndent_{true};
   bool keepFStringRaw_{false};
+  // Open-bracket depth ({ ( [ across lines, updated on every emitted real
+  // separator token). Inside open brackets the layout is bracket-scoped:
+  // indentation is pure layout - no indent blocks register, no phony }
+  // fires on dedent (a dict literal's trailing colon must not capture the
+  // next line as a Python-style block body).
+  int bracketDepth_{0};
   std::vector<std::string> indents_;
   std::vector<Token> tokens_;
 };

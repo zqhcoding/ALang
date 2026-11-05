@@ -1,21 +1,12 @@
 #!al
-# Guard (SPEC section 6, dict literals): a dict literal is a single
-# expression; newlines inside the braces are layout, not separators.
-# Breaking a key-value pair right after the colon must parse exactly
-# like the same code on one line.
-#
-# Current behavior (pinned by the .expected file, issue_265): the parse
-# derails and dies later with a misleading token error at the closing
-# brace, e.g. for
-#     d = {"k":
-#         "v"}
-# it reports "can not handle token: [Separator: }]" instead of either
-# accepting the layout or pointing at the real spot. The same break
-# after a comma inside braces parses fine, so the grammar is
-# newline-sensitive in a way the bracket-depth rule does not cover.
-#
-# Expected after the fix: all three assignments parse and evaluate, the
-# .expected file goes away, and this guard turns green.
+# Guard (SPEC 4.11.7): newlines inside the dict literal are
+# layout, including right after the key-value colon. The lexer's indent
+# machinery used to capture the trailing colon as a Python-style block
+# start and inject a phony `}` on the later dedent, which derailed the
+# parse into a misleading "can not handle token: [Separator: }]" far from
+# the real site. The lexer now keeps indent handling off while any bracket
+# is open, so all three assignments parse and evaluate like their
+# single-line spellings.
 
 d1 = {"k":
     "v"}
