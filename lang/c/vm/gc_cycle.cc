@@ -268,6 +268,15 @@ void GcCollector::CycleRound() {
   CycleTableReset(snapshot.size() * 8 + 64);
   std::vector<uint32_t> pending;
   bool lastVisitFresh = false;
+  // Fanout attribution: count of budget-skipped children during the CURRENT
+  // walkChildren, and the one-shot env gate for the [GCFANOUT] breadcrumb.
+  // A truncated walk names its node type and scale so a field session can
+  // attribute the huge-fanout container without a debugger.
+  int64_t fanoutSkipped = 0;
+  static const bool fanoutDebugOn = [] {
+    const char *v = std::getenv("AL_GC_FANOUT_DEBUG");
+    return v != nullptr && v[0] != '\0' && v[0] != '0';
+  }();
 
   // Visit a node: emplace-or-find its slot in one probe (the merged form of
   // the old find-then-emplace pair), initialize the rc snapshot only on the
@@ -289,6 +298,7 @@ void GcCollector::CycleRound() {
       return nullptr;
     }
     if (cycleUsed_.size() >= kCycleVisitedBudgetPerRound) {
+      fanoutSkipped += 1;
       return nullptr;
     }
     bool fresh = false;
@@ -320,6 +330,8 @@ void GcCollector::CycleRound() {
   // arenaed, keeping the verdict alive-biased (see the visit comment).
   auto walkChildren = [&](uint32_t curPos) {
     GcHeader *cur = cycleTable_[cycleUsed_[curPos]].h;
+    const size_t usedAtStart = cycleUsed_.size();
+    fanoutSkipped = 0;
     {
       CycleSlot &curSlot = cycleTable_[cycleUsed_[curPos]];
       curSlot.childStart = static_cast<uint32_t>(cycleChildren_.size());
@@ -384,6 +396,10 @@ void GcCollector::CycleRound() {
       });
     CycleSlot &curSlot = cycleTable_[cycleUsed_[curPos]];
     curSlot.childCount = static_cast<uint32_t>(cycleChildren_.size()) - curSlot.childStart;
+    if (fanoutSkipped > 0 && fanoutDebugOn) {
+      std::fprintf(stderr, "[GCFANOUT] type=%d children=%d skipped=%lld visitedTotal=%zu\n", (int)cur->type,
+                   (int)(cycleUsed_.size() - usedAtStart), (long long)fanoutSkipped, cycleUsed_.size());
+    }
   };
 
   // Entries that passed identity validation and entered the visited graph:
