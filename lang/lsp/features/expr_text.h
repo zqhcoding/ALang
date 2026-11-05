@@ -27,6 +27,7 @@
 #include <string>
 
 #include "lsp/features/feature_utils.h"
+#include "lsp/frontend.h"
 #include "lsp/position.h"
 
 namespace lang {
@@ -194,6 +195,78 @@ inline std::string ParamName(parser::StmtConstPtr arg) {
   }
   if (arg->type == parser::StmtType_Expr) {
     return NameText(arg->stmt.Expr.value);
+  }
+  return "";
+}
+
+// The member-access context of a position: the receiver's name (an
+// identifier left of the dot on the same line) or its literal type when
+// the receiver is a literal. Shared by hover and completion.
+struct MemberContext {
+  std::string entityName;
+  std::string literalType;
+};
+
+inline MemberContext MemberContextAt(const frontend::ParseOutcome &parse, int line, int byteCol) {
+  MemberContext ctx;
+  if (parse.tokens == nullptr) {
+    return ctx;
+  }
+  const auto &tokens = *parse.tokens;
+  ssize_t hit = -1;
+  for (size_t i = 0; i < tokens.size(); ++i) {
+    const auto &tok = tokens[i];
+    if (tok.lineStart == line && byteCol >= tok.columnStart && byteCol < tok.columnEnd) {
+      hit = static_cast<ssize_t>(i);
+      break;
+    }
+  }
+  if (hit < 2) {
+    return ctx;
+  }
+  // The nearest non-space token left of the word must be a dot on the
+  // same line for the word to be a member access.
+  ssize_t dot = -1;
+  for (ssize_t i = hit - 1; i >= 0; --i) {
+    const auto &tok = tokens[i];
+    if (tok.type == lexer::TokenType_Separator) {
+      if (tok.data.sp == lexer::SpId_Space || tok.data.sp == lexer::SpId_Tab) {
+        continue;
+      }
+      if (tok.data.sp == lexer::SpId_Dot && tok.lineStart == line) {
+        dot = i;
+      }
+      break;
+    }
+    break;
+  }
+  if (dot < 1) {
+    return ctx;
+  }
+  for (ssize_t i = dot - 1; i >= 0; --i) {
+    const auto &tok = tokens[i];
+    if (tok.type == lexer::TokenType_Separator &&
+        (tok.data.sp == lexer::SpId_Space || tok.data.sp == lexer::SpId_Tab)) {
+      continue;
+    }
+    if (tok.type == lexer::TokenType_Identifier) {
+      ctx.entityName = tok.name;
+    } else if (tok.type == lexer::TokenType_Literal) {
+      ctx.literalType = LiteralTypeName(tok.data.lt);
+    }
+    break;
+  }
+  return ctx;
+}
+
+// The builtins.json type key for a declared/inferred type text ("str"
+// annotates strings; the manifest groups methods under "string").
+inline std::string TypeKeyForTypeText(const std::string &t) {
+  if (t == "str") {
+    return "string";
+  }
+  if (t == "list" || t == "dict" || t == "set" || t == "bytes") {
+    return t;
   }
   return "";
 }

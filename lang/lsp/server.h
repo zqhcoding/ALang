@@ -53,6 +53,7 @@ class LspServer {
   void HandleDidChange(const cJSON *params);
   void HandleDidClose(const cJSON *params);
   void HandleHover(int64_t id, const cJSON *params);
+  void HandleCompletion(int64_t id, const cJSON *params);
   void HandleDocumentSymbol(int64_t id, const cJSON *params);
   void HandleFoldingRange(int64_t id, const cJSON *params);
   void HandleSelectionRange(int64_t id, const cJSON *params);

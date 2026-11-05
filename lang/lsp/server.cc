@@ -540,6 +540,21 @@ void LspServer::HandleHover(int64_t id, const cJSON *params) {
   cJSON_Delete(result);
 }
 
+void LspServer::HandleCompletion(int64_t id, const cJSON *params) {
+  DocumentStore::Doc *doc = nullptr;
+  int line = 0;
+  int byteCol = 0;
+  if (!TextDocumentPosition(params, &doc, &line, &byteCol)) {
+    Respond(id, "textDocument/completion", cJSON_CreateNull());
+    return;
+  }
+  // Cursor right after a typed partial word completes that prefix; the
+  // byteCol then points one past the word tail.
+  cJSON *result = BuildCompletion(*doc, line, byteCol, index_);
+  Respond(id, "textDocument/completion", result);
+  cJSON_Delete(result);
+}
+
 void LspServer::HandleDocumentSymbol(int64_t id, const cJSON *params) {
   const char *uri = TextDocumentUri(params);
   DocumentStore::Doc *doc = AnalyzeUri(uri);
@@ -713,6 +728,10 @@ int LspServer::HandleMessage(const char *method, bool hasId, int64_t id, const c
   }
   if (m == "textDocument/hover" && hasId) {
     HandleHover(id, params);
+    return -1;
+  }
+  if (m == "textDocument/completion" && hasId) {
+    HandleCompletion(id, params);
     return -1;
   }
   if (m == "textDocument/documentSymbol" && hasId) {

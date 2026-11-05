@@ -292,6 +292,20 @@ std::vector<IndexEntry> WorkspaceIndex::ExactStubs(const std::string &name) cons
   return out;
 }
 
+std::vector<std::string> WorkspaceIndex::ModuleNames() const {
+  std::vector<std::string> out;
+  std::set<std::string> seen;
+  for (const auto &e : stubEntries_) {
+    if (e.kind == protocol::kSymbolKindMethod || e.containerName.empty() || seen.count(e.containerName) > 0) {
+      continue;
+    }
+    seen.insert(e.containerName);
+    out.push_back(e.containerName);
+  }
+  std::sort(out.begin(), out.end());
+  return out;
+}
+
 std::string ProbeStubDir() {
   std::error_code ec;
   if (const char *env = std::getenv("ALS_STUBS_DIR")) {

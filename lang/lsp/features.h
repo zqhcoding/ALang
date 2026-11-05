@@ -105,6 +105,15 @@ features::Span PrepareRenameRange(const DocumentStore::Doc &doc, int line, int b
 cJSON *BuildHover(const DocumentStore::Doc &doc, int line, int byteCol, const WorkspaceIndex &index,
                   frontend::CharEncoding enc);
 
+// ---- M4 completion (features/completion.cc) ---------------------------------
+
+// The completion list for the cursor context (1-based line, 0-based
+// byte col): member access, type annotations, imports, or the default
+// scope (in-scope locals, document decls, imports, intrinsics,
+// keywords, block snippets). Heuristic order rides sortText; the reply
+// is a CompletionList (isIncomplete false).
+cJSON *BuildCompletion(const DocumentStore::Doc &doc, int line, int byteCol, const WorkspaceIndex &index);
+
 }  // namespace lsp
 }  // namespace lang
 

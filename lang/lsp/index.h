@@ -87,6 +87,15 @@ class WorkspaceIndex {
   // document entries are excluded -- they answer through the parse).
   std::vector<IndexEntry> ExactStubs(const std::string &name) const;
 
+  // The distinct module names known to the stub manifests (native
+  // modules and stdlib sources), sorted. Builtin-method groups (whose
+  // containerName is a value type) are excluded.
+  std::vector<std::string> ModuleNames() const;
+
+  // The stub entries (read-only view) for context enumeration
+  // (completion members, intrinsics, classes).
+  const std::vector<IndexEntry> &Stubs() const { return stubEntries_; }
+
   size_t stubEntryCount() const { return stubEntries_.size(); }
 
   // M3 workspace file symbols: parse every .al file under root (bounded:

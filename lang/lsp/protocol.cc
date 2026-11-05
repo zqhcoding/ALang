@@ -81,6 +81,12 @@ cJSON *MakeInitializeResult(const std::string &serverName, const std::string &se
   AddToObject(caps, "referencesProvider", jsonrpc::NewBool(true));
   AddToObject(caps, "documentHighlightProvider", jsonrpc::NewBool(true));
   AddToObject(caps, "hoverProvider", jsonrpc::NewBool(true));
+  cJSON *completion = NewObject();
+  cJSON *triggers = jsonrpc::NewArray();
+  jsonrpc::AddToArray(triggers, NewString("."));
+  AddToObject(completion, "triggerCharacters", triggers);
+  AddToObject(completion, "resolveProvider", jsonrpc::NewBool(false));
+  AddToObject(caps, "completionProvider", completion);
   cJSON *rename = NewObject();
   AddToObject(rename, "prepareProvider", jsonrpc::NewBool(true));
   AddToObject(caps, "renameProvider", rename);
