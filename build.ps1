@@ -386,7 +386,7 @@ try {
         # (pcre2 third-party test targets may fail due to /WX). Output is
         # captured through raw temp files (Invoke-NativeCaptured) so
         # localized MSBuild/cl diagnostics never garble.
-        $targets = @("al", "lang")
+        $targets = @("al", "als", "lang")
         if ($y) {
             $targets += "_py"
         }
@@ -571,6 +571,16 @@ foreach ($targetDir in $targetDirs) {
         throw "al.exe not found after build; artifact collection aborted"
     }
     Copy-Item $alExe "$targetDir\bin\al.exe"
+
+    # Copy als language server (built from the same object set; the lsp
+    # tests spawn it relative to output/bin)
+    $alsExe = Join-Path $buildDir "lang\$buildType\als.exe"
+    if (-not (Test-Path $alsExe)) {
+        $alsExe = Join-Path $buildDir "lang\als.exe"
+    }
+    if (Test-Path $alsExe) {
+        Copy-Item $alsExe "$targetDir\bin\als.exe"
+    }
 
     # Copy native modules
     $modules = @("socket", "http", "re", "math", "array", "fs", "time", "os", "json", "pty", "sys", "debug", "path", "signal", "codec")
