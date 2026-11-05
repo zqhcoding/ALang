@@ -1991,12 +1991,15 @@ class GcCollector {
   // snapshot walks their whole closure in one parked window (seconds at
   // editor scale).
   static constexpr size_t kCycleCandidateSlicePerRound = 4096;
-  // Per-round visited-node budget: candidate-closure expansion stops once
-  // the round's visited set reaches this size. Truncation stays alive-biased
-  // (internal edges can only be undercounted - any referrer outside the
-  // visited set contributes external margin), so it can leak a doubtful
-  // island to a later round but never frees a live object. Entries the
-  // budget cut are requeued.
+  // Per-round visited-node budget: the closure walk's per-child visit check
+  // stops admitting new nodes once the round's visited set reaches this
+  // size, so even ONE container with a huge fanout (a search index, a
+  // terminal line buffer) cannot blow a single walkChildren call past the
+  // budget - the pre-check between BFS expansions alone left the in-walk
+  // remainder unbounded. Truncation stays alive-biased (internal edges can
+  // only be undercounted - any referrer outside the visited set contributes
+  // external margin), so it can leak a doubtful island to a later round but
+  // never frees a live object. Entries the budget cut are requeued.
   static constexpr size_t kCycleVisitedBudgetPerRound = 65536;
   // Queued-candidate backlog above which a paced continuation round skips
   // the inter-round interval: sustained purple production outrunning the

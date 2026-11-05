@@ -272,11 +272,23 @@ void GcCollector::CycleRound() {
   // Visit a node: emplace-or-find its slot in one probe (the merged form of
   // the old find-then-emplace pair), initialize the rc snapshot only on the
   // fresh path, and queue new nodes for expansion. Returns the slot, or
-  // nullptr when the node is skipped (null / interned / module namespace);
-  // lastVisitFresh reports whether THIS call created the slot.
+  // nullptr when the node is skipped: null / interned / module namespace, or
+  // the visited budget is exhausted. The budget check here is what bounds a
+  // round when ONE container holds hundreds of thousands of children (a
+  // search index, a terminal line buffer): the BFS-loop check between
+  // expansions cannot fire mid-walk, so a single huge fanout used to blow
+  // past the budget in one walkChildren call. Skipped nodes are never
+  // visited, so their incoming edges are never counted internal - the
+  // truncation keeps the verdict alive-biased (an unvisited child keeps its
+  // external margin; a live graph is never freed by truncation, a doubtful
+  // island just waits for a later round). lastVisitFresh reports whether
+  // THIS call created the slot.
   auto visit = [&](GcHeader *h) -> CycleSlot * {
     lastVisitFresh = false;
     if (h == nullptr || IsInterned(h) || (h->sweepGrace.load(std::memory_order_relaxed) & kModuleNsFlag) != 0) {
+      return nullptr;
+    }
+    if (cycleUsed_.size() >= kCycleVisitedBudgetPerRound) {
       return nullptr;
     }
     bool fresh = false;
@@ -303,7 +315,9 @@ void GcCollector::CycleRound() {
   // target is reachable later without a probe; childCount is derived from
   // the arena run length after the walk instead of being incremented per
   // edge, and cur is addressed through its stable usedPos handle (slot
-  // references would dangle across the walk's emplaces).
+  // references would dangle across the walk's emplaces). A visit skipped by
+  // the budget check returns nullptr - the edge is then NOT counted and NOT
+  // arenaed, keeping the verdict alive-biased (see the visit comment).
   auto walkChildren = [&](uint32_t curPos) {
     GcHeader *cur = cycleTable_[cycleUsed_[curPos]].h;
     {
@@ -335,7 +349,7 @@ void GcCollector::CycleRound() {
               }
               const bool count = extSole && uv->refcount.load(std::memory_order_relaxed) == 1;
               CycleSlot *targetSlot = visit(target);
-              if (count) {
+              if (count && targetSlot != nullptr) {
                 targetSlot->internalIn += 1;
                 cycleChildren_.push_back(targetSlot->usedPos);
               }
@@ -353,15 +367,17 @@ void GcCollector::CycleRound() {
         }
         // Object slots hold real references (ReleaseChildSlot unrefs them).
         CycleSlot *chSlot = visit(ch);
-        chSlot->internalIn += 1;
-        cycleChildren_.push_back(chSlot->usedPos);
+        if (chSlot != nullptr) {
+          chSlot->internalIn += 1;
+          cycleChildren_.push_back(chSlot->usedPos);
+        }
       },
       [&](GcHeader *ch, bool refHeld) {
         if (ch == nullptr || IsInterned(ch) || (ch->sweepGrace.load(std::memory_order_relaxed) & kModuleNsFlag) != 0) {
           return;
         }
         CycleSlot *chSlot = visit(ch);
-        if (refHeld) {
+        if (refHeld && chSlot != nullptr) {
           chSlot->internalIn += 1;
           cycleChildren_.push_back(chSlot->usedPos);
         }
