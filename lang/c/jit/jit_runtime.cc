@@ -43,10 +43,11 @@ void JitSideExitHandler(size_t codeIndex, uint32_t pc, uint32_t exitId, uint32_t
 // Process-global is correct while a single VM thread executes traces (the
 // N:1 model); the M:N parallel runtime replaces it with a per-scheduler-
 // thread counter.
-int64_t gJitLoopTickCounter = kJitLoopTickInterval;
+std::atomic<int64_t> gJitLoopTickCounter = kJitLoopTickInterval;
+static_assert(std::atomic<int64_t>::is_always_lock_free, "the JIT emitters inline the counter's address");
 
 int64_t LangJitLoopTick(void) {
-  gJitLoopTickCounter = kJitLoopTickInterval;
+  gJitLoopTickCounter.store(kJitLoopTickInterval, std::memory_order_relaxed);
   VM *vm = VM::GetCurrentVmForJit();
   if (vm != nullptr && vm->JitTickShouldYield()) {
     return 1;

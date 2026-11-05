@@ -200,7 +200,7 @@ void VM::ForEachRootSlot(Sink &&sink) {
   // but their heapValue Slots still hold references (a closure freed before
   // the upvalue's reap would otherwise strand the captured object).
   upvaluePool_.ForEachUpvalue([&sink](Upvalue *uv) {
-    if (uv->isClosed) {
+    if (uv->closeState.load(std::memory_order_acquire) == kUvClosed) {
       sink.Slot(uv->heapValue);
     }
   });

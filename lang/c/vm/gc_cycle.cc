@@ -327,7 +327,7 @@ void GcCollector::CycleRound() {
             if (uv == nullptr) {
               continue;
             }
-            if (uv->isClosed) {
+            if (uv->closeState.load(std::memory_order_acquire) == kUvClosed) {
               GcHeader *target = uv->heapValue.GcPtr();
               if (target == nullptr || IsInterned(target) ||
                   (target->sweepGrace.load(std::memory_order_relaxed) & kModuleNsFlag) != 0) {

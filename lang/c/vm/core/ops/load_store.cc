@@ -590,20 +590,37 @@ void VM::InstLoadUpvalue(ssize_t offset) {
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
   Upvalue *uv = E().frame_->upvalues[offset];
-  Slot &slot = uv->isClosed ? uv->heapValue : *uv->stackPtr;
+  // Pin-then-branch read: a reader that sees open copies the frame slot
+  // under its pin (the close's drain waits for the pin), a reader that sees
+  // closing/closed drops the pin first and waits for the publish, then
+  // reads the stable heapValue. Copying into the local BEFORE dropping the
+  // pin keeps the GC payload retained across the window.
+  uv->readers.fetch_add(1, std::memory_order_acq_rel);
+  uint8_t st = uv->closeState.load(std::memory_order_acquire);
+  bool pinned = st == kUvOpen;
+  Slot value;
+  if (pinned) {
+    value = *uv->stackPtr;
+    uv->readers.fetch_sub(1, std::memory_order_acq_rel);
+  } else {
+    uv->readers.fetch_sub(1, std::memory_order_acq_rel);
+    while (uv->closeState.load(std::memory_order_acquire) != kUvClosed) {
+    }
+    value = uv->heapValue;
+  }
   // A forward-captured parent local (spec 6.7 late-assignment capture) aliases
   // the parent's frame slot, which stays invalid until the assignment runs.
   // Reading it before that is the same misuse family as LoadLocal/LoadName's
   // "used before initialization" -- diagnose with the captured name instead of
   // letting the invalid slot flow into user data.
-  if (slot.IsInvalid()) {
+  if (value.IsInvalid()) {
     const auto &freeVars = codes_[E().frame_->code].freeVarNames;
     const auto &name = (static_cast<size_t>(offset) < freeVars.size()) ? freeVars[static_cast<size_t>(offset)] : "?";
     throw NameError("variable '" + name + "' used before initialization.", GetCurrentFileName(), GetCurrentLineno(),
                     GetCurrentColStart(), GetCurrentColLen());
   }
-  LOG_D << "offset: " << offset << ", value: " << ToString(slot);
-  CurrentStack().EmplaceBack(slot);
+  LOG_D << "offset: " << offset << ", value: " << ToString(value);
+  CurrentStack().EmplaceBack(value);
 }
 
 void VM::InstStoreUpvalue(ssize_t offset) {
@@ -614,13 +631,29 @@ void VM::InstStoreUpvalue(ssize_t offset) {
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
   Upvalue *uv = E().frame_->upvalues[offset];
-  Slot &target = uv->isClosed ? uv->heapValue : *uv->stackPtr;
+  // Same pin-then-branch protocol as the load: the open-branch store runs
+  // under the pin (the close's drain waits for it), the closed branch
+  // waits for the publish and writes the stable heapValue.
+  uv->readers.fetch_add(1, std::memory_order_acq_rel);
+  uint8_t st = uv->closeState.load(std::memory_order_acquire);
+  Slot *target = nullptr;
+  if (st == kUvOpen) {
+    target = uv->stackPtr;
+  } else {
+    uv->readers.fetch_sub(1, std::memory_order_acq_rel);
+    while (uv->closeState.load(std::memory_order_acquire) != kUvClosed) {
+    }
+    target = &uv->heapValue;
+  }
   if (CoroTraceEnabled()) {
     std::fprintf(stderr, "[COROTRACE] store-upvalue val=%lld closed=%d cell=%p frame=%p\n",
-                 (long long)(slot.IsInt() ? slot.GetInt() : -1), (int)uv->isClosed, (void *)&target,
+                 (long long)(slot.IsInt() ? slot.GetInt() : -1), (int)(st != kUvOpen), (void *)target,
                  (void *)E().frame_);
   }
-  target = slot;
+  *target = slot;
+  if (st == kUvOpen) {
+    uv->readers.fetch_sub(1, std::memory_order_acq_rel);
+  }
   LOG_D << "offset: " << offset << ", stored: " << ToString(slot);
 }
 

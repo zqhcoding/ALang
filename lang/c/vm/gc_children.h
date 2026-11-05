@@ -176,7 +176,7 @@ inline void ForEachGcChild(VM *vm, GcHeader *obj, SlotFn &&visitSlot, HeaderFn &
       }
       Upvalue *uv = hf->openUpvalues;
       while (uv != nullptr) {
-        if (uv->isClosed) {
+        if (uv->closeState.load(std::memory_order_acquire) == kUvClosed) {
           visitSlot(uv->heapValue);
         }
         uv = uv->next;

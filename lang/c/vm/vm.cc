@@ -142,10 +142,8 @@ HeapFrame::~HeapFrame() {
   Upvalue *uv = openUpvalues;
   while (uv != nullptr) {
     Upvalue *next = uv->next;
-    if (!uv->isClosed && uv->stackPtr != nullptr) {
-      uv->heapValue = *uv->stackPtr;
-      uv->isClosed = true;
-      uv->stackPtr = nullptr;
+    if (uv->stackPtr != nullptr && uv->closeState.load(std::memory_order_acquire) != kUvClosed) {
+      uv->CloseNow();
     }
     uv->next = nullptr;
     uv->release();
@@ -1258,13 +1256,13 @@ void VM::CheckPrivateAccess(Object *obj, const std::string &memberName) {
 // Return nullptr if not found.
 Upvalue *VM::FindOrCreateOpenUpvalue(Slot *stackPtr) {
   for (Upvalue *uv = E().openUpvalues_; uv != nullptr; uv = uv->next) {
-    if (uv->stackPtr == stackPtr && !uv->isClosed) {
+    if (uv->stackPtr == stackPtr && uv->closeState.load(std::memory_order_relaxed) == kUvOpen) {
       return uv;
     }
   }
   Upvalue *uv = upvaluePool_.NewUpvalue();
   uv->stackPtr = stackPtr;
-  uv->isClosed = false;
+  uv->closeState.store(kUvOpen, std::memory_order_relaxed);
   uv->next = nullptr;
   InsertOpenUpvalue(uv);
   // Chain retains one reference; the caller (InstDefineFunction) retains
@@ -1297,8 +1295,11 @@ Upvalue *VM::FindOrCreateCellUpvalue(uint32_t internId, const Slot &source) {
   }
   Upvalue *uv = upvaluePool_.NewUpvalue();
   uv->stackPtr = nullptr;
-  uv->isClosed = true;
   uv->heapValue = source;
+  // Publish closed AFTER the value lands (a GC tracer acquire-loads the
+  // state: closed traces heapValue, open/closing traces stackPtr - which
+  // is null for cell captures and must never be dereferenced).
+  uv->closeState.store(kUvClosed, std::memory_order_release);
   uv->next = nullptr;
   uv->retain();  // one ref held by the frame's captureCells index
   frame.captureCells->cells.emplace(internId, uv);
@@ -1333,9 +1334,8 @@ void VM::CloseUpvaluesForFrame(Frame *frame) {
   while (uv != nullptr) {
     Upvalue *next = uv->next;
     if (uv->stackPtr >= varsStart && uv->stackPtr < varsEnd) {
-      uv->heapValue = *uv->stackPtr;
-      uv->isClosed = true;
-      uv->stackPtr = nullptr;
+      // Concurrent-safe materialize (pin drain + publish, see Upvalue::CloseNow).
+      uv->CloseNow();
       uv->next = nullptr;
       if (prev == nullptr) {
         E().openUpvalues_ = next;

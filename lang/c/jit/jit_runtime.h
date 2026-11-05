@@ -1,6 +1,7 @@
 #ifndef __JIT_RUNTIME_H__
 #define __JIT_RUNTIME_H__
 
+#include <atomic>
 #include <cstdint>
 #include <cstddef>
 
@@ -26,10 +27,16 @@ constexpr uint32_t kJitLoopTickYieldExitId = 0x7FFFFFFFu;
 // the compiled check at every loop iteration; LangJitLoopTick re-arms it on
 // every slow-path entry (a counter left drained after a yield exit would
 // silence every future tick - the check fires on equality with zero).
-// Process-global is correct while a single VM thread executes traces (the
-// N:1 model); the M:N parallel runtime replaces it with a per-scheduler-
-// thread counter.
-extern int64_t gJitLoopTickCounter;
+// Atomic relaxed: two M:N workers entering the slow path (and the JIT-side
+// plain RMW the emitters inline, which TSan cannot instrument) race the
+// word, and the drift is heuristic-only - a lost decrement or a foreign
+// re-arm delays one worker's next tick, nothing else. The atomic keeps the
+// C++-side accesses well-formed; the object representation is unchanged
+// (lock-free 64-bit atomics have the same layout), so the emitted check
+// code needs no rework. Per-scheduler-thread counters remain the complete
+// M:N shape and stay deferred (emitter surgery on both arches for a
+// best-effort yield heuristic).
+extern std::atomic<int64_t> gJitLoopTickCounter;
 
 // Called from compiled trace back-edges every kJitLoopTickInterval
 // iterations. Returns nonzero when the current slice must yield (deadline

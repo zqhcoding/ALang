@@ -750,7 +750,7 @@ void GcCollector::DrainMarkStack() {
       if (uv == nullptr) {
         continue;
       }
-      if (uv->isClosed) {
+      if (uv->closeState.load(std::memory_order_acquire) == kUvClosed) {
         MarkPushSlot(uv->heapValue);
       } else if (uv->stackPtr != nullptr) {
         MarkPushSlot(*uv->stackPtr);

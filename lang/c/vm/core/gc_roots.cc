@@ -252,7 +252,7 @@ bool SweepLiveScanChildren(GcHeader *holder, GcHeader *victim, std::string &edge
       Upvalue *uv = hf->openUpvalues;
       size_t ui = 0;
       while (uv != nullptr) {
-        if (uv->isClosed && uv->heapValue.GcPtr() == victim) {
+        if (uv->closeState.load(std::memory_order_acquire) == kUvClosed && uv->heapValue.GcPtr() == victim) {
           edgeOut = "openUpvalue[" + std::to_string(ui) + "].heapValue";
           return true;
         }
@@ -1043,7 +1043,8 @@ void VM::SweepLiveScanIsland(GcHeader *victim) {
   upvaluePool_.ForEachUpvalue([&](Upvalue *uv) {
     if (uv->heapValue.GcPtr() == victim) {
       std::fprintf(stderr, "[SWEEPLIVE-SCAN] C++ HOLDER upvalue=%p closed=%d rc=%d edge=heapValue\n", (void *)uv,
-                   uv->isClosed ? 1 : 0, uv->refcount.load(std::memory_order_relaxed));
+                   uv->closeState.load(std::memory_order_relaxed) == kUvClosed ? 1 : 0,
+                   uv->refcount.load(std::memory_order_relaxed));
     }
   });
 

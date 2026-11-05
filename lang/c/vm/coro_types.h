@@ -80,10 +80,28 @@ struct ExceptionHandler {
   bool isFinally{false};  // True if this is a finally handler (catchVarIndex == -2)
 };
 
+// Upvalue close-state machine (the concurrent close x read protocol):
+// open = stackPtr aliases the owning frame's slot and heapValue is not yet
+// published; closing = a close is in flight (stackPtr still valid,
+// heapValue not yet written) - cross-thread readers drop their pin and
+// wait for closed; closed = heapValue is the only live storage and
+// stackPtr is (being) cleared after the publish.
+inline constexpr uint8_t kUvOpen = 0;
+inline constexpr uint8_t kUvClosing = 1;
+inline constexpr uint8_t kUvClosed = 2;
+
 struct Upvalue {
-  Slot *stackPtr;                // Points to frame slot while frame is alive (open)
-  Slot heapValue;                // Value copy after frame is destroyed (closed)
-  bool isClosed;                 // true after frame owning the variable is destroyed
+  Slot *stackPtr;  // Points to frame slot while frame is alive (open)
+  Slot heapValue;  // Value copy after frame is destroyed (closed)
+  // Close-state machine - see the kUv* constants. Atomic because closures
+  // carrying the upvalue run on other scheduler threads while the owning
+  // frame is popped (or GC-freed while parked) on this one.
+  std::atomic<uint8_t> closeState{kUvOpen};
+  // Open-branch reader pin count: InstLoadUpvalue/InstStoreUpvalue pin
+  // before dereferencing stackPtr and drop the pin after copying; the
+  // close's spin drains this count so a reader that saw open always reads
+  // a still-valid frame slot.
+  std::atomic<uint32_t> readers{0};
   Upvalue *next;                 // Linked list for E().openUpvalues_ management
   std::atomic<int> refcount{0};  // Number of references (E().openUpvalues_ chain + closures);
                                  // atomic: closures carrying the upvalue cross scheduler threads
@@ -98,9 +116,31 @@ struct Upvalue {
       // sweep itself (ClearChildSlots -> Slot::~Slot -> CallableExt::~ -> release),
       // and deleting now would invalidate the allUpvalues_ list mid-iteration.
       // The reaper in GcCollector::Collect removes and frees it.
-      isClosed = true;  // ensure no longer traced via E().openUpvalues_ chain
+      closeState.store(kUvClosed, std::memory_order_relaxed);  // ensure no longer traced via E().openUpvalues_ chain
       stackPtr = nullptr;
     }
+  }
+
+  // Concurrent-safe close: transition open -> closing (stops new
+  // open-branch users), drain the pinned open-branch readers, materialize
+  // heapValue from the (still valid) frame slot, publish closed, and only
+  // then clear stackPtr. A reader that saw open dereferences stackPtr under
+  // its pin, which this drain waits for; a reader that saw closing/closed
+  // reads the published heapValue instead. A concurrent second close (the
+  // ~HeapFrame path racing a pop-time close) waits for the publish instead
+  // of racing the same writes.
+  void CloseNow() {
+    uint8_t expected = kUvOpen;
+    if (!closeState.compare_exchange_strong(expected, kUvClosing, std::memory_order_acq_rel)) {
+      while (closeState.load(std::memory_order_acquire) != kUvClosed) {
+      }
+      return;
+    }
+    while (readers.load(std::memory_order_acquire) != 0) {
+    }
+    heapValue = *stackPtr;
+    closeState.store(kUvClosed, std::memory_order_release);
+    stackPtr = nullptr;
   }
 };
 

@@ -6636,6 +6636,10 @@ If both coroutines start before either is awaited (e.g. `c1 = co Increment(100)`
 - funnel increments through one aggregator coroutine via a channel/shared queue; or
 - `yield` inside the loop so the two coroutines strictly alternate (still not atomic, but easier to reason about)
 
+**Warning: the general rule for mutable state shared across coroutines (language-level promise boundary):**
+
+The non-atomicity above is only the MILDEST consequence of unsynchronized concurrency. The language does NOT promise that concurrent read/write access to the same mutable state from different coroutines is safe - this includes shared object attributes, closure-captured locals (two coroutines sharing one variable slot through the capture alias, such as `co` bodies launched inside a `for` body sharing the loop binding, see the capture semantics in section 6.7), and shared container contents. With unsynchronized concurrent read/write, the reader may observe torn or stale values, and worse, may corrupt the runtime's bookkeeping (reference counts) and crash. When mutable state must be shared across coroutines, use user-side synchronization: `channel` (message passing, recommended), `atomic`, or `mutex`. Read-only sharing (all coroutines read only while no writer exists) is not affected.
+
 ### 14.6 Exception Propagation
 
 Exceptions thrown inside a coroutine propagate to the caller waiting on `.result`:
