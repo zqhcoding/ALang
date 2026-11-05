@@ -80,6 +80,7 @@ cJSON *MakeInitializeResult(const std::string &serverName, const std::string &se
   AddToObject(caps, "definitionProvider", jsonrpc::NewBool(true));
   AddToObject(caps, "referencesProvider", jsonrpc::NewBool(true));
   AddToObject(caps, "documentHighlightProvider", jsonrpc::NewBool(true));
+  AddToObject(caps, "hoverProvider", jsonrpc::NewBool(true));
   cJSON *rename = NewObject();
   AddToObject(rename, "prepareProvider", jsonrpc::NewBool(true));
   AddToObject(caps, "renameProvider", rename);

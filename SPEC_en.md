@@ -16296,7 +16296,10 @@ no longer hidden by the first one.
 - Outline/symbols: `documentSymbol` (hierarchical), `workspace/symbol`
 - Folding: `foldingRange` (block level)
 - Selection: `selectionRange` (AST node chains)
-- Semantic highlighting: `semanticTokens/full` (lexical: keyword/operator/comment/string/number)
+- Navigation/rename: `definition`, `references`, `documentHighlight`, `rename` (with `prepareRename`)
+- Hover: `hover` (plaintext: the declaration form -- annotation/inference/signature/import +
+  the attached `#` doc block; stub manifests cover native/stdlib/builtin names)
+- Semantic highlighting: `semanticTokens/full` (lexical: keyword/operator/comment/string/number/type)
 - Formatting: `documentFormattingProvider`, `documentRangeFormattingProvider`
 - Position encoding: negotiated via `positionEncodings`; `utf-8` preferred
   (byte columns pass through), `utf-16` fallback

@@ -16518,7 +16518,9 @@ import config(environment="production")
 - 大纲/符号：`documentSymbol`（层级）、`workspace/symbol`
 - 折叠：`foldingRange`（块级）
 - 选区：`selectionRange`（AST 节点链）
-- 语义着色：`semanticTokens/full`（词法级：keyword/operator/comment/string/number）
+- 导航/重命名：`definition`、`references`、`documentHighlight`、`rename`（带 `prepareRename`）
+- 悬停：`hover`（纯文本：声明形态——注解/推断/签名/导入 + 附着的 `#` 文档块；桩清单补齐原生/stdlib/内建名）
+- 语义着色：`semanticTokens/full`（词法级：keyword/operator/comment/string/number/type）
 - 格式化：`documentFormattingProvider`、`documentRangeFormattingProvider`
 - 位置编码：`positionEncodings` 协商，优先 `utf-8`（字节列直通），回退 `utf-16`
 

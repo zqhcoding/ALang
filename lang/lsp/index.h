@@ -42,6 +42,11 @@ struct IndexEntry {
   int kind = 0;  // LSP SymbolKind
   std::string containerName;
   std::string detail;  // e.g. "module json" / "intrinsic" / "string method"
+  // Signature knowledge for stub functions: native manifests carry the
+  // registered arity (-1 when unknown) and the argument names; stdlib
+  // source stubs carry argument names only.
+  int argCount = -1;
+  std::vector<std::string> argNames;
   // Workspace anchor for indexed hits: the file path with the 1-based
   // line, 0-based byte col, and byte length of the identifier (the
   // frontend span convention). An empty path means the entry carries no
@@ -77,6 +82,10 @@ class WorkspaceIndex {
   // Case-insensitive substring search over all entries; empty query
   // returns everything (capped).
   std::vector<IndexEntry> Search(const std::string &query, size_t cap = 200) const;
+
+  // The stub entries whose name matches exactly (hover/member lookups;
+  // document entries are excluded -- they answer through the parse).
+  std::vector<IndexEntry> ExactStubs(const std::string &name) const;
 
   size_t stubEntryCount() const { return stubEntries_.size(); }
 

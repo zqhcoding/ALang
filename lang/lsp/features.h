@@ -35,6 +35,7 @@
 
 #include "cJSON.h"
 #include "lsp/document.h"
+#include "lsp/index.h"
 #include "lsp/position.h"
 #include "lsp/features/feature_utils.h"
 
@@ -94,6 +95,15 @@ bool SpanContainsPos(const features::Span &span, int line, int byteCol);
 
 // rename: the word range at the position when it names a known symbol.
 features::Span PrepareRenameRange(const DocumentStore::Doc &doc, int line, int byteCol);
+
+// ---- M4 hover (features/hover.cc) -------------------------------------------
+
+// The plaintext hover for the identifier at the position (1-based line,
+// 0-based byte col): the declaration form + attached `#` doc block, or
+// the stub-manifest knowledge for undeclared names. Null when nothing
+// resolves.
+cJSON *BuildHover(const DocumentStore::Doc &doc, int line, int byteCol, const WorkspaceIndex &index,
+                  frontend::CharEncoding enc);
 
 }  // namespace lsp
 }  // namespace lang

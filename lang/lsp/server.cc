@@ -521,6 +521,25 @@ void LspServer::HandleDidClose(const cJSON *params) {
   index_.RebuildOpenDocuments(docs_);
 }
 
+void LspServer::HandleHover(int64_t id, const cJSON *params) {
+  DocumentStore::Doc *doc = nullptr;
+  int line = 0;
+  int byteCol = 0;
+  if (!TextDocumentPosition(params, &doc, &line, &byteCol)) {
+    Respond(id, "textDocument/hover", cJSON_CreateNull());
+    return;
+  }
+  // Note: TextDocumentPosition re-analyzed the doc on demand, so the
+  // parse is live; BuildHover reads it without retaining AST refs.
+  cJSON *result = BuildHover(*doc, line, byteCol, index_, encoding_);
+  if (result == nullptr) {
+    Respond(id, "textDocument/hover", cJSON_CreateNull());
+    return;
+  }
+  Respond(id, "textDocument/hover", result);
+  cJSON_Delete(result);
+}
+
 void LspServer::HandleDocumentSymbol(int64_t id, const cJSON *params) {
   const char *uri = TextDocumentUri(params);
   DocumentStore::Doc *doc = AnalyzeUri(uri);
@@ -690,6 +709,10 @@ int LspServer::HandleMessage(const char *method, bool hasId, int64_t id, const c
   }
   if (m == "textDocument/didClose") {
     HandleDidClose(params);
+    return -1;
+  }
+  if (m == "textDocument/hover" && hasId) {
+    HandleHover(id, params);
     return -1;
   }
   if (m == "textDocument/documentSymbol" && hasId) {

@@ -89,6 +89,15 @@ void WorkspaceIndex::LoadStubs(const std::string &dir) {
           e.kind = protocol::kSymbolKindFunction;
           e.containerName = modName;
           e.detail = "module " + std::string(modName);
+          e.argCount = static_cast<int>(jsonrpc::GetIntField(fn, "argCount", 0));
+          const cJSON *argNames = GetObjectField(fn, "argNames");
+          if (argNames != nullptr && cJSON_IsArray(argNames)) {
+            for (const cJSON *n = argNames->child; n != nullptr; n = n->next) {
+              if (cJSON_IsString(n)) {
+                e.argNames.emplace_back(n->valuestring);
+              }
+            }
+          }
           stubEntries_.push_back(std::move(e));
         }
       }
@@ -116,6 +125,14 @@ void WorkspaceIndex::LoadStubs(const std::string &dir) {
             e.kind = protocol::kSymbolKindFunction;
             e.containerName = modName;
             e.detail = "stdlib " + std::string(modName);
+            const cJSON *argNames = GetObjectField(fn, "argNames");
+            if (argNames != nullptr && cJSON_IsArray(argNames)) {
+              for (const cJSON *n = argNames->child; n != nullptr; n = n->next) {
+                if (cJSON_IsString(n)) {
+                  e.argNames.emplace_back(n->valuestring);
+                }
+              }
+            }
             stubEntries_.push_back(std::move(e));
           }
         }
@@ -257,6 +274,19 @@ std::vector<IndexEntry> WorkspaceIndex::Search(const std::string &query, size_t 
         e.nameLen = rec.nameSpan.len > 0 ? rec.nameSpan.len : 1;
         out.push_back(std::move(e));
       }
+    }
+  }
+  return out;
+}
+
+std::vector<IndexEntry> WorkspaceIndex::ExactStubs(const std::string &name) const {
+  std::vector<IndexEntry> out;
+  if (name.empty()) {
+    return out;
+  }
+  for (const auto &e : stubEntries_) {
+    if (e.name == name) {
+      out.push_back(e);
     }
   }
   return out;
