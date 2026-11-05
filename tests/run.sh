@@ -948,7 +948,7 @@ run_test_round() {
         local src obj ok=1
         while IFS= read -r src; do
             [ -n "$src" ] || continue
-            obj="$obj_dir/$(printf '%s' "$src" | sed "s|$PROJECT_ROOT/||; s|/|__|g; s|\.cc\$\|.o|; s|\.c\$\|.o|")"
+            obj="$obj_dir/$(printf '%s' "$src" | sed "s|$PROJECT_ROOT/||; s|/|__|g; s|\.cc\$|.o|; s|\.c\$|.o|")"
             # -flto=auto (fat objects): the VM headers mark several hot
             # instruction handlers always_inline while their bodies live in
             # other TUs (fused.cc). Plain -O2 compilation of those TUs hard-errors
