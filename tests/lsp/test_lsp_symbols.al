@@ -2,29 +2,44 @@
 # LSP documentSymbol + workspace/symbol consistency: hierarchical symbols
 # (functions/classes/members/consts) and workspace-wide lookup.
 
+import fs
 import lsp_client
+import os
+
+# The workspace fixture: two files under one root so the workspace index
+# walk covers them; only the first is didOpen'd by the client.
+WS = "/tmp/als_lsp_ws_" + str(os.pid())
+try {
+    fs.removeTree(WS)
+} catch e {
+}
+fs.mkDir(WS, true, false)
+FIXTURE_TEXT = "# a doc comment\n" +
+    "const kMax = 10\n" +
+    "function add(a, b) {\n" +
+    "    return a + b\n" +
+    "}\n" +
+    "class Greeter {\n" +
+    "    prefix = \"hi\"\n" +
+    "    function greet(name) {\n" +
+    "        return this.prefix + \" \" + name\n" +
+    "    }\n" +
+    "}\n" +
+    "graph net(x, y) {\n" +
+    "    return x\n" +
+    "}\n"
+EXTRA_TEXT = "function ExtraOnlyHelper() {\n    return 1\n}\n"
+fs.writeFile(WS + "/fixture.al", FIXTURE_TEXT)
+fs.writeFile(WS + "/extra.al", EXTRA_TEXT)
 
 c = lsp_client.LspClient()
 c.init()
-id = c.req("initialize", {"capabilities": {}})
+id = c.req("initialize", {"capabilities": {}, "rootUri": "file://" + WS})
 c.waitResponse(id, 5000)
 c.notify("initialized", {})
 
-src = "# a doc comment\n" +
-      "const kMax = 10\n" +
-      "function add(a, b) {\n" +
-      "    return a + b\n" +
-      "}\n" +
-      "class Greeter {\n" +
-      "    prefix = \"hi\"\n" +
-      "    function greet(name) {\n" +
-      "        return this.prefix + \" \" + name\n" +
-      "    }\n" +
-      "}\n" +
-      "graph net(x, y) {\n" +
-      "    return x\n" +
-      "}\n"
-uri = "file:///tmp/als_lsp_symbol_fixture.al"
+src = FIXTURE_TEXT
+uri = "file://" + WS + "/fixture.al"
 c.notify("textDocument/didOpen", {"textDocument": {"uri": uri, "languageId": "al", "version": 1, "text": src}})
 c.waitNotification("textDocument/publishDiagnostics", 5000)
 
@@ -90,7 +105,34 @@ assert(hits.len >= 1, "workspace/symbol finds Greeter")
 foundUri = hits[0].get("location").get("uri")
 assert(foundUri == uri, "workspace/symbol hit carries the document uri")
 
+# The open document is also a workspace file: no duplicate entries.
+greeterHits = 0
+for h : hits {
+    if h.get("name") == "Greeter" {
+        greeterHits += 1
+    }
+}
+assert(greeterHits == 1, "open document symbols are not duplicated")
+
+# A symbol of a file that was never opened is found through the
+# workspace index, with its exact location.
+id5 = c.req("workspace/symbol", {"query": "ExtraOnlyHelper"})
+resp5 = c.waitResponse(id5, 5000)
+fileHits = resp5.get("result")
+assert(fileHits.len == 1, "workspace index finds the unopened file symbol")
+extraUri = "file://" + WS + "/extra.al"
+assert(fileHits[0].get("location").get("uri") == extraUri,
+    "the unopened file symbol anchors to its file")
+start = fileHits[0].get("location").get("range").get("start")
+assert(start.get("line") == 0, "the symbol location is on its line")
+assert(start.get("character") == 9, "the symbol location starts at the name")
+
 c.notify("exit", {})
 c.p.wait()
+
+try {
+    fs.removeTree(WS)
+} catch e {
+}
 
 <: "PASS: lsp symbols"

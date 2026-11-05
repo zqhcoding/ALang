@@ -56,13 +56,6 @@ std::string ToLower(const std::string &s) {
   return out;
 }
 
-const std::string *ExprNameText(parser::ExprConstPtr expr) {
-  if (expr != nullptr && expr->type == parser::ExprType_Name) {
-    return expr->expr.Name.identifier;
-  }
-  return nullptr;
-}
-
 }  // namespace
 
 void WorkspaceIndex::LoadStubs(const std::string &dir) {
@@ -189,43 +182,32 @@ void WorkspaceIndex::LoadStubs(const std::string &dir) {
 
 void WorkspaceIndex::RebuildOpenDocuments(const DocumentStore &store) {
   documentEntries_.clear();
+  openPaths_.clear();
   for (const auto &kv : store.AllDocs()) {
     const DocumentStore::Doc &doc = kv.second;
+    if (!doc.path.empty()) {
+      openPaths_.insert(doc.path);
+    }
     if (!doc.analyzed || doc.parse.module == nullptr) {
       continue;
     }
-    const auto &body = doc.parse.module->stmt.Module;
-    for (size_t i = 0; i < body.len; ++i) {
-      const parser::StmtNode *stmt = body.body[i];
-      if (stmt == nullptr) {
-        continue;
-      }
+    // The shared record collection keeps open-document symbols and
+    // workspace-file symbols on one shape (name, kind, container, and
+    // the identifier span that anchors the location).
+    std::vector<features::SymbolRecord> records;
+    CollectModuleSymbolRecords(doc.parse.module, &records);
+    for (const auto &rec : records) {
       IndexEntry e;
-      if (stmt->type == parser::StmtType_Function || stmt->type == parser::StmtType_Graph) {
-        const std::string *name = ExprNameText(stmt->stmt.Function.name);
-        if (name == nullptr) {
-          continue;
-        }
-        e.name = *name;
-        e.kind = protocol::kSymbolKindFunction;
-      } else if (stmt->type == parser::StmtType_Class) {
-        const std::string *name = ExprNameText(stmt->stmt.Class.name);
-        if (name == nullptr) {
-          continue;
-        }
-        e.name = *name;
-        e.kind = protocol::kSymbolKindClass;
-      } else if (stmt->type == parser::StmtType_Assign) {
-        const std::string *name = ExprNameText(stmt->stmt.Assign.target);
-        if (name == nullptr) {
-          continue;
-        }
-        e.name = *name;
-        e.kind = stmt->stmt.Assign.isConst ? protocol::kSymbolKindConstant : protocol::kSymbolKindVariable;
-      } else {
-        continue;
-      }
+      e.name = rec.name;
+      e.kind = rec.kind;
+      e.containerName = rec.containerName;
       e.detail = doc.path.empty() ? doc.uri : doc.path;
+      if (!doc.path.empty()) {
+        e.path = doc.path;
+        e.line = rec.nameSpan.line;
+        e.col = rec.nameSpan.col;
+        e.nameLen = rec.nameSpan.len > 0 ? rec.nameSpan.len : 1;
+      }
       documentEntries_.push_back(std::move(e));
     }
   }
@@ -251,6 +233,32 @@ std::vector<IndexEntry> WorkspaceIndex::Search(const std::string &query, size_t 
       out.push_back(e);
     }
   }
+  // Workspace file symbols: files not currently open rank last, with
+  // their real location; open documents are already listed above.
+  for (const auto &f : workspaceFiles_) {
+    if (out.size() >= cap) {
+      break;
+    }
+    if (openPaths_.find(f.path) != openPaths_.end()) {
+      continue;
+    }
+    for (const auto &rec : f.decls) {
+      if (out.size() >= cap) {
+        break;
+      }
+      if (needle.empty() || ToLower(rec.name).find(needle) != std::string::npos) {
+        IndexEntry e;
+        e.name = rec.name;
+        e.kind = rec.kind;
+        e.containerName = rec.containerName;
+        e.path = f.path;
+        e.line = rec.nameSpan.line;
+        e.col = rec.nameSpan.col;
+        e.nameLen = rec.nameSpan.len > 0 ? rec.nameSpan.len : 1;
+        out.push_back(std::move(e));
+      }
+    }
+  }
   return out;
 }
 
@@ -273,10 +281,6 @@ std::string ProbeStubDir() {
 // ---- M3 workspace file symbols ---------------------------------------------
 
 void WorkspaceIndex::RebuildWorkspace(const std::string &root) {
-  {
-    std::ofstream dbg("/tmp/alsidx.txt", std::ios::app);
-    dbg << "rebuild root=" << root << "\n";
-  }
   workspaceRoot_ = root;
   workspaceFiles_.clear();
   if (root.empty()) {
@@ -333,19 +337,10 @@ void WorkspaceIndex::RebuildWorkspace(const std::string &root) {
     }
     workspaceFiles_.push_back(std::move(fsym));
   }
-  {
-    std::ofstream dbg("/tmp/alsidx.txt", std::ios::app);
-    dbg << "rebuild done files=" << workspaceFiles_.size() << "\n";
-  }
 }
 
 std::vector<DeclLocation> WorkspaceIndex::FindDecls(const std::string &name) const {
   std::vector<DeclLocation> out;
-  {
-    std::ofstream dbg("/tmp/alsidx.txt", std::ios::app);
-    dbg << "finddecls name=" << name << " files=" << workspaceFiles_.size()
-        << " decls0=" << (workspaceFiles_.empty() ? -1 : (int)workspaceFiles_[0].decls.size()) << "\n";
-  }
   for (const auto &f : workspaceFiles_) {
     for (const auto &rec : f.decls) {
       if (rec.name == name) {

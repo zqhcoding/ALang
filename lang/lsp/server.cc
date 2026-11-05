@@ -622,28 +622,27 @@ void LspServer::HandleWorkspaceSymbol(int64_t id, const cJSON *params) {
     cJSON *item = NewObject();
     jsonrpc::AddToObject(item, "name", NewString(hit.name.c_str()));
     jsonrpc::AddToObject(item, "kind", NewInt(hit.kind));
-    // Stub knowledge has no location; only open documents carry one.
-    DocumentStore::Doc *doc = nullptr;
-    for (const auto &kv : docs_.AllDocs()) {
-      if (kv.second.analyzed && kv.second.parse.module != nullptr &&
-          (hit.detail == kv.second.path || hit.detail == kv.second.uri)) {
-        doc = docs_.Find(kv.first);
-        break;
-      }
-    }
-    if (doc != nullptr) {
-      cJSON *location = NewObject();
-      jsonrpc::AddToObject(location, "uri", NewString(doc->uri.c_str()));
-      jsonrpc::AddToObject(location, "range", protocol::MakeRange(frontend::LineTable(doc->text), 1, 0, 1, encoding_));
-      jsonrpc::AddToObject(item, "location", location);
-    } else {
-      cJSON *location = NewObject();
-      jsonrpc::AddToObject(location, "uri", NewString(""));
-      jsonrpc::AddToObject(location, "range", protocol::MakeRange(frontend::LineTable(""), 1, 0, 1, encoding_));
-      jsonrpc::AddToObject(item, "location", location);
-    }
     if (!hit.containerName.empty()) {
       jsonrpc::AddToObject(item, "containerName", NewString(hit.containerName.c_str()));
+    }
+    // Anchored entries (open documents and workspace files) carry the
+    // identifier span converted against the file text; stub knowledge
+    // has no anchor and stays name-only for the client to filter.
+    if (!hit.path.empty()) {
+      std::string text;
+      DocumentStore::Doc *doc = docs_.Find("file://" + hit.path);
+      if (doc != nullptr) {
+        text = doc->text;
+      } else {
+        std::ifstream in(hit.path, std::ios::binary);
+        if (in.is_open()) {
+          text = std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        }
+      }
+      if (!text.empty()) {
+        jsonrpc::AddToObject(item, "location",
+                             LocationJson("file://" + hit.path, text, features::Span{hit.line, hit.col, hit.nameLen}));
+      }
     }
     jsonrpc::AddToArray(out, item);
   }

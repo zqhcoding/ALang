@@ -26,6 +26,7 @@
 #define __LSP_INDEX_H__
 
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -41,6 +42,14 @@ struct IndexEntry {
   int kind = 0;  // LSP SymbolKind
   std::string containerName;
   std::string detail;  // e.g. "module json" / "intrinsic" / "string method"
+  // Workspace anchor for indexed hits: the file path with the 1-based
+  // line, 0-based byte col, and byte length of the identifier (the
+  // frontend span convention). An empty path means the entry carries no
+  // file anchor (stub knowledge) and stays name-only.
+  std::string path;
+  int line = 0;
+  int col = 0;
+  int nameLen = 1;
 };
 
 // A declaration located by the workspace file index (M3 definition/
@@ -98,6 +107,9 @@ class WorkspaceIndex {
   };
   std::string workspaceRoot_;
   std::vector<FileSymbols> workspaceFiles_;
+  // Paths of the currently open documents: their symbols rank through
+  // documentEntries_, so the workspace walk must not repeat them.
+  std::set<std::string> openPaths_;
 };
 
 // Probe the stub-manifest directory: $ALS_STUBS_DIR, then
