@@ -21,6 +21,10 @@
 #include <cstring>
 #include <vector>
 
+#if defined(_WIN32)
+#include <io.h>  // _get_osfhandle
+#endif
+
 #include "common/common.h"
 #include "cJSON.h"
 #include "lsp/features.h"
