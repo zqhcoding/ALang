@@ -1,0 +1,64 @@
+#266 — [lsp/高] didChange 保活旧 parse：Analyze 移动赋值触发 ~Parser 清池，连带释放新建 AST，索引遍历踩已释放内存（Linux 下 SIGSEGV）
+
+- **类别**: LSP 服务端 / 前端 AST 池生命周期（frontend.h 单存活契约违反）
+- **风险**: 高（真实检测器命中的堆 UAF——无 ASan 即静默 SIGSEGV；LSP 常规
+  编辑-重解析路径即可触发，Linux release 实测确定性崩溃）
+- **日期**: 2026-11-05
+- **状态**: open（红方独立复现立案；测试 tests/lsp/test_lsp_formatter.al 在
+  Linux 构建主机确定性失败，根因定位见下）
+
+## 观测行为（实测）
+
+Linux 构建主机（gcc release）跑 `tests/lsp/test_lsp_formatter.al`：
+
+- 第二个 didChange（v3）后 `publishDiagnostics` 5s 预算超时（断言在
+  lsp_client.waitNotification），后续对服务端的写报 broken pipe；
+- 探针直接取子进程退出码：**SERVER-EXIT: 139（SIGSEGV）**，且第三个
+  didChange 后 6s 内客户端零消息；
+- ASan（-A 构建）3/3 确定性命中：
+
+```
+ERROR: AddressSanitizer: heap-use-after-free ... READ of size 4
+  #0 lang::lsp::CollectModuleSymbolRecords(...) lang/lsp/features/symbols.cc:223
+  #1 lang::lsp::WorkspaceIndex::RebuildOpenDocuments(...) lang/lsp/index.cc:198
+  #2 lang::lsp::LspServer::FlushDueDiagnostics() lang/lsp/server.cc:151
+freed by:
+  lang::parser::ClearStmtPool() lang/c/parser/ast_node.cc:261
+  <- lang::parser::Parser::~Parser() lang/c/parser/parser.cc:48
+  <- ParseOutcome::operator=(ParseOutcome&&) lang/lsp/frontend.h:42
+  <- lang::lsp::DocumentStore::Analyze(...) lang/lsp/document.cc:179
+previously allocated by:
+  lang::parser::NewStmt() <- MakeModuleStmt <- Parser::ParseModule（更早一次 ParseText）
+```
+
+- mac（clang release）同代码不崩——竞态窗口/分配器差异；与词法器修复无关
+  （回退 lexer 修复后同样失败）。
+
+## 根因（已定位）
+
+`DocumentStore::Change()`（document.cc）标记 `analyzed=false` 但**保留旧
+parse 存活**。`Analyze()` 的 `ReleaseParse()` 只关闭 analyzed 文档的 parse，
+该文档的旧 `ParseOutcome` 漏网；随后 `doc->parse = ParseText(...)` 的移动
+赋值在**新 parse 已从全局 AST 池分配之后**析构旧 Parser → `~Parser` 执行
+`ClearStmtPool()` → **整个 gStmtPool 连同新建 AST 一起被释放**；
+`FlushDueDiagnostics` 紧接着的 `RebuildOpenDocuments` →
+`CollectModuleSymbolRecords` 遍历该文档 `parse.module`（已释放）→ UAF。
+frontend.h 头注「同一时刻至多一个 ParseOutcome 存活」的契约被 Change() 打破。
+
+## 修复
+
+`lang/lsp/document.cc` 两处（语义：analyzed==false 的文档不得持有存活
+parse）：
+
+1. `Change()`：标记未分析的同时 `parse.Close()`（与 `Open()` 对齐）；
+2. `Analyze()`：ParseText 之前防御性 `doc->parse.Close()`，保证移动赋值
+   永远不会在新 parse 分配后触发清池析构。
+
+## 复现命令
+
+```
+output/bin/al tests/lsp/test_lsp_formatter.al        # 修复前 Linux 确定性超时+服务端 SIGSEGV
+output/bin/al tests/lsp/test_lsp_change_reparse_pool_lifetime.al
+# 修复前：Linux rc=1（publishDiagnostics 超时 / SERVER-EXIT 139）
+# 修复后：rc=0，"PASS: lsp change reparse pool lifetime"（全平台）
+```

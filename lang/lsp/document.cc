@@ -129,6 +129,12 @@ DocumentStore::Doc *DocumentStore::Change(const std::string &uri, int64_t versio
   }
   it->second.version = version;
   it->second.text = std::move(text);
+  // Drop the stale parse NOW: Analyze() only closes parses of docs marked
+  // analyzed, so an un-analyzed doc carrying a live ParseOutcome would
+  // survive ReleaseParse() and its Parser dtor (ClearStmtPool) would then
+  // fire during the move-assign in Analyze -- after the fresh parse has
+  // already allocated from the shared AST pools, freeing it too.
+  it->second.parse.Close();
   it->second.analyzed = false;
   it->second.diagPending = true;
   it->second.lastChangeMs =
@@ -174,6 +180,10 @@ DocumentStore::Doc *DocumentStore::Analyze(Doc *doc) {
   if (doc == nullptr) {
     return nullptr;
   }
+  // Invariant: an un-analyzed doc must never carry a live parse (see
+  // Change()); close defensively before the new parse so the move-assign
+  // below can never run a pool-clearing ~Parser over fresh AST nodes.
+  doc->parse.Close();
   ReleaseParse();
   doc->parse = frontend::ParseText(doc->text, doc->path.empty() ? doc->uri : doc->path,
                                    frontend::ParseOptions{/*recovery=*/true, /*semantic=*/false});
