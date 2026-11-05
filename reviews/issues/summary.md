@@ -594,3 +594,4 @@
 ### 修复批进展（2026-11-05，红方）
 
 - **#256 → tofix**（根因修正）：COROTRACE 取证推翻「丢失唤醒」初判——handoff/早到唤醒/Dekker 撕卸全程正常；真因为 `IntrinsicChannelSelect` 注册窗 `duration_cast<milliseconds>` 截断使 1ms 截止期剩余 0.x ms 误判过期 → 即时超时忙旋（trace：12000 次迭代 9992 次走 `sel-regwin-expiry remainUs=999`，sel-park 计数 0）→ 消费者提前退场 → 发送者楔死满信道。修复：精确剩余判定 + 定时器 ceil 取整（channel.cc）；waitAny/waitAll 同族截断一并修正（drive.cc）；wg 为有意相反取舍不动。守卫 `test_co_channel_select_timeout_uaf.al` standalone **5/5 转绿**、stats 自洽（polls=2000=发送全量）；coroutine **174/174×4 轮**（跨轮不一致消除）、gc+pty 75/75×2；SPEC 14_coroutine 通道/sync 六件 rc=0。见 `tofix_issue_256.md`。
+- **#257 → tofix**：`GcUnrefImpl` 候选捕获（screen/flag/pin/入队）从递减后移到递减前——本线程持引用期间对象不可被并发释放，TSan 两形态（shape 读 × destroy 写、原子 RMW × slab free）结构性消除；`flag⇒pin` 不变量保 floor 分支安全，`rcBefore==1` 快速路径与无环跳过优化不受影响。TSan 守卫 ×8 全 rc=0 零报告（前 4/4 rc=139）+ 五点 M:N 抽测零报告；release gc+coroutine 222/222×2、mem_suite 29/29。见 `tofix_issue_257.md`。

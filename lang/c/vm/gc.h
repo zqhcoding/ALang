@@ -1663,9 +1663,11 @@ class GcCollector {
   // releases the birth pin's refcount unit in one critical section. Public
   // so the free-function hot path (GcReleaseNewbornPin) can reach it.
   void ReleaseNewbornPin(GcHeader *h);
-  // Cycle-candidate capture (purple buffer): called from GcUnrefImpl on
-  // every surviving decrement (rc 2->1 and beyond). Thread-local batches
-  // splice into the global deque; volume past the cap requests a round.
+  // Cycle-candidate capture (purple buffer): called from GcUnrefImpl BEFORE
+  // the decrement, while the caller still holds the reference it is about to
+  // release - the screen, flag, pin and enqueue cannot race a concurrent
+  // destroy/free of the object. Thread-local batches splice into the global
+  // deque; volume past the cap requests a round.
   void BufferCandidate(GcHeader *h);
   // Barrier prune: release birth pins of referenced newborns (reclaiming
   // referenced-then-dropped objects through the normal rc path), keep
@@ -2420,6 +2422,28 @@ inline void GcUnrefImpl(GcHeader *h, bool trackCandidate) {
     h->sweepGrace.fetch_or(kDestroyDeferredFlag, std::memory_order_relaxed);
     destroyClaimSet = true;
   }
+  // Candidate capture moved BEFORE the decrement: the shape screen, the flag
+  // RMW, the collector pin and the enqueue all touch the header while THIS
+  // unref still holds its reference, so a concurrent last-reference release
+  // can run neither the destroy cascade nor the slab free under them (the
+  // worker-frame teardown x module-mirror race read CanBeCycleMember and
+  // fetch_add'ed the flag on freed memory when the capture ran after the
+  // sub). The pre-read is informational only - the real safety comes from
+  // the pin itself: a concurrent sub that lands between the load and the
+  // pin finds a pinned (alive) object, and its floor claim consumes the pin
+  // exactly as for any other buffered candidate. A skipped capture (the
+  // load said 1) is re-evaluated by the next purple decrement - a skip is
+  // never sticky. Entries pushed before the sub are conservative for the
+  // round's snapshots (the not-yet-subtracted real reference reads as an
+  // extra external ref) and retired generation-checked as always.
+  if (trackCandidate && GcCycleModeOn() && !gc.EmbedTeardown() && !IsInterned(h) && h->type != GcType_String &&
+      h->type != GcType_Bytes &&
+      (h->sweepGrace.load(std::memory_order_relaxed) & (kBirthPinFlag | kModuleNsFlag)) == 0) {
+    const uint64_t rcBefore = h->refcount.load(std::memory_order_relaxed);
+    if (rcBefore > 1 && rcBefore < 0x000FFFFF) {
+      gc.BufferCandidate(h);
+    }
+  }
   const uint64_t prevRc = h->refcount.fetch_sub(1, std::memory_order_acq_rel);
   if (prevRc != 1 && destroyClaimSet) {
     // The speculative claim above only matters when this decrement actually
@@ -2523,18 +2547,13 @@ inline void GcUnrefImpl(GcHeader *h, bool trackCandidate) {
       return;
     }
   }
-  // Cycle-candidate capture (purple buffer): a decrement that does NOT reach
-  // zero is the classic cycle-member signal - the object's remaining refs
-  // may all sit inside a dead island. Strings/bytes cannot form cycles and
-  // interned strings never die; the collector's own pin releases skip this
-  // path via GcUnrefNoCandidate. Objects still carrying their birth pin are
-  // collector-bookkeeping, not mutator state - skip them too (the prune
-  // releases the pin with the same no-candidate unref).
-  if (trackCandidate && prevRc > 1 && !gc.EmbedTeardown() && GcCycleModeOn() && !IsInterned(h) &&
-      h->type != GcType_String && h->type != GcType_Bytes &&
-      (h->sweepGrace.load(std::memory_order_relaxed) & (kBirthPinFlag | kModuleNsFlag)) == 0 && prevRc < 0x000FFFFF) {
-    gc.BufferCandidate(h);
-  }
+  // No post-decrement capture here: the candidate capture moved above the
+  // fetch_sub (see the pre-decrement block), so no header touch survives on
+  // a decrement this thread no longer owns a reference across. The
+  // prevRc==2 floor above covers the buffered case exactly as before: the
+  // candidate flag implies a live collector pin, so prevRc==2 with the flag
+  // set always means "our reference plus the pin" - no concurrent
+  // destroyer can exist, and the claim CAS consumes the pin's unit.
 }
 
 inline void GcUnref(GcHeader *h) { GcUnrefImpl(h, true); }

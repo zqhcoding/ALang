@@ -345,11 +345,14 @@ void GcCollector::RequestDeferredPressureRound() {
 // decrement - a skip is never sticky (the candidate flag stays clear, so a
 // later purple decrement re-attempts), and the decision that matters for
 // island detection is the one at each object's final external drop, which
-// re-evaluates then. Residual race note: the plain-field reads (attrs size,
-// intMode) are not atomics; a concurrent container mutation on the SAME
-// object from another thread is cross-coroutine aliasing that SPEC 13.5
-// already puts on the user, and the worst case is a delayed (one-decision)
-// candidacy, never a missed final-drop evaluation on a quiesced shape.
+// re-evaluates then. Lifetime note: the capture runs BEFORE the caller's
+// decrement (the caller still holds the reference it is releasing), so a
+// concurrent last-reference release can never free or slab-reuse the object
+// under these reads - the only remaining concurrent-shape hazard is a
+// content mutation of the SAME object from another thread, which is
+// cross-coroutine aliasing that SPEC 13.5 already puts on the user, and the
+// worst case is a delayed (one-decision) candidacy, never a missed
+// final-drop evaluation on a quiesced shape.
 static bool CanBeCycleMember(const GcHeader *h) {
   switch (h->type) {
     case GcType_List: {
@@ -395,8 +398,11 @@ void GcCollector::BufferCandidate(GcHeader *h) {
   // claim CAS on the refcount word itself: a pre value of 0 means the claim
   // won and the destroy is in flight - do not enqueue (a plain GcRef here
   // both revived dying objects and handed the round entries whose pins were
-  // not real units, the premature-free family). The capture path never sees
-  // birth-pinned newborns, so no first-reference trade can hide in this add.
+  // not real units, the premature-free family). The capture runs while the
+  // caller still holds the reference it is releasing, so the add observes a
+  // nonzero count by construction (the 0 check stays as defense in depth),
+  // and birth-pinned newborns never reach this path, so no first-reference
+  // trade can hide in this add.
   if (h->refcount.fetch_add(1, std::memory_order_acq_rel) == 0) {
     return;
   }
