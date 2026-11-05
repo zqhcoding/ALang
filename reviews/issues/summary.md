@@ -606,3 +606,4 @@
 - **#263 立案（中）**：Windows 事件循环定时器粒度 ~15.6ms——1ms select/sleep 探针 w2 15.9ms/次 vs mac 1.26ms/次；#256 修复让 1ms park 真实化后三测试预算爆（uaf 120s wait 超时 / forin 72.4s>30 / lmrp 99.5s>90）。测试计数按跨平台真实 park 成本重标定（uaf pollN 12000→2500、timerN 800→400；forin 每轮 park 量 600→180、断言同步；lmrp rounds 400/300→260/200），覆盖形态不变；粒度修复方向入单（timeBeginPeriod / HIGH_RESOLUTION waitable timer）。
 - **#264 立案（中，预期红）**：wait_chain_native_stack w2 单 worker 确定性 AV（4/4 rc=0xC0000005 空输出）；bisect：1d2e3708 与 c00a89af 均 4/4 AV、mac ×3 绿、并行轮全绿——早于本批全部提交，挂 w2 预期红，跟进方向入单。
 - mutex_atomic_contract stress 偶发红：w2 单跑 stress 环境 ×3 rc=0——套件轮时序抖动，非确定性，续观。
+- **#265 立案（中，预期红守卫）**：parser——dict 字面量键值冒号后换行（`{"k":\n "v"}`）解析状态错乱，报 `can not handle token: [Separator: }]` 指向收口 `}`（逗号后换行正常、`[]` 后换行正常，仅 `{}` 冒号后位置失守）；守卫 tests/parser/test_dict_newline_after_colon.al 挂 .expected 入库，修复后删 expected 转正；详见 issue_265。
