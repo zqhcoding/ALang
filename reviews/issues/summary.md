@@ -590,3 +590,7 @@
 - **远端门禁**：ub 双轮 1251/1254（3 失败 = #259 预期红 + #256 预期红 + **#260 新发现**）；w2 矩阵（3 轮）进行中。
 - **#260 立案（致命）**：ub 门禁甄别出 jit/test_str_subscript_trace.al x86-64 侧静默错值（sumZ=41/4000，else 嵌套相等比较误编译），解释器与 arm64 双对照正确——详见 issue_260。
 - **上游并批补验**：9e260233/76a7f54e（logging 控制台 sink stderr 默认 + API 重排）——logging 类目本机直跑全绿；770a61de（#259 预期红守卫）本机 rc=139 复现一致；#259 工单（红方 7747d43b）已吸收蓝军独立复现证据（03:39Z 直跑 + 0xfff2... HandleListMethod 面）。
+
+### 修复批进展（2026-11-05，红方）
+
+- **#256 → tofix**（根因修正）：COROTRACE 取证推翻「丢失唤醒」初判——handoff/早到唤醒/Dekker 撕卸全程正常；真因为 `IntrinsicChannelSelect` 注册窗 `duration_cast<milliseconds>` 截断使 1ms 截止期剩余 0.x ms 误判过期 → 即时超时忙旋（trace：12000 次迭代 9992 次走 `sel-regwin-expiry remainUs=999`，sel-park 计数 0）→ 消费者提前退场 → 发送者楔死满信道。修复：精确剩余判定 + 定时器 ceil 取整（channel.cc）；waitAny/waitAll 同族截断一并修正（drive.cc）；wg 为有意相反取舍不动。守卫 `test_co_channel_select_timeout_uaf.al` standalone **5/5 转绿**、stats 自洽（polls=2000=发送全量）；coroutine **174/174×4 轮**（跨轮不一致消除）、gc+pty 75/75×2；SPEC 14_coroutine 通道/sync 六件 rc=0。见 `tofix_issue_256.md`。

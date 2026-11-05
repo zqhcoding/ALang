@@ -26,13 +26,15 @@
 # run -- timeout timers and channel wakes must never touch freed select
 # state, regardless of scheduling pressure.
 #
-# TODO: mismatch - currently RED (issue_256, 2026-11-03): on the idle
-# release build the busB sender parks forever on a lost send-park wakeup
-# while the PollLoop burns its budget on empty 1ms polls; the watchdog
-# aborts the quiescent pump at 30s (with AL_VM_WATCHDOG=off the script
-# instead ends in a graceful f2.wait TimeoutError). Root cause
-# investigation filed under reviews/issues/issue_256_*; expected green
-# once the wake-delivery fix lands.
+# History: introduced 2026-10-01 for the ChannelSelectTimerCb UAF family;
+# on 2026-11-03 it exposed a second defect (issue_256): the select park's
+# register-window deadline check truncated a sub-millisecond remainder to
+# 0ms and returned an instant timeout, so 1ms-timeout select loops
+# busy-spun through their whole iteration budget without parking, consumers
+# exited early, and a flood sender wedged forever on the full channel
+# (standalone 5/5, 30s quiescent-pump watchdog abort). Fixed by exact
+# sub-millisecond expiry plus ceil-rounded timer arming; green on every run
+# since (standalone 5/5, stats polls == flood count).
 
 import time
 import os

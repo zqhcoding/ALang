@@ -849,6 +849,11 @@ Slot VM::IntrinsicChannelSelect(const SlotArgsView &args) {
         w.consumed = true;
         ChannelUnpin(value);
         if (w.hf != nullptr) {
+          if (CoroTraceEnabled()) {
+            std::fprintf(stderr, "[COROTRACE] ch-sel-handoff self=%p sid=%llu -> sender=%p wid=%llu\n", (void *)self,
+                         (unsigned long long)(self != nullptr ? self->logCoroId : 0), (void *)w.hf,
+                         (unsigned long long)w.hf->logCoroId);
+          }
           CoroUnblock(w.hf, nullptr);
         }
         return value;
@@ -1256,14 +1261,27 @@ Slot VM::IntrinsicChannelSelect(const SlotArgsView &args) {
     return round;
   }
   if (eventLoop_ != nullptr && hasDeadline) {
-    const auto remainingMs =
-      std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()).count();
-    if (remainingMs <= 0) {
+    // Exact sub-millisecond expiry test: truncating the remainder to whole
+    // milliseconds read a 999us remainder as "0ms remaining" and turned the
+    // park into an instant timeout return - a 1ms-timeout select busy-spun
+    // through its caller's whole iteration budget without ever arming a
+    // timer or parking (the quiescent-pump wedge: the sender stayed parked
+    // on a full channel after every consumer exited its loop).
+    const auto remaining = deadline - std::chrono::steady_clock::now();
+    if (remaining <= std::chrono::steady_clock::duration::zero()) {
       // The deadline expired between the expiry check and the park.
       teardownState();
       return returnPair(-1, Slot::Void());
     }
-    uint64_t delayMs = static_cast<uint64_t>(remainingMs);
+    // Round the timer delay UP to a whole millisecond (min 1): the timer
+    // must never fire before the deadline, and a sub-millisecond remainder
+    // still arms a real timer - the resume path re-checks the deadline
+    // exactly, so an overshoot converges on the timeout return.
+    const auto remainUs = std::chrono::duration_cast<std::chrono::microseconds>(remaining).count();
+    uint64_t delayMs = static_cast<uint64_t>((remainUs + 999) / 1000);
+    if (delayMs < 1) {
+      delayMs = 1;
+    }
     if (delayMs > 0x7FFFFFFF) {
       // ~24.8 days: any legitimate select deadline fits the event loop's
       // 32-bit millisecond timers.

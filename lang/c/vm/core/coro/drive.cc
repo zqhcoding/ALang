@@ -478,20 +478,24 @@ Slot VM::MultiTargetWorkerWait(MultiWaitMode mode, const std::vector<HeapFrame *
     }
     // Arm the deadline timer BEFORE the park: the wake may arrive the
     // instant WAITING publishes, and a timer armed after a missed wake
-    // would strand the waiter. Floor at 1ms - a sub-millisecond remainder
-    // would truncate to 0 and arm nothing.
+    // would strand the waiter. Expiry is an exact sub-millisecond test -
+    // truncating the remainder to whole milliseconds threw a spurious
+    // timeout while up to 999us of the caller's budget remained. The timer
+    // delay rounds UP to a whole millisecond (min 1): it must never fire
+    // before the deadline, and the re-dispatched wait re-checks the
+    // deadline exactly, so an overshoot converges on the timeout throw.
     if (hasDeadline && eventLoop_ != nullptr) {
-      auto remainingMs =
-        std::chrono::duration_cast<std::chrono::milliseconds>(deadlineLocal - std::chrono::steady_clock::now()).count();
-      if (remainingMs <= 0) {
+      const auto remaining = deadlineLocal - std::chrono::steady_clock::now();
+      if (remaining <= std::chrono::steady_clock::duration::zero()) {
         deregisterAll();
         disposeState();
         throw TimeoutError(isAny ? "waitAny timed out" : "waitAll timed out", GetCurrentFileName(), GetCurrentLineno(),
                            GetCurrentColStart(), GetCurrentColLen());
       }
+      const auto remainUs = std::chrono::duration_cast<std::chrono::microseconds>(remaining).count();
+      const auto delayMs = std::max<int64_t>((remainUs + 999) / 1000, 1);
       auto *st = static_cast<WaitAnyParkState *>(self->waitAnyState);
-      st->timer =
-        LangEventLoopAddTimer(eventLoop_, static_cast<uint32_t>(std::max<int64_t>(remainingMs, 1)), WaitAnyTimerCb, st);
+      st->timer = LangEventLoopAddTimer(eventLoop_, static_cast<uint32_t>(delayMs), WaitAnyTimerCb, st);
     }
     MnParkForResult(self);
   }
