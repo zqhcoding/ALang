@@ -168,9 +168,19 @@ void GcCollector::CycleRound() {
   std::vector<CandidateEntry> snapshot;
   {
     std::lock_guard<std::mutex> lock(candidateMutex_);
-    snapshot.assign(candidateDeque_.begin(), candidateDeque_.end());
-    candidateDeque_.clear();
-    candidatePending_.store(0, std::memory_order_relaxed);
+    // Slice the buffer: this round walks at most kCycleCandidateSlicePerRound
+    // candidates; the rest stay queued (pins held, flags set) and the
+    // scheduler requests paced continuation rounds for them. One ordinary
+    // container drop can purple tens of thousands of adopted members at
+    // once - an unbounded snapshot turned that into a single unbounded
+    // stop-the-world closure walk.
+    size_t take = candidateDeque_.size();
+    if (take > kCycleCandidateSlicePerRound) {
+      take = kCycleCandidateSlicePerRound;
+    }
+    snapshot.assign(candidateDeque_.begin(), candidateDeque_.begin() + static_cast<std::ptrdiff_t>(take));
+    candidateDeque_.erase(candidateDeque_.begin(), candidateDeque_.begin() + static_cast<std::ptrdiff_t>(take));
+    candidatePending_.store(candidateDeque_.size(), std::memory_order_relaxed);
   }
   const uint64_t epoch = newbornEpoch_.load(std::memory_order_relaxed);
 
@@ -272,7 +282,17 @@ void GcCollector::CycleRound() {
   std::vector<CandidateEntry> processed;
   std::unordered_set<GcHeader *> processedSet;
   processedSet.reserve(snapshot.size() + 16);
+  // Entries the visited budget cut (see the loop guard below): their pins and
+  // candidate flags are untouched, the tail requeues them for a later round.
+  std::vector<CandidateEntry> deferred;
   for (const auto &entry : snapshot) {
+    if (visitedList.size() >= kCycleVisitedBudgetPerRound) {
+      // Defensive twin of the BFS-loop budget check: with the slice cap
+      // below the budget this never fires, but the invariant must hold if
+      // the slice constant is ever raised past the budget.
+      deferred.push_back(entry);
+      continue;
+    }
     if (entry.epoch != epoch) {
       // Stale entry from before a VM teardown: its object was freed by the
       // teardown's wholesale release (pin included) - skip WITHOUT touching
@@ -334,6 +354,14 @@ void GcCollector::CycleRound() {
     // wholesale free.)
   }
   while (!pending.empty()) {
+    if (visitedList.size() >= kCycleVisitedBudgetPerRound) {
+      // Visited-budget truncation: stopping here can only UNDERCOUNT internal
+      // edges (fewer expansions = fewer counted edges), so the verdict over
+      // the visited set stays alive-biased - a doubtful island leaks to a
+      // later round, a live object is never freed. Nothing requeues: every
+      // snapshot entry was already visited in the validation pass above.
+      break;
+    }
     GcHeader *cur = pending.back();
     pending.pop_back();
     walkChildren(cur);
@@ -649,6 +677,16 @@ void GcCollector::CycleRound() {
       GcUnrefNoCandidate(h);
       roundAcc_.pinReleases += 1;
     }
+  }
+  // Requeue the budget-deferred entries at the FRONT: they are the oldest
+  // buffered candidates (FIFO across rounds). Their pins and candidate flags
+  // are untouched - the next round revalidates them exactly like any aged
+  // entry (the eager-death floor claim and the generation stamp already
+  // handle objects that die while queued).
+  if (!deferred.empty()) {
+    std::lock_guard<std::mutex> lock(candidateMutex_);
+    candidateDeque_.insert(candidateDeque_.begin(), deferred.begin(), deferred.end());
+    candidatePending_.store(candidateDeque_.size(), std::memory_order_relaxed);
   }
   roundAcc_.markMs = SteadyNowMsCycle() - scanStart;
   roundAcc_.cycleVisited = visitedCount;

@@ -396,6 +396,16 @@ struct CoroScheduler {
   // without bound (the stress_heavy FAIL_LEAK shape). Cleared when consumed
   // by a request (or the shutdown abandonment below); guarded by mu_.
   bool gcFullLatched_{false};
+  // Paced continuation: the previous round sliced the candidate buffer and
+  // left entries queued. The pending request is a backlog drain, not an
+  // event-driven one - the arrival gate holds it until kMinGcIntervalMs has
+  // elapsed since the last round, unless the backlog crossed the pressure
+  // line (drain rate outranks pacing). This keeps slice-drain rounds from
+  // running back-to-back (one long stop-the-world window); a burst that
+  // stops arriving strands nothing permanently - the shutdown drain empties
+  // the buffer before the wholesale release. Cleared when a fresh
+  // event-driven request wins. Guarded by mu_.
+  bool gcBacklogPaced_{false};
   // Collection gate: true while the last arriver is running mark+sweep.
   // Arrivals during a collection must not increment the barrier count (the
   // collector's own increment still holds it at totalWorkers_, so a plain

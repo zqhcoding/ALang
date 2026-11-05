@@ -1601,6 +1601,14 @@ class GcCollector {
     std::lock_guard<std::mutex> lock(tempRootsMutex_);
     return tempRoots_.size();
   }
+  // Whether the candidate buffer still holds queued entries (the scheduler's
+  // continuation-request gate after a sliced round). Lock-free read of the
+  // pending counter - the epilogue calls this under the scheduler mutex, so
+  // an accessor that took candidateMutex_ would be a lock-ordering hazard.
+  bool HasQueuedCandidates();
+  // Whether the queued-candidate backlog crossed kCycleBacklogPressure (the
+  // arrival gate's pacing bypass). Lock-free for the same reason.
+  bool BacklogOverPressure();
   void RemoveTempRoot(GcHeader *h) {
     if (GcCycleModeOn() && h != nullptr) {
       // No-candidate: dropping the collector's own pin is bookkeeping, not a
@@ -1908,10 +1916,36 @@ class GcCollector {
   //   wholesale (the unit dies with the object). The round subtracts the
   //   pin from the rc snapshots and releases surviving pins at the end.
   //   Overflow past the candidate cap requests a cycle round, which runs
-  //   trial deletion over the snapshot.
+  //   trial deletion over at most kCycleCandidateSlicePerRound buffered
+  //   candidates (the rest stay queued; the scheduler requests paced
+  //   continuation rounds), with the closure walk bounded by
+  //   kCycleVisitedBudgetPerRound.
   static constexpr size_t kNewbornPruneThreshold = 4096;
   // Candidate volume that requests a cycle round.
   static constexpr size_t kCandidateRoundThreshold = 4096;
+  // Per-round candidate slice: one cycle round consumes at most this many
+  // buffered candidates; the rest stay queued (pins held, flags set) for the
+  // paced continuation rounds the scheduler requests. Bounds the
+  // stop-the-world cost of a single round - one ordinary container drop can
+  // purple tens of thousands of adopted members at once, and an unbounded
+  // snapshot walks their whole closure in one parked window (seconds at
+  // editor scale).
+  static constexpr size_t kCycleCandidateSlicePerRound = 4096;
+  // Per-round visited-node budget: candidate-closure expansion stops once
+  // the round's visited set reaches this size. Truncation stays alive-biased
+  // (internal edges can only be undercounted - any referrer outside the
+  // visited set contributes external margin), so it can leak a doubtful
+  // island to a later round but never frees a live object. Entries the
+  // budget cut are requeued.
+  static constexpr size_t kCycleVisitedBudgetPerRound = 65536;
+  // Queued-candidate backlog above which a paced continuation round skips
+  // the inter-round interval: sustained purple production outrunning the
+  // paced drain rate would ratchet the pinned backlog (RSS) without bound,
+  // the same trade the retired-buffer deferredPressure bypass makes.
+  static constexpr size_t kCycleBacklogPressure = 32768;
+  static_assert(kCycleCandidateSlicePerRound <= kCycleVisitedBudgetPerRound,
+                "candidate slice must fit the visited budget or every round "
+                "truncates its own entries");
   // Data-child release batch flush (see DeferDataChildRelease).
   static constexpr size_t kDataReleaseBatchFlush = 128;
   // Registration entries carry the epoch at insert time: entries spliced

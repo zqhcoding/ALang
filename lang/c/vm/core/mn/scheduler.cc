@@ -1225,6 +1225,10 @@ void VM::MnEnterSafepointIfRequested() {
   // Bounded (kCacheHighWater per bucket), once per GC round per thread.
   GcCollector::instance().slab().VerifyThreadCaches();
   const bool isPool = E().schedWorkerId_ < 0;
+  // Clock for the paced-continuation gate below (reached only when a round
+  // is pending - the no-pending fast path above never pays for it).
+  const int64_t nowMs =
+    std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
   std::unique_lock<std::mutex> lock(sched_->mu_);
   // Shared collection body: runs the round with the quiesced-heap window.
   // Called with mu_ held and the caller's own arrival increment counted in;
@@ -1274,6 +1278,23 @@ void VM::MnEnterSafepointIfRequested() {
     lastGcCompletedMs_ =
       std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
         .count();
+    // Continuation request: a sliced cycle round left queued candidates
+    // behind. Re-arm the barrier for them, paced - the arrival gate holds
+    // this request until the inter-round interval has elapsed, unless the
+    // backlog crossed the pressure line (sustained production outrunning
+    // the paced rate - drain rate outranks pacing, the same trade the
+    // deferredPressure bypass makes). A burst that stops arriving strands
+    // nothing permanently: the shutdown drain empties the buffer before the
+    // wholesale release. A fresh event-driven request that raced this
+    // epilogue is left alone (it wins as-is); drain-only rounds never
+    // touch the candidate buffer.
+    if (!drainOnly && !sched_->shutdown_ && GcCollector::CycleModeOn() && !sched_->gcRequested_ &&
+        GcCollector::instance().HasQueuedCandidates()) {
+      sched_->gcRequested_ = true;
+      sched_->gcDrainOnly_ = false;
+      sched_->gcBacklogPaced_ = true;
+      sched_->gcPendingFlag_.store(true, std::memory_order_release);
+    }
     // Release only the collector's own increment: every barrier waiter
     // still owes one decrement when it wakes (its re-arrive loop keeps
     // that balanced). Resetting the count here went NEGATIVE with the
@@ -1296,6 +1317,19 @@ void VM::MnEnterSafepointIfRequested() {
     }
     if (!sched_->gcRequested_) {
       return;
+    }
+    if (sched_->gcBacklogPaced_ && !isPool) {
+      // Paced continuation: hold the backlog drain until the inter-round
+      // interval has elapsed so a storm cannot turn into back-to-back
+      // rounds (one long stop-the-world window). The pressure line is the
+      // bypass: a queued backlog past it means sustained production is
+      // outrunning the paced rate, and drain rate outranks pacing (the
+      // same trade the deferredPressure bypass makes). Pool arrivals pass
+      // through: the quorum predicate counts them, and an executor that
+      // declines the gate never forms the quorum they park for.
+      if (!GcCollector::instance().BacklogOverPressure() && nowMs - lastGcCompletedMs_ < kMinGcIntervalMs) {
+        return;
+      }
     }
     if (isPool) {
       ++sched_->poolArrived_;
@@ -1477,6 +1511,9 @@ void VM::HandleGcThreshold(bool drainOnly) {
       return;
     }
     sched_->gcRequested_ = true;
+    // A fresh event-driven request is not a backlog drain: the arrival gate
+    // must not hold it behind the pacing interval.
+    sched_->gcBacklogPaced_ = false;
     // A latched full request converts any winner into a full round; the
     // latch is consumed here (a request fired under pressure carries the
     // same upgrade as a fresh full request).

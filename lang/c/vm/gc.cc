@@ -142,6 +142,12 @@ thread_local bool GcCollector::t_gcDeferred = false;
 
 bool GcCollector::GcStatsOn() { return g_gcStats.on; }
 
+bool GcCollector::HasQueuedCandidates() { return candidatePending_.load(std::memory_order_relaxed) > 0; }
+
+bool GcCollector::BacklogOverPressure() {
+  return candidatePending_.load(std::memory_order_relaxed) > kCycleBacklogPressure;
+}
+
 namespace {
 // Data-release pipeline census (AL_GC_SWEEP_DEBUG=1): the standing
 // observation window for the deferred-pin drain (the DRAIN-DEAD family) -
@@ -877,6 +883,23 @@ void GcCollector::DrainOnlyRound() {
 }
 
 void GcCollector::ReleaseAll() {
+  // Shutdown drain: a sliced round leaves queued candidates behind, and the
+  // wholesale free below would make them unrecoverable - drain the buffer to
+  // empty first. The heap is quiesced here (~VM stopped every mutator and
+  // cleared the roots), so the rounds run back-to-back without pacing while
+  // each still consumes a bounded slice; the drain terminates because every
+  // round strictly consumes the deque (entries either complete or are
+  // retired as stale - with the slice below the visited budget nothing is
+  // requeued). The root-clear cascade purples cycle members (decrement
+  // without zero), so this drain is also where the process's true reference
+  // cycles get reclaimed instead of leaking past exit; the census sees the
+  // cleared root set, which is the conservative direction (liveness falls
+  // back to the rc arithmetic the island verdict already trusts).
+  while (HasQueuedCandidates()) {
+    BeginSweep();
+    CycleRound();
+    EndSweep();
+  }
   // Retired container buffers (deferred slab frees) must land before the
   // leak gates read the allocator state at exit. Deferred data-child pin
   // releases drain here too: every object is pinned below, so the releases
