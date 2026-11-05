@@ -14,7 +14,10 @@ if(MSVC)
   # against that single instance instead of embedding its own. common_obj
   # (plain, statically linked into al.exe and the ut binaries) must NOT also
   # go into lang.dll — that would duplicate the symbols (LNK2005).
-  add_library(logger_dll_obj OBJECT logger.cc)
+  # diagnostic.cc joins logger.cc here for the same single-instance reason:
+  # parser/compiler (inside lang.dll) call RaiseFrontendFatal/RecordFrontendDiag,
+  # and the common_obj swap below would leave those unresolved on MSVC.
+  add_library(logger_dll_obj OBJECT logger.cc diagnostic.cc)
   target_compile_definitions(logger_dll_obj PRIVATE LANG_LOG_BUILDING)
   target_link_libraries(logger_dll_obj PUBLIC Threads::Threads)
   target_include_directories(logger_dll_obj PUBLIC ${PROJECT_SOURCE_DIR}/lang)
