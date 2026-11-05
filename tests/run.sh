@@ -929,7 +929,11 @@ run_test_round() {
 
     build_ut_lang_archive() {
         local srcs
-        srcs=$(find "$PROJECT_ROOT/lang" -name '*.cc' -not -path '*CMakeFiles*' -not -path '*/cli/*' -not -path '*/api/*' -not -path '*/lsp/main.cc' | sort)
+        # modules/json/cjson-src/cJSON.c joins the archive: the lang/lsp
+        # JSON-RPC layer calls the cJSON API, and without its TU every heavy
+        # UT link fails on unresolved cJSON_* symbols.
+        srcs=$(find "$PROJECT_ROOT/lang" -name '*.cc' -not -path '*CMakeFiles*' -not -path '*/cli/*' -not -path '*/api/*' -not -path '*/lsp/main.cc' | sort
+            printf '%s\n' "$PROJECT_ROOT/modules/json/cjson-src/cJSON.c")
         echo "  Building language-runtime archive for heavy UTs ..."
         local obj_dir="$SUITE_TMP_DIR/alang_ut_langobj.d"
         rm -rf "$obj_dir" "$UT_LANG_LIB"
@@ -944,7 +948,7 @@ run_test_round() {
         local src obj ok=1
         while IFS= read -r src; do
             [ -n "$src" ] || continue
-            obj="$obj_dir/$(printf '%s' "$src" | sed "s|$PROJECT_ROOT/||; s|/|__|g; s|\.cc\$|.o|")"
+            obj="$obj_dir/$(printf '%s' "$src" | sed "s|$PROJECT_ROOT/||; s|/|__|g; s|\.cc\$\|.o|; s|\.c\$\|.o|")"
             # -flto=auto (fat objects): the VM headers mark several hot
             # instruction handlers always_inline while their bodies live in
             # other TUs (fused.cc). Plain -O2 compilation of those TUs hard-errors

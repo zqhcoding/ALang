@@ -894,8 +894,12 @@ function RunTestRound {
                     $srcArgs = "`"$($srcFile.FullName)`""
                     if ($needsLangObj) {
                         # Compile every language runtime .cc into this UT binary.
+                        # cJSON.c joins them: the lang/lsp JSON-RPC layer calls the
+                        # cJSON API, and without its TU every heavy UT link fails
+                        # on unresolved cJSON_* symbols.
                         $langSrcs = Get-ChildItem -Path (Join-Path $projectRoot "lang") -Recurse -Filter "*.cc" |
                             Where-Object { $_.FullName -notmatch 'CMakeFiles|\\cli\\|\\api\\|\\lsp\\main\.cc' }
+                        $langSrcs += Get-Item (Join-Path $projectRoot "modules\json\cjson-src\cJSON.c")
                         # cl's /Fo dir mode names each .obj after the source
                         # basename, so duplicate basenames (e.g. compiler/pass/
                         # pass.cc vs ir/pass/pass.cc) silently overwrite each
