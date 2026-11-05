@@ -886,6 +886,9 @@ void GcCollector::DrainOnlyRound() {
   slab_.ReleaseTrappedPages();
   roundAcc_.totalMs = SteadyNowMs2() - roundStart;
   memdbg::RecordGcRound(roundAcc_, 0, slab_.PageCount());
+  if (GcStatsOn()) {
+    EmitStatsTrace();
+  }
 }
 
 void GcCollector::ReleaseAll() {

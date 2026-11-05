@@ -254,6 +254,22 @@ inline bool GcCycleModeOn() {
   return on;
 }
 
+// Diagnostic RC-only dry run (AL_GC_RC_ONLY=1): candidate capture is off
+// (no buffer, no collector pins) and every requested round runs as a
+// drain-only round (newborn prune + allocator drains) - trial deletion and
+// the full mark-sweep never run, so reclamation is PURE refcounting. The
+// point is leak attribution: running a real workload in this mode measures
+// exactly what a collector-free runtime would retain (rc-positive islands
+// plus the shapes only the newborn prune still saves). NOT a supported
+// mode; default off.
+inline bool GcRcOnlyOn() {
+  static const bool on = [] {
+    const char *v = std::getenv("AL_GC_RC_ONLY");
+    return v != nullptr && v[0] != '\0' && v[0] != '0';
+  }();
+  return on;
+}
+
 // Dead-object ref probe: defined after GcCollector (needs the slab). The
 // early-declared inline keeps the GcRef hot path a single cached-bool branch
 // in forensics builds and nothing in release.
@@ -2460,8 +2476,8 @@ inline void GcUnrefImpl(GcHeader *h, bool trackCandidate) {
   // never sticky. Entries pushed before the sub are conservative for the
   // round's snapshots (the not-yet-subtracted real reference reads as an
   // extra external ref) and retired generation-checked as always.
-  if (trackCandidate && GcCycleModeOn() && !gc.EmbedTeardown() && !IsInterned(h) && h->type != GcType_String &&
-      h->type != GcType_Bytes &&
+  if (trackCandidate && GcCycleModeOn() && !GcRcOnlyOn() && !gc.EmbedTeardown() && !IsInterned(h) &&
+      h->type != GcType_String && h->type != GcType_Bytes &&
       (h->sweepGrace.load(std::memory_order_relaxed) & (kBirthPinFlag | kModuleNsFlag)) == 0) {
     const uint64_t rcBefore = h->refcount.load(std::memory_order_relaxed);
     if (rcBefore > 1 && rcBefore < 0x000FFFFF) {

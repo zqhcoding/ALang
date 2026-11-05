@@ -1251,6 +1251,11 @@ void VM::MnEnterSafepointIfRequested() {
       // collections. GcMarkRoots is skipped, so no roots timing is handed
       // over.
       gc.DrainOnlyRound();
+    } else if (GcRcOnlyOn()) {
+      // RC-only dry run: the request arrives as a collect round, but the
+      // diagnostic mode downgrades it to the drain-only body - newborn
+      // prune + allocator drains run, no trial deletion, no mark-sweep.
+      gc.DrainOnlyRound();
     } else if (GcCollector::CycleModeOn()) {
       // Production cycle round: newborn prune + trial deletion over the
       // candidate buffer (gc_cycle.cc). RC is the reclamation main path;
