@@ -151,6 +151,283 @@ void LspServer::FlushDueDiagnostics() {
   }
 }
 
+// The text-document position from the request params (0-based line and
+// character in the negotiated encoding -> 1-based line, 0-based byte col
+// over the live doc text).
+bool LspServer::TextDocumentPosition(const cJSON *params, DocumentStore::Doc **doc, int *line, int *byteCol) {
+  const cJSON *td = GetObjectField(params, "textDocument");
+  const char *uri = td != nullptr ? GetStringField(td, "uri") : nullptr;
+  if (uri == nullptr) {
+    return false;
+  }
+  DocumentStore::Doc *d = AnalyzeUri(uri);
+  if (d == nullptr) {
+    return false;
+  }
+  const cJSON *position = GetObjectField(params, "position");
+  if (position == nullptr) {
+    return false;
+  }
+  int64_t ln = GetIntField(position, "line", 0);
+  int64_t ch = GetIntField(position, "character", 0);
+  frontend::LineTable lines(d->text);
+  if (ln < 0 || ln >= lines.LineCount()) {
+    return false;
+  }
+  *doc = d;
+  *line = static_cast<int>(ln) + 1;
+  *byteCol = static_cast<int>(ch);
+  return true;
+}
+
+// The location JSON for one occurrence span (negotiated encoding out).
+cJSON *LspServer::LocationJson(const std::string &uri, const std::string &text, const features::Span &sp) {
+  frontend::LineTable lines(text);
+  cJSON *loc = NewObject();
+  jsonrpc::AddToObject(loc, "uri", NewString(uri.c_str()));
+  jsonrpc::AddToObject(loc, "range", protocol::MakeRange(lines, sp.line, sp.col, sp.len, encoding_));
+  return loc;
+}
+
+void LspServer::HandleDefinition(int64_t id, const cJSON *params) {
+  DocumentStore::Doc *doc = nullptr;
+  int line = 0;
+  int byteCol = 0;
+  if (!TextDocumentPosition(params, &doc, &line, &byteCol)) {
+    Respond(id, "textDocument/definition", cJSON_CreateNull());
+    return;
+  }
+  features::Span word = WordSpanAt(frontend::LineTable(doc->text), line, byteCol);
+  std::string name;
+  if (word.len > 0) {
+    frontend::LineTable lines(doc->text);
+    name = std::string(lines.LineText(word.line - 1).substr(word.col, word.len));
+  }
+  // the declaration in the open document itself
+  std::vector<features::SymbolRecord> records;
+  CollectSymbolRecords(*doc, &records);
+  std::vector<std::string> locUris;
+  std::vector<features::Span> locSpans;
+  for (const auto &rec : records) {
+    if (rec.name == name) {
+      locUris.push_back(doc->uri);
+      locSpans.push_back(rec.nameSpan);
+      break;
+    }
+  }
+  // cross-file declarations from the workspace index (skip the same spot)
+  for (const auto &decl : index_.FindDecls(name)) {
+    bool dup = decl.path == doc->path;
+    for (size_t i = 0; i < locUris.size() && !dup; ++i) {
+      if (locUris[i] == "file://" + decl.path && locSpans[i].line == decl.line && locSpans[i].col == decl.col) {
+        dup = true;
+      }
+    }
+    if (dup || locUris.size() >= 20) {
+      continue;
+    }
+    std::string text;
+    std::ifstream in(decl.path, std::ios::binary);
+    text = std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    locUris.push_back("file://" + decl.path);
+    locSpans.push_back(features::Span{decl.line, decl.col, decl.len});
+  }
+  cJSON *arr = NewArray();
+  for (size_t i = 0; i < locUris.size(); ++i) {
+    std::string text;
+    DocumentStore::Doc *d = docs_.Find(locUris[i]);
+    if (d != nullptr) {
+      text = d->text;
+    } else {
+      std::ifstream in(locUris[i].substr(7), std::ios::binary);
+      text = std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    }
+    jsonrpc::AddToArray(arr, LocationJson(locUris[i], text, locSpans[i]));
+  }
+  Respond(id, "textDocument/definition", arr);
+  cJSON_Delete(arr);
+}
+
+void LspServer::HandleReferences(int64_t id, const cJSON *params) {
+  DocumentStore::Doc *doc = nullptr;
+  int line = 0;
+  int byteCol = 0;
+  if (!TextDocumentPosition(params, &doc, &line, &byteCol)) {
+    Respond(id, "textDocument/references", NewArray());
+    return;
+  }
+  frontend::LineTable lines(doc->text);
+  features::Span word = WordSpanAt(lines, line, byteCol);
+  cJSON *arr = NewArray();
+  if (word.len <= 0) {
+    Respond(id, "textDocument/references", arr);
+    cJSON_Delete(arr);
+    return;
+  }
+  std::string name(lines.LineText(word.line - 1).substr(word.col, word.len));
+  const cJSON *ctx = GetObjectField(params, "context");
+  bool includeDecl = true;
+  if (ctx != nullptr) {
+    includeDecl = GetIntField(ctx, "includeDeclaration", 1) != 0;
+  }
+  // occurrences across the open documents and the indexed workspace files
+  std::vector<std::string> uris;
+  std::vector<features::Span> spans;
+  for (const auto &kv : docs_.AllDocs()) {
+    auto occ = IdentifierOccurrences(kv.second.parse, name);
+    for (const auto &sp : occ) {
+      uris.push_back(kv.first);
+      spans.push_back(sp);
+    }
+  }
+  for (const auto &occ : index_.FindOccurrences(name)) {
+    bool dup = false;
+    for (size_t i = 0; i < uris.size(); ++i) {
+      if (uris[i] == "file://" + occ.path && spans[i].line == occ.line && spans[i].col == occ.col) {
+        dup = true;
+        break;
+      }
+    }
+    if (!dup) {
+      uris.push_back("file://" + occ.path);
+      spans.push_back(features::Span{occ.line, occ.col, occ.len});
+    }
+  }
+  for (size_t i = 0; i < uris.size(); ++i) {
+    bool isDecl = spans[i].line == word.line;
+    if (isDecl && !includeDecl) {
+      continue;
+    }
+    frontend::LineTable lt2("");
+    (void)lt2;
+    // the occurrence text for the encoding step: read from the file map
+    // (open docs) or lazily from disk
+    std::string text;
+    DocumentStore::Doc *d = docs_.Find(uris[i]);
+    if (d != nullptr) {
+      text = d->text;
+    } else {
+      std::ifstream in(uris[i].substr(7), std::ios::binary);
+      text = std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    }
+    cJSON *loc = LocationJson(uris[i], text, spans[i]);
+    jsonrpc::AddToArray(arr, loc);
+  }
+  Respond(id, "textDocument/references", arr);
+  cJSON_Delete(arr);
+}
+
+void LspServer::HandleDocumentHighlight(int64_t id, const cJSON *params) {
+  DocumentStore::Doc *doc = nullptr;
+  int line = 0;
+  int byteCol = 0;
+  if (!TextDocumentPosition(params, &doc, &line, &byteCol)) {
+    Respond(id, "textDocument/documentHighlight", cJSON_CreateNull());
+    return;
+  }
+  frontend::LineTable lines(doc->text);
+  features::Span word = WordSpanAt(lines, line, byteCol);
+  cJSON *arr = NewArray();
+  if (word.len > 0) {
+    std::string name(lines.LineText(word.line - 1).substr(word.col, word.len));
+    for (const auto &sp : IdentifierOccurrences(doc->parse, name)) {
+      jsonrpc::AddToArray(arr, protocol::MakeRange(lines, sp.line, sp.col, sp.len, encoding_));
+    }
+  }
+  Respond(id, "textDocument/documentHighlight", arr);
+  cJSON_Delete(arr);
+}
+
+void LspServer::HandlePrepareRename(int64_t id, const cJSON *params) {
+  DocumentStore::Doc *doc = nullptr;
+  int line = 0;
+  int byteCol = 0;
+  if (!TextDocumentPosition(params, &doc, &line, &byteCol)) {
+    Respond(id, "textDocument/prepareRename", cJSON_CreateNull());
+    return;
+  }
+  features::Span range = PrepareRenameRange(*doc, line, byteCol);
+  if (range.len <= 0) {
+    Respond(id, "textDocument/prepareRename", cJSON_CreateNull());
+    return;
+  }
+  frontend::LineTable lines(doc->text);
+  cJSON *result = NewObject();
+  jsonrpc::AddToObject(result, "range", protocol::MakeRange(lines, range.line, range.col, range.len, encoding_));
+  std::string placeholder(lines.LineText(range.line - 1).substr(range.col, range.len));
+  jsonrpc::AddToObject(result, "placeholder", NewString(placeholder.c_str()));
+  Respond(id, "textDocument/prepareRename", result);
+  cJSON_Delete(result);
+}
+
+void LspServer::HandleRename(int64_t id, const cJSON *params) {
+  const cJSON *td = GetObjectField(params, "textDocument");
+  const char *uri = td != nullptr ? GetStringField(td, "uri") : nullptr;
+  const char *newName = GetStringField(params, "newName");
+  DocumentStore::Doc *doc = nullptr;
+  int line = 0;
+  int byteCol = 0;
+  if (uri == nullptr || newName == nullptr || newName[0] == '\0' ||
+      !TextDocumentPosition(params, &doc, &line, &byteCol)) {
+    RespondError(id, kErrInternal, "rename: missing position or name");
+    return;
+  }
+  frontend::LineTable lines(doc->text);
+  features::Span word = WordSpanAt(lines, line, byteCol);
+  if (word.len <= 0) {
+    RespondError(id, kErrInternal, "rename: no symbol at position");
+    return;
+  }
+  std::string oldName(lines.LineText(word.line - 1).substr(word.col, word.len));
+  // collect the occurrences across the open docs + the workspace index
+  std::vector<std::string> uris;
+  std::vector<features::Span> spans;
+  for (const auto &kv : docs_.AllDocs()) {
+    for (const auto &sp : IdentifierOccurrences(kv.second.parse, oldName)) {
+      uris.push_back(kv.first);
+      spans.push_back(sp);
+    }
+  }
+  for (const auto &occ : index_.FindOccurrences(oldName)) {
+    bool dup = false;
+    for (size_t i = 0; i < uris.size(); ++i) {
+      if (uris[i] == "file://" + occ.path && spans[i].line == occ.line && spans[i].col == occ.col) {
+        dup = true;
+        break;
+      }
+    }
+    if (!dup) {
+      uris.push_back("file://" + occ.path);
+      spans.push_back(features::Span{occ.line, occ.col, occ.len});
+    }
+  }
+  cJSON *changes = NewObject();
+  for (size_t i = 0; i < uris.size(); ++i) {
+    std::string text;
+    DocumentStore::Doc *d = docs_.Find(uris[i]);
+    if (d != nullptr) {
+      text = d->text;
+    } else {
+      std::ifstream in(uris[i].substr(7), std::ios::binary);
+      text = std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    }
+    frontend::LineTable lt(text);
+    cJSON *edits = cJSON_GetObjectItem(changes, uris[i].c_str());
+    if (edits == nullptr || !cJSON_IsArray(edits)) {
+      edits = NewArray();
+      jsonrpc::AddToObject(changes, uris[i].c_str(), edits);
+    }
+    cJSON *edit = NewObject();
+    jsonrpc::AddToObject(edit, "range", protocol::MakeRange(lt, spans[i].line, spans[i].col, spans[i].len, encoding_));
+    jsonrpc::AddToObject(edit, "newText", NewString(newName));
+    jsonrpc::AddToArray(edits, edit);
+  }
+  cJSON *result = NewObject();
+  jsonrpc::AddToObject(result, "changes", changes);
+  Respond(id, "textDocument/rename", result);
+  cJSON_Delete(result);
+}
+
 void LspServer::HandleInitialize(int64_t id, const cJSON *params) {
   const cJSON *capabilities = GetObjectField(params, "capabilities");
   std::string encodingName;
@@ -159,6 +436,15 @@ void LspServer::HandleInitialize(int64_t id, const cJSON *params) {
   // Stub/manifest index: read-only load from the probed directory
   // (design sec.2: the server never dlopens native modules).
   index_.LoadStubs(ProbeStubDir());
+
+  // M3 workspace file index: the rootUri's path (a directory or the
+  // parent of a single-file root).
+  const char *rootUri = GetStringField(params, "rootUri");
+  if (rootUri != nullptr && std::string(rootUri).rfind("file://", 0) == 0) {
+    std::string rootPath = rootUri;
+    rootPath.erase(0, 7);
+    index_.RebuildWorkspace(rootPath);
+  }
 
   cJSON *result = protocol::MakeInitializeResult(serverName_, serverVersion_, encoding_, encodingName);
   Respond(id, "initialize", result);
@@ -429,6 +715,26 @@ int LspServer::HandleMessage(const char *method, bool hasId, int64_t id, const c
   }
   if (m == "workspace/symbol" && hasId) {
     HandleWorkspaceSymbol(id, params);
+    return -1;
+  }
+  if (m == "textDocument/definition" && hasId) {
+    HandleDefinition(id, params);
+    return -1;
+  }
+  if (m == "textDocument/references" && hasId) {
+    HandleReferences(id, params);
+    return -1;
+  }
+  if (m == "textDocument/documentHighlight" && hasId) {
+    HandleDocumentHighlight(id, params);
+    return -1;
+  }
+  if (m == "textDocument/prepareRename" && hasId) {
+    HandlePrepareRename(id, params);
+    return -1;
+  }
+  if (m == "textDocument/rename" && hasId) {
+    HandleRename(id, params);
     return -1;
   }
   // $/cancelRequest and other client-only notifications: ignore silently.

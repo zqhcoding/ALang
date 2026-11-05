@@ -25,11 +25,13 @@
 #ifndef __LSP_INDEX_H__
 #define __LSP_INDEX_H__
 
+#include <map>
 #include <string>
 #include <vector>
 
 #include "cJSON.h"
 #include "lsp/document.h"
+#include "lsp/features/feature_utils.h"
 
 namespace lang {
 namespace lsp {
@@ -39,6 +41,18 @@ struct IndexEntry {
   int kind = 0;  // LSP SymbolKind
   std::string containerName;
   std::string detail;  // e.g. "module json" / "intrinsic" / "string method"
+};
+
+// A declaration located by the workspace file index (M3 definition/
+// rename): the file path plus the identifier span (frontend convention:
+// 1-based line, 0-based byte col).
+struct DeclLocation {
+  std::string path;
+  std::string name;
+  int kind = 0;
+  int line = 1;
+  int col = 0;
+  int len = 1;
 };
 
 class WorkspaceIndex {
@@ -57,9 +71,33 @@ class WorkspaceIndex {
 
   size_t stubEntryCount() const { return stubEntries_.size(); }
 
+  // M3 workspace file symbols: parse every .al file under root (bounded:
+  // 500 files, hidden dirs skipped), collect decl records and per-file
+  // identifier occurrences. Re-runs replace the previous snapshot.
+  void RebuildWorkspace(const std::string &root);
+
+  // The workspace root handed to RebuildWorkspace ("" = never built).
+  const std::string &workspaceRoot() const { return workspaceRoot_; }
+
+  // The declarations of `name` across the indexed workspace files.
+  std::vector<DeclLocation> FindDecls(const std::string &name) const;
+
+  // The identifier occurrences of `name` across the indexed files. The
+  // occurrence spans are (1-based line, 0-based byte col, byte len).
+  std::vector<DeclLocation> FindOccurrences(const std::string &name) const;
+
  private:
   std::vector<IndexEntry> stubEntries_;
   std::vector<IndexEntry> documentEntries_;
+
+  // Per indexed file: declarations and identifier occurrences.
+  struct FileSymbols {
+    std::string path;
+    std::vector<features::SymbolRecord> decls;
+    std::map<std::string, std::vector<features::Span>> occurrences;
+  };
+  std::string workspaceRoot_;
+  std::vector<FileSymbols> workspaceFiles_;
 };
 
 // Probe the stub-manifest directory: $ALS_STUBS_DIR, then

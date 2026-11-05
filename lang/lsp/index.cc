@@ -25,6 +25,8 @@
 
 #include "lsp/jsonrpc.h"
 #include "lsp/protocol.h"
+#include "lsp/frontend.h"
+#include "lsp/features.h"
 #include "parser/ast_node.h"
 
 namespace fs = std::filesystem;
@@ -266,6 +268,106 @@ std::string ProbeStubDir() {
     }
   }
   return "";
+}
+
+// ---- M3 workspace file symbols ---------------------------------------------
+
+void WorkspaceIndex::RebuildWorkspace(const std::string &root) {
+  {
+    std::ofstream dbg("/tmp/alsidx.txt", std::ios::app);
+    dbg << "rebuild root=" << root << "\n";
+  }
+  workspaceRoot_ = root;
+  workspaceFiles_.clear();
+  if (root.empty()) {
+    return;
+  }
+  // bounded walk: 500 .al files, depth 10, hidden dirs skipped
+  std::vector<std::string> files;
+  std::vector<std::string> stack = {root};
+  size_t scanned = 0;
+  while (!stack.empty() && files.size() < 500 && scanned < 2000) {
+    std::string d = stack.back();
+    stack.pop_back();
+    scanned += 1;
+    std::error_code ec;
+    for (const auto &entry : fs::directory_iterator(d, ec)) {
+      if (ec) {
+        break;
+      }
+      std::string name = entry.path().filename().string();
+      if (!name.empty() && name[0] == '.') {
+        continue;
+      }
+      if (entry.is_directory()) {
+        if (files.size() + stack.size() < 500) {
+          stack.push_back(entry.path().string());
+        }
+        continue;
+      }
+      if (name.size() > 3 && name.substr(name.size() - 3) == ".al") {
+        files.push_back(entry.path().string());
+      }
+    }
+  }
+  std::sort(files.begin(), files.end());
+  for (const auto &path : files) {
+    frontend::ParseOutcome parsed = frontend::ParseFile(path);
+    if (parsed.module == nullptr) {
+      continue;
+    }
+    FileSymbols fsym;
+    fsym.path = path;
+    std::vector<features::SymbolRecord> records;
+    CollectModuleSymbolRecords(parsed.module, &records);
+    fsym.decls = std::move(records);
+    // identifier occurrence map over the token stream
+    if (parsed.tokens != nullptr) {
+      for (const auto &tok : *parsed.tokens) {
+        if (tok.type != lexer::TokenType_Identifier || tok.name.empty()) {
+          continue;
+        }
+        features::Span sp = features::NodeSpan(tok.lineStart, tok.columnStart, tok.columnEnd);
+        fsym.occurrences[tok.name].push_back(sp);
+      }
+    }
+    workspaceFiles_.push_back(std::move(fsym));
+  }
+  {
+    std::ofstream dbg("/tmp/alsidx.txt", std::ios::app);
+    dbg << "rebuild done files=" << workspaceFiles_.size() << "\n";
+  }
+}
+
+std::vector<DeclLocation> WorkspaceIndex::FindDecls(const std::string &name) const {
+  std::vector<DeclLocation> out;
+  {
+    std::ofstream dbg("/tmp/alsidx.txt", std::ios::app);
+    dbg << "finddecls name=" << name << " files=" << workspaceFiles_.size()
+        << " decls0=" << (workspaceFiles_.empty() ? -1 : (int)workspaceFiles_[0].decls.size()) << "\n";
+  }
+  for (const auto &f : workspaceFiles_) {
+    for (const auto &rec : f.decls) {
+      if (rec.name == name) {
+        out.push_back(DeclLocation{f.path, rec.name, rec.kind, rec.nameSpan.line, rec.nameSpan.col, rec.nameSpan.len});
+      }
+    }
+  }
+  return out;
+}
+
+std::vector<DeclLocation> WorkspaceIndex::FindOccurrences(const std::string &name) const {
+  std::vector<DeclLocation> out;
+  for (const auto &f : workspaceFiles_) {
+    auto it = f.occurrences.find(name);
+    if (it == f.occurrences.end()) {
+      continue;
+    }
+    for (const auto &sp : it->second) {
+      out.push_back(DeclLocation{f.path, name, 0, sp.line, sp.col, sp.len});
+    }
+  }
+  return out;
 }
 
 }  // namespace lsp

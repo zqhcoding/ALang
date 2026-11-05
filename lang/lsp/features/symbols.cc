@@ -43,14 +43,7 @@ using jsonrpc::NewObject;
 using jsonrpc::NewString;
 using parser::StmtConstPtr;
 
-struct SymbolRecord {
-  std::string name;
-  int kind;
-  Span span;      // full declaration
-  Span nameSpan;  // the identifier itself
-  std::string containerName;
-  const parser::StmtNode *node;  // decl with a body (function/class/graph)
-};
+using SymbolRecord = features::SymbolRecord;
 
 void CollectClassMembers(StmtConstPtr cls, const std::string &className, std::vector<SymbolRecord> *out) {
   const auto &classStmt = cls->stmt.Class;
@@ -216,6 +209,21 @@ cJSON *BuildDocumentSymbols(const DocumentStore::Doc &doc, CharEncoding enc) {
     jsonrpc::AddToArray(arr, SymbolRecordToJson(rec, lines, enc, /*hierarchical=*/true));
   }
   return arr;
+}
+
+void CollectSymbolRecords(const DocumentStore::Doc &doc, std::vector<SymbolRecord> *out) {
+  if (doc.parse.module != nullptr) {
+    CollectStatements(doc.parse.module->stmt.Module.body, doc.parse.module->stmt.Module.len, "", out);
+  }
+}
+
+// Module-level variant for callers holding a bare parse (the workspace
+// index walks files that are not open documents).
+void CollectModuleSymbolRecords(const parser::StmtNode *module, std::vector<SymbolRecord> *out) {
+  if (module == nullptr || module->type != parser::StmtType_Module) {
+    return;
+  }
+  CollectStatements(module->stmt.Module.body, module->stmt.Module.len, "", out);
 }
 
 }  // namespace lsp

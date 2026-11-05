@@ -59,6 +59,16 @@ class LspServer {
   void HandleFormatting(int64_t id, const cJSON *params);
   void HandleRangeFormatting(int64_t id, const cJSON *params);
   void HandleWorkspaceSymbol(int64_t id, const cJSON *params);
+  // The request position -> (doc, 1-based line, 0-based byte col), or
+  // null when the doc/position is out of range.
+  bool TextDocumentPosition(const cJSON *params, DocumentStore::Doc **doc, int *line, int *byteCol);
+  // The location JSON for one occurrence span (negotiated encoding out).
+  cJSON *LocationJson(const std::string &uri, const std::string &text, const features::Span &sp);
+  void HandleDefinition(int64_t id, const cJSON *params);
+  void HandleReferences(int64_t id, const cJSON *params);
+  void HandleDocumentHighlight(int64_t id, const cJSON *params);
+  void HandlePrepareRename(int64_t id, const cJSON *params);
+  void HandleRename(int64_t id, const cJSON *params);
 
   // Publish (or clear) the diagnostics of one document.
   void PublishDiagnostics(const DocumentStore::Doc &doc);

@@ -36,6 +36,7 @@
 #include "cJSON.h"
 #include "lsp/document.h"
 #include "lsp/position.h"
+#include "lsp/features/feature_utils.h"
 
 namespace lang {
 namespace lsp {
@@ -72,6 +73,27 @@ cJSON *BuildFormattingEdits(const DocumentStore::Doc &doc, frontend::CharEncodin
 // those lines reformatted.
 cJSON *BuildRangeFormattingEdits(const DocumentStore::Doc &doc, const cJSON *range, frontend::CharEncoding enc,
                                  std::string *err);
+// ---- M3 navigation/rename (features/navigation.cc) ------------------------
+
+// Flatten every declaration of the document (module-level + class members)
+// into symbol records. Used by the workspace index and the navigation
+// features.
+void CollectSymbolRecords(const DocumentStore::Doc &doc, std::vector<features::SymbolRecord> *out);
+void CollectModuleSymbolRecords(const parser::StmtNode *module, std::vector<features::SymbolRecord> *out);
+
+// The identifier word covering the position, or a zero-length span when
+// the position is not on an identifier character.
+features::Span WordSpanAt(const frontend::LineTable &lines, int line, int byteCol);
+
+// The identifier token occurrences of `name` in the parse (skips strings,
+// comments and non-identifier tokens).
+std::vector<features::Span> IdentifierOccurrences(const frontend::ParseOutcome &parse, const std::string &name);
+
+// True when the span covers (line, byteCol).
+bool SpanContainsPos(const features::Span &span, int line, int byteCol);
+
+// rename: the word range at the position when it names a known symbol.
+features::Span PrepareRenameRange(const DocumentStore::Doc &doc, int line, int byteCol);
 
 }  // namespace lsp
 }  // namespace lang
