@@ -38,6 +38,7 @@
 #define __COMMON_DIAGNOSTIC_H__
 
 #include <cstddef>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
