@@ -596,3 +596,13 @@
 - **#256 → tofix**（根因修正）：COROTRACE 取证推翻「丢失唤醒」初判——handoff/早到唤醒/Dekker 撕卸全程正常；真因为 `IntrinsicChannelSelect` 注册窗 `duration_cast<milliseconds>` 截断使 1ms 截止期剩余 0.x ms 误判过期 → 即时超时忙旋（trace：12000 次迭代 9992 次走 `sel-regwin-expiry remainUs=999`，sel-park 计数 0）→ 消费者提前退场 → 发送者楔死满信道。修复：精确剩余判定 + 定时器 ceil 取整（channel.cc）；waitAny/waitAll 同族截断一并修正（drive.cc）；wg 为有意相反取舍不动。守卫 `test_co_channel_select_timeout_uaf.al` standalone **5/5 转绿**、stats 自洽（polls=2000=发送全量）；coroutine **174/174×4 轮**（跨轮不一致消除）、gc+pty 75/75×2；SPEC 14_coroutine 通道/sync 六件 rc=0。见 `tofix_issue_256.md`。
 - **#257 → tofix**：`GcUnrefImpl` 候选捕获（screen/flag/pin/入队）从递减后移到递减前——本线程持引用期间对象不可被并发释放，TSan 两形态（shape 读 × destroy 写、原子 RMW × slab free）结构性消除；`flag⇒pin` 不变量保 floor 分支安全，`rcBefore==1` 快速路径与无环跳过优化不受影响。TSan 守卫 ×8 全 rc=0 零报告（前 4/4 rc=139）+ 五点 M:N 抽测零报告；release gc+coroutine 222/222×2、mem_suite 29/29。见 `tofix_issue_257.md`。
 - **#258 → tofix**（三族同批）：族 B `gJitLoopTickCounter` 改 lock-free 原子（JIT 发射码零改动，TSan 守卫 ×3 零报告）；族 A `Upvalue` 关闭状态机（open/closing/closed 三态 + 读者 pin + `CloseNow` 排空协议，pop/析构双关闭点统一，GC 六 tracer 读点迁移，timer 守卫 ×3 零报告）；族 C 定案「语言层不承诺跨协程无同步共享可变状态」（撕裂读可致 RC 失衡崩溃），写入 SPEC_zh/en §14.5，anonymous_forms 残余报告归因 15b 共享循环绑定（文档化 UB 预期呈现）。变基吸收上游 92b20596/757ee629 后重验：TSan M:N 抽测零报告，release jit+coroutine 239/239×2、gc+coroutine 223/223×2、mem 29/29。见 `tofix_issue_258.md`。
+
+### 上游吸收与 w2 门禁甄别（2026-11-05 下午）
+
+- **上游 GC 三笔吸收重验**（92b20596 切片限流 / 757ee629 平表+arena / e9339a7d 序数簿记——均插入式变基到 #257 之上）：语义审查与前置捕获相容（flag⇒pin 不变量、代数入场复检、GcHeader 布局不动）；release gc+coroutine 223/223×2 + mem 29/29；TSan 守卫与 M:N 抽测零报告。
+- **#258 收尾（969f0aca）**：族 B jit tick 原子化（发射码零改动）+ 族 A upvalue 关闭状态机（open/closing/closed 三态 + 读者 pin + CloseNow 排空，pop/~HeapFrame 双关闭点统一，GC 六 tracer 读点迁移）+ 族 C 定案入 SPEC（跨协程共享可变状态不承诺，双语 §14.5）。TSan introspection/timer_closure ×3 rc=0 零报告；release jit+coroutine 239/239×2。
+- **跨平台构建修复**（df12b42c diagnostic.h 缺 `<stdexcept>`，ub gcc 首曝；3590ce9e MSVC 分支 common_obj 换出 lang.dll 致诊断符号未解析，w2 LNK2001——diagnostic.cc 并入 logger_dll_obj）。
+- **远端门禁**：ub gc/re/jit/coroutine 双轮全绿 + os/logging/repl/graph 34/34×2 + mem 29/29（fetch+patch 同步至 3590ce9e）。w2 至 3590ce9e 后四轮 3 确定性预算超时 + 1 单 worker AV + 1 stress 偶发，甄别如下。
+- **#263 立案（中）**：Windows 事件循环定时器粒度 ~15.6ms——1ms select/sleep 探针 w2 15.9ms/次 vs mac 1.26ms/次；#256 修复让 1ms park 真实化后三测试预算爆（uaf 120s wait 超时 / forin 72.4s>30 / lmrp 99.5s>90）。测试计数按跨平台真实 park 成本重标定（uaf pollN 12000→2500、timerN 800→400；forin 每轮 park 量 600→180、断言同步；lmrp rounds 400/300→260/200），覆盖形态不变；粒度修复方向入单（timeBeginPeriod / HIGH_RESOLUTION waitable timer）。
+- **#264 立案（中，预期红）**：wait_chain_native_stack w2 单 worker 确定性 AV（4/4 rc=0xC0000005 空输出）；bisect：1d2e3708 与 c00a89af 均 4/4 AV、mac ×3 绿、并行轮全绿——早于本批全部提交，挂 w2 预期红，跟进方向入单。
+- mutex_atomic_contract stress 偶发红：w2 单跑 stress 环境 ×3 rc=0——套件轮时序抖动，非确定性，续观。

@@ -1,0 +1,59 @@
+#263 — [rt/Windows·中] 事件循环定时器粒度 ~15.6ms：≤15ms 的毫秒定时全部晚触发（1ms select 泵放大 16 倍墙钟）
+
+- **类别**: 运行时（Windows 事件循环定时器 / 时间语义）
+- **风险**: 中（Windows 主机所有 sub-16ms 定时语义失真——`time.sleep(0.001)`、
+  `channelSelect(_, 1)`、短超时 wait 全部按 ~15.6ms 解析；长跑泵类负载墙钟
+  放大 5-16 倍，可把套件 30s 预算压爆；语义层违反 SPEC「timeoutMs 毫秒」承诺）
+- **日期**: 2026-11-05
+- **状态**: open（红方取证立案；#256 修复在 w2 门禁上暴露）
+
+## 观测行为（实测，Windows 主机 vs macOS arm64 对照）
+
+探针（100 次 1ms 空闲 `channelSelect([[ch,"recv"]], 1)`；随后 100 次
+`time.sleep(0.001)`）：
+
+| 路径 | Windows 主机 | macOS arm64 |
+|---|---|---|
+| 100×1ms select | **1594ms（15.9ms/次）** | 126ms（1.26ms/次） |
+| 100×1ms sleep | **1593ms（15.9ms/次）** | 126ms（1.26ms/次） |
+
+select 与 sleep 同倍率失真 → 缺口在**事件循环定时器等待解析**，非 select 路径
+私有：Windows 默认系统定时器粒度 15.6ms（`GetSystemTimeAdjustment`/
+waitable timer 默认分辨率），事件循环的 1ms 定时器等待被向上取整到下一粒度
+边界。子毫秒与 1-15ms 的全部 deadline 晚触发最多 ~15ms。
+
+下游效应（w2 门禁实测，#256 修复后 1ms 超时 select 从忙旋变真 park）：
+
+- `test_co_channel_select_timeout_uaf.al`：12000 次迭代（含 ~10000 次空转
+  park）× 15.9ms ≫ 120s 等待 → `pol.wait` TimeoutError；
+- `test_co_forin_park_churn.al`：72.4s（30s 预算）；
+- `test_gc_list_method_receiver_park_churn.al`：99.5s（90s 预算）。
+  三例在快主机均绿（mac 0.03-18s），纯粒度放大，无语义失败。
+
+## 根因方向
+
+事件循环的 Windows 等待路径未提升定时器分辨率。修复方向（按代价排序）：
+
+1. `timeBeginPeriod(1)`（事件循环线程 init）/ `timeEndPeriod(1)`（shutdown）
+   —— 全局生效，进程存活期功耗略增；最简单，立即恢复毫秒语义；
+2. Win10 2004+：`CreateWaitableTimerExW` +
+   `CREATE_WAITABLE_TIMER_HIGH_RESOLUTION`（0x00000002）按需高分辨率，
+   不影响全局——需改事件循环等待句柄创建，量测后方可实施；
+3. 混合：仅当存在 ≤15ms 的活动定时器时临时提升粒度（复杂度最高，暂不推荐）。
+
+## 复现命令
+
+```bash
+# Windows 主机（<checkout> = 仓库根；macOS 对照直接跑）
+# 100 次 1ms select 空转 + 100 次 1ms sleep；Windows ≈ 1.6s/项，macOS ≈ 0.13s/项
+# 探针 8 行（channel(1) + 循环 channelSelect(_,1) / time.sleep(0.001) 计时），
+# 临时脚本不入树；本单表格即两次实测读数。
+```
+
+## 关联
+
+- #256（`4dbc2fdd` select 注册窗截断修复）——修复后 1ms park 真实化，本缺口
+  首次在套件预算层面显形；工单内的测试计数重标定随本批落地。
+- 涉及测试：`test_co_channel_select_timeout_uaf.al`、
+  `test_co_forin_park_churn.al`、`test_gc_list_method_receiver_park_churn.al`
+  （计数按跨平台真实 park 成本重标定，覆盖形态不变）。

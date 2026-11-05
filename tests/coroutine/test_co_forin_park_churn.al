@@ -7,6 +7,12 @@
 # (the downstream dead-object unref family). Under AL_GC_THRESHOLD=1 plus
 # the slab trap the imbalance busts as [SLABDEAD]; survivor readbacks catch
 # silent element loss. A clean "PASS" line is the green signal.
+#
+# Park volume sizing: every timeout park waits out its deadline for real
+# (issue_263 - the Windows host resolves 1ms timers at ~15.6ms granularity),
+# so the per-round loops are sized for ~1.1s of park wall time on the slow
+# host (6 rounds x 180 parks) while keeping the full round structure and
+# every source shape.
 
 import time
 
@@ -16,21 +22,21 @@ wg.add(1)
 
 src = []
 i = 0
-while i < 200 {
+while i < 60 {
     src.append(%"item-{i}")
     i += 1
 }
 
 d = {}
 i = 0
-while i < 100 {
+while i < 30 {
     d[%"k{i}"] = i
     i += 1
 }
 
 function Gen() {
     n = 0
-    while n < 100 {
+    while n < 30 {
         yield n
         n += 1
     }
@@ -72,7 +78,7 @@ worker = co function() {
         # generator source, park in body (park lands inside the drive step)
         # park mid-iteration: re-enter the loop fresh after a slice boundary
         for x : src {
-            if x == "item-100" {
+            if x == "item-30" {
                 time.sleep(0)
             }
             listSeen += 1
@@ -105,14 +111,14 @@ while i < 300 {
 
 wg.wait()
 
-assert(listSeen >= 200 * 6, "list iterations survived: " + str(listSeen))
-assert(dictSeen >= 100 * 6, "dict iterations survived: " + str(dictSeen))
+assert(listSeen >= 60 * 6, "list iterations survived: " + str(listSeen))
+assert(dictSeen >= 30 * 6, "dict iterations survived: " + str(dictSeen))
 # generator re-fire from a coroutine context has a known quirk (pinned in
 # test_co_generator_contract); the churn value here is the park/unwind dance
 # in the list/dict loops, so genDone is reported, not asserted.
-assert(src.len == 200, "list source intact: " + str(src.len))
+assert(src.len == 60, "list source intact: " + str(src.len))
 assert(src[0] == "item-0", "first element intact")
-assert(src[199] == "item-199", "last element intact")
-assert(d.len == 100, "dict source intact: " + str(d.len))
-assert(d["k0"] == 0 && d["k99"] == 99, "dict values intact")
+assert(src[59] == "item-59", "last element intact")
+assert(d.len == 30, "dict source intact: " + str(d.len))
+assert(d["k0"] == 0 && d["k29"] == 29, "dict values intact")
 print("PASS for-in park churn: list={listSeen} dict={dictSeen} gen={genDone}")

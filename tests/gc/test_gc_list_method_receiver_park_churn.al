@@ -161,10 +161,14 @@ function Churner(rounds) {
 }
 
 parser = ParamParser()
-rounds = 400
+# Park volume sizing (issue_263): every per-event 1ms select park waits out
+# its deadline for real, and the Windows host resolves 1ms timers at ~15.6ms
+# granularity - rounds are sized to keep the wall time inside the gc budget
+# on the slow host (260 rounds x ~16 parks ~ 66s there, seconds elsewhere).
+rounds = 260
 churnRounds = 3000
 if singleWorker {
-    rounds = 300
+    rounds = 200
     churnRounds = 2000
 }
 expected = rounds * FieldsPerRound()
