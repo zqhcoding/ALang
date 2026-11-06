@@ -87,6 +87,12 @@ cJSON *MakeInitializeResult(const std::string &serverName, const std::string &se
   AddToObject(completion, "triggerCharacters", triggers);
   AddToObject(completion, "resolveProvider", jsonrpc::NewBool(false));
   AddToObject(caps, "completionProvider", completion);
+  cJSON *signature = NewObject();
+  cJSON *sigTriggers = jsonrpc::NewArray();
+  jsonrpc::AddToArray(sigTriggers, NewString("("));
+  jsonrpc::AddToArray(sigTriggers, NewString(","));
+  AddToObject(signature, "triggerCharacters", sigTriggers);
+  AddToObject(caps, "signatureHelpProvider", signature);
   cJSON *rename = NewObject();
   AddToObject(rename, "prepareProvider", jsonrpc::NewBool(true));
   AddToObject(caps, "renameProvider", rename);

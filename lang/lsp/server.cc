@@ -441,7 +441,7 @@ void LspServer::HandleInitialize(int64_t id, const cJSON *params) {
   // (design sec.2: the server never dlopens native modules).
   index_.LoadStubs(ProbeStubDir());
 
-  // M3 workspace file index: the rootUri's path (a directory or the
+  // Workspace file index: the rootUri's path (a directory or the
   // parent of a single-file root).
   const char *rootUri = GetStringField(params, "rootUri");
   if (rootUri != nullptr && std::string(rootUri).rfind("file://", 0) == 0) {
@@ -552,6 +552,25 @@ void LspServer::HandleCompletion(int64_t id, const cJSON *params) {
   // byteCol then points one past the word tail.
   cJSON *result = BuildCompletion(*doc, line, byteCol, index_);
   Respond(id, "textDocument/completion", result);
+  cJSON_Delete(result);
+}
+
+void LspServer::HandleSignatureHelp(int64_t id, const cJSON *params) {
+  DocumentStore::Doc *doc = nullptr;
+  int line = 0;
+  int byteCol = 0;
+  if (!TextDocumentPosition(params, &doc, &line, &byteCol)) {
+    Respond(id, "textDocument/signatureHelp", cJSON_CreateNull());
+    return;
+  }
+  // TextDocumentPosition re-analyzed the doc on demand; the token walk
+  // reads the live parse without retaining AST refs.
+  cJSON *result = BuildSignatureHelp(*doc, line, byteCol, index_);
+  if (result == nullptr) {
+    Respond(id, "textDocument/signatureHelp", cJSON_CreateNull());
+    return;
+  }
+  Respond(id, "textDocument/signatureHelp", result);
   cJSON_Delete(result);
 }
 
@@ -732,6 +751,10 @@ int LspServer::HandleMessage(const char *method, bool hasId, int64_t id, const c
   }
   if (m == "textDocument/completion" && hasId) {
     HandleCompletion(id, params);
+    return -1;
+  }
+  if (m == "textDocument/signatureHelp" && hasId) {
+    HandleSignatureHelp(id, params);
     return -1;
   }
   if (m == "textDocument/documentSymbol" && hasId) {

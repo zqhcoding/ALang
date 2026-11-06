@@ -20,11 +20,13 @@
 // encoding out). Entry points take the parse outcome and document text;
 // none of them retain AST references past the call.
 //
-// M2 set: symbols.cc (documentSymbol), folding.cc (foldingRange),
-// selection.cc (selectionRange), semantic_tokens.cc (lexical
-// semanticTokens), formatting.cc (document/range formatting on top of
-// formatter.{h,cc}). Later milestones add hover/definition/references/
-// completion/signature/rename/code_actions/inlay/hierarchy here.
+// Families shipped so far: symbols.cc (documentSymbol), folding.cc
+// (foldingRange), selection.cc (selectionRange), semantic_tokens.cc
+// (lexical semanticTokens), formatting.cc (document/range formatting on
+// top of formatter.{h,cc}), navigation.cc (definition/references/
+// highlights/rename), hover.cc, completion.cc, signature.cc. The
+// remaining families (code actions, inlay hints, hierarchies) join here
+// as they land.
 
 #ifndef __LSP_FEATURES_H__
 #define __LSP_FEATURES_H__
@@ -74,7 +76,7 @@ cJSON *BuildFormattingEdits(const DocumentStore::Doc &doc, frontend::CharEncodin
 // those lines reformatted.
 cJSON *BuildRangeFormattingEdits(const DocumentStore::Doc &doc, const cJSON *range, frontend::CharEncoding enc,
                                  std::string *err);
-// ---- M3 navigation/rename (features/navigation.cc) ------------------------
+// ---- navigation/rename (features/navigation.cc) ---------------------------
 
 // Flatten every declaration of the document (module-level + class members)
 // into symbol records. Used by the workspace index and the navigation
@@ -96,7 +98,7 @@ bool SpanContainsPos(const features::Span &span, int line, int byteCol);
 // rename: the word range at the position when it names a known symbol.
 features::Span PrepareRenameRange(const DocumentStore::Doc &doc, int line, int byteCol);
 
-// ---- M4 hover (features/hover.cc) -------------------------------------------
+// ---- hover (features/hover.cc) ----------------------------------------------
 
 // The plaintext hover for the identifier at the position (1-based line,
 // 0-based byte col): the declaration form + attached `#` doc block, or
@@ -105,7 +107,7 @@ features::Span PrepareRenameRange(const DocumentStore::Doc &doc, int line, int b
 cJSON *BuildHover(const DocumentStore::Doc &doc, int line, int byteCol, const WorkspaceIndex &index,
                   frontend::CharEncoding enc);
 
-// ---- M4 completion (features/completion.cc) ---------------------------------
+// ---- completion (features/completion.cc) ------------------------------------
 
 // The completion list for the cursor context (1-based line, 0-based
 // byte col): member access, type annotations, imports, or the default
@@ -113,6 +115,15 @@ cJSON *BuildHover(const DocumentStore::Doc &doc, int line, int byteCol, const Wo
 // keywords, block snippets). Heuristic order rides sortText; the reply
 // is a CompletionList (isIncomplete false).
 cJSON *BuildCompletion(const DocumentStore::Doc &doc, int line, int byteCol, const WorkspaceIndex &index);
+
+// ---- signatureHelp (features/signature.cc) ----------------------------------
+
+// The signature help for the cursor inside a call argument list (1-based
+// line, 0-based byte col): the callee resolves through the document
+// declarations first, then the stub manifests; activeParameter follows the
+// top-level commas left of the cursor. Null when not inside a call or the
+// callee is unknown.
+cJSON *BuildSignatureHelp(const DocumentStore::Doc &doc, int line, int byteCol, const WorkspaceIndex &index);
 
 }  // namespace lsp
 }  // namespace lang
