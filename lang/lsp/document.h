@@ -82,8 +82,14 @@ class DocumentStore {
   // Read-only view of all open documents (iteration for the index).
   const std::unordered_map<std::string, Doc> &AllDocs() const { return docs_; }
 
+  // Analysis mode: Analyze() runs the semantic pass with type recording
+  // (tooling inlay hints). Its diagnostics land in a scratch sink -- the
+  // published diagnostics stay parse-level.
+  void SetAnalysis(bool on) { analysis_ = on; }
+
  private:
   std::unordered_map<std::string, Doc> docs_;
+  bool analysis_ = false;
 };
 
 }  // namespace lsp

@@ -93,6 +93,7 @@ cJSON *MakeInitializeResult(const std::string &serverName, const std::string &se
   jsonrpc::AddToArray(sigTriggers, NewString(","));
   AddToObject(signature, "triggerCharacters", sigTriggers);
   AddToObject(caps, "signatureHelpProvider", signature);
+  AddToObject(caps, "inlayHintProvider", jsonrpc::NewBool(true));
   cJSON *rename = NewObject();
   AddToObject(rename, "prepareProvider", jsonrpc::NewBool(true));
   AddToObject(caps, "renameProvider", rename);

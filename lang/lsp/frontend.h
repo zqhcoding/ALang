@@ -39,6 +39,16 @@
 namespace lang {
 namespace frontend {
 
+// One recorded initializer type from the analysis pass: the target name's
+// position (1-based line, 0-based byte cols, exclusive end) and the
+// rendered type ("int", "list[int]", ...).
+struct AnalysisType {
+  int line = 0;
+  int colStart = 0;
+  int colEnd = 0;
+  std::string type;
+};
+
 struct ParseOutcome {
   // Collected diagnostics (errors + warnings). Multiple errors appear when
   // recovery is enabled; a single one otherwise (first fatal).
@@ -54,6 +64,10 @@ struct ParseOutcome {
 
   // The text that was parsed (read from disk or provided by the caller).
   std::string source;
+
+  // Initializer types recorded by the analysis pass (ParseOptions.analysis;
+  // empty otherwise). Flat copies -- they outlive the analysis Compiler.
+  std::vector<AnalysisType> analysisTypes;
 
   // Keeps the AST and token strings alive. Destroy via Close() or
   // destruction, strictly before the next ParseText/ParseFile.
@@ -79,6 +93,11 @@ struct ParseOptions {
   // (type mismatches, arity errors, ...). Skipped when the parse has errors
   // or when the AST is null. No bytecode is emitted to disk.
   bool semantic = false;
+  // With `semantic`: record the inferred type of every unannotated
+  // name-target initializer into analysisTypes (tooling inlay hints).
+  // Analysis runs with its diagnostics in a scratch sink: published
+  // diagnostics stay parse-level.
+  bool analysis = false;
 };
 
 // Parse in-memory text. `name` labels diagnostics.

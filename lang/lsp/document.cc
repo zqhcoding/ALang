@@ -186,7 +186,8 @@ DocumentStore::Doc *DocumentStore::Analyze(Doc *doc) {
   doc->parse.Close();
   ReleaseParse();
   doc->parse = frontend::ParseText(doc->text, doc->path.empty() ? doc->uri : doc->path,
-                                   frontend::ParseOptions{/*recovery=*/true, /*semantic=*/false});
+                                   frontend::ParseOptions{/*recovery=*/true, /*semantic=*/analysis_,
+                                                          /*analysis=*/analysis_});
   doc->analyzed = true;
   return doc;
 }

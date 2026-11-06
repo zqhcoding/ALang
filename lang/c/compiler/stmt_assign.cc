@@ -53,6 +53,9 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
     std::fprintf(stderr, "[UVDBG] assign-target %s in code=%s\n",
                  stmt->stmt.Assign.target->expr.Name.identifier->c_str(), CurrentCode().name.c_str());
   }
+  // Analysis mode records the initializer's inferred type for tooling
+  // (annotated declarations are skipped -- the annotation states the type).
+  RecordInferredType(stmt->stmt.Assign.target, stmt->stmt.Assign.value, stmt->stmt.Assign.typeName != nullptr);
   // Handle target.
   const auto &target = stmt->stmt.Assign.target;
   const auto lineno = target->lineStart;
@@ -614,6 +617,17 @@ bool Compiler::CompileMultiAssign(StmtConstPtr stmt) {
   int stmtColLen = stmt->columnEnd - stmt->columnStart;
   if (stmtColLen < 1) {
     stmtColLen = 1;
+  }
+
+  // Analysis mode: a list-literal RHS with matching arity records each
+  // name target's element type.
+  if (recordTypes_ && multi.value != nullptr && multi.value->type == ExprType_List &&
+      multi.value->expr.List.len == multi.targetsLen) {
+    for (size_t i = 0; i < multi.targetsLen; ++i) {
+      if (multi.targets[i] != nullptr && multi.targets[i]->type == ExprType_Name) {
+        RecordInferredType(multi.targets[i], multi.value->expr.List.values[i], false);
+      }
+    }
   }
 
   // 1. Compile RHS (pushes list onto stack)

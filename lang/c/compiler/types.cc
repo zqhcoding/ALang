@@ -593,7 +593,57 @@ std::string ParamKindsString(const std::vector<InferredType> &params) {
   s += "]";
   return s;
 }
+
+// Rendered inferred type for diagnostics and the tooling records.
+std::string InferredTypeString(const InferredType &inferred) {
+  switch (inferred.kind) {
+    case InferredType::Int:
+      return "int";
+    case InferredType::Float:
+      return "float";
+    case InferredType::Bool:
+      return "bool";
+    case InferredType::String:
+      return "str";
+    case InferredType::Bytes:
+      return "bytes";
+    case InferredType::List: {
+      std::string s = "list";
+      if (!inferred.params.empty()) {
+        s += ParamKindsString(inferred.params);
+      }
+      return s;
+    }
+    case InferredType::Set: {
+      std::string s = "set";
+      if (!inferred.params.empty()) {
+        s += ParamKindsString(inferred.params);
+      }
+      return s;
+    }
+    case InferredType::Dict: {
+      std::string s = "dict";
+      if (!inferred.params.empty()) {
+        s += ParamKindsString(inferred.params);
+      }
+      return s;
+    }
+    default:
+      return "unknown";
+  }
+}
 }  // namespace
+
+void Compiler::RecordInferredType(const parser::ExprNode *target, ExprConstPtr value, bool annotated) {
+  if (!recordTypes_ || target == nullptr || value == nullptr || annotated) {
+    return;
+  }
+  InferredType inferred = InferTypeFromExpr(value);
+  if (inferred.kind == InferredType::Unknown) {
+    return;
+  }
+  recordedTypes_.push_back({target, InferredTypeString(inferred)});
+}
 
 void Compiler::ValidateTypeAnnotation(const std::string &varName, size_t symIndex, ExprConstPtr valueExpr,
                                       const TypeAnnotation &annotation) {
@@ -607,47 +657,7 @@ void Compiler::ValidateTypeAnnotation(const std::string &varName, size_t symInde
 
   if (!inferred.matches(annotation)) {
     std::string annStr = AnnotationTypeString(annotation);
-    // Build inferred type string
-    std::string inferredStr;
-    switch (inferred.kind) {
-      case InferredType::Int:
-        inferredStr = "int";
-        break;
-      case InferredType::Float:
-        inferredStr = "float";
-        break;
-      case InferredType::Bool:
-        inferredStr = "bool";
-        break;
-      case InferredType::String:
-        inferredStr = "str";
-        break;
-      case InferredType::Bytes:
-        inferredStr = "bytes";
-        break;
-      case InferredType::List: {
-        inferredStr = "list";
-        if (!inferred.params.empty()) {
-          inferredStr += ParamKindsString(inferred.params);
-        }
-        break;
-      }
-      case InferredType::Set:
-        inferredStr = "set";
-        if (!inferred.params.empty()) {
-          inferredStr += ParamKindsString(inferred.params);
-        }
-        break;
-      case InferredType::Dict:
-        inferredStr = "dict";
-        if (!inferred.params.empty()) {
-          inferredStr += ParamKindsString(inferred.params);
-        }
-        break;
-      default:
-        inferredStr = "unknown";
-        break;
-    }
+    std::string inferredStr = InferredTypeString(inferred);
 
     frontend::RaiseFrontendFatal(
       parser_->filename(), valueExpr->lineStart, valueExpr->columnStart, 1,

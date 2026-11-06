@@ -293,6 +293,19 @@ class Compiler {
 
   // Global bytecode cache control
   static void SetBytecodeCacheEnabled(bool enabled);
+
+  // Analysis mode (tooling): record the rendered inferred type of every
+  // name-target initializer while compiling (annotated declarations are
+  // skipped -- their annotation already states the type). Bytecode is
+  // unaffected; the CLI pipeline keeps this off.
+  void SetRecordTypes(bool on) { recordTypes_ = on; }
+
+  struct TypeRecord {
+    const parser::ExprNode *target;  // the name expression (owns line/cols)
+    std::string type;                // rendered inferred type ("int", "list[int]", ...)
+  };
+
+  const std::vector<TypeRecord> &RecordedTypes() const { return recordedTypes_; }
   // True while any module body is being compiled (InstImportModule's nested
   // Compiler::Compile). The sysmon heartbeat-stall check exempts this window:
   // a module compile is one long native region with no slice cadence checks,
@@ -960,6 +973,11 @@ class Compiler {
 
   // Type inference state
   InferredType lastInferredType_;
+
+  // Analysis-mode recording (see SetRecordTypes)
+  bool recordTypes_ = false;
+  std::vector<TypeRecord> recordedTypes_;
+  void RecordInferredType(const parser::ExprNode *target, ExprConstPtr value, bool annotated);
 
   // Helper to reset inferred type tracker
   void ResetInferredType() { lastInferredType_ = InferredType{}; }

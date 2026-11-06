@@ -16337,6 +16337,10 @@ no longer hidden by the first one.
 - Signature help: `signatureHelp` (a backward token walk locates the enclosing call --
   multi-line and nested; top-level commas pick `activeParameter`; the callee resolves
   through document declarations (fn/graph), then the stub manifests)
+- Inlay hints: `inlayHint` (the compiler's own inference records the initializer type of
+  every unannotated name-target assignment -- the same engine the annotation checks use;
+  each `": type"` hint attaches in the gap after the target name; analysis diagnostics go
+  to a scratch sink, published diagnostics stay parse-level)
 - Semantic highlighting: `semanticTokens/full` (lexical: keyword/operator/comment/string/number/type)
 - Formatting: `documentFormattingProvider`, `documentRangeFormattingProvider`
 - Position encoding: negotiated via `positionEncodings`; `utf-8` preferred

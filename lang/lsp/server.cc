@@ -92,7 +92,12 @@ bool WaitReadable(int fd, int timeoutMs) {
 }  // namespace
 
 LspServer::LspServer(const std::string &serverName, const std::string &serverVersion)
-    : serverName_(serverName), serverVersion_(serverVersion) {}
+    : serverName_(serverName), serverVersion_(serverVersion) {
+  // Tooling analysis: open documents run the semantic pass with type
+  // recording (inlay hints); its diagnostics stay out of the published
+  // diagnostics (parse-level contract).
+  docs_.SetAnalysis(true);
+}
 
 void LspServer::Respond(int64_t id, const char *method, const cJSON *result) {
   (void)method;
@@ -574,6 +579,14 @@ void LspServer::HandleSignatureHelp(int64_t id, const cJSON *params) {
   cJSON_Delete(result);
 }
 
+void LspServer::HandleInlayHint(int64_t id, const cJSON *params) {
+  const char *uri = TextDocumentUri(params);
+  DocumentStore::Doc *doc = AnalyzeUri(uri);
+  cJSON *hints = doc != nullptr ? BuildInlayHints(*doc, encoding_) : NewArray();
+  Respond(id, "textDocument/inlayHint", hints);
+  cJSON_Delete(hints);
+}
+
 void LspServer::HandleDocumentSymbol(int64_t id, const cJSON *params) {
   const char *uri = TextDocumentUri(params);
   DocumentStore::Doc *doc = AnalyzeUri(uri);
@@ -755,6 +768,10 @@ int LspServer::HandleMessage(const char *method, bool hasId, int64_t id, const c
   }
   if (m == "textDocument/signatureHelp" && hasId) {
     HandleSignatureHelp(id, params);
+    return -1;
+  }
+  if (m == "textDocument/inlayHint" && hasId) {
+    HandleInlayHint(id, params);
     return -1;
   }
   if (m == "textDocument/documentSymbol" && hasId) {

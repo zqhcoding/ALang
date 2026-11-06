@@ -125,6 +125,14 @@ cJSON *BuildCompletion(const DocumentStore::Doc &doc, int line, int byteCol, con
 // callee is unknown.
 cJSON *BuildSignatureHelp(const DocumentStore::Doc &doc, int line, int byteCol, const WorkspaceIndex &index);
 
+// ---- inlayHint (features/inlay.cc) ------------------------------------------
+
+// The analysis-pass initializer types as InlayHint[]: one ": type" hint
+// per unannotated name-target assignment, attached in the gap right
+// after the target name; positions leave in the negotiated encoding.
+// Empty array when the document was analyzed without analysis mode.
+cJSON *BuildInlayHints(const DocumentStore::Doc &doc, frontend::CharEncoding enc);
+
 }  // namespace lsp
 }  // namespace lang
 
