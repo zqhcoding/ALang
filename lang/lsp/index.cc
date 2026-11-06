@@ -379,8 +379,29 @@ void WorkspaceIndex::RebuildWorkspace(const std::string &root) {
         fsym.occurrences[tok.name].push_back(sp);
       }
     }
+    CollectHierarchyRecords(parsed.module, &fsym.hierarchy);
     workspaceFiles_.push_back(std::move(fsym));
   }
+}
+
+std::vector<IndexedNode> WorkspaceIndex::HierarchyNodes() const {
+  std::vector<IndexedNode> out;
+  for (const auto &f : workspaceFiles_) {
+    for (const auto &r : f.hierarchy) {
+      IndexedNode n;
+      n.path = f.path;
+      n.kind = r.kind;
+      n.name = r.name;
+      n.nameLine = r.nameLine;
+      n.nameCol = r.nameCol;
+      n.nameLen = r.nameLen;
+      n.firstLine = r.firstLine;
+      n.lastLine = r.lastLine;
+      n.bases = r.bases;
+      out.push_back(std::move(n));
+    }
+  }
+  return out;
 }
 
 std::vector<DeclLocation> WorkspaceIndex::FindDecls(const std::string &name) const {

@@ -69,6 +69,21 @@ struct DeclLocation {
   int len = 1;
 };
 
+// One definition recorded by the workspace index with its own row range
+// and class bases (call/type hierarchy for never-opened files resolve
+// through these; no parsing happens at request time).
+struct IndexedNode {
+  std::string path;
+  int kind = 12;
+  std::string name;
+  int nameLine = 1;
+  int nameCol = 0;
+  int nameLen = 1;
+  int firstLine = 1;
+  int lastLine = 1;
+  std::vector<std::string> bases;
+};
+
 class WorkspaceIndex {
  public:
   // Load stub manifests from `dir` (the four JSON files written by
@@ -113,15 +128,21 @@ class WorkspaceIndex {
   // occurrence spans are (1-based line, 0-based byte col, byte len).
   std::vector<DeclLocation> FindOccurrences(const std::string &name) const;
 
+  // The definitions recorded across the indexed files, for the call/type
+  // hierarchy.
+  std::vector<IndexedNode> HierarchyNodes() const;
+
  private:
   std::vector<IndexEntry> stubEntries_;
   std::vector<IndexEntry> documentEntries_;
 
-  // Per indexed file: declarations and identifier occurrences.
+  // Per indexed file: declarations, identifier occurrences and the
+  // hierarchy definition rows.
   struct FileSymbols {
     std::string path;
     std::vector<features::SymbolRecord> decls;
     std::map<std::string, std::vector<features::Span>> occurrences;
+    std::vector<features::HierarchyRecord> hierarchy;
   };
   std::string workspaceRoot_;
   std::vector<FileSymbols> workspaceFiles_;

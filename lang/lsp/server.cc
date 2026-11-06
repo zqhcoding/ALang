@@ -610,6 +610,69 @@ void LspServer::HandleCodeAction(int64_t id, const cJSON *params) {
   cJSON_Delete(out);
 }
 
+void LspServer::HandlePrepareCallHierarchy(int64_t id, const cJSON *params) {
+  const char *uri = TextDocumentUri(params);
+  DocumentStore::Doc *doc = AnalyzeUri(uri);
+  cJSON *out = NewArray();
+  if (doc != nullptr) {
+    int line = 0;
+    int byteCol = 0;
+    if (TextDocumentPosition(params, &doc, &line, &byteCol)) {
+      cJSON_Delete(out);
+      out = BuildPrepareCallHierarchy(*doc, uri != nullptr ? uri : "", line, byteCol, encoding_);
+    }
+  }
+  Respond(id, "textDocument/prepareCallHierarchy", out);
+  cJSON_Delete(out);
+}
+
+void LspServer::HandlePrepareTypeHierarchy(int64_t id, const cJSON *params) {
+  const char *uri = TextDocumentUri(params);
+  DocumentStore::Doc *doc = AnalyzeUri(uri);
+  cJSON *out = NewArray();
+  if (doc != nullptr) {
+    int line = 0;
+    int byteCol = 0;
+    if (TextDocumentPosition(params, &doc, &line, &byteCol)) {
+      cJSON_Delete(out);
+      out = BuildPrepareTypeHierarchy(*doc, uri != nullptr ? uri : "", line, byteCol, encoding_);
+    }
+  }
+  Respond(id, "textDocument/prepareTypeHierarchy", out);
+  cJSON_Delete(out);
+}
+
+// The echoed item for the follow-up hierarchy calls.
+cJSON *ItemOf(const cJSON *params) { return const_cast<cJSON *>(GetObjectField(params, "item")); }
+
+void LspServer::HandleCallHierarchyIncoming(int64_t id, const cJSON *params) {
+  cJSON *item = ItemOf(params);
+  cJSON *out = item != nullptr ? BuildIncomingCalls(docs_, index_, item, encoding_) : NewArray();
+  Respond(id, "callHierarchy/incomingCalls", out);
+  cJSON_Delete(out);
+}
+
+void LspServer::HandleCallHierarchyOutgoing(int64_t id, const cJSON *params) {
+  cJSON *item = ItemOf(params);
+  cJSON *out = item != nullptr ? BuildOutgoingCalls(docs_, index_, item, encoding_) : NewArray();
+  Respond(id, "callHierarchy/outgoingCalls", out);
+  cJSON_Delete(out);
+}
+
+void LspServer::HandleTypeHierarchySupertypes(int64_t id, const cJSON *params) {
+  cJSON *item = ItemOf(params);
+  cJSON *out = item != nullptr ? BuildSupertypes(docs_, index_, item, encoding_) : NewArray();
+  Respond(id, "typeHierarchy/supertypes", out);
+  cJSON_Delete(out);
+}
+
+void LspServer::HandleTypeHierarchySubtypes(int64_t id, const cJSON *params) {
+  cJSON *item = ItemOf(params);
+  cJSON *out = item != nullptr ? BuildSubtypes(docs_, index_, item, encoding_) : NewArray();
+  Respond(id, "typeHierarchy/subtypes", out);
+  cJSON_Delete(out);
+}
+
 void LspServer::HandleDocumentSymbol(int64_t id, const cJSON *params) {
   const char *uri = TextDocumentUri(params);
   DocumentStore::Doc *doc = AnalyzeUri(uri);
@@ -799,6 +862,30 @@ int LspServer::HandleMessage(const char *method, bool hasId, int64_t id, const c
   }
   if (m == "textDocument/codeAction" && hasId) {
     HandleCodeAction(id, params);
+    return -1;
+  }
+  if (m == "textDocument/prepareCallHierarchy" && hasId) {
+    HandlePrepareCallHierarchy(id, params);
+    return -1;
+  }
+  if (m == "callHierarchy/incomingCalls" && hasId) {
+    HandleCallHierarchyIncoming(id, params);
+    return -1;
+  }
+  if (m == "callHierarchy/outgoingCalls" && hasId) {
+    HandleCallHierarchyOutgoing(id, params);
+    return -1;
+  }
+  if (m == "textDocument/prepareTypeHierarchy" && hasId) {
+    HandlePrepareTypeHierarchy(id, params);
+    return -1;
+  }
+  if (m == "typeHierarchy/supertypes" && hasId) {
+    HandleTypeHierarchySupertypes(id, params);
+    return -1;
+  }
+  if (m == "typeHierarchy/subtypes" && hasId) {
+    HandleTypeHierarchySubtypes(id, params);
     return -1;
   }
   if (m == "textDocument/documentSymbol" && hasId) {

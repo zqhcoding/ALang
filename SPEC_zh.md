@@ -16556,6 +16556,8 @@ import config(environment="production")
 - 签名帮助：`signatureHelp`（反向 token 扫描定位包裹调用——跨行/嵌套；顶层逗号数定 `activeParameter`；callee 经文档声明（fn/graph）与桩清单两级解析）
 - 行内提示：`inlayHint`（编译器推断引擎记录未注解名称赋值的初始化器类型——与注解校验同源；每个提示 `": 类型"` 附着于目标名后间隙；分析诊断走暂存槽，发布诊断保持解析级）
 - 代码操作：`codeAction`（光标落在未注解名称赋值目标上时提供唯一 refactor 动作——标题 `Annotate 'x' as '类型'`，WorkspaceEdit 在目标名后零宽插入 `": 类型"`；注解目标与解析破损时无动作）
+- 调用层次：`prepareCallHierarchy` + `incomingCalls`/`outgoingCalls`（prepare 解析包含位置的最内层函数/方法，名称覆盖优先；incoming 由引用同源的标识符出现映射到最内层包裹函数——定义名不算调用点；outgoing 来自分析 pass 的 callee 记录，仅解析到顶层函数/图声明——方法与构造调用不解析，文档化 v1 边界；打开文档走活解析，未打开文件走索引快照，**不做临时解析**——前端 AST 池单活）
+- 类型层次：`prepareTypeHierarchy` + `supertypes`/`subtypes`（类基链跨打开文档与索引文件解析；索引在重建时收集每文件的定义行与基名快照）
 - 语义着色：`semanticTokens/full`（词法级 keyword/operator/comment/string/number + 分析级 type/function——类型注解与类名着 type，函数/方法定义名与调用 callee 着 function；内嵌于字符串字面量的记录跳过，起点重合时语义分类优先于词法关键字）
 - 格式化：`documentFormattingProvider`、`documentRangeFormattingProvider`
 - 位置编码：`positionEncodings` 协商，优先 `utf-8`（字节列直通），回退 `utf-16`

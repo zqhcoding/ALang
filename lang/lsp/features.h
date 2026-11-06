@@ -74,6 +74,24 @@ cJSON *BuildSemanticTokensLexical(const DocumentStore::Doc &doc, frontend::CharE
 cJSON *BuildCodeActions(const DocumentStore::Doc &doc, const std::string &uri, int line, int byteCol,
                         frontend::CharEncoding enc);
 
+// ---- call/type hierarchy (features/hierarchy.cc) ----------------------------
+
+// prepareCallHierarchy / prepareTypeHierarchy: the innermost function
+// (class) containing the position, preferring a node whose name span
+// covers it. Empty array when the position is outside every definition.
+cJSON *BuildPrepareCallHierarchy(DocumentStore::Doc &doc, const std::string &uri, int line, int byteCol,
+                                 frontend::CharEncoding enc);
+cJSON *BuildPrepareTypeHierarchy(DocumentStore::Doc &doc, const std::string &uri, int line, int byteCol,
+                                 frontend::CharEncoding enc);
+
+// Incoming/outgoing calls and super/subtypes for the echoed item. The
+// item resolves by its selection range against a fresh walk of the
+// target document (open parse or disk re-parse).
+cJSON *BuildIncomingCalls(DocumentStore &docs, WorkspaceIndex &index, const cJSON *item, frontend::CharEncoding enc);
+cJSON *BuildOutgoingCalls(DocumentStore &docs, WorkspaceIndex &index, const cJSON *item, frontend::CharEncoding enc);
+cJSON *BuildSupertypes(DocumentStore &docs, WorkspaceIndex &index, const cJSON *item, frontend::CharEncoding enc);
+cJSON *BuildSubtypes(DocumentStore &docs, WorkspaceIndex &index, const cJSON *item, frontend::CharEncoding enc);
+
 // ---- formatting (features/formatting.cc) ----------------------------------
 
 // Whole-document formatting: one full-range TextEdit carrying the

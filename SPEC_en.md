@@ -16344,6 +16344,17 @@ no longer hidden by the first one.
 - Code actions: `codeAction` (a cursor resting on an unannotated name-target assignment offers exactly
   one refactor action -- title `Annotate 'x' as 'type'`, a WorkspaceEdit inserting `": type"` at a
   zero-width range right after the name; annotated targets and broken parses yield no actions)
+- Call hierarchy: `prepareCallHierarchy` + `incomingCalls`/`outgoingCalls` (prepare resolves the
+  innermost function/method containing the position, name-span coverage wins; incoming maps
+  identifier occurrences -- the same machinery as references -- to the innermost enclosing function,
+  definition names never count as call sites; outgoing reads the analysis pass's callee records and
+  resolves top-level function/graph declarations only -- method and constructor calls stay
+  unresolved, a documented v1 boundary; open documents walk their live parse, never-opened files
+  resolve through the index snapshot, and NO ad-hoc re-parse happens because the frontend AST pools
+  are single-alive)
+- Type hierarchy: `prepareTypeHierarchy` + `supertypes`/`subtypes` (class base chains resolve
+  across open documents and indexed files; the index collects per-file definition rows and base
+  names at rebuild time)
 - Semantic highlighting: `semanticTokens/full` (lexical keyword/operator/comment/string/number plus analysis-pass type/function -- type annotations and class names color as type, function/method definition names and call callees color as function; records embedded inside string literals are skipped, and the semantic classification wins over the lexical keyword at coinciding starts)
 - Formatting: `documentFormattingProvider`, `documentRangeFormattingProvider`
 - Position encoding: negotiated via `positionEncodings`; `utf-8` preferred

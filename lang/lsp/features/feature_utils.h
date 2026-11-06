@@ -67,6 +67,26 @@ inline const std::string *NameOf(parser::ExprConstPtr expr) {
   return nullptr;
 }
 
+// One collected definition (functions, graphs, classes) with its own row
+// range, name span and class bases. The workspace index stores these per
+// file so hierarchy requests about never-opened files resolve without
+// parsing (the frontend AST pools are single-alive; see hierarchy.cc).
+struct HierarchyRecord {
+  int kind = 12;  // LSP SymbolKind (function/method/class)
+  std::string name;
+  int nameLine = 1;
+  int nameCol = 0;
+  int nameLen = 1;
+  int stmtCol = 0;
+  int firstLine = 1;
+  int lastLine = 1;
+  std::vector<std::string> bases;
+};
+
+// The flat definition walk of one parsed module. Shared with the
+// workspace index's per-file snapshot.
+void CollectHierarchyRecords(const parser::StmtNode *module, std::vector<HierarchyRecord> *out);
+
 }  // namespace features
 }  // namespace lsp
 }  // namespace lang
