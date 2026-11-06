@@ -69,6 +69,17 @@ struct ParseOutcome {
   // empty otherwise). Flat copies -- they outlive the analysis Compiler.
   std::vector<AnalysisType> analysisTypes;
 
+  // Semantic token records from the analysis pass (ParseOptions.analysis;
+  // empty otherwise): 1-based line, 0-based byte cols, exclusive end; kind
+  // mirrors compiler::Compiler::SemanticTokenKind (0 = type, 1 = function).
+  struct TokenRecord {
+    int line = 0;
+    int colStart = 0;
+    int colEnd = 0;
+    int kind = 0;
+  };
+  std::vector<TokenRecord> tokenRecords;
+
   // Keeps the AST and token strings alive. Destroy via Close() or
   // destruction, strictly before the next ParseText/ParseFile.
   std::unique_ptr<lexer::Lexer> lexer;

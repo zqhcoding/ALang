@@ -56,6 +56,8 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
   CHECK_IF_NULL(name->expr.Name.identifier);
   const auto className = *(name->expr.Name.identifier);
   const auto lineno = name->lineStart;
+  // Semantic token record (analysis mode): a class definition name is a type.
+  RecordToken(name->lineStart, name->columnStart, name->columnEnd, SemanticTokenKind::Type);
 
   // Determine if this is a nested class (inside another class code)
   bool isNestedClass = (CurrentCode().type == CodeClass);
@@ -531,6 +533,11 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
           continue;
         }
         size_t methodCodeIdx = mapIt->second;
+
+        // Semantic token record (analysis mode): a method definition name is
+        // a function (methods bypass CompileFunction, which records top-level
+        // and nested definitions).
+        RecordToken(methodName->lineStart, methodName->columnStart, methodName->columnEnd, SemanticTokenKind::Function);
 
         int methodColLen = methodName->columnEnd - methodName->columnStart;
         if (methodColLen < 1) {

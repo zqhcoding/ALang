@@ -306,6 +306,22 @@ class Compiler {
   };
 
   const std::vector<TypeRecord> &RecordedTypes() const { return recordedTypes_; }
+
+  // Semantic token classification (analysis mode only): positions the lexer
+  // cannot classify -- names inside type annotations, call callees, and
+  // definition names. The frontend harvests these for textDocument/
+  // semanticTokens; the CLI pipeline keeps recording off.
+  enum class SemanticTokenKind : uint8_t { Type, Function };
+  struct TokenRecord {
+    int line;      // 1-based
+    int colStart;  // 0-based byte col (parser node convention)
+    int colEnd;    // exclusive
+    SemanticTokenKind kind;
+  };
+  void RecordToken(int line, int colStart, int colEnd, SemanticTokenKind kind);
+  void RecordTypeExpr(const parser::ExprNode *typeExpr);
+  const std::vector<TokenRecord> &RecordedTokens() const { return recordedTokens_; }
+
   // True while any module body is being compiled (InstImportModule's nested
   // Compiler::Compile). The sysmon heartbeat-stall check exempts this window:
   // a module compile is one long native region with no slice cadence checks,
@@ -977,6 +993,7 @@ class Compiler {
   // Analysis-mode recording (see SetRecordTypes)
   bool recordTypes_ = false;
   std::vector<TypeRecord> recordedTypes_;
+  std::vector<TokenRecord> recordedTokens_;
   void RecordInferredType(const parser::ExprNode *target, ExprConstPtr value, bool annotated);
 
   // Helper to reset inferred type tracker

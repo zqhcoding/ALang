@@ -81,6 +81,14 @@ void RunSemanticPass(ParseOutcome &outcome, const ParseOptions &options, bool di
       at.type = rec.type;
       outcome.analysisTypes.push_back(std::move(at));
     }
+    for (const auto &rec : sema.RecordedTokens()) {
+      ParseOutcome::TokenRecord tr;
+      tr.line = rec.line;
+      tr.colStart = rec.colStart;
+      tr.colEnd = rec.colEnd;
+      tr.kind = static_cast<int>(rec.kind);
+      outcome.tokenRecords.push_back(std::move(tr));
+    }
   }
 }
 

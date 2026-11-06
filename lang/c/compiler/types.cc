@@ -275,6 +275,7 @@ bool Compiler::CompileTypeDecl(StmtConstPtr stmt) {
   bool baseLegal = true;
   std::string guide, badName;
   varType = ResolveTypeAnnotation(typeNameExpr, ann, baseLegal, guide, badName);
+  RecordTypeExpr(typeNameExpr);
   if (!baseLegal) {
     frontend::RaiseFrontendFatal(parser_->filename(), typeNameExpr->lineStart, typeNameExpr->columnStart, 1,
                                  AnnotationNameError(badName, guide));
@@ -643,6 +644,35 @@ void Compiler::RecordInferredType(const parser::ExprNode *target, ExprConstPtr v
     return;
   }
   recordedTypes_.push_back({target, InferredTypeString(inferred)});
+}
+
+void Compiler::RecordToken(int line, int colStart, int colEnd, SemanticTokenKind kind) {
+  if (!recordTypes_ || line < 1 || colStart < 0) {
+    return;
+  }
+  int len = colEnd - colStart;
+  if (len < 1) {
+    len = 1;
+  }
+  recordedTokens_.push_back(TokenRecord{line, colStart, colStart + len, kind});
+}
+
+// Records every name in an annotation tree ('int', 'list[str]',
+// 'dict[str, list[int]]') as a semantic type token. Wildcard params carry no
+// name and are skipped.
+void Compiler::RecordTypeExpr(const parser::ExprNode *typeExpr) {
+  if (!recordTypes_ || typeExpr == nullptr) {
+    return;
+  }
+  if (typeExpr->type == ExprType_Name) {
+    RecordToken(typeExpr->lineStart, typeExpr->columnStart, typeExpr->columnEnd, SemanticTokenKind::Type);
+  } else if (typeExpr->type == ExprType_TypeAnnotated) {
+    const auto &annotated = typeExpr->expr.TypeAnnotated;
+    RecordTypeExpr(annotated.baseType);
+    for (size_t i = 0; i < annotated.paramsLen; ++i) {
+      RecordTypeExpr(annotated.params[i]);
+    }
+  }
 }
 
 void Compiler::ValidateTypeAnnotation(const std::string &varName, size_t symIndex, ExprConstPtr valueExpr,

@@ -16555,7 +16555,7 @@ import config(environment="production")
 - 补全：`completion`（成员访问——import 成员/按接收者类型的内建方法/`this.` 类成员；类型注解位、import 位、默认作用域；关键字与块片段；启发式排序，上限 120 条）
 - 签名帮助：`signatureHelp`（反向 token 扫描定位包裹调用——跨行/嵌套；顶层逗号数定 `activeParameter`；callee 经文档声明（fn/graph）与桩清单两级解析）
 - 行内提示：`inlayHint`（编译器推断引擎记录未注解名称赋值的初始化器类型——与注解校验同源；每个提示 `": 类型"` 附着于目标名后间隙；分析诊断走暂存槽，发布诊断保持解析级）
-- 语义着色：`semanticTokens/full`（词法级：keyword/operator/comment/string/number/type）
+- 语义着色：`semanticTokens/full`（词法级 keyword/operator/comment/string/number + 分析级 type/function——类型注解与类名着 type，函数/方法定义名与调用 callee 着 function；内嵌于字符串字面量的记录跳过，起点重合时语义分类优先于词法关键字）
 - 格式化：`documentFormattingProvider`、`documentRangeFormattingProvider`
 - 位置编码：`positionEncodings` 协商，优先 `utf-8`（字节列直通），回退 `utf-16`
 

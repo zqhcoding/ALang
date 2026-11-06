@@ -226,6 +226,7 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
         bool baseLegal = true;
         std::string guide, badName;
         ConstType vt = ResolveTypeAnnotation(stmt->stmt.Assign.typeName, ann, baseLegal, guide, badName);
+        RecordTypeExpr(stmt->stmt.Assign.typeName);
         if (!baseLegal) {
           frontend::RaiseFrontendFatal(parser_->filename(), stmt->stmt.Assign.typeName->lineStart,
                                        stmt->stmt.Assign.typeName->columnStart, 1, AnnotationNameError(badName, guide));
@@ -381,6 +382,7 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
         bool baseLegal = true;
         std::string guide, badName;
         ConstType vt = ResolveTypeAnnotation(stmt->stmt.Assign.typeName, ann, baseLegal, guide, badName);
+        RecordTypeExpr(stmt->stmt.Assign.typeName);
         if (!baseLegal) {
           frontend::RaiseFrontendFatal(parser_->filename(), stmt->stmt.Assign.typeName->lineStart,
                                        stmt->stmt.Assign.typeName->columnStart, 1, AnnotationNameError(badName, guide));
@@ -718,6 +720,7 @@ bool Compiler::CompileMultiAssign(StmtConstPtr stmt) {
           bool baseLegal = true;
           std::string guide, badName;
           vt = ResolveTypeAnnotation(typeAnn, ann, baseLegal, guide, badName);
+          RecordTypeExpr(typeAnn);
           if (!baseLegal) {
             frontend::RaiseFrontendFatal(parser_->filename(), typeAnn->lineStart, typeAnn->columnStart, 1,
                                          AnnotationNameError(badName, guide));
@@ -1352,6 +1355,11 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
     funcColStart = stmt->columnStart;
     funcColEnd = stmt->columnEnd;
   }
+  // Semantic token record (analysis mode): a named function definition
+  // classifies its name as a function.
+  if (!isAnonymous) {
+    RecordToken(name->lineStart, name->columnStart, name->columnEnd, SemanticTokenKind::Function);
+  }
 
   // Determine if this is a nested function (inside another function/class)
   bool isNestedFunction =
@@ -1497,6 +1505,7 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
 
   // Return type annotation.
   if (funcStmt.returnType != nullptr) {
+    RecordTypeExpr(funcStmt.returnType);
     if (funcStmt.returnType->type == ExprType_Name && funcStmt.returnType->expr.Name.identifier != nullptr) {
       funcCode->returnType = *funcStmt.returnType->expr.Name.identifier;
       std::string canonical, guide;

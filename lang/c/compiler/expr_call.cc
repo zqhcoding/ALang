@@ -54,6 +54,19 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
   // for function name.
   const auto &funcNameExpr = expr->expr.Call.function;
 
+  // Semantic token record (analysis mode): the callee of a call is a
+  // function/method/constructor reference no matter which resolution path
+  // runs below. Only the leaf name is recorded; the namespace/class qualifier
+  // of an attribute callee stays unclassified.
+  if (funcNameExpr->type == ExprType_Name) {
+    RecordToken(funcNameExpr->lineStart, funcNameExpr->columnStart, funcNameExpr->columnEnd,
+                SemanticTokenKind::Function);
+  } else if (funcNameExpr->type == ExprType_Attribute &&
+             funcNameExpr->expr.Attribute.attribute->type == ExprType_Name) {
+    const auto &attrNode = funcNameExpr->expr.Attribute.attribute;
+    RecordToken(attrNode->lineStart, attrNode->columnStart, attrNode->columnEnd, SemanticTokenKind::Function);
+  }
+
   // Handle attribute function calls: ops.add(x,y), ns.func(args), this.method(args), obj.method(args)
   if (funcNameExpr->type == ExprType_Attribute) {
     const auto &entity = funcNameExpr->expr.Attribute.entity;

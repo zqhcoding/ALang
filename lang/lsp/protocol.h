@@ -50,10 +50,12 @@ constexpr int kSeverityWarning = 2;
 // TextDocumentSyncKind.Full.
 constexpr int kSyncKindFull = 1;
 
-// Semantic-token legend (index order is part of the wire contract;
-// features/semantic_tokens.cc emits against it).
-constexpr const char *const kTokenTypes[] = {"keyword", "operator", "comment", "string", "number", "type"};
-constexpr int kTokenTypeCount = 6;
+// Semantic-token legend (index order is part of the wire contract; appended
+// entries keep existing clients valid. features/semantic_tokens.cc emits
+// against it: the lexical pass classifies 0-4, the analysis pass adds
+// 5 "type" (annotation/class names) and 6 "function" (definitions/callees)).
+constexpr const char *const kTokenTypes[] = {"keyword", "operator", "comment", "string", "number", "type", "function"};
+constexpr int kTokenTypeCount = 7;
 
 // Convert a frontend span (1-based line, 0-based byte col, byte length)
 // into an LSP range object under the negotiated encoding.
