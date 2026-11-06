@@ -16299,6 +16299,12 @@ no longer hidden by the first one.
 - Navigation/rename: `definition`, `references`, `documentHighlight`, `rename` (with `prepareRename`)
 - Hover: `hover` (plaintext: the declaration form -- annotation/inference/signature/import +
   the attached `#` doc block; stub manifests cover native/stdlib/builtin names)
+- Completion: `completion` (member access -- import members/builtin methods by receiver
+  type/`this.` class members; type-annotation, import, and default-scope contexts; keywords
+  and block snippets; heuristic ordering, capped at 120 items)
+- Signature help: `signatureHelp` (a backward token walk locates the enclosing call --
+  multi-line and nested; top-level commas pick `activeParameter`; the callee resolves
+  through document declarations (fn/graph), then the stub manifests)
 - Semantic highlighting: `semanticTokens/full` (lexical: keyword/operator/comment/string/number/type)
 - Formatting: `documentFormattingProvider`, `documentRangeFormattingProvider`
 - Position encoding: negotiated via `positionEncodings`; `utf-8` preferred

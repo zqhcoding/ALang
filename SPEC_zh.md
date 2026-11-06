@@ -16520,6 +16520,8 @@ import config(environment="production")
 - 选区：`selectionRange`（AST 节点链）
 - 导航/重命名：`definition`、`references`、`documentHighlight`、`rename`（带 `prepareRename`）
 - 悬停：`hover`（纯文本：声明形态——注解/推断/签名/导入 + 附着的 `#` 文档块；桩清单补齐原生/stdlib/内建名）
+- 补全：`completion`（成员访问——import 成员/按接收者类型的内建方法/`this.` 类成员；类型注解位、import 位、默认作用域；关键字与块片段；启发式排序，上限 120 条）
+- 签名帮助：`signatureHelp`（反向 token 扫描定位包裹调用——跨行/嵌套；顶层逗号数定 `activeParameter`；callee 经文档声明（fn/graph）与桩清单两级解析）
 - 语义着色：`semanticTokens/full`（词法级：keyword/operator/comment/string/number/type）
 - 格式化：`documentFormattingProvider`、`documentRangeFormattingProvider`
 - 位置编码：`positionEncodings` 协商，优先 `utf-8`（字节列直通），回退 `utf-16`
