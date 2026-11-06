@@ -1343,6 +1343,14 @@ class VM {
   size_t LoadAlcBytecode(const std::string &alcPath, const std::string &moduleName, const std::string &sourcePath = "");
 
   void GcMarkRoots();
+  // Creation-site cycle check (AL_GC_STATS token "ins-check", dev): from a
+  // value about to be stored into `host` (a container entry or an object
+  // attribute), run a budgeted DFS over the value's subgraph looking for the
+  // host. A hit means the store would close a reference cycle - the exact
+  // shape the RC-only default retains until exit - and raises a catchable
+  // RuntimeError naming the storing site. Cheap no-op unless the token is
+  // set (one static-bool read per call site). Defined in gc_cycle.cc.
+  void CycleInsertionCheck(GcHeader *host, const Slot &value);
   // Shared root-set enumeration (vm/gc_root_walk.h): one walk over every C++
   // root structure, consumed by GcMarkRoots (mark sink) and the cycle
   // collector's root-anchor census (pointer-set sink). Declared here, defined

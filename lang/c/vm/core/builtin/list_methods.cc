@@ -88,6 +88,10 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
       throw TypeError("list.append() requires an argument", GetCurrentFileName(), GetCurrentLineno(),
                       GetCurrentColStart(), GetCurrentColLen());
     }
+    // ins-check (AL_GC_STATS token, no-op unless set): the appended value
+    // becomes a child of this list; storing a value that already reaches the
+    // list closes a cycle.
+    CycleInsertionCheck(reinterpret_cast<GcHeader *>(arr), args[0]);
     if (data.intMode) {
       if (args[0].IsInt()) {
         data.intElements.push_back(args[0].GetInt());
@@ -164,6 +168,8 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
     if (index > listLen) {
       index = listLen;
     }
+    // ins-check: same contract as append (the element becomes a child).
+    CycleInsertionCheck(reinterpret_cast<GcHeader *>(arr), args[1]);
     elements.insert(elements.begin() + static_cast<ptrdiff_t>(index), args[1]);
     result = Slot::MakeObject(arr);
   } else if (method == "remove") {

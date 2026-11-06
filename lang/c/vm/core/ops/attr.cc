@@ -558,6 +558,10 @@ void VM::InstStoreAttr(ssize_t offset) {
 
   // If the attribute has a compile-time-known flat index, store to flatAttrs only.
   // flatAttrs is the canonical store for class attributes (verified in InstLoadAttr).
+  // ins-check (AL_GC_STATS token, no-op unless set): one probe for every
+  // store shape below (flatAttrs / IC / dict entries / attrs) - the host is
+  // this object in all of them.
+  CycleInsertionCheck(reinterpret_cast<GcHeader *>(obj), valueSlot);
   bool stored = false;
   if (!obj->flatAttrs.empty()) {
     auto *flatVal = codes_[E().frame_->code].symIdxToFlatAttrIndex.Find(static_cast<uint32_t>(offset));
@@ -1111,6 +1115,14 @@ void VM::InstStoreSubscript(ssize_t offset) {
   }
 
   Object *obj = static_cast<Object *>(entitySlot.GetPtr());
+
+  // ins-check (AL_GC_STATS token, no-op unless set): one probe covering both
+  // subscript shapes below (d[key] = value and list[index] = value) - the
+  // host is this entity object in both, and for the dict shape BOTH sides of
+  // the entry are new references (a key back-referencing the dict is the
+  // key-member cycle shape).
+  CycleInsertionCheck(reinterpret_cast<GcHeader *>(obj), indexSlot);
+  CycleInsertionCheck(reinterpret_cast<GcHeader *>(obj), valueSlot);
 
   // Dict subscript store: d[key] = value
   if (obj->dictData != nullptr) {

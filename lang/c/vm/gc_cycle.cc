@@ -64,7 +64,9 @@
 
 #include <chrono>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
+#include <ctime>
 #include <unordered_set>
 #include <vector>
 
@@ -269,14 +271,12 @@ void GcCollector::CycleRound() {
   std::vector<uint32_t> pending;
   bool lastVisitFresh = false;
   // Fanout attribution: count of budget-skipped children during the CURRENT
-  // walkChildren, and the one-shot env gate for the [GCFANOUT] breadcrumb.
-  // A truncated walk names its node type and scale so a field session can
-  // attribute the huge-fanout container without a debugger.
+  // walkChildren, and the one-shot gate for the [GCFANOUT] breadcrumb
+  // (AL_GC_STATS token "fanout"). A truncated walk names its node type and
+  // scale so a field session can attribute the huge-fanout container without
+  // a debugger.
   int64_t fanoutSkipped = 0;
-  static const bool fanoutDebugOn = [] {
-    const char *v = std::getenv("AL_GC_FANOUT_DEBUG");
-    return v != nullptr && v[0] != '\0' && v[0] != '0';
-  }();
+  static const bool fanoutDebugOn = memdbg::GcStatsConfig().fanout;
 
   // Visit a node: emplace-or-find its slot in one probe (the merged form of
   // the old find-then-emplace pair), initialize the rc snapshot only on the
@@ -530,18 +530,16 @@ void GcCollector::CycleRound() {
     }
   }
   std::unordered_set<GcHeader *> censusRoots;
-  // Escape hatch (AL_GC_CENSUS=0): run the pure rc arithmetic without the
-  // root-anchor override - the pre-census behavior, kept for A/B forensics.
+  // Escape hatch (AL_GC_STATS token "nocensus"): run the pure rc arithmetic
+  // without the root-anchor override - the pre-census behavior, kept for A/B
+  // forensics.
   // Fault injection (AL_GC_FAULTINJ_PHANTOM_EDGES, test seam): inflate
   // internalIn by one for every root-named visited node - the measured
   // defect shape (a phantom internal edge exactly cancels the external
   // anchor unit). The fault applies INDEPENDENTLY of the override so the
   // A/B stays reproducible: census off + fault on must kill root-named
   // nodes, census on must save them.
-  static const bool censusOn = [] {
-    const char *v = std::getenv("AL_GC_CENSUS");
-    return v == nullptr || v[0] == '\0' || v[0] != '0';
-  }();
+  static const bool censusOn = !memdbg::GcStatsConfig().nocensus;
   static const bool faultPhantomEdges = [] {
     const char *v = std::getenv("AL_GC_FAULTINJ_PHANTOM_EDGES");
     return v != nullptr && v[0] != '\0' && v[0] != '0';
@@ -562,14 +560,11 @@ void GcCollector::CycleRound() {
         roundAcc_.censusNamed += 1;
       }
     }
-    // Diagnostic (AL_GC_CENSUS_DEBUG=1): per-round - type histogram of the
-    // named set plus the temp-root registry size, so a field session can see
-    // WHICH root surface is holding a blown-up named set (and whether the
-    // pin-carrying temp registry is the growth) without a debugger.
-    static const bool censusDebug = [] {
-      const char *v = std::getenv("AL_GC_CENSUS_DEBUG");
-      return v != nullptr && v[0] != '\0' && v[0] != '0';
-    }();
+    // Diagnostic (AL_GC_STATS token "census"): per-round - type histogram of
+    // the named set plus the temp-root registry size, so a field session can
+    // see WHICH root surface is holding a blown-up named set (and whether
+    // the pin-carrying temp registry is the growth) without a debugger.
+    static const bool censusDebug = memdbg::GcStatsConfig().census;
     if (censusDebug) {
       size_t byType[GcType_Count] = {};
       size_t savedSeen = 0;
@@ -734,7 +729,89 @@ void GcCollector::CycleRound() {
     }
     memdbg::RecordCycleIsland(roundStart, island.size(), safe, nsRecs, nsSeen);
   }
-  if (safe) {
+  // Island diagnostics (AL_GC_STATS tokens report/preserve/strict): the
+  // observation channel for RC-only sessions - a found island is exactly
+  // the leak the mode retains until exit. The report line lands in the
+  // dump directory (the AL_CRASH_DUMP_DIR channel), never on stderr: a pty
+  // host renders stderr onto the terminal and the lines would corrupt the
+  // rendered frame (the AL_OVERUNREF_TRACE lesson). One line per island:
+  // epoch, members, verdict, the safety-drop counters, the type histogram
+  // and the module-namespace names (still readable here - the dump runs
+  // before any reclamation).
+  const memdbg::GcStatsTokens &statsCfg = memdbg::GcStatsConfig();
+  const bool preserveIsland = statsCfg.preserve;
+  if (statsCfg.report && !island.empty()) {
+    size_t byType[GcType_Count] = {};
+    for (uint32_t idx : island) {
+      const GcHeader *h = cycleTable_[idx].h;
+      if (h->type < GcType_Count) {
+        byType[h->type] += 1;
+      }
+    }
+    char types[128] = "";
+    size_t typesUsed = 0;
+    for (int t = 0; t < GcType_Count; ++t) {
+      if (byType[t] == 0) {
+        continue;
+      }
+      int wrote = std::snprintf(types + typesUsed, sizeof(types) - typesUsed, "%st%d=%zu", typesUsed > 0 ? "," : "", t,
+                                byType[t]);
+      if (wrote <= 0 || static_cast<size_t>(wrote) >= sizeof(types) - typesUsed) {
+        break;
+      }
+      typesUsed += static_cast<size_t>(wrote);
+    }
+    char nsList[192] = "";
+    size_t nsUsed = 0;
+    size_t nsListed = 0;
+    for (uint32_t idx : island) {
+      GcHeader *h = cycleTable_[idx].h;
+      if (!vm_->IsModuleNamespace(h) || nsListed >= 3) {
+        continue;
+      }
+      auto *o = reinterpret_cast<Object *>(h);
+      int wrote =
+        std::snprintf(nsList + nsUsed, sizeof(nsList) - nsUsed, "%s%.40s", nsUsed > 0 ? "," : "", o->className.c_str());
+      if (wrote <= 0 || static_cast<size_t>(wrote) >= sizeof(nsList) - nsUsed) {
+        break;
+      }
+      nsUsed += static_cast<size_t>(wrote);
+      ++nsListed;
+    }
+    char dir[512];
+    ResolveDumpDir(dir, sizeof(dir));
+    char path[640];
+    std::snprintf(path, sizeof(path), "%s/alang_gc_islands.log", dir);
+    if (FILE *f = std::fopen(path, "a")) {
+      std::time_t epoch = std::time(nullptr);
+      std::fprintf(f, "[GCISLAND] epoch=%lld members=%zu safe=%d claimed=%llu rcMismatch=%llu types=%s ns=%s\n",
+                   static_cast<long long>(epoch), island.size(), safe ? 1 : 0,
+                   (unsigned long long)roundAcc_.islandDropClaimed, (unsigned long long)roundAcc_.islandDropRcMismatch,
+                   types, nsList);
+      std::fclose(f);
+    } else {
+      std::fprintf(stderr, "alang: AL_GC_STATS=report could not open %s\n", path);
+    }
+  }
+  if (statsCfg.strict && !island.empty()) {
+    // The dev/CI leak gate: the island exists, the heap is quiesced at the
+    // barrier - dump it whole and abort. _Exit (not abort) keeps the
+    // already-written dump as the single forensic artifact, matching the
+    // dead-ref "abort" action's shape.
+    CrashDumpBegin("cycle island found under AL_GC_STATS=strict (RC-only retention gate)");
+    char buf[256];
+    for (uint32_t idx : island) {
+      GcHeader *h = cycleTable_[idx].h;
+      const CycleSlot &n = cycleTable_[idx];
+      std::snprintf(buf, sizeof(buf), "[GCISLAND] member h=%p type=%d rc=%lld internalIn=%lld claimed=%d\n", (void *)h,
+                    (int)h->type, (long long)n.rc, (long long)n.internalIn, n.claimed ? 1 : 0);
+      CrashEmitStr(buf);
+    }
+    EmitGcRoundCrashTrace();
+    CrashDumpEnd();
+    std::_Exit(134);
+  }
+  if (safe && !preserveIsland) {
     // Census-saved survivors first: math-dead nodes the census named alive.
     // Their real external margin may be zero - every real unit can come from
     // an island member freed below - so the release passes must not
@@ -804,10 +881,12 @@ void GcCollector::CycleRound() {
   // where a killing release hands the slot to the free-site canary while a
   // stale flag bit still advertises candidacy. Island members under a safe
   // reclamation were freed above - their pin units died with them and their
-  // slots are freelist property; skip them entirely.
+  // slots are freelist property; skip them entirely. Under preserve the
+  // members stay alive with their real refcounts, so their pins release
+  // here like any other surviving entry.
   for (const auto &entry : processed) {
     GcHeader *h = entry.h;
-    if (safe && islandSet.find(h) != islandSet.end()) {
+    if (safe && !preserveIsland && islandSet.find(h) != islandSet.end()) {
       continue;
     }
     // Flag-gated: whoever clears the flag owns exactly one unit - and with
@@ -841,6 +920,75 @@ void GcCollector::CycleRound() {
   memdbg::RecordGcRound(roundAcc_, 0, slab_.PageCount());
   if (GcStatsOn()) {
     EmitStatsTrace();
+  }
+}
+
+// ==================== Creation-site cycle check (ins-check) ====================
+
+// DFS budget for the AL_GC_STATS "ins-check" token: beyond this the store is
+// silently accepted. Under-reporting is the safe direction - a missed cycle
+// surfaces through the report/strict island diagnostics instead, while a
+// false alarm would reject a legitimate program.
+inline constexpr size_t kInsertionCheckBudget = 10000;
+
+void VM::CycleInsertionCheck(GcHeader *host, const Slot &value) {
+  static const bool on = memdbg::GcStatsConfig().insCheck;
+  if (!on || host == nullptr || value.Type() != SlotObject) {
+    return;
+  }
+  GcHeader *start = reinterpret_cast<GcHeader *>(value.GetPtr());
+  bool found = start == host;
+  size_t budget = kInsertionCheckBudget;
+  std::vector<GcHeader *> stack;
+  std::unordered_set<GcHeader *> seen;
+  if (!found) {
+    stack.push_back(start);
+    seen.insert(start);
+  }
+  // Lock discipline: every container mutation takes the VM-global
+  // containerMutex_ (a recursive mutex) through ContainerGuard, so walking
+  // via ForEachGcChild - which takes the same guard per object - is safe
+  // from inside a mutation site (recursive re-lock on the same thread) and
+  // from a bare site alike; in single-worker mode both are no-ops. The walk
+  // therefore sees a quiesced container graph in every mode.
+  while (!found && !stack.empty() && budget > 0) {
+    GcHeader *cur = stack.back();
+    stack.pop_back();
+    --budget;
+    ForEachGcChild(
+      this, cur,
+      [&](const Slot &s) {
+        if (found || s.Type() != SlotObject) {
+          return;
+        }
+        GcHeader *c = reinterpret_cast<GcHeader *>(s.GetPtr());
+        if (c == host) {
+          found = true;
+          return;
+        }
+        if (seen.insert(c).second) {
+          stack.push_back(c);
+        }
+      },
+      [&](GcHeader *c, bool) {
+        if (found || c == nullptr) {
+          return;
+        }
+        if (c == host) {
+          found = true;
+          return;
+        }
+        if (seen.insert(c).second) {
+          stack.push_back(c);
+        }
+      });
+  }
+  if (found) {
+    throw RuntimeError(
+      "cycle rejected by AL_GC_STATS=ins-check: storing a value that already reaches its "
+      "destination forms a reference cycle (the RC-only default retains it until exit); "
+      "restructure the ownership or wait for the weak-reference support",
+      GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 }
 

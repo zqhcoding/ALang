@@ -739,6 +739,9 @@ void VM::SetObjectAttr(Object *obj, const char *attrName, const Slot &val) {
   if (obj == nullptr) return;
   std::string name(attrName);
   uint32_t attrId = nameIntern_.Intern(name);
+  // ins-check (AL_GC_STATS token, no-op unless set): one probe for both store
+  // shapes below (flatAttrs / attrs) - the host is this object in both.
+  CycleInsertionCheck(reinterpret_cast<GcHeader *>(obj), val);
   // Guard the mutation: two workers inserting dynamic attrs on the same
   // shared object race MaybeGrow/Rehash - without the lock one insert can
   // land in the old bucket array or drop a concurrent entry (the
@@ -1436,8 +1439,11 @@ void VM::InstCallMethod(ssize_t offset) {
       const char *methodStr = methodNameSlot.GetString()->c_str();
       if (methodStr) {
         if (argsSize >= 1 && methodStr == CachedMethodName(0)) {
+          Slot &arg = CurrentStack()[CurrentStack().Size() - argsSize];
+          // ins-check (AL_GC_STATS token, no-op unless set): same contract as
+          // HandleListMethod's append.
+          CycleInsertionCheck(reinterpret_cast<GcHeader *>(obj), arg);
           if (obj->listData->intMode) {
-            Slot &arg = CurrentStack()[CurrentStack().Size() - argsSize];
             if (arg.IsInt()) {
               obj->listData->intElements.push_back(arg.GetInt());
             } else {
@@ -1445,7 +1451,7 @@ void VM::InstCallMethod(ssize_t offset) {
               obj->listData->elements.push_back(arg);
             }
           } else {
-            obj->listData->elements.push_back(CurrentStack()[CurrentStack().Size() - argsSize]);
+            obj->listData->elements.push_back(arg);
           }
           for (size_t i = 0; i < argsSize + 2; ++i) {
             CurrentStack().PopBack();
@@ -2715,6 +2721,9 @@ void VM::InstLoadLocalCallMethodImm(ssize_t offset) {
       // Push the arr result back onto the stack (caller consumes it).
       if (methodStr != nullptr && argsSize >= 1 && methodStr == CachedMethodName(0)) {
         Slot &arg = CurrentStack().Back();
+        // ins-check (AL_GC_STATS token, no-op unless set): same contract as
+        // HandleListMethod's append.
+        CycleInsertionCheck(reinterpret_cast<GcHeader *>(obj), arg);
         if (obj->listData->intMode) {
           if (arg.IsInt()) {
             obj->listData->intElements.push_back(arg.GetInt());
@@ -2951,6 +2960,9 @@ void VM::InstLoadLocalStoreAttrImm(ssize_t offset) {
     Object *obj = static_cast<Object *>(objSlot.GetPtr());
     baseIdx = RemapAttrFlatIdx(baseIdx, obj, E().frame_->code);
     if (baseIdx < obj->flatAttrs.size()) {
+      // ins-check (AL_GC_STATS token, no-op unless set): probe before the
+      // value is moved out of the slot.
+      CycleInsertionCheck(reinterpret_cast<GcHeader *>(obj), valueSlot);
       obj->flatAttrs[baseIdx] = std::move(valueSlot);
       obj->NoteAttrValue(obj->flatAttrs[baseIdx]);
     }

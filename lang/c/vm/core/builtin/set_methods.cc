@@ -44,6 +44,9 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const SlotAr
           std::string(GetSlotTypeStr(args[0])),
         GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
+    // ins-check (AL_GC_STATS token, no-op unless set): the member becomes a
+    // child of this set.
+    CycleInsertionCheck(reinterpret_cast<GcHeader *>(setObj), args[0]);
     members.Insert(args[0]);
     result = Slot::MakeObject(setObj);
   } else if (method == "remove") {

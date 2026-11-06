@@ -310,6 +310,10 @@ void VM::InstStoreLocal(ssize_t offset) {
     }
     Object *obj = static_cast<Object *>(LocalVars()[0].GetPtr());
     uint32_t nameId = SymInternId(offset);
+    // ins-check (AL_GC_STATS token, no-op unless set): the synced local
+    // becomes an attribute of the receiver - a value reaching the receiver
+    // closes a cycle.
+    CycleInsertionCheck(reinterpret_cast<GcHeader *>(obj), slot);
     // The receiver object can be shared across workers: guard the Find+Insert
     // pair against a concurrent dynamic-attr Insert's Rehash.
     {

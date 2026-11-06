@@ -75,6 +75,11 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
           std::string(GetSlotTypeStr(args[0])),
         GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
+    // ins-check (AL_GC_STATS token, no-op unless set): both sides of the
+    // entry are new references INTO this dict - a key back-referencing the
+    // dict (the key-member shape) cycles exactly like a value one.
+    CycleInsertionCheck(reinterpret_cast<GcHeader *>(dictObj), args[0]);
+    CycleInsertionCheck(reinterpret_cast<GcHeader *>(dictObj), args[1]);
     entries[args[0]] = args[1];
     result = Slot::MakeObject(dictObj);
   } else if (method == "pop") {
