@@ -14227,18 +14227,47 @@ The ALang runtime controls much of its behavior through environment variables. A
 | `AL_KERNEL_LIB_NAME` | `"Mindspore"` | the kernel-library name for tensor graph execution (looked up in `KernelLibRegistry`). Only with a `RUN_TENSOR` build. |
 | `AL_GRAPH_THREAD_POOL_SIZE` | `1` | the thread-pool size for tensor graph execution. Only with a `RUN_TENSOR` build. |
 
-### 18.2 GC Tuning
+### 18.2 GC Modes and Tuning
+
+**The reclamation mode switch `AL_GC_MODE`** (replaces and removes the old `AL_GC_CYCLE`/`AL_GC_FULL`/`AL_GC_RC_ONLY` switches with no compatibility aliases; read once at process start, immutable afterwards):
+
+| Value | Semantics |
+|----|------|
+| `rc` (default) / `0` | **Pure reference counting**. Candidate capture and both collectors are off; every reclamation round degrades to the drain-only body (newborn prune + allocator drains). RC is the reclamation main path, and the newborn network (birth pin + prune) keeps covering abandoned half-built temporaries. A refcount>0 cyclic island is retained until process exit — surfaced by the `AL_GC_STATS` `report`/`preserve`/`strict` tokens rather than reclaimed. |
+| `cycle` / `1` | **The candidate-based cycle collector** (production opt-in, see §19.5): RC stays the reclamation main path and the collector only runs trial deletion over the candidate subgraph, reclaiming refcount>0 cyclic islands only. |
+| `full` / `2` | **The full mark-sweep forensics mode** (see §19.5): global root marking + whole-heap sweep. The mem_suite leak verdicts always use it — everything reachable from the roots survives and the rest is reclaimed, so the RSS-slope/live-set verdicts measure true application retention. |
+
+An invalid value (anything but the literals above) **fails fast at startup** (`alang: AL_GC_MODE='...' is not one of rc|cycle|full`) — a silently mis-selected collector invalidates every memory verdict the session produces.
+
+**The GC diagnostics switch `AL_GC_STATS`** (a comma-separated token domain, one token per diagnostics surface; replaces the old `AL_GC_FANOUT_DEBUG`/`AL_GC_CENSUS_DEBUG`/`AL_GC_SWEEP_DEBUG` variables and the `AL_GC_CENSUS=0` escape hatch; unknown tokens and mutually exclusive token pairs **fail fast at startup**):
+
+| Token | Semantics |
+|------|------|
+| `1` | per-round stderr stats sampling: `[GCSTATS] live=... obj=... list=... dict=... str=... frame=...` (live object counts by type), `[GCPAGES]` (the slab allocator's page counts per bucket) and `[GCROUND]` (round shape and timing/verdict counters). Purpose: distinguishing "GC works but heap residency climbs" (live flat while GCPAGES grows monotonically = an allocator residency problem) from a genuine leak (live growing in step). See `GcCollector::EmitStatsTrace`, `tests/gc/mem_suite/`. |
+| `report` | island report: every found (unreclaimed) cyclic island appends one report line to a file in the **dump directory** (the `AL_CRASH_DUMP_DIR` channel, `alang_gc_islands.log`, append-only) with member count/verdict/safety-drop counters/type histogram/module-namespace names. **Never stderr** — in pty-hosted apps stderr IS the terminal (the standing `AL_OVERUNREF_TRACE` lesson). |
+| `preserve` | report + **keep the island** (drop the reclamation verdict; the CPython `DEBUG_SAVEALL` flavor): for heap-inspection sessions that examine the cyclic islands while the process is alive. |
+| `strict` | report + a full forensic dump + **abort** (exit code 134): the dev/CI leak gate — a found island is a failure. Mutually exclusive with `preserve`; setting both fails at startup. |
+| `fanout` | the `[GCFANOUT]` breadcrumb: when a trial-deletion walk is truncated by the visited budget, one line names the node type and scale, attributing the huge-fanout container. |
+| `census` | the `[CENSUSDBG]` per-round root-census histogram: expands the root-named candidate set by type/math-dead count, locating the inflated root surface. |
+| `sweep` | the data-release pipeline census (deferred pin drain queue/ticket outcomes) and the forensic sweep's per-branch walk census. |
+| `nocensus` | disables the root-anchor census override (pure rc-arithmetic verdicts) — the A/B seam for census-verdict investigations. |
+| `ins-check` | **creation-site cycle check (dev)**: at every container put/add/insert and object attr store, run a budgeted DFS (10k nodes) from the new value looking for the receiving host — a hit raises a **catchable** `RuntimeError` at the storing site (the ALang stack names the cause). Graphs beyond the budget stay silent (under-reporting is safe: a missed cycle still surfaces through the `report`/`strict` island diagnostics). |
+
+**GC tuning** (parameterized knobs, kept as standalone variables):
 
 | Variable | Default | Description |
 |----------|--------|------|
 | `AL_GC_THRESHOLD` | unset | when set, switches GC to **fixed-threshold mode** (adaptive growth disabled). The fixed threshold defaults to 100000. |
 | `AL_GC_GROWTH` | unset | the adaptive mode's GC growth factor (a double, default 2.0). Overrides the factor without disabling adaptive mode. |
-| `AL_GC_ALLOC_TRACE_MS` | unset | in ASan builds, prints `ALLOC_TRACE <ms> <bytes>` lines to stderr at a millisecond interval, exposing the GC heap's byte footprint (the slope is the leak signal). Ineffective in non-ASan builds. Diagnostic. See `lang/c/vm/gc.cc`, `tests/gc/mem_suite/`. |
-| `AL_GC_STATS` | unset | any non-empty value enables GC stats sampling: each GC round prints one `[GCSTATS] live=... obj=... list=... dict=... str=... frame=...` line (live object counts by type) and one `[GCPAGES] b64=... b96=... b128=...` line (the slab allocator's page counts per bucket). Purpose: distinguishing "GC works but heap residency climbs" (live flat while GCPAGES grows monotonically = an allocator residency problem) from a genuine leak (live growing in step). See `GcCollector::EmitStatsTrace`, `tests/gc/mem_suite/`. |
-| `AL_GC_CYCLE` | unset | collector selection: unset = the **default candidate-based cycle collector** (see §19.5); `0` switches back to full mark-sweep (an escape hatch). |
-| `AL_GC_FULL` | unset | forensics mode: `1` forces the full mark-sweep collector (taking priority over `AL_GC_CYCLE`). The mem_suite leak verdicts always use it. See §19.5. |
 | `AL_GC_MAX_THRESHOLD` | unset (default 4000000) | the adaptive mode's per-round allocation-budget cap: the `gcThreshold_ = liveCount × growthFactor_` ratchet clamps to this value, preventing large-live-set workloads (burst allocation/large-buffer rebuilds) from pushing the heap into multiple GB and timing out single sweeps. Fixed-threshold mode (`AL_GC_THRESHOLD`) is unaffected. See `GcCollector::InitThreshold`. |
-| `AL_CRASH_FORENSICS` | unset | embedded-host forensics: `1` installs compact SIGSEGV/SIGBUS/SIGABRT handlers at the start of VM destruction (fault address + an FP-chain native stack, written to stderr on an async-signal-safe path). The CLI already installs full handlers from main(); this serves apy/host-process troubleshooting. See `InstallEmbeddedForensics`. |
+| `AL_GC_ALLOC_TRACE_MS` | unset | in ASan builds, prints `ALLOC_TRACE <ms> <bytes>` lines to stderr at a millisecond interval, exposing the GC heap's byte footprint (the slope is the leak signal). Ineffective in non-ASan builds. Diagnostic. See `lang/c/vm/gc.cc`, `tests/gc/mem_suite/`. |
+| `AL_GC_FAULTINJ_PHANTOM_EDGES` | unset | **test fault-injection seam**: inflates internalIn by one for every root-named visited candidate (the measured "phantom internal edge exactly cancels the external anchor unit" defect shape), driving the root-census override path. Combined with `nocensus` it forms the census on/off × fault-injection A/B matrix (consumed by `tests/gc/test_gc_root_anchor_census.al`). |
+
+**Embedded-host forensics**:
+
+| Variable | Default | Description |
+|----------|--------|------|
+| `AL_CRASH_FORENSICS` | unset | `1` installs compact SIGSEGV/SIGBUS/SIGABRT handlers at the start of VM destruction (fault address + an FP-chain native stack, written to stderr on an async-signal-safe path). The CLI already installs full handlers from main(); this serves apy/host-process troubleshooting. See `InstallEmbeddedForensics`. |
 
 ### 18.3 Debugging and Diagnostics
 
@@ -14246,7 +14275,7 @@ The ALang runtime controls much of its behavior through environment variables. A
 |----------|--------|------|
 | `AL_GRAPH_DUMMY_RUN` | unset | `"on"` enables dummy-run mode (graph mode skips actual execution, recording structure only). Hidden/debug use. |
 | `AL_HTTP_LOG` | unset | controls the http module's libhv logging. An integer log level: `0`=VERBOSE, `1`=DEBUG, `2`=INFO, `3`=WARN, `4`=ERROR, `5`=FATAL (parsed via `atoi`). When set, the http module's libhv logging enables and writes `libhttp.YYYYMMDD.log` into the current working directory; unset or empty calls `hlog_disable()` for a full disable. Effective only with `ENABLE_LIBHV_LOG` builds (the build script's `-L` switch, ON by default). |
-| `AL_CRASH_DUMP_DIR` | unset | the output directory for Windows crash minidumps (`al_crash_<timestamp>_<pid>.dmp`); the current working directory when unset. See the SEH crash path in `lang/cli/main.cc`. |
+| `AL_CRASH_DUMP_DIR` | unset | the forensic dump directory (a cross-platform contract): crash dumps (POSIX `al_crash_<timestamp>_<pid>.log` text forensics; Windows minidumps `al_crash_<timestamp>_<pid>.dmp`), watchdog dumps and the GC island report (`alang_gc_islands.log` from `AL_GC_STATS=report`) all land here. When unset, POSIX uses `<TMPDIR\|/tmp>/alang_crash` and the Windows crash minidump falls to the current working directory. See `lang/c/vm/crash_dump.h` (`ResolveDumpDir`) and the SEH crash path in `lang/cli/main.cc`. |
 | `AL_VM_INST_COUNT` | unset | when set (any non-empty value) with the `DEBUG_VM_TRACE` compile flag enabled, counts each instruction's dispatches and prints `AL_INSTS <opcode> <count>` to stderr at exit. Debug builds only. |
 | `AL_VM_WATCHDOG` | unset | the watchdog hang-detection switch: unset or `on`/`1` = on (the default), running all three hang detections; `off`/`0` = hang detection off. `AL_VM_WATCHDOG` does not affect SysMon's scheduling observations (preemption/reclaim/GC nudges). See §18.3.1. |
 | `AL_VM_WATCHDOG_TIMEOUT` | `30` | the watchdog timeout threshold, in **seconds**. `0` falls back to the default 30. See §18.3.1. |
@@ -14574,6 +14603,8 @@ os.unsetEnv("MY_VAR")             # deletes an environment variable
 | `AL_CO_TRACE` | unset | the coroutine lifecycle trace switch (any non-empty value): prints `[COROTRACE]`-prefixed lines to stderr (coroutine creation/queueing/wake/reclaim/destroy etc.). For GC root-coverage audits. See `lang/c/vm/gc.h`. |
 | `AL_CO_WAIT_CHAIN_DEPTH` | unset (M:N defaults to 64, single-worker to 1024; 96 for single-worker under ASan) | the nested wait-pump depth cap: chain-style coroutine waits (recursive spawn+wait) account the **per-thread real nested pump depth**, and past the limit it throws a **catchable** RuntimeError (`maximum wait-chain depth`) before pushing frames. The same parser as `AL_RECURSION_LIMIT`. An explicit value wins over any build-type default. See `lang/c/vm/core/mn/scheduler.cc`, `tests/coroutine/test_co_wait_chain_native_stack.al`. |
 | `AL_EV_DBG` | unset | the event-loop per-event forensics switch (any non-empty value): each kevent return prints an `[EVDBG]` line (ident/filter/data/flags); a permanently positive EVFILT_READ data = an fd nobody drains (locating spin sources). See `lang/c/vm/event_loop.cc`. |
+| `AL_JITSTATS` | unset | per-trace JIT stats: when `1`, the recorder counts instructions/side-exits/aborts per trace and prints a summary at process exit (diagnostics; combine with `AL_JIT=0` to compare recording overhead). See `lang/c/jit/jit_stats.h`. |
+| `AL_EXC_TRANSPORT` | unset | the exception transport selector across VM boundaries: unset or any non-`legacy` value = the modern slot transport (default); `legacy` = the C++-exception transport fallback (the legacy-behavior escape hatch). See `lang/c/vm/core/ops/control.cc`. |
 
 ---
 
@@ -14834,13 +14865,14 @@ struct Frame {
 
 ### 19.5 Garbage Collection
 
-ALang's memory reclamation makes **reference counting (RC) the default main path with GC as the backstop**:
+ALang's memory reclamation makes **reference counting (RC) the only production reclamation path, with the collectors as opt-in components** (`AL_GC_MODE` three-value selection, see §18.2):
 
-- **Reference counting (the default main path)**: `GcRef`/`GcUnref` free objects immediately at refcount 0 (a cascading destroy: finalizer → child-slot release → memory back to the slab). The vast majority of objects (all non-cyclic garbage included) are reclaimed by the RC path without ever reaching the GC
-- **The candidate-based cycle collector (the default collector)**: a trial-deletion cycle collector using "step-down without zeroing" (rc 2→1) as its candidate signal, reclaiming only refcount>0 cyclic islands and **never freeing a non-cyclic object with rc>0** — the GC strictly degenerates into a cycle backstop. The newborn network (birth pin + barrier prune) covers half-constructed temporaries; embedded-host teardown is gated by the host-teardown guard (`SetEmbedTeardown`). Weak-holding audits have landed: the stdout cooperative-write slack, extern shadows, and other borrowed windows now hold real references, with candidate snapshots clearing flags before release
-- **Mark-sweep (the forensics mode)**: the global mark-sweep selected by `AL_GC_FULL=1` (or `AL_GC_CYCLE=0`), reclaiming all unreachable objects (cycles included) and **ignoring refcount** during sweep. Retained as the leak-detection/forensics backstop (the mem_suite leak verdicts always use it); the production path never depends on it
+- **Reference counting (the main path)**: `GcRef`/`GcUnref` free objects immediately at refcount 0 (a cascading destroy: finalizer → child-slot release → memory back to the slab). The vast majority of objects (all non-cyclic garbage included) are reclaimed by the RC path
+- **`rc` (the default)**: pure RC. Candidate capture and both collectors are off and every reclamation round degrades to the drain-only body; a refcount>0 cyclic island is retained until process exit, surfaced by the `AL_GC_STATS` `report`/`preserve`/`strict` tokens (the island report lands in the dump directory, never stderr)
+- **The candidate-based cycle collector (`cycle`, production opt-in)**: a trial-deletion cycle collector using "step-down without zeroing" (rc 2→1) as its candidate signal, reclaiming only refcount>0 cyclic islands and **never freeing a non-cyclic object with rc>0** — the GC strictly degenerates into a cycle backstop. The newborn network (birth pin + barrier prune, shared by the rc and cycle modes) covers half-constructed temporaries; embedded-host teardown is gated by the host-teardown guard (`SetEmbedTeardown`). Weak-holding audits have landed: the stdout cooperative-write slack, extern shadows, and other borrowed windows now hold real references, with candidate snapshots clearing flags before release
+- **Mark-sweep (`full`, the forensics mode)**: the global mark-sweep, reclaiming all unreachable objects (cycles included) and **ignoring refcount** during sweep. Retained as the leak-detection/forensics backstop (the mem_suite leak verdicts always use it); the production path never depends on it
 - **Container data substructures hold real references**: an Object's listData/dictData/setData `GcRef` on attach and defer detachment through `DeferDataChildRelease` to the next safepoint round (the borrowed-reference window stays valid, matching the old orphan-sweep lifecycle model)
-- **The newborn network (cycle-collector mode)**: an object born in `GcNew` carries a collector-held birth pin; the first real reference releases the pin via the ticket mechanism; a never-referenced newborn retires its flag and accounting at the round barrier's prune, with the object itself kept until the VM teardown frees everything — native handoff borrow windows (module-API LangSlot holders, non-participant I/O threads) have no reference-counting edge, making destruction unsafe; the retained volume is bounded (only the mid-construction throw paths), and a late first reference releases the pin normally via entry erasure
+- **The newborn network (rc/cycle modes)**: an object born in `GcNew` carries a collector-held birth pin; the first real reference releases the pin via the ticket mechanism; a never-referenced newborn retires its flag and accounting at the round barrier's prune, with the object itself kept until the VM teardown frees everything — native handoff borrow windows (module-API LangSlot holders, non-participant I/O threads) have no reference-counting edge, making destruction unsafe; the retained volume is bounded (only the mid-construction throw paths), and a late first reference releases the pin normally via entry erasure
 
 **GC trigger conditions**:
 - Every heap allocation (`GcNew<T>`) increments `allocCount_`
@@ -14854,10 +14886,10 @@ ALang's memory reclamation makes **reference counting (RC) the default main path
 
 **Fixed-threshold mode**: setting `AL_GC_THRESHOLD` disables adaptive growth and uses a fixed threshold — for workloads needing predictable GC behavior (see §18.2).
 
-**Round shapes** (one of three inside the safepoint barrier, see §14.3/§18.2):
-- **The cycle-collector round (the default)**: newborn prune + candidate subgraph trial deletion
-- **The forensics round**: full mark-sweep (explicitly selected by `AL_GC_FULL=1` / `AL_GC_CYCLE=0`)
-- **The drain-only round**: retiring container buffers (SlabAlloc deferred frees) + data-substructure pin releases + newborn prune — allocator churn no longer demands a full collection
+**Round shapes** (dispatched by `AL_GC_MODE` inside the safepoint barrier, see §14.3/§18.2):
+- **rc mode / the drain-only round**: newborn prune + retiring container buffers (SlabAlloc deferred frees) + data-substructure pin releases — allocator churn no longer demands a full collection; in rc mode every reclamation request takes this shape
+- **The cycle-collector round (cycle mode)**: newborn prune + candidate subgraph trial deletion
+- **The forensics round (full mode)**: full mark-sweep (explicitly selected by `AL_GC_MODE=full`)
 
 **Deferred GC**: with `gcDisableCount_ > 0` GC is deferred (`gc.cc`). The GC switch is a VM-internal C++ method (`EnableGC`/`DisableGC`, paired with the `GcGuard` RAII guard) and is **not in the native module C API (`LangModuleApi`)** — native modules cannot control GC directly. During deferral allocations still count `allocCount_`, but `Collect()` does not fire until `gcDisableCount_` returns to zero.
 
