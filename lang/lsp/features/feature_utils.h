@@ -45,7 +45,7 @@ inline Span StmtSpan(parser::StmtConstPtr stmt) {
   return NodeSpan(stmt->lineStart, stmt->columnStart, stmt->columnEnd);
 }
 
-// Flattened declaration record (M3 navigation/rename foundation).
+// Flattened declaration record (the navigation/rename foundation).
 struct SymbolRecord {
   std::string name;
   int kind;

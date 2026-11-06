@@ -1,4 +1,4 @@
-# Shared LSP test client (docs/design/als.md M2 harness).
+# Shared LSP test client (the docs/design/als.md harness).
 #
 # A tiny JSON-RPC-over-stdio driver used by the tests/lsp/*.al consistency
 # tests: it spawns the real `als` binary, frames requests, and reads framed

@@ -1,5 +1,5 @@
 #!al
-# LSP formatter consistency: whole-document formatting applies the M2 rules
+# LSP formatter consistency: whole-document formatting applies the design rules
 # (4-space indent, brace on the header line, spaced binary operators,
 # comma spacing, compact slice colons), comments and blank lines survive,
 # and formatting is IDEMPOTENT (format(format(x)) == format(x)).

@@ -322,7 +322,7 @@ std::string ProbeStubDir() {
   return "";
 }
 
-// ---- M3 workspace file symbols ---------------------------------------------
+// ---- workspace file symbols ---------------------------------------------
 
 void WorkspaceIndex::RebuildWorkspace(const std::string &root) {
   workspaceRoot_ = root;

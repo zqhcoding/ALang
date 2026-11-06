@@ -17,7 +17,7 @@
 // textDocument/semanticTokens/full, lexical pass
 // (features/semantic_tokens.cc): token classification from the lexer only
 // (keyword/operator/comment/string/number). Semantic classification
-// ("type" and identifiers) arrives with the M5 analysis pass; the legend
+// ("type" and identifiers) arrives with the analysis pass; the legend
 // order is fixed by protocol.h and is part of the wire contract.
 
 #include <algorithm>

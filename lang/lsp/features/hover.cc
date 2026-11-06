@@ -21,8 +21,9 @@
 // intrinsics, builtin methods) answers names the document does not
 // declare, including member access on imported modules and on typed
 // receivers. Resolution is name-based with a row-scope heuristic (the
-// innermost enclosing declaration wins), matching the M3 navigation v1;
-// compiler-grade resolution lands with the analysis-mode types (M5).
+// innermost enclosing declaration wins), matching the name-based
+// navigation resolution; compiler-grade resolution lands with the
+// analysis-mode types.
 
 #include <string>
 #include <vector>

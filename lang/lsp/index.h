@@ -57,9 +57,9 @@ struct IndexEntry {
   int nameLen = 1;
 };
 
-// A declaration located by the workspace file index (M3 definition/
-// rename): the file path plus the identifier span (frontend convention:
-// 1-based line, 0-based byte col).
+// A declaration located by the workspace file index (definition/rename
+// consumers): the file path plus the identifier span (frontend
+// convention: 1-based line, 0-based byte col).
 struct DeclLocation {
   std::string path;
   std::string name;
@@ -98,7 +98,7 @@ class WorkspaceIndex {
 
   size_t stubEntryCount() const { return stubEntries_.size(); }
 
-  // M3 workspace file symbols: parse every .al file under root (bounded:
+  // Workspace file symbols: parse every .al file under root (bounded:
   // 500 files, hidden dirs skipped), collect decl records and per-file
   // identifier occurrences. Re-runs replace the previous snapshot.
   void RebuildWorkspace(const std::string &root);

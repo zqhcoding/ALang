@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-// Reusable frontend facade for tooling (docs/design/als.md M1): parse a file
+// Reusable frontend facade for tooling: parse a file
 // or text into AST + tokens + diagnostics without initializing a VM and
 // without writing .alc caches. The interpreter CLI keeps its own pipeline;
 // this facade is what the language server, --check and --gen-stubs build on.
@@ -72,7 +72,7 @@ struct ParseOutcome {
 
 struct ParseOptions {
   // Statement-level error recovery: collect multiple diagnostics instead of
-  // stopping at the first fatal (docs/design/als.md M1.2). Default on --
+  // stopping at the first fatal. Default on --
   // the CLI keeps its own non-recovering pipeline and is unaffected.
   bool recovery = true;
   // Run a compiler pass over a clean parse to surface semantic diagnostics

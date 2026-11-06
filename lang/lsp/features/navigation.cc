@@ -14,11 +14,10 @@
  * limitations under the License.
  */
 
-// M3 navigation features: word resolution, identifier occurrences,
-// document highlights and the rename range (docs/design/als.md M3).
-// Name-based matching over the parsed token stream (skips strings and
-// comments); scope-aware resolution lands with the analysis-mode types
-// (M5).
+// Navigation features: word resolution, identifier occurrences,
+// document highlights and the rename range. Name-based matching over
+// the parsed token stream (skips strings and comments); scope-aware
+// resolution lands with the analysis-mode types.
 
 #include "lsp/features.h"
 #include "lsp/features/feature_utils.h"
@@ -91,9 +90,9 @@ features::Span PrepareRenameRange(const DocumentStore::Doc &doc, int line, int b
   }
   frontend::LineTable lines(doc.text);
   features::Span word = WordSpanAt(lines, line, byteCol);
-  // v1 name-based rename: any identifier word is renamable (the rename
+  // Name-based rename: any identifier word is renamable (the rename
   // scope matches the name-based references); scope-aware checks land
-  // with the analysis-mode types (M5).
+  // with the analysis-mode types.
   if (word.len > 0) {
     return word;
   }

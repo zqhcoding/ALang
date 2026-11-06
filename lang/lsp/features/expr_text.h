@@ -19,7 +19,7 @@
 // shallow (literal shapes, homogeneous containers, numeric/string
 // promotion, callee names): it answers what the AST itself shows without
 // a compile. The compiler-grade analysis recording supersedes it where
-// the M5 analysis mode has spoken.
+// the analysis mode has spoken.
 
 #ifndef __LSP_FEATURES_EXPR_TEXT_H__
 #define __LSP_FEATURES_EXPR_TEXT_H__

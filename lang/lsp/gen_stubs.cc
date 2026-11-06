@@ -278,7 +278,7 @@ cJSON *StdlibModuleToJson(const std::string &moduleName, const frontend::ParseOu
 // Extracted from the dispatch chains in lang/c/vm/core/builtin/
 // (rg -o 'method == "[a-zA-Z_]+"' <type>_methods.cc | sort -u). Refresh
 // when adding builtin methods; richer metadata (signatures, docs) arrives
-// with the optional module metadata API planned for a later stage.
+// with the optional module metadata API.
 struct BuiltinMethodSet {
   const char *type;
   const char *const *methods;

@@ -1,4 +1,4 @@
-# M3 rename end to end: prepareRename returns the word range; rename
+# Rename end to end: prepareRename returns the word range; rename
 # produces a WorkspaceEdit covering the occurrences in both files.
 
 import lsp_client

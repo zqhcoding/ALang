@@ -1,4 +1,4 @@
-# M3 navigation end to end: definition/references/documentHighlight over
+# Navigation end to end: definition/references/documentHighlight over
 # two workspace files (cross-file definition, name-based occurrences).
 
 import lsp_client
