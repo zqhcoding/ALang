@@ -1398,13 +1398,20 @@ class VM {
   //   - Ambiguous: the batch could not complete (reverse-edge build overflow)
   //     - NOT cached, re-verdicted next round (a leak is recoverable, a
   //     premature free under a live holder is not).
+  //   - Deferred: the island's closure reaches an unmarked holder that has
+  //     NOT expired grace this round (a grace cohort split). Condemning now
+  //     would free the victim while that member stays heap-linked holding a
+  //     slot to it - the stale-child-slot creator (the next verdict/mark pass
+  //     and the rc cascade then dereference freed memory). NOT cached; the
+  //     whole component re-verdicts next round, when the member either parks
+  //     (the island dies together) or marks (KeepAlive proof).
   // All victims are decided in ONE reverse-edge heap pass (the old per-victim
   // walk spent full-heap scans from a 64-pass budget, so cohort sizes beyond
   // a handful of victims exhausted the budget and the exhausted victims were
   // cached KeepAlive forever - the batch-cycle leak family). Runs at the
   // safepoint barrier with marks still intact; never prints. Out is parallel
   // to victims.
-  enum class SweepVerdict { CycleCollectable, KeepAlive, Ambiguous };
+  enum class SweepVerdict { CycleCollectable, KeepAlive, Ambiguous, Deferred };
   void SweepBatchIslandVerdicts(const std::vector<GcHeader *> &victims, std::vector<SweepVerdict> &out);
   // Dead-object holder census for the SLABDEAD bust path (called from the
   // bust with the freed object's address; also from the crash-dump selftest

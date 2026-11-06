@@ -1137,6 +1137,9 @@ void VM::SweepBatchIslandVerdicts(const std::vector<GcHeader *> &victims, std::v
   //     field - the mark-gap family; proven alive);
   //   - a closure node absent from the reverse map (nothing in the heap
   //     references it) -> KeepAlive (the reference lives in C++ memory);
+  //   - an unmarked closure member that has not expired grace this round ->
+  //     Deferred (the grace cohort split: condemning the parked half would
+  //     strand a live slot into freed memory);
   //   - otherwise the island closes under unmarked GC holders ->
   //     CycleCollectable.
   // There are no per-walk caps: the closure is in-memory, so the old
@@ -1154,7 +1157,34 @@ void VM::SweepBatchIslandVerdicts(const std::vector<GcHeader *> &victims, std::v
   bool overflow = false;
   size_t edgeCount = 0;
   auto recordEdge = [&](GcHeader *src, GcHeader *target) {
-    if (target == nullptr || target == src || IsInterned(target)) {
+    if (target == nullptr || target == src) {
+      return;
+    }
+    // Stale-slot probe: a target whose slot carries the free poison was
+    // already returned to the slab while this live source still slots it -
+    // the premature-free creator. Bust with both endpoints' identity so the
+    // creator's shape is on record (the probe precedes every target deref;
+    // IsInterned and the marked load would fault under ASan otherwise).
+    if (SlabAllocator::AsanProbeRange(reinterpret_cast<char *>(target) + 8, sizeof(uint64_t))) {
+      uint64_t q0 = 0, q1 = 0, q2 = 0, q3 = 0;
+      lang::vm::SafeReadQword(reinterpret_cast<uintptr_t>(target), &q0);
+      lang::vm::SafeReadQword(reinterpret_cast<uintptr_t>(target) + 8, &q1);
+      lang::vm::SafeReadQword(reinterpret_cast<uintptr_t>(target) + 16, &q2);
+      lang::vm::SafeReadQword(reinterpret_cast<uintptr_t>(target) + 24, &q3);
+      const char *srcCls = "?";
+      if (src->type == GcType_Object) {
+        srcCls = reinterpret_cast<Object *>(src)->className.c_str();
+      }
+      std::fprintf(stderr,
+                   "[VERDICT-STALE] src=%p type=%d cls=%s rc=%llu -> target=%p POISONED "
+                   "q0=%016llx q1=%016llx q2=%016llx q3=%016llx\n",
+                   reinterpret_cast<void *>(src), static_cast<int>(src->type), srcCls,
+                   (unsigned long long)src->refcount.load(std::memory_order_relaxed), reinterpret_cast<void *>(target),
+                   (unsigned long long)q0, (unsigned long long)q1, (unsigned long long)q2, (unsigned long long)q3);
+      std::fflush(stderr);
+      *(volatile int *)0 = 0;
+    }
+    if (IsInterned(target)) {
       return;
     }
     if (target->marked.load(std::memory_order_relaxed)) {
@@ -1228,7 +1258,8 @@ void VM::SweepBatchIslandVerdicts(const std::vector<GcHeader *> &victims, std::v
     compVictimIdx.push_back(i);
     SweepVerdict verdict = SweepVerdict::CycleCollectable;
     bool proven = false;
-    while (!frontier.empty() && !proven) {
+    bool deferred = false;
+    while (!frontier.empty() && !proven && !deferred) {
       GcHeader *node = frontier.back();
       frontier.pop_back();
       auto it = holdersOf.find(node);
@@ -1248,13 +1279,36 @@ void VM::SweepBatchIslandVerdicts(const std::vector<GcHeader *> &victims, std::v
           break;
         }
         if (compVisited.insert(h).second) {
-          frontier.push_back(h);
           auto vi = victimIndex.find(h);
           if (vi != victimIndex.end()) {
+            // A parked victim of this round: full closure member, the whole
+            // component dies together on a CycleCollectable verdict.
+            frontier.push_back(h);
             compVictimIdx.push_back(vi->second);
+          } else if ((h->sweepGrace.load(std::memory_order_relaxed) & kSweepKeepFlag) != 0) {
+            // KeepAlive-cached or orphan-kept member: proven alive for this
+            // round, and its eventual death releases the victim through the
+            // rc path (slot clearing), so a cached keep stays safe here.
+            verdict = SweepVerdict::KeepAlive;
+            proven = true;
+            break;
+          } else {
+            // Unmarked closure member that has not expired grace this round
+            // (still gracing, orphan-pending, newborn-pending-registration,
+            // or cross-thread claimed). The island is split across grace
+            // cohorts: condemning the parked half now would leave this
+            // member heap-linked with a slot pointing into freed memory -
+            // the stale-child-slot creator (the next verdict/mark pass and
+            // the rc cascade dereference it). Defer the whole component:
+            // uncached, re-verdicted next round.
+            deferred = true;
+            break;
           }
         }
       }
+    }
+    if (deferred) {
+      verdict = SweepVerdict::Deferred;
     }
     for (size_t idx : compVictimIdx) {
       out[idx] = verdict;

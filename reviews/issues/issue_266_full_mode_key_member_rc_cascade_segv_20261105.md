@@ -3,7 +3,7 @@
 - **分类**: 运行时（GC × FULL mark-sweep × RC 级联销毁通道）——缺陷
 - **风险**: **高（取证模式内）**：`AL_GC_MODE=full` 下该工作负载 5/5 确定性崩溃（非 flaky）。生产 rc/cycle 路径不受影响（cycle 门 28+1 全绿；P1 模式翻转前 mem_suite 默认即 cycle 门，从未把 full 模式放进门禁，故该缺陷此前不可见）
 - **日期**: 2026-11-05
-- **状态**: open（P1 模式翻转把 mem_suite 迁往 full 门时撞出；在迁移退回 cycle 门的同时立案）
+- **状态**: **resolved（2026-11-06 根因定位并修复；mem_suite 门已迁回 full 模式 29/29）**
 
 ## 观测行为（实测）
 
@@ -59,6 +59,46 @@ AL_GC_MODE=full AL_GC_THRESHOLD=5000 AL_CO_MAXPROCS=1 AL_CO_MN=1 \
 方向二：graced 峰值 91 万（issue_230）说明宽限队列在大 churn 下膨胀，两轮宽限
 内对象状态跨轮演化（第二轮才判死的第一轮 graced 成员 vs 第一轮已释放的子图），
 宽限重判路径对已释放子槽的判定缺护栏。
+
+## 根因（2026-11-06 定案，ASan 取证）
+
+ASan 构建 3/3 复现，报告 `use-after-poison` 于 `SweepBatchIslandVerdicts`
+reverse-map 构建的 `target->marked` 读取——**存活对象的槽指向已释放对象**。
+[VERDICT-STALE] 探针（读毒前 safe-read 取证）点名两端：src = rc=0 的
+Dict/Set 数据子（orphan-keep 形态存活），target = 带 0x7FFFFFFF 钉 + splice
+自链 + free canary 的 verdict 判死者。
+
+链路：verdict 判死一座岛时，`CollectDataChildrenNow` 只收编 rc==0 数据子；
+**带借用钉（rc>0：iterator 持有、已排队的延迟释放票据）的数据子被跳过并跨轮
+存活**，其 entry 槽仍指向本轮已判死释放的岛成员。同轮 EndSweep drain（或后续
+轮次钉耗尽时）`DrainPendingDataReleases → GcUnrefNoCandidate(数据子)` →
+rc 归零走析构 → 对已释放成员 `GcUnref` —— release 构建经 RC 级联放大为
+`SlabAllocator::Free` SIGSEGV（本单崩溃栈），ASan 构建则表现为下一轮
+verdict 走查的 use-after-poison。与工单初判的两个方向均不同：既非钉释放顺序、
+亦非宽限重判护栏，而是**判死岛的存活数据子与其 entry 槽的一致性缺口**。
+
+## 修复（2026-11-06 落树）
+
+`lang/c/vm/gc_full.cc`：
+1. `CollectDataChildrenNow` 对跳过的借用钉数据子记入 `survivingDataChildren`；
+2. SweepPhase 在 0x7FFFFFFF 钉 pass 之后立即对其跑 `UnrefChildSlots`：指向
+   判死成员的 entry 对钉 unref（被吸收，成员的释放归其自身 toFree 处理），
+   指向存活对象的 entry 正常归还单位；数据子缓冲为借用窗保持存活，后续死亡
+   走空槽。释放在钉 pass 之后（此前 unref 可能把 toFree 成员打到 rc==0、被
+   rc 路径提前释放、与自身 toFree 处理双释放）。
+
+`lang/c/vm/core/gc_roots.cc` + `vm.h`（纵深防御）：
+3. verdict 批量判定新增 `Deferred` 裁决：闭包触达未过期宽限的未标记成员时整
+   组延期（uncached，下轮重判）——宽限 cohort 分裂的岛不再半判死；
+4. reverse-map 构建在读 target 头部前做 slab 毒探针（`AsanProbeRange` 公有化），
+   残余陈旧槽以 [VERDICT-STALE] 带两端身份爆掉而非裸崩。
+
+## 验证
+
+- 复现命令 5/5 exit=0（release；修复前 5/5 exit=139）；ASan 构建 8/8 全绿；
+- 自适应阈值（不设 AL_GC_THRESHOLD）与 cycle 模式直跑均 rc=0；
+- `tests/run.sh --only gc` 54/54 × 5 轮；mem_suite 门迁回
+  `AL_GC_MODE=full` 29/29（run.sh + run.ps1 同步，注释改写）；
 
 修复归属：TIDE 运行时自有缺陷，本仓修复；修复后 mem_suite 门再评估迁回
 `AL_GC_MODE=full`（泄漏判定对"根可达者存活、其余回收"的地面真值语义仍然成立）。

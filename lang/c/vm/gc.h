@@ -488,6 +488,36 @@ class SlabAllocator {
   // only steers GC request coalescing, so a slightly stale read is fine).
   size_t DeferredBytes() const { return deferredBytes_.load(std::memory_order_relaxed); }
 
+  // ASan manual poisoning (no-ops without an ASan build): freed slots are
+  // poisoned [8..size) - the linkage qword [0..8) stays writable for the
+  // freelist chain - and unpoisoned at every handout, so the FIRST stale
+  // write into freed slab memory aborts with the writer's stack. The poison
+  // state is part of the slot lifecycle and must hold at every transition:
+  //   live (handed out)          -> unpoisoned
+  //   freed -> thread cache      -> [8..size) poisoned, canary at [8..16)
+  //   cache -> shared (surplus)  -> SealSharedSlot lifts the window, repaints
+  //                                 the canary, restores [8..size) poison
+  //   carved / trap-released     -> SealSharedSlot establishes the same
+  //                                 [8..size) poison as a Free release
+  //   shared -> cache (refill)   -> unchanged; the canary check runs under a
+  //                                 transient window unpoison (CheckCanaryChain)
+  //   cache/shared -> handout    -> fully unpoisoned before the object memory
+  //                                 is returned
+  // The trap-mode quarantine composes (poison is metadata - the trapped
+  // slot's bytes stay untouched for the mprotect forensics). Detector paths
+  // that read a possibly-poisoned slot either unpoison first (stale-write
+  // check after the pop-side unpoison, canary chain) or probe the poison and
+  // bust without the raw read ([SLABDBL]); the crash dumps read through the
+  // kernel-side SafeReadQword and never touch the shadow.
+  static void AsanPoisonRange(void *ptr, size_t bytes);
+  static void AsanUnpoisonRange(void *ptr, size_t bytes);
+  // True when any byte of the range is currently poisoned (no-op false
+  // without an ASan build). Lets detector paths test the freed-slot poison
+  // without shadow-faulting on a raw read. Public: walk-side stale-slot
+  // probes (the verdict reverse-map build) use it before their first
+  // target deref.
+  static bool AsanProbeRange(void *ptr, size_t bytes);
+
   void Free(void *ptr, size_t size) {
     int idx = BucketIndex(size);
     if (idx < 0) {
@@ -1012,34 +1042,6 @@ class SlabAllocator {
   // fetch_add would corrupt the freelist linkage. Same attribution chain as
   // the unref bust. Defined in memdbg.cc.
   void BustDeadRef(void *obj, uint64_t loadedCount);
-
-  // ASan manual poisoning (no-ops without an ASan build): freed slots are
-  // poisoned [8..size) - the linkage qword [0..8) stays writable for the
-  // freelist chain - and unpoisoned at every handout, so the FIRST stale
-  // write into freed slab memory aborts with the writer's stack. The poison
-  // state is part of the slot lifecycle and must hold at every transition:
-  //   live (handed out)          -> unpoisoned
-  //   freed -> thread cache      -> [8..size) poisoned, canary at [8..16)
-  //   cache -> shared (surplus)  -> SealSharedSlot lifts the window, repaints
-  //                                 the canary, restores [8..size) poison
-  //   carved / trap-released     -> SealSharedSlot establishes the same
-  //                                 [8..size) poison as a Free release
-  //   shared -> cache (refill)   -> unchanged; the canary check runs under a
-  //                                 transient window unpoison (CheckCanaryChain)
-  //   cache/shared -> handout    -> fully unpoisoned before the object memory
-  //                                 is returned
-  // The trap-mode quarantine composes (poison is metadata - the trapped
-  // slot's bytes stay untouched for the mprotect forensics). Detector paths
-  // that read a possibly-poisoned slot either unpoison first (stale-write
-  // check after the pop-side unpoison, canary chain) or probe the poison and
-  // bust without the raw read ([SLABDBL]); the crash dumps read through the
-  // kernel-side SafeReadQword and never touch the shadow.
-  static void AsanPoisonRange(void *ptr, size_t bytes);
-  static void AsanUnpoisonRange(void *ptr, size_t bytes);
-  // True when any byte of the range is currently poisoned (no-op false
-  // without an ASan build). Lets detector paths test the freed-slot poison
-  // without shadow-faulting on a raw read.
-  static bool AsanProbeRange(void *ptr, size_t bytes);
 
   // AL_SLAB_VERIFY diagnostic: confirm ptr was carved from this bucket's slab
   // pages before it enters the thread cache. A foreign or wrong-bucket pointer

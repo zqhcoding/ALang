@@ -102,7 +102,21 @@ void GcCollector::KeepDataChildrenAlive(GcHeader *parent) {
 // stamped rc-0 data children with it NOW. With real data-struct refs this is
 // a no-op (children carry the parent's pin), kept for FULL-mode ordering
 // parity with the pre-cycle design.
-static void CollectDataChildrenNow(GcHeader *parent, std::vector<GcHeader *> &toFree) {
+//
+// A data child carrying borrow pins (rc > 0: iterator holds, queued deferred
+// releases) cannot join toFree - it must survive for its borrow windows. Its
+// entry slots still own references into the dying island, though: the
+// deferred release (the same round's drain, or a later round while further
+// pins drain) unrefs those entries AFTER the island members were freed -
+// GcUnref on freed memory (the stale-slot creator behind the FULL-mode
+// sweep crash family: release builds cascade it through the RC path into
+// the SlabAllocator::Free SEGV, ASan catches it as the next verdict walk's
+// use-after-poison). Recorded in `survivingDataChildren`; SweepPhase releases
+// their entries right after the pin pass, while every condemned target is
+// pinned (the unref is absorbed - the member's own toFree processing owns
+// the free) and entries into live objects relinquish their container unit.
+static void CollectDataChildrenNow(GcHeader *parent, std::vector<GcHeader *> &toFree,
+                                   std::vector<GcHeader *> &survivingDataChildren) {
   if (parent->type != GcType_Object) {
     return;
   }
@@ -113,11 +127,14 @@ static void CollectDataChildrenNow(GcHeader *parent, std::vector<GcHeader *> &to
     reinterpret_cast<GcHeader *>(o->setData),
   };
   for (GcHeader *child : children) {
-    if (child == nullptr || child->marked.load(std::memory_order_relaxed) ||
-        child->refcount.load(std::memory_order_relaxed) != 0) {
+    if (child == nullptr || child->marked.load(std::memory_order_relaxed)) {
       continue;
     }
     if (child->prev == child || child->next == child) {
+      continue;
+    }
+    if (child->refcount.load(std::memory_order_relaxed) != 0) {
+      survivingDataChildren.push_back(child);
       continue;
     }
     // Clear the keep stamp + grace counter, PRESERVING the flag bits (a
@@ -146,6 +163,10 @@ void GcCollector::SweepPhase() {
   // to avoid malloc/free churn on every sweep. Under ASan, freed buffers
   // go to the quarantine, inflating RSS linearly with sweep count.
   auto &toFree = sweepBuffer_;
+  // Borrow-pinned data children of dying parents (see CollectDataChildrenNow):
+  // they survive the round and must have their entry slots released after the
+  // pin pass, while every condemned target is still pinned.
+  std::vector<GcHeader *> survivingDataChildren;
   toFree.clear();
   sweepVerdictBuffer_.clear();
   // Grace-lockstep PRE-PASS: stamp the rc-0 data-struct children
@@ -237,6 +258,7 @@ void GcCollector::SweepPhase() {
   uint64_t dbgOutRc0 = 0;
   uint64_t dbgOutCached = 0;
   uint64_t dbgOutAmbig = 0;
+  uint64_t dbgOutDeferred = 0;
   uint64_t dbgOutKeep = 0;
   uint64_t dbgOutCollect = 0;
   sweepScanExtra_ = &toFree;
@@ -385,7 +407,7 @@ void GcCollector::SweepPhase() {
         toFree.push_back(cur);
         ++roundAcc_.freedRcZero;
         ++dbgCollected;
-        CollectDataChildrenNow(cur, toFree);
+        CollectDataChildrenNow(cur, toFree, survivingDataChildren);
       }
     } else {
       // Marks stay set after this walk: the grace-expired verdict pass below
@@ -407,16 +429,18 @@ void GcCollector::SweepPhase() {
   // round's marks intact and the full toFree set visible (sweepScanExtra_).
   // One reverse-edge pass decides every victim (SweepBatchIslandVerdicts):
   //   - CycleCollectable: the island closes entirely under unmarked GC
-  //     holders - a true RC cycle, joins toFree;
+  //     holders that all expired grace this round - a true RC cycle whose
+  //     members die together, joins toFree;
   //   - KeepAlive (PROVEN: a marked holder, or a holder-less node whose
   //     reference lives in C++ memory): stays heap-linked, cached with
   //     kSweepGraceKeep - the proof does not expire, only the rc path frees
   //     the object the round its real holder releases it;
-  //   - Ambiguous (the reverse-edge build overflowed): stays heap-linked and
-  //     NOT cached - the verdict retries next round. The old budget
-  //     exhaustion also kept victims but CACHED them, so every cohort larger
-  //     than the budget leaked permanently; an uncached retry makes a missed
-  //     round recoverable instead.
+  //   - Ambiguous (the reverse-edge build overflowed) and Deferred (the
+  //     island's closure still reaches a member that has not expired grace):
+  //     stay heap-linked and NOT cached - the verdict retries next round.
+  //     The old budget exhaustion also kept victims but CACHED them, so
+  //     every cohort larger than the budget leaked permanently; an uncached
+  //     retry makes a missed round recoverable instead.
   std::vector<VM::SweepVerdict> verdicts;
   if (!sweepVerdictBuffer_.empty()) {
     if (vm_ != nullptr) {
@@ -444,11 +468,19 @@ void GcCollector::SweepPhase() {
       continue;  // cached KeepAlive verdict from an earlier round
     }
     const VM::SweepVerdict verdict = verdicts[vi++];
-    if (verdict == VM::SweepVerdict::Ambiguous) {
+    if (verdict == VM::SweepVerdict::Ambiguous || verdict == VM::SweepVerdict::Deferred) {
       // Not proven, not cached: the same victim re-enters the verdict pass
-      // next round (grace stays >= 2), where the batch retries.
+      // next round (grace stays >= 2), where the batch retries. Deferred
+      // additionally marks a grace-cohort split (the island's closure still
+      // reaches a member that has not expired grace) - condemning now would
+      // strand the surviving member with a slot into freed memory, so the
+      // component waits for its cohorts to park or mark.
+      if (verdict == VM::SweepVerdict::Deferred) {
+        ++dbgOutDeferred;
+      } else {
+        ++dbgOutAmbig;
+      }
       ++roundAcc_.verdictAmbiguous;
-      ++dbgOutAmbig;
       continue;
     }
     if (verdict == VM::SweepVerdict::KeepAlive) {
@@ -519,18 +551,20 @@ void GcCollector::SweepPhase() {
     toFree.push_back(v);
     ++roundAcc_.freedRcPositive;
     ++dbgOutCollect;
-    CollectDataChildrenNow(v, toFree);
+    CollectDataChildrenNow(v, toFree, survivingDataChildren);
   }
   sweepVerdictBuffer_.clear();
   sweepScanExtra_ = nullptr;
   if (sweepDebugOn) {
-    std::fprintf(stderr,
-                 "[SWEEPDBG] claimed=%llu grace01=%llu grace12=%llu verdictQ=%llu marked=%llu orphanKeep=%llu "
-                 "collected=%llu | verdictOut rc0=%llu cachedKeep=%llu ambig=%llu keep=%llu collect=%llu\n",
-                 (unsigned long long)dbgClaimedSkips, (unsigned long long)dbgGrace01, (unsigned long long)dbgGrace12,
-                 (unsigned long long)dbgVerdictParked, (unsigned long long)dbgMarked, (unsigned long long)dbgOrphanKeep,
-                 (unsigned long long)dbgCollected, (unsigned long long)dbgOutRc0, (unsigned long long)dbgOutCached,
-                 (unsigned long long)dbgOutAmbig, (unsigned long long)dbgOutKeep, (unsigned long long)dbgOutCollect);
+    std::fprintf(
+      stderr,
+      "[SWEEPDBG] claimed=%llu grace01=%llu grace12=%llu verdictQ=%llu marked=%llu orphanKeep=%llu "
+      "collected=%llu | verdictOut rc0=%llu cachedKeep=%llu ambig=%llu deferred=%llu keep=%llu collect=%llu\n",
+      (unsigned long long)dbgClaimedSkips, (unsigned long long)dbgGrace01, (unsigned long long)dbgGrace12,
+      (unsigned long long)dbgVerdictParked, (unsigned long long)dbgMarked, (unsigned long long)dbgOrphanKeep,
+      (unsigned long long)dbgCollected, (unsigned long long)dbgOutRc0, (unsigned long long)dbgOutCached,
+      (unsigned long long)dbgOutAmbig, (unsigned long long)dbgOutDeferred, (unsigned long long)dbgOutKeep,
+      (unsigned long long)dbgOutCollect);
   }
   // Third pass: collect strings/bytes whose refcount dropped to 0 above.
   // GcStrings/GcBytes hold no GC-managed children, so a single extra pass
@@ -558,6 +592,21 @@ void GcCollector::SweepPhase() {
   for (auto *obj : toFree) {
     obj->refcount.store(0x7FFFFFFF, std::memory_order_relaxed);
   }
+  // Release the borrow-pinned data children's entry slots NOW, while every
+  // toFree member carries its sweep pin: entries into condemned members unref
+  // against the pin (absorbed - the member's own toFree processing owns the
+  // free), entries into live objects relinquish their container unit. The
+  // surviving child keeps its buffer for the borrow windows; its later death
+  // (the deferred-release drain or the rc path) walks void slots instead of
+  // unreffing freed island members (the stale-slot creator - see
+  // CollectDataChildrenNow). The release runs here rather than at discovery
+  // time (the main walk / verdict consumption) because before the pin pass a
+  // GcUnref could drive a toFree member to rc 0 and free it through the rc
+  // path ahead of its own toFree processing.
+  for (auto *child : survivingDataChildren) {
+    UnrefChildSlots(child);
+  }
+  survivingDataChildren.clear();
   // Call __finalize on objects with native C heap resources before clearing slots.
   // This frees native resources (e.g., FsContext for file objects) while the Object's
   // attrs are still intact so the finalizer can read __ctx pointers.

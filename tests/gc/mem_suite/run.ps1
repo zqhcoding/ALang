@@ -120,12 +120,13 @@ foreach ($t in $tests) {
     Write-Host -NoNewline "  [$($t.Name)] running ... "
 
     $envBlock = @{}
-    # Leak verdicts run under the candidate-based cycle collector (mirroring
-    # run.sh): the suite verifies the memory behavior a collector-enabled
-    # session sees. The forensic full mark-sweep stays out of the gate (the
-    # open full-mode key-member crash, see run.sh's note). AL_GC_STATS feeds
-    # the monitor's round census.
-    $envBlock["AL_GC_MODE"] = "cycle"
+    # Leak verdicts run under the forensic full mark-sweep (mirroring run.sh):
+    # the suite verifies the strictest global liveness semantics - root-
+    # reachable objects survive, everything else reclaims. The gate moved back
+    # to full mode now that the verdict-condemnation stale-slot defect is
+    # fixed (reviews/issues/issue_266). AL_GC_STATS feeds the monitor's round
+    # census.
+    $envBlock["AL_GC_MODE"] = "full"
     $envBlock["AL_GC_STATS"] = "1"
     if ($script:asanBuild) {
         # 10ms keeps short tests (>0.1s) above the monitor's 10-sample floor
