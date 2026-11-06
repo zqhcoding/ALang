@@ -605,7 +605,7 @@ void GcCollector::FreeObject(GcHeader *obj) {
     --rcFreeHeldBudget_;
     vm_->ScanExecFramesForPtr(obj);
   }
-  // Weak-registry probe (forensic, AL_WEAK_PROBE=1): a destroy the RC path
+  // Weak-registry probe (forensic, AL_RAWHOLDER_PROBE=1): a destroy the RC path
   // decided is final must not be referenced by any raw-pointer registry.
   // try_lock per registry keeps destroys fired from inside a registry
   // critical section (prune/detach paths) deadlock-free - they skip.

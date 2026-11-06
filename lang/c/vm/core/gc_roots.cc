@@ -809,7 +809,7 @@ void VM::ScanExecFramesForPtr(GcHeader *victim) {
 // from INSIDE a registry critical section (the prune/detach paths that
 // GcUnref under their own mutex) must skip rather than self-deadlock on the
 // non-recursive mutex - those destroys are legitimate removals by
-// construction. Forensic only (AL_WEAK_PROBE=1), budget-bounded; aborts on
+// construction. Forensic only (AL_RAWHOLDER_PROBE=1), budget-bounded; aborts on
 // the first hit so the dying object's ref history and the holder label land
 // in one capture.
 void VM::ScanWeakRegistriesForPtr(GcHeader *victim) {

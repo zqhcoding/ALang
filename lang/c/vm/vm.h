@@ -2458,7 +2458,7 @@ void FreeLangSlotFunction(LangSlot &slot);
 void SnapshotCallResultRetainers(std::vector<Object *> &out);
 void ClearCallResultRetainers();
 void SnapshotNativeHeldRefs(std::vector<GcHeader *> &out);
-// Weak-registry probe support (AL_WEAK_PROBE): registry membership check
+// Weak-registry probe support (AL_RAWHOLDER_PROBE): registry membership check
 // for VM::ScanWeakRegistriesForPtr.
 bool GcNativeHeldRegistryContains(GcHeader *h);
 void ClearNativeHeldRefs();

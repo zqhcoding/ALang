@@ -1494,7 +1494,7 @@ class GcCollector {
   }()};
   int rcFreeHeldBudget_{0};
 
-  // Weak-registry probe (forensic, AL_WEAK_PROBE=1): FreeObject runs
+  // Weak-registry probe (forensic, AL_RAWHOLDER_PROBE=1): FreeObject runs
   // VM::ScanWeakRegistriesForPtr on dying objects while the budget lasts.
   // Every C++ registry that holds a GC object by RAW pointer (stdout/stdin
   // park lists, scheduler queues, sync payloads, native module cache, the
@@ -1506,7 +1506,7 @@ class GcCollector {
   // INSIDE a registry critical section (prune/detach paths) must skip
   // instead of self-deadlocking on the non-recursive mutex.
   bool weakHolderProbeOn_{[] {
-    const char *v = std::getenv("AL_WEAK_PROBE");
+    const char *v = std::getenv("AL_RAWHOLDER_PROBE");
     return v != nullptr && *v != '\0' && *v != '0';
   }()};
   int weakHolderProbeBudget_{256};
