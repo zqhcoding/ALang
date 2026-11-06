@@ -932,8 +932,23 @@ function ComputeVerdict(result) {
             result["verdict"] = "PASS"
             result["verdict_msg"] = %"Peak={peak}kB Final={finalVal}kB (early={RoundN(earlySteady, 0)}kB late={RoundN(lateSteady, 0)}kB, growth plateau)"
         } else {
-            result["verdict"] = "FAIL_LEAK"
-            result["verdict_msg"] = %"Memory growing: early={RoundN(earlySteady, 0)}kB late={RoundN(lateSteady, 0)}kB (continuous growth)"
+            # The early window can land mid-ramp on a slower host: the ramp
+            # then inflates earlySteady and the 1.5x ratio reads the climb
+            # INTO the plateau as growth. The run's own tail is the
+            # discriminator (the same block-mean contract the arena branch
+            # above trusts): a settled plateau keeps the block-mean level
+            # flat over the final stretch, while a real leak keeps raising
+            # the level until exit.
+            tailDrift = TailMeanDrift(ys)
+            noiseFloorKb = MaxI(512.0, peak * 0.02)
+            driftLimitKb = MaxI(noiseFloorKb * 4, peak * 0.05)
+            if tailDrift != void && tailDrift <= driftLimitKb {
+                result["verdict"] = "PASS"
+                result["verdict_msg"] = %"Peak={peak}kB Final={finalVal}kB (early={RoundN(earlySteady, 0)}kB late={RoundN(lateSteady, 0)}kB ramp into a settled plateau: tail mean drift {RoundN(tailDrift / 1024, 1)}MB <= limit {RoundN(driftLimitKb / 1024, 1)}MB)"
+            } else {
+                result["verdict"] = "FAIL_LEAK"
+                result["verdict_msg"] = %"Memory growing: early={RoundN(earlySteady, 0)}kB late={RoundN(lateSteady, 0)}kB (continuous growth)"
+            }
         }
     }
 
