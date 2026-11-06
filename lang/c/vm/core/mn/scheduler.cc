@@ -579,6 +579,33 @@ void VM::SweepEarlyWakes(HeapFrame *hf) {
   }
 }
 
+void VM::CancelStagedNativeWake(HeapFrame *hf, void *ioContext) {
+  if (hf == nullptr || ioContext == nullptr) {
+    return;
+  }
+  bool droppedAny = false;
+  {
+    std::lock_guard<std::mutex> lock(earlyWakeMutex_);
+    for (size_t i = 0; i < earlyWakes_.size();) {
+      if (earlyWakes_[i].first == hf && earlyWakes_[i].second == ioContext) {
+        earlyWakes_[i] = earlyWakes_.back();
+        earlyWakes_.pop_back();
+        GcUnref(reinterpret_cast<GcHeader *>(hf));
+        droppedAny = true;
+      } else {
+        ++i;
+      }
+    }
+  }
+  // Same abandonment contract as SweepEarlyWakes: a cancelled staged entry
+  // was the module's (single) late completion for an abandoned park - the
+  // module is freeing the context, so nobody else will consume the
+  // abandonment. Release its registry pin here.
+  if (droppedAny && hf->nativeParkAbandoned) {
+    ReleaseAbandonedPark(hf);
+  }
+}
+
 bool VM::MnIsDone(HeapFrame *hf) {
   if (!mnParallel_) {
     return hf->state == CORO_DONE;

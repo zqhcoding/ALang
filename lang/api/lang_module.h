@@ -539,6 +539,19 @@ struct LangModuleApi {
   // struct tail so it does not shift the offset of any existing member
   // (keeps the module ABI stable).
   void (*SetAttrBorrow)(LangModuleApi *api, void *objPtr, const char *attrName, LangSlot val);
+
+  // Drop every staged early wake matching (heapFrame, ioContext) - the
+  // revocation hook for freeing a coroutine wait context. A completion that
+  // arrived while the coroutine was RUNNING mid-native is staged in the VM
+  // with the raw context pointer; once the module frees that context, a
+  // replay against a future wait whose context reuses the address would
+  // deliver freed memory as resumeContext. Call this BEFORE freeing the
+  // context (the coroutine frame pointer the module parked with, plus the
+  // context pointer itself). Unclaimed completions re-arm by module protocol
+  // (re-post on rejection) or are intentionally dropped (the wait is over).
+  // Appended at the struct tail so it does not shift the offset of any
+  // existing member (keeps the module ABI stable).
+  void (*CancelStagedNativeWake)(LangModuleApi *api, void *heapFrame, void *ioContext);
 };
 
 // ---------- Module entry point ----------

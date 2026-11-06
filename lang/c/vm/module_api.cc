@@ -840,6 +840,11 @@ static int ApiCoroUnblockByContext(LangModuleApi *api, void *ioContext) {
   return 0;
 }
 
+static void ApiCancelStagedNativeWake(LangModuleApi *api, void *hfPtr, void *ioContext) {
+  auto *vm = static_cast<VM *>(api->vm);
+  vm->CancelStagedNativeWake(static_cast<HeapFrame *>(hfPtr), ioContext);
+}
+
 static LangSlot ApiGetAttr(LangModuleApi *api, void *objPtr, const char *attrName) {
   auto *obj = static_cast<Object *>(objPtr);
   auto *vm = static_cast<VM *>(api->vm);
@@ -1655,6 +1660,7 @@ void PopulateModuleApi(LangModuleApi *api, VM *vm, Object *namespaceObj) {
   api->RegisterBlockingPump = ApiRegisterBlockingPump;
   api->CoroUnblock = ApiCoroUnblock;
   api->CoroUnblockByContext = ApiCoroUnblockByContext;
+  api->CancelStagedNativeWake = ApiCancelStagedNativeWake;
   api->SetWindowResizeHook = ApiSetWindowResizeHook;
   api->GetAttr = ApiGetAttr;
   api->SetAttr = ApiSetAttr;

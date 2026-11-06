@@ -16,6 +16,21 @@ void HttpContextFree(HttpContext *ctx) {
     return;
   }
   hlogd("[HttpContext] free %p (stream=%s)", ctx, ctx->streamShared ? "yes" : "no");
+  // Revoke staged early wakes carrying this context before the free: a
+  // completion staged while the coroutine was RUNNING mid-native (the
+  // arm-then-park race, e.g. a chunk wake hitting the streaming drain)
+  // holds the raw context pointer, and after the free a replay against a
+  // future wait whose context reuses the address would deliver freed
+  // memory as resumeContext. Unclaimed completions re-arm by stream
+  // protocol (the wake callback re-posts until active flips false) or are
+  // intentionally dropped (the request is over).
+  if (ctx->langCoro != nullptr && ctx->langApi != nullptr) {
+    auto *api = static_cast<LangModuleApi *>(ctx->langApi);
+    if (api->CancelStagedNativeWake != nullptr) {
+      api->CancelStagedNativeWake(api, ctx->langCoro, ctx);
+    }
+  }
+  ctx->langCoro = nullptr;
   if (ctx->streamShared != nullptr) {
     auto *ssp = static_cast<std::shared_ptr<HttpStreamState> *>(ctx->streamShared);
     HttpStreamState *s = ssp->get();

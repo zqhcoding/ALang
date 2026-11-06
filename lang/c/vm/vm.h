@@ -763,6 +763,16 @@ class VM {
   void RecordEarlyWake(HeapFrame *hf, void *ioContext);
   // Drop every staged early wake for a finished frame (DONE paths).
   void SweepEarlyWakes(HeapFrame *hf);
+  // Drop every staged early wake matching (hf, ioContext). The module's
+  // revocation hook for freeing a wait context: a wake staged while the
+  // coroutine was RUNNING mid-native (the arm-then-park race) carries the
+  // raw context pointer, and once the module frees that context a replay
+  // against a future wait whose context reuses the address would deliver
+  // freed memory as resumeContext. The module cancels the staged entries
+  // before the free; unclaimed completions re-arm by module protocol (the
+  // stream wake callback re-posts on rejection) or are intentionally dropped
+  // (the wait is over).
+  void CancelStagedNativeWake(HeapFrame *hf, void *ioContext);
 
  private:
   std::vector<HeapFrame *> nativeParkedCoros_;
