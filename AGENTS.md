@@ -20,7 +20,8 @@ This file is loaded into every agent session. Reference depth lives in `docs/age
 | Rule | Enforcement |
 |---|---|
 | Commit message format / self-containment / English-only | `.githooks/commit-msg` (hard block) |
-| **No `Co-authored-by:` trailers** (no AI attribution lines) | `.githooks/commit-msg` (hard block) |
+| **NEVER add `Co-authored-by:` trailers** (any AI attribution: TRAE CLI / Claude / Copilot / Cursor / ... — and no human co-author trailers either) | manual: strict, no exemption; `.githooks/commit-msg` (hard block) + `.githooks/post-commit` (warn) |
+| **NEVER bypass hooks with `--no-verify` / `-n`** (add-attribution workarounds included) | manual: strict, no exemption |
 | English-only code comments; clang-format clean (hard gate, `ALANG_SKIP_FORMAT=1` opt-out); no build-artifact staging | `.githooks/pre-commit` |
 | Only commit files you actually modified | manual: `git add <specific-files>` + `git diff --cached` |
 | **NEVER `git push`** (any form, incl. `-f`/`--force`) | manual: strict, no exemption |
@@ -54,8 +55,14 @@ Git hooks are active on any machine after its first `build.sh`/`build.ps1` run (
   hyphenated `stage-4`), no bare milestone numbers (`M<N>`/`m<N>`, e.g. `M0`/`M1` or a
   `feat(m1):` scope), no `red/blue` team/batch labels. SPEC section refs and paths under
   `./` are fine.
-- **No `Co-authored-by:` trailers**: AI-tool attribution lines (e.g. `Co-authored-by: TRAE
-  CLI <...>`) are redundant noise and are hard-blocked by `.githooks/commit-msg`.
+- **NEVER add `Co-authored-by:` trailers** — strictly forbidden for agents, even when the
+  human asks for it. This covers AI-tool attribution lines (e.g. `Co-authored-by: TRAE
+  CLI <...>`) and human co-author trailers alike; they are redundant noise. Hard-blocked
+  by `.githooks/commit-msg`; `.githooks/post-commit` warns if one still lands (e.g. a
+  tool that skips hooks). Never work around the block via `--no-verify`.
+- **NEVER bypass hooks with `--no-verify` / `-n`** — if the commit-msg hook rejects a
+  message, fix the message; bypassing the gate to sneak a trailer through is a rule
+  violation, not a workaround.
 - **English only** (no non-ASCII anywhere in the message).
 - **Stage only your own files**: `git add <specific-files>`, never `git add -A`/`git add .`.
   Review `git diff --cached` before committing. Never commit unrelated or untracked files.
