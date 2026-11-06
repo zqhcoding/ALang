@@ -52,7 +52,9 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
+#include <cstring>
 
 namespace lang {
 namespace vm {
@@ -145,6 +147,100 @@ inline const char *DeadRefAction() {
   return action;
 }
 
+// GC diagnostics token domain (AL_GC_STATS): a comma-separated token list,
+// one token per diagnostics surface. Absorbs the separate observability
+// variables (AL_GC_FANOUT_DEBUG / AL_GC_CENSUS_DEBUG / AL_GC_SWEEP_DEBUG -
+// removed) and the census A/B escape hatch (AL_GC_CENSUS=0 -> "nocensus").
+// Unknown tokens and the mutually exclusive preserve/strict pair fail fast:
+// a silently mis-configured diagnostics session invalidates every memory
+// verdict it produces.
+//
+//   1        - the [GCSTATS]/[GCPAGES]/[GCROUND]/[SLABLIVE] per-round
+//              sampling
+//   report   - write one report line per found island to the dump directory
+//              (the AL_CRASH_DUMP_DIR channel, not stderr - a pty host
+//              renders stderr onto the terminal)
+//   preserve - report + keep the island (drop the verdict; the CPython
+//              DEBUG_SAVEALL flavor) - heap-inspection sessions
+//   strict   - report + full crash dump + abort (dev/CI leak gate)
+//   fanout   - the [GCFANOUT] breadcrumb for budget-truncated cycle walks
+//   census   - the [CENSUSDBG] per-round root-census histogram
+//   sweep    - the data-release pipeline census and the full-sweep walk
+//              census
+//   nocensus - disable the root-anchor census override (pure rc arithmetic;
+//              the A/B seam for census-verdict investigations)
+//   ins-check - creation-site cycle check (dev): at every container
+//              put/add/insert and object attr store, DFS from the new value
+//              (bounded budget) looking for the receiving host; a hit means
+//              the store would close a reference cycle and raises a
+//              catchable RuntimeError naming the site. Over-budget graphs
+//              stay silent (under-reporting is the safe direction).
+struct GcStatsTokens {
+  bool stats{false};
+  bool report{false};
+  bool preserve{false};
+  bool strict{false};
+  bool fanout{false};
+  bool census{false};
+  bool sweep{false};
+  bool nocensus{false};
+  bool insCheck{false};
+};
+
+inline const GcStatsTokens &GcStatsConfig() {
+  static const GcStatsTokens cfg = [] {
+    GcStatsTokens t{};
+    const char *v = std::getenv("AL_GC_STATS");
+    if (v == nullptr || v[0] == '\0') {
+      return t;
+    }
+    const char *p = v;
+    while (*p != '\0') {
+      const char *start = p;
+      while (*p != '\0' && *p != ',') {
+        ++p;
+      }
+      const size_t len = static_cast<size_t>(p - start);
+      if (len == 1 && start[0] == '1') {
+        t.stats = true;
+      } else if (len == 6 && std::memcmp(start, "report", 6) == 0) {
+        t.report = true;
+      } else if (len == 8 && std::memcmp(start, "preserve", 8) == 0) {
+        t.preserve = true;
+        t.report = true;
+      } else if (len == 6 && std::memcmp(start, "strict", 6) == 0) {
+        t.strict = true;
+        t.report = true;
+      } else if (len == 6 && std::memcmp(start, "fanout", 6) == 0) {
+        t.fanout = true;
+      } else if (len == 6 && std::memcmp(start, "census", 6) == 0) {
+        t.census = true;
+      } else if (len == 5 && std::memcmp(start, "sweep", 5) == 0) {
+        t.sweep = true;
+      } else if (len == 8 && std::memcmp(start, "nocensus", 8) == 0) {
+        t.nocensus = true;
+      } else if (len == 9 && std::memcmp(start, "ins-check", 9) == 0) {
+        t.insCheck = true;
+      } else {
+        std::fprintf(stderr,
+                     "alang: AL_GC_STATS token '%.*s' is not one of "
+                     "1|report|preserve|strict|fanout|census|sweep|nocensus|ins-check\n",
+                     static_cast<int>(len), start);
+        std::abort();
+      }
+      if (*p == ',') {
+        ++p;
+      }
+    }
+    if (t.preserve && t.strict) {
+      std::fprintf(stderr, "alang: AL_GC_STATS tokens preserve and strict are mutually exclusive\n");
+      std::abort();
+    }
+    return t;
+  }();
+  return cfg;
+}
+
 // Per-thread crash forensics: the calling thread's recent slab operations
 // (stale by design, same contract as the event loop's gDispatchingTimer*).
 // Read by the SEGV handler ON the faulting thread, so plain TLS reads are
@@ -218,11 +314,7 @@ inline bool SlabThreadTraceOn() {
 }
 
 inline void RecordSlabOp(SlabOp op, uint64_t bucket, uint64_t node, uint64_t reqSize) {
-  static const bool slabLiveOn = [] {
-    const char *v = std::getenv("AL_GC_STATS");
-    return v != nullptr && v[0] != '\0' && v[0] != '0';
-  }();
-  if (slabLiveOn) {
+  if (GcStatsConfig().stats) {
     RecordSlabLive(static_cast<uint64_t>(op), bucket);
   }
   if (!MemDebugOn()) {

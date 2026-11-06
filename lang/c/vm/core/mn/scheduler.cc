@@ -1251,26 +1251,38 @@ void VM::MnEnterSafepointIfRequested() {
       // collections. GcMarkRoots is skipped, so no roots timing is handed
       // over.
       gc.DrainOnlyRound();
-    } else if (GcRcOnlyOn()) {
-      // RC-only dry run: the request arrives as a collect round, but the
-      // diagnostic mode downgrades it to the drain-only body - newborn
-      // prune + allocator drains run, no trial deletion, no mark-sweep.
-      gc.DrainOnlyRound();
-    } else if (GcCollector::CycleModeOn()) {
-      // Production cycle round: newborn prune + trial deletion over the
-      // candidate buffer (gc_cycle.cc). RC is the reclamation main path;
-      // this round only reclaims refcount-positive islands.
-      gc.CycleRound();
     } else {
-      const int64_t rootsStart =
-        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
-          .count();
-      GcMarkRoots();
-      gc.SetRootsMs(
-        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
-          .count() -
-        rootsStart);
-      gc.Collect();
+      switch (GcCollectorMode()) {
+        case GcMode::kRc:
+          // RC-only default: the request arrives as a collect round, but
+          // the mode downgrades it to the drain-only body - newborn prune
+          // + allocator drains. No candidate capture, no trial deletion,
+          // no mark-sweep: reclamation is pure refcounting, and a
+          // refcount-positive island is retained until exit (the
+          // AL_GC_STATS report/preserve/strict diagnostics surface it).
+          gc.DrainOnlyRound();
+          break;
+        case GcMode::kCycle:
+          // Production cycle round: newborn prune + trial deletion over the
+          // candidate buffer (gc_cycle.cc). RC is the reclamation main path;
+          // this round only reclaims refcount-positive islands.
+          gc.CycleRound();
+          break;
+        case GcMode::kFull: {
+          // Forensic mark-sweep round (gc_full.cc): global-root marking +
+          // the all-objects sweep with grace/verdict.
+          const int64_t rootsStart =
+            std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+              .count();
+          GcMarkRoots();
+          gc.SetRootsMs(
+            std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+              .count() -
+            rootsStart);
+          gc.Collect();
+          break;
+        }
+      }
     }
     gc.EndSweep();
     sched_->collectInFlight_.store(0, std::memory_order_relaxed);
@@ -1293,7 +1305,7 @@ void VM::MnEnterSafepointIfRequested() {
     // wholesale release. A fresh event-driven request that raced this
     // epilogue is left alone (it wins as-is); drain-only rounds never
     // touch the candidate buffer.
-    if (!drainOnly && !sched_->shutdown_ && GcCollector::CycleModeOn() && !sched_->gcRequested_ &&
+    if (!drainOnly && !sched_->shutdown_ && GcCollector::Mode() == GcMode::kCycle && !sched_->gcRequested_ &&
         GcCollector::instance().HasQueuedCandidates()) {
       sched_->gcRequested_ = true;
       sched_->gcDrainOnly_ = false;

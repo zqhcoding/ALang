@@ -14,17 +14,19 @@
  * limitations under the License.
  */
 
-// gc_full.cc - the FORENSIC full mark-sweep collector (AL_GC_FULL=1).
+// gc_full.cc - the FORENSIC full mark-sweep collector (AL_GC_MODE=full).
 //
 // This file is strictly isolated from the production reclamation path:
 //   - RC (GcRef/GcUnref, gc.h/gc.cc) is the default reclamation flow.
-//   - The trial-deletion cycle collector (gc_cycle.cc) is the default GC.
-// Everything here is the legacy global mark-sweep: GcMarkRoots root walk,
+//   - AL_GC_MODE=rc (the default) downgrades every round to the drain-only
+//     body; AL_GC_MODE=cycle adds the trial-deletion cycle collector
+//     (gc_cycle.cc) over candidate objects.
+// Everything here is the forensic global mark-sweep: GcMarkRoots root walk,
 // transitive marking, the all-objects sweep with its grace / holder-island
 // verdict machinery, and the mark-phase crash forensics. It exists for
 // debugging and leak forensics (mem_suite leak verdicts, RC-bug hunts) and
-// is selected per VM via the AL_GC_FULL environment switch - the production
-// round path never calls into this file.
+// is selected at process start via AL_GC_MODE=full - the production round
+// path never calls into this file.
 
 #include "vm/vm.h"
 #include "vm/gc_children.h"
@@ -219,15 +221,12 @@ void GcCollector::SweepPhase() {
   // emit site below): decremented per emission so the emit closes after the
   // cap regardless of the echo counter's own gating.
   uint64_t victimEmitBudget = static_cast<uint64_t>(sweepLiveEchoCap);
-  // Per-branch walk census (AL_GC_SWEEP_DEBUG=1): where the unmarked walk's
-  // population goes each round. This surface isolated the sweep-grace
+  // Per-branch walk census (AL_GC_STATS token "sweep"): where the unmarked
+  // walk's population goes each round. This surface isolated the sweep-grace
   // accumulation leak (verdict queue growth with all counted outcomes at
   // zero pointed straight at the silent cached-keep skip), and it is the
   // standing observation window for the deferred-destroy drain family.
-  static const bool sweepDebugOn = [] {
-    const char *v = std::getenv("AL_GC_SWEEP_DEBUG");
-    return v != nullptr && v[0] == '1';
-  }();
+  static const bool sweepDebugOn = memdbg::GcStatsConfig().sweep;
   uint64_t dbgClaimedSkips = 0;
   uint64_t dbgGrace01 = 0;
   uint64_t dbgGrace12 = 0;

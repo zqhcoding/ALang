@@ -108,23 +108,6 @@ struct AllocTrace {
 
 AllocTrace g_allocTrace;
 
-// GC stats trace (mem_suite leak localization): env-gated stderr lines
-// ("[GCSTATS] ...") sampling live object counts per GcType plus the GC
-// heap's OS footprint (slab pages + live malloc-fallback bytes), emitted
-// once per collection. Discriminates an accumulating object type from a
-// non-GC (malloc) leak and from allocator fragmentation. Zero cost when
-// AL_GC_STATS is unset. Gated on AL_GC_STATS alone (the documented SPEC 24
-// contract): the old MemDebugOn conjunction made the sampling invisible to
-// non-forensic capture sessions - the mem_suite monitor's round census and
-// any downstream round observer read exactly this env.
-struct GcStatsTrace {
-  bool on = false;
-
-  GcStatsTrace() { on = std::getenv("AL_GC_STATS") != nullptr; }
-};
-
-GcStatsTrace g_gcStats;
-
 }  // namespace
 
 namespace lang {
@@ -140,7 +123,13 @@ thread_local bool GcCollector::t_gcDeferred = false;
 
 // ========== GcCollector method implementations ==========
 
-bool GcCollector::GcStatsOn() { return g_gcStats.on; }
+// The "1" token of the AL_GC_STATS token domain (parsed once in
+// memdbg::GcStatsConfig): the per-round stderr sampling - [GCSTATS] live
+// object counts per GcType, the slab-page footprint ([GCPAGES]), the round
+// trace ([GCROUND]) and the handout-delta lines ([SLABLIVE]). Discriminates
+// an accumulating object type from a non-GC (malloc) leak and from
+// allocator fragmentation.
+bool GcCollector::GcStatsOn() { return memdbg::GcStatsConfig().stats; }
 
 bool GcCollector::HasQueuedCandidates() { return candidatePending_.load(std::memory_order_relaxed) > 0; }
 
@@ -149,14 +138,11 @@ bool GcCollector::BacklogOverPressure() {
 }
 
 namespace {
-// Data-release pipeline census (AL_GC_SWEEP_DEBUG=1): the standing
+// Data-release pipeline census (AL_GC_STATS token "sweep"): the standing
 // observation window for the deferred-pin drain (the DRAIN-DEAD family) -
 // queued vs dropped entries and the drain's ticket outcomes.
 bool DrDebugOn() {
-  static const bool on = [] {
-    const char *v = std::getenv("AL_GC_SWEEP_DEBUG");
-    return v != nullptr && v[0] == '1';
-  }();
+  static const bool on = memdbg::GcStatsConfig().sweep;
   return on;
 }
 std::atomic<uint64_t> dbgDrQueued{0};
@@ -872,9 +858,10 @@ void GcCollector::DrainOnlyRound() {
   roundAcc_ = memdbg::GcRoundAccounting{};
   roundAcc_.kind = 1;
   pendingRootsMs_.store(0, std::memory_order_relaxed);
-  // Cycle mode: the prune rides every drain-only round - lingering birth
-  // pins (abandoned temporaries) must not wait for a collect-level trigger.
-  if (CycleModeOn()) {
+  // rc and cycle modes: the prune rides every drain-only round - lingering
+  // birth pins (abandoned temporaries) must not wait for a collect-level
+  // trigger. Full mode has no newborn net (objects are born at rc==0).
+  if (Mode() != GcMode::kFull) {
     const int64_t pruneStart = SteadyNowMs2();
     PruneNewborns();
     roundAcc_.reapMs = SteadyNowMs2() - pruneStart;
@@ -1080,7 +1067,7 @@ void GcCollector::EndSweep() {
   // destroy ref guard in GcRefDeadProbe closes the resurrection itself; this
   // is the drain-side belt.
   std::unordered_set<GcHeader *> drainSeen;
-  // Drain census (AL_GC_SWEEP_DEBUG=1): where the deferred-destroy entries
+  // Drain census (AL_GC_STATS token "sweep"): where the deferred-destroy entries
   // go. A healthy drain shows every entry landing in exactly one bucket;
   // entries skipped with rc != 0 (pinned/survived) are the #221/#222 family.
   const bool drainDebugOn = DrDebugOn();

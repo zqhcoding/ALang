@@ -227,47 +227,52 @@ inline void SetInterned(GcHeader *h) {
 
 // ========== GcRef / GcUnref ==========
 
-// Collector mode switch, fixed at process start (see GcCollector::CycleModeOn
-// for the env contract). Free function so the GcRef/GcUnref hot paths - which
-// sit BEFORE the GcCollector class definition - can consult it.
+// Collector mode selector, fixed at process start (AL_GC_MODE). Literal
+// values are primary; the numeric aliases 0/1/2 mirror the AL_VM_WATCHDOG
+// on/1 precedent.
 //
-// DEFAULT IS THE CYCLE COLLECTOR (RC is the reclamation main path; the GC
-// reclaims refcount-positive islands only). The weak-holder audit landed:
-// borrow windows that used to lean on the sweep's marking (the stdout
-// cooperative-write remainder, the extern shadow path) hold real references,
-// and the cycle round clears snapshot candidate flags before the pin release
-// so phantom pending units never reach the deferred-release drain.
-// AL_GC_CYCLE=0 selects the full mark-sweep, and AL_GC_FULL=1 forces it -
-// the forensic/leak-detection mode (mem_suite leak verdicts pin it).
-inline bool GcCycleModeOn() {
-  static const bool on = [] {
-    const char *full = std::getenv("AL_GC_FULL");
-    if (full != nullptr && full[0] != '\0' && full[0] != '0') {
-      return false;
-    }
-    const char *cycle = std::getenv("AL_GC_CYCLE");
-    if (cycle != nullptr && cycle[0] == '0' && cycle[1] == '\0') {
-      return false;
-    }
-    return true;
-  }();
-  return on;
-}
+//   rc (default, alias 0) - pure refcounting. Candidate capture and both
+//     collectors are off; every requested round runs as a drain-only round
+//     (newborn prune + allocator drains). RC is the reclamation main path
+//     and the newborn net (birth pin + prune) still saves abandoned
+//     half-built temporaries. A refcount-positive island is retained until
+//     exit - the AL_GC_STATS report/preserve/strict diagnostics surface it
+//     instead of reclaiming it.
+//   cycle (alias 1) - production cycle collector. RC stays the main path;
+//     the collector runs candidate capture + trial deletion and reclaims
+//     refcount-positive islands only (gc_cycle.cc).
+//   full (alias 2) - the forensic global mark-sweep (gc_full.cc). The
+//     mem_suite leak verdicts pin this mode: everything reachable from the
+//     roots survives and everything else is reclaimed, so the RSS-slope /
+//     live-floor verdicts measure true application retention.
+//
+// The newborn net and the temp-root pins gate on "not full" rather than
+// "cycle": they belong to the RC reclamation path (an abandoned newborn
+// would otherwise never die), while the candidate buffer and the trial
+// deletion are collector machinery. Unknown values fail fast - a silently
+// mis-selected collector invalidates every memory verdict a session
+// produces.
+enum class GcMode { kRc, kCycle, kFull };
 
-// Diagnostic RC-only dry run (AL_GC_RC_ONLY=1): candidate capture is off
-// (no buffer, no collector pins) and every requested round runs as a
-// drain-only round (newborn prune + allocator drains) - trial deletion and
-// the full mark-sweep never run, so reclamation is PURE refcounting. The
-// point is leak attribution: running a real workload in this mode measures
-// exactly what a collector-free runtime would retain (rc-positive islands
-// plus the shapes only the newborn prune still saves). NOT a supported
-// mode; default off.
-inline bool GcRcOnlyOn() {
-  static const bool on = [] {
-    const char *v = std::getenv("AL_GC_RC_ONLY");
-    return v != nullptr && v[0] != '\0' && v[0] != '0';
+inline GcMode GcCollectorMode() {
+  static const GcMode mode = [] {
+    const char *v = std::getenv("AL_GC_MODE");
+    if (v == nullptr || v[0] == '\0') {
+      return GcMode::kRc;
+    }
+    if (std::strcmp(v, "rc") == 0 || std::strcmp(v, "0") == 0) {
+      return GcMode::kRc;
+    }
+    if (std::strcmp(v, "cycle") == 0 || std::strcmp(v, "1") == 0) {
+      return GcMode::kCycle;
+    }
+    if (std::strcmp(v, "full") == 0 || std::strcmp(v, "2") == 0) {
+      return GcMode::kFull;
+    }
+    std::fprintf(stderr, "alang: AL_GC_MODE='%s' is not one of rc|cycle|full (aliases 0|1|2)\n", v);
+    std::abort();
   }();
-  return on;
+  return mode;
 }
 
 // Dead-object ref probe: defined after GcCollector (needs the slab). The
@@ -304,7 +309,8 @@ inline void GcRef(GcHeader *h) {
     if (memdbg::RefRecOn()) {
       memdbg::RecordRefRc(after);
     }
-    // Newborn-net first-reference signal (cycle mode): every object is born
+    // Newborn-net first-reference signal (rc and cycle modes): every object
+    // is born
     // holding ONE collector-owned pin (the birth pin, part of its refcount)
     // and a registry entry. The registry entry keeps a raw pointer, so it
     // MUST NOT outlive the object - and it would, if the entry stayed after
@@ -328,7 +334,8 @@ inline void GcRef(GcHeader *h) {
     // first reference's pin release to the next prune's referenced-newborn
     // branch - over-retention only, never a missed release: the prune's
     // erase+release consumes the pin exactly once.
-    if (after == 2 && GcCycleModeOn() && (h->sweepGrace.load(std::memory_order_relaxed) & kBirthPinFlag) != 0) {
+    if (after == 2 && GcCollectorMode() != GcMode::kFull &&
+        (h->sweepGrace.load(std::memory_order_relaxed) & kBirthPinFlag) != 0) {
       GcReleaseNewbornPin(h);
     }
   }
@@ -1355,14 +1362,16 @@ class GcCollector {
     return *gc;
   }
 
-  // Collector mode, fixed at process start from the environment:
-  //   - cycle (default): RC is the reclamation main path; the GC runs a
-  //     trial-deletion cycle collector over candidate objects only
-  //     (gc_cycle.cc). AL_GC_FULL=1 overrides.
-  //   - full (AL_GC_FULL=1): the forensic global mark-sweep (gc_full.cc).
-  // AL_GC_CYCLE=0 also selects full mode - an escape hatch that keeps the
-  // pre-cycle behavior available without remembering the other switch.
-  static bool CycleModeOn() { return GcCycleModeOn(); }
+  // Collector mode, fixed at process start from the environment (see the
+  // GcCollectorMode contract at the top of this header):
+  //   - rc (default): RC is the only reclamation path; every requested
+  //     round degrades to the drain-only body (newborn prune + allocator
+  //     drains) and islands are retained until exit.
+  //   - cycle: RC is the reclamation main path; the GC runs a trial-deletion
+  //     cycle collector over candidate objects only (gc_cycle.cc).
+  //   - full: the forensic global mark-sweep (gc_full.cc) - the mem_suite
+  //     leak-verdict mode.
+  static GcMode Mode() { return GcCollectorMode(); }
   // Host-teardown gate: set once the last VM starts destructing. From that
   // point the heap is being torn down wholesale - candidate buffering, the
   // newborn registry and TLS-batched detaches must bypass their thread-local
@@ -1495,7 +1504,7 @@ class GcCollector {
   void DrainOnlyRound();
 
   // ==================== FULL mark-sweep only (gc_full.cc) ====================
-  // Everything in this section is the forensic collector (AL_GC_FULL=1):
+  // Everything in this section is the forensic collector (AL_GC_MODE=full):
   // global-root marking, the all-objects sweep with grace/verdict, and the
   // mark-phase crash forensics. The production round path (cycle collector)
   // and the RC destroy path never call any of it.
@@ -1593,14 +1602,14 @@ class GcCollector {
   // SnapshotTempRoots(); all ALang-executing threads are parked at the barrier
   // while the collection runs, so the snapshot is stable for the whole round.
   void AddTempRoot(GcHeader *h) {
-    // Cycle mode: pin every rooted object (balanced pair with
+    // rc and cycle modes: pin every rooted object (balanced pair with
     // RemoveTempRoot). A temp-rooted half-built container may safepoint
     // (sorted() key comparator, nested callbacks) - without the pin the
     // barrier prune would treat its birth-pin-only newborn as abandoned and
     // destroy it under the still-running creator. FULL mode is unchanged:
     // there the registry is a mark-root snapshot and marked=true already
     // covers newborns.
-    if (GcCycleModeOn() && h != nullptr) {
+    if (GcCollectorMode() != GcMode::kFull && h != nullptr) {
       GcRef(h);
     }
     std::lock_guard<std::mutex> lock(tempRootsMutex_);
@@ -1635,7 +1644,7 @@ class GcCollector {
   uint64_t rcDeathEmitted_{0};  // EmitStatsTrace only (register mutex held)
   void NoteRcDeath() { rcDeathCount_.fetch_add(1, std::memory_order_relaxed); }
   void RemoveTempRoot(GcHeader *h) {
-    if (GcCycleModeOn() && h != nullptr) {
+    if (GcCollectorMode() != GcMode::kFull && h != nullptr) {
       // No-candidate: dropping the collector's own pin is bookkeeping, not a
       // mutator decrement. The unref may drive rc to zero (an abandoned
       // newborn whose birth pin the first-ref ticket already released) - the
@@ -2476,7 +2485,7 @@ inline void GcUnrefImpl(GcHeader *h, bool trackCandidate) {
   // never sticky. Entries pushed before the sub are conservative for the
   // round's snapshots (the not-yet-subtracted real reference reads as an
   // extra external ref) and retired generation-checked as always.
-  if (trackCandidate && GcCycleModeOn() && !GcRcOnlyOn() && !gc.EmbedTeardown() && !IsInterned(h) &&
+  if (trackCandidate && GcCollectorMode() == GcMode::kCycle && !gc.EmbedTeardown() && !IsInterned(h) &&
       h->type != GcType_String && h->type != GcType_Bytes &&
       (h->sweepGrace.load(std::memory_order_relaxed) & (kBirthPinFlag | kModuleNsFlag)) == 0) {
     const uint64_t rcBefore = h->refcount.load(std::memory_order_relaxed);
@@ -2547,7 +2556,7 @@ inline void GcUnrefImpl(GcHeader *h, bool trackCandidate) {
   // candidate flag is the pin's ownership token: whoever clears it owns
   // exactly one unit to release. The buffered entry is retired generation-
   // checked at round time (FreeObject bumped the slot's generation).
-  if (GcCycleModeOn() && prevRc == 2) {
+  if (GcCollectorMode() == GcMode::kCycle && prevRc == 2) {
     const uint32_t pins = h->sweepGrace.load(std::memory_order_relaxed);
     if ((pins & kCandidateFlag) != 0 && (pins & (kBirthPinFlag | kTempRootPinFlag | kPendingPinFlag)) == 0) {
       // The CAS decides the claim WITHOUT touching the flag first: clearing
@@ -2636,8 +2645,9 @@ T *GcNew(Args &&...args) {
   }
   // Relaxed stores: the object is not yet visible to any other thread; the
   // register mutex below provides the publication edge.
-  if (GcCycleModeOn()) {
-    // Newborn net (cycle mode): every object is born holding ONE pin owned
+  if (GcCollectorMode() != GcMode::kFull) {
+    // Newborn net (rc and cycle modes): every object is born holding ONE
+    // pin owned
     // by the collector and registered in the newborn registry. The first
     // real reference releases the pin (GcRef's ticket path), a newborn
     // never referenced is destroyed by the barrier prune - so a half-built
