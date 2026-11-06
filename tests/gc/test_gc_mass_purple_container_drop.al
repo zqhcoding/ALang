@@ -94,7 +94,10 @@ if childMode {
     os.setEnv("AL_MASS_PURPLE_CHILD", "1")
     os.setEnv("AL_GC_STATS", "1")
     # Keep the debug FULL-collector threshold path quiet so the run exercises
-    # exactly the production candidate-driven cycle rounds.
+    # exactly the production candidate-driven cycle rounds. The purple-drop
+    # round assertions need the trial-deletion collector, which the RC-only
+    # process default never runs - pin the production collector.
+    os.setEnv("AL_GC_MODE", "cycle")
     os.setEnv("AL_GC_THRESHOLD", "600000")
     cmd = %"{sys.executable} {sys.argv[0]} 2>&1"
     text = os.popen(cmd, "r")

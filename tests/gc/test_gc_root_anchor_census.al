@@ -11,7 +11,8 @@
 // The fault-injection knob (AL_GC_FAULTINJ_PHANTOM_EDGES, set in the .env)
 // inflates internalIn by one for every root-named visited node - the
 // measured defect shape where a phantom internal edge exactly cancels the
-// external anchor unit. With AL_GC_CENSUS=0 (the pre-census collector) this
+// external anchor unit. With the census override disabled (the AL_GC_STATS
+// token "nocensus" - the pre-census collector) this
 // test MUST fail: keeper is math-dead, islanded and freed while the main
 // frame still holds it (use-after-free under ASan). With the census active
 // keeper must survive every round, its subtree must be revived by

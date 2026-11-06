@@ -11,18 +11,19 @@ MONITOR="$SCRIPT_DIR/mem_monitor.al"
 SRC_DIR="$SCRIPT_DIR/src"
 RESULTS_DIR="$SCRIPT_DIR/results"
 INTERVAL=0.002  # 2ms sampling interval
-# Leak verdicts run under the PRODUCTION collector (the default trial-deletion
-# cycle mode): the suite verifies the memory behavior applications actually
-# see, and the cycle collector reclaims rc>0 islands - so the RSS-slope /
-# live-floor leak detection exercises the real reclamation path. The census
-# inside the cycle round keeps root-held objects alive across rounds (delayed
-# reclamation shows as a plateau shift, not a growing tail - the monitor's
-# verdict already distinguishes the two). AL_MEM_SUITE_FULL=1 opts back into
-# the forensic full mark-sweep for A/B comparisons (its known flaky
-# EndSweep deferred-destroy UAF under churn is out of the gate's way).
-if [ "${AL_MEM_SUITE_FULL:-0}" = "1" ]; then
-  export AL_GC_FULL=1
-fi
+# Leak verdicts run under the candidate-based cycle collector
+# (AL_GC_MODE=cycle): the suite verifies the memory behavior a
+# collector-enabled session sees, and the cycle collector reclaims rc>0
+# islands - so the RSS-slope / live-floor leak detection exercises the real
+# island-reclamation path. The census inside the cycle round keeps root-held
+# objects alive across rounds (delayed reclamation shows as a plateau shift,
+# not a growing tail - the monitor's verdict already distinguishes the two).
+# The forensic full mark-sweep stays OUT of the gate: under it the
+# gc_cycle_key_member churn crashes deterministically in the RC cascade
+# (reviews/issues/issue_266 - a pre-existing full-mode defect the old
+# always-cycle gate never surfaced), so the mark-sweep remains the manual
+# forensics tool until that defect closes.
+export AL_GC_MODE=cycle
 # Round census for the short-span skip honesty: the monitor counts [GCSTATS]
 # lines and warns when a run fired zero reclaim rounds (nothing was
 # collectable-judged - the plateau it passes may be un-reclaimed cycles).

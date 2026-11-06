@@ -50,6 +50,10 @@ if childMode {
   # The parent only waits on the child; keep its own watchdog quiet.
   os.setEnv("AL_VM_WATCHDOG", "off")
   os.setEnv("AL_MEM_DEBUG", "1")
+  # The guard asserts round-driven island reclamation - trial-deletion
+  # territory, which the RC-only process default never runs. Pin the
+  # production collector.
+  os.setEnv("AL_GC_MODE", "cycle")
   os.setEnv("AL_GC_STATS", "1")
   os.setEnv("AL_GC_THRESHOLD", "60000")
   os.setEnv("AL_CYCLE_RECLAIM_CHILD", "1")

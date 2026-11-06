@@ -120,6 +120,13 @@ foreach ($t in $tests) {
     Write-Host -NoNewline "  [$($t.Name)] running ... "
 
     $envBlock = @{}
+    # Leak verdicts run under the candidate-based cycle collector (mirroring
+    # run.sh): the suite verifies the memory behavior a collector-enabled
+    # session sees. The forensic full mark-sweep stays out of the gate (the
+    # open full-mode key-member crash, see run.sh's note). AL_GC_STATS feeds
+    # the monitor's round census.
+    $envBlock["AL_GC_MODE"] = "cycle"
+    $envBlock["AL_GC_STATS"] = "1"
     if ($script:asanBuild) {
         # 10ms keeps short tests (>0.1s) above the monitor's 10-sample floor
         # for the live-byte slope verdict.

@@ -61,6 +61,10 @@ if childMode {
     print("PASS gc/big-container-fanout\n")
 } else {
     os.setEnv("AL_BIG_FANOUT_CHILD", "1")
+    # The guard asserts round-truncated attribution and island reclamation -
+    # both live in the trial-deletion collector, which the RC-only process
+    # default never runs. Pin the opt-in production collector.
+    os.setEnv("AL_GC_MODE", "cycle")
     os.setEnv("AL_GC_STATS", "1")
     os.setEnv("AL_GC_THRESHOLD", "600000")
     cmd = %"{sys.executable} {sys.argv[0]} 2>&1"

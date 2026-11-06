@@ -92,7 +92,7 @@ int main() {
   // Cycle mode + candidate-driven rounds: fixed BEFORE the collector
   // singleton's mode switch initializes on first use (each child re-runs
   // main from the forked image with the env already set).
-  SetGuardEnv("AL_GC_CYCLE", "1");
+  SetGuardEnv("AL_GC_MODE", "cycle");
   SetGuardEnv("AL_GC_THRESHOLD", "1000");
 
   // Sanity: normal compile/run/destroy must always pass (a failure here is a

@@ -465,9 +465,9 @@ int main() {
   // asserted here. Must precede the first collector use (the mode switch
   // initializes lazily).
 #if defined(_WIN32)
-  _putenv_s("AL_GC_FULL", "1");
+  _putenv_s("AL_GC_MODE", "full");
 #else
-  setenv("AL_GC_FULL", "1", 1);
+  setenv("AL_GC_MODE", "full", 1);
 #endif
   // Keep incidental allocations from ever tripping the collection
   // threshold mid-test: these tests pin encoding/lifecycle behavior,

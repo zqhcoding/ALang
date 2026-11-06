@@ -1568,6 +1568,41 @@ run_gc_stress_round() {
     ROUND_SKIP_MEM="false"
 }
 
+# Cycle-collector round: the process default is AL_GC_MODE=rc (pure
+# refcounting), so the cycle collector only runs where a test pins it or in
+# this round. Every gc-category test runs twice per gate - once in the
+# default round under rc (the shape the default runtime sees) and once here
+# under the opt-in production collector (island reclamation). A test whose
+# own .env pins AL_GC_MODE wins (per-test pins apply after ROUND_ENV), so
+# collector-dependent assertions hold in both passes.
+run_gc_cycle_round() {
+    local gc_effective=""
+    if [ -n "$FILTERED_CATEGORIES" ]; then
+        gc_effective="$(categories_intersect "$FILTERED_CATEGORIES" "gc")"
+        gc_effective="$(echo $gc_effective | xargs)"
+    else
+        gc_effective="gc"
+    fi
+    if [ -z "$gc_effective" ]; then
+        return 0
+    fi
+    echo ""
+    echo "========================================="
+    echo "  Mode round: cycle collector (AL_GC_MODE=cycle)"
+    echo "========================================="
+    ROUND_ENV="AL_GC_MODE=cycle"
+    ROUND_CATEGORIES="$gc_effective"
+    ROUND_SKIP_SPEC="true"
+    ROUND_SKIP_UT="true"
+    ROUND_SKIP_MEM="true"
+    run_test_round "GC Cycle-Collector Round" ""
+    ROUND_ENV=""
+    ROUND_CATEGORIES=""
+    ROUND_SKIP_SPEC="false"
+    ROUND_SKIP_UT="false"
+    ROUND_SKIP_MEM="false"
+}
+
 if [ -n "$STRESS_ONLY" ]; then
     # Crash-topic focus: run the stress rounds only. The default M:N round
     # and the single-worker round are skipped entirely so a crash hunt
@@ -1576,6 +1611,7 @@ if [ -n "$STRESS_ONLY" ]; then
     echo "Stress-only mode: default and single-worker rounds skipped (--stress-only)"
     run_scheduling_stress_round
     run_gc_stress_round
+    run_gc_cycle_round
 elif [ "$MODE_ROUNDS" = true ] && [ "$RUN_MODE" = "single" ]; then
     echo ""
     echo "========================================="
@@ -1591,8 +1627,15 @@ elif [ "$MODE_ROUNDS" = true ] && [ "$RUN_MODE" = "single" ]; then
         run_scheduling_stress_round
         run_gc_stress_round
     fi
+    run_gc_cycle_round
     ROUND_ENV=""
     ROUND_CATEGORIES=""
+else
+    # Plain gate (single or double round, no mode rounds): the cycle
+    # collector round is still part of the standard verification - the
+    # default round covers the RC-only process default, this covers the
+    # opt-in collector.
+    run_gc_cycle_round
 fi
 
 print_final_summary
