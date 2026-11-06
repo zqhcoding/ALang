@@ -26,6 +26,7 @@
 
 #include <string>
 
+#include "common/platform.h"
 #include "lsp/features/feature_utils.h"
 #include "lsp/frontend.h"
 #include "lsp/position.h"
