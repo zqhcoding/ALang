@@ -33,6 +33,7 @@
 #include <deque>
 #include <mutex>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 struct HeapFrame;
@@ -170,22 +171,50 @@ struct WeakRefData {
   WeakRefData *next{nullptr};
 };
 
+// Weak-container modes (WeakKeyDict/WeakValueDict/WeakDict/WeakSet).
+enum WeakContainerMode {
+  WeakContainer_WeakKey = 0,    // keys weak (identity), values strong
+  WeakContainer_WeakValue = 1,  // keys strong (dict key rules), values weak
+  WeakContainer_WeakBoth = 2,   // both sides weak; either death prunes
+  WeakContainer_WeakSet = 3,    // elements weak (identity)
+};
+
+// Weak-container payload: the container delegates its storage to an inner
+// plain dict/set held in the container object's own attrs (the fully traced
+// and released storage path), whose weak sides are WeakRef wrapper objects -
+// the wrapper holds the referent without a unit, so the inner container's
+// strong edges stop at the wrappers and a dead referent never pins anything.
+// The registry clears a wrapper's referent when its target dies; the
+// container prunes wrapper-keyed or wrapper-valued entries lazily on access,
+// so an entry vanishes at the next observation after its weak side dies.
+// The wrapperFor map reuses one wrapper per live weak-side object (identity
+// lookup by raw pointer) and holds raw borrows only - the inner container
+// owns every wrapper, so each pointer is valid exactly while its entry
+// lives, and the map entry is erased at prune time before the wrapper can
+// be freed. No GC pointers live in this payload.
+struct WeakContainerData {
+  WeakContainerMode mode{WeakContainer_WeakKey};
+  uint32_t innerAttrId{0};  // interned name id of the attrs slot holding the inner dict/set
+  std::unordered_map<GcHeader *, Object *> wrapperFor;
+};
+
 // Object instance: stores attributes and reference to class definition
 struct Object {
   GcHeader header;        // GC header (MUST be first field)
   std::string className;  // Class name
   FlatHashMap<uint32_t, Slot, Uint32Hash, Uint32Equal, SlabAlloc>
-    attrs;                           // Object attributes (interned name IDs, fast flat hash map)
-  size_t classCodeIndex;             // Index to class definition in codes_
-  List *listData{nullptr};           // Optional list data for list objects
-  Dict *dictData{nullptr};           // Optional dict data for dict objects
-  Set *setData{nullptr};             // Optional set data for set objects
-  WaitGroupData *waitData{nullptr};  // Optional waitGroup data
-  MutexData *mutexData{nullptr};     // mutex() payload
-  AtomicData *atomicData{nullptr};   // atomic() payload
-  ScopeData *scopeData{nullptr};     // coScope() payload
-  ChannelData *chanData{nullptr};    // Optional channel data (channel objects)
-  WeakRefData *weakData{nullptr};    // WeakRef() payload (no refcount on referent)
+    attrs;                                        // Object attributes (interned name IDs, fast flat hash map)
+  size_t classCodeIndex;                          // Index to class definition in codes_
+  List *listData{nullptr};                        // Optional list data for list objects
+  Dict *dictData{nullptr};                        // Optional dict data for dict objects
+  Set *setData{nullptr};                          // Optional set data for set objects
+  WaitGroupData *waitData{nullptr};               // Optional waitGroup data
+  MutexData *mutexData{nullptr};                  // mutex() payload
+  AtomicData *atomicData{nullptr};                // atomic() payload
+  ScopeData *scopeData{nullptr};                  // coScope() payload
+  ChannelData *chanData{nullptr};                 // Optional channel data (channel objects)
+  WeakRefData *weakData{nullptr};                 // WeakRef() payload (no refcount on referent)
+  WeakContainerData *weakContainerData{nullptr};  // WeakKeyDict/WeakValueDict/WeakDict/WeakSet payload
   // Generator object payload: the suspended HeapFrame of a generator function
   // call. GC-managed - pinned (GcRef) while referenced here, released when the
   // object dies (destructor + the gc.cc child-clearing paths).
@@ -258,6 +287,8 @@ struct Object {
       WeakRegistry::Detach(weakData);
       weakData = nullptr;
     }
+    delete weakContainerData;
+    weakContainerData = nullptr;
   }
 
  private:

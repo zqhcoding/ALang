@@ -1596,6 +1596,21 @@ class VM {
   // WeakRef method dispatch (get()). The registry upgrade hands out the
   // referent with one unit added, or void once the referent is gone.
   Slot HandleWeakRefMethod(Object *wr, const std::string &method, const SlotArgsView &args);
+  // Weak-container method dispatch (WeakKeyDict/WeakValueDict/WeakDict/
+  // WeakSet): delegates storage to the inner dict/set, pruning lazily.
+  Slot HandleWeakContainerMethod(Object *self, const std::string &method, const SlotArgsView &args);
+  // Live-entry snapshot of a weak container for iter(): a fresh list the
+  // iterator owns (weak-keyed entries yield their live referents).
+  List *WeakContainerSnapshot(Object *self);
+  // Lazy prune of a weak container's dead entries (len()'s hook).
+  void WeakPruneContainer(Object *self);
+
+ private:
+  // Weak-container internals (weak_container.cc): the prune walks the inner
+  // dict/set and removes entries whose wrapper lost its referent; the inner
+  // get resolves a stored wrapper through the registry's upgrade protocol.
+  static void WeakContainerPrune(VM *vm, Object *self);
+  static Slot WeakContainerInnerGet(VM *vm, Object *self, const Slot &key);
   // Coroutine-handle method dispatch (c.wait([timeoutMs])).
   Slot HandleCoroMethod(HeapFrame *hf, const std::string &method, const SlotArgsView &args);
   // Generator object method dispatch (next()/iter()) and the step driver.
@@ -1637,6 +1652,8 @@ class VM {
   Slot IntrSync(size_t argsSize, size_t posCount, size_t kwPairCount, const Slot &intrinsicSlot);
   // WeakRef(target): capture without a unit (see gc_weak.h for the protocol).
   Slot IntrWeakRef(size_t argsSize, size_t posCount, size_t kwPairCount, const Slot &intrinsicSlot);
+  // WeakKeyDict/WeakValueDict/WeakDict/WeakSet: empty weak containers.
+  Slot IntrWeakContainer(size_t argsSize, size_t posCount, size_t kwPairCount, const Slot &intrinsicSlot);
   Slot IntrAttr(size_t argsSize, size_t posCount, size_t kwPairCount, const Slot &intrinsicSlot);
   Slot IntrinsicChannelSelect(const SlotArgsView &args);
   // panic(value) / recover() (SPEC 13.6).

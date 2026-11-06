@@ -980,6 +980,52 @@ void VM::InstForInAdvance(ssize_t jumpTarget) {
       CurrentStack().EmplaceBack(Slot::Int(cursor + 1));
       return;
     }
+    // --- Weak containers (WeakKeyDict/WeakValueDict/WeakDict) ---
+    // The cursor indexes the inner dict's live entries: prune re-runs every
+    // iteration (the same live-view semantics as the list/dict paths), the
+    // cursor then walks the pruned insertion-ordered storage, and a weak-keyed
+    // entry yields its upgraded referent instead of the wrapper. A referent
+    // that died between the prune and the upgrade skips to the next entry.
+    // WeakSet stays rejected like the plain set (spec 5.2.2 closed-form list;
+    // iter() snapshots a weak set instead).
+    if (obj->weakContainerData != nullptr && obj->weakContainerData->mode != WeakContainer_WeakSet) {
+      WeakContainerData *wc = obj->weakContainerData;
+      ContainerGuard containerGuard(*this);
+      WeakContainerPrune(this, obj);
+      Slot *innerSlot = obj->attrs.Find(wc->innerAttrId);
+      Object *inner = (innerSlot != nullptr && innerSlot->Type() == SlotObject) ? innerSlot->GetObject() : nullptr;
+      if (inner == nullptr || inner->dictData == nullptr) {
+        E().frame_->pc = jumpTarget;
+        E().AnchorIP();
+        return;
+      }
+      Dict *dict = inner->dictData;
+      ssize_t cursor = idxSlot.IsInt() ? idxSlot.GetInt() : 0;
+      while (cursor >= 0 && static_cast<size_t>(cursor) < dict->entries.Size()) {
+        auto entry = dict->entries.begin();
+        for (ssize_t i = 0; i < cursor; ++i) {
+          ++entry;
+        }
+        const Slot &keySlot = entry.Key();
+        if (wc->mode == WeakContainer_WeakValue) {
+          CurrentStack().EmplaceBack(keySlot);
+          CurrentStack().EmplaceBack(Slot::Int(cursor + 1));
+          return;
+        }
+        GcHeader *t = WeakRegistry::Upgrade(keySlot.GetObject()->weakData);
+        if (t != nullptr) {
+          CurrentStack().EmplaceBack(Slot::MakeObject(reinterpret_cast<Object *>(t)));
+          GcUnref(t);  // the yielded slot owns the upgrade's unit
+          CurrentStack().EmplaceBack(Slot::Int(cursor + 1));
+          return;
+        }
+        // The referent died inside the step's window: skip the entry.
+        ++cursor;
+      }
+      E().frame_->pc = jumpTarget;
+      E().AnchorIP();
+      return;
+    }
   }
 
   // --- Generator object protocol ---

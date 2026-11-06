@@ -325,6 +325,22 @@ void VM::InstLoadIntrin(ssize_t offset) {
       intrinSlot = Slot::Intrinsic(intrinsic::IntrinsicType_weakref);
       break;
     }
+    case intrinsic::IntrinsicType_WeakKeyDict: {
+      intrinSlot = Slot::Intrinsic(intrinsic::IntrinsicType_WeakKeyDict);
+      break;
+    }
+    case intrinsic::IntrinsicType_WeakValueDict: {
+      intrinSlot = Slot::Intrinsic(intrinsic::IntrinsicType_WeakValueDict);
+      break;
+    }
+    case intrinsic::IntrinsicType_WeakDict: {
+      intrinSlot = Slot::Intrinsic(intrinsic::IntrinsicType_WeakDict);
+      break;
+    }
+    case intrinsic::IntrinsicType_WeakSet: {
+      intrinSlot = Slot::Intrinsic(intrinsic::IntrinsicType_WeakSet);
+      break;
+    }
     default:
       break;
   }
@@ -457,6 +473,12 @@ void VM::InstCallIntrin(ssize_t offset) {
     case intrinsic::IntrinsicType_weakref:
       resultSlot = IntrWeakRef(argsSize, posCount, kwPairCount, intrinsicSlot);
       break;
+    case intrinsic::IntrinsicType_WeakKeyDict:
+    case intrinsic::IntrinsicType_WeakValueDict:
+    case intrinsic::IntrinsicType_WeakDict:
+    case intrinsic::IntrinsicType_WeakSet:
+      resultSlot = IntrWeakContainer(argsSize, posCount, kwPairCount, intrinsicSlot);
+      break;
     default:
       throw RuntimeError("invalid intrinsic", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                          GetCurrentColLen());
@@ -526,6 +548,72 @@ Slot VM::IntrWeakRef(size_t argsSize, size_t posCount, size_t kwPairCount, const
     default:
       break;
   }
+  return resultSlot;
+}
+
+// IntrWeakContainer: WeakKeyDict/WeakValueDict/WeakDict/WeakSet - empty
+// containers delegating storage to an inner plain dict/set (the Object's
+// weakInner child) whose weak sides are WeakRef wrappers (see
+// value_types.h WeakContainerData).
+Slot VM::IntrWeakContainer(size_t argsSize, size_t posCount, size_t kwPairCount, const Slot &intrinsicSlot) {
+  Slot resultSlot;
+  resultSlot = Slot::Void();
+  if (argsSize != 0) {
+    throw TypeError("weak container constructors take no arguments", GetCurrentFileName(), GetCurrentLineno(),
+                    GetCurrentColStart(), GetCurrentColLen());
+  }
+  WeakContainerMode mode = WeakContainer_WeakKey;
+  const char *name = "weakkeydict";
+  bool setShaped = false;
+  switch (intrinsicSlot.GetIntrinsic()) {
+    case intrinsic::IntrinsicType_WeakKeyDict:
+      mode = WeakContainer_WeakKey;
+      name = "weakkeydict";
+      break;
+    case intrinsic::IntrinsicType_WeakValueDict:
+      mode = WeakContainer_WeakValue;
+      name = "weakvaluedict";
+      break;
+    case intrinsic::IntrinsicType_WeakDict:
+      mode = WeakContainer_WeakBoth;
+      name = "weakdict";
+      break;
+    case intrinsic::IntrinsicType_WeakSet:
+      mode = WeakContainer_WeakSet;
+      name = "weakset";
+      setShaped = true;
+      break;
+    default:
+      break;
+  }
+  // Inner plain container: the strong storage (wrappers + strong sides),
+  // held in the container object's attrs - the fully traced and released
+  // storage path. The payload carries only the interned attr id and the
+  // wrapper identity map (raw borrows, see value_types.h).
+  Object *inner = GcNew<Object>();
+  inner->className = setShaped ? "set" : "dict";
+  inner->classCodeIndex = 0;
+  if (setShaped) {
+    inner->SetSetData(GcNew<Set>());
+  } else {
+    inner->SetDictData(GcNew<Dict>());
+  }
+  Object *c = GcNew<Object>();
+  GcRef(reinterpret_cast<GcHeader *>(c));
+  GcCollector::TempRootGuard cGuard(reinterpret_cast<GcHeader *>(c));
+  c->className = name;
+  c->classCodeIndex = 0;
+  c->weakContainerData = new WeakContainerData();
+  c->weakContainerData->mode = mode;
+  c->weakContainerData->innerAttrId = InternName("__weakInner");
+  Slot innerSlot = Slot::MakeObject(inner);
+  {
+    ContainerGuard containerGuard(*this);
+    c->attrs.Insert(c->weakContainerData->innerAttrId, innerSlot);
+    c->NoteAttrValue(innerSlot);
+  }
+  resultSlot = Slot::MakeObject(c);
+  GcUnref(reinterpret_cast<GcHeader *>(c));
   return resultSlot;
 }
 
@@ -1798,6 +1886,8 @@ Slot VM::IntrObj(size_t argsSize, size_t posCount, size_t kwPairCount, const Slo
             resultSlot = Slot::MakeTypeType(CachedTypeName("dict"));
           } else if (obj->weakData != nullptr) {
             resultSlot = Slot::MakeTypeType(CachedTypeName("weakref"));
+          } else if (obj->weakContainerData != nullptr) {
+            resultSlot = Slot::MakeTypeType(CachedTypeName(obj->className.c_str()));
           } else if (obj->classCodeIndex > 0 && obj->classCodeIndex < codes_.size() &&
                      codes_[obj->classCodeIndex].type == CodeClass) {
             // User-class instance: report the class's own name (mirrors the
@@ -1892,6 +1982,21 @@ Slot VM::IntrObj(size_t argsSize, size_t posCount, size_t kwPairCount, const Slo
             resultSlot = Slot::Int(static_cast<ssize_t>(obj->dictData->entries.Size()));
           } else if (obj->setData) {
             resultSlot = Slot::Int(static_cast<ssize_t>(obj->setData->members.Size()));
+          } else if (obj->weakContainerData != nullptr) {
+            WeakPruneContainer(obj);
+            Slot *innerSlot = obj->attrs.Find(obj->weakContainerData->innerAttrId);
+            if (innerSlot != nullptr && innerSlot->Type() == SlotObject && innerSlot->GetPtr() != nullptr) {
+              Object *inner = innerSlot->GetObject();
+              if (inner->dictData != nullptr) {
+                resultSlot = Slot::Int(static_cast<ssize_t>(inner->dictData->entries.Size()));
+              } else if (inner->setData != nullptr) {
+                resultSlot = Slot::Int(static_cast<ssize_t>(inner->setData->members.Size()));
+              } else {
+                resultSlot = Slot::Int(0);
+              }
+            } else {
+              resultSlot = Slot::Int(0);
+            }
           } else {
             auto *lenFound = obj->attrs.Find(LenNameId());
             if (lenFound == nullptr && !obj->flatAttrs.empty() && obj->classCodeIndex > 0 &&
@@ -2900,6 +3005,7 @@ Slot VM::IntrSeq(size_t argsSize, size_t posCount, size_t kwPairCount, const Slo
       }
       IteratorKind kind = IteratorInvalid;
       GcHeader *container = nullptr;
+      GcHeader *snapshotRelease = nullptr;
       if (val.Type() == SlotObject) {
         Object *o = val.GetObject();
         if (o->listData != nullptr) {
@@ -2911,6 +3017,15 @@ Slot VM::IntrSeq(size_t argsSize, size_t posCount, size_t kwPairCount, const Slo
         } else if (o->setData != nullptr) {
           kind = IteratorSet;
           container = reinterpret_cast<GcHeader *>(o->setData);
+        } else if (o->weakContainerData != nullptr) {
+          // Weak containers iterate a LIVE-ENTRY snapshot: prune, collect
+          // the keys (or set members) into a fresh list, and iterate that -
+          // the iterator owns the snapshot, so entries dying mid-loop stay
+          // visible for the rest of the pass.
+          List *snap = WeakContainerSnapshot(o);
+          kind = IteratorList;
+          container = reinterpret_cast<GcHeader *>(snap);
+          snapshotRelease = reinterpret_cast<GcHeader *>(snap);
         }
       } else if (val.Type() == SlotString) {
         kind = IteratorStr;
@@ -2926,6 +3041,11 @@ Slot VM::IntrSeq(size_t argsSize, size_t posCount, size_t kwPairCount, const Slo
         throw ex;
       }
       Iterator *it = CreateIterator(kind, container);
+      if (snapshotRelease != nullptr) {
+        // The snapshot's construction bracket transfers to nothing: the
+        // iterator took its own hold on the list above.
+        GcUnref(snapshotRelease);
+      }
       GcRef(reinterpret_cast<GcHeader *>(it));
       resultSlot = Slot::MakeIterator(it);
       GcUnref(reinterpret_cast<GcHeader *>(it));

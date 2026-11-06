@@ -86,6 +86,10 @@ enum IntrinsicType {
   IntrinsicType_any,
   IntrinsicType_all,
   IntrinsicType_weakref,
+  IntrinsicType_WeakKeyDict,
+  IntrinsicType_WeakValueDict,
+  IntrinsicType_WeakDict,
+  IntrinsicType_WeakSet,
 };
 #undef TYPE
 

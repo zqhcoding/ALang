@@ -1294,6 +1294,10 @@ void GcCollector::UnrefChildSlots(GcHeader *obj) {
         GcUnref(reinterpret_cast<GcHeader *>(o->generatorHf));
         o->generatorHf = nullptr;
       }
+      if (o->weakContainerData != nullptr) {
+        delete o->weakContainerData;
+        o->weakContainerData = nullptr;
+      }
       if (o->waitData != nullptr) {
         delete o->waitData;
         o->waitData = nullptr;
@@ -1508,6 +1512,10 @@ void GcCollector::ClearChildSlots(GcHeader *obj) {
       if (o->generatorHf != nullptr) {
         GcUnref(reinterpret_cast<GcHeader *>(o->generatorHf));
         o->generatorHf = nullptr;
+      }
+      if (o->weakContainerData != nullptr) {
+        delete o->weakContainerData;
+        o->weakContainerData = nullptr;
       }
       if (o->waitData != nullptr) {
         delete o->waitData;

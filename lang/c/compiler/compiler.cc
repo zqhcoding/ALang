@@ -358,6 +358,10 @@ extern const char *const kCompilerIntrinsicNames[] = {
   "any",
   "all",
   "weakref",
+  "WeakKeyDict",
+  "WeakValueDict",
+  "WeakDict",
+  "WeakSet",
 };
 extern const size_t kCompilerIntrinsicNameCount = sizeof(kCompilerIntrinsicNames) / sizeof(kCompilerIntrinsicNames[0]);
 
