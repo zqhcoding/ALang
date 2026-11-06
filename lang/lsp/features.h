@@ -65,6 +65,15 @@ cJSON *BuildSelectionRanges(const DocumentStore::Doc &doc, const std::vector<std
 
 cJSON *BuildSemanticTokensLexical(const DocumentStore::Doc &doc, frontend::CharEncoding enc);
 
+// ---- codeAction (features/code_action.cc) ----------------------------------
+
+// Refactor actions for the cursor position: one "annotate with the inferred
+// type" action per unannotated name-target under the cursor (the analysis
+// pass records the same spans as inlayHint). The edit is a WorkspaceEdit
+// under changes[uri].
+cJSON *BuildCodeActions(const DocumentStore::Doc &doc, const std::string &uri, int line, int byteCol,
+                        frontend::CharEncoding enc);
+
 // ---- formatting (features/formatting.cc) ----------------------------------
 
 // Whole-document formatting: one full-range TextEdit carrying the

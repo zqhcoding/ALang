@@ -56,6 +56,7 @@ class LspServer {
   void HandleCompletion(int64_t id, const cJSON *params);
   void HandleSignatureHelp(int64_t id, const cJSON *params);
   void HandleInlayHint(int64_t id, const cJSON *params);
+  void HandleCodeAction(int64_t id, const cJSON *params);
   void HandleDocumentSymbol(int64_t id, const cJSON *params);
   void HandleFoldingRange(int64_t id, const cJSON *params);
   void HandleSelectionRange(int64_t id, const cJSON *params);

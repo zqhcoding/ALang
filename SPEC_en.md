@@ -16341,6 +16341,9 @@ no longer hidden by the first one.
   every unannotated name-target assignment -- the same engine the annotation checks use;
   each `": type"` hint attaches in the gap after the target name; analysis diagnostics go
   to a scratch sink, published diagnostics stay parse-level)
+- Code actions: `codeAction` (a cursor resting on an unannotated name-target assignment offers exactly
+  one refactor action -- title `Annotate 'x' as 'type'`, a WorkspaceEdit inserting `": type"` at a
+  zero-width range right after the name; annotated targets and broken parses yield no actions)
 - Semantic highlighting: `semanticTokens/full` (lexical keyword/operator/comment/string/number plus analysis-pass type/function -- type annotations and class names color as type, function/method definition names and call callees color as function; records embedded inside string literals are skipped, and the semantic classification wins over the lexical keyword at coinciding starts)
 - Formatting: `documentFormattingProvider`, `documentRangeFormattingProvider`
 - Position encoding: negotiated via `positionEncodings`; `utf-8` preferred

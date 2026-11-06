@@ -587,6 +587,29 @@ void LspServer::HandleInlayHint(int64_t id, const cJSON *params) {
   cJSON_Delete(hints);
 }
 
+void LspServer::HandleCodeAction(int64_t id, const cJSON *params) {
+  const char *uri = TextDocumentUri(params);
+  DocumentStore::Doc *doc = AnalyzeUri(uri);
+  cJSON *out = NewArray();
+  if (doc != nullptr) {
+    // The requested range's start drives the action lookup; LSP clients
+    // send the cursor (or the selection's start) here.
+    const cJSON *range = GetObjectField(params, "range");
+    const cJSON *start = GetObjectField(range, "start");
+    const int line = GetIntField(start, "line", -1) + 1;  // LSP 0-based -> 1-based
+    const int character = GetIntField(start, "character", -1);
+    if (line >= 1 && character >= 0 && line - 1 < frontend::LineTable(doc->text).LineCount()) {
+      const frontend::LineTable lines(doc->text);
+      const int byteCol = static_cast<int>(
+        frontend::CharColToByteCol(lines.LineText(line - 1), static_cast<size_t>(character), encoding_));
+      cJSON_Delete(out);
+      out = BuildCodeActions(*doc, uri != nullptr ? uri : "", line, byteCol, encoding_);
+    }
+  }
+  Respond(id, "textDocument/codeAction", out);
+  cJSON_Delete(out);
+}
+
 void LspServer::HandleDocumentSymbol(int64_t id, const cJSON *params) {
   const char *uri = TextDocumentUri(params);
   DocumentStore::Doc *doc = AnalyzeUri(uri);
@@ -772,6 +795,10 @@ int LspServer::HandleMessage(const char *method, bool hasId, int64_t id, const c
   }
   if (m == "textDocument/inlayHint" && hasId) {
     HandleInlayHint(id, params);
+    return -1;
+  }
+  if (m == "textDocument/codeAction" && hasId) {
+    HandleCodeAction(id, params);
     return -1;
   }
   if (m == "textDocument/documentSymbol" && hasId) {
