@@ -866,6 +866,20 @@ void GcCollector::DrainOnlyRound() {
     PruneNewborns();
     roundAcc_.reapMs = SteadyNowMs2() - pruneStart;
   }
+  // Dead-upvalue reap: a closure's death releases its upvalues to refcount
+  // zero, but only this reap frees them - and the freed upvalue's heapValue
+  // Slot destructor is what finally releases the captured graph. rc mode
+  // runs ONLY drain-only rounds, so without the reap here every escaping
+  // closure's captures leak until teardown (the rc-mode sweep is not coming
+  // to reap them the way the collector rounds do). Safe at the barrier: no
+  // mark-sweep runs in this round, so the full-mode ordering concern does
+  // not apply, and the Slot release cascades through the ordinary
+  // refcounting path like the prune's releases above.
+  if (vm_ != nullptr) {
+    const int64_t reapStart = SteadyNowMs2();
+    vm_->ReapDeadUpvalues();
+    roundAcc_.reapMs += SteadyNowMs2() - reapStart;
+  }
   const int64_t drainStart = SteadyNowMs2();
   slab_.DrainDeferredFrees();
   DrainPendingDataReleases();
