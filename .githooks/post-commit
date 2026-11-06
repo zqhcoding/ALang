@@ -1,0 +1,24 @@
+#!/bin/sh
+# Defense-in-depth companion to commit-msg: AGENTS.md forbids Co-authored-by
+# trailers (AI or human attribution). commit-msg hard-blocks them, but a tool
+# that skips hooks (or commits on a machine where core.hooksPath was never
+# set) can still land one; this hook cannot undo the commit, so it warns
+# loudly and tells the author how to fix it immediately.
+
+set -u
+
+msg="$(git log -1 --format=%B 2>/dev/null || true)"
+[ -n "$msg" ] || exit 0
+
+if printf '%s\n' "$msg" | grep -qiE '^[[:space:]]*co-authored-by:'; then
+    echo "" >&2
+    echo "WARNING: HEAD carries a Co-authored-by trailer, which AGENTS.md" >&2
+    echo "forbids (AI or human attribution). It likely bypassed commit-msg." >&2
+    echo "Fix it now:" >&2
+    echo "  git commit --amend" >&2
+    echo "then delete the trailer line from the message. NEVER bypass hooks" >&2
+    echo "with --no-verify." >&2
+    echo "" >&2
+fi
+
+exit 0

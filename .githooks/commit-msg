@@ -91,17 +91,20 @@ if printf '%s\n' "$msg" | grep -qiE '(red|blue)[ _-](teams?|batch(es)?|groups?)'
     record "red/blue team or batch label"
 fi
 
-# No Co-authored-by trailers: AI-tool attribution lines are redundant noise
+# No Co-authored-by trailers: AI/human attribution lines are redundant noise
 # (case-insensitive, leading whitespace tolerated, anywhere in the message).
+# Agents must never add them even when asked; do not bypass with --no-verify.
 if printf '%s\n' "$msg" | grep -qiE '^[[:space:]]*co-authored-by:'; then
-    record "co-authored-by trailer (AI attribution is not allowed)"
+    record "co-authored-by trailer (attribution lines are not allowed; remove the trailer, never bypass with --no-verify)"
 fi
 
 if [ -n "$violations" ]; then
     echo "ERROR: commit message rejected by AGENTS.md Git Commit Rules." >&2
     echo "Rules: subject <= 100 chars; body <= 8 non-blank lines, <= 3" >&2
     echo "paragraphs, <= 10 physical lines; no tracker/process references;" >&2
-    echo "no co-authored-by trailers; English only. Violations:$violations" >&2
+    echo "no co-authored-by trailers (AI or human attribution); English" >&2
+    echo "only. Fix the message and retry; NEVER bypass with --no-verify." >&2
+    echo "Violations:$violations" >&2
     echo "" >&2
     echo "Message:" >&2
     printf '%s\n' "$msg" >&2
