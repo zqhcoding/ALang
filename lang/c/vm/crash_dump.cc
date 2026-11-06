@@ -33,10 +33,12 @@
 #include <dirent.h>
 #include <dlfcn.h>
 #include <fcntl.h>
+#include <filesystem>
 #include <pthread.h>
 #include <signal.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <system_error>
 #include <time.h>
 #if defined(__APPLE__)
 #include <mach-o/dyld.h>
@@ -233,6 +235,12 @@ void ResolveDumpDir(char *out, size_t cap) {
   } else {
     std::snprintf(out, cap, "%s/alang_crash", trimmed);
   }
+  // First-use convenience: the report and crash channels write files into
+  // this directory. Create it best-effort so an AL_CRASH_DUMP_DIR pointing
+  // at a fresh directory does not lose the artifact (the callers surface
+  // their own write failures).
+  std::error_code mkEc;
+  std::filesystem::create_directories(out, mkEc);
 }
 
 // One safe qword read: the platform primitive returns an error code instead
@@ -731,6 +739,8 @@ void InstallEmbeddedForensics() {
 // in transitively.
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
+#include <system_error>
 #include <windows.h>  // EXCEPTION_EXECUTE_HANDLER for the SafeReadQword SEH guard
 
 namespace lang::vm {
@@ -781,6 +791,11 @@ void ResolveDumpDir(char *out, size_t cap) {
   } else {
     std::snprintf(out, cap, "%s/alang_crash", base);
   }
+  // First-use convenience: the report and crash channels write files into
+  // this directory. Create it best-effort so the default TEMP subdirectory
+  // (or a fresh AL_CRASH_DUMP_DIR target) does not lose the artifact.
+  std::error_code mkEc;
+  std::filesystem::create_directories(out, mkEc);
 }
 
 const char *LastCrashDumpPath() { return nullptr; }
