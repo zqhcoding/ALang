@@ -1576,6 +1576,9 @@ class VM {
   // Handle set method dispatch
   Slot HandleSetMethod(Object *set, const std::string &method, const SlotArgsView &args);
   Slot HandleWaitGroupMethod(Object *wg, const std::string &method, const SlotArgsView &args);
+  // WeakRef method dispatch (get()). The registry upgrade hands out the
+  // referent with one unit added, or void once the referent is gone.
+  Slot HandleWeakRefMethod(Object *wr, const std::string &method, const SlotArgsView &args);
   // Coroutine-handle method dispatch (c.wait([timeoutMs])).
   Slot HandleCoroMethod(HeapFrame *hf, const std::string &method, const SlotArgsView &args);
   // Generator object method dispatch (next()/iter()) and the step driver.
@@ -1615,6 +1618,8 @@ class VM {
   Slot IntrSeq(size_t argsSize, size_t posCount, size_t kwPairCount, const Slot &intrinsicSlot);
   Slot IntrLifecycle(size_t argsSize, size_t posCount, size_t kwPairCount, const Slot &intrinsicSlot);
   Slot IntrSync(size_t argsSize, size_t posCount, size_t kwPairCount, const Slot &intrinsicSlot);
+  // WeakRef(target): capture without a unit (see gc_weak.h for the protocol).
+  Slot IntrWeakRef(size_t argsSize, size_t posCount, size_t kwPairCount, const Slot &intrinsicSlot);
   Slot IntrAttr(size_t argsSize, size_t posCount, size_t kwPairCount, const Slot &intrinsicSlot);
   Slot IntrinsicChannelSelect(const SlotArgsView &args);
   // panic(value) / recover() (SPEC 13.6).

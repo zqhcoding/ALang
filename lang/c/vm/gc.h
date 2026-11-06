@@ -17,6 +17,8 @@
 #ifndef __GC_GC_H__
 #define __GC_GC_H__
 
+#include "vm/gc_weak.h"
+
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -191,6 +193,19 @@ static constexpr uint32_t kPendingRegFlag = 0x00000040u;
 // and one wrong verdict reclaimed the whole import graph (the 748-object
 // island wave: live UAFs at attr loads and declares after a cycle round).
 static constexpr uint32_t kModuleNsFlag = 0x00000080u;
+// sweepGrace bit 9: the header is CONDEMNED - its last refcount unit was
+// released and the destroy cascade owns it. Set synchronously in the
+// destroy path before the weak-registry clear, and at FreeObject for the
+// collector-driven frees (island members, sweep victims) whose refcount is
+// still positive. The weak upgrade checks it under the target's shard lock:
+// a condemned target never hands out a unit. Cleared by FreeObject's flag
+// cleanup so a recycled slot does not inherit the bit.
+static constexpr uint32_t kWeakDyingFlag = 0x00000200u;
+// sweepGrace bit 10: the header has (or once had) at least one weak
+// referer. Set at Attach, never cleared while alive - a stale bit costs one
+// empty registry lookup on the death path. Lets FreeObject skip the shard
+// lock entirely for objects nobody ever weak-referenced.
+static constexpr uint32_t kWeakReferedBit = 0x00000400u;
 // Registered-object stamp: RegisterObject writes this into the GcHeader
 // padding byte at offset 9 (between `marked` and `sweepGrace` - the canary
 // remnants observed there prove nothing else touches it on live objects).
@@ -2528,6 +2543,10 @@ inline void GcUnrefImpl(GcHeader *h, bool trackCandidate) {
       // sweep already collected is absorbed: the sweep pinned toFree
       // refcounts, and EndSweep skips entries whose object joined toFree.
       gc.NoteRcDeath();
+      // Weak-clear before the deferred destroy: the drain frees later, and
+      // the dying flag stops any upgrade from landing a unit in between.
+      h->sweepGrace.fetch_or(kWeakDyingFlag, std::memory_order_acq_rel);
+      WeakRegistry::ClearTarget(h);
       gc.DeferFree(h);
       return;
     }
@@ -2536,6 +2555,14 @@ inline void GcUnrefImpl(GcHeader *h, bool trackCandidate) {
     // always be able to name the frame that drove this rc to zero.
     gc.NoteRcDeath();
     gc.NoteRcDestroyFrame();
+    // Weak-clear before the cascade: the dying flag plus the cleared nodes
+    // make every concurrent upgrade decline under the shard lock, and the
+    // upgrade's rc==0 check closes the pre-flag window (a get() holding the
+    // shard lock either sees the flag, sees rc zero, or adds its unit while
+    // this decrement still reads as a surviving one - all three orderings
+    // leave the object either dead-and-unreferenced or alive-with-a-unit).
+    h->sweepGrace.fetch_or(kWeakDyingFlag, std::memory_order_acq_rel);
+    WeakRegistry::ClearTarget(h);
     gc.CallFinalizer(h);
     gc.UnrefChildSlots(h);
     // No manual unlink here: FreeObject unlinks under the register mutex.

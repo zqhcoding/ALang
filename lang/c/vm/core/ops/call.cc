@@ -652,6 +652,10 @@ std::string VM::ReprValue(const Slot &val) {
         s += "}";
         return s;
       }
+      if (o->weakData != nullptr) {
+        // No liveness query here: repr stays off the registry's shard locks.
+        return "<weakref>";
+      }
       return "<" + o->className + " object>";
     }
     case SlotException: {
@@ -1587,6 +1591,18 @@ void VM::InstCallMethod(ssize_t offset) {
       CurrentStack().EmplaceBack(std::move(result));
       return;
     }
+    // WeakRef method dispatch (get()).
+    if (obj->weakData != nullptr) {
+      const std::string &methodName = methodNameSlot.GetString() != nullptr ? methodNameSlot.GetString()->c_str() : "";
+      const Slot *argsBase = argsSize > 0 ? (CurrentStack().Data() + CurrentStack().Size() - argsSize) : nullptr;
+      SlotArgsView argsView(argsBase, argsSize);
+      Slot result = HandleWeakRefMethod(obj, methodName, argsView);
+      for (size_t i = 0; i < argsSize + 2; ++i) {
+        CurrentStack().PopBack();
+      }
+      CurrentStack().EmplaceBack(std::move(result));
+      return;
+    }
     // WaitGroup method dispatch
     if (obj->waitData != nullptr) {
       const std::string &methodName = methodNameSlot.GetString()->c_str() ? methodNameSlot.GetString()->c_str() : "";
@@ -2201,6 +2217,22 @@ void VM::InstCallMethodImm(ssize_t offset) {
     }
   }
 
+  // WeakRef method dispatch (get()).
+  if (objSlot.Type() == SlotObject) {
+    Object *wrObj = static_cast<Object *>(objSlot.GetPtr());
+    if (wrObj != nullptr && wrObj->weakData != nullptr) {
+      const std::string &methodName = methodStr != nullptr ? methodStr : "";
+      const Slot *argsBase = argsSize > 0 ? (CurrentStack().Data() + CurrentStack().Size() - argsSize) : nullptr;
+      SlotArgsView argsView(argsBase, argsSize);
+      Slot result = HandleWeakRefMethod(wrObj, methodName, argsView);
+      for (size_t i = 0; i < argsSize + 1; ++i) {
+        CurrentStack().PopBack();
+      }
+      CurrentStack().EmplaceBack(std::move(result));
+      return;
+    }
+  }
+
   // Channel method dispatch (chan.send/recv/...).
   if (objSlot.Type() == SlotObject) {
     Object *chanObj = static_cast<Object *>(objSlot.GetPtr());
@@ -2401,6 +2433,18 @@ void VM::InstCallMethodImm(ssize_t offset) {
       const Slot *argsBase = argsSize > 0 ? (CurrentStack().Data() + CurrentStack().Size() - argsSize) : nullptr;
       SlotArgsView argsView(argsBase, argsSize);
       Slot result = HandleSetMethod(obj, methodName, argsView);
+      for (size_t i = 0; i < argsSize + 1; ++i) {
+        CurrentStack().PopBack();
+      }
+      CurrentStack().EmplaceBack(std::move(result));
+      return;
+    }
+    // WeakRef method dispatch (get()).
+    if (obj->weakData != nullptr) {
+      const std::string &methodName = methodStr ? methodStr : "";
+      const Slot *argsBase = argsSize > 0 ? (CurrentStack().Data() + CurrentStack().Size() - argsSize) : nullptr;
+      SlotArgsView argsView(argsBase, argsSize);
+      Slot result = HandleWeakRefMethod(obj, methodName, argsView);
       for (size_t i = 0; i < argsSize + 1; ++i) {
         CurrentStack().PopBack();
       }

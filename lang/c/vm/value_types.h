@@ -22,6 +22,7 @@
 // instance and the lazy Iterator. All are GC-managed containers
 // reachable from Slot values.
 
+#include "vm/gc_weak.h"
 #include "vm/slot.h"
 #include "vm/gc.h"
 #include "vm/flat_hash_map.h"
@@ -153,6 +154,22 @@ struct WaitGroupData {
   std::vector<HeapFrame *> waiters;
 };
 
+// Weak-reference payload (WeakRef() objects): holds the referent WITHOUT a
+// refcount unit. The weak registry (gc.h WeakRegistry) owns the clearing
+// protocol - when the referent dies, every registered node pointing at it
+// is nulled under the target's shard lock, so a get() after death yields
+// void. The prev/next links thread all nodes of one target into the
+// registry's list and are only touched under that target's shard lock; the
+// referent is atomic because get() samples it before taking the lock (the
+// fast dead-check). The payload is raw C-heap like the other sync payloads;
+// it must NEVER be root-traced (the referent must be allowed to die) and
+// never released as a child slot (no unit is held).
+struct WeakRefData {
+  std::atomic<GcHeader *> referent{nullptr};
+  WeakRefData *prev{nullptr};
+  WeakRefData *next{nullptr};
+};
+
 // Object instance: stores attributes and reference to class definition
 struct Object {
   GcHeader header;        // GC header (MUST be first field)
@@ -168,6 +185,7 @@ struct Object {
   AtomicData *atomicData{nullptr};   // atomic() payload
   ScopeData *scopeData{nullptr};     // coScope() payload
   ChannelData *chanData{nullptr};    // Optional channel data (channel objects)
+  WeakRefData *weakData{nullptr};    // WeakRef() payload (no refcount on referent)
   // Generator object payload: the suspended HeapFrame of a generator function
   // call. GC-managed - pinned (GcRef) while referenced here, released when the
   // object dies (destructor + the gc.cc child-clearing paths).
@@ -233,6 +251,13 @@ struct Object {
     chanData = nullptr;
     delete scopeData;
     scopeData = nullptr;
+    // The weak payload unlinks itself from the registry before the delete:
+    // a freed node left in a target's list would hand the next clear a
+    // dangling pointer (the clear writes through the node's atomic).
+    if (weakData != nullptr) {
+      WeakRegistry::Detach(weakData);
+      weakData = nullptr;
+    }
   }
 
  private:

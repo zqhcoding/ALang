@@ -321,6 +321,10 @@ void VM::InstLoadIntrin(ssize_t offset) {
       intrinSlot = Slot::Intrinsic(intrinsic::IntrinsicType_all);
       break;
     }
+    case intrinsic::IntrinsicType_weakref: {
+      intrinSlot = Slot::Intrinsic(intrinsic::IntrinsicType_weakref);
+      break;
+    }
     default:
       break;
   }
@@ -450,6 +454,9 @@ void VM::InstCallIntrin(ssize_t offset) {
     case intrinsic::IntrinsicType_format:
       resultSlot = IntrObj(argsSize, posCount, kwPairCount, intrinsicSlot);
       break;
+    case intrinsic::IntrinsicType_weakref:
+      resultSlot = IntrWeakRef(argsSize, posCount, kwPairCount, intrinsicSlot);
+      break;
     default:
       throw RuntimeError("invalid intrinsic", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                          GetCurrentColLen());
@@ -478,6 +485,48 @@ void VM::InstCallIntrin(ssize_t offset) {
 
   // Push intrinsic result as new slot.
   CurrentStack().EmplaceBack(std::move(resultSlot));
+}
+
+// IntrWeakRef: weakref. Captures the argument without a refcount unit (see
+// gc_weak.h for the protocol). The argument slot holds a real reference, so
+// the target cannot die mid-construction; if it dies before the first get(),
+// the registry clear has already nulled the payload and get() yields void.
+Slot VM::IntrWeakRef(size_t argsSize, size_t posCount, size_t kwPairCount, const Slot &intrinsicSlot) {
+  Slot resultSlot;
+  resultSlot = Slot::Void();
+  switch (intrinsicSlot.GetIntrinsic()) {
+    case intrinsic::IntrinsicType_weakref: {
+      if (argsSize != 1 || posCount != 1) {
+        throw TypeError("weakref() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
+                        GetCurrentColStart(), GetCurrentColLen());
+      }
+      const Slot &arg = CurrentStack()[CurrentStack().Size() - argsSize];
+      GcHeader *target = nullptr;
+      switch (arg.Type()) {
+        case SlotObject:
+        case SlotString:
+        case SlotBytes:
+          target = reinterpret_cast<GcHeader *>(arg.GcPtr());
+          break;
+        default:
+          throw TypeError("weakref() target must be an object, string or bytes value", GetCurrentFileName(),
+                          GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+      }
+      Object *wrObj = GcNew<Object>();
+      GcRef(reinterpret_cast<GcHeader *>(wrObj));
+      wrObj->className = "weakref";
+      wrObj->classCodeIndex = 0;
+      wrObj->weakData = new WeakRefData();
+      wrObj->weakData->referent.store(target, std::memory_order_release);
+      WeakRegistry::Attach(target, wrObj->weakData);
+      resultSlot = Slot::MakeObject(wrObj);
+      GcUnref(reinterpret_cast<GcHeader *>(wrObj));
+      break;
+    }
+    default:
+      break;
+  }
+  return resultSlot;
 }
 
 // IntrConv: bool, int, float, str, fstr, bytes, list, set, dict, tensor, void.
@@ -1747,6 +1796,8 @@ Slot VM::IntrObj(size_t argsSize, size_t posCount, size_t kwPairCount, const Slo
             resultSlot = Slot::MakeTypeType(CachedTypeName("set"));
           } else if (obj->dictData) {
             resultSlot = Slot::MakeTypeType(CachedTypeName("dict"));
+          } else if (obj->weakData != nullptr) {
+            resultSlot = Slot::MakeTypeType(CachedTypeName("weakref"));
           } else if (obj->classCodeIndex > 0 && obj->classCodeIndex < codes_.size() &&
                      codes_[obj->classCodeIndex].type == CodeClass) {
             // User-class instance: report the class's own name (mirrors the

@@ -567,6 +567,16 @@ void GcCollector::DrainDeferredTempRoots() {
 }
 
 void GcCollector::FreeObject(GcHeader *obj) {
+  // Weak-clear choke point: every free path funnels here. The destroy path
+  // in GcUnrefImpl already set the dying flag and cleared before its
+  // cascade, but the collector-driven frees (island members, sweep victims)
+  // die with rc>0 and never ran that hook - set the flag and clear their
+  // weak referers here so no get() can observe freed memory. Idempotent for
+  // the destroy path (the shard lookup returns an empty entry).
+  if ((obj->sweepGrace.load(std::memory_order_relaxed) & kWeakDyingFlag) == 0) {
+    obj->sweepGrace.fetch_or(kWeakDyingFlag, std::memory_order_acq_rel);
+    WeakRegistry::ClearTarget(obj);
+  }
   // Ledger reset: recs are keyed by address, so a freed node's counters must
   // not bleed into the next object allocated at the same address.
   memdbg::ClearNodeLedger(reinterpret_cast<uint64_t>(obj));
@@ -641,6 +651,10 @@ void GcCollector::FreeObject(GcHeader *obj) {
   if ((obj->sweepGrace.load(std::memory_order_relaxed) & (kCandidateFlag | kPendingPinFlag)) != 0) {
     obj->sweepGrace.fetch_and(~(kCandidateFlag | kPendingPinFlag), std::memory_order_relaxed);
   }
+  // The weak bits must not leak into the slot's next occupant: a recycled
+  // header inheriting the dying flag would make every upgrade against the
+  // new object decline forever.
+  obj->sweepGrace.fetch_and(~(kWeakDyingFlag | kWeakReferedBit), std::memory_order_relaxed);
 
   size_t size = 0;
   switch (obj->type) {
@@ -1304,6 +1318,14 @@ void GcCollector::UnrefChildSlots(GcHeader *obj) {
         delete o->scopeData;
         o->scopeData = nullptr;
       }
+      if (o->weakData != nullptr) {
+        // Unlink from the referent's registry list, then drop the payload.
+        // No child release happens here: the payload holds no refcount unit
+        // on the referent (that is the entire contract).
+        WeakRegistry::Detach(o->weakData);
+        delete o->weakData;
+        o->weakData = nullptr;
+      }
       break;
     }
     case GcType_List: {
@@ -1511,6 +1533,13 @@ void GcCollector::ClearChildSlots(GcHeader *obj) {
         }
         delete o->scopeData;
         o->scopeData = nullptr;
+      }
+      if (o->weakData != nullptr) {
+        // Sweep-time release: unlink the registry node (no release - the
+        // payload holds no unit) and drop the payload.
+        WeakRegistry::Detach(o->weakData);
+        delete o->weakData;
+        o->weakData = nullptr;
       }
       break;
     }

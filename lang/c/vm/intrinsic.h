@@ -85,6 +85,7 @@ enum IntrinsicType {
   IntrinsicType_format,
   IntrinsicType_any,
   IntrinsicType_all,
+  IntrinsicType_weakref,
 };
 #undef TYPE
 
