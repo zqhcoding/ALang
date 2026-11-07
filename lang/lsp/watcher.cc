@@ -28,6 +28,7 @@
 #include <cctype>
 #include <chrono>
 #include <climits>
+#include <cstdint>
 #include <thread>
 #ifndef _WIN32
 #include <cstdlib>
