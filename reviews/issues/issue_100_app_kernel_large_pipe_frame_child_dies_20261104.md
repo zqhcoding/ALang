@@ -3,7 +3,7 @@
 - **category**: vm / io (os.spawn pipe + co-write interplay under the App kernel)
 - **risk**: high (blocks any child-process protocol larger than ~450 bytes per frame; observed killing an LSP session)
 - **date**: 2026-11-04
-- **status**: open
+- **status**: open (re-confirmed 2026-11-07 with a controlled probe contrast)
 
 ## Observed behavior (measured)
 
@@ -40,6 +40,22 @@ initialize with real client capabilities is the first realistic casualty;
 observed while wiring a production LSP client). The current downstream
 workaround is a smaller initialize frame, which caps the advertised
 capability surface.
+
+## Re-confirmation (2026-11-07)
+
+A controlled probe contrast through the production host (the downstream
+editor driving `mock_lsp_server.al`):
+
+| probe run | didOpen frame | child/session outcome |
+|---|---|---|
+| short path + small text (frames well under the threshold) | small | session alive; a hover request after the open is answered |
+| deep path (~518 B URI alone, every frame over the threshold) | large | the session dies on the didOpen: status regresses to no server, no diagnostics, no hover |
+
+The two runs differ only in frame size (the small run toggles both the
+path depth and the text size), re-isolating the size trigger on the
+current build. The downstream keeps its initialize frame under the
+threshold, so the session boots; the first large frame (didOpen with a
+real-world path length) is the casualty.
 
 ## Root-cause direction
 
