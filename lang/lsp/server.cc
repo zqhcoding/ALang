@@ -16,6 +16,8 @@
 
 #include "lsp/server.h"
 
+#include <set>
+
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -453,6 +455,9 @@ void LspServer::HandleInitialize(int64_t id, const cJSON *params) {
     std::string rootPath = rootUri;
     rootPath.erase(0, 7);
     index_.RebuildWorkspace(rootPath);
+    watcher_.Start(rootPath);
+    watcherRebuildPending_ = false;
+    lastWatcherRebuildMs = NowMs();
   }
 
   cJSON *result = protocol::MakeInitializeResult(serverName_, serverVersion_, encoding_, encodingName);
@@ -475,6 +480,13 @@ void LspServer::HandleDidOpen(const cJSON *params) {
   // Initial diagnostics publish immediately; only changes debounce.
   PublishDiagnostics(*doc);
   doc->diagPending = false;
+}
+
+void LspServer::HandleDidChangeWatchedFiles(const cJSON *params) {
+  // the client's own change reports join the watcher's queue: one
+  // debounced rebuild covers both sources (design decision 7)
+  (void)params;
+  watcherRebuildPending_ = true;
 }
 
 void LspServer::HandleDidChange(const cJSON *params) {
@@ -844,6 +856,10 @@ int LspServer::HandleMessage(const char *method, bool hasId, int64_t id, const c
     HandleDidClose(params);
     return -1;
   }
+  if (m == "workspace/didChangeWatchedFiles") {
+    HandleDidChangeWatchedFiles(params);
+    return -1;
+  }
   if (m == "textDocument/hover" && hasId) {
     HandleHover(id, params);
     return -1;
@@ -952,6 +968,19 @@ int LspServer::Run() {
     // the client sends nothing (design sec.2: 200ms debounce).
     if (!WaitReadable(0, static_cast<int>(kDiagDebounceMs))) {
       FlushDueDiagnostics();
+      // watcher events share the loop's wake cadence: drain the queue and
+      // rebuild the index debounced (the watcher only posts paths)
+      std::set<std::string> changed;
+      if (watcher_.Drain(&changed)) {
+        watcherRebuildPending_ = true;
+      }
+      if (watcherRebuildPending_ && NowMs() - lastWatcherRebuildMs >= 500) {
+        watcherRebuildPending_ = false;
+        lastWatcherRebuildMs = NowMs();
+        if (!index_.workspaceRoot().empty()) {
+          index_.RebuildWorkspace(index_.workspaceRoot());
+        }
+      }
       continue;
     }
     if (!jsonrpc::ReadMessage(0, &msg, &err)) {

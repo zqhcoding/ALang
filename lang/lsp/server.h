@@ -27,6 +27,7 @@
 
 #include "lsp/document.h"
 #include "lsp/index.h"
+#include "lsp/watcher.h"
 #include "lsp/position.h"
 
 struct cJSON;
@@ -57,6 +58,7 @@ class LspServer {
   void HandleSignatureHelp(int64_t id, const cJSON *params);
   void HandleInlayHint(int64_t id, const cJSON *params);
   void HandleCodeAction(int64_t id, const cJSON *params);
+  void HandleDidChangeWatchedFiles(const cJSON *params);
   void HandlePrepareCallHierarchy(int64_t id, const cJSON *params);
   void HandleCallHierarchyIncoming(int64_t id, const cJSON *params);
   void HandleCallHierarchyOutgoing(int64_t id, const cJSON *params);
@@ -95,6 +97,9 @@ class LspServer {
   std::string serverName_;
   std::string serverVersion_;
   DocumentStore docs_;
+  WorkspaceWatcher watcher_;
+  bool watcherRebuildPending_ = false;
+  int64_t lastWatcherRebuildMs = 0;
   WorkspaceIndex index_;
   frontend::CharEncoding encoding_ = frontend::CharEncoding::Utf8;
   bool initialized_ = false;

@@ -60,6 +60,9 @@ target_link_libraries(al ${ALANG_OBJ})
 file(GLOB_RECURSE ALS_LSP_SRC_FILES RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} CONFIGURE_DEPENDS "lsp/*.cc")
 add_executable(als ${ALS_LSP_SRC_FILES} ${PROJECT_SOURCE_DIR}/modules/json/cjson-src/cJSON.c)
 target_link_libraries(als ${ALANG_OBJ})
+if(APPLE)
+  target_link_libraries(als "-framework CoreServices")
+endif()
 target_include_directories(als PRIVATE ${PROJECT_SOURCE_DIR}/modules/json/cjson-src)
 
 # MSVC defaults the main thread to a 1MB stack; deeply nested-but-legal code
