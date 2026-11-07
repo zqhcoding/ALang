@@ -1,9 +1,10 @@
-# tofix_issue_266 — didChange 保活旧 parse → Analyze 清池析构连带释放新建 AST（Linux SIGSEGV）
+# tofix_issue_270 — didChange 保活旧 parse → Analyze 清池析构连带释放新建 AST（Linux SIGSEGV）
 
 - **状态**: tofix（2026-11-05 修复落树，待蓝军验收）
 - **登记日期**: 2026-11-05
-- **关联**: `issue_266_lsp_didchange_parse_pool_uaf_20261105.md`；守卫
-  `tests/lsp/test_lsp_change_reparse_pool_lifetime.al`
+- **关联**: `issue_270_lsp_didchange_parse_pool_uaf_20261105.md`；守卫
+  `tests/lsp/test_lsp_change_reparse_pool_lifetime.al`（单据原号 #266，
+  2026-11-07 台账归一重编 #270）
 
 ## 根因（ASan 证据链）
 

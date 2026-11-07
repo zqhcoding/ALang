@@ -1,4 +1,7 @@
-#266 — [lsp/高] didChange 保活旧 parse：Analyze 移动赋值触发 ~Parser 清池，连带释放新建 AST，索引遍历踩已释放内存（Linux 下 SIGSEGV）
+#270 — [lsp/高] didChange 保活旧 parse：Analyze 移动赋值触发 ~Parser 清池，连带释放新建 AST，索引遍历踩已释放内存（Linux 下 SIGSEGV）
+
+> 编号注记：原立案时误用 #266（该号已属 FULL 门 key_member RC 级联单），
+> 2026-11-07 蓝军台账归一重编为 #270；内容与证据不变。
 
 - **类别**: LSP 服务端 / 前端 AST 池生命周期（frontend.h 单存活契约违反）
 - **风险**: 高（真实检测器命中的堆 UAF——无 ASan 即静默 SIGSEGV；LSP 常规
