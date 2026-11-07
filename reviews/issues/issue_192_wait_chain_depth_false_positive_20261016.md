@@ -13,7 +13,8 @@ release 构建（上限 64）同样会到达，只是需要更长链。
 2026-10-16
 
 ## Status
-open（基线 HEAD 无本会话改动时同样复现，归因与本会话修复批次无关）
+resolved（2026-11-07 蓝军验收通过：test_co_mn_gc_result_waiters.al 与 test_co_wait_chain_native_stack.al 于单 worker 轮转绿，coroutine 聚焦 4 轮零跨轮不一致）
+
 
 ## Observed behavior (measured)
 

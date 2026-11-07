@@ -3,10 +3,8 @@
 - **类别**: M:N 调度（select 超时交付 / 阻塞泵 quiescent 判定）
 - **风险**: 高（standalone 确定性楔死，套件 5 轮中 3 轮红且判定跨轮不一致——HEAD 门禁被阻塞）
 - **日期**: 2026-11-03
-- **状态**: tofix（2026-11-05 红方修复落树：根因为 select 注册窗截止期毫秒截断忙旋，
-  非丢失唤醒——见 `tofix_issue_256.md`；守卫已转绿待蓝军验收）
-- **关联**: 与 #207（stress 轮 1/24 概率性 quiescent-pump 挂起，`Timers: 2 firing: 0`）、
-  #111（yieldParked 饿死楔死家族）同签名族；本形态为 **standalone 确定性**，非套件上下文概率性。
+- **状态**: resolved（2026-11-07 蓝军验收通过：守卫 test_co_channel_select_timeout_uaf.al 于 coroutine 聚焦 4 轮全绿；注册窗截止期纳秒化修复复核无回归）
+
 
 ## 观测行为（实测）
 

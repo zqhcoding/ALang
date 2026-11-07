@@ -3,9 +3,8 @@
 - **类目**：socket / 内存安全（use-after-free）
 - **风险**：高（fire-and-forget 监听是 SPEC 背书的推荐形态，回显后立即关监听即可能触发）
 - **日期**：2026-11-02
-- **状态**：open
-- **复验**：2026-11-02 在最新构建上复验通过——监听+连接回显+关闭循环（每轮 50 次
-  关闭周期）6 轮中 2 轮 SIGSEGV（exit 139），保持 open。
+- **状态**: resolved（2026-11-07 蓝军验收通过：守卫 test_socket_listener_close_active.al 于 socket 聚焦 25/25 ×4 全绿；LangModuleApi 句柄化解耦复核无回归）
+
 
 ## 现象（实测）
 

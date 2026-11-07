@@ -5,8 +5,8 @@
 - 类别：运行时 VM/GC × native 容器/正则返回对象生命周期（单线程、主协程）
 - 风险：**高**（确定性 SIGSEGV/SIGBUS；下游 grep/glob 工具与递归遍历场景直接崩溃）
 - 日期：2026-11-04
-- 状态：tofix（2026-11-04 红方修复落树，见 `tofix_issue_259.md`；RED 守卫待转绿验收）
-- 关联：#141 / #191（slab 陈旧写与释放账家族）、#221（FULL 门 drain UAF）、#257（M:N Slab Free × 原子写）。本单为**单线程**形态，不是上述并发面；不要按重复单关闭。
+- **状态**: resolved（2026-11-07 蓝军验收通过：守卫 test_gc_listdir_search_interleave_churn.al 于 gc 聚焦三 GC 轮（默认/单worker/并行/stress/cycle）全绿）
+
 
 ## 发现途径
 

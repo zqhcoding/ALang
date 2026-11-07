@@ -22,14 +22,8 @@ The downstream test runner masks it today only because it clears `.alc` before e
 2026-10-15
 
 ## Status
-tofix (2026-10-16 red-side disposition: root cause pinned —
-`VM::StabilizeConstants` re-pointed only str/fstr payloads, leaving bytes
-constants referencing the load call's dying chunks; the class-attr compiler
-path also dropped strLen for bytes literals. Fix `2e98a3a6` re-points bytes
-into the interned pool and records lengths on every cross-code copy. The
-extended cache guard reproduced the UAF pre-fix (downstream ASan,
-`InstLoadConst`, rc=134) and passes fresh+cached post-fix; full suite green.
-Details in `tofix_issue_188.md`)
+resolved (2026-11-07 blue-team acceptance: guard tests/cache/test_string_const_cache_uaf.al green fresh+cached in the focused cache run; bytes-constant re-point fix reviewed against the extended multi-module shape)
+
 
 ## Observed behavior (measured)
 Downstream consumer project FreeAccess (terminal file manager built on this runtime, macOS arm64

@@ -3,7 +3,8 @@
 - 类别：协程运行时（M:N park/resume 帧栈 swap 不变量）
 - 风险：高（帧栈不变量 `frameDepth_ == frameStack_.size()` 被破坏且无恢复路径；陈旧帧 vars 钉住引用，长期运行内存单调增长）
 - 日期：2026-10-22
-- 状态：tofix（2026-10-22 红方修复 `8d9f2557` 落树待验收：park 时 `ClearDeadFrame` 清扫 stackDepth 之上死帧残留 + 删除看错向量的 park 侧审计；守卫 `test_co_park_stack_residue` 有牙验证（去清扫红/恢复绿）+ 聚焦套件 4 轮全绿 + 2026-10-24 新树复跑全绿。详见 `tofix_issue_197.md`）
+- **状态**: resolved（2026-11-07 蓝军验收通过：守卫 test_co_park_stack_residue.al 于 coroutine 聚焦 4 轮全绿；park 死帧清扫复核无回归）
+
 
 ## SPEC 中预期行为引用
 

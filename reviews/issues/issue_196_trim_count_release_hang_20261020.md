@@ -3,13 +3,8 @@
 - 类别：性能/挂起回归
 - 风险：高（基准套件验证阶段被阻断；任何 trim/count 高频循环在 release 构建下疑似同样受影响）
 - 日期：2026-10-20
-- 状态：tofix（2026-10-20 红方修复 `6c0fa15a`，待蓝军验收）——真根因与「保守重试/互斥
-  自旋」方向不同：f13f2aee 的双退役判定对 deferredFrees_ 做**逐 push 线性全扫**
-  （pageMutex_ 持锁下），两轮 GC quorum 间容器 churn 退役数十万缓冲 → O(n²)。
-  修复 = 以缓冲载荷内 retired 邮戳（qword）替代扫描，DeferFree O(1)、drain 时清戳；
-  双退役取证 bust 语义保留。验证：trim_count 0.345s 完成（修复前 >120s 挂起）；
-  pool-safepoint UT churn 每探针 7.7s/6.0s → 0.55s/0.64s（同一根因也是本会话
-  门禁 ut/safepoint_pool 超时红的原因）。详见 tofix_issue_196.md。
+- **状态**: resolved（2026-11-07 蓝军验收通过：mem_suite 29/29 无挂起（trim_count 形态秒级完成）；已退役邮戳判定复核 O(1) 站点无回归）
+
 
 ## 观察到的行为
 

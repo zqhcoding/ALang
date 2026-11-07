@@ -4,7 +4,8 @@
 - **问题分类**: 协程运行时（M:N park 保存 × 唤醒派发竞窗）
 - **风险等级**: 高（确定性触发；frame invariant guard 拦截后受控 abort——无静默损坏，但同窗口的释放形态即 #171 族的跨帧槽写/陈旧槽写）
 - **日期**: 2026-10-16
-- **状态**: tofix（2026-10-16 当轮修复落树 `b1d2051f`：切片以耗尽根壳顶置结束时按 DONE 完成并从根壳操作数栈捕获返回值——删除重派发循环本体而非放宽守卫；守卫 test_co_park_swap_invariant + test_co_mn_chaos 在 stress+GC1 下转绿，待下游复验）
+- **状态**: resolved（2026-11-07 蓝军验收通过：守卫 test_co_root_shell_complete.al 于 coroutine 聚焦套件 4 轮全绿；DONE 完成化语义三模式复核无回归）
+
 
 ## SPEC 中预期行为引用
 

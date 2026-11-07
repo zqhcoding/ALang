@@ -4,10 +4,8 @@
 - **问题分类**: VM GC（临时根可见性）× M:N safepoint barrier（收集者线程与注册线程解耦）
 - **风险等级**: 高（任意"临时根 + 用户回调"路径——sorted(key)/map/filter/any/all、容器字面量构造——在并行模式下都可能被收集者扫掉持有者脚下的对象；下游 FA 随机崩溃即此形态）
 - **日期**: 2026-10-15
-- **状态**: tofix（2026-10-16 red 方核验归档：修复 `7ae0fd26` + 守卫
-  `tests/gc/test_gc_sorted_key_parallel.al` 均在树；本会话全量套件三轮
-  1148/1126/249 全绿含本守卫。详见 `tofix_issue_186.md`，待蓝军验收）
-- **发现路径**: 下游 FA（FreeAccess）会话崩溃，ASan 日志由下游留存（原始文件不入树），本工单内联提炼决定性证据
+- **状态**: resolved（2026-11-07 蓝军验收通过：守卫 test_gc_sorted_key_parallel.al 于 gc 聚焦套件全绿；TempRoot 跨线程扫除修复形态复核无回归）
+
 
 ## 现象（实测证据）
 

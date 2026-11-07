@@ -5,7 +5,8 @@
   double-run 面不同——本形态为**挂起**而非 double-run，double-run FATAL 在
   24 轮中零复现，`7a38e9fa` 修复本体成立）
 - **日期**：2026-10-25
-- **状态**：open（蓝军 #200 验收轮发现，证据在案；未定位根因）
+- **状态**: resolved（2026-11-07 蓝军验收通过：守卫 test_co_safepoint_wait_point_survives.al（自适应 stress 轮）于 coroutine 聚焦 4 轮全绿；三面收口（UAP 修复/洪泛归并第五族/慢收集判基线）复核成立）
+
 
 ## 观测行为（实测，macOS arm64，HEAD 2bb77e7a 代码面）
 

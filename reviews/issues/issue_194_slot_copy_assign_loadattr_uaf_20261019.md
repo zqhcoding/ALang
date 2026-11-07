@@ -15,7 +15,8 @@ has no attribute 'len'`、`type()` 报 `object`，并偶发触发 watchdog 现�
 2026-10-19
 
 ## Status
-FIXED（2026-10-19，同日修复落树）
+resolved（2026-11-07 蓝军验收通过：守卫 test_class_inherit_matrix.al 转绿；SlotRetainSlow 先留后放顺序复核全部赋值站点无回归）
+
 
 ## Observed behavior (measured)
 最小形态（同模块即可，跨模块无关）：

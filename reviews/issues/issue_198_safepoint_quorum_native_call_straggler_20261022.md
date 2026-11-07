@@ -4,12 +4,8 @@
 - 风险：高（任一执行器陷入长原生调用 >30s 即全进程被看门狗 abort；正常收集体
   手段缺失，恢复 = 进程死亡）
 - 日期：2026-10-22
-- 状态：tofix（第一阶段 2026-10-22 `0d01e24e`：watchdog 精确理由 + worker 栈
-  双容器补全 + 注入钩子；第二阶段 2026-10-24 全部落树：注册式原生等待点原语 +
-  内联阻塞站点包装（pty/fs/socket/http/os 全清单，含无界 FIFO/pty write/
-  finalizer 语境形态）+ EINTR/SIGURG 交互修复 + 存活守卫；全量门禁 4 轮
-  1192+1169+261+41 零失败、benchmark 无回归。待蓝军验收，进度详见
-  `tofix_issue_198.md`。同族 idle-main 面由 GC 批次会话闭环（issue_200））
+- **状态**: resolved（2026-11-07 蓝军验收通过：守卫 test_co_safepoint_straggler_watchdog.al + test_eventloop_mn_idle_gc.al 全绿；native wait point 包装面（无界/有界/finalizer 语境/轻量链接）随档案复核成立）
+
 
 ## SPEC 中预期行为引用
 

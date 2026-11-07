@@ -5,7 +5,8 @@
 - 类别：VM 并发（数据竞争三族，相互独立）
 - 风险：中高（每族单独中；合单跟踪因同批发现、同协议取证、修复互不阻塞）
 - 日期：2026-11-03
-- 状态：tofix（2026-11-05 红方修复落树：族 B 计数器原子化、族 A upvalue 关闭状态机 + 读者 pin、族 C 定案为语言层不承诺并写入 SPEC §14.5——见 `tofix_issue_258.md`）
+- **状态**: resolved（2026-11-07 蓝军验收通过：族 B jit tick 原子化 + 族 A upvalue 关闭状态机守卫（anonymous_forms/introspection/platform_console/shared_object_race/timer_closure_capture）全绿；TSan 权威面为平台受限项，按 2026-11-07 蓝军裁定以代码审阅验收；族 C SPEC §14.5 定案在树）
+
 
 ## 发现途径
 

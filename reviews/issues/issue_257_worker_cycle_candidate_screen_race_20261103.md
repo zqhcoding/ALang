@@ -5,7 +5,8 @@
 - 类别：运行时 GC × M:N 并发（数据竞争 / UAF 前驱）
 - 风险：**高**（screen-read 先于 pin-claim 的 TOCTOU；第二份报告已是 Slab Free × 并发原子写的 UAF 级形态；M:N 帧拆除 + 模块变量镜像覆写的组合负载可命中）
 - 日期：2026-11-03
-- 状态：tofix（2026-11-05 红方修复落树：候选捕获移到递减前，TSan ×8 零报告——见 `tofix_issue_257.md`）
+- **状态**: resolved（2026-11-07 蓝军验收通过：守卫 test_co_channel_select_object_handoff.al 全绿；TSan ×8 零报告在案，候选捕获前移复核 flag⇒pin 不变量成立）
+
 
 ## 发现途径
 

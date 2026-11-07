@@ -7,8 +7,8 @@
 - **风险**: 高（真实检测器命中的堆 UAF——无 ASan 即静默 SIGSEGV；LSP 常规
   编辑-重解析路径即可触发，Linux release 实测确定性崩溃）
 - **日期**: 2026-11-05
-- **状态**: open（红方独立复现立案；测试 tests/lsp/test_lsp_formatter.al 在
-  Linux 构建主机确定性失败，根因定位见下）
+- **状态**: resolved（2026-11-07 蓝军验收通过：守卫 test_lsp_change_reparse_pool_lifetime.al 于 lsp 聚焦 19/19 ×3 全绿；Change/Analyze 双 Close 不变式复核无回归）
+
 
 ## 观测行为（实测）
 
