@@ -99,6 +99,30 @@ void EmitVmFrameCrashTrace() {
   lang::vm::CrashEmitStr(buf);
 }
 
+void VM::BustConcatLength(const Slot &lhs, const Slot &rhs, size_t lhsBytes, size_t rhsBytes) {
+  std::fprintf(stderr, "[CONCAT-BUST] impossible operand length: lhsBytes=%zu rhsBytes=%zu\n", lhsBytes, rhsBytes);
+  const Slot *ops[2] = {&lhs, &rhs};
+  const char *names[2] = {"lhs", "rhs"};
+  for (int i = 0; i < 2; ++i) {
+    GcString *gs = ops[i]->GetString();
+    if (gs == nullptr) {
+      std::fprintf(stderr, "[CONCAT-BUST] %s: no GcString pointer\n", names[i]);
+      continue;
+    }
+    // The pointer may be freed and reused - these are forensic reads of
+    // possibly-stale bytes, printed verbatim and never dereferenced deeper.
+    const GcHeader *h = &gs->header;
+    std::fprintf(stderr, "[CONCAT-BUST] %s gs=%p header{refcount=%d type=%d marked=%d sweepGrace=%u prev=%p next=%p}\n",
+                 names[i], reinterpret_cast<void *>(gs), h->refcount.load(std::memory_order_relaxed), (int)h->type,
+                 (int)h->marked.load(std::memory_order_relaxed), h->sweepGrace.load(std::memory_order_relaxed),
+                 reinterpret_cast<void *>(h->prev), reinterpret_cast<void *>(h->next));
+    memdbg::EmitVictimRefHistory(reinterpret_cast<uint64_t>(gs));
+  }
+  std::fprintf(stderr, "[CONCAT-BUST] aborting for crash forensics (frame chain above names the site)\n");
+  std::fflush(stderr);
+  abort();
+}
+
 int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   // Skip I/O-blocked coroutines - they must wait for event loop resume
   if (hf->state == CORO_WAITING) {
@@ -821,8 +845,12 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
                 lhs = Slot::Float(lhs.GetFloat() + static_cast<double>(rhs.GetInt()));
               } else if (lhs.IsString() && rhs.IsString()) {
                 const size_t lhsBytes = GetSlotStrLen(lhs);
+                const size_t rhsBytes = GetSlotStrLen(rhs);
+                if (lhsBytes > (1u << 31) || rhsBytes > (1u << 31)) {
+                  BustConcatLength(lhs, rhs, lhsBytes, rhsBytes);
+                }
                 GcStrData result;
-                result.reserve(lhsBytes + GetSlotStrLen(rhs));
+                result.reserve(lhsBytes + rhsBytes);
                 AppendSlotStr(lhs, result);
                 AppendSlotStr(rhs, result);
                 // Both operands are string slots: carry the summed codepoint
@@ -1493,6 +1521,40 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
       // User-thrown value - the thrown Slot is the exception's value
       E().coroExceptionValue_ = e.value();
     }
+  } catch (const std::bad_alloc &ba) {
+    // A native allocation failure escaping the dispatch loses every pointer
+    // to the site once it unwinds to the worker's top-level fatal (the
+    // coroutine stack is still swapped into the executor there, but the
+    // failing instruction's identity is not recoverable). Capture the live
+    // executor state here - the current frame's code+pc is the exact
+    // throwing instruction - then rethrow so the fatal path keeps its shape.
+    std::fprintf(stderr, "[BADALLOC-SITE] what=%s coroId=%llu state=%d\n", ba.what(), (unsigned long long)hf->logCoroId,
+                 (int)hf->state);
+    std::fprintf(stderr, "[BADALLOC-SITE] frameDepth=%zu frameStack size=%zu cap=%zu data=%p\n", E().frameDepth_,
+                 E().frameStack_.size(), E().frameStack_.capacity(), reinterpret_cast<void *>(E().frameStack_.data()));
+    if (E().frame_ != nullptr && E().frameDepth_ > 0) {
+      const char *nm = CodeNameForDump(E().frame_->code);
+      std::fprintf(stderr, "[BADALLOC-SITE] current pc=%zu code=%zu %s\n", static_cast<size_t>(E().frame_->pc),
+                   E().frame_->code, nm != nullptr ? nm : "?");
+      // Call-sequence underflows show up as a caller operand stack shorter
+      // than the call's arg count: dump the top two frames' SlotStack
+      // internals (size/cap/data) to separate "stack drained short" from
+      // "capacity fields clobbered".
+      for (size_t fi = E().frameDepth_; fi > 0 && E().frameDepth_ - fi < 2; --fi) {
+        const Frame &fr = E().frameStack_[fi - 1];
+        const char *nm3 = CodeNameForDump(fr.code);
+        std::fprintf(stderr, "[BADALLOC-SITE] stack frame[%zu] pc=%zu code=%zu %s slots{size=%zu cap=%zu buf=%p}\n",
+                     fi - 1, static_cast<size_t>(fr.pc), fr.code, nm3 != nullptr ? nm3 : "?", fr.slots.Size(),
+                     fr.slots.Capacity(), reinterpret_cast<const void *>(fr.slots.Data()));
+      }
+    }
+    for (size_t fi = E().frameDepth_; fi > 0 && E().frameDepth_ - fi < 8; --fi) {
+      const Frame &fr = E().frameStack_[fi - 1];
+      const char *nm2 = CodeNameForDump(fr.code);
+      std::fprintf(stderr, "[BADALLOC-SITE] frame pc=%zu code=%zu %s\n", fr.pc, fr.code, nm2 != nullptr ? nm2 : "?");
+    }
+    std::fflush(stderr);
+    throw;
   }
 
   // Propagate modified global variables from coroutine root frame back to the

@@ -32,6 +32,7 @@
 
 #include <dirent.h>
 #include <dlfcn.h>
+#include <execinfo.h>
 #include <fcntl.h>
 #include <filesystem>
 #include <pthread.h>
@@ -729,6 +730,27 @@ void InstallEmbeddedForensics() {
   sa.sa_handler = [](int) { EmbeddedFatalHandler(SIGABRT, nullptr, nullptr); };
   sigaction(SIGABRT, &sa, nullptr);
 }
+
+void AllocFailureNewHandler() {
+  // Runs on the failing thread, inside operator new, before the exception
+  // object exists: the only point where the failing allocation's native call
+  // stack is still on the stack. An opaque std::bad_alloc escaping a worker
+  // currently dies at the scheduler's top-level fatal with no site evidence;
+  // this capture names the caller chain. Capture-only: clear the handler so
+  // operator new throws std::bad_alloc exactly as before.
+  void *bt[48];
+  const int n = backtrace(bt, 48);
+  std::fprintf(stderr, "[ALLOC-FAIL] operator new failed, native stack (newest last):\n");
+  for (int i = 1; i < n; ++i) {
+    char sym[256];
+    CrashDumpSymbolizePc(reinterpret_cast<uintptr_t>(bt[i]), sym, sizeof(sym));
+    std::fprintf(stderr, "[ALLOC-FAIL]   frame[%d] %p %s\n", i, bt[i], sym);
+  }
+  std::fflush(stderr);
+  std::set_new_handler(nullptr);
+}
+
+void InstallAllocFailureHandler() { std::set_new_handler(AllocFailureNewHandler); }
 
 }  // namespace lang::vm
 

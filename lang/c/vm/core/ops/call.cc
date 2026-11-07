@@ -117,12 +117,17 @@ void VM::InstDoCall(ssize_t offset) {
   }
 
   if (CallCode(codeIndex, argsSize, moduleObject, upvalues)) {
+    // Re-bind the caller's stack before touching it: CallCode pushed the
+    // callee frame, which may have reallocated the executor's frame array -
+    // a reference captured before the call would point into the freed array.
+    // The callee frame is still current here, so the caller sits one below.
+    auto &callerStack = E().frameStack_[E().frameDepth_ - 2].slots;
     // Move the function slot into the callee's frame to keep the closure (and
     // its upvalues array) alive for the duration of the call. Without this,
     // popping the function slot here could free a temporary closure (e.g.
     // step1(5)(10)) before the callee runs, leaving E().frame_->upvalues dangling.
-    E().frame_->retainedCallable = std::move(stack.Back());
-    stack.PopBack();
+    E().frame_->retainedCallable = std::move(callerStack.Back());
+    callerStack.PopBack();
   }
 }
 
@@ -1119,7 +1124,10 @@ void VM::InstCallDirect(ssize_t offset) {
   const auto &callCode = codes_[codeIndex];
   if (callCode.type == CodeFunction && argsSize == callCode.argNames.size() && callCode.returnType.empty()) {
     auto &callerStack = CurrentStack();
-    const auto argStartIndex = callerStack.Size() - argsSize;
+    // Capture the caller's stack size as a VALUE: the reference below goes
+    // stale once PushFrame reallocates the executor's frame array.
+    const size_t callerStackSize = callerStack.Size();
+    const auto argStartIndex = callerStackSize - argsSize;
 
     // Self-recursive fast path: reuse current frame, save/restore vars
     if (codeIndex == E().frame_->code) {
@@ -1150,6 +1158,18 @@ void VM::InstCallDirect(ssize_t offset) {
           E().frame_->vars[i] = Slot();
         }
       }
+      if (argsSize > callerStackSize) {
+        // Same underflow contract as the pushed-frame path below: the
+        // arg-pop index must never wrap below the caller's buffer.
+        const char *callerNm = CodeNameForDump(E().frame_->code);
+        std::fprintf(stderr,
+                     "[CALL-UNDERFLOW] callee=%s code=%zu argsSize=%zu callerStackSize=%zu callerPc=%zu caller=%s "
+                     "depth=%zu (self-recursive)\n",
+                     callCode.name.c_str(), codeIndex, argsSize, callerStackSize, static_cast<size_t>(E().frame_->pc),
+                     callerNm != nullptr ? callerNm : "?", E().frameDepth_);
+        std::fflush(stderr);
+        abort();
+      }
       for (size_t i = 0; i < argsSize; ++i) {
         E().frame_->vars[i] = std::move(callerStack[argStartIndex + i]);
       }
@@ -1160,17 +1180,37 @@ void VM::InstCallDirect(ssize_t offset) {
     }
 
     Object *callerModuleObject = E().frame_->moduleObject;
+    // PushFrame may reallocate the executor's frame array: re-derive the
+    // caller's stack afterwards (the caller frame sits one below the callee).
     E().frame_ = PushFrame(codeIndex);
+    auto &callerStackAfterPush = E().frameStack_[E().frameDepth_ - 2].slots;
     E().frame_->moduleObject = callerModuleObject;
     // Trace hook: "call" event for direct function call
     if (traceActive_) {
       E().lastTraceLineno_ = 0;  // Reset so first line in callee triggers "line" event
       CallTraceHook("call", Slot::String(InternString(callCode.name.c_str())));
     }
-    for (size_t i = 0; i < argsSize; ++i) {
-      E().frame_->vars[i] = std::move(callerStack[argStartIndex + i]);
+    if (argsSize > callerStackSize) {
+      // The caller's operand stack holds fewer slots than this call pops:
+      // argStartIndex underflowed (it wrapped below the buffer). This is
+      // always a VM bug - a stack-depth contract violation upstream of the
+      // call - and the silent underflow both corrupts memory before the
+      // buffer and makes the trailing Resize allocate from a garbage size.
+      // Bust here with the call site's identity instead.
+      const char *callerNm = CodeNameForDump(E().frameStack_[E().frameDepth_ - 2].code);
+      std::fprintf(stderr,
+                   "[CALL-UNDERFLOW] callee=%s code=%zu argsSize=%zu callerStackSize=%zu callerPc=%zu caller=%s "
+                   "depth=%zu\n",
+                   callCode.name.c_str(), codeIndex, argsSize, callerStackSize,
+                   static_cast<size_t>(E().frameStack_[E().frameDepth_ - 2].pc), callerNm != nullptr ? callerNm : "?",
+                   E().frameDepth_);
+      std::fflush(stderr);
+      abort();
     }
-    callerStack.Resize(argStartIndex);
+    for (size_t i = 0; i < argsSize; ++i) {
+      E().frame_->vars[i] = std::move(callerStackAfterPush[argStartIndex + i]);
+    }
+    callerStackAfterPush.Resize(argStartIndex);
     E().AnchorIP();
     return;
   }
@@ -1882,7 +1922,12 @@ void VM::InstCallMethod(ssize_t offset) {
           return;
         }
         const Slot callable = callableSlot;
+        // PushFrame may reallocate the executor's frame array, so the
+        // callerStack reference captured at function entry would dangle:
+        // re-derive the caller's stack after the push (the caller frame
+        // sits one below the callee that was just pushed).
         E().frame_ = PushFrame(callable.GetCallable()->codeIndex);
+        auto &callerStackAfterPush = E().frameStack_[E().frameDepth_ - 2].slots;
         E().frame_->moduleObject = static_cast<Object *>(callable.GetCallable()->module);
         E().frame_->upvalues = callable.GetCallable()->upvalues;
 
@@ -1896,7 +1941,7 @@ void VM::InstCallMethod(ssize_t offset) {
           E().frame_->vars[0] = objSlot;
         }
         for (size_t i = 0; i < argsSize; ++i) {
-          E().frame_->vars[i + argBase] = *(callerStack.rbegin() + argsSize - 1 - i);
+          E().frame_->vars[i + argBase] = *(callerStackAfterPush.rbegin() + argsSize - 1 - i);
         }
         // Fill default values for omitted arguments
         if (callableCodeIdx >= 0 && static_cast<size_t>(callableCodeIdx) < codes_.size()) {
@@ -1914,7 +1959,7 @@ void VM::InstCallMethod(ssize_t offset) {
         }
 
         for (size_t i = 0; i < argsSize + 2; ++i) {
-          callerStack.PopBack();
+          callerStackAfterPush.PopBack();
         }
 
         E().AnchorIP();

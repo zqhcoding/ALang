@@ -940,6 +940,10 @@ void VM::MnWorkerLoop() {
   // scheduler's invariants are already broken and no coordinator-side
   // recovery can be coordinated safely: report and stop the process hard
   // (std::_Exit skips teardown the broken state could not survive).
+  // The running coroutine is tracked outside the try so the fatal report
+  // can name it: the ALang call chain lives on the heap frame, not the C++
+  // stack, so it stays recoverable after the exception unwinds to here.
+  HeapFrame *fatalHf = nullptr;
   try {
     for (;;) {
       MnEnterSafepointIfRequested();
@@ -1029,7 +1033,9 @@ void VM::MnWorkerLoop() {
         // that escapes via a non-contained unwind must not leave the marker
         // set for the next popped frame.
         SliceFaultClassifyGuard classifyGuard(E(), nullptr, true);
+        fatalHf = hf;
         RunCoroSlice(hf, StressSliceSize());
+        fatalHf = nullptr;
       }
       // Stress scheduling: slices are shrunk (see StressSliceSize) and each is
       // followed by a forced worker hand-off, so coroutines migrate threads at
@@ -1070,6 +1076,36 @@ void VM::MnWorkerLoop() {
     }
   } catch (const std::exception &e) {
     std::fprintf(stderr, "[FATAL] scheduler worker thread exception: %s\n", e.what());
+    if (fatalHf != nullptr) {
+      std::fprintf(stderr, "[FATAL] running coroutine id=%llu state=%d frames=%zu (cap %zu)\n",
+                   (unsigned long long)fatalHf->logCoroId, (int)fatalHf->state, fatalHf->stack.size(),
+                   fatalHf->stack.capacity());
+      // Mid-slice the coroutine's frames are swapped into the executor's
+      // frameStack_ (hf->stack stays empty), so the throwing ALang call
+      // chain lives there - dump both sides.
+      auto dumpFrames = [this](const char *tag, const std::vector<Frame> &stk, size_t depth) {
+        std::fprintf(stderr, "[FATAL] %s frames=%zu depth=%zu\n", tag, stk.size(), depth);
+        // Live frames sit below depth; pre-allocated shell frames (the
+        // slice-end resize) sit above and carry code=0 - walk the live
+        // region top-down.
+        size_t live = depth < stk.size() ? depth : stk.size();
+        size_t dumped = 0;
+        for (size_t fi = live; fi > 0 && dumped < 16; --fi) {
+          const Frame &fr = stk[fi - 1];
+          const char *nm = CodeNameForDump(fr.code);
+          std::fprintf(stderr, "[FATAL]   %s frame pc=%zu code=%zu %s\n", tag, fr.pc, fr.code,
+                       nm != nullptr ? nm : "?");
+          ++dumped;
+        }
+      };
+      if (!fatalHf->stack.empty()) {
+        dumpFrames("hf-stack", fatalHf->stack, fatalHf->stackDepth);
+      }
+      if (!E().frameStack_.empty()) {
+        dumpFrames("exec-stack", E().frameStack_, E().frameDepth_);
+      }
+      std::fflush(stderr);
+    }
     std::_Exit(EXIT_FAILURE);
   } catch (...) {
     std::fprintf(stderr, "[FATAL] scheduler worker thread unknown exception\n");

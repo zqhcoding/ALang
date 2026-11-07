@@ -1387,6 +1387,13 @@ class VM {
   // slot still referencing a just-rc-freed object; emits [RC-FREE-HELD]
   // with the holder frame + slot index on a hit.
   void ScanExecFramesForPtr(GcHeader *victim);
+  // Concat length bust: a string byte length past 2 GiB cannot come from a
+  // live GcString (the VM builds buffers far below that bound), so reading
+  // one means the operand's GcString was freed and its memory reused - the
+  // premature-free family surfacing as an opaque std::bad_alloc from the
+  // concat reserve. Dumps both operand pointers with their raw GcHeader
+  // words and ref-op histories, then aborts into the crash forensics.
+  void BustConcatLength(const Slot &lhs, const Slot &rhs, size_t lhsBytes, size_t rhsBytes);
   // Weak-registry probe (see gc.h weakHolderProbeOn_): scans every raw
   // pointer registry (stdout/stdin/stdout-lock park lists, scheduler queues,
   // pending wakes, sync payloads and their waiter lists, native module
@@ -2253,6 +2260,13 @@ class VM {
       if (strcmp(#OpSymbol, "+") != 0) {                                                                             \
         throw TypeError("only '+' is supported for string operation", GetCurrentFileName(), GetCurrentLineno(),      \
                         GetCurrentColStart(), GetCurrentColLen());                                                   \
+      }                                                                                                              \
+      {                                                                                                              \
+        const size_t _lhsBytes = GetSlotStrLen(lhs);                                                                 \
+        const size_t _rhsBytes = GetSlotStrLen(rhs);                                                                 \
+        if (_lhsBytes > (1u << 31) || _rhsBytes > (1u << 31)) {                                                      \
+          BustConcatLength(lhs, rhs, _lhsBytes, _rhsBytes);                                                          \
+        }                                                                                                            \
       }                                                                                                              \
       GcGuard _g;                                                                                                    \
       std::string result;                                                                                            \

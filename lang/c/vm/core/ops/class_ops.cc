@@ -350,8 +350,18 @@ bool VM::CallCode(size_t codeIndex, size_t argsSize, Object *moduleObject, Upval
     return false;
   }
 
-  auto &callerStack = CurrentStack();
+  // Capture the caller's stack SIZE as a value and REBIND the caller-stack
+  // reference after PushFrame: PushFrame may reallocate the executor's frame
+  // array (it grows on demand), which would leave any reference taken here
+  // pointing into the freed array. The dangling read surfaced as a caller
+  // stack size of 0, an underflowed arg-pop index, and an eventual opaque
+  // std::bad_alloc from the SlotStack growth - deterministic at the first
+  // push past the coroutine shell pre-allocation (frame 33 of a sliced
+  // coroutine, whose stack is pre-sized to 32).
+  const size_t callerDepth = E().frameDepth_;
+  const size_t callerStackSize = CurrentStack().Size();
   E().frame_ = PushFrame(codeIndex);
+  auto &callerStack = E().frameStack_[callerDepth - 1].slots;
   E().frame_->moduleObject = moduleObject;
   E().frame_->upvalues = upvalues;
   // Trace hook: "call" event for function call via CallCode
@@ -369,7 +379,24 @@ bool VM::CallCode(size_t codeIndex, size_t argsSize, Object *moduleObject, Upval
 
   if (argsSize > 0) {  // Has arguments.
     // Move all arguments from caller stack into callee names map.
-    auto argStartIndex = callerStack.Size() - argsSize;
+    auto argStartIndex = callerStackSize - argsSize;
+    if (argsSize > callerStackSize) {
+      // The caller's operand stack holds fewer slots than this call pops:
+      // argStartIndex underflowed (it wrapped below the buffer). This is
+      // always a VM bug - a stack-depth contract violation upstream of the
+      // call - and the silent underflow both corrupts memory before the
+      // buffer and makes the trailing Resize allocate from a garbage size
+      // (the bad_alloc family). Bust here with the call site's identity.
+      const char *callerNm = CodeNameForDump(E().frameStack_[callerDepth - 1].code);
+      std::fprintf(stderr,
+                   "[CALL-UNDERFLOW] callee=%s code=%zu argsSize=%zu callerStackSize=%zu callerPc=%zu caller=%s "
+                   "depth=%zu\n",
+                   callCode.name.c_str(), codeIndex, argsSize, callerStackSize,
+                   static_cast<size_t>(E().frameStack_[callerDepth - 1].pc), callerNm != nullptr ? callerNm : "?",
+                   callerDepth);
+      std::fflush(stderr);
+      abort();
+    }
     for (size_t i = 0; i < argsSize; ++i) {
       const auto &arg = callerStack[argStartIndex + i];
 

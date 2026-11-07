@@ -57,6 +57,13 @@ void CrashDumpFaultAddress(uintptr_t addr, uintptr_t pc);
 // call this at teardown entry to get the same in-process evidence chain.
 void InstallEmbeddedForensics();
 
+// Installs a std::new_handler that captures the failing allocation's native
+// call stack (symbolized) on the failing thread BEFORE the bad_alloc object
+// exists - the one moment the throw site is still on the stack. The dump
+// then clears the handler so operator new throws std::bad_alloc exactly as
+// before: capture-only, allocation semantics unchanged.
+void InstallAllocFailureHandler();
+
 // Linear safe-read dump of `bytes` qword-aligned memory at addr - used by the
 // forensic bust paths to print a whole poisoned slot (and its neighbors) in
 // one block. Unreadable qwords print as <unmapped>.

@@ -199,6 +199,10 @@ VM::VM(Compiler *compiler, bool singleFunctionMode)
 VM::VM(const std::vector<Code> &codes, const std::string &filename, bool singleFunctionMode)
     : filename_{filename}, singleFunctionMode_{singleFunctionMode} {
   jit::JitStatsInitFromEnv();
+  // Capture-only native-site evidence for operator new failures (see
+  // crash_dump.h): an opaque std::bad_alloc escaping a worker currently
+  // dies at the scheduler fatal with no site attribution.
+  lang::vm::InstallAllocFailureHandler();
   maxFrameDepth_ = static_cast<size_t>(ResolveEnvLimit("AL_RECURSION_LIMIT", kDefaultMaxRecursionDepth));
   maxWaitDriveDepth_ = static_cast<size_t>(ResolveEnvLimit("AL_CO_WAIT_CHAIN_DEPTH", kDefaultMaxWaitDriveDepth));
   // See the Compiler-ctor comment: the constructing thread is the main
