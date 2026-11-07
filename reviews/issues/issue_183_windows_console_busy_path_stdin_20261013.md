@@ -4,8 +4,8 @@
 - **问题分类**: VM 事件循环 × Windows 控制台输入（忙碌路径 fd 饥饿，平台变体）
 - **风险等级**: 中-高（与 #182 同构：下游 TUI 主循环以 `channelSelect` 帧等待持续执行指令时，park 在 console stdin 的读者得不到唤醒；Windows 用户面与 #182 的 macOS 冻结同型）
 - **日期**: 2026-10-13
-- **状态**: open
-- **发现路径**: #182 修复过程中首次尝试让忙碌路径直查 `PollStdinOnce` 时暴露：Windows 臂启用同一守卫后，两个 console-path 套件用例（`pty/test_pty_liveness_key_response.al`、`pty/test_pty_popen_console_mode.al`）回归失败（独立单跑均 PASS，套件负载下顽固失败）
+- **状态**: resolved（2026-11-07 蓝军验收：record-vs-keystroke 协议（15b7bb2c stdin 键击门控 + 忙路径轮询）diff 审读通过；w2 pty 全绿记录在案，按平台受限裁定以代码审阅验收）
+
 
 ## 现象
 

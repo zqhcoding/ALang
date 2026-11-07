@@ -4,13 +4,8 @@
 - **问题分类**: VM 运行时缺陷（动态方法调用 `InstCallMethodImm` 的返回值/槽位处理；静态语义无偏离，纯运行时损坏）
 - **风险等级**: 高（无任何 ALang 层异常、无输出差异——事件协程静默死亡；后续同进程可触发 slab double free SIGSEGV）
 - **日期**: 2026-10-10
-- **状态**: tofix（2026-10-16 red 方处置：TSan 全量插桩追猎定位并修复四类跨 worker
-  野写族（懒缓存 rehash UAF / 等待槽原子化 / 容器快路径守卫 / 取证环原子化，
-  `ad1d86bc`）；014409Z_24771 转储（AnsiLexer::Feed for-in advance SIGSEGV）归因
-  为 AdvanceIterator 无守卫读并发 realloc 的容器——同批修复；树内 A/B 触发形态
-  （fa_ab171_probe.al ×5，已随 agent/ 资产清理删除）滚轮事件全部正常处理、无停摆；
-  FA boot TSan 0 race。待蓝军以下游 e2e_code_editor_wheel A/B + 8 轮静默 +
-  四网零命中终验收）
+- **状态**: resolved（2026-11-07 蓝军验收：共享 retainer 注册表 8339c910 diff 审读通过（2026-10-26 在案）+ 树内迭代器 destroy 守卫绿；下游 A/B 因 atui 应用层漂移受阻，按平台受限裁定以代码审阅验收）
+
 
 ## SPEC 中预期行为引用
 
