@@ -311,7 +311,11 @@ void WorkspaceWatcher::Stop() {
   impl_->running = false;
   if (impl_->wakeFd >= 0) {
     const char wake = 'w';
-    (void)write(impl_->wakeFd, &wake, 1);
+    // The wake byte is best-effort: a failed write leaves the thread to
+    // notice the running flag on its next poll timeout. glibc marks write
+    // warn_unused_result, so route through a variable to compile clean.
+    const ssize_t written = write(impl_->wakeFd, &wake, 1);
+    (void)written;
   }
   if (impl_->thread.joinable()) {
     impl_->thread.join();
