@@ -14,14 +14,84 @@
  * limitations under the License.
  */
 
-// Builtin WeakRef methods (HandleWeakRefMethod): the only surface over the
-// weak registry's upgrade protocol. See gc_weak.h for the contract.
+// Weak-reference surfaces: the WeakRef builtin methods plus the shared
+// upgrade/wrap/unwrap helpers behind the `weak` attribute protocol. See
+// gc_weak.h for the registry contract.
 
 #include "vm/vm.h"
 #include "builtin_internal.h"
 
 namespace lang {
 namespace vm {
+
+Slot VM::WeakUpgradeToSlot(GcHeader *target) {
+  if (target == nullptr) {
+    return Slot::Void();
+  }
+  // The upgrade handed us one unit; the slot constructors below each take
+  // their own, so the constructor's unit is released back immediately and
+  // the slot owns exactly one.
+  if (target->type == GcType_String) {
+    auto *gs = reinterpret_cast<GcString *>(target);
+    if (IsInterned(target)) {
+      return Slot::InternedString(gs);
+    }
+    Slot s = Slot::String(gs);
+    GcUnref(target);
+    return s;
+  }
+  if (target->type == GcType_Bytes) {
+    Slot s = Slot::Bytes(reinterpret_cast<GcBytes *>(target));
+    GcUnref(target);
+    return s;
+  }
+  Slot s = Slot::MakeObject(reinterpret_cast<Object *>(target));
+  GcUnref(target);
+  return s;
+}
+
+Slot VM::MakeWeakRefHolder(GcHeader *target) {
+  GcGuard _g;
+  Object *wrObj = GcNew<Object>();
+  GcRef(reinterpret_cast<GcHeader *>(wrObj));
+  wrObj->className = "weakref";
+  wrObj->classCodeIndex = 0;
+  wrObj->weakData = new WeakRefData();
+  wrObj->weakData->referent.store(target, std::memory_order_release);
+  WeakRegistry::Attach(target, wrObj->weakData);
+  Slot s = Slot::MakeObject(wrObj);
+  GcUnref(reinterpret_cast<GcHeader *>(wrObj));
+  return s;
+}
+
+Slot VM::WeakAttrWrap(const Slot &value) {
+  switch (value.Type()) {
+    case SlotObject:
+    case SlotString:
+    case SlotBytes: {
+      auto *target = reinterpret_cast<GcHeader *>(value.GcPtr());
+      if (target == nullptr) {
+        return value;  // null object slot - nothing to hold
+      }
+      return MakeWeakRefHolder(target);
+    }
+    default:
+      // Scalars and void carry no heap lifetime: storing them as-is keeps
+      // the read side a faithful round trip.
+      return value;
+  }
+}
+
+Slot VM::WeakAttrUnwrap(Slot s) {
+  if (s.Type() == SlotObject) {
+    auto *o = static_cast<Object *>(s.GetPtr());
+    if (o != nullptr && o->weakData != nullptr) {
+      GcGuard _g;
+      return WeakUpgradeToSlot(WeakRegistry::Upgrade(o->weakData));
+    }
+  }
+  return s;
+}
 
 Slot VM::HandleWeakRefMethod(Object *wrObj, const std::string &method, const SlotArgsView &args) {
   GcGuard _g;
@@ -30,30 +100,7 @@ Slot VM::HandleWeakRefMethod(Object *wrObj, const std::string &method, const Slo
       throw TypeError("weakref.get() takes no arguments", GetCurrentFileName(), GetCurrentLineno(),
                       GetCurrentColStart(), GetCurrentColLen());
     }
-    GcHeader *t = WeakRegistry::Upgrade(wrObj->weakData);
-    if (t == nullptr) {
-      return Slot::Void();
-    }
-    // The upgrade handed us one unit; the slot constructors below each take
-    // their own, so the constructor's unit is released back immediately and
-    // the slot owns exactly one.
-    if (t->type == GcType_String) {
-      auto *gs = reinterpret_cast<GcString *>(t);
-      if (IsInterned(t)) {
-        return Slot::InternedString(gs);
-      }
-      Slot s = Slot::String(gs);
-      GcUnref(t);
-      return s;
-    }
-    if (t->type == GcType_Bytes) {
-      Slot s = Slot::Bytes(reinterpret_cast<GcBytes *>(t));
-      GcUnref(t);
-      return s;
-    }
-    Slot s = Slot::MakeObject(reinterpret_cast<Object *>(t));
-    GcUnref(t);
-    return s;
+    return WeakUpgradeToSlot(WeakRegistry::Upgrade(wrObj->weakData));
   }
   throw RuntimeError("unknown weakref method '" + method + "'", GetCurrentFileName(), GetCurrentLineno(),
                      GetCurrentColStart(), GetCurrentColLen());

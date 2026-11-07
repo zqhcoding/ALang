@@ -1557,8 +1557,10 @@ StmtPtr Parser::ParseClassDef() {
       FatalError(ss.str());
     }
     RemoveToken();  // {
+    ++classBodyDepth_;
     Stmts stmts;
     (void)ParseStmts(&stmts);  // Not check result.
+    --classBodyDepth_;
     // }
     if (!StmtPattern::ClassPattern::MatchBodyEnd(CurrentToken())) {
       std::stringstream ss;
@@ -2233,7 +2235,40 @@ StmtPtr Parser::ParserCode() {
     RemoveToken();
     SkipCommentTokens();
   }
+  // `weak` attribute modifier (class-body contextual keyword): the token
+  // lexes as an ordinary identifier, so the interception only fires inside a
+  // class body and only when a second identifier follows - a bare attribute
+  // named `weak` still parses as itself. The statement must be a bare-name
+  // attribute declaration: weak slots take no initializer (default void).
+  bool sawWeak = false;
+  TokenConstPtr weakTok = nullptr;
+  if (classBodyDepth_ > 0 && CurrentToken() != nullptr && CurrentToken()->type == TokenType_Identifier &&
+      CurrentToken()->name == "weak") {
+    TokenConstPtr next = NextToken();
+    if (next != nullptr && next->type == TokenType_Identifier) {
+      weakTok = CurrentToken();
+      RemoveToken();
+      SkipCommentTokens();
+      sawWeak = true;
+    }
+  }
   StmtPtr stmt = ParserCodeInner();
+  if (sawWeak) {
+    if (stmt != nullptr && stmt->type == StmtType_Expr && stmt->stmt.Expr.value != nullptr &&
+        stmt->stmt.Expr.value->type == ExprType_Name) {
+      ExprPtr weakExpr = NewExpr();
+      weakExpr->type = ExprType_Unary;
+      weakExpr->expr.Unary.op = OpId_Weak;
+      weakExpr->expr.Unary.operand = stmt->stmt.Expr.value;
+      weakExpr->lineStart = weakTok->lineStart;
+      weakExpr->lineEnd = stmt->stmt.Expr.value->lineEnd;
+      weakExpr->columnStart = weakTok->columnStart;
+      weakExpr->columnEnd = stmt->stmt.Expr.value->columnEnd;
+      stmt->stmt.Expr.value = weakExpr;
+    } else {
+      FatalError(weakTok, "the weak modifier is only valid on a bare class attribute declaration (no initializer)");
+    }
+  }
   if (stmt != nullptr && sawConst) {
     switch (stmt->type) {
       case StmtType_Assign: {

@@ -715,6 +715,13 @@ void VM::InstNewObject(ssize_t offset) {
   // to avoid O(N) hash table inserts per object when flatAttrs + cache is sufficient.
   obj->flatAttrs.resize(classCode.symbols.size());
   for (size_t i = 0; i < E().frame_->vars.size() && i < classCode.symbols.size(); ++i) {
+    // A positional constructor argument can land on a `weak` attribute slot:
+    // wrap it like a dotted store would (void stays void - unwritten weak
+    // slots hold no holder).
+    if (E().frame_->vars[i].Type() != SlotVoid && i < classCode.symInternIds.size() &&
+        classCode.weakAttrInternIds.Find(classCode.symInternIds[i]) != nullptr) {
+      E().frame_->vars[i] = WeakAttrWrap(E().frame_->vars[i]);
+    }
     obj->flatAttrs[i] = std::move(E().frame_->vars[i]);
     obj->NoteAttrValue(obj->flatAttrs[i]);
   }

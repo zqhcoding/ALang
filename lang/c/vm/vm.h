@@ -1605,6 +1605,45 @@ class VM {
   // Lazy prune of a weak container's dead entries (len()'s hook).
   void WeakPruneContainer(Object *self);
 
+  // `weak` attribute support (class-body `weak name` declarations). A weak
+  // slot stores a WeakRef-shaped holder (MakeWeakRefHolder) instead of the
+  // value itself; reads upgrade the holder back to the target (void once
+  // the target is gone), so the attribute never keeps the value alive.
+  // Whether the receiver's class declares this attr weak (attr-id form,
+  // used by the name-keyed load/store paths).
+  bool WeakAttrOn(const Object *obj, uint32_t attrId) const {
+    if (obj->classCodeIndex == 0 || obj->classCodeIndex >= codes_.size()) {
+      return false;
+    }
+    return codes_[obj->classCodeIndex].weakAttrInternIds.Find(attrId) != nullptr;
+  }
+  // Flat-index form for the fused/imm paths (no name on the stack - the
+  // receiver's class symbol at that index decides).
+  bool WeakAttrFlatOn(const Object *obj, size_t flatIdx) const {
+    if (obj->classCodeIndex == 0 || obj->classCodeIndex >= codes_.size()) {
+      return false;
+    }
+    const Code &cc = codes_[obj->classCodeIndex];
+    if (flatIdx >= cc.symInternIds.size()) {
+      return false;
+    }
+    return cc.weakAttrInternIds.Find(cc.symInternIds[flatIdx]) != nullptr;
+  }
+  // Materialize an upgraded referent as a slot (the weakref.get() body):
+  // interned strings hand back without a unit; heap values take the
+  // upgrade's unit into the returned slot. Null yields void.
+  static Slot WeakUpgradeToSlot(GcHeader *target);
+  // Build the weak holder: a WeakRef-shaped wrapper object capturing the
+  // target with no refcount unit (the weakref() intrinsic shares this).
+  static Slot MakeWeakRefHolder(GcHeader *target);
+  // Store-side wrap for a `weak` attr: heap values (object/string/bytes)
+  // get a holder; scalars and void store as-is (no heap lifetime involved,
+  // and the read must round-trip them).
+  static Slot WeakAttrWrap(const Slot &value);
+  // Read-side unwrap for a `weak` attr: a holder upgrades back to its
+  // target (void when dead); non-holder slots read back exactly as stored.
+  static Slot WeakAttrUnwrap(Slot s);
+
  private:
   // Weak-container internals (weak_container.cc): the prune walks the inner
   // dict/set and removes entries whose wrapper lost its referent; the inner

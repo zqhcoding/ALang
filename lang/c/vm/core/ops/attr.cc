@@ -297,6 +297,11 @@ void VM::InstLoadAttr(ssize_t offset) {
 
   Object *obj = static_cast<Object *>(objSlot.GetPtr());
 
+  // `weak` attribute: reads unwrap the stored holder back to its target
+  // (void once the target is gone). Only declared-weak attrs ever hold a
+  // holder, so non-weak loads take zero extra work beyond the flag check.
+  const bool isWeakAttr = WeakAttrOn(obj, attrId);
+
   // Private access check: _-prefix members blocked from outside
   // Inline private access check: skip function call for public members
   if (!attrName.empty() && attrName[0] == '_') {
@@ -337,6 +342,9 @@ void VM::InstLoadAttr(ssize_t offset) {
       size_t flatIdx = *flatVal;
       if (flatIdx < obj->flatAttrs.size()) {
         Slot attrCopy = obj->flatAttrs[flatIdx];  // own before the stack assign frees the receiver
+        if (isWeakAttr) {
+          attrCopy = WeakAttrUnwrap(std::move(attrCopy));
+        }
         CurrentStack().Back() = std::move(attrCopy);
         return;
       }
@@ -362,6 +370,9 @@ void VM::InstLoadAttr(ssize_t offset) {
       size_t flatIdx = static_cast<size_t>(packedIc & 0xFFFFFFFF);
       if (obj->classCodeIndex == classGuard && flatIdx < obj->flatAttrs.size()) {
         Slot attrCopy = obj->flatAttrs[flatIdx];  // own before the stack assign frees the receiver
+        if (isWeakAttr) {
+          attrCopy = WeakAttrUnwrap(std::move(attrCopy));
+        }
         CurrentStack().Back() = std::move(attrCopy);
         return;
       }
@@ -384,6 +395,9 @@ void VM::InstLoadAttr(ssize_t offset) {
             codes_[E().frame_->code].attrIcCache.Insert(static_cast<uint32_t>(offset), packed);
           }
           Slot attrCopy = flatVal;  // own before the stack assign frees the receiver
+          if (isWeakAttr) {
+            attrCopy = WeakAttrUnwrap(std::move(attrCopy));
+          }
           CurrentStack().Back() = std::move(attrCopy);
           LOG_D << "Loaded attr (flat): " << attrName << " = " << ToString(attrCopy);
           return;
@@ -407,6 +421,9 @@ void VM::InstLoadAttr(ssize_t offset) {
   if (attrSlot != nullptr && attrSlot->Type() != SlotInvalid) {
     if (attrSlot->Type() != SlotVoid) {
       Slot attrCopy = *attrSlot;  // own before the stack assign frees the receiver
+      if (isWeakAttr) {
+        attrCopy = WeakAttrUnwrap(std::move(attrCopy));
+      }
       CurrentStack().Back() = std::move(attrCopy);
       LOG_D << "Loaded attr: " << attrName << " = " << ToString(attrCopy);
       return;
@@ -560,16 +577,26 @@ void VM::InstStoreAttr(ssize_t offset) {
   // flatAttrs is the canonical store for class attributes (verified in InstLoadAttr).
   // ins-check (AL_GC_STATS token, no-op unless set): one probe for every
   // store shape below (flatAttrs / IC / dict entries / attrs) - the host is
-  // this object in all of them.
-  CycleInsertionCheck(reinterpret_cast<GcHeader *>(obj), valueSlot);
+  // this object in all of them. A `weak` store forms no strong edge, so the
+  // insertion probe does not apply to it.
+  uint32_t attrId = SymInternId(offset);
+  const bool isWeakAttr = WeakAttrOn(obj, attrId);
+  Slot weakWrap;
+  const Slot *storeVal = &valueSlot;
+  if (isWeakAttr) {
+    weakWrap = WeakAttrWrap(valueSlot);
+    storeVal = &weakWrap;
+  } else {
+    CycleInsertionCheck(reinterpret_cast<GcHeader *>(obj), valueSlot);
+  }
   bool stored = false;
   if (!obj->flatAttrs.empty()) {
     auto *flatVal = codes_[E().frame_->code].symIdxToFlatAttrIndex.Find(static_cast<uint32_t>(offset));
     if (flatVal != nullptr) {
       size_t flatIdx = *flatVal;
       if (flatIdx < obj->flatAttrs.size()) {
-        obj->flatAttrs[flatIdx] = valueSlot;
-        obj->NoteAttrValue(valueSlot);
+        obj->flatAttrs[flatIdx] = *storeVal;
+        obj->NoteAttrValue(*storeVal);
         stored = true;
       }
     }
@@ -592,15 +619,14 @@ void VM::InstStoreAttr(ssize_t offset) {
       uint32_t classGuard = static_cast<uint32_t>(packedIc >> 32);
       size_t flatIdx = static_cast<size_t>(packedIc & 0xFFFFFFFF);
       if (obj->classCodeIndex == classGuard && flatIdx < obj->flatAttrs.size()) {
-        obj->flatAttrs[flatIdx] = valueSlot;
-        obj->NoteAttrValue(valueSlot);
+        obj->flatAttrs[flatIdx] = *storeVal;
+        obj->NoteAttrValue(*storeVal);
         stored = true;
       }
     }
   }
 
   if (!stored) {
-    uint32_t attrId = SymInternId(offset);
     // Dict instances: attribute reads go through the dict entries, so a
     // dotted store must write through as well (d.k = v is the sugar for
     // d["k"] = v) - storing into the object's attr bucket silently lost
@@ -608,18 +634,18 @@ void VM::InstStoreAttr(ssize_t offset) {
     if (obj->dictData != nullptr) {
       ContainerGuard containerGuard(*this);
       Slot keySlot = Slot::String(stringPool_.StoreUnique(GcStrData(attrName)));
-      obj->dictData->entries[keySlot] = valueSlot;
-      obj->NoteAttrValue(valueSlot);
+      obj->dictData->entries[keySlot] = *storeVal;
+      obj->NoteAttrValue(*storeVal);
       CurrentStack().PopBack();  // pop object
       CurrentStack().PopBack();  // pop value
-      LOG_D << "Stored dict attr: " << attrName << " = " << ToString(valueSlot);
+      LOG_D << "Stored dict attr: " << attrName << " = " << ToString(*storeVal);
       return;
     }
     {
       ContainerGuard containerGuard(*this);
-      obj->attrs.Insert(attrId, valueSlot);
+      obj->attrs.Insert(attrId, *storeVal);
     }
-    obj->NoteAttrValue(valueSlot);
+    obj->NoteAttrValue(*storeVal);
     // Try to populate runtime IC for future accesses.
     // When populating IC from a store, also update flatAttrs to stay in sync
     // (the IC redirects reads to flatAttrs, so they must be current).
@@ -628,7 +654,7 @@ void VM::InstStoreAttr(ssize_t offset) {
       for (size_t fi = 0; fi < classCode.symInternIds.size(); ++fi) {
         if (classCode.symInternIds[fi] == attrId) {
           if (fi < obj->flatAttrs.size()) {
-            obj->flatAttrs[fi] = valueSlot;
+            obj->flatAttrs[fi] = *storeVal;
           }
           uint64_t packed = (static_cast<uint64_t>(obj->classCodeIndex) << 32) | fi;
           {
@@ -644,7 +670,7 @@ void VM::InstStoreAttr(ssize_t offset) {
   // Pop both value and object
   CurrentStack().PopBack();  // pop object
   CurrentStack().PopBack();  // pop value
-  LOG_D << "Stored attr: " << attrName << " = " << ToString(valueSlot);
+  LOG_D << "Stored attr: " << attrName << " = " << ToString(*storeVal);
 }
 
 // Load attribute from object using flat index directly (compile-time-known)
@@ -712,8 +738,11 @@ void VM::InstLoadAttrImm(ssize_t offset) {
   flatIdx = RemapAttrFlatIdx(flatIdx, obj, E().frame_->code);
   if (flatIdx < obj->flatAttrs.size()) {
     Slot loaded = obj->flatAttrs[flatIdx];
+    if (WeakAttrFlatOn(obj, flatIdx)) {
+      loaded = WeakAttrUnwrap(std::move(loaded));
+    }
     CurrentStack().PopBack();
-    CurrentStack().EmplaceBack(loaded);
+    CurrentStack().EmplaceBack(std::move(loaded));
     return;
   }
   throw RuntimeError("flat attribute index out of range", GetCurrentFileName(), GetCurrentLineno(),
@@ -738,7 +767,11 @@ void VM::InstStoreAttrImm(ssize_t offset) {
   // Remap flat index for inherited methods (see RemapAttrFlatIdx)
   flatIdx = RemapAttrFlatIdx(flatIdx, obj, E().frame_->code);
   if (flatIdx < obj->flatAttrs.size()) {
-    obj->flatAttrs[flatIdx] = valueSlot;
+    if (WeakAttrFlatOn(obj, flatIdx)) {
+      obj->flatAttrs[flatIdx] = WeakAttrWrap(valueSlot);
+    } else {
+      obj->flatAttrs[flatIdx] = valueSlot;
+    }
   }
   CurrentStack().PopBack();  // pop object
   CurrentStack().PopBack();  // pop value

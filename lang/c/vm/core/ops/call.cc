@@ -3006,7 +3006,11 @@ void VM::InstLoadLocalAttrImm(ssize_t offset) {
     Object *obj = static_cast<Object *>(objSlot.GetPtr());
     baseIdx = RemapAttrFlatIdx(baseIdx, obj, E().frame_->code);
     if (baseIdx < obj->flatAttrs.size()) {
-      CurrentStack().EmplaceBack(obj->flatAttrs[baseIdx]);
+      Slot loaded = obj->flatAttrs[baseIdx];
+      if (WeakAttrFlatOn(obj, baseIdx)) {
+        loaded = WeakAttrUnwrap(std::move(loaded));
+      }
+      CurrentStack().EmplaceBack(std::move(loaded));
       return;
     }
   }
@@ -3047,10 +3051,16 @@ void VM::InstLoadLocalStoreAttrImm(ssize_t offset) {
     Object *obj = static_cast<Object *>(objSlot.GetPtr());
     baseIdx = RemapAttrFlatIdx(baseIdx, obj, E().frame_->code);
     if (baseIdx < obj->flatAttrs.size()) {
-      // ins-check (AL_GC_STATS token, no-op unless set): probe before the
-      // value is moved out of the slot.
-      CycleInsertionCheck(reinterpret_cast<GcHeader *>(obj), valueSlot);
-      obj->flatAttrs[baseIdx] = std::move(valueSlot);
+      // A `weak` store forms no strong edge, so the insertion probe does
+      // not apply to it (mirrors InstStoreAttr).
+      if (WeakAttrFlatOn(obj, baseIdx)) {
+        obj->flatAttrs[baseIdx] = WeakAttrWrap(valueSlot);
+      } else {
+        // ins-check (AL_GC_STATS token, no-op unless set): probe before the
+        // value is moved out of the slot.
+        CycleInsertionCheck(reinterpret_cast<GcHeader *>(obj), valueSlot);
+        obj->flatAttrs[baseIdx] = std::move(valueSlot);
+      }
       obj->NoteAttrValue(obj->flatAttrs[baseIdx]);
     }
     return;
@@ -3076,7 +3086,11 @@ void VM::InstLoadAttrReturn(ssize_t offset) {
     Object *obj = static_cast<Object *>(objSlot.GetPtr());
     baseIdx = RemapAttrFlatIdx(baseIdx, obj, E().frame_->code);
     if (baseIdx < obj->flatAttrs.size()) {
-      CurrentStack().EmplaceBack(obj->flatAttrs[baseIdx]);
+      Slot loaded = obj->flatAttrs[baseIdx];
+      if (WeakAttrFlatOn(obj, baseIdx)) {
+        loaded = WeakAttrUnwrap(std::move(loaded));
+      }
+      CurrentStack().EmplaceBack(std::move(loaded));
       InstReturnVal(0);
       return;
     }

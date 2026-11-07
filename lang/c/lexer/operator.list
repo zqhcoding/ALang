@@ -47,3 +47,4 @@ OPERATOR(Mod)           // %
 OPERATOR(Tilde)         // ~ (bitwise not on int, list reverse on list)
 OPERATOR(StdCin)        // <:
 OPERATOR(StdCout)       // >:
+OPERATOR(Weak)          // weak (class-body attribute modifier; lexes as an identifier, AST marker only)

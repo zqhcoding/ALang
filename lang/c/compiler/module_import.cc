@@ -144,6 +144,7 @@ static void ComputeImportedClassInits(const vm::StableVector<Code> &codes,
       bool hasConst = si < code.constants.size() && code.constants[si].type != End;
       init.attrNames.push_back(sym);
       init.hasDefault.push_back(hasConst || hasStore);
+      init.isWeak.push_back(code.classWeakAttrNames.count(sym) > 0);
     }
     out[code.name] = std::move(init);
   }

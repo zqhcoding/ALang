@@ -334,6 +334,14 @@ bool Compiler::CompileUnary(ExprConstPtr expr) {
       AddInstruction(call);
       break;
     }
+    case OpId_Weak: {
+      // The parser emits the weak marker only on bare class-body attribute
+      // declarations (consumed by the class compiler); anywhere else it is
+      // a stray modifier.
+      frontend::RaiseFrontendFatal(parser_->filename(), lineno, expr->columnStart, unaryColLen,
+                                   "the weak modifier is only valid on a bare class attribute declaration");
+      break;
+    }
     default: {
       LOG_E << "Unsupported unary operator: " << op;
       return false;

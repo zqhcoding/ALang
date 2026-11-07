@@ -169,6 +169,10 @@ const char *ToStr(CodeType type);
 struct ImportedClassInit {
   std::vector<std::string> attrNames;
   std::vector<bool> hasDefault;
+  // Parallel to attrNames: `weak`-modifier attributes. They take no
+  // initializer (start void) and are exempt from the must-provide-value
+  // validation.
+  std::vector<bool> isWeak;
 };
 
 // Full type annotation for parameterized types (list[str], dict[str, int], list[*], etc.)
@@ -225,6 +229,14 @@ struct Code {
   // Member name sets for O(1) implicit this detection (populated during CompileClass)
   std::unordered_set<std::string> classMethodNames;  // Method names of this class (including inherited)
   std::unordered_set<std::string> classAttrNames;    // Attribute names of this class (including inherited)
+  // Weak (`weak`-modifier) attribute names of this class (including inherited).
+  // Serialized with the other member name sets; the VM re-interns them into
+  // weakAttrInternIds at symbol-intern time for the runtime slot protocol.
+  std::unordered_set<std::string> classWeakAttrNames;
+  // Interned name IDs of the weak attributes (runtime mirror of
+  // classWeakAttrNames; rebuilt per session in InternCodeSymbols, like
+  // symInternIds / methodTableFlat).
+  vm::Uint32FlatMap<uint8_t> weakAttrInternIds;
   // Inline method call cache: (classCodeIndex << 32) | methodNameIdx -> methodCodeIndex
   // Populated at runtime by InstCallMethodImm cache miss; checked on subsequent calls.
   // Not serialized -- rebuilt per session.

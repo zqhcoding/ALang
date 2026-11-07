@@ -1440,6 +1440,12 @@ std::vector<std::string> BytecodeCache::BuildStringPool(const std::vector<Code> 
         seen[an] = pool.size() - 1;
       }
     }
+    for (const auto &wn : code.classWeakAttrNames) {
+      if (seen.find(wn) == seen.end()) {
+        pool.push_back(wn);
+        seen[wn] = pool.size() - 1;
+      }
+    }
 
     // Arg defaults (string constants) -- length-aware, see constants above
     for (const auto &cons : code.argDefaults) {
@@ -1598,6 +1604,10 @@ void BytecodeCache::SerializeCode(std::ostream &out, const Code &code, const std
   WriteVarintU32(out, static_cast<uint32_t>(code.classAttrNames.size()));
   for (const auto &an : code.classAttrNames) {
     WriteVarintU32(out, GetStringIndex(stringIndex, an));
+  }
+  WriteVarintU32(out, static_cast<uint32_t>(code.classWeakAttrNames.size()));
+  for (const auto &wn : code.classWeakAttrNames) {
+    WriteVarintU32(out, GetStringIndex(stringIndex, wn));
   }
 }
 
@@ -1851,6 +1861,11 @@ Code BytecodeCache::DeserializeCode(std::istream &in, std::deque<std::string> &s
   for (uint32_t i = 0; i < classAttrNameCount; ++i) {
     uint32_t ref = ReadVarintU32(in);
     code.classAttrNames.insert(poolString(ref));
+  }
+  uint32_t classWeakAttrNameCount = boundedCount(ReadVarintU32(in));
+  for (uint32_t i = 0; i < classWeakAttrNameCount; ++i) {
+    uint32_t ref = ReadVarintU32(in);
+    code.classWeakAttrNames.insert(poolString(ref));
   }
 
   return code;

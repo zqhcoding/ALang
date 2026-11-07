@@ -170,6 +170,11 @@ class Parser {
   bool RecoverToStatementBoundary(TokenConstPtr errorSite);
   TokenConstPtr lastRecoveryStop_{nullptr};
 
+  // Class-body nesting depth while parsing. `weak` is a contextual attribute
+  // modifier whose interception only fires inside a class body (the token
+  // lexes as an ordinary identifier everywhere else).
+  int classBodyDepth_{0};
+
   Lexer *lexer_;
   bool selfManagedLexer_{false};
   bool skipPoolClear_{false};  // Skip pool clearing for imported modules

@@ -188,6 +188,11 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
             const auto &attrDefault = baseInfo.attrDefaults[j];
             AddSymbolTo(classCodeIndex, attrName);
             classAttrs.emplace_back(attrName, attrDefault);
+            // The weak modifier rides the attribute through inheritance: a
+            // base's weak slot stays weak in the derived layout.
+            if (codes_[baseInfo.classCodeIndex].classWeakAttrNames.count(attrName) > 0) {
+              codes_[classCodeIndex].classWeakAttrNames.insert(attrName);
+            }
             // A nullptr default here means the parent itself inherited the
             // attribute cross-module: its non-literal initializer lives as an
             // instruction segment in the parent's class bytecode (copied there
@@ -289,6 +294,11 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
       AddSymbolTo(classCodeIndex, sym);
       classAttrs.emplace_back(sym, nullptr);
       codes_[classCodeIndex].classAttrNames.insert(sym);
+      // The weak modifier rides the attribute through cross-module
+      // inheritance: the parent Code's weak set travels with the symbol.
+      if (parentCode.classWeakAttrNames.count(sym) > 0) {
+        codes_[classCodeIndex].classWeakAttrNames.insert(sym);
+      }
       crossModuleAttrSource[sym] = {cmbIdx, si};
       LOG_D << "Cross-module inherited attribute: " << sym << " from " << cmb.first << "." << parentClassName;
     }
@@ -344,10 +354,20 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
         }
       }
     } else if (child->type == StmtType_Expr) {
-      // Attribute without default value: just a name (e.g., "email")
+      // Attribute without default value: just a name (e.g., "email"), or a
+      // `weak name` declaration (the parser wraps the name in a Weak unary
+      // marker; the weak slot takes no initializer and defaults to void).
       const auto &exprStmt = child->stmt.Expr;
-      if (exprStmt.value != nullptr && exprStmt.value->type == ExprType_Name) {
-        const auto &attrName = *exprStmt.value->expr.Name.identifier;
+      bool isWeak = false;
+      if (exprStmt.value != nullptr && exprStmt.value->type == ExprType_Unary &&
+          exprStmt.value->expr.Unary.op == OpId_Weak && exprStmt.value->expr.Unary.operand != nullptr &&
+          exprStmt.value->expr.Unary.operand->type == ExprType_Name) {
+        isWeak = true;
+      }
+      if (exprStmt.value != nullptr && (exprStmt.value->type == ExprType_Name ||
+                                        (isWeak && exprStmt.value->expr.Unary.operand->type == ExprType_Name))) {
+        const auto &attrName =
+          isWeak ? *exprStmt.value->expr.Unary.operand->expr.Name.identifier : *exprStmt.value->expr.Name.identifier;
 
         // Add attribute name to symbols (use classCodeIndex directly)
         AddSymbolTo(classCodeIndex, attrName);
@@ -355,6 +375,9 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
         // No default value
         classAttrs.emplace_back(attrName, nullptr);
         codes_[classCodeIndex].classAttrNames.insert(attrName);
+        if (isWeak) {
+          codes_[classCodeIndex].classWeakAttrNames.insert(attrName);
+        }
         LOG_D << "Class attribute: " << attrName << " (no default, expr stmt)";
       }
     }

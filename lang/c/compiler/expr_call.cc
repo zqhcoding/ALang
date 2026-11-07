@@ -249,7 +249,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                 covered.insert(kw.first);
               }
               for (size_t i = 0; i < init.attrNames.size(); ++i) {
-                if (!init.hasDefault[i] && covered.count(init.attrNames[i]) == 0) {
+                if (!init.hasDefault[i] && !init.isWeak[i] && covered.count(init.attrNames[i]) == 0) {
                   frontend::RaiseFrontendFatal(parser_->filename(), lineno, expr->columnStart, callColLen,
                                                "initializer must provide value for attribute '" + init.attrNames[i] +
                                                  "' (class '" + funcName + "' has no default value)");
@@ -263,7 +263,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                                                funcName + "' (max: " + std::to_string(init.attrNames.size()) + ")");
               }
               for (size_t i = nsArgsList.len; i < init.attrNames.size(); ++i) {
-                if (!init.hasDefault[i]) {
+                if (!init.hasDefault[i] && !init.isWeak[i]) {
                   frontend::RaiseFrontendFatal(parser_->filename(), lineno, expr->columnStart, callColLen,
                                                "initializer must provide value for attribute '" + init.attrNames[i] +
                                                  "' (class '" + funcName + "' has no default value)");
@@ -1194,7 +1194,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
               covered.insert(kw.first);
             }
             for (size_t i = 0; i < init.attrNames.size(); ++i) {
-              if (!init.hasDefault[i] && covered.count(init.attrNames[i]) == 0) {
+              if (!init.hasDefault[i] && !init.isWeak[i] && covered.count(init.attrNames[i]) == 0) {
                 frontend::RaiseFrontendFatal(parser_->filename(), lineno, expr->columnStart, callColLen,
                                              "initializer must provide value for attribute '" + init.attrNames[i] +
                                                "' (class '" + importedClassName + "' has no default value)");
@@ -1307,6 +1307,20 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                                      .colLen = callColLen};
                 AddInstruction(loadVoid);
                 hasValue = true;
+              } else if (namedClassCode.classWeakAttrNames.count(attrName) > 0) {
+                // A `weak` slot takes no initializer: it starts void (the
+                // store side wraps, the read side unwraps).
+                int callColLen = expr->columnEnd - expr->columnStart;
+                if (callColLen < 1) {
+                  callColLen = 1;
+                }
+                InstCall loadVoid = {.inst = Inst_LoadConst,
+                                     .offset = -1,
+                                     .lineno = lineno,
+                                     .colStart = funcNameExpr->columnStart,
+                                     .colLen = callColLen};
+                AddInstruction(loadVoid);
+                hasValue = true;
               }
             }
             if (!hasValue) {
@@ -1345,7 +1359,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                                              ")");
             }
             for (size_t i = argsList.len; i < init.attrNames.size(); ++i) {
-              if (!init.hasDefault[i]) {
+              if (!init.hasDefault[i] && !init.isWeak[i]) {
                 frontend::RaiseFrontendFatal(parser_->filename(), lineno, expr->columnStart, callColLen,
                                              "initializer must provide value for attribute '" + init.attrNames[i] +
                                                "' (class '" + importedClassName + "' has no default value)");
@@ -1518,6 +1532,15 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
               // Attribute has no constant default, but the class's init
               // bytecode fills it at NewObject time (non-literal inherited
               // default copied from a cross-module parent). Push a placeholder.
+              InstCall loadVoid = {.inst = Inst_LoadConst,
+                                   .offset = -1,
+                                   .lineno = lineno,
+                                   .colStart = funcNameExpr->columnStart,
+                                   .colLen = seqColLen};
+              AddInstruction(loadVoid);
+            } else if (classCode.classWeakAttrNames.count(sym) > 0) {
+              // A `weak` slot takes no initializer: it starts void (the
+              // store side wraps, the read side unwraps).
               InstCall loadVoid = {.inst = Inst_LoadConst,
                                    .offset = -1,
                                    .lineno = lineno,

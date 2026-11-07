@@ -534,15 +534,7 @@ Slot VM::IntrWeakRef(size_t argsSize, size_t posCount, size_t kwPairCount, const
           throw TypeError("weakref() target must be an object, string or bytes value", GetCurrentFileName(),
                           GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
-      Object *wrObj = GcNew<Object>();
-      GcRef(reinterpret_cast<GcHeader *>(wrObj));
-      wrObj->className = "weakref";
-      wrObj->classCodeIndex = 0;
-      wrObj->weakData = new WeakRefData();
-      wrObj->weakData->referent.store(target, std::memory_order_release);
-      WeakRegistry::Attach(target, wrObj->weakData);
-      resultSlot = Slot::MakeObject(wrObj);
-      GcUnref(reinterpret_cast<GcHeader *>(wrObj));
+      resultSlot = MakeWeakRefHolder(target);
       break;
     }
     default:

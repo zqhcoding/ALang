@@ -325,6 +325,7 @@ size_t VM::LoadModuleCodes(const std::vector<Code> &moduleCodes, const std::stri
     // classification, LoadAttrImm flat-index resolution).
     dst.classMethodNames = src.classMethodNames;
     dst.classAttrNames = src.classAttrNames;
+    dst.classWeakAttrNames = src.classWeakAttrNames;
     dst.attrNameToFlatIndex = src.attrNameToFlatIndex;
     dst.symIdxToFlatAttrIndex = src.symIdxToFlatAttrIndex;
     dst.classInitCacheable = src.classInitCacheable;
@@ -478,6 +479,13 @@ void VM::InternCodeSymbols(size_t fromIdx) {
       for (size_t si = 0; si < code.symbols.size(); ++si) {
         code.attrNameToFlatIndex[code.symbols[si]] = si;
       }
+    }
+    // Weak (`weak`-modifier) attribute mirror: interned name id -> 1. The
+    // attr read/write hooks check this map to decide holder wrap/unwrap;
+    // rebuilt per session like the other Flat maps (never serialized).
+    code.weakAttrInternIds.Clear();
+    for (const auto &wn : code.classWeakAttrNames) {
+      code.weakAttrInternIds.Insert(nameIntern_.Intern(wn), 1);
     }
     code.attrRemapCache.Clear();
   }
