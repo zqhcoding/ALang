@@ -34,6 +34,22 @@
 #ifndef _WIN32
 #include <cstdlib>
 #endif
+// Platform includes live at global scope, above the namespaces: pulling
+// std headers in inside lang::lsp would nest the standard library into
+// lang::lsp::std and break every later declaration in this TU.
+#if defined(__APPLE__)
+#include <CoreServices/CoreServices.h>
+#elif defined(__linux__)
+#include <fcntl.h>
+#include <poll.h>
+#include <sys/inotify.h>
+#include <unistd.h>
+
+#include <map>
+#include <vector>
+#elif defined(_WIN32)
+#include <windows.h>
+#endif
 
 namespace lang {
 namespace lsp {
@@ -71,8 +87,6 @@ struct WorkspaceWatcher::Impl {
 };
 
 #if defined(__APPLE__)
-
-#include <CoreServices/CoreServices.h>
 
 namespace {
 
@@ -181,14 +195,6 @@ bool WorkspaceWatcher::Drain(std::set<std::string> *out) {
 bool WorkspaceWatcher::Running() const { return impl_->running; }
 
 #elif defined(__linux__)
-
-#include <fcntl.h>
-#include <poll.h>
-#include <sys/inotify.h>
-#include <unistd.h>
-
-#include <map>
-#include <vector>
 
 namespace {
 
@@ -328,8 +334,6 @@ bool WorkspaceWatcher::Drain(std::set<std::string> *out) {
 bool WorkspaceWatcher::Running() const { return impl_->running; }
 
 #elif defined(_WIN32)
-
-#include <windows.h>
 
 namespace {
 
