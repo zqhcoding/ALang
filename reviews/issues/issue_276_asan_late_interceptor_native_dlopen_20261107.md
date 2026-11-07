@@ -1,4 +1,7 @@
-# Issue #270 — [构建/ASAN/中] 原生模块 dlopen 晚装 ASAN interceptor，首个 logging 调用路径 SIGABRT
+# Issue #276 — [构建/ASAN/中] 原生模块 dlopen 晚装 ASAN interceptor，首个 logging 调用路径 SIGABRT
+
+> 编号注记：原立案时误用 #270（该号经台账归一已属 LSP didchange parse-pool 单），
+> 2026-11-07 重编为 #276；内容与证据不变。
 
 - **分类**: 构建/运行时集成（ASAN 动态运行时 × 原生模块 dlopen 时序）——缺陷
 - **风险**: **中**：2026-11-07 22:14 的 macOS ASAN 构建上确定性复现（依赖该二进制），下游所有 import os+logging 组合的脚本启动即崩；常规（非 ASAN）构建不受影响
