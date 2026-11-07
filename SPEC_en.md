@@ -2775,6 +2775,26 @@ r = Required(name="test")
 <: r.value  # 0
 ```
 
+**Weak attributes (`weak` slots):**
+```al
+class Holder {
+  weak target   # weak slot: no initializer, starts void
+  n = 0
+}
+
+h = Holder()
+t = Target()
+h.target = t      # heap values (objects/strings/bytes) are stored through a weak holder
+<: h.target.tag   # reads unwrap back to the referent itself
+t = void          # the last strong reference dies, the target is reclaimed at once
+<: h.target == void  # true: a weak slot never keeps the value alive; reads yield void
+```
+
+- `weak` only decorates a **bare attribute declaration** in a class body (no initializer); the slot starts void. `weak x = 1`, or `weak` in a method / ordinary statement position, is a positioned compile error
+- Store semantics: heap values (objects/strings/bytes) are wrapped into a weak holder; scalars without heap lifetime (int/float/bool) are stored as-is (faithful round trip); storing `void` clears the slot
+- Read semantics: a live target unwraps to the target itself; a dead target reads void — the weak slot **never extends** the value's lifetime
+- The modifier rides the attribute through inheritance (same-module and cross-module bases alike); derived slots keep the weak semantics (see §19.5 for the weak-reference protocol)
+
 #### 7.1.3 Instance Independence
 
 ```al
@@ -7001,6 +7021,8 @@ Built-ins (intrinsics) are available globally without `import`. All built-ins th
 | Collection construction | `list(...)` | `(...any) -> list` | builds a list from the arguments |
 | Collection construction | `dict(k, v, ...)` | `(any, any...) -> dict` | builds a dict from key-value pairs (an odd argument count raises `TypeError`) |
 | Collection construction | `set(...)` | `(...any) -> set` | builds a set from the arguments (auto-dedup) |
+| Weak reference | `weakref(x)` | `(obj\|str\|bytes) -> weakref` | weak reference (holds no refcount unit, see §15.5); the target must be an object/string/bytes, otherwise `TypeError` |
+| Weak reference | `WeakKeyDict()` / `WeakValueDict()` / `WeakDict()` / `WeakSet()` | `() -> container` | weak containers (keys / values / both / members held weakly, see §15.5); take no arguments |
 | Types and attributes | `type(x)` | `(any) -> TypeDesc` | type descriptor; `.name` gives the type name |
 | Types and attributes | `isinstance(x, t)` | `(any, TypeDesc) -> bool` | whether `x` is an instance of `t` or a subclass |
 | Types and attributes | `hasattr(obj, name)` | `(any, str) -> bool` | whether the object has the attribute |
@@ -7443,6 +7465,37 @@ graph outer(x) {
   return inner(x)
 }
 ```
+
+### 15.5 Weak References
+
+Weak references let a program observe a value without keeping it alive. ALang provides three forms: the `weakref()` builtin, four weak container types, and class-body `weak` attributes (see §7.1.2). All three share one registry protocol (see §19.5): when the target's last strong reference is released, every weak side is cleared **synchronously**, and all weak reads yield void from then on. Interned strings are immortal, so their weak sides never expire.
+
+**weakref(x):** builds a weak reference to an object/string/bytes; `wr.get()` returns the target itself (with ordinary reference semantics) while it lives, and void once it is gone.
+
+```al
+wr = weakref(obj)
+o = wr.get()      # alive: equivalent to obj
+obj = void        # last strong reference dies
+o = wr.get()      # void
+```
+
+**Weak containers:** dict/set variants with weakly-held storage; reads and writes behave like the ordinary dict/set. Entries whose weak side died are pruned lazily on access and `len()`, and `iter()` walks a snapshot of the live entries.
+
+| Constructor | Weak side | Strong side |
+| --- | --- | --- |
+| `WeakKeyDict()` | keys | values |
+| `WeakValueDict()` | values | keys |
+| `WeakDict()` | keys and values | none |
+| `WeakSet()` | members | none |
+
+```al
+d = WeakValueDict()
+d["cache"] = big     # the value is held weakly
+big = void           # the key "cache" is still strongly held by the container
+# once the value dies the entry expires with it: pruned on len() and access
+```
+
+Weak-side constraint: keys of `WeakKeyDict` and `WeakDict` must be objects (weak sides are matched by object identity; a scalar raises `TypeError`); values of `WeakValueDict` and members of `WeakSet` accept scalars, and scalar entries are treated as permanently strong. Weak containers never keep their weak-side values alive, which fits caches/observer tables whose lifetimes follow strong references held elsewhere; a value's lifetime is still decided by the strong references outside the container.
 
 ## 16. Standard Library Modules
 
@@ -14916,6 +14969,13 @@ ALang's memory reclamation makes **reference counting (RC) the only production r
 - **The string pool (GcStringPool)**: `Intern()` maintains string uniqueness in a hash table — the first Intern allocates `GcNew<GcString>` and later ones return the cached pointer. The intern pool never expires (a GC root) and serves only compile-time constants and identifiers/names; runtime data strings (f-string interpolations, `str()`/`repr()`, `readLine`/`readRaw`, native module returns, etc.) always allocate uniquely via `StoreUnique` and are GC-reclaimed when unreachable, never entering the intern pool
 - **The single-character cache**: `singleCharCache_[128]` pre-interns ASCII 0-127, avoiding the hash lookup + GC allocation in `str[i]` subscript access
 
+**The weak-reference protocol (WeakRef registry)**: `weakref()`, the four weak containers and class-body `weak` attributes share one sharded registry (target header → intrusive WeakRefData chain); every structural mutation and the upgrade's validation run under the target's shard lock, and the weak-side payload holds **no refcount unit**:
+
+- **Attach / upgrade**: building a weak reference links the node under the target's header and sets `kWeakReferedBit` (only then does FreeObject take the clearing path); a read (`get()` / weak-attr unwrap / weak-container resolution) validates under the shard lock and hands the caller one unit via `fetch_add` — an upgrade is declined once the dying flag is up or the rc has reached zero, so a condemned object can never be resurrected
+- **Synchronous clear**: the destroy path raises `kWeakDyingFlag` before cascading, and nulls every node pointing at the target (erasing the registry entry) before the cascade — weak-side death reads are synchronous, not deferred to any later collector round; a dying `WeakRef` payload unlinks itself before its memory is recycled
+- **Interned exemption**: interned strings are immortal (GC roots), never enter the registry and need no unit handover; weak reads return them directly
+- **The three forms**: `weakref()` / `weak` attributes attach a WeakRef-shaped payload (a `weak` attribute slot stores the wrapper object and reads unwrap it, see §7.1.2); weak containers wrap their weak sides into the same shape of wrapper objects stored in an inner plain dict/set, prune dead entries lazily on access/`len()`, and iterate over a live snapshot with `iter()` (see §15.5)
+
 ### 19.6 Just-In-Time Compilation
 
 On top of the bytecode interpreter ALang implements a **trace-based JIT**, using the LuaJIT/PyPy-style **trace recording + type specialization + guard** model, compiling hot loops to native machine code at runtime. The JIT code lives in `lang/c/jit/`, supporting x86-64 and ARM64.
@@ -15939,6 +15999,7 @@ The keywords below are defined in `keyword.list` and cannot serve as identifiers
 | `inline` | an inline modifier | silently ignored (no semantic effect) |
 | `static` | a static modifier | silently ignored (no semantic effect) |
 | `const` | a constant modifier | a read-only binding (effective on variable declarations, see §3.5; class attributes and other forms silently ignored) |
+| `weak` | a weak-attribute modifier | contextual keyword: only effective on a bare `weak name` attribute declaration inside a class body (see §7.1.2); anywhere else an ordinary identifier |
 | `do` | a do-while loop | reserved; using it is a parse error |
 | `goto` | an unconditional jump | reserved; using it is a parse error |
 

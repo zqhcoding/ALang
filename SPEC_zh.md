@@ -2809,6 +2809,26 @@ r = Required(name="test")
 <: r.value  # 0
 ```
 
+**weak 属性（弱引用槽）：**
+```al
+class Holder {
+  weak target   # 弱引用槽：不写初始化器，初始为 void
+  n = 0
+}
+
+h = Holder()
+t = Target()
+h.target = t      # 堆值（对象/字符串/bytes）入槽时包装为弱持有
+<: h.target.tag   # 读取时解包回目标本身
+t = void          # 最后一个强引用消失，目标即时回收
+<: h.target == void  # true：弱槽不阻止回收，死亡后读取得 void
+```
+
+- `weak` 只能修饰类体内**裸属性声明**（不带初始化器），槽初始为 void；`weak x = 1` 或方法/普通语句位置使用 `weak` 为定位编译错误
+- 赋值语义：堆值（对象/字符串/bytes）包装为弱持有；int/float/bool 等无堆生命周期的标量原样存取（往返保值）；存 `void` 即清空
+- 读取语义：目标存活则解包返回目标本身；目标已死读 void——弱槽**从不延长**值的生命周期
+- `weak` 修饰随属性继承（同模块与跨模块基类一致），派生类槽位保持弱语义（见 §19.5 弱引用协议）
+
 #### 7.1.3 多对象独立性
 
 ```al
@@ -7156,6 +7176,8 @@ if type(x) == type(42) {
 | 集合构造 | `list(...)` | `(...any) -> list` | 从参数构造 list |
 | 集合构造 | `dict(k, v, ...)` | `(any, any...) -> dict` | 键值对构造 dict（参数数量必须为偶数，否则 `TypeError`） |
 | 集合构造 | `set(...)` | `(...any) -> set` | 从参数构造 set（自动去重） |
+| 弱引用 | `weakref(x)` | `(obj\|str\|bytes) -> weakref` | 弱引用（不持有引用计数，见 §15.5）；目标必须为对象/字符串/bytes，否则 `TypeError` |
+| 弱引用 | `WeakKeyDict()` / `WeakValueDict()` / `WeakDict()` / `WeakSet()` | `() -> 容器` | 弱容器（键/值/双端/成员弱持有，见 §15.5）；不收参数 |
 | 类型与属性 | `type(x)` | `(any) -> TypeDesc` | 返回类型描述符；`.name` 取类型名 |
 | 类型与属性 | `isinstance(x, t)` | `(any, TypeDesc) -> bool` | 判断 `x` 是否为 `t` 或其子类的实例 |
 | 类型与属性 | `hasattr(obj, name)` | `(any, str) -> bool` | 判断对象是否具有指定属性 |
@@ -7598,6 +7620,37 @@ graph outer(x) {
   return inner(x)
 }
 ```
+
+### 15.5 弱引用
+
+弱引用让程序观察一个值而不阻止其回收。ALang 提供三种形态：`weakref()` 内置、四类弱容器、类体 `weak` 属性（见 §7.1.2）。三者共用同一注册表协议（见 §19.5）：目标被最后一个强引用释放时**同步**清除全部弱侧，此后所有弱读取得 void；驻留（interned）字符串永生，弱侧永不失效。
+
+**weakref(x)：** 对对象/字符串/bytes 建立弱引用；`wr.get()` 目标存活则返回目标本身（带正常引用语义），已死则返回 void。
+
+```al
+wr = weakref(obj)
+o = wr.get()      # 存活：等价于 obj
+obj = void        # 最后强引用消失
+o = wr.get()      # void
+```
+
+**弱容器：** 存储侧弱持有的 dict/set 变体，读写作与普通 dict/set 一致；死亡的弱侧条目在访问与 `len()` 时惰性清除，`iter()` 以存活条目快照迭代。
+
+| 构造 | 弱侧 | 强侧 |
+| --- | --- | --- |
+| `WeakKeyDict()` | 键 | 值 |
+| `WeakValueDict()` | 值 | 键 |
+| `WeakDict()` | 键与值 | 无 |
+| `WeakSet()` | 成员 | 无 |
+
+```al
+d = WeakValueDict()
+d["cache"] = big     # 值弱持有
+big = void           # 键 "cache" 仍被容器强持有
+# 值死亡后条目随之失效：len() 与访问时清除
+```
+
+弱侧约束：`WeakKeyDict` 与 `WeakDict` 的键必须为对象（弱侧按对象身份匹配，传入标量抛 `TypeError`）；`WeakValueDict` 的值与 `WeakSet` 的成员接受标量，标量条目按永久强持有处理。弱容器不阻止其弱侧值的回收，因此适合缓存/观察者表等生命周期跟随外部强引用的结构；值的生命周期仍由容器外的强引用决定。
 
 ## 16. 标准库模块
 
@@ -15101,6 +15154,13 @@ ALang 的内存回收以**引用计数（RC）为唯一生产回收路径，收�
 - **字符串池（GcStringPool）**：`Intern()` 方法在哈希表中维护字符串唯一性，首次 Intern 分配 `GcNew<GcString>`，后续返回缓存指针。驻留池永不过期（GC 根），仅用于编译期常量与标识符/名称；运行时数据字符串（f-string 插值、`str()`/`repr()`、`readLine`/`readRaw`、原生模块返回值等）一律走 `StoreUnique` 唯一分配，不可达后由 GC 回收，不进入驻留池
 - **单字符缓存**：`singleCharCache_[128]` 预 Intern ASCII 0-127 字符，避免 `str[i]` 下标访问时的哈希查找 + GC 分配
 
+**弱引用协议（WeakRef 注册表）**：`weakref()`、四类弱容器与类体 `weak` 属性共用一个分片注册表（目标头 → 侵入式 WeakRefData 链），结构变更与升级校验都在目标分片锁下进行，弱侧载荷**不持引用计数单位**：
+
+- **附加/升级**：建立弱引用时按目标头挂链并置 `kWeakReferedBit`（此后 FreeObject 才走清除路径）；读取（`get()`/弱属性解包/弱容器解析）时在分片锁内校验后 `fetch_add` 一枚单位交给调用方——dying 旗标已立或 rc 已归零时拒绝升级，杜绝复活已销毁对象
+- **同步清除**：销毁路径先立 `kWeakDyingFlag` 再级联，级联前清空指向该目标的所有节点并摘除注册表条目——弱侧死亡读取是同步语义，不依赖任何后续收集轮；`WeakRef` 载荷对象自身销毁时先摘链再回收内存
+- **驻留豁免**：interned 字符串永生（GC 根），不进注册表、无需单位交接，弱读取直接返还
+- **三种形态**：`weakref()`/`weak` 属性以 WeakRef 形态载荷挂链（`weak` 属性槽存的是包装器对象，读取解包，见 §7.1.2）；弱容器把弱侧包装为同一形态的包装器对象存入内部普通 dict/set，死亡条目在访问/`len()` 时惰性清除，`iter()` 走存活快照（见 §15.5）
+
 ### 19.6 即时编译（JIT）
 
 ALang 在字节码解释器之上实现了 **Trace-based JIT（基于执行路径的即时编译）**，采用类似 LuaJIT/PyPy 的 **trace 录制 + 类型特化 + guard 守卫** 模型，运行时将热点循环编译为原生机器码。JIT 代码位于 `lang/c/jit/`，支持 x86-64 与 ARM64 两种 CPU 架构。
@@ -16164,6 +16224,7 @@ assert(p.score == 100)
 | `inline` | 内联修饰符 | 静默忽略（无语义效果） |
 | `static` | 静态修饰符 | 静默忽略（无语义效果） |
 | `const` | 常量修饰符 | 只读绑定（变量声明形式生效，见 §3.5；类属性与其余形式静默忽略） |
+| `weak` | 弱引用属性修饰符 | 上下文关键字：仅类体内 `weak name` 裸属性声明生效（见 §7.1.2）；其余位置为普通标识符 |
 | `do` | do-while 循环 | 保留；使用会导致解析错误 |
 | `goto` | 无条件跳转 | 保留；使用会导致解析错误 |
 
