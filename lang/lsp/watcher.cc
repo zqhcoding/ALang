@@ -40,6 +40,7 @@
 #if defined(__APPLE__)
 #include <CoreServices/CoreServices.h>
 #elif defined(__linux__)
+#include <dirent.h>
 #include <fcntl.h>
 #include <poll.h>
 #include <sys/inotify.h>
