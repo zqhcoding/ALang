@@ -73,7 +73,7 @@ cJSON *MakeInitializeResult(const std::string &serverName, const std::string &se
 
   cJSON *sync = NewObject();
   AddToObject(sync, "openClose", jsonrpc::NewBool(true));
-  AddToObject(sync, "change", NewInt(kSyncKindFull));
+  AddToObject(sync, "change", NewInt(kSyncKindIncremental));
   AddToObject(caps, "textDocumentSync", sync);
 
   AddToObject(caps, "documentSymbolProvider", jsonrpc::NewBool(true));

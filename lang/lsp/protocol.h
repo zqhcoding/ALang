@@ -47,8 +47,11 @@ constexpr int kSymbolKindConstant = 14;
 constexpr int kSeverityError = 1;
 constexpr int kSeverityWarning = 2;
 
-// TextDocumentSyncKind.Full.
+// TextDocumentSyncKind: the server applies both full replacements and
+// ranged (incremental) contentChanges; the advertisement says incremental
+// (2) so capable clients stop resending whole documents per keystroke.
 constexpr int kSyncKindFull = 1;
+constexpr int kSyncKindIncremental = 2;
 
 // Semantic-token legend (index order is part of the wire contract; appended
 // entries keep existing clients valid. features/semantic_tokens.cc emits

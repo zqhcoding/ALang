@@ -496,19 +496,52 @@ void LspServer::HandleDidChange(const cJSON *params) {
   }
   const int64_t version = GetIntField(GetObjectField(params, "textDocument"), "version", 0);
   const cJSON *changes = GetObjectField(params, "contentChanges");
-  // Full sync: the last change without a range is the whole document.
-  std::string text;
-  if (changes != nullptr && cJSON_IsArray(changes)) {
-    for (const cJSON *item = changes->child; item != nullptr; item = item->next) {
-      if (GetObjectField(item, "range") == nullptr) {
-        const char *t = GetStringField(item, "text");
-        if (t != nullptr) {
-          text = t;
-        }
-      }
-    }
+  if (changes == nullptr || !cJSON_IsArray(changes) || changes->child == nullptr) {
+    return;
   }
-  if (text.empty()) {
+  // contentChanges apply in order against the evolving text: a change
+  // with a range splices (incremental sync), one without replaces the
+  // whole document (full sync clients and the initial state). Positions
+  // are LSP 0-based line/character in the negotiated encoding.
+  DocumentStore::Doc *existing = docs_.Find(uri);
+  std::string text = existing != nullptr ? existing->text : "";
+  bool any = false;
+  for (const cJSON *item = changes->child; item != nullptr; item = item->next) {
+    const cJSON *range = GetObjectField(item, "range");
+    const char *t = GetStringField(item, "text");
+    if (t == nullptr) {
+      continue;
+    }
+    any = true;
+    if (range == nullptr) {
+      text = t;
+      continue;
+    }
+    const cJSON *start = GetObjectField(range, "start");
+    const cJSON *end = GetObjectField(range, "end");
+    const int sl = GetIntField(start, "line", 0);
+    const int sc = GetIntField(start, "character", 0);
+    const int el = GetIntField(end, "line", 0);
+    const int ec = GetIntField(end, "character", 0);
+    const frontend::LineTable lines(text);
+    if (sl < 0 || el < 0 || sl >= lines.LineCount() || el >= lines.LineCount()) {
+      continue;  // out-of-range change: skip it, keep the text consistent
+    }
+    const size_t startByte =
+      static_cast<size_t>(frontend::CharColToByteCol(lines.LineText(sl), static_cast<size_t>(sc), encoding_));
+    const size_t endByte =
+      static_cast<size_t>(frontend::CharColToByteCol(lines.LineText(el), static_cast<size_t>(ec), encoding_));
+    if (startByte > lines.LineText(sl).size() || endByte > lines.LineText(el).size()) {
+      continue;
+    }
+    const size_t startOff = lines.LineStart(sl) + startByte;
+    const size_t endOff = lines.LineStart(el) + endByte;
+    if (startOff > text.size() || endOff > text.size() || startOff > endOff) {
+      continue;
+    }
+    text = text.substr(0, startOff) + t + text.substr(endOff);
+  }
+  if (!any) {
     return;
   }
   DocumentStore::Doc *doc = docs_.Change(uri, version, std::move(text));
