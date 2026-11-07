@@ -3,11 +3,8 @@
 - **分类**: VM 内存安全(未定位的野写)
 - **风险**: **中**(当前被字段布局缓解;真实写者未定位,可能随任意布局变化再次显形)
 - **日期**: 2026-10-06
-- **状态**: tofix（2026-10-16 red 方处置：TSan 路径在 macOS arm64 打通（Apple
-  clang 21 自带 arm64 运行时，CMake 门禁过时——方案与坑位 `docs/agents/tsan.md`），
-  单据要求的验证矩阵全部干净（`n = 1` ×8 / 500 轮 churn ×3 / safepoint_pool UT
-  五探针 0 race / FA boot 0 race）；追猎定位并修复四类跨 worker 野写族
-  （`ad1d86bc`，详见 `tofix_issue_137.md`）。布局敏感性复测与验收待蓝军）
+- **状态**: resolved（2026-10-26 验收收口：TSan 验证矩阵全部干净 + 四类跨 worker 野写族修复（`ad1d86bc`）+ 2026-10-25 批次 rename resolved（`tofix_issue_137_resolved.md`）；2026-11-07 蓝军审计复核状态行对齐）
+
 
 ## 现象(实测,macOS arm64 + ThreadSanitizer 全量插桩)
 
