@@ -166,6 +166,24 @@ static bool PlatformIsSymlink(const char *path) {
 #endif
 }
 
+// Last Win32 error seen by a failing platform fs call (rename/remove/open
+// family). The CRT collapses ERROR_SHARING_VIOLATION / ERROR_LOCK_VIOLATION
+// into EACCES, but those mean "file in use" (transient - the holder's close
+// releases it) rather than an ACL denial; the stored identity lets the
+// errno mapping layer separate the two. Unused on POSIX.
+#ifdef _WIN32
+static thread_local DWORD t_lastFsWin32Error = 0;
+#endif
+
+// True when the failing call was a sharing/lock violation (Windows only).
+static bool FsLastWin32SharingViolation() {
+#ifdef _WIN32
+  return t_lastFsWin32Error == ERROR_SHARING_VIOLATION || t_lastFsWin32Error == ERROR_LOCK_VIOLATION;
+#else
+  return false;
+#endif
+}
+
 static int PlatformRemove(const char *path) {
 #ifdef _WIN32
   std::wstring wpath = U8ToWide(path);
@@ -177,6 +195,12 @@ static int PlatformRemove(const char *path) {
   for (int attempt = 0;; ++attempt) {
     int ret = _wremove(wpath.c_str());
     if (ret == 0 || errno != EACCES || attempt >= 40) {
+      if (ret != 0) {
+        unsigned long dos = 0;
+        if (_get_doserrno(&dos) == 0) {
+          t_lastFsWin32Error = dos;
+        }
+      }
       return ret;
     }
     Sleep(50);
@@ -207,6 +231,7 @@ static int PlatformRename(const char *oldpath, const char *newpath) {
     return 0;
   }
   DWORD wErr = GetLastError();
+  t_lastFsWin32Error = wErr;
   if (wErr == ERROR_NOT_SAME_DEVICE) {
     errno = EXDEV;
   } else if (wErr == ERROR_FILE_NOT_FOUND || wErr == ERROR_PATH_NOT_FOUND || wErr == ERROR_INVALID_NAME) {
@@ -1602,6 +1627,11 @@ LangSlot FsRemove(LangModuleApi *api, LangSlot *args, int argc) {
     if (PlatformRemove(origPath.c_str()) != 0) {
       if (errno == ENOENT) {
         ThrowFsErrnoError(api, "FileNotFoundError", "removeFile: file does not exist", origPath, errno);
+      } else if (errno == EACCES && FsLastWin32SharingViolation()) {
+        // Windows: another handle holds the file open - transient "in
+        // use", not an ACL problem; a close releases it and the caller
+        // may retry.
+        ThrowFsErrnoError(api, "FileInUseError", "removeFile: file in use (sharing violation)", origPath, errno);
       } else if (errno == EACCES) {
         ThrowFsErrnoError(api, "PermissionError", "removeFile: permission denied", origPath, errno);
       } else {
@@ -1621,6 +1651,8 @@ LangSlot FsRemove(LangModuleApi *api, LangSlot *args, int argc) {
   if (PlatformRemove(resolvedPath.c_str()) != 0) {
     if (errno == ENOENT) {
       ThrowFsErrnoError(api, "FileNotFoundError", "removeFile: file does not exist", origPath, errno);
+    } else if (errno == EACCES && FsLastWin32SharingViolation()) {
+      ThrowFsErrnoError(api, "FileInUseError", "removeFile: file in use (sharing violation)", origPath, errno);
     } else if (errno == EACCES) {
       ThrowFsErrnoError(api, "PermissionError", "removeFile: permission denied", origPath, errno);
     } else {
@@ -1642,6 +1674,11 @@ LangSlot FsRename(LangModuleApi *api, LangSlot *args, int argc) {
   if (PlatformRename(resolvedOld.c_str(), resolvedNew.c_str()) != 0) {
     if (errno == ENOENT) {
       ThrowFsErrnoError(api, "FileNotFoundError", "rename: source path does not exist", origOld, errno);
+    } else if (errno == EACCES && FsLastWin32SharingViolation()) {
+      // Windows: the destination (or source) is held open by another
+      // handle - transient "in use", not an ACL problem; a close releases
+      // it and the caller may retry.
+      ThrowFsErrnoError(api, "FileInUseError", "rename: file in use (sharing violation)", origOld, errno);
     } else if (errno == EACCES) {
       ThrowFsErrnoError(api, "PermissionError", "rename: permission denied", origOld, errno);
     } else if (errno == EXDEV) {

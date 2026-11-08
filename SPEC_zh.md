@@ -4113,6 +4113,7 @@ Exception                       # 顶层基类（一切异常的根）
     ├── OSError                # 操作系统/IO 错误（统一覆盖 fs/socket/http/pty/os 模块）
     │   ├── FileNotFoundError  # 路径不存在 (ENOENT)
     │   ├── PermissionError      # 权限不足 (EACCES)
+    │   ├── FileInUseError       # 文件被占用（Windows 共享/锁冲突；close 后可重试）
     │   ├── FileExistsError      # 文件已存在 (EEXIST)
     │   ├── IsADirectoryError     # 期望文件但路径是目录 (EISDIR)
     │   ├── NotADirectoryError    # 期望目录但路径是文件 (ENOTDIR)
@@ -10230,6 +10231,7 @@ assert(fs.exists("/no/such/path") == false)
 | `TypeError` | 参数类型或数量不匹配 | — |
 | `FileNotFoundError` | 路径不存在 | ENOENT |
 | `PermissionError` | 权限不足 | EACCES |
+| `FileInUseError` | 文件被其他句柄占用（Windows 共享/锁冲突；close 后可重试） | EACCES |
 | `IsADirectoryError` | `fs.removeFile` 收到目录路径 | EISDIR |
 | `OSError` | 其他系统错误 | — |
 
@@ -10284,6 +10286,7 @@ assert(fs.exists("/tmp/tree") == false)
 | `TypeError` | 参数类型或数量不匹配 | — |
 | `FileNotFoundError` | 源路径不存在 | ENOENT |
 | `PermissionError` | 权限不足 | EACCES |
+| `FileInUseError` | 目标（或源）被其他句柄占用（Windows 共享/锁冲突；close 后可重试） | EACCES |
 | `FileExistsError` | 目标已存在且不允许覆盖（Windows 平台目录场景） | EEXIST |
 | `OSError` | 跨设备重命名（`EXDEV`）等 | EXDEV |
 

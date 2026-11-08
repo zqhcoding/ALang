@@ -404,6 +404,7 @@ inline const std::unordered_map<std::string, const char *> &ExceptionHierarchy()
     {"OSError", "Error"},
     {"FileNotFoundError", "OSError"},
     {"PermissionError", "OSError"},
+    {"FileInUseError", "OSError"},
     {"FileExistsError", "OSError"},
     {"IsADirectoryError", "OSError"},
     {"NotADirectoryError", "OSError"},
