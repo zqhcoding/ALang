@@ -840,6 +840,10 @@ bool SafeReadQword(uintptr_t addr, uint64_t *out) {
 // signal forensics stay off.
 void InstallEmbeddedForensics() {}
 
+// No alloc-failure forensics on Windows: operator new throws std::bad_alloc
+// and the SEH reporter owns the resulting crash evidence.
+void InstallAllocFailureHandler() {}
+
 void CrashDumpSymbolizePc(uintptr_t pc, char *out, size_t cap) {
   (void)pc;
   if (out != nullptr && cap > 0) {
