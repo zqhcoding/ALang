@@ -1,28 +1,27 @@
-# Byte-correct LSP framing probe: multibyte payload through the als server
+# CJK payload through the als server: multibyte framing via the shared
+# client helper (Content-Length counts octets - the helper now frames with
+# .byteLen, so this exercises the req/notify channel directly).
 import json
 import lsp_client
 
 c = lsp_client.LspClient()
-alsPath = c.init()
+c.init()
 id = c.req("initialize", {"capabilities": {}})
 c.waitResponse(id, 5000)
 c.notify("initialized", {})
 
 uri = "file:///tmp/als_lsp_cjk.al"
 text = "s = \"中文中文\"\nt = 1\n"
-# hand-built frame with BYTE length (the shared helper uses .len = chars)
-body = json.dumps({"jsonrpc": "2.0", "method": "textDocument/didOpen",
-    "params": {"textDocument": {"uri": uri, "languageId": "al", "version": 1, "text": text}}})
-c.p.write("Content-Length: " + str(body.byteLen) + "\r\n\r\n" + body)
+c.notify("textDocument/didOpen",
+         {"textDocument": {"uri": uri, "languageId": "al", "version": 1, "text": text}})
 diag = c.waitNotification("textDocument/publishDiagnostics", 5000)
-assert(diag != void, "CJK didOpen got diagnostics (byte-correct framing)")
+assert(diag != void, "CJK didOpen got diagnostics (helper framing)")
 
 # incremental splice at a byte column inside the CJK run
-ins = {"jsonrpc": "2.0", "method": "textDocument/didChange",
-    "params": {"textDocument": {"uri": uri, "version": 2},
-        "contentChanges": [{"range": {"start": {"line": 0, "character": 19}, "end": {"line": 0, "character": 19}}, "text": "X"}]}}
-body2 = json.dumps(ins)
-c.p.write("Content-Length: " + str(body2.byteLen) + "\r\n\r\n" + body2)
+c.notify("textDocument/didChange",
+         {"textDocument": {"uri": uri, "version": 2},
+          "contentChanges": [{"range": {"start": {"line": 0, "character": 19}, "end": {"line": 0, "character": 19}},
+                              "text": "X"}]})
 d2 = c.waitNotification("textDocument/publishDiagnostics", 5000)
 assert(d2 != void, "CJK incremental change accepted")
 sid = c.req("textDocument/documentSymbol", {"textDocument": {"uri": uri}})

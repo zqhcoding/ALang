@@ -51,13 +51,16 @@ class LspClient {
         id = this.nextId
         this.nextId += 1
         body = json.dumps({"jsonrpc": "2.0", "id": id, "method": methodName, "params": params})
-        this.p.write("Content-Length: " + str(body.len) + "\r\n\r\n" + body)
+        # Content-Length counts octets, not codepoints (spec 9.2: .len is
+        # codepoint-aware) - a CJK payload framed with .len truncates the
+        # body and corrupts the next frame.
+        this.p.write("Content-Length: " + str(body.byteLen) + "\r\n\r\n" + body)
         return id
     }
 
     function notify(methodName, params) {
         body = json.dumps({"jsonrpc": "2.0", "method": methodName, "params": params})
-        this.p.write("Content-Length: " + str(body.len) + "\r\n\r\n" + body)
+        this.p.write("Content-Length: " + str(body.byteLen) + "\r\n\r\n" + body)
     }
 
     # Wait for one complete framed JSON message. Returns the parsed value,
