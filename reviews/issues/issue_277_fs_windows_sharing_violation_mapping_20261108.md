@@ -3,7 +3,7 @@
 - **分类**: modules/fs（Windows errno 映射层）——错误分类缺陷
 - **风险**: **低**：功能行为本身正确（Windows 文件占用语义，非缺陷）；问题在错误身份混淆——"文件被占用"（暂时性，close 后可重试）与"ACL 权限不足"（配置性）两种需要不同处置的失败，下游拿到的是同一个 PermissionError 且 message 均为 "permission denied"，无法编程区分
 - **日期**: 2026-11-08
-- **状态**: open
+- **状态**: tofix（2026-11-08 红方代码落树：`0d5a46cd` Win32 错误身份保留 + FileInUseError 新类 + SPEC 行 + 双平台守卫；Windows 臂终验待实机，见 tofix_issue_277.md）
 
 ## 现象（Windows 11 实测）
 

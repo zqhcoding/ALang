@@ -101,6 +101,8 @@ prev==1 决策、逐条目自配平、可证明闭合 resurrect-then-drop 对撞
   票据原判 1/8+2/8）；pin 版 24 轮 2 崩同址——pin 既未修也未恶化，但证明
   claim/drain 窗口不是唯一（甚至不是主要）自由通道。
 
+**2026-11-08 红方复验（不改码）**：ASan 构建 28 轮采样 0 崩（原面 ~15% 隐含 P(0/28)≈1.2%，强烈提示面已消亡或大幅收敛）+ `AL_SLAB_VERIFY=2` 双簿审计 3 轮零 [SLABLEDGER] 缺口行。与中期 GC 批次一致：#230 grace 印记修复、#233 claim 旗标序修正、#234 TLS 出生批、#257 候选捕获前移（递减前持引用）逐层关闭 premature-free 通道。方向 1（drain 登记复核/gen 失配跳过）保留为面若复现的首选硬化；单据维持 open 待蓝军复验。
+
 **方向修正**：主病灶升级为 **slab 释放侧 premature free / SLABTRAP 记账缺口
 （#207 关闭节遗留的"每页 341-570/682 未入账"面）对 all-objects 链接的腐蚀**，
 EndSweep drain 的 claim 校验缺口降级为次生窗口（pin/gen 硬化已有完整实现与

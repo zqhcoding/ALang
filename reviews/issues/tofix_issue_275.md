@@ -1,0 +1,31 @@
+# tofix_issue_275 — 类体属性空初始化器静默接受 → 解析期拒绝
+
+- **对应 issue**: `issue_275_class_attr_empty_initializer_silent_20261107.md`
+- **状态**: tofix（修复落树待验收）
+- **修复提交**: `21f1ddc1` fix(parser): reject an empty right-hand side after assignment operators
+- **日期**: 2026-11-08
+
+## 根因
+
+`ParseAssign` 消费 `=` 后 `ParseExpr` 失败仅 `return nullptr`（不回退、不诊断）：
+类体语句流位置已越过 `=`，`}` 交给外层块收口——`x = }` 整体静默，属性从
+ClassInfo 消失，运行期报远离现场的 AttributeError；模块级 `x =`（EOF）同样
+rc=0 静默。同族：multi-assign 空 RHS 静默回退重解析、aug-assign 空 RHS 静默。
+
+## 修复内容（lang/c/parser/parser.cc/.h）
+
+提交后空 RHS 为硬语法错误：单目标/多目标/增强赋值三形态统一走
+`RejectEmptyAssignRhs()`——"expected expression after '='"，caret 指向阻断
+token（含换行收口形 `x = \n}`）。保留专属下游诊断的形态不收编（避免劫持既有
+定位契约）：`>:`/`<:` 语句形（§4.8.2 文档化的赋值前缀静默丢弃）、前导 `.`
+（float 专属消息）、`(`/`[`/`{` 开括号（回退路径的 "can not handle token"
+定位报告）。换行续行保持合法（值在下一行照常解析）。
+
+## 验证
+
+- RED 守卫转绿：`tests/class/test_class_attr_empty_initializer_reject.al`
+  rc=1 + 引导诊断（单形 + 换行收口形）；
+- 定点回归：unclosed-paren / mismatched-bracket / dot-float / `x = >:int`
+  四形态诊断不变（`test_malformed_double_assign` 按新消息同步）；
+- eval 路径：`eval("x =")` 抛可捕获 RuntimeError（errorRecovery 消化 fatal）；
+- 聚焦回归六轮全绿（618×3 + 175 + 57 + 57）。

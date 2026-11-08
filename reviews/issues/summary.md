@@ -622,3 +622,14 @@
 - **#274 立案（低-中，open，测试资产）**：`tests/lsp/lsp_client.al` Content-Length 按码点计数（`.len`）——非 ASCII 载荷帧错位（服务端 protocol error），LSP 套件零非 ASCII 覆盖；服务端多字节路径经字节级探针验证正确（`.byteLen` 修正帧全绿）。守卫 `tests/lsp/test_lsp_cjk_frame.al`（PASS，字节级修正帧钉服务端正确性）。详见 `issue_274_lsp_client_content_length_codepoints_20261107.md`。
 - **#275 立案（中，open，既有缺陷，RED 守卫在案）**：类体属性空初始化器静默接受——`class A { x = }`（含换行收口形）rc=0 零诊断且属性从 ClassInfo 静默消失（运行期远离现场 AttributeError）；模块级同形正确报错（行为分叉）。基线对照 1f625c78 同样静默 = 非 audit 窗口批次引入。守卫 `tests/class/test_class_attr_empty_initializer_reject.al`（RED，.expected 钉 EXIT_CODE=1）。详见 `issue_275_class_attr_empty_initializer_silent_20261107.md`。
 - **#276 立案 + resolved（中，原号 #270 重编——2026-11-07 台账归一，#270 归还 LSP didchange 单）**：原生模块 dlopen 晚装 ASAN interceptor——22:14 形态 macOS ASAN 构建上 import os+logging 组合首个 logging 调用即 SIGABRT（"Interceptors are not working"，rc=134 零输出）；纯 time 链正常。同日 22:44 构建修复（ASAN 运行时构建期链入主二进制），守卫 tests/logging/test_asan_late_interceptor_native_dlopen.al 长期保留（rc=0）。局限如实记录：二进制被覆盖前未逐模块二分，触发面为下游矩阵钉面而非行级根因。详见 `issue_276_asan_late_interceptor_native_dlopen_20261107.md`。
+
+## 红方修复批（2026-11-08，「解决所有未解决问题单」指令）
+
+- **#272 → tofix（`57f32af7`）**：弱容器算子面接入——下标读走方法桥 get（缺键 KeyError，与普通 dict 一致）、下标写走 put（弱侧包装协议单点复用）、WeakSet 直接 for-in 升级产出（prune + 游标 live-view）；RED 守卫 test_gc_weak_container_operators.al 转绿，弱引用族四测试回归零破损。
+- **#275 → tofix（`21f1ddc1`）**：提交后空 RHS 硬错误——单目标/多目标/增强赋值三形态统一 `RejectEmptyAssignRhs()`（"expected expression after '='"，caret 指阻断 token，含换行收口形）；专属下游诊断形态不收编（`>:`/`<:` 语句形 §4.8.2、前导 `.`、`(`/`[`/`{` 开括号回退路径）；`x = = 5` 钉按新消息同步，lsp completion fixture 弃用静默形态；eval 路径 fatal 可捕获。RED 守卫转绿。
+- **#274 → tofix（`671645e5`）**：lsp_client req/notify 改 `.byteLen` 计长（Content-Length=octets）；test_lsp_cjk_frame.al 迁回助手通道（didOpen/增量 splice/documentSymbol 三断言直验 req/notify 链路）。
+- **#273 → tofix（`bcb6c90f`）**：spec-ambiguous 定案选项 1（SPEC 补契约，否决自动释放——计数与句柄无结构化关联）——§14.10 增补「故障与计数器无联动」条目（try/finally 配对 / 超时自救 / 人工 done() 归零），SPEC waitgroup 钉测增补故障-计数器序列。
+- **#277 → tofix（`0d5a46cd`）**：fs 共享冲突错误身份——平台层保留 Win32 错误（GetLastError/_get_doserrno thread_local），rename/removeFile EACCES 分支先查身份：共享/锁冲突 → 新 `FileInUseError`（OSError 子类，层次图+SPEC 表增平台行），真实拒绝维持 PermissionError；双平台守卫落盘（Windows 臂终验待 win-host）。
+- **#240 复验（不改码）**：静机复验不复现——守卫 3/3 PASS + 子进程独立复跑 rc=134 落地 "GC safepoint barrier straggler: quorum 3/4" dump；11-01 观察被 11-01..11-08 批次消除（嫌疑面 #214 抢占通道/watchdog 升级批次），单据状态行已附证据，待蓝军复核。
+- **#221 复验（不改码）**：ASan 构建 28 轮 `AL_GC_CYCLE=0 AL_GC_THRESHOLD=1` 采样 0 崩（原面 ~15% → P(0/28)≈1.2%）+ `AL_SLAB_VERIFY=2` 双簿审计 3 轮零 [SLABLEDGER] 缺口；与中期 GC 批次（#230/#233/#234/#257）逐层关闭 premature-free 通道一致，方向 1 硬化保留为复现时首选；单据状态行已附证据，维持 open 待蓝军复验。
+- **门禁**：聚焦回归 gc,class,parser,lexer,error,lsp,fs,coroutine,exception,functions,module,json,os 六轮 618×3 + 175 + 57 + 57 全绿（首轮 6 失败 = #275 波及面，随修复批收口归零）；#190/#191 守卫复跑绿。全量套件 1294/1295+1266+1265+273+60+60——唯一红 = gc/mem_suite exception_churn 套件轮 FAIL_LEAK，独立复跑 mem_suite 29/29 全 PASS（负载下 span 越过 2s 判定窗的既有判据敏感族，非回归）。
