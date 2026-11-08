@@ -1,3 +1,4 @@
 // EXIT_CODE=0
 waitGroup spec OK
 add negative delta wakes waiters
+fault counter contract pinned
