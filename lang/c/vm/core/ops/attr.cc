@@ -877,6 +877,26 @@ void VM::InstLoadSubscript(ssize_t offset) {
   // Dict subscript access: d[key] where key can be any hashable type
   if (entitySlot.IsObject() && entitySlot.GetPtr() != nullptr) {
     Object *obj = static_cast<Object *>(entitySlot.GetPtr());
+    // Weak dict family subscript read (spec 15.5: the weak dict surface
+    // matches the plain dict). Route through the method bridge so the
+    // wrapper/upgrade protocol stays in one place; a missing key raises
+    // KeyError exactly like the plain dict form.
+    if (obj->weakContainerData != nullptr && obj->weakContainerData->mode != WeakContainer_WeakSet) {
+      ContainerGuard containerGuard(*this);
+      Slot buf[1];
+      buf[0] = indexSlot;
+      VM::SlotArgsView view(buf, 1);
+      Slot got = HandleWeakContainerMethod(obj, "get", view);
+      CurrentStack().PopBack();  // pop index
+      CurrentStack().PopBack();  // pop entity
+      if (got.IsVoid()) {
+        throw KeyError("dict key not found: " + ToString(indexSlot), GetCurrentFileName(), GetCurrentLineno(),
+                       GetCurrentColStart(), GetCurrentColLen());
+      }
+      CurrentStack().EmplaceBack(std::move(got));
+      LOG_D << "Loaded weak dict subscript";
+      return;
+    }
     if (obj->dictData != nullptr) {
       ContainerGuard containerGuard(*this);
       Dict *dict = obj->dictData;
@@ -1013,21 +1033,62 @@ void VM::InstForInAdvance(ssize_t jumpTarget) {
       CurrentStack().EmplaceBack(Slot::Int(cursor + 1));
       return;
     }
-    // --- Weak containers (WeakKeyDict/WeakValueDict/WeakDict) ---
-    // The cursor indexes the inner dict's live entries: prune re-runs every
-    // iteration (the same live-view semantics as the list/dict paths), the
-    // cursor then walks the pruned insertion-ordered storage, and a weak-keyed
-    // entry yields its upgraded referent instead of the wrapper. A referent
-    // that died between the prune and the upgrade skips to the next entry.
-    // WeakSet stays rejected like the plain set (spec 5.2.2 closed-form list;
-    // iter() snapshots a weak set instead).
-    if (obj->weakContainerData != nullptr && obj->weakContainerData->mode != WeakContainer_WeakSet) {
+    // --- Weak containers (WeakKeyDict/WeakValueDict/WeakDict/WeakSet) ---
+    // The cursor indexes the inner container's live entries: prune re-runs
+    // every iteration (the same live-view semantics as the list/dict paths),
+    // the cursor then walks the pruned insertion-ordered storage, and a
+    // weak-side entry yields its upgraded referent instead of the wrapper.
+    // A referent that died between the prune and the upgrade skips to the
+    // next entry.
+    if (obj->weakContainerData != nullptr) {
       WeakContainerData *wc = obj->weakContainerData;
       ContainerGuard containerGuard(*this);
       WeakContainerPrune(this, obj);
       Slot *innerSlot = obj->attrs.Find(wc->innerAttrId);
       Object *inner = (innerSlot != nullptr && innerSlot->Type() == SlotObject) ? innerSlot->GetObject() : nullptr;
-      if (inner == nullptr || inner->dictData == nullptr) {
+      if (inner == nullptr) {
+        E().frame_->pc = jumpTarget;
+        E().AnchorIP();
+        return;
+      }
+      if (wc->mode == WeakContainer_WeakSet) {
+        // WeakSet direct for-in (spec 15.5): walk the inner set's live
+        // members, upgrading weak wrappers to their referents.
+        if (inner->setData == nullptr) {
+          E().frame_->pc = jumpTarget;
+          E().AnchorIP();
+          return;
+        }
+        Set *set = inner->setData;
+        ssize_t cursor = idxSlot.IsInt() ? idxSlot.GetInt() : 0;
+        auto member = set->members.begin();
+        for (ssize_t i = 0; i < cursor; ++i) {
+          ++member;
+        }
+        while (member != set->members.end()) {
+          const Slot &m = *member;
+          if (m.Type() == SlotObject && m.GetObject() != nullptr && m.GetObject()->weakData != nullptr) {
+            GcHeader *t = WeakRegistry::Upgrade(m.GetObject()->weakData);
+            if (t != nullptr) {
+              CurrentStack().EmplaceBack(Slot::MakeObject(reinterpret_cast<Object *>(t)));
+              GcUnref(t);  // the yielded slot owns the upgrade's unit
+              CurrentStack().EmplaceBack(Slot::Int(cursor + 1));
+              return;
+            }
+            // The referent died inside the step's window: skip the entry.
+            ++member;
+            ++cursor;
+            continue;
+          }
+          CurrentStack().EmplaceBack(m);
+          CurrentStack().EmplaceBack(Slot::Int(cursor + 1));
+          return;
+        }
+        E().frame_->pc = jumpTarget;
+        E().AnchorIP();
+        return;
+      }
+      if (inner->dictData == nullptr) {
         E().frame_->pc = jumpTarget;
         E().AnchorIP();
         return;
@@ -1202,6 +1263,25 @@ void VM::InstStoreSubscript(ssize_t offset) {
   // key-member cycle shape).
   CycleInsertionCheck(reinterpret_cast<GcHeader *>(obj), indexSlot);
   CycleInsertionCheck(reinterpret_cast<GcHeader *>(obj), valueSlot);
+
+  // Weak dict family subscript store (spec 15.5: the weak dict surface
+  // matches the plain dict; its own example is d["cache"] = big). Route
+  // through the method bridge so the weak-side wrapping protocol stays in
+  // one place. WeakSet stays rejected like the plain set (no subscript
+  // store on a set), falling through to the int-index error below.
+  if (obj->weakContainerData != nullptr && obj->weakContainerData->mode != WeakContainer_WeakSet) {
+    ContainerGuard containerGuard(*this);
+    Slot buf[2];
+    buf[0] = indexSlot;
+    buf[1] = valueSlot;
+    VM::SlotArgsView view(buf, 2);
+    (void)HandleWeakContainerMethod(obj, "put", view);
+    CurrentStack().PopBack();  // pop index/key
+    CurrentStack().PopBack();  // pop dict entity
+    CurrentStack().PopBack();  // pop value
+    LOG_D << "Stored weak dict subscript";
+    return;
+  }
 
   // Dict subscript store: d[key] = value
   if (obj->dictData != nullptr) {
