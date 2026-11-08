@@ -44,7 +44,7 @@ FIXTURE_TEXT = "# Adds two numbers.\n" +
     "u = s.\n" +
     "j = json.\n" +
     "annotated : \n" +
-    "mod = \n"
+    "mod = x\n"
 WS = "/tmp/als_comp_ws_" + str(os.pid())
 try {
     fs.removeTree(WS)

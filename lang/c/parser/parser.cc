@@ -1097,6 +1097,11 @@ StmtPtr Parser::ParseAssign() {
       RemoveToken();  // =
       ExprConstPtr value = ParseExpr();
       if (value == nullptr) {
+        // The multi-target head is committed (targets and '=' consumed): an
+        // empty right-hand side is a hard syntax error, not a backtrack.
+        // Silently unwinding here re-parsed the targets as standalone
+        // statements and dropped the assignment without a diagnostic.
+        RejectEmptyAssignRhs();
         SetTokenPos(reservedTokenPos);
         return nullptr;
       }
@@ -1121,6 +1126,13 @@ StmtPtr Parser::ParseAssign() {
     RemoveToken();  // =
     ExprConstPtr value = ParseExpr();
     if (value == nullptr) {
+      // The '=' is consumed: an empty right-hand side is a hard syntax
+      // error (class bodies used to swallow `x = }` silently and the
+      // attribute vanished from the class layout, surfacing later as a
+      // far-from-source AttributeError; module level only tripped over
+      // the next stray token). Newline continuation stays legal - a
+      // value on the following line parses normally.
+      RejectEmptyAssignRhs();
       return nullptr;
     }
     ExprPtr postTypeAnnot = ParseTypeAnnotation();  // post-value type: `a = 5 : int`
@@ -1128,6 +1140,27 @@ StmtPtr Parser::ParseAssign() {
   }
   SetTokenPos(reservedTokenPos);
   return nullptr;
+}
+
+// After an assignment operator is consumed, an empty right-hand side is a
+// hard syntax error (see ParseAssign). Shapes with dedicated downstream
+// handling keep their established diagnostics instead: the >:/<: statement
+// forms (the assignment prefix is documented as dropped, SPEC sec.4.8.2),
+// a leading '.' (the float-literal message), and grouped/container openings
+// whose backtracking produces the positioned "can not handle token" report.
+// Returns normally when the shape is delegated; raises otherwise.
+void Parser::RejectEmptyAssignRhs() {
+  TokenConstPtr tok = CurrentToken();
+  if (tok != nullptr) {
+    if (tok->type == TokenType_Operator && (tok->data.op == OpId_StdCin || tok->data.op == OpId_StdCout)) {
+      return;  // >:/<: statement form; ParseStdCinCout takes over downstream
+    }
+    if (tok->type == TokenType_Separator && (tok->data.sp == SpId_Dot || tok->data.sp == SpId_LeftParenthesis ||
+                                             tok->data.sp == SpId_LeftBracket || tok->data.sp == SpId_LeftBrace)) {
+      return;  // shapes with their own positioned diagnostics downstream
+    }
+  }
+  FatalError("expected expression after '='");
 }
 
 // Augmented Assign, such as +=, -=, *=, /=, %=
@@ -1142,6 +1175,9 @@ StmtPtr Parser::ParseAugAssign() {
     OpId op = GetToken()->data.op;  // .=
     ExprConstPtr value = ParseExpr();
     if (value == nullptr) {
+      // The augmented operator is consumed: an empty right-hand side is a
+      // hard syntax error, matching the plain assignment rule.
+      RejectEmptyAssignRhs();
       return nullptr;
     }
     ExprConstPtr target = stmt->stmt.Expr.value;
@@ -2462,12 +2498,17 @@ StmtPtr Parser::ParseModule() {
     }
     // Recovery: record the module-level stuck token and continue with the
     // rest of the file (same diagnostic the fatal path below would raise).
+    // A token the previous recovery already stopped on was diagnosed with
+    // the fatal that triggered the resync - recording "can not handle
+    // token" for it again would double-report one broken statement.
     std::stringstream ss;
     if (CurrentToken() != nullptr && CurrentToken()->type == TokenType_Separator &&
         CurrentToken()->data.sp == SpId_RightBrace) {
-      ss << "can not handle token: " << ToString(CurrentToken());
-      frontend::RecordFrontendDiag(filename(), CurrentToken()->lineStart, CurrentToken()->columnStart,
-                                   CurrentToken()->columnEnd - CurrentToken()->columnStart, ss.str());
+      if (CurrentToken() != lastRecoveryStop_) {
+        ss << "can not handle token: " << ToString(CurrentToken());
+        frontend::RecordFrontendDiag(filename(), CurrentToken()->lineStart, CurrentToken()->columnStart,
+                                     CurrentToken()->columnEnd - CurrentToken()->columnStart, ss.str());
+      }
       RemoveToken();
       continue;
     }

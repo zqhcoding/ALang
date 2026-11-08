@@ -101,6 +101,7 @@ class Parser {
   StmtPtr ParseTypeDecl();
   StmtPtr ParseAssign();
   StmtPtr ParseAugAssign();
+  void RejectEmptyAssignRhs();
   StmtPtr ParseReturn();
   ExprPtr ParseTypeAnnotation();
   StmtPtr ParseArgument();
