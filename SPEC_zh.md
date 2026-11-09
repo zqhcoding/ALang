@@ -6324,16 +6324,16 @@ b = local(5)
 
 #### 13.1.13 模块搜索路径
 
-模块导入时的搜索路径按以下顺序构建（`module_loader.cc:43-86`）：
+模块导入时的搜索路径按以下顺序构建（`module_loader.cc:45-110`）：
 
 1. **入口脚本目录**：入口脚本（命令行传入的主 `.al` 文件）的父目录（在配置的导入路径中优先级最高，由 `SetEntryDirectory` 设置）
-2. **`AL_MODULE_PATH` 环境变量**：若设置，作为额外搜索目录插入（见 §18.1）
+2. **`AL_MODULE_PATH` 环境变量**：若设置，作为额外搜索目录列表插入（见 §18.1）。多路径：POSIX 用 `:` 分隔，Windows 用 `;` 分隔；空条目忽略；各目录按序搜索，首个命中生效
 3. **二进制相对路径 `<binDir>/../lib/`**：解释器二进制所在目录的上一级 `lib/` 子目录（跨平台：Linux 用 `/proc/self/exe`、macOS 用 `_NSGetExecutablePath`、Windows 用 `GetModuleFileNameA`）
 4. **系统路径 `/usr/lib/alang`**：系统级安装路径
 
 > 注意：**当前导入文件自己的目录**在所有配置路径之前搜索——`sub/main.al` 里 `import name` 会优先命中 `sub/name.al`，即使入口目录也存在同名文件。入口目录只是在上述 4 个路径序列中排第一。
 
-**搜索过程**（`FindModuleFile`，`module_loader.cc:189-210`）：
+**搜索过程**（`FindModuleFile`，`module_loader.cc:217-238`）：
 - **Step 1 — `.al` 源文件**：在当前文件同目录 + 上述 4 个路径中搜索 `<name>.al`
 - **Step 2 — `.alc` 字节码缓存**：同样路径中搜索 `<name>.alc` 和 `<dir>/.alc/<name>.alc`
 - **Step 3 — 原生模块**（`.so`/`.dylib`/`.dll`）：尝试 `lib<name>.<ext>` 和 `<name>.<ext>` 两种命名
@@ -6349,7 +6349,7 @@ b = local(5)
 # 示例：入口脚本 /home/user/project/main.al 中 import helper
 # 搜索顺序：
 #   1. /home/user/project/helper.al（入口目录）
-#   2. $AL_MODULE_PATH/helper.al（若 AL_MODULE_PATH 设置）
+#   2. $AL_MODULE_PATH 各目录中的 helper.al（若设置；POSIX 冒号/Windows 分号分隔，按序取首个命中）
 #   3. <binary_dir>/../lib/helper.al（标准库路径，通常是 output/lib/）
 #   4. /usr/lib/alang/helper.al（系统路径）
 ```
@@ -14462,7 +14462,7 @@ ALang 运行时通过环境变量控制多种行为。所有环境变量均为**
 
 | 环境变量 | 默认值 | 说明 |
 |----------|--------|------|
-| `AL_MODULE_PATH` | 未设置 | 额外的模块搜索目录，插入到搜索路径中（入口目录之后、二进制相对 `../lib/` 之前）。单个路径，非列表。见 §13.1.13。 |
+| `AL_MODULE_PATH` | 未设置 | 额外的模块搜索目录列表，插入到搜索路径中（入口目录之后、二进制相对 `../lib/` 之前）。多路径列表：POSIX 用 `:` 分隔，Windows 用 `;` 分隔；空条目忽略；按序搜索，首个命中生效。见 §13.1.13。 |
 | `AL_NATIVE_CLASS_PATH` | 未设置 | 原生类插件 `.so`/`.dll` 文件目录。设置后在启动阶段加载该目录下所有原生类插件（`lang/cli/main.cc`）。若值不是目录则打印警告。 |
 | `AL_SFX_CACHE_DIR` | 未设置 | 覆盖自解压单文件应用（§17.5）payload 缓存根目录（默认为平台缓存目录）。目录属主/权限校验与失效重建规则见 §17.5。 |
 | `AL_KERNEL_LIB_PATH` | 未设置 | tensor 图执行所需的 kernel 库搜索路径（逗号分隔）。仅在 `RUN_TENSOR` 编译时启用。 |

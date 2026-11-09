@@ -47,10 +47,32 @@ ModuleLoader::ModuleLoader() {
   // replaces cwd as the primary search path, making import resolution
   // independent of where the user runs the program.
 
-  // Add path from environment variable if set
+  // Add paths from environment variable if set. Multi-path value: separated
+  // by ':' on POSIX and ';' on Windows (same convention as sys.path in
+  // modules/sys_adapter.cc - keep the two in sync). Empty entries are
+  // skipped; order is preserved and the first matching entry wins.
   const char *langPath = std::getenv("AL_MODULE_PATH");
   if (langPath != nullptr) {
-    importPaths_.push_back(langPath);
+    std::string paths(langPath);
+    size_t start = 0;
+    while (start <= paths.size()) {
+      size_t end = paths.find_first_of(
+#ifdef _WIN32
+        ";"
+#else
+        ":"
+#endif
+        ,
+        start);
+      std::string entry = (end == std::string::npos) ? paths.substr(start) : paths.substr(start, end - start);
+      if (!entry.empty()) {
+        importPaths_.push_back(entry);
+      }
+      if (end == std::string::npos) {
+        break;
+      }
+      start = end + 1;
+    }
   }
 
   // Add path relative to the al binary's directory

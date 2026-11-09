@@ -6273,16 +6273,16 @@ b = local(5)
 
 #### 13.1.13 Module Search Paths
 
-Module search paths are built in the following order (`module_loader.cc:43-86`):
+Module search paths are built in the following order (`module_loader.cc:45-110`):
 
 1. **Entry script directory**: the parent directory of the entry script (the main `.al` file passed on the command line) — highest priority among the configured import paths, set via `SetEntryDirectory`
-2. **The `AL_MODULE_PATH` environment variable**: when set, inserted as extra search directories (see §18.1)
+2. **The `AL_MODULE_PATH` environment variable**: when set, inserted as an extra list of search directories (see §18.1). Multi-path: `:`-separated on POSIX, `;`-separated on Windows; empty entries are skipped; the directories are searched in order and the first match wins
 3. **Binary-relative path `<binDir>/../lib/`**: the `lib/` subdirectory one level above the interpreter binary (cross-platform: Linux via `/proc/self/exe`, macOS via `_NSGetExecutablePath`, Windows via `GetModuleFileNameA`)
 4. **System path `/usr/lib/alang`**: system-level installation path
 
 > Note: the **importing file's own directory** is searched before all configured paths — `import name` inside `sub/main.al` hits `sub/name.al` first, even when a same-name file exists in the entry directory. The entry directory merely ranks first within the 4-path sequence above.
 
-**Search procedure** (`FindModuleFile`, `module_loader.cc:189-210`):
+**Search procedure** (`FindModuleFile`, `module_loader.cc:217-238`):
 - **Step 1 — `.al` source files**: search for `<name>.al` in the current file's directory + the 4 paths above
 - **Step 2 — `.alc` bytecode caches**: search the same paths for `<name>.alc` and `<dir>/.alc/<name>.alc`
 - **Step 3 — native modules** (`.so`/`.dylib`/`.dll`): try both `lib<name>.<ext>` and `<name>.<ext>` namings
@@ -6298,7 +6298,8 @@ Module search paths are built in the following order (`module_loader.cc:43-86`):
 # example: entry script /home/user/project/main.al with `import helper`
 # search order:
 #   1. /home/user/project/helper.al (entry directory)
-#   2. $AL_MODULE_PATH/helper.al (when AL_MODULE_PATH is set)
+#   2. helper.al in each $AL_MODULE_PATH directory (when set; colon-separated
+#      on POSIX, semicolon on Windows, first match wins)
 #   3. <binary_dir>/../lib/helper.al (stdlib path, usually output/lib/)
 #   4. /usr/lib/alang/helper.al (system path)
 ```
@@ -14273,7 +14274,7 @@ The ALang runtime controls much of its behavior through environment variables. A
 
 | Variable | Default | Description |
 |----------|--------|------|
-| `AL_MODULE_PATH` | unset | extra module search directories, inserted into the search path (after the entry directory, before the binary-relative `../lib/`). A single path, not a list. See §13.1.13. |
+| `AL_MODULE_PATH` | unset | extra module search directories, inserted into the search path (after the entry directory, before the binary-relative `../lib/`). A list: `:`-separated on POSIX, `;`-separated on Windows; empty entries are skipped; searched in order, the first match wins. See §13.1.13. |
 | `AL_NATIVE_CLASS_PATH` | unset | the directory of native-class plugin `.so`/`.dll` files. When set, all native-class plugins in it load at startup (`lang/cli/main.cc`). A non-directory value prints a warning. |
 | `AL_SFX_CACHE_DIR` | unset | overrides the self-extracting single-file app's (§17.5) payload cache root (the platform cache directory by default). Owner/permission validation and invalidation rules in §17.5. |
 | `AL_KERNEL_LIB_PATH` | unset | the kernel-library search path (comma-separated) for tensor graph execution. Only with a `RUN_TENSOR` build. |
