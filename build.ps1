@@ -5,6 +5,9 @@ param(
     [switch]$y,
     [string]$L = "ON",
     [switch]$A,
+    [switch]$Mp,
+    [switch]$Sequential,
+    [int]$Jobs = 0,
     [switch]$h
 )
 
@@ -98,11 +101,45 @@ function Invoke-NativeCaptured {
     }
 }
 
+# Save/restore the MSVC parallelism properties around the build. MTT and /MP
+# must not be enabled together; the caller selects exactly one.
+function Set-BuildParallelEnv {
+    param([bool]$UseMtt, [int]$JobCount)
+    $script:savedBuildEnv = @{}
+    foreach ($name in @("UseMultiToolTask", "EnforceProcessCountAcrossBuilds", "CL_MP", "CL_MPCount")) {
+        $script:savedBuildEnv[$name] = [Environment]::GetEnvironmentVariable($name, "Process")
+    }
+    if ($UseMtt) {
+        $env:UseMultiToolTask = "true"
+        $env:EnforceProcessCountAcrossBuilds = "true"
+        $env:CL_MP = "false"
+        $env:CL_MPCount = "$JobCount"
+    } else {
+        $env:UseMultiToolTask = "false"
+        $env:EnforceProcessCountAcrossBuilds = "false"
+        $env:CL_MP = "true"
+        $env:CL_MPCount = "$JobCount"
+    }
+}
+
+function Restore-BuildParallelEnv {
+    if (-not $script:savedBuildEnv) { return }
+    foreach ($name in $script:savedBuildEnv.Keys) {
+        $value = $script:savedBuildEnv[$name]
+        if ($null -eq $value) {
+            Remove-Item "Env:$name" -ErrorAction SilentlyContinue
+        } else {
+            Set-Item "Env:$name" $value
+        }
+    }
+    $script:savedBuildEnv = $null
+}
+
 $VERSION = "v0.1"
 
 function usage {
     Write-Host "Usage:"
-    Write-Host "powershell build.ps1 [-D] [-i] [-h] [-L ON|OFF]"
+    Write-Host "powershell build.ps1 [-D] [-i] [-Mp] [-Sequential] [-Jobs N] [-h] [-L ON|OFF]"
     Write-Host ""
     Write-Host "Options:"
     Write-Host "    -D Debug version (O0 + debug symbols), default Release version (O3)"
@@ -113,6 +150,9 @@ function usage {
     Write-Host "    -y Enable the Python embedding build (apy/_py host module + check_api canary), default off"
     Write-Host "    -L ON|OFF Enable/disable libhv file logging (libhv.YYYYMMDD.log), default ON"
     Write-Host "    -A Enable AddressSanitizer (ASAN), default off"
+    Write-Host "    -Mp Use MSVC /MP instead of MultiToolTask (default MTT)"
+    Write-Host "    -Sequential Build targets one by one for failure isolation, default combined"
+    Write-Host "    -Jobs N Compiler jobs for MTT or /MP, default 12 (0 = 12)"
     Write-Host "    -h Print usage"
     Write-Host ""
     Write-Host "Note: PowerShell does not expand '-Ai' into '-A -i'; pass switches separately."
@@ -300,6 +340,7 @@ $currentPath = Get-Location
 $buildDir = Join-Path $currentPath "build"
 $outputDir = Join-Path $currentPath "output"
 $stdlibDir = Join-Path $currentPath "stdlib"
+$moduleTargets = @("socket", "http", "re", "math", "array", "fs", "time", "os", "json", "pty", "sys", "debug", "path", "signal", "codec")
 
 # Point core.hooksPath at the tracked hooks so cloned repos get the same
 # commit-msg / pre-commit enforcement after their first build (idempotent).
@@ -382,25 +423,50 @@ try {
 
     Write-Host "Building..."
     if ($vsPath) {
-        # On MSVC, build each target individually to isolate failures
-        # (pcre2 third-party test targets may fail due to /WX). Output is
-        # captured through raw temp files (Invoke-NativeCaptured) so
+        # One MSBuild invocation builds every target and lets it overlap link
+        # and compile work. -Sequential keeps the old per-target isolation
+        # for debugging (pcre2 third-party test targets may fail due to /WX).
+        # Output is captured through raw temp files (Invoke-NativeCaptured) so
         # localized MSBuild/cl diagnostics never garble.
-        $targets = @("al", "als", "lang")
+        if ($Jobs -lt 0) {
+            throw "-Jobs must be >= 0"
+        }
+        $jobCount = if ($Jobs -gt 0) { $Jobs } else { 12 }
+        $projectParallel = if ($Mp -or $Sequential) { 1 } else { 4 }
+        $targets = @("al", "als", "lang") + $moduleTargets
         if ($y) {
             $targets += "_py"
         }
-        $targets += @("socket", "http", "re", "math", "array", "fs", "time", "os", "json", "pty", "sys", "debug", "path", "signal", "codec")
-        foreach ($t in $targets) {
-            $buildResult = Invoke-NativeCaptured -filePath "cmake" `
-                -argList @("--build", ".", "--config", $buildType, "--target", $t) `
-                -workDir (Get-Location).Path
-            if ($buildResult.ExitCode -ne 0) {
-                Write-Host "  FAILED: $t"
-                Write-Host $buildResult.Output
-                throw "Build failed for target: $t"
+        $mode = if ($Mp) { "/MP" } else { "MTT" }
+        Write-Host ("Build mode: {0}, jobs={1}, project parallelism={2}, targets={3}" -f $mode, $jobCount, $projectParallel, $targets.Count)
+        $buildStart = Get-Date
+        try {
+            Set-BuildParallelEnv -UseMtt (-not $Mp) -JobCount $jobCount
+            if ($Sequential) {
+                foreach ($t in $targets) {
+                    $buildResult = Invoke-NativeCaptured -filePath "cmake" `
+                        -argList @("--build", ".", "--config", $buildType, "--parallel", "1", "--target", $t) `
+                        -workDir (Get-Location).Path
+                    if ($buildResult.ExitCode -ne 0) {
+                        Write-Host "  FAILED: $t"
+                        Write-Host $buildResult.Output
+                        throw "Build failed for target: $t"
+                    }
+                }
+            } else {
+                $buildArgs = @("--build", ".", "--config", $buildType, "--parallel", "$projectParallel", "--target") + $targets
+                $buildResult = Invoke-NativeCaptured -filePath "cmake" `
+                    -argList $buildArgs -workDir (Get-Location).Path
+                if ($buildResult.ExitCode -ne 0) {
+                    Write-Host "  FAILED: combined build"
+                    Write-Host $buildResult.Output
+                    throw "Build failed"
+                }
             }
+        } finally {
+            Restore-BuildParallelEnv
         }
+        Write-Host ("Build phase: {0:N1}s" -f ((Get-Date) - $buildStart).TotalSeconds)
         # Verify critical targets
         $alPath = Join-Path $buildDir "lang\$buildType\al.exe"
         if (-not (Test-Path $alPath)) {
@@ -583,8 +649,7 @@ foreach ($targetDir in $targetDirs) {
     }
 
     # Copy native modules
-    $modules = @("socket", "http", "re", "math", "array", "fs", "time", "os", "json", "pty", "sys", "debug", "path", "signal", "codec")
-    foreach ($mod in $modules) {
+    foreach ($mod in $moduleTargets) {
         # On MSVC: $mod.dll (no lib prefix); On Linux: lib$mod.so
         $candidates = @(
             (Join-Path $buildDir "modules\$mod\$buildType\$mod.dll"),
@@ -822,7 +887,7 @@ foreach ($targetDir in $targetDirs) {
     }
 
     # Verify all required artifacts made it into the target dir
-    foreach ($mod in $modules) {
+    foreach ($mod in $moduleTargets) {
         if (-not (Test-Path "$targetDir\lib\$mod.dll")) {
             throw "Artifact missing after collection: $targetDir\lib\$mod.dll"
         }

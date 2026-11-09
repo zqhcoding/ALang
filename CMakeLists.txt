@@ -19,7 +19,9 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 if(MSVC)
-  add_compile_options(/wd4819 /wd4996 /utf-8 /Zc:preprocessor /DNOMINMAX /std:c++20)
+  # /FS serializes PDB writes when MTT or /MP runs multiple cl processes
+  # (Debug/ASan); Release has no PDB and is unaffected.
+  add_compile_options(/wd4819 /wd4996 /utf-8 /Zc:preprocessor /DNOMINMAX /std:c++20 /FS)
   add_definitions(-D_CRT_SECURE_NO_WARNINGS -D_USE_MATH_DEFINES -D_CRT_NONSTDC_NO_DEPRECATE)
   set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreadedDLL")
 endif()

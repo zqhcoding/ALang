@@ -1445,6 +1445,20 @@ against this table.
 | type_annot/annot_check | 13 | 461 | 35.46x |
 | type_annot/parametric_type | 11 | 7809 | 709.91x |
 
+**Build baseline (2026-11-09):** Phase 1 MSVC build pipeline (MTT, combined
+target invocation, `/FS`, http source cleanup).
+
+| Build | Before | After |
+|-------|--------|-------|
+| Release full | 375.9s | 176.4s |
+| Release incremental (no-op) | n/a | 13.2s |
+| Debug full | n/a | 118.0s |
+| ASan full | n/a | 130.6s |
+| `vm_obj` compile span | 77.4s | 38.6s |
+
+MTT runs `jobs=12` with project parallelism 4; the `/MP` fallback and
+`-Sequential` isolation modes were verified.
+
 ### Machine 3: Apple M4 (macOS)
 
 **Environment:** Apple M4, 24Gi RAM, macOS 26.6.2, clang (Command Line Tools)

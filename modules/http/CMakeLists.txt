@@ -34,6 +34,9 @@ set(LIBHV_SRC_PATH "${CMAKE_CURRENT_SOURCE_DIR}/libhv-src")
 
 if(EXISTS ${LIBHV_SRC_PATH})
     message("-- libhv already exists at ${LIBHV_SRC_PATH}")
+    set(BUILD_SHARED ON)
+    set(BUILD_STATIC OFF)
+    set(BUILD_EXAMPLES OFF)
     set(BUILD_SHARED_LIBS ON)
     set(WITH_OPENSSL ON)
     add_subdirectory(${LIBHV_SRC_PATH})
@@ -41,6 +44,9 @@ if(EXISTS ${LIBHV_SRC_PATH})
 else()
     message("-- Downloading libhv module...")
     include(FetchContent)
+    set(BUILD_SHARED ON)
+    set(BUILD_STATIC OFF)
+    set(BUILD_EXAMPLES OFF)
     set(BUILD_SHARED_LIBS ON)
     FetchContent_Declare(
         libhv
@@ -69,17 +75,18 @@ foreach(tgt hv hv_static)
   endif()
 endforeach()
 
-file(GLOB_RECURSE HTTP_SRC_FILES RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} CONFIGURE_DEPENDS "*.cc")
+set(HTTP_SRC_FILES
+  http_adapter.cc
+  http_context.cc
+  http_hv.cc
+  http_module.cc
+)
 
 add_library(http SHARED ${HTTP_SRC_FILES})
 
 find_package(Threads REQUIRED)
 find_package(OpenSSL REQUIRED)
 
-target_sources(http PRIVATE
-  ${CMAKE_CURRENT_SOURCE_DIR}/../common/blocking_queue.cc
-  ${CMAKE_CURRENT_SOURCE_DIR}/../common/coro_completion.cc
-)
 target_link_libraries(http PRIVATE
   hv
   blocking_common
