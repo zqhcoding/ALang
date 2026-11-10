@@ -109,3 +109,11 @@ EndSweep drain 的 claim 校验缺口降级为次生窗口（pin/gen 硬化已�
 自配平论证，可在记账根因落定后一并落地）。下一步 = SLABTRAP 记账审计
 （AL_SLAB_VERIFY / trap 页取证 + free 站点双簿对照），与 #222（Windows
 DRAIN-DEAD）同会话处理。
+
+**2026-11-11 蓝军独立复验（维持 open）**：ASan 构建 `AL_GC_CYCLE=0
+AL_GC_THRESHOLD=1` 对 `tests/gc/test_gc_container_clear.al` 独立采样 10/10
+零崩 + `AL_SLAB_VERIFY=2` 双簿审计 1 轮零 [SLABLEDGER] 缺口——与红方
+2026-11-08 的 28 轮合计 0/38（原面 ~15% 下 P(0/38)≈0.9%），强烈支持面已
+消亡或大幅收敛。按 2026-11-07 蓝军审计判据先例（#134 单轮不复现维持
+open），flaky UAF 面不以单会话统计证据转 resolved：维持 open，若后续
+复现即按「方向 1 硬化」路线处置；连续两个平台会话零复现后再行定案。

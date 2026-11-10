@@ -449,7 +449,7 @@
 
 | 190 | VM/GC（boot 期 Intern use-after-poison：slab 毒 shadow 生命周期门控不对称 + mmap 陈旧 shadow 继承） | 高 | **tofix**（2026-10-16 红方修复落树待验收：①门控不对称（主导——`SealSharedSlot` carve 封毒无条件 vs pop 解除被 `MemDebugOn` 门控 → `AL_MEM_DEBUG=0` 时每个新 carve 页分配必崩，import Intern 风暴触发 → 确定性 boot 崩）；②`::mmap` 绕过拦截器继承陈旧毒 + carve 首槽直返无 unpoison（=1 交互面）。修复：SealSharedSlot/金丝雀读者补 MemDebugOn 门控 + AllocPage 整页 lift + carve 槽显式 unpoison；验证：单内复现表全绿、FA 启动 ×6、浸泡 ×2、聚焦三模式绿） | VM 构造期 StabilizeConstants→Intern→GcNew<GcString> 写入 f7 毒槽（import 程序必崩于 ASan 构建，AL_MEM_DEBUG=0/1 两种面） | 2026-10-16 | tests/module/（ASan 三模式即守卫）+ tests/cache/test_string_const_cache_uaf.al --double + 单内复现命令 |
 
-| 191 | VM/GC（FA 死对象 unref/双重销毁：原生返回列表引用收支失衡） | 高 | **tofix**（2026-10-18 统一释放已重落并收口：`6b6d2638` rc 销毁路径经 ReleaseChildSlot 统一 GcUnref 全部 GC 子节点（callable 槽的定义模块弱边跳过——moduleCache_ 根基）、`f2987f88` CreateIterator 对全部容器种类 pin（所有权契约反转）、调度器队列插入统一 queuePinned gate（`d6464da2` 补记）；聚焦 coroutine,gc,module 三轮 220/220 级全绿。2026-10-21 新增 mem_suite string_join/bigstring FAIL_LEAK 取证：`list.append(<堆串>)` 最小漏配形态钉死（interned 干净/堆串 1.3-10.8 每迭代累积，CallMethodImm 快路径嫌疑），`d6682c96` 缓解 retired-bytes 压力旁路（string_join 峰值 670→290MB），grace 池本体待 REFREC 逐 ref 对账专项；终验 = 下游 FA 复跑零 bust + mem_suite 29/29）。**2026-10-27 蓝军终验通过：mem_suite 29/29 双平台门禁（key_member FAIL→PASS）** | SLABDEAD（free 后节点 +0 低位 +2 = 2×GcRef+1×GcUnref）、SLABDBL 同节点背靠背双销毁、[NATIVEHELD] 句柄悬空——同一根因三张脸 | 2026-10-16 | 下游 error/error1/error2.log 取证（要点内嵌单据）；守卫 tests/gc/test_gc_rc_child_unref_churn.al + tests/coroutine/test_co_park_swap_invariant.al + test_co_mn_chaos.al；最小漏配形态与复跑配方见 tofix_issue_191.md 尾节 |
+| 191 | VM/GC（FA 死对象 unref/双重销毁：原生返回列表引用收支失衡） | 高 | **resolved**（2026-10-27 蓝军终验通过，状态头 2026-11-11 蓝军审计对齐——2026-10-18 统一释放已重落并收口：`6b6d2638` rc 销毁路径经 ReleaseChildSlot 统一 GcUnref 全部 GC 子节点（callable 槽的定义模块弱边跳过——moduleCache_ 根基）、`f2987f88` CreateIterator 对全部容器种类 pin（所有权契约反转）、调度器队列插入统一 queuePinned gate（`d6464da2` 补记）；聚焦 coroutine,gc,module 三轮 220/220 级全绿。2026-10-21 新增 mem_suite string_join/bigstring FAIL_LEAK 取证：`list.append(<堆串>)` 最小漏配形态钉死（interned 干净/堆串 1.3-10.8 每迭代累积，CallMethodImm 快路径嫌疑），`d6682c96` 缓解 retired-bytes 压力旁路（string_join 峰值 670→290MB），grace 池本体待 REFREC 逐 ref 对账专项；终验 = 下游 FA 复跑零 bust + mem_suite 29/29）。**2026-10-27 蓝军终验通过：mem_suite 29/29 双平台门禁（key_member FAIL→PASS）** | SLABDEAD（free 后节点 +0 低位 +2 = 2×GcRef+1×GcUnref）、SLABDBL 同节点背靠背双销毁、[NATIVEHELD] 句柄悬空——同一根因三张脸 | 2026-10-16 | 下游 error/error1/error2.log 取证（要点内嵌单据）；守卫 tests/gc/test_gc_rc_child_unref_churn.al + tests/coroutine/test_co_park_swap_invariant.al + test_co_mn_chaos.al；最小漏配形态与复跑配方见 tofix_issue_191.md 尾节 |
 | 192 | 协程运行时（单 worker 嵌套泵深度守卫误报） | 高 | **resolved（2026-11-07 蓝军验收：单 worker 轮两守卫转绿、零跨轮不一致）** | ASan 上限 24 下顺序 result 等待链第 ~25 次即误报并楔死泵；watchdog quiescent abort | 2026-10-16 | tests/coroutine/test_co_mn_gc_result_waiters.al + test_co_wait_chain_native_stack.al（ASan 三模式转绿）；单据 issue_192 + tofix_issue_192.md |
 | 193 | 编译器（类字段初始化器 × 本地模块函数：初始化器编译帧局部符号表缺注册 → 幻影槽位 offset） | 高 | **resolved（2026-11-07 蓝军验收：class 聚焦 79/79 ×3 守卫转绿）** | 字段初始化器调用本地模块函数：修复前内部断言 InstStoreLocal check fail（第一层），`621ecfc8` 后残余 `'object' and 'str' cannot be added`（第二层），零位置诊断 | 2026-10-19 | tests/class/cross_module_import/test_class_attr_init_module_fn_call.al（随修复转绿）+ class_attr_init_module_fn_lib.al；单据 issue_193 + tofix_issue_193.md |
 | 194 | VM/GC（Slot 拷贝赋值「先释放后保留」：LoadAttr 覆写临时接收者槽位 UAF） | 高 | **resolved（2026-11-07 蓝军验收：class 守卫转绿）** | 临时实例上读容器值属性返回悬垂槽位（AttributeError/type()=object/偶发崩溃）；标量位型侥幸存活掩盖破坏面 | 2026-10-19 | tests/class/cross_module_import/test_class_inherit_matrix.al（line 46-51 直读形态，随修复转绿）；单据 issue_194_slot_copy_assign_loadattr_uaf |
@@ -476,7 +476,7 @@
 | 215 | 测试可移植性（Windows/NTFS 挂载面夹具前提不成立家族：fs.chmod 平台缺口 × scandir 权限可见性 × rawmode 单次 flake） | 低-中 | **resolved（2026-10-29 蓝军验收通过：macOS 正常臂 + 缓存清理双跑绿、三拒绝钉测不变；w2 run 3 净树矩阵 fs 类目全绿含 iswritable SKIP 臂与 scandir_denied FS 感知跳过；追加面（forensics Windows 臂 POSIX shell 语法）已并入 tofix 记录；2026-10-27 蓝军甄别：iswritable=测试体调 fs.chmod（Windows 平台显式抛）需 SKIP 分支；scandir=NTFS 前提不成立（与 Linux fuseblk 同根因，#210 三分法）；rawmode=仅 R1 单次（R2 + solo ×3 全绿）按 #173 flake 家族观察。#173 家族延续，测试维护移交）** → **tofix（2026-10-28 红方处置落树待验收：iswritable 加 Windows SKIP 臂（fs.chmod 平台缺口 + ln(1) 依赖，POSIX 门禁承载语义）；scandir_denied 改 FS 感知跳过——chmod 0 回读不可见（fuseblk/NTFS）时 SKIP+清理替代 throw，同时收口 #210 夹具面；rawmode flake 按单据只观察；macOS 正常路径 PASS + 拒绝钉测行为不变，w2 实机腿待批次执行）** | Windows 门禁恒定假红掩盖真回归可见性 | 2026-10-27 | 两夹具 solo + rawmode 矩阵不一致记录（单内复现命令） |
 | 216 | 语言语法（函数默认参值容器字面量：dict/set/list + void） | 低 | **resolved（2026-10-29 蓝军验收通过：`85b08f46` 实现三测试（literals/reject/cross-module）+ SPEC §6.2.1 fresh/cache 双跑 + 逐调用新值探针（list/dict/set 变异隔离、void 默认、实参覆盖）rc=0——原立单待排期：能力演进需求非缺陷，`d = {}`/`= void` 现报 invalid function parameters；下游 fa/config.al 被迫空串哨兵。语义定案=逐调用新值（与属性初始化器先例同构，规避 Python 可变默认值共享陷阱）；同改 SPEC §6.2.1）** → **tofix（2026-10-28 红方实现落树待验收：ConstantAggregate 共享树（shared_ptr，跨 Code 拷贝安全）+ BuildConstDefaultTree 编译期常量树（dict 键/set 元素限可哈希标量；非常量表达式指引性拒绝，既有两枚钉测子串匹配不变）+ ConvertConstAggregate 逐调用新值物化（intrinsics 同款 GcRef+TempRootGuard 纪律）+ 两段生命周期固定（StabilizeModuleCodes 聚合递归复制进 Code 自有池——缓存加载嵌套串悬垂实测为 fprintf 时序翻转的 UAF 形态，修复后 4 轮 fresh+cache 全对；VM StabilizeConstants 聚合递归幂等重指向）+ .alc 序列化（kCacheVersion 保持 1，项目未发布无兼容约束）+ BuildStringPool 嵌套串收集；SPEC §6.2.1 同步 + tests/functions 两枚 + SPEC 镜像 2_container_default）** | 可选 dict 参数形态签名无法自描述，调用点缺省行为依赖体内约定 | 2026-10-27 | tests/functions/test_default_container_literals.al + test_default_container_reject.al + SPEC 镜像 |
 | 218 | vm/UT/Windows（async_preempt UT 单函数 VM 生命周期命中事件环定时器派发 AV：DispatchFiringTimers 域） | 中 | **open（2026-10-28 红方立案：UT 三探针 POSIX 3/3 绿、Windows MSVC 确定性 AV（WER 全堆 dump + /MAP 符号化定位 DispatchFiringTimers+0x530，本批未触碰文件）；run.ps1 已加 Windows SKIP，Windows 面待专项（与 #176 同类调试会话）；嫌疑与 #214 的 Windows 定时器/抢占脆弱面同域）** | 阻塞 async_preempt UT 的 Windows 覆盖臂；首次暴露 codes-ctor + Run(args) 单函数形态在 Windows 事件环上的确定性 AV | 2026-10-28 | tests/ut/async_preempt（手动编译直跑）+ run.ps1 focused -withSuites |
-| 221 | 运行时 GC/FULL 门（sweep 末尾 deferred-destroy drain 低频 UAF：use-after-poison ~15%，AL_GC_CYCLE=0 专属） | 中 | **open（2026-10-30 红方方向更新：drain pin（修复方向 2，DeferFree 抓 pin 单位 + 逐条目自配平）+ gen 登记 ASan 24 轮采样崩点未移（2/24 同址 EndSweep→FreeObject unlink 野写 header+0x18）——实验回退（无实证收益不落树）；新证据=被 free 对象 all-objects 链 prev/next 已指 freed 内存（链接腐蚀在 FreeObject 之前）+ SWEEPKEEP victim 岛由 mark roots 外裸 C++ 持有者维持 → 主病灶升级为 slab 释放侧 premature free/SLABTRAP 记账缺口（#207 关闭节遗留面）对链接的腐蚀，claim/drain 窗口降级次生；pin/gen 硬化实现已论证待记账根因落定后一并落地；页级双簿审计仪已落地（fbeb1a64，AL_SLAB_VERIFY=2，首扫三形态零缺口）供后续取证采样；同族 #230（sweep grace 滞留）、#222（Windows DRAIN-DEAD）同会话处理）** | FULL 门取证/泄漏判定会话间歇崩溃；生产 cycle 路径未复现 | 2026-10-29 | tests/gc/test_gc_container_clear.al（AL_GC_CYCLE=0 AL_GC_THRESHOLD=1，ASan 构建循环取样） |
+| 221 | 运行时 GC/FULL 门（sweep 末尾 deferred-destroy drain 低频 UAF：use-after-poison ~15%，AL_GC_CYCLE=0 专属） | 中 | **open（2026-10-30 红方方向更新：drain pin（修复方向 2，DeferFree 抓 pin 单位 + 逐条目自配平）+ gen 登记 ASan 24 轮采样崩点未移（2/24 同址 EndSweep→FreeObject unlink 野写 header+0x18）——实验回退（无实证收益不落树）；新证据=被 free 对象 all-objects 链 prev/next 已指 freed 内存（链接腐蚀在 FreeObject 之前）+ SWEEPKEEP victim 岛由 mark roots 外裸 C++ 持有者维持 → 主病灶升级为 slab 释放侧 premature free/SLABTRAP 记账缺口（#207 关闭节遗留面）对链接的腐蚀，claim/drain 窗口降级次生；pin/gen 硬化实现已论证待记账根因落定后一并落地；页级双簿审计仪已落地（fbeb1a64，AL_SLAB_VERIFY=2，首扫三形态零缺口）供后续取证采样；同族 #230（sweep grace 滞留）、#222（Windows DRAIN-DEAD）同会话处理；**2026-11-11 蓝军独立复验维持 open**：ASan 采样 10/10 + SLAB_VERIFY 1 轮零缺口，与红方 28 轮合计 0/38（P≈0.9%），按 #134 先例 flaky UAF 不以单会话统计转 resolved，连续两个平台会话零复现后定案）** | FULL 门取证/泄漏判定会话间歇崩溃；生产 cycle 路径未复现 | 2026-10-29 | tests/gc/test_gc_container_clear.al（AL_GC_CYCLE=0 AL_GC_THRESHOLD=1，ASan 构建循环取样） |
 | 222 | vm/gc/Windows（safepoint_pool UT 命中 DRAIN-DEAD bust：延迟数据释放排水触碰已释放/复用子对象） | 高 | **resolved（加固落地 + w2 复验通过：（2026-10-30 红方代际门：`DataReleaseEntry{h,gen}`（入队时 CandidateGenOf）+ 排水触碰头部前先比代际、失配跳过且不碰 kPendingPinFlag——复用槽位的新占用旗标不再被旧裸指针条目清错/错 unref；旗标票据+FreeObject 双向对账已在位（方向 c），fetch_or 去重承载方向 b；41acc497 移除 keep-stamp 对 kPendingPinFlag 的合成同批消除旗标腐蚀主源。POSIX 绿；2026-10-31 w2 直跑 safepoint_pool 全 5 探针 PASS、DRAIN-DEAD 未触发，run.ps1 Windows SKIP 撤除并以 ut_budget.txt=60 承载 w2 速度）** | 检测器缺席即静默 UAF 家族；同 UT 两层缺陷的第二层 | 2026-10-28 | tests/ut/safepoint_pool（Windows 手动编译直跑）+ WER dump |
 | 220 | gc mem_suite/Windows（rc_grow_drop 判 FAIL_LEAK：引用样本未在预算内稳定） | 中 | **环境/判据面收口（2026-10-29 蓝军 run 3：w2 矩阵 mem_suite 全 PASS——48db1f6c 判定改产线循环收集器形态 + 67cc4b4d drain 修复后 rc_grow_drop 绿；rf2 复核仅 coro_lifecycle FAIL_LEAK = #227 面。三平台剩余 FAIL 形态见 #227/#229）** | 判据面家族 #143 同域 | 2026-10-29 | tests/gc/mem_suite |
 | 219 | 运行时 GC（试探删除 island 误回收模块命名空间图：未缓存 import/入口命名空间锚点缺口 → 整图回收 → 活协程 UAF） | 高 | **resolved（2026-11-03 蓝军验收落账：「已修复待全量门禁」条件已满足——run 3 净树矩阵（module 类目 + ns_guard 守卫绿）+ ub gate4 1210/1212（残余非本单面）；本批门禁 1252×2 轮再确认）** → **tofix → 已修复待全量门禁（2026-10-29 两道独立防御同树：`07784cfc` kModuleNsFlag 结构性锚点（候选捕获/四处走查点镜像 IsInterned 跳过，三创建点打标）+ `7389d154` 回收路径全局重定位（#217 侧）；取证层 `5ce84806`（ASan 报告入 dump + dladdr 行内符号化 + UUID 台账 + 常开 island 判定面包屑）；四份崩溃 dump 两 face 全部行级闭环：Face B=InstLoadGlobal+1620 / Face A=InstLoadAttr+51460，freed by CycleRound、allocated by InitImportedModule）** | import 密集 M:N 长驻应用 GC 压力下整图误回收：ASan 恒崩、release 随机属性丢失/腐坏、随布局翻转 | 2026-10-28 | tests/gc/test_gc_module_namespace_cycle.al（默认+stress 双绿）+ test_gc_forensics_dump_selfsufficiency.al + 单据内离线符号化证据 |
@@ -513,7 +513,7 @@
 | 255 | cli/参数面（打包程序 --version 与其他终结动作组合静默获胜） | 低 | **resolved（2026-11-03 蓝军验收通过：tests/ut/cli/test_self_extract.cc 随套件 UT 段绿（终结动作互斥））** → **tofix（终结动作计数互斥落树待验收；e2e 双组合对覆盖）** | SPEC §17.5 互斥契约违背 | 2026-11-02（原立 253 撞号迁 255） | tests/ut/cli/test_self_extract.cc |
 | 256 | coroutine/高（select 超时 churn 守卫确定性 quiescent-pump 楔死） | 高 | **resolved（2026-11-07 蓝军验收：select timeout uaf 守卫全绿）** | standalone 5/5 rc=134；看门狗关停后优雅 TimeoutError | 2026-11-03 | tests/coroutine/test_co_channel_select_timeout_uaf.al（RED，预期红标注） |
 | 239 | gc/保留（list-literal discard churn 保留 ~35% 已分配对象：live 爬至 175k 不回 O(1)，pre.append 引用模式） | 中 | **resolved（2026-11-07 蓝军验收：3606bbbe 主泵 safepoint 到达 mnParallel_ 门控修复；int-leaf 触发形态消亡）**（原 open 记录：open**（P0-2 提交位二进制已对照排除 Batch M；与 #233 同族不同触发形态——int-leaf 容器 + 滚动缓冲窗口）） | GcGuard 出生 pin 窗口 / O6 叶子豁免交互 / deferred 批次配速，三方向待查 | 2026-10-31 | promotion-churn 守护即复现（live 断言已按 #233 域剥离） |
-| 240 | vm/看护（straggler-watchdog 守护不再触发 dump：子进程 CHILD-DONE，watchdog 未升级；静机单跑复现，会话起点基线 `0fc01199` 同现） | 中 | **open**（先于 2026-11-01 性能批次；同日批次后仍复现。嫌疑面：子进程 churn 的 barrier 请求/到达路径使主线程不再驻留 barrier wait，或预占轮次被反复重置。2026-11-07 蓝军审计补建落盘单 `issue_240_straggler_watchdog_no_dump_20261101.md`——原立案仅台账行无文件；编号撞车说明：11-02 落盘的 socket 监听 teardown UAF 单误用本号，已重编 #271） | watchdog 诊断面失效（非用户代码正确性） | 2026-11-01 | tests/coroutine/test_co_safepoint_straggler_watchdog.al；dump 缺失即复现 |
+| 240 | vm/看护（straggler-watchdog 守护不再触发 dump：子进程 CHILD-DONE，watchdog 未升级；静机单跑复现，会话起点基线 `0fc01199` 同现） | 中 | **resolved（2026-11-11 蓝军复核通过）**（红方 2026-11-08 复验证据经蓝军 2026-11-11 独立确认：守卫 3/3 PASS ×2 会话 + 红方子进程 rc=134 quorum dump 在案——诊断契约恢复，11-01 观察被 11-01..11-08 批次消除（嫌疑面 #214 per-executor 抢占通道 / watchdog 升级判定批次）；先于 2026-11-01 性能批次；同日批次后仍复现。嫌疑面：子进程 churn 的 barrier 请求/到达路径使主线程不再驻留 barrier wait，或预占轮次被反复重置。2026-11-07 蓝军审计补建落盘单 `issue_240_straggler_watchdog_no_dump_20261101.md`——原立案仅台账行无文件；编号撞车说明：11-02 落盘的 socket 监听 teardown UAF 单误用本号，已重编 #271） | watchdog 诊断面失效（非用户代码正确性） | 2026-11-01 | tests/coroutine/test_co_safepoint_straggler_watchdog.al；dump 缺失即复现 |
 | 231 | 测试基建/计时（string 下标线性扫描天花板在模式轮负载下欠稳：test_string_subscript_scan 主轮 retry PASS、单 worker 轮 retry FAIL，跨轮不一致阻断门禁） | 低-中 | **resolved（2026-11-07 蓝军验收：8 段等分扫描 + 段速率比值判定落地；string_scan 天花板形态本轮聚焦直跑 PASS）**（原 open 记录：open（2026-10-30 全量门禁实测：直跑 3/3 PASS、主轮 PASS——非确定性红；天花板按构建倍率设定未给模式轮负载留余量（ASan 载荷 ~7s 占比过高），6fa9fd5c/195cae5b 上游 perf 批次验收面；方向=提余量/分段速率断言/模式轮跳过计时；同门禁 stress 轮 test_co_wait_chain_native_stack 失败属 issue_185 既有家族，不在本单）） | 全量门禁被单点计时抖动阻断（跨轮不一致段 exit 1） | 2026-10-30 | tests/string/test_string_subscript_scan.al；复现配方 inline 于 issue_231 |
 | 201 | VM 退出路径（teardown 阶段挂起或段错误：重负载 tty 输入消化后） | 中 | **open（登记补录：重负载 tty flood 消化后 quit，形态 A=REFREC unref 序列中途 SIGSEGV(139)/形态 B=teardown 挂起被 pty hangup fallback 转 129；sample 主线程栈=RunCoroUntilDone→RunEventLoop→kevent + MnEnterSafepointIfRequested 等待；下游 e2e 场景 2/3 复现、短会话不复现。根因方向=teardown 对残留 readRaw 协程取消时序 × native Finalize 与 heap slot unref 先后。复现在下游应用仓，树内不可直接驱动）** | 下游高吞吐 tty 输入会话退出时宿主观测非零信号退出 | 2026-10-25 | 单内复现命令（下游 e2e image_preview_freeze.al，路径经环境变量注入） |
 
@@ -646,3 +646,69 @@
 - **台账卫生（不改码）**：#262 行同步为单据已载的 closed 终态（根因定位并修复 `75624432` PushFrame 帧数组重分配后调用方栈重推导）；#222 文件状态行对齐台账 resolved（2026-10-31 w2 复验腿通过——safepoint_pool UT 全 5 探针 PASS、DRAIN-DEAD 未触发，文件下节本已记载，仅顶部状态行滞后）。
 - **#268 → open 维持（取证轮收口，`eab7fb2`）**：单内 ~5%/churn 单调泄漏签名已消失——rc/cycle 谷值 22k-51k 落入单内 full 基线带，8 轮加倍 churn 零增长；List-append 受害者形态末态 651≈基线 5（干净）；纯串 churn 末态 7（干净）。残余面 = 有界整 dict 滞留（~5-30 只/形态恒定，30s 排空不缩）。排除面：延迟释放积压（条目全 rc==1+pin、ghost=0、退出清零）、弃儿新生儿（新增 abandoned 计数接入 [GCROUND] 实测 =0——该 leak-until-teardown 分支此前无观测面，已补齐）、temp roots/pins/census 全零。下一步精确化：ASan 构建 SWEEPLIVE-SCAN 会话点名持有链。详见单内 2026-11-10 节。
 - **#253 → 设计定案（暂缓实施）**：第三方案 = 强引用 pending（push 时 GcRef、flush 后归还）——所有权即身份，失败模式二的 gen 回绕窗口结构性消除、无需 64 位 serial/布局变更；失败模式一的锁作用域纪律保留（splice 在 mutex 内、逐条 GcUnref 在 mutex 外）。成本模型：净省 ~5-15ns/出生，class_instantiate 预期 ~2-5%；两次前序尝试验证成本远高于该量级收益。门控：待 registerMutex_ 多 worker 竞争证据或其他改动顺带引入强引用保活机制再启动；后续实施不得回退 gen 比对身份。详见单内 2026-11-10 节。
+
+## 蓝军审计轮（2026-11-11，11-08 修复批验收 + 平台/下游受限单收口 + mem_suite 面发现）
+
+**验收通过（resolved）**：
+
+- **#272**（`57f32af7` 弱容器算子面）：守卫 rc=0；代码审阅 Upgrade→MakeObject→GcUnref
+  所有权链与既有弱 dict for-in 路径逐字一致；release benchmark 复验下标热路径零可测成本
+  （dict_get_set 378<449、list_index 56<60、str_subscript 16<18）。观察项：桥的 put
+  分支 `(void)` 压返回值与 AGENTS.md 约定不符（后续给桥加 void 变体）。档案
+  `tofix_issue_272_resolved.md`。
+- **#273**（`bcb6c90f` wg 故障×计数 spec 定案）：SPEC 钉测 + 既有钉测 rc=0，§14.10
+  交叉引用齐备。档案 `tofix_issue_273_resolved.md`。
+- **#274**（`671645e5` lsp 助手 byteLen 计长）：CJK 守卫经 req/notify 通道 rc=0，
+  lsp 聚焦 20/20。档案 `tofix_issue_274_resolved.md`。
+- **#275**（`21f1ddc1` 提交后空 RHS 硬错误）：守卫 rc=1 + caret 正确；四保留诊断形态
+  （回退定位报告/dot-float/`>:int` typed-read/`x = = 5` 新消息）逐一实测不回退；
+  换行续行合法保持；`lastRecoveryStop_` 去重不吞新 token 诊断。档案
+  `tofix_issue_275_resolved.md`。
+- **#277**（`0d5a46cd` fs 共享冲突映射 FileInUseError）：POSIX 臂本机终验 rc=0 +
+  fs 聚焦 33/33；Windows 臂按 2026-11-07 平台受限单裁定走代码审阅验收（错误身份
+  保留/分支顺序/异常层次注册/SPEC 表增补审读通过）；win-host 实机断言补录遗留。
+  观察项：thread_local 身份建议调用入口复位。档案 `tofix_issue_277_resolved.md`。
+- **#190**（`aa1687f0` boot 期 Intern use-after-poison）：本机 ASan 全矩阵终验——
+  AL_MEM_DEBUG=0 import boot 8/8 + =1 2/2 + test_string_const_cache_uaf --double
+  PASS + ASan 构建 module 类目 36/36 ×3 轮。档案 `tofix_issue_190_resolved.md`
+  （补建，红方原以台账状态行承载）。
+- **#240**（straggler watchdog 诊断面）：红方 11-08 复验证据经蓝军独立确认
+  （守卫 3/3 PASS ×2 会话 + rc=134 quorum dump 在案），诊断契约恢复，转 resolved。
+- **#191** 台账对齐：行内已录 2026-10-27 终验通过、tofix 档案 2026-10-28 已
+  rename，状态头与单据状态行本次对齐补录为 resolved（纯卫生，无新验证面）。
+
+**维持 open（佐证追加）**：
+
+- **#221**（FULL 门 EndSweep deferred-destroy UAF）：蓝军 ASan 独立采样 10/10 +
+  SLAB_VERIFY 1 轮零缺口，与红方 28 轮合计 0/38（P≈0.9%）；按 #134 先例 flaky
+  UAF 不以单会话统计转 resolved，连续两个平台会话零复现后定案。
+- **#187**（IntrSeq use-after-poison）：树内写者面（#186 temp-root 注册表 +
+  `ad1d86bc` 容器快路径守卫）由 gc 类目全绿承载；TSan 全量插桩与下游
+  ut_model_tree 多进程翻转协议仍需下游/平台会话，维持 tofix 待下游。
+- **#268**（churn 残余滞留）：11-10 取证轮已录；本轮发现的 #281 与其持有面签名
+  同族，SWEEPLIVE-SCAN 点名会话应两会合并执行。
+
+**新立 #281（中，open，既有面 A/B 定案非近期批次引入）**：exception_churn 抛出值
+跨模式滞留——rc/full 双模式 round_live 线性增长至 ~96 万对象（rc 362MB / full
+448MB / ASan 慢跑 11.1GB FAIL_BUDGET），FULL 裁定 Ambiguous 岛「下轮重裁」77 轮
+零收敛（`[SWEEPKEEP] holder island rooted outside the mark roots` 成片）；mem_suite
+该 case 的 PASS 为判据短 span 盲区（release 1.28s < 2s 跳过 slope 判定）——11-08
+"独立复跑 29/29 PASS" 实为盲区 PASS。A/B（HEAD vs `b85af814`）轨迹逐点一致
+（±0.8%）定案非近期批次引入，引入边界 ≤ 11-08 门禁树，精确 bisect 移交红方。
+详见 `issue_281_exception_churn_thrown_value_retention_20261111.md`。
+
+**过程发现（判据/基建）**：
+
+- `build.sh -i` 不翻转 CMakeCache 的 ENABLE_ASAN——从 ASan 构建恢复 release 必须
+  全量 `bash build.sh`；本轮 `-i` 恢复误判曾让聚焦回归与 benchmark 跑在 ASan
+  二进制上（聚焦全绿反而更强；benchmark 已在验证过的 release 二进制上重跑，
+  结论不变）。建议 build.sh 在 `-i` 时检测 flag 与缓存不一致并告警。
+
+**门禁**：聚焦回归 gc,class,parser,lexer,error,lsp,fs,coroutine,exception,functions,
+module,json,os,jit,operators,pty,re + SPEC 双轮（缓存创建/加载）754/754 ×2 +
+GC 轮 57/57 全绿（ASan 二进制下执行——内存安全维度加严）；benchmark release 实测
+正确性全匹配 C、对照 baselines.md 全部持平或更优；mem_suite 18/19（exception_churn
+FAIL_BUDGET = #281 面暴露，已立单；其余全 PASS）；#191 三守卫（rc_child_unref_churn /
+park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
+
+报告：`reviews/blue_audit_report_20261111.md`。

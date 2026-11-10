@@ -1,7 +1,7 @@
 # tofix_issue_277 — fs Windows 共享冲突映射 FileInUseError
 
 - **对应 issue**: `issue_277_fs_windows_sharing_violation_mapping_20261108.md`
-- **状态**: tofix（代码落树；Windows 实机终验待 win-host 会话）
+- **状态**: **resolved（2026-11-11 蓝军验收：POSIX 臂本机终验 + Windows 臂按代码审阅验收，win-host 实机复验随下次平台会话补录）**
 - **修复提交**: `0d5a46cd` fix(fs): map Windows sharing violations to FileInUseError
 - **日期**: 2026-11-08
 
@@ -30,3 +30,21 @@ EACCES，与 ACL 权限拒绝同槽——共享冲突（暂时性占用，close 
 - macOS：守卫 rc=0（POSIX 臂全过）；fs 聚焦回归绿；
 - Windows 臂（FileInUseError 类别 + close 后重试）：代码路径就绪，待 win-host
   实机复验（与 #134/#172/#178/#218 同批平台会话）。
+
+## 蓝军验收（2026-11-11）
+
+- 本机（macOS）：守卫 rc=0（POSIX 臂 rename-over-open 直接成功语义钉住）；
+  fs 聚焦回归 33/33 全绿；
+- 代码审阅（Windows 臂，按 2026-11-07 平台受限单裁定走代码审阅验收）：
+  `PlatformRename` 直捕 GetLastError 恒刷新、`PlatformRemove` 经
+  `_get_doserrno` 于失败路径保留身份；EACCES 分支先查身份——32/33 →
+  `FileInUseError`，其余 EACCES 维持 `PermissionError`，ENOENT/EXDEV 分支
+  不受影响；`FileInUseError` 注册进 `ExceptionHierarchy()`（OSError 子类，
+  `catch e : FileInUseError` 可用）；SPEC §8.3 层次图 + §12.3 两表增补平台行
+  落位；
+- 观察项（不阻塞）：`t_lastFsWin32Error` thread_local 身份跨调用保留，若
+  `_get_doserrno` 单次失败可能读到陈旧身份——建议后续在平台调用入口复位
+  为 0（当前 `PlatformRename` 恒刷新 + `_get_doserrno` 实际恒成功，风险
+  面极窄）；
+- win-host 实机复验遗留：Windows 臂行为断言（FileInUseError 类别 + close
+  后重试成功）待平台会话补录到本单。

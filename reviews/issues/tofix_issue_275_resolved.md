@@ -1,7 +1,7 @@
 # tofix_issue_275 — 类体属性空初始化器静默接受 → 解析期拒绝
 
 - **对应 issue**: `issue_275_class_attr_empty_initializer_silent_20261107.md`
-- **状态**: tofix（修复落树待验收）
+- **状态**: **resolved（2026-11-11 蓝军验收通过）**
 - **修复提交**: `21f1ddc1` fix(parser): reject an empty right-hand side after assignment operators
 - **日期**: 2026-11-08
 
@@ -29,3 +29,16 @@ token（含换行收口形 `x = \n}`）。保留专属下游诊断的形态不�
   四形态诊断不变（`test_malformed_double_assign` 按新消息同步）；
 - eval 路径：`eval("x =")` 抛可捕获 RuntimeError（errorRecovery 消化 fatal）；
 - 聚焦回归六轮全绿（618×3 + 175 + 57 + 57）。
+
+## 蓝军验收（2026-11-11）
+
+- RED 守卫直跑 rc=1 + caret 指阻断 `}`（换行收口形），`.expected` 钉
+  EXIT_CODE=1 一致；
+- 定点探针四形态诊断不回退：`x = (1 + 2`（回退路径定位报告）、`x = 5.`
+  （float 专属消息）、`x = >:int`（typed-read 既有诊断）、`x = = 5`（新消息）
+  逐一实测符合；
+- 换行续行合法保持：`a = [1,2]` 跨行 RHS 正常解析；
+- `lastRecoveryStop_` 去重审读：fatal 诊断已在 sink、同 token 不二次上报，
+  新 token 诊断不受抑制；
+- 聚焦回归（parser 26×2 + lexer 40×2 + error 67×2 + class 54×2 等双轮缓存
+  创建/加载）全绿，无既有诊断形态回归。

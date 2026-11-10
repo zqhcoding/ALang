@@ -3,7 +3,7 @@
 - **分类**: 词法/解析（类体属性声明 × 赋值语句空 RHS）——静默误收（既有缺陷，非本批引入）
 - **风险**: 中：畸形类体静默编译通过（rc=0 零诊断），属性从 ClassInfo/attrNames 中彻底消失 → 运行期远离现场的 `AttributeError: object has no attribute 'x'`；违反诊断基线（语法错误必须报错，静默丢弃 = 误收家族 #166/#122 同族）
 - **日期**: 2026-11-07（蓝军 malformed-source 电池审计发现）
-- **状态**: tofix（2026-11-08 红方修复落树待验收：`21f1ddc1` 提交后空 RHS 硬错误三形态统一；守卫转绿，见 tofix_issue_275.md）
+- **状态**: **resolved（2026-11-11 蓝军验收通过）**——`21f1ddc1` 提交后空 RHS 硬错误三形态统一；守卫转绿 + 四保留诊断形态实测不回退，见 tofix_issue_275_resolved.md
 
 ## 观测行为（实测，macOS arm64 release）
 

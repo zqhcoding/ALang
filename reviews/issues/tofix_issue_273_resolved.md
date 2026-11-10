@@ -1,7 +1,7 @@
 # tofix_issue_273 — waitGroup 故障×计数契约定案（选项 1：SPEC 补契约）
 
 - **对应 issue**: `issue_273_wg_fault_counter_leak_wedge_20261107.md`
-- **状态**: tofix（定案落树待验收）
+- **状态**: **resolved（2026-11-11 蓝军验收通过）**
 - **修复提交**: `bcb6c90f` docs(spec): pin the waitGroup fault-counter contract
 - **日期**: 2026-11-08
 
@@ -29,3 +29,12 @@ quiescent watchdog 上报）；配对 add/done 需 try/finally 或对 wait() 传
 
 - SPEC waitgroup 测试 rc=0（新增段落全过）；
 - test_co_wg_fault_counter_pin.al rc=0（超时形态可中断/故障可观察/人工归零）。
+
+## 蓝军验收（2026-11-11）
+
+- SPEC 钉测直跑 rc=0：新增故障-计数器序列（句柄观察故障 → 泄漏计数仅超时
+  形态可中断 → 人工 done() 归零可再 wait）全过；既有钉测
+  test_co_wg_fault_counter_pin.al rc=0；
+- SPEC §14.10 增补条目审读：指向 §13.6/§18.1.5/§18.3 的交叉引用齐备，
+  选项 3（自动释放）否决论证与单内一致；
+- 聚焦回归 coroutine 类目全绿。

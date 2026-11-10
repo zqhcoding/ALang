@@ -11,7 +11,7 @@ use-after-free / freelist 野链。下游 FreeAccess 已压到"进入操作数�
 2026-10-16（首次捕获）/ 2026-10-17（二次、三次捕获定案）
 
 ## Status
-tofix（统一释放重落已收口，终验待下游）——别名契约审计已完成并按结论落地：
+resolved（2026-10-27 蓝军终验通过：mem_suite 29/29 双平台门禁 key_member FAIL→PASS；tofix 档案 2026-10-28 已 rename _resolved——本状态行与台账行状态头 2026-11-11 蓝军审计对齐补录）——别名契约审计已完成并按结论落地：
 `6b6d2638` rc 销毁路径统一 GcUnref 全部 GC 子节点（callable 槽的定义模块弱边跳过，
 moduleCache_ 根基不受偷取）；`f2987f88` CreateIterator 对全部容器种类 pin、每个
 iterator teardown 释放（所有权契约反转，非 owning back-ref 时代结束）；调度器队列

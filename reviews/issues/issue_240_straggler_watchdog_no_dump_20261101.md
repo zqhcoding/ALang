@@ -3,7 +3,7 @@
 - **分类**: 运行时（GC safepoint barrier straggler × watchdog 升级判定）——诊断面失效（非用户代码正确性）
 - **风险**: 中：依赖 watchdog 转取证的排障路径在静机/子进程 churn 场景拿不到 dump；#198 的三守卫本身全绿，失效面是「该 abort 的场景不 abort」
 - **日期**: 2026-11-01
-- **状态**: open（2026-11-08 红方静机复验不复现：守卫 3/3 PASS + 子进程独立复跑 rc=134 落地 "GC safepoint barrier straggler: quorum 3/4" dump——11-01 观察被 11-01..11-08 之间的批次消除（嫌疑面 #214 per-executor 抢占通道 / watchdog 升级判定批次），待蓝军复核转 resolved；立案时未落盘文件，2026-11-07 蓝军审计补建本单）
+- **状态**: **resolved（2026-11-11 蓝军复核通过）**——红方 2026-11-08 静机复验证据（守卫 3/3 PASS + 子进程独立复跑 rc=134 落地 "GC safepoint barrier straggler: quorum 3/4" dump，诊断契约恢复）经蓝军独立复验确认：2026-11-11 HEAD `29e9586e` 守卫 3/3 PASS ×2 会话，11-01 观察被 11-01..11-08 之间的批次消除（嫌疑面 #214 per-executor 抢占通道 / watchdog 升级判定批次）；立案时未落盘文件，2026-11-07 蓝军审计补建本单）
 
 ## 观测行为（实测）
 

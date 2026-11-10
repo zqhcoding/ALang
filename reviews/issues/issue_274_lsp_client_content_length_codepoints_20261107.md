@@ -3,7 +3,7 @@
 - **分类**: 测试资产缺陷 + 覆盖缺口（非解释器/服务端缺陷——服务端经字节级探针验证正确）
 - **风险**: 低-中（测试基建）：任何含非 ASCII 字符的载荷（CJK 注释/字符串——中文代码库常态）经助手发送即 `als: protocol error: invalid JSON near: …`；套件全部用例为 ASCII，服务端多字节路径零覆盖
 - **日期**: 2026-11-07（蓝军 LSP 边界探针发现）
-- **状态**: tofix（2026-11-08 红方接线完成：`671645e5` 助手 byteLen 计长 + CJK 守卫迁回 req/notify 通道，见 tofix_issue_274.md）
+- **状态**: **resolved（2026-11-11 蓝军验收通过）**——`671645e5` 助手 byteLen 计长 + CJK 守卫迁回 req/notify 通道直跑 rc=0，见 tofix_issue_274_resolved.md
 
 ## 观测行为（实测，macOS arm64 release）
 
