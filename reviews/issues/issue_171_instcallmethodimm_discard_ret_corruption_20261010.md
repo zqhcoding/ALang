@@ -165,12 +165,12 @@ ut_app 套件（多协程：channelSelect 输入协程 × 定时器 × 帧循环
 ```
 
    `<:` 移除后崩溃消失、回到形态 1——打印只是把静默损坏放大为可见崩溃，
-   非触发源。附件：`issue_171_utapp_slabpop_crash_capture_20261013.txt`。
+   非触发源。决策性行已内联于本票据；原始捕获文件不入库。
 
 **事实复现**（ATUI 工作树含 overlay 守卫 WIP 时）：
 
 ```bash
-cd ~/repo/atui
+cd <ATUI checkout>
 AL_MODULE_PATH=native/lib output/bin/al tests/ut/ut_app.al
 # → UT-APP-021 处 TypeError（形态 1）；守卫内加一条 <: 即 SIGSEGV（形态 2）
 ```

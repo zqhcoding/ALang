@@ -78,7 +78,7 @@ app.screen` 在闭包之后）嵌入 ATUI 下游的大编译单元（ut_app 套�
 ## 复现命令
 
 ```bash
-cd ~/repo/alang
+cd <alang checkout>
 AL_MODULE_PATH=native/lib output/bin/al tests/functions/test_closure_late_upvalue_read_compile_error.al
 # → 编译期 NameError: not defined symbol: 'sc'（负例 pin，含 .expected）
 ```

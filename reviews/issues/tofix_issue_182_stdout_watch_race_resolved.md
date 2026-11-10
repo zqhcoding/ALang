@@ -7,7 +7,7 @@
 
 ## 现象（实测）
 
-下游 FreeAccess（TUI 应用，`main.al`）在 `~/repo/freeaccess` 下运行
+下游 FreeAccess（TUI 应用，`main.al`）在 `<FreeAccess checkout>` 下运行
 `output/bin/al main.al`（ASan 构建，HEAD f3e30bc2→dd455899 区间），两次独立会话
 随机永久冻结，应用无响应，进程 99%+ CPU：
 

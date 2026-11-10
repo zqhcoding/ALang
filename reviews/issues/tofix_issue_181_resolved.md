@@ -8,7 +8,7 @@ PushForwardLocalNames 越界写（下游 menubar UT 复现）
 
 ## 现象（实测）
 
-下游仓库 FreeAccess（~/repo/freeaccess）合入一批提交后，`tests/ut/ut_menubar.al`
+下游仓库 FreeAccess（<FreeAccess checkout>）合入一批提交后，`tests/ut/ut_menubar.al`
 编译即 SIGSEGV，进程 139 退出。同二进制对该文件的 16 函数裁剪变体编译通过，
 完整 17 函数变体必崩；函数顺序敏感。
 
@@ -49,8 +49,8 @@ AST 形态单独可控）。
 ## 复现命令
 
 ```
-cd ~/repo/freeaccess
-AL_MODULE_PATH=~/repo/atui/native/lib ~/repo/alang/output/bin/al tests/ut/ut_menubar.al
+cd <FreeAccess checkout>
+AL_MODULE_PATH=<ATUI checkout>/native/lib <alang checkout>/output/bin/al tests/ut/ut_menubar.al
 # 退出码 139；dump 附件: al_crash_20261013T065944Z_5680.log（已随票据提交）
 # 对照（16 函数裁剪变体，通过）:
 sed -n '1,35p;125,145p;179,213p;214,237p;285,319p;320,345p' \
@@ -58,7 +58,7 @@ sed -n '1,35p;125,145p;179,213p;214,237p;285,319p;320,345p' \
 ```
 
 更细的消去矩阵生成脚本与中间产物见下游会话记录；关键对照:
-`git -C ~/repo/freeaccess show e94f2bd:tests/ut/ut_menubar.al`（旧版同文件
+`git -C <FreeAccess checkout> show e94f2bd:tests/ut/ut_menubar.al`（旧版同文件
 在同二进制下编译通过，旧版不含 FA-MB-020 闭包块与新增断言）。
 
 ## 影响面

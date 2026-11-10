@@ -70,7 +70,7 @@ buffers instead of scanning the deferred-free list"），部署二进制当日 0
 复现面：ATUI 仓库**干净树**（工作区改动全部 stash 后复跑，与下游改动无关）。
 
 ```sh
-timeout 180 ~/repo/alang/output/bin/al tests/ut/ut_event.al   # exit 124（挂起）
+timeout 180 <alang checkout>/output/bin/al tests/ut/ut_event.al   # exit 124（挂起）
 bash tests/run.sh                                             # 同测试 watchdog abort（SIGABRT）
 ```
 

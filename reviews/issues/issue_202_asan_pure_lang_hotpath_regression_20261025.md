@@ -37,8 +37,8 @@ run.sh 已为该套件单独给 300s 预算（注释：ASAN forensics 使 event 
 ## 复现命令
 
 ```
-cd ~/repo/atui
-AL_MODULE_PATH=../atui/native/lib timeout 310 ~/repo/alang/output/bin/al \
+cd <ATUI checkout>
+AL_MODULE_PATH=<ATUI checkout>/native/lib timeout 310 <alang checkout>/output/bin/al \
   tests/ut/ut_event.al        # 300s 预算内不完成（上游注释预期 ~220s）
 # 微标本：64KB ~3.5s、1MB >120s（Feed 分片 64KB，纯 ASCII 文本）
 ```

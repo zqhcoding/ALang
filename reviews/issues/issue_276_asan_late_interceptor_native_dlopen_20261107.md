@@ -24,7 +24,7 @@
 ```
 ==<pid>==ERROR: Interceptors are not working. This may be because
 AddressSanitizer is loaded too late (e.g. via dlopen). Please launch the executable with:
-DYLD_INSERT_LIBRARIES=/Users/zqh/repo/alang/output/lib/libclang_rt.asan_osx_dynamic.dylib
+DYLD_INSERT_LIBRARIES=<alang checkout>/output/lib/libclang_rt.asan_osx_dynamic.dylib
 "interceptors not installed" && 0
 [CRASH] ========== TERMINATE ==========
 [CRASH] why: SIGABRT

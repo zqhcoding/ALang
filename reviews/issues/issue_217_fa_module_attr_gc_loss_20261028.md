@@ -31,9 +31,9 @@
 复现命令（下游仓库，部署版 al + ASAN 构建）：
 
 ```bash
-cd ~/repo/freeaccess && rm -rf tests/ut/.alc .alc fa/.alc
+cd <FreeAccess checkout> && rm -rf tests/ut/.alc .alc fa/.alc
 AL_MEM_DEBUG=0 AL_MODULE_PATH=$HOME/repo/atui/native/lib \
-  ~/repo/alang/output/bin/al tests/ut/ut_findstrip.al
+  <alang checkout>/output/bin/al tests/ut/ut_findstrip.al
 # → editor.al:299 AttributeError；连续 6 轮稳定复现
 ```
 
