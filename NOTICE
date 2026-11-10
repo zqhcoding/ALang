@@ -1,0 +1,28 @@
+ALang — programming language, intermediate representation and runtime
+
+Copyright 2024 ZQH. Licensed under the Apache License, Version 2.0.
+
+This product includes software developed as part of the ALang project.
+The full license text is available in the LICENSE file; third-party
+component licensing is inventoried in LICENSES/THIRD-PARTY.md.
+
+Third-party source is staged at build time from pinned upstream releases
+and is not committed to this repository. Compiled or bundled third-party
+components redistributed with the build output carry their license texts
+under LICENSES/:
+
+  - PCRE2 (BSD-3-Clause): compiled into the regular-expression module.
+  - cJSON (MIT): compiled into the JSON module.
+  - pybind11 (BSD-3-Clause): compiled into the optional Python extension.
+  - libhv (BSD-3-Clause): shared library bundled for the HTTP module.
+  - OpenSSL 3.x (Apache-2.0): shared libraries bundled for libhv; the
+    Apache-2.0 text is the project LICENSE file.
+  - Unicode Character Database (Unicode License v3): character-class
+    tables generated into the common library.
+
+Runtime and platform dependencies used through standard system interfaces
+(not redistributed; each is governed by its own system-wide terms):
+
+  - POSIX termios / pty and the Windows console APIs for terminal control.
+  - Apple CoreServices, Linux inotify and the Win32 API for file watching.
+  - The Python runtime hosting the optional Python extension.
