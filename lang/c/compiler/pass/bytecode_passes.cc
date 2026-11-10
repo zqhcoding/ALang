@@ -106,45 +106,64 @@ static void RemapInstructionTargets(std::vector<InstCall> *insts, const std::vec
   }
 }
 
-// Returns true when any instruction branches to `index`. Return-fusion passes
-// consume the ReturnVal instruction, and the boundary remap then retargets a
-// jump that pointed at that ReturnVal onto the fused load-and-return - which
-// would silently execute the skipped path (e.g. the end-of-true-branch Jump of
-// a ternary in return position would fall into the false branch's load).
-// Fusion candidates whose ReturnVal is a branch target must be skipped.
-static bool IsBranchTarget(const std::vector<InstCall> &insts, size_t index) {
+// Branch-target bitmap over the instruction stream: one entry per instruction
+// index plus one past-the-end slot. A set bit means some control-flow
+// instruction can transfer execution to that index.
+//
+// Fusion passes consume instruction windows and replace them with one fused
+// instruction whose runtime behavior assumes the window always executes as a
+// straight-line unit. When control can ENTER the window at a consumed index
+// (a branch target inside the window), that assumption breaks: the arrival
+// stack shape differs from the one the fused instruction expects. The
+// ternary-join family is the proven shape: `36 - (c ? 2 : 3)` compiles to
+// `LoadConst 36; LoadLocal c; JumpFalse L; LoadConst 2; Jump E; L: LoadConst 3;
+// E: BinarySub`, and fusing `LoadConst 3 + BinarySub` makes the true-branch
+// arrival (at E, with 2 on top) compute `2 - 3` instead of `36 - 2` while
+// leaving the left operand stranded on the stack.
+//
+// A consumed index only needs a guard when the fused form is NOT re-entrant
+// equivalent at that index. Re-entry at a window's START is usually equivalent
+// (the fused instruction recomputes the whole window's effect); re-entry at
+// later indices usually is not. Each guarded pass below documents which of
+// its consumed indices it checks and why.
+//
+// Inst_TryEnter's catch handler entry (high 32 bits of the packed offset) is a
+// branch target too: exception dispatch lands there directly.
+static std::vector<char> CollectBranchTargets(const std::vector<InstCall> &insts) {
+  std::vector<char> targets(insts.size() + 1, 0);
+  auto mark = [&](ssize_t target) {
+    if (target >= 0 && static_cast<size_t>(target) <= insts.size()) {
+      targets[static_cast<size_t>(target)] = 1;
+    }
+  };
   for (const auto &inst : insts) {
     switch (inst.inst) {
       case Inst_Jump:
       case Inst_JumpTrue:
       case Inst_JumpFalse:
       case Inst_ForInAdvance: {
-        if (inst.offset >= 0 && static_cast<size_t>(inst.offset) == index) {
-          return true;
-        }
+        mark(inst.offset);
         break;
       }
       case Inst_CompareJumpTrue:
       case Inst_CompareJumpFalse: {
-        const auto target = static_cast<ssize_t>(static_cast<uint64_t>(inst.offset) & 0xFFFFFFFFULL);
-        if (target >= 0 && static_cast<size_t>(target) == index) {
-          return true;
-        }
+        mark(static_cast<ssize_t>(static_cast<uint64_t>(inst.offset) & 0xFFFFFFFFULL));
         break;
       }
       case Inst_CompareLocalConstJumpFalse:
       case Inst_CompareLocalLocalJumpFalse: {
-        const auto target = static_cast<ssize_t>(static_cast<uint64_t>(inst.offset) & 0xFFFFFFULL);
-        if (target >= 0 && static_cast<size_t>(target) == index) {
-          return true;
-        }
+        mark(static_cast<ssize_t>(static_cast<uint64_t>(inst.offset) & 0xFFFFFFULL));
+        break;
+      }
+      case Inst_TryEnter: {
+        mark(static_cast<ssize_t>(static_cast<uint64_t>(inst.offset) >> 32));
         break;
       }
       default:
         break;
     }
   }
-  return false;
+  return targets;
 }
 
 // IncLocalFusionPass
@@ -158,11 +177,19 @@ static bool IsBranchTarget(const std::vector<InstCall> &insts, size_t index) {
 // Effect: Eliminates 2 stack ops (push local, push const) + 1 BinaryAdd + 1
 // StoreLocal -> single in-place increment. IncLocalInt/Float are inlined via
 // do_hot fast path in RunCoroSlice (no function-call dispatch).
+//
+// Branch-target discipline: the non-start consumed indices (i+1..i+3) are
+// guarded. The window start stays unguarded on purpose: a loop back-edge
+// re-enters exactly at the LoadLocal, and the fused in-place increment is
+// re-entrant equivalent there (local[a] += const either way). Re-entry at the
+// LoadConst/BinaryAdd/StoreLocal would either have been stack-misaligned in
+// the original stream or would re-run a suffix with different semantics.
 PassResult IncLocalFusionPass::RunOnCode(PassContext *context, size_t codeIndex, Code *code) {
   (void)context;
   (void)codeIndex;
   bool changed = false;
   auto &insts = code->insts;
+  const auto branchTargets = CollectBranchTargets(insts);
   std::vector<size_t> boundaryMap(insts.size() + 1, 0);
   std::vector<InstCall> rewritten;
   rewritten.reserve(insts.size());
@@ -170,7 +197,8 @@ PassResult IncLocalFusionPass::RunOnCode(PassContext *context, size_t codeIndex,
     const auto newStart = rewritten.size();
     if (i + 3 < insts.size() && insts[i].inst == Inst_LoadLocal && insts[i + 1].inst == Inst_LoadConst &&
         insts[i + 2].inst == Inst_BinaryAdd && insts[i + 3].inst == Inst_StoreLocal &&
-        insts[i].offset == insts[i + 3].offset && insts[i].offset <= 0xFFFF && insts[i + 1].offset <= 0xFFFF) {
+        insts[i].offset == insts[i + 3].offset && insts[i].offset <= 0xFFFF && insts[i + 1].offset <= 0xFFFF &&
+        !branchTargets[i + 1] && !branchTargets[i + 2] && !branchTargets[i + 3]) {
       const auto localIndex = insts[i].offset;
       const auto constIndex = insts[i + 1].offset;
       Inst fusedInst = Inst_IncLocal;
@@ -215,17 +243,29 @@ PassResult IncLocalFusionPass::RunOnCode(PassContext *context, size_t codeIndex,
 // const from pool and operates on stack-top. Must run AFTER IncLocalFusion
 // and ArithAugLocalFusion so those 4-inst patterns (which include LoadConst)
 // get priority.
+//
+// Branch-target discipline: only the binary-op index (i+1) is guarded, and
+// that guard is the ternary-join miscompile fix. Re-entry at the window start
+// (the LoadConst) is re-entrant equivalent: the original pair pushes the const
+// then pops two and pushes `below OP const`; the fused instruction pops the
+// arrived-at top and pushes `top OP const` - identical results. Re-entry at
+// the binary-op index is NOT: the original pops `below OP arrived-at-top`,
+// while the fused form computes `arrived-at-top OP const` and strands the left
+// operand on the stack. `36 - (c ? 2 : 3)` is the proven shape (the true
+// branch's Jump targets the BinarySub).
 PassResult BinaryConstFusionPass::RunOnCode(PassContext *context, size_t codeIndex, Code *code) {
   (void)context;
   (void)codeIndex;
   bool changed = false;
   auto &insts = code->insts;
+  const auto branchTargets = CollectBranchTargets(insts);
   std::vector<size_t> boundaryMap(insts.size() + 1, 0);
   std::vector<InstCall> rewritten;
   rewritten.reserve(insts.size());
   for (size_t i = 0; i < insts.size();) {
     const auto newStart = rewritten.size();
-    if (i + 1 < insts.size() && insts[i].inst == Inst_LoadConst && IsBinaryArithmeticInst(insts[i + 1].inst)) {
+    if (i + 1 < insts.size() && insts[i].inst == Inst_LoadConst && IsBinaryArithmeticInst(insts[i + 1].inst) &&
+        !branchTargets[i + 1]) {
       auto fused = insts[i + 1];
       fused.inst = BinaryConstInstFor(insts[i + 1].inst);
       fused.offset = insts[i].offset;
@@ -262,11 +302,20 @@ PassResult BinaryConstFusionPass::RunOnCode(PassContext *context, size_t codeInd
 // form gets priority. Must run AFTER CompareLocalLocalFusionPass so that
 // LoadLocal+LoadLocal+Compare+JumpFalse is fused to the more specific
 // CompareLocalLocalJumpFalse first.
+//
+// Branch-target discipline: Pattern 1 guards the non-start consumed indices
+// (i+1..i+3), matching the 4-inst arithmetic windows - a re-entry into the
+// middle of the window would either have been stack-misaligned in the original
+// stream (LoadConst) or re-run a suffix the fused form recomputes anyway.
+// The window start stays unguarded: loop conditions re-evaluate exactly there.
+// Pattern 2 (Compare + Jump) needs no guard: the fused form re-computes the
+// pure compare before jumping, which is equivalent at both consumed indices.
 PassResult CompareJumpFusionPass::RunOnCode(PassContext *context, size_t codeIndex, Code *code) {
   (void)context;
   (void)codeIndex;
   bool changed = false;
   auto &insts = code->insts;
+  const auto branchTargets = CollectBranchTargets(insts);
   std::vector<size_t> boundaryMap(insts.size() + 1, 0);
   std::vector<InstCall> rewritten;
   rewritten.reserve(insts.size());
@@ -274,7 +323,8 @@ PassResult CompareJumpFusionPass::RunOnCode(PassContext *context, size_t codeInd
     const auto newStart = rewritten.size();
     if (i + 3 < insts.size() && insts[i].inst == Inst_LoadLocal && insts[i + 1].inst == Inst_LoadConst &&
         insts[i + 2].inst == Inst_Compare && insts[i + 3].inst == Inst_JumpFalse && insts[i].offset <= 0xFFFF &&
-        insts[i + 1].offset <= 0xFFFF && insts[i + 3].offset <= 0xFFFFFF) {
+        insts[i + 1].offset <= 0xFFFF && insts[i + 3].offset <= 0xFFFFFF && !branchTargets[i + 1] &&
+        !branchTargets[i + 2] && !branchTargets[i + 3]) {
       auto fused = insts[i + 3];
       fused.inst = Inst_CompareLocalConstJumpFalse;
       fused.offset =
@@ -320,18 +370,26 @@ PassResult CompareJumpFusionPass::RunOnCode(PassContext *context, size_t codeInd
 //
 // Effect: Fuses the value-producing instruction with return, eliminating one
 // dispatch cycle. LoadLocalReturn is inlined via do_hot fast path.
+//
+// Branch-target discipline: the ReturnVal (window end, index i+1) is guarded.
+// The window start stays unguarded: a jump landing on the LoadLocal/BinaryAdd
+// re-executes the value production either way. Re-entry at the ReturnVal with
+// the fusion applied would rerun the value production instead of returning the
+// arrived-at value - e.g. the end-of-true-branch Jump of a ternary in return
+// position would fall into the false branch's load.
 PassResult ReturnFusionPass::RunOnCode(PassContext *context, size_t codeIndex, Code *code) {
   (void)context;
   (void)codeIndex;
   bool changed = false;
   auto &insts = code->insts;
+  const auto branchTargets = CollectBranchTargets(insts);
   std::vector<size_t> boundaryMap(insts.size() + 1, 0);
   std::vector<InstCall> rewritten;
   rewritten.reserve(insts.size());
   for (size_t i = 0; i < insts.size();) {
     const auto newStart = rewritten.size();
     if (i + 1 < insts.size() && insts[i + 1].inst == Inst_ReturnVal && insts[i + 1].offset == 0 &&
-        !IsBranchTarget(insts, i + 1)) {
+        !branchTargets[i + 1]) {
       if (insts[i].inst == Inst_LoadLocal) {
         auto fused = insts[i + 1];
         fused.inst = Inst_LoadLocalReturn;
@@ -386,11 +444,17 @@ namespace pass {
 // Note: Type-generic (works for int and float). Type-specialized variants
 // (IncLocalInt, DecLocalInt, etc.) are handled by IncLocalFusionPass and
 // ArithAugLocalFusionPass for the const-operand case.
+//
+// Branch-target discipline: same as IncLocalFusionPass - the non-start
+// consumed indices (i+1..i+3) are guarded, the window start stays open for
+// loop back-edges (re-entry at the LoadLocal recomputes `a = a OP b` either
+// way).
 PassResult ArithLocalFusionPass::RunOnCode(PassContext *context, size_t codeIndex, Code *code) {
   (void)context;
   (void)codeIndex;
   bool changed = false;
   auto &insts = code->insts;
+  const auto branchTargets = CollectBranchTargets(insts);
   std::vector<size_t> boundaryMap(insts.size() + 1, 0);
   std::vector<InstCall> rewritten;
   rewritten.reserve(insts.size());
@@ -399,7 +463,8 @@ PassResult ArithLocalFusionPass::RunOnCode(PassContext *context, size_t codeInde
     // Pattern: LoadLocal a + LoadLocal b + Binary{Add,Sub,Mul,Div} + StoreLocal a
     if (i + 3 < insts.size() && insts[i].inst == Inst_LoadLocal && insts[i + 1].inst == Inst_LoadLocal &&
         IsBinaryArithmeticInst(insts[i + 2].inst) && insts[i + 3].inst == Inst_StoreLocal &&
-        insts[i].offset == insts[i + 3].offset && insts[i].offset <= 0xFFFF && insts[i + 1].offset <= 0xFFFF) {
+        insts[i].offset == insts[i + 3].offset && insts[i].offset <= 0xFFFF && insts[i + 1].offset <= 0xFFFF &&
+        !branchTargets[i + 1] && !branchTargets[i + 2] && !branchTargets[i + 3]) {
       Inst fusedInst;
       switch (insts[i + 2].inst) {
         case Inst_BinaryAdd:
@@ -454,11 +519,15 @@ PassResult ArithLocalFusionPass::RunOnCode(PassContext *context, size_t codeInde
 // Effect: Type-specialized self-update with const operand. Must run BEFORE
 // BinaryConstFusionPass, which would otherwise consume LoadConst+Binary{Sub,
 // Mul,Div} and destroy the 4-inst pattern.
+//
+// Branch-target discipline: same as IncLocalFusionPass - non-start consumed
+// indices (i+1..i+3) guarded, window start open for loop back-edges.
 PassResult ArithAugLocalFusionPass::RunOnCode(PassContext *context, size_t codeIndex, Code *code) {
   (void)context;
   (void)codeIndex;
   bool changed = false;
   auto &insts = code->insts;
+  const auto branchTargets = CollectBranchTargets(insts);
   std::vector<size_t> boundaryMap(insts.size() + 1, 0);
   std::vector<InstCall> rewritten;
   rewritten.reserve(insts.size());
@@ -468,7 +537,7 @@ PassResult ArithAugLocalFusionPass::RunOnCode(PassContext *context, size_t codeI
     if (i + 3 < insts.size() && insts[i].inst == Inst_LoadLocal && insts[i + 1].inst == Inst_LoadConst &&
         IsBinaryArithmeticInst(insts[i + 2].inst) && insts[i + 2].inst != Inst_BinaryAdd &&
         insts[i + 3].inst == Inst_StoreLocal && insts[i].offset == insts[i + 3].offset && insts[i].offset <= 0xFFFF &&
-        insts[i + 1].offset <= 0xFFFF) {
+        insts[i + 1].offset <= 0xFFFF && !branchTargets[i + 1] && !branchTargets[i + 2] && !branchTargets[i + 3]) {
       const auto localIndex = insts[i].offset;
       const auto constIndex = insts[i + 1].offset;
       bool varIsInt =
@@ -538,11 +607,16 @@ PassResult ArithAugLocalFusionPass::RunOnCode(PassContext *context, size_t codeI
 // Must run BEFORE CompareJumpFusionPass, whose fallback pattern
 // (Compare + JumpFalse) would otherwise consume the Compare+JumpFalse suffix
 // and destroy this 4-inst pattern.
+//
+// Branch-target discipline: same as CompareJumpFusionPass Pattern 1 - the
+// non-start consumed indices (i+1..i+3) are guarded, the window start stays
+// open for loop-condition re-entry.
 PassResult CompareLocalLocalFusionPass::RunOnCode(PassContext *context, size_t codeIndex, Code *code) {
   (void)context;
   (void)codeIndex;
   bool changed = false;
   auto &insts = code->insts;
+  const auto branchTargets = CollectBranchTargets(insts);
   std::vector<size_t> boundaryMap(insts.size() + 1, 0);
   std::vector<InstCall> rewritten;
   rewritten.reserve(insts.size());
@@ -550,7 +624,8 @@ PassResult CompareLocalLocalFusionPass::RunOnCode(PassContext *context, size_t c
     const auto newStart = rewritten.size();
     if (i + 3 < insts.size() && insts[i].inst == Inst_LoadLocal && insts[i + 1].inst == Inst_LoadLocal &&
         insts[i + 2].inst == Inst_Compare && insts[i + 3].inst == Inst_JumpFalse && insts[i].offset <= 0xFFFF &&
-        insts[i + 1].offset <= 0xFFFF && insts[i + 3].offset <= 0xFFFFFF) {
+        insts[i + 1].offset <= 0xFFFF && insts[i + 3].offset <= 0xFFFFFF && !branchTargets[i + 1] &&
+        !branchTargets[i + 2] && !branchTargets[i + 3]) {
       auto fused = insts[i + 3];
       fused.inst = Inst_CompareLocalLocalJumpFalse;
       fused.offset =
@@ -581,16 +656,22 @@ PassResult CompareLocalLocalFusionPass::RunOnCode(PassContext *context, size_t c
 // Offset: argc
 // Effect: Reuses current call frame instead of pushing a new one, turning
 // recursion into iteration. Eliminates frame allocation + ReturnVal dispatch.
+//
+// Branch-target discipline: the ReturnVal (window end, index i+1) is guarded -
+// re-entry there must return the arrived-at value, while the fused form would
+// re-invoke the self call.
 PassResult TailCallOptimizationPass::RunOnCode(PassContext *context, size_t codeIndex, Code *code) {
   (void)context;
   bool changed = false;
   auto &insts = code->insts;
+  const auto branchTargets = CollectBranchTargets(insts);
   std::vector<size_t> boundaryMap(insts.size() + 1, 0);
   std::vector<InstCall> rewritten;
   rewritten.reserve(insts.size());
   for (size_t i = 0; i < insts.size();) {
     const auto newStart = rewritten.size();
-    if (i + 1 < insts.size() && insts[i].inst == Inst_CallDirect && insts[i + 1].inst == Inst_ReturnVal) {
+    if (i + 1 < insts.size() && insts[i].inst == Inst_CallDirect && insts[i + 1].inst == Inst_ReturnVal &&
+        !branchTargets[i + 1]) {
       const auto packed = static_cast<uint64_t>(insts[i].offset);
       const auto targetCodeIndex = static_cast<size_t>(packed >> 32);
       if (targetCodeIndex == codeIndex) {
@@ -1069,11 +1150,17 @@ PassResult CallMethodImmFusionPass::RunOnCode(PassContext *context, size_t codeI
 // Effect: Reads object from LocalVars directly and loads flat attr, eliminating
 // 1 stack push (with GcRef) + 1 dispatch cycle. Requires AttrImmFusionPass to
 // have already converted LoadAttr -> LoadAttrImm.
+//
+// Branch-target discipline: the LoadAttrImm (window end, index i+1) is
+// guarded - re-entry there would have been stack-misaligned in the original
+// stream (the object push was skipped), and the fused form re-runs the load
+// from the local instead.
 PassResult LoadLocalAttrImmFusionPass::RunOnCode(PassContext *context, size_t codeIndex, Code *code) {
   (void)context;
   (void)codeIndex;
   bool changed = false;
   auto &insts = code->insts;
+  const auto branchTargets = CollectBranchTargets(insts);
   std::vector<size_t> boundaryMap(insts.size() + 1, 0);
   std::vector<InstCall> rewritten;
   rewritten.reserve(insts.size());
@@ -1081,7 +1168,8 @@ PassResult LoadLocalAttrImmFusionPass::RunOnCode(PassContext *context, size_t co
   for (size_t i = 0; i < insts.size(); ++i) {
     const auto newStart = rewritten.size();
 
-    if (i + 1 < insts.size() && insts[i].inst == Inst_LoadLocal && insts[i + 1].inst == Inst_LoadAttrImm) {
+    if (i + 1 < insts.size() && insts[i].inst == Inst_LoadLocal && insts[i + 1].inst == Inst_LoadAttrImm &&
+        !branchTargets[i + 1]) {
       auto localOffset = static_cast<size_t>(insts[i].offset);
       auto flatIndex = static_cast<size_t>(insts[i + 1].offset);
       if (localOffset <= 0xFFFFFF && flatIndex <= 0xFFFFFF) {
@@ -1265,11 +1353,15 @@ PassResult LoadLocalStoreAttrImmFusionPass::RunOnCode(PassContext *context, size
 // converted LoadAttr -> LoadAttrImm. Must run AFTER ReturnFusionPass (which
 // only matches LoadLocal+ReturnVal and BinaryAdd+ReturnVal, so it won't
 // consume LoadAttrImm+ReturnVal).
+//
+// Branch-target discipline: the ReturnVal (window end, index i+1) is guarded -
+// see ReturnFusionPass.
 PassResult LoadAttrReturnFusionPass::RunOnCode(PassContext *context, size_t codeIndex, Code *code) {
   (void)context;
   (void)codeIndex;
   bool changed = false;
   auto &insts = code->insts;
+  const auto branchTargets = CollectBranchTargets(insts);
   std::vector<size_t> boundaryMap(insts.size() + 1, 0);
   std::vector<InstCall> rewritten;
   rewritten.reserve(insts.size());
@@ -1278,7 +1370,7 @@ PassResult LoadAttrReturnFusionPass::RunOnCode(PassContext *context, size_t code
   std::vector<size_t> fusionPairs;  // indices of LoadAttr/Imm to fuse
 
   for (size_t i = 0; i + 1 < insts.size(); ++i) {
-    if (insts[i].inst == Inst_LoadAttrImm && insts[i + 1].inst == Inst_ReturnVal && !IsBranchTarget(insts, i + 1)) {
+    if (insts[i].inst == Inst_LoadAttrImm && insts[i + 1].inst == Inst_ReturnVal && !branchTargets[i + 1]) {
       fusionPairs.push_back(i);
     }
   }
