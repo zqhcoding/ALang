@@ -499,6 +499,16 @@ struct GcRoundAccounting {
   // check time (non-exclusive; zero both when the island was reclaimed).
   uint64_t islandDropClaimed = 0;
   uint64_t islandDropRcMismatch = 0;
+  // Cumulative newborn-prune abandonments: objects still carrying their
+  // birth pin at prune time with rc==1 (pin unit only, no holder took a
+  // first reference). The prune keeps the unit outstanding by design -
+  // native handout windows may borrow the object without a refcount edge -
+  // so these stay allocated until teardown. A nonzero cumulative count on
+  // a pure-allocation churn workload (no exceptions, no native handouts)
+  // means the abandon path fires on a non-exception shape, and the
+  // "bounded and rare" premise behind the leak-until-teardown verdict no
+  // longer holds for that shape.
+  uint64_t abandonedNewborns = 0;
   // Snapshot entries naming an address already visited this round (the
   // per-entry pin subtraction then applies twice to one node).
   uint64_t islandDupEntries = 0;

@@ -553,6 +553,7 @@ void GcCollector::PruneNewborns() {
   for (GcHeader *h : releasePins) {
     GcUnref(h);
   }
+  roundAcc_.abandonedNewborns = abandonedNewborns_.load(std::memory_order_relaxed);
   newbornPending_.store(0, std::memory_order_relaxed);
 }
 

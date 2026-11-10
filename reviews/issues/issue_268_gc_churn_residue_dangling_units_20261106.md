@@ -88,3 +88,45 @@ print("PROBE DONE\n")
 `vector<Slot>` 增长拷贝与退役缓冲的配对。下一步：最小复现上开 `AL_REF_REC=1` 全环
 回放 + `AL_RC_FREE_HELD=1` 对幸存者跑 `ScanExecFramesForPtr`，把"最后一次 +1"的
 调用者链与"永不 -1"的结构对上。
+
+## 2026-11-10 红方取证轮（release 构建，macOS arm64，HEAD c89f01e9）
+
+### 观测更新：单内 ~5%/churn 的单调泄漏签名已消失
+
+同型探针（60×3000 键值双串 dict ×4 轮 + 排空窗）实测：
+
+- rc/cycle 谷值 22k-51k，落在本单 11-06 记载的 full 基线带（26.9k-51k）内/贴边；
+  8 轮加倍 churn（480 dict）谷值不爬升（峰值 45.5k，末段回落）——按单内 ~5%/轮
+  速率模型 8 轮应 +144k，实测为零增长。11-06..11-08 落地的 GC 批次（premature-free
+  通道闭合族）已消除本单的主要量。
+- List-append 受害者形态（单内 lastRef 站点 InstIncLocal 操作数栈增长拷贝）单独
+  复测：300×500 追加 ×8 轮，末态 live=651（基线=5）——该形态干净。
+- 纯字符串 churn（无容器）末态 live=7——串构建/释放路径干净。
+
+### 残余面刻画：有界的整 dict 滞留（非增长型）
+
+dict-churn 形态在 rc/cycle 下恒有 ~5-30 只**整只废弃 dict 包装**（rc>0 + 其全部
+键值串）滞留到进程退出；规模随 churn 体积恒定（120 dict 形态 ~30 只、240-480
+dict 形态 ~5-8 只），30s 排空窗不收缩。full 取证模式下同批对象 rc==0 被收走
+（claim→EndSweep 正常回收）——与单内「full 扫除即清」一致。
+
+### 已排除面（本轮逐一实测/核对）
+
+- 延迟释放积压（pendingDataReleases_）：条目健康（drain 时全部 rc==1 + pin 旗标、
+  ghost=0、skipPending=0、退出清零）——不是持有者；
+- 弃儿新生儿（prune 的 rc==1 leak-until-teardown 分支）：新增 abandoned 计数接入
+  [GCROUND] 后实测 **abandoned=0**——该分支在本形态零触发（该计数此前无观测面，
+  已随本轮补齐）；
+- temp roots / 候选 pin / candidate 注册表：census 全零；
+- full 模式逐轮 SWEEPDBG 分支账：滞留对象既不进 grace 也不进 verdict 队列——
+  在 full 判定面呈现为 marked/claimed（rc 模式持有者使然，rc 与 mode 无关的
+  计数差由此产生）。
+
+### 下一步（精确化）
+
+release 构建观测面已穷尽。下一会话用 **ASan 构建**（LANG_ASAN_ACTIVE 下
+MemDebug 缺省开）跑同型小探针 + `AL_GC_MODE=full AL_MEM_DEBUG=1
+AL_SWEEPLIVE_ECHO=64 AL_SWEEPLIVE_SCAN=1`：滞留包装对象在 full 判定面若仍呈
+marked，则用根锚点 census 反查持有根面；若呈 grace，SWEEPLIVE-SCAN 直接点名
+持有链（单内 11-06 的 EXTERNAL/malloc 区命中形态可对照）。REFREC 全环回放
+（AL_REF_REC=1）在该构建下可用作幸存者最后 +1 调用者链的裁决。

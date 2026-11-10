@@ -1225,7 +1225,7 @@ void GcCollector::EmitStatsTrace() {
                "[GCROUND] kind=%s freedTotal=%llu rc0=%llu rc>0=%llu graced=%llu kept=%llu ambig=%llu "
                "roots=%lldms mark=%lldms sweep=%lldms adjust=%lldms reap=%lldms verify=%lldms drain=%lldms "
                "prune=%lldms cands=%llu visited=%llu island=%llu dropClaimed=%llu dropMismatch=%llu dup=%llu "
-               "census=%llu/%llu pins=%llu rcFreed=%llu total=%lldms\n",
+               "census=%llu/%llu pins=%llu abandoned=%llu rcFreed=%llu total=%lldms\n",
                roundAcc_.kind == 1 ? "drain" : "collect", (unsigned long long)roundAcc_.freedTotal,
                (unsigned long long)roundAcc_.freedRcZero, (unsigned long long)roundAcc_.freedRcPositive,
                (unsigned long long)roundAcc_.gracedCount, (unsigned long long)roundAcc_.keptAliveCount,
@@ -1237,7 +1237,8 @@ void GcCollector::EmitStatsTrace() {
                (unsigned long long)roundAcc_.islandDropClaimed, (unsigned long long)roundAcc_.islandDropRcMismatch,
                (unsigned long long)roundAcc_.islandDupEntries, (unsigned long long)roundAcc_.censusNamed,
                (unsigned long long)roundAcc_.censusSaved, (unsigned long long)roundAcc_.pinReleases,
-               (unsigned long long)rcFreedDelta, (long long)roundAcc_.totalMs);
+               (unsigned long long)roundAcc_.abandonedNewborns, (unsigned long long)rcFreedDelta,
+               (long long)roundAcc_.totalMs);
   {
     // Shared-freelist residency per bucket (barrier-quiesced): pages grow
     // while the shared freelist stays empty = the frees never land here.
