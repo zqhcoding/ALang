@@ -2,6 +2,8 @@
 // Source: Unicode 16.0.0 UCD (https://www.unicode.org/Public/16.0.0/ucd/)
 //   DerivedCoreProperties.txt -> XID_Start / XID_Continue
 //   EastAsianWidth.txt        -> W (Wide) / F (Fullwidth)
+// Unicode data copyright (c) 1991-2024 Unicode, Inc.
+// Licensed under the Unicode License v3 (LICENSES/Unicode-3.0.txt).
 // Regenerate: download the two files for a Unicode release, then run
 //   output/bin/al lang/common/gen_unicode_tables.al <ucd_dir> lang/common
 // Ranges are sorted and adjacent-merged; membership is a binary search.
