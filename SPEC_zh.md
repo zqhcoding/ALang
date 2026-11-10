@@ -13035,7 +13035,7 @@ try {
 
 | 方法 | 签名 | 模式 |
 | --- | --- | --- |
-| `pty:write(data)` | `(str\|bytes) -> int` | 同步 |
+| `pty:write(data)` | `(str\|bytes) -> int` | 双模式 |
 | `pty:read(timeoutMs)` | `(int=1000) -> str` | 双模式 |
 | `pty:readBytes(timeoutMs)` | `(int=1000) -> bytes` | 双模式（三平台均注册） |
 | `pty:poll()` | `() -> bool` | 同步 |
@@ -13059,7 +13059,9 @@ try {
 
 **返回值**：`int` — 实际写入字节数
 
-**协程要求**：同步函数
+**协程要求**：
+- 主上下文：同步阻塞
+- `co` 中：dispatch 到线程池并让出
 
 **异常**：
 
@@ -13077,6 +13079,7 @@ try {
 **边界情形**：
 - 长度按 **字节** 计算：`str` 以 UTF-8 编码后整体写入（如 `"中"` → 3 字节），多字节 UTF-8（含 CJK）逐字节写入不会丢失——已验证 `pty:write` 对整串与逐字符两种写法均按字节完整写入（见 `tests/pty/test_pty_cjk_write.al`）
 - `write()` 系统调用可能部分写入；内部循环直至全部字节发送完毕，写入失败或返回 0 抛 `OSError`
+- `co` 中调用时写入排空在阻塞线程池上进行，调用协程挂起等待完成——子进程不读取 stdin 导致 master fd 缓冲写满时，阻塞只影响该协程，VM 线程与其余协程（定时器等）照常调度
 - 空串写入为 no-op
 
 ##### `pty:read(timeoutMs=1000)` / `pty:readBytes(timeoutMs=1000)`

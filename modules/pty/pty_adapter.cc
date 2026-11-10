@@ -87,7 +87,22 @@ static void PtyAsyncContextFree(PtyAsyncContext *ctx) {
   }
   free(ctx->resultStr);
   free(ctx->errorMsg);
+  free(ctx->writeData);
   free(ctx);
+}
+
+// Signal an in-flight pool write on this pty to stop draining. The write
+// context is registered on the object (__writeCtx) for the duration of the
+// park; close/kill/terminate paths flag it BEFORE closing the master fd so
+// the drain stops at the next iteration boundary instead of racing the fd
+// number into a recycled pty. Registration is single-slot: with concurrent
+// writers only the latest registered drain is cancellable (the burst e2e
+// harness and TUI drivers are single-writer; document, don't queue).
+static void PtyCancelInFlightWrite(LangModuleApi *api, void *obj) {
+  LangSlot ctxSlot = api->GetAttr(api, obj, "__writeCtx");
+  if (ctxSlot.type == LANG_SLOT_PTR && ctxSlot.value.ptrVal != nullptr) {
+    static_cast<PtyAsyncContext *>(ctxSlot.value.ptrVal)->cancelFlag.store(1, std::memory_order_relaxed);
+  }
 }
 
 // Per-call cleanup passed to CoroBlockWithCleanup. VM shutdown invokes this
@@ -124,8 +139,10 @@ static void TerminateChild(LangModuleApi *api, void *obj) {
 
   kill(childPid, SIGTERM);
   // Fetch the attribute before entering the wait region: the wrapped span
-  // must stay free of module-API calls (pure syscalls only).
+  // must stay free of module-API calls (pure syscalls only). An in-flight
+  // pool write on this pty is cancelled here, before any close below.
   int masterFd = GetMasterFd(api, obj);
+  PtyCancelInFlightWrite(api, obj);
   int status = 0;
   bool reaped = false;
   bool closedMaster = false;
@@ -148,27 +165,39 @@ static void TerminateChild(LangModuleApi *api, void *obj) {
     }
     PtyPacedSleepMs(50);
   }
+  api->EndNativeWait(api);
   if (!reaped) {
     kill(childPid, SIGKILL);
     // A child stuck writing to a full pty slave cannot finish exiting (the
     // kernel holds it in the exit path until the write completes), so waitpid
     // below would block forever. Closing the master fd makes the slave see a
     // hangup, the stuck write fails with EIO, and the child can be reaped.
-    if (masterFd >= 0) {
-      close(masterFd);
+    // The fd number is re-read from the object attribute instead of using the
+    // value captured before the grace loop: a concurrent close() (the caller
+    // racing this teardown) closes the master and resets the attribute, and a
+    // fresh spawn can then recycle the number for a DIFFERENT pty - closing
+    // the stale number blindly would hang up that unrelated master (observed:
+    // a fresh pty's first write failing EBADF because the previous pty's
+    // late teardown closed its recycled fd). When the attribute was already
+    // reset, the concurrent closer's own close has hung the pty up and the
+    // stuck child is unblocked either way.
+    int currentFd = GetMasterFd(api, obj);
+    if (currentFd >= 0 && currentFd == masterFd) {
+      close(currentFd);
       closedMaster = true;
     }
     // Blocking reap: retry EINTR (a handled signal interrupting the wait
     // must not lose the zombie).
+    api->BeginNativeWait(api);
     pid_t r = 0;
     do {
       r = waitpid(childPid, &status, 0);
     } while (r == -1 && errno == EINTR);
+    api->EndNativeWait(api);
     if (r == childPid) {
       reaped = true;
     }
   }
-  api->EndNativeWait(api);
   if (closedMaster) {
     api->SetAttr(api, obj, "__masterFd", api->MakeInt(-1));
   }
@@ -257,6 +286,42 @@ LangSlot PtySpawn(LangModuleApi *api, LangSlot *args, int argc) {
 // ========== PtyWrite ==========
 
 LangSlot PtyWrite(LangModuleApi *api, LangSlot *args, int argc) {
+  // Resume path: the parking call's return value is discarded by the VM
+  // while the coroutine sits in CORO_WAITING; the wake re-enters here with
+  // resumeContext set, and this call's return becomes the real result.
+  if (api->resumeContext != nullptr) {
+    PtyAsyncContext *ctx = static_cast<PtyAsyncContext *>(api->resumeContext);
+    size_t total = ctx->writeTotal;
+    int writeErr = ctx->writeErr;
+    int writeErrno = ctx->writeErrno;
+    // Drop the in-flight-write registration BEFORE freeing the context: the
+    // attribute must never name freed memory (a close racing this resume
+    // would flag a dead context otherwise).
+    api->SetAttr(api, api->namespaceObj, "__writeCtx", api->MakeVoid());
+    PtyAsyncContextFree(ctx);
+    if (writeErr == 1) {
+      std::string msg = "pty.write: write failed";
+      if (writeErrno != 0) {
+        msg += " (errno ";
+        msg += std::to_string(writeErrno);
+        msg += ": ";
+        msg += strerror(writeErrno);
+        msg += ")";
+      }
+      api->ThrowTypedError(api, "OSError", msg.c_str());
+      return api->MakeInt(0);
+    }
+    if (writeErr == 2) {
+      api->ThrowTypedError(api, "OSError", "pty.write: write returned 0");
+      return api->MakeInt(0);
+    }
+    if (writeErr == 3) {
+      api->ThrowTypedError(api, "OSError", "pty.write: pty closed during write");
+      return api->MakeInt(0);
+    }
+    return api->MakeInt(static_cast<long>(total));
+  }
+
   void *obj = api->namespaceObj;
   int masterFd = GetMasterFd(api, obj);
   if (masterFd < 0) {
@@ -282,17 +347,114 @@ LangSlot PtyWrite(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeInt(0);
   }
 
+  // Coroutine context: the master fd is blocking, so a full pty input
+  // buffer with a child that never reads would stall the executor thread
+  // for an unbounded time inside this native call (observed: the burst e2e
+  // harness wedged the VM thread in InstCallMethod -> PtyWrite until the
+  // watchdog aborted with "VM thread heartbeat stall"). Dispatch the drain
+  // to the blocking pool and park this coroutine - the same shape
+  // pty.read/readBytes already use, with the pool completion probe keeping
+  // the blocking pump non-quiescent for the watchdog for as long as the
+  // write is in flight.
+  if (api->heapFrame != nullptr) {
+    CoroCompletionHub::Instance().Initialize(api);
+
+    PtyAsyncContext *ctx = static_cast<PtyAsyncContext *>(calloc(1, sizeof(PtyAsyncContext)));
+    if (ctx == nullptr) {
+      api->ThrowTypedError(api, "OSError", "pty.write: allocation failed");
+      return api->MakeInt(0);
+    }
+    ctx->langCoro = api->heapFrame;
+    ctx->langApi = api;
+    ctx->masterFd = masterFd;
+    // The payload must be copied out before the park: a parked frame's arg
+    // slots have no lifetime guarantee across the wait.
+    ctx->writeData = static_cast<char *>(malloc(len));
+    if (ctx->writeData == nullptr) {
+      PtyAsyncContextFree(ctx);
+      api->ThrowTypedError(api, "OSError", "pty.write: allocation failed");
+      return api->MakeInt(0);
+    }
+    memcpy(ctx->writeData, data, len);
+    ctx->writeLen = len;
+
+    // Register the in-flight write on the object so the close/kill/terminate
+    // paths can flag the drain before they recycle the master fd (see the
+    // cancelFlag notes in pty_context.h and PtyCancelInFlightWrite).
+    api->SetAttr(api, obj, "__writeCtx", api->MakePtr(ctx));
+
+    BlockingWorkQueue::Instance().Submit({
+      .func =
+        [](void *c) {
+          auto *pc = static_cast<PtyAsyncContext *>(c);
+          size_t total = 0;
+          while (total < pc->writeLen) {
+            // Stop on a concurrent close/kill/terminate: it closed (or is
+            // about to close) the master fd, whose number a fresh spawn can
+            // then recycle - writing past this point would inject this
+            // pty's payload into the replacement file. A write already
+            // inside the syscall is unaffected: the fd number was resolved
+            // to the original open file description at syscall entry, and
+            // the close's hangup wakes it with EIO.
+            if (pc->cancelFlag.load(std::memory_order_relaxed) != 0) {
+              pc->writeErr = 3;
+              break;
+            }
+            ssize_t written = write(pc->masterFd, pc->writeData + total, pc->writeLen - total);
+            if (written < 0) {
+              // Retry an interrupted write: the host VM's signal activity
+              // (SIGURG preemption ticks) interrupts long writes, and
+              // classifying EINTR as a failure would drop data silently.
+              if (errno == EINTR) {
+                continue;
+              }
+              pc->writeErr = 1;
+              pc->writeErrno = errno;
+              break;
+            }
+            if (written == 0) {
+              pc->writeErr = 2;
+              break;
+            }
+            total += static_cast<size_t>(written);
+          }
+          pc->writeTotal = total;
+        },
+      .ctx = ctx,
+      .onComplete =
+        [](void *c) {
+          CoroCompletionHub::Instance().PostCompletion(
+            [](void *c2) {
+              auto *pc = static_cast<PtyAsyncContext *>(c2);
+              auto *api2 = static_cast<LangModuleApi *>(pc->langApi);
+              api2->CoroUnblock(api2, pc->langCoro, pc);
+            },
+            c);
+        },
+    });
+
+    api->CoroBlockWithCleanup(api, ctx, PtyCoroContextCleanup);
+    return api->MakeInt(0);
+  }
+
+  // Finalizer/embedder context: the write drains inline on the calling
+  // thread inside a native wait point (a no-op inside a running collect
+  // and off executors), mirroring pty.read's finalizer path. Error
+  // classification happens after EndNativeWait - the wrapped region stays
+  // free of module-API calls.
   size_t total = 0;
-  // The write drain runs inside a native wait point: the master fd is
-  // blocking, so a full pty input buffer with a child that never reads stalls
-  // the executor for an unbounded time. Error classification happens after
-  // EndNativeWait - the wrapped region stays free of module-API calls.
   int writeErr = 0;
+  int writeErrno = 0;
   api->BeginNativeWait(api);
   while (total < len) {
     ssize_t written = write(masterFd, data + total, len - total);
     if (written < 0) {
+      // Retry an interrupted write (see the pool path above).
+      if (errno == EINTR) {
+        continue;
+      }
       writeErr = 1;
+      writeErrno = errno;
       break;
     }
     if (written == 0) {
@@ -303,7 +465,15 @@ LangSlot PtyWrite(LangModuleApi *api, LangSlot *args, int argc) {
   }
   api->EndNativeWait(api);
   if (writeErr == 1) {
-    api->ThrowTypedError(api, "OSError", "pty.write: write failed");
+    std::string msg = "pty.write: write failed";
+    if (writeErrno != 0) {
+      msg += " (errno ";
+      msg += std::to_string(writeErrno);
+      msg += ": ";
+      msg += strerror(writeErrno);
+      msg += ")";
+    }
+    api->ThrowTypedError(api, "OSError", msg.c_str());
     return api->MakeInt(0);
   }
   if (writeErr == 2) {
@@ -409,6 +579,7 @@ LangSlot PtyRead(LangModuleApi *api, LangSlot *args, int argc) {
   ctx->langCoro = api->heapFrame;
   ctx->langApi = api;
   ctx->masterFd = masterFd;
+  ctx->cancelFlag.store(0, std::memory_order_relaxed);
   ctx->timeoutMs = timeoutMs;
 
   BlockingWorkQueue::Instance().Submit({
@@ -527,6 +698,7 @@ LangSlot PtyWait(LangModuleApi *api, LangSlot *args, int argc) {
       // the primitives no-op inside a running collect (the finalizer case)
       // and off executors.
       api->BeginNativeWait(api);
+      PtyCancelInFlightWrite(api, obj);
       // The drain window is a monotonic deadline, not an iteration count:
       // poll() is not auto-restarted on EINTR (SA_RESTART does not cover
       // it) and the host VM's signal activity interrupts every call, so a
@@ -581,9 +753,18 @@ LangSlot PtyWait(LangModuleApi *api, LangSlot *args, int argc) {
       }
       // If still alive after draining, close the master fd to force a hangup;
       // the child sees EIO on its writes and can finish exiting. This is a
-      // last resort — the drain above is the primary unblock path.
+      // last resort - the drain above is the primary unblock path. The fd
+      // number is re-read from the object attribute: the drain window above
+      // lasts up to 15s, long enough for a concurrent close() to free the
+      // number and a fresh spawn to recycle it for a different pty - closing
+      // the stale number blindly would hang up that unrelated master. When
+      // the attribute was already reset, the concurrent closer's own close
+      // has hung the pty up.
       if (r == 0) {
-        close(masterFd);
+        int currentFd = GetMasterFd(api, obj);
+        if (currentFd >= 0 && currentFd == masterFd) {
+          close(currentFd);
+        }
         api->SetAttr(api, obj, "__masterFd", api->MakeInt(-1));
         // Bounded wait: up to 3 seconds instead of blocking forever (the
         // child may ignore SIGHUP). EINTR-safe pacing: the deadline is
@@ -657,6 +838,7 @@ LangSlot PtyKill(LangModuleApi *api, LangSlot *args, int argc) {
 
 static LangSlot PtyFinalize(LangModuleApi *api, LangSlot *args, int argc) {
   void *obj = api->namespaceObj;
+  PtyCancelInFlightWrite(api, obj);
   TerminateChild(api, obj);
 
   LangSlot fdSlot = api->GetAttr(api, obj, "__masterFd");
@@ -669,6 +851,7 @@ static LangSlot PtyFinalize(LangModuleApi *api, LangSlot *args, int argc) {
 
 LangSlot PtyClose(LangModuleApi *api, LangSlot *args, int argc) {
   void *obj = api->namespaceObj;
+  PtyCancelInFlightWrite(api, obj);
   TerminateChild(api, obj);
 
   LangSlot fdSlot = api->GetAttr(api, obj, "__masterFd");

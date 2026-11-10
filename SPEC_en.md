@@ -12848,7 +12848,7 @@ try {
 
 | Method | Signature | Mode |
 | --- | --- | --- |
-| `pty:write(data)` | `(str\|bytes) -> int` | sync |
+| `pty:write(data)` | `(str\|bytes) -> int` | dual-mode |
 | `pty:read(timeoutMs)` | `(int=1000) -> str` | dual-mode |
 | `pty:readBytes(timeoutMs)` | `(int=1000) -> bytes` | dual-mode (registered on all three platforms) |
 | `pty:poll()` | `() -> bool` | sync |
@@ -12872,7 +12872,9 @@ try {
 
 **Return value**: `int` — the bytes actually written
 
-**Coroutine requirement**: a synchronous function
+**Coroutine requirement**:
+- Main context: blocks synchronously
+- Inside `co`: dispatches to the thread pool and yields
 
 **Exceptions**:
 
@@ -12890,6 +12892,7 @@ try {
 **Edge cases**:
 - The length counts **bytes**: a `str` is UTF-8 encoded and written whole (e.g. "中" → 3 bytes), and multi-byte UTF-8 (CJK included) writes byte by byte without loss — `pty:write` is verified to write whole strings and per-character forms byte-completely (see `tests/pty/test_pty_cjk_write.al`)
 - The `write()` syscall may write partially; an internal loop continues until every byte is sent, and a failure or a 0 return throws `OSError`
+- Inside `co` the write drain runs on the blocking thread pool and the calling coroutine suspends until it completes — when the child never reads stdin and the master fd buffer fills, the block confines itself to that coroutine while the VM thread and the remaining coroutines (timers included) keep scheduling
 - Writing the empty string is a no-op
 
 ##### `pty:read(timeoutMs=1000)` / `pty:readBytes(timeoutMs=1000)`

@@ -1,6 +1,8 @@
 #ifndef __PTY_CONTEXT_H__
 #define __PTY_CONTEXT_H__
 
+#include <atomic>
+
 struct PtyAsyncContext {
   void *langCoro;
   void *langApi;
@@ -11,6 +13,22 @@ struct PtyAsyncContext {
   char *resultStr;
   int resultStrLen;  // byte length of resultStr (readBytes path)
   char *errorMsg;
+  // Async write payload (POSIX pool path). The data is copied out of the
+  // caller's slot before the park - a parked frame's arg memory has no
+  // lifetime guarantee across the wait.
+  char *writeData;
+  size_t writeLen;    // payload byte length
+  size_t writeTotal;  // bytes written when the drain finished
+  int writeErr;       // 0 ok, 1 write failed, 2 write returned 0, 3 pty closed mid-drain
+  int writeErrno;     // errno captured when writeErr was set (diagnostics)
+  // Set by the close/kill/terminate paths through the object's __writeCtx
+  // attribute BEFORE they close the master fd: close() frees the fd number
+  // for fresh spawns, so a pool drain that races the close must stop at the
+  // next iteration boundary instead of writing into a recycled fd. A write
+  // already inside the write() syscall is unaffected - the fd number was
+  // resolved to the original open file description at syscall entry, and
+  // the close's hangup wakes it with EIO.
+  std::atomic<int> cancelFlag;
 };
 
 #endif  // __PTY_CONTEXT_H__
