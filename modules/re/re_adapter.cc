@@ -736,6 +736,7 @@ LangSlot ReCompile(LangModuleApi *api, LangSlot *args, int argc) {
   api->RegisterObjectMethod(api, obj.value.objVal, "findAll", ReRegexFindAll, 1);
   api->RegisterObjectMethod(api, obj.value.objVal, "findIter", ReRegexFindIter, 1);
   api->RegisterObjectMethod(api, obj.value.objVal, "sub", ReRegexSub, 2);
+  api->RegisterObjectMethod(api, obj.value.objVal, "subn", ReRegexSubN, 2);
   api->RegisterObjectMethod(api, obj.value.objVal, "split", ReRegexSplit, 1);
 
   return obj;
@@ -1227,6 +1228,45 @@ LangSlot ReRegexSub(LangModuleApi *api, LangSlot *args, int argc) {
     return MakeVoidResult();
   }
   return api->MakeString(result.out.c_str());
+}
+
+// RegexObject.subn(replacement, text) -> [resultString, count]: the object
+// form of re.subn. Same substitution engine; SPEC lists it beside .sub.
+LangSlot ReRegexSubN(LangModuleApi *api, LangSlot *args, int argc) {
+  void *regexObj = api->namespaceObj;
+  if (regexObj == nullptr) {
+    return MakeVoidResult();
+  }
+  const char *pattern;
+  uint32_t flags;
+  if (!GetRegexPatternAndFlags(api, regexObj, &pattern, &flags)) {
+    return MakeVoidResult();
+  }
+  if (argc < 2) {
+    api->ThrowTypedError(api, "TypeError", "subn requires (replacement: str, text: str)");
+    return MakeVoidResult();
+  }
+  const char *replacement = GetStringArg(args, argc, 0);
+  const char *text = GetStringArg(args, argc, 1);
+  if (replacement == nullptr || text == nullptr) {
+    api->ThrowTypedError(api, "TypeError", "subn requires (replacement: str, text: str)");
+    return MakeVoidResult();
+  }
+
+  Pcre2CodeGuard guard{CompilePattern(api, pattern, flags)};
+  if (guard.code == nullptr) {
+    return MakeVoidResult();
+  }
+
+  SubResult result;
+  bool ok = DoSubstitute(api, guard.code, pattern, text, replacement, "subn", &result);
+  if (!ok) {
+    return MakeVoidResult();
+  }
+  LangSlot resultList = api->MakeList(api);
+  api->ListAppend(api, &resultList, api->MakeString(result.out.c_str()));
+  api->ListAppend(api, &resultList, MakeIntResult((long)result.count));
+  return resultList;
 }
 
 LangSlot ReRegexSplit(LangModuleApi *api, LangSlot *args, int argc) {

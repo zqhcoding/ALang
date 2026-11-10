@@ -30,6 +30,7 @@ LangSlot ReRegexFullMatch(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot ReRegexFindAll(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot ReRegexFindIter(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot ReRegexSub(LangModuleApi *api, LangSlot *args, int argc);
+LangSlot ReRegexSubN(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot ReRegexSplit(LangModuleApi *api, LangSlot *args, int argc);
 
 #endif  // RE_ADAPTER_H
