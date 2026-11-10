@@ -264,3 +264,22 @@ open（蓝军发现）→ tofix（红方修复完成，等待验收）→ resolv
 - NaN-boxing int 48-bit 截断符号翻转
 - 循环模块导入（已知失败，已归类；阶段 7 验证报错质量合格）
 - finally-with-return（阶段 7 定案：已实现并写入 SPEC §18.1.5 规则 6）
+
+- **修复批次（2026-11-10，红方，「解决所有未解决问题单」指令，A→B→C 三批）**：
+  **A #278 修复**（`c89f01e9` + 台账 `0c031aae`）：真根因=BinaryConstFusionPass 跨基本块
+  融合（`LoadConst 3 + BinarySub` 融合处 BinarySub 是三元真分支 Jump 落点，真分支到达时
+  栈顶是三元真值而非融合常量 → 错值 + 左操作数残留栈 → 调用实参语境栈错位引发
+  type()/invalid intrinsic 漂移症状）。修复=融合 pass 族统一引入 CollectBranchTargets
+  分支落点位图（补 TryEnter catchPc 旧扫描漏覆盖），按「仅守卫重入不等价下标」原则：
+  BinaryConstFusion 守 i+1（窗口起点豁免保 join-on-const 合法融合）、四指令局部更新窗口
+  守 i+1..i+3（起点豁免保循环回边热路径）、TailCall/LoadLocalAttrImm 守 i+1、Return 族
+  迁移位图。红方 forms 守卫落盘；全量六轮 1299/1299 全绿；benchmark 无回归。勘误：单内
+  「局部变量对照正确」不准确（同形态同样损坏）。**B #268 取证轮**（`eab7fb2`）：单调泄漏
+  签名消失（8 轮加倍 churn 零增长）、List/纯串形态干净、延迟释放积压/弃儿新生儿/
+  temp roots/pins 逐一排除（abandoned 计数观测面补齐实测 =0），残余有界整 dict 滞留，
+  下一步=ASan 构建 SWEEPLIVE-SCAN 点名持有链，open 维持。**C #253 设计定案**：强引用
+  pending 方案证明（所有权即身份，gen 回绕结构性消除）+ 成本模型（净省 ~5-15ns/出生、
+  class_instantiate ~2-5%）→ 门控暂缓（待多 worker 竞争证据），实施不得回退 gen 比对。
+  台账卫生：#262 行同步 closed 终态（`75624432` 在树内）、#222 文件状态行对齐 resolved。
+  门禁：全量套件六轮（1299/1299 + 1270 + 1269 + 273 + 60 + 60）全绿 + benchmark 正确性
+  全匹配无回归。

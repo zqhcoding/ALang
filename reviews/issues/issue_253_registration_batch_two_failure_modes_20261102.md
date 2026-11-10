@@ -55,3 +55,32 @@ FreeObject 的 mutex 内旗标重取均正确工作（模式一修复后无死�
 # 2) 作用域修复后 → string_join SIGSEGV（链表节点读出字符串载荷）
 # 单据记录结论，无树内复现。
 ```
+
+## 2026-11-10 第三方案设计定案：强引用 pending（所有权即身份），暂缓实施
+
+### 方案形态
+
+RegisterObject 非清扫路径改 TLS 批量：push 时 `GcRef(obj)`（条目持强引用），
+flush（safepoint/drain 轮 + teardown 前强制冲刷）时 mutex 内批量 splice、
+mutex 外逐条 `GcUnref`。
+
+### 可证明性论证（前置条件 1 的满足）
+
+失败模式二的身份窗口问题（16 位 gen 回绕）在本方案下**结构性消除**：条目持
+强引用期间对象不可能死亡/复用，splice 时身份由所有权保证，gen 比对与
+"died before publication" 跳过逻辑整体成为死代码。无需 64 位 slot serial、
+无需头部布局变更。失败模式一的锁作用域纪律保留：splice 在 mutex 内、
+flush 的逐条 GcUnref 在 mutex 外（析构级联不持锁，承重墙不动）。
+
+### 成本模型与门控结论
+
+- 逐出生成本：mutex(未竞争 ~20ns) + 头插 → TLS push(摊销 ~3-5ns) + GcRef(~5-8ns)，
+  flush 端逐条 GcUnref(~5-8ns) → 净省 ~5-15ns/出生；
+- 收益量级对照：class_instantiate 基线 611ms，注册占比 ~20-30ns/alloc，
+  预期该行改善 ~2-5%；两次前序尝试均以崩溃/楔死收场，验证成本（mem_suite +
+  全量 + ASan + benchmark A/B）远高于该量级收益的常规门槛；
+- **门控**：暂缓实施，待以下任一证据出现再启动——(a) profile 实测
+  registerMutex_ 在多 worker 并发出生路径出现竞争（收益随竞争放大）；
+  (b) 其他改动需要引入「pending 期间强引用保活」机制（顺带落地零边际成本）。
+- 设计记录完整：本单两次失败模式 + 本方案的证明与门控即为出生路径优化的
+  全部前置知识；后续实施按本方案执行，不得回退到 gen 比对身份。
