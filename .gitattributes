@@ -1,6 +1,38 @@
+# Normalize all text files to LF in the repository and working tree, so
+# fixtures and scripts keep byte-exact content on Windows checkouts regardless
+# of the client-side core.autocrlf setting. Windows-only script formats keep
+# CRLF. Byte-stream fixtures opt out below.
+* text=auto eol=lf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+
+# Binary assets and build products (none tracked today; the rule guards
+# future additions)
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.woff binary
+*.woff2 binary
+*.ttf binary
+*.otf binary
+*.dylib binary
+*.so binary
+*.dll binary
+*.a binary
+*.lib binary
+*.o binary
+*.obj binary
+*.exe binary
+
 # Byte-stream test fixtures must NEVER undergo EOL conversion: the
 # tests/**/*.input files are fed to readRaw byte-exactly (invalid-UTF-8
 # sequences, CRLF-sensitive line tests). A Windows checkout with
 # core.autocrlf=true turned LF into CRLF and corrupted the byte streams
 # (see tests/io/test_readline_invalid_utf8.al).
 **/*.input -text
+
+# This ticket quotes a rejected CRLF source byte-for-byte.
+reviews/issues/issue_157_crlf_source_rejected_20261009.md -text
