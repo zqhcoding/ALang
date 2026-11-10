@@ -338,6 +338,11 @@ collect_to_dir() {
 
   mkdir -p "${target_dir}/bin" "${target_dir}/lib"
 
+  # License and notice files travel with the distributed runtime output
+  cp "${SCRIPT_PATH}/LICENSE" "${target_dir}/LICENSE"
+  cp "${SCRIPT_PATH}/NOTICE" "${target_dir}/NOTICE"
+  cp -R "${SCRIPT_PATH}/LICENSES" "${target_dir}/LICENSES"
+
   # Copy al binary
   cp "${BUILD_DIR}/lang/al" "${target_dir}/bin/al"
 

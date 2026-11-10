@@ -625,6 +625,11 @@ foreach ($targetDir in $targetDirs) {
     New-Item -ItemType Directory -Path "$targetDir\bin" -Force | Out-Null
     New-Item -ItemType Directory -Path "$targetDir\lib" -Force | Out-Null
 
+    # License and notice files travel with the distributed runtime output
+    Copy-Item (Join-Path $scriptPath "LICENSE") "$targetDir\LICENSE"
+    Copy-Item (Join-Path $scriptPath "NOTICE") "$targetDir\NOTICE"
+    Copy-Item (Join-Path $scriptPath "LICENSES") "$targetDir\LICENSES" -Recurse
+
     # Copy al binary
     $alExe = Join-Path $buildDir "lang\$buildType\al.exe"
     if (-not (Test-Path $alExe)) {
