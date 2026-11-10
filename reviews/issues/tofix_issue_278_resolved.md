@@ -1,7 +1,7 @@
 # tofix_issue_278 — 括号三元右操作数编译产物损坏 → 分支落点融合守卫
 
 - **对应 issue**: `issue_278_ternary_paren_operand_20261110.md`
-- **状态**: tofix（修复落树待验收）
+- **状态**: **resolved（2026-11-10 蓝军验收通过）**：守卫 `test_ternary_paren_operand.al` 转绿（清 `.alc` 后 rc=0）+ 增补形态守卫 `test_ternary_paren_operand_forms.al` 全绿；验收注记见 issue 单
 - **修复提交**: `c89f01e9` fix(compiler): keep bytecode fusions out of branch targets
 - **日期**: 2026-11-10
 
