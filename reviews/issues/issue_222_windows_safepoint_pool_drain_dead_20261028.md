@@ -3,8 +3,9 @@
 - **类别**: VM / GC（延迟数据释放排水 × 池线程 safepoint 形态）/ Windows
 - **风险**: 高（真实检测器命中——pending release 的子对象内存已释放且 type 字段为复用垃圾（539，非合法 GcType）；无检测器即为静默 use-after-free 家族。历史注记：#214 修复前该 UT 在 w2 恒 967s livelock，从未执行到排水路径——本面是抢占通道打通后暴露的下一层，非本批回归）
 - **日期**: 2026-10-28
-- **状态**: open（2026-10-30 红方代际门落地：DataReleaseEntry{h,gen} + 排水前置代际
-  比对，POSIX 全门禁绿；Windows 实机复验待跑——见文末当日节）
+- **状态**: resolved（2026-10-30 红方代际门落地：DataReleaseEntry{h,gen} + 排水前置代际
+  比对，POSIX 全门禁绿；2026-10-31 w2 复验腿通过——safepoint_pool UT 全 5 探针 PASS、
+  DRAIN-DEAD 未触发，见文末当日节；台账行同步）
 
 ## 观测行为（实测，w2 i7-1260P，MSVC /O2 /Zi 手动构建，树含抢占旗标/完成语义/stdin 门控批次）
 
@@ -66,7 +67,7 @@ canary paint 共享，任何新比对不得使用它。**
   PASS）、ASan mem_suite 29/29。
 - **w2 复验腿待跑**：Windows MSVC 直跑 safepoint_pool UT（plain release 下 canary
   门惰性——w2 面由 41acc497 的旗标别名消除 + 票据承载）。
-- 状态：open（canary 门落地，Windows 实机复验待跑）。
+- 状态：resolved（2026-10-31 w2 复验腿通过，见下节）。
 
 ## 2026-10-31 Windows 复验腿通过（resolved）
 
