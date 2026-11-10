@@ -633,3 +633,7 @@
 - **#240 复验（不改码）**：静机复验不复现——守卫 3/3 PASS + 子进程独立复跑 rc=134 落地 "GC safepoint barrier straggler: quorum 3/4" dump；11-01 观察被 11-01..11-08 批次消除（嫌疑面 #214 抢占通道/watchdog 升级批次），单据状态行已附证据，待蓝军复核。
 - **#221 复验（不改码）**：ASan 构建 28 轮 `AL_GC_CYCLE=0 AL_GC_THRESHOLD=1` 采样 0 崩（原面 ~15% → P(0/28)≈1.2%）+ `AL_SLAB_VERIFY=2` 双簿审计 3 轮零 [SLABLEDGER] 缺口；与中期 GC 批次（#230/#233/#234/#257）逐层关闭 premature-free 通道一致，方向 1 硬化保留为复现时首选；单据状态行已附证据，维持 open 待蓝军复验。
 - **门禁**：聚焦回归 gc,class,parser,lexer,error,lsp,fs,coroutine,exception,functions,module,json,os 六轮 618×3 + 175 + 57 + 57 全绿（首轮 6 失败 = #275 波及面，随修复批收口归零）；#190/#191 守卫复跑绿。全量套件 1294/1295+1266+1265+273+60+60——唯一红 = gc/mem_suite exception_churn 套件轮 FAIL_LEAK，独立复跑 mem_suite 29/29 全 PASS（负载下 span 越过 2s 判定窗的既有判据敏感族，非回归）。
+
+## 蓝军立案（2026-11-10，下游 AUI 实踩回灌）
+
+- **#278 立案（高，open，RED 守卫在案）**：编译器——括号三元表达式作为二元算术运算符右操作数时编译产物损坏（条件非简单局部变量：参数/字面量/全局/表达式四形态全中；症状漂移=虚假 `type()` 调用 / `invalid intrinsic` / 静默错误值 -1，解释器路径同样复现 → 非 JIT）。局部变量条件与赋值右值对照全正确 → CompileBinary 右操作数编译路径对「括号三元 + 非局部条件」失守（根因方向与修复建议见单）。下游 AUI 实踩：fa/panes.al 布局计算 `contentH = H - (nativeMenu ? 2 : 3)` → FA/TIDE GUI 启动即抛，原生菜单行回收特性被迫延后。守卫 `tests/operators/test_ternary_paren_operand.al`（RED，rc=1）。详见 `issue_278_ternary_paren_operand_20261110.md`。
