@@ -191,6 +191,25 @@ static LangSlot ProbeHoldObject(LangModuleApi *api, LangSlot *, int) {
   return api->MakeVoid();
 }
 
+// GetAttr against an ALang-created class instance: declared fields (flat
+// storage), dynamic attrs (attrs hash) and dict keys must all resolve.
+// Returns a dict of the reads; void fields stay void in the dict.
+static LangSlot ProbeReadFields(LangModuleApi *api, LangSlot *args, int argc) {
+  if (argc < 1 || args[0].type != LANG_SLOT_OBJECT) {
+    api->ThrowTypedError(api, "TypeError", "readFields requires an object");
+    return api->MakeVoid();
+  }
+  void *obj = args[0].value.objVal;
+  const char *names[] = {"r", "g", "b", "kind", "label", "missing", "dyn"};
+  LangSlot d = api->MakeDict(api);
+  for (const char *name : names) {
+    LangSlot v = api->GetAttr(api, obj, name);
+    LangSlot k = api->MakeString(name);
+    api->DictPut(api, &d, k, v);
+  }
+  return d;
+}
+
 static LangSlot ProbeHeldAttr(LangModuleApi *api, LangSlot *, int) {
   if (g_heldObject == nullptr) {
     return api->MakeVoid();
@@ -303,6 +322,7 @@ extern "C" AL_API int LangModuleInit(LangModuleApi *api) {
   api->RegisterFunction(api, "holdObject", ProbeHoldObject, 0);
   api->RegisterFunction(api, "heldAttr", ProbeHeldAttr, 0);
   api->RegisterFunction(api, "releaseHeld", ProbeReleaseHeld, 0);
+  api->RegisterFunction(api, "readFields", ProbeReadFields, 1);
   api->RegisterFunction(api, "yieldProbe", ProbeYieldProbe, 0);
   api->RegisterFunction(api, "callYielder", ProbeCallYielder, 1);
   api->RegisterFunction(api, "makeIter", ProbeMakeIter, 1);

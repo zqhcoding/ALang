@@ -15701,7 +15701,7 @@ ALang VM **主线程是单线程的**——字节码解释执行、JIT 编译、
 | **容器操作** | `ListAppend` / `DictPut` / `SetAdd` | 向容器追加元素 |
 | **容器迭代** | `ListIter` / `DictIter` / `SetIter` | 通过 callback 遍历容器元素（callback 返回非零停止） |
 | **原生迭代器** | `MakeNativeIterator` | 将 C 回调（next 函数）包装为 ALang 惰性迭代器（`LANG_SLOT_ITERATOR`） |
-| **对象属性** | `GetAttr` / `SetAttr` | 读写对象属性 |
+| **对象属性** | `GetAttr` / `SetAttr` | 读写对象属性（`GetAttr` 依次查动态属性、dict 键与类声明字段；声明字段返回原始存储值，void 字段返回 void，`weak` 声明字段不在此解包） |
 | **函数注册** | `RegisterFunction` / `RegisterFunctionN` | 在模块命名空间注册函数（`*N` 变体直接接 LangSlot 数组参数） |
 | **对象方法注册** | `RegisterObjectMethod` | 在对象上注册方法 |
 | **函数调用** | `CallFunction` | 调用 ALang 函数（同步，阻塞当前协程） |

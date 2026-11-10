@@ -868,6 +868,16 @@ static LangSlot ApiGetAttr(LangModuleApi *api, void *objPtr, const char *attrNam
     }
   }
 
+  // Declared class fields live in flatAttrs (positional), not in the attrs
+  // hash: FlatFieldOn resolves the field index through the class's interned
+  // symbol ids (the interpreter's attr inline-cache miss resolution) and
+  // returns the field slot whatever it holds - a void field is a legitimate
+  // value the caller interprets as absent.
+  Slot flatSlot;
+  if (vm->FlatFieldOn(obj, attrName, flatSlot)) {
+    return ConvertVmSlotToLangSlot(vm, flatSlot);
+  }
+
   LangSlot result;
   result.type = LANG_SLOT_VOID;
   return result;

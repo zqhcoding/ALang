@@ -1508,8 +1508,8 @@ class VM {
   // Cold diagnostic builder for the fused binary-const handlers - kept out of
   // their always_inline bodies so the dispatcher loop does not absorb the
   // ToString/stringstream expansion.
-  std::string __attribute__((noinline)) BuildBinopConstTypeMessage(const char *prefix, const Slot &lhs,
-                                                                   const Constant &cons);
+  std::string __attribute__((noinline))
+  BuildBinopConstTypeMessage(const char *prefix, const Slot &lhs, const Constant &cons);
   static bool HasArgDefault(const Constant &cons);
 
   bool ReplaceEscapeStr(std::string &dst);
@@ -1850,6 +1850,28 @@ class VM {
   // name which module graphs an island contains; native-module namespaces
   // carry no AL code entry and are not identified here.
   bool IsModuleNamespace(const GcHeader *h) const;
+  // Declared-field read for native modules: resolves a class instance's
+  // declared field by name through the class's interned symbol ids (the
+  // same resolution the interpreter's attr inline cache uses on a miss)
+  // and copies the field slot into `out`. False when the instance carries
+  // no such declared field (dynamic attrs and dict keys stay on the
+  // ApiGetAttr path). Weak-declared fields are not unwrapped here: native
+  // readers see raw storage (plain data fields only).
+  bool FlatFieldOn(const Object *obj, const char *name, Slot &out) {
+    if (obj->flatAttrs.empty() || obj->classCodeIndex == 0 || obj->classCodeIndex >= codes_.size()) {
+      return false;
+    }
+    const uint32_t attrId = nameIntern_.Intern(name);
+    const Code &cc = codes_[obj->classCodeIndex];
+    const size_t n = cc.symInternIds.size() < obj->flatAttrs.size() ? cc.symInternIds.size() : obj->flatAttrs.size();
+    for (size_t fi = 0; fi < n; ++fi) {
+      if (cc.symInternIds[fi] == attrId) {
+        out = obj->flatAttrs[fi];
+        return true;
+      }
+    }
+    return false;
+  }
   // Forensic access for non-VM call sites (the slab dead-object bust runs on
   // SlabAllocator): the calling thread's executor state, null when the thread
   // never ran a slice (pool workers before first dispatch).
