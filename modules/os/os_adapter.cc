@@ -22,6 +22,7 @@ using lang::common::U8ToWide;
 #include <windows.h>
 #include <direct.h>
 #include <tlhelp32.h>
+#include <io.h>
 #define getcwd _getcwd
 #define chdir _chdir
 #else
@@ -856,6 +857,57 @@ LangSlot OsGetTermSize(LangModuleApi *api, LangSlot *args, int argc) {
   api->DictPut(api, &dict, api->MakeString("rows"), api->MakeInt(static_cast<long>(ws.ws_row)));
 #endif
   return dict;
+}
+
+// os.isatty([fd]) -- true when the file descriptor is a terminal. The fd
+// defaults to 0 (stdin): the user-attachment signal for launch-medium
+// resolution (a redirected stdout must not flip the verdict -- getTermSize
+// probes stdout and would). Never throws: a closed or unrelated fd is
+// simply not a terminal.
+LangSlot OsIsatty(LangModuleApi *api, LangSlot *args, int argc) {
+  if (argc > 1) {
+    api->ThrowTypedError(api, "TypeError", "isatty takes at most one argument (fd)");
+    return api->MakeVoid();
+  }
+  int fd = 0;
+  if (argc == 1) {
+    if (args[0].type != LANG_SLOT_INT) {
+      api->ThrowTypedError(api, "TypeError", "isatty: fd must be an int");
+      return api->MakeVoid();
+    }
+    fd = static_cast<int>(args[0].value.intVal);
+    if (fd < 0) {
+      api->ThrowTypedError(api, "ValueError", "isatty: fd must be >= 0");
+      return api->MakeVoid();
+    }
+  }
+#ifdef _WIN32
+  bool tty = _isatty(fd) != 0;
+#else
+  bool tty = ::isatty(fd) == 1;
+#endif
+  return api->MakeBool(tty ? 1 : 0);
+}
+
+// os.consoleOwned() -- Windows: whether the process's console was created
+// FOR this process. Explorer double-clicking a console-subsystem executable
+// allocates a fresh console whose process list contains exactly one entry
+// (ours); an inherited console (cmd/powershell) carries the shell too; no
+// console at all counts zero. POSIX has no console-ownership concept -- a
+// double-clicked executable has no controlling terminal whatsoever, which
+// os.isatty already reports -- so the answer there is always false.
+LangSlot OsConsoleOwned(LangModuleApi *api, LangSlot *args, int argc) {
+  if (argc != 0) {
+    api->ThrowTypedError(api, "TypeError", "consoleOwned takes no arguments");
+    return api->MakeVoid();
+  }
+#ifdef _WIN32
+  DWORD pid = 0;
+  DWORD count = GetConsoleProcessList(&pid, 1);
+  return api->MakeBool(count == 1 ? 1 : 0);
+#else
+  return api->MakeBool(0);
+#endif
 }
 
 // ============================================================

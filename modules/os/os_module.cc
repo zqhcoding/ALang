@@ -33,6 +33,8 @@ AL_API int LangModuleInit(LangModuleApi *api) {
   api->RegisterFunction(api, "pid", OsPid, 0);
   api->RegisterFunction(api, "ppid", OsPpid, 0);
   api->RegisterFunction(api, "getTermSize", OsGetTermSize, 0);
+  api->RegisterFunction(api, "isatty", OsIsatty, -1);
+  api->RegisterFunction(api, "consoleOwned", OsConsoleOwned, 0);
   api->RegisterFunction(api, "uid", OsUid, 0);
   api->RegisterFunction(api, "gid", OsGid, 0);
   api->RegisterFunction(api, "chmod", OsChmod, 2);

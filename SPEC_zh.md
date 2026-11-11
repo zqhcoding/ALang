@@ -7734,7 +7734,7 @@ fs 模块中接收路径参数的函数（**除 `fs.realpath` 外**）自动应�
 - `pty.read`、`pty.readBytes`
 - `time.sleep`
 
-同步操作（不让出协程，`同步`）：`fs.writeBytes`/`appendFile`/`removeFile`/`removeTree`/`copyTree`/`rename`/`mkDir`/`removeDir`/`listDir`/`scanDir`/`walk`/`exists`/`isDir`/`isFile`/`isLink`/`size`/`stat`/`realpath`/`chmod`/`touch`/`open`、`socket.tcpListen`/`tcpSend`/`tcpClose`/`udpBind`/`udpSendTo`/`udpClose`、`http.streamWrite`/`streamEnd`、`pty.spawn`/`write`/`poll`/`pid`/`wait`/`kill`/`close`/`setSize`/`getSize`、`os.getEnv`/`setEnv`/`unsetEnv`/`getCwd`/`chDir`/`uname`/`pid`/`ppid`/`getTermSize`/`uid`/`gid`/`hostname`/`chmod`/`kill`、`time.time*`/`now`/`strftime`/`localTime`/`gmTime`/`clock`/`monotonic*`。
+同步操作（不让出协程，`同步`）：`fs.writeBytes`/`appendFile`/`removeFile`/`removeTree`/`copyTree`/`rename`/`mkDir`/`removeDir`/`listDir`/`scanDir`/`walk`/`exists`/`isDir`/`isFile`/`isLink`/`size`/`stat`/`realpath`/`chmod`/`touch`/`open`、`socket.tcpListen`/`tcpSend`/`tcpClose`/`udpBind`/`udpSendTo`/`udpClose`、`http.streamWrite`/`streamEnd`、`pty.spawn`/`write`/`poll`/`pid`/`wait`/`kill`/`close`/`setSize`/`getSize`、`os.getEnv`/`setEnv`/`unsetEnv`/`getCwd`/`chDir`/`uname`/`pid`/`ppid`/`getTermSize`/`isatty`/`consoleOwned`/`uid`/`gid`/`hostname`/`chmod`/`kill`、`time.time*`/`now`/`strftime`/`localTime`/`gmTime`/`clock`/`monotonic*`。
 
 **类型转换约定**
 
@@ -12068,6 +12068,8 @@ import os
 | `os.pid()` | `() -> int` | 同步 | 返回当前进程 ID |
 | `os.ppid()` | `() -> int` | 同步 | 返回父进程 ID |
 | `os.getTermSize()` | `() -> dict` | 同步 | 返回终端尺寸 dict `{cols, rows}`；非 TTY 抛 `OSError` |
+| `os.isatty([fd])` | `([int]) -> bool` | 同步 | fd 是否为终端（fd 默认 0 = stdin）。从不抛 OSError：关闭/越界 fd 返回 false；负数 fd 抛 `ValueError`，非 int 抛 `TypeError` |
+| `os.consoleOwned()` | `() -> bool` | 同步 | Windows：控制台是否为本进程新建（双击 console 子系统可执行文件的场景；`GetConsoleProcessList` 恰 1 项）；POSIX 恒 false（无控制台归属概念） |
 | `os.uid()` | `() -> int` | 同步 | 返回当前用户 ID（仅 POSIX；Windows 抛 `OSError`） |
 | `os.gid()` | `() -> int` | 同步 | 返回当前组 ID（仅 POSIX；Windows 抛 `OSError`） |
 | `os.chmod(path, mode)` | `(str, int) -> void` | 同步 | 修改文件权限位（与 `fs.chmod` 等价） |
@@ -12471,6 +12473,57 @@ import os
 term = os.getTermSize()
 <: "cols=" + str(term.cols) + " rows=" + str(term.rows)
 # 终端窗口尺寸（如 120x40）；stdout 非 TTY 时上面的调用直接抛 OSError，不会返回默认尺寸
+```
+
+##### `os.isatty([fd])`
+
+**签名**：`([int]) -> bool`
+
+**返回值**：`bool` — fd 是否为终端
+
+**行为**：
+- POSIX：`isatty(fd)`
+- Windows：`_isatty(fd)`
+- fd 默认 0（stdin）——启动介质判定的"用户附着"信号（`getTermSize` 探的是 stdout，stdout 重定向时不能误判）
+- 从不抛 `OSError`：关闭、越界或与终端无关的 fd 一律返回 `false`
+
+**异常**：
+
+| 异常 | 触发条件 |
+|---|---|
+| `TypeError` | fd 非 int，或参数多于 1 个 |
+| `ValueError` | fd 为负数 |
+
+**用例**：
+```al
+import os
+
+if os.isatty() {
+    <: "attached to a terminal (stdin)"
+}
+<: os.isatty(1)   # stdout 是否为终端
+<: os.isatty(9999)   # false（关闭/越界 fd 不是错误）
+```
+
+##### `os.consoleOwned()`
+
+**签名**：`() -> bool`
+
+**返回值**：`bool` — 当前进程的控制台是否为本进程新建
+
+**行为**：
+- Windows：`GetConsoleProcessList` 恰返回 1 项（即本进程）→ `true`——资源管理器双击 console 子系统可执行文件时系统为其新建控制台；继承自 cmd/powershell 的控制台含 shell 进程（≥2 项）；无控制台为 0 项——均返回 `false`
+- POSIX：恒 `false`——双击启动的可执行文件根本没有控制终端（该事实由 `os.isatty` 报告），无"控制台归属"概念
+
+**用途**：单文件打包产物的启动介质判定——双击（新建控制台）应进图形介质，命令行（继承控制台）应进终端介质。
+
+**用例**：
+```al
+import os
+
+if os.consoleOwned() {
+    <: "console allocated for this process (double-click launch)"
+}
 ```
 
 ##### `os.uid()` / `os.gid()`

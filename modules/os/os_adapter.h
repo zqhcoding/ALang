@@ -37,6 +37,8 @@ LangSlot OsUname(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot OsPid(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot OsPpid(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot OsGetTermSize(LangModuleApi *api, LangSlot *args, int argc);
+LangSlot OsIsatty(LangModuleApi *api, LangSlot *args, int argc);
+LangSlot OsConsoleOwned(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot OsUid(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot OsGid(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot OsChmod(LangModuleApi *api, LangSlot *args, int argc);

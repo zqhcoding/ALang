@@ -7572,7 +7572,7 @@ Blocking function list (`dual-mode`):
 - `pty.read`, `pty.readBytes`
 - `time.sleep`
 
-Synchronous operations (never yield, `sync`): `fs.writeBytes`/`appendFile`/`removeFile`/`removeTree`/`copyTree`/`rename`/`mkDir`/`removeDir`/`listDir`/`scanDir`/`walk`/`exists`/`isDir`/`isFile`/`isLink`/`size`/`stat`/`realpath`/`chmod`/`touch`/`open`, `socket.tcpListen`/`tcpSend`/`tcpClose`/`udpBind`/`udpSendTo`/`udpClose`, `http.streamWrite`/`streamEnd`, `pty.spawn`/`write`/`poll`/`pid`/`wait`/`kill`/`close`/`setSize`/`getSize`, `os.getEnv`/`setEnv`/`unsetEnv`/`getCwd`/`chDir`/`uname`/`pid`/`ppid`/`getTermSize`/`uid`/`gid`/`hostname`/`chmod`/`kill`, `time.time*`/`now`/`strftime`/`localTime`/`gmTime`/`clock`/`monotonic*`.
+Synchronous operations (never yield, `sync`): `fs.writeBytes`/`appendFile`/`removeFile`/`removeTree`/`copyTree`/`rename`/`mkDir`/`removeDir`/`listDir`/`scanDir`/`walk`/`exists`/`isDir`/`isFile`/`isLink`/`size`/`stat`/`realpath`/`chmod`/`touch`/`open`, `socket.tcpListen`/`tcpSend`/`tcpClose`/`udpBind`/`udpSendTo`/`udpClose`, `http.streamWrite`/`streamEnd`, `pty.spawn`/`write`/`poll`/`pid`/`wait`/`kill`/`close`/`setSize`/`getSize`, `os.getEnv`/`setEnv`/`unsetEnv`/`getCwd`/`chDir`/`uname`/`pid`/`ppid`/`getTermSize`/`isatty`/`consoleOwned`/`uid`/`gid`/`hostname`/`chmod`/`kill`, `time.time*`/`now`/`strftime`/`localTime`/`gmTime`/`clock`/`monotonic*`.
 
 **Type-checking convention**
 
@@ -11900,6 +11900,8 @@ import os
 | `os.pid()` | `() -> int` | sync | the current process ID |
 | `os.ppid()` | `() -> int` | sync | the parent process ID |
 | `os.getTermSize()` | `() -> dict` | sync | the terminal size `{cols, rows}`; non-TTY throws `OSError` |
+| `os.isatty([fd])` | `([int]) -> bool` | sync | whether fd is a terminal (fd defaults to 0 = stdin). Never throws `OSError`: closed or out-of-range fds return `false`; a negative fd throws `ValueError`, a non-int throws `TypeError` |
+| `os.consoleOwned()` | `() -> bool` | sync | Windows: whether the console was created for this process (the double-click launch of a console-subsystem executable; `GetConsoleProcessList` returns exactly 1); POSIX always `false` (no console-ownership concept) |
 | `os.uid()` | `() -> int` | sync | the current user ID (POSIX only; Windows throws `OSError`) |
 | `os.gid()` | `() -> int` | sync | the current group ID (POSIX only; Windows throws `OSError`) |
 | `os.chmod(path, mode)` | `(str, int) -> void` | sync | changes file permission bits (equivalent to `fs.chmod`) |
@@ -12302,6 +12304,57 @@ import os
 term = os.getTermSize()
 <: "cols=" + str(term.cols) + " rows=" + str(term.rows)
 # the terminal window size (e.g. 120x40); when stdout is not a TTY the call above throws OSError directly, never a default size
+```
+
+##### `os.isatty([fd])`
+
+**Signature**: `([int]) -> bool`
+
+**Return value**: `bool` — whether fd is a terminal
+
+**Behavior**:
+- POSIX: `isatty(fd)`
+- Windows: `_isatty(fd)`
+- fd defaults to 0 (stdin) -- the user-attachment signal for launch-medium resolution (`getTermSize` probes stdout and would misjudge a redirected stdout)
+- Never throws `OSError`: closed, out-of-range or terminal-unrelated fds simply return `false`
+
+**Exceptions**:
+
+| Exception | Trigger |
+|---|---|
+| `TypeError` | fd is not an int, or more than one argument |
+| `ValueError` | fd is negative |
+
+**Examples**:
+```al
+import os
+
+if os.isatty() {
+    <: "attached to a terminal (stdin)"
+}
+<: os.isatty(1)   # whether stdout is a terminal
+<: os.isatty(9999)   # false (a closed or out-of-range fd is not an error)
+```
+
+##### `os.consoleOwned()`
+
+**Signature**: `() -> bool`
+
+**Return value**: `bool` -- whether the current process's console was created for this process
+
+**Behavior**:
+- Windows: `GetConsoleProcessList` returning exactly 1 entry (ourselves) → `true` -- Explorer double-clicking a console-subsystem executable allocates a fresh console for it; a console inherited from cmd/powershell carries the shell process too (>= 2 entries); no console counts 0 -- all `false`
+- POSIX: always `false` -- a double-clicked executable has no controlling terminal at all (that fact is what `os.isatty` reports), so there is no console-ownership concept
+
+**Purpose**: launch-medium resolution for single-file packed artifacts -- a double-click (fresh console) should enter the graphical medium, a command line (inherited console) the terminal medium.
+
+**Examples**:
+```al
+import os
+
+if os.consoleOwned() {
+    <: "console allocated for this process (double-click launch)"
+}
 ```
 
 ##### `os.uid()` / `os.gid()`
