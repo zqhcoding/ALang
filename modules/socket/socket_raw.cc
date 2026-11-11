@@ -14,6 +14,8 @@
 #include <cerrno>
 #include <netdb.h>
 #include <arpa/inet.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <sys/socket.h>
 #include <sys/types.h>
 #include <fcntl.h>
@@ -392,6 +394,15 @@ int SocketTcpAccept(int listenFd) {
   fcntl(clientFd, F_SETFL, flags | O_NONBLOCK);
 #endif
   return FROM_SOCK(clientFd);
+}
+
+void SocketTcpSetNoDelay(int fd) {
+  int optval = 1;
+#ifdef _WIN32
+  setsockopt(TO_SOCK(fd), IPPROTO_TCP, TCP_NODELAY, (const char *)&optval, sizeof(optval));
+#else
+  setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &optval, sizeof(optval));
+#endif
 }
 
 int SocketUdpBind(const char *host, int port) {

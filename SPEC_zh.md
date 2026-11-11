@@ -7765,7 +7765,6 @@ fs 模块中接收路径参数的函数（**除 `fs.realpath` 外**）自动应�
 
 | 限制 | 影响 | 修复方向 |
 |---|---|---|
-| `socket.tcpListen` 硬编码回显服务 | 无法实现自定义 TCP 服务器协议 | 添加 `handler` 参数或返回 fd 让用户自行 `accept` |
 | `http.streamWrite`/`streamEnd` 全局单流 | 同一时刻仅一个 SSE 流活跃 | 改为 per-request 上下文 |
 | `json.stringify(1.0)` → `"1"` | 整数浮点丢失类型信息（round-trip 后变 int） | 后处理或改用其他序列化 |
 | `pty.wait()` 不感知协程 | 在 `co` 中调用会阻塞事件循环 | 改为 `CoroBlock` + 后台线程 |
@@ -8148,7 +8147,7 @@ m = r.search("USER@EXAMPLE")
 
 ### 16.3 socket 模块（TCP/UDP/DNS）
 
-`socket` 模块提供跨平台的协程异步 I/O 功能（Linux/macOS/Windows），底层使用 `lang::EventLoop`（epoll/kqueue/WSAPoll）。所有阻塞型 I/O 操作通过 `WatchFd`/`CoroBlock` 机制实现非阻塞。客户端函数（`dnsResolve`/`tcpConnect`/`tcpRecv`/`udpRecvFrom`）为**双模式**：主协程（顶层代码）直接调用时协作式阻塞至完成（或超时抛错），`co` 中调用时挂起该协程、完成后自动恢复；`tcpListen`/`tcpSend`/`tcpClose`/`udpBind`/`udpSendTo`/`udpClose` 为同步函数，可在任意上下文调用。
+`socket` 模块提供跨平台的协程异步 I/O 功能（Linux/macOS/Windows），底层使用 `lang::EventLoop`（epoll/kqueue/WSAPoll）。所有阻塞型 I/O 操作通过 `WatchFd`/`CoroBlock` 机制实现非阻塞。客户端函数（`dnsResolve`/`tcpConnect`/`tcpRecv`/`tcpAccept`/`udpRecvFrom`）为**双模式**：主协程（顶层代码）直接调用时协作式阻塞至完成（或超时抛错），`co` 中调用时挂起该协程、完成后自动恢复；`tcpListen`/`tcpSend`/`tcpClose`/`udpBind`/`udpSendTo`/`udpClose` 为同步函数，可在任意上下文调用。
 
 **导入方式：**
 ```al
@@ -8160,7 +8159,8 @@ import socket
 | 函数 | 签名 | 模式 | 说明 |
 | --- | --- | --- | --- |
 | `socket.dnsResolve(host)` | `(str) -> str` | 双模式 | 将主机名解析为 IPv4 点分十进制字符串；IPv4 字面值直接返回 |
-| `socket.tcpListen(host, port)` | `(str, int) -> obj` | 同步 | 创建 TCP 监听套接字（非阻塞，注册事件循环），返监听句柄对象 |
+| `socket.tcpListen(host, port[, manual])` | `(str, int[, bool]) -> obj` | 同步 | 创建 TCP 监听套接字（非阻塞，注册事件循环），返监听句柄对象；`manual=true` 关闭内置回显，连接等待 `tcpAccept` |
+| `socket.tcpAccept(listener[, timeout])` | `(obj[, num]) -> obj` | 双模式 | 从 `manual=true` 监听句柄接受一个连接（可设超时），返连接对象（与 `tcpConnect` 返回值同构）；对端连接先到时从待接队列立即取回 |
 | `socket.tcpConnect(host, port[, timeout])` | `(str, int[, num]) -> obj` | 双模式 | 建立 TCP 连接（可设超时），返连接对象供后续收发使用 |
 | `socket.tcpSend(conn, data)` | `(obj, str) -> int` | 同步 | 通过连接发送数据，返实际发送字节数（部分发送/缓冲满返实际值或 0，不抛错） |
 | `socket.tcpRecv(conn[, timeout])` | `(obj[, num]) -> str` | 双模式 | 从连接接收数据（单次最多 4096 字节的部分读）；对端关闭返 `""` |
@@ -8236,9 +8236,9 @@ c = co BadResolve()
 <: c.result  # "DNS 失败"
 ```
 
-##### `socket.tcpListen(host, port)`
+##### `socket.tcpListen(host, port[, manual])`
 
-**签名**：`(host: str, port: int) -> obj`
+**签名**：`(host: str, port: int, manual: bool = false) -> obj`
 
 **参数**：
 
@@ -8246,6 +8246,7 @@ c = co BadResolve()
 |---|---|---|---|
 | `host` | str | 是 | 绑定地址（如 `"0.0.0.0"`/`"127.0.0.1"`）；解析失败回退 `INADDR_ANY` |
 | `port` | int | 是 | TCP 端口（1-65535） |
+| `manual` | bool | 否 | `true` 关闭内置回显服务，改为手动 accept 模式（连接排队等待 `tcpAccept`）；缺省 `false` |
 
 **返回值**：`obj` — 监听句柄容器对象（内部持有原生监听套接字；`type(h).name == "dict"`）。关闭监听使用 `socket.udpClose(handle)`。句柄无 GC finalizer：丢弃句柄不影响监听（fire-and-forget，见「句柄生命周期」）；显式关闭或 VM 关停扫除时释放。
 
@@ -8264,8 +8265,10 @@ c = co BadResolve()
 **行为**：
 - 设置 `SO_REUSEADDR`，允许快速重绑定
 - 套接字设为非阻塞，注册到事件循环 `LANG_EVENT_READ`
-- 内置**回显服务**：接受的客户端连接会原样回显收到的数据（hardcoded，无法覆盖）
-- 监听容器登记进模块级注册表（GC 可达），保证「创建后丢弃句柄」的监听器持续工作；fd 与原生上下文由显式 `udpClose` 或退出扫除释放
+- **回显服务（缺省）**：接受的客户端连接会原样回显收到的数据（内置，无法覆盖）
+- **手动 accept 模式（`manual=true`）**：不启动回显；接受的连接进入容量 16 的待接队列等待 `tcpAccept`，队列溢出的连接被关闭（拒绝）。手动模式下必须用 `tcpAccept` 取连接——在回显句柄上调用 `tcpAccept` 抛 `TypeError`
+- 监听容器登记进模块级注册表（GC 可达），保证「创建后丢弃句柄」的监听器持续工作；fd 与原生上下文由显式 `udpClose` 或退出扫除释放。手动监听器被关闭时，待接队列中的连接一并关闭
+- 接受的连接（两种模式）均默认开启 `TCP_NODELAY`（禁用 Nagle，避免请求-响应模式与延迟 ACK 交互产生数十毫秒级停顿）
 
 **平台差异**：Windows 的 `SO_REUSEADDR` 允许对同一端口重复绑定（语义较 POSIX 宽松），因此 `EADDRINUSE` 的 `OSError` 保证仅在 Linux/macOS 上成立；Windows 上端口被其它进程占用时可能成功返回，须以实际行为为准。
 
@@ -8282,6 +8285,72 @@ socket.udpClose(srv)   # 幂等 no-op，不抛错
 # 形态二：fire-and-forget——裸表达式创建后丢弃句柄，监听持续工作
 socket.tcpListen("127.0.0.1", 8081)
 # 即使此后 GC 多轮回收，8081 仍在监听并回显；进程退出时由退出扫除释放
+
+# 形态三：手动 accept——自定义协议服务器的监听侧
+srv2 = socket.tcpListen("127.0.0.1", 8082, manual=true)
+conn = socket.tcpAccept(srv2, 10)   # 阻塞等待或从待接队列取回（见下节）
+socket.udpClose(srv2)
+```
+
+##### `socket.tcpAccept(listener[, timeout])`
+
+**签名**：`(listener: obj, timeout: num = void) -> obj`
+
+**参数**：
+
+| 参数 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `listener` | obj | 是 | `tcpListen(host, port, manual=true)` 返回的监听句柄；回显句柄不接受 accept |
+| `timeout` | num | 否 | 超时秒数（支持小数）；缺省 `void` 表示无限等待 |
+
+**返回值**：`obj` — 连接对象（与 `socket.tcpConnect` 返回值同构，供 `tcpSend`/`tcpRecv`/`tcpClose` 使用）
+
+**协程要求**：双模式。主协程调用时协作式阻塞至有连接（或超时抛错）；`co` 中调用时挂起该协程，连接到达/超时/监听关闭时自动恢复
+
+**异常**：
+
+| 异常 | 触发条件 |
+|---|---|
+| `TypeError` | 参数类型不匹配（§16.1 通用约定）；`listener` 不是 `tcpListen` 句柄；句柄是回显监听（未开 `manual`） |
+| `TimeoutError` | 超时窗口内无连接（携带 `.timeoutSec` 扩展属性） |
+| `ConnectionError` | 监听句柄已关闭；等待期间监听被 `udpClose` 关闭 |
+
+**行为**：
+- 先从待接队列取回先到的连接（**不丢失**：客户端在 `tcpAccept` 调用前连接，连接进入队列等待取回）；队列空则挂起等待
+- 超时返回失败后监听器**继续工作**：窗口期内到达的连接仍进入待接队列，下一次 `tcpAccept` 立即取回
+- 等待期间监听被 `udpClose`：挂起的 accept 被唤醒并抛 `ConnectionError`
+- 接受的连接默认开启 `TCP_NODELAY`（同 `tcpConnect`）
+- 对**已关闭**的监听句柄调用抛 `ConnectionError`（与 `udpClose` 幂等关闭语义衔接）
+
+**用例**：
+```al
+import socket
+import time
+
+srv = socket.tcpListen("127.0.0.1", 9000, manual=true)
+
+# 主协程直接阻塞等待（双模式）
+conn = socket.tcpAccept(srv, 10)          # 10 秒超时
+data = socket.tcpRecv(conn, 5)
+socket.tcpSend(conn, "reply")
+socket.tcpClose(conn)
+
+# 连接先到不丢：客户端先连、服务端后 accept
+function Client() {
+    c = socket.tcpConnect("127.0.0.1", 9000)
+    socket.tcpSend(c, "early")
+    socket.tcpRecv(c, 5)
+    socket.tcpClose(c)
+}
+cl = co Client()
+time.sleep(0.2)                # 客户端连接已进入待接队列
+conn2 = socket.tcpAccept(srv)  # 立即从队列取回，不挂起
+socket.tcpRecv(conn2, 5)
+socket.tcpSend(conn2, "ok")
+socket.tcpClose(conn2)
+cl.result
+
+socket.udpClose(srv)
 ```
 
 ##### `socket.tcpConnect(host, port[, timeout])`

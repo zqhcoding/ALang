@@ -20,10 +20,19 @@ typedef struct SocketContext {
   int connectError;      // one of SOCK_CONNECT_ERR_* when handle==NULL on fail
   int firstErrcode;      // first SO_ERROR observed (0 = none yet)
   int resultStatus;      // 0 = no result, 1 = success/result ready
-  int op;                // 0 = none, 1 = connect, 2 = tcp recv, 3 = udp recvfrom
+  int op;                // 0 = none, 1 = connect, 2 = tcp recv, 3 = udp recvfrom,
+                         // 4 = tcp accept (parked on the listener ctx)
   void *timerHandle;     // active event-loop timer, or NULL; deleted on completion
   int cancelled;         // 1 = operation cancelled (timeout/error on resume);
                          // bg connect callback must check and free ctx itself
+
+  // Manual-listener state (tcpListen manual=true): the listener accepts
+  // connections into a bounded pending queue instead of running the built-in
+  // echo service; tcpAccept drains the queue or parks until a connection
+  // arrives. Overflow connections are closed (rejected).
+  int manualAccept;    // 0 = built-in echo listener, 1 = manual accept
+  int pendingFds[16];  // accepted fds queued for the next tcpAccept
+  int pendingCount;
 
   // Refcount: 1 = the owner side (coro resume / close / finalize paths). Each
   // still-queued posted completion callback (the async TCP connect handoff)

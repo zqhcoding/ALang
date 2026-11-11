@@ -7603,7 +7603,6 @@ Each interface's detailed spec follows this structure:
 
 | Limitation | Impact | Fix direction |
 |---|---|---|
-| `socket.tcpListen` hardcodes an echo service | custom TCP server protocols are impossible | add a `handler` parameter or return the fd for user-level `accept` |
 | `http.streamWrite`/`streamEnd` is a global single stream | only one SSE stream active at a time | per-request context |
 | `json.stringify(1.0)` → `"1"` | integral floats lose their type (become int on round-trip) | post-processing or a different serializer |
 | `pty.wait()` is coroutine-unaware | calling it inside `co` blocks the event loop | `CoroBlock` + background thread |
@@ -7986,7 +7985,7 @@ m = r.search("USER@EXAMPLE")
 
 ### 16.3 The socket Module (TCP/UDP/DNS)
 
-The `socket` module provides cross-platform coroutine-asynchronous I/O (Linux/macOS/Windows) built on `lang::EventLoop` (epoll/kqueue/WSAPoll). All blocking I/O is non-blocking via `WatchFd`/`CoroBlock`. The client functions (`dnsResolve`/`tcpConnect`/`tcpRecv`/`udpRecvFrom`) are **dual-mode**: called from the main coroutine (top-level code) they block cooperatively to completion (or throw on timeout); inside `co` they suspend the coroutine and resume automatically on completion. `tcpListen`/`tcpSend`/`tcpClose`/`udpBind`/`udpSendTo`/`udpClose` are synchronous, callable from any context.
+The `socket` module provides cross-platform coroutine-asynchronous I/O (Linux/macOS/Windows) built on `lang::EventLoop` (epoll/kqueue/WSAPoll). All blocking I/O is non-blocking via `WatchFd`/`CoroBlock`. The client functions (`dnsResolve`/`tcpConnect`/`tcpRecv`/`tcpAccept`/`udpRecvFrom`) are **dual-mode**: called from the main coroutine (top-level code) they block cooperatively to completion (or throw on timeout); inside `co` they suspend the coroutine and resume automatically on completion. `tcpListen`/`tcpSend`/`tcpClose`/`udpBind`/`udpSendTo`/`udpClose` are synchronous, callable from any context.
 
 **Import:**
 ```al
@@ -7998,7 +7997,8 @@ import socket
 | Function | Signature | Mode | Description |
 | --- | --- | --- | --- |
 | `socket.dnsResolve(host)` | `(str) -> str` | dual-mode | resolves a host name to an IPv4 dotted-decimal string; IPv4 literals return directly |
-| `socket.tcpListen(host, port)` | `(str, int) -> obj` | sync | creates a TCP listening socket (non-blocking, registered with the event loop), returning the listener handle object |
+| `socket.tcpListen(host, port[, manual])` | `(str, int[, bool]) -> obj` | sync | creates a TCP listening socket (non-blocking, registered with the event loop), returning the listener handle object; `manual=true` disables the built-in echo, connections wait for `tcpAccept` |
+| `socket.tcpAccept(listener[, timeout])` | `(obj[, num]) -> obj` | dual-mode | accepts one connection from a `manual=true` listener handle (optional timeout), returning a connection object (isomorphic to `tcpConnect`'s); connections that arrived earlier are returned immediately from the pending queue |
 | `socket.tcpConnect(host, port[, timeout])` | `(str, int[, num]) -> obj` | dual-mode | establishes a TCP connection (optional timeout), returning a connection object for subsequent I/O |
 | `socket.tcpSend(conn, data)` | `(obj, str) -> int` | sync | sends data over the connection, returning the bytes actually sent (partial sends/full buffers return the real value or 0, no throw) |
 | `socket.tcpRecv(conn[, timeout])` | `(obj[, num]) -> str` | dual-mode | receives from the connection (a partial read of at most 4096 bytes); a peer close returns `""` |
@@ -8074,9 +8074,9 @@ c = co BadResolve()
 <: c.result  # "DNS failed"
 ```
 
-##### `socket.tcpListen(host, port)`
+##### `socket.tcpListen(host, port[, manual])`
 
-**Signature**: `(host: str, port: int) -> obj`
+**Signature**: `(host: str, port: int, manual: bool = false) -> obj`
 
 **Parameters**:
 
@@ -8084,6 +8084,7 @@ c = co BadResolve()
 |---|---|---|---|
 | `host` | str | yes | bind address (e.g. `"0.0.0.0"`/`"127.0.0.1"`); an unparseable value falls back to `INADDR_ANY` |
 | `port` | int | yes | TCP port (1-65535) |
+| `manual` | bool | no | `true` disables the built-in echo service in favor of manual accept mode (connections queue for `tcpAccept`); defaults to `false` |
 
 **Return value**: `obj` — the listener handle container object (holding the native listening socket; `type(h).name == "dict"`). Close it with `socket.udpClose(handle)`. The handle has no GC finalizer: dropping the handle does not stop the listener (fire-and-forget, see "Handle Lifecycle"); it is released on explicit close or the VM shutdown sweep.
 
@@ -8102,8 +8103,10 @@ c = co BadResolve()
 **Behavior**:
 - Sets `SO_REUSEADDR` for fast rebinding
 - The socket is non-blocking, registered with the event loop as `LANG_EVENT_READ`
-- A built-in **echo service**: accepted client connections echo received data verbatim (hardcoded, cannot be overridden)
-- The listener container registers in the module-level registry (GC-reachable), guaranteeing "create and drop the handle" listeners keep working; the fd and native context are freed by explicit `udpClose` or the exit sweep
+- **Echo service (default)**: accepted client connections echo received data verbatim (built-in, cannot be overridden)
+- **Manual accept mode (`manual=true`)**: no echo; accepted connections enter a pending queue of capacity 16 waiting for `tcpAccept`; connections beyond the queue capacity are closed (rejected). Manual listeners must use `tcpAccept` — calling `tcpAccept` on an echo handle throws `TypeError`
+- The listener container registers in the module-level registry (GC-reachable), guaranteeing "create and drop the handle" listeners keep working; the fd and native context are freed by explicit `udpClose` or the exit sweep. Closing a manual listener also closes the connections queued in its pending queue
+- Accepted connections (both modes) default to `TCP_NODELAY` (Nagle disabled, keeping request-response round-trips out of the delayed-ACK stall window)
 
 **Platform differences**: Windows's `SO_REUSEADDR` allows repeated binds on the same port (looser than POSIX), so the `EADDRINUSE` `OSError` guarantee holds only on Linux/macOS; on Windows a port held by another process may still succeed — verify by actual behavior.
 
@@ -8120,6 +8123,72 @@ socket.udpClose(srv)   # idempotent no-op, no throw
 # form 2: fire-and-forget -- create with a bare expression, drop the handle, the listener keeps working
 socket.tcpListen("127.0.0.1", 8081)
 # even after many GC rounds, 8081 still listens and echoes; the exit sweep releases it at process exit
+
+# form 3: manual accept -- the listening side of a custom protocol server
+srv2 = socket.tcpListen("127.0.0.1", 8082, manual=true)
+conn = socket.tcpAccept(srv2, 10)   # blocks waiting, or returns from the pending queue (see below)
+socket.udpClose(srv2)
+```
+
+##### `socket.tcpAccept(listener[, timeout])`
+
+**Signature**: `(listener: obj, timeout: num = void) -> obj`
+
+**Parameters**:
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `listener` | obj | yes | the listener handle from `tcpListen(host, port, manual=true)`; echo handles do not accept |
+| `timeout` | num | no | timeout in seconds (fractional allowed); defaults to `void` (wait indefinitely) |
+
+**Return value**: `obj` — a connection object (isomorphic to `socket.tcpConnect`'s return value; usable with `tcpSend`/`tcpRecv`/`tcpClose`)
+
+**Coroutine requirement**: dual-mode. Called from the main coroutine it blocks cooperatively until a connection arrives (or throws on timeout); inside `co` it suspends the coroutine and resumes automatically on connection/timeout/listener close
+
+**Exceptions**:
+
+| Exception | Trigger |
+|---|---|
+| `TypeError` | argument type mismatch (§16.1 conventions); `listener` is not a `tcpListen` handle; the handle is an echo listener (no `manual`) |
+| `TimeoutError` | no connection within the timeout window (carries the `.timeoutSec` extension attribute) |
+| `ConnectionError` | the listener handle is already closed; the listener was closed by `udpClose` while waiting |
+
+**Behavior**:
+- Drains the pending queue first (connections are **never lost**: a client that connects before `tcpAccept` is queued and returned immediately by the next call); when the queue is empty the call parks
+- After a timed-out accept the listener **keeps working**: connections arriving during the window still enter the pending queue and are returned by the next `tcpAccept`
+- A listener closed by `udpClose` while an accept is parked wakes the parked call with `ConnectionError`
+- Accepted connections default to `TCP_NODELAY` (same as `tcpConnect`)
+- Calling on an **already-closed** listener handle throws `ConnectionError` (aligning with the `udpClose` idempotent-close semantics)
+
+**Examples**:
+```al
+import socket
+import time
+
+srv = socket.tcpListen("127.0.0.1", 9000, manual=true)
+
+# block directly on the main coroutine (dual-mode)
+conn = socket.tcpAccept(srv, 10)          # 10 second timeout
+data = socket.tcpRecv(conn, 5)
+socket.tcpSend(conn, "reply")
+socket.tcpClose(conn)
+
+# early connections are not lost: the client connects first, the server accepts later
+function Client() {
+    c = socket.tcpConnect("127.0.0.1", 9000)
+    socket.tcpSend(c, "early")
+    socket.tcpRecv(c, 5)
+    socket.tcpClose(c)
+}
+cl = co Client()
+time.sleep(0.2)                # the client connection is already queued
+conn2 = socket.tcpAccept(srv)  # returns from the queue immediately, no park
+socket.tcpRecv(conn2, 5)
+socket.tcpSend(conn2, "ok")
+socket.tcpClose(conn2)
+cl.result
+
+socket.udpClose(srv)
 ```
 
 ##### `socket.tcpConnect(host, port[, timeout])`

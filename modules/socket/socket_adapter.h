@@ -7,6 +7,7 @@
 LangSlot SocketDnsResolve(LangModuleApi *api, LangSlot *args, int argc);
 
 LangSlot SocketTcpListen(LangModuleApi *api, LangSlot *args, int argc);
+LangSlot SocketTcpAccept(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot SocketTcpConnect(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot SocketTcpSend(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot SocketTcpRecv(LangModuleApi *api, LangSlot *args, int argc);

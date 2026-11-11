@@ -28,6 +28,11 @@ void RawTcpClose(int fd);
 int SocketTcpListen(const char *host, int port);
 int SocketTcpAccept(int listenFd);
 
+// Best-effort TCP_NODELAY on a connected socket: request-response protocols
+// otherwise interact with Nagle + delayed ACK and observe multi-tens-of-ms
+// stalls. Failure is non-fatal (same standing as the SO_REUSEADDR call).
+void SocketTcpSetNoDelay(int fd);
+
 int SocketUdpBind(const char *host, int port);
 int SocketUdpSendto(int fd, const char *data, int len, const char *host, int port);
 void RawUdpClose(int fd);

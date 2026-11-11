@@ -170,6 +170,8 @@ static LangSlot SocketUdpFinalize(LangModuleApi *api, LangSlot *args, int argc) 
 
 // Free the SocketContext behind a listener container: unwatch the fd, close
 // it and free the ctx, then clear the container's __ctx__ attr. Idempotent.
+// Manual listeners also drop their queued connections (nothing can consume
+// them after teardown).
 static void TearDownListenerCtx(LangModuleApi *api, void *containerObj) {
   LangSlot ctxSlot = api->GetAttr(api, containerObj, kCtxKey);
   if (ctxSlot.type != LANG_SLOT_PTR) {
@@ -182,6 +184,10 @@ static void TearDownListenerCtx(LangModuleApi *api, void *containerObj) {
       api->UnwatchFd(api->GetEventLoop(), fd);
       SOCK_CLOSE(fd);
       ctx->handle = nullptr;
+    }
+    while (ctx->pendingCount > 0) {
+      ctx->pendingCount--;
+      SOCK_CLOSE(ctx->pendingFds[ctx->pendingCount]);
     }
     SocketContextRelease(ctx);
   }
@@ -261,6 +267,11 @@ static const int kSockErrClosed = WSAEBADF;
 #else
 static const int kSockErrClosed = EBADF;
 #endif
+
+// Bound for a manual listener's pending-connection queue: connections that
+// arrive while no tcpAccept is parked wait here. Overflow connections are
+// closed (rejected); the kernel backlog holds the excess meanwhile.
+static const int kManualPendingCap = 16;
 
 // Throw the typed connect/read error recorded on a coroutine-resumed ctx.
 // Chooses the exception subclass from the platform socket errno and attaches
@@ -395,6 +406,12 @@ static void OnSocketTimeout(void *ctxVoid, int, uint32_t) {
     ctx->cancelled = 1;
     int fd = static_cast<int>(reinterpret_cast<intptr_t>(ctx->handle));
     api->UnwatchFd(api->GetEventLoop(), fd);
+  } else if (ctx->op == 4) {
+    // Accept timeout: the listener stays open and keeps queueing; only this
+    // parked waiter is abandoned. Do not unwatch - a late connection event
+    // queues its fd for the next tcpAccept (the handler's cancelled guard
+    // routes it around the dead park).
+    ctx->cancelled = 1;
   }
   // For recv (op==2) the connection stays open; a later recv may still succeed.
   api->CoroUnblock(api, langCoro, ctx);
@@ -548,8 +565,11 @@ static void OnTcpConnectEvent(void *ctxVoid, int fd, uint32_t events) {
     return;
   }
 
-  // Connected successfully - cancel timeout and register for read events
+  // Connected successfully - cancel timeout and register for read events.
+  // NODELAY keeps request-response round-trips out of the Nagle + delayed-ACK
+  // stall window (the client function set is streaming-oriented by contract).
   CancelSocketTimer(api, ctx);
+  SocketTcpSetNoDelay(fd);
   api->WatchFd(api->GetEventLoop(), fd, LANG_EVENT_READ, OnTcpReadEvent, ctx);
 
   // Unblock the coroutine and stop event loop so scheduler can resume it
@@ -1050,10 +1070,37 @@ static void OnTcpAcceptEvent(void *ctxVoid, int listenFd, uint32_t events) {
   if (clientFd < 0) {
     return;
   }
+  SocketTcpSetNoDelay(clientFd);
 
-  // The client watcher carries the api handle, NOT the listener context:
-  // the listener ctx dies with udpClose while accepted connections keep
-  // echoing, so any listener-owned pointer here would dangle.
+  if (ctx->manualAccept) {
+    // Manual mode: hand the connection to a parked tcpAccept, or queue it
+    // for the next one. A cancelled accept (timeout already fired, resume
+    // not run yet) no longer owns a parked waiter, so the connection must
+    // be queued, never delivered through the dead park.
+    if (!ctx->cancelled && ctx->op == 4 && ctx->langCoro != nullptr) {
+      void *langCoro = ctx->langCoro;
+      ctx->resultInt = clientFd;
+      ctx->resultStatus = 1;
+      CancelSocketTimer(api, ctx);
+      api->CoroUnblock(api, langCoro, ctx);
+      api->StopEventLoop(api->GetEventLoop());
+      return;
+    }
+    if (ctx->pendingCount < kManualPendingCap) {
+      ctx->pendingFds[ctx->pendingCount] = clientFd;
+      ctx->pendingCount++;
+    } else {
+      // Queue overflow: reject the connection. The listener keeps working;
+      // the kernel backlog serves the excess until the queue drains.
+      SOCK_CLOSE(clientFd);
+    }
+    return;
+  }
+
+  // Echo mode (manualAccept == 0): the client watcher carries the api handle,
+  // NOT the listener context: the listener ctx dies with udpClose while
+  // accepted connections keep echoing, so any listener-owned pointer here
+  // would dangle.
   int ret = api->WatchFd(api->GetEventLoop(), clientFd, LANG_EVENT_READ, OnClientReadEvent, api);
   if (ret != 0) {
     SOCK_CLOSE(clientFd);
@@ -1062,12 +1109,21 @@ static void OnTcpAcceptEvent(void *ctxVoid, int listenFd, uint32_t events) {
 
 LangSlot SocketTcpListen(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 2 || args[0].type != LANG_SLOT_STRING || args[1].type != LANG_SLOT_INT) {
-    api->ThrowTypedError(api, "TypeError", "tcpListen requires (host: str, port: int)");
+    api->ThrowTypedError(api, "TypeError", "tcpListen requires (host: str, port: int[, manual: bool])");
     return api->MakeVoid();
   }
 
   const char *host = args[0].value.strVal;
   int port = (int)args[1].value.intVal;
+
+  int manual = 0;
+  if (argc >= 3 && args[2].type != LANG_SLOT_VOID) {
+    if (args[2].type != LANG_SLOT_BOOL) {
+      api->ThrowTypedError(api, "TypeError", "tcpListen manual must be a bool");
+      return api->MakeVoid();
+    }
+    manual = args[2].value.boolVal != 0 ? 1 : 0;
+  }
 
   int fd = SocketTcpListen(host, port);
   if (fd < 0) {
@@ -1089,6 +1145,7 @@ LangSlot SocketTcpListen(LangModuleApi *api, LangSlot *args, int argc) {
   ctx->resultStr = nullptr;
   ctx->peerHost = nullptr;
   ctx->handle = reinterpret_cast<void *>(static_cast<intptr_t>(fd));
+  ctx->manualAccept = manual;
 
   int ret = api->WatchFd(api->GetEventLoop(), fd, LANG_EVENT_READ, OnTcpAcceptEvent, ctx);
   if (ret != 0) {
@@ -1109,6 +1166,161 @@ LangSlot SocketTcpListen(LangModuleApi *api, LangSlot *args, int argc) {
   api->SetAttr(api, handleObj.value.objVal, kCtxKey, api->MakePtr(ctx));
   RegisterListenerContainer(api, handleObj);
   return handleObj;
+}
+
+// ========== TCP Accept (manual listener) ==========
+
+// Build the connection container for an accepted fd (the same shape
+// tcpConnect returns: __ctx__ SocketContext + __finalize teardown).
+static LangSlot MakeConnObject(LangModuleApi *api, int fd) {
+  SocketContext *conn = SocketContextNew();
+  conn->langCoro = nullptr;
+  conn->langApi = api;
+  conn->resultStr = nullptr;
+  conn->peerHost = nullptr;
+  conn->handle = reinterpret_cast<void *>(static_cast<intptr_t>(fd));
+  LangSlot connObj = api->MakeDict(api);
+  api->SetAttr(api, connObj.value.objVal, kCtxKey, api->MakePtr(conn));
+  api->RegisterObjectMethod(api, connObj.value.objVal, "__finalize", SocketTcpFinalize, 0);
+  return connObj;
+}
+
+LangSlot SocketTcpAccept(LangModuleApi *api, LangSlot *args, int argc) {
+  SocketContext *ctx = static_cast<SocketContext *>(api->resumeContext);
+  if (ctx != nullptr) {
+    // Resume from CoroBlock: a connection arrived, the listener closed, or
+    // the accept timed out. Same outcome-copy discipline as the tcpRecv
+    // resume branch (the park reference released below is what kept the
+    // memory alive across a concurrent close dropping the container ref).
+    CancelSocketTimer(api, ctx);
+    const int soErr = ctx->firstErrcode;
+    const int resultStatus = ctx->resultStatus;
+    const double secs = ctx->timeoutSec;
+    const int fd = ctx->resultInt;
+    ctx->firstErrcode = 0;
+    ctx->resultStatus = 0;
+    ctx->resultInt = 0;
+    ctx->langCoro = nullptr;
+    SocketContextRelease(ctx);  // park reference
+    if (soErr != 0 && resultStatus == 0) {
+#ifdef _WIN32
+      if (soErr == WSAETIMEDOUT) {
+#else
+      if (soErr == ETIMEDOUT) {
+#endif
+        const char *names[] = {"timeoutSec"};
+        LangSlot tVal = api->MakeFloat(secs);
+        api->ThrowTypedErrorEx(api, "TimeoutError", "tcpAccept timed out", names, &tVal, 1);
+        return api->MakeVoid();
+      }
+      if (soErr == kSockErrClosed) {
+        api->ThrowTypedError(api, "ConnectionError", "listener was closed while accepting");
+        return api->MakeVoid();
+      }
+      api->ThrowTypedError(api, "ConnectionError", "failed to accept connection");
+      return api->MakeVoid();
+    }
+    if (resultStatus == 1 && fd >= 0) {
+      return MakeConnObject(api, fd);
+    }
+    // Resume without a result or a recorded error: a spurious wakeup that
+    // should not happen. Report a typed failure instead of silently
+    // returning void (SPEC sec.12.3.2 forbids silent-failure returns).
+    api->ThrowTypedError(api, "OSError", "tcpAccept: accept did not complete");
+    return api->MakeVoid();
+  }
+
+  if (argc < 1 || args[0].type != LANG_SLOT_OBJECT) {
+    api->ThrowTypedError(api, "TypeError", "tcpAccept requires (listener: obj[, timeout: num])");
+    return api->MakeVoid();
+  }
+
+  int closed = 0;
+  ctx = LiveUdpHandleCtx(api, args[0], &closed);
+  if (ctx == nullptr) {
+    if (closed) {
+      api->ThrowTypedError(api, "ConnectionError", "tcpAccept: listener is closed");
+      return api->MakeVoid();
+    }
+    api->ThrowTypedError(api, "TypeError", "tcpAccept requires a listener object (from tcpListen)");
+    return api->MakeVoid();
+  }
+  if (!ctx->manualAccept) {
+    api->ThrowTypedError(api, "TypeError", "tcpAccept requires a manual-mode listener (tcpListen manual=true)");
+    return api->MakeVoid();
+  }
+
+  // Drain the pending queue first: connections that arrived while no
+  // tcpAccept was parked are handed out before parking on new ones.
+  if (ctx->pendingCount > 0) {
+    int fd = ctx->pendingFds[0];
+    for (int i = 1; i < ctx->pendingCount; ++i) {
+      ctx->pendingFds[i - 1] = ctx->pendingFds[i];
+    }
+    ctx->pendingCount--;
+    return MakeConnObject(api, fd);
+  }
+
+  double timeoutSec = 0.0;
+  if (argc >= 2 && args[1].type != LANG_SLOT_VOID) {
+    if (args[1].type != LANG_SLOT_INT && args[1].type != LANG_SLOT_FLOAT) {
+      api->ThrowTypedError(api, "TypeError", "tcpAccept timeout must be a number");
+      return api->MakeVoid();
+    }
+    timeoutSec = args[1].type == LANG_SLOT_FLOAT ? args[1].value.floatVal : static_cast<double>(args[1].value.intVal);
+  }
+
+  ctx->langCoro = api->heapFrame;
+  ctx->langApi = api;
+  ctx->resultInt = 0;
+  ctx->resultStatus = 0;
+  ctx->firstErrcode = 0;
+  ctx->cancelled = 0;
+  ctx->timeoutSec = timeoutSec;
+  ctx->op = 4;
+  ctx->timerHandle = nullptr;
+
+  // Park reference: same two-reference contract as tcpRecv (released by the
+  // resume branch or the park cleanup; the listener container owns the other).
+  SocketContextRetain(ctx);
+
+  // Re-arm the accept watcher for this park (same replace semantics tcpRecv
+  // relies on; the timeout path leaves the watcher armed, so this only
+  // refreshes the callback binding).
+  int listenFd = static_cast<int>(reinterpret_cast<intptr_t>(ctx->handle));
+  api->WatchFd(api->GetEventLoop(), listenFd, LANG_EVENT_READ, OnTcpAcceptEvent, ctx);
+
+  if (timeoutSec > 0.0) {
+    uint32_t delayMs = static_cast<uint32_t>(timeoutSec * 1000.0);
+    if (delayMs < 1) {
+      delayMs = 1;
+    }
+    ctx->timerHandle = api->AddEventLoopTimer(api->GetEventLoop(), delayMs, OnSocketTimeout, ctx);
+  }
+
+  // Same park contract as tcpRecv (see there): CoroBlockWithCleanup2 pins
+  // the frame and lets udpClose's context-keyed wake find it; rejection
+  // paths release the park reference here because no resume will ever come.
+  int blocked;
+  try {
+    blocked = api->CoroBlockWithCleanup2(api, ctx, SocketRecvParkCleanup, SocketRecvParkCleanup);
+  } catch (...) {
+    SocketContextRelease(ctx);
+    throw;
+  }
+  if (blocked != 0) {
+    SocketContextRelease(ctx);
+    return api->MakeVoid();
+  }
+  if (ctx->cancelled) {
+    // A concurrent udpClose staged its marker but its context scan could
+    // not find this frame yet (the park registration races the scan). The
+    // scan's registry lock orders the marker write before this check, so
+    // observing it here is authoritative: self-wake instead of parking on
+    // the torn-down listener with no wake source left.
+    api->CoroUnblock(api, api->heapFrame, ctx);
+  }
+  return api->MakeVoid();
 }
 
 // ========== UDP ==========
@@ -1458,11 +1670,19 @@ LangSlot SocketUdpClose(LangModuleApi *api, LangSlot *args, int argc) {
   }
   // A recvfrom parked on this ctx just lost both wake sources: stage the
   // closed marker, then wake context-keyed (same contract as tcpClose - no
-  // raw frame pointer, see there).
-  if (ctx->op == 2 || ctx->op == 3) {
+  // raw frame pointer, see there). op==4 is a tcpAccept parked on a manual
+  // listener: same wake contract, and the queued connections die with the
+  // listener fd (nothing can consume them after teardown).
+  if (ctx->op == 2 || ctx->op == 3 || ctx->op == 4) {
     ctx->cancelled = 1;
     ctx->firstErrcode = kSockErrClosed;
     api->CoroUnblockByContext(api, ctx);
+  }
+  if (ctx->manualAccept) {
+    while (ctx->pendingCount > 0) {
+      ctx->pendingCount--;
+      SOCK_CLOSE(ctx->pendingFds[ctx->pendingCount]);
+    }
   }
 
   SocketContextRelease(ctx);
