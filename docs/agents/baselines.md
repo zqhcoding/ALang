@@ -584,6 +584,29 @@ arming), accepted as the fair-share foundation cost.
 
 ## Test Baseline
 
+**Date:** 2026-11-11 | **Binary:** output/bin/al (macOS, Apple M4, Release)
+**Commit:** ecf42914 (fix(vm): block native wait ends on in-flight GC rounds;
+lock upvalue list) — the full-suite gate run for the safepoint mid-round
+mutator fix (reviews/issues/issue_282). **This is the current rolling
+full-suite baseline** (rare, expensive run — routine verification stays
+focused via `--only`, see AGENTS.md).
+
+| Round | Total | Pass | Fail | Time |
+|---|---|---|---|---|
+| 1 Main | 1303 | 1303 | 0 | 15m14s |
+| 2 Single-Worker | 1274 | 1274 | 0 | 8m55s |
+| 3 Forced-Parallel | 1273 | 1273 | 0 | 8m38s |
+| 4 Stress | 275 | 275 | 0 | 3m29s |
+| 5 GC Stress | 60 | 60 | 0 | 2m28s |
+| 6 GC Cycle-Collector | 60 | 60 | 0 | 2m17s |
+
+Sub-suites (main round): SPEC 389/389 PASS; C++ UTs PASS; GC memory suite
+PASS; cache consistency / flat-name / bytecode-dump class suites PASS. No
+cross-round inconsistencies; exit 0. Slowest main-round items: gc/mem_suite
+118s, io/test_stdout_backpressure_pty_reader 51s, SPEC 43s. New guard in
+this run: tests/coroutine/test_co_safepoint_uvchurn.al (green in all 4
+rounds that include it).
+
 **Date:** 2026-09-23 | **Binary:** output/bin/al (macOS, M4, Release)
 **Result:** 970/970 passed (single round). Benchmark re-run (single sweep,
 --al-only --c-only) shows no regression from the interpreter's new 64-

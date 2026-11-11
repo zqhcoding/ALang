@@ -183,6 +183,12 @@ Always run ALang from `output/bin/al` (`output/bin/al.exe` on Windows), NEVER fr
   shows categories with counts; `--help` the full option list). The full suite
   (all categories, all rounds, all sub-suites) remains the gate before perf
   work lands and for the periodic clean check.
+- **Default to focused runs — NEVER run the full suite routinely** (it costs
+  ~40min): verify with `--only <categories you touched>` (plus `--test <file>`
+  for the new guards), not a full run. Run the full suite only when explicitly
+  asked, at the perf-work gate, or for a periodic clean check — and when it
+  does run, record the result + commit in `docs/agents/baselines.md` (Test
+  Baseline section) so it becomes the rolling baseline.
 - **Every invocation ends with a cross-round Final Summary**: per-round
   totals/time, the aggregate failed list tagged with the failing rounds, an
   inconsistency section (failed in one round, passed in another — cache bug in
