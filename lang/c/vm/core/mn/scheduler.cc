@@ -1238,19 +1238,20 @@ void ExecutorNativeWaitEnd() {
     // unbalanced End): nothing to give back.
     return;
   }
-  if (sched.collecting_) {
-    // A round is running: entering the barrier now would spin on the
-    // collecting_ gate without counting. The next loop top or End-less
-    // arrival re-checks the pending flag normally.
-    return;
-  }
-  // Re-enter the barrier machinery as a regular executor: a round that was
-  // requested or is in flight blocks here until its quorum completes (this
-  // arrival counts toward it) and the collection drains, so the native tail
-  // after the syscall never mutates a heap a round is marking. Single-worker
-  // mode DEPENDS on this arrival: with no other executor, a pending round can
-  // only be run by this thread (draining inside End instead would wait for a
-  // collection nobody can run).
+  // Re-enter the barrier machinery as a regular executor for BOTH cases:
+  // a round that was merely REQUESTED blocks here until its quorum completes
+  // (this arrival counts toward it) and the collection drains, and a round
+  // already IN FLIGHT blocks on the arrival loop's collecting_ gate until it
+  // drains (waited without counting, then re-arrives into any newly requested
+  // round). The old in-flight early return let this thread's native tail and
+  // the resumed slice mutate a heap a round was draining - the resumed
+  // mutator's closure captures pushed the unsynchronized allUpvalues_ list
+  // while the round's upvalue reaper was unlinking+deleting dead nodes,
+  // leaving a dangling entry that a later round double-freed (libmalloc
+  // "pointer being freed was not allocated" inside DrainOnlyRound's inlined
+  // reap walk). Single-worker mode DEPENDS on this arrival: with no other
+  // executor, a pending round can only be run by this thread (draining inside
+  // End instead would wait for a collection nobody can run).
   vm->MnEnterSafepointIfRequested();
 }
 // GC safepoint barrier: when a threshold request is pending, every executor
@@ -1279,7 +1280,24 @@ void VM::MnEnterSafepointIfRequested() {
   // runs on another thread and would sweep those temporaries. Defer the
   // arrival: guards are instruction-scoped, so the next cadence check past
   // the region's exit arrives and the barrier wait stays bounded.
+  //
+  // The deferral is only sound for a merely-PENDING round: the quorum cannot
+  // complete without this thread, so none runs while it mutates under the
+  // guard. An IN-FLIGHT round (collecting_) is different - it already runs on
+  // another thread and this thread is about to keep mutating (native-call
+  // adapters hold the guard across the whole call, including the native wait
+  // bracket and the result-construction tail after EndNativeWait). Block on
+  // the collecting_ gate until the round drains before resuming: the wait
+  // itself touches no heap, and the guard-held temporaries a full-mode round
+  // needs to keep alive are covered by the native-held refs registry
+  // (gc_root_walk.h SnapshotNativeHeldRefs), so this neither creates a new
+  // sweep hazard nor sweeps the caller's C++ locals.
   if (GcCollector::DisableDepth() > 0) {
+    if (!sched_->collecting_) {
+      return;
+    }
+    std::unique_lock<std::mutex> lock(sched_->mu_);
+    sched_->gcCv_.wait(lock, [this] { return !sched_->collecting_ || sched_->shutdown_; });
     return;
   }
   // Thread-cache integrity at the barrier: each arriving thread walks its

@@ -32,6 +32,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <functional>
+#include <mutex>
 #include <thread>
 #include <memory>
 #include <string>
@@ -159,8 +160,22 @@ struct FrameCaptureCells {
 
 class UpvaluePool {
  public:
+  // allUpvalues_ is a VM-global intrusive list: pushes come from EVERY worker
+  // thread executing closure captures (FindOrCreateOpenUpvalue /
+  // FindOrCreateCellUpvalue), while the reaper's unlink+delete walk runs on
+  // the safepoint collector and ReleaseAllOpen runs at teardown. The list
+  // linkage is therefore guarded by this mutex - the old unsynchronized push
+  // raced the reaper whenever a mutator slipped past the safepoint barrier
+  // mid-round (the native-wait-end shape), left a dangling nextAll, and the
+  // next reap double-freed the node. NewUpvalue allocates outside the lock;
+  // the reap deletes outside the lock (the ~Slot cascade runs GcUnref chains
+  // that never re-enter the pool, but keeping the lock span to the linkage
+  // keeps any future cascade re-entrancy deadlock-free).
+  mutable std::mutex listMutex_;
+
   Upvalue *NewUpvalue() {
     auto *uv = new Upvalue();
+    std::lock_guard<std::mutex> lock(listMutex_);
     // Link into allUpvalues_ head
     uv->nextAll = allUpvalues_;
     if (allUpvalues_ != nullptr) {
@@ -182,6 +197,7 @@ class UpvaluePool {
   // held in closed upvalues, and by the reaper to free dead upvalues.
   template <typename F>
   void ForEachUpvalue(F fn) const {
+    std::lock_guard<std::mutex> lock(listMutex_);
     for (Upvalue *uv = allUpvalues_; uv != nullptr; uv = uv->nextAll) {
       fn(uv);
     }
@@ -192,23 +208,31 @@ class UpvaluePool {
   // that was marked alive (traced via this list in GcMarkRoots), not on
   // already-swept memory.
   void ReapDeadUpvalues() {
-    Upvalue *uv = allUpvalues_;
-    while (uv != nullptr) {
-      Upvalue *next = uv->nextAll;
-      if (uv->refcount.load(std::memory_order_relaxed) == 0) {
-        // Unlink from allUpvalues_
-        if (uv->prevAll != nullptr) {
-          uv->prevAll->nextAll = uv->nextAll;
-        } else {
-          allUpvalues_ = uv->nextAll;
+    std::vector<Upvalue *> dead;
+    {
+      std::lock_guard<std::mutex> lock(listMutex_);
+      Upvalue *uv = allUpvalues_;
+      while (uv != nullptr) {
+        Upvalue *next = uv->nextAll;
+        if (uv->refcount.load(std::memory_order_relaxed) == 0) {
+          // Unlink from allUpvalues_
+          if (uv->prevAll != nullptr) {
+            uv->prevAll->nextAll = uv->nextAll;
+          } else {
+            allUpvalues_ = uv->nextAll;
+          }
+          if (uv->nextAll != nullptr) {
+            uv->nextAll->prevAll = uv->prevAll;
+          }
+          dead.push_back(uv);
         }
-        if (uv->nextAll != nullptr) {
-          uv->nextAll->prevAll = uv->prevAll;
-        }
-        // Delete (heapValue Slot destructor GcUnref's captured GC object)
-        delete uv;
+        uv = next;
       }
-      uv = next;
+    }
+    // Delete (heapValue Slot destructor GcUnref's captured GC object) - two
+    // phase so the cascade runs outside the linkage lock.
+    for (Upvalue *uv : dead) {
+      delete uv;
     }
   }
 
@@ -222,7 +246,11 @@ class UpvaluePool {
     // all upvalues in a second pass with empty heapValues. Called from ~VM
     // after GcCollector::ReleaseAll, so heapValues holding GC objects already
     // reference freed memory - use ReleaseAndClear (CallableExt/NativeFunc
-    // only) rather than ~Slot to avoid GcUnref on freed objects.
+    // only) rather than ~Slot to avoid GcUnref on freed objects. The linkage
+    // lock spans both passes: the ReleaseAndClear cascade never re-enters the
+    // pool (release() touches refcount/closeState only), so this cannot
+    // self-deadlock, and the list is torn down atomically.
+    std::lock_guard<std::mutex> lock(listMutex_);
     for (Upvalue *uv = allUpvalues_; uv != nullptr; uv = uv->nextAll) {
       Slot::ReleaseAndClear(uv->heapValue);
     }
@@ -234,7 +262,6 @@ class UpvaluePool {
     }
     allUpvalues_ = nullptr;
   }
-
   void Clear() { ReleaseAllOpen(); }
 
  private:
