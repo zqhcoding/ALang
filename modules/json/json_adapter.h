@@ -13,6 +13,12 @@ LangSlot JsonLoads(LangModuleApi *api, LangSlot *args, int argc);
 // Escape a raw UTF-8 string into a quoted JSON string literal (quotes included).
 void JsonEscapeJsonString(const std::string &in, std::string &out);
 
+// Render a double as a JSON number literal: integral values carry an explicit
+// ".0" (sign preserved, -0.0 stays "-0.0") so the float/int type survives a
+// round-trip; non-integral values use the shortest round-trip form; non-finite
+// values render as "null" (they have no JSON number representation).
+std::string JsonFormatDouble(double d);
+
 // Render any LangSlot value as JSON text using an explicit indent unit string
 // ("" = compact, "  " = two spaces, "\t" = tab, ...). depth is the starting
 // nesting depth (0 for a top-level value); each nested container level adds

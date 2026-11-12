@@ -28,11 +28,12 @@ assert(type(json.parse("42")).name == "int")
 assert(type(json.parse("0")).name == "int")
 assert(type(json.parse("-100")).name == "int")
 
-# Test 5: number type mapping - non-integer becomes float.
-# NOTE: type mapping is by VALUE per SPEC (integer-valued numbers under
-# 1e15 become int), so "1e10" parses to int; only true fractions stay float.
+# Test 5: number type mapping - number literals with a fraction or exponent
+# stay float (type-faithful round-trip); only pure-integer literals become
+# int (integer-valued or not).
 assert(type(json.parse("3.14")).name == "float")
-assert(type(json.parse("1e10")).name == "int")
+assert(type(json.parse("1e10")).name == "float")
+assert(type(json.parse("1.0")).name == "float")
 assert(type(json.parse("-0.5")).name == "float")
 
 # Test 6: int64-range integers stay int (threshold is the int64 boundary now)

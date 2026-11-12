@@ -3,6 +3,7 @@
 
 #include <cerrno>
 #include <cerrno>
+#include <charconv>
 #include <cmath>
 #include <cstring>
 #include <cstdlib>
@@ -179,14 +180,18 @@ static bool StripJsoncNoise(const std::string &in, std::string &out, std::vector
 // ============================================================
 // Decode: cJSON tree -> LangSlot
 // ============================================================
-// ===== Big-integer fidelity (SPEC sec.12.3: int64-range integers survive a
-// parse/stringify round-trip exactly) =====
-// cJSON parses every number through strtod, so integers beyond 2^53 lose low
-// bits before any int/float threshold can inspect them. Candidates are
-// swapped for marker string literals before the cJSON parse and restored to
-// int slots afterwards. Number tokens only occur in value positions (JSON
-// object keys are always quoted), so keys are never substituted.
-static std::string *g_bigintMarker = nullptr;  // set only while a substituted parse is in flight
+// ===== Number fidelity (SPEC sec.12.3: numbers survive a parse/stringify
+// round-trip with both value and type intact) =====
+// cJSON parses every number through strtod and keeps no literal text, so two
+// literal shapes lose information: integers beyond 2^53 lose low bits before
+// any int/float threshold can inspect them, and integral values written with
+// an explicit fraction/exponent (1.0, 3e2) would collapse to int under the
+// by-value decode. Candidates are swapped for marker string literals before
+// the cJSON parse and restored to int/float slots afterwards. Number tokens
+// only occur in value positions (JSON object keys are always quoted), so keys
+// are never substituted.
+static std::string *g_intMarker = nullptr;    // set only while a substituted parse is in flight
+static std::string *g_floatMarker = nullptr;  // set only while a substituted parse is in flight
 
 // True when the token is a pure integer literal whose magnitude exceeds 2^53
 // (double precision boundary) and fits in int64. digits excludes any sign.
@@ -208,15 +213,17 @@ static bool IsInt64BeyondDouble(const char *s, size_t len, bool negative) {
   return v > 9007199254740992ULL;  // 2^53
 }
 
-// Walk `in` copying everything except pure-integer number literals beyond the
-// double boundary, which become "<marker><digits>" string literals. Returns
-// true when at least one substitution happened. String literals (with
-// escapes) are copied verbatim; in lenient (JSONC) mode comments are already
-// stripped before this runs. `subToSrc` (when non-null) records, for every
-// output byte, the source byte it represents so parse positions can be
-// mapped back despite the length changes.
-static bool SubstituteBigints(const std::string &in, const std::string &marker, std::string &out,
-                              std::vector<size_t> *subToSrc) {
+// Walk `in` copying everything except number literals that need their
+// original text for a faithful decode: pure-integer literals beyond the
+// double boundary become "<intMarker><digits>" strings, and integral-valued
+// literals with an explicit fraction/exponent become "<floatMarker><token>"
+// strings. Returns true when at least one substitution happened. String
+// literals (with escapes) are copied verbatim; in lenient (JSONC) mode
+// comments are already stripped before this runs. `subToSrc` (when non-null)
+// records, for every output byte, the source byte it represents so parse
+// positions can be mapped back despite the length changes.
+static bool SubstituteNumberLiterals(const std::string &in, const std::string &intMarker,
+                                     const std::string &floatMarker, std::string &out, std::vector<size_t> *subToSrc) {
   bool substituted = false;
   size_t i = 0;
   size_t n = in.size();
@@ -265,8 +272,13 @@ static bool SubstituteBigints(const std::string &in, const std::string &marker, 
       if (j < n && (in[j] == '.' || in[j] == 'e' || in[j] == 'E')) {
         pureInt = false;
       }
+      // End of the number-ish run (both non-substituting paths copy it whole).
+      size_t tokEnd = j;
+      while (tokEnd < n && (strchr("0123456789+-.eE", in[tokEnd]) != nullptr)) {
+        ++tokEnd;
+      }
       if (pureInt && digitsLen > 0 && IsInt64BeyondDouble(in.c_str() + digitsStart, digitsLen, negative)) {
-        std::string quoted = '"' + marker + in.substr(start, j - start) + '"';
+        std::string quoted = '"' + intMarker + in.substr(start, j - start) + '"';
         for (char qc : quoted) {
           emit(qc, start);
         }
@@ -274,14 +286,30 @@ static bool SubstituteBigints(const std::string &in, const std::string &marker, 
         i = j;
         continue;
       }
-      // Not a substitutable integer: copy the whole token verbatim.
-      while (j < n && (strchr("0123456789+-.eE", in[j]) != nullptr)) {
-        ++j;
+      if (!pureInt && digitsLen > 0) {
+        // Fraction/exponent literal: an integral int64-bounded value would be
+        // collapsed to int by the by-value decode, so swap it for the float
+        // marker. Non-integral values (1.5) already decode to float and
+        // invalid runs (1.2.3, 1e) copy verbatim (validation fails later).
+        std::string tok = in.substr(start, tokEnd - start);
+        char *endp = nullptr;
+        double v = strtod(tok.c_str(), &endp);
+        if (endp == tok.c_str() + tok.size() && std::isfinite(v) && v == std::floor(v) && v >= -9223372036854775808.0 &&
+            v < 9223372036854775808.0) {
+          std::string quoted = '"' + floatMarker + tok + '"';
+          for (char qc : quoted) {
+            emit(qc, start);
+          }
+          substituted = true;
+          i = tokEnd;
+          continue;
+        }
       }
-      for (size_t k = start; k < j; ++k) {
+      // Not substitutable: copy the whole token verbatim.
+      for (size_t k = start; k < tokEnd; ++k) {
         emit(in[k], k);
       }
-      i = j;
+      i = tokEnd;
       continue;
     }
     emit(c, i);
@@ -290,13 +318,26 @@ static bool SubstituteBigints(const std::string &in, const std::string &marker, 
   return substituted;
 }
 
-// Restore a substituted marker string to its int64 value; nullptr when the
-// string is not a marker payload.
-static const char *BigintPayload(const char *valuestring) {
-  if (g_bigintMarker == nullptr || valuestring == nullptr) {
+// Restore an int-marker string to its int64 value; nullptr when the string is
+// not an int-marker payload.
+static const char *IntPayload(const char *valuestring) {
+  if (g_intMarker == nullptr || valuestring == nullptr) {
     return nullptr;
   }
-  const std::string &m = *g_bigintMarker;
+  const std::string &m = *g_intMarker;
+  if (strncmp(valuestring, m.c_str(), m.size()) != 0) {
+    return nullptr;
+  }
+  return valuestring + m.size();
+}
+
+// Restore a float-marker string to its double value; nullptr when the string
+// is not a float-marker payload.
+static const char *FloatPayload(const char *valuestring) {
+  if (g_floatMarker == nullptr || valuestring == nullptr) {
+    return nullptr;
+  }
+  const std::string &m = *g_floatMarker;
   if (strncmp(valuestring, m.c_str(), m.size()) != 0) {
     return nullptr;
   }
@@ -317,17 +358,21 @@ static LangSlot CjsonItemToSlot(LangModuleApi *api, cJSON *item) {
     return api->MakeVoid();
   }
   if (cJSON_IsString(item)) {
-    const char *bigint = BigintPayload(item->valuestring);
-    if (bigint != nullptr) {
+    const char *floatLit = FloatPayload(item->valuestring);
+    if (floatLit != nullptr) {
+      return api->MakeFloat(strtod(floatLit, nullptr));
+    }
+    const char *intLit = IntPayload(item->valuestring);
+    if (intLit != nullptr) {
       errno = 0;
-      long long parsed = strtoll(bigint, nullptr, 10);
+      long long parsed = strtoll(intLit, nullptr, 10);
       if (errno != ERANGE) {
         return api->MakeInt(static_cast<int64_t>(parsed));
       }
       // Magnitude beyond int64: strtoll would silently clamp at the
       // boundary, so degrade to float exactly like the >= 2^64 token path
       // (SPEC sec.12.3).
-      return api->MakeFloat(strtod(bigint, nullptr));
+      return api->MakeFloat(strtod(intLit, nullptr));
     }
     return api->MakeString(item->valuestring);
   }
@@ -418,15 +463,31 @@ void JsonEscapeJsonString(const std::string &in, std::string &out) {
   out += '"';
 }
 
-static std::string FormatNumber(double d) {
-  if (std::isfinite(d) && d == floor(d) && d >= -9223372036854775808.0 && d < 9223372036854775808.0) {
+std::string JsonFormatDouble(double d) {
+  if (std::isnan(d) || std::isinf(d)) {
+    return "null";  // non-finite values have no JSON representation
+  }
+  if (d == std::floor(d) && d >= -9223372036854775808.0 && d < 9223372036854775808.0) {
+    // Integral values carry an explicit fraction so the float/int type
+    // survives a round-trip; the zero sign is preserved (-0.0 -> "-0.0").
+    if (d == 0.0) {
+      return std::signbit(d) ? "-0.0" : "0.0";
+    }
     char buf[32];
     snprintf(buf, sizeof(buf), "%lld", static_cast<long long>(d));
-    return buf;
+    return std::string(buf) + ".0";
   }
-  char buf[40];
-  snprintf(buf, sizeof(buf), "%.17g", d);
-  return buf;
+  // Shortest round-trip form for non-integral values (0.1 -> "0.1" instead of
+  // the %.17g digit noise). A non-integral double's shortest form always
+  // carries '.' or an exponent, so the JSON number stays float-typed.
+  char buf[64];
+  auto res = std::to_chars(buf, buf + sizeof(buf), d);
+  if (res.ec == std::errc()) {
+    return std::string(buf, res.ptr);
+  }
+  char buf2[40];
+  snprintf(buf2, sizeof(buf2), "%.17g", d);
+  return buf2;
 }
 
 static void IndentTo(std::string &out, const std::string &unit, int depth) {
@@ -456,7 +517,7 @@ static void DictEntryToString(LangModuleApi *api, LangSlot *key, LangSlot *val, 
   } else if (key->type == LANG_SLOT_INT) {
     keyStr = std::to_string(key->value.intVal);
   } else if (key->type == LANG_SLOT_FLOAT) {
-    keyStr = FormatNumber(key->value.floatVal);
+    keyStr = JsonFormatDouble(key->value.floatVal);
   } else {
     return;
   }
@@ -501,12 +562,7 @@ static void EncodeValue(LangModuleApi *api, LangSlot *slot, const std::string &u
       out += std::to_string(slot->value.intVal);
       return;
     case LANG_SLOT_FLOAT: {
-      double d = slot->value.floatVal;
-      if (std::isnan(d) || std::isinf(d)) {
-        out += "null";  // non-finite values have no JSON representation
-      } else {
-        out += FormatNumber(d);
-      }
+      out += JsonFormatDouble(slot->value.floatVal);
       return;
     }
     case LANG_SLOT_STRING: {
@@ -631,26 +687,36 @@ LangSlot JsonParse(LangModuleApi *api, LangSlot *args, int argc) {
     }
   }
 
-  // Big-integer fidelity pass: swap int64 literals beyond the double
-  // boundary for marker strings so their digits survive cJSON's strtod.
+  // Number-fidelity pass: swap literals whose faithful decode needs the
+  // original text for marker strings: int64 integers beyond the double
+  // boundary (cJSON's strtod would lose low bits) and integral-valued
+  // fraction/exponent literals (the by-value decode would collapse them to
+  // int). Both markers extend with '@' until absent from the document, so a
+  // user string can never collide with a marker.
   std::string substituted;
-  std::string bigintMarker = "@@AL:I64:";
-  while (effective.find(bigintMarker) != std::string::npos) {
-    bigintMarker += "@";
+  std::string intMarker = "@@AL:I64:";
+  while (effective.find(intMarker) != std::string::npos) {
+    intMarker += "@";
+  }
+  std::string floatMarker = "@@AL:F64:";
+  while (effective.find(floatMarker) != std::string::npos) {
+    floatMarker += "@";
   }
   std::vector<size_t> subToSrc;
-  const bool hasBigints = SubstituteBigints(effective, bigintMarker, substituted, &subToSrc);
-  const std::string &parseSrc = hasBigints ? substituted : effective;
-  g_bigintMarker = hasBigints ? &bigintMarker : nullptr;
+  const bool hasSubs = SubstituteNumberLiterals(effective, intMarker, floatMarker, substituted, &subToSrc);
+  const std::string &parseSrc = hasSubs ? substituted : effective;
+  g_intMarker = hasSubs ? &intMarker : nullptr;
+  g_floatMarker = hasSubs ? &floatMarker : nullptr;
 
   const char *parseEnd = nullptr;
   cJSON *root = cJSON_ParseWithLengthOpts(parseSrc.c_str(), parseSrc.size(), &parseEnd, /*require_null_terminated=*/0);
-  bool usedSubstituted = hasBigints;
-  if (!root && hasBigints) {
+  bool usedSubstituted = hasSubs;
+  if (!root && hasSubs) {
     // Report errors against the unsubstituted document so offsets/positions
     // match the text the caller handed over.
     usedSubstituted = false;
-    g_bigintMarker = nullptr;
+    g_intMarker = nullptr;
+    g_floatMarker = nullptr;
     root = cJSON_ParseWithLengthOpts(effective.c_str(), effective.size(), &parseEnd, /*require_null_terminated=*/0);
   }
 
@@ -693,12 +759,14 @@ LangSlot JsonParse(LangModuleApi *api, LangSlot *args, int argc) {
         }
       }
     }
-    g_bigintMarker = nullptr;
+    g_intMarker = nullptr;
+    g_floatMarker = nullptr;
     return ThrowJsonDecodeError(api, text, offset, "parse: invalid JSON");
   }
   (void)usedSubstituted;
   LangSlot result = CjsonItemToSlot(api, root);
-  g_bigintMarker = nullptr;
+  g_intMarker = nullptr;
+  g_floatMarker = nullptr;
   cJSON_Delete(root);
   return result;
 }

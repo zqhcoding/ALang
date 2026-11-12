@@ -7604,7 +7604,6 @@ Each interface's detailed spec follows this structure:
 | Limitation | Impact | Fix direction |
 |---|---|---|
 | `http.streamWrite`/`streamEnd` is a global single stream | only one SSE stream active at a time | per-request context |
-| `json.stringify(1.0)` → `"1"` | integral floats lose their type (become int on round-trip) | post-processing or a different serializer |
 | `pty.wait()` is coroutine-unaware | calling it inside `co` blocks the event loop | `CoroBlock` + background thread |
 
 ### 16.2 The re Module (Regular Expressions)
@@ -12712,8 +12711,8 @@ import json
 |---|---|---|
 | object `{...}` | dict | an empty `{}` → an empty dict |
 | array `[...]` | list | an empty `[]` → an empty list |
-| integral number | int | an integral value in int64 range becomes int; **integer literals beyond 2^53 restore exactly from the original numeric text** (snowflake IDs etc. round-trip losslessly) |
-| non-integral number | float | a fractional value or one beyond int64 becomes float (`1e999` → `+inf`). Judgment is by **value**, not spelling: `2.0` and `1e2` are integral values and parse as `int` |
+| pure-integer literal | int | an integer literal in int64 range becomes int; **literals beyond 2^53 restore exactly from the original numeric text** (snowflake IDs etc. round-trip losslessly) |
+| literal with fraction or exponent | float | any literal containing `.` or an exponent becomes float even when integral (`1.0`, `2e2` → float); a value beyond int64 becomes float (`1e999` → `+inf`) |
 | string | str | escapes decoded |
 | `true`/`false` | bool | |
 | `null` | void | |
@@ -12794,7 +12793,7 @@ try {
 |---|---|---|
 | bool | `true` / `false` | |
 | int | number | integers without `.0` |
-| float | number | **integral floats have no `.0`** (cJSON behavior: `1.0` → `"1"`) |
+| float | number | **integral floats carry `.0`** (`1.0` → `"1.0"`, `-0.0` → `"-0.0"`); non-integral floats use the shortest round-trip form (`0.1` → `"0.1"`) |
 | str | string | escaped |
 | void | `null` | |
 | list | array | recursed |
@@ -12804,7 +12803,7 @@ try {
 | tensor | `null` | not serializable |
 | function | `null` | not serializable (a **top-level** function throws `TypeError`) |
 
-dict keys coerce to str: str keys pass through, int keys format as `%lld`, floats as `%.17g`; other types (bool/void/object) have that entry **skipped**.
+dict keys coerce to str: str keys pass through, int keys format as `%lld`, floats follow the float number rules (`1.0` → `"1.0"`, non-integral values in shortest round-trip form); other types (bool/void/object) have that entry **skipped**.
 
 Module namespaces and class instances have no JSON representation: **top-level** occurrences throw `TypeError` (no disguised-`{}` silent degradation); when **nested** they serialize as the empty object `{}` (the key/element is not skipped).
 
@@ -12818,7 +12817,7 @@ Module namespaces and class instances have no JSON representation: **top-level**
 **Edge cases**:
 - An empty dict `json.stringify({})` → `"{}"`
 - An empty list `json.stringify([])` → `"[]"`
-- An integral float `json.stringify(1.0)` → `"1"` (cJSON behavior, no `.0`)
+- Float type survives a round-trip: `json.stringify(1.0)` → `"1.0"`, and `json.parse("1.0")` → `1.0` (float); non-finite floats → `null`
 - Nested structures recurse
 - `indent=2` produces multi-line indented output; `indent=0` or `void` produces compact output
 - `sortKeys=true` sorts dict keys lexicographically (list element order unaffected); the default (`sortKeys=false`) emits keys in the dict's insertion order

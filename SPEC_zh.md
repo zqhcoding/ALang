@@ -7766,7 +7766,6 @@ fs 模块中接收路径参数的函数（**除 `fs.realpath` 外**）自动应�
 | 限制 | 影响 | 修复方向 |
 |---|---|---|
 | `http.streamWrite`/`streamEnd` 全局单流 | 同一时刻仅一个 SSE 流活跃 | 改为 per-request 上下文 |
-| `json.stringify(1.0)` → `"1"` | 整数浮点丢失类型信息（round-trip 后变 int） | 后处理或改用其他序列化 |
 | `pty.wait()` 不感知协程 | 在 `co` 中调用会阻塞事件循环 | 改为 `CoroBlock` + 后台线程 |
 
 ### 16.2 re 模块（正则表达式）
@@ -12882,8 +12881,8 @@ import json
 |---|---|---|
 | object `{...}` | dict | 空 `{}` → 空 dict |
 | array `[...]` | list | 空 `[]` → 空 list |
-| 整数 number | int | int64 范围内的整数值为 int；**超过 2^53 的整数字面量按原始数字文本精确还原**（雪花 ID 等 round-trip 无损） |
-| 非整数 number | float | 数值带小数部分或超出 int64 范围时为 float（`1e999` → `+inf`）。注意按**值**判断而非书写形式：`2.0`、`1e2` 的数值是整数，解析为 `int` |
+| 纯整数字面量 | int | int64 范围内的整数字面量为 int；**超过 2^53 的整数字面量按原始数字文本精确还原**（雪花 ID 等 round-trip 无损） |
+| 带小数/指数字面量 | float | 字面量含 `.` 或指数即为 float，即使数值为整数（`1.0`、`2e2` → float）；超出 int64 范围的值为 float（`1e999` → `+inf`） |
 | string | str | 含转义解码 |
 | `true`/`false` | bool | |
 | `null` | void | |
@@ -12964,7 +12963,7 @@ try {
 |---|---|---|
 | bool | `true` / `false` | |
 | int | number | 整数无 `.0` |
-| float | number | **整数浮点无 `.0`**（cJSON 行为：`1.0` → `"1"`） |
+| float | number | **整数浮点带 `.0`**（`1.0` → `"1.0"`，`-0.0` → `"-0.0"`）；非整数浮点用最短往返表示（`0.1` → `"0.1"`） |
 | str | string | 转义处理 |
 | void | `null` | |
 | list | array | 嵌套递归 |
@@ -12974,7 +12973,7 @@ try {
 | tensor | `null` | 不支持 |
 | function | `null` | 不支持（**顶层**传 function 抛 `TypeError`） |
 
-dict 键强制转 str：str 键原样，int 键按 `%lld` 格式化，float 按 `%.17g`，其他类型（bool/void/object）该条目**被跳过**。
+dict 键强制转 str：str 键原样，int 键按 `%lld` 格式化，float 按 float 的数字规则（`1.0` → `"1.0"`，非整数用最短往返表示），其他类型（bool/void/object）该条目**被跳过**。
 
 模块命名空间与类实例没有 JSON 表示：**顶层**传入抛 `TypeError`（不接受伪装成 `{}` 的静默降级）；**嵌套**出现时序列化为空对象 `{}`（不跳过该键/元素）。
 
@@ -12988,7 +12987,7 @@ dict 键强制转 str：str 键原样，int 键按 `%lld` 格式化，float 按 
 **边界情形**：
 - 空字典 `json.stringify({})` → `"{}"`
 - 空列表 `json.stringify([])` → `"[]"`
-- 整数浮点 `json.stringify(1.0)` → `"1"`（cJSON 行为，不带 `.0`）
+- 浮点类型 round-trip 保真：`json.stringify(1.0)` → `"1.0"`，`json.parse("1.0")` → `1.0`（float）；非有限浮点 → `null`
 - 嵌套结构递归处理
 - `indent=2` 输出多行带缩进；`indent=0` 或 `void` 输出紧凑
 - `sortKeys=true` 对 dict 键字典序排序（不影响 list 元素顺序）；默认（`sortKeys=false`）按 dict 的插入序输出键

@@ -690,9 +690,7 @@ void JBuildDictCb(LangModuleApi *api, LangSlot *key, LangSlot *val, void *userCt
   } else if (key->type == LANG_SLOT_INT) {
     k = std::to_string(key->value.intVal);
   } else if (key->type == LANG_SLOT_FLOAT) {
-    char buf[40];
-    snprintf(buf, sizeof(buf), "%.17g", key->value.floatVal);
-    k = buf;
+    k = JsonFormatDouble(key->value.floatVal);
   } else {
     return;
   }
@@ -706,16 +704,9 @@ void JBuildListCb(LangModuleApi *api, LangSlot *elem, void *userCtx) {
 }
 
 std::string FormatDouble(double d) {
-  // Int64-range integral doubles render as integers (exact conversion);
-  // beyond the int64 boundary they stay %.17g.
-  if (std::isfinite(d) && d == std::floor(d) && d >= -9223372036854775808.0 && d < 9223372036854775808.0) {
-    char buf[32];
-    snprintf(buf, sizeof(buf), "%lld", static_cast<long long>(d));
-    return buf;
-  }
-  char buf[40];
-  snprintf(buf, sizeof(buf), "%.17g", d);
-  return buf;
+  // Canonical JSON rendering shared with stringify: integral doubles carry an
+  // explicit ".0", non-integral values use the shortest round-trip form.
+  return JsonFormatDouble(d);
 }
 
 // Rendering style for re-emitting a value into the document.
