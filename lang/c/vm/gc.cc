@@ -121,6 +121,8 @@ thread_local int GcCollector::t_gcDisableCount = 0;
 // Instruction-scoped temp-root drain list (see gc.h DeferTempRootRelease).
 thread_local std::vector<GcHeader *> GcCollector::t_deferredTempRoots;
 thread_local bool GcCollector::t_gcDeferred = false;
+// Explicit-collect arrival marker (see gc_collector.h).
+thread_local bool GcCollector::t_explicitCollectArrive = false;
 
 // ========== GcCollector method implementations ==========
 

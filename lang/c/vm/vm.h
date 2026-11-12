@@ -1462,6 +1462,13 @@ class VM {
   // scheduler exists (pre-Run construction or teardown).
   void RequestExplicitCollect(GcRoundKind kind);
 
+  // Explicit-collect arrival (the dispatch cadence hook, see
+  // GcCollector::t_explicitCollectArrive): force a barrier arrival on the
+  // registering thread so gc.collect is statement-level synchronous.
+  // Deferral windows (GcGuard active, nested native callback) keep the
+  // marker armed; it clears once no explicit work is outstanding.
+  void MnArriveExplicitCollect();
+
   // Reap upvalues with refcount == 0. Called from GcCollector::Collect after
   // SweepPhase so the heapValue Slot's GcUnref runs on a still-marked (live)
   // captured object, not on already-swept memory.

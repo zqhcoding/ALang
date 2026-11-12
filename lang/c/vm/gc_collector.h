@@ -386,6 +386,17 @@ class GcCollector {
   // matters).
   static thread_local std::vector<GcHeader *> t_deferredTempRoots;
   static int DisableDepth() { return t_gcDisableCount; }
+  // Explicit-collect arrival marker (the dispatch loop's cadence check): set
+  // on the REGISTERING thread by RequestExplicitCollect so its next cadence
+  // window forces a barrier arrival (statement-level gc.collect) instead of
+  // waiting for the slice boundary. The flag clears when no explicit work is
+  // outstanding any more (the convergence consumed the request here or via
+  // another thread's rounds); deferral windows (GcGuard active, nested
+  // native callback) keep it armed for a later cadence.
+  static thread_local bool t_explicitCollectArrive;
+  static void ArmExplicitCollectArrive() { t_explicitCollectArrive = true; }
+  static bool ExplicitCollectArrivePending() { return t_explicitCollectArrive; }
+  static void ClearExplicitCollectArrive() { t_explicitCollectArrive = false; }
   // Instruction-scoped temp root: roots `h` for the mark and defers the
   // removal to the next instruction boundary (DrainDeferredTempRoots, called
   // by the dispatch loop). For values whose journey from a C++ helper to the

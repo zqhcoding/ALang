@@ -1693,6 +1693,28 @@ void VM::HandleGcThreshold(bool drainOnly) {
   }
 }
 
+void VM::MnArriveExplicitCollect() {
+  if (sched_ == nullptr) {
+    GcCollector::ClearExplicitCollectArrive();
+    return;
+  }
+  if (GcCollector::DisableDepth() > 0 || E().nestedNativeDepth_ > 0) {
+    // Deferral window: a GcGuard holder or a nested native callback must not
+    // park mid-frame. The flag stays armed - a later cadence window retries.
+    return;
+  }
+  if (!sched_->gcPendingFlag_.load(std::memory_order_acquire)) {
+    // No request outstanding: the convergence finished here or via another
+    // thread's rounds. Disarm.
+    GcCollector::ClearExplicitCollectArrive();
+    return;
+  }
+  // Arrive at the barrier: the convergence loop keeps the request armed, so
+  // the arrival loop parks through every remaining round until the explicit
+  // collect is fully converged (statement-level sync).
+  MnEnterSafepointIfRequested();
+}
+
 void VM::RequestExplicitCollect(GcRoundKind kind) {
   auto &gc = GcCollector::instance();
   if (sched_ == nullptr || sched_->shutdown_) {
@@ -1722,6 +1744,10 @@ void VM::RequestExplicitCollect(GcRoundKind kind) {
     }
     sched_->gcExplicit_ = true;
     sched_->gcExplicitRounds_ = 0;
+    // Arm THIS thread's cadence hook: the next dispatch-window check forces a
+    // barrier arrival (statement-level gc.collect) instead of waiting for the
+    // slice boundary. The flag clears when no explicit work is outstanding.
+    GcCollector::ArmExplicitCollectArrive();
     // Register the request in the lastCollect surface; a request born inside
     // a GcGuard window is deferred by construction (the guard holder never
     // reaches a safepoint until the guard ends - the barrier cannot form

@@ -581,6 +581,15 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
             // per-instruction call cost a thread_local vector access through
             // the dyld TLV thunk on every dispatched instruction).
             GcCollector::instance().DrainDeferredTempRoots();
+            // Explicit-collect arrival, folded into the same cadence gate (one
+            // extra thread_local load per window, never per instruction - the
+            // same TLV-thunk cost argument as the temp-root drain above): the
+            // gc.collect caller parks through the convergence rounds right
+            // here instead of waiting for the slice boundary, making the
+            // collect statement-level synchronous.
+            if (GcCollector::ExplicitCollectArrivePending()) {
+              MnArriveExplicitCollect();
+            }
             if (e->coroDeadlineBlown_ ||
                 (e->sliceDeadline_ != std::chrono::steady_clock::time_point{} &&
                  std::chrono::steady_clock::now() >= e->sliceDeadline_) ||
