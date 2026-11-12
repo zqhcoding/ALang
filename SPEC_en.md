@@ -7606,7 +7606,6 @@ Each interface's detailed spec follows this structure:
 | `http.streamWrite`/`streamEnd` is a global single stream | only one SSE stream active at a time | per-request context |
 | `json.stringify(1.0)` → `"1"` | integral floats lose their type (become int on round-trip) | post-processing or a different serializer |
 | `pty.wait()` is coroutine-unaware | calling it inside `co` blocks the event loop | `CoroBlock` + background thread |
-| `time.strftime` uses a 256-byte buffer | long format strings truncate silently | dynamically sized buffer |
 | `fs.mkDir` has no mode parameter | directory permissions cannot be customized | add a `mode: int = 0o755` parameter |
 | `fs.copyFile` does not preserve metadata | mode/mtime/xattr are lost | add a `preserveMeta: bool = false` parameter |
 
@@ -11852,7 +11851,7 @@ try {
 | `format` | str | yes | a C99/POSIX `strftime` format string |
 | `timestamp` | int \| float | yes | a Unix timestamp |
 
-**Return value**: `str` — the formatted time string (local time, a 256-byte buffer cap)
+**Return value**: `str` — the formatted time string (local time; output length is not limited)
 
 **Common directives**:
 
@@ -11889,7 +11888,7 @@ Other directives follow the platform C library. Literal text (non-`%` segments) 
 An empty `format` is legal and returns `""` (no throw).
 
 **Edge cases**:
-- Output over 256 bytes: truncated silently (the buffer cap)
+- Output length: not limited — the internal buffer grows dynamically (from 256 bytes up to a 1 MiB cap; a pathological format whose expansion still exceeds the cap returns `""` without throwing)
 - Negative timestamps (pre-1970): platform-libc dependent; most modern libcs support them
 - An int `timestamp`: converted internally to `time_t`
 
@@ -14150,7 +14149,7 @@ Writes to a file, lazily opened (`fs.open` on the first `emit`).
 - The active file name = the pattern expanded to the **current moment**; names without directives pass through unchanged, behaving exactly like ordinary file names
 - Before each `emit` the pattern re-expands and compares against the active name; on a mismatch the current handle closes and the newly expanded name reopens (`filemode` semantics unchanged; in append mode the new file auto-creates). The switch is **lazy** — triggered by the first log after the change, with no timer; no writes during the change means no new file
 - Old files stay in place (e.g. one file per day under `%Y%m%d`)
-- A literal `%` must be written `%%`; the pattern goes through `time.strftime`'s 256-byte buffer, so over-long expansions truncate (see §16.9's known limitations)
+- A literal `%` must be written `%%`; the pattern goes through `time.strftime` (dynamically sized buffer, no truncation)
 
 | Method | Signature | Description |
 |---|---|---|

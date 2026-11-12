@@ -232,6 +232,35 @@ static void ThrowTimestampRange(LangModuleApi *api, const char *fn) {
   api->ThrowTypedError(api, "ValueError", msg.c_str());
 }
 
+// Renders `lt` through strftime with a dynamically grown buffer. POSIX
+// strftime returns 0 both for "buffer too small" (contents undefined) and
+// for a legitimately empty result, so an empty format short-circuits and
+// the growth loop stops at a hard cap: past it the format is treated as
+// pathological and the call returns "" without throwing (the established
+// non-throwing contract of this function). Windows strftime also returns 0
+// for both conditions, so the same loop covers both platforms.
+static std::string StrftimeDynamic(const char *format, const tm &lt) {
+  const size_t kStart = 256;
+  const size_t kCapBytes = 1 << 20;
+  if (format[0] == '\0') {
+    return std::string();
+  }
+  std::string buf;
+  size_t size = kStart;
+  for (;;) {
+    buf.resize(size);
+    size_t written = strftime(&buf[0], size, format, &lt);
+    if (written > 0) {
+      buf.resize(written);
+      return buf;
+    }
+    if (size >= kCapBytes) {
+      return std::string();
+    }
+    size *= 4;
+  }
+}
+
 LangSlot TimeStrftime(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 2 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "strftime requires (format: str, timestamp: num)");
@@ -244,9 +273,8 @@ LangSlot TimeStrftime(LangModuleApi *api, LangSlot *args, int argc) {
     ThrowTimestampRange(api, "strftime");
     return api->MakeString("");
   }
-  char buf[256];
-  strftime(buf, sizeof(buf), args[0].value.strVal, &lt);
-  return api->MakeString(buf);
+  std::string out = StrftimeDynamic(args[0].value.strVal, lt);
+  return api->MakeString(out.c_str());
 }
 
 static LangSlot MakeTimeDict(LangModuleApi *api, tm *lt) {
