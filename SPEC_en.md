@@ -7606,7 +7606,6 @@ Each interface's detailed spec follows this structure:
 | `http.streamWrite`/`streamEnd` is a global single stream | only one SSE stream active at a time | per-request context |
 | `json.stringify(1.0)` → `"1"` | integral floats lose their type (become int on round-trip) | post-processing or a different serializer |
 | `pty.wait()` is coroutine-unaware | calling it inside `co` blocks the event loop | `CoroBlock` + background thread |
-| `fs.copyFile` does not preserve metadata | mode/mtime/xattr are lost | add a `preserveMeta: bool = false` parameter |
 
 ### 16.2 The re Module (Regular Expressions)
 
@@ -9883,7 +9882,7 @@ import fs
 | `fs.removeFile(path)` | `(str) -> void` | sync | deletes a file or the symlink itself; a directory path throws `IsADirectoryError` |
 | `fs.removeTree(path)` | `(str) -> void` | sync | recursively deletes a file or an entire directory tree (non-empty directories included) |
 | `fs.rename(old, new)` | `(str, str) -> void` | sync | atomic rename (POSIX semantics; an existing target is overwritten; cross-device throws `OSError`) |
-| `fs.copyFile(src, dst)` | `(str, str) -> void` | dual-mode | copies a single file (an existing target is overwritten; mode/mtime metadata are not preserved) |
+| `fs.copyFile(src, dst, preserveMeta)` | `(str, str[, bool]) -> void` | dual-mode | copies a single file (an existing target is overwritten; `preserveMeta=true` applies the source's mode and atime/mtime, xattrs best-effort on POSIX; default `false` copies content only) |
 | `fs.copyTree(src, dst)` | `(str, str) -> void` | sync | recursively copies a directory tree (the target must not exist or be an empty directory) |
 | `fs.mkDir(path, recursive, existOk, mode)` | `(str[, bool[, bool[, int]]]) -> void` | sync | creates a directory; `recursive` creates intermediate directories, `existOk` tolerates an existing one, `mode` sets the permission bits of every created directory (default `0o755`, umask applies; Windows ignores it) |
 | `fs.removeDir(path)` | `(str) -> void` | sync | deletes an **empty** directory; non-empty throws `OSError`(ENOTEMPTY) |
@@ -10280,15 +10279,16 @@ try {
 ##### `fs.copyFile(src, dst)` / `fs.copyTree(src, dst)`
 
 **Signatures**:
-- `fs.copyFile(src: str, dst: str) -> void` — copies a single file (overwriting the target)
+- `fs.copyFile(src: str, dst: str, preserveMeta: bool = false) -> void` — copies a single file (overwriting the target)
 - `fs.copyTree(src: str, dst: str) -> void` — recursively copies a directory tree
 
 **Parameters**:
 
-| Parameter | Type | Required | Description |
-|---|---|---|---|
-| `src` | str | yes | the source path |
-| `dst` | str | yes | the target path (`copyFile` overwrites; `copyTree` requires it to be missing or an empty directory) |
+| Parameter | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `src` | str | yes | — | the source path |
+| `dst` | str | yes | — | the target path (`copyFile` overwrites; `copyTree` requires it to be missing or an empty directory) |
+| `preserveMeta` | bool | no | `false` | `true` applies the source's metadata to the copy: permission bits and atime/mtime are preserved (**required** — a failure throws `OSError`); POSIX extended attributes are copied best-effort and never fail the call; Windows preserves mtime only (no POSIX permission bits, consistent with `fs.chmod`) and skips xattrs. `false` (the default) keeps plain-copy behavior: fresh timestamps and default permissions |
 
 **Return value**: `void`
 
@@ -10296,7 +10296,7 @@ try {
 
 | Exception | Trigger | errno |
 |---|---|---|
-| `TypeError` | argument type or count mismatch | — |
+| `TypeError` | argument type or count mismatch (including a non-bool `preserveMeta`) | — |
 | `FileNotFoundError` | the source path does not exist | ENOENT |
 | `PermissionError` | permission denied | EACCES |
 | `IsADirectoryError` | `fs.copyFile`'s source is a directory (use `copyTree`) | EISDIR |
@@ -10304,7 +10304,9 @@ try {
 | `OSError` | other system errors | — |
 
 **Edge cases**:
-- `fs.copyFile` copies only the file, no directory metadata (mode and mtime are not preserved)
+- `fs.copyFile` without `preserveMeta` copies only the file content: the destination gets fresh timestamps and default permissions
+- `fs.copyFile` with `preserveMeta=true` applies the source's mode and atime/mtime (xattrs best-effort on POSIX)
+- `fs.copyTree` does not take `preserveMeta`; it always copies content only
 - `fs.copyFile` overwrites an existing target
 - `fs.copyTree` recursively copies directories and files, preserving the structure; a non-empty existing target throws `FileExistsError`
 - Large files stream in 4KB blocks
@@ -10317,6 +10319,11 @@ import fs
 fs.writeFile("/tmp/src.txt", "data")
 fs.copyFile("/tmp/src.txt", "/tmp/dst.txt")
 assert(fs.readFile("/tmp/dst.txt") == "data")
+
+# case 1b: copy with metadata preserved (mode + mtime/atime)
+fs.chmod("/tmp/src.txt", 0o600)
+fs.copyFile("/tmp/src.txt", "/tmp/dst2.txt", preserveMeta=true)
+assert((fs.stat("/tmp/dst2.txt")["mode"] & 0o7777) == 0o600)
 
 # case 2: a directory source throws IsADirectoryError
 fs.mkDir("/tmp/srcdir")
@@ -10344,7 +10351,7 @@ assert(fs.readFile("/tmp/tree-copy/sub/file.txt") == "deep")
 | `path` | str | yes | — | the directory path |
 | `recursive` | bool | no | `false` | `true` equals `mkdir -p`, creating intermediate directories |
 | `existOk` | bool | no | `false` | `true` tolerates an existing directory; `false` throws `FileExistsError` when it exists |
-| `mode` | int | no | `0o755` | the permission bits for every directory **this call creates** (leaf and, when `recursive=true`, all intermediate levels — Go `os.MkdirAll` semantics); still filtered by the process umask per `mkdir(2)`; range `0..0o7777` |
+| `mode` | int | no | `0o755` | the permission bits for every directory **this call creates** (leaf and, when `recursive=true`, all intermediate levels); still filtered by the process umask per `mkdir(2)`; range `0..0o7777` |
 
 **Return value**: `void`
 

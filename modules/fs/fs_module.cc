@@ -32,7 +32,11 @@ AL_API int LangModuleInit(LangModuleApi *api) {
   api->RegisterFunction(api, "removeFile", FsRemove, 1);
   api->RegisterFunction(api, "removeTree", FsRemoveTree, 1);
   api->RegisterFunction(api, "rename", FsRename, 2);
-  api->RegisterFunction(api, "copyFile", FsCopy, 2);
+  // copyFile(src, dst, preserveMeta=false) -- keyword-arg enabled
+  {
+    static const char *copyNames[] = {"src", "dst", "preserveMeta"};
+    api->RegisterFunctionN(api, "copyFile", FsCopy, 3, copyNames);
+  }
   api->RegisterFunction(api, "copyTree", FsCopyTree, 2);
   // mkDir(path, recursive=false, existOk=false, mode=0o755) -- keyword-arg enabled
   {

@@ -7768,7 +7768,6 @@ fs 模块中接收路径参数的函数（**除 `fs.realpath` 外**）自动应�
 | `http.streamWrite`/`streamEnd` 全局单流 | 同一时刻仅一个 SSE 流活跃 | 改为 per-request 上下文 |
 | `json.stringify(1.0)` → `"1"` | 整数浮点丢失类型信息（round-trip 后变 int） | 后处理或改用其他序列化 |
 | `pty.wait()` 不感知协程 | 在 `co` 中调用会阻塞事件循环 | 改为 `CoroBlock` + 后台线程 |
-| `fs.copyFile` 不保留元数据 | mode/mtime/xattr 丢失 | 添加 `preserveMeta: bool = false` 参数 |
 
 ### 16.2 re 模块（正则表达式）
 
@@ -10046,7 +10045,7 @@ import fs
 | `fs.removeFile(path)` | `(str) -> void` | 同步 | 删除文件或符号链接本身；目录路径抛 `IsADirectoryError` |
 | `fs.removeTree(path)` | `(str) -> void` | 同步 | 递归删除文件或整个目录树（含非空目录） |
 | `fs.rename(old, new)` | `(str, str) -> void` | 同步 | 原子重命名（POSIX 语义；目标已存在则覆盖；跨设备抛 `OSError`） |
-| `fs.copyFile(src, dst)` | `(str, str) -> void` | 双模式 | 复制单个文件（目标已存在则覆盖；不保留 mode/mtime 元数据） |
+| `fs.copyFile(src, dst, preserveMeta)` | `(str, str[, bool]) -> void` | 双模式 | 复制单个文件（目标已存在则覆盖；`preserveMeta=true` 应用源的 mode 与 atime/mtime，POSIX 上 xattr 尽力复制；默认 `false` 仅复制内容） |
 | `fs.copyTree(src, dst)` | `(str, str) -> void` | 同步 | 递归复制目录树（目标须不存在或为空目录） |
 | `fs.mkDir(path, recursive, existOk, mode)` | `(str[, bool[, bool[, int]]]) -> void` | 同步 | 创建目录；`recursive` 递归创建中间目录，`existOk` 已存在不抛，`mode` 设置每个新建目录的权限位（默认 `0o755`，受 umask 影响；Windows 忽略） |
 | `fs.removeDir(path)` | `(str) -> void` | 同步 | 删除**空**目录；非空抛 `OSError`(ENOTEMPTY) |
@@ -10445,15 +10444,16 @@ try {
 ##### `fs.copyFile(src, dst)` / `fs.copyTree(src, dst)`
 
 **签名**：
-- `fs.copyFile(src: str, dst: str) -> void` — 复制单个文件（覆盖目标）
+- `fs.copyFile(src: str, dst: str, preserveMeta: bool = false) -> void` — 复制单个文件（覆盖目标）
 - `fs.copyTree(src: str, dst: str) -> void` — 递归复制目录树
 
 **参数**：
 
-| 参数 | 类型 | 必填 | 说明 |
-|---|---|---|---|
-| `src` | str | 是 | 源路径 |
-| `dst` | str | 是 | 目标路径（`copy` 文件会被覆盖；`copyTree` 须不存在或为空目录） |
+| 参数 | 类型 | 必填 | 默认值 | 说明 |
+|---|---|---|---|---|
+| `src` | str | 是 | — | 源路径 |
+| `dst` | str | 是 | — | 目标路径（`copy` 文件会被覆盖；`copyTree` 须不存在或为空目录） |
+| `preserveMeta` | bool | 否 | `false` | `true` 时把源的元数据应用到副本：保留权限位与 atime/mtime（**必达**——失败抛 `OSError`）；POSIX 扩展属性尽力复制、失败不影响调用；Windows 仅保留 mtime（无 POSIX 权限位，与 `fs.chmod` 一致）并跳过 xattr。`false`（默认）保持普通复制行为：新时间戳与默认权限 |
 
 **返回值**：`void`
 
@@ -10461,7 +10461,7 @@ try {
 
 | 异常 | 触发条件 | errno |
 |---|---|---|
-| `TypeError` | 参数类型或数量不匹配 | — |
+| `TypeError` | 参数类型或数量不匹配（含 `preserveMeta` 非 bool） | — |
 | `FileNotFoundError` | 源路径不存在 | ENOENT |
 | `PermissionError` | 权限不足 | EACCES |
 | `IsADirectoryError` | `fs.copyFile` 源是目录（应改用 `copyTree`） | EISDIR |
@@ -10469,7 +10469,9 @@ try {
 | `OSError` | 其他系统错误 | — |
 
 **边界情形**：
-- `fs.copyFile` 仅复制文件，不复制目录元数据（mode、mtime 不保留）
+- `fs.copyFile` 不传 `preserveMeta` 时仅复制文件内容：目标获得新时间戳与默认权限
+- `fs.copyFile` 传 `preserveMeta=true` 时应用源的 mode 与 atime/mtime（POSIX 上 xattr 尽力复制）
+- `fs.copyTree` 不接受 `preserveMeta`；始终只复制内容
 - `fs.copyFile` 目标已存在则覆盖
 - `fs.copyTree` 递归复制目录与文件，保留目录结构；目标已存在非空目录抛 `FileExistsError`
 - 大文件按 4KB 块流式复制
@@ -10482,6 +10484,11 @@ import fs
 fs.writeFile("/tmp/src.txt", "data")
 fs.copyFile("/tmp/src.txt", "/tmp/dst.txt")
 assert(fs.readFile("/tmp/dst.txt") == "data")
+
+# 用例 1b：保留元数据复制（mode + mtime/atime）
+fs.chmod("/tmp/src.txt", 0o600)
+fs.copyFile("/tmp/src.txt", "/tmp/dst2.txt", preserveMeta=true)
+assert((fs.stat("/tmp/dst2.txt")["mode"] & 0o7777) == 0o600)
 
 # 用例 2：源是目录抛 IsADirectoryError
 fs.mkDir("/tmp/srcdir")
@@ -10509,7 +10516,7 @@ assert(fs.readFile("/tmp/tree-copy/sub/file.txt") == "deep")
 | `path` | str | 是 | — | 目录路径 |
 | `recursive` | bool | 否 | `false` | `true` 等同 `mkdir -p`，递归创建中间目录 |
 | `existOk` | bool | 否 | `false` | `true` 时已存在不抛异常；`false` 时已存在抛 `FileExistsError` |
-| `mode` | int | 否 | `0o755` | 本次调用创建的**每个**目录的权限位（叶子目录以及 `recursive=true` 时的全部中间层级，同 Go `os.MkdirAll` 语义）；仍受进程 umask 过滤（`mkdir(2)`）；取值范围 `0..0o7777` |
+| `mode` | int | 否 | `0o755` | 本次调用创建的**每个**目录的权限位（叶子目录以及 `recursive=true` 时的全部中间层级）；仍受进程 umask 过滤（`mkdir(2)`）；取值范围 `0..0o7777` |
 
 **返回值**：`void`
 

@@ -37,6 +37,15 @@ typedef struct FsAsyncContext {
   long readCount;    // bytes to read (-1 = read all)
   // File object created on resume (for open)
   void *resultObj;  // created Object* on resume (for open)
+  // copyFile preserveMeta payload: the flag plus the source's metadata taken
+  // at dispatch time (the worker thread never touches the VM and must not
+  // re-stat the source after the copy may have replaced it).
+  int preserveMeta;        // 0/1
+  unsigned int srcMode;    // source st_mode & 07777 (POSIX only)
+  long long srcAtimeSec;   // source atime seconds since the epoch
+  long long srcAtimeNsec;  // source atime nanoseconds (POSIX; 0 on Windows)
+  long long srcMtimeSec;   // source mtime seconds since the epoch
+  long long srcMtimeNsec;  // source mtime nanoseconds (POSIX; 0 on Windows)
   // Lifetime bookkeeping (guarded by the registry mutex in fs_context.cc):
   // one reference for the coroutine side (resume handler or exit detach),
   // one for the in-flight work item while it is queued/running.

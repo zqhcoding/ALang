@@ -30,6 +30,7 @@ using lang::common::U8ToWide;
 #include <dirent.h>
 #include <fcntl.h>
 #include <sys/stat.h>
+#include <sys/xattr.h>
 #include <unistd.h>
 #include <utime.h>
 #include <pwd.h>
@@ -1692,6 +1693,116 @@ LangSlot FsRename(LangModuleApi *api, LangSlot *args, int argc) {
   return api->MakeVoid();
 }
 
+// Snap the source's timestamps out of a struct stat into scalar fields
+// (nanosecond precision on POSIX, second precision on Windows where the
+// shimmed struct stat carries no sub-second fields).
+static void StatTimesToScalars(const struct stat &st, long long *atimeSec, long long *atimeNsec, long long *mtimeSec,
+                               long long *mtimeNsec) {
+#ifdef _WIN32
+  (void)st;
+  *atimeSec = 0;
+  *atimeNsec = 0;
+  *mtimeSec = 0;
+  *mtimeNsec = 0;
+#else
+#ifdef __APPLE__
+  *atimeSec = (long long)st.st_atimespec.tv_sec;
+  *atimeNsec = (long long)st.st_atimespec.tv_nsec;
+  *mtimeSec = (long long)st.st_mtimespec.tv_sec;
+  *mtimeNsec = (long long)st.st_mtimespec.tv_nsec;
+#else
+  *atimeSec = (long long)st.st_atim.tv_sec;
+  *atimeNsec = (long long)st.st_atim.tv_nsec;
+  *mtimeSec = (long long)st.st_mtim.tv_sec;
+  *mtimeNsec = (long long)st.st_mtim.tv_nsec;
+#endif
+#endif
+}
+
+// Apply the source's permission bits and timestamps to the freshly written
+// destination. The core contract: mode + atime/mtime are required,
+// a failure returns the errno with *errMsg set; the caller throws or records
+// it). Windows skips mode (no POSIX permission bits; fs.chmod is unsupported
+// there) and preserves mtime only (PlatformStat leaves st_atime at 0).
+static int ApplyCopyMeta(const std::string &dstPath, unsigned int srcMode, long long atimeSec, long long atimeNsec,
+                         long long mtimeSec, long long mtimeNsec, const char **errMsg) {
+  const char *kModeMsg = "copyFile: cannot preserve permissions";
+  const char *kTimeMsg = "copyFile: cannot preserve timestamps";
+#ifdef _WIN32
+  (void)srcMode;
+  (void)atimeSec;
+  (void)atimeNsec;
+  struct __utimbuf64 tb;
+  tb.actime = (time_t)mtimeSec;
+  tb.modtime = (time_t)mtimeSec;
+  std::wstring wdst = U8ToWide(dstPath.c_str());
+  if (_wutime64(wdst.c_str(), &tb) != 0) {
+    *errMsg = kTimeMsg;
+    return errno;
+  }
+#else
+  if (chmod(dstPath.c_str(), (mode_t)srcMode) != 0) {
+    *errMsg = kModeMsg;
+    return errno;
+  }
+  struct timespec times[2];
+  times[0].tv_sec = (time_t)atimeSec;
+  times[0].tv_nsec = (long)atimeNsec;
+  times[1].tv_sec = (time_t)mtimeSec;
+  times[1].tv_nsec = (long)mtimeNsec;
+  if (utimensat(AT_FDCWD, dstPath.c_str(), times, 0) != 0) {
+    *errMsg = kTimeMsg;
+    return errno;
+  }
+#endif
+  return 0;
+}
+
+#if !defined(_WIN32) && (defined(__APPLE__) || defined(__linux__))
+// Best-effort POSIX xattr copy (Linux/macOS signatures differ). Every failure
+// is silently ignored: xattrs are a bonus, the preserveMeta contract is
+// mode + timestamps. Values larger than the fixed buffers are skipped.
+static void CopyXattrsBestEffort(const std::string &srcPath, const std::string &dstPath) {
+  char names[4096];
+#ifdef __APPLE__
+  ssize_t n = listxattr(srcPath.c_str(), names, sizeof(names), 0);
+#else
+  ssize_t n = listxattr(srcPath.c_str(), names, sizeof(names));
+#endif
+  if (n <= 0) {
+    return;
+  }
+  char val[65536];
+  ssize_t i = 0;
+  while (i < n) {
+    const char *name = names + i;
+    size_t nameLen = strlen(name);
+    i += (ssize_t)nameLen + 1;
+    if (nameLen == 0 || nameLen > 255) {
+      continue;
+    }
+#ifdef __APPLE__
+    ssize_t vlen = getxattr(srcPath.c_str(), name, val, sizeof(val), 0, 0);
+#else
+    ssize_t vlen = getxattr(srcPath.c_str(), name, val, sizeof(val));
+#endif
+    if (vlen <= 0) {
+      continue;
+    }
+#ifdef __APPLE__
+    setxattr(dstPath.c_str(), name, val, (size_t)vlen, 0, 0);
+#else
+    setxattr(dstPath.c_str(), name, val, (size_t)vlen, 0);
+#endif
+  }
+}
+#else
+static void CopyXattrsBestEffort(const std::string &srcPath, const std::string &dstPath) {
+  (void)srcPath;
+  (void)dstPath;
+}
+#endif
+
 LangSlot FsCopy(LangModuleApi *api, LangSlot *args, int argc) {
   // Resume: copy completed
   if (api->resumeContext != nullptr) {
@@ -1713,6 +1824,17 @@ LangSlot FsCopy(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 2 || args[0].type != LANG_SLOT_STRING || args[1].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "copyFile requires (src: str, dst: str)");
     return api->MakeVoid();
+  }
+  // SPEC sec.12.3.6: preserveMeta must be a boolean (TypeError otherwise).
+  // false (the default) keeps the plain-copy behavior: the destination gets
+  // fresh timestamps and default permissions.
+  bool preserveMeta = false;
+  if (argc >= 3 && args[2].type != LANG_SLOT_VOID) {
+    if (args[2].type != LANG_SLOT_BOOL) {
+      api->ThrowTypedError(api, "TypeError", "copyFile: preserveMeta must be a bool");
+      return api->MakeVoid();
+    }
+    preserveMeta = args[2].value.boolVal;
   }
 
   std::string resolvedSrc = ResolvePath(args[0].value.strVal);
@@ -1772,6 +1894,20 @@ LangSlot FsCopy(LangModuleApi *api, LangSlot *args, int argc) {
       api->ThrowTypedError(api, "OSError", "copyFile: I/O error during copy");
       return api->MakeVoid();
     }
+    if (preserveMeta) {
+      long long atimeSec = 0;
+      long long atimeNsec = 0;
+      long long mtimeSec = 0;
+      long long mtimeNsec = 0;
+      StatTimesToScalars(srcStat, &atimeSec, &atimeNsec, &mtimeSec, &mtimeNsec);
+      const char *errMsg = nullptr;
+      int err = ApplyCopyMeta(resolvedDst, srcStat.st_mode & 07777, atimeSec, atimeNsec, mtimeSec, mtimeNsec, &errMsg);
+      if (err != 0) {
+        ThrowFsErrnoError(api, "OSError", errMsg, origSrc, err);
+        return api->MakeVoid();
+      }
+      CopyXattrsBestEffort(resolvedSrc, resolvedDst);
+    }
     return api->MakeVoid();
   }
 
@@ -1783,6 +1919,11 @@ LangSlot FsCopy(LangModuleApi *api, LangSlot *args, int argc) {
   actx->destPath = strdup(resolvedDst.c_str());
   actx->origPath = strdup(args[0].value.strVal);
   actx->resultBool = 0;
+  actx->preserveMeta = preserveMeta ? 1 : 0;
+  if (preserveMeta) {
+    actx->srcMode = srcStat.st_mode & 07777;
+    StatTimesToScalars(srcStat, &actx->srcAtimeSec, &actx->srcAtimeNsec, &actx->srcMtimeSec, &actx->srcMtimeNsec);
+  }
 
   FsInitCoro(api);
 
@@ -1823,6 +1964,21 @@ LangSlot FsCopy(LangModuleApi *api, LangSlot *args, int argc) {
         fclose(src);
         fclose(dst);
         ac->resultBool = ok ? 1 : 0;
+        if (ok && ac->preserveMeta) {
+          const char *errMsg = nullptr;
+          int err = ApplyCopyMeta(ac->destPath != nullptr ? ac->destPath : "", ac->srcMode, ac->srcAtimeSec,
+                                  ac->srcAtimeNsec, ac->srcMtimeSec, ac->srcMtimeNsec, &errMsg);
+          if (err != 0) {
+            // Record for typed rethrow on resume (the worker thread cannot
+            // throw through the VM); the existing RethrowAsyncError path
+            // carries the message, type, errno, and the user's source path.
+            ac->errnoVal = err;
+            ac->errorType = "OSError";
+            ac->errorMsg = strdup(errMsg);
+          } else {
+            CopyXattrsBestEffort(ac->path != nullptr ? ac->path : "", ac->destPath != nullptr ? ac->destPath : "");
+          }
+        }
       },
     .ctx = actx,
     .onComplete = FsWorkerComplete,
@@ -1887,8 +2043,8 @@ static void ThrowMkdirErrno(LangModuleApi *api, const std::string &origPath, int
 
 // POSIX recursive mkdir with a caller mode: walk up to the deepest existing
 // ancestor (collecting missing levels), then create every missing level
-// shallowest-first, all with the same mode (Go os.MkdirAll semantics --
-// every directory the call creates gets `mode`, umask applies per mkdir(2)).
+// shallowest-first, all with the same mode (every directory the call creates
+// gets `mode`; umask applies per mkdir(2)).
 static void MkdirAllPosix(LangModuleApi *api, const std::string &resolvedPath, const std::string &origPath,
                           unsigned int mode) {
   std::vector<std::string> missing;
