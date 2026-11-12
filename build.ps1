@@ -5,6 +5,7 @@ param(
     [switch]$y,
     [string]$L = "ON",
     [switch]$A,
+    [switch]$N,
     [switch]$Mp,
     [switch]$Sequential,
     [int]$Jobs = 0,
@@ -307,6 +308,7 @@ $debugFlag = ""
 $runTensor = "-DENABLE_RUN_TENSOR=off"
 $pySwitch = "-DENABLE_PY=off"
 $asan = ""
+$noCollectors = ""
 $incBuild = $false
 
 if ($D) {
@@ -326,6 +328,11 @@ if ($A) {
     $buildType = "Debug"
     $debugFlag = "-DDEBUG=on"
     $asan = "-DENABLE_ASAN=on"
+}
+
+if ($N) {
+    # Collector-less build (pure RC runtime)
+    $noCollectors = "-DALANG_NO_COLLECTORS=on"
 }
 
 $incBuild = $i
@@ -387,7 +394,7 @@ if ($incBuild) {
     }
 }
 
-$langCmakeArgs = @("-DLANG_VERSION=$VERSION", "-DCMAKE_BUILD_TYPE=$buildType", $debugFlag, $runTensor, $pySwitch, $asan) | Where-Object { $_ -ne "" }
+$langCmakeArgs = @("-DLANG_VERSION=$VERSION", "-DCMAKE_BUILD_TYPE=$buildType", $debugFlag, $runTensor, $pySwitch, $asan, $noCollectors) | Where-Object { $_ -ne "" }
 $pyCmakeArgs = @("-DCMAKE_BUILD_TYPE=$buildType", $debugFlag, $runTensor, $asan) | Where-Object { $_ -ne "" }
 
 Write-Host "=== ALang Build Script (Windows) ==="

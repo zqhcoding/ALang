@@ -162,9 +162,14 @@ class GcStringPool {
     // Recursive lock: GcNew under Intern may fire OnAlloc -> Collect ->
     // GcMarkRoots, which re-enters here on the same thread. Cross-thread
     // access stays serialized; the planned safepoint GC removes the nesting.
+    // The trace body is full-collector machinery (the mark walk) - the only
+    // caller is the root walk in the stripped collector, so collector-less
+    // builds discard it.
     std::lock_guard<std::recursive_mutex> lock(mutex_);
-    for (auto &[_, gs] : interned_) {
-      GcCollector::instance().TraceObject(&gs->header);
+    if constexpr (kGcCollectorsBuilt) {
+      for (auto &[_, gs] : interned_) {
+        GcCollector::instance().TraceObject(&gs->header);
+      }
     }
   }
 

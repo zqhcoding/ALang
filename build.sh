@@ -46,6 +46,8 @@ usage()
     echo "    -L ON|OFF Enable/disable libhv file logging (libhv.YYYYMMDD.log), default ON"
     echo "    -A Enable AddressSanitizer (ASAN), default off"
     echo "    -T Enable ThreadSanitizer (TSAN), default off (Linux x86_64 only)"
+    echo "    -N Collector-less build (ALANG_NO_COLLECTORS): strips the cycle/full"
+    echo "       collectors and the root walk; pure-RC runtime only. Default off."
     echo ""
     echo "Environment variables:"
     echo "    BUNDLE_OPENSSL=1   Linux only: copy OpenSSL libs into target/lib (default:"
@@ -65,11 +67,12 @@ default_options()
     export BUILD_TYPE="-DCMAKE_BUILD_TYPE=Release"
     export ASAN=""
     export TSAN=""
+    export NO_COLLECTORS=""
 }
 
 process_options()
 {
-    while getopts 'DhirLyAT' OPT; do
+    while getopts 'DhirLyATN' OPT; do
         case $OPT in
             D)
                 # Debug version or not.
@@ -90,6 +93,9 @@ process_options()
                 export DEBUG="-DDEBUG=on"
                 export BUILD_TYPE="-DCMAKE_BUILD_TYPE=Debug"
                 export TSAN="-DENABLE_TSAN=on";;
+            N)
+                # Collector-less build (pure RC runtime)
+                export NO_COLLECTORS="-DALANG_NO_COLLECTORS=on";;
             h)
                 usage
                 exit 0
@@ -104,7 +110,7 @@ process_options()
 
 default_options
 process_options $@
-LANG_CMAKE_ARGS="${LANG_CMAKE_ARGS} -DLANG_VERSION=${VERSION} $BUILD_TYPE $DEBUG $RUN_TENSOR $ENABLE_PY $ASAN $TSAN"
+LANG_CMAKE_ARGS="${LANG_CMAKE_ARGS} -DLANG_VERSION=${VERSION} $BUILD_TYPE $DEBUG $RUN_TENSOR $ENABLE_PY $ASAN $TSAN $NO_COLLECTORS"
 # CMake 4.x removed compatibility with projects requiring CMake < 3.5.
 # Allow fetched subprojects (pcre2, cJSON, libhv) that declare old
 # minimum versions to still configure.

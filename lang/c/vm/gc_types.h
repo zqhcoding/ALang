@@ -275,6 +275,17 @@ inline GcMode GcCollectorMode() {
     if (v == nullptr || v[0] == '\0') {
       return GcMode::kRc;
     }
+#ifdef ALANG_NO_COLLECTORS
+    // Collector-less build (ALANG_NO_COLLECTORS): the collectors are not in
+    // the binary, so a cycle/full request cannot be honored - fail fast
+    // instead of silently running pure rc under a mis-leading selector.
+    if (std::strcmp(v, "rc") == 0 || std::strcmp(v, "0") == 0) {
+      return GcMode::kRc;
+    }
+    std::fprintf(stderr, "alang: AL_GC_MODE='%s' is unavailable: this build was compiled with ALANG_NO_COLLECTORS\n",
+                 v);
+    std::abort();
+#else
     if (std::strcmp(v, "rc") == 0 || std::strcmp(v, "0") == 0) {
       return GcMode::kRc;
     }
@@ -286,6 +297,7 @@ inline GcMode GcCollectorMode() {
     }
     std::fprintf(stderr, "alang: AL_GC_MODE='%s' is not one of rc|cycle|full (aliases 0|1|2)\n", v);
     std::abort();
+#endif
   }();
   return mode;
 }

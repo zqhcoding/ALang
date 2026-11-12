@@ -1347,20 +1347,27 @@ void VM::MnEnterSafepointIfRequested() {
           // Production cycle round: newborn prune + trial deletion over the
           // candidate buffer (gc_cycle.cc). RC is the reclamation main path;
           // this round only reclaims refcount-positive islands.
-          gc.CycleRound();
+          // Collector-less builds abort on a cycle/full AL_GC_MODE at
+          // startup, so this branch is unreachable there; the guard keeps
+          // the stripped symbol out of the link.
+          if constexpr (kGcCollectorsBuilt) {
+            gc.CycleRound();
+          }
           break;
         case GcMode::kFull: {
           // Forensic mark-sweep round (gc_full.cc): global-root marking +
           // the all-objects sweep with grace/verdict.
-          const int64_t rootsStart =
-            std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
-              .count();
-          GcMarkRoots();
-          gc.SetRootsMs(
-            std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
-              .count() -
-            rootsStart);
-          gc.Collect();
+          if constexpr (kGcCollectorsBuilt) {
+            const int64_t rootsStart =
+              std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+                .count();
+            GcMarkRoots();
+            gc.SetRootsMs(
+              std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+                .count() -
+              rootsStart);
+            gc.Collect();
+          }
           break;
         }
       }

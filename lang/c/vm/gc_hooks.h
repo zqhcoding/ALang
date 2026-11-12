@@ -22,6 +22,18 @@
 namespace lang {
 namespace vm {
 
+// Collector-less build gate (ALANG_NO_COLLECTORS, build.sh -N): the cycle
+// and full collectors, the root walk and the forensic sweep are stripped
+// from the binary. RC stays the only reclamation path and AL_GC_MODE=cycle
+// or full aborts at startup (see GcCollectorMode). Kept-code call sites of
+// stripped symbols guard themselves with this constant (if constexpr), so
+// the discarded branches never odr-use the stripped definitions.
+#ifdef ALANG_NO_COLLECTORS
+inline constexpr bool kGcCollectorsBuilt = false;
+#else
+inline constexpr bool kGcCollectorsBuilt = true;
+#endif
+
 // Collector-mode hook seam on the RC hot path. The newborn net belongs to
 // the RC reclamation path (an abandoned newborn would otherwise never die),
 // so this seam is part of the RC contract, not collector machinery: it stays

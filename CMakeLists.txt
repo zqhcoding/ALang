@@ -38,6 +38,17 @@ if(ENABLE_ASAN)
     endif()
 endif()
 
+# Collector-less build (ALANG_NO_COLLECTORS, build.sh -N): strips the cycle
+# collector, the forensic mark-sweep and the root walk from the vm library.
+# RC stays the only reclamation path; AL_GC_MODE=cycle|full aborts at
+# startup. The compile-time define is the dependency guard: kept code that
+# starts including collector internals breaks this build (compile-as-gate).
+option(ALANG_NO_COLLECTORS "Build without the cycle/full collectors (pure RC)" OFF)
+if(ALANG_NO_COLLECTORS)
+    message("-- Collector-less build enabled (ALANG_NO_COLLECTORS)")
+    add_compile_definitions(ALANG_NO_COLLECTORS)
+endif()
+
 option(ENABLE_TSAN "Enable ThreadSanitizer" OFF)
 if(ENABLE_TSAN)
     message("-- ThreadSanitizer enabled")

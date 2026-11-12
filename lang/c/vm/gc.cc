@@ -16,6 +16,7 @@
 
 #include "vm/vm.h"
 #include "vm/gc.h"
+#include "vm/gc_children.h"
 #include "vm/crash_dump.h"
 #include "common/logger.h"
 
@@ -265,7 +266,9 @@ void GcCollector::Collect() {
   DrainPendingDataReleases();
   roundAcc_.drainMs = SteadyNowMs2() - drainStart;
   const int64_t sweepStart = SteadyNowMs2();
-  SweepPhase();
+  if constexpr (kGcCollectorsBuilt) {
+    SweepPhase();
+  }
   roundAcc_.sweepMs = SteadyNowMs2() - sweepStart;
   const int64_t adjustStart = SteadyNowMs2();
   AdjustThreshold();
@@ -365,10 +368,14 @@ void GcCollector::ReleaseAll() {
   // cycles get reclaimed instead of leaking past exit; the census sees the
   // cleared root set, which is the conservative direction (liveness falls
   // back to the rc arithmetic the island verdict already trusts).
-  while (HasQueuedCandidates()) {
-    BeginSweep();
-    CycleRound();
-    EndSweep();
+  // Collector-less builds never capture candidates (the capture hook is
+  // collector machinery), so the loop is discarded there.
+  if constexpr (kGcCollectorsBuilt) {
+    while (HasQueuedCandidates()) {
+      BeginSweep();
+      CycleRound();
+      EndSweep();
+    }
   }
   // Retired container buffers (deferred slab frees) must land before the
   // leak gates read the allocator state at exit. Deferred data-child pin
@@ -525,6 +532,75 @@ void GcCollector::AdjustThreshold() {
   // Ensure threshold never drops below a minimum to prevent runaway GC
   if (gcThreshold_ < 100) {
     gcThreshold_ = 100;
+  }
+}
+
+// ==================== Creation-site cycle check (ins-check) ====================
+
+// DFS budget for the AL_GC_STATS "ins-check" token: beyond this the store is
+// silently accepted. Under-reporting is the safe direction - a missed cycle
+// surfaces through the report/strict island diagnostics instead, while a
+// false alarm would reject a legitimate program.
+inline constexpr size_t kInsertionCheckBudget = 10000;
+
+void VM::CycleInsertionCheck(GcHeader *host, const Slot &value) {
+  static const bool on = memdbg::GcStatsConfig().insCheck;
+  if (!on || host == nullptr || value.Type() != SlotObject) {
+    return;
+  }
+  GcHeader *start = reinterpret_cast<GcHeader *>(value.GetPtr());
+  bool found = start == host;
+  size_t budget = kInsertionCheckBudget;
+  std::vector<GcHeader *> stack;
+  std::unordered_set<GcHeader *> seen;
+  if (!found) {
+    stack.push_back(start);
+    seen.insert(start);
+  }
+  // Lock discipline: every container mutation takes the VM-global
+  // containerMutex_ (a recursive mutex) through ContainerGuard, so walking
+  // via ForEachGcChild - which takes the same guard per object - is safe
+  // from inside a mutation site (recursive re-lock on the same thread) and
+  // from a bare site alike; in single-worker mode both are no-ops. The walk
+  // therefore sees a quiesced container graph in every mode.
+  while (!found && !stack.empty() && budget > 0) {
+    GcHeader *cur = stack.back();
+    stack.pop_back();
+    --budget;
+    ForEachGcChild(
+      this, cur,
+      [&](const Slot &s) {
+        if (found || s.Type() != SlotObject) {
+          return;
+        }
+        GcHeader *c = reinterpret_cast<GcHeader *>(s.GetPtr());
+        if (c == host) {
+          found = true;
+          return;
+        }
+        if (seen.insert(c).second) {
+          stack.push_back(c);
+        }
+      },
+      [&](GcHeader *c, bool) {
+        if (found || c == nullptr) {
+          return;
+        }
+        if (c == host) {
+          found = true;
+          return;
+        }
+        if (seen.insert(c).second) {
+          stack.push_back(c);
+        }
+      });
+  }
+  if (found) {
+    throw RuntimeError(
+      "cycle rejected by AL_GC_STATS=ins-check: storing a value that already reaches its "
+      "destination forms a reference cycle (the RC-only default retains it until exit); "
+      "restructure the ownership or wait for the weak-reference support",
+      GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 }
 
