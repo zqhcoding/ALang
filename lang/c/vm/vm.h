@@ -1448,6 +1448,15 @@ class VM {
   // safepoint barrier.
   void HandleGcThreshold(bool drainOnly = false);
 
+  // Explicit collect request (the gc module's collect): registers a round of
+  // the requested kind on the same barrier path as HandleGcThreshold, but
+  // bypasses the min-interval window and the backlog pacing gate (a collect
+  // the user asked for must not be dropped or delayed by rate limiting), and
+  // arms the epilogue convergence loop (<= kMaxExplicitCollectRounds rounds).
+  // Refused - recorded in the collector's lastCollect surface - when no
+  // scheduler exists (pre-Run construction or teardown).
+  void RequestExplicitCollect(GcRoundKind kind);
+
   // Reap upvalues with refcount == 0. Called from GcCollector::Collect after
   // SweepPhase so the heapValue Slot's GcUnref runs on a still-marked (live)
   // captured object, not on already-swept memory.
@@ -1508,8 +1517,8 @@ class VM {
   // Cold diagnostic builder for the fused binary-const handlers - kept out of
   // their always_inline bodies so the dispatcher loop does not absorb the
   // ToString/stringstream expansion.
-  std::string __attribute__((noinline))
-  BuildBinopConstTypeMessage(const char *prefix, const Slot &lhs, const Constant &cons);
+  std::string __attribute__((noinline)) BuildBinopConstTypeMessage(const char *prefix, const Slot &lhs,
+                                                                   const Constant &cons);
   static bool HasArgDefault(const Constant &cons);
 
   bool ReplaceEscapeStr(std::string &dst);
