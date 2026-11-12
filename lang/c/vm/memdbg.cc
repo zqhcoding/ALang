@@ -1170,47 +1170,36 @@ void GcCollector::EmitStatsTrace() {
   // Sampling dump under the register mutex: GcNew may run on worker threads
   // concurrently, so the all-objects walk must not race a splice/unlink.
   std::lock_guard<std::mutex> lock(registerMutex_);
-  size_t live = 0;
-  size_t tObj = 0, tList = 0, tDict = 0, tSet = 0, tStr = 0, tBytes = 0, tFrame = 0, tEx = 0, tIt = 0, tOther = 0;
-  for (GcHeader *c = sentinel_.next; c != &sentinel_; c = c->next) {
-    ++live;
-    switch (c->type) {
-      case GcType_Object:
-        ++tObj;
-        break;
-      case GcType_List:
-        ++tList;
-        break;
-      case GcType_Dict:
-        ++tDict;
-        break;
-      case GcType_Set:
-        ++tSet;
-        break;
-      case GcType_String:
-        ++tStr;
-        break;
-      case GcType_Bytes:
-        ++tBytes;
-        break;
-      case GcType_HeapFrame:
-        ++tFrame;
-        break;
-      case GcType_ExceptionInfo:
-        ++tEx;
-        break;
-      case GcType_Iterator:
-        ++tIt;
-        break;
-      default:
-        ++tOther;
-        break;
+  // Per-type counts read from the incremental counters (maintained at the
+  // RegisterObject / FreeObject sites) instead of an O(heap) all-objects
+  // walk; the counter discipline mirrors liveCount_, so the sample values
+  // match what the walk produced.
+  uint64_t live = 0;
+  uint64_t tOther = 0;
+  for (int t = 0; t < GcType_Count; ++t) {
+    const uint64_t n = liveByType_[static_cast<size_t>(t)].load(std::memory_order_relaxed);
+    live += n;
+    if (t != GcType_Object && t != GcType_List && t != GcType_Dict && t != GcType_Set && t != GcType_String &&
+        t != GcType_Bytes && t != GcType_HeapFrame && t != GcType_ExceptionInfo && t != GcType_Iterator) {
+      tOther += n;
     }
   }
+  const uint64_t tObj = LiveCountOfType(GcType_Object);
+  const uint64_t tList = LiveCountOfType(GcType_List);
+  const uint64_t tDict = LiveCountOfType(GcType_Dict);
+  const uint64_t tSet = LiveCountOfType(GcType_Set);
+  const uint64_t tStr = LiveCountOfType(GcType_String);
+  const uint64_t tBytes = LiveCountOfType(GcType_Bytes);
+  const uint64_t tFrame = LiveCountOfType(GcType_HeapFrame);
+  const uint64_t tEx = LiveCountOfType(GcType_ExceptionInfo);
+  const uint64_t tIt = LiveCountOfType(GcType_Iterator);
   std::fprintf(stderr,
                "[GCSTATS] live=%zu obj=%zu list=%zu dict=%zu set=%zu str=%zu bytes=%zu frame=%zu ex=%zu it=%zu "
                "other=%zu slabPages=%zu mallocLive=%zu\n",
-               live, tObj, tList, tDict, tSet, tStr, tBytes, tFrame, tEx, tIt, tOther, slab_.PageCount(),
+               static_cast<size_t>(live), static_cast<size_t>(tObj), static_cast<size_t>(tList),
+               static_cast<size_t>(tDict), static_cast<size_t>(tSet), static_cast<size_t>(tStr),
+               static_cast<size_t>(tBytes), static_cast<size_t>(tFrame), static_cast<size_t>(tEx),
+               static_cast<size_t>(tIt), static_cast<size_t>(tOther), slab_.PageCount(),
                slab_.MallocAllocBytes() - slab_.MallocFreeBytes());
   // Round accounting (kind/phases/victim classes) accompanies every stats
   // sample so a capture session can attribute wall time without a crash.

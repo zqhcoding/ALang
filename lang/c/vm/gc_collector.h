@@ -93,6 +93,9 @@ class GcCollector {
     // branch so mid-sweep parkers carry it too.
     *(reinterpret_cast<uint8_t *>(obj) + 9) = kRegisteredStamp;
     liveCount_.fetch_add(1, std::memory_order_relaxed);
+    if (obj->type < GcType_Count) {
+      liveByType_[static_cast<size_t>(obj->type)].fetch_add(1, std::memory_order_relaxed);
+    }
     if (sweeping_.load(std::memory_order_acquire)) {
       // Parked registration: the object is NOT on the all-objects list yet
       // (EndSweep splices it) - mark it so a same-round destroy (deferred
@@ -128,6 +131,11 @@ class GcCollector {
   // mutex walk. Diagnostic (the ASan ALLOC_TRACE leak signal keys on live
   // growth, not reserved-page ratchet).
   size_t LiveObjectCount() { return static_cast<size_t>(liveCount_.load(std::memory_order_relaxed)); }
+
+  // O(1) per-type live count (see liveByType_). Out-of-range reads 0.
+  uint64_t LiveCountOfType(GcType type) const {
+    return type < GcType_Count ? liveByType_[static_cast<size_t>(type)].load(std::memory_order_relaxed) : 0;
+  }
 
   // Reset every object's mark bit to false at the start of the mark phase so
   // objects marked=true by GcNew don't bypass tracing. Under registerMutex_:
@@ -584,6 +592,12 @@ class GcCollector {
   // FreeObject decrements. Relaxed loads suffice - the value steers the
   // adaptive threshold and diagnostics only.
   std::atomic<int> liveCount_{0};
+  // Per-type live counters (O(1) stats): maintained at the same sites as
+  // liveCount_ - RegisterObject / FreeObject - so the exactness discipline
+  // matches (FreeObject's unknown-type default branch returns early without
+  // decrementing, mirroring liveCount_'s asymmetry). Read by the [GCSTATS]
+  // sampler and the gc module's stats surface.
+  std::array<std::atomic<uint64_t>, static_cast<size_t>(GcType_Count)> liveByType_{};
   // Root-walk wall time handed over by the scheduler's collection body (the
   // only site that can time GcMarkRoots); consumed and cleared by Collect.
   std::atomic<int64_t> pendingRootsMs_{0};

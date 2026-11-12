@@ -110,6 +110,9 @@ void GcCollector::FreeObject(GcHeader *obj) {
     obj->next->prev = obj->prev;
   }
   liveCount_.fetch_sub(1, std::memory_order_relaxed);
+  if (obj->type < GcType_Count) {
+    liveByType_[static_cast<size_t>(obj->type)].fetch_sub(1, std::memory_order_relaxed);
+  }
   // Candidate/pending-pin flag cleanup: a freed object's buffer entries are
   // recognized as dead at round time by these cleared flags (see
   // BufferCandidate / DeferDataChildRelease).
