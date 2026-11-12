@@ -84,23 +84,20 @@ function check(name, cond) {
 }
 
 __srv = http.server("127.0.0.1", PORT, function(req) {
+    st = req["stream"]
+    co {
+        i = 0
+        while i < CHUNKS {
+            st.write("data: n=" + str(i) + " payload\n\n")
+            time.sleep(0.02)
+            i = i + 1
+        }
+        st.write("data: [DONE]\n\n")
+        st.end()
+    }
     return {"stream": true, "contentType": "text/event-stream"}
 })
 co { __srv.serve() }
-
-function Producer() {
-    # The client connects at ~0.4s (main sleeps 0.4 before each request); the
-    # first chunk must be written after that or it has no stream to land on.
-    time.sleep(0.6)
-    i = 0
-    while i < CHUNKS {
-        http.streamWrite("data: n=" + str(i) + " payload\n\n")
-        time.sleep(0.02)
-        i = i + 1
-    }
-    http.streamWrite("data: [DONE]\n\n")
-    http.streamEnd()
-}
 
 # --- Case 1: stdout write contention inside chunkCb (nested stdout park) ---
 # Sibling coroutines spam writes while the chunkCb writes its own output, so
@@ -114,8 +111,6 @@ function SpamWriter(w) {
     }
 }
 
-co Producer()
-time.sleep(0.4)
 co SpamWriter(1)
 co SpamWriter(2)
 co SpamWriter(3)
@@ -144,8 +139,6 @@ if !got.contains("[DONE]") {
 # --- Case 2: time.sleep inside chunkCb = deterministic nested block ---
 # Before the fix this corrupted the wait slot (stack underflow, faulted
 # coroutine, UAF). Now it must raise the clear nested-yield error.
-co Producer()
-time.sleep(0.4)
 sleepErr = ""
 try {
     http.post("http://127.0.0.1:" + str(PORT) + "/x", "{}", {"Content-Type": "application/json"},
@@ -165,8 +158,6 @@ if sleepErr == "" {
 }
 
 # --- Case 3: the VM is still healthy after both scenarios ---
-co Producer()
-time.sleep(0.4)
 r3 = http.post("http://127.0.0.1:" + str(PORT) + "/x", "{}", {"Content-Type": "application/json"},
                chunkCb=function(c) {
     return true

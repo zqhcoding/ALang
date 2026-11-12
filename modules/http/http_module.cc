@@ -81,11 +81,9 @@ AL_API int LangModuleInit(LangModuleApi *api) {
   static const char *const kHttpServerArgNames[] = {"host", "port", "handler", "cert", "key"};
   api->RegisterFunctionN(api, "server", (LangNativeFunc)HttpServerNew, 5, kHttpServerArgNames);
   api->RegisterFunction(api, "staticFile", (LangNativeFunc)HttpStaticFile, 2);
-  api->RegisterFunction(api, "streamWrite", (LangNativeFunc)HttpStreamWrite, 1);
-  api->RegisterFunction(api, "streamEnd", (LangNativeFunc)HttpStreamEnd, 0);
 
   hlogi("[HttpModule] init");
-  hlogd("[HttpModule] registered 11 functions");
+  hlogd("[HttpModule] registered 9 functions");
 
   return 0;
 }

@@ -42,13 +42,37 @@ function __ServeBg(host, port, handler) {
 }
 
 
-# Test: when a new SSE connection is established while one is active,
-# the old one is properly closed (no leak). The new stream functions
-# independently.
+# Test: multiple SSE streams run CONCURRENTLY (per-request context; the old
+# global single-stream behavior - a new stream replacing the previous one -
+# is gone). Each request owns its stream handle and the payloads must not
+# cross streams.
 
 function HandleRequest(req) {
     path = req["path"]
-    if path == "/stream" {
+    if path == "/streamA" {
+        st = req["stream"]
+        co {
+            i = 0
+            while i < 5 {
+                st.write("A" + str(i))
+                time.sleep(0.03)
+                i = i + 1
+            }
+            st.end()
+        }
+        return {"stream": true, "contentType": "text/event-stream; charset=utf-8"}
+    }
+    if path == "/streamB" {
+        st = req["stream"]
+        co {
+            i = 0
+            while i < 5 {
+                st.write("B" + str(i))
+                time.sleep(0.03)
+                i = i + 1
+            }
+            st.end()
+        }
         return {"stream": true, "contentType": "text/event-stream; charset=utf-8"}
     }
     if path == "/normal" {
@@ -69,40 +93,30 @@ time.sleep(0.2)
 r1 = http.get("http://127.0.0.1:19103/normal")
 assert(r1.body == "Normal response", "Normal: '" + r1.body + "'")
 
-# Test 2: First SSE stream
-function FetchStream1() {
-    return http.get("http://127.0.0.1:19103/stream")
+# Test 2: two concurrent SSE streams; each client receives exactly its own
+# stream's events.
+function FetchStreamA() {
+    return http.get("http://127.0.0.1:19103/streamA")
 }
-co1 = co FetchStream1()
-time.sleep(0.3)
-
-# Write to first stream
-http.streamWrite("stream1_data")
-time.sleep(0.05)
-
-# Now establish second SSE stream — this closes the first one
-# and replaces g_currentStreamReq
-function FetchStream2() {
-    return http.get("http://127.0.0.1:19103/stream")
+function FetchStreamB() {
+    return http.get("http://127.0.0.1:19103/streamB")
 }
-co2 = co FetchStream2()
-time.sleep(0.3)
+coA = co FetchStreamA()
+coB = co FetchStreamB()
 
-# Write to second stream (should work on new connection)
-http.streamWrite("stream2_data")
-time.sleep(0.05)
-http.streamEnd()
-time.sleep(0.2)
+rA = coA.wait(10000)
+rB = coB.wait(10000)
 
-# Second stream should have received its data
-r2 = co2.result
-assert(r2.body.contains("stream2_data"), "Stream2 contains 'stream2_data'")
+i = 0
+while i < 5 {
+    assert(rA.body.contains("A" + str(i)), "streamA contains A" + str(i) + ", got [" + rA.body + "]")
+    assert(rB.body.contains("B" + str(i)), "streamB contains B" + str(i) + ", got [" + rB.body + "]")
+    i = i + 1
+}
+assert(!rA.body.contains("B0"), "streamA must not receive streamB data")
+assert(!rB.body.contains("A0"), "streamB must not receive streamA data")
 
-# Wait a bit more for co1 to finish (it should get a response
-# since the old writer is force-closed by stream replacement)
-time.sleep(0.2)
-
-# Normal response still works
+# Test 3: normal responses still work after concurrent streams
 r3 = http.get("http://127.0.0.1:19103/normal")
 assert(r3.body == "Normal response", "Normal after streams: '" + r3.body + "'")
 

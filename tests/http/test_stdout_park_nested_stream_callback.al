@@ -69,6 +69,12 @@ exitPath = tmpDir + "/al_park_nested_child_exit.txt"
 childSrc = "import http" + nl
 childSrc = childSrc + "import time" + nl
 childSrc = childSrc + "function Handle(req) {" + nl
+childSrc = childSrc + "    st = req[" + q + "stream" + q + "]" + nl
+childSrc = childSrc + "    co {" + nl
+childSrc = childSrc + "        time.sleep(0.3)" + nl
+childSrc = childSrc + "        st.write(" + q + "first" + q + ")" + nl
+childSrc = childSrc + "        st.end()" + nl
+childSrc = childSrc + "    }" + nl
 childSrc = childSrc + "    return { " + q + "stream" + q + ": true, " + q + "contentType" + q + ": " + q + "text/plain" + q + " }" + nl
 childSrc = childSrc + "}" + nl
 childSrc = childSrc + "function Serve() {" + nl
@@ -97,10 +103,6 @@ childSrc = childSrc + "function Fetch() {" + nl
 childSrc = childSrc + "    return http.post(" + q + "http://127.0.0.1:19017/s" + q + ", " + q + "x" + q + ", {}, Cb)" + nl
 childSrc = childSrc + "}" + nl
 childSrc = childSrc + "f = co Fetch()" + nl
-childSrc = childSrc + "time.sleep(0.3)" + nl
-childSrc = childSrc + "http.streamWrite(" + q + "first" + q + ")" + nl
-childSrc = childSrc + "time.sleep(0.5)" + nl
-childSrc = childSrc + "http.streamEnd()" + nl
 childSrc = childSrc + "r = f.result" + nl
 childSrc = childSrc + "<: " + q + "CHILD-DONE" + q + " + chr(10)" + nl
 

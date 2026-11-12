@@ -129,8 +129,12 @@ void HttpHvPostStreamAsync(const char *url, const char *body, int bodyLen, HttpH
 // server-registry sweep into the same finalizer.
 LangSlot HttpHvPendingMarshalSweep(LangModuleApi *api, LangSlot *args, int argc);
 
-// Queue-mode request info (opaque)
+// Queue-mode request handle (opaque). Shared ownership: the queue, the
+// in-flight handler, and any per-request stream object the handler handed
+// out hold references, so a stream object stays valid (and inert after
+// end/respond) no matter which side finishes first.
 typedef struct HttpQueueRequest HttpQueueRequest;
+using HttpQueueRequestPtr = std::shared_ptr<HttpQueueRequest>;
 
 // Queue-mode server: starts libhv with request queueing.
 // Uses http_ctx_handler for SSE streaming support (HttpResponseWriter access).
@@ -141,11 +145,11 @@ void *HttpHvServeQueue(const char *host, int port, void (*wakeupCb)(void *ctx), 
                        const char *keyFile);
 
 // Dequeue a pending request (returns NULL if queue empty).
-HttpQueueRequest *HttpHvDequeueRequest(void *server);
+HttpQueueRequestPtr HttpHvDequeueRequest(void *server);
 
 // Blocking dequeue: waits until a request is queued or the server is stopped.
 // Used by main-context handler-mode serve (no libhv wakeup -> no coroutine).
-HttpQueueRequest *HttpHvDequeueRequestBlocking(void *server);
+HttpQueueRequestPtr HttpHvDequeueRequestBlocking(void *server);
 
 // Graceful stop step 1: reject NEW requests (503) while already accepted
 // ones keep draining. The listener and loop still close in HttpHvClose.
@@ -155,27 +159,36 @@ void HttpHvStopAccept(void *server);
 int HttpHvPendingCount(void *server);
 
 // Get request info (caller should copy strings before responding).
-const char *HttpHvRequestMethod(HttpQueueRequest *req);
-const char *HttpHvRequestPath(HttpQueueRequest *req);
-const char *HttpHvRequestBody(HttpQueueRequest *req);
-int HttpHvRequestNumHeaders(HttpQueueRequest *req);
-const char *HttpHvRequestHeaderName(HttpQueueRequest *req, int i);
-const char *HttpHvRequestHeaderValue(HttpQueueRequest *req, int i);
+const char *HttpHvRequestMethod(const HttpQueueRequestPtr &req);
+const char *HttpHvRequestPath(const HttpQueueRequestPtr &req);
+const char *HttpHvRequestBody(const HttpQueueRequestPtr &req);
+int HttpHvRequestNumHeaders(const HttpQueueRequestPtr &req);
+const char *HttpHvRequestHeaderName(const HttpQueueRequestPtr &req, int i);
+const char *HttpHvRequestHeaderValue(const HttpQueueRequestPtr &req, int i);
+
+// Release the raw payload copies (request body) once the request dict has
+// been built: the dict holds its own strings, so a large body is not kept
+// twice for as long as the request is referenced by a stream handle.
+void HttpHvRequestReleasePayload(const HttpQueueRequestPtr &req);
 
 // Set the response on a request and signal the waiting libhv thread.
-void HttpHvRespondRequest(HttpQueueRequest *req, int statusCode, const char *body, const char *contentType);
+void HttpHvRespondRequest(const HttpQueueRequestPtr &req, int statusCode, const char *body, const char *contentType);
 
-// Start a streaming (SSE) response — sends headers via HttpResponseWriter,
-// keeps connection open. The writer is stored in req for subsequent SSE writes.
-void HttpHvStreamStart(HttpQueueRequest *req, int statusCode, const char *contentType);
+// Start a streaming (SSE) response: flushes any writes buffered before the
+// start, marks the request started. The writer is stored in req for
+// subsequent SSE writes.
+void HttpHvStreamStart(const HttpQueueRequestPtr &req, int statusCode, const char *contentType);
 
-// Write an SSE event to the streaming response via HttpResponseWriter.
-// Data is sent immediately to the client (not buffered).
-void HttpHvStreamWrite(HttpQueueRequest *req, const char *data, int dataLen);
+// Write an SSE event to the streaming response via HttpResponseWriter (data
+// is sent immediately to the client, not buffered). A write issued before
+// HttpHvStreamStart is buffered in request order. Returns false when the
+// request is already closed (responded or stream-ended); the caller maps
+// that to the typed stream error.
+bool HttpHvStreamWrite(const HttpQueueRequestPtr &req, const char *data, int dataLen);
 
-// End the streaming response — closes the connection via HttpResponseWriter
-// and frees the request object.
-void HttpHvStreamEnd(HttpQueueRequest *req);
+// End the streaming response - closes the connection via HttpResponseWriter.
+// The request object is released when the last shared reference drops.
+void HttpHvStreamEnd(const HttpQueueRequestPtr &req);
 
 void HttpHvClose(void *server);
 

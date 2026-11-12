@@ -49,6 +49,16 @@ function __ServeBg(host, port, handler) {
 
 function Handle(req) {
     if req["path"] == "/burst" {
+        st = req["stream"]
+        co {
+            # Burst-write 4 chunks in immediate succession (no sleeps between)
+            # so they are all queued before the VM's resume path drains them.
+            st.write("first\n")
+            st.write("second\n")
+            st.write("third\n")
+            st.write("fourth\n")
+            st.end()
+        }
         return {"stream": true, "contentType": "text/event-stream"}
     }
     return "ok"
@@ -75,22 +85,9 @@ function Fetch() {
     return http.post("http://127.0.0.1:19016/burst", "", {}, Cb)
 }
 
-# Start the fetch — server enters stream mode.
+# Start the fetch; the server's writer coroutine bursts the chunks and ends.
 fetchCo = co Fetch()
-# Wait for the server to process the request and enter stream mode.
-time.sleep(0.4)
-
-# Burst-write 4 chunks in immediate succession (no sleeps between) so they
-# are all queued before the VM's resume path drains them.
-http.streamWrite("first\n")
-http.streamWrite("second\n")
-http.streamWrite("third\n")
-http.streamWrite("fourth\n")
-http.streamEnd()
-
-# Let the fetch coroutine finish (the abort resume builds the partial Response).
-time.sleep(0.4)
-result = fetchCo.result
+result = fetchCo.wait(10000)
 
 callCount = _state["count"]
 <: "callCount=" + str(callCount) + " result=[" + str(result) + "]"

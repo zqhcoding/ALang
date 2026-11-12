@@ -43,12 +43,20 @@ function __ServeBg(host, port, handler) {
 
 
 # Test http.serve streaming (SSE) response support.
-# Handler returns {stream: true, contentType: "..."} to start a stream,
-# then http.streamWrite sends SSE events, http.streamEnd closes.
+# Handler returns {stream: true, contentType: "..."} to start a stream and
+# writes through the per-request req["stream"] handle (write/end); stream.end
+# closes the connection. Multiple concurrent streams are supported.
 
 function HandleRequest(req) {
     path = req["path"]
     if path == "/stream" {
+        st = req["stream"]
+        co {
+            st.write("hello")
+            time.sleep(0.05)
+            st.write("world")
+            st.end()
+        }
         return {"stream": true, "contentType": "text/event-stream; charset=utf-8"}
     }
     if path == "/normal" {
@@ -69,27 +77,14 @@ time.sleep(0.2)
 result1 = http.get("http://127.0.0.1:19002/normal")
 assert(result1.body == "Normal response", "Normal response: got '" + result1.body + "'")
 
-# Test 2: Streaming (SSE) response
-# Handler returns {stream:true} → SSE mode. streamWrite sends events,
-# streamEnd closes the connection so http.get receives the complete response.
+# Test 2: Streaming (SSE) response - the handler's writer coroutine emits the
+# events and ends the stream; the client receives the complete response.
 function FetchStream() {
     return http.get("http://127.0.0.1:19002/stream")
 }
 coStream = co FetchStream()
 
-# Wait for server to process the request and enter stream mode
-time.sleep(0.5)
-
-# Write SSE events (SSEvent wraps as: event: message\ndata: <payload>\n\n)
-http.streamWrite("hello")
-time.sleep(0.05)
-http.streamWrite("world")
-time.sleep(0.05)
-http.streamEnd()
-
-# Wait for the fetch coroutine to complete
-time.sleep(0.3)
-result2 = coStream.result
+result2 = coStream.wait(10000)
 
 # Verify SSE events were received
 assert(result2.body.len > 0, "Stream response length > 0: got " + str(result2.body.len))

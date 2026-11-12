@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <algorithm>
 #include <vector>
 #include <memory>
 #include <atomic>
@@ -64,11 +65,6 @@ static void HttpVerifyKwArgs(LangSlot *args, int argc, int verifyIdx, int caBund
     caBundle = args[caBundleIdx].value.strVal;
   }
 }
-
-// Module-level pointer to the active streaming request (SSE).
-// Set when handler returns {stream:true}, used by streamWrite/streamEnd.
-#include <string>
-static HttpQueueRequest *g_currentStreamReq{nullptr};
 
 // Per-call cleanup functions passed to CoroBlockWithCleanup. VM shutdown
 // invokes these for HeapFrames abandoned in CORO_WAITING state, freeing the
@@ -688,7 +684,41 @@ struct HttpServerData {
   void *serveCoro{nullptr};          // parked serve coroutine handle
   std::atomic<bool> stopping{false};
   std::atomic<int> inFlight{0};  // spawned-but-unfinished handler coroutines
+  // Live SSE streams (weak refs: ended/responded requests drop out). The
+  // graceful stop force-ends whatever is still live so it cannot block the
+  // drain. Multiple concurrent streams are supported (per-request context).
+  std::mutex streamMtx;
+  std::vector<std::weak_ptr<HttpQueueRequest>> activeStreams;
 };
+
+// Register a freshly started SSE stream and prune expired entries. Called
+// from the handler-completion path (VM thread).
+static void HttpServerTrackStream(HttpServerData *data, const HttpQueueRequestPtr &req) {
+  std::lock_guard<std::mutex> lock(data->streamMtx);
+  data->activeStreams.erase(std::remove_if(data->activeStreams.begin(), data->activeStreams.end(),
+                                           [](const std::weak_ptr<HttpQueueRequest> &wp) { return wp.expired(); }),
+                            data->activeStreams.end());
+  data->activeStreams.push_back(req);
+}
+
+// Force-end every still-live stream of this server (graceful stop path).
+// HttpHvStreamEnd is idempotent, so a stream that ended concurrently is a
+// no-op; the request object is released when its last shared reference drops.
+static void HttpServerForceEndStreams(HttpServerData *data) {
+  std::vector<HttpQueueRequestPtr> live;
+  {
+    std::lock_guard<std::mutex> lock(data->streamMtx);
+    for (auto &wp : data->activeStreams) {
+      if (auto sp = wp.lock()) {
+        live.push_back(std::move(sp));
+      }
+    }
+    data->activeStreams.clear();
+  }
+  for (auto &req : live) {
+    HttpHvStreamEnd(req);
+  }
+}
 
 static std::mutex g_serversMutex;
 static std::vector<HttpServerData *> g_servers;
@@ -790,7 +820,8 @@ LangSlot HttpModuleFinalize(LangModuleApi *api, LangSlot *args, int argc) {
 // the handler coroutine died with an uncaught exception -> 500. Returns true
 // when the handler asked the server to stop (returned false, or a response
 // dict with stop=true).
-static bool HttpApplyHandlerResult(LangModuleApi *api, HttpQueueRequest *req, LangSlot &result, bool faulted) {
+static bool HttpApplyHandlerResult(LangModuleApi *api, HttpServerData *data, const HttpQueueRequestPtr &req,
+                                   LangSlot &result, bool faulted) {
   int statusCode = 200;
   const char *responseBody = "";
   const char *contentType = "text/plain";
@@ -841,22 +872,81 @@ static bool HttpApplyHandlerResult(LangModuleApi *api, HttpQueueRequest *req, La
   }
 
   if (isStream) {
-    // Streaming response (SSE): keep the connection open. The global
-    // single-stream rule applies (see streamWrite/streamEnd); a previous
-    // stream is ended first to prevent a leak.
-    if (g_currentStreamReq != nullptr) {
-      HttpHvStreamEnd(g_currentStreamReq);
-    }
-    g_currentStreamReq = req;
+    // Streaming response (SSE): keep the connection open. Each request owns
+    // its stream via req["stream"] (write/end methods); multiple streams run
+    // concurrently. Writes issued before this start are buffered in the
+    // request and flushed here in order.
     HttpHvStreamStart(req, statusCode, contentType);
+    HttpServerTrackStream(data, req);
   } else {
     HttpHvRespondRequest(req, statusCode, responseBody, contentType);
   }
   return stopRequested;
 }
 
+// Native state behind a per-request stream handle (req["stream"]): keeps the
+// request alive as long as the object is reachable. Freed by the object's
+// __finalize.
+struct HttpStreamCtx {
+  HttpQueueRequestPtr req;
+};
+
+// Locate the stream state of the receiver object (namespaceObj is set to the
+// receiver when a method is called as obj.method(...)).
+static HttpStreamCtx *HttpStreamCtxOf(LangModuleApi *api) {
+  LangSlot slot = api->GetAttr(api, api->namespaceObj, "__ctx");
+  if (slot.type != LANG_SLOT_PTR || slot.value.ptrVal == nullptr) {
+    return nullptr;
+  }
+  return static_cast<HttpStreamCtx *>(slot.value.ptrVal);
+}
+
+LangSlot HttpStreamObjWrite(LangModuleApi *api, LangSlot *args, int argc) {
+  HttpStreamCtx *sctx = HttpStreamCtxOf(api);
+  if (sctx == nullptr || sctx->req == nullptr) {
+    api->ThrowTypedError(api, "OSError", "stream.write: stream is no longer available");
+    return api->MakeVoid();
+  }
+  if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
+    api->ThrowTypedError(api, "TypeError", "stream.write requires a string argument");
+    return api->MakeVoid();
+  }
+  const char *data = args[0].value.strVal;
+  int dataLen = (int)strlen(data);
+  hlogd("[HttpAdapter] stream.write %d bytes", dataLen);
+  if (!HttpHvStreamWrite(sctx->req, data, dataLen)) {
+    api->ThrowTypedError(api, "OSError", "stream.write: stream already ended");
+    return api->MakeVoid();
+  }
+  return api->MakeVoid();
+}
+
+LangSlot HttpStreamObjEnd(LangModuleApi *api, LangSlot *args, int argc) {
+  (void)args;
+  (void)argc;
+  HttpStreamCtx *sctx = HttpStreamCtxOf(api);
+  if (sctx == nullptr || sctx->req == nullptr) {
+    api->ThrowTypedError(api, "OSError", "stream.end: stream is no longer available");
+    return api->MakeVoid();
+  }
+  hlogi("[HttpAdapter] stream.end");
+  HttpHvStreamEnd(sctx->req);
+  return api->MakeVoid();
+}
+
+LangSlot HttpStreamObjFinalize(LangModuleApi *api, LangSlot *args, int argc) {
+  (void)args;
+  (void)argc;
+  LangSlot slot = api->GetAttr(api, api->namespaceObj, "__ctx");
+  if (slot.type == LANG_SLOT_PTR && slot.value.ptrVal != nullptr) {
+    delete static_cast<HttpStreamCtx *>(slot.value.ptrVal);
+    api->SetAttr(api, api->namespaceObj, "__ctx", api->MakePtr(nullptr));
+  }
+  return api->MakeVoid();
+}
+
 // Build a request dict from an HttpQueueRequest
-static LangSlot BuildRequestDict(LangModuleApi *api, HttpQueueRequest *req) {
+static LangSlot BuildRequestDict(LangModuleApi *api, const HttpQueueRequestPtr &req) {
   LangSlot dict = api->MakeDict(api);
 
   // method
@@ -898,6 +988,21 @@ static LangSlot BuildRequestDict(LangModuleApi *api, HttpQueueRequest *req) {
     api->DictPut(api, &dict, key, headersDict);
   }
 
+  // Per-request stream handle (SPEC sec.12.3.3 SSE): a native object with
+  // write/end methods bound to this request's connection. Created for every
+  // request; unless the handler turns the response into a stream by
+  // returning {stream:true} the handle stays inert (writes throw once the
+  // plain response closed the request).
+  {
+    LangSlot streamObj = api->MakeObject(api);
+    auto *sctx = new HttpStreamCtx{req};
+    api->SetAttr(api, streamObj.value.objVal, "__ctx", api->MakePtr(sctx));
+    api->RegisterObjectMethod(api, streamObj.value.objVal, "write", (LangNativeFunc)HttpStreamObjWrite, 1);
+    api->RegisterObjectMethod(api, streamObj.value.objVal, "end", (LangNativeFunc)HttpStreamObjEnd, 0);
+    api->RegisterObjectMethod(api, streamObj.value.objVal, "__finalize", (LangNativeFunc)HttpStreamObjFinalize, 0);
+    api->DictPut(api, &dict, api->MakeString("stream"), streamObj);
+  }
+
   return dict;
 }
 
@@ -910,22 +1015,26 @@ static void HttpProcessQueuedRequests(void *rawCtx) {
   auto *api = data->langApi;  // session-stable original api (vtable only)
 
   while (true) {
-    HttpQueueRequest *req = HttpHvDequeueRequest(data->queueServer);
+    HttpQueueRequestPtr req = HttpHvDequeueRequest(data->queueServer);
     if (req == nullptr) {
       break;
     }
     LangSlot reqDict = BuildRequestDict(api, req);
+    // The dict copied what it needs (method/path/body/headers + the stream
+    // handle); release the raw payload copies so a large request body is not
+    // held twice until the dict is collected.
+    HttpHvRequestReleasePayload(req);
 
     struct SpawnCtx {
       LangModuleApi *api;
-      HttpQueueRequest *req;
+      HttpQueueRequestPtr req;
       HttpServerData *data;
     };
     auto *sc = new SpawnCtx{api, req, data};
     data->inFlight.fetch_add(1, std::memory_order_acq_rel);
     api->SpawnFunctionCoro(api, data->handlerFunc, &reqDict, 1, sc, [](void *userData, LangSlot *result, bool faulted) {
       auto *sc2 = static_cast<SpawnCtx *>(userData);
-      bool stopRequested = HttpApplyHandlerResult(sc2->api, sc2->req, *result, faulted);
+      bool stopRequested = HttpApplyHandlerResult(sc2->api, sc2->data, sc2->req, *result, faulted);
       if (stopRequested) {
         HttpServerBeginStop(sc2->data);
       }
@@ -951,21 +1060,20 @@ static void HttpServerDoWakeup(void *ctx) {
 }
 
 // Graceful stop step 1 (called from any ALang context): reject new requests,
-// force-end the active SSE stream, keep draining what is already in flight.
-// When nothing is in flight and nothing is queued the libhv server is closed
-// SYNCHRONOUSLY so the port is free before stop() returns (immediate rebind
-// works). Otherwise the finish is posted to the event loop after the drain.
+// force-end every still-live SSE stream, keep draining what is already in
+// flight. When nothing is in flight and nothing is queued the libhv server
+// is closed SYNCHRONOUSLY so the port is free before stop() returns
+// (immediate rebind works). Otherwise the finish is posted to the event loop
+// after the drain.
 static void HttpServerBeginStop(HttpServerData *data) {
   bool already = data->stopping.exchange(true, std::memory_order_acq_rel);
   if (already) {
     return;
   }
-  if (g_currentStreamReq != nullptr) {
-    // Global single-stream limitation: force-end the active SSE stream so it
-    // cannot block the drain. Its request is freed by HttpHvStreamEnd.
-    HttpHvStreamEnd(g_currentStreamReq);
-    g_currentStreamReq = nullptr;
-  }
+  // Force-end all live SSE streams so they cannot block the drain. Each
+  // request is closed (writes throw afterwards); the objects are released
+  // when their last shared reference drops.
+  HttpServerForceEndStreams(data);
   if (data->queueServer != nullptr) {
     HttpHvStopAccept(data->queueServer);
   }
@@ -1138,16 +1246,17 @@ static LangSlot HttpServerServe(LangModuleApi *api, LangSlot *args, int argc) {
     // the calling thread until the server is closed. Each request is handled
     // synchronously (handler native calls run inline).
     while (true) {
-      HttpQueueRequest *req = HttpHvDequeueRequestBlocking(data->queueServer);
+      HttpQueueRequestPtr req = HttpHvDequeueRequestBlocking(data->queueServer);
       if (req == nullptr) {
         break;  // server closed
       }
       LangSlot reqDict = BuildRequestDict(api, req);
+      HttpHvRequestReleasePayload(req);
       LangSlot result = api->CallFunction(api, data->handlerFunc, &reqDict, 1);
       if (result.type == LANG_SLOT_OBJECT) {
         api->RetainObject(api, result.value.objVal);
       }
-      bool stopRequested = HttpApplyHandlerResult(api, req, result, false);
+      bool stopRequested = HttpApplyHandlerResult(api, data, req, result, false);
       if (result.type == LANG_SLOT_OBJECT) {
         api->ReleaseObject(api, result.value.objVal);
       }
@@ -1521,39 +1630,4 @@ LangSlot HttpHead(LangModuleApi *api, LangSlot *args, int argc) { return HttpDoM
 
 LangSlot HttpOptions(LangModuleApi *api, LangSlot *args, int argc) {
   return HttpDoMethod(api, args, argc, "OPTIONS", false);
-}
-
-// ========== http.streamWrite and http.streamEnd ==========
-
-LangSlot HttpStreamWrite(LangModuleApi *api, LangSlot *args, int argc) {
-  if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
-    hlogw("[HttpAdapter] streamWrite: invalid args");
-    return api->MakeVoid();
-  }
-
-  if (g_currentStreamReq == nullptr) {
-    hlogw("[HttpAdapter] streamWrite: no active stream");
-    return api->MakeVoid();
-  }
-
-  const char *data = args[0].value.strVal;
-  int dataLen = (int)strlen(data);
-
-  hlogd("[HttpAdapter] streamWrite %d bytes", dataLen);
-  HttpHvStreamWrite(g_currentStreamReq, data, dataLen);
-  return api->MakeVoid();
-}
-
-LangSlot HttpStreamEnd(LangModuleApi *api, LangSlot *args, int argc) {
-  (void)argc;
-
-  if (g_currentStreamReq == nullptr) {
-    hlogw("[HttpAdapter] streamEnd: no active stream");
-    return api->MakeVoid();
-  }
-
-  hlogi("[HttpAdapter] streamEnd");
-  HttpHvStreamEnd(g_currentStreamReq);
-  g_currentStreamReq = nullptr;
-  return api->MakeVoid();
 }

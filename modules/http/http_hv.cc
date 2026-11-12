@@ -725,6 +725,15 @@ struct HttpQueueRequest {
   bool isStream{false};
   HttpResponseWriterPtr writer;  // Owns the SSE writer for incremental writes
   bool streamDone{false};
+  // Per-request stream lifecycle. started: HttpHvStreamStart ran. writeClosed:
+  // end()/respond happened - writes are rejected afterwards. A pre-start end
+  // sets pendingEnd instead and the start replays the buffered operations in
+  // order (writes, then the close), so a writer coroutine may run before the
+  // handler's {stream:true} return is applied.
+  bool streamStarted{false};
+  bool writeClosed{false};
+  bool pendingEnd{false};
+  std::deque<std::string> pendingWrites;
 };
 
 struct HttpQueueServer : HttpServerBase {
@@ -737,7 +746,7 @@ struct HttpQueueServer : HttpServerBase {
   HttpService *service;
   std::mutex mtx;
   std::condition_variable cv;
-  std::queue<HttpQueueRequest *> pendingRequests;
+  std::queue<HttpQueueRequestPtr> pendingRequests;
   std::atomic<bool> running{true};
   // Number of threads currently blocked in HttpHvDequeueRequestBlocking.
   // HttpHvClose waits for this to reach 0 after notify before freeing the
@@ -771,7 +780,7 @@ void *HttpHvServeQueue(const char *host, int port, void (*wakeupCb)(void *ctx), 
     HttpRequest *hvReq = ctx->request.get();
     HttpResponseWriterPtr writer = ctx->writer;
 
-    auto *req = new HttpQueueRequest();
+    auto req = std::make_shared<HttpQueueRequest>();
     {
       std::lock_guard<std::mutex> lock(qs->mtx);
       req->id = qs->nextId++;
@@ -804,9 +813,10 @@ void *HttpHvServeQueue(const char *host, int port, void (*wakeupCb)(void *ctx), 
     // blocked here until the ALang handler set responseReady, which
     // serialized every later request behind the slowest in-flight handler:
     // the next connection's accept/queue/wakeup sat in the kernel backlog
-    // until the previous handler finished. The response is written and the
-    // req freed by HttpHvRespondRequest (plain) / HttpHvStreamEnd (SSE) on
-    // the handler-completion path; req ownership moved there.
+    // until the previous handler finished. The response is written by
+    // HttpHvRespondRequest (plain) / the stream ends via HttpHvStreamEnd
+    // (SSE) on the handler-completion path; the request lives as long as
+    // its shared references (queue, handler, stream objects).
     return HTTP_STATUS_NEXT;
   };
 
@@ -865,7 +875,7 @@ void *HttpHvServeQueue(const char *host, int port, void (*wakeupCb)(void *ctx), 
   return (void *)qs;
 }
 
-HttpQueueRequest *HttpHvDequeueRequest(void *server) {
+HttpQueueRequestPtr HttpHvDequeueRequest(void *server) {
   if (server == nullptr) {
     return nullptr;
   }
@@ -875,7 +885,7 @@ HttpQueueRequest *HttpHvDequeueRequest(void *server) {
     hlogd("[HttpHv] dequeue: empty");
     return nullptr;
   }
-  auto *req = qs->pendingRequests.front();
+  HttpQueueRequestPtr req = qs->pendingRequests.front();
   qs->pendingRequests.pop();
   hlogd("[HttpHv] dequeue: id=%d %s %s", req->id, req->method.c_str(), req->path.c_str());
   return req;
@@ -885,7 +895,7 @@ HttpQueueRequest *HttpHvDequeueRequest(void *server) {
 // until a request is queued or the server is stopped (returns NULL when
 // stopped). Each enqueue signals qs->cv; HttpHvClose sets running=false and
 // notifies before freeing the server (after blockingWaiters drains).
-HttpQueueRequest *HttpHvDequeueRequestBlocking(void *server) {
+HttpQueueRequestPtr HttpHvDequeueRequestBlocking(void *server) {
   if (server == nullptr) {
     return nullptr;
   }
@@ -895,7 +905,7 @@ HttpQueueRequest *HttpHvDequeueRequestBlocking(void *server) {
   while (qs->pendingRequests.empty() && qs->running) {
     qs->cv.wait(lock);
   }
-  HttpQueueRequest *req = nullptr;
+  HttpQueueRequestPtr req = nullptr;
   if (!qs->pendingRequests.empty()) {
     req = qs->pendingRequests.front();
     qs->pendingRequests.pop();
@@ -909,35 +919,43 @@ HttpQueueRequest *HttpHvDequeueRequestBlocking(void *server) {
   return req;
 }
 
-const char *HttpHvRequestMethod(HttpQueueRequest *req) {
+const char *HttpHvRequestMethod(const HttpQueueRequestPtr &req) {
   if (req == nullptr) {
     return "";
   }
   return req->method.c_str();
 }
 
-const char *HttpHvRequestPath(HttpQueueRequest *req) {
+const char *HttpHvRequestPath(const HttpQueueRequestPtr &req) {
   if (req == nullptr) {
     return "";
   }
   return req->path.c_str();
 }
 
-const char *HttpHvRequestBody(HttpQueueRequest *req) {
+const char *HttpHvRequestBody(const HttpQueueRequestPtr &req) {
   if (req == nullptr) {
     return "";
   }
   return req->body.c_str();
 }
 
-int HttpHvRequestNumHeaders(HttpQueueRequest *req) {
+int HttpHvRequestNumHeaders(const HttpQueueRequestPtr &req) {
   if (req == nullptr) {
     return 0;
   }
   return (int)req->headers.size();
 }
 
-const char *HttpHvRequestHeaderName(HttpQueueRequest *req, int i) {
+void HttpHvRequestReleasePayload(const HttpQueueRequestPtr &req) {
+  if (req == nullptr) {
+    return;
+  }
+  req->body.clear();
+  req->body.shrink_to_fit();
+}
+
+const char *HttpHvRequestHeaderName(const HttpQueueRequestPtr &req, int i) {
   if (req == nullptr) {
     return nullptr;
   }
@@ -947,7 +965,7 @@ const char *HttpHvRequestHeaderName(HttpQueueRequest *req, int i) {
   return req->headers[(size_t)i].first.c_str();
 }
 
-const char *HttpHvRequestHeaderValue(HttpQueueRequest *req, int i) {
+const char *HttpHvRequestHeaderValue(const HttpQueueRequestPtr &req, int i) {
   if (req == nullptr) {
     return nullptr;
   }
@@ -957,7 +975,7 @@ const char *HttpHvRequestHeaderValue(HttpQueueRequest *req, int i) {
   return req->headers[(size_t)i].second.c_str();
 }
 
-void HttpHvRespondRequest(HttpQueueRequest *req, int statusCode, const char *body, const char *contentType) {
+void HttpHvRespondRequest(const HttpQueueRequestPtr &req, int statusCode, const char *body, const char *contentType) {
   hlogd("[HttpHv] respond: id=%d status=%d bodyLen=%d", req->id, statusCode, body ? (int)strlen(body) : 0);
   {
     std::lock_guard<std::mutex> lock(req->mtx);
@@ -969,6 +987,9 @@ void HttpHvRespondRequest(HttpQueueRequest *req, int statusCode, const char *bod
       req->contentType = contentType;
     }
     req->responseReady = true;
+    // A plain response closes the request for stream writes; pre-start
+    // buffered writes are dropped with the never-activated stream.
+    req->writeClosed = true;
   }
   req->cv.notify_one();
   // Async completion: the ctx handler returned HTTP_STATUS_NEXT at queue
@@ -989,44 +1010,95 @@ void HttpHvRespondRequest(HttpQueueRequest *req, int statusCode, const char *bod
     }
     req->writer->End();
   }
-  // req ownership moved here from the ctx handler (which returned
-  // HTTP_STATUS_NEXT without touching req again).
-  delete req;
+  // The request is closed for writes; it is released when the last shared
+  // reference (queue, handler, stream object) drops.
 }
 
-void HttpHvStreamStart(HttpQueueRequest *req, int statusCode, const char *contentType) {
+void HttpHvStreamStart(const HttpQueueRequestPtr &req, int statusCode, const char *contentType) {
   hlogd("[HttpHv] streamStart: id=%d status=%d contentType=%s", req->id, statusCode, contentType ? contentType : "");
-  std::lock_guard<std::mutex> lock(req->mtx);
-  req->statusCode = statusCode;
-  if (contentType != nullptr) {
-    req->contentType = contentType;
+  {
+    std::lock_guard<std::mutex> lock(req->mtx);
+    req->statusCode = statusCode;
+    if (contentType != nullptr) {
+      req->contentType = contentType;
+    }
+    req->isStream = true;
+    req->responseReady = true;
+    req->streamStarted = true;
+    // Replay the pre-start operations in order under the same lock the
+    // write/end paths use (SSEvent writes to the socket): buffered writes
+    // first, then a buffered end. Headers are sent with the first SSEvent.
+    while (!req->pendingWrites.empty()) {
+      if (req->writer != nullptr) {
+        req->writer->SSEvent(req->pendingWrites.front());
+      }
+      req->pendingWrites.pop_front();
+    }
+    if (req->pendingEnd) {
+      req->pendingEnd = false;
+      if (req->writer != nullptr) {
+        hlogi("[HttpHv] streamEnd (buffered): closing connection");
+        req->writer->close(true);  // Force close the connection (not keepalive)
+      }
+    }
   }
-  req->isStream = true;
-  req->responseReady = true;
   req->cv.notify_one();
   // The ctx_handler will see isStream=true and return HTTP_STATUS_NEXT,
-  // keeping the writer active. SSE headers are sent on the first SSEvent() call.
+  // keeping the writer active.
 }
 
-void HttpHvStreamWrite(HttpQueueRequest *req, const char *data, int dataLen) {
-  // Use HttpResponseWriter::SSEvent() for real-time SSE delivery.
-  // Each call writes data directly to the socket -- no buffering.
-  if (req->writer != nullptr && data != nullptr) {
-    int len = dataLen > 0 ? dataLen : (int)strlen(data);
-    hlogd("[HttpHv] streamWrite: %d bytes", len);
-    std::string payload(data, len);
+bool HttpHvStreamWrite(const HttpQueueRequestPtr &req, const char *data, int dataLen) {
+  if (req == nullptr || data == nullptr) {
+    return false;
+  }
+  int len = dataLen > 0 ? dataLen : (int)strlen(data);
+  hlogd("[HttpHv] streamWrite: %d bytes", len);
+  std::string payload(data, len);
+  std::lock_guard<std::mutex> lock(req->mtx);
+  if (req->writeClosed) {
+    return false;  // the caller maps this to the typed stream error
+  }
+  // Use HttpResponseWriter::SSEvent() for real-time SSE delivery: each call
+  // writes data directly to the socket -- no buffering. A write issued
+  // before the start is buffered in request order and flushed by
+  // HttpHvStreamStart: a writer coroutine may run before the handler's
+  // {stream:true} return value is applied.
+  if (!req->streamStarted) {
+    req->pendingWrites.push_back(std::move(payload));
+    return true;
+  }
+  if (req->writer != nullptr) {
     req->writer->SSEvent(payload);
   }
+  return true;
 }
 
-void HttpHvStreamEnd(HttpQueueRequest *req) {
+void HttpHvStreamEnd(const HttpQueueRequestPtr &req) {
+  if (req == nullptr) {
+    return;
+  }
+  bool closeNow = false;
+  {
+    std::lock_guard<std::mutex> lock(req->mtx);
+    if (req->writeClosed) {
+      return;  // idempotent: responded or already ended
+    }
+    req->writeClosed = true;
+    if (!req->streamStarted) {
+      // Pre-start end: the start replays the buffered writes and applies
+      // this close afterwards.
+      req->pendingEnd = true;
+      return;
+    }
+    closeNow = true;
+  }
   // Finalize the SSE stream: close the writer connection.
   // SSE responses must close the connection to signal end of stream to the client.
   hlogi("[HttpHv] streamEnd: closing connection");
-  if (req->writer != nullptr) {
+  if (closeNow && req->writer != nullptr) {
     req->writer->close(true);  // Force close the connection (not keepalive)
   }
-  delete req;
+  // The request object is released when the last shared reference drops.
 }
 
 void HttpHvClose(void *server) {
@@ -1041,9 +1113,11 @@ void HttpHvClose(void *server) {
     q->running = false;
     {
       std::lock_guard<std::mutex> lock(q->mtx);
-      // Discard pending requests -- they'll be freed when their handlers time out
+      // Discard pending requests: their shared references drop here, so a
+      // request still referenced by an in-flight handler or a stream handle
+      // stays alive (and is released with its last reference).
       hlogd("[HttpHv] close queue server: discarding %d pending requests", (int)q->pendingRequests.size());
-      std::queue<HttpQueueRequest *> empty;
+      std::queue<HttpQueueRequestPtr> empty;
       std::swap(q->pendingRequests, empty);
     }
     q->cv.notify_all();

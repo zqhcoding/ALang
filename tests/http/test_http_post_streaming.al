@@ -47,6 +47,25 @@ received = []
 function HandleRequest(req) {
     path = req["path"]
     if path == "/stream" {
+        st = req["stream"]
+        co {
+            st.write("aaa")
+            time.sleep(0.05)
+            st.write("bbb")
+            time.sleep(0.05)
+            st.write("ccc")
+            st.end()
+        }
+        return {"stream": true, "contentType": "text/plain"}
+    }
+    if path == "/stream2" {
+        st = req["stream"]
+        co {
+            st.write("hello")
+            time.sleep(0.05)
+            st.write("world")
+            st.end()
+        }
         return {"stream": true, "contentType": "text/plain"}
     }
     return "Echo: " + req["body"]
@@ -75,17 +94,8 @@ function FetchAbort() {
     return result
 }
 coAbort = co FetchAbort()
-time.sleep(0.3)
 
-http.streamWrite("aaa")
-time.sleep(0.05)
-http.streamWrite("bbb")
-time.sleep(0.05)
-http.streamWrite("ccc")
-time.sleep(0.05)
-http.streamEnd()
-
-r1 = coAbort.result
+r1 = coAbort.wait(10000)
 <: "abort test: received=" + str(received.len) + " result=[" + str(r1) + "]"
 assert(received.len >= 2, "abort: received at least 2 chunks")
 assert(received.len < 4, "abort: did not receive all chunks (stopped early)")
@@ -103,17 +113,12 @@ function OkCb(chunk) {
     return true
 }
 function FetchOk() {
-    result = http.post("http://127.0.0.1:19005/stream", "x", {}, OkCb)
+    result = http.post("http://127.0.0.1:19005/stream2", "x", {}, OkCb)
     return result
 }
+
 coOk = co FetchOk()
-time.sleep(0.3)
-http.streamWrite("hello")
-time.sleep(0.05)
-http.streamWrite("world")
-time.sleep(0.05)
-http.streamEnd()
-r2 = coOk.result
+r2 = coOk.wait(10000)
 <: "ok test: chunks=" + str(received2.len) + " result=[" + str(r2) + "]"
 assert(received2.len >= 2, "ok: received chunks")
 assert(r2.body.contains("hello"), "ok: body contains hello")

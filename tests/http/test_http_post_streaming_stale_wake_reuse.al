@@ -14,7 +14,18 @@ import time
 # delivery (a foreign chunk, a misdelivered resume) fails loudly.
 
 function Handle(req) {
-    if req["path"] == "/burst" {
+    path = req["path"]
+    if path.contains("/burst") {
+        st = req["stream"]
+        # The iteration index rides in the query ("/burst?it=N"); the writer
+        # coroutine streams that iteration's token set on ITS OWN stream.
+        it = int(path.slice(10))
+        co {
+            for j : range(8) {
+                st.write("it" + str(it) + "-c" + str(j))
+            }
+            st.end()
+        }
         return {"stream": true, "contentType": "text/event-stream"}
     }
     return "ok"
@@ -43,9 +54,9 @@ function Cb(chunk) {
     return true
 }
 
-function Fetch() {
+function Fetch(i) {
     extern _state
-    return http.post("http://127.0.0.1:19017/burst", "x", {}, Cb)
+    return http.post("http://127.0.0.1:19017/burst?it=" + str(i), "x", {}, Cb)
 }
 
 iterations = 40
@@ -53,28 +64,16 @@ for i : range(iterations) {
     _state["chunks"] = []
     _state["it"] = i
 
-    # Expected tokens: chunk j carries "it<i>-c<j>". The burst is written
-    # back-to-back (no pacing) so several wakeups post while the client
+    # Expected tokens: chunk j carries "it<i>-c<j>". The writer streams the
+    # burst back-to-back (no pacing) so several wakeups post while the client
     # coroutine is still draining the first chunks.
     tokens = []
-    expect = ""
     for j : range(8) {
-        t = "it" + str(i) + "-c" + str(j)
-        tokens.push(t)
-        if j > 0 {
-            expect = expect + "|"
-        }
-        expect = expect + t
+        tokens.push("it" + str(i) + "-c" + str(j))
     }
 
-    fetchCo = co Fetch()
-    time.sleep(0.05)
-    for t : tokens {
-        http.streamWrite(t)
-    }
-    http.streamEnd()
-
-    r = fetchCo.result
+    fetchCo = co Fetch(i)
+    r = fetchCo.wait(20000)
     assert(type(r).name == "object", "it" + str(i) + ": expected a Response, got " + type(r).name)
     assert(r.status == 200, "it" + str(i) + ": expected status 200, got " + str(r.status))
     # The server SSE-frames each write (event:/data:), so exact body equality

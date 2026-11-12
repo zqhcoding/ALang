@@ -76,21 +76,19 @@ try {
 
 # --- streaming POST with chunkCb directly in main ---
 function HandleSSE(req) {
-    return {"stream": true, "contentType": "text/plain"}
-}
-function Producer() {
-    # wait until the main-context client has parked inside the streaming post
-    time.sleep(0.5)
-    for i : range(3) {
-        http.streamWrite("chunk-" + str(i) + "\n")
-        time.sleep(0.05)
+    st = req["stream"]
+    co {
+        for i : range(3) {
+            st.write("chunk-" + str(i) + "\n")
+            time.sleep(0.05)
+        }
+        st.end()
     }
-    http.streamEnd()
+    return {"stream": true, "contentType": "text/plain"}
 }
 __srv3 = http.server("127.0.0.1", 19112, HandleSSE)
 co { __srv3.serve() }
 time.sleep(0.2)
-co Producer()
 chunks = []
 resp = http.post("http://127.0.0.1:19112/sse", "req-body", {}, function(chunk) {
     chunks.append(chunk)

@@ -18,7 +18,5 @@ LangSlot HttpServerNew(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot HttpStaticFile(LangModuleApi *api, LangSlot *args, int argc);
 // Module __finalize: chains the worker-marshal sweep and the server sweep.
 LangSlot HttpModuleFinalize(LangModuleApi *api, LangSlot *args, int argc);
-LangSlot HttpStreamWrite(LangModuleApi *api, LangSlot *args, int argc);
-LangSlot HttpStreamEnd(LangModuleApi *api, LangSlot *args, int argc);
 
 #endif
