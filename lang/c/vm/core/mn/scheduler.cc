@@ -1317,7 +1317,7 @@ void VM::MnEnterSafepointIfRequested() {
   // own decrement on wake).
   auto runCollection = [&](void) -> void {
     auto &gc = GcCollector::instance();
-    const bool drainOnly = sched_->gcDrainOnly_;
+    const GcRoundKind kind = sched_->gcRequestedKind_;
     sched_->collecting_ = true;
     sched_->collectInFlight_.store(1, std::memory_order_relaxed);
     sched_->collectStartMs_.store(
@@ -1326,51 +1326,43 @@ void VM::MnEnterSafepointIfRequested() {
       std::memory_order_relaxed);
     gc.BeginSweep();
     lock.unlock();
-    if (drainOnly) {
+    if (kind == GcRoundKind::kDrain) {
       // Drain-only round: retired container buffers and trapped pages return
       // to circulation. No mark/sweep - allocator churn must not demand full
       // collections. GcMarkRoots is skipped, so no roots timing is handed
-      // over.
+      // over. This is the rc mode's automatic round body.
       gc.DrainOnlyRound();
-    } else {
-      switch (GcCollectorMode()) {
-        case GcMode::kRc:
-          // RC-only default: the request arrives as a collect round, but
-          // the mode downgrades it to the drain-only body - newborn prune
-          // + allocator drains. No candidate capture, no trial deletion,
-          // no mark-sweep: reclamation is pure refcounting, and a
-          // refcount-positive island is retained until exit (the
-          // AL_GC_STATS report/preserve/strict diagnostics surface it).
-          gc.DrainOnlyRound();
-          break;
-        case GcMode::kCycle:
-          // Production cycle round: newborn prune + trial deletion over the
-          // candidate buffer (gc_cycle.cc). RC is the reclamation main path;
-          // this round only reclaims refcount-positive islands.
-          // Collector-less builds abort on a cycle/full AL_GC_MODE at
-          // startup, so this branch is unreachable there; the guard keeps
-          // the stripped symbol out of the link.
-          if constexpr (kGcCollectorsBuilt) {
-            gc.CycleRound();
-          }
-          break;
-        case GcMode::kFull: {
-          // Forensic mark-sweep round (gc_full.cc): global-root marking +
-          // the all-objects sweep with grace/verdict.
-          if constexpr (kGcCollectorsBuilt) {
-            const int64_t rootsStart =
-              std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
-                .count();
-            GcMarkRoots();
-            gc.SetRootsMs(
-              std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
-                .count() -
-              rootsStart);
-            gc.Collect();
-          }
-          break;
-        }
+    } else if (kind == GcRoundKind::kCycle) {
+      // Trial-deletion round over the candidate subgraph (gc_cycle.cc): RC
+      // stays the reclamation main path; this round only reclaims
+      // refcount-positive islands. The kind may be explicit
+      // (RequestExplicitCollect) in ANY process mode - the user's
+      // break-a-cycle tool. Collector-less builds never capture candidates
+      // and refuse explicit cycle collects at registration, so the body is
+      // unreachable there; the guard keeps the stripped symbol out of the
+      // link.
+      if constexpr (kGcCollectorsBuilt) {
+        gc.CycleRound();
       }
+    } else if (kind == GcRoundKind::kFull) {
+      // Forensic mark-sweep round (gc_full.cc): global-root marking + the
+      // all-objects sweep with grace/verdict. Explicitly requestable in any
+      // process mode (the gc module's collect("full")).
+      if constexpr (kGcCollectorsBuilt) {
+        const int64_t rootsStart =
+          std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+            .count();
+        GcMarkRoots();
+        gc.SetRootsMs(
+          std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+            .count() -
+          rootsStart);
+        gc.Collect();
+      }
+    } else {
+      // kDiag: the diagnostic round family lands with the gc module's audit
+      // surface; until then a diagnostic request runs the drain body.
+      gc.DrainOnlyRound();
     }
     gc.EndSweep();
     sched_->collectInFlight_.store(0, std::memory_order_relaxed);
@@ -1383,6 +1375,29 @@ void VM::MnEnterSafepointIfRequested() {
     lastGcCompletedMs_ =
       std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
         .count();
+    // Explicit collect convergence loop (the ReleaseAll drain precedent):
+    // while the round still reclaimed anything or a queue still holds work,
+    // re-arm the barrier for the next round of the same kind - up to a hard
+    // round cap, after which the surface records truncated. The round
+    // bodies already run their drain steps first (newborn prune + deferred
+    // frees + pending data releases), so a converged explicit collect has
+    // every auxiliary queue empty by construction.
+    if (sched_->gcExplicit_) {
+      const uint64_t freedThisRound = gc.LastRoundFreedTotal();
+      const bool progressed = freedThisRound > 0 || gc.HasQueuedCandidates() || gc.HasPendingDataReleases() ||
+                              gc.LastRoundVerdictAmbiguous() > 0;
+      sched_->gcExplicitRounds_ += 1;
+      const bool truncated = progressed && sched_->gcExplicitRounds_ >= CoroScheduler::kMaxExplicitCollectRounds;
+      gc.NoteExplicitCollectRoundDone(sched_->gcRequestedKind_, sched_->gcExplicitRounds_, freedThisRound, truncated);
+      if (progressed && !truncated && !sched_->shutdown_) {
+        sched_->gcRequested_ = true;
+        sched_->gcBacklogPaced_ = false;
+        sched_->gcPendingFlag_.store(true, std::memory_order_release);
+      } else {
+        sched_->gcExplicit_ = false;
+        sched_->gcExplicitRounds_ = 0;
+      }
+    }
     // Continuation request: a sliced cycle round left queued candidates
     // behind. Re-arm the barrier for them, paced - the arrival gate holds
     // this request until the inter-round interval has elapsed, unless the
@@ -1393,10 +1408,9 @@ void VM::MnEnterSafepointIfRequested() {
     // wholesale release. A fresh event-driven request that raced this
     // epilogue is left alone (it wins as-is); drain-only rounds never
     // touch the candidate buffer.
-    if (!drainOnly && !sched_->shutdown_ && GcCollector::Mode() == GcMode::kCycle && !sched_->gcRequested_ &&
-        GcCollector::instance().HasQueuedCandidates()) {
+    if (kind == GcRoundKind::kCycle && !sched_->shutdown_ && GcCollector::Mode() == GcMode::kCycle &&
+        !sched_->gcRequested_ && GcCollector::instance().HasQueuedCandidates()) {
       sched_->gcRequested_ = true;
-      sched_->gcDrainOnly_ = false;
       sched_->gcBacklogPaced_ = true;
       sched_->gcPendingFlag_.store(true, std::memory_order_release);
     }
@@ -1574,6 +1588,25 @@ void VM::HandleGcThreshold(bool drainOnly) {
   // proportionally to the allocation rate between GCs.
   auto nowMs =
     std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+  // The automatic round kind: a drain-only threshold request keeps its
+  // allocator-hygiene body in every mode; otherwise the process mode decides
+  // (rc downgrades to drain, cycle runs trial deletion, full runs the
+  // forensic sweep). Explicit requests (RequestExplicitCollect) carry their
+  // own kind instead - they never flow through here.
+  GcRoundKind autoKind = GcRoundKind::kDrain;
+  if (!drainOnly) {
+    switch (GcCollectorMode()) {
+      case GcMode::kCycle:
+        autoKind = GcRoundKind::kCycle;
+        break;
+      case GcMode::kFull:
+        autoKind = GcRoundKind::kFull;
+        break;
+      case GcMode::kRc:
+        autoKind = GcRoundKind::kDrain;
+        break;
+    }
+  }
   // Retired-buffer pressure bypass: SlabAlloc buffers freed by mutators sit
   // in the deferred list until a collection quorum drains it, so that list
   // is bounded by the collect RATE, not the object threshold. An
@@ -1590,27 +1623,28 @@ void VM::HandleGcThreshold(bool drainOnly) {
   {
     std::lock_guard<std::mutex> lock(sched_->mu_);
     if (sched_->gcRequested_) {
-      if (!drainOnly && sched_->gcDrainOnly_) {
-        // A full request outranks the pending drain-only one: a full round
-        // runs every drain step anyway (the cycle round drains the deferred
-        // lists and prunes newborns before the island work), so upgrading
-        // costs nothing and closes the pending-window half of the drain-only
-        // starvation (the cycle rounds never running under newborn-volume
-        // churn).
-        sched_->gcDrainOnly_ = false;
+      if (autoKind != GcRoundKind::kDrain && sched_->gcRequestedKind_ == GcRoundKind::kDrain && !sched_->gcExplicit_) {
+        // A collector-kind request outranks the pending drain-only one: a
+        // collector round runs every drain step anyway (it drains the
+        // deferred lists and prunes newborns before its island work), so
+        // upgrading costs nothing and closes the pending-window half of the
+        // drain-only starvation (the cycle rounds never running under
+        // newborn-volume churn). An explicit request's kind is its own -
+        // automatic traffic must not flip it.
+        sched_->gcRequestedKind_ = autoKind;
       }
       return;
     }
     if (!deferredPressure && nowMs - lastGcCompletedMs_ < kMinGcIntervalMs) {
-      if (!drainOnly) {
-        // Interval-dropped FULL request: latch it instead of forgetting it.
-        // The newborn threshold (drain-only) fires on every push once past
-        // its volume, so drain-only requests win nearly every interval
-        // window - a full request dropped here without a latch would be
-        // re-dropped at the next window too, and cycle rounds would starve
-        // permanently (rc>0 islands never reclaimed: the unbounded-live
-        // growth leak under churn). The latch makes the next interval
-        // winner run a full round.
+      if (autoKind != GcRoundKind::kDrain) {
+        // Interval-dropped COLLECTOR request: latch it instead of forgetting
+        // it. The newborn threshold (drain-only) fires on every push once
+        // past its volume, so drain-only requests win nearly every interval
+        // window - a collector request dropped here without a latch would be
+        // re-dropped at the next window too, and collector rounds would
+        // starve permanently (rc>0 islands never reclaimed: the
+        // unbounded-live growth leak under churn). The latch makes the next
+        // interval winner run a collector round.
         sched_->gcFullLatched_ = true;
       }
       return;
@@ -1619,10 +1653,20 @@ void VM::HandleGcThreshold(bool drainOnly) {
     // A fresh event-driven request is not a backlog drain: the arrival gate
     // must not hold it behind the pacing interval.
     sched_->gcBacklogPaced_ = false;
-    // A latched full request converts any winner into a full round; the
-    // latch is consumed here (a request fired under pressure carries the
-    // same upgrade as a fresh full request).
-    sched_->gcDrainOnly_ = drainOnly && !sched_->gcFullLatched_;
+    // A latched collector request upgrades a drain-only kind to the mode's
+    // collector round; the latch is consumed here (a request fired under
+    // pressure carries the same upgrade as a fresh collector request). In rc
+    // mode the collector body is not coming back - the upgrade is a no-op
+    // there (the old full-kind request still ran the drain body).
+    GcRoundKind kind = autoKind;
+    if (kind == GcRoundKind::kDrain && sched_->gcFullLatched_) {
+      if (GcCollectorMode() == GcMode::kCycle) {
+        kind = GcRoundKind::kCycle;
+      } else if (GcCollectorMode() == GcMode::kFull) {
+        kind = GcRoundKind::kFull;
+      }
+    }
+    sched_->gcRequestedKind_ = kind;
     sched_->gcFullLatched_ = false;
     sched_->gcPendingFlag_.store(true, std::memory_order_release);
   }
@@ -1634,6 +1678,49 @@ void VM::HandleGcThreshold(bool drainOnly) {
   // thread-safe (the same mechanism posted completions use) and bounds the
   // quorum delay that a pool allocation requesting the barrier - or a
   // request racing a quiet pump - would otherwise suffer.
+  if (eventLoop_ != nullptr) {
+    lang::StopEventLoop(eventLoop_);
+  }
+}
+
+void VM::RequestExplicitCollect(GcRoundKind kind) {
+  auto &gc = GcCollector::instance();
+  if (sched_ == nullptr || sched_->shutdown_) {
+    // No barrier exists (pre-Run construction) or the workers already
+    // stopped (teardown): nothing can be requested - refuse.
+    gc.NoteExplicitCollectRefused(kind);
+    return;
+  }
+  {
+    std::lock_guard<std::mutex> lock(sched_->mu_);
+    if (sched_->gcRequested_) {
+      // A round is already pending: coalesce. Collector kinds outrank the
+      // drain-only one (the collector round runs every drain step anyway);
+      // an explicit kFull outranks a pending kCycle. A pending explicit
+      // request keeps its kind - the second caller's collect converges on
+      // the same round stream (the in-flight wait is the barrier itself,
+      // once the loop-top safepoint hook forces arrival).
+      if (sched_->gcRequestedKind_ == GcRoundKind::kDrain && kind != GcRoundKind::kDrain) {
+        sched_->gcRequestedKind_ = kind;
+      } else if (sched_->gcRequestedKind_ == GcRoundKind::kCycle && kind == GcRoundKind::kFull) {
+        sched_->gcRequestedKind_ = kind;
+      }
+    } else {
+      sched_->gcRequested_ = true;
+      sched_->gcBacklogPaced_ = false;
+      sched_->gcRequestedKind_ = kind;
+    }
+    sched_->gcExplicit_ = true;
+    sched_->gcExplicitRounds_ = 0;
+    // Register the request in the lastCollect surface; a request born inside
+    // a GcGuard window is deferred by construction (the guard holder never
+    // reaches a safepoint until the guard ends - the barrier cannot form
+    // around its unprotected C++ frame stack).
+    gc.NoteExplicitCollectRegistered(kind, GcCollector::DisableDepth() > 0);
+    sched_->gcPendingFlag_.store(true, std::memory_order_release);
+  }
+  sched_->cv_.notify_all();
+  sched_->gcCv_.notify_all();
   if (eventLoop_ != nullptr) {
     lang::StopEventLoop(eventLoop_);
   }

@@ -20,8 +20,54 @@
 #include "vm/gc_rc.h"
 #include "vm/gc_slab.h"
 
+#include <chrono>
+
 namespace lang {
 namespace vm {
+
+// ========== GcLastCollect: explicit-collect result surface ==========
+
+// Result record of the most recent EXPLICIT collect (the upcoming gc module's
+// stats surface reads it; nothing automatic writes here). Written by the
+// request-registration path (refused / deferred) and the collection epilogue
+// (completed / truncated), read under lastCollectMutex_.
+struct GcLastCollect {
+  enum class State {
+    kNone,       // no explicit collect recorded yet
+    kCompleted,  // the convergence loop finished: the last round reclaimed
+                 // nothing and every queue was empty
+    kTruncated,  // the round cap fired while rounds still reclaimed or queues
+                 // still held work (the #281-family ambiguous-verdict shapes
+                 // keep a full round busy forever)
+    kDeferred,   // registered inside a GcGuard window - the guard holder never
+                 // reaches a safepoint until the guard ends, so the round
+                 // waits; the state overwrites to completed/truncated when
+                 // the convergence loop finishes
+    kRefused     // no scheduler (pre-Run construction) or teardown: nothing
+                 // was requested
+  };
+  static const char *StateName(State s) {
+    switch (s) {
+      case State::kCompleted:
+        return "completed";
+      case State::kTruncated:
+        return "truncated";
+      case State::kDeferred:
+        return "deferred";
+      case State::kRefused:
+        return "refused";
+      case State::kNone:
+        break;
+    }
+    return "none";
+  }
+  State state = State::kNone;
+  GcRoundKind kind = GcRoundKind::kDrain;
+  int rounds = 0;          // rounds the convergence loop ran (0 for refused)
+  uint64_t freed = 0;      // objects reclaimed across those rounds
+  int64_t startedMs = 0;   // steady-clock ms at registration
+  int64_t durationMs = 0;  // registration -> convergence end (0 for refused)
+};
 
 // ========== GcCollector ==========
 
@@ -136,6 +182,52 @@ class GcCollector {
   uint64_t LiveCountOfType(GcType type) const {
     return type < GcType_Count ? liveByType_[static_cast<size_t>(type)].load(std::memory_order_relaxed) : 0;
   }
+
+  // --- explicit collect result surface (see GcLastCollect) ---
+  // Registration note (RequestExplicitCollect): resets the record; a request
+  // born inside a GcGuard window is deferred by construction.
+  void NoteExplicitCollectRegistered(GcRoundKind kind, bool deferred) {
+    std::lock_guard<std::mutex> lock(lastCollectMutex_);
+    lastCollect_ = GcLastCollect{};
+    lastCollect_.state = deferred ? GcLastCollect::State::kDeferred : GcLastCollect::State::kNone;
+    lastCollect_.kind = kind;
+    lastCollect_.startedMs =
+      std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+  }
+  // Refusal note: no scheduler (pre-Run construction) or teardown - nothing
+  // was requested, no round can ever follow.
+  void NoteExplicitCollectRefused(GcRoundKind kind) {
+    std::lock_guard<std::mutex> lock(lastCollectMutex_);
+    lastCollect_ = GcLastCollect{};
+    lastCollect_.state = GcLastCollect::State::kRefused;
+    lastCollect_.kind = kind;
+  }
+  // Epilogue note, once per convergence round (the collector's own barrier
+  // thread). Intermediate rounds transiently write kCompleted/kTruncated -
+  // the LAST call of the loop is the record that survives, which is exactly
+  // the converged verdict.
+  void NoteExplicitCollectRoundDone(GcRoundKind kind, int rounds, uint64_t freedThisRound, bool truncated) {
+    std::lock_guard<std::mutex> lock(lastCollectMutex_);
+    lastCollect_.state = truncated ? GcLastCollect::State::kTruncated : GcLastCollect::State::kCompleted;
+    lastCollect_.kind = kind;
+    lastCollect_.rounds = rounds;
+    lastCollect_.freed += freedThisRound;
+    lastCollect_.durationMs =
+      std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+        .count() -
+      lastCollect_.startedMs;
+  }
+  GcLastCollect SnapshotLastCollect() const {
+    std::lock_guard<std::mutex> lock(lastCollectMutex_);
+    return lastCollect_;
+  }
+  // Freed volume of the MOST RECENT round and its kept-without-verdict
+  // count (the explicit collect's convergence progress signal; read by the
+  // barrier's collector thread right after EndSweep - same thread that
+  // wrote roundAcc_, so no synchronization is needed).
+  uint64_t LastRoundFreedTotal() const { return roundAcc_.freedTotal; }
+  uint64_t LastRoundVerdictAmbiguous() const { return roundAcc_.verdictAmbiguous; }
 
   // Reset every object's mark bit to false at the start of the mark phase so
   // objects marked=true by GcNew don't bypass tracing. Under registerMutex_:
@@ -598,6 +690,12 @@ class GcCollector {
   // decrementing, mirroring liveCount_'s asymmetry). Read by the [GCSTATS]
   // sampler and the gc module's stats surface.
   std::array<std::atomic<uint64_t>, static_cast<size_t>(GcType_Count)> liveByType_{};
+  // Explicit collect result surface (see GcLastCollect): written by the
+  // request-registration path and the collection epilogue, read by the gc
+  // module's stats surface. Guarded by its own mutex - the writers live on
+  // different threads (requester / barrier collector).
+  mutable std::mutex lastCollectMutex_;
+  GcLastCollect lastCollect_;
   // Root-walk wall time handed over by the scheduler's collection body (the
   // only site that can time GcMarkRoots); consumed and cleared by Collect.
   std::atomic<int64_t> pendingRootsMs_{0};

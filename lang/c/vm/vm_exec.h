@@ -381,14 +381,34 @@ struct CoroScheduler {
   // runs the collection and clears gcRequested_/gcDone.
   bool gcRequested_{false};
   std::atomic<bool> gcPendingFlag_{false};  // lock-free fast path for slice checks
-  // Round kind for the pending request: false = full collection, true =
-  // drain-only (deferred frees + trapped-page release, no mark/sweep).
-  // Written under mu_ together with gcRequested_; read by the collector.
-  bool gcDrainOnly_{false};
-  // Full-round latch: a FULL request that arrived while another request was
-  // pending (it upgrades gcDrainOnly_ instead) or inside the min-interval
-  // window (it cannot fire yet) leaves this set so the NEXT request that wins
-  // the interval runs a full round. Without the latch, a workload whose
+  // Round kind for the pending request: kDrain = allocator hygiene (no
+  // mark/sweep), kCycle = trial deletion, kFull = forensic mark-sweep.
+  // Automatic requests derive the kind from the process mode (rc -> kDrain,
+  // cycle -> kCycle, full -> kFull); explicit requests carry their own kind
+  // and bypass the mode dispatch. Written under mu_ together with
+  // gcRequested_; read by the collector.
+  GcRoundKind gcRequestedKind_{GcRoundKind::kDrain};
+  // Explicit-request marker: set by RequestExplicitCollect (the upcoming gc
+  // module's collect) - such a request bypasses the min-interval window and
+  // the backlog pacing gate, and the collection epilogue re-arms the barrier
+  // for the convergence loop (<= 8 rounds) until the round stopped reclaiming
+  // and every queue is drained. Guarded by mu_.
+  bool gcExplicit_{false};
+  // Rounds already run for the CURRENT explicit collect (the convergence
+  // loop's counter; reset at each explicit registration, capped at
+  // kMaxExplicitCollectRounds). Guarded by mu_.
+  int gcExplicitRounds_{0};
+  // Hard cap on the explicit collect's convergence loop: the #281-family
+  // ambiguous-verdict shapes keep a full round busy forever (kept-on-grace
+  // victims re-verdicted every round); without a cap an explicit collect
+  // could park the barrier indefinitely. Past the cap the lastCollect
+  // surface records truncated.
+  static constexpr int kMaxExplicitCollectRounds = 8;
+  // Collector-kind latch: a collector-kind request that arrived while
+  // another request was pending (it upgrades the pending drain-only kind
+  // instead) or inside the min-interval window (it cannot fire yet) leaves
+  // this set so the NEXT request that wins the interval runs a collector
+  // round. Without the latch, a workload whose
   // newborn volume trips the drain-only threshold on every push (churn-heavy
   // ASan runs) wins every request race and the interval window after each
   // drain-only round - the candidate buffer's full-round requests are then

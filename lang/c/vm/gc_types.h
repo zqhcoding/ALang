@@ -302,6 +302,20 @@ inline GcMode GcCollectorMode() {
   return mode;
 }
 
+// Round kinds a collection request can carry. The process mode (GcMode)
+// decides the kind of AUTOMATIC rounds (threshold/pressure driven); explicit
+// requests (the upcoming gc module's collect) carry their own kind and bypass
+// the mode dispatch - that is what makes gc.collect("cycle") usable in rc
+// mode as the user's break-a-cycle tool.
+//
+//   kDrain - allocator hygiene only (newborn prune + dead-upvalue reap +
+//     deferred frees + trapped-page release). The rc mode's automatic kind.
+//   kCycle - trial deletion over the candidate subgraph (gc_cycle.cc).
+//   kFull  - forensic global mark-sweep (gc_full.cc).
+//   kDiag  - read-only diagnostic round (gc.audit family; reserved, no body
+//     yet - the diagnostics land with the gc module's audit surface).
+enum class GcRoundKind { kDrain, kCycle, kFull, kDiag };
+
 // Dead-object ref probe: defined after GcCollector (needs the slab). The
 // early-declared inline keeps the GcRef hot path a single cached-bool branch
 // in forensics builds and nothing in release.
