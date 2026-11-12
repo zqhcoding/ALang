@@ -41,6 +41,31 @@ Object *VM::EnsureNativeModuleLoaded(const std::string &moduleName) {
     return cachedIter->second.namespaceObj;
   }
 
+  // Built-in native module: bound by the VM itself, no shared library on
+  // disk. Same namespace/caching/reference contract as the dlopen path
+  // below - the cache holds ONE unit, the caller's creation ref transfers.
+  if (IsBuiltinNativeModuleName(moduleName)) {
+    GcGuard _g;
+    Object *namespaceObj = GcNew<Object>();
+    GcRef(reinterpret_cast<GcHeader *>(namespaceObj));
+    // Structural anchor for the trial-deletion collector (see kModuleNsFlag):
+    // built-in namespaces live in nativeModuleCache_ for the VM lifetime.
+    namespaceObj->header.sweepGrace.fetch_or(kModuleNsFlag, std::memory_order_relaxed);
+    namespaceObj->className = moduleName;
+    namespaceObj->classCodeIndex = 0;
+    auto *api = new LangModuleApi();
+    PopulateModuleApi(api, this, namespaceObj);
+    InitBuiltinNativeModule(moduleName, api);
+    GcRef(reinterpret_cast<GcHeader *>(namespaceObj));
+    NativeModuleEntry entry;
+    entry.dlopenHandle = nullptr;
+    entry.namespaceObj = namespaceObj;
+    entry.api = api;
+    nativeModuleCache_[moduleName] = entry;
+    LOG_D << "Loaded built-in native module: " << moduleName;
+    return namespaceObj;
+  }
+
   // Find native module file via ModuleLoader
   std::string libPath = nativeModuleLoader_.FindNativeModuleFile(moduleName, filename_);
   if (libPath.empty()) {

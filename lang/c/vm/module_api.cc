@@ -1633,6 +1633,200 @@ static LangSlot ApiGetScriptOpts(LangModuleApi *api) {
   return dict;
 }
 
+// ========== Built-in gc module (VM-internal, no shared library) ==========
+//
+// The memory-governance facade: the namespace is constructed by
+// EnsureNativeModuleLoaded's built-in branch and these functions bind through
+// the standard RegisterFunction machinery, so every call flows through
+// CallNative's GcGuard and call-scope slot discipline exactly like a
+// dlopen'd module's. collect() registers the explicit round on the barrier
+// path (RequestExplicitCollect - registering inside the call's GcGuard is
+// legal: the guard holder never reaches a safepoint until the call returns,
+// so the quorum cannot form mid-call) and the loop-top safepoint hook forces
+// the caller's arrival right after the call.
+
+// The [GCSTATS]-named type buckets. Order matters: the "other" bucket is
+// everything outside this list, matching EmitStatsTrace's classification.
+struct GcTypeBucket {
+  const char *name;
+  GcType type;
+};
+static const GcTypeBucket kGcTypeBuckets[] = {
+  {"object", GcType_Object},       {"list", GcType_List},
+  {"dict", GcType_Dict},           {"set", GcType_Set},
+  {"string", GcType_String},       {"bytes", GcType_Bytes},
+  {"heapFrame", GcType_HeapFrame}, {"exceptionInfo", GcType_ExceptionInfo},
+  {"iterator", GcType_Iterator},
+};
+static constexpr size_t kGcTypeBucketCount = sizeof(kGcTypeBuckets) / sizeof(kGcTypeBuckets[0]);
+
+static GcTypeBucket GcBucketOf(const std::string &name) {
+  for (size_t i = 0; i < kGcTypeBucketCount; ++i) {
+    if (name == kGcTypeBuckets[i].name) {
+      return kGcTypeBuckets[i];
+    }
+  }
+  return GcTypeBucket{"", GcType_Count};
+}
+
+static GcRoundKind GcCollectModeArg(LangSlot *args, int argc) {
+  // Default mode "cycle": the break-a-cycle tool is the common case (the
+  // full mark-sweep is the forensic oracle).
+  if (argc == 0) {
+    return GcRoundKind::kCycle;
+  }
+  if (args[0].type != LANG_SLOT_STRING || args[0].value.strVal == nullptr) {
+    return GcRoundKind::kDiag;  // invalid - caller turns it into a TypeError
+  }
+  const std::string mode(args[0].value.strVal);
+  if (mode == "cycle") {
+    return GcRoundKind::kCycle;
+  }
+  if (mode == "full") {
+    return GcRoundKind::kFull;
+  }
+  return GcRoundKind::kDiag;  // invalid - caller turns it into a TypeError
+}
+
+static LangSlot GcCollectFn(LangModuleApi *api, LangSlot *args, int argc) {
+  auto *vm = static_cast<VM *>(api->vm);
+  const GcRoundKind kind = GcCollectModeArg(args, argc);
+  if (kind == GcRoundKind::kDiag) {
+    throw TypeError("gc.collect mode must be \"cycle\" or \"full\"", vm->GetCurrentFileName(), vm->GetCurrentLineno(),
+                    vm->GetCurrentColStart(), vm->GetCurrentColLen());
+  }
+  if constexpr (!kGcCollectorsBuilt) {
+    throw RuntimeError("gc.collect is unavailable: this build was compiled with ALANG_NO_COLLECTORS",
+                       vm->GetCurrentFileName(), vm->GetCurrentLineno(), vm->GetCurrentColStart(),
+                       vm->GetCurrentColLen());
+  }
+  vm->RequestExplicitCollect(kind);
+  return api->MakeVoid();
+}
+
+static LangSlot GcStatsFn(LangModuleApi *api, LangSlot *args, int argc) {
+  (void)args;
+  (void)argc;
+  auto &gc = GcCollector::instance();
+  LangSlot dict = api->MakeDict(api);
+  uint64_t live = 0;
+  uint64_t known = 0;
+  for (size_t i = 0; i < kGcTypeBucketCount; ++i) {
+    const uint64_t n = gc.LiveCountOfType(kGcTypeBuckets[i].type);
+    known += n;
+    api->DictPut(api, &dict, api->MakeString(kGcTypeBuckets[i].name), api->MakeInt(static_cast<int64_t>(n)));
+  }
+  uint64_t other = 0;
+  for (int t = 0; t < GcType_Count; ++t) {
+    other += gc.LiveCountOfType(static_cast<GcType>(t));
+  }
+  other -= known;
+  live = known + other;
+  api->DictPut(api, &dict, api->MakeString("other"), api->MakeInt(static_cast<int64_t>(other)));
+  api->DictPut(api, &dict, api->MakeString("live"), api->MakeInt(static_cast<int64_t>(live)));
+  api->DictPut(api, &dict, api->MakeString("slabPages"), api->MakeInt(static_cast<int64_t>(gc.slab().PageCount())));
+  api->DictPut(api, &dict, api->MakeString("mallocLive"),
+               api->MakeInt(static_cast<int64_t>(gc.slab().MallocAllocBytes() - gc.slab().MallocFreeBytes())));
+  switch (GcCollectorMode()) {
+    case GcMode::kRc:
+      api->DictPut(api, &dict, api->MakeString("mode"), api->MakeString("rc"));
+      break;
+    case GcMode::kCycle:
+      api->DictPut(api, &dict, api->MakeString("mode"), api->MakeString("cycle"));
+      break;
+    case GcMode::kFull:
+      api->DictPut(api, &dict, api->MakeString("mode"), api->MakeString("full"));
+      break;
+  }
+  const GcLastCollect lc = gc.SnapshotLastCollect();
+  LangSlot last = api->MakeDict(api);
+  api->DictPut(api, &last, api->MakeString("state"), api->MakeString(GcLastCollect::StateName(lc.state)));
+  const char *kindName = "drain";
+  switch (lc.kind) {
+    case GcRoundKind::kCycle:
+      kindName = "cycle";
+      break;
+    case GcRoundKind::kFull:
+      kindName = "full";
+      break;
+    case GcRoundKind::kDiag:
+      kindName = "diag";
+      break;
+    case GcRoundKind::kDrain:
+      kindName = "drain";
+      break;
+  }
+  api->DictPut(api, &last, api->MakeString("kind"), api->MakeString(kindName));
+  api->DictPut(api, &last, api->MakeString("rounds"), api->MakeInt(lc.rounds));
+  api->DictPut(api, &last, api->MakeString("freed"), api->MakeInt(static_cast<int64_t>(lc.freed)));
+  api->DictPut(api, &last, api->MakeString("durationMs"), api->MakeInt(lc.durationMs));
+  api->DictPut(api, &dict, api->MakeString("lastCollect"), last);
+  return dict;
+}
+
+static LangSlot GcLiveCountFn(LangModuleApi *api, LangSlot *args, int argc) {
+  auto &gc = GcCollector::instance();
+  if (argc == 0 || args[0].type == LANG_SLOT_VOID) {
+    return api->MakeInt(static_cast<int64_t>(gc.LiveObjectCount()));
+  }
+  if (args[0].type != LANG_SLOT_STRING || args[0].value.strVal == nullptr) {
+    auto *vm = static_cast<VM *>(api->vm);
+    throw TypeError("gc.liveCount class name must be a string", vm->GetCurrentFileName(), vm->GetCurrentLineno(),
+                    vm->GetCurrentColStart(), vm->GetCurrentColLen());
+  }
+  const std::string name(args[0].value.strVal);
+  if (name == "live") {
+    return api->MakeInt(static_cast<int64_t>(gc.LiveObjectCount()));
+  }
+  const GcTypeBucket bucket = GcBucketOf(name);
+  if (bucket.type != GcType_Count) {
+    return api->MakeInt(static_cast<int64_t>(gc.LiveCountOfType(bucket.type)));
+  }
+  if (name == "other") {
+    uint64_t known = 0;
+    for (size_t i = 0; i < kGcTypeBucketCount; ++i) {
+      known += gc.LiveCountOfType(kGcTypeBuckets[i].type);
+    }
+    uint64_t all = 0;
+    for (int t = 0; t < GcType_Count; ++t) {
+      all += gc.LiveCountOfType(static_cast<GcType>(t));
+    }
+    return api->MakeInt(static_cast<int64_t>(all - known));
+  }
+  auto *vm = static_cast<VM *>(api->vm);
+  throw TypeError("unknown gc.liveCount class name: " + name, vm->GetCurrentFileName(), vm->GetCurrentLineno(),
+                  vm->GetCurrentColStart(), vm->GetCurrentColLen());
+}
+
+static LangSlot GcModeFn(LangModuleApi *api, LangSlot *args, int argc) {
+  (void)args;
+  (void)argc;
+  switch (GcCollectorMode()) {
+    case GcMode::kRc:
+      return api->MakeString("rc");
+    case GcMode::kCycle:
+      return api->MakeString("cycle");
+    case GcMode::kFull:
+      return api->MakeString("full");
+  }
+  return api->MakeString("rc");
+}
+
+void InitBuiltinNativeModule(const std::string &moduleName, LangModuleApi *api) {
+  if (moduleName == "gc") {
+    api->RegisterFunction(api, "collect", GcCollectFn, 1);
+    api->RegisterFunction(api, "stats", GcStatsFn, 0);
+    api->RegisterFunction(api, "liveCount", GcLiveCountFn, 1);
+    api->RegisterFunction(api, "mode", GcModeFn, 0);
+    return;
+  }
+  // Unreachable through EnsureNativeModuleLoaded (the builtin-name check
+  // gates it); kept as the classification single point of truth.
+  auto *vm = static_cast<VM *>(api->vm);
+  throw RuntimeError("unknown built-in native module '" + moduleName + "'", vm->GetCurrentFileName(),
+                     vm->GetCurrentLineno(), vm->GetCurrentColStart(), vm->GetCurrentColLen());
+}
+
 // ========== PopulateModuleApi ==========
 
 void PopulateModuleApi(LangModuleApi *api, VM *vm, Object *namespaceObj) {

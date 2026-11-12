@@ -42,6 +42,13 @@ namespace parser {
 
 namespace fs = std::filesystem;
 
+bool IsBuiltinNativeModuleName(const std::string &moduleName) {
+  // The memory-governance facade module: bound by the VM itself (no shared
+  // library, no .al source), so the import classification must not spend the
+  // filesystem searches on it.
+  return moduleName == "gc";
+}
+
 ModuleLoader::ModuleLoader() {
   // No cwd in importPaths_ — entry directory (set by SetEntryDirectory)
   // replaces cwd as the primary search path, making import resolution
@@ -215,6 +222,13 @@ const std::map<std::string, std::unique_ptr<ModuleInfo>> &ModuleLoader::GetLoade
 }
 
 std::string ModuleLoader::FindModuleFile(const std::string &moduleName, const std::string &currentFile) {
+  // VM built-in native modules resolve to a sentinel path before any
+  // filesystem search - there is no gc.al / gc.so to find (the VM loader
+  // binds the module itself; see EnsureNativeModuleLoaded).
+  if (IsBuiltinNativeModuleName(moduleName)) {
+    return std::string(kBuiltinModuleSentinelPrefix) + moduleName + ".so";
+  }
+
   // First, try .al (source module — preferred)
   std::string alPath = FindAlModuleFile(moduleName, currentFile);
   if (!alPath.empty()) {

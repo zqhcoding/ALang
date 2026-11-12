@@ -27,6 +27,16 @@
 namespace lang {
 namespace parser {
 
+// VM built-in native modules (no shared library on disk; the VM loader binds
+// them itself - see VM::EnsureNativeModuleLoaded's built-in branch). Shared
+// by the parser/compiler import classification and the VM's module loader.
+bool IsBuiltinNativeModuleName(const std::string &moduleName);
+// Sentinel path FindModuleFile returns for a built-in module: carries a
+// native shared-library extension so both the parser's LoadModule and the
+// compiler's import classification treat the name as a native module without
+// any filesystem probe.
+constexpr const char *kBuiltinModuleSentinelPrefix = "<builtin>/";
+
 // Module info: stores parsed module and its exported symbols
 struct ModuleInfo {
   std::string name;        // Module name (e.g., "module_a")

@@ -109,6 +109,11 @@ struct AsyncPreemptTestAccess;
 
 // Module API population (defined in module_api.cc)
 void PopulateModuleApi(LangModuleApi *api, VM *vm, Object *namespaceObj);
+// Binds a VM-internal built-in module's functions through the standard
+// module-api machinery (no shared library; see
+// VM::EnsureNativeModuleLoaded's built-in branch). Defined in module_api.cc
+// alongside the other module-api glue.
+void InitBuiltinNativeModule(const std::string &moduleName, LangModuleApi *api);
 
 class VM {
   friend struct jit::TraceRecorder;

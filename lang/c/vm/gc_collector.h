@@ -204,15 +204,30 @@ class GcCollector {
     lastCollect_.kind = kind;
   }
   // Epilogue note, once per convergence round (the collector's own barrier
-  // thread). Intermediate rounds transiently write kCompleted/kTruncated -
-  // the LAST call of the loop is the record that survives, which is exactly
-  // the converged verdict.
+  // thread). Accumulates the counters; the STATE is only written when the
+  // loop ENDS (truncated here, completed via NoteExplicitCollectConverged) -
+  // an intermediate round must not flash "completed" at an observer while
+  // more rounds are still pending.
   void NoteExplicitCollectRoundDone(GcRoundKind kind, int rounds, uint64_t freedThisRound, bool truncated) {
     std::lock_guard<std::mutex> lock(lastCollectMutex_);
-    lastCollect_.state = truncated ? GcLastCollect::State::kTruncated : GcLastCollect::State::kCompleted;
     lastCollect_.kind = kind;
     lastCollect_.rounds = rounds;
     lastCollect_.freed += freedThisRound;
+    if (truncated) {
+      lastCollect_.state = GcLastCollect::State::kTruncated;
+      lastCollect_.durationMs =
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+          .count() -
+        lastCollect_.startedMs;
+    }
+  }
+  // The convergence loop finished within the cap: the last round reclaimed
+  // nothing and every queue drained.
+  void NoteExplicitCollectConverged(GcRoundKind kind, int rounds) {
+    std::lock_guard<std::mutex> lock(lastCollectMutex_);
+    lastCollect_.state = GcLastCollect::State::kCompleted;
+    lastCollect_.kind = kind;
+    lastCollect_.rounds = rounds;
     lastCollect_.durationMs =
       std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
         .count() -
@@ -228,6 +243,11 @@ class GcCollector {
   // wrote roundAcc_, so no synchronization is needed).
   uint64_t LastRoundFreedTotal() const { return roundAcc_.freedTotal; }
   uint64_t LastRoundVerdictAmbiguous() const { return roundAcc_.verdictAmbiguous; }
+  // Graced count of the MOST RECENT round: unmarked rc>0 objects kept on
+  // the two-round sweep grace. A nonzero count means the NEXT round re-exams
+  // them (true cycles get collected on the third unmarked round) - the
+  // convergence loop must not stop while a grace backlog is outstanding.
+  uint64_t LastRoundGracedCount() const { return roundAcc_.gracedCount; }
 
   // Reset every object's mark bit to false at the start of the mark phase so
   // objects marked=true by GcNew don't bypass tracing. Under registerMutex_:

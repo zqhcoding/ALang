@@ -1389,15 +1389,21 @@ void VM::MnEnterSafepointIfRequested() {
     if (sched_->gcExplicit_) {
       const uint64_t freedThisRound = gc.LastRoundFreedTotal();
       const bool progressed = freedThisRound > 0 || gc.HasQueuedCandidates() || gc.HasPendingDataReleases() ||
-                              gc.LastRoundVerdictAmbiguous() > 0;
+                              gc.LastRoundVerdictAmbiguous() > 0 || gc.LastRoundGracedCount() > 0;
       sched_->gcExplicitRounds_ += 1;
       const bool truncated = progressed && sched_->gcExplicitRounds_ >= CoroScheduler::kMaxExplicitCollectRounds;
-      gc.NoteExplicitCollectRoundDone(sched_->gcRequestedKind_, sched_->gcExplicitRounds_, freedThisRound, truncated);
+      if (truncated) {
+        gc.NoteExplicitCollectRoundDone(sched_->gcRequestedKind_, sched_->gcExplicitRounds_, freedThisRound, true);
+      }
       if (progressed && !truncated && !sched_->shutdown_) {
+        gc.NoteExplicitCollectRoundDone(sched_->gcRequestedKind_, sched_->gcExplicitRounds_, freedThisRound, false);
         sched_->gcRequested_ = true;
         sched_->gcBacklogPaced_ = false;
         sched_->gcPendingFlag_.store(true, std::memory_order_release);
       } else {
+        if (!truncated) {
+          gc.NoteExplicitCollectConverged(sched_->gcRequestedKind_, sched_->gcExplicitRounds_);
+        }
         sched_->gcExplicit_ = false;
         sched_->gcExplicitRounds_ = 0;
       }
