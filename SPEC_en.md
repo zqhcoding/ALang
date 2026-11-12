@@ -6726,7 +6726,7 @@ Both contexts share one underlying path (`CoroBlockWithCleanup` parks the caller
 | `dual-mode` | as the table above: cooperative blocking in the main coroutine / suspend-and-yield inside `co`, resuming on completion |
 | `sync` | executes synchronously to completion in any context without yielding or pumping the event loop (on the parallel runtime it blocks only its worker) |
 
-**Dual-mode function list**: `fs.readFile`/`readBytes`/`writeFile`/`copyFile`, `os.system`/`popen`/`popenBytes`/`sleep`, `socket.dnsResolve`/`tcpConnect`/`tcpRecv`/`udpRecvFrom`, `http.get`/`post`/`put`/`delete`/`patch`/`head`/`options` (streaming chunkCb included), `pty.read`/`readBytes`, `time.sleep`.
+**Dual-mode function list**: `fs.readFile`/`readBytes`/`writeFile`/`copyFile`, `os.system`/`popen`/`popenBytes`/`sleep`, `socket.dnsResolve`/`tcpConnect`/`tcpRecv`/`udpRecvFrom`, `http.get`/`post`/`put`/`delete`/`patch`/`head`/`options` (streaming chunkCb included), `pty.read`/`readBytes`/`wait`, `time.sleep`.
 
 **Example** — the same `http.get` in both forms:
 
@@ -7604,7 +7604,6 @@ Each interface's detailed spec follows this structure:
 | Limitation | Impact | Fix direction |
 |---|---|---|
 | `http.streamWrite`/`streamEnd` is a global single stream | only one SSE stream active at a time | per-request context |
-| `pty.wait()` is coroutine-unaware | calling it inside `co` blocks the event loop | `CoroBlock` + background thread |
 
 ### 16.2 The re Module (Regular Expressions)
 
@@ -13046,7 +13045,7 @@ try {
 | `pty:readBytes(timeoutMs)` | `(int=1000) -> bytes` | dual-mode (registered on all three platforms) |
 | `pty:poll()` | `() -> bool` | sync |
 | `pty:pid()` | `() -> int` | sync |
-| `pty:wait()` | `() -> int` | sync (a blocking call, coroutine-unaware) |
+| `pty:wait()` | `() -> int` | dual-mode |
 | `pty:kill()` | `() -> void` | sync |
 | `pty:close()` | `() -> void` | sync |
 | `pty:setSize(rows, cols)` | `(int, int) -> void` | sync |
@@ -13132,11 +13131,11 @@ try {
 - `pid`: always an `int` (the PID or `-1`)
 - `wait`: on POSIX a normal exit returns `WEXITSTATUS` (0-255); signal death returns `128 + signal`; Windows returns the process exit code; already reaped returns `-1`
 
-**Coroutine requirement**: synchronous functions (POSIX `kill`/`waitpid` block; Windows `WaitForSingleObject` blocks)
+**Coroutine requirement**: `poll`/`pid` are synchronous. `wait` is dual-mode: in the main coroutine (or a finalizer/embedder context) it blocks the calling thread like the other synchronous methods; inside a `co` it parks the calling coroutine and runs its drain-and-reap window on a background thread, so the event loop and other coroutines keep running. While parked the child may still be `kill`ed/`close`d — the reap picks the result up and the wait returns normally. A child that stays alive through the full drain window keeps a bounded hangup fallback on resume (normally milliseconds; at most 3s for a child that ignores the hangup).
 
 **Exceptions**: none (never throws)
 
-**Note**: `wait()` blocks and is coroutine-unaware; callers should `poll()` first to confirm the child exited before `wait()`, or call it from the main context.
+**Note**: `wait` is one-shot — the first call reaps the child, every later call returns `-1`. `poll()` can be used to check for exit before waiting.
 
 ##### `pty:kill()` / `pty:close()`
 

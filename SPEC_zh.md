@@ -6822,7 +6822,7 @@ z = recover()              # 无在途 panic → void
 | `双模式` | 如上表：主协程协作式阻塞 / `co` 中挂起让出，完成后恢复 |
 | `同步` | 任意上下文同步阻塞执行至完成，不让出、不泵动事件循环（并行运行时下仅阻塞所在 worker） |
 
-**双模式函数清单**：`fs.readFile`/`readBytes`/`writeFile`/`copyFile`、`os.system`/`popen`/`popenBytes`/`sleep`、`socket.dnsResolve`/`tcpConnect`/`tcpRecv`/`udpRecvFrom`、`http.get`/`post`/`put`/`delete`/`patch`/`head`/`options`（含流式 chunkCb）、`pty.read`/`readBytes`、`time.sleep`。
+**双模式函数清单**：`fs.readFile`/`readBytes`/`writeFile`/`copyFile`、`os.system`/`popen`/`popenBytes`/`sleep`、`socket.dnsResolve`/`tcpConnect`/`tcpRecv`/`udpRecvFrom`、`http.get`/`post`/`put`/`delete`/`patch`/`head`/`options`（含流式 chunkCb）、`pty.read`/`readBytes`/`wait`、`time.sleep`。
 
 **示例**——同一函数 `http.get` 的两种写法：
 
@@ -7766,7 +7766,6 @@ fs 模块中接收路径参数的函数（**除 `fs.realpath` 外**）自动应�
 | 限制 | 影响 | 修复方向 |
 |---|---|---|
 | `http.streamWrite`/`streamEnd` 全局单流 | 同一时刻仅一个 SSE 流活跃 | 改为 per-request 上下文 |
-| `pty.wait()` 不感知协程 | 在 `co` 中调用会阻塞事件循环 | 改为 `CoroBlock` + 后台线程 |
 
 ### 16.2 re 模块（正则表达式）
 
@@ -13233,7 +13232,7 @@ try {
 | `pty:readBytes(timeoutMs)` | `(int=1000) -> bytes` | 双模式（三平台均注册） |
 | `pty:poll()` | `() -> bool` | 同步 |
 | `pty:pid()` | `() -> int` | 同步 |
-| `pty:wait()` | `() -> int` | 同步（阻塞调用，不感知协程） |
+| `pty:wait()` | `() -> int` | 双模式 |
 | `pty:kill()` | `() -> void` | 同步 |
 | `pty:close()` | `() -> void` | 同步 |
 | `pty:setSize(rows, cols)` | `(int, int) -> void` | 同步 |
@@ -13319,11 +13318,11 @@ try {
 - `pid`：始终返 `int`（PID 或 `-1`）
 - `wait`：POSIX 正常退出返 `WEXITSTATUS`（0-255）；信号终止返 `128 + signal`；Windows 返进程退出码；已回收返 `-1`
 
-**协程要求**：同步函数（POSIX `kill`/`waitpid` 阻塞调用；Windows `WaitForSingleObject` 阻塞）
+**协程要求**：`poll`/`pid` 为同步函数。`wait` 为双模式：主协程（或 finalizer/embedder 上下文）中与其它同步方法一样阻塞调用线程；在 `co` 中泊车调用协程，把排空-回收窗口放到后台线程执行，期间事件循环与其他协程正常运行。泊车期间子进程仍可被 `kill`/`close`——回收会拿到结果，wait 正常返回。子进程熬过完整排空窗口时，恢复路径保留有限的挂断兜底（通常毫秒级；忽略挂断的僵死子进程至多 3 秒）。
 
 **异常**：无（不抛异常）
 
-**注意**：`wait()` 是阻塞调用，不感知协程；调用方应先 `poll()` 确认子进程退出后再 `wait()`，或在主上下文调用。
+**注意**：`wait` 一次性——首次调用回收子进程，后续调用返回 `-1`。可用 `poll()` 先探测退出状态再等待。
 
 ##### `pty:kill()` / `pty:close()`
 
