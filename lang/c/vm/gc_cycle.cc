@@ -214,13 +214,17 @@ GcCollector::CycleSlot &GcCollector::CycleSlotEmplace(GcHeader *h, bool *fresh) 
   return s;
 }
 
-void GcCollector::CycleRound() {
-  const int64_t roundStart = SteadyNowMsCycle();
+// Shared cycle-round plumbing (head): accounting reset + the deferred
+// data-child drain + trapped-page release + newborn prune. Both the automatic
+// round (candidate-buffer seeds) and the explicit round (root-mark seeds) run
+// this before their seed walk; the trial-deletion ALGORITHM itself lives in
+// RunTrialDeletion - this is only the round preamble. The prune is skipped in
+// the full mode (no newborn net: objects are born at rc==0), which matters
+// only for an explicit cycle collect under a full-mode process.
+void GcCollector::CycleRoundHead() {
   roundAcc_ = memdbg::GcRoundAccounting{};
   roundAcc_.kind = 0;
   roundAcc_.rootsMs = pendingRootsMs_.exchange(0, std::memory_order_relaxed);
-
-  // ---- 1. Deferred data-child pin releases + newborn prune ----
   const int64_t pruneStart = SteadyNowMsCycle();
   // Retired container buffers return to the slab here - the FULL-mode Collect
   // always drained this list, and the production round must too: without it
@@ -238,8 +242,25 @@ void GcCollector::CycleRound() {
   // runs grow slab pages without bound (fs_finalize: 53k pages for a 24-slot
   // live set). Same quiesced-heap contract as the drain above.
   slab_.ReleaseTrappedPages();
-  PruneNewborns();
+  if (Mode() != GcMode::kFull) {
+    PruneNewborns();
+  }
   roundAcc_.pruneMs = SteadyNowMsCycle() - pruneStart;
+}
+
+// Shared cycle-round plumbing (tail): total time, the crash-dump round ring
+// push, and the stats sample.
+void GcCollector::CycleRoundTail(int64_t roundStart) {
+  roundAcc_.totalMs = SteadyNowMsCycle() - roundStart;
+  memdbg::RecordGcRound(roundAcc_, 0, slab_.PageCount());
+  if (GcStatsOn()) {
+    EmitStatsTrace();
+  }
+}
+
+void GcCollector::CycleRound() {
+  const int64_t roundStart = SteadyNowMsCycle();
+  CycleRoundHead();
 
   // ---- 2. Candidate snapshot ----
   std::vector<CandidateEntry> snapshot;
@@ -267,11 +288,44 @@ void GcCollector::CycleRound() {
   // with the explicit collect's root-mark seed path.
   RunTrialDeletion(snapshot, epoch, roundStart);
 
-  roundAcc_.totalMs = SteadyNowMsCycle() - roundStart;
-  memdbg::RecordGcRound(roundAcc_, 0, slab_.PageCount());
-  if (GcStatsOn()) {
-    EmitStatsTrace();
+  CycleRoundTail(roundStart);
+}
+
+// The explicit collect's cycle round (gc.collect("cycle") in any process
+// mode): the same plumbing, but the seed set comes from a root-mark walk -
+// GcMarkRoots (which clears the marks itself, traces the interned pool and
+// drains the deferred mark stack) - and every UNMARKED heap object becomes a
+// trial seed. Newborn-pinned objects stay out (the newborn net's jurisdiction:
+// their C++ creator may hold them without a refcount edge, the prune keeps
+// them until teardown); candidate-pinned unmarked objects enter UNPINNED, so
+// their collector pin reads as external margin (alive-biased - the automatic
+// candidate rounds process them with their own pin accounting). The flat
+// cycle table is the independent visited storage - no header pollution.
+// Safety: an island whose members are all unmarked with all-internal rc is
+// reclaimed exactly like a candidate-driven island; anything the root census
+// names (C++ holders, the #268 family) keeps its external margin.
+void GcCollector::ExplicitCycleRound() {
+  const int64_t roundStart = SteadyNowMsCycle();
+  CycleRoundHead();
+  const int64_t rootsStart = SteadyNowMsCycle();
+  if (vm_ != nullptr) {
+    vm_->GcMarkRoots();
   }
+  roundAcc_.rootsMs = SteadyNowMsCycle() - rootsStart;
+  const uint64_t epoch = newbornEpoch_.load(std::memory_order_relaxed);
+  std::vector<CandidateEntry> snapshot;
+  ForEachHeapObject([&](GcHeader *h) {
+    if (h->marked.load(std::memory_order_relaxed)) {
+      return;  // reachable from the roots
+    }
+    if ((h->sweepGrace.load(std::memory_order_relaxed) & kBirthPinFlag) != 0) {
+      return;  // the newborn net keeps never-referenced temporaries
+    }
+    snapshot.push_back(CandidateEntry{h, epoch, 0, false});
+  });
+  // ---- Trial deletion over the unmarked set ----
+  RunTrialDeletion(snapshot, epoch, roundStart);
+  CycleRoundTail(roundStart);
 }
 
 // The trial-deletion core over one seed batch (see CycleRound): seed
@@ -443,8 +497,13 @@ void GcCollector::RunTrialDeletion(const std::vector<CandidateEntry> &snapshot, 
     if (cycleUsed_.size() >= kCycleVisitedBudgetPerRound) {
       // Defensive twin of the BFS-loop budget check: with the slice cap
       // below the budget this never fires, but the invariant must hold if
-      // the slice constant is ever raised past the budget.
-      deferred.push_back(entry);
+      // the slice constant is ever raised past the budget. Pinned seeds
+      // requeue (their pins and flags stay); unpinned seeds (the explicit
+      // collect's root-mark walk) simply drop - the next convergence round
+      // re-derives the unmarked set from the roots.
+      if (entry.pinned) {
+        deferred.push_back(entry);
+      }
       continue;
     }
     if (entry.epoch != epoch) {
@@ -462,19 +521,27 @@ void GcCollector::RunTrialDeletion(const std::vector<CandidateEntry> &snapshot, 
     // slot re-stamps 0x5A but carries a bumped generation. The generation
     // check closes the freed-then-reused ABA that the stamp alone cannot -
     // the free-site canary exists only in forensic builds, so a plain stamp
-    // check would accept a re-registered occupant.
+    // check would accept a re-registered occupant. Unpinned seeds (the
+    // root-mark walk) name objects walked off the live heap list moments
+    // ago at a quiesced barrier - the stamp check still guards, but the
+    // candidate generation and flag semantics do not apply to them.
     uint64_t probe = 0;
     if (!lang::vm::SafeReadQword(reinterpret_cast<uintptr_t>(h) + 8, &probe)) {
       continue;
     }
-    if (((probe >> 8) & 0xff) != kRegisteredStamp || ((probe >> 16) & 0xffff) != entry.gen) {
+    if (((probe >> 8) & 0xff) != kRegisteredStamp) {
       continue;
     }
-    if (((probe >> 32) & kCandidateFlag) == 0) {
-      // Flag clear on a live generation: an eager un-pin claimed the pin
-      // mid-flight (its unit was consumed by the claimer), or flag
-      // accounting drift - either way the entry is not ours to release.
-      continue;
+    if (entry.pinned) {
+      if (((probe >> 16) & 0xffff) != entry.gen) {
+        continue;
+      }
+      if (((probe >> 32) & kCandidateFlag) == 0) {
+        // Flag clear on a live generation: an eager un-pin claimed the pin
+        // mid-flight (its unit was consumed by the claimer), or flag
+        // accounting drift - either way the entry is not ours to release.
+        continue;
+      }
     }
     // A round-internal release (the newborn prune or the deferred
     // data-child drain, both running before the snapshot under the sweeping
@@ -491,16 +558,21 @@ void GcCollector::RunTrialDeletion(const std::vector<CandidateEntry> &snapshot, 
       continue;
     }
     CycleSlot *entrySlot = visit(h);
-    // The snapshot entry carries one collector pin (BufferCandidate): the
-    // liveness math must not count it as an external reference.
+    // The pinned seed carries one collector pin (BufferCandidate): the
+    // liveness math must not count it as an external reference. An unpinned
+    // seed (the root-mark walk) carries nothing - the rc snapshot is the
+    // real rc, there is no unit to release at the tail, and the island
+    // cross-check expects no +1.
     if (entrySlot != nullptr) {
-      if (!lastVisitFresh) {
-        ++roundAcc_.islandDupEntries;
+      if (entry.pinned) {
+        if (!lastVisitFresh) {
+          ++roundAcc_.islandDupEntries;
+        }
+        entrySlot->entryCount += 1;
+        entrySlot->rc -= 1;
+        processed.push_back(entry);
+        processedSet.insert(h);
       }
-      entrySlot->entryCount += 1;
-      entrySlot->rc -= 1;
-      processed.push_back(entry);
-      processedSet.insert(h);
     }
     // (A visit-skipped entry - interned - cannot happen: GcUnrefImpl never
     // buffers interned objects. Its pin would be released by the teardown's

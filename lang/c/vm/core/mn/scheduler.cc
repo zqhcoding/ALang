@@ -1334,15 +1334,19 @@ void VM::MnEnterSafepointIfRequested() {
       gc.DrainOnlyRound();
     } else if (kind == GcRoundKind::kCycle) {
       // Trial-deletion round over the candidate subgraph (gc_cycle.cc): RC
-      // stays the reclamation main path; this round only reclaims
-      // refcount-positive islands. The kind may be explicit
-      // (RequestExplicitCollect) in ANY process mode - the user's
-      // break-a-cycle tool. Collector-less builds never capture candidates
-      // and refuse explicit cycle collects at registration, so the body is
-      // unreachable there; the guard keeps the stripped symbol out of the
-      // link.
+      // stays the reclamation main path; an automatic round reclaims
+      // refcount-positive islands over the candidate buffer's slice, an
+      // EXPLICIT round (the user's break-a-cycle tool, any process mode)
+      // seeds from the root-mark walk's unmarked set instead. Collector-less
+      // builds never capture candidates and refuse explicit cycle collects
+      // at registration, so the bodies are unreachable there; the guard
+      // keeps the stripped symbols out of the link.
       if constexpr (kGcCollectorsBuilt) {
-        gc.CycleRound();
+        if (sched_->gcExplicit_) {
+          gc.ExplicitCycleRound();
+        } else {
+          gc.CycleRound();
+        }
       }
     } else if (kind == GcRoundKind::kFull) {
       // Forensic mark-sweep round (gc_full.cc): global-root marking + the

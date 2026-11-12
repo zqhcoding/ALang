@@ -500,15 +500,36 @@ class GcCollector {
   // The production cycle round: newborn prune + trial deletion over the
   // candidate buffer + island reclamation. Defined in gc_cycle.cc.
   void CycleRound();
+  // The explicit collect's cycle round: identical plumbing, but the seed set
+  // comes from a root-mark walk (GcMarkRoots + the unmarked set) instead of
+  // the candidate buffer, so gc.collect("cycle") works in every process mode
+  // as the user's break-a-cycle tool. Newborn-pinned objects stay in the
+  // newborn net's jurisdiction (kept until teardown - their C++ creator may
+  // hold them without a refcount edge); candidate-pinned unmarked objects
+  // enter the walk unpinned, so their collector pin reads as external margin
+  // (alive-biased - the automatic rounds process them later). The flat cycle
+  // table IS the independent visited storage - no header pollution. Defined
+  // in gc_cycle.cc.
+  void ExplicitCycleRound();
+  // Shared cycle-round plumbing (the trial-deletion ALGORITHM lives in
+  // RunTrialDeletion; these are only the round preamble and epilogue). Both
+  // CycleRound and ExplicitCycleRound bracket their seed walk with them.
+  void CycleRoundHead();
+  void CycleRoundTail(int64_t roundStart);
   // A buffered candidate: header + the registry epoch at buffer time (VM
   // teardown entries are discarded wholesale) + the slot's candidate
   // generation at buffer time (CandidateGenOf - freed-then-reused slot
   // identity at round time; see the eager-death floor). The trial-deletion
-  // seed type (RunTrialDeletion below).
+  // seed type (RunTrialDeletion below). `pinned` marks a BufferCandidate
+  // seed: the rc snapshot subtracts its pin unit and the round tail releases
+  // it. The explicit collect's root-mark seeds (unmarked objects, no
+  // collector pin) carry pinned=false - no unit to subtract or release, and
+  // the island cross-check expects no +1.
   struct CandidateEntry {
     GcHeader *h;
     uint64_t epoch;
     uint16_t gen;
+    bool pinned = true;
   };
   // The trial-deletion core over one seed batch: seed validation (identity,
   // generation, candidate flag), BFS closure, root-anchor census + liveness
