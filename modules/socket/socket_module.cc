@@ -11,6 +11,7 @@ static const char *const kSocketTcpListenArgNames[] = {"host", "port", "manual"}
 static const char *const kSocketTcpAcceptArgNames[] = {"listener", "timeout"};
 static const char *const kSocketTcpConnectArgNames[] = {"host", "port", "timeout"};
 static const char *const kSocketTcpRecvArgNames[] = {"conn", "timeout"};
+static const char *const kSocketTcpRecvBytesArgNames[] = {"conn", "maxBytes", "timeout"};
 static const char *const kSocketUdpRecvFromArgNames[] = {"handle", "timeout"};
 
 AL_API int LangModuleInit(LangModuleApi *api) {
@@ -29,6 +30,7 @@ AL_API int LangModuleInit(LangModuleApi *api) {
   api->RegisterFunctionN(api, "tcpConnect", (LangNativeFunc)SocketTcpConnect, 3, kSocketTcpConnectArgNames);
   api->RegisterFunction(api, "tcpSend", (LangNativeFunc)SocketTcpSend, 2);
   api->RegisterFunctionN(api, "tcpRecv", (LangNativeFunc)SocketTcpRecv, 2, kSocketTcpRecvArgNames);
+  api->RegisterFunctionN(api, "tcpRecvBytes", (LangNativeFunc)SocketTcpRecvBytes, 3, kSocketTcpRecvBytesArgNames);
   api->RegisterFunction(api, "tcpClose", (LangNativeFunc)SocketTcpClose, 1);
   api->RegisterFunction(api, "udpBind", (LangNativeFunc)SocketUdpBind, 2);
   api->RegisterFunction(api, "udpSendTo", (LangNativeFunc)SocketUdpSendto, 4);

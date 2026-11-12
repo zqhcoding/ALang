@@ -7985,7 +7985,7 @@ m = r.search("USER@EXAMPLE")
 
 ### 16.3 The socket Module (TCP/UDP/DNS)
 
-The `socket` module provides cross-platform coroutine-asynchronous I/O (Linux/macOS/Windows) built on `lang::EventLoop` (epoll/kqueue/WSAPoll). All blocking I/O is non-blocking via `WatchFd`/`CoroBlock`. The client functions (`dnsResolve`/`tcpConnect`/`tcpRecv`/`tcpAccept`/`udpRecvFrom`) are **dual-mode**: called from the main coroutine (top-level code) they block cooperatively to completion (or throw on timeout); inside `co` they suspend the coroutine and resume automatically on completion. `tcpListen`/`tcpSend`/`tcpClose`/`udpBind`/`udpSendTo`/`udpClose` are synchronous, callable from any context.
+The `socket` module provides cross-platform coroutine-asynchronous I/O (Linux/macOS/Windows) built on `lang::EventLoop` (epoll/kqueue/WSAPoll). All blocking I/O is non-blocking via `WatchFd`/`CoroBlock`. The client functions (`dnsResolve`/`tcpConnect`/`tcpRecv`/`tcpRecvBytes`/`tcpAccept`/`udpRecvFrom`) are **dual-mode**: called from the main coroutine (top-level code) they block cooperatively to completion (or throw on timeout); inside `co` they suspend the coroutine and resume automatically on completion. `tcpListen`/`tcpSend`/`tcpClose`/`udpBind`/`udpSendTo`/`udpClose` are synchronous, callable from any context.
 
 **Import:**
 ```al
@@ -8000,8 +8000,9 @@ import socket
 | `socket.tcpListen(host, port[, manual])` | `(str, int[, bool]) -> obj` | sync | creates a TCP listening socket (non-blocking, registered with the event loop), returning the listener handle object; `manual=true` disables the built-in echo, connections wait for `tcpAccept` |
 | `socket.tcpAccept(listener[, timeout])` | `(obj[, num]) -> obj` | dual-mode | accepts one connection from a `manual=true` listener handle (optional timeout), returning a connection object (isomorphic to `tcpConnect`'s); connections that arrived earlier are returned immediately from the pending queue |
 | `socket.tcpConnect(host, port[, timeout])` | `(str, int[, num]) -> obj` | dual-mode | establishes a TCP connection (optional timeout), returning a connection object for subsequent I/O |
-| `socket.tcpSend(conn, data)` | `(obj, str) -> int` | sync | sends data over the connection, returning the bytes actually sent (partial sends/full buffers return the real value or 0, no throw) |
+| `socket.tcpSend(conn, data)` | `(obj, str|bytes) -> int` | sync | sends data over the connection, returning the bytes actually sent (partial sends/full buffers return the real value or 0, no throw); bytes payloads send by length (NUL bytes included) |
 | `socket.tcpRecv(conn[, timeout])` | `(obj[, num]) -> str` | dual-mode | receives from the connection (a partial read of at most 4096 bytes); a peer close returns `""` |
+| `socket.tcpRecvBytes(conn[, maxBytes][, timeout])` | `(obj[, int][, num]) -> bytes` | dual-mode | byte-faithful receive (partial read, at most maxBytes per call, default 4096, cap 1MB); the peer closing returns empty bytes |
 | `socket.tcpClose(conn)` | `(obj) -> void` | sync | closes the connection and frees resources; re-closing a closed connection is an idempotent no-op |
 | `socket.udpBind(host, port)` | `(str, int) -> obj` | sync | creates and binds a UDP socket, returning the socket handle object |
 | `socket.udpSendTo(handle, data, host, port)` | `(obj, str, str, int) -> int` | sync | sends a UDP datagram to the given address, returning the bytes actually sent |
@@ -8249,14 +8250,14 @@ function SafeConnect(host, port) {
 
 ##### `socket.tcpSend(conn, data)`
 
-**Signature**: `(conn: obj, data: str) -> int`
+**Signature**: `(conn: obj, data: str|bytes) -> int`
 
 **Parameters**:
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
-| `conn` | obj | yes | the connection object from `tcpConnect` |
-| `data` | str | yes | the data to send |
+| `conn` | obj | yes | the connection object from `tcpConnect`/`tcpAccept` |
+| `data` | str\|bytes | yes | the data to send; `str` sends by C-string length, `bytes` sends by length (raw bytes incl. `\0` go out intact) |
 
 **Return value**: `int` — the bytes actually sent
 
@@ -8271,7 +8272,8 @@ function SafeConnect(host, port) {
 | `OSError` | other send errors (with `.errno`) |
 
 **Edge cases**:
-- The empty string: returns `0`
+- Empty data (empty string or empty bytes): returns `0`
+- `bytes` data sends by length — `\0` bytes are not truncated (pairs with `tcpRecvBytes` for binary protocols)
 - Partial send: returns the bytes actually sent (no throw; the caller retries the rest)
 - Non-blocking send with a full buffer: returns `0` (0 bytes sent this time; the caller retries)
 - Type errors throw `TypeError`
@@ -8319,6 +8321,64 @@ function RecvAll(conn) {
   }
   return result
 }
+```
+
+##### `socket.tcpRecvBytes(conn[, maxBytes][, timeout])`
+
+**Signature**: `(conn: obj, maxBytes: int = 4096, timeout: num = void) -> bytes`
+
+**Parameters**:
+
+| Parameter | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `conn` | obj | yes | — | the connection object (from `tcpConnect`/`tcpAccept`) |
+| `maxBytes` | int | no | `4096` | per-call read cap (1 ≤ maxBytes ≤ 1048576); larger transfers loop over calls |
+| `timeout` | num | no | `void` (wait indefinitely) | receive timeout in seconds |
+
+**Return value**: `bytes`
+- Data arrived: the received byte sequence (a **partial read** — whatever is currently available, at most `maxBytes`; callers loop)
+- Peer closed normally: empty bytes (`len == 0`)
+- Called after `tcpClose`: returns `void` (idempotent, no error; empty bytes only signals a peer close)
+
+**Coroutine requirement**: dual-mode. Called from the main coroutine (top-level code) it blocks cooperatively to completion (or throws on timeout); inside `co` it suspends the coroutine and resumes automatically, with the remaining coroutines scheduled normally
+
+**Exceptions**:
+
+| Exception | Trigger | Attribute |
+|---|---|---|
+| `TypeError` | argument type mismatch; `maxBytes` out of range (outside [1, 1048576]) | — |
+| `TimeoutError` | `timeout` set and elapsed | `.timeoutSec` |
+| `ConnectionResetError` | the connection was reset by the peer | — |
+| `OSError` | other receive errors | — |
+
+**Behavior**:
+- **Byte fidelity**: the payload is delivered as raw bytes (the `bytes` type) — `\0` and non-UTF-8 bytes are untouched, so binary protocols (length fields, mask keys) parse directly
+- One call reads **whatever is currently available** (POSIX `recv` semantics); it does not wait to fill `maxBytes`
+- Paired with `socket.tcpSend(c, bytes)`, `\0` bytes survive the round trip intact
+
+**Examples**:
+```al
+import socket
+
+srv = socket.tcpListen("127.0.0.1", 9000, manual=true)
+conn = socket.tcpAccept(srv, 10)
+
+# a binary frame header (length field containing \0 bytes) reads as raw bytes
+header = socket.tcpRecvBytes(conn, 8, 5)
+payloadLen = header[0]          # a bytes index returns int (0-255)
+
+# large transfers loop (per-call cap 1MB)
+total = b""
+while true {
+  chunk = socket.tcpRecvBytes(conn, 1048576, 5)
+  if chunk.len == 0 {
+    break
+  }
+  total = total + chunk
+}
+
+socket.tcpClose(conn)
+socket.udpClose(srv)
 ```
 
 ##### `socket.tcpClose(conn)`

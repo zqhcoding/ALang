@@ -8147,7 +8147,7 @@ m = r.search("USER@EXAMPLE")
 
 ### 16.3 socket 模块（TCP/UDP/DNS）
 
-`socket` 模块提供跨平台的协程异步 I/O 功能（Linux/macOS/Windows），底层使用 `lang::EventLoop`（epoll/kqueue/WSAPoll）。所有阻塞型 I/O 操作通过 `WatchFd`/`CoroBlock` 机制实现非阻塞。客户端函数（`dnsResolve`/`tcpConnect`/`tcpRecv`/`tcpAccept`/`udpRecvFrom`）为**双模式**：主协程（顶层代码）直接调用时协作式阻塞至完成（或超时抛错），`co` 中调用时挂起该协程、完成后自动恢复；`tcpListen`/`tcpSend`/`tcpClose`/`udpBind`/`udpSendTo`/`udpClose` 为同步函数，可在任意上下文调用。
+`socket` 模块提供跨平台的协程异步 I/O 功能（Linux/macOS/Windows），底层使用 `lang::EventLoop`（epoll/kqueue/WSAPoll）。所有阻塞型 I/O 操作通过 `WatchFd`/`CoroBlock` 机制实现非阻塞。客户端函数（`dnsResolve`/`tcpConnect`/`tcpRecv`/`tcpRecvBytes`/`tcpAccept`/`udpRecvFrom`）为**双模式**：主协程（顶层代码）直接调用时协作式阻塞至完成（或超时抛错），`co` 中调用时挂起该协程、完成后自动恢复；`tcpListen`/`tcpSend`/`tcpClose`/`udpBind`/`udpSendTo`/`udpClose` 为同步函数，可在任意上下文调用。
 
 **导入方式：**
 ```al
@@ -8162,8 +8162,9 @@ import socket
 | `socket.tcpListen(host, port[, manual])` | `(str, int[, bool]) -> obj` | 同步 | 创建 TCP 监听套接字（非阻塞，注册事件循环），返监听句柄对象；`manual=true` 关闭内置回显，连接等待 `tcpAccept` |
 | `socket.tcpAccept(listener[, timeout])` | `(obj[, num]) -> obj` | 双模式 | 从 `manual=true` 监听句柄接受一个连接（可设超时），返连接对象（与 `tcpConnect` 返回值同构）；对端连接先到时从待接队列立即取回 |
 | `socket.tcpConnect(host, port[, timeout])` | `(str, int[, num]) -> obj` | 双模式 | 建立 TCP 连接（可设超时），返连接对象供后续收发使用 |
-| `socket.tcpSend(conn, data)` | `(obj, str) -> int` | 同步 | 通过连接发送数据，返实际发送字节数（部分发送/缓冲满返实际值或 0，不抛错） |
+| `socket.tcpSend(conn, data)` | `(obj, str|bytes) -> int` | 同步 | 通过连接发送数据，返实际发送字节数（部分发送/缓冲满返实际值或 0，不抛错）；bytes 按长度发送（含 NUL） |
 | `socket.tcpRecv(conn[, timeout])` | `(obj[, num]) -> str` | 双模式 | 从连接接收数据（单次最多 4096 字节的部分读）；对端关闭返 `""` |
+| `socket.tcpRecvBytes(conn[, maxBytes][, timeout])` | `(obj[, int][, num]) -> bytes` | 双模式 | 字节保真接收（单次最多 maxBytes 字节，默认 4096，上限 1MB）；对端关闭返空 bytes |
 | `socket.tcpClose(conn)` | `(obj) -> void` | 同步 | 关闭连接并释放资源；对已关闭连接重复关闭为幂等空操作 |
 | `socket.udpBind(host, port)` | `(str, int) -> obj` | 同步 | 创建并绑定 UDP 套接字，返套接字句柄对象 |
 | `socket.udpSendTo(handle, data, host, port)` | `(obj, str, str, int) -> int` | 同步 | 向指定地址发送 UDP 数据报，返实际发送字节数 |
@@ -8411,14 +8412,14 @@ function SafeConnect(host, port) {
 
 ##### `socket.tcpSend(conn, data)`
 
-**签名**：`(conn: obj, data: str) -> int`
+**签名**：`(conn: obj, data: str|bytes) -> int`
 
 **参数**：
 
 | 参数 | 类型 | 必填 | 说明 |
 |---|---|---|---|
-| `conn` | obj | 是 | `tcpConnect` 返回的连接对象 |
-| `data` | str | 是 | 待发送数据 |
+| `conn` | obj | 是 | `tcpConnect`/`tcpAccept` 返回的连接对象 |
+| `data` | str\|bytes | 是 | 待发送数据；`str` 按 C 字符串长度发送，`bytes` 按长度发送（原始字节含 `\0` 完整上送） |
 
 **返回值**：`int` — 实际发送字节数
 
@@ -8433,7 +8434,8 @@ function SafeConnect(host, port) {
 | `OSError` | 其他发送错误（附 `.errno`） |
 
 **边界情形**：
-- 空字符串：返 `0`
+- 空数据（空字符串或空 bytes）：返 `0`
+- `bytes` 数据按长度发送，`\0` 字节不截断（与 `tcpRecvBytes` 配对实现二进制协议）
 - 部分发送：返实际字节数（不抛异常，调用方需重试剩余部分）
 - 非阻塞发送缓冲已满：返 `0`（本次发送 0 字节，调用方重试）
 - 类型错误抛 `TypeError`
@@ -8481,6 +8483,64 @@ function RecvAll(conn) {
   }
   return result
 }
+```
+
+##### `socket.tcpRecvBytes(conn[, maxBytes][, timeout])`
+
+**签名**：`(conn: obj, maxBytes: int = 4096, timeout: num = void) -> bytes`
+
+**参数**：
+
+| 参数 | 类型 | 必填 | 默认值 | 说明 |
+|---|---|---|---|---|
+| `conn` | obj | 是 | — | 连接对象（`tcpConnect`/`tcpAccept` 返回） |
+| `maxBytes` | int | 否 | `4096` | 单次读取上限（1 ≤ maxBytes ≤ 1048576）；更大传输需循环调用 |
+| `timeout` | num | 否 | `void`（无限等待） | 接收超时秒数 |
+
+**返回值**：`bytes`
+- 数据到达：返回接收到的字节序列（**部分读**，取当前已到达字节，最多 `maxBytes`；调用方循环）
+- 对端正常关闭：返空 bytes（`len == 0`）
+- 已 `tcpClose` 后再调用：返 `void`（幂等，不报错；空 bytes 仅表示对端关闭）
+
+**协程要求**：双模式。主协程（顶层代码）直接调用时协作式阻塞至完成（或超时抛出）；`co` 中调用时挂起该协程、完成后自动恢复，期间其余协程照常调度
+
+**异常**：
+
+| 异常 | 触发条件 | 附加字段 |
+|---|---|---|
+| `TypeError` | 参数类型不匹配；`maxBytes` 越界（[1, 1048576] 之外） | — |
+| `TimeoutError` | `timeout` 设置且超时 | `.timeoutSec` |
+| `ConnectionResetError` | 连接被对端重置 | — |
+| `OSError` | 其他接收错误 | — |
+
+**行为**：
+- **字节保真**：载荷按原始字节交付（bytes 类型），`\0` 与非 UTF-8 字节均不改动——二进制协议（如带长度字段的帧、掩码键）可直接解析
+- 单次调用读取**当前已到达**的字节（POSIX `recv` 语义），不等待凑满 `maxBytes`
+- 与 `socket.tcpSend(c, bytes)` 配对使用时，`\0` 字节全程保真往返
+
+**用例**：
+```al
+import socket
+
+srv = socket.tcpListen("127.0.0.1", 9000, manual=true)
+conn = socket.tcpAccept(srv, 10)
+
+# 二进制帧头（长度字段含 \0 字节）按原始字节读取
+header = socket.tcpRecvBytes(conn, 8, 5)
+payloadLen = header[0]          # bytes 下标返回 int（0-255）
+
+# 大传输循环（单次上限 1MB）
+total = b""
+while true {
+  chunk = socket.tcpRecvBytes(conn, 1048576, 5)
+  if chunk.len == 0 {
+    break
+  }
+  total = total + chunk
+}
+
+socket.tcpClose(conn)
+socket.udpClose(srv)
 ```
 
 ##### `socket.tcpClose(conn)`

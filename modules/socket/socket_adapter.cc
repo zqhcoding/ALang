@@ -273,6 +273,10 @@ static const int kSockErrClosed = EBADF;
 // closed (rejected); the kernel backlog holds the excess meanwhile.
 static const int kManualPendingCap = 16;
 
+// Per-call read cap for tcpRecvBytes: larger transfers loop over calls.
+// Keeps a typo'd maxBytes from turning into one huge allocation.
+static const int kRecvBytesMaxCap = 1 << 20;
+
 // Throw the typed connect/read error recorded on a coroutine-resumed ctx.
 // Chooses the exception subclass from the platform socket errno and attaches
 // the .peerHost/.peerPort (ConnectionError) or .timeoutSec (TimeoutError)
@@ -613,11 +617,16 @@ static void OnTcpReadEvent(void *ctxVoid, int fd, uint32_t events) {
     return;
   }
 
-  char buf[4096];
-  int n = (int)SOCK_READ(fd, buf, sizeof(buf));
-  if (n > 0) {
-    char *data = (char *)malloc((size_t)n + 1);
-    if (data == nullptr) {
+  // op==5 (tcpRecvBytes) reads up to the caller's byte cap in one event;
+  // the string recv reads its fixed 4096 chunk. Stack buffer for the common
+  // small read, heap for a larger cap.
+  int readCap = (ctx->op == 5) ? ctx->recvMax : 4096;
+  char stackBuf[4096];
+  char *heapBuf = nullptr;
+  char *readBuf = stackBuf;
+  if (readCap > (int)sizeof(stackBuf)) {
+    heapBuf = (char *)malloc((size_t)readCap);
+    if (heapBuf == nullptr) {
       if (ctx->resultStr != nullptr) {
         free((void *)ctx->resultStr);
         ctx->resultStr = nullptr;
@@ -629,8 +638,31 @@ static void OnTcpReadEvent(void *ctxVoid, int fd, uint32_t events) {
       api->StopEventLoop(api->GetEventLoop());
       return;
     }
-    memcpy(data, buf, (size_t)n);
+    readBuf = heapBuf;
+  }
+  int n = (int)SOCK_READ(fd, readBuf, readCap);
+  if (n > 0) {
+    char *data = (char *)malloc((size_t)n + 1);
+    if (data == nullptr) {
+      if (heapBuf != nullptr) {
+        free(heapBuf);
+      }
+      if (ctx->resultStr != nullptr) {
+        free((void *)ctx->resultStr);
+        ctx->resultStr = nullptr;
+      }
+      ctx->firstErrcode = ENOMEM;
+      ctx->handle = nullptr;
+      CancelSocketTimer(api, ctx);
+      api->CoroUnblock(api, langCoro, ctx);
+      api->StopEventLoop(api->GetEventLoop());
+      return;
+    }
+    memcpy(data, readBuf, (size_t)n);
     data[n] = '\0';
+    if (heapBuf != nullptr) {
+      free(heapBuf);
+    }
 
     if (ctx->resultStr != nullptr) {
       free((void *)ctx->resultStr);
@@ -643,7 +675,10 @@ static void OnTcpReadEvent(void *ctxVoid, int fd, uint32_t events) {
     api->CoroUnblock(api, langCoro, ctx);
     api->StopEventLoop(api->GetEventLoop());
   } else if (n == 0) {
-    // Connection closed by peer — return empty string to signal EOF
+    // Connection closed by peer: return an empty result to signal EOF
+    if (heapBuf != nullptr) {
+      free(heapBuf);
+    }
     if (ctx->resultStr != nullptr) {
       free((void *)ctx->resultStr);
     }
@@ -661,15 +696,25 @@ static void OnTcpReadEvent(void *ctxVoid, int fd, uint32_t events) {
 #ifdef _WIN32
     int err = WSAGetLastError();
     if (err == WSAEWOULDBLOCK) {
+      if (heapBuf != nullptr) {
+        free(heapBuf);
+      }
       return;  // Keep watching
     }
     ctx->firstErrcode = err;
 #else
-    if (errno == EAGAIN || errno == EINTR) {
+    int err = errno;
+    if (err == EAGAIN || err == EINTR) {
+      if (heapBuf != nullptr) {
+        free(heapBuf);
+      }
       return;  // Keep watching
     }
-    ctx->firstErrcode = errno;
+    ctx->firstErrcode = err;
 #endif
+    if (heapBuf != nullptr) {
+      free(heapBuf);
+    }
     ctx->handle = nullptr;
     CancelSocketTimer(api, ctx);
     api->UnwatchFd(api->GetEventLoop(), fd);
@@ -738,8 +783,9 @@ static void OnTcpConnectReady(void *ctxVoid, int fd, int err) {
 // ========== TCP Send ==========
 
 LangSlot SocketTcpSend(LangModuleApi *api, LangSlot *args, int argc) {
-  if (argc < 2 || args[0].type != LANG_SLOT_OBJECT || args[1].type != LANG_SLOT_STRING) {
-    api->ThrowTypedError(api, "TypeError", "tcpSend requires (conn: obj, data: str)");
+  if (argc < 2 || args[0].type != LANG_SLOT_OBJECT ||
+      (args[1].type != LANG_SLOT_STRING && args[1].type != LANG_SLOT_BYTES)) {
+    api->ThrowTypedError(api, "TypeError", "tcpSend requires (conn: obj, data: str|bytes)");
     return api->MakeVoid();
   }
 
@@ -763,13 +809,24 @@ LangSlot SocketTcpSend(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeVoid();
   }
 
-  int len = (int)strlen(args[1].value.strVal);
+  // str sends follow C-string length; bytes sends are length-aware (raw
+  // payloads with NUL bytes survive the round trip).
+  const char *data = nullptr;
+  int len = 0;
+  if (args[1].type == LANG_SLOT_BYTES) {
+    const auto *buf = static_cast<const LangBytesBuffer *>(args[1].value.ptrVal);
+    data = buf->data;
+    len = (int)buf->len;
+  } else {
+    data = args[1].value.strVal;
+    len = (int)strlen(data);
+  }
   if (len == 0) {
     return api->MakeInt(0);
   }
 
   int fd = static_cast<int>(reinterpret_cast<intptr_t>(ctx->handle));
-  int sent = SocketTcpWrite(fd, args[1].value.strVal, len);
+  int sent = SocketTcpWrite(fd, data, len);
   if (sent < 0) {
 #ifdef _WIN32
     int err = WSAGetLastError();
@@ -965,6 +1022,156 @@ LangSlot SocketTcpRecv(LangModuleApi *api, LangSlot *args, int argc) {
     // scan's registry lock orders the marker write before this check, so
     // observing it here is authoritative: self-wake instead of parking on
     // the torn-down fd with no wake source left.
+    api->CoroUnblock(api, api->heapFrame, ctx);
+  }
+  return api->MakeVoid();
+}
+
+// ========== TCP RecvBytes ==========
+
+// Byte-faithful recv: mirrors tcpRecv's park/resume/close semantics but
+// stages the raw byte count and hands the payload to the VM as a bytes
+// object; binary payloads with NUL bytes (e.g. wire framing) survive.
+// One call reads up to maxBytes of whatever is currently available (POSIX
+// recv semantics); callers loop for larger transfers.
+LangSlot SocketTcpRecvBytes(LangModuleApi *api, LangSlot *args, int argc) {
+  SocketContext *ctx = static_cast<SocketContext *>(api->resumeContext);
+  if (ctx != nullptr) {
+    // Resume from CoroBlock: timed out, read a result, or woken by a
+    // concurrent close (same outcome-copy discipline as tcpRecv).
+    CancelSocketTimer(api, ctx);
+    const int soErr = ctx->firstErrcode;
+    const int resultStatus = ctx->resultStatus;
+    const double secs = ctx->timeoutSec;
+    const char *resultStr = ctx->resultStr;
+    const int resultLen = ctx->resultInt;
+    ctx->firstErrcode = 0;
+    ctx->resultStatus = 0;
+    ctx->resultStr = nullptr;
+    ctx->langCoro = nullptr;
+    SocketContextRelease(ctx);  // park reference
+    if (soErr != 0 && resultStatus == 0) {
+      if (resultStr != nullptr) {
+        free((void *)resultStr);
+      }
+#ifdef _WIN32
+      if (soErr == WSAETIMEDOUT) {
+#else
+      if (soErr == ETIMEDOUT) {
+#endif
+        const char *names[] = {"timeoutSec"};
+        LangSlot tVal = api->MakeFloat(secs);
+        api->ThrowTypedErrorEx(api, "TimeoutError", "tcpRecvBytes timed out", names, &tVal, 1);
+        return api->MakeVoid();
+      }
+      if (soErr == kSockErrClosed) {
+        api->ThrowTypedError(api, "ConnectionError", "connection was closed while receiving");
+        return api->MakeVoid();
+      }
+#ifdef _WIN32
+      if (soErr == WSAECONNRESET) {
+#else
+      if (soErr == ECONNRESET) {
+#endif
+        api->ThrowTypedError(api, "ConnectionResetError", "connection reset by peer");
+        return api->MakeVoid();
+      }
+      api->ThrowTypedError(api, "ConnectionError", "failed to receive data");
+      return api->MakeVoid();
+    }
+    if (resultStr != nullptr) {
+      LangSlot result = api->MakeBytes(api, resultStr, (size_t)(resultLen > 0 ? resultLen : 0));
+      free((void *)resultStr);
+      return result;
+    }
+    return api->MakeVoid();
+  }
+
+  if (argc < 1 || args[0].type != LANG_SLOT_OBJECT) {
+    api->ThrowTypedError(api, "TypeError", "tcpRecvBytes requires (conn: obj[, maxBytes: int][, timeout: num])");
+    return api->MakeVoid();
+  }
+
+  LangSlot ctxSlot = api->GetAttr(api, args[0].value.objVal, kCtxKey);
+  if (ctxSlot.type != LANG_SLOT_PTR) {
+    // Already closed (a previous tcpClose cleared __ctx__): idempotent
+    // no-op per SPEC sec.12.3.2 (same as tcpRecv).
+    return api->MakeVoid();
+  }
+
+  ctx = static_cast<SocketContext *>(ctxSlot.value.ptrVal);
+  if (ctx == nullptr || ctx->handle == nullptr) {
+    return api->MakeBytes(api, "", 0);
+  }
+
+  int maxBytes = 4096;
+  if (argc >= 2 && args[1].type != LANG_SLOT_VOID) {
+    if (args[1].type != LANG_SLOT_INT) {
+      api->ThrowTypedError(api, "TypeError", "tcpRecvBytes maxBytes must be an int");
+      return api->MakeVoid();
+    }
+    if (args[1].value.intVal < 1 || args[1].value.intVal > kRecvBytesMaxCap) {
+      char msg[96];
+      snprintf(msg, sizeof(msg), "tcpRecvBytes maxBytes must be within [1, %d]", kRecvBytesMaxCap);
+      api->ThrowTypedError(api, "TypeError", msg);
+      return api->MakeVoid();
+    }
+    maxBytes = (int)args[1].value.intVal;
+  }
+
+  double timeoutSec = 0.0;
+  if (argc >= 3 && args[2].type != LANG_SLOT_VOID) {
+    if (args[2].type != LANG_SLOT_INT && args[2].type != LANG_SLOT_FLOAT) {
+      api->ThrowTypedError(api, "TypeError", "tcpRecvBytes timeout must be a number");
+      return api->MakeVoid();
+    }
+    timeoutSec = args[2].type == LANG_SLOT_FLOAT ? args[2].value.floatVal : static_cast<double>(args[2].value.intVal);
+  }
+
+  ctx->langCoro = api->heapFrame;
+  ctx->langApi = api;
+  if (ctx->resultStr != nullptr) {
+    free((void *)ctx->resultStr);
+  }
+  ctx->resultStr = nullptr;
+  ctx->resultInt = 0;
+  ctx->resultStatus = 0;
+  ctx->firstErrcode = 0;
+  ctx->cancelled = 0;
+  ctx->timeoutSec = timeoutSec;
+  ctx->recvMax = maxBytes;
+  ctx->op = 5;
+  ctx->timerHandle = nullptr;
+
+  // Park reference: same two-reference contract as tcpRecv.
+  SocketContextRetain(ctx);
+
+  if (ctx->handle != nullptr) {
+    int fd = static_cast<int>(reinterpret_cast<intptr_t>(ctx->handle));
+    api->WatchFd(api->GetEventLoop(), fd, LANG_EVENT_READ, OnTcpReadEvent, ctx);
+  }
+
+  if (timeoutSec > 0.0) {
+    uint32_t delayMs = static_cast<uint32_t>(timeoutSec * 1000.0);
+    if (delayMs < 1) {
+      delayMs = 1;
+    }
+    ctx->timerHandle = api->AddEventLoopTimer(api->GetEventLoop(), delayMs, OnSocketTimeout, ctx);
+  }
+
+  // Same park contract as tcpRecv (see there).
+  int blocked;
+  try {
+    blocked = api->CoroBlockWithCleanup2(api, ctx, SocketRecvParkCleanup, SocketRecvParkCleanup);
+  } catch (...) {
+    SocketContextRelease(ctx);
+    throw;
+  }
+  if (blocked != 0) {
+    SocketContextRelease(ctx);
+    return api->MakeVoid();
+  }
+  if (ctx->cancelled) {
     api->CoroUnblock(api, api->heapFrame, ctx);
   }
   return api->MakeVoid();

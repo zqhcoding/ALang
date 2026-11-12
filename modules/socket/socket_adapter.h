@@ -11,6 +11,7 @@ LangSlot SocketTcpAccept(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot SocketTcpConnect(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot SocketTcpSend(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot SocketTcpRecv(LangModuleApi *api, LangSlot *args, int argc);
+LangSlot SocketTcpRecvBytes(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot SocketTcpClose(LangModuleApi *api, LangSlot *args, int argc);
 
 LangSlot SocketUdpBind(LangModuleApi *api, LangSlot *args, int argc);

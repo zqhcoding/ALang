@@ -33,6 +33,7 @@ typedef struct SocketContext {
   int manualAccept;    // 0 = built-in echo listener, 1 = manual accept
   int pendingFds[16];  // accepted fds queued for the next tcpAccept
   int pendingCount;
+  int recvMax;  // tcpRecvBytes per-call read cap (bytes)
 
   // Refcount: 1 = the owner side (coro resume / close / finalize paths). Each
   // still-queued posted completion callback (the async TCP connect handoff)
