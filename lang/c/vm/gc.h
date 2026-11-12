@@ -30,6 +30,7 @@
 // layering seams, not standalone entry points.
 
 #include "vm/gc_types.h"
+#include "vm/gc_hooks.h"
 #include "vm/gc_rc.h"
 #include "vm/gc_slab.h"
 #include "vm/gc_collector.h"

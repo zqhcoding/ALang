@@ -63,6 +63,135 @@ inline void GcUnref(GcHeader *h);
 // decrement, and must not manufacture candidates.
 inline void GcUnrefNoCandidate(GcHeader *h);
 
+// Collector-mode hook seams beside their only consumer (GcUnrefImpl): the
+// candidate capture, the round-active destroy claim set/clear pair, and the
+// candidate-pin floor claim. Each body is the former inline block, moved
+// verbatim; GcUnrefImpl calls them at the same points, so codegen is
+// unchanged. The newborn-net seam (RC-side, needed before the collector
+// definition) lives in gc_hooks.h.
+
+// Round-active destroy claim: while a barrier GC round runs (mark + sweep,
+// BeginSweep..EndSweep), the round's walks traverse the all-objects list
+// raw and its toFree passes clear/free victims. A destroy racing the walk
+// unlinks a node the walk may be holding. Flag the header BEFORE the
+// owning fetch_sub so the walk (which acquires rc) sees the claim and
+// leaves the object to EndSweep; the destroy itself defers into the
+// EndSweep drain below.
+inline bool GcHookDestroyClaimSet(GcHeader *h, GcCollector &gc) {
+  bool destroyClaimSet = false;
+  if (gc.SweepInProgress()) {
+    h->sweepGrace.fetch_or(kDestroyDeferredFlag, std::memory_order_relaxed);
+    destroyClaimSet = true;
+  }
+  return destroyClaimSet;
+}
+
+// Candidate capture moved BEFORE the decrement: the shape screen, the flag
+// RMW, the collector pin and the enqueue all touch the header while THIS
+// unref still holds its reference, so a concurrent last-reference release
+// can run neither the destroy cascade nor the slab free under them (the
+// worker-frame teardown x module-mirror race read CanBeCycleMember and
+// fetch_add'ed the flag on freed memory when the capture ran after the
+// sub). The pre-read is informational only - the real safety comes from
+// the pin itself: a concurrent sub that lands between the load and the
+// pin finds a pinned (alive) object, and its floor claim consumes the pin
+// exactly as for any other buffered candidate. A skipped capture (the
+// load said 1) is re-evaluated by the next purple decrement - a skip is
+// never sticky. Entries pushed before the sub are conservative for the
+// round's snapshots (the not-yet-subtracted real reference reads as an
+// extra external ref) and retired generation-checked as always.
+inline void GcHookPurpleDecrement(GcHeader *h, GcCollector &gc, bool trackCandidate) {
+  if (trackCandidate && GcCollectorMode() == GcMode::kCycle && !gc.EmbedTeardown() && !IsInterned(h) &&
+      h->type != GcType_String && h->type != GcType_Bytes &&
+      (h->sweepGrace.load(std::memory_order_relaxed) & (kBirthPinFlag | kModuleNsFlag)) == 0) {
+    const uint64_t rcBefore = h->refcount.load(std::memory_order_relaxed);
+    if (rcBefore > 1 && rcBefore < 0x000FFFFF) {
+      gc.BufferCandidate(h);
+    }
+  }
+}
+
+// The speculative claim only matters when the decrement actually defers the
+// destroy (rc reaching zero inside the round); a surviving decrement must
+// clear it again or the flag persists forever and poisons every later
+// cycle-round safety check (an island with a claimed member is abandoned for
+// the round, so one poisoned survivor turns every later round into a
+// permanent leak). Gated on the LOCAL set marker, not on a SweepInProgress
+// re-check: the marker is true whenever THIS decrement set the flag, so the
+// clear still happens when the round ENDED between the speculative set and
+// this point (the original stuck-flag race - the set happens under a live
+// sweep, the sub lands after EndSweep). A decrement that never set the flag
+// owes no clear: every setter pairs its own set with a clear-or-consume
+// (prevRc==1 defers into EndSweep's drain, which frees the header), so no
+// foreign claim is left stuck by skipping the clear. The flag's only
+// consumer is the walk's rc==0 skip; even when two racing decrementers share
+// the bit, a surviving clearer's fetch_and erases both sets exactly as the
+// unconditional version did, and the EndSweep drain absorbs a lost
+// deferred-destroy claim via the swept-set pointer match. Outside rounds the
+// surviving path now costs zero RMWs instead of one per unref.
+inline void GcHookDestroyClaimClear(GcHeader *h, bool destroyClaimSet, uint64_t prevRc) {
+  if (prevRc != 1 && destroyClaimSet) {
+    h->sweepGrace.fetch_and(~kDestroyDeferredFlag, std::memory_order_relaxed);
+  }
+}
+
+// Acyclic eager death at the candidate-pin floor: the decrement removed
+// the last REAL reference and the sole surviving unit is the collector's
+// candidate pin (candidate flag set, no other pin bits live). Such an
+// object is provably acyclic garbage - a cycle member would still carry
+// internal references beyond the pin. Un-pin and destroy NOW: deferring
+// to the next round would make every formerly-buffered object's
+// reclamation round-dependent (the destroy-callback starvation family -
+// the native-iterator churn leaked 210/210 iterators until teardown). The
+// candidate flag is the pin's ownership token: whoever clears it owns
+// exactly one unit to release. The buffered entry is retired generation-
+// checked at round time (FreeObject bumped the slot's generation).
+// Returns true when the floor path consumed the decrement (the caller must
+// return); false falls through to the function tail.
+inline bool GcHookClaimCandidateFloor(GcHeader *h, GcCollector &gc, uint64_t prevRc) {
+  if (GcCollectorMode() == GcMode::kCycle && prevRc == 2) {
+    const uint32_t pins = h->sweepGrace.load(std::memory_order_relaxed);
+    if ((pins & kCandidateFlag) != 0 && (pins & (kBirthPinFlag | kTempRootPinFlag | kPendingPinFlag)) == 0) {
+      // The CAS decides the claim WITHOUT touching the flag first: clearing
+      // the flag before the CAS opened a window in which a concurrent
+      // decrement saw no candidacy and buffered a SECOND entry (with its
+      // own pin) while the failed claim restored the flag - two entries on
+      // one object, the round's snapshot subtracted both pins, the
+      // cross-check mismatched and whole islands were dropped every round
+      // while the tail leaked the surplus pins onto live refcounts (the
+      // island-discard family). With the flag left set through the claim,
+      // BufferCandidate's fetch_or dedup holds from buffering until the
+      // round's tail - one entry, one pin, exact math.
+      int expect = 1;
+      if (h->refcount.compare_exchange_strong(expect, 0, std::memory_order_acq_rel)) {
+        // Claim won: the remaining unit is the pin's own (the decrement
+        // above consumed the last real reference). Clear the flag: this
+        // context owned exactly the one unit the pin held, and the queued
+        // entry is retired by the round's flag check.
+        h->sweepGrace.fetch_and(~kCandidateFlag, std::memory_order_acq_rel);
+        gc.NoteRcDeath();
+        if (gc.SweepInProgress()) {
+          // The claim marks the destroy; EndSweep's barrier-quiesced drain
+          // runs the cascade (memory stays intact for the round's snapshot
+          // walks).
+          gc.DeferFree(h);
+        } else {
+          gc.NoteRcDestroyFrame();
+          gc.CallFinalizer(h);
+          gc.UnrefChildSlots(h);
+          gc.FreeObject(h);
+        }
+      }
+      // CAS lost: a reference arrived mid-claim and the object is alive
+      // with its real refs plus the still-standing pin - the flag stays
+      // set, no unit changed hands beyond the decrement above, and the
+      // next decrement to the floor retries the claim.
+      return true;
+    }
+  }
+  return false;
+}
+
 inline void GcUnrefImpl(GcHeader *h, bool trackCandidate) {
   if (h == nullptr) {
     return;
@@ -108,64 +237,11 @@ inline void GcUnrefImpl(GcHeader *h, bool trackCandidate) {
   if (memdbg::RefRecOn()) {
     memdbg::RecordRefOp(true, reinterpret_cast<uint64_t>(h));
   }
-  auto &gc = GcCollector::instance();  // Round-active destroy claim: while a barrier GC round runs (mark + sweep,
-  // BeginSweep..EndSweep), the round's walks traverse the all-objects list
-  // raw and its toFree passes clear/free victims. A destroy racing the walk
-  // unlinks a node the walk may be holding. Flag the header BEFORE the
-  // owning fetch_sub so the walk (which acquires rc) sees the claim and
-  // leaves the object to EndSweep; the destroy itself defers into the
-  // EndSweep drain below.
-  bool destroyClaimSet = false;
-  if (gc.SweepInProgress()) {
-    h->sweepGrace.fetch_or(kDestroyDeferredFlag, std::memory_order_relaxed);
-    destroyClaimSet = true;
-  }
-  // Candidate capture moved BEFORE the decrement: the shape screen, the flag
-  // RMW, the collector pin and the enqueue all touch the header while THIS
-  // unref still holds its reference, so a concurrent last-reference release
-  // can run neither the destroy cascade nor the slab free under them (the
-  // worker-frame teardown x module-mirror race read CanBeCycleMember and
-  // fetch_add'ed the flag on freed memory when the capture ran after the
-  // sub). The pre-read is informational only - the real safety comes from
-  // the pin itself: a concurrent sub that lands between the load and the
-  // pin finds a pinned (alive) object, and its floor claim consumes the pin
-  // exactly as for any other buffered candidate. A skipped capture (the
-  // load said 1) is re-evaluated by the next purple decrement - a skip is
-  // never sticky. Entries pushed before the sub are conservative for the
-  // round's snapshots (the not-yet-subtracted real reference reads as an
-  // extra external ref) and retired generation-checked as always.
-  if (trackCandidate && GcCollectorMode() == GcMode::kCycle && !gc.EmbedTeardown() && !IsInterned(h) &&
-      h->type != GcType_String && h->type != GcType_Bytes &&
-      (h->sweepGrace.load(std::memory_order_relaxed) & (kBirthPinFlag | kModuleNsFlag)) == 0) {
-    const uint64_t rcBefore = h->refcount.load(std::memory_order_relaxed);
-    if (rcBefore > 1 && rcBefore < 0x000FFFFF) {
-      gc.BufferCandidate(h);
-    }
-  }
+  auto &gc = GcCollector::instance();
+  const bool destroyClaimSet = GcHookDestroyClaimSet(h, gc);
+  GcHookPurpleDecrement(h, gc, trackCandidate);
   const uint64_t prevRc = h->refcount.fetch_sub(1, std::memory_order_acq_rel);
-  if (prevRc != 1 && destroyClaimSet) {
-    // The speculative claim above only matters when this decrement actually
-    // defers the destroy (rc reaching zero inside the round); a surviving
-    // decrement must clear it again or the flag persists forever and
-    // poisons every later cycle-round safety check (an island with a
-    // claimed member is abandoned for the round, so one poisoned survivor
-    // turns every later round into a permanent leak). Gated on the LOCAL
-    // set marker, not on a SweepInProgress re-check: the marker is true
-    // whenever THIS decrement set the flag, so the clear still happens
-    // when the round ENDED between the speculative set and this point (the
-    // original stuck-flag race - the set happens under a live sweep, the
-    // sub lands after EndSweep). A decrement that never set the flag owes
-    // no clear: every setter pairs its own set with a clear-or-consume
-    // (prevRc==1 defers into EndSweep's drain, which frees the header), so
-    // no foreign claim is left stuck by skipping the clear. The flag's
-    // only consumer is the walk's rc==0 skip; even when two racing
-    // decrementers share the bit, a surviving clearer's fetch_and erases
-    // both sets exactly as the unconditional version did, and the EndSweep
-    // drain absorbs a lost deferred-destroy claim via the swept-set
-    // pointer match. Outside rounds the surviving path now costs zero
-    // RMWs instead of one per unref.
-    h->sweepGrace.fetch_and(~kDestroyDeferredFlag, std::memory_order_relaxed);
-  }
+  GcHookDestroyClaimClear(h, destroyClaimSet, prevRc);
   if (memdbg::RefRecOn()) {
     memdbg::RecordRefRc(prevRc - 1);
   }
@@ -206,56 +282,8 @@ inline void GcUnrefImpl(GcHeader *h, bool trackCandidate) {
     gc.FreeObject(h);
     return;
   }
-  // Acyclic eager death at the candidate-pin floor: the decrement removed
-  // the last REAL reference and the sole surviving unit is the collector's
-  // candidate pin (candidate flag set, no other pin bits live). Such an
-  // object is provably acyclic garbage - a cycle member would still carry
-  // internal references beyond the pin. Un-pin and destroy NOW: deferring
-  // to the next round would make every formerly-buffered object's
-  // reclamation round-dependent (the destroy-callback starvation family -
-  // the native-iterator churn leaked 210/210 iterators until teardown). The
-  // candidate flag is the pin's ownership token: whoever clears it owns
-  // exactly one unit to release. The buffered entry is retired generation-
-  // checked at round time (FreeObject bumped the slot's generation).
-  if (GcCollectorMode() == GcMode::kCycle && prevRc == 2) {
-    const uint32_t pins = h->sweepGrace.load(std::memory_order_relaxed);
-    if ((pins & kCandidateFlag) != 0 && (pins & (kBirthPinFlag | kTempRootPinFlag | kPendingPinFlag)) == 0) {
-      // The CAS decides the claim WITHOUT touching the flag first: clearing
-      // the flag before the CAS opened a window in which a concurrent
-      // decrement saw no candidacy and buffered a SECOND entry (with its
-      // own pin) while the failed claim restored the flag - two entries on
-      // one object, the round's snapshot subtracted both pins, the
-      // cross-check mismatched and whole islands were dropped every round
-      // while the tail leaked the surplus pins onto live refcounts (the
-      // island-discard family). With the flag left set through the claim,
-      // BufferCandidate's fetch_or dedup holds from buffering until the
-      // round's tail - one entry, one pin, exact math.
-      int expect = 1;
-      if (h->refcount.compare_exchange_strong(expect, 0, std::memory_order_acq_rel)) {
-        // Claim won: the remaining unit is the pin's own (the decrement
-        // above consumed the last real reference). Clear the flag: this
-        // context owned exactly the one unit the pin held, and the queued
-        // entry is retired by the round's flag check.
-        h->sweepGrace.fetch_and(~kCandidateFlag, std::memory_order_acq_rel);
-        gc.NoteRcDeath();
-        if (gc.SweepInProgress()) {
-          // The claim marks the destroy; EndSweep's barrier-quiesced drain
-          // runs the cascade (memory stays intact for the round's snapshot
-          // walks).
-          gc.DeferFree(h);
-        } else {
-          gc.NoteRcDestroyFrame();
-          gc.CallFinalizer(h);
-          gc.UnrefChildSlots(h);
-          gc.FreeObject(h);
-        }
-      }
-      // CAS lost: a reference arrived mid-claim and the object is alive
-      // with its real refs plus the still-standing pin - the flag stays
-      // set, no unit changed hands beyond the decrement above, and the
-      // next decrement to the floor retries the claim.
-      return;
-    }
+  if (GcHookClaimCandidateFloor(h, gc, prevRc)) {
+    return;
   }
   // No post-decrement capture here: the candidate capture moved above the
   // fetch_sub (see the pre-decrement block), so no header touch survives on
