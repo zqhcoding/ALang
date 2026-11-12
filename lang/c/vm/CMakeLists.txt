@@ -11,5 +11,9 @@ file(GLOB_RECURSE VM_SRC_FILES RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} CONFIGURE_DE
 if(ALANG_NO_COLLECTORS)
     list(FILTER VM_SRC_FILES EXCLUDE REGEX "gc_cycle\\.cc$|gc_full\\.cc$")
 endif()
+# gc_diag.cc stays in every build: the diagnostic rounds are barrier
+# observers, not collectors - audit/snapshot/diff/retainers need no collector
+# machinery, and the one collector-dependent op (findCycles) guards its
+# trial-deletion call with the kGcCollectorsBuilt gate like the kept rounds.
 add_library(vm_obj STATIC ${VM_SRC_FILES})
 target_link_libraries(vm_obj compiler_obj Threads::Threads)

@@ -1812,12 +1812,220 @@ static LangSlot GcModeFn(LangModuleApi *api, LangSlot *args, int argc) {
   return api->MakeString("rc");
 }
 
+// ---- Diagnostics (audit/findCycles/retainers/snapshot/diff/auditObject) ----
+//
+// Two-step by construction: the diagnostic op must run at the barrier (the
+// root census and the island verdict need every mutator parked), and the
+// calling thread is inside a native frame with an active GcGuard - it cannot
+// arrive mid-call (a racing collect round would not see its unprotected C++
+// locals). So the xxx() calls REGISTER the op and return void; the dispatch
+// cadence hook arrives right after the statement (the explicit-collect
+// marker) and the round reports into the collector's diag slot; gc.result()
+// takes the finished report. The single-flight discipline (RequestDiag
+// refuses while a request is pending or a report is unread) keeps concurrent
+// issuers honest.
+
+// Type-name helper shared with gc_diag.cc's classification.
+static const char *GcDiagTypeName(int type) {
+  switch (type) {
+    case GcType_Object:
+      return "object";
+    case GcType_List:
+      return "list";
+    case GcType_Dict:
+      return "dict";
+    case GcType_Set:
+      return "set";
+    case GcType_String:
+      return "string";
+    case GcType_Bytes:
+      return "bytes";
+    case GcType_HeapFrame:
+      return "heapFrame";
+    case GcType_ExceptionInfo:
+      return "exceptionInfo";
+    case GcType_Iterator:
+      return "iterator";
+    default:
+      return "other";
+  }
+}
+
+// Builds the report dict from the finished diag result (the buckets render as
+// {type, class, count}; islands nest one level deeper).
+static LangSlot GcDiagReportToLang(LangModuleApi *api, const GcDiagResult &r) {
+  const char *opName = "audit";
+  switch (r.op) {
+    case GcDiagOp::kFindCycles:
+      opName = "findCycles";
+      break;
+    case GcDiagOp::kRetainers:
+      opName = "retainers";
+      break;
+    case GcDiagOp::kSnapshot:
+      opName = "snapshot";
+      break;
+    case GcDiagOp::kDiff:
+      opName = "diff";
+      break;
+    case GcDiagOp::kAuditObject:
+      opName = "auditObject";
+      break;
+    case GcDiagOp::kAudit:
+      opName = "audit";
+      break;
+  }
+  LangSlot dict = api->MakeDict(api);
+  api->DictPut(api, &dict, api->MakeString("op"), api->MakeString(opName));
+  if (!r.ok) {
+    api->DictPut(api, &dict, api->MakeString("error"), api->MakeString(r.error.c_str()));
+    return dict;
+  }
+  if (r.op == GcDiagOp::kRetainers || r.op == GcDiagOp::kAuditObject) {
+    api->DictPut(api, &dict, api->MakeString("refcount"), api->MakeInt(static_cast<int64_t>(r.refcount)));
+    api->DictPut(api, &dict, api->MakeString("expectedIn"), api->MakeInt(r.expectedIn));
+    LangSlot holders = api->MakeList(api);
+    for (const auto &hd : r.holders) {
+      LangSlot d = api->MakeDict(api);
+      api->DictPut(api, &d, api->MakeString(hd.kind.c_str()), api->MakeString(hd.detail.c_str()));
+      api->ListAppend(api, &holders, d);
+    }
+    api->DictPut(api, &dict, api->MakeString("holders"), holders);
+    return dict;
+  }
+  if (r.op == GcDiagOp::kFindCycles) {
+    api->DictPut(api, &dict, api->MakeString("islandCount"), api->MakeInt(static_cast<int64_t>(r.islandCount)));
+    LangSlot islands = api->MakeList(api);
+    for (const auto &is : r.islands) {
+      LangSlot d = api->MakeDict(api);
+      api->DictPut(api, &d, api->MakeString("members"), api->MakeInt(static_cast<int64_t>(is.members)));
+      LangSlot buckets = api->MakeDict(api);
+      for (const auto &tc : is.byType) {
+        const std::string key = std::string(GcDiagTypeName(tc.type)) + (tc.className.empty() ? "" : ":" + tc.className);
+        api->DictPut(api, &buckets, api->MakeString(key.c_str()), api->MakeInt(static_cast<int64_t>(tc.count)));
+      }
+      api->DictPut(api, &d, api->MakeString("byType"), buckets);
+      api->ListAppend(api, &islands, d);
+    }
+    api->DictPut(api, &dict, api->MakeString("islands"), islands);
+    return dict;
+  }
+  // audit / snapshot / diff: a histogram dict keyed by type[:class], plus the
+  // audited/reachable total (and the snapshot id for snapshot).
+  LangSlot buckets = api->MakeDict(api);
+  for (const auto &tc : r.histogram) {
+    const std::string key = std::string(GcDiagTypeName(tc.type)) + (tc.className.empty() ? "" : ":" + tc.className);
+    api->DictPut(api, &buckets, api->MakeString(key.c_str()), api->MakeInt(static_cast<int64_t>(tc.count)));
+  }
+  api->DictPut(api, &dict, api->MakeString("total"), api->MakeInt(static_cast<int64_t>(r.unreachable)));
+  api->DictPut(api, &dict, api->MakeString("byType"), buckets);
+  if (r.op == GcDiagOp::kSnapshot) {
+    api->DictPut(api, &dict, api->MakeString("id"), api->MakeInt(static_cast<int64_t>(r.snapshotId)));
+  }
+  return dict;
+}
+
+// Takes the finished diagnostic report; refuses when nothing is pending.
+static LangSlot GcResultFn(LangModuleApi *api, LangSlot *args, int argc) {
+  (void)args;
+  (void)argc;
+  auto *vm = static_cast<VM *>(api->vm);
+  GcDiagResult r = GcCollector::instance().TakeDiagResult();
+  if (!r.ok) {
+    if (!r.error.empty()) {
+      // The round ran and failed (unknown snapshot id, collector-less
+      // findCycles): the report slot is consumed - surface the error.
+      throw RuntimeError(r.error, vm->GetCurrentFileName(), vm->GetCurrentLineno(), vm->GetCurrentColStart(),
+                         vm->GetCurrentColLen());
+    }
+    // The round has not run yet (the cadence window is still a few
+    // instructions ahead): void - the caller re-issues gc.result().
+    return api->MakeVoid();
+  }
+  return GcDiagReportToLang(api, r);
+}
+// Issues one diagnostic op: registers it on the collector, triggers the
+// barrier round and returns void. The round runs at the issuing thread's
+// next dispatch cadence window (the explicit-collect arrival marker), which
+// is within the following few statements; gc.result() then delivers the
+// report dict. The two-step shape is forced by the barrier physics: the
+// calling thread is inside a native frame with an active GcGuard, so it
+// cannot arrive mid-call (MnEnterSafepointIfRequested defers under the
+// guard), and a synchronous in-call round would need an arrival.
+static LangSlot GcDiagIssue(LangModuleApi *api, GcDiagOp op, GcHeader *target, uint64_t arg) {
+  auto *vm = static_cast<VM *>(api->vm);
+  std::string err;
+  if (!GcCollector::instance().RequestDiag(op, target, arg, &err)) {
+    throw RuntimeError(err, vm->GetCurrentFileName(), vm->GetCurrentLineno(), vm->GetCurrentColStart(),
+                       vm->GetCurrentColLen());
+  }
+  vm->RequestDiagRound();
+  return api->MakeVoid();
+}
+
+// The argument object for retainers/auditObject: an object-typed slot, its
+// header pinned by the call-scope handout (the diag round reads it there).
+static GcHeader *GcDiagTargetArg(LangModuleApi *api, LangSlot *args, int argc) {
+  auto *vm = static_cast<VM *>(api->vm);
+  if (argc < 1 || args[0].type != LANG_SLOT_OBJECT || args[0].value.objVal == nullptr) {
+    throw TypeError("gc diagnostics need an object argument", vm->GetCurrentFileName(), vm->GetCurrentLineno(),
+                    vm->GetCurrentColStart(), vm->GetCurrentColLen());
+  }
+  return &static_cast<Object *>(args[0].value.objVal)->header;
+}
+
+static LangSlot GcAuditFn(LangModuleApi *api, LangSlot *args, int argc) {
+  (void)args;
+  (void)argc;
+  return GcDiagIssue(api, GcDiagOp::kAudit, nullptr, 0);
+}
+
+static LangSlot GcFindCyclesFn(LangModuleApi *api, LangSlot *args, int argc) {
+  (void)args;
+  (void)argc;
+  return GcDiagIssue(api, GcDiagOp::kFindCycles, nullptr, 0);
+}
+
+static LangSlot GcRetainersFn(LangModuleApi *api, LangSlot *args, int argc) {
+  // args: [target, depth?] - depth is accepted and reserved for transitive
+  // chains; v1 reports direct holders (one level).
+  GcHeader *target = GcDiagTargetArg(api, args, argc);
+  return GcDiagIssue(api, GcDiagOp::kRetainers, target, 1);
+}
+
+static LangSlot GcSnapshotFn(LangModuleApi *api, LangSlot *args, int argc) {
+  (void)args;
+  (void)argc;
+  return GcDiagIssue(api, GcDiagOp::kSnapshot, nullptr, 0);
+}
+
+static LangSlot GcDiffFn(LangModuleApi *api, LangSlot *args, int argc) {
+  auto *vm = static_cast<VM *>(api->vm);
+  if (argc < 1 || args[0].type != LANG_SLOT_INT) {
+    throw TypeError("gc.diff needs a snapshot id (from gc.snapshot)", vm->GetCurrentFileName(), vm->GetCurrentLineno(),
+                    vm->GetCurrentColStart(), vm->GetCurrentColLen());
+  }
+  return GcDiagIssue(api, GcDiagOp::kDiff, nullptr, static_cast<uint64_t>(args[0].value.intVal));
+}
+
+static LangSlot GcAuditObjectFn(LangModuleApi *api, LangSlot *args, int argc) {
+  GcHeader *target = GcDiagTargetArg(api, args, argc);
+  return GcDiagIssue(api, GcDiagOp::kAuditObject, target, 0);
+}
+
 void InitBuiltinNativeModule(const std::string &moduleName, LangModuleApi *api) {
   if (moduleName == "gc") {
     api->RegisterFunction(api, "collect", GcCollectFn, 1);
     api->RegisterFunction(api, "stats", GcStatsFn, 0);
     api->RegisterFunction(api, "liveCount", GcLiveCountFn, 1);
     api->RegisterFunction(api, "mode", GcModeFn, 0);
+    api->RegisterFunction(api, "audit", GcAuditFn, 0);
+    api->RegisterFunction(api, "findCycles", GcFindCyclesFn, 0);
+    api->RegisterFunction(api, "retainers", GcRetainersFn, 2);
+    api->RegisterFunction(api, "snapshot", GcSnapshotFn, 0);
+    api->RegisterFunction(api, "diff", GcDiffFn, 1);
+    api->RegisterFunction(api, "auditObject", GcAuditObjectFn, 1);
+    api->RegisterFunction(api, "result", GcResultFn, 0);
     return;
   }
   // Unreachable through EnsureNativeModuleLoaded (the builtin-name check

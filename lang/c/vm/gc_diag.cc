@@ -1,0 +1,425 @@
+/**
+ * Copyright 2024 ZQH
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+// gc_diag.cc - the diagnostic round body (the gc module's read-only surface).
+//
+//   - Runs at the safepoint barrier inside the sweeping gate (BeginSweep..
+//     EndSweep): every mutator is parked, the heap list is quiesced, native
+//     frees are deferred - the same observation window the collectors use.
+//   - READ-ONLY: nothing is reclaimed. gc.audit / gc.snapshot / gc.diff walk
+//     the heap; gc.findCycles reuses the trial-deletion verdict with
+//     reclamation redirected into a record (diagIslands_); gc.retainers /
+//     gc.auditObject run a reverse-holder walk.
+//   - The report travels back through the collector's diagResult_ slot; the
+//     requesting thread reads it after its statement-level arrival (the
+//     explicit-collect cadence hook).
+
+#include "vm/vm.h"
+#include "vm/gc_children.h"
+#include "vm/gc_root_walk.h"
+
+#include <cstdio>
+#include <unordered_map>
+#include <unordered_set>
+
+namespace lang {
+namespace vm {
+
+namespace {
+
+// Steady-clock ms (the roundStart the trial-deletion breadcrumbs want).
+int64_t DiagNowMs() {
+  return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+    .count();
+}
+
+std::string TypeNameOf(int type) {
+  switch (type) {
+    case GcType_Object:
+      return "object";
+    case GcType_List:
+      return "list";
+    case GcType_Dict:
+      return "dict";
+    case GcType_Set:
+      return "set";
+    case GcType_String:
+      return "string";
+    case GcType_Bytes:
+      return "bytes";
+    case GcType_HeapFrame:
+      return "heapFrame";
+    case GcType_ExceptionInfo:
+      return "exceptionInfo";
+    case GcType_Iterator:
+      return "iterator";
+    default:
+      return "other";
+  }
+}
+
+// The (type, class) identity of one heap object - the histogram bucket key.
+void ClassifyBucket(std::vector<GcDiagTypeCount> &hist, GcHeader *h) {
+  const char *cls = h->type == GcType_Object ? reinterpret_cast<Object *>(h)->className.c_str() : "";
+  for (auto &tc : hist) {
+    if (tc.type == static_cast<int>(h->type) && tc.className == cls) {
+      tc.count += 1;
+      return;
+    }
+  }
+  hist.push_back(GcDiagTypeCount{static_cast<int>(h->type), cls, 1});
+}
+
+std::string HeapDetailOf(GcHeader *h) {
+  const char *cls = h->type == GcType_Object ? reinterpret_cast<Object *>(h)->className.c_str() : "";
+  std::string name = cls[0] != '\0' ? cls : TypeNameOf(h->type);
+  char buf[24];
+  std::snprintf(buf, sizeof(buf), "@%p", static_cast<void *>(h));
+  return name + buf;
+}
+
+// One root-structure holder hit (the generic root walk carries no per-frame
+// context; the category is the detail - the frame-level attribution lives in
+// the forensic echo, ScanExecFramesForPtr).
+void RecordRootHolder(std::vector<GcDiagHolder> &holders) {
+  for (auto &hd : holders) {
+    if (hd.kind == "root") {
+      return;
+    }
+  }
+  holders.push_back(GcDiagHolder{"root",
+                                 "a root structure names the target (frame stack / scheduler queue / "
+                                 "module cache / temp root)"});
+}
+
+void RecordHeapHolder(std::vector<GcDiagHolder> &holders, GcHeader *h) {
+  const std::string detail = HeapDetailOf(h);
+  for (auto &hd : holders) {
+    if (hd.kind == "heap" && hd.detail == detail) {
+      return;
+    }
+  }
+  holders.push_back(GcDiagHolder{"heap", detail});
+}
+
+void RecordUpvalueHolder(std::vector<GcDiagHolder> &holders, GcHeader *h) {
+  const std::string detail = HeapDetailOf(h) + " (via closure upvalue)";
+  for (auto &hd : holders) {
+    if (hd.kind == "upvalue" && hd.detail == detail) {
+      return;
+    }
+  }
+  holders.push_back(GcDiagHolder{"upvalue", detail});
+}
+
+// Root-structure match walk (retainers/auditObject): names the target when a
+// root structure holds it directly. Reuses the shared root enumeration - no
+// duplicated structure list.
+struct RootMatchSink {
+  using RootSlot = lang::vm::Slot;
+  GcHeader *target;
+  bool *named;
+  int64_t *edges;
+  void Slot(const RootSlot &s) {
+    if (s.GcPtr() == target) {
+      *named = true;
+      *edges += 1;
+    }
+  }
+  void Header(GcHeader *h) {
+    if (h == target) {
+      *named = true;
+      *edges += 1;
+    }
+  }
+};
+
+// The root-named set (the audit's sanity surface: every unmarked report entry
+// is BY CONSTRUCTION not root-named - the mark pass already consumed them).
+struct RootNameSink {
+  using RootSlot = lang::vm::Slot;
+  std::unordered_set<GcHeader *> *roots;
+  void Slot(const RootSlot &s) {
+    if (s.GcPtr() != nullptr) {
+      roots->insert(s.GcPtr());
+    }
+  }
+  void Header(GcHeader *h) {
+    if (h != nullptr) {
+      roots->insert(h);
+    }
+  }
+};
+
+}  // namespace
+
+bool GcCollector::RequestDiag(GcDiagOp op, GcHeader *target, uint64_t arg, std::string *err) {
+  std::lock_guard<std::mutex> lock(diagMutex_);
+  if (diagRequested_ || diagInFlight_) {
+    if (err != nullptr) {
+      *err = "a diagnostic round is already pending or its report unread";
+    }
+    return false;
+  }
+  diagOp_ = op;
+  diagTarget_ = target;
+  diagArg_ = arg;
+  diagResult_ = GcDiagResult{};
+  diagResult_.op = op;
+  diagRequested_ = true;
+  return true;
+}
+
+GcDiagResult GcCollector::TakeDiagResult() {
+  std::lock_guard<std::mutex> lock(diagMutex_);
+  if (!diagInFlight_) {
+    // No report yet: the staged request stays untouched - its round still
+    // runs (the cadence hook or a re-armed barrier drives it) and gc.result()
+    // takes the report then.
+    return GcDiagResult{};
+  }
+  GcDiagResult r = std::move(diagResult_);
+  diagResult_ = GcDiagResult{};
+  diagInFlight_ = false;
+  return r;
+}
+
+bool GcCollector::DiagStaged() {
+  std::lock_guard<std::mutex> lock(diagMutex_);
+  return diagRequested_ && !diagInFlight_;
+}
+
+bool GcCollector::DiagReportReady() {
+  std::lock_guard<std::mutex> lock(diagMutex_);
+  return diagInFlight_;
+}
+
+void GcCollector::DiagRound() {
+  GcDiagOp op = GcDiagOp::kAudit;
+  GcHeader *target = nullptr;
+  uint64_t arg = 0;
+  {
+    std::lock_guard<std::mutex> lock(diagMutex_);
+    op = diagOp_;
+    target = diagTarget_;
+    arg = diagArg_;
+    diagTarget_ = nullptr;
+    diagRequested_ = false;
+  }
+
+  GcDiagResult &out = diagResult_;
+  out.op = op;
+
+  // Root census (shared by every op): GcMarkRoots clears the birth-guard
+  // marks, traces every C++ root structure (the interned pool included) and
+  // drains the deferred mark stack. The marks are round-local scratch - the
+  // next mark round clears them first thing.
+  if (vm_ != nullptr) {
+    vm_->GcMarkRoots();
+  }
+
+  switch (op) {
+    case GcDiagOp::kAudit: {
+      // Unreachable-RETAINED census: unmarked with a live refcount - the
+      // exact shape the RC-only mode keeps until exit and the explicit
+      // collect targets. rc<=0 unmarked objects belong to a destroy claim in
+      // flight, not to the retention report.
+      ForEachHeapObject([&](GcHeader *h) {
+        if (h->marked.load(std::memory_order_relaxed)) {
+          return;
+        }
+        if (IsInterned(h) || (h->sweepGrace.load(std::memory_order_relaxed) & kModuleNsFlag) != 0) {
+          return;
+        }
+        if ((static_cast<int64_t>(h->refcount.load(std::memory_order_acquire) & ~kInternedFlag)) <= 0) {
+          return;
+        }
+        out.unreachable += 1;
+        ClassifyBucket(out.histogram, h);
+      });
+      out.ok = true;
+      break;
+    }
+
+    case GcDiagOp::kFindCycles: {
+      // Island groups over the unmarked set, through the UNCHANGED
+      // trial-deletion verdict (reclamation redirected into the record).
+      // Collector-less builds strip gc_cycle.cc: the op refuses.
+      if constexpr (!kGcCollectorsBuilt) {
+        out.ok = false;
+        out.error = "gc.findCycles is unavailable: this build was compiled with ALANG_NO_COLLECTORS";
+        break;
+      }
+      const uint64_t epoch = newbornEpoch_.load(std::memory_order_relaxed);
+      std::vector<CandidateEntry> snapshot;
+      ForEachHeapObject([&](GcHeader *h) {
+        if (h->marked.load(std::memory_order_relaxed)) {
+          return;
+        }
+        if (IsInterned(h) || (h->sweepGrace.load(std::memory_order_relaxed) & kModuleNsFlag) != 0) {
+          return;
+        }
+        if ((h->sweepGrace.load(std::memory_order_relaxed) & kBirthPinFlag) != 0) {
+          return;  // the newborn net's jurisdiction
+        }
+        snapshot.push_back(CandidateEntry{h, epoch, 0, false});
+      });
+      diagIslands_ = &out.islands;
+      RunTrialDeletion(snapshot, epoch, DiagNowMs());
+      diagIslands_ = nullptr;
+      out.islandCount = out.islands.size();
+      out.ok = true;
+      break;
+    }
+
+    case GcDiagOp::kRetainers:
+    case GcDiagOp::kAuditObject: {
+      // Reverse-holder walk over the quiesced heap plus the root structures.
+      // The target's langslot handout pin (the module call's argument) keeps
+      // it alive through the round.
+      out.refcount = static_cast<uint64_t>(target->refcount.load(std::memory_order_acquire) & ~kInternedFlag);
+      int64_t edges = 0;
+      ForEachHeapObject([&](GcHeader *h) {
+        if (h == target) {
+          return;
+        }
+        ForEachGcChild(
+          vm_, h,
+          [&](const Slot &s) {
+            if (s.Type() == SlotFunction || s.Type() == SlotGraph || s.Type() == SlotClass) {
+              CallableExt *ext = s.GetCallable();
+              if (ext == nullptr || ext->upvalues == nullptr) {
+                return;
+              }
+              for (int i = 0; i < ext->upvalueCount; ++i) {
+                Upvalue *uv = ext->upvalues[i];
+                if (uv == nullptr || uv->closeState.load(std::memory_order_acquire) != kUvClosed) {
+                  continue;
+                }
+                if (uv->heapValue.GcPtr() == target) {
+                  edges += 1;
+                  RecordUpvalueHolder(out.holders, h);
+                }
+              }
+              return;
+            }
+            if (s.GcPtr() == target) {
+              edges += 1;
+              RecordHeapHolder(out.holders, h);
+            }
+          },
+          [&](GcHeader *ch, bool refHeld) {
+            if (ch == target) {
+              if (refHeld) {
+                edges += 1;
+              }
+              RecordHeapHolder(out.holders, h);
+            }
+          });
+      });
+      bool rootNamed = false;
+      RootMatchSink sink{target, &rootNamed, &edges};
+      if (vm_ != nullptr) {
+        vm_->ForEachRootSlot(sink);
+      }
+      if (rootNamed) {
+        RecordRootHolder(out.holders);
+      }
+      out.expectedIn = edges;
+      out.ok = true;
+      break;
+    }
+
+    case GcDiagOp::kSnapshot: {
+      // Live-set histogram archive (everything on the heap, reachable or
+      // not - the snapshot is the auditor's baseline, not a leak report).
+      GcDiagSnapshot snap;
+      ForEachHeapObject([&](GcHeader *h) {
+        snap.total += 1;
+        ClassifyBucket(snap.histogram, h);
+      });
+      diagSnapshotSeq_ += 1;
+      snap.id = diagSnapshotSeq_;
+      out.snapshotId = snap.id;
+      out.histogram = snap.histogram;
+      out.unreachable = snap.total;
+      diagSnapshots_.push_back(std::move(snap));
+      if (diagSnapshots_.size() > 8) {
+        diagSnapshots_.erase(diagSnapshots_.begin(), diagSnapshots_.begin() + (diagSnapshots_.size() - 8));
+      }
+      out.ok = true;
+      break;
+    }
+
+    case GcDiagOp::kDiff: {
+      const GcDiagSnapshot *base = nullptr;
+      for (const auto &snap : diagSnapshots_) {
+        if (snap.id == arg) {
+          base = &snap;
+          break;
+        }
+      }
+      if (base == nullptr) {
+        out.ok = false;
+        out.error = "gc.diff: unknown snapshot id";
+        break;
+      }
+      // Current histogram first, then the per-bucket delta vs the archive
+      // (positive = grown since the snapshot, negative = shrunk).
+      std::vector<GcDiagTypeCount> now;
+      uint64_t total = 0;
+      ForEachHeapObject([&](GcHeader *h) {
+        total += 1;
+        ClassifyBucket(now, h);
+      });
+      for (const auto &cur : now) {
+        int64_t delta = static_cast<int64_t>(cur.count);
+        for (const auto &tc : base->histogram) {
+          if (tc.type == cur.type && tc.className == cur.className) {
+            delta -= static_cast<int64_t>(tc.count);
+            break;
+          }
+        }
+        if (delta != 0) {
+          out.histogram.push_back(GcDiagTypeCount{cur.type, cur.className, static_cast<uint64_t>(delta)});
+        }
+      }
+      for (const auto &tc : base->histogram) {
+        bool gone = true;
+        for (const auto &cur : now) {
+          if (cur.type == tc.type && cur.className == tc.className) {
+            gone = false;
+            break;
+          }
+        }
+        if (gone && tc.count > 0) {
+          out.histogram.push_back(GcDiagTypeCount{tc.type, tc.className, 0});
+        }
+      }
+      out.unreachable = total;
+      out.ok = true;
+      break;
+    }
+  }
+
+  {
+    std::lock_guard<std::mutex> lock(diagMutex_);
+    diagInFlight_ = true;  // the report is ready for TakeDiagResult
+  }
+}
+
+}  // namespace vm
+}  // namespace lang

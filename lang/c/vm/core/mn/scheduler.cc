@@ -1364,9 +1364,11 @@ void VM::MnEnterSafepointIfRequested() {
         gc.Collect();
       }
     } else {
-      // kDiag: the diagnostic round family lands with the gc module's audit
-      // surface; until then a diagnostic request runs the drain body.
-      gc.DrainOnlyRound();
+      // kDiag: the diagnostic round (the gc module's read-only surface) - a
+      // single barrier pass over the quiesced heap, no convergence, no
+      // reclamation. The request/report travel through the collector's diag
+      // slots.
+      gc.DiagRound();
     }
     gc.EndSweep();
     sched_->collectInFlight_.store(0, std::memory_order_relaxed);
@@ -1693,6 +1695,36 @@ void VM::HandleGcThreshold(bool drainOnly) {
   }
 }
 
+// Triggers the pending diagnostic round (the op/target/arg were registered
+// on the collector by the caller via RequestDiag - this only sets the barrier
+// request and arms the cadence hook).
+void VM::RequestDiagRound() {
+  if (sched_ == nullptr || sched_->shutdown_) {
+    return;  // no barrier exists - the caller reports the refusal
+  }
+  {
+    std::lock_guard<std::mutex> lock(sched_->mu_);
+    // A pending non-diag request (a threshold-driven drain, an explicit
+    // collect) is displaced: the diag round runs its drain steps first
+    // (CycleRoundHead) so a displaced drain-only request loses nothing, and
+    // a displaced collect re-requests through its own threshold/latch
+    // machinery on the next window. A staged diag displaced the same way is
+    // re-armed by the cadence hook's DiagStaged branch.
+    sched_->gcRequested_ = true;
+    sched_->gcBacklogPaced_ = false;
+    sched_->gcRequestedKind_ = GcRoundKind::kDiag;
+    sched_->gcPendingFlag_.store(true, std::memory_order_release);
+  }
+  // Arm the cadence hook (statement-level diagnostics, same shape as
+  // RequestExplicitCollect) and notify.
+  GcCollector::ArmExplicitCollectArrive();
+  sched_->cv_.notify_all();
+  sched_->gcCv_.notify_all();
+  if (eventLoop_ != nullptr) {
+    lang::StopEventLoop(eventLoop_);
+  }
+}
+
 void VM::MnArriveExplicitCollect() {
   if (sched_ == nullptr) {
     GcCollector::ClearExplicitCollectArrive();
@@ -1704,6 +1736,18 @@ void VM::MnArriveExplicitCollect() {
     return;
   }
   if (!sched_->gcPendingFlag_.load(std::memory_order_acquire)) {
+    if (GcCollector::instance().DiagStaged()) {
+      // Our staged diagnostic request was displaced by a non-diag round (a
+      // threshold-driven automatic request won the race): re-arm the barrier
+      // for it - the next cadence window arrives and runs it.
+      std::lock_guard<std::mutex> lock(sched_->mu_);
+      if (!sched_->gcRequested_) {
+        sched_->gcRequested_ = true;
+        sched_->gcRequestedKind_ = GcRoundKind::kDiag;
+        sched_->gcPendingFlag_.store(true, std::memory_order_release);
+      }
+      return;
+    }
     // No request outstanding: the convergence finished here or via another
     // thread's rounds. Disarm.
     GcCollector::ClearExplicitCollectArrive();

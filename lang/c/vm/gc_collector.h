@@ -69,6 +69,60 @@ struct GcLastCollect {
   int64_t durationMs = 0;  // registration -> convergence end (0 for refused)
 };
 
+// ========== Diagnostic rounds (the gc module's read-only surface) ==========
+
+// Operations a diagnostic round can run. All are read-only: the round
+// observes the quiesced heap at the barrier and reports; nothing is
+// reclaimed (findCycles records the island groups the trial-deletion verdict
+// found instead of freeing them).
+enum class GcDiagOp { kAudit, kFindCycles, kRetainers, kSnapshot, kDiff, kAuditObject };
+
+// One (type, class) histogram bucket.
+struct GcDiagTypeCount {
+  int type = 0;           // GcType
+  std::string className;  // objects: the instance's class name; else ""
+  uint64_t count = 0;
+};
+
+// One referencing site named by retainers/auditObject.
+struct GcDiagHolder {
+  std::string kind;    // "frame" / "heap" / "native" / "upvalue" / "argument"
+  std::string detail;  // coro/function/pc, holder type+class, registry site
+};
+
+// One island group (findCycles).
+struct GcDiagIsland {
+  uint64_t members = 0;
+  std::vector<GcDiagTypeCount> byType;
+};
+
+// The round's report, handed back to the requesting thread.
+struct GcDiagResult {
+  GcDiagOp op = GcDiagOp::kAudit;
+  bool ok = false;
+  std::string error;
+  // kAudit / kSnapshot / kDiff: the unreachable-retained (audit) or live
+  // (snapshot/diff) histogram, plus the unreachable total.
+  uint64_t unreachable = 0;
+  std::vector<GcDiagTypeCount> histogram;
+  // kFindCycles
+  uint64_t islandCount = 0;
+  std::vector<GcDiagIsland> islands;
+  // kRetainers / kAuditObject
+  uint64_t refcount = 0;
+  int64_t expectedIn = -1;
+  std::vector<GcDiagHolder> holders;
+  // kSnapshot: the archive id (kDiff's argument).
+  uint64_t snapshotId = 0;
+};
+
+// An archived live-set histogram (gc.snapshot / gc.diff).
+struct GcDiagSnapshot {
+  uint64_t id = 0;
+  uint64_t total = 0;
+  std::vector<GcDiagTypeCount> histogram;
+};
+
 // ========== GcCollector ==========
 
 class GcCollector {
@@ -547,6 +601,23 @@ class GcCollector {
   // CycleRound and ExplicitCycleRound bracket their seed walk with them.
   void CycleRoundHead();
   void CycleRoundTail(int64_t roundStart);
+  // Diagnostic round (the gc module's read-only surface; defined in
+  // gc_diag.cc): runs the PENDING diagnostic op (see RequestDiag) against the
+  // quiesced heap and hands the report to the requesting thread. The round
+  // is a single barrier pass - no convergence.
+  void DiagRound();
+  // Registers a diagnostic op for the next kDiag round. Returns false (with
+  // err set) when a diagnostic is already in flight - diagnostic rounds are
+  // single-flight, the caller reads the previous report first.
+  bool RequestDiag(GcDiagOp op, GcHeader *target, uint64_t arg, std::string *err);
+  // Takes the finished diagnostic report (clears it). When no round has run
+  // yet, returns an empty ok=false result WITHOUT touching the staged
+  // request (the round still runs later; gc.result() takes it then).
+  GcDiagResult TakeDiagResult();
+  // True when a diagnostic request is staged and its round has not run.
+  bool DiagStaged();
+  // True when a report is finished and not yet taken.
+  bool DiagReportReady();
   // A buffered candidate: header + the registry epoch at buffer time (VM
   // teardown entries are discarded wholesale) + the slot's candidate
   // generation at buffer time (CandidateGenOf - freed-then-reused slot
@@ -766,6 +837,19 @@ class GcCollector {
   // different threads (requester / barrier collector).
   mutable std::mutex lastCollectMutex_;
   GcLastCollect lastCollect_;
+  // Diagnostic round state (see DiagRound / RequestDiag): the pending op +
+  // target and the finished report. diagIslands_, when non-null, redirects
+  // RunTrialDeletion's island verdict into a read-only record (findCycles).
+  std::mutex diagMutex_;
+  bool diagRequested_{false};  // registered, round not run yet
+  bool diagInFlight_{false};   // a report is ready and not yet taken
+  GcDiagOp diagOp_{GcDiagOp::kAudit};
+  GcHeader *diagTarget_{nullptr};
+  uint64_t diagArg_{0};
+  GcDiagResult diagResult_;
+  std::vector<GcDiagIsland> *diagIslands_{nullptr};
+  std::vector<GcDiagSnapshot> diagSnapshots_;
+  uint64_t diagSnapshotSeq_{0};
   // Root-walk wall time handed over by the scheduler's collection body (the
   // only site that can time GcMarkRoots); consumed and cleared by Collect.
   std::atomic<int64_t> pendingRootsMs_{0};

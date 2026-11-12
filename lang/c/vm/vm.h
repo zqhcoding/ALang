@@ -1469,6 +1469,13 @@ class VM {
   // marker armed; it clears once no explicit work is outstanding.
   void MnArriveExplicitCollect();
 
+  // Triggers the pending diagnostic round (the op/target were registered on
+  // the collector by the gc module's diagnostics via GcCollector::RequestDiag
+  // - this only sets the barrier request and arms the cadence hook; the
+  // caller reads the report from the collector after the round, via
+  // gc.result()).
+  void RequestDiagRound();
+
   // Reap upvalues with refcount == 0. Called from GcCollector::Collect after
   // SweepPhase so the heapValue Slot's GcUnref runs on a still-marked (live)
   // captured object, not on already-swept memory.

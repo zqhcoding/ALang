@@ -906,6 +906,37 @@ void GcCollector::RunTrialDeletion(const std::vector<CandidateEntry> &snapshot, 
     CrashDumpEnd();
     std::_Exit(134);
   }
+  if (safe && !preserveIsland && diagIslands_ != nullptr) {
+    // Diagnostic read-out (gc.findCycles): the island verdict machinery ran
+    // unchanged - record the group's shape and free NOTHING. The heap stays
+    // untouched (members keep their real rc; the round's accounting reads
+    // freedTotal=0). findCycles feeds the core unpinned root-mark seeds, so
+    // no candidate pins are outstanding and skipping the tail release is
+    // safe; the accounting update below mirrors the reclamation tail's.
+    GcDiagIsland rec;
+    rec.members = island.size();
+    for (uint32_t idx : island) {
+      GcHeader *h = cycleTable_[idx].h;
+      const char *cls = h->type == GcType_Object ? reinterpret_cast<Object *>(h)->className.c_str() : "";
+      bool merged = false;
+      for (auto &tc : rec.byType) {
+        if (tc.type == static_cast<int>(h->type) && tc.className == cls) {
+          tc.count += 1;
+          merged = true;
+          break;
+        }
+      }
+      if (!merged && rec.byType.size() < 32) {
+        rec.byType.push_back(GcDiagTypeCount{static_cast<int>(h->type), cls, 1});
+      }
+    }
+    diagIslands_->push_back(std::move(rec));
+    roundAcc_.markMs = SteadyNowMsCycle() - scanStart;
+    roundAcc_.cycleVisited = visitedCount;
+    roundAcc_.cycleIsland = island.size();
+    roundAcc_.candidates = snapshot.size();
+    return;
+  }
   if (safe && !preserveIsland) {
     // Census-saved survivors first: math-dead nodes the census named alive.
     // Their real external margin may be zero - every real unit can come from
