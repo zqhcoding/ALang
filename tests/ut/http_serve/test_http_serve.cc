@@ -70,7 +70,7 @@ void TestBlockingDequeueServesRealRequest() {
 
   // Blocked waiter thread: dequeue -> respond 200 "ut-ok".
   std::thread waiter([srv]() {
-    HttpQueueRequest *req = HttpHvDequeueRequestBlocking(srv);
+    HttpQueueRequestPtr req = HttpHvDequeueRequestBlocking(srv);
     assert(req != nullptr);
     assert(std::string(HttpHvRequestMethod(req)) == "GET");
     assert(std::string(HttpHvRequestPath(req)) == "/ut");
@@ -100,7 +100,7 @@ void TestCloseWakesBlockedDequeueWithNull() {
 
   std::thread waiter([srv]() {
     // Must return nullptr (not hang, not crash) once the server closes.
-    HttpQueueRequest *req = HttpHvDequeueRequestBlocking(srv);
+    HttpQueueRequestPtr req = HttpHvDequeueRequestBlocking(srv);
     assert(req == nullptr);
   });
 
