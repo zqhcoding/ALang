@@ -1,0 +1,665 @@
+/**
+ * Copyright 2024 ZQH
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+#include "vm/vm.h"
+#include "vm/gc.h"
+#include "vm/crash_dump.h"
+#include "common/logger.h"
+
+#include <chrono>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#if defined(__APPLE__)
+#include <mach-o/dyld.h>
+#endif
+#include <unordered_set>
+
+namespace lang {
+namespace vm {
+
+namespace {
+
+// Data-release pipeline census (AL_GC_STATS token "sweep"): the standing
+// observation window for the deferred-destroy drain - entries vs duplicate /
+// swept / probe-skipped / freed outcomes. Local static copy: the drain
+// census gates live in the translation units that consume them (this file
+// and gc_deferred.cc).
+bool DrDebugOn() {
+  static const bool on = memdbg::GcStatsConfig().sweep;
+  return on;
+}
+
+}  // namespace
+
+void GcCollector::DeferFree(GcHeader *h) {
+  std::lock_guard<std::mutex> lock(deferMutex_);
+  deferredFrees_.push_back(h);
+}
+
+// EndSweep's deferred-destroy drain sets this to the round's swept set: a
+// deferred object's slot values may reference partners the sweep already
+// freed this round (the value took grace/verdict and joined toFree while the
+// owner's rc-destroy was claim-deferred). Unrefing freed memory is the
+// dead-object bust family; the ref is moot anyway (the target's memory is
+// gone), so the release degrades to clearing the slot.
+thread_local std::unordered_set<GcHeader *> *t_endSweepDeadSet = nullptr;
+
+void GcCollector::EndSweep() {
+  std::vector<GcHeader *> pending;
+  {
+    std::lock_guard<std::mutex> lock(deferMutex_);
+    pending.swap(deferredFrees_);
+    sweeping_.store(false, std::memory_order_release);
+  }
+  // Drain deferred frees now that the sweep no longer iterates the
+  // all-objects list. Each entry's refcount already reached zero; a pinned
+  // entry (0x7FFFFFFF family) is skipped by the same zero-check the inline
+  // path uses. An entry whose object joined THIS round's toFree is skipped
+  // by pointer match before any refcount read: the sweep already ran the
+  // cascade and freed it (the slot may even be reused by a published-later
+  // allocation), so its memory must not be touched here. Parked all-objects
+  // publications splice back after the drain, still inside the barrier
+  // window - the walks are done and no mutator has woken yet.
+  // O(1) membership probe for the drain's skip below: a linear find over
+  // sweepBuffer_ per deferred entry burned quadratic time under threshold-1
+  // churn (thousands of both) and stalled the barrier round past the
+  // sysmon's safepoint budget.
+  std::unordered_set<GcHeader *> sweptSet(sweepBuffer_.begin(), sweepBuffer_.end());
+  t_endSweepDeadSet = &sweptSet;
+  // Duplicate-defer suppression: the same header must never appear twice in
+  // one drain (a resurrect-then-redefer sequence lands two entries; the first
+  // frees the slot, the second would read poisoned memory). The deferred-
+  // destroy ref guard in GcRefDeadProbe closes the resurrection itself; this
+  // is the drain-side belt.
+  std::unordered_set<GcHeader *> drainSeen;
+  // Drain census (AL_GC_STATS token "sweep"): where the deferred-destroy entries
+  // go. A healthy drain shows every entry landing in exactly one bucket;
+  // entries skipped with rc != 0 (pinned/survived) are the #221/#222 family.
+  const bool drainDebugOn = DrDebugOn();
+  uint64_t dbgEntries = 0;
+  uint64_t dbgDup = 0;
+  uint64_t dbgSwept = 0;
+  uint64_t dbgProbe = 0;
+  uint64_t dbgRcNonZero = 0;
+  uint64_t dbgFreed = 0;
+  for (auto *h : pending) {
+    if (!drainSeen.insert(h).second) {
+      ++dbgDup;
+      continue;
+    }
+    ++dbgEntries;
+    if (sweptSet.find(h) != sweptSet.end()) {
+      ++dbgSwept;
+      continue;
+    }
+    // Stale-entry guard: an entry whose slot was already freed (poisoned by
+    // whichever path ran its destroy first) must not be touched - the rc
+    // load below faults on the ASan shadow (the drain use-after-poison
+    // family). The probe reads shadow bytes only, never the slot, so it is
+    // safe on freed memory and costs nothing in release builds.
+    if (memdbg::MemDebugOn() && slab().AsanProbeRangePublic(reinterpret_cast<char *>(h) + 8, sizeof(uint64_t))) {
+      ++dbgProbe;
+      continue;
+    }
+    if (h->refcount.load(std::memory_order_relaxed) != 0) {
+      ++dbgRcNonZero;
+      continue;
+    }
+    CallFinalizer(h);
+    UnrefChildSlots(h);
+    // No manual unlink: FreeObject unlinks under the register mutex (the
+    // old unlink here double-unlinked with FreeObject's own).
+    FreeObject(h);
+    ++dbgFreed;
+  }
+  if (drainDebugOn) {
+    std::fprintf(
+      stderr, "[DRAINDBG] entries=%llu dup=%llu swept=%llu probe=%llu rcNonZero=%llu freed=%llu sweptSetSize=%zu\n",
+      (unsigned long long)dbgEntries, (unsigned long long)dbgDup, (unsigned long long)dbgSwept,
+      (unsigned long long)dbgProbe, (unsigned long long)dbgRcNonZero, (unsigned long long)dbgFreed, sweptSet.size());
+  }
+  t_endSweepDeadSet = nullptr;
+  std::vector<GcHeader *> parked;
+  {
+    std::lock_guard<std::mutex> lock(pendingRegMutex_);
+    parked.swap(pendingRegistrations_);
+  }
+  if (!parked.empty()) {
+    std::lock_guard<std::mutex> lock(registerMutex_);
+    for (auto *h : parked) {
+      // Freed-entry skip WITHOUT touching the slot: an entry whose object
+      // this round's drain (or the sweep) freed carries a poisoned slot -
+      // the in-slot kPendingRegFlag read below would fault on it (the
+      // drain UAP family; the drain's own erase only cleans the LIVE
+      // pendingRegistrations_, not this pre-drain snapshot). MarkVerify-
+      // LooksFreed probes the shadow first and the free-site canary second,
+      // both without dereferencing live-slot semantics.
+      if (slab().MarkVerifyLooksFreed(h)) {
+        continue;
+      }
+      // A parked object whose destroy landed in this round's drain was
+      // already freed (kPendingRegFlag cleared by FreeObject's skip path) -
+      // splicing freed memory would poison the all-objects list.
+      if ((h->sweepGrace.load(std::memory_order_relaxed) & kPendingRegFlag) == 0) {
+        continue;
+      }
+      h->sweepGrace.fetch_and(~kPendingRegFlag, std::memory_order_relaxed);
+      h->next = sentinel_.next;
+      h->prev = &sentinel_;
+      sentinel_.next->prev = h;
+      sentinel_.next = h;
+    }
+  }
+}
+
+namespace {
+
+// Release one child slot on the refcount destroy path: unref the child the
+// slot owns (any GC-heap type - strings were hand-decremented here before,
+// but object/iterator/coro children were silently leaked, leaving them
+// reachable only at refcount>0 for the sweep to kill under their surviving
+// holders) and clear the slot storage. Interned strings own no reference.
+// Callable slots (function/graph/class) surface only their defining module
+// through GcPtr: that back-pointer is weak - the module namespace stays
+// rooted by moduleCache_ and GC tracing - so the slot owns no reference on
+// it and must not unref it, or destroying any frame/attr holding a closure
+// steals the module cache's pin and frees the namespace under its holders.
+void ReleaseChildSlot(Slot &s) {
+  const SlotType type = s.Type();
+  if (type != SlotFunction && type != SlotGraph && type != SlotClass) {
+    GcHeader *h = s.GcPtr();
+    if (h != nullptr && !IsInterned(h) &&
+        (t_endSweepDeadSet == nullptr || t_endSweepDeadSet->find(h) == t_endSweepDeadSet->end())) {
+      GcUnref(h);
+    }
+  }
+  Slot::ReleaseAndClear(s);
+}
+
+}  // namespace
+
+void GcCollector::NoteRcDestroyFrame() {
+  // Same accessor RecordRefOp uses: the calling thread's executor top frame.
+  // Threads outside a VM slice (native teardown, GC-only threads) record no
+  // frame; the bust replay prints frame=native for those frees.
+  VMExec *e = VM::CurrentThreadExec();
+  if (e != nullptr && e->frameDepth_ > 0 && e->frame_ != nullptr) {
+    memdbg::SetRecordFreeFrame(static_cast<uint32_t>(e->frame_->code), static_cast<uint32_t>(e->frame_->pc), true);
+  } else {
+    memdbg::SetRecordFreeFrame(0, 0, false);
+  }
+}
+
+// Orphan side of the lockstep (see KeepDataChildrenAlive in gc_full.cc): the
+// parent's child-clearing paths null the data-struct fields; drop the keep
+// stamp so the orphaned struct collects on the next sweep instead of leaking
+// forever. Self-linked children are this round's toFree members (memory
+// valid, stamp irrelevant) - skip them.
+void GcCollector::ResetDataChildGrace(GcHeader *child) {
+  if (child == nullptr || child->prev == child || child->next == child) {
+    return;
+  }
+  // Clear the keep stamp + grace counter, PRESERVING the flag bits: a
+  // pending data-child release entry on the child must stay recognisable
+  // for the drain's release ticket.
+  child->sweepGrace.fetch_and(~(kSweepGraceCounterMask | kSweepKeepFlag), std::memory_order_relaxed);
+}
+
+void GcCollector::UnrefChildSlots(GcHeader *obj) {
+  // Frameless callers (sweep pass, EndSweep drain, native teardown cascades)
+  // stamp their entries with the collector site; frame-active callers keep
+  // the frame identity (RecordRefOp prefers the frame stamp).
+  memdbg::NativeRefSiteGuard siteGuard(memdbg::NativeRefSite::SweepRelease);
+  switch (obj->type) {
+    case GcType_Object: {
+      auto *o = reinterpret_cast<Object *>(obj);
+      if (vm_ != nullptr) {
+        vm_->UnregisterSyncPayload(o);
+      }
+      o->attrs.ForEach([](uint32_t key, Slot &val) { ReleaseChildSlot(val); });
+      for (auto &v : o->flatAttrs) {
+        ReleaseChildSlot(v);
+      }
+      // Schedule the data children's pin releases for the round drain
+      // (DrainPendingDataReleases): the pins stay live until then, so
+      // borrow windows over the children's buffers remain valid past the
+      // parent's death - the lifetime model the orphan sweep always
+      // provided. A child still pinned elsewhere (e.g. an iterator
+      // container hold) outlives the release on its own refcount.
+      auto &gc = GcCollector::instance();
+      if (o->listData != nullptr) {
+        gc.DeferDataChildRelease(reinterpret_cast<GcHeader *>(o->listData));
+        o->listData = nullptr;
+      }
+      if (o->dictData != nullptr) {
+        gc.DeferDataChildRelease(reinterpret_cast<GcHeader *>(o->dictData));
+        o->dictData = nullptr;
+      }
+      if (o->setData != nullptr) {
+        gc.DeferDataChildRelease(reinterpret_cast<GcHeader *>(o->setData));
+        o->setData = nullptr;
+      }
+      if (o->generatorHf != nullptr) {
+        GcUnref(reinterpret_cast<GcHeader *>(o->generatorHf));
+        o->generatorHf = nullptr;
+      }
+      if (o->weakContainerData != nullptr) {
+        delete o->weakContainerData;
+        o->weakContainerData = nullptr;
+      }
+      if (o->waitData != nullptr) {
+        delete o->waitData;
+        o->waitData = nullptr;
+      }
+      if (o->mutexData != nullptr) {
+        delete o->mutexData;
+        o->mutexData = nullptr;
+      }
+      if (o->atomicData != nullptr) {
+        delete o->atomicData;
+        o->atomicData = nullptr;
+      }
+      if (o->chanData != nullptr) {
+        delete o->chanData;
+        o->chanData = nullptr;
+      }
+      if (o->scopeData != nullptr) {
+        // Sweep-time release: drop the scope's child pins, then the payload.
+        for (auto *hf : o->scopeData->children) {
+          GcUnref(reinterpret_cast<GcHeader *>(hf));
+        }
+        delete o->scopeData;
+        o->scopeData = nullptr;
+      }
+      if (o->weakData != nullptr) {
+        // Unlink from the referent's registry list, then drop the payload.
+        // No child release happens here: the payload holds no refcount unit
+        // on the referent (that is the entire contract).
+        WeakRegistry::Detach(o->weakData);
+        delete o->weakData;
+        o->weakData = nullptr;
+      }
+      break;
+    }
+    case GcType_List: {
+      for (auto &e : reinterpret_cast<List *>(obj)->elements) {
+        ReleaseChildSlot(e);
+      }
+      break;
+    }
+    case GcType_Dict: {
+      auto *d = reinterpret_cast<Dict *>(obj);
+      d->entries.ForEach([&](const Slot &key, Slot &value) {
+        ReleaseChildSlot(const_cast<Slot &>(key));
+        ReleaseChildSlot(value);
+      });
+      break;
+    }
+    case GcType_Set: {
+      auto *s = reinterpret_cast<Set *>(obj);
+      for (const Slot &m : s->members) {
+        ReleaseChildSlot(const_cast<Slot &>(m));
+      }
+      break;
+    }
+    case GcType_Iterator: {
+      auto *it = reinterpret_cast<Iterator *>(obj);
+      if (it->container != nullptr) {
+        // Ownership contract (CreateIterator): the iterator pins its container
+        // for every kind, so the rc destroy path releases that hold here.
+        GcHeader *h = it->container;
+        if (!IsInterned(h)) {
+          GcUnref(h);
+        }
+      }
+      for (auto &s : it->slots) {
+        ReleaseChildSlot(s);
+      }
+      it->container = nullptr;
+      break;
+    }
+    case GcType_String: {
+      break;
+    }
+    case GcType_Bytes: {
+      break;
+    }
+    case GcType_HeapFrame: {
+      auto *hf = reinterpret_cast<HeapFrame *>(obj);
+      for (auto &f : hf->stack) {
+        for (auto &s : f.slots) {
+          ReleaseChildSlot(s);
+        }
+        for (auto &s : f.vars) {
+          ReleaseChildSlot(s);
+        }
+        if (f.names) {
+          for (auto &[_, s] : *f.names) {
+            ReleaseChildSlot(const_cast<Slot &>(s));
+          }
+        }
+        if (f.savedVars != nullptr) {
+          for (auto &sv : *f.savedVars) {
+            ReleaseChildSlot(sv);
+          }
+        }
+      }
+      ReleaseChildSlot(hf->result);
+      ReleaseChildSlot(hf->thrownValue);
+      break;
+    }
+    case GcType_ExceptionInfo: {
+      break;
+    }
+    default: {
+      break;
+    }
+  }
+}
+
+void GcCollector::DecRefChildStrings(GcHeader *obj) {
+  auto decRef = [](const Slot &s) {
+    GcHeader *h = const_cast<Slot &>(s).GcPtr();
+    if (h != nullptr && !IsInterned(h) && (h->type == GcType_String || h->type == GcType_Bytes) &&
+        h->refcount.load(std::memory_order_relaxed) > 0) {
+      h->refcount.fetch_sub(1, std::memory_order_relaxed);
+    }
+  };
+  switch (obj->type) {
+    case GcType_Object: {
+      auto *o = reinterpret_cast<Object *>(obj);
+      o->attrs.ForEach([&](uint32_t, Slot &val) { decRef(val); });
+      for (auto &v : o->flatAttrs) {
+        decRef(v);
+      }
+      // Do NOT recurse into listData/dictData/setData: those containers are
+      // tracked as their own GC objects and are swept (and string-decremented)
+      // independently in the same cycle when unreachable.
+      break;
+    }
+    case GcType_List: {
+      for (auto &e : reinterpret_cast<List *>(obj)->elements) {
+        decRef(e);
+      }
+      break;
+    }
+    case GcType_Dict: {
+      reinterpret_cast<Dict *>(obj)->entries.ForEach([&](const Slot &key, Slot &value) {
+        decRef(key);
+        decRef(value);
+      });
+      break;
+    }
+    case GcType_Set: {
+      for (const Slot &m : reinterpret_cast<Set *>(obj)->members) {
+        decRef(m);
+      }
+      break;
+    }
+    case GcType_Iterator: {
+      auto *it = reinterpret_cast<Iterator *>(obj);
+      if (it->container != nullptr) {
+        GcHeader *h = it->container;
+        if (h != nullptr && !IsInterned(h) && (h->type == GcType_String || h->type == GcType_Bytes) &&
+            h->refcount.load(std::memory_order_relaxed) > 0) {
+          h->refcount.fetch_sub(1, std::memory_order_relaxed);
+        }
+      }
+      for (auto &s : it->slots) {
+        decRef(s);
+      }
+      break;
+    }
+    case GcType_HeapFrame: {
+      auto *hf = reinterpret_cast<HeapFrame *>(obj);
+      for (auto &f : hf->stack) {
+        for (auto &s : f.slots) {
+          decRef(s);
+        }
+        for (auto &s : f.vars) {
+          decRef(s);
+        }
+        if (f.names) {
+          for (auto &[_, s] : *f.names) {
+            decRef(s);
+          }
+        }
+        if (f.savedVars != nullptr) {
+          for (auto &sv : *f.savedVars) {
+            decRef(sv);
+          }
+        }
+      }
+      decRef(hf->result);
+      decRef(hf->thrownValue);
+      break;
+    }
+    default: {
+      break;
+    }
+  }
+}
+
+void GcCollector::ClearChildSlots(GcHeader *obj) {
+  memdbg::NativeRefSiteGuard siteGuard(memdbg::NativeRefSite::SweepRelease);
+  switch (obj->type) {
+    case GcType_Object: {
+      auto *o = reinterpret_cast<Object *>(obj);
+      if (vm_ != nullptr) {
+        vm_->UnregisterSyncPayload(o);
+      }
+      o->attrs.ForEach([](uint32_t key, Slot &val) { Slot::ReleaseAndClear(val); });
+      for (auto &v : o->flatAttrs) {
+        Slot::ReleaseAndClear(v);
+      }
+      ResetDataChildGrace(reinterpret_cast<GcHeader *>(o->listData));
+      ResetDataChildGrace(reinterpret_cast<GcHeader *>(o->dictData));
+      ResetDataChildGrace(reinterpret_cast<GcHeader *>(o->setData));
+      o->listData = nullptr;
+      o->dictData = nullptr;
+      o->setData = nullptr;
+      if (o->generatorHf != nullptr) {
+        GcUnref(reinterpret_cast<GcHeader *>(o->generatorHf));
+        o->generatorHf = nullptr;
+      }
+      if (o->weakContainerData != nullptr) {
+        delete o->weakContainerData;
+        o->weakContainerData = nullptr;
+      }
+      if (o->waitData != nullptr) {
+        delete o->waitData;
+        o->waitData = nullptr;
+      }
+      if (o->mutexData != nullptr) {
+        delete o->mutexData;
+        o->mutexData = nullptr;
+      }
+      if (o->atomicData != nullptr) {
+        delete o->atomicData;
+        o->atomicData = nullptr;
+      }
+      if (o->chanData != nullptr) {
+        delete o->chanData;
+        o->chanData = nullptr;
+      }
+      if (o->scopeData != nullptr) {
+        // Pre-free clear: children are being swept; drop the scope's pins
+        // without running child unref chains.
+        for (auto *hf : o->scopeData->children) {
+          GcUnref(reinterpret_cast<GcHeader *>(hf));
+        }
+        delete o->scopeData;
+        o->scopeData = nullptr;
+      }
+      if (o->weakData != nullptr) {
+        // Sweep-time release: unlink the registry node (no release - the
+        // payload holds no unit) and drop the payload.
+        WeakRegistry::Detach(o->weakData);
+        delete o->weakData;
+        o->weakData = nullptr;
+      }
+      break;
+    }
+    case GcType_List: {
+      for (auto &e : reinterpret_cast<List *>(obj)->elements) {
+        Slot::ReleaseAndClear(e);
+      }
+      break;
+    }
+    case GcType_Dict: {
+      auto *d = reinterpret_cast<Dict *>(obj);
+      d->entries.ForEach([](const Slot &key, Slot &value) {
+        Slot::ReleaseAndClear(const_cast<Slot &>(key));
+        Slot::ReleaseAndClear(value);
+      });
+      break;
+    }
+    case GcType_Set: {
+      auto *s = reinterpret_cast<Set *>(obj);
+      for (const Slot &m : s->members) {
+        Slot::ReleaseAndClear(const_cast<Slot &>(m));
+      }
+      break;
+    }
+    case GcType_Iterator: {
+      auto *it = reinterpret_cast<Iterator *>(obj);
+      for (auto &s : it->slots) {
+        Slot::ReleaseAndClear(s);
+      }
+      it->slots.clear();
+      if (it->container != nullptr && !IsInterned(it->container)) {
+        // Sweep-side release mirrors UnrefChildSlots: the iterator owned a
+        // reference for every container kind, so the pre-free clear drops it
+        // here. Refcounts of toFree members are pinned, so the unref cannot
+        // cascade into a recursive free mid-sweep.
+        GcUnref(it->container);
+      }
+      it->container = nullptr;
+      break;
+    }
+    case GcType_String: {
+      break;
+    }
+    case GcType_Bytes: {
+      break;
+    }
+    case GcType_HeapFrame: {
+      auto *hf = reinterpret_cast<HeapFrame *>(obj);
+      for (auto &f : hf->stack) {
+        for (auto &s : f.slots) {
+          Slot::ReleaseAndClear(s);
+        }
+        for (auto &s : f.vars) {
+          Slot::ReleaseAndClear(s);
+        }
+        if (f.names) {
+          for (auto &[_, s] : *f.names) {
+            Slot::ReleaseAndClear(const_cast<Slot &>(s));
+          }
+        }
+        if (f.savedVars != nullptr) {
+          for (auto &sv : *f.savedVars) {
+            Slot::ReleaseAndClear(sv);
+          }
+        }
+      }
+      Slot::ReleaseAndClear(hf->result);
+      Slot::ReleaseAndClear(hf->thrownValue);
+      break;
+    }
+    case GcType_ExceptionInfo: {
+      auto *ex = reinterpret_cast<ExceptionInfo *>(obj);
+      Slot::ReleaseAndClear(ex->payload);
+      break;
+    }
+    default: {
+      break;
+    }
+  }
+}
+
+void GcCollector::CallFinalizer(GcHeader *obj) {
+  // Second net behind the GcUnref guard: a finalizer dispatch on memory the
+  // slab already freed busts with the full forensics chain instead of
+  // reading the dead object's attrs (the use-after-poison capture shape).
+  if (memdbg::MemDebugOn() && slab_.AsanProbeRangePublic(reinterpret_cast<char *>(obj) + 8, sizeof(uint64_t))) {
+    slab_.BustDeadUnrefPublic(obj, obj->refcount.load(std::memory_order_relaxed));
+  }
+  if (obj->type != GcType_Object) {
+    return;
+  }
+  // Objects freed before SetVM binds the VM (a threshold trip during VM
+  // construction - OnAlloc's Collect runs with vm_ == nullptr) have no name
+  // interner and no native-module surface to finalize against.
+  if (vm_ == nullptr) {
+    return;
+  }
+  auto *o = reinterpret_cast<Object *>(obj);
+  auto *found = o->attrs.Find(vm_->InternName("__finalize"));
+  if (found != nullptr && found->Type() == SlotNativeFunc) {
+    auto *nf = found->GetNativeFunc();
+    auto nativeFunc = reinterpret_cast<LangNativeFunc>(nf->func);
+    auto *apiStruct = static_cast<LangModuleApi *>(nf->api);
+    // nf->api is the module's SHARED api struct: parallel workers hold cached
+    // shallow clones of it, and any thread may be entering a native call while
+    // this finalizer runs. Never mutate the shared struct here - a worker's
+    // next native call would observe heapFrame == nullptr or a stale
+    // namespaceObj pointing at this dying object (UAF after the sweep frees
+    // it). Run the finalizer on this thread's own clone and restore its
+    // per-call fields afterwards so sequential finalizers stay isolated.
+    auto *api = vm_->CloneApiForThread(apiStruct);
+    void *savedHeapFrame = api->heapFrame;
+    void *savedResumeContext = api->resumeContext;
+    void *savedNamespaceObj = api->namespaceObj;
+    api->heapFrame = nullptr;
+    api->resumeContext = nullptr;
+    api->namespaceObj = o;
+    LangSlot args[1];
+    // GcGuard prevents a re-entrant sweep if the finalizer allocates GC
+    // objects (OnAlloc fires Collect when gcDisableCount_ == 0), which
+    // would corrupt the sweep iteration we are currently inside.
+    GcGuard _g;
+    try {
+      nativeFunc(api, args, 0);
+    } catch (const Exception &) {
+      api->heapFrame = savedHeapFrame;
+      api->resumeContext = savedResumeContext;
+      api->namespaceObj = savedNamespaceObj;
+      throw;
+    } catch (const std::exception &e) {
+      api->heapFrame = savedHeapFrame;
+      api->resumeContext = savedResumeContext;
+      api->namespaceObj = savedNamespaceObj;
+      // A native finalizer can fire mid-sweep or during teardown, where no
+      // ALang frame exists to receive an error and an escaping exception
+      // would terminate the process. Report loudly and let the destroy
+      // cascade continue: a failing destructor must not block reclamation.
+      std::fprintf(stderr, "[FATAL] native finalizer failed: %s\n", e.what());
+    } catch (...) {
+      api->heapFrame = savedHeapFrame;
+      api->resumeContext = savedResumeContext;
+      api->namespaceObj = savedNamespaceObj;
+      std::fprintf(stderr, "[FATAL] native finalizer failed: unknown error\n");
+    }
+    api->heapFrame = savedHeapFrame;
+    api->resumeContext = savedResumeContext;
+    api->namespaceObj = savedNamespaceObj;
+  }
+}
+
+}  // namespace vm
+}  // namespace lang

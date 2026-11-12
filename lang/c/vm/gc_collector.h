@@ -1,0 +1,813 @@
+/**
+ * Copyright 2024 ZQH
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+#ifndef __VM_GC_COLLECTOR_H__
+#define __VM_GC_COLLECTOR_H__
+
+#include "vm/gc_rc.h"
+#include "vm/gc_slab.h"
+
+namespace lang {
+namespace vm {
+
+// ========== GcCollector ==========
+
+class GcCollector {
+ public:
+  // Retired-buffer (deferred slab free) volume that requests a drain-only
+  // safepoint round: the deferred list drains only at a collection quorum,
+  // and string-payload/container churn retires buffers without any GcNew
+  // (in-place appends realloc through SlabAlloc directly), so without this
+  // bypass an allocation-heavy window ratchets RSS linearly with the
+  // allocation rate between coalesced rounds. Drain-only rounds are cheap
+  // (no mark/sweep), so the cap is intentionally low.
+  static constexpr size_t kDeferredBytesPressureCap = 64u * 1024u * 1024u;
+  // Floor interval between guarded-region round requests (the collector-side
+  // throttle that keeps VM::HandleGcThreshold's mutex off the allocation hot
+  // path; the VM request path re-coalesces on top of this).
+  static constexpr int64_t kGcRequestIntervalFloorMs = 100;
+  // Timestamp of the last guarded-region round request (steady-clock ms):
+  // collector-side throttle for OnAlloc's guarded trip, see above.
+  std::atomic<int64_t> lastDeferredRequestMs_{0};
+
+  // Volume-driven round request from the slab's deferred-free path (see
+  // kDeferredBytesPressureCap). No-op before Run() binds vm_. Out-of-line:
+  // VM is incomplete here.
+  void RequestDeferredPressureRound();
+
+  static GcCollector &instance() {
+    // Deliberately leaked: the collector must outlive every embedder-side
+    // owner (apy's DALangPy singleton etc.). A function-local static is
+    // destroyed at module unload BEFORE those owners tear their VMs down,
+    // and any later GcNew/FreeObject then locks a destroyed registerMutex_
+    // ("mutex lock failed: Invalid argument" at interpreter exit).
+    static GcCollector *gc = new GcCollector();
+    return *gc;
+  }
+
+  // Collector mode, fixed at process start from the environment (see the
+  // GcCollectorMode contract at the top of this header):
+  //   - rc (default): RC is the only reclamation path; every requested
+  //     round degrades to the drain-only body (newborn prune + allocator
+  //     drains) and islands are retained until exit.
+  //   - cycle: RC is the reclamation main path; the GC runs a trial-deletion
+  //     cycle collector over candidate objects only (gc_cycle.cc).
+  //   - full: the forensic global mark-sweep (gc_full.cc) - the mem_suite
+  //     leak-verdict mode.
+  static GcMode Mode() { return GcCollectorMode(); }
+  // Host-teardown gate: set once the last VM starts destructing. From that
+  // point the heap is being torn down wholesale - candidate buffering, the
+  // newborn registry and TLS-batched detaches must bypass their thread-local
+  // batches, whose destructors may already have run by the time ~VM's slot
+  // releases fire (the exit()-window crash class).
+  void SetEmbedTeardown() { embedTeardown_.store(true, std::memory_order_release); }
+  bool EmbedTeardown() const { return embedTeardown_.load(std::memory_order_acquire); }
+
+  // Move the calling thread's deferred-batch residue into pendingDataReleases_
+  // (runs at every drain and at worker-loop exit). Public: the worker-loop
+  // exit path flushes its own batch before the thread terminates.
+  void FlushThreadDataReleaseBatch();
+
+  // Publish a freshly allocated object onto the all-objects list.
+  // The mutex keeps list splices atomic once GcNew may run on multiple
+  // scheduler threads. During a barrier GC round the publication is parked
+  // in pendingRegistrations_ instead: the round's walks traverse the list
+  // raw, so a concurrent splice would corrupt the traversal; parked objects
+  // carry marked=true (the GcNew guard) and are invisible to the round by
+  // construction. EndSweep publishes them while the barrier still holds.
+  void RegisterObject(GcHeader *obj) {
+    // Registered stamp (see kRegisteredStamp): written before the pending
+    // branch so mid-sweep parkers carry it too.
+    *(reinterpret_cast<uint8_t *>(obj) + 9) = kRegisteredStamp;
+    liveCount_.fetch_add(1, std::memory_order_relaxed);
+    if (sweeping_.load(std::memory_order_acquire)) {
+      // Parked registration: the object is NOT on the all-objects list yet
+      // (EndSweep splices it) - mark it so a same-round destroy (deferred
+      // into EndSweep's drain) skips the unlink, and the splice skips
+      // entries that died before publication.
+      obj->sweepGrace.fetch_or(kPendingRegFlag, std::memory_order_relaxed);
+      std::lock_guard<std::mutex> lock(pendingRegMutex_);
+      pendingRegistrations_.push_back(obj);
+      return;
+    }
+    std::lock_guard<std::mutex> lock(registerMutex_);
+    obj->next = sentinel_.next;
+    obj->prev = &sentinel_;
+    sentinel_.next->prev = obj;
+    sentinel_.next = obj;
+  }
+
+  // Visit every live GC heap object. Used by VM cleanup (e.g., to free native
+  // coroutine contexts held in HeapFrames before ReleaseAll frees the heap).
+  template <typename Fn>
+  void ForEachObject(Fn &&fn) {
+    GcHeader *cur = sentinel_.next;
+    while (cur != &sentinel_) {
+      GcHeader *next = cur->next;
+      fn(cur);
+      cur = next;
+    }
+  }
+
+  // Number of objects on the all-objects list. Maintained incrementally by
+  // RegisterObject (+1) and FreeObject (-1) - every list member is registered
+  // exactly once and freed exactly once, so the counter is exact without a
+  // mutex walk. Diagnostic (the ASan ALLOC_TRACE leak signal keys on live
+  // growth, not reserved-page ratchet).
+  size_t LiveObjectCount() { return static_cast<size_t>(liveCount_.load(std::memory_order_relaxed)); }
+
+  // Reset every object's mark bit to false at the start of the mark phase so
+  // objects marked=true by GcNew don't bypass tracing. Under registerMutex_:
+  // an inline destroy (a claim race landing just before BeginSweep) unlinks
+  // under the same mutex, so the mark walk cannot traverse a node being
+  // unlinked and destroyed.
+  void ClearAllMarks() {
+    std::lock_guard<std::mutex> lock(registerMutex_);
+    for (GcHeader *c = sentinel_.next; c != &sentinel_; c = c->next) {
+      c->marked.store(false, std::memory_order_relaxed);
+    }
+  }
+
+  // Walk every object still on the all-objects list. Forensic use only (the
+  // sweep-live island scan): one call is a full heap pass. During SweepPhase
+  // the island scan must ALSO walk sweepScanExtra_ (the current toFree set):
+  // victims are unlinked before the scan runs, so an island held together by
+  // other victims (pair list -> event chains) looks EXTERNAL without them.
+  template <typename F>
+  void ForEachHeapObject(F fn) {
+    for (GcHeader *c = sentinel_.next; c != &sentinel_; c = c->next) {
+      fn(c);
+    }
+    if (sweepScanExtra_ != nullptr) {
+      for (GcHeader *c : *sweepScanExtra_) {
+        fn(c);
+      }
+    }
+  }
+
+  // Set by SweepPhase around victim collection so the island scan sees the
+  // full candidate set (live objects + this round's victims). Null outside
+  // the sweep.
+  std::vector<GcHeader *> *sweepScanExtra_{nullptr};
+
+  // RC-free-held probe (forensic, AL_RC_FREE_HELD=1): FreeObject runs
+  // VM::ScanExecFramesForPtr on dying objects while the budget lasts; the
+  // budget refills per sweep so the probe cannot grind a churn-heavy free
+  // path. On by default in forensics capture sessions only.
+  bool rcFreeHeldProbeOn_{[] {
+    const char *v = std::getenv("AL_RC_FREE_HELD");
+    return v != nullptr && *v != '\0' && *v != '0';
+  }()};
+  int rcFreeHeldBudget_{0};
+
+  // Weak-registry probe (forensic, AL_RAWHOLDER_PROBE=1): FreeObject runs
+  // VM::ScanWeakRegistriesForPtr on dying objects while the budget lasts.
+  // Every C++ registry that holds a GC object by RAW pointer (stdout/stdin
+  // park lists, scheduler queues, sync payloads, native module cache, the
+  // native-held handout registry) is checked at the moment the RC path
+  // decides the object is dead - a hit names the exact holder whose mark
+  // roots kept it alive in the sweeping collector but whose reference the
+  // refcount path never saw (the premature-free family that blocks the
+  // cycle-collector default flip). try_lock per registry: a destroy running
+  // INSIDE a registry critical section (prune/detach paths) must skip
+  // instead of self-deadlocking on the non-recursive mutex.
+  bool weakHolderProbeOn_{[] {
+    const char *v = std::getenv("AL_RAWHOLDER_PROBE");
+    return v != nullptr && *v != '\0' && *v != '0';
+  }()};
+  int weakHolderProbeBudget_{256};
+
+  // Declared here, defined in gc.cc (needs full type definitions)
+  void FreeObject(GcHeader *obj);
+  void Collect();
+  // Drain-only safepoint round: retired container buffers and trapped pages
+  // return to circulation without any mark/sweep. Runs at the same barrier
+  // (the deferred-free contract needs a quiesced heap) but skips every heap
+  // walk - allocator churn must not demand full collections.
+  void DrainOnlyRound();
+
+  // ==================== FULL mark-sweep only (gc_full.cc) ====================
+  // Everything in this section is the forensic collector (AL_GC_MODE=full):
+  // global-root marking, the all-objects sweep with grace/verdict, and the
+  // mark-phase crash forensics. The production round path (cycle collector)
+  // and the RC destroy path never call any of it.
+  void SweepPhase();
+  // Deferred marking: TraceSlot/TraceObject mark + push onto the worklist;
+  // DrainMarkStack processes it. Keeps the mark phase safe for arbitrarily
+  // deep object graphs (the parallel runtime builds chains thousands of
+  // levels deep - recursive marking overflowed the main-thread stack).
+  void TraceSlot(const Slot &slot);
+  void TraceObject(GcHeader *obj);
+  void MarkPush(GcHeader *obj);
+  void MarkPushSlot(const Slot &slot);
+  void DrainMarkStack();
+  // Mark-phase corruption forensics: when a fatal signal lands mid-mark (the
+  // stale-referenced-object crash family), emit the trail ring of recently
+  // processed mark-stack objects plus the pending frontier. The trail's most
+  // recent entry is the object whose processing faulted; the entries before
+  // it name the parent chain that reached the dead object. No-op outside a
+  // mark drain.
+  void DumpMarkTrailIfActive();
+  void MarkProcessOne(GcHeader *obj);
+  // ================== end FULL mark-sweep only (gc_full.cc) ==================
+
+  // Shared by the RC destroy path and the forensic sweep: release every GC
+  // child the object's slots own (GcUnref + slot clear), and drop any keep
+  // stamp its rc-0 data structs still carry.
+  void UnrefChildSlots(GcHeader *obj);
+
+  // Capture the calling VM frame (code index + pc) into the memdbg free
+  // records; called from the GcUnref destroy branch before the free cascade.
+  void NoteRcDestroyFrame();
+  void ClearChildSlots(GcHeader *obj);
+  void DecRefChildStrings(GcHeader *obj);
+  void CallFinalizer(GcHeader *obj);
+  // Orphan side of the grace lockstep: the parent's child-clearing paths null
+  // the data-struct fields; drop the keep stamp so the orphaned struct
+  // collects on the next sweep instead of leaking forever.
+  static void ResetDataChildGrace(GcHeader *child);
+
+  // Release every GC object on the heap. Called by ~VM() after all roots
+  // are cleared so that objects' malloc-backed internal buffers (FlatHashMap
+  // buckets, std::vector elements, std::string data) are freed, which ASAN
+  // tracks. Slab pages themselves are reclaimed by the OS at process exit.
+  // Must be called before SetVM(nullptr) (CallFinalizer needs vm_).
+  void ReleaseAll();
+
+  // Cross-thread free deferral during the sweep phase (parallel runtime): a
+  // worker's GcUnref reaching zero mid-sweep must not unlink/free an object
+  // while the sweep iterates the all-objects list. Such frees are parked via
+  // DeferFree and drained when the sweep ends.
+  bool SweepInProgress() const { return sweeping_.load(std::memory_order_acquire); }
+  void BeginSweep() { sweeping_.store(true, std::memory_order_release); }
+  void EndSweep();
+  void DeferFree(GcHeader *h);
+
+  void OnAlloc();  // Defined in gc.cc (needs full VM type)
+
+  // GC re-entrancy guard: defer sweep when C++ code holds GC references
+  // in local variables invisible to GcMarkRoots. Thread-local state: GcGuard
+  // is RAII on the executing thread, and with the multi-thread runtime each
+  // worker defers sweeps independently (GcMarkRoots runs at safepoints where
+  // no worker is mid-slice, so only the allocating thread's own deferral
+  // matters).
+  static thread_local std::vector<GcHeader *> t_deferredTempRoots;
+  static int DisableDepth() { return t_gcDisableCount; }
+  // Instruction-scoped temp root: roots `h` for the mark and defers the
+  // removal to the next instruction boundary (DrainDeferredTempRoots, called
+  // by the dispatch loop). For values whose journey from a C++ helper to the
+  // operand stack spans a possible safepoint arrival - a return pair built
+  // inside an intrinsic is held only by invisible C++ locals in that window,
+  // and a mark running there graded it sweep-live (the dead-object family).
+  // Not exception-safe by itself: the drain runs unconditionally at every
+  // instruction boundary, so a throw simply keeps the root until the loop's
+  // next dispatch.
+  void DeferTempRootRelease(GcHeader *h);
+  void DrainDeferredTempRoots();
+  void DisableGC() { ++t_gcDisableCount; }
+  void EnableGC();  // Defined in gc.cc (needs full VM type)
+
+  // Temporary GC roots: an object created in C++ but not yet reachable from
+  // VM roots (stack/frames/modules) can be registered here so GcMarkRoots
+  // traces it during a sweep that fires while the C++ code is mid-operation.
+  // This replaces a full GcGuard for the list/set/dict intrinsics: the object
+  // is rooted the moment it exists, so GC may run freely (and collect orphaned
+  // containers) instead of being deferred for the whole intrinsic body.
+  //
+  // The registry is SHARED across threads (mutex-protected), not thread_local:
+  // a safepoint-barrier collection runs on whichever executor arrives last
+  // (or claims the quorum handoff), so a registration made by the thread that
+  // is parked mid-callback (e.g. a sorted() key comparator arriving through
+  // the nested dispatch loop) must be visible to the collecting thread. With
+  // a thread_local registry the collector saw only its own list, the parked
+  // thread's rooted temporaries looked unreachable and were swept under it
+  // (use-after-poison on the sort result). GcMarkRoots reads the registry via
+  // SnapshotTempRoots(); all ALang-executing threads are parked at the barrier
+  // while the collection runs, so the snapshot is stable for the whole round.
+  void AddTempRoot(GcHeader *h) {
+    // rc and cycle modes: pin every rooted object (balanced pair with
+    // RemoveTempRoot). A temp-rooted half-built container may safepoint
+    // (sorted() key comparator, nested callbacks) - without the pin the
+    // barrier prune would treat its birth-pin-only newborn as abandoned and
+    // destroy it under the still-running creator. FULL mode is unchanged:
+    // there the registry is a mark-root snapshot and marked=true already
+    // covers newborns.
+    if (GcCollectorMode() != GcMode::kFull && h != nullptr) {
+      GcRef(h);
+    }
+    std::lock_guard<std::mutex> lock(tempRootsMutex_);
+    tempRoots_.push_back(h);
+  }
+  std::vector<GcHeader *> SnapshotTempRoots() {
+    std::lock_guard<std::mutex> lock(tempRootsMutex_);
+    return tempRoots_;
+  }
+  // Registry size for diagnostics ([CENSUSDBG]/[GCSTATS]): the temp-root
+  // registry pins every registered object (cycle mode), so an accumulating
+  // registry is a live-floor ratchet - the census names exactly its members.
+  size_t TempRootsSize() {
+    std::lock_guard<std::mutex> lock(tempRootsMutex_);
+    return tempRoots_.size();
+  }
+  // Whether the candidate buffer still holds queued entries (the scheduler's
+  // continuation-request gate after a sliced round). Lock-free read of the
+  // pending counter - the epilogue calls this under the scheduler mutex, so
+  // an accessor that took candidateMutex_ would be a lock-ordering hazard.
+  bool HasQueuedCandidates();
+  // Whether the queued-candidate backlog crossed kCycleBacklogPressure (the
+  // arrival gate's pacing bypass). Lock-free for the same reason.
+  bool BacklogOverPressure();
+  // Reclamation census: RC-driven destroys (the eager zero path, the
+  // candidate-pin floor claim, the round-deferred drain) counted for the
+  // round trace's rcFreed figure; the cycle island's freedTotal is the
+  // counterpart numerator. Together they measure how much reclamation
+  // actually flows through the cycle collector versus plain RC. Public
+  // because the inline GcUnrefImpl free function notes every RC death.
+  std::atomic<uint64_t> rcDeathCount_{0};
+  uint64_t rcDeathEmitted_{0};  // EmitStatsTrace only (register mutex held)
+  void NoteRcDeath() { rcDeathCount_.fetch_add(1, std::memory_order_relaxed); }
+  void RemoveTempRoot(GcHeader *h) {
+    if (GcCollectorMode() != GcMode::kFull && h != nullptr) {
+      // No-candidate: dropping the collector's own pin is bookkeeping, not a
+      // mutator decrement. The unref may drive rc to zero (an abandoned
+      // newborn whose birth pin the first-ref ticket already released) - the
+      // destroy then runs on the thread removing the root, which is the
+      // normal RC path.
+      GcUnrefNoCandidate(h);
+    }
+    std::lock_guard<std::mutex> lock(tempRootsMutex_);
+    for (size_t i = tempRoots_.size(); i > 0; --i) {
+      if (tempRoots_[i - 1] == h) {
+        tempRoots_.erase(tempRoots_.begin() + (i - 1));
+        return;
+      }
+    }
+  }
+
+  // RAII guard for AddTempRoot/RemoveTempRoot. Ensures the temp root is always
+  // removed, even if an exception is thrown between Add and Remove.
+  class TempRootGuard {
+   public:
+    explicit TempRootGuard(GcHeader *h) : h_(h) { GcCollector::instance().AddTempRoot(h_); }
+    ~TempRootGuard() { GcCollector::instance().RemoveTempRoot(h_); }
+    TempRootGuard(const TempRootGuard &) = delete;
+    TempRootGuard &operator=(const TempRootGuard &) = delete;
+
+   private:
+    GcHeader *h_;
+  };
+
+  void SetVM(VM *vm) { vm_ = vm; }
+  VM *vm() { return vm_; }
+  // Root-walk timing handover from the scheduler's collection body (the only
+  // site that wraps GcMarkRoots); consumed by Collect's round accounting.
+  void SetRootsMs(int64_t ms) { pendingRootsMs_.store(ms, std::memory_order_relaxed); }
+  // Newborn registry (cycle mode): GcNew registers every birth here; the
+  // barrier prune releases pins of referenced newborns and keeps truly
+  // abandoned ones (leak until teardown). Thread-local batches splice into
+  // the global deque.
+  void RegisterNewborn(GcHeader *h);
+  // First-reference release (see GcRef): erases the registry entry and
+  // releases the birth pin's refcount unit in one critical section. Public
+  // so the free-function hot path (GcReleaseNewbornPin) can reach it.
+  void ReleaseNewbornPin(GcHeader *h);
+  // Cycle-candidate capture (purple buffer): called from GcUnrefImpl BEFORE
+  // the decrement, while the caller still holds the reference it is about to
+  // release - the screen, flag, pin and enqueue cannot race a concurrent
+  // destroy/free of the object. Thread-local batches splice into the global
+  // deque; volume past the cap requests a round.
+  void BufferCandidate(GcHeader *h);
+  // Barrier prune: release birth pins of referenced newborns (reclaiming
+  // referenced-then-dropped objects through the normal rc path), keep
+  // never-referenced ones until teardown. Every deque entry's object is
+  // alive by construction (the pin's refcount unit is prune-exclusive);
+  // batch-named entries are dropped by pointer match without deref. Runs
+  // inside the sweeping gate (BeginSweep..EndSweep).
+  void PruneNewborns();
+  // The production cycle round: newborn prune + trial deletion over the
+  // candidate buffer + island reclamation. Defined in gc_cycle.cc.
+  void CycleRound();
+  // Round-local scan state for cycle rounds, reused across rounds: an
+  // open-addressing flat table replaces the per-round unordered_map (a node
+  // allocation plus rehash churn per visited object dominated the round's
+  // cost) and the child arena replaces the per-node children vectors.
+  //
+  // Deliberately NO GcHeader change, and the header stays off-limits for
+  // round state: the 32-byte layout is load-bearing forensics - the
+  // registered stamp byte (offset 9) backs the AL_MARK_VERIFY push check,
+  // the candidate generation (offsets 10..11) is the ONLY defense against
+  // the freed-then-reused slot ABA (re-checked against the live header
+  // every round entry validation), and raw-offset probes read the header
+  // qwords directly - so the header can neither be extended nor have any
+  // of its bytes dual-purposed. If round state ever needs to live in the
+  // header, sweepGrace bits 9..30 (free above the flags, below the
+  // destroy-claim bit 31) are the only compliant carrier; a slot-index memo
+  // placed there is deliberately NOT built - the table indirection below
+  // measured fast enough once every per-edge probe was restructured away.
+  struct CycleSlot {
+    GcHeader *h = nullptr;    // nullptr = empty bucket
+    int32_t rc = 0;           // refcount snapshot at visit (pin-adjusted)
+    int32_t internalIn = 0;   // edges counted as internal
+    uint32_t childStart = 0;  // cycleChildren_ range [childStart, +childCount)
+    uint32_t childCount = 0;
+    uint32_t entryCount = 0;  // snapshot entries naming this node (diagnostic)
+    uint32_t usedPos = 0;  // insertion ordinal in cycleUsed_ (stable: growth rebuilds that vector in insertion order)
+    bool alive = false;
+    bool claimed = false;
+  };
+  std::vector<CycleSlot> cycleTable_;
+  // Occupied table indices in EMPLACE (insertion) order - the stable handle
+  // for post-visit access. Table growth rehashes buckets (any CycleSlot
+  // reference or bucket index dangles across an emplace), but a slot's
+  // position here never changes and the slot carries that position
+  // (usedPos), so {cycleTable_[cycleUsed_[usedPos]]} addresses a node at
+  // any time without a probe.
+  std::vector<uint32_t> cycleUsed_;
+  // Counted-edge arena: per-node contiguous runs of usedPos ordinals (one
+  // entry per internal edge, in visit order) - half the footprint of a
+  // pointer arena and probe-free for the propagation fixpoint.
+  std::vector<uint32_t> cycleChildren_;
+  // Drop all round state: reset the occupied buckets (or grow the table when
+  // wantEntries exceeds the previous high-water mark) and clear the arena.
+  void CycleTableReset(size_t wantEntries);
+  // Probe-and-insert; grows (rehash) when the 0.7 load factor is exceeded.
+  // *fresh (when non-null) reports whether a new slot was created - the
+  // merged form replaces the find-then-emplace double probe per visit.
+  CycleSlot &CycleSlotEmplace(GcHeader *h, bool *fresh = nullptr);
+  void GrowCycleTable();
+  static size_t CycleHash(GcHeader *h);
+  // Deferred data-child pin releases (see Object::SetDataChild): SetDataChild
+  // detaches push the outgoing child here; every safepoint round drains the
+  // list barrier-quiesced (GcUnrefNoCandidate - bookkeeping, not a mutator
+  // decrement). Borrows over the child's entries buffers stay valid until
+  // the drain, matching the orphan-sweep lifetime model the sweep always
+  // provided.
+  void DeferDataChildRelease(GcHeader *h);
+  void DrainPendingDataReleases();
+  // True when the pending list or the calling thread's TLS batch still holds
+  // deferred data-child releases (nested structures cascade one level per
+  // drain - the ledger report loops on this until the books are closed).
+  bool HasPendingDataReleases();
+  // Mutex-consistent size of the deferred data-child release queue (the
+  // barrier-request pressure signal; see HandleGcThreshold's bypass) - true
+  // once the volume passes the drain-request cap.
+  bool PendingDataReleasePressure();
+  // Splice this thread's newborn batch into the collector-side pending list
+  // (called at safepoint arrivals and thread exits; the barrier prune
+  // classifies the spliced entries).
+  void FlushNewbornBatch();
+  void SetThreshold(int threshold) {
+    gcThreshold_ = threshold;
+    fixedMode_ = true;  // SetThreshold forces fixed-threshold mode
+  }
+  int threshold() const { return gcThreshold_; }
+  int allocCount() const { return allocCount_.load(std::memory_order_relaxed); }
+  // Collector progress tick: monotone counter bumped every ~1024 objects
+  // through the mark drain and the sweep walks/frees (see the member
+  // comment). The sysmon watchdog reads it while a collection is in flight.
+  uint64_t CollectProgress() const { return collectProgress_.load(std::memory_order_relaxed); }
+
+  SlabAllocator &slab() { return slab_; }
+  size_t PageCount() const { return slab_.PageCount(); }
+  // Receiver-sanity probe for dispatch-site guards - see
+  // SlabAllocator::AddrPlausible for the span argument.
+  bool ObjectAddrPlausible(const void *p) const { return slab_.AddrPlausiblePublic(p); }
+
+#ifdef ALANG_GC_DEBUG
+  void DumpDiagnostics() const;  // defined in memdbg.cc
+#endif
+
+  // Sampling dump for the AL_GC_STATS leak probe: one "[GCSTATS]" stderr
+  // line with live object counts per GcType plus the GC heap's OS footprint
+  // (slab pages + live malloc-fallback bytes). Defined in gc.cc.
+  void EmitStatsTrace();
+  // Shared gate for the stats sampling (memdbg forensics on + AL_GC_STATS
+  // set); used by Collect and the cycle round.
+  static bool GcStatsOn();
+
+ private:
+  ~GcCollector() {
+    // Deliberately do NOT free slab pages here. The GcCollector is a
+    // function-local static whose destructor runs during __cxa_atexit /
+    // library teardown, which may precede destruction of still-alive VMs
+    // (e.g., Python bindings destroy VMs in __run_exit_handlers). Freeing
+    // pages here would leave VM destructors writing into released memory.
+    // Pages are reclaimed by the OS at process exit.
+  }
+  GcCollector() {
+    sentinel_.next = &sentinel_;
+    sentinel_.prev = &sentinel_;
+    // The slab's verify walk ticks the collector's progress counter: the
+    // sysmon collect-budget logic keys on counter movement, and a long
+    // verify window is honest progress, not a wedge.
+    slab_.SetProgressTick(&collectProgress_);
+    InitThreshold();
+  }
+
+  void InitThreshold() {
+    // Default: adaptive mode with growth factor 2.0
+    growthFactor_ = 2.0;
+    gcThreshold_ = 100000;  // Initial threshold (same as the fixed default)
+    fixedMode_ = false;
+    // If AL_GC_THRESHOLD is set, use fixed-threshold mode. Non-throwing
+    // parsing: this runs inside the collector's one-time init, where an
+    // escaping exception would terminate the process at first GC use.
+    const char *env = std::getenv("AL_GC_THRESHOLD");
+    if (env != nullptr && env[0] != '\0') {
+      char *end = nullptr;
+      const long long parsed = std::strtoll(env, &end, 10);
+      if (end != env && *end == '\0') {
+        gcThreshold_ = static_cast<size_t>(parsed);
+        fixedMode_ = true;
+      } else {
+        std::fprintf(stderr, "[gc] invalid AL_GC_THRESHOLD '%s', ignoring\n", env);
+      }
+    }
+    // If AL_GC_GROWTH is set, override growth factor (adaptive mode)
+    const char *growthEnv = std::getenv("AL_GC_GROWTH");
+    if (growthEnv != nullptr && growthEnv[0] != '\0') {
+      char *end = nullptr;
+      const double parsed = std::strtod(growthEnv, &end);
+      if (end != growthEnv && *end == '\0') {
+        growthFactor_ = parsed;
+      } else {
+        std::fprintf(stderr, "[gc] invalid AL_GC_GROWTH '%s', ignoring\n", growthEnv);
+      }
+    }
+    // Adaptive-mode cap on the per-round allocation budget. liveCount x
+    // growthFactor lets a sustained burst accumulate garbage proportional
+    // to the live set every round: a large buffer rebuild (live ~3M
+    // objects) ratchets the heap to multi-GB and the round's sweep then
+    // stalls the VM thread past the watchdog. The cap bounds the garbage
+    // per round; AL_GC_MAX_THRESHOLD overrides it (fixed mode via
+    // AL_GC_THRESHOLD is unaffected).
+    gcMaxThreshold_ = 4000000;
+    const char *maxEnv = std::getenv("AL_GC_MAX_THRESHOLD");
+    if (maxEnv != nullptr && maxEnv[0] != '\0') {
+      char *end = nullptr;
+      const long long parsed = std::strtoll(maxEnv, &end, 10);
+      if (end != maxEnv && *end == '\0') {
+        gcMaxThreshold_ = static_cast<size_t>(parsed);
+      } else {
+        std::fprintf(stderr, "[gc] invalid AL_GC_MAX_THRESHOLD '%s', ignoring\n", maxEnv);
+      }
+    }
+  }
+
+  void AdjustThreshold();
+
+  GcHeader sentinel_;
+  SlabAllocator slab_;
+  VM *vm_{nullptr};
+  // GC deferral lives on the executing thread (see the DisableGC comment
+  // above); temp roots are shared - see the AddTempRoot comment.
+  static thread_local int t_gcDisableCount;
+  static thread_local bool t_gcDeferred;
+  // Atomic so cross-thread GcNew keeps the threshold trigger
+  // correct. Collection itself still runs on the VM thread (safepoint GC
+  // moves it to coordinated stops in a later phase).
+  std::atomic<int> allocCount_{0};
+  // Exact live-object count (see LiveObjectCount): RegisterObject increments,
+  // FreeObject decrements. Relaxed loads suffice - the value steers the
+  // adaptive threshold and diagnostics only.
+  std::atomic<int> liveCount_{0};
+  // Root-walk wall time handed over by the scheduler's collection body (the
+  // only site that can time GcMarkRoots); consumed and cleared by Collect.
+  std::atomic<int64_t> pendingRootsMs_{0};
+  // Current round's accounting snapshot (victim classes + phase timings);
+  // published into the memdbg round ring at the end of Collect /
+  // DrainOnlyRound.
+  memdbg::GcRoundAccounting roundAcc_;
+  // Collector progress tick for the sysmon watchdog. During a collection
+  // the sweep runs on the VM thread with every other executor parked: the
+  // heartbeat is stale by design and SIGURG cannot interrupt the C++
+  // region, so "no heartbeat" cannot separate a healthy long collect from
+  // a wedged one. The counter advances through the mark drain, the sweep's
+  // all-objects walk and the free loop; the watchdog aborts a collection
+  // whose counter froze past its budget.
+  std::atomic<uint64_t> collectProgress_{0};
+  int gcThreshold_;
+  int gcMaxThreshold_{4000000};
+  double growthFactor_;
+  bool fixedMode_;
+  // Grace-expired unmarked objects with a live refcount, parked during the
+  // sweep walk and decided by the holder-island verdict after the walk (the
+  // verdict needs the walk's marks intact and the full toFree set visible).
+  // Cleared (not freed) at the start of each sweep, like sweepBuffer_.
+  std::vector<GcHeader *> sweepVerdictBuffer_;
+  // Reusable buffer for SweepPhase to avoid malloc/free churn on every sweep
+  // (under ASan, freed buffers go to quarantine, inflating RSS). Cleared
+  // (not freed) at the start of each sweep; capacity is reused.
+  std::vector<GcHeader *> sweepBuffer_;
+  // Objects freed by the most recent SweepPhase - the GC round ring records
+  // it at the end of Collect. Written by the single barrier collector.
+  uint64_t lastSweepFreed_{0};
+  // Explicit mark worklist (deferred marking, see TraceSlot/TraceObject).
+  std::vector<GcHeader *> markStack_;
+  std::vector<CallableExt *> markCallableStack_;
+  // Mark-trail forensics (see DumpMarkTrailIfActive): ring of the most
+  // recent kMarkTrailLen objects popped off the mark stack, plus the
+  // drain-active flag. The ring is written unconditionally (one store per
+  // pop) so a fault anywhere inside MarkProcessOne still has its trail.
+  static constexpr size_t kMarkTrailLen = 64;
+  GcHeader *markTrail_[kMarkTrailLen]{};
+  size_t markTrailIdx_{0};
+  bool markPhaseActive_{false};
+  // Push provenance ring: every MarkPush records (pushed object, the object
+  // being processed at that moment). The pop-time bust reads it back to name
+  // the exact pusher - which parent's slot/field reached the dead object.
+  static constexpr size_t kMarkPushRingLen = 64;
+  GcHeader *markPushRingObj_[kMarkPushRingLen]{};
+  GcHeader *markPushRingBy_[kMarkPushRingLen]{};
+  size_t markPushRingIdx_{0};
+  GcHeader *markCurrentObj_{nullptr};
+  // AL_MARK_VERIFY pop-time stale-reference detector and its bust path.
+  void CheckMarkedObjectAlive(GcHeader *obj);
+  void ReportMarkDead(GcHeader *obj, const char *reason);
+  void DumpMarkTrail();
+  // Grace-lockstep for the rc-0 data-struct children (see SweepPhase): while
+  // an unmarked parent survives a sweep via grace or the island verdict, keep
+  // its listData/dictData/setData alive with the same keep stamp.
+  void KeepDataChildrenAlive(GcHeader *parent);
+  // Serializes RegisterObject splices once GcNew runs on multiple threads.
+  std::mutex registerMutex_;
+  // Shared temporary-root registry (see the AddTempRoot comment). Guarded by
+  // tempRootsMutex_; GcMarkRoots reads it through SnapshotTempRoots() so any
+  // barrier collector sees every thread's registrations.
+  std::mutex tempRootsMutex_;
+  std::vector<GcHeader *> tempRoots_;
+  // Sweep-phase cross-thread free deferral (see BeginSweep/EndSweep).
+  std::atomic<bool> sweeping_{false};
+  std::mutex deferMutex_;
+  std::vector<GcHeader *> deferredFrees_;
+  // All-objects publications parked while a barrier round runs (see
+  // RegisterObject); EndSweep splices them back once the walks are done.
+  std::mutex pendingRegMutex_;
+  std::vector<GcHeader *> pendingRegistrations_;
+
+  // ---------- Cycle-collector state (cycle mode only; see CycleModeOn) ----------
+  //
+  // Newborn registry: GcNew births carry one collector-owned pin (a real
+  // refcount unit) and a registry entry, inserted DIRECTLY under
+  // newbornMutex_ before the object is published. The pin's refcount unit is
+  // released EXACTLY ONCE, by whoever removes the entry:
+  //   - the object's first real reference (GcRef's after==2 path) erases the
+  //     entry and releases the pin - from that moment the object is a normal
+  //     RC citizen (eager reclamation, no pin latency);
+  //   - the barrier prune (PruneNewborns) releases pins of referenced
+  //     entries it finds (an in-flight first reference between the rc bump
+  //     and the erase) and keeps never-referenced entries for re-evaluation
+  //     (the exception-path abandonment leak, bounded and rare - a native
+  //     borrow window may take the object's first reference rounds later,
+  //     which then erases and releases properly).
+  // The soundness invariant: A REGISTRY ENTRY EXISTS ONLY WHILE THE BIRTH
+  // PIN'S UNIT IS OUTSTANDING. Every removal pairs the erase with the
+  // release, and the birth's insert precedes publication - so no entry can
+  // name a freed object and the prune's dereferences are always safe. The
+  // mutex orders erasures against the prune's classification pass; releases
+  // run outside it (a release may cascade into a destroy whose child
+  // releases re-enter the mutex). Entries carry the registry epoch so stale
+  // state across a VM teardown is discarded wholesale.
+  //   Candidate buffer (purple set): GcUnrefImpl records every surviving
+  //   decrement into the shared candidate deque (direct push under the
+  //   mutex - a round must see every candidate, including the last one
+  //   buffered before the barrier; TLS batching made true-cycle collection
+  //   depend on batch-volume flushes). Each entry is PINNED (one more
+  //   collector refcount unit) and carries the slot's generation: the pin
+  //   keeps a live object intact for the round's walks, the generation
+  //   identifies the entry against freed-then-reused slots at round time.
+  //   The candidate FLAG is the pin's ownership token - whoever clears it
+  //   owns exactly one unit to release: the round's tail (survivors), or
+  //   GcUnrefImpl's acyclic eager-death floor (a decrement that leaves the
+  //   pin as the sole unit - provably acyclic garbage, destroyed
+  //   immediately, no round dependency). FreeObject clears the flag
+  //   wholesale (the unit dies with the object). The round subtracts the
+  //   pin from the rc snapshots and releases surviving pins at the end.
+  //   Overflow past the candidate cap requests a cycle round, which runs
+  //   trial deletion over at most kCycleCandidateSlicePerRound buffered
+  //   candidates (the rest stay queued; the scheduler requests paced
+  //   continuation rounds), with the closure walk bounded by
+  //   kCycleVisitedBudgetPerRound.
+  static constexpr size_t kNewbornPruneThreshold = 4096;
+  // Candidate volume that requests a cycle round.
+  static constexpr size_t kCandidateRoundThreshold = 4096;
+  // Per-round candidate slice: one cycle round consumes at most this many
+  // buffered candidates; the rest stay queued (pins held, flags set) for the
+  // paced continuation rounds the scheduler requests. Bounds the
+  // stop-the-world cost of a single round - one ordinary container drop can
+  // purple tens of thousands of adopted members at once, and an unbounded
+  // snapshot walks their whole closure in one parked window (seconds at
+  // editor scale).
+  static constexpr size_t kCycleCandidateSlicePerRound = 4096;
+  // Per-round visited-node budget: the closure walk's per-child visit check
+  // stops admitting new nodes once the round's visited set reaches this
+  // size, so even ONE container with a huge fanout (a search index, a
+  // terminal line buffer) cannot blow a single walkChildren call past the
+  // budget - the pre-check between BFS expansions alone left the in-walk
+  // remainder unbounded. Truncation stays alive-biased (internal edges can
+  // only be undercounted - any referrer outside the visited set contributes
+  // external margin), so it can leak a doubtful island to a later round but
+  // never frees a live object. Entries the budget cut are requeued.
+  static constexpr size_t kCycleVisitedBudgetPerRound = 65536;
+  // Queued-candidate backlog above which a paced continuation round skips
+  // the inter-round interval: sustained purple production outrunning the
+  // paced drain rate would ratchet the pinned backlog (RSS) without bound,
+  // the same trade the retired-buffer deferredPressure bypass makes.
+  static constexpr size_t kCycleBacklogPressure = 32768;
+  static_assert(kCycleCandidateSlicePerRound <= kCycleVisitedBudgetPerRound,
+                "candidate slice must fit the visited budget or every round "
+                "truncates its own entries");
+  // Data-child release batch flush (see DeferDataChildRelease).
+  static constexpr size_t kDataReleaseBatchFlush = 128;
+  // Registration entries carry the epoch at insert time: entries spliced
+  // after a VM teardown (impossible today - registration is synchronous -
+  // but the epoch check keeps the prune honest if that ever changes) are
+  // discarded by epoch.
+  using NetEntry = std::pair<GcHeader *, uint64_t>;
+  // A buffered candidate: header + the registry epoch at buffer time (VM
+  // teardown entries are discarded wholesale) + the slot's candidate
+  // generation at buffer time (CandidateGenOf - freed-then-reused slot
+  // identity at round time; see the eager-death floor).
+  struct CandidateEntry {
+    GcHeader *h;
+    uint64_t epoch;
+    uint16_t gen;
+  };
+  std::mutex newbornMutex_;
+  // TLS-batch newborn registration (the erase-on-release hash registry is
+  // gone): a birth pushes {header, generation} into the birthing thread's
+  // batch with no lock; the first reference releases the birth pin purely by
+  // the kBirthPinFlag arbitration (exactly one clearer owns the unit); the
+  // arriving thread splices its batch into newbornPendingList_ at safepoint
+  // arrivals (one lock per rotation, not per allocation) and the barrier
+  // prune classifies them with plain stamp/generation reads (slab pages stay
+  // mapped for the process lifetime, so a freed slot's header bytes are safe
+  // to read). ReleaseAll clears the pending list and bumps the epoch.
+  struct NewbornRec {
+    GcHeader *h;
+    uint16_t gen;
+  };
+  struct NewbornBatchWrap {
+    std::vector<NewbornRec> batch;
+    ~NewbornBatchWrap();
+  };
+  static NewbornBatchWrap &NewbornBatch() {
+    static thread_local NewbornBatchWrap batch;
+    return batch;
+  }
+  std::vector<NewbornRec> newbornPendingList_;
+  std::atomic<size_t> newbornPending_{0};  // approximate outstanding volume
+  std::atomic<uint64_t> newbornEpoch_{1};
+  std::mutex candidateMutex_;
+  std::deque<CandidateEntry> candidateDeque_;
+  std::atomic<size_t> candidatePending_{0};
+  // Host-teardown gate (see SetEmbedTeardown). Sticky: embedders that create
+  // another VM afterwards run with candidacy disabled - degraded, safe.
+  std::atomic<bool> embedTeardown_{false};
+  // Abandoned newborns (prune kept their birth pins - see PruneNewborns).
+  std::atomic<uint64_t> abandonedNewborns_{0};
+  // Deferred data-child pin releases (see DeferDataChildRelease). Capped by
+  // request volume (kPendingDataReleaseCap): each pending child is also a
+  // live object for the adaptive threshold, so unbounded growth would feed
+  // back into round starvation.
+  static constexpr size_t kPendingDataReleaseCap = 512;
+  // Thread-local detach batch (see DeferDataChildRelease). The wrapper's
+  // destructor flushes the residue into the collector's pending list: a
+  // thread that exits (worker teardown, pool thread) without a later drain
+  // would otherwise silently drop its deferred child pins - the dropped
+  // struct stays unreachable-but-pinned (rc=1 birth pin, no GC holder for
+  // the island verdict), its element pins leak, and the verdict machinery
+  // re-scans it every round (the RSS-drift and SWEEPKEEP families).
+  struct DataReleaseBatchWrap {
+    std::vector<GcHeader *> batch;
+    ~DataReleaseBatchWrap();
+  };
+  static DataReleaseBatchWrap &DataReleaseBatch() {
+    static thread_local DataReleaseBatchWrap batch;
+    return batch;
+  }
+  std::mutex dataReleaseMutex_;
+  std::vector<GcHeader *> pendingDataReleases_;
+  // Round bookkeeping: prune/scan timings for the round accounting.
+  int64_t pendingPruneMs_{0};
+  int64_t pendingCycleMs_{0};
+  int64_t pendingCandidates_{0};
+};
+
+}  // namespace vm
+}  // namespace lang
+
+#endif  // __VM_GC_COLLECTOR_H__
