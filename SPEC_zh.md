@@ -5,7 +5,7 @@
 ALang 是一门**字节码解释型 + JIT 即时编译**编程语言，支持函数式和面向对象编程范式。
 
 ### 核心设计
-- **类 C 风格块语法**：使用 `{ }` 定义代码块，空白字符仅用于分隔记号，缩进无语法作用，语句不以分号结尾
+- **块语法**：使用 `{ }` 定义代码块，空白字符仅用于分隔记号，缩进无语法作用，语句不以分号结尾
 - **可选类型系统**：支持类型注解 `a : int = 5`、类型推断、参数化类型 `list[str]`、编译时类型验证
 - **多范式**：函数（`function`）、类（`class`，含多重继承）、模块（`import`）
 
@@ -215,7 +215,7 @@ large_int = 999999
 neg_int = -17  # 使用一元负号
 ```
 
-整数也支持十六进制（`0x` / `0X` 前缀）、八进制（`0o` / `0O` 前缀）与二进制（`0b` / `0B` 前缀），前缀后至少须有一位对应进制的数字（与 Python/Go/Rust/Swift 的现代写法一致；C 风格的前导零八进制不是合法字面量，见下方校验规则）：
+整数也支持十六进制（`0x` / `0X` 前缀）、八进制（`0o` / `0O` 前缀）与二进制（`0b` / `0B` 前缀），前缀后至少须有一位对应进制的数字（前导零八进制如 `010` 不是合法字面量，见下方校验规则）：
 
 ```al
 hex1 = 0xFF          # 255
@@ -250,7 +250,7 @@ sci3 = 2E+3         # 2000.0
 sci4 = 5e0          # 5.0
 ```
 
-> **字面量校验:** 指数部分必须完整,`1e`、`1excel` 等数字与字母粘连为**编译错误**(`invalid numeric literal`),不会拆分为「截断数字 + 裸名语句」;C 风格的小数点结尾(`5.`)同样拒绝(`invalid float literal '5.'`);数字分隔符(`1_000`)不支持(`invalid character '_' in numeric literal`);字面量幅值超出 double 范围(如 `1e999`)为**编译错误**(`float literal ... out of double range`)。
+> **字面量校验:** 指数部分必须完整,`1e`、`1excel` 等数字与字母粘连为**编译错误**(`invalid numeric literal`),不会拆分为「截断数字 + 裸名语句」;小数点结尾(`5.`)同样拒绝(`invalid float literal '5.'`);数字分隔符(`1_000`)不支持(`invalid character '_' in numeric literal`);字面量幅值超出 double 范围(如 `1e999`)为**编译错误**(`float literal ... out of double range`)。
 
 ### 2.3 字符串字面量
 
@@ -264,7 +264,7 @@ spaced = "  hello world  "
 multi_word = "the quick brown fox"
 ```
 
-字符串支持 `\n`、`\t`、`\u` 等 C 风格转义序列，完整转义表见 §10.3；多行字符串写法见 §10.5。
+字符串支持 `\n`、`\t`、`\u` 等转义序列，完整转义表见 §10.3；多行字符串写法见 §10.5。
 
 ### 2.4 格式化字符串
 
@@ -720,7 +720,7 @@ complex = 10 + 5 * 2 - 8 / 4  # 运算符优先级: 10 + 10 - 2 = 18
 
 **特殊行为**：
 - `int + int` → int（除 `/` 外所有算术运算）
-- `int / int` → **float**（如 `10 / 2` = `5.0`，不是 `5`）— 与 C/C++ 不同
+- `int / int` → **float**（如 `10 / 2` = `5.0`，不是 `5`）
 - 除零 → ZeroDivisionError（`division by zero`），int 和 float 均触发
 - 字符串拼接仅支持 `+` 运算符，不支持 `-`/`*`/`/`
 - 列表拼接：`[1,2] + [3,4]` → `[1,2,3,4]`（仅 `+`，返回新列表）
@@ -753,9 +753,9 @@ complex = 10 + 5 * 2 - 8 / 4  # 运算符优先级: 10 + 10 - 2 = 18
 - 低：逻辑或 (`||`)
 - 最低：三元条件 (`? :`，右结合，§4.9)
 
-注意：`&&` 与 `||` 是**两个优先级档**（C 风格），`&&` 比 `||` 结合更紧密。例如 `true || false && false` 按 `true || (false && false)` 求值，结果为 `true`。三元条件低于所有二元运算符：`a ? b : c` 的条件子表达式按完整表达式解析（如 `1 || false ? "x" : "y"` 按 `(1 || false) ? "x" : "y"`），两个分支同为完整表达式，因此嵌套三元右结合。
+注意：`&&` 与 `||` 是**两个优先级档**，`&&` 比 `||` 结合更紧密。例如 `true || false && false` 按 `true || (false && false)` 求值，结果为 `true`。三元条件低于所有二元运算符：`a ? b : c` 的条件子表达式按完整表达式解析（如 `1 || false ? "x" : "y"` 按 `(1 || false) ? "x" : "y"`），两个分支同为完整表达式，因此嵌套三元右结合。
 
-> **`and`/`or` 不是 ALang 运算符**：书写 Python 风格的 `a and b` 会得到引导性编译错误 `'and' is not an operator; use '&&'`（`or` 同理指向 `||`）。一元 `not` 是关键字运算符，与之不对称属刻意取舍。
+> **`and`/`or` 不是 ALang 运算符**：书写 `a and b` 会得到引导性编译错误 `'and' is not an operator; use '&&'`（`or` 同理指向 `||`）。一元 `not` 是关键字运算符，与之不对称属刻意取舍。
 
 ### 4.3 位运算符
 
@@ -897,7 +897,7 @@ y = 15
 in_range = y >= 10 && y <= 20  # true
 ```
 
-**警告：不支持链式比较语义。** Python 式写法 `0 < x < 10` 不会按 `(0 < x) && (x < 10)` 求值，而是按 `(0 < x) < 10` 求值——左边的 bool 与右边的 int 做排序比较，结果不可靠（实测对满足条件的 `x` 也返回 `false`，静默出错）。范围判断必须用 `&&` 组合。
+**警告：不支持链式比较语义。** 链式写法 `0 < x < 10` 不会按 `(0 < x) && (x < 10)` 求值，而是按 `(0 < x) < 10` 求值——左边的 bool 与右边的 int 做排序比较，结果不可靠（实测对满足条件的 `x` 也返回 `false`，静默出错）。范围判断必须用 `&&` 组合。
 
 ### 4.5 逻辑运算符
 
@@ -1073,7 +1073,7 @@ i += 1   # 等价于 i = i + 1
 i -= 1   # 等价于 i = i - 1
 ```
 
-> **注意：** ALang **不支持** C/C++ 风格的 `++` / `--` 运算符（词法层没有对应 token），使用会报错。
+> **注意：** ALang **不支持** `++` / `--` 运算符（词法层没有对应 token），使用会报错。
 
 对于有界计数循环，更推荐直接使用 `for i : range(...)`（见 §5.2.3），完全省略手动增量：
 
@@ -1231,7 +1231,7 @@ if num > 0 {
 
 ### 4.9 三元条件运算符 (?:)
 
-`条件 ? 表达式1 : 表达式2`：条件为真时取表达式1的值，否则取表达式2的值。C 风格三元运算符，可作为表达式出现在任何需要值的位置：
+`条件 ? 表达式1 : 表达式2`：条件为真时取表达式1的值，否则取表达式2的值。三元运算符，可作为表达式出现在任何需要值的位置：
 
 ```al
 path = "/home/user/notes.txt"
@@ -1384,14 +1384,14 @@ if 0 < x && x < 10 {
 
 **注意：** `;` 在语句末尾会产生**编译错误**——错误消息为 `"semicolons are not used as separators for statements or expressions. use whitespace and newlines instead — remove ';'"`。分号仅可在模块初始化器（§13.2）的括号内作为可选的参数分隔符使用（与 `,` 等价）。
 
-**括号内换行为纯布局：** 表达式内的成对括号 `()`、`[]` 与字面量 `{}`（字典/集合）内部，换行与缩进不参与语法——`{` 之后、`,` 之后、键值 `:` 之后均可直接换行续写（词法器在开放括号深度内不启用缩进块机制）。注意行尾 `:` 只有在**语句级**（无开放括号）才是缩进块起始（Python 风格 `function f():` 体）；括号内行尾的 `:` 属于普通键值/注解分隔符。
+**括号内换行为纯布局：** 表达式内的成对括号 `()`、`[]` 与字面量 `{}`（字典/集合）内部，换行与缩进不参与语法——`{` 之后、`,` 之后、键值 `:` 之后均可直接换行续写（词法器在开放括号深度内不启用缩进块机制）。注意行尾 `:` 只有在**语句级**（无开放括号）才是缩进块起始（如 `function f():` 的缩进块体）；括号内行尾的 `:` 属于普通键值/注解分隔符。
 
 #### 4.11.8 注释符号
 
 | 符号 | 用途 | 示例 |
 |------|------|------|
 | `#` | 单行注释 | `# 注释内容` |
-| `//` | 单行注释（C++风格） | `// 注释内容` |
+| `//` | 单行注释 | `// 注释内容` |
 | `#!al` | Shebang 脚本标识（首行 `#!...` 作为注释跳过，无特殊语义，见 §17.6） | `#!al` |
 
 #### 4.11.9 格式化字符串前缀符号
@@ -1662,7 +1662,7 @@ for x : [1, 2, 3, 4, 5] {
 
 **迭代器表达式求值一次语义：**
 
-`for x : expr` 的迭代器表达式 `expr` 在循环开始前**求值恰好一次**，整个循环期间复用同一个结果对象（与 Python、C++ range-for、JS for-of 一致）。循环体不会重复执行该表达式：
+`for x : expr` 的迭代器表达式 `expr` 在循环开始前**求值恰好一次**，整个循环期间复用同一个结果对象。循环体不会重复执行该表达式：
 
 ```al
 count = 0
@@ -1773,7 +1773,7 @@ for a : arr1 {
 以及原生模块通过迭代器协议暴露的序列。
 注意 `range(...)` **不是**惰性迭代器——它立即物化为整数列表（见 §5.2.3、§15.2）。
 
-迭代器语义（与 Python 生成器/迭代器一致）：
+迭代器语义：
 - **单遍、单向**：元素只能消费一次；耗尽后再迭代得到空序列，不会重新开始。
 - **惰性**：元素在每次 for-in 推进时才计算，迭代器被提前放弃（`break`、
   异常传播、提前 `return` 或迭代器被垃圾回收）时剩余元素永不计算。
@@ -2471,7 +2471,7 @@ r = Outer(5)  # 20
 
 **访问并修改外层变量（需 `extern`）：**
 
-按 Python 风格的作用域规则（见 §3.4、§6.7），嵌套函数中对一个名字的赋值默认创建**局部变量**；如需修改外层变量，必须先用 `extern` 声明：
+按作用域规则（见 §3.4、§6.7），嵌套函数中对一个名字的赋值默认创建**局部变量**；如需修改外层变量，必须先用 `extern` 声明：
 
 ```al
 function MakeCounter() {
@@ -2541,7 +2541,7 @@ function FibWithMemo() {
 |--------|------|
 | `function` | 标准函数定义 |
 | `func` | 函数定义简写 |
-| `def` | Python风格定义 |
+| `def` | 函数定义别名（等同 `function`） |
 | `method` | 方法定义 |
 
 ```al
@@ -2553,7 +2553,7 @@ func Shorthand() {
   return 2
 }
 
-def PythonStyle() {
+def AliasDef() {
   return 3
 }
 
@@ -4943,13 +4943,13 @@ spaced = "  hello world  "
 multi_word = "the quick brown fox"
 ```
 
-**UTF-8 编码与码点语义：** 字符串内部以 UTF-8 编码存储。所有字符串操作（`len`、下标、切片、`find`、方法）均在**码点（Unicode 字符）层面**操作，与 Python 3 字符串模型一致。每个多字节 UTF-8 字符被视为**一个**字符；`s[i]` 返回完整字符而非单字节。
+**UTF-8 编码与码点语义：** 字符串内部以 UTF-8 编码存储。所有字符串操作（`len`、下标、切片、`find`、方法）均在**码点（Unicode 字符）层面**操作。每个多字节 UTF-8 字符被视为**一个**字符；`s[i]` 返回完整字符而非单字节。
 
 | 操作 | 行为 |
 |------|------|
 | `s.len` | 返回**码点数**（字符数），非字节数 |
 | `s.byteLen` | 返回字节数（UTF-8 编码总长度） |
-| `s[i]` | 返回**完整字符**（码点索引），等价于 Python 的 `s[i]`；越界抛错 |
+| `s[i]` | 返回**完整字符**（码点索引）；越界抛错 |
 | `s.char(i)` | 返回完整字符（与 `s[i]` 等价的方法形式）；越界抛错 |
 | `s.byte(i)` | 返回第 `i` 个**字节**（`int`，0~255）；越界抛错 |
 | `s.bytes()` | 返回 `bytes` 对象（原始字节序列） |
@@ -5213,7 +5213,7 @@ s = "hello"
 <: s.len  # 5（5 个码点）
 ```
 
-`s.len` 返回字符串的**码点数**（字符数），与 Python 3 的 `len(s)` 语义一致。对于包含中文等多字节 UTF-8 字符的字符串，码点数小于字节数：
+`s.len` 返回字符串的**码点数**（字符数）。对于包含中文等多字节 UTF-8 字符的字符串，码点数小于字节数：
 
 ```al
 s = "你好"
@@ -5480,7 +5480,7 @@ step < 0 时按字符反向遍历，每个多字节字符保持完整。
 
 ### 10.8 `bytes` 类型
 
-`bytes` 是不可变的字节序列类型，用于处理二进制数据（文件、网络、子进程输出）。与 Python 3 的 `bytes` 语义一致。
+`bytes` 是不可变的字节序列类型，用于处理二进制数据（文件、网络、子进程输出）。
 
 #### 10.8.1 创建
 
@@ -5508,7 +5508,7 @@ b = bytes("你好")
 | `b.len` | 字节数 |
 | `b[i]` | 第 i 字节（`int`，0~255）；越界抛错 |
 | `b[a:b:step]` | 字节切片，返回 `bytes`；越界自动截断 |
-| `b1 + b2` | 字节拼接，返回新 `bytes`（与 Python 3 一致；不允许 bytes 与 str 相加） |
+| `b1 + b2` | 字节拼接，返回新 `bytes`（不允许 bytes 与 str 相加） |
 | `b.decode()` / `b.decode("utf-8")` | UTF-8 解码为字符串，无效字节替换为 U+FFFD |
 | `b.decode("utf-8", "strict")` | 严格模式，无效字节抛 `ValueError` |
 | `b.decode(enc, "ignore")` | 形式上接受 `ignore` 模式，但当前实现与 replace 相同（无效字节替换为 U+FFFD，不丢弃）；不要依赖其"跳过"语义 |
@@ -5516,11 +5516,11 @@ b = bytes("你好")
 | `bytes(x)` | string → bytes（UTF-8 编码）；bytes → bytes（原样） |
 | `str(b)` | 等同 `b.decode()` |
 
-> 字节索引返回 `int`（而非字符串），与 Python 一致。字符串的下标 `s[i]` 返回字符，字节访问需用 `s.byte(i)` 或 `s.bytes()`。
+> 字节索引返回 `int`（而非字符串）。字符串的下标 `s[i]` 返回字符，字节访问需用 `s.byte(i)` 或 `s.bytes()`。
 
 ### 10.9 字符迭代
 
-字符串默认按**字符（码点）**迭代，与 Python 3 一致：
+字符串默认按**字符（码点）**迭代：
 
 ```al
 s = "你好"
@@ -6774,7 +6774,7 @@ try {
 观察其结果时，异常不会中断当前执行，但进程最终以失败退出。只有 `panic()`（见下）
 是立即终止语义。
 
-#### 14.6.1 panic() 与 recover()（Go 式 panic）
+#### 14.6.1 panic() 与 recover()
 
 `panic(v)` 是内建函数，抛出带 panic 标志的异常值 `v`，展开语义与普通 `throw` 不同：
 
@@ -6897,8 +6897,8 @@ r2 = c2.result   # 2050
   挂起在起点等待逐步驱动。
 - **`g.next()` / `next(g)`**：驱动函数体执行至下一个 `yield expr`，返回该产出值；函数体
   `return`（或自然结束）后，后续 `next()` 抛 `StopIteration`（`Exception` 子类），返回值
-  并入异常消息（`"generator exhausted; return value: X"`，Python 风格）。
-- **`g.iter()` / `iter(g)`**：返回可用于迭代的迭代器视图（Python 惯例：`g.iter()` 返回
+  并入异常消息（`"generator exhausted; return value: X"`）。
+- **`g.iter()` / `iter(g)`**：返回可用于迭代的迭代器视图（`g.iter()` 返回
   生成器自身）。
 - **for-in 消费**：`for v : genObj` 与 `for v : iter(genObj)` 均逐步驱动生成器，
   `StopIteration` 终止循环。
@@ -6940,7 +6940,7 @@ try {
 
 ### 14.10 waitGroup（协程同步）
 
-`waitGroup` 提供多协程同步机制，类似 Go 的 `sync.WaitGroup`。通过 `waitGroup()` 创建。
+`waitGroup` 提供多协程同步机制：内部维护一个计数器，`add` 增加计数、`done` 递减，`wait` 阻塞至计数归零。通过 `waitGroup()` 创建。
 
 ```al
 function Worker(n, wg) {
@@ -6963,7 +6963,7 @@ wg.wait()          # 阻塞直到 counter=0
 
 | 方法 | 说明 |
 |------|------|
-| `wg.add(n)` | 将计数器增加 n（n 为整数）；负 delta 使计数器降至 0 时唤醒所有等待者（与 Go `sync.WaitGroup.Add` 一致）；**计数器将跌破 0 时抛 `ValueError`** |
+| `wg.add(n)` | 将计数器增加 n（n 为整数）；负 delta 使计数器降至 0 时唤醒所有等待者；**计数器将跌破 0 时抛 `ValueError`** |
 | `wg.done()` | 将计数器减 1；计数器降至 0 时唤醒所有等待者 |
 | `wg.wait([timeoutMs])` | 阻塞当前协程，直到计数器降至 0；若已为 0 则立即返回。带 `timeoutMs` 时到期未归零 → 抛 `TimeoutError`（计时器唤醒，等待者与计数器本身不受影响）；`wait(0)` 为非阻塞探测（未归零即抛）；非 int → `TypeError`，负值 → `ValueError` |
 
@@ -7113,7 +7113,7 @@ waitGroup/select/sleep/原生 I/O/结果等待上的 WAITING 协程）——泄�
   故障经 `.result` 幂等重抛，无人观察的故障在观察前不终止进程（进程退出时仍按
   未处理错误处理）。
 - **同步原语线程安全**：channel/mutex/atomic/waitGroup/coScope 内部已串行化；
-  `atomic` 映射为真正的原子运算。跨协程数据竞争仍是用户责任（Go 哲学，§14.5）——
+  `atomic` 映射为真正的原子运算。跨协程数据竞争仍是用户责任（§14.5）——
   运行时容器（list/dict/set/对象属性）的并发读写即未定义行为。
 - **模块级变量**：extern 读写的可见性经模块命名空间属性同步（主协程在 slice 边界
   与等待点刷新）；"读-改-写"复合操作仍非原子（§14.5），需要 mutex/atomic 仲裁。
@@ -7218,7 +7218,7 @@ if type(x) == type(42) {
 | I/O | `print(...)` | `(...any) -> void` | 变参输出到 stdout（参数间以空格分隔，不换行） |
 | I/O | `println(...)` | `(...any) -> void` | 同 `print` 但末尾换行 |
 | I/O | `eprint(...)` | `(...any) -> void` | 变参输出到 stderr |
-| I/O | `readLine(prompt)` | `([str]) -> str\|void` | 读取一行输入（支持提示符）；结果**保留行尾终止符**（`\n` 或 `\r\n`，与 Python `sys.stdin.readline()` 一致；无终止符的末尾片段原样返回）；EOF 返 void |
+| I/O | `readLine(prompt)` | `([str]) -> str\|void` | 读取一行输入（支持提示符）；结果**保留行尾终止符**（`\n` 或 `\r\n`；无终止符的末尾片段原样返回）；EOF 返 void |
 | I/O | `input(prompt)` | `([str]) -> any` | 读取一行输入并**自动推断类型**（带引号→str、数字→int/float、否则 str）；EOF 返 void |
 | I/O | `readRaw(n)` | `(int) -> str\|void` | 从 stdin 读取 n 字节；EOF 返 void。每次调用恰好返回已达字节数，单字节读取永不返回空串，也不丢失已消费字节；结果串可含原始字节（语义见 §10.1 原始字节规则） |
 | I/O | `setRawMode(b)` | `(bool) -> void` | 启用/禁用终端 raw 模式；启用时清除行规程输入翻译位（cfmakeraw 输入集：ICRNL/INLCR/IGNCR/IXON 等）与 `ICANON`/`ECHO`/`ISIG`，按键字节原样可达（Enter=CR `0x0d` 不被改写为 LF）；非 tty stdin 为 no-op |
@@ -7801,7 +7801,7 @@ import re
 | `re.findIter(pattern, text[, flags])` | `(str, str[, int]) -> iterator` | 返回 Match 迭代器，每次 yield 一个 Match 对象；无匹配立即结束 |
 | `re.sub(pattern, repl, text[, flags])` | `(str, str, str[, int]) -> str` | 全局替换匹配项（repl 支持 `$1` 反向引用）；返替换后的 str，无匹配返原 text |
 | `re.subn(pattern, repl, text[, flags])` | `(str, str, str[, int]) -> [str, int]` | 同 `sub`，但返回 `[替换后字符串, 替换次数]` |
-| `re.split(pattern, text[, flags])` | `(str, str[, int]) -> list` | 按模式分割文本为 `list[str]`；捕获组包含在结果中（Python 风格） |
+| `re.split(pattern, text[, flags])` | `(str, str[, int]) -> list` | 按模式分割文本为 `list[str]`；捕获组包含在结果中 |
 | `re.compile(pattern[, flags])` | `(str[, int]) -> RegexObject` | 预编译模式为 RegexObject（flags 保留），供多次匹配复用；编译失败抛 `RegexError` |
 | `re.escape(string)` | `(str) -> str` | 转义字符串中所有正则特殊字符，使其可安全用作字面模式 |
 | `re.purge()` | `() -> void` | 清空正则编译缓存（释放内存） |
@@ -7965,7 +7965,7 @@ result = re.subn("\\d", "X", "a1b2c3")
 
 **返回值**：`list[str]` — 分割后的片段列表
 
-**行为**：按模式分割文本；捕获组**包含**在结果中（Python 风格）；未匹配组跳过。**末尾分隔符产生空字符串元素**（如 `re.split(",", ",a,b,")` 返 `["", "a", "b", ""]`）；空模式按字符分割（如 `re.split("", "abc")` 返 `["", "a", "b", "c", ""]`）。
+**行为**：按模式分割文本；捕获组**包含**在结果中；未匹配组跳过。**末尾分隔符产生空字符串元素**（如 `re.split(",", ",a,b,")` 返 `["", "a", "b", ""]`）；空模式按字符分割（如 `re.split("", "abc")` 返 `["", "a", "b", "c", ""]`）。
 
 **异常**：同 `re.match`
 
@@ -8012,7 +8012,7 @@ m = r.search("HELLO WORLD")
 
 **签名**：`(string: str) -> str`
 
-**返回值**：转义字符串中所有非字母数字字符（`[A-Za-z0-9_]` 之外全部加反斜杠，旧版 Python 语义），结果可安全用作字面模式
+**返回值**：转义字符串中所有非字母数字字符（`[A-Za-z0-9_]` 之外全部加反斜杠），结果可安全用作字面模式
 
 **用例**：
 ```al
@@ -8173,7 +8173,7 @@ import socket
 `tcpListen`/`udpBind` 返回的句柄是 **GC 可追踪的容器对象**（`type(h).name == "dict"`），内部以 `__ctx__` 属性持有原生 `SocketContext`（不可直接访问），与 `tcpConnect` 返回的连接对象同构。句柄不是裸 `ptr`——原生资源始终挂在 GC 对象上，由以下三条路径保证释放：
 
 1. **显式关闭**：`udpClose(handle)` 立即 `UnwatchFd` + 关闭 fd + 释放原生上下文，并清除容器内部的 `__ctx__`、置 `__closed__` 标记。**重复关闭为幂等空操作**（不抛错）。
-2. **UDP 句柄的 GC 回收**：`udpBind` 句柄注册了 `__finalize`——句柄对象失去最后引用后被 GC 回收时，经 `__finalize` 自动关闭 fd 并释放资源（语义同 Go `os.File` 的 finalizer：句柄是操作套接字的唯一入口，句柄不可达即资源可释放）。
+2. **UDP 句柄的 GC 回收**：`udpBind` 句柄注册了 `__finalize`——句柄对象失去最后引用后被 GC 回收时，经 `__finalize` 自动关闭 fd 并释放资源（句柄是操作套接字的唯一入口，句柄不可达即资源可释放）。
 3. **退出扫除**：进程/VM 关停（含 `exit()` 异常退出路径）时，仍存活（或已丢弃但未关闭）的句柄经终化扫除统一释放——UDP 句柄经 `__finalize`，`tcpListen` 监听句柄经模块级注册表扫除。**持有句柄至退出不泄漏**（fd 关闭、原生内存释放）。
 
 **监听句柄的 fire-and-forget 契约**：`tcpListen` 句柄**没有** GC finalizer（关闭不与回收挂钩）——SPEC 允许以裸表达式创建监听后丢弃句柄，监听器在后台持续工作（内置回显服务）。为此监听容器被登记在 socket 模块命名空间的内部注册表中（保持 GC 可达，永不中途回收），其释放只发生在「显式 `udpClose`」或「VM 关停扫除」两个时机。
@@ -8912,7 +8912,7 @@ c = co StreamLLM("https://api.openai.com/v1/chat/completions")
 
 ##### `http.staticFile(req, rootDir)`
 
-**签名**：`(req: dict, rootDir: str) -> dict`，**同步**。静态文件服务助手——在 handler 中调用并返回其结果即实现静态服务（Go `http.FileServer(http.Dir(...))` 同构）：
+**签名**：`(req: dict, rootDir: str) -> dict`，**同步**。静态文件服务助手——在 handler 中调用并返回其结果即实现静态服务：
 
 ```al
 s = http.server("127.0.0.1", 8080, function(req) {
@@ -10514,7 +10514,7 @@ assert(fs.readFile("/tmp/tree-copy/sub/file.txt") == "deep")
 | 参数 | 类型 | 必填 | 默认值 | 说明 |
 |---|---|---|---|---|
 | `path` | str | 是 | — | 目录路径 |
-| `recursive` | bool | 否 | `false` | `true` 等同 `mkdir -p`，递归创建中间目录 |
+| `recursive` | bool | 否 | `false` | `true` 时递归创建所有缺失的中间目录 |
 | `existOk` | bool | 否 | `false` | `true` 时已存在不抛异常；`false` 时已存在抛 `FileExistsError` |
 | `mode` | int | 否 | `0o755` | 本次调用创建的**每个**目录的权限位（叶子目录以及 `recursive=true` 时的全部中间层级）；仍受进程 umask 过滤（`mkdir(2)`）；取值范围 `0..0o7777` |
 
@@ -10733,7 +10733,7 @@ files.sort()
 |---|---|---|---|
 | `path` | str | 是 | 根目录路径 |
 
-**返回值**：迭代器，每次 yield 一个 `list`：`[dirPath: str, dirs: list[str], files: list[str]]`（类似 Python `os.walk`）
+**返回值**：迭代器，每次 yield 一个 `list`：`[dirPath: str, dirs: list[str], files: list[str]]`
 
 **异常**：
 
@@ -10749,8 +10749,8 @@ files.sort()
 - 默认**自顶向下**遍历（top-down）：先 yield 父目录（根目录恰好产出一次），再 yield 子目录
 - **空目录合法**：仅 yield 根目录一项 `[root, [], []]`，随后迭代结束，不抛异常
 - **惰性**：条目在 for-in 每轮推进时按需产生；`break` 后剩余目录永不遍历
-- **同步遍历**：不自动让出协程（与 Python `os.walk` 一致）；超大目录树建议在独立协程中使用或控制遍历规模
-- 不可读的子树被**跳过**（与 Python `os.walk(onerror=None)` 一致）；根目录不可读/不存在/是文件则按异常表抛出
+- **同步遍历**：不自动让出协程；超大目录树建议在独立协程中使用或控制遍历规模
+- 不可读的子树被**跳过**；根目录不可读/不存在/是文件则按异常表抛出
 - 子目录的 `dirs` 列表为只读快照，**不可**通过修改该列表来控制遍历（如需过滤子目录，请在循环体内跳过）
 
 **用例**：
@@ -11685,7 +11685,7 @@ parts = path.parse("archive.tar.gz")
 
 **边界情形**：
 - 空字段被合理跳过
-- `base` 优先于 `name + ext`（与 Python `os.Path.parts` 一致）
+- `base` 优先于 `name + ext`
 
 **用例**：
 ```al
@@ -12366,7 +12366,7 @@ code = os.system("kill -9 $$")  # 自杀
 | 参数 | 类型 | 必填 | 默认值 | 说明 |
 |---|---|---|---|---|
 | `cmd` | str | 是 | — | shell 命令 |
-| `mode` | str | 否 | `"r"` | popen 模式，仅接受 `"r"`/`"w"`（管道本就按字节传输；POSIX `popen(3)` 与 Python `os.popen` 均拒绝其他模式串，`"rb"`/`"wb"` 报引导性 ValueError，二进制数据直接用 `popenBytes`） |
+| `mode` | str | 否 | `"r"` | popen 模式，仅接受 `"r"`/`"w"`（管道本就按字节传输；其他模式串如 `"rb"`/`"wb"` 报引导性 ValueError，二进制数据直接用 `popenBytes`） |
 
 **返回值**：
 - `popen`：`str`（命令的 stdout，UTF-8 字符级）
@@ -12856,8 +12856,8 @@ import json
 | --- | --- | --- |
 | `json.parse(text, jsonc)` | `(str[, bool=true]) -> any` | 解析 JSON/JSONC 文本为 ALang 值（默认按 JSONC：接受注释与尾逗号） |
 | `json.stringify(value, indent, sortKeys)` | `(any[, int\|void[, bool]]) -> str` | 序列化为 JSON 字符串（`indent` 控制缩进，`sortKeys` 对 dict 键排序） |
-| `json.loads` | `(str[, bool=true]) -> any` | `parse` 的别名（Python 风格命名，行为完全等同） |
-| `json.dumps` | `(any[, int\|void[, bool]]) -> str` | `stringify` 的别名（Python 风格命名，行为完全等同） |
+| `json.loads` | `(str[, bool=true]) -> any` | `parse` 的别名（行为完全等同） |
+| `json.dumps` | `(any[, int\|void[, bool]]) -> str` | `stringify` 的别名（行为完全等同） |
 | `json.scan(text)` | `(str) -> dict` | 扫描 JSONC 文本为携带文本区间的结构树（注释/格式保留编辑的基础） |
 | `json.locate(text, path)` | `(str, list) -> dict` | 定位 `path` 处值在原文中的文本区间 |
 | `json.edit(text, edits)` | `(str, list) -> str` | 按 `[start, end)` 区间批量替换（降序应用，禁止重叠/越界） |
@@ -13030,7 +13030,7 @@ assert(restored.tags[0] == "a")
 - `json.loads(text, jsonc=true)` — `parse` 的别名
 - `json.dumps(value, indent=void, sortKeys=false)` — `stringify` 的别名
 
-行为完全等同主函数，仅为兼容 Python 风格命名。
+行为完全等同主函数，仅提供别名。
 
 **用例**：
 ```al
@@ -13421,7 +13421,7 @@ import sys
 
 **回调返回值规则**：
 - 返 `void`：保持当前钩子
-- 返 function：替换为新的局部钩子（仅对该帧生效，Python 风格局部追踪器）
+- 返 function：替换为新的局部钩子（仅对该帧生效的局部追踪器）
 - 抛异常：自动清除钩子
 
 **异常**：
@@ -13588,7 +13588,7 @@ assert(m.rssKb > 0)
 
 ### 16.14 命令行参数（sys.argv 与 sys.opts）
 
-ALang 程序可通过命令行启动参数传入配置信息，在程序内通过 `sys.argv`（原始参数列表）和 `sys.opts`（命名选项字典）访问。此设计参照 Python 的 `sys.argv` 机制，同时增加了结构化的命名选项字典 `sys.opts`，提供两种互补的数据视角。
+ALang 程序可通过命令行启动参数传入配置信息，在程序内通过 `sys.argv`（原始参数列表）和 `sys.opts`（命名选项字典）访问，提供两种互补的数据视角。
 
 ##### 16.14.1 程序调用语法
 
@@ -13725,7 +13725,7 @@ al script.al --offset=-5
 
 ### 16.15 debug 模块（交互式调试器）
 
-`debug` 模块提供交互式调试功能，参照 Python 的 pdb 模块设计。支持断点设置、逐步执行、帧栈检查和表达式求值等调试操作。断点路径自动 canonicalize（`std::filesystem::weakly_canonical`）。
+`debug` 模块提供交互式调试功能。支持断点设置、逐步执行、帧栈检查和表达式求值等调试操作。断点路径自动 canonicalize（`std::filesystem::weakly_canonical`）。
 
 **导入方式：**
 ```al
@@ -14245,7 +14245,7 @@ logging.basicConfig(level=logging.INFO, fmt="%(levelname)s: %(message)s", stream
 
 **类型**：`_Handler` 属性
 
-**行为**：默认 `StreamHandler`（stderr，WARNING 级）实例，仅在 logger 链上**没有任何 handler 挂载**时作为兜底。判定与 CPython 一致：仅因级别过滤而未输出的 handler 仍算挂载，会抑制 `lastResort`。
+**行为**：默认 `StreamHandler`（stderr，WARNING 级）实例，仅在 logger 链上**没有任何 handler 挂载**时作为兜底。判定规则：仅因级别过滤而未输出的 handler 仍算挂载，会抑制 `lastResort`。
 
 ---
 
@@ -14684,7 +14684,7 @@ ALang 运行时通过环境变量控制多种行为。所有环境变量均为**
 |------|------|
 | `1` | 每 GC 轮次向 stderr 打印统计采样：`[GCSTATS] live=... obj=... list=... dict=... str=... frame=...`（按类型统计的存活对象数）、`[GCPAGES]`（slab 分配器各桶页数）与 `[GCROUND]`（轮次形态与计时/判决计数）。用途：区分"GC 回收正常但堆驻留爬升"（live 平坦而 GCPAGES 单调增长 = 分配器驻留问题）与真实泄漏（live 同步增长）。见 `GcCollector::EmitStatsTrace`、`tests/gc/mem_suite/`。 |
 | `report` | 岛报告：每个被发现（未回收）的成环岛向**转储目录**（`AL_CRASH_DUMP_DIR` 通道，`alang_gc_islands.log`，追加式）写一行报告（成员数/判决/安全弃岛计数/类型直方图/模块命名空间名）。**不落 stderr**——pty 宿主应用中 stderr 即终端画面（`AL_OVERUNREF_TRACE` 的既有教训）。 |
-| `preserve` | 报告 + **保留岛**（放弃回收判决；CPython `DEBUG_SAVEALL` 同款）：供堆检查会话在进程存活期检视成环岛。 |
+| `preserve` | 报告 + **保留岛**（放弃回收判决）：供堆检查会话在进程存活期检视成环岛。 |
 | `strict` | 报告 + 全量取证转储 + **中止退出**（exit code 134）：dev/CI 泄漏门禁——发现岛即失败。与 `preserve` 互斥，同设启动报错。 |
 | `fanout` | `[GCFANOUT]` 面包屑：试删走查被访问预算截断时，一次性打印节点类型与规模，归因巨扇出容器。 |
 | `census` | `[CENSUSDBG]` 逐轮根普查直方图：被根普查命中的候选集合按类型/数学死亡数展开，定位膨胀的根面。 |
@@ -14857,7 +14857,7 @@ Aborting. Set AL_VM_WATCHDOG=off to disable.
 
 ### 18.4 日志配置（`AL_LOG_*`）
 
-C++ 实现层（词法/语法/编译/VM/运行时）使用一套统一的流式日志系统（`lang/common/logger.h`）。API 风格为 glog 式流式：
+C++ 实现层（词法/语法/编译/VM/运行时）使用一套统一的流式日志系统（`lang/common/logger.h`）。API 为流式（如 `LOG_W << "message"`）：
 
 ```cpp
 LOG_D << "loading module " << name;   // debug
@@ -15189,7 +15189,7 @@ $$-2^{63} \leq n \leq 2^{63}-1$$
 - **透明性**：内联/装箱对语言层完全透明。赋值、传参、容器存取、相等比较（值相等，
   与编码方式无关）均自动处理，`type()` 始终返回 `"int"`
 - **精确算术**：int64 加/减/乘按二补码环绕（`INT64_MAX + 1 == INT64_MIN`），除法与
-  求模遵循 C++ 语义（`INT64_MIN % -1 == 0`，避免硬件陷阱）
+  求模向零截断（`INT64_MIN % -1 == 0`，规避硬件陷阱）
 - **GC 生命周期**：装箱值由引用计数 + mark-sweep 双重保护，在容器、全局变量、
   栈帧中存活安全
 - **JIT 安全边界**：trace 编译时若算术/存储结果超出 Int47、或遇到装箱值，一律
@@ -16212,7 +16212,7 @@ static LangSlot CallLangFunc(LangModuleApi *api, LangSlot *args, int argc) {
 
 **重要**：`CallFunction` 返回的 `LangSlot` 自带 1 个 caller-owned GC 引用（由 `ConvertVmSlotToLangSlot` 添加），且对象被注册到 thread-local retainer 集中作为 GC trace 根。因此 `CallFunction` 返回的对象无需立即调用 `RetainObject` 即可在原生代码中安全使用。但若要在跨多次 GC 周期或异步路径中长期持有，仍建议使用 `RetainObject`/`ReleaseObject` 显式管理引用。
 
-**线程与 GC safepoint 契约（跨线程调用）**：`CallFunction`、`RunFunctionToCompletion` 可在任意原生线程上调用。非执行器线程（非主线程、非调度 worker）的首次调用会惰性绑定一个私有执行上下文，并在该调用的整个执行期间加入 GC safepoint quorum：调用入口先加入再到达（Go 的 block-on-exit-syscall 形态），字节码派发循环每 64 条指令检查一次屏障请求并停泊，调用退出（返回/让出/异常展开）即退出 quorum。由此：
+**线程与 GC safepoint 契约（跨线程调用）**：`CallFunction`、`RunFunctionToCompletion` 可在任意原生线程上调用。非执行器线程（非主线程、非调度 worker）的首次调用会惰性绑定一个私有执行上下文，并在该调用的整个执行期间加入 GC safepoint quorum：调用入口先加入再到达，字节码派发循环每 64 条指令检查一次屏障请求并停泊，调用退出（返回/让出/异常展开）即退出 quorum。由此：
 
 1. 非执行器线程执行的 ALang 代码与 GC mark 阶段互斥，回调内变异容器是安全的；
 2. 调用者**不得在持有任何原生互斥量的同时跨 `CallFunction`/`RunFunctionToCompletion`**——停泊等待期间持有原生锁会与收集路径（其刻意不取原语 payload 锁）以外的持锁者形成死锁；
@@ -16481,7 +16481,7 @@ assert(p.score == 100)
 
 | 用途 | 示例 | 说明 |
 |------|------|------|
-| 代码块 | `if x > 5 { body }` | 定义语句体（C风格） |
+| 代码块 | `if x > 5 { body }` | 定义语句体 |
 | 函数体 | `function foo() { body }` | 函数定义体 |
 | 类体 | `class Point { attrs }` | 类定义体 |
 | 图体 | `graph net() { body }` | 图定义体 |
@@ -16626,7 +16626,7 @@ function Skipped() {
 
 ### 21.5 代码块
 
-使用 `{ }` 定义代码块（C风格）：
+使用 `{ }` 定义代码块：
 
 ```al
 if x > 5 {
@@ -16639,7 +16639,7 @@ function Foo() {
 }
 ```
 
-**注意**：空格和制表符只起分隔作用，不用于定义代码块范围（与Python等强制要求缩进的语言不同）。
+**注意**：空格和制表符只起分隔作用，不用于定义代码块范围（代码块由 `{}` 定界）。
 
 ### 21.6 `:` 冒号的多重用途
 
@@ -16671,7 +16671,7 @@ function Foo() {
 
 ### 22.1 标识符命名规则
 
-标识符（变量名、函数名、类名等）必须以字母（`a-z`/`A-Z`）、下划线 `_` 或 Unicode 字母开头，后续可含字母、数字、下划线或 Unicode 字母。ASCII 部分正则：`[a-zA-Z_][a-zA-Z0-9_]*`。大小写敏感。**支持 Unicode 字母**：非 ASCII 字符按 Unicode **XID_Start**（首字符）/ **XID_Continue**（后续）字符类判定（Unicode 16.0；与 Python/Java/Rust 同类），UTF-8 序列须合法（严格 RFC 3629：过长编码/代理区/超 U+10FFFF/截断均报错）；组合标记（Mn 类，如 U+0301）不可作首字符但可作后续。**不做 NFC/NFD 规一化**：组合与分解形式是不同标识符。不可见格式字符（Cf 类：零宽空格 U+200B、双向控制符 U+202A-202E、U+FEFF 等）与符号/emoji 均不可作标识符字符，词法期明确报错。关键字仍为 ASCII，XID_Continue 后缀使 `ifπ` 整体词法为标识符。模块/目录命名暂仍限定 ASCII。标识符最大长度无显式限制（词法器动态行缓冲）。
+标识符（变量名、函数名、类名等）必须以字母（`a-z`/`A-Z`）、下划线 `_` 或 Unicode 字母开头，后续可含字母、数字、下划线或 Unicode 字母。ASCII 部分正则：`[a-zA-Z_][a-zA-Z0-9_]*`。大小写敏感。**支持 Unicode 字母**：非 ASCII 字符按 Unicode **XID_Start**（首字符）/ **XID_Continue**（后续）字符类判定（Unicode 16.0），UTF-8 序列须合法（严格 RFC 3629：过长编码/代理区/超 U+10FFFF/截断均报错）；组合标记（Mn 类，如 U+0301）不可作首字符但可作后续。**不做 NFC/NFD 规一化**：组合与分解形式是不同标识符。不可见格式字符（Cf 类：零宽空格 U+200B、双向控制符 U+202A-202E、U+FEFF 等）与符号/emoji 均不可作标识符字符，词法期明确报错。关键字仍为 ASCII，XID_Continue 后缀使 `ifπ` 整体词法为标识符。模块/目录命名暂仍限定 ASCII。标识符最大长度无显式限制（词法器动态行缓冲）。
 
 ### 22.2 大小写约定
 

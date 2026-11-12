@@ -5,7 +5,7 @@
 ALang is a **bytecode-interpreted, JIT-compiled** programming language supporting functional and object-oriented paradigms.
 
 ### Core Design
-- **C-style block syntax**: `{ }` delimits blocks; whitespace only separates tokens, indentation has no syntactic meaning, and statements are not terminated by semicolons
+- **Block syntax**: `{ }` delimits blocks; whitespace only separates tokens, indentation has no syntactic meaning, and statements are not terminated by semicolons
 - **Optional type system**: type annotations `a : int = 5`, type inference, parameterized types `list[str]`, compile-time type validation
 - **Multi-paradigm**: functions (`function`), classes (`class`, with multiple inheritance), modules (`import`)
 
@@ -129,7 +129,7 @@ a = 5  // inline comment after code
 
 #### 1.2.1 `/*...*/` Block Comments
 
-C-style block comments, single or multi-line:
+Block comments, single or multi-line:
 
 ```al
 /* single-line block comment */
@@ -220,7 +220,7 @@ large_int = 999999
 neg_int = -17  # via the unary minus operator
 ```
 
-Integers also support hexadecimal (`0x` / `0X`), octal (`0o` / `0O`), and binary (`0b` / `0B`) prefixes, each followed by at least one digit of that base (matching modern Python/Go/Rust/Swift style; C-style leading-zero octal is not a valid literal — see the validation rules below):
+Integers also support hexadecimal (`0x` / `0X`), octal (`0o` / `0O`), and binary (`0b` / `0B`) prefixes, each followed by at least one digit of that base (a leading-zero octal like `010` is not a valid literal — see the validation rules below):
 
 ```al
 hex1 = 0xFF          # 255
@@ -255,7 +255,7 @@ sci3 = 2E+3         # 2000.0
 sci4 = 5e0          # 5.0
 ```
 
-> **Literal validation:** the exponent part must be complete; digits glued to letters (`1e`, `1excel`) are a **compile error** (`invalid numeric literal`) and are never split into "truncated number + bare name statement". The C-style trailing-dot form (`5.`) is likewise rejected (`invalid float literal '5.'`); digit separators (`1_000`) are unsupported (`invalid character '_' in numeric literal`); a literal whose magnitude exceeds double range (e.g. `1e999`) is a **compile error** (`float literal ... out of double range`).
+> **Literal validation:** the exponent part must be complete; digits glued to letters (`1e`, `1excel`) are a **compile error** (`invalid numeric literal`) and are never split into "truncated number + bare name statement". The trailing-dot form (`5.`) is likewise rejected (`invalid float literal '5.'`); digit separators (`1_000`) are unsupported (`invalid character '_' in numeric literal`); a literal whose magnitude exceeds double range (e.g. `1e999`) is a **compile error** (`float literal ... out of double range`).
 
 ### 2.3 String Literals
 
@@ -269,7 +269,7 @@ spaced = "  hello world  "
 multi_word = "the quick brown fox"
 ```
 
-Strings support C-style escape sequences such as `\n`, `\t`, and `\u` — the full escape table is in §10.3; multi-line strings are covered in §10.5.
+Strings support escape sequences such as `\n`, `\t`, and `\u` — the full escape table is in §10.3; multi-line strings are covered in §10.5.
 
 ### 2.4 Formatted Strings
 
@@ -715,7 +715,7 @@ complex = 10 + 5 * 2 - 8 / 4  # precedence: 10 + 10 - 2 = 18
 
 **Special behavior**:
 - `int + int` → int (every arithmetic operation except `/`)
-- `int / int` → **float** (e.g. `10 / 2` = `5.0`, not `5`) — unlike C/C++
+- `int / int` → **float** (e.g. `10 / 2` = `5.0`, not `5`)
 - Division by zero → ZeroDivisionError (`division by zero`), for both int and float
 - String concatenation only supports `+`; `-`/`*`/`/` are not supported on strings
 - List concatenation: `[1,2] + [3,4]` → `[1,2,3,4]` (`+` only, returns a new list)
@@ -748,9 +748,9 @@ complex = 10 + 5 * 2 - 8 / 4  # precedence: 10 + 10 - 2 = 18
 - Low: logical OR (`||`)
 - Lowest: ternary conditional (`? :`, right-associative, §4.9)
 
-Note: `&&` and `||` are **two separate precedence levels** (C style); `&&` binds tighter than `||`. For example `true || false && false` evaluates as `true || (false && false)`, yielding `true`. The ternary conditional sits below every binary operator: the condition subexpression of `a ? b : c` is parsed as a full expression (e.g. `1 || false ? "x" : "y"` parses as `(1 || false) ? "x" : "y"`), and both branches are full expressions, so nested ternaries are right-associative.
+Note: `&&` and `||` are **two separate precedence levels**; `&&` binds tighter than `||`. For example `true || false && false` evaluates as `true || (false && false)`, yielding `true`. The ternary conditional sits below every binary operator: the condition subexpression of `a ? b : c` is parsed as a full expression (e.g. `1 || false ? "x" : "y"` parses as `(1 || false) ? "x" : "y"`), and both branches are full expressions, so nested ternaries are right-associative.
 
-> **`and`/`or` are not ALang operators**: Python-style `a and b` produces the guiding compile error `'and' is not an operator; use '&&'` (and `or` points to `||`). The unary `not` is a keyword operator; the asymmetry is intentional.
+> **`and`/`or` are not ALang operators**: writing `a and b` produces the guiding compile error `'and' is not an operator; use '&&'` (and `or` points to `||`). The unary `not` is a keyword operator; the asymmetry is intentional.
 
 ### 4.3 Bitwise Operators
 
@@ -892,7 +892,7 @@ y = 15
 in_range = y >= 10 && y <= 20  # true
 ```
 
-**Warning: chained comparisons are not supported.** The Python-style `0 < x < 10` does not evaluate as `(0 < x) && (x < 10)` but as `(0 < x) < 10` — the bool on the left is order-compared against the int on the right, an unreliable result (in practice it returns `false` even for qualifying `x`, failing silently). Range checks must use `&&`.
+**Warning: chained comparisons are not supported.** The chained form `0 < x < 10` does not evaluate as `(0 < x) && (x < 10)` but as `(0 < x) < 10` — the bool on the left is order-compared against the int on the right, an unreliable result (in practice it returns `false` even for qualifying `x`, failing silently). Range checks must use `&&`.
 
 ### 4.5 Logical Operators
 
@@ -1065,7 +1065,7 @@ i += 1   # equivalent to i = i + 1
 i -= 1   # equivalent to i = i - 1
 ```
 
-> **Note:** ALang does **not** support C/C++-style `++` / `--` operators (no such tokens exist at the lexical level); using them is an error.
+> **Note:** ALang does **not** support the `++` / `--` operators (no such tokens exist at the lexical level); using them is an error.
 
 For bounded counting loops, prefer `for i : range(...)` (see §5.2.3), which eliminates manual increments entirely:
 
@@ -1223,7 +1223,7 @@ if num > 0 {
 
 ### 4.9 Ternary Conditional Operator (?:)
 
-`condition ? expr1 : expr2` yields expr1 when the condition is true, otherwise expr2. A C-style ternary usable as an expression anywhere a value is expected:
+`condition ? expr1 : expr2` yields expr1 when the condition is true, otherwise expr2. A ternary operator usable as an expression anywhere a value is expected:
 
 ```al
 path = "/home/user/notes.txt"
@@ -1376,14 +1376,14 @@ if 0 < x && x < 10 {
 
 **Note:** a `;` at the end of a statement is a **compile error** — the message is `"semicolons are not used as separators for statements or expressions. use whitespace and newlines instead — remove ';'"`. Semicolons are only legal as optional argument separators inside module initializer parentheses (§13.2), equivalent to `,`.
 
-**Newlines inside brackets are pure layout:** inside the paired expression brackets `()` and `[]`, and inside the `{}` literals (dict/set), newlines and indentation carry no syntax - the code may continue on the next line right after `{`, after `,`, and after the key-value `:` (the lexer keeps its indent-block machinery off while any bracket is open). Note that a line-ending `:` only starts an indent block (Python-style `function f():` body) at STATEMENT level with no bracket open; inside brackets it is an ordinary key-value or annotation separator.
+**Newlines inside brackets are pure layout:** inside the paired expression brackets `()` and `[]`, and inside the `{}` literals (dict/set), newlines and indentation carry no syntax - the code may continue on the next line right after `{`, after `,`, and after the key-value `:` (the lexer keeps its indent-block machinery off while any bracket is open). Note that a line-ending `:` only starts an indent block (as in a `function f():` indent-block body) at STATEMENT level with no bracket open; inside brackets it is an ordinary key-value or annotation separator.
 
 #### 4.11.8 Comment Symbols
 
 | Symbol | Purpose | Example |
 |------|------|------|
 | `#` | single-line comment | `# comment text` |
-| `//` | single-line comment (C++ style) | `// comment text` |
+| `//` | single-line comment | `// comment text` |
 | `#!al` | shebang marker (a first-line `#!...` is skipped as a comment with no special meaning, see §17.6) | `#!al` |
 
 #### 4.11.9 Formatted-String Prefix Symbols
@@ -1654,7 +1654,7 @@ for x : [1, 2, 3, 4, 5] {
 
 **Evaluate-once semantics for the iterator expression:**
 
-The iterator expression `expr` in `for x : expr` is **evaluated exactly once** before the loop starts, and the same result object is reused for the whole loop (matching Python, C++ range-for, and JS for-of). The loop body never re-evaluates it:
+The iterator expression `expr` in `for x : expr` is **evaluated exactly once** before the loop starts, and the same result object is reused for the whole loop. The loop body never re-evaluates it:
 
 ```al
 count = 0
@@ -1749,7 +1749,7 @@ The result of `expr` in `for x : expr` must be one of the following five forms, 
 
 Some functions return **lazy iterators** — elements are produced on demand each for-in round instead of being materialized up front: `map(fn, list)` / `filter(fn, list)` (pipeline composition, SPEC §15.2), `re.findIter(pattern, text)` (match by match, SPEC §16.2), and sequences exposed by native modules through the iterator protocol. Note that `range(...)` is **not** a lazy iterator — it materializes into an integer list immediately (see §5.2.3, §15.2).
 
-Iterator semantics (matching Python generators/iterators):
+Iterator semantics:
 - **Single-pass, forward-only**: elements can be consumed once; iterating after exhaustion yields an empty sequence and never restarts.
 - **Lazy**: an element is computed only when for-in advances; if the iterator is abandoned early (`break`, exception propagation, early `return`, or garbage collection of the iterator), the remaining elements are never computed.
 - **Direct for-in consumption**: `for m : re.findIter(...) { ... }` is legal and recommended.
@@ -2440,7 +2440,7 @@ r = Outer(5)  # 20
 
 **Accessing and modifying outer variables (requires `extern`):**
 
-Under the Python-style scoping rules (see §3.4, §6.7), assigning to a name inside a nested function creates a **local variable** by default; modifying an outer variable requires declaring it with `extern` first:
+Under the scoping rules (see §3.4, §6.7), assigning to a name inside a nested function creates a **local variable** by default; modifying an outer variable requires declaring it with `extern` first:
 
 ```al
 function MakeCounter() {
@@ -2510,7 +2510,7 @@ Several definition keywords are supported:
 |--------|------|
 | `function` | standard function definition |
 | `func` | shorthand |
-| `def` | Python-style definition |
+| `def` | function-definition alias (same as `function`) |
 | `method` | method definition |
 
 ```al
@@ -2522,7 +2522,7 @@ func Shorthand() {
   return 2
 }
 
-def PythonStyle() {
+def AliasDef() {
   return 3
 }
 
@@ -4894,13 +4894,13 @@ spaced = "  hello world  "
 multi_word = "the quick brown fox"
 ```
 
-**UTF-8 encoding and codepoint semantics:** strings are stored internally as UTF-8. Every string operation (`len`, subscripts, slices, `find`, methods) works at the **codepoint (Unicode character) level**, matching the Python 3 string model. Each multi-byte UTF-8 character counts as **one** character; `s[i]` returns a complete character, never a single byte.
+**UTF-8 encoding and codepoint semantics:** strings are stored internally as UTF-8. Every string operation (`len`, subscripts, slices, `find`, methods) works at the **codepoint (Unicode character) level**. Each multi-byte UTF-8 character counts as **one** character; `s[i]` returns a complete character, never a single byte.
 
 | Operation | Behavior |
 |------|------|
 | `s.len` | the **codepoint count** (characters), not bytes |
 | `s.byteLen` | the byte count (total UTF-8 length) |
-| `s[i]` | the **complete character** (codepoint index), equivalent to Python's `s[i]`; out of range raises |
+| `s[i]` | the **complete character** (codepoint index); out of range raises |
 | `s.char(i)` | the complete character (method form of `s[i]`); out of range raises |
 | `s.byte(i)` | the `i`-th **byte** (`int`, 0-255); out of range raises |
 | `s.bytes()` | a `bytes` object (the raw byte sequence) |
@@ -5163,7 +5163,7 @@ s = "hello"
 <: s.len  # 5 (5 codepoints)
 ```
 
-`s.len` returns the string's **codepoint count** (characters), matching Python 3's `len(s)`. For strings containing multi-byte UTF-8 characters such as Chinese, the codepoint count is smaller than the byte count:
+`s.len` returns the string's **codepoint count** (characters). For strings containing multi-byte UTF-8 characters such as Chinese, the codepoint count is smaller than the byte count:
 
 ```al
 s = "你好"
@@ -5430,7 +5430,7 @@ Slice assignment (not yet supported):
 
 ### 10.8 The `bytes` Type
 
-`bytes` is an immutable byte-sequence type for binary data (files, network, subprocess output), matching Python 3's `bytes` semantics.
+`bytes` is an immutable byte-sequence type for binary data (files, network, subprocess output).
 
 #### 10.8.1 Creation
 
@@ -5458,7 +5458,7 @@ b = bytes("你好")
 | `b.len` | byte count |
 | `b[i]` | byte i (`int`, 0-255); out of range raises |
 | `b[a:b:step]` | byte slice, returns `bytes`; out-of-range bounds truncate |
-| `b1 + b2` | byte concatenation, returns a new `bytes` (as in Python 3; bytes + str is not allowed) |
+| `b1 + b2` | byte concatenation, returns a new `bytes` (bytes + str is not allowed) |
 | `b.decode()` / `b.decode("utf-8")` | UTF-8 decode to a string, invalid bytes replaced with U+FFFD |
 | `b.decode("utf-8", "strict")` | strict mode; invalid bytes raise `ValueError` |
 | `b.decode(enc, "ignore")` | formally accepted, but the current implementation behaves like replace (invalid bytes become U+FFFD, none dropped); do not rely on a "skip" semantics |
@@ -5466,11 +5466,11 @@ b = bytes("你好")
 | `bytes(x)` | string → bytes (UTF-8); bytes → bytes (as-is) |
 | `str(b)` | same as `b.decode()` |
 
-> Byte indices return `int` (not a string), matching Python. The string subscript `s[i]` returns a character; byte access needs `s.byte(i)` or `s.bytes()`.
+> Byte indices return `int` (not a string). The string subscript `s[i]` returns a character; byte access needs `s.byte(i)` or `s.bytes()`.
 
 ### 10.9 Character Iteration
 
-Strings iterate by **character (codepoint)** by default, matching Python 3:
+Strings iterate by **character (codepoint)** by default:
 
 ```al
 s = "你好"
@@ -6682,7 +6682,7 @@ try {
 
 **An unobserved fault defers to process exit**: if an exception surfaces at a scheduling point before anyone waits on `.result` (e.g. the main coroutine is sleeping/yielding/waiting on I/O while the faulting coroutine fails), the VM **reports the error immediately** at the surfacing point (positioned at the in-coroutine throw site) but the process **keeps running** — an unobserved fault does not interrupt other coroutines; instead the process exits with code 1 at exit, carrying the original error report again. "Fire-and-forget + centralized handling" code must hold the handle and read `.result` to observe the fault; creating a coroutine without observing its result does not interrupt the current execution but the process ultimately exits as failed. Only `panic()` (below) terminates immediately.
 
-#### 14.6.1 panic() and recover() (Go-style panic)
+#### 14.6.1 panic() and recover()
 
 `panic(v)` is a built-in that throws the value `v` carrying a panic flag, with unwinding semantics different from an ordinary `throw`:
 
@@ -6796,8 +6796,8 @@ r2 = c2.result   # 2050
 When `yield` is followed **on the same line** by an expression (`yield expr`), that expression is a **produced value** and the enclosing function becomes a **generator function** (a semantic split: bare `yield` is always the cooperative coroutine yield above, mutually exclusive with generators):
 
 - **Calling a generator function does not run the body**: it returns a generator object (`type` name `"generator"`); the body stays suspended at its start awaiting stepwise driving.
-- **`g.next()` / `next(g)`**: drives the body to the next `yield expr` and returns that value; after the body `return`s (or falls off the end), further `next()` raises `StopIteration` (an `Exception` subclass) with the return value folded into the message (`"generator exhausted; return value: X"`, Python style).
-- **`g.iter()` / `iter(g)`**: returns the iterable view (Python convention: `g.iter()` returns the generator itself).
+- **`g.next()` / `next(g)`**: drives the body to the next `yield expr` and returns that value; after the body `return`s (or falls off the end), further `next()` raises `StopIteration` (an `Exception` subclass) with the return value folded into the message (`"generator exhausted; return value: X"`).
+- **`g.iter()` / `iter(g)`**: returns the iterable view (`g.iter()` returns the generator itself).
 - **for-in consumption**: both `for v : genObj` and `for v : iter(genObj)` drive the generator step by step; `StopIteration` ends the loop.
 - **Iterator combinators**: `map`/`filter`/`zip`/`enumerate` accept generators via `iter(gen)` (same as other iterator sources).
 - **`co` exclusion**: `co genFn()` is rejected at compile time (a generator is driven stepwise by its caller, not scheduled) with a `TypeError`.
@@ -6832,7 +6832,7 @@ try {
 
 ### 14.10 waitGroup (Coroutine Synchronization)
 
-`waitGroup` provides multi-coroutine synchronization, similar to Go's `sync.WaitGroup`. Created with `waitGroup()`.
+`waitGroup` provides multi-coroutine synchronization: an internal counter is raised by `add`, lowered by `done`, and `wait` blocks until the counter reaches zero. Created with `waitGroup()`.
 
 ```al
 function Worker(n, wg) {
@@ -6855,7 +6855,7 @@ wg.wait()          # blocks until the counter reaches 0
 
 | Method | Description |
 |------|------|
-| `wg.add(n)` | adds n to the counter (n an integer); a negative delta that brings the counter to 0 wakes all waiters (matching Go's `sync.WaitGroup.Add`); **throws `ValueError` when the counter would go below 0** |
+| `wg.add(n)` | adds n to the counter (n an integer); a negative delta that brings the counter to 0 wakes all waiters; **throws `ValueError` when the counter would go below 0** |
 | `wg.done()` | decrements the counter by 1; reaching 0 wakes all waiters |
 | `wg.wait([timeoutMs])` | blocks the current coroutine until the counter reaches 0; returns immediately when already 0. With `timeoutMs`, expiring before zero → throws `TimeoutError` (timer wake; neither the waiters nor the counter are affected); `wait(0)` is a non-blocking probe (throws when not yet zero); non-int → `TypeError`, negative → `ValueError` |
 
@@ -6957,7 +6957,7 @@ A structured-concurrency scope: `run(fn)` starts a child coroutine (fn takes no 
 **Parallel-semantics boundaries** (the eager form applies from startup; the lazy form from promotion — both run the same parallel-runtime code): coroutines execute across N threads: the main thread acts as coordinator (event loop, I/O completion callbacks, fill-in execution) while N-1 workers run coroutine slices **on a shared GC heap**. The semantic contract:
 
 - **Scheduling transparency**: the coroutine result/exception/cancel/timeout contracts (14.2, 14.6) are unchanged in parallel mode; faults rethrow idempotently via `.result`, and an unobserved fault does not terminate the process until observed (still handled as an unhandled error at process exit).
-- **Synchronization primitives are thread-safe**: channel/mutex/atomic/waitGroup/coScope are internally serialized; `atomic` maps to true atomic operations. Cross-coroutine data races remain the user's responsibility (the Go philosophy, §14.5) — concurrent read/write of runtime containers (list/dict/set/object attributes) is undefined behavior.
+- **Synchronization primitives are thread-safe**: channel/mutex/atomic/waitGroup/coScope are internally serialized; `atomic` maps to true atomic operations. Cross-coroutine data races remain the user's responsibility (§14.5) — concurrent read/write of runtime containers (list/dict/set/object attributes) is undefined behavior.
 - **Module-level variables**: extern read/write visibility synchronizes through module-namespace attributes (the main coroutine refreshes at slice boundaries and wait points); read-modify-write compounds are still not atomic (§14.5) — arbitrate with mutex/atomic.
 - **GC**: in parallel mode, collection runs at safepoints (all executing threads at coroutine boundaries) with a pause bounded by one slice; native threads' reference-count releases merge lazily during sweep.
 - **v1 limitations**: native module calls serialize coarsely across workers (shared per-call API fields); stdin reads (`input()`/`readLine()`/`>:`) in a non-main coroutine **park and wait** (the coroutine suspends until stdin is ready, no busy-waiting); generator bodies doing blocking I/O can only be driven from the main coroutine;
@@ -7057,7 +7057,7 @@ Built-ins (intrinsics) are available globally without `import`. All built-ins th
 | I/O | `print(...)` | `(...any) -> void` | variadic output to stdout (space-separated, no trailing newline) |
 | I/O | `println(...)` | `(...any) -> void` | like `print` with a trailing newline |
 | I/O | `eprint(...)` | `(...any) -> void` | variadic output to stderr |
-| I/O | `readLine(prompt)` | `([str]) -> str\|void` | reads a line (optional prompt); the result **keeps the line terminator** (`\n` or `\r\n`, matching Python's `sys.stdin.readline()`; a final fragment without one returns as-is); EOF returns void |
+| I/O | `readLine(prompt)` | `([str]) -> str\|void` | reads a line (optional prompt); the result **keeps the line terminator** (`\n` or `\r\n`; a final fragment without one returns as-is); EOF returns void |
 | I/O | `input(prompt)` | `([str]) -> any` | reads a line and **auto-infers the type** (quoted → str, number → int/float, otherwise str); EOF returns void |
 | I/O | `readRaw(n)` | `(int) -> str\|void` | reads n bytes from stdin; EOF returns void. Each call returns exactly the bytes already available — a single-byte read never returns an empty string and never loses consumed bytes; the result may carry raw bytes (semantics in §10.1's raw-byte rules) |
 | I/O | `setRawMode(b)` | `(bool) -> void` | enables/disables terminal raw mode; enabling clears the line-discipline input translation bits (the cfmakeraw input set: ICRNL/INLCR/IGNCR/IXON etc.) and `ICANON`/`ECHO`/`ISIG`, so key bytes arrive verbatim (Enter=CR `0x0d` is not rewritten to LF); a no-op on non-tty stdin |
@@ -7639,7 +7639,7 @@ Flags combine by addition: `re.I + re.M + re.S` (or bitwise OR `re.I | re.M | re
 | `re.findIter(pattern, text[, flags])` | `(str, str[, int]) -> iterator` | a Match iterator yielding one Match per step; ends immediately on no match |
 | `re.sub(pattern, repl, text[, flags])` | `(str, str, str[, int]) -> str` | global substitution (repl supports `$1` backreferences); returns the replaced str, or the original text when nothing matched |
 | `re.subn(pattern, repl, text[, flags])` | `(str, str, str[, int]) -> [str, int]` | like `sub` but returns `[replaced string, replacement count]` |
-| `re.split(pattern, text[, flags])` | `(str, str[, int]) -> list` | splits text by the pattern into `list[str]`; capture groups appear in the result (Python style) |
+| `re.split(pattern, text[, flags])` | `(str, str[, int]) -> list` | splits text by the pattern into `list[str]`; capture groups appear in the result |
 | `re.compile(pattern[, flags])` | `(str[, int]) -> RegexObject` | pre-compiles the pattern into a RegexObject (flags preserved) for repeated matching; compile failure throws `RegexError` |
 | `re.escape(string)` | `(str) -> str` | escapes the string so it is safe as a literal pattern |
 | `re.purge()` | `() -> void` | clears the regex compile cache (frees memory) |
@@ -7803,7 +7803,7 @@ result = re.subn("\\d", "X", "a1b2c3")
 
 **Return value**: `list[str]` — the split fragments
 
-**Behavior**: splits text by the pattern; capture groups are **included** in the result (Python style); unmatched groups are skipped. **A trailing delimiter produces a trailing empty-string element** (e.g. `re.split(",", ",a,b,")` returns `["", "a", "b", ""]`); an empty pattern splits per character (e.g. `re.split("", "abc")` returns `["", "a", "b", "c", ""]`).
+**Behavior**: splits text by the pattern; capture groups are **included** in the result; unmatched groups are skipped. **A trailing delimiter produces a trailing empty-string element** (e.g. `re.split(",", ",a,b,")` returns `["", "a", "b", ""]`); an empty pattern splits per character (e.g. `re.split("", "abc")` returns `["", "a", "b", "c", ""]`).
 
 **Exceptions**: same as `re.match`
 
@@ -7850,7 +7850,7 @@ m = r.search("HELLO WORLD")
 
 **Signature**: `(string: str) -> str`
 
-**Return value**: the string with every non-alphanumeric character escaped (everything outside `[A-Za-z0-9_]` gets a backslash — old-Python semantics); safe as a literal pattern
+**Return value**: the string with every non-alphanumeric character escaped (everything outside `[A-Za-z0-9_]` gets a backslash); safe as a literal pattern
 
 **Examples**:
 ```al
@@ -8011,7 +8011,7 @@ import socket
 Handles from `tcpListen`/`udpBind` are **GC-traceable container objects** (`type(h).name == "dict"`) holding the native `SocketContext` in an internal `__ctx__` attribute (not directly accessible), isomorphic to the connection object from `tcpConnect`. Handles are not bare `ptr`s — the native resource always hangs off a GC object, released through three paths:
 
 1. **Explicit close**: `udpClose(handle)` immediately `UnwatchFd`s, closes the fd, frees the native context, clears the container's internal `__ctx__`, and sets `__closed__`. **Re-closing is an idempotent no-op** (no throw).
-2. **GC collection of UDP handles**: `udpBind` handles register a `__finalize` — when the handle object loses its last reference and is collected, `__finalize` closes the fd and frees the resource automatically (the semantics of Go's `os.File` finalizer: the handle is the only way to touch the socket; once unreachable, the resource can go).
+2. **GC collection of UDP handles**: `udpBind` handles register a `__finalize` — when the handle object loses its last reference and is collected, `__finalize` closes the fd and frees the resource automatically (the handle is the only way to touch the socket; once unreachable, the resource can go).
 3. **Exit sweep**: at process/VM shutdown (including the `exit()` abnormal path), handles still alive (or dropped but not closed) are released in a finalization sweep — UDP handles via `__finalize`, `tcpListen` handles via the module-level registry. **Holding a handle until exit does not leak** (fds close, native memory frees).
 
 **The listener's fire-and-forget contract**: `tcpListen` handles have **no** GC finalizer (closing is not tied to collection) — the spec allows creating a listener with a bare expression and dropping the handle while the listener keeps working in the background (with its built-in echo service). To that end the listener container is registered in the socket module namespace's internal registry (kept GC-reachable, never collected mid-flight), and its release happens only on "explicit `udpClose`" or "VM shutdown sweep".
@@ -8750,7 +8750,7 @@ In-flight request draining advances asynchronously: `stop()` itself does not wai
 
 ##### `http.staticFile(req, rootDir)`
 
-**Signature**: `(req: dict, rootDir: str) -> dict`, **synchronous**. A static-file helper — call it in a handler and return its result to serve static files (isomorphic to Go's `http.FileServer(http.Dir(...))`):
+**Signature**: `(req: dict, rootDir: str) -> dict`, **synchronous**. A static-file helper — call it in a handler and return its result to serve static files:
 
 ```al
 s = http.server("127.0.0.1", 8080, function(req) {
@@ -10349,7 +10349,7 @@ assert(fs.readFile("/tmp/tree-copy/sub/file.txt") == "deep")
 | Parameter | Type | Required | Default | Description |
 |---|---|---|---|---|
 | `path` | str | yes | — | the directory path |
-| `recursive` | bool | no | `false` | `true` equals `mkdir -p`, creating intermediate directories |
+| `recursive` | bool | no | `false` | `true` creates all missing intermediate directories |
 | `existOk` | bool | no | `false` | `true` tolerates an existing directory; `false` throws `FileExistsError` when it exists |
 | `mode` | int | no | `0o755` | the permission bits for every directory **this call creates** (leaf and, when `recursive=true`, all intermediate levels); still filtered by the process umask per `mkdir(2)`; range `0..0o7777` |
 
@@ -10568,7 +10568,7 @@ files.sort()
 |---|---|---|---|
 | `path` | str | yes | the root directory path |
 
-**Return value**: an iterator yielding one `list` per step: `[dirPath: str, dirs: list[str], files: list[str]]` (like Python's `os.walk`)
+**Return value**: an iterator yielding one `list` per step: `[dirPath: str, dirs: list[str], files: list[str]]`
 
 **Exceptions**:
 
@@ -10584,8 +10584,8 @@ files.sort()
 - Traverses **top-down** by default: the parent directory yields first (the root yields exactly once), then children
 - **Empty directories are legal**: only `[root, [], []]` is yielded, then iteration ends — no exception
 - **Lazy**: entries produce on demand as for-in advances; after a `break` the remaining directories are never traversed
-- **Synchronous traversal**: it does not yield the coroutine automatically (matching Python's `os.walk`); for very large trees, run it in its own coroutine or bound the traversal
-- Unreadable subtrees are **skipped** (matching Python's `os.walk(onerror=None)`); an unreadable/missing/file root throws per the exception table
+- **Synchronous traversal**: it does not yield the coroutine automatically; for very large trees, run it in its own coroutine or bound the traversal
+- Unreadable subtrees are **skipped**; an unreadable/missing/file root throws per the exception table
 - A subdirectory's `dirs` list is a read-only snapshot — mutating it does **not** steer the traversal (filter subdirectories by skipping them in the loop body)
 
 **Examples**:
@@ -11518,7 +11518,7 @@ parts = path.parse("archive.tar.gz")
 
 **Edge cases**:
 - Empty fields are skipped sensibly
-- `base` wins over `name + ext` (matching Python's `os.Path.parts`)
+- `base` wins over `name + ext`
 
 **Examples**:
 ```al
@@ -12686,8 +12686,8 @@ import json
 | --- | --- | --- |
 | `json.parse(text, jsonc)` | `(str[, bool=true]) -> any` | parses JSON/JSONC text into ALang values (JSONC by default: comments and trailing commas accepted) |
 | `json.stringify(value, indent, sortKeys)` | `(any[, int\|void[, bool]]) -> str` | serializes to a JSON string (`indent` controls indentation, `sortKeys` sorts dict keys) |
-| `json.loads` | `(str[, bool=true]) -> any` | an alias of `parse` (Python-style naming, fully equivalent) |
-| `json.dumps` | `(any[, int\|void[, bool]]) -> str` | an alias of `stringify` (Python-style naming, fully equivalent) |
+| `json.loads` | `(str[, bool=true]) -> any` | an alias of `parse` (fully equivalent) |
+| `json.dumps` | `(any[, int\|void[, bool]]) -> str` | an alias of `stringify` (fully equivalent) |
 | `json.scan(text)` | `(str) -> dict` | scans JSONC text into a structure tree with text spans (the basis of comment/format-preserving editing) |
 | `json.locate(text, path)` | `(str, list) -> dict` | locates the value at `path` in the original text |
 | `json.edit(text, edits)` | `(str, list) -> str` | batch-replaces `[start, end)` spans (applied in descending order; overlaps/out-of-bounds rejected) |
@@ -12860,7 +12860,7 @@ assert(restored.tags[0] == "a")
 - `json.loads(text, jsonc=true)` — an alias of `parse`
 - `json.dumps(value, indent=void, sortKeys=false)` — an alias of `stringify`
 
-Behavior is identical to the main functions; they exist for Python-style naming.
+Behavior is identical to the main functions; they exist as aliases.
 
 **Examples**:
 ```al
@@ -13234,7 +13234,7 @@ import sys
 
 **Callback return-value rules**:
 - Returning `void`: keeps the current hook
-- Returning a function: replaces it with a new local hook (effective for that frame only — Python-style local tracing)
+- Returning a function: replaces it with a new local hook (a local tracer, effective for that frame only)
 - Throwing: the hook clears automatically
 
 **Exceptions**:
@@ -13401,7 +13401,7 @@ assert(m.rssKb > 0)
 
 ### 16.14 Command-Line Arguments (sys.argv and sys.opts)
 
-ALang programs receive configuration through command-line arguments, accessed in-program via `sys.argv` (the raw argument list) and `sys.opts` (the named-options dict). The design follows Python's `sys.argv` mechanism and adds the structured named-options dict `sys.opts`, giving two complementary views of the same data.
+ALang programs receive configuration through command-line arguments, accessed in-program via `sys.argv` (the raw argument list) and `sys.opts` (the named-options dict), giving two complementary views of the same data.
 
 ##### 16.14.1 Invocation Syntax
 
@@ -13538,7 +13538,7 @@ al script.al --offset=-5
 
 ### 16.15 The debug Module (Interactive Debugger)
 
-The `debug` module provides interactive debugging modeled on Python's pdb: breakpoints, stepping, frame-stack inspection, and expression evaluation. Breakpoint paths canonicalize automatically (`std::filesystem::weakly_canonical`).
+The `debug` module provides interactive debugging: breakpoints, stepping, frame-stack inspection, and expression evaluation. Breakpoint paths canonicalize automatically (`std::filesystem::weakly_canonical`).
 
 **Import:**
 ```al
@@ -14058,7 +14058,7 @@ logging.basicConfig(level=logging.INFO, fmt="%(levelname)s: %(message)s", stream
 
 **Type**: a `_Handler` property
 
-**Behavior**: the default `StreamHandler` (stderr, WARNING level) used as the fallback when **no handler is attached** along the logger chain. The check is attachment-based like CPython: a handler that filters the record by level still counts as attached and suppresses `lastResort`.
+**Behavior**: the default `StreamHandler` (stderr, WARNING level) used as the fallback when **no handler is attached** along the logger chain. The check is attachment-based: a handler that filters the record by level still counts as attached and suppresses `lastResort`.
 
 ---
 
@@ -14496,7 +14496,7 @@ An invalid value (anything but the literals above) **fails fast at startup** (`a
 |------|------|
 | `1` | per-round stderr stats sampling: `[GCSTATS] live=... obj=... list=... dict=... str=... frame=...` (live object counts by type), `[GCPAGES]` (the slab allocator's page counts per bucket) and `[GCROUND]` (round shape and timing/verdict counters). Purpose: distinguishing "GC works but heap residency climbs" (live flat while GCPAGES grows monotonically = an allocator residency problem) from a genuine leak (live growing in step). See `GcCollector::EmitStatsTrace`, `tests/gc/mem_suite/`. |
 | `report` | island report: every found (unreclaimed) cyclic island appends one report line to a file in the **dump directory** (the `AL_CRASH_DUMP_DIR` channel, `alang_gc_islands.log`, append-only) with member count/verdict/safety-drop counters/type histogram/module-namespace names. **Never stderr** — in pty-hosted apps stderr IS the terminal (the standing `AL_OVERUNREF_TRACE` lesson). |
-| `preserve` | report + **keep the island** (drop the reclamation verdict; the CPython `DEBUG_SAVEALL` flavor): for heap-inspection sessions that examine the cyclic islands while the process is alive. |
+| `preserve` | report + **keep the island** (drop the reclamation verdict): for heap-inspection sessions that examine the cyclic islands while the process is alive. |
 | `strict` | report + a full forensic dump + **abort** (exit code 134): the dev/CI leak gate — a found island is a failure. Mutually exclusive with `preserve`; setting both fails at startup. |
 | `fanout` | the `[GCFANOUT]` breadcrumb: when a trial-deletion walk is truncated by the visited budget, one line names the node type and scale, attributing the huge-fanout container. |
 | `census` | the `[CENSUSDBG]` per-round root-census histogram: expands the root-named candidate set by type/math-dead count, locating the inflated root surface. |
@@ -14669,7 +14669,7 @@ Aborting. Set AL_VM_WATCHDOG=off to disable.
 
 ### 18.4 Log Configuration (`AL_LOG_*`)
 
-The C++ implementation layer (lexer/parser/compiler/VM/runtime) uses one unified streaming log system (`lang/common/logger.h`). The API is glog-style streaming:
+The C++ implementation layer (lexer/parser/compiler/VM/runtime) uses one unified streaming log system (`lang/common/logger.h`). The API is stream-style (`LOG_W << "message"`):
 
 ```cpp
 LOG_D << "loading module " << name;   // debug
@@ -14999,7 +14999,7 @@ $$-2^{63} \leq n \leq 2^{63}-1$$
 Key behaviors:
 
 - **Transparency**: inline/boxed is fully transparent at the language level. Assignment, argument passing, container storage, and equality (value equality, independent of encoding) all handle it automatically, and `type()` always returns `"int"`
-- **Exact arithmetic**: int64 add/subtract/multiply wrap in two's complement (`INT64_MAX + 1 == INT64_MIN`); division and modulo follow C++ semantics (`INT64_MIN % -1 == 0`, avoiding the hardware trap)
+- **Exact arithmetic**: int64 add/subtract/multiply wrap in two's complement (`INT64_MAX + 1 == INT64_MIN`); division and modulo truncate toward zero, and `INT64_MIN % -1 == 0` (the hardware trap is avoided)
 - **GC lifecycle**: boxed values are protected by both reference counting and mark-sweep, safe in containers, globals, and stack frames
 - **The JIT safety boundary**: when a trace compiles arithmetic/stores whose results exceed Int47, or encounters a boxed value, it side-exits back to the interpreter (both x86 and arm64 carry the tag guard and shl/sar range checks) — never truncating
 - Literals support the full int64 range too (including `9223372036854775807` and `-9223372036854775808`)
@@ -15985,7 +15985,7 @@ static LangSlot CallLangFunc(LangModuleApi *api, LangSlot *args, int argc) {
 
 **Important**: the `LangSlot` returned by `CallFunction` carries one caller-owned GC reference (added by `ConvertVmSlotToLangSlot`), and the object registers into the thread-local retainer set as a GC trace root. So objects returned by `CallFunction` are safe to use in native code without an immediate `RetainObject`. But for holding across multiple GC cycles or on async paths, still manage references explicitly with `RetainObject`/`ReleaseObject`.
 
-**The thread and GC-safepoint contract (cross-thread calls)**: `CallFunction` and `RunFunctionToCompletion` may be called from any native thread. A non-executor thread's (not the main thread, not a scheduler worker) first call lazily binds a private execution context and joins the GC safepoint quorum for the call's whole execution: the entry joins before arriving (Go's block-on-exit-syscall shape), the bytecode dispatch loop checks the barrier request every 64 instructions and parks, and the call's exit (return/yield/exception unwind) leaves the quorum. From this:
+**The thread and GC-safepoint contract (cross-thread calls)**: `CallFunction` and `RunFunctionToCompletion` may be called from any native thread. A non-executor thread's (not the main thread, not a scheduler worker) first call lazily binds a private execution context and joins the GC safepoint quorum for the call's whole execution: the entry joins before arriving, the bytecode dispatch loop checks the barrier request every 64 instructions and parks, and the call's exit (return/yield/exception unwind) leaves the quorum. From this:
 
 1. ALang code executed on non-executor threads is mutually exclusive with the GC's mark phase, so mutating containers inside callbacks is safe;
 2. The caller **must not cross `CallFunction`/`RunFunctionToCompletion` while holding any native mutex** — holding a native lock during the park wait deadlocks against lock holders other than the collection path (which deliberately takes no primitive payload locks);
@@ -16248,7 +16248,7 @@ The keywords below are defined in `keyword.list` and cannot serve as identifiers
 
 | Use | Example | Notes |
 |------|------|------|
-| Code blocks | `if x > 5 { body }` | statement bodies (C style) |
+| Code blocks | `if x > 5 { body }` | statement bodies |
 | Function bodies | `function foo() { body }` | function definitions |
 | Class bodies | `class Point { attrs }` | class definitions |
 | Graph bodies | `graph net() { body }` | graph definitions |
@@ -16406,7 +16406,7 @@ function Foo() {
 }
 ```
 
-**Note**: spaces and tabs only separate tokens; they never delimit blocks (unlike indentation-significant languages such as Python).
+**Note**: spaces and tabs only separate tokens; they never delimit blocks (blocks are delimited by `{}`).
 
 ### 21.6 The Many Uses of `:`
 
@@ -16438,7 +16438,7 @@ Identifier casing, private-member prefixes, and the built-in-name collision rule
 
 ### 22.1 Identifier Naming Rules
 
-Identifiers (variables, functions, classes, etc.) must start with a letter (`a-z`/`A-Z`), an underscore `_`, or a Unicode letter, followed by letters, digits, underscores, or Unicode letters. The ASCII regex: `[a-zA-Z_][a-zA-Z0-9_]*`. Case-sensitive. **Unicode letters are supported**: non-ASCII characters judge by the Unicode **XID_Start** (first) / **XID_Continue** (subsequent) classes (Unicode 16.0; the same family as Python/Java/Rust), and UTF-8 sequences must be valid (strict RFC 3629: overlong encodings, surrogates, beyond U+10FFFF, and truncation all error); combining marks (class Mn, e.g. U+0301) cannot start an identifier but may continue one. **No NFC/NFD normalization**: composed and decomposed forms are distinct identifiers. Invisible format characters (class Cf: zero-width space U+200B, bidi controls U+202A-202E, U+FEFF, etc.), symbols, and emoji are not identifier characters and error clearly at lex time. Keywords remain ASCII; an XID_Continue suffix makes `ifπ` lex as one identifier. Module/directory naming remains ASCII-only for now. Identifier length has no explicit cap (the lexer buffers lines dynamically).
+Identifiers (variables, functions, classes, etc.) must start with a letter (`a-z`/`A-Z`), an underscore `_`, or a Unicode letter, followed by letters, digits, underscores, or Unicode letters. The ASCII regex: `[a-zA-Z_][a-zA-Z0-9_]*`. Case-sensitive. **Unicode letters are supported**: non-ASCII characters judge by the Unicode **XID_Start** (first) / **XID_Continue** (subsequent) classes (Unicode 16.0), and UTF-8 sequences must be valid (strict RFC 3629: overlong encodings, surrogates, beyond U+10FFFF, and truncation all error); combining marks (class Mn, e.g. U+0301) cannot start an identifier but may continue one. **No NFC/NFD normalization**: composed and decomposed forms are distinct identifiers. Invisible format characters (class Cf: zero-width space U+200B, bidi controls U+202A-202E, U+FEFF, etc.), symbols, and emoji are not identifier characters and error clearly at lex time. Keywords remain ASCII; an XID_Continue suffix makes `ifπ` lex as one identifier. Module/directory naming remains ASCII-only for now. Identifier length has no explicit cap (the lexer buffers lines dynamically).
 
 ### 22.2 Casing Conventions
 
