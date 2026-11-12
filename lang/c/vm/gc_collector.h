@@ -500,6 +500,24 @@ class GcCollector {
   // The production cycle round: newborn prune + trial deletion over the
   // candidate buffer + island reclamation. Defined in gc_cycle.cc.
   void CycleRound();
+  // A buffered candidate: header + the registry epoch at buffer time (VM
+  // teardown entries are discarded wholesale) + the slot's candidate
+  // generation at buffer time (CandidateGenOf - freed-then-reused slot
+  // identity at round time; see the eager-death floor). The trial-deletion
+  // seed type (RunTrialDeletion below).
+  struct CandidateEntry {
+    GcHeader *h;
+    uint64_t epoch;
+    uint16_t gen;
+  };
+  // The trial-deletion core over one seed batch: seed validation (identity,
+  // generation, candidate flag), BFS closure, root-anchor census + liveness
+  // fixpoint, island verdict + reclamation, snapshot-pin release and
+  // budget-deferred requeue. CycleRound feeds it the candidate-buffer slice
+  // (epoch captured after the prune; roundStart for the island breadcrumbs);
+  // the explicit collect's root-mark walk feeds it the unmarked set through
+  // the same seam. Defined in gc_cycle.cc.
+  void RunTrialDeletion(const std::vector<CandidateEntry> &seed, uint64_t epoch, int64_t roundStart);
   // Round-local scan state for cycle rounds, reused across rounds: an
   // open-addressing flat table replaces the per-round unordered_map (a node
   // allocation plus rehash churn per visited object dominated the round's
@@ -849,15 +867,6 @@ class GcCollector {
   // but the epoch check keeps the prune honest if that ever changes) are
   // discarded by epoch.
   using NetEntry = std::pair<GcHeader *, uint64_t>;
-  // A buffered candidate: header + the registry epoch at buffer time (VM
-  // teardown entries are discarded wholesale) + the slot's candidate
-  // generation at buffer time (CandidateGenOf - freed-then-reused slot
-  // identity at round time; see the eager-death floor).
-  struct CandidateEntry {
-    GcHeader *h;
-    uint64_t epoch;
-    uint16_t gen;
-  };
   std::mutex newbornMutex_;
   // TLS-batch newborn registration (the erase-on-release hash registry is
   // gone): a birth pushes {header, generation} into the birthing thread's

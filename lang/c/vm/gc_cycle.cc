@@ -261,6 +261,29 @@ void GcCollector::CycleRound() {
   }
   const uint64_t epoch = newbornEpoch_.load(std::memory_order_relaxed);
 
+  // ---- 3. Trial deletion over the slice ----
+  // The core (seed validation + BFS closure + census/fixpoint + island verdict +
+  // reclamation + snapshot-pin release) lives in RunTrialDeletion and is shared
+  // with the explicit collect's root-mark seed path.
+  RunTrialDeletion(snapshot, epoch, roundStart);
+
+  roundAcc_.totalMs = SteadyNowMsCycle() - roundStart;
+  memdbg::RecordGcRound(roundAcc_, 0, slab_.PageCount());
+  if (GcStatsOn()) {
+    EmitStatsTrace();
+  }
+}
+
+// The trial-deletion core over one seed batch (see CycleRound): seed
+// validation (identity, generation, candidate flag), BFS closure, root-anchor
+// census + liveness fixpoint, island verdict + reclamation, snapshot-pin
+// release and budget-deferred requeue. CycleRound feeds it the candidate
+// buffer slice (epoch captured after the prune; roundStart for the island
+// breadcrumbs); the explicit collect's root-mark walk feeds it the unmarked
+// set through the same seam. Every seed carries its BufferCandidate pin
+// metadata - the rc snapshot subtracts the pin unit and the tail releases it,
+// keeping the island cross-check's +1 expectation exact.
+void GcCollector::RunTrialDeletion(const std::vector<CandidateEntry> &snapshot, uint64_t epoch, int64_t roundStart) {
   // ---- 3. BFS over the candidate subgraph ----
   const int64_t scanStart = SteadyNowMsCycle();
   // Flat-table sizing: the observed slice closure is a handful of nodes per
@@ -915,12 +938,6 @@ void GcCollector::CycleRound() {
   roundAcc_.cycleVisited = visitedCount;
   roundAcc_.cycleIsland = island.size();
   roundAcc_.candidates = snapshot.size();
-
-  roundAcc_.totalMs = SteadyNowMsCycle() - roundStart;
-  memdbg::RecordGcRound(roundAcc_, 0, slab_.PageCount());
-  if (GcStatsOn()) {
-    EmitStatsTrace();
-  }
 }
 
 }  // namespace vm
