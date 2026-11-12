@@ -7768,7 +7768,6 @@ fs 模块中接收路径参数的函数（**除 `fs.realpath` 外**）自动应�
 | `http.streamWrite`/`streamEnd` 全局单流 | 同一时刻仅一个 SSE 流活跃 | 改为 per-request 上下文 |
 | `json.stringify(1.0)` → `"1"` | 整数浮点丢失类型信息（round-trip 后变 int） | 后处理或改用其他序列化 |
 | `pty.wait()` 不感知协程 | 在 `co` 中调用会阻塞事件循环 | 改为 `CoroBlock` + 后台线程 |
-| `fs.mkDir` 无 mode 参数 | 无法自定义目录权限 | 添加 `mode: int = 0o755` 参数 |
 | `fs.copyFile` 不保留元数据 | mode/mtime/xattr 丢失 | 添加 `preserveMeta: bool = false` 参数 |
 
 ### 16.2 re 模块（正则表达式）
@@ -10049,7 +10048,7 @@ import fs
 | `fs.rename(old, new)` | `(str, str) -> void` | 同步 | 原子重命名（POSIX 语义；目标已存在则覆盖；跨设备抛 `OSError`） |
 | `fs.copyFile(src, dst)` | `(str, str) -> void` | 双模式 | 复制单个文件（目标已存在则覆盖；不保留 mode/mtime 元数据） |
 | `fs.copyTree(src, dst)` | `(str, str) -> void` | 同步 | 递归复制目录树（目标须不存在或为空目录） |
-| `fs.mkDir(path, recursive, existOk)` | `(str[, bool[, bool]]) -> void` | 同步 | 创建目录；`recursive` 递归创建中间目录，`existOk` 已存在不抛 |
+| `fs.mkDir(path, recursive, existOk, mode)` | `(str[, bool[, bool[, int]]]) -> void` | 同步 | 创建目录；`recursive` 递归创建中间目录，`existOk` 已存在不抛，`mode` 设置每个新建目录的权限位（默认 `0o755`，受 umask 影响；Windows 忽略） |
 | `fs.removeDir(path)` | `(str) -> void` | 同步 | 删除**空**目录；非空抛 `OSError`(ENOTEMPTY) |
 | `fs.listDir(path)` | `(str) -> list[str]` | 同步 | 列出目录条目名（仅 basename，排除 `.`/`..`，顺序未定义） |
 | `fs.walk(path)` | `(str) -> iterator` | 同步 | 惰性自顶向下遍历目录树，每次 yield `[dirPath, dirs, files]` |
@@ -10499,9 +10498,9 @@ fs.copyTree("/tmp/tree", "/tmp/tree-copy")
 assert(fs.readFile("/tmp/tree-copy/sub/file.txt") == "deep")
 ```
 
-##### `fs.mkDir(path, recursive=false, existOk=false)`
+##### `fs.mkDir(path, recursive=false, existOk=false, mode=0o755)`
 
-**签名**：`(path: str, recursive: bool = false, existOk: bool = false) -> void`
+**签名**：`(path: str, recursive: bool = false, existOk: bool = false, mode: int = 0o755) -> void`
 
 **参数**：
 
@@ -10510,6 +10509,7 @@ assert(fs.readFile("/tmp/tree-copy/sub/file.txt") == "deep")
 | `path` | str | 是 | — | 目录路径 |
 | `recursive` | bool | 否 | `false` | `true` 等同 `mkdir -p`，递归创建中间目录 |
 | `existOk` | bool | 否 | `false` | `true` 时已存在不抛异常；`false` 时已存在抛 `FileExistsError` |
+| `mode` | int | 否 | `0o755` | 本次调用创建的**每个**目录的权限位（叶子目录以及 `recursive=true` 时的全部中间层级，同 Go `os.MkdirAll` 语义）；仍受进程 umask 过滤（`mkdir(2)`）；取值范围 `0..0o7777` |
 
 **返回值**：`void`
 
@@ -10517,16 +10517,19 @@ assert(fs.readFile("/tmp/tree-copy/sub/file.txt") == "deep")
 
 | 异常 | 触发条件 | errno |
 |---|---|---|
-| `TypeError` | 参数类型或数量不匹配 | — |
+| `TypeError` | 参数类型或数量不匹配（含 `mode` 非 int） | — |
+| `ValueError` | `mode` 超出范围（不在 `0..0o7777`） | — |
 | `FileNotFoundError` | 父目录不存在且 `recursive=false` | ENOENT |
 | `FileExistsError` | 目录已存在且 `existOk=false` | EEXIST |
 | `PermissionError` | 权限不足 | EACCES |
 | `NotADirectoryError` | 路径中间组件是文件 | ENOTDIR |
 
 **边界情形**：
-- 创建权限为 `0777 & ~umask`（受进程 umask 影响，典型为 `0755`）
-- `recursive=true` 自动创建所有缺失的中间目录
+- 不传 `mode` 时，创建权限为 `0777 & ~umask`（受进程 umask 影响，典型为 `0755`）
+- `mode` 受进程 umask 过滤：实际权限为 `mode & ~umask`
+- `recursive=true` 自动创建所有缺失的中间目录，且每个目录都用 `mode`
 - `recursive=true, existOk=true` 是最常用的安全创建模式
+- Windows 接受 `mode` 但忽略之（无 POSIX 权限位），与 `fs.chmod` 一致
 
 **用例**：
 ```al
@@ -10545,6 +10548,9 @@ try {
 } catch e : FileNotFoundError {
   <: "父目录不存在，请用 recursive=true"
 }
+
+# 用例 4：自定义权限（仅属主可访问，应用到每个创建的层级）
+fs.mkDir("/tmp/private/x", recursive=true, mode=0o700)
 ```
 
 ##### `fs.removeDir(path)`

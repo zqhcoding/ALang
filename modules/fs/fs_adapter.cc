@@ -1838,6 +1838,7 @@ LangSlot FsCopy(LangModuleApi *api, LangSlot *args, int argc) {
 // while POSIX mkdir distinguishes ENOTDIR. SPEC sec.12.3.6 requires
 // NotADirectoryError when a path component is a file, so disambiguate by
 // walking up to the nearest existing ancestor of the (nonexistent) target.
+#ifdef _WIN32
 static bool NearestExistingAncestorIsFile(const std::string &path) {
   std::filesystem::path p(path);
   p = p.parent_path();  // the target itself is known not to exist
@@ -1851,6 +1852,89 @@ static bool NearestExistingAncestorIsFile(const std::string &path) {
   }
   return false;
 }
+#endif  // _WIN32
+
+// Classify a mkdir errno per SPEC sec.12.3.6 (full typed-error family with
+// .path/.errno attrs). Kept in one place so the non-recursive and recursive
+// POSIX creation paths throw identically.
+static void ThrowMkdirErrno(LangModuleApi *api, const std::string &origPath, int err) {
+  if (err == ENOTDIR) {
+    ThrowFsErrnoError(api, "NotADirectoryError", "mkDir: a path component is not a directory", origPath, ENOTDIR);
+    return;
+  }
+  if (err == EACCES || err == EPERM) {
+    ThrowFsErrnoError(api, "PermissionError", "mkDir: permission denied", origPath, EACCES);
+    return;
+  }
+  if (err == ELOOP) {
+    ThrowFsErrnoError(api, "OSError", "mkDir: too many symbolic links in path", origPath, ELOOP);
+    return;
+  }
+  if (err == ENOSPC) {
+    ThrowFsErrnoError(api, "OSError", "mkDir: no space left on device", origPath, ENOSPC);
+    return;
+  }
+  if (err == ENAMETOOLONG) {
+    ThrowFsErrnoError(api, "OSError", "mkDir: name too long", origPath, ENAMETOOLONG);
+    return;
+  }
+  if (err == EROFS) {
+    ThrowFsErrnoError(api, "OSError", "mkDir: read-only file system", origPath, EROFS);
+    return;
+  }
+  ThrowFsErrnoError(api, "OSError", "mkDir: failed to create directory", origPath, err);
+}
+
+// POSIX recursive mkdir with a caller mode: walk up to the deepest existing
+// ancestor (collecting missing levels), then create every missing level
+// shallowest-first, all with the same mode (Go os.MkdirAll semantics --
+// every directory the call creates gets `mode`, umask applies per mkdir(2)).
+static void MkdirAllPosix(LangModuleApi *api, const std::string &resolvedPath, const std::string &origPath,
+                          unsigned int mode) {
+  std::vector<std::string> missing;
+  std::string cur = resolvedPath;
+  while (true) {
+    struct stat st;
+    if (PlatformStat(cur.c_str(), &st) == 0) {
+      if (!S_ISDIR(st.st_mode)) {
+        ThrowFsErrnoError(api, "NotADirectoryError", "mkDir: a path component is not a directory", origPath, ENOTDIR);
+        return;
+      }
+      break;
+    }
+    int statErr = errno;
+    if (statErr != ENOENT) {
+      ThrowMkdirErrno(api, origPath, statErr);
+      return;
+    }
+    missing.push_back(cur);
+    if (cur == "/") {
+      break;  // "/" probed missing cannot happen; guard against a stray loop
+    }
+    size_t slash = cur.find_last_of('/');
+    if (slash == std::string::npos) {
+      break;  // relative single component; the cwd is its existing parent
+    }
+    cur = slash == 0 ? "/" : cur.substr(0, slash);
+  }
+  for (auto it = missing.rbegin(); it != missing.rend(); ++it) {
+    if (::mkdir(it->c_str(), (mode_t)mode) != 0) {
+      int err = errno;
+      if (err == EEXIST) {
+        // An intermediate level created concurrently: tolerate a directory,
+        // reject a file component.
+        struct stat st;
+        if (PlatformStat(it->c_str(), &st) == 0 && S_ISDIR(st.st_mode)) {
+          continue;
+        }
+        ThrowFsErrnoError(api, "NotADirectoryError", "mkDir: a path component is not a directory", origPath, ENOTDIR);
+        return;
+      }
+      ThrowMkdirErrno(api, origPath, err);
+      return;
+    }
+  }
+}
 
 LangSlot FsMkdir(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
@@ -1861,6 +1945,7 @@ LangSlot FsMkdir(LangModuleApi *api, LangSlot *args, int argc) {
   std::string origPath = args[0].value.strVal;
   bool recursive = false;
   bool existOk = false;
+  unsigned int mode = 0755;
   // SPEC sec.12.3.6: recursive/existOk must be booleans (TypeError otherwise).
   if (argc >= 2 && args[1].type != LANG_SLOT_VOID) {
     if (args[1].type != LANG_SLOT_BOOL) {
@@ -1875,6 +1960,21 @@ LangSlot FsMkdir(LangModuleApi *api, LangSlot *args, int argc) {
       return api->MakeVoid();
     }
     existOk = args[2].value.boolVal;
+  }
+  // SPEC sec.12.3.6: mode must be an int in 0..0o7777 (ValueError otherwise);
+  // absent/void keeps the 0o755 default. umask applies per mkdir(2). Windows
+  // ignores the parameter (no POSIX permission bits).
+  if (argc >= 4 && args[3].type != LANG_SLOT_VOID) {
+    if (args[3].type != LANG_SLOT_INT) {
+      api->ThrowTypedError(api, "TypeError", "mkDir: mode must be an int");
+      return api->MakeVoid();
+    }
+    long long m = args[3].value.intVal;
+    if (m < 0 || m > 07777) {
+      api->ThrowTypedError(api, "ValueError", "mkDir: mode out of range (0..0o7777)");
+      return api->MakeVoid();
+    }
+    mode = (unsigned int)m;
   }
 
   // Pre-check: existing path. NOTE: std::filesystem::create_directory returns
@@ -1895,6 +1995,8 @@ LangSlot FsMkdir(LangModuleApi *api, LangSlot *args, int argc) {
     }
   }
 
+#ifdef _WIN32
+  (void)mode;  // Windows has no POSIX permission bits; the parameter is accepted and ignored
   std::error_code ec;
   bool created = false;
   if (recursive) {
@@ -1927,6 +2029,35 @@ LangSlot FsMkdir(LangModuleApi *api, LangSlot *args, int argc) {
   }
   (void)created;
   return api->MakeVoid();
+#else
+  if (!recursive) {
+    if (::mkdir(resolvedPath.c_str(), (mode_t)mode) != 0) {
+      int err = errno;
+      if (err == EEXIST) {
+        // Lost a race with a concurrent creator: same verdicts as the
+        // pre-check above.
+        struct stat st;
+        if (PlatformStat(resolvedPath.c_str(), &st) == 0 && S_ISDIR(st.st_mode)) {
+          if (!existOk) {
+            ThrowFsErrnoError(api, "FileExistsError", "mkDir: directory already exists", origPath, EEXIST);
+          }
+          return api->MakeVoid();
+        }
+        ThrowFsErrnoError(api, "FileExistsError", "mkDir: path exists and is not a directory", origPath, EEXIST);
+        return api->MakeVoid();
+      }
+      if (err == ENOENT) {
+        ThrowFsErrnoError(api, "FileNotFoundError", "mkDir: parent directory does not exist", origPath, ENOENT);
+        return api->MakeVoid();
+      }
+      ThrowMkdirErrno(api, origPath, err);
+      return api->MakeVoid();
+    }
+    return api->MakeVoid();
+  }
+  MkdirAllPosix(api, resolvedPath, origPath, mode);
+  return api->MakeVoid();
+#endif
 }
 
 LangSlot FsRmdir(LangModuleApi *api, LangSlot *args, int argc) {

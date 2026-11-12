@@ -7606,7 +7606,6 @@ Each interface's detailed spec follows this structure:
 | `http.streamWrite`/`streamEnd` is a global single stream | only one SSE stream active at a time | per-request context |
 | `json.stringify(1.0)` → `"1"` | integral floats lose their type (become int on round-trip) | post-processing or a different serializer |
 | `pty.wait()` is coroutine-unaware | calling it inside `co` blocks the event loop | `CoroBlock` + background thread |
-| `fs.mkDir` has no mode parameter | directory permissions cannot be customized | add a `mode: int = 0o755` parameter |
 | `fs.copyFile` does not preserve metadata | mode/mtime/xattr are lost | add a `preserveMeta: bool = false` parameter |
 
 ### 16.2 The re Module (Regular Expressions)
@@ -9886,7 +9885,7 @@ import fs
 | `fs.rename(old, new)` | `(str, str) -> void` | sync | atomic rename (POSIX semantics; an existing target is overwritten; cross-device throws `OSError`) |
 | `fs.copyFile(src, dst)` | `(str, str) -> void` | dual-mode | copies a single file (an existing target is overwritten; mode/mtime metadata are not preserved) |
 | `fs.copyTree(src, dst)` | `(str, str) -> void` | sync | recursively copies a directory tree (the target must not exist or be an empty directory) |
-| `fs.mkDir(path, recursive, existOk)` | `(str[, bool[, bool]]) -> void` | sync | creates a directory; `recursive` creates intermediate directories, `existOk` tolerates an existing one |
+| `fs.mkDir(path, recursive, existOk, mode)` | `(str[, bool[, bool[, int]]]) -> void` | sync | creates a directory; `recursive` creates intermediate directories, `existOk` tolerates an existing one, `mode` sets the permission bits of every created directory (default `0o755`, umask applies; Windows ignores it) |
 | `fs.removeDir(path)` | `(str) -> void` | sync | deletes an **empty** directory; non-empty throws `OSError`(ENOTEMPTY) |
 | `fs.listDir(path)` | `(str) -> list[str]` | sync | lists directory entry names (basenames only, `.`/`..` excluded, order unspecified) |
 | `fs.walk(path)` | `(str) -> iterator` | sync | a lazy top-down directory-tree traversal yielding `[dirPath, dirs, files]` per step |
@@ -10334,9 +10333,9 @@ fs.copyTree("/tmp/tree", "/tmp/tree-copy")
 assert(fs.readFile("/tmp/tree-copy/sub/file.txt") == "deep")
 ```
 
-##### `fs.mkDir(path, recursive=false, existOk=false)`
+##### `fs.mkDir(path, recursive=false, existOk=false, mode=0o755)`
 
-**Signature**: `(path: str, recursive: bool = false, existOk: bool = false) -> void`
+**Signature**: `(path: str, recursive: bool = false, existOk: bool = false, mode: int = 0o755) -> void`
 
 **Parameters**:
 
@@ -10345,6 +10344,7 @@ assert(fs.readFile("/tmp/tree-copy/sub/file.txt") == "deep")
 | `path` | str | yes | — | the directory path |
 | `recursive` | bool | no | `false` | `true` equals `mkdir -p`, creating intermediate directories |
 | `existOk` | bool | no | `false` | `true` tolerates an existing directory; `false` throws `FileExistsError` when it exists |
+| `mode` | int | no | `0o755` | the permission bits for every directory **this call creates** (leaf and, when `recursive=true`, all intermediate levels — Go `os.MkdirAll` semantics); still filtered by the process umask per `mkdir(2)`; range `0..0o7777` |
 
 **Return value**: `void`
 
@@ -10352,16 +10352,19 @@ assert(fs.readFile("/tmp/tree-copy/sub/file.txt") == "deep")
 
 | Exception | Trigger | errno |
 |---|---|---|
-| `TypeError` | argument type or count mismatch | — |
+| `TypeError` | argument type or count mismatch (including a non-int `mode`) | — |
+| `ValueError` | `mode` out of range (not in `0..0o7777`) | — |
 | `FileNotFoundError` | the parent directory is missing and `recursive=false` | ENOENT |
 | `FileExistsError` | the directory exists and `existOk=false` | EEXIST |
 | `PermissionError` | permission denied | EACCES |
 | `NotADirectoryError` | an intermediate path component is a file | ENOTDIR |
 
 **Edge cases**:
-- Created with permissions `0777 & ~umask` (affected by the process umask, typically `0755`)
-- `recursive=true` creates all missing intermediate directories
+- Without `mode`, created with permissions `0777 & ~umask` (affected by the process umask, typically `0755`)
+- `mode` is filtered by the process umask: the effective permission is `mode & ~umask`
+- `recursive=true` creates all missing intermediate directories, each with `mode`
 - `recursive=true, existOk=true` is the most common safe creation mode
+- Windows accepts `mode` but ignores it (no POSIX permission bits), consistent with `fs.chmod`
 
 **Examples**:
 ```al
@@ -10380,6 +10383,9 @@ try {
 } catch e : FileNotFoundError {
   <: "parent missing; use recursive=true"
 }
+
+# case 4: custom permissions (owner-only, applied to every created level)
+fs.mkDir("/tmp/private/x", recursive=true, mode=0o700)
 ```
 
 ##### `fs.removeDir(path)`
