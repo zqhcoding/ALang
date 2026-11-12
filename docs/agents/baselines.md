@@ -584,6 +584,49 @@ arming), accepted as the fair-share foundation cost.
 
 ## Test Baseline
 
+**Date:** 2026-11-12 | **Binary:** output/bin/al (macOS, Apple M4, Release)
+**Commit:** 39a9316c (feat(gc): per-type live counters) — the zero-behavior
+gate for the GC seam refactor series (layered-header split d2f42a53, hook
+seam naming 961c7fb9, ALANG_NO_COLLECTORS 1ae007ce) plus the counter commit.
+**This is the current rolling full-suite baseline** (rare, expensive run —
+routine verification stays focused via `--only`, see AGENTS.md).
+
+Default gate (rc mode, `--fresh`):
+
+| Round | Total | Pass | Fail | Time |
+|---|---|---|---|---|
+| 1 Main | 1307 | 1306 | 1 | 15m04s |
+| 2 Single-Worker | 1278 | 1278 | 0 | 9m01s |
+| 3 Forced-Parallel | 1277 | 1277 | 0 | 8m32s |
+| 4 Stress | 278 | 278 | 0 | 1m10s |
+| 5 GC Stress | 60 | 60 | 0 | 2m34s |
+| 6 GC Cycle-Collector | 60 | 60 | 0 | 0m51s |
+
+Sub-suites (main round): SPEC 395/395 PASS; GC memory suite PASS (verdicts
+under AL_GC_MODE=full); cache consistency / flat-name / bytecode-dump class
+suites PASS. The single red is `ut/http_serve` — a C++ UT that no longer
+COMPILES: the per-request SSE stream commit (3d618b60) changed
+HttpHvDequeueRequestBlocking to return HttpQueueRequestPtr (shared_ptr)
+while the UT still binds the raw-pointer API (last synced at e63c705d).
+Pre-existing on master (3d618b60 landed after the 2026-11-11 baseline run),
+unrelated to the GC commits — fix scheduled as a standalone UT sync.
+
+Mode passes (same suite, `--fresh`, process-wide AL_GC_MODE): cycle
+1306+1278+1277+278+60+60 with the identical single red; full
+1306+1278+1277+278+60+60 identical. test_gc_vm_mechanics_rc failed once in
+the first rc pass's Single-Worker round (machine under residual load from a
+killed suite attempt) and passed on every subsequent run in all three modes
+— classified into the documented load-flake family, not a regression.
+mem_suite standalone run: PASS.
+
+Benchmark (`--al-only --c-only`, single sweep) vs the 2026-11-03 Machine-3
+table: no row regressed; alloc/GC-heavy rows moved well inside the band or
+better (oop/class_instantiate 1022 -> 625 ms, datastruct/dict_get_set
+449 -> 378, gc/gc_pause 140 -> 123, gc/gc_throughput 339 -> 335,
+datastruct/list_append_pop 1409 -> 1357, micro/binop_int 10 -> 9,
+micro/cmp_jump 25 -> 26). The per-type live counters' extra fetch_add /
+fetch_sub on the RegisterObject / FreeObject sites cost nothing measurable.
+
 **Date:** 2026-11-11 | **Binary:** output/bin/al (macOS, Apple M4, Release)
 **Commit:** ecf42914 (fix(vm): block native wait ends on in-flight GC rounds;
 lock upvalue list) — the full-suite gate run for the safepoint mid-round
