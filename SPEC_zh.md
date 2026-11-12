@@ -4192,7 +4192,7 @@ try {
 | `JSONDecodeError` | `.doc` | `str` | 原始 JSON 文本 |
 | `RegexError` | `.position` | `int` | 模式中错误位置（码点索引；运行期替换错误为 `-1`） |
 | `RegexError` | `.pattern` | `str` | 出错的正则模式 |
-| `RegexError` | `.errorCode` | `int` | PCRE2 错误码 |
+| `RegexError` | `.errorCode` | `int` | 正则引擎错误码 |
 | `SystemExit` | `.code` | `int` | 退出码 |
 
 ### 8.3.4 throw 语法
@@ -7734,7 +7734,7 @@ fs 模块中接收路径参数的函数（**除 `fs.realpath` 外**）自动应�
 - `pty.read`、`pty.readBytes`
 - `time.sleep`
 
-同步操作（不让出协程，`同步`）：`fs.writeBytes`/`appendFile`/`removeFile`/`removeTree`/`copyTree`/`rename`/`mkDir`/`removeDir`/`listDir`/`scanDir`/`walk`/`exists`/`isDir`/`isFile`/`isLink`/`size`/`stat`/`realpath`/`chmod`/`touch`/`open`、`socket.tcpListen`/`tcpSend`/`tcpClose`/`udpBind`/`udpSendTo`/`udpClose`、`http.streamWrite`/`streamEnd`、`pty.spawn`/`write`/`poll`/`pid`/`wait`/`kill`/`close`/`setSize`/`getSize`、`os.getEnv`/`setEnv`/`unsetEnv`/`getCwd`/`chDir`/`uname`/`pid`/`ppid`/`getTermSize`/`isatty`/`consoleOwned`/`uid`/`gid`/`hostname`/`chmod`/`kill`、`time.time*`/`now`/`strftime`/`localTime`/`gmTime`/`clock`/`monotonic*`。
+同步操作（不让出协程，`同步`）：`fs.writeBytes`/`appendFile`/`removeFile`/`removeTree`/`copyTree`/`rename`/`mkDir`/`removeDir`/`listDir`/`scanDir`/`walk`/`exists`/`isDir`/`isFile`/`isLink`/`size`/`stat`/`realpath`/`chmod`/`touch`/`open`、`socket.tcpListen`/`tcpSend`/`tcpClose`/`udpBind`/`udpSendTo`/`udpClose`、`http.staticFile`（及 SSE 流句柄方法 `stream.write`/`stream.end`）、`pty.spawn`/`write`/`poll`/`pid`/`kill`/`close`/`setSize`/`getSize`、`os.getEnv`/`setEnv`/`unsetEnv`/`getCwd`/`chDir`/`uname`/`pid`/`ppid`/`getTermSize`/`isatty`/`consoleOwned`/`uid`/`gid`/`hostname`/`chmod`/`kill`、`time.time*`/`now`/`strftime`/`localTime`/`gmTime`/`clock`/`monotonic*`。
 
 **类型转换约定**
 
@@ -7761,15 +7761,9 @@ fs 模块中接收路径参数的函数（**除 `fs.realpath` 外**）自动应�
 - **边界情形**：特殊输入的处理
 - **用例**：带注释的 `.al` 代码示例
 
-**已知设计限制**（需后续实现任务修复）：
-
-| 限制 | 影响 | 修复方向 |
-|---|---|---|
-| `http.streamWrite`/`streamEnd` 全局单流 | 同一时刻仅一个 SSE 流活跃 | 改为 per-request 上下文 |
-
 ### 16.2 re 模块（正则表达式）
 
-`re` 模块提供 PCRE2 驱动的正则表达式支持。正则编译时启用 UTF 模式（`PCRE2_UTF`），模式与文本均按 **Unicode 码点**处理：`.` 匹配单个码点，所有偏移量（`m.start`/`m.end`/`m.span`）均为**码点索引**（非字节偏移）。注意：`\d`/`\w`/`\s` 等字符类**默认仅匹配 ASCII**（未启用 `PCRE2_UCP`）——`\d` 不匹配阿拉伯-印度数字、`\w` 不匹配 CJK 等非 ASCII 文字；如需 Unicode 字符类语义需显式用字符类表达。
+`re` 模块提供正则表达式支持。正则编译时启用 UTF 模式，模式与文本均按 **Unicode 码点**处理：`.` 匹配单个码点，所有偏移量（`m.start`/`m.end`/`m.span`）均为**码点索引**（非字节偏移）。注意：`\d`/`\w`/`\s` 等字符类**默认仅匹配 ASCII**——`\d` 不匹配阿拉伯-印度数字、`\w` 不匹配 CJK 等非 ASCII 文字；如需 Unicode 字符类语义需显式用字符类表达。
 
 **导入方式：**
 ```al
@@ -7778,13 +7772,13 @@ import re
 
 ##### 标志常量
 
-| 常量 | 别名 | 值 | PCRE2 映射 | 说明 |
-|---|---|---|---|---|
-| `re.I` | `re.IGNORECASE` | 1 | `PCRE2_CASELESS` | 忽略大小写 |
-| `re.M` | `re.MULTILINE` | 2 | `PCRE2_MULTILINE` | `^`/`$` 匹配行首尾 |
-| `re.S` | `re.DOTALL` | 4 | `PCRE2_DOTALL` | `.` 匹配换行 |
-| `re.A` | `re.ASCII` | 8 | （no-op，ASCII 是默认） | ASCII 模式 |
-| `re.X` | `re.VERBOSE` | 16 | `PCRE2_EXTENDED` | 允许模式中空白与 `#` 注释 |
+| 常量 | 别名 | 值 | 说明 |
+|---|---|---|---|
+| `re.I` | `re.IGNORECASE` | 1 | 忽略大小写 |
+| `re.M` | `re.MULTILINE` | 2 | `^`/`$` 匹配行首尾 |
+| `re.S` | `re.DOTALL` | 4 | `.` 匹配换行 |
+| `re.A` | `re.ASCII` | 8 | ASCII 模式（no-op，ASCII 是默认） |
+| `re.X` | `re.VERBOSE` | 16 | 允许模式中空白与 `#` 注释 |
 
 标志通过加法组合：`re.I + re.M + re.S`（或按位或 `re.I | re.M | re.S`）。
 
@@ -7817,7 +7811,7 @@ import re
 
 | 参数 | 类型 | 必填 | 默认值 | 说明 |
 |---|---|---|---|---|
-| `pattern` | str | 是 | — | PCRE2 正则模式 |
+| `pattern` | str | 是 | — | 正则模式 |
 | `text` | str | 是 | — | 待匹配文本 |
 | `flags` | int | 否 | `0` | 标志组合（见标志常量表） |
 
@@ -7936,7 +7930,7 @@ for m : re.findIter("\\d+", "a1b2c3") {
 - 输出缓冲按需增长（两遍替换）：替换结果超出输入尺寸任意倍数都不会截断
 - 替换过程错误（非法反向引用等）抛 `RegexError`，不静默返回原文
 
-**反向引用**：`replacement` 支持 `$1`/`$2`/... 引用捕获组（PCRE2_SUBSTITUTE_EXTENDED）。
+**反向引用**：`replacement` 支持 `$1`/`$2`/... 引用捕获组。
 
 **用例**：
 ```al
@@ -8669,9 +8663,9 @@ socket.udpClose(42)     # TypeError：非句柄对象
 
 ### 16.4 http 模块（HTTP 客户端/服务器）
 
-`http` 模块提供基于 libhv 的 HTTP 客户端和服务器功能，使用 `lang::EventLoop` 驱动事件循环。libhv 已启用 `WITH_OPENSSL=ON`，因此 `http://` 与 `https://` URL 均透明支持（含 TLS）。**TLS 证书校验默认开启**：`https://` 请求验证服务器证书链与主机名（信任库默认取系统 CA）；校验失败抛 `VerifyError`（MRO 父类 `ConnectionError`/`OSError`，附 `.peerHost`/`.peerPort`）。所有请求动词支持 `verify`（bool，默认 true，显式关闭校验需自负安全责任）与 `caBundle`（str，CA 证书束路径，显式信任私签证书）关键字参数。客户端请求函数为**双模式**：在主协程（顶层代码）调用时协作式阻塞直到完成；在 `co` 协程中调用时挂起该协程让出调度，完成后自动恢复。服务器以句柄形态工作：`http.server(host, port, handler)` **同步**创建并绑定、立即返回句柄；`Server.serve()` **双模式**——阻塞至 `Server.stop()` 或进程退出；`Server.stop()` **同步**发起优雅停服。**服务端 TLS**：`http.server(host, port, handler, cert=..., key=...)` 提供证书/私钥后，该端口仅以 https 监听（证书/私钥必须成对提供）。请求由独立的每请求协程处理。`http.streamWrite`/`streamEnd`/`staticFile` 为同步函数，可在任意上下文调用。
+`http` 模块提供 HTTP 客户端和服务器功能，使用 `lang::EventLoop` 驱动事件循环。`http://` 与 `https://` URL 均透明支持（内建 TLS）。**TLS 证书校验默认开启**：`https://` 请求验证服务器证书链与主机名（信任库默认取系统 CA）；校验失败抛 `VerifyError`（MRO 父类 `ConnectionError`/`OSError`，附 `.peerHost`/`.peerPort`）。所有请求动词支持 `verify`（bool，默认 true，显式关闭校验需自负安全责任）与 `caBundle`（str，CA 证书束路径，显式信任私签证书）关键字参数。客户端请求函数为**双模式**：在主协程（顶层代码）调用时协作式阻塞直到完成；在 `co` 协程中调用时挂起该协程让出调度，完成后自动恢复。服务器以句柄形态工作：`http.server(host, port, handler)` **同步**创建并绑定、立即返回句柄；`Server.serve()` **双模式**——阻塞至 `Server.stop()` 或进程退出；`Server.stop()` **同步**发起优雅停服。**服务端 TLS**：`http.server(host, port, handler, cert=..., key=...)` 提供证书/私钥后，该端口仅以 https 监听（证书/私钥必须成对提供）。请求由独立的每请求协程处理。每个请求字典携带该请求专属的 SSE 流句柄（`req["stream"]`，见下文）；`http.staticFile` 与流句柄方法（`stream.write`/`stream.end`）为同步函数，可在任意上下文调用。
 
-**日志开关**：`http` 模块的 libhv 日志由环境变量 `AL_HTTP_LOG` 控制（整数日志级别，`0`=VERBOSE…`5`=FATAL）。设置后启用并写入当前目录 `libhttp.YYYYMMDD.log`；未设置则默认禁用。详情见 §18.3。
+**日志开关**：`http` 模块的传输层日志由环境变量 `AL_HTTP_LOG` 控制（整数日志级别，`0`=VERBOSE…`5`=FATAL）。设置后启用并写入当前目录 `libhttp.YYYYMMDD.log`；未设置则默认禁用。详情见 §18.3。
 
 **导入方式：**
 ```al
@@ -8844,8 +8838,22 @@ c = co StreamLLM("https://api.openai.com/v1/chat/completions")
 | `Server.serve()` | `() -> void` | 双模式 | 阻塞至服务器停止（`stop()` 或进程退出），返回 void |
 | `Server.stop()` | `() -> void` | 同步 | 发起优雅停服并立即返回（幂等） |
 | `http.staticFile(req, rootDir)` | `(dict, str) -> dict` | 同步 | 静态文件响应助手（供 handler 调用，见下） |
-| `http.streamWrite(data)` | `(str) -> void` | 同步 | 向当前 SSE 流写数据（全局单流：同一时刻仅一个活跃流，新流自动结束前一流） |
-| `http.streamEnd()` | `() -> void` | 同步 | 结束当前 SSE 流；无活跃流时静默 no-op |
+
+##### `req["stream"]` —— 每请求专属的 SSE 流句柄
+
+每个请求字典携带 `stream` 键：绑定到该请求连接的原生句柄，含两个方法：
+
+| 方法 | 签名 | 说明 |
+|---|---|---|
+| `stream.write(data)` | `(str) -> void` | 向连接写一个 SSE 事件（立即发送，调用侧不缓冲） |
+| `stream.end()` | `() -> void` | 结束流并关闭连接 |
+
+**生命周期**：
+- handler 通过返回 `{stream: true, contentType?}` 激活流。在该返回被应用**之前**发出的写（写协程可能先运行）按请求顺序缓冲，激活时按序冲刷；激活前的 `end()` 在缓冲写之后重放。
+- `end()` 之后（或请求已用普通响应应答后），任何后续 `write` 抛 `OSError`（`"stream already ended"`）；再次 `end()` 为幂等 no-op。
+- **多流并发**——每个请求拥有自己的句柄，无全局状态，互不干扰。
+- `Server.stop()` 强制结束该服务器所有仍活跃的流，避免阻塞优雅排空；与停机竞争的写抛 `OSError`。
+- 以普通 body 应答的请求上的流写同样被拒绝（流从未被激活）。
 
 ##### `http.server(host, port, handler[, cert, key])`
 
@@ -8900,7 +8908,7 @@ c = co StreamLLM("https://api.openai.com/v1/chat/completions")
 
 **行为**：发起优雅停服后**立即返回**——
 1. 停止接受新连接（新请求收到 503）；
-2. 强制结束当前活跃 SSE 流（见 `streamWrite` 全局单流限制）；
+2. 强制结束该服务器所有仍活跃的 SSE 流（每个请求拥有自己的流句柄；与停机竞争的写抛 `OSError`）；
 3. 在途 handler 子协程继续执行至响应写完（排空）；
 4. 排空完成后关闭监听（**端口释放，可立即重绑**），`serve()` 恢复并返回 void。
 
@@ -8966,16 +8974,6 @@ s = http.server("127.0.0.1", 8080, function(req) {
 
 **所有请求支持 7 种 HTTP 方法**：GET、POST、PUT、DELETE、PATCH、HEAD、OPTIONS。
 
-##### `http.streamWrite(data)` / `http.streamEnd()`
-
-**签名**：
-- `http.streamWrite(data: str) -> void` — 向当前 SSE 流写数据
-- `http.streamEnd() -> void` — 结束当前 SSE 流
-
-**全局单流限制**：同一时刻仅支持一个活跃 SSE 流（用全局 `g_currentStreamReq` 指针实现）。新流启动时自动结束前一个流。
-
-**异常**：无（无活跃流时静默 no-op）
-
 ##### 请求字典结构（handler 模式）
 
 handler 函数接收的 `req` 字典：
@@ -8986,6 +8984,7 @@ handler 函数接收的 `req` 字典：
 | `path` | str | 请求路径（如 `"/hello"`） |
 | `body` | str | 请求体（无则 `""`） |
 | `headers` | dict[str,str] | 请求头字典 |
+| `stream` | 流句柄 | 每请求专属的 SSE 流句柄（`write`/`end` 方法，见上文）；handler 未返回 `{stream: true}` 时保持惰性 |
 
 ##### Handler 返回值
 
@@ -9030,21 +9029,23 @@ s.stop()       # 优雅停服：serve 协程以 void 完成
 
 ```al
 # 用例 2：SSE 流式
+```al
+# 用例 2：SSE 流式响应——handler 持有每请求流句柄并派生写协程
+# （写可先于 {stream:true} 返回被应用；激活时按序重放）
 function HandleSSE(req) {
-  return {"stream": true}
-}
-
-function Producer() {
-  for i : range(5) {
-    http.streamWrite("data: event " + i + "\n\n")
-    time.sleep(0.5)
+  st = req["stream"]
+  co {
+    for i : range(5) {
+      st.write("data: event " + i + "\n\n")
+      time.sleep(0.5)
+    }
+    st.end()
   }
-  http.streamEnd()
+  return {"stream": true}
 }
 
 s = http.server("127.0.0.1", 8081, HandleSSE)
 co { s.serve() }
-co Producer()
 ```
 
 ```al
@@ -12838,7 +12839,7 @@ import os
 
 ### 16.11 json 模块（JSON / JSONC）
 
-`json` 模块提供 JSON 解析和序列化功能，底层使用 cJSON v1.7.18。
+`json` 模块提供 JSON 解析和序列化功能。
 
 `parse` / `loads` 默认按 JSONC（JSON with Comments，VSCode/Microsoft 生态的事实标准）解析，
 即接受 `jsonc=true` 的输入；显式 `jsonc=false` 时退回标准 JSON。
@@ -14711,7 +14712,7 @@ ALang 运行时通过环境变量控制多种行为。所有环境变量均为**
 | 环境变量 | 默认值 | 说明 |
 |----------|--------|------|
 | `AL_GRAPH_DUMMY_RUN` | 未设置 | 设为 `"on"` 时启用 dummy-run 模式（graph 模式跳过实际执行，仅记录结构）。隐藏/调试用途。 |
-| `AL_HTTP_LOG` | 未设置 | 控制 http 模块的 libhv 日志。整数日志级别：`0`=VERBOSE，`1`=DEBUG，`2`=INFO，`3`=WARN，`4`=ERROR，`5`=FATAL（通过 `atoi` 解析）。设置后启用 http 模块的 libhv 日志并写入当前工作目录的 `libhttp.YYYYMMDD.log`；未设置或为空值则调用 `hlog_disable()` 完全禁用。仅在 `ENABLE_LIBHV_LOG` 编译时生效（构建脚本 `-L` 开关，默认 ON）。 |
+| `AL_HTTP_LOG` | 未设置 | 控制 http 模块的传输层日志。整数日志级别：`0`=VERBOSE，`1`=DEBUG，`2`=INFO，`3`=WARN，`4`=ERROR，`5`=FATAL（通过 `atoi` 解析）。设置后启用 http 模块的传输层日志并写入当前工作目录的 `libhttp.YYYYMMDD.log`；未设置或为空值则完全禁用。仅在启用传输层日志的构建中生效（构建脚本 `-L` 开关，默认 ON）。 |
 | `AL_CRASH_DUMP_DIR` | 未设置 | 取证转储目录（跨平台契约）：崩溃转储（POSIX `al_crash_<时间戳>_<pid>.log` 文本取证；Windows minidump `al_crash_<时间戳>_<pid>.dmp`）与看门狗转储、GC 岛报告（`AL_GC_STATS=report` 的 `alang_gc_islands.log`）的落盘目录。未设置时 POSIX 走 `<TMPDIR\|/tmp>/alang_crash`，Windows 崩溃 minidump 落当前工作目录。见 `lang/c/vm/crash_dump.h`（`ResolveDumpDir`）、`lang/cli/main.cc` 的 SEH 崩溃路径。 |
 | `AL_VM_INST_COUNT` | 未设置 | 设置后（任意非空值）并启用 `DEBUG_VM_TRACE` 编译时标志时，统计每条指令的分派次数，进程退出时输出 `AL_INSTS <opcode> <count>` 到 stderr。仅 debug 构建有效。 |
 | `AL_VM_WATCHDOG` | 未设置 | 看门狗卡死检测开关：未设置或 `on`/`1` = 开启（默认），三类卡死检测全部运行；`off`/`0` = 关闭卡死检测。`AL_VM_WATCHDOG` 不影响 SysMon 的调度观察（抢占/回收/GC 催办）。见 §18.3.1。 |
@@ -14992,7 +14993,7 @@ AL_LOG_LEVEL=debug AL_LOG_MODULES=vm:off ./output/bin/al prog.al
 
 #### 18.4.7 与其他诊断开关的关系
 
-- **`AL_HTTP_LOG`（http 模块）**：控制第三方 libhv 自带的日志器，写入独立文件 `libhttp.YYYYMMDD.log`，不在 `AL_LOG` 体系内（需 `ENABLE_LIBHV_LOG` 构建开关）。见 §18.3。
+- **`AL_HTTP_LOG`（http 模块）**：控制 http 模块传输层自带的日志器，写入独立文件 `libhttp.YYYYMMDD.log`，不在 `AL_LOG` 体系内（需传输层日志构建开关）。见 §18.3。
 - **`AL_VM_WATCHDOG`**：卡死诊断工具，触发时一次性转储 `al_watchdog_dump.log` 并 abort，不是日志流。见 §18.3.1。
 - **stdlib `logging` 模块**：ALang 脚本层的日志 API（`import logging`），默认输出到脚本进程的 stderr，与本节 C++ 实现层日志互不影响。
 
@@ -15859,7 +15860,7 @@ ALang 支持 **协作式并发（Cooperative Concurrency）**，通过 `co`/`yie
 - **I/O 阻塞**：原生模块通过 `CoroBlock(api, ctx)` 让出协程（设置 `CORO_WAITING` + 回退 PC），I/O 就绪时通过 `CoroUnblock(api, hf, ctx)` 恢复为 `CORO_READY` 入队。`CoroUnblock` 返回投递结果：`0` 已投递；`1` 已拒绝（协程不在 `CORO_WAITING`，或其挂起的原生等待上下文与 `ctx` 不匹配——例如协程正阻塞在外层调用回调内部的协作式 stdout 等待上）。拒绝的唤醒不得丢失：发起方模块必须重新投递（如 HTTP 流式回调），或在该次操作已确定结束时丢弃
 - **嵌套阻塞禁止**：协程的等待槽（`retryPc` + `coroNativeContext`）只有一份。在原生调用内部嵌套执行的 ALang 回调（如 `http.post` 的 `chunkCb`，经 `CallFunctionAndReturn` 跑在调用者栈上）中再次阻塞会覆写外层调用的挂起等待，恢复时以错误的 PC/上下文重派发（表现为栈下溢、协程 fault、悬挂唤醒写已释放帧）。因此嵌套上下文中 `CoroBlock`/`CoroBlockWithCleanup` 抛出 `RuntimeError`；协作式 stdout 写在嵌套上下文下降级为同步等待（不 park、不覆盖等待槽）
 - **事件循环**：VM 维护 `lang::EventLoop`（自托管 epoll/kqueue/WSAPoll），管理 stdin、定时器、文件描述符 watcher 和 posted 完成事件。当所有协程都 `waiting` 时调度器调用 `RunEventLoop` pump
-- **阻塞 pump 集成**：`RegisterBlockingPump` 允许原生模块（如 libhv 的 HTTP server）注册全局 pump，在所有协程 waiting 时被调用
+- **阻塞 pump 集成**：`RegisterBlockingPump` 允许原生模块（如 http 模块的服务器）注册全局 pump，在所有协程 waiting 时被调用
 - **异常传播**：协程内未捕获异常被存入 `coroExceptionValue_`，访问 `.result` 时以 `RuntimeError("unhandled exception in coroutine: " + msg)` 重新抛出（保留原异常类名），可被外层 `try/catch` 捕获
 - **协程间通信**：共享模块级全局变量（每次协程分片前同步主模块 vars 到协程根帧）。注意"读-改-写"复合操作非原子，并发写入可能丢失增量（见 §14.5）
 - **调度器 stall 检测**：当所有协程 waiting 且无事件循环可推进时，stall 计数器递增；≥100 次抛出 `coroutine stalled on I/O - no event loop available`

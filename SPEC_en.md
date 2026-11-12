@@ -4148,7 +4148,7 @@ Extended attributes per subclass:
 | `JSONDecodeError` | `.doc` | `str` | the original JSON text |
 | `RegexError` | `.position` | `int` | error position within the pattern (codepoint index; `-1` for runtime substitution errors) |
 | `RegexError` | `.pattern` | `str` | the failing regex pattern |
-| `RegexError` | `.errorCode` | `int` | PCRE2 error code |
+| `RegexError` | `.errorCode` | `int` | regex-engine error code |
 | `SystemExit` | `.code` | `int` | exit code |
 
 ### 8.3.4 throw Syntax
@@ -7572,7 +7572,7 @@ Blocking function list (`dual-mode`):
 - `pty.read`, `pty.readBytes`
 - `time.sleep`
 
-Synchronous operations (never yield, `sync`): `fs.writeBytes`/`appendFile`/`removeFile`/`removeTree`/`copyTree`/`rename`/`mkDir`/`removeDir`/`listDir`/`scanDir`/`walk`/`exists`/`isDir`/`isFile`/`isLink`/`size`/`stat`/`realpath`/`chmod`/`touch`/`open`, `socket.tcpListen`/`tcpSend`/`tcpClose`/`udpBind`/`udpSendTo`/`udpClose`, `http.streamWrite`/`streamEnd`, `pty.spawn`/`write`/`poll`/`pid`/`wait`/`kill`/`close`/`setSize`/`getSize`, `os.getEnv`/`setEnv`/`unsetEnv`/`getCwd`/`chDir`/`uname`/`pid`/`ppid`/`getTermSize`/`isatty`/`consoleOwned`/`uid`/`gid`/`hostname`/`chmod`/`kill`, `time.time*`/`now`/`strftime`/`localTime`/`gmTime`/`clock`/`monotonic*`.
+Synchronous operations (never yield, `sync`): `fs.writeBytes`/`appendFile`/`removeFile`/`removeTree`/`copyTree`/`rename`/`mkDir`/`removeDir`/`listDir`/`scanDir`/`walk`/`exists`/`isDir`/`isFile`/`isLink`/`size`/`stat`/`realpath`/`chmod`/`touch`/`open`, `socket.tcpListen`/`tcpSend`/`tcpClose`/`udpBind`/`udpSendTo`/`udpClose`, `http.staticFile` (and the SSE stream handle methods `stream.write`/`stream.end`), `pty.spawn`/`write`/`poll`/`pid`/`kill`/`close`/`setSize`/`getSize`, `os.getEnv`/`setEnv`/`unsetEnv`/`getCwd`/`chDir`/`uname`/`pid`/`ppid`/`getTermSize`/`isatty`/`consoleOwned`/`uid`/`gid`/`hostname`/`chmod`/`kill`, `time.time*`/`now`/`strftime`/`localTime`/`gmTime`/`clock`/`monotonic*`.
 
 **Type-checking convention**
 
@@ -7599,15 +7599,9 @@ Each interface's detailed spec follows this structure:
 - **Edge cases**: handling of special inputs
 - **Examples**: annotated `.al` code samples
 
-**Known design limitations** (pending future implementation work):
-
-| Limitation | Impact | Fix direction |
-|---|---|---|
-| `http.streamWrite`/`streamEnd` is a global single stream | only one SSE stream active at a time | per-request context |
-
 ### 16.2 The re Module (Regular Expressions)
 
-The `re` module provides PCRE2-powered regular expressions. Compilation enables UTF mode (`PCRE2_UTF`): patterns and text process as **Unicode codepoints** — `.` matches one codepoint, and all offsets (`m.start`/`m.end`/`m.span`) are **codepoint indices** (not byte offsets). Note: character classes like `\d`/`\w`/`\s` **match ASCII only by default** (`PCRE2_UCP` is off) — `\d` does not match Arabic-Indic digits and `\w` does not match CJK letters; express Unicode character classes explicitly when needed.
+The `re` module provides regular expressions. Compilation enables UTF mode: patterns and text process as **Unicode codepoints** — `.` matches one codepoint, and all offsets (`m.start`/`m.end`/`m.span`) are **codepoint indices** (not byte offsets). Note: character classes like `\d`/`\w`/`\s` **match ASCII only by default** — `\d` does not match Arabic-Indic digits and `\w` does not match CJK letters; express Unicode character classes explicitly when needed.
 
 **Import:**
 ```al
@@ -7616,13 +7610,13 @@ import re
 
 ##### Flag Constants
 
-| Constant | Alias | Value | PCRE2 mapping | Description |
-|---|---|---|---|---|
-| `re.I` | `re.IGNORECASE` | 1 | `PCRE2_CASELESS` | case-insensitive |
-| `re.M` | `re.MULTILINE` | 2 | `PCRE2_MULTILINE` | `^`/`$` match line boundaries |
-| `re.S` | `re.DOTALL` | 4 | `PCRE2_DOTALL` | `.` matches newlines |
-| `re.A` | `re.ASCII` | 8 | (no-op; ASCII is the default) | ASCII mode |
-| `re.X` | `re.VERBOSE` | 16 | `PCRE2_EXTENDED` | whitespace and `#` comments allowed in the pattern |
+| Constant | Alias | Value | Description |
+|---|---|---|---|
+| `re.I` | `re.IGNORECASE` | 1 | case-insensitive |
+| `re.M` | `re.MULTILINE` | 2 | `^`/`$` match line boundaries |
+| `re.S` | `re.DOTALL` | 4 | `.` matches newlines |
+| `re.A` | `re.ASCII` | 8 | ASCII mode (no-op; ASCII is the default) |
+| `re.X` | `re.VERBOSE` | 16 | whitespace and `#` comments allowed in the pattern |
 
 Flags combine by addition: `re.I + re.M + re.S` (or bitwise OR `re.I | re.M | re.S`).
 
@@ -7655,7 +7649,7 @@ Flags combine by addition: `re.I + re.M + re.S` (or bitwise OR `re.I | re.M | re
 
 | Parameter | Type | Required | Default | Description |
 |---|---|---|---|---|
-| `pattern` | str | yes | — | a PCRE2 pattern |
+| `pattern` | str | yes | — | the regex pattern |
 | `text` | str | yes | — | the text to match |
 | `flags` | int | no | `0` | flag combination (see the flag table) |
 
@@ -7774,7 +7768,7 @@ for m : re.findIter("\\d+", "a1b2c3") {
 - The output buffer grows on demand (two-pass substitution): replacement output arbitrarily larger than the input is never truncated
 - Substitution-time errors (illegal backreferences etc.) throw `RegexError` rather than silently returning the original
 
-**Backreferences**: `replacement` supports `$1`/`$2`/... referencing capture groups (PCRE2_SUBSTITUTE_EXTENDED).
+**Backreferences**: `replacement` supports `$1`/`$2`/... referencing capture groups.
 
 **Examples**:
 ```al
@@ -8507,9 +8501,9 @@ socket.udpClose(42)     # TypeError: not a handle object
 
 ### 16.4 The http Module (HTTP Client/Server)
 
-The `http` module provides libhv-based HTTP client and server functionality driven by `lang::EventLoop`. libhv is built with `WITH_OPENSSL=ON`, so both `http://` and `https://` URLs work transparently (TLS included). **TLS certificate verification is on by default**: `https://` requests validate the server certificate chain and host name (the trust store defaults to the system CAs); a verification failure throws `VerifyError` (MRO parents `ConnectionError`/`OSError`, with `.peerHost`/`.peerPort`). Every request verb accepts `verify` (bool, default true — disabling verification is at your own risk) and `caBundle` (str, a CA bundle path for explicitly trusting private certificates) keyword arguments. The client request functions are **dual-mode**: in the main coroutine (top-level code) they block cooperatively until completion; inside `co` they suspend the coroutine, yield scheduling, and resume on completion. The server works through a handle: `http.server(host, port, handler)` **synchronously** creates, binds, and returns the handle; `Server.serve()` is **dual-mode** — blocking until `Server.stop()` or process exit; `Server.stop()` **synchronously** starts a graceful shutdown. **Server-side TLS**: `http.server(host, port, handler, cert=..., key=...)` listens https-only on that port when given a certificate/private key (they must be provided as a pair). Requests are handled by independent per-request coroutines. `http.streamWrite`/`streamEnd`/`staticFile` are synchronous, callable from any context.
+The `http` module provides HTTP client and server functionality driven by `lang::EventLoop`. Both `http://` and `https://` URLs work transparently (TLS built in). **TLS certificate verification is on by default**: `https://` requests validate the server certificate chain and host name (the trust store defaults to the system CAs); a verification failure throws `VerifyError` (MRO parents `ConnectionError`/`OSError`, with `.peerHost`/`.peerPort`). Every request verb accepts `verify` (bool, default true — disabling verification is at your own risk) and `caBundle` (str, a CA bundle path for explicitly trusting private certificates) keyword arguments. The client request functions are **dual-mode**: in the main coroutine (top-level code) they block cooperatively until completion; inside `co` they suspend the coroutine, yield scheduling, and resume on completion. The server works through a handle: `http.server(host, port, handler)` **synchronously** creates, binds, and returns the handle; `Server.serve()` is **dual-mode** — blocking until `Server.stop()` or process exit; `Server.stop()` **synchronously** starts a graceful shutdown. **Server-side TLS**: `http.server(host, port, handler, cert=..., key=...)` listens https-only on that port when given a certificate/private key (they must be provided as a pair). Requests are handled by independent per-request coroutines. Each request dict carries a per-request SSE stream handle (`req["stream"]`, see below); `http.staticFile` and the stream handle methods (`stream.write`/`stream.end`) are synchronous, callable from any context.
 
-**Logging switch**: the http module's libhv logging is controlled by the environment variable `AL_HTTP_LOG` (an integer log level, `0`=VERBOSE ... `5`=FATAL). Setting it enables logging into `libhttp.YYYYMMDD.log` in the current directory; unset means disabled by default. See §18.3.
+**Logging switch**: the http module's transport-layer logging is controlled by the environment variable `AL_HTTP_LOG` (an integer log level, `0`=VERBOSE ... `5`=FATAL). Setting it enables logging into `libhttp.YYYYMMDD.log` in the current directory; unset means disabled by default. See §18.3.
 
 **Import:**
 ```al
@@ -8682,8 +8676,22 @@ All return a `Response` object; exceptions match `http.get`.
 | `Server.serve()` | `() -> void` | dual-mode | blocks until the server stops (`stop()` or process exit), returning void |
 | `Server.stop()` | `() -> void` | sync | starts a graceful shutdown and returns immediately (idempotent) |
 | `http.staticFile(req, rootDir)` | `(dict, str) -> dict` | sync | a static-file response helper (called from a handler, see below) |
-| `http.streamWrite(data)` | `(str) -> void` | sync | writes to the current SSE stream (a global single stream: only one active at a time; a new stream automatically ends the previous one) |
-| `http.streamEnd()` | `() -> void` | sync | ends the current SSE stream; a silent no-op with no active stream |
+
+##### `req["stream"]` — the per-request SSE stream handle
+
+Every request dict carries a `stream` key: a native handle bound to that request's connection, with two methods:
+
+| Method | Signature | Description |
+|---|---|---|
+| `stream.write(data)` | `(str) -> void` | writes one SSE event to the connection (sent immediately, not buffered by the caller) |
+| `stream.end()` | `() -> void` | closes the stream and the connection |
+
+**Lifecycle**:
+- The handler activates the stream by returning `{stream: true, contentType?}`. Writes issued **before** that return is applied (a writer coroutine may run first) are buffered in request order and flushed by the activation; a pre-activation `end()` is replayed after the buffered writes.
+- After `end()` (or after the request was answered with a plain response), any further `write` throws `OSError` (`"stream already ended"`); `end()` again is an idempotent no-op.
+- **Multiple streams run concurrently** — each request owns its handle; no global state, no cross-stream interference.
+- `Server.stop()` force-ends every still-live stream of that server so the graceful drain cannot block; writes racing the stop throw `OSError`.
+- Writes issued on a request answered with a plain body are rejected the same way (the stream was never activated).
 
 ##### `http.server(host, port, handler[, cert, key])`
 
@@ -8738,7 +8746,7 @@ All return a `Response` object; exceptions match `http.get`.
 
 **Behavior**: starts the graceful shutdown and **returns immediately** —
 1. New connections stop being accepted (new requests get 503);
-2. The currently active SSE stream is force-ended (see `streamWrite`'s global single-stream limitation);
+2. Every still-live SSE stream of the server is force-ended (each request owns its stream handle; a racing write throws `OSError`);
 3. In-flight handler child coroutines continue until their responses are written (draining);
 4. When draining completes, the listener closes (**the port is freed and can rebind immediately**), and `serve()` resumes, returning void.
 
@@ -8804,16 +8812,6 @@ s = http.server("127.0.0.1", 8080, function(req) {
 
 **All requests support the 7 HTTP methods**: GET, POST, PUT, DELETE, PATCH, HEAD, OPTIONS.
 
-##### `http.streamWrite(data)` / `http.streamEnd()`
-
-**Signatures**:
-- `http.streamWrite(data: str) -> void` — writes to the current SSE stream
-- `http.streamEnd() -> void` — ends the current SSE stream
-
-**Global single-stream limitation**: only one active SSE stream is supported at a time (implemented with the global `g_currentStreamReq` pointer). Starting a new stream automatically ends the previous one.
-
-**Exceptions**: none (a silent no-op with no active stream)
-
 ##### Request Dict Structure (handler mode)
 
 The `req` dict a handler receives:
@@ -8824,6 +8822,7 @@ The `req` dict a handler receives:
 | `path` | str | the request path (e.g. `"/hello"`) |
 | `body` | str | the request body (`""` when absent) |
 | `headers` | dict[str,str] | the request headers |
+| `stream` | stream handle | the per-request SSE stream handle (`write`/`end` methods, see below); inert unless the handler returns `{stream: true}` |
 
 ##### Handler Return Values
 
@@ -8867,22 +8866,23 @@ s.stop()       # graceful shutdown: the serve coroutine completes with void
 ```
 
 ```al
-# case 2: SSE streaming
+# case 2: SSE streaming - the handler owns the per-request stream handle and
+# spawns a writer coroutine (writes may start before the {stream:true} return
+# is applied; they are replayed in order at activation)
 function HandleSSE(req) {
-  return {"stream": true}
-}
-
-function Producer() {
-  for i : range(5) {
-    http.streamWrite("data: event " + i + "\n\n")
-    time.sleep(0.5)
+  st = req["stream"]
+  co {
+    for i : range(5) {
+      st.write("data: event " + i + "\n\n")
+      time.sleep(0.5)
+    }
+    st.end()
   }
-  http.streamEnd()
+  return {"stream": true}
 }
 
 s = http.server("127.0.0.1", 8081, HandleSSE)
 co { s.serve() }
-co Producer()
 ```
 
 ```al
@@ -12669,7 +12669,7 @@ import os
 
 ### 16.11 The json Module (JSON / JSONC)
 
-The `json` module provides JSON parsing and serialization over cJSON v1.7.18.
+The `json` module provides JSON parsing and serialization.
 
 `parse` / `loads` default to JSONC (JSON with Comments — the de facto standard in the VSCode/Microsoft ecosystem), i.e. `jsonc=true`; passing `jsonc=false` explicitly reverts to standard JSON.
 
@@ -14523,7 +14523,7 @@ An invalid value (anything but the literals above) **fails fast at startup** (`a
 | Variable | Default | Description |
 |----------|--------|------|
 | `AL_GRAPH_DUMMY_RUN` | unset | `"on"` enables dummy-run mode (graph mode skips actual execution, recording structure only). Hidden/debug use. |
-| `AL_HTTP_LOG` | unset | controls the http module's libhv logging. An integer log level: `0`=VERBOSE, `1`=DEBUG, `2`=INFO, `3`=WARN, `4`=ERROR, `5`=FATAL (parsed via `atoi`). When set, the http module's libhv logging enables and writes `libhttp.YYYYMMDD.log` into the current working directory; unset or empty calls `hlog_disable()` for a full disable. Effective only with `ENABLE_LIBHV_LOG` builds (the build script's `-L` switch, ON by default). |
+| `AL_HTTP_LOG` | unset | controls the http module's transport-layer logging. An integer log level: `0`=VERBOSE, `1`=DEBUG, `2`=INFO, `3`=WARN, `4`=ERROR, `5`=FATAL (parsed via `atoi`). When set, the http module's transport-layer logging enables and writes `libhttp.YYYYMMDD.log` into the current working directory; unset or empty disables it fully. Effective only in builds with the transport-layer log enabled (the build script's `-L` switch, ON by default). |
 | `AL_CRASH_DUMP_DIR` | unset | the forensic dump directory (a cross-platform contract): crash dumps (POSIX `al_crash_<timestamp>_<pid>.log` text forensics; Windows minidumps `al_crash_<timestamp>_<pid>.dmp`), watchdog dumps and the GC island report (`alang_gc_islands.log` from `AL_GC_STATS=report`) all land here. When unset, POSIX uses `<TMPDIR\|/tmp>/alang_crash` and the Windows crash minidump falls to the current working directory. See `lang/c/vm/crash_dump.h` (`ResolveDumpDir`) and the SEH crash path in `lang/cli/main.cc`. |
 | `AL_VM_INST_COUNT` | unset | when set (any non-empty value) with the `DEBUG_VM_TRACE` compile flag enabled, counts each instruction's dispatches and prints `AL_INSTS <opcode> <count>` to stderr at exit. Debug builds only. |
 | `AL_VM_WATCHDOG` | unset | the watchdog hang-detection switch: unset or `on`/`1` = on (the default), running all three hang detections; `off`/`0` = hang detection off. `AL_VM_WATCHDOG` does not affect SysMon's scheduling observations (preemption/reclaim/GC nudges). See §18.3.1. |
@@ -14803,7 +14803,7 @@ AL_LOG_LEVEL=debug AL_LOG_MODULES=vm:off ./output/bin/al prog.al
 
 #### 18.4.7 Relationship with Other Diagnostic Switches
 
-- **`AL_HTTP_LOG` (the http module)**: controls the third-party libhv's own logger, writing the separate file `libhttp.YYYYMMDD.log`, outside the `AL_LOG` system (needs the `ENABLE_LIBHV_LOG` build switch). See §18.3.
+- **`AL_HTTP_LOG` (the http module)**: controls the http module's built-in transport-layer logger, writing the separate file `libhttp.YYYYMMDD.log`, outside the `AL_LOG` system (needs the transport-layer-log build switch). See §18.3.
 - **`AL_VM_WATCHDOG`**: a hang-diagnostics tool that dumps `al_watchdog_dump.log` once and aborts — not a log stream. See §18.3.1.
 - **The stdlib `logging` module**: the ALang script-level logging API (`import logging`), writing to the script process's stderr by default, independent of this section's C++ implementation-layer logs.
 
@@ -15662,7 +15662,7 @@ ALang supports **cooperative concurrency** through the `co`/`yield` keywords and
 - **Blocking I/O**: native modules yield the coroutine via `CoroBlock(api, ctx)` (setting `CORO_WAITING` + a resume PC) and the I/O's readiness restores it via `CoroUnblock(api, hf, ctx)` to `CORO_READY` and re-queueing. `CoroUnblock` returns the delivery result: `0` delivered; `1` refused (the coroutine is not in `CORO_WAITING`, or its parked native wait context does not match `ctx` — e.g. the coroutine is blocked on a cooperative stdout wait inside an outer call's callback). A refused wakeup must not be lost: the originating module must re-deliver (e.g. the HTTP streaming callback) or drop it once that operation has definitively ended
 - **Nested blocking is forbidden**: a coroutine has exactly one wait slot (`retryPc` + `coroNativeContext`). An ALang callback executing nested inside a native call (e.g. `http.post`'s `chunkCb`, running on the caller's stack via `CallFunctionAndReturn`) that blocks again would overwrite the outer call's parked wait, re-dispatching on resume with the wrong PC/context (presenting as stack underflow, a coroutine fault, or a dangling wakeup writing a freed frame). Therefore `CoroBlock`/`CoroBlockWithCleanup` throw `RuntimeError` in nested contexts, and cooperative stdout writes degrade to synchronous waits there (no park, no wait-slot overwrite)
 - **The event loop**: the VM maintains a `lang::EventLoop` (self-hosted epoll/kqueue/WSAPoll) managing stdin, timers, fd watchers, and posted completion events. When all coroutines are `waiting`, the scheduler calls `RunEventLoop` to pump
-- **Blocking-pump integration**: `RegisterBlockingPump` lets native modules (e.g. libhv's HTTP server) register a global pump, called when all coroutines are waiting
+- **Blocking-pump integration**: `RegisterBlockingPump` lets native modules (e.g. the http module's server) register a global pump, called when all coroutines are waiting
 - **Exception propagation**: an uncaught exception inside a coroutine stores into `coroExceptionValue_`, rethrown on `.result` access as `RuntimeError("unhandled exception in coroutine: " + msg)` (preserving the original class name), catchable by an outer `try/catch`
 - **Inter-coroutine communication**: shared module-level globals (the main module's vars sync into the coroutine root frame before each slice). Note that read-modify-write compounds are not atomic and concurrent writes may lose increments (see §14.5)
 - **The scheduler stall detection**: when all coroutines wait and no event loop can advance, a stall counter increments; at >= 100 it throws `coroutine stalled on I/O - no event loop available`
