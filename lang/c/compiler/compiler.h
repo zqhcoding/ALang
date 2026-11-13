@@ -208,6 +208,10 @@ struct Code {
   bool isGenerator{false};  // Body contains 'yield expr': calling it returns a generator object, not a direct run
   size_t parentClassCodeIndex = 0;  // For class methods: the class code index they belong to
   uintptr_t definingModulePtr_{0};  // Module where this class was defined (cast to Object* in vm.cc)
+  // Dense per-class counter id allocated by the GC at DefineClass (0 =
+  // unallocated / unclassified). Runtime-stamped only - not serialized, so
+  // the bytecode cache format is untouched.
+  uint32_t classCounterId_{0};
   // Pre-computed method table: methodName -> codeIndex (includes inherited methods via MRO)
   std::unordered_map<std::string, size_t> methodTable;  // methodName -> codeIndex (compiler, string-keyed)
   vm::Uint32FlatMap<size_t> methodTableFlat;            // interned name ID -> codeIndex (runtime, uint32-keyed)

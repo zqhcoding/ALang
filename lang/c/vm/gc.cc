@@ -313,6 +313,7 @@ void GcCollector::Collect() {
   if (GcStatsOn()) {
     EmitStatsTrace();
   }
+  EmitClassWatch();
 #ifdef ALANG_GC_DEBUG
   DumpDiagnostics();
 #endif
@@ -354,6 +355,75 @@ void GcCollector::DrainOnlyRound() {
   memdbg::RecordGcRound(roundAcc_, 0, slab_.PageCount());
   if (GcStatsOn()) {
     EmitStatsTrace();
+  }
+  EmitClassWatch();
+}
+
+// ========== AL_GC_WATCH per-round class deltas ==============================
+
+void GcCollector::WarnClassCounterCap() {
+  std::lock_guard<std::mutex> lock(classCounterChunkMutex_);
+  if (!classCounterCapWarned_) {
+    classCounterCapWarned_ = true;
+    LOG_E << "class counter id cap reached (" << kClassCounterMaxChunks * kClassCounterChunkSize
+          << " classes); further classes stay unclassified";
+  }
+}
+
+void GcCollector::EmitClassWatch() {
+  // Parse the comma-separated class list once; empty/unset env = no-op.
+  if (!classWatchParsed_) {
+    classWatchParsed_ = true;
+    const char *env = std::getenv("AL_GC_WATCH");
+    if (env != nullptr && env[0] != '\0') {
+      const std::string list(env);
+      size_t pos = 0;
+      while (pos <= list.size()) {
+        const size_t comma = list.find(',', pos);
+        const size_t end = comma == std::string::npos ? list.size() : comma;
+        std::string name = list.substr(pos, end - pos);
+        // Trim whitespace so `AL_GC_WATCH=A, B` and `A ,B` both work.
+        const size_t first = name.find_first_not_of(" \t");
+        if (first == std::string::npos) {
+          name.clear();
+        } else {
+          name = name.substr(first, name.find_last_not_of(" \t") - first + 1);
+        }
+        if (!name.empty()) {
+          classWatch_.push_back(GcClassWatchEntry{name, 0, 0, false});
+        }
+        if (comma == std::string::npos) {
+          break;
+        }
+        pos = comma + 1;
+      }
+    }
+  }
+  if (classWatch_.empty()) {
+    return;
+  }
+  for (auto &w : classWatch_) {
+    if (w.id == 0) {
+      // One-time resolution against codes_ (classes are defined before the
+      // first GC round in practice). Unresolvable names warn once and drop.
+      uint32_t id = 0;
+      if (vm_ != nullptr && vm_->ResolveClassCounterId(w.name, id)) {
+        w.id = id;
+      } else {
+        if (!w.warned) {
+          w.warned = true;
+          LOG_W << "AL_GC_WATCH: class not defined at first GC round, dropping: " << w.name;
+        }
+        continue;
+      }
+    }
+    const uint64_t cur = ClassLiveCount(w.id);
+    const int64_t delta = static_cast<int64_t>(cur) - static_cast<int64_t>(w.last);
+    w.last = cur;
+    if (delta != 0) {
+      std::fprintf(stderr, "[GCWATCH] class=%s delta=%+lld live=%llu\n", w.name.c_str(), static_cast<long long>(delta),
+                   static_cast<unsigned long long>(cur));
+    }
   }
 }
 

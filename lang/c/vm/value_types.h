@@ -203,8 +203,12 @@ struct Object {
   GcHeader header;        // GC header (MUST be first field)
   std::string className;  // Class name
   FlatHashMap<uint32_t, Slot, Uint32Hash, Uint32Equal, SlabAlloc>
-    attrs;                                        // Object attributes (interned name IDs, fast flat hash map)
-  size_t classCodeIndex;                          // Index to class definition in codes_
+    attrs;                // Object attributes (interned name IDs, fast flat hash map)
+  size_t classCodeIndex;  // Index to class definition in codes_
+  // Dense GC class-counter id (see GcCollector::RegisterClassCounterId);
+  // 0 = unclassified (native/module-namespace/adapter objects). Stamped at
+  // the same sites that set className / classCodeIndex.
+  uint32_t classCounterId{0};
   List *listData{nullptr};                        // Optional list data for list objects
   Dict *dictData{nullptr};                        // Optional dict data for dict objects
   Set *setData{nullptr};                          // Optional set data for set objects

@@ -518,6 +518,10 @@ int64_t JitNewObject(int64_t classSlotData, int64_t argCount, int64_t argValuesP
     GcRef(reinterpret_cast<GcHeader *>(obj));
     obj->className = classCode.name;
     obj->classCodeIndex = classCodeIndex;
+    obj->classCounterId = classCode.classCounterId_;
+    if (obj->classCounterId != 0) {
+      GcCollector::instance().AddClassLive(obj->classCounterId);
+    }
 
     obj->flatAttrs.resize(classCode.symbols.size());
     for (size_t i = 0; i < vm->E().frame_->vars.size() && i < classCode.symbols.size(); ++i) {

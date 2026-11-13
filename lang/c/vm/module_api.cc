@@ -1748,6 +1748,15 @@ static LangSlot GcStatsFn(LangModuleApi *api, LangSlot *args, int argc) {
   api->DictPut(api, &dict, api->MakeString("slabPages"), api->MakeInt(static_cast<int64_t>(gc.slab().PageCount())));
   api->DictPut(api, &dict, api->MakeString("mallocLive"),
                api->MakeInt(static_cast<int64_t>(gc.slab().MallocAllocBytes() - gc.slab().MallocFreeBytes())));
+  // Bookkeeping counters: intern pool occupancy, the prune's abandoned-newborn
+  // running total, and the currently queued deferred data-child releases.
+  auto *statsVm = static_cast<VM *>(api->vm);
+  api->DictPut(api, &dict, api->MakeString("internPoolSize"),
+               api->MakeInt(static_cast<int64_t>(statsVm->InternedStringCount())));
+  api->DictPut(api, &dict, api->MakeString("abandonedNewborns"),
+               api->MakeInt(static_cast<int64_t>(gc.AbandonedNewbornCount())));
+  api->DictPut(api, &dict, api->MakeString("pendingDataReleases"),
+               api->MakeInt(static_cast<int64_t>(gc.PendingDataReleaseCount())));
   switch (GcCollectorMode()) {
     case GcMode::kRc:
       api->DictPut(api, &dict, api->MakeString("mode"), api->MakeString("rc"));
@@ -1813,6 +1822,13 @@ static LangSlot GcLiveCountFn(LangModuleApi *api, LangSlot *args, int argc) {
       all += gc.LiveCountOfType(static_cast<GcType>(t));
     }
     return api->MakeInt(static_cast<int64_t>(all - known));
+  }
+  // User-defined class: resolve through the per-class counters (see
+  // classCounterId on Object). Unresolved names keep the guiding TypeError.
+  auto *clsVm = static_cast<VM *>(api->vm);
+  uint32_t clsId = 0;
+  if (clsVm->ResolveClassCounterId(name, clsId)) {
+    return api->MakeInt(static_cast<int64_t>(gc.ClassLiveCount(clsId)));
   }
   auto *vm = static_cast<VM *>(api->vm);
   throw TypeError("unknown gc.liveCount class name: " + name, vm->GetCurrentFileName(), vm->GetCurrentLineno(),

@@ -440,6 +440,7 @@ void VM::InstDefineClass(ssize_t offset) {
     classDefiningModule_.Insert(offset, E().frame_->moduleObject);
   }
   codes_[offset].definingModulePtr_ = reinterpret_cast<uintptr_t>(E().frame_->moduleObject);
+  codes_[offset].classCounterId_ = GcCollector::instance().RegisterClassCounterId();
   LinkClassMethods(offset);
   CurrentStack().EmplaceBack(std::move(classSlot));
 }
@@ -736,6 +737,10 @@ void VM::InstNewObject(ssize_t offset) {
   GcRef(reinterpret_cast<GcHeader *>(obj));
   obj->className = className;
   obj->classCodeIndex = classCodeIndex;
+  obj->classCounterId = classCode.classCounterId_;
+  if (obj->classCounterId != 0) {
+    GcCollector::instance().AddClassLive(obj->classCounterId);
+  }
 
   // Populate flat attr array directly from frame vars (fast path for class methods)
   // Note: attrs hash map is lazily populated on first use in InstLoadAttr/InstStoreAttr

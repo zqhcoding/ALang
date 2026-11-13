@@ -113,6 +113,16 @@ void GcCollector::FreeObject(GcHeader *obj) {
   if (obj->type < GcType_Count) {
     liveByType_[static_cast<size_t>(obj->type)].fetch_sub(1, std::memory_order_relaxed);
   }
+  // Per-class counter (see classCounterId on Object): the increment happened
+  // at the instance-creation stamp site, so the pair stays symmetric. Only
+  // classified objects (id != 0) participate; the read must precede the
+  // destructor below.
+  if (obj->type == GcType_Object) {
+    const uint32_t clsId = reinterpret_cast<Object *>(obj)->classCounterId;
+    if (clsId != 0) {
+      ReleaseClassLive(clsId);
+    }
+  }
   // Candidate/pending-pin flag cleanup: a freed object's buffer entries are
   // recognized as dead at round time by these cleared flags (see
   // BufferCandidate / DeferDataChildRelease).

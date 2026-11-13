@@ -237,6 +237,85 @@ class GcCollector {
     return type < GcType_Count ? liveByType_[static_cast<size_t>(type)].load(std::memory_order_relaxed) : 0;
   }
 
+  // --- per-class live counters (see classCounterId on Object) ---
+  //
+  // Classes get a dense id at definition time (InstDefineClass ->
+  // RegisterClassCounterId); instance creation stamps it onto the Object and
+  // bumps the counter, FreeObject drops it again. Counters live in chunks of
+  // atomics published through atomic slots, so the increment path (hot: every
+  // instance creation) reads its chunk without a lock; only chunk creation
+  // serializes. Id 0 is the unclassified bucket - it is never counted, so
+  // native/module-namespace/adapter objects stay out of the per-class surface.
+  static constexpr size_t kClassCounterChunkSize = 256;
+  static constexpr size_t kClassCounterMaxChunks = 64;  // 16384-class cap
+  struct ClassCounterChunk {
+    std::array<std::atomic<uint64_t>, kClassCounterChunkSize> v{};
+  };
+
+  // Allocate the next dense class-counter id. 0 when the cap is hit (the
+  // class stays unclassified; a one-time warning names the limit).
+  uint32_t RegisterClassCounterId() {
+    const uint32_t id = classIdAlloc_.fetch_add(1, std::memory_order_relaxed) + 1;
+    if (id > kClassCounterMaxChunks * kClassCounterChunkSize) {
+      WarnClassCounterCap();
+      return 0;
+    }
+    const size_t chunkIdx = (id - 1) / kClassCounterChunkSize;
+    if (classCounterChunks_[chunkIdx].load(std::memory_order_acquire) == nullptr) {
+      std::lock_guard<std::mutex> lock(classCounterChunkMutex_);
+      if (classCounterChunks_[chunkIdx].load(std::memory_order_relaxed) == nullptr) {
+        classCounterChunks_[chunkIdx].store(new ClassCounterChunk(), std::memory_order_release);
+      }
+    }
+    return id;
+  }
+
+  // One-time cap warning (defined in gc.cc; headers stay logger-free).
+  void WarnClassCounterCap();
+
+  // Counter increment (instance creation; id != 0 guaranteed by the stamp
+  // sites). The chunk is published by RegisterClassCounterId before any
+  // instance of the class can exist.
+  void AddClassLive(uint32_t id) {
+    auto *chunk = classCounterChunks_[(id - 1) / kClassCounterChunkSize].load(std::memory_order_acquire);
+    chunk->v[(id - 1) % kClassCounterChunkSize].fetch_add(1, std::memory_order_relaxed);
+  }
+
+  // Counter decrement (FreeObject, before the Object destructor runs).
+  void ReleaseClassLive(uint32_t id) {
+    auto *chunk = classCounterChunks_[(id - 1) / kClassCounterChunkSize].load(std::memory_order_acquire);
+    chunk->v[(id - 1) % kClassCounterChunkSize].fetch_sub(1, std::memory_order_relaxed);
+  }
+
+  // Current live count for a class id (0 for the unclassified id).
+  uint64_t ClassLiveCount(uint32_t id) const {
+    if (id == 0) {
+      return 0;
+    }
+    auto *chunk = classCounterChunks_[(id - 1) / kClassCounterChunkSize].load(std::memory_order_acquire);
+    return chunk->v[(id - 1) % kClassCounterChunkSize].load(std::memory_order_relaxed);
+  }
+
+  // --- AL_GC_WATCH per-round delta print (see EmitClassWatch) ---
+  struct GcClassWatchEntry {
+    std::string name;
+    uint32_t id{0};  // resolved lazily at the first emit; 0 = unresolved
+    uint64_t last{0};
+    bool warned{false};
+  };
+  // Per-round per-class delta print for the AL_GC_WATCH class list. Called at
+  // the same round-epilogue funnels as EmitStatsTrace; env-gated inside.
+  void EmitClassWatch();
+
+  // Live-counter accessors for the gc module's stats surface.
+  // Abandoned newborns: prune kept their birth pins (running total).
+  uint64_t AbandonedNewbornCount() const { return abandonedNewborns_.load(std::memory_order_relaxed); }
+  // Pending data-child pin releases currently queued (see DeferDataChildRelease).
+  size_t PendingDataReleaseCount() {
+    std::lock_guard<std::mutex> lock(dataReleaseMutex_);
+    return pendingDataReleases_.size();
+  }
+
   // --- explicit collect result surface (see GcLastCollect) ---
   // Registration note (RequestExplicitCollect): resets the record; a request
   // born inside a GcGuard window is deferred by construction.
@@ -831,6 +910,20 @@ class GcCollector {
   // decrementing, mirroring liveCount_'s asymmetry). Read by the [GCSTATS]
   // sampler and the gc module's stats surface.
   std::array<std::atomic<uint64_t>, static_cast<size_t>(GcType_Count)> liveByType_{};
+  // Per-class counter storage (see RegisterClassCounterId): chunks are
+  // published through atomic pointer slots so the hot increment path is
+  // lock-free; chunk creation and the cap warning serialize on the mutex.
+  // Chunks are process-lifetime (never freed, like the rest of the collector).
+  std::atomic<ClassCounterChunk *> classCounterChunks_[kClassCounterMaxChunks] = {};
+  std::mutex classCounterChunkMutex_;
+  std::atomic<uint32_t> classIdAlloc_{0};
+  bool classCounterCapWarned_{false};
+  // AL_GC_WATCH state: names parsed once at the first emit, ids resolved
+  // against codes_ then (classes are defined before the first GC round in
+  // practice); mutated only from the barrier-collector thread (rounds are
+  // serialized).
+  std::vector<GcClassWatchEntry> classWatch_;
+  bool classWatchParsed_{false};
   // Explicit collect result surface (see GcLastCollect): written by the
   // request-registration path and the collection epilogue, read by the gc
   // module's stats surface. Guarded by its own mutex - the writers live on

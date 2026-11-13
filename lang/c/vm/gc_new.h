@@ -181,6 +181,12 @@ class GcStringPool {
     interned_.clear();
   }
 
+  // Distinct interned strings currently held (gc module stats surface).
+  size_t InternedCount() {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
+    return interned_.size();
+  }
+
  private:
   // Interning may be reached from any scheduler thread once GcNew
   // is multi-thread capable; serialize map access (returns stay stable enough

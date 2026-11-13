@@ -366,6 +366,9 @@ class VM {
   // eval-only InternDeep keep their dedicated Intern paths.
   GcString *MakeDataString(std::string &&s) { return stringPool_.StoreUnique(std::move(s)); }
 
+  // Distinct interned strings currently held (gc module stats surface).
+  size_t InternedStringCount() { return stringPool_.InternedCount(); }
+
   uint32_t InternName(const std::string &name) { return nameIntern_.Intern(name); }
   uint32_t InternName(const char *name) { return nameIntern_.Intern(name); }
   uint32_t FindNameId(const std::string &name) const { return nameIntern_.FindId(name); }
@@ -1475,6 +1478,11 @@ class VM {
   // caller reads the report from the collector after the round, via
   // gc.result()).
   void RequestDiagRound();
+
+  // Resolve a class name to its GC class-counter id (false when the name is
+  // not a defined class). Cold path: the AL_GC_WATCH emitter and the gc
+  // module's per-class liveCount.
+  bool ResolveClassCounterId(const std::string &className, uint32_t &outId);
 
   // Reap upvalues with refcount == 0. Called from GcCollector::Collect after
   // SweepPhase so the heapValue Slot's GcUnref runs on a still-marked (live)

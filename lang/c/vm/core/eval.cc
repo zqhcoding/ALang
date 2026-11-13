@@ -1003,6 +1003,19 @@ size_t VM::FindClassCodeIndex(const std::string &className) {
   }
   return 0;  // Return 0 if not found (invalid class name)
 }
+
+// Resolve a class name to its GC class-counter id (false when the name is not
+// a defined class). Cold path: the AL_GC_WATCH emitter (first round only) and
+// the gc module's per-class liveCount. FindClassCodeIndex's 0-on-not-found
+// convention is re-verified against the code entry.
+bool VM::ResolveClassCounterId(const std::string &className, uint32_t &outId) {
+  const size_t idx = FindClassCodeIndex(className);
+  if (idx >= codes_.size() || codes_[idx].type != CodeClass || codes_[idx].name != className) {
+    return false;
+  }
+  outId = codes_[idx].classCounterId_;
+  return true;
+}
 Slot VM::ApplyModuleInitializerOverride(const std::string &name, Slot slot) {
   if (E().frame_->moduleObject == nullptr) {
     return slot;
