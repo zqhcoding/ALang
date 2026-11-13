@@ -257,6 +257,7 @@ void GcCollector::CycleRoundTail(int64_t roundStart) {
     EmitStatsTrace();
   }
   EmitClassWatch();
+  EmitGrowthAlarm();
 }
 
 void GcCollector::CycleRound() {

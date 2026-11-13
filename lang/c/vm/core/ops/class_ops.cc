@@ -440,7 +440,7 @@ void VM::InstDefineClass(ssize_t offset) {
     classDefiningModule_.Insert(offset, E().frame_->moduleObject);
   }
   codes_[offset].definingModulePtr_ = reinterpret_cast<uintptr_t>(E().frame_->moduleObject);
-  codes_[offset].classCounterId_ = GcCollector::instance().RegisterClassCounterId();
+  codes_[offset].classCounterId_ = GcCollector::instance().RegisterClassCounterId(codes_[offset].name);
   LinkClassMethods(offset);
   CurrentStack().EmplaceBack(std::move(classSlot));
 }

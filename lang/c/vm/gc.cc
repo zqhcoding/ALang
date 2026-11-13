@@ -314,6 +314,7 @@ void GcCollector::Collect() {
     EmitStatsTrace();
   }
   EmitClassWatch();
+  EmitGrowthAlarm();
 #ifdef ALANG_GC_DEBUG
   DumpDiagnostics();
 #endif
@@ -357,6 +358,92 @@ void GcCollector::DrainOnlyRound() {
     EmitStatsTrace();
   }
   EmitClassWatch();
+  EmitGrowthAlarm();
+}
+
+// ========== AL_GC_GROWTH_ALARM steady-state growth detector =================
+
+void GcCollector::EmitGrowthAlarm() {
+  // Gate parse: the alarm is a diagnostic default-off feature (production
+  // stays silent); accepted spellings on|1|true, anything else stays off.
+  if (!growthAlarmParsed_) {
+    growthAlarmParsed_ = true;
+    const char *env = std::getenv("AL_GC_GROWTH_ALARM");
+    growthAlarmOn_ =
+      env != nullptr && (std::strcmp(env, "on") == 0 || std::strcmp(env, "1") == 0 || std::strcmp(env, "true") == 0);
+  }
+  if (!growthAlarmOn_) {
+    return;
+  }
+  // Snapshot the non-zero per-class counters for this round boundary.
+  std::unordered_map<uint32_t, uint64_t> cur;
+  for (size_t c = 0; c < kClassCounterMaxChunks; ++c) {
+    auto *chunk = classCounterChunks_[c].load(std::memory_order_acquire);
+    if (chunk == nullptr) {
+      continue;
+    }
+    for (size_t i = 0; i < kClassCounterChunkSize; ++i) {
+      const uint64_t n = chunk->v[i].load(std::memory_order_relaxed);
+      if (n != 0) {
+        cur.emplace(static_cast<uint32_t>(c * kClassCounterChunkSize + i + 1), n);
+      }
+    }
+  }
+  if (growthRing_.empty()) {
+    growthRing_.resize(kGrowthWindowRounds);
+  }
+  const size_t idx = growthRoundsSeen_ % kGrowthWindowRounds;
+  if (growthRoundsSeen_ >= kGrowthWindowRounds) {
+    const auto &oldest = growthRing_[idx];
+    for (const auto &entry : cur) {
+      const uint32_t id = entry.first;
+      const uint64_t curCnt = entry.second;
+      const auto oldIt = oldest.find(id);
+      const uint64_t oldCnt = oldIt == oldest.end() ? 0 : oldIt->second;
+      if (curCnt < oldCnt + kGrowthAlarmMinDelta) {
+        continue;
+      }
+      bool fired = false;
+      for (const uint32_t f : growthFired_) {
+        if (f == id) {
+          fired = true;
+          break;
+        }
+      }
+      if (fired) {
+        continue;
+      }
+      // Monotonic non-decreasing across the window for this class (a
+      // one-round spike then flat is not steady-state growth).
+      bool monotonic = true;
+      uint64_t prev = oldCnt;
+      for (size_t r = 1; r < kGrowthWindowRounds && monotonic; ++r) {
+        const auto &round = growthRing_[(idx + r) % kGrowthWindowRounds];
+        const auto it = round.find(id);
+        const uint64_t v = it == round.end() ? 0 : it->second;
+        if (v < prev) {
+          monotonic = false;
+        } else {
+          prev = v;
+        }
+      }
+      if (monotonic && curCnt >= prev) {
+        growthFired_.push_back(id);
+        std::string name;
+        const auto nit = classCounterNames_.find(id);
+        if (nit != classCounterNames_.end()) {
+          name = nit->second;
+        } else {
+          name = "<id-" + std::to_string(id) + ">";
+        }
+        std::fprintf(stderr, "[GCGROWTH] class=%s delta=+%llu/%zurounds live=%llu\n", name.c_str(),
+                     static_cast<unsigned long long>(curCnt - oldCnt), kGrowthWindowRounds,
+                     static_cast<unsigned long long>(curCnt));
+      }
+    }
+  }
+  growthRing_[idx] = std::move(cur);
+  ++growthRoundsSeen_;
 }
 
 // ========== AL_GC_WATCH per-round class deltas ==============================

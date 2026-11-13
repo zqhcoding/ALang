@@ -253,8 +253,9 @@ class GcCollector {
   };
 
   // Allocate the next dense class-counter id. 0 when the cap is hit (the
-  // class stays unclassified; a one-time warning names the limit).
-  uint32_t RegisterClassCounterId() {
+  // class stays unclassified; a one-time warning names the limit). The class
+  // name rides along for the growth alarm's report.
+  uint32_t RegisterClassCounterId(const std::string &className) {
     const uint32_t id = classIdAlloc_.fetch_add(1, std::memory_order_relaxed) + 1;
     if (id > kClassCounterMaxChunks * kClassCounterChunkSize) {
       WarnClassCounterCap();
@@ -266,6 +267,7 @@ class GcCollector {
       if (classCounterChunks_[chunkIdx].load(std::memory_order_relaxed) == nullptr) {
         classCounterChunks_[chunkIdx].store(new ClassCounterChunk(), std::memory_order_release);
       }
+      classCounterNames_[id] = className;
     }
     return id;
   }
@@ -306,6 +308,20 @@ class GcCollector {
   // Per-round per-class delta print for the AL_GC_WATCH class list. Called at
   // the same round-epilogue funnels as EmitStatsTrace; env-gated inside.
   void EmitClassWatch();
+
+  // --- steady-state growth alarm (AL_GC_GROWTH_ALARM=on, default off) ---
+  //
+  // Sliding window over the per-class counters at round boundaries: when a
+  // class's live count grew monotonically (non-decreasing across every
+  // consecutive round in the window) by at least kGrowthAlarmMinDelta over
+  // kGrowthWindowRounds rounds, emit a one-shot [GCGROWTH] line. The fired
+  // set keeps each class silent after its first warning (ring + one-shot
+  // discipline; the alarm is a leak detector, not a progress bar).
+  static constexpr size_t kGrowthWindowRounds = 10;
+  static constexpr uint64_t kGrowthAlarmMinDelta = 100;
+  // Round-boundary window maintenance + one-shot emission. Called at the
+  // same funnels as EmitClassWatch; a no-op unless the env gate is on.
+  void EmitGrowthAlarm();
 
   // Live-counter accessors for the gc module's stats surface.
   // Abandoned newborns: prune kept their birth pins (running total).
@@ -918,6 +934,17 @@ class GcCollector {
   std::mutex classCounterChunkMutex_;
   std::atomic<uint32_t> classIdAlloc_{0};
   bool classCounterCapWarned_{false};
+  // class id -> class name (for the growth alarm's report); written once per
+  // class under classCounterChunkMutex_, read from the barrier collector.
+  std::unordered_map<uint32_t, std::string> classCounterNames_;
+  // Growth-alarm state (see EmitGrowthAlarm): the ring holds the per-class
+  // snapshots of the last kGrowthWindowRounds rounds (non-zero classes only);
+  // everything here is touched only from the barrier collector thread.
+  std::vector<std::unordered_map<uint32_t, uint64_t>> growthRing_;
+  size_t growthRoundsSeen_{0};
+  std::vector<uint32_t> growthFired_;
+  bool growthAlarmOn_{false};
+  bool growthAlarmParsed_{false};
   // AL_GC_WATCH state: names parsed once at the first emit, ids resolved
   // against codes_ then (classes are defined before the first GC round in
   // practice); mutated only from the barrier-collector thread (rounds are
