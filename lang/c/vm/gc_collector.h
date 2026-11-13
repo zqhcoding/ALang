@@ -341,6 +341,20 @@ class GcCollector {
   void CaptureLeakCanaryNativeHeld();  // ~VM, before the registry clears
   void ArmLeakCanary();                // VM::Run normal completion
   void RunLeakCanaryCensus();          // ReleaseAll, gated on armed
+  // Embedder switches (VM::SetGcLeakCanary / SetGcLeakCanaryReportPath):
+  // enable the census without the env var and override the report file
+  // path (empty = the crash dump dir default). Serialized so an embedder
+  // thread can flip them while the teardown census reads.
+  void EnableLeakCanary(bool on) {
+    std::lock_guard<std::mutex> lock(leakCanaryCfgMutex_);
+    leakCanaryEmbed_ = on;
+  }
+  void SetLeakCanaryReportPath(const std::string &path) {
+    std::lock_guard<std::mutex> lock(leakCanaryCfgMutex_);
+    leakCanaryReportPath_ = path;
+  }
+  // Effective gate: env default OR the embedder switch.
+  bool LeakCanaryWanted();
   // Canary holder probes: C++ registry membership for the dangling-root
   // report (see gc_canary.cc NameDanglingHolders).
   bool CandidateRegistryContains(GcHeader *h) {
@@ -991,6 +1005,9 @@ class GcCollector {
   // pointers past the registry clear is safe.
   std::atomic<bool> leakCanaryArmed_{false};
   std::vector<std::pair<GcHeader *, const char *>> leakCanaryNativeHeld_;
+  mutable std::mutex leakCanaryCfgMutex_;
+  bool leakCanaryEmbed_{false};
+  std::string leakCanaryReportPath_;
   // AL_GC_WATCH state: names parsed once at the first emit, ids resolved
   // against codes_ then (classes are defined before the first GC round in
   // practice); mutated only from the barrier-collector thread (rounds are

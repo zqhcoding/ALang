@@ -1299,6 +1299,13 @@ class VM {
   void SetScriptOpts(const std::vector<std::string> &opts) { scriptOpts_ = opts; }
   void SetScriptFilename(const std::string &fn) { scriptFilename_ = fn; }
   void SetJitEnabled(bool enabled) { jitEnabled_ = enabled; }
+
+  // Exit leak canary embedder switches (see gc_canary.cc): enable the
+  // teardown census without the AL_GC_LEAKCANARY env var and override the
+  // report path (a full file path; empty = the crash dump dir default).
+  // Call before Run().
+  void SetGcLeakCanary(bool on) { GcCollector::instance().EnableLeakCanary(on); }
+  void SetGcLeakCanaryReportPath(const std::string &path) { GcCollector::instance().SetLeakCanaryReportPath(path); }
   bool IsJitEnabled() const { return jitEnabled_; }
   void SetJitDump(bool enabled) { jitDump_ = enabled; }
   bool IsJitDump() const { return jitDump_; }

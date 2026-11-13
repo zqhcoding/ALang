@@ -60,7 +60,7 @@ namespace vm {
 
 namespace {
 
-// Env gate (parsed once; embedder switch rides on top in a later commit).
+// Env gate (parsed once; the embedder switch rides on top).
 bool LeakCanaryEnvOn() {
   static const bool on = [] {
     const char *e = std::getenv("AL_GC_LEAKCANARY");
@@ -239,18 +239,29 @@ void NameDanglingHolders(GcCollector &gc, VM *vm, GcHeader *target,
 // per-object native attribution).
 void GcCollector::CaptureLeakCanaryNativeHeld() {
   leakCanaryNativeHeld_.clear();
-  if (!LeakCanaryEnvOn()) {
+  if (!LeakCanaryWanted()) {
     return;
   }
   SnapshotNativeHeldSites(leakCanaryNativeHeld_);
 }
 
+// Effective gate: the env default OR the embedder switch (VM::SetGcLeakCanary).
+bool GcCollector::LeakCanaryWanted() {
+  std::lock_guard<std::mutex> lock(leakCanaryCfgMutex_);
+  return leakCanaryEmbed_ || LeakCanaryEnvOn();
+}
+
 // VM::Run normal completion: arm the canary so the teardown census runs.
-void GcCollector::ArmLeakCanary() { leakCanaryArmed_.store(LeakCanaryEnvOn(), std::memory_order_relaxed); }
+void GcCollector::ArmLeakCanary() { leakCanaryArmed_.store(LeakCanaryWanted(), std::memory_order_relaxed); }
 
 void GcCollector::RunLeakCanaryCensus() {
-  if (!LeakCanaryEnvOn() || !leakCanaryArmed_.load(std::memory_order_relaxed)) {
+  if (!LeakCanaryWanted() || !leakCanaryArmed_.load(std::memory_order_relaxed)) {
     return;
+  }
+  std::string reportOverride;
+  {
+    std::lock_guard<std::mutex> lock(leakCanaryCfgMutex_);
+    reportOverride = leakCanaryReportPath_;
   }
   // ---- pass 0: classify every registered object ----
   std::unordered_set<GcHeader *> extRoots;
@@ -452,10 +463,14 @@ void GcCollector::RunLeakCanaryCensus() {
   }
 
   // ---- report ----
-  char dir[512];
-  ResolveDumpDir(dir, sizeof(dir));
   char path[600];
-  std::snprintf(path, sizeof(path), "%s/alang_gc_leakcanary.log", dir);
+  if (!reportOverride.empty()) {
+    std::snprintf(path, sizeof(path), "%s", reportOverride.c_str());
+  } else {
+    char dir[512];
+    ResolveDumpDir(dir, sizeof(dir));
+    std::snprintf(path, sizeof(path), "%s/alang_gc_leakcanary.log", dir);
+  }
   FILE *f = std::fopen(path, "a");
   if (f == nullptr) {
     std::fprintf(stderr, "[GCLEAKCANARY] cannot open report file: %s\n", path);
