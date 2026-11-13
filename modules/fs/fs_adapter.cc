@@ -2041,6 +2041,7 @@ static void ThrowMkdirErrno(LangModuleApi *api, const std::string &origPath, int
   ThrowFsErrnoError(api, "OSError", "mkDir: failed to create directory", origPath, err);
 }
 
+#ifndef _WIN32
 // POSIX recursive mkdir with a caller mode: walk up to the deepest existing
 // ancestor (collecting missing levels), then create every missing level
 // shallowest-first, all with the same mode (every directory the call creates
@@ -2091,6 +2092,7 @@ static void MkdirAllPosix(LangModuleApi *api, const std::string &resolvedPath, c
     }
   }
 }
+#endif  // !_WIN32
 
 LangSlot FsMkdir(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
