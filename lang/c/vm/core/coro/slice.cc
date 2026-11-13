@@ -877,6 +877,22 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
                 TrThrow(TypeError(std::string("'") + GetSlotTypeStr(lhs) + "' and '" + GetSlotTypeStr(rhs) +
                                     "' cannot be added; use str(x) for explicit conversion",
                                   GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen()));
+              } else if (lhs.IsBytes() && rhs.IsBytes()) {
+                // Bytes + bytes concat (SPEC sec.10.8.2) - same slab-routed
+                // buffer as the stack InstBinaryAdd bytes path. No GcGuard:
+                // operands are rooted local slots and the result is published
+                // to the target slot right after GcNew.
+                GcBytes *lb = lhs.GetBytes();
+                GcBytes *rb = rhs.GetBytes();
+                GcStrData result;
+                result.reserve((lb != nullptr ? lb->ByteLen() : 0) + (rb != nullptr ? rb->ByteLen() : 0));
+                if (lb != nullptr) {
+                  result.append(lb->data.data(), lb->ByteLen());
+                }
+                if (rb != nullptr) {
+                  result.append(rb->data.data(), rb->ByteLen());
+                }
+                lhs = Slot::Bytes(GcNew<GcBytes>(std::move(result)));
               } else if (lhs.IsObject() && lhs.GetPtr() != nullptr &&
                          static_cast<Object *>(lhs.GetPtr())->listData != nullptr) {
                 CurrentStack().EmplaceBack(std::move(lhs));

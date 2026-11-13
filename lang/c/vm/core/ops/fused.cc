@@ -932,6 +932,10 @@ void VM::InstIncLocal(ssize_t offset) {
       rhs = Slot::Bool(cons.value.bool_);
     } else if (cons.type == ConstType_list) {
       rhs = Slot::MakeObject(static_cast<Object *>(cons.value.addr));
+    } else if (cons.type == ConstType_bytes) {
+      // List += bytes element: the stack InstBinaryAdd list branch accepts
+      // any element type, so the fused append must too (matrix alignment).
+      rhs = ConvertConstType(cons);
     } else {
       throw RuntimeError("unsupported constant type for list append.", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
@@ -976,9 +980,23 @@ void VM::InstIncLocal(ssize_t offset) {
       result += cons.value.str;
     }
     lhs = Slot::String(stringPool_.StoreUnique(std::move(result)));
+  } else if (lhs.Type() == SlotBytes && cons.type == ConstType_bytes) {
+    // Bytes += bytes literal (SPEC sec.10.8.2) - same slab-routed concat as
+    // the stack InstBinaryAddConst bytes path; the function-level GcGuard
+    // covers the allocation window.
+    GcBytes *lb = lhs.GetBytes();
+    const char *raw = cons.value.str != nullptr ? cons.value.str : "";
+    const size_t rbLen = cons.strLen > 0 ? cons.strLen : std::strlen(raw);
+    GcStrData result;
+    result.reserve((lb != nullptr ? lb->ByteLen() : 0) + rbLen);
+    if (lb != nullptr) {
+      result.append(lb->data.data(), lb->ByteLen());
+    }
+    result.append(raw, rbLen);
+    lhs = Slot::Bytes(GcNew<GcBytes>(std::move(result)));
   } else {
-    throw TypeError("IncLocal only supports int, float or string, but got {" + std::string(GetSlotTypeStr(lhs)) + ", " +
-                      std::string(ToStr(static_cast<LtId>(cons.type))) + "}.",
+    throw TypeError("IncLocal only supports int, float, string or bytes, but got {" + std::string(GetSlotTypeStr(lhs)) +
+                      ", " + std::string(ToStr(static_cast<LtId>(cons.type))) + "}.",
                     GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
   SyncMutatedModuleLocal(localIndex, lhs);
@@ -1073,15 +1091,33 @@ void __attribute__((always_inline)) VM::InstArithAddLocal(ssize_t offset) {
       (SlotStrHasInvalidBytes(lhs) || SlotStrHasInvalidBytes(rhs))
         ? stringPool_.StoreUnique(std::move(result))
         : stringPool_.StoreUniqueTrusted(std::move(result), GetSlotCodepointCount(lhs) + GetSlotCodepointCount(rhs)));
-  } else if (lhs.Type() == SlotString || rhs.Type() == SlotString) {
-    // Mixed-type += (string += int/float/bytes form): the appended form is
-    // not provably valid UTF-8 (bytes payloads are raw), so the result
-    // keeps the validating constructor.
+  } else if (lhs.Type() == SlotBytes && rhs.Type() == SlotBytes) {
+    // Bytes + bytes concat (SPEC sec.10.8.2: b1 + b2 is legal bytes
+    // concatenation). Same slab-routed buffer as the stack InstBinaryAdd
+    // bytes path. No GcGuard: operands are rooted local slots (the string
+    // branches above rely on the same) and the result is published to the
+    // target slot right after GcNew - the newborn net covers the
+    // allocation-to-publication window.
+    GcBytes *lb = lhs.GetBytes();
+    GcBytes *rb = rhs.GetBytes();
     GcStrData result;
-    result.reserve(GetSlotStrLen(lhs) + GetSlotStrLen(rhs));
-    AppendSlotStr(lhs, result);
-    AppendSlotStr(rhs, result);
-    lhs = Slot::String(stringPool_.StoreUnique(std::move(result)));
+    result.reserve((lb != nullptr ? lb->ByteLen() : 0) + (rb != nullptr ? rb->ByteLen() : 0));
+    if (lb != nullptr) {
+      result.append(lb->data.data(), lb->ByteLen());
+    }
+    if (rb != nullptr) {
+      result.append(rb->data.data(), rb->ByteLen());
+    }
+    lhs = Slot::Bytes(GcNew<GcBytes>(std::move(result)));
+  } else if (lhs.Type() == SlotString || rhs.Type() == SlotString) {
+    // Mixed str+non-str addition is a TypeError (SPEC sec.4.2: no implicit
+    // concatenation; sec.4.6.1: += is plain sugar for the binary form).
+    // This fused path must agree with the stack InstBinaryAdd and the slice
+    // hot path, which reject the same shape (the sec.10.8.2 matrix: bytes
+    // never concat into str).
+    throw TypeError(std::string("'") + GetSlotTypeStr(lhs) + "' and '" + GetSlotTypeStr(rhs) +
+                      "' cannot be added; use str(x) for explicit conversion",
+                    GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   } else if (lhs.Type() == SlotObject && lhs.GetPtr() != nullptr &&
              static_cast<Object *>(lhs.GetPtr())->listData != nullptr) {
     // List + element/list: fall back to stack-based approach
