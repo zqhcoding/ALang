@@ -323,6 +323,45 @@ class GcCollector {
   // same funnels as EmitClassWatch; a no-op unless the env gate is on.
   void EmitGrowthAlarm();
 
+  // --- exit leak canary (see gc_canary.cc) ---
+  //
+  // Teardown census over the residual heap on the normal-completion path:
+  // enabled by AL_GC_LEAKCANARY=1, armed when VM::Run completes normally,
+  // and run by ReleaseAll between the deferred drains and the registry
+  // invalidation. Panic/error exits (EmergencyReleaseAll) never arm it.
+  // The report lands in the crash dump dir (alang_gc_leakcanary.log); the
+  // format is frozen (version field in the header) - the CI fingerprint
+  // gate diffs it.
+  //
+  // ~VM must capture the native-held registry BEFORE clearing it (the
+  // clears precede ReleaseAll); the census classifies the remaining heap
+  // into cycle islands / dangling-rooted components (rc > internal edges -
+  // the non-enumerable C++ holder signal) / by-design retained sets
+  // (interned, module namespaces, everything reachable from either).
+  void CaptureLeakCanaryNativeHeld();  // ~VM, before the registry clears
+  void ArmLeakCanary();                // VM::Run normal completion
+  void RunLeakCanaryCensus();          // ReleaseAll, gated on armed
+  // Canary holder probes: C++ registry membership for the dangling-root
+  // report (see gc_canary.cc NameDanglingHolders).
+  bool CandidateRegistryContains(GcHeader *h) {
+    std::lock_guard<std::mutex> lock(candidateMutex_);
+    for (const auto &e : candidateDeque_) {
+      if (e.h == h) {
+        return true;
+      }
+    }
+    return false;
+  }
+  bool NewbornRegistryContains(GcHeader *h) {
+    std::lock_guard<std::mutex> lock(newbornMutex_);
+    for (const auto &e : newbornPendingList_) {
+      if (e.h == h) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   // Live-counter accessors for the gc module's stats surface.
   // Abandoned newborns: prune kept their birth pins (running total).
   uint64_t AbandonedNewbornCount() const { return abandonedNewborns_.load(std::memory_order_relaxed); }
@@ -945,6 +984,13 @@ class GcCollector {
   std::vector<uint32_t> growthFired_;
   bool growthAlarmOn_{false};
   bool growthAlarmParsed_{false};
+  // Exit leak canary state (see gc_canary.cc): armed at VM::Run's normal
+  // return; the native-held snapshot is taken in ~VM before the registry
+  // clears and consumed by the census inside ReleaseAll. Site tags are
+  // static literals (module_api.cc's insertion paths), so holding the
+  // pointers past the registry clear is safe.
+  std::atomic<bool> leakCanaryArmed_{false};
+  std::vector<std::pair<GcHeader *, const char *>> leakCanaryNativeHeld_;
   // AL_GC_WATCH state: names parsed once at the first emit, ids resolved
   // against codes_ then (classes are defined before the first GC round in
   // practice); mutated only from the barrier-collector thread (rounds are

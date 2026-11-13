@@ -623,6 +623,10 @@ VM::~VM() {
   traceHook_ = Slot();  // May hold a CallableExt; clear before final sweep
   stringPool_.Clear();
   CleanupCoroNativeContexts();
+  // Leak canary: capture the native-held registry BEFORE the clears below -
+  // this is the last window with per-object C++ attribution (the census in
+  // ReleaseAll runs after the clears).
+  GcCollector::instance().CaptureLeakCanaryNativeHeld();
   ClearCallResultRetainers();  // Clear thread-local retainer set before ReleaseAll
   ClearNativeHeldRefs();       // Drop native-holder sweep visibility before ReleaseAll
   // Free pool-thread execs (EnsureExecBound): EmergencyReleaseAll (the

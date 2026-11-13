@@ -4220,6 +4220,9 @@ Result VM::Run(const std::vector<Argument> &args) {
   // only ever showed the entry module, useless for mapping a dead-object
   // dump's (code, pc) stamps to source functions.
   DumpBytecode();
+  // Normal completion reached: arm the exit leak canary (env-gated inside;
+  // panic/error/SystemExit paths exit() before this line and never arm).
+  GcCollector::instance().ArmLeakCanary();
   if (runResult.Type() != SlotVoid) {
     return runResult;
   }

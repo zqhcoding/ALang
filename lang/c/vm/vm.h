@@ -2569,6 +2569,9 @@ void FreeLangSlotFunction(LangSlot &slot);
 void SnapshotCallResultRetainers(std::vector<Object *> &out);
 void ClearCallResultRetainers();
 void SnapshotNativeHeldRefs(std::vector<GcHeader *> &out);
+// Leak-canary capture (see gc_canary.cc): (header, site) pairs, stamped
+// entries only - taken in ~VM before the registry clears.
+void SnapshotNativeHeldSites(std::vector<std::pair<GcHeader *, const char *>> &out);
 // Weak-registry probe support (AL_RAWHOLDER_PROBE): registry membership check
 // for VM::ScanWeakRegistriesForPtr.
 bool GcNativeHeldRegistryContains(GcHeader *h);

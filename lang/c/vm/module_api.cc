@@ -1421,6 +1421,23 @@ void ClearNativeHeldRefs() {
   gNativeHeldRefs.clear();
 }
 
+// Leak-canary capture (see gc_canary.cc): (header, site) pairs with the same
+// registered-stamp guard as SnapshotNativeHeldRefs - a stale entry must not
+// reach the census walk. Site tags are static literals.
+void SnapshotNativeHeldSites(std::vector<std::pair<GcHeader *, const char *>> &out) {
+  out.clear();
+  std::lock_guard<std::mutex> lock(gNativeHeldMutex);
+  out.reserve(gNativeHeldRefs.size());
+  for (const auto &entry : gNativeHeldRefs) {
+    uint64_t stampQword = 0;
+    const bool readable = lang::vm::SafeReadQword(reinterpret_cast<uintptr_t>(entry.first) + 8, &stampQword);
+    if (!readable || ((stampQword >> 8) & 0xff) != kRegisteredStamp) {
+      continue;
+    }
+    out.emplace_back(entry.first, entry.second.site);
+  }
+}
+
 // ========== ApiThrowError ==========
 
 static void ApiThrowError(LangModuleApi *api, const char *msg) {

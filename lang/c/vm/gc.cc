@@ -542,6 +542,12 @@ void GcCollector::ReleaseAll() {
   // cannot cascade and the batch free proceeds uniformly.
   slab_.DrainDeferredFrees();
   DrainPendingDataReleases();
+  // Exit leak canary (AL_GC_LEAKCANARY=1): the residual registered heap at
+  // this point is the precise leak set on the normal-completion path - the
+  // candidate/deferred drains above are done and the registry invalidation
+  // below discards the bookkeeping. Gated on the armed flag (set only by
+  // VM::Run's normal completion).
+  RunLeakCanaryCensus();
   // Invalidate the newborn/candidate registries: every object is about to be
   // freed, so pending entries (and any thread-local batches spliced later)
   // must be discarded by the epoch bump rather than dereferenced.
