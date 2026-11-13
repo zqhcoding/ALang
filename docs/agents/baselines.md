@@ -584,6 +584,21 @@ arming), accepted as the fair-share foundation cost.
 
 ## Test Baseline
 
+**Date:** 2026-11-13 | **Binary:** output/bin/al (macOS, Apple M4, Release)
+**Commit:** 84b11b2c (feat(vm): diagnostic rounds on the gc module) - the
+full-suite gate closing the gc module series (per-type counters, explicit
+collect round kinds + convergence + lastCollect, seed trial deletion,
+root-marked cycle collect, the builtin gc module, the cadence arrival hook,
+the diagnostic rounds). Main round 1311/1311 GREEN (includes the four new
+gc-module guards and the fixed http_serve UT); stress 278/278, GC stress
+64/64, GC cycle-collector 64/64. Single-Worker 1282/1283 and
+Forced-Parallel 1281/1282: the single red is codec/test_codec_encode_nul -
+the by-design RED repro for issue_283 (codec encode NUL truncation) from
+the parallel red-team commit 64210f2c, which landed mid-gate; it is the
+only red in every round and is unrelated to the gc series. mem_suite 108s
+PASS inside the main round.
+
+
 **Date:** 2026-11-12 | **Binary:** output/bin/al (macOS, Apple M4, Release)
 **Commit:** 39a9316c (feat(gc): per-type live counters) — the zero-behavior
 gate for the GC seam refactor series (layered-header split d2f42a53, hook
