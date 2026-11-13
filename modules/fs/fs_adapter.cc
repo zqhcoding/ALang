@@ -911,7 +911,7 @@ LangSlot FsFileWriteBytes(LangModuleApi *api, LangSlot *args, int argc) {
     dataLen = ((LangBytesBuffer *)args[0].value.ptrVal)->len;
   } else if (args[0].type == LANG_SLOT_STRING) {
     data = args[0].value.strVal;
-    dataLen = strlen(args[0].value.strVal);
+    dataLen = LangSlotStrLen(&args[0]);
   } else {
     api->ThrowTypedError(api, "TypeError", "file.writeBytes: data must be bytes or str");
     return api->MakeInt(0);
@@ -948,7 +948,7 @@ LangSlot FsFileWrite(LangModuleApi *api, LangSlot *args, int argc) {
   size_t dataLen = 0;
   if (args[0].type == LANG_SLOT_STRING) {
     data = args[0].value.strVal;
-    dataLen = strlen(args[0].value.strVal);
+    dataLen = LangSlotStrLen(&args[0]);
   } else if (args[0].type == LANG_SLOT_BYTES) {
     if (!binary) {
       // SPEC: text mode write accepts str only; bytes require writeBytes
@@ -1522,7 +1522,7 @@ LangSlot FsWriteFile(LangModuleApi *api, LangSlot *args, int argc) {
   size_t dataLen = 0;
   if (args[1].type == LANG_SLOT_STRING) {
     data = args[1].value.strVal;
-    dataLen = strlen(args[1].value.strVal);
+    dataLen = LangSlotStrLen(&args[1]);
   } else if (args[1].type == LANG_SLOT_BYTES) {
     data = ((LangBytesBuffer *)args[1].value.ptrVal)->data;
     dataLen = ((LangBytesBuffer *)args[1].value.ptrVal)->len;
@@ -2497,7 +2497,7 @@ LangSlot FsAppendFile(LangModuleApi *api, LangSlot *args, int argc) {
   size_t dataLen = 0;
   if (args[1].type == LANG_SLOT_STRING) {
     data = args[1].value.strVal;
-    dataLen = strlen(args[1].value.strVal);
+    dataLen = LangSlotStrLen(&args[1]);
   } else if (args[1].type == LANG_SLOT_BYTES) {
     data = ((LangBytesBuffer *)args[1].value.ptrVal)->data;
     dataLen = ((LangBytesBuffer *)args[1].value.ptrVal)->len;

@@ -7989,7 +7989,7 @@ import socket
 | `socket.tcpListen(host, port[, manual])` | `(str, int[, bool]) -> obj` | sync | creates a TCP listening socket (non-blocking, registered with the event loop), returning the listener handle object; `manual=true` disables the built-in echo, connections wait for `tcpAccept` |
 | `socket.tcpAccept(listener[, timeout])` | `(obj[, num]) -> obj` | dual-mode | accepts one connection from a `manual=true` listener handle (optional timeout), returning a connection object (isomorphic to `tcpConnect`'s); connections that arrived earlier are returned immediately from the pending queue |
 | `socket.tcpConnect(host, port[, timeout])` | `(str, int[, num]) -> obj` | dual-mode | establishes a TCP connection (optional timeout), returning a connection object for subsequent I/O |
-| `socket.tcpSend(conn, data)` | `(obj, str|bytes) -> int` | sync | sends data over the connection, returning the bytes actually sent (partial sends/full buffers return the real value or 0, no throw); bytes payloads send by length (NUL bytes included) |
+| `socket.tcpSend(conn, data)` | `(obj, str|bytes) -> int` | sync | sends data over the connection, returning the bytes actually sent (partial sends/full buffers return the real value or 0, no throw); str and bytes payloads both send by length (NUL bytes included) |
 | `socket.tcpRecv(conn[, timeout])` | `(obj[, num]) -> str` | dual-mode | receives from the connection (a partial read of at most 4096 bytes); a peer close returns `""` |
 | `socket.tcpRecvBytes(conn[, maxBytes][, timeout])` | `(obj[, int][, num]) -> bytes` | dual-mode | byte-faithful receive (partial read, at most maxBytes per call, default 4096, cap 1MB); the peer closing returns empty bytes |
 | `socket.tcpClose(conn)` | `(obj) -> void` | sync | closes the connection and frees resources; re-closing a closed connection is an idempotent no-op |
@@ -15032,7 +15032,7 @@ Key behaviors:
 - **NaN-boxing**: the Slot is only 8 bytes, encoding non-float types in the IEEE 754 NaN mantissa region — cache-friendly with cheap value passing
 - **The dual Int47-inline + heap-box representation**: the common range (list indices, counters, ordinary math) stays inline with zero heap allocation; beyond it boxes automatically into a full int64 with no precision loss (never converting to float)
 - **GC reference counting**: the Slot's copy constructor/destructor automatically call `GcRef`/`GcUnref` to manage GC objects' reference counts (int64 heap boxes included)
-- **The public API**: the external C API uses the 16-byte `LangSlot` (an explicit tag + union), converted both ways with the internal 8-byte `Slot` via `ConvertVmSlotToLangSlot`/`ConvertLangSlotToVmSlot`
+- **The public API**: the external C API uses the `LangSlot` with a `strLen` byte-length tail field (an explicit tag + union; string slots carry embedded NULs by length), converted both ways with the internal 8-byte `Slot` via `ConvertVmSlotToLangSlot`/`ConvertLangSlotToVmSlot`
 
 **The SlotType enum** (`vm.h`):
 
@@ -15771,15 +15771,27 @@ typedef struct {
     void *ptrVal;          // LANG_SLOT_PTR / LANG_SLOT_FUNCTION
     void *objVal;          // LANG_SLOT_OBJECT (a GC-managed object)
   } value;
+  size_t strLen;           // string payload byte length (see below)
 } LangSlot;
 ```
+
+The `strLen` tail field carries the string payload's true byte length (strings
+may carry embedded NULs per §10.1, which a C-string pointer cannot express).
+The VM writes it when staging native-call arguments (`ConvertVmSlotToLangSlot`)
+and in `MakeString` (whose input is C-string bounded, so `strLen = strlen` there).
+A non-NULL `strVal` with `strLen == 0` means NUL-terminated text — consumers fall
+back to `strlen` (the same convention as the compiler's `Constant::strLen`). Read
+argument lengths through `LangSlotStrLen(&args[i])`, which applies these rules.
+Note: `strLen` is authoritative only on **VM-staged argument slots**; slots a
+module hand-builds (error extension attributes, `CallFunction` arguments) cannot
+set it, and the VM consumes such slots with `strlen` semantics.
 
 The available type constants:
 - `LANG_SLOT_INVALID` — uninitialized
 - `LANG_SLOT_BOOL` — a boolean (`value.boolVal`)
 - `LANG_SLOT_INT` — an integer (`value.intVal`)
 - `LANG_SLOT_FLOAT` — a float (`value.floatVal`)
-- `LANG_SLOT_STRING` — a string (`value.strVal`, a strdup'd `char*`; the VM frees it when consuming the return value — modules must not, see §20.6)
+- `LANG_SLOT_STRING` — a string (`value.strVal`, a length-preserving copy staged by the VM; the VM frees it when consuming the return value — modules must not, see §20.6. Byte length lives in the `strLen` tail field / `LangSlotStrLen`; embedded NULs are preserved)
 - `LANG_SLOT_PTR` — an opaque pointer (`value.ptrVal`, outside the GC)
 - `LANG_SLOT_OBJECT` — a GC-managed object (`value.objVal`, an `Object*`)
 - `LANG_SLOT_VOID` — no value
@@ -15941,12 +15953,15 @@ static LangSlot MakeIdSet(LangModuleApi *api, LangSlot *args, int argc) {
 
 ### 20.6 String Ownership Rules
 
-`LANG_SLOT_STRING` strings pass in as `strdup` copies. The ownership rules:
+`LANG_SLOT_STRING` strings pass in as length-preserving copies (argument slots
+keep embedded NULs and record the true byte length in the `strLen` tail field;
+the buffer stays NUL-terminated, so strlen-based consumers are unchanged). The
+ownership rules:
 
-1. **`api->MakeString(str)`**: internally `strdup`s the passed `str`; the returned LangSlot owns that copy. The VM frees the strdup copy when converting the result
-2. **Strings in arguments**: `args[i].value.strVal` is a copy the VM created via `strdup`; the module may read it safely
+1. **`api->MakeString(str)`**: internally strdups the passed `str` (the input is C-string bounded, so `strLen = strlen`); the returned LangSlot owns that copy. The VM frees the copy when converting the result
+2. **Strings in arguments**: `args[i].value.strVal` is a length-preserving copy the VM created (embedded NULs preserved); the module may read it safely. Get the byte length via `LangSlotStrLen(&args[i])` and stage payloads as a `(ptr, len)` pair (e.g. `std::string(ptr, len)`)
 3. **Modules must not free argument strings directly**: argument cleanup is `CleanupLangSlotArgs`'s job
-4. **Returning an argument string**: must go through `api->MakeString(args[i].value.strVal)` to create a new `strdup` copy — never return `args[i]` directly
+4. **Returning an argument string**: must go through `api->MakeString(args[i].value.strVal)` to create a new copy — never return `args[i]` directly. Note `MakeString`'s input is C-string bounded — text with embedded NULs cannot come back through it (the decode-side platform limitation, the SPEC 16.17 platform note)
 
 **Call-scope ownership tracking**: on entering each native call the VM empties and archives the thread-local "slot holding set" (`PushLangSlotScope`); buffers created by `MakeString`/`MakeBytes` register into it automatically. At call end `CleanupUnconsumedArgs` frees buffers in the holding set that were **not consumed** — giving MakeString buffers three consumption paths:
 

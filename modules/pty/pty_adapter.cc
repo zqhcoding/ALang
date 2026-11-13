@@ -339,7 +339,7 @@ LangSlot PtyWrite(LangModuleApi *api, LangSlot *args, int argc) {
   size_t len = 0;
   if (args[0].type == LANG_SLOT_STRING) {
     data = args[0].value.strVal;
-    len = strlen(data);
+    len = LangSlotStrLen(&args[0]);
   } else {
     data = ((LangBytesBuffer *)args[0].value.ptrVal)->data;
     len = ((LangBytesBuffer *)args[0].value.ptrVal)->len;

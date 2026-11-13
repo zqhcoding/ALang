@@ -809,8 +809,9 @@ LangSlot SocketTcpSend(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeVoid();
   }
 
-  // str sends follow C-string length; bytes sends are length-aware (raw
-  // payloads with NUL bytes survive the round trip).
+  // Both payload kinds stage length-aware: str args carry their byte length
+  // in the slot's strLen tail field (embedded NULs preserved, same as bytes),
+  // so binary payloads survive over either type.
   const char *data = nullptr;
   int len = 0;
   if (args[1].type == LANG_SLOT_BYTES) {
@@ -819,7 +820,7 @@ LangSlot SocketTcpSend(LangModuleApi *api, LangSlot *args, int argc) {
     len = (int)buf->len;
   } else {
     data = args[1].value.strVal;
-    len = (int)strlen(data);
+    len = (int)LangSlotStrLen(&args[1]);
   }
   if (len == 0) {
     return api->MakeInt(0);

@@ -362,7 +362,7 @@ LangSlot PtyWrite(LangModuleApi *api, LangSlot *args, int argc) {
   }
 
   const char *data = args[0].value.strVal;
-  size_t len = strlen(data);
+  size_t len = LangSlotStrLen(&args[0]);
   if (len == 0) {
     return api->MakeVoid();
   }

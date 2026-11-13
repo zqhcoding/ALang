@@ -377,7 +377,7 @@ LangSlot CodecDecode(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeVoid();
   }
   const auto *buf = static_cast<const LangBytesBuffer *>(args[0].value.ptrVal);
-  std::string name = args[1].value.strVal;
+  std::string name(args[1].value.strVal, LangSlotStrLen(&args[1]));
   if (!KnownName(name)) {
     api->ThrowTypedError(api, "ValueError", ("codec: unknown encoding '" + name + "'").c_str());
     return api->MakeVoid();
@@ -407,12 +407,15 @@ LangSlot CodecEncode(LangModuleApi *api, LangSlot *args, int argc) {
     api->ThrowTypedError(api, "TypeError", "codec.encode requires (str, str)");
     return api->MakeVoid();
   }
-  std::string name = args[1].value.strVal;
+  std::string name(args[1].value.strVal, LangSlotStrLen(&args[1]));
   if (!KnownName(name)) {
     api->ThrowTypedError(api, "ValueError", ("codec: unknown encoding '" + name + "'").c_str());
     return api->MakeVoid();
   }
-  std::string utf8 = args[0].value.strVal;
+  // Stage the payload through the VM-recorded byte length (LangSlotStrLen):
+  // ALang strings carry embedded NULs (SPEC sec.10.1) and a C-string staging
+  // would silently truncate every encode path at the first NUL byte.
+  std::string utf8(args[0].value.strVal, LangSlotStrLen(&args[0]));
   std::string out;
   if (name == "utf-8" || name == "utf8") {
     out = utf8;

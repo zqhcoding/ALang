@@ -19,6 +19,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
 // AL_API visibility macro: export symbol from .so with default visibility
 #if (defined(_WIN32) || defined(__WIN32__) || defined(WIN32) || defined(__CYGWIN__))
@@ -73,7 +74,27 @@ typedef struct {
     void *ptrVal;
     void *objVal;
   } value;
+  // Byte length of a LANG_SLOT_STRING payload that may contain embedded
+  // NULs (ALang strings are length-carried, SPEC sec.10.1). The VM records
+  // the true byte length when staging native-call arguments and in
+  // MakeString (strlen there: the input is C-string bounded). A zero length
+  // with a non-NULL strVal means NUL-terminated text - consumers fall back
+  // to strlen (same convention as the compiler's Constant::strLen). Read it
+  // with LangSlotStrLen below; authoritative only on VM-staged argument
+  // slots (modules hand-building LANG_SLOT_STRING slots cannot set it).
+  size_t strLen;
 } LangSlot;
+
+// Byte length of a string slot's payload: strLen when set, strlen fallback
+// otherwise (empty string -> 0 either way). The (ptr, len) pair stages
+// payloads with embedded NULs intact; strlen-based consumers keep working
+// unchanged because the VM's staged buffer stays NUL-terminated.
+static inline size_t LangSlotStrLen(const LangSlot *s) {
+  if (s->strLen != 0) {
+    return s->strLen;
+  }
+  return s->value.strVal != nullptr ? strlen(s->value.strVal) : 0;
+}
 
 // Heap-allocated bytes payload for LANG_SLOT_BYTES slots.
 // Created by MakeBytes and freed by the VM's ConvertLangSlotToVmSlot.
@@ -568,6 +589,8 @@ typedef LangSlot (*LangSpawnFunctionCoro)(LangModuleApi *api, LangSlot func, Lan
                                           void (*onComplete)(void *ctx, LangSlot *result, bool faulted));
 
 // ---------- API version ----------
+// 4: LangSlot grew the strLen tail field (length-aware string staging for
+// native-call args) - a layout change, bumps per the version rule.
 #define LANG_MODULE_API_VERSION 1
 
 #ifdef __cplusplus

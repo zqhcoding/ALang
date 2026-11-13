@@ -25,9 +25,15 @@ assert(raw[2] == 66)
 fs.removeFile(tmpBase + "/test_writefile_bytes.bin")
 
 # Test 3: writeFile with embedded NUL bytes
-# TODO: SPEC requires str "a\0b" to write 3 bytes, but the C API passes strings
-# as NUL-terminated char* so embedded NULs truncate at the module boundary.
-# Needs a length-aware string C API. bytes literals preserve NULs correctly.
+# Both payload kinds write byte-for-byte: str stages through the slot's
+# strLen tail field (length-aware native string staging), bytes literals
+# carry their length natively. Dedicated forms: tests/fs/test_fs_write_str_nul.al.
+fs.writeFile(tmpBase + "/test_writefile_nul.bin", "a\x00b")
+raw = fs.readBytes(tmpBase + "/test_writefile_nul.bin")
+assert(raw.len == 3, "embedded NUL in str should preserve 3 bytes, got: " + str(raw.len))
+assert(raw[0] == 97)
+assert(raw[1] == 0)
+assert(raw[2] == 98)
 fs.writeFile(tmpBase + "/test_writefile_nul.bin", b"a\x00b")
 raw = fs.readBytes(tmpBase + "/test_writefile_nul.bin")
 assert(raw.len == 3, "embedded NUL in bytes should preserve 3 bytes, got: " + str(raw.len))

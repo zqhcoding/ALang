@@ -8151,7 +8151,7 @@ import socket
 | `socket.tcpListen(host, port[, manual])` | `(str, int[, bool]) -> obj` | 同步 | 创建 TCP 监听套接字（非阻塞，注册事件循环），返监听句柄对象；`manual=true` 关闭内置回显，连接等待 `tcpAccept` |
 | `socket.tcpAccept(listener[, timeout])` | `(obj[, num]) -> obj` | 双模式 | 从 `manual=true` 监听句柄接受一个连接（可设超时），返连接对象（与 `tcpConnect` 返回值同构）；对端连接先到时从待接队列立即取回 |
 | `socket.tcpConnect(host, port[, timeout])` | `(str, int[, num]) -> obj` | 双模式 | 建立 TCP 连接（可设超时），返连接对象供后续收发使用 |
-| `socket.tcpSend(conn, data)` | `(obj, str|bytes) -> int` | 同步 | 通过连接发送数据，返实际发送字节数（部分发送/缓冲满返实际值或 0，不抛错）；bytes 按长度发送（含 NUL） |
+| `socket.tcpSend(conn, data)` | `(obj, str|bytes) -> int` | 同步 | 通过连接发送数据，返实际发送字节数（部分发送/缓冲满返实际值或 0，不抛错）；str/bytes 均按长度发送（含 NUL） |
 | `socket.tcpRecv(conn[, timeout])` | `(obj[, num]) -> str` | 双模式 | 从连接接收数据（单次最多 4096 字节的部分读）；对端关闭返 `""` |
 | `socket.tcpRecvBytes(conn[, maxBytes][, timeout])` | `(obj[, int][, num]) -> bytes` | 双模式 | 字节保真接收（单次最多 maxBytes 字节，默认 4096，上限 1MB）；对端关闭返空 bytes |
 | `socket.tcpClose(conn)` | `(obj) -> void` | 同步 | 关闭连接并释放资源；对已关闭连接重复关闭为幂等空操作 |
@@ -15226,7 +15226,7 @@ $$-2^{63} \leq n \leq 2^{63}-1$$
 - **NaN-boxing**：Slot 仅 8 字节，利用 IEEE 754 NaN 的尾数区编码非浮点类型。缓存效率高、值传递开销小
 - **Int47 内联 + 堆装箱双表示**：常用范围（列表索引、计数器、常规数学运算）零堆分配内联；超出范围自动装箱为完整 int64，精度不降级（不转 float）
 - **GC 引用计数**：Slot 的拷贝构造/析构函数自动调用 `GcRef`/`GcUnref` 管理 GC 对象的引用计数（含 int64 堆装箱）
-- **公共 API**：外部 C API 使用 16 字节的 `LangSlot`（显式标签+联合体），与内部 8 字节 `Slot` 通过 `ConvertVmSlotToLangSlot`/`ConvertLangSlotToVmSlot` 双向转换
+- **公共 API**：外部 C API 使用带 `strLen` 字节长度尾域的 `LangSlot`（显式标签+联合体；字符串槽按长度携带内嵌 NUL），与内部 8 字节 `Slot` 通过 `ConvertVmSlotToLangSlot`/`ConvertLangSlotToVmSlot` 双向转换
 
 **SlotType 枚举**（`vm.h`）：
 
@@ -15987,15 +15987,25 @@ typedef struct {
     void *ptrVal;          // LANG_SLOT_PTR / LANG_SLOT_FUNCTION
     void *objVal;          // LANG_SLOT_OBJECT（GC 管理对象）
   } value;
+  size_t strLen;           // 字符串载荷字节长度（见下）
 } LangSlot;
 ```
+
+`strLen` 尾域承载字符串载荷的真实字节长度（§10.1 字符串可携带内嵌 NUL，
+C-string 指针无法表达长度）。VM 分期原生调用参数（`ConvertVmSlotToLangSlot`）
+与 `MakeString`（其入参为 C-string 有界，`strLen = strlen`）时都会写入；
+`strVal` 非空而 `strLen == 0` 表示 NUL 终止文本，消费方回退 `strlen`（与编译器
+常量池 `Constant::strLen` 同一约定）。参数槽应经 `LangSlotStrLen(&args[i])`
+读取长度——它按上述语义取值。注意：`strLen` 仅在 **VM 分期的参数槽**上权威；
+模块手工构造的 `LANG_SLOT_STRING` 槽（错误扩展属性、`CallFunction` 实参）
+无法设置它，VM 消费这类槽时按 `strlen` 处理。
 
 可用的类型常量：
 - `LANG_SLOT_INVALID` — 未初始化
 - `LANG_SLOT_BOOL` — 布尔值（`value.boolVal`）
 - `LANG_SLOT_INT` — 整数值（`value.intVal`）
 - `LANG_SLOT_FLOAT` — 浮点值（`value.floatVal`）
-- `LANG_SLOT_STRING` — 字符串（`value.strVal`，strdup 的 `char*`；VM 在消费返回值时释放，模块不得释放，见 §20.6）
+- `LANG_SLOT_STRING` — 字符串（`value.strVal`，VM 分期的长度保全副本；VM 在消费返回值时释放，模块不得释放，见 §20.6。字节长度见 `strLen` 尾域 / `LangSlotStrLen`，内嵌 NUL 完整保留）
 - `LANG_SLOT_PTR` — 不透明指针（`value.ptrVal`，不参与 GC）
 - `LANG_SLOT_OBJECT` — GC 管理对象（`value.objVal`，`Object*`）
 - `LANG_SLOT_VOID` — 空值
@@ -16156,12 +16166,19 @@ static LangSlot MakeIdSet(LangModuleApi *api, LangSlot *args, int argc) {
 
 ### 20.6 字符串所有权规则
 
-`LANG_SLOT_STRING` 类型的字符串通过 `strdup` 复制传入。所有权规则：
+`LANG_SLOT_STRING` 类型的字符串在 VM 侧按长度保全复制传入（参数槽保留内嵌
+NUL 并在 `strLen` 尾域记录真实字节长度；缓冲区仍 NUL 终止，`strlen` 消费方
+行为不变）。所有权规则：
 
-1. **`api->MakeString(str)`**：内部 `strdup` 传入的 `str`，返回的 LangSlot 拥有该副本的所有权。VM 在转换结果时会释放这个 `strdup` 的副本
-2. **参数中的字符串**：`args[i].value.strVal` 是 VM 通过 `strdup` 创建的副本，模块可以安全读取
+1. **`api->MakeString(str)`**：内部 `strdup` 传入的 `str`（入参 C-string 有界，
+   `strLen = strlen`），返回的 LangSlot 拥有该副本的所有权。VM 在转换结果时会释放这个副本
+2. **参数中的字符串**：`args[i].value.strVal` 是 VM 创建的长度保全副本（内嵌
+   NUL 完整保留），模块可以安全读取；字节长度经 `LangSlotStrLen(&args[i])`
+   取得，以 `(ptr, len)` 对分期载荷（如 `std::string(ptr, len)`）
 3. **模块不应直接释放参数字符串**：参数清理由 VM 的 `CleanupLangSlotArgs` 自动处理
-4. **返回参数字符串**：必须通过 `api->MakeString(args[i].value.strVal)` 创建新的 `strdup` 副本，不要直接返回 `args[i]`
+4. **返回参数字符串**：必须通过 `api->MakeString(args[i].value.strVal)` 创建新的副本，不要直接返回 `args[i]`；
+   注意 `MakeString` 入参是 C-string 有界的——含内嵌 NUL 的文本无法经它返回
+   （decode 侧平台限制，SPEC 16.17 Platform note）
 
 **调用作用域追踪（call-scope ownership tracking）**：每次原生调用进入时，VM 将
 thread-local 的「slot 持有集」清空并存档（`PushLangSlotScope`）；`MakeString`/

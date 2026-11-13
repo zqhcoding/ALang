@@ -286,7 +286,10 @@ void ConsumeLangSlotGCRef(const LangSlot &resultSlot, const LangSlot *langArgs, 
 LangSlot ConvertVmSlotToLangSlot(VM *vm, const Slot &slot) {
   memdbg::NativeRefSiteGuard siteGuard(memdbg::NativeRefSite::ModuleApiPin);
   LangSlot result;
+  // Zero the tail field with the value union: every producer below either
+  // sets strLen explicitly (strings) or must leave it 0 (non-string kinds).
   result.type = LANG_SLOT_INVALID;
+  result.strLen = 0;
   memset(&result.value, 0, sizeof(result.value));
 
   switch (slot.Type()) {
@@ -307,7 +310,20 @@ LangSlot ConvertVmSlotToLangSlot(VM *vm, const Slot &slot) {
     }
     case SlotString: {
       result.type = LANG_SLOT_STRING;
-      result.value.strVal = strdup(slot.GetString() ? slot.GetString()->c_str() : "");
+      // Length-preserving staging: ALang strings carry embedded NULs (SPEC
+      // sec.10.1) and strdup would truncate the payload at the first NUL
+      // byte. malloc+memcpy keeps every byte; the buffer stays NUL-terminated
+      // so strlen-based consumers are unchanged, and strLen records the true
+      // byte length for length-aware consumers (LangSlotStrLen).
+      const GcString *gs = slot.GetString();
+      const size_t byteLen = gs != nullptr ? gs->data.size() : 0;
+      auto *copy = static_cast<char *>(malloc(byteLen + 1));
+      if (byteLen > 0) {
+        memcpy(copy, gs->data.data(), byteLen);
+      }
+      copy[byteLen] = '\0';
+      result.value.strVal = copy;
+      result.strLen = byteLen;
       s_langSlotOwnedStrings.insert(result.value.strVal);
       break;
     }
@@ -380,6 +396,10 @@ Slot ConvertLangSlotToVmSlot(VM *vm, const LangSlot &aslot) {
     case LANG_SLOT_STRING: {
       // Copy before free: route through MakeDataString so large runtime
       // strings stay GC-reclaimable instead of interning permanently.
+      // strlen semantics, NOT strLen: modules may hand-build LANG_SLOT_STRING
+      // slots (error attrs, CallFunction args) without setting the tail
+      // field, so its value is untrusted here. VM-staged Make* results carry
+      // strLen == strlen anyway, so this is exact for every sanctioned flow.
       Slot result = Slot::String(vm->MakeDataString(std::string(aslot.value.strVal)));
       s_freedLangResources.insert(aslot.value.strVal);
       s_langSlotOwnedStrings.erase(aslot.value.strVal);
@@ -480,33 +500,34 @@ static void ApiRegisterFunctionN(LangModuleApi *api, const char *name, LangNativ
 }
 
 static LangSlot ApiMakeInt(int64_t val) {
-  LangSlot result;
+  LangSlot result = {};  // zero strLen: every Make* leaves the tail field defined
   result.type = LANG_SLOT_INT;
   result.value.intVal = val;
   return result;
 }
 
 static LangSlot ApiMakeFloat(double val) {
-  LangSlot result;
+  LangSlot result = {};
   result.type = LANG_SLOT_FLOAT;
   result.value.floatVal = val;
   return result;
 }
 
 static LangSlot ApiMakeBool(int val) {
-  LangSlot result;
+  LangSlot result = {};
   result.type = LANG_SLOT_BOOL;
   result.value.boolVal = val;
   return result;
 }
 
 static LangSlot ApiMakeString(const char *str) {
-  LangSlot result;
+  LangSlot result = {};
   result.type = LANG_SLOT_STRING;
   // strdup to avoid stack-use-after-return: InternString in ConvertLangSlotToVmSlot
   // copies the string (so the strdup'd copy leaks harmlessly), but intermediate stack
   // reuse could corrupt the original pointer before InternString reads it.
   result.value.strVal = strdup(str ? str : "");
+  result.strLen = strlen(result.value.strVal);  // MakeString input is C-string bounded
   // Register the copy in the call-scope tracking set. Consumption (conversion to
   // a VM slot) frees and unregisters it; CleanupUnconsumedArgs frees whatever is
   // left when the native call ends - on return AND on throw - which closes the
@@ -518,7 +539,7 @@ static LangSlot ApiMakeString(const char *str) {
 }
 
 static LangSlot ApiMakeBytes(LangModuleApi *api, const char *data, size_t len) {
-  LangSlot result;
+  LangSlot result = {};
   result.type = LANG_SLOT_BYTES;
   auto *buf = static_cast<LangBytesBuffer *>(malloc(sizeof(LangBytesBuffer) + (len > 0 ? len : 0)));
   buf->len = len;
@@ -536,7 +557,7 @@ static LangSlot ApiMakeBytes(LangModuleApi *api, const char *data, size_t len) {
 }
 
 static LangSlot ApiMakeVoid(void) {
-  LangSlot result;
+  LangSlot result = {};
   result.type = LANG_SLOT_VOID;
   return result;
 }
@@ -546,7 +567,7 @@ static LangSlot ApiMakeObject(LangModuleApi *api) {
   obj->className = "object";
   obj->classCodeIndex = 0;
 
-  LangSlot result;
+  LangSlot result = {};
   result.type = LANG_SLOT_OBJECT;
   result.value.objVal = obj;
   GcRef(reinterpret_cast<GcHeader *>(obj));
@@ -555,7 +576,7 @@ static LangSlot ApiMakeObject(LangModuleApi *api) {
 }
 
 static LangSlot ApiMakePtr(void *ptr) {
-  LangSlot result;
+  LangSlot result = {};
   result.type = LANG_SLOT_PTR;
   result.value.ptrVal = ptr;
   return result;
@@ -567,7 +588,7 @@ static LangSlot ApiMakeList(LangModuleApi *api) {
   obj->classCodeIndex = 0;
   obj->SetListData(GcNew<List>());
 
-  LangSlot result;
+  LangSlot result = {};
   result.type = LANG_SLOT_OBJECT;
   result.value.objVal = obj;
   GcRef(reinterpret_cast<GcHeader *>(obj));
@@ -581,7 +602,7 @@ static LangSlot ApiMakeDict(LangModuleApi *api) {
   obj->classCodeIndex = 0;
   obj->SetDictData(GcNew<Dict>());
 
-  LangSlot result;
+  LangSlot result = {};
   result.type = LANG_SLOT_OBJECT;
   result.value.objVal = obj;
   GcRef(reinterpret_cast<GcHeader *>(obj));
@@ -595,7 +616,7 @@ static LangSlot ApiMakeSet(LangModuleApi *api) {
   obj->classCodeIndex = 0;
   obj->SetSetData(GcNew<Set>());
 
-  LangSlot result;
+  LangSlot result = {};
   result.type = LANG_SLOT_OBJECT;
   result.value.objVal = obj;
   GcRef(reinterpret_cast<GcHeader *>(obj));
@@ -615,7 +636,7 @@ static LangSlot ApiMakeNativeIterator(LangModuleApi *api, void *nativeCtx, bool 
   it->nativeDestroy = destroy;
   // The returned slot holds the iterator's initial GC reference (matching the
   // list()/set()/dict() pattern; for-in / slot lifetime manages the rest).
-  LangSlot result;
+  LangSlot result = {};
   result.type = LANG_SLOT_ITERATOR;
   result.value.ptrVal = it;
   GcRef(reinterpret_cast<GcHeader *>(it));
@@ -878,7 +899,7 @@ static LangSlot ApiGetAttr(LangModuleApi *api, void *objPtr, const char *attrNam
     return ConvertVmSlotToLangSlot(vm, flatSlot);
   }
 
-  LangSlot result;
+  LangSlot result = {};
   result.type = LANG_SLOT_VOID;
   return result;
 }
@@ -1078,7 +1099,7 @@ static void ApiSetIter(LangModuleApi *api, LangSlot *set,
 
 static LangSlot ApiMakeFunction(LangModuleApi *api, LangSlot funcSlot) {
   if (funcSlot.type != LANG_SLOT_FUNCTION) {
-    LangSlot result;
+    LangSlot result = {};
     result.type = LANG_SLOT_VOID;
     return result;
   }
@@ -1095,7 +1116,7 @@ static LangSlot ApiMakeFunction(LangModuleApi *api, LangSlot funcSlot) {
     static_cast<CallableExt *>(newRef->callable)->retain();
   }
 
-  LangSlot result;
+  LangSlot result = {};
   result.type = LANG_SLOT_FUNCTION;
   result.value.ptrVal = newRef;
   return result;
