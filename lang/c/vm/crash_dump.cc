@@ -211,6 +211,28 @@ void CivilFromEpoch(int64_t epoch, int64_t *year, unsigned *mon, unsigned *day, 
   *day = (unsigned)d;
 }
 
+// Append "NAME='<value>'" (or "NAME='<unset>'") into line at pos - bounded
+// and printable-only (env values are shell-controlled; the dump is a strict
+// one-fact-per-line text format). Uniform quoting delimits empty-string
+// values from the unset marker and keeps every value inside quotes.
+// Returns the new write position.
+size_t AppendCrashEnvField(char *line, size_t cap, size_t pos, const char *name) {
+  const char *v = std::getenv(name);
+  char val[44];
+  if (v == nullptr) {
+    std::snprintf(val, sizeof(val), "<unset>");
+  } else {
+    size_t n = 0;
+    for (; v[n] != '\0' && n < 40; ++n) {
+      const unsigned char c = static_cast<unsigned char>(v[n]);
+      val[n] = (c >= 0x20 && c < 0x7f) ? static_cast<char>(c) : '?';
+    }
+    val[n] = '\0';
+  }
+  std::snprintf(line + pos, cap - pos, "%s%s='%s'", pos > 0 ? " " : "", name, val);
+  return std::strlen(line);
+}
+
 }  // namespace
 
 // Shared dir resolution for Begin and Prune (normal and signal context).
@@ -354,6 +376,29 @@ bool CrashDumpBegin(const char *why) {
     CrashEmitStr(buf);
   }
 #endif
+  {
+    // Mode-defining env echo: a fail-fast abort (e.g. the GcCollectorMode
+    // guiding error for an unknown AL_GC_MODE, or a collector-less build
+    // requesting cycle/full) reaches the dump as a bare direct-abort - its
+    // stderr message dies with the terminal, so the selector values are the
+    // one fact separating a deliberate guiding abort from a real crash at
+    // triage time. Echoed raw via getenv, never resolved through
+    // GcCollectorMode(): an aborting static init would re-run and re-abort
+    // inside the dump.
+    char envLine[384];
+    envLine[0] = '\0';
+    size_t pos = AppendCrashEnvField(envLine, sizeof(envLine), 0, "AL_GC_MODE");
+    pos = AppendCrashEnvField(envLine, sizeof(envLine), pos, "AL_CO_MN");
+    pos = AppendCrashEnvField(envLine, sizeof(envLine), pos, "AL_CO_MAXPROCS");
+    pos = AppendCrashEnvField(envLine, sizeof(envLine), pos, "AL_CO_SCHED_STRESS");
+#if defined(ALANG_NO_COLLECTORS)
+    std::snprintf(envLine + pos, sizeof(envLine) - pos, "%scollectors=stripped", pos > 0 ? " " : "");
+#else
+    std::snprintf(envLine + pos, sizeof(envLine) - pos, "%scollectors=built", pos > 0 ? " " : "");
+#endif
+    std::snprintf(buf, sizeof(buf), "[CRASH] env: %s\n", envLine);
+    CrashEmitStr(buf);
+  }
 #if defined(__APPLE__)
   // Main-image slide: REFREC caller addresses are runtime pcs; subtracting
   // the slide yields file vmaddrs for atos/nm symbolization.
