@@ -38,6 +38,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#if defined(_MSC_VER)
+#include <intrin.h>
+#endif
 #include <mutex>
 #include <string>
 #include <unordered_map>
@@ -118,7 +121,11 @@ void GcCollector::RecordAllocSite(GcHeader *h) {
   std::lock_guard<std::mutex> lock(siteMutex_);
   uint32_t id;
   if (isNative) {
+#if defined(_MSC_VER)
+    const uint64_t ra = reinterpret_cast<uintptr_t>(_ReturnAddress());
+#else
     const uint64_t ra = reinterpret_cast<uintptr_t>(__builtin_return_address(0));
+#endif
     auto it = nativeSiteIds_.find(ra);
     if (it != nativeSiteIds_.end()) {
       id = it->second;
