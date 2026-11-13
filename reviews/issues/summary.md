@@ -712,3 +712,31 @@ FAIL_BUDGET = #281 面暴露，已立单；其余全 PASS）；#191 三守卫（
 park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
 
 报告：`reviews/blue_audit_report_20261111.md`。
+
+## 红方修复批（2026-11-13，codec.encode NUL 截断闭环）
+
+- **#283 → resolved（2026-11-13 红方修复 `3501d26b`）**：codec.encode 内嵌
+  U+0000 截断（#224 附发现面）——截断实为双重链：VM 边界
+  `ConvertVmSlotToLangSlot` 以 `strdup(str->c_str())` 分期字符串参数
+  （首个 NUL 即丢字节，且 `LangSlot` 无长度字段），adapter
+  `std::string utf8 = args[0].value.strVal` C-string 构造二次截断；五条
+  encode 路径同病。修复 = `LangSlot` 增 `strLen` 尾域（16→24 字节，
+  `LANG_MODULE_API_VERSION` 保持 1）+ 分期改 `malloc+memcpy`
+  长度保全拷贝（缓冲区仍 NUL 终止，strlen 消费方行为零变化）+
+  `LangSlotStrLen()` 访问器 + codec/f/socket/pty 同族 str 分期翻转
+  （fs 写路径 ×4 含 writeFile 异步拷贝路径、`tcpSend`、`pty.write` 双平台
+  ——fs/pty/tcpSend 的 SPEC 行为本就承诺按字节写入，实现对齐）。
+  反向 `ConvertLangSlotToVmSlot` 保持 strlen（手工构造槽尾域不受信任，
+  `api_probe_mod.cc` 即实例）。decode 侧 Platform note 维持规范现状。
+  余留记录：os.spawn write（#224 决议钉定）、http.post str body
+  （str-only 签名另案）、re/json（文本语义域）、LangNcValue native-class
+  分期（独立结构体）。SPEC_zh/en §20.3/§20.6/§19/§20.1 + tcpSend 行同步。
+  守卫：复现 `test_codec_encode_nul.al` 转绿（latin-1/utf-8 精确 hex +
+  10 字节 WS 帧头形态）+ `test_fs_write_str_nul.al`（含 writeFile 协程
+  异步拷贝路径）/ `test_socket_tcp_send_str_nul.al` /
+  `test_pty_write_str_nul.al` 三件新增 + `test_fs_writefile_void.al`
+  「需要长度感知字符串 C API」TODO 解除。验证：聚焦套件
+  `--only codec,fs,socket,pty --spec` 四轮 100/100、100/100、99/99、28/28
+  全绿；全量构建 rc=0（公共头 ABI 变更全员重编；树内无预编译外部模块，
+  py/ 不消费 LangSlot，无 sizeof(LangSlot) 依赖）。详见
+  `tofix_issue_283_resolved.md`。
