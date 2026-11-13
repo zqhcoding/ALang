@@ -740,3 +740,27 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
   全绿；全量构建 rc=0（公共头 ABI 变更全员重编；树内无预编译外部模块，
   py/ 不消费 LangSlot，无 sizeof(LangSlot) 依赖）。详见
   `tofix_issue_283_resolved.md`。
+
+## 红方修复批（2026-11-13，融合局部加法 bytes 矩阵闭环）
+
+- **#284 → resolved（2026-11-13 红方修复 `0521132b`）**：自引用重赋值
+  `buf = buf + chunk` / `buf += chunk` 对 bytes 抛 TypeError（编译器对
+  目标≡左操作数的局部自加发射类型无关融合指令 `Inst_ArithAddLocal`，其
+  运行期矩阵必须与栈式 `InstBinaryAdd` 全集一致，bytes+bytes 缺支）。
+  矩阵差集审计确认加法类型矩阵共三份副本 + 一处常量族邻面，修复面四处：
+  slice.cc `do_hot_ArithAddLocal`（主解释器热路径，票据实测命中点）与
+  fused.cc `InstArithAddLocal`（eval/嵌套回调/类初始化次级分发环）补
+  bytes+bytes 拼接分支（GcStrData slab 缓冲 + GcNew + newborn net，空
+  bytes 防御与栈式一致）；`InstIncLocal` 补 `buf += b"..."` bytes 字面量
+  分支（常量侧按 strLen 权威消费）+ list 追加接受 bytes 常量元素（栈式
+  `lst += b"xy"` 本就合法）；eval 语境混合 str+非 str 加法由「拼接」对齐为
+  TypeError（§4.2/§4.6.1，潜伏语义分叉——同一语句随分发环不同结果不同）。
+  审计确认无漂移邻面：Sub/Mul/Div 融合与栈式矩阵一致（仅文案分叉，#71
+  线）、JIT RecordArithLocal 非 int/float abort 回落热路径无需改动。
+  守卫：`test_bytes_self_concat.al` 转绿并扩四组（const-RHS 精确 hex /
+  list+bytes 双形态 / eval 语境自加与混合拒绝 / JIT 热循环 2000 轮侧退出
+  等价）。验证：守卫三模式（JIT on/enable/纯解释器）全绿 + 聚焦套件
+  `--only operators,jit,string,array,builtin,error,class,coroutine,
+  functions,module,list,dict,control_flow,exception --spec` 四轮
+  644/644、644/644、643/643、176/176 全绿零不一致 + 新分配点 3 万轮 churn
+  × {rc, full, M:N} 三模式全过。详见 `tofix_issue_284_resolved.md`。

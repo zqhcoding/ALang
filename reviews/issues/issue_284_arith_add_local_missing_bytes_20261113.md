@@ -1,11 +1,14 @@
-# Issue #284 — [vm/ops] 自引用重赋值 `x = x + y`（目标≡左操作数）对 bytes 抛 TypeError——InstArithAddLocal 缺 bytes 分支
+# Issue #284 — [vm/ops·resolved] 自引用重赋值 `x = x + y`（目标≡左操作数）对 bytes 抛 TypeError——InstArithAddLocal 缺 bytes 分支
 
 - **分类**: VM 指令 / 融合算术局部指令
 - **风险**: **高**（流式缓冲累积的最自然写法 `buf = buf + chunk` 全军覆没；fresh-target
   形式对同一对值却正常——语义分裂且无报错指向性。SPEC 10.8.2 明文 `b1 + b2`
   字节拼接合法）
 - **日期**: 2026-11-13
-- **状态**: open
+- **状态**: resolved（2026-11-13 红方修复 `0521132b`：slice 热路径 + fused.cc 双
+  分发副本补 bytes+bytes 拼接分支、IncLocal 补 bytes 字面量分支、list 追加接受
+  bytes 常量元素、eval 语境混合 str 加法对齐栈式/SPEC 语义；矩阵差集审计详见
+  `tofix_issue_284_resolved.md`）
 
 ## 现象（实测）
 
@@ -53,3 +56,20 @@ ArithLocal 融合指令（Sub/Mul/Mod 等）与 `InstArithAddLocal` 的差集，
 
 `tests/SPEC/10_string/8_bytes/test_bytes_self_concat.al`（已入套件，修复前红、
 修复后绿）：fresh-target 基线、自引用重赋值、复合 `+=`、str 自拼接不回归四组断言。
+
+## 修复记录（2026-11-13，`0521132b`）
+
+矩阵差集审计把修复面从单条指令扩到同族三处 + 一处语义对齐（完整清单与验证
+数据见 `tofix_issue_284_resolved.md`）：
+
+1. `InstArithAddLocal`（fused.cc，次级分发副本）：补 bytes+bytes 分支；
+2. `do_hot_ArithAddLocal`（slice.cc，**主解释器热路径**，票据实测命中点）：
+   补 bytes+bytes 分支；
+3. `InstIncLocal`（常量复合赋值族）：补 `buf += b"..."`（bytes 字面量 RHS）
+   分支 + list 追加路径接受 bytes 常量元素（栈式 `lst += b"xy"` 本就合法）；
+4. eval 语境 `InstArithAddLocal` 的混合 str+非 str 分支由「拼接」对齐为
+   TypeError（SPEC §4.2/§4.6.1：`+=` 即 `+` 的糖，无隐式拼接；主路径与栈式
+   路径本就拒绝）。
+
+守卫同文件扩四组断言（const-RHS、list+bytes、eval 语境自加/混合拒绝、
+JIT 热循环侧退出等价）。
