@@ -123,6 +123,9 @@ void GcCollector::FreeObject(GcHeader *obj) {
       ReleaseClassLive(clsId);
     }
   }
+  // Allocation-site bookkeeping: the per-object map erases here so its size
+  // tracks the live set (no-op in the off tier).
+  EraseAllocSite(obj);
   // Candidate/pending-pin flag cleanup: a freed object's buffer entries are
   // recognized as dead at round time by these cleared flags (see
   // BufferCandidate / DeferDataChildRelease).

@@ -1306,6 +1306,44 @@ class VM {
   // Call before Run().
   void SetGcLeakCanary(bool on) { GcCollector::instance().EnableLeakCanary(on); }
   void SetGcLeakCanaryReportPath(const std::string &path) { GcCollector::instance().SetLeakCanaryReportPath(path); }
+
+  // Allocation-site report helper (gc_sites.cc): resolve a recorded
+  // (codeIndex, pc) pair to "<sourceFile>:<lineno>" (the GetCurrentLineno
+  // convention: pc indexes 1..insts.size()). False when out of range.
+  bool AllocSiteSourceLine(size_t codeIndex, size_t pc, std::string &out) const {
+    if (codeIndex >= codes_.size()) {
+      return false;
+    }
+    const Code &code = codes_[codeIndex];
+    if (pc < 1 || pc > code.insts.size()) {
+      return false;
+    }
+    const int lineno = code.insts[pc - 1].lineno;
+    if (lineno <= 0) {
+      return false;
+    }
+    out = (code.sourceFile.empty() ? std::string("<unknown>") : code.sourceFile) + ":" + std::to_string(lineno);
+    return true;
+  }
+
+  // The calling thread's current VM frame (codeIndex, pc), for the
+  // allocation-site tracker (same depth-bound discipline as the ref-ring
+  // recorder). False outside a VM slice (no frame on this thread). Class
+  // -init frames are pushed BY InstNewObject around the allocation, so the
+  // creation site is the caller frame below them.
+  bool CurrentAllocSite(size_t &code, uint32_t &pc) const {
+    const VMExec &e = E();
+    if (e.frameDepth_ == 0 || static_cast<size_t>(e.frameDepth_) > e.frameStack_.size() || e.frame_ == nullptr) {
+      return false;
+    }
+    const Frame *f = e.frame_;
+    if (f->type == CodeClass && e.frameDepth_ >= 2) {
+      f = &e.frameStack_[e.frameDepth_ - 2];
+    }
+    code = f->code;
+    pc = static_cast<uint32_t>(f->pc);
+    return true;
+  }
   bool IsJitEnabled() const { return jitEnabled_; }
   void SetJitDump(bool enabled) { jitDump_ = enabled; }
   bool IsJitDump() const { return jitDump_; }

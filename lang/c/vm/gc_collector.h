@@ -196,6 +196,10 @@ class GcCollector {
     if (obj->type < GcType_Count) {
       liveByType_[static_cast<size_t>(obj->type)].fetch_add(1, std::memory_order_relaxed);
     }
+    // Allocation-site tracking (AL_GC_SITES, off in production): one cached
+    // tier load on the skip path. The site context (frame code/pc or the
+    // caller's RA) is read inside.
+    RecordAllocSite(obj);
     if (sweeping_.load(std::memory_order_acquire)) {
       // Parked registration: the object is NOT on the all-objects list yet
       // (EndSweep splices it) - mark it so a same-round destroy (deferred
@@ -355,6 +359,27 @@ class GcCollector {
   }
   // Effective gate: env default OR the embedder switch.
   bool LeakCanaryWanted();
+
+  // --- allocation-site tracking (see gc_sites.cc) ---
+  //
+  // Three tiers (AL_GC_SITES=full|sample|off, default off - production runs
+  // no recording and pays one cached-tier load per allocation):
+  //   full   - every allocation records its creation site (dev sessions;
+  //            a mutex-guarded map insert per allocation),
+  //   sample - 1/N allocations record (AL_GC_SITES_N, default 256; per-
+  //            thread counter, no cross-thread state on the skip path),
+  //   off    - no recording.
+  // Sites: ALang allocations key on the creating frame's (codeIndex, pc) -
+  // the report resolves them to source lines; C++ allocations key on the
+  // GcNew call's return address (function-level granularity). The per-object
+  // map is bounded by the live set (entries erase at free); the site
+  // registry is dedup'd and capped (overflow aggregates into one bucket).
+  void RecordAllocSite(GcHeader *h);                       // RegisterObject, gated tiers
+  void EraseAllocSite(GcHeader *h);                        // FreeObject, gated tiers
+  uint32_t AllocSiteOf(GcHeader *h);                       // 0 = unknown
+  std::string DescribeAllocSite(uint32_t siteId, VM *vm);  // "file:line" / "native+0x.."
+  void InitAllocSiteTracking();                            // ctor-time env parse
+
   // Canary holder probes: C++ registry membership for the dangling-root
   // report (see gc_canary.cc NameDanglingHolders).
   bool CandidateRegistryContains(GcHeader *h) {
@@ -904,6 +929,7 @@ class GcCollector {
     // verify window is honest progress, not a wedge.
     slab_.SetProgressTick(&collectProgress_);
     InitThreshold();
+    InitAllocSiteTracking();
   }
 
   void InitThreshold() {
@@ -1008,6 +1034,25 @@ class GcCollector {
   mutable std::mutex leakCanaryCfgMutex_;
   bool leakCanaryEmbed_{false};
   std::string leakCanaryReportPath_;
+  // Allocation-site tracking state (see gc_sites.cc): the per-object map
+  // erases at free, so its size tracks the live set; the registry caps at
+  // kMaxAllocSites distinct sites with one overflow bucket.
+  static constexpr size_t kMaxAllocSites = 8192;
+  // id -> creation site (ALang (code, pc) or native RA). 0 is reserved as
+  // "unknown" so report consumers can skip unrecorded objects.
+  struct SiteDesc {
+    bool isNative;
+    uint64_t code;  // ALang: codeIndex; native: the RA
+    uint32_t pc;    // ALang only
+  };
+  std::mutex siteMutex_;
+  std::unordered_map<GcHeader *, uint32_t> siteOf_;
+  std::unordered_map<uint64_t, uint32_t> langSiteIds_;    // (code<<32)|pc -> id
+  std::unordered_map<uint64_t, uint32_t> nativeSiteIds_;  // RA -> id
+  std::vector<SiteDesc> siteDescs_;
+  bool siteOverflowed_{false};
+  int siteTier_{0};  // 0=off 1=full 2=sample (parsed once, see gc_sites.cc)
+  int siteSampleN_{256};
   // AL_GC_WATCH state: names parsed once at the first emit, ids resolved
   // against codes_ then (classes are defined before the first GC round in
   // practice); mutated only from the barrier-collector thread (rounds are

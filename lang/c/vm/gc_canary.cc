@@ -537,6 +537,16 @@ void GcCollector::RunLeakCanaryCensus() {
       std::fprintf(f, "  sample h=%p type=%s class=%s rc=%lld margin=%lld\n", reinterpret_cast<void *>(s.h),
                    TypeBucketName(s.type), s.cls[0] == '\0' ? "-" : s.cls, static_cast<long long>(s.rc),
                    static_cast<long long>(s.margin));
+      // Creation-site cross-reference (AL_GC_SITES recording tiers): the
+      // leak class x creation-site pairing - where the sampled object was
+      // allocated (source line for ALang sites).
+      const uint32_t siteId = AllocSiteOf(s.h);
+      if (siteId != 0) {
+        const std::string site = DescribeAllocSite(siteId, vm_);
+        if (!site.empty()) {
+          std::fprintf(f, "    site: %s\n", site.c_str());
+        }
+      }
       if (s.margin > 0) {
         std::vector<std::string> holders;
         NameDanglingHolders(*this, vm_, s.h, leakCanaryNativeHeld_, holders);
