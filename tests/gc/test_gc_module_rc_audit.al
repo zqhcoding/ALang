@@ -111,11 +111,9 @@ if strictRound {
   # Hard invariant: rc below the enumerable expectation is bookkeeping
   # damage and must be zero in the default round.
   assert(r2["corrupt"] == 0, %"bookkeeping damage on the rich workload: {r2['corruptByType']}")
-  # Unaccounted units are signals (non-enumerable C++ holders); on a
-  # churning workload the count is timing-dependent by design, so the bound
-  # is relative (well under one percent of the audited set), not absolute.
-  assert(r2["unaccounted"] <= r2["audited"] / 50,
-         %"unaccounted signal explosion: {r2['unaccounted']} of {r2['audited']}")
+  # With the transport-leak and batch-splice fixes landed, the churn set
+  # must be fully enumerable: every unaccounted unit is a live signal.
+  assert(r2["unaccounted"] == 0, %"unenumerated units on the rich workload: {r2['unaccountedSamples']}")
 } else {
   print(%"calibration rich: unaccounted={r2['unaccounted']} corrupt={r2['corrupt']}")
 }
