@@ -170,3 +170,31 @@ copy/assign 的 +1 不可见。
 2. 以 `gc.rcAudit()` 的 corrupt 样本（cycle 轮模块全局镜像面 1 个 dict 过计数）
    与 stress 轮 heapFrame rc=2/exp=1 两个残面为校准集。
 3. 残面清零后本单转 resolved；rc-audit CI 门（Phase C15）依赖此转绿。
+
+### 残面持有链定位（2026-11-13 深夜轮，REFREC 冷节点门 + ring op history）
+
+`AL_REF_BALANCE_COLD=1`（`5aa7a3bf4`：余额报告去掉 100-op 冷节点地板）+
+ring op history（发散节点全操作史：rcAfter/frame/slot/caller 逐条）后，
+容器字面量孤儿的当前化身操作史完整可见：
+
+```
++1 rc=2  VM::IntrConv+5272      （字面量构造的 retain）
+-1 rc=1  GcRef+204
++1 rc=2  AddTempRoot+80         （temp-root pin）
++1 rc=3  IntrConv+5272
+-1 rc=2  IntrConv+5444
+-1 rc=1  RemoveTempRoot+80      （temp root 正常移除）
+（此后零操作，rc 恒 1）
+```
+
+- ring 内 +1/-1 与 rc 数值全程自洽 → **泄漏单位 = 出生 pin 单位**（出生 rc=1
+  不进 ring），且 birth flag 已清（审计 flags=0、canary birthPinned=0、
+  abandonedNewborns 计数=0）——**flag 已清而单位未释放**的 misfire 形态。
+- 构造面 = IntrConv（`[j]`/`{k:v}` 字面量）的 temp-root 交接窗口；~1-3% 速率
+  = 窗口时序敏感。
+- 下一步精确化：审计 birth-flag 清除路径逐一核对"flag 清 + 单位释放"原子性
+  （first-ref 仲裁 / prune abandon / prune retire 三路），以 IntrConv 探针
+  在 AL_MEM_DEBUG=1（REFREC 缺省开 + 死引用探针）下复跑。
+
+**本单维持 open**：残面已从"任意 C++ 持有"收窄到 IntrConv/temp-root 交接
+窗口的单点 misfire；工具链（rcAudit + 冷节点余额史 + exit canary）齐备。
