@@ -459,6 +459,7 @@ void GcCollector::DiagRound() {
             sample.className = h->type == GcType_Object ? reinterpret_cast<Object *>(h)->className : "";
             sample.rc = rc;
             sample.expected = exp;
+            sample.flags = h->sweepGrace.load(std::memory_order_relaxed);
             NameUnaccountedHolders(vm_, h, sample.holders);
             out.rcUnaccountedSamples.push_back(std::move(sample));
           }
@@ -471,6 +472,7 @@ void GcCollector::DiagRound() {
             sample.className = h->type == GcType_Object ? reinterpret_cast<Object *>(h)->className : "";
             sample.rc = rc;
             sample.expected = exp;
+            sample.flags = h->sweepGrace.load(std::memory_order_relaxed);
             NameUnaccountedHolders(vm_, h, sample.holders);
             out.rcCorruptSamples.push_back(std::move(sample));
           }

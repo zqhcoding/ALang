@@ -1991,6 +1991,7 @@ static LangSlot GcDiagReportToLang(LangModuleApi *api, const GcDiagResult &r) {
       api->DictPut(api, &d, api->MakeString("type"), api->MakeString(typeName.c_str()));
       api->DictPut(api, &d, api->MakeString("rc"), api->MakeInt(s.rc));
       api->DictPut(api, &d, api->MakeString("expected"), api->MakeInt(s.expected));
+      api->DictPut(api, &d, api->MakeString("flags"), api->MakeInt(static_cast<int64_t>(s.flags & 0xFFFF)));
       LangSlot holders = api->MakeList(api);
       for (const auto &hd : s.holders) {
         api->ListAppend(api, &holders, api->MakeString(hd.c_str()));

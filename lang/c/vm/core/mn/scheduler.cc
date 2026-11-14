@@ -1271,6 +1271,10 @@ void VM::MnEnterSafepointIfRequested() {
   // rotation when the batch is non-empty, amortized over the allocations the
   // rotation dispatched.
   GcCollector::instance().FlushNewbornBatch();
+  // Deferred data-child release batch: same splice discipline. A detached
+  // child's pending pin must be collector-visible before any round body (the
+  // drains enumerate it) or the rc audit reads it as an unaccounted unit.
+  GcCollector::instance().FlushThreadDataReleaseBatch();
   if (sched_ == nullptr || !sched_->gcPendingFlag_.load(std::memory_order_acquire)) {
     return;
   }

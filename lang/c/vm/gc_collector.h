@@ -131,6 +131,7 @@ struct GcDiagResult {
     std::string className;
     int64_t rc = 0;
     int64_t expected = 0;
+    uint32_t flags = 0;  // sweepGrace bits at sample time (pin arbitration state)
     std::vector<std::string> holders;
   };
   std::vector<RcAuditSample> rcUnaccountedSamples;
