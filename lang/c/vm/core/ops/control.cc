@@ -552,9 +552,19 @@ void VM::InstThrow(ssize_t offset) {
     TrThrow(RuntimeError("throw with no value on stack", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                          GetCurrentColLen()));
   }
-  auto thrown = CurrentStack().Back();
+  auto thrown = std::move(CurrentStack().Back());
   CurrentStack().PopBack();
-  TrThrow(Exception(ToString(thrown), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen(), thrown));
+  {
+    Exception ex(ToString(thrown), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen(), thrown);
+    // The fast transport longjmps to the dispatch landing pad, skipping this
+    // frame's destructors - the local's refcount unit would leak per throw
+    // (the exception-churn retention family: every thrown value carried one
+    // unreturned unit from this copy). Release it before the jump; the
+    // Exception holds its own copy and TrThrow move-assigns that into the
+    // traced transport record.
+    thrown = Slot();
+    TrThrow(std::move(ex));
+  }
 }
 
 void VM::InstTypeCheck(ssize_t offset) {
