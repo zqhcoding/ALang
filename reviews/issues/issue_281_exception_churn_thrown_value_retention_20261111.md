@@ -3,7 +3,7 @@
 - **分类**: 运行时（GC × 异常路径引用记账 × mem_suite 判据）——缺陷 + 判据盲区
 - **风险**: **中**——生产 rc 模式下高容量异常 churn 场景内存慢性爬升（每次 throw/catch 泄漏 ~2.4 对象当量）；FULL 门禁对同面「下轮重裁」永不收敛；mem_suite 该 case 的 PASS 判定是短 span 跳过盲区（非真实干净）
 - **日期**: 2026-11-11
-- **状态**: open（2026-11-11 蓝军审计期发现；A/B 定案**非近期批次引入**——11-08 门禁树 `b85af814` 与 HEAD `29e9586e` 轨迹逐点一致；引入边界 ≤ 11-08 门禁树，精确 bisect 移交红方；与 #268（rc>0 不可达滞留族）同族，SWEEPKEEP 签名指向同一持有面）
+- **状态**: resolved（2026-11-13 根因修复 `8393ab2b3`：TrThrow 快路径 longjmp 跳过抛出帧析构——throw 操作码的栈顶暂存副本每个抛出泄漏 1 个引用单位，被抛 GC 值全部以 rc=1/无可枚举持有者孤儿化；修复=跳转前释放暂存槽、由 Exception 持有自带副本进 transport 记录。实测：churn 探针 2000/2000 孤儿→0；mem_exception_churn rc/full 双模式末态 live 1302（基线带）、SWEEPKEEP 0 行（Ambiguous 不收敛面同根消失）。mem_suite 判据补洞（末态 live 上限）属 C16 范围另行落地；rc 记账审计工具（`gc.rcAudit()`，B13）为本次定位手段）
 
 ## 观测行为（实测，2026-11-11 本机 macOS arm64 release 构建）
 
@@ -89,3 +89,35 @@ env AL_GC_MODE=full AL_GC_STATS=1 AL_CO_MAXPROCS=1 AL_CO_MN=1 AL_GC_THRESHOLD=50
   output/bin/al tests/gc/mem_suite/src/mem_exception_churn.al
 bash build.sh   # 还原 release 构建（注意：-i 不会翻转 ASan 开关，须全量构建）
 ```
+
+## 定位与修复（2026-11-13，rc 记账审计工具 B13）
+
+### 定位路径
+
+1. `gc.rcAudit()`（universal rc bookkeeping audit）对 exception churn 探针（2000 次
+   `throw Payload(i)/catch`）一次性点名：**audited=2001, unaccounted=2000**——每个被抛
+   Payload 以 rc=1、expected=0、零 holder（全堆反查边/根命中/temp/candidate/newborn/
+   deferred-temp 注册表全空）孤儿化；最后一个 Payload rc=5/expected=4 恰好多 1。
+2. 形态判定：单位不在任何可枚举面 → 来自**已析构对象**或**被跳过的析构**。检查
+   TrThrow 快路径：`longjmp` 直达 dispatch landing pad，**跳过抛出帧全部 C++ 析构**；
+   `InstThrow` 的 `auto thrown = CurrentStack().Back()` 栈顶副本恰在跳转点存活——
+   每次抛出泄漏 1 个单位。
+3. 交叉验证：`Exception` 临时对象经 `std::move(ex)` 转移后为空槽（Slot 可移动），
+   longjmp 跳过其析构无泄漏；全仓 TrThrow 调用点排查仅此一处携带 GC 值的局部量。
+
+### 修复（`8393ab2b3`）
+
+`InstThrow`（lang/c/vm/core/ops/control.cc）：栈顶值 move 出栈后、调用 TrThrow 前
+显式释放暂存槽（`thrown = Slot()`）；`Exception` 持有自带副本由 TrThrow move-assign
+进 transportedException_（根走查已覆盖）。
+
+### 修复后实测
+
+| 项 | 修复前 | 修复后 |
+|---|---|---|
+| churn 探针 rcAudit 孤儿 | 2000/2000 | 0 |
+| mem_exception_churn rc 末态 live | ~957,552 | **1302** |
+| mem_exception_churn full 末态 live | ~961,302 | **1302** |
+| full 模式 [SWEEPKEEP]（77 轮不收敛） | 持续 | **0 行** |
+
+Ambiguous verdict 不收敛面同根消失：verdict 的持有面就是本修复点名的泄漏单位。
