@@ -585,6 +585,30 @@ arming), accepted as the fair-share foundation cost.
 ## Test Baseline
 
 **Date:** 2026-11-14 | **Binary:** output/bin/al (macOS, Apple M4, Release)
+**Commit:** 3fbae846d — the pure-RC memory-system series' closing full-suite
+gate (B8-B13, the #281/#268 session, C14-C16, D17-D20 all landed).
+
+| Round | Total | Pass | Fail | Time |
+|---|---|---|---|---|
+| 1 Main | 1326 | 1325 | 1 | 15m55s |
+| 2 Single-Worker | 1296 | 1295 | 1 | 9m29s |
+| 3 Forced-Parallel | 1295 | 1295 | 0 | 9m09s |
+| 4 Stress | 280 | 280 | 0 | 3m29s |
+| 5 GC Stress | 73 | 73 | 0 | 2m45s |
+| 6 GC Cycle-Collector | 73 | 73 | 0 | 2m33s |
+| 7 GC Full-Forensics | 73 | 73 | 0 | 2m22s |
+
+Sub-suites: SPEC green, C++ UTs green, mem_suite 29/29 green (the new
+end-live ceiling active), cache/flat-name/bytecode-dump suites green. The
+only red is the committed-RED finalizer mismatch mirror
+(tests/SPEC/17_memory_governance/2_lifecycle_finalize/ - the user-class
+__finalize gap, documented in the test header); it is red by design until
+the class-method finalizer lands. The new GC Full-Forensics round is green
+across the board. This is the rolling full-suite baseline.
+
+---
+
+**Date:** 2026-11-14 | **Binary:** output/bin/al (macOS, Apple M4, Release)
 **Commit:** 11570aba8 (D19 docs) — the pure-RC memory-system series' perf gate
 (B8 per-class counters + B9 growth alarm + B10/B11 canary + B12 site tracking
 + B13 rc audit + the #281/#268 fixes + C14-C16 gates all landed).
