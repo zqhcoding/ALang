@@ -7599,6 +7599,11 @@ Each interface's detailed spec follows this structure:
 - **Edge cases**: handling of special inputs
 - **Examples**: annotated `.al` code samples
 
+
+**Builtin native module**: `gc` (§17.3) bypasses filesystem probing -
+`import gc` binds the VM-internal implementation directly (visible in
+`sys.modules`; the loading surface matches ordinary native modules).
+
 ### 16.2 The re Module (Regular Expressions)
 
 The `re` module provides regular expressions. Compilation enables UTF mode: patterns and text process as **Unicode codepoints** — `.` matches one codepoint, and all offsets (`m.start`/`m.end`/`m.span`) are **codepoint indices** (not byte offsets). Note: character classes like `\d`/`\w`/`\s` **match ASCII only by default** — `\d` does not match Arabic-Indic digits and `\w` does not match CJK letters; express Unicode character classes explicitly when needed.
@@ -14303,6 +14308,278 @@ logging.shutdown()
 
 ---
 
+## 17. Memory and Leak Governance
+
+ALang's memory management uses **reference counting as the only production
+reclamation path** (pure RC): every heap object's refcount is exact to one
+unit, and reaching zero destroys the object immediately. The cycle/full
+collectors are optional diagnostics and forensics surfaces, not production
+dependencies. This chapter defines the memory semantics, cycle-breaking
+mechanisms, the `gc` module's observation and governance surface, the leak
+detection contract, and the debugging methodology.
+
+### 17.1 Memory Model
+
+#### 17.1.1 Pure RC Semantics
+
+- Every heap object (Object/List/Dict/Set/String/Bytes/HeapFrame/
+  ExceptionInfo/Iterator) carries a refcount; **strong references are
+  established and released one-to-one** - assignment, argument passing and
+  container writes each hold one unit; slot overwrite, scope exit and
+  container shrinking each return one.
+- Reaching zero destroys immediately: `__finalize` runs first (if defined),
+  then children cascade. **Object death is deterministic, immediate, and
+  independent of GC rounds.**
+- Cycle members (mutually referencing, externally unreferenced) never reach
+  zero - pure RC does not reclaim cycles. Cycle-breaking options are 17.2;
+  automatic cycle collection runs only in the `AL_GC_MODE=cycle|full`
+  diagnostic modes.
+- Weak references (`weak` attributes, WeakRef, weak containers) hold no
+  strong units - see 17.2.1/17.2.2.
+
+Guard: `tests/SPEC/17_memory_governance/1_pure_rc/`.
+
+#### 17.1.2 Lifecycle and Finalizers
+
+- Objects may define `__finalize`; it runs at destruction (at most once)
+  to return native resources (handles/sockets/temp files).
+- Finalizers must not resurrect objects or create new cycle dependencies;
+  exceptions thrown inside a finalizer are swallowed and logged (no catch
+  surface in finalizer context).
+- The normal process exit path (`~VM`) clears the root set, drains the
+  deferred queues, then releases the residual heap wholesale; `exit()` and
+  panic paths take the emergency release (see §21 for the implementation
+  note on finalizer ordering).
+
+Guard: `tests/SPEC/17_memory_governance/2_lifecycle_finalize/`.
+
+#### 17.1.3 Ownership Tree
+
+- Containers and their elements, objects and their attributes form an
+  **ownership tree**: the parent holds strong units on children. Edges
+  outside the tree (closure captures, coroutine holds, native registries)
+  hold real units too, fully enumerated by the root walk (`gc_root_walk`).
+- Data payloads (list/dict/set internals) attach to the parent as **data
+  children** (real strong units); parent death releases them.
+- Every object's rc must equal the sum of its enumerable strong edges -
+  `gc.rcAudit()` (17.5.3) asserts this invariant.
+
+Guard: `tests/SPEC/17_memory_governance/3_ownership_tree/`.
+
+### 17.2 Cycle Breaking
+
+#### 17.2.1 weak Attributes
+
+See §7.1.2 (weak attribute semantics): a `weak` attribute slot holds no
+strong unit and reads void once the target dies. For non-owning parent to
+child edges (observers, caches, back-pointers).
+
+#### 17.2.2 weakref and Weak Containers
+
+See §15.5 (WeakRef/WeakDict/WeakSet/WeakKeyDict): the registries hold raw
+pointers in both directions, zero refcount units; upgrade adds one unit
+under the target's shard lock while it lives.
+
+#### 17.2.3 Explicit Cycle Breaking
+
+`gc.collect("cycle")` (17.3.1) is the statement-level synchronous
+cycle-breaking entry: one call converges the cycle reclamation (rc mode
+seeds from the root-mark walk, breaking cycles in every mode). Manual
+breaking uses weak edges or explicit `void` assignment.
+
+Guard: `tests/SPEC/17_memory_governance/4_explicit_break/`.
+
+#### 17.2.4 GUI/Editor Ownership Patterns
+
+Ownership conventions for long-lived hosts (GUI/editors):
+
+- **The host owns the tree roots, the script owns leaves**: window/document
+  trees belong to the host; script callbacks hold weak edges or borrowed
+  handles (`retain-object`/`pin-arg` sites, visible via the native surface
+  of `gc.stats()`).
+- **Listener deregistration must be symmetric**: an API that registers a
+  listener under a strong reference must provide the matching
+  deregistration; otherwise establish the listening edge with WeakRef.
+- **Unit accounting across the language boundary**: LangSlot handouts are
+  held by the native side with real units and must be released through
+  `ConsumeLangSlotGCRef`; leaks are named by the exit canary's
+  `native-held` sites (17.4.1).
+
+Guard: `tests/SPEC/17_memory_governance/5_host_ownership/`.
+
+### 17.3 The gc Module
+
+`import gc` binds the VM-internal builtin native module (no filesystem
+probing, visible in `sys.modules`).
+
+#### 17.3.1 collect
+
+- `gc.collect(mode = "cycle")`: statement-level synchronous explicit
+  reclamation. `mode` is `"cycle" | "full"`; invalid values raise
+  TypeError; collector-less builds refuse outright.
+- **Convergent**: one call loops internally for at most 8 rounds (freed
+  volume, candidate queue, deferred releases and verdict backlog all
+  drained); exceeding the cap records `truncated` (no work is lost - the
+  teardown drain is the backstop).
+- **Statement-level synchronous**: a call issued inside a native frame
+  (GcGuard active) defers to the next cadence window outside any guard;
+  after arrival the thread joins every convergence round until terminal.
+- Returns void; results are observed via `gc.stats()["lastCollect"]`
+  (four states: `completed | truncated | deferred | refused`).
+
+Guard: `tests/SPEC/17_memory_governance/6_collect/`.
+
+#### 17.3.2 stats / liveCount / mode
+
+- `gc.stats()`: one-snapshot dict - the nine type buckets (object/list/
+  dict/set/string/bytes/heapFrame/exceptionInfo/iterator), `other`,
+  `live` (their sum), `slabPages`, `mallocLive`, bookkeeping fields
+  (`internPoolSize`/`abandonedNewborns`/`pendingDataReleases`), `mode`,
+  and `lastCollect` (`state/kind/rounds/freed/durationMs`).
+- `gc.liveCount(cls?)`: no argument = total live; type names like
+  `"object"` read the type bucket; **user class names** read that class's
+  live instance count (a dense counter id is allocated at class
+  definition); unknown names raise TypeError.
+- `gc.mode()`: the process selector (`rc|cycle|full`, from `AL_GC_MODE`,
+  see §19.2).
+
+Guard: `tests/SPEC/17_memory_governance/7_stats_surface/`.
+
+#### 17.3.3 audit / findCycles / retainers
+
+Two-step protocol (diagnostic rounds run at the barrier quiescent window;
+the calling thread inside its native frame cannot arrive mid-call): the
+issue call returns void - the round runs at the next statement-level
+window - `gc.result()` delivers the report (void while pending; keep
+polling).
+
+- `gc.audit()`: unreachable-retained census - the histogram (`total` +
+  `byType`) of unmarked objects with a live refcount.
+- `gc.findCycles()`: the trial-deletion verdict redirected into a
+  read-only record - island groups (`islandCount` + `islands[].byType`);
+  v1 groups are dead-set partitions, not SCCs.
+- `gc.retainers(obj)`: reverse-holder naming - `refcount`, `expectedIn`,
+  `holders[]` (frame/heap/native/upvalue/argument categories).
+- `gc.auditObject(obj)`: the single-object ledger (the retainers'
+  expected-in edge accounting).
+- Single-flight: issuing while a report is pending/unread raises.
+
+Guard: `tests/SPEC/17_memory_governance/8_diagnostics/`.
+
+#### 17.3.4 snapshot / diff / auditObject / rcAudit
+
+- `gc.snapshot()`: archives the whole-heap histogram (up to 8), returns
+  `id`.
+- `gc.diff(id)`: the difference against the archive (`total` + `byType`);
+  unknown ids error.
+- `gc.rcAudit()`: the **universal rc bookkeeping audit** - per non-interned,
+  non-namespace heap object, the diff of rc against its enumerable strong
+  units (root slots + heap child edges + collector pins). `unaccounted`
+  (rc above expected: the non-enumerable C++ holder signal, samples carry
+  reverse-walk holder names) and `corrupt` (rc below expected:
+  bookkeeping damage - a hard invariant that must stay zero).
+- `gc.result()`: fetches the last diagnostic report (the two-step
+  protocol's pickup window).
+
+Guard: `tests/SPEC/17_memory_governance/9_rc_audit/`.
+
+### 17.4 Leak Detection
+
+#### 17.4.1 Canary Contract
+
+`AL_GC_LEAKCANARY=1` (or the embedder switch, 17.4.2) runs a census over
+the residual heap on the **normal completion path** (`VM::Run` returned,
+`~VM` releasing the heap):
+
+- Census point: after the deferred drains, before the registry
+  invalidation - the residual registered heap is the precise leak set.
+- Classification: **by-design retained** (interned strings, module
+  namespaces and their reachable closure, the native-held set) versus
+  **leak**; the leak set partitions into strong-edge components - pure
+  cycle islands versus dangling-rooted components (members whose rc
+  exceeds their internal edges = the non-enumerable C++ holder signal),
+  with reverse-holder naming and creation sites per dangling sample
+  (cross-referenced with `AL_GC_SITES`).
+- Report: `<dump dir>/alang_gc_leakcanary.log` (append mode), **format
+  frozen** (version field v1 in the header); `SystemExit`, panic and
+  emergency-release paths never trigger it.
+- Fingerprint gate: `tests/gc/baselines/canary_fingerprint.txt` line-diffs
+  the stable fields of a fixed workload (CI gate - format drift,
+  reclamation regressions and retention changes all break it).
+
+Guard: `tests/SPEC/17_memory_governance/10_canary/`.
+
+#### 17.4.2 Embedder Switches and Environment
+
+- env `AL_GC_LEAKCANARY=1` (`0`/empty = off; production default off).
+- Embedder API (C++, see §21): `VM::SetGcLeakCanary(bool)` enables the
+  census; `VM::SetGcLeakCanaryReportPath(path)` overrides the report file
+  path (empty keeps the dump dir default). Call before Run().
+- No ALang-level switch (scripts cannot enable or disable the census).
+
+Guard: `tests/SPEC/17_memory_governance/10_canary/` (the pure API gate is
+covered by the heavy UT `tests/ut/gc_canary_api/`).
+
+### 17.5 GC Debugging
+
+#### 17.5.1 Three-Mode Behavior
+
+| Mode | Selector | Responsibility |
+|---|---|---|
+| `rc` (production default) | `AL_GC_MODE` unset | Pure RC; no cycle collection; the explicit collect seeds from the root-mark walk |
+| `cycle` | `AL_GC_MODE=cycle` | RC main path + candidate cycle collection (trial-deletion) |
+| `full` | `AL_GC_MODE=full` | Forensic mark-sweep (grace ladder + holder-island verdict; the mem_suite oracle) |
+
+- An unknown `AL_GC_MODE` aborts at startup (fail-fast, naming the
+  variable).
+- The `ALANG_NO_COLLECTORS` build switch strips the collectors
+  (compile-as-gate); `gc.collect` refuses and a flag-build requesting
+  cycle/full aborts.
+- Explicit-collect reclamation semantics split by mode: rc is
+  deterministic (freed-ledger asserts); cycle/full leave candidate-pinned
+  islands alive-biased toward the automatic machinery (17.5.4).
+
+Guard: `tests/gc/test_gc_module_mode_matrix.al` (the three-mode
+differential matrix).
+
+#### 17.5.2 Diagnostic Switch Domains
+
+| Switch | Domain | Purpose |
+|---|---|---|
+| `AL_GC_STATS` | Round sampling | Comma tokens: `1` (sample)/`report`/`preserve`/`strict` (abort on islands)/`fanout`/`census`/`sweep`/`nocensus`/`ins-check`; unknown tokens abort |
+| `AL_GC_WATCH` | Per-round class deltas | `A,B` class-name list (cold-path resolved); prints non-zero `[GCWATCH] class=X delta=+N live=M` per round |
+| `AL_GC_GROWTH_ALARM` | Steady-state growth alarm | `on|1|true` (default off): a class growing monotonically across a 10-round window by >= 100 emits a one-shot `[GCGROWTH]` warning |
+| `AL_GC_SITES` | Allocation-site tracking | `full` (every allocation)/`sample` (1/N, `AL_GC_SITES_N` default 256)/`off` (production default, zero recording); ALang sites = (codeIndex, pc), resolved to source lines in reports |
+| `AL_GC_LEAKCANARY` | Exit census | 17.4.1 |
+| `AL_REF_REC` / `AL_REF_BALANCE_REPORT` | Ref ledger | Recording ring + balance report (`AL_REF_BALANCE_COLD=1` includes cold nodes + the full op history) |
+| `[GCROUND]`/`[GCSTATS]` under `AL_GC_STATS=1` | Round forensics | The round shape/verdict counters of 17.5.1 |
+
+Guard: `tests/gc/test_gc_module_growth_alarm.al`,
+`tests/gc/test_gc_module_alloc_sites.al`.
+
+#### 17.5.3 The RC Bookkeeping Audit
+
+`gc.rcAudit()`'s contract (17.3.4): **rc == the sum of enumerable strong
+units** means a balanced ledger; the design intent is explicitly NOT
+completeness - omissions (unaccounted) are signals, not assertions, while
+`corrupt` (rc below the enumerable expectation) is a hard invariant that
+must hold in every mode. CI gate: `tests/gc/test_gc_module_rc_audit.al`'s
+strict round (the rc default round) runs on every commit.
+
+Guard: `tests/gc/test_gc_module_rc_audit.al`.
+
+#### 17.5.4 Symptom Quick Reference
+
+| Symptom | First tool | Reading |
+|---|---|---|
+| live climbing, GCPAGES flat | `gc.audit` / `gc.rcAudit` | Real object retention: unaccounted samples name holders |
+| live flat, GCPAGES climbing | `[SLABTREND]`/`[GCPAGES]` | Allocator residency (fragmentation/deferred frees), not object leaks |
+| Short-process PASS blind spot | mem_suite end-live ceiling | Short spans judge the [GCSTATS] end state (same source as the 17.4.1 fingerprint) |
+| full rounds never converge | `[GCROUND]` ambig/kept | Permanent Ambiguous = a holding-surface leak (the #281-family signature) |
+| Non-zero exit leak report | canary + `AL_GC_SITES=full` | island = cycles; danglingRoots = dangling units (holders named) |
+
+(The quick reference is methodology guidance; no mirror assertions.)
+
 ## 18. CLI and Execution Modes
 
 
@@ -14511,6 +14788,10 @@ An invalid value (anything but the literals above) **fails fast at startup** (`a
 | `AL_GC_MAX_THRESHOLD` | unset (default 4000000) | the adaptive mode's per-round allocation-budget cap: the `gcThreshold_ = liveCount × growthFactor_` ratchet clamps to this value, preventing large-live-set workloads (burst allocation/large-buffer rebuilds) from pushing the heap into multiple GB and timing out single sweeps. Fixed-threshold mode (`AL_GC_THRESHOLD`) is unaffected. See `GcCollector::InitThreshold`. |
 | `AL_GC_ALLOC_TRACE_MS` | unset | in ASan builds, prints `ALLOC_TRACE <ms> <bytes>` lines to stderr at a millisecond interval, exposing the GC heap's byte footprint (the slope is the leak signal). Ineffective in non-ASan builds. Diagnostic. See `lang/c/vm/gc.cc`, `tests/gc/mem_suite/`. |
 | `AL_GC_FAULTINJ_PHANTOM_EDGES` | unset | **test fault-injection seam**: inflates internalIn by one for every root-named visited candidate (the measured "phantom internal edge exactly cancels the external anchor unit" defect shape), driving the root-census override path. Combined with `nocensus` it forms the census on/off × fault-injection A/B matrix (consumed by `tests/gc/test_gc_root_anchor_census.al`). |
+| `AL_GC_LEAKCANARY` | unset (off) | Exit leak census gate (§17.4): the normal completion path classifies the residual heap into `<dump dir>/alang_gc_leakcanary.log`; `0`/empty = off. Embedder API: `VM::SetGcLeakCanary`/`SetGcLeakCanaryReportPath` (§21). |
+| `AL_GC_WATCH` | unset | Per-round class delta sampling (§17.5.2): comma-separated class names, printing non-zero `[GCWATCH] class=X delta=+N live=M` per round. |
+| `AL_GC_GROWTH_ALARM` | unset (off) | Steady-state growth alarm (§17.5.2): `on`/`1`/`true` - a class growing monotonically across a 10-round window by >= 100 emits a one-shot `[GCGROWTH]` warning. |
+| `AL_GC_SITES` | unset (off) | Allocation-site tracking tiers (§17.5.2): `full`/`sample` (1/N, `AL_GC_SITES_N` default 256)/`off`. Leak report samples carry creation sites (source lines). |
 
 **Embedded-host forensics**:
 
@@ -15113,6 +15394,10 @@ struct Frame {
 **The frame pool:** Frames live in a preallocated `std::vector<Frame> frameStack_` (64 slots initially, doubling on overflow). `PushFrame` reuses existing slots (calling `clear()` to empty the vectors), avoiding repeated Frame allocation/free.
 
 ### 20.5 Garbage Collection
+
+> This section is the implementation view. The language-level memory
+> semantics, cycle-breaking mechanisms, the `gc` module contract and leak
+> governance live in §17.
 
 ALang's memory reclamation makes **reference counting (RC) the only production reclamation path, with the collectors as opt-in components** (`AL_GC_MODE` three-value selection, see §19.2):
 

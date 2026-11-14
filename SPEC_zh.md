@@ -7761,6 +7761,10 @@ fs 模块中接收路径参数的函数（**除 `fs.realpath` 外**）自动应�
 - **边界情形**：特殊输入的处理
 - **用例**：带注释的 `.al` 代码示例
 
+
+**内建原生模块**：`gc`（§17.3）不经文件系统探测——`import gc` 由 VM 直接绑定
+内建实现（`sys.modules` 可见，加载面与普通原生模块一致）。
+
 ### 16.2 re 模块（正则表达式）
 
 `re` 模块提供正则表达式支持。正则编译时启用 UTF 模式，模式与文本均按 **Unicode 码点**处理：`.` 匹配单个码点，所有偏移量（`m.start`/`m.end`/`m.span`）均为**码点索引**（非字节偏移）。注意：`\d`/`\w`/`\s` 等字符类**默认仅匹配 ASCII**——`\d` 不匹配阿拉伯-印度数字、`\w` 不匹配 CJK 等非 ASCII 文字；如需 Unicode 字符类语义需显式用字符类表达。
@@ -14491,6 +14495,227 @@ logging.shutdown()
 
 ---
 
+## 17. 内存与泄漏治理
+
+ALang 的内存管理以**引用计数为唯一生产回收路径**（纯 RC）：每个堆对象的引用
+计数精确到 1，计数归零即刻析构释放。环收集器（cycle/full）是可选的诊断与
+取证面，不是生产依赖。本章定义内存语义、断环机制、`gc` 模块的观测与治理
+接口、泄漏检测契约与调试方法论。
+
+### 17.1 内存模型
+
+#### 17.1.1 纯 RC 语义
+
+- 每个堆对象（Object/List/Dict/Set/String/Bytes/HeapFrame/ExceptionInfo/Iterator）
+  携带一个引用计数；**强引用的建立与断开一一对应**——赋值、实参传递、容器元素
+  写入各持有 1 个单位，槽覆盖、作用域退出、容器缩容各归还 1 个单位。
+- 计数归零立即析构：先运行 `__finalize`（若定义），再级联释放子对象。**对象
+  死亡是确定性的、即时的、与 GC 轮次无关**。
+- 环上对象（互相引用且不再被外部持有）计数永不归零——纯 RC 不回收环。断环
+  手段见 17.2；自动环回收仅在 `AL_GC_MODE=cycle|full` 诊断模式下启用。
+- 弱引用（`weak` 属性、WeakRef、弱容器）不持有强单位，见 17.2.1/17.2.2。
+
+守卫：`tests/SPEC/17_memory_governance/1_pure_rc/`。
+
+#### 17.1.2 生命周期与终结器
+
+- 对象可定义 `__finalize` 方法；析构时自动调用（至多一次），用于归还原生
+  资源（句柄/socket/临时文件）。
+- 终结器内不得复活对象或制造新环依赖；终结器抛出的异常被吞并并记录诊断
+  （终结器上下文无 catch 面）。
+- 进程正常退出路径（`~VM`）先清空根集、跑完延迟释放队列，再整体释放残堆；
+  `exit()`/panic 路径走紧急释放（跳过终结器顺序保证，见 §21 实现注记）。
+
+守卫：`tests/SPEC/17_memory_governance/2_lifecycle_finalize/`。
+
+#### 17.1.3 所有权树
+
+- 容器与其元素、对象与其属性构成**所有权树**：父持有子的强单位。树外引用
+  （父→子之外的边：闭包捕获、协程持有、原生注册表）同样持有真实单位，由
+  根枚举（`gc_root_walk`）完整覆盖。
+- 数据结构（list/dict/set 的内部载荷）以**数据子**形式挂在父对象上（真实
+  强单位）；父死亡即释放。
+- 每个对象的 rc 必须等于全部可枚举持有源的强边之和——`gc.rcAudit()`（17.5.3）
+  以此为不变量。
+
+守卫：`tests/SPEC/17_memory_governance/3_ownership_tree/`。
+
+### 17.2 断环机制
+
+#### 17.2.1 weak 属性
+
+见 §7.1.2（weak 属性语义）：`weak` 属性槽不持有强单位，目标死亡时读取返回
+void。适用于父→子的非所有权边（观察者、缓存、回指）。
+
+#### 17.2.2 weakref 与弱容器
+
+见 §15.5（WeakRef/WeakDict/WeakSet/WeakKeyDict）：注册表双向持有**裸指针**，
+零计数单位；upgrade 在目标存活 shard 锁下补 1 个单位。
+
+#### 17.2.3 显式断环
+
+`gc.collect("cycle")`（17.3.1）是语句级同步的断环入口：调用即收敛完成环回收
+（rc 模式经根标记种子走 trial-deletion，任意模式下可断环）。用户亦可用 weak
+边或显式置 `void` 手工断环。
+
+守卫：`tests/SPEC/17_memory_governance/4_explicit_break/`。
+
+#### 17.2.4 GUI/编辑器所有权模式
+
+长生命周期宿主（GUI/编辑器）的所有权约定：
+
+- **树根在宿主、叶子在脚本**：窗口/文档树由宿主持有，脚本回调只持弱边或
+  借用句柄（`retain-object`/`pin-arg` 站点，见 `gc.stats()` 的 native 面）。
+- **回调注销必须对称**：注册监听时持强引用的 API 必须提供对称注销；否则
+  用 WeakRef 建立监听边。
+- **跨语言边界的单位记账**：LangSlot 手出对象由原生侧持有真实单位，消费完
+  必须 `ConsumeLangSlotGCRef`/释放；泄漏以 exit canary 的 `native-held`
+  站点点名（17.4.1）。
+
+守卫：`tests/SPEC/17_memory_governance/5_host_ownership/`。
+
+### 17.3 gc 模块
+
+`import gc` 绑定 VM 内建原生模块（无文件系统探测，`sys.modules` 可见）。
+
+#### 17.3.1 collect
+
+- `gc.collect(mode = "cycle")`：语句级同步的显式回收。`mode` ∈
+  `"cycle" | "full"`；非法值抛 TypeError；no-collector 构建直接拒绝。
+- **收敛式**：单次调用内部循环 ≤8 轮（freed/候选队列/延迟释放/verdict 积压
+  均归零才算收敛）；超出记 `truncated`（仍保证不丢工作——teardown 兜底）。
+- **语句级同步**：调用线程在 native 帧内（GcGuard 活跃）时请求延迟至下一
+  无守卫 cadence 窗口到达；到达后逐轮参战直至终态。
+- 返回 void；结果经 `gc.stats()["lastCollect"]` 观测（四态：
+  `completed | truncated | deferred | refused`）。
+
+守卫：`tests/SPEC/17_memory_governance/6_collect/`。
+
+#### 17.3.2 stats / liveCount / mode
+
+- `gc.stats()`：单快照字典——9 个类型桶（object/list/dict/set/string/bytes/
+  heapFrame/exceptionInfo/iterator）、`other`、`live`（=各桶之和）、
+  `slabPages`、`mallocLive`、记账面（`internPoolSize`/`abandonedNewborns`/
+  `pendingDataReleases`）、`mode`、`lastCollect`（`state/kind/rounds/freed/
+  durationMs`）。
+- `gc.liveCount(cls?)`：无参=总存活；`"object"` 等类型名=类型桶；**用户类名**
+  =该类实例存活数（类定义时分配稠密计数 id）；未知名抛 TypeError。
+- `gc.mode()`：进程选择器（`rc|cycle|full`，`AL_GC_MODE`，见 §19.2）。
+
+守卫：`tests/SPEC/17_memory_governance/7_stats_surface/`。
+
+#### 17.3.3 audit / findCycles / retainers
+
+两步协议（诊断轮在屏障静止窗口运行，调用线程在 native 帧内不能中途到达）：
+issue 调用返回 void → 轮次在下一语句级窗口跑 → `gc.result()` 取报告
+（未就绪返回 void，继续 poll）。
+
+- `gc.audit()`：不可达滞留普查——unmarked 且 rc>0 的对象直方图
+  （`total` + `byType`）。
+- `gc.findCycles()`：trial-deletion verdict 的只读重定向——环岛分组
+  （`islandCount` + `islands[].byType`）；v1 分组为 dead-set 非 SCC。
+- `gc.retainers(obj)`：反向持有者点名——`refcount`、`expectedIn`、
+  `holders[]`（frame/heap/native/upvalue/argument 类别）。
+- `gc.auditObject(obj)`：单对象账本（同 retainers 的期望入边口径）。
+- 单飞纪律：已有 pending/unread 报告时新 issue 抛错。
+
+守卫：`tests/SPEC/17_memory_governance/8_diagnostics/`。
+
+#### 17.3.4 snapshot / diff / auditObject / rcAudit
+
+- `gc.snapshot()`：全堆直方图档案（≤8 个），返回 `id`。
+- `gc.diff(id)`：与档案差分（`total` + `byType`）；未知 id 报错。
+- `gc.rcAudit()`：**全堆 rc 记账审计**——对每个非 interned、非命名空间对象
+  diff rc 与可枚举强单位（根槽 + 堆子边 + 收集器 pin）。`unaccounted`（rc >
+  expected：不可枚举 C++ 持有信号，样本附反查 holder 点名）与 `corrupt`
+  （rc < expected：记账损坏，硬不变量须为 0）。
+- `gc.result()`：取上一次诊断轮报告（两步协议的取件口）。
+
+守卫：`tests/SPEC/17_memory_governance/9_rc_audit/`。
+
+### 17.4 泄漏检测
+
+#### 17.4.1 canary 契约
+
+`AL_GC_LEAKCANARY=1`（或嵌入器开关，17.4.2）在**正常完成路径**（`VM::Run`
+跑完返回，`~VM` 释放堆）对残余堆做普查：
+
+- 普查点 = 延迟释放排空后、注册表作废前——残余堆即精确泄漏集。
+- 分类：**by-design 保留**（interned 串、模块命名空间及其可达闭包、原生
+  持有集）与**泄漏**；泄漏内部按强边连通分量分组——纯环岛 vs 悬空根分量
+  （rc 超出内部边的成员 = 不可枚举 C++ 持有信号），悬空样本附反查 holder
+  点名与创建站点（17.4.1 与 `AL_GC_SITES` 交叉）。
+- 报告：`<dump dir>/alang_gc_leakcanary.log`（追加式），**格式冻结**（头部
+  版本字段 v1）；`SystemExit`/panic/紧急释放路径不触发。
+- 指纹门：`tests/gc/baselines/canary_fingerprint.txt` 对固定负载的稳定字段
+  逐行 diff（CI 门，格式漂移/回收回归/滞留变化即红）。
+
+守卫：`tests/SPEC/17_memory_governance/10_canary/`。
+
+#### 17.4.2 嵌入器开关与环境
+
+- env `AL_GC_LEAKCANARY=1`（`0`/空 = 关；生产默认关）。
+- 嵌入器 API（C++，见 §21）：`VM::SetGcLeakCanary(bool)` 启用；
+  `VM::SetGcLeakCanaryReportPath(path)` 覆盖报告文件路径（空 = dump dir
+  缺省）。Run 前调用。
+- 无 ALang 层开关（脚本不可开启/关闭泄漏普查）。
+
+守卫：`tests/SPEC/17_memory_governance/10_canary/`（重 UT
+`tests/ut/gc_canary_api/` 覆盖纯 API 门）。
+
+### 17.5 GC 调试
+
+#### 17.5.1 三模式行为
+
+| 模式 | 选择 | 职责 |
+|---|---|---|
+| `rc`（生产默认） | `AL_GC_MODE` 未设置 | 纯 RC；无环回收；显式 collect 走根标记种子 |
+| `cycle` | `AL_GC_MODE=cycle` | RC 主路径 + 候选环收集（trial-deletion） |
+| `full` | `AL_GC_MODE=full` | 取证 mark-sweep（grace 阶梯 + holder-island verdict；mem_suite 的 oracle） |
+
+- 未知 `AL_GC_MODE` 启动即 abort（fail-fast，点名变量）。
+- `ALANG_NO_COLLECTORS` 编译开关剥离收集器（编译即门禁）；该构建下
+  `gc.collect` 拒绝、flag 产物请求 cycle/full 即 abort。
+- 显式 collect 的回收语义按模式分工：rc 确定性回收（freed 账本断言）；
+  cycle/full 的候选钉住岛对根标记轮 alive-biased，归自动机制（17.5.4）。
+
+守卫：`tests/gc/test_gc_module_mode_matrix.al`（三模式差分矩阵）。
+
+#### 17.5.2 诊断开关域
+
+| 开关 | 域 | 用途 |
+|---|---|---|
+| `AL_GC_STATS` | 轮次采样 | 逗号 token：`1`（采样）/`report`/`preserve`/`strict`（岛即 abort）/`fanout`/`census`/`sweep`/`nocensus`/`ins-check`；未知 token abort |
+| `AL_GC_WATCH` | 逐轮类增量 | `A,B` 类名列表（冷路解析），每轮打印 `[GCWATCH] class=X delta=+N live=M`（仅非零增量） |
+| `AL_GC_GROWTH_ALARM` | 稳态增长报警 | `on|1|true`（默认关）：10 轮滑动窗内逐轮单调非降且净增 ≥100 的类一次性 `[GCGROWTH]` 警告 |
+| `AL_GC_SITES` | 分配点追踪 | `full`（每分配记录）/`sample`（1/N，`AL_GC_SITES_N` 缺省 256）/`off`（生产默认，零记录）；ALang 站点=(codeIndex,pc)，报告解析为源码行 |
+| `AL_GC_LEAKCANARY` | 退出普查 | 17.4.1 |
+| `AL_REF_REC` / `AL_REF_BALANCE_REPORT` | 引用记账 | 记账环 + 余额报告（`AL_REF_BALANCE_COLD=1` 含冷节点 + 全操作史） |
+| `AL_GC_STATS=1` 的 `[GCROUND]`/`[GCSTATS]` | 轮次取证 | 17.5.1 的轮形态/判决计数 |
+
+守卫：`tests/gc/test_gc_module_growth_alarm.al`、`tests/gc/test_gc_module_alloc_sites.al`。
+
+#### 17.5.3 RC 记账审计
+
+`gc.rcAudit()` 的判定口径（17.3.4）：**rc == Σ 可枚举强单位**为账本平衡；
+设计意图即不追求完备——遗漏面（unaccounted）是信号不是断言，`corrupt`
+（rc 低于可枚举期望）是硬不变量，任何模式下必须为 0。CI 门：
+`tests/gc/test_gc_module_rc_audit.al` 严格轮（rc 默认轮）每提交强制。
+
+守卫：`tests/gc/test_gc_module_rc_audit.al`。
+
+#### 17.5.4 症状速查表
+
+| 症状 | 首选工具 | 判读 |
+|---|---|---|
+| live 爬升、GCPAGES 平坦 | `gc.audit` / `gc.rcAudit` | 真实对象滞留：unaccounted 样本点名持有者 |
+| live 平坦、GCPAGES 爬升 | `[SLABTREND]`/`[GCPAGES]` | 分配器驻留（碎片/延迟释放），非对象泄漏 |
+| 短进程 PASS 盲区 | mem_suite 末态 live 上限 | 短 span 用 [GCSTATS] 末态判（17.4.1 指纹门同源） |
+| full 轮不收敛 | `[GCROUND]` ambig/kept | Ambiguous 永续 = 持有面泄漏（#281 族签名） |
+| 退出泄漏报告非零 | canary + `AL_GC_SITES=full` | island=环；danglingRoots=悬空单位（holder 点名） |
+
+（速查表为方法论指引，不做镜像断言。）
+
 ## 18. CLI 与运行方式
 
 
@@ -14700,6 +14925,10 @@ ALang 运行时通过环境变量控制多种行为。所有环境变量均为**
 | `AL_GC_MAX_THRESHOLD` | 未设置（默认 4000000） | 自适应模式下单轮分配预算上限：`gcThreshold_ = liveCount × growthFactor_` 的棘轮被钳制在该值，防止大 live 集负载（burst 分配/大缓冲重建）把堆推到多 GB 并让单轮清扫超时。固定阈值模式（`AL_GC_THRESHOLD`）不受影响。见 `GcCollector::InitThreshold`。 |
 | `AL_GC_ALLOC_TRACE_MS` | 未设置 | ASan 构建下按毫秒间隔向 stderr 打印 `ALLOC_TRACE <ms> <bytes>` 行，暴露 GC 堆字节足迹（斜率即泄漏信号）。非 ASan 构建无效。诊断用途。见 `lang/c/vm/gc.cc`、`tests/gc/mem_suite/`。 |
 | `AL_GC_FAULTINJ_PHANTOM_EDGES` | 未设置 | **测试故障注入缝**：对每个被根普查点名的候选节点将 internalIn 虚增 1（"幽灵内边恰好抵消外部锚点单位"的实测缺陷形态），驱动根锚点普查覆盖路径。与 `nocensus` 组合构成普查开/关 × 故障注入的 A/B 矩阵（`tests/gc/test_gc_root_anchor_census.al` 消费）。 |
+| `AL_GC_LEAKCANARY` | 未设置（关） | 退出泄漏普查门（§17.4）：正常完成路径对残余堆分类报告至 `<dump dir>/alang_gc_leakcanary.log`；`0`/空 = 关。嵌入器 API：`VM::SetGcLeakCanary`/`SetGcLeakCanaryReportPath`（§21）。 |
+| `AL_GC_WATCH` | 未设置 | 逐轮类增量采样（§17.5.2）：逗号分隔类名列表，每轮打印非零 `[GCWATCH] class=X delta=+N live=M`。 |
+| `AL_GC_GROWTH_ALARM` | 未设置（关） | 稳态增长报警（§17.5.2）：`on`/`1`/`true` 开启——10 轮滑动窗内单调非降且净增 ≥100 的类一次性 `[GCGROWTH]` 警告。 |
+| `AL_GC_SITES` | 未设置（off） | 分配点追踪三档（§17.5.2）：`full`/`sample`（1/N，`AL_GC_SITES_N` 缺省 256）/`off`。泄漏报告的样本行附创建站点（源码行）。 |
 
 **嵌入宿主取证**：
 
@@ -15307,6 +15536,8 @@ struct Frame {
 **帧池机制：** Frame 存储在预分配的 `std::vector<Frame> frameStack_` 中（初始 64 个槽位，溢出时翻倍扩容）。`PushFrame` 复用已有槽位（调用 `clear()` 清空向量），避免反复分配/释放 Frame 对象。
 
 ### 20.5 垃圾回收（GC）
+
+> 本节为实现视角。语言级内存语义、断环机制、`gc` 模块契约与泄漏治理见 §17。
 
 ALang 的内存回收以**引用计数（RC）为唯一生产回收路径，收集器为可选件**（`AL_GC_MODE` 三值选择，见 §19.2）：
 
