@@ -2298,8 +2298,13 @@ void DumpRefBalanceReport() {
     }
     const uint32_t refs = rec.refOps.load(std::memory_order_relaxed);
     const uint32_t unrefs = rec.unrefOps.load(std::memory_order_relaxed);
-    if (refs < 100) {
-      continue;  // cold nodes: exit-time holders legitimately skew
+    // AL_REF_BALANCE_COLD=1 (forensic): include cold nodes - the rc=1
+    // orphan hunt needs every node whose ref/unref counts diverge, not just
+    // high-traffic ones. Default keeps the 100-op floor (exit-time holders
+    // legitimately skew cold nodes).
+    static const bool coldOn = std::getenv("AL_REF_BALANCE_COLD") != nullptr;
+    if (refs < (coldOn ? 1u : 100u)) {
+      continue;
     }
     ++hotNodes;
     if (refs == unrefs) {
@@ -2363,6 +2368,40 @@ void DumpRefBalanceReport() {
           (unsigned long long)(ou1 & 0xFFFFFFFFFFFFULL),
           (unsigned long long)(rec.firstOverUnrefCaller2.load(std::memory_order_relaxed) & 0xFFFFFFFFFFFFULL),
           (unsigned long long)(rec.firstOverUnrefCaller3.load(std::memory_order_relaxed) & 0xFFFFFFFFFFFFULL));
+        std::fputs(buf, stderr);
+      }
+    }
+    // AL_REF_BALANCE_COLD forensics: scan the global ring for this node's
+    // last recorded REF op and print its VM frame (code, pc) - the leaking
+    // +1's ALang statement. The ring is the only surface that carries the
+    // frame context; the per-node table keeps caller addresses only.
+    if (coldOn) {
+      // Full op history for the diverging node, oldest first: the unpaired
+      // +1 names the leaking site, the paired ops show the lifecycle.
+      const size_t ringCap = kRefRingSize;
+      const uint64_t head = gRefRingIdx.load(std::memory_order_relaxed);
+      for (uint64_t fwd = ringCap; fwd > 0; --fwd) {
+        const RefRec &rr = gRefRing[(head - fwd) & (ringCap - 1)];
+        if (rr.node.load(std::memory_order_relaxed) != node) {
+          continue;
+        }
+        const uint64_t rcAfter = rr.rcAfter.load(std::memory_order_relaxed);
+        if (rr.hasFrame.load(std::memory_order_relaxed) != 0) {
+          std::snprintf(
+            buf, sizeof(buf), "[REFBALANCE]   op %s rc=%llu frame code=%u pc=%u slot=%llx caller=%llx/%llx\n",
+            rr.unref.load(std::memory_order_relaxed) != 0 ? "-1" : "+1",
+            rcAfter == UINT64_MAX ? 0ULL : (unsigned long long)rcAfter, rr.code.load(std::memory_order_relaxed),
+            rr.pc.load(std::memory_order_relaxed), (unsigned long long)rr.slot.load(std::memory_order_relaxed),
+            (unsigned long long)(rr.caller.load(std::memory_order_relaxed) & 0xFFFFFFFFFFFFULL),
+            (unsigned long long)(rr.caller2.load(std::memory_order_relaxed) & 0xFFFFFFFFFFFFULL));
+        } else {
+          std::snprintf(buf, sizeof(buf), "[REFBALANCE]   op %s rc=%llu frameless site=%u caller=%llx/%llx\n",
+                        rr.unref.load(std::memory_order_relaxed) != 0 ? "-1" : "+1",
+                        rcAfter == UINT64_MAX ? 0ULL : (unsigned long long)rcAfter,
+                        rr.nativeSite.load(std::memory_order_relaxed),
+                        (unsigned long long)(rr.caller.load(std::memory_order_relaxed) & 0xFFFFFFFFFFFFULL),
+                        (unsigned long long)(rr.caller2.load(std::memory_order_relaxed) & 0xFFFFFFFFFFFFULL));
+        }
         std::fputs(buf, stderr);
       }
     }
