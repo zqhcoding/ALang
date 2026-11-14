@@ -584,6 +584,24 @@ arming), accepted as the fair-share foundation cost.
 
 ## Test Baseline
 
+**Date:** 2026-11-14 | **Binary:** output/bin/al (macOS, Apple M4, Release)
+**Commit:** 11570aba8 (D19 docs) — the pure-RC memory-system series' perf gate
+(B8 per-class counters + B9 growth alarm + B10/B11 canary + B12 site tracking
++ B13 rc audit + the #281/#268 fixes + C14-C16 gates all landed).
+
+Benchmark (`--al-only --c-only`, single sweep) vs the 2026-11-13 table: every
+row inside the noise band or better — oop/class_instantiate 625 -> 626 ms (the
+per-class counter stamp costs nothing measurable), datastruct/dict_get_set
+378 -> 383, gc/gc_pause 123 -> 129 (+4.8 percent, inside the single-sweep
+load-flake band), gc/gc_throughput 335 -> 341, datastruct/list_append_pop
+1357 -> 1366, micro/binop_int 9 -> 9, micro/cmp_jump 26 -> 24. The B8-B13
+additions touch GcNew/RegisterObject (one stamp plus one cached-tier load per
+allocation; classified objects add one relaxed fetch_add) and leave the
+GcRef/GcUnref hot paths untouched — zero new branches on the refcount paths,
+no measurable cost on any row.
+
+---
+
 **Date:** 2026-11-13 | **Binary:** output/bin/al (macOS, Apple M4, Release)
 **Commit:** 84b11b2c (feat(vm): diagnostic rounds on the gc module) - the
 full-suite gate closing the gc module series (per-type counters, explicit
