@@ -1603,6 +1603,40 @@ run_gc_cycle_round() {
     ROUND_SKIP_MEM="false"
 }
 
+# Full-forensics round: the forensic mark-sweep collector under the gc
+# category. The default round covers the RC-only process default and the
+# cycle round covers the opt-in trial-deletion collector; this covers the
+# third mode - the leak-verdict oracle the memory suite keys on (grace
+# ladder, holder-island verdicts, sweep invariants). Tests that pin their
+# own AL_GC_MODE win (per-test pins apply after ROUND_ENV).
+run_gc_full_round() {
+    local gc_effective=""
+    if [ -n "$FILTERED_CATEGORIES" ]; then
+        gc_effective="$(categories_intersect "$FILTERED_CATEGORIES" "gc")"
+        gc_effective="$(echo $gc_effective | xargs)"
+    else
+        gc_effective="gc"
+    fi
+    if [ -z "$gc_effective" ]; then
+        return 0
+    fi
+    echo ""
+    echo "========================================="
+    echo "  Mode round: full forensics (AL_GC_MODE=full)"
+    echo "========================================="
+    ROUND_ENV="AL_GC_MODE=full"
+    ROUND_CATEGORIES="$gc_effective"
+    ROUND_SKIP_SPEC="true"
+    ROUND_SKIP_UT="true"
+    ROUND_SKIP_MEM="true"
+    run_test_round "GC Full-Forensics Round" ""
+    ROUND_ENV=""
+    ROUND_CATEGORIES=""
+    ROUND_SKIP_SPEC="false"
+    ROUND_SKIP_UT="false"
+    ROUND_SKIP_MEM="false"
+}
+
 if [ -n "$STRESS_ONLY" ]; then
     # Crash-topic focus: run the stress rounds only. The default M:N round
     # and the single-worker round are skipped entirely so a crash hunt
@@ -1612,6 +1646,7 @@ if [ -n "$STRESS_ONLY" ]; then
     run_scheduling_stress_round
     run_gc_stress_round
     run_gc_cycle_round
+    run_gc_full_round
 elif [ "$MODE_ROUNDS" = true ] && [ "$RUN_MODE" = "single" ]; then
     echo ""
     echo "========================================="
@@ -1628,14 +1663,16 @@ elif [ "$MODE_ROUNDS" = true ] && [ "$RUN_MODE" = "single" ]; then
         run_gc_stress_round
     fi
     run_gc_cycle_round
+    run_gc_full_round
     ROUND_ENV=""
     ROUND_CATEGORIES=""
 else
     # Plain gate (single or double round, no mode rounds): the cycle
     # collector round is still part of the standard verification - the
     # default round covers the RC-only process default, this covers the
-    # opt-in collector.
+    # opt-in collector, and the full round covers the forensic oracle.
     run_gc_cycle_round
+    run_gc_full_round
 fi
 
 print_final_summary
