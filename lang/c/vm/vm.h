@@ -1344,6 +1344,11 @@ class VM {
     pc = static_cast<uint32_t>(f->pc);
     return true;
   }
+
+  // Root-unit ledger helper for the rc audit (defined in gc_root_walk.h):
+  // counts the coordinator exec's root surfaces once - ForEachRootSlot
+  // enumerates them twice and unit accounting subtracts this pass.
+  void CountCoordinatorExecUnits(std::unordered_map<GcHeader *, int64_t> &expected);
   bool IsJitEnabled() const { return jitEnabled_; }
   void SetJitDump(bool enabled) { jitDump_ = enabled; }
   bool IsJitDump() const { return jitDump_; }

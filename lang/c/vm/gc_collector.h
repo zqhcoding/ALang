@@ -75,7 +75,7 @@ struct GcLastCollect {
 // observes the quiesced heap at the barrier and reports; nothing is
 // reclaimed (findCycles records the island groups the trial-deletion verdict
 // found instead of freeing them).
-enum class GcDiagOp { kAudit, kFindCycles, kRetainers, kSnapshot, kDiff, kAuditObject };
+enum class GcDiagOp { kAudit, kFindCycles, kRetainers, kSnapshot, kDiff, kAuditObject, kRcAudit };
 
 // One (type, class) histogram bucket.
 struct GcDiagTypeCount {
@@ -114,6 +114,27 @@ struct GcDiagResult {
   std::vector<GcDiagHolder> holders;
   // kSnapshot: the archive id (kDiff's argument).
   uint64_t snapshotId = 0;
+  // kRcAudit: the ledger diff over every non-interned, non-namespace heap
+  // object - rc minus the enumerable strong units (root slots, heap child
+  // edges, collector pins). rc > expected names a non-enumerable C++ holder
+  // (the dangling-unit signal); rc < expected names bookkeeping damage.
+  // rc <= 0 objects skip (destroy claims in flight own their edges).
+  uint64_t rcAudited = 0;
+  uint64_t rcUnaccounted = 0;
+  uint64_t rcCorrupt = 0;
+  uint64_t rcEdges = 0;                        // total enumerable units counted (informational)
+  std::vector<GcDiagTypeCount> rcCorruptHist;  // (type, class) of the corrupt set
+  // The first unaccounted objects with their named holders (bounded; the
+  // calibration surface - each row is {type, class, rc, expected, holders}).
+  struct RcAuditSample {
+    int type = 0;
+    std::string className;
+    int64_t rc = 0;
+    int64_t expected = 0;
+    std::vector<std::string> holders;
+  };
+  std::vector<RcAuditSample> rcUnaccountedSamples;
+  std::vector<RcAuditSample> rcCorruptSamples;  // bounded mirror for the corrupt set
 };
 
 // An archived live-set histogram (gc.snapshot / gc.diff).

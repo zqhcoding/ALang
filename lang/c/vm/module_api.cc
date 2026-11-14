@@ -1925,6 +1925,9 @@ static LangSlot GcDiagReportToLang(LangModuleApi *api, const GcDiagResult &r) {
     case GcDiagOp::kAuditObject:
       opName = "auditObject";
       break;
+    case GcDiagOp::kRcAudit:
+      opName = "rcAudit";
+      break;
     case GcDiagOp::kAudit:
       opName = "audit";
       break;
@@ -1962,6 +1965,55 @@ static LangSlot GcDiagReportToLang(LangModuleApi *api, const GcDiagResult &r) {
       api->ListAppend(api, &islands, d);
     }
     api->DictPut(api, &dict, api->MakeString("islands"), islands);
+    return dict;
+  }
+  if (r.op == GcDiagOp::kRcAudit) {
+    api->DictPut(api, &dict, api->MakeString("audited"), api->MakeInt(static_cast<int64_t>(r.rcAudited)));
+    api->DictPut(api, &dict, api->MakeString("unaccounted"), api->MakeInt(static_cast<int64_t>(r.rcUnaccounted)));
+    api->DictPut(api, &dict, api->MakeString("corrupt"), api->MakeInt(static_cast<int64_t>(r.rcCorrupt)));
+    api->DictPut(api, &dict, api->MakeString("edges"), api->MakeInt(static_cast<int64_t>(r.rcEdges)));
+    LangSlot buckets = api->MakeDict(api);
+    for (const auto &tc : r.histogram) {
+      const std::string key = std::string(GcDiagTypeName(tc.type)) + (tc.className.empty() ? "" : ":" + tc.className);
+      api->DictPut(api, &buckets, api->MakeString(key.c_str()), api->MakeInt(static_cast<int64_t>(tc.count)));
+    }
+    api->DictPut(api, &dict, api->MakeString("unaccountedByType"), buckets);
+    LangSlot corrupt = api->MakeDict(api);
+    for (const auto &tc : r.rcCorruptHist) {
+      const std::string key = std::string(GcDiagTypeName(tc.type)) + (tc.className.empty() ? "" : ":" + tc.className);
+      api->DictPut(api, &corrupt, api->MakeString(key.c_str()), api->MakeInt(static_cast<int64_t>(tc.count)));
+    }
+    api->DictPut(api, &dict, api->MakeString("corruptByType"), corrupt);
+    LangSlot samples = api->MakeList(api);
+    for (const auto &s : r.rcUnaccountedSamples) {
+      LangSlot d = api->MakeDict(api);
+      const std::string typeName = std::string(GcDiagTypeName(s.type)) + (s.className.empty() ? "" : ":" + s.className);
+      api->DictPut(api, &d, api->MakeString("type"), api->MakeString(typeName.c_str()));
+      api->DictPut(api, &d, api->MakeString("rc"), api->MakeInt(s.rc));
+      api->DictPut(api, &d, api->MakeString("expected"), api->MakeInt(s.expected));
+      LangSlot holders = api->MakeList(api);
+      for (const auto &hd : s.holders) {
+        api->ListAppend(api, &holders, api->MakeString(hd.c_str()));
+      }
+      api->DictPut(api, &d, api->MakeString("holders"), holders);
+      api->ListAppend(api, &samples, d);
+    }
+    api->DictPut(api, &dict, api->MakeString("unaccountedSamples"), samples);
+    LangSlot corruptSamples = api->MakeList(api);
+    for (const auto &s : r.rcCorruptSamples) {
+      LangSlot d = api->MakeDict(api);
+      const std::string typeName = std::string(GcDiagTypeName(s.type)) + (s.className.empty() ? "" : ":" + s.className);
+      api->DictPut(api, &d, api->MakeString("type"), api->MakeString(typeName.c_str()));
+      api->DictPut(api, &d, api->MakeString("rc"), api->MakeInt(s.rc));
+      api->DictPut(api, &d, api->MakeString("expected"), api->MakeInt(s.expected));
+      LangSlot holders = api->MakeList(api);
+      for (const auto &hd : s.holders) {
+        api->ListAppend(api, &holders, api->MakeString(hd.c_str()));
+      }
+      api->DictPut(api, &d, api->MakeString("holders"), holders);
+      api->ListAppend(api, &corruptSamples, d);
+    }
+    api->DictPut(api, &dict, api->MakeString("corruptSamples"), corruptSamples);
     return dict;
   }
   // audit / snapshot / diff: a histogram dict keyed by type[:class], plus the
@@ -2067,6 +2119,12 @@ static LangSlot GcAuditObjectFn(LangModuleApi *api, LangSlot *args, int argc) {
   return GcDiagIssue(api, GcDiagOp::kAuditObject, target, 0);
 }
 
+static LangSlot GcRcAuditFn(LangModuleApi *api, LangSlot *args, int argc) {
+  (void)args;
+  (void)argc;
+  return GcDiagIssue(api, GcDiagOp::kRcAudit, nullptr, 0);
+}
+
 void InitBuiltinNativeModule(const std::string &moduleName, LangModuleApi *api) {
   if (moduleName == "gc") {
     api->RegisterFunction(api, "collect", GcCollectFn, 1);
@@ -2079,6 +2137,7 @@ void InitBuiltinNativeModule(const std::string &moduleName, LangModuleApi *api) 
     api->RegisterFunction(api, "snapshot", GcSnapshotFn, 0);
     api->RegisterFunction(api, "diff", GcDiffFn, 1);
     api->RegisterFunction(api, "auditObject", GcAuditObjectFn, 1);
+    api->RegisterFunction(api, "rcAudit", GcRcAuditFn, 0);
     api->RegisterFunction(api, "result", GcResultFn, 0);
     return;
   }

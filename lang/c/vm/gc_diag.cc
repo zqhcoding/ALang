@@ -207,6 +207,126 @@ bool GcCollector::DiagReportReady() {
   return diagInFlight_;
 }
 
+namespace {
+
+const char *RcAuditTypeName(int type) {
+  switch (type) {
+    case GcType_Object:
+      return "Object";
+    case GcType_List:
+      return "List";
+    case GcType_Dict:
+      return "Dict";
+    case GcType_Set:
+      return "Set";
+    case GcType_String:
+      return "String";
+    case GcType_Bytes:
+      return "Bytes";
+    case GcType_HeapFrame:
+      return "HeapFrame";
+    case GcType_ExceptionInfo:
+      return "ExceptionInfo";
+    case GcType_Iterator:
+      return "Iterator";
+    default:
+      return "Other";
+  }
+}
+
+// Reverse-holder naming for an unaccounted object (the audit's calibration
+// surface): heap reverse edges, a root-slot match, and the collector's C++
+// registries. Bounded output; the mirrors of the canary's holder walk.
+struct RcAuditRootMatchSink {
+  GcHeader *target;
+  bool matched = false;
+  void Slot(const Slot &s) {
+    const SlotType st = s.Type();
+    if (st == SlotFunction || st == SlotGraph || st == SlotClass) {
+      return;
+    }
+    if (s.GcPtr() == target) {
+      matched = true;
+    }
+  }
+  void Header(GcHeader *h) {
+    if (h == target) {
+      matched = true;
+    }
+  }
+};
+
+constexpr size_t kRcAuditHolderLines = 4;
+
+void NameUnaccountedHolders(VM *vm, GcHeader *target, std::vector<std::string> &out) {
+  size_t named = 0;
+  GcCollector::instance().ForEachHeapObject([&](GcHeader *h) {
+    if (h == target || named >= kRcAuditHolderLines) {
+      return;
+    }
+    const char *cls = h->type == GcType_Object ? reinterpret_cast<Object *>(h)->className.c_str() : "";
+    const std::string holderName =
+      std::string(RcAuditTypeName(static_cast<int>(h->type))) + (cls[0] == '\0' ? "" : std::string("/") + cls);
+    ForEachGcChild(
+      vm, h,
+      [&](const Slot &s) {
+        if (named >= kRcAuditHolderLines) {
+          return;
+        }
+        const SlotType st = s.Type();
+        if (st == SlotFunction || st == SlotGraph || st == SlotClass) {
+          CallableExt *ext = s.GetCallable();
+          if (ext == nullptr || ext->upvalues == nullptr) {
+            return;
+          }
+          for (int i = 0; i < ext->upvalueCount; ++i) {
+            Upvalue *uv = ext->upvalues[i];
+            if (uv != nullptr && uv->closeState.load(std::memory_order_acquire) == kUvClosed &&
+                uv->heapValue.GcPtr() == target) {
+              out.push_back("upvalue of " + holderName);
+              named += 1;
+              return;
+            }
+          }
+          return;
+        }
+        if (s.GcPtr() == target) {
+          out.push_back("slot of " + holderName);
+          named += 1;
+        }
+      },
+      [&](GcHeader *ch, bool refHeld) {
+        if (refHeld && ch == target && named < kRcAuditHolderLines) {
+          out.push_back("data edge from " + holderName);
+          named += 1;
+        }
+      });
+  });
+  if (vm != nullptr && named < kRcAuditHolderLines) {
+    RcAuditRootMatchSink sink{target};
+    vm->ForEachRootSlot(sink);
+    if (sink.matched) {
+      out.push_back("root slot (mark roots)");
+      named += 1;
+    }
+  }
+  auto &gc = GcCollector::instance();
+  for (GcHeader *h : gc.SnapshotTempRoots()) {
+    if (h == target && named < kRcAuditHolderLines) {
+      out.push_back("temp-root registry");
+      named += 1;
+    }
+  }
+  for (GcHeader *h : GcCollector::t_deferredTempRoots) {
+    if (h == target && named < kRcAuditHolderLines) {
+      out.push_back("deferred temp roots (this thread)");
+      named += 1;
+    }
+  }
+}
+
+}  // namespace
+
 void GcCollector::DiagRound() {
   GcDiagOp op = GcDiagOp::kAudit;
   GcHeader *target = nullptr;
@@ -222,6 +342,9 @@ void GcCollector::DiagRound() {
 
   GcDiagResult &out = diagResult_;
   out.op = op;
+  // kRcAudit's expected-unit ledger (per-object unit counts); built by the
+  // kRcAudit case below.
+  std::unordered_map<GcHeader *, int64_t> expected;
 
   // Root census (shared by every op): GcMarkRoots clears the birth-guard
   // marks, traces every C++ root structure (the interned pool included) and
@@ -232,6 +355,131 @@ void GcCollector::DiagRound() {
   }
 
   switch (op) {
+    case GcDiagOp::kRcAudit: {
+      // Universal rc bookkeeping audit: every non-interned, non-namespace
+      // heap object's rc minus its enumerable strong units. Design intent
+      // is NOT completeness - an unaccounted unit (rc > expected) is a
+      // SIGNAL naming a non-enumerable C++ holder (the dangling-unit
+      // family); rc < expected names bookkeeping damage. rc <= 0 objects
+      // skip (a destroy claim in flight owns their edges).
+      // 1. Root slots (temp roots, frame stacks, scheduler queues, exec
+      //    states, module caches, closed upvalues, sync payloads, the
+      //    native-held + call-result registries): one unit each.
+      LedgerUnitSink rootSink{expected};
+      if (vm_ != nullptr) {
+        vm_->ForEachRootSlot(rootSink);
+        // The walk double-enumerates the coordinator exec's surfaces;
+        // subtract one copy so each unit counts once.
+        std::unordered_map<GcHeader *, int64_t> dup;
+        vm_->CountCoordinatorExecUnits(dup);
+        for (auto &kv : dup) {
+          expected[kv.first] -= kv.second;
+        }
+      }
+      // 2. Whole-heap child edges: strong slot edges and refHeld header
+      //    edges carry units. Namespace/interned objects' outgoing slots
+      //    still count into their (auditable) targets; the attrs/flatAttrs
+      //    duplicated slot pair holds two real units and counts twice -
+      //    consistent with the canary's edge accounting.
+      ForEachHeapObject([&](GcHeader *h) {
+        ForEachGcChild(
+          vm_, h,
+          [&](const Slot &s) {
+            const SlotType st = s.Type();
+            if (st == SlotFunction || st == SlotGraph || st == SlotClass) {
+              return;  // upvalue units ride the upvalue-pool root walk
+            }
+            rootSink.Bump(s.GcPtr());
+          },
+          [&](GcHeader *ch, bool refHeld) {
+            if (refHeld) {
+              rootSink.Bump(ch);
+            }
+          });
+      });
+      // 3. Collector-owned pins: newborn birth pins, queued candidate pins,
+      //    pending data-child pins (temp roots ride the root walk).
+      {
+        std::lock_guard<std::mutex> lock(newbornMutex_);
+        for (const auto &rec : newbornPendingList_) {
+          // The list entry lags arbitrarily behind the birth (it is the
+          // prune's classification bookkeeping); the kBirthPinFlag owns the
+          // exactly-once release, so only the flag names a live unit.
+          if (rec.h != nullptr && (rec.h->sweepGrace.load(std::memory_order_relaxed) & kBirthPinFlag) != 0) {
+            rootSink.Bump(rec.h);
+          }
+        }
+      }
+      {
+        std::lock_guard<std::mutex> lock(candidateMutex_);
+        for (const auto &entry : candidateDeque_) {
+          // Same arbitration: an eagerly claimed pin cleared kCandidateFlag
+          // (its unit was consumed by the claimer) - only the flag counts.
+          if (entry.pinned && entry.h != nullptr &&
+              (entry.h->sweepGrace.load(std::memory_order_relaxed) & kCandidateFlag) != 0) {
+            rootSink.Bump(entry.h);
+          }
+        }
+      }
+      {
+        std::lock_guard<std::mutex> lock(dataReleaseMutex_);
+        for (GcHeader *h : pendingDataReleases_) {
+          rootSink.Bump(h);
+        }
+      }
+      // Instruction-scoped deferred temp roots of the ROUND thread (the
+      // coordinator): each entry holds a real GcRef unit until the next
+      // instruction boundary drains it. Other threads' batches drain at
+      // their own safepoint arrival before parking; a residue here would
+      // surface as an unaccounted unit on their objects.
+      for (GcHeader *h : t_deferredTempRoots) {
+        rootSink.Bump(h);
+      }
+      for (const auto &kv : expected) {
+        out.rcEdges += static_cast<uint64_t>(kv.second > 0 ? kv.second : 0);
+      }
+      // 4. The diff.
+      ForEachHeapObject([&](GcHeader *h) {
+        if (IsInterned(h) || (h->sweepGrace.load(std::memory_order_relaxed) & kModuleNsFlag) != 0) {
+          return;
+        }
+        const int64_t rc = static_cast<int64_t>(h->refcount.load(std::memory_order_acquire) & ~kInternedFlag);
+        if (rc <= 0) {
+          return;
+        }
+        out.rcAudited += 1;
+        const auto it = expected.find(h);
+        const int64_t exp = it == expected.end() ? 0 : it->second;
+        if (rc > exp) {
+          out.rcUnaccounted += 1;
+          ClassifyBucket(out.histogram, h);
+          if (out.rcUnaccountedSamples.size() < 8) {
+            GcDiagResult::RcAuditSample sample;
+            sample.type = static_cast<int>(h->type);
+            sample.className = h->type == GcType_Object ? reinterpret_cast<Object *>(h)->className : "";
+            sample.rc = rc;
+            sample.expected = exp;
+            NameUnaccountedHolders(vm_, h, sample.holders);
+            out.rcUnaccountedSamples.push_back(std::move(sample));
+          }
+        } else if (rc < exp) {
+          out.rcCorrupt += 1;
+          ClassifyBucket(out.rcCorruptHist, h);
+          if (out.rcCorruptSamples.size() < 8) {
+            GcDiagResult::RcAuditSample sample;
+            sample.type = static_cast<int>(h->type);
+            sample.className = h->type == GcType_Object ? reinterpret_cast<Object *>(h)->className : "";
+            sample.rc = rc;
+            sample.expected = exp;
+            NameUnaccountedHolders(vm_, h, sample.holders);
+            out.rcCorruptSamples.push_back(std::move(sample));
+          }
+        }
+      });
+      out.ok = true;
+      break;
+    }
+
     case GcDiagOp::kAudit: {
       // Unreachable-RETAINED census: unmarked with a live refcount - the
       // exact shape the RC-only mode keeps until exit and the explicit

@@ -252,6 +252,20 @@ void VM::ForEachRootSlot(Sink &&sink) {
     }
   }
 
+  // Early native-wake handoff staging (earlyWakes_): entries pin their frame
+  // (the staging can outlive the slice - see the member comment), so the
+  // frame stays reachable and its pin unit is enumerable from here. Without
+  // this pass a staged frame reads as an unaccounted rc unit (and the mark
+  // walk could free a frame whose wake has not been replayed yet).
+  {
+    std::lock_guard<std::mutex> lock(earlyWakeMutex_);
+    for (auto &entry : earlyWakes_) {
+      if (entry.first != nullptr) {
+        sink.Header(reinterpret_cast<GcHeader *>(entry.first));
+      }
+    }
+  }
+
   // Trace hook (sys.setTrace) and debug callback.
   sink.Slot(traceHook_);
   sink.Slot(debugCallback_);
@@ -337,6 +351,45 @@ void VM::ForEachRootSlot(Sink &&sink) {
   for (GcHeader *h : nativeHeld) {
     sink.Header(h);
   }
+}
+
+// Root-unit ledger sink (the rc audit's expected_in accounting): every
+// enumerated slot/header carries one refcount unit. Callable slots skip -
+// the callable is C++ memory and its closed-upvalue targets are counted
+// exactly once by the upvalue-pool walk inside ForEachRootSlot. Interned
+// and module-namespace targets skip - both are excluded from the audit.
+struct LedgerUnitSink {
+  std::unordered_map<GcHeader *, int64_t> &expected;
+  void Bump(GcHeader *h) {
+    if (h == nullptr || IsInterned(h) || (h->sweepGrace.load(std::memory_order_relaxed) & kModuleNsFlag) != 0) {
+      return;
+    }
+    expected[h] += 1;
+  }
+  void Slot(const Slot &s) {
+    const SlotType st = s.Type();
+    if (st == SlotFunction || st == SlotGraph || st == SlotClass) {
+      return;
+    }
+    Bump(s.GcPtr());
+  }
+  void Header(GcHeader *h) { Bump(h); }
+};
+
+// The coordinator exec's root surfaces, counted for the rc audit's ledger.
+// ForEachRootSlot enumerates them twice (the direct E() walks precede the
+// ForEachExecStateSlot(&execDefault_) pass, and the thrown-value slots ride
+// both the direct walk and the exec-state walk); marking tolerates the
+// duplication, unit counting does not. The audit runs this into a second
+// map and subtracts it from the walk total so every unit counts once.
+inline void VM::CountCoordinatorExecUnits(std::unordered_map<GcHeader *, int64_t> &expected) {
+  LedgerUnitSink sink{expected};
+  ForEachFrameStackSlot(E().frameStack_, sink);
+  if (E().coroSavedStack_ != nullptr) {
+    ForEachFrameStackSlot(*E().coroSavedStack_, sink);
+  }
+  sink.Slot(E().thrownValue_);
+  sink.Slot(E().coroExceptionValue_);
 }
 
 }  // namespace vm
