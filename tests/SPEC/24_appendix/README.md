@@ -8,4 +8,4 @@ is not testable through program behavior**.
 
 The former unimplemented-features section (old §24.2 / §18.9) was removed: those
 behaviors are documented as reserved keywords in §21.2 and tested under
-`21_syntax_reference/0_reserved_keywords/`.
+`22_syntax_reference/0_reserved_keywords/`.

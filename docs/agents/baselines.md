@@ -742,7 +742,7 @@ compile time); "division by zero" message unified across the four VM binary-op
 sites; fs walk error contract / readFile BOM strip / touch mtime / open mode
 validation implemented; class inheritance from native classes rejected at
 compile time with a guiding error; module top-level bare rethrow preserves
-exception type/message/exit code; full §20–§22 architecture-doc alignment (Slot
+exception type/message/exit code; full §21–§23 architecture-doc alignment (Slot
 tag table rewritten from vm.h TagValue, strVal freed by VM not the module, cache
 format FNV-1a + varint + dependency list, Frame struct matched to vm.h, JIT GP
 pool 8(Win)/10(Linux), native-module API count 67, stale line-number references

@@ -33,4 +33,4 @@ AL_LOG_MODULES=vm:debug ./output/bin/al prog.al    # VM debug trace to stderr
 AL_LOG_FILE=/tmp/al.log ./output/bin/al prog.al    # additionally write a log file
 ```
 
-Full reference: `SPEC_zh.md` §18.4. Unit tests: `tests/ut/log/`.
+Full reference: `SPEC_zh.md` §19.4. Unit tests: `tests/ut/log/`.

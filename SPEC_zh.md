@@ -63,8 +63,8 @@ ALang 是一门**字节码解释型 + JIT 即时编译**编程语言，支持函
 | 第一部分 · 语言核心 | 1 注释 · 2 字面量 · 3 变量与类型 · 4 运算符与表达式 · 5 控制流 · 6 函数 · 7 类 · 8 异常与错误处理 |
 | 第二部分 · 程序组织 | 9 列表 · 10 字符串 · 11 字典 · 12 集合 · 13 模块与包 · 14 协程与并发 |
 | 第三部分 · 标准库 | 15 内置函数 · 16 标准库模块 |
-| 第四部分 · 工具与运行时 | 17 CLI 与运行方式 · 18 环境变量 · 19 实现架构 · 20 原生模块开发 · 24 语言服务（als） |
-| 第五部分 · 参考与附录 | 21 语法速查 · 22 命名约定 · 23 附录：完整示例 · 25 版本信息 |
+| 第四部分 · 工具与运行时 | 18 CLI 与运行方式 · 19 环境变量 · 20 实现架构 · 21 原生模块开发 · 25 语言服务（als） |
+| 第五部分 · 参考与附录 | 22 语法速查 · 23 命名约定 · 24 附录：完整示例 · 26 版本信息 |
 
 ---
 
@@ -231,7 +231,7 @@ bin1 = 0b1010        # 10
 bin2 = 0B11111111    # 255
 ```
 
-> **整数范围：** `int` 类型使用 NaN-boxing 编码，采用 **Int47 内联 + 堆装箱双表示**：`[-2^47, 2^47-1]` 范围内的整数直接内联在 8 字节 Slot 中；超出该范围（直至完整 int64 范围 `[-2^63, 2^63-1]`）的整数自动以堆装箱（`kTagInt64Box`）表示，运算结果精确无截断。int64 算术按二补码环绕（如 `INT64_MAX + 1 == INT64_MIN`）。详见 §19.3。
+> **整数范围：** `int` 类型使用 NaN-boxing 编码，采用 **Int47 内联 + 堆装箱双表示**：`[-2^47, 2^47-1]` 范围内的整数直接内联在 8 字节 Slot 中；超出该范围（直至完整 int64 范围 `[-2^63, 2^63-1]`）的整数自动以堆装箱（`kTagInt64Box`）表示，运算结果精确无截断。int64 算术按二补码环绕（如 `INT64_MAX + 1 == INT64_MIN`）。详见 §20.3。
 >
 > **字面量校验：** 字面量超出 uint64 范围（如 `99999999999999999999`）为**编译错误**（`integer literal out of range for int64`）；带前导零的十进制字面量（如 `0123`、`09`）为**编译错误**（`leading zeros are not allowed`——八进制/二进制/十六进制须用 `0o`/`0b`/`0x` 前缀，前导零的十进制形式不存在）；`0x`/`0X`、`0o`/`0O`、`0b`/`0B` 前缀后无对应进制数字（如 `0x`、`0o`、`0b`）为**编译错误**（`invalid numeric literal '0o': expected octal digits after the prefix`，hex/binary 同理）；数字与标识符字符粘连（如 `123abc`、`1e`、`1excel`）或进制前缀尾随非法字符（如 `0x1G`、`0o18`、`0b129`、`0b12x`）为**编译错误**（`invalid numeric literal`）——不拆分为「截断数字 + 裸名语句」。超过 int64 但在 uint64 内的字面量按二补码环绕（如 `9223372036854775808` 得 `INT64_MIN`）。注意区分：`int()` 字符串转换遵循严格解析（单字面量、无隐式八进制、`0o` 前缀为八进制，SPEC §15.2），二者校验规则不同。
 
@@ -338,7 +338,7 @@ world"  # 结果包含换行符
 
 ### 2.5 布尔字面量
 
-使用 `true` 和 `false` 布尔字面量（注意：二者不是关键字，见 §21.1）。
+使用 `true` 和 `false` 布尔字面量（注意：二者不是关键字，见 §22.1）。
 
 ```al
 t = true
@@ -501,7 +501,7 @@ function Empty() : void {
 - 小写规范拼写：`int`、`float`、`bool`、`str`、`bytes`、`list`、`set`、`dict`、`tensor`、`void`
 - `string` 是 `str` 的**合法别名**（两者等价）
 - **类名不支持**作为注解类型（当前版本）：变量注解、仅类型声明与返回注解位置出现类名或任何不在上述清单内的名字均为**编译错误**（指导性错误并列出合法清单）；参数注解位置不校验（见 §3.3.4）
-- 大小写变体（`Int`/`Float`/`Bool`/`String`/`Void`/`Tensor` 等）非法，报 `'X' is incorrect, use '<canonical>'` 指引错误（见 §22 命名约定）
+- 大小写变体（`Int`/`Float`/`Bool`/`String`/`Void`/`Tensor` 等）非法，报 `'X' is incorrect, use '<canonical>'` 指引错误（见 §24 命名约定）
 
 > **注意**：调用参数位置不支持后缀类型注解（如 `foo(5 : int)`）。需要类型转换时使用内置函数：`foo(int(x))`、`foo(float(x))`、`foo(str(x))`。
 
@@ -1392,7 +1392,7 @@ if 0 < x && x < 10 {
 |------|------|------|
 | `#` | 单行注释 | `# 注释内容` |
 | `//` | 单行注释 | `// 注释内容` |
-| `#!al` | Shebang 脚本标识（首行 `#!...` 作为注释跳过，无特殊语义，见 §17.6） | `#!al` |
+| `#!al` | Shebang 脚本标识（首行 `#!...` 作为注释跳过，无特殊语义，见 §18.6） | `#!al` |
 
 #### 4.11.9 格式化字符串前缀符号
 
@@ -2061,7 +2061,7 @@ function ReturnBool() {
 
 **命名规则：** 函数名遵循标识符通用规则（见概述「标识符命名规则」）。推荐使用 **PascalCase** 命名风格（如 `ComputeSum`、`ProcessData`），也支持下划线风格（如 `calculate_average`）。
 
-支持多种函数定义关键字：`function`、`func`、`def`、`method`。`static` / `inline` 修饰符同样被解析器识别，但**静默忽略**，无语义效果（§21.2）。
+支持多种函数定义关键字：`function`、`func`、`def`、`method`。`static` / `inline` 修饰符同样被解析器识别，但**静默忽略**，无语义效果（§22.2）。
 
 #### 6.1.1 无参数函数
 
@@ -2827,7 +2827,7 @@ t = void          # 最后一个强引用消失，目标即时回收
 - `weak` 只能修饰类体内**裸属性声明**（不带初始化器），槽初始为 void；`weak x = 1` 或方法/普通语句位置使用 `weak` 为定位编译错误
 - 赋值语义：堆值（对象/字符串/bytes）包装为弱持有；int/float/bool 等无堆生命周期的标量原样存取（往返保值）；存 `void` 即清空
 - 读取语义：目标存活则解包返回目标本身；目标已死读 void——弱槽**从不延长**值的生命周期
-- `weak` 修饰随属性继承（同模块与跨模块基类一致），派生类槽位保持弱语义（见 §19.5 弱引用协议）
+- `weak` 修饰随属性继承（同模块与跨模块基类一致），派生类槽位保持弱语义（见 §20.5 弱引用协议）
 
 #### 7.1.3 多对象独立性
 
@@ -4368,7 +4368,7 @@ int("abc")                   # 抛 ValueError（无法转换为整数）
 | 类 | 继承自 | 预留触发场景 |
 |---|---|---|
 | `NotImplementedError` | `RuntimeError` | 语言预留特性被触达（切片赋值的 VM 抛出点已接线） |
-| `RecursionError` | `RuntimeError` | 托管递归深度超限——当前递归超限抛 `RuntimeError`（VM 深度计数器已存在，见 §18.7）；类名为未来特化预留 |
+| `RecursionError` | `RuntimeError` | 托管递归深度超限——当前递归超限抛 `RuntimeError`（VM 深度计数器已存在，见 §19.7）；类名为未来特化预留 |
 | `FloatingPointError` | `ArithmeticError` | 浮点运算错误特化（当前算术错误归入 `OverflowError`/`DomainError`） |
 | `MemoryError` | `Exception` | **已接线**：GC 堆分配失败（`std::bad_alloc` 在 VM 边界转换为本类，致命渲染退出，不可经 try/catch 捕获） |
 | `KeyboardInterrupt` | `Exception` | SIGINT / Ctrl+C 中断转换（raw 模式下 Ctrl+C 仍按输入处理） |
@@ -5054,7 +5054,7 @@ result = %"value: {num}"  # "value: 10"（f-string，推荐）
 | `\\` | 反斜杠 |
 | `\"` | 双引号 |
 | `\'` | 单引号 |
-| `\xNN` | 十六进制转义（恰好两位）：产生码位 U+00NN（`NN ≥ 0x80` 时按 UTF-8 编码）；完整转义表见 §21.3.4 |
+| `\xNN` | 十六进制转义（恰好两位）：产生码位 U+00NN（`NN ≥ 0x80` 时按 UTF-8 编码）；完整转义表见 §22.3.4 |
 | `\uXXXX` | Unicode 转义（恰好 4 位十六进制）：产生对应码位并按 UTF-8 编码，见 §10.3.7 |
 | `\UXXXXXXXX` | Unicode 转义（恰好 8 位十六进制，码位 ≤ U+10FFFF），见 §10.3.7 |
 | `\0` … `\377` | 八进制转义（1-3 位八进制数字，值 ≤ 0o377），见 §10.3.8 |
@@ -5200,7 +5200,7 @@ line3"
 ```
 
 **注意：**
-- `'''` / `"""` 三引号是**块注释**（见 §1.2.2 / §21.3.7），不是多行字符串。
+- `'''` / `"""` 三引号是**块注释**（见 §1.2.2 / §22.3.7），不是多行字符串。
 
 ### 10.6 字符串方法
 
@@ -6311,7 +6311,7 @@ b = local(5)
 ```
 
 **去重规则：**
-- 每个 `.al` 模块的**规范标识**（canonical module id）由物理文件相对入口目录的路径决定（`..` 段编码为 `__alc_parent_dir__`，见 §19.7.2），与导入时书写的名字无关
+- 每个 `.al` 模块的**规范标识**（canonical module id）由物理文件相对入口目录的路径决定（`..` 段编码为 `__alc_parent_dir__`，见 §20.7.2），与导入时书写的名字无关
 - 编译器和运行时都使用规范化后的文件路径（`weakly_canonical`）进行去重
 - 同一个物理文件的**普通导入**共享同一份字节码和同一个命名空间；带初始化器参数的导入不参与去重，每次创建独立实例（见 §13.1.11）
 - 通过任何一个命名空间的写入都对所有其他共享实例的命名空间可见
@@ -6327,7 +6327,7 @@ b = local(5)
 模块导入时的搜索路径按以下顺序构建（`module_loader.cc:45-110`）：
 
 1. **入口脚本目录**：入口脚本（命令行传入的主 `.al` 文件）的父目录（在配置的导入路径中优先级最高，由 `SetEntryDirectory` 设置）
-2. **`AL_MODULE_PATH` 环境变量**：若设置，作为额外搜索目录列表插入（见 §18.1）。多路径：POSIX 用 `:` 分隔，Windows 用 `;` 分隔；空条目忽略；各目录按序搜索，首个命中生效
+2. **`AL_MODULE_PATH` 环境变量**：若设置，作为额外搜索目录列表插入（见 §19.1）。多路径：POSIX 用 `:` 分隔，Windows 用 `;` 分隔；空条目忽略；各目录按序搜索，首个命中生效
 3. **二进制相对路径 `<binDir>/../lib/`**：解释器二进制所在目录的上一级 `lib/` 子目录（跨平台：Linux 用 `/proc/self/exe`、macOS 用 `_NSGetExecutablePath`、Windows 用 `GetModuleFileNameA`）
 4. **系统路径 `/usr/lib/alang`**：系统级安装路径
 
@@ -6343,7 +6343,7 @@ b = local(5)
 - 简单名称导入（`import foo`）按上述顺序依次搜索
 - 搜索路径与执行程序的当前工作目录（`cwd`）无关
 - 字节码缓存文件（`.alc`）的存储目录也遵循入口脚本目录规则，存储在入口脚本所在目录的 `.alc/` 子目录中
-- 原生模块通过 `dlopen`（Linux/macOS）或 `LoadLibraryA`（Windows）加载，入口符号为 `LangModuleInit`（见 §19.7）
+- 原生模块通过 `dlopen`（Linux/macOS）或 `LoadLibraryA`（Windows）加载，入口符号为 `LangModuleInit`（见 §20.7）
 
 ```al
 # 示例：入口脚本 /home/user/project/main.al 中 import helper
@@ -6647,8 +6647,8 @@ assert(c.state == "done")
 
 协程采用**协作式轮转调度**：
 
-- 每个协程的连续执行以**时间片**为界。时间片是 2ms 的墙上时间预算（`kCoroSliceTimeBudgetMs`）：切片内**不设指令数上限**，超时即让出（指令数预算仅保留给 `AL_CO_SCHED_STRESS` 压力模式，见 §18.7）
-- 时间片用完后自动让出，将执行权交还给调度器；随 VM 启动的 SysMon 服务线程（见 §18.3.1）另对存活超过 `AL_CO_PREEMPT_MS`（默认 2ms）的切片发送定向抢占信号，切片在下一个节拍检查点（每 64 条指令 / JIT 回边）强制结束。**Windows 无信号抢占**（POSIX `SIGURG` 专属）：超时切片仅在下一个协作让出点结束，调度粒度相应变粗（详见 §18.3.1 平台差异）
+- 每个协程的连续执行以**时间片**为界。时间片是 2ms 的墙上时间预算（`kCoroSliceTimeBudgetMs`）：切片内**不设指令数上限**，超时即让出（指令数预算仅保留给 `AL_CO_SCHED_STRESS` 压力模式，见 §19.7）
+- 时间片用完后自动让出，将执行权交还给调度器；随 VM 启动的 SysMon 服务线程（见 §19.3.1）另对存活超过 `AL_CO_PREEMPT_MS`（默认 2ms）的切片发送定向抢占信号，切片在下一个节拍检查点（每 64 条指令 / JIT 回边）强制结束。**Windows 无信号抢占**（POSIX `SIGURG` 专属）：超时切片仅在下一个协作让出点结束，调度粒度相应变粗（详见 §19.3.1 平台差异）
 - 调度器按就绪队列顺序轮转执行各协程
 - **嵌套回调的截止时间保护**：调度器为每个时间片维护 2ms 的墙上时间预算（`kCoroSliceTimeBudgetMs`）。当原生代码回调进 VM 的嵌套执行循环（如 `sorted(arr, cmp)` 的比较器、`map`/`filter` 的回调）超出该预算时，嵌套循环标记截止已超（blown），该协程在**下一个时间片立即让出**（0 指令切片），保证同批回调之间其它协程仍能获得调度。该保护不中断回调本身——强制中断会把一个伪造的 Void 结果交给原生调用方（与"回调内禁止异步 I/O"契约同理），因此单次超长回调（如对超大列表的一次 `sorted`）期间的饥饿窗口等于该回调自身耗时，属协作式调度的固有边界。截止标志（`sliceDeadlineHit_`/`coroDeadlineBlown_`）只被切片循环条件消费，**不会**进入指令处理器的中途检查路径——`coroYieldRequested_` 另兼有"原生调用已让出、恢复时重派发本指令"的协议语义（`InstCallMethodImm` 据此抹除插入的栈槽），预置该标志会破坏正常完成的原生调用的操作数栈。
 - I/O 操作（如 `time.sleep`、`socket.tcpRecv`、`http.get`）会主动让出协程，等待 I/O 完成后恢复
@@ -6975,9 +6975,9 @@ wg.wait()          # 阻塞直到 counter=0
 - `add()` 传负 delta 使计数器从正数跨到 0（或以下）时，与 `done()` 一样唤醒所有等待者
 - **故障与计数器无联动**：协程体内未捕获异常使协程进入故障终态时，其尚未执行的
   `done()` 不会补发，计数器保持泄漏——无超时的 `wait()` 在计数器永不能归零时即
-  all-asleep 死锁（由 §18.3 的 quiescent watchdog 上报）。故障本身经句柄可观察
+  all-asleep 死锁（由 §19.3 的 quiescent watchdog 上报）。故障本身经句柄可观察
   （`h.wait()` 重抛故障，见 §13.6）。配对使用 `add()`/`done()` 的协程应以
-  `try`/`finally` 保护 `done()`（§18.1.5），或对 `wait()` 传超时作为自救手段；
+  `try`/`finally` 保护 `done()`（§19.1.5），或对 `wait()` 传超时作为自救手段；
   事后补一次 `done()` 可将泄漏的计数归还归零（组本身不损坏）
 
 ### 14.11 协程限制
@@ -6988,7 +6988,7 @@ wg.wait()          # 阻塞直到 counter=0
 |------|------|
 | 共享变量写入非原子 | `counter = counter + 1` 是"读-改-写"复合操作，并发协程可能丢失增量（见 §14.5） |
 | 协作式调度 | 无抢占——协程必须主动 `yield`、阻塞 I/O 或在时间片预算耗尽后切换（2ms 墙上时间预算，切片不设指令上限，见 §14.3） |
-| Windows 无信号抢占 | 定向抢占（§18.3.1）为 POSIX 专属；Windows 上超时切片只在下一个协作让出点结束，单切片最长占用等于其时间片预算，调度粒度较 POSIX 粗。结果/异常/取消/超时契约不受影响（§14.14） |
+| Windows 无信号抢占 | 定向抢占（§19.3.1）为 POSIX 专属；Windows 上超时切片只在下一个协作让出点结束，单切片最长占用等于其时间片预算，调度粒度较 POSIX 粗。结果/异常/取消/超时契约不受影响（§14.14） |
 | 取消为协作式注入 | `c.cancel()` 在下一次派发点注入 `CancelledError`（延迟 ≤ 1 个时间片，见 14.2.3）；纯计算不让出的协程感知会延迟至下一派发点 |
 | 无 `send`/`recv` | 协程句柄仅支持 `.result`/`.done`/`.state`/`.wait`/`.cancel`，不支持消息传递 |
 | finally-with-return | `try/finally` 块中 `return` 且有异常活跃时的边缘情况未实现 |
@@ -7630,7 +7630,7 @@ graph outer(x) {
 
 ### 15.5 弱引用
 
-弱引用让程序观察一个值而不阻止其回收。ALang 提供三种形态：`weakref()` 内置、四类弱容器、类体 `weak` 属性（见 §7.1.2）。三者共用同一注册表协议（见 §19.5）：目标被最后一个强引用释放时**同步**清除全部弱侧，此后所有弱读取得 void；驻留（interned）字符串永生，弱侧永不失效。
+弱引用让程序观察一个值而不阻止其回收。ALang 提供三种形态：`weakref()` 内置、四类弱容器、类体 `weak` 属性（见 §7.1.2）。三者共用同一注册表协议（见 §20.5）：目标被最后一个强引用释放时**同步**清除全部弱侧，此后所有弱读取得 void；驻留（interned）字符串永生，弱侧永不失效。
 
 **weakref(x)：** 对对象/字符串/bytes 建立弱引用；`wr.get()` 目标存活则返回目标本身（带正常引用语义），已死则返回 void。
 
@@ -8665,7 +8665,7 @@ socket.udpClose(42)     # TypeError：非句柄对象
 
 `http` 模块提供 HTTP 客户端和服务器功能，使用 `lang::EventLoop` 驱动事件循环。`http://` 与 `https://` URL 均透明支持（内建 TLS）。**TLS 证书校验默认开启**：`https://` 请求验证服务器证书链与主机名（信任库默认取系统 CA）；校验失败抛 `VerifyError`（MRO 父类 `ConnectionError`/`OSError`，附 `.peerHost`/`.peerPort`）。所有请求动词支持 `verify`（bool，默认 true，显式关闭校验需自负安全责任）与 `caBundle`（str，CA 证书束路径，显式信任私签证书）关键字参数。客户端请求函数为**双模式**：在主协程（顶层代码）调用时协作式阻塞直到完成；在 `co` 协程中调用时挂起该协程让出调度，完成后自动恢复。服务器以句柄形态工作：`http.server(host, port, handler)` **同步**创建并绑定、立即返回句柄；`Server.serve()` **双模式**——阻塞至 `Server.stop()` 或进程退出；`Server.stop()` **同步**发起优雅停服。**服务端 TLS**：`http.server(host, port, handler, cert=..., key=...)` 提供证书/私钥后，该端口仅以 https 监听（证书/私钥必须成对提供）。请求由独立的每请求协程处理。每个请求字典携带该请求专属的 SSE 流句柄（`req["stream"]`，见下文）；`http.staticFile` 与流句柄方法（`stream.write`/`stream.end`）为同步函数，可在任意上下文调用。
 
-**日志开关**：`http` 模块的传输层日志由环境变量 `AL_HTTP_LOG` 控制（整数日志级别，`0`=VERBOSE…`5`=FATAL）。设置后启用并写入当前目录 `libhttp.YYYYMMDD.log`；未设置则默认禁用。详情见 §18.3。
+**日志开关**：`http` 模块的传输层日志由环境变量 `AL_HTTP_LOG` 控制（整数日志级别，`0`=VERBOSE…`5`=FATAL）。设置后启用并写入当前目录 `libhttp.YYYYMMDD.log`；未设置则默认禁用。详情见 §19.3。
 
 **导入方式：**
 ```al
@@ -11938,7 +11938,7 @@ import time
 **返回值**：
 - `time`：`float`（精度通常为纳秒，受 `system_clock` 分辨率限制）
 - `timeMs`：`int`（int64，约支持到 year 292 million）
-- `timeNs`：`int`（int64，精确纳秒计数；超出内联 Int47 范围的部分由 VM 自动堆装箱，见 §19.3）
+- `timeNs`：`int`（int64，精确纳秒计数；超出内联 Int47 范围的部分由 VM 自动堆装箱，见 §20.3）
 - `now`：`dict`，`sec` 为 Unix 秒（int），`nsec` 为纳秒部分（int，0-999999999）
 
 **异常**：
@@ -12152,7 +12152,7 @@ utc = time.gmTime(ts)
 **返回值**：
 - `clock`/`monotonic`：`float`（秒，从系统启动或某个未指定起点；始终 ≥ 0，单调递增）
 - `monotonicMs`：`int`（毫秒）
-- `monotonicNs`：`int`（int64 纳秒，精确计数；运行超过约 38 小时后超出内联 Int47 范围，由 VM 自动堆装箱，见 §19.3）
+- `monotonicNs`：`int`（int64 纳秒，精确计数；运行超过约 38 小时后超出内联 Int47 范围，由 VM 自动堆装箱，见 §20.3）
 
 **异常**：
 
@@ -13964,7 +13964,7 @@ assert(hook != void)
 | number | `number(name: str) -> int` | 返回信号在当前平台的编号（POSIX 与 Windows 编号不同，不要硬编码）。未知名称抛 `ValueError`。 |
 | names | `names() -> list` | 返回当前平台全部**可等待**信号名列表（含平台差异：Linux 有 `SIGSTKFLT`/`SIGPWR`，macOS 有 `SIGINFO`；macOS 的 `SIGEMT` 为运行时保留，不可等待，不在列表中）。 |
 
-> 命名约束：signal 模块全部函数遵循 §22.5 的模块函数 **camelCase** 约定。
+> 命名约束：signal 模块全部函数遵循 §23.5 的模块函数 **camelCase** 约定。
 
 ##### 覆盖范围
 
@@ -13972,7 +13972,7 @@ assert(hook != void)
 - **不可等待**（`enableSignals`/`waitSignal` 一律抛 `ValueError`）：
   - `SIGKILL` / `SIGSTOP`（内核不可捕获、不可阻塞）；
   - 同步崩溃类 `SIGILL` / `SIGTRAP` / `SIGABRT`（含别名 `SIGIOT`）/ `SIGBUS` / `SIGFPE` / `SIGSEGV` / `SIGSYS`（含别名 `SIGUNUSED`）——保持默认的进程终止/转储语义。
-  - `SIGURG`（POSIX）——运行时保留信号：SysMon 异步抢占与 GC 安全点挂起都会向 VM 自有线程发送 `SIGURG`（§18.3.1），用户态永远存在"已到达"噪声，且启用它会替换 VM 已安装的 handler。`number()` 可解析编号，`enableSignals`/`waitSignal` 抛 `ValueError`，`names()` 不含它。
+  - `SIGURG`（POSIX）——运行时保留信号：SysMon 异步抢占与 GC 安全点挂起都会向 VM 自有线程发送 `SIGURG`（§19.3.1），用户态永远存在"已到达"噪声，且启用它会替换 VM 已安装的 handler。`number()` 可解析编号，`enableSignals`/`waitSignal` 抛 `ValueError`，`names()` 不含它。
   - `SIGEMT`（macOS）——同 `SIGURG` 处理：`number()` 可解析，`enableSignals`/`waitSignal` 抛 `ValueError`，`names()` 不含。
 - 其余标准信号（POSIX + BSD/SYSV 别名 `SIGCLD`/`SIGPOLL`）全部可等待；个别别名是否定义随平台而定，可用 `try` 检测。
 - Windows 平台：`SIGINT`/`SIGBREAK`/`SIGWINCH` 可等待；Windows 名称表中的其余信号（`SIGABRT`/`SIGFPE`/`SIGILL`/`SIGSEGV`/`SIGTERM`）`number()` 可解析编号，但 `enableSignals`/`waitSignal` 抛 `ValueError`；表中不存在的名称（如 `SIGUSR1`、`SIGKILL`）`number()` 同样抛 `ValueError`。窗口关闭/注销/关机事件不在本模块覆盖内。`SIGWINCH` 在 Windows 无内核信号对应，编号固定为 28（与 Linux 对齐）；事件源是终端窗口尺寸变化产生的 `WINDOW_BUFFER_SIZE_EVENT` 控制台记录（真实控制台与 ConPTY 下均经控制台输入缓冲到达），连续 resize 由 pending 标志合并。
@@ -14491,12 +14491,12 @@ logging.shutdown()
 
 ---
 
-## 17. CLI 与运行方式
+## 18. CLI 与运行方式
 
 
 ALang 解释器 `al`（`output/bin/al`）支持以下命令行选项：
 
-### 17.1 调用语法
+### 18.1 调用语法
 
 ```bash
 al [解释器选项] script.al [脚本选项...]
@@ -14506,7 +14506,7 @@ al --version
 
 `--` 分隔符将解释器选项与脚本选项分开。分隔符后的所有参数通过 `sys.argv` 和 `sys.opts` 暴露给 ALang 程序（见 §16.14）。
 
-### 17.2 完整选项表
+### 18.2 完整选项表
 
 | 短选项 | 长选项 | 取值 | 默认 | 说明 |
 |--------|--------|------|------|------|
@@ -14522,19 +14522,19 @@ al --version
 | — | `--code <CODE>` | 代码字符串 | — | 执行代码字符串（位置参数含 `.al` 子串——覆盖 `.al`/`.alc`/`.alb` 结尾——即按脚本文件处理，否则按代码字符串执行） |
 | `-b` | `--bytecode-cache[=disable]` | `=disable`/`=0` | 启用 | 模块字节码缓存 |
 | `-f` | `--from-cache` | — | 关 | 从 `.alc` 缓存运行（无需源文件） |
-| `-j` | `--jit[=disable]` | `=disable`/`=0` | 启用 | JIT 编译（见 §19.6） |
+| `-j` | `--jit[=disable]` | `=disable`/`=0` | 启用 | JIT 编译（见 §20.6） |
 | — | `--jit-dump` | — | 关 | 将 JIT 编译的机器码（hex 字节）+ IR 输出到 stderr |
 | `-B` | `--bundle` | — | 关 | 创建 `.alb` bundle 目录（自动禁用解释执行） |
 | — | `--bundle-output <DIR>` | 目录路径 | — | bundle 输出目录（与 `--bundle` 配合） |
-| — | `--pack` | — | 关 | 创建自解压单文件可执行程序（自动禁用解释执行，见 §17.5） |
+| — | `--pack` | — | 关 | 创建自解压单文件可执行程序（自动禁用解释执行，见 §18.5） |
 | — | `--pack-lib <FILE>` | 文件路径 | — | 额外复制进 payload 根目录的文件（可重复，与 `--pack` 配合） |
 | — | `--app-tag <TAG>` | 字符串 | — | 写入 trailer 的应用标签（默认取 `-o` 文件名；标识应用而非版本，`--uninstall` 按 `<TAG>-*` 清扫缓存） |
 | — | `--app-version <VER>` | 字符串 | — | 写入 trailer 的版本串，运行时经 `AL_APP_VERSION` 注入内嵌程序（≤16 字节） |
-| — | `--install` | — | — | 以应用标签将本可执行文件复制到用户本地可执行目录（见 §17.5） |
-| — | `--uninstall` | — | — | 按安装名移除已安装副本并清理本应用解压缓存（配置文件保留，见 §17.5） |
+| — | `--install` | — | — | 以应用标签将本可执行文件复制到用户本地可执行目录（见 §18.5） |
+| — | `--uninstall` | — | — | 按安装名移除已安装副本并清理本应用解压缓存（配置文件保留，见 §18.5） |
 | `-V` | `--version` | — | — | 显示版本信息并退出 |
 
-### 17.3 代码执行模式
+### 18.3 代码执行模式
 
 **文件模式**（默认）：`al script.al` — 从 `.al` 源文件执行。
 
@@ -14544,9 +14544,9 @@ al --version
 
 **Bundle 模式**：`al -B -o bundle script.al` — 创建 `.alb` bundle 目录，包含编译后的字节码和依赖。`al bundle/` — 从 bundle 目录运行。
 
-**打包模式**：`al --pack [-o APP] script.al` — 创建自解压单文件可执行程序（见 §17.5）。
+**打包模式**：`al --pack [-o APP] script.al` — 创建自解压单文件可执行程序（见 §18.5）。
 
-### 17.4 脚本参数传递
+### 18.4 脚本参数传递
 
 `--` 分隔符后的参数传递给脚本，通过 `sys.argv`（原始列表）和 `sys.opts`（命名选项字典）访问：
 
@@ -14558,9 +14558,9 @@ al script.al --name Alice --count 3 pos_arg
 
 解析规则（见 §16.14）：`--key value` → 字符串值（**仅当下一个参数不以 `-` 开头**，否则按布尔标志处理，如 `--key -5` → `{key: true}`）；`--key=value` → 字符串值；`--flag` → `true`（布尔）；`--` → 被消费；单短横线 `-x` 不被解析为 opts。
 
-打包程序（§17.5）的实参面不经过解释器选项解析：保留动作之外的全部参数按上述规则进入 `sys.argv` / `sys.opts`，`--` 不做分隔。
+打包程序（§18.5）的实参面不经过解释器选项解析：保留动作之外的全部参数按上述规则进入 `sys.argv` / `sys.opts`，`--` 不做分隔。
 
-### 17.5 自解压单文件应用程序
+### 18.5 自解压单文件应用程序
 
 `al --pack` 将入口程序及其完整运行时闭包打包为单个可执行文件，目标机器无需安装 ALang 即可运行。
 
@@ -14581,7 +14581,7 @@ al --pack --pack-lib data.bin main.al   # 额外文件复制进 payload 根目�
 - 导入树可达的原生模块库（如 `fs.dll`/`libfs.so`）；
 - 原生库的非系统动态库依赖闭包（Windows 用 dumpbin、macOS 用 otool、Linux 用 ldd 逐层收集；系统内置库不打包，VC 运行库打包）。
 
-**运行**：直接执行打包后的文件。打包程序的实参面 = 保留终结动作之外的全部参数：除 `--install` / `--uninstall` / `--version` 三个互斥的终结动作外，其余参数按原顺序逐字传入内嵌程序（进入 `sys.argv`，并按 §17.4 规则解析出 `sys.opts`）。解释器自身的选项在打包态不存在——运行时调试旗标属于源码态，产物不暴露；`--` 无特殊含义，与其他参数一样透传。
+**运行**：直接执行打包后的文件。打包程序的实参面 = 保留终结动作之外的全部参数：除 `--install` / `--uninstall` / `--version` 三个互斥的终结动作外，其余参数按原顺序逐字传入内嵌程序（进入 `sys.argv`，并按 §18.4 规则解析出 `sys.opts`）。解释器自身的选项在打包态不存在——运行时调试旗标属于源码态，产物不暴露；`--` 无特殊含义，与其他参数一样透传。
 
 ```bash
 ./tide                             # 运行内嵌程序
@@ -14633,7 +14633,7 @@ al --pack --pack-lib data.bin main.al   # 额外文件复制进 payload 根目�
 
 ---
 
-### 17.6 Shebang
+### 18.6 Shebang
 
 `.al` 文件可在第一行使用 `#!al` 作为 shebang 标识。词法分析器把任何以 `#` 开头的行当注释处理，因此 shebang 行被整体跳过：
 
@@ -14648,32 +14648,32 @@ al --pack --pack-lib data.bin main.al   # 额外文件复制进 payload 根目�
 - `#!al` 不是必须的——省略不影响执行
 - 在 Unix 系统上可配合 `chmod +x script.al` 实现直接执行 `./script.al`（需系统配置 `al` 为关联解释器）
 
-## 18. 环境变量
+## 19. 环境变量
 
 ALang 运行时通过环境变量控制多种行为。所有环境变量均为**可选**——未设置时使用默认值。
 
 **取证类开关的默认值规则**：内存取证/崩溃归因类开关（`AL_MEM_DEBUG` 系、`AL_SLAB_TRAP`、`AL_DEAD_REF`、`AL_FRAME_REC`、`AL_OVERUNREF_TRACE`、`AL_SWEEPLIVE_SCAN` 等）的未设置默认值**跟随构建型**——ASan 构建全开（下发给下游的取证版，崩溃现场自带杀手栈与归因链）、Debug 构建开启廉价捕获层（`AL_SLAB_TRAP` 因 mprotect 淬火税默认关）、release 构建全关。显式设置 `1`/`0` 一律覆盖构建型默认。
 
-### 18.1 模块与库路径
+### 19.1 模块与库路径
 
 | 环境变量 | 默认值 | 说明 |
 |----------|--------|------|
 | `AL_MODULE_PATH` | 未设置 | 额外的模块搜索目录列表，插入到搜索路径中（入口目录之后、二进制相对 `../lib/` 之前）。多路径列表：POSIX 用 `:` 分隔，Windows 用 `;` 分隔；空条目忽略；按序搜索，首个命中生效。见 §13.1.13。 |
 | `AL_NATIVE_CLASS_PATH` | 未设置 | 原生类插件 `.so`/`.dll` 文件目录。设置后在启动阶段加载该目录下所有原生类插件（`lang/cli/main.cc`）。若值不是目录则打印警告。 |
-| `AL_SFX_CACHE_DIR` | 未设置 | 覆盖自解压单文件应用（§17.5）payload 缓存根目录（默认为平台缓存目录）。目录属主/权限校验与失效重建规则见 §17.5。 |
+| `AL_SFX_CACHE_DIR` | 未设置 | 覆盖自解压单文件应用（§18.5）payload 缓存根目录（默认为平台缓存目录）。目录属主/权限校验与失效重建规则见 §18.5。 |
 | `AL_KERNEL_LIB_PATH` | 未设置 | tensor 图执行所需的 kernel 库搜索路径（逗号分隔）。仅在 `RUN_TENSOR` 编译时启用。 |
 | `AL_KERNEL_LIB_NAME` | `"Mindspore"` | tensor 图执行的 kernel 库名称（在 `KernelLibRegistry` 中查找）。仅在 `RUN_TENSOR` 编译时启用。 |
 | `AL_GRAPH_THREAD_POOL_SIZE` | `1` | tensor 图执行的线程池大小。仅在 `RUN_TENSOR` 编译时启用。 |
 
-### 18.2 GC 模式与调优
+### 19.2 GC 模式与调优
 
 **回收模式主开关 `AL_GC_MODE`**（取代并清除旧开关 `AL_GC_CYCLE`/`AL_GC_FULL`/`AL_GC_RC_ONLY`，不做兼容别名；进程启动时读取一次，此后不可变）：
 
 | 值 | 语义 |
 |----|------|
 | `rc`（默认）/ `0` | **纯引用计数**。候选捕获与两套收集器全部关闭；每个回收轮降级为 drain-only 轮（newborn prune + 分配器 drain）。回收主路径是 RC，新生儿网络（birth pin + prune）继续兜住被抛弃的半构造临时量。refcount>0 的成环岛保留至进程退出——由 `AL_GC_STATS` 的 `report`/`preserve`/`strict` 令牌负责显形，而非回收。 |
-| `cycle` / `1` | **候选式环收集器**（生产可选，见 §19.5）：RC 仍是回收主路径，收集器只对候选子图做 trial deletion、只回收 refcount>0 的成环岛。 |
-| `full` / `2` | **全量 mark-sweep 取证**（见 §19.5）：全局根标记 + 全堆清扫。mem_suite 泄漏判定固定使用——根可达者存活、其余全部回收，RSS 斜率/活集判定度量真实应用驻留。 |
+| `cycle` / `1` | **候选式环收集器**（生产可选，见 §20.5）：RC 仍是回收主路径，收集器只对候选子图做 trial deletion、只回收 refcount>0 的成环岛。 |
+| `full` / `2` | **全量 mark-sweep 取证**（见 §20.5）：全局根标记 + 全堆清扫。mem_suite 泄漏判定固定使用——根可达者存活、其余全部回收，RSS 斜率/活集判定度量真实应用驻留。 |
 
 非法值（非上表字面值）**启动即报错退出**（`alang: AL_GC_MODE='...' is not one of rc|cycle|full`）——静默选错收集器会使该会话产生的所有内存判定失效。
 
@@ -14707,7 +14707,7 @@ ALang 运行时通过环境变量控制多种行为。所有环境变量均为**
 |----------|--------|------|
 | `AL_CRASH_FORENSICS` | 未设置 | 设为 `1` 时在 VM 析构起点安装精简 SIGSEGV/SIGBUS/SIGABRT 处理器（故障地址 + FP 链原生栈，async-signal-safe 路径写入 stderr）。CLI 本就由 main() 安装完整处理器；此项供 apy/宿主进程排障。见 `InstallEmbeddedForensics`。 |
 
-### 18.3 调试与诊断
+### 19.3 调试与诊断
 
 | 环境变量 | 默认值 | 说明 |
 |----------|--------|------|
@@ -14715,8 +14715,8 @@ ALang 运行时通过环境变量控制多种行为。所有环境变量均为**
 | `AL_HTTP_LOG` | 未设置 | 控制 http 模块的传输层日志。整数日志级别：`0`=VERBOSE，`1`=DEBUG，`2`=INFO，`3`=WARN，`4`=ERROR，`5`=FATAL（通过 `atoi` 解析）。设置后启用 http 模块的传输层日志并写入当前工作目录的 `libhttp.YYYYMMDD.log`；未设置或为空值则完全禁用。仅在启用传输层日志的构建中生效（构建脚本 `-L` 开关，默认 ON）。 |
 | `AL_CRASH_DUMP_DIR` | 未设置 | 取证转储目录（跨平台契约）：崩溃转储（POSIX `al_crash_<时间戳>_<pid>.log` 文本取证；Windows minidump `al_crash_<时间戳>_<pid>.dmp`）与看门狗转储、GC 岛报告（`AL_GC_STATS=report` 的 `alang_gc_islands.log`）的落盘目录。未设置时 POSIX 走 `<TMPDIR\|/tmp>/alang_crash`，Windows 崩溃 minidump 落当前工作目录。见 `lang/c/vm/crash_dump.h`（`ResolveDumpDir`）、`lang/cli/main.cc` 的 SEH 崩溃路径。 |
 | `AL_VM_INST_COUNT` | 未设置 | 设置后（任意非空值）并启用 `DEBUG_VM_TRACE` 编译时标志时，统计每条指令的分派次数，进程退出时输出 `AL_INSTS <opcode> <count>` 到 stderr。仅 debug 构建有效。 |
-| `AL_VM_WATCHDOG` | 未设置 | 看门狗卡死检测开关：未设置或 `on`/`1` = 开启（默认），三类卡死检测全部运行；`off`/`0` = 关闭卡死检测。`AL_VM_WATCHDOG` 不影响 SysMon 的调度观察（抢占/回收/GC 催办）。见 §18.3.1。 |
-| `AL_VM_WATCHDOG_TIMEOUT` | `30` | 看门狗超时阈值，单位为**秒**。设为 `0` 时回退到默认值 30。见 §18.3.1。 |
+| `AL_VM_WATCHDOG` | 未设置 | 看门狗卡死检测开关：未设置或 `on`/`1` = 开启（默认），三类卡死检测全部运行；`off`/`0` = 关闭卡死检测。`AL_VM_WATCHDOG` 不影响 SysMon 的调度观察（抢占/回收/GC 催办）。见 §19.3.1。 |
+| `AL_VM_WATCHDOG_TIMEOUT` | `30` | 看门狗超时阈值，单位为**秒**。设为 `0` 时回退到默认值 30。见 §19.3.1。 |
 | `AL_CO_STATE_TRACE` | 未设置 | 协程状态机迁移追踪（任意非空值启用）：每次协程状态 CAS 迁移成功打印 `[COROTRACE] trans hf=... id=... N->M`，强制状态写打印 `[COROTRACE] force ... ->M`。是 `AL_CO_TRACE`（生命周期事件）在状态机内部的细化视图，用于排查唤醒丢失/重复唤醒/停泊迁移错误。见 `lang/c/vm/vm.h`（`TryTransition`/`ForceState`）。 |
 | `AL_FRAME_TRACE` | 未设置 | HeapFrame 泄漏诊断（任意非空值启用）：每第 5000 次帧构造时向 stderr 打印创建/析构累计差值。帧数量只增不减差值为正即泄漏信号。见 `lang/c/vm/vm.cc`。 |
 | `AL_UV_DEBUG` | 未设置 | 编译器 upvalue 捕获调试（任意非空值启用）：赋值语句的 upvalue 归属分析阶段向 stderr 打印 `[UVDBG] assign-target <名> in code=<代码对象>` 行。编译器诊断用途。见 `lang/c/compiler/compiler.cc`。 |
@@ -14725,7 +14725,7 @@ ALang 运行时通过环境变量控制多种行为。所有环境变量均为**
 | `AL_VM_STRAGGLER_SIM_MS` | 未设置 | **测试故障注入器**：设为正整数毫秒时，首个到达 GC 屏障的 worker 故意滞留该时长（裸 sleep 变体，`MaybeSimulateBarrierStraggler`）——屏障滞留形态下看门狗转储必须命名屏障形状并携带全部 worker 原生栈的守卫用例驱动器。未设置零开销。见 `lang/c/vm/core/mn/scheduler.cc`。 |
 | `AL_VM_STRAGGLER_SIM_WAIT` | 未设置 | 同上滞留改走**真实原生等待点协议**（`BeginNativeWait` → sleep → `EndNativeWait`）：worker 以 quiescent 身份注册，滞留期间的 GC 轮正常完成、进程存活——等待点原语的存活守卫（与裸 sleep 变体的"必须 abort"互为对照断言）。需与 `AL_VM_STRAGGLER_SIM_MS` 同设。 |
 
-#### 18.3.2 Slab 分配器诊断（`AL_SLAB_*`）
+#### 19.3.2 Slab 分配器诊断（`AL_SLAB_*`）
 
 GC 堆的 slab 分配器将 64KB 页整块申请后切割为固定尺寸槽位，**页内槽位之间没有隔离区**：堆内越界（相邻对象的越界写、对已释放槽位的陈旧写）ASan 无法感知，只会在很久之后以 freelist 链表行走（`Refill`/`ReturnSurplus`）野指针解引用的形式显形，届时原始写者的证据已经丢失。本节开关用于把此类腐蚀在诊断阶段显形。
 
@@ -14744,7 +14744,7 @@ GC 堆的 slab 分配器将 64KB 页整块申请后切割为固定尺寸槽位�
 - 金丝雀无误报路径：共享 freelist 上的槽位没有合法写者（仅页互斥锁下的链指针 `[0..8)` 会被修改）；槽位作为对象交付后，构造函数覆写 `[0..对象大小)`；超出对象大小的尾部金丝雀字节（如 128B 槽内 112B 对象的 `[112..128)`）会在该槽再次进入共享 freelist 时重涂，不会跨校验残留。
 - 排障建议顺序：默认配置已双护栏在线（`AL_SLAB_POISON` 金丝雀捕 `[8..64)` 陈旧写并给出写者指纹 + 共享 freelist 链走查捕 `next` 指针腐蚀与环/重复 Free）→ 需要把可疑 Free 当场归因时叠加 `AL_SLAB_VERIFY=1` → 基准对比需绝对干净路径时 `AL_SLAB_VERIFY=0`（仅关走查）或再叠加 `AL_SLAB_POISON=0`。
 
-#### 18.3.3 内存取证与引用记账（`AL_MEM_DEBUG` 系）
+#### 19.3.3 内存取证与引用记账（`AL_MEM_DEBUG` 系）
 
 | 环境变量 | 默认值 | 说明 |
 |----------|--------|------|
@@ -14764,7 +14764,7 @@ GC 堆的 slab 分配器将 64KB 页整块申请后切割为固定尺寸槽位�
 | `AL_CONST_AUDIT` | 未设置 | 常量指针审计注册表：`StabilizeConstants` 安装的每个指针登记在册，`InstLoadConst` 裸回退路径核对成员资格——绕过 VM 稳定化的指针（从垂死常量池拷贝的 Code）以 code/offset 身份 bust，而非裸 ASan strlen abort。 |
 | `AL_DUMP_CODE` | 未设置 | 字节码转储（每进程一次）：全部 Code 的指令数组按 (pc, 助记符, 偏移) 打印到 stderr。与 `AL_FRAME_REC` 转储对照，把失效 resume pc 映射回确切指令。 |
 
-#### 18.3.1 SysMon 服务线程与看门狗卡死检测（`AL_VM_WATCHDOG`）
+#### 19.3.1 SysMon 服务线程与看门狗卡死检测（`AL_VM_WATCHDOG`）
 
 随每个 VM 启动一个**常驻服务线程**（SysMon，`lang/c/vm/sysmon.cc`），每 500us 轮询各执行线程，承担调度公平性观察与看门狗卡死检测两类职责。
 
@@ -14776,7 +14776,7 @@ GC 堆的 slab 分配器将 64KB 页整块申请后切割为固定尺寸槽位�
 | 队列回收（retake） | 某执行线程的分派进度冻结超过 `AL_CO_RETAKE_MS`（默认 100ms）——切片存活但困在一个长原生调用里 | 将该线程的本地就绪队列回收到全局队列，滞留协程保持可被其它线程调度 |
 | GC 催办（nudge） | GC 安全点请求 5ms 未被任何线程到达 | 触发一轮抢占广播，为 GC 延迟设界（时间片不设指令上限后，安全点到达由该机制兜底） |
 
-`AL_CO_PREEMPT_MS=0` 关闭整个观察轮询（调试逃生口）。三个阈值的环境变量说明见 §18.7。
+`AL_CO_PREEMPT_MS=0` 关闭整个观察轮询（调试逃生口）。三个阈值的环境变量说明见 §19.7。
 
 **Windows 平台差异（无信号抢占）**：定向抢占依赖 POSIX 信号（`SIGURG`），**Windows 不支持该机制**——Windows 上 SysMon 仅运行队列回收与 GC 催办两项观察，超时切片的强制结束**不可用**，切片只能在其协作式让出点（时间片墙上预算检查、阻塞 I/O 入口、`yield`）结束。因此单个不合作的纯计算切片在 Windows 上的最长占用等于其时间片预算（2ms 墙钟，§14.3）而非被信号截断；同批其它协程的调度粒度相应变粗。语义契约（结果、异常、取消、超时，§14.14）不受影响——差异仅在调度公平性的实现粒度。看门狗各项检测在 Windows 上行为一致（转储后 `abort()`，生成 WER crash dump）；差异仅在心跳停摆的升级路径——Windows 无 `SIGURG`，检测到停摆直接转储中止，POSIX 先经最多 4 轮异步抢占。
 
@@ -14852,9 +14852,9 @@ Aborting. Set AL_VM_WATCHDOG=off to disable.
 - 心跳在 `RunCoroUntilDone` 每次迭代更新——VM 线程在单个长原生调用中阻塞超过阈值可能触发心跳误报：此类操作应使用 `CoroBlock` 异步化，或通过 `AL_VM_WATCHDOG_TIMEOUT` 提高超时，或 `AL_VM_WATCHDOG=off` 关闭检测
 - `time.sleep()` 注册未来到期的一次性定时器——定时器未到期即不陈旧，陈旧定时器检测不会误报；仅当定时器已超期仍不触发（唤醒丢失）才判定卡死
 
-**内部取证开关（非公开契约）**：以下环境变量服务于内存/调度取证，不在本节逐项展开，行为可能随版本调整——`AL_FRAME_LEAK_SCAN`、`AL_SLAB_FREELIST_SCAN`、`AL_SLAB_THREAD_TRACE`、`AL_VM_STRAGGLER_SIM_COUNT`。使用前以源码（`memdbg.h`、`gc*.cc`、`scheduler.cc`）为准。（GC 观测族的 `AL_GC_CENSUS(_DEBUG)`/`AL_GC_SWEEP_DEBUG`/`AL_GC_FANOUT_DEBUG` 已并入 `AL_GC_STATS` 令牌值域，见 §18.2；`AL_GC_FAULTINJ_PHANTOM_EDGES` 已在 §18.2 表内文档化。）
+**内部取证开关（非公开契约）**：以下环境变量服务于内存/调度取证，不在本节逐项展开，行为可能随版本调整——`AL_FRAME_LEAK_SCAN`、`AL_SLAB_FREELIST_SCAN`、`AL_SLAB_THREAD_TRACE`、`AL_VM_STRAGGLER_SIM_COUNT`。使用前以源码（`memdbg.h`、`gc*.cc`、`scheduler.cc`）为准。（GC 观测族的 `AL_GC_CENSUS(_DEBUG)`/`AL_GC_SWEEP_DEBUG`/`AL_GC_FANOUT_DEBUG` 已并入 `AL_GC_STATS` 令牌值域，见 §19.2；`AL_GC_FAULTINJ_PHANTOM_EDGES` 已在 §19.2 表内文档化。）
 
-### 18.4 日志配置（`AL_LOG_*`）
+### 19.4 日志配置（`AL_LOG_*`）
 
 C++ 实现层（词法/语法/编译/VM/运行时）使用一套统一的流式日志系统（`lang/common/logger.h`）。API 为流式（如 `LOG_W << "message"`）：
 
@@ -14870,7 +14870,7 @@ LOG_E << "open failed: " << path;     // error
 - **模块名 = 源文件父目录名**：`lang/c/vm/vm.cc` 的日志属于 `vm` 模块。编译期由 `__FILE__` 推导（`constexpr`），运行期无需注册。
 - **运行期配置**：全部通过环境变量控制，无编译期开关；进程启动时读取一次，测试与嵌入式场景可用编程 API（`Init(Config)`）覆盖。
 
-#### 18.4.1 环境变量总表
+#### 19.4.1 环境变量总表
 
 | 变量 | 默认值 | 取值 | 说明 |
 |------|--------|------|------|
@@ -14888,7 +14888,7 @@ LOG_E << "open failed: " << path;     // error
 | `AL_LOG_ASYNC` | `off` | on/off | 后台线程写文件 sink |
 | `AL_LOG_ASYNC_MAX` | `65536` | >0 整数 | 异步队列上限（满则丢弃并计数） |
 
-#### 18.4.2 变量详解
+#### 19.4.2 变量详解
 
 **`AL_LOG_LEVEL`** — 全局阈值，只有级别 ≥ 阈值的日志才输出。七个级别从低到高为 verbose < debug < info < warning < error < fatal。何时调整：排查语言实现层问题时降到 `debug` 或 `verbose`；长跑/生产保持默认 `info`（此时 debug/verbose 全部静默，零 I/O）。非法值（如 `bogus`）回退为 `info`。
 
@@ -14906,7 +14906,7 @@ LOG_E << "open failed: " << path;     // error
 
 **`AL_LOG_KEEP_DAYS`** — 按 mtime 的过期清理：文件 sink 每次重新打开时，仅删除 `基名.<数字>.扩展名` 形式（即本 sink 轮转产生的 `基名.1.log`、`基名.20260903.log` 等）且 mtime 早于 `now - KEEP_DAYS 天` 的文件；仅共享前缀的无关文件（如 `基名foo.log`）不受影响。`0` = 不清理。用于长期运行机器上的日志卫生。
 
-**`AL_LOG_FORMAT`** — 三种行格式，见 §18.4.3。
+**`AL_LOG_FORMAT`** — 三种行格式，见 §19.4.3。
 
 **`AL_LOG_COLOR`** — 仅控制台 sink：Warning 黄色、Error 红色、Fatal 亮红。`auto`（默认）在输出为 tty 时着色，重定向/管道自动关闭；`on`/`off` 强制。文件 sink 永不着色。
 
@@ -14916,7 +14916,7 @@ LOG_E << "open failed: " << path;     // error
 
 **`AL_LOG_ASYNC_MAX`** — 异步队列容量。调大降低丢日志概率，调小限制内存占用。
 
-#### 18.4.3 日志行格式
+#### 19.4.3 日志行格式
 
 `full`（默认）：
 
@@ -14946,7 +14946,7 @@ LOG_E << "open failed: " << path;     // error
 CompareLocalConstJumpFalse: op=5, res=0, jumpTo=2
 ```
 
-#### 18.4.4 模块名清单
+#### 19.4.4 模块名清单
 
 模块名 = 源文件父目录名。当前使用日志的模块：
 
@@ -14967,7 +14967,7 @@ CompareLocalConstJumpFalse: op=5, res=0, jumpTo=2
 
 同名目录（如两处 `pass`）共用同一模块开关。`modules/` 下的原生模块（独立 `.so`）不使用该日志系统。`lang/common/logger.h` 中无父目录的路径回退为 `core` 模块。
 
-#### 18.4.5 典型用例
+#### 19.4.5 典型用例
 
 ```bash
 # 1. 排查 VM/协程调度问题：只打开 vm 模块的 debug 追踪
@@ -14985,19 +14985,19 @@ AL_LOG_LEVEL=debug AL_LOG_MODULES=vm:off ./output/bin/al prog.al
 ./output/bin/al long_running.al
 ```
 
-#### 18.4.6 轮转与清理规则
+#### 19.4.6 轮转与清理规则
 
 - **size 模式**：写入将超过 `AL_LOG_FILE_MAX` 时触发平移 `基名.log → .1 → … → .N`（`AL_LOG_FILE_COUNT` 为 N）；产生 `.N+1` 溢出文件时在下次打开时删除。Windows 上 rename 前先删除目标（CRT rename 不覆盖）。
 - **daily 模式**：文件名 `基名.YYYYMMDD.log`，跨天首次写入切换新文件，旧文件保留（不自动删除）。
 - **KEEP_DAYS 清理**：文件 sink 每次打开（含 Init、轮转）时执行一次，**仅**删除 `基名.<纯数字>.<扩展名>` 形式的轮转文件（size 轮转 `.1`/`.2`… 与 daily 轮转 `.YYYYMMDD` 同为数字中段形态，均受 KEEP_DAYS 清理）中 mtime 早于阈值的文件（POSIX `stat` / Windows `GetFileAttributesEx` 级语义）。仅共享前缀的文件（如 `基名foo.log`、无数字中段的 `基名.log`）与当前正在写的基名文件均不受影响。
 
-#### 18.4.7 与其他诊断开关的关系
+#### 19.4.7 与其他诊断开关的关系
 
-- **`AL_HTTP_LOG`（http 模块）**：控制 http 模块传输层自带的日志器，写入独立文件 `libhttp.YYYYMMDD.log`，不在 `AL_LOG` 体系内（需传输层日志构建开关）。见 §18.3。
-- **`AL_VM_WATCHDOG`**：卡死诊断工具，触发时一次性转储 `al_watchdog_dump.log` 并 abort，不是日志流。见 §18.3.1。
+- **`AL_HTTP_LOG`（http 模块）**：控制 http 模块传输层自带的日志器，写入独立文件 `libhttp.YYYYMMDD.log`，不在 `AL_LOG` 体系内（需传输层日志构建开关）。见 §19.3。
+- **`AL_VM_WATCHDOG`**：卡死诊断工具，触发时一次性转储 `al_watchdog_dump.log` 并 abort，不是日志流。见 §19.3.1。
 - **stdlib `logging` 模块**：ALang 脚本层的日志 API（`import logging`），默认输出到脚本进程的 stderr，与本节 C++ 实现层日志互不影响。
 
-#### 18.4.8 性能特性
+#### 19.4.8 性能特性
 
 - 禁用的日志点 = 一次 relaxed 原子读 + 一条高预测命中分支；流式参数（函数调用、字符串拼接）完全不求值。
 - 无模块覆盖时整条快速路径无锁；有覆盖时慢路径查一次互斥锁保护的表。
@@ -15005,14 +15005,14 @@ AL_LOG_LEVEL=debug AL_LOG_MODULES=vm:off ./output/bin/al prog.al
 - `AL_LOG_ASYNC=on` 时文件 I/O 在后台线程执行；Error+ 仍同步落盘。
 - 多 DSO 场景（`liblang` 与 Python 扩展 `_py`）各持一份日志单例（OBJECT 库对象复制），环境变量一致则行为一致。
 
-### 18.5 系统环境变量
+### 19.5 系统环境变量
 
 | 环境变量 | 说明 |
 |----------|------|
 | `HOME` | 用于 `fs` 模块中 `~` 路径展开 |
 | `USERPROFILE` | Windows 上 `HOME` 未设置时 `~` 路径展开的回退 |
 
-### 18.6 运行时访问
+### 19.6 运行时访问
 
 在 ALang 代码中通过 `os` 模块读写环境变量：
 
@@ -15023,7 +15023,7 @@ os.setEnv("MY_VAR", "value")      # 设置环境变量
 os.unsetEnv("MY_VAR")             # 删除环境变量
 ```
 
-### 18.7 解析器与运行时调优
+### 19.7 解析器与运行时调优
 
 | 环境变量 | 默认值 | 说明 |
 |----------|--------|------|
@@ -15031,7 +15031,7 @@ os.unsetEnv("MY_VAR")             # 删除环境变量
 | `AL_COMPILE_DEPTH` | `1000` | **编译器表达式遍历**深度上限（`CallExprHandler` 分发器计数，覆盖二元运算链、一元链、调用/属性链、嵌套容器等全部表达式编译递归）。扁平 token 串（`1+1+...+1`）由解析器**循环**展开——`AL_PARSE_DEPTH` 对其不可见——但生成的左深 AST 在编译期逐层递归，16k 项链曾直接击穿线程栈 SIGSEGV。超出时报编译错误 `expression nesting too deep to compile (limit N)` 并退出；eval/exec 内嵌编译场景转为**可捕获**的 `RuntimeError: eval: compile error: ...`（编译边界与解析失败同策略）。值须为 ≥1 的整数（上限 1000000），否则打印警告并回退默认值。|
 | `AL_RECURSION_LIMIT` | `10000` | ALang **函数递归深度**上限（VM 帧深，含入口帧；自递归快路径的帧复用层级一并计入）。超出时抛出**可捕获**的 `RuntimeError: maximum recursion depth exceeded (limit N)`（未捕获则按运行时错误干净退出）。帧栈位于堆上，若无此限制，失控递归（漏写基线）的唯一结局是无诊断的内存耗尽中止。值须为 ≥1 的整数（上限 1000000），否则打印警告并回退默认值。JIT 与协程路径经由同一调用入口，守卫同路覆盖。|
 | `AL_JIT` | 未设置 | 设为 `0` 时禁用 JIT trace 录制（回退纯解释器执行，无需重新构建）。诊断用途：对照定位编译 trace 与解释器的行为差异。见 `lang/c/vm/vm.h`。 |
-| `AL_JIT_TICK` | 未设置（默认开启） | JIT trace 回边 tick：循环回边消费时间片预算，超限时经专用让出 exit 回到解释器（见 §14.11、§19.6.8）。设为 `0` 关闭。|
+| `AL_JIT_TICK` | 未设置（默认开启） | JIT trace 回边 tick：循环回边消费时间片预算，超限时经专用让出 exit 回到解释器（见 §14.11、§20.6.8）。设为 `0` 关闭。|
 | `AL_BLOCKING_QUEUE_WORKERS` | `4` | 共享阻塞工作池（BlockingWorkQueue）的 worker 线程数（取值 1..64，越界回退默认值）。http 等模块的阻塞操作提交至该池执行；队列上限 1024，饱和时打印警告并内联执行，完成回调仍经事件循环回投。|
 | `AL_CO_MN` | `1` | M:N 协程运行时的**执行形态选择器**，三形态并列：`0` = **single**——单执行器（仅主线程），永不提升（历史行为保险开关）；`1` 或未设置 = **lazy**（默认）——单执行器起步，首次协程创建（`co`/`coScope.run`）在静默点自动提升到 `AL_CO_MAXPROCS` 上限（单向，不可降级）；`2` = **eager**——启动即满配（提升前的历史行为）。单协程脚本在 lazy 形态下不付出容器锁、GC quorum 握手与线程内存的并行代价。提升语义见 §14.14。|
 | `AL_CO_MAXPROCS` | 未设置 | 池上限（executor 总数，含主线程；1..64 钳制）。**未设置或 `0`（默认）= 按硬件核数自动选定**。三种形态共用：eager 形态下它同时是立即启动数（两概念重合）；lazy 形态下它只是提升目标（`1` = 提升为空操作，等价 single）；single 形态下无意义。`>1` = 主线程作为协调者（事件循环 + 补充执行）加 N-1 个 worker 线程在共享堆上并行执行协程切片。并行模式语义边界见 §14.14。|
@@ -15047,11 +15047,11 @@ os.unsetEnv("MY_VAR")             # 删除环境变量
 
 ---
 
-## 19. ALang 语言底层设计与运行时架构
+## 20. ALang 语言底层设计与运行时架构
 
 本节描述 ALang 语言的底层实现架构，包括编译管线、执行模型、值表示、内存管理和即时编译（JIT）等核心运行时特性。
 
-### 19.1 编译与执行管线
+### 20.1 编译与执行管线
 
 ALang 程序的执行流程为经典的 **词法分析 → 语法分析 → 字节码编译 → VM 解释执行** 四阶段管线：
 
@@ -15096,7 +15096,7 @@ ALang 程序的执行流程为经典的 **词法分析 → 语法分析 → 字�
 
 Pass 顺序由 `Compiler::BuildDefaultPassPipeline`（`compiler.cc:150-187`）固定，长匹配 Pass 必须先于可能消耗相同指令的短匹配 Pass（如 `ArithAugLocalFusion` 必须在 `BinaryConstFusion` 之前）。若任一 Pass 报告 `changed=true`，所有分析结果失效并重跑。
 
-### 19.2 执行模型
+### 20.2 执行模型
 
 ALang 使用 **堆栈式字节码解释器**（Stack-based Bytecode Interpreter）作为主要执行引擎。
 
@@ -15133,7 +15133,7 @@ struct InstCall {
 | `CompareLocalConstJumpFalse` | `(compareOp << 56) | (localIndex << 40) | (constIndex << 24) | jumpTarget` |
 | `ArithAddLocal` | `(a << 16) | b`（a、b 为局部变量索引） |
 
-### 19.3 值表示（Slot）
+### 20.3 值表示（Slot）
 
 ALang 的所有运行时值使用 **NaN-boxing** 编码，将类型标签嵌入 IEEE 754 双精度浮点数的 NaN 尾数位中，整个 Slot 仅占 **8 字节**。
 
@@ -15264,18 +15264,18 @@ $$-2^{63} \leq n \leq 2^{63}-1$$
 | int 范围 | -2^63 ~ 2^63-1（完整 int64） | Int47 内联 [-2^47, 2^47-1]，超出自动堆装箱（kTagInt64Box）；算术按二补码环绕 |
 | float 精度 | IEEE 754 double (53 位有效数字) | 范围 ±1.8×10^308；含 NaN/Inf |
 | 单行最大长度 | 无显式限制 | 词法器 `getline` 动态行缓冲（4096 上限出自早期定长缓冲实现，已不复存在；`tests/lexer/test_long_string_line.al` 固定该事实行为） |
-| 表达式/块嵌套深度 | 默认 1000（`AL_PARSE_DEPTH` 可调） | 解析器递归上限，超限编译报错 `nesting too deep (limit N)`（见 §18.7） |
-| 函数递归深度 | 默认 10000（`AL_RECURSION_LIMIT` 可调） | VM 帧深（含入口帧），超限抛可捕获 RuntimeError（见 §18.7） |
+| 表达式/块嵌套深度 | 默认 1000（`AL_PARSE_DEPTH` 可调） | 解析器递归上限，超限编译报错 `nesting too deep (limit N)`（见 §19.7） |
+| 函数递归深度 | 默认 10000（`AL_RECURSION_LIMIT` 可调） | VM 帧深（含入口帧），超限抛可捕获 RuntimeError（见 §19.7） |
 | 调用栈初始容量 | 64 帧 | `frameStack_` 初始 64，溢出翻倍扩容 |
 | 字符串长度 | 无显式限制 | 受 GC 内存约束 |
 | 列表大小 | 无显式限制 | 受 GC 内存约束 |
 | 每函数最大局部变量 | 无显式限制 | 受符号池索引范围约束 |
 | 每函数最大常量 | 无显式限制 | 受常量池索引范围约束 |
-| JIT 最大 trace 长度 | 1024 IR 节点 | `kMaxTraceLength`（见 §19.6.8） |
-| 协程时间片 | 2ms 墙上时间预算（无指令数上限） | `kCoroSliceTimeBudgetMs`（见 §14.3）；指令数预算仅压力模式使用（`AL_CO_SCHED_STRESS`，见 §18.7） |
-| GC 默认阈值 | 100000 次分配 | `gc.h`（GcCollector 构造），可调（见 §18.2） |
+| JIT 最大 trace 长度 | 1024 IR 节点 | `kMaxTraceLength`（见 §20.6.8） |
+| 协程时间片 | 2ms 墙上时间预算（无指令数上限） | `kCoroSliceTimeBudgetMs`（见 §14.3）；指令数预算仅压力模式使用（`AL_CO_SCHED_STRESS`，见 §19.7） |
+| GC 默认阈值 | 100000 次分配 | `gc.h`（GcCollector 构造），可调（见 §19.2） |
 
-### 19.4 堆栈帧（Frame）
+### 20.4 堆栈帧（Frame）
 
 每个函数调用对应一个 Frame，存储操作数栈、局部变量和执行状态：
 
@@ -15306,9 +15306,9 @@ struct Frame {
 
 **帧池机制：** Frame 存储在预分配的 `std::vector<Frame> frameStack_` 中（初始 64 个槽位，溢出时翻倍扩容）。`PushFrame` 复用已有槽位（调用 `clear()` 清空向量），避免反复分配/释放 Frame 对象。
 
-### 19.5 垃圾回收（GC）
+### 20.5 垃圾回收（GC）
 
-ALang 的内存回收以**引用计数（RC）为唯一生产回收路径，收集器为可选件**（`AL_GC_MODE` 三值选择，见 §18.2）：
+ALang 的内存回收以**引用计数（RC）为唯一生产回收路径，收集器为可选件**（`AL_GC_MODE` 三值选择，见 §19.2）：
 
 - **引用计数（Ref-Counting，主流程）**：`GcRef`/`GcUnref` 即时释放 refcount=0 的对象（级联销毁：finalizer → 子槽释放 → 内存归还 slab）。绝大多数对象（包括全部非环垃圾）由 RC 路径回收
 - **`rc`（默认）**：纯 RC。候选捕获与两套收集器全部关闭，回收轮降级为 drain-only 轮；refcount>0 的成环岛保留至进程退出，由 `AL_GC_STATS` 的 `report`/`preserve`/`strict` 令牌显形（岛报告落转储目录，不落 stderr）
@@ -15325,11 +15325,11 @@ ALang 的内存回收以**引用计数（RC）为唯一生产回收路径，收�
 **自适应阈值算法**（`AdjustThreshold`，`gc.cc`）：
 - 每次 `Collect()` 后，`gcThreshold_ = liveCount * growthFactor_`（最小 100）
 - `liveCount` 由 RegisterObject/FreeObject 增量维护（O(1)，无全堆走查）
-- 增长因子可通过 `AL_GC_GROWTH` 环境变量覆盖（见 §18.2）
+- 增长因子可通过 `AL_GC_GROWTH` 环境变量覆盖（见 §19.2）
 
-**固定阈值模式**：设置 `AL_GC_THRESHOLD` 环境变量后，禁用自适应增长，使用固定阈值。适合需要可预测 GC 行为的场景（见 §18.2）。
+**固定阈值模式**：设置 `AL_GC_THRESHOLD` 环境变量后，禁用自适应增长，使用固定阈值。适合需要可预测 GC 行为的场景（见 §19.2）。
 
-**轮次形态**（safepoint 屏障内按 `AL_GC_MODE` 分派，见 §14.3/§18.2）：
+**轮次形态**（safepoint 屏障内按 `AL_GC_MODE` 分派，见 §14.3/§19.2）：
 - **rc 模式 / drain-only 轮**：newborn prune + 退役容器缓冲（SlabAlloc 延迟释放）+ 数据子结构 pin 释放——分配器 churn 不再要求完整收集；rc 模式下每个回收请求都走该形态
 - **环收集轮（cycle 模式）**：newborn prune + 候选子图试删
 - **取证轮（full 模式）**：全量 mark-sweep（`AL_GC_MODE=full` 显式选择）
@@ -15366,11 +15366,11 @@ ALang 的内存回收以**引用计数（RC）为唯一生产回收路径，收�
 - **驻留豁免**：interned 字符串永生（GC 根），不进注册表、无需单位交接，弱读取直接返还
 - **三种形态**：`weakref()`/`weak` 属性以 WeakRef 形态载荷挂链（`weak` 属性槽存的是包装器对象，读取解包，见 §7.1.2）；弱容器把弱侧包装为同一形态的包装器对象存入内部普通 dict/set，死亡条目在访问/`len()` 时惰性清除，`iter()` 走存活快照（见 §15.5）
 
-### 19.6 即时编译（JIT）
+### 20.6 即时编译（JIT）
 
 ALang 在字节码解释器之上实现了 **Trace-based JIT（基于执行路径的即时编译）**，采用类似 LuaJIT/PyPy 的 **trace 录制 + 类型特化 + guard 守卫** 模型，运行时将热点循环编译为原生机器码。JIT 代码位于 `lang/c/jit/`，支持 x86-64 与 ARM64 两种 CPU 架构。
 
-#### 19.6.1 架构概述
+#### 20.6.1 架构概述
 
 JIT 的核心思路：**运行时收集类型信息，将热点循环编译为原生机器码**。与解释执行相比，JIT 编译的代码消除了以下开销：
 - 每条指令的类型标签检查和类型分发
@@ -15411,7 +15411,7 @@ VM 正常解释执行字节码
 
 **JIT 入口位置**：VM 在两处触发 JIT：`InstJump` 处理（非内联路径）和 `do_hot_Jump:` 标签（热指令快速路径），两者均检测回跳、查询 trace cache 并直接调用 `trace->nativeCode + nativeEntryOffset`。
 
-#### 19.6.2 平台与架构支持
+#### 20.6.2 平台与架构支持
 
 JIT 支持两种 CPU 架构（其他架构自动回退为纯解释执行）：
 
@@ -15436,7 +15436,7 @@ JIT 支持两种 CPU 架构（其他架构自动回退为纯解释执行）：
 - **SysV ABI（Linux/macOS x86-64）**：使用 RDI/RSI/RDX/RCX/R8/R9 传参，栈对齐到 16 字节
 - **ARM64 AAPCS64**：使用 X0-X7 传参，X19-X28 + LR + D8-D15 为被调用者保存（`EmitPrologue` 保存）
 
-#### 19.6.3 可追踪的指令
+#### 20.6.3 可追踪的指令
 
 Trace recorder 在 `RecordInstruction` 中识别以下 VM 指令并翻译为 IR。其他指令（包括 `try`/`catch`/`throw`/`finally`）会触发 `Abort()`，循环被加入 `untraceable_` 集合不再重试。
 
@@ -15468,7 +15468,7 @@ Trace recorder 在 `RecordInstruction` 中识别以下 VM 指令并翻译为 IR�
 - `Inst_LoadLocalStoreAttrImm`（融合 local-load + attr-store）*
 - `Inst_LoadAttrReturn`（融合 attr-load + return）*
 
-\* 这三条融合指令 recorder 已实现翻译，但**不在** `IsJitTraceableLoop` 的 `traceableInsts` 白名单中——循环体自身包含它们时，循环在热点判定阶段即被标记 untraceable。它们仅在**被内联的方法体内部**出现（内联方法体的指令不受循环白名单约束，见 §19.6.5 方法内联）。
+\* 这三条融合指令 recorder 已实现翻译，但**不在** `IsJitTraceableLoop` 的 `traceableInsts` 白名单中——循环体自身包含它们时，循环在热点判定阶段即被标记 untraceable。它们仅在**被内联的方法体内部**出现（内联方法体的指令不受循环白名单约束，见 §20.6.5 方法内联）。
 
 **OOP / 全局 / 分配：**
 - `Inst_LoadGlobal`
@@ -15477,7 +15477,7 @@ Trace recorder 在 `RecordInstruction` 中识别以下 VM 指令并翻译为 IR�
 
 **会 abort 的指令**：`Inst_ReturnVal`（在非内联方法外）、`Inst_LoadLocalReturn`（录制 load 后 abort）、所有 `try`/`catch`/`throw`/`finally` 指令、字符串值操作、函数直接调用 `Inst_DoCall` / `Inst_CallIntrin` 等。
 
-#### 19.6.4 IR 设计与类型特化
+#### 20.6.4 IR 设计与类型特化
 
 JIT 使用 **静态单赋值（SSA）** 中间表示，每个操作产生一个 SSA 值，guard 是副作用节点。**类型特化**意味着 int 和 float 运算使用不同的 IR opcode（`IR_ADD_INT` vs `IR_ADD_FLOAT`），录制时在 `IR_GUARD_TYPE` 中嵌入期望类型，运行时若类型不符则 side exit。
 
@@ -15551,7 +15551,7 @@ IR_JUMP(loop_start)                ; 回到循环头
 
 编译为机器码后，`v0`~`v12` 直接映射到 CPU 寄存器，guard 生成紧凑的比较+条件跳转指令，side exit 跳到末尾的 exit stub 调用 `JitSideExitHandler`。
 
-#### 19.6.5 优化
+#### 20.6.5 优化
 
 **方法内联（commit 7c4ec0b3, f2e338d1）：**
 
@@ -15592,7 +15592,7 @@ VM 编译器产生的融合指令在 trace 录制时进一步融合为单个 IR 
 - **StoreLocal INT shift trick**：`shl rax, 16` + `shr rax, 16` 规范化后 OR tag；打包前先做 **Int47 范围检查**（`shl 16` + `sar 16` 往返与原值比较，不等则 side-exit），防止超出内联范围的 int64 被静默截断（x86 与 arm64 同构实现；`CallMethodRuntime` 的 IR_INT 参数打包与返回值解码同样有 guard）
 - **Trace cache 数据结构**：`Uint64FlatMap<jit::Trace*>` 与 `Uint64FlatSet`（替换 `unordered_map`/`unordered_set`）减少哈希查找开销
 
-#### 19.6.6 Side Exit 与回退
+#### 20.6.6 Side Exit 与回退
 
 **guard 失败处理流程：**
 
@@ -15619,9 +15619,9 @@ JIT native 代码执行
 
 **FrameStack 容量保证：** 进入 JIT native 代码前，VM 确保 `frameStack_` 至少还有 16 个嵌套帧的容量——因为 JIT trace 可以通过 `IR_CALL_METHOD_RUNTIME` 回调解释器执行方法（`RunCoroSlice` 的 JIT 入口与 `HandleJitSideExit`，`vm.cc`）。
 
-#### 19.6.7 控制选项
+#### 20.6.7 控制选项
 
-JIT 功能通过 CLI 选项控制，另有环境变量逃生口（`AL_JIT=0` 禁用 trace 记录、`AL_JIT_TICK=0` 关闭回边 tick，见 §18.7），默认启用：
+JIT 功能通过 CLI 选项控制，另有环境变量逃生口（`AL_JIT=0` 禁用 trace 记录、`AL_JIT_TICK=0` 关闭回边 tick，见 §19.7），默认启用：
 
 | 标志 | 作用 | 默认 |
 |------|------|------|
@@ -15648,7 +15648,7 @@ JIT 功能通过 CLI 选项控制，另有环境变量逃生口（`AL_JIT=0` 禁
 - **JIT 失败不影响正确性**：guard 失败时自动回退到解释器，程序结果与纯解释执行一致
 - **可直接对比性能**：使用 `-j=disable` 运行同一程序，对比 JIT 开启/关闭的性能差异
 
-#### 19.6.8 限制
+#### 20.6.8 限制
 
 JIT 当前不支持以下场景（循环中包含这些特性的会被加入 `untraceable_`，永久留在解释器）：
 
@@ -15681,7 +15681,7 @@ JIT 当前不支持以下场景（循环中包含这些特性的会被加入 `un
 - **协程**：JIT 不处理 `coroYieldRequested_`（hot path 中通过 side exit 退出）。回边 tick 机制（`AL_JIT_TICK` 控制，**默认开启**、`=0` 关闭）会在循环回边检查全局计数器，耗尽时调用 `LangJitLoopTick` 检查时间片墙上预算并经专用让出 exit（不驱逐 trace）回到解释器；启用后 trace 热循环照常受时间片约束（已跨 ARM64/x86_64 SysV/Win64 三架构真机验证，见 §14.11）
 - **调试钩子**：trace 执行期间断点不会触发，直到 trace 退出
 
-#### 19.6.9 与解释器的协作模型
+#### 20.6.9 与解释器的协作模型
 
 JIT 编译的 trace 与解释器共享同一套 Frame/vars 数据结构。当 JIT 代码执行时：
 
@@ -15691,7 +15691,7 @@ JIT 编译的 trace 与解释器共享同一套 Frame/vars 数据结构。当 JI
 - **协程交互**：JIT trace 在检测到 `coroYieldRequested_` 标志时通过 side exit 退出回到 VM，确保协程调度不受影响
 - **方法调用回退**：未内联的方法通过 `IR_CALL_METHOD_RUNTIME` 调用 `JitCallMethodRuntime`，该函数回调 VM 的方法分发逻辑，可在 JIT 代码中安全调用任意方法
 
-### 19.7 模块与字节码缓存
+### 20.7 模块与字节码缓存
 
 ALang 支持三种模块加载方式：
 
@@ -15703,7 +15703,7 @@ ALang 支持三种模块加载方式：
 
 字节码缓存把编译结果写到磁盘，后续导入直接反序列化，跳过词法/语法/编译三个阶段。缓存文件格式、验证规则与使用方式见 19.7.1-19.7.6。
 
-#### 19.7.1 缓存文件格式 (.alc)
+#### 20.7.1 缓存文件格式 (.alc)
 
 模块字节码以二进制格式缓存在 .alc 文件中，文件格式结构为：
 
@@ -15753,10 +15753,10 @@ ALang 支持三种模块加载方式：
 - **依赖列表**：位于 Content hash 之后、String Pool 之前（模块导入依赖的规范标识列表）
 - **内容哈希**：FNV-1a 双 64-bit 哈希（两条独立 64-bit FNV-1a 填充 16 字节哈希数组，用于内容验证；非加密哈希）
 - **时间戳**：源文件修改时间用于缓存失效判断
-- **Build ID**：编译器构建指纹；解释器升级后旧缓存自动作废重建（见 §19.7.3）
+- **Build ID**：编译器构建指纹；解释器升级后旧缓存自动作废重建（见 §20.7.3）
 - **Payload checksum**：整个 payload 的 FNV-1a 校验和，反序列化前先验证完整性
 
-#### 19.7.2 缓存位置与模块标识
+#### 20.7.2 缓存位置与模块标识
 
 缓存文件存储在**入口脚本所在目录**的 `.alc/` 子目录中（`GetCachePath` / `ModuleCacheFilePath`，`bytecode_cache.cc`、`module_path.cc`）。缓存路径完全由模块的**规范标识**（canonical module id）和入口目录决定：
 
@@ -15795,7 +15795,7 @@ ALang 支持三种模块加载方式：
   ../lib/helper.al → .alc/__alc_parent_dir__/lib/helper.alc (cache，入口目录之外的模块)
 ```
 
-#### 19.7.3 缓存验证
+#### 20.7.3 缓存验证
 
 使用四个标准检查缓存有效性：
 1. **Build ID**：缓存头中的编译器构建指纹必须与当前解释器匹配（升级后旧缓存自动失效）
@@ -15815,7 +15815,7 @@ ALang 支持三种模块加载方式：
 
 如果任何检查失败，则使缓存失效并重新编译模块。
 
-#### 19.7.4 使用方法
+#### 20.7.4 使用方法
 
 **启用缓存（默认）**：
 ```bash
@@ -15833,13 +15833,13 @@ ALang 支持三种模块加载方式：
 rm -f <入口目录>/.alc/**/*.alc
 ```
 
-#### 19.7.5 性能影响
+#### 20.7.5 性能影响
 
 - **首次导入**：编译模块，保存缓存（大型模块约 100ms）
 - **缓存导入**：直接加载字节码（约 1-2ms，加速 50-100 倍）
 - **缓存命中率**：取决于模块稳定性
 
-#### 19.7.6 运行时模块解析
+#### 20.7.6 运行时模块解析
 
 `Inst_ImportModule` 运行时按以下顺序解析模块（`vm.cc`、`module_loader.cc`）：
 
@@ -15850,12 +15850,12 @@ rm -f <入口目录>/.alc/**/*.alc
 
 ---
 
-### 19.8 协程与事件循环
+### 20.8 协程与事件循环
 
 ALang 支持 **协作式并发（Cooperative Concurrency）**，通过 `co`/`yield` 关键字和事件循环实现：
 
 - **协程创建**：`co` 表达式创建一个 HeapFrame（GC 管理的独立调用栈，预分配 32 帧容量）
-- **调度策略**：VM 以 2ms 墙上时间预算为切片（`kCoroSliceTimeBudgetMs`，见 §14.3）分片执行各协程，`RunCoroUntilDone` 以 round-robin 轮转 `readyQueue_`；M:N 模式下 SysMon 服务线程负责超时抢占与回收（见 §18.3.1）
+- **调度策略**：VM 以 2ms 墙上时间预算为切片（`kCoroSliceTimeBudgetMs`，见 §14.3）分片执行各协程，`RunCoroUntilDone` 以 round-robin 轮转 `readyQueue_`；M:N 模式下 SysMon 服务线程负责超时抢占与回收（见 §19.3.1）
 - **5 种协程状态**（`.state` 查询）：`ready` / `running` / `suspended`（时间片耗尽或 `yield`）/ `waiting`（I/O 或 `waitGroup.wait()`）/ `done`
 - **I/O 阻塞**：原生模块通过 `CoroBlock(api, ctx)` 让出协程（设置 `CORO_WAITING` + 回退 PC），I/O 就绪时通过 `CoroUnblock(api, hf, ctx)` 恢复为 `CORO_READY` 入队。`CoroUnblock` 返回投递结果：`0` 已投递；`1` 已拒绝（协程不在 `CORO_WAITING`，或其挂起的原生等待上下文与 `ctx` 不匹配——例如协程正阻塞在外层调用回调内部的协作式 stdout 等待上）。拒绝的唤醒不得丢失：发起方模块必须重新投递（如 HTTP 流式回调），或在该次操作已确定结束时丢弃
 - **嵌套阻塞禁止**：协程的等待槽（`retryPc` + `coroNativeContext`）只有一份。在原生调用内部嵌套执行的 ALang 回调（如 `http.post` 的 `chunkCb`，经 `CallFunctionAndReturn` 跑在调用者栈上）中再次阻塞会覆写外层调用的挂起等待，恢复时以错误的 PC/上下文重派发（表现为栈下溢、协程 fault、悬挂唤醒写已释放帧）。因此嵌套上下文中 `CoroBlock`/`CoroBlockWithCleanup` 抛出 `RuntimeError`；协作式 stdout 写在嵌套上下文下降级为同步等待（不 park、不覆盖等待槽）
@@ -15865,7 +15865,7 @@ ALang 支持 **协作式并发（Cooperative Concurrency）**，通过 `co`/`yie
 - **协程间通信**：共享模块级全局变量（每次协程分片前同步主模块 vars 到协程根帧）。注意"读-改-写"复合操作非原子，并发写入可能丢失增量（见 §14.5）
 - **调度器 stall 检测**：当所有协程 waiting 且无事件循环可推进时，stall 计数器递增；≥100 次抛出 `coroutine stalled on I/O - no event loop available`
 
-### 19.9 线程安全
+### 20.9 线程安全
 
 ALang VM **主线程是单线程的**——字节码解释执行、JIT 编译、GC 收集、协程调度均在同一线程（VM 线程）上进行。
 
@@ -15881,7 +15881,7 @@ ALang VM **主线程是单线程的**——字节码解释执行、JIT 编译、
 
 ---
 
-## 20. 原生模块开发（C API）
+## 21. 原生模块开发（C API）
 
 原生模块是用 C/C++ 编写的动态链接库（`.so`），通过 `import` 语法加载到 ALang 中。原生模块可以提供高性能计算、系统调用、网络操作等能力。
 
@@ -15889,7 +15889,7 @@ ALang VM **主线程是单线程的**——字节码解释执行、JIT 编译、
 
 | 分组 | 函数 | 用途 |
 |------|------|------|
-| **值创建** | `MakeInt` / `MakeFloat` / `MakeBool` / `MakeString` / `MakeVoid` / `MakePtr` / `MakeBytes` | 创建基本类型 Slot（必须使用这些函数返回值，不能直接构造 args[i] 的别名，见 §20.4） |
+| **值创建** | `MakeInt` / `MakeFloat` / `MakeBool` / `MakeString` / `MakeVoid` / `MakePtr` / `MakeBytes` | 创建基本类型 Slot（必须使用这些函数返回值，不能直接构造 args[i] 的别名，见 §21.4） |
 | **容器创建** | `MakeList` / `MakeDict` / `MakeSet` / `MakeObject` | 创建空容器，返回 Slot |
 | **容器操作** | `ListAppend` / `DictPut` / `SetAdd` | 向容器追加元素 |
 | **容器迭代** | `ListIter` / `DictIter` / `SetIter` | 通过 callback 遍历容器元素（callback 返回非零停止） |
@@ -15918,7 +15918,7 @@ ALang VM **主线程是单线程的**——字节码解释执行、JIT 编译、
 
 **事件循环集成**：原生模块通过 `GetEventLoop()` 获取 VM 的事件循环句柄，使用 `WatchFd(loop, fd, events, cb, ctx)` 监听文件描述符（`LANG_EVENT_READ` / `LANG_EVENT_WRITE` / `LANG_EVENT_ERROR`），或用 `AddEventLoopTimer(loop, delayMs, cb, ctx)` 注册定时器。`PostEventLoopCallback` 是线程安全的，可从后台线程提交回调到事件循环线程。
 
-### 20.1 模块结构
+### 21.1 模块结构
 
 每个原生模块是一个动态库，导出 `LangModuleInit` 函数作为入口点：
 
@@ -15935,7 +15935,7 @@ AL_API int LangModuleInit(LangModuleApi *api) {
 
 > **工具链一致性要求**：原生模块与 VM 之间通过 C++ 异常传递错误
 > （ThrowError/ThrowTypedError 以 C++ 异常跨越 dlopen 模块边界，
-> §20.10），异常展开（unwinding）要求两端使用**兼容的 C++ 工具链与
+> §21.10），异常展开（unwinding）要求两端使用**兼容的 C++ 工具链与
 > 标准库 ABI**。模块必须与 VM 使用同一编译器家族及主版本构建
 > （如 clang↔clang、MSVC↔MSVC、同版本 libstdc++）；clang 模块加载进
 > MSVC VM、不同 libstdc++ 版本混载等组合属未定义行为面。发布原生模块
@@ -15957,7 +15957,7 @@ AL_API int LangModuleInit(LangModuleApi *api) {
 > 拒绝加载失配模块；③ `LangSlot` 布局变更同样递增。模块侧只应依赖
 > `api->version` 判定可用面，不做结构体大小假设。
 
-### 20.2 函数签名
+### 21.2 函数签名
 
 每个原生函数的签名必须为：
 
@@ -15972,7 +15972,7 @@ LangSlot MyFunction(LangModuleApi *api, LangSlot *args, int argc);
 
 返回值：`LangSlot` 结构体，表示函数返回的值。
 
-### 20.3 LangSlot 类型系统
+### 21.3 LangSlot 类型系统
 
 `LangSlot` 是一个 C 结构体（trivially copyable），由类型标签和值联合体组成：
 
@@ -16005,7 +16005,7 @@ C-string 指针无法表达长度）。VM 分期原生调用参数（`ConvertVmS
 - `LANG_SLOT_BOOL` — 布尔值（`value.boolVal`）
 - `LANG_SLOT_INT` — 整数值（`value.intVal`）
 - `LANG_SLOT_FLOAT` — 浮点值（`value.floatVal`）
-- `LANG_SLOT_STRING` — 字符串（`value.strVal`，VM 分期的长度保全副本；VM 在消费返回值时释放，模块不得释放，见 §20.6。字节长度见 `strLen` 尾域 / `LangSlotStrLen`，内嵌 NUL 完整保留）
+- `LANG_SLOT_STRING` — 字符串（`value.strVal`，VM 分期的长度保全副本；VM 在消费返回值时释放，模块不得释放，见 §21.6。字节长度见 `strLen` 尾域 / `LangSlotStrLen`，内嵌 NUL 完整保留）
 - `LANG_SLOT_PTR` — 不透明指针（`value.ptrVal`，不参与 GC）
 - `LANG_SLOT_OBJECT` — GC 管理对象（`value.objVal`，`Object*`）
 - `LANG_SLOT_VOID` — 空值
@@ -16013,7 +16013,7 @@ C-string 指针无法表达长度）。VM 分期原生调用参数（`ConvertVmS
 - `LANG_SLOT_BYTES` — 字节串（`value.ptrVal` 指向 `LangBytesBuffer`；`MakeBytes` 创建，VM 在消费返回值时释放）
 - `LANG_SLOT_ITERATOR` — 原生迭代器（`value.ptrVal`；`MakeNativeIterator` 创建）
 
-### 20.4 创建返回值：必须使用 Make* 函数
+### 21.4 创建返回值：必须使用 Make* 函数
 
 原生函数的**返回值必须通过 `api->Make*` 工厂函数创建**。这是最重要的规则。
 
@@ -16115,7 +16115,7 @@ static LangSlot ReturnArgSafely(LangModuleApi *api, LangSlot *args, int argc) {
 }
 ```
 
-### 20.5 创建和操作对象
+### 21.5 创建和操作对象
 
 #### 创建对象并设置属性
 
@@ -16164,7 +16164,7 @@ static LangSlot MakeIdSet(LangModuleApi *api, LangSlot *args, int argc) {
 }
 ```
 
-### 20.6 字符串所有权规则
+### 21.6 字符串所有权规则
 
 `LANG_SLOT_STRING` 类型的字符串在 VM 侧按长度保全复制传入（参数槽保留内嵌
 NUL 并在 `strLen` 尾域记录真实字节长度；缓冲区仍 NUL 终止，`strlen` 消费方
@@ -16201,7 +16201,7 @@ native 内部使用的值（日志组装、路径拼接、错误消息构造）�
 fs/json 错误辅助函数）。后台线程/任务对象中的原生缓冲区同样不受调用作用域
 保护，必须自带明确的所有权与释放点。
 
-### 20.7 GC 引用计数规则
+### 21.7 GC 引用计数规则
 
 `LANG_SLOT_OBJECT` 类型的对象由 GC 管理。引用计数规则：
 
@@ -16211,7 +16211,7 @@ fs/json 错误辅助函数）。后台线程/任务对象中的原生缓冲区�
 4. **GC 安全性**：`MakeObject` 创建的对象在返回调用方之前保持活跃。如果在 `MakeObject` 和 `return` 之间触发了 GC（例如通过大量 ListAppend 分配），新对象可能被回收。但 `MakeObject` 在创建时设置 `marked = true`，GC 扫描不会回收标记为 true 的对象。**重要**：如果模块在 `MakeObject` 之后长时间持有对象引用而不返回，且期间触发了 GC 扫描，对象可能被取消标记 → 在下次扫描时被回收。对于这种情况，应使用 `api->RetainObject`/`api->ReleaseObject`（见 20.8 节）
 5. **不要直接使用 `GcRef`/`GcUnref`**：这些是内部 API，模块不应直接调用。所有引用管理通过 `Make*` 和 `CleanupLangSlotArgs` 自动完成
 
-### 20.8 CallFunction 和 RetainObject/ReleaseObject
+### 21.8 CallFunction 和 RetainObject/ReleaseObject
 
 模块可以通过 `api->CallFunction` 调用 ALang 函数：
 
@@ -16262,7 +16262,7 @@ if (result.type == LANG_SLOT_OBJECT) {
 return result;  // 正常返回 result，VM 会处理引用
 ```
 
-### 20.9 协程支持（yield）
+### 21.9 协程支持（yield）
 
 原生模块可以支持协程 yield，用于异步操作。基本模式：
 
@@ -16306,7 +16306,7 @@ static LangSlot MyAsyncFunc(LangModuleApi *api, LangSlot *args, int argc) {
 - 之后返回的 `LangSlot`（通常是 `MakeVoid()` 或 `MakeString("")`）会被 VM 丢弃（走 yield 路径）。协程恢复后，指令重新派发，函数被再次调用
 - 第二次调用时 `api->resumeContext != nullptr`，函数进入恢复路径，返回真正的结果
 
-### 20.10 错误处理
+### 21.10 错误处理
 
 使用 `api->ThrowError` 抛出可捕获的运行时错误：
 
@@ -16343,9 +16343,9 @@ static LangSlot SafeDivide(LangModuleApi *api, LangSlot *args, int argc) {
 该次原生调用的完成边界消费槽位，在自己的栈帧内抛出等价类型化异常
 （`typeName` 为 `nullptr` 时为普通 RuntimeError 形态，与 `ThrowError`
 一致）。ALang 侧捕获行为与 throw 形态完全相同（类型化 catch、异常属性、
-位置信息）。pending 槽以调用为周期，不可与 CoroBlock 并用（§20.1）。
+位置信息）。pending 槽以调用为周期，不可与 CoroBlock 并用（§21.1）。
 
-### 20.11 完整示例
+### 21.11 完整示例
 
 以下是一个完整的原生模块示例：
 
@@ -16402,11 +16402,11 @@ assert(p.score == 100)
 
 ---
 
-## 21. 语法速查
+## 22. 语法速查
 
 本章是查阅型参考：关键字清单、配对符号、括号与冒号的全部用途、源文件编码规则。
 
-### 21.1 关键字
+### 22.1 关键字
 
 以下关键字在 `keyword.list` 中定义，不能用作标识符：
 
@@ -16439,7 +16439,7 @@ assert(p.score == 100)
 
 > **注意**：`true`、`false` 不是关键字而是**布尔字面量**（在词法分析中通过 `TYPE(bool)` 匹配，优先于标识符）。`not` 不是关键字而是**逻辑运算符**（等价于 `!`，在词法分析中作为运算符匹配）。三者均不可用作标识符。
 
-### 21.2 保留关键字
+### 22.2 保留关键字
 
 | 关键字 | 说明 | 解析行为 |
 |--------|------|---------|
@@ -16452,9 +16452,9 @@ assert(p.score == 100)
 
 ---
 
-### 21.3 配对符号（闭合块配对符号）
+### 22.3 配对符号（闭合块配对符号）
 
-#### 21.3.1 `()` 圆括号
+#### 22.3.1 `()` 圆括号
 
 | 用途 | 示例 | 说明 |
 |------|------|------|
@@ -16472,7 +16472,7 @@ assert(p.score == 100)
 - 对象初始化支持命名参数 `(key=val)` 和顺序参数 `(val1, val2)` 两种语法
 - `(expr)` 是表达式分组，**不是**单元素列表（与 `[expr]` 区分）
 
-#### 21.3.2 `[]` 方括号
+#### 22.3.2 `[]` 方括号
 
 | 用途 | 示例 | 说明 |
 |------|------|------|
@@ -16493,7 +16493,7 @@ assert(p.score == 100)
 - 切片语法中 `:` 作为分隔符，start/end/step 均可省略
 - 切片不越界报错，超出范围自动截断
 
-#### 21.3.3 `{}` 花括号
+#### 22.3.3 `{}` 花括号
 
 | 用途 | 示例 | 说明 |
 |------|------|------|
@@ -16513,7 +16513,7 @@ assert(p.score == 100)
 - `{expr, expr}` 无冒号 → 集合字面量
 - `{ }` 空花括号 = 空字典（**不是**空集合）
 
-#### 21.3.4 `""` 双引号
+#### 22.3.4 `""` 双引号
 
 | 用途 | 示例 | 说明 |
 |------|------|------|
@@ -16548,11 +16548,11 @@ assert(p.score == 100)
 - 字符串可跨行（直接包含换行符）
 - 未列出的转义序列（如 `\q`、`\8`、`\9`）为编译错误（`unexpected string literal`）；`\u`/`\U` 在 `b"..."` 字节串中同为编译错误
 
-#### 21.3.5 `''` 单引号
+#### 22.3.5 `''` 单引号
 
 两个单引号与两个双引号用法完全等价，可以互换使用
 
-#### 21.3.6 `<>` 尖括号（复合运算符）
+#### 22.3.6 `<>` 尖括号（复合运算符）
 
 | 用途 | 示例 | 说明 |
 |------|------|------|
@@ -16564,7 +16564,7 @@ assert(p.score == 100)
 - `<:` 和 `>:input` 是各自独立的复合运算符（两个字符组成的单一记号）
 - `print()` 是内置函数，作用等同于 `<:`
 
-#### 21.3.7 `'''...'''` 三单引号（块注释）
+#### 22.3.7 `'''...'''` 三单引号（块注释）
 
 `'''` 三引号块注释语法：
 
@@ -16586,7 +16586,7 @@ function SkippedCode() {
 - 两个引号 `''` 为空字符串字面量（不是注释），四个引号 `''''` 为 `'''` 注释开头加一个多余的 `'`
 - 不嵌套：首个 `'''` 即关闭注释
 
-#### 21.3.8 `"""..."""` 三双引号（块注释）
+#### 22.3.8 `"""..."""` 三双引号（块注释）
 
 与 `'''...'''` 完全等价的双引号版本：
 
@@ -16602,10 +16602,10 @@ function Skipped() {
 **语法规则：**
 - 以三个连续双引号 `"""` 开始和结束
 - 与 `'''...'''` 完全等价，可按需选用
-- 支持单行、行内、多行三种形式（同 §21.3.7）
+- 支持单行、行内、多行三种形式（同 §22.3.7）
 - 两个引号 `""` 为空字符串字面量（不是注释）
 
-#### 21.3.9 `/*...*/` 块注释符号（块注释）
+#### 22.3.9 `/*...*/` 块注释符号（块注释）
 
 与三引号完全等价：
 
@@ -16621,11 +16621,11 @@ function Skipped() {
 **语法规则：**
 - 以 `/*` 开始，以 `*/` 结束
 - 与三引号注释等价，可按需选用
-- 支持单行、行内、多行三种形式（同 §21.3.7）
+- 支持单行、行内、多行三种形式（同 §22.3.7）
 
 ---
 
-### 21.4 括号用途总结
+### 22.4 括号用途总结
 
 **重要区分：**
 
@@ -16640,7 +16640,7 @@ function Skipped() {
 | `"text"` | 字符串字面量 | 双引号包裹 |
 | `%"text {x}"` | 格式化字符串 | 双引号加 `%` 前缀，支持插值 |
 
-### 21.5 代码块
+### 22.5 代码块
 
 使用 `{ }` 定义代码块：
 
@@ -16657,7 +16657,7 @@ function Foo() {
 
 **注意**：空格和制表符只起分隔作用，不用于定义代码块范围（代码块由 `{}` 定界）。
 
-### 21.6 `:` 冒号的多重用途
+### 22.6 `:` 冒号的多重用途
 
 `:` 是多用途的符号，根据上下文不同含义不同：
 
@@ -16672,24 +16672,24 @@ function Foo() {
 | 切片 | 起始/结束/步长分隔 | `arr[1:5:2]` |
 | 字典 | 键值对分隔 | `{"key": "value"}` |
 
-### 21.7 源文件编码
+### 22.7 源文件编码
 
 - 源文件编码为 UTF-8。字符串字面量、f-string、注释内容对 UTF-8 字节透明透传；标识符中的 Unicode 字母规则见「标识符命名规则」。
 - 文件首行行首的 UTF-8 BOM（`EF BB BF`）会被词法分析器自动跳过——与 `fs.readFile` 的 BOM 剥离行为（§16）及标准输入路径保持一致；不带 BOM 的文件不受影响。
-- 首行 `#!al` shebang（§17.6）与 BOM 可共存（BOM 在前）。
+- 首行 `#!al` shebang（§18.6）与 BOM 可共存（BOM 在前）。
 - **行尾统一为 LF 语义**：每行末尾紧邻 `\n` 的 `\r`（Windows CRLF 行尾）会被词法分析器静默剥除，CRLF 源文件与 LF 源文件解析行为完全一致（Windows 编辑器/git autocrlf 检出形态直接可用）。行中间孤立的 `\r`（非行尾）仍为非法字符，报错显示转义形态 `'\x0d'` 而非不可见空字符。
 
 ---
 
-## 22. 命名约定
+## 23. 命名约定
 
 标识符的大小写风格、私有成员前缀与内置名冲突规则在此统一定义，编译器按本章规则给出引导性错误。
 
-### 22.1 标识符命名规则
+### 23.1 标识符命名规则
 
 标识符（变量名、函数名、类名等）必须以字母（`a-z`/`A-Z`）、下划线 `_` 或 Unicode 字母开头，后续可含字母、数字、下划线或 Unicode 字母。ASCII 部分正则：`[a-zA-Z_][a-zA-Z0-9_]*`。大小写敏感。**支持 Unicode 字母**：非 ASCII 字符按 Unicode **XID_Start**（首字符）/ **XID_Continue**（后续）字符类判定（Unicode 16.0），UTF-8 序列须合法（严格 RFC 3629：过长编码/代理区/超 U+10FFFF/截断均报错）；组合标记（Mn 类，如 U+0301）不可作首字符但可作后续。**不做 NFC/NFD 规一化**：组合与分解形式是不同标识符。不可见格式字符（Cf 类：零宽空格 U+200B、双向控制符 U+202A-202E、U+FEFF 等）与符号/emoji 均不可作标识符字符，词法期明确报错。关键字仍为 ASCII，XID_Continue 后缀使 `ifπ` 整体词法为标识符。模块/目录命名暂仍限定 ASCII。标识符最大长度无显式限制（词法器动态行缓冲）。
 
-### 22.2 大小写约定
+### 23.2 大小写约定
 
 | 分类 | 约定 | 示例 |
 |------|------|------|
@@ -16701,7 +16701,7 @@ function Foo() {
 | 模块名/目录名 | snake_case 允许 | `math_utils`、`string_utils` |
 | 文件名 | snake_case 允许 | `test_array_methods.al`、`repl_utils/` |
 
-### 22.3 snake_case 拒绝
+### 23.3 snake_case 拒绝
 
 **内置类型方法名**必须使用 **camelCase**。VM 在方法分发时显式拒绝 snake_case 及其它错误命名写法，并给出指引错误：
 
@@ -16716,7 +16716,7 @@ function Foo() {
 
 字符串方法拒绝 4 个错误别名（`rFind`/`startswith`/`endswith`/`rStrip`），其中 `rfind` 与 `rstrip` 为全小写例外；列表方法拒绝 `to_string`；字典方法拒绝 `to_string`；集合方法拒绝 `to_list` 和 `to_string`。
 
-### 22.4 私有成员约定
+### 23.4 私有成员约定
 
 以 `_` 开头的标识符（含 `__` 双下划线开头）为**私有成员**：
 
@@ -16724,7 +16724,7 @@ function Foo() {
 - **类级私有**：`_attr`、`_method()` 只能在类方法内部访问（直接 `_attr` 或 `this._attr`）
 - 从外部访问 `_` 开头的成员（如 `module._var`、`obj._attr`）会导致编译错误（动态路径上为运行时错误）
 
-### 22.5 内置函数命名
+### 23.5 内置函数命名
 
 | 分类 | 约定 | 示例 |
 |------|------|------|
@@ -16735,17 +16735,17 @@ function Foo() {
 
 **约束（新增原生/stdlib 模块时必须遵守）**：通过 `LangModuleInit` 的 `RegisterFunction`/`RegisterFunctionN`（原生模块）或 stdlib 源码模块导出的函数与方法名一律使用 **camelCase**（多词首个词小写，如 `waitSignal`、`getTermSize`）；单个单词全小写（如 `names`、`kill`）。不得使用 PascalCase 或 snake_case 导出内置 API。
 
-### 22.6 保留字
+### 23.6 保留字
 
-关键字列表中定义的所有关键字（见 §21.1）均不能用作标识符。`true`、`false`（布尔字面量）和 `not`（逻辑运算符）在词法分析中优先于标识符匹配，不可用作标识符。
+关键字列表中定义的所有关键字（见 §22.1）均不能用作标识符。`true`、`false`（布尔字面量）和 `not`（逻辑运算符）在词法分析中优先于标识符匹配，不可用作标识符。
 
 ---
 
-## 23. 附录：完整示例程序
+## 24. 附录：完整示例程序
 
 可直接运行的完整程序样例；更小的片段示例在各章正文内。
 
-### 23.1 基础示例
+### 24.1 基础示例
 
 ```al
 #!al
@@ -16769,7 +16769,7 @@ function Main() {
 Main()
 ```
 
-### 23.2 类示例
+### 24.2 类示例
 
 ```al
 #!al
@@ -16793,7 +16793,7 @@ p.SetAge(25)
 p.Greet()
 ```
 
-### 23.3 模块示例
+### 24.3 模块示例
 
 ```al
 #!al
@@ -16807,13 +16807,13 @@ result = math.factorial(5)
 import config(environment="production")
 <: %"Environment: {config.environment}\n"
 ```
-## 24. 语言服务（als）
+## 25. 语言服务（als）
 
 `als` 是 ALang 官方语言服务器（clangd 的 ALang 等价物）。它与解释器共用同一前端
 （lexer/parser/compiler），诊断语义同源；对外采用 LSP 3.17 over stdio，任何 LSP
 客户端均可连接。
 
-### 24.1 命令行形态
+### 25.1 命令行形态
 
 | 命令 | 行为 |
 |---|---|
@@ -16826,7 +16826,7 @@ import config(environment="production")
 `severity`（`error`/`warning`）、`message`。语法级诊断启用语句级错误恢复：单文件
 报告多条诊断（上限 50 条），第一条之后的语句错误不再互相遮蔽。
 
-### 24.2 能力矩阵
+### 25.2 能力矩阵
 
 - 文本同步：全量（`TextDocumentSyncKind.Full`）
 - 诊断：`publishDiagnostics`（解析级，随 `--semantic` 语义扩展）
@@ -16845,7 +16845,7 @@ import config(environment="production")
 - 格式化：`documentFormattingProvider`、`documentRangeFormattingProvider`
 - 位置编码：`positionEncodings` 协商，优先 `utf-8`（字节列直通），回退 `utf-16`
 
-### 24.3 格式化规则
+### 25.3 格式化规则
 
 als 格式化器是保留注释的 token 级格式化器，规则固定：
 
@@ -16856,7 +16856,7 @@ als 格式化器是保留注释的 token 级格式化器，规则固定：
 - 源码中写在同一行的块（`if x { return 1 }`）保持单行
 - **红线**：格式化幂等（对输出再格式化结果不变）；注释保留
 
-### 24.4 工具链测试
+### 25.4 工具链测试
 
 als 的一致性测试位于 `tests/lsp/`（真实 stdio 拉起 als 的 ALang 脚本化 JSON-RPC
 断言）与 `tests/ut/lsp/`（JSON-RPC 分帧、格式化幂等的 C++ 单元测试）；前端复用层
@@ -16864,9 +16864,9 @@ als 的一致性测试位于 `tests/lsp/`（真实 stdio 拉起 als 的 ALang �
 
 ---
 
-## 25. 版本信息
+## 26. 版本信息
 
 - **语言版本**: v0.1（构建脚本 `build.sh` 注入 `LANG_VERSION`；CMake `project` 版本 1.0 不驱动语言版本号）
-- **实现能力与限制**：支持 Trace-based JIT（x86-64 与 ARM64 双后端，含 Apple Silicon W^X、Windows Win64 ABI），覆盖整数/浮点算术、对象属性、方法内联、类初始化缓存等优化。支持 `co`/`yield`/`waitGroup` 协程与 socket/http/fs/os/time 等 I/O 集成。标准库提供 re/socket/http/math/array/fs/path/time/os/json/pty/sys/debug 模块（原生）与 logging 模块（ALang 源码）。限制：模块循环导入不支持；JIT 不支持字符串操作、异常处理、dict/set 操作、多重继承属性重映射等（详见 §19.6.8）。
+- **实现能力与限制**：支持 Trace-based JIT（x86-64 与 ARM64 双后端，含 Apple Silicon W^X、Windows Win64 ABI），覆盖整数/浮点算术、对象属性、方法内联、类初始化缓存等优化。支持 `co`/`yield`/`waitGroup` 协程与 socket/http/fs/os/time 等 I/O 集成。标准库提供 re/socket/http/math/array/fs/path/time/os/json/pty/sys/debug 模块（原生）与 logging 模块（ALang 源码）。限制：模块循环导入不支持；JIT 不支持字符串操作、异常处理、dict/set 操作、多重继承属性重映射等（详见 §20.6.8）。
 
 **文档结束**

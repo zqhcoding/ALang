@@ -105,7 +105,7 @@ Git hooks are active on any machine after its first `build.sh`/`build.ps1` run (
 - **Throw paths bypass the call-end sweep** (C++ unwinding skips it): error
   helpers must free their message buffers before throwing, or assemble the
   message as `std::string` and convert only at the throw boundary.
-- Contract details and the three consumption routes: SPEC §20.6.
+- Contract details and the three consumption routes: SPEC §21.6.
 
 ## Naming Conventions
 
@@ -330,7 +330,7 @@ sections can be skipped. Each `####` heading gets its own subdirectory under
 ## Logging (C++)
 
 Logs use `LOG_V/D/I/W/E/F` from `lang/common/logger.h`; config is env-driven (`AL_LOG_*`, module
-name = parent dir). Full table and examples: `docs/agents/logging.md`. SPEC §18.4; tests
+name = parent dir). Full table and examples: `docs/agents/logging.md`. SPEC §19.4; tests
 `tests/ut/log/`.
 
 ## Troubleshooting: Stale Binary / .alc Cache
