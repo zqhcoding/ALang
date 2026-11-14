@@ -96,7 +96,7 @@ TESTS=(
   "edge:mem_edge.al:"
   "coro_lifecycle:mem_coro_lifecycle.al:AL_GC_THRESHOLD=5000"
   "coro_abandon:mem_coro_abandon.al:AL_GC_THRESHOLD=5000"
-  "exception_churn:mem_exception_churn.al:AL_GC_THRESHOLD=5000"
+  "exception_churn:mem_exception_churn.al:AL_GC_THRESHOLD=5000:5000"
   "closure_capture:mem_closure_capture.al:AL_GC_THRESHOLD=5000"
   "gc_cycle_container:mem_gc_cycle_container.al:AL_GC_THRESHOLD=5000"
   "gc_cycle_key_member:mem_gc_cycle_key_member.al:AL_GC_THRESHOLD=5000"
@@ -126,6 +126,9 @@ run_test() {
   local name="$1"
   local src="$2"
   local env_vars="$3"
+  # Optional 4th field: the end-state live-object ceiling for the short-span
+  # honesty check (the monitor's [GCSTATS] census vs this bound).
+  local max_end_live="$4"
   local json_out="$RESULTS_DIR/${name}.json"
   local alang_src="$SRC_DIR/$src"
 
@@ -146,8 +149,13 @@ run_test() {
 
   # Run with the ALang monitor (child inherits the env: AL_CO_*, AL_GC_*,
   # ASAN_OPTIONS, and the ASan live-byte trace when enabled)
+  local ceiling_args=()
+  if [ -n "$max_end_live" ]; then
+    ceiling_args=(--max-end-live "$max_end_live")
+  fi
   $env_prefix "$AL_TEST_BIN" "$MONITOR" \
     "${MONITOR_ARGS[@]}" \
+    "${ceiling_args[@]}" \
     --label "$name" \
     --interval $INTERVAL \
     --budget "$CASE_BUDGET" \
@@ -182,9 +190,9 @@ failed=0
 total=0
 
 for entry in "${TESTS[@]}"; do
-  IFS=':' read -r name src env_vars <<< "$entry"
+  IFS=':' read -r name src env_vars ceiling <<< "$entry"
   total=$((total + 1))
-  run_test "$name" "$src" "$env_vars"
+  run_test "$name" "$src" "$env_vars" "$ceiling"
   verdict=$(python3 -c "import json; print(json.load(open('$RESULTS_DIR/${name}.json'))['verdict'])")
   if [ "$verdict" = "PASS" ]; then
     passed=$((passed + 1))
@@ -202,7 +210,7 @@ if [ $failed -gt 0 ]; then
   echo ""
   echo "Failed tests:"
   for entry in "${TESTS[@]}"; do
-    IFS=':' read -r name src env_vars <<< "$entry"
+    IFS=':' read -r name src env_vars ceiling <<< "$entry"
     json_out="$RESULTS_DIR/${name}.json"
     verdict=$(python3 -c "import json; d=json.load(open('$json_out')); print(d['verdict'])")
     if [ "$verdict" != "PASS" ]; then

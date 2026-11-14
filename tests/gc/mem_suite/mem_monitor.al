@@ -695,6 +695,27 @@ function AnnotateRoundCensus(result) {
     }
 }
 
+# End-state live ceiling (the short-span honesty fix): the RSS-slope
+# judgment legitimately skips short spans (warmup ramp dominates), but a
+# short-span SKIP must not mean blind PASS - the per-round [GCSTATS] census
+# is a precise end-state object count, and a case can declare a ceiling for
+# it. A breach is the linear-retention signature (the exception-churn face:
+# ~960k live at exit while every workload assert passed).
+function EndLiveCeilingBreach(result) {
+    ceiling = GetOr(result, "max_end_live", 0)
+    if ceiling <= 0 {
+        return false
+    }
+    roundLive = GetOr(result, "round_live_samples", [])
+    if roundLive.len == 0 {
+        return false
+    }
+    finalLive = roundLive[roundLive.len - 1]
+    result["end_live_final"] = finalLive
+    result["end_live_ceiling"] = ceiling
+    return finalLive > ceiling
+}
+
 function ComputeVerdict(result) {
     if GetOr(result, "budget_exceeded", false) {
         return result
@@ -719,6 +740,10 @@ function ComputeVerdict(result) {
         if result.returncode != 0 {
             result["verdict"] = "FAIL_CRASH"
             result["verdict_msg"] = %"Process crashed (return code {result.returncode})"
+        } else if EndLiveCeilingBreach(result) {
+            result["verdict"] = "FAIL_LEAK"
+            result["verdict_msg"] = %"Short process end-state live {result['end_live_final']} > ceiling {result['end_live_ceiling']} (linear retention)"
+            AnnotateRoundCensus(result)
         } else {
             result["verdict"] = "PASS"
             result["verdict_msg"] = %"Short process (samples={n}), peak={peak}kB final={finalVal}kB"
@@ -750,6 +775,10 @@ function ComputeVerdict(result) {
             if result.returncode != 0 {
                 result["verdict"] = "FAIL_CRASH"
                 result["verdict_msg"] = %"Process crashed (return code {result.returncode})"
+            } else if EndLiveCeilingBreach(result) {
+                result["verdict"] = "FAIL_LEAK"
+                result["verdict_msg"] = %"Short process end-state live {result['end_live_final']} > ceiling {result['end_live_ceiling']} (linear retention)"
+                AnnotateRoundCensus(result)
             } else {
                 result["verdict"] = "PASS"
                 result["verdict_msg"] = %"Peak={peak}kB Final={finalVal}kB (short process: span {RoundN(spanS, 2)}s < 2s, warmup ramp dominates, RSS slope not judged)"
@@ -971,7 +1000,7 @@ function MeanOf(vals) {
 # (AL_CO_*, AL_GC_THRESHOLD, AL_GC_ALLOC_TRACE_MS, ASAN_OPTIONS). budgetSec
 # bounds the child's wall time: past the deadline the child is killed and
 # the verdict is FAIL_BUDGET (0 disables the budget).
-function Monitor(cmd, label, intervalSec, verdictMode, budgetSec) {
+function Monitor(cmd, label, intervalSec, verdictMode, budgetSec, maxEndLive) {
     p = pty.spawn(cmd, 24, 80)
     pid = p.pid()
     budgetMs = int(budgetSec * 1000)
@@ -1072,6 +1101,7 @@ function Monitor(cmd, label, intervalSec, verdictMode, budgetSec) {
     parsed = ParseTraces(out)
     result = {
         "label": label,
+        "max_end_live": maxEndLive,
         "returncode": rc,
         "verdict_mode": verdictMode,
         "budget_sec": budgetSec,
@@ -1171,7 +1201,7 @@ function Monitor(cmd, label, intervalSec, verdictMode, budgetSec) {
 }
 
 function Usage() {
-    print("Usage: al mem_monitor.al -- [--label NAME] [--interval SEC] [--output FILE] [--verdict-mode rss|asan] [--budget SEC] [-- cmd...]")
+    print("Usage: al mem_monitor.al -- [--label NAME] [--interval SEC] [--output FILE] [--verdict-mode rss|asan] [--budget SEC] [--max-end-live N] [-- cmd...]")
     print("       al mem_monitor.al -- --recompute FILE")
 }
 
@@ -1182,6 +1212,7 @@ interval = 0.01
 output = ""
 verdictMode = "rss"
 budget = 0.0
+maxEndLive = 0
 recompute = ""
 cmd = []
 while i < args.len {
@@ -1239,6 +1270,19 @@ while i < args.len {
             Usage()
             sys.exit(1)
         }
+    } else if a == "--max-end-live" {
+        i += 1
+        if i >= args.len {
+            print("--max-end-live needs a value")
+            Usage()
+            sys.exit(1)
+        }
+        maxEndLive = int(args[i])
+        if maxEndLive < 0 {
+            print(%"--max-end-live must be >= 0, got '{args[i]}'")
+            Usage()
+            sys.exit(1)
+        }
     } else if a == "--recompute" {
         i += 1
         if i >= args.len {
@@ -1270,7 +1314,7 @@ if cmd.len == 0 {
     sys.exit(1)
 }
 
-result = Monitor(cmd, label, interval, verdictMode, budget)
+result = Monitor(cmd, label, interval, verdictMode, budget, maxEndLive)
 
 if output != "" {
     fs.writeFile(output, json.dumps(result, 2))
