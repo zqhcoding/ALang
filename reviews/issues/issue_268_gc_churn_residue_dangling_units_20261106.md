@@ -3,7 +3,7 @@
 - **分类**: 运行时（GC × 引用记账）——滞留（非内存安全；rc 单元多而不还，对象永久占用）
 - **风险**: **中**（长驻进程慢性爬升；正确性无影响；cycle 模式同样存在 ⇒ 非进程默认模式翻转引入，cycle 时代已存在；速率约为 churn 总量的 ~5%）
 - **日期**: 2026-11-06
-- **状态**: **open（红方完成现象取证与持有面排除；根因定位移交引用记账专项）**
+- **状态**: **open（2026-11-13 引用记账专项首轮：rc 记账审计工具落地 + 同族两项修复 + 残面收窄至 slot 级 retain 释放缺失；详见文末专项轮记录）**
 - **关联**: rc 默认模式翻转后的 VM 机制守护测试（`tests/gc/test_gc_vm_mechanics_rc.al`，该测试证伪了机制面泄漏，从而把本家族隔离到纯容器 churn）；drain-only 收割修复（与本家族无关的独立缺陷，闭包捕获图 rc 泄漏，已先行修复）
 
 ## 观测行为（实测，macOS arm64 release 构建）
@@ -130,3 +130,43 @@ AL_SWEEPLIVE_ECHO=64 AL_SWEEPLIVE_SCAN=1`：滞留包装对象在 full 判定面
 marked，则用根锚点 census 反查持有根面；若呈 grace，SWEEPLIVE-SCAN 直接点名
 持有链（单内 11-06 的 EXTERNAL/malloc 区命中形态可对照）。REFREC 全环回放
 （AL_REF_REC=1）在该构建下可用作幸存者最后 +1 调用者链的裁决。
+
+## 2026-11-13 引用记账专项轮（gc.rcAudit 落地后的首轮收网）
+
+### 工具与修复
+
+1. **`gc.rcAudit()`（universal rc bookkeeping audit）落地**：屏障静止窗口对全堆
+   逐对象 diff rc vs 可枚举强单位（根槽+堆子边+收集器自有 pin），不可枚举单位
+   附全堆反查 holder 点名。本单的"rc>0 不可达悬空单位"从被动取证变为**主动账本**。
+2. **同族修复一（#281 根因，`8393ab2b3`）**：TrThrow 快路径 longjmp 跳过抛出帧
+   析构——throw 栈顶副本每抛泄漏 1 单位（exception churn 探针 2000/2000 孤儿→0）。
+   本单 11-06 记录的"born, referenced once, never returned"形态在 exception 路径
+   的呈现即此根因。
+3. **同族修复二（`888daa4bc`）**：safepoint 到达只 splice newborn 批、漏
+   data-release TLS 批——分离子代的 pending pin 对屏障不可见（审计误报 +
+   cycle 轮幻影 corrupt）。补 splice 后容器 churn 探针审计面归零。
+
+### 残面收窄（本单核心悬置面的现状）
+
+容器字面量 churn（`l = [j]` / `d[str(j)] = j`，18 万次构造）仍有 **~1-3% 的
+list/dict 以 rc=1、无可枚举 holder、REFREC 全平（imbalanced=0）滞留至退出**
+（exit canary census=0——teardown 根级联可清，滞留为运行期态）。三条证据链
+合并指向：
+
+- REFREC 平衡 → 泄漏单位**未经 GcRef/GcUnref**（或其配对释放未跑）；
+- flags=0（birth/candidate/pending pin 全不在）→ 非 pin 面；
+- 审计账本在屏障时刻可全额枚举（unaccounted=0）→ 单位挂在根级联可清的
+  C++ 槽上（teardown 时随根清除释放）。
+
+与 11-06 取证的 lastRef 站点（`InstIncLocal` / operand-stack growth copy）
+一致：**怀疑面收敛为 slot 级 retain（SlotRetainSlow 路径，不经 GcRef 记账）
+的配对释放缺失**——REFREC 只在 GcRef/GcUnrefImpl 两个站点记账，slot 级
+copy/assign 的 +1 不可见。
+
+### 下一步（专项轮）
+
+1. RecordRefOp 扩展至 slot 级 retain/unref 路径（SlotRetainSlow/SlotDestroySlow），
+   REFREC 全平重放点名最后 +1 的调用者链。
+2. 以 `gc.rcAudit()` 的 corrupt 样本（cycle 轮模块全局镜像面 1 个 dict 过计数）
+   与 stress 轮 heapFrame rc=2/exp=1 两个残面为校准集。
+3. 残面清零后本单转 resolved；rc-audit CI 门（Phase C15）依赖此转绿。

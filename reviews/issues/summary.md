@@ -764,3 +764,8 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
   functions,module,list,dict,control_flow,exception --spec` 四轮
   644/644、644/644、643/643、176/176 全绿零不一致 + 新分配点 3 万轮 churn
   × {rc, full, M:N} 三模式全过。详见 `tofix_issue_284_resolved.md`。
+
+## 2026-11-13 引用记账专项轮（gc.rcAudit + 同族修复）
+
+- **#281 → resolved（2026-11-13，`8393ab2b3`）**：gc.rcAudit 工具一次性点名持有链——TrThrow 快路径 longjmp 跳过抛出帧析构，throw 栈顶副本每抛泄漏 1 单位，被抛 GC 值全量 rc=1 孤儿化（探针 2000/2000 孤儿→0）；mem_exception_churn rc/full 双模式末态 live 1302（基线带）、SWEEPKEEP 0 行。mem_suite 判据补洞（末态 live 上限）随 C16 基线门落地。详见单内 2026-11-13 节。
+- **#268 → open（2026-11-13 引用记账专项首轮）**：rc 记账审计工具（gc.rcAudit）落地 + 同族两项修复（#281 抛出传输泄漏 + safepoint 到-point data-release TLS 批 splice）。残面收窄：容器字面量 churn ~1-3% list/dict rc=1 不可达滞留、REFREC 全平、flags=0、审计屏障时刻可全额枚举——收敛至 slot 级 retain 配对释放缺失（SlotRetainSlow 路径不经 GcRef 记账）。下一步：RecordRefOp 扩展至 slot 级路径重放点名。详见单内 2026-11-13 节。
