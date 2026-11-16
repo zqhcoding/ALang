@@ -1,59 +1,60 @@
 #!al
 
-// Just a a-lang sample code.
+# alang.al - a quick tour of ALang syntax: functions, control flow,
+# classes with inheritance, and formatted output.
 
-function bar(flag, times) {
-  hint1 = "Hello, World."
-  hint2 = 'Hello, DaLang.'
-
-  for _ : times {
-    if flag {
-     print(hint1)
-     print(' from bar\n')
+function PrintBanner(tag, times) {
+  for _ : range(times) {
+    if times % 2 == 0 {
+      print(%"[{tag}] Hello, World.\n")
     } else {
-      print(hint2)
-      print(" from bar\n")
+      print(%"[{tag}] Hello, ALang.\n")
     }
   }
 }
 
-class thud() {}
+class Animal {
+  kind = "generic"
 
-class qux(thud) {
-  function baz(flag,
-               times) {
-    hint1 = "Hello, World."
-  hint2 = 'Hello, DaLang.'
+  function Speak() {
+    return %"A {this.kind} makes a sound."
+  }
+}
 
-    i = 0
-    while i < times {
-      i += 1
-      if flag {
-        print(hint1 + ' from baz\n')
-      } else {
-        print(hint2 + " from baz\n")
-      }
+class Dog(Animal) {
+  kind = "dog"
+
+  function Speak() {
+    return "Woof!"
+  }
+}
+
+function SumUpTo(limit) {
+  total = 0
+  i = 1
+  while i <= limit {
+    total += i
+    i += 1
+  }
+  return total
+}
+
+function Main() {
+  PrintBanner("demo", 2)
+
+  <: Animal().Speak() + "\n"
+  <: Dog().Speak() + "\n"
+
+  <: %"sum 1..10 = {SumUpTo(10)}\n"
+
+  nums = [1, 2, 3, 4, 5]
+  evens = []
+  for n : nums {
+    if n % 2 == 0 {
+      evens.append(n)
     }
   }
+  <: %"nums = {nums}, evens = {evens}\n"
 }
 
-function foo(flag=true) {
-  x = 6
- y = 4
-  z = 2
-
-  bar(flag, 2)
-  qux().baz(flag, 3)
-
-  if flag { return x + y / z
-  } else {
-    return (x - y) * 2
-  }
-}
-
-function main() {
-  foo() # Call foo function directly.
-}
-
-<: main <: '\n'
-<: main() <: '\n'
+Main()

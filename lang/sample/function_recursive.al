@@ -1,13 +1,16 @@
 #!al
 
-function foo(x, y){
+# function_recursive.al - a self-recursive function with an early return.
+
+function Foo(x, y) {
   z = x * y
-    if z > 100 {
-      return z
-    }
-  return foo(z, x)
+  if z > 100 {
+    return z
+  }
+  return Foo(z, x)
 }
 
 x = 6
 y = 4
-return foo(x, y) # Call foo function directly.
+<: Foo(x, y)   # 6*4=24 -> 24*6=144 > 100
+<: "\n"

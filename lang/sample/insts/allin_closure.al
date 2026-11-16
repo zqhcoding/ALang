@@ -1,5 +1,5 @@
 #!al
-# allin_closure.al — Covers: closures, nested functions, upvalues,
+# allin_closure.al - Covers: closures, nested functions, upvalues,
 #   LoadUpvalue, StoreUpvalue, DefineFunc with freeVarNames, extern keyword
 
 # Simple closure (LoadUpvalue, DefineFunc with freeVarNames)
@@ -21,7 +21,8 @@ add10 = MakeAdder(10)
 function MakeMutator() {
     val = 100
     function Mutate(delta) {
-        val = val + delta    # StoreUpvalue — modifies outer scope
+        extern val           # required: the outer val was just read below
+        val = val + delta    # StoreUpvalue - modifies outer scope
         return val
     }
     return Mutate

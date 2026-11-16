@@ -1,5 +1,5 @@
 #!al
-# allin_co.al — Covers: coroutine (co keyword), Co instruction,
+# allin_co.al - Covers: coroutine (co keyword), Co instruction,
 #   .done/.result attributes on coroutine handle
 
 # Basic coroutine (Co instruction)
@@ -8,7 +8,7 @@ function CoHello() {
     return 42
 }
 
-handle = co CoHello()          # Co instruction — creates coroutine handle
+handle = co CoHello()          # Co instruction - creates coroutine handle
 
 # .done and .result attributes (LoadAttr on coroutine)
 <: handle.done                # bool: is coroutine finished?

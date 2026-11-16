@@ -1,31 +1,34 @@
 #!al
 
-// Just a a-lang sample code.
+# if_for_while.al - conditionals, loops, and early return together.
 
-function foo() {
-  x = (1, 3, 5)
+function Main() {
+  x = [1, 3, 5, 7, 9]
   if x.empty() {
     return
   }
+
   for elem : x {
-    if elem > 0{
-      print(elem)
+    if elem > 3 {
+      print(%"{elem} ")
     }
   }
+  print("\n")
+
+  # Nested loops with break and continue.
   count = 0
-  i = 0
-  while x.get(i) < x.get(i + 1) {
-    for el : x {
-      if (el >= 5) {
-        count = count + 1
-        print(el)
-        if (count > 3) {
-          //break
-          return
-        }
+  for a : x {
+    for b : x {
+      if b < a {
+        continue
+      }
+      count += 1
+      if count > 6 {
+        break
       }
     }
   }
+  <: %"counted {count} pairs\n"
 }
 
-foo() # Call foo function directly.
+Main()

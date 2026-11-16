@@ -1,23 +1,33 @@
 #!al
-#perf record -g -e cpu-cycles ./al -v ../sample/fibonacci.al
 
-function fibonacci(n) {
-    if n <= 1 {
-        return n
-    }
-    return fibonacci(n - 1) + fibonacci(n - 2)
+# fibonacci.al - prints Fibonacci numbers up to a count.
+# Type a number at the prompt; with no input (EOF) it falls back to 10.
+
+function Fibonacci(n) {
+  if n <= 1 {
+    return n
+  }
+  return Fibonacci(n - 1) + Fibonacci(n - 2)
 }
 
-function main() {
-    #n = 50 : int
-    >: n
-    i = 0 : int
-    while i < n {
-        i = i + 1
-        <: '#' <: i <: ': ' <: fibonacci(i) <: '\n'
+function Main() {
+  count = 10
+  <: "how many? "
+  line = readLine()
+  if line != void {
+    line = line.trim()
+    if line != "" {
+      count = int(line)
     }
+  }
+
+  i = 1
+  while i <= count {
+    <: %"{i}: {Fibonacci(i)}\n"
+    i += 1
+  }
 }
 
-<: 'fib:\n'
-main()
-<: '\n'
+<: "fib:\n"
+Main()
+<: "\n"

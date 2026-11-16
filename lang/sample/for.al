@@ -1,12 +1,13 @@
 #!al
 
-// Just a a-lang sample code.
+# for.al - for-in iteration over a list.
 
-function foo() {
-  x = (1, 3, 5)
+function Main() {
+  x = [1, 3, 5]
   for elem : x {
-    print(elem)
+    print(%"{elem} ")
   }
+  print("\n")
 }
 
-foo() # Call foo function directly.
+Main()

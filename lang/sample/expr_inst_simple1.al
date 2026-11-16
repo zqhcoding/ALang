@@ -6,4 +6,4 @@ m = x + y / z
 n = m * 199:float
 a = m + n / l
 b = a / 3
-return b + '\n'
+return b

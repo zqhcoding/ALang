@@ -1,32 +1,25 @@
 #!al
 
-// Just a a-lang sample code.
+# function.al - function basics: default parameters, nested functions,
+# and first-class function values.
 
->:input
-
-function bar() {
+function Bar() {
   hint1 = "Hello, World."
-  hint2 = 'Hello, DaLang.'
+  hint2 = 'Hello, ALang.'
 
-  #print(hint1)
-  <: hint1 <: '\n'
-  #print(hint2)
-  <: hint2 <: '\n'
+  <: hint1 + "\n"
+  <: hint2 + "\n"
 }
 
-function foo(x, y, z){
-  #bar()
-  res = (x - y) * 2
-  bar()
-  return res
+function Foo(x, y, z=0) {
+  Bar()
+  return (x - y) * 2
 }
-
-
-<:input<:'\n\n'
 
 x = 6
 y = 4
 z = 2
-<: foo(x, y, z) # Call foo function directly.
-<: '\n'
-<: foo <: '\n'
+<: Foo(x, y, z)   # call Foo directly
+<: "\n"
+<: Foo            # functions are values; printing one shows its identity
+<: "\n"

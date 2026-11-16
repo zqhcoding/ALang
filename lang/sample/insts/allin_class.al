@@ -1,5 +1,5 @@
 #!al
-# allin_class.al — Covers: class definition, inheritance, multiple inheritance,
+# allin_class.al - Covers: class definition, inheritance, multiple inheritance,
 #   parent method calls, NewObject, LoadAttr, StoreAttr, CallMethod,
 #   CallMethodExplicit, nested classes, object()
 

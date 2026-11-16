@@ -1,14 +1,14 @@
 #!al
 
-// Just a a-lang sample code.
+# while.al - index-based traversal with a while loop.
 
-function foo() {
-  x = (1, 3, 5)
+function Main() {
+  x = [1, 3, 5]
   i = 0
-  while i < x.len() {
-    i = i + 1
-    print(x.get(i))
+  while i < x.len {
+    print(%"x[{i}] = {x[i]}\n")
+    i += 1
   }
 }
 
-foo() # Call foo function directly.
+Main()

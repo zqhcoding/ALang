@@ -1,237 +1,307 @@
 --------------------
------ bytecode [allin] -----
+----- bytecode [<checkout>/lang/sample/insts/allin.al] -----
 total codes: 2
 ----------
-code: <module '<checkout>/lang/sample/insts/allin.al'>
+code: <module '<checkout>/lang/sample/insts/allin.al'> source: <checkout>/lang/sample/insts/allin.al
 instructions:
 8       0       ImportModule    const=0 pairs=0 (allin_base)
-        1       StoreLocal      26 (symbol:allin_base)
+        1       StoreLocal      121 (symbol:allin_base)
 
 9       2       ImportModule    const=1 pairs=0 (allin_class)
-        3       StoreLocal      27 (symbol:allin_class)
+        3       StoreLocal      122 (symbol:allin_class)
 
 10      4       ImportModule    const=2 pairs=0 (allin_closure)
-        5       StoreLocal      28 (symbol:allin_closure)
+        5       StoreLocal      123 (symbol:allin_closure)
 
 11      6       ImportModule    const=3 pairs=0 (allin_exception)
-        7       StoreLocal      29 (symbol:allin_exception)
+        7       StoreLocal      124 (symbol:allin_exception)
 
 12      8       ImportModule    const=4 pairs=0 (allin_co)
-        9       StoreLocal      30 (symbol:allin_co)
+        9       StoreLocal      125 (symbol:allin_co)
 
 15      10      ImportModule    const=5 pairs=0 (allin_class)
-        11      StoreLocal      31 (symbol:cls_mod)
+        11      StoreLocal      126 (symbol:cls_mod)
 
 18      12      ImportModule    const=6 pairs=0 (allin_closure)
-        13      LoadAttr        32 (MakeAdder)
-        14      StoreLocal      32 (symbol:MakeAdder)
+        13      LoadAttr        127 (MakeAdder)
+        14      StoreLocal      127 (symbol:MakeAdder)
 
 21      15      LoadConst       7 ('math')
         16      ImportNativeModulepairs=0
-        17      StoreLocal      33 (symbol:math)
+        17      StoreLocal      128 (symbol:math)
 
 22      18      LoadConst       8 ('os')
         19      ImportNativeModulepairs=0
-        20      StoreLocal      34 (symbol:os)
+        20      StoreLocal      129 (symbol:os)
 
 23      21      LoadConst       9 ('time')
         22      ImportNativeModulepairs=0
-        23      StoreLocal      35 (symbol:time)
+        23      StoreLocal      130 (symbol:time)
 
 24      24      LoadConst       10 ('json')
         25      ImportNativeModulepairs=0
-        26      StoreLocal      36 (symbol:json)
+        26      StoreLocal      131 (symbol:json)
 
 25      27      LoadConst       11 ('fs')
         28      ImportNativeModulepairs=0
-        29      StoreLocal      37 (symbol:fs)
+        29      StoreLocal      132 (symbol:fs)
 
 26      30      LoadConst       12 ('re')
         31      ImportNativeModulepairs=0
-        32      StoreLocal      38 (symbol:re)
+        32      StoreLocal      133 (symbol:re)
 
-27      33      LoadConst       13 ('net')
+27      33      LoadConst       13 ('socket')
         34      ImportNativeModulepairs=0
-        35      StoreLocal      39 (symbol:net)
+        35      StoreLocal      134 (symbol:socket)
 
-30      36      LoadLocal       33 (symbol:math)
-        37      LoadAttr        40 (PI)
+30      36      LoadLocal       128 (symbol:math)
+        37      LoadAttr        135 (pi)
         38      StdCout
 
 31      39      LoadConst       14 ('\n')
         40      StdCout
 
-32      41      LoadLocal       33 (symbol:math)
-        42      LoadAttr        41 (E)
+32      41      LoadLocal       128 (symbol:math)
+        42      LoadAttr        136 (e)
         43      StdCout
 
 33      44      LoadConst       14 ('\n')
         45      StdCout
 
-34      46      LoadLocal       33 (symbol:math)
-        47      LoadConst       15 ('sin')
-        48      LoadConst       16 (1)
-        49      CallMethod      method=0 argc=1
+34      46      LoadConst       16 (1)
+        47      LoadLocalCallMethodImmlocal=128 argc=1 const=15 (sin)
+        48      StdCout
+
+35      49      LoadConst       14 ('\n')
         50      StdCout
 
-35      51      LoadConst       14 ('\n')
-        52      StdCout
+36      51      LoadConst       18 (4)
+        52      LoadLocalCallMethodImmlocal=128 argc=1 const=17 (sqrt)
+        53      StdCout
 
-36      53      LoadLocal       33 (symbol:math)
-        54      LoadConst       17 ('sqrt')
-        55      LoadConst       18 (4)
-        56      CallMethod      method=0 argc=1
-        57      StdCout
+37      54      LoadConst       14 ('\n')
+        55      StdCout
 
-37      58      LoadConst       14 ('\n')
-        59      StdCout
+39      56      LoadConst       20 ('HOME')
+        57      LoadLocalCallMethodImmlocal=129 argc=1 const=19 (getEnv)
+        58      StdCout
 
-39      60      LoadLocal       34 (symbol:os)
-        61      LoadConst       19 ('getEnv')
-        62      LoadConst       20 ('HOME')
-        63      CallMethod      method=0 argc=1
+40      59      LoadConst       14 ('\n')
+        60      StdCout
+
+42      61      LoadLocalCallMethodImmlocal=130 argc=0 const=21 (timeNs)
+        62      StdCout
+
+43      63      LoadConst       14 ('\n')
         64      StdCout
 
-40      65      LoadConst       14 ('\n')
-        66      StdCout
+45      65      LoadLocal       131 (symbol:json)
+        66      LoadIntrin      8 (dict)
+        67      LoadConst       23 ('key')
+        68      LoadConst       24 ('value')
+        69      CallIntrin
+        70      CallMethodImm   argc=1 const=22 (stringify)
+        71      StoreLocal      137 (symbol:jsonData)
 
-42      67      LoadLocal       35 (symbol:time)
-        68      LoadConst       21 ('timeNs')
-        69      CallMethod      method=0 argc=0
-        70      StdCout
+46      72      LoadLocal       137 (symbol:jsonData)
+        73      StdCout
 
-43      71      LoadConst       14 ('\n')
-        72      StdCout
+47      74      LoadConst       14 ('\n')
+        75      StdCout
 
-45      73      LoadLocal       36 (symbol:json)
-        74      LoadConst       22 ('encode')
-        75      LoadIntrin      7 (dict)
-        76      LoadConst       23 ('key')
-        77      LoadConst       24 ('value')
-        78      CallIntrin
-        79      CallMethod      method=0 argc=1
-        80      StoreLocal      47 (symbol:jsonData)
+49      76      LoadConst       26 ('lang/sample/insts/allin.al')
+        77      LoadLocalCallMethodImmlocal=132 argc=1 const=25 (exists)
+        78      StdCout
 
-46      81      LoadLocal       47 (symbol:jsonData)
-        82      StdCout
+50      79      LoadConst       14 ('\n')
+        80      StdCout
 
-47      83      LoadConst       14 ('\n')
-        84      StdCout
+54      81      LoadConst       28 (5)
+        82      LoadLocalCallMethodImmlocal=123 argc=1 const=27 (MakeAdder)
+        83      StoreLocal      138 (symbol:adder5)
 
-49      85      LoadLocal       37 (symbol:fs)
-        86      LoadConst       25 ('exists')
-        87      LoadConst       26 ('lang/sample/insts/allin.al')
-        88      CallMethod      method=0 argc=1
+55      84      LoadLocal       138 (symbol:adder5)
+        85      LoadConst       29 (10)
+        86      DoCall
+        87      StdCout
+
+56      88      LoadConst       14 ('\n')
         89      StdCout
 
-50      90      LoadConst       14 ('\n')
-        91      StdCout
+59      90      LoadLocal       126 (symbol:cls_mod)
+        91      LoadAttr        139 (Animal)
+        92      NewObject       0 (<checkout>/lang/sample/insts/allin.al)
+        93      StoreLocal      140 (symbol:cObj)
 
-54      92      LoadLocal       28 (symbol:allin_closure)
-        93      LoadConst       27 ('MakeAdder')
-        94      LoadConst       28 (5)
-        95      CallMethod      method=0 argc=1
-        96      StoreLocal      49 (symbol:adder5)
+60      94      LoadConst       31 ('Parrot')
+        95      LoadLocalCallMethodImmlocal=140 argc=1 const=30 (SetName)
+        96      PopTop
 
-55      97      LoadLocal       49 (symbol:adder5)
-        98      LoadConst       29 (10)
-        99      DoCall
-        100     StdCout
+61      97      LoadLocalCallMethodImmlocal=140 argc=0 const=32 (Speak)
+        98      PopTop
 
-56      101     LoadConst       14 ('\n')
-        102     StdCout
+64      99      LoadLocal       127 (symbol:MakeAdder)
+        100     LoadConst       33 (7)
+        101     DoCall
+        102     StoreLocal      141 (symbol:directAdder)
 
-59      103     LoadLocal       31 (symbol:cls_mod)
-        104     LoadConst       30 ('Animal')
-        105     CallMethod      method=0 argc=0
-        106     StoreLocal      51 (symbol:cObj)
+65      103     LoadLocal       141 (symbol:directAdder)
+        104     LoadConst       34 (3)
+        105     DoCall
+        106     StdCout
 
-60      107     LoadLocal       51 (symbol:cObj)
-        108     LoadConst       31 ('SetName')
-        109     LoadConst       32 ('Parrot')
-        110     CallMethod      method=0 argc=1
-        111     PopTop
+66      107     LoadConst       14 ('\n')
+        108     StdCout
 
-61      112     LoadLocal       51 (symbol:cObj)
-        113     LoadConst       33 ('Speak')
-        114     CallMethod      method=0 argc=0
-        115     PopTop
+69      109     DefineGraph
+        110     StoreGlobal     142 (TinyNet)
 
-64      116     LoadLocal       32 (symbol:MakeAdder)
-        117     LoadConst       34 (7)
-        118     DoCall
-        119     StoreLocal      54 (symbol:directAdder)
-
-65      120     LoadLocal       54 (symbol:directAdder)
-        121     LoadConst       35 (3)
-        122     DoCall
-        123     StdCout
-
-66      124     LoadConst       14 ('\n')
-        125     StdCout
-
-69      126     DefineGraph
-        127     StoreGlobal     55 (TinyNet)
-
-74      128     LoadConst       36 ('=== allin.al complete ===\n')
-        129     StdCout
+74      111     LoadConst       35 ('=== allin.al complete ===\n')
+        112     StdCout
 symbols:
 0       bool
 1       int
 2       float
 3       str
 4       fstr
-5       list
-6       set
-7       dict
-8       tensor
-9       void
-10      print
-11      assert
-12      eval
-13      exec
-14      readLine
-15      type
-16      len
-17      range
-18      chr
-19      ord
-20      abs
-21      min
-22      max
-23      exit
-24      input
-25      feedInput
-26      allin_base
-27      allin_class
-28      allin_closure
-29      allin_exception
-30      allin_co
-31      cls_mod
-32      MakeAdder
-33      math
-34      os
-35      time
-36      json
-37      fs
-38      re
-39      net
-40      PI
-41      E
-42      sin
-43      sqrt
-44      getEnv
-45      timeNs
-46      encode
-47      jsonData
-48      exists
-49      adder5
-50      Animal
-51      cObj
-52      SetName
-53      Speak
-54      directAdder
-55      TinyNet
+5       bytes
+6       list
+7       set
+8       dict
+9       tensor
+10      void
+11      print
+12      assert
+13      eval
+14      exec
+15      readLine
+16      type
+17      len
+18      range
+19      chr
+20      ord
+21      abs
+22      min
+23      max
+24      exit
+25      registerExitHandler
+26      input
+27      feedInput
+28      setRawMode
+29      readRaw
+30      waitGroup
+31      waitAll
+32      waitAny
+33      channel
+34      channelSelect
+35      panic
+36      recover
+37      mutex
+38      atomic
+39      coScope
+40      coroutines
+41      println
+42      eprint
+43      repr
+44      isinstance
+45      hasattr
+46      getattr
+47      setattr
+48      delattr
+49      hash
+50      id
+51      hex
+52      oct
+53      bin
+54      sorted
+55      reversed
+56      enumerate
+57      zip
+58      map
+59      filter
+60      sum
+61      iter
+62      next
+63      callable
+64      dir
+65      vars
+66      open
+67      format
+68      any
+69      all
+70      weakref
+71      WeakKeyDict
+72      WeakValueDict
+73      WeakDict
+74      WeakSet
+75      Exception
+76      ArithmeticError
+77      AssertionError
+78      AttributeError
+79      BrokenPipeError
+80      CancelledError
+81      ChannelClosedError
+82      ConnectionError
+83      ConnectionRefusedError
+84      ConnectionResetError
+85      DnsError
+86      DomainError
+87      EOFError
+88      Error
+89      FileExistsError
+90      FileInUseError
+91      FileNotFoundError
+92      FloatingPointError
+93      ImportError
+94      IndexError
+95      IsADirectoryError
+96      JSONDecodeError
+97      KeyError
+98      KeyboardInterrupt
+99      LookupError
+100     MemoryError
+101     NameError
+102     NotADirectoryError
+103     NotImplementedError
+104     OSError
+105     OverflowError
+106     ParseError
+107     PermissionError
+108     ProcessError
+109     RecursionError
+110     RegexError
+111     RuntimeError
+112     StopIteration
+113     SyntaxError
+114     SystemExit
+115     TimeoutError
+116     TypeError
+117     UnicodeError
+118     ValueError
+119     VerifyError
+120     ZeroDivisionError
+121     allin_base
+122     allin_class
+123     allin_closure
+124     allin_exception
+125     allin_co
+126     cls_mod
+127     MakeAdder
+128     math
+129     os
+130     time
+131     json
+132     fs
+133     re
+134     socket
+135     pi
+136     e
+137     jsonData
+138     adder5
+139     Animal
+140     cObj
+141     directAdder
+142     TinyNet
 constants:
 0       str     'allin_base'
 1       str     'allin_class'
@@ -246,7 +316,7 @@ constants:
 10      str     'json'
 11      str     'fs'
 12      str     're'
-13      str     'net'
+13      str     'socket'
 14      str     '\n'
 15      str     'sin'
 16      float   1
@@ -255,7 +325,7 @@ constants:
 19      str     'getEnv'
 20      str     'HOME'
 21      str     'timeNs'
-22      str     'encode'
+22      str     'stringify'
 23      str     'key'
 24      str     'value'
 25      str     'exists'
@@ -263,15 +333,14 @@ constants:
 27      str     'MakeAdder'
 28      int     5
 29      int     10
-30      str     'Animal'
-31      str     'SetName'
-32      str     'Parrot'
-33      str     'Speak'
-34      int     7
-35      int     3
-36      str     '=== allin.al complete ===\n'
+30      str     'SetName'
+31      str     'Parrot'
+32      str     'Speak'
+33      int     7
+34      int     3
+35      str     '=== allin.al complete ===\n'
 ----------
-code: <graph 'TinyNet'>
+code: <graph 'TinyNet'> source: <checkout>/lang/sample/insts/allin.al
 arguments:
 0       x 0
 instructions:
@@ -287,1701 +356,165 @@ symbols:
 1       y
 constants:
 --------------------
------ bytecode [allin_co] -----
-total codes: 3
-----------
-code: <module '<checkout>/lang/sample/insts/allin_co.al'>
-instructions:
-6       0       DefineFunc
-        1       StoreGlobal     26 (CoHello)
-
-11      2       LoadLocal       26 (symbol:CoHello)
-        3       Co              argc=0
-        4       StoreLocal      27 (symbol:handle)
-
-14      5       LoadLocal       27 (symbol:handle)
-        6       LoadAttr        28 (done)
-        7       StdCout
-
-15      8       LoadConst       0 ('\n')
-        9       StdCout
-
-16      10      LoadLocal       27 (symbol:handle)
-        11      LoadAttr        29 (result)
-        12      StdCout
-
-17      13      LoadConst       0 ('\n')
-        14      StdCout
-
-18      15      LoadLocal       27 (symbol:handle)
-        16      LoadAttr        28 (done)
-        17      StdCout
-
-19      18      LoadConst       0 ('\n')
-        19      StdCout
-
-22      20      DefineFunc
-        21      StoreGlobal     30 (CoSum)
-
-27      22      LoadLocal       30 (symbol:CoSum)
-        23      LoadConst       1 (10)
-        24      LoadConst       2 (20)
-        25      Co              argc=2
-        26      StoreLocal      31 (symbol:h2)
-
-28      27      LoadLocal       31 (symbol:h2)
-        28      LoadAttr        29 (result)
-        29      StdCout
-
-29      30      LoadConst       0 ('\n')
-        31      StdCout
-symbols:
-0       bool
-1       int
-2       float
-3       str
-4       fstr
-5       list
-6       set
-7       dict
-8       tensor
-9       void
-10      print
-11      assert
-12      eval
-13      exec
-14      readLine
-15      type
-16      len
-17      range
-18      chr
-19      ord
-20      abs
-21      min
-22      max
-23      exit
-24      input
-25      feedInput
-26      CoHello
-27      handle
-28      done
-29      result
-30      CoSum
-31      h2
-constants:
-0       str     '\n'
-1       int     10
-2       int     20
-----------
-code: <function 'CoHello'>
-instructions:
-7       0       LoadConst       0 ('Hello from coroutine\n')
-        1       StdCout
-
-8       2       LoadConst       1 (42)
-        3       ReturnVal
-symbols:
-constants:
-0       str     'Hello from coroutine\n'
-1       int     42
-----------
-code: <function 'CoSum'>
-arguments:
-0       a 0
-1       b 1
-instructions:
-23      0       LoadConst       0 ('Computing ')
-
-1       1       LoadIntrin      4 (fstr)
-        2       LoadLocal       0 (symbol:a)
-        3       CallIntrin
-
-23      4       BinaryAdd
-        5       BinaryAddConst  1 (1752641192)
-
-1       6       LoadIntrin      4 (fstr)
-        7       LoadLocal       1 (symbol:b)
-        8       CallIntrin
-
-23      9       BinaryAdd
-        10      BinaryAddConst  2 (1752639656)
-        11      StdCout
-
-24      12      LoadLocal       0 (symbol:a)
-        13      LoadLocal       1 (symbol:b)
-        14      BinaryAddReturn
-symbols:
-0       a
-1       b
-constants:
-0       str     'Computing '
-1       str     ' + '
-2       str     '\n'
---------------------
------ bytecode [allin_exception] -----
-total codes: 3
-----------
-code: <module '<checkout>/lang/sample/insts/allin_exception.al'>
-instructions:
-7       0       TryEnter        catchPc=20480 catchVar=26
-        1       LoadConst       0 ('error message')
-        2       Throw           0
-        3       TryExit
-        4       Jump            11
-        5       StoreLocal      26 (symbol:e)
-
-9       6       LoadLocal       26 (symbol:e)
-        7       StdCout
-
-10      8       LoadConst       1 ('\n')
-        9       StdCout
-
-7       10      Jump            11
-
-15      11      TryEnter        catchPc=65536 catchVar=26
-        12      LoadConst       2 (42)
-        13      Throw           0
-        14      TryExit
-        15      Jump            25
-        16      StoreLocal      26 (symbol:e)
-
-17      17      LoadConst       3 ('Caught int: ')
-
-1       18      LoadIntrin      4 (fstr)
-        19      LoadLocal       26 (symbol:e)
-        20      CallIntrin
-
-17      21      BinaryAdd
-        22      BinaryAddConst  1 (1752642680)
-        23      StdCout
-
-15      24      Jump            25
-
-21      25      TryEnter        catchPc=122880 catchVar=26
-        26      LoadConst       4 (false)
-        27      Throw           0
-        28      TryExit
-        29      Jump            39
-        30      StoreLocal      26 (symbol:e)
-
-23      31      LoadConst       5 ('Caught bool: ')
-
-1       32      LoadIntrin      4 (fstr)
-        33      LoadLocal       26 (symbol:e)
-        34      CallIntrin
-
-23      35      BinaryAdd
-        36      BinaryAddConst  1 (1752642680)
-        37      StdCout
-
-21      38      Jump            39
-
-28      39      TryEnter        catchPc=315392 catchVar=26
-        40      TryEnter        catchPc=258048 catchVar=26
-        41      TryEnter        catchPc=196608 catchVar=26
-        42      LoadConst       6 ('string error')
-        43      Throw           0
-        44      TryExit
-        45      TryExit
-        46      TryExit
-        47      Jump            86
-        48      DupTop
-        49      TypeCheck       7 (str)
-        50      JumpFalse       62
-        51      StoreLocal      26 (symbol:e)
-
-30      52      LoadConst       8 ('Caught string: ')
-
-1       53      LoadIntrin      4 (fstr)
-        54      LoadLocal       26 (symbol:e)
-        55      CallIntrin
-
-30      56      BinaryAdd
-        57      BinaryAddConst  1 (1752642680)
-        58      StdCout
-
-28      59      TryExit
-        60      TryExit
-        61      Jump            86
-        62      Throw           -1
-        63      DupTop
-        64      TypeCheck       9 (int)
-        65      JumpFalse       76
-        66      StoreLocal      26 (symbol:e)
-
-32      67      LoadConst       3 ('Caught int: ')
-
-1       68      LoadIntrin      4 (fstr)
-        69      LoadLocal       26 (symbol:e)
-        70      CallIntrin
-
-32      71      BinaryAdd
-        72      BinaryAddConst  1 (1752642680)
-        73      StdCout
-
-28      74      TryExit
-        75      Jump            86
-        76      Throw           -1
-        77      StoreLocal      26 (symbol:e)
-
-34      78      LoadConst       10 ('Caught fallback: ')
-
-1       79      LoadIntrin      4 (fstr)
-        80      LoadLocal       26 (symbol:e)
-        81      CallIntrin
-
-34      82      BinaryAdd
-        83      BinaryAddConst  1 (1752642680)
-        84      StdCout
-
-28      85      Jump            86
-
-39      86      TryEnter        catchPc=507904 catchVar=26
-        87      TryEnter        catchPc=450560 catchVar=26
-        88      TryEnter        catchPc=389120 catchVar=26
-        89      LoadConst       11 (99)
-        90      Throw           0
-        91      TryExit
-        92      TryExit
-        93      TryExit
-        94      Jump            133
-        95      DupTop
-        96      TypeCheck       7 (str)
-        97      JumpFalse       109
-        98      StoreLocal      26 (symbol:e)
-
-41      99      LoadConst       8 ('Caught string: ')
-
-1       100     LoadIntrin      4 (fstr)
-        101     LoadLocal       26 (symbol:e)
-        102     CallIntrin
-
-41      103     BinaryAdd
-        104     BinaryAddConst  1 (1752642680)
-        105     StdCout
-
-39      106     TryExit
-        107     TryExit
-        108     Jump            133
-        109     Throw           -1
-        110     DupTop
-        111     TypeCheck       9 (int)
-        112     JumpFalse       123
-        113     StoreLocal      26 (symbol:e)
-
-43      114     LoadConst       3 ('Caught int: ')
-
-1       115     LoadIntrin      4 (fstr)
-        116     LoadLocal       26 (symbol:e)
-        117     CallIntrin
-
-43      118     BinaryAdd
-        119     BinaryAddConst  1 (1752642680)
-        120     StdCout
-
-39      121     TryExit
-        122     Jump            133
-        123     Throw           -1
-        124     StoreLocal      26 (symbol:e)
-
-45      125     LoadConst       10 ('Caught fallback: ')
-
-1       126     LoadIntrin      4 (fstr)
-        127     LoadLocal       26 (symbol:e)
-        128     CallIntrin
-
-45      129     BinaryAdd
-        130     BinaryAddConst  1 (1752642680)
-        131     StdCout
-
-39      132     Jump            133
-
-50      133     TryEnter        catchPc=569343 catchVar=65535
-        134     LoadConst       12 ('something')
-        135     Throw           0
-        136     TryExit
-        137     Jump            141
-
-52      138     LoadConst       13 ('Caught with bare catch\n')
-        139     StdCout
-
-50      140     Jump            141
-
-57      141     TryEnter        catchPc=606207 catchVar=65534
-        142     LoadConst       14 ('In try\n')
-        143     StdCout
-
-59      144     LoadConst       15 ('Finally always runs\n')
-        145     StdCout
-
-57      146     Jump            150
-
-59      147     LoadConst       15 ('Finally always runs\n')
-        148     StdCout
-
-57      149     Throw           -1
-
-64      150     TryEnter        catchPc=700415 catchVar=65534
-        151     TryEnter        catchPc=647168 catchVar=26
-        152     LoadConst       16 ('error')
-        153     Throw           0
-        154     TryExit
-
-68      155     LoadConst       17 ('Cleanup done\n')
-        156     StdCout
-
-64      157     Jump            173
-        158     StoreLocal      26 (symbol:e)
-
-66      159     LoadConst       18 ('Caught: ')
-
-1       160     LoadIntrin      4 (fstr)
-        161     LoadLocal       26 (symbol:e)
-        162     CallIntrin
-
-66      163     BinaryAdd
-        164     BinaryAddConst  1 (1752642680)
-        165     StdCout
-
-68      166     LoadConst       17 ('Cleanup done\n')
-        167     StdCout
-
-64      168     TryExit
-        169     Jump            173
-
-68      170     LoadConst       17 ('Cleanup done\n')
-        171     StdCout
-
-64      172     Throw           -1
-
-73      173     TryEnter        catchPc=733184 catchVar=26
-        174     LoadConst       19 (1)
-        175     BinaryDivConst  20 (0)
-        176     StoreLocal      27 (symbol:result)
-        177     TryExit
-        178     Jump            188
-        179     StoreLocal      26 (symbol:e)
-
-75      180     LoadConst       21 ('Caught div error: ')
-
-1       181     LoadIntrin      4 (fstr)
-        182     LoadLocal       26 (symbol:e)
-        183     CallIntrin
-
-75      184     BinaryAdd
-        185     BinaryAddConst  1 (1752642680)
-        186     StdCout
-
-73      187     Jump            188
-
-81      188     TryEnter        catchPc=847872 catchVar=26
-        189     TryEnter        catchPc=794624 catchVar=26
-        190     LoadConst       22 ('inner')
-        191     Throw           0
-        192     TryExit
-        193     Jump            205
-        194     StoreLocal      26 (symbol:e)
-
-83      195     LoadConst       23 ('Inner catch: ')
-
-1       196     LoadIntrin      4 (fstr)
-        197     LoadLocal       26 (symbol:e)
-        198     CallIntrin
-
-83      199     BinaryAdd
-        200     BinaryAddConst  1 (1752642680)
-        201     StdCout
-
-84      202     LoadConst       24 ('outer')
-        203     Throw           0
-
-81      204     Jump            205
-        205     TryExit
-        206     Jump            216
-        207     StoreLocal      26 (symbol:e)
-
-87      208     LoadConst       25 ('Outer catch: ')
-
-1       209     LoadIntrin      4 (fstr)
-        210     LoadLocal       26 (symbol:e)
-        211     CallIntrin
-
-87      212     BinaryAdd
-        213     BinaryAddConst  1 (1752642680)
-        214     StdCout
-
-81      215     Jump            216
-
-93      216     TryEnter        catchPc=958464 catchVar=26
-        217     TryEnter        catchPc=909312 catchVar=26
-        218     LoadConst       26 ('original')
-        219     Throw           0
-        220     TryExit
-        221     Jump            232
-        222     StoreLocal      26 (symbol:e)
-
-95      223     LoadConst       27 ('First catch: ')
-
-1       224     LoadIntrin      4 (fstr)
-        225     LoadLocal       26 (symbol:e)
-        226     CallIntrin
-
-95      227     BinaryAdd
-        228     BinaryAddConst  1 (1752642680)
-        229     StdCout
-
-96      230     Throw           -1
-
-93      231     Jump            232
-        232     TryExit
-        233     Jump            243
-        234     StoreLocal      26 (symbol:e)
-
-99      235     LoadConst       28 ('Re-thrown: ')
-
-1       236     LoadIntrin      4 (fstr)
-        237     LoadLocal       26 (symbol:e)
-        238     CallIntrin
-
-99      239     BinaryAdd
-        240     BinaryAddConst  1 (1752642680)
-        241     StdCout
-
-93      242     Jump            243
-
-103     243     DefineFunc
-        244     StoreGlobal     28 (Risky)
-
-107     245     DefineFunc
-        246     StoreGlobal     29 (SafeWrapper)
-
-115     247     LoadLocal       29 (symbol:SafeWrapper)
-        248     DoCall
-        249     StoreLocal      30 (symbol:msg)
-
-116     250     LoadLocal       30 (symbol:msg)
-        251     StdCout
-
-117     252     LoadConst       1 ('\n')
-        253     StdCout
-symbols:
-0       bool
-1       int
-2       float
-3       str
-4       fstr
-5       list
-6       set
-7       dict
-8       tensor
-9       void
-10      print
-11      assert
-12      eval
-13      exec
-14      readLine
-15      type
-16      len
-17      range
-18      chr
-19      ord
-20      abs
-21      min
-22      max
-23      exit
-24      input
-25      feedInput
-26      e
-27      result
-28      Risky
-29      SafeWrapper
-30      msg
-constants:
-0       str     'error message'
-1       str     '\n'
-2       int     42
-3       str     'Caught int: '
-4       bool    false
-5       str     'Caught bool: '
-6       str     'string error'
-7       str     'str'
-8       str     'Caught string: '
-9       str     'int'
-10      str     'Caught fallback: '
-11      int     99
-12      str     'something'
-13      str     'Caught with bare catch\n'
-14      str     'In try\n'
-15      str     'Finally always runs\n'
-16      str     'error'
-17      str     'Cleanup done\n'
-18      str     'Caught: '
-19      int     1
-20      int     0
-21      str     'Caught div error: '
-22      str     'inner'
-23      str     'Inner catch: '
-24      str     'outer'
-25      str     'Outer catch: '
-26      str     'original'
-27      str     'First catch: '
-28      str     'Re-thrown: '
-----------
-code: <function 'Risky'>
-instructions:
-104     0       LoadConst       0 ('from Risky')
-        1       Throw           0
-
-103     2       ReturnVal
-symbols:
-constants:
-0       str     'from Risky'
-----------
-code: <function 'SafeWrapper'>
-instructions:
-109     0       TryEnter        catchPc=20480 catchVar=0
-        1       CallDirect      code=1 argc=0 (Risky)
-        2       PopTop
-        3       TryExit
-        4       Jump            12
-        5       StoreLocalFast  0 (e)
-
-111     6       LoadConst       0 ('Wrapped: ')
-
-1       7       LoadIntrin      4 (fstr)
-        8       LoadLocal       0 (symbol:e)
-        9       CallIntrin
-
-111     10      BinaryAddReturn
-
-109     11      Jump            12
-
-107     12      ReturnVal
-symbols:
-0       e
-constants:
-0       str     'Wrapped: '
---------------------
------ bytecode [allin_closure] -----
-total codes: 12
-----------
-code: <module '<checkout>/lang/sample/insts/allin_closure.al'>
-instructions:
-6       0       DefineFunc
-        1       StoreGlobal     26 (MakeAdder)
-
-13      2       LoadLocal       26 (symbol:MakeAdder)
-        3       LoadConst       0 (5)
-        4       DoCall
-        5       StoreLocal      27 (symbol:add5)
-
-14      6       LoadLocal       26 (symbol:MakeAdder)
-        7       LoadConst       1 (10)
-        8       DoCall
-        9       StoreLocal      28 (symbol:add10)
-
-15      10      LoadLocal       27 (symbol:add5)
-        11      LoadConst       2 (3)
-        12      DoCall
-        13      StdCout
-
-16      14      LoadConst       3 ('\n')
-        15      StdCout
-
-17      16      LoadLocal       28 (symbol:add10)
-        17      LoadConst       2 (3)
-        18      DoCall
-        19      StdCout
-
-18      20      LoadConst       3 ('\n')
-        21      StdCout
-
-21      22      DefineFunc
-        23      StoreGlobal     29 (MakeMutator)
-
-30      24      LoadLocal       29 (symbol:MakeMutator)
-        25      DoCall
-        26      StoreLocal      30 (symbol:m)
-
-31      27      LoadLocal       30 (symbol:m)
-        28      LoadConst       0 (5)
-        29      DoCall
-        30      StdCout
-
-32      31      LoadConst       3 ('\n')
-        32      StdCout
-
-33      33      LoadLocal       30 (symbol:m)
-        34      LoadConst       1 (10)
-        35      DoCall
-        36      StdCout
-
-34      37      LoadConst       3 ('\n')
-        38      StdCout
-
-37      39      DefineFunc
-        40      StoreGlobal     31 (Outer)
-
-47      41      LoadLocal       31 (symbol:Outer)
-        42      DoCall
-        43      StoreLocal      32 (symbol:f)
-
-48      44      LoadLocal       32 (symbol:f)
-        45      DoCall
-        46      StdCout
-
-49      47      LoadConst       3 ('\n')
-        48      StdCout
-
-50      49      LoadLocal       32 (symbol:f)
-        50      DoCall
-        51      StdCout
-
-51      52      LoadConst       3 ('\n')
-        53      StdCout
-
-54      54      LoadConst       4 ('math')
-        55      ImportNativeModulepairs=0
-        56      StoreLocal      33 (symbol:math)
-
-55      57      DefineFunc
-        58      StoreGlobal     34 (Compute)
-
-63      59      LoadLocal       34 (symbol:Compute)
-        60      DoCall
-        61      StoreLocal      35 (symbol:areaFn)
-
-64      62      LoadLocal       35 (symbol:areaFn)
-        63      LoadConst       5 (2)
-        64      DoCall
-        65      StdCout
-
-65      66      LoadConst       3 ('\n')
-        67      StdCout
-
-68      68      DefineClass     9 (Holder)
-        69      StoreGlobal     36 (Holder)
-
-79      70      LoadGlobal      36 (Holder)
-        71      LoadConst       6 (0)
-        72      NewObject       1 (MakeAdder)
-        73      StoreLocal      37 (symbol:h)
-
-80      74      LoadConst       7 (42)
-        75      LoadLocal       37 (symbol:h)
-        76      StoreAttr       38 (value)
-
-81      77      LoadLocal       37 (symbol:h)
-        78      LoadConst       8 ('MakeGetter')
-        79      CallMethod      method=0 argc=0
-        80      StoreLocal      40 (symbol:g)
-
-82      81      LoadLocal       40 (symbol:g)
-        82      DoCall
-        83      StdCout
-
-83      84      LoadConst       3 ('\n')
-        85      StdCout
-symbols:
-0       bool
-1       int
-2       float
-3       str
-4       fstr
-5       list
-6       set
-7       dict
-8       tensor
-9       void
-10      print
-11      assert
-12      eval
-13      exec
-14      readLine
-15      type
-16      len
-17      range
-18      chr
-19      ord
-20      abs
-21      min
-22      max
-23      exit
-24      input
-25      feedInput
-26      MakeAdder
-27      add5
-28      add10
-29      MakeMutator
-30      m
-31      Outer
-32      f
-33      math
-34      Compute
-35      areaFn
-36      Holder
-37      h
-38      value
-39      MakeGetter
-40      g
-constants:
-0       int     5
-1       int     10
-2       int     3
-3       str     '\n'
-4       str     'math'
-5       float   2
-6       int     0
-7       int     42
-8       str     'MakeGetter'
-----------
-code: <function 'MakeAdder'>
-arguments:
-0       x 0
-instructions:
-7       0       DefineFunc
-        1       StoreLocalFast  1 (Adder)
-
-10      2       LoadLocalReturn 1 (Adder)
-symbols:
-0       x
-1       Adder
-constants:
-----------
-code: <function 'Adder'>
-arguments:
-0       y 0
-instructions:
-8       0       LoadUpvalue     0 (x)
-        1       LoadLocal       0 (x)
-        2       BinaryAddReturn
-symbols:
-0       y
-constants:
-----------
-code: <function 'MakeMutator'>
-instructions:
-22      0       LoadConst       0 (100)
-        1       StoreLocalFast  1 (val)
-
-23      2       DefineFunc
-        3       StoreLocalFast  0 (Mutate)
-
-27      4       LoadLocalReturn 0 (Mutate)
-symbols:
-0       Mutate
-1       val
-constants:
-0       int     100
-----------
-code: <function 'Mutate'>
-arguments:
-0       delta 0
-instructions:
-24      0       LoadUpvalue     0 (val)
-        1       LoadLocal       0 (val)
-        2       BinaryAdd
-        3       StoreUpvalue    0 (val)
-
-25      4       LoadUpvalue     0 (val)
-        5       ReturnVal
-symbols:
-0       delta
-constants:
-----------
-code: <function 'Outer'>
-instructions:
-38      0       LoadConst       0 (10)
-        1       StoreLocalFast  1 (x)
-
-39      2       DefineFunc
-        3       StoreLocalFast  0 (Inner)
-
-44      4       LoadLocalReturn 0 (Inner)
-symbols:
-0       Inner
-1       x
-constants:
-0       int     10
-----------
-code: <function 'Inner'>
-instructions:
-41      0       LoadUpvalue     0 (x)
-        1       BinaryAddConst  0 (1)
-        2       StoreUpvalue    0 (x)
-
-42      3       LoadUpvalue     0 (x)
-        4       ReturnVal
-symbols:
-constants:
-0       int     1
-----------
-code: <function 'Compute'>
-instructions:
-56      0       LoadGlobal      33 (math)
-        1       LoadAttr        1 (PI)
-        2       StoreLocalFast  2 (pi)
-
-57      3       DefineFunc
-        4       StoreLocalFast  0 (Area)
-
-60      5       LoadLocalReturn 0 (Area)
-symbols:
-0       Area
-1       PI
-2       pi
-constants:
-----------
-code: <function 'Area'>
-arguments:
-0       r 0
-instructions:
-58      0       LoadUpvalue     0 (pi)
-        1       LoadLocal       0 (pi)
-        2       BinaryMul
-        3       LoadLocal       0 (pi)
-        4       BinaryMul
-        5       ReturnVal
-symbols:
-0       r
-constants:
-----------
-code: <class 'Holder'>
-instructions:
-70      0       DefineFunc
-symbols:
-0       value
-constants:
-0       int     0
-----------
-code: <function 'Holder::MakeGetter'>
-arguments:
-0       this 0
-instructions:
-71      0       LoadLocal       0 (symbol:this)
-        1       LoadAttr        1 (value)
-        2       StoreLocalFast  2 (val)
-
-72      3       DefineFunc
-        4       StoreLocalFast  3 (Getter)
-
-75      5       LoadLocalReturn 3 (Getter)
-symbols:
-0       this
-1       value
-2       val
-3       Getter
-constants:
-----------
-code: <function 'Getter'>
-instructions:
-73      0       LoadUpvalue     0 (val)
-        1       ReturnVal
-symbols:
-constants:
---------------------
------ bytecode [allin_class] -----
-total codes: 27
-----------
-code: <module '<checkout>/lang/sample/insts/allin_class.al'>
-instructions:
-7       0       DefineClass     1 (Animal)
-        1       StoreGlobal     26 (Animal)
-
-18      2       LoadGlobal      26 (Animal)
-        3       LoadConst       0 ('unnamed')
-        4       NewObject       1 (Animal)
-        5       StoreLocal      27 (symbol:a)
-
-19      6       LoadLocal       27 (symbol:a)
-        7       LoadConst       1 ('SetName')
-        8       LoadConst       2 ('Dog')
-        9       CallMethod      method=0 argc=1
-        10      PopTop
-
-20      11      LoadLocal       27 (symbol:a)
-        12      LoadConst       3 ('Speak')
-        13      CallMethod      method=0 argc=0
-        14      PopTop
-
-21      15      LoadGlobal      26 (Animal)
-        16      LoadConst       4 ('unnamed')
-        17      NewObject       1 (Animal)
-        18      StoreLocal      30 (symbol:a2)
-
-22      19      LoadLocal       30 (symbol:a2)
-        20      LoadConst       5 ('SetName')
-        21      LoadConst       6 ('Cat')
-        22      CallMethod      method=0 argc=1
-        23      LoadConst       7 ('Speak')
-        24      CallMethod      method=0 argc=0
-        25      PopTop
-
-25      26      DefineClass     4 (Dog)
-        27      StoreGlobal     31 (Dog)
-
-36      28      LoadGlobal      31 (Dog)
-        29      LoadConst       8 ('unnamed')
-        30      LoadConst       9 ('unknown')
-        31      NewObject       2 (Animal::SetName)
-        32      StoreLocal      32 (symbol:d)
-
-37      33      LoadLocal       32 (symbol:d)
-        34      LoadConst       10 ('SetName')
-        35      LoadConst       11 ('Buddy')
-        36      CallMethod      method=0 argc=1
-        37      LoadConst       12 ('SetBreed')
-        38      LoadConst       13 ('Golden')
-        39      CallMethod      method=0 argc=1
-        40      LoadConst       14 ('Speak')
-        41      CallMethod      method=0 argc=0
-        42      PopTop
-
-40      43      DefineClass     7 (Base1)
-        44      StoreGlobal     34 (Base1)
-
-45      45      DefineClass     9 (Base2)
-        46      StoreGlobal     35 (Base2)
-
-50      47      DefineClass     11 (Derived)
-        48      StoreGlobal     36 (Derived)
-
-60      49      LoadGlobal      36 (Derived)
-        50      NewObject       0 (<checkout>/lang/sample/insts/allin_class.al)
-        51      StoreLocal      37 (symbol:obj)
-
-61      52      LoadLocal       37 (symbol:obj)
-        53      LoadConst       15 ('Method1')
-        54      CallMethod      method=0 argc=0
-        55      PopTop
-
-62      56      LoadLocal       37 (symbol:obj)
-        57      LoadConst       16 ('Method2')
-        58      CallMethod      method=0 argc=0
-        59      PopTop
-
-63      60      LoadLocal       37 (symbol:obj)
-        61      LoadConst       17 ('AllMethods')
-        62      CallMethod      method=0 argc=0
-        63      PopTop
-
-66      64      DefineClass     14 (Parent)
-        65      StoreGlobal     41 (Parent)
-
-71      66      DefineClass     16 (Child)
-        67      StoreGlobal     42 (Child)
-
-80      68      LoadGlobal      42 (Child)
-        69      NewObject       0 (<checkout>/lang/sample/insts/allin_class.al)
-        70      StoreLocal      43 (symbol:c)
-
-81      71      LoadLocal       43 (symbol:c)
-        72      LoadConst       18 ('Hello')
-        73      CallMethod      method=0 argc=0
-        74      PopTop
-
-82      75      LoadLocal       43 (symbol:c)
-        76      LoadConst       19 ('CallParent')
-        77      CallMethod      method=0 argc=0
-        78      PopTop
-
-85      79      DefineClass     19 (Outer)
-        80      StoreGlobal     46 (Outer)
-
-98      81      LoadGlobal      46 (Outer)
-        82      LoadConst       -1 (out of bounds)
-        83      LoadConst       20 (10)
-        84      NewObject       2 (Animal::SetName)
-        85      StoreLocal      47 (symbol:o)
-
-99      86      LoadLocal       47 (symbol:o)
-        87      LoadConst       21 ('MakeInner')
-        88      CallMethod      method=0 argc=0
-        89      StoreLocal      49 (symbol:inner)
-
-100     90      LoadLocal       49 (symbol:inner)
-        91      LoadConst       22 ('GetValue')
-        92      CallMethod      method=0 argc=0
-        93      StdCout
-
-101     94      LoadConst       23 ('\n')
-        95      StdCout
-
-104     96      DefineClass     23 (DynObj)
-        97      StoreGlobal     51 (DynObj)
-
-105     98      LoadGlobal      51 (DynObj)
-        99      NewObject       0 (<checkout>/lang/sample/insts/allin_class.al)
-        100     StoreLocal      52 (symbol:dynObj)
-
-106     101     LoadConst       24 ('hello')
-        102     LoadLocal       52 (symbol:dynObj)
-        103     StoreAttr       53 (attr1)
-
-107     104     LoadConst       25 (42)
-        105     LoadLocal       52 (symbol:dynObj)
-        106     StoreAttr       54 (attr2)
-
-108     107     LoadLocal       52 (symbol:dynObj)
-        108     LoadAttr        53 (attr1)
-        109     StdCout
-
-109     110     LoadConst       23 ('\n')
-        111     StdCout
-
-110     112     LoadLocal       52 (symbol:dynObj)
-        113     LoadAttr        54 (attr2)
-        114     StdCout
-
-111     115     LoadConst       23 ('\n')
-        116     StdCout
-
-114     117     DefineClass     24 (Point)
-        118     StoreGlobal     55 (Point)
-
-127     119     LoadGlobal      55 (Point)
-        120     LoadConst       26 (0)
-        121     LoadConst       27 (0)
-        122     NewObject       2 (Animal::SetName)
-        123     LoadConst       28 ('Init')
-        124     LoadConst       29 (3)
-        125     LoadConst       30 (4)
-        126     CallMethod      method=0 argc=2
-        127     StoreLocal      57 (symbol:p)
-
-128     128     LoadLocal       57 (symbol:p)
-        129     LoadConst       31 ('ToString')
-        130     CallMethod      method=0 argc=0
-        131     StdCout
-
-129     132     LoadConst       23 ('\n')
-        133     StdCout
-symbols:
-0       bool
-1       int
-2       float
-3       str
-4       fstr
-5       list
-6       set
-7       dict
-8       tensor
-9       void
-10      print
-11      assert
-12      eval
-13      exec
-14      readLine
-15      type
-16      len
-17      range
-18      chr
-19      ord
-20      abs
-21      min
-22      max
-23      exit
-24      input
-25      feedInput
-26      Animal
-27      a
-28      SetName
-29      Speak
-30      a2
-31      Dog
-32      d
-33      SetBreed
-34      Base1
-35      Base2
-36      Derived
-37      obj
-38      Method1
-39      Method2
-40      AllMethods
-41      Parent
-42      Child
-43      c
-44      Hello
-45      CallParent
-46      Outer
-47      o
-48      MakeInner
-49      inner
-50      GetValue
-51      DynObj
-52      dynObj
-53      attr1
-54      attr2
-55      Point
-56      Init
-57      p
-58      ToString
-constants:
-0       str     'unnamed'
-1       str     'SetName'
-2       str     'Dog'
-3       str     'Speak'
-4       str     'unnamed'
-5       str     'SetName'
-6       str     'Cat'
-7       str     'Speak'
-8       str     'unnamed'
-9       str     'unknown'
-10      str     'SetName'
-11      str     'Buddy'
-12      str     'SetBreed'
-13      str     'Golden'
-14      str     'Speak'
-15      str     'Method1'
-16      str     'Method2'
-17      str     'AllMethods'
-18      str     'Hello'
-19      str     'CallParent'
-20      int     10
-21      str     'MakeInner'
-22      str     'GetValue'
-23      str     '\n'
-24      str     'hello'
-25      int     42
-26      int     0
-27      int     0
-28      str     'Init'
-29      int     3
-30      int     4
-31      str     'ToString'
-----------
-code: <class 'Animal'>
-instructions:
-9       0       DefineFunc
-
-13      1       DefineFunc
-symbols:
-0       name
-constants:
-0       str     'unnamed'
-----------
-code: <function 'Animal::SetName'>
-arguments:
-0       this 0
-1       n 1
-instructions:
-10      0       LoadLocal       1 (symbol:n)
-        1       LoadLocal       0 (symbol:this)
-        2       StoreAttr       2 (name)
-
-11      3       LoadLocalReturn 0 (this)
-symbols:
-0       this
-1       n
-2       name
-constants:
-----------
-code: <function 'Animal::Speak'>
-arguments:
-0       this 0
-instructions:
-14      0       LoadConst       0 ('I am ')
-
-1       1       LoadIntrin      4 (fstr)
-        2       LoadLocal       0 (symbol:this)
-        3       LoadAttr        1 (name)
-        4       CallIntrin
-
-14      5       BinaryAdd
-        6       BinaryAddConst  1 (1752632264)
-        7       StdCout
-
-13      8       ReturnVal
-symbols:
-0       this
-1       name
-constants:
-0       str     'I am '
-1       str     '\n'
-----------
-code: <class 'Dog'>
-instructions:
-27      0       DefineFunc
-
-31      1       DefineFunc
-symbols:
-0       name
-1       breed
-constants:
-0       str     'unnamed'
-1       str     'unknown'
-----------
-code: <function 'Dog::SetBreed'>
-arguments:
-0       this 0
-1       b 1
-instructions:
-28      0       LoadLocal       1 (symbol:b)
-        1       LoadLocal       0 (symbol:this)
-        2       StoreAttr       2 (breed)
-
-29      3       LoadLocalReturn 0 (this)
-symbols:
-0       this
-1       b
-2       breed
-constants:
-----------
-code: <function 'Dog::Speak'>
-arguments:
-0       this 0
-instructions:
-32      0       LoadConst       0 ('I am ')
-
-1       1       LoadIntrin      4 (fstr)
-        2       LoadLocal       0 (symbol:this)
-        3       LoadAttr        1 (name)
-        4       CallIntrin
-
-32      5       BinaryAdd
-        6       BinaryAddConst  1 (1752669528)
-
-1       7       LoadIntrin      4 (fstr)
-        8       LoadLocal       0 (symbol:this)
-        9       LoadAttr        2 (breed)
-        10      CallIntrin
-
-32      11      BinaryAdd
-        12      BinaryAddConst  2 (1752632264)
-        13      StdCout
-
-31      14      ReturnVal
-symbols:
-0       this
-1       name
-2       breed
-constants:
-0       str     'I am '
-1       str     ', a '
-2       str     '\n'
-----------
-code: <class 'Base1'>
-instructions:
-41      0       DefineFunc
-symbols:
-constants:
-----------
-code: <function 'Base1::Method1'>
-arguments:
-0       this 0
-instructions:
-42      0       LoadConst       0 ('Base1.Method1\n')
-        1       StdCout
-
-41      2       ReturnVal
-symbols:
-0       this
-constants:
-0       str     'Base1.Method1\n'
-----------
-code: <class 'Base2'>
-instructions:
-46      0       DefineFunc
-symbols:
-constants:
-----------
-code: <function 'Base2::Method2'>
-arguments:
-0       this 0
-instructions:
-47      0       LoadConst       0 ('Base2.Method2\n')
-        1       StdCout
-
-46      2       ReturnVal
-symbols:
-0       this
-constants:
-0       str     'Base2.Method2\n'
-----------
-code: <class 'Derived'>
-instructions:
-51      0       DefineFunc
-
-54      1       DefineFunc
-symbols:
-constants:
-----------
-code: <function 'Derived::Method1'>
-arguments:
-0       this 0
-instructions:
-52      0       LoadConst       0 ('Derived.Method1\n')
-        1       StdCout
-
-51      2       ReturnVal
-symbols:
-0       this
-constants:
-0       str     'Derived.Method1\n'
-----------
-code: <function 'Derived::AllMethods'>
-arguments:
-0       this 0
-instructions:
-55      0       LoadLocal       0 (symbol:this)
-        1       LoadConst       0 ('Method1')
-        2       CallMethod      method=0 argc=0
-        3       PopTop
-
-56      4       LoadLocal       0 (symbol:this)
-        5       LoadConst       1 ('Method2')
-        6       CallMethod      method=0 argc=0
-        7       PopTop
-
-54      8       ReturnVal
-symbols:
-0       this
-1       Method1
-2       Method2
-constants:
-0       str     'Method1'
-1       str     'Method2'
-----------
-code: <class 'Parent'>
-instructions:
-67      0       DefineFunc
-symbols:
-constants:
-----------
-code: <function 'Parent::Hello'>
-arguments:
-0       this 0
-instructions:
-68      0       LoadConst       0 ('Parent.Hello\n')
-        1       StdCout
-
-67      2       ReturnVal
-symbols:
-0       this
-constants:
-0       str     'Parent.Hello\n'
-----------
-code: <class 'Child'>
-instructions:
-72      0       DefineFunc
-
-75      1       DefineFunc
-symbols:
-constants:
-----------
-code: <function 'Child::Hello'>
-arguments:
-0       this 0
-instructions:
-73      0       LoadConst       0 ('Child.Hello\n')
-        1       StdCout
-
-72      2       ReturnVal
-symbols:
-0       this
-constants:
-0       str     'Child.Hello\n'
-----------
-code: <function 'Child::CallParent'>
-arguments:
-0       this 0
-instructions:
-76      0       LoadLocal       0 (symbol:this)
-        1       LoadConst       0 ('Parent')
-        2       LoadConst       1 ('Hello')
-        3       CallMethodExplicitclass=0 method=0 argc=0
-        4       PopTop
-
-75      5       ReturnVal
-symbols:
-0       this
-1       Hello
-constants:
-0       str     'Parent'
-1       str     'Hello'
-----------
-code: <class 'Outer'>
-instructions:
-87      0       DefineClass     20 (Inner)
-        1       StoreLocal      0 (symbol:Inner)
-
-93      2       DefineFunc
-symbols:
-0       Inner
-1       x
-constants:
-0       <invalid>(invalid type)
-1       int     10
-----------
-code: <class 'Inner'>
-instructions:
-89      0       DefineFunc
-symbols:
-0       y
-constants:
-0       int     20
-----------
-code: <function 'Inner::GetValue'>
-arguments:
-0       this 0
-instructions:
-90      0       LoadLocal       0 (symbol:this)
-        1       LoadAttr        1 (y)
-        2       ReturnVal
-symbols:
-0       this
-1       y
-constants:
-----------
-code: <function 'Outer::MakeInner'>
-arguments:
-0       this 0
-instructions:
-94      0       LoadLocal       0 (Inner)
-        1       LoadAttr        1 (Inner)
-        2       LoadConst       0 (20)
-        3       NewObject       1 (Animal)
-        4       ReturnVal
-symbols:
-0       this
-1       Inner
-constants:
-0       int     20
-----------
-code: <class 'DynObj'>
-instructions:
-symbols:
-constants:
-----------
-code: <class 'Point'>
-instructions:
-117     0       DefineFunc
-
-122     1       DefineFunc
-symbols:
-0       x
-1       y
-constants:
-0       int     0
-1       int     0
-----------
-code: <function 'Point::Init'>
-arguments:
-0       this 0
-1       px 1
-2       py 2
-instructions:
-118     0       LoadLocal       1 (symbol:px)
-        1       LoadLocal       0 (symbol:this)
-        2       StoreAttr       3 (x)
-
-119     3       LoadLocal       2 (symbol:py)
-        4       LoadLocal       0 (symbol:this)
-        5       StoreAttr       4 (y)
-
-120     6       LoadLocalReturn 0 (this)
-symbols:
-0       this
-1       px
-2       py
-3       x
-4       y
-constants:
-----------
-code: <function 'Point::ToString'>
-arguments:
-0       this 0
-instructions:
-123     0       LoadConst       0 ('(')
-
-1       1       LoadIntrin      4 (fstr)
-        2       LoadLocal       0 (symbol:this)
-        3       LoadAttr        1 (x)
-        4       CallIntrin
-
-123     5       BinaryAdd
-        6       BinaryAddConst  1 (1752679736)
-
-1       7       LoadIntrin      4 (fstr)
-        8       LoadLocal       0 (symbol:this)
-        9       LoadAttr        2 (y)
-        10      CallIntrin
-
-123     11      BinaryAdd
-        12      BinaryAddConst  2 (1752679800)
-        13      ReturnVal
-symbols:
-0       this
-1       x
-2       y
-constants:
-0       str     '('
-1       str     ','
-2       str     ')'
---------------------
 ----- bytecode [allin_base] -----
 total codes: 6
 ----------
-code: <module '<checkout>/lang/sample/insts/allin_base.al'>
+code: <module '<checkout>/lang/sample/insts/allin_base.al'> source: <checkout>/lang/sample/insts/allin_base.al
 instructions:
 11      0       LoadConst       0 (true)
-        1       StoreLocal      26 (symbol:b)
+        1       StoreLocal      121 (symbol:b)
 
 12      2       LoadConst       1 (42)
-        3       StoreLocal      27 (symbol:i)
+        3       StoreLocal      122 (symbol:i)
 
 13      4       LoadConst       2 (3.14)
-        5       StoreLocal      28 (symbol:f)
+        5       StoreLocal      123 (symbol:f)
 
 14      6       LoadConst       3 ('hello world')
-        7       StoreLocal      29 (symbol:s)
+        7       StoreLocal      124 (symbol:s)
 
 15      8       LoadConst       4 ('i=')
-
-1       9       LoadIntrin      4 (fstr)
-        10      LoadLocal       27 (symbol:i)
+        9       LoadIntrin      4 (fstr)
+        10      LoadLocal       122 (symbol:i)
         11      CallIntrin
-
-15      12      BinaryAdd
-        13      BinaryAddConst  5 (1752607592)
-
-1       14      LoadIntrin      4 (fstr)
-        15      LoadLocal       28 (symbol:f)
+        12      BinaryAdd
+        13      BinaryAddConst  5 (4406039912)
+        14      LoadIntrin      4 (fstr)
+        15      LoadLocal       123 (symbol:f)
         16      CallIntrin
+        17      BinaryAdd
+        18      StoreLocal      125 (symbol:fs)
 
-15      17      BinaryAdd
-        18      StoreLocal      30 (symbol:fs)
-
-16      19      LoadIntrin      5 (list)
+16      19      LoadIntrin      6 (list)
         20      LoadConst       6 (1)
         21      LoadConst       7 (2)
         22      LoadConst       8 (3)
         23      CallIntrin
-        24      StoreLocal      31 (symbol:arr)
+        24      StoreLocal      126 (symbol:arr)
 
-17      25      LoadIntrin      6 (set)
+17      25      LoadIntrin      7 (set)
         26      LoadConst       9 (10)
         27      LoadConst       10 (20)
         28      LoadConst       11 (30)
         29      CallIntrin
-        30      StoreLocal      32 (symbol:st)
+        30      StoreLocal      127 (symbol:st)
 
-18      31      LoadIntrin      7 (dict)
+18      31      LoadIntrin      8 (dict)
         32      LoadConst       12 ('a')
         33      LoadConst       6 (1)
         34      LoadConst       13 ('b')
         35      LoadConst       7 (2)
         36      CallIntrin
-        37      StoreLocal      33 (symbol:d)
+        37      StoreLocal      128 (symbol:d)
 
 19      38      LoadConst       14 (void)
-        39      StoreLocal      34 (symbol:v)
+        39      StoreLocal      129 (symbol:v)
 
 22      40      LoadConst       15 (100)
-        41      StoreLocal      35 (symbol:n)
+        41      StoreLocal      130 (symbol:n)
 
-23      42      LoadIntrin      5 (list)
+23      42      LoadIntrin      6 (list)
         43      LoadConst       16 ('x')
         44      LoadConst       17 ('y')
         45      CallIntrin
-        46      StoreLocal      36 (symbol:nums)
+        46      StoreLocal      131 (symbol:nums)
 
-24      47      LoadIntrin      5 (list)
+24      47      LoadIntrin      6 (list)
         48      LoadConst       6 (1)
         49      LoadConst       12 ('a')
         50      LoadConst       18 (3)
         51      CallIntrin
-        52      StoreLocal      37 (symbol:wild)
+        52      StoreLocal      132 (symbol:wild)
 
-27      53      LoadLocal       27 (symbol:i)
+27      53      LoadLocal       122 (symbol:i)
         54      BinaryAddConst  9 (10)
-        55      StoreLocal      38 (symbol:add)
+        55      StoreLocal      133 (symbol:add)
 
-28      56      LoadLocal       27 (symbol:i)
+28      56      LoadLocal       122 (symbol:i)
         57      BinarySubConst  19 (5)
-        58      StoreLocal      39 (symbol:sub)
+        58      StoreLocal      134 (symbol:sub)
 
-29      59      LoadLocal       27 (symbol:i)
+29      59      LoadLocal       122 (symbol:i)
         60      BinaryMulConst  7 (2)
-        61      StoreLocal      40 (symbol:mul)
+        61      StoreLocal      135 (symbol:mul)
 
-30      62      LoadLocal       27 (symbol:i)
+30      62      LoadLocal       122 (symbol:i)
         63      BinaryDivConst  20 (4)
-        64      StoreLocal      41 (symbol:div)
+        64      StoreLocal      136 (symbol:div)
 
-31      65      LoadLocal       27 (symbol:i)
+31      65      LoadLocal       122 (symbol:i)
         66      LoadConst       9 (10)
         67      BinaryMod
-        68      StoreLocal      42 (symbol:mod)
+        68      StoreLocal      137 (symbol:mod)
 
-32      69      LoadLocal       27 (symbol:i)
+32      69      LoadLocal       122 (symbol:i)
         70      UnaryMinus
-        71      StoreLocal      43 (symbol:neg)
+        71      StoreLocal      138 (symbol:neg)
 
-33      72      LoadLocal       26 (symbol:b)
+33      72      LoadLocal       121 (symbol:b)
         73      UnaryNot
-        74      StoreLocal      44 (symbol:not_)
+        74      StoreLocal      139 (symbol:not_)
 
-34      75      LoadLocal       27 (symbol:i)
+34      75      LoadLocal       122 (symbol:i)
         76      LoadConst       1 (42)
         77      Compare         0 (==)
-        78      StoreLocal      45 (symbol:cmp_eq)
+        78      StoreLocal      140 (symbol:cmp_eq)
 
-35      79      LoadLocal       27 (symbol:i)
+35      79      LoadLocal       122 (symbol:i)
         80      LoadConst       21 (0)
         81      Compare         1 (!=)
-        82      StoreLocal      46 (symbol:cmp_ne)
+        82      StoreLocal      141 (symbol:cmp_ne)
 
-36      83      LoadLocal       27 (symbol:i)
+36      83      LoadLocal       122 (symbol:i)
         84      LoadConst       9 (10)
         85      Compare         2 (>)
-        86      StoreLocal      47 (symbol:cmp_gt)
+        86      StoreLocal      142 (symbol:cmp_gt)
 
-37      87      LoadLocal       27 (symbol:i)
+37      87      LoadLocal       122 (symbol:i)
         88      LoadConst       15 (100)
         89      Compare         3 (<)
-        90      StoreLocal      48 (symbol:cmp_lt)
+        90      StoreLocal      143 (symbol:cmp_lt)
 
-38      91      LoadLocal       27 (symbol:i)
+38      91      LoadLocal       122 (symbol:i)
         92      LoadConst       1 (42)
         93      Compare         4 (>=)
-        94      StoreLocal      49 (symbol:cmp_ge)
+        94      StoreLocal      144 (symbol:cmp_ge)
 
-39      95      LoadLocal       27 (symbol:i)
+39      95      LoadLocal       122 (symbol:i)
         96      LoadConst       1 (42)
         97      Compare         5 (<=)
-        98      StoreLocal      50 (symbol:cmp_le)
+        98      StoreLocal      145 (symbol:cmp_le)
 
 42      99      LoadConst       21 (0)
-        100     StoreLocal      51 (symbol:cnt)
+        100     StoreLocal      146 (symbol:cnt)
 
-43      101     IncLocal        local=51 (cnt) += const=6
+43      101     IncLocal        local=146 (cnt) += const=6
 
-44      102     LoadLocal       51 (symbol:cnt)
+44      102     LoadLocal       146 (symbol:cnt)
         103     BinarySubConst  6 (1)
-        104     StoreLocal      51 (symbol:cnt)
+        104     StoreLocal      146 (symbol:cnt)
 
-45      105     LoadLocal       51 (symbol:cnt)
+45      105     LoadLocal       146 (symbol:cnt)
         106     BinaryMulConst  7 (2)
-        107     StoreLocal      51 (symbol:cnt)
+        107     StoreLocal      146 (symbol:cnt)
 
-46      108     LoadLocal       51 (symbol:cnt)
+46      108     LoadLocal       146 (symbol:cnt)
         109     BinaryDivConst  6 (1)
-        110     StoreLocal      51 (symbol:cnt)
+        110     StoreLocal      146 (symbol:cnt)
 
-47      111     LoadLocal       51 (symbol:cnt)
+47      111     LoadLocal       146 (symbol:cnt)
         112     LoadConst       8 (3)
         113     BinaryMod
-        114     StoreLocal      51 (symbol:cnt)
+        114     StoreLocal      146 (symbol:cnt)
 
-50      115     CompareLocalConstJumpFalseop=2 local=27 const=21 jump=119
+50      115     CompareLocalConstJumpFalseop=2 local=122 const=21 jump=119
 
 51      116     LoadConst       22 ('positive\n')
         117     StdCout
 
 50      118     Jump            125
 
-52      119     CompareLocalConstJumpFalseop=0 local=27 const=21 jump=123
+52      119     CompareLocalConstJumpFalseop=0 local=122 const=21 jump=123
 
 53      120     LoadConst       23 ('zero\n')
         121     StdCout
@@ -1992,611 +525,665 @@ instructions:
         124     StdCout
 
 59      125     LoadConst       21 (0)
-        126     StoreLocal      52 (symbol:w)
+        126     StoreLocal      147 (symbol:w)
 
-60      127     CompareLocalConstJumpFalseop=3 local=52 const=8 jump=137
+60      127     CompareLocalConstJumpFalseop=3 local=147 const=8 jump=137
 
-61      128     CompareLocalConstJumpFalseop=0 local=52 const=6 jump=131
+61      128     CompareLocalConstJumpFalseop=0 local=147 const=6 jump=131
 
-62      129     IncLocal        local=52 (w) += const=6
+62      129     IncLocal        local=147 (w) += const=6
 
-1027224624130     Jump            127
+0       130     Jump            127
 
-65      131     LoadLocal       52 (symbol:w)
+65      131     LoadLocal       147 (symbol:w)
         132     StdCout
 
 66      133     LoadConst       25 ('\n')
         134     StdCout
 
-67      135     IncLocal        local=52 (w) += const=6
+67      135     IncLocal        local=147 (w) += const=6
 
 60      136     Jump            127
 
-71      137     LoadConst       26 (0)
-        138     StoreLocal      54 (symbol:__for_idx_elem)
-        139     LoadLocal       54 (symbol:__for_idx_elem)
-        140     LoadIntrin      17 (range)
-        141     LoadConst       19 (5)
-        142     CallIntrin
-        143     LoadAttr        16 (len)
-        144     CompareJumpFalseop=50331648 jump=155
-        145     LoadIntrin      17 (range)
-        146     LoadConst       19 (5)
-        147     CallIntrin
-        148     LoadLocal       54 (symbol:__for_idx_elem)
-        149     LoadSubscript
-        150     StoreLocal      53 (symbol:elem)
+71      137     LoadConst       19 (5)
+        138     StoreLocal      149 (symbol:__for_iter_2_elem)
+        139     LoadConst       26 (0)
+        140     StoreLocal      150 (symbol:__for_idx_2_elem)
+        141     CompareLocalLocalJumpFalseop=3 localA=150 localB=149 jump=148
+        142     LoadLocal       150 (symbol:__for_idx_2_elem)
+        143     StoreLocal      148 (symbol:elem)
 
-72      151     LoadLocal       53 (symbol:elem)
-        152     StdCout
+72      144     LoadLocal       148 (symbol:elem)
+        145     StdCout
 
-71      153     IncLocal        local=54 (__for_idx_elem) += const=27
-        154     Jump            139
+71      146     IncLocalInt     local=150 const=27
+        147     Jump            141
 
-79      155     DefineFunc
-        156     StoreGlobal     55 (Double)
+79      148     DefineFunc
+        149     StoreGlobal     151 (Double)
 
-80      157     DefineFunc
-        158     StoreGlobal     56 (Add)
+80      150     DefineFunc
+        151     StoreGlobal     152 (Add)
 
-82      159     LoadLocal       55 (symbol:Double)
-        160     LoadConst       28 (21)
-        161     DoCall
-        162     StoreLocal      57 (symbol:r1)
+82      152     LoadLocal       151 (symbol:Double)
+        153     LoadConst       28 (21)
+        154     DoCall
+        155     StoreLocal      153 (symbol:r1)
 
-83      163     LoadLocal       57 (symbol:r1)
-        164     StdCout
+83      156     LoadLocal       153 (symbol:r1)
+        157     StdCout
 
-84      165     LoadConst       25 ('\n')
-        166     StdCout
+84      158     LoadConst       25 ('\n')
+        159     StdCout
 
-87      167     LoadLocal       55 (symbol:Double)
-        168     LoadLocal       27 (symbol:i)
-        169     BinarySubConst  6 (1)
-        170     DoCall
-        171     StoreLocal      58 (symbol:r3)
+87      160     LoadLocal       151 (symbol:Double)
+        161     LoadLocal       122 (symbol:i)
+        162     BinarySubConst  6 (1)
+        163     DoCall
+        164     StoreLocal      154 (symbol:r3)
 
-90      172     DefineFunc
-        173     StoreGlobal     59 (Greet)
+90      165     DefineFunc
+        166     StoreGlobal     155 (Greet)
 
-93      174     LoadLocal       59 (symbol:Greet)
-        175     LoadConst       29 ('World')
-        176     DoCall
-        177     PopTop
+93      167     LoadLocal       155 (symbol:Greet)
+        168     LoadConst       29 ('World')
+        169     DoCall
+        170     PopTop
 
-94      178     LoadLocal       59 (symbol:Greet)
-        179     LoadConst       30 ('A-Lang')
-        180     LoadConst       31 ('Hi')
-        181     DoCall
-        182     PopTop
+94      171     LoadLocal       155 (symbol:Greet)
+        172     LoadConst       30 ('A-Lang')
+        173     LoadConst       31 ('Hi')
+        174     DoCall
+        175     PopTop
 
-97      183     LoadConst       32 ('StdCout output\n')
-        184     StdCout
+97      176     LoadConst       32 ('StdCout output\n')
+        177     StdCout
 
-100     185     LoadLocal       31 (symbol:arr)
-        186     LoadConst       6 (1)
-        187     LoadSubscript
-        188     StoreLocal      60 (symbol:val)
+100     178     LoadLocal       126 (symbol:arr)
+        179     LoadConst       6 (1)
+        180     LoadSubscript
+        181     StoreLocal      156 (symbol:val)
 
-101     189     LoadConst       33 (99)
-        190     LoadLocal       31 (symbol:arr)
-        191     LoadConst       6 (1)
-        192     StoreSubscript
+101     182     LoadConst       33 (99)
+        183     LoadLocal       126 (symbol:arr)
+        184     LoadConst       6 (1)
+        185     StoreSubscript
 
-102     193     LoadConst       8 (3)
-        194     LoadLocal       33 (symbol:d)
-        195     LoadConst       34 ('c')
-        196     StoreSubscript
+102     186     LoadConst       8 (3)
+        187     LoadLocal       128 (symbol:d)
+        188     LoadConst       34 ('c')
+        189     StoreSubscript
 
-105     197     LoadLocal       31 (symbol:arr)
-        198     LoadConst       21 (0)
-        199     LoadConst       7 (2)
-        200     LoadConst       -1 (out of bounds)
-        201     LoadSlice
-        202     StoreLocal      61 (symbol:sl)
+105     190     LoadLocal       126 (symbol:arr)
+        191     LoadConst       21 (0)
+        192     LoadConst       7 (2)
+        193     LoadConst       -1 (out of bounds)
+        194     LoadSlice
+        195     StoreLocal      157 (symbol:sl)
 
-106     203     LoadLocal       29 (symbol:s)
-        204     LoadConst       6 (1)
-        205     LoadConst       19 (5)
-        206     LoadConst       -1 (out of bounds)
+106     196     LoadLocal       124 (symbol:s)
+        197     LoadConst       6 (1)
+        198     LoadConst       19 (5)
+        199     LoadConst       -1 (out of bounds)
+        200     LoadSlice
+        201     StoreLocal      158 (symbol:ssl)
+
+107     202     LoadLocal       126 (symbol:arr)
+        203     LoadConst       -1 (out of bounds)
+        204     LoadConst       -1 (out of bounds)
+        205     LoadConst       6 (1)
+        206     UnaryMinus
         207     LoadSlice
-        208     StoreLocal      62 (symbol:ssl)
+        208     StoreLocal      159 (symbol:rsl)
 
-107     209     LoadLocal       31 (symbol:arr)
-        210     LoadConst       -1 (out of bounds)
-        211     LoadConst       -1 (out of bounds)
-        212     LoadConst       6 (1)
-        213     UnaryMinus
-        214     LoadSlice
-        215     StoreLocal      63 (symbol:rsl)
+110     209     LoadLocal       126 (symbol:arr)
+        210     UnaryTilde
+        211     StoreLocal      160 (symbol:rev)
 
-110     216     LoadLocal       31 (symbol:arr)
-        217     UnaryTilde
-        218     StoreLocal      64 (symbol:rev)
+113     212     LoadLocalCallMethodImmlocal=124 argc=0 const=35 (upper)
+        213     StdCout
+        214     LoadConst       25 ('\n')
+        215     StdCout
 
-113     219     LoadLocal       29 (symbol:s)
-        220     LoadConst       35 ('upper')
-        221     CallMethod      method=0 argc=0
+114     216     LoadLocalCallMethodImmlocal=124 argc=0 const=36 (trim)
+        217     StdCout
+        218     LoadConst       25 ('\n')
+        219     StdCout
+
+115     220     LoadConst       38 ('lo')
+        221     LoadLocalCallMethodImmlocal=124 argc=1 const=37 (find)
         222     StdCout
         223     LoadConst       25 ('\n')
         224     StdCout
 
-114     225     LoadLocal       29 (symbol:s)
-        226     LoadConst       36 ('trim')
-        227     CallMethod      method=0 argc=0
+116     225     LoadConst       40 ('world')
+        226     LoadConst       30 ('A-Lang')
+        227     LoadLocalCallMethodImmlocal=124 argc=2 const=39 (replace)
         228     StdCout
         229     LoadConst       25 ('\n')
         230     StdCout
 
-115     231     LoadLocal       29 (symbol:s)
-        232     LoadConst       37 ('find')
-        233     LoadConst       38 ('lo')
-        234     CallMethod      method=0 argc=1
-        235     StdCout
-        236     LoadConst       25 ('\n')
-        237     StdCout
+119     231     LoadIntrin      6 (list)
+        232     LoadConst       8 (3)
+        233     LoadConst       6 (1)
+        234     LoadConst       20 (4)
+        235     LoadConst       6 (1)
+        236     LoadConst       19 (5)
+        237     CallIntrin
+        238     StoreLocal      161 (symbol:arr2)
 
-116     238     LoadLocal       29 (symbol:s)
-        239     LoadConst       39 ('replace')
-        240     LoadConst       40 ('world')
-        241     LoadConst       30 ('A-Lang')
-        242     CallMethod      method=0 argc=2
+120     239     LoadLocalCallMethodImmlocal=161 argc=0 const=41 (sort)
+        240     PopTop
+
+121     241     LoadConst       43 (',')
+        242     LoadLocalCallMethodImmlocal=161 argc=1 const=42 (join)
         243     StdCout
         244     LoadConst       25 ('\n')
         245     StdCout
 
-119     246     LoadIntrin      5 (list)
-        247     LoadConst       8 (3)
-        248     LoadConst       6 (1)
-        249     LoadConst       20 (4)
-        250     LoadConst       6 (1)
-        251     LoadConst       19 (5)
-        252     CallIntrin
-        253     StoreLocal      69 (symbol:arr2)
+122     246     LoadLocal       161 (symbol:arr2)
+        247     LoadAttr        17 (len)
+        248     StdCout
+        249     LoadConst       25 ('\n')
+        250     StdCout
 
-120     254     LoadLocal       69 (symbol:arr2)
-        255     LoadConst       41 ('sort')
-        256     CallMethod      method=0 argc=0
-        257     PopTop
+125     251     LoadIntrin      6 (list)
+        252     LoadConst       6 (1)
+        253     LoadConst       7 (2)
+        254     LoadConst       8 (3)
+        255     CallIntrin
+        256     StoreLocal      162 (symbol:mapSrc)
 
-121     258     LoadLocal       69 (symbol:arr2)
-        259     LoadConst       42 ('join')
-        260     LoadConst       43 (',')
-        261     CallMethod      method=0 argc=1
-        262     StdCout
-        263     LoadConst       25 ('\n')
-        264     StdCout
+126     257     LoadLocal       151 (symbol:Double)
+        258     LoadLocalCallMethodImmlocal=162 argc=1 const=44 (map)
+        259     StoreLocal      163 (symbol:mapped)
 
-122     265     LoadLocal       69 (symbol:arr2)
-        266     LoadAttr        16 (len)
+127     260     LoadLocal       163 (symbol:mapped)
+        261     StdCout
+        262     LoadConst       25 ('\n')
+        263     StdCout
+
+130     264     LoadLocalCallMethodImmlocal=128 argc=0 const=45 (keys)
+        265     StdCout
+        266     LoadConst       25 ('\n')
         267     StdCout
-        268     LoadConst       25 ('\n')
-        269     StdCout
 
-125     270     LoadIntrin      5 (list)
-        271     LoadConst       6 (1)
-        272     LoadConst       7 (2)
-        273     LoadConst       8 (3)
-        274     CallIntrin
-        275     StoreLocal      72 (symbol:mapSrc)
+131     268     LoadLocal       128 (symbol:d)
+        269     LoadAttr        17 (len)
+        270     StdCout
+        271     LoadConst       25 ('\n')
+        272     StdCout
 
-126     276     LoadLocal       72 (symbol:mapSrc)
-        277     LoadConst       44 ('map')
-        278     LoadLocal       55 (symbol:Double)
-        279     CallMethod      method=0 argc=1
-        280     StoreLocal      74 (symbol:mapped)
+132     273     LoadConst       12 ('a')
+        274     LoadLocalCallMethodImmlocal=128 argc=1 const=46 (get)
+        275     StdCout
+        276     LoadConst       25 ('\n')
+        277     StdCout
 
-127     281     LoadLocal       74 (symbol:mapped)
+135     278     LoadConst       9 (10)
+        279     LoadLocalCallMethodImmlocal=127 argc=1 const=47 (contains)
+        280     StdCout
+        281     LoadConst       25 ('\n')
         282     StdCout
-        283     LoadConst       25 ('\n')
+
+136     283     LoadLocalCallMethodImmlocal=127 argc=0 const=48 (toList)
         284     StdCout
+        285     LoadConst       25 ('\n')
+        286     StdCout
 
-130     285     LoadLocal       33 (symbol:d)
-        286     LoadConst       45 ('keys')
-        287     CallMethod      method=0 argc=0
-        288     StdCout
-        289     LoadConst       25 ('\n')
-        290     StdCout
-
-131     291     LoadLocal       33 (symbol:d)
-        292     LoadAttr        16 (len)
+139     287     LoadIntrin      16 (type)
+        288     LoadLocal       122 (symbol:i)
+        289     CallIntrin
+        290     LoadAttr        164 (name)
+        291     StdCout
+        292     LoadConst       25 ('\n')
         293     StdCout
-        294     LoadConst       25 ('\n')
-        295     StdCout
 
-132     296     LoadLocal       33 (symbol:d)
-        297     LoadConst       46 ('get')
-        298     LoadConst       12 ('a')
-        299     CallMethod      method=0 argc=1
+140     294     LoadIntrin      16 (type)
+        295     LoadLocal       124 (symbol:s)
+        296     CallIntrin
+        297     LoadAttr        164 (name)
+        298     StdCout
+        299     LoadConst       25 ('\n')
         300     StdCout
-        301     LoadConst       25 ('\n')
-        302     StdCout
 
-135     303     LoadLocal       32 (symbol:st)
-        304     LoadConst       47 ('contains')
-        305     LoadConst       9 (10)
-        306     CallMethod      method=0 argc=1
+141     301     LoadIntrin      16 (type)
+        302     LoadLocal       126 (symbol:arr)
+        303     CallIntrin
+        304     LoadAttr        164 (name)
+        305     StdCout
+        306     LoadConst       25 ('\n')
         307     StdCout
-        308     LoadConst       25 ('\n')
-        309     StdCout
 
-136     310     LoadLocal       32 (symbol:st)
-        311     LoadConst       48 ('toList')
-        312     CallMethod      method=0 argc=0
+142     308     LoadIntrin      17 (len)
+        309     LoadLocal       126 (symbol:arr)
+        310     CallIntrin
+        311     StdCout
+        312     LoadConst       25 ('\n')
         313     StdCout
-        314     LoadConst       25 ('\n')
-        315     StdCout
 
-139     316     LoadIntrin      15 (type)
-        317     LoadLocal       27 (symbol:i)
-        318     CallIntrin
-        319     LoadAttr        79 (name)
-        320     StdCout
-        321     LoadConst       25 ('\n')
-        322     StdCout
+143     314     LoadIntrin      19 (chr)
+        315     LoadConst       49 (65)
+        316     CallIntrin
+        317     StdCout
+        318     LoadConst       25 ('\n')
+        319     StdCout
 
-140     323     LoadIntrin      15 (type)
-        324     LoadLocal       29 (symbol:s)
-        325     CallIntrin
-        326     LoadAttr        79 (name)
-        327     StdCout
-        328     LoadConst       25 ('\n')
-        329     StdCout
+144     320     LoadIntrin      20 (ord)
+        321     LoadConst       50 ('A')
+        322     CallIntrin
+        323     StdCout
+        324     LoadConst       25 ('\n')
+        325     StdCout
 
-141     330     LoadIntrin      15 (type)
-        331     LoadLocal       31 (symbol:arr)
-        332     CallIntrin
-        333     LoadAttr        79 (name)
-        334     StdCout
-        335     LoadConst       25 ('\n')
-        336     StdCout
+145     326     LoadIntrin      21 (abs)
+        327     LoadConst       19 (5)
+        328     UnaryMinus
+        329     CallIntrin
+        330     StdCout
+        331     LoadConst       25 ('\n')
+        332     StdCout
 
-142     337     LoadIntrin      16 (len)
-        338     LoadLocal       31 (symbol:arr)
-        339     CallIntrin
-        340     StdCout
-        341     LoadConst       25 ('\n')
-        342     StdCout
+146     333     LoadIntrin      22 (min)
+        334     LoadConst       8 (3)
+        335     LoadConst       51 (7)
+        336     CallIntrin
+        337     StdCout
+        338     LoadConst       25 ('\n')
+        339     StdCout
 
-143     343     LoadIntrin      18 (chr)
-        344     LoadConst       49 (65)
-        345     CallIntrin
+147     340     LoadIntrin      23 (max)
+        341     LoadConst       8 (3)
+        342     LoadConst       51 (7)
+        343     CallIntrin
+        344     StdCout
+        345     LoadConst       25 ('\n')
         346     StdCout
-        347     LoadConst       25 ('\n')
-        348     StdCout
 
-144     349     LoadIntrin      19 (ord)
-        350     LoadConst       50 ('A')
-        351     CallIntrin
+148     347     LoadIntrin      0 (bool)
+        348     LoadConst       21 (0)
+        349     CallIntrin
+        350     StdCout
+        351     LoadConst       25 ('\n')
         352     StdCout
-        353     LoadConst       25 ('\n')
-        354     StdCout
 
-145     355     LoadIntrin      20 (abs)
-        356     LoadConst       19 (5)
-        357     UnaryMinus
-        358     CallIntrin
-        359     StdCout
-        360     LoadConst       25 ('\n')
-        361     StdCout
+149     353     LoadIntrin      1 (int)
+        354     LoadConst       2 (3.14)
+        355     CallIntrin
+        356     StdCout
+        357     LoadConst       25 ('\n')
+        358     StdCout
 
-146     362     LoadIntrin      21 (min)
-        363     LoadConst       8 (3)
-        364     LoadConst       51 (7)
-        365     CallIntrin
-        366     StdCout
-        367     LoadConst       25 ('\n')
+150     359     LoadIntrin      2 (float)
+        360     LoadConst       1 (42)
+        361     CallIntrin
+        362     StdCout
+        363     LoadConst       25 ('\n')
+        364     StdCout
+
+151     365     LoadIntrin      3 (str)
+        366     LoadConst       1 (42)
+        367     CallIntrin
         368     StdCout
+        369     LoadConst       25 ('\n')
+        370     StdCout
 
-147     369     LoadIntrin      22 (max)
-        370     LoadConst       8 (3)
-        371     LoadConst       51 (7)
-        372     CallIntrin
-        373     StdCout
-        374     LoadConst       25 ('\n')
-        375     StdCout
+155     371     LoadConst       52 (999)
+        372     StoreLocal      165 (symbol:blockVar)
 
-148     376     LoadIntrin      0 (bool)
-        377     LoadConst       21 (0)
-        378     CallIntrin
-        379     StdCout
-        380     LoadConst       25 ('\n')
-        381     StdCout
+156     373     LoadLocal       165 (symbol:blockVar)
+        374     StdCout
+        375     LoadConst       25 ('\n')
+        376     StdCout
 
-149     382     LoadIntrin      1 (int)
-        383     LoadConst       2 (3.14)
-        384     CallIntrin
-        385     StdCout
-        386     LoadConst       25 ('\n')
-        387     StdCout
+160     377     LoadIntrin      13 (eval)
+        378     LoadConst       53 ('1 + 2')
+        379     CallIntrin
+        380     StoreLocal      166 (symbol:evalResult)
 
-150     388     LoadIntrin      2 (float)
-        389     LoadConst       1 (42)
-        390     CallIntrin
+161     381     LoadLocal       166 (symbol:evalResult)
+        382     StdCout
+        383     LoadConst       25 ('\n')
+        384     StdCout
+
+164     385     DeclareVar      167 (z)
+
+165     386     LoadConst       54 (50)
+        387     StoreLocal      167 (symbol:z)
+
+166     388     LoadLocal       167 (symbol:z)
+        389     StdCout
+        390     LoadConst       25 ('\n')
         391     StdCout
-        392     LoadConst       25 ('\n')
-        393     StdCout
 
-151     394     LoadIntrin      3 (str)
-        395     LoadConst       1 (42)
-        396     CallIntrin
-        397     StdCout
-        398     LoadConst       25 ('\n')
+170     392     DefineFunc
+        393     StoreGlobal     168 (FibTail)
+
+174     394     LoadLocal       168 (symbol:FibTail)
+        395     LoadConst       19 (5)
+        396     LoadConst       21 (0)
+        397     LoadConst       6 (1)
+        398     DoCall
         399     StdCout
+        400     LoadConst       25 ('\n')
+        401     StdCout
 
-155     400     LoadConst       52 (999)
-        401     StoreLocal      80 (symbol:blockVar)
+177     402     LoadConst       9 (10)
+        403     StoreLocal      169 (symbol:x)
 
-156     402     LoadLocal       80 (symbol:blockVar)
-        403     StdCout
-        404     LoadConst       25 ('\n')
-        405     StdCout
+178     404     LoadConst       19 (5)
+        405     StoreLocal      170 (symbol:y)
 
-160     406     LoadIntrin      12 (eval)
-        407     LoadConst       53 ('1 + 2')
-        408     CallIntrin
-        409     StoreLocal      81 (symbol:evalResult)
+179     406     ArithAddLocal   a=169 b=170
 
-161     410     LoadLocal       81 (symbol:evalResult)
+180     407     ArithSubLocal   a=169 b=170
+
+181     408     LoadLocal       169 (symbol:x)
+        409     StdCout
+        410     LoadConst       25 ('\n')
         411     StdCout
-        412     LoadConst       25 ('\n')
-        413     StdCout
 
-164     414     DeclareVar      82 (z)
+184     412     LoadConst       55 (1.5)
+        413     StoreLocal      171 (symbol:floatCnt)
 
-165     415     LoadConst       54 (50)
-        416     StoreLocal      82 (symbol:z)
+185     414     IncLocal        local=171 (floatCnt) += const=56
 
-166     417     LoadLocal       82 (symbol:z)
-        418     StdCout
-        419     LoadConst       25 ('\n')
-        420     StdCout
+186     415     LoadConst       9 (10)
+        416     StoreLocal      172 (symbol:intCnt)
 
-170     421     DefineFunc
-        422     StoreGlobal     83 (FibTail)
+187     417     IncLocal        local=172 (intCnt) += const=8
 
-174     423     LoadLocal       83 (symbol:FibTail)
-        424     LoadConst       19 (5)
-        425     LoadConst       21 (0)
-        426     LoadConst       6 (1)
-        427     DoCall
-        428     StdCout
-        429     LoadConst       25 ('\n')
-        430     StdCout
+188     418     LoadLocal       171 (symbol:floatCnt)
+        419     StdCout
+        420     LoadConst       25 ('\n')
+        421     StdCout
 
-177     431     LoadConst       9 (10)
-        432     StoreLocal      84 (symbol:x)
+189     422     LoadLocal       172 (symbol:intCnt)
+        423     StdCout
+        424     LoadConst       25 ('\n')
+        425     StdCout
 
-178     433     LoadConst       19 (5)
-        434     StoreLocal      85 (symbol:y)
+192     426     LoadConst       9 (10)
+        427     StoreLocal      173 (symbol:a)
 
-179     435     ArithAddLocal   a=84 b=85
+193     428     LoadConst       10 (20)
+        429     StoreLocal      121 (symbol:b)
 
-180     436     ArithSubLocal   a=84 b=85
+194     430     CompareLocalLocalJumpFalseop=3 localA=173 localB=121 jump=433
+        431     LoadConst       57 ('a < b\n')
+        432     StdCout
 
-181     437     LoadLocal       84 (symbol:x)
-        438     StdCout
-        439     LoadConst       25 ('\n')
-        440     StdCout
+197     433     LoadConst       58 (6)
+        434     StoreLocal      174 (symbol:m1)
 
-184     441     LoadConst       55 (1.5)
-        442     StoreLocal      86 (symbol:floatCnt)
+198     435     LoadConst       8 (3)
+        436     StoreLocal      175 (symbol:m2)
 
-185     443     IncLocal        local=86 (floatCnt) += const=56
+199     437     ArithMulLocal   a=174 b=175
 
-186     444     LoadConst       9 (10)
-        445     StoreLocal      87 (symbol:intCnt)
+200     438     LoadConst       59 (12)
+        439     StoreLocal      176 (symbol:d1)
 
-187     446     IncLocal        local=87 (intCnt) += const=8
+201     440     LoadConst       60 (4)
+        441     StoreLocal      177 (symbol:d2)
 
-188     447     LoadLocal       86 (symbol:floatCnt)
+202     442     ArithDivLocal   a=176 b=177
+
+203     443     LoadLocal       174 (symbol:m1)
+        444     StdCout
+        445     LoadConst       25 ('\n')
+        446     StdCout
+
+204     447     LoadLocal       176 (symbol:d1)
         448     StdCout
         449     LoadConst       25 ('\n')
         450     StdCout
 
-189     451     LoadLocal       87 (symbol:intCnt)
-        452     StdCout
-        453     LoadConst       25 ('\n')
-        454     StdCout
+207     451     LoadConst       61 (10)
+        452     StoreLocal      178 (symbol:fVal)
 
-192     455     LoadConst       9 (10)
-        456     StoreLocal      88 (symbol:a)
+208     453     LoadLocal       178 (symbol:fVal)
+        454     BinarySubConst  62 (4612811918334230528)
+        455     StoreLocal      178 (symbol:fVal)
 
-193     457     LoadConst       10 (20)
-        458     StoreLocal      26 (symbol:b)
+209     456     LoadLocal       178 (symbol:fVal)
+        457     StdCout
+        458     LoadConst       25 ('\n')
+        459     StdCout
 
-194     459     LoadLocal       88 (symbol:a)
-        460     LoadLocal       26 (symbol:b)
-        461     CompareJumpFalseop=50331649 jump=208
-        462     LoadConst       57 ('a < b\n')
-        463     StdCout
+212     460     LoadConst       63 (5)
+        461     StoreLocal      179 (symbol:fMul)
 
-197     464     LoadConst       58 (6)
-        465     StoreLocal      89 (symbol:m1)
+213     462     LoadLocal       179 (symbol:fMul)
+        463     BinaryMulConst  55 (4609434218613702656)
+        464     StoreLocal      179 (symbol:fMul)
 
-198     466     LoadConst       8 (3)
-        467     StoreLocal      90 (symbol:m2)
+214     465     LoadLocal       179 (symbol:fMul)
+        466     StdCout
+        467     LoadConst       25 ('\n')
+        468     StdCout
 
-199     468     ArithMulLocal   a=89 b=90
+217     469     LoadConst       64 (20)
+        470     StoreLocal      180 (symbol:fDiv)
 
-200     469     LoadConst       59 (12)
-        470     StoreLocal      91 (symbol:d1)
+218     471     LoadLocal       180 (symbol:fDiv)
+        472     BinaryDivConst  62 (4612811918334230528)
+        473     StoreLocal      180 (symbol:fDiv)
 
-201     471     LoadConst       60 (4)
-        472     StoreLocal      92 (symbol:d2)
-
-202     473     ArithDivLocal   a=91 b=92
-
-203     474     LoadLocal       89 (symbol:m1)
+219     474     LoadLocal       180 (symbol:fDiv)
         475     StdCout
         476     LoadConst       25 ('\n')
         477     StdCout
 
-204     478     LoadLocal       91 (symbol:d1)
-        479     StdCout
-        480     LoadConst       25 ('\n')
-        481     StdCout
+223     478     LoadConst       0 (true)
+        479     StoreLocal      181 (symbol:flag)
 
-207     482     LoadConst       61 (10)
-        483     StoreLocal      93 (symbol:fVal)
+224     480     LoadLocal       181 (symbol:flag)
+        481     JumpFalse       484
+        482     LoadConst       65 ('flag is true\n')
+        483     StdCout
 
-208     484     LoadLocal       93 (symbol:fVal)
-        485     BinarySubConst  62 (0)
-        486     StoreLocal      93 (symbol:fVal)
+231     484     LoadConst       66 ('inside block')
+        485     StoreLocal      182 (symbol:inner)
 
-209     487     LoadLocal       93 (symbol:fVal)
-        488     StdCout
-        489     LoadConst       25 ('\n')
-        490     StdCout
+232     486     LoadLocal       182 (symbol:inner)
+        487     StdCout
+        488     LoadConst       25 ('\n')
+        489     StdCout
 
-212     491     LoadConst       63 (5)
-        492     StoreLocal      94 (symbol:fMul)
+236     490     DefineFunc
+        491     StoreGlobal     183 (SubOne)
 
-213     493     LoadLocal       94 (symbol:fMul)
-        494     BinaryMulConst  55 (0)
-        495     StoreLocal      94 (symbol:fMul)
-
-214     496     LoadLocal       94 (symbol:fMul)
-        497     StdCout
-        498     LoadConst       25 ('\n')
-        499     StdCout
-
-217     500     LoadConst       64 (20)
-        501     StoreLocal      95 (symbol:fDiv)
-
-218     502     LoadLocal       95 (symbol:fDiv)
-        503     BinaryDivConst  62 (0)
-        504     StoreLocal      95 (symbol:fDiv)
-
-219     505     LoadLocal       95 (symbol:fDiv)
-        506     StdCout
-        507     LoadConst       25 ('\n')
-        508     StdCout
-
-223     509     LoadConst       0 (true)
-        510     StoreLocal      96 (symbol:flag)
-
-224     511     LoadLocal       96 (symbol:flag)
-        512     JumpFalse       515
-        513     LoadConst       65 ('flag is true\n')
-        514     StdCout
-
-231     515     LoadConst       66 ('inside block')
-        516     StoreLocal      97 (symbol:inner)
-
-232     517     LoadLocal       97 (symbol:inner)
-        518     StdCout
-        519     LoadConst       25 ('\n')
-        520     StdCout
-
-236     521     DefineFunc
-        522     StoreGlobal     98 (SubOne)
-
-237     523     LoadLocal       98 (symbol:SubOne)
-        524     LoadLocal       27 (symbol:i)
-        525     BinarySubConst  9 (10)
-        526     DoCall
-        527     StdCout
+237     492     LoadLocal       183 (symbol:SubOne)
+        493     LoadLocal       122 (symbol:i)
+        494     BinarySubConst  9 (10)
+        495     DoCall
+        496     StdCout
 symbols:
 0       bool
 1       int
 2       float
 3       str
 4       fstr
-5       list
-6       set
-7       dict
-8       tensor
-9       void
-10      print
-11      assert
-12      eval
-13      exec
-14      readLine
-15      type
-16      len
-17      range
-18      chr
-19      ord
-20      abs
-21      min
-22      max
-23      exit
-24      input
-25      feedInput
-26      b
-27      i
-28      f
-29      s
-30      fs
-31      arr
-32      st
-33      d
-34      v
-35      n
-36      nums
-37      wild
-38      add
-39      sub
-40      mul
-41      div
-42      mod
-43      neg
-44      not_
-45      cmp_eq
-46      cmp_ne
-47      cmp_gt
-48      cmp_lt
-49      cmp_ge
-50      cmp_le
-51      cnt
-52      w
-53      elem
-54      __for_idx_elem
-55      Double
-56      Add
-57      r1
-58      r3
-59      Greet
-60      val
-61      sl
-62      ssl
-63      rsl
-64      rev
-65      upper
-66      trim
-67      find
-68      replace
-69      arr2
-70      sort
-71      join
-72      mapSrc
-73      map
-74      mapped
-75      keys
-76      get
-77      contains
-78      toList
-79      name
-80      blockVar
-81      evalResult
-82      z
-83      FibTail
-84      x
-85      y
-86      floatCnt
-87      intCnt
-88      a
-89      m1
-90      m2
-91      d1
-92      d2
-93      fVal
-94      fMul
-95      fDiv
-96      flag
-97      inner
-98      SubOne
+5       bytes
+6       list
+7       set
+8       dict
+9       tensor
+10      void
+11      print
+12      assert
+13      eval
+14      exec
+15      readLine
+16      type
+17      len
+18      range
+19      chr
+20      ord
+21      abs
+22      min
+23      max
+24      exit
+25      registerExitHandler
+26      input
+27      feedInput
+28      setRawMode
+29      readRaw
+30      waitGroup
+31      waitAll
+32      waitAny
+33      channel
+34      channelSelect
+35      panic
+36      recover
+37      mutex
+38      atomic
+39      coScope
+40      coroutines
+41      println
+42      eprint
+43      repr
+44      isinstance
+45      hasattr
+46      getattr
+47      setattr
+48      delattr
+49      hash
+50      id
+51      hex
+52      oct
+53      bin
+54      sorted
+55      reversed
+56      enumerate
+57      zip
+58      map
+59      filter
+60      sum
+61      iter
+62      next
+63      callable
+64      dir
+65      vars
+66      open
+67      format
+68      any
+69      all
+70      weakref
+71      WeakKeyDict
+72      WeakValueDict
+73      WeakDict
+74      WeakSet
+75      Exception
+76      ArithmeticError
+77      AssertionError
+78      AttributeError
+79      BrokenPipeError
+80      CancelledError
+81      ChannelClosedError
+82      ConnectionError
+83      ConnectionRefusedError
+84      ConnectionResetError
+85      DnsError
+86      DomainError
+87      EOFError
+88      Error
+89      FileExistsError
+90      FileInUseError
+91      FileNotFoundError
+92      FloatingPointError
+93      ImportError
+94      IndexError
+95      IsADirectoryError
+96      JSONDecodeError
+97      KeyError
+98      KeyboardInterrupt
+99      LookupError
+100     MemoryError
+101     NameError
+102     NotADirectoryError
+103     NotImplementedError
+104     OSError
+105     OverflowError
+106     ParseError
+107     PermissionError
+108     ProcessError
+109     RecursionError
+110     RegexError
+111     RuntimeError
+112     StopIteration
+113     SyntaxError
+114     SystemExit
+115     TimeoutError
+116     TypeError
+117     UnicodeError
+118     ValueError
+119     VerifyError
+120     ZeroDivisionError
+121     b
+122     i
+123     f
+124     s
+125     fs
+126     arr
+127     st
+128     d
+129     v
+130     n
+131     nums
+132     wild
+133     add
+134     sub
+135     mul
+136     div
+137     mod
+138     neg
+139     not_
+140     cmp_eq
+141     cmp_ne
+142     cmp_gt
+143     cmp_lt
+144     cmp_ge
+145     cmp_le
+146     cnt
+147     w
+148     elem
+149     __for_iter_2_elem
+150     __for_idx_2_elem
+151     Double
+152     Add
+153     r1
+154     r3
+155     Greet
+156     val
+157     sl
+158     ssl
+159     rsl
+160     rev
+161     arr2
+162     mapSrc
+163     mapped
+164     name
+165     blockVar
+166     evalResult
+167     z
+168     FibTail
+169     x
+170     y
+171     floatCnt
+172     intCnt
+173     a
+174     m1
+175     m2
+176     d1
+177     d2
+178     fVal
+179     fMul
+180     fDiv
+181     flag
+182     inner
+183     SubOne
 constants:
 0       bool    true
 1       int     42
@@ -2666,7 +1253,7 @@ constants:
 65      str     'flag is true\n'
 66      str     'inside block'
 ----------
-code: <function 'Double'>
+code: <function 'Double'> source: <checkout>/lang/sample/insts/allin_base.al
 arguments:
 0       x 0
 instructions:
@@ -2678,7 +1265,7 @@ symbols:
 constants:
 0       int     2
 ----------
-code: <function 'Add'>
+code: <function 'Add'> source: <checkout>/lang/sample/insts/allin_base.al
 arguments:
 0       a 0
 1       b 1
@@ -2691,7 +1278,7 @@ symbols:
 1       b
 constants:
 ----------
-code: <function 'Greet'>
+code: <function 'Greet'> source: <checkout>/lang/sample/insts/allin_base.al
 arguments:
 0       name 0
 1       prefix   1 Hello
@@ -2713,7 +1300,7 @@ constants:
 0       str     ' '
 1       str     '\n'
 ----------
-code: <function 'FibTail'>
+code: <function 'FibTail'> source: <checkout>/lang/sample/insts/allin_base.al
 arguments:
 0       n 0
 1       a 1
@@ -2737,7 +1324,7 @@ constants:
 0       int     0
 1       int     1
 ----------
-code: <function 'SubOne'>
+code: <function 'SubOne'> source: <checkout>/lang/sample/insts/allin_base.al
 arguments:
 0       x 0
 instructions:
@@ -2748,99 +1335,1911 @@ symbols:
 0       x
 constants:
 0       int     1
-positive
-0
-2
-0123442
-Hello World
-Hi A-Lang
-StdCout output
-HELLO WORLD
-hello world
-3
-hello A-Lang
-1,1,3,4,5
-5
-[2, 4, 6]
-[c, b, a]
-3
-1
-true
-[30, 20, 10]
-int
-str
-list
-3
-A
-65
-5
-3
-7
-false
-3
-42
-42
-999
-3
-50
-5
-10
-2
-13
-a < b
-18
-3
-7.5
-7.5
-8
-flag is true
-inside block
-31I am Dog
-I am Cat
-I am Buddy, a Golden
-Derived.Method1
-Base2.Method2
-Derived.Method1
-Base2.Method2
-Child.Hello
-Parent.Hello
-20
-hello
-42
-(3,4)
-8
-13
-105
-115
-11
-12
-12.566370614359172
-42
-error message
-Caught int: 42
-Caught bool: false
-Caught string: string error
-Caught int: 99
-Caught with bare catch
-In try
-Finally always runs
-Caught: error
-Cleanup done
-Caught div error: error: should not div 0
-Inner catch: inner
-Outer catch: outer
-First catch: original
-Re-thrown: original
-Wrapped: from Risky
-false
-Hello from coroutine
-42
-true
-Computing 10 + 20
-30
-3.1415926535897931
-2.7182818284590451
-0.8414709848078965
-2
-<home>
-1781252372070888501
+--------------------
+----- bytecode [allin_class] -----
+total codes: 27
+----------
+code: <module '<checkout>/lang/sample/insts/allin_class.al'> source: <checkout>/lang/sample/insts/allin_class.al
+instructions:
+7       0       DefineClass     1 (Animal)
+        1       StoreGlobal     121 (Animal)
+
+18      2       LoadGlobal      121 (Animal)
+        3       LoadConst       0 ('unnamed')
+        4       NewObject       1 (Animal)
+        5       StoreLocal      122 (symbol:a)
+
+19      6       LoadConst       2 ('Dog')
+        7       LoadLocalCallMethodImmlocal=122 argc=1 const=1 (SetName)
+        8       PopTop
+
+20      9       LoadLocalCallMethodImmlocal=122 argc=0 const=3 (Speak)
+        10      PopTop
+
+21      11      LoadGlobal      121 (Animal)
+        12      LoadConst       4 ('unnamed')
+        13      NewObject       1 (Animal)
+        14      StoreLocal      123 (symbol:a2)
+
+22      15      LoadConst       6 ('Cat')
+        16      LoadLocalCallMethodImmlocal=123 argc=1 const=5 (SetName)
+        17      CallMethodImm   argc=0 const=7 (Speak)
+        18      PopTop
+
+25      19      DefineClass     4 (Dog)
+        20      StoreGlobal     124 (Dog)
+
+36      21      LoadGlobal      124 (Dog)
+        22      LoadConst       8 ('unnamed')
+        23      LoadConst       9 ('unknown')
+        24      NewObject       2 (Animal::SetName)
+        25      StoreLocal      125 (symbol:d)
+
+37      26      LoadConst       11 ('Buddy')
+        27      LoadLocalCallMethodImmlocal=125 argc=1 const=10 (SetName)
+        28      LoadConst       13 ('Golden')
+        29      CallMethodImm   argc=1 const=12 (SetBreed)
+        30      CallMethodImm   argc=0 const=14 (Speak)
+        31      PopTop
+
+40      32      DefineClass     7 (Base1)
+        33      StoreGlobal     126 (Base1)
+
+45      34      DefineClass     9 (Base2)
+        35      StoreGlobal     127 (Base2)
+
+50      36      DefineClass     11 (Derived)
+        37      StoreGlobal     128 (Derived)
+
+60      38      LoadGlobal      128 (Derived)
+        39      NewObject       0 (<checkout>/lang/sample/insts/allin_class.al)
+        40      StoreLocal      129 (symbol:obj)
+
+61      41      LoadLocalCallMethodImmlocal=129 argc=0 const=15 (Method1)
+        42      PopTop
+
+62      43      LoadLocalCallMethodImmlocal=129 argc=0 const=16 (Method2)
+        44      PopTop
+
+63      45      LoadLocalCallMethodImmlocal=129 argc=0 const=17 (AllMethods)
+        46      PopTop
+
+66      47      DefineClass     14 (Parent)
+        48      StoreGlobal     130 (Parent)
+
+71      49      DefineClass     16 (Child)
+        50      StoreGlobal     131 (Child)
+
+80      51      LoadGlobal      131 (Child)
+        52      NewObject       0 (<checkout>/lang/sample/insts/allin_class.al)
+        53      StoreLocal      132 (symbol:c)
+
+81      54      LoadLocalCallMethodImmlocal=132 argc=0 const=18 (Hello)
+        55      PopTop
+
+82      56      LoadLocalCallMethodImmlocal=132 argc=0 const=19 (CallParent)
+        57      PopTop
+
+85      58      DefineClass     19 (Outer)
+        59      StoreGlobal     133 (Outer)
+
+98      60      LoadGlobal      133 (Outer)
+        61      LoadConst       20 (10)
+        62      LoadConst       -1 (out of bounds)
+        63      NewObject       2 (Animal::SetName)
+        64      StoreLocal      134 (symbol:o)
+
+99      65      LoadLocalCallMethodImmlocal=134 argc=0 const=21 (MakeInner)
+        66      StoreLocal      135 (symbol:inner)
+
+100     67      LoadLocalCallMethodImmlocal=135 argc=0 const=22 (GetValue)
+        68      StdCout
+
+101     69      LoadConst       23 ('\n')
+        70      StdCout
+
+104     71      DefineClass     23 (DynObj)
+        72      StoreGlobal     136 (DynObj)
+
+105     73      LoadGlobal      136 (DynObj)
+        74      NewObject       0 (<checkout>/lang/sample/insts/allin_class.al)
+        75      StoreLocal      137 (symbol:dynObj)
+
+106     76      LoadConst       24 ('hello')
+        77      LoadLocal       137 (symbol:dynObj)
+        78      StoreAttr       138 (attr1)
+
+107     79      LoadConst       25 (42)
+        80      LoadLocal       137 (symbol:dynObj)
+        81      StoreAttr       139 (attr2)
+
+108     82      LoadLocal       137 (symbol:dynObj)
+        83      LoadAttr        138 (attr1)
+        84      StdCout
+
+109     85      LoadConst       23 ('\n')
+        86      StdCout
+
+110     87      LoadLocal       137 (symbol:dynObj)
+        88      LoadAttr        139 (attr2)
+        89      StdCout
+
+111     90      LoadConst       23 ('\n')
+        91      StdCout
+
+114     92      DefineClass     24 (Point)
+        93      StoreGlobal     140 (Point)
+
+127     94      LoadGlobal      140 (Point)
+        95      LoadConst       26 (0)
+        96      LoadConst       27 (0)
+        97      NewObject       2 (Animal::SetName)
+        98      LoadConst       29 (3)
+        99      LoadConst       30 (4)
+        100     CallMethodImm   argc=2 const=28 (Init)
+        101     StoreLocal      141 (symbol:p)
+
+128     102     LoadLocalCallMethodImmlocal=141 argc=0 const=31 (ToString)
+        103     StdCout
+
+129     104     LoadConst       23 ('\n')
+        105     StdCout
+symbols:
+0       bool
+1       int
+2       float
+3       str
+4       fstr
+5       bytes
+6       list
+7       set
+8       dict
+9       tensor
+10      void
+11      print
+12      assert
+13      eval
+14      exec
+15      readLine
+16      type
+17      len
+18      range
+19      chr
+20      ord
+21      abs
+22      min
+23      max
+24      exit
+25      registerExitHandler
+26      input
+27      feedInput
+28      setRawMode
+29      readRaw
+30      waitGroup
+31      waitAll
+32      waitAny
+33      channel
+34      channelSelect
+35      panic
+36      recover
+37      mutex
+38      atomic
+39      coScope
+40      coroutines
+41      println
+42      eprint
+43      repr
+44      isinstance
+45      hasattr
+46      getattr
+47      setattr
+48      delattr
+49      hash
+50      id
+51      hex
+52      oct
+53      bin
+54      sorted
+55      reversed
+56      enumerate
+57      zip
+58      map
+59      filter
+60      sum
+61      iter
+62      next
+63      callable
+64      dir
+65      vars
+66      open
+67      format
+68      any
+69      all
+70      weakref
+71      WeakKeyDict
+72      WeakValueDict
+73      WeakDict
+74      WeakSet
+75      Exception
+76      ArithmeticError
+77      AssertionError
+78      AttributeError
+79      BrokenPipeError
+80      CancelledError
+81      ChannelClosedError
+82      ConnectionError
+83      ConnectionRefusedError
+84      ConnectionResetError
+85      DnsError
+86      DomainError
+87      EOFError
+88      Error
+89      FileExistsError
+90      FileInUseError
+91      FileNotFoundError
+92      FloatingPointError
+93      ImportError
+94      IndexError
+95      IsADirectoryError
+96      JSONDecodeError
+97      KeyError
+98      KeyboardInterrupt
+99      LookupError
+100     MemoryError
+101     NameError
+102     NotADirectoryError
+103     NotImplementedError
+104     OSError
+105     OverflowError
+106     ParseError
+107     PermissionError
+108     ProcessError
+109     RecursionError
+110     RegexError
+111     RuntimeError
+112     StopIteration
+113     SyntaxError
+114     SystemExit
+115     TimeoutError
+116     TypeError
+117     UnicodeError
+118     ValueError
+119     VerifyError
+120     ZeroDivisionError
+121     Animal
+122     a
+123     a2
+124     Dog
+125     d
+126     Base1
+127     Base2
+128     Derived
+129     obj
+130     Parent
+131     Child
+132     c
+133     Outer
+134     o
+135     inner
+136     DynObj
+137     dynObj
+138     attr1
+139     attr2
+140     Point
+141     p
+constants:
+0       str     'unnamed'
+1       str     'SetName'
+2       str     'Dog'
+3       str     'Speak'
+4       str     'unnamed'
+5       str     'SetName'
+6       str     'Cat'
+7       str     'Speak'
+8       str     'unnamed'
+9       str     'unknown'
+10      str     'SetName'
+11      str     'Buddy'
+12      str     'SetBreed'
+13      str     'Golden'
+14      str     'Speak'
+15      str     'Method1'
+16      str     'Method2'
+17      str     'AllMethods'
+18      str     'Hello'
+19      str     'CallParent'
+20      int     10
+21      str     'MakeInner'
+22      str     'GetValue'
+23      str     '\n'
+24      str     'hello'
+25      int     42
+26      int     0
+27      int     0
+28      str     'Init'
+29      int     3
+30      int     4
+31      str     'ToString'
+----------
+code: <class 'Animal'> source: <checkout>/lang/sample/insts/allin_class.al
+arguments:
+0       name -
+instructions:
+9       0       DefineFunc
+        1       StoreLocal      1 (symbol:SetName)
+
+13      2       DefineFunc
+        3       StoreLocal      2 (symbol:Speak)
+symbols:
+0       name
+1       SetName
+2       Speak
+constants:
+0       str     'unnamed'
+1       <invalid>(invalid type)
+2       <invalid>(invalid type)
+----------
+code: <function 'Animal::SetName'> source: <checkout>/lang/sample/insts/allin_class.al
+arguments:
+0       this 0
+1       n 1
+instructions:
+10      0       LoadLocal       1 (symbol:n)
+        1       LoadLocalStoreAttrImmlocal=0 flat=0
+
+11      2       LoadLocalReturn 0 (this)
+symbols:
+0       this
+1       n
+2       name
+constants:
+----------
+code: <function 'Animal::Speak'> source: <checkout>/lang/sample/insts/allin_class.al
+arguments:
+0       this 0
+instructions:
+14      0       LoadConst       0 ('I am ')
+        1       LoadIntrin      4 (fstr)
+        2       LoadLocalAttrImmlocal=0 flat=0
+        3       CallIntrin
+        4       BinaryAdd
+        5       BinaryAddConst  1 (46116963912)
+        6       StdCout
+
+13      7       ReturnVal
+symbols:
+0       this
+1       name
+constants:
+0       str     'I am '
+1       str     '\n'
+----------
+code: <class 'Dog'> source: <checkout>/lang/sample/insts/allin_class.al
+arguments:
+0       name -
+1       breed -
+instructions:
+27      0       DefineFunc
+        1       StoreLocal      2 (symbol:SetBreed)
+
+31      2       DefineFunc
+        3       StoreLocal      3 (symbol:Speak)
+
+0       4       DefineFunc
+        5       StoreLocal      4 (symbol:SetName)
+symbols:
+0       name
+1       breed
+2       SetBreed
+3       Speak
+4       SetName
+constants:
+0       str     'unnamed'
+1       str     'unknown'
+2       <invalid>(invalid type)
+3       <invalid>(invalid type)
+4       <invalid>(invalid type)
+----------
+code: <function 'Dog::SetBreed'> source: <checkout>/lang/sample/insts/allin_class.al
+arguments:
+0       this 0
+1       b 1
+instructions:
+28      0       LoadLocal       1 (symbol:b)
+        1       LoadLocalStoreAttrImmlocal=0 flat=1
+
+29      2       LoadLocalReturn 0 (this)
+symbols:
+0       this
+1       b
+2       breed
+constants:
+----------
+code: <function 'Dog::Speak'> source: <checkout>/lang/sample/insts/allin_class.al
+arguments:
+0       this 0
+instructions:
+32      0       LoadConst       0 ('I am ')
+        1       LoadIntrin      4 (fstr)
+        2       LoadLocalAttrImmlocal=0 flat=0
+        3       CallIntrin
+        4       BinaryAdd
+        5       BinaryAddConst  1 (46116965472)
+        6       LoadIntrin      4 (fstr)
+        7       LoadLocalAttrImmlocal=0 flat=1
+        8       CallIntrin
+        9       BinaryAdd
+        10      BinaryAddConst  2 (46116965496)
+        11      StdCout
+
+31      12      ReturnVal
+symbols:
+0       this
+1       name
+2       breed
+constants:
+0       str     'I am '
+1       str     ', a '
+2       str     '\n'
+----------
+code: <class 'Base1'> source: <checkout>/lang/sample/insts/allin_class.al
+instructions:
+41      0       DefineFunc
+        1       StoreLocal      0 (symbol:Method1)
+symbols:
+0       Method1
+constants:
+0       <invalid>(invalid type)
+----------
+code: <function 'Base1::Method1'> source: <checkout>/lang/sample/insts/allin_class.al
+arguments:
+0       this 0
+instructions:
+42      0       LoadConst       0 ('Base1.Method1\n')
+        1       StdCout
+
+41      2       ReturnVal
+symbols:
+0       this
+constants:
+0       str     'Base1.Method1\n'
+----------
+code: <class 'Base2'> source: <checkout>/lang/sample/insts/allin_class.al
+instructions:
+46      0       DefineFunc
+        1       StoreLocal      0 (symbol:Method2)
+symbols:
+0       Method2
+constants:
+0       <invalid>(invalid type)
+----------
+code: <function 'Base2::Method2'> source: <checkout>/lang/sample/insts/allin_class.al
+arguments:
+0       this 0
+instructions:
+47      0       LoadConst       0 ('Base2.Method2\n')
+        1       StdCout
+
+46      2       ReturnVal
+symbols:
+0       this
+constants:
+0       str     'Base2.Method2\n'
+----------
+code: <class 'Derived'> source: <checkout>/lang/sample/insts/allin_class.al
+instructions:
+51      0       DefineFunc
+        1       StoreLocal      0 (symbol:Method1)
+
+54      2       DefineFunc
+        3       StoreLocal      1 (symbol:AllMethods)
+
+0       4       DefineFunc
+        5       StoreLocal      2 (symbol:Method2)
+symbols:
+0       Method1
+1       AllMethods
+2       Method2
+constants:
+0       <invalid>(invalid type)
+1       <invalid>(invalid type)
+2       <invalid>(invalid type)
+----------
+code: <function 'Derived::Method1'> source: <checkout>/lang/sample/insts/allin_class.al
+arguments:
+0       this 0
+instructions:
+52      0       LoadConst       0 ('Derived.Method1\n')
+        1       StdCout
+
+51      2       ReturnVal
+symbols:
+0       this
+constants:
+0       str     'Derived.Method1\n'
+----------
+code: <function 'Derived::AllMethods'> source: <checkout>/lang/sample/insts/allin_class.al
+arguments:
+0       this 0
+instructions:
+55      0       LoadLocalCallMethodImmlocal=0 argc=0 const=0 (Method1)
+        1       PopTop
+
+56      2       LoadLocalCallMethodImmlocal=0 argc=0 const=1 (Method2)
+        3       PopTop
+
+54      4       ReturnVal
+symbols:
+0       this
+constants:
+0       str     'Method1'
+1       str     'Method2'
+----------
+code: <class 'Parent'> source: <checkout>/lang/sample/insts/allin_class.al
+instructions:
+67      0       DefineFunc
+        1       StoreLocal      0 (symbol:Hello)
+symbols:
+0       Hello
+constants:
+0       <invalid>(invalid type)
+----------
+code: <function 'Parent::Hello'> source: <checkout>/lang/sample/insts/allin_class.al
+arguments:
+0       this 0
+instructions:
+68      0       LoadConst       0 ('Parent.Hello\n')
+        1       StdCout
+
+67      2       ReturnVal
+symbols:
+0       this
+constants:
+0       str     'Parent.Hello\n'
+----------
+code: <class 'Child'> source: <checkout>/lang/sample/insts/allin_class.al
+instructions:
+72      0       DefineFunc
+        1       StoreLocal      0 (symbol:Hello)
+
+75      2       DefineFunc
+        3       StoreLocal      1 (symbol:CallParent)
+symbols:
+0       Hello
+1       CallParent
+constants:
+0       <invalid>(invalid type)
+1       <invalid>(invalid type)
+----------
+code: <function 'Child::Hello'> source: <checkout>/lang/sample/insts/allin_class.al
+arguments:
+0       this 0
+instructions:
+73      0       LoadConst       0 ('Child.Hello\n')
+        1       StdCout
+
+72      2       ReturnVal
+symbols:
+0       this
+constants:
+0       str     'Child.Hello\n'
+----------
+code: <function 'Child::CallParent'> source: <checkout>/lang/sample/insts/allin_class.al
+arguments:
+0       this 0
+instructions:
+76      0       LoadLocal       0 (symbol:this)
+        1       LoadConst       0 ('Parent')
+        2       LoadConst       1 ('Hello')
+        3       CallMethodExplicitclass=0 method=0 argc=0
+        4       PopTop
+
+75      5       ReturnVal
+symbols:
+0       this
+constants:
+0       str     'Parent'
+1       str     'Hello'
+----------
+code: <class 'Outer'> source: <checkout>/lang/sample/insts/allin_class.al
+arguments:
+0       x -
+instructions:
+87      0       DefineClass     20 (Inner)
+        1       StoreLocal      1 (symbol:Inner)
+
+93      2       DefineFunc
+        3       StoreLocal      2 (symbol:MakeInner)
+symbols:
+0       x
+1       Inner
+2       MakeInner
+constants:
+0       int     10
+1       <invalid>(invalid type)
+2       <invalid>(invalid type)
+----------
+code: <class 'Inner'> source: <checkout>/lang/sample/insts/allin_class.al
+arguments:
+0       y -
+instructions:
+89      0       DefineFunc
+        1       StoreLocal      1 (symbol:GetValue)
+symbols:
+0       y
+1       GetValue
+constants:
+0       int     20
+1       <invalid>(invalid type)
+----------
+code: <function 'Inner::GetValue'> source: <checkout>/lang/sample/insts/allin_class.al
+arguments:
+0       this 0
+instructions:
+90      0       LoadLocalAttrImmlocal=0 flat=0
+        1       ReturnVal
+symbols:
+0       this
+1       y
+constants:
+----------
+code: <function 'Outer::MakeInner'> source: <checkout>/lang/sample/insts/allin_class.al
+arguments:
+0       this 0
+instructions:
+94      0       LoadLocal       0 (Inner)
+        1       LoadAttr        1 (Inner)
+        2       LoadConst       0 (20)
+        3       NewObject       1 (Animal)
+        4       ReturnVal
+symbols:
+0       this
+1       Inner
+constants:
+0       int     20
+----------
+code: <class 'DynObj'> source: <checkout>/lang/sample/insts/allin_class.al
+instructions:
+symbols:
+constants:
+----------
+code: <class 'Point'> source: <checkout>/lang/sample/insts/allin_class.al
+arguments:
+0       x -
+1       y -
+instructions:
+117     0       DefineFunc
+        1       StoreLocal      2 (symbol:Init)
+
+122     2       DefineFunc
+        3       StoreLocal      3 (symbol:ToString)
+symbols:
+0       x
+1       y
+2       Init
+3       ToString
+constants:
+0       int     0
+1       int     0
+2       <invalid>(invalid type)
+3       <invalid>(invalid type)
+----------
+code: <function 'Point::Init'> source: <checkout>/lang/sample/insts/allin_class.al
+arguments:
+0       this 0
+1       px 1
+2       py 2
+instructions:
+118     0       LoadLocal       1 (symbol:px)
+        1       LoadLocalStoreAttrImmlocal=0 flat=0
+
+119     2       LoadLocal       2 (symbol:py)
+        3       LoadLocalStoreAttrImmlocal=0 flat=1
+
+120     4       LoadLocalReturn 0 (this)
+symbols:
+0       this
+1       px
+2       py
+3       x
+4       y
+constants:
+----------
+code: <function 'Point::ToString'> source: <checkout>/lang/sample/insts/allin_class.al
+arguments:
+0       this 0
+instructions:
+123     0       LoadConst       0 ('(')
+        1       LoadIntrin      4 (fstr)
+        2       LoadLocalAttrImmlocal=0 flat=0
+        3       CallIntrin
+        4       BinaryAdd
+        5       BinaryAddConst  1 (46116971616)
+        6       LoadIntrin      4 (fstr)
+        7       LoadLocalAttrImmlocal=0 flat=1
+        8       CallIntrin
+        9       BinaryAdd
+        10      BinaryAddConst  2 (46116971640)
+        11      ReturnVal
+symbols:
+0       this
+1       x
+2       y
+constants:
+0       str     '('
+1       str     ','
+2       str     ')'
+--------------------
+----- bytecode [allin_closure] -----
+total codes: 12
+----------
+code: <module '<checkout>/lang/sample/insts/allin_closure.al'> source: <checkout>/lang/sample/insts/allin_closure.al
+instructions:
+6       0       DefineFunc
+        1       StoreGlobal     121 (MakeAdder)
+
+13      2       LoadLocal       121 (symbol:MakeAdder)
+        3       LoadConst       0 (5)
+        4       DoCall
+        5       StoreLocal      122 (symbol:add5)
+
+14      6       LoadLocal       121 (symbol:MakeAdder)
+        7       LoadConst       1 (10)
+        8       DoCall
+        9       StoreLocal      123 (symbol:add10)
+
+15      10      LoadLocal       122 (symbol:add5)
+        11      LoadConst       2 (3)
+        12      DoCall
+        13      StdCout
+
+16      14      LoadConst       3 ('\n')
+        15      StdCout
+
+17      16      LoadLocal       123 (symbol:add10)
+        17      LoadConst       2 (3)
+        18      DoCall
+        19      StdCout
+
+18      20      LoadConst       3 ('\n')
+        21      StdCout
+
+21      22      DefineFunc
+        23      StoreGlobal     124 (MakeMutator)
+
+31      24      LoadLocal       124 (symbol:MakeMutator)
+        25      DoCall
+        26      StoreLocal      125 (symbol:m)
+
+32      27      LoadLocal       125 (symbol:m)
+        28      LoadConst       0 (5)
+        29      DoCall
+        30      StdCout
+
+33      31      LoadConst       3 ('\n')
+        32      StdCout
+
+34      33      LoadLocal       125 (symbol:m)
+        34      LoadConst       1 (10)
+        35      DoCall
+        36      StdCout
+
+35      37      LoadConst       3 ('\n')
+        38      StdCout
+
+38      39      DefineFunc
+        40      StoreGlobal     126 (Outer)
+
+48      41      LoadLocal       126 (symbol:Outer)
+        42      DoCall
+        43      StoreLocal      127 (symbol:f)
+
+49      44      LoadLocal       127 (symbol:f)
+        45      DoCall
+        46      StdCout
+
+50      47      LoadConst       3 ('\n')
+        48      StdCout
+
+51      49      LoadLocal       127 (symbol:f)
+        50      DoCall
+        51      StdCout
+
+52      52      LoadConst       3 ('\n')
+        53      StdCout
+
+55      54      LoadConst       4 ('math')
+        55      ImportNativeModulepairs=0
+        56      StoreLocal      128 (symbol:math)
+
+56      57      DefineFunc
+        58      StoreGlobal     129 (Compute)
+
+64      59      LoadLocal       129 (symbol:Compute)
+        60      DoCall
+        61      StoreLocal      130 (symbol:areaFn)
+
+65      62      LoadLocal       130 (symbol:areaFn)
+        63      LoadConst       5 (2)
+        64      DoCall
+        65      StdCout
+
+66      66      LoadConst       3 ('\n')
+        67      StdCout
+
+69      68      DefineClass     9 (Holder)
+        69      StoreGlobal     131 (Holder)
+
+80      70      LoadGlobal      131 (Holder)
+        71      LoadConst       6 (0)
+        72      NewObject       1 (MakeAdder)
+        73      StoreLocal      132 (symbol:h)
+
+81      74      LoadConst       7 (42)
+        75      LoadLocal       132 (symbol:h)
+        76      StoreAttr       133 (value)
+
+82      77      LoadLocalCallMethodImmlocal=132 argc=0 const=8 (MakeGetter)
+        78      StoreLocal      134 (symbol:g)
+
+83      79      LoadLocal       134 (symbol:g)
+        80      DoCall
+        81      StdCout
+
+84      82      LoadConst       3 ('\n')
+        83      StdCout
+symbols:
+0       bool
+1       int
+2       float
+3       str
+4       fstr
+5       bytes
+6       list
+7       set
+8       dict
+9       tensor
+10      void
+11      print
+12      assert
+13      eval
+14      exec
+15      readLine
+16      type
+17      len
+18      range
+19      chr
+20      ord
+21      abs
+22      min
+23      max
+24      exit
+25      registerExitHandler
+26      input
+27      feedInput
+28      setRawMode
+29      readRaw
+30      waitGroup
+31      waitAll
+32      waitAny
+33      channel
+34      channelSelect
+35      panic
+36      recover
+37      mutex
+38      atomic
+39      coScope
+40      coroutines
+41      println
+42      eprint
+43      repr
+44      isinstance
+45      hasattr
+46      getattr
+47      setattr
+48      delattr
+49      hash
+50      id
+51      hex
+52      oct
+53      bin
+54      sorted
+55      reversed
+56      enumerate
+57      zip
+58      map
+59      filter
+60      sum
+61      iter
+62      next
+63      callable
+64      dir
+65      vars
+66      open
+67      format
+68      any
+69      all
+70      weakref
+71      WeakKeyDict
+72      WeakValueDict
+73      WeakDict
+74      WeakSet
+75      Exception
+76      ArithmeticError
+77      AssertionError
+78      AttributeError
+79      BrokenPipeError
+80      CancelledError
+81      ChannelClosedError
+82      ConnectionError
+83      ConnectionRefusedError
+84      ConnectionResetError
+85      DnsError
+86      DomainError
+87      EOFError
+88      Error
+89      FileExistsError
+90      FileInUseError
+91      FileNotFoundError
+92      FloatingPointError
+93      ImportError
+94      IndexError
+95      IsADirectoryError
+96      JSONDecodeError
+97      KeyError
+98      KeyboardInterrupt
+99      LookupError
+100     MemoryError
+101     NameError
+102     NotADirectoryError
+103     NotImplementedError
+104     OSError
+105     OverflowError
+106     ParseError
+107     PermissionError
+108     ProcessError
+109     RecursionError
+110     RegexError
+111     RuntimeError
+112     StopIteration
+113     SyntaxError
+114     SystemExit
+115     TimeoutError
+116     TypeError
+117     UnicodeError
+118     ValueError
+119     VerifyError
+120     ZeroDivisionError
+121     MakeAdder
+122     add5
+123     add10
+124     MakeMutator
+125     m
+126     Outer
+127     f
+128     math
+129     Compute
+130     areaFn
+131     Holder
+132     h
+133     value
+134     g
+constants:
+0       int     5
+1       int     10
+2       int     3
+3       str     '\n'
+4       str     'math'
+5       float   2
+6       int     0
+7       int     42
+8       str     'MakeGetter'
+----------
+code: <function 'MakeAdder'> source: <checkout>/lang/sample/insts/allin_closure.al
+arguments:
+0       x 0
+instructions:
+7       0       DefineFunc
+        1       StoreLocalFast  1 (Adder)
+
+10      2       LoadLocalReturn 1 (Adder)
+symbols:
+0       x
+1       Adder
+constants:
+----------
+code: <function 'Adder'> source: <checkout>/lang/sample/insts/allin_closure.al
+arguments:
+0       y 0
+instructions:
+8       0       LoadUpvalue     0 (x)
+        1       LoadLocal       0 (x)
+        2       BinaryAddReturn
+symbols:
+0       y
+constants:
+----------
+code: <function 'MakeMutator'> source: <checkout>/lang/sample/insts/allin_closure.al
+instructions:
+22      0       LoadConst       0 (100)
+        1       StoreLocalFast  1 (val)
+
+23      2       DefineFunc
+        3       StoreLocalFast  0 (Mutate)
+
+28      4       LoadLocalReturn 0 (Mutate)
+symbols:
+0       Mutate
+1       val
+constants:
+0       int     100
+----------
+code: <function 'Mutate'> source: <checkout>/lang/sample/insts/allin_closure.al
+arguments:
+0       delta 0
+instructions:
+25      0       LoadUpvalue     0 (val)
+        1       LoadLocal       0 (val)
+        2       BinaryAdd
+        3       StoreUpvalue    0 (val)
+
+26      4       LoadUpvalue     0 (val)
+        5       ReturnVal
+symbols:
+0       delta
+constants:
+----------
+code: <function 'Outer'> source: <checkout>/lang/sample/insts/allin_closure.al
+instructions:
+39      0       LoadConst       0 (10)
+        1       StoreLocalFast  1 (x)
+
+40      2       DefineFunc
+        3       StoreLocalFast  0 (Inner)
+
+45      4       LoadLocalReturn 0 (Inner)
+symbols:
+0       Inner
+1       x
+constants:
+0       int     10
+----------
+code: <function 'Inner'> source: <checkout>/lang/sample/insts/allin_closure.al
+instructions:
+42      0       LoadUpvalue     0 (x)
+        1       BinaryAddConst  0 (1)
+        2       StoreUpvalue    0 (x)
+
+43      3       LoadUpvalue     0 (x)
+        4       ReturnVal
+symbols:
+constants:
+0       int     1
+----------
+code: <function 'Compute'> source: <checkout>/lang/sample/insts/allin_closure.al
+instructions:
+57      0       LoadGlobal      128 (math)
+        1       LoadAttr        1 (pi)
+        2       StoreLocalFast  1 (pi)
+
+58      3       DefineFunc
+        4       StoreLocalFast  0 (Area)
+
+61      5       LoadLocalReturn 0 (Area)
+symbols:
+0       Area
+1       pi
+constants:
+----------
+code: <function 'Area'> source: <checkout>/lang/sample/insts/allin_closure.al
+arguments:
+0       r 0
+instructions:
+59      0       LoadUpvalue     0 (pi)
+        1       LoadLocal       0 (pi)
+        2       BinaryMul
+        3       LoadLocal       0 (pi)
+        4       BinaryMul
+        5       ReturnVal
+symbols:
+0       r
+constants:
+----------
+code: <class 'Holder'> source: <checkout>/lang/sample/insts/allin_closure.al
+arguments:
+0       value -
+instructions:
+71      0       DefineFunc
+        1       StoreLocal      1 (symbol:MakeGetter)
+symbols:
+0       value
+1       MakeGetter
+constants:
+0       int     0
+1       <invalid>(invalid type)
+----------
+code: <function 'Holder::MakeGetter'> source: <checkout>/lang/sample/insts/allin_closure.al
+arguments:
+0       this 0
+instructions:
+72      0       LoadLocalAttrImmlocal=0 flat=0
+        1       StoreLocalFast  1 (val)
+
+73      2       DefineFunc
+        3       StoreLocalFast  3 (Getter)
+
+76      4       LoadLocalReturn 3 (Getter)
+symbols:
+0       this
+1       val
+2       value
+3       Getter
+constants:
+----------
+code: <function 'Getter'> source: <checkout>/lang/sample/insts/allin_closure.al
+instructions:
+74      0       LoadUpvalue     0 (val)
+        1       ReturnVal
+symbols:
+constants:
+--------------------
+----- bytecode [allin_exception] -----
+total codes: 3
+----------
+code: <module '<checkout>/lang/sample/insts/allin_exception.al'> source: <checkout>/lang/sample/insts/allin_exception.al
+instructions:
+6       0       TryEnter        catchPc=5 catchVar=121
+
+7       1       LoadConst       0 ('error message')
+        2       Throw           0
+
+6       3       TryExit
+        4       Jump            11
+        5       StoreLocal      121 (symbol:e)
+
+9       6       LoadLocal       121 (symbol:e)
+        7       StdCout
+
+10      8       LoadConst       1 ('\n')
+        9       StdCout
+
+6       10      Jump            11
+
+14      11      TryEnter        catchPc=16 catchVar=121
+
+15      12      LoadConst       2 (42)
+        13      Throw           0
+
+14      14      TryExit
+        15      Jump            25
+        16      StoreLocal      121 (symbol:e)
+
+17      17      LoadConst       3 ('Caught int: ')
+        18      LoadIntrin      4 (fstr)
+        19      LoadLocal       121 (symbol:e)
+        20      CallIntrin
+        21      BinaryAdd
+        22      BinaryAddConst  1 (46116975192)
+        23      StdCout
+
+14      24      Jump            25
+
+20      25      TryEnter        catchPc=30 catchVar=121
+
+21      26      LoadConst       4 (false)
+        27      Throw           0
+
+20      28      TryExit
+        29      Jump            39
+        30      StoreLocal      121 (symbol:e)
+
+23      31      LoadConst       5 ('Caught bool: ')
+        32      LoadIntrin      4 (fstr)
+        33      LoadLocal       121 (symbol:e)
+        34      CallIntrin
+        35      BinaryAdd
+        36      BinaryAddConst  1 (46116975192)
+        37      StdCout
+
+20      38      Jump            39
+
+27      39      TryEnter        catchPc=77 catchVar=121
+        40      TryEnter        catchPc=63 catchVar=121
+        41      TryEnter        catchPc=48 catchVar=121
+
+28      42      LoadConst       6 ('string error')
+        43      Throw           0
+
+27      44      TryExit
+        45      TryExit
+        46      TryExit
+        47      Jump            86
+        48      DupTop
+        49      TypeCheck       7 (str)
+        50      JumpFalse       62
+        51      StoreLocal      121 (symbol:e)
+
+30      52      LoadConst       8 ('Caught string: ')
+        53      LoadIntrin      4 (fstr)
+        54      LoadLocal       121 (symbol:e)
+        55      CallIntrin
+        56      BinaryAdd
+        57      BinaryAddConst  1 (46116975192)
+        58      StdCout
+
+27      59      TryExit
+        60      TryExit
+        61      Jump            86
+        62      Throw           -1
+        63      DupTop
+        64      TypeCheck       9 (int)
+        65      JumpFalse       76
+        66      StoreLocal      121 (symbol:e)
+
+32      67      LoadConst       3 ('Caught int: ')
+        68      LoadIntrin      4 (fstr)
+        69      LoadLocal       121 (symbol:e)
+        70      CallIntrin
+        71      BinaryAdd
+        72      BinaryAddConst  1 (46116975192)
+        73      StdCout
+
+27      74      TryExit
+        75      Jump            86
+        76      Throw           -1
+        77      StoreLocal      121 (symbol:e)
+
+34      78      LoadConst       10 ('Caught fallback: ')
+        79      LoadIntrin      4 (fstr)
+        80      LoadLocal       121 (symbol:e)
+        81      CallIntrin
+        82      BinaryAdd
+        83      BinaryAddConst  1 (46116975192)
+        84      StdCout
+
+27      85      Jump            86
+
+38      86      TryEnter        catchPc=124 catchVar=121
+        87      TryEnter        catchPc=110 catchVar=121
+        88      TryEnter        catchPc=95 catchVar=121
+
+39      89      LoadConst       11 (99)
+        90      Throw           0
+
+38      91      TryExit
+        92      TryExit
+        93      TryExit
+        94      Jump            133
+        95      DupTop
+        96      TypeCheck       7 (str)
+        97      JumpFalse       109
+        98      StoreLocal      121 (symbol:e)
+
+41      99      LoadConst       8 ('Caught string: ')
+        100     LoadIntrin      4 (fstr)
+        101     LoadLocal       121 (symbol:e)
+        102     CallIntrin
+        103     BinaryAdd
+        104     BinaryAddConst  1 (46116975192)
+        105     StdCout
+
+38      106     TryExit
+        107     TryExit
+        108     Jump            133
+        109     Throw           -1
+        110     DupTop
+        111     TypeCheck       9 (int)
+        112     JumpFalse       123
+        113     StoreLocal      121 (symbol:e)
+
+43      114     LoadConst       3 ('Caught int: ')
+        115     LoadIntrin      4 (fstr)
+        116     LoadLocal       121 (symbol:e)
+        117     CallIntrin
+        118     BinaryAdd
+        119     BinaryAddConst  1 (46116975192)
+        120     StdCout
+
+38      121     TryExit
+        122     Jump            133
+        123     Throw           -1
+        124     StoreLocal      121 (symbol:e)
+
+45      125     LoadConst       10 ('Caught fallback: ')
+        126     LoadIntrin      4 (fstr)
+        127     LoadLocal       121 (symbol:e)
+        128     CallIntrin
+        129     BinaryAdd
+        130     BinaryAddConst  1 (46116975192)
+        131     StdCout
+
+38      132     Jump            133
+
+49      133     TryEnter        catchPc=138 catchVar=4294967295
+
+50      134     LoadConst       12 ('something')
+        135     Throw           0
+
+49      136     TryExit
+        137     Jump            141
+
+52      138     LoadConst       13 ('Caught with bare catch\n')
+        139     StdCout
+
+49      140     Jump            141
+
+56      141     TryEnter        catchPc=148 catchVar=4294967294
+
+57      142     LoadConst       14 ('In try\n')
+        143     StdCout
+
+56      144     TryExit
+
+59      145     LoadConst       15 ('Finally always runs\n')
+        146     StdCout
+
+56      147     Jump            151
+
+59      148     LoadConst       15 ('Finally always runs\n')
+        149     StdCout
+
+56      150     Throw           -1
+
+63      151     TryEnter        catchPc=172 catchVar=4294967294
+        152     TryEnter        catchPc=160 catchVar=121
+
+64      153     LoadConst       16 ('error')
+        154     Throw           0
+
+63      155     TryExit
+        156     TryExit
+
+68      157     LoadConst       17 ('Cleanup done\n')
+        158     StdCout
+
+63      159     Jump            175
+        160     StoreLocal      121 (symbol:e)
+
+66      161     LoadConst       18 ('Caught: ')
+        162     LoadIntrin      4 (fstr)
+        163     LoadLocal       121 (symbol:e)
+        164     CallIntrin
+        165     BinaryAdd
+        166     BinaryAddConst  1 (46116975192)
+        167     StdCout
+
+68      168     LoadConst       17 ('Cleanup done\n')
+        169     StdCout
+
+63      170     TryExit
+        171     Jump            175
+
+68      172     LoadConst       17 ('Cleanup done\n')
+        173     StdCout
+
+63      174     Throw           -1
+
+72      175     TryEnter        catchPc=181 catchVar=121
+
+73      176     LoadConst       19 (1)
+        177     BinaryDivConstInt20 (0)
+        178     StoreLocal      122 (symbol:result)
+
+72      179     TryExit
+        180     Jump            190
+        181     StoreLocal      121 (symbol:e)
+
+75      182     LoadConst       21 ('Caught div error: ')
+        183     LoadIntrin      4 (fstr)
+        184     LoadLocal       121 (symbol:e)
+        185     CallIntrin
+        186     BinaryAdd
+        187     BinaryAddConst  1 (46116975192)
+        188     StdCout
+
+72      189     Jump            190
+
+79      190     TryEnter        catchPc=209 catchVar=121
+
+80      191     TryEnter        catchPc=196 catchVar=121
+
+81      192     LoadConst       22 ('inner')
+        193     Throw           0
+
+80      194     TryExit
+        195     Jump            207
+        196     StoreLocal      121 (symbol:e)
+
+83      197     LoadConst       23 ('Inner catch: ')
+        198     LoadIntrin      4 (fstr)
+        199     LoadLocal       121 (symbol:e)
+        200     CallIntrin
+        201     BinaryAdd
+        202     BinaryAddConst  1 (46116975192)
+        203     StdCout
+
+84      204     LoadConst       24 ('outer')
+        205     Throw           0
+
+80      206     Jump            207
+
+79      207     TryExit
+        208     Jump            218
+        209     StoreLocal      121 (symbol:e)
+
+87      210     LoadConst       25 ('Outer catch: ')
+        211     LoadIntrin      4 (fstr)
+        212     LoadLocal       121 (symbol:e)
+        213     CallIntrin
+        214     BinaryAdd
+        215     BinaryAddConst  1 (46116975192)
+        216     StdCout
+
+79      217     Jump            218
+
+91      218     TryEnter        catchPc=236 catchVar=121
+
+92      219     TryEnter        catchPc=224 catchVar=121
+
+93      220     LoadConst       26 ('original')
+        221     Throw           0
+
+92      222     TryExit
+        223     Jump            234
+        224     StoreLocal      121 (symbol:e)
+
+95      225     LoadConst       27 ('First catch: ')
+        226     LoadIntrin      4 (fstr)
+        227     LoadLocal       121 (symbol:e)
+        228     CallIntrin
+        229     BinaryAdd
+        230     BinaryAddConst  1 (46116975192)
+        231     StdCout
+
+96      232     Throw           -1
+
+92      233     Jump            234
+
+91      234     TryExit
+        235     Jump            245
+        236     StoreLocal      121 (symbol:e)
+
+99      237     LoadConst       28 ('Re-thrown: ')
+        238     LoadIntrin      4 (fstr)
+        239     LoadLocal       121 (symbol:e)
+        240     CallIntrin
+        241     BinaryAdd
+        242     BinaryAddConst  1 (46116975192)
+        243     StdCout
+
+91      244     Jump            245
+
+103     245     DefineFunc
+        246     StoreGlobal     123 (Risky)
+
+107     247     DefineFunc
+        248     StoreGlobal     124 (SafeWrapper)
+
+115     249     LoadLocal       124 (symbol:SafeWrapper)
+        250     DoCall
+        251     StoreLocal      125 (symbol:msg)
+
+116     252     LoadLocal       125 (symbol:msg)
+        253     StdCout
+
+117     254     LoadConst       1 ('\n')
+        255     StdCout
+symbols:
+0       bool
+1       int
+2       float
+3       str
+4       fstr
+5       bytes
+6       list
+7       set
+8       dict
+9       tensor
+10      void
+11      print
+12      assert
+13      eval
+14      exec
+15      readLine
+16      type
+17      len
+18      range
+19      chr
+20      ord
+21      abs
+22      min
+23      max
+24      exit
+25      registerExitHandler
+26      input
+27      feedInput
+28      setRawMode
+29      readRaw
+30      waitGroup
+31      waitAll
+32      waitAny
+33      channel
+34      channelSelect
+35      panic
+36      recover
+37      mutex
+38      atomic
+39      coScope
+40      coroutines
+41      println
+42      eprint
+43      repr
+44      isinstance
+45      hasattr
+46      getattr
+47      setattr
+48      delattr
+49      hash
+50      id
+51      hex
+52      oct
+53      bin
+54      sorted
+55      reversed
+56      enumerate
+57      zip
+58      map
+59      filter
+60      sum
+61      iter
+62      next
+63      callable
+64      dir
+65      vars
+66      open
+67      format
+68      any
+69      all
+70      weakref
+71      WeakKeyDict
+72      WeakValueDict
+73      WeakDict
+74      WeakSet
+75      Exception
+76      ArithmeticError
+77      AssertionError
+78      AttributeError
+79      BrokenPipeError
+80      CancelledError
+81      ChannelClosedError
+82      ConnectionError
+83      ConnectionRefusedError
+84      ConnectionResetError
+85      DnsError
+86      DomainError
+87      EOFError
+88      Error
+89      FileExistsError
+90      FileInUseError
+91      FileNotFoundError
+92      FloatingPointError
+93      ImportError
+94      IndexError
+95      IsADirectoryError
+96      JSONDecodeError
+97      KeyError
+98      KeyboardInterrupt
+99      LookupError
+100     MemoryError
+101     NameError
+102     NotADirectoryError
+103     NotImplementedError
+104     OSError
+105     OverflowError
+106     ParseError
+107     PermissionError
+108     ProcessError
+109     RecursionError
+110     RegexError
+111     RuntimeError
+112     StopIteration
+113     SyntaxError
+114     SystemExit
+115     TimeoutError
+116     TypeError
+117     UnicodeError
+118     ValueError
+119     VerifyError
+120     ZeroDivisionError
+121     e
+122     result
+123     Risky
+124     SafeWrapper
+125     msg
+constants:
+0       str     'error message'
+1       str     '\n'
+2       int     42
+3       str     'Caught int: '
+4       bool    false
+5       str     'Caught bool: '
+6       str     'string error'
+7       str     'str'
+8       str     'Caught string: '
+9       str     'int'
+10      str     'Caught fallback: '
+11      int     99
+12      str     'something'
+13      str     'Caught with bare catch\n'
+14      str     'In try\n'
+15      str     'Finally always runs\n'
+16      str     'error'
+17      str     'Cleanup done\n'
+18      str     'Caught: '
+19      int     1
+20      int     0
+21      str     'Caught div error: '
+22      str     'inner'
+23      str     'Inner catch: '
+24      str     'outer'
+25      str     'Outer catch: '
+26      str     'original'
+27      str     'First catch: '
+28      str     'Re-thrown: '
+----------
+code: <function 'Risky'> source: <checkout>/lang/sample/insts/allin_exception.al
+instructions:
+104     0       LoadConst       0 ('from Risky')
+        1       Throw           0
+
+103     2       ReturnVal
+symbols:
+constants:
+0       str     'from Risky'
+----------
+code: <function 'SafeWrapper'> source: <checkout>/lang/sample/insts/allin_exception.al
+instructions:
+108     0       TryEnter        catchPc=5 catchVar=0
+
+109     1       CallDirect      code=1 argc=0 (Risky)
+        2       PopTop
+
+108     3       TryExit
+        4       Jump            12
+        5       StoreLocalFast  0 (e)
+
+111     6       LoadConst       0 ('Wrapped: ')
+        7       LoadIntrin      4 (fstr)
+        8       LoadLocal       0 (symbol:e)
+        9       CallIntrin
+        10      BinaryAddReturn
+
+108     11      Jump            12
+
+107     12      ReturnVal
+symbols:
+0       e
+constants:
+0       str     'Wrapped: '
+--------------------
+----- bytecode [allin_co] -----
+total codes: 3
+----------
+code: <module '<checkout>/lang/sample/insts/allin_co.al'> source: <checkout>/lang/sample/insts/allin_co.al
+instructions:
+6       0       DefineFunc
+        1       StoreGlobal     121 (CoHello)
+
+11      2       LoadLocal       121 (symbol:CoHello)
+        3       Co              argc=0
+        4       StoreLocal      122 (symbol:handle)
+
+14      5       LoadLocal       122 (symbol:handle)
+        6       LoadAttr        123 (done)
+        7       StdCout
+
+15      8       LoadConst       0 ('\n')
+        9       StdCout
+
+16      10      LoadLocal       122 (symbol:handle)
+        11      LoadAttr        124 (result)
+        12      StdCout
+
+17      13      LoadConst       0 ('\n')
+        14      StdCout
+
+18      15      LoadLocal       122 (symbol:handle)
+        16      LoadAttr        123 (done)
+        17      StdCout
+
+19      18      LoadConst       0 ('\n')
+        19      StdCout
+
+22      20      DefineFunc
+        21      StoreGlobal     125 (CoSum)
+
+27      22      LoadLocal       125 (symbol:CoSum)
+        23      LoadConst       1 (10)
+        24      LoadConst       2 (20)
+        25      Co              argc=2
+        26      StoreLocal      126 (symbol:h2)
+
+28      27      LoadLocal       126 (symbol:h2)
+        28      LoadAttr        124 (result)
+        29      StdCout
+
+29      30      LoadConst       0 ('\n')
+        31      StdCout
+symbols:
+0       bool
+1       int
+2       float
+3       str
+4       fstr
+5       bytes
+6       list
+7       set
+8       dict
+9       tensor
+10      void
+11      print
+12      assert
+13      eval
+14      exec
+15      readLine
+16      type
+17      len
+18      range
+19      chr
+20      ord
+21      abs
+22      min
+23      max
+24      exit
+25      registerExitHandler
+26      input
+27      feedInput
+28      setRawMode
+29      readRaw
+30      waitGroup
+31      waitAll
+32      waitAny
+33      channel
+34      channelSelect
+35      panic
+36      recover
+37      mutex
+38      atomic
+39      coScope
+40      coroutines
+41      println
+42      eprint
+43      repr
+44      isinstance
+45      hasattr
+46      getattr
+47      setattr
+48      delattr
+49      hash
+50      id
+51      hex
+52      oct
+53      bin
+54      sorted
+55      reversed
+56      enumerate
+57      zip
+58      map
+59      filter
+60      sum
+61      iter
+62      next
+63      callable
+64      dir
+65      vars
+66      open
+67      format
+68      any
+69      all
+70      weakref
+71      WeakKeyDict
+72      WeakValueDict
+73      WeakDict
+74      WeakSet
+75      Exception
+76      ArithmeticError
+77      AssertionError
+78      AttributeError
+79      BrokenPipeError
+80      CancelledError
+81      ChannelClosedError
+82      ConnectionError
+83      ConnectionRefusedError
+84      ConnectionResetError
+85      DnsError
+86      DomainError
+87      EOFError
+88      Error
+89      FileExistsError
+90      FileInUseError
+91      FileNotFoundError
+92      FloatingPointError
+93      ImportError
+94      IndexError
+95      IsADirectoryError
+96      JSONDecodeError
+97      KeyError
+98      KeyboardInterrupt
+99      LookupError
+100     MemoryError
+101     NameError
+102     NotADirectoryError
+103     NotImplementedError
+104     OSError
+105     OverflowError
+106     ParseError
+107     PermissionError
+108     ProcessError
+109     RecursionError
+110     RegexError
+111     RuntimeError
+112     StopIteration
+113     SyntaxError
+114     SystemExit
+115     TimeoutError
+116     TypeError
+117     UnicodeError
+118     ValueError
+119     VerifyError
+120     ZeroDivisionError
+121     CoHello
+122     handle
+123     done
+124     result
+125     CoSum
+126     h2
+constants:
+0       str     '\n'
+1       int     10
+2       int     20
+----------
+code: <function 'CoHello'> source: <checkout>/lang/sample/insts/allin_co.al
+instructions:
+7       0       LoadConst       0 ('Hello from coroutine\n')
+        1       StdCout
+
+8       2       LoadConst       1 (42)
+        3       ReturnVal
+symbols:
+constants:
+0       str     'Hello from coroutine\n'
+1       int     42
+----------
+code: <function 'CoSum'> source: <checkout>/lang/sample/insts/allin_co.al
+arguments:
+0       a 0
+1       b 1
+instructions:
+23      0       LoadConst       0 ('Computing ')
+        1       LoadIntrin      4 (fstr)
+        2       LoadLocal       0 (symbol:a)
+        3       CallIntrin
+        4       BinaryAdd
+        5       BinaryAddConst  1 (46116975456)
+        6       LoadIntrin      4 (fstr)
+        7       LoadLocal       1 (symbol:b)
+        8       CallIntrin
+        9       BinaryAdd
+        10      BinaryAddConst  2 (46116975480)
+        11      StdCout
+
+24      12      LoadLocal       0 (symbol:a)
+        13      LoadLocal       1 (symbol:b)
+        14      BinaryAddReturn
+symbols:
+0       a
+1       b
+constants:
+0       str     'Computing '
+1       str     ' + '
+2       str     '\n'

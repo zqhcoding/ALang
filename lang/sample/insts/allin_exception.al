@@ -1,5 +1,5 @@
 #!al
-# allin_exception.al — Covers: try/catch/throw, TryEnter/TryExit/Throw,
+# allin_exception.al - Covers: try/catch/throw, TryEnter/TryExit/Throw,
 #   TypeCheck, DupTop, type-specific catch, bare catch, finally, bare re-throw
 
 # --- Basic try/catch (TryEnter, TryExit, Throw) ---

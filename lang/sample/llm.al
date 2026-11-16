@@ -1,5 +1,8 @@
 #!al
 
+# llm.al - tensor graph demo (requires a RUN_TENSOR build: `bash build.sh -r`).
+# Default builds raise "tensor graph runtime is disabled in this build".
+
 graph net(x, y) {
     z = ops.matmul(x, y)
     z = ops.norm(z)
@@ -9,18 +12,8 @@ graph net(x, y) {
 }
 
 function main() {
-    "a = int(0)
-    b = 1 : int
-    if a > b {
-        <: 'error' <: '\n'
-    }"
-
-    'x = tensor((2, 3))
-    y = tensor((3, 4))'
     x = tensor(2)
     y = tensor(3)
-    'x = 2
-    y = 3'
     net(x, y)
     b = net(x, y)
     return b

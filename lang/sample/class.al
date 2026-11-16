@@ -1,31 +1,38 @@
 #!al
 
-// Just a a-lang sample code.
-class foo(bar, baz) {
-  function foo(x, y, z){
-    this.x = 6
-    this.y = 4
-    this.z = 2
-  }
+# class.al - classes: initializers, inheritance, and method dispatch.
 
-  function qux() {
-    hint = 'Hello, DaLang.'
-    print(hint)
-    return this
+class Person {
+  name = "unknown"
+  age = 0
+
+  function Describe() {
+    return %"{this.name}, age {this.age}"
   }
 }
 
-foo_obj = foo(x, y, z) # Create a foo object.
-container = object()
-container.val = foo_obj
-container.val.qux()
+class Student(Person) {
+  school = "none"
 
-# Combination of call and attribute.
-foo().qux().x.y.z.__class__()
-x.y.z().a.b.c()
-x().y().z()
-x.y().z()
-x.y().z
-x().y.z()
-a.b.c.z.y.x()
+  function Describe() {
+    return %"Student {this.school}: {this.name}"
+  }
+}
 
+# Named initializer (unlisted attributes keep their defaults).
+p = Person(name="Ada", age=36)
+<: p.Describe() + "\n"
+
+# Positional initializer: inherited attributes bind first, own attributes after.
+s = Student("Lin", 20, "ALang High")
+<: s.Describe() + "\n"
+
+# Method dispatch follows the MRO: Student overrides Person.
+students = [s, Student("Max", 21)]
+for st : students {
+  <: st.Describe() + "\n"
+}
+
+# Attributes are per-instance and freely writable.
+s.age += 1
+<: %"next year: {s.age}\n"

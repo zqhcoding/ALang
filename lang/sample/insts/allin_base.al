@@ -1,5 +1,5 @@
 #!al
-# allin_base.al — Covers: tokens, literals, types, operators, control flow,
+# allin_base.al - Covers: tokens, literals, types, operators, control flow,
 #   intrinsics, I/O, string/list/set/dict methods, fstr, type annotations,
 #   augmented assignments, slicing, subscript, eval/exec
 
