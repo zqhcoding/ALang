@@ -769,3 +769,22 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
 
 - **#281 → resolved（2026-11-13，`8393ab2b3`）**：gc.rcAudit 工具一次性点名持有链——TrThrow 快路径 longjmp 跳过抛出帧析构，throw 栈顶副本每抛泄漏 1 单位，被抛 GC 值全量 rc=1 孤儿化（探针 2000/2000 孤儿→0）；mem_exception_churn rc/full 双模式末态 live 1302（基线带）、SWEEPKEEP 0 行。mem_suite 判据补洞（末态 live 上限）随 C16 基线门落地。详见单内 2026-11-13 节。
 - **#268 → open（2026-11-13 引用记账专项首轮）**：rc 记账审计工具（gc.rcAudit）落地 + 同族两项修复（#281 抛出传输泄漏 + safepoint 到-point data-release TLS 批 splice）。残面收窄：容器字面量 churn ~1-3% list/dict rc=1 不可达滞留、REFREC 全平、flags=0、审计屏障时刻可全额枚举——收敛至 slot 级 retain 配对释放缺失（SlotRetainSlow 路径不经 GcRef 记账）。下一步：RecordRefOp 扩展至 slot 级路径重放点名。详见单内 2026-11-13 节。
+
+## recv/accept 单次交付闸门批（2026-11-16，tcpRecvBytes 对端竞态双释放闭环）
+
+- **#286 → resolved（2026-11-16，`54491c21`）**：客户端 connect→send→微秒级
+  close 的 RST 落进服务端 tcpRecvBytes 读窗口时，同一 kqueue 批次的第二个
+  事件对同一 parked recv 二次进入：free 掉刚 staged 的结果缓冲（resume 撕裂
+  偷指针后二次 free → libmalloc "POINTER_BEING_FREED_WAS_NOT_ALLOCATED"
+  abort 于 InstCallMethod+0x2f48；ASan 钉为 heap-use-after-free 于
+  ApiMakeBytes，alloc/free 同在 T0 事件循环 OnTcpReadEvent、use 在 T7
+  worker）+ 对 mid-resume 协程二次 CoroUnblock（SIGBUS 变体
+  InstCallMethod+0x348c）。SocketContext 增 recvArmed：TCP/UDP 读事件交付
+  终态化（一次 park 一次交付，后续事件惰性至下次 recv 重挂），manual
+  tcpAccept 同款闸门（同批连接事件落 pending 队列而非二次 unblock——修复
+  过程中 80 客户端风暴暴露的 accept 面 "accept did not complete" OSError
+  同根）。守卫：`test_recv_on_peer_reset.al` ASan/release 各 10/10 exit 0
+  （修复前 6 跑 2-3 abort）；聚焦套件 `--only socket` 四轮 29/29 全绿。
+  立单编号迁移：alang 检出 2026-11-15 曾以 `tofix_issue_100_open` 立单，
+  100 号已被 2026-09-28 批次 recover() 票占用，关单时迁 #286 并删除旧
+  open 文件。详见 `tofix_issue_286_resolved.md`。
