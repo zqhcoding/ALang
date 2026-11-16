@@ -76,6 +76,7 @@ Object *WeakWrapperFor(WeakContainerData *data, GcHeader *target) {
   }
   Object *wr = WeakMakeWrapper(target);
   data->wrapperFor[target] = wr;
+  GcRef(reinterpret_cast<GcHeader *>(wr));  // the map's own unit (see WeakContainerData)
   return wr;
 }
 
@@ -128,14 +129,16 @@ void VM::WeakContainerPrune(VM *vm, Object *self) {
   // The wrapper map holds raw borrows into the inner container: entries
   // whose wrapper is now dead (already pruned above or removed directly)
   // must not outlive the borrow.
-  std::vector<GcHeader *> stale;
-  for (auto &kv : data->wrapperFor) {
-    if (WeakWrapperDead(kv.second)) {
-      stale.push_back(kv.first);
+  // The map owns its wrappers (see WeakContainerData): the dead-check is a
+  // safe dereference, and the erase releases the map's unit - the last one
+  // for a wrapper whose inner-container entries the prune just removed.
+  for (auto it = data->wrapperFor.begin(); it != data->wrapperFor.end();) {
+    if (WeakWrapperDead(it->second)) {
+      GcUnref(reinterpret_cast<GcHeader *>(it->second));
+      it = data->wrapperFor.erase(it);
+    } else {
+      ++it;
     }
-  }
-  for (GcHeader *t : stale) {
-    data->wrapperFor.erase(t);
   }
 }
 
@@ -170,14 +173,13 @@ Slot VM::WeakContainerInnerGet(VM *vm, Object *self, const Slot &key) {
       rm[0] = key;
       VM::SlotArgsView rmView(rm, 1);
       (void)vm->HandleDictMethod(inner, "remove", rmView);
-      std::vector<GcHeader *> stale;
-      for (auto &kv : data->wrapperFor) {
-        if (kv.second == w) {
-          stale.push_back(kv.first);
+      for (auto it = data->wrapperFor.begin(); it != data->wrapperFor.end();) {
+        if (it->second == w) {
+          GcUnref(reinterpret_cast<GcHeader *>(it->second));
+          it = data->wrapperFor.erase(it);
+        } else {
+          ++it;
         }
-      }
-      for (GcHeader *t : stale) {
-        data->wrapperFor.erase(t);
       }
       return Slot::Void();
     }

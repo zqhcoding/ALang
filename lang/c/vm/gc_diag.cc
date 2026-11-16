@@ -327,6 +327,26 @@ void NameUnaccountedHolders(VM *vm, GcHeader *target, std::vector<std::string> &
 
 }  // namespace
 
+namespace {
+// A freed-but-still-linked heap node hit by a diagnostic walk: count it as
+// bookkeeping damage (the corrupt surface) instead of faulting on the
+// free-path poison. The raw address goes to stderr for correlation with the
+// slab free ring; the header itself is unreadable, so the sample carries no
+// type or class name.
+void RecordFreedLinkedSample(GcDiagResult &out, GcHeader *h) {
+  out.rcCorrupt += 1;
+  GcDiagResult::RcAuditSample sample;
+  sample.type = -1;
+  sample.rc = 0;
+  sample.expected = 0;
+  sample.flags = 0;
+  if (out.rcCorruptSamples.size() < 8) {
+    out.rcCorruptSamples.push_back(std::move(sample));
+  }
+  std::fprintf(stderr, "[RC-AUDIT] freed-but-linked node %p hit during the heap walk\n", (void *)h);
+}
+}  // namespace
+
 void GcCollector::DiagRound() {
   GcDiagOp op = GcDiagOp::kAudit;
   GcHeader *target = nullptr;
@@ -376,12 +396,38 @@ void GcCollector::DiagRound() {
           expected[kv.first] -= kv.second;
         }
       }
+      // 2b. Weak-container wrapper maps: WeakContainerData::wrapperFor owns
+      //     one unit per key-side wrapper (the ownership fix that keeps the
+      //     prune's dead-check dereference safe) - a C++ registry the child
+      //     walk cannot see, counted here like the other registries.
+      ForEachHeapObject([&](GcHeader *h) {
+        if (h->type == GcType_Object) {
+          Object *o = reinterpret_cast<Object *>(h);
+          if (o->weakContainerData != nullptr) {
+            for (auto &kv : o->weakContainerData->wrapperFor) {
+              if (kv.second != nullptr) {
+                rootSink.Bump(reinterpret_cast<GcHeader *>(kv.second));
+              }
+            }
+          }
+        }
+      });
       // 2. Whole-heap child edges: strong slot edges and refHeld header
       //    edges carry units. Namespace/interned objects' outgoing slots
       //    still count into their (auditable) targets; the attrs/flatAttrs
       //    duplicated slot pair holds two real units and counts twice -
       //    consistent with the canary's edge accounting.
       ForEachHeapObject([&](GcHeader *h) {
+        // A freed-but-still-linked node carries the free-path poison over
+        // its payload fields - the audit exists to REPORT that corruption,
+        // not to fault on it. Probe before touching the payload and record
+        // a corrupt sample; the raw address goes to stderr for correlation
+        // with the free ring.
+        if (memdbg::MemDebugOn() &&
+            GcCollector::instance().slab().AsanProbeRangePublic(reinterpret_cast<char *>(h) + 8, sizeof(uint64_t))) {
+          RecordFreedLinkedSample(out, h);
+          return;
+        }
         ForEachGcChild(
           vm_, h,
           [&](const Slot &s) {
@@ -404,8 +450,19 @@ void GcCollector::DiagRound() {
         for (const auto &rec : newbornPendingList_) {
           // The list entry lags arbitrarily behind the birth (it is the
           // prune's classification bookkeeping); the kBirthPinFlag owns the
-          // exactly-once release, so only the flag names a live unit.
-          if (rec.h != nullptr && (rec.h->sweepGrace.load(std::memory_order_relaxed) & kBirthPinFlag) != 0) {
+          // exactly-once release, so only the flag names a live unit. An
+          // entry may name an object the rc path freed before the drain
+          // (the pin-ledger skew this audit exists to surface) - the
+          // free-path poison guards the flag read.
+          if (rec.h == nullptr) {
+            continue;
+          }
+          if (memdbg::MemDebugOn() && GcCollector::instance().slab().AsanProbeRangePublic(
+                                        reinterpret_cast<char *>(rec.h) + 8, sizeof(uint64_t))) {
+            RecordFreedLinkedSample(out, rec.h);
+            continue;
+          }
+          if ((rec.h->sweepGrace.load(std::memory_order_relaxed) & kBirthPinFlag) != 0) {
             rootSink.Bump(rec.h);
           }
         }
@@ -415,8 +472,16 @@ void GcCollector::DiagRound() {
         for (const auto &entry : candidateDeque_) {
           // Same arbitration: an eagerly claimed pin cleared kCandidateFlag
           // (its unit was consumed by the claimer) - only the flag counts.
-          if (entry.pinned && entry.h != nullptr &&
-              (entry.h->sweepGrace.load(std::memory_order_relaxed) & kCandidateFlag) != 0) {
+          // Same freed-before-drain poison guard as the newborn list above.
+          if (entry.h == nullptr || !entry.pinned) {
+            continue;
+          }
+          if (memdbg::MemDebugOn() && GcCollector::instance().slab().AsanProbeRangePublic(
+                                        reinterpret_cast<char *>(entry.h) + 8, sizeof(uint64_t))) {
+            RecordFreedLinkedSample(out, entry.h);
+            continue;
+          }
+          if ((entry.h->sweepGrace.load(std::memory_order_relaxed) & kCandidateFlag) != 0) {
             rootSink.Bump(entry.h);
           }
         }
@@ -424,6 +489,14 @@ void GcCollector::DiagRound() {
       {
         std::lock_guard<std::mutex> lock(dataReleaseMutex_);
         for (GcHeader *h : pendingDataReleases_) {
+          if (h == nullptr) {
+            continue;
+          }
+          if (memdbg::MemDebugOn() &&
+              GcCollector::instance().slab().AsanProbeRangePublic(reinterpret_cast<char *>(h) + 8, sizeof(uint64_t))) {
+            RecordFreedLinkedSample(out, h);
+            continue;
+          }
           rootSink.Bump(h);
         }
       }
@@ -440,6 +513,11 @@ void GcCollector::DiagRound() {
       }
       // 4. The diff.
       ForEachHeapObject([&](GcHeader *h) {
+        if (memdbg::MemDebugOn() &&
+            GcCollector::instance().slab().AsanProbeRangePublic(reinterpret_cast<char *>(h) + 8, sizeof(uint64_t))) {
+          RecordFreedLinkedSample(out, h);
+          return;
+        }
         if (IsInterned(h) || (h->sweepGrace.load(std::memory_order_relaxed) & kModuleNsFlag) != 0) {
           return;
         }

@@ -195,7 +195,22 @@ enum WeakContainerMode {
 struct WeakContainerData {
   WeakContainerMode mode{WeakContainer_WeakKey};
   uint32_t innerAttrId{0};  // interned name id of the attrs slot holding the inner dict/set
+  // Identity-reuse map for key-side WeakRef wrappers. The map OWNS one
+  // refcount unit per stored wrapper: the prune releases inner-container
+  // entries while the map's borrows are still in place, so a wrapper can be
+  // freed (and slab-poisoned) before the map's own cleanup runs - the raw
+  // borrow would make the stale-entry dead-check dereference freed memory.
+  // The owned unit keeps every wrapper alive until the map erases it (or
+  // the container dies, which releases the whole map below).
   std::unordered_map<GcHeader *, Object *> wrapperFor;
+
+  ~WeakContainerData() {
+    for (auto &kv : wrapperFor) {
+      if (kv.second != nullptr) {
+        GcUnref(reinterpret_cast<GcHeader *>(kv.second));
+      }
+    }
+  }
 };
 
 // Object instance: stores attributes and reference to class definition
