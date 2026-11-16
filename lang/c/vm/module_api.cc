@@ -737,6 +737,10 @@ static int ApiCoroBlock(LangModuleApi *api, void *ioContext) {
   }
   hf->coroNativeContext.store(ioContext, std::memory_order_relaxed);
   hf->coroNativeContextWrapped.store(false, std::memory_order_relaxed);
+  // Wait-slot install revocation: staged module wakes keyed to an OLDER
+  // context can never pair with the slot published here - drop them before
+  // a freed context's address can be recycled (see RevokeStaleModuleWakes).
+  vmCtx->RevokeStaleModuleWakes(hf, ioContext);
   // Arm the teardown flush BEFORE publishing WAITING (same ordering contract
   // as VM::CoroBlock): a wake that wins the WAITING->READY CAS while this
   // coroutine's slice teardown is still in progress must defer its enqueue to
@@ -790,6 +794,9 @@ static int ApiCoroBlockWithCleanup(LangModuleApi *api, void *ioContext, void (*c
   entry->cleanup = cleanup;
   hf->coroNativeContext.store(entry, std::memory_order_relaxed);
   hf->coroNativeContextWrapped.store(true, std::memory_order_relaxed);
+  // Wait-slot install revocation (see ApiCoroBlock above): drop staged
+  // module wakes keyed to an older context before the WAITING publish.
+  vm->RevokeStaleModuleWakes(hf, ioContext);
   // Arm the teardown flush BEFORE publishing WAITING (same ordering contract
   // as VM::CoroBlock - see ApiCoroBlock above).
   hf->parkTeardown.store(true, std::memory_order_seq_cst);
@@ -824,6 +831,9 @@ static int ApiCoroBlockWithCleanup2(LangModuleApi *api, void *ioContext, void (*
   entry->abandon = abandon;
   hf->coroNativeContext.store(entry, std::memory_order_relaxed);
   hf->coroNativeContextWrapped.store(true, std::memory_order_relaxed);
+  // Wait-slot install revocation (see ApiCoroBlock above): drop staged
+  // module wakes keyed to an older context before the WAITING publish.
+  vm->RevokeStaleModuleWakes(hf, ioContext);
   hf->parkTeardown.store(true, std::memory_order_seq_cst);
   hf->ForceState(CORO_WAITING);
   vm->ParkNativeCoro(hf);

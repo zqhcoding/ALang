@@ -781,6 +781,16 @@ class VM {
   // stream wake callback re-posts on rejection) or are intentionally dropped
   // (the wait is over).
   void CancelStagedNativeWake(HeapFrame *hf, void *ioContext);
+  // Revoke stale staged module wakes at wait-slot install time. The
+  // coroutine is publishing a NEW module wait slot (ioContext): a staged
+  // (frame, ctx) entry with a DIFFERENT module context can never pair with
+  // the new slot (one wait slot per coroutine), so its old context is
+  // either freed or superseded - keeping the entry would let a context
+  // freed without the protocol cancel replay against a recycled address.
+  // Internal (null-context) staged wakes are kept: they pair by shape and
+  // may still belong to a future internal park. Module-side cancel remains
+  // the primary release; this is the VM-side backstop.
+  void RevokeStaleModuleWakes(HeapFrame *hf, void *newCtx);
 
  private:
   std::vector<HeapFrame *> nativeParkedCoros_;

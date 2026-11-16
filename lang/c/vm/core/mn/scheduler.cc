@@ -606,6 +606,38 @@ void VM::CancelStagedNativeWake(HeapFrame *hf, void *ioContext) {
   }
 }
 
+void VM::RevokeStaleModuleWakes(HeapFrame *hf, void *newCtx) {
+  if (hf == nullptr || newCtx == nullptr) {
+    return;
+  }
+  bool droppedAny = false;
+  {
+    std::lock_guard<std::mutex> lock(earlyWakeMutex_);
+    for (size_t i = 0; i < earlyWakes_.size();) {
+      void *staleCtx = earlyWakes_[i].second;
+      if (earlyWakes_[i].first == hf && staleCtx != nullptr && staleCtx != newCtx) {
+        if (CoroTraceEnabled()) {
+          std::fprintf(stderr, "[COROTRACE] install-revoke hf=%p id=%llu staleCtx=%p newCtx=%p\n", (void *)hf,
+                       (unsigned long long)hf->logCoroId, staleCtx, newCtx);
+        }
+        earlyWakes_[i] = earlyWakes_.back();
+        earlyWakes_.pop_back();
+        GcUnref(reinterpret_cast<GcHeader *>(hf));
+        droppedAny = true;
+      } else {
+        ++i;
+      }
+    }
+  }
+  // A revoked staged entry was the previous park's late completion: with the
+  // frame installing a NEW module wait slot the old wait is over and nobody
+  // else will consume its abandonment - release the registry pin here (same
+  // contract as SweepEarlyWakes/CancelStagedNativeWake).
+  if (droppedAny && hf->nativeParkAbandoned) {
+    ReleaseAbandonedPark(hf);
+  }
+}
+
 bool VM::MnIsDone(HeapFrame *hf) {
   if (!mnParallel_) {
     return hf->state == CORO_DONE;
@@ -899,12 +931,17 @@ void VM::FinishCoro(HeapFrame *hf) {
   }
   // The single ownership GcUnref below consumes the queue-entry pin for
   // pinned frames (queuePinned cleared first) and the legacy spawn/ownership
-  // anchors for the rest - exactly one backing reference, never two.
+  // anchors for the rest - exactly one backing reference, never two. The
+  // finish-unref trace line must be built BEFORE the unref: when it drops
+  // the count to zero the frame is freed (slab-poisoned) and reading
+  // hf->logCoroId / hf->refcount afterwards is a free-then-read (ASan
+  // use-after-poison, observed on the M:N pty churn probe).
+  const unsigned long long finishCoroId = hf->logCoroId;
+  const int rcAfter = hf->refcount.load(std::memory_order_relaxed) & ~kInternedFlag;
   hf->queuePinned.store(false, std::memory_order_relaxed);
   GcUnref(reinterpret_cast<GcHeader *>(hf));
   if (CoroTraceEnabled()) {
-    std::fprintf(stderr, "[COROTRACE] finish-unref hf=%p id=%llu rcAfter=%d\n", (void *)hf,
-                 (unsigned long long)hf->logCoroId, hf->refcount.load(std::memory_order_relaxed) & ~kInternedFlag);
+    std::fprintf(stderr, "[COROTRACE] finish-unref hf=%p id=%llu rcAfter=%d\n", (void *)hf, finishCoroId, rcAfter - 1);
   }
 }
 
