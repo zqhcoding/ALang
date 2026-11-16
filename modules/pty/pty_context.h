@@ -22,12 +22,16 @@ struct PtyAsyncContext {
   int writeErr;       // 0 ok, 1 write failed, 2 write returned 0, 3 pty closed mid-drain
   int writeErrno;     // errno captured when writeErr was set (diagnostics)
   // Set by the close/kill/terminate paths through the object's __writeCtx
-  // attribute BEFORE they close the master fd: close() frees the fd number
-  // for fresh spawns, so a pool drain that races the close must stop at the
-  // next iteration boundary instead of writing into a recycled fd. A write
-  // already inside the write() syscall is unaffected - the fd number was
-  // resolved to the original open file description at syscall entry, and
-  // the close's hangup wakes it with EIO.
+  // (pool write drain) or __readCtx (pool poll/read) attribute BEFORE they
+  // close the master fd: close() frees the fd number for fresh spawns, so
+  // a pool job that races the close must stop at the next iteration
+  // boundary instead of touching a recycled fd. A job already inside the
+  // write()/read() syscall is unaffected - the fd number was resolved to
+  // the original open file description at syscall entry, and the close's
+  // hangup wakes it with EIO. The read side additionally releases the
+  // master's open-file description promptly: a poll parked past close()
+  // holds the last description reference and would delay the hangup a
+  // stuck child's unblock depends on.
   std::atomic<int> cancelFlag;
   // wait() payload: captured at dispatch on the VM thread (the pool worker
   // never touches the VM heap); results are applied on resume.

@@ -81,9 +81,20 @@ static int PtyPollFd(struct pollfd *pfd, int timeoutMs) {
 // Free a PtyAsyncContext (resultStr + errorMsg + struct). Shared by the
 // resume path and the per-call cleanup passed to CoroBlockWithCleanup so
 // VM shutdown can free contexts from coroutines abandoned in CORO_WAITING.
+// The staged-wake release must precede the free (same protocol as the http
+// module's context teardown): a staged (frame, ctx) wake entry keyed to
+// this context would otherwise outlive it and replay against a recycled
+// context address on a future park.
 static void PtyAsyncContextFree(PtyAsyncContext *ctx) {
   if (ctx == nullptr) {
     return;
+  }
+  if (ctx->langCoro != nullptr && ctx->langApi != nullptr) {
+    auto *api = static_cast<LangModuleApi *>(ctx->langApi);
+    if (api->CancelStagedNativeWake != nullptr) {
+      api->CancelStagedNativeWake(api, ctx->langCoro, ctx);
+    }
+    ctx->langCoro = nullptr;
   }
   free(ctx->resultStr);
   free(ctx->errorMsg);
@@ -103,6 +114,48 @@ static void PtyCancelInFlightWrite(LangModuleApi *api, void *obj) {
   LangSlot ctxSlot = api->GetAttr(api, obj, "__writeCtx");
   if (ctxSlot.type == LANG_SLOT_PTR && ctxSlot.value.ptrVal != nullptr) {
     static_cast<PtyAsyncContext *>(ctxSlot.value.ptrVal)->cancelFlag.store(1, std::memory_order_relaxed);
+  }
+}
+
+// Cancel an in-flight pool READ on this pty (single-slot registration on
+// __readCtx, symmetric to the write side). A parked poll/read holds the
+// master's open-file description alive past close(), which delays the tty
+// hangup a close relies on to unblock a stuck child - the read job must
+// stop promptly when close/kill/terminate runs.
+static void PtyCancelInFlightRead(LangModuleApi *api, void *obj) {
+  LangSlot ctxSlot = api->GetAttr(api, obj, "__readCtx");
+  if (ctxSlot.type == LANG_SLOT_PTR && ctxSlot.value.ptrVal != nullptr) {
+    static_cast<PtyAsyncContext *>(ctxSlot.value.ptrVal)->cancelFlag.store(1, std::memory_order_relaxed);
+  }
+}
+
+// poll() with a cancellation escape: long and indefinite waits are sliced
+// into ~50ms poll slices with a cancelFlag check between slices, so a
+// close on another thread stops the pool job promptly and releases the fd
+// description. Returns poll's verdict; a cancelled wait reports 0 (no
+// data) - the resume path distinguishes the cancellation via cancelFlag.
+static int PtyPollCancellable(struct pollfd *pfd, int timeoutMs, PtyAsyncContext *ctx) {
+  if (ctx == nullptr || (timeoutMs >= 0 && timeoutMs <= 50)) {
+    return PtyPollFd(pfd, timeoutMs);
+  }
+  double deadline = timeoutMs < 0 ? 0.0 : PtyNowMs() + timeoutMs;
+  for (;;) {
+    if (ctx->cancelFlag.load(std::memory_order_relaxed) != 0) {
+      return 0;
+    }
+    double remaining = 50.0;
+    if (timeoutMs >= 0) {
+      remaining = deadline - PtyNowMs();
+      if (remaining <= 0) {
+        return 0;
+      }
+    }
+    int slice = remaining < 50 ? (remaining < 1 ? 1 : static_cast<int>(remaining)) : 50;
+    int ret = poll(pfd, 1, slice);
+    if (ret != 0 || (ret < 0 && errno != EINTR)) {
+      return ret;
+    }
+    // Slice elapsed or interrupted: re-check cancel and deadline.
   }
 }
 
@@ -127,6 +180,56 @@ static pid_t GetChildPid(LangModuleApi *api, void *obj) {
   return static_cast<pid_t>(pidSlot.value.intVal);
 }
 
+// Drain a master fd until EOF/EIO/hangup, a quiet stretch, or the budget
+// expires. Empties the tty output queue the slave-side writer is blocked
+// on: a child can be SIGKILL-immune in an exit-path tty flush until the
+// queue drains or the hangup lands, and the hangup waits for the LAST
+// open-file-description reference (a pool reader parked in poll/read on
+// this fd holds one past close()). Bytes read here are discard-only -
+// TerminateChild runs on close semantics where the pending output is no
+// longer consumed; a concurrent wait() drain simply competes for the data.
+static void DrainMasterQuiet(int fd, double budgetMs) {
+  char buf[4096];
+  double deadline = PtyNowMs() + budgetMs;
+  int quietSlices = 0;
+  for (;;) {
+    double remaining = deadline - PtyNowMs();
+    if (remaining <= 0) {
+      return;
+    }
+    struct pollfd pfd;
+    pfd.fd = fd;
+    pfd.events = POLLIN;
+    pfd.revents = 0;
+    int slice = remaining < 50 ? (remaining < 1 ? 1 : static_cast<int>(remaining)) : 50;
+    int pr = poll(&pfd, 1, slice);
+    if (pr < 0) {
+      if (errno == EINTR) {
+        continue;
+      }
+      return;
+    }
+    if (pr == 0) {
+      // No event this slice: two quiet slices in a row mean the child is
+      // exiting normally (nothing queued) - do not spend the whole budget.
+      if (++quietSlices >= 2) {
+        return;
+      }
+      continue;
+    }
+    quietSlices = 0;
+    if (pfd.revents & (POLLHUP | POLLERR)) {
+      return;
+    }
+    if (pfd.revents & POLLIN) {
+      ssize_t n = read(fd, buf, sizeof(buf));
+      if (n <= 0) {
+        return;  // EOF/EIO: queue drained or the slave side is gone
+      }
+    }
+  }
+}
+
 // Terminate the child: SIGTERM, ~2s grace, then SIGKILL; reap the zombie.
 // The wait sections run inside a native wait point: a child stuck exiting
 // (its final pty write held by the kernel) makes the blocking waitpid below
@@ -144,6 +247,7 @@ static void TerminateChild(LangModuleApi *api, void *obj) {
   // pool write on this pty is cancelled here, before any close below.
   int masterFd = GetMasterFd(api, obj);
   PtyCancelInFlightWrite(api, obj);
+  PtyCancelInFlightRead(api, obj);
   int status = 0;
   bool reaped = false;
   bool closedMaster = false;
@@ -170,30 +274,54 @@ static void TerminateChild(LangModuleApi *api, void *obj) {
   if (!reaped) {
     kill(childPid, SIGKILL);
     // A child stuck writing to a full pty slave cannot finish exiting (the
-    // kernel holds it in the exit path until the write completes), so waitpid
-    // below would block forever. Closing the master fd makes the slave see a
-    // hangup, the stuck write fails with EIO, and the child can be reaped.
-    // The fd number is re-read from the object attribute instead of using the
-    // value captured before the grace loop: a concurrent close() (the caller
-    // racing this teardown) closes the master and resets the attribute, and a
-    // fresh spawn can then recycle the number for a DIFFERENT pty - closing
-    // the stale number blindly would hang up that unrelated master (observed:
-    // a fresh pty's first write failing EBADF because the previous pty's
-    // late teardown closed its recycled fd). When the attribute was already
-    // reset, the concurrent closer's own close has hung the pty up and the
-    // stuck child is unblocked either way.
+    // kernel holds it in the exit path until the write completes), so a
+    // blocking reap below would wait forever. Two unblock levers, in
+    // order: drain the master (empties the queue the child's exit-path
+    // flush is stuck on) and close the master (hangup fails the stuck
+    // write with EIO). The close only takes effect on the LAST
+    // open-file-description reference - a pool reader parked in poll/read
+    // holds one past close(), which is why the drain must precede it. The
+    // fd number is re-read from the object attribute instead of using the
+    // value captured before the grace loop: a concurrent close() (the
+    // caller racing this teardown) closes the master and resets the
+    // attribute, and a fresh spawn can then recycle the number for a
+    // DIFFERENT pty - closing the stale number blindly would hang up that
+    // unrelated master (observed: a fresh pty's first write failing EBADF
+    // because the previous pty's late teardown closed its recycled fd).
+    // When the attribute was already reset, the concurrent closer's own
+    // close has hung the pty up and the stuck child is unblocked either
+    // way.
     int currentFd = GetMasterFd(api, obj);
+    if (currentFd >= 0 && currentFd == masterFd) {
+      api->BeginNativeWait(api);
+      DrainMasterQuiet(currentFd, 1000.0);
+      api->EndNativeWait(api);
+    }
     if (currentFd >= 0 && currentFd == masterFd) {
       close(currentFd);
       closedMaster = true;
     }
-    // Blocking reap: retry EINTR (a handled signal interrupting the wait
-    // must not lose the zombie).
+    // Bounded reap: WNOHANG deadline pacing instead of a blocking waitpid.
+    // The blocking form is the VM-thread wedge face of the terminal-pane
+    // teardown (every watchdog dump lands at its EINTR-retry check): a
+    // child the SIGKILL cannot reach inside the kernel holds this thread
+    // forever, SIGURG escalation only retries the same syscall, and the
+    // coordinator never heartbeats again. A child still unreaped after the
+    // deadline is left to the exit-time reaper instead of pinning the VM
+    // thread; the object's pid/fd attributes are reset either way.
     api->BeginNativeWait(api);
+    double reapDeadline = PtyNowMs() + 3000.0;
     pid_t r = 0;
-    do {
-      r = waitpid(childPid, &status, 0);
-    } while (r == -1 && errno == EINTR);
+    for (;;) {
+      r = waitpid(childPid, &status, WNOHANG);
+      if (r != 0) {
+        break;
+      }
+      if (PtyNowMs() >= reapDeadline) {
+        break;
+      }
+      PtyPacedSleepMs(50);
+    }
     api->EndNativeWait(api);
     if (r == childPid) {
       reaped = true;
@@ -490,6 +618,10 @@ LangSlot PtyWrite(LangModuleApi *api, LangSlot *args, int argc) {
 LangSlot PtyRead(LangModuleApi *api, LangSlot *args, int argc) {
   if (api->resumeContext != nullptr) {
     PtyAsyncContext *ctx = static_cast<PtyAsyncContext *>(api->resumeContext);
+    // Drop the in-flight-read registration BEFORE freeing the context: the
+    // attribute must never name freed memory (a close racing this resume
+    // would flag a dead context otherwise).
+    api->SetAttr(api, api->namespaceObj, "__readCtx", api->MakeVoid());
     if (ctx->errorMsg != nullptr) {
       // Throw paths bypass the call-end sweep: free the context (and its
       // malloc'd message) before throwing -- copy into a std::string and
@@ -583,6 +715,12 @@ LangSlot PtyRead(LangModuleApi *api, LangSlot *args, int argc) {
   ctx->cancelFlag.store(0, std::memory_order_relaxed);
   ctx->timeoutMs = timeoutMs;
 
+  // Register the in-flight read on the object so the close/kill/terminate
+  // paths can flag it: a pool poll parked past close() holds the master's
+  // open-file description and delays the tty hangup (see
+  // PtyCancelInFlightRead). Single slot, symmetric to __writeCtx.
+  api->SetAttr(api, obj, "__readCtx", api->MakePtr(ctx));
+
   BlockingWorkQueue::Instance().Submit({
     .func =
       [](void *c) {
@@ -591,7 +729,7 @@ LangSlot PtyRead(LangModuleApi *api, LangSlot *args, int argc) {
         struct pollfd pfd;
         pfd.fd = pc->masterFd;
         pfd.events = POLLIN;
-        int ret = PtyPollFd(&pfd, pc->timeoutMs);
+        int ret = PtyPollCancellable(&pfd, pc->timeoutMs, pc);
         if (ret > 0) {
           ssize_t n = read(pc->masterFd, buf, sizeof(buf) - 1);
           if (n > 0) {
@@ -777,13 +915,16 @@ static int PtyWaitApplyResult(LangModuleApi *api, void *obj, PtyAsyncContext *ct
   if (ctx->waitState == 0) {
     // If still alive after draining, close the master fd to force a hangup;
     // the child sees EIO on its writes and can finish exiting. This is a
-    // last resort - the drain above is the primary unblock path. The fd
+    // last resort - the drain above is the primary unblock path. The in-
+    // flight pool read is cancelled first (it holds an open-file
+    // description past the close and would delay the hangup), and the fd
     // number is re-read from the object attribute: the drain window above
     // lasts up to 15s, long enough for a concurrent close() to free the
     // number and a fresh spawn to recycle it for a different pty - closing
     // the stale number blindly would hang up that unrelated master. When
     // the attribute was already reset, the concurrent closer's own close
     // has hung the pty up.
+    PtyCancelInFlightRead(api, obj);
     int currentFd = GetMasterFd(api, obj);
     if (currentFd >= 0 && currentFd == ctx->waitMasterFd) {
       close(currentFd);
@@ -990,6 +1131,10 @@ LangSlot PtyReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
   // Resume: extract result bytes and return (no decode)
   if (api->resumeContext != nullptr) {
     PtyAsyncContext *ctx = static_cast<PtyAsyncContext *>(api->resumeContext);
+    // Drop the in-flight-read registration BEFORE freeing the context: the
+    // attribute must never name freed memory (a close racing this resume
+    // would flag a dead context otherwise).
+    api->SetAttr(api, api->namespaceObj, "__readCtx", api->MakeVoid());
     if (ctx->errorMsg != nullptr) {
       // Throw paths bypass the call-end sweep: free the context (and its
       // malloc'd message) before throwing -- copy into a std::string and
@@ -1042,6 +1187,11 @@ LangSlot PtyReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
     ctx->langApi = api;
     ctx->masterFd = masterFd;
     ctx->timeoutMs = timeoutMs;
+    // Register the in-flight read on the object so the close/kill/terminate
+    // paths can flag it: a pool poll parked past close() holds the master's
+    // open-file description and delays the tty hangup (see
+    // PtyCancelInFlightRead). Single slot, symmetric to __writeCtx.
+    api->SetAttr(api, obj, "__readCtx", api->MakePtr(ctx));
 
     BlockingWorkQueue::Instance().Submit({
       .func =
@@ -1051,7 +1201,7 @@ LangSlot PtyReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
           struct pollfd pfd;
           pfd.fd = pc->masterFd;
           pfd.events = POLLIN;
-          int ret = PtyPollFd(&pfd, pc->timeoutMs);
+          int ret = PtyPollCancellable(&pfd, pc->timeoutMs, pc);
           if (ret < 0) {
             pc->errorMsg = strdup("pty.readBytes: poll failed");
             return;
