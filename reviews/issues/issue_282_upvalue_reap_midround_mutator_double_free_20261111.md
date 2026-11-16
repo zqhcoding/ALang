@@ -3,7 +3,7 @@
 - **分类**: 运行时（safepoint 屏障 × native wait 括号 × upvalue 池无锁链表）——内存破坏
 - **风险**: **高**——长驻 M:N 应用（native 阻塞调用 + 高频闭包/timer churn）在 rc 生产模式下随机 SIGABRT（libmalloc `POINTER_BEING_FREED_WAS_NOT_ALLOCATED`）；28 小时窗口即命中，累积运行时长越长概率越高
 - **日期**: 2026-11-11
-- **状态**: open（下游 freeaccess/aui 终端应用 2026-11-11 崩溃转储定案；11-10 的三份 `al_safepoint_straggler_child.al` 转储为 watchdog 测试子进程的预期 DumpAndAbort，非本单）
+- **状态**: resolved（2026-11-16 蓝军审计验收。修复 `ecf42914` 与本单同提交落树（2026-11-11）：三个修复面与单内「根因方向」逐条对应——漏洞 A `ExecutorNativeWaitEnd` 删除 collecting_ 早退无条件进屏障、漏洞 B `MnEnterSafepointIfRequested` 的 GcGuard 到达区分 pending（defer 保语义）/in-flight（持 `mu_` 等 `gcCv_` 至 drain）、防御 C `UpvaluePool::allUpvalues_` 收进 `listMutex_` 且 reap 改两阶段（锁内 unlink 收集、锁外 delete 级联）。守卫 `tests/coroutine/test_co_safepoint_uvchurn.al`（与修复同落盘）ASan 构建直跑 PASS；聚焦套件 coroutine 类目四模式轮全绿。状态行 2026-11-16 审计对齐——修复落树后未同步状态行，本轮补录）
 
 ## 观测行为（实测，crash dump `/var/folders/.../alang_crash/al_crash_20261111T043541Z_3525.log`）
 

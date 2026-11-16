@@ -3,7 +3,7 @@
 - **类别**：GC/引用记账（slab 取证层 × 并发 mutator）
 - **风险**：**高**（死引用探针无同步读已释放槽位，与槽位再分配写者构成真实 UAF 形竞争；GcHeader 非原子旗标跨线程读写；M:N chaos 下确定性触发）
 - **日期**：2026-10-27
-- **状态**：open（蓝军 #208 验收轮 TSan 判据发现；与 #207 单 open 面 premature-free/SLABTRAP 记账缺口同域）
+- **状态**: resolved（2026-10-29 蓝军验收通过：HEAD TSan 九轮两面零出现；状态行 2026-11-16 审计对齐）
 
 ## 观测行为（实测，Linux x86_64 9800X3D，TSan 构建 HEAD 9a275a52 + gc_children 修复）
 

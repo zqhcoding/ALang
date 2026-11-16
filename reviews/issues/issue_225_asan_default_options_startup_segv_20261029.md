@@ -3,7 +3,7 @@
 - **分类**: 运行时（crash dump × ASan 集成）/ Linux
 - **风险**: **高**（Linux 上所有带该 TU 的 ASan UT 在启动即崩——泄漏门禁 UT（resume_free）三轮全 FAIL；检测能力整体下线，非单测面）
 - **日期**: 2026-10-29（蓝军 ub 验收会话甄别）
-- **状态**: open（红方立案待修复；引入提交 = `5a131816`（本批"keep __asan_default_options allocation-free"）——上一轮验收基线（bece1a11 + 296a3fc0）同 UT 三平台全绿，本批后 Linux 恒崩）
+- **状态**: resolved（2026-11-04 蓝军独立验收通过：ub 实弹重建轻档 UT；状态行 2026-11-16 审计对齐）
 - **关联**: #219（取证自足四 dump 闭环依赖该函数族）/ 5ce84806（取证特性本体）/ tests/run.sh 泄漏门禁
 
 ## 观测行为（实测，ub Linux x86_64 gcc 15.2，HEAD `06122eb8`）

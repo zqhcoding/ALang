@@ -3,7 +3,7 @@
 - 类别：VM / GC 策略与 watchdog 交互
 - 风险：高（正常大文件预览可杀死整个进程）
 - 日期：2026-10-20
-- 状态：已修复（自适应阈值上限 + watchdog collect 进度感知）
+- 状态：resolved（2026-11-03 蓝军验收通过：守卫 test_gc_burst_threshold_cap 直跑绿 + Release 双轮 + A/B；状态行 2026-11-16 审计对齐）
 
 ## 观测行为（实测）
 

@@ -10,7 +10,7 @@
 2026-10-21
 
 ## 状态
-open（未修复；已排除 GC 回收频率因素）
+resolved（2026-10-27 蓝军 w2 全量矩阵复核：mem_suite 29/29 且 mem_gc_string_join PASS——Peak 2.3GB 收敛；状态行 2026-11-16 审计对齐）
 
 ## 现象（实测）
 `tests/gc/mem_suite/src/mem_gc_string_join.al`（join/concat 字符串churn，活动集仅数 KB）在监控下 RSS 全程单调爬升直至进程退出：

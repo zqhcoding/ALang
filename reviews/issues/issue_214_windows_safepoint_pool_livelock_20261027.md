@@ -3,7 +3,7 @@
 - **类别**：C++ UT / M:N 调度（safepoint 池）/ 平台（Windows）
 - **风险**：**高**（UT 层确定性 livelock——967s 无进展被人工终止；同 UT 在 Linux/macOS 秒级过；Windows 全量门禁被单 UT 无限阻塞）
 - **日期**：2026-10-27
-- **状态**：open（蓝军 w2 全量矩阵发现；**间歇型**——2026-10-27 后续聚焦复验（-single -only gc -withSuites）同 UT 6s PASS，livelock 与负载/时序相关：131 分钟全量矩阵（后段高负载）命中 1 次，聚焦轮未现。风险不变：命中即 16 分钟+ 门禁阻塞且无 per-UT 超时兜底）
+- **状态**: resolved（2026-11-03 蓝军验收落账：per-executor 原子旗标抢占通道 livelock 层证据链；状态行 2026-11-16 审计对齐）
 
 ## 观测行为（实测，w2 i7-1260P，HEAD bece1a11 + 蓝军可移植补丁，Release build.ps1 rc=0）
 

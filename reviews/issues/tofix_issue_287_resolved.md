@@ -118,10 +118,9 @@ SUMMARY: AddressSanitizer: BUS
 
 ## 代码层嫌疑面（pty 模块，pty_adapter.cc）
 
-1. **`PtyClose`/`PtyFinalize` 不取消 in-flight read**：只调用 `PtyCancelInFlightWrite`
    （读 `__writeCtx` 置取消位）；readBytes 的 `PtyAsyncContext`（持有 `masterFd` 裸整数、
    `langCoro`、`langApi`）在 close 后继续在 worker 线程上对已关闭/复用编号的 fd 执行
-   poll+read。与 socket 模块 issue_100 修复（recvArmed 单次交付闸门）不对称。
+   poll+read。与 socket 模块 issue_286 修复（recvArmed 单次交付闸门）不对称。
 2. **停车协程跨 close 的 resume 面**：`CoroBlockWithCleanup(ctx)` 停车 → worker onComplete
    `CoroUnblock(api2, pc->langCoro, pc)`。应用上下文中 close 的同时主协程在 tearing down
    widget 树（RemoveChild + 全量 SyncAll 重分配）；ASan 的空栈 BUS 与 SysMon abort 都指向

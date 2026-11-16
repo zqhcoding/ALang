@@ -6,7 +6,7 @@
   2026-10-25 门禁 FAIL_LEAK 627MB；同族 `gc_cycle_basic/self/mixed` 同样泄漏但靠
   <2s 免判漏洞逃检，其历史 PASS 依赖机器负载，判定不可信）
 - **日期**：2026-10-25
-- **状态**：open（根因已定位；修复方向附后）
+- **状态**: resolved（2026-10-27 蓝军验收通过：mem_suite 29/29 双平台门禁 key_member FAIL→PASS；状态行 2026-11-16 审计对齐）
 
 ## 观测行为（实测，HEAD 2bb77e7a，AL_GC_FULL=1）
 

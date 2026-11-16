@@ -3,7 +3,7 @@
 - **类目**：多项归并（编译器/VM/模块 API 小缺陷与语义缺口）
 - **风险**：低—中
 - **日期**：2026-11-02
-- **状态**：open
+- **状态**: resolved（2026-11-03 蓝军验收通过：tofix_issue_252 逐项守卫随双轮套件全绿；状态行 2026-11-16 审计对齐）
 - **复验**：2026-11-02 在最新构建上逐项复验，10 项全部仍存在：1 dict 点写丢失、
   2 subn 缺失（AttributeError）、3 json() 无 import 返 void、4 `>:` 引号分支
   主路径失效（ValueError: invalid input for int type）、5 ignore=replace、

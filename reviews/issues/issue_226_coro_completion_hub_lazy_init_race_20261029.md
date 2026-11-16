@@ -3,7 +3,7 @@
 - **分类**: 原生模块（coro 完成中枢 × time.sleep）/ M:N 并发
 - **风险**: **高**（不止噪音：T3 可读到 `mode_ == kModeEventLoop` 而函数指针字段半写入态——`AddTimer` 经未初始化的 `addTimerFn_`/`getLoopFn_` 野指针调用；两个以上协程并发 sleep 的 M:N 应用即可命中）
 - **日期**: 2026-10-29（蓝军 TSan 验收腿发现）
-- **状态**: open（红方立案待修复）
+- **状态**: resolved（2026-10-30 蓝军验收通过：修复 `d65e28a0` initMutex_ 双检锁 + 指针写先于 mode_；状态行 2026-11-16 审计对齐）
 - **关联**: #213（本单验收时新出——#213 所修探针读/marked 位两面在 HEAD 九轮判据零出现，本族为交织批次 `5924e064` coro 完成中枢引入的新面）；#208 同域（CoroUnblock 通道）
 
 ## 观测行为（实测，ub Linux TSan 构建，HEAD `06122eb8`，TSAN_OPTIONS=halt_on_error=0）
