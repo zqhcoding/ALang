@@ -25,4 +25,8 @@ ra = Poll()
 assert(ra["op"] == "rcAudit", "rcAudit op")
 assert(ra["corrupt"] == 0, %"bookkeeping damage: {ra['corruptSamples']}")
 assert(ra["audited"] > 0 && ra["edges"] > 0, "ledger populated")
+for k : ["audited", "unaccounted", "corrupt", "edges", "unaccountedByType", "corruptByType",
+         "unaccountedSamples", "corruptSamples"] {
+  assert(ra.keys().contains(k), %"rcAudit report missing key {k}")
+}
 print("17.3.4 OK")

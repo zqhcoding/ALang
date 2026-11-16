@@ -14343,6 +14343,10 @@ Guard: `tests/SPEC/17_memory_governance/1_pure_rc/`.
 
 - Objects may define `__finalize`; it runs at destruction (at most once)
   to return native resources (handles/sockets/temp files).
+  Implementation note: the effective path today is the attrs-registered
+  `__finalize` (the native-handle registration shape); the class-method
+  form is not wired yet (the mirror is committed red:
+  `tests/SPEC/17_memory_governance/2_lifecycle_finalize/`).
 - Finalizers must not resurrect objects or create new cycle dependencies;
   exceptions thrown inside a finalizer are swallowed and logged (no catch
   surface in finalizer context).
@@ -14426,6 +14430,10 @@ probing, visible in `sys.modules`).
   after arrival the thread joins every convergence round until terminal.
 - Returns void; results are observed via `gc.stats()["lastCollect"]`
   (four states: `completed | truncated | deferred | refused`).
+- **Request merging**: overlapping in-flight automatic rounds merge with
+  the request (explicit wins, pacing bypassed); inside the merge window a
+  later collect may legitimately read `deferred`/`none` from
+  `lastCollect` until the merged round reaches its terminal state.
 
 Guard: `tests/SPEC/17_memory_governance/6_collect/`.
 
@@ -14474,9 +14482,13 @@ Guard: `tests/SPEC/17_memory_governance/8_diagnostics/`.
   unknown ids error.
 - `gc.rcAudit()`: the **universal rc bookkeeping audit** - per non-interned,
   non-namespace heap object, the diff of rc against its enumerable strong
-  units (root slots + heap child edges + collector pins). `unaccounted`
-  (rc above expected: the non-enumerable C++ holder signal, samples carry
-  reverse-walk holder names) and `corrupt` (rc below expected:
+  units (root slots + heap child edges + collector pins). Report keys:
+  `audited`/`unaccounted`/`corrupt`/`edges` (ledger totals),
+  `unaccountedByType`/`corruptByType` ((type:class) histograms),
+  `unaccountedSamples`/`corruptSamples` (up to 8 samples: `type`/`rc`/
+  `expected`/`flags` (sweepGrace bits, the pin arbitration state)/
+  `holders` (reverse-walk naming)). `unaccounted` (rc above expected:
+  the non-enumerable C++ holder signal) and `corrupt` (rc below expected:
   bookkeeping damage - a hard invariant that must stay zero).
 - `gc.result()`: fetches the last diagnostic report (the two-step
   protocol's pickup window).
@@ -14500,6 +14512,11 @@ the residual heap on the **normal completion path** (`VM::Run` returned,
   exceeds their internal edges = the non-enumerable C++ holder signal),
   with reverse-holder naming and creation sites per dangling sample
   (cross-referenced with `AL_GC_SITES`).
+- Non-leak bookkeeping buckets: `candidatePinned`/`birthPinned` (the
+  collector's own pins ride inside rc; reported separately) - non-zero
+  values are NOT leak signals; `abandonedNewborns` is an aggregate note
+  (abandoned newborns carry no per-object flag, surfacing as singleton
+  dangling roots bounded by that counter).
 - Report: `<dump dir>/alang_gc_leakcanary.log` (append mode), **format
   frozen** (version field v1 in the header); `SystemExit`, panic and
   emergency-release paths never trigger it.

@@ -14520,7 +14520,9 @@ ALang 的内存管理以**引用计数为唯一生产回收路径**（纯 RC）�
 #### 17.1.2 生命周期与终结器
 
 - 对象可定义 `__finalize` 方法；析构时自动调用（至多一次），用于归还原生
-  资源（句柄/socket/临时文件）。
+  资源（句柄/socket/临时文件）。实现注记：当前生效路径为 attrs 注册的
+  `__finalize`（原生句柄对象的注册形态）；类方法形态的 finalizer 尚未
+  接线（镜像 RED 在案：`tests/SPEC/17_memory_governance/2_lifecycle_finalize/`）。
 - 终结器内不得复活对象或制造新环依赖；终结器抛出的异常被吞并并记录诊断
   （终结器上下文无 catch 面）。
 - 进程正常退出路径（`~VM`）先清空根集、跑完延迟释放队列，再整体释放残堆；
@@ -14588,6 +14590,9 @@ void。适用于父→子的非所有权边（观察者、缓存、回指）。
   无守卫 cadence 窗口到达；到达后逐轮参战直至终态。
 - 返回 void；结果经 `gc.stats()["lastCollect"]` 观测（四态：
   `completed | truncated | deferred | refused`）。
+- **请求合并**：与 in-flight 自动轮交叠时合并（显式请求优先，免 pacing）；
+  合并窗口内后续 collect 的 `lastCollect` 可合法读到 `deferred`/`none`，
+  直至合并轮到达终态。
 
 守卫：`tests/SPEC/17_memory_governance/6_collect/`。
 
@@ -14626,8 +14631,12 @@ issue 调用返回 void → 轮次在下一语句级窗口跑 → `gc.result()` 
 - `gc.snapshot()`：全堆直方图档案（≤8 个），返回 `id`。
 - `gc.diff(id)`：与档案差分（`total` + `byType`）；未知 id 报错。
 - `gc.rcAudit()`：**全堆 rc 记账审计**——对每个非 interned、非命名空间对象
-  diff rc 与可枚举强单位（根槽 + 堆子边 + 收集器 pin）。`unaccounted`（rc >
-  expected：不可枚举 C++ 持有信号，样本附反查 holder 点名）与 `corrupt`
+  diff rc 与可枚举强单位（根槽 + 堆子边 + 收集器 pin）。报告键：
+  `audited`/`unaccounted`/`corrupt`/`edges`（账本总量）、
+  `unaccountedByType`/`corruptByType`（(类型:类) 直方图）、
+  `unaccountedSamples`/`corruptSamples`（≤8 样本：`type`/`rc`/`expected`/
+  `flags`（sweepGrace 位，pin 仲裁态）/`holders`（反查点名））。
+  `unaccounted`（rc > expected：不可枚举 C++ 持有信号）与 `corrupt`
   （rc < expected：记账损坏，硬不变量须为 0）。
 - `gc.result()`：取上一次诊断轮报告（两步协议的取件口）。
 
@@ -14644,7 +14653,10 @@ issue 调用返回 void → 轮次在下一语句级窗口跑 → `gc.result()` 
 - 分类：**by-design 保留**（interned 串、模块命名空间及其可达闭包、原生
   持有集）与**泄漏**；泄漏内部按强边连通分量分组——纯环岛 vs 悬空根分量
   （rc 超出内部边的成员 = 不可枚举 C++ 持有信号），悬空样本附反查 holder
-  点名与创建站点（17.4.1 与 `AL_GC_SITES` 交叉）。
+  点名与创建站点（与 `AL_GC_SITES` 交叉）。
+- 非泄漏的记账桶：`candidatePinned`/`birthPinned`（收集器自有 pin 随 rc
+  计入，报告单列）——非零**不是**泄漏信号；`abandonedNewborns` 为聚合
+  注记（弃儿新生儿无逐对象旗标，呈悬空单例形态，以该计数为界）。
 - 报告：`<dump dir>/alang_gc_leakcanary.log`（追加式），**格式冻结**（头部
   版本字段 v1）；`SystemExit`/panic/紧急释放路径不触发。
 - 指纹门：`tests/gc/baselines/canary_fingerprint.txt` 对固定负载的稳定字段
