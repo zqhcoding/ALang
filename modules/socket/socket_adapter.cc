@@ -80,6 +80,7 @@ static void SocketRecvParkCleanup(void *ctx) {
     return;
   }
   sc->cancelled = 1;
+  sc->recvArmed = 0;
   LangModuleApi *api = static_cast<LangModuleApi *>(sc->langApi);
   if (api != nullptr) {
     CancelSocketTimer(api, sc);
@@ -400,6 +401,7 @@ static void OnSocketTimeout(void *ctxVoid, int, uint32_t) {
     // The fd stays open; the next tcpRecv re-watches it. Mark cancelled so a
     // stale event already in the epoll/kqueue batch is ignored by OnTcpReadEvent.
     ctx->cancelled = 1;
+    ctx->recvArmed = 0;
     int fd = static_cast<int>(reinterpret_cast<intptr_t>(ctx->handle));
     api->UnwatchFd(api->GetEventLoop(), fd);
   } else if (ctx->op == 3 && ctx->handle != nullptr) {
@@ -408,14 +410,16 @@ static void OnSocketTimeout(void *ctxVoid, int, uint32_t) {
     // stays open; datagrams arriving between calls stay buffered, and the
     // next udpRecvFrom re-watches.
     ctx->cancelled = 1;
+    ctx->recvArmed = 0;
     int fd = static_cast<int>(reinterpret_cast<intptr_t>(ctx->handle));
     api->UnwatchFd(api->GetEventLoop(), fd);
   } else if (ctx->op == 4) {
     // Accept timeout: the listener stays open and keeps queueing; only this
     // parked waiter is abandoned. Do not unwatch - a late connection event
-    // queues its fd for the next tcpAccept (the handler's cancelled guard
-    // routes it around the dead park).
+    // queues its fd for the next tcpAccept (the handler's cancelled and
+    // armed gates route it around the dead park).
     ctx->cancelled = 1;
+    ctx->recvArmed = 0;
   }
   // For recv (op==2) the connection stays open; a later recv may still succeed.
   api->CoroUnblock(api, langCoro, ctx);
@@ -572,6 +576,10 @@ static void OnTcpConnectEvent(void *ctxVoid, int fd, uint32_t events) {
   // Connected successfully - cancel timeout and register for read events.
   // NODELAY keeps request-response round-trips out of the Nagle + delayed-ACK
   // stall window (the client function set is streaming-oriented by contract).
+  // recvArmed stays 0: no recv is parked yet, so read events are inert until
+  // the first recv arms its wait - an early EOF/RST waits in the kernel for
+  // the caller's first read instead of delivering into a coro that already
+  // resumed from the connect.
   CancelSocketTimer(api, ctx);
   SocketTcpSetNoDelay(fd);
   api->WatchFd(api->GetEventLoop(), fd, LANG_EVENT_READ, OnTcpReadEvent, ctx);
@@ -603,6 +611,19 @@ static void OnTcpReadEvent(void *ctxVoid, int fd, uint32_t events) {
     return;
   }
 
+  // Terminal-delivery gate: once this wait's event staged its outcome, the
+  // wait is over - later events on the same fd must be inert until the next
+  // recv re-arms (the park sets recvArmed). Without the gate, a client that
+  // sends and closes within microseconds stages a successful read and then
+  // delivers the trailing EOF/RST as a second event for the same parked
+  // recv: that second event frees the just-staged result under the resuming
+  // coroutine (heap-use-after-free, and in non-ASan builds the resume's
+  // later free aborts as a malloc double free) and re-unblocks a coroutine
+  // that is already mid-resume.
+  if (ctx->recvArmed == 0) {
+    return;
+  }
+
   // Ownership guard: the watch entry can outlive the fd it was armed for. A
   // tcpClose on another coroutine unwatched and closed the fd before this
   // recv's park-setup re-armed the watch (the setup's cancelled store races
@@ -627,6 +648,7 @@ static void OnTcpReadEvent(void *ctxVoid, int fd, uint32_t events) {
   if (readCap > (int)sizeof(stackBuf)) {
     heapBuf = (char *)malloc((size_t)readCap);
     if (heapBuf == nullptr) {
+      ctx->recvArmed = 0;
       if (ctx->resultStr != nullptr) {
         free((void *)ctx->resultStr);
         ctx->resultStr = nullptr;
@@ -644,6 +666,7 @@ static void OnTcpReadEvent(void *ctxVoid, int fd, uint32_t events) {
   if (n > 0) {
     char *data = (char *)malloc((size_t)n + 1);
     if (data == nullptr) {
+      ctx->recvArmed = 0;
       if (heapBuf != nullptr) {
         free(heapBuf);
       }
@@ -671,6 +694,7 @@ static void OnTcpReadEvent(void *ctxVoid, int fd, uint32_t events) {
     ctx->resultInt = n;
     ctx->resultType = 3;
     ctx->resultStatus = 1;
+    ctx->recvArmed = 0;
     CancelSocketTimer(api, ctx);
     api->CoroUnblock(api, langCoro, ctx);
     api->StopEventLoop(api->GetEventLoop());
@@ -685,6 +709,7 @@ static void OnTcpReadEvent(void *ctxVoid, int fd, uint32_t events) {
     ctx->resultStr = strdup("");
     ctx->resultInt = 0;
     ctx->resultStatus = 1;
+    ctx->recvArmed = 0;
     ctx->handle = nullptr;
     CancelSocketTimer(api, ctx);
     api->UnwatchFd(api->GetEventLoop(), fd);
@@ -712,6 +737,7 @@ static void OnTcpReadEvent(void *ctxVoid, int fd, uint32_t events) {
     }
     ctx->firstErrcode = err;
 #endif
+    ctx->recvArmed = 0;
     if (heapBuf != nullptr) {
       free(heapBuf);
     }
@@ -984,7 +1010,10 @@ LangSlot SocketTcpRecv(LangModuleApi *api, LangSlot *args, int argc) {
   SocketContextRetain(ctx);
 
   // Re-watch the fd for read events. A previous recv timeout unwatches the
-  // fd to prevent spurious OnTcpReadEvent; re-arm it for this recv.
+  // fd to prevent spurious OnTcpReadEvent; re-arm it for this recv. The arm
+  // makes this wait the event consumer: it stages exactly one outcome, then
+  // later events on the fd are inert until the next recv re-arms.
+  ctx->recvArmed = 1;
   if (ctx->handle != nullptr) {
     int fd = static_cast<int>(reinterpret_cast<intptr_t>(ctx->handle));
     api->WatchFd(api->GetEventLoop(), fd, LANG_EVENT_READ, OnTcpReadEvent, ctx);
@@ -1147,6 +1176,9 @@ LangSlot SocketTcpRecvBytes(LangModuleApi *api, LangSlot *args, int argc) {
   // Park reference: same two-reference contract as tcpRecv.
   SocketContextRetain(ctx);
 
+  // Arm the wait before the watch goes up (see tcpRecv): one outcome per
+  // park, later events inert until the next recv re-arms.
+  ctx->recvArmed = 1;
   if (ctx->handle != nullptr) {
     int fd = static_cast<int>(reinterpret_cast<intptr_t>(ctx->handle));
     api->WatchFd(api->GetEventLoop(), fd, LANG_EVENT_READ, OnTcpReadEvent, ctx);
@@ -1206,6 +1238,7 @@ LangSlot SocketTcpClose(LangModuleApi *api, LangSlot *args, int argc) {
     // happen. DelTimer from this worker thread waits out a callback that is
     // mid-invoke on the loop thread.
     CancelSocketTimer(api, ctx);
+    ctx->recvArmed = 0;
     if (ctx->handle != nullptr) {
       int fd = static_cast<int>(reinterpret_cast<intptr_t>(ctx->handle));
       api->UnwatchFd(api->GetEventLoop(), fd);
@@ -1222,6 +1255,7 @@ LangSlot SocketTcpClose(LangModuleApi *api, LangSlot *args, int argc) {
     // for the in-flight resume.
     if (ctx->op == 2 || ctx->op == 3) {
       ctx->cancelled = 1;
+      ctx->recvArmed = 0;
       ctx->firstErrcode = kSockErrClosed;
       api->CoroUnblockByContext(api, ctx);
     }
@@ -1284,11 +1318,15 @@ static void OnTcpAcceptEvent(void *ctxVoid, int listenFd, uint32_t events) {
     // Manual mode: hand the connection to a parked tcpAccept, or queue it
     // for the next one. A cancelled accept (timeout already fired, resume
     // not run yet) no longer owns a parked waiter, so the connection must
-    // be queued, never delivered through the dead park.
-    if (!ctx->cancelled && ctx->op == 4 && ctx->langCoro != nullptr) {
+    // be queued, never delivered through the dead park. The armed gate
+    // scopes that to one delivery per park: a second connection event in
+    // the same kqueue batch (the resume has not cleared langCoro yet) must
+    // queue too, not re-unblock the coro that is already mid-resume.
+    if (ctx->recvArmed != 0 && !ctx->cancelled && ctx->op == 4 && ctx->langCoro != nullptr) {
       void *langCoro = ctx->langCoro;
       ctx->resultInt = clientFd;
       ctx->resultStatus = 1;
+      ctx->recvArmed = 0;
       CancelSocketTimer(api, ctx);
       api->CoroUnblock(api, langCoro, ctx);
       api->StopEventLoop(api->GetEventLoop());
@@ -1409,6 +1447,7 @@ LangSlot SocketTcpAccept(LangModuleApi *api, LangSlot *args, int argc) {
     ctx->resultStatus = 0;
     ctx->resultInt = 0;
     ctx->langCoro = nullptr;
+    ctx->recvArmed = 0;
     SocketContextRelease(ctx);  // park reference
     if (soErr != 0 && resultStatus == 0) {
 #ifdef _WIN32
@@ -1492,6 +1531,12 @@ LangSlot SocketTcpAccept(LangModuleApi *api, LangSlot *args, int argc) {
   // resume branch or the park cleanup; the listener container owns the other).
   SocketContextRetain(ctx);
 
+  // Arm the accept wait (same one-outcome-per-park contract as the recv
+  // gate): a batch of queued connection events must deliver exactly once -
+  // later events in the same kqueue batch fall through to the pending queue
+  // instead of re-unblocking the parked coro mid-resume.
+  ctx->recvArmed = 1;
+
   // Re-arm the accept watcher for this park (same replace semantics tcpRecv
   // relies on; the timeout path leaves the watcher armed, so this only
   // refreshes the callback binding).
@@ -1554,6 +1599,15 @@ static void OnUdpReadEvent(void *ctxVoid, int fd, uint32_t events) {
     return;
   }
 
+  // Terminal-delivery gate: same contract as OnTcpReadEvent - a datagram or
+  // error staged by one event ends the wait; later events are inert until
+  // the next udpRecvFrom re-arms. Two queued datagrams for one parked
+  // recvfrom would otherwise free/restage the result under the resuming
+  // coroutine.
+  if (ctx->recvArmed == 0) {
+    return;
+  }
+
   // Ownership guard (same contract as OnTcpReadEvent): a stale watch entry
   // that outlived its ctx's fd must never recvfrom - or on error unwatch -
   // a stranger's socket after the kernel recycled the fd value.
@@ -1579,6 +1633,7 @@ static void OnUdpReadEvent(void *ctxVoid, int fd, uint32_t events) {
 #endif
     // Real recv error: surface it on resume instead of hanging forever.
     ctx->firstErrcode = err;
+    ctx->recvArmed = 0;
     CancelSocketTimer(api, ctx);
     api->UnwatchFd(api->GetEventLoop(), fd);
     api->CoroUnblock(api, langCoro, ctx);
@@ -1590,6 +1645,7 @@ static void OnUdpReadEvent(void *ctxVoid, int fd, uint32_t events) {
   if (dataCopy == nullptr) {
     // Out of memory: surface as an error on resume instead of a silent void.
     ctx->firstErrcode = ENOMEM;
+    ctx->recvArmed = 0;
     CancelSocketTimer(api, ctx);
     api->UnwatchFd(api->GetEventLoop(), fd);
     api->CoroUnblock(api, langCoro, ctx);
@@ -1614,6 +1670,7 @@ static void OnUdpReadEvent(void *ctxVoid, int fd, uint32_t events) {
   inet_ntop(AF_INET, &peerAddr.sin_addr, peerHost, sizeof(peerHost));
   ctx->peerHost = strdup(peerHost);
 
+  ctx->recvArmed = 0;
   CancelSocketTimer(api, ctx);
   api->UnwatchFd(api->GetEventLoop(), fd);
   api->CoroUnblock(api, langCoro, ctx);
@@ -1811,7 +1868,10 @@ LangSlot SocketUdpRecvfrom(LangModuleApi *api, LangSlot *args, int argc) {
   SocketContextRetain(ctx);
 
   // Watch the fd for this call only; datagrams arriving between calls stay
-  // buffered in the socket (same on-demand pattern as tcpRecv).
+  // buffered in the socket (same on-demand pattern as tcpRecv). Arm the wait
+  // with the watch: one outcome per park, later events inert until the next
+  // udpRecvFrom re-arms.
+  ctx->recvArmed = 1;
   int fd = static_cast<int>(reinterpret_cast<intptr_t>(ctx->handle));
   api->WatchFd(api->GetEventLoop(), fd, LANG_EVENT_READ, OnUdpReadEvent, ctx);
 
@@ -1883,6 +1943,7 @@ LangSlot SocketUdpClose(LangModuleApi *api, LangSlot *args, int argc) {
   // listener fd (nothing can consume them after teardown).
   if (ctx->op == 2 || ctx->op == 3 || ctx->op == 4) {
     ctx->cancelled = 1;
+    ctx->recvArmed = 0;
     ctx->firstErrcode = kSockErrClosed;
     api->CoroUnblockByContext(api, ctx);
   }

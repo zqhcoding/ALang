@@ -25,6 +25,9 @@ typedef struct SocketContext {
   void *timerHandle;     // active event-loop timer, or NULL; deleted on completion
   int cancelled;         // 1 = operation cancelled (timeout/error on resume);
                          // bg connect callback must check and free ctx itself
+  int recvArmed;         // 1 = a recv/recvfrom wait owns this ctx's read events
+                         // until it delivers one outcome; later events stay
+                         // inert until the next recv re-arms the wait
 
   // Manual-listener state (tcpListen manual=true): the listener accepts
   // connections into a bounded pending queue instead of running the built-in
