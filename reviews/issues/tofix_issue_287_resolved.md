@@ -1,6 +1,39 @@
 # tofix_issue_287 — 终端 pane 关闭序列楔死 VM（SysMon abort / 协程栈 BUS）
 
-- **状态**: open（standalone 复现待补；应用上下文触发序列 100% 可复现；嫌疑面分析见下）
+- **状态**: **resolved（2026-11-16）**。两个失败面均已定位并修复：
+  1. **release 楔死面（决定性证据）**：watchdog dump 的 VM 线程栈全部落点
+     `PtyClose → TerminateChild` 的**阻塞 waitpid EINTR 重试环**（反汇编钉定
+     TerminateChild+600），11/11 份 dump 同一形态——child 收 SIGKILL 后在内核
+     退出路径的 tty 写上不可中断，而 master 的挂断被 pool 上 in-flight 的
+     poll/read 持有的 open file description 推迟，阻塞收尸永等；SIGURG 升级
+     只会 EINTR 重试同一调用，协调者心跳永久停摆 → SysMon abort。
+  2. **ASan BUS 面**：暂存 (frame, ctx) 唤醒项跨越 `PtyAsyncContextFree`
+     存活，复用地址重放把已释放内存当 resumeContext。
+- **修复提交**: `68a33f5e` fix(pty): bound teardown reap, cancel pool reads,
+  drop staged wakes on free；`c7ba7cc9` fix(vm): revoke stale staged wakes at
+  park install
+- **修复内容**：
+  1. `TerminateChild` 阻塞收尸改为有界 WNOHANG 截止环（SIGKILL 后 3s）+ 收尸
+     前 `DrainMasterQuiet`（清空 slave 输出队列，解除退出路径卡写）——楔死面
+     在结构上不可能存活；
+  2. 读侧 ctx 登记 `__readCtx`（对称 `__writeCtx`），close/kill/terminate 置
+     取消位，池上 poll/read 分片检查取消位快速返回——及时释放 fd description，
+     挂断不再被推迟；
+  3. `PtyAsyncContextFree` 统一先 `CancelStagedNativeWake`（http 协议对齐）；
+  4. VM 侧双保险：`CoroBlockWithCleanup(2)/CoroBlock` 安装模块等待槽时吊销
+     `earlyWakes_` 中 ctx 不匹配的陈旧模块暂存项（`RevokeStaleModuleWakes`，
+     内部 null-ctx 暂存保留）；
+  5. finish-unref trace 行改在 unref 前取值（trace 门控的自由后读，ASan
+     use-after-poison，独立小修随本批）。
+- **验证**：聚焦套件 `--only pty,coroutine,socket` 四轮（默认/单 worker/强制
+  并行/压力）全绿；http 类套件内因 ASan 预载未穿透 runner 而环境性 abort，
+  直跑（正确 runtime 预载）8/8 代表用例 PASS 复核无回归；契约测试
+  `test_pty_close_inflight_read.al` 6/6 绿；新守卫
+  `test_pty_close_stuck_writer_bounded.al` PASS；standalone 负控探针
+  probe_stage/probe_stage_b/probe_wedge_w1-w4 全有界（close 52ms–2.1s）；
+  signal/time/os/fs 模块 park 用户直跑抽查 PASS。应用上下文 fixture 已不在
+  树中，ASan 双 tab 序列的实机复验待实机。
+- **日期**: 2026-11-16
 - **环境**: macOS build host，arm64；release 与 ASan 两种构建均复现（ASan 更易触发）
 
 ## 现象
