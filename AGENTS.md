@@ -30,6 +30,7 @@ This file is loaded into every agent session. Reference depth lives in `docs/age
 | **NEVER use `ALANG_SKIP_FORMAT=1`** (format-gate escape valve is human-only) | manual: strict, no exemption; hook also blocks agent-marked sessions |
 | **No private machine/dev info in-tree** (see Sensitive Info Neutrality) | manual: scrub before commit; `git diff --cached` review |
 | **Repro/probe cases only under `tests/`** (see Repro Case Placement); `agent/` is removed and stays removed | `.githooks/pre-commit` blocks any `agent/**` staging; placement/standalone rules reviewed per commit |
+| **NEVER leave `TODO`/`FIXME`/`XXX` or any pending-work marker in code or comments** (see Code Style); every session closes its work — open defects are tracked in `reviews/issues/` tickets, never in comments | manual: strict, no exemption |
 
 Git hooks are active on any machine after its first `build.sh`/`build.ps1` run (sets
 `core.hooksPath` to `.githooks/`); one-time silent-skip if a repo has never been built.
@@ -76,6 +77,11 @@ Git hooks are active on any machine after its first `build.sh`/`build.ps1` run (
 
 ## Code Style — ENFORCED (clang-format + pre-commit)
 
+- **No pending-work markers in code or comments**: `TODO`, `FIXME`, `XXX`, or any
+  "to be done later" note is forbidden — every session's work must reach a closed
+  state. Guards assert the contract that is actually fixed and record open-face
+  signals as diagnostic output; open defects are tracked in `reviews/issues/`
+  tickets (paths in comments are fine), never as in-code markers.
 - Comments must be **self-contained**: no tracker numbers or process codenames
   (`issue #N`, `Stage/Phase N`, `Tier N`, `red/blue batch`). SPEC refs + concrete paths are fine.
 - **Comments English only** (no Chinese or other non-English).
@@ -176,7 +182,7 @@ Always run ALang from `output/bin/al` (`output/bin/al.exe` on Windows), NEVER fr
 - **Every test case validates with `assert()`** — never rely on `FAIL`/`PASS` prints alone;
   every `FAIL` path must `assert(false)` (non-zero exit). Print-only-FAIL tests are rejected.
 - **Fix the implementation, NOT the test**: never modify a test to avoid a failure. Keep tests
-  for unimplemented features as syntax-parsing tests; add unsupported features to the TODO list.
+  for unimplemented features as syntax-parsing tests; add unsupported features to the ticket backlog.
 - Only delete tests for features explicitly NOT supported (e.g. `do_while`).
 - Use a timeout to avoid infinite loops: `timeout 120 bash tests/run.sh`.
 - **Focused regression for partial changes**: `--only <cats>` / `--skip <cats>` /
@@ -234,8 +240,10 @@ A/B fixture apps) live **only under `tests/`** — nowhere else in the tree. The
 `agent/**`.
 
 - **Suite repros**: `tests/<category>/test_*.al` — standalone, in-tree fixtures only,
-  `assert()`-validated, within the per-test budget. Committed RED for open bugs (with a
-  `# TODO: mismatch` header noting the expected-red condition), green guards once fixed.
+  `assert()`-validated, within the per-test budget. Guards never ship as
+  TODO-marked expected-red: a guard asserts the contract that is fixed and records
+  remaining-face signals as diagnostic output; the open face itself is tracked in a
+  `reviews/issues/` ticket and the guard goes green in the same session that fixes it.
 - **Host-app soaks / acceptance harnesses**: `tests/handover/<case>/` with a README —
   still ALang-driven, prerequisites via env vars, run manually, never part of the default
   suite (see `tests/handover/tide_soak/`).
@@ -285,7 +293,7 @@ behavior gaps in the project's own code (`modules/*/*.cc`, `lang/c/*`) via the p
 ## Crash Handling
 
 On crash/segfault/heap corruption:
-1. Record a TODO subtask immediately, then finish the current primary task.
+1. Record a subtask for it immediately, then finish the current primary task.
 2. After the primary task, investigate each recorded crash.
 3. Memory-bug workflow: ASan (`-fsanitize=address -g -O1`) stack trace first; optimizer-only
    crashes try `-O2`+ASan then valgrind; path-dependent crashes suggest UAF/overflow — vary
@@ -325,8 +333,9 @@ VM/compiler/runtime problems found during internal work or reported by downstrea
 
 `tests/SPEC/` mirrors `SPEC_zh.md`. When the spec changes, update the matching
 SPEC tests in sync. Tests use `assert()`; if implementation disagrees with spec, write the test
-as the spec says and add `# TODO: mismatch — spec says X but impl does Y`. Non-testable
-sections can be skipped. Each `####` heading gets its own subdirectory under
+as the spec says — a spec/impl divergence is an open defect tracked in a `reviews/issues/`
+ticket (never as an in-comment marker), and the guard asserts the fixed contract while
+recording the divergence as diagnostic output. Non-testable sections can be skipped. Each `####` heading gets its own subdirectory under
 `tests/SPEC/<chapter>_<name>/<section>_<name>/<subsection>_<name>/` with a thin test.
 
 ## Logging (C++)
