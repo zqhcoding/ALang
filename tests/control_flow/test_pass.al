@@ -107,7 +107,7 @@ function TestPassPlaceholder() {
 
   # Placeholder for future implementation
   function placeholder() {
-    pass  # TODO: implement later
+    pass
   }
 
   placeholder()

@@ -1,5 +1,4 @@
 # SPEC sec.12.3.6: fs new interfaces - writeBytes, isLink, walk, stat, chmod, touch, FileObj new methods
-# TODO: impl pending - all tests RED until new interfaces are implemented
 import fs
 import path
 import sys

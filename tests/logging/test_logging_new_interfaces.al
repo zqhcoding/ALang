@@ -1,5 +1,4 @@
 # SPEC §12.4.1: logging new interfaces - shutdown, lastResort
-# TODO: impl pending - all tests RED until new interfaces are implemented
 import logging
 
 # Test 1: logging.shutdown closes all handlers (should not throw)

@@ -1,5 +1,4 @@
 # SPEC §12.3.8: time new interfaces - monotonic, monotonicMs, monotonicNs, now
-# TODO: impl pending - all tests RED until new interfaces are implemented
 import time
 
 # Test 1: time.monotonic returns float (alias for clock)

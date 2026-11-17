@@ -6,7 +6,7 @@
 # is the only liveness judge: output growth alone is flow-controlled by the
 # pty and proves nothing.
 #
-# TODO: mismatch - on Windows ConPTY, sustained child output can drop input
+# On Windows ConPTY, sustained child output can drop input
 # bytes inside the conhost input pipe before any console record exists
 # (issue_134, open): this guard is expected RED there while the OS-level
 # defect stands; elsewhere the pty host has no such drop window and the

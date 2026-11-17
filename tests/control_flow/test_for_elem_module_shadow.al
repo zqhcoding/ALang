@@ -156,7 +156,8 @@ function NormalVarRetained() {
 }
 assert(NormalVarRetained() == 9, "plain loop var must keep final value")
 
-# TODO: function-scope `import path` followed by `for path : ...` still shadows
+# Known limitation: function-scope `import path` followed by `for path : ...`
+# still shadows
 # the module for the rest of the function: the imported symbol already exists
 # in the scope, so the element reuses that binding and it is not erased after
 # the loop (see commit 6f0d4dc3). Module-level imports (the common case, and

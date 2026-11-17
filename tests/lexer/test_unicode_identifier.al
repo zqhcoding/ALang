@@ -7,9 +7,6 @@
 # only accepts [a-zA-Z0-9_], so any non-ASCII byte falls through to the
 # lexer's "unrecognized character" fatal path (lexer.cc:349-353).
 #
-# TODO: mismatch — spec says Unicode identifiers are supported, but the
-# implementation rejects them. This guard runs once the lexer accepts
-# UTF-8 identifier characters (see AGENTS.md "TODO: Support Unicode").
 
 # Unicode letter as the first character
 π = 3

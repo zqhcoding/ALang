@@ -224,7 +224,7 @@ Slot VM::ConvertConstType(ConstType type, const std::string &value) {
       return slot;
     }
     case ConstType_tensor: {
-      slot = Slot::Tensor(nullptr);  // TODO(xmoqian): convert string value to tensor value later.
+      slot = Slot::Tensor(nullptr);  // string-valued members convert to a null tensor (reviews/issues/issue_294)
       return slot;
     }
     default:

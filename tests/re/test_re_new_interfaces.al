@@ -1,5 +1,4 @@
 # SPEC §12.3.1: re new interfaces - escape, purge, X flag, groupDict, .re, .string, .pattern, .flags
-# TODO: impl pending - all tests RED until new interfaces are implemented
 import re
 
 # Test 1: re.escape escapes special characters

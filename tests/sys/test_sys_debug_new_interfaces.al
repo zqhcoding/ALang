@@ -1,6 +1,5 @@
 # SPEC §12.3.12: sys new interfaces - executable, path, modules
 # SPEC §12.3.14: debug new interfaces - locals, runUntilBreak
-# TODO: impl pending - all tests RED until new interfaces are implemented
 import sys
 import debug
 

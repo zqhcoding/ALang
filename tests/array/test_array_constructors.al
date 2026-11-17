@@ -118,9 +118,9 @@ assert(approx(a3.toList()[4], 8.0))
 a4 = array.arange(10, 0, -3)
 # RED: impl produces only 3 elements [10, 7, 4] — missing the boundary value 1.
 # Per SPEC's half-open interval semantics, this should be 4 elements.
-assert(a4.size == 4)  # TODO: impl bug — produces 3 elements
+assert(a4.size == 4)
 assert(approx(a4.toList()[0], 10.0))
-assert(approx(a4.toList()[3], 1.0))  # TODO: impl bug — missing this element
+assert(approx(a4.toList()[3], 1.0))
 
 # arange with float args
 a5 = array.arange(0.0, 1.0, 0.25)

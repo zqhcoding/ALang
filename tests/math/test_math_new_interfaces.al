@@ -1,5 +1,4 @@
 # SPEC §12.3.4: math new interfaces - isinf/isnan/isfinite, hyperbolic, utility, stats, special, seed
-# TODO: impl pending - all tests RED until new interfaces are implemented
 import math
 
 # Test 1: isinf/isnan/isfinite

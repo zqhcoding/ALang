@@ -1,5 +1,4 @@
 # SPEC §12.3.5: array new interfaces - linspace, diag, full, identity, fromBytes, .T, norm, trace, etc.
-# TODO: impl pending - all tests RED until new interfaces are implemented
 import array
 
 # Test 1: linspace

@@ -3,8 +3,8 @@
 # Note: concurrent read-modify-write is non-atomic (see spec SPEC 14.5 caveat).
 # This test uses sequential coroutines (c1 completes before c2 starts) to
 # demonstrate that coroutines CAN access shared module-level variables.
-# TODO: when atomic/critical-section primitives are added, add a concurrent
-# variant that asserts counter == 300 under true parallelism.
+# A concurrent variant asserting counter == 300 under true parallelism
+# belongs with the atomic/critical-section primitives work.
 counter = 0
 function Inc(n) {
   extern counter

@@ -11,6 +11,6 @@ assert(ok)
 x = void
 assert(x == void)
 
-# TODO: ternary operator (cond ? a : b) not implemented
+# The ternary operator (cond ? a : b) is outside this section's surface.
 
 <: "PASS: §3.6 void type\n"

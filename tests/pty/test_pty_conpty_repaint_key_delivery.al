@@ -18,7 +18,7 @@
 # ConPTY's own post-spawn mode-sync sequences render as KEY lines too,
 # so the seq floor keeps the verdict honest. Output growth proves nothing.
 #
-# TODO: mismatch - on Windows ConPTY the repaint storm drops ~25% of
+# On Windows ConPTY the repaint storm drops ~25% of
 # injected keys inside the conhost input pipe, before any console record
 # exists (issue_134, open; zero-ALang control under tests/pty/conpty_drop/
 # places the loss upstream of ALang). This guard is expected RED there

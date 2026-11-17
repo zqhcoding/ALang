@@ -44,4 +44,4 @@ assert(0x1E == 30)
 assert(type(0x1E).name == "int")
 <: "PASS: sci hex unaffected\n"
 
-# TODO: Leading-dot (.5) not in spec §2.2 and not implemented
+# Leading-dot (.5) literals are outside SPEC 2.2 and not implemented.

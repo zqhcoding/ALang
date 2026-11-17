@@ -1,5 +1,4 @@
 # SPEC §12.3.9: os new interfaces - uid, gid, chmod, kill, sleep, hostname
-# TODO: impl pending - all tests RED until new interfaces are implemented
 import os
 import sys
 import fs

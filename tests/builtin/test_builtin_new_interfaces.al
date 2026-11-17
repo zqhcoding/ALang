@@ -1,5 +1,4 @@
 # SPEC §18.6: builtin new interfaces - isinstance, hasattr, getattr, setattr, repr, etc.
-# TODO: impl pending - all tests RED until new interfaces are implemented
 import sys
 
 # Test 1: isinstance

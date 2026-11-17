@@ -14,8 +14,9 @@ tests/SPEC/<chapter>_<name>/<section>_<name>/<subsection>_<name>/test_<purpose>.
 - **Guard against regressions**: When spec claims are modified, the corresponding test
   must be updated
 - **Spec mismatch tracking**: If the implementation disagrees with the spec (test passes
-  with spec-expected behavior but implementation does something different), the test is
-  kept as-is and a TODO is filed for the mismatch
+  with spec-expected behavior but implementation does something different), the divergence
+  is recorded as diagnostic output in the guard and tracked in a `reviews/issues/` ticket -
+  no in-comment pending-work markers
 
 ## Maintenance Rules
 

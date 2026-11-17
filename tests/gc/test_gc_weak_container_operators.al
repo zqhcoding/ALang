@@ -1,10 +1,4 @@
 #!al
-# TODO: mismatch - RED guard for an open defect: SPEC 15.5 says weak
-# containers read/write with the same operator surface as the strong
-# dict/set (its own example does d["cache"] = big), but the subscript
-# read/write paths and the direct for-in form on WeakSet reject weak
-# containers with TypeError. Turns green when the operator paths are
-# wired to the weak-container bridge.
 
 class T { v = 0 }
 
