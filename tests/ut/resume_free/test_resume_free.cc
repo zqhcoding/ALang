@@ -84,6 +84,19 @@ LangSlot StubMakeVoid(void) {
   return s;
 }
 
+// No-op attribute writer: the pty read/write resume paths deregister their
+// in-flight context attributes (SetAttr with MakeVoid) before resuming - the
+// stub has no object model, so the write is swallowed. Tolerates a null obj.
+void StubSetAttr(LangModuleApi *api, void *obj, const char *attrName, LangSlot val) {
+  (void)api;
+  (void)obj;
+  (void)attrName;
+  if (val.type == LANG_SLOT_STRING && val.value.strVal != nullptr) {
+    // nothing to own: the stub's MakeString copies already live in
+    // g_stringCopies and are freed at shutdown
+  }
+}
+
 LangSlot StubMakeBytes(LangModuleApi *api, const char *data, size_t len) {
   (void)api;
   auto *buf = static_cast<LangBytesBuffer *>(malloc(sizeof(LangBytesBuffer) + (len > 0 ? len : 1)));
@@ -113,6 +126,7 @@ LangModuleApi *MakeStubApi() {
   api->MakeInt = StubMakeInt;
   api->MakeVoid = StubMakeVoid;
   api->MakeBytes = StubMakeBytes;
+  api->SetAttr = StubSetAttr;
   api->ThrowError = StubThrowError;
   api->ThrowTypedError = StubThrowTypedError;
   return api;
