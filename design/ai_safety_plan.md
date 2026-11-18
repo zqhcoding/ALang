@@ -1,0 +1,188 @@
+# AI 执行管控安全计划（能力门控与资源配额）
+
+日期：2026-11-18。状态：方向已定案，本文档是特性清单与方案骨架，供实施时逐项展开为详细设计与提交切分。
+
+目标：为"AI agent 执行 ALang 脚本"场景提供语言运行时级的执行治理——能力默认可拒、资源可配额、退出通道不可被脚本抵消，同时保持普通运行不受影响。姊妹文档：`design/ai_affinity_plan.md`（正典化与反馈回路，与本计划互引）。
+
+---
+
+## 0. 定案决策
+
+| 决策 | 内容 |
+|---|---|
+| D1 默认姿态：**分层默认** | 普通运行保持全信任（Node 的 seat belt 定位）；`--agent` 快捷旗标一次性启用硬管控组合包（fs/net/env/spawn 默认拒绝 + 资源配额 + 信号保护 + no-eval），agent 场景一条命令进入受限执行。不采用 Deno 式全局默认拒绝 |
+| D2 门控粒度：Deno 式可限定范围授权 | `--allow-*` 按目录/host/变量名限粒度，`--deny-*` 覆盖 `--allow-*`，`-A` 逃生阀；权限不是开关而是范围规则 |
+| D3 配额语义：软硬双轨 | 软超限抛**可捕获**异常（agent 可降级续跑）；硬超限走看门狗终态（dump + 强制终止）。`--agent` 组合包默认硬，单项旗标可配软 |
+| D4 语言层只管语义级门控与 VM 原生配额 | OS 沙箱（Landlock/Seatbelt/AppContainer）只编排不实现；原生模块行为、子进程内部、凭证隔离明确划出（§8） |
+
+## 1. 威胁模型与分层职责
+
+### 1.1 三类失控面
+
+1. **能力滥用**：AI 生成的代码被授予了不该有的副作用面——`fs.removeTree`、外联数据外带、`os.system` 拉起任意进程、`os.setEnv` 改写环境、`os.kill` 进程组广播（`modules/os/os_adapter.cc:970`）
+2. **资源失控**：AI 写出死循环/递归生成/输出洪泛——当前无 CPU 总预算、无堆上限、无 stdout 配额，agent 宿主的上下文与磁盘是直接受害者
+3. **治理失效**：脚本主动抵消宿主的终止手段——`catch e : SystemExit` 拦截 `exit()`（SPEC §8.3.5.2 允许）、`registerExitHandler` 无超时可挂死退出路径、`signal.enableSignals(["SIGTERM"])` 经 `sigaction` 替换默认终止处置后让 SIGTERM 失效（`modules/signal/signal_posix.cc:120`）、`setRawMode(true)` 关终端 ISIG
+
+### 1.2 分层管控矩阵（谁管什么）
+
+| 层 | 代表技术 | 职责 | ALang 立场 |
+|---|---|---|---|
+| 容器/VM 级 | gVisor/Firecracker、Windows Sandbox | 凭证不落地、整机 egress、多租户 | 不造；保证可被部署进容器 |
+| OS 级沙箱 | Landlock/seccomp、Seatbelt、AppContainer | 原生代码与子进程、fd 继承、symlink 逃逸 | **只编排不实现**（P2 §9）：包成可选策略对象，失败显式降级报错，绝不静默无沙箱 |
+| 语言运行时级 | Deno 权限模型、Node Permission Model | 语义级默认拒绝、per-coroutine 配额、CapabilityError 分类、audit、运行时 query/revoke | **本文档主体**——这是只有语言层能做的一层 |
+
+业界教训（进 SPEC 的三条硬约束）：symlink 解析必须先于路径校验（先 canonicalize 再比对 allow 规则）；网络 allowlist 本质是能力授予，白名单域内任意 API 都是攻击面（代理实现要极简）；一切在信任建立之前解析的配置都是攻击面（ALang 项目级配置必须在权限模型生效之后加载）。
+
+## 2. 现状盘点
+
+### 2.1 可复用底座
+
+| 底座 | 位置 | 管控用途 |
+|---|---|---|
+| SIGURG 异步抢占 + 节拍检查点（每切片 2ms 墙钟预算，`kMaxPreemptRounds` 升级链） | `lang/c/vm/sysmon.h:42,152`、`sysmon.cc:582-635` | 时间预算的裁决点：节拍检查点累计墙钟 deadline，到点执行软/硬超限 |
+| 看门狗 dump+abort 终态执行器 | `lang/c/vm/sysmon.cc`（DumpAndAbort，调用点 `sysmon.cc:485/506/613`）、`kill -USR2` 无伤转储（`sysmon.cc:300` 附近 InstallDumpRequestSignalHandler） | 硬超限/强杀的终态通道；宿主观察接口现成 |
+| 深度上限四件套（可捕获 RuntimeError 模式） | 函数递归 `lang/c/vm/vm.h:2006`（AL_RECURSION_LIMIT）、解析 `lang/c/parser/parser.cc:34`（AL_PARSE_DEPTH）、编译器与嵌套等待泵同族（`lang/common/env_limits.h` 严格解析器） | "预算型可捕获异常"的既有范式，配额项照此复制 |
+| coScope 合作式取消 | `lang/c/vm/core/sync/lock.cc:461`（fail-fast 取消传播）、取消注入 `lang/c/vm/core/coro/slice.cc`（解释态逐指令）、SPEC §14.13 | 软超时的语言层表达；盲区见 §4.5 |
+| bundle 路径逃逸防护 | `lang/cli/pack.h:46`（IsSafeModuleRelPath，构建端+加载端双校验）、SFX payload SHA-256（`lang/cli/self_extract.h`） | 不可信路径校验的既有先例；完整性已有，信任链缺（P2） |
+| GC 分配预算棘轮 | `lang/c/vm/gc_collector.h:957`（InitThreshold，AL_GC_MAX_THRESHOLD） | 堆顶硬限制的实现落点 |
+| 模块注册单点 | 原生模块唯一入口 `LangModuleInit`，API 全经 `lang/api/lang_module.h` 函数表；dlopen 在 `lang/c/vm/core/ops/fused.cc:97` | **能力门的天然拦截面**：模块 API 注册/调用边界一个门层覆盖全部 15 个原生模块 |
+| SIGURG 保护先例 | `modules/signal/signal_module.cc:108-112`（SIGURG waitable=false，enable/wait 拒绝） | 保护信号表（§5）的既有实现模式 |
+
+### 2.2 缺口清单
+
+| 缺口 | 证据 |
+|---|---|
+| 四大门（fs/net/env/spawn）无任何权限门控 | `modules/fs/`、`modules/socket/`、`modules/http/`、`modules/os/` 全部直通系统调用；SPEC 无权限章节 |
+| 无 CPU/内存/输出/文件大小/协程数量配额 | 时间片只保证公平轮转；GC 棘轮只防单轮清扫超时，堆可无限增长；print 无配额 |
+| eval"沙箱"只是写作用域隔离 | 名字查找沿活跃帧栈向外逃逸（`lang/c/vm/core/ops/call.cc:3876` FindLoadedName 可读到外层 `os`/`fs` 命名空间）；eval 定义的函数合并进主模块符号表（`lang/c/vm/core/eval.cc:715`）；`debug.printExpr` 是第二动态求值入口 |
+| 原生模块加载无门禁 | `fused.cc:97` 直接 dlopen，无禁用/白名单；`AL_NATIVE_CLASS_PATH` 插件扫描同信任 |
+| 退出三逃逸路全开 | `SystemExit` 可捕获（`lang/c/vm/core/intrinsics.cc:3169` 注释明示）、exit handler 无超时（`intrinsics.cc:3163` 起，运行于 `vm.cc` 退出路径）、SIGTERM/SIGINT/SIGHUP 可等待可抵消（`signal_module.cc` 可等待表）；`StartBackend` 还会主动解掩码（`signal_posix.cc:95-107`） |
+| 管控旋钮走环境变量 | `os.setEnv`（`modules/os/os_adapter.cc:172` 起）可在进程内改写环境；延迟首读的旋钮存在被改写窗口 |
+
+## 3. 层 1：能力门控
+
+### 3.1 旗标语法（D2）
+
+```
+al --allow-fs=<dir>... --allow-net=<host>... --allow-env=VAR... \
+   --allow-run --allow-signal=<sig>... --allow-native=<mod>... \
+   --allow-eval --allow-exit-handler --allow-gc-collect \
+   --deny-fs=/etc --deny-net=internal.corp script.al
+```
+
+- **默认全拒**（`--agent` 或显式 `--permission` 时）；普通运行不受影响（D1）
+- `--deny-*` 永远覆盖 `--allow-*`（先给大类再抠敏感子集）；`-A/--allow-all` 逃生阀
+- 权限配置可写入项目文件，但加载时机在权限模型生效之后（§1.2 教训三）
+
+### 3.2 `--agent` 组合包（D1）
+
+`--agent` 等价于：`--permission`（进入门控模式、fs/net/env/spawn 默认拒绝）+ `--timeout-ms`（若未显式给值取默认硬预算）+ `--max-output-bytes` 默认值 + 信号保护表启用（§5）+ `--no-eval` + exit handler 超时（§5）。单项旗标可覆盖组合包内任何一项。组合包精确清单在 SPEC 新章节中钉死，随版本演进只加严不减配。
+
+### 3.3 拦截面与门控清单
+
+- **原生模块**：`LangModuleApi` 注册/调用边界插门层——fs（open/read/write/remove/rename/chmod 族）、os（system/popen/spawn/kill/setEnv/unsetEnv/chDir/chmod）、socket（全部）、http（全部 + server）、pty.spawn、signal（enable/wait）、debug（breakPoint/printExpr）、gc.collect、time.sleep 不设门（无副作用）
+- **内建**：`eval`/`exec`（§6）、`exit`/`registerExitHandler`（§5）、`setRawMode`/`feedInput`/`readRaw`、`panic` 不设门（脚本自杀面，配额管）
+- 判定失败的统一出口：抛 `CapabilityError`（§3.4）；audit 模式（§3.6）只记录
+- 门配置为宿主注入的 C++ 层不可变结构（VM 构造时定型），**不走环境变量**（§2.2 旋钮改写教训）；`os.setEnv` 对权限配置无影响面
+
+### 3.4 CapabilityError
+
+- 新异常类：`Error` 之下、与 `PermissionError` 平级（挂 `lang/c/vm/exceptions.h:379` ExceptionHierarchy 单表）——刻意不复用 OS 语义的 `PermissionError`，agent 可按类型捕获降级
+- 属性：`.capability`（如 `"fs.write"`）、`.resource`（路径/host/变量名）、`.mode`（`"deny"`/`"audit"`）
+- 错误码：与 `ai_affinity_plan.md` §3.5 分段对齐，分配在 5xxx 模块/导入段之后的新 6xxx 工具/权限段（编码表实施时定）
+
+### 3.5 路径规则硬约束
+
+- fs 允许/拒绝规则匹配**一律先 realpath 解析再比对**（symlink 教训）；比较用规范化绝对路径
+- `fs.walk/scanDir/copyTree` 递归入口复用同一判定；打开句柄后不重复判定（与 Node revoke 语义一致：不回收已授权时打开的句柄，文档明示）
+- 拒绝时错误携带 `.resource` = 请求的原始路径与解析后路径
+
+### 3.6 audit 模式
+
+- `--permission-audit`：违规只记录不拒绝。输出为结构化事件（`{capability, resource, line}`）打 stderr，`al run --json` 时进 `events` 数组
+- 用途：agent 行为审计、"先观测后收紧"的推广路径、事后审查日志
+
+### 3.7 运行时 capability API
+
+- 内建 `capability.query(cap, resource?)` / `capability.request(cap, resource?)` / `capability.revoke(cap, resource?)`：语义对齐 Deno/Node——query 只读；request 在 TTY 交互场景询问宿主（非 TTY 直接失败）；revoke 不可逆且**不关闭已打开句柄**（Node 教训写进 SPEC）
+- revoke 是"启动后降权"的正式途径：脚本自初始化阶段完成后主动收窄自身能力
+
+## 4. 层 2：资源配额（D3 软硬双轨）
+
+| 配额 | 旗标 | 软语义 | 硬语义 | 实现落点 |
+|---|---|---|---|---|
+| 墙钟总预算 | `--timeout-ms N` | 抛可捕获 `BudgetExceededError`（属性 `.kind="time"`） | 走看门狗 DumpAndAbort 终态，退出码 124 | 节拍检查点累计 deadline（sysmon SIGURG 通道）；原生调用驻留见 §4.5 |
+| 堆上限 | `--max-heap M`（字节） | 抛可捕获 `AllocationError` | 同旗标 `hard` 变体终态 | `gc_collector.h:957` 棘轮旁加硬顶判定 |
+| stdout 输出量 | `--max-output-bytes N` | 抛可捕获 `BudgetExceededError`（`.kind="output"`） | 硬模式直接终止写协程 | stdout 协作写路径计数（`lang/c/vm/core/io/stdio.cc`）；防 agent 上下文洪泛的关键项 |
+| 单文件写入 | `--max-fs-bytes N` | `CapabilityError` 同族可捕获异常 | — | fs 模块 write 路径 |
+| 协程数量 | `--max-coroutines N` | spawn 处抛可捕获 RuntimeError | — | 调度器创建计数（worker 线程池已有 1..64 钳制先例，`core/mn/scheduler.cc`） |
+| 输出转义过滤 | `--filter-ansi` | — | — | stdout/pty 写出时剥离 ANSI 转义序列（WASI 实践，防 TUI 注入） |
+
+- 配额判定全部挂节拍检查点/写路径单点，零常态开销（预算关闭时与现有深度上限同价）
+- 软超限异常可被 `catch`；`--agent` 默认硬模式（D3），单项 `soft` 后缀切换
+
+### 4.5 原生调用驻留盲区
+
+- 合作式取消/软超时的盲区：困在 defer-to-completion 长原生调用（如 `os.system("sleep 3600")`）中的协程，cancel 标志只能等调用完成再交付（`sysmon.cc` 对长原生调用的既有观察）
+- 方案：软超时到期时对驻留协程发显式诊断（`event: native_call_resident` + 调用名）；硬模式直接走看门狗终态杀进程——**不引入强杀协程原语**（M:N 共享堆下不安全，SPEC §14.14 已声明取消为协作式）
+- 文档明示：agent 宿主对"必须限时终止"的场景用硬模式 + OS 级进程超时双保险
+
+## 5. 层 3：退出与信号治理
+
+受限模式（`--permission`/`--agent`）下生效，普通运行不变：
+
+1. **保护信号表**：`SIGTERM`/`SIGINT`/`SIGQUIT`/`SIGUSR1`/`SIGUSR2` 加入不可等待表（模式复制 `signal_module.cc:108-112` 的 SIGURG 先例）——脚本 `enableSignals/waitSignal` 对表内信号抛 `CapabilityError`（无门控模式仍可等待，保持普通用法不变）
+2. **exit 不可拦截**：`exit()`/`sys.exit` 抛出的 `SystemExit` 在受限模式下绕过 `catch`（仅 `finally` 垫运行，复用 panic 的展开语义 SPEC §14.6.1）
+3. **exit handler 超时**：退出路径的 handler 运行加固定超时，超时记 stderr 并强制继续退出链（现状可被 `signal.waitSignal` 自旋挂死，`vm.cc` 退出路径加 deadline）
+4. **转储通道保护**：`kill -USR2` 外部转储 handler 注册后不可被 `signal.enableSignals` 覆盖（SIGUSR1/2 入保护表后自动满足）
+5. **`os.kill` 限权**：禁 `-1`/`0` 进程组广播；禁杀 VM 自身进程与祖先进程；`--allow-run` 已授予时才可杀自己 spawn 的子进程
+6. **`setRawMode` 需 `--allow-terminal`**：受限模式默认拒绝（终端层 ISIG 是宿主 Ctrl-C 治理通道）
+
+## 6. 层 4：加载与求值面收缩
+
+| 特性 | 语义 |
+|---|---|
+| `--no-native` | 禁止 dlopen 任何原生模块（`fused.cc:97` 路径统一拒绝）；stdlib 原生模块一并拒绝，仅剩源码模块（logging）与纯语言 |
+| `--stdlib-only` | 锁死模块搜索到标准库目录 + 入口目录白名单（`AL_MODULE_PATH` 忽略），原生模块仅允许白名单清单 |
+| `--allow-native=<mod>` | 显式枚举可加载的原生模块；未列入即 `CapabilityError`（`.capability="native.load"`） |
+| `--no-eval` | `eval`/`exec`/`debug.printExpr` 三个动态求值入口统一抛 `CapabilityError`——只封入口，不动 eval 既有作用域语义（eval 能力收缩的完整方案——名字逃逸面收缩、符号合并通道封堵——另行设计单，本计划只定开关） |
+| `AL_NATIVE_CLASS_PATH` 插件扫描 | 受限模式禁用（现状经环境变量信任宿主目录，`main.cc` 启动期扫描） |
+
+## 7. 层 5：Agent 工具链配套
+
+1. **`al run --json` 事件合流**：`events` 词汇表统一定义——`capability_denied`、`capability_audit`、`budget_exceeded`、`native_call_resident`、`signal_protected`、`exit_forced`；每事件带 `capability/resource/line` 字段。诊断形状与错误码归 `ai_affinity_plan.md` §3.1/§3.5
+2. **静态能力预扫描**：`al --capability-scan script.al`——解析 import 图 + 模块函数调用点，输出该脚本"需要的能力清单"（fs 写、net host、spawn、eval...），供 agent 宿主在运行前生成 `--allow-*` 参数或人审。扫描器放 `lang/lsp/`（与诊断同源的前端），清单格式与 §3.1 旗标一一对应
+3. **permission broker 接口**：`AL_PERMISSION_BROKER`（受限模式下生效）——所有门判定经 unix domain socket 问外部策略进程，broker 失联即拒绝并终止进程（Deno broker 模式：判定外置、失败封闭）。首版只在门层留接口，代理实现是宿主侧职责
+4. **嵌入宿主能力子集**：`LangModuleApi`/`c_api.h` 增加配额与门配置注入 API（`SetCapabilityPolicy`/`SetBudgets`），apy（`py/`）进程内嵌入默认继承宿主全权、可显式收窄——嵌入面与 CLI 面同一门层实现
+
+## 8. 职责边界与逃逸面声明（进 SPEC）
+
+参照 Deno 的边界声明做法，SPEC 新章节必须明示：
+
+- `--allow-run` ≈ `--allow-all`：子进程以自身全权运行，语言层无法约束其内部行为
+- `--allow-native` 列出的模块直发系统调用，语言层门控对其内部行为无效
+- `os.spawn` 出的子进程继承 OS 权限，不继承 ALang 能力规则（进程级边界归 OS 沙箱编排，§9）
+- 凭证不落地、整机 egress、多租户隔离是容器/部署层职责
+- 门控/配额是**治理层**（约束 AI 写错、限制 agent 影响范围），不是安全边界（对抗恶意攻击者需 OS/容器层配合）——Node "seat belt" 定位与 Deno "security boundary" 定位之间的现实立场：`--agent` 组合包目标是**防失控**，不宣称防恶意
+
+## 9. 阶段划分
+
+| 优先级 | 内容 | 提交切分 |
+|---|---|---|
+| P0 | 门层骨架（VM 构造时注入的不可变策略结构）+ `CapabilityError` + fs/net/env/run 四门 + `--agent` 组合包 + `--no-eval`/`--no-native` + 信号保护表 + audit 模式 + `--timeout-ms` 硬/软双语义 | 门层与异常类先行（含 SPEC 章节骨架）；四门逐模块小步提交，每步带 `tests/safety/` 守卫；信号治理独立提交 |
+| P1 | `--max-heap`/`--max-output-bytes`/`--max-fs-bytes`/`--max-coroutines` + `capability.query/request/revoke` + 静态能力预扫描 + `al run --json` events 合流 + exit handler 超时 | 配额逐项提交（软硬语义各带钉测）；预扫描与 JSON 输出独立提交 |
+| P2 | permission broker 接口 + OS 沙箱编排（`--sandbox-os` 策略对象）+ bundle 签名信任链 + 嵌入宿主 API 收窄 + `--filter-ansi` | 逐项独立设计单 |
+
+## 10. 验收与测试策略
+
+- 新增 `tests/safety/` 类目：每条门控/配额/信号保护一个独立用例，`assert()` 验证拒绝语义与 `.capability/.resource` 属性；audit 模式用例断言事件输出不拦截
+- `tests/error/` 补 `CapabilityError`/`BudgetExceededError` 的模式钉测（含错误码前缀）
+- 门层零常态开销用基准守护：`benchmark/run.sh --al-only` 落地前后对照（无权限运行路径不得回退），结果记 `docs/agents/baselines.md`
+- SPEC 同步：异常层次表（§8.3）、新"执行管控"章节、各模块 API 的异常表补 `CapabilityError` 行；`tests/SPEC/` 同批钉测
+
+## 11. 开放问题
+
+1. fs 允许规则是否需要 glob（`--allow-fs=./data/**`）——首版建议仅目录前缀，glob 视宿主需求再议
+2. `capability.request` 的 TTY 交互协议（复刻 Deno prompt 还是仅宿主 API）——依赖 permission broker 实际落地形态
+3. eval 能力收缩的完整方案（名字逃逸面、符号合并通道）——独立设计单，避免本计划范围膨胀
+4. 配额事件的频率上限（audit 日志自身也可能洪泛）——实施期定采样策略
