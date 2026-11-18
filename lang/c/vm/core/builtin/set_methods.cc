@@ -18,6 +18,9 @@
 // vm.cc.
 
 #include "vm/vm.h"
+
+#include "common/spell.h"
+#include "vm/core/builtin/method_names.h"
 #include "common/logger.h"
 #include "builtin_internal.h"
 
@@ -263,8 +266,9 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const SlotAr
     throw AttributeError("'to_string' is incorrect, use 'toString'", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
   } else {
-    throw AttributeError("unknown set method '" + method + "'", GetCurrentFileName(), GetCurrentLineno(),
-                         GetCurrentColStart(), GetCurrentColLen());
+    throw AttributeError(al::AppendSuggestion("unknown set method '" + method + "'",
+                                              al::SuggestName(method, al::CandidatesFrom(lang::vm::kSetMethods))),
+                         GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
   return result;

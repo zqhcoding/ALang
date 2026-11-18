@@ -20,6 +20,7 @@
 
 #include "vm/vm.h"
 #include "common/logger.h"
+#include "common/spell.h"
 #include "vm/core/coro/coro_internal.h"
 #include "vm/core/builtin/builtin_internal.h"
 
@@ -1972,8 +1973,9 @@ void VM::InstCallMethod(ssize_t offset) {
         return;
       }
     }
-    throw AttributeError("class '" + className + "' has no method '" + methodName + "'", GetCurrentFileName(),
-                         GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    throw AttributeError(al::AppendSuggestion("class '" + className + "' has no method '" + methodName + "'",
+                                              SuggestAttrName(obj, methodName)),
+                         GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
   // Generator method call: build the suspended generator frame (vars[0] =
@@ -3473,8 +3475,10 @@ void VM::InstCallMethodKw(ssize_t offset) {
     throw AttributeError("object has no class for method call '" + methodName + "'", GetCurrentFileName(),
                          GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
-  throw AttributeError("class '" + codes_[obj->classCodeIndex].name + "' has no method named '" + methodName + "'",
-                       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  throw AttributeError(
+    al::AppendSuggestion("class '" + codes_[obj->classCodeIndex].name + "' has no method named '" + methodName + "'",
+                         SuggestAttrName(obj, methodName)),
+    GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
 }
 
 // Call known built-in method. Stack: [object, arg1, ..., argN]
@@ -3770,8 +3774,9 @@ void VM::InstCallMethodExplicit(ssize_t offset) {
   }
 
   if (!foundMethod) {
-    throw AttributeError("class '" + targetClassName + "' has no method '" + methodName + "'", GetCurrentFileName(),
-                         GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    throw AttributeError(al::AppendSuggestion("class '" + targetClassName + "' has no method '" + methodName + "'",
+                                              SuggestAttrName(obj, methodName)),
+                         GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
   // Create new frame for method call
@@ -3903,6 +3908,24 @@ void VM::InstCallMethodExplicit(ssize_t offset) {
 }
 
 // Unary tilde: bitwise NOT on int, list reverse (~arr)
+// Guiding-error helper: closest known attribute/method name on an object
+// (class instances, class objects, and module namespaces alike). Candidates
+// come from the class layout's interned attribute ids and the object's own
+// attrs map. Error-path only.
+std::string VM::SuggestAttrName(Object *obj, const std::string &name) {
+  if (obj == nullptr) {
+    return "";
+  }
+  std::vector<std::string> candidates;
+  if (obj->classCodeIndex > 0 && obj->classCodeIndex < codes_.size()) {
+    for (uint32_t id : codes_[obj->classCodeIndex].symInternIds) {
+      candidates.push_back(NameFromId(id));
+    }
+  }
+  obj->attrs.ForEach([&candidates, this](const uint32_t &id, Slot &) { candidates.push_back(NameFromId(id)); });
+  return al::SuggestName(name, candidates);
+}
+
 Slot *VM::FindLoadedName(const std::string &str, bool *fromFrameVars) {
   if (fromFrameVars != nullptr) {
     *fromFrameVars = false;

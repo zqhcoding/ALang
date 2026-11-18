@@ -20,8 +20,18 @@
 
 #include "vm/vm.h"
 #include "common/logger.h"
+#include "common/spell.h"
 
+#include <string>
 #include <vector>
+
+// Name table of the compiler's intrinsic preset (defined in compiler.cc);
+// extern here so runtime symbol suggestions include the builtin functions
+// without pulling the compiler headers into the VM.
+namespace lang::compiler {
+extern const char *const kCompilerIntrinsicNames[];
+extern const size_t kCompilerIntrinsicNameCount;
+}  // namespace lang::compiler
 
 namespace lang {
 namespace vm {
@@ -90,6 +100,33 @@ void VM::InstLoadConst(ssize_t offset) {
   CurrentStack().EmplaceBack(std::move(slot));
 }
 
+// Guiding-error helper: closest known name for a failed symbol load.
+// Candidates: every active frame's code symbols, each module namespace's
+// attrs, and the compiler's intrinsic preset. Error-path only, so the
+// linear collection cost is fine.
+std::string VM::SuggestLoadedName(const std::string &name) {
+  std::vector<std::string> candidates;
+  for (ssize_t depth = static_cast<ssize_t>(E().frameDepth_) - 1; depth >= 0; --depth) {
+    const Frame &frame = E().frameStack_[depth];
+    if (frame.code >= codes_.size()) {
+      continue;
+    }
+    for (const auto &sym : codes_[frame.code].symbols) {
+      if (!sym.empty()) {
+        candidates.push_back(sym);
+      }
+    }
+    if (frame.moduleObject != nullptr) {
+      frame.moduleObject->attrs.ForEach(
+        [&candidates, this](const uint32_t &id, Slot &) { candidates.push_back(NameFromId(id)); });
+    }
+  }
+  for (size_t i = 0; i < lang::compiler::kCompilerIntrinsicNameCount; ++i) {
+    candidates.push_back(lang::compiler::kCompilerIntrinsicNames[i]);
+  }
+  return al::SuggestName(name, candidates);
+}
+
 // Load a value by name which stored before.
 void VM::InstLoadName(ssize_t offset) {
   CHECK_IF_FAIL(offset >= 0 && static_cast<size_t>(offset) < LocalSyms().size());
@@ -128,8 +165,8 @@ void VM::InstLoadName(ssize_t offset) {
   // Cache miss or complex type - use full resolution
   auto *slot = FindLoadedName(name);
   if (slot == nullptr) {
-    throw NameError("not defined symbol: '" + name + "'.", GetCurrentFileName(), GetCurrentLineno(),
-                    GetCurrentColStart(), GetCurrentColLen());
+    throw NameError(al::AppendSuggestion("not defined symbol: '" + name + "'.", SuggestLoadedName(name)),
+                    GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
   // Cache only simple data types found in the CURRENT frame's vars (not

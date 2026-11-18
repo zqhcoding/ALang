@@ -19,6 +19,7 @@
 
 #include "vm/vm.h"
 #include "common/logger.h"
+#include "common/spell.h"
 
 #include <vector>
 
@@ -135,8 +136,9 @@ HeapFrame *VM::SpawnCoroFromStack(size_t offset) {
         moduleObject = static_cast<Object *>(foundAttr.GetCallable()->module);
         upvalues = foundAttr.GetCallable()->upvalues;
       } else {
-        throw AttributeError("class '" + obj->className + "' has no method '" + methodName + "'", GetCurrentFileName(),
-                             GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+        throw AttributeError(al::AppendSuggestion("class '" + obj->className + "' has no method '" + methodName + "'",
+                                                  SuggestAttrName(obj, methodName)),
+                             GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
     } else {
       codeIndex = *methodVal;

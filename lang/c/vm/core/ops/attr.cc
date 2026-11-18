@@ -20,6 +20,7 @@
 
 #include "vm/vm.h"
 #include "common/logger.h"
+#include "common/spell.h"
 #include "vm/core/coro/coro_internal.h"
 #include "vm/core/builtin/builtin_internal.h"
 
@@ -536,8 +537,9 @@ void VM::InstLoadAttr(ssize_t offset) {
     }
   }
 
-  throw AttributeError("object has no attribute '" + attrName + "'", GetCurrentFileName(), GetCurrentLineno(),
-                       GetCurrentColStart(), GetCurrentColLen());
+  throw AttributeError(
+    al::AppendSuggestion("object has no attribute '" + attrName + "'", SuggestAttrName(obj, attrName)),
+    GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
 }
 
 // Store attribute to object (obj.attr = val)

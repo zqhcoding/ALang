@@ -1,0 +1,2 @@
+// EXIT_CODE=1
+:4:5: 'strng' is not a supported annotation type (supported: int, float, bool, str, string, bytes, list, set, dict, tensor, void) -- did you mean 'string'?

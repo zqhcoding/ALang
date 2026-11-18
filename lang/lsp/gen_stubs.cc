@@ -29,6 +29,7 @@
 #include "lsp/frontend.h"
 #include "lsp/jsonrpc.h"
 #include "parser/ast_node.h"
+#include "vm/core/builtin/method_names.h"
 
 #ifdef _WIN32
 #include <windows.h>
@@ -275,38 +276,20 @@ cJSON *StdlibModuleToJson(const std::string &moduleName, const frontend::ParseOu
 // ---- intrinsics manifest ---------------------------------------------------
 
 // ---- VM builtin method manifest --------------------------------------------
-// Extracted from the dispatch chains in lang/c/vm/core/builtin/
-// (rg -o 'method == "[a-zA-Z_]+"' <type>_methods.cc | sort -u). Refresh
-// when adding builtin methods; richer metadata (signatures, docs) arrives
-// with the optional module metadata API.
+// Method-name tables live in vm/core/builtin/method_names.h so the VM's
+// did-you-mean suggestions and this manifest share one source of truth.
 struct BuiltinMethodSet {
   const char *type;
   const char *const *methods;
   size_t count;
 };
 
-const char *const kStringMethods[] = {
-  "byte",   "bytes", "char",   "contains",   "count",      "endsWith", "endswith", "find",    "len",
-  "length", "lower", "lstrip", "rFind",      "rStrip",     "repeat",   "replace",  "reverse", "rfind",
-  "rstrip", "slice", "split",  "startsWith", "startswith", "strip",    "trim",     "upper"};
-const char *const kListMethods[] = {"append",  "clear", "contains", "count", "empty",    "filter",    "first",
-                                    "flatten", "index", "insert",   "join",  "last",     "len",       "length",
-                                    "map",     "max",   "min",      "pop",   "push",     "reduce",    "remove",
-                                    "reverse", "slice", "sort",     "sum",   "toString", "to_string", "unique"};
-const char *const kDictMethods[] = {"clear",  "contains", "copy",   "empty", "filter",   "get",       "has",
-                                    "insert", "items",    "join",   "keys",  "map",      "merge",     "pop",
-                                    "put",    "reduce",   "remove", "slice", "toString", "to_string", "values"};
-const char *const kSetMethods[] = {"add",    "clear",  "contains",     "copy",      "difference", "empty",
-                                   "filter", "has",    "intersection", "join",      "map",        "pop",
-                                   "remove", "toList", "to_list",      "to_string", "toString",   "union"};
-const char *const kBytesMethods[] = {"decode", "hex"};
-
 const BuiltinMethodSet kBuiltinSets[] = {
-  {"string", kStringMethods, sizeof(kStringMethods) / sizeof(kStringMethods[0])},
-  {"list", kListMethods, sizeof(kListMethods) / sizeof(kListMethods[0])},
-  {"dict", kDictMethods, sizeof(kDictMethods) / sizeof(kDictMethods[0])},
-  {"set", kSetMethods, sizeof(kSetMethods) / sizeof(kSetMethods[0])},
-  {"bytes", kBytesMethods, sizeof(kBytesMethods) / sizeof(kBytesMethods[0])},
+  {"string", lang::vm::kStringMethods, sizeof(lang::vm::kStringMethods) / sizeof(lang::vm::kStringMethods[0])},
+  {"list", lang::vm::kListMethods, sizeof(lang::vm::kListMethods) / sizeof(lang::vm::kListMethods[0])},
+  {"dict", lang::vm::kDictMethods, sizeof(lang::vm::kDictMethods) / sizeof(lang::vm::kDictMethods[0])},
+  {"set", lang::vm::kSetMethods, sizeof(lang::vm::kSetMethods) / sizeof(lang::vm::kSetMethods[0])},
+  {"bytes", lang::vm::kBytesMethods, sizeof(lang::vm::kBytesMethods) / sizeof(lang::vm::kBytesMethods[0])},
 };
 
 // ---- shared helpers --------------------------------------------------------

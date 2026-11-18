@@ -18,6 +18,9 @@
 // DecodeUtf8Bytes helper), extracted verbatim from vm.cc.
 
 #include "vm/vm.h"
+
+#include "common/spell.h"
+#include "vm/core/builtin/method_names.h"
 #include "common/logger.h"
 #include "builtin_internal.h"
 
@@ -140,8 +143,9 @@ Slot VM::HandleBytesMethod(GcBytes *gb, const std::string &method, const SlotArg
     }
     result = Slot::String(stringPool_.StoreUnique(std::move(hexStr)));
   } else {
-    throw AttributeError("unknown bytes method '" + method + "'", GetCurrentFileName(), GetCurrentLineno(),
-                         GetCurrentColStart(), GetCurrentColLen());
+    throw AttributeError(al::AppendSuggestion("unknown bytes method '" + method + "'",
+                                              al::SuggestName(method, al::CandidatesFrom(lang::vm::kBytesMethods))),
+                         GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
   return result;

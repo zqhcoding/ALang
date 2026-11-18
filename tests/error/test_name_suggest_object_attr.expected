@@ -1,0 +1,2 @@
+// EXIT_CODE=1
+:8:1: AttributeError: object has no attribute 'widht' -- did you mean 'width'?

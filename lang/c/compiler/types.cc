@@ -20,6 +20,7 @@
 
 #include "compiler/compiler.h"
 #include "compiler_internal.h"
+#include "common/spell.h"
 #include "cache/bytecode_cache.h"  // BytecodeCache implementation
 #include "compiler/cache/module_path.h"
 #include "compiler/pass/bytecode_passes.h"
@@ -80,9 +81,13 @@ bool LegalAnnotationName(const std::string &name, std::string &canonical, std::s
 }
 
 std::string AnnotationTypeError(const std::string &name) {
-  return "'" + name +
-         "' is not a supported annotation type (supported: int, float, bool, str, string, bytes, list, "
-         "set, dict, tensor, void)";
+  static const char *const kSupported[] = {"int",  "float", "bool", "str",    "string", "bytes",
+                                           "list", "set",   "dict", "tensor", "void"};
+  return al::AppendSuggestion(
+    "'" + name +
+      "' is not a supported annotation type (supported: int, float, bool, str, string, bytes, list, "
+      "set, dict, tensor, void)",
+    al::SuggestName(name, al::CandidatesFrom(kSupported)));
 }
 
 std::string AnnotationNameError(const std::string &name, const std::string &guide) {

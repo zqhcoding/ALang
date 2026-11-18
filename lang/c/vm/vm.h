@@ -1398,6 +1398,14 @@ class VM {
 
   const std::string &GetCurrentFileName() { return filename(); }
 
+  // Guiding-error helpers: closest known name for a failed lookup, or ""
+  // when nothing is close enough (see common/spell.h). Candidates for
+  // symbols come from the active frame stack's code symbols, module
+  // namespace attrs, and the compiler intrinsic table; attribute
+  // suggestions come from the object's class layout and attrs map.
+  std::string SuggestLoadedName(const std::string &name);
+  std::string SuggestAttrName(Object *obj, const std::string &name);
+
   // === Trace hook API (sys.setTrace) ===
   void SetTraceHook(const Slot &func);
   Slot GetTraceHook() const;

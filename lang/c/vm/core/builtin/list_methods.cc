@@ -19,6 +19,9 @@
 // vm.cc.
 
 #include "vm/vm.h"
+
+#include "common/spell.h"
+#include "vm/core/builtin/method_names.h"
 #include "common/logger.h"
 #include "builtin_internal.h"
 
@@ -688,8 +691,9 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
     throw AttributeError("'" + method + "' is a property, not a method -- use '." + method + "' without parentheses",
                          GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   } else {
-    throw AttributeError("unknown list method '" + method + "'", GetCurrentFileName(), GetCurrentLineno(),
-                         GetCurrentColStart(), GetCurrentColLen());
+    throw AttributeError(al::AppendSuggestion("unknown list method '" + method + "'",
+                                              al::SuggestName(method, al::CandidatesFrom(lang::vm::kListMethods))),
+                         GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
   return result;

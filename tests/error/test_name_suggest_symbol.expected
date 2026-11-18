@@ -1,0 +1,2 @@
+// EXIT_CODE=1
+:5:7: NameError: not defined symbol: 'widht'. -- did you mean 'width'?

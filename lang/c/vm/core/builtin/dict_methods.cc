@@ -18,6 +18,9 @@
 // check), extracted verbatim from vm.cc.
 
 #include "vm/vm.h"
+
+#include "common/spell.h"
+#include "vm/core/builtin/method_names.h"
 #include "common/logger.h"
 #include "builtin_internal.h"
 
@@ -370,8 +373,9 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
     throw AttributeError("'to_string' is incorrect, use 'toString'", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
   } else {
-    throw AttributeError("unknown dict method '" + method + "'", GetCurrentFileName(), GetCurrentLineno(),
-                         GetCurrentColStart(), GetCurrentColLen());
+    throw AttributeError(al::AppendSuggestion("unknown dict method '" + method + "'",
+                                              al::SuggestName(method, al::CandidatesFrom(lang::vm::kDictMethods))),
+                         GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
   return result;

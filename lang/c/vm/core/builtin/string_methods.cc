@@ -18,6 +18,12 @@
 // helpers), extracted verbatim from vm.cc.
 
 #include "vm/vm.h"
+
+#include "common/spell.h"
+#include "vm/core/builtin/method_names.h"
+
+#include <string>
+#include <vector>
 #include "common/logger.h"
 
 #include <algorithm>
@@ -577,8 +583,9 @@ Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const SlotA
       throw AttributeError("'" + method + "' is a property, not a method -- use '." + method + "' without parentheses",
                            GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
-    throw AttributeError("unknown string method '" + method + "'", GetCurrentFileName(), GetCurrentLineno(),
-                         GetCurrentColStart(), GetCurrentColLen());
+    throw AttributeError(al::AppendSuggestion("unknown string method '" + method + "'",
+                                              al::SuggestName(method, al::CandidatesFrom(lang::vm::kStringMethods))),
+                         GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
   return result;
