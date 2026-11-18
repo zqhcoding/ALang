@@ -107,14 +107,18 @@ const char *CapabilityKindName(CapabilityKind kind) {
 
 CapabilityDecision VM::CheckFsPath(const std::string &path, bool write) {
   const CapabilityPolicy &policy = capabilityPolicy_;
-  if (!policy.enabled || policy.allowAll || policy.doorsOpen) {
-    return CapabilityDecision::Allow;
-  }
   const std::string canonical = CanonicalizePath(path);
+  // Revocation list first: a revoke narrows ungated runs too (SPEC 27.9).
   for (const auto &deny : policy.fsDenyPaths) {
     if (PathPrefixMatch(canonical, deny)) {
       return CapabilityDecision::Deny;
     }
+  }
+  if (IsToggleRevoked(write ? CapabilityKind::FsWrite : CapabilityKind::FsRead)) {
+    return CapabilityDecision::Deny;
+  }
+  if (!policy.enabled || policy.allowAll || policy.doorsOpen) {
+    return CapabilityDecision::Allow;
   }
   const auto &allowPaths = write ? policy.fsWritePaths : policy.fsReadPaths;
   if (policy.fsAll) {
@@ -130,6 +134,15 @@ CapabilityDecision VM::CheckFsPath(const std::string &path, bool write) {
 
 CapabilityDecision VM::CheckNetHost(const std::string &host, bool listen) {
   const CapabilityPolicy &policy = capabilityPolicy_;
+  // Revocation list first (SPEC 27.9).
+  for (const auto &rule : policy.netDenyHosts) {
+    if (HostMatch(host, rule)) {
+      return CapabilityDecision::Deny;
+    }
+  }
+  if (IsToggleRevoked(listen ? CapabilityKind::NetListen : CapabilityKind::NetConnect)) {
+    return CapabilityDecision::Deny;
+  }
   if (!policy.enabled || policy.allowAll || policy.doorsOpen) {
     return CapabilityDecision::Allow;
   }
@@ -146,6 +159,15 @@ CapabilityDecision VM::CheckNetHost(const std::string &host, bool listen) {
 
 CapabilityDecision VM::CheckEnvName(const std::string &name, bool write) {
   const CapabilityPolicy &policy = capabilityPolicy_;
+  // Revocation list first (SPEC 27.9).
+  for (const auto &rule : policy.envDenyNames) {
+    if (rule == name) {
+      return CapabilityDecision::Deny;
+    }
+  }
+  if (IsToggleRevoked(write ? CapabilityKind::EnvWrite : CapabilityKind::EnvRead)) {
+    return CapabilityDecision::Deny;
+  }
   if (!policy.enabled || policy.allowAll || policy.doorsOpen) {
     return CapabilityDecision::Allow;
   }
@@ -160,8 +182,72 @@ CapabilityDecision VM::CheckEnvName(const std::string &name, bool write) {
   return policy.auditMode ? CapabilityDecision::Audit : CapabilityDecision::Deny;
 }
 
+bool VM::IsToggleRevoked(CapabilityKind kind) const {
+  for (CapabilityKind revoked : capabilityPolicy_.revokedToggles) {
+    if (revoked == kind) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// capability.revoke backend (SPEC 27.9): irreversible policy narrowing.
+void VM::RevokeCapability(CapabilityKind kind, const std::string &resource) {
+  switch (kind) {
+    case CapabilityKind::FsRead:
+    case CapabilityKind::FsWrite:
+      if (resource.empty()) {
+        capabilityPolicy_.revokedToggles.push_back(kind);
+      } else {
+        capabilityPolicy_.fsDenyPaths.push_back(resource);
+      }
+      break;
+    case CapabilityKind::NetConnect:
+    case CapabilityKind::NetListen:
+      if (resource.empty()) {
+        capabilityPolicy_.revokedToggles.push_back(kind);
+      } else {
+        capabilityPolicy_.netDenyHosts.push_back(resource);
+      }
+      break;
+    case CapabilityKind::EnvRead:
+    case CapabilityKind::EnvWrite:
+      if (resource.empty()) {
+        capabilityPolicy_.revokedToggles.push_back(kind);
+      } else {
+        capabilityPolicy_.envDenyNames.push_back(resource);
+      }
+      break;
+    case CapabilityKind::NativeLoad:
+      capabilityPolicy_.nativeAll = false;
+      if (!resource.empty()) {
+        // Whitelist mode keeps only the still-allowed modules.
+        auto &allowed = capabilityPolicy_.nativeModules;
+        for (auto it = allowed.begin(); it != allowed.end(); ++it) {
+          if (*it == resource) {
+            allowed.erase(it);
+            break;
+          }
+        }
+        capabilityPolicy_.enabled = true;
+      } else {
+        capabilityPolicy_.revokedToggles.push_back(kind);
+        capabilityPolicy_.enabled = true;
+      }
+      break;
+    default:
+      capabilityPolicy_.revokedToggles.push_back(kind);
+      capabilityPolicy_.enabled = true;
+      break;
+  }
+}
+
 CapabilityDecision VM::CheckToggle(CapabilityKind kind) {
   const CapabilityPolicy &policy = capabilityPolicy_;
+  // Revocation first (SPEC 27.9): narrows ungated runs too.
+  if (IsToggleRevoked(kind)) {
+    return CapabilityDecision::Deny;
+  }
   if (!policy.enabled || policy.allowAll) {
     return CapabilityDecision::Allow;
   }
@@ -281,7 +367,13 @@ void VM::GateNativeCallStr(const NativeFuncExt *ext, const std::vector<std::stri
                                 GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen(), "fs");
     }
   }
-  if (ext == nullptr || !capabilityPolicy_.enabled || capabilityPolicy_.allowAll) {
+  if (ext == nullptr) {
+    return;
+  }
+  // The gate layer runs only when a decision is possible (gate active,
+  // revocation lists active, or the fs write-size quota set); the Check*
+  // helpers consult the deny lists before their own enabled early-returns.
+  if (!CapabilityGateActive()) {
     return;
   }
   // Re-dispatch of a yielded native call (the async-I/O completion path):
@@ -292,9 +384,6 @@ void VM::GateNativeCallStr(const NativeFuncExt *ext, const std::vector<std::stri
   }
   const std::string &mod = ext->capModule;
   const std::string &fn = ext->capFunc;
-  if (!capabilityPolicy_.enabled || capabilityPolicy_.allowAll) {
-    return;
-  }
   auto argStr = [&args](size_t idx) -> std::string {
     if (idx >= args.size()) {
       return "";

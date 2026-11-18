@@ -17025,4 +17025,20 @@ Quotas are independent of the gate (they work without `--permission`) and all de
 
 `--permission-audit` turns every would-be denial into a stderr event line (§27.3 format) so agent hosts can profile behavior and adopt restrictions gradually ("observe first, tighten later"). Events never land on stdout and do not pollute program output.
 
+### 27.9 The Runtime Capability API (`import capability`)
+
+Scripts can query and narrow their own permissions at runtime (the official
+"drop privileges after startup" route):
+
+| Function | Semantics |
+|---|---|
+| `capability.query(cap, resource?)` | whether the current policy grants the capability (bool; audit mode reports true — audit never denies) |
+| `capability.request(cap, resource?)` | ungated runs already hold everything (true); gated non-interactive runs have no prompt channel and return false (fail-closed; interactive prompts arrive with the permission-broker integration) |
+| `capability.revoke(cap, resource?)` | **irreversible narrowing**: fs/net/env take a resource (exact path/host/variable-name deny); no resource = the whole door; `native.load` with a module name removes it from the whitelist. Already-open handles are not closed (Node revoke semantics, documented) |
+
+`cap` uses the §27.3 capability names. Unknown names raise `ValueError`.
+Revocation lists are consulted before the gate itself — **a revoke applies to
+ungated runs too** — and cannot be undone (no later `--allow` flag restores a
+revoked capability).
+
 **End of document**

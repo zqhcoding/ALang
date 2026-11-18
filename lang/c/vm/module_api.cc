@@ -1744,6 +1744,143 @@ static GcRoundKind GcCollectModeArg(LangSlot *args, int argc) {
   return GcRoundKind::kDiag;  // invalid - caller turns it into a TypeError
 }
 
+// Capability runtime API (SPEC 27.9): map the capability name string onto
+// the policy checks. Returns false for unknown capability names.
+static bool CapabilityKindFromName(const std::string &name, CapabilityKind &out) {
+  if (name == "fs.read") {
+    out = CapabilityKind::FsRead;
+  } else if (name == "fs.write") {
+    out = CapabilityKind::FsWrite;
+  } else if (name == "net.connect") {
+    out = CapabilityKind::NetConnect;
+  } else if (name == "net.listen") {
+    out = CapabilityKind::NetListen;
+  } else if (name == "env.read") {
+    out = CapabilityKind::EnvRead;
+  } else if (name == "env.write") {
+    out = CapabilityKind::EnvWrite;
+  } else if (name == "run.spawn") {
+    out = CapabilityKind::Spawn;
+  } else if (name == "native.load") {
+    out = CapabilityKind::NativeLoad;
+  } else if (name == "eval") {
+    out = CapabilityKind::Eval;
+  } else if (name == "signal") {
+    out = CapabilityKind::Signal;
+  } else if (name == "exit.handler") {
+    out = CapabilityKind::ExitHandler;
+  } else if (name == "terminal") {
+    out = CapabilityKind::Terminal;
+  } else if (name == "gc.collect") {
+    out = CapabilityKind::GcCollect;
+  } else {
+    return false;
+  }
+  return true;
+}
+
+static bool CapabilityCheckGranted(VM *vm, const CapabilityKind kind, const std::string &resource) {
+  CapabilityDecision decision = CapabilityDecision::Allow;
+  switch (kind) {
+    case CapabilityKind::FsRead:
+      decision = vm->CheckFsPath(resource, false);
+      break;
+    case CapabilityKind::FsWrite:
+      decision = vm->CheckFsPath(resource, true);
+      break;
+    case CapabilityKind::NetConnect:
+      decision = vm->CheckNetHost(resource, false);
+      break;
+    case CapabilityKind::NetListen:
+      decision = vm->CheckNetHost(resource, true);
+      break;
+    case CapabilityKind::EnvRead:
+      decision = vm->CheckEnvName(resource, false);
+      break;
+    case CapabilityKind::EnvWrite:
+      decision = vm->CheckEnvName(resource, true);
+      break;
+    case CapabilityKind::NativeLoad:
+      decision = vm->CheckNativeModuleLoad(resource);
+      break;
+    default:
+      decision = vm->CheckToggle(kind);
+      break;
+  }
+  return decision != CapabilityDecision::Deny;
+}
+
+static bool CapabilityArgsToStrings(LangModuleApi *api, LangSlot *args, int argc, std::string &cap,
+                                    std::string &resource) {
+  if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
+    api->ThrowTypedError(api, "TypeError", "capability functions require (cap: str, resource: str = void)");
+    return false;
+  }
+  cap = std::string(args[0].value.strVal, args[0].strLen);
+  if (argc >= 2) {
+    if (args[1].type != LANG_SLOT_STRING) {
+      api->ThrowTypedError(api, "TypeError", "capability resource must be a string");
+      return false;
+    }
+    resource = std::string(args[1].value.strVal, args[1].strLen);
+  }
+  return true;
+}
+
+static LangSlot CapabilityQueryFn(LangModuleApi *api, LangSlot *args, int argc) {
+  std::string cap;
+  std::string resource;
+  if (!CapabilityArgsToStrings(api, args, argc, cap, resource)) {
+    return api->MakeVoid();
+  }
+  auto *vm = static_cast<VM *>(api->vm);
+  CapabilityKind kind;
+  if (!CapabilityKindFromName(cap, kind)) {
+    api->ThrowTypedError(api, "ValueError", ("capability.query: unknown capability '" + cap + "'").c_str());
+    return api->MakeVoid();
+  }
+  return api->MakeBool(CapabilityCheckGranted(vm, kind, resource) ? 1 : 0);
+}
+
+static LangSlot CapabilityRequestFn(LangModuleApi *api, LangSlot *args, int argc) {
+  std::string cap;
+  std::string resource;
+  if (!CapabilityArgsToStrings(api, args, argc, cap, resource)) {
+    return api->MakeVoid();
+  }
+  auto *vm = static_cast<VM *>(api->vm);
+  CapabilityKind kind;
+  if (!CapabilityKindFromName(cap, kind)) {
+    api->ThrowTypedError(api, "ValueError", ("capability.request: unknown capability '" + cap + "'").c_str());
+    return api->MakeVoid();
+  }
+  const auto &policy = vm->GetCapabilityPolicy();
+  // Ungated runs grant everything that is not revoked (a revoke narrows
+  // them too); gated non-interactive runs have no prompt channel (the
+  // permission broker arrives with the host integration), so a request
+  // fails closed there.
+  if (!policy.enabled || policy.allowAll) {
+    return api->MakeBool(CapabilityCheckGranted(vm, kind, resource) ? 1 : 0);
+  }
+  return api->MakeBool(0);
+}
+
+static LangSlot CapabilityRevokeFn(LangModuleApi *api, LangSlot *args, int argc) {
+  std::string cap;
+  std::string resource;
+  if (!CapabilityArgsToStrings(api, args, argc, cap, resource)) {
+    return api->MakeVoid();
+  }
+  auto *vm = static_cast<VM *>(api->vm);
+  CapabilityKind kind;
+  if (!CapabilityKindFromName(cap, kind)) {
+    api->ThrowTypedError(api, "ValueError", ("capability.revoke: unknown capability '" + cap + "'").c_str());
+    return api->MakeVoid();
+  }
+  vm->RevokeCapability(kind, resource);
+  return api->MakeVoid();
+}
+
 static LangSlot GcCollectFn(LangModuleApi *api, LangSlot *args, int argc) {
   auto *vm = static_cast<VM *>(api->vm);
   const GcRoundKind kind = GcCollectModeArg(args, argc);
@@ -2158,6 +2295,15 @@ void InitBuiltinNativeModule(const std::string &moduleName, LangModuleApi *api) 
     api->RegisterFunction(api, "auditObject", GcAuditObjectFn, 1);
     api->RegisterFunction(api, "rcAudit", GcRcAuditFn, 0);
     api->RegisterFunction(api, "result", GcResultFn, 0);
+    return;
+  }
+  if (moduleName == "capability") {
+    // Capability runtime API (SPEC 27.9): query reports the current policy
+    // verdict, request reports what a host prompt would grant (false in
+    // non-interactive gated runs), revoke irreversibly narrows the policy.
+    api->RegisterFunction(api, "query", CapabilityQueryFn, -1);
+    api->RegisterFunction(api, "request", CapabilityRequestFn, -1);
+    api->RegisterFunction(api, "revoke", CapabilityRevokeFn, -1);
     return;
   }
   // Unreachable through EnsureNativeModuleLoaded (the builtin-name check

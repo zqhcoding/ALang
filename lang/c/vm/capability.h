@@ -48,6 +48,12 @@ struct CapabilityPolicy {
   bool envAll{false};
   std::vector<std::string> envNames;  // exact variable names
 
+  // Revocation lists (capability.revoke; SPEC 27.9): checked BEFORE the
+  // enabled gate so a revoke narrows ungated runs too. Deny always wins.
+  std::vector<std::string> netDenyHosts;
+  std::vector<std::string> envDenyNames;
+  std::vector<CapabilityKind> revokedToggles;
+
   bool spawnAllow{false};
   bool nativeAll{false};
   std::vector<std::string> nativeModules;  // exact module names (allow)

@@ -1475,6 +1475,27 @@ class VM {
   long MaxCoroutines() const { return maxCoroutines_; }
   long MaxHeapBytes() const { return maxHeapBytes_; }
 
+  // capability.revoke backend (SPEC 27.9): irreversibly narrow the policy.
+  // Empty resource revokes the whole door (toggle form); fs paths append to
+  // the deny list (symlink-resolved at the next check); hosts/names append
+  // to their deny lists. Deny lists apply to ungated runs too; already-open
+  // handles are not closed (Node revoke semantics, documented).
+  void RevokeCapability(CapabilityKind kind, const std::string &resource);
+  bool IsToggleRevoked(CapabilityKind kind) const;
+  // True when the native-call boundary must render args for a decision:
+  // the gate is active, a revocation list is active, or the fs write-size
+  // quota is set.
+  bool CapabilityGateActive() const {
+    if (capabilityPolicy_.enabled && !capabilityPolicy_.allowAll) {
+      return true;
+    }
+    if (maxFsWriteBytes_ > 0) {
+      return true;
+    }
+    return !capabilityPolicy_.fsDenyPaths.empty() || !capabilityPolicy_.netDenyHosts.empty() ||
+           !capabilityPolicy_.envDenyNames.empty() || !capabilityPolicy_.revokedToggles.empty();
+  }
+
   CapabilityDecision CheckFsPath(const std::string &path, bool write);
   CapabilityDecision CheckNetHost(const std::string &host, bool listen);
   CapabilityDecision CheckEnvName(const std::string &name, bool write);

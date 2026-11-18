@@ -46,7 +46,12 @@ bool IsBuiltinNativeModuleName(const std::string &moduleName) {
   // The memory-governance facade module: bound by the VM itself (no shared
   // library, no .al source), so the import classification must not spend the
   // filesystem searches on it.
-  return moduleName == "gc";
+  if (moduleName == "gc") {
+    return true;
+  }
+  // The capability-governance facade module (SPEC 27.9): query/request/
+  // revoke over the host-injected policy; also VM-bound.
+  return moduleName == "capability";
 }
 
 ModuleLoader::ModuleLoader() {

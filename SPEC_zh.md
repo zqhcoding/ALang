@@ -17095,4 +17095,16 @@ als 的一致性测试位于 `tests/lsp/`（真实 stdio 拉起 als 的 ALang �
 
 `--permission-audit` 把一切"本应拒绝"的判定改为 stderr 事件行（§27.3 格式），供 agent 宿主做行为画像与"先观测后收紧"的推广路径。事件不进 stdout，不污染程序输出。
 
+### 27.9 运行时 capability API（`import capability`）
+
+脚本可在运行时查询与收窄自身的权限（"启动后降权"的正式途径）：
+
+| 函数 | 语义 |
+|---|---|
+| `capability.query(cap, resource?)` | 当前策略下该能力是否已授予（返回 bool；审计模式下返回 true——审计不拒绝） |
+| `capability.request(cap, resource?)` | 非门控运行 = 已拥有（true）；门控非交互运行 = 无提示通道，返回 false（fail-closed；交互式 prompt 随 permission broker 集成提供） |
+| `capability.revoke(cap, resource?)` | **不可逆收窄**：fs/net/env 传入 resource = 精确拒绝该项（路径/主机/变量名）；resource 缺省 = 整门拒绝；`native.load` 传模块名 = 从白名单移除。已打开的句柄不回收（与 Node revoke 语义一致） |
+
+`cap` 取 §27.3 的能力名（`fs.read`/`fs.write`/`net.connect`/`net.listen`/`env.read`/`env.write`/`run.spawn`/`native.load`/`eval`/`signal`/`exit.handler`/`terminal`/`gc.collect`）。未知能力名抛 `ValueError`。撤销清单先于门控检查——**非门控运行中的 revoke 同样生效**；撤销不可撤销（irreversible），后续 `--allow` 旗标无法恢复。
+
 **文档结束**
