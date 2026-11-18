@@ -118,6 +118,8 @@ const std::vector<Token> &Lexer::Tokens() {
   if (scanned_) {
     return tokens_;
   }
+  // Diagnostics from the scan phase classify as lex/parse ([AL1xxx]).
+  frontend::DiagStageGuard stageGuard{frontend::DiagStage::LexParse};
   for (EVER) {
     auto token = NextToken();
     if (token.type == TokenType_End) {

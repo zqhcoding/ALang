@@ -2605,6 +2605,8 @@ bool Parser::RecoverToStatementBoundary(TokenConstPtr errorSite) {
 }
 
 StmtPtr Parser::ParseCode() {
+  // Diagnostics from the parse phase classify as lex/parse ([AL1xxx]).
+  frontend::DiagStageGuard stageGuard{frontend::DiagStage::LexParse};
   if (module_ == nullptr) {
     module_ = ParseModule();
   }

@@ -60,6 +60,9 @@ struct SourceDiag {
   int col = 0;
   int colLen = 1;
   std::string message;
+  // Stage-classified error code ("AL1001"/"AL2001"/"AL2002"/...) captured at
+  // collection time; empty for diagnostics without a code.
+  std::string code;
 
   SourceDiag() = default;
   SourceDiag(DiagSeverity sev, std::string fname, int l, int c, int cl, std::string msg)
@@ -110,6 +113,38 @@ class DiagnosticSink {
 class FrontendFatal : public std::runtime_error {
  public:
   explicit FrontendFatal(const std::string &msg) : std::runtime_error(msg) {}
+};
+
+// Diagnostic stage classification for the [ALxxxx] error-code prefix
+// (design/ai_affinity_plan.md): 1xxx lex/parse, 2xxx compile semantics,
+// 3xxx runtime. The prefix lands at LINE START so text-pattern tooling
+// matching "file:line:col: <class>: <msg>" keeps matching. Per-stage
+// codes are stable tooling contracts; finer per-message codes arrive
+// with a message registry.
+enum class DiagStage { LexParse, Compile, Runtime };
+
+void SetDiagStage(DiagStage stage);
+DiagStage CurrentDiagStage();
+
+// "AL1001"-style code (no brackets/space) for the current stage.
+std::string DiagStageCode();
+
+// "[AL1001] " style prefix for the current stage (with trailing space),
+// or "" when unset.
+std::string DiagStageCodePrefix();
+
+// RAII stage set/restore for component entry points (lexer, parser,
+// compiler, VM run).
+class DiagStageGuard {
+ public:
+  explicit DiagStageGuard(DiagStage stage) : prev_(CurrentDiagStage()) { SetDiagStage(stage); }
+  ~DiagStageGuard() { SetDiagStage(prev_); }
+
+  DiagStageGuard(const DiagStageGuard &) = delete;
+  DiagStageGuard &operator=(const DiagStageGuard &) = delete;
+
+ private:
+  DiagStage prev_;
 };
 
 // The per-thread active sink. Nullptr = CLI mode (print + throw, the

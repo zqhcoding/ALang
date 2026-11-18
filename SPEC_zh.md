@@ -3983,6 +3983,7 @@ test.al:3:5: AssertionError: assertion failed, got false
 - 输出流：错误消息输出到 stdout（非 stderr），与程序正常输出共用同一流
 - 源位置：`filename:line:col` 三元组，col 从 1 开始（内部 0-based + 1 显示）
 - 跨度标记：`^` 指向起始列，`~~~` 覆盖 `colLen - 1` 个字符（单字符错误时只有 `^`）
+- 错误码前缀：诊断 headline 行首带阶段码前缀——`[AL1001]`（词法/语法）、`[AL2001]`（编译语义）、`[AL3001]`（运行时）。前缀位于 `filename` 之前，`filename:line:col: 类名: 消息` 形态保持不变；`als --check` 的 JSON 诊断在 `code` 字段携带同一编码（不带方括号）
 - 调用栈回溯：未捕获异常的错误报告之后追加完整 ALang 调用链（每帧一行 `  at <函数名> (<文件>:<行>)`，最内层在前，模块层帧显示为 `<main>`，最深 32 帧，超出截断计数）。回溯默认开启；`AL_STACKTRACE=0`（或 `off`/`false`）退回仅抛出点的单帧报告（§19.7）
 - 缓存模块：从 `.alc` 加载的模块，filename 显示为 `<cached>`，不包含源行和跨度
 

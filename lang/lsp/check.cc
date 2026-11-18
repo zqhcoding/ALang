@@ -41,6 +41,9 @@ int RunCheck(const std::string &path, bool semantic) {
     jsonrpc::AddToObject(item, "severity",
                          jsonrpc::NewString(d.severity == frontend::DiagSeverity::Warning ? "warning" : "error"));
     jsonrpc::AddToObject(item, "message", jsonrpc::NewString(d.message.c_str()));
+    if (!d.code.empty()) {
+      jsonrpc::AddToObject(item, "code", jsonrpc::NewString(d.code.c_str()));
+    }
     jsonrpc::AddToArray(arr, item);
   }
   if (outcome.sink.truncated()) {

@@ -27,16 +27,43 @@ namespace {
 // Frontend::Parse attach one per analysis to collect diagnostics without
 // printing. Thread-local keeps concurrent embedder threads independent.
 thread_local DiagnosticSink *gActiveDiagSink = nullptr;
+// Per-thread diagnostic stage (error-code prefix classification). Default
+// Runtime: any thread doing VM work without passing a component entry
+// wrapper classifies as a runtime diagnostic.
+thread_local DiagStage gDiagStage = DiagStage::Runtime;
 }  // namespace
 
 DiagnosticSink *ActiveDiagSink() { return gActiveDiagSink; }
 
 void SetActiveDiagSink(DiagnosticSink *sink) { gActiveDiagSink = sink; }
 
+void SetDiagStage(DiagStage stage) { gDiagStage = stage; }
+
+DiagStage CurrentDiagStage() { return gDiagStage; }
+
+std::string DiagStageCode() {
+  switch (gDiagStage) {
+    case DiagStage::LexParse:
+      return "AL1001";
+    case DiagStage::Compile:
+      return "AL2001";
+    case DiagStage::Runtime:
+      return "AL3001";
+  }
+  return "";
+}
+
+std::string DiagStageCodePrefix() {
+  const std::string code = DiagStageCode();
+  return code.empty() ? std::string() : "[" + code + "] ";
+}
+
 void RaiseFrontendFatal(const std::string &filename, int line, int col, int colLen, const std::string &msg) {
   DiagnosticSink *sink = ActiveDiagSink();
   if (sink != nullptr) {
-    sink->Add(SourceDiag(DiagSeverity::Error, filename, line, col, colLen < 1 ? 1 : colLen, msg));
+    SourceDiag diag(DiagSeverity::Error, filename, line, col, colLen < 1 ? 1 : colLen, msg);
+    diag.code = DiagStageCode();
+    sink->Add(diag);
     throw FrontendFatal(msg);
   }
   // CLI mode: byte-identical to the historical ReportError + exit path.
@@ -49,14 +76,18 @@ void RaiseFrontendFatal(const std::string &filename, int line, int col, int colL
 void RecordFrontendDiag(const std::string &filename, int line, int col, int colLen, const std::string &msg) {
   DiagnosticSink *sink = ActiveDiagSink();
   if (sink != nullptr) {
-    sink->Add(SourceDiag(DiagSeverity::Error, filename, line, col, colLen < 1 ? 1 : colLen, msg));
+    SourceDiag diag(DiagSeverity::Error, filename, line, col, colLen < 1 ? 1 : colLen, msg);
+    diag.code = DiagStageCode();
+    sink->Add(diag);
   }
 }
 
 void ReportFrontendWarning(const std::string &filename, int line, int col, int colLen, const std::string &msg) {
   DiagnosticSink *sink = ActiveDiagSink();
   if (sink != nullptr) {
-    sink->Add(SourceDiag(DiagSeverity::Warning, filename, line, col, colLen < 1 ? 1 : colLen, msg));
+    SourceDiag diag(DiagSeverity::Warning, filename, line, col, colLen < 1 ? 1 : colLen, msg);
+    diag.code = DiagStageCode();
+    sink->Add(diag);
     return;
   }
   ::ReportWarning(filename, line, col, colLen, msg);

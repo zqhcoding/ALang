@@ -3980,6 +3980,7 @@ test.al:3:5: AssertionError: assertion failed, got false
 - Output stream: error messages go to stdout (not stderr), sharing the stream with normal program output
 - Source position: the `filename:line:col` triple, col starting at 1 (internally 0-based + 1 for display)
 - Span marker: `^` points at the start column; `~~~` covers `colLen - 1` characters (single-character errors have only `^`)
+- Error-code prefix: diagnostic headlines start with a stage code -- `[AL1001]` (lex/parse), `[AL2001]` (compile semantics), `[AL3001]` (runtime). The prefix sits before `filename`, so the `filename:line:col: <class>: <message>` shape is unchanged; the `als --check` JSON carries the same code (without brackets) in its `code` field
 - Call stack trace: after an uncaught exception's error report, the full ALang call chain is appended (one `  at <function> (<file>:<line>)` line per frame, innermost first; the module-level frame renders as `<main>`; capped at 32 frames with a truncation counter). The trace is on by default; `AL_STACKTRACE=0` (or `off`/`false`) falls back to the throw-point-only single-frame report (§19.7)
 - Cached modules: modules loaded from `.alc` show `<cached>` as the filename, without source line or span
 

@@ -43,6 +43,15 @@ typedef SSIZE_T ssize_t;
 #include "common/logger.h"
 #include "common/utf8.h"
 
+// Stage-classified error-code prefix for diagnostics ([AL1xxx]/[AL2xxx]/
+// [AL3xxx]); defined in diagnostic.cc, declared here to avoid an include
+// cycle (diagnostic.h builds on this header's ReportError).
+namespace lang {
+namespace frontend {
+std::string DiagStageCodePrefix();
+}  // namespace frontend
+}  // namespace lang
+
 #define ENDL '\n'
 
 #define TO_STR(s) #s
@@ -160,8 +169,13 @@ static inline int DisplayWidthRange(const char *begin, size_t len) {
 
 static inline void ReportError(const std::string &filename, const int line, const int col, const int colLen,
                                const std::string &msg) {
+  // Error-code prefix at line start (stage classification, defined in
+  // diagnostic.cc; declaration here avoids a common.h <-> diagnostic.h
+  // include cycle): keeps "file:line:col: <class>: <msg>" intact for
+  // text-pattern tooling.
+  const std::string codePrefix = lang::frontend::DiagStageCodePrefix();
   if (line <= 0) {
-    std::cout << filename << ": " << msg << '\n';
+    std::cout << codePrefix << filename << ": " << msg << '\n';
     return;
   }
   // Clamp the caret span to the actual source line. Exception positions can
@@ -188,7 +202,7 @@ static inline void ReportError(const std::string &filename, const int line, cons
       safeColLen = lineLen + 1 - safeCol;
     }
   }
-  std::cout << filename << ':' << line << ':' << (safeCol + 1) << ": " << msg << '\n';
+  std::cout << codePrefix << filename << ':' << line << ':' << (safeCol + 1) << ": " << msg << '\n';
   if (!src.empty()) {
     std::cout << "    " << src << '\n';
     // Caret alignment uses terminal display width (East-Asian wide/fullwidth = 2 cells): a

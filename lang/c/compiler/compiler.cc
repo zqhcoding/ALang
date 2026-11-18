@@ -154,11 +154,19 @@ Compiler::~Compiler() {
 }
 
 void Compiler::Compile() {
-  StmtPtr module = parser_->ParseCode();
+  // The parse half classifies as lex/parse ([AL1xxx]); everything after the
+  // AST (symbol collection, walker, passes) classifies as compile semantics
+  // ([AL2xxx]).
+  StmtPtr module;
+  {
+    frontend::DiagStageGuard parseStage{frontend::DiagStage::LexParse};
+    module = parser_->ParseCode();
+  }
   if (walker_ == nullptr) {
     LOG_E << "AST walker should not be null.";
     throw frontend::FrontendFatal("AST walker should not be null.");
   }
+  frontend::DiagStageGuard compileStage{frontend::DiagStage::Compile};
   CollectModuleTopLevelNames(module);
   walker_->Visit(module);
   ReportExternGlobalWarnings();

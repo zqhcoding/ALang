@@ -4127,6 +4127,9 @@ Result VM::Run(const std::vector<Argument> &args) {
   // This replaces the old inline dispatch loop - the scheduler handles instruction dispatch,
   // I/O pumping, and cooperative multitasking among all ready coroutines.
 
+  // Runtime diagnostics classify as [AL3xxx] for the rest of the run.
+  frontend::DiagStageGuard stageGuard{frontend::DiagStage::Runtime};
+
   // The sysmon thread (sysmon.{h,cc}) is the coroutine runtime's service
   // thread, a design cousin of Go's sysmon: it polls the registered executors
   // every 500us and preempts slices that outlive AL_CO_PREEMPT_MS (targeted
