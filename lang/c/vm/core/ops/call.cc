@@ -1746,8 +1746,11 @@ void VM::InstCallMethod(ssize_t offset) {
     if (foundAttr.Type() == SlotNativeFunc) {
       auto nativeFunc = reinterpret_cast<LangNativeFunc>(foundAttr.GetNativeFunc()->func);
       auto *apiStruct = static_cast<LangModuleApi *>(foundAttr.GetNativeFunc()->api);
-      // Capability gate before arg conversion (module-method native path).
-      if (capabilityPolicy_.enabled && !capabilityPolicy_.allowAll) {
+      // Capability gate + quotas before arg conversion (module-method native
+      // path). The gate runs when the policy is on; the fs write-size quota
+      // also applies to ungated runs, so the args render whenever either is
+      // active.
+      if (CapabilityGateActive()) {
         std::vector<std::string> gateArgs;
         gateArgs.reserve(argsSize);
         for (size_t i = 0; i < argsSize; ++i) {
