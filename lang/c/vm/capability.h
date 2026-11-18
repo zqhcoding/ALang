@@ -56,6 +56,11 @@ struct CapabilityPolicy {
   bool exitHandlerAllow{false};
   bool terminalAllow{false};
   bool gcCollectAllow{false};
+  // --no-eval solo mode: the gate is on for eval only -- the resource
+  // doors (fs/net/env/spawn/native) stay open so a caller can kill the
+  // dynamic-evaluation surface without adopting the full deny-by-default
+  // posture.
+  bool doorsOpen{false};
 };
 
 }  // namespace vm

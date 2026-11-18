@@ -118,6 +118,7 @@ static void PrintUsage() {
   std::cerr << "  --timeout-ms MS   Wall-clock budget in ms (0 = none)" << std::endl;
   std::cerr << "  --timeout-hard    With --timeout-ms: abort via the watchdog on exceed" << std::endl;
   std::cerr << "  --allow-signal    Allow signal.enableSignals/waitSignal in gated mode" << std::endl;
+  std::cerr << "  --no-eval         Forbid eval/exec (resource doors stay open)" << std::endl;
   std::cerr << "  --install         Copy this executable into the user-local bin dir" << std::endl;
   std::cerr << "  --uninstall       Remove the installed copy and this app's extraction cache (config kept)"
             << std::endl;
@@ -223,6 +224,9 @@ static bool ParseOptionWin(struct arguments *arguments, const char *key, const c
     arguments->capabilityEnabled = true;
   } else if (strcmp(key, "allow-signal") == 0) {
     arguments->signalAllow = true;
+    arguments->capabilityEnabled = true;
+  } else if (strcmp(key, "no-eval") == 0) {
+    arguments->noEval = true;
     arguments->capabilityEnabled = true;
   } else if (strcmp(key, "install") == 0) {
     arguments->installApp = true;
@@ -372,6 +376,7 @@ static struct argp_option options[] = {
   {"timeout-ms", 22, "<MS>", 0, "Wall-clock budget in ms (0 = none); requires the permission gate"},
   {"timeout-hard", 23, 0, 0, "With --timeout-ms: abort via the watchdog instead of a catchable error"},
   {"allow-signal", 24, 0, 0, "Allow signal.enableSignals/waitSignal in gated mode"},
+  {"no-eval", 25, 0, 0, "Forbid eval/exec (solo gate: resource doors stay open)"},
   {"install", 7, 0, 0, "Copy this executable into the user-local bin dir (~/.local/bin)"},
   {"uninstall", 8, 0, 0, "Remove the installed copy and this app's extraction cache (config kept)"},
   {"version", 'V', 0, 0, "Show program version"},
@@ -545,6 +550,11 @@ static error_t ParseOption(int key, char *arg, struct argp_state *state) {
 
     case 24:
       arguments->signalAllow = true;
+      arguments->capabilityEnabled = true;
+      break;
+
+    case 25:
+      arguments->noEval = true;
       arguments->capabilityEnabled = true;
       break;
 

@@ -107,7 +107,7 @@ const char *CapabilityKindName(CapabilityKind kind) {
 
 CapabilityDecision VM::CheckFsPath(const std::string &path, bool write) {
   const CapabilityPolicy &policy = capabilityPolicy_;
-  if (!policy.enabled || policy.allowAll) {
+  if (!policy.enabled || policy.allowAll || policy.doorsOpen) {
     return CapabilityDecision::Allow;
   }
   const std::string canonical = CanonicalizePath(path);
@@ -130,7 +130,7 @@ CapabilityDecision VM::CheckFsPath(const std::string &path, bool write) {
 
 CapabilityDecision VM::CheckNetHost(const std::string &host, bool listen) {
   const CapabilityPolicy &policy = capabilityPolicy_;
-  if (!policy.enabled || policy.allowAll) {
+  if (!policy.enabled || policy.allowAll || policy.doorsOpen) {
     return CapabilityDecision::Allow;
   }
   if (policy.netAll) {
@@ -146,7 +146,7 @@ CapabilityDecision VM::CheckNetHost(const std::string &host, bool listen) {
 
 CapabilityDecision VM::CheckEnvName(const std::string &name, bool write) {
   const CapabilityPolicy &policy = capabilityPolicy_;
-  if (!policy.enabled || policy.allowAll) {
+  if (!policy.enabled || policy.allowAll || policy.doorsOpen) {
     return CapabilityDecision::Allow;
   }
   if (policy.envAll) {
@@ -163,6 +163,10 @@ CapabilityDecision VM::CheckEnvName(const std::string &name, bool write) {
 CapabilityDecision VM::CheckToggle(CapabilityKind kind) {
   const CapabilityPolicy &policy = capabilityPolicy_;
   if (!policy.enabled || policy.allowAll) {
+    return CapabilityDecision::Allow;
+  }
+  // --no-eval solo mode: the resource toggles stay open, only eval is gated.
+  if (policy.doorsOpen && kind != CapabilityKind::Eval) {
     return CapabilityDecision::Allow;
   }
   bool allowed = false;
@@ -200,7 +204,7 @@ CapabilityDecision VM::CheckToggle(CapabilityKind kind) {
 
 CapabilityDecision VM::CheckNativeModuleLoad(const std::string &moduleName) {
   const CapabilityPolicy &policy = capabilityPolicy_;
-  if (!policy.enabled || policy.allowAll || policy.nativeAll) {
+  if (!policy.enabled || policy.allowAll || policy.nativeAll || policy.doorsOpen) {
     return CapabilityDecision::Allow;
   }
   for (const auto &rule : policy.nativeModules) {

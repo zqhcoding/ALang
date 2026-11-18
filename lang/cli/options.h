@@ -79,6 +79,7 @@ struct arguments {
   std::vector<std::string> allowNative;
   bool allowEval;
   bool signalAllow;
+  bool noEval;
   // --timeout-ms: wall-clock budget (0 = none); --timeout-hard aborts via
   // the watchdog instead of throwing the catchable budget error.
   long timeoutMs;

@@ -274,6 +274,10 @@ static void ApplyCapabilityPolicy(vm::VM &vm, const struct arguments &args) {
   policy.exitHandlerAllow = !args.agentBundle;  // agent bundle: handlers denied
   policy.terminalAllow = false;
   policy.gcCollectAllow = false;
+  // --no-eval solo mode: only the dynamic-evaluation surface is gated.
+  if (args.noEval) {
+    policy.doorsOpen = true;
+  }
   // --agent bundle defaults: a 10-minute hard wall-clock budget unless the
   // caller set --timeout-ms explicitly.
   long timeoutMs = args.timeoutMs;
