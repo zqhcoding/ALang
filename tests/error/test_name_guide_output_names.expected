@@ -1,0 +1,2 @@
+// EXIT_CODE=1
+:4:1: NameError: undefined module symbol 'echo' -- use 'print(x)' or '<: x' for output (spec 22.3.6)

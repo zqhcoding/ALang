@@ -100,6 +100,26 @@ void VM::InstLoadConst(ssize_t offset) {
   CurrentStack().EmplaceBack(std::move(slot));
 }
 
+// Known corpus-name traps: names that models habitually write from other
+// languages. Each maps to the ALang spelling or construct (guiding errors,
+// canonical-style route in design/ai_affinity_plan.md). Returns nullptr for
+// names outside the table.
+static const char *GuidingNameHint(const std::string &name) {
+  if (name == "None" || name == "null" || name == "nil" || name == "undefined") {
+    return "ALang uses 'void' for the absence of a value (spec 22.3)";
+  }
+  if (name == "go" || name == "async" || name == "await") {
+    return "use 'co f()' to spawn a coroutine (spec 14.1)";
+  }
+  if (name == "echo" || name == "puts" || name == "console" || name == "log") {
+    return "use 'print(x)' or '<: x' for output (spec 22.3.6)";
+  }
+  if (name == "lambda") {
+    return "anonymous functions use 'function(v) { ... }' (spec 6.1)";
+  }
+  return nullptr;
+}
+
 // Guiding-error helper: closest known name for a failed symbol load.
 // Candidates: every active frame's code symbols, each module namespace's
 // attrs, and the compiler's intrinsic preset. Error-path only, so the
@@ -165,6 +185,11 @@ void VM::InstLoadName(ssize_t offset) {
   // Cache miss or complex type - use full resolution
   auto *slot = FindLoadedName(name);
   if (slot == nullptr) {
+    const char *hint = GuidingNameHint(name);
+    if (hint != nullptr) {
+      throw NameError("not defined symbol: '" + name + "'. -- " + hint, GetCurrentFileName(), GetCurrentLineno(),
+                      GetCurrentColStart(), GetCurrentColLen());
+    }
     throw NameError(al::AppendSuggestion("not defined symbol: '" + name + "'.", SuggestLoadedName(name)),
                     GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
@@ -465,8 +490,13 @@ void VM::InstLoadGlobal(ssize_t offset) {
             std::fprintf(stderr, "[COROTRACE]   attr-present id=%u name=%.30s\n", k, this->NameFromId(k).c_str());
           });
         }
-        throw NameError("undefined module symbol '" + name + "'", GetCurrentFileName(), GetCurrentLineno(),
-                        GetCurrentColStart(), GetCurrentColLen());
+        const char *hint = GuidingNameHint(name);
+        if (hint != nullptr) {
+          throw NameError("undefined module symbol '" + name + "' -- " + hint, GetCurrentFileName(), GetCurrentLineno(),
+                          GetCurrentColStart(), GetCurrentColLen());
+        }
+        throw NameError(al::AppendSuggestion("undefined module symbol '" + name + "'", SuggestLoadedName(name)),
+                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
       LOG_D << "module global load: " << name << " = " << ToString(*found);
       CurrentStack().EmplaceBack(*found);

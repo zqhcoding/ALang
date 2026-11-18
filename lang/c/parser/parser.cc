@@ -85,6 +85,12 @@ ExprPtr Parser::ParseExpr() {
       FatalError(CurrentToken(), ss.str());
     }
   }
+  // Guiding diagnostic: a bare 'lambda' leading an anonymous function is a
+  // Python-style mistake; ALang anonymous functions use the 'function' form.
+  if (left != nullptr && left->type == ExprType_Name && left->expr.Name.identifier != nullptr &&
+      *left->expr.Name.identifier == "lambda") {
+    FatalError(left, "anonymous functions use 'function(v) { ... }' -- ALang has no 'lambda' keyword");
+  }
   return left;
 }
 
@@ -1717,8 +1723,14 @@ StmtPtr Parser::ParseFor() {
     // :
     if (!StmtPattern::ForPattern::MatchIteratorSeparator(CurrentToken())) {
       std::stringstream ss;
-      ss << "warning: invalid for statement, expected ':': ";
-      ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
+      // Guiding diagnostic (SPEC 5.2.2): Python/JS corpus writes the for-in
+      // separator as 'in'; the ALang separator is ':'.
+      if (CurrentToken() != nullptr && CurrentToken()->type == TokenType_Identifier && CurrentToken()->name == "in") {
+        ss << "'in' is not the for-in separator; use ':' -- 'for x : arr'";
+      } else {
+        ss << "warning: invalid for statement, expected ':': ";
+        ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
+      }
       FatalError(ss.str());
     }
     RemoveToken();                        // :
@@ -2058,6 +2070,11 @@ StmtPtr Parser::ParseTry() {
       // Not bare: parse variable name
       auto varToken = CurrentToken();
       if (varToken == nullptr || varToken->type != TokenType_Identifier) {
+        // Guiding diagnostic: JS/Python corpus writes 'catch (e)'; ALang
+        // catch variables carry no parentheses (SPEC 8.1).
+        if (varToken != nullptr && varToken->type == TokenType_Separator && varToken->data.sp == SpId_LeftParenthesis) {
+          FatalError(varToken, "catch variables are written without parentheses: 'catch e {'");
+        }
         LOG_E << "expected variable name or { after catch";
         return nullptr;
       }

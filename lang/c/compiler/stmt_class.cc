@@ -475,6 +475,15 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
                                          "' cannot share its class's name: objects are constructed through "
                                          "attribute initializers, no method is invoked at construction (SPEC 7.2)");
         }
+        // Guiding diagnostic (SPEC 7.2): Python/JS corpus defines constructors
+        // as '__init__'/'constructor'; ALang has no constructor protocol, so
+        // such a method would compile but silently never run.
+        if (mName == "__init__" || mName == "constructor") {
+          frontend::RaiseFrontendFatal(parser_->filename(), methodName->lineStart, methodName->columnStart,
+                                       methodColLen,
+                                       "ALang has no constructors; use attribute initializers and '" + className +
+                                         "(name=value)' initializer calls (SPEC 7.2)");
+        }
 
         InstCall defineMethod = {.inst = Inst_DefineFunc,
                                  .offset = static_cast<ssize_t>(codes_.size()),

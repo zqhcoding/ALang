@@ -1,0 +1,2 @@
+// EXIT_CODE=1
+:5:5: TypeError: for-in requires a list, string, bytes, dict, or iterator, got: object -- sets are not for-in iterable; call s.toList() first

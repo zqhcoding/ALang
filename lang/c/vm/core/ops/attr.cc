@@ -1217,9 +1217,15 @@ void VM::InstForInAdvance(ssize_t jumpTarget) {
     return;
   }
 
-  throw TypeError(
-    "for-in requires a list, string, bytes, dict, or iterator, got: " + std::string(GetSlotTypeStr(iterSlot)),
-    GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  std::string forInMsg =
+    "for-in requires a list, string, bytes, dict, or iterator, got: " + std::string(GetSlotTypeStr(iterSlot));
+  if (iterSlot.IsObject() && iterSlot.GetPtr() != nullptr) {
+    auto *iterObj = static_cast<Object *>(iterSlot.GetPtr());
+    if (iterObj->setData != nullptr) {
+      forInMsg += " -- sets are not for-in iterable; call s.toList() first";
+    }
+  }
+  throw TypeError(forInMsg, GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
 }
 
 // Store element to list: arr[index] = value

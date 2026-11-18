@@ -1,0 +1,2 @@
+// EXIT_CODE=1
+:5:7: 'in' is not the for-in separator; use ':' -- 'for x : arr'

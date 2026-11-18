@@ -1,0 +1,2 @@
+// EXIT_CODE=1
+:8:12: ALang has no constructors; use attribute initializers and 'Point(name=value)' initializer calls (SPEC 7.2)
