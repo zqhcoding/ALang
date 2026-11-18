@@ -4064,6 +4064,8 @@ Exception                       # 顶层基类（一切异常的根）
 ├── StopIteration               # 迭代器耗尽（next() 越界）
 └── Error                       # 标准错误中间根（原生模块函数错误）
     ├── AssertionError         # assert 失败
+    ├── CapabilityError        # 能力门控拒绝（执行管控；见 §27）
+    ├── BudgetExceededError    # 资源预算耗尽（执行管控；见 §27）
     ├── TypeError              # 参数类型或数量不匹配
     ├── ValueError             # 参数值非法（如 mode="q"、负数 size）
     │   └── UnicodeError      # 【预留】UTF-8 编解码特化
@@ -4330,6 +4332,17 @@ int("abc")                   # 抛 ValueError（无法转换为整数）
 | `EOFError` | `Exception` | 已接入：类型槽读取 `>:x` 在输入流关闭（`feedInput(void)` 或重定向文件 EOF）时抛出 |
 | `SyntaxError` | `ParseError` | 编译期错误异常化后使用（当前编译错误走诊断输出） |
 | `UnicodeError` | `ValueError` | UTF-8 编解码错误特化（当前抛 `ValueError`） |
+
+#### 8.3.5.15 CapabilityError / BudgetExceededError（执行管控）
+
+执行管控（§27）引入的两个异常类，均挂载于 `Error` 之下，可被 `try/catch` 捕获：
+
+| 类 | 继承自 | 触发场景 | 扩展属性 |
+|---|---|---|---|
+| `CapabilityError` | `Error` | 门控模式下能力被拒绝（fs/net/env/spawn/eval/native.load/signal/terminal 等，见 §27.3–§27.6） | `.capability`（能力名，如 `"fs.write"`）、`.resource`（资源，路径/host/变量名/模块名） |
+| `BudgetExceededError` | `Error` | 软墙钟预算耗尽（`--timeout-ms`，见 §27.7） | `.kind`（预算种类，当前为 `"time"`） |
+
+agent 宿主可按类捕获后降级处理（清理并优雅退出），而不是让进程以未捕获错误终止。
 
 ### 8.3.6 catch 类型过滤语法
 
@@ -14582,6 +14595,22 @@ al --version
 | — | `--pack-lib <FILE>` | 文件路径 | — | 额外复制进 payload 根目录的文件（可重复，与 `--pack` 配合） |
 | — | `--app-tag <TAG>` | 字符串 | — | 写入 trailer 的应用标签（默认取 `-o` 文件名；标识应用而非版本，`--uninstall` 按 `<TAG>-*` 清扫缓存） |
 | — | `--app-version <VER>` | 字符串 | — | 写入 trailer 的版本串，运行时经 `AL_APP_VERSION` 注入内嵌程序（≤16 字节） |
+| — | `--permission` | — | — | 启用能力门控：fs/net/env/spawn 默认拒绝（见 §27.3） |
+| — | `--agent` | — | — | agent 组合包：门控 + spawn/eval/exit-handler 拒绝 + 信号保护 + 10 分钟硬墙钟预算（见 §27.2） |
+| — | `--permission-audit` | — | — | 审计模式：违规只记 stderr 事件行不拒绝（见 §27.8） |
+| `-A` | `--allow-all` | — | — | 授予全部能力（逃生阀，覆盖一切拒绝项） |
+| — | `--allow-fs <PATH>` | 路径 | — | 允许 PATH 下的文件系统访问（可重复；不带 PATH = 全部） |
+| — | `--deny-fs <PATH>` | 路径 | — | 拒绝 PATH 下的文件系统访问（可重复；优先于 `--allow-fs`） |
+| — | `--allow-net <HOST>` | 主机 | — | 允许到 HOST 的网络访问，支持 `.suffix` 后缀匹配（可重复；不带 HOST = 全部） |
+| — | `--allow-env <VAR>` | 变量名 | — | 允许环境变量 VAR 的读写（可重复；不带 VAR = 全部） |
+| — | `--allow-run` | — | — | 允许派生子进程（`os.system/popen/spawn`、`pty.spawn`、`os.kill`） |
+| — | `--allow-native <MOD>` | 模块名 | — | 允许装载原生模块 MOD（可重复；不带 MOD = 全部；默认门控模式下导入即允许，函数级门生效） |
+| — | `--no-native` | — | — | 禁止装载任何原生模块（含标准库原生模块） |
+| — | `--allow-eval` | — | — | 门控模式下允许 `eval`/`exec` |
+| — | `--no-eval` | — | — | 仅禁用动态求值面（`eval`/`exec`/`debug.printExpr`）；资源门保持开放（solo 门，见 §27.6） |
+| — | `--allow-signal` | — | — | 门控模式下允许非保护信号的 re-arm/wait（保护信号表仍拒绝，见 §27.5） |
+| — | `--timeout-ms <MS>` | 整数 | 0 | 墙钟总预算毫秒数（0 = 不限）；软语义默认，见 §27.7 |
+| — | `--timeout-hard` | — | — | 与 `--timeout-ms` 同用：超限走看门狗终态（dump + abort）而非可捕获异常 |
 | — | `--install` | — | — | 以应用标签将本可执行文件复制到用户本地可执行目录（见 §18.5） |
 | — | `--uninstall` | — | — | 按安装名移除已安装副本并清理本应用解压缓存（配置文件保留，见 §18.5） |
 | `-V` | `--version` | — | — | 显示版本信息并退出 |
@@ -16953,5 +16982,89 @@ als 的一致性测试位于 `tests/lsp/`（真实 stdio 拉起 als 的 ALang �
 
 - 语言版本: v0.1（构建脚本 `build.sh` 注入 `LANG_VERSION`；CMake `project` 版本 1.0 不驱动语言版本号）
 - 实现能力与限制：支持 Trace-based JIT（x86-64 与 ARM64 双后端，含 Apple Silicon W^X、Windows Win64 ABI），覆盖整数/浮点算术、对象属性、方法内联、类初始化缓存等优化。支持 `co`/`yield`/`waitGroup` 协程与 socket/http/fs/os/time 等 I/O 集成。标准库提供 re/socket/http/math/array/fs/path/time/os/json/pty/sys/debug 模块（原生）与 logging 模块（ALang 源码）。限制：模块循环导入不支持；JIT 不支持字符串操作、异常处理、dict/set 操作、多重继承属性重映射等（详见 §20.6.8）。
+
+---
+
+## 27. 执行管控（能力门控与资源预算）
+
+本章定义面向 agent 宿主的脚本执行治理：能力默认可拒、资源可预算、宿主的终止手段不可被脚本抵消。普通运行（无管控旗标）不受任何影响——全信任语义与既有版本完全一致。
+
+### 27.1 威胁模型与职责边界
+
+执行管控定位为**治理层**：约束 AI 生成代码的失控行为、限制 agent 的影响范围；它不是对抗恶意攻击者的安全边界——后者需要 OS 级沙箱（Landlock/Seatbelt/AppContainer）与容器隔离配合。两条能力边界：
+
+- `--allow-run` ≈ `--allow-all`：子进程以自身全权运行，语言层无法约束其内部行为
+- `--allow-native` 列出的模块直发系统调用，语言层门控对其内部行为无效
+
+管控配置为宿主注入（CLI 旗标在 VM 构造前定型），脚本代码不可变更：`os.setEnv` 对门控配置无影响面。
+
+### 27.2 默认姿态与 --agent 组合包
+
+普通运行全信任（seat belt）。`--agent` 速记旗标一次性启用硬管控组合包：
+
+- 能力门控开启（fs/net/env/spawn 默认拒绝，见 §27.3）
+- `os.system`/`popen`/`spawn`/`pty.spawn`/`kill`（run.spawn）拒绝
+- `eval`/`exec`/`debug.printExpr`（eval）拒绝
+- `registerExitHandler`（exit.handler）拒绝
+- 信号保护表生效（见 §27.5）
+- 墙钟预算 10 分钟、硬语义（等价 `--timeout-ms=600000 --timeout-hard`，可被显式 `--timeout-ms` 覆盖）
+
+单项 `--allow-*` 旗标可覆盖组合包内任何一项；组合包随版本演进只加严不减配。
+
+### 27.3 能力门控
+
+`--permission`（或 `--agent`）开启门控后，副作用 API 经调用边界映射到能力检查：
+
+| 能力名 | 覆盖 API | 授予旗标 |
+|---|---|---|
+| `fs.read` | fs 读族（open/readFile/stat/listDir/walk/...） | `--allow-fs=<dir>` |
+| `fs.write` | fs 写族（writeFile/remove*/rename/copy*/mkDir/chmod/...）、`os.chDir`/`os.chmod` | `--allow-fs=<dir>` |
+| `net.connect` | `socket.tcpConnect/dnsResolve/udpSendTo`、http 客户端动词 | `--allow-net=<host>` |
+| `net.listen` | `socket.tcpListen/udpBind`、`http.server` | `--allow-net=<host>` |
+| `env.read` / `env.write` | `os.getEnv` / `os.setEnv`/`os.unsetEnv` | `--allow-env=<var>` |
+| `run.spawn` | `os.system/popen/spawn`、`pty.spawn`、`os.kill` | `--allow-run` |
+| `native.load` | 原生模块装载（dlopen 与内建绑定） | `--allow-native=<mod>` / `--no-native` |
+| `eval` | `eval`/`exec`/`debug.printExpr` | `--allow-eval` |
+| `signal` | `signal.enableSignals/waitSignal`（非保护信号） | `--allow-signal` |
+| `exit.handler` | `registerExitHandler` | `--agent` 下默认拒绝，暂无单项旗标 |
+| `terminal` | `setRawMode`/`feedInput`/`readRaw` | `--agent` 下默认拒绝，暂无单项旗标 |
+| `gc.collect` | `gc.collect` | `--agent` 下默认拒绝，暂无单项旗标 |
+
+路径规则硬约束：所有路径先做符号链接解析（weakly_canonical）再与规则比较，deny 规则永远优先于 allow；目录前缀按路径段匹配（`/data` 不匹配 `/database`）。
+
+主机规则：`--allow-net=example.com` 精确匹配，`.example.com` 后缀匹配任意子域；URL/host:port 形态的端点先剥离 scheme/path/port 再比较。
+
+拒绝抛可捕获的 `CapabilityError`（见 §8.3.5.15），携带 `.capability` 与 `.resource`。审计模式（`--permission-audit`）不拒绝，改为向 stderr 输出一行结构化事件：
+
+```
+[CAPABILITY-AUDIT] {"capability":"fs.write","resource":"...","line":N}
+```
+
+已通过检查后打开的句柄不回收（revoke 语义与 Node 一致，文档明示）。
+
+### 27.4 --no-eval solo 门
+
+`--no-eval` 仅禁用动态求值面（`eval`/`exec`/`debug.printExpr` 抛 `CapabilityError`），资源门（fs/net/env/spawn/native.load/signal）保持开放——宿主可以只拆掉动态求值能力而不必采纳默认拒绝姿态。
+
+### 27.5 信号保护表
+
+门控模式下，`SIGTERM`/`SIGINT`/`SIGQUIT`/`SIGUSR1`/`SIGUSR2` 为宿主的紧急终止手段与取证通道：`signal.enableSignals`/`signal.waitSignal` 对这些信号一律抛 `CapabilityError`（`--allow-signal` 也不豁免）。其余信号需 `--allow-signal` 授予。非门控模式语义不变。
+
+### 27.6 原生模块装载门
+
+门控模式下默认允许导入原生模块（函数级门是真正的边界）；`--no-native` 禁止一切装载（含标准库原生模块）；`--allow-native=<mod>` 列表收窄为白名单。拒绝抛 `CapabilityError`（能力名 `native.load`）。
+
+### 27.7 墙钟预算（--timeout-ms）
+
+`--timeout-ms <MS>` 设定进程级墙钟总预算。到期交付语义分两档：
+
+- **软（默认）**：交付**一次**可捕获的 `BudgetExceededError`（`.kind = "time"`）——捕获后脚本可优雅收尾；预算一次性，交付后不再重复触发
+- **硬（`--timeout-hard` 或 `--agent`）**：超限走看门狗终态（完整诊断 dump + `abort()`），派发节拍点与 sysmon 轮询线程双路检查——卡在长原生调用中也能终止
+
+退出码：软超限未捕获 = 1；硬超限 = 信号终止（POSIX SIGABRT）。
+
+### 27.8 审计模式
+
+`--permission-audit` 把一切"本应拒绝"的判定改为 stderr 事件行（§27.3 格式），供 agent 宿主做行为画像与"先观测后收紧"的推广路径。事件不进 stdout，不污染程序输出。
 
 **文档结束**

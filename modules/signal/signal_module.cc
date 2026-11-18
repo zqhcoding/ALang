@@ -400,12 +400,12 @@ void ThrowNameIterError(LangModuleApi *api, const NameIterState &st) {
       api->ThrowTypedError(api, "CapabilityError",
                            ("signal: '" + st.rawName +
                             "' is a protected termination/forensics signal -- it cannot be re-armed or waited on in "
-                            "gated mode (spec 26)")
+                            "gated mode (spec 27)")
                              .c_str());
     } else {
       api->ThrowTypedError(
         api, "CapabilityError",
-        ("signal: '" + st.rawName + "' requires the 'signal' capability (--allow-signal, spec 26)").c_str());
+        ("signal: '" + st.rawName + "' requires the 'signal' capability (--allow-signal, spec 27)").c_str());
     }
     return;
   }
@@ -598,12 +598,12 @@ LangSlot SigWaitSignal(LangModuleApi *api, LangSlot *args, int argc) {
       api->ThrowTypedError(api, "CapabilityError",
                            ("signal: '" + canonical +
                             "' is a protected termination/forensics signal -- it cannot be re-armed or waited on in "
-                            "gated mode (spec 26)")
+                            "gated mode (spec 27)")
                              .c_str());
     } else {
       api->ThrowTypedError(
         api, "CapabilityError",
-        ("signal: '" + canonical + "' requires the 'signal' capability (--allow-signal, spec 26)").c_str());
+        ("signal: '" + canonical + "' requires the 'signal' capability (--allow-signal, spec 27)").c_str());
     }
     return api->MakeVoid();
   }

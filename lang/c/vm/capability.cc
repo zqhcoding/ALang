@@ -233,7 +233,7 @@ void VM::EnforceCapability(CapabilityDecision decision, CapabilityKind kind, con
   }
   const std::string capName = CapabilityKindName(kind);
   throw CapabilityError(
-    "capability '" + capName + "' denied for '" + resource + "' (run with the matching --allow flag, spec 26)",
+    "capability '" + capName + "' denied for '" + resource + "' (run with the matching --allow flag, spec 27)",
     GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen(), capName, resource);
 }
 

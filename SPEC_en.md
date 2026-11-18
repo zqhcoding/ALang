@@ -4061,6 +4061,8 @@ Exception                       # top-level base class (root of all exceptions)
 ├── StopIteration               # iterator exhausted (next() past the end)
 └── Error                       # standard error intermediate root (native module function errors)
     ├── AssertionError         # assert failure
+    ├── CapabilityError        # capability-gate denial (execution governance; see §27)
+    ├── BudgetExceededError    # resource budget exhausted (execution governance; see §27)
     ├── TypeError              # argument type or count mismatch
     ├── ValueError             # invalid argument value (e.g. mode="q", negative size)
     │   └── UnicodeError      # [reserved] UTF-8 codec specialization
@@ -4321,6 +4323,17 @@ The classes below are defined and participate in inheritance-chain matching. Apa
 | `EOFError` | `Exception` | wired: the typed-slot read `>:x` raises it when the input stream closes (`feedInput(void)` or redirected-file EOF) |
 | `SyntaxError` | `ParseError` | for when compile errors become exceptions (compile errors currently go through diagnostics) |
 | `UnicodeError` | `ValueError` | UTF-8 codec error specialization (currently throws `ValueError`) |
+
+#### 8.3.5.15 CapabilityError / BudgetExceededError (Execution Governance)
+
+Two exception classes introduced by the execution governance (§27), both under `Error` and catchable via `try/catch`:
+
+| Class | Inherits from | Trigger | Extension attributes |
+|---|---|---|---|
+| `CapabilityError` | `Error` | the capability gate denied a side-effecting operation (fs/net/env/spawn/eval/native.load/signal/terminal; see §27.3–§27.6) | `.capability` (the capability name, e.g. `"fs.write"`), `.resource` (the path/host/variable/module) |
+| `BudgetExceededError` | `Error` | a soft wall-clock budget ran out (`--timeout-ms`, see §27.7) | `.kind` (the budget kind, currently `"time"`) |
+
+Agent hosts can catch these by class and degrade gracefully (clean up and exit) instead of letting the process die as an uncaught error.
 
 ### 8.3.6 catch Type-Filter Syntax
 
@@ -14520,6 +14533,22 @@ The `--` separator divides interpreter options from script options. Everything a
 | — | `--pack-lib <FILE>` | a file path | — | an extra file copied into the payload root (repeatable, with `--pack`) |
 | — | `--app-tag <TAG>` | a string | — | the app tag written into the trailer (defaults to the `-o` file name; identifies the app, not a version — `--uninstall` sweeps caches by `<TAG>-*`) |
 | — | `--app-version <VER>` | a string | — | the version string written into the trailer, injected into the embedded program at runtime via `AL_APP_VERSION` (<= 16 bytes) |
+| — | `--permission` | — | — | enable the capability gate: fs/net/env/spawn default-deny (see §27.3) |
+| — | `--agent` | — | — | the agent bundle: gate + spawn/eval/exit-handler denied + signal protection + a 10-minute hard wall-clock budget (see §27.2) |
+| — | `--permission-audit` | — | — | audit mode: record violations as stderr event lines instead of denying (see §27.8) |
+| `-A` | `--allow-all` | — | — | grant every capability (escape valve; overrides all denials) |
+| — | `--allow-fs <PATH>` | a path | — | allow filesystem access under PATH (repeatable; no PATH = all) |
+| — | `--deny-fs <PATH>` | a path | — | deny filesystem access under PATH (repeatable; wins over `--allow-fs`) |
+| — | `--allow-net <HOST>` | a host | — | allow network access to HOST, with `.suffix` subdomain matching (repeatable; no HOST = all) |
+| — | `--allow-env <VAR>` | a name | — | allow reading/writing environment variable VAR (repeatable; no VAR = all) |
+| — | `--allow-run` | — | — | allow spawning subprocesses (`os.system/popen/spawn`, `pty.spawn`, `os.kill`) |
+| — | `--allow-native <MOD>` | a module | — | allow loading native module MOD (repeatable; no MOD = all; gated runs allow imports by default, per-function gates apply) |
+| — | `--no-native` | — | — | forbid loading any native module (stdlib natives included) |
+| — | `--allow-eval` | — | — | allow `eval`/`exec` in gated mode |
+| — | `--no-eval` | — | — | deny only the dynamic-evaluation surface (`eval`/`exec`/`debug.printExpr`); the resource doors stay open (solo gate, see §27.6) |
+| — | `--allow-signal` | — | — | allow re-arming/waiting on non-protected signals in gated mode (the protected table still refuses; see §27.5) |
+| — | `--timeout-ms <MS>` | an int | 0 | process-wide wall-clock budget in ms (0 = none); soft semantics by default, see §27.7 |
+| — | `--timeout-hard` | — | — | with `--timeout-ms`: exceed via the watchdog terminal (dump + abort) instead of a catchable error |
 | — | `--install` | — | — | copies this executable into the user's local executable directory under its app tag (see §18.5) |
 | — | `--uninstall` | — | — | removes the installed copy by its installed name and cleans the app's extraction cache (config files survive, see §18.5) |
 | `-V` | `--version` | — | — | prints version info and exits |
@@ -16877,5 +16906,89 @@ reusable frontend layer (`Frontend::Parse`) is covered by
 
 - Language version: v0.1 (injected as `LANG_VERSION` by the build script `build.sh`; the CMake `project` version 1.0 does not drive the language version)
 - Capabilities and limitations: a trace-based JIT (x86-64 and ARM64 backends, including Apple Silicon W^X and the Windows Win64 ABI) covering int/float arithmetic, object attributes, method inlining, class-init caching, and related optimizations. `co`/`yield`/`waitGroup` coroutines integrate with socket/http/fs/os/time I/O. The standard library provides the native re/socket/http/math/array/fs/path/time/os/json/pty/sys/debug modules and the ALang-source logging module. Limitations: circular imports are unsupported; the JIT does not support string operations, exception handling, dict/set operations, multiple-inheritance attribute remapping, etc. (details in §20.6.8).
+
+---
+
+## 27. Execution Governance (Capability Gates and Resource Budgets)
+
+This chapter defines script-execution governance for agent hosts: capabilities are deny-by-default, resources are budgeted, and the host's termination handles cannot be neutralized by script code. A normal run (no governance flags) is unaffected — the full-trust semantics are identical to previous versions.
+
+### 27.1 Threat Model and Responsibility Boundary
+
+Execution governance is a **governance layer**: it contains runaway AI-generated code and limits an agent's blast radius; it is not a security boundary against a malicious attacker — that requires OS-level sandboxes (Landlock/Seatbelt/AppContainer) and container isolation. Two capability boundaries:
+
+- `--allow-run` ≈ `--allow-all`: subprocesses run with full privileges; the language layer cannot constrain their internals
+- modules listed in `--allow-native` issue system calls directly; the gate cannot see their internals
+
+The governance configuration is host-injected (CLI flags are fixed before VM construction) and immutable from script code: `os.setEnv` has no reach into the gate configuration.
+
+### 27.2 Default Posture and the --agent Bundle
+
+Normal runs are fully trusted (seat belt). The `--agent` shorthand enables the hard-governance bundle in one flag:
+
+- the capability gate on (fs/net/env/spawn default-deny, §27.3)
+- `os.system`/`popen`/`spawn`/`pty.spawn`/`kill` (run.spawn) denied
+- `eval`/`exec`/`debug.printExpr` (eval) denied
+- `registerExitHandler` (exit.handler) denied
+- the protected signal table in effect (§27.5)
+- a 10-minute wall-clock budget with hard semantics (equivalent to `--timeout-ms=600000 --timeout-hard`; an explicit `--timeout-ms` overrides it)
+
+Individual `--allow-*` flags can override any item in the bundle; the bundle only tightens across versions.
+
+### 27.3 Capability Gates
+
+With the gate on (`--permission` or `--agent`), side-effecting APIs map onto capability checks at the call boundary:
+
+| Capability | Covered APIs | Granting flag |
+|---|---|---|
+| `fs.read` | the fs read family (open/readFile/stat/listDir/walk/...) | `--allow-fs=<dir>` |
+| `fs.write` | the fs write family (writeFile/remove*/rename/copy*/mkDir/chmod/...), `os.chDir`/`os.chmod` | `--allow-fs=<dir>` |
+| `net.connect` | `socket.tcpConnect/dnsResolve/udpSendTo`, the http client verbs | `--allow-net=<host>` |
+| `net.listen` | `socket.tcpListen/udpBind`, `http.server` | `--allow-net=<host>` |
+| `env.read` / `env.write` | `os.getEnv` / `os.setEnv`/`os.unsetEnv` | `--allow-env=<var>` |
+| `run.spawn` | `os.system/popen/spawn`, `pty.spawn`, `os.kill` | `--allow-run` |
+| `native.load` | native module loading (dlopen and built-in binding) | `--allow-native=<mod>` / `--no-native` |
+| `eval` | `eval`/`exec`/`debug.printExpr` | `--allow-eval` |
+| `signal` | `signal.enableSignals/waitSignal` (non-protected signals) | `--allow-signal` |
+| `exit.handler` | `registerExitHandler` | denied by default under `--agent`; no individual flag yet |
+| `terminal` | `setRawMode`/`feedInput`/`readRaw` | denied by default under `--agent`; no individual flag yet |
+| `gc.collect` | `gc.collect` | denied by default under `--agent`; no individual flag yet |
+
+Path-rule hard constraints: every path is symlink-resolved (weakly_canonical) before comparing against rules; deny rules always win over allow rules; directory prefixes match by path segment (`/data` does not match `/database`).
+
+Host rules: `--allow-net=example.com` matches exactly; `.example.com` matches any subdomain; URL/host:port endpoints are stripped of scheme/path/port before comparison.
+
+Denial throws a catchable `CapabilityError` (§8.3.5.15) carrying `.capability` and `.resource`. Audit mode (`--permission-audit`) does not deny; it emits one structured event line to stderr:
+
+```
+[CAPABILITY-AUDIT] {"capability":"fs.write","resource":"...","line":N}
+```
+
+Handles opened under a granted check are not revoked (revoke semantics match Node; documented explicitly).
+
+### 27.4 The --no-eval Solo Gate
+
+`--no-eval` denies only the dynamic-evaluation surface (`eval`/`exec`/`debug.printExpr` raise `CapabilityError`); the resource doors (fs/net/env/spawn/native.load/signal) stay open — a host can remove dynamic evaluation without adopting the deny-by-default posture.
+
+### 27.5 The Protected Signal Table
+
+In gated mode `SIGTERM`/`SIGINT`/`SIGQUIT`/`SIGUSR1`/`SIGUSR2` are the host's kill switch and forensics channels: `signal.enableSignals`/`signal.waitSignal` raise `CapabilityError` for them unconditionally (`--allow-signal` does not exempt them). Other signals need `--allow-signal`. Ungated runs keep the existing semantics.
+
+### 27.6 The Native-Module Load Gate
+
+In gated mode importing native modules is allowed by default (the per-function gates are the real boundary); `--no-native` forbids every load (stdlib natives included); an `--allow-native=<mod>` list narrows loading to the whitelist. Denial raises `CapabilityError` (capability `native.load`).
+
+### 27.7 The Wall-Clock Budget (--timeout-ms)
+
+`--timeout-ms <MS>` sets a process-wide wall-clock budget. Expiry delivery has two flavors:
+
+- **soft (default)**: one catchable `BudgetExceededError` (`.kind = "time"`) is delivered — a catch lets the script wrap up gracefully; the budget is one-shot and does not re-trigger after delivery
+- **hard (`--timeout-hard` or `--agent`)**: expiry goes through the watchdog terminal (a full diagnostic dump + `abort()`), checked both at the dispatch cadence and on the sysmon poll thread — a run stuck inside a long native call still terminates
+
+Exit codes: an uncaught soft budget = 1; a hard budget = signal termination (POSIX SIGABRT).
+
+### 27.8 Audit Mode
+
+`--permission-audit` turns every would-be denial into a stderr event line (§27.3 format) so agent hosts can profile behavior and adopt restrictions gradually ("observe first, tighten later"). Events never land on stdout and do not pollute program output.
 
 **End of document**
