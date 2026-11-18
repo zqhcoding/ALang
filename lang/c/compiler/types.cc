@@ -97,6 +97,73 @@ std::string AnnotationNameError(const std::string &name, const std::string &guid
   return AnnotationTypeError(name);
 }
 
+// Map a canonical builtin annotation name onto its ConstType for parameter
+// type validation (SPEC 3.3.4). Returns false for names that are not builtin
+// annotations (the caller treats those as user-class annotations).
+bool BuiltinAnnotationType(const std::string &name, ConstType &out) {
+  if (name == "int") {
+    out = ConstType_int;
+  } else if (name == "float") {
+    out = ConstType_float;
+  } else if (name == "bool") {
+    out = ConstType_bool;
+  } else if (name == "str" || name == "string") {
+    out = ConstType_str;
+  } else if (name == "bytes") {
+    out = ConstType_bytes;
+  } else if (name == "list") {
+    out = ConstType_list;
+  } else if (name == "set") {
+    out = ConstType_set;
+  } else if (name == "dict") {
+    out = ConstType_dict;
+  } else if (name == "tensor") {
+    out = ConstType_tensor;
+  } else if (name == "void") {
+    out = ConstType_void;
+  } else {
+    return false;
+  }
+  return true;
+}
+
+// Record one parameter's annotation onto the Code (parallel argTypes /
+// argClassTypes sized to argNames). Builtin names map onto ConstType; a
+// PascalCase identifier that is not a builtin annotation is a user-class
+// annotation (runtime MRO validation); anything else gets the guiding
+// annotation error. Called after the parameter name was appended to
+// argNames.
+void RecordParamAnnotation(Code *code, ExprConstPtr ann, const std::string &filename) {
+  const size_t paramIndex = code->argNames.size() - 1;
+  code->argTypes.resize(code->argNames.size(), End);
+  code->argClassTypes.resize(code->argNames.size());
+  if (ann == nullptr) {
+    return;
+  }
+  std::string base;
+  if (ann->type == ExprType_Name && ann->expr.Name.identifier != nullptr) {
+    base = *ann->expr.Name.identifier;
+  } else if (ann->type == ExprType_TypeAnnotated && ann->expr.TypeAnnotated.baseType != nullptr &&
+             ann->expr.TypeAnnotated.baseType->type == ExprType_Name &&
+             ann->expr.TypeAnnotated.baseType->expr.Name.identifier != nullptr) {
+    base = *ann->expr.TypeAnnotated.baseType->expr.Name.identifier;
+  }
+  if (base.empty()) {
+    return;
+  }
+  std::string canonical, guide;
+  ConstType resolved = End;
+  if (LegalAnnotationName(base, canonical, guide) && BuiltinAnnotationType(canonical, resolved)) {
+    code->argTypes[paramIndex] = resolved;
+    return;
+  }
+  if (!base.empty() && isupper(static_cast<unsigned char>(base[0]))) {
+    code->argClassTypes[paramIndex] = base;
+    return;
+  }
+  frontend::RaiseFrontendFatal(filename, ann->lineStart, ann->columnStart, 1, AnnotationNameError(base, guide));
+}
+
 // Recursively validates every name in an annotation type expression tree --
 // base names and parameter names at any nesting depth (list[list[foo]],
 // dict[str, list[Int]]). Offending names fill 'badName'/'guide' for the

@@ -103,6 +103,10 @@ bool ExprDirectlyReadsName(ExprConstPtr e, const std::string &name);
 ConstType ResolveTypeAnnotation(ExprConstPtr typeExpr, TypeAnnotation &ann, bool &baseLegal, std::string &guide,
                                 std::string &badName);
 std::string AnnotationNameError(const std::string &name, const std::string &guide);
+// Canonical builtin annotation name -> ConstType (parameter validation).
+bool BuiltinAnnotationType(const std::string &name, ConstType &out);
+// Record one parameter annotation onto the Code (call after argNames grows).
+void RecordParamAnnotation(Code *code, ExprConstPtr ann, const std::string &filename);
 bool LegalAnnotationName(const std::string &name, std::string &canonical, std::string &guide);
 bool IsCanonicalAnnotationName(const std::string &name, std::string &canonical);
 std::string AnnotationTypeString(const TypeAnnotation &annotation);

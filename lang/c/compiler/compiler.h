@@ -199,12 +199,16 @@ struct Code {
   std::vector<std::string> argNames;                     // Parameter names.
   std::vector<ssize_t> argIndexes;                       // Parameter name index in symbol pool.
   std::vector<ConstType> argTypes;                       // Parameter types.
-  std::vector<Constant> argDefaults;                     // Parameter default values.
-  std::vector<std::string> baseClassNames;               // Base class names (for multiple inheritance)
-  std::vector<size_t> baseClassCodeIndexes;              // Lazy-cached base class code indexes (populated at runtime)
-  std::vector<ConstType> varTypes;                       // Per-variable type annotation (ConstType_End if unknown)
-  std::vector<TypeAnnotation> varAnnotations;            // Per-variable full type annotation (for parameterized types)
-  std::string returnType;                                // Return type annotation (e.g., "int", "float", "string")
+  // Parameter annotations that name a user class (not a builtin annotation):
+  // parallel to argNames, empty when the parameter has no class annotation.
+  // Runtime validation matches the argument's class name via MRO.
+  std::vector<std::string> argClassTypes;
+  std::vector<Constant> argDefaults;           // Parameter default values.
+  std::vector<std::string> baseClassNames;     // Base class names (for multiple inheritance)
+  std::vector<size_t> baseClassCodeIndexes;    // Lazy-cached base class code indexes (populated at runtime)
+  std::vector<ConstType> varTypes;             // Per-variable type annotation (ConstType_End if unknown)
+  std::vector<TypeAnnotation> varAnnotations;  // Per-variable full type annotation (for parameterized types)
+  std::string returnType;                      // Return type annotation (e.g., "int", "float", "string")
   bool isGenerator{false};  // Body contains 'yield expr': calling it returns a generator object, not a direct run
   size_t parentClassCodeIndex = 0;  // For class methods: the class code index they belong to
   uintptr_t definingModulePtr_{0};  // Module where this class was defined (cast to Object* in vm.cc)

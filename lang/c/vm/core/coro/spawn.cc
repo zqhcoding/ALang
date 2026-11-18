@@ -266,6 +266,7 @@ HeapFrame *VM::SpawnCoroFromStack(size_t offset) {
     }
     funcFrame.vars[i] = ConvertConstType(defaultValue);
   }
+  ValidateParamTypes(*callCode, funcFrame, boundArgs, GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
 
   hf->ForceState(CORO_READY);
   hf->stack.push_back(std::move(root));

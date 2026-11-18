@@ -1466,6 +1466,16 @@ class VM {
   // "https://api.example.com:443/v1" -> "api.example.com"; bare host:port ok.
   std::string HostFromEndpoint(const std::string &endpoint);
 
+  // Parameter-annotation validation (SPEC 3.3.4): after a call binds args
+  // into the callee frame, verify each PROVIDED argument against the Code's
+  // annotation (argTypes for builtin types, argClassTypes for user classes
+  // via MRO). Defaults and unannotated parameters are skipped. Mismatch
+  // throws a catchable TypeError reported at the CALL-SITE position
+  // (callLineno/colStart/colLen as captured by the caller). Cheap no-op when
+  // the function carries no annotations.
+  void ValidateParamTypes(const Code &code, const Frame &frame, size_t providedArgs, int callLineno, int callColStart,
+                          int callColLen);
+
   // === Trace hook API (sys.setTrace) ===
   void SetTraceHook(const Slot &func);
   Slot GetTraceHook() const;

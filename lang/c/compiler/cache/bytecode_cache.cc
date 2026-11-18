@@ -1539,6 +1539,12 @@ void BytecodeCache::SerializeCode(std::ostream &out, const Code &code, const std
     WriteVarintU32(out, static_cast<uint32_t>(type));
   }
 
+  // Arg class-type annotations - user-class parameter types (strings)
+  WriteVarintU32(out, static_cast<uint32_t>(code.argClassTypes.size()));
+  for (const auto &name : code.argClassTypes) {
+    WriteString(out, name);
+  }
+
   // Var types - use varint for size and values
   WriteVarintU32(out, static_cast<uint32_t>(code.varTypes.size()));
   for (const auto &type : code.varTypes) {
@@ -1785,6 +1791,13 @@ Code BytecodeCache::DeserializeCode(std::istream &in, std::deque<std::string> &s
   code.argTypes.resize(typeCount);
   for (uint32_t i = 0; i < typeCount; ++i) {
     code.argTypes[i] = static_cast<ConstType>(ReadVarintU32(in));
+  }
+
+  // Arg class-type annotations - user-class parameter types (strings)
+  uint32_t argClassTypeCount = boundedCount(ReadVarintU32(in));
+  code.argClassTypes.resize(argClassTypeCount);
+  for (uint32_t i = 0; i < argClassTypeCount; ++i) {
+    code.argClassTypes[i] = ReadString(in);
   }
 
   // Var types - use varint

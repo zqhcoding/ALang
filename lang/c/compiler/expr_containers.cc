@@ -288,6 +288,71 @@ size_t Compiler::DeKwargsAndEmitArgs(const Code &targetCode, size_t thisSlotOffs
     reorderedArgs[paramIdx] = kw.second;
     filledNames[kw.first] = "keyword";
   }
+  // Compile-time literal-argument check (SPEC 3.3.4): when the target Code
+  // carries parameter annotations, a literal argument that contradicts the
+  // annotation is a compile error (non-literal args are validated at
+  // runtime by the callee entry).
+  auto ConstTypeName = [](ConstType t) -> const char * {
+    switch (t) {
+      case ConstType_int:
+        return "int";
+      case ConstType_float:
+        return "float";
+      case ConstType_bool:
+        return "bool";
+      case ConstType_str:
+        return "str";
+      case ConstType_bytes:
+        return "bytes";
+      case ConstType_list:
+        return "list";
+      case ConstType_set:
+        return "set";
+      case ConstType_dict:
+        return "dict";
+      case ConstType_tensor:
+        return "tensor";
+      case ConstType_void:
+        return "void";
+      default:
+        return "?";
+    }
+  };
+  for (size_t pi = 0; pi < userParamCount; ++pi) {
+    size_t argIdx = pi + thisSlotOffset;
+    if (argIdx >= targetCode.argTypes.size() || targetCode.argTypes[argIdx] == End) {
+      continue;
+    }
+    ExprConstPtr arg = reorderedArgs[pi];
+    if (arg == nullptr || arg->type != ExprType_Literal) {
+      continue;
+    }
+    ConstType got = End;
+    switch (arg->expr.Literal.kind) {
+      case LiteralId_int:
+        got = ConstType_int;
+        break;
+      case LiteralId_float:
+        got = ConstType_float;
+        break;
+      case LiteralId_bool:
+        got = ConstType_bool;
+        break;
+      case LiteralId_str:
+      case LiteralId_fstr:
+        got = ConstType_str;
+        break;
+      default:
+        got = End;
+        break;
+    }
+    const ConstType expected = targetCode.argTypes[argIdx];
+    if (got != End && got != expected) {
+      frontend::RaiseFrontendFatal(parser_->filename(), arg->lineStart, arg->columnStart, 1,
+                                   "parameter '" + argNames[argIdx] + "' expects '" + ConstTypeName(expected) +
+                                     "', got literal '" + ConstTypeName(got) + "' (spec 3.3.4)");
+    }
+  }
   // Emit all args in parameter order, fill defaults for unfilled slots
   for (size_t pi = 0; pi < userParamCount; ++pi) {
     if (reorderedArgs[pi] == nullptr) {

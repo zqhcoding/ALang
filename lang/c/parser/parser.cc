@@ -1342,15 +1342,25 @@ StmtPtr Parser::ParseArgument() {
   if (target == nullptr) {
     return nullptr;
   }
-  (void)ParseTypeAnnotation();
+  // Parameter annotations are real syntax now (SPEC 3.3.4): the annotation
+  // travels with the parameter statement so the compiler can validate it.
+  ExprPtr ann = ParseTypeAnnotation();
   if (StmtPattern::AssignPattern::Match(CurrentToken())) {
     RemoveToken();  // =
     ExprConstPtr value = ParseExpr();
     if (value == nullptr) {
       return nullptr;
     }
-    (void)ParseTypeAnnotation();
-    return MakeAssignStmt(target, value);
+    ExprPtr postAnn = ParseTypeAnnotation();
+    if (ann == nullptr) {
+      ann = postAnn;
+    }
+    return MakeAssignStmt(target, value, ann);
+  }
+  // Bare annotated parameter (`name : type`): carry the annotation via an
+  // assignment statement with a null value (the compiler reads Assign.typeName).
+  if (ann != nullptr) {
+    return MakeAssignStmt(target, nullptr, ann);
   }
   return MakeExprStmt(target);
 }

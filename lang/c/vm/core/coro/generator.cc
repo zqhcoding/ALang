@@ -104,6 +104,8 @@ Slot VM::MakeGeneratorFromCall(size_t codeIndex, Object *moduleObject, Upvalue *
     }
     funcFrame.vars[i] = ConvertConstType(defaultValue);
   }
+  ValidateParamTypes(callCode, funcFrame, callArgs.size() + thisOffset, GetCurrentLineno(), GetCurrentColStart(),
+                     GetCurrentColLen());
 
   hf->ForceState(CORO_SUSPENDED);  // Not runnable by the scheduler until next()
   hf->isGenerator = true;

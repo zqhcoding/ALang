@@ -427,6 +427,7 @@ bool VM::CallCode(size_t codeIndex, size_t argsSize, Object *moduleObject, Upval
     LOG_D << "default arg offset: " << i << ", name: " << callCode.symbols[i]
           << ", arg: " << ToString(E().frame_->vars[i]);
   }
+  ValidateParamTypes(callCode, *E().frame_, argsSize, callerLineno, callerColStart, callerColLen);
 
   E().AnchorIP();
   return true;

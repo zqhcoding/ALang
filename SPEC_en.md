@@ -473,7 +473,12 @@ function Foo(a : int, b : float) {
 }
 ```
 
-> Note: parameter annotations are currently parsed but not validated. The syntax is legal, but the compiler discards them without type checking and without rejecting illegal type names. They serve as documentation only; enforce runtime argument types with explicit conversions or `isinstance`.
+> Note: parameter annotations are real constraints (not documentation-only):
+>
+> 1. **Annotation-name validation**: a name outside the builtin annotation list (`int`/`float`/`bool`/`str`/`bytes`/`list`/`set`/`dict`/`tensor`/`void`, with the `string` alias) that is not a PascalCase class name is a guiding compile error (`'strng'` and friends are rejected)
+> 2. **Class-name annotations**: a PascalCase identifier that is not a builtin annotation is treated as a user class — runtime validation matches the argument's class name via MRO (parent classes satisfy the check)
+> 3. **Runtime validation**: on call entry, every PROVIDED argument is validated against its annotation (default fills and unannotated parameters are skipped); a mismatch throws a catchable `TypeError: parameter '<name>' expects '<type>', got '<type>'` reported at the call-site position. No numeric promotion (a `float`-annotated parameter rejects an int argument, matching the two-way strict variable-annotation rules)
+> 4. **Compile-time literal check**: at statically resolvable keyword-argument call sites, a literal argument contradicting the annotation is a compile error (non-literal arguments are covered by the runtime check)
 
 #### 3.3.5 Function Return Type Annotations
 
@@ -497,7 +502,7 @@ Legal annotation type names (shared by variable and return annotations):
 
 - Lowercase canonical spellings: `int`, `float`, `bool`, `str`, `bytes`, `list`, `set`, `dict`, `tensor`, `void`
 - `string` is a legal alias of `str` (fully equivalent)
-- Class names are not supported as annotation types (current version): a class name — or any name outside the list above — in a variable annotation, declaration-only, or return annotation position is a compile error (a guiding error listing the legal names); parameter annotation positions are not validated (see §3.3.4)
+- Class names in annotations (current version): a class name — or any name outside the list above — in a variable annotation, declaration-only, or return annotation position is a compile error (a guiding error listing the legal names); parameter annotation positions accept PascalCase class names (runtime MRO matching against the argument's class, see §3.3.4)
 - Case variants (`Int`/`Float`/`Bool`/`String`/`Void`/`Tensor`, etc.) are illegal and produce the guiding error `'X' is incorrect, use '<canonical>'` (see §23 Naming Conventions)
 
 > Note: suffix type annotations in call arguments are unsupported (e.g. `foo(5 : int)`). Convert explicitly with built-ins instead: `foo(int(x))`, `foo(float(x))`, `foo(str(x))`.

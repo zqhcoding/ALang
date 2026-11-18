@@ -1438,6 +1438,15 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
       LOG_D << "param: " << argName;
       funcCode->argNames.emplace_back(argName);
       funcCode->argDefaults.emplace_back(Constant());
+      RecordParamAnnotation(funcCode, argStmt->type == StmtType_Assign ? argStmt->stmt.Assign.typeName : nullptr,
+                            parser_->filename());
+    } else if (argStmt->type == StmtType_Assign && argStmt->stmt.Assign.target->type == ExprType_Name &&
+               argStmt->stmt.Assign.value == nullptr && argStmt->stmt.Assign.typeName != nullptr) {
+      // Bare annotated parameter (`name : type`): no default value.
+      argName = *argStmt->stmt.Assign.target->expr.Name.identifier;
+      funcCode->argNames.emplace_back(argName);
+      funcCode->argDefaults.emplace_back(Constant());
+      RecordParamAnnotation(funcCode, argStmt->stmt.Assign.typeName, parser_->filename());
     } else if (argStmt->type == StmtType_Assign && argStmt->stmt.Assign.target->type == ExprType_Name &&
                argStmt->stmt.Assign.value->type == ExprType_Literal) {
       argName = *argStmt->stmt.Assign.target->expr.Name.identifier;
@@ -1470,6 +1479,7 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
       }
       funcCode->argNames.emplace_back(argName);
       funcCode->argDefaults.emplace_back(defaultValue);
+      RecordParamAnnotation(funcCode, argStmt->stmt.Assign.typeName, parser_->filename());
     } else if (argStmt->type == StmtType_Assign && argStmt->stmt.Assign.target->type == ExprType_Name &&
                argStmt->stmt.Assign.value != nullptr) {
       // Container-literal defaults (list/set/dict of compile-time constants)
@@ -1486,6 +1496,7 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
       LOG_D << "default param (aggregate): " << argName;
       funcCode->argNames.emplace_back(argName);
       funcCode->argDefaults.emplace_back(std::move(defaultValue));
+      RecordParamAnnotation(funcCode, argStmt->stmt.Assign.typeName, parser_->filename());
     } else {
       frontend::RaiseFrontendFatal(parser_->filename(), lineno, funcColStart, 1, "invalid function parameters.");
     }

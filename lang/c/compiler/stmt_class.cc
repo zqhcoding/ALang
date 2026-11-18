@@ -613,6 +613,10 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
           Constant defaultVal;
           if (argStmt->type == StmtType_Expr && argStmt->stmt.Expr.value->type == ExprType_Name) {
             argName = *argStmt->stmt.Expr.value->expr.Name.identifier;
+          } else if (argStmt->type == StmtType_Assign && argStmt->stmt.Assign.target->type == ExprType_Name &&
+                     argStmt->stmt.Assign.value == nullptr && argStmt->stmt.Assign.typeName != nullptr) {
+            // Bare annotated parameter (`name : type`): no default value.
+            argName = *argStmt->stmt.Assign.target->expr.Name.identifier;
           } else if (argStmt->type == StmtType_Assign && argStmt->stmt.Assign.target->type == ExprType_Name) {
             argName = *argStmt->stmt.Assign.target->expr.Name.identifier;
             if (argStmt->stmt.Assign.value->type != ExprType_Literal) {
@@ -659,6 +663,8 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
             ssize_t argIndex = AddSymbol(argName);
             mCode->argIndexes.emplace_back(argIndex);
             mCode->localDeclNames.insert(argName);
+            RecordParamAnnotation(mCode, argStmt->type == StmtType_Assign ? argStmt->stmt.Assign.typeName : nullptr,
+                                  parser_->filename());
           }
         }
 

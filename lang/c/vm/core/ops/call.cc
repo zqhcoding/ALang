@@ -1975,6 +1975,7 @@ void VM::InstCallMethod(ssize_t offset) {
             }
             E().frame_->vars[i] = ConvertConstType(defaultVal);
           }
+          ValidateParamTypes(callableCode, *E().frame_, argsSize + argBase, callerLineno, callerColStart, callerColLen);
         }
 
         for (size_t i = 0; i < argsSize + 2; ++i) {
@@ -2138,6 +2139,7 @@ void VM::InstCallMethod(ssize_t offset) {
     }
     E().frame_->vars[i] = ConvertConstType(defaultVal);
   }
+  ValidateParamTypes(methodCode, *E().frame_, argsSize + 1, callerLineno, callerColStart, callerColLen);
 
   if (traceActive_) {
     E().lastTraceLineno_ = 0;
@@ -2670,6 +2672,7 @@ callmethodimm_fallback:
           }
           E().frame_->vars[i] = ConvertConstType(defaultVal);
         }
+        ValidateParamTypes(callableCode, *E().frame_, argsSize, callerLineno, callerColStart, callerColLen);
         if (argsSize > 8) {
           delete[] argSlots;
         }
@@ -3873,6 +3876,7 @@ void VM::InstCallMethodExplicit(ssize_t offset) {
     }
     E().frame_->vars[i] = ConvertConstType(defaultVal);
   }
+  ValidateParamTypes(methodCode, *E().frame_, argsSize + 1, callerLineno, callerColStart, callerColLen);
 
   if (traceActive_) {
     E().lastTraceLineno_ = 0;
@@ -3981,6 +3985,101 @@ std::string VM::FormatAlangStackTrace(size_t maxFrames) {
     ++printed;
   }
   return out;
+}
+
+// Parameter-annotation validation (SPEC 3.3.4). providedArgs counts the
+// arguments the caller supplied (including an explicit receiver slot for
+// methods); defaults filled from the Code are trusted (the compiler built
+// them). Builtin annotations match slot tags; class annotations walk the
+// parent-class chain. Note: no numeric promotion (annotation rules are
+// strict both ways, matching variable annotations).
+void VM::ValidateParamTypes(const Code &code, const Frame &frame, size_t providedArgs, int callLineno, int callColStart,
+                            int callColLen) {
+  if (code.argTypes.empty() && code.argClassTypes.empty()) {
+    return;
+  }
+  for (size_t i = 0; i < providedArgs && i < code.argNames.size(); ++i) {
+    const Slot &val = frame.vars[i];
+    std::string mismatch;
+    if (i < code.argClassTypes.size() && !code.argClassTypes[i].empty()) {
+      // User-class annotation: the argument must be an instance of that
+      // class or of a subclass (parent-code chain walk).
+      const std::string &expected = code.argClassTypes[i];
+      if (!val.IsObject() || val.GetPtr() == nullptr) {
+        mismatch = std::string(GetSlotTypeStr(val));
+      } else {
+        auto *obj = static_cast<Object *>(val.GetPtr());
+        bool classMatch = false;
+        int classIndex = obj->classCodeIndex;
+        for (int hops = 0; hops < 32 && classIndex > 0 && classIndex < static_cast<int>(codes_.size()); ++hops) {
+          if (codes_[static_cast<size_t>(classIndex)].name == expected) {
+            classMatch = true;
+            break;
+          }
+          classIndex = codes_[static_cast<size_t>(classIndex)].parentClassCodeIndex;
+        }
+        if (!classMatch) {
+          mismatch = obj->className;
+        }
+      }
+      if (!mismatch.empty()) {
+        throw TypeError("parameter '" + code.argNames[i] + "' expects class '" + expected + "', got '" + mismatch + "'",
+                        GetCurrentFileName(), callLineno, callColStart, callColLen);
+      }
+      continue;
+    }
+    if (i >= code.argTypes.size() || code.argTypes[i] == End) {
+      continue;
+    }
+    bool ok = false;
+    std::string expectedName;
+    switch (code.argTypes[i]) {
+      case ConstType_int:
+        ok = val.Type() == SlotInt;
+        expectedName = "int";
+        break;
+      case ConstType_float:
+        ok = val.Type() == SlotFloat;
+        expectedName = "float";
+        break;
+      case ConstType_bool:
+        ok = val.Type() == SlotBool;
+        expectedName = "bool";
+        break;
+      case ConstType_str:
+        ok = val.IsString();
+        expectedName = "str";
+        break;
+      case ConstType_bytes:
+        ok = val.IsBytes();
+        expectedName = "bytes";
+        break;
+      case ConstType_list:
+        ok = val.IsObject() && val.GetPtr() != nullptr && static_cast<Object *>(val.GetPtr())->listData != nullptr;
+        expectedName = "list";
+        break;
+      case ConstType_set:
+        ok = val.IsObject() && val.GetPtr() != nullptr && static_cast<Object *>(val.GetPtr())->setData != nullptr;
+        expectedName = "set";
+        break;
+      case ConstType_dict:
+        ok = val.IsObject() && val.GetPtr() != nullptr && static_cast<Object *>(val.GetPtr())->dictData != nullptr;
+        expectedName = "dict";
+        break;
+      case ConstType_void:
+        ok = val.Type() == SlotVoid;
+        expectedName = "void";
+        break;
+      default:
+        ok = true;
+        break;  // fstr/tensor: no runtime tag check in this pass
+    }
+    if (!ok) {
+      throw TypeError("parameter '" + code.argNames[i] + "' expects '" + expectedName + "', got '" +
+                        std::string(GetSlotTypeStr(val)) + "'",
+                      GetCurrentFileName(), callLineno, callColStart, callColLen);
+    }
+  }
 }
 
 Slot *VM::FindLoadedName(const std::string &str, bool *fromFrameVars) {
