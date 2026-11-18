@@ -17041,4 +17041,19 @@ Revocation lists are consulted before the gate itself — **a revoke applies to
 ungated runs too** — and cannot be undone (no later `--allow` flag restores a
 revoked capability).
 
+### 27.10 Static Capability Pre-Scan (`al --capability-scan <script>`)
+
+A pre-run capability manifest: a token scan over the script (following one
+level of sibling .al imports) maps module-qualified calls onto the §27.3
+capability vocabulary and prints a JSON manifest:
+
+```json
+{"capabilities":[{"capability":"fs.read","source":"fs.readFile"},{"capability":"run.spawn","source":"os.system"}]}
+```
+
+The scan **over-approximates on purpose** — a syntactically present call
+counts as a requirement (hosts generate `--allow-*` arguments from it, or a
+human reviews the list); no script code executes. Imports without capability
+mappings (e.g. `import time`) contribute nothing.
+
 **End of document**

@@ -41,6 +41,7 @@
 #include "pack.h"
 #include "parser/parser.h"
 #include "parser/module_loader.h"
+#include "capability_scan.h"
 #include "run_cmd.h"
 #include "self_extract.h"
 #include "vm/vm.h"
@@ -802,6 +803,12 @@ int main(int argc, char **argv) {
   // surface as a reported error with a clean non-zero exit - never as an
   // unhandled abort with no diagnostic.
   try {
+    // `al --capability-scan` static pre-scan: print the capability manifest
+    // for the given scripts before anything runs (agent hosts generate
+    // --allow-* arguments or a human reviews the list).
+    if (argc > 1 && strcmp(argv[1], "--capability-scan") == 0) {
+      return lang::cli::RunCapabilityScan(argc - 2, argv + 2);
+    }
     // `al run` subcommand: structured execution output for agent hosts
     // (diagnostics + streams + exit code + events in one JSON envelope).
     // Dispatched before option parsing; everything after `run` belongs to

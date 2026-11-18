@@ -17107,4 +17107,14 @@ als 的一致性测试位于 `tests/lsp/`（真实 stdio 拉起 als 的 ALang �
 
 `cap` 取 §27.3 的能力名（`fs.read`/`fs.write`/`net.connect`/`net.listen`/`env.read`/`env.write`/`run.spawn`/`native.load`/`eval`/`signal`/`exit.handler`/`terminal`/`gc.collect`）。未知能力名抛 `ValueError`。撤销清单先于门控检查——**非门控运行中的 revoke 同样生效**；撤销不可撤销（irreversible），后续 `--allow` 旗标无法恢复。
 
+### 27.10 静态能力预扫描（`al --capability-scan <script>`）
+
+运行前的能力清单：token 扫描脚本（并跟随一层同目录 .al sibling 导入），把模块限定调用映射到 §27.3 的能力词汇，输出 JSON manifest：
+
+```json
+{"capabilities":[{"capability":"fs.read","source":"fs.readFile"},{"capability":"run.spawn","source":"os.system"}]}
+```
+
+扫描采取**超集近似**——语法上出现的调用即计入需求（宿主据此生成 `--allow-*` 参数或人工审查）；不执行任何脚本代码。无能力映射的导入（如 `import time`）不产生条目。
+
 **文档结束**
