@@ -360,6 +360,11 @@ bool VM::CallCode(size_t codeIndex, size_t argsSize, Object *moduleObject, Upval
   // coroutine, whose stack is pre-sized to 32).
   const size_t callerDepth = E().frameDepth_;
   const size_t callerStackSize = CurrentStack().Size();
+  // Capture the caller's call-site position before the frame switch:
+  // after PushFrame the position helpers read the callee frame.
+  const int callerLineno = GetCurrentLineno();
+  const int callerColStart = GetCurrentColStart();
+  const int callerColLen = GetCurrentColLen();
   E().frame_ = PushFrame(codeIndex);
   auto &callerStack = E().frameStack_[callerDepth - 1].slots;
   E().frame_->moduleObject = moduleObject;
@@ -416,7 +421,7 @@ bool VM::CallCode(size_t codeIndex, size_t argsSize, Object *moduleObject, Upval
     // Check if default value exists - for pre-converted, check union value based on type
     if (!HasArgDefault(defaultValue)) {
       throw TypeError("missing required argument '" + callCode.argNames[i] + "' for " + callCode.name + ".",
-                      GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+                      GetCurrentFileName(), callerLineno, callerColStart, callerColLen);
     }
     E().frame_->vars[i] = ConvertConstType(defaultValue);
     LOG_D << "default arg offset: " << i << ", name: " << callCode.symbols[i]

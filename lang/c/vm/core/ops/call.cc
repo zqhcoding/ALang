@@ -1926,6 +1926,11 @@ void VM::InstCallMethod(ssize_t offset) {
         // callerStack reference captured at function entry would dangle:
         // re-derive the caller's stack after the push (the caller frame
         // sits one below the callee that was just pushed).
+        // Capture the caller's call-site position before the frame switch:
+        // after PushFrame the position helpers read the callee frame.
+        const int callerLineno = GetCurrentLineno();
+        const int callerColStart = GetCurrentColStart();
+        const int callerColLen = GetCurrentColLen();
         E().frame_ = PushFrame(callable.GetCallable()->codeIndex);
         auto &callerStackAfterPush = E().frameStack_[E().frameDepth_ - 2].slots;
         E().frame_->moduleObject = static_cast<Object *>(callable.GetCallable()->module);
@@ -1952,7 +1957,7 @@ void VM::InstCallMethod(ssize_t offset) {
             if (!HasArgDefault(defaultVal)) {
               throw TypeError(
                 "missing required argument '" + callableCode.argNames[i] + "' for " + callableCode.name + "'.",
-                GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+                GetCurrentFileName(), callerLineno, callerColStart, callerColLen);
             }
             E().frame_->vars[i] = ConvertConstType(defaultVal);
           }
@@ -2030,6 +2035,11 @@ void VM::InstCallMethod(ssize_t offset) {
 
   // Create new frame for method call
   const auto &methodCode = codes_[methodCodeIndex];
+  // Capture the caller's call-site position before the frame switch:
+  // after PushFrame the position helpers read the callee frame.
+  const int callerLineno = GetCurrentLineno();
+  const int callerColStart = GetCurrentColStart();
+  const int callerColLen = GetCurrentColLen();
   E().frame_ = PushFrame(methodCodeIndex);
   E().frame_->type = CodeFunction;
   // Bind the method's captured upvalues (SPEC 6.7.1 auto-upvalue): methods
@@ -2109,7 +2119,7 @@ void VM::InstCallMethod(ssize_t offset) {
     const auto &defaultVal = methodCode.argDefaults[i];
     if (!HasArgDefault(defaultVal)) {
       throw TypeError("missing required argument '" + methodCode.argNames[i] + "' for method '" + methodName + "'",
-                      GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+                      GetCurrentFileName(), callerLineno, callerColStart, callerColLen);
     }
     E().frame_->vars[i] = ConvertConstType(defaultVal);
   }
@@ -2622,6 +2632,11 @@ callmethodimm_fallback:
             cs.PopBack();
           }
         }
+        // Capture the caller's call-site position before the frame switch:
+        // after PushFrame the position helpers read the callee frame.
+        const int callerLineno = GetCurrentLineno();
+        const int callerColStart = GetCurrentColStart();
+        const int callerColLen = GetCurrentColLen();
         E().frame_ = PushFrame(callable.GetCallable()->codeIndex);
         E().frame_->moduleObject = static_cast<Object *>(callable.GetCallable()->module);
         E().frame_->upvalues = callable.GetCallable()->upvalues;
@@ -2636,7 +2651,7 @@ callmethodimm_fallback:
           if (!HasArgDefault(defaultVal)) {
             throw TypeError(
               "missing required argument '" + callableCode.argNames[i] + "' for " + callableCode.name + "'.",
-              GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+              GetCurrentFileName(), callerLineno, callerColStart, callerColLen);
           }
           E().frame_->vars[i] = ConvertConstType(defaultVal);
         }
@@ -2704,6 +2719,11 @@ callmethodimm_fallback:
             cs.PopBack();
           }
         }
+        // Capture the caller's call-site position before the frame switch:
+        // after PushFrame the position helpers read the callee frame.
+        const int callerLineno = GetCurrentLineno();
+        const int callerColStart = GetCurrentColStart();
+        const int callerColLen = GetCurrentColLen();
         E().frame_ = PushFrame(methodCodeIndex);
         E().frame_->type = CodeFunction;
         // Bind the method's captured upvalues from the per-instance closure
@@ -2748,8 +2768,8 @@ callmethodimm_fallback:
         for (size_t i = argsSize + 1; i < paramsSize; ++i) {
           const auto &defaultVal = methodCode.argDefaults[i];
           if (!HasArgDefault(defaultVal)) {
-            throw TypeError("missing required argument for method", GetCurrentFileName(), GetCurrentLineno(),
-                            GetCurrentColStart(), GetCurrentColLen());
+            throw TypeError("missing required argument for method", GetCurrentFileName(), callerLineno, callerColStart,
+                            callerColLen);
           }
           E().frame_->vars[i] = ConvertConstType(defaultVal);
         }
@@ -2967,6 +2987,11 @@ void VM::InstLoadLocalCallMethodImm(ssize_t offset) {
           cs.Resize(cs.Size() - argsSize);  // Truncate args (already moved)
         }
 
+        // Capture the caller's call-site position before the frame switch:
+        // after PushFrame the position helpers read the callee frame.
+        const int callerLineno = GetCurrentLineno();
+        const int callerColStart = GetCurrentColStart();
+        const int callerColLen = GetCurrentColLen();
         E().frame_ = PushFrame(methodCodeIndex);
         E().frame_->type = CodeFunction;
         // Bind the method's captured upvalues from the per-instance closure
@@ -3010,8 +3035,8 @@ void VM::InstLoadLocalCallMethodImm(ssize_t offset) {
         for (size_t i = argsSize + 1; i < paramsSize; ++i) {
           const auto &defaultVal = methodCode.argDefaults[i];
           if (!HasArgDefault(defaultVal)) {
-            throw TypeError("missing required argument for method", GetCurrentFileName(), GetCurrentLineno(),
-                            GetCurrentColStart(), GetCurrentColLen());
+            throw TypeError("missing required argument for method", GetCurrentFileName(), callerLineno, callerColStart,
+                            callerColLen);
           }
           E().frame_->vars[i] = ConvertConstType(defaultVal);
         }
@@ -3751,6 +3776,11 @@ void VM::InstCallMethodExplicit(ssize_t offset) {
 
   // Create new frame for method call
   const auto &methodCode = codes_[methodCodeIndex];
+  // Capture the caller's call-site position before the frame switch:
+  // after PushFrame the position helpers read the callee frame.
+  const int callerLineno = GetCurrentLineno();
+  const int callerColStart = GetCurrentColStart();
+  const int callerColLen = GetCurrentColLen();
   E().frame_ = PushFrame(methodCodeIndex);
   E().frame_->type = CodeFunction;
   // Bind the method's captured upvalues from the receiver's per-instance
@@ -3820,7 +3850,7 @@ void VM::InstCallMethodExplicit(ssize_t offset) {
     const auto &defaultVal = methodCode.argDefaults[i];
     if (!HasArgDefault(defaultVal)) {
       throw TypeError("missing required argument '" + methodCode.argNames[i] + "' for method '" + methodName + "'",
-                      GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+                      GetCurrentFileName(), callerLineno, callerColStart, callerColLen);
     }
     E().frame_->vars[i] = ConvertConstType(defaultVal);
   }
