@@ -1488,6 +1488,10 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
     exceptionHit = true;
     caughtFilename = filename();
     e.setFilename(caughtFilename);
+    // Capture the ALang call chain while the executor frames are still live
+    // (they are unwound by the time VM::Run's top-level catch renders the
+    // uncaught report). Overwritten per fault; empty until one fires.
+    E().coroExceptionStackTrace_ = FormatAlangStackTrace();
     E().coroExceptionMsg_ = e.what();
     E().coroExceptionClassName_ = e.className();
     // A user-thrown typed exception (throw ValueError(...)) rides a plain

@@ -3926,6 +3926,49 @@ std::string VM::SuggestAttrName(Object *obj, const std::string &name) {
   return al::SuggestName(name, candidates);
 }
 
+// Top-level uncaught-exception call stack: walk the active executor frames
+// innermost-first and render "at <function> (<file>:<line>)" per frame, same
+// frame->code/pc source mapping as the watchdog's coroutine stack dump. The
+// throw-point frame intentionally repeats the ReportException header line --
+// it anchors the innermost position in the chain. AL_STACKTRACE=0/off/false
+// opts out (default on).
+std::string VM::FormatAlangStackTrace(size_t maxFrames) {
+  const char *env = std::getenv("AL_STACKTRACE");
+  if (env != nullptr) {
+    std::string val = env;
+    for (char &c : val) {
+      c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
+    }
+    if (val == "0" || val == "off" || val == "false") {
+      return "";
+    }
+  }
+  if (E().frameDepth_ <= 0) {
+    return "";
+  }
+  std::string out = "Stack trace (most recent call first):\n";
+  size_t printed = 0;
+  for (ssize_t depth = static_cast<ssize_t>(E().frameDepth_) - 1; depth >= 0; --depth) {
+    if (printed >= maxFrames) {
+      out += "  ... (" + std::to_string(E().frameDepth_ - maxFrames) + " more frames)\n";
+      break;
+    }
+    const Frame &frame = E().frameStack_[depth];
+    if (frame.code >= codes_.size()) {
+      continue;
+    }
+    const Code &code = codes_[frame.code];
+    int lineno = 0;
+    if (frame.pc > 0 && frame.pc <= code.insts.size()) {
+      lineno = static_cast<int>(code.insts[frame.pc - 1].lineno);
+    }
+    const std::string &fnName = (code.type == CodeModule || code.name.empty()) ? std::string("<main>") : code.name;
+    out += "  at " + fnName + " (" + code.sourceFile + ":" + std::to_string(lineno) + ")\n";
+    ++printed;
+  }
+  return out;
+}
+
 Slot *VM::FindLoadedName(const std::string &str, bool *fromFrameVars) {
   if (fromFrameVars != nullptr) {
     *fromFrameVars = false;
@@ -4204,6 +4247,14 @@ Result VM::Run(const std::vector<Argument> &args) {
       }
     }
     ::ReportException(fn, line, colStart, colLen, className, msg);
+    // Full ALang call chain after the throw-point header (default on;
+    // AL_STACKTRACE=0 opts out). Captured at the slice fault-record point
+    // where the executor frames were still live.
+    const std::string stackTrace = E().coroExceptionStackTrace_;
+    if (!stackTrace.empty()) {
+      std::cout << stackTrace;
+      std::cout.flush();
+    }
     // Release GC heap before exit - exit() skips ~VM(), so without this all
     // GC objects and manually-refcounted extensions would leak (ASAN reports).
     MnShutdownWorkers(false);

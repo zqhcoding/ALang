@@ -304,6 +304,10 @@ struct VMExec {
   int coroExceptionColStart_{0};
   int coroExceptionColLen_{1};
   Slot coroExceptionValue_;
+  // ALang call stack captured when the fault is recorded (frames are still
+  // live at the slice-boundary catch; they are gone by the time VM::Run's
+  // top-level catch renders the report). Consumed by the uncaught report.
+  std::string coroExceptionStackTrace_;
   // Module-var dirty list for the single-runtime sync-back: RunCoroSlice's
   // end-of-slice copy (coro root vars -> the sync partner's module frame)
   // must only write slots THIS slice actually stored. Without it a

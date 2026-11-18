@@ -1406,6 +1406,13 @@ class VM {
   std::string SuggestLoadedName(const std::string &name);
   std::string SuggestAttrName(Object *obj, const std::string &name);
 
+  // ALang-level call stack for the top-level uncaught-exception report:
+  // every active frame as "at <function> (<file>:<line>)", innermost first.
+  // Mirrors the watchdog's per-coroutine frame walk so a failed script shows
+  // the whole call chain instead of only the throw point. Empty when the
+  // AL_STACKTRACE env opt-out is set ("0"/"off"/"false").
+  std::string FormatAlangStackTrace(size_t maxFrames = 32);
+
   // === Trace hook API (sys.setTrace) ===
   void SetTraceHook(const Slot &func);
   Slot GetTraceHook() const;

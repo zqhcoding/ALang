@@ -1,0 +1,5 @@
+// EXIT_CODE=1
+Stack trace (most recent call first):
+  at Inner (
+  at Outer (
+  at <main> (
