@@ -110,6 +110,12 @@ class Exception : public std::exception {
   bool isPanic() const noexcept { return panic_; }
   void setPanic(bool v) noexcept { panic_ = v; }
   bool panic_{false};
+  // Uncatchable: skip non-finally catch handlers during unwinding (gated-mode
+  // exit()), but keep the class's own uncaught flow (SystemExit's exit-code
+  // contract) instead of the fatal-panic path.
+  bool isUncatchable() const noexcept { return uncatchable_; }
+  void setUncatchable(bool v) noexcept { uncatchable_ = v; }
+  bool uncatchable_{false};
   // Coroutine-fault redelivery marker (set by ThrowCoroFault): the thrower
   // is re-raising ANOTHER coroutine's fault at its observation point. The
   // unobserved-fault accounting transfers along the chain: the re-raising

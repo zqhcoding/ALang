@@ -1449,6 +1449,8 @@ class VM {
   bool TimeoutHard() const { return timeoutHard_; }
   // Hard-budget terminal escalation (dispatch cadence -> watchdog abort).
   void SysMonAbortRunBudget() { sysmon_.AbortRunBudgetExpired(); }
+  // Gated-mode per-handler wall-clock cap for the exit-handler run (ms).
+  static constexpr int64_t kExitHandlerBudgetMs = 2000;
   CapabilityDecision CheckFsPath(const std::string &path, bool write);
   CapabilityDecision CheckNetHost(const std::string &host, bool listen);
   CapabilityDecision CheckEnvName(const std::string &name, bool write);

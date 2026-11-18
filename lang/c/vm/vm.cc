@@ -1027,7 +1027,26 @@ void VM::RunExitHandlers() {
       readyQueue_.push_back(hf);
 
       LOG_D << "RunExitHandlers: codeIndex=" << codeIndex << ", name=" << callCode.name;
+      // Gated mode: cap each handler's wall time (a handler parked on
+      // waitSignal(-1) must not hang the exit path). The budget machinery
+      // soft-delivers BudgetExceededError into the handler coroutine, the
+      // fault ends it, and the loop moves to the next handler.
+      const bool handlerBudget = capabilityPolicy_.enabled && !capabilityPolicy_.allowAll;
+      const auto savedDeadline = runBudgetDeadline_;
+      const bool savedHard = timeoutHard_;
+      if (handlerBudget) {
+        timeoutHard_ = false;
+        runBudgetDeadline_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(kExitHandlerBudgetMs);
+      }
       RunCoroUntilDone(hf);
+      if (handlerBudget) {
+        runBudgetDeadline_ = savedDeadline;
+        timeoutHard_ = savedHard;
+        if (hf->faulted) {
+          std::cerr << "exit handler '" << callCode.name
+                    << "' exceeded the gated-mode wall-clock budget and was cut off" << std::endl;
+        }
+      }
       // Release the held-during-run anchor (RunCoroUntilDone's cleanup already
       // released the readyQueue_ reference).
       GcUnref(reinterpret_cast<GcHeader *>(hf));

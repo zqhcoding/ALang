@@ -351,7 +351,7 @@ Slot VM::CallFunctionAndReturn(size_t codeIndex, Object *moduleObject, Upvalue *
         }
         // Panic unwinding skips catch handlers entirely; only finally
         // landing pads run (their bare re-throw continues the panic).
-        if (ex.isPanic() && !handler.isFinally) {
+        if ((ex.isPanic() || ex.isUncatchable()) && !handler.isFinally) {
           continue;
         }
         while (E().frameDepth_ > handler.frameDepth) {
@@ -792,7 +792,7 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
         continue;
       }
       // Panic unwinding skips catch handlers; finally pads run.
-      if (ex.isPanic() && !handler.isFinally) {
+      if ((ex.isPanic() || ex.isUncatchable()) && !handler.isFinally) {
         continue;
       }
       if (E().frameDepth_ > handler.frameDepth) {

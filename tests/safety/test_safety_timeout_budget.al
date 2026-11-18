@@ -27,7 +27,7 @@ while !p.exited() {
   if time.monotonicMs() > deadline {
     assert(false, "hard budget run did not terminate in time")
   }
-  time.sleep(20)
+  time.sleep(0.02)
 }
 assert(p.exitCode() != 0, %"hard budget must terminate non-zero, got: {p.exitCode()}")
 
