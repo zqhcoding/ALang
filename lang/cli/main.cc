@@ -41,6 +41,7 @@
 #include "pack.h"
 #include "parser/parser.h"
 #include "parser/module_loader.h"
+#include "run_cmd.h"
 #include "self_extract.h"
 #include "vm/vm.h"
 #include "vm/crash_dump.h"
@@ -798,6 +799,13 @@ int main(int argc, char **argv) {
   // surface as a reported error with a clean non-zero exit - never as an
   // unhandled abort with no diagnostic.
   try {
+    // `al run` subcommand: structured execution output for agent hosts
+    // (diagnostics + streams + exit code + events in one JSON envelope).
+    // Dispatched before option parsing; everything after `run` belongs to
+    // the subcommand.
+    if (argc > 1 && strcmp(argv[1], "run") == 0) {
+      return lang::cli::RunRunCommand(argc - 2, argv + 2);
+    }
     // Cheap probe before option parsing: does this binary carry a self-extract
     // payload? A packed single-file app is its own entry program, so a missing
     // positional script argument is valid there (POSIX argp would otherwise

@@ -49,7 +49,7 @@ if(NOT WIN32)
 endif()
 
 # Create al execution file
-add_executable(al cli/main.cc cli/options.cc cli/self_extract.cc cli/pack.cc)
+add_executable(al cli/main.cc cli/options.cc cli/self_extract.cc cli/pack.cc cli/run_cmd.cc)
 target_link_libraries(al ${ALANG_OBJ})
 
 # Create als language server (docs/design/als.md): links the same object
