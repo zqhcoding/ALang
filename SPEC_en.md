@@ -3980,6 +3980,7 @@ test.al:3:5: AssertionError: assertion failed, got false
 - Output stream: error messages go to stdout (not stderr), sharing the stream with normal program output
 - Source position: the `filename:line:col` triple, col starting at 1 (internally 0-based + 1 for display)
 - Span marker: `^` points at the start column; `~~~` covers `colLen - 1` characters (single-character errors have only `^`)
+- Call stack trace: after an uncaught exception's error report, the full ALang call chain is appended (one `  at <function> (<file>:<line>)` line per frame, innermost first; the module-level frame renders as `<main>`; capped at 32 frames with a truncation counter). The trace is on by default; `AL_STACKTRACE=0` (or `off`/`false`) falls back to the throw-point-only single-frame report (§19.7)
 - Cached modules: modules loaded from `.alc` show `<cached>` as the filename, without source line or span
 
 Warnings (non-fatal diagnostics) share the same layout with an extra `warning:` prefix on the headline; compilation continues and the exit code is unaffected:
@@ -16687,6 +16688,33 @@ The constraint (mandatory for new native/stdlib modules): functions and methods 
 ### 23.6 Reserved Words
 
 Every keyword in the keyword list (§22.1) is unusable as an identifier. `true` and `false` (boolean literals) and `not` (a logical operator) take precedence over identifier matching in the lexer and cannot serve as identifiers.
+
+### 23.7 Canonical Style Quick Reference
+
+A small number of equivalent-spelling families exist in the language (historical and cross-language compatibility). This section designates the **canonical form** for each family. Non-canonical forms are legal and never rejected, but the docs, the formatter, and the lint all steer toward the canonical column; new code should use the canonical form consistently. Spellings carried over from other languages are NOT equivalent families (e.g. `for x in arr`, `lambda`, `__init__`) -- they are not legal syntax and produce a guiding error instead (§5.2.2, §6.1, §7.2, §8.1).
+
+| Family | Canonical | Non-canonical (legal) |
+|--------|-----------|----------------------|
+| Function keyword | `function` | `func`, `def`, `method` |
+| Class keyword | `class` | `cls` |
+| else-if | `else if` | `elif` |
+| Logical not | `!` | `not` |
+| continue | `continue` | `cont` |
+| Instance reference | `this` | `self` |
+| f-string prefix | `%"..."` | `f"..."`, `%'...'`, `f'...'` |
+| Comments | `#` | `//`, `/* */`, `''' '''`, `""" """` |
+| String quotes | `""` | `''` |
+| Type annotation position | prefix `x : int = 5` | suffix `x = 5 : int`, bare `x : int` |
+| dict insertion | `put` | `insert` |
+| dict lookup | `contains` | `has` |
+| list append | `push` | `append` |
+| String trimming | `trim` | `strip` (except the `lstrip`/`rstrip` scenarios) |
+| json serialize/parse | `json.stringify` / `json.parse` | `json.dumps` / `json.loads` |
+| Output | statement-level `print(x)`; streaming/no-space `<: x` | mixing the two (pick one per function) |
+| Import-initializer separator | `,` | `;` |
+| Length read | the `.len` property | `len(x)` (prefer the property for containers) |
+
+Canonicalization is not a language hard constraint: the compiler never rejects a non-canonical form and no new rejection tables are added for existing aliases (the §23.3 snake_case rejections and the per-method guiding errors still apply). The formatter's canonicalize mode (§25.3) and the lint style hints (`als --check --strict`) both follow this table.
 
 ---
 
