@@ -16977,6 +16977,16 @@ als 格式化器是保留注释的 token 级格式化器，规则固定：
 - 源码中写在同一行的块（`if x { return 1 }`）保持单行
 - 红线：格式化幂等（对输出再格式化结果不变）；注释保留
 
+### 25.3.1 strict lint（`als --check --strict`）
+
+`--strict` 在诊断 JSON 中追加 WARNING 级 lint 提示（永不作为错误），检查三族：
+
+- **重复顶层定义**：同名顶层函数定义多次（运行时后者静默覆盖）
+- **snake_case 用户标识符**：顶层函数名含下划线（正典形式为 PascalCase，见 §23.7；内置 API 的 camelCase 不受影响）
+- **未使用导入**：导入绑定的名字（别名或模块命名空间末段）在导入语句之后从未再出现
+
+实现为解析后的 token 流扫描（design/ai_affinity_plan.md §3.4）；仅建议、不阻断。
+
 ### 25.4 工具链测试
 
 als 的一致性测试位于 `tests/lsp/`（真实 stdio 拉起 als 的 ALang 脚本化 JSON-RPC

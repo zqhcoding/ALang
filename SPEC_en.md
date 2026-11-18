@@ -16899,6 +16899,22 @@ rules:
 - Red lines: formatting is idempotent (formatting its own output
   changes nothing); comments are preserved
 
+### 25.3.1 Strict lint (`als --check --strict`)
+
+`--strict` appends WARNING-severity lint hints to the diagnostics JSON (never
+errors), covering three families:
+
+- **duplicate top-level definitions**: the same top-level function name
+  defined more than once (the later one silently wins at runtime)
+- **snake_case user identifiers**: top-level function names containing an
+  underscore (the canonical form is PascalCase, §23.7; builtin-API camelCase
+  is unaffected)
+- **unused imports**: the bound name (alias or last module-namespace segment)
+  never appears again after the import statement
+
+The checks are a token-stream scan after parsing
+(design/ai_affinity_plan.md section 3.4); advisory only, never blocking.
+
 ### 25.4 Tooling Tests
 
 als consistency tests live in `tests/lsp/` (ALang scripts driving the real

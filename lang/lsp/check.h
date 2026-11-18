@@ -28,7 +28,7 @@ namespace lsp {
 //     "severity":"error"|"warning", "message":...}, ...]
 // With `semantic` a clean parse additionally runs the compiler pass.
 // Returns 1 when any error diagnostic was produced, 0 otherwise.
-int RunCheck(const std::string &path, bool semantic);
+int RunCheck(const std::string &path, bool semantic, bool strict = false);
 
 }  // namespace lsp
 }  // namespace lang

@@ -109,6 +109,11 @@ struct ParseOptions {
   // Analysis runs with its diagnostics in a scratch sink: published
   // diagnostics stay parse-level.
   bool analysis = false;
+  // Strict-mode lint (design/ai_affinity_plan.md section 3.4): after a clean
+  // parse, scan the token stream for duplicate top-level definitions,
+  // snake_case top-level user identifiers, and unused imports. Findings are
+  // WARNING-severity diagnostics; never errors.
+  bool strict = false;
 };
 
 // Parse in-memory text. `name` labels diagnostics.

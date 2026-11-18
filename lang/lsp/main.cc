@@ -47,6 +47,9 @@ void PrintUsage() {
                "usage:\n"
                "  als                        run the LSP server over stdio\n"
                "  als --check <file.al>      print JSON diagnostics for one file\n"
+               "  als --check <file.al> --semantic   add compiler-pass diagnostics\n"
+               "  als --check <file.al> --strict     add lint warnings (duplicate top-level defs, snake_case user "
+               "identifiers, unused imports)\n"
                "  als --gen-stubs --out DIR  generate stub/manifest files into DIR\n"
                "  als --version              print the version\n");
 }
@@ -74,7 +77,16 @@ int main(int argc, char **argv) {
         std::fprintf(stderr, "als: --check requires a file argument\n");
         return 2;
       }
-      return lang::lsp::RunCheck(argv[2], argc >= 4 && std::strcmp(argv[3], "--semantic") == 0);
+      bool semantic = false;
+      bool strict = false;
+      for (int i = 3; i < argc; ++i) {
+        if (std::strcmp(argv[i], "--semantic") == 0) {
+          semantic = true;
+        } else if (std::strcmp(argv[i], "--strict") == 0) {
+          strict = true;
+        }
+      }
+      return lang::lsp::RunCheck(argv[2], semantic, strict);
     }
     if (arg1 == "--gen-stubs") {
       std::string outDir;

@@ -25,10 +25,11 @@
 namespace lang {
 namespace lsp {
 
-int RunCheck(const std::string &path, bool semantic) {
+int RunCheck(const std::string &path, bool semantic, bool strict) {
   frontend::ParseOptions options;
   options.recovery = true;
   options.semantic = semantic;
+  options.strict = strict;
   frontend::ParseOutcome outcome = frontend::ParseFile(path, options);
 
   cJSON *arr = jsonrpc::NewArray();
