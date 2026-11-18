@@ -34,7 +34,7 @@ namespace lang {
 namespace lsp {
 
 // Parent mode: scan inputs and write the four manifests.
-bool RunGenStubs(const std::string &outDir, std::string *err);
+bool RunGenStubs(const std::string &outDir, std::string *err, bool llmBundle = false);
 
 // Absolute path of the running executable (platform-resolved).
 std::string SelfExecutablePath();

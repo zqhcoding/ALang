@@ -20,6 +20,7 @@
 
 #include "vm/vm.h"
 #include "common/logger.h"
+#include "common/corpus_hints.h"
 #include "common/spell.h"
 
 #include <string>
@@ -100,22 +101,15 @@ void VM::InstLoadConst(ssize_t offset) {
   CurrentStack().EmplaceBack(std::move(slot));
 }
 
-// Known corpus-name traps: names that models habitually write from other
-// languages. Each maps to the ALang spelling or construct (guiding errors,
-// canonical-style route in design/ai_affinity_plan.md). Returns nullptr for
-// names outside the table.
+// Known cross-language trap names: spellings that models habitually carry
+// over from other languages (guiding errors; see
+// design/ai_affinity_plan.md). Table lives in common/corpus_hints.h so the
+// gen-stubs LLM bundle renders the same list.
 static const char *GuidingNameHint(const std::string &name) {
-  if (name == "None" || name == "null" || name == "nil" || name == "undefined") {
-    return "ALang uses 'void' for the absence of a value (spec 22.3)";
-  }
-  if (name == "go" || name == "async" || name == "await") {
-    return "use 'co f()' to spawn a coroutine (spec 14.1)";
-  }
-  if (name == "echo" || name == "puts" || name == "console" || name == "log") {
-    return "use 'print(x)' or '<: x' for output (spec 22.3.6)";
-  }
-  if (name == "lambda") {
-    return "anonymous functions use 'function(v) { ... }' (spec 6.1)";
+  for (const auto &hint : common::kCorpusHints) {
+    if (name == hint.name) {
+      return hint.hint;
+    }
   }
   return nullptr;
 }

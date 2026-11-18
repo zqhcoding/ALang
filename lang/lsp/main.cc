@@ -42,16 +42,17 @@
 namespace {
 
 void PrintUsage() {
-  std::fprintf(stderr,
-               "als - ALang language server\n"
-               "usage:\n"
-               "  als                        run the LSP server over stdio\n"
-               "  als --check <file.al>      print JSON diagnostics for one file\n"
-               "  als --check <file.al> --semantic   add compiler-pass diagnostics\n"
-               "  als --check <file.al> --strict     add lint warnings (duplicate top-level defs, snake_case user "
-               "identifiers, unused imports)\n"
-               "  als --gen-stubs --out DIR  generate stub/manifest files into DIR\n"
-               "  als --version              print the version\n");
+  std::fprintf(
+    stderr,
+    "als - ALang language server\n"
+    "usage:\n"
+    "  als                        run the LSP server over stdio\n"
+    "  als --check <file.al>      print JSON diagnostics for one file\n"
+    "  als --check <file.al> --semantic   add compiler-pass diagnostics\n"
+    "  als --check <file.al> --strict     add lint warnings (duplicate top-level defs, snake_case user "
+    "identifiers, unused imports)\n"
+    "  als --gen-stubs --out DIR [--llm]  generate stub/manifest files into DIR (--llm adds llm_context.md)\n"
+    "  als --version              print the version\n");
 }
 
 }  // namespace
@@ -90,9 +91,12 @@ int main(int argc, char **argv) {
     }
     if (arg1 == "--gen-stubs") {
       std::string outDir;
-      for (int i = 2; i < argc - 1; ++i) {
-        if (std::strcmp(argv[i], "--out") == 0) {
+      bool llmBundle = false;
+      for (int i = 2; i < argc; ++i) {
+        if (std::strcmp(argv[i], "--out") == 0 && i + 1 < argc) {
           outDir = argv[i + 1];
+        } else if (std::strcmp(argv[i], "--llm") == 0) {
+          llmBundle = true;
         }
       }
       if (outDir.empty()) {
@@ -100,7 +104,7 @@ int main(int argc, char **argv) {
         return 2;
       }
       std::string err;
-      if (!lang::lsp::RunGenStubs(outDir, &err)) {
+      if (!lang::lsp::RunGenStubs(outDir, &err, llmBundle)) {
         std::fprintf(stderr, "als: %s\n", err.c_str());
         return 1;
       }
