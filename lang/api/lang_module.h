@@ -573,6 +573,14 @@ struct LangModuleApi {
   // Appended at the struct tail so it does not shift the offset of any
   // existing member (keeps the module ABI stable).
   void (*CancelStagedNativeWake)(LangModuleApi *api, void *heapFrame, void *ioContext);
+
+  // Capability-gate signal query (execution governance): 0 = the operation
+  // may proceed; 1 = the 'signal' capability is required (--allow-signal);
+  // 2 = the signal is protected (termination/forensics kill switch) and can
+  // never be re-armed or waited on while the gate is on. 0 whenever the
+  // gate is disabled. Appended at the struct tail so it does not shift the
+  // offset of any existing member (keeps the module ABI stable).
+  int (*CapabilitySignalGateDenied)(LangModuleApi *api, const char *signalName);
 };
 
 // ---------- Module entry point ----------

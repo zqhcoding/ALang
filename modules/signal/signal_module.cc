@@ -153,7 +153,28 @@ enum NameError {
   kNameOk = 0,
   kNameUnknown,
   kNameNotWaitable,
+  kNameGated,
 };
+
+// Capability-gate signal governance: while the gate is on, the host's
+// termination/forensics signals can never be re-armed or waited on by
+// script code (they are the kill switch); every other signal needs the
+// 'signal' capability (--allow-signal). Returns a denial reason or nullptr
+// when the operation may proceed (contract via CapabilitySignalGateDenied:
+// 0 allow, 1 gated, 2 protected).
+static const char *SignalGateDenial(LangModuleApi *api, const std::string &canonicalName) {
+  if (api->CapabilitySignalGateDenied == nullptr) {
+    return nullptr;
+  }
+  int verdict = api->CapabilitySignalGateDenied(api, canonicalName.c_str());
+  if (verdict == 2) {
+    return "protected";
+  }
+  if (verdict == 1) {
+    return "gated";
+  }
+  return nullptr;
+}
 
 // Resolve a name without throwing. numOut/waitableOut valid only when ok.
 NameError ResolveName(const std::string &raw, int *numOut, std::string *canonicalOut) {
@@ -285,7 +306,8 @@ struct NameIterState {
   NameError err;
   std::string rawName;
   bool failed;
-  bool installFailed;  // OS handler installation failed (OSError, not ValueError)
+  bool installFailed;      // OS handler installation failed (OSError, not ValueError)
+  const char *gateDenial;  // capability-gate denial reason (kNameGated)
 };
 
 int EnableElementCb(LangModuleApi *api, LangSlot *elem, void *userCtx) {
@@ -305,6 +327,14 @@ int EnableElementCb(LangModuleApi *api, LangSlot *elem, void *userCtx) {
   st->err = ResolveName(st->rawName, &num, &canonical);
   if (st->err != kNameOk) {
     st->failed = true;
+    return 1;
+  }
+  const char *gateDenial = SignalGateDenial(api, canonical);
+  if (gateDenial != nullptr) {
+    st->failed = true;
+    st->err = kNameGated;
+    st->gateDenial = gateDenial;
+    st->rawName = canonical;
     return 1;
   }
   SignalRegistry &r = Registry();
@@ -365,6 +395,20 @@ int DisableElementCb(LangModuleApi *api, LangSlot *elem, void *userCtx) {
 // Throw for a recorded iteration error. installFailed marks the
 // handler-installation failure case (OSError instead of ValueError).
 void ThrowNameIterError(LangModuleApi *api, const NameIterState &st) {
+  if (st.err == kNameGated) {
+    if (st.gateDenial != nullptr && strcmp(st.gateDenial, "protected") == 0) {
+      api->ThrowTypedError(api, "CapabilityError",
+                           ("signal: '" + st.rawName +
+                            "' is a protected termination/forensics signal -- it cannot be re-armed or waited on in "
+                            "gated mode (spec 26)")
+                             .c_str());
+    } else {
+      api->ThrowTypedError(
+        api, "CapabilityError",
+        ("signal: '" + st.rawName + "' requires the 'signal' capability (--allow-signal, spec 26)").c_str());
+    }
+    return;
+  }
   if (st.installFailed) {
     api->ThrowTypedError(api, "OSError", ("signal: failed to install handler for " + st.rawName).c_str());
     return;
@@ -479,7 +523,7 @@ LangSlot SigEnableSignals(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeVoid();
   }
 
-  NameIterState st{kNameOk, "", false, false};
+  NameIterState st{kNameOk, "", false, false, nullptr};
   api->ListIter(api, &args[0], EnableElementCb, &st);
   if (st.failed && st.err == kNameUnknown && st.rawName == "<non-string>") {
     api->ThrowTypedError(api, "TypeError", "signal.EnableSignals: signal names must be strings");
@@ -498,7 +542,7 @@ LangSlot SigDisableSignals(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeVoid();
   }
 
-  NameIterState st{kNameOk, "", false, false};
+  NameIterState st{kNameOk, "", false, false, nullptr};
   api->ListIter(api, &args[0], DisableElementCb, &st);
   if (st.failed && st.err == kNameUnknown && st.rawName == "<non-string>") {
     api->ThrowTypedError(api, "TypeError", "signal.DisableSignals: signal names must be strings");
@@ -546,6 +590,21 @@ LangSlot SigWaitSignal(LangModuleApi *api, LangSlot *args, int argc) {
   }
   if (err == kNameNotWaitable) {
     api->ThrowTypedError(api, "ValueError", ("signal: '" + canonical + "' cannot be waited on this platform").c_str());
+    return api->MakeVoid();
+  }
+  const char *gateDenial = SignalGateDenial(api, canonical);
+  if (gateDenial != nullptr) {
+    if (strcmp(gateDenial, "protected") == 0) {
+      api->ThrowTypedError(api, "CapabilityError",
+                           ("signal: '" + canonical +
+                            "' is a protected termination/forensics signal -- it cannot be re-armed or waited on in "
+                            "gated mode (spec 26)")
+                             .c_str());
+    } else {
+      api->ThrowTypedError(
+        api, "CapabilityError",
+        ("signal: '" + canonical + "' requires the 'signal' capability (--allow-signal, spec 26)").c_str());
+    }
     return api->MakeVoid();
   }
 

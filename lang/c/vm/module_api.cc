@@ -2288,6 +2288,27 @@ void PopulateModuleApi(LangModuleApi *api, VM *vm, Object *namespaceObj) {
   // same thread_local the native logger stamps into Full-format lines.
   api->GetCoroutineId = []() -> uint64_t { return lang::log::GetCoroutineId(); };
 
+  // Capability-gate signal query: 0 allow / 1 needs --allow-signal /
+  // 2 protected kill-switch signal (never re-armable or waitable in gated
+  // mode). See lang_module.h for the contract.
+  api->CapabilitySignalGateDenied = [](LangModuleApi *api, const char *signalName) -> int {
+    auto *vm = static_cast<VM *>(api->vm);
+    if (vm == nullptr || signalName == nullptr) {
+      return 0;
+    }
+    const auto &policy = vm->GetCapabilityPolicy();
+    if (!policy.enabled || policy.allowAll) {
+      return 0;
+    }
+    static const char *const kProtected[] = {"SIGTERM", "SIGINT", "SIGQUIT", "SIGUSR1", "SIGUSR2"};
+    for (const char *p : kProtected) {
+      if (strcmp(signalName, p) == 0) {
+        return 2;
+      }
+    }
+    return policy.signalAllow ? 0 : 1;
+  };
+
   // Per-process-stable thread id (same hash the native logger uses).
   api->GetThreadId = []() -> uint64_t {
     return static_cast<uint64_t>(std::hash<std::thread::id>{}(std::this_thread::get_id()));
