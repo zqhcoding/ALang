@@ -268,6 +268,19 @@ std::string VM::HostFromEndpoint(const std::string &endpoint) {
 // calls pass the reordered vector), rendered as strings. Unknown
 // modules/functions are ungated.
 void VM::GateNativeCallStr(const NativeFuncExt *ext, const std::vector<std::string> &args) {
+  // Per-call write-size quota (--max-fs-bytes): independent of the gate --
+  // the quota applies to ungated runs too. Covers the content-carrying write
+  // family (arg0 = path, arg1 = content). Oversize throws the catchable
+  // BudgetExceededError (kind "fs") before any side effect.
+  if (ext != nullptr && maxFsWriteBytes_ > 0 && ext->capModule == "fs") {
+    static const char *const kContentFns[] = {"writeFile", "writeBytes", "appendFile"};
+    const std::string &quotaFn = ext->capFunc;
+    if (std::find(std::begin(kContentFns), std::end(kContentFns), quotaFn) != std::end(kContentFns) &&
+        args.size() >= 2 && static_cast<long>(args[1].size()) > maxFsWriteBytes_) {
+      throw BudgetExceededError("fs write size exceeds the budget (--max-fs-bytes)", GetCurrentFileName(),
+                                GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen(), "fs");
+    }
+  }
   if (ext == nullptr || !capabilityPolicy_.enabled || capabilityPolicy_.allowAll) {
     return;
   }
@@ -279,6 +292,9 @@ void VM::GateNativeCallStr(const NativeFuncExt *ext, const std::vector<std::stri
   }
   const std::string &mod = ext->capModule;
   const std::string &fn = ext->capFunc;
+  if (!capabilityPolicy_.enabled || capabilityPolicy_.allowAll) {
+    return;
+  }
   auto argStr = [&args](size_t idx) -> std::string {
     if (idx >= args.size()) {
       return "";

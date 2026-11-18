@@ -17080,6 +17080,17 @@ als 的一致性测试位于 `tests/lsp/`（真实 stdio 拉起 als 的 ALang �
 
 退出码：软超限未捕获 = 1；硬超限 = 信号终止（POSIX SIGABRT）。
 
+### 27.7.1 资源配额（--max-* 旗标）
+
+配额独立于门控（不带 `--permission` 也生效），全部交付可捕获异常：
+
+| 旗标 | 配额 | 触发点 | 交付 |
+|---|---|---|---|
+| `--max-output-bytes <N>` | fd 1 输出量（eprint/stderr 不计入） | stdout 协作写路径单点计数 | `BudgetExceededError`（kind `"output"`） |
+| `--max-fs-bytes <N>` | 单次 fs 写大小（writeFile/writeBytes/appendFile 的内容参数） | fs 写调用边界（先于任何副作用） | `BudgetExceededError`（kind `"fs"`） |
+| `--max-coroutines <N>` | 活协程数量上限 | 协程创建漏斗（spawn 站点） | `RuntimeError: coroutine limit exceeded` |
+| `--max-heap <N>` | GC 堆占用量（slab 页 × 64KB） | 派发节拍点（墙钟预算同路） | `BudgetExceededError`（kind `"heap"`，每次运行交付一次） |
+
 ### 27.8 审计模式
 
 `--permission-audit` 把一切"本应拒绝"的判定改为 stderr 事件行（§27.3 格式），供 agent 宿主做行为画像与"先观测后收紧"的推广路径。事件不进 stdout，不污染程序输出。

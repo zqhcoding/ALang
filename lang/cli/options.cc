@@ -33,7 +33,8 @@ static bool LongOptionTakesArg(const char *name) {
          strcmp(name, "bundle-output") == 0 || strcmp(name, "pack-lib") == 0 || strcmp(name, "app-tag") == 0 ||
          strcmp(name, "app-version") == 0 || strcmp(name, "allow-fs") == 0 || strcmp(name, "deny-fs") == 0 ||
          strcmp(name, "allow-net") == 0 || strcmp(name, "allow-env") == 0 || strcmp(name, "allow-native") == 0 ||
-         strcmp(name, "timeout-ms") == 0;
+         strcmp(name, "timeout-ms") == 0 || strcmp(name, "max-heap") == 0 || strcmp(name, "max-output-bytes") == 0 ||
+         strcmp(name, "max-fs-bytes") == 0 || strcmp(name, "max-coroutines") == 0;
 }
 
 static int FindArgBoundary(int argc, char **argv) {
@@ -119,6 +120,10 @@ static void PrintUsage() {
   std::cerr << "  --timeout-hard    With --timeout-ms: abort via the watchdog on exceed" << std::endl;
   std::cerr << "  --allow-signal    Allow signal.enableSignals/waitSignal in gated mode" << std::endl;
   std::cerr << "  --no-eval         Forbid eval/exec (resource doors stay open)" << std::endl;
+  std::cerr << "  --max-heap BYTES  GC heap footprint ceiling" << std::endl;
+  std::cerr << "  --max-output-bytes BYTES  stdout byte ceiling (stderr not counted)" << std::endl;
+  std::cerr << "  --max-fs-bytes BYTES  per-call fs write-size ceiling" << std::endl;
+  std::cerr << "  --max-coroutines N  live-coroutine ceiling" << std::endl;
   std::cerr << "  --install         Copy this executable into the user-local bin dir" << std::endl;
   std::cerr << "  --uninstall       Remove the installed copy and this app's extraction cache (config kept)"
             << std::endl;
@@ -228,6 +233,14 @@ static bool ParseOptionWin(struct arguments *arguments, const char *key, const c
   } else if (strcmp(key, "no-eval") == 0) {
     arguments->noEval = true;
     arguments->capabilityEnabled = true;
+  } else if (strcmp(key, "max-heap") == 0) {
+    arguments->maxHeapBytes = arg != nullptr ? atol(arg) : 0;
+  } else if (strcmp(key, "max-output-bytes") == 0) {
+    arguments->maxOutputBytes = arg != nullptr ? atol(arg) : 0;
+  } else if (strcmp(key, "max-fs-bytes") == 0) {
+    arguments->maxFsBytes = arg != nullptr ? atol(arg) : 0;
+  } else if (strcmp(key, "max-coroutines") == 0) {
+    arguments->maxCoroutines = arg != nullptr ? atol(arg) : 0;
   } else if (strcmp(key, "install") == 0) {
     arguments->installApp = true;
   } else if (strcmp(key, "uninstall") == 0) {
@@ -377,6 +390,10 @@ static struct argp_option options[] = {
   {"timeout-hard", 23, 0, 0, "With --timeout-ms: abort via the watchdog instead of a catchable error"},
   {"allow-signal", 24, 0, 0, "Allow signal.enableSignals/waitSignal in gated mode"},
   {"no-eval", 25, 0, 0, "Forbid eval/exec (solo gate: resource doors stay open)"},
+  {"max-heap", 26, "<BYTES>", 0, "GC heap footprint ceiling (soft budget error; wins per run)"},
+  {"max-output-bytes", 27, "<BYTES>", 0, "stdout byte ceiling (catchable budget error; stderr not counted)"},
+  {"max-fs-bytes", 28, "<BYTES>", 0, "per-call fs write-size ceiling (writeFile/writeBytes/appendFile)"},
+  {"max-coroutines", 29, "<N>", 0, "live-coroutine ceiling (spawn throws a catchable error)"},
   {"install", 7, 0, 0, "Copy this executable into the user-local bin dir (~/.local/bin)"},
   {"uninstall", 8, 0, 0, "Remove the installed copy and this app's extraction cache (config kept)"},
   {"version", 'V', 0, 0, "Show program version"},
@@ -556,6 +573,22 @@ static error_t ParseOption(int key, char *arg, struct argp_state *state) {
     case 25:
       arguments->noEval = true;
       arguments->capabilityEnabled = true;
+      break;
+
+    case 26:
+      arguments->maxHeapBytes = arg != nullptr ? atol(arg) : 0;
+      break;
+
+    case 27:
+      arguments->maxOutputBytes = arg != nullptr ? atol(arg) : 0;
+      break;
+
+    case 28:
+      arguments->maxFsBytes = arg != nullptr ? atol(arg) : 0;
+      break;
+
+    case 29:
+      arguments->maxCoroutines = arg != nullptr ? atol(arg) : 0;
       break;
 
     case 'V':

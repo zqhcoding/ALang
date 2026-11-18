@@ -17010,6 +17010,17 @@ In gated mode importing native modules is allowed by default (the per-function g
 
 Exit codes: an uncaught soft budget = 1; a hard budget = signal termination (POSIX SIGABRT).
 
+### 27.7.1 Resource Quotas (--max-* flags)
+
+Quotas are independent of the gate (they work without `--permission`) and all deliver catchable errors:
+
+| Flag | Quota | Trigger point | Delivery |
+|---|---|---|---|
+| `--max-output-bytes <N>` | fd 1 output volume (eprint/stderr not counted) | single counter at the cooperative stdout writer | `BudgetExceededError` (kind `"output"`) |
+| `--max-fs-bytes <N>` | per-call fs write size (the content argument of writeFile/writeBytes/appendFile) | the fs write call boundary (before any side effect) | `BudgetExceededError` (kind `"fs"`) |
+| `--max-coroutines <N>` | live-coroutine ceiling | the coroutine-creation funnel (spawn site) | `RuntimeError: coroutine limit exceeded` |
+| `--max-heap <N>` | GC heap footprint (slab pages x 64KB) | the dispatch cadence (same channel as the wall-clock budget) | `BudgetExceededError` (kind `"heap"`, delivered once per run) |
+
 ### 27.8 Audit Mode
 
 `--permission-audit` turns every would-be denial into a stderr event line (§27.3 format) so agent hosts can profile behavior and adopt restrictions gradually ("observe first, tighten later"). Events never land on stdout and do not pollute program output.

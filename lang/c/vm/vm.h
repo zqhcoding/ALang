@@ -1174,6 +1174,14 @@ class VM {
   // Wall-clock run budget (0 = none); hard budgets abort, soft budgets throw.
   long timeoutBudgetMs_{0};
   bool timeoutHard_{false};
+  // Resource-quota storage (see SetResourceQuotas).
+  long maxOutputBytes_{0};
+  long maxFsWriteBytes_{0};
+  long maxCoroutines_{0};
+  long maxHeapBytes_{0};
+  // Quota counters.
+  std::atomic<int64_t> outputBytesWritten_{0};
+  std::atomic<int64_t> liveCoroCount_{0};
   // Armed at Run() start when a budget is set: the dispatch cadence checks
   // it for the soft (catchable BudgetExceededError) path, and the sysmon
   // poll thread checks it for the hard (dump+abort) path so a budget that
@@ -1451,6 +1459,22 @@ class VM {
   void SysMonAbortRunBudget() { sysmon_.AbortRunBudgetExpired(); }
   // Gated-mode per-handler wall-clock cap for the exit-handler run (ms).
   static constexpr int64_t kExitHandlerBudgetMs = 2000;
+
+  // Resource quotas (design/ai_safety_plan.md section 4; host-injected, 0 = off).
+  // output: bytes pushed to fd 1 (eprint/stderr is not counted); fsWrite:
+  // per-call fs write size; coroutines: live-coroutine ceiling; heap: GC
+  // slab footprint ceiling (cadence/sysmon checked).
+  void SetResourceQuotas(long maxOutputBytes, long maxFsWriteBytes, long maxCoroutines, long maxHeapBytes) {
+    maxOutputBytes_ = maxOutputBytes;
+    maxFsWriteBytes_ = maxFsWriteBytes;
+    maxCoroutines_ = maxCoroutines;
+    maxHeapBytes_ = maxHeapBytes;
+  }
+  long MaxOutputBytes() const { return maxOutputBytes_; }
+  long MaxFsWriteBytes() const { return maxFsWriteBytes_; }
+  long MaxCoroutines() const { return maxCoroutines_; }
+  long MaxHeapBytes() const { return maxHeapBytes_; }
+
   CapabilityDecision CheckFsPath(const std::string &path, bool write);
   CapabilityDecision CheckNetHost(const std::string &host, bool listen);
   CapabilityDecision CheckEnvName(const std::string &name, bool write);

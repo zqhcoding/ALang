@@ -201,7 +201,13 @@ void VM::InstImportNativeModule(ssize_t offset) {
 std::string __attribute__((noinline)) VM::BuildBinopConstTypeMessage(const char *prefix, const Slot &lhs,
                                                                      const Constant &cons) {
   Slot rhs = ConvertConstType(cons);
-  return std::string(prefix) + ", but got {" + ToString(lhs) + ", " + ToString(rhs) + "}.";
+  std::string msg = std::string(prefix) + ", but got {" + ToString(lhs) + ", " + ToString(rhs) + "}.";
+  // Guiding hint (canonical-style route): the Python corpus repeats strings
+  // with '*'; ALang strings repeat via the repeat() method.
+  if (lhs.IsString() && cons.type == ConstType_int) {
+    msg += " -- strings repeat via 's.repeat(n)'";
+  }
+  return msg;
 }
 
 void __attribute__((always_inline)) VM::InstBinaryAddConst(ssize_t offset) {

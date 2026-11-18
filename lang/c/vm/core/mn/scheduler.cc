@@ -873,6 +873,10 @@ void VM::FinishCoro(HeapFrame *hf) {
   if (hf->finishBookkeeping.exchange(true, std::memory_order_acq_rel)) {
     return;
   }
+  // Live-coroutine accounting (--max-coroutines): every coroutine creation
+  // incremented through SpawnCoroFromStack; completion decrements here
+  // under the same exactly-once gate.
+  liveCoroCount_.fetch_sub(1, std::memory_order_relaxed);
   // A coroutine that faulted (or was cancelled) while parked in a
   // channelSelect never resumes the instruction: dispose its poll-timer
   // state here so the timer and its heap context do not outlive the frame.

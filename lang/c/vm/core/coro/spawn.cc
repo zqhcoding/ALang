@@ -81,6 +81,14 @@ HeapFrame *VM::SpawnCoroFromStack(size_t offset) {
   // the only ALang runner - which is what makes the mid-slice promotion
   // quiescent (see MnPromote).
   MnPromote();
+  // Live-coroutine ceiling (--max-coroutines): the creation funnel is the
+  // single gate point; exceeding throws a catchable RuntimeError at the
+  // spawn site (the caller's stack is untouched at this point).
+  if (maxCoroutines_ > 0 && liveCoroCount_.load(std::memory_order_relaxed) >= maxCoroutines_) {
+    throw RuntimeError("coroutine limit exceeded (--max-coroutines)", GetCurrentFileName(), GetCurrentLineno(),
+                       GetCurrentColStart(), GetCurrentColLen());
+  }
+  liveCoroCount_.fetch_add(1, std::memory_order_relaxed);
   auto &stack = CurrentStack();
   if (stack.Size() < 1) {
     throw RuntimeError("invalid coroutine call", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),

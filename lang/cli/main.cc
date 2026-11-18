@@ -226,6 +226,9 @@ LoadedModules LoadBundleModules(const std::string &bundleDir, const struct argum
 // host-injected: script code cannot mutate it afterwards (os.setEnv has no
 // reach here).
 static void ApplyCapabilityPolicy(vm::VM &vm, const struct arguments &args) {
+  // Resource quotas are independent of the gate (--max-* flags work on
+  // ungated runs too), so they wire before the gate early-return.
+  vm.SetResourceQuotas(args.maxOutputBytes, args.maxFsBytes, args.maxCoroutines, args.maxHeapBytes);
   if (!args.capabilityEnabled) {
     return;
   }

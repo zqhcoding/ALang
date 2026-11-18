@@ -1153,6 +1153,20 @@ StdoutWriteState *VM::TakeStdoutResumeState() {
 }
 
 bool VM::WriteStdoutCooperative(StdoutWriteState *st) {
+  // Output quota (--max-output-bytes): count bytes the run pushes to fd 1;
+  // exceeding throws the catchable budget error (kind "output"). eprint
+  // (stderr) is not counted: diagnostics never consume the program-output
+  // budget. Checked at the cooperative writer's single choke point so both
+  // the <: instruction and print/println share one counter.
+  if (maxOutputBytes_ > 0) {
+    const size_t remaining = st->data.size() - st->off;
+    const int64_t projected = outputBytesWritten_.load(std::memory_order_relaxed) + static_cast<int64_t>(remaining);
+    if (projected > maxOutputBytes_) {
+      throw BudgetExceededError("output budget exhausted (--max-output-bytes)", GetCurrentFileName(),
+                                GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen(), "output");
+    }
+    outputBytesWritten_.store(projected, std::memory_order_relaxed);
+  }
   // Parallel runtime uses the SAME cooperative park machinery as legacy:
   // worker coroutines take ownership, park on EAGAIN (CoroBlock is
   // thread-agnostic) and are woken by StdoutWritableCallback on the main
