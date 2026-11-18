@@ -266,6 +266,11 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   // the setjmp has an indeterminate value afterwards (C standard 7.13.2.1).
   volatile int instCount = 0;
   bool exceptionHit = false;
+  // Wall-clock run budget hit (armed + expired at a cadence checkpoint);
+  // delivered inside the conversion-catch region below. runBudgetDelivered
+  // makes the soft budget a once-per-run delivery.
+  bool runBudgetHit = false;
+  bool runBudgetDelivered = false;
   // Set when a faulted spawned child delivered its fault to the native
   // completion callback (onComplete): the post-restore rethrow must then be
   // suppressed - the observer already handled it (e.g. HTTP 500).
@@ -590,6 +595,16 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
             if (GcCollector::ExplicitCollectArrivePending()) {
               MnArriveExplicitCollect();
             }
+            // Wall-clock run budget (--timeout-ms): mark the hit here (cheap
+            // flag on the cadence window); the conversion-catch region below
+            // turns it into the catchable BudgetExceededError so ALang
+            // handlers apply. Delivered once per run (a caught budget lets
+            // the script wrap up gracefully; hard budgets are the enforced
+            // variant and terminate via the watchdog terminal).
+            if (!runBudgetDelivered && runBudgetDeadline_ != std::chrono::steady_clock::time_point{} &&
+                RunBudgetExpired()) {
+              runBudgetHit = true;
+            }
             if (e->coroDeadlineBlown_ ||
                 (e->sliceDeadline_ != std::chrono::steady_clock::time_point{} &&
                  std::chrono::steady_clock::now() >= e->sliceDeadline_) ||
@@ -693,6 +708,18 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
           }
 
           try {
+            // Wall-clock run budget: deliver the catchable error inside the
+            // conversion-catch region so ALang handlers apply (soft, once per
+            // run), or escalate to the watchdog terminal (hard).
+            if (runBudgetHit) {
+              runBudgetHit = false;
+              runBudgetDelivered = true;
+              if (TimeoutHard()) {
+                SysMonAbortRunBudget();
+              }
+              throw BudgetExceededError("wall-clock budget exhausted (--timeout-ms)", GetCurrentFileName(),
+                                        GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen(), "time");
+            }
             if (cancelInjectWaiting && !E().exceptionHandlers_.empty()) {
               // Entry window closed: the body installed its first handler, so
               // the injection routes through it. Consume the frame flag and

@@ -4144,6 +4144,13 @@ Result VM::Run(const std::vector<Argument> &args) {
   vmPthread_ = pthread_self();
 #endif
   sysmonActive_ = true;
+  // Arm the wall-clock run budget (--timeout-ms / --agent bundle): the
+  // dispatch cadence turns a soft budget into a catchable
+  // BudgetExceededError; the sysmon poll turns a hard budget into the
+  // watchdog terminal (covers expiry inside a native call).
+  if (timeoutBudgetMs_ > 0) {
+    runBudgetDeadline_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutBudgetMs_);
+  }
   // Parallel runtime (AL_CO_MN forms; AL_CO_MAXPROCS is the pool ceiling -
   // MnConfigure MUST precede sysmon_.Start: the poll loop reads vm_->sched_
   // (retake scan, GC nudge) and would race the scheduler allocation below.

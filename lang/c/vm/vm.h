@@ -1174,6 +1174,17 @@ class VM {
   // Wall-clock run budget (0 = none); hard budgets abort, soft budgets throw.
   long timeoutBudgetMs_{0};
   bool timeoutHard_{false};
+  // Armed at Run() start when a budget is set: the dispatch cadence checks
+  // it for the soft (catchable BudgetExceededError) path, and the sysmon
+  // poll thread checks it for the hard (dump+abort) path so a budget that
+  // expires inside a native call still terminates.
+  std::chrono::steady_clock::time_point runBudgetDeadline_{};
+  // True when the wall-clock budget has expired (sticky, set by the cadence
+  // check or the sysmon poll; consumed by both).
+  bool RunBudgetExpired() const {
+    return runBudgetDeadline_ != std::chrono::steady_clock::time_point{} &&
+           std::chrono::steady_clock::now() >= runBudgetDeadline_;
+  }
 
   // True while the coordinator thread is blocked inside a full event-loop
   // wait (VMBlockingPump / RunCoroUntilDone's blocking RunEventLoop). The
@@ -1436,6 +1447,8 @@ class VM {
   }
   long TimeoutBudgetMs() const { return timeoutBudgetMs_; }
   bool TimeoutHard() const { return timeoutHard_; }
+  // Hard-budget terminal escalation (dispatch cadence -> watchdog abort).
+  void SysMonAbortRunBudget() { sysmon_.AbortRunBudgetExpired(); }
   CapabilityDecision CheckFsPath(const std::string &path, bool write);
   CapabilityDecision CheckNetHost(const std::string &host, bool listen);
   CapabilityDecision CheckEnvName(const std::string &name, bool write);

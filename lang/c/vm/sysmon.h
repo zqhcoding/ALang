@@ -120,6 +120,11 @@ class SysMon {
   // aborting; runs on the sysmon thread.
   void RequestDump();
 
+  // Hard wall-clock run budget (--timeout-ms + --timeout-hard / the --agent
+  // bundle): expire via the watchdog terminal so even a hot loop or a long
+  // native call cannot outrun the deadline. Runs on the sysmon thread.
+  void AbortRunBudgetExpired() { DumpAndAbort("run wall-clock budget exhausted (--timeout-ms, hard)", 0, 0); }
+
   // Per-executor forensics for the dump's Worker Phases section: native
   // wait depth, running coroutine identity, worker-busy census. Static so
   // both the abort dump and the on-demand dump share one implementation.
