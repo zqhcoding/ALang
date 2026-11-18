@@ -51,6 +51,7 @@
 #endif
 #include "vm/intrinsic.h"
 
+#include "vm/capability.h"
 #include "vm/gc.h"
 #include "vm/flat_hash_map.h"
 #include "vm/ordered_hash_map.h"
@@ -1168,6 +1169,12 @@ class VM {
   SysMon sysmon_;
   bool sysmonActive_{false};
 
+  // Capability gate policy (host-injected, immutable during a run).
+  CapabilityPolicy capabilityPolicy_;
+  // Wall-clock run budget (0 = none); hard budgets abort, soft budgets throw.
+  long timeoutBudgetMs_{0};
+  bool timeoutHard_{false};
+
   // True while the coordinator thread is blocked inside a full event-loop
   // wait (VMBlockingPump / RunCoroUntilDone's blocking RunEventLoop). The
   // single-worker EnqueueRunnable path pushes readyQueue_ directly (no
@@ -1412,6 +1419,37 @@ class VM {
   // the whole call chain instead of only the throw point. Empty when the
   // AL_STACKTRACE env opt-out is set ("0"/"off"/"false").
   std::string FormatAlangStackTrace(size_t maxFrames = 32);
+
+  // === Capability gate (execution governance, design/ai_safety_plan.md) ===
+  // The policy is injected before Run() and never mutated by script code.
+  // Checks return Allow/Deny/Audit; EnforceCapability turns Deny into a
+  // catchable CapabilityError and Audit into a stderr event line. Every
+  // check short-circuits to Allow when the gate is disabled.
+  void SetCapabilityPolicy(const CapabilityPolicy &policy) { capabilityPolicy_ = policy; }
+  const CapabilityPolicy &GetCapabilityPolicy() const { return capabilityPolicy_; }
+  // Wall-clock budget for the whole run (ms; 0 = none). Soft budgets throw
+  // the catchable BudgetExceededError at tick checkpoints; hard budgets
+  // escalate to the watchdog's dump+abort terminal.
+  void SetTimeoutBudget(long timeoutMs, bool hard) {
+    timeoutBudgetMs_ = timeoutMs;
+    timeoutHard_ = hard;
+  }
+  long TimeoutBudgetMs() const { return timeoutBudgetMs_; }
+  bool TimeoutHard() const { return timeoutHard_; }
+  CapabilityDecision CheckFsPath(const std::string &path, bool write);
+  CapabilityDecision CheckNetHost(const std::string &host, bool listen);
+  CapabilityDecision CheckEnvName(const std::string &name, bool write);
+  CapabilityDecision CheckToggle(CapabilityKind kind);
+  CapabilityDecision CheckNativeModuleLoad(const std::string &moduleName);
+  void EnforceCapability(CapabilityDecision decision, CapabilityKind kind, const std::string &resource);
+  void AuditCapability(CapabilityKind kind, const std::string &resource);
+  // Native-call gate: (module, function) -> capability checks over the call
+  // args. Two flavors for the two arg representations at the call sites.
+  void GateNativeCall(const NativeFuncExt *ext, const Slot *args, size_t argc);
+  void GateNativeCall(const NativeFuncExt *ext, const LangSlot *langArgs, int argc);
+  void GateNativeCallStr(const NativeFuncExt *ext, const std::vector<std::string> &args);
+  // "https://api.example.com:443/v1" -> "api.example.com"; bare host:port ok.
+  std::string HostFromEndpoint(const std::string &endpoint);
 
   // === Trace hook API (sys.setTrace) ===
   void SetTraceHook(const Slot &func);

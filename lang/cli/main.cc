@@ -220,6 +220,75 @@ LoadedModules LoadBundleModules(const std::string &bundleDir, const struct argum
   return result;
 }
 
+// Assemble the capability policy from the CLI flags (--permission/--agent and
+// the --allow-* family) and stamp it onto the VM before Run. The policy is
+// host-injected: script code cannot mutate it afterwards (os.setEnv has no
+// reach here).
+static void ApplyCapabilityPolicy(vm::VM &vm, const struct arguments &args) {
+  if (!args.capabilityEnabled) {
+    return;
+  }
+  vm::CapabilityPolicy policy;
+  policy.enabled = true;
+  policy.auditMode = args.capabilityAudit;
+  policy.allowAll = args.allowAll;
+  policy.fsAll = false;
+  policy.fsReadPaths = args.allowFs;
+  policy.fsWritePaths = args.allowFs;
+  policy.fsDenyPaths = args.denyFs;
+  // --allow-fs without a PATH grants the whole filesystem.
+  for (const auto &p : args.allowFs) {
+    if (p.empty()) {
+      policy.fsAll = true;
+    }
+  }
+  policy.netAll = false;
+  policy.netHosts = args.allowNet;
+  for (const auto &h : args.allowNet) {
+    if (h.empty()) {
+      policy.netAll = true;
+    }
+  }
+  policy.envAll = false;
+  policy.envNames = args.allowEnv;
+  for (const auto &n : args.allowEnv) {
+    if (n.empty()) {
+      policy.envAll = true;
+    }
+  }
+  policy.spawnAllow = args.allowRun;
+  // Native module loading: the gate defaults to ALLOW for module import (the
+  // per-function fs/net/env/spawn gates are the real boundary); --no-native
+  // forbids every dlopen, and an explicit --allow-native=<mod> list turns
+  // into a whitelist.
+  policy.nativeAll = true;
+  policy.nativeModules = args.allowNative;
+  if (args.noNative) {
+    policy.nativeAll = false;
+    policy.nativeModules.clear();
+  } else if (!args.allowNative.empty()) {
+    policy.nativeAll = false;
+  }
+  policy.evalAllow = args.allowEval;
+  policy.signalAllow = args.signalAllow;
+  policy.exitHandlerAllow = !args.agentBundle;  // agent bundle: handlers denied
+  policy.terminalAllow = false;
+  policy.gcCollectAllow = false;
+  // --agent bundle defaults: a 10-minute hard wall-clock budget unless the
+  // caller set --timeout-ms explicitly.
+  long timeoutMs = args.timeoutMs;
+  if (args.agentBundle && timeoutMs <= 0) {
+    timeoutMs = 600000;
+    vm.SetTimeoutBudget(timeoutMs, true);
+    vm.SetCapabilityPolicy(policy);
+    return;
+  }
+  if (timeoutMs > 0) {
+    vm.SetTimeoutBudget(timeoutMs, args.timeoutHard);
+  }
+  vm.SetCapabilityPolicy(policy);
+}
+
 // Execute loaded modules with VM
 void ExecuteLoadedModules(const LoadedModules &loaded, const std::vector<std::string> &scriptOpts,
                           const std::string &filename) {
@@ -1086,6 +1155,7 @@ int main(int argc, char **argv) {
       if (!useMainCache && compiler != nullptr) {
         vm.PreLoadModules(compiler->moduleCodesMap());
       }
+      ApplyCapabilityPolicy(vm, args);
       vm.SetScriptOpts(args.scriptOpts);
       vm.SetScriptFilename(vmFilename);
       vm.SetJitEnabled(args.jitEnabled);

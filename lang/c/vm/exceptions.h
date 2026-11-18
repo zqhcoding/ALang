@@ -173,6 +173,40 @@ class TimeoutError : public RuntimeError {
   }
 };
 
+// CapabilityError - the capability gate denied a side-effecting operation
+// (design/ai_safety_plan.md). Carries .capability ("fs.write", "net.connect",
+// ...) and .resource (the path/host/name) so agent hosts can catch and
+// degrade instead of crashing.
+class CapabilityError : public Exception {
+ public:
+  CapabilityError(const std::string &msg, const std::string &filename, ssize_t lineno, int colStart, int colLen,
+                  const std::string &capability, const std::string &resource)
+      : Exception(msg, lineno, colStart, colLen) {
+    setClassName("CapabilityError");
+    if (!filename.empty()) {
+      setFilename(filename);
+    }
+    setExtAttr("capability", ExceptionAttrValue::FromStr(capability));
+    setExtAttr("resource", ExceptionAttrValue::FromStr(resource));
+  }
+};
+
+// BudgetExceededError - a VM-native resource budget (wall-clock time, heap,
+// output volume) ran out. Soft budgets throw this catchable error so agent
+// hosts can wrap up gracefully; hard budgets terminate via the watchdog.
+class BudgetExceededError : public Exception {
+ public:
+  BudgetExceededError(const std::string &msg, const std::string &filename, ssize_t lineno, int colStart, int colLen,
+                      const std::string &kind)
+      : Exception(msg, lineno, colStart, colLen) {
+    setClassName("BudgetExceededError");
+    if (!filename.empty()) {
+      setFilename(filename);
+    }
+    setExtAttr("kind", ExceptionAttrValue::FromStr(kind));
+  }
+};
+
 // CancelledError - injected at cooperative cancellation points after
 // c.cancel() (slice start / native park resume).
 class CancelledError : public RuntimeError {
@@ -397,6 +431,8 @@ inline const std::unordered_map<std::string, const char *> &ExceptionHierarchy()
     {"KeyError", "LookupError"},
     {"NotImplementedError", "RuntimeError"},
     {"RecursionError", "RuntimeError"},
+    {"CapabilityError", "Error"},
+    {"BudgetExceededError", "Error"},
     {"MemoryError", "Exception"},
     {"KeyboardInterrupt", "Exception"},
     {"ImportError", "Exception"},

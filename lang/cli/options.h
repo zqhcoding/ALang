@@ -62,6 +62,27 @@ struct arguments {
   // --version on a packed app: print "<app tag> <app version>" from the
   // trailer and exit (terminal action like install/uninstall).
   bool versionApp;
+  // === Capability gate (execution governance, design/ai_safety_plan.md) ===
+  // --permission / --agent enable the gate; --allow-*/--deny-* shape the
+  // policy; -A grants everything; --permission-audit records violations.
+  bool capabilityEnabled;
+  bool agentBundle;
+  bool capabilityAudit;
+  bool allowAll;
+  std::vector<std::string> allowFs;
+  std::vector<std::string> denyFs;
+  std::vector<std::string> allowNet;
+  std::vector<std::string> allowEnv;
+  bool allowRun;
+  bool noNative;
+  bool allowNativeAll;
+  std::vector<std::string> allowNative;
+  bool allowEval;
+  bool signalAllow;
+  // --timeout-ms: wall-clock budget (0 = none); --timeout-hard aborts via
+  // the watchdog instead of throwing the catchable budget error.
+  long timeoutMs;
+  bool timeoutHard;
   bool jitEnabled;
   bool jitDump;
   // Self-extracting single-file apps carry their entry program inside the

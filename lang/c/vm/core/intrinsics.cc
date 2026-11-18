@@ -391,6 +391,7 @@ void VM::InstCallIntrin(ssize_t offset) {
       break;
     case intrinsic::IntrinsicType_eval:
     case intrinsic::IntrinsicType_exec:
+      EnforceCapability(CheckToggle(CapabilityKind::Eval), CapabilityKind::Eval, "eval");
       resultSlot = IntrEvalExec(argsSize, posCount, kwPairCount, intrinsicSlot);
       break;
     case intrinsic::IntrinsicType_readLine:
@@ -408,12 +409,18 @@ void VM::InstCallIntrin(ssize_t offset) {
       break;
     case intrinsic::IntrinsicType_exit:
     case intrinsic::IntrinsicType_registerExitHandler:
+      if (intrinsicSlot.GetIntrinsic() == intrinsic::IntrinsicType_registerExitHandler) {
+        EnforceCapability(CheckToggle(CapabilityKind::ExitHandler), CapabilityKind::ExitHandler, "registerExitHandler");
+      }
       resultSlot = IntrLifecycle(argsSize, posCount, kwPairCount, intrinsicSlot);
       break;
     case intrinsic::IntrinsicType_input:
     case intrinsic::IntrinsicType_feedInput:
     case intrinsic::IntrinsicType_setRawMode:
     case intrinsic::IntrinsicType_readRaw:
+      if (intrinsicSlot.GetIntrinsic() != intrinsic::IntrinsicType_input) {
+        EnforceCapability(CheckToggle(CapabilityKind::Terminal), CapabilityKind::Terminal, "raw terminal access");
+      }
       resultSlot = IntrRead(argsSize, posCount, kwPairCount, intrinsicSlot);
       break;
     case intrinsic::IntrinsicType_waitGroup:

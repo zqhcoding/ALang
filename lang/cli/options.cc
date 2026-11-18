@@ -31,7 +31,9 @@ static bool LongOptionTakesArg(const char *name) {
   return strcmp(name, "run") == 0 || strcmp(name, "interpret") == 0 || strcmp(name, "output") == 0 ||
          strcmp(name, "code") == 0 || strcmp(name, "bytecode-cache") == 0 || strcmp(name, "jit") == 0 ||
          strcmp(name, "bundle-output") == 0 || strcmp(name, "pack-lib") == 0 || strcmp(name, "app-tag") == 0 ||
-         strcmp(name, "app-version") == 0;
+         strcmp(name, "app-version") == 0 || strcmp(name, "allow-fs") == 0 || strcmp(name, "deny-fs") == 0 ||
+         strcmp(name, "allow-net") == 0 || strcmp(name, "allow-env") == 0 || strcmp(name, "allow-native") == 0 ||
+         strcmp(name, "timeout-ms") == 0;
 }
 
 static int FindArgBoundary(int argc, char **argv) {
@@ -100,6 +102,22 @@ static void PrintUsage() {
   std::cerr << "  --pack-lib FILE   Extra file copied into the packed payload (repeatable)" << std::endl;
   std::cerr << "  --app-tag TAG     Application tag for the packed trailer (default: output file name)" << std::endl;
   std::cerr << "  --app-version VER Release string advertised to the packed app via AL_APP_VERSION" << std::endl;
+  std::cerr << "  --permission      Enable the capability gate (fs/net/env/spawn default-deny)" << std::endl;
+  std::cerr << "  --agent           Agent bundle: gate + spawn/eval/native denied + signal protection + timeout"
+            << std::endl;
+  std::cerr << "  --permission-audit  Record capability violations on stderr instead of denying" << std::endl;
+  std::cerr << "  -A, --allow-all   Grant every capability (escape valve)" << std::endl;
+  std::cerr << "  --allow-fs PATH   Allow filesystem access under PATH (repeatable)" << std::endl;
+  std::cerr << "  --deny-fs PATH    Deny filesystem access under PATH (wins over --allow-fs)" << std::endl;
+  std::cerr << "  --allow-net HOST  Allow network access to HOST (repeatable)" << std::endl;
+  std::cerr << "  --allow-env VAR   Allow environment variable VAR (repeatable)" << std::endl;
+  std::cerr << "  --allow-run       Allow spawning subprocesses" << std::endl;
+  std::cerr << "  --allow-native MOD  Allow loading native module MOD (repeatable)" << std::endl;
+  std::cerr << "  --no-native       Forbid loading any native module" << std::endl;
+  std::cerr << "  --allow-eval      Allow eval/exec in gated mode" << std::endl;
+  std::cerr << "  --timeout-ms MS   Wall-clock budget in ms (0 = none)" << std::endl;
+  std::cerr << "  --timeout-hard    With --timeout-ms: abort via the watchdog on exceed" << std::endl;
+  std::cerr << "  --allow-signal    Allow signal.enableSignals/waitSignal in gated mode" << std::endl;
   std::cerr << "  --install         Copy this executable into the user-local bin dir" << std::endl;
   std::cerr << "  --uninstall       Remove the installed copy and this app's extraction cache (config kept)"
             << std::endl;
@@ -158,6 +176,54 @@ static bool ParseOptionWin(struct arguments *arguments, const char *key, const c
     arguments->appTag = arg;
   } else if (strcmp(key, "app-version") == 0) {
     arguments->appVersion = arg;
+  } else if (strcmp(key, "permission") == 0) {
+    arguments->capabilityEnabled = true;
+  } else if (strcmp(key, "agent") == 0) {
+    arguments->agentBundle = true;
+    arguments->capabilityEnabled = true;
+  } else if (strcmp(key, "permission-audit") == 0) {
+    arguments->capabilityAudit = true;
+    arguments->capabilityEnabled = true;
+  } else if (strcmp(key, "allow-all") == 0 || strcmp(key, "A") == 0) {
+    arguments->allowAll = true;
+    arguments->capabilityEnabled = true;
+  } else if (strcmp(key, "allow-fs") == 0) {
+    arguments->allowFs.push_back(arg != nullptr ? arg : "");
+    arguments->capabilityEnabled = true;
+  } else if (strcmp(key, "deny-fs") == 0) {
+    arguments->denyFs.push_back(arg != nullptr ? arg : "");
+    arguments->capabilityEnabled = true;
+  } else if (strcmp(key, "allow-net") == 0) {
+    arguments->allowNet.push_back(arg != nullptr ? arg : "");
+    arguments->capabilityEnabled = true;
+  } else if (strcmp(key, "allow-env") == 0) {
+    arguments->allowEnv.push_back(arg != nullptr ? arg : "");
+    arguments->capabilityEnabled = true;
+  } else if (strcmp(key, "allow-run") == 0) {
+    arguments->allowRun = true;
+    arguments->capabilityEnabled = true;
+  } else if (strcmp(key, "allow-native") == 0) {
+    if (arg == nullptr || arg[0] == '\0') {
+      arguments->allowNativeAll = true;
+    } else {
+      arguments->allowNative.push_back(arg);
+    }
+    arguments->capabilityEnabled = true;
+  } else if (strcmp(key, "no-native") == 0) {
+    arguments->noNative = true;
+    arguments->capabilityEnabled = true;
+  } else if (strcmp(key, "allow-eval") == 0) {
+    arguments->allowEval = true;
+    arguments->capabilityEnabled = true;
+  } else if (strcmp(key, "timeout-ms") == 0) {
+    arguments->timeoutMs = arg != nullptr ? atol(arg) : 0;
+    arguments->capabilityEnabled = true;
+  } else if (strcmp(key, "timeout-hard") == 0) {
+    arguments->timeoutHard = true;
+    arguments->capabilityEnabled = true;
+  } else if (strcmp(key, "allow-signal") == 0) {
+    arguments->signalAllow = true;
+    arguments->capabilityEnabled = true;
   } else if (strcmp(key, "install") == 0) {
     arguments->installApp = true;
   } else if (strcmp(key, "uninstall") == 0) {
@@ -290,6 +356,22 @@ static struct argp_option options[] = {
   {"pack-lib", 6, "<FILE>", 0, "Extra file copied into the packed payload (repeatable, used with --pack)"},
   {"app-tag", 9, "<TAG>", 0, "Application tag for the packed trailer (default: output file name)"},
   {"app-version", 10, "<VER>", 0, "Release string advertised to the packed app via AL_APP_VERSION"},
+  {"permission", 11, 0, 0, "Enable the capability gate: fs/net/env/spawn default-deny"},
+  {"agent", 12, 0, 0,
+   "Agent bundle: permission gate + spawn/eval/native denied + signal protection + 10min hard timeout"},
+  {"permission-audit", 13, 0, 0, "Record capability violations on stderr instead of denying"},
+  {"allow-all", 'A', 0, 0, "Grant every capability (escape valve; overrides all denials)"},
+  {"allow-fs", 14, "<PATH>", 0, "Allow filesystem access under PATH (repeatable; no PATH = all)"},
+  {"deny-fs", 15, "<PATH>", 0, "Deny filesystem access under PATH (repeatable; wins over --allow-fs)"},
+  {"allow-net", 16, "<HOST>", 0, "Allow network access to HOST (repeatable; no HOST = all)"},
+  {"allow-env", 17, "<VAR>", 0, "Allow environment variable VAR (repeatable; no VAR = all)"},
+  {"allow-run", 18, 0, 0, "Allow spawning subprocesses (os.system/popen/spawn/pty.spawn/kill)"},
+  {"allow-native", 19, "<MOD>", 0, "Allow loading native module MOD (repeatable; no MOD = all)"},
+  {"no-native", 20, 0, 0, "Forbid loading any native module (implies the permission gate)"},
+  {"allow-eval", 21, 0, 0, "Allow eval/exec in gated mode"},
+  {"timeout-ms", 22, "<MS>", 0, "Wall-clock budget in ms (0 = none); requires the permission gate"},
+  {"timeout-hard", 23, 0, 0, "With --timeout-ms: abort via the watchdog instead of a catchable error"},
+  {"allow-signal", 24, 0, 0, "Allow signal.enableSignals/waitSignal in gated mode"},
   {"install", 7, 0, 0, "Copy this executable into the user-local bin dir (~/.local/bin)"},
   {"uninstall", 8, 0, 0, "Remove the installed copy and this app's extraction cache (config kept)"},
   {"version", 'V', 0, 0, "Show program version"},
@@ -386,6 +468,84 @@ static error_t ParseOption(int key, char *arg, struct argp_state *state) {
 
     case 8:
       arguments->uninstallApp = true;
+      break;
+
+    case 11:
+      arguments->capabilityEnabled = true;
+      break;
+
+    case 12:
+      arguments->agentBundle = true;
+      arguments->capabilityEnabled = true;
+      break;
+
+    case 13:
+      arguments->capabilityAudit = true;
+      arguments->capabilityEnabled = true;
+      break;
+
+    case 'A':
+      arguments->allowAll = true;
+      arguments->capabilityEnabled = true;
+      break;
+
+    case 14:
+      arguments->allowFs.push_back(arg != nullptr ? arg : "");
+      arguments->capabilityEnabled = true;
+      break;
+
+    case 15:
+      arguments->denyFs.push_back(arg != nullptr ? arg : "");
+      arguments->capabilityEnabled = true;
+      break;
+
+    case 16:
+      arguments->allowNet.push_back(arg != nullptr ? arg : "");
+      arguments->capabilityEnabled = true;
+      break;
+
+    case 17:
+      arguments->allowEnv.push_back(arg != nullptr ? arg : "");
+      arguments->capabilityEnabled = true;
+      break;
+
+    case 18:
+      arguments->allowRun = true;
+      arguments->capabilityEnabled = true;
+      break;
+
+    case 19:
+      if (arg == nullptr || arg[0] == '\0') {
+        arguments->allowNativeAll = true;
+      } else {
+        arguments->allowNative.push_back(arg);
+      }
+      arguments->capabilityEnabled = true;
+      break;
+
+    case 20:
+      arguments->noNative = true;
+      arguments->capabilityEnabled = true;
+      break;
+
+    case 21:
+      arguments->allowEval = true;
+      arguments->capabilityEnabled = true;
+      break;
+
+    case 22:
+      arguments->timeoutMs = arg != nullptr ? atol(arg) : 0;
+      arguments->capabilityEnabled = true;
+      break;
+
+    case 23:
+      arguments->timeoutHard = true;
+      arguments->capabilityEnabled = true;
+      break;
+
+    case 24:
+      arguments->signalAllow = true;
+      arguments->capabilityEnabled = true;
       break;
 
     case 'V':

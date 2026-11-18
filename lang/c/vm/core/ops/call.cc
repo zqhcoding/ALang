@@ -54,6 +54,7 @@ void VM::InstDoCall(ssize_t offset) {
     }
 
     bool yielded = false;
+    GateNativeCall(funcNameSlot.GetNativeFunc(), langArgs.data(), static_cast<int>(argsSize));
     Slot vmResult = CallNative(nativeFunc, apiStruct, langArgs.data(), static_cast<int>(argsSize), &yielded);
     if (yielded) {
       // CallNative rewound PC; func + args stay on the stack for re-dispatch.
@@ -317,6 +318,7 @@ Slot VM::CallNativeKw(NativeFuncExt *nativeFuncExt, const std::vector<Slot> &pos
   // conversion and the native call.
   GcGuard _g;
   LangSlotScopeGuard lsg;
+  GateNativeCall(nativeFuncExt, initArgs.data(), initArgs.size());
   std::vector<LangSlot> langArgs(paramsSize);
   for (size_t i = 0; i < paramsSize; ++i) {
     langArgs[i] = ConvertVmSlotToLangSlot(this, initArgs[i]);
@@ -424,6 +426,7 @@ void VM::InstDoCallKw(ssize_t offset) {
   if (funcSlot.Type() == SlotNativeFunc) {
     auto *nativeFuncExt = funcSlot.GetNativeFunc();
     bool yielded = false;
+    GateNativeCall(nativeFuncExt, posArgs.data(), posArgs.size());
     Slot vmResult = CallNativeKw(nativeFuncExt, posArgs, kwPairs, posCount, &yielded);
     if (yielded) {
       // CallNative rewound PC; restore the original stack layout so the
@@ -822,6 +825,7 @@ Slot VM::CallSlotFunction(const Slot &funcSlot, const std::vector<Slot> &args) {
     }
     bool yielded = false;
     NativeFuncExt *nf = funcSlot.GetNativeFunc();
+    GateNativeCall(nf, args.data(), args.size());
     LangModuleApi *api = reinterpret_cast<LangModuleApi *>(nf->api);
     LangNativeFunc nativeFunc = reinterpret_cast<LangNativeFunc>(nf->func);
     Slot result = CallNative(nativeFunc, api, langArgs.data(), static_cast<int>(langArgs.size()), &yielded);
@@ -1742,6 +1746,15 @@ void VM::InstCallMethod(ssize_t offset) {
     if (foundAttr.Type() == SlotNativeFunc) {
       auto nativeFunc = reinterpret_cast<LangNativeFunc>(foundAttr.GetNativeFunc()->func);
       auto *apiStruct = static_cast<LangModuleApi *>(foundAttr.GetNativeFunc()->api);
+      // Capability gate before arg conversion (module-method native path).
+      if (capabilityPolicy_.enabled && !capabilityPolicy_.allowAll) {
+        std::vector<std::string> gateArgs;
+        gateArgs.reserve(argsSize);
+        for (size_t i = 0; i < argsSize; ++i) {
+          gateArgs.push_back(ToString(*(callerStack.rbegin() + argsSize - 1 - i)));
+        }
+        GateNativeCallStr(foundAttr.GetNativeFunc(), gateArgs);
+      }
       // Parallel runtime: per-thread clone of the shared api struct (same
       // rationale as CallNative).
       apiStruct = CloneApiForThread(apiStruct);
@@ -3369,6 +3382,7 @@ void VM::InstCallMethodKw(ssize_t offset) {
     // - do NOT touch coroResumingNative here or resume would be lost.
     auto *apiStructKw = static_cast<LangModuleApi *>(nativeFuncExt->api);
     apiStructKw->namespaceObj = obj;
+    GateNativeCall(nativeFuncExt, posArgs.data(), posArgs.size());
     Slot vmResult = CallNativeKw(nativeFuncExt, posArgs, kwPairs, posCount, &yielded);
     if (yielded) {
       // CallNative rewound PC; restore the original stack layout for

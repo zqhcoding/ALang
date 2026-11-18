@@ -41,6 +41,11 @@ Object *VM::EnsureNativeModuleLoaded(const std::string &moduleName) {
     return cachedIter->second.namespaceObj;
   }
 
+  // Capability gate: loading native code (dlopen or built-in module) is a
+  // gated capability -- the whitelist (--allow-native=<mod>) or
+  // --no-native decides. Audit mode records and continues.
+  EnforceCapability(CheckNativeModuleLoad(moduleName), CapabilityKind::NativeLoad, moduleName);
+
   // Built-in native module: bound by the VM itself, no shared library on
   // disk. Same namespace/caching/reference contract as the dlopen path
   // below - the cache holds ONE unit, the caller's creation ref transfers.

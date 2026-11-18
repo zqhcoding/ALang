@@ -141,6 +141,11 @@ struct NativeFuncExt {
   // Parameter names in declaration order, set via RegisterFunctionN. Empty when
   // the native was registered without names - keyword-arg calls then fail.
   std::vector<std::string> argNames;
+  // Capability-gate identity: the owning module namespace and the registered
+  // function name, stamped once at registration (module_api.cc). The gate
+  // layer maps (module, function) onto capability checks at call time.
+  std::string capModule;
+  std::string capFunc;
 
   void retain() { refcount.fetch_add(1, std::memory_order_relaxed); }
   void release() {

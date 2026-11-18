@@ -480,6 +480,10 @@ static void ApiRegisterFunction(LangModuleApi *api, const char *name, LangNative
   auto *vm = static_cast<VM *>(api->vm);
 
   Slot nativeSlot = Slot::NativeFunc(reinterpret_cast<void *>(func), api, argCount);
+  if (auto *ext = nativeSlot.GetNativeFunc()) {
+    ext->capModule = namespaceObj->className;
+    ext->capFunc = name != nullptr ? name : "";
+  }
   namespaceObj->attrs.Insert(vm->InternName(name), std::move(nativeSlot));
 }
 
@@ -496,6 +500,10 @@ static void ApiRegisterFunctionN(LangModuleApi *api, const char *name, LangNativ
     }
   }
   Slot nativeSlot = Slot::NativeFunc(reinterpret_cast<void *>(func), api, argCount, std::move(names));
+  if (auto *ext = nativeSlot.GetNativeFunc()) {
+    ext->capModule = namespaceObj->className;
+    ext->capFunc = name != nullptr ? name : "";
+  }
   namespaceObj->attrs.Insert(vm->InternName(name), std::move(nativeSlot));
 }
 
