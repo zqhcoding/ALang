@@ -14632,6 +14632,11 @@ al --version
 | — | `--timeout-ms <MS>` | 整数 | 0 | 墙钟总预算毫秒数（0 = 不限）；软语义默认，见 §20.7 |
 | — | `--timeout-hard` | — | — | 与 `--timeout-ms` 同用：超限走看门狗终态（dump + abort）而非可捕获异常 |
 | — | `--stdout-diagnostics` | — | — | 过渡期兼容阀：诊断（错误/警告/未捕获报告）改道 stdout；默认 stderr（见 §8.2.1） |
+| — | `--max-heap <BYTES>` | 字节 | 0 | GC 堆占用量上限（软预算错误，每次运行交付一次；见 §20.7.1） |
+| — | `--max-output-bytes <BYTES>` | 字节 | 0 | fd 1 输出量上限（stderr 不计入；见 §20.7.1） |
+| — | `--max-fs-bytes <BYTES>` | 字节 | 0 | 单次 fs 写大小上限（先于副作用拒绝；见 §20.7.1） |
+| — | `--max-coroutines <N>` | 整数 | 0 | 活协程数量上限（spawn 站点抛错；见 §20.7.1） |
+| — | `--capability-scan <script>` | 文件 | — | 静态能力预扫描：输出 JSON 能力清单，不执行脚本（见 §20.10） |
 | — | `run [--json] [管控旗标] <script> [args...]` | — | — | 子命令：恢复式前端诊断（带错误码）+ 子解释器执行；`--json` 输出结构化 envelope（ok/exitCode/diagnostics/stdout/stderr/durationMs/events，事件为子进程 stderr 的能力审计行解析，见 §20.8）；不带 `--json` 时原样转发执行 |
 | — | `--install` | — | — | 以应用标签将本可执行文件复制到用户本地可执行目录（见 §18.5） |
 | — | `--uninstall` | — | — | 按安装名移除已安装副本并清理本应用解压缓存（配置文件保留，见 §18.5） |
@@ -17070,7 +17075,7 @@ import config(environment="production")
 |---|---|
 | `als` | 启动语言服务器（stdin/stdout 上的 LSP JSON-RPC）；stdin 为 TTY 时打印提示并退出 |
 | `als --check <file>` | 单文件诊断：输出 JSON 诊断数组，退出码 0/1（有错误为 1）；`--semantic` 追加编译级诊断 |
-| `als --gen-stubs --out <dir>` | 生成桩/清单文件（modules.json / stdlib.json / intrinsics.json / builtins.json） |
+| `als --gen-stubs --out <dir> [--llm]` | 生成桩/清单文件（modules.json / stdlib.json / intrinsics.json / builtins.json）；`--llm` 追加产出 `llm_context.md`——单文件 LLM 快速参考（正典形式表、常见误写对照表、内建面、异常层次、原生模块清单），可整体注入模型 system prompt |
 | `als --version` | 版本号 |
 
 `--check` 的诊断对象字段：`file`、`line`（1-based）、`col`（1-based）、`len`（字节）、

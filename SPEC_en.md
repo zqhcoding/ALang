@@ -14565,6 +14565,11 @@ The `--` separator divides interpreter options from script options. Everything a
 | — | `--timeout-ms <MS>` | an int | 0 | process-wide wall-clock budget in ms (0 = none); soft semantics by default, see §20.7 |
 | — | `--timeout-hard` | — | — | with `--timeout-ms`: exceed via the watchdog terminal (dump + abort) instead of a catchable error |
 | — | `--stdout-diagnostics` | — | — | transition valve: diagnostics (errors/warnings/uncaught reports) go to stdout; stderr by default (see §8.2.1) |
+| — | `--max-heap <BYTES>` | bytes | 0 | GC heap footprint ceiling (soft budget error, delivered once per run; see §20.7.1) |
+| — | `--max-output-bytes <BYTES>` | bytes | 0 | fd 1 output-volume ceiling (stderr not counted; see §20.7.1) |
+| — | `--max-fs-bytes <BYTES>` | bytes | 0 | per-call fs write-size ceiling (refused before any side effect; see §20.7.1) |
+| — | `--max-coroutines <N>` | int | 0 | live-coroutine ceiling (spawn-site error; see §20.7.1) |
+| — | `--capability-scan <script>` | file | — | static capability pre-scan: prints a JSON capability manifest, no execution (see §20.10) |
 | — | `run [--json] [governance flags] <script> [args...]` | — | — | subcommand: recovery-mode frontend diagnostics (with error codes) + child-interpreter execution; `--json` prints a structured envelope (ok/exitCode/diagnostics/stdout/stderr/durationMs/events; events parse the child stderr capability-audit lines, see §20.8); without `--json` it relays the run verbatim |
 | — | `--install` | — | — | copies this executable into the user's local executable directory under its app tag (see §18.5) |
 | — | `--uninstall` | — | — | removes the installed copy by its installed name and cleans the app's extraction cache (config files survive, see §18.5) |
@@ -16967,7 +16972,7 @@ works with any LSP client.
 |---|---|
 | `als` | Run the language server (LSP JSON-RPC over stdin/stdout); prints a hint and exits when stdin is a TTY |
 | `als --check <file>` | One-shot diagnostics: prints a JSON array of diagnostics, exit code 0/1 (1 when errors); `--semantic` adds compiler-level diagnostics |
-| `als --gen-stubs --out <dir>` | Generate stub/manifest files (modules.json / stdlib.json / intrinsics.json / builtins.json) |
+| `als --gen-stubs --out <dir> [--llm]` | Generate stub/manifest files (modules.json / stdlib.json / intrinsics.json / builtins.json); `--llm` additionally writes `llm_context.md` -- a single-file LLM quick reference (canonical style table, common-mistake table, builtin surface, exception hierarchy, native module list) for injection as a system prompt |
 | `als --version` | Print the version |
 
 `--check` diagnostic object fields: `file`, `line` (1-based), `col`

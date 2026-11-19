@@ -54,17 +54,31 @@ spec restructure into the 5-part / 25-chapter layout).
 | 16 — 标准库模块 | 16_stdlib_modules/ | 44 | dirs numbered per 16.1-16.18 (1_conventions … 17_codec, 18_logging); signal (16.16) covered by tests/signal/ |
 | Part 4 — 工具与运行时 | | | |
 | 18 — CLI 与运行方式 | 18_cli/ | 2 | main options test covers 18.1-18.5 (old ch25); 6_shebang ↔ 18.6 (old 18.3) |
-| 25 — 语言服务（als） | 25_language_server/ | 1 | 1_check covers the §26.1 --check contract; formatter red lines are guarded in tests/lsp + tests/ut/lsp |
+| 20 — 执行管控 | 20_governance/ | 10 | subprocess tests (sys.executable form): 2_agent_bundle/3_capability_gates/4_no_eval_solo/5_signal_protection/6_native_gate/7_wall_clock_budget/7_1_resource_quotas/8_audit_mode/9_capability_api/10_capability_scan mirror SPEC 20.2-20.10; 20.1 is narrative (threat-model text, not directly testable) |
+| 26 — 语言服务（als） | 26_language_server/ | 3 | 1_check covers the §26.1 --check contract; 2_gen_stubs covers --gen-stubs manifests + the --llm bundle; 3_strict_lint covers §26.3.1; formatter red lines are guarded in tests/lsp + tests/ut/lsp |
 | 19 — 环境变量 | 19_env_vars/ | 1 | one test covers 19.1/19.2/19.5/19.6; AL_LOG_* (19.4) covered by C++ UT tests/ut/log/; AL_VM_WATCHDOG (19.3.1) not mirrored |
-| 20 — 实现架构 | 20_runtime/ | 1 | 7_bytecode_cache/ covers 20.7 (old ch20); rest is non-testable implementation detail, JIT (20.6) covered by tests/jit/ |
-| 21 — 原生模块开发（C API） | — | 0 | covered by tests/native_module/ + 16_stdlib_modules/ |
+| 21 — 实现架构 | 21_runtime/ | 1 | 7_bytecode_cache/ covers 21.7; rest is non-testable implementation detail, JIT (21.6) covered by tests/jit/ |
+| 22 — 原生模块开发（C API） | — | 0 | covered by tests/native_module/ + 16_stdlib_modules/ |
 | Part 5 — 参考与附录 | | | |
-| 22 — 语法速查 | 22_syntax_reference/ | 9 | 0_reserved_keywords ↔ 22.2 (static/inline silently ignored, const read-only binding); 1_paired/ mirrors 22.3.1-22.3.9 (7_block_comments covers 22.3.7-22.3.9 together); 2_source_encoding ↔ 22.7 (old 18.5); 22.1/22.4/22.5/22.6 are reference summaries covered by ch1-ch4 tests |
-| 23 — 命名约定 | 23_naming/ | 1 | one test covers 23.1-23.6 |
-| 24 — 附录：完整示例程序 | — | 0 | runnable samples live in lang/sample/ |
-| 25 — 版本信息 | 24_appendix/ | 0 (non-testable) | version/capability summary only; the former unimplemented-features section was removed — reserved-keyword behaviors documented in §23.2, tested under 22_syntax_reference/0_reserved_keywords |
+| 23 — 语法速查 | 23_syntax_reference/ | 9 | 0_reserved_keywords ↔ 23.2 (static/inline silently ignored, const read-only binding); 1_paired/ mirrors 23.3.1-23.3.9 (7_block_comments covers 23.3.7-23.3.9 together); 2_source_encoding ↔ 23.7; 23.1/23.4/23.5/23.6 are reference summaries covered by ch1-ch4 tests |
+| 24 — 命名约定 | 24_naming/ | 2 | one test covers 24.1-24.6; 7_canonical_aliases guards the §24.7 non-rejection promise (every non-canonical family member stays legal) |
+| 25 — 附录：完整示例程序 | — | 0 | runnable samples live in lang/sample/ |
+| 27 — 版本信息 | 25_appendix/ | 0 (non-testable) | version/capability summary only; reserved-keyword behaviors documented in §23.2, tested under 23_syntax_reference/0_reserved_keywords |
+| 18 — CLI 与运行方式 | 18_cli/ | 2 | main options test covers 18.1-18.5; run --json / governance / budget flags map to §20 and are guarded in tests/safety + tests/integration + 20_governance/ |
 
 ## Known partial coverage
+
+- 20_governance tests are subprocess-shaped (the gate/budget/quota flags are
+  host-injected CLI state): each runs a gated child via os.popen with `2>&1`
+  and asserts on the combined stream. Diagnostics render on stderr (§8.2.1),
+  so the combined capture is required by the assertions.
+- The guiding-error families (for-in separator, catch parens, void/co/output
+  aliases, set toList, string repeat) are guarded by pattern pins in
+  tests/error/ (the SPEC runner asserts exit codes, not message shapes).
+- Error-code prefixes ([AL1001]/[AL2001]/[AL3001]) are pinned in
+  tests/error/test_error_code_prefix*.al for the same reason.
+
+## Known partial coverage (legacy)
 
 Only items with a structural reason they cannot be ordinary SPEC .al tests are
 listed here.
