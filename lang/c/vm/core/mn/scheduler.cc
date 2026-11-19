@@ -826,6 +826,13 @@ void VM::StdoutTeardown(HeapFrame *hf) {
   // always-writable pty and the drain loop starves the whole scheduler.
   // Same cleanup contract as ChannelSelectTeardown/WgWaitTeardown.
   EraseStdoutBlockedCoro(hf);
+  // Same contract for the ownership lock queue: a coro that dies as a lock
+  // waiter (it called a write while another coroutine owned the stream, and
+  // was cancelled/faulted before its turn came) must not stay in
+  // stdoutLockWaiters_. WakeNextStdoutWaiter hands the release wake to the
+  // queue front; a dead front entry consumes the wake via a rejected
+  // CoroUnblock and every waiter behind it strands forever.
+  EraseStdoutLockWaiter(hf);
   if (stdoutWriteOwner_.load(std::memory_order_acquire) == hf) {
     // The owner keeps the stream across an EAGAIN park; a dying owner must
     // hand it back or every future writer parks on a dead owner forever.

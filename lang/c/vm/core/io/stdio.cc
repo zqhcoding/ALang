@@ -1429,22 +1429,29 @@ void VM::RestoreStdoutAtExit() {
 // check and writes uncontended.
 void VM::WakeNextStdoutWaiter() {
   std::lock_guard<std::mutex> lock(stdoutStateMutex_);
-  if (stdoutLockWaiters_.empty()) {
-    return;
+  // Hand the release wake to the first waiter whose wake is actually
+  // ACCEPTED. A cancelled/faulted waiter can still sit at the queue front
+  // (its death teardown races this release): CoroUnblock rejects such a
+  // target, and ignoring the rejection would consume the wake on a dead
+  // waiter and strand every waiter behind it in WAITING forever. Pop
+  // rejected entries and keep walking; a live waiter takes the stream.
+  while (!stdoutLockWaiters_.empty()) {
+    HeapFrame *waiter = stdoutLockWaiters_.front();
+    stdoutLockWaiters_.erase(stdoutLockWaiters_.begin());
+    // Wake with the waiter's OWN pending context: a waiter may still carry
+    // its (already fully drained) stdout write state in coroNativeContext -
+    // the drain completed its write and it re-parked as an ownership waiter
+    // before the re-executed instruction could consume the context. A
+    // nullptr wake would be rejected as a foreign wait (pending != nullptr)
+    // and strand the coroutine in WAITING forever.
+    void *pending = waiter->coroNativeContext.load(std::memory_order_relaxed);
+    if (pending != nullptr && waiter->coroNativeContextWrapped.load(std::memory_order_relaxed)) {
+      pending = static_cast<CoroNativeContextEntry *>(pending)->ctx;
+    }
+    if (CoroUnblock(waiter, pending) == 0) {
+      return;
+    }
   }
-  HeapFrame *waiter = stdoutLockWaiters_.front();
-  stdoutLockWaiters_.erase(stdoutLockWaiters_.begin());
-  // Wake with the waiter's OWN pending context: a waiter may still carry its
-  // (already fully drained) stdout write state in coroNativeContext - the
-  // drain completed its write and it re-parked as an ownership waiter before
-  // the re-executed instruction could consume the context. A nullptr wake
-  // would be rejected as a foreign wait (pending != nullptr) and strand the
-  // coroutine in WAITING forever.
-  void *pending = waiter->coroNativeContext.load(std::memory_order_relaxed);
-  if (pending != nullptr && waiter->coroNativeContextWrapped.load(std::memory_order_relaxed)) {
-    pending = static_cast<CoroNativeContextEntry *>(pending)->ctx;
-  }
-  CoroUnblock(waiter, pending);
 }
 
 // Release stdout write ownership iff hf currently owns it (compare-exchange).
