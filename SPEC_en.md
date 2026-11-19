@@ -568,7 +568,7 @@ for i : [1, 2, 3] { }
 
 ### 3.6 The void Type
 
-`void` is a special type meaning "no value" or "not found".
+`void` is a special type meaning "no value" or "not found" (common mistake: the Python/JS-style `None`/`null`/`undefined`; ALang answers with `ALang uses 'void' for the absence of a value`).
 
 ```al
 x = void           # void literal
@@ -1130,6 +1130,8 @@ x = 42
 <: "\n"
 ```
 
+> Common mistake: the shell/browser-style `echo`/`console.log`; ALang answers with `use 'print(x)' or '<: x' for output`. Statement-level output is `print(...)` (space-separated, no newline); `<:` targets streaming and exact concatenation.
+
 Printing lists:
 ```al
 arr = [1, 2, 3, 4, 5]
@@ -1639,6 +1641,8 @@ for x : arr {
 ```
 
 Iterating an inline list:
+> Common mistake: the Python/JS-style `for x in arr` -- the ALang separator is `:`, and an `in` produces `'in' is not the for-in separator; use ':'`.
+
 ```al
 for x : [1, 2, 3, 4, 5] {
   <: %"x = {x}"
@@ -2814,7 +2818,7 @@ How construction works: constructing an ALang object involves exactly two parts:
 1. Attribute initializers: initializers written for first-level attributes in the class body provide defaults (subclasses also inherit the parent's attribute initializers, see §7.9.1)
 2. The initializer call: `ClassName(args)` binds arguments by name (§7.2.2) or by declaration order (§7.2.3), overriding defaults
 
-No method is invoked automatically during construction — ALang has no constructor method. Defining a method with the same name as the class is a compile error; a `function Init(...)` is just an ordinary method and is never auto-called (see also §13.1.12).
+No method is invoked automatically during construction — ALang has no constructor method. Defining a method with the same name as the class is a compile error; `function __init__` / `function constructor` are compile errors too (a guiding error: this habit carried over from Python would compile into ordinary methods that never run); a `function Init(...)` is just an ordinary method and is never auto-called (see also §13.1.12).
 
 #### 7.2.1 Empty Initializer
 
@@ -3872,6 +3876,8 @@ Behavior notes:
 - exception values work as dict keys, compared by object pointer
 - Exception objects are managed automatically by the GC
 
+> Common mistake: the JS/Python-style `catch (e)` -- ALang catch variables carry no parentheses, and the parens produce `catch variables are written without parentheses: 'catch e {'`.
+
 #### 8.1.5 Type-Filtered catch Semantics
 
 The `catch e : Type` syntax supports type-filtered catching; multiple catch blocks match in declaration order and the first type match wins. `Type` may be:
@@ -4198,6 +4204,12 @@ try {
   throw  # rethrow to propagate the exit code
 }
 ```
+
+> Conditional behavior under execution governance (§20): in gated mode
+> (`--permission`/`--agent`) `exit()` is the host's termination handle and the
+> thrown `SystemExit` **bypasses all catch blocks** (finally pads still run);
+> the uncaught path is unchanged and the exit-code `code` contract is
+> preserved. Ungated runs catch as above.
 
 #### 8.3.5.3 StopIteration
 
@@ -5264,6 +5276,9 @@ chars = "你好".split("")
 ```al
 <: "ab".repeat(3)  # "ababab"
 ```
+
+> Common mistake: Python-style string repetition `"ab" * 3`; ALang answers with a message pointing at `strings repeat via s.repeat(n)`.
+
 
 `n <= 0` returns the empty string.
 
@@ -6372,7 +6387,7 @@ Lightweight coroutines support concurrent execution and asynchronous I/O. Corout
 
 ### 14.1 Coroutine Creation
 
-The `co Func(args)` syntax creates and starts a coroutine:
+The `co Func(args)` syntax creates and starts a coroutine (common mistake: Go-style `go f()` and JS-style `async`/`await`; ALang answers with `use 'co f()' to spawn a coroutine`):
 
 ```al
 function Add(a, b) {
@@ -7259,7 +7274,7 @@ age = input("Enter age: ")    # numeric input auto-infers to int
 | Function | Signature | Description |
 | --- | --- | --- |
 | `exit(code)` | `(int=0) -> void` | **throws `SystemExit`** (rather than `std::exit`); uncaught, it terminates the process |
-| `registerExitHandler(fn)` | `(function) -> void` | registers a process-exit hook: all three exit paths (normal main-module return, `exit()`/`sys.exit()`, uncaught exceptions) run registered hooks first |
+| `registerExitHandler(fn)` | `(function) -> void` | registers a process-exit hook: all three exit paths (normal main-module return, `exit()`/`sys.exit()`, uncaught exceptions) run registered hooks first; each hook is capped at 2s wall-clock in gated mode (cut off and reported on stderr, see §20); registration itself is denied under `--agent` |
 | `assert(cond, msg)` | `(any[, str]) -> void` | truthy check: accepts any value (a real bool not required); falsy values fail; failure throws `AssertionError` (default message `assertion failed, got <value>`, with the source `^~~~` span, catchable via `try/catch`) |
 | `eval(code, globals, locals)` | `(str[, dict[, dict]]) -> any` | dynamic evaluation; `globals`/`locals` are isolated sandboxes and never touch the calling scope; **a compile failure throws a catchable `RuntimeError`** (message prefix `eval: syntax error:`, positioned at the call site; the compiler also prints a caret diagnostic), runtime errors throw as normal exceptions |
 | `exec(code, globals, locals)` | `(str[, dict[, dict]]) -> void` | dynamic execution; same sandbox semantics and compile-failure behavior as `eval` |

@@ -569,7 +569,7 @@ for i : [1, 2, 3] { }
 
 ### 3.6 void 类型
 
-void 是特殊类型，表示"无值"或"未找到"。
+void 是特殊类型，表示"无值"或"未找到"（常见误写：Python/JS 风格的 `None`/`null`/`undefined`——得到引导性错误 `ALang uses 'void' for the absence of a value`）。
 
 ```al
 x = void           # void 字面值
@@ -1133,6 +1133,8 @@ x = 42
 <: "\n"
 ```
 
+> 常见误写：shell/浏览器风格的 `echo`/`console.log`——得到引导性错误 `use 'print(x)' or '<: x' for output`；语句级输出用 `print(...)`（空格分隔、无换行），`<:` 面向流式与精确拼接。
+
 输出列表：
 ```al
 arr = [1, 2, 3, 4, 5]
@@ -1640,6 +1642,8 @@ for x : arr {
   <: %"x = {x}"
 }
 ```
+
+> 常见误写：Python/JS 风格的 `for x in arr`——ALang 的分隔符是 `:`，写出 `in` 得到引导性错误 `'in' is not the for-in separator; use ':'`。
 
 内联列表迭代：
 ```al
@@ -2818,7 +2822,7 @@ b2.width = 20
 1. 属性初始化器：类体第一层级为属性书写的初始化器提供默认值（子类同时继承父类的属性初始化器，见 §7.9.1）
 2. 初始化器调用：`ClassName(args)` 按名称（§7.2.2）或按声明顺序（§7.2.3）绑定参数，覆盖默认值
 
-构造过程中不会自动调用任何方法，ALang 没有构造方法。定义与类同名的方法是编译错误；`function Init(...)` 等也只是普通方法，不会被自动调用（另见 §13.1.12）。
+构造过程中不会自动调用任何方法，ALang 没有构造方法。定义与类同名的方法是编译错误；`function __init__` / `function constructor` 同样是编译错误（它们只会编译成永不自动运行的普通方法，编译器直接拒绝并给出引导信息）；`function Init(...)` 等也只是普通方法，不会被自动调用（另见 §13.1.12）。
 
 #### 7.2.1 空初始化器
 
@@ -3875,6 +3879,8 @@ e0 = ValueError()          # e0.message == "ValueError"
 - exception 类型可作为 dict key 使用，按对象指针比较
 - 异常对象使用 GC 自动管理生命周期
 
+> 常见误写：JS/Python 风格的 `catch (e)`——ALang 的 catch 变量不带括号，写出括号得到引导性错误 `catch variables are written without parentheses: 'catch e {'`。
+
 #### 8.1.5 类型过滤 catch 语义
 
 `catch e : Type` 语法支持类型过滤捕获，可声明多个 catch 块按顺序匹配，第一个类型匹配者胜出。`Type` 可为：
@@ -4207,6 +4213,8 @@ try {
   throw  # 重抛以传播退出码
 }
 ```
+
+> 执行管控（§20）下的条件行为：门控模式（`--permission`/`--agent`）中 `exit()` 是宿主的终止手段，抛出的 `SystemExit` **绕过全部 catch**（仅 `finally` 垫照常运行），未捕获路径不变——退出码 `code` 契约保留。非门控运行可捕获如上。
 
 #### 8.3.5.3 StopIteration
 
@@ -5277,6 +5285,9 @@ chars = "你好".split("")
 <: "ab".repeat(3)  # "ababab"
 ```
 
+> 常见误写：Python 风格的 `"ab" * 3`（字符串乘法）——得到引导性错误，消息指明 `strings repeat via s.repeat(n)`。
+
+
 `n <= 0` 返回空字符串。
 
 #### 10.6.9 反转
@@ -5835,7 +5846,7 @@ s5 = {1, "1"}  # s5 has 2 members (int 1 != string "1")
 
 注意：`{}` 表示空字典，不是空集合；空集合用 `set()` 创建。
 
-集合不可 for-in 迭代：`for x : s` 抛 `TypeError`（for-in 仅支持 list/str/bytes/dict/iterator）。需要遍历时先 `s.toList()`。
+集合不可 for-in 迭代：`for x : s` 抛 `TypeError`（for-in 仅支持 list/str/bytes/dict/iterator），错误消息指明补救：`sets are not for-in iterable; call s.toList() first`。
 
 字典与集合的区分：`{expr : expr}` 为字典，`{expr, expr}` 为集合。解析器通过第一个元素后是否出现 `:` 来区分。
 
@@ -6383,7 +6394,16 @@ function Multiply(a, b) {
 
 ### 14.1 协程创建
 
-使用 `co Func(args)` 语法创建并启动协程：
+使用 `co Func(args)` 语法创建并启动协程（常见误写：Go 风格的 `go f()`、JS 风格的 `async`/`await`——得到引导性错误 `use 'co f()' to spawn a coroutine`）：
+
+```al
+function Add(a, b) {
+  return a + b
+}
+
+c = co Add(3, 4)   # 创建协程，异步执行 Add(3, 4)
+```
+
 
 ```al
 function Add(a, b) {
@@ -7303,7 +7323,7 @@ age = input("Enter age: ")    # 数字输入自动推断为 int
 | 函数 | 签名 | 说明 |
 | --- | --- | --- |
 | `exit(code)` | `(int=0) -> void` | 抛 `SystemExit`（而非 `std::exit`）；未捕获则终止进程 |
-| `registerExitHandler(fn)` | `(function) -> void` | 注册进程退出钩子：主模块正常返回、`exit()`/`sys.exit()`、未捕获异常三类退出路径都会先运行已注册钩子 |
+| `registerExitHandler(fn)` | `(function) -> void` | 注册进程退出钩子：主模块正常返回、`exit()`/`sys.exit()`、未捕获异常三类退出路径都会先运行已注册钩子；每个钩子限 2 秒墙钟（门控模式，超时截断并报 stderr，见 §20）；`--agent` 下注册本身被拒绝 |
 | `assert(cond, msg)` | `(any[, str]) -> void` | truthy 检查：接受任意值（不要求真布尔值），falsy 值失败；失败抛 `AssertionError`（默认消息 `assertion failed, got <value>`，含源位置 `^~~~` 跨度，可被 `try/catch` 捕获） |
 | `eval(code, globals, locals)` | `(str[, dict[, dict]]) -> any` | 动态求值；`globals`/`locals` 是独立沙箱，修改不影响调用作用域；代码编译失败抛可捕获的 `RuntimeError`（消息前缀 `eval: syntax error:`，位置指向调用点；编译器同时输出带 caret 的定位诊断），运行期错误按正常异常抛出 |
 | `exec(code, globals, locals)` | `(str[, dict[, dict]]) -> void` | 动态执行；同 `eval` 沙箱语义与编译失败行为 |

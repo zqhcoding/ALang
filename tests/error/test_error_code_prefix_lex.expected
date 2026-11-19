@@ -1,0 +1,3 @@
+// EXIT_CODE=1
+[AL1001] 
+'and' is not an operator; use '&&'
