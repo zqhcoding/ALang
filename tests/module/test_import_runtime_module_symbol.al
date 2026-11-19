@@ -30,18 +30,22 @@ Check("time.monotonicMs alias is callable", M() > 0)
 import time.monotonicMs
 Check("time.monotonicMs bare symbol import binds a function", type(monotonicMs).name == "function")
 
-import capability.query as Q
-Check("capability.query alias binds a function", type(Q).name == "function")
-Check("capability.query alias dispatches the policy verdict", Q("fs.read") == true)
+# The gc facade exercises the VM-registered member path (InitBuiltinNativeModule),
+# the same registration mechanism the capability governance facade uses. This
+# entry must not import capability symbols directly: the sibling capability.al
+# fixture in this directory correctly shadows the facade for every file here,
+# and that precedence is pinned by test_import_sibling_shadows_runtime_module.al.
+import gc.stats as S
+Check("gc.stats alias binds a function", type(S).name == "function")
 
-function ImportUnknownTimeSymbol() {
-  import time.NoSuchMemberHere as T
+function ImportUnknownGcSymbol() {
+  import gc.NoSuchMemberHere as T
   return T
 }
 
 caught = false
 try {
-  ImportUnknownTimeSymbol()
+  ImportUnknownGcSymbol()
 } catch e {
   caught = true
 }

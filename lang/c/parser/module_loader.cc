@@ -227,10 +227,19 @@ const std::map<std::string, std::unique_ptr<ModuleInfo>> &ModuleLoader::GetLoade
 }
 
 std::string ModuleLoader::FindModuleFile(const std::string &moduleName, const std::string &currentFile) {
-  // VM built-in native modules resolve to a sentinel path before any
-  // filesystem search - there is no gc.al / gc.so to find (the VM loader
-  // binds the module itself; see EnsureNativeModuleLoaded).
+  // VM built-in native modules have no gc.al / gc.so of their own to find
+  // (the VM loader binds the module itself; see EnsureNativeModuleLoaded),
+  // but a user source file of the same name still wins the bare-name
+  // resolution: the import order puts "the current file's directory" first
+  // for .al sources (module_loader.cc search chain, SPEC 13.1.2/20.7.6).
+  // Only when no .al source exists anywhere in the search chain does the
+  // sentinel short-circuit the remaining .alc/.so probes, which would be
+  // futile for a VM-bound facade.
   if (IsBuiltinNativeModuleName(moduleName)) {
+    std::string alPath = FindAlModuleFile(moduleName, currentFile);
+    if (!alPath.empty()) {
+      return alPath;
+    }
     return std::string(kBuiltinModuleSentinelPrefix) + moduleName + ".so";
   }
 

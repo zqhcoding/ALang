@@ -336,6 +336,19 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
                         .colStart = stmt->columnStart,
                         .colLen = importColLen});
 
+        // Symbol imports read the member off the pushed namespace object,
+        // exactly like the source-module path: the alias binds the symbol
+        // value itself (SPEC 13.1.3), and an unknown member raises at the
+        // import with the same AttributeError a source module produces.
+        if (isSingleSymbolImport) {
+          ssize_t attrIndex = AddSymbol(*symbolName);
+          AddInstruction({.inst = Inst_LoadAttr,
+                          .offset = attrIndex,
+                          .lineno = lineno,
+                          .colStart = stmt->columnStart,
+                          .colLen = importColLen});
+        }
+
         ssize_t bindIndex = FindSymbolIndex(bindName);
         if (bindIndex == -1) {
           bindIndex = AddSymbol(bindName);
@@ -487,6 +500,19 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
                       .lineno = lineno,
                       .colStart = stmt->columnStart,
                       .colLen = importColLen});
+
+      // Symbol imports read the member off the pushed namespace object,
+      // exactly like the source-module path: the alias binds the symbol
+      // value itself (SPEC 13.1.3), and an unknown member raises at the
+      // import with the same AttributeError a source module produces.
+      if (isSingleSymbolImport) {
+        ssize_t attrIndex = AddSymbol(*symbolName);
+        AddInstruction({.inst = Inst_LoadAttr,
+                        .offset = attrIndex,
+                        .lineno = lineno,
+                        .colStart = stmt->columnStart,
+                        .colLen = importColLen});
+      }
 
       // Store result with bindName
       ssize_t bindIndex = FindSymbolIndex(bindName);
