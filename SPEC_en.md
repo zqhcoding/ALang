@@ -3980,7 +3980,7 @@ test.al:3:5: AssertionError: assertion failed, got false
 
 - Typed rendering of runtime exceptions: an uncaught runtime exception is reported by the VM top level as `<TypeName>: <message>` (`TypeName` is the exception class name, see §8.3.5; the root `Exception` class and user-thrown plain values omit the type prefix). The exception object itself (`.message`/`str(e)`) carries no prefix
 - Compile-time diagnostics (lex/parse/compile errors) are printed by `ReportError` as plain text (no type prefix)
-- Output stream: error messages go to stdout (not stderr), sharing the stream with normal program output
+- Output stream: error messages go to **stderr** by default, keeping program data (stdout) separate; this matches the mainstream runtimes (Python/Node.js/Go/Deno/javac print diagnostics to stderr). `--stdout-diagnostics` is a transition switch that retargets diagnostics to stdout for existing pipelines; stderr is unbuffered and VM program output is a raw write, so with `2>&1` the merged-stream order equals the real emission order
 - Source position: the `filename:line:col` triple, col starting at 1 (internally 0-based + 1 for display)
 - Span marker: `^` points at the start column; `~~~` covers `colLen - 1` characters (single-character errors have only `^`)
 - Error-code prefix: diagnostic headlines start with a stage code -- `[AL1001]` (lex/parse), `[AL2001]` (compile semantics), `[AL3001]` (runtime). The prefix sits before `filename`, so the `filename:line:col: <class>: <message>` shape is unchanged; the `als --check` JSON carries the same code (without brackets) in its `code` field
@@ -14549,6 +14549,7 @@ The `--` separator divides interpreter options from script options. Everything a
 | — | `--allow-signal` | — | — | allow re-arming/waiting on non-protected signals in gated mode (the protected table still refuses; see §20.5) |
 | — | `--timeout-ms <MS>` | an int | 0 | process-wide wall-clock budget in ms (0 = none); soft semantics by default, see §20.7 |
 | — | `--timeout-hard` | — | — | with `--timeout-ms`: exceed via the watchdog terminal (dump + abort) instead of a catchable error |
+| — | `--stdout-diagnostics` | — | — | transition valve: diagnostics (errors/warnings/uncaught reports) go to stdout; stderr by default (see §8.2.1) |
 | — | `run [--json] [governance flags] <script> [args...]` | — | — | subcommand: recovery-mode frontend diagnostics (with error codes) + child-interpreter execution; `--json` prints a structured envelope (ok/exitCode/diagnostics/stdout/stderr/durationMs/events; events parse the child stderr capability-audit lines, see §20.8); without `--json` it relays the run verbatim |
 | — | `--install` | — | — | copies this executable into the user's local executable directory under its app tag (see §18.5) |
 | — | `--uninstall` | — | — | removes the installed copy by its installed name and cleans the app's extraction cache (config files survive, see §18.5) |

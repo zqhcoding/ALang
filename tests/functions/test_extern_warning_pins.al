@@ -47,7 +47,7 @@ fs.writeFile(CASE_WARN, caseWarn)
 # os.popen returns the child's stdout text; a non-zero child exit raises
 # ProcessError, so a plain call returning output already proves exit code 0.
 try {
-    textWarn = os.popen(ALBIN + " " + CASE_WARN, "r")
+    textWarn = os.popen(ALBIN + " " + CASE_WARN + " 2>&1", "r")
 } catch e {
     assert(false, "case1: child must exit 0, got: " + str(e))
 }
@@ -59,7 +59,7 @@ assert(textWarn.find(WARN_MSG) != -1, "case1: warning missing, got: " + textWarn
 # one (spec 6.7). Without replay this case fails exactly like the suite's
 # single-worker round did (cache left by the main round).
 try {
-    textWarnCached = os.popen(ALBIN + " " + CASE_WARN, "r")
+    textWarnCached = os.popen(ALBIN + " " + CASE_WARN + " 2>&1", "r")
 } catch e {
     assert(false, "case1b: child must exit 0, got: " + str(e))
 }
@@ -71,7 +71,7 @@ fs.writeFile(CASE_SILENT, caseWarn)
 
 os.setEnv("AL_WARN_SUPPRESS", "1")
 try {
-    textSilent = os.popen(ALBIN + " " + CASE_SILENT, "r")
+    textSilent = os.popen(ALBIN + " " + CASE_SILENT + " 2>&1", "r")
 } catch e {
     os.unsetEnv("AL_WARN_SUPPRESS")
     assert(false, "case2: child must exit 0, got: " + str(e))
@@ -92,7 +92,7 @@ caseLater = caseLater + "assert(gLater == 5, \"later-declared global write works
 fs.writeFile(CASE_LATER, caseLater)
 
 try {
-    textLater = os.popen(ALBIN + " " + CASE_LATER, "r")
+    textLater = os.popen(ALBIN + " " + CASE_LATER + " 2>&1", "r")
 } catch e {
     assert(false, "case3: child must exit 0, got: " + str(e))
 }
@@ -116,7 +116,7 @@ fs.writeFile(CASE_LATE_DECL, caseLateDecl)
 LATE_DECL_MSG = "warning: extern 'x' declared after a local assignment"
 
 try {
-    textLateDecl = os.popen(ALBIN + " " + CASE_LATE_DECL, "r")
+    textLateDecl = os.popen(ALBIN + " " + CASE_LATE_DECL + " 2>&1", "r")
 } catch e {
     assert(false, "case4: child must exit 0, got: " + str(e))
 }
@@ -137,7 +137,7 @@ caseReadFirst = caseReadFirst + "assert(g == 1, \"outer updated through extern\"
 fs.writeFile(CASE_READ_FIRST, caseReadFirst)
 
 try {
-    textReadFirst = os.popen(ALBIN + " " + CASE_READ_FIRST, "r")
+    textReadFirst = os.popen(ALBIN + " " + CASE_READ_FIRST + " 2>&1", "r")
 } catch e {
     assert(false, "case5: child must exit 0, got: " + str(e))
 }

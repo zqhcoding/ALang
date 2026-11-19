@@ -196,10 +196,10 @@ int CaptureChild(const std::string &exePath, const std::vector<std::string> &arg
 // `al run --json --agent script.al` carries the child's audit events in the
 // envelope. Matches the CLI option names (options.cc).
 bool IsForwardedFlag(const std::string &arg) {
-  static const char *const kPrefixes[] = {"--permission",   "--permission-audit", "--agent",       "--allow-fs",
-                                          "--deny-fs",      "--allow-net",        "--allow-env",   "--allow-run",
-                                          "--allow-native", "--no-native",        "--allow-eval",  "--no-eval",
-                                          "--allow-signal", "--timeout-ms",       "--timeout-hard"};
+  static const char *const kPrefixes[] = {
+    "--permission",   "--permission-audit", "--agent",        "--allow-fs",          "--deny-fs",    "--allow-net",
+    "--allow-env",    "--allow-run",        "--allow-native", "--no-native",         "--allow-eval", "--no-eval",
+    "--allow-signal", "--timeout-ms",       "--timeout-hard", "--stdout-diagnostics"};
   for (const char *p : kPrefixes) {
     const size_t n = std::strlen(p);
     if (arg.compare(0, n, p) == 0 && (arg.size() == n || arg[n] == '=')) {

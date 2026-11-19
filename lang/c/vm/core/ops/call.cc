@@ -4378,7 +4378,7 @@ Result VM::Run(const std::vector<Argument> &args) {
     // where the executor frames were still live.
     const std::string stackTrace = E().coroExceptionStackTrace_;
     if (!stackTrace.empty()) {
-      std::cout << stackTrace;
+      *lang::frontend::DiagOutputStream() << stackTrace;
       std::cout.flush();
     }
     // Release GC heap before exit - exit() skips ~VM(), so without this all

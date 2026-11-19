@@ -3983,7 +3983,7 @@ test.al:3:5: AssertionError: assertion failed, got false
 
 - 运行时异常的类型化渲染：未被捕获的运行时异常由 VM 顶层以 `<TypeName>: <message>` 形式报告（`TypeName` 为异常类名，见 §8.3.5；根 `Exception` 类与用户 `throw` 的普通值省略类型前缀）。异常对象内部（`.message`/`str(e)`）不含任何前缀标记
 - 编译时诊断（词法/语法/编译错误）由 `ReportError` 直接输出，message 为纯文本（无类型前缀）
-- 输出流：错误消息输出到 stdout（非 stderr），与程序正常输出共用同一流
+- 输出流：错误消息默认输出到 **stderr**，与程序数据（stdout）自然分离；这与主流运行时一致（Python/Node.js/Go/Deno/javac 的诊断均输出 stderr）。`--stdout-diagnostics` 为过渡期兼容开关，可把诊断改道 stdout（供既有管道迁移使用）；stderr 无缓冲、VM 程序输出为 raw write，`2>&1` 合并流中的顺序即真实发射顺序
 - 源位置：`filename:line:col` 三元组，col 从 1 开始（内部 0-based + 1 显示）
 - 跨度标记：`^` 指向起始列，`~~~` 覆盖 `colLen - 1` 个字符（单字符错误时只有 `^`）
 - 错误码前缀：诊断 headline 行首带阶段码前缀——`[AL1001]`（词法/语法）、`[AL2001]`（编译语义）、`[AL3001]`（运行时）。前缀位于 `filename` 之前，`filename:line:col: 类名: 消息` 形态保持不变；`als --check` 的 JSON 诊断在 `code` 字段携带同一编码（不带方括号）
@@ -14611,6 +14611,7 @@ al --version
 | — | `--allow-signal` | — | — | 门控模式下允许非保护信号的 re-arm/wait（保护信号表仍拒绝，见 §20.5） |
 | — | `--timeout-ms <MS>` | 整数 | 0 | 墙钟总预算毫秒数（0 = 不限）；软语义默认，见 §20.7 |
 | — | `--timeout-hard` | — | — | 与 `--timeout-ms` 同用：超限走看门狗终态（dump + abort）而非可捕获异常 |
+| — | `--stdout-diagnostics` | — | — | 过渡期兼容阀：诊断（错误/警告/未捕获报告）改道 stdout；默认 stderr（见 §8.2.1） |
 | — | `run [--json] [管控旗标] <script> [args...]` | — | — | 子命令：恢复式前端诊断（带错误码）+ 子解释器执行；`--json` 输出结构化 envelope（ok/exitCode/diagnostics/stdout/stderr/durationMs/events，事件为子进程 stderr 的能力审计行解析，见 §20.8）；不带 `--json` 时原样转发执行 |
 | — | `--install` | — | — | 以应用标签将本可执行文件复制到用户本地可执行目录（见 §18.5） |
 | — | `--uninstall` | — | — | 按安装名移除已安装副本并清理本应用解压缓存（配置文件保留，见 §18.5） |

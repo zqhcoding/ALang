@@ -12,7 +12,7 @@ if sys.platform == "windows" {
     ALBIN = os.getEnv("AL_BIN", "output/bin/al")
 }
 
-out = os.popen("\"" + ALBIN + "\" --code \"Foo = function(a) { return a } t = Foo(a=1, a=2)\"", "r")
+out = os.popen("\"" + ALBIN + "\" --code \"Foo = function(a) { return a } t = Foo(a=1, a=2)\"" + " 2>&1", "r")
 assert(out.contains("error: duplicate keyword argument"), "dup kwarg must carry the error prefix, got:\n" + out)
 assert(!out.contains("warning: duplicate"), "the stale warning prefix must be gone")
 

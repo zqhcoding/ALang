@@ -124,6 +124,7 @@ static void PrintUsage() {
   std::cerr << "  --max-output-bytes BYTES  stdout byte ceiling (stderr not counted)" << std::endl;
   std::cerr << "  --max-fs-bytes BYTES  per-call fs write-size ceiling" << std::endl;
   std::cerr << "  --max-coroutines N  live-coroutine ceiling" << std::endl;
+  std::cerr << "  --stdout-diagnostics  Print diagnostics to stdout instead of stderr (transition valve)" << std::endl;
   std::cerr << "  --install         Copy this executable into the user-local bin dir" << std::endl;
   std::cerr << "  --uninstall       Remove the installed copy and this app's extraction cache (config kept)"
             << std::endl;
@@ -241,6 +242,8 @@ static bool ParseOptionWin(struct arguments *arguments, const char *key, const c
     arguments->maxFsBytes = arg != nullptr ? atol(arg) : 0;
   } else if (strcmp(key, "max-coroutines") == 0) {
     arguments->maxCoroutines = arg != nullptr ? atol(arg) : 0;
+  } else if (strcmp(key, "stdout-diagnostics") == 0) {
+    arguments->stdoutDiagnostics = true;
   } else if (strcmp(key, "install") == 0) {
     arguments->installApp = true;
   } else if (strcmp(key, "uninstall") == 0) {
@@ -394,6 +397,7 @@ static struct argp_option options[] = {
   {"max-output-bytes", 27, "<BYTES>", 0, "stdout byte ceiling (catchable budget error; stderr not counted)"},
   {"max-fs-bytes", 28, "<BYTES>", 0, "per-call fs write-size ceiling (writeFile/writeBytes/appendFile)"},
   {"max-coroutines", 29, "<N>", 0, "live-coroutine ceiling (spawn throws a catchable error)"},
+  {"stdout-diagnostics", 30, 0, 0, "Transition valve: print diagnostics to stdout instead of stderr"},
   {"install", 7, 0, 0, "Copy this executable into the user-local bin dir (~/.local/bin)"},
   {"uninstall", 8, 0, 0, "Remove the installed copy and this app's extraction cache (config kept)"},
   {"version", 'V', 0, 0, "Show program version"},
@@ -589,6 +593,10 @@ static error_t ParseOption(int key, char *arg, struct argp_state *state) {
 
     case 29:
       arguments->maxCoroutines = arg != nullptr ? atol(arg) : 0;
+      break;
+
+    case 30:
+      arguments->stdoutDiagnostics = true;
       break;
 
     case 'V':

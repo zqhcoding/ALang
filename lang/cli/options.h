@@ -84,6 +84,7 @@ struct arguments {
   long maxOutputBytes;
   long maxFsBytes;
   long maxCoroutines;
+  bool stdoutDiagnostics;
   // --timeout-ms: wall-clock budget (0 = none); --timeout-hard aborts via
   // the watchdog instead of throwing the catchable budget error.
   long timeoutMs;

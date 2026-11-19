@@ -824,6 +824,11 @@ int main(int argc, char **argv) {
     std::string sfxSelfExe = sfx::SelfExePath();
     bool isSfxBinary = sfx::DetectSfxTrailer(sfxSelfExe);
     struct arguments args = GetOptions(argc, argv, isSfxBinary);
+    // Diagnostic stream valve (--stdout-diagnostics): must land before any
+    // compile/cache/VM path that can render a diagnostic.
+    if (args.stdoutDiagnostics) {
+      lang::frontend::SetDiagOutputStream(&std::cout);
+    }
 
     LOG_D << "scriptFile: " << args.scriptFile << ", " << args.lex << ", " << args.parse << ", " << args.compile << ", "
           << args.silent << ", " << args.interpret << ", " << args.output;
@@ -969,7 +974,8 @@ int main(int argc, char **argv) {
       try {
         filename = fs::canonical(path).string();
       } catch (fs::filesystem_error &ex) {
-        std::cout << "wrong path: " << path << std::endl;
+        // Diagnostic render: the diagnostic stream (stderr by default).
+        *lang::frontend::DiagOutputStream() << "wrong path: " << path << std::endl;
         exit(EXIT_FAILURE);
       }
     }

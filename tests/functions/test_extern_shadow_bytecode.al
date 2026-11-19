@@ -141,7 +141,7 @@ badCode1 = badCode1 + "    function Inc() {\n        c = c + 1\n        return c
 badCode1 = badCode1 + "    return Inc\n}\n"
 badCode1 = badCode1 + "Make()\n"
 fs.writeFile(SELFTEST, badCode1)
-dumpRejected = os.popen(ALBIN + " --run=disable --bytecode-cache=disable -c " + SELFTEST, "r")
+dumpRejected = os.popen(ALBIN + " --run=disable --bytecode-cache=disable -c " + SELFTEST + " 2>&1", "r")
 assert(dumpRejected.find("was read earlier in this scope") != -1,
        "self-test: read-then-shadow of an outer name must be a compile error, got: " + dumpRejected)
 
@@ -150,7 +150,7 @@ assert(dumpRejected.find("was read earlier in this scope") != -1,
 badCode2 = "g = 0\n"
 badCode2 = badCode2 + "function SetG() {\n    g = 5\n}\n"
 fs.writeFile(SELFTEST, badCode2)
-dumpBad = os.popen(ALBIN + " --run=disable --bytecode-cache=disable -c " + SELFTEST, "r")
+dumpBad = os.popen(ALBIN + " --run=disable --bytecode-cache=disable -c " + SELFTEST + " 2>&1", "r")
 resBad = ScanDump(dumpBad)
 c2 = 0
 for h : resBad["hits"] {
@@ -166,7 +166,7 @@ goodCode = goodCode + "    function Inc() {\n        extern c\n        c = c + 1
 goodCode = goodCode + "    return Inc\n}\n"
 goodCode = goodCode + "function SetG() {\n    extern g\n    g = 5\n}\n"
 fs.writeFile(SELFTEST, goodCode)
-dumpGood = os.popen(ALBIN + " --run=disable --bytecode-cache=disable -c " + SELFTEST, "r")
+dumpGood = os.popen(ALBIN + " --run=disable --bytecode-cache=disable -c " + SELFTEST + " 2>&1", "r")
 resGood = ScanDump(dumpGood)
 assert(resGood["hits"].len == 0, "self-test: extern declarations are clean")
 
@@ -175,7 +175,7 @@ assert(resGood["hits"].len == 0, "self-test: extern declarations are clean")
 # graph, so those files are scanned without separate compiler invocations.
 # Double quotes: cmd.exe does not treat single quotes as quoting, so the
 # glob would reach git as "'*.al'" and match nothing.
-listOut = os.popen("git ls-files \"*.al\"", "r")
+listOut = os.popen("git ls-files \"*.al\"" + " 2>&1", "r")
 files = re.split("\n", listOut.trim())
 filesDict = {}
 for f2 : files {
@@ -203,7 +203,7 @@ for f : ordered {
     if covered.get(f, false) {
         continue
     }
-    dump = os.popen(ALBIN + " --run=disable --bytecode-cache=disable -c " + f, "r")
+    dump = os.popen(ALBIN + " --run=disable --bytecode-cache=disable -c " + f + " 2>&1", "r")
     res = ScanDump(dump)
     assert(res["srcs"].len > 0, "compiles with bytecode dump: " + f)
     filesScanned = filesScanned + 1

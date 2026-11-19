@@ -12,12 +12,12 @@ bin = safety_test_util.SysExec()
 dir = safety_test_util.EntryDir()
 
 # 1. Soft budget: the hot loop raises BudgetExceededError, the catch wraps up.
-r = os.popen(%"{bin} --permission --timeout-ms=1500 {dir}/safety_child_hot_loop_catch.al")
+r = os.popen(%"{bin} --permission --timeout-ms=1500 {dir}/safety_child_hot_loop_catch.al 2>&1")
 assert(r.find("caught kind=time") >= 0, %"soft budget must be catchable, got: {r}")
 assert(r.find("WRAPPED-UP") >= 0, %"caught budget must allow wrap-up, got: {r}")
 
 # 2. Uncaught soft budget: non-zero exit with the typed error header.
-r = os.popen(%"{bin} --permission --timeout-ms=1500 {dir}/safety_child_hot_loop.al")
+r = os.popen(%"{bin} --permission --timeout-ms=1500 {dir}/safety_child_hot_loop.al 2>&1")
 assert(r.find("BudgetExceededError") >= 0, %"uncaught budget must render, got: {r}")
 
 # 3. Hard budget: the watchdog terminal kills the process (non-zero exit).

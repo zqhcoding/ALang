@@ -31,11 +31,21 @@ thread_local DiagnosticSink *gActiveDiagSink = nullptr;
 // Runtime: any thread doing VM work without passing a component entry
 // wrapper classifies as a runtime diagnostic.
 thread_local DiagStage gDiagStage = DiagStage::Runtime;
+// Diagnostic output stream (process-global). stderr is the contract for a
+// script interpreter: the script's stdout is program data (the same
+// contract as the Python/Node.js/Go/Deno/javac runtimes, none of which
+// offers an stdout redirect). --stdout-diagnostics retargets the stream
+// for legacy pipelines during the migration window.
+std::ostream *gDiagStream = &std::cerr;
 }  // namespace
 
 DiagnosticSink *ActiveDiagSink() { return gActiveDiagSink; }
 
 void SetActiveDiagSink(DiagnosticSink *sink) { gActiveDiagSink = sink; }
+
+std::ostream *&DiagOutputStream() { return gDiagStream; }
+
+void SetDiagOutputStream(std::ostream *stream) { gDiagStream = stream; }
 
 void SetDiagStage(DiagStage stage) { gDiagStage = stage; }
 
