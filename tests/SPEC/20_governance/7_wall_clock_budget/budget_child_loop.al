@@ -1,0 +1,5 @@
+#!al
+x = 0
+while true {
+  x = x + 1
+}

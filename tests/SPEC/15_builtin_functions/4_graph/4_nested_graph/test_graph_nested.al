@@ -12,7 +12,7 @@ if sys.platform == "windows" {
 }
 
 function RunSnippet(src) {
-    return os.popen("\"" + ALBIN + "\" --code " + "\"" + src + "\"", "r")
+    return os.popen("\"" + ALBIN + "\" --code " + "\"" + src + "\"" + " 2>&1", "r")
 }
 
 # Nested definition: compile-time rejection.
