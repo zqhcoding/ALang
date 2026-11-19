@@ -1,7 +1,7 @@
 #!al
 # Augmented assignment across target shapes and all ten operators
-# (SPEC 4.6.2-4.6.3, 16.6 expansion table). Name targets here;
-# subscript targets are covered by test_augassign_subscript.al (RED).
+# (the compound-assignment expansion table). Name targets here;
+# subscript targets are covered by test_augassign_subscript.al.
 
 function ListEq(x, y) {
     if x.len != y.len {

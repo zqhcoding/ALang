@@ -1,4 +1,4 @@
-# Test tensor() builtin - SPEC 18.6, 18.8
+# Test tensor() builtin
 # tensor(arr) -> tensor: create a tensor from a list (for graph computation)
 #
 # The tensor graph runtime is opt-in (ENABLE_RUN_TENSOR). On a default build

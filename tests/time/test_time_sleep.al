@@ -1,4 +1,4 @@
-# Test time.sleep - SPEC 12.3.8 (unified seconds semantics)
+# Test time.sleep (unified seconds semantics)
 import time
 
 # sleep(int) - SECONDS now (was milliseconds in the old impl)

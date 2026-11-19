@@ -5,7 +5,7 @@ import http
 import json
 import time
 
-# --- handler recipes replacing the removed data serve modes (SPEC 12.3.3) ---
+# --- handler recipes replacing the removed data serve modes ---
 # Replicates the old route-dict serve contract: GET/HEAD/DELETE/OPTIONS
 # answer the static body; POST/PUT/PATCH echo the request body with the
 # X-Test header appended (the contract the route-mode tests assert).
@@ -69,7 +69,7 @@ function MockLLMHandler(req) {
     p = req["path"]
     b = req["body"]
 
-    # POST /v1/chat/completions — return tool_call response
+    # POST /v1/chat/completions -- return tool_call response
     if m == "POST" && p == "/v1/chat/completions" {
         # Parse body to verify it's valid JSON
         parsed = json.parse(b)
@@ -104,7 +104,7 @@ function MockLLMHandler(req) {
         return {"body": json.stringify(resp), "contentType": "application/json"}
     }
 
-    # GET /v1/models — list models
+    # GET /v1/models -- list models
     if m == "GET" && p == "/v1/models" {
         resp = {
             "data": [{"id": "mock-model", "object": "model"}]
@@ -163,7 +163,7 @@ if r2 != void {
     }
 }
 
-# --- Test 3: POST with dict body (SPEC §12.3.3: body must be str → TypeError) ---
+# --- Test 3: POST with dict body (body must be str -> TypeError) ---
 <: "\n=== Test 3: POST with dict body throws TypeError ===\n"
 try {
     r3 = http.post("http://127.0.0.1:18990/v1/chat/completions", {"model": "m"}, {"Content-Type": "application/json"}, timeout=5)

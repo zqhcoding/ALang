@@ -1,5 +1,5 @@
 #!al
-# Test: block comment paired symbols (SPEC 23.3.7, SPEC 23.3.8, SPEC 23.3.9)
+# Test: block comment paired symbols
 
 # C-style block comment /* ... */
 x = 5 /* inline comment */ + 3

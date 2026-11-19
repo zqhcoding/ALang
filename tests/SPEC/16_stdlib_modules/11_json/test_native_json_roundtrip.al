@@ -1,5 +1,5 @@
 #!al
-# SPEC 16.11 json round-trip validation
+# json round-trip validation
 import json
 
 # Round-trip: parse(stringify(x)) preserves data

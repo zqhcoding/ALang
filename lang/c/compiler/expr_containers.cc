@@ -288,7 +288,7 @@ size_t Compiler::DeKwargsAndEmitArgs(const Code &targetCode, size_t thisSlotOffs
     reorderedArgs[paramIdx] = kw.second;
     filledNames[kw.first] = "keyword";
   }
-  // Compile-time literal-argument check (SPEC 3.3.4): when the target Code
+  // Compile-time literal-argument check: when the target Code
   // carries parameter annotations, a literal argument that contradicts the
   // annotation is a compile error (non-literal args are validated at
   // runtime by the callee entry).
@@ -350,7 +350,7 @@ size_t Compiler::DeKwargsAndEmitArgs(const Code &targetCode, size_t thisSlotOffs
     if (got != End && got != expected) {
       frontend::RaiseFrontendFatal(parser_->filename(), arg->lineStart, arg->columnStart, 1,
                                    "parameter '" + argNames[argIdx] + "' expects '" + ConstTypeName(expected) +
-                                     "', got literal '" + ConstTypeName(got) + "' (spec 3.3.4)");
+                                     "', got literal '" + ConstTypeName(got) + "'");
     }
   }
   // Emit all args in parameter order, fill defaults for unfilled slots

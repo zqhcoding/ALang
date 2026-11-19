@@ -1,6 +1,6 @@
 #!al
 
-# SPEC 9.2.3: Index traversal
+# Index traversal
 
 lst = [1, 2, 3, 4, 5]
 i = 0
@@ -10,4 +10,4 @@ while i < lst.len {
   i = i + 1
 }
 assert(sum == 15)
-<: "PASS: §9.2.3 index loop\n"
+<: "PASS: index loop\n"

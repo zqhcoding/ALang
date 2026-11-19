@@ -1,4 +1,4 @@
-# SPEC §12.3.5: array.arange half-open interval fix; div zero throws; inverse singular throws
+# array.arange half-open interval fix; div zero throws; inverse singular throws
 import array
 
 # Test 1: arange(10, 0, -3) returns 4 elements [10, 7, 4, 1] (was 3 elements - bug)

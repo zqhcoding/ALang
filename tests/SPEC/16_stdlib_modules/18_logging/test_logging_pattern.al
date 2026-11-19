@@ -1,6 +1,6 @@
 #!al
 # SPEC test for the logging module FileHandler filename pattern support
-# (spec 12.4.1). The configured filename is an strftime pattern: the active file name is the
+# The configured filename is an strftime pattern: the active file name is the
 # pattern expanded to the current local time, and the handler reopens a new
 # file whenever the expansion changes (lazy, on the first emit after the
 # change; the previous file is left in place). Names without directives pass

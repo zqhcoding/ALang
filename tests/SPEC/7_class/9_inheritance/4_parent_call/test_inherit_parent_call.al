@@ -1,5 +1,5 @@
 #!al
-# §7.9.4: explicit parent method call — Base.method()
+# explicit parent method call -- Base.method()
 class A {
   function F() { return "A" }
 }
@@ -8,4 +8,4 @@ class B(A) {
 }
 b = B()
 assert(b.F() == "BA")
-<: "PASS: §7.9.4 parent method call\n"
+<: "PASS: parent method call\n"

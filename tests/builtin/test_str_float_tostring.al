@@ -1,6 +1,6 @@
 #!al
 # RED guard: str(x) on float must use ToString.
-# SPEC 18.6: "str(x) -> uses the built-in ToString()". The float branch
+# "str(x) -> uses the built-in ToString()". The float branch
 # uses std::to_string (printf %f, 6 fixed decimals) instead of the ToString
 # formatter used by print/fstr/interpolation, so str() disagrees with every
 # other float rendering and large magnitudes explode to fixed notation.

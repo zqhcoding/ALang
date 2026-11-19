@@ -40,4 +40,4 @@ function SlashAfterLoop() {
 _r = SlashAfterLoop()
 assert(_r[0] == "a.al", "in-loop element must shadow module namespace")
 assert(_r[1] == "/x/y", "module namespace must be restored after loop")
-<: "PASS: §5.2.2 for-in loop\n"
+<: "PASS: for-in loop\n"

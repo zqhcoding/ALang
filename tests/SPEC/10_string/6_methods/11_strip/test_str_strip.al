@@ -1,6 +1,6 @@
 #!al
 
-# SPEC 10.6.11: Prefix/suffix strip
+# Prefix/suffix strip
 
 # strip(prefix) removes matching prefix
 s = "hello.py"
@@ -18,4 +18,4 @@ s4 = "hello"
 assert(s4.rstrip("lo") == "hel")
 assert(s4.rstrip("x") == "hello")
 
-<: "PASS: §10.6.11 strip\n"
+<: "PASS: strip\n"

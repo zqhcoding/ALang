@@ -1,7 +1,7 @@
 #!al
-# Assert-backed string method battery (SPEC 9.6). Older
+# Assert-backed string method battery. Older
 # tests/string/test_string_methods.al is print-only; this pins the contracts.
-# All string operations work on codepoint level (SPEC 9.1).
+# All string operations work on codepoint level.
 
 function ListEq(x, y) {
     if x.len != y.len {
@@ -46,7 +46,7 @@ assert("aaa".replace("a", "b") == "bbb")
 assert("abab".replace("ab", "X") == "XX")
 assert("abc".replace("zz", "y") == "abc")
 
-# split: separator form and per-codepoint form (SPEC 9.6: split(""))
+# split: separator form and per-codepoint form (split(""))
 assert(ListEq("a,b,c".split(","), ["a", "b", "c"]))
 assert(ListEq("你好".split(""), ["你", "好"]), "split('') splits per UTF-8 char")
 assert("aXXbXXc".split("XX").len == 3)

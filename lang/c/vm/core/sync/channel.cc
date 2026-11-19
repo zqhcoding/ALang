@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-// Channel synchronization primitive (SPEC 13.12): VM::HandleChannelMethod
+// Channel synchronization primitive: VM::HandleChannelMethod
 // and the channelSelect machinery, extracted verbatim from vm.cc.
 
 #include "vm/vm.h"
@@ -27,7 +27,7 @@
 namespace lang {
 namespace vm {
 
-// ============================ Channel (SPEC 13.12) ============================
+// ============================ Channel ============================
 
 static const char *kChannelClosedMsg = "channel closed";
 
@@ -351,7 +351,7 @@ Slot VM::HandleChannelMethod(Object *chan, const std::string &method, const Slot
     // Re-dispatch of a parked send: consumed means a receiver (or close)
     // finished the handoff - clean up and return. Not consumed means the
     // entry is still queued: re-park. A close-consumed entry throws
-    // ChannelClosedError (SPEC 13.12: the value was dropped, not delivered).
+    // ChannelClosedError (the value was dropped, not delivered).
     if (self != nullptr) {
       if (ChannelSendWaiter *mine = takeSendEntry(self)) {
         if (mine->consumed) {
@@ -722,7 +722,7 @@ Slot VM::IntrinsicChannelSelect(const SlotArgsView &args) {
                     GetCurrentColStart(), GetCurrentColLen());
   }
   List *casesList = casesSlot.GetObject()->listData;
-  // SPEC 13.12: an empty cases list is a TypeError, and a pure-int list
+  // an empty cases list is a TypeError, and a pure-int list
   // (intMode) keeps its items out of `elements` - without the flush,
   // `channelSelect([42])` degenerated to an empty scan and parked forever
   // with no possible waker.
@@ -1160,7 +1160,7 @@ Slot VM::IntrinsicChannelSelect(const SlotArgsView &args) {
   // Nothing ready and no consumed entry: register a waiter entry per case
   // channel and park. A deadline-less select parks with NO timer - its
   // wake sources are the registered peers (send/recv handoff, close) and
-  // cancellation; an all-asleep timer-less park is the SPEC 13.3 all-asleep
+  // cancellation; an all-asleep timer-less park is the all-asleep
   // deadlock, reported by the quiescent-pump watchdog. A deadline parks
   // one timer at the true remaining time (no poll cap): its wake
   // re-dispatches into the expiry return below.

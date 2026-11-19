@@ -1,5 +1,5 @@
-# Test fs.copyFile - SPEC 12.3.6
-# Updated to new SPEC semantics: copy returns void, errors throw typed exceptions.
+# Test fs.copyFile
+# Updated: copy returns void, errors throw typed exceptions.
 import fs
 
 SRC = "/tmp/alang_fs_copy_src.txt"

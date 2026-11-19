@@ -11,7 +11,7 @@
 #   test module's slot 0, which holds the imported class alias P.
 # Expected: a method body compiled in module M keeps resolving its globals
 # through M's global table regardless of the receiver's class or the
-# caller frame (SPEC 12.1.10 module namespace rules; SPEC 7.9.1 inherited
+# caller frame (the module namespace rules; inherited
 # methods run the parent's body unchanged).
 
 import time

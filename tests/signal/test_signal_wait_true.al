@@ -1,4 +1,4 @@
-# Test signal module: waitSignal true delivery + pending retention (SPEC 12.3.13)
+# Test signal module: waitSignal true delivery + pending retention
 # Self-delivery needs os.kill with user signals, which have no Windows
 # counterpart (no kernel signal and no os.kill) - Windows delivery is
 # exercised by test_signal_winch.al through the pty resize path.

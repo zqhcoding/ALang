@@ -1,6 +1,6 @@
 #!al
 # RED guard: list element-store out-of-bounds handling.
-# SPEC 8.2 defines negative indexing for list access; the load path raises
+# The list reference defines negative indexing for access; the load path raises
 # IndexError for out-of-range subscripts (both signs). The store path must
 # agree with the load path: a negative out-of-range index must raise instead
 # of silently clamping to slot 0, and a store must never introduce <invalid>

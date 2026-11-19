@@ -123,7 +123,7 @@ void VM::InstBinaryAdd(ssize_t offset) {
     CurrentStack().Back() = std::move(slot);
   } else if (lhs.IsBytes() && rhs.IsBytes()) {
     GcGuard _g;
-    // Bytes concatenation (SPEC sec.9.8: bytes follow Python 3 semantics).
+    // Bytes concatenation (bytes follow Python 3 semantics).
     // Slab-routed buffer like the str fast path so looped concat reuses
     // buffers instead of churning the global allocator.
     GcBytes *lb = lhs.GetBytes();
@@ -166,7 +166,7 @@ void VM::InstBinaryAdd(ssize_t offset) {
     LOG_D << "result: " << ToString(lhs) << " + " << ToString(rhs) << " = " << ToString(slot);
     CurrentStack().Back() = std::move(slot);
   } else {
-    // Mixed str+non-str addition is a TypeError (SPEC sec.4.2: no implicit
+    // Mixed str+non-str addition is a TypeError (no implicit
     // concatenation) - "1 + \"s\"" must not silently produce "1s".
     if (lhs.IsString() || rhs.IsString()) {
       throw TypeError(std::string("'") + GetSlotTypeStr(lhs) + "' and '" + GetSlotTypeStr(rhs) +

@@ -1,5 +1,5 @@
 #!al
-# SPEC 23.3.4: `""` double-quoted string literals, escapes, multi-line
+# `""` double-quoted string literals, escapes, multi-line
 
 s = "hello world"
 assert(s.len == 11)
@@ -20,7 +20,7 @@ assert(tab.len == 3)
 nl = "a\nb"
 assert(nl.len == 3)
 
-# escape sequences: \u / \U / octal / \e (SPEC 10.3.7 / 9.3.8)
+# escape sequences: \u / \U / octal / \e
 u = "\u4f60"
 assert(u == "你")
 U = "\U0001F600"
@@ -37,4 +37,4 @@ line2"
 assert(multi.len == 11)
 assert(multi.find("\n") == 5)
 
-<: "PASS: 16.1.4 double quotes"
+<: "PASS: double quotes"

@@ -1,5 +1,5 @@
 #!al
-# SPEC 7.9: initialization notes for subclasses.
+# initialization notes for subclasses.
 # Override priority: constructor args > subclass body initializer > parent
 # initializer. An inherited attribute with no initializer anywhere must be
 # provided at construction. Each attribute is assigned exactly once.
@@ -22,4 +22,4 @@ class Plain(Base) {}
 p = Plain(host="p")
 assert(p.x == 1, "parent initializer applies without override")
 
-<: "PASS: 7.9 subclass init args\n"
+<: "PASS: subclass init args\n"

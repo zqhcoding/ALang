@@ -77,13 +77,22 @@ Git hooks are active on any machine after its first `build.sh`/`build.ps1` run (
 
 ## Code Style — ENFORCED (clang-format + pre-commit)
 
-- **No pending-work markers in code or comments**: `TODO`, `FIXME`, `XXX`, or any
-  "to be done later" note is forbidden — every session's work must reach a closed
-  state. Guards assert the contract that is actually fixed and record open-face
-  signals as diagnostic output; open defects are tracked in `reviews/issues/`
-  tickets (paths in comments are fine), never as in-code markers.
-- Comments must be **self-contained**: no tracker numbers or process codenames
-  (`issue #N`, `Stage/Phase N`, `Tier N`, `red/blue batch`). SPEC refs + concrete paths are fine.
+- **No pending-work markers in code or comments**: `TODO`, `FIXME`, `XXX`,
+  `KNOWN ISSUE`, "kept red"/"RED until" status notes, or any "to be done later"
+  note is forbidden — every session's work must reach a closed state. Guards
+  assert the contract that is actually fixed and record open-face signals as
+  diagnostic output; open defects are tracked in `reviews/issues/` tickets
+  (referenced only by full `reviews/issues/issue_<n>_*.md` path), never as
+  in-code markers.
+- Comments (and user-visible diagnostic strings) must be **self-contained**:
+  no external pointers of any kind — no document section numbers (`SPEC §N.N`,
+  `sec.N`, `Sec. N`, `N.N.N`), no doc paths (`docs/**/*.md`, `SPEC_zh.md`),
+  no milestone/decision/plan labels (`M<N>`, `decision N`, `plan A/B`,
+  `stage-N report`), no commit ids/hashes, no bare `#N` ticket numbers.
+  Section numbers rot when the referenced document is restructured; embed the
+  rule or topic itself in plain words instead (write "the per-call new-value
+  contract", not "(SPEC sec.6.2.1)"). A full `reviews/issues/issue_<n>_*.md`
+  path is the one allowed tracker reference.
 - **Comments English only** (no Chinese or other non-English).
 - Format C++ with the project `.clang-format` (Google-based, 2-space, 120 cols), e.g.
   `~/.vscode/extensions/ms-vscode.cpptools-*/LLVM/bin/clang-format -i <file>`. Do not sort includes.

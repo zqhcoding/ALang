@@ -1,5 +1,5 @@
 #!al
-# SPEC 8.2: Error Message Format
+# Error Message Format
 # Validates error catching and Exception attribute access
 
 # 1. RuntimeError is catchable
@@ -65,4 +65,4 @@ try {
     assert(e == "string error")
 }
 
-<: "PASS: §8.2 error format and exceptions\n"
+<: "PASS: error format and exceptions\n"

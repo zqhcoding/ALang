@@ -1,5 +1,5 @@
 #!al
-# SPEC 15.2: eval(code[, globals, locals]) -> any
+# eval(code[, globals, locals]) -> any
 # Compile and execute code string, return last expression value.
 # globals/locals must be dict or void. locals cannot be provided alone.
 # Compile errors throw RuntimeError.

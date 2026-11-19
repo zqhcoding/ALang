@@ -1,4 +1,4 @@
-# Test sys.exit - SPEC 12.3.11
+# Test sys.exit
 # Note: sys.exit(code) terminates the process; this test file itself uses
 # subprocess invocation to verify exit codes. We can't test exit() inside
 # the same process because it would terminate before assertions.

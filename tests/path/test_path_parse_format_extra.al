@@ -1,4 +1,4 @@
-# Test path.parse and path.format - SPEC 12.3.7
+# Test path.parse and path.format
 import path
 
 # --- parse ---
@@ -41,7 +41,7 @@ assert(parts4["name"] == "file")
 
 # Hidden file (.bashrc)
 parts5 = path.parse("/home/user/.bashrc")
-# Per SPEC: hidden files have name=".bashrc" and ext=""
+# Per hidden files have name=".bashrc" and ext=""
 assert(parts5["name"] == ".bashrc" || parts5["name"] == "")
 assert(parts5["ext"] == "" || parts5["ext"] == ".bashrc")
 

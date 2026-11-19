@@ -1,4 +1,4 @@
-# Test signal module: enableSignals / disableSignals + error cases (SPEC 12.3.13)
+# Test signal module: enableSignals / disableSignals + error cases
 # Enable/probe/disable mechanics run on both platforms; the signal names are
 # platform-conditional because Windows has no user signals - there the two
 # waitable console signals (SIGINT/SIGBREAK) stand in for SIGUSR1/SIGUSR2.

@@ -1,5 +1,5 @@
 #!al
-# Positive pins: loop-variable capture semantics (SPEC 5.2.2: closures in a
+# Positive pins: loop-variable capture semantics (closures in a
 # loop body capture the element slot -- late binding; all closures observe
 # the final value) and closed-upvalue liveness after the defining frame
 # returns.
@@ -14,8 +14,8 @@ for i : range(3) {
 f0 = fns[0]
 f1 = fns[1]
 f2 = fns[2]
-# range(3) materializes [0, 1, 2] (SPEC 5.2.3); the shared element slot keeps
-# the last-iterated value 2 after the loop (SPEC 5.2.2 last-value rule).
+# range(3) materializes [0, 1, 2]; the shared element slot keeps
+# the last-iterated value 2 after the loop (last-value rule).
 assert(f0() == 2 && f1() == 2 && f2() == 2,
        "loop-element captures are late-binding: all see the final value")
 

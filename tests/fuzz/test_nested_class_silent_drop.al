@@ -1,4 +1,4 @@
-# Guard (class semantics, spec 7.5.6): nested classes are supported --
+# Guard (class semantics): nested classes are supported --
 # they live in the enclosing class's lexical scope, not as class
 # attributes. hasattr(A, "B") is false by design (a nested class is not
 # an attribute); the class is reachable from the enclosing class's

@@ -2,7 +2,7 @@
 
 class T { v = 0 }
 
-# --- subscript write on the weak dict family (SPEC 15.5 example shape) ---
+# --- subscript write on the weak dict family (example shape) ---
 big = T()
 d = WeakValueDict()
 d["cache"] = big
@@ -14,7 +14,7 @@ kd = WeakKeyDict()
 kd.put(k, "v1")
 assert(kd[k] == "v1", "weakkeydict subscript read resolves")
 
-# --- direct for-in over a WeakSet (SPEC: iter() snapshots live entries) ---
+# --- direct for-in over a WeakSet (iter() snapshots live entries) ---
 s = WeakSet()
 m1 = T()
 m2 = T()

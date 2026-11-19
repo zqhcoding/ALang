@@ -1,2 +1,2 @@
 // EXIT_CODE=1
-:4:5: NameError: not defined symbol: 'None'. -- ALang uses 'void' for the absence of a value (spec 23.3)
+:4:5: NameError: not defined symbol: 'None'. -- ALang uses 'void' for the absence of a value

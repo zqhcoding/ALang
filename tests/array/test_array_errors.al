@@ -1,4 +1,4 @@
-# Test array error paths - SPEC 12.3.5
+# Test array error paths
 import array
 
 # --- ndarray construction errors ---

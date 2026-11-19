@@ -1,5 +1,5 @@
 #!al
-# Guard: popen/popenBytes accept only "r"/"w" (SPEC 12.3.9).
+# Guard: popen/popenBytes accept only "r"/"w".
 #
 # The "rb"/"wb" modes were whitelisted but POSIX popen(3) itself rejects a
 # "b" modifier, so the calls failed late with a misleading spawn error.

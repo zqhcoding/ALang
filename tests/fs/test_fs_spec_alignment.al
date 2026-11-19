@@ -1,4 +1,4 @@
-# SPEC 12.3.6 alignment guards for fs walk/stat/scanDir/readBytes/mkDir/f.iter
+# alignment guards for fs walk/stat/scanDir/readBytes/mkDir/f.iter
 # Every error path asserts the exact exception type (no bare catches).
 import fs
 import sys
@@ -113,7 +113,7 @@ if sys.platform != "windows" {
     fs.chmod(tmp + "/sec/noacc", 448)
 }
 
-# --- stat returns a dict (SPEC 12.3.6) ---
+# --- stat returns a dict ---
 fs.writeFile(tmp + "/st.txt", "hello")
 info = fs.stat(tmp + "/st.txt")
 assert(type(info).name == "dict", "stat should return a dict, got: " + type(info).name)
@@ -150,7 +150,7 @@ function ExpectMkdirNotDir() {
 c4 = co ExpectMkdirNotDir()
 assert(c4.result == "not_a_directory", "mkDir under a file should throw NotADirectoryError, got: " + c4.result)
 
-# --- mkDir: non-bool recursive -> TypeError (SPEC 12.3.0) ---
+# --- mkDir: non-bool recursive -> TypeError ---
 function ExpectMkdirTypeError() {
     try {
         fs.mkDir(tmp + "/nope", recursive="yes")
@@ -180,7 +180,7 @@ c6 = co ExpectWriteBytesType()
 assert(c6.result == "type_error", "writeBytes(str) should throw TypeError, got: " + c6.result)
 assert(fs.readFile(tmp + "/wb.txt") == "original", "failed writeBytes must not truncate the target")
 
-# --- scanDir: directory entries report size -1 (SPEC 12.3.6) ---
+# --- scanDir: directory entries report size -1 ---
 entries = fs.scanDir(tmp + "/w")
 rootEntrySize = void
 for e : entries {

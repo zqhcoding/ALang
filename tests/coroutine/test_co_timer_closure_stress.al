@@ -4,7 +4,7 @@
 # coroutine later invokes the timers. Two App lifecycles run back to back.
 # Each timer callback must observe its own captured alias/index binding and
 # the module-symbol binding. Loop-variable late binding (one binding per
-# scope, SPEC 6.5) is avoided via per-closure factory calls.
+# scope) is avoided via per-closure factory calls.
 
 import timer_helper as H
 import time

@@ -106,7 +106,7 @@ void VM::InstDoCall(ssize_t offset) {
   // defining module is unobservable and the fast path is semantics-preserving
   // whether module is null or the entry/imported module namespace. Gating on
   // moduleObject==nullptr here silently killed this path for ALL entry-module
-  // functions once the entry module got a namespace object (b0f21b85) --
+  // functions once the entry module got a namespace object --
   // recursion/fibonacci regressed 6-7ms -> 220ms.
   if (argsSize == 1 && upvalues == nullptr) {
     Slot result;
@@ -1897,7 +1897,7 @@ void VM::InstCallMethod(ssize_t offset) {
   }
 
   if (!foundMethod) {
-    // Method-not-found fallback (SPEC 7.5.9): an attribute holding a callable
+    // Method-not-found fallback: an attribute holding a callable
     // value is invoked directly. User arguments map to vars[0..] - the
     // receiver is NOT injected for plain function values. Only callables
     // whose first parameter is named 'this' (bound method references on
@@ -2061,7 +2061,7 @@ void VM::InstCallMethod(ssize_t offset) {
   const int callerColLen = GetCurrentColLen();
   E().frame_ = PushFrame(methodCodeIndex);
   E().frame_->type = CodeFunction;
-  // Bind the method's captured upvalues (SPEC 6.7.1 auto-upvalue): methods
+  // Bind the method's captured upvalues (auto-upvalue): methods
   // referencing enclosing function locals get a fresh per-instance closure in
   // flatAttrs; the method-table fast path only carries the code index, so the
   // array must be resolved from the receiver here (the attr-callable fallback
@@ -3990,7 +3990,7 @@ std::string VM::FormatAlangStackTrace(size_t maxFrames) {
   return out;
 }
 
-// Parameter-annotation validation (SPEC 3.3.4). providedArgs counts the
+// Parameter-annotation validation. providedArgs counts the
 // arguments the caller supplied (including an explicit receiver slot for
 // methods); defaults filled from the Code are trusted (the compiler built
 // them). Builtin annotations match slot tags; class annotations walk the
@@ -4306,7 +4306,7 @@ Result VM::Run(const std::vector<Argument> &args) {
     sysmonActive_ = false;
     MnShutdownWorkers(false);
     // GC heap exhausted: release everything first so report/exit paths can
-    // allocate, then report as a typed fatal error (spec sec.27 MemoryError).
+    // allocate, then report as a typed fatal error (typed MemoryError).
     int line = GetCurrentLineno();
     std::string fn = filename();
     EmergencyReleaseAll();
@@ -4350,7 +4350,7 @@ Result VM::Run(const std::vector<Argument> &args) {
     int colLen = ex.colLen();
     std::string fn = !ex.filename().empty() ? ex.filename() : filename();
     std::string className = ex.className();
-    // SPEC sec.18.1.6: the uncaught report preserves the original throw
+    // the uncaught report preserves the original throw
     // shape. The slice-level rethrow composes its message via ToString(value),
     // which embeds position for exception values, so prefer the ExceptionInfo
     // carried by the thrown slot (raw message, original position, true class

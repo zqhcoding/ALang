@@ -43,7 +43,7 @@ if !parallelMode {
 } else {
     # Parallel scheduling: workers resume yielded coroutines independently,
     # so the parked-at-yield state is an interleaving detail the tests must
-    # not pin (SPEC 13 rule). Only the final result is asserted.
+    # not pin (rule). Only the final result is asserted.
     assert(g.result == "late", "co block result after drive (parallel)")
 }
 

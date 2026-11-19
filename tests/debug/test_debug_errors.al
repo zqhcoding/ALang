@@ -1,4 +1,4 @@
-# Test debug error paths - SPEC 12.3.12
+# Test debug error paths
 import debug
 
 # --- breakPoint errors ---

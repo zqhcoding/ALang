@@ -1,4 +1,4 @@
-# Test pty.setSize/getSize - SPEC 12.3.10
+# Test pty.setSize/getSize
 import pty
 import os
 import sys

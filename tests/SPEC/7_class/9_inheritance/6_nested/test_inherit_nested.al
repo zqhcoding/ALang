@@ -1,5 +1,5 @@
 #!al
-# §7.9.6: nested class inheritance
+# nested class inheritance
 # Spec: subclasses inherit nested classes from parents.
 # Inherited methods can access the parent's nested classes.
 class A {
@@ -29,4 +29,4 @@ class DerivedFromBase(BaseWithNested) {
 d = DerivedFromBase()
 assert(d.GetNested().nested_val == 20)
 assert(d.Combined() == 60)
-<: "PASS: §7.9.6 nested inheritance\n"
+<: "PASS: nested inheritance\n"

@@ -1,5 +1,5 @@
 #!al
-# Test: operator precedence (SPEC 4.10)
+# Test: operator precedence
 
 # Multiplication before addition: 10 + 5 * 2 = 10 + 10 = 20
 r1 = 10 + 5 * 2
@@ -23,7 +23,7 @@ r5 = -3 * 4
 # -3 * 4 = (-3) * 4 = -12
 assert(r5 == -12)
 
-# Ternary is lower than || (spec 15 table, spec 4.9): condition parses as full expr
+# Ternary is lower than || -- the condition parses as the full expr
 r6 = 1 || false ? "x" : "y"
 assert(r6 == "x")
 

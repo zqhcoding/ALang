@@ -1,6 +1,6 @@
 #!al
 # Guard: calling a function stored behind a subscript -- arr[0]() -- must
-# work like the documented call forms (SPEC 6.3 chaining covers f(a)(b);
+# work like the documented call forms (chaining covers f(a)(b);
 # containers of callables are first-class function values).
 #
 # Today the parser rejects the call suffix after a subscript expression with

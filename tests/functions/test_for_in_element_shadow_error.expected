@@ -1,2 +1,2 @@
 // EXIT_CODE=1
-for-in element 'x' creates a local, but an outer 'x' was read earlier in this scope; declare 'extern x' to write the outer variable (spec 6.7)
+for-in element 'x' creates a local, but an outer 'x' was read earlier in this scope; declare 'extern x' to write the outer variable

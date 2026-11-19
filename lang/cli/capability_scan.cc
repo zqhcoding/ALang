@@ -51,7 +51,7 @@ std::string SiblingModulePath(const std::string &currentFile, const std::string 
   size_t slash = currentFile.find_last_of("/\\");
   std::string dir = slash == std::string::npos ? std::string(".") : currentFile.substr(0, slash);
   // Namespace = last path segment; module file = <namespace>.al next to the
-  // importing file (SPEC 13.1 first search hit).
+  // importing file (first search hit).
   std::string ns = modulePath;
   size_t sep = ns.find_last_of("/\\");
   if (sep != std::string::npos) {
@@ -106,7 +106,7 @@ void ScanTokens(const std::vector<lexer::Token> &tokens, std::map<std::string, s
       // import PATH[/PATH...][.symbol][: init(...)] [as ALIAS]: the head
       // ends at the first token the grammar cannot continue (newlines are
       // not tokens). segments join with '/'; the bound name is the alias or
-      // the last segment (module namespace rule, SPEC 13.1).
+      // the last segment (module namespace rule).
       size_t j = i + 1;
       std::vector<std::string> segments;
       std::string alias;

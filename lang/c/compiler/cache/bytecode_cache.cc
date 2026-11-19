@@ -269,7 +269,7 @@ bool BytecodeCache::Save(const std::string &cachePath, const std::vector<Code> &
 
   // Serialize the payload (everything after the header) into memory first so
   // its checksum can be stored in the header; Load refuses bodies that do not
-  // match (SPEC sec.20.3: any failed check invalidates the cache).
+  // match (any failed check invalidates the cache).
   std::ostringstream payload;
   WriteVarintU32(payload, static_cast<uint32_t>(dependencies.size()));
   for (const auto &dep : dependencies) {
@@ -349,7 +349,7 @@ bool BytecodeCache::Load(const std::string &cachePath, std::vector<Code> &codes,
 
     // Buffer the payload and verify its checksum BEFORE trusting any of it:
     // a corrupted body must invalidate the cache (recompile), never execute
-    // as garbage bytecode (SPEC sec.20.3).
+    // as garbage bytecode.
     std::string payload((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     if (payload.empty() || HashPayload(payload) != payloadHash) {
       LOG_E << "Cache payload integrity check failed: " << cachePath;

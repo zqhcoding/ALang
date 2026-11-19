@@ -673,7 +673,7 @@ void VM::InstLoadUpvalue(ssize_t offset) {
     }
     value = uv->heapValue;
   }
-  // A forward-captured parent local (spec 6.7 late-assignment capture) aliases
+  // A forward-captured parent local (late-assignment capture) aliases
   // the parent's frame slot, which stays invalid until the assignment runs.
   // Reading it before that is the same misuse family as LoadLocal/LoadName's
   // "used before initialization" -- diagnose with the captured name instead of

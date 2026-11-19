@@ -1,5 +1,5 @@
 #!al
-# Set operation battery (SPEC 11). {} is a dict, not a set (11.1); set
+# Set operation battery. {} is a dict, not a set (11.1); set
 # comparison is object identity, so value checks use len/contains/toList.
 # join/toString order is hash-dependent and only loosely pinned.
 
@@ -30,7 +30,7 @@ d = c.copy()
 d.add(3)
 assert(c.len == 2 && d.len == 3)
 
-# union / intersection / difference return NEW sets (SPEC 11.3)
+# union / intersection / difference return NEW sets
 x = {1, 2, 3}
 y = {3, 4}
 u = x.union(y)
@@ -66,7 +66,7 @@ assert(tl.len == 3)
 assert(x.join(",").len > 0)
 assert(x.toString().len > 0)
 
-# {} is a dict (SPEC 11.1), set() builds the empty set
+# {} is a dict, set() builds the empty set
 assert(type({}).name == "dict")
 empty = set()
 assert(empty.len == 0 && empty.empty())

@@ -1,4 +1,4 @@
-# SPEC §18.6: assert requires strict SlotBool; AssertionError; exit throws SystemExit; input returns str
+# assert requires strict SlotBool; AssertionError; exit throws SystemExit; input returns str
 import sys
 
 # Test 1: assert(true) passes
@@ -30,7 +30,7 @@ try {
   assert(1)
   assert(false, "assert(1) should fail (strict bool, 1 is not SlotBool)")
 } catch e {
-  # assert(1) fails because 1 is not a real bool - this is correct per SPEC option B
+  # assert(1) fails because 1 is not a real bool - this is correct (the bool-only contract)
   assert(true)
 }
 

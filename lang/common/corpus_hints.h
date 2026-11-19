@@ -14,18 +14,18 @@ struct CorpusHint {
 };
 
 inline const CorpusHint kCorpusHints[] = {
-  {"None", "ALang uses 'void' for the absence of a value (spec 23.3)"},
-  {"null", "ALang uses 'void' for the absence of a value (spec 23.3)"},
-  {"nil", "ALang uses 'void' for the absence of a value (spec 23.3)"},
-  {"undefined", "ALang uses 'void' for the absence of a value (spec 23.3)"},
-  {"go", "use 'co f()' to spawn a coroutine (spec 14.1)"},
-  {"async", "use 'co f()' to spawn a coroutine (spec 14.1)"},
-  {"await", "use 'co f()' to spawn a coroutine (spec 14.1)"},
-  {"echo", "use 'print(x)' or '<: x' for output (spec 23.3.6)"},
-  {"puts", "use 'print(x)' or '<: x' for output (spec 23.3.6)"},
-  {"console", "use 'print(x)' or '<: x' for output (spec 23.3.6)"},
-  {"log", "use 'print(x)' or '<: x' for output (spec 23.3.6)"},
-  {"lambda", "anonymous functions use 'function(v) { ... }' (spec 6.1)"},
+  {"None", "ALang uses 'void' for the absence of a value"},
+  {"null", "ALang uses 'void' for the absence of a value"},
+  {"nil", "ALang uses 'void' for the absence of a value"},
+  {"undefined", "ALang uses 'void' for the absence of a value"},
+  {"go", "use 'co f()' to spawn a coroutine"},
+  {"async", "use 'co f()' to spawn a coroutine"},
+  {"await", "use 'co f()' to spawn a coroutine"},
+  {"echo", "use 'print(x)' or '<: x' for output"},
+  {"puts", "use 'print(x)' or '<: x' for output"},
+  {"console", "use 'print(x)' or '<: x' for output"},
+  {"log", "use 'print(x)' or '<: x' for output"},
+  {"lambda", "anonymous functions use 'function(v) { ...}'"},
 };
 
 inline const char *kForInHint = "'in' is not the for-in separator; use ':' -- 'for x : arr'";

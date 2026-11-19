@@ -1,6 +1,6 @@
 #!al
 # runtime return-type checking accepts correct values
-# across the annotation family (SPEC §3.3.5).
+# across the annotation family.
 
 # void annotation = no constraint: may return a value or nothing
 function AnyValue() : void {

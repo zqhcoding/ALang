@@ -79,7 +79,7 @@
 // invokes the hook from InitializeDefaultFlags, before its interceptors and
 // shadow mapping are ready: an instrumented getenv (or strlen) touches the
 // not-yet-initialized shadow page through its own probe and segfaults at
-// startup (light UT link shape, #225). The environment is therefore scanned
+// startup (observed in the light UT link shape). The environment is therefore scanned
 // through the raw environ array with bounded manual compares, and the
 // no_sanitize attribute keeps every access in this body uninstrumented as
 // the second belt.

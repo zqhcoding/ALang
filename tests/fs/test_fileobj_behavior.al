@@ -1,4 +1,4 @@
-# SPEC sec.12.3.6: FileObj methods - read from current position, write accepts bytes, readLine keeps \n
+# FileObj methods - read from current position, write accepts bytes, readLine keeps \n
 import fs
 import sys
 import os

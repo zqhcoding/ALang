@@ -1,5 +1,5 @@
 #!al
-# SPEC 22: Naming Conventions
+# Naming Conventions
 # Validates snake_case rejection for built-in methods
 
 s = "hello world"
@@ -52,6 +52,6 @@ try {
 }
 
 # 3. Private member access is rejected
-# (Module-level private: tested in SPEC 13.1.10)
+# (Module-level private: tested in the cross-module symbol tests)
 
-<: "PASS: §23 naming conventions (snake_case rejection)\n"
+<: "PASS: naming conventions (snake_case rejection)\n"

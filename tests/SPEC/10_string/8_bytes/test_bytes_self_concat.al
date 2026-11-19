@@ -1,6 +1,6 @@
 #!al
 
-# SPEC 10.8.2 bytes operations: self-referential reassignment where the
+# bytes operations: self-referential reassignment where the
 # assignment target is also the left operand (`buf = buf + chunk` and the
 # compound `buf += chunk`) must evaluate the right-hand side with the
 # target's current bytes value intact and assign the result. Guard for
@@ -53,7 +53,7 @@ assert(lst.len == 3 && lst[2] == b"z", "list compound append of bytes local")
 eval("bufE = b\"ab\"\nchunkE = b\"cd\"\nbufE = bufE + chunkE\nassert(bufE == b\"abcd\", \"eval bytes self-reassign\")\nassert(bufE.len == 4, \"eval bytes self-reassign len\")")
 
 # and the eval()-context mixed str+non-str add must reject like the main
-# path (SPEC 4.2: no implicit concatenation; 4.6.1: += is sugar for +)
+# path (no implicit concatenation; 4.6.1: += is sugar for +)
 evalMsg = ""
 try {
     eval("sE = \"a\"\ntE = 1\nsE += tE")

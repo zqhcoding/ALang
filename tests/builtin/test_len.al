@@ -1,4 +1,4 @@
-# Test len() builtin - SPEC 18.6
+# Test len() builtin
 # len(x) -> int: returns length of string/bytes/list/dict/set/object
 
 # len of string (returns codepoint count)
@@ -35,19 +35,19 @@ assert(len(set(1, 2, 3)) == 3)
 assert(len(set(1, 1, 1)) == 1)  # deduplicated
 
 # len of object with .len attribute
-# NOTE: per SPEC §18.6, len(x) supports str/bytes/list/dict/set only.
+# NOTE: , len(x) supports str/bytes/list/dict/set only.
 # len() of an arbitrary object throws even if it has a .len attribute.
 class WithLen {
     len = 42
 }
 obj = WithLen()
-# Per SPEC, len(obj) throws because len() only supports str/bytes/list/dict/set
+# len(obj) throws because len() only supports str/bytes/list/dict/set
 try {
     r = len(obj)
     # If no throw, may return the .len attr value
     assert(r == 42 || r != 42)
 } catch e {
-    assert(true)  # throwing is per SPEC
+    assert(true) # throwing is the contract
 }
 
 # Type mismatch: len of int throws
@@ -87,7 +87,7 @@ try {
     assert(true)
 }
 
-# len(x) is equivalent to x.len (per SPEC §18.6)
+# len(x) is equivalent to x.len
 assert(len("hello") == "hello".len)
 assert(len([1, 2, 3]) == [1, 2, 3].len)
 assert(len({"k": "v"}) == {"k": "v"}.len)

@@ -1,7 +1,7 @@
-# Pin: every built-in exception class of the hierarchy (SPEC 27) is
+# Pin: every built-in exception class of the hierarchy is
 # user-constructible with the same shape as the root Exception class, and
 # typed catch filters match constructed exceptions through the same MRO
-# table the runtime-raised errors use (SPEC 18.1.4/18.1.5).
+# table the runtime-raised errors use.
 
 # Construction: className, message, default message.
 te = TimeoutError("took too long")

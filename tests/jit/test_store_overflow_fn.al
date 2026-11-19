@@ -8,7 +8,7 @@
 # The doubling only starts after iteration 1000 so the trace installs at the
 # hot threshold BEFORE the crossing (a plain 60-iteration loop never gets
 # hot, and the pre-M-4 store-overflow coverage lived only in module-level
-# loops, which are never traced since b0f21b8). After the crossing the trace
+# loops, which are never traced). After the crossing the trace
 # is evicted and the loop finishes interpreted — values must remain exact.
 function work() {
     v = 1048576

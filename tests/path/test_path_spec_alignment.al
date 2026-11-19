@@ -1,4 +1,4 @@
-# SPEC 12.3.7 alignment guards: typed errors, no silent failures
+# alignment guards: typed errors, no silent failures
 import path
 import os
 import sys
@@ -22,7 +22,7 @@ try {
 } catch e : TypeError {
 }
 
-# --- commonPath: fewer than 2 args -> TypeError (SPEC: count < 2) ---
+# --- commonPath: fewer than 2 args -> TypeError (count < 2) ---
 try {
   path.commonPath("/a/b")
   assert(false)

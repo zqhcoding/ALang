@@ -1,4 +1,4 @@
-# Test signal module: full-coverage name table + platform numbers (SPEC 12.3.13)
+# Test signal module: full-coverage name table + platform numbers
 # Waitable coverage is platform-defined: POSIX exposes the kernel signal set;
 # Windows exposes SIGINT/SIGBREAK (console ctrl handler) plus the synthetic
 # SIGWINCH (console WINDOW_BUFFER_SIZE_EVENT). SIGWINCH is required on both.

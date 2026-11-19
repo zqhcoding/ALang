@@ -187,7 +187,7 @@ int MatchDecimal(const char *start, NumericLitError *err) {
         has_dot = true;
         ++pos;
       } else {
-        // Digits followed by '.' whose next char is not a digit: SPEC §2.2
+        // Digits followed by '.' whose next char is not a digit: the language
         // has no trailing-dot float form, so "5." is a compile error, not an
         // int plus a dangling '.' separator that the parser would drop with
         // only a warning while the program keeps running with silently
@@ -203,7 +203,7 @@ int MatchDecimal(const char *start, NumericLitError *err) {
       // Digits followed by '_': the classic numeric-separator typo ("1_000")
       // used to lex as int 1 + identifier "_000" and explode later as a
       // misleading runtime NameError ("not defined symbol: '_000'"). SPEC
-      // §2.1/§16.11: '_' is an identifier character, numeric literals have
+      // '_' is an identifier character, numeric literals have
       // no separators -- reject here with a guiding message
       // (message-quality precedent).
       if (err != nullptr) {
@@ -220,7 +220,7 @@ int MatchDecimal(const char *start, NumericLitError *err) {
         return pos + expLen;
       }
       // Not a valid exponent ("1e", "1e+", "1excel"): a letter glued to the
-      // digits. SPEC sec.2.1/sec.2.2 have no such literal form - reject the glued
+      // digits. The language defines no such literal form - reject the glued
       // span instead of splitting it into a truncated number plus a
       // bare-name statement ("x = 1e" used to assign 1, exit 0).
       if (err != nullptr) {

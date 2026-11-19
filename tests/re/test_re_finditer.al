@@ -1,7 +1,7 @@
-# Test re.findIter - SPEC 12.3.1
+# Test re.findIter
 import re
 
-# findIter returns a lazy iterator of Match objects (SPEC 12.3.1: consumed
+# findIter returns a lazy iterator of Match objects (consumed
 # by for-in; no .len, no random access)
 matches = re.findIter("\\d+", "a1b2c3")
 assert(type(matches).name == "iterator")

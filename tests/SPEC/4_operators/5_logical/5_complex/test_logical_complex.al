@@ -6,4 +6,4 @@ assert((true && false) || true)
 assert(true && (false || true))
 assert(not (true && false))
 assert(not false && not false)
-<: "PASS: §4.5.5 complex logical expressions\n"
+<: "PASS: complex logical expressions\n"

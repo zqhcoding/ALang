@@ -1,5 +1,5 @@
 #!al
-# Coroutine scheduling fairness (spec 13.3): a compute-heavy coroutine must
+# Coroutine scheduling fairness: a compute-heavy coroutine must
 # interleave with a sibling through the cooperative round-robin slices; the
 # sibling completes while the hot loop is still running.
 #

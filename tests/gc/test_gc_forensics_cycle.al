@@ -60,7 +60,7 @@ if child {
     assert(n != void, "survivor slot intact")
   }
   # NOTE: a rcAudit immediately after island reclamation reads a distorted
-  # ledger (stale root slots naming reclaimed addresses - issue #285); the
+  # ledger (stale root slots naming reclaimed addresses); the
   # ledger gate lives in test_gc_module_rc_audit.al on settled states.
   print("FORENSICS-OK")
 } else {

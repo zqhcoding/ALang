@@ -1,4 +1,4 @@
-# Test bool() builtin - SPEC 18.6
+# Test bool() builtin
 # bool(x) -> bool: converts to boolean (0/empty string/void -> false, others -> true)
 
 # int to bool
@@ -32,16 +32,16 @@ assert(bool(b"") == false)
 assert(bool(b"x") == true)
 assert(bool(b"\x00") == true)  # 1-byte bytes is non-empty
 
-# list to bool (SPEC §18.6: empty containers are falsy)
+# list to bool (empty containers are falsy)
 assert(bool([]) == false)
 assert(bool([1]) == true)
 assert(bool([0]) == true)  # list with 0 element is non-empty
 
-# dict to bool (SPEC §18.6: empty containers are falsy)
+# dict to bool (empty containers are falsy)
 assert(bool({}) == false)
 assert(bool({"k": "v"}) == true)
 
-# set to bool (SPEC §18.6: empty containers are falsy)
+# set to bool (empty containers are falsy)
 assert(bool(set()) == false)
 assert(bool(set(1)) == true)
 

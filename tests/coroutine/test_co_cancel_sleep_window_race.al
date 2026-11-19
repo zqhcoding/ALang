@@ -3,7 +3,7 @@
 # parked in time.sleep - no park path re-checked cancelRequested, so the
 # flag slept until the sleep expired (the next slice start only consumed it
 # afterwards). The park must observe the pending cancel at WAITING-publish
-# time and force-wake itself (SPEC 13.2.3: the parked wait is interrupted
+# time and force-wake itself (the parked wait is interrupted
 # immediately).
 #
 # Red behavior: the observer's bounded wait(2000) expires while the target

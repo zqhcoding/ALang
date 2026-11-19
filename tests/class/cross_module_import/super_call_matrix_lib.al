@@ -1,6 +1,6 @@
 # Cross-module super-call matrix: parent class defined in this module,
 # child imports it and calls ParentName.Method() with various shapes.
-# SPEC 7.9.4: this keeps pointing at the current object in every form.
+# this keeps pointing at the current object in every form.
 class Grand {
   g = 0
   function GTouch() {

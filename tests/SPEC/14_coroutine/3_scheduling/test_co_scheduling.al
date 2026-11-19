@@ -1,5 +1,5 @@
 #!al
-# SPEC 14.3: Cooperative scheduling between two coroutines
+# Cooperative scheduling between two coroutines
 function Loop(n) {
   i = 0
   while i < n {
@@ -10,4 +10,4 @@ function Loop(n) {
 c1 = co Loop(500)
 c2 = co Loop(500)
 assert(c1.result == 500 && c2.result == 500)
-<: "PASS: §14.3 coroutine scheduling\n"
+<: "PASS: coroutine scheduling\n"

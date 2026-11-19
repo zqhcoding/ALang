@@ -1,5 +1,5 @@
 #!al
-# SPEC 15.2: ord() error paths
+# ord() error paths
 # ord(s) decodes first UTF-8 char to codepoint
 
 # Valid ASCII
@@ -10,7 +10,7 @@ assert(ord("a") == 97)
 assert(ord("中") == 0x4E2D)
 assert(ord("é") == 0xE9)
 
-# ord of multi-char string returns first char's codepoint (per SPEC)
+# ord of multi-char string returns first char's codepoint
 assert(ord("AB") == 65)
 
 # ord of empty string throws

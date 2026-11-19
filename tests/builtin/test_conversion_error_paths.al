@@ -1,6 +1,5 @@
 #!al
 # Positive pins for builtin conversion/numeric/iteration error paths
-# (SPEC 18.6):
 #   - int()/float() reject malformed strings with ValueError and the offending
 #     value in the message; base prefixes are adaptive (0x hex, 0 octal)
 #   - float->int conversion truncates toward zero

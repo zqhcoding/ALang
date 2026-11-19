@@ -11,9 +11,9 @@
 #      stack left in frameStack_.
 # Without the parked-regime sync, every coroutine runs on its
 # creation-time snapshot: extern writes are invisible to main AND to
-# sibling coroutines (spec 13.5 violation). Assignment WITHOUT extern
+# sibling coroutines (violation). Assignment WITHOUT extern
 # creates a function-local variable in both regimes, like any function.
-# Complements SPEC 13.5 (sequential, .result-driven only).
+# Complements the sequential, .result-driven-only contract.
 
 import time
 

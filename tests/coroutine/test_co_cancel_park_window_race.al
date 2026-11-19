@@ -41,7 +41,7 @@ assert(t.state == "running" || t.state == "waiting",
 t.cancel()
 
 # Bounded observation: once the recv park publishes, the cancel must
-# interrupt it (SPEC 13.2.3) - the re-dispatched slice faults with
+# interrupt it - the re-dispatched slice faults with
 # CancelledError and t.wait re-raises it here. The native prefix call is
 # uninterruptible by design (it holds the slice outside the interpreter's
 # cadence), and the instrumentation multiplier is huge on detector builds

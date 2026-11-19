@@ -1,6 +1,6 @@
 #!al
-# SPEC sec.12.3.6 fs FileObj validation
-# Updated to new SPEC semantics: readLine keeps \n, EOF -> void, errors throw.
+# fs FileObj validation
+# Updated: readLine keeps \n, EOF -> void, errors throw.
 import fs
 
 TMP = "/tmp/alang_spec_fs_fileobj.txt"
@@ -29,7 +29,7 @@ assert(line2 == "line2\n" || line2.contains("line2"))
 line3 = f.readLine()
 assert(line3.contains("line3"))
 
-# readLine at EOF returns void (new SPEC)
+# readLine at EOF returns void
 empty = f.readLine()
 assert(type(empty).name == "void")
 
@@ -63,7 +63,7 @@ pos = f5.tell()
 assert(pos == 3)
 f5.close()
 
-# open missing path throws FileNotFoundError (new SPEC)
+# open missing path throws FileNotFoundError
 try {
   fs.open("/tmp/alang_nonexistent_file_xyz_12345.txt", "r")
   assert(false, "open missing should throw")

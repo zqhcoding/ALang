@@ -1,4 +1,4 @@
-# Test sys error paths - SPEC 12.3.11
+# Test sys error paths
 import sys
 
 # --- setTrace error paths ---
@@ -68,7 +68,7 @@ assert(type(f1).name == "dict")
 
 # frame with negative arg — SPEC does not define behavior for negative depth.
 # Impl: frameIndex = totalDepth - 1 - skip = totalDepth (out of bounds) -> returns void.
-# Document this impl behavior (not SPEC-mandated; both void and dict are acceptable).
+# Document this impl behavior (not mandated; both void and dict are acceptable).
 f2 = sys.frame(-1)
 assert(f2 == void || type(f2).name == "dict")
 

@@ -1,6 +1,6 @@
 #!al
 # Guard: importing a broken native library raises a catchable ImportError
-# (SPEC 27.5.13). libBrokenNative.dylib sits next to this test and is a text
+# libBrokenNative.dylib sits next to this test and is a text
 # file, so dlopen must fail at runtime import and the error must be catchable
 # instead of aborting the process.
 

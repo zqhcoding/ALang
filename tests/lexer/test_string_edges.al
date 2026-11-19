@@ -1,11 +1,11 @@
 #!al
-# Lexer: string literal edges (SPEC §2.3, §9.1, §9.5)
+# Lexer: string literal edges
 # - both quote kinds are equivalent and may embed the opposite quote
-# - strings may contain raw newlines (multi-line strings, SPEC §9.5)
+# - strings may contain raw newlines (multi-line strings)
 # - string content is byte-transparent: valid UTF-8 (2-4 bytes) passes
 #   through and .len counts codepoints
-# - the SPEC 23 table claims a 4096-char lexer line cap, but the lexer
-#   scans much longer lines fine — see test_long_string_line.al and the
+# - the table claims a 4096-char lexer line cap, but the lexer
+#   scans much longer lines fine -- see test_long_string_line.al and the
 #   reviews/stage3_report.md (SPEC mismatch finding)
 
 s1 = "hello"
@@ -31,7 +31,7 @@ assert(multi == "line1\nline2")
 t = "a" '''c''' + "b"
 assert(t == "ab")
 
-# UTF-8 passthrough: é (2 bytes) and 中 (3 bytes) are single codepoints
+# UTF-8 passthrough: 2-byte accented chars and 3-byte CJK chars are single codepoints
 e = "é"
 zh = "中"
 assert(e.len == 1)

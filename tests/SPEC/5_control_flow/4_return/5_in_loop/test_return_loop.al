@@ -11,4 +11,4 @@ function Find(arr, target) {
 }
 assert(Find([10, 20, 30], 20) == 1)
 assert(Find([10, 20, 30], 99) == -1)
-<: "PASS: §5.4.5 return in loop\n"
+<: "PASS: return in loop\n"

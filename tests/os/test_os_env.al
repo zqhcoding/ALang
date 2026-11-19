@@ -1,4 +1,4 @@
-# Test os.getEnv/setEnv/unsetEnv - SPEC 12.3.8
+# Test os.getEnv/setEnv/unsetEnv
 import os
 
 # setEnv + getEnv round-trip
@@ -29,7 +29,7 @@ os.unsetEnv("AL_NONEXISTENT_VAR_XYZ_12345")
 path = os.getEnv("PATH")
 assert(path.len > 0)
 
-# Type mismatch: getEnv with non-string throws TypeError (new SPEC)
+# Type mismatch: getEnv with non-string throws TypeError
 try {
   r1 = os.getEnv(42)
   assert(false)
@@ -44,7 +44,7 @@ try {
 } catch e : TypeError {
 }
 
-# setEnv type mismatch throws TypeError (new SPEC)
+# setEnv type mismatch throws TypeError
 try {
   r5 = os.setEnv(42, "x")
   assert(false)

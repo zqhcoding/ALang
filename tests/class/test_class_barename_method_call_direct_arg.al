@@ -1,6 +1,6 @@
 # Test: bare method-table call used as the DIRECT argument of another call
 #
-# Bug: a bare method call (implicit this., spec 7.5.7 priority 4) evaluates
+# Bug: a bare method call (implicit this. priority 4) evaluates
 # to a wrong value (0) when it appears as the direct argument expression of
 # another call - class instantiation (NewObject) or an ordinary function
 # call. The same bare call works in ordinary expression contexts
@@ -9,7 +9,7 @@
 # the direct-argument position is miscompiled.
 #
 # Observed: Mk().v == 0, MkViaFn().v == 0
-# Expected: Mk().v == 7, MkViaFn().v == 7 (spec 7.5.7: `Add(x)` is
+# Expected: Mk().v == 7, MkViaFn().v == 7 (`Add(x)` is
 # equivalent to `this.Add(x)`, in every expression position)
 
 class Inner {

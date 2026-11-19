@@ -44,7 +44,7 @@
 namespace lang {
 namespace compiler {
 
-// The canonical annotation type names (SPEC SPEC sec.3.3/SPEC sec.3.3.5/SPEC sec.18.5). 'string' is a
+// The canonical annotation type names. 'string' is a
 // legal alias of 'str'; class names and unknown spellings are rejected with a
 // guiding error instead of silently no-op'ing the annotation.
 bool IsCanonicalAnnotationName(const std::string &name, std::string &canonical) {
@@ -63,7 +63,7 @@ bool IsCanonicalAnnotationName(const std::string &name, std::string &canonical) 
 // Case variants of supported names ('Int', 'String', 'TENSOR', ...) are not
 // legal: the out-param 'guide' carries the canonical spelling so callers can
 // emit ''Int' is incorrect, use 'int'' instead of the generic unsupported
-// error (same guiding-error convention as snake_case method names, SPEC sec.18.6).
+// error (same guiding-error convention as snake_case method names).
 bool LegalAnnotationName(const std::string &name, std::string &canonical, std::string &guide) {
   guide.clear();
   if (IsCanonicalAnnotationName(name, canonical)) {
@@ -98,7 +98,7 @@ std::string AnnotationNameError(const std::string &name, const std::string &guid
 }
 
 // Map a canonical builtin annotation name onto its ConstType for parameter
-// type validation (SPEC 3.3.4). Returns false for names that are not builtin
+// type validation. Returns false for names that are not builtin
 // annotations (the caller treats those as user-class annotations).
 bool BuiltinAnnotationType(const std::string &name, ConstType &out) {
   if (name == "int") {
@@ -336,7 +336,7 @@ bool Compiler::CompileTypeDecl(StmtConstPtr stmt) {
                                  name->columnEnd > name->columnStart ? name->columnEnd - name->columnStart : 1,
                                  "type declaration of '" + varName + "' creates a local, but an outer '" + varName +
                                    "' was read earlier in this scope; declare 'extern " + varName +
-                                   "' to write the outer variable (spec 6.7)");
+                                   "' to write the outer variable");
   }
   LOG_D << "symbol index: " << symIndex;
 

@@ -326,7 +326,7 @@ static FsContext *GetFileCtx(LangModuleApi *api) {
 }
 
 // Throw a typed filesystem error carrying .path (and optionally .errno)
-// extension attributes per SPEC sec.27.3.
+// extension attributes
 static void ThrowFsError(LangModuleApi *api, const char *typeName, const char *msg, const std::string &path) {
   LangSlot pathVal = api->MakeString(path.c_str());
   const char *names[] = {"path"};
@@ -359,7 +359,7 @@ static void RethrowAsyncError(LangModuleApi *api, FsAsyncContext *ctx) {
 }
 
 // Throw ValueError for invalid UTF-8 content at a known byte offset,
-// carrying .position per SPEC sec.12.3.6.
+// carrying .position
 static void ThrowUtf8ValueErrorAt(LangModuleApi *api, const char *funcName, size_t pos) {
   LangSlot posVal = api->MakeInt(static_cast<long>(pos));
   std::string msg = std::string(funcName) + ": content contains invalid UTF-8 bytes";
@@ -367,7 +367,7 @@ static void ThrowUtf8ValueErrorAt(LangModuleApi *api, const char *funcName, size
   api->ThrowTypedErrorEx(api, "ValueError", msg.c_str(), names, &posVal, 1);
 }
 
-// SPEC sec.12.3.6: text reads strip a leading UTF-8 BOM (EF BB BF) so a BOM'd
+// text reads strip a leading UTF-8 BOM (EF BB BF) so a BOM'd
 // file reads identically to its plain form. Returns the content pointer
 // advanced past the BOM and shrinks *len accordingly; the buffer itself stays
 // owned by the caller (only the view moves, never free the returned pointer).
@@ -439,7 +439,7 @@ static std::string ResolvePath(const char *path) {
   // An empty path must not silently resolve to the current directory:
   // weakly_canonical("") yields cwd, which made exists("")/isDir("") report
   // true and opened the cwd on open(""). Keep it empty so the platform call
-  // fails naturally (SPEC 12.3.6: exists("") is false).
+  // fails naturally (exists("") is false).
   if (result.empty()) {
     return result;
   }
@@ -483,7 +483,6 @@ static std::string ResolvePath(const char *path) {
   }
 
   // Step 2: Normalize ., .., symlinks, and relative paths
-  //
   // On Windows the wide (UTF-16) path is used: std::filesystem::weakly_canonical
   // converts a char path through the system ANSI code page when resolving, and
   // throws std::system_error for characters with no ANSI mapping (e.g. CJK on
@@ -523,7 +522,7 @@ static std::string ResolvePath(const char *path) {
 static LangSlot MakeFileObject(LangModuleApi *api, FsContext *ctx) {
   LangSlot obj = api->MakeObject(api);
   if (obj.type != LANG_SLOT_OBJECT) {
-    // SPEC sec.12.3.0: never silently return void — surface the failure.
+    // never silently return void -- surface the failure.
     api->ThrowTypedError(api, "OSError", "fs.open: failed to create file object");
     return api->MakeVoid();
   }
@@ -569,7 +568,7 @@ static LangSlot MakeFileObject(LangModuleApi *api, FsContext *ctx) {
     api->RegisterObjectMethodN(api, obj.value.objVal, "truncate", FsFileTruncate, 1, names);
   }
   api->RegisterObjectMethod(api, obj.value.objVal, "fileno", FsFileFileno, 0);
-  // iter: () -> iterator -- lazy line iterator (SPEC sec.12.3.6 file object).
+  // iter: () -> iterator -- lazy line iterator (file object).
   api->RegisterObjectMethod(api, obj.value.objVal, "iter", FsFileIter, 0);
   api->RegisterObjectMethod(api, obj.value.objVal, "__finalize", FsFileFinalize, 0);
 
@@ -589,7 +588,7 @@ static bool IsBinaryMode(const char *mode) {
   return false;
 }
 
-// SPEC sec.12.3.6 mode table: one of "r"/"w"/"a"/"x" followed by at most one
+// mode table: one of "r"/"w"/"a"/"x" followed by at most one
 // '+' and at most one 'b' in any order (e.g. "r", "rb", "r+", "r+b"). Anything
 // else -- unknown flags, duplicates, trailing junk -- is rejected so a bad
 // mode can never drift into create/truncate behavior by fopen accident.
@@ -623,7 +622,7 @@ LangSlot FsOpen(LangModuleApi *api, LangSlot *args, int argc) {
   std::string origPath = args[0].value.strVal;
   const char *mode = args[1].value.strVal;
 
-  // SPEC sec.12.3.6 mode table: one of "r"/"w"/"a"/"x" with at most one '+'
+  // mode table: one of "r"/"w"/"a"/"x" with at most one '+'
   // and one 'b' appended in any order. Validate the WHOLE string before
   // touching the filesystem: a lax check lets modes like "xy" slip through as
   // plain "w" and silently create or truncate the target file.
@@ -744,7 +743,7 @@ LangSlot FsFileReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
   }
 
   if (argc >= 1 && args[0].type != LANG_SLOT_VOID && args[0].type != LANG_SLOT_INT) {
-    // SPEC sec.12.3.6: size must be an int when provided.
+    // size must be an int when provided.
     api->ThrowTypedError(api, "TypeError", "file.readBytes: size must be an int");
     return api->MakeBytes(api, "", 0);
   }
@@ -837,7 +836,7 @@ LangSlot FsFileRead(LangModuleApi *api, LangSlot *args, int argc) {
   };
 
   if (argc >= 1 && args[0].type != LANG_SLOT_VOID && args[0].type != LANG_SLOT_INT) {
-    // SPEC sec.12.3.6: size must be an int when provided.
+    // size must be an int when provided.
     api->ThrowTypedError(api, "TypeError", "file.read: size must be an int");
     return api->MakeString("");
   }
@@ -951,7 +950,7 @@ LangSlot FsFileWrite(LangModuleApi *api, LangSlot *args, int argc) {
     dataLen = LangSlotStrLen(&args[0]);
   } else if (args[0].type == LANG_SLOT_BYTES) {
     if (!binary) {
-      // SPEC: text mode write accepts str only; bytes require writeBytes
+      // text mode write accepts str only; bytes require writeBytes
       api->ThrowTypedError(api, "TypeError", "file.write: text mode does not accept bytes, use writeBytes");
       return api->MakeInt(0);
     }
@@ -1008,7 +1007,7 @@ LangSlot FsFileSeek(LangModuleApi *api, LangSlot *args, int argc) {
     api->ThrowTypedError(api, "OSError", "file.seek: seek failed");
     return api->MakeInt(-1);
   }
-  // Return new position (per SPEC: seek returns new position)
+  // Return new position (seek returns new position)
   return api->MakeInt(PlatformFileSize(ctx->fileHandle));
 }
 
@@ -1377,7 +1376,7 @@ LangSlot FsReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
 
   // Not in coroutine context - synchronous fallback
   if (api->heapFrame == nullptr) {
-    // SPEC sec.12.3.6: reading a directory is IsADirectoryError — on POSIX
+    // reading a directory is IsADirectoryError -- on POSIX
     // fopen(dir) SUCCEEDS, so an explicit S_ISDIR pre-check is required
     // (fread on a directory silently returns 0 bytes).
     struct stat st;
@@ -1550,7 +1549,7 @@ LangSlot FsWriteFile(LangModuleApi *api, LangSlot *args, int argc) {
     size_t written = fwrite(data, 1, dataLen, fp);
     bool closeFailed = (std::fflush(fp) != 0) || (fclose(fp) != 0);
     if (written != dataLen || closeFailed) {
-      // SPEC sec.12.3.6: disk-full at flush/close time is an OSError.
+      // disk-full at flush/close time is an OSError.
       ThrowFsErrnoError(api, "OSError", "writeFile: write failed", origPath, written != dataLen ? EIO : errno);
       return api->MakeVoid();
     }
@@ -1825,7 +1824,7 @@ LangSlot FsCopy(LangModuleApi *api, LangSlot *args, int argc) {
     api->ThrowTypedError(api, "TypeError", "copyFile requires (src: str, dst: str)");
     return api->MakeVoid();
   }
-  // SPEC sec.12.3.6: preserveMeta must be a boolean (TypeError otherwise).
+  // preserveMeta must be a boolean (TypeError otherwise).
   // false (the default) keeps the plain-copy behavior: the destination gets
   // fresh timestamps and default permissions.
   bool preserveMeta = false;
@@ -1840,11 +1839,11 @@ LangSlot FsCopy(LangModuleApi *api, LangSlot *args, int argc) {
   std::string resolvedSrc = ResolvePath(args[0].value.strVal);
   std::string resolvedDst = ResolvePath(args[1].value.strVal);
 
-  // Check if source is a directory -- copyFile only copies files (SPEC)
+  // Check if source is a directory -- copyFile only copies files
   std::string origSrc = args[0].value.strVal;
   struct stat srcStat;
   if (PlatformStat(resolvedSrc.c_str(), &srcStat) != 0) {
-    // SPEC sec.12.3.6: classify by errno (EACCES -> PermissionError).
+    // classify by errno (EACCES -> PermissionError).
     int err = errno;
     const char *typeName = (err == EACCES || err == EPERM) ? "PermissionError" : "FileNotFoundError";
     ThrowFsErrnoError(api, typeName, "copyFile: cannot stat source", origSrc, err);
@@ -1991,7 +1990,7 @@ LangSlot FsCopy(LangModuleApi *api, LangSlot *args, int argc) {
 // NOTE: Synchronous - metadata ops are fast (< 1ms).
 // Windows maps ERROR_PATH_NOT_FOUND (raised both when a component is missing
 // AND when a component is a file) to std::errc::no_such_file_or_directory,
-// while POSIX mkdir distinguishes ENOTDIR. SPEC sec.12.3.6 requires
+// while POSIX mkdir distinguishes ENOTDIR. The fs module requires
 // NotADirectoryError when a path component is a file, so disambiguate by
 // walking up to the nearest existing ancestor of the (nonexistent) target.
 #ifdef _WIN32
@@ -2010,7 +2009,7 @@ static bool NearestExistingAncestorIsFile(const std::string &path) {
 }
 #endif  // _WIN32
 
-// Classify a mkdir errno per SPEC sec.12.3.6 (full typed-error family with
+// Classify a mkdir errno (full typed-error family with
 // .path/.errno attrs). Kept in one place so the non-recursive and recursive
 // POSIX creation paths throw identically.
 static void ThrowMkdirErrno(LangModuleApi *api, const std::string &origPath, int err) {
@@ -2104,7 +2103,7 @@ LangSlot FsMkdir(LangModuleApi *api, LangSlot *args, int argc) {
   bool recursive = false;
   bool existOk = false;
   unsigned int mode = 0755;
-  // SPEC sec.12.3.6: recursive/existOk must be booleans (TypeError otherwise).
+  // recursive/existOk must be booleans (TypeError otherwise).
   if (argc >= 2 && args[1].type != LANG_SLOT_VOID) {
     if (args[1].type != LANG_SLOT_BOOL) {
       api->ThrowTypedError(api, "TypeError", "mkDir: recursive must be a bool");
@@ -2119,7 +2118,7 @@ LangSlot FsMkdir(LangModuleApi *api, LangSlot *args, int argc) {
     }
     existOk = args[2].value.boolVal;
   }
-  // SPEC sec.12.3.6: mode must be an int in 0..0o7777 (ValueError otherwise);
+  // mode must be an int in 0..0o7777 (ValueError otherwise);
   // absent/void keeps the 0o755 default. umask applies per mkdir(2). Windows
   // ignores the parameter (no POSIX permission bits).
   if (argc >= 4 && args[3].type != LANG_SLOT_VOID) {
@@ -2163,10 +2162,10 @@ LangSlot FsMkdir(LangModuleApi *api, LangSlot *args, int argc) {
     created = std::filesystem::create_directory(resolvedPath, ec);
   }
   if (ec) {
-    // SPEC sec.12.3.6: full errno classification with .path/.errno attrs.
+    // full errno classification with .path/.errno attrs.
     if (ec == std::errc::no_such_file_or_directory) {
       // Disambiguate Windows ERROR_PATH_NOT_FOUND: a component that exists as
-      // a file means the path traverses a file -> NotADirectoryError (SPEC).
+      // a file means the path traverses a file -> NotADirectoryError.
       if (NearestExistingAncestorIsFile(resolvedPath)) {
         ThrowFsErrnoError(api, "NotADirectoryError", "mkDir: a path component is not a directory", origPath, ENOTDIR);
         return api->MakeVoid();
@@ -2343,7 +2342,7 @@ LangSlot FsListdir(LangModuleApi *api, LangSlot *args, int argc) {
     }
     api->ListAppend(api, &list, api->MakeString(entry->d_name));
   }
-  // readdir returning nullptr with errno != 0 signals an I/O error, not EOF —
+  // readdir returning nullptr with errno != 0 signals an I/O error, not EOF  --
   // fail loudly instead of silently returning a partial listing.
   int readErr = errno;
   closedir(dir);
@@ -2399,7 +2398,7 @@ LangSlot FsSize(LangModuleApi *api, LangSlot *args, int argc) {
     }
     return api->MakeInt(-1);
   }
-  // Directory returns -1 (impl-defined, per SPEC)
+  // Directory returns -1 (impl-defined)
   if (S_ISDIR(st.st_mode)) {
     return api->MakeInt(-1);
   }
@@ -2412,7 +2411,7 @@ LangSlot FsRealpath(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeVoid();
   }
   const std::string &input = args[0].value.strVal;
-  // SPEC: realpath no longer expands ~ (path.expandUser handles that).
+  // realpath no longer expands ~ (path.expandUser handles that).
   // Do lexical normalization + symlink resolution and always return an absolute
   // path; relative inputs resolve against the current directory. On Windows the
   // wide path is used so CJK names survive the ANSI code page conversion the
@@ -2457,7 +2456,7 @@ LangSlot FsWriteBytes(LangModuleApi *api, LangSlot *args, int argc) {
   std::string origPath = args[0].value.strVal;
   std::string resolvedPath = ResolvePath(args[0].value.strVal);
   // Validate BEFORE opening (a failed call must not truncate/create the
-  // target file). SPEC sec.12.3.6: data is bytes-only.
+  // target file). data is bytes-only.
   const char *data = ((LangBytesBuffer *)args[1].value.ptrVal)->data;
   size_t dataLen = ((LangBytesBuffer *)args[1].value.ptrVal)->len;
   FILE *fp = PlatformFopen(resolvedPath.c_str(), "wb");
@@ -2593,7 +2592,7 @@ LangSlot FsIslink(LangModuleApi *api, LangSlot *args, int argc) {
     api->ThrowTypedError(api, "TypeError", "isLink requires a string path");
     return api->MakeBool(0);
   }
-  // Check the ORIGINAL path, not ResolvePath — ResolvePath uses
+  // Check the ORIGINAL path, not ResolvePath -- ResolvePath uses
   // weakly_canonical which follows symlinks, so is_symlink on the resolved
   // (canonical) path always returns false for valid symlinks.
   std::error_code ec;
@@ -2609,7 +2608,7 @@ LangSlot FsStat(LangModuleApi *api, LangSlot *args, int argc) {
   std::string resolvedPath = ResolvePath(args[0].value.strVal);
   struct stat st;
   if (PlatformStat(resolvedPath.c_str(), &st) != 0) {
-    // SPEC sec.12.3.6: classify by errno (EACCES -> PermissionError).
+    // classify by errno (EACCES -> PermissionError).
     int err = errno;
     const char *typeName = (err == EACCES || err == EPERM) ? "PermissionError" : "FileNotFoundError";
     ThrowFsErrnoError(api, typeName, "stat: cannot stat path", origPath, err);
@@ -2622,7 +2621,7 @@ LangSlot FsStat(LangModuleApi *api, LangSlot *args, int argc) {
     std::error_code linkEc;
     isLink = std::filesystem::is_symlink(origPath, linkEc);
   }
-  // SPEC sec.12.3.6: stat returns a dict.
+  // stat returns a dict.
   // Platform-native file attributes: Windows exposes hidden/system from
   // GetFileAttributesExW and fills ctime/atime from the Win32 file times
   // (MSVCRT stat leaves them at 0); POSIX reports hidden/system as false
@@ -2661,7 +2660,7 @@ LangSlot FsChmod(LangModuleApi *api, LangSlot *args, int argc) {
   return api->MakeVoid();
 #else
   if (chmod(resolvedPath.c_str(), static_cast<mode_t>(args[1].value.intVal)) != 0) {
-    // SPEC sec.12.3.6: ENOENT -> FileNotFoundError, EACCES -> PermissionError.
+    // ENOENT -> FileNotFoundError, EACCES -> PermissionError.
     int err = errno;
     const char *typeName = "OSError";
     const char *msg = "chmod: failed to change permissions";
@@ -2686,7 +2685,7 @@ LangSlot FsTouch(LangModuleApi *api, LangSlot *args, int argc) {
   }
   std::string origPath = args[0].value.strVal;
   std::string resolvedPath = ResolvePath(args[0].value.strVal);
-  // SPEC sec.12.3.6: an existing file gets its mtime/atime updated. utime(2)
+  // an existing file gets its mtime/atime updated. utime(2)
   // does exactly that (also for directories); only when nothing exists yet
   // fall back to creating it via fopen "a", which stamps fresh times itself.
   if (PlatformUtime(resolvedPath.c_str()) == 0) {
@@ -2696,7 +2695,7 @@ LangSlot FsTouch(LangModuleApi *api, LangSlot *args, int argc) {
   if (err == ENOENT) {
     FILE *fp = PlatformFopen(resolvedPath.c_str(), "a");
     if (fp == nullptr) {
-      // SPEC sec.12.3.6: EACCES -> PermissionError.
+      // EACCES -> PermissionError.
       err = errno;
       const char *typeName = (err == EACCES || err == EPERM) ? "PermissionError" : "OSError";
       ThrowFsErrnoError(api, typeName, "touch: cannot create file", origPath, err);
@@ -2727,7 +2726,7 @@ LangSlot FsScanDir(LangModuleApi *api, LangSlot *args, int argc) {
   std::string origPath = args[0].value.strVal;
   std::string resolvedPath = ResolvePath(args[0].value.strVal);
   {
-    // SPEC sec.12.3.6: distinguish missing (ENOENT) from not-a-directory
+    // distinguish missing (ENOENT) from not-a-directory
     // (ENOTDIR) from permission problems (EACCES). PlatformStat + errno:
     // libc++ sets ec even for ENOENT, so the error_code form cannot
     // distinguish missing from other failures portably.
@@ -2782,7 +2781,7 @@ LangSlot FsScanDir(LangModuleApi *api, LangSlot *args, int argc) {
 #endif
   }
   if (ec) {
-    // SPEC sec.12.3.6: the pre-check above only stats the directory itself
+    // the pre-check above only stats the directory itself
     // (needs no read permission on the target). The open/iterate step is
     // where EACCES (mode bits, platform permission frameworks) and other
     // iteration failures surface, and it must throw like every other error
@@ -2819,7 +2818,7 @@ LangSlot FsScanDir(LangModuleApi *api, LangSlot *args, int argc) {
     PlatformFileInfo entryInfo = PlatformFileInfoOf(PathToU8(entry.path()).c_str());
     api->DictPut(api, &item, api->MakeString("hidden"), api->MakeBool(entryInfo.hidden ? 1 : 0));
     auto fsize = entry.file_size(ec);
-    // SPEC sec.12.3.6: directories report size -1.
+    // directories report size -1.
     long sizeVal;
     if (entry.is_directory(ec)) {
       sizeVal = -1;
@@ -2845,7 +2844,7 @@ LangSlot FsScanDir(LangModuleApi *api, LangSlot *args, int argc) {
   return result;
 }
 
-// ========== fs.walk: lazy iterator (SPEC sec.12.3.6 -> iterator) ==========
+// ========== fs.walk: lazy iterator ==========
 
 // Native state for the walk generator. Holds the recursive directory
 // iterator by value (moved in). No GC references are held: paths are
@@ -2879,7 +2878,7 @@ static void FsWalkBuildEntry(LangModuleApi *api, LangSlot *out, const std::files
     }
   }
 
-  // SPEC sec.12.3.6: walk yields forward-slash paths on every platform so
+  // walk yields forward-slash paths on every platform so
   // results compose with the path module (Windows std::filesystem emits '\').
   std::string dirStr = PathToU8(dir);
 #ifdef _WIN32
@@ -2899,7 +2898,7 @@ static void FsWalkBuildEntry(LangModuleApi *api, LangSlot *out, const std::files
 // Advance to the next directory. The root is produced first, then the
 // recursive iterator descends depth-first. Non-directory entries are skipped.
 // Unreadable subtrees are skipped (matching os.walk's onerror=None
-// convention; SPEC sec.12.3.6 notes this).
+// convention; the fs module documents this).
 static bool FsWalkNext(void *userCtx, LangSlot *out) {
   auto *w = static_cast<FsWalkCtx *>(userCtx);
   LangModuleApi *api = w->api;
@@ -2981,7 +2980,7 @@ LangSlot FsWalk(LangModuleApi *api, LangSlot *args, int argc) {
   auto *ctx = new FsWalkCtx();
   ctx->api = api;
   // skip_permission_denied: unreadable subtrees are skipped like Python
-  // os.walk(onerror=None) (SPEC sec.12.3.6). The plain constructor would
+  // os.walk(onerror=None). The plain constructor would
   // throw a std::filesystem exception here, which terminates the whole
   // process at this native-module boundary.
   std::error_code openEc;
@@ -3036,7 +3035,7 @@ LangSlot FsFileFlush(LangModuleApi *api, LangSlot *args, int argc) {
   flushFailed = fflush(ctx->fileHandle) != 0 ? 1 : 0;
   api->EndNativeWait(api);
   if (flushFailed) {
-    // SPEC sec.12.3.6: flush failure (disk full) throws OSError.
+    // flush failure (disk full) throws OSError.
     api->ThrowTypedError(api, "OSError", "file.flush: flush failed");
     return api->MakeVoid();
   }
@@ -3050,7 +3049,7 @@ LangSlot FsFileTruncate(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeVoid();
   }
   if (argc >= 1 && args[0].type != LANG_SLOT_VOID && args[0].type != LANG_SLOT_INT) {
-    // SPEC sec.12.3.6: size must be an int when provided.
+    // size must be an int when provided.
     api->ThrowTypedError(api, "TypeError", "file.truncate: size must be an int");
     return api->MakeVoid();
   }
@@ -3071,14 +3070,14 @@ LangSlot FsFileTruncate(LangModuleApi *api, LangSlot *args, int argc) {
   rc = ftruncate(fileno(ctx->fileHandle), newSize);
 #endif
   if (rc != 0) {
-    // SPEC sec.12.3.6: truncate failure (disk full, permissions) throws OSError.
+    // truncate failure (disk full, permissions) throws OSError.
     api->ThrowTypedError(api, "OSError", "file.truncate: truncate failed");
     return api->MakeVoid();
   }
   return api->MakeVoid();
 }
 
-// ========== file.iter(): lazy line iterator (SPEC sec.12.3.6) ==========
+// ========== file.iter(): lazy line iterator ==========
 
 // Snapshot-based line iterator: lines are captured at call time because the
 // FILE* may be closed while the iterator object is still alive (holding the

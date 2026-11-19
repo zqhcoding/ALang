@@ -1,5 +1,5 @@
 #!al
-# SPEC 6.2.3: containers are passed by reference -- in-place modifications
+# containers are passed by reference -- in-place modifications
 # inside the function are visible to the caller; re-assigning the parameter
 # only rebinds the local name. Scalars are passed by value.
 function AppendTo(xs) {
@@ -33,4 +33,4 @@ function Bump(x) {
 }
 assert(Bump(scalar) == 15, "scalar return value")
 assert(scalar == 5, "scalar remains unchanged (by value)")
-<: "PASS: 6.2.3 container params are by-reference"
+<: "PASS: container params are by-reference"

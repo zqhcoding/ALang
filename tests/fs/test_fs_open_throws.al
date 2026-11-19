@@ -1,5 +1,4 @@
-# SPEC sec.12.3.6: fs.open throws typed exceptions on failure (was returning void)
-# This test is RED until impl is fixed to throw exceptions
+# fs.open throws typed exceptions on failure (was returning void)
 import fs
 
 # Test 1: non-existent file in read mode throws FileNotFoundError

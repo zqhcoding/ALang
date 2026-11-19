@@ -1,4 +1,4 @@
-# Test re error paths - SPEC 12.3.1 (typed-catch guards; no vacuous catches)
+# Test re error paths (typed-catch guards; no vacuous catches)
 import re
 
 # --- malformed pattern throws RegexError ---

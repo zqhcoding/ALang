@@ -1,6 +1,6 @@
 #!al
 # M:N parallel runtime verification (AL_CO_MN=1 + AL_CO_MAXPROCS>1).
-# Asserts only parallel-stable properties (SPEC 13 rule: no cross-coroutine
+# Asserts only parallel-stable properties (the parallel contract: no cross-coroutine
 # interleaving pinning): final states, mutex/atomic arbitration, channel
 # FIFO handoff, coScope fail-fast, and scheduler transparency of results.
 import os

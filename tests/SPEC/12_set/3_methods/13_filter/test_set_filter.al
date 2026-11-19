@@ -1,6 +1,6 @@
 #!al
 
-# SPEC 12.3.13: filter
+# filter
 
 function Odd(x) {
   return x % 2 == 1
@@ -11,4 +11,4 @@ f = s.filter(Odd)
 assert(f.len == 2)
 assert(f.contains(1) && f.contains(3))
 
-<: "PASS: §12.3.13 filter\n"
+<: "PASS: filter\n"

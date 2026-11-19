@@ -1,4 +1,4 @@
-# SPEC sec.12.3.6: fs new interfaces - writeBytes, isLink, walk, stat, chmod, touch, FileObj new methods
+# fs new interfaces - writeBytes, isLink, walk, stat, chmod, touch, FileObj new methods
 import fs
 import path
 import sys

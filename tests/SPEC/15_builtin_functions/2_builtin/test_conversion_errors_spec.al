@@ -1,5 +1,5 @@
 #!al
-# SPEC 15.2: type conversion error paths
+# type conversion error paths
 
 # int("abc") throws
 try {

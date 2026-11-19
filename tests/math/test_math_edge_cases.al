@@ -1,4 +1,4 @@
-# SPEC §12.3.4: math edge cases - round half away from zero, trunc vs floor, random range
+# math edge cases - round half away from zero, trunc vs floor, random range
 import math
 
 # Test 1: math.round half away from zero (NOT banker's rounding)

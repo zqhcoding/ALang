@@ -1,4 +1,4 @@
-# Test Match object methods - SPEC 12.3.1
+# Test Match object methods
 import re
 
 # --- group ---

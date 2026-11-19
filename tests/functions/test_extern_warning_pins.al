@@ -1,12 +1,12 @@
 #!al
 # Pins for the extern scope warnings and their switches, driven through child
 # processes so env suppression is observable:
-#   1. spec 6.7 warned site: warning present, creation still works, exit 0
+# 1. the extern warning fires: warning present, creation still works, exit 0
 #   2. AL_WARN_SUPPRESS=1 silences the warning
-#   3. spec 6.7: a name bound at module level after the extern site resolves
+# 3. a name bound at module level after the extern site resolves
 #      normally (single-pass compiler must not flag it)
-#   4. spec 6.7.1: extern after a local assignment warns and does not rebind
-#   5. spec 6.7.1: reading the outer name before extern does not warn
+# 4. extern after a local assignment warns and does not rebind
+# 5. reading the outer name before extern does not warn
 
 import os
 import fs
@@ -56,7 +56,7 @@ assert(textWarn.find(WARN_MSG) != -1, "case1: warning missing, got: " + textWarn
 # Case 1b (bytecode-cache replay pin): the second run of the same file hits
 # the .alc cache written by the first run - the stored compile diagnostics
 # must be replayed so a cached run stays observably identical to the fresh
-# one (spec 6.7). Without replay this case fails exactly like the suite's
+# one. Without replay this case fails exactly like the suite's
 # single-worker round did (cache left by the main round).
 try {
     textWarnCached = os.popen(ALBIN + " " + CASE_WARN + " 2>&1", "r")
@@ -98,7 +98,7 @@ try {
 }
 assert(textLater.find("warning:") == -1, "case3: later-declared global must not warn, got: " + textLater)
 
-# Case 4 (spec 6.7.1): extern declared after a local assignment does not
+# Case 4: extern declared after a local assignment does not
 # rebind -- writes keep targeting the local and a warning points at the
 # declaration. Reads of the outer name before the declaration are fine.
 caseLateDecl = "#!al\n"
@@ -122,7 +122,7 @@ try {
 }
 assert(textLateDecl.find(LATE_DECL_MSG) != -1, "case4: late-declaration warning missing, got: " + textLateDecl)
 
-# Case 5 (spec 6.7.1): reading the outer name before extern is NOT a local
+# Case 5: reading the outer name before extern is NOT a local
 # assignment -- the declaration rebinds normally and must not warn.
 caseReadFirst = "#!al\n"
 caseReadFirst = caseReadFirst + "g = 5\n"

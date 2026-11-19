@@ -1,4 +1,4 @@
-# SPEC 14.2.5 waitAll(list[, timeoutMs]): waits every coroutine, returns the
+# waitAll(list[, timeoutMs]): waits every coroutine, returns the
 # results in input order; a faulted target rethrows its catchable fault;
 # expiry throws TimeoutError and never cancels the targets.
 # Yield-based coros (no sleeps): deterministic under any pump timing.

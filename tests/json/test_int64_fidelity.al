@@ -1,6 +1,6 @@
 #!al
 # Guard: int64-range integers survive json parse/stringify round-trips
-# exactly (SPEC 12.3). cJSON parses numbers via strtod, so literals beyond
+# exactly. cJSON parses numbers via strtod, so literals beyond
 # the 2^53 double boundary used to lose low bits AND flip to float; big
 # integer literals are now preserved by their raw digit text.
 import json
@@ -21,11 +21,11 @@ assert(s.find("9007199254740993") >= 0, %"stringify must emit exact int64 digits
 y = json.parse(s)
 assert(y["snowflake"] == x["snowflake"], "round-trip must preserve the snowflake id")
 
-# beyond int64 stays float (SPEC)
+# beyond int64 stays float
 big = json.parse('{"v": 12345678901234567890}')
 assert(type(big["v"]).name == "float", "beyond int64 must be float")
 
-# int64 boundary tokens must degrade to float, never clamp (SPEC 12.3):
+# int64 boundary tokens must degrade to float, never clamp:
 # strtoll on a magnitude beyond int64 sets ERANGE; the payload path used to
 # ignore it and silently clamp 2^63 to INT64_MAX / -(2^63+1) to INT64_MIN.
 b63 = json.parse("9223372036854775808")

@@ -693,7 +693,7 @@ static void ApiDictPut(LangModuleApi *api, LangSlot *dict, LangSlot key, LangSlo
   Slot vmKey = ConvertLangSlotToVmSlot(vm, key);
   Slot vmVal = ConvertLangSlotToVmSlot(vm, val);
   obj->dictData->entries.Insert(vmKey, std::move(vmVal));
-  // The container element is a consuming sink (SPEC 22.6 ownership contract):
+  // The container element is a consuming sink (ownership contract):
   // the stored VM slot took its own reference in ConvertLangSlotToVmSlot, so
   // the Make*-handout pin must be released here. Without it, every nested
   // dict/list a module builds (json.parse per JSON node) keeps its pin and
@@ -1744,7 +1744,7 @@ static GcRoundKind GcCollectModeArg(LangSlot *args, int argc) {
   return GcRoundKind::kDiag;  // invalid - caller turns it into a TypeError
 }
 
-// Capability runtime API (SPEC 20.9): map the capability name string onto
+// Capability runtime API: map the capability name string onto
 // the policy checks. Returns false for unknown capability names.
 static bool CapabilityKindFromName(const std::string &name, CapabilityKind &out) {
   if (name == "fs.read") {
@@ -2298,7 +2298,7 @@ void InitBuiltinNativeModule(const std::string &moduleName, LangModuleApi *api) 
     return;
   }
   if (moduleName == "capability") {
-    // Capability runtime API (SPEC 20.9): query reports the current policy
+    // Capability runtime API: query reports the current policy
     // verdict, request reports what a host prompt would grant (false in
     // non-interactive gated runs), revoke irreversibly narrows the policy.
     api->RegisterFunction(api, "query", CapabilityQueryFn, -1);

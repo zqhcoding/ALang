@@ -1,4 +1,4 @@
-# Test exec() builtin - SPEC 18.6
+# Test exec() builtin
 # exec(code[, globals, locals]) -> void: same as eval but no return value
 
 # exec with simple statement (no return)

@@ -1,5 +1,5 @@
 #!al
-# SPEC 8.3.1/SPEC 8.3.5: exception taxonomy -- precise catch filtering and
+# exception taxonomy -- precise catch filtering and
 # backward-compatible subclass behavior after the classification evolution.
 
 # --- NameError: use-before-initialization ---
@@ -76,7 +76,7 @@ try {
   assert(false, "expected AttributeError, got: " + type(e).name)
 }
 
-# --- NotImplementedError: defined per spec SPEC 8.3.5 (reserved; the slice-assignment
+# --- NotImplementedError: defined (reserved; the slice-assignment
 # trigger is currently rejected at compile time, so no in-language catch test) ---
 
 # --- Compat: subclass catches keep working through the hierarchy ---
@@ -111,4 +111,4 @@ try {
   assert(s.find("IndexError: ") >= 0)
 }
 
-<: "PASS: §8.3.1/§8.3.5 exception taxonomy catch filtering"
+<: "PASS: exception taxonomy catch filtering"

@@ -15,4 +15,4 @@ result = true || SetSideEffect()
 assert(result)
 assert(!sideEffect)
 
-<: "PASS: §4.5.4 short-circuit evaluation\n"
+<: "PASS: short-circuit evaluation\n"

@@ -68,7 +68,7 @@ assert(p3.wait(3000) == "closed", "closer completed")
 
 # 4. cancel interrupts a parked deadline-less select. The caught error name
 #    rides the coroutine's return value (a coroutine's module-global writes
-#    are not synchronized back to main, SPEC 13.5).
+# are not synchronized back to main).
 ch4 = channel(0)
 function ParkForever(ch) {
     try {

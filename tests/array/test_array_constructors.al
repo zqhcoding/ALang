@@ -1,4 +1,4 @@
-# Test array module constructors - SPEC 12.3.5
+# Test array module constructors
 # Focused on edge cases not covered by test_array_module.al
 import array
 import math
@@ -113,11 +113,11 @@ assert(approx(a3.toList()[0], 0.0))
 assert(approx(a3.toList()[4], 8.0))
 
 # arange(start, stop, step) - negative step
-# Per Python/SPEC convention: arange(10, 0, -3) should produce [10, 7, 4, 1] (4 elements)
+# Per Python convention: arange(10, 0, -3) should produce [10, 7, 4, 1] (4 elements)
 # using half-open interval [start, stop) with step direction.
 a4 = array.arange(10, 0, -3)
-# RED: impl produces only 3 elements [10, 7, 4] — missing the boundary value 1.
-# Per SPEC's half-open interval semantics, this should be 4 elements.
+# arange(10, 0, -3) yields [10, 7, 4, 1] -- the boundary value 1 is included.
+# Half-open interval semantics: this must be 4 elements.
 assert(a4.size == 4)
 assert(approx(a4.toList()[0], 10.0))
 assert(approx(a4.toList()[3], 1.0))

@@ -1,6 +1,6 @@
 #!al
 # JIT/interpreter equivalence for bitwise and shift operators in hot loops
-# (SPEC 4.3): &, |, ^, ~, <<, >> recorded through fused and stack forms must
+# &, |, ^, ~, <<, >> recorded through fused and stack forms must
 # match the interpreter bit-for-bit, including the 1<<63 wrap and arithmetic
 # right shift sign extension.
 

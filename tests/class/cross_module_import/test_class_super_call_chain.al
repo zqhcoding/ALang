@@ -1,5 +1,5 @@
 # Doubly cross-module super-call chain: Sub -> Base (module B) -> Grand
-# (module A). SPEC 7.9.4: qualified calls bind this to the instance, for
+# (module A). qualified calls bind this to the instance, for
 # every ancestor reachable through the chain, with positional and keyword
 # arguments.
 import super_call_chain_b_lib.Base

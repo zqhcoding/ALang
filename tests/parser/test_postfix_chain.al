@@ -1,6 +1,6 @@
 #!al
 # Parser: postfix chains — attribute / call / subscript suffixes
-# stack arbitrarily on any receiver. Regression family for the stage-1
+# stack arbitrarily on any receiver. Regression family for the
 # literal-receiver fixes (ParseCallAndAttribute unification).
 
 # string receivers

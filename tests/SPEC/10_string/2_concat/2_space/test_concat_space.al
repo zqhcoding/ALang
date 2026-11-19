@@ -1,6 +1,6 @@
 #!al
 
-# SPEC 10.2.2: String concatenation with space
+# String concatenation with space
 
 a = "hello"
 b = " "
@@ -12,4 +12,4 @@ assert(result == "hello world")
 result = a + " " + c
 assert(result == "hello world")
 
-<: "PASS: §10.2.2 concat with space\n"
+<: "PASS: concat with space\n"

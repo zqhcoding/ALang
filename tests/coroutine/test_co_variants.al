@@ -1,4 +1,4 @@
-# Coroutine creation variants and observation edges (SPEC 13.1 / 13.4 /
+# Coroutine creation variants and observation edges (the
 # 13.13.4): co on methods/intrinsics/native functions, faults from arity,
 # bare rethrow, coro-returning-coro, wait-cycle detection, introspection
 # drain, co-block. Self-wait on the running coroutine's own handle must
@@ -31,7 +31,7 @@ assert(type(hp.result).name == "void", "co intrinsic void result")
 hf = co fs.exists("SPEC_zh.md")
 assert(hf.result == true, "co native function result")
 
-# arity mismatch is rejected at the spawn point (SPEC 13.1: the spawn keeps
+# arity mismatch is rejected at the spawn point (the spawn keeps
 # the plain-call missing-argument contract - the fault is no longer deferred
 # to the callee body as a "used before initialization" NameError)
 function Two(a, b) {

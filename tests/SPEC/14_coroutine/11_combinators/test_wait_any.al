@@ -1,4 +1,4 @@
-# SPEC 14.2.6 waitAny(list[, timeoutMs]): returns the INDEX of the first
+# waitAny(list[, timeoutMs]): returns the INDEX of the first
 # completed coroutine (registration order breaks ties); expiry throws
 # TimeoutError; empty list is a ValueError. Yield-based coros: deterministic.
 function Mk(v, n) {

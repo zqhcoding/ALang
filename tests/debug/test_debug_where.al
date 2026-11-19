@@ -1,4 +1,4 @@
-# Test debug.where - SPEC 12.3.12
+# Test debug.where
 import debug
 
 # where() returns a list of frame dicts
@@ -25,7 +25,7 @@ assert(first["filename"].len > 0)
 assert(first["lineno"] > 0)
 assert(first["codeType"].len > 0)
 
-# Per SPEC, where() should also include `locals` field
+# where() should also include the `locals` field
 # (impl may or may not include it; if present, it's a dict)
 if first.contains("locals") {
     assert(type(first["locals"]).name == "dict")

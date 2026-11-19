@@ -1,5 +1,5 @@
 #!al
-# Guard: http.server serves TLS when cert= + key= are provided (SPEC 12.3.2
+# Guard: http.server serves TLS when cert= + key= are provided (server-side
 # server-side TLS). A local self-signed certificate stands in for a real one:
 #   - https request with caBundle=<cert> -> 200
 #   - https request with default verify  -> VerifyError (chain untrusted)

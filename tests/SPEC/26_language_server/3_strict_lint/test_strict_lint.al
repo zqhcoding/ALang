@@ -1,5 +1,5 @@
 #!al
-# SPEC 26.3.1: --check --strict emits WARNING diagnostics for the three lint
+# --check --strict emits WARNING diagnostics for the three lint
 # families and stays silent without --strict.
 import fs
 import os

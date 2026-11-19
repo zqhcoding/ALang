@@ -1,4 +1,4 @@
-# SPEC 14.13 mutex/atomic: atomic RMW under concurrency; mutex critical
+# mutex/atomic: atomic RMW under concurrency; mutex critical
 # sections with FIFO ownership transfer.
 import time
 

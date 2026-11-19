@@ -1,5 +1,5 @@
 #!al
-# SPEC 15.2: setRawMode(bool) -> void; enable/disable terminal raw mode
+# setRawMode(bool) -> void; enable/disable terminal raw mode
 
 # setRawMode returns void
 r1 = setRawMode(true)

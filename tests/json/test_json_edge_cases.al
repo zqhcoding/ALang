@@ -1,4 +1,4 @@
-# SPEC §12.3.10: json edge cases - nested, escape, type mapping, round-trip
+# json edge cases - nested, escape, type mapping, round-trip
 import json
 
 # Test 1: nested dict/list serialization

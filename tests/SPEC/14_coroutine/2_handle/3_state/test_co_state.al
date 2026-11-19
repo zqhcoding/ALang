@@ -1,5 +1,5 @@
 #!al
-# SPEC 14.2.3: .state -- coroutine state string attribute
+# .state -- coroutine state string attribute
 # Returns "ready", "running", "suspended", "waiting", or "done"
 
 # A freshly spawned coroutine is ready/running only until a worker finishes

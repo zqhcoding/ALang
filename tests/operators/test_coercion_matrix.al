@@ -1,6 +1,6 @@
 #!al
 # Element-wise list comparison helper logic shared by operator/array tests.
-# Container == is object identity (SPEC 4.2: same-type objects compare by
+# Container == is object identity (same-type objects compare by
 # pointer), so value comparison must walk elements.
 
 function ListEq(x, y) {
@@ -25,9 +25,9 @@ function ListEq(x, y) {
     return true
 }
 
-# --- coercion matrix (SPEC 4.2 table + special behaviors) ---
+# --- coercion matrix (table + special behaviors) ---
 
-# int x int -> int (except / -> float; SPEC 4.2: unlike C/C++)
+# int x int -> int (except / -> float; unlike C/C++)
 assert(7 + 2 == 9 && 7 - 2 == 5 && 7 * 2 == 14)
 assert(type(7 + 2).name == "int")
 q = 20 / 5
@@ -74,7 +74,7 @@ ExpectTypeError(AddStrFloat)
 ExpectTypeError(SubStr)
 ExpectTypeError(MulStr)
 
-# bool arithmetic -> TypeError (SPEC 4.2: bool never participates in math)
+# bool arithmetic -> TypeError (bool never participates in math)
 function AddBoolBool() {
     return true + true
 }
@@ -84,7 +84,7 @@ function AddBoolInt() {
 ExpectTypeError(AddBoolBool)
 ExpectTypeError(AddBoolInt)
 
-# list + list -> new list; list + scalar -> new list (SPEC 4.2 special rules)
+# list + list -> new list; list + scalar -> new list (special rules)
 a = [1, 2]
 b = a + [3, 4]
 assert(ListEq(b, [1, 2, 3, 4]))
@@ -149,7 +149,7 @@ function TildeStr() {
 }
 ExpectTypeError(TildeStr)
 
-# comparison rules (SPEC 4.2 comparison type rules)
+# comparison rules (comparison type rules)
 assert(1 < 1.5 && 2.0 == 2 && 3 >= 2.5)
 assert("B" < "a", "string compare is codepoint order")
 assert("abc" == "abc")
@@ -168,7 +168,7 @@ assert(!(v == 0))
 assert(!(v == ""))
 
 # bitwise & | ^ and shifts (4.3). Parenthesized: comparisons bind tighter
-# than & per SPEC 15 (see tests/operators/test_prec_eq_vs_bitand.al).
+# than & (see tests/operators/test_prec_eq_vs_bitand.al).
 assert((6 & 3) == 2 && (6 | 3) == 7 && (6 ^ 3) == 5)
 assert(5 >> 1 == 2)
 assert(-4 >> 1 == -2, ">> is arithmetic shift")

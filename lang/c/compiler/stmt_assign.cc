@@ -83,7 +83,7 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
   }
 
   // Pre-bind the assignment target as a local BEFORE compiling the RHS when
-  // this statement creates the local (spec 6.7: assignment creates a local;
+  // this statement creates the local (assignment creates a local;
   // locals are function-scoped per 3.4). A self-referencing RHS - e.g.
   // 'mk = function() { ... mk() ... }' - must resolve the target to the new
   // local slot, both for direct recursion and for closures created inside
@@ -139,7 +139,7 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
     // function body) keeps the legacy flow: the read must resolve through
     // the scope chain and mark the read-then-write guard, which a pre-bound
     // local would hijack. A module-scope hit does not block by itself: the
-    // local shadows the module binding (spec 6.7) and the closure's reads
+    // local shadows the module binding and the closure's reads
     // capture the local, which is exactly the self-referencing-closure
     // contract; only a direct read mixes the two scopes and needs the old
     // resolution + compile error.
@@ -173,7 +173,7 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
     const auto &targetName = *target->expr.Name.identifier;
 
     // A 'const' declaration must create its own binding: redeclaring an
-    // existing name as const would silently keep it mutable (spec 3.4).
+    // existing name as const would silently keep it mutable.
     if (stmt->stmt.Assign.isConst && FindSymbolIndex(targetName) != -1 && !IsOuterScopeSymbol(targetName)) {
       frontend::RaiseFrontendFatal(parser_->filename(), lineno, target->columnStart, targetColLen,
                                    "const declaration of '" + targetName + "' conflicts with an existing variable");
@@ -183,7 +183,7 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
     auto localIndex = FindSymbolIndex(targetName);
     // A class-attribute name interned by an earlier member READ (LoadAttr/
     // StoreAttr offsets share the pool but own no frame slot) is not a local:
-    // the bare write must keep storing through the implicit this (spec 7.5.7),
+    // the bare write must keep storing through the implicit this,
     // not hijack the interned entry as a StoreLocal target. A real local
     // (parameter, assignment, for-in element, pre-bind) keeps its slot.
     if (localIndex != -1 && CurrentCode().localDeclNames.count(targetName) == 0) {
@@ -203,7 +203,7 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
       }
     }
     if (localIndex != -1 && !IsOuterScopeSymbol(targetName)) {
-      // A const binding rejects every later store (spec 3.4).
+      // A const binding rejects every later store.
       if (IsSymbolConst(CurrentCodeIndex(), localIndex)) {
         frontend::RaiseFrontendFatal(parser_->filename(), lineno, target->columnStart, targetColLen,
                                      "cannot assign to constant '" + targetName + "'");
@@ -338,8 +338,8 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
     }
 
     // Assignment to an outer-scope name without 'extern' creates a new local
-    // (spec 6.7): reads auto-resolve through the scope chain, writes never
-    // propagate implicitly. Only an 'extern' declaration turns the store into
+    // (reads auto-resolve through the scope chain, writes never
+    // propagate implicitly). Only an 'extern' declaration turns the store into
     // StoreUpvalue/StoreGlobal.
 
     // New variable assignment (not yet in symbol pool)
@@ -357,7 +357,7 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
           frontend::RaiseFrontendFatal(parser_->filename(), lineno, target->columnStart, targetColLen,
                                        "assignment to '" + targetName + "' creates a local, but an outer '" +
                                          targetName + "' was read earlier in this scope; declare 'extern " +
-                                         targetName + "' to write the outer variable (spec 6.7)");
+                                         targetName + "' to write the outer variable");
         }
         localIndex = AddSymbol(targetName);
         if (stmt->stmt.Assign.isConst) {
@@ -466,7 +466,7 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
       }
 
       // 2. Try global symbol pool (for module namespace objects stored as globals).
-      // Attribute-first for bare member writes too (spec 7.5.7): a class
+      // Attribute-first for bare member writes too: a class
       // member of the enclosing class skips this tier -- an intrinsic head
       // slot of the same name (attr 'input' vs builtin input()) must not
       // turn the store receiver into a bogus LoadGlobal.
@@ -604,7 +604,7 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
 
   frontend::RaiseFrontendFatal(
     parser_->filename(), lineno, target->columnStart, targetColLen,
-    "unsupported assignment target " + ToString(target) + ": slice assignment is not supported (SPEC 9.7)");
+    "unsupported assignment target " + ToString(target) + ": slice assignment is not supported");
 }
 
 bool Compiler::CompileMultiAssign(StmtConstPtr stmt) {
@@ -701,7 +701,7 @@ bool Compiler::CompileMultiAssign(StmtConstPtr stmt) {
           frontend::RaiseFrontendFatal(
             parser_->filename(), lineno, target->columnStart, target->columnEnd - target->columnStart,
             "multiple assignment to '" + name + "' creates a local, but an outer '" + name +
-              "' was read earlier in this scope; declare 'extern " + name + "' to write the outer variable (spec 6.7)");
+              "' was read earlier in this scope; declare 'extern " + name + "' to write the outer variable");
         }
         symIdx = AddSymbol(name);
         CurrentCode().localDeclNames.insert(name);
@@ -938,7 +938,7 @@ bool Compiler::CompileAugAssign(StmtConstPtr stmt) {
       EmitExternStore(name, lineno, target->columnStart, targetColLen);
     } else {
       // Assignment to an outer-scope name without 'extern' creates a new
-      // local (spec 6.7) -- augmented assignment behaves like plain assign.
+      // local -- augmented assignment behaves like plain assign.
       // A real local (e.g. a for-in element shadowing the attribute, spec
       // 5.2.2) keeps the augmented assignment on the local slot even when
       // an earlier member read registered the name in classAttrRefs_.
@@ -997,7 +997,7 @@ bool Compiler::CompileAugAssign(StmtConstPtr stmt) {
             frontend::RaiseFrontendFatal(parser_->filename(), lineno, target->columnStart, targetColLen,
                                          "augmented assignment to '" + name + "' creates a local, but an outer '" +
                                            name + "' was read; declare 'extern " + name +
-                                           "' to write the outer variable (spec 6.7)");
+                                           "' to write the outer variable");
           }
           index = AddSymbol(name);
           CurrentCode().localDeclNames.insert(name);
@@ -1018,7 +1018,7 @@ bool Compiler::CompileAugAssign(StmtConstPtr stmt) {
                 << (UseDictAccess() ? " (dict)" : "");
           AddInstruction(storeLocal);
         } else {
-          // A const binding rejects augmented assignment too (spec 3.4).
+          // A const binding rejects augmented assignment too.
           if (IsSymbolConst(CurrentCodeIndex(), index)) {
             frontend::RaiseFrontendFatal(parser_->filename(), lineno, target->columnStart, targetColLen,
                                          "cannot assign to constant '" + name + "'");
@@ -1069,7 +1069,7 @@ bool Compiler::CompileAugAssign(StmtConstPtr stmt) {
     }
   } else if (target->type == ExprType_Subscript) {
     // Subscript target: arr[i] op= v expands to arr[i] = arr[i] op v
-    // (spec 4.6.2/16.6; element store per spec 8.4/10.2). The binary result
+    // (compound-assignment and element-store semantics). The binary result
     // is on the stack; re-load the entity and index (same evaluation shape
     // as the Attribute branch above, which re-loads its object) and store.
     // Stack order for InstStoreSubscript: [value, entity, index].
@@ -1085,7 +1085,7 @@ bool Compiler::CompileAugAssign(StmtConstPtr stmt) {
     AddInstruction(storeSubscript);
     LOG_D << "augassign store subscript";
   } else {
-    // Target whitelist (Name/Attribute/Subscript, spec 4.6.2) exhausted: a
+    // Target whitelist (Name/Attribute/Subscript) exhausted: a
     // literal ("1 += 2") or call result ("f() += 1") is not a store
     // destination. The load+binary-op instructions for this statement were
     // already emitted above, so silently returning true would run the
@@ -1104,20 +1104,13 @@ bool Compiler::CompileReturn(StmtConstPtr stmt) {
   if (stmt->type != StmtType_Return) {
     return false;
   }
-  // Handle return value. The expression is evaluated WHILE the enclosing try
-  // handlers are still active so that exceptions thrown by a yielding native
-  // call (e.g. 'return socket.dnsResolve(bad_host)' whose resume throws
-  // DnsError) are caught by the surrounding try/catch. Popping handlers before
-  // the expression would leave the throw unhandled (regression surfaced when
-  // tryDepth_ was widened to handlerCount in commit ecc1c650).
-  const auto &returnVal = stmt->stmt.Return.value;
-  const auto lineno = stmt->lineStart;
   // Evaluate the return expression WHILE the enclosing try handlers are still
   // active so that exceptions thrown by a yielding native call (e.g.
   // 'return socket.dnsResolve(bad_host)' whose resume throws DnsError) are
   // caught by the surrounding try/catch. Popping handlers before the
-  // expression would leave the throw unhandled (regression surfaced when
-  // tryDepth_ was widened to handlerCount in commit ecc1c650).
+  // expression would leave the throw unhandled.
+  const auto &returnVal = stmt->stmt.Return.value;
+  const auto lineno = stmt->lineStart;
   const size_t exprStartIndex = CurrentCode().insts.size();
   if (returnVal != nullptr) {
     CallExprHandler(returnVal);
@@ -1204,7 +1197,7 @@ bool Compiler::CompileGraph(StmtConstPtr stmt) {
   const auto lineno = name->lineStart;
   // Nested graph definitions crash the graph executor at runtime (the
   // nested-call context is never wired): reject them at compile time with
-  // the top-level promotion as the workaround (SPEC 18.8.4 note).
+  // the top-level promotion as the workaround.
   if (CurrentCode().type == CodeGraph) {
     frontend::RaiseFrontendFatal(
       parser_->filename(), lineno, name->columnStart,
@@ -1411,7 +1404,7 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
     outerScopeSymbolVec_.emplace_back();
     outerScopeSymbolIndex_.emplace_back();
     outerNamesReadStack_.emplace_back();
-    // Forward-local pre-scan (spec 6.7): register the names this body assigns
+    // Forward-local pre-scan: register the names this body assigns
     // without 'extern' before the body compiles, so nested functions reading
     // such a name capture the future parent local as an upvalue regardless of
     // statement order.
@@ -1485,7 +1478,7 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
       // Container-literal defaults (list/set/dict of compile-time constants)
       // and the void literal. The runtime builds a fresh container from the
       // aggregate at every default fill, so each call observes its own value
-      // (SPEC sec 6.2.1) - mutable defaults never alias across calls.
+      // - mutable defaults never alias across calls.
       argName = *argStmt->stmt.Assign.target->expr.Name.identifier;
       Constant defaultValue;
       std::string err;
@@ -1580,7 +1573,7 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
   // Track whether the TOP-LEVEL statement sequence ends with a return
   // statement. A return instruction buried inside an if/while/for/try body is
   // not a function-wide exit: the fall-through path still runs past the last
-  // instruction, so the implicit void return must be appended (SPEC 5.4.6:
+  // instruction, so the implicit void return must be appended (
   // fall-through yields void). Peeking at the instruction stream instead of
   // the statement structure skipped the append in exactly those cases and the
   // caller hit "stack is empty" on the fall-through path.

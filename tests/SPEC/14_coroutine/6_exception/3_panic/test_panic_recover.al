@@ -1,4 +1,4 @@
-# SPEC 14.6 panic/recover: panic unwinding skips catch handlers and runs
+# panic/recover: panic unwinding skips catch handlers and runs
 # finally landing pads only; recover() inside a finally consumes the panic
 # and returns its payload; the flow resumes after the try/finally.
 function P() {
@@ -27,5 +27,5 @@ function RV() {
 }
 assert(RV() == "body", "no-panic recover flow")
 
-# recover() outside a finally is a compile-time rejection (SPEC 14.6.1);
+# recover() outside a finally is a compile-time rejection;
 # covered by tests/exception/test_recover_outside_finally_reject.expected.

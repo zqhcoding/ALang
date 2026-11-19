@@ -1,6 +1,6 @@
 import time
 # Pin: mutual .result observation is a detectable wait cycle, not a
-# livelock (SPEC 13.13.4-adjacent contract, same error surface as the
+# livelock (same error surface as the
 # single-worker guard). Two coroutines exchange handles over a channel and
 # each observes the other's .result: the runtime must surface a catchable
 # "wait cycle" error instead of spinning forever. Each peer is spun into

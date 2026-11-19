@@ -1,13 +1,13 @@
 #!al
-# Operator precedence/associativity 100% matrix (SPEC §15).
+# Operator precedence/associativity 100% matrix.
 #
 # Every adjacent level pair is pinned with a DISCRIMINATING expression
 # (the two candidate parsings yield different values). Bitwise ops are
-# int-only (SPEC §16.4), so bool operands never appear with & ^ |.
-# NOTE: && / || return operand VALUES (JS-like), not bools — SPEC §4.5
+# int-only, so bool operands never appear with & ^ |.
+# NOTE: && / || return operand VALUES (JS-like), not bools �
 # does not state return semantics (spec-ambiguous, pinned here).
 #
-# SPEC §15 level order (high -> low):
+# SPEC level order (high -> low):
 #   unary (- not ! ~) > * / % > + - > << >> > (== != < > <= >=) > & > ^ > |
 #   > && , ||  (&& binds tighter than ||)
 
@@ -19,8 +19,8 @@ assert(10 + 5 * 2 == 20)
 assert(10 - 5 * 2 == 0)
 assert(100 / 10 * 5 == 50)
 
-# --- additive vs shift (ANTI-C: + binds tighter than <<, SPEC places
-#     加减 above 移位; C would give (1<<2)+3 = 7, ALang gives 1<<5 = 32)
+# --- additive vs shift (ANTI-C: + binds tighter than <<: the reference ranks
+# additive ops above shifts; C would give (1<<2)+3 = 7, ALang gives 1<<5 = 32)
 assert(1 << 2 + 3 == 32)
 assert(3 + 2 << 1 == 10)
 assert(16 >> 1 + 1 == 4)
@@ -63,7 +63,7 @@ assert(v == true)
 # NOTE (spec-ambiguous, pinned): && / || return values —
 #   6 && 4 -> 4 (right operand), 0 && 9 -> false (short-circuit bool),
 #   0 || 7 -> 7 (right operand), 3 || 7 -> true (short-circuit bool).
-# SPEC §4.5 states only short-circuiting, not the result value.
+# SPEC states only short-circuiting, not the result value.
 
 # --- && vs ||: && binds tighter (true || (false && false))
 assert((true || false && false) == true)
@@ -78,7 +78,7 @@ assert(not not true)
 assert(!!true)
 assert(~~7 == 7)
 assert(- -5 == 5)
-assert(--5 == 5)  # no '--' token (SPEC §4.7): two unary minuses
+assert(--5 == 5) # no '--' token: two unary minuses
 assert(1 << 2 << 3 == 32)
 assert(100 / 10 / 5 == 2)
 assert(10 - 5 - 3 == 2)

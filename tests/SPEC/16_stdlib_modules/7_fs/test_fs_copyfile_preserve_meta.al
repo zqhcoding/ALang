@@ -1,5 +1,5 @@
 #!al
-# SPEC 16.3 fs.copyFile preserveMeta: preserveMeta=true applies the source's
+# fs.copyFile preserveMeta: preserveMeta=true applies the source's
 # permission bits and atime/mtime to the copy in both execution modes
 # (synchronous main context and background-worker coroutine context).
 # POSIX only: Windows preserves mtime only.

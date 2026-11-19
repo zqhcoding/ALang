@@ -22,7 +22,7 @@ co Producer()
 received = 0
 last = ""
 while true {
-    # A closed channel THROWS ChannelClosedError on recv (SPEC 13.12): drain
+    # A closed channel THROWS ChannelClosedError on recv: drain
     # via try/catch, not a void sentinel.
     try {
         v = chan.recv()

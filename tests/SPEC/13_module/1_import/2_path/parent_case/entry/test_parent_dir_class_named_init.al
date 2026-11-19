@@ -1,6 +1,6 @@
 #!al
 # Module-prefix class instantiation through a parent-directory import
-# (spec 12.1.12 cross-module class instantiation, 12.1.2 path imports, 20.2
+# (cross-module class instantiation, path imports,
 # parent-dir canonical naming).
 #
 # `import ../boxmod` binds the module under its namespace name while the

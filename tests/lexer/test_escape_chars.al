@@ -1,5 +1,5 @@
 #!al
-# Lexer: string escape sequences (SPEC 16.1.4 escape table + \xNN/\u/\U/octal/\e)
+# Lexer: string escape sequences (escape table + \xNN/\u/\U/octal/\e)
 # Every documented escape must produce the exact character; \xNN and octal
 # produce codepoint U+00NN in strings (values >= 0x80 are UTF-8 encoded by
 # the lexer, so "\xe9" == chr(0xE9)); \u/\U decode into UTF-8 codepoints.
@@ -93,7 +93,7 @@ assert('\e' == "\e")
 
 # \x00 NUL byte in string literals: the byte survives the constant pool
 # (regression guard in test_nul_byte_string.al).
-# NOTE: `and`/`or` are not ALang operators (SPEC 16.5) - use && / ||.
+# NOTE: `and`/`or` are not ALang operators - use && / ||.
 # Unknown escapes are rejected (test_escape_unknown.expected);
 # incomplete/invalid \x are rejected (test_escape_x_*.expected);
 # incomplete/invalid/lone-surrogate \u, out-of-range \U, out-of-range octal

@@ -1,6 +1,6 @@
 #!al
 
-# SPEC 10.9: Character (codepoint) iteration
+# Character (codepoint) iteration
 
 s = "你好"
 count = 0
@@ -27,4 +27,4 @@ assert(chars2.len == 2)
 assert(chars2[0] == "你")
 assert(chars2[1] == "好")
 
-<: "PASS: §10.9 char iteration\n"
+<: "PASS: char iteration\n"

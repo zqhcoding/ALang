@@ -4,7 +4,7 @@
 #   module binding is assigned further down the file (module statements run
 #   in order) and resolves at runtime, exactly like a bare read of the name
 # - an entity that never binds raises a catchable NameError at runtime
-#   rather than failing compilation (SPEC 27.5.10)
+# rather than failing compilation
 
 class Echoer {
     method say(text) {

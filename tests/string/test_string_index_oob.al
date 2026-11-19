@@ -1,5 +1,5 @@
 #!al
-# String/bytes out-of-bounds and codepoint-boundary pins (SPEC 9.1/9.6.12/
+# String/bytes out-of-bounds and codepoint-boundary pins (the
 # 9.6.13/9.8): s[i] raises when out of range (both signs), byte(i) raises,
 # byte values are 0-255, bytes slices clamp silently, multi-byte characters
 # are never split by codepoint slicing.
@@ -35,7 +35,7 @@ assert(ok, "byte(6) on 6-byte string must raise")
 b = s.bytes()
 assert(b[0] == 228 && b[1] == 189)
 
-# bytes slicing clamps (SPEC 9.8), step supported
+# bytes slicing clamps, step supported
 raw = b"ABCDEF"
 assert(str(raw[0:2]) == "AB")
 assert(str(raw[3:100]) == "DEF")

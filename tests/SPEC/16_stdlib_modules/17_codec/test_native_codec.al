@@ -1,37 +1,37 @@
 #!al
-# SPEC mirror for section 12.3.15 (codec module). Thin assertions over
+# codec module mirror. Thin assertions over
 # the documented API contract: names, per-encoding semantics, replacement
 # behavior, and error types. Deep vectors live in tests/codec/.
 
 import codec
 import fs
 
-# -- names() (SPEC table) --------------------------------------------------------
+# -- names() --------------------------------------------------------
 ns = codec.names()
 assert(ns.len == 5 && ns[0] == "utf-8" && ns[1] == "utf-16le" &&
     ns[2] == "utf-16be" && ns[3] == "latin-1" && ns[4] == "gb18030",
     "names() must list the five documented encodings")
 
-# -- gb18030 shortest-form encoding (SPEC: ASCII -> euro -> 2-byte -> 4-byte) ------
+# -- gb18030 shortest-form encoding (ASCII -> euro -> 2-byte -> 4-byte) ------
 assert(codec.encode("abc", "gb18030").hex() == "616263", "ASCII single bytes")
 assert(codec.encode(chr(0x20AC), "gb18030").hex() == "80", "0x80 euro")
 assert(codec.encode("中", "gb18030").hex() == "d6d0", "two-byte GBK preferred")
 assert(codec.encode(chr(0x20000), "gb18030").hex() == "95328236",
        "four-byte linear space for the astral plane")
 
-# -- replacement semantics (SPEC: invalid positions -> U+FFFD) ---------------------
+# -- replacement semantics (invalid positions -> U+FFFD) ---------------------
 assert(codec.decode(b"\xff", "gb18030") == chr(0xFFFD), "unmapped single byte")
 assert(codec.decode(b"\xff", "utf-8") == chr(0xFFFD), "invalid utf-8 byte")
 assert(codec.decode(b"\x2a\x00", "utf-16le") == "*", "utf-16 unit decode")
 
-# -- BOM is data (SPEC: not stripped, not generated) ---------------------------------
+# -- BOM is data (not stripped, not generated) ---------------------------------
 assert(codec.decode(b"\xff\xfe*\x00", "utf-16le") == chr(0xFEFF) + "*",
        "utf-16le BOM passes through as data")
 
-# -- latin-1 substitution (SPEC: unmappable -> '?') ------------------------------------
+# -- latin-1 substitution (unmappable -> '?') ------------------------------------
 assert(codec.encode("中", "latin-1").hex() == "3f", "unmappable code point -> '?'")
 
-# -- errors (SPEC table) -----------------------------------------------------------
+# -- errors -----------------------------------------------------------
 threw = ""
 try {
     codec.decode(b"x", "unknown-codec")
@@ -55,4 +55,4 @@ fs.writeBytes(path, codec.encode(text, "gb18030"))
 assert(codec.decode(fs.readBytes(path), "gb18030") == text, "file round-trip")
 fs.removeFile(path)
 
-print("SPEC 16.16 codec: all assertions passed")
+print("codec: all assertions passed")

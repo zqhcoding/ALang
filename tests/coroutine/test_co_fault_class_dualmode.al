@@ -1,8 +1,8 @@
-# Pin: the unified coroutine fault catch contract (SPEC 13.2.1). Observing
+# Pin: the unified coroutine fault catch contract. Observing
 # a faulted coroutine via .result, waitAll or waitAny delivers a catchable
 # error whose message carries the "unhandled exception in coroutine:" prefix
 # and the original throw position, and whose class is the ORIGINAL throw
-# class preserved through the observation rethrow (SPEC 22.8) - in BOTH
+# class preserved through the observation rethrow - in BOTH
 # runtimes (13.14 transparency). waitAny does NOT intercept faults: it
 # returns the index of the first-completed target (13.2.6) and the fault
 # surfaces at .result.

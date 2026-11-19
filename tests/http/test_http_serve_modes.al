@@ -1,4 +1,4 @@
-# Test http.server / Server.serve / Server.stop - SPEC 12.3.3
+# Test http.server / Server.serve / Server.stop
 #
 # http.server(host, port, handler) is synchronous: binds and returns a handle.
 # Server.serve() is dual-mode: parks the calling coroutine until stop(); a
@@ -11,7 +11,7 @@ import time
 import os
 import fs
 
-# --- handler recipes replacing the removed data serve modes (SPEC 12.3.3) ---
+# --- handler recipes replacing the removed data serve modes ---
 
 # Replicates the old route-dict serve contract: GET/HEAD/DELETE/OPTIONS
 # answer the static body; POST/PUT/PATCH echo the request body with the
@@ -127,7 +127,7 @@ try {
     assert(true)
 }
 
-# --- TypeError on bad args (SPEC 12.3.3) ---
+# --- TypeError on bad args ---
 try {
     http.server(42, 19136, HandleReq)
     assert(false, "http.server(42, ...) should throw TypeError")

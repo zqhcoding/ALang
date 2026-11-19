@@ -1,6 +1,6 @@
 #!al
 # Guard: a cancel() landing before the coroutine's first dispatch is
-# delivered where the body's catch can see it (SPEC 13.2.3).
+# delivered where the body's catch can see it.
 #
 # The injection used to fire at instruction zero of the first slice, before
 # the body installed its try frames, so the handler search saw no catch and

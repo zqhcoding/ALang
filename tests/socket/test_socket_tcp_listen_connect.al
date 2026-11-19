@@ -1,4 +1,4 @@
-# Test socket TCP listen + connect + close - SPEC 12.3.2
+# Test socket TCP listen + connect + close
 # Uses loopback 127.0.0.1 with dynamic port to avoid conflicts.
 import socket
 
@@ -58,7 +58,7 @@ result2 = c2.result
 # Connection refused should throw ConnectionRefusedError
 assert(result2 == "refused" || result2 == "refused_noattr", "connection refused expected, got: " + result2)
 
-# --- tcpListen error paths (SPEC §12.3.2: TypeError on type/arg mismatch) ---
+# --- tcpListen error paths (TypeError on type/arg mismatch) ---
 
 function ExpectListenTypeError(thunk) {
     try {

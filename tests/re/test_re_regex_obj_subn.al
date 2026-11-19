@@ -1,6 +1,6 @@
 #!al
 # RegexObject.subn(replacement, text) -> [resultString, count] - the object
-# form of re.subn. SPEC 12.3.1: re.compile returns a RegexObject holding the
+# form of re.subn. re.compile returns a RegexObject holding the
 # module-level counterparts, so .subn must exist beside .sub with the same
 # substitution engine and the [str, int] return shape.
 import re

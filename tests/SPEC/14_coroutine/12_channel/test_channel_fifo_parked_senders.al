@@ -1,5 +1,5 @@
 #!al
-# SPEC 14.12: buffered channel FIFO order spans parked senders. A sender
+# buffered channel FIFO order spans parked senders. A sender
 # that parks on a full buffer holds the OLDEST unconsumed value, so its
 # value must be delivered before any value sent later - the receiver drains
 # the buffered value first and the parked sender's value moves into the
@@ -28,4 +28,4 @@ p.wait(5000)
 
 assert(first == 1, "first=" + str(first))
 assert(second == 2, "second=" + str(second))
-<: "PASS: §14.12 FIFO across parked senders"
+<: "PASS: FIFO across parked senders"

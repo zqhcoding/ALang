@@ -2,7 +2,7 @@
 # outer variable via `extern`, only the first closure resolves the name to
 # the outer binding; every subsequent closure warns
 #     extern '<name>' resolves to no outer variable; assignment creates a
-#     module-level global (spec 6.7)
+# module-level global
 # and reads void instead, silently changing behavior.
 #
 # Expected: both sorts inside Run() see flag=="desc" and produce "102".

@@ -1,4 +1,4 @@
-# Test socket byte-faithful TCP I/O - SPEC 12.3.2
+# Test socket byte-faithful TCP I/O
 # Covers: tcpSend(bytes) length-aware sends with NUL bytes, tcpRecvBytes
 # byte fidelity, partial reads (maxBytes), default cap, and hex round-trips.
 import socket

@@ -1,5 +1,5 @@
 #!al
-# SPEC 15.2/SPEC 15.4: tensor() creates a tensor from a list
+# tensor() creates a tensor from a list
 #
 # The tensor graph runtime is opt-in (ENABLE_RUN_TENSOR). On a default build
 # tensor() refuses with the exact runtime error below; on a RUN_TENSOR build

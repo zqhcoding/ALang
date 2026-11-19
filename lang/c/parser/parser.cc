@@ -74,7 +74,7 @@ ExprPtr Parser::ParseExpr() {
     RemoveToken();
   }
   ExprPtr left = ParseTernary();
-  // Guiding diagnostic (SPEC sec.15): a bare and/or following a complete
+  // Guiding diagnostic: a bare and/or following a complete
   // expression is a Python-style mistake; the statement-level parser would
   // otherwise derail into an unrelated "expected '{'" error.
   if (left != nullptr && CurrentToken() != nullptr && CurrentToken()->type == TokenType_Identifier) {
@@ -697,8 +697,8 @@ ExprPtr Parser::ParseCallArgs() {
               elements.emplace_back(pairExpr);
               RejectCallArgAnnotation();
             } else {
-              // Positional arg after keyword arg is not allowed (SPEC 6.3.5
-              // defines this as a compile error -- fatal exit must carry an
+              // Positional arg after keyword arg is not allowed (a
+              // compile error -- fatal exit must carry an
               // error-grade message, not a warning prefix).
               if (seenKeyword) {
                 std::stringstream ss;
@@ -916,7 +916,7 @@ ExprPtr Parser::ParsePrimary() {
 }
 
 ExprPtr Parser::ParseIdentifier() {
-  // Guiding diagnostic (SPEC sec.15): and/or are not ALang operators and not
+  // Guiding diagnostic: and/or are not ALang operators and not
   // reserved keywords, but every appearance in an expression position is a
   // Python-style mistake - name the real problem instead of letting the
   // parse derail into an unrelated token error.
@@ -1151,7 +1151,7 @@ StmtPtr Parser::ParseAssign() {
 // After an assignment operator is consumed, an empty right-hand side is a
 // hard syntax error (see ParseAssign). Shapes with dedicated downstream
 // handling keep their established diagnostics instead: the >:/<: statement
-// forms (the assignment prefix is documented as dropped, SPEC sec.4.8.2),
+// forms (the assignment prefix is documented as dropped),
 // a leading '.' (the float-literal message), and grouped/container openings
 // whose backtracking produces the positioned "can not handle token" report.
 // Returns normally when the shape is delegated; raises otherwise.
@@ -1342,7 +1342,7 @@ StmtPtr Parser::ParseArgument() {
   if (target == nullptr) {
     return nullptr;
   }
-  // Parameter annotations are real syntax now (SPEC 3.3.4): the annotation
+  // Parameter annotations are real syntax now: the annotation
   // travels with the parameter statement so the compiler can validate it.
   ExprPtr ann = ParseTypeAnnotation();
   if (StmtPattern::AssignPattern::Match(CurrentToken())) {
@@ -1555,7 +1555,7 @@ StmtPtr Parser::ParseClassDef() {
   if (StmtPattern::ClassPattern::Match(CurrentToken())) {
     RemoveToken();  // class
     ExprConstPtr id = ParseIdentifier();
-    // SPEC sec.7 has no anonymous class form: a missing name must be a
+    // The language has no anonymous class form: a missing name must be a
     // positioned error, never a null deref in MakeClassStmt.
     if (id == nullptr) {
       std::stringstream ss;
@@ -1733,7 +1733,7 @@ StmtPtr Parser::ParseFor() {
     // :
     if (!StmtPattern::ForPattern::MatchIteratorSeparator(CurrentToken())) {
       std::stringstream ss;
-      // Guiding diagnostic (SPEC 5.2.2): Python/JS corpus writes the for-in
+      // Guiding diagnostic: Python/JS corpus writes the for-in
       // separator as 'in'; the ALang separator is ':'.
       if (CurrentToken() != nullptr && CurrentToken()->type == TokenType_Identifier && CurrentToken()->name == "in") {
         ss << "'in' is not the for-in separator; use ':' -- 'for x : arr'";
@@ -2081,7 +2081,7 @@ StmtPtr Parser::ParseTry() {
       auto varToken = CurrentToken();
       if (varToken == nullptr || varToken->type != TokenType_Identifier) {
         // Guiding diagnostic: JS/Python corpus writes 'catch (e)'; ALang
-        // catch variables carry no parentheses (SPEC 8.1).
+        // catch variables carry no parentheses.
         if (varToken != nullptr && varToken->type == TokenType_Separator && varToken->data.sp == SpId_LeftParenthesis) {
           FatalError(varToken, "catch variables are written without parentheses: 'catch e {'");
         }
@@ -2095,7 +2095,7 @@ StmtPtr Parser::ParseTry() {
       if (CurrentToken() != nullptr && CurrentToken()->type == TokenType_Separator &&
           CurrentToken()->data.sp == SpId_Colon) {
         RemoveToken();  // :
-        // SPEC sec.18.1.5 lists `function` in the catch filter type-name set;
+        // The catch filter type-name set includes `function`;
         // it is a keyword token so ParseTypeExpr (identifier-based) rejects it.
         if (CurrentToken() != nullptr && CurrentToken()->type == TokenType_Keyword &&
             CurrentToken()->data.kw == KwId_function) {
@@ -2167,7 +2167,7 @@ StmtPtr Parser::ParseThrow() {
   int throwColEnd = throwToken->columnEnd;
   RemoveToken();  // throw
 
-  // Optional throw value expression (SPEC sec.18.1.1: throw accepts any
+  // Optional throw value expression (throw accepts any
   // value). The value must START ON THE SAME LINE as the keyword; only `}`
   // (the bare re-throw form that closes a catch/finally body) and other
   // non-expression separators terminate the statement. Container literals are

@@ -4,4 +4,4 @@ function Add(a, b) {
 }
 assert(Add(1, 2) == 3)
 assert(Add(10, 20) == 30)
-<: "PASS: §6.1.3 multi-arg function\n"
+<: "PASS: multi-arg function\n"

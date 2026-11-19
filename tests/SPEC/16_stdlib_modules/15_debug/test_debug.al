@@ -1,5 +1,5 @@
-# SPEC test: 12.3.14 debug module
-# Validates debug module API per SPEC_zh.md section 16.15
+# debug module contract
+# Validates debug module API
 
 import debug
 
@@ -71,4 +71,4 @@ assert(resultExpr == 50, "printExpr should evaluate 'x + 8' to 50")
 # Clear hook for cleanliness
 debug.clearAllBreakPoints()
 
-<: "SPEC 16.15 debug module tests passed!"
+<: "debug module tests passed!"

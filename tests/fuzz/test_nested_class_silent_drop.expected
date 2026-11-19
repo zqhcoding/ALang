@@ -1,5 +1,5 @@
 // EXIT_CODE=0
-# Nested classes (spec 7.5.6) live in the enclosing class's lexical
+# Nested classes live in the enclosing class's lexical
 # scope: methods and attribute initializers instantiate them, hasattr
 # on the enclosing class is false by design, and the empty-bodied
 # shape works. Pins the semantics the earlier filing misread as a

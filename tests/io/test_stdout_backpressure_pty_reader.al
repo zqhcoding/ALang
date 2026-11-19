@@ -1,7 +1,7 @@
 #!al
 # Test: byte integrity of the `<:` stdout write path under pty backpressure.
 #
-# SPEC 4.8.1 documents `<:` as standard output; complete delivery of the
+# documents `<:` as standard output; complete delivery of the
 # written bytes is the only useful reading of that contract. The filing this
 # guard regression-tests observed two failures in the cooperative write path
 # (vm.cc WriteStdoutCooperative: fd 1 flipped O_NONBLOCK, short-write loop,
@@ -445,7 +445,7 @@ while round <= 2 {
 }
 
 if Fails > 0 {
-    <: "RED: stdout byte integrity broken under backpressure (" + str(Fails) +
+    <: "FAIL: stdout byte integrity broken under backpressure (" + str(Fails) +
         " failures)\n"
     exit(1)
 }

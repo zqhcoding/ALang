@@ -1,5 +1,5 @@
 #!al
-# SPEC 8.1.1: try/catch basic syntax
+# try/catch basic syntax
 ok = false
 try { throw "error" } catch e { assert(e == "error") }
 
@@ -19,4 +19,4 @@ ok5 = false
 try { throw false } catch e { ok5 = true }
 assert(ok5)
 
-<: "PASS: §8.1.1 try/catch\n"
+<: "PASS: try/catch\n"

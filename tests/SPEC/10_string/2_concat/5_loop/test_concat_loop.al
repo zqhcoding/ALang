@@ -1,6 +1,6 @@
 #!al
 
-# SPEC 10.2.5: String concatenation in loop
+# String concatenation in loop
 
 result = ""
 arr = ["a", "b", "c"]
@@ -16,4 +16,4 @@ for x : ["h", "e", "l", "l", "o"] {
 }
 assert(result == "hello")
 
-<: "PASS: §10.2.5 concat loop\n"
+<: "PASS: concat loop\n"

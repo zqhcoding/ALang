@@ -1,6 +1,6 @@
 #!al
 
-# SPEC 10.6.2: Case conversion
+# Case conversion
 
 s = "Hello World"
 assert(s.upper() == "HELLO WORLD")
@@ -21,4 +21,4 @@ s4 = "MiXeD"
 assert(s4.upper() == "MIXED")
 assert(s4.lower() == "mixed")
 
-<: "PASS: §10.6.2 case convert\n"
+<: "PASS: case convert\n"

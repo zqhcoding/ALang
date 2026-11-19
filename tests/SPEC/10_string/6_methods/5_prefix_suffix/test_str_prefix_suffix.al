@@ -1,6 +1,6 @@
 #!al
 
-# SPEC 10.6.5: Prefix/suffix detection
+# Prefix/suffix detection
 
 s = "hello world"
 
@@ -21,4 +21,4 @@ s2 = "hello"
 assert(not s2.startsWith("el"))
 assert(not s2.endsWith("el"))
 
-<: "PASS: §10.6.5 prefix suffix\n"
+<: "PASS: prefix suffix\n"

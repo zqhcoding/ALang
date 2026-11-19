@@ -1,4 +1,4 @@
-# Test setRawMode() builtin - SPEC 18.6
+# Test setRawMode() builtin
 # setRawMode(bool) -> void: enable/disable terminal raw mode
 
 # setRawMode returns void
@@ -15,7 +15,7 @@ setRawMode(true)
 setRawMode(false)
 
 # Type mismatch: setRawMode with non-bool arg
-# Per SPEC: arg must be bool; non-bool may throw
+# Per arg must be bool; non-bool may throw
 try {
     setRawMode(42)
     # If no throw, may be ignored or cause undefined behavior

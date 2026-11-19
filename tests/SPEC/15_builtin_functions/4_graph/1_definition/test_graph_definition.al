@@ -1,5 +1,5 @@
 #!al
-# SPEC 15.4.1: graph definition
+# graph definition
 graph simple_net(x) {
   y = x * 2
   return y
@@ -14,4 +14,4 @@ graph identity(x) {
 }
 
 # Just verifying parsing works — no runtime execution of graph required
-<: "PASS: §15.4.1 graph definition\n"
+<: "PASS: graph definition\n"

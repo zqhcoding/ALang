@@ -1,5 +1,5 @@
-# Test fs.size and fs.realpath - SPEC sec.12.3.6
-# Updated to new SPEC semantics: errors throw typed exceptions; realpath no ~ expansion.
+# Test fs.size and fs.realpath
+# Updated: errors throw typed exceptions; realpath no ~ expansion.
 import fs
 import sys
 import os
@@ -24,7 +24,7 @@ assert(fs.size(TMP) == 6)
 fs.writeFile(TMP, "")
 assert(fs.size(TMP) == 0)
 
-# fs.size on missing path throws FileNotFoundError (new SPEC)
+# fs.size on missing path throws FileNotFoundError
 try {
   fs.size("/tmp/alang_fs_does_not_exist_xyz_12345.txt")
   assert(false, "size missing should throw")
@@ -33,7 +33,7 @@ try {
   assert(false, "should throw FileNotFoundError, got: " + type(e).name)
 }
 
-# fs.size on directory returns -1 (impl-defined per SPEC)
+# fs.size on directory returns -1 (impl-defined)
 assert(fs.size("/tmp") == -1)
 
 # Type mismatch throws TypeError

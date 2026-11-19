@@ -1,5 +1,5 @@
 #!al
-# SPEC 14.8: yield -- voluntarily yield control to scheduler
+# yield -- voluntarily yield control to scheduler
 # The 'yield' keyword causes the current coroutine to yield its time slice.
 
 function Loop(n) {
@@ -25,7 +25,7 @@ assert(r1 == 30)
 assert(r2 == 30)
 
 # Yield parks the coroutine in "suspended" until the next scheduling round
-# (same state as a used-up time slice; SPEC 14.9 rule)
+# (same state as a used-up time slice; the documented yield rule)
 function YieldOnce() {
     yield
     return 1
@@ -34,7 +34,7 @@ cy = co YieldOnce()
 yield
 # Cooperative single-worker scheduling observes the parked-at-yield state
 # deterministically; parallel workers resume yielded coroutines
-# independently, so only the final result is asserted there (SPEC 14 rule:
+# independently, so only the final result is asserted there (the contract:
 # no interleaving pinning).
 import os
 envProcs = os.getEnv("AL_CO_MAXPROCS", "")

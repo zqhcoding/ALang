@@ -42,7 +42,7 @@ function ReplLoop() {
 
         rawLine = readLine()
 
-        # SPEC 15.2: readLine() keeps the line terminator and maps EOF to
+        # readLine() keeps the line terminator and maps EOF to
         # void. Consume bare lines here: exit gracefully on EOF instead of
         # crashing on a void attribute load, and strip the terminator so
         # command dispatch and the empty-line check see the bare line.

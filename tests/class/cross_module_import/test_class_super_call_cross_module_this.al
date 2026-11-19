@@ -8,7 +8,7 @@
 # Same-module parents bound this correctly, and this-free parent bodies
 # (e.g. returning a constant) hid the bug.
 #
-# SPEC 7.9.4 (parent method call): this still points at the current object.
+# (parent method call): this still points at the current object.
 # Expected: Base.Touch() runs with this = the Sub instance, so Count()
 # observes the incremented attribute.
 import super_base.Base as Base

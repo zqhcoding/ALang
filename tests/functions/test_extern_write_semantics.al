@@ -1,5 +1,5 @@
 #!al
-# Test: extern write semantics (spec 6.7) -- a write-first assignment to an
+# Test: extern write semantics -- a write-first assignment to an
 # outer-scope name without `extern` creates a new local; reads auto-resolve
 # through the scope chain; a read-then-bare-assign of an outer name is a
 # compile error (pinned separately in tests/SPEC); `extern` routes the store
@@ -54,8 +54,8 @@ function BumpWriteFirst() {
 assert(BumpWriteFirst() == 5, "case3: the function reads back its own local")
 assert(gWriteFirst == 0, "case3: write-first assignment without extern must not update the global")
 
-# Case 4 (moved): read-first module-global updates are a compile error under
-# spec 6.7 -- pinned by tests/SPEC/6_functions/7_extern/1_scope/
+# Case 4 (moved): read-first module-global updates are a compile error under the extern rules -- pinned by
+# the extern rules -- pinned by tests/SPEC/6_functions/7_extern/1_scope/
 # test_shadow_read_then_assign_global.al
 
 # Case 5: module global with extern updates
@@ -69,7 +69,7 @@ BumpExtern()
 assert(gExtern == 2, "case5: extern writes update the module global")
 
 # Case 6 (moved): augmented assignment to an outer name without extern is a
-# compile error under spec 6.7 -- pinned by
+# compile error under the extern rules -- pinned by
 # tests/SPEC/6_functions/7_extern/1_scope/test_shadow_augassign_global.al
 
 function AugExtern() {

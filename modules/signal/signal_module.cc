@@ -16,7 +16,7 @@
 
 // signal module -- coroutine-friendly async signal waits.
 //
-// Public API (SPEC 12.3.13; module functions use camelCase per SPEC 28.5):
+// Public API (module functions use camelCase):
 //   signal.enableSignals(names)                  union-enable a list of signal names
 //   signal.disableSignals(names)                 disable + clear pending + fail parked waits
 //   signal.waitSignal(name[, timeoutMs]) -> bool (>0 wait; 0 non-blocking probe; <0 infinite)
@@ -105,7 +105,7 @@ const SignalNameEntry kSignalTable[] = {
   {"SIGTSTP", SIGTSTP, true},
   {"SIGTTIN", SIGTTIN, true},
   {"SIGTTOU", SIGTTOU, true},
-  // Runtime-reserved (spec 19.3.1): the VM sends SIGURG to its own threads
+  // Runtime-reserved: the VM sends SIGURG to its own threads
   // for async slice preemption and GC safepoint suspension, so it is
   // permanently pending in user space and enabling it would also replace
   // the VM's installed handler. number() resolves it; enable/wait refuse.
@@ -400,12 +400,11 @@ void ThrowNameIterError(LangModuleApi *api, const NameIterState &st) {
       api->ThrowTypedError(api, "CapabilityError",
                            ("signal: '" + st.rawName +
                             "' is a protected termination/forensics signal -- it cannot be re-armed or waited on in "
-                            "gated mode (spec 20)")
+                            "gated mode")
                              .c_str());
     } else {
-      api->ThrowTypedError(
-        api, "CapabilityError",
-        ("signal: '" + st.rawName + "' requires the 'signal' capability (--allow-signal, spec 20)").c_str());
+      api->ThrowTypedError(api, "CapabilityError",
+                           ("signal: '" + st.rawName + "' requires the 'signal' capability (--allow-signal)").c_str());
     }
     return;
   }
@@ -598,12 +597,11 @@ LangSlot SigWaitSignal(LangModuleApi *api, LangSlot *args, int argc) {
       api->ThrowTypedError(api, "CapabilityError",
                            ("signal: '" + canonical +
                             "' is a protected termination/forensics signal -- it cannot be re-armed or waited on in "
-                            "gated mode (spec 20)")
+                            "gated mode")
                              .c_str());
     } else {
-      api->ThrowTypedError(
-        api, "CapabilityError",
-        ("signal: '" + canonical + "' requires the 'signal' capability (--allow-signal, spec 20)").c_str());
+      api->ThrowTypedError(api, "CapabilityError",
+                           ("signal: '" + canonical + "' requires the 'signal' capability (--allow-signal)").c_str());
     }
     return api->MakeVoid();
   }

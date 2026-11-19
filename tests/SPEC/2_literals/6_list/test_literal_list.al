@@ -1,6 +1,6 @@
 #!al
 
-# §2.6: list literals
+# list literals
 
 # Basic list
 lst = [1, 2, 3]

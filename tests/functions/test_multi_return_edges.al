@@ -1,5 +1,5 @@
 #!al
-# Positive pins: multi-return packing/unpacking edges (SPEC 5.4.7, 3.2.1).
+# Positive pins: multi-return packing/unpacking edges.
 # - return a, b is sugar for [a, b]
 # - unpack with fewer targets than elements is legal (extras dropped)
 # - unpack with more targets than elements raises a catchable IndexError

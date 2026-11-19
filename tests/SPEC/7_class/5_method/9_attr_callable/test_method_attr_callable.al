@@ -1,5 +1,5 @@
 #!al
-# SPEC 7.5.9: attribute-held callables dispatch on method-not-found
+# attribute-held callables dispatch on method-not-found
 # Declared attr assigned a closure, called via this (no receiver injection).
 captured = []
 class Logger {
@@ -39,4 +39,4 @@ class Shadow {
 s = Shadow()
 s.Call = function() { return "attr" }
 assert(s.Call() == "method")
-<: "PASS: §7.5.9 attribute-held callables\n"
+<: "PASS: attribute-held callables\n"

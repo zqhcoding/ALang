@@ -1,8 +1,8 @@
-# Test http HEAD and OPTIONS methods - SPEC 12.3.3
+# Test http HEAD and OPTIONS methods
 import http
 import time
 
-# --- handler recipes replacing the removed data serve modes (SPEC 12.3.3) ---
+# --- handler recipes replacing the removed data serve modes ---
 # Replicates the old route-dict serve contract: GET/HEAD/DELETE/OPTIONS
 # answer the static body; POST/PUT/PATCH echo the request body with the
 # X-Test header appended (the contract the route-mode tests assert).
@@ -62,7 +62,7 @@ assert(head_404 == void || type(head_404).name == "object")
 opts_404 = http.options("http://127.0.0.1:19120/nonexistent")
 assert(opts_404 == void || type(opts_404).name == "object")
 
-# --- Type mismatch: non-string URL (SPEC §12.3.3: TypeError) ---
+# --- Type mismatch: non-string URL (TypeError) ---
 
 function ExpectHeadOptsTypeError(thunk) {
     try {

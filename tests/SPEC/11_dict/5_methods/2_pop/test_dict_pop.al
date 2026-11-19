@@ -1,6 +1,6 @@
 #!al
 
-# SPEC 11.5.2: pop
+# pop
 
 d = {"a": 1}
 v = d.pop("a")
@@ -22,4 +22,4 @@ d4 = {"a": 1}
 v4 = d4.pop("z", void)
 assert(v4 == void)
 
-<: "PASS: §11.5.2 pop\n"
+<: "PASS: pop\n"

@@ -1,6 +1,6 @@
 #!al
 # Closure reads a parent-function local that is assigned AFTER the closure
-# expression (spec 6.7): reads auto-resolve to the outer scope regardless of
+# expression: reads auto-resolve to the outer scope regardless of
 # where the name appears in the function, so the read is a live binding to
 # the parent local and the callback (invoked after the assignment) sees the
 # current value. Regression context: this shape used to fail resolution --

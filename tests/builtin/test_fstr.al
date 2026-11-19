@@ -1,4 +1,4 @@
-# Test fstr() builtin - SPEC 18.6
+# Test fstr() builtin
 # fstr(...) -> str: concatenates all args' string forms (no {...} interpolation)
 
 # Empty args returns empty string

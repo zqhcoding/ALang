@@ -1,4 +1,4 @@
-# Test abs(), min(), max() builtins - SPEC 18.6
+# Test abs(), min(), max() builtins
 # abs(x) -> int|float: absolute value
 # min(a, b) -> int|float: minimum of two
 # max(a, b) -> int|float: maximum of two

@@ -13,7 +13,7 @@
 // ---------- Argument helpers ----------
 
 // Require args[idx] to be int|float; throw TypeError otherwise (bool/str/etc.
-// are NOT numbers per SPEC 12.3.4). Missing argument also throws.
+// are NOT numbers). Missing argument also throws.
 static double GetNumArg(LangModuleApi *api, LangSlot *args, int argc, int idx, const char *funcName) {
   if (idx >= argc || (args[idx].type != LANG_SLOT_INT && args[idx].type != LANG_SLOT_FLOAT)) {
     api->ThrowTypedError(api, "TypeError", funcName);
@@ -185,7 +185,7 @@ LangSlot MathExp(LangModuleApi *api, LangSlot *args, int argc) {
   return api->MakeFloat(r);
 }
 
-// Shared log domain check: x < 0 -> DomainError; x == 0 returns -inf per SPEC
+// Shared log domain check: x < 0 -> DomainError; x == 0 returns -inf
 static bool CheckLogDomain(LangModuleApi *api, double x, const char *name) {
   if (x < 0) {
     ThrowDomain(api, name);
@@ -649,7 +649,7 @@ LangSlot MathSum(LangModuleApi *api, LangSlot *args, int argc) {
       return api->MakeVoid();
     }
   }
-  return api->MakeInt(s);  // empty list returns 0 per SPEC
+  return api->MakeInt(s);  // empty list returns 0
 }
 
 LangSlot MathProd(LangModuleApi *api, LangSlot *args, int argc) {
@@ -670,7 +670,7 @@ LangSlot MathProd(LangModuleApi *api, LangSlot *args, int argc) {
       return api->MakeVoid();
     }
   }
-  return api->MakeInt(p);  // empty list returns 1 per SPEC
+  return api->MakeInt(p);  // empty list returns 1
 }
 
 LangSlot MathMean(LangModuleApi *api, LangSlot *args, int argc) {
@@ -775,7 +775,7 @@ LangSlot MathModf(LangModuleApi *api, LangSlot *args, int argc) {
   double intPart = 0.0;
   double fracPart = modf(x, &intPart);
   LangSlot list = api->MakeList(api);
-  api->ListAppend(api, &list, api->MakeFloat(fracPart));  // [frac, int] per SPEC
+  api->ListAppend(api, &list, api->MakeFloat(fracPart));  // [frac, int] list
   api->ListAppend(api, &list, api->MakeFloat(intPart));
   return list;
 }

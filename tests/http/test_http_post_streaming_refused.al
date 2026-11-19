@@ -1,7 +1,7 @@
 import http
 
 # Streaming POST to a port that refuses connections (localhost:1) must throw
-# the typed ConnectionRefusedError (SPEC 12.3.3), not silently return void.
+# the typed ConnectionRefusedError, not silently return void.
 # Offline and deterministic: exercises the streaming transport-failure
 # classification path end to end (worker -> coroutine resume -> typed throw).
 # OSError is also accepted: some environments surface refused connections as a

@@ -1,5 +1,5 @@
 #!al
-# Positive pins: coroutine x closure upvalue interaction (SPEC 13.5).
+# Positive pins: coroutine x closure upvalue interaction.
 # A coroutine writes a function-level upvalue through extern; after .result,
 # another closure over the same cell (running in main) observes the write.
 # A coroutine suspended at yield keeps its open upvalue alive across slices.

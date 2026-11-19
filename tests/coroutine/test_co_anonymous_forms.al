@@ -1,4 +1,4 @@
-# Pin: coroutine creation forms (SPEC 13.1). `co` accepts a named call, a
+# Pin: coroutine creation forms. `co` accepts a named call, a
 # closure-variable call, a parenthesized inline anonymous call, a bare
 # anonymous function literal (launched with zero arguments), the
 # `co { body }` block sugar, and the keyword aliases of `function`.

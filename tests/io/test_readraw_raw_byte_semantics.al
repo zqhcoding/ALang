@@ -1,7 +1,7 @@
 #!al
 # readRaw(1) raw-byte semantics over a piped stdin (stdin = .al.input file)
 #
-# Contract (post-fix, see SPEC_zh.md string semantics): readRaw(1)
+# Contract (post-fix): readRaw(1)
 # returns EXACTLY one byte per call, never an empty string and never skipping
 # bytes, even when the byte does not form valid UTF-8. A byte that does not
 # begin a complete valid sequence counts as one (invalid) codepoint; ord()

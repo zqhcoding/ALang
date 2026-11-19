@@ -1,6 +1,6 @@
 #!al
 
-# SPEC 10.3.3: Backslash escape sequence
+# Backslash escape sequence
 
 s = "path\\to\\file"
 assert(s == "path\\to\\file")
@@ -15,4 +15,4 @@ assert(parts[0] == "path")
 assert(parts[1] == "to")
 assert(parts[2] == "file")
 
-<: "PASS: §10.3.3 escape backslash\n"
+<: "PASS: escape backslash\n"

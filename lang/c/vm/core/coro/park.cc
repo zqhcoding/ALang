@@ -306,7 +306,7 @@ void VM::CoroBlock(HeapFrame *hf) {
   // Cancel-window re-check: a cancel landing while this coroutine was
   // RUNNING (mid-native) set cancelRequested before this park published
   // WAITING - without a re-check the flag sleeps until the parked operation
-  // completes on its own (SPEC 13.2.3: the parked wait is interrupted
+  // completes on its own (the parked wait is interrupted
   // immediately). Self-wake via the same Dekker handshake as cancel(): the
   // state flips to READY now, the teardown flush owns the single enqueue,
   // and the re-dispatched slice start delivers CancelledError through the

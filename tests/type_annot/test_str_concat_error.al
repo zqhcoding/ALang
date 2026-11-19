@@ -1,14 +1,15 @@
 #!al
 # Regression guard: mixed str arithmetic must be a TypeError.
 #
-# SPEC §4.2 coercion table: "str | int/float/bool -> error（不自动拼接，需用
-# str(x) 或 fstr() 显式转换）" and "int/float | str -> error". The
-# implementation instead silently concatenates: InstBinaryAdd's
+# The reference's coercion contract rejects str + number (no implicit
+# concatenation; convert explicitly with str(x) or fstr()) in both operand
+# orders. The implementation instead silently concatenates: InstBinaryAdd's
 # "lhs.IsString() || rhs.IsString()" branch (lang/c/vm/vm.cc:6265) runs
 # AppendSlotStr on BOTH operands, so 1 + "s" yields "1s" with exit 0.
 #
-# Desired: a TypeError stating the operands cannot be added. This guard
-# passes once mixed + throws.
+# The divergence is tracked in
+# reviews/issues/issue_296_mixed_str_concat_no_typeerror_20261119.md; this
+# file is the live reproduction of that behavior.
 
 x = 1 + "s"
 <: "unreachable"

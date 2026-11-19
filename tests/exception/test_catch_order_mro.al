@@ -1,5 +1,5 @@
 #!al
-# Positive pins for typed-catch dispatch semantics (SPEC 18.1.5):
+# Positive pins for typed-catch dispatch semantics:
 #   rule 1: multiple catch blocks match in declaration order, first wins
 #   rule 2: match = type(e) is the declared class or a subclass (MRO walk)
 #   rule 3: a non-matching filter propagates the exception outward with the

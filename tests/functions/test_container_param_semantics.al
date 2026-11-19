@@ -1,7 +1,7 @@
 #!al
 # Pin: container parameters are passed by reference -- mutations made inside
-# the function are visible to the caller. SPEC 6.2.3 declares value semantics
-# for scalars only and 6.2.4 only reads a list; the reference semantics for
+# the function are visible to the caller. The reference declares value semantics
+# for scalars only and reads a list only in an example; the reference semantics for
 # containers is unspecified and pinned here (ambiguity recorded in
 # reviews/issues/ with a ruling proposal).
 
@@ -24,7 +24,7 @@ d2 = {"k": 1}
 SetKey(d2)
 assert(d2["k"] == 2 && d2["new"] == 3, "dict mutations visible to caller")
 
-# scalars stay value-passed (SPEC 6.2.3)
+# scalars stay value-passed
 function Bump(v) {
     v = v + 1
     return v

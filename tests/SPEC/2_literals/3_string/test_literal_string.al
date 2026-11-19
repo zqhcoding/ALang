@@ -1,6 +1,6 @@
 #!al
 
-# §2.3: string literals
+# string literals
 
 # Double-quoted strings
 assert("hello" == "hello")

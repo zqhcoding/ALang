@@ -119,7 +119,7 @@ typedef const InstCall *InstCallConstPtr;
 // tree is immutable after compilation and shared across Code copies via
 // the owning shared_ptr; the runtime builds a FRESH container from it at
 // every default fill (the per-call new-value contract mirrors property
-// initializers, SPEC sec 6.2.1).
+// initializers).
 struct Constant;
 struct ConstantAggregate {
   ConstType kind{End};  // ConstType_list / ConstType_set / ConstType_dict.
@@ -526,7 +526,7 @@ class Compiler {
                              const std::string &funcName, int lineno, int colStart, int colLen);
   // Emits a qualified parent-class method call (ParentName.Method(args) or
   // mod.ParentName.Method(args)) as LoadLocal this + CallMethodExplicit, so
-  // the parent body keeps this bound to the current instance (SPEC 7.9.4).
+  // the parent body keeps this bound to the current instance.
   // Returns false when 'this' is not in scope (top-level code): the caller
   // falls through to the generic method paths. targetClassName is the
   // DEFINING class name the runtime class lookup resolves; importedParent
@@ -809,13 +809,13 @@ class Compiler {
   // upvalue, or module global) in the current function scope, tracked per
   // scope like outerScopeSymbolIndex_. A bare assignment that then creates a
   // same-name local silently diverges from the value the code just read, so
-  // that shape is rejected at compile time (spec 6.7).
+  // that shape is rejected at compile time.
   std::vector<std::unordered_set<std::string>> outerNamesReadStack_;
   // Forward-declared locals per function scope (parallel to codeStack_):
   // names the scope's body assigns without 'extern', collected by an AST
   // pre-scan before the body compiles. A nested function reading such a name
   // captures the future parent local as an upvalue even when the assignment
-  // appears after the closure expression (spec 6.7: reads auto-resolve to
+  // appears after the closure expression (reads auto-resolve to
   // the parent scope; locality is decided by the assignment fact, not by
   // where in the function the name appears).
   std::vector<std::unordered_set<std::string>> forwardLocalNamesStack_;
@@ -824,7 +824,7 @@ class Compiler {
   std::vector<std::set<std::string>> classAttrRefs_;
   // True when 'name' resolves as a member (attribute or method) of the class
   // enclosing the current method and no real local of this scope shadows it
-  // (spec 7.5.7). Used to keep bare member reads/calls on the implicit-this
+  // Used to keep bare member reads/calls on the implicit-this
   // path when a module-pool name of the same identifier (e.g. an intrinsic
   // head slot) would otherwise win the global tier of entity resolution.
   bool IsEnclosingClassMember(const std::string &name) {
@@ -918,7 +918,7 @@ class Compiler {
   }
   void PropagateFreeVar(const std::string &name, int foundDepth);
 
-  // Forward-local pre-scan (spec 6.7): collect the names a function body
+  // Forward-local pre-scan: collect the names a function body
   // assigns without 'extern' (plain/augmented/multi assign, typed decl) so
   // nested functions compiled before the assignment still capture the future
   // parent local as an upvalue. For-in elements and catch variables are
@@ -941,7 +941,7 @@ class Compiler {
   std::unordered_map<std::string, int> preBoundAssignTargets_;
 
   // Extern-declared names whose store site resolved to no existing outer
-  // binding and therefore created a module-level global (spec 6.7). Held as
+  // binding and therefore created a module-level global. Held as
   // candidates until module compilation ends because the compiler is
   // single-pass: a module-level declaration appearing textually later must
   // not be flagged.
@@ -1055,7 +1055,7 @@ class Compiler {
 
   // Depth of finally bodies currently being compiled (landing pads plus the
   // inline copies a return/break/continue runs on the way out). recover() is
-  // lexically legal only inside a finally body (SPEC 13.6.1): the compiler
+  // lexically legal only inside a finally body: the compiler
   // rejects it elsewhere instead of letting a misplaced call silently
   // consume (or miss) an in-flight panic at runtime.
   int finallyBodyDepth_{0};

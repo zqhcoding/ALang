@@ -2,7 +2,7 @@
 # Integer boundary pins for operator behavior (64-bit two's complement):
 # wraparound on + - * is established implementation behavior (see
 # tests/basic/test_int64_boxing_boundary.al), % with the INT64_MIN edge,
-# the 1<<63 wrap from SPEC 4.3, and int->float promotion rounding at 2^53.
+# the 1<<63 wrap from the bitwise contract, and int->float promotion rounding at 2^53.
 
 maxInt = 9223372036854775807
 minInt = -9223372036854775807 - 1
@@ -17,7 +17,7 @@ assert(minInt % -1 == 0)
 assert(maxInt % -1 == 0)
 assert(minInt % maxInt == -1)
 
-# shift wrap (SPEC 4.3: 1 << 63 == INT64_MIN)
+# shift wrap (1 << 63 == INT64_MIN)
 assert(1 << 63 == minInt)
 assert(minInt << 1 == 0)
 

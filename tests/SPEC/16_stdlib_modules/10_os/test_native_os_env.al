@@ -1,5 +1,5 @@
 #!al
-# SPEC 16.10 os module env validation
+# os module env validation
 import os
 
 # setEnv + getEnv round-trip
@@ -17,17 +17,17 @@ assert(os.getEnv("AL_SPEC_TEST_VAR") == "world")
 
 # unsetEnv removes
 os.unsetEnv("AL_SPEC_TEST_VAR")
-# New SPEC: unset without default returns void (was "")
+# New unset without default returns void (was "")
 assert(type(os.getEnv("AL_SPEC_TEST_VAR")).name == "void")
 
 # unsetEnv on missing returns true (POSIX semantics)
-# New SPEC: unsetEnv returns void (success); failure would throw OSError
+# New unsetEnv returns void (success); failure would throw OSError
 os.unsetEnv("AL_NONEXISTENT_VAR_XYZ_12345")
 
 # PATH env var should exist
 assert(os.getEnv("PATH").len > 0)
 
-# New SPEC: type mismatches throw TypeError
+# New type mismatches throw TypeError
 try {
   assert(os.getEnv(42))
   assert(false)

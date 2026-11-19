@@ -1,6 +1,6 @@
 #!al
 
-# SPEC 10.3.1: Newline escape sequence
+# Newline escape sequence
 
 s = "hello\nworld"
 assert(s.len == 11)
@@ -17,4 +17,4 @@ assert(parts.len == 2)
 assert(parts[0] == "hello")
 assert(parts[1] == "world")
 
-<: "PASS: §10.3.1 escape newline\n"
+<: "PASS: escape newline\n"

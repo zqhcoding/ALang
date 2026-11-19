@@ -1,4 +1,4 @@
-# Test math.min, math.max, math.random - SPEC 12.3.4
+# Test math.min, math.max, math.random
 import math
 
 # min with two ints returns int

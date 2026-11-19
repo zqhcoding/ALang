@@ -1,4 +1,4 @@
-# channelSelect contract pins (SPEC 13.12): validation of malformed case
+# channelSelect contract pins: validation of malformed case
 # kinds, ready-scan order, timeout form, closed-channel cases, mixed cases.
 # Excluded here (known defect, see reviews/issues/): empty cases list and
 # non-list case items park forever instead of throwing TypeError.

@@ -1,4 +1,4 @@
-# SPEC section 12.3.7: path new interfaces - commonPath, sameFile, isLink; section 12.3.6 fs.scanDir
+# path new interfaces - commonPath, sameFile, isLink; section 12.3.6 fs.scanDir
 import path
 import fs
 

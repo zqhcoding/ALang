@@ -8,4 +8,4 @@ if true {
   }
 }
 assert(x == 1 && y == 2)
-<: "PASS: §5.1.4 nested if\n"
+<: "PASS: nested if\n"

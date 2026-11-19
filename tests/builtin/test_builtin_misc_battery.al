@@ -1,10 +1,10 @@
 #!al
-# Misc built-in battery (SPEC 18.6 numeric/type-attr/string-repr sections):
+# Misc built-in battery (numeric/type-attr/string-repr sections):
 # hex/oct/bin, format, hash/id, min/max forms, sum, callable, type/dir basics.
 
 # hex/oct/bin render 64-bit two's complement for negatives
-# (SPEC 18.6 shows positive examples only - negative rendering pinned here
-# as current contract, see stage-6 report ambiguity A7).
+# (the reference shows positive examples only - negative rendering pinned here
+# as current contract, see the filed ambiguity note).
 assert(hex(255) == "0xff")
 assert(hex(-16) == "0xfffffffffffffff0")
 assert(oct(8) == "0o10")
@@ -26,7 +26,7 @@ y = [1]
 assert(id(x) != id(y), "distinct objects must have distinct ids")
 # NOTE: id([1]) == id([1]) (same-line identical literal args) is a separate
 # known defect - the compiler dedupes identical intrinsic-call subexpressions;
-# see stage-6 issue on id() self-inconsistency.
+# (id() self-inconsistency is tracked in reviews/issues/).
 
 # min/max varargs and single-list forms; mixed int/float -> float
 assert(min(3, 1, 2) == 1 && max(3, 1, 2) == 3)

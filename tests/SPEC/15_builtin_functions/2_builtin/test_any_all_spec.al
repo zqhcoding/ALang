@@ -1,5 +1,5 @@
 #!al
-# SPEC 15.2: any(x) / all(x) -- truthiness aggregation
+# any(x) / all(x) -- truthiness aggregation
 # - list: any() true iff any element truthy (empty list -> false)
 # - list: all() true iff all elements truthy (empty list -> true)
 # - non-list value: both return the value's truthiness

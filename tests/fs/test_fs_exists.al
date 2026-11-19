@@ -1,4 +1,4 @@
-# Test fs.exists - SPEC sec.12.3.6
+# Test fs.exists
 import fs
 
 TMP = "/tmp/alang_fs_exists_test.txt"
@@ -13,7 +13,7 @@ assert(fs.exists("/tmp/alang_fs_does_not_exist_xyz_12345.txt") == false)
 # Existing directory
 assert(fs.exists("/tmp") == true)
 
-# Type mismatch throws TypeError (new SPEC)
+# Type mismatch throws TypeError
 try {
   fs.exists(42)
   assert(false, "exists(42) should throw TypeError")

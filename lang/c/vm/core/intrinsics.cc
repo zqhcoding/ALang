@@ -304,7 +304,7 @@ void VM::InstLoadIntrin(ssize_t offset) {
     }
     case intrinsic::IntrinsicType_open: {
       // Index placeholder: the slot exists so later intrinsics keep their
-      // offsets; calling it is rejected with a guiding error (SPEC sec.12.3:
+      // offsets; calling it is rejected with a guiding error (
       // file access lives exclusively in fs.open).
       intrinSlot = Slot::Intrinsic(intrinsic::IntrinsicType_open);
       break;
@@ -635,7 +635,7 @@ Slot VM::IntrConv(size_t argsSize, size_t posCount, size_t kwPairCount, const Sl
           resultSlot = Slot::Bool((arg.GetFloat() != 0.0));
           break;
         case SlotString:
-          // Carried byte length, not strlen: embedded NULs are legal (SPEC 9.3).
+          // Carried byte length, not strlen: embedded NULs are legal.
           resultSlot = Slot::Bool((arg.GetString() != nullptr && arg.GetString()->ByteLen() > 0));
           break;
         case SlotBytes:
@@ -698,7 +698,7 @@ Slot VM::IntrConv(size_t argsSize, size_t posCount, size_t kwPairCount, const Sl
           resultSlot = Slot::Int(arg.GetBool() ? 1 : 0);
           break;
         case SlotString: {
-          // Strict parse (SPEC sec.18.6, aligned with Python/Go): the string
+          // Strict parse (aligned with Python/Go): the string
           // must be one integer literal (base-0 prefixes 0x/0b/0o, otherwise
           // decimal - a leading "0" no longer implies octal), with only
           // surrounding whitespace tolerated. Trailing garbage, unknown
@@ -765,7 +765,7 @@ Slot VM::IntrConv(size_t argsSize, size_t posCount, size_t kwPairCount, const Sl
             // rc=0), splitting overflow handling in two depending on
             // digit count. stoll's out_of_range is caught below and raised
             // as ValueError uniformly for every base -- strtol ERANGE
-            // semantics (SPEC sec.18.6/22.3).
+            // semantics.
             resultSlot = Slot::Int(std::stoll((negative ? "-" : "") + digits, nullptr, base));
           } catch (...) {
             ValueError ex("cannot convert string to int: '" + raw + "'", GetCurrentFileName(), GetCurrentLineno(),
@@ -798,7 +798,7 @@ Slot VM::IntrConv(size_t argsSize, size_t posCount, size_t kwPairCount, const Sl
           resultSlot = Slot::Float(arg.GetBool() ? 1.0 : 0.0);
           break;
         case SlotString: {
-          // Strict parse (SPEC sec.18.6, mirroring the int() contract): one
+          // Strict parse (mirroring the int() contract): one
           // floating literal with only surrounding whitespace tolerated.
           // Trailing garbage ("1.5x"), bare signs and empty strings raise
           // ValueError instead of silently truncating at the prefix.
@@ -869,7 +869,7 @@ Slot VM::IntrConv(size_t argsSize, size_t posCount, size_t kwPairCount, const Sl
             // (strtod/Python/Go semantics; source literals underflow the
             // same way), while a true overflow ("1e309") parses to
             // HUGE_VAL with ERANGE and stays a ValueError, aligned with
-            // the source-literal rule (spec 2.2 rejects out-of-range
+            // the source-literal rule (rejects out-of-range
             // magnitudes).
             errno = 0;
             const double parsed = std::strtod(fbody.c_str(), nullptr);
@@ -913,7 +913,7 @@ Slot VM::IntrConv(size_t argsSize, size_t posCount, size_t kwPairCount, const Sl
         DecodeUtf8Bytes(raw, decoded, /*strict=*/false);
         resultSlot = Slot::String(stringPool_.StoreUnique(std::move(decoded)));
       } else {
-        // SPEC 18.6: str(x) renders via the built-in ToString - the same
+        // str(x) renders via the built-in ToString - the same
         // formatter as print/fstr/interpolation. The old float branch used
         // std::to_string (fixed 6 decimals), so str(4.0) was "4.000000" while
         // print/fstr said "4" and str(1e20) exploded to a 26-char fixed string.
@@ -1393,7 +1393,7 @@ Slot VM::IntrRead(size_t argsSize, size_t posCount, size_t kwPairCount, const Sl
     }
     case intrinsic::IntrinsicType_input: {
       // input(prompt=void) -> int|float|str|void: reads a line and auto-infers
-      // type per SPEC 4.8.2/18.6: Quoted -> str, has '.' -> float, else int;
+      // type (per the input contract): Quoted -> str, has '.' -> float, else int;
       // non-numeric unquoted text stays str. EOF returns void. Optional prompt
       // must be a string; it is printed to stdout before reading.
       if (argsSize > 1) {
@@ -1755,7 +1755,7 @@ Slot VM::IntrRead(size_t argsSize, size_t posCount, size_t kwPairCount, const Sl
       break;
     }
     case intrinsic::IntrinsicType_open: {
-      // Bare open() is no longer a builtin (SPEC sec.12.3: file access lives
+      // Bare open() is no longer a builtin (file access lives
       // exclusively in the fs module); guide the caller instead of
       // dispatching a legacy alias.
       NameError ex("open() is not a builtin; import fs and use fs.open(...)", GetCurrentFileName(), GetCurrentLineno(),
@@ -1890,7 +1890,7 @@ Slot VM::IntrObj(size_t argsSize, size_t posCount, size_t kwPairCount, const Slo
           } else if (obj->classCodeIndex > 0 && obj->classCodeIndex < codes_.size() &&
                      codes_[obj->classCodeIndex].type == CodeClass) {
             // User-class instance: report the class's own name (mirrors the
-            // native convention type(e).name == "Exception", SPEC 8.3.1).
+            // native convention type(e).name == "Exception").
             resultSlot = Slot::MakeTypeType(CachedTypeName(codes_[obj->classCodeIndex].name.c_str()));
           } else if (obj->classCodeIndex > 0 && obj->classCodeIndex < codes_.size() &&
                      codes_[obj->classCodeIndex].type == CodeModule) {
@@ -2465,7 +2465,7 @@ Slot VM::IntrSeq(size_t argsSize, size_t posCount, size_t kwPairCount, const Slo
   switch (intrinsicSlot.GetIntrinsic()) {
     case intrinsic::IntrinsicType_sorted: {
       // sorted(arr, key=void, reverse=false) -> new sorted list (original unchanged)
-      // SPEC: sorted(arr[, keyFn[, reverseBool]]); the key/reverse values may
+      // sorted(arr[, keyFn[, reverseBool]]); the key/reverse values may
       // also be passed as keyword arguments. A keyword argument that collides
       // with an already-filled positional slot is rejected.
       size_t totalSlots = argsSize;
@@ -2667,7 +2667,7 @@ Slot VM::IntrSeq(size_t argsSize, size_t posCount, size_t kwPairCount, const Slo
                      GetCurrentColStart(), GetCurrentColLen());
         throw ex;
       }
-      // reversed() returns a lazy backward iterator (SPEC section 18.6). The
+      // reversed() returns a lazy backward iterator. The
       // source list is kept alive by GC tracing (Iterator.container), so no
       // refcount hold is needed - matching the iter() intrinsic.
       List *src = val.GetObject()->listData;
@@ -2806,7 +2806,7 @@ Slot VM::IntrSeq(size_t argsSize, size_t posCount, size_t kwPairCount, const Slo
                      GetCurrentColStart(), GetCurrentColLen());
         throw ex;
       }
-      // map() returns a lazy iterator (SPEC 18.6), not a materialized list.
+      // map() returns a lazy iterator, not a materialized list.
       // The callback is stored in slots[0] and the source iterator in slots[1];
       // both are GC-traced via Iterator.slots. The source may be a List or an
       // existing iterator (lazy pipelines compose).
@@ -2840,7 +2840,7 @@ Slot VM::IntrSeq(size_t argsSize, size_t posCount, size_t kwPairCount, const Slo
                      GetCurrentColStart(), GetCurrentColLen());
         throw ex;
       }
-      // filter() returns a lazy iterator (SPEC 18.6). The predicate is stored
+      // filter() returns a lazy iterator. The predicate is stored
       // in slots[0] and the source iterator in slots[1]. The source may be a
       // List or an existing iterator (lazy pipelines compose).
       Iterator *srcIt = SourceIteratorFromSlot(listSlot);
@@ -3102,7 +3102,7 @@ Slot VM::IntrSeq(size_t argsSize, size_t posCount, size_t kwPairCount, const Slo
         if (o->classCodeIndex > 0 && o->classCodeIndex < codes_.size()) {
           LazyPopulateAttrs(o, codes_[o->classCodeIndex]);
         }
-        // SPEC sec.12.1.10: private member names are stripped from the
+        // private member names are stripped from the
         // enumeration for external callers (same ownership rule as getattr).
         const bool hidePrivate = !IsInternalObjectAccess(o);
         auto it = o->attrs.begin();
@@ -3141,7 +3141,7 @@ Slot VM::IntrSeq(size_t argsSize, size_t posCount, size_t kwPairCount, const Slo
         if (o->classCodeIndex > 0 && o->classCodeIndex < codes_.size()) {
           LazyPopulateAttrs(o, codes_[o->classCodeIndex]);
         }
-        // SPEC sec.12.1.10: private member names are stripped from the
+        // private member names are stripped from the
         // enumeration for external callers (same ownership rule as getattr).
         const bool hidePrivate = !IsInternalObjectAccess(o);
         auto it = o->attrs.begin();
@@ -3597,7 +3597,7 @@ Slot VM::IntrAttr(size_t argsSize, size_t posCount, size_t kwPairCount, const Sl
       bool found = false;
       if (obj.Type() == SlotObject) {
         Object *o = obj.GetObject();
-        // SPEC sec.12.1.10: private members are outside the reflection
+        // private members are outside the reflection
         // surface for external callers. The boolean probe reports them as
         // absent so existence itself does not leak (same soft form as
         // getattr's default).
@@ -3626,7 +3626,7 @@ Slot VM::IntrAttr(size_t argsSize, size_t posCount, size_t kwPairCount, const Sl
       if (obj.Type() == SlotObject) {
         Object *o = obj.GetObject();
         Slot val;
-        // SPEC sec.12.1.10: private members are invisible to external
+        // private members are invisible to external
         // reflection. The default (probing) form yields the default; the
         // direct form raises like the attribute instructions do.
         if (attrName[0] == '_' && !IsInternalObjectAccess(o)) {

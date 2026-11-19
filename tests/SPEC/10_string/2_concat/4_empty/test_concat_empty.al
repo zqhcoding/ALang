@@ -1,6 +1,6 @@
 #!al
 
-# SPEC 10.2.4: Concatenation with empty string
+# Concatenation with empty string
 
 empty = ""
 non_empty = "text"
@@ -20,4 +20,4 @@ assert(result4 == "hello")
 result5 = "hello" + ""
 assert(result5 == "hello")
 
-<: "PASS: §10.2.4 empty concat\n"
+<: "PASS: empty concat\n"

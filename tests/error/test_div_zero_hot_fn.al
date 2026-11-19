@@ -1,6 +1,6 @@
 #!al
 # Function-frame division-by-zero hot-loop test. The loop must actually be
-# traced: module frames are never JIT'd (b0f21b8), so the original
+# traced: module frames are never JIT'd, so the original
 # module-level shape only ever exercised the interpreter. Here the compiled
 # division's zero-guard (IR_CMP_NE_INT on the divisor, added with the
 # true-division fix) is what deopts back to the interpreter, which raises

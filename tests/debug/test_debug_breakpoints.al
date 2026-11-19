@@ -1,4 +1,4 @@
-# Test debug.breakPoint/clearBreakPoint/clearAllBreakPoints/breakPoints - SPEC 12.3.12
+# Test debug.breakPoint/clearBreakPoint/clearAllBreakPoints/breakPoints
 import debug
 
 # Start clean: clear all breakpoints
@@ -13,7 +13,7 @@ assert(bps.len == 1)
 # Each breakpoint is a dict with file and lineno keys
 bp = bps[0]
 assert(type(bp).name == "dict" || type(bp).name == "list")
-# Per SPEC: each entry is a dict with `file` and `lineno` keys
+# Per each entry is a dict with `file` and `lineno` keys
 if type(bp).name == "dict" {
     assert(bp.contains("file") || bp.contains("filename"))
     assert(bp.contains("lineno"))

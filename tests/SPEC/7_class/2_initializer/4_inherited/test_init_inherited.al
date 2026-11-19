@@ -1,5 +1,5 @@
 #!al
-# SPEC 7.2.2/7.2.3: initializer arguments can target inherited attributes.
+# initializer arguments can target inherited attributes.
 # Positional binding order: inherited attributes first (parent declaration
 # order), then the subclass's own attributes.
 class Base {
@@ -22,4 +22,4 @@ assert(p.a == 20 && p.b == 21 && p.c == 22)
 q = Child(40)
 assert(q.a == 40 && q.b == 2 && q.c == 3)
 
-<: "PASS: 7.2 initializer on inherited attributes\n"
+<: "PASS: initializer on inherited attributes\n"

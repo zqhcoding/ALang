@@ -1,6 +1,6 @@
 import time
 
-# atomic: RMW under concurrent coros (the counter race from SPEC 13.5)
+# atomic: RMW under concurrent coros (the counter race under sequential coroutines)
 counter = atomic(0)
 function Bump(n) {
     for i : range(n) {

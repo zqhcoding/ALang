@@ -1,5 +1,5 @@
 #!al
-# SPEC 20.4: --no-eval denies only the dynamic-evaluation surface; the
+# --no-eval denies only the dynamic-evaluation surface; the
 # resource doors stay open.
 import fs
 import os
@@ -13,4 +13,4 @@ assert(r.find("CapabilityError") >= 0 && r.find("'eval'") >= 0, %"no-eval must d
 r = os.popen(%"{bin} --no-eval {dir}/solo_child_fs.al 2>&1")
 assert(r.find("WROTE") >= 0, %"no-eval must keep fs open, got: {r}")
 fs.removeFile("solo_out_tmp.txt")
-<: "PASS: §20.4 no-eval solo gate"
+<: "PASS: no-eval solo gate"

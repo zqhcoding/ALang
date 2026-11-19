@@ -1,4 +1,4 @@
-# Test os.getTermSize - SPEC 12.3.9 (updated: failed query raises OSError)
+# Test os.getTermSize (updated: failed query raises OSError)
 import os
 
 # In a non-TTY environment (test runner pipes) getTermSize throws OSError;

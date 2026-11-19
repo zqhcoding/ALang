@@ -1,5 +1,5 @@
 #!al
-# SPEC 14.10: waitGroup() errors
+# waitGroup() errors
 # .done() called more times than .add() throws RuntimeError
 
 wg = waitGroup()
@@ -10,14 +10,14 @@ wg.add(1)
 wg.done()
 wg.wait()
 
-# .done() over .add() should throw per SPEC 14.10
+# .done() over .add() should throw
 wg2 = waitGroup()
 wg2.add(1)
 wg2.done()
 # Now counter is 0; calling .done() again should throw
 try {
     wg2.done()
-    assert(false, "wg.done() over add() should throw per SPEC §14.10")
+    assert(false, "wg.done() over add() should throw")
 } catch e {
     assert(true)
 }

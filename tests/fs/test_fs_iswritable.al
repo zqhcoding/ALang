@@ -1,4 +1,4 @@
-# Test fs.isWritable - SPEC sec.12.3.6
+# Test fs.isWritable
 import fs
 import os
 import sys

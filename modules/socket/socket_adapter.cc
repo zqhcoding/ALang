@@ -156,7 +156,7 @@ static LangSlot SocketUdpFinalize(LangModuleApi *api, LangSlot *args, int argc) 
 }
 
 // Listener registry. tcpListen containers carry NO __finalize on purpose: the
-// SPEC-documented fire-and-forget pattern creates a listener as a bare
+// fire-and-forget pattern creates a listener as a bare
 // expression and drops the handle while the listener keeps accepting in the
 // background; a GC finalizer would close the fd on the first collection after
 // the drop. Instead every live listener container is kept in a list stored as
@@ -281,7 +281,7 @@ static const int kRecvBytesMaxCap = 1 << 20;
 // Throw the typed connect/read error recorded on a coroutine-resumed ctx.
 // Chooses the exception subclass from the platform socket errno and attaches
 // the .peerHost/.peerPort (ConnectionError) or .timeoutSec (TimeoutError)
-// extension attributes per SPEC sec.27. Drops the owner-side reference BEFORE
+// extension attributes. Drops the owner-side reference BEFORE
 // throwing (the throw unwinds past any later cleanup) - the posted
 // OnTcpConnectReady holds its own reference and, when it has not run yet,
 // sees cancelled=1 and closes the late fd + releases instead of watching.
@@ -341,8 +341,8 @@ static void ThrowSocketCtxError(LangModuleApi *api, SocketContext *ctx) {
 }
 
 // Throw a typed socket error carrying .errno for a synchronous failure, per
-// SPEC sec.12.3.2. Maps the platform errno to the exception subclass the SPEC
-// promises (PermissionError for EACCES; everything else OSError — SPEC keeps
+// Maps the platform errno to the typed exception subclass the module
+// defines (PermissionError for EACCES; everything else OSError, including
 // EADDRINUSE under OSError). Frees nothing; the caller owns its context.
 static void ThrowSockErrno(LangModuleApi *api, const char *msg, int err) {
   const char *typeName = "OSError";
@@ -361,7 +361,6 @@ static void ThrowSockErrno(LangModuleApi *api, const char *msg, int err) {
 }
 
 // Fired by the event loop timer when a connect/recv timeout elapses.
-//
 // Ctx discipline: after the first DelTimer/UnwatchFd call below, a concurrent
 // plain canceller released by the dispatch-wait escape (tcpClose /
 // SocketTcpFinalize on another thread) may drop the last container reference
@@ -384,7 +383,7 @@ static void OnSocketTimeout(void *ctxVoid, int, uint32_t) {
   if (ctx->op == 1 && ctx->handle != nullptr) {
     // Connect timeout: close the pending connect socket. Mark cancelled so
     // the bg connect callback (OnTcpConnectReady) frees ctx instead of the
-    // resume path — the bg thread may still post its callback after ctx is
+    // resume path -- the bg thread may still post its callback after ctx is
     // resumed, and freeing here would be a use-after-free.
     ctx->cancelled = 1;
     int fd = static_cast<int>(reinterpret_cast<intptr_t>(ctx->handle));
@@ -405,7 +404,7 @@ static void OnSocketTimeout(void *ctxVoid, int, uint32_t) {
     int fd = static_cast<int>(reinterpret_cast<intptr_t>(ctx->handle));
     api->UnwatchFd(api->GetEventLoop(), fd);
   } else if (ctx->op == 3 && ctx->handle != nullptr) {
-    // UDP recvfrom timeout: same pattern as the tcp recv timeout — unwatch so
+    // UDP recvfrom timeout: same pattern as the tcp recv timeout -- unwatch so
     // a late datagram does not resume a ctx that already returned. The fd
     // stays open; datagrams arriving between calls stay buffered, and the
     // next udpRecvFrom re-watches.
@@ -480,7 +479,7 @@ LangSlot SocketTcpConnect(LangModuleApi *api, LangSlot *args, int argc) {
     if (ctx->handle == nullptr) {
       // Resume without a result or a recorded error: a spurious wakeup that
       // should not happen. Report a typed failure instead of silently
-      // returning void (SPEC sec.12.3.2 forbids silent-failure returns).
+      // returning void (forbids silent-failure returns).
       // Always drop the owner reference; cancelled=1 routes a still-queued
       // OnTcpConnectReady to fd-close + release instead of watch + unblock.
       ctx->cancelled = 1;
@@ -758,7 +757,7 @@ static void OnTcpConnectReady(void *ctxVoid, int fd, int err) {
   if (ctx->cancelled) {
     // Connect was cancelled by timeout/error on resume; ctx was not freed by
     // the resume path (it deferred to us). Close the late-arriving fd and
-    // free ctx. Do not WatchFd/CoroUnblock — the coroutine already resumed.
+    // free ctx. Do not WatchFd/CoroUnblock -- the coroutine already resumed.
     if (fd >= 0) {
       SOCK_CLOSE(fd);
     }
@@ -770,7 +769,7 @@ static void OnTcpConnectReady(void *ctxVoid, int fd, int err) {
     // Async connect failed before the completion event (DNS resolution,
     // socket(), or an immediate/real connect error). err carries either a
     // SOCK_CONNECT_ERR_* marker or the platform error code, which the resume
-    // path maps to the SPEC exception subclass.
+    // path maps to the typed exception subclass.
     CancelSocketTimer(api, ctx);
     ctx->handle = nullptr;
     if (err == SOCK_CONNECT_ERR_DNS) {
@@ -800,7 +799,7 @@ static void OnTcpConnectReady(void *ctxVoid, int fd, int err) {
     SocketContextRelease(ctx);
     return;
   }
-  // Don't unblock — wait for EPOLLOUT (connect completion) via OnTcpConnectEvent
+  // Don't unblock -- wait for EPOLLOUT (connect completion) via OnTcpConnectEvent
   // Drop the post's reference; the owner side (resume/close/finalize) holds
   // the remaining one.
   SocketContextRelease(ctx);
@@ -817,8 +816,8 @@ LangSlot SocketTcpSend(LangModuleApi *api, LangSlot *args, int argc) {
 
   LangSlot ctxSlot = api->GetAttr(api, args[0].value.objVal, kCtxKey);
   if (ctxSlot.type != LANG_SLOT_PTR) {
-    // Distinguish an already-closed connection (BrokenPipeError per SPEC
-    // §12.3.2) from an object that never was a connection (TypeError).
+    // Distinguish an already-closed connection (BrokenPipeError per the
+    // typed-error mapping) from an object that never was a connection (TypeError).
     LangSlot closed = api->GetAttr(api, args[0].value.objVal, kClosedKey);
     if (closed.type == LANG_SLOT_BOOL && closed.value.boolVal != 0) {
       api->ThrowTypedError(api, "BrokenPipeError", "tcpSend: connection is closed");
@@ -829,7 +828,7 @@ LangSlot SocketTcpSend(LangModuleApi *api, LangSlot *args, int argc) {
   }
   SocketContext *ctx = static_cast<SocketContext *>(ctxSlot.value.ptrVal);
   if (ctx == nullptr || ctx->handle == nullptr) {
-    // Connection already closed: SPEC sec.12.3.2 maps a send on a dead peer
+    // Connection already closed: a send on a dead peer maps
     // to BrokenPipeError.
     api->ThrowTypedError(api, "BrokenPipeError", "tcpSend: connection is closed");
     return api->MakeVoid();
@@ -964,7 +963,7 @@ LangSlot SocketTcpRecv(LangModuleApi *api, LangSlot *args, int argc) {
   LangSlot ctxSlot = api->GetAttr(api, args[0].value.objVal, kCtxKey);
   if (ctxSlot.type != LANG_SLOT_PTR) {
     // Already closed (a previous tcpClose cleared __ctx__): idempotent
-    // no-op per SPEC sec.12.3.2.
+    // no-op
     return api->MakeVoid();
   }
 
@@ -1125,7 +1124,7 @@ LangSlot SocketTcpRecvBytes(LangModuleApi *api, LangSlot *args, int argc) {
   LangSlot ctxSlot = api->GetAttr(api, args[0].value.objVal, kCtxKey);
   if (ctxSlot.type != LANG_SLOT_PTR) {
     // Already closed (a previous tcpClose cleared __ctx__): idempotent
-    // no-op per SPEC sec.12.3.2 (same as tcpRecv).
+    // no-op (same as tcpRecv).
     return api->MakeVoid();
   }
 
@@ -1221,8 +1220,8 @@ LangSlot SocketTcpClose(LangModuleApi *api, LangSlot *args, int argc) {
   LangSlot ctxSlot = api->GetAttr(api, args[0].value.objVal, kCtxKey);
   if (ctxSlot.type != LANG_SLOT_PTR) {
     // No live context: either an already-closed connection (tcpClose clears
-    // __ctx__ and sets __closed__ — idempotent no-op per SPEC) or an object
-    // that never was a connection (TypeError per SPEC §12.3.0).
+    // __ctx__ and sets __closed__ -- idempotent no-op) or an object
+    // that never was a connection (TypeError).
     LangSlot closed = api->GetAttr(api, args[0].value.objVal, kClosedKey);
     if (closed.type == LANG_SLOT_BOOL && closed.value.boolVal != 0) {
       return api->MakeVoid();
@@ -1402,7 +1401,7 @@ LangSlot SocketTcpListen(LangModuleApi *api, LangSlot *args, int argc) {
   }
 
   // Return a GC-tracked container object (not a bare ptr). The container
-  // carries NO __finalize: the SPEC-documented fire-and-forget pattern drops
+  // carries NO __finalize: the fire-and-forget pattern drops
   // the handle while the listener keeps accepting, so closing must never be
   // tied to collection. Instead the container is rooted in the module
   // namespace's listener registry (RegisterListenerContainer) and torn down
@@ -1472,7 +1471,7 @@ LangSlot SocketTcpAccept(LangModuleApi *api, LangSlot *args, int argc) {
     }
     // Resume without a result or a recorded error: a spurious wakeup that
     // should not happen. Report a typed failure instead of silently
-    // returning void (SPEC sec.12.3.2 forbids silent-failure returns).
+    // returning void (forbids silent-failure returns).
     api->ThrowTypedError(api, "OSError", "tcpAccept: accept did not complete");
     return api->MakeVoid();
   }
@@ -1708,7 +1707,6 @@ LangSlot SocketUdpBind(LangModuleApi *api, LangSlot *args, int argc) {
   // No persistent watch here: udpRecvFrom watches the fd for the duration of
   // each call (same on-demand pattern as tcpRecv), so datagrams that arrive
   // between calls stay buffered in the socket.
-  //
   // Return a GC-tracked container object (not a bare ptr): __finalize
   // (SocketUdpFinalize) unwatch/closes the fd and frees the ctx when the
   // handle is still alive at VM shutdown or is collected after its last
@@ -1753,7 +1751,7 @@ LangSlot SocketUdpSendto(LangModuleApi *api, LangSlot *args, int argc) {
   api->EndNativeWait(api);
   if (sent == -2) {
     // Name resolution failure, distinguished from a send() error by the raw
-    // layer (SPEC sec.12.3.2: DnsError).
+    // layer (DnsError).
     api->ThrowTypedError(api, "DnsError", "udpSendTo: host resolution failed");
     return api->MakeVoid();
   }
@@ -1808,7 +1806,7 @@ LangSlot SocketUdpRecvfrom(LangModuleApi *api, LangSlot *args, int argc) {
       return api->MakeVoid();
     }
     if (resultStr != nullptr) {
-      // SPEC sec.12.3.2: dict {data, host, port}.
+      // dict {data, host, port}.
       LangSlot dict = api->MakeDict(api);
       api->DictPut(api, &dict, api->MakeString("data"), api->MakeString(resultStr));
       api->DictPut(api, &dict, api->MakeString("host"), api->MakeString(peerHost != nullptr ? peerHost : ""));
@@ -1819,7 +1817,7 @@ LangSlot SocketUdpRecvfrom(LangModuleApi *api, LangSlot *args, int argc) {
       }
       return dict;
     }
-    // No result and no error: a spurious resume that should not happen —
+    // No result and no error: a spurious resume that should not happen  --
     // report a typed failure instead of silently returning void.
     api->ThrowTypedError(api, "OSError", "udpRecvFrom: no datagram received");
     return api->MakeVoid();

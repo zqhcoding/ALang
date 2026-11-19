@@ -1,7 +1,7 @@
 import http
 import time
 
-# --- handler recipes replacing the removed data serve modes (SPEC 12.3.3) ---
+# --- handler recipes replacing the removed data serve modes ---
 # Replicates the old route-dict serve contract: GET/HEAD/DELETE/OPTIONS
 # answer the static body; POST/PUT/PATCH echo the request body with the
 # X-Test header appended (the contract the route-mode tests assert).
@@ -119,7 +119,7 @@ try {
 }
 assert(thrown, "chunkCb exception propagated to caller")
 
-# --- 4. Connection refused: typed exception (SPEC 12.3.3) ---
+# --- 4. Connection refused: typed exception ---
 function FetchRefused() {
     return http.post("http://127.0.0.1:59999/nothing", "", {}, Cb500)
 }
@@ -129,6 +129,6 @@ try {
 } catch e : ConnectionRefusedError {
     refusedThrew = true
 }
-assert(refusedThrew, "connection refused must throw ConnectionRefusedError (SPEC 12.3.3)")
+assert(refusedThrew, "connection refused must throw ConnectionRefusedError")
 
 <: "PASS"

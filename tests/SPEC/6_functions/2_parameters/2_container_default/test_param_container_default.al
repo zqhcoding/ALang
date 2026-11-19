@@ -1,5 +1,5 @@
 #!al
-# SPEC 6.2.1: container-literal default values (list/set/dict) - each call
+# container-literal default values (list/set/dict) - each call
 # that omits the argument observes a fresh container (per-call new value).
 function Collect(acc = {}, extra = [1, 2], tags = {"x"}) {
     acc["k"] = 1
@@ -32,4 +32,4 @@ function Maybe(v = void) {
 }
 assert(Maybe())
 assert(!Maybe(1))
-<: "PASS: SPEC 6.2.1 container/void default values\n"
+<: "PASS: container/void default values\n"

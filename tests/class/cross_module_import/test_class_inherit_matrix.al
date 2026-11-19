@@ -9,7 +9,7 @@
 # scalar) must land the base default; overrides win per the 7.9.1
 # priority chain.
 #
-# SPEC 7.9.1: initializer inheritance is independent of written form and
+# initializer inheritance is independent of written form and
 # of which link in the chain crosses a module boundary.
 
 import class_inherit_matrix_mid.MidBool as MidBool

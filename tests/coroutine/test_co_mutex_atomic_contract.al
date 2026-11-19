@@ -1,4 +1,4 @@
-# mutex / atomic contract pins (SPEC 13.13.1 / 13.13.2): ownership errors,
+# mutex / atomic contract pins: ownership errors,
 # tryLock, FIFO transfer with pinned arrival order, dead-owner reclamation,
 # atomic op semantics + validation + contention exactness.
 # Excluded here (known defect, see reviews/issues/): contended lock() from

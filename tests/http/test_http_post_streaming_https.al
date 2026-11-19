@@ -10,7 +10,7 @@ import time
 # full-body reassembly).
 #
 # Transport failures (DNS / TLS / connect / reset before any response head)
-# surface as the typed exceptions SPEC 12.3.3 promises; they are environmental
+# surface as the typed exceptions; they are environmental
 # on an external endpoint, so the test self-skips on them instead of failing
 # the suite probabilistically.
 

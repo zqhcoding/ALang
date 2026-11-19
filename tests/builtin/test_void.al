@@ -1,4 +1,4 @@
-# Test void() builtin - SPEC 18.2, 18.6
+# Test void() builtin
 # void() -> void: returns the void value (no-value marker)
 
 # void() returns void
@@ -25,7 +25,7 @@ assert(!void != void)  # void == void is true, so != is false
 # void != int 0 (even though 0 is falsy)
 assert(void != 0)
 
-# Ordering comparisons return false (per SPEC §18.2)
+# Ordering comparisons return false
 assert(void > 0 == false || (void > 0) == false)
 assert(void < 0 == false || (void < 0) == false)
 

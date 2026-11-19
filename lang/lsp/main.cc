@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-// als entry point (docs/design/als.md sec.1):
+// als entry point:
 //   als                       language server over stdio (LSP 3.17)
 //   als --check <file>        one-shot JSON diagnostics
 //   als --gen-stubs --out DIR stub/manifest generation

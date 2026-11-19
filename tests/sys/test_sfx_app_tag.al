@@ -1,5 +1,5 @@
 #!al
-# Test: the AL_APP_TAG deployment-form declaration (spec section 25.5).
+# Test: the AL_APP_TAG deployment-form declaration.
 #
 # The SFX runner injects the trailer's app tag into the embedded program's
 # environment; a plain interpreter run has no such variable. Packs a

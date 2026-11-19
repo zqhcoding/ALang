@@ -1,6 +1,6 @@
 #!al
 # Guard: extern-declared names as multi-assign targets write the outer
-# binding (SPEC 6.7), same as single-target extern stores.
+# binding, same as single-target extern stores.
 #
 # The multi-assign Name path used to create a fresh local for an
 # extern-declared target with no local slot, silently dropping the write:

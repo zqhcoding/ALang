@@ -157,7 +157,7 @@ bool GcCollector::BacklogOverPressure() {
 // concurrent last-reference release can never free or slab-reuse the object
 // under these reads - the only remaining concurrent-shape hazard is a
 // content mutation of the SAME object from another thread, which is
-// cross-coroutine aliasing that SPEC 13.5 already puts on the user, and the
+// cross-coroutine aliasing that the sequential contract already puts on the user, and the
 // worst case is a delayed (one-decision) candidacy, never a missed
 // final-drop evaluation on a quiesced shape.
 static bool CanBeCycleMember(const GcHeader *h) {

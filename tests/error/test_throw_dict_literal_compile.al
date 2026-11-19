@@ -1,5 +1,5 @@
 #!al
-# SPEC 18.1.1: throw accepts arbitrary values, so `throw {"k": 1}` compiles
+# throw accepts arbitrary values, so `throw {"k": 1}` compiles
 # and executes like `throw t` with a dict variable does. The parser used to
 # treat a left brace after `throw` as the end of the bare-rethrow statement,
 # misparsing the dict literal as a block. Fixed: `{` starts a value

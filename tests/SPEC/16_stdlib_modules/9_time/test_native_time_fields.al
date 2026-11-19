@@ -1,5 +1,5 @@
 #!al
-# SPEC 16.9 time module field validation
+# time module field validation
 import time
 
 ts = time.time()
@@ -62,7 +62,7 @@ assert(gt0["sec"] == 0)
 assert(gt0["wday"] == 4)  # Thursday
 assert(gt0["yday"] == 0)
 
-# New SPEC: int timestamps are valid; non-numeric args throw TypeError
+# New int timestamps are valid; non-numeric args throw TypeError
 assert(time.localTime(42).len > 0)
 assert(time.gmTime(42).len > 0)
 try {
@@ -80,7 +80,7 @@ assert(fmtY.len == 4)
 fmtFull = time.strftime("%Y-%m-%d %H:%M:%S", ts)
 assert(fmtFull.len == 19)
 
-# Type mismatch throws TypeError (new SPEC)
+# Type mismatch throws TypeError
 try {
   time.strftime(42, ts)
   assert(false)

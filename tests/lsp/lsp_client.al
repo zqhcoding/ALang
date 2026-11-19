@@ -1,4 +1,4 @@
-# Shared LSP test client (the docs/design/als.md harness).
+# Shared LSP test client.
 #
 # A tiny JSON-RPC-over-stdio driver used by the tests/lsp/*.al consistency
 # tests: it spawns the real `als` binary, frames requests, and reads framed
@@ -51,7 +51,7 @@ class LspClient {
         id = this.nextId
         this.nextId += 1
         body = json.dumps({"jsonrpc": "2.0", "id": id, "method": methodName, "params": params})
-        # Content-Length counts octets, not codepoints (spec 9.2: .len is
+        # Content-Length counts octets, not codepoints (.len is
         # codepoint-aware) - a CJK payload framed with .len truncates the
         # body and corrupts the next frame.
         this.p.write("Content-Length: " + str(body.byteLen) + "\r\n\r\n" + body)

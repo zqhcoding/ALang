@@ -1,6 +1,6 @@
 #!al
-# json.dumps/loads are documented aliases of stringify/parse (SPEC 16.11);
-# the canonical-form table keeps both legal (spec 24.7).
+# json.dumps/loads are documented aliases of stringify/parse;
+# the canonical-form table keeps both legal.
 import json
 
 obj = {"name": "al", "nums": [1, 2, 3]}

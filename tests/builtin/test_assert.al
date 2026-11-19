@@ -1,4 +1,4 @@
-# Test assert() builtin - SPEC 18.6
+# Test assert() builtin
 # assert(x) -> void: x must be true bool (SlotBool); false throws RuntimeError
 # assert(x, msg) -> void: false throws with msg as error message
 
@@ -22,39 +22,39 @@ try {
     assert(msg.contains("custom message"))
 }
 
-# --- assert with non-bool truthy values fails per SPEC ---
-# SPEC says: x must be a true bool (SlotBool); truthy non-bool values (1, "x") fail.
+# --- assert with non-bool truthy values fails ---
+# x must be a true bool (SlotBool); truthy non-bool values (1, "x") fail.
 
-# RED: assert(1) should fail per SPEC (1 is int, not bool)
+# assert(1) must fail (1 is int, not bool)
 try {
     assert(1)
-    # Per SPEC, this should throw because 1 is not a SlotBool
-    # If it doesn't throw, that's a SPEC violation — kept red
-    assert(false, "assert(1) should throw per SPEC (non-bool truthy)")
+    # this must throw because 1 is not a SlotBool
+    # the assert(false) below fires when the throw is missing
+    assert(false, "assert(1) should throw (non-bool truthy)")
 } catch e {
     assert(true)
 }
 
-# RED: assert("hello") should fail per SPEC
+# assert("hello") must fail
 try {
     assert("hello")
-    assert(false, "assert('hello') should throw per SPEC (non-bool truthy)")
+    assert(false, "assert('hello') should throw (non-bool truthy)")
 } catch e {
     assert(true)
 }
 
-# RED: assert([]) should fail per SPEC (empty list is not bool)
+# assert([]) must fail (empty list is not bool)
 try {
     assert([])
-    assert(false, "assert([]) should throw per SPEC")
+    assert(false, "assert([]) should throw")
 } catch e {
     assert(true)
 }
 
-# RED: assert(0) should fail per SPEC (0 is int, not bool)
+# assert(0) must fail (0 is int, not bool)
 try {
     assert(0)
-    assert(false, "assert(0) should throw per SPEC")
+    assert(false, "assert(0) should throw")
 } catch e {
     assert(true)
 }

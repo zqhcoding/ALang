@@ -1,5 +1,5 @@
 #!al
-# SPEC 13.1.13: AL_MODULE_PATH is a list of extra search directories -
+# AL_MODULE_PATH is a list of extra search directories -
 # colon-separated on POSIX, semicolon-separated on Windows; empty
 # entries are skipped and the directories are searched in order, the
 # first match wins. The parent injects a two-entry value (leading and

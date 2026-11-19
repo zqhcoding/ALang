@@ -4,7 +4,7 @@
 # the lock it still OWNED, so the waiters had no unlocker and every later
 # lock() reclamation let fresh callers jump the FIFO. When the owner dies
 # (cancel included), the front waiter must receive the ownership transfer
-# (FIFO preserved, SPEC 13.13.1).
+# (FIFO preserved).
 
 import time
 

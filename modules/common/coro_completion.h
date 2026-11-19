@@ -43,7 +43,7 @@ class CoroCompletionHub {
   // Delete a previously added timer.
   void DelTimer(void *handle);
 
-  // Blocking-pool completion probe (SPEC 19.3.1 quiescent-pump exemption).
+  // Blocking-pool completion probe (quiescent-pump exemption).
   // Submit/FinishPair bracket every work item whose completion is posted
   // back by a background thread only AFTER it finishes: while items are
   // in flight, a self-rearming probe timer stays armed on the event loop,

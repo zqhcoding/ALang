@@ -65,7 +65,7 @@ inline int64_t ParseIntLiteralOrDie(const std::string &value, const std::string 
 // compile time.
 inline double ParseFloatLiteralOrDie(const std::string &value, const std::string &filename, int line, int col,
                                      int colLen) {
-  // SPEC SPEC sec.2.1: decimal literals have no octal form -- leading zeros are a
+  // Decimal literals have no octal form -- leading zeros are a
   // compile error for ints AND floats ("007e5" must not silently parse as
   // 7e5 just because the token is a float; 0.5/0e5 keep their single zero).
   size_t digitStart = (!value.empty() && (value[0] == '-' || value[0] == '+')) ? 1 : 0;

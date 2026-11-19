@@ -1,5 +1,5 @@
 #!al
-# SPEC 3.5: const creates a read-only binding. Reads and all supported
+# const creates a read-only binding. Reads and all supported
 # declaration forms work; every write path is rejected at compile time
 # (negative pins live in tests/functions/test_const_*_error.al).
 const PI = 3.14
@@ -18,4 +18,4 @@ assert(SUM2 == 5, "const from expression and multi const work")
 values = [PI, MAX]
 assert(values.len == 2, "const values usable in containers")
 
-<: "PASS: 3.4.1 const read-only binding"
+<: "PASS: const read-only binding"

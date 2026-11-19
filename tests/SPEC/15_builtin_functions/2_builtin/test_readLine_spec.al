@@ -1,5 +1,5 @@
 #!al
-# SPEC 15.2: readLine() reads a line from stdin (always returns string)
+# readLine() reads a line from stdin (always returns string)
 # Coroutine-aware: yields when input queue is empty
 
 # feedInput + readLine round-trip

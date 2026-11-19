@@ -25,7 +25,7 @@ static void CheckDecoder() {
   assert(DecodeUtf8Sequence("A", 1, &cp, &len) && cp == 0x41 && len == 1);
   const char pi[] = "\xCF\x80";  // U+03C0 π
   assert(DecodeUtf8Sequence(pi, 2, &cp, &len) && cp == 0x03C0 && len == 2);
-  const char han[] = "\xE4\xBD\xA0";  // U+4F60 你
+  const char han[] = "\xE4\xBD\xA0";  // U+4F60
   assert(DecodeUtf8Sequence(han, 3, &cp, &len) && cp == 0x4F60 && len == 3);
   const char emoji[] = "\xF0\x9F\x8E\x89";  // U+1F389
   assert(DecodeUtf8Sequence(emoji, 4, &cp, &len) && cp == 0x1F389 && len == 4);
@@ -64,7 +64,7 @@ static void CheckValidSeqLenAt() {
   assert(ValidSeqLenAt(ascii, 2) == 0);  // past end
   const std::string mixed = std::string("A") + "\xE4\xBD\xA0" + "B";
   assert(ValidSeqLenAt(mixed, 0) == 1);
-  assert(ValidSeqLenAt(mixed, 1) == 3);  // 你
+  assert(ValidSeqLenAt(mixed, 1) == 3);  // U+4F60
   assert(ValidSeqLenAt(mixed, 4) == 1);  // B
   // Raw-byte policy: every byte that does not begin a valid sequence counts 1
   const std::string loneCont = std::string("\x80", 1);
@@ -85,7 +85,7 @@ static void CheckValidSeqLenAt() {
     ++steps;
   }
   assert(pos == raw.size());
-  assert(steps == 5);  // 你 | h | 0x80 | 0xC0 | 0xAF
+  assert(steps == 5);  // U+4F60, h, 0x80, 0xC0, 0xAF
 }
 
 static void CheckXidTables() {
@@ -94,8 +94,8 @@ static void CheckXidTables() {
   assert(IsXidStart(0x03C0));  // π
   assert(IsXidStart(0x03A0));  // Π (case-sensitive pair)
   assert(IsXidStart(0x05D0));  // alef
-  assert(IsXidStart(0x4F60));  // 你
-  assert(IsXidStart(0x51FD));  // 函
+  assert(IsXidStart(0x4F60));  // U+4F60
+  assert(IsXidStart(0x51FD));  // U+51FD
   assert(IsXidStart(0xAC00));  // Hangul syllable
   assert(IsXidStart(0x00E9));  // é (NFC composed)
   // XID_Start negatives (digits, marks, symbols, format chars, emoji)
@@ -123,8 +123,8 @@ static void CheckXidTables() {
 static void CheckDisplayWidth() {
   assert(UnicodeDisplayWidth(0x0041) == 1);  // A
   assert(UnicodeDisplayWidth(0x03C0) == 1);  // π: narrow
-  assert(UnicodeDisplayWidth(0x4F60) == 2);  // 你: CJK wide
-  assert(UnicodeDisplayWidth(0x51FD) == 2);  // 函
+  assert(UnicodeDisplayWidth(0x4F60) == 2);  // U+4F60: CJK wide
+  assert(UnicodeDisplayWidth(0x51FD) == 2);  // U+51FD
   assert(UnicodeDisplayWidth(0x1100) == 2);  // Hangul Jamo
   assert(UnicodeDisplayWidth(0xFF21) == 2);  // fullwidth A
   assert(UnicodeDisplayWidth(0x2260) == 1);  // ≠: neutral
@@ -135,8 +135,8 @@ static void CheckDisplayWidthRange() {
   // "x = 函数.不存在": prefix "x = " is 4 cells; span 函数 is 4 cells (not 6 bytes)
   const std::string line = "x = \xE5\x87\xBD\xE6\x95\xB0.\xE4\xB8\x8D\xE5\xAD\x98\xE5\x9C\xA8";
   assert(DisplayWidthRange(line.data(), 4) == 4);
-  assert(DisplayWidthRange(line.data() + 4, 6) == 4);  // 函数 = 2 chars x 2 cells
-  assert(DisplayWidthRange(line.data() + 4, 3) == 2);  // 函 only
+  assert(DisplayWidthRange(line.data() + 4, 6) == 4);  // 2-char CJK string = 4 cells
+  assert(DisplayWidthRange(line.data() + 4, 3) == 2);  // first CJK char only
   // Invalid bytes count as 1 cell each and never over-read
   const std::string bad = std::string("\x80\x80", 2);
   assert(DisplayWidthRange(bad.data(), 2) == 2);

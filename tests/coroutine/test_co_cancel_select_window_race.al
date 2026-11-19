@@ -5,7 +5,7 @@
 # even though a cancel was pending. The park must observe the pending
 # cancel at WAITING-publish time and force-wake itself; the re-dispatched
 # slice start disposes the select poll state and delivers CancelledError
-# (SPEC 13.2.3).
+#
 
 import re
 import time

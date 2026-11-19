@@ -1,6 +1,6 @@
 #!al
 # Positive pins for the exit()-builtin / sys.exit() SystemExit contract
-# (SPEC 18.10 sys.exit, 27.5.2 SystemExit):
+# (sys.exit, 27.5.2 SystemExit):
 #   - both throw a catchable SystemExit carrying the int `.code` attribute
 #   - swallowing it (no rethrow) resumes normal flow; the process then exits 0
 #   - the exception reports className "SystemExit" and the exact code value

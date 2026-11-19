@@ -1,4 +1,4 @@
-# SPEC sec.12.3.6: fs.realpath no longer expands ~; fs.copyFile only files; fs.stat returns dict
+# fs.realpath no longer expands ~; fs.copyFile only files; fs.stat returns dict
 import fs
 import path
 

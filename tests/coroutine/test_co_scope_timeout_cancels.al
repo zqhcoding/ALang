@@ -1,4 +1,4 @@
-# coScope.wait timeout must CANCEL the still-running children (SPEC 13.13.3),
+# coScope.wait timeout must CANCEL the still-running children,
 # not just throw past them. The timeout used to propagate straight out of the
 # join loop, leaving the children parked in their sleeps with nobody to wake
 # them.

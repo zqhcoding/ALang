@@ -1,6 +1,6 @@
 #!al
 
-# SPEC 10.1: String Definition
+# String Definition
 
 s = "hello"
 assert(s == "hello")
@@ -23,4 +23,4 @@ assert(spaced.len == 15)
 multi = "the quick brown fox"
 assert(multi.len == 19)
 
-<: "PASS: §10.1 string definition\n"
+<: "PASS: string definition\n"

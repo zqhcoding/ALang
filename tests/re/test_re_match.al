@@ -1,4 +1,4 @@
-# Test re.match/fullMatch/search - SPEC 12.3.1
+# Test re.match/fullMatch/search
 import re
 
 # --- match: anchors at start of string ---

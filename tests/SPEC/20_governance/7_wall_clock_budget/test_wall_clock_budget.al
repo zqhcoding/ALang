@@ -1,5 +1,5 @@
 #!al
-# SPEC 20.7: the wall-clock budget delivers one catchable
+# the wall-clock budget delivers one catchable
 # BudgetExceededError (kind "time") on soft; hard terminates non-zero.
 import os
 import time
@@ -20,4 +20,4 @@ while !p.exited() {
   time.sleep(0.02)
 }
 assert(p.exitCode() != 0, %"hard budget must terminate non-zero, got: {p.exitCode()}")
-<: "PASS: §20.7 wall-clock budget"
+<: "PASS: wall-clock budget"

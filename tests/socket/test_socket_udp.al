@@ -1,4 +1,4 @@
-# Test socket UDP bind/sendTo/recvFrom/close - SPEC 12.3.2
+# Test socket UDP bind/sendTo/recvFrom/close
 import socket
 import sys
 
@@ -16,7 +16,7 @@ function UdpRoundTrip() {
     if sent != 9 {
         return "send count wrong: " + str(sent)
     }
-    # SPEC §12.3.2: udpRecvFrom returns dict {data, host, port}
+    # udpRecvFrom returns dict {data, host, port}
     pkt = socket.udpRecvFrom(handle)
     return pkt
 }
@@ -48,7 +48,7 @@ c2 = co ExpectUdpTimeout()
 assert(c2.result == "timeout" || c2.result == "timeout_noattr",
        "udpRecvFrom(timeout=0.2) with no data should throw TimeoutError, got: " + c2.result)
 
-# --- error paths: typed exceptions (SPEC §12.3.0/§12.3.2) ---
+# --- error paths: typed exceptions ---
 
 function ExpectTypeError(thunk) {
     try {
@@ -93,7 +93,7 @@ assert(c11.result == "type_error", "udpSendTo(handle,\"data\",42,...) should thr
 c12 = co ExpectTypeError(function() { return socket.udpSendTo(handle, "data", "127.0.0.1", "12345") })
 assert(c12.result == "type_error", "udpSendTo(handle,\"data\",host,\"port\") should throw TypeError, got: " + c12.result)
 
-# udpSendTo DNS failure → DnsError (SPEC §12.3.2)
+# udpSendTo DNS failure → DnsError
 function ExpectUdpDnsError() {
     try {
         socket.udpSendTo(handle, "data", "nonexistent.invalid.example", 12345)

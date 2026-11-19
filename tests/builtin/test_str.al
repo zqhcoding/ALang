@@ -1,4 +1,4 @@
-# Test str() builtin - SPEC 18.6
+# Test str() builtin
 # str(x) -> str: uses ToString(); bytes -> UTF-8 decode (invalid bytes -> U+FFFD)
 
 # str from int
@@ -39,7 +39,7 @@ assert(str(b2) == "中")
 # str from bytes with invalid UTF-8 (replacement char)
 b3 = b"\xFF\xFE"  # invalid UTF-8
 s3 = str(b3)
-# Per SPEC: invalid bytes -> U+FFFD replacement character
+# Per invalid bytes -> U+FFFD replacement character
 assert(s3.len > 0)
 
 # str from list (ToString representation)

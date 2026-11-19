@@ -1,5 +1,5 @@
 #!al
-# SPEC 17: CLI Options -- sys.argv and sys.opts
+# CLI Options -- sys.argv and sys.opts
 # Validates that sys.argv and sys.opts correctly parse command-line arguments
 import sys
 
@@ -17,4 +17,4 @@ assert(sys.argv.len >= 1)
 # sys.opts is a dict
 assert(type(sys.opts).name == "dict" || type(sys.opts).name == "object")
 
-<: "PASS: §17 CLI options (sys.argv/sys.opts)\n"
+<: "PASS: CLI options (sys.argv/sys.opts)\n"

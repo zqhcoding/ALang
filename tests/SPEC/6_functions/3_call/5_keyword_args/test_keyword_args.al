@@ -1,25 +1,25 @@
-# SPEC §6.3.5 关键字参数 — 原生模块函数
-# 原生模块函数在注册时提供参数名（RegisterFunctionN）后支持关键字参数。
+# keyword arguments -- native module functions
+# native functions registered via RegisterFunctionN carry parameter names and accept keyword args.
 import testNativeMod
 
-# 按名重排，与声明顺序无关
+# arguments reorder by name, independent of declaration order
 assert(testNativeMod.kw(a=1, b="x", c=true) == "a=int,b=str,c=bool")
 assert(testNativeMod.kw(c=true, a=1, b="x") == "a=int,b=str,c=bool")
 
-# 位置 + 关键字混合（位置在前）
+# positional + keyword mix (positional first)
 assert(testNativeMod.kw(1, c=false) == "a=int,b=void,c=bool")
 
-# 缺席的可选参数以 void 传入（LANG_SLOT_VOID 检测）
+# absent optional parameters arrive as void (LANG_SLOT_VOID detection)
 assert(testNativeMod.kw(c=true) == "a=void,b=void,c=bool")
 
-# 关键字参数原生函数可通过 CoroBlock 让出协程，恢复后行为一致
+# a keyword-arg native function may block via CoroBlock; behavior stays consistent across resume
 function KwYieldRunner(x) {
   return testNativeMod.kw_yield(x=x)
 }
 c = co KwYieldRunner("hello")
 assert(c.result == "yield:hello")
 
-# 未注册参数名的原生函数使用关键字参数报错
+# keyword args on a function without registered names raise
 try {
   testNativeMod.return_arg(0, x=1)
   assert(false)
@@ -27,7 +27,7 @@ try {
   assert(true)
 }
 
-# 未知参数名 / 重复参数 / 位置参数过多均报错
+# unknown name / duplicate / excess positional args all raise
 try {
   testNativeMod.kw(a=1, z=2)
   assert(false)
@@ -47,4 +47,4 @@ try {
   assert(true)
 }
 
-<: "SPEC 6.3.5 native kwargs: PASS"
+<: "native kwargs: PASS"

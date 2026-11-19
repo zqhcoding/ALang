@@ -16,7 +16,7 @@
 #   - grandchild chain where every link is cross-module: void/list
 #     defaults survive (separate driver in this directory)
 #
-# Expected (SPEC 7.9.1): attribute initializers are inherited along the
+# Expected: attribute initializers are inherited along the
 # chain regardless of written form -- scalar literals, void and list/dict
 # literals follow the same rule -- so the same-module grandchild must
 # construct with the cross-module base defaults.

@@ -338,7 +338,7 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
 
         // Symbol imports read the member off the pushed namespace object,
         // exactly like the source-module path: the alias binds the symbol
-        // value itself (SPEC 13.1.3), and an unknown member raises at the
+        // value itself, and an unknown member raises at the
         // import with the same AttributeError a source module produces.
         if (isSingleSymbolImport) {
           ssize_t attrIndex = AddSymbol(*symbolName);
@@ -412,8 +412,8 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
       // Register class alias for imported class symbol. Without this, a
       // single-symbol class import whose module was already compiled under a
       // different relative path spelling loses the class binding, and bare
-      // calls to the alias fall through to same-name methods (SPEC 7.5.7
-      // requires a known class name to outrank methods).
+      // calls to the alias fall through to same-name methods (the
+      // name-resolution priority requires a known class name to outrank methods).
       if (symbolName != nullptr) {
         auto infoIter = sharedModuleData_->infos.find(moduleName);
         if (infoIter != sharedModuleData_->infos.end() && infoIter->second.classNames.count(*symbolName) > 0) {
@@ -503,7 +503,7 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
 
       // Symbol imports read the member off the pushed namespace object,
       // exactly like the source-module path: the alias binds the symbol
-      // value itself (SPEC 13.1.3), and an unknown member raises at the
+      // value itself, and an unknown member raises at the
       // import with the same AttributeError a source module produces.
       if (isSingleSymbolImport) {
         ssize_t attrIndex = AddSymbol(*symbolName);
@@ -591,7 +591,7 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
       if (bytecodeCache_->Load(cachePath, cachedCodes, cachedHeader, &moduleDiagnostics)) {
         useCache = true;
         // Replay the module's stored compile diagnostics: a cache hit must
-        // print the same warnings a fresh module compile would (spec 6.7).
+        // print the same warnings a fresh module compile would.
         if (std::filesystem::exists(moduleFile)) {
           for (const auto &diag : moduleDiagnostics) {
             ReportWarning(diag.filename, static_cast<int>(diag.line), static_cast<int>(diag.col),
@@ -824,21 +824,21 @@ void Compiler::CollectModuleTopLevelNames(StmtConstPtr stmt) {
   }
 }
 
-// Resolve extern global-creation candidates (spec 6.7): a candidate whose name
+// Resolve extern global-creation candidates: a candidate whose name
 // is bound by no module-level statement anywhere in the file was genuinely
 // unknown at its store site -- the assignment silently created a module-level
 // global. Warn so a typo'd extern name is not mistaken for a working write.
 void Compiler::ReportExternGlobalWarnings() {
   for (const auto &candidate : externGlobalCandidates_) {
     if (moduleTopLevelNames_.count(candidate.name) == 0) {
-      AddWarning(parser_->filename(), candidate.line, candidate.col, candidate.colLen,
-                 "extern '" + candidate.name +
-                   "' resolves to no outer variable; assignment creates a module-level global (spec 6.7)");
+      AddWarning(
+        parser_->filename(), candidate.line, candidate.col, candidate.colLen,
+        "extern '" + candidate.name + "' resolves to no outer variable; assignment creates a module-level global");
     }
   }
 }
 
-// Emit the store for an extern-declared name (spec 6.7): resolve to the
+// Emit the store for an extern-declared name: resolve to the
 // nearest enclosing function scope and store through an upvalue, otherwise
 // store to the module scope -- creating the global symbol (and recording the
 // creation candidate for the end-of-module warning) when it does not exist.
@@ -895,7 +895,7 @@ bool Compiler::CompileExtern(StmtConstPtr stmt) {
     const std::string &name = *nameExpr->expr.Name.identifier;
     // A declaration following a local assignment of the same name does not
     // rebind: writes keep targeting the local and the outer variable stays
-    // untouched (spec 6.7.1). Warn so the ignored declaration is visible.
+    // untouched. Warn so the ignored declaration is visible.
     if (CurrentCode().type == CodeFunction) {
       auto localIndex = FindSymbolIndex(name);
       if (localIndex != -1 && !IsOuterScopeSymbol(name)) {
@@ -903,9 +903,8 @@ bool Compiler::CompileExtern(StmtConstPtr stmt) {
         if (nameColLen < 1) {
           nameColLen = 1;
         }
-        AddWarning(
-          parser_->filename(), nameExpr->lineStart, nameExpr->columnStart, nameColLen,
-          "extern '" + name + "' declared after a local assignment; writes keep targeting the local (spec 6.7.1)");
+        AddWarning(parser_->filename(), nameExpr->lineStart, nameExpr->columnStart, nameColLen,
+                   "extern '" + name + "' declared after a local assignment; writes keep targeting the local");
       }
     }
     externDeclaredNames_.insert(name);

@@ -27,7 +27,7 @@ namespace lang {
 namespace vm {
 
 void VM::RunClassInit() {
-  // Cpp-transport region (docs/design/exception_transport.md): this nested
+  // Cpp-transport region: this nested
   // dispatch loop runs instruction handlers for class-body initializers; a
   // TrThrow under it must keep the C++ unwind so the loop's frame-draining
   // contract holds and the enclosing dispatch's conversion catch routes the
@@ -74,7 +74,7 @@ void VM::RunClassInit() {
     // symbol pool). Run the pushed frames to completion here: InstReturnVal
     // drops the result onto this frame's operand stack, so the initializer
     // expression continues exactly like the same call in a method body
-    // (SPEC 7.2: attribute initializers are ordinary per-instance
+    // (attribute initializers are ordinary per-instance
     // expressions).
     while (E().frameDepth_ > initFrameDepth && !E().coroYieldRequested_) {
       E().frame_ = &E().frameStack_[E().frameDepth_ - 1];
@@ -119,7 +119,6 @@ void VM::RunClassInit() {
 // instead. The snapshot holds borrowed refs: closures are kept alive by their
 // cachedPlainMethodClosure refcount (>=1 for the VM's lifetime), and value slots
 // (ints/bools/floats) are value types.
-//
 // Copies into vars use direct data_ assignment (NOT Slot::operator=): the slow
 // path leaves vars slots as borrowed refs to cache-owned closures (refcount is
 // owned by cachedPlainMethodClosure, not the vars slot), so re-retaining on
@@ -268,7 +267,7 @@ Slot VM::ConvertConstType(const Constant &cons) {
     case ConstType_dict:
       // Container-literal default: build a FRESH container on every fill so
       // each call observes its own value (the per-call new-value contract,
-      // SPEC sec 6.2.1) - mutable defaults never alias across calls.
+      // mutable defaults never alias across calls).
       slot = ConvertConstAggregate(cons);
       return slot;
     default:
@@ -562,7 +561,7 @@ size_t VM::FindBaseClassCodeIndex(size_t classCodeIndex, const std::string &base
   return SIZE_MAX;
 }
 
-// Typed catch filter for SlotObject values (SPEC sec.18.1.5 rule 2). The
+// Typed catch filter for SlotObject values (rule 2). The
 // resolution mirrors the type() intrinsic exactly so the filter matches the
 // names users see from type(e).name: container subtypes first, then module /
 // class code kinds, with the "declared class or subclass" contract honored by

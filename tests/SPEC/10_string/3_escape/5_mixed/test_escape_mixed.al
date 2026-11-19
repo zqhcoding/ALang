@@ -1,6 +1,6 @@
 #!al
 
-# SPEC 10.3.5: Mixed escape sequences
+# Mixed escape sequences
 
 s = "line1\nline2\t\"quoted\"\nline3\\path"
 assert(s.len == 31)
@@ -18,4 +18,4 @@ assert(s.find("\n") == 5)
 # Tab position: "line1"+\n="line1\n"=6 chars, "line2"=5 chars, \t at index 11
 assert(s.find("\t") == 11)
 
-<: "PASS: §10.3.5 escape mixed\n"
+<: "PASS: escape mixed\n"

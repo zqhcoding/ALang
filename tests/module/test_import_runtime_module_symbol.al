@@ -1,6 +1,6 @@
 #!al
 # Symbol imports from built-in runtime modules bind the module namespace
-# object instead of the symbol value (SPEC 13.1.3: "a symbol import's alias
+# object instead of the symbol value ("a symbol import's alias
 # binds the symbol value itself - no namespace needed").
 #
 # Intended: import time.monotonicMs as M binds the monotonicMs function
@@ -11,7 +11,7 @@
 # symbol part of the import is silently dropped and the alias holds the
 # runtime module namespace; calling the alias raises
 # "TypeError: expected callable slot, got: object" at the call site.
-# The same drop affects the capability governance facade (SPEC 27.9),
+# The same drop affects the capability governance facade,
 # and unknown members bind the namespace instead of raising.
 
 function Check(name, cond) {

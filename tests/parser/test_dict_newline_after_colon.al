@@ -1,5 +1,5 @@
 #!al
-# Guard (SPEC 4.11.7): newlines inside the dict literal are
+# Guard: newlines inside the dict literal are
 # layout, including right after the key-value colon. The lexer's indent
 # machinery used to capture the trailing colon as a Python-style block
 # start and inject a phony `}` on the later dedent, which derailed the

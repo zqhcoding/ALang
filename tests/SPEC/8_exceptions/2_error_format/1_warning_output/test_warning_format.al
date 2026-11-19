@@ -1,7 +1,7 @@
 #!al
-# SPEC 8.2.1/26.2: compile warnings share the error layout with a "warning: "
+# compile warnings share the error layout with a "warning: "
 # headline prefix, do not abort compilation, and leave the exit code at 0.
-# The producer is the spec 6.7 extern-creates-global warning.
+# The producer is the extern-creates-global warning.
 function Make() {
     extern fresh_name
     fresh_name = 7

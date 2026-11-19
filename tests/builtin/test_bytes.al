@@ -1,4 +1,4 @@
-# Test bytes() builtin - SPEC 18.6
+# Test bytes() builtin
 # bytes(x) -> bytes: str -> UTF-8 encode; bytes -> bytes (identity)
 
 # bytes from string (UTF-8 encode)

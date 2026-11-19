@@ -1,5 +1,5 @@
 #!al
-# void ordering semantics (the only §18.2 corner not covered by
+# void ordering semantics (the only corner not covered by
 # the existing tests/void/ + SPEC suites) — ordering comparisons with void
 # are always false, complementing the equality table.
 

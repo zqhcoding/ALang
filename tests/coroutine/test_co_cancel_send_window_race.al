@@ -4,7 +4,7 @@
 # cancelRequested, so the flag stayed set and the send stayed parked (the
 # re-dispatched slice start consumed it only after the send was completed
 # by an external receiver). The park must observe the pending cancel at
-# WAITING-publish time and force-wake itself (SPEC 13.2.3).
+# WAITING-publish time and force-wake itself.
 
 import re
 

@@ -1,7 +1,7 @@
 # Test: bare call to a method inherited through a SIBLING branch under
 # multiple inheritance
 #
-# Bug: inside a class method, a bare method call (implicit this., spec 7.5.7
+# Bug: inside a class method, a bare method call (implicit this.
 # priority 4) resolves only against the ENCLOSING class's own ancestor chain.
 # When the enclosing class is used as one parent of a multiple-inheritance
 # subclass, methods that reach the instance only through a sibling parent

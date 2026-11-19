@@ -1,5 +1,5 @@
 #!al
-# SPEC 23.3.2: `[]` -- list literals, subscript, slices; distinct from (expr) grouping
+# `[]` -- list literals, subscript, slices; distinct from (expr) grouping
 
 # list literals: multi-element, single element, empty, nested
 a = [1, 2, 3]
@@ -47,4 +47,4 @@ assert(v == 42)
 assert(type(v) == type(1))
 assert(single.len == 1)
 
-<: "PASS: §23.3.2 square brackets"
+<: "PASS: square brackets"

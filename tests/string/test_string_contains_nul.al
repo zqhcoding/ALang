@@ -3,7 +3,7 @@
 #
 # Bug: "abc".contains("\x00") returns true.
 #
-# Intended (spec 8.x string methods): contains(sub) reports whether the
+# Intended (string methods): contains(sub) reports whether the
 # substring occurs; "abc" contains no NUL byte, so the answer must be
 # false. find(sub) with the same needle correctly returns -1.
 #

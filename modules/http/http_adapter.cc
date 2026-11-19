@@ -35,7 +35,7 @@ static const double kHttpDefaultTimeoutSec = 5.0;
 
 // Returns the numeric second value of a timeout slot (int/float). An absent
 // (void) slot keeps the module default; any other type is a TypeError
-// (SPEC 12.3.0 strict typing) - silently falling back would hide a mistyped
+// (strict typing) - silently falling back would hide a mistyped
 // `timeout="abc"`.
 static double HttpTimeoutSeconds(LangModuleApi *api, const LangSlot &slot, const char *verb) {
   if (slot.type == LANG_SLOT_VOID) {
@@ -53,7 +53,7 @@ static double HttpTimeoutSeconds(LangModuleApi *api, const LangSlot &slot, const
 }
 
 // Reads the TLS keyword arguments shared by every request verb: `verify`
-// (bool, default true - SPEC sec.12.3.2 certificate verification is on by
+// (bool, default true - certificate verification is on by
 // default) and `caBundle` (path to a CA bundle file, default none). Absent
 // (void) slots keep the defaults.
 static void HttpVerifyKwArgs(LangSlot *args, int argc, int verifyIdx, int caBundleIdx, bool &verifyPeer,
@@ -110,7 +110,7 @@ static void HttpOnResponse(void *ctxPtr, HttpHvResult *result) {
     ctx->resultStatus = 0;
 
     // Record the failure classification so the resume path can throw the
-    // typed exception SPEC sec.12.3.3 promises (DnsError, ConnectionRefused
+    // typed exception contract (DnsError, ConnectionRefused
     // Error, TimeoutError, OSError) instead of silently returning void.
     if (result != nullptr) {
       ctx->errcode = result->errcode;
@@ -137,7 +137,7 @@ static void HttpOnResponse(void *ctxPtr, HttpHvResult *result) {
   HttpResumeCoro(api, ctx->langCoro, ctx);
 }
 
-// Throw the typed request failure per SPEC sec.12.3.3:
+// Throw the typed request failure:
 // TimeoutError(.timeoutSec), DnsError, ConnectionRefusedError(.peerHost/
 // .peerPort), OSError(.errno).
 static void ThrowHttpError(LangModuleApi *api, int errClass, int errcode, const std::string &host, int port,
@@ -174,7 +174,7 @@ static void ThrowHttpError(LangModuleApi *api, int errClass, int errcode, const 
 }
 
 // Throw the typed request failure recorded on a coroutine-resumed context,
-// per SPEC sec.12.3.3. Frees the context BEFORE throwing (the throw unwinds
+// Frees the context BEFORE throwing (the throw unwinds
 // past any later cleanup).
 static void ThrowHttpCtxError(LangModuleApi *api, HttpContext *ctx) {
   int errClass = ctx->errClass;
@@ -188,7 +188,7 @@ static void ThrowHttpCtxError(LangModuleApi *api, HttpContext *ctx) {
 }
 
 // -----------------------------------------------------------------------------
-// Response object construction helpers (SPEC Sec.12.3.3 http Response).
+// Response object construction helpers.
 // -----------------------------------------------------------------------------
 
 // Native side-context for a Response object. Holds the raw body bytes (so
@@ -325,7 +325,7 @@ LangSlot HttpGet(LangModuleApi *api, LangSlot *args, int argc) {
   HttpContext *ctx = (HttpContext *)api->resumeContext;
   if (ctx != nullptr) {
     // Request failed before any HTTP response: throw the typed exception
-    // SPEC sec.12.3.3 promises instead of returning a null response.
+    // The transport failure throws its typed exception instead of returning a null response.
     if (ctx->errcode != 0) {
       ThrowHttpCtxError(api, ctx);
       return api->MakeVoid();
@@ -352,7 +352,7 @@ LangSlot HttpGet(LangModuleApi *api, LangSlot *args, int argc) {
   }
   HttpVerifyKwArgs(args, argc, 3, 4, verifyPeer, caBundle);
   if (url == nullptr) {
-    // SPEC sec.12.3.3: argument type mismatches throw TypeError.
+    // argument type mismatches throw TypeError.
     api->ThrowTypedError(api, "TypeError", "http.get requires (url: str[, timeout: num[, connectTimeout: num]])");
     return api->MakeVoid();
   }
@@ -379,7 +379,7 @@ LangSlot HttpPost(LangModuleApi *api, LangSlot *args, int argc) {
   api->resumeContext = nullptr;
   if (ctx != nullptr) {
     // Request failed before any HTTP response: throw the typed exception
-    // SPEC sec.12.3.3 promises instead of returning a null response. This
+    // The transport failure throws its typed exception instead of returning a null response. This
     // check runs before the streaming drain — a failure recorded here means
     // no stream state was ever created.
     if (ctx->errcode != 0) {
@@ -394,7 +394,7 @@ LangSlot HttpPost(LangModuleApi *api, LangSlot *args, int argc) {
       // The Response body for both the completed and the aborted case is
       // s->deliveredBody: the content handed to chunkCb across ALL resumes
       // (each resume is a separate native invocation, so the prefix cannot
-      // live in a local). SPEC sec.12.3.3: a callback returning false aborts
+      // live in a local). A callback returning false aborts
       // the stream and http.post returns the partial Response; trailing
       // queued chunks were intentionally NOT delivered and stay out of
       // deliveredBody.
@@ -505,13 +505,13 @@ LangSlot HttpPost(LangModuleApi *api, LangSlot *args, int argc) {
           return api->MakeVoid();  // unreachable: ThrowHttpError always throws
         }
         if (abort) {
-          // SPEC sec.12.3.3: a chunkCb returning false aborts the stream and
+          // a chunkCb returning false aborts the stream and
           // http.post returns the partial Response (body = delivered prefix).
           hlogw("[HttpAdapter] streaming aborted; returning partial Response bodyLen=%d", (int)body.size());
         }
         hlogi("[HttpAdapter] streaming POST done bodyLen=%d status=%d", (int)body.size(), streamStatus);
         // Build a Response object with the real streamed body + status +
-        // headers captured by the worker (SPEC Sec.12.3.3: any HTTP status
+        // headers captured by the worker (any HTTP status
         // code returns a Response, including 4xx/5xx).
         if (streamStatus == 0) {
           streamStatus = 200;  // fallback if worker didn't capture (shouldn't happen)
@@ -584,7 +584,7 @@ LangSlot HttpPost(LangModuleApi *api, LangSlot *args, int argc) {
   std::string caBundle;
   HttpVerifyKwArgs(args, argc, 6, 7, verifyPeer, caBundle);
   if (url == nullptr || postBody == nullptr) {
-    // SPEC sec.12.3.3: argument type mismatches throw TypeError.
+    // argument type mismatches throw TypeError.
     api->ThrowTypedError(api, "TypeError", "http.post requires (url: str, body: str[, headers: dict[, chunkCb: fn]])");
     return api->MakeVoid();
   }
@@ -658,7 +658,6 @@ LangSlot HttpPost(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 // ========== HTTP server (http.server / Server.serve / Server.stop) ==========
-//
 // One blocking entry point per server instance. http.server() binds and
 // returns a handle immediately (synchronous); Server.serve() parks the calling
 // coroutine until the server stops (dual-mode); Server.stop() initiates a
@@ -988,7 +987,7 @@ static LangSlot BuildRequestDict(LangModuleApi *api, const HttpQueueRequestPtr &
     api->DictPut(api, &dict, key, headersDict);
   }
 
-  // Per-request stream handle (SPEC sec.12.3.3 SSE): a native object with
+  // Per-request stream handle (SSE): a native object with
   // write/end methods bound to this request's connection. Created for every
   // request; unless the handler turns the response into a stream by
   // returning {stream:true} the handle stays inert (writes throw once the
@@ -1171,7 +1170,7 @@ LangSlot HttpServerNew(LangModuleApi *api, LangSlot *args, int argc) {
   }
   const char *host = args[0].value.strVal;
   int port = (int)args[1].value.intVal;
-  // Optional TLS (SPEC sec.12.3.2): cert= + key= switch the listener to
+  // Optional TLS: cert= + key= switch the listener to
   // https (both must be provided together).
   const char *certFile = nullptr;
   const char *keyFile = nullptr;
@@ -1198,7 +1197,7 @@ LangSlot HttpServerNew(LangModuleApi *api, LangSlot *args, int argc) {
 
   data->queueServer = HttpHvServeQueue(host, port, HttpServerDoWakeup, data, certFile, keyFile);
   if (data->queueServer == nullptr) {
-    // SPEC sec.12.3.3: bind failure (port in use, EADDRINUSE) -> OSError,
+    // bind failure (port in use, EADDRINUSE) -> OSError,
     // thrown synchronously from the constructor.
     hloge("[HttpAdapter] server start failed %s:%d", host, port);
     api->FreeFunction(api, data->handlerFunc);
@@ -1578,7 +1577,7 @@ static LangSlot HttpDoMethod(LangModuleApi *api, LangSlot *args, int argc, const
   HttpContext *ctx = (HttpContext *)api->resumeContext;
   if (ctx != nullptr) {
     // Request failed before any HTTP response: throw the typed exception
-    // SPEC sec.12.3.3 promises instead of returning a null response.
+    // The transport failure throws its typed exception instead of returning a null response.
     if (ctx->errcode != 0) {
       ThrowHttpCtxError(api, ctx);
       return api->MakeVoid();
@@ -1591,7 +1590,7 @@ static LangSlot HttpDoMethod(LangModuleApi *api, LangSlot *args, int argc, const
 
   HttpMethodCall call;
   if (!ParseMethodArgs(api, args, argc, call, hasBody)) {
-    // SPEC sec.12.3.3: argument type mismatches throw TypeError.
+    // argument type mismatches throw TypeError.
     api->ThrowTypedError(api, "TypeError", "http request requires (url: str[, body: str][, headers: dict])");
     return api->MakeVoid();
   }

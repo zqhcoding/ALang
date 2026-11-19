@@ -1,5 +1,5 @@
-# Test fs.listDir - SPEC sec.12.3.6
-# Updated to new SPEC semantics: errors throw typed exceptions.
+# Test fs.listDir
+# Updated: errors throw typed exceptions.
 import fs
 
 # Set up a known directory with known entries

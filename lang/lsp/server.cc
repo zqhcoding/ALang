@@ -484,7 +484,7 @@ void LspServer::HandleDidOpen(const cJSON *params) {
 
 void LspServer::HandleDidChangeWatchedFiles(const cJSON *params) {
   // the client's own change reports join the watcher's queue: one
-  // debounced rebuild covers both sources (design decision 7)
+  // debounced rebuild covers both sources
   (void)params;
   watcherRebuildPending_ = true;
 }

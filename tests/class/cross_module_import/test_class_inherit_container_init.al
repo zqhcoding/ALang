@@ -12,7 +12,7 @@
 #   the parent's own module).
 #
 # Expected: attribute initializers are inherited exactly like scalar ones
-# (SPEC 7.9.1: child instances carry parent attributes; the initializer
+# (child instances carry parent attributes; the initializer
 # type must not matter).
 
 import class_inherit_container_init_lib.ParentList as ParentList

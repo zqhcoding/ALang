@@ -1,4 +1,4 @@
-# Test socket manual listener tcpAccept - SPEC 12.3.2
+# Test socket manual listener tcpAccept
 # Covers: manual=true roundtrip, bidirectional transfer, echo-default
 # regression, type errors, timeout, and closed-listener behavior.
 import socket

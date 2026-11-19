@@ -1,7 +1,7 @@
 #!al
 # Guard: a .alc file whose header is intact but whose payload is corrupted
 # must never abort the interpreter and must never execute garbage bytecode;
-# the loader must fall back to a clean recompile (SPEC 20.3: any validation
+# the loader must fall back to a clean recompile (any validation
 # failure invalidates the cache and recompiles).
 #
 # Root cause (verified on macOS arm64, release build): the cache validator

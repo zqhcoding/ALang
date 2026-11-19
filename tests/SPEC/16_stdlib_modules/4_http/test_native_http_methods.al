@@ -1,9 +1,9 @@
 #!al
-# SPEC 16.4 http client method validation
+# http client method validation
 import http
 import time
 
-# --- handler recipes replacing the removed data serve modes (SPEC 16.4) ---
+# --- handler recipes replacing the removed data serve modes ---
 # Replicates the old route-dict serve contract: GET/HEAD/DELETE/OPTIONS
 # answer the static body; POST/PUT/PATCH echo the request body with the
 # X-Test header appended (the contract the route-mode tests assert).
@@ -38,7 +38,7 @@ function __DefaultHandler(req) {
 
 # Set up a route server for testing
 routes = {"/get": "GET response", "/post": "POST echo"}
-# Background server (co form; SPEC 16.4 dual-mode serve, no handle)
+# Background server (co form; dual-mode serve, no handle)
 __srv1 = http.server("127.0.0.1", 19200, __RouteHandler(routes))
 co { __srv1.serve() }
 time.sleep(0.1)
@@ -47,7 +47,7 @@ time.sleep(0.1)
 r1 = http.get("http://127.0.0.1:19200/get")
 assert(r1.body == "GET response")
 
-# POST (echoes body per SPEC for route mode)
+# POST (echoes the body in route mode)
 r2 = http.post("http://127.0.0.1:19200/post", "post body")
 assert(r2.body == "post body")
 
@@ -76,11 +76,11 @@ try {
   http.get("http://127.0.0.1:1/")
   assert(false, "expected connection error")
 } catch e {
-  # Per SPEC, failed connections throw typed errors; without an explicit
+  # failed connections throw typed errors; without an explicit
   # handler we accept any exception type here.
 }
 
-# Non-str URL raises TypeError (SPEC 16.1/SPEC 16.4: arg type mismatch -> TypeError)
+# Non-str URL raises TypeError (arg type mismatch -> TypeError)
 try {
   r_bad = http.get(42)
   assert(false, "http.get(42) 应抛 TypeError")
@@ -88,7 +88,7 @@ try {
   assert(true)
 }
 
-# 无参数抛 TypeError
+# no-arg call throws TypeError
 try {
   http.get()
   assert(false, "http.get() 应抛 TypeError")

@@ -1,5 +1,5 @@
 #!al
-# whitespace/indentation have NO block semantics (SPEC §17.2 —
+# whitespace/indentation have NO block semantics (SPEC —
 # C-style `{}` blocks, "空格和制表符只起分隔作用"). Leading indents, tabs,
 # mixed indentation and dedents are purely cosmetic. A dedent does NOT
 # close a `{` block (that error shape is pinned in

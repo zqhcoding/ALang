@@ -2337,14 +2337,15 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       }
       IrRef idxRef = PopStack();
       IrRef entityRef = PopStack();
-      // KNOWN ISSUE (audit finding, do not "fix" in passing): this check
+      // List-subscript loads are intentionally NOT recordable: this check
       // demands IR_INT for the ENTITY — a list object's ref is IR_PTR, so it
-      // can never pass and NO list-subscript load is ever recordable (dead
-      // since 6f5b3ba). Unlocking it requires runtime validation of the
-      // compiled subscript paths on both architectures: the arm64/x86
-      // float-load deopt crashes (SEGV inside the never-executed code) and
-      // the int-load path lacks an element-type guard entirely. See
-      // tests/jit/test_subscript_type_flip.al for the semantics lock.
+      // can never pass and no list-subscript load is ever recorded. Unlocking
+      // it requires runtime validation of the compiled subscript paths on
+      // both architectures: the arm64/x86 float-load deopt crashes (SEGV
+      // inside the never-executed code) and the int-load path lacks an
+      // element-type guard entirely. Tracked in
+      // reviews/issues/issue_295_jit_list_subscript_recorder_dead_20261119.md;
+      // tests/jit/test_subscript_type_flip.al pins the recording semantics.
       if (entityRef.type != IR_INT || idxRef.type != IR_INT) {
         Abort("load_subscript.7");
         return false;

@@ -1,4 +1,4 @@
-# SPEC 14.12 channelSelect: first-ready case wins (case order breaks ties),
+# channelSelect: first-ready case wins (case order breaks ties),
 # recv and send cases, timeout returns [-1, void].
 function SendNow(ch, v) {
   ch.send(v)

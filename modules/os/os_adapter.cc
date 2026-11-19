@@ -98,7 +98,7 @@ class ConsoleModeGuard {
 };
 #endif
 
-// Validate popen mode per SPEC: only "r"/"w". Pipes are byte channels and
+// Validate popen mode: only "r"/"w". Pipes are byte channels and
 // POSIX popen(3) itself rejects any other mode string (CPython's os.popen
 // does the same on every platform); a "b" modifier is a guiding error --
 // popen/popenBytes already deliver raw bytes.
@@ -149,7 +149,7 @@ LangSlot OsGetenv(LangModuleApi *api, LangSlot *args, int argc) {
   }
   const char *val = getenv(args[0].value.strVal);
   if (val == nullptr) {
-    // SPEC: return caller-provided default (void when omitted)
+    // return caller-provided default (void when omitted)
     if (argc >= 2 && args[1].type != LANG_SLOT_VOID) {
       return args[1];
     }
@@ -158,7 +158,7 @@ LangSlot OsGetenv(LangModuleApi *api, LangSlot *args, int argc) {
   return api->MakeString(val);
 }
 
-// Throw a typed os error carrying .errno (and optionally .path) per SPEC
+// Throw a typed os error carrying .errno (and optionally .path)
 // sec.12.3.9 / sec.27.3.
 static void ThrowOsErrnoError(LangModuleApi *api, const char *typeName, const char *msg, int err) {
   LangSlot errnoVal = api->MakeInt(err);
@@ -173,7 +173,7 @@ LangSlot OsSetenv(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeVoid();
   }
   if (args[0].value.strVal[0] == '\0') {
-    // SPEC sec.12.3.9: empty name -> ValueError.
+    // empty name -> ValueError.
     api->ThrowTypedError(api, "ValueError", "setEnv: variable name must not be empty");
     return api->MakeVoid();
   }
@@ -195,7 +195,7 @@ LangSlot OsUnsetenv(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeVoid();
   }
   if (args[0].value.strVal[0] == '\0') {
-    // SPEC sec.12.3.9: empty name -> ValueError.
+    // empty name -> ValueError.
     api->ThrowTypedError(api, "ValueError", "unsetEnv: variable name must not be empty");
     return api->MakeVoid();
   }
@@ -249,20 +249,20 @@ LangSlot OsSystem(LangModuleApi *api, LangSlot *args, int argc) {
     // normalization as popen (see SystemCmdForCmd).
     std::string wrappedCmd = SystemCmdForCmd(args[0].value.strVal);
     result = system(wrappedCmd.c_str());
-    // SPEC: exit codes are 0-255. Windows cmd.exe can return arbitrary
+    // exit codes are 0-255. Windows cmd.exe can return arbitrary
     // values (e.g., 9009 for "command not found"). Mask to 0-255 for
     // cross-platform consistency.
     result &= 0xFF;
 #else
     result = system(args[0].value.strVal);
-    // Decode wait status per SPEC: exit code 0-255; signal death -> 128+sig
+    // Decode wait status: exit code 0-255; signal death -> 128+sig
     if (WIFEXITED(result)) {
       result = WEXITSTATUS(result);
     } else if (WIFSIGNALED(result)) {
       result = 128 + WTERMSIG(result);
     } else {
       // system() itself failed (e.g. fork failure, shell unavailable):
-      // SPEC sec.12.3.9 promises OSError, never a -1 return.
+      // Failures throw OSError, never a -1 return.
       api->EndNativeWait(api);
       ThrowOsErrnoError(api, "OSError", "system: failed to run command", errno);
       return api->MakeInt(-1);
@@ -297,7 +297,7 @@ LangSlot OsSystem(LangModuleApi *api, LangSlot *args, int argc) {
           oc->resultInt = 128 + WTERMSIG(raw);
         } else {
           // system() itself failed: record a typed error so the resume path
-          // throws OSError (SPEC sec.12.3.9) instead of returning -1.
+          // throws OSError instead of returning -1.
           oc->errorMsg = strdup("system: failed to run command");
           oc->resultInt = errno;
           oc->errorType = strdup("OSError");
@@ -364,7 +364,7 @@ LangSlot OsPopen(LangModuleApi *api, LangSlot *args, int argc) {
     return result;
   }
 
-  // SPEC sec.12.3.9 signature: popen(cmd, mode="r") — default mode.
+  // Contract: popen(cmd, mode="r") -- default mode.
   // Validate the command first, independently of the mode argument.
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "popen requires (command: str[, mode: str])");
@@ -538,7 +538,7 @@ LangSlot OsPopenBytes(LangModuleApi *api, LangSlot *args, int argc) {
     return result;
   }
 
-  // SPEC sec.12.3.9 signature: popenBytes(cmd, mode="r") — default mode.
+  // Contract: popenBytes(cmd, mode="r") -- default mode.
   // Validate the command first, independently of the mode argument.
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "popenBytes requires (command: str[, mode: str])");
@@ -576,7 +576,7 @@ LangSlot OsPopenBytes(LangModuleApi *api, LangSlot *args, int argc) {
 #endif
     if (fp == nullptr) {
       api->EndNativeWait(api);
-      // SPEC sec.12.3.9: popen failure is a ProcessError, never a silent
+      // popen failure is a ProcessError, never a silent
       // empty-bytes return.
       ThrowOsErrnoError(api, "ProcessError", "popenBytes: failed to spawn command", errno);
       return api->MakeBytes(api, "", 0);
@@ -661,7 +661,7 @@ LangSlot OsPopenBytes(LangModuleApi *api, LangSlot *args, int argc) {
 LangSlot OsGetcwd(LangModuleApi *api, LangSlot *args, int argc) {
   char buf[4096];
   if (getcwd(buf, sizeof(buf)) == nullptr) {
-    // SPEC sec.12.3.9: getCwd failure (path > buffer, cwd deleted) is an
+    // getCwd failure (path > buffer, cwd deleted) is an
     // OSError, never a silent "".
     ThrowOsErrnoError(api, "OSError", "getCwd: cannot determine current directory", errno);
     return api->MakeVoid();
@@ -782,7 +782,7 @@ LangSlot OsPid(LangModuleApi *api, LangSlot *args, int argc) { return api->MakeI
 
 LangSlot OsPpid(LangModuleApi *api, LangSlot *args, int argc) {
 #ifdef _WIN32
-  // SPEC sec.12.3.9: Windows returns the real parent PID. The Windows 7+
+  // Windows returns the real parent PID. The Windows 7+
   // doc'd path is NtQueryInformationProcess (undocumented kernel32 wrapper
   // avoided); fall back to the toolhelp snapshot for robustness.
   HANDLE h = GetCurrentProcess();
@@ -829,7 +829,7 @@ LangSlot OsPpid(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 LangSlot OsGetTermSize(LangModuleApi *api, LangSlot *args, int argc) {
-  // SPEC sec.12.3.9: a failed terminal-size query is an error, never a fake
+  // a failed terminal-size query is an error, never a fake
   // default size (80x24 would silently corrupt any layout logic).
   if (argc > 0) {
     api->ThrowTypedError(api, "TypeError", "getTermSize takes no arguments");
@@ -911,13 +911,13 @@ LangSlot OsConsoleOwned(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 // ============================================================
-// New SPEC 12.3.9 functions
+// New functions
 // ============================================================
 
 #ifdef _WIN32
 static LangSlot UnsupportedOnWindows(LangModuleApi *api, const char *fn) {
   std::string msg = std::string(fn) + " is not supported on Windows";
-  // SPEC sec.12.3.9: Windows-unsupported calls carry .errno = ENOSYS.
+  // Windows-unsupported calls carry .errno = ENOSYS.
   ThrowOsErrnoError(api, "OSError", msg.c_str(), ENOSYS);
   return api->MakeVoid();
 }
@@ -981,7 +981,7 @@ LangSlot OsKill(LangModuleApi *api, LangSlot *args, int argc) {
     sig = args[1].value.intVal;
   }
   if (pid < 0 && pid != -1) {
-    // SPEC sec.12.3.9: negative pid (other than the -1 broadcast) is a
+    // negative pid (other than the -1 broadcast) is a
     // ValueError — passing it to the kernel would signal a process group.
     api->ThrowTypedError(api, "ValueError", "kill: pid must not be negative (use -1 for the process group)");
     return api->MakeVoid();
@@ -1092,7 +1092,6 @@ static double OsSpawnNowMs(void) {
 }
 
 // ========== os.spawn: bidirectional child pipes (SPIKE-A5 primitive) =======
-//
 // One primitive for protocol IPC over child stdio (LSP JSON-RPC): spawn with
 // stdin/stdout pipes, non-blocking stdout drain, blocking stdin writes and a
 // blocking reaper -- the blocking ops run dual-mode (yield inside a coroutine,

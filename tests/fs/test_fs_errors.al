@@ -1,5 +1,5 @@
-# Test fs error paths and type/arg mismatches - SPEC sec.12.3.6
-# Updated to new SPEC semantics: type/count mismatches throw TypeError.
+# Test fs error paths and type/arg mismatches
+# Updated: type/count mismatches throw TypeError.
 import fs
 
 TMP = "/tmp/alang_fs_errors_test.txt"

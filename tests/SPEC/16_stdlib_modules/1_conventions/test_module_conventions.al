@@ -1,4 +1,4 @@
-# SPEC 16.1: Module conventions - exception hierarchy, path resolution, coroutine awareness
+# Module conventions - exception hierarchy, path resolution, coroutine awareness
 # Validates cross-cutting module conventions defined in the new SPEC
 
 # Test 1: Exception hierarchy - Error is the root of module errors

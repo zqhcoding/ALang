@@ -5,4 +5,4 @@ function F() {
 }
 assert(F() == "local")
 assert(x == "global")
-<: "PASS: §3.4 variable scoping rules\n"
+<: "PASS: variable scoping rules\n"

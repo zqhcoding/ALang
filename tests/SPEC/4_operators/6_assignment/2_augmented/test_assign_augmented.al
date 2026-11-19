@@ -51,4 +51,4 @@ f = 256
 f >>= 3
 assert(f == 32)
 
-<: "PASS: §4.6.2 augmented assignment\n"
+<: "PASS: augmented assignment\n"

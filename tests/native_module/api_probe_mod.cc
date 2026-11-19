@@ -1,4 +1,4 @@
-// api_probe_mod -- probe fixture for the native-module API contract (SPEC 21).
+// api_probe_mod -- probe fixture for the native-module API contract.
 // Independent from test_native_mod.cc so established guards stay untouched.
 //
 // Registered functions (namespace apiProbe):
@@ -70,7 +70,7 @@ static void OnProbeYieldUnblock(void *ctx) {
 
 static LangSlot ProbeVersion(LangModuleApi *api, LangSlot *, int) { return api->MakeInt(api->version); }
 
-// SPEC 21.4 forbids returning args[i] directly. The VM documents a
+// Returning args[i] directly is forbidden by the module contract. The VM documents a
 // pointer-identity defense for objects returned verbatim; these probes check
 // whether string/bytes/function arg slots survive the same round trip.
 static LangSlot ProbeRetArgString(LangModuleApi *api, LangSlot *args, int argc) {
@@ -116,7 +116,7 @@ static LangSlot ProbeObjRoundtrip(LangModuleApi *api, LangSlot *, int) {
   return obj;
 }
 
-// Container consumption route (SPEC 21.4 documented exception): the element
+// Container consumption route (documented exception): the element
 // is consumed by ListAppend, the list itself was created by the caller.
 static LangSlot ProbeListConsume(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_OBJECT) {
@@ -259,7 +259,7 @@ static LangSlot ProbeCallYielder(LangModuleApi *api, LangSlot *args, int argc) {
   LangSlot fn = api->MakeFunction(api, args[0]);
   // CallFunction propagates the callback's RuntimeError as a C++ exception,
   // which bypasses the call-end sweep - FreeFunction must run on the throw
-  // path too (SPEC 21.6 ownership rules).
+  // path too (ownership rules).
   LangSlot r;
   try {
     r = api->CallFunction(api, fn, nullptr, 0);
@@ -282,7 +282,7 @@ static LangSlot ProbeMakeIter(LangModuleApi *api, LangSlot *args, int argc) {
 
 static LangSlot ProbeIterDestroyed(LangModuleApi *api, LangSlot *, int) { return api->MakeInt(g_iterDestroys); }
 
-// Status-form error reporting (SPEC 21.10): report via SetPendingError and
+// Status-form error reporting: report via SetPendingError and
 // return normally - the VM raises the equivalent typed exception at the call
 // boundary. No C++ exception leaves this translation unit.
 static LangSlot ProbeStatusPlain(LangModuleApi *api, LangSlot *, int) {

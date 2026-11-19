@@ -1,4 +1,4 @@
-# panic/recover contract pins (SPEC 13.6.1): catch bypass, finally unwind,
+# panic/recover contract pins: catch bypass, finally unwind,
 # payload round-trip through recover(), no-panic recover, re-throw idiom,
 # coroutine-scoped panic recovery. recover() outside finally is excluded
 # (spec gap, see reviews/issues/).

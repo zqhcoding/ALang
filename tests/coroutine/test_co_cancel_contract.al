@@ -1,4 +1,4 @@
-# Cooperative cancellation contract pins (SPEC 13.2.3): cancel return
+# Cooperative cancellation contract pins: cancel return
 # values across states, injection at the next dispatch point (catchable),
 # parked-waiter detachment leaving resources usable, finally running.
 # Deterministic by construction: a gated yield-loop cannot finish before

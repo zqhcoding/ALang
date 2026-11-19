@@ -1,5 +1,4 @@
-# SPEC sec.12.3.6: fs.readFile throws typed exceptions on failure (was returning "")
-# This test is RED until impl is fixed to throw exceptions
+# fs.readFile throws typed exceptions on failure (was returning "")
 import fs
 
 # Test 1: non-existent file throws FileNotFoundError

@@ -1,10 +1,10 @@
 #!al
-# SPEC 14.7: dual-mode blocking I/O semantics -- same function, blocking
+# dual-mode blocking I/O semantics -- same function, blocking
 # behavior decided by the calling context (main coroutine vs co).
 import http
 import time
 
-# --- handler recipes replacing the removed data serve modes (SPEC 16.4) ---
+# --- handler recipes replacing the removed data serve modes ---
 # Replicates the old route-dict serve contract: GET/HEAD/DELETE/OPTIONS
 # answer the static body; POST/PUT/PATCH echo the request body with the
 # X-Test header appended (the contract the route-mode tests assert).
@@ -66,7 +66,7 @@ assert(progress >= 20, "sibling co should progress while fetch co is parked, got
 resp = cf.result
 assert(resp.body == "dual-mode-ok", "co fetch body: '" + resp.body + "'")
 
-# --- Claim 3: serve is 全阻塞 in co (never completes) while main continues ---
+# --- Claim 3: serve fully blocks in co (never completes) while main continues ---
 __srv2 = http.server("127.0.0.1", 19141, __RouteHandler({"/x": "y"}))
 sv = co { __srv2.serve() }
 time.sleep(0.2)
@@ -75,4 +75,4 @@ assert(sv.done == false, "serve coroutine stays WAITING (never completes)")
 rx = http.get("http://127.0.0.1:19141/x")
 assert(rx.body == "y", "background serve should answer while main continues")
 
-<: "PASS: §14.7 dual-mode blocking I/O semantics"
+<: "PASS: dual-mode blocking I/O semantics"

@@ -1,4 +1,4 @@
-# Test array ndarray attributes - SPEC 12.3.5
+# Test array ndarray attributes
 import array
 
 # --- shape ---

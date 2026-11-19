@@ -1,12 +1,12 @@
 #!al
 # Test: http client functions are dual-mode -- callable directly in the main
 # coroutine (top-level), where they cooperatively block until the response
-# arrives (or the timeout fires). SPEC 12.3.3 previously claimed "must be in
+# arrives (or the timeout fires). The reference previously claimed "must be in
 # co"; the blocking caller-parking semantics work in both contexts.
 import http
 import time
 
-# --- handler recipes replacing the removed data serve modes (SPEC 12.3.3) ---
+# --- handler recipes replacing the removed data serve modes ---
 # Replicates the old route-dict serve contract: GET/HEAD/DELETE/OPTIONS
 # answer the static body; POST/PUT/PATCH echo the request body with the
 # X-Test header appended (the contract the route-mode tests assert).

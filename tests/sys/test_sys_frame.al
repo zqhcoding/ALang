@@ -1,4 +1,4 @@
-# Test sys.frame - SPEC 12.3.11
+# Test sys.frame
 import sys
 
 # --- sys.frame(depth) returns dict with frame info ---
@@ -68,7 +68,7 @@ deep = sys.frame(100)
 assert(type(deep).name == "dict")
 assert(deep.contains("filename"))
 
-# --- sys.frame with non-int arg throws TypeError (new SPEC) ---
+# --- sys.frame with non-int arg throws TypeError ---
 try {
   nonInt = sys.frame("hello")
   assert(false)

@@ -1,4 +1,4 @@
-# Test signal module: waits from inside coroutines (SPEC 12.3.13)
+# Test signal module: waits from inside coroutines
 # Coroutine-context waits park via the event loop and resume on delivery.
 # The self-delivery scenarios use os.kill with SIGUSR1/SIGUSR2, which have no
 # Windows delivery path (no kernel signal, no os.kill) - there the coroutine

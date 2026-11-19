@@ -1,5 +1,5 @@
 # Pin: wg.wait([timeoutMs]) blocks until the counter reaches zero or the
-# deadline expires with a catchable TimeoutError (SPEC 13.10). The timer
+# deadline expires with a catchable TimeoutError. The timer
 # wake must not corrupt the waiter state, wait(0) is a non-blocking probe,
 # and argument validation matches the other timeout forms.
 

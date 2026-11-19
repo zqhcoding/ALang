@@ -1,5 +1,5 @@
 #!al
-# Positive pins for socket/http typed error families (SPEC 27 OSError family
+# Positive pins for socket/http typed error families (the OSError family
 # rows: ConnectionRefusedError / DnsError are documented exception classes and
 # must surface on network failures). Uses closed/invalid ports and an
 # RFC 6761 .invalid host so the probes are network-independent.

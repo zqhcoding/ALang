@@ -1,5 +1,5 @@
-# Test fs.removeFile (renamed from fs.remove) - SPEC sec.12.3.6
-# Updated to new SPEC semantics: void return, typed exceptions.
+# Test fs.removeFile (renamed from fs.remove)
+# Updated: void return, typed exceptions.
 import fs
 
 TMP = "/tmp/alang_fs_remove_test.txt"

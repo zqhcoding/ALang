@@ -17,7 +17,7 @@
 // The shared document declaration walk (features/decl_walk.h, header
 // only): the flat declaration table (module level, class members,
 // function bodies, params, imports) with the enclosing-scope row range
-// per entry, the `#` doc-comment collector (SPEC 1.3) and the source
+// per entry, the `#` doc-comment collector and the source
 // annotation slicing. hover and completion consume the same walk so
 // their views of the document cannot drift.
 
@@ -66,7 +66,7 @@ struct DeclInfo {
 };
 
 // The contiguous #-comment block directly above the declaration line
-// (SPEC 1.3: the block attaches only when no blank line separates it
+// (the block attaches only when no blank line separates it
 // from the declaration; each line drops the leading '#' plus one
 // optional blank). Returned top-down.
 inline std::vector<std::string> DocCommentLines(const frontend::LineTable &lines, int declLine) {

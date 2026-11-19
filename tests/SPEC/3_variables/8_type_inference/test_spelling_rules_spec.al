@@ -1,5 +1,5 @@
 #!al
-# SPEC 3.3.5 + SPEC 3.8 (stage-4 rulings D/E): spelling rules for annotation
+# + spelling rules for annotation (rulings D/E):
 # type names.
 # - 'string' is a legal alias of 'str' on the variable AND return paths
 # - capitalized variants are compile errors -> RED-guarded by
@@ -8,7 +8,7 @@
 # - unknown names / class names are compile errors -> RED-guarded by
 #   tests/type_annot/test_unknown_type_name.al + test_class_type_annot.al
 #  
-# - dict[K,V] validation is declared in SPEC 3.7 (target state) -> tracked
+# - dict[K,V] validation is is a target-state declaration -> tracked
 #   by tests/type_annot/test_dict_param_validation.al
 
 x : string = "alias"

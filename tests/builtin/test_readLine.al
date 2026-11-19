@@ -1,4 +1,4 @@
-# Test readLine() builtin - SPEC 18.6
+# Test readLine() builtin
 # readLine() -> str: reads a line from stdin
 # Coroutine-aware: yields when input queue is empty
 

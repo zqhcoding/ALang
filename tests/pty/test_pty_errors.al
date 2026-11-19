@@ -1,4 +1,4 @@
-# Test pty error paths - SPEC 12.3.10
+# Test pty error paths
 import pty
 import os
 import sys

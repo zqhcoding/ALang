@@ -1,4 +1,4 @@
-# SPEC §12.3.1: re.compile throws RegexError; flags preserved; findIter iterator; empty pattern
+# re.compile throws RegexError; flags preserved; findIter iterator; empty pattern
 import re
 
 # Test 1: compile invalid pattern throws RegexError (was returning void)

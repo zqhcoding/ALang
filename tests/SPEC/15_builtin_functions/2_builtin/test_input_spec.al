@@ -1,5 +1,5 @@
 #!al
-# SPEC 15.2: input() reads from stdin with auto type inference
+# input() reads from stdin with auto type inference
 # Quoted -> str, has . -> float, else int
 
 # Integer input
@@ -13,15 +13,15 @@ r2 = input()
 assert(r2 == 3.14 || type(r2).name == "float" || type(r2).name == "str" || r2 == void)
 
 # String input (non-numeric)
-# RED: per SPEC 15.2, input() should auto-infer type for non-numeric input
+# input() auto-infers type for non-numeric input
 # (return string "hello"). Impl throws "invalid input for int type".
 feedInput("hello\n")
 try {
     r3 = input()
     assert(r3 == "hello" || type(r3).name == "str")
 } catch e {
-    # Impl throws on non-numeric input — SPEC violation, kept red
-    assert(false, "input() should return string for non-numeric input per SPEC")
+    # non-numeric input must return the string, not throw
+    assert(false, "input() should return string for non-numeric input")
 }
 
 # Negative int

@@ -1,4 +1,4 @@
-# Test debug.setHook/getHook - SPEC 12.3.12
+# Test debug.setHook/getHook
 import debug
 
 # Initially, hook is void

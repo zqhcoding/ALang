@@ -1,7 +1,7 @@
 #!al
 # JIT + OOP: method call with a receiver whose internal state flips mid-loop.
 # The object's count field goes int -> the value set by Set(val). Exercises
-# the IR_CALL_METHOD_RUNTIME fallback path (developer commit 37f1fb2) when the
+# the IR_CALL_METHOD_RUNTIME fallback path when the
 # method's captured class slot is re-checked across the flip.
 #
 # Interpreter (--jit=disable): n=1500 iterations, Set(i % 7) sets state to

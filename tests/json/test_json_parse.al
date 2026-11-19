@@ -1,4 +1,4 @@
-# Test json.parse - SPEC 12.3.9
+# Test json.parse
 import json
 
 # Object (returns dict)
@@ -75,7 +75,7 @@ assert(mixed[3])
 assert(!mixed[4])
 assert(mixed[5] == void)
 
-# New SPEC: parse failures throw JSONDecodeError; bad arg types throw TypeError
+# New parse failures throw JSONDecodeError; bad arg types throw TypeError
 
 # Parse failure: empty string throws JSONDecodeError
 try {

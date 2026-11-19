@@ -1,5 +1,5 @@
 #!al
-# type() descriptor (SPEC §18.3) — every runtime type
+# type() descriptor — every runtime type
 # name, container discrimination, equality comparison, and the .name attr.
 
 assert(type(1).name == "int")
@@ -17,12 +17,12 @@ assert(type([1]) != type({1}))
 assert(type({}) != type([]))
 assert(type({"a": 1}) == type({}))
 
-# class instances report their class name (SPEC 18.3, 27.1)
+# class instances report their class name
 class Circle {
   r = 1
 }
 c = Circle()
-assert(type(c).name == "Circle")  # instances report their class name (SPEC 18.3, 27.1)
+assert(type(c).name == "Circle") # instances report their class name
 
 # equality-based type check usage
 x = 42

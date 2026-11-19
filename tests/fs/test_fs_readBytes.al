@@ -1,4 +1,4 @@
-# Test fs.readBytes - SPEC sec.12.3.6
+# Test fs.readBytes
 import fs
 
 TMP = "/tmp/alang_fs_readbytes_test.txt"
@@ -15,7 +15,7 @@ assert(b[4] == 111)  # 'o'
 fs.writeFile(TMP, "你好")  # each char is 3 bytes in UTF-8
 b2 = fs.readBytes(TMP)
 assert(b2.len == 6)
-# First byte of 你 is 0xE4
+# First byte of the 3-byte Han char is 0xE4
 assert(b2[0] == 0xE4)
 
 # Empty file
@@ -36,7 +36,7 @@ b6 = fs.readBytes(TMP)
 # 'A' = 0x41, 'B' = 0x42
 assert(b6.hex() == "4142")
 
-# Missing path throws FileNotFoundError (new SPEC)
+# Missing path throws FileNotFoundError
 try {
   fs.readBytes("/tmp/alang_fs_does_not_exist_xyz_12345.txt")
   assert(false, "readBytes missing should throw")

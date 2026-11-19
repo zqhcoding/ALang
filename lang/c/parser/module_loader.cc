@@ -49,7 +49,7 @@ bool IsBuiltinNativeModuleName(const std::string &moduleName) {
   if (moduleName == "gc") {
     return true;
   }
-  // The capability-governance facade module (SPEC 20.9): query/request/
+  // The capability-governance facade module: query/request/
   // revoke over the host-injected policy; also VM-bound.
   return moduleName == "capability";
 }
@@ -231,7 +231,7 @@ std::string ModuleLoader::FindModuleFile(const std::string &moduleName, const st
   // (the VM loader binds the module itself; see EnsureNativeModuleLoaded),
   // but a user source file of the same name still wins the bare-name
   // resolution: the import order puts "the current file's directory" first
-  // for .al sources (module_loader.cc search chain, SPEC 13.1.2/20.7.6).
+  // for .al sources (module_loader.cc search chain).
   // Only when no .al source exists anywhere in the search chain does the
   // sentinel short-circuit the remaining .alc/.so probes, which would be
   // futile for a VM-bound facade.

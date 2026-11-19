@@ -1,4 +1,4 @@
-# Test signal module: coalescing (SPEC 12.3.13)
+# Test signal module: coalescing
 # Multiple occurrences of the same signal while pending collapse into ONE
 # delivery: each signal has a single pending flag, cleared on consumption.
 # Coalescing is observable only through os.kill self-delivery, which has no

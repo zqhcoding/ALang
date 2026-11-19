@@ -1,5 +1,5 @@
 #!al
-# SPEC 15.4.4: nested graph - rejected at compile time (guiding error);
+# nested graph - rejected at compile time (guiding error);
 # the top-level promotion is the documented workaround. The rejection face
 # is a fatal compile error, so the nested shapes run as subprocesses.
 import os
@@ -29,4 +29,4 @@ out = RunSnippet("graph inner(y) { return y * 2 } graph outer(x) { return inner(
 assert(out.contains("tensor graph runtime is disabled") || out.contains("5"),
        "top-level promotion compiles, got:\n" + out)
 
-<: "PASS: §15.4.4 nested graph\n"
+<: "PASS: nested graph\n"

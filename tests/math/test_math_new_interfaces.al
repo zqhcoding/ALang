@@ -1,4 +1,4 @@
-# SPEC §12.3.4: math new interfaces - isinf/isnan/isfinite, hyperbolic, utility, stats, special, seed
+# math new interfaces - isinf/isnan/isfinite, hyperbolic, utility, stats, special, seed
 import math
 
 # Test 1: isinf/isnan/isfinite

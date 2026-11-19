@@ -1,7 +1,7 @@
 #!al
 # Regression guard: Unicode identifiers.
 #
-# SPEC (overview "标识符命名规则" + §28.1) declares Unicode letters supported
+# The reference declares Unicode letters supported
 # in identifiers (UTF-8 multi-byte sequences; keywords stay ASCII). The
 # implementation rejects them: MatchName (lang/c/lexer/identifier.h:23-43)
 # only accepts [a-zA-Z0-9_], so any non-ASCII byte falls through to the

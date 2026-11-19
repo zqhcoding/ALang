@@ -1,7 +1,7 @@
 #!al
 # Positive pins: yield inside try/catch inside a coroutine -- the coroutine
 # suspends inside the protected region, resumes, and completes normally
-# (SPEC 13.9: yield is a statement valid inside if/while bodies). The
+# (yield is a statement valid inside if/while bodies). The
 # suspended state is observed with the deterministic main-yield dance.
 
 function W() {

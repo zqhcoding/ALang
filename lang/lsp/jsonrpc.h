@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-// JSON-RPC 2.0 over LSP stdio framing (docs/design/als.md sec.2).
+// JSON-RPC 2.0 over LSP stdio framing.
 //
 // Content-Length framing per the base protocol: headers terminated by a
 // blank line, then exactly N bytes of JSON. The JSON layer is the vendored

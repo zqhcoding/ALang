@@ -1,4 +1,4 @@
-# SPEC 12.3.11 alignment guards: typed errors, no fake sizes, coroutine dispatch
+# alignment guards: typed errors, no fake sizes, coroutine dispatch
 import pty
 import os
 import sys

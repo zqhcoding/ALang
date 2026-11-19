@@ -12,4 +12,4 @@ if false {
   x = 4
 }
 assert(x == 4)
-<: "PASS: §5.1.2 if-else\n"
+<: "PASS: if-else\n"

@@ -1,5 +1,5 @@
 #!al
-# SPEC 3.6: void type
+# void type
 assert(void == void)
 assert(void != 0)
 assert(not void)
@@ -13,4 +13,4 @@ assert(x == void)
 
 # The ternary operator (cond ? a : b) is outside this section's surface.
 
-<: "PASS: §3.6 void type\n"
+<: "PASS: void type\n"

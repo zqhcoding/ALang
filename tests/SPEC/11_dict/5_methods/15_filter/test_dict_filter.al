@@ -1,6 +1,6 @@
 #!al
 
-# SPEC 11.5.15: filter
+# filter
 
 function IsEven(k, v) {
   return v % 2 == 0
@@ -11,4 +11,4 @@ assert(r.len == 2)
 assert(r["b"] == 2)
 assert(r["d"] == 4)
 
-<: "PASS: §11.5.15 filter\n"
+<: "PASS: filter\n"

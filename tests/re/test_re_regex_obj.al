@@ -1,4 +1,4 @@
-# Test Regex (compiled) object methods - SPEC 12.3.1
+# Test Regex (compiled) object methods
 import re
 
 # --- compile ---

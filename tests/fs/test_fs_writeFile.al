@@ -1,5 +1,5 @@
-# Test fs.writeFile - SPEC 12.3.6
-# Updated to new SPEC semantics: void return, typed exceptions on error.
+# Test fs.writeFile
+# Updated: void return, typed exceptions on error.
 import fs
 
 TMP = "/tmp/alang_fs_writefile_test.txt"

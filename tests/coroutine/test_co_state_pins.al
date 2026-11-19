@@ -1,4 +1,4 @@
-# Coroutine state pins (SPEC 13.2.7 / 13.8) that are deterministic under
+# Coroutine state pins that are deterministic under
 # both single-worker and parallel scheduling: fresh-handle liveness, the
 # "waiting" state observed via a channel-parked sender, done/faulted-done
 # terminals. Cross-coroutine live-state observation of a yielding coroutine
@@ -47,7 +47,7 @@ assert(ps.state == "done", "released sender is done")
 
 # a faulted coroutine reports done (no extra fault state) and .done is true.
 # The observed class is the original throw class (preserved through the
-# observation rethrow, SPEC 22.8).
+# observation rethrow).
 function Faulty() {
     throw Exception("state-fault")
 }

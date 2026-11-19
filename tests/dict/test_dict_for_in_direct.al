@@ -1,6 +1,6 @@
 #!al
 # RED guard: direct for-in over a dict.
-# SPEC 10.4: keys()/values()/items() and "for k : d" all yield keys in
+# keys()/values()/items() and "for k : d" all yield keys in
 # first-insertion order - `for k : d` must iterate keys like iter(d) already
 # does.
 

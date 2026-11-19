@@ -5,7 +5,7 @@
 # arithmetic yields garbage; a plain local variable in the same slot works,
 # and the same parenthesized ternary as an assignment RHS works too.
 #
-# Expected (spec 4.9 ternary + arithmetic):
+# Expected (ternary + arithmetic):
 #   SubParenParam(true)  == 34   # 36 - 2
 #   SubParenParam(false) == 33   # 36 - 3
 #   SubParenLocal()      == 34   # the local-variable control

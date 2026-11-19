@@ -30,4 +30,4 @@ assert(%"x\u0021" == "x!")
 # (guards: tests/lexer/test_escape_u4_lone_surrogate.expected,
 #  tests/lexer/test_escape_u8_range.expected)
 
-<: "PASS: 9.3.7 escape unicode\n"
+<: "PASS: escape unicode\n"

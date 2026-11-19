@@ -1,4 +1,4 @@
-# Test socket TCP close - SPEC 12.3.2
+# Test socket TCP close
 import socket
 
 PORT = 19998
@@ -13,9 +13,9 @@ function ConnectAndClose() {
         return "connect failed"
     }
     socket.tcpClose(conn)
-    # Idempotent: closing an already-closed connection is a no-op (SPEC).
+    # Idempotent: closing an already-closed connection is a no-op .
     socket.tcpClose(conn)
-    # Sending on the closed connection throws BrokenPipeError (SPEC §12.3.2).
+    # Sending on the closed connection throws BrokenPipeError.
     try {
         socket.tcpSend(conn, "data")
         return "send_should_have_thrown"
@@ -30,7 +30,7 @@ c = co ConnectAndClose()
 result = c.result
 assert(result == "closed+brokepipe", "connect+close+send expected BrokenPipeError, got: " + result)
 
-# --- tcpClose type errors (SPEC §12.3.0: TypeError) ---
+# --- tcpClose type errors (TypeError) ---
 
 function ExpectTcpCloseTypeError(thunk) {
     try {
@@ -52,7 +52,7 @@ assert(c3.result == "type_error", "tcpClose() should throw TypeError, got: " + c
 c4 = co ExpectTcpCloseTypeError(function() { return socket.tcpClose({"key": "value"}) })
 assert(c4.result == "type_error", "tcpClose(dict) should throw TypeError, got: " + c4.result)
 
-# --- listener handle: udpClose(listener) closes cleanly (SPEC §12.3.2) ---
+# --- listener handle: udpClose(listener) closes cleanly ---
 
 socket.udpClose(listener)
 

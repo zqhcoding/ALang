@@ -1,5 +1,5 @@
 #!al
-# SPEC 15.2: readRaw(n) reads n raw bytes from stdin (EOF -> void)
+# readRaw(n) reads n raw bytes from stdin (EOF -> void)
 # Coroutine-aware: yields when input queue is empty
 
 # Provide input via feedInput

@@ -1,7 +1,7 @@
 #!al
 # Guard: TLS certificate verification is ON by default for every https://
 # request, with explicit opt-out (verify=false) and private-CA trust
-# (caBundle) as the only bypasses (SPEC 12.3.2 http: TLS contract).
+# (caBundle) as the only bypasses (http: TLS contract).
 #
 # Spawns a localhost HTTPS server holding a committed self-signed
 # certificate (CN=localhost, helper: test_tls_server_child.al) and asserts:

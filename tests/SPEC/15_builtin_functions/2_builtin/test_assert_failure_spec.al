@@ -1,5 +1,5 @@
 #!al
-# SPEC 15.2: assert(cond, msg) -- truthy check, signature (any[, str]) -> void
+# assert(cond, msg) -- truthy check, signature (any[, str]) -> void
 # Truthy values pass; falsy values throw AssertionError.
 # Default failure message: "assertion failed, got <value>"; a msg argument replaces it.
 

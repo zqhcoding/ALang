@@ -1,6 +1,6 @@
 #!al
 
-# SPEC 10.6.6: Replace substrings
+# Replace substrings
 
 s = "hello world"
 result = s.replace("world", "earth")
@@ -24,4 +24,4 @@ assert(result == "heo")
 result = s3.replace("xyz", "abc")
 assert(result == "hello")
 
-<: "PASS: §10.6.6 replace\n"
+<: "PASS: replace\n"

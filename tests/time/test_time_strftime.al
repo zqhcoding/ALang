@@ -1,4 +1,4 @@
-# Test time.strftime - SPEC 12.3.8
+# Test time.strftime
 import time
 
 ts = time.time()
@@ -68,7 +68,7 @@ assert(fmtEmpty == "")
 fmtLit = time.strftime("hello", ts)
 assert(fmtLit == "hello")
 
-# New SPEC: strftime(format: str, timestamp: num) - bad types throw TypeError
+# New strftime(format: str, timestamp: num) - bad types throw TypeError
 try {
     r1 = time.strftime(42, ts)
     assert(false, "non-string format should throw TypeError")

@@ -1,6 +1,6 @@
 #!al
 
-# SPEC 1.3: doc comments are ordinary comments to the interpreter - they carry
+# doc comments are ordinary comments to the interpreter - they carry
 # no semantics, the declarations below them behave exactly the same.
 
 # Compute the sum.

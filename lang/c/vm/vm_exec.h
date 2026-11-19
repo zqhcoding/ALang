@@ -226,7 +226,7 @@ struct VMExec {
   std::vector<ExceptionHandler> exceptionHandlers_;
   Slot thrownValue_;
 
-  // ==== Fast exception transport (setjmp/longjmp; docs/design/exception_transport.md) ====
+  // ==== Fast exception transport (setjmp/longjmp) ====
   // TrThrow short-circuits the Itanium unwind machine when the throw site is
   // inside the dispatch loop's closed frame list: it stages the exception here
   // and longjmp's to fastJmp_ (RunCoroSlice's landing pad). fastArmed_ marks an
@@ -402,8 +402,8 @@ struct CoroScheduler {
   // loop's counter; reset at each explicit registration, capped at
   // kMaxExplicitCollectRounds). Guarded by mu_.
   int gcExplicitRounds_{0};
-  // Hard cap on the explicit collect's convergence loop: the #281-family
-  // ambiguous-verdict shapes keep a full round busy forever (kept-on-grace
+  // Hard cap on the explicit collect's convergence loop: ambiguous-verdict
+  // shapes keep a full round busy forever (kept-on-grace
   // victims re-verdicted every round); without a cap an explicit collect
   // could park the barrier indefinitely. Past the cap the lastCollect
   // surface records truncated.

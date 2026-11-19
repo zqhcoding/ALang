@@ -40,6 +40,6 @@ if totalCount == 5 {
     <: "FAIL: cross-module dedup broken — different paths create separate instances\n"
     <: %"BUG: caller sees count={callerCount}, main sees count={totalCount}\n"
     <: "      Same physical file (dedup/counter.al) imported via different paths\n"
-    <: "      should share ONE module instance (per spec 12.1.7).\n"
+    <: " should share ONE module instance.\n"
     assert(false, 'cross-module dedup broken')
 }

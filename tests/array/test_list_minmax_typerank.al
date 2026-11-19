@@ -1,6 +1,6 @@
 #!al
 # RED guard: list.min()/max() cross-type ordering must match sort().
-# SPEC 8.7 documents the sort ordering rule "int < float < string < bool";
+# The sort ordering rule "int < float < string < bool";
 # min/max on the same list must agree with that rule. The current
 # implementation compares raw SlotType tag order (bool < int < float < str),
 # so min() returns a bool and max() returns a string on mixed lists.

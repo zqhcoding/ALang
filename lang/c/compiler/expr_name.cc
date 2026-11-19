@@ -139,7 +139,7 @@ bool Compiler::CompileName(ExprConstPtr expr) {
         isClassAttr = codes_[classIdx].classAttrNames.count(name) > 0;
         if (isClassAttr) {
           // A real local of this scope shadows the same-name attribute for
-          // bare reads (spec 5.2.2): a for-in element binding, a declared
+          // bare reads: a for-in element binding, a declared
           // local or a parameter wins over the attribute. Interned
           // attribute-name strings (no localDeclNames entry) keep
           // resolving to the attribute.
@@ -172,11 +172,11 @@ bool Compiler::CompileName(ExprConstPtr expr) {
       if (CurrentCode().type == CodeModule && localIndex >= 0 && localIndex < intrinsicSize_ &&
           moduleScopeShadowedIntrinsics_.find(localIndex) == moduleScopeShadowedIntrinsics_.end()) {
         if (name == "recover" && finallyBodyDepth_ == 0) {
-          // SPEC 13.6.1: recover() consumes (or misses) an in-flight panic -
+          // recover() consumes (or misses) an in-flight panic -
           // outside a finally block the call is a silent programming error,
           // rejected here instead of returning a misleading void at runtime.
           frontend::RaiseFrontendFatal(parser_->filename(), lineno, expr->columnStart, 1,
-                                       "recover() is only allowed inside a finally block (SPEC 13.6.1)");
+                                       "recover() is only allowed inside a finally block");
         }
         InstCall load = {.inst = Inst_LoadIntrin,
                          .offset = localIndex,
@@ -349,7 +349,7 @@ bool Compiler::CompileName(ExprConstPtr expr) {
     }
   }
 
-  // Forward-local capture (spec 6.7): a name an enclosing function assigns
+  // Forward-local capture: a name an enclosing function assigns
   // later in its body is a parent local regardless of statement order --
   // reads auto-resolve to the parent scope, and the parent local shadows the
   // module binding (the same LEGB rule the chain-hit capture above applies
@@ -387,11 +387,11 @@ bool Compiler::CompileName(ExprConstPtr expr) {
     if (globalIndex >= 0 && globalIndex < intrinsicSize_ &&
         moduleScopeShadowedIntrinsics_.find(globalIndex) == moduleScopeShadowedIntrinsics_.end()) {
       if (name == "recover" && finallyBodyDepth_ == 0) {
-        // SPEC 13.6.1: recover() consumes (or misses) an in-flight panic -
+        // recover() consumes (or misses) an in-flight panic -
         // outside a finally block the call is a silent programming error,
         // rejected here instead of returning a misleading void at runtime.
         frontend::RaiseFrontendFatal(parser_->filename(), lineno, expr->columnStart, 1,
-                                     "recover() is only allowed inside a finally block (SPEC 13.6.1)");
+                                     "recover() is only allowed inside a finally block");
       }
       InstCall load = {.inst = Inst_LoadIntrin,
                        .offset = globalIndex,

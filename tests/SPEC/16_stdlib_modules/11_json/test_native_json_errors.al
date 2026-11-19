@@ -1,7 +1,7 @@
 #!al
-# SPEC 16.11 json.parse typed exceptions -- RED until typed exception infra lands.
+# json.parse typed exceptions: every failure path throws a catchable typed error.
 #
-# REQUIRED BEHAVIOR (per SPEC_zh.md SPEC 16.11 + SPEC 8.3.3):
+# REQUIRED BEHAVIOR (typed-error contract):
 #   json.parse must throw catchable typed exceptions instead of returning void:
 #     - non-string argument              -> TypeError
 #     - invalid JSON / empty string      -> JSONDecodeError
@@ -85,7 +85,7 @@ try {
     # base Exception attr
     assert(type(e.message).name == "str")
     assert(e.message.len > 0)
-    # JSONDecodeError extras (SPEC 8.3.3)
+    # JSONDecodeError extras
     assert(e.doc == _doc)          # original JSON text preserved
     assert(e.position >= 0)        # byte offset
     assert(e.line >= 1)            # 1-based

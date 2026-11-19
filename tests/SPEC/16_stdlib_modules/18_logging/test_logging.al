@@ -1,5 +1,5 @@
 #!al
-# SPEC test for SPEC 16.18.1 logging module
+# logging module
 # Every testable spec claim must be validated with assert()
 
 import logging
@@ -7,7 +7,7 @@ import fs
 import time
 
 # ============================================================
-# Level Constants (SPEC 16.18.1)
+# Level Constants
 # ============================================================
 assert(logging.NOTSET == 0)
 assert(logging.DEBUG == 10)

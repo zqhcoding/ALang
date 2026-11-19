@@ -88,7 +88,7 @@ badGet2 = OwnerBadAttr().Init()
 assert(badGet2() == void, "attribute read through the captured local must work")
 
 # method call on the captured same-name local (shadowing assignment compiles
-# as an implicit this.attr store per SPEC 7.5.7, so a closure invoking a
+# as an implicit this.attr store , so a closure invoking a
 # method on the bare name must resolve through the captured this as well --
 # capturing the never-written frame slot raised "expected object or string
 # slot for CallMethod, got: <invalid>")

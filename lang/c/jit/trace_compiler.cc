@@ -1562,7 +1562,6 @@ void TraceCompiler::CompileCallMethodRuntime(const IrNode &node, IrRef result) {
   // JitCallMethodRuntime(objPtr, methodNameId, argCount, argValuesPtr, status)
   // Linux SysV:  RDI=objPtr, RSI=methodNameId, RDX=argCount, RCX=argValuesPtr, R8=status
   // Win64:       RCX=objPtr, RDX=methodNameId, R8=argCount,  R9=argValuesPtr,  [rsp+0x20]=status
-  //
   // The boxing below clobbers RAX/R11 (box scratch). Any live arg/obj value
   // living in a caller-saved register was already pushed at stub entry, so it
   // is re-read from its stable push slot ([rsp + reserved + idx*8]) rather than
@@ -2398,8 +2397,8 @@ void TraceCompiler::CompileLoadAttr(const IrNode &node, IrRef result) {
     // return. Compare the status DWORD in memory directly: loading the full
     // 64-bit slot (the old EmitMovRegMem + EmitCmpRegImm32 shape) pulled the
     // stale high 4 bytes from the previous iteration's result into the
-    // comparison and spuriously side-exited (172eeb3 fixed the arm64
-    // equivalent). Check BEFORE staging the result, which lands on the same
+    // comparison and spuriously side-exited; the arm64
+    // equivalent needed the same fix. Check BEFORE staging the result, which lands on the same
     // slot as the status dword.
     // The Jcc fires with the 9 pushes + shadow space still on the stack -
     // the side-exit stub must discard them before its register pops.

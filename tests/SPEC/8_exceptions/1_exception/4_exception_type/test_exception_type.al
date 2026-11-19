@@ -1,6 +1,6 @@
 #!al
-# Sec. 18.1.4: exception type (ZeroDivisionError caught as exception)
-# Per SPEC Sec. 27: type(e).name returns className, e.g. "ZeroDivisionError"
+# exception type (ZeroDivisionError caught as exception)
+# type(e).name returns className, e.g. "ZeroDivisionError"
 try {
   x = 10 / 0
 } catch e {
@@ -16,4 +16,4 @@ try {
   assert(e.lineno != void)
 }
 
-<: "PASS: Sec. 18.1.4 exception type\n"
+<: "PASS: exception type\n"

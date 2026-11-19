@@ -1,6 +1,6 @@
 #!al
-# SPEC 16.3 socket: manual listener + tcpAccept (server accept without the
-# built-in echo service), per SPEC_zh 12.3.2 tcpListen/tcpAccept sections.
+# socket: manual listener + tcpAccept (server accept without the
+# built-in echo service).
 import socket
 import time
 

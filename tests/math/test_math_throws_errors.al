@@ -1,4 +1,4 @@
-# SPEC §12.3.4: math throws TypeError on bad type; DomainError on domain error; OverflowError
+# math throws TypeError on bad type; DomainError on domain error; OverflowError
 import math
 
 # Test 1: math.sqrt("hello") throws TypeError (was silently returning 0.0)

@@ -1,6 +1,6 @@
 #!al
 
-# SPEC 10.6.7: Split string
+# Split string
 
 s = "a,b,c"
 result = s.split(",")
@@ -27,4 +27,4 @@ result = s4.split(",")
 assert(result.len == 1)
 assert(result[0] == "hello")
 
-<: "PASS: §10.6.7 split\n"
+<: "PASS: split\n"

@@ -1,5 +1,5 @@
 #!al
-# SPEC 16.3 fs.mkDir mode parameter: every directory THIS call creates gets
+# fs.mkDir mode parameter: every directory THIS call creates gets
 # the requested permission bits (leaf and intermediate levels alike), filtered
 # by the process umask. POSIX only: Windows ignores mode.
 import fs

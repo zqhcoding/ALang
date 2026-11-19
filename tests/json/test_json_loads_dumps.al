@@ -1,4 +1,4 @@
-# Test json.loads and json.dumps (aliases of parse/stringify) - SPEC 12.3.9
+# Test json.loads and json.dumps (aliases of parse/stringify)
 import json
 
 # loads is alias of parse
@@ -44,7 +44,7 @@ assert(b2 == false || b2 == void)
 s2 = json.loads('"hello"')
 assert(s2 == "hello" || s2 == void)
 
-# New SPEC: loads throws JSONDecodeError on parse failure
+# New loads throws JSONDecodeError on parse failure
 try {
   r1 = json.loads("not json")
   assert(false)

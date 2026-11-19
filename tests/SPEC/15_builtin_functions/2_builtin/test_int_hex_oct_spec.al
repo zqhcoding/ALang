@@ -1,5 +1,5 @@
 #!al
-# SPEC 15.2: int() string parsing (strict contract, design-review option (b))
+# int() string parsing (strict contract, design-review option (b))
 # 0x/0b/0o prefixes parse in their base; a leading "0" is DECIMAL (no
 # implicit octal); trailing garbage raises ValueError.
 

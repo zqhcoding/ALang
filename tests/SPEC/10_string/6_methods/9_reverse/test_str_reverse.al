@@ -1,6 +1,6 @@
 #!al
 
-# SPEC 10.6.9: String reverse
+# String reverse
 
 s = "hello"
 assert(s.reverse() == "olleh")
@@ -21,4 +21,4 @@ assert(c.reverse() == "a")
 c2 = "ab"
 assert(c2.reverse() == "ba")
 
-<: "PASS: §10.6.9 reverse\n"
+<: "PASS: reverse\n"

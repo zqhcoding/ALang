@@ -6,4 +6,4 @@ function Fact(n) {
   return n * Fact(n - 1)
 }
 assert(Fact(5) == 120)
-<: "PASS: §6.4 recursion\n"
+<: "PASS: recursion\n"

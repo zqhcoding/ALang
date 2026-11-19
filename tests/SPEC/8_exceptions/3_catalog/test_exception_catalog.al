@@ -1,5 +1,5 @@
 #!al
-# SPEC 8.3: Built-in Exception Catalog
+# Built-in Exception Catalog
 # Validates common RuntimeError messages and Exception native class
 
 # 1. Division by zero
@@ -63,4 +63,4 @@ try {
     assert(type(e.message).name == "str")
 }
 
-<: "PASS: §8.3 exception catalog\n"
+<: "PASS: exception catalog\n"

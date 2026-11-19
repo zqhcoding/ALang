@@ -1,4 +1,4 @@
-# Test math trigonometric functions - SPEC 12.3.4
+# Test math trigonometric functions
 import math
 
 # sin

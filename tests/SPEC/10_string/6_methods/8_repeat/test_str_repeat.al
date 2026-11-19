@@ -1,6 +1,6 @@
 #!al
 
-# SPEC 10.6.8: String repeat
+# String repeat
 
 s = "ab"
 assert(s.repeat(3) == "ababab")
@@ -21,4 +21,4 @@ s4 = "ha"
 result = s4.repeat(2)
 assert(result == "haha")
 
-<: "PASS: §10.6.8 repeat\n"
+<: "PASS: repeat\n"

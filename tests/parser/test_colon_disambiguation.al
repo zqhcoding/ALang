@@ -1,5 +1,5 @@
 #!al
-# Parser: `:` serves four grammar roles (SPEC §17.4) — the parser
+# Parser: `:` serves four grammar roles — the parser
 # must disambiguate by context. Per-role deep semantics live in their SPEC
 # suites (9.7 slices, 10.1 dict, 3.3 annotations, 5.2 for-in); this file
 # pins that all roles coexist and parse in one program.

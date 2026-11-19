@@ -1,7 +1,7 @@
 # Cross-module super-call via module-qualified and alias-imported names:
 #   import super_call_ns_lib              -> super_call_ns_lib.Base.Touch()
 #   import super_call_ns_lib.Base as Foo  -> Foo.Touch()
-# SPEC 7.9.4: implicit this stays the current instance in every form.
+# implicit this stays the current instance in every form.
 # Note: dotted bases (class Sub(mod.Base)) are not accepted by the parser,
 # so the ns form is exercised as a qualified call inside the method body.
 import super_call_ns_lib

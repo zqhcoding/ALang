@@ -1,4 +1,4 @@
-# SPEC §12.3.1: re new interfaces - escape, purge, X flag, groupDict, .re, .string, .pattern, .flags
+# re new interfaces - escape, purge, X flag, groupDict, .re, .string, .pattern, .flags
 import re
 
 # Test 1: re.escape escapes special characters

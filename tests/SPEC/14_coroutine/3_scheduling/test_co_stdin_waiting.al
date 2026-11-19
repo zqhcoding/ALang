@@ -1,5 +1,5 @@
 #!al
-# SPEC 14.3 / SPEC 14.8: stdin blocking semantics under coroutines.
+# stdin blocking semantics under coroutines.
 #
 # Guards two documented claims:
 #   1. A coroutine executing a stdin read (readLine/readRaw/input/>:) with an
@@ -94,7 +94,7 @@ fs.writeFile(childA, scriptA)
 # The child runs under the legacy single-worker runtime regardless of the
 # parent's AL_CO_MAXPROCS: the stdin parking-state semantics this scenario
 # checks are a cooperative-scheduling property (parallel mode restricts
-# worker-coroutine stdin reads by design, SPEC 14.14).
+# worker-coroutine stdin reads by design).
 pa = pty.spawn(["/bin/sh", "-c", "unset AL_CO_MAXPROCS; exec \"$0\" \"$@\"", alBinary, childA], 24, 80)
 bufA = waitFor(pa, "STATE", 5000)
 assert(bufA.find("WAITING-OK") >= 0, "reader coroutine should report waiting while parked on stdin, output: " + bufA)

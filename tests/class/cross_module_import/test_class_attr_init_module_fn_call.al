@@ -16,9 +16,9 @@
 #   - literal-only initializers with a following module-fn-calling method work
 #
 # Expected: a field initializer is an ordinary per-instance expression
-# (SPEC 7.2 attribute initializers); a module-qualified function call in one
+# (attribute initializers); a module-qualified function call in one
 # must resolve through the importing module's namespace exactly like the
-# same call in a method body (SPEC 12.1.10). If some initializer expression
+# same call in a method body. If some initializer expression
 # class is meant to be restricted, the compiler must reject it with a
 # positioned diagnostic, never an internal assertion.
 

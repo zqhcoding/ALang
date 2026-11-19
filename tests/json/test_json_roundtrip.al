@@ -1,4 +1,4 @@
-# Test json round-trip: parse(stringify(x)) - SPEC 12.3.9
+# Test json round-trip: parse(stringify(x))
 import json
 
 # Round-trip: simple dict

@@ -3,7 +3,7 @@
 #
 # Description:
 #   `http.post(url, body, headers, chunkCb=fn, ...)` must return a Response
-#   object in every mode (spec sec.12.3.3: `(str, str[, dict[, fn[, num[, num]]]])
+# object in every mode (`(str, str[, dict[, fn[, num[, num]]]])
 #   -> Response`, "返 Response 对象"; for a callback returning false:
 #   "立即中止流，http.post 返 Response（body 为已接收的部分）").
 #
@@ -203,7 +203,7 @@ if r3 != "object-ok" {
 
 # --- Case 3: callback abort (returns false) on a multi-chunk body ---
 # chunkCb must see exactly the first chunk, and http.post must return the
-# partial Response: status 200, body = the delivered prefix (spec sec.12.3.3),
+# partial Response: status 200, body = the delivered prefix,
 # without the trailing queued chunks.
 abortChunks = 0
 function OnFirstAbort(c) {

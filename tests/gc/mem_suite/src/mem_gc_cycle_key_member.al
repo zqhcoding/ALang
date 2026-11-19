@@ -1,6 +1,6 @@
 #!al
 # GC: cycles through dict keys and set members under the closed key/member
-# contract (SPEC 10.1 / 18.6: containers cannot be dict keys or set members).
+# contract (containers cannot be dict keys or set members).
 # A dict whose class-instance key holds a back-pointer to the dict, a set
 # whose class-instance member references the set back, and a dict whose value
 # slot references itself. RC leaves refcount >= 1; sweep must trace key slots,

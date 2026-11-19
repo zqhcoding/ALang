@@ -11,4 +11,4 @@ function F(x) {
 assert(F(5) == 1)
 assert(F(-3) == -1)
 assert(F(0) == 0)
-<: "PASS: §5.4.3 multi return path\n"
+<: "PASS: multi return path\n"

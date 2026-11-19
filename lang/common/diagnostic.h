@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-// Frontend diagnostic containerization (docs/design/als.md M1). The lexer,
+// Frontend diagnostic containerization. The lexer,
 // parser and compiler historically reported fatal errors with
 // ReportError(...) + exit(EXIT_FAILURE), which kills the process on the
 // first defect - unusable inside a long-lived language-server process that

@@ -1,5 +1,5 @@
 #!al
-# SPEC 16.6 array module validation
+# array module validation
 import array
 
 # Module is loaded as object

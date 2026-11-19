@@ -1,6 +1,6 @@
 #!al
 
-# §2.1: integer literals
+# integer literals
 
 # Decimal
 assert(42 == 42)
@@ -49,7 +49,7 @@ assert(0B11111111 == 255)
 assert(0b111111111111111111111111111111111111111111111111111111111111111 == 9223372036854775807)
 <: "PASS: binary INT64_MAX == 9223372036854775807\n"
 
-# Large literals: full int64 range (Int47 inline + heap-boxed dual representation, SPEC 19.3)
+# Large literals: full int64 range (Int47 inline + heap-boxed dual representation)
 assert(140737488355327 == 140737488355327)              # 2^47-1 (largest inline)
 assert(140737488355328 == 140737488355328)              # 2^47   (heap-boxed)
 assert(9223372036854775807 == 9223372036854775807)      # INT64_MAX

@@ -1,6 +1,5 @@
 #!al
-# SPEC 16.3 socket: byte-faithful TCP I/O (tcpRecvBytes + tcpSend bytes),
-# per SPEC_zh 12.3.2 tcpRecvBytes/tcpSend sections.
+# socket: byte-faithful TCP I/O (tcpRecvBytes + tcpSend bytes).
 import socket
 import time
 

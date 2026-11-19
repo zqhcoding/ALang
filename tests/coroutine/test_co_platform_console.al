@@ -1,6 +1,6 @@
 # Pin: stdout serialization across many writing coroutines. Every write
 # statement must land as a contiguous line (no mid-line interleaving) and
-# no writer may wedge the console (SPEC 13.3 stdout ownership). Set-based:
+# no writer may wedge the console (stdout ownership). Set-based:
 # the final marker proves the run drained; the per-writer sentinels prove
 # every writer reached its last line. Console paths differ per platform
 # (WriteConsole/console buffer on Windows, pipe/EAGAIN on POSIX) - this

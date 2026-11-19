@@ -1,5 +1,5 @@
 #!al
-# Test ternary conditional operator (spec 4.9): ? :
+# Test ternary conditional operator: ? :
 
 function TestBasicTernary() {
     r1 = true ? 10 : 20

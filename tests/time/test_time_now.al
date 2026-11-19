@@ -1,4 +1,4 @@
-# Test time.time/timeMs/timeNs/clock - SPEC 12.3.8
+# Test time.time/timeMs/timeNs/clock
 import time
 
 # time() returns float Unix epoch seconds
@@ -46,7 +46,7 @@ c1 = time.clock()
 c2 = time.clock()
 assert(c2 >= c1)
 
-# Extra arguments throw TypeError (SPEC sec.12.3.8 signatures take no params)
+# Extra arguments throw TypeError (signatures take no params)
 try {
   r1 = time.time(42)
   assert(false, "time.time with extra arg should throw TypeError")

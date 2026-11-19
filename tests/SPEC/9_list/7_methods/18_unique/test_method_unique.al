@@ -1,6 +1,6 @@
 #!al
 
-# SPEC 9.7.18: unique
+# unique
 
 lst = [1, 2, 2, 3, 1]
 u = lst.unique()
@@ -9,7 +9,7 @@ assert(u[0] == 1)
 assert(u[1] == 2)
 assert(u[2] == 3)
 
-# Distinct types stay distinct (set-membership semantics, SPEC 10.1/11.1)
+# Distinct types stay distinct (set-membership semantics/11.1)
 mixed = [1, 2, 2, "2", 1].unique()
 assert(mixed.len == 3, "2 and \"2\" must not merge, got len " + str(mixed.len))
 assert(mixed[0] == 1 && type(mixed[0]).name == "int", "first 1 stays int")
@@ -27,4 +27,4 @@ try {
 }
 assert(rejected, "container element must raise the guiding TypeError")
 
-<: "PASS: §9.7.18 unique\n"
+<: "PASS: unique\n"

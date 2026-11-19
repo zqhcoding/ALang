@@ -1,5 +1,5 @@
 # Pin: channelSelect validates the cases list up front: an empty list and a
-# non-case item raise TypeError (SPEC 13.12) instead of parking forever with
+# non-case item raise TypeError instead of parking forever with
 # no possible waker. Pure-int lists flush their intMode storage first so the
 # item validation actually sees the items.
 

@@ -1,4 +1,4 @@
-# Test math.log/exp/log2/log10 - SPEC 12.3.4
+# Test math.log/exp/log2/log10
 import math
 
 # exp(0) = 1
@@ -49,7 +49,7 @@ try {
     assert(true)
 }
 
-# log of negative throws DomainError (new SPEC: no longer returns nan)
+# log of negative throws DomainError (new no longer returns nan)
 try {
     ln = math.log(-1.0)
     assert(false, "log(-1) should throw DomainError")

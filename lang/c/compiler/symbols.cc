@@ -314,12 +314,12 @@ void Compiler::PushForwardLocalNames(StmtConstPtr *body, size_t len) {
   ScanForwardLocalNamesBody(body, len, locals, externs);
   // An 'extern x' declaration anywhere in the scope makes every bare store
   // of x write through the outer binding (unless a local was created before
-  // the declaration, spec 6.7.1) -- exclude such names to stay conservative.
+  // the declaration) -- exclude such names to stay conservative.
   for (const auto &n : externs) {
     locals.erase(n);
   }
   // A method-scope assignment whose bare name resolves as a class attribute
-  // stores through the implicit this (spec 7.5.7), never into a frame slot --
+  // stores through the implicit this, never into a frame slot --
   // such names are not forward locals (a nested closure keeps resolving them
   // through the captured this). A same-named parameter shadows the attribute
   // and stays a real local, so it is kept.

@@ -1,7 +1,7 @@
 # Pin: a fault that surfaces while the PUMP (not the observer) drives the
 # faulting slice is contained on the handle, not fatal - the observer's
 # later .result delivers it catchably (uniform with the parallel deferred
-# contract, SPEC 13.14). Under the single-worker runtime this used to kill
+# contract). Under the single-worker runtime this used to kill
 # the process at the scheduling point even though a try/catch was in place;
 # the containment makes the timing of "who ran the faulting slice"
 # unobservable, as 13.14 requires.

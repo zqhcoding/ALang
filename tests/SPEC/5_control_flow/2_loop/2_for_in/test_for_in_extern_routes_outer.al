@@ -1,5 +1,5 @@
 #!al
-# SPEC 5.2.2 + 6.7: an extern-declared element name without a local slot
+# + 6.7: an extern-declared element name without a local slot
 # routes every iteration to the outer binding (generic, range, and reversed
 # iterators), and the outer variable keeps the last iterated value.
 total = 0

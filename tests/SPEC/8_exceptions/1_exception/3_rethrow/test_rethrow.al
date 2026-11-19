@@ -1,5 +1,5 @@
 #!al
-# SPEC 8.1.3: rethrow (bare throw in catch)
+# rethrow (bare throw in catch)
 outer = false
 try {
   try { throw "deep" } catch e { throw }
@@ -16,4 +16,4 @@ try {
 }
 assert(inner)
 
-<: "PASS: §8.1.3 rethrow\n"
+<: "PASS: rethrow\n"

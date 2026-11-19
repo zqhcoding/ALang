@@ -16,4 +16,4 @@ if false {
   x = 6
 }
 assert(x == 6)
-<: "PASS: §5.1.3 if-elif-else\n"
+<: "PASS: if-elif-else\n"

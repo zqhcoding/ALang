@@ -71,7 +71,7 @@ function Worker(id) {
             } else {
                 if i % 17 == 0 {
                     bus["faults"] = bus["faults"] + 1
-                    # SPEC 18: exception subclasses are VM-internal; user
+                    # exception subclasses are VM-internal; user
                     # code throws Exception (or a raw value).
                     throw Exception("chaos drill")
                 }

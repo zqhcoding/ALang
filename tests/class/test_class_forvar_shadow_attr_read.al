@@ -8,7 +8,7 @@
 # never modified by the loop.
 #
 # Observed: loop body reads [attr, attr, attr]; x after loop "attr"
-# Expected: loop body reads [1, 2, 3]; x after loop 3 (spec 5.2.2 keeps the
+# Expected: loop body reads [1, 2, 3]; x after loop 3 (the iteration contract keeps the
 # last iteration value in the loop variable); attribute stays "attr"
 
 class T {

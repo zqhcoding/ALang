@@ -1,4 +1,4 @@
-# SPEC §12.3.10: json.parse throws JSONDecodeError; jsonc flag; stringify indent; empty dict fix
+# json.parse throws JSONDecodeError; jsonc flag; stringify indent; empty dict fix
 import json
 
 # Test 1: parse invalid JSON throws JSONDecodeError (was returning void)

@@ -1,4 +1,4 @@
-# SPEC §12.3.2: socket.dnsResolve throws DnsError; §12.3.3: http returns Response object
+# socket.dnsResolve throws DnsError; http returns Response object
 import socket
 import http
 

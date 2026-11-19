@@ -1,5 +1,5 @@
-# SPEC §12.3.12: sys new interfaces - executable, path, modules
-# SPEC §12.3.14: debug new interfaces - locals, runUntilBreak
+# sys new interfaces - executable, path, modules
+# debug new interfaces - locals, runUntilBreak
 import sys
 import debug
 

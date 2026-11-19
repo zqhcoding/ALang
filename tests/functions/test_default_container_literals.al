@@ -1,5 +1,5 @@
 #!al
-# Function-parameter container-literal defaults (SPEC 6.2.1): list/set/dict
+# Function-parameter container-literal defaults: list/set/dict
 # literals and void are accepted as default values; every call that omits the
 # argument observes a FRESH container (the per-call new-value contract, the
 # same mechanism as property initializers) - mutable defaults never alias

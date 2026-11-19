@@ -129,7 +129,7 @@ assert(out6.strip().contains("6"), "writeBytes round-trips NULs: child saw len 6
 <: "os_spawn_edges: passed"
 
 # ---- shape 7: exited() reports a true bool ---------------------------------
-# SPEC 12.3.9 declares exited() -> bool; an int return breaks `== true`
+# The contract declares exited() -> bool; an int return breaks `== true`
 # comparisons (1 == true is false in ALang) and observation code.
 p7 = os.spawn([alPath, "--code", "print(1)"])
 DrainUntil(p7, "1", "", time.monotonicMs() + 5000)

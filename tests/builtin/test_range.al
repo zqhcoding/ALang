@@ -1,4 +1,4 @@
-# Test range() builtin - SPEC 18.6
+# Test range() builtin
 # range(n) / range(s, e) / range(s, e, step) -> list of ints
 
 # range(stop) — 0 to stop-1

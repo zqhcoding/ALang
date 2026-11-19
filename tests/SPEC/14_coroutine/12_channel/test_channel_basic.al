@@ -1,4 +1,4 @@
-# SPEC 14.12 channel: FIFO buffered channel, rendezvous handoff, close
+# channel: FIFO buffered channel, rendezvous handoff, close
 # semantics, len/closed views.
 function Producer(ch, n) {
   for i : range(n) {

@@ -1,4 +1,4 @@
-# SPEC §12.3.5: array edge cases - matmul shapes, broadcasting, reshape, det
+# array edge cases - matmul shapes, broadcasting, reshape, det
 import array
 
 # Test 1: matmul 1D @ 1D returns scalar float (not ndarray)

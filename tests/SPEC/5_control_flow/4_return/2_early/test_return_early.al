@@ -7,4 +7,4 @@ function F(x) {
 }
 assert(F(-5) == 0)
 assert(F(5) == 5)
-<: "PASS: §5.4.2 early return\n"
+<: "PASS: early return\n"

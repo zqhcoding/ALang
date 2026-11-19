@@ -3,7 +3,7 @@ s = socket.udpBind("127.0.0.1", 19995)
 
 function Client() {
     sent = socket.udpSendTo(s, "hello udp", "127.0.0.1", 19995)
-    # SPEC §12.3.2: udpRecvFrom returns dict {data, host, port}
+    # udpRecvFrom returns dict {data, host, port}
     pkt = socket.udpRecvFrom(s)
     socket.udpClose(s)
     if sent != 9 { exit(1) }

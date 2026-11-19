@@ -1,5 +1,5 @@
 #!al
-# Same-class construction inside member methods (spec 7.5.7 priority #2,
+# Same-class construction inside member methods (the name-resolution
 # 7.2.3 sequential/named initialization, 7.4 attribute access).
 #
 # While a class body is compiling, its member methods can build populated

@@ -1,4 +1,4 @@
-# SPEC sec.12.3.6: fs.writeFile returns void (was bool), accepts str|bytes, throws on error
+# fs.writeFile returns void (was bool), accepts str|bytes, throws on error
 import fs
 import sys
 import os

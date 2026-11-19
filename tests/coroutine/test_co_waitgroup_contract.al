@@ -1,4 +1,4 @@
-# waitGroup contract pins (SPEC 13.10): zero-counter wait, underflow error,
+# waitGroup contract pins: zero-counter wait, underflow error,
 # negative delta crossing zero, multiple waiters, reuse after drain.
 # Excluded here (known defect, see reviews/issues/): add() with a negative
 # delta below zero silently drives the counter negative (Go panics there).

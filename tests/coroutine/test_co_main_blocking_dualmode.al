@@ -1,4 +1,4 @@
-# Main-coroutine dual-mode blocking pins (SPEC 13.7): the main coroutine's
+# Main-coroutine dual-mode blocking pins: the main coroutine's
 # cooperative blocking must make progress whenever a waker exists. The event
 # loop pumps, other coroutines schedule, sync primitives complete.
 # The broken side (blocking with NO possible waker = silent deadlock, e.g.

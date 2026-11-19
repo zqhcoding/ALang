@@ -13,7 +13,7 @@
 # also works -- only the inline class-construction argument form breaks.
 #
 # Expected: positional constructor arguments accept arbitrary expressions;
-# the named-argument form requires an `=` (SPEC 6.2.1 named-argument
+# the named-argument form requires an `=` (the named-argument
 # syntax, class initializer binding). `S()` in argument position is a
 # plain construction call, not a binding.
 

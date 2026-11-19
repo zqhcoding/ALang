@@ -1,4 +1,4 @@
-# SPEC 8.1.5: Type-filtered catch semantics
+# Type-filtered catch semantics
 # Validates catch e : Type matching rules
 
 # Test 1: catch e : str catches string throws

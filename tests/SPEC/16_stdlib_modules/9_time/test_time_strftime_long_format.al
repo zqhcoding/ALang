@@ -1,5 +1,5 @@
 #!al
-# SPEC 16.9 time.strftime: output length is not limited (dynamic buffer).
+# time.strftime: output length is not limited (dynamic buffer).
 # A long format string must not truncate: every expanded segment appears in
 # full and the total length matches the expansion exactly.
 import time

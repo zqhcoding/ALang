@@ -1,5 +1,5 @@
 #!al
-# SPEC 13.1.12: cross-module class instantiation
+# cross-module class instantiation
 
 import defmod
 
@@ -26,4 +26,4 @@ local = defmod.Box
 e = local(5)
 assert(e.value == 5)
 
-<: "PASS: §13.1.12 cross-module class instantiation"
+<: "PASS: cross-module class instantiation"

@@ -1,4 +1,4 @@
-# Test type() builtin - SPEC 18.3, 18.6
+# Test type() builtin
 # type(x) -> TypeDesc: returns type descriptor; .name returns type name string
 
 # Type of int

@@ -1,7 +1,7 @@
 #!al
 # Guard: a module-level for-in whose element name collides with an imported
 # module namespace must shadow only inside the loop and restore the module
-# namespace after it (SPEC 5.2.2).
+# namespace after it.
 #
 # The element used to reuse the import's own symbol slot with no restore, so
 # post-loop references saw the last element value (int) instead of the

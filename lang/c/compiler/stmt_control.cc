@@ -244,7 +244,7 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
   // must not share counter/iterator state.
   const int hiddenSeq = ++forHiddenSeq_;
 
-  // Element binding (spec 5.2.2 + 6.7): an extern-declared element name
+  // Element binding: an extern-declared element name
   // without a local slot routes every iteration to the outer variable through
   // a hidden temp slot; otherwise the element reuses an existing local/param
   // binding or creates a new local. Creating a local for an outer name that
@@ -269,14 +269,14 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
         parser_->filename(), lineno, element->columnStart,
         element->columnEnd > element->columnStart ? element->columnEnd - element->columnStart : 1,
         "for-in element '" + elemName + "' creates a local, but an outer '" + elemName +
-          "' was read earlier in this scope; declare 'extern " + elemName + "' to write the outer variable (spec 6.7)");
+          "' was read earlier in this scope; declare 'extern " + elemName + "' to write the outer variable");
     }
     elemIndex = AddSymbol(elemName);
     CurrentCode().localDeclNames.insert(elemName);
     NoteModuleFuncRebind(elemName);
   } else if (IsSymbolConst(CurrentCodeIndex(), elemIndex)) {
     // The reused element slot is a const binding: every iteration stores into
-    // it, which a const binding forbids (spec 3.4).
+    // it, which a const binding forbids.
     frontend::RaiseFrontendFatal(
       parser_->filename(), lineno, element->columnStart,
       element->columnEnd > element->columnStart ? element->columnEnd - element->columnStart : 1,
@@ -518,7 +518,7 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
                           .colLen = forColLen};
     AddInstruction(storeElem);
     if (elemRouteExtern) {
-      // Route the element to the outer binding declared by extern (spec 6.7):
+      // Route the element to the outer binding declared by extern:
       // the loop head loads the hidden element temp and stores it outward, so
       // body reads and writes of the element name operate on the outer
       // variable and the outer keeps the last iterated value after the loop.
@@ -582,7 +582,7 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
                           .colLen = forColLen};
     AddInstruction(storeElem);
     if (elemRouteExtern) {
-      // Route the element to the outer binding declared by extern (spec 6.7):
+      // Route the element to the outer binding declared by extern:
       // the loop head loads the hidden element temp and stores it outward, so
       // body reads and writes of the element name operate on the outer
       // variable and the outer keeps the last iterated value after the loop.
@@ -701,7 +701,7 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
 // Conservative: only checks direct 'iterName.method(...)' patterns; does not
 // track aliases or nested calls. Returns true if a mutating call is found.
 // T9: Specialized lowering for 'for elem : range(N)'.
-// Semantics match the documented range() behavior (SPEC 5.2.3: the range is
+// Semantics match the documented range() behavior (the range is
 // materialized before the loop starts) and the observable behavior of the
 // generic for-in path:
 //   - the bound expression is evaluated exactly ONCE into a hidden temp;
@@ -815,7 +815,7 @@ bool Compiler::CompileForRangeSingle(StmtConstPtr stmt, ExprConstPtr rangeArg, c
                           .colLen = forColLen};
     AddInstruction(storeElem);
     if (elemRouteExtern) {
-      // Route the element to the outer binding declared by extern (spec 6.7):
+      // Route the element to the outer binding declared by extern:
       // the loop head loads the hidden element temp and stores it outward, so
       // body reads and writes of the element name operate on the outer
       // variable and the outer keeps the last iterated value after the loop.

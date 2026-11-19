@@ -1,5 +1,5 @@
 #!al
-# SPEC 20.9: the capability runtime API -- query reports the verdict,
+# the capability runtime API -- query reports the verdict,
 # revoke narrows irreversibly (ungated runs included), unknown names throw.
 import capability
 import fs
@@ -27,4 +27,4 @@ try {
   assert(false, "unknown capability must throw")
 } catch e : ValueError {
 }
-<: "PASS: §20.9 capability api"
+<: "PASS: capability api"

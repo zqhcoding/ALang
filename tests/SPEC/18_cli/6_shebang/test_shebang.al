@@ -1,5 +1,5 @@
 #!al
-# Test: shebang (#!al) syntax (SPEC 17.6)
+# Test: shebang (#!al) syntax
 # The first line #!al is the shebang identifier.
 # This file uses it; verify normal execution works.
 

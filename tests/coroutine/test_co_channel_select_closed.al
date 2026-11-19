@@ -1,6 +1,6 @@
 # channelSelect on closed channels: a recv case on a closed+empty channel
 # and a send case on a closed channel must throw ChannelClosedError at the
-# scan (SPEC 13.11/13.12) - including the unbuffered send case, which used
+# scan - including the unbuffered send case, which used
 # to park until timeout because readiness was cap-dependent. Also pins
 # timeout=0 and multi-ready ordering.
 import time

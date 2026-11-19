@@ -125,7 +125,7 @@ constexpr size_t kHashSize = 16;
  * - Timestamp: source file modification time (cache invalidation)
  * - Compile diagnostics: warnings captured during the fresh compile that
  *   produced this cache. Load exposes them so the run path can replay them
- *   (spec 6.7/6.7.1) - a cache hit must stay observably identical to the
+ * - a cache hit must stay observably identical to the
  *   fresh compile. The section is read only when bytes remain after the
  *   codes block, so caches written before the section existed (no trailing
  *   bytes, checksum over deps+pool+codes only) still load cleanly.

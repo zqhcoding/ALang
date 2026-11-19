@@ -1,4 +1,4 @@
-# Test socket TCP send/recv - SPEC 12.3.2
+# Test socket TCP send/recv
 # Uses a loopback echo server pattern.
 import socket
 
@@ -35,7 +35,7 @@ result = c.result
 # The result is impl-defined; just verify it doesn't crash.
 assert(type(result).name == "str" || result == void)
 
-# --- tcpSend error paths (SPEC §12.3.2: TypeError) ---
+# --- tcpSend error paths (TypeError) ---
 
 function ExpectSendTypeError(thunk) {
     try {

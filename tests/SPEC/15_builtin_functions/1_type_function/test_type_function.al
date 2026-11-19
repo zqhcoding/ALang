@@ -1,5 +1,5 @@
 #!al
-# SPEC 15.1: type() built-in function
+# type() built-in function
 assert(type(42).name == "int")
 assert(type("hello").name == "str")
 assert(type(true).name == "bool")
@@ -14,4 +14,4 @@ assert(type(42) != type("hello"))
 assert(type(3.14) != type(42))
 assert(type(true) != type(1))
 
-<: "PASS: §15.1 type() function\n"
+<: "PASS: type() function\n"

@@ -1,6 +1,6 @@
 #!al
 
-# SPEC 11.5.1: put / insert
+# put / insert
 
 d = {}
 d.put("k", 1)
@@ -14,4 +14,4 @@ assert(d.len == 3)
 d.insert("d", 4)
 assert(d["d"] == 4)
 
-<: "PASS: §11.5.1 put/insert\n"
+<: "PASS: put/insert\n"

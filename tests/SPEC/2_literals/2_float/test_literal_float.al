@@ -1,6 +1,6 @@
 #!al
 
-# §2.2: float literals
+# float literals
 
 assert(3.14 == 3.14)
 <: "PASS: float 3.14\n"
@@ -16,7 +16,7 @@ neg = -2.718
 assert(neg == -2.718)
 <: "PASS: negative float -2.718\n"
 
-# §2.2: scientific notation — exponent (e/E, optional sign, >=1 digit) makes
+# scientific notation -- exponent (e/E, optional sign, >=1 digit) makes
 # the literal float; the dot may be omitted.
 assert(1e18 == 1000000000000000000.0)
 <: "PASS: sci 1e18\n"
@@ -44,4 +44,4 @@ assert(0x1E == 30)
 assert(type(0x1E).name == "int")
 <: "PASS: sci hex unaffected\n"
 
-# Leading-dot (.5) literals are outside SPEC 2.2 and not implemented.
+# Leading-dot (.5) literals are outside the literal grammar and not implemented.

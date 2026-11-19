@@ -1,5 +1,5 @@
 #!al
-# Positive pins for panic()/recover() at function scope (SPEC 13.6.1):
+# Positive pins for panic()/recover() at function scope:
 #   - panic bypasses every catch clause (typed filters included)
 #   - recover() inside finally consumes the in-flight panic and yields the
 #     payload value; execution resumes normally after the construct

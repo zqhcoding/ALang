@@ -5,9 +5,9 @@
 # read (`recv.X`, including the write's own right-hand side, which evaluates
 # before the assignment), a later bare write `X = ...` no longer writes the
 # attribute: it silently creates a method-local instead. The attribute keeps
-# its old value and no error is reported. The spec 6.7 local-inference
+# its old value and no error is reported. The extern local-inference
 # ("outer name read earlier in this scope") appears to count member reads of
-# the same name, and the spec 7.5.7 attribute-write equivalence
+# the same name, and the attribute-write equivalence
 # (`value = x` writes the attribute) does not hold in this shape. A bare
 # read of X before the write does NOT trigger it; only member reads do.
 #

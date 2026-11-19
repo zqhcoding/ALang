@@ -1,4 +1,4 @@
-# Test pty PTY object I/O methods - SPEC 12.3.10
+# Test pty PTY object I/O methods
 import pty
 import os
 import sys

@@ -1,5 +1,5 @@
 #!al
-# SPEC 14.9.1: generator functions (`yield expr` with a value)
+# generator functions (`yield expr` with a value)
 # Calling a generator function returns a generator object; the body is driven
 # step-by-step via next()/for-in/iter(). Bare `yield` stays the cooperative
 # coroutine yield and must NOT create a generator.

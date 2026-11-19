@@ -6,4 +6,4 @@ z = -(-5)
 assert(z == 5)
 result = -(10 + 20)
 assert(result == -30)
-<: "PASS: §4.7.1 unary negation\n"
+<: "PASS: unary negation\n"

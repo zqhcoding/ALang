@@ -1,6 +1,6 @@
 #!al
 
-# SPEC 10.2.6: number + string is a TypeError (SPEC 4.2 -- no implicit
+# number + string is a TypeError (no implicit
 # concatenation). Use str(x) or f-strings to build strings from numbers.
 
 # str + number: TypeError
@@ -35,4 +35,4 @@ assert(result == "42 is the answer")
 result = %"value: {num}"
 assert(result == "value: 10")
 
-<: "PASS: §10.2.6 number concat (strict)\n"
+<: "PASS: number concat (strict)\n"

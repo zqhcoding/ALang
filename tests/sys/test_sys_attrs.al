@@ -1,4 +1,4 @@
-# Test sys module attributes - SPEC 12.3.11
+# Test sys module attributes
 import sys
 
 # sys.version is a non-empty string

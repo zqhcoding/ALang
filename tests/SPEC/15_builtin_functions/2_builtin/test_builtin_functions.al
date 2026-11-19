@@ -1,5 +1,5 @@
 #!al
-# SPEC 15.2: built-in functions
+# built-in functions
 assert(!bool(0))
 assert(bool(1))
 assert(int(3.7) == 3)
@@ -33,7 +33,7 @@ assert(fstr("a", 1, true) == "a1true")
 # assert with message (no-op when true)
 assert(1 == 1, "should not fire")
 
-# waitGroup() creates a WaitGroup (type name per SPEC 14.13 naming contract)
+# waitGroup() creates a WaitGroup (type name naming contract)
 wg = waitGroup()
 assert(type(wg).name == "waitGroup")
 
@@ -47,4 +47,4 @@ assert(arr.toString() == "[1, 2, 3]")
 sl = {1, 2}
 assert(sl.toList().len == 2)
 
-<: "PASS: §15.2 built-in functions\n"
+<: "PASS: built-in functions\n"

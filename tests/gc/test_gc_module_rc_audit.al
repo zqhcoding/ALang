@@ -3,8 +3,7 @@
 # object's rc against its enumerable strong units (root slots, heap child
 # edges, collector pins). The strict ledger asserts (zero unaccounted, zero
 # corrupt) run in the default rc round; the cycle/stress rounds run the same
-# audit and record the counts as calibration signal - the plan gates strict
-# CI enforcement behind the #281/#268 fixes (Phase C), not this commit.
+# audit and record the counts as calibration signal only.
 import gc
 import os
 

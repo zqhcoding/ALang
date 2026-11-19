@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-// Comment-preserving token formatter (docs/design/als.md formatting rules):
+// Comment-preserving token formatter:
 //   - 4-space indentation, `{` stays on its header line
 //   - one space around binary operators, after `,`
 //   - slice colons stay compact (`a[1:2]`); other colons are spaced

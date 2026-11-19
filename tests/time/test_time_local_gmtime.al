@@ -1,4 +1,4 @@
-# Test time.localTime and time.gmTime - SPEC 12.3.8
+# Test time.localTime and time.gmTime
 import time
 
 ts = time.time()
@@ -82,7 +82,7 @@ assert(gt0["sec"] == 0)
 assert(gt0["wday"] == 4)  # Thursday
 assert(gt0["yday"] == 0)
 
-# New SPEC: int timestamps are valid (previously rejected, returning empty dict)
+# New int timestamps are valid (previously rejected, returning empty dict)
 ri = time.localTime(1700000000)
 assert(type(ri).name == "dict")
 assert(ri.len > 0)

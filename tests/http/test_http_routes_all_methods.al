@@ -1,6 +1,6 @@
 import http
 
-# --- handler recipes replacing the removed data serve modes (SPEC 12.3.3) ---
+# --- handler recipes replacing the removed data serve modes ---
 # Replicates the old route-dict serve contract: GET/HEAD/DELETE/OPTIONS
 # answer the static body; POST/PUT/PATCH echo the request body with the
 # X-Test header appended (the contract the route-mode tests assert).
@@ -66,7 +66,7 @@ assert(r5.body == "patch_data", "PATCH echo: '" + r5.body + "'")
 r6 = http.delete("http://127.0.0.1:19102/resource")
 assert(r6.body == "static content", "DELETE resource: '" + r6.body + "'")
 
-# HEAD returns void/empty (HTTP spec: no body in HEAD response)
+# HEAD returns void/empty (HTTP no body in HEAD response)
 r7 = http.head("http://127.0.0.1:19102/resource")
 <: "HEAD returned typ=" + str(type(r7).name)
 

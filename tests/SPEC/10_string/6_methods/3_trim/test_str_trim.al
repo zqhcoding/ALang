@@ -1,6 +1,6 @@
 #!al
 
-# SPEC 10.6.3: Trim whitespace
+# Trim whitespace
 
 s = "  hello  "
 assert(s.trim() == "hello")
@@ -21,4 +21,4 @@ assert(s4.trim() == "hello")
 s5 = "\nhello\n"
 assert(s5.trim() == "hello")
 
-<: "PASS: §10.6.3 trim\n"
+<: "PASS: trim\n"

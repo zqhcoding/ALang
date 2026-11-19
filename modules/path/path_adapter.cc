@@ -68,7 +68,7 @@ LangSlot PathNormalize(LangModuleApi *api, LangSlot *args, int argc) {
   // emits backslash separators, so the trailing-separator strip below must
   // run against the normalized forward-slash form.
   std::string result = ToSlash(fs::path(args[0].value.strVal).lexically_normal().string());
-  // SPEC sec.12.3.7: empty input normalizes to "." (lexically_normal of an
+  // empty input normalizes to "." (lexically_normal of an
   // empty path is empty); strip a trailing separator except for the root.
   if (result.empty()) {
     result = ".";
@@ -188,7 +188,7 @@ LangSlot PathParse(LangModuleApi *api, LangSlot *args, int argc) {
 // path.format(parts) — inverse of parse, reconstruct path from dict
 // Note: ALang dict literals arrive as LANG_SLOT_OBJECT; GetAttr reads keys.
 // Fetch a dict field as a string. Missing key -> absent (present=false);
-// present but non-string -> ValueError per SPEC sec.12.3.7.
+// present but non-string -> ValueError
 static bool GetFormatField(LangModuleApi *api, void *parts, const char *name, std::string &out, bool &present) {
   LangSlot slot = api->GetAttr(api, parts, name);
   if (slot.type == LANG_SLOT_VOID) {
@@ -316,7 +316,7 @@ LangSlot PathExpandUser(LangModuleApi *api, LangSlot *args, int argc) {
     }
 #endif
     if (home == nullptr) {
-      // SPEC sec.12.3.7: no silent passthrough when the home directory
+      // no silent passthrough when the home directory
       // cannot be determined.
       api->ThrowTypedError(api, "OSError", "expandUser: cannot determine home directory");
       return api->MakeString("");
@@ -324,7 +324,7 @@ LangSlot PathExpandUser(LangModuleApi *api, LangSlot *args, int argc) {
     homeDir = home;
   } else {
 #ifdef _WIN32
-    // SPEC sec.12.3.7: ~user lookup requires the POSIX passwd database.
+    // ~user lookup requires the POSIX passwd database.
     api->ThrowTypedError(api, "OSError", "expandUser: ~user expansion is not supported on Windows");
     return api->MakeString("");
 #else
@@ -344,7 +344,7 @@ LangSlot PathExpandUser(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 // ============================================================
-// New SPEC 12.3.7 functions
+// New functions
 // ============================================================
 
 // Split a path into segments (split on / and \), dropping empties.

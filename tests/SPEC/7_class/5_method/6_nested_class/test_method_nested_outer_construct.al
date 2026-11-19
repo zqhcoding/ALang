@@ -1,5 +1,5 @@
 #!al
-# Nested-class methods constructing the enclosing class (spec 7.5.6, 7.5.7
+# Nested-class methods constructing the enclosing class (the
 # priority #2, 7.2.2/7.2.3 initializers).
 #
 # While the outer class body compiles, its attribute table is already

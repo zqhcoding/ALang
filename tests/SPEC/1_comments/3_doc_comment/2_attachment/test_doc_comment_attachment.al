@@ -1,6 +1,6 @@
 #!al
 
-# SPEC 1.3 attachment rule: a blank line between the comment run and the
+# attachment rule: a blank line between the comment run and the
 # declaration detaches it (standalone comment run, no attachment). The
 # language itself cannot observe attachment - that is tooling metadata -
 # so this test pins the observable proxy: both shapes parse and run.

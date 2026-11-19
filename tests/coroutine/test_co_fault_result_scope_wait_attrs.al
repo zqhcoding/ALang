@@ -4,7 +4,7 @@
 # slot and its typed extension attributes. The catch could not inspect
 # .code, and a rethrow reaching the top level exited 0 instead of 7. The
 # observer rethrow must preserve the fault's ext attrs (same contract as
-# the generator fault delivery, SPEC 13.9.1 / 13.13.3).
+# the generator fault delivery / 13.13.3).
 
 import sys
 

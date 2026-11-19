@@ -1,4 +1,4 @@
-# Test feedInput() builtin - SPEC 18.6
+# Test feedInput() builtin
 # feedInput(str) -> void: prepends input to internal queue for input()/readLine()/readRaw()/>:input
 
 # feedInput returns void
@@ -36,7 +36,7 @@ assert(ml2.contains("b"))
 assert(ml3.contains("c"))
 
 # Type mismatch: feedInput with non-string arg
-# Per SPEC: feedInput expects a string; non-string may throw or be ignored
+# Per feedInput expects a string; non-string may throw or be ignored
 try {
     feedInput(42)
     assert(true)  # impl-defined

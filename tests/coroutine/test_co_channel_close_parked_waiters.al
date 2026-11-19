@@ -1,4 +1,4 @@
-# Channel close with parked senders: SPEC 13.12 - a parked send() wakes with
+# Channel close with parked senders: a parked send() wakes with
 # ChannelClosedError and its value is NOT silently dropped. Also covers close
 # idempotency and drain-after-close for parked receivers (a parked receiver
 # wakes into the fresh logic which drains remaining buffered values before

@@ -1,8 +1,8 @@
 #!al
-# Assert-backed battery for the list method set (SPEC 8.7). The older
+# Assert-backed battery for the list method set. The older
 # tests/list/test_list_methods.al is print-only; this file pins each
 # method's contract with assert(). Container == is object identity
-# (SPEC 4.2), so value checks use the ListEq element walker.
+# , so value checks use the ListEq element walker.
 
 function ListEq(x, y) {
     if x.len != y.len {
@@ -74,7 +74,7 @@ assert([2, 3, 2].index(2) == 0)
 assert([2, 3, 2].index(7) == -1, "index of missing is -1")
 assert([2, 3, 2, 2].count(2) == 3)
 
-# sort: stable, in-place, returns self, SPEC 8.7 rank int<float<string<bool
+# sort: stable, in-place, returns self rank int<float<string<bool
 m = [3, 1.5, "b", true, "a", 2]
 assert(ListEq(m.sort(), [2, 3, 1.5, "a", "b", true]))
 p = [[2, "b"], [1, "a"], [2, "a"]]
@@ -101,7 +101,7 @@ assert([1.5, 2.5].sum() == 4.0)
 # join (string elements)
 assert(["a", "b", "c"].join("-") == "a-b-c")
 
-# slice: new list, SPEC 9.7 clamping, negative step
+# slice: new list clamping, negative step
 base = [0, 1, 2, 3, 4, 5]
 sl = base.slice(1, 3)
 assert(ListEq(sl, [1, 2]) && ListEq(base, [0, 1, 2, 3, 4, 5]), "slice returns new list")

@@ -1,7 +1,7 @@
 #!al
 # Positive pins: scoping model is function-scoped -- a variable created
 # inside an if/while/for body (or a bare block) is visible after the block
-# within the same function. SPEC 3.4/5 do not state block scoping explicitly;
+# within the same function. the reference does not state block scoping explicitly;
 # this pins the observed function-scoped model (reviews/issues/ carries the
 # ambiguity entry).
 

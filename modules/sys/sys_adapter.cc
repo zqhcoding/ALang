@@ -18,7 +18,7 @@
 
 LangSlot SysSetTrace(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_FUNCTION) {
-    // SPEC sec.12.3.12: TypeError when the argument is not a function (a
+    // TypeError when the argument is not a function (a
     // generic RuntimeError is not catchable as `catch e : TypeError`).
     api->ThrowTypedError(api, "TypeError", "sys.setTrace expects a function argument");
     return api->MakeVoid();
@@ -34,7 +34,7 @@ LangSlot SysClearTrace(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 LangSlot SysFrame(LangModuleApi *api, LangSlot *args, int argc) {
-  // SPEC sec.12.3.12: depth must be an int when provided (TypeError), a
+  // depth must be an int when provided (TypeError), a
   // depth past the bottom clamps to the bottom frame, and depth < 0 returns
   // void.
   if (argc >= 1 && args[0].type != LANG_SLOT_VOID && args[0].type != LANG_SLOT_INT) {
@@ -46,7 +46,7 @@ LangSlot SysFrame(LangModuleApi *api, LangSlot *args, int argc) {
     skip = static_cast<int>(args[0].value.intVal);
   }
   if (skip < 0) {
-    // SPEC sec.12.3.12: depth < 0 -> void.
+    // depth < 0 -> void.
     return api->MakeVoid();
   }
   int totalDepth = api->GetFrameDepth(api);
@@ -61,7 +61,7 @@ LangSlot SysFrame(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 LangSlot SysExit(LangModuleApi *api, LangSlot *args, int argc) {
-  // SPEC: throws SystemExit carrying .code; uncaught -> process exits with code
+  // throws SystemExit carrying .code; uncaught -> process exits with code
   int code = 0;
   if (argc >= 1 && args[0].type == LANG_SLOT_INT) {
     code = static_cast<int>(args[0].value.intVal);

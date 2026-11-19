@@ -303,7 +303,7 @@ class _Handler {
             # the record flowing to the handler.
             try {
                 # Use this.format explicitly: a bare format(record) would resolve to
-                # the global format(x, spec) intrinsic (SPEC 18.6), not this method.
+                # the global format(x, spec) intrinsic, not this method.
                 record["formatted"] = this.format(record)
             } catch e {
                 if !_formatWarned {
@@ -336,7 +336,7 @@ class _StreamHandler(_Handler) {
     _target = "stderr"
 
     # Kept required: class-method parameter defaults reject the void literal
-    # (SPEC sec.6.2.1 implementation), so callers pass void/""/stdout/stderr
+    # (implementation), so callers pass void/""/stdout/stderr
     # explicitly. void and "" keep the current target.
     method config(stream) {
         if stream == void || stream == "" {

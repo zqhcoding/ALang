@@ -1,6 +1,6 @@
 #!al
 
-# §2.5: boolean literals
+# boolean literals
 
 t = true
 f = false

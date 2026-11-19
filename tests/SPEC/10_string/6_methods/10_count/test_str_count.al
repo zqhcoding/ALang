@@ -1,6 +1,6 @@
 #!al
 
-# SPEC 10.6.10: Count non-overlapping occurrences
+# Count non-overlapping occurrences
 
 s = "hello"
 assert(s.count("l") == 2)
@@ -19,4 +19,4 @@ e = ""
 assert(e.count("a") == 0)
 assert(s.count("") == 6)
 
-<: "PASS: §10.6.10 count\n"
+<: "PASS: count\n"

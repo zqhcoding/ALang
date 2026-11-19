@@ -1,4 +1,4 @@
-# Test print() builtin - SPEC 18.6, 2.4
+# Test print() builtin
 # print(x) -> void: outputs to stdout (equivalent to <:)
 
 # print returns void
@@ -18,7 +18,7 @@ print({"key": "value"})
 # print with no args
 print()
 
-# print with multiple args (only first arg is printed per SPEC)
+# print with multiple args (only the first arg is printed)
 print("a", "b", "c")
 
 # print with bytes

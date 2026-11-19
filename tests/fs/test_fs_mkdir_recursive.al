@@ -1,4 +1,4 @@
-# SPEC sec.12.3.6: fs.mkDir with recursive and existOk params; fs.removeDir only empty dirs
+# fs.mkDir with recursive and existOk params; fs.removeDir only empty dirs
 import fs
 
 # Test 1: mkDir with recursive=true creates intermediate dirs

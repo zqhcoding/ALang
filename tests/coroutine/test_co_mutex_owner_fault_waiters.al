@@ -3,7 +3,7 @@
 # only ran when a NEW lock()/tryLock() call arrived, and it then cleared the
 # lock instead of transferring ownership, letting the fresh caller jump the
 # FIFO queue. When the owner dies, the front waiter must receive the
-# ownership transfer (FIFO preserved, SPEC 13.13.1) and the lock must not
+# ownership transfer (FIFO preserved) and the lock must not
 # wedge. Completion bookkeeping must release mutexes held by dying frames.
 
 import time

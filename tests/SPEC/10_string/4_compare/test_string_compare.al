@@ -1,6 +1,6 @@
 #!al
 
-# SPEC 10.4: String comparison
+# String comparison
 
 str1 = "hello"
 str2 = "hello"
@@ -22,4 +22,4 @@ assert("" < "a")
 assert("" != "a")
 assert("" == "")
 
-<: "PASS: §10.4 string compare\n"
+<: "PASS: string compare\n"

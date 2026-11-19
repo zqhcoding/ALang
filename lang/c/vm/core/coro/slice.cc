@@ -141,7 +141,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   // already swapped into THIS thread's frameStack_. Detected by sliceActive
   // (set at the last claim on this thread, cleared at the swap-back) +
   // currentCoro_ == hf + RUNNING + the owner token matching THIS thread. The
-  // c4897bb1 currentCoro_ restore made the bare currentCoro_ check match a
+  // restoring currentCoro_ at slice end made the bare currentCoro_ check match a
   // stale value  --  a frame owned by ANOTHER thread  --  bypassing the claim
   // CAS and double-running; sliceActive alone is hf-global and reads true
   // while the real owner is mid-slice, so the owner token is what proves the
@@ -354,7 +354,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   // mainCoro_->stack and E().frameStack_ only holds zero-init shell frames -
   // syncing against anything else leaves every coroutine on its
   // creation-time snapshot, so extern writes never reach main or sibling
-  // coroutines (parked-regime isolation bug, spec 13.5 violation).
+  // coroutines (parked-regime isolation bug violation).
   // Parallel runtime: the partner copy is DISABLED. Two workers would race
   // on the partner's vars vector; cross-coroutine visibility of module
   // globals flows through the module namespace attrs instead (LoadGlobal
@@ -473,7 +473,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   // so the dispatch loop reads through this cached pointer instead.
   VMExec *const e = &E();
 
-  // ==== Fast exception transport region (docs/design/exception_transport.md) ====
+  // ==== Fast exception transport region ====
   // Arms this dispatch as the fast-throw landing: TrThrow sites inside the
   // dispatch's closed frame list stage the exception in
   // E().transportedException_ and longjmp back to the setjmp below instead of
@@ -912,13 +912,13 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
                                      : stringPool_.StoreUniqueTrusted(
                                          std::move(result), GetSlotCodepointCount(lhs) + GetSlotCodepointCount(rhs)));
               } else if (lhs.IsString() || rhs.IsString()) {
-                // Mixed str+non-str addition is a TypeError (SPEC sec.4.2: no
+                // Mixed str+non-str addition is a TypeError (no
                 // implicit concatenation) - "1 + \"s\"" must not yield "1s".
                 TrThrow(TypeError(std::string("'") + GetSlotTypeStr(lhs) + "' and '" + GetSlotTypeStr(rhs) +
                                     "' cannot be added; use str(x) for explicit conversion",
                                   GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen()));
               } else if (lhs.IsBytes() && rhs.IsBytes()) {
-                // Bytes + bytes concat (SPEC sec.10.8.2) - same slab-routed
+                // Bytes + bytes concat - same slab-routed
                 // buffer as the stack InstBinaryAdd bytes path. No GcGuard:
                 // operands are rooted local slots and the result is published
                 // to the target slot right after GcNew.
@@ -1457,7 +1457,6 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
           // namespace attrs - without this sync the bindings die with the
           // frame's reuse and every later reader either fails or captures
           // stale state. Same keying as InstStoreGlobal's attrs store.
-          //
           // Fill-if-absent: a function frame's StoreGlobal during the body
           // wrote the attrs only (the store deliberately skips the caller's
           // vars), so the frame slot for that symbol still holds the body's
@@ -1942,10 +1941,10 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
     // catcher's conversion still rebuilds them as RuntimeError with the
     // coroutine prefix - that is the pinned .result contract.
     // Two contexts KEEP the value slot in every runtime: generator bodies
-    // (SPEC 13.9.1 delivers the body's ORIGINAL exception from next(), and
+    // (the body's ORIGINAL exception rethrows from next(), and
     // the repeat-next rebuild reconstructs the same shape) and the MAIN
     // coroutine (its slice rethrow unwinds to Run(), whose uncaught report
-    // renders the original throw shape from the slot - SPEC 18.1.6). Plain
+    // renders the original throw shape from the slot). Plain
     // sub-coroutines use the wrapped RuntimeError form in both runtimes
     // (uniform catch contract; the divergence issue's authoritative form).
     const Slot &rethrowValue = (E().coroExceptionValue_.Type() == SlotException && (hf->isGenerator || hf == mainCoro_))
@@ -1960,12 +1959,11 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
       rethrowed.setClassName(E().coroExceptionClassName_);
     } else if (rethrowValue.Type() != SlotVoid && rethrowValue.Type() != SlotException) {
       // Raw user-thrown value: keep the value's own type name so the
-      // top-level report never launders it into "RuntimeError"
-      // (SPEC sec.18.1.6 row 3).
+      // top-level report never launders it into "RuntimeError".
       rethrowed.setClassName(GetSlotTypeStr(rethrowValue));
     } else {
       // Root Exception instances throw with an empty class name; keep that so
-      // the report renders the no-class-segment form (SPEC sec.18.1.6).
+      // the report renders the no-class-segment form.
       rethrowed.setClassName("");
     }
     // Preserve extended attributes (e.g. SystemExit .code) so the outer Run()

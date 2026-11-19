@@ -1,6 +1,6 @@
 #!al
 # Guard: typed catch must match thrown container values and thrown class
-# instances (SPEC 18.1.5 rule 2: match = type(e) is the declared class).
+# instances (rule 2: match = type(e) is the declared class).
 #
 # Current behavior: the VM type check compares GetSlotTypeStr(slot), which
 # reports "object" for every SlotObject (list, dict, set and class instances

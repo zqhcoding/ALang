@@ -1,5 +1,5 @@
 #!al
-# SPEC 15.2: chr() error paths
+# chr() error paths
 # chr(n) encodes Unicode codepoint 0-0x10FFFF as UTF-8 string
 
 # Valid ASCII range
@@ -36,22 +36,22 @@ try {
     assert(true)
 }
 
-# RED: chr(-1) — negative codepoint
-# Per SPEC: range is 0-0x10FFFF. chr(-1) should throw.
+# chr(-1) -- negative codepoint
+# The codepoint range is 0-0x10FFFF; chr(-1) must throw.
 # Impl may not validate; may produce malformed output.
 try {
     r = chr(-1)
-    # Per SPEC, should throw; if not, kept red
-    assert(false, "chr(-1) should throw per SPEC (negative codepoint)")
+    # negative codepoint must raise the typed error
+    assert(false, "chr(-1) should throw (negative codepoint)")
 } catch e {
     assert(true)
 }
 
-# RED: chr(0x110000) — codepoint above Unicode range
-# Per SPEC: max is 0x10FFFF. chr(0x110000) should throw.
+# chr(0x110000) -- codepoint above Unicode range
+# The max is 0x10FFFF; chr(0x110000) must throw.
 try {
     r2 = chr(0x110000)
-    assert(false, "chr(0x110000) should throw per SPEC (out of Unicode range)")
+    assert(false, "chr(0x110000) should throw (out of Unicode range)")
 } catch e {
     assert(true)
 }

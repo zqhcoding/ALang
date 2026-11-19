@@ -1,5 +1,5 @@
-# Test fs.mkDir, fs.removeDir, fs.isDir, fs.isFile - SPEC sec.12.3.6
-# Updated to new SPEC semantics: void returns, typed exceptions on error.
+# Test fs.mkDir, fs.removeDir, fs.isDir, fs.isFile
+# Updated: void returns, typed exceptions on error.
 import fs
 
 DIR = "/tmp/alang_fs_mkdir_test"

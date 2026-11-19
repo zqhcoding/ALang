@@ -1,5 +1,5 @@
 #!al
-# Positive pins: && and || short-circuit evaluation per SPEC 4.5.4/4.5.5.
+# Positive pins: && and || short-circuit evaluation /4.5.5.
 # - RHS is not evaluated when the result is already determined
 # - result values (impl: short-circuit yields a coerced bool, evaluated RHS
 #   yields the operand itself -- value semantics currently unspecified in the

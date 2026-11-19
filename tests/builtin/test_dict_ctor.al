@@ -1,4 +1,4 @@
-# Test dict() builtin - SPEC 18.6
+# Test dict() builtin
 # dict(k, v, ...) -> dict: build dict from key-value pairs (even # args)
 
 # Empty dict

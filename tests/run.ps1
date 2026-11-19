@@ -676,7 +676,7 @@ function RunTestRound {
         # take ~100x wall time (test_co_slice_interleave needs ~135s per mode
         # under AL_CO_SCHED_STRESS=on vs 1s normal), so the amplifier round
         # gets a wider budget instead of deterministic false-positive timeouts
-        # (see docs/agents/co_mn_debugging.md, known-stress interactions).
+        # (a known stress-mode interaction).)
         if ($roundEnv -match 'AL_CO_SCHED_STRESS=on' -and $script:CategoryTimeoutMs -lt 180000) {
             $script:CategoryTimeoutMs = 180000
         }

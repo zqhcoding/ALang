@@ -1,5 +1,5 @@
 #!al
-# Performance gates (docs/design/als.md M6 acceptance): the per-change
+# Performance gates: the per-change
 # analysis cost for 1k/10k-line documents under 50ms/200ms (measured as
 # the `--check --semantic` wall time -- the same pipeline a debounced
 # didChange runs; the 200ms publish debounce on top is designed latency,

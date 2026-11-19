@@ -1,6 +1,6 @@
 #!al
 
-# SPEC 12.1: Set creation
+# Set creation
 
 s = {1, 2, 3}
 assert(s.len == 3)
@@ -19,4 +19,4 @@ assert(s4.len == 3)
 s5 = {1, "1"}
 assert(s5.len == 2)
 
-<: "PASS: §12.1 set creation\n"
+<: "PASS: set creation\n"

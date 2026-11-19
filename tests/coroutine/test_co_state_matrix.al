@@ -1,5 +1,5 @@
 #!al
-# Positive pins: coroutine state matrix (SPEC 13.2.3/13.8) and .done/.result
+# Positive pins: coroutine state matrix and .done/.result
 # contracts (13.2).
 # - right after co, the coroutine has not completed (.done false)
 # - a yielding worker observes "suspended" from the outside (main-yield dance)
@@ -39,7 +39,7 @@ assert(c.state == "ready" || c.state == "running" || c.state == "suspended" || c
        "state must be one of the five SPEC states, got " + c.state)
 
 # deterministic suspended observation: main yields once, handing the worker
-# its slice; the worker parks at its yield and main resumes (SPEC 13.8 dance)
+# its slice; the worker parks at its yield and main resumes (dance)
 # Parallel workers resume yielded coroutines independently; the parked state
 # is only deterministic under cooperative single-worker scheduling.
 import os

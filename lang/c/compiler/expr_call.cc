@@ -135,7 +135,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
       }
 
       // 'builtin.<intrinsic>(...)' escape hatch: bare member resolution is
-      // attribute-first (spec 7.5.7), so an attribute shadowing an intrinsic
+      // attribute-first, so an attribute shadowing an intrinsic
       // needs an explicit way to reach the builtin. Emit the same sequence as
       // the bare intrinsic call path. Recognized only when 'builtin' is not a
       // user binding (local, module symbol, class or alias).
@@ -144,10 +144,10 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
         const auto builtinIndex = FindGlobalSymbolIndex(funcName);
         if (builtinIndex != -1 && builtinIndex < intrinsicSize_) {
           if (funcName == "recover" && finallyBodyDepth_ == 0) {
-            // SPEC 13.6.1: recover() outside a finally block is rejected
+            // recover() outside a finally block is rejected
             // exactly like the bare call form.
             frontend::RaiseFrontendFatal(parser_->filename(), lineno, funcNameExpr->columnStart, 1,
-                                         "recover() is only allowed inside a finally block (SPEC 13.6.1)");
+                                         "recover() is only allowed inside a finally block");
           }
           if (attrHasKw) {
             frontend::RaiseFrontendFatal(parser_->filename(), lineno, funcNameExpr->columnStart, 1,
@@ -218,7 +218,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
           AddInstruction(loadAttr);
 
           // Compile-time validation against the imported class's initializer
-          // table (SPEC 7.2 / 7.9.1): argument count cap and bare-attribute
+          // table: argument count cap and bare-attribute
           // coverage for both the keyword and sequential forms.
           auto classInitIter = modInfoIter->second.classInits.find(funcName);
           if (classInitIter != modInfoIter->second.classInits.end()) {
@@ -382,7 +382,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
       // to the DEFINING class name, which is what the runtime class lookup
       // (FindClassCodeIndex) knows. Both paths emit CallMethodExplicit with
       // the implicit this receiver -- binding this to the class object would
-      // break this.attr access inside the parent body (SPEC 7.9.4).
+      // break this.attr access inside the parent body.
       std::string parentTargetClassName;
       const bool parentIsImported = declaredClasses_.count(entityName) == 0;
       if (!parentIsImported) {
@@ -489,7 +489,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
       // module binding may be defined further down the file (module
       // statements run in order), so the name is loaded by identifier and
       // resolved at runtime -- the same path a bare read of the name takes.
-      // An identifier that never binds raises NameError there (SPEC 8.3.5.10).
+      // An identifier that never binds raises NameError there.
       auto emitDeferredEntityLoad = [&]() {
         int entityColLen = funcNameExpr->columnEnd - funcNameExpr->columnStart;
         if (entityColLen < 1) {
@@ -508,7 +508,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
       if (objIndex != -1) {
         entityIsRealLocal = true;
       }
-      // Forward-local capture (spec 6.7): an entity an enclosing function
+      // Forward-local capture: an entity an enclosing function
       // assigns later in its body is a parent local regardless of statement
       // order -- same rule as CompileName's read path, and the capture
       // precedes the module tier so the parent local shadows a same-name
@@ -535,7 +535,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
           fwdCapturedEntity = true;
         }
       }
-      // Attribute-first receiver resolution (spec 7.5.7): a bare class
+      // Attribute-first receiver resolution: a bare class
       // member skips the global tier -- an intrinsic head slot of the same
       // name (attr 'input' vs builtin input()) would otherwise win it, emit
       // a bogus LoadGlobal and NameError at runtime. The scope-chain class
@@ -588,7 +588,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
             // those reads a frame slot nothing ever wrote. Bare attribute
             // names resolve through the captured 'this' instead, matching
             // the bare-name read and write of the same name in the method
-            // body (SPEC 7.5.7 implicit this).
+            // body (implicit this).
             bool foundIsRealLocal = codes_[foundCodeIndex].localDeclNames.count(entityName) > 0;
             size_t foundClassIdx = codes_[foundCodeIndex].parentClassCodeIndex;
             bool nameIsClassAttr = foundClassIdx > 0 && foundClassIdx < codes_.size() &&
@@ -719,7 +719,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
     // Same CallMethodExplicit shape as the plain-name forms above; the entity
     // is a module namespace attribute instead of a bare class name. Without
     // this branch the class object itself becomes the receiver and this.attr
-    // inside the body fails (SPEC 7.9.4).
+    // inside the body fails.
     if (entity->type == ExprType_Attribute && attr->type == ExprType_Name &&
         entity->expr.Attribute.entity->type == ExprType_Name &&
         entity->expr.Attribute.attribute->type == ExprType_Name) {
@@ -800,7 +800,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
 
     // A call to another graph from inside a graph body crashes the graph
     // executor at runtime (nested graph context is not propagated): reject
-    // it at compile time with the extraction workaround (SPEC 18.8.4).
+    // it at compile time with the extraction workaround.
     // A same-named local in the graph body shadows the graph and stays a
     // plain call.
     if (CurrentCode().type == CodeGraph && FindSymbolIndex(funcName) == -1) {
@@ -811,7 +811,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
           funcNameExpr->columnEnd > funcNameExpr->columnStart ? funcNameExpr->columnEnd - funcNameExpr->columnStart : 1,
           "calling graph '" + funcName +
             "' from inside another graph is not supported yet (nested graph context is not propagated); "
-            "inline the body or restructure with ops nodes (SPEC 18.8.4)");
+            "inline the body or restructure with ops nodes");
       }
     }
 
@@ -843,11 +843,11 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
       (index != -1 && index < intrinsicSize_ && moduleScopeShadowedIntrinsics_.count(index) > 0);
     if (index != -1 && index < intrinsicSize_ && !shadowedByLocal && !shadowedInModule) {  // Call intrinsic.
       if (funcName == "recover" && finallyBodyDepth_ == 0) {
-        // SPEC 13.6.1: recover() consumes (or misses) an in-flight panic -
+        // recover() consumes (or misses) an in-flight panic -
         // outside a finally block the call is a silent programming error,
         // rejected here instead of returning a misleading void at runtime.
         frontend::RaiseFrontendFatal(parser_->filename(), lineno, funcNameExpr->columnStart, 1,
-                                     "recover() is only allowed inside a finally block (SPEC 13.6.1)");
+                                     "recover() is only allowed inside a finally block");
       }
       // Only a whitelist of intrinsics accept keyword arguments; the rest reject them.
       bool intrinsicAllowsKw = (funcName == "sorted");
@@ -1087,7 +1087,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
       // The legacy 'name(list)' sugar (attr bound to the argument list) counts
       // ONLY when the callee name is an actual attribute of the class --
       // otherwise a bare call in first position (Inner(Get())) is a plain
-      // positional value and must compile as one (spec 7.5.7).
+      // positional value and must compile as one.
       auto legacySugarTarget = [&info, this, &funcName](const ExprConstPtr &elem) {
         if (elem == nullptr || elem->type != ExprType_Call || elem->expr.Call.function == nullptr ||
             elem->expr.Call.function->type != ExprType_Name) {
@@ -1118,12 +1118,12 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
       // exists (the attribute table lives in the defining module), so the
       // initializer cannot be expanded at compile time. Defer binding to the
       // runtime keyword-arg path -- the VM matches arguments against the
-      // class's argNames (spec 7.2.2 / 7.3 named init through symbol-imported
-      // classes and aliases, 12.1.3). This also covers mixed positional +
+      // class's argNames (named init through symbol-imported
+      // classes and aliases). This also covers mixed positional +
       // named argument lists, which the sequential alias path cannot express.
       // Form detection: a 'name=value' pair anywhere makes this the kw form
-      // (mixed positional + named lists are supported for imported classes,
-      // SPEC 12.1.12); the legacy 'name(list)' sugar counts only in FIRST
+      // (mixed positional + named lists are supported for imported classes);
+      // the legacy 'name(list)' sugar counts only in FIRST
       // position -- a class-construction call in a later argument position
       // (B(7, 8, S(), "owner")) is a plain positional value, not a binding.
       bool argsHaveKwPairs = false;
@@ -1162,7 +1162,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
         // Compile-time validation against the imported class's initializer
         // table: positional args cover the first N attributes (runtime kw
         // fills positionally), keyword args cover by name; bare attributes
-        // left uncovered are rejected here (SPEC 7.2 / 7.9.1).
+        // left uncovered are rejected here.
         {
           auto initIter = importedClassInits_.find(funcName);
           if (initIter != importedClassInits_.end()) {
@@ -1345,7 +1345,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
         // Imported class alias -- no local class info, push args as-is
         if (aliasToClass_.count(funcName) > 0) {
           // Compile-time validation against the imported class's initializer
-          // table (SPEC 7.2 / 7.9.1): bare attributes (no initializer
+          // table: bare attributes (no initializer
           // anywhere) must be provided, and the argument count is capped at
           // the attribute count.
           auto initIter = importedClassInits_.find(funcName);
@@ -1423,7 +1423,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
         ssize_t parentCodeIdx = -1;  // Parent class code index (for nestedClassNames lookup)
         if (depth > 0 && scopeChainIndex != -1) {
           // This may be a nested class found in parent scope, or a false positive
-          // from a method name added by AddSymbolTo (492dc33). Try forward search
+          // from a method name that AddSymbolTo also registered. Try forward search
           // first; if it fails, fall through to the backwards search below.
           parentCodeIdx = static_cast<ssize_t>(foundCodeIndex);
           for (size_t c = static_cast<size_t>(parentCodeIdx) + 1; c < codes().size(); ++c) {
@@ -1817,7 +1817,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
       return true;
     }
 
-    // Forward-local capture (spec 6.7): a callee an enclosing function
+    // Forward-local capture: a callee an enclosing function
     // assigns later in its body is a parent local regardless of statement
     // order -- same rule as CompileName's read path, and the capture
     // precedes the module tier so the parent local shadows a same-name
@@ -1999,7 +1999,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
       return true;
     } else {  // Call undefined function (or a non-real-local scope-chain hit:
               // the module lookup below keeps the legacy behavior for those)
-      // Last-resort dynamic dispatch inside class methods (spec 7.5.7):
+      // Last-resort dynamic dispatch inside class methods:
       // a bare callee that no scope binds must still reach the instance
       // method table -- a multi-inheritance sibling-branch method is
       // statically invisible to the enclosing class but present on the

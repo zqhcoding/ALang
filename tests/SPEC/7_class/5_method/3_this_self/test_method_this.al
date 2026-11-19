@@ -1,5 +1,5 @@
 #!al
-# §7.5.3: this/self keyword in methods
+# this/self keyword in methods
 class C {
   x = 10
   function GetX() { return this.x }
@@ -13,4 +13,4 @@ class D {
 }
 d = D()
 assert(d.GetX() == 5)
-<: "PASS: §7.5.3 this/self keyword\n"
+<: "PASS: this/self keyword\n"

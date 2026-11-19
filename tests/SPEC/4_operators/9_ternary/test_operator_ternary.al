@@ -1,4 +1,4 @@
-# Spec 4.9 ternary conditional operator: syntax, laziness, precedence, associativity
+# Ternary conditional operator: syntax, laziness, precedence, associativity
 
 # Basic selection (both branches)
 r = true ? "T" : "F"
@@ -6,7 +6,7 @@ assert(r == "T", %"true branch, got {r}")
 r = false ? "T" : "F"
 assert(r == "F", %"false branch, got {r}")
 
-# The user-shaped case: slice branches (spec 4.9 example)
+# The user-shaped case: slice branches (example)
 path = "/home/user/notes.txt"
 slash = path.rfind("/")
 dir = slash >= 0 ? path[0:slash] : "."
@@ -77,4 +77,4 @@ assert(r == "empty", %"empty string condition, got {r}")
 r = "x" ? "nonempty" : "empty"
 assert(r == "nonempty", %"non-empty string condition, got {r}")
 
-<: "PASS: §4.9 ternary conditional operator\n"
+<: "PASS: ternary conditional operator\n"

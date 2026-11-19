@@ -1,6 +1,6 @@
 #!al
 
-# SPEC 12.3.11: toList
+# toList
 # NOTE: spec name is toList, not to_list
 
 s = {4, 1}
@@ -11,4 +11,4 @@ s = {1, 2, 3}
 l = s.toList()
 assert(l.len == 3)
 
-<: "PASS: §12.3.11 toList\n"
+<: "PASS: toList\n"

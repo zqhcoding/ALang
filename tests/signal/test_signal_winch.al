@@ -1,4 +1,4 @@
-# Test signal module: SIGWINCH end to end (SPEC 12.3.13)
+# Test signal module: SIGWINCH end to end
 #
 # Semantic part runs on every platform (Windows carries a synthetic SIGWINCH
 # resolved from console WINDOW_BUFFER_SIZE_EVENT records; POSIX gets the

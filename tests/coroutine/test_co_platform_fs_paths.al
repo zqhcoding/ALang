@@ -1,7 +1,7 @@
 # Pin: dual-mode fs operations inside coroutines with platform-branched
 # paths (drive-letter/backslash forms on Windows). Reference values
 # round-trip through coroutine boundaries and the FILE* sync methods run
-# inside a coroutine without starving siblings (SPEC 13.11 FILE* note).
+# inside a coroutine without starving siblings (the FILE* note).
 import fs
 import sys
 import os

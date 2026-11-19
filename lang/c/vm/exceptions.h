@@ -105,7 +105,7 @@ class Exception : public std::exception {
   const std::unordered_map<std::string, ExceptionAttrValue> &extAttrs() const noexcept { return extAttrs_; }
   void setExtAttr(const std::string &name, ExceptionAttrValue val) { extAttrs_[name] = std::move(val); }
   virtual bool isRuntimeError() const noexcept { return false; }
-  // Panic marker (panic()/recover(), SPEC 13.6): panic unwinding skips
+  // Panic marker (panic()/recover()): panic unwinding skips
   // catch handlers and runs finally landing pads only.
   bool isPanic() const noexcept { return panic_; }
   void setPanic(bool v) noexcept { panic_ = v; }
@@ -332,7 +332,7 @@ class EOFError : public Exception {
   }
 };
 
-// NotImplementedError - reserved feature reached at runtime (spec 18.9)
+// NotImplementedError - reserved feature reached at runtime
 class NotImplementedError : public Exception {
  public:
   NotImplementedError(const std::string &msg, const std::string &filename, ssize_t lineno, int colStart, int colLen)

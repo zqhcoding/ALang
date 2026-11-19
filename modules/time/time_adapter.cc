@@ -35,7 +35,7 @@ static void TimeParkAbandon(void *ctx) {
   }
 }
 
-// SPEC sec.12.3.8 signatures take no parameters; extra arguments are a
+// The time module signatures take no parameters; extra arguments are a
 // TypeError so mistakes are not silently ignored.
 static bool CheckNoArgs(LangModuleApi *api, LangSlot *args, int argc, const char *fn) {
   if (argc > 0) {
@@ -107,7 +107,7 @@ LangSlot TimeSleep(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeVoid();
   }
 
-  // SPEC §12.3.8: time.sleep(0) / time.sleep(0.0) return immediately WITHOUT
+  // time.sleep(0) / time.sleep(0.0) return immediately WITHOUT
   // yielding the coroutine. In the coroutine path a 0ms timer would otherwise
   // block forever (AddTimer(0) never fires / event loop already stopped), so
   // short-circuit before CoroBlock in both main and coroutine contexts.
@@ -122,8 +122,8 @@ LangSlot TimeSleep(LangModuleApi *api, LangSlot *args, int argc) {
   }
 
   // Coroutine timer path uses a uint32 millisecond timer. Sleeps longer than
-  // the timer range (~49.7 days, SPEC sec.12.3.8 "极大值在协程模式下自动用线
-  // 程池 fallback") fall back to the thread pool with a full double-precision
+  // the timer range (~49.7 days) fall back to the thread pool with a full double-precision
+  // the documented large-sleep contract falls back to the thread pool with a full double-precision
   // sleep instead of erroring out.
   double secsMs = secs * 1000.0;
   if (secsMs > static_cast<double>(UINT32_MAX)) {
@@ -323,7 +323,7 @@ LangSlot TimeClock(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 // ============================================================
-// New SPEC 12.3.8 functions
+// New functions
 // ============================================================
 
 // monotonic() — alias of clock(): steady (monotonic) clock seconds

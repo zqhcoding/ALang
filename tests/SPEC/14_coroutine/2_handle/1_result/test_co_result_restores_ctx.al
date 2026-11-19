@@ -34,11 +34,11 @@ assert(r == 42, "coroutine .result returned " + str(r))
 # Now a blocking native call must still block properly (the caller's
 # coroutine context was restored after the nested .result wait).
 # Parallel mode: http.serve's handler-mode wake protocol under worker
-# threading is a documented limitation (SPEC 14.14); the context-restoration
+# threading is a documented limitation; the context-restoration
 # contract is probed with the dual-mode time.sleep instead there.
 import os
 
-# --- handler recipes replacing the removed data serve modes (SPEC 16.4) ---
+# --- handler recipes replacing the removed data serve modes ---
 # Replicates the old route-dict serve contract: GET/HEAD/DELETE/OPTIONS
 # answer the static body; POST/PUT/PATCH echo the request body with the
 # X-Test header appended (the contract the route-mode tests assert).

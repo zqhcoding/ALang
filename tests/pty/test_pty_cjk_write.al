@@ -1,5 +1,5 @@
 # Regression guard: pty:write must preserve multibyte UTF-8 (CJK).
-# SPEC 12.3.11 `pty:write(data)` documents "str auto UTF-8 encoded" and
+# `pty:write(data)` documents "str auto UTF-8 encoded" and
 # returns actual bytes written. The lama repo (agent/lama/tests/
 # e2e_resume_picker.al) once claimed "libpty.write silently drops non-ASCII
 # bytes, so CJK rename input cannot be injected through the pty." That claim

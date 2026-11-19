@@ -1,4 +1,4 @@
-# Test the per-request stream handle semantics - SPEC 12.3.3.
+# Test the per-request stream handle semantics
 # The handler writes through req["stream"]: writes issued before the
 # {stream:true} return is applied are buffered and flushed in order; writes
 # after end() throw OSError; end() is idempotent. The handler records the

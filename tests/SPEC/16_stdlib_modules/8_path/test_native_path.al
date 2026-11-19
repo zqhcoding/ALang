@@ -1,5 +1,5 @@
 #!al
-# SPEC 16.8 path module validation
+# path module validation
 import path
 import os
 

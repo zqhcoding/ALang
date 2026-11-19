@@ -1,6 +1,6 @@
 #!al
 
-# SPEC 11.5.5: merge
+# merge
 
 d1 = {"a": 1}
 d2 = {"b": 2}
@@ -14,4 +14,4 @@ d3.merge({"b": 2, "a": 10})
 assert(d3["a"] == 10)
 assert(d3["b"] == 2)
 
-<: "PASS: §11.5.5 merge\n"
+<: "PASS: merge\n"

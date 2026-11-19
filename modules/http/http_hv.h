@@ -20,8 +20,8 @@
 #endif
 #endif
 
-// Request failure classification (result->errClass), per SPEC sec.12.3.3.
-// The adapter maps these to the typed exceptions the SPEC promises.
+// Request failure classification (result->errClass),
+// The adapter maps these to the typed exceptions the module defines.
 enum HttpErrClass {
   kHttpErrNone = 0,
   kHttpErrTimeout = 1,  // request timed out (hv ERR_TASK_TIMEOUT)
@@ -97,7 +97,7 @@ struct HttpStreamState {
   std::deque<std::string> chunks;  // pending body chunks for the coroutine to drain
   std::string deliveredBody;       // body content handed to chunkCb across all resumes
   std::string errorMsg;            // non-empty if the request failed
-  int errClass{kHttpErrNone};      // failure classification (typed exceptions, SPEC sec.12.3.3)
+  int errClass{kHttpErrNone};      // failure classification (typed exceptions)
   int errcode{0};                  // raw hv/socket error code
   std::string errHost;             // URL host (ConnectionRefusedError attrs)
   int errPort{0};
@@ -140,7 +140,7 @@ using HttpQueueRequestPtr = std::shared_ptr<HttpQueueRequest>;
 // Uses http_ctx_handler for SSE streaming support (HttpResponseWriter access).
 // The wakeupCb is called from the libhv worker thread when a new request arrives.
 // certFile/keyFile (both or neither) enable a TLS listener: the requested
-// port then serves https only (SPEC sec.12.3.2 server-side TLS).
+// port then serves https only (server-side TLS).
 void *HttpHvServeQueue(const char *host, int port, void (*wakeupCb)(void *ctx), void *wakeupCtx, const char *certFile,
                        const char *keyFile);
 

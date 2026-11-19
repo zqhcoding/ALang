@@ -1,4 +1,4 @@
-# Test sys.setTrace and sys.clearTrace - SPEC 12.3.11
+# Test sys.setTrace and sys.clearTrace
 import sys
 
 # --- setTrace installs a callable hook ---

@@ -1,5 +1,5 @@
 #!al
-# Positive pins: nested coroutines (SPEC 13.4) -- co inside a coroutine is
+# Positive pins: nested coroutines -- co inside a coroutine is
 # legal; awaiting the inner handles inside the outer coroutine runs them to
 # completion and the outer result is deterministic.
 

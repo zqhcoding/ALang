@@ -1,5 +1,5 @@
 #!al
-# Positive pins: return type diversity (SPEC 5.4.8) -- one function may
+# Positive pins: return type diversity -- one function may
 # return different types across paths; the value's runtime type follows the
 # returned expression.
 

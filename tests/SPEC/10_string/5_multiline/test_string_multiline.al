@@ -1,6 +1,6 @@
 #!al
 
-# SPEC 10.5: Multi-line strings (via escape sequences)
+# Multi-line strings (via escape sequences)
 
 s = "line1\nline2\nline3"
 assert(s.len == 17)
@@ -17,4 +17,4 @@ multiline = "hello\nworld"
 assert(multiline.len == 11)
 assert(multiline.find("\n") == 5)
 
-<: "PASS: §10.5 multiline string\n"
+<: "PASS: multiline string\n"

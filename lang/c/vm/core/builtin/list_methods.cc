@@ -31,7 +31,7 @@ namespace lang {
 namespace vm {
 
 // Handle list method dispatch
-// Shared cross-type ordering for list sort()/min()/max() (spec 8.7):
+// Shared cross-type ordering for list sort()/min()/max():
 // int < float < string < bool, then same-type value comparison. min/max
 // must agree with sort's ranking - a mixed-list min() is sort's first
 // element, not a SlotType tag-order artifact.
@@ -357,7 +357,7 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
       throw IndexError("list.min() on empty list", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                        GetCurrentColLen());
     }
-    // Same ranking as sort() (spec 8.7): min/max agree with the sort order.
+    // Same ranking as sort(): min/max agree with the sort order.
     auto it = std::min_element(elements.begin(), elements.end(), ListSortLess);
     result = *it;
   } else if (method == "max") {
@@ -537,7 +537,7 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
     GcUnref(reinterpret_cast<GcHeader *>(newObj));
   } else if (method == "unique") {
     // Deduplicate while preserving order with typed equality, mirroring the
-    // set membership semantics (SPEC 10.1/11.1: distinct types stay
+    // set membership semantics (distinct types stay
     // distinct). The old ToString key merged 2 and "2" (and 1 and 1.0)
     // into one element.
     FlatHashSet<Slot, SlotHash, SlotEqual, SlabAlloc> seen;

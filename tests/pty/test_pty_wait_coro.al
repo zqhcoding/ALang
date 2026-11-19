@@ -1,5 +1,5 @@
 #!al
-# SPEC 12.3.10 pty.wait(): coroutine-aware. Inside a `co` the wait parks the
+# pty.wait(): coroutine-aware. Inside a `co` the wait parks the
 # calling coroutine and dispatches the drain-and-reap window to a background
 # thread - the event loop and other coroutines keep running while a child is
 # being reaped. The main-coroutine (synchronous) path keeps the old blocking

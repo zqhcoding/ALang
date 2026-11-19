@@ -1,5 +1,5 @@
 # Pin: wg.add() rejects a negative delta that would drive the counter below
-# zero (Go sync.WaitGroup.Add panics; SPEC 13.10 declares Go consistency).
+# zero (Go sync.WaitGroup.Add panics; the contract declares Go consistency).
 # The legal cross-to-zero release path stays allowed.
 
 wg = waitGroup()

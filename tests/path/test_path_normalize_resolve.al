@@ -1,4 +1,4 @@
-# Test path.normalize and path.resolve - SPEC 12.3.7
+# Test path.normalize and path.resolve
 import path
 import os
 import sys

@@ -1,5 +1,5 @@
 #!al
-# SPEC 14.2.1: faulted coroutine .result rethrows idempotently -- every access
+# faulted coroutine .result rethrows idempotently -- every access
 # is catchable and carries the same RuntimeError; the raw exception value is
 # never returned as a result.
 function Boom() {
@@ -26,4 +26,4 @@ try {
   assert(e.message == "unhandled exception in coroutine: kaboom", "second access msg: " + e.message)
 }
 assert(caught, "second .result must rethrow like the first")
-<: "PASS: SPEC 14.2.1 faulted .result idempotent rethrow"
+<: "PASS: faulted .result idempotent rethrow"

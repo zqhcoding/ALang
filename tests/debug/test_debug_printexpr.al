@@ -1,4 +1,4 @@
-# Test debug.printExpr - SPEC 12.3.12
+# Test debug.printExpr
 import debug
 
 # printExpr evaluates an expression string in the current frame context
@@ -49,11 +49,11 @@ function TestPrintExpr() {
 r = TestPrintExpr()
 assert(r == 100)
 
-# printExpr returns void for undefined variable (SPEC sec.12.3.14)
+# printExpr returns void for undefined variable
 undef = debug.printExpr("undefined_variable_xyz")
 assert(undef == void, "undefined variable should evaluate to void, got: " + type(undef).name)
 
-# printExpr syntax error -> ValueError (SPEC)
+# printExpr syntax error -> ValueError
 try {
     bad = debug.printExpr("x +* 3)")
     assert(false, "syntax error should throw ValueError")
@@ -62,7 +62,7 @@ try {
     assert(false, "expected ValueError, got: " + type(e).name)
 }
 
-# printExpr runtime error propagates (SPEC: 1/0, arr[99] not swallowed)
+# printExpr runtime error propagates (1/0, arr[99] not swallowed)
 try {
     boom = debug.printExpr("1/0")
     assert(false, "runtime error should propagate")

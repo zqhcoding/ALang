@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-// Position model for the language server (docs/design/als.md sec.5).
+// Position model for the language server.
 //
 // The frontend (AST nodes, tokens, diagnostics) addresses columns as 0-based
 // BYTE offsets into a line. LSP addresses 0-based "characters" whose unit

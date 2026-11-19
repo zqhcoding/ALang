@@ -75,7 +75,7 @@ typedef struct {
     void *objVal;
   } value;
   // Byte length of a LANG_SLOT_STRING payload that may contain embedded
-  // NULs (ALang strings are length-carried, SPEC sec.10.1). The VM records
+  // NULs (ALang strings are length-carried). The VM records
   // the true byte length when staging native-call arguments and in
   // MakeString (strlen there: the input is C-string bounded). A zero length
   // with a non-NULL strVal means NUL-terminated text - consumers fall back
@@ -505,7 +505,7 @@ struct LangModuleApi {
   // stable).
   void (*SetWindowResizeHook)(LangModuleApi *api, void (*cb)(void *ctx), void *ctx);
 
-  // Status-form error reporting (SPEC 22.10): report a failure WITHOUT a
+  // Status-form error reporting: report a failure WITHOUT a
   // C++ exception crossing the module boundary. A native function stores a
   // pending error here and returns normally (the return value is
   // discarded); the VM raises the equivalent typed exception at the call

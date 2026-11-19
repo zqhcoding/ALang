@@ -1,5 +1,5 @@
 #!al
-# SPEC 6.7: extern on a name that resolves to neither a parent-function local
+# extern on a name that resolves to neither a parent-function local
 # nor a module global creates a module-level global on first assignment.
 function Make() {
     extern fresh_name
@@ -16,4 +16,4 @@ function Bump() {
 }
 Bump()
 assert(fresh_name == 8, "module global shared across functions: " + str(fresh_name))
-<: "PASS: 6.7 extern on unknown name creates a module global"
+<: "PASS: extern on unknown name creates a module global"

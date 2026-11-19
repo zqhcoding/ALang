@@ -2,7 +2,7 @@
 # Pin (waitGroup x coroutine fault contract): a coroutine that faults
 # before its done() never decrements the counter, so a bare wg.wait() on
 # that group can never return - the quiescent watchdog aborts the process
-# ~30s later (SPEC 14.10 does not define the fault interaction; see the
+# ~30s later (the fault interaction is undefined; see the
 # filed ticket for the minimal hang repro). This test pins the surviving
 # contract: the timeout form stays interruptible and rethrows TimeoutError,
 # and the fault itself stays observable through the handle.

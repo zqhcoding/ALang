@@ -1,4 +1,4 @@
-# Test os.getCwd and os.chDir - SPEC 12.3.8
+# Test os.getCwd and os.chDir
 import os
 import fs
 import sys
@@ -42,7 +42,7 @@ rp3 = fs.realpath(origCwd)
 rp4 = fs.realpath(restoredCwd)
 assert(rp3 == rp4)
 
-# chDir to non-existent path throws FileNotFoundError (new SPEC)
+# chDir to non-existent path throws FileNotFoundError
 try {
   r1 = os.chDir(tmpDir + "/alang_os_nonexistent_dir_xyz_12345")
   assert(false, "should throw FileNotFoundError")
@@ -62,13 +62,13 @@ try {
 }
 fs.removeFile(tmpDir + "/alang_os_chdir_file.txt")
 
-# Type mismatch: chDir throws TypeError (new SPEC)
+# Type mismatch: chDir throws TypeError
 try {
   r3 = os.chDir(42)
   assert(false)
 } catch e : TypeError {
 }
-# Wrong arg count throws TypeError (new SPEC)
+# Wrong arg count throws TypeError
 try {
   r6 = os.chDir()
   assert(false)

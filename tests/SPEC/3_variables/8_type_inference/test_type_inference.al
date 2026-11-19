@@ -1,5 +1,5 @@
 #!al
-# SPEC 3.8: compile-time type inference and validation
+# compile-time type inference and validation
 x : int = 5
 assert(x == 5)
 
@@ -15,4 +15,4 @@ assert(x4 == 3.14)
 x5 : bool = true
 assert(x5)
 
-<: "PASS: §3.8 type inference\n"
+<: "PASS: type inference\n"

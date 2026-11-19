@@ -1,4 +1,4 @@
-# SPEC 14.2 cancel during in-flight blocking I/O: the CancelledError is
+# cancel during in-flight blocking I/O: the CancelledError is
 # injected at the parked operation's re-dispatch (before it re-parks); the
 # coroutine catches it; the channel is left usable (stale waiter detached).
 import time

@@ -1,4 +1,4 @@
-# Test re.subn and re.split - SPEC 12.3.1
+# Test re.subn and re.split
 import re
 
 # --- subn: returns [result_string, count] ---

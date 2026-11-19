@@ -3,7 +3,7 @@
 # wait blocked acquiring the scope mutex while the waiter held it - a
 # certain deadlock on the single-worker runtime and a timing-dependent one
 # under M:N. Dynamic work addition during a join must stay legal (the same
-# property waitGroup add() already guarantees, SPEC 13.10); the scope lock
+# property waitGroup add() already guarantees); the scope lock
 # must only cover registration and child-list reads.
 
 import time

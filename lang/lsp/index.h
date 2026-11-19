@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-// Workspace + stub/manifest index (docs/design/als.md sec.2, the
+// Workspace + stub/manifest index (the
 // index.{h,cc} module). Two sources of symbols:
 //   - open documents (rebuilt on demand from their parses)
 //   - the stub manifests written by `als --gen-stubs` (native modules,

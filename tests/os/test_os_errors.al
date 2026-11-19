@@ -1,5 +1,5 @@
-# Test os error paths - SPEC 12.3.9
-# Updated to new SPEC semantics: type/arg-count errors throw TypeError;
+# Test os error paths
+# Updated: type/arg-count errors throw TypeError;
 # setEnv/unsetEnv/chDir return void; system decodes wait status.
 import os
 
@@ -68,7 +68,7 @@ try {
 } catch e : TypeError {
 }
 
-# popen type errors throw ValueError for bad mode (per SPEC: mode validated)
+# popen type errors throw ValueError for bad mode (mode validated)
 try {
   os.popen("echo", "q")
   assert(false, "invalid mode should throw ValueError")
@@ -82,7 +82,7 @@ try {
 } catch e : TypeError {
 }
 
-# popenBytes also validates mode (SPEC: mode must be r/w/rb/wb)
+# popenBytes also validates mode (mode must be r/w/rb/wb)
 try {
   os.popenBytes("echo", "q")
   assert(false, "popenBytes invalid mode should throw ValueError")

@@ -1,6 +1,6 @@
 #!al
 
-# SPEC 10.2.3: Multi-string concatenation
+# Multi-string concatenation
 
 result = "a" + "b" + "c"
 assert(result == "abc")
@@ -15,4 +15,4 @@ z = "z"
 result = x + y + z
 assert(result == "xyz")
 
-<: "PASS: §10.2.3 multi concat\n"
+<: "PASS: multi concat\n"

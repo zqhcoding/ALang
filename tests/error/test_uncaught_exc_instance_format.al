@@ -1,5 +1,5 @@
 #!al
-# SPEC 18.1.6 uncaught-report contract for the Exception root instance:
+# uncaught-report contract for the Exception root instance:
 # `<filename:lineno:colno>: <message>` -- position once, no class segment.
 #
 # The report used to print

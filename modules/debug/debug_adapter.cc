@@ -69,7 +69,7 @@ LangSlot DebugPrintExpr(LangModuleApi *api, LangSlot *args, int argc) {
     api->ThrowTypedError(api, "TypeError", "printExpr requires an expression string");
     return api->MakeVoid();
   }
-  // Empty expression returns void (per SPEC)
+  // Empty expression returns void
   if (args[0].value.strVal[0] == '\0') {
     return api->MakeVoid();
   }

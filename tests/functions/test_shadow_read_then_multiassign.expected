@@ -1,2 +1,2 @@
 // EXIT_CODE=1
-multiple assignment to 'gM' creates a local, but an outer 'gM' was read earlier in this scope; declare 'extern gM' to write the outer variable (spec 6.7)
+multiple assignment to 'gM' creates a local, but an outer 'gM' was read earlier in this scope; declare 'extern gM' to write the outer variable

@@ -1,4 +1,4 @@
-# SPEC §12.3.8: time.sleep unified to seconds; timeNs returns float; strftime accepts int
+# time.sleep unified to seconds; timeNs returns float; strftime accepts int
 import time
 
 # Test 1: time.sleep(0.001) means 1 second (was 1 millisecond in old impl)
@@ -35,7 +35,7 @@ try {
 }
 
 # Test 5: time.timeNs returns large exact int nanosecond value.
-# int64 via Int47 inline + heap-boxed dual representation (see spec 23.3).
+# int64 via Int47 inline + heap-boxed dual representation ().
 ns = time.timeNs()
 assert(type(ns).name == "int", "timeNs should return int, got: " + type(ns).name)
 assert(ns > 1700000000000000000, "timeNs should be large (epoch ns)")

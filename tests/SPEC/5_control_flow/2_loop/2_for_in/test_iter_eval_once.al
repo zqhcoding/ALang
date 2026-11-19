@@ -1,5 +1,5 @@
 #!al
-# SPEC §5.2.2: for-in iterator expression is evaluated exactly ONCE
+# for-in iterator expression is evaluated exactly ONCE
 # (one-time snapshot semantics). Side-effecting iterators must not be
 # re-executed per iteration.
 
@@ -42,4 +42,4 @@ for t : ~M {
 assert(seen.len == 3)
 assert(seen[0] == 30 && seen[1] == 20 && seen[2] == 2010)
 
-<: "PASS: §9.3 iterator evaluated once\n"
+<: "PASS: iterator evaluated once\n"

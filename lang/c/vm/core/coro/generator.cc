@@ -27,7 +27,7 @@ namespace lang {
 namespace vm {
 
 void VM::ThrowGeneratorFault(HeapFrame *hf) {
-  // SPEC 13.9.1: the generator body's uncaught exception rethrows from every
+  // the generator body's uncaught exception rethrows from every
   // next() in its original shape - the same class and message the first
   // observation delivered. A typed throw stores its ExceptionInfo slot in
   // result: rebuild the original exception from it instead of degrading to
@@ -166,7 +166,7 @@ Slot VM::DriveGeneratorStep(HeapFrame *hf) {
         sysmon_.Heartbeat();
       }
       if (fatalPanicPending_.load(std::memory_order_acquire)) {
-        // A worker hit an unrecovered panic (SPEC 13.6): no further user code
+        // A worker hit an unrecovered panic: no further user code
         // may run - tear down and exit here (only the coordinator may).
         RunFatalPanicExit();
       }

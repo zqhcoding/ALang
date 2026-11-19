@@ -1,4 +1,4 @@
-# SPEC 13.6: a panic escaping a coroutine unrecovered kills the process
+# a panic escaping a coroutine unrecovered kills the process
 # (Go semantics) - it is NOT deliverable via .result.
 import time
 

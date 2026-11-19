@@ -227,7 +227,7 @@ int SocketTcpConnectEx(const char *host, int port, int *err, const volatile int 
   int rc = connect(s, (struct sockaddr *)&addr, sizeof(addr));
   if (rc < 0 && !IS_EINPROGRESS(SOCK_ERRNO)) {
     // Immediate failure: report the platform error code so the adapter can
-    // map it to the SPEC exception subclass (ConnectionRefusedError etc.).
+    // map it to the typed exception subclass (ConnectionRefusedError etc.).
     if (err) {
       *err = SOCK_ERRNO;
     }
@@ -443,7 +443,7 @@ int SocketUdpSendto(int fd, const char *data, int len, const char *host, int por
   addr.sin_port = htons(port);
   if (!ResolveAddr(&addr.sin_addr, host)) {
     // Distinguish DNS failure (-2) from a send() system error (-1) so the
-    // adapter can throw DnsError vs OSError (SPEC sec.12.3.2).
+    // adapter can throw DnsError vs OSError.
     return -2;
   }
 

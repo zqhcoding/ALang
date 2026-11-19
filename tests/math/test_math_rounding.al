@@ -1,4 +1,4 @@
-# Test math.ceil/floor/round/trunc/fabs - SPEC 12.3.4
+# Test math.ceil/floor/round/trunc/fabs
 import math
 
 # ceil

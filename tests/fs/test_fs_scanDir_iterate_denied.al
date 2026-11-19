@@ -1,7 +1,7 @@
 # fs.scanDir on a directory that can be stat'ed but cannot be iterated
-# (EACCES on opendir) must throw the SPEC 12.3.6 error taxonomy.
+# (EACCES on opendir) must throw the error taxonomy.
 #
-# Intended behavior (SPEC 12.3.6 exception table): PermissionError on EACCES.
+# Intended behavior (exception table): PermissionError on EACCES.
 # Observed behavior before the fix: the directory_iterator error_code is
 # never checked after construction, so the iteration failure is swallowed
 # and scanDir returns an EMPTY list with no exception. Downstream callers

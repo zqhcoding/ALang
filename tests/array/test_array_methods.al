@@ -1,4 +1,4 @@
-# Test array ndarray methods - SPEC 12.3.5
+# Test array ndarray methods
 # Focused on edge cases not covered by test_array_module.al
 import array
 import math
@@ -89,7 +89,7 @@ assert(r1.shape[1] == 3)
 assert(approx(r1.toList()[0][0], 0.0))
 assert(approx(r1.toList()[1][2], 5.0))
 
-# 2D -> 1D (new SPEC: reshape with r==1 or c==1 returns 1D)
+# 2D -> 1D (new reshape with r==1 or c==1 returns 1D)
 r2 = array.arange(6).reshape(6, 1)
 assert(r2.ndim == 1, "reshape(6,1) should be 1D per new SPEC")
 assert(r2.shape[0] == 6)

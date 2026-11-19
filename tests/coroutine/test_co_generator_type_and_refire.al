@@ -1,6 +1,6 @@
-# Pin: generator and sync-primitive type names (SPEC 13.9.1 "generator",
+# Pin: generator and sync-primitive type names (the "generator",
 # 13.12 "channel", 13.13 lowercase primitives) and the repeat-next() fault
-# contract (SPEC 13.9.1: subsequent next() rethrows the SAME exception -
+# contract (subsequent next() rethrows the SAME exception -
 # identical class and message to the first delivery).
 
 import time
@@ -47,7 +47,7 @@ for i : range(3) {
 
 # Typed subclass faults keep their class across repeats: the exception
 # hierarchy is user-constructible, so a generator body can throw a typed
-# error and every repeat rethrows the same class (SPEC 13.9.1).
+# error and every repeat rethrows the same class.
 function G3() {
   yield 1
   throw TimeoutError("gen-timeout")

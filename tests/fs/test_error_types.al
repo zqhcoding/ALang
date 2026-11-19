@@ -1,5 +1,5 @@
 #!al
-# Positive pins for fs module error paths (SPEC 12.3.x fs + 27 OSError family):
+# Positive pins for fs module error paths (the fs error taxonomy + OSError family):
 #   - missing files/dirs raise FileNotFoundError carrying .path
 #   - reading a directory raises IsADirectoryError
 #   - invalid open() mode raises ValueError with the mode echoed

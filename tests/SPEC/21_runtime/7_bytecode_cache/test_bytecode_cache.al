@@ -1,5 +1,5 @@
 #!al
-# Test: module bytecode cache CLI flags (SPEC 19.7.4)
+# Test: module bytecode cache CLI flags
 # Verify that --bytecode-cache=disable flag works.
 # The flag can only be tested via CLI, so this file verifies
 # the cache directory behavior indirectly.

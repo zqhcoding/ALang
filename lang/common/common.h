@@ -237,7 +237,7 @@ static inline void ReportError(const std::string &filename, const int line, cons
   ReportError(filename, line, col, 1, msg);
 }
 
-// Non-fatal compile diagnostic (spec section 8.2.1). Reuses the ReportError source-span
+// Non-fatal compile diagnostic. Reuses the ReportError source-span
 // layout with a "warning: " headline prefix; compilation continues and the
 // exit code is unaffected. Suppressed entirely when AL_WARN_SUPPRESS is set to a
 // non-empty value other than "0".
@@ -260,8 +260,8 @@ static inline void ReportWarning(const std::string &filename, const int line, co
 }
 
 // Report a runtime exception at the VM top level. The headline is composed
-// from the exception's own type and text ("<TypeName>: <message>", spec
-// spec 8.2); the type prefix is omitted for the root Exception class and
+// from the exception's own type and text ("<TypeName>: <message>"); the
+// type prefix is omitted for the root Exception class and
 // user-thrown plain values. Reuses the same source-span layout as
 // ReportError. The lexer/parser compile path keeps using ReportError directly.
 static inline void ReportException(const std::string &filename, const int line, const int col, const int colLen,
@@ -310,11 +310,10 @@ int FindNameIndex(const char *str, T *table, size_t tableSize) {
 // out_of_range for it; fall back to std::stoull and reinterpret the bits
 // (two's complement). Also handles unsigned literals above INT64_MAX that
 // wrap, matching how the VM's int arithmetic wraps.
-//
 // Note: with the default base 0 this accepts C-style octal ("017" -> 15) —
-// required by the int() string-conversion contract (SPEC §18.6). Source-code
+// required by the int() string-conversion contract. Source-code
 // LITERALS must not apply octal: the compiler's ParseIntLiteralOrDie wrapper
-// rejects leading-zero decimals (spec §2.1 is decimal + 0x hex only) before
+// rejects leading-zero decimals (is decimal + 0x hex only) before
 // the silent octal parse can happen.
 inline int64_t ParseInt64Literal(const std::string &str, int base = 0, size_t *pos = nullptr) {
   try {

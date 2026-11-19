@@ -33,7 +33,7 @@ namespace vm {
 // 10.1 closed key list, extended to bytes and type objects whose hash is
 // content-based). Container instances (list/dict/set) hash by object
 // identity, so a mutated key strands its entry and a content-equal lookup
-// misses (spec 18.6: TypeError for unsupported key/element types). Tensor
+// misses (TypeError for unsupported key/element types). Tensor
 // slots and everything else without a stable hash are rejected too.
 bool IsLegalContainerKey(const Slot &s) {
   switch (s.Type()) {

@@ -1,4 +1,4 @@
-# Test path.join - SPEC 12.3.7
+# Test path.join
 import path
 
 # Simple join
@@ -9,7 +9,7 @@ assert(r1 == "a/b")
 r2 = path.join("a", "b", "c", "d")
 assert(r2 == "a/b/c/d")
 
-# Join with empty string throws ValueError (SPEC 12.3.7)
+# Join with empty string throws ValueError
 try {
   r3 = path.join("a", "", "b")
   assert(false, "join with empty component should throw ValueError")

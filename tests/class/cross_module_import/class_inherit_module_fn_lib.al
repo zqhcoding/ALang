@@ -14,8 +14,8 @@
 #
 # Expected: a method body compiled in module M keeps resolving
 # `module.function` calls through M's imports regardless of whether the
-# receiver is M's class or a subclass defined elsewhere (SPEC 12.1.10
-# module namespace rules; SPEC 7.9.1 inherited methods run the parent's
+# receiver is M's class or a subclass defined elsewhere (the
+# module namespace rules; inherited methods run the parent's
 # body unchanged).
 
 import os

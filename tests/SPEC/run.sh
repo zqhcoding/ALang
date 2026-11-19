@@ -41,7 +41,7 @@ timeout_run() {
 }
 
 # Build the native test module so native-module SPEC tests (e.g. keyword-arg
-# support in §6.3.5) can import testNativeMod, and expose its dir via AL_MODULE_PATH.
+# support for keyword arguments) can import testNativeMod, and expose its dir via AL_MODULE_PATH.
 NATIVE_MOD_DIR="$PROJECT_ROOT/tests/native_module"
 if [ -f "$NATIVE_MOD_DIR/build.sh" ]; then
     (cd "$NATIVE_MOD_DIR" && bash build.sh) > /dev/null 2>&1 || true
@@ -53,7 +53,7 @@ if [ -f "$NATIVE_MOD_DIR/build.sh" ]; then
     export AL_MODULE_PATH="$NATIVE_MOD_DIR${AL_MODULE_PATH:+:$AL_MODULE_PATH}"
 fi
 
-# Start a delayed-response HTTP fixture so http-client SPEC tests (§12.3.3)
+# Start a delayed-response HTTP fixture so http-client SPEC tests
 # can verify per-request timeout semantics deterministically. The fixture is
 # an ALang script (dogfooding); the runner stops it on exit.
 DELAY_PORT=19199
@@ -75,7 +75,7 @@ if [ -f "$SCRIPT_DIR/support/delay_server.al" ] && [ -x "$AL_TEST_BIN" ]; then
         sleep 0.1
     done
     if [ "$delay_ready" != 1 ]; then
-        echo "WARNING: delay fixture on :$DELAY_PORT never became reachable; §12.3.3 timeout tests will fail" >&2
+        echo "WARNING: delay fixture on :$DELAY_PORT never became reachable; timeout tests will fail" >&2
     fi
 fi
 cleanup() {

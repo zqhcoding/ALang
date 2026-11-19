@@ -1,8 +1,8 @@
 #!al
-# Positive pins: waitGroup edge behavior (SPEC 13.10).
+# Positive pins: waitGroup edge behavior.
 # - done() exceeding add() raises a catchable ValueError
 # - wait() on a zero counter returns immediately
-# - add(-1) below zero raises ValueError (Go Add panics; SPEC 13.10 declares
+# - add(-1) below zero raises ValueError (Go Add panics; the contract declares
 #   Go consistency - the counter can never go negative)
 # - a blocking wait() is woken by a coroutine's done()
 

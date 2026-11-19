@@ -1,6 +1,6 @@
 #!al
 
-# §1.1.1: # hash single-line comments
+# # hash single-line comments
 
 # Comment before code
 x = 10  # inline comment
@@ -76,4 +76,4 @@ p.x = 2
 p.y = 3
 assert(p.x == 2 && p.y == 3)
 <: "PASS: comment before class\n"
-<: "PASS: §1.1.1 hash comments\n"
+<: "PASS: hash comments\n"

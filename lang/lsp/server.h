@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-// The als language server session (docs/design/als.md sec.2): a
+// The als language server session: a
 // single-threaded request loop over stdio. Analysis runs inline on the
 // request thread; diagnostics debounce at 200ms (document.{h,cc}); stub
 // manifests are READ from disk (index.{h,cc}) and native modules are

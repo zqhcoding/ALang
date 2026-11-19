@@ -1,7 +1,7 @@
 # Regression (dead-owner release, FIFO breadth): a mutex owner that died
 # holding the lock must transfer ownership through the parked waiter queue
 # in strict arrival order, and a fresh caller arriving mid-drain must not
-# jump the parked queue (SPEC 13.13.1).
+# jump the parked queue.
 #
 # Arrival order must be established DETERMINISTICALLY: each waiter is
 # spawned only after the previous one is confirmed parked on the mutex.

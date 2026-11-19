@@ -1,5 +1,5 @@
 #!al
-# SPEC 16.3 socket.dnsResolve validation
+# socket.dnsResolve validation
 import socket
 
 # dnsResolve is async (must run in coroutine)
@@ -14,7 +14,7 @@ assert(result.len > 0)
 # localhost should resolve to 127.0.0.1 (IPv4 loopback) or ::1 (IPv6)
 assert(result == "127.0.0.1" || result == "::1" || result.contains("127."))
 
-# Type mismatch throws TypeError (SPEC 16.3)
+# Type mismatch throws TypeError
 function ExpectTypeErr() {
     try {
         socket.dnsResolve(42)
@@ -28,7 +28,7 @@ function ExpectTypeErr() {
 c1 = co ExpectTypeErr()
 assert(c1.result == "type_error", "dnsResolve(42) should throw TypeError, got: " + c1.result)
 
-# Resolvable host returns IPv4 (SPEC 16.3); unresolvable throws DnsError
+# Resolvable host returns IPv4; unresolvable throws DnsError
 function ResolveNonExistent() {
     try {
         return socket.dnsResolve("zzzz.invalid")

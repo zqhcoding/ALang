@@ -1,6 +1,6 @@
 #!al
 # Parser: statements and expressions are newline-insensitive
-# (whitespace has no grammar role — SPEC §17.2). Two assignments fit on one
+# (whitespace has no grammar role -- whitespace has no grammar role. Two assignments fit on one
 # line, and a binary operator continues the expression from either the line
 # END or the line START.
 

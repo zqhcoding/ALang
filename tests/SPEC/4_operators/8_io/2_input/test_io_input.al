@@ -3,7 +3,7 @@ x : int
 >: x
 assert(x == 42)
 
-# input() auto-infers type per SPEC 15.2: has . -> float
+# input() auto-infers type per has . -> float
 feedInput("3.14")
 y = input()
 assert(type(y).name == "float")
@@ -18,4 +18,4 @@ feedInput("prompted\n")
 r = input("enter: ")
 assert(r == "prompted")
 
-<: "PASS: §4.8.2 input operator\n"
+<: "PASS: input operator\n"

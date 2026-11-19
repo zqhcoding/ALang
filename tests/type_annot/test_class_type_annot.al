@@ -1,6 +1,6 @@
 #!al
 # Regression guard: class names are not supported annotation
-# types (SPEC §3.3.5 return annotations cover built-in type names only),
+# types (return annotations cover built-in type names only),
 # but they are silently accepted on both the variable and return paths
 # (exit 0, no checking happens at all).
 #

@@ -1,18 +1,15 @@
 #!al
-# Codec module: encode must honor embedded U+0000. The SPEC's latin-1 row
-# is one-to-one ("codepoints <= U+00FF write directly") and ALang strings
-# carry NUL per SPEC sec.10.1, so a 3-codepoint string must encode to 3
-# bytes. Repro for reviews/issues/issue_283: the native adapter stages the
+# Codec module: encode must honor embedded U+0000. The latin-1 contract is
+# one-to-one ("codepoints <= U+00FF write directly") and ALang strings
+# carry NUL, so a 3-codepoint string must encode to 3 bytes.
+# Repro for reviews/issues/issue_283: the native adapter staged the
 # input through a C-string (`std::string utf8 = args[0].value.strVal`),
-# so every encode path truncates at the first NUL byte.
-#
-# RED until the fix. Exact observed failure (release build, macOS arm64):
-#   AssertionError: encode keeps the NUL byte (latin-1)
-#     encode("A\0B", "latin-1") -> len=1 hex="41", expected len=3 "410042"
-# The utf-8 path truncates identically (same C-string staging of the
-# input argument). The decode-side truncation is a documented platform
-# note (SPEC sec.16.17) and is NOT asserted here; the encode side carries
-# no such note and contradicts the one-to-one row.
+# so every encode path truncated at the first NUL byte (encode("A\0B",
+# "latin-1") produced len=1 "41" instead of len=3 "410042"). The utf-8
+# path truncated identically (same C-string staging of the input
+# argument). The decode-side truncation is a documented platform
+# note and is NOT asserted here; the encode side carries
+# no such note and contradicts the one-to-one contract.
 
 import codec
 

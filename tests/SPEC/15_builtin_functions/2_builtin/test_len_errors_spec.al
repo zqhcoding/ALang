@@ -1,5 +1,5 @@
 #!al
-# SPEC 15.2: len() error paths
+# len() error paths
 # len() supports str/bytes/list/dict/set only; len(int/void/bool) throws
 
 # len of int throws
@@ -42,14 +42,14 @@ try {
     assert(true)
 }
 
-# len of object (class instance) throws (per SPEC: only str/bytes/list/dict/set)
+# len of object (class instance) throws (only str/bytes/list/dict/set)
 class NoLen {
     x = 10
 }
 obj = NoLen()
 try {
     len(obj)
-    assert(false, "len(class instance) should throw per SPEC")
+    assert(false, "len(class instance) should throw")
 } catch e {
     assert(true)
 }

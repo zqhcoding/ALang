@@ -26,7 +26,7 @@
 // conditional-expression trick), so a filtered site costs one atomic load.
 //
 // Runtime configuration is environment driven (AL_LOG_* prefix), see
-// SPEC_zh.md section 18 for the full reference:
+// Full reference:
 //
 //   AL_LOG_LEVEL    global threshold (default: info)
 //   AL_LOG_MODULES  per-module overrides, e.g. "lexer:debug,vm:off"

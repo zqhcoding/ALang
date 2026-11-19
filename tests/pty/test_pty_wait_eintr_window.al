@@ -1,4 +1,4 @@
-# Test pty.wait() teardown window under host signal activity - SPEC 12.3.10
+# Test pty.wait() teardown window under host signal activity
 #
 # The child traps SIGHUP and exits 0 after one second. A correct wait()
 # holds its teardown window open until the child exits and returns 0. A

@@ -1,4 +1,4 @@
-# Test for-in over every iterable shape and the iterator protocol (SPEC 5.2.2)
+# Test for-in over every iterable shape and the iterator protocol
 # - List (T8 hoisted path + generic path with a mutating body)
 # - String (codepoint elements) and Bytes (byte elements)
 # - Lazy iterator pipelines: filter/map over range
@@ -102,7 +102,7 @@ for x : filter(function(n) { return true }, range(8)) {
 assert(evens.len == 4, "iterator continue mismatch: " + str(evens.len))
 assert(evens[3] == 6, "iterator continue last element mismatch: " + str(evens[3]))
 
-# --- element variable survives the loop with the last value (SPEC 5.2.2) ---
+# --- element variable survives the loop with the last value ---
 last = 0
 for x : filter(function(n) { return true }, range(5)) {
     last = x

@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-// Workspace file watcher (docs/design/als.md decision 7): a background
+// Workspace file watcher: a background
 // thread per platform backend -- FSEvents (macOS), inotify (Linux),
 // ReadDirectoryChangesW (Windows) -- posts changed .al paths into a
 // coalesced set; the server main loop drains between requests and

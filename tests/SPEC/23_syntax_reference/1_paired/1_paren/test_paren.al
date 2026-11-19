@@ -1,5 +1,5 @@
 #!al
-# SPEC 23.3.1: `()` -- grouping, calls, initializers; (expr) is NOT a list
+# `()` -- grouping, calls, initializers; (expr) is NOT a list
 
 # expression grouping changes precedence
 assert((2 + 3) * 4 == 20)
@@ -39,4 +39,4 @@ if x > 5 {
   assert(true)
 }
 
-<: "PASS: §23.3.1 parentheses"
+<: "PASS: parentheses"

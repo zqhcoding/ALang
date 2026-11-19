@@ -1,6 +1,6 @@
 # Cross-module ParentName.Method() shapes: positional args, kwargs, defaults,
 # override dispatch, parent-body this dispatch, this-free parent bodies.
-# SPEC 7.9.4: implicit this stays the current instance in every form.
+# implicit this stays the current instance in every form.
 import super_call_matrix_lib.Base
 import super_call_matrix_lib.Grand
 import super_call_matrix_lib.BaseCtl

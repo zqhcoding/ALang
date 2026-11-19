@@ -1112,7 +1112,7 @@ LangSlot PtyGetSize(LangModuleApi *api, LangSlot *args, int argc) {
 
   struct winsize ws;
   if (ioctl(masterFd, TIOCGWINSZ, &ws) != 0) {
-    // SPEC sec.12.3.11: a failed size query is an error, never a fake
+    // a failed size query is an error, never a fake
     // default size.
     api->ThrowTypedError(api, "OSError", "pty.getSize: ioctl failed");
     return api->MakeDict(api);

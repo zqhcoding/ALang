@@ -1,5 +1,5 @@
 #!al
-# repr() string escape rules (SPEC 18.6 repr contract):
+# repr() string escape rules (repr contract):
 # - strings render double-quoted; " \ \n \t \r escape conventionally
 # - printable codepoints (0x20-0x7E, >= 0xA0) stay raw (CJK, emoji)
 # - C0 controls and DEL (0x7F) escape as \xNN; C1 controls as \uXXXX

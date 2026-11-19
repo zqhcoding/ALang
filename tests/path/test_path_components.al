@@ -1,4 +1,4 @@
-# Test path.relative, path.dirName, path.baseName, path.extName - SPEC 12.3.7
+# Test path.relative, path.dirName, path.baseName, path.extName
 import path
 
 # --- relative ---
@@ -89,7 +89,7 @@ assert(path.extName("archive.tar.gz") == ".gz")
 assert(path.extName("Makefile") == "")
 assert(path.extName("file") == "")
 
-# Hidden file (no extension per SPEC)
+# Hidden file (no extension)
 assert(path.extName(".bashrc") == "")
 
 # Path with directory and extension

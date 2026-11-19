@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-// `als --gen-stubs` (docs/design/als.md sec.3): build/ packaging-time
+// `als --gen-stubs`: build/ packaging-time
 // generation of the stub/manifest files the language server READS (the
 // server itself never dlopens a native module -- dlopen happens only in
 // the `--gen-stubs-native` subprocess spawned here).

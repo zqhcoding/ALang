@@ -1,4 +1,4 @@
-# SPEC §12.3.9: os.system returns decoded exit code; os.getEnv with default; os.setEnv returns void
+# os.system returns decoded exit code; os.getEnv with default; os.setEnv returns void
 import os
 import sys
 

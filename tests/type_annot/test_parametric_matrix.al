@@ -1,5 +1,5 @@
 #!al
-# parameterized annotation matrix (SPEC §18.4) as ruled
+# parameterized annotation matrix as ruled
 # Ruling: list/set validate elements (mixed infers wildcard), dict
 # validates key/value (target state; base always checked).
 
@@ -25,7 +25,7 @@ assert(e[0]["k"] == 1)
 f : list[int] = []
 assert(f.len == 0)
 
-# dict: base type checked; K/V params participate per #23 ({"k": 1} fits
+# dict: base type checked; mitigation candidate for the element-type gap ({"k": 1} fits
 # dict[str, int] both today and after the fix)
 g : dict[str, int] = {"k": 1}
 assert(g["k"] == 1)

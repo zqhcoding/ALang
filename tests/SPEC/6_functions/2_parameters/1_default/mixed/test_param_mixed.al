@@ -4,4 +4,4 @@ function F(a, b = 10) {
 }
 assert(F(5) == 15)
 assert(F(5, 20) == 25)
-<: "PASS: §6.2.1 mixed required+default params\n"
+<: "PASS: mixed required+default params\n"

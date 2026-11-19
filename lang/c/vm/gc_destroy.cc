@@ -88,7 +88,7 @@ void GcCollector::EndSweep() {
   std::unordered_set<GcHeader *> drainSeen;
   // Drain census (AL_GC_STATS token "sweep"): where the deferred-destroy entries
   // go. A healthy drain shows every entry landing in exactly one bucket;
-  // entries skipped with rc != 0 (pinned/survived) are the #221/#222 family.
+  // entries skipped with rc != 0 (pinned/survived) are deferred-destroy survivors.
   const bool drainDebugOn = DrDebugOn();
   uint64_t dbgEntries = 0;
   uint64_t dbgDup = 0;

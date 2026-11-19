@@ -23,7 +23,7 @@ struct NdArray {
   std::vector<double> data;  // row-major
 };
 
-// Strict getters (SPEC sec.12.3.5): a present-but-wrong-typed argument must
+// Strict getters: a present-but-wrong-typed argument must
 // raise TypeError, never be silently truncated to a default value.
 // Returns false when the caller should throw TypeError; *out is untouched.
 static bool TryGetNum(LangSlot *args, int argc, int idx, double *out) {
@@ -139,7 +139,7 @@ static LangSlot MakeNdArrayObjectWithT(LangModuleApi *api, NdArray *arr, LangSlo
   api->RegisterObjectMethod(api, obj.value.objVal, "abs", NdArrayAbs, 0);
   api->RegisterObjectMethod(api, obj.value.objVal, "sqrt", NdArraySqrt, 0);
   api->RegisterObjectMethod(api, obj.value.objVal, "reshape", NdArrayReshape, -1);
-  // New SPEC 12.3.5 methods
+  // New methods
   api->RegisterObjectMethod(api, obj.value.objVal, "norm", NdArrayNorm, -1);
   api->RegisterObjectMethod(api, obj.value.objVal, "trace", NdArrayTrace, 0);
   api->RegisterObjectMethod(api, obj.value.objVal, "fill", NdArrayFill, 1);
@@ -303,7 +303,7 @@ static NdArray *FromList(LangModuleApi *api, LangSlot *listSlot, std::string &er
     return nullptr;
   }
   if (scan.rows == 0 || (scan.mode == 2 && scan.cols == 0)) {
-    // SPEC sec.12.3.5: empty input is rejected rather than producing an
+    // empty input is rejected rather than producing an
     // array with shape [0] or [n, 0].
     err = "array.ndarray: empty list";
     return nullptr;
@@ -871,7 +871,7 @@ LangSlot NdArrayReshape(LangModuleApi *api, LangSlot *args, int argc) {
     return FailValue(api, "reshape: size mismatch");
   }
   NdArray *out = Clone(self);
-  // SPEC: reshape back to 1D when r==1 or c==1
+  // reshape back to 1D when r==1 or c==1
   if (r == 1) {
     out->ndim = 1;
     out->rows = (size_t)c;
@@ -1219,7 +1219,7 @@ LangSlot NdArraySqrt(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 // ============================================================
-// New SPEC 12.3.5 methods
+// New methods
 // ============================================================
 
 // norm([p]) — Lp norm, default p=2

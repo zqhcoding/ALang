@@ -23,7 +23,7 @@ assert(record.get("formatted") == void, "filtered record must not be formatted")
 record["level"] = 40
 record["levelname"] = "ERROR"
 record["message"] = "error msg"
-# Regression (SPEC 18.6): a bare format(record) inside handle() used to resolve
+# Regression: a bare format(record) inside handle() used to resolve
 # to the global format(x, spec) intrinsic, storing ToString(record) — the raw
 # dict — in record["formatted"]. handle() must use this.format() and store the
 # formatter's output ("error msg" from the %(message)s formatter).

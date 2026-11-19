@@ -1,5 +1,5 @@
 #!al
-# SPEC 15.2: feedInput(str) -> void; prepends input to internal queue
+# feedInput(str) -> void; prepends input to internal queue
 
 # feedInput returns void
 r = feedInput("hello\n")

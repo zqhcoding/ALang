@@ -1,4 +1,4 @@
-# SPEC 12.3.5 alignment guards: no silent truncation or wrong-typed defaults
+# alignment guards: no silent truncation or wrong-typed defaults
 import array
 
 # --- zeros/ones: non-int dims -> TypeError (was silent float truncation) ---

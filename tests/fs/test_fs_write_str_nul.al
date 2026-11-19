@@ -2,7 +2,7 @@
 # fs str-payload writes must honor embedded U+0000. The str branches of
 # writeFile/appendFile/file.write/file.writeBytes stage their length from
 # the slot's strLen tail field (LangSlotStrLen), so a string with NUL bytes
-# lands on disk byte-for-byte - the SPEC sec.12.3.6 str|bytes signatures
+# lands on disk byte-for-byte - the str|bytes signatures
 # have no truncation carve-out. Repro family for reviews/issues/issue_283:
 # the same C-string staging that truncated codec.encode cut these to the
 # first NUL byte (strlen staging) before the length-aware native string

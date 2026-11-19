@@ -7,7 +7,7 @@ import json
 import time
 import fs
 
-# --- handler recipes replacing the removed data serve modes (SPEC 12.3.3) ---
+# --- handler recipes replacing the removed data serve modes ---
 # Replicates the old route-dict serve contract: GET/HEAD/DELETE/OPTIONS
 # answer the static body; POST/PUT/PATCH echo the request body with the
 # X-Test header appended (the contract the route-mode tests assert).
@@ -85,7 +85,7 @@ if r1 != void {
 r2 = http.post(URL, "raw string body", {"Content-Type": "text/plain"}, timeout=5)
 check("http.post string body returns Response", r2 != void && type(r2).name == "object")
 
-# --- Test 3: http.post with dict body (SPEC §12.3.3: body must be str) ---
+# --- Test 3: http.post with dict body (body must be str) ---
 # Non-string body throws TypeError; JSON-encode at the call site with
 # json.stringify (see Test 4).
 <: "\n=== Test 3: http.post with dict body throws TypeError ===\n"

@@ -1,6 +1,6 @@
 #!al
 
-# §1.2.2: '''...''' / """...""" triple-quote block comments
+# '''...''' / """...""" triple-quote block comments
 
 '''SKIP
 function skipped_code() {

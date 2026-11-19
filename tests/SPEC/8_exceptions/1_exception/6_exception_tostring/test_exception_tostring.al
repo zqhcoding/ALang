@@ -1,5 +1,5 @@
 #!al
-# SPEC 8.1.6: string representation of exception objects
+# string representation of exception objects
 # str(e) matches what `<: e` prints (same ToString path).
 
 # Row 1: Exception instance -> "<filename:lineno:colno>: <message>" (no type prefix)
@@ -67,4 +67,4 @@ try {
   assert(t7.find(".al:") >= 0)
 }
 
-<: "PASS: §8.1.6 exception string representation"
+<: "PASS: exception string representation"

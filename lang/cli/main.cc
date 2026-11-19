@@ -1019,7 +1019,7 @@ int main(int argc, char **argv) {
         if (mainCache.Load(cachePath, cachedCodes, cachedHeader, &cachedDiagnostics)) {
           useMainCache = true;
           tCacheEnd = std::chrono::high_resolution_clock::now();
-          // Replay the compile diagnostics the fresh compile emitted (spec 6.7):
+          // Replay the compile diagnostics the fresh compile emitted:
           // a cache hit must print the same warnings the compile would have.
           // The source must be readable for the caret layout; ReportWarning's
           // own suppression env still applies.

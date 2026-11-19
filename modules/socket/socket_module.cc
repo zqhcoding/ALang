@@ -6,7 +6,7 @@
 #endif
 
 // Named parameters for socket client functions. Registered via RegisterFunctionN
-// so callers can pass timeouts as keyword arguments (SPEC sec.12.3.2).
+// so callers can pass timeouts as keyword arguments.
 static const char *const kSocketTcpListenArgNames[] = {"host", "port", "manual"};
 static const char *const kSocketTcpAcceptArgNames[] = {"listener", "timeout"};
 static const char *const kSocketTcpConnectArgNames[] = {"host", "port", "timeout"};

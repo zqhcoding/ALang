@@ -1,5 +1,5 @@
 #!al
-# SPEC 16.11 json: float type fidelity. Floats keep their type across a
+# json: float type fidelity. Floats keep their type across a
 # parse/stringify round-trip: stringify renders integral floats with an
 # explicit ".0" (sign preserved), non-integral floats in shortest round-trip
 # form; parse keeps any literal with a fraction or exponent float.

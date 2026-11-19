@@ -1,6 +1,6 @@
 #!al
 # Guard: fs.removeFile on a symbolic link removes the link itself, never
-# the target (POSIX unlink semantics, SPEC 12.3.6).
+# the target (POSIX unlink semantics).
 #
 # removeFile used to ResolvePath (weakly_canonical) the argument before
 # deleting, so removing a link deleted the link's target file; a link to a

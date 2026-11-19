@@ -1,12 +1,12 @@
-# Test socket error paths - SPEC 12.3.2
+# Test socket error paths
 # All socket functions throw TypeError on type mismatch / wrong arg count
-# (SPEC §12.3.0 general convention). Typed-catch guards throughout: every
+# (general convention). Typed-catch guards throughout: every
 # expectation asserts BOTH that the right exception type fired AND that no
 # silent void was returned.
 import socket
 import sys
 
-# --- dnsResolve error paths (SPEC §12.3.2: TypeError) ---
+# --- dnsResolve error paths (TypeError) ---
 
 function ExpectDnsTypeError(thunk) {
     try {
@@ -34,7 +34,7 @@ assert(c4.result == "type_error", "dnsResolve([1,2]) should throw TypeError, got
 c5 = co ExpectDnsTypeError(function() { return socket.dnsResolve() })
 assert(c5.result == "type_error", "dnsResolve() should throw TypeError, got: " + c5.result)
 
-# --- tcpListen error paths (SPEC §12.3.2: TypeError on type/arg mismatch) ---
+# --- tcpListen error paths (TypeError on type/arg mismatch) ---
 
 function ExpectListenTypeError(thunk) {
     try {
@@ -59,7 +59,7 @@ assert(c8.result == "type_error", "tcpListen(host) should throw TypeError, got: 
 c9 = co ExpectListenTypeError(function() { return socket.tcpListen() })
 assert(c9.result == "type_error", "tcpListen() should throw TypeError, got: " + c9.result)
 
-# --- tcpConnect error paths (SPEC §12.3.2: TypeError) ---
+# --- tcpConnect error paths (TypeError) ---
 
 function ExpectConnectTypeError(thunk) {
     try {
@@ -84,7 +84,7 @@ assert(c12.result == "type_error", "tcpConnect(host) should throw TypeError, got
 c13 = co ExpectConnectTypeError(function() { return socket.tcpConnect() })
 assert(c13.result == "type_error", "tcpConnect() should throw TypeError, got: " + c13.result)
 
-# --- tcpSend error paths (SPEC §12.3.2: TypeError; BrokenPipeError on dead conn) ---
+# --- tcpSend error paths (TypeError; BrokenPipeError on dead conn) ---
 
 function ExpectSendTypeError(thunk) {
     try {
@@ -109,7 +109,7 @@ assert(c16.result == "type_error", "tcpSend(void) should throw TypeError, got: "
 c17 = co ExpectSendTypeError(function() { return socket.tcpSend() })
 assert(c17.result == "type_error", "tcpSend() should throw TypeError, got: " + c17.result)
 
-# --- tcpRecv error paths (SPEC §12.3.2: TypeError) ---
+# --- tcpRecv error paths (TypeError) ---
 
 function ExpectRecvTypeError(thunk) {
     try {
@@ -128,7 +128,7 @@ assert(c18.result == "type_error", "tcpRecv(42) should throw TypeError, got: " +
 c19 = co ExpectRecvTypeError(function() { return socket.tcpRecv() })
 assert(c19.result == "type_error", "tcpRecv() should throw TypeError, got: " + c19.result)
 
-# --- tcpClose error paths (SPEC §12.3.2 + §12.3.0: TypeError) ---
+# --- tcpClose error paths (TypeError per the general convention) ---
 
 function ExpectTcpCloseTypeError(thunk) {
     try {
@@ -147,7 +147,7 @@ assert(c20.result == "type_error", "tcpClose(42) should throw TypeError, got: " 
 c21 = co ExpectTcpCloseTypeError(function() { return socket.tcpClose() })
 assert(c21.result == "type_error", "tcpClose() should throw TypeError, got: " + c21.result)
 
-# --- udpBind error paths (SPEC §12.3.2: TypeError) ---
+# --- udpBind error paths (TypeError) ---
 
 function ExpectUdpBindTypeError(thunk) {
     try {
@@ -172,7 +172,7 @@ assert(c24.result == "type_error", "udpBind(host) should throw TypeError, got: "
 c25 = co ExpectUdpBindTypeError(function() { return socket.udpBind() })
 assert(c25.result == "type_error", "udpBind() should throw TypeError, got: " + c25.result)
 
-# --- udpSendTo error paths (SPEC §12.3.2: TypeError; OSError on closed handle) ---
+# --- udpSendTo error paths (TypeError; OSError on closed handle) ---
 
 function ExpectUdpSendTypeError(thunk) {
     try {
@@ -197,7 +197,7 @@ assert(c28.result == "type_error", "udpSendTo(3 args) should throw TypeError, go
 c29 = co ExpectUdpSendTypeError(function() { return socket.udpSendTo() })
 assert(c29.result == "type_error", "udpSendTo() should throw TypeError, got: " + c29.result)
 
-# --- udpRecvFrom error paths (SPEC §12.3.2: TypeError) ---
+# --- udpRecvFrom error paths (TypeError) ---
 
 function ExpectUdpRecvTypeError(thunk) {
     try {
@@ -219,7 +219,7 @@ assert(c31.result == "type_error", "udpRecvFrom() should throw TypeError, got: "
 c31b = co ExpectUdpRecvTypeError(function() { return socket.udpRecvFrom(void, timeout=1) })
 assert(c31b.result == "type_error", "udpRecvFrom(void,timeout=1) should throw TypeError, got: " + c31b.result)
 
-# --- udpClose error paths (SPEC §12.3.2 + §12.3.0: TypeError) ---
+# --- udpClose error paths (TypeError per the general convention) ---
 
 function ExpectUdpCloseTypeError(thunk) {
     try {
@@ -238,10 +238,10 @@ assert(c32.result == "type_error", "udpClose(42) should throw TypeError, got: " 
 c33 = co ExpectUdpCloseTypeError(function() { return socket.udpClose() })
 assert(c33.result == "type_error", "udpClose() should throw TypeError, got: " + c33.result)
 
-# --- port-in-use: bind failure throws OSError with .errno (SPEC §12.3.2) ---
+# --- port-in-use: bind failure throws OSError with .errno ---
 # POSIX: a second tcpListen on a port held by a live listener in this process
 # fails with EADDRINUSE. Windows SO_REUSEADDR semantics allow the duplicate
-# bind (see SPEC platform-difference note), so Windows only requires that the
+# bind (see platform-difference note), so Windows only requires that the
 # call either succeeds or throws OSError.
 listener = socket.tcpListen("127.0.0.1", 20701)
 assert(listener != void, "first tcpListen on 20701 must succeed")

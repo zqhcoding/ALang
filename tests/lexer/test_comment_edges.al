@@ -1,5 +1,5 @@
 #!al
-# Lexer: comment edge cases (SPEC §1.1, §1.2, §16.1.7-16.1.9)
+# Lexer: comment edge cases ()
 # - /*...*/ does NOT nest: the FIRST */ closes it
 # - triple quotes work inline in expressions
 # - '' and "" are empty strings, NOT comment starts

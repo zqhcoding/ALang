@@ -1,5 +1,5 @@
 #!al
-# SPEC 3.4: blocks do not introduce scope (function-level scope model).
+# blocks do not introduce scope (function-level scope model).
 # Variables created inside if/while/for bodies stay visible after the block;
 # reads/writes of outer variables take effect in place.
 if true {
@@ -25,4 +25,4 @@ for k : [1, 2, 3] {
     total += k
 }
 assert(total == 6, "outer write took effect in place: " + str(total))
-<: "PASS: 3.4 function-level scope model"
+<: "PASS: function-level scope model"

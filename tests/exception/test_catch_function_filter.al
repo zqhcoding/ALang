@@ -1,6 +1,6 @@
 #!al
 # Guard: `function` must be accepted as a catch type filter and must match a
-# thrown function value (SPEC 18.1.5 lists `function` among the legal value
+# thrown function value (the catch filter lists `function` among the legal value
 # type names for `catch e : Type`).
 #
 # Current behavior: the parser rejects the construct at compile time with

@@ -1,5 +1,5 @@
 #!al
-# Guard: fs path predicates and open reject the empty path (SPEC 12.3.6).
+# Guard: fs path predicates and open reject the empty path.
 #
 # ResolvePath used to run weakly_canonical("") which yields the current
 # directory, so exists("")/isDir("")/isFile("") reported true and open("")

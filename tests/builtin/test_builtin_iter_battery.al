@@ -1,5 +1,5 @@
 #!al
-# Iterator/functional intrinsic battery (SPEC 18.6 iteration section):
+# Iterator/functional intrinsic battery (iteration section):
 # enumerate, zip, map/filter iterator forms, iter/next, reversed, sorted
 # (key=/reverse=, stability, new list, original untouched).
 

@@ -1,4 +1,4 @@
-# Test signal module: non-coroutine (top-level) blocking waits (SPEC 12.3.13)
+# Test signal module: non-coroutine (top-level) blocking waits
 # At top level waitSignal blocks the calling thread on the registry condvar;
 # the watcher thread records pending and notifies. Timeout still applies.
 # The pre-arrived-pending block delivers via a shell kill, which has no

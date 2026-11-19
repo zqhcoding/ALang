@@ -1,4 +1,4 @@
-# Test fs.readFile - SPEC 12.3.6
+# Test fs.readFile
 import fs
 
 TMP = "/tmp/alang_fs_readfile_test.txt"
@@ -13,7 +13,7 @@ fs.writeFile(TMP, "你好世界")
 content = fs.readFile(TMP)
 assert(content == "你好世界")
 
-# BOM: a leading UTF-8 BOM (EF BB BF) is stripped per SPEC 12.3.6
+# BOM: a leading UTF-8 BOM (EF BB BF) is stripped
 fs.writeBytes(TMP, b"\xEF\xBB\xBFhello bom")
 bomContent = fs.readFile(TMP)
 assert(bomContent == "hello bom", "readFile must strip the UTF-8 BOM, got: " + bomContent)
@@ -28,7 +28,7 @@ fs.writeFile(TMP, "line1\nline2\nline3")
 content = fs.readFile(TMP)
 assert(content == "line1\nline2\nline3")
 
-# Missing path throws FileNotFoundError (new SPEC)
+# Missing path throws FileNotFoundError
 try {
   fs.readFile("/tmp/alang_fs_does_not_exist_xyz_12345.txt")
   assert(false, "readFile missing should throw")

@@ -9,4 +9,4 @@ function Outer() {
   return x
 }
 assert(Outer() == 11)
-<: "PASS: §6.5 nested function\n"
+<: "PASS: nested function\n"

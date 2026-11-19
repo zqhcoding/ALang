@@ -413,7 +413,7 @@ LangSlot CodecEncode(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeVoid();
   }
   // Stage the payload through the VM-recorded byte length (LangSlotStrLen):
-  // ALang strings carry embedded NULs (SPEC sec.10.1) and a C-string staging
+  // ALang strings carry embedded NULs and a C-string staging
   // would silently truncate every encode path at the first NUL byte.
   std::string utf8(args[0].value.strVal, LangSlotStrLen(&args[0]));
   std::string out;

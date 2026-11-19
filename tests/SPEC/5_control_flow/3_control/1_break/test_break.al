@@ -15,4 +15,4 @@ for x : [1, 2, 3] {
   arr.append(x)
 }
 assert(arr.len == 1)
-<: "PASS: §5.3.1 break\n"
+<: "PASS: break\n"

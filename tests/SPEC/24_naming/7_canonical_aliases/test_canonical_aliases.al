@@ -1,5 +1,5 @@
 #!al
-# SPEC 24.7 canonical-style guarantee: every non-canonical family member
+# canonical-style guarantee: every non-canonical family member
 # stays LEGAL -- the compiler never rejects existing aliases.
 function ViaFunction(x) {
   return x

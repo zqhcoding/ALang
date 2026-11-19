@@ -532,7 +532,7 @@ class VM {
   // in the defining module's namespace attrs (import statements / class
   // definitions); the entry-globals scan remains as a fallback.
   size_t FindBaseClassCodeIndex(size_t classCodeIndex, const std::string &baseName);
-  // Typed catch filter for SlotObject values (SPEC sec.18.1.5 rule 2): resolve
+  // Typed catch filter for SlotObject values (rule 2): resolve
   // the user-visible type name exactly like type() (list/dict/set, module,
   // class name) and honor the "declared class or subclass" contract via the
   // base-class chain.
@@ -607,7 +607,7 @@ class VM {
   bool IsStaleExceptionHandler(const ExceptionHandler &handler) const;
   void InstTryExit(ssize_t offset);
   void InstThrow(ssize_t offset);
-  // === Fast exception transport (docs/design/exception_transport.md, plan A) ===
+  // === Fast exception transport ===
   // Unified throw entry for instruction handlers. When the dispatch loop's
   // fast region is armed and no Cpp-transport region is nested
   // (E().fastArmed_ && E().cppRegionDepth_ == 0), the exception is staged in
@@ -875,7 +875,7 @@ class VM {
   // returned different list objects to two threads. Every container access
   // path takes this recursive lock for the duration of ONE operation, so a
   // container op is atomic and identity is preserved; cross-coroutine update
-  // ORDERING remains the user's responsibility (SPEC 13.5). Recursive: a
+  // ORDERING remains the user's responsibility. Recursive: a
   // guarded instruction may fall through into a guarded handler. Uncontended
   // when the runtime is single-threaded (the guard is gated on mnParallel_).
   std::recursive_mutex containerMutex_;
@@ -1002,7 +1002,7 @@ class VM {
   // Serializes module-global visibility in parallel mode: SyncModuleAttr,
   // moduleVarsMirror_ and the attribute reads that back LoadGlobal run with
   // the same semantics as the single-threaded sync-partner protocol (races
-  // between ALang coroutines remain the user's responsibility per SPEC 13.5;
+  // between ALang coroutines remain the user's responsibility;
   // this lock only keeps the runtime's own store structures consistent).
   std::mutex globalVarsMutex_;
   // Serializes the cooperative stdout parking bookkeeping, which worker
@@ -1475,7 +1475,7 @@ class VM {
   long MaxCoroutines() const { return maxCoroutines_; }
   long MaxHeapBytes() const { return maxHeapBytes_; }
 
-  // capability.revoke backend (SPEC 20.9): irreversibly narrow the policy.
+  // capability.revoke backend: irreversibly narrow the policy.
   // Empty resource revokes the whole door (toggle form); fs paths append to
   // the deny list (symlink-resolved at the next check); hosts/names append
   // to their deny lists. Deny lists apply to ungated runs too; already-open
@@ -1511,7 +1511,7 @@ class VM {
   // "https://api.example.com:443/v1" -> "api.example.com"; bare host:port ok.
   std::string HostFromEndpoint(const std::string &endpoint);
 
-  // Parameter-annotation validation (SPEC 3.3.4): after a call binds args
+  // Parameter-annotation validation: after a call binds args
   // into the callee frame, verify each PROVIDED argument against the Code's
   // annotation (argTypes for builtin types, argClassTypes for user classes
   // via MRO). Defaults and unannotated parameters are skipped. Mismatch
@@ -1722,7 +1722,7 @@ class VM {
   Slot ConvertConstType(ConstType type, const std::string &value);
   Slot ConvertConstType(const Constant &cons);
   // Container-literal default fill: builds a fresh list/set/dict Object
-  // from the constant aggregate tree (per-call new value, SPEC sec 6.2.1).
+  // from the constant aggregate tree (per-call new value).
   Slot ConvertConstAggregate(const Constant &cons);
   // Cold diagnostic builder for the fused binary-const handlers - kept out of
   // their always_inline bodies so the dispatcher loop does not absorb the
@@ -1904,7 +1904,7 @@ class VM {
   // false when the call parked the current coroutine (CoroBlock); the
   // caller must rewind the instruction like the CoroBlock pattern.
   Slot HandleChannelMethod(Object *chan, const std::string &method, const SlotArgsView &args, bool *parked);
-  // channelSelect(cases[, timeoutMs]) intrinsic (SPEC 13.12).
+  // channelSelect(cases[, timeoutMs]) intrinsic.
   // InstCallIntrin dispatch: per-category intrinsic handlers (case bodies
   // moved verbatim from the original switch; each returns the result slot).
   Slot IntrConv(size_t argsSize, size_t posCount, size_t kwPairCount, const Slot &intrinsicSlot);
@@ -1921,7 +1921,7 @@ class VM {
   Slot IntrWeakContainer(size_t argsSize, size_t posCount, size_t kwPairCount, const Slot &intrinsicSlot);
   Slot IntrAttr(size_t argsSize, size_t posCount, size_t kwPairCount, const Slot &intrinsicSlot);
   Slot IntrinsicChannelSelect(const SlotArgsView &args);
-  // panic(value) / recover() (SPEC 13.6).
+  // panic(value) / recover().
   [[noreturn]] void IntrinsicPanic(const Slot &value);
   // Spawns a coroutine from the stack layout `co f(args)` ([fn, args...]);
   // returns the spawned handle with the creation GcRef held by the caller.
@@ -1936,7 +1936,7 @@ class VM {
   // frame construction (globals access + copied global values).
   Frame MakeCoroRootFrame(Object *moduleObject);
   Slot IntrinsicRecover();
-  // waitAll/waitAny intrinsics (see SPEC 13.2).
+  // waitAll/waitAny intrinsics.
   Slot IntrinsicWaitAll(const SlotArgsView &args);
   Slot IntrinsicWaitAny(const SlotArgsView &args);
   enum class MultiWaitMode { kAny, kAll };
@@ -1955,7 +1955,7 @@ class VM {
   void WaitAnyParkTeardown(HeapFrame *hf);
   // Extract a coroutine handle slot, nullptr on anything else.
   static HeapFrame *CoroHandleFromSlot(const Slot &slot);
-  // Wave 5: mutex/atomic/coScope method dispatch (SPEC 13.13).
+  // Wave 5: mutex/atomic/coScope method dispatch.
   Slot HandleMutexMethod(Object *m, const std::string &method, const SlotArgsView &args, bool *parked);
   // FIFO ownership hand-off for an unlock or a dead-owner release (data->mu
   // held by the caller): the front live waiter acquires, or the lock frees.
@@ -2551,7 +2551,7 @@ class VM {
 // Shared truth table for condition contexts (InstJumpTrue / InstJumpFalse /
 // InstUnaryNot): strings and bytes use the carried byte length (embedded NUL
 // safety), containers stay rejected so every truthiness site agrees
-// (SPEC 4.5.3/4.5.4). Returns false when the type is not usable as a
+// Returns false when the type is not usable as a
 // condition, in which case the caller raises its own guiding TypeError.
 inline bool VM::SlotConditionTruth(const Slot &val, bool &out) {
   switch (val.Type()) {
@@ -2573,7 +2573,7 @@ inline bool VM::SlotConditionTruth(const Slot &val, bool &out) {
     }
     case SlotString: {
       // Truthiness must use the carried byte length, not strlen: strings may
-      // legally contain embedded NUL bytes (SPEC 9.3), and a NUL-leading
+      // legally contain embedded NUL bytes, and a NUL-leading
       // non-empty string would read as falsy through strlen.
       out = (val.GetString() != nullptr && val.GetString()->ByteLen() > 0);
       return true;

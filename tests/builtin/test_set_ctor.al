@@ -1,4 +1,4 @@
-# Test set() builtin - SPEC 18.6
+# Test set() builtin
 # set(...) -> set: build set from args (deduplicates)
 
 # Empty set

@@ -1,5 +1,5 @@
 # Cross-module multiple inheritance: both parents imported, qualified calls
-# to each must bind this to the instance (SPEC 7.9.4).
+# to each must bind this to the instance.
 import super_call_multi_lib.BaseA
 import super_call_multi_lib.BaseB
 

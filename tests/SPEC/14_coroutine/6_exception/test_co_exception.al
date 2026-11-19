@@ -1,5 +1,5 @@
 #!al
-# SPEC 14.6: Exception in coroutine propagates to .result caller
+# Exception in coroutine propagates to .result caller
 function Risky() {
   x = 10 / 0
 }
@@ -11,4 +11,4 @@ try {
   ok = true
 }
 assert(ok)
-<: "PASS: §14.6 coroutine exception\n"
+<: "PASS: coroutine exception\n"

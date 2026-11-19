@@ -1,6 +1,6 @@
 #!al
 
-# SPEC 10.10: Byte-level string API
+# Byte-level string API
 
 s = "你好"
 assert(s.byteLen == 6)                    # UTF-8 encoded total bytes
@@ -25,4 +25,4 @@ try {
 }
 assert(errCaught)
 
-<: "PASS: §10.10 byte-level API\n"
+<: "PASS: byte-level API\n"

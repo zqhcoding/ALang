@@ -1,4 +1,4 @@
-# Test waitGroup() builtin - SPEC 18.6, 13.10
+# Test waitGroup() builtin
 # waitGroup() -> waitGroup: creates WaitGroup sync primitive (counter=0)
 # Supports .add(n), .done(), .wait()
 
@@ -28,17 +28,16 @@ wg2.done()
 # .wait() should not block (counter is 0)
 wg2.wait()
 
-# --- .done() over .add() throws (per SPEC §13.10) ---
-# RED: per SPEC, calling .done() more times than .add() should throw
+# --- .done() over .add() throws ---
+# calling .done() more times than .add() must throw
 wg3 = waitGroup()
 wg3.add(1)
 wg3.done()
-# Now counter is 0; calling .done() again should throw per SPEC
+# Now counter is 0; calling .done() again should throw (done count may not exceed add count)
 try {
     wg3.done()
-    # Per SPEC §13.10: "调用 done() 次数超过 add() 会抛出 RuntimeError"
-    # If no throw, kept red
-    assert(false, "wg.done() over add() should throw per SPEC")
+    # calling done() more times than add() raises RuntimeError
+    assert(false, "wg.done() over add() should throw")
 } catch e {
     assert(true)
 }

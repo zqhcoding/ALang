@@ -1,4 +1,4 @@
-# Test debug.step/next/continueExec - SPEC 12.3.12
+# Test debug.step/next/continueExec
 import debug
 
 # All step/next/continueExec return void

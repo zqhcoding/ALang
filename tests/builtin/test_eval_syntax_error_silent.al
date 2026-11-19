@@ -1,12 +1,12 @@
 #!al
 # Guard: eval() with a syntactically invalid program must surface a
-# diagnostic, not silently yield void (SPEC 18.6 eval row).
+# diagnostic, not silently yield void (eval row).
 #
 # History: eval("1 +") used to return void silently -- the dangling operator
 # made the parser drop the statement, and eval compiled an empty module.
 # Fixed in the parser (a consumed operator with no right operand is a hard
 # syntax error, not a dropped statement); eval/exec now surface compile
-# failures as a catchable RuntimeError per SPEC 18.6.
+# failures as a catchable RuntimeError
 #
 # Expected after fix: the compile failure throws a catchable RuntimeError
 # with the "eval: syntax error:" message prefix; runtime errors inside eval

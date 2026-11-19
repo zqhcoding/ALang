@@ -1,4 +1,4 @@
-# Test time error paths - SPEC 12.3.8
+# Test time error paths
 import time
 
 # All time functions accept extra args without error (impl ignores argc beyond registration)
@@ -44,7 +44,7 @@ try {
 } catch e : TypeError {
 }
 # Coroutine timer path: sleeps longer than the uint32-ms timer range
-# (~49.7 days) no longer throw - SPEC sec.12.3.8 says they fall back to the
+# (~49.7 days) no longer throw - the documented contract falls back to the
 # thread pool. The real behavior cannot be exercised in a test (it would
 # actually sleep for months), so we only verify argument validation paths.
 # sleep with non-numeric argument throws TypeError
@@ -56,7 +56,7 @@ try {
   assert(false, "sleep with list should throw TypeError, got: " + type(e).name)
 }
 
-# time.strftime error paths (SPEC: TypeError on wrong type/count, ValueError on empty format)
+# time.strftime error paths (TypeError on wrong type/count, ValueError on empty format)
 try {
   time.strftime()
   assert(false, "strftime() with no args should throw TypeError")
@@ -89,12 +89,12 @@ try {
   assert(false, "strftime with non-numeric ts should throw TypeError, got: " + type(e).name)
 }
 
-# int timestamp is valid per SPEC (internally converted to time_t)
+# int timestamp is valid (internally converted to time_t)
 r = time.strftime("%Y", 0)
 assert(type(r).name == "str", "strftime with int ts should return str")
 assert(r.len >= 4, "strftime result should be non-empty")
 
-# time.localTime error paths (SPEC: TypeError on wrong type/count)
+# time.localTime error paths (TypeError on wrong type/count)
 try {
   r1 = time.localTime()
   assert(false, "localTime() with no args should throw TypeError")
@@ -148,7 +148,7 @@ try {
 } catch e : ValueError {
 }
 
-# gmTime(42) is a VALID timestamp now (int accepted per SPEC)
+# gmTime(42) is a VALID timestamp now (int accepted)
 g42 = time.gmTime(42)
 assert(g42.len > 0)
 assert(g42["year"] == 1970)

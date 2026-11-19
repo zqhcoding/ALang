@@ -1,5 +1,5 @@
 # Pin: the MAIN coroutine contending on a held mutex raises RuntimeError
-# immediately (SPEC 13.13.1) instead of parking forever - the old guard
+# immediately instead of parking forever - the old guard
 # compared against nullptr and never fired once main became a coroutine
 # frame. A sub-coroutine contending still parks (and is covered by the
 # all-asleep check when no unlocker exists).

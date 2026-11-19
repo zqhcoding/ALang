@@ -1,6 +1,6 @@
 #!al
 # Guard: the reflection builtins must honor module/class private-member
-# protection (SPEC 12.1.10: external access to `_`-prefixed members is a
+# protection (external access to `_`-prefixed members is a
 # compile error AND a runtime error).
 #
 # Current behavior: getattr/setattr route straight to FindObjectAttr/

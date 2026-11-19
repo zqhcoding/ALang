@@ -8,7 +8,7 @@
 #
 # The key function inverts the size (1000000000000 - size), so ascending
 # key order equals descending size. sorted() is a stable sort (ties keep
-# their original relative order, matching list.sort() in spec 8.7.8), so
+# their original relative order, matching the documented list.sort() ordering), so
 # the size-2 tie keeps b.txt before A.TXT.
 #
 # Expected: "c.al,b.txt,A.TXT" (descending by size via the captured flag,

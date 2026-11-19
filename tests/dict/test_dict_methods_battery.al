@@ -1,5 +1,5 @@
 #!al
-# Dict method battery (SPEC 10.5). Container == is object identity, so value
+# Dict method battery. Container == is object identity, so value
 # checks go through keys/values/len/contains rather than dict == dict.
 # Insertion-order rules are pinned by test_dict_insertion_order.al.
 
@@ -79,7 +79,7 @@ assert(ord.reduce(Collect, 0) == 6)
 # join: keys only, insertion order
 assert(ord.join(",") == "b,a,c")
 
-# heterogeneous keys stay independent (SPEC 10.1)
+# heterogeneous keys stay independent
 hk = {}
 hk[1] = "int"
 hk["1"] = "str"

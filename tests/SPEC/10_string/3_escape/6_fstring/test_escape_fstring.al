@@ -1,6 +1,6 @@
 #!al
 
-# SPEC 10.3.6: Escape sequences in formatted strings
+# Escape sequences in formatted strings
 
 name = "test"
 result = %"value={name}\nnext line"
@@ -12,4 +12,4 @@ parts = result.split("\n")
 assert(parts[0] == "value=test")
 assert(parts[1] == "next line")
 
-<: "PASS: §10.3.6 escape fstring\n"
+<: "PASS: escape fstring\n"

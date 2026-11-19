@@ -1,4 +1,4 @@
-# SPEC 8.3: Exception hierarchy - validate all exception classes exist as catch types
+# Exception hierarchy - validate all exception classes exist as catch types
 # Tests that Error subclasses are throwable by VM/module code and catchable
 
 import fs

@@ -1,7 +1,7 @@
 import http
 import time
 
-# --- handler recipes replacing the removed data serve modes (SPEC 12.3.3) ---
+# --- handler recipes replacing the removed data serve modes ---
 # Replicates the old route-dict serve contract: GET/HEAD/DELETE/OPTIONS
 # answer the static body; POST/PUT/PATCH echo the request body with the
 # X-Test header appended (the contract the route-mode tests assert).
@@ -99,7 +99,7 @@ r1 = coAbort.wait(10000)
 <: "abort test: received=" + str(received.len) + " result=[" + str(r1) + "]"
 assert(received.len >= 2, "abort: received at least 2 chunks")
 assert(received.len < 4, "abort: did not receive all chunks (stopped early)")
-# Abort returns the partial Response (spec sec.12.3.3): status 200, body limited
+# Abort returns the partial Response: status 200, body limited
 # to the chunks delivered before the abort ("aaa" + "bbb", never "ccc").
 assert(type(r1).name == "object", "abort: expected a Response, got " + type(r1).name)
 assert(r1.status == 200, "abort: expected status 200, got " + str(r1.status))
@@ -127,7 +127,7 @@ isObj = (type(r2).name == "object")
 assert(isObj, "ok: returned a Response, got " + type(r2).name)
 
 # --- Test 3: error case (connection refused) throws ConnectionRefusedError ---
-# SPEC 12.3.3: transport failures before any response head throw the mapped
+# transport failures before any response head throw the mapped
 # typed exception (never a silent void).
 function FetchErr() {
     result = http.post("http://127.0.0.1:19999/nope", "x", {}, OkCb)
@@ -140,6 +140,6 @@ try {
 } catch e : ConnectionRefusedError {
     threw = true
 }
-assert(threw, "err: connection refused must throw ConnectionRefusedError (SPEC 12.3.3)")
+assert(threw, "err: connection refused must throw ConnectionRefusedError")
 
 <: "PASS"

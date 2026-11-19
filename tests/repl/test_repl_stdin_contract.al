@@ -1,19 +1,19 @@
 #!al
-# Guard: the REPL loop must consume readLine() per the SPEC 15.2 contract.
+# Guard: the REPL loop must consume readLine() per the contract.
 #
-# Current behavior (RED): repl/repl_core/core.al treats the readLine() result
-# as a bare line, but readLine() keeps the line terminator (\n / \r\n) and
-# maps EOF to void. Observed consequences:
+# readLine() keeps the line terminator and maps EOF to void, so the REPL core
+# must strip the terminator before dispatch. Before the fix the raw line
+# broke everything downstream:
 #   - command dispatch (IsReplCommand, repl/repl_core/commands.al:
 #     exact-match against "/quit" & co) never matches a terminated line, so
-#     every command falls through to eval(inputStr) at core.al:84 and dies
+# every command fell through to eval(inputStr) at core.al:84 and died
 #     on the Div token;
-#   - the empty-line check inputStr.len == 0 (core.al:72) never fires (an
-#     empty line arrives as "\n") and eval("\n") displays "=> <unknown>";
-#   - at EOF readLine() returns void and inputStr.len throws TypeError, so
-#     the REPL crashes on stdin exhaustion instead of exiting gracefully.
+# - the empty-line check inputStr.len == 0 (core.al:72) never fired (an
+# empty line arrives as "\n") and eval("\n") displayed "=> <unknown>";
+# - at EOF readLine() returns void and inputStr.len threw TypeError, so
+# the REPL crashed on stdin exhaustion instead of exiting gracefully.
 #
-# Expected after fix: /quit dispatches as a command and the loop exits with
+# The contract: /quit dispatches as a command and the loop exits with
 # the Goodbye message; an empty line followed by EOF ends the loop without a
 # crash and without eval'ing the terminator-kept line.
 import os

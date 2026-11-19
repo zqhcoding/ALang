@@ -1,5 +1,5 @@
 #!al
-# SPEC 15.2: exec(code[, globals, locals]) -> void
+# exec(code[, globals, locals]) -> void
 # Same as eval but doesn't return a value (side-effects only).
 
 # exec returns void

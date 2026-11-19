@@ -1,6 +1,6 @@
 #!al
 
-# SPEC 10.8.1: bytes creation
+# bytes creation
 
 b1 = bytes("你好")        # string -> bytes (UTF-8 encoding), 6 bytes
 assert(b1.len == 6)
@@ -18,7 +18,7 @@ s4 = "你好"
 b4 = s4.bytes()          # string method -> bytes
 assert(b4 == b1)
 
-# SPEC 10.8.2: bytes operations
+# bytes operations
 
 b = bytes("你好")
 assert(b.len == 6)                        # byte count
@@ -32,4 +32,4 @@ assert(str(b) == "你好")                   # str(b) == b.decode()
 bSame = bytes(b)
 assert(bSame == b)
 
-<: "PASS: §10.8 bytes\n"
+<: "PASS: bytes\n"

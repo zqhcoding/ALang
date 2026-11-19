@@ -1,8 +1,8 @@
 #!al
-# Current-state pin for SPEC 22.4 violation shapes: a native function that
+# Current-state pin for arg-return violation shapes: a native function that
 # returns args[i] DIRECTLY instead of routing through Make* factories.
 #
-# SPEC 22.4 says returning args[i] directly is prohibited (premature GC
+# Returning args[i] directly is prohibited (premature GC
 # release / double-free). Empirically the VM's pointer-identity sweep handles
 # the STRING/BYTES/FUNCTION round trip today (values arrive intact, no crash
 # in release builds); ASan/LSan runs are the authority for the memory-safety

@@ -24,7 +24,7 @@ assert(path.relative("/a", "/a/b/c/d") == "b/c/d")
 assert(path.relative("/a/b/c/d", "/a") == "../../..")
 assert(path.relative("/a/b", "/c/d") == "../../c/d")
 
-# join edge cases (empty component -> ValueError per SPEC 12.3.7)
+# join edge cases (empty component -> ValueError )
 assert(path.join("usr") == "usr")
 try {
   assert(path.join("usr", "") == "usr/")

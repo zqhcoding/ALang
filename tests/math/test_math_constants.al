@@ -1,4 +1,4 @@
-# Test math constants - SPEC 12.3.4
+# Test math constants
 import math
 
 # pi is float

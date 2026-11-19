@@ -1,5 +1,5 @@
 #!al
-# Child driver for the SPEC 13.1.13 multi-path test: the parent injects a
+# Child driver for the multi-path test: the parent injects a
 # two-entry AL_MODULE_PATH and spawns this script; both fixture imports
 # resolve through the variable only.
 

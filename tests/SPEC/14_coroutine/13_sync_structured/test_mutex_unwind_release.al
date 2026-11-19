@@ -1,4 +1,4 @@
-# SPEC 14.13.1 mutex frame-unwind release contract: an exception unwinding
+# mutex frame-unwind release contract: an exception unwinding
 # past the critical section releases the mutex registered on the discarded
 # acquisition frame (FIFO transfer to waiters, or freed); a NORMAL return
 # must NOT release - a lock acquired in a helper frame outlives it by

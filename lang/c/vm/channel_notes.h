@@ -1,4 +1,4 @@
-// Channel implementation (SPEC 13.12). Appended channel-method logic lives in
+// Channel implementation. Appended channel-method logic lives in
 // vm.cc; this file documents the parking protocol here so the invariants stay
 // reviewable next to the data structures (vm.h ChannelData).
 //

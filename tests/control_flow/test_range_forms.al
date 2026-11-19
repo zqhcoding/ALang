@@ -1,5 +1,5 @@
 #!al
-# Positive pins: range() forms per SPEC 5.2.3 / 18.6.
+# Positive pins: range() forms / 18.6.
 # - 1/2/3-arg forms, half-open interval
 # - negative step
 # - step=0 -> ValueError
@@ -19,7 +19,7 @@ assert(str(r3) == "[0, 2, 4, 6, 8]", "range(0,10,2) step form, got " + str(r3))
 r4 = range(5, 0, -1)
 assert(str(r4) == "[5, 4, 3, 2, 1]", "negative step, got " + str(r4))
 
-# container == is identity comparison per SPEC 4.5 ("objects compare by
+# container == is identity comparison ("objects compare by
 # pointer equality"), so element-wise equality is checked manually
 same = true
 r1b = range(5)

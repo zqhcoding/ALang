@@ -1,4 +1,4 @@
-# Test list() builtin - SPEC 18.6
+# Test list() builtin
 # list(...) -> list: build list from args
 
 # Empty list

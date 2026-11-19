@@ -1,6 +1,6 @@
 #!al
 
-# SPEC 12.3.3: pop
+# pop
 
 s = {42}
 v = s.pop()
@@ -10,4 +10,4 @@ s = {1, 2, 3}
 x = s.pop()
 assert(s.len == 2 && !s.contains(x))
 
-<: "PASS: §12.3.3 pop\n"
+<: "PASS: pop\n"

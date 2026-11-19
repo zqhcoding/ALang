@@ -1,12 +1,12 @@
 #!al
 # A user source module named like a built-in runtime module must win the
 # bare-name resolution: "Inside a module, importing a sibling module can
-# omit the path ... looks for utils/string.al first" (SPEC 13.1.2), and the
-# file search order puts "the current file's directory" first (SPEC 20.7.6).
+# omit the path ... looks for utils/string.al first", and the
+# file search order puts "the current file's directory" first.
 #
 # The fixture sibling capability.al carries a Probe() marker returning
 # "ok:sibling" plus a SIBLING_MARKER variable. The built-in capability
-# governance facade (SPEC 27.9) exposes only query/request/revoke, so any
+# governance facade exposes only query/request/revoke, so any
 # binding that resolves the facade instead of the fixture fails these
 # checks.
 #

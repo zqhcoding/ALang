@@ -1,4 +1,4 @@
-# SPEC §12.3.9: os new interfaces - uid, gid, chmod, kill, sleep, hostname
+# os new interfaces - uid, gid, chmod, kill, sleep, hostname
 import os
 import sys
 import fs

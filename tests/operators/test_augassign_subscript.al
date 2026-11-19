@@ -1,8 +1,8 @@
 #!al
 # RED guard: augmented assignment on subscript targets.
-# SPEC 4.6.2 defines += -= *= /= %= &= |= ^= <<= >>= ; 16.6 expands
-# "x += 5" as "x = x + 5" with no exclusion for subscript targets,
-# and 8.4 defines element assignment via subscript. The compiler's
+# Compound assignment defines += -= *= /= %= &= |= ^= <<= >>= ; the subscript
+# form expands "x += 5" as "x = x + 5" with no exclusion for subscript targets,
+# and the element-assignment contract defines assignment via subscript. The compiler's
 # aug-assign path only handles Name and Attribute targets, so the
 # computed value is discarded and nothing is stored.
 

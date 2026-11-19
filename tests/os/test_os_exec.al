@@ -1,4 +1,4 @@
-# Test os.system, os.popen, os.popenBytes - SPEC 12.3.8
+# Test os.system, os.popen, os.popenBytes
 import os
 import sys
 
@@ -33,7 +33,7 @@ assert(code2 != 0)
 code3 = os.system(%"alang_nonexistent_cmd_xyz 2>{nullDev}")
 assert(code3 != 0)
 
-# system type mismatch throws TypeError (new SPEC)
+# system type mismatch throws TypeError
 try {
   r1 = os.system(42)
   assert(false)
@@ -94,7 +94,7 @@ if sys.platform != "windows" {
 # popenBytes with invalid UTF-8 should NOT throw (returns raw bytes)
 # Already tested above with 0xFF
 
-# popenBytes type mismatch throws TypeError (new SPEC)
+# popenBytes type mismatch throws TypeError
 try {
   r8 = os.popenBytes(42, "r")
   assert(false)
@@ -105,7 +105,7 @@ try {
   assert(false)
 } catch e : TypeError {
 }
-# popenBytes with omitted mode defaults to "r" (new SPEC: mode optional)
+# popenBytes with omitted mode defaults to "r" (new mode optional)
 r10 = os.popenBytes("echo")
 assert(type(r10).name == "bytes")
 try {

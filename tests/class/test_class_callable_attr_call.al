@@ -1,11 +1,11 @@
 # Callable values stored in instance attributes are directly callable:
 # obj.attrFn(args) / this.attrFn(args) invoke the stored function without a
-# receiver when the class has no method of that name (SPEC 7.5.9). Covers
+# receiver when the class has no method of that name. Covers
 # closures, module functions passed as values, zero-arg calls, default
 # parameters, the kw-arg path, `co obj.attrFn(args)`, method-over-attr
 # precedence, and the non-callable error.
 
-# Object `==` is pointer equality (SPEC 4.3); compare lists element-wise.
+# Object `==` is pointer equality; compare lists element-wise.
 function ListEq(a, b) {
     if len(a) != len(b) {
         return false

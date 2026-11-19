@@ -1,4 +1,4 @@
-# SPEC §12.3.1: re edge cases - findAll, sub backrefs, split captured groups, fullMatch
+# re edge cases - findAll, sub backrefs, split captured groups, fullMatch
 import re
 
 # Test 1: findAll without capture groups returns list[str]

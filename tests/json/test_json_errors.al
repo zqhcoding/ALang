@@ -1,5 +1,5 @@
-# Test json error paths - SPEC 12.3.9/12.3.10
-# Updated to new SPEC semantics: parse errors throw JSONDecodeError (with
+# Test json error paths
+# Updated: parse errors throw JSONDecodeError (with
 # .position/.line/.col/.doc); non-string args throw TypeError.
 import json
 

@@ -1,6 +1,6 @@
 #!al
 # Parser: class body parse shapes — attributes, methods, single
-# inheritance `class Child(Parent)` (SPEC §7.9.1), method override, and
+# inheritance `class Child(Parent)`, method override, and
 # multi-line method bodies. Semantics live in tests/class/; here we pin
 # that the grammar accepts the shapes and binds this/super correctly.
 

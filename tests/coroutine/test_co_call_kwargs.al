@@ -1,4 +1,4 @@
-# Keyword arguments in co calls (SPEC 13.1): a module-level function callee
+# Keyword arguments in co calls: a module-level function callee
 # resolves its keyword arguments statically (same de-kwargs contract as a
 # plain call); every other callee shape is rejected at compile time with a
 # guiding error (see the companion .expected file for those shapes).

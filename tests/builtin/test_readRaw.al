@@ -1,4 +1,4 @@
-# Test readRaw() builtin - SPEC 18.6
+# Test readRaw() builtin
 # readRaw(n) -> str|void: reads n raw bytes from stdin (EOF -> void)
 # Coroutine-aware
 

@@ -1,4 +1,4 @@
-# Channel edge-contract pins (SPEC 13.12): construction, tryRecv forms,
+# Channel edge-contract pins: construction, tryRecv forms,
 # close/drain semantics, typed errors, value round-trips, rendezvous FIFO.
 # Excluded here (known defect, see reviews/issues/): channelSelect case
 # validation (covered in test_co_channel_select_contract where behavior is conformant).
@@ -86,7 +86,7 @@ assert(dback == d && dback["k"][1] == 2, "dict identity round-trip")
 fback = cc.recv()
 assert(fback(1) == 2, "function round-trip")
 
-# rendezvous FIFO: wake order matches parking order (SPEC 13.12). Parking
+# rendezvous FIFO: wake order matches parking order. Parking
 # order is established by polling each sender to "waiting" before spawning
 # the next; which sender reaches its send first under parallel scheduling
 # is cross-coroutine timing and must not be pinned.

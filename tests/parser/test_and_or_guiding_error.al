@@ -1,6 +1,6 @@
 #!al
 # Guard: a bare `and` / `or` identifier must produce a guiding error that
-# names the real problem and points at `&&` / `||` (SPEC 15 has no and/or
+# names the real problem and points at `&&` / `||` (the reference has no and/or
 # operators; `not` is a keyword but `and` is not -- the asymmetry invites
 # Python-style mistakes).
 #

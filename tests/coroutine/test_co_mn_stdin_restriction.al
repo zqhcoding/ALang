@@ -1,5 +1,5 @@
 #!al
-# Parallel stdin contract (SPEC 13.14): worker-coroutine stdin reads are
+# Parallel stdin contract: worker-coroutine stdin reads are
 # fully supported - feedInput from one worker and reads from another are
 # serialized by the runtime's stdin lock, and main-coroutine reads keep
 # working. Single-worker mode exercises the same paths unrestricted.

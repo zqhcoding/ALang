@@ -1,14 +1,13 @@
 #!al
 # Pins for documented/ambiguous operator semantics discovered by the audit.
 #
-# 1. Chained comparison (SPEC 4.4.7): chained forms evaluate as
+# 1. Chained comparison: chained forms evaluate as
 #    "(0 < x) < 10" and are documented as unreliable - pinned here as the
-#    must use &&.
-# 2. && / || return values (SPEC 4.5 defines bool operands only): the
+#    current contract; range checks must use &&.
+# 2. && / || return values (bool operands only): the
 #    short-circuit path yields a constant bool, the taken path yields the
-#    right operand value. Pinned as the current contract until an owner
-#    ruling unifies it (stage-6 report, ambiguity A1).
-
+#    right operand value. Pinned as the current contract.
+#
 # chained comparison evaluates as (0 < x) < 10 -> false for x = 5
 x = 5
 assert(!(0 < x < 10), "chained comparison is (0<x)<10 = false, not a range check")

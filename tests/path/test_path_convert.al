@@ -1,4 +1,4 @@
-# Test path.isAbsolute/toSlash/fromSlash/expandUser - SPEC 12.3.7
+# Test path.isAbsolute/toSlash/fromSlash/expandUser
 import path
 import os
 import sys
@@ -138,7 +138,7 @@ try {
 # --- expandUser ---
 
 # ~ expands to $HOME
-# getEnv returns void for unset vars (SPEC); default "" covers both cases
+# getEnv returns void for unset vars ; default "" covers both cases
 home = os.getEnv("HOME", "")
 if home == "" && sys.platform == "windows" {
   home = os.getEnv("USERPROFILE")

@@ -1,6 +1,6 @@
 #!al
 # JIT/interpreter equivalence for comparisons and short-circuit operators in
-# hot loops (SPEC 4.2 comparison rules, 4.5 short-circuit): int/float
+# hot loops (comparison rules, 4.5 short-circuit): int/float
 # promotion inside the recorded compare, cross-type equality silence,
 # the documented chained-comparison form, and && / || return-value contract.
 
@@ -27,7 +27,7 @@ function CmpLoop(iters) {
 }
 
 r = CmpLoop(2000)
-# Per SPEC 4.4.7 chained comparison is (0 < i) < 10: for i >= 10 the LHS
+# chained comparison is (0 < i) < 10: for i >= 10 the LHS
 # bool true compares false against 10 -> never taken; for i < 10 it is
 # true < 10 -> also cross-type false. So the branch never fires and the
 # 1 != "1" add is the only contributor.

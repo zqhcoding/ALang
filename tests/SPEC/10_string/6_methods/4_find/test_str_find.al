@@ -1,6 +1,6 @@
 #!al
 
-# SPEC 10.6.4: Find substring
+# Find substring
 
 s = "hello world"
 
@@ -20,4 +20,4 @@ assert(s.rfind("xyz") == -1)
 assert(s.contains("world"))
 assert(!s.contains("xyz"))
 
-<: "PASS: §10.6.4 find\n"
+<: "PASS: find\n"

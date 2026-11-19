@@ -37,7 +37,7 @@ struct GcLastCollect {
     kCompleted,  // the convergence loop finished: the last round reclaimed
                  // nothing and every queue was empty
     kTruncated,  // the round cap fired while rounds still reclaimed or queues
-                 // still held work (the #281-family ambiguous-verdict shapes
+                 // still held work (ambiguous-verdict shapes
                  // keep a full round busy forever)
     kDeferred,   // registered inside a GcGuard window - the guard holder never
                  // reaches a safepoint until the guard ends, so the round

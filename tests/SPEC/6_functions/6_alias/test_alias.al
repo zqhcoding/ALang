@@ -7,4 +7,4 @@ method H() { return 3 }
 assert(H() == 3)
 function K() { return 4 }
 assert(K() == 4)
-<: "PASS: §6.6 function alias keywords\n"
+<: "PASS: function alias keywords\n"

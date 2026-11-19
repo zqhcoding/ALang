@@ -1,5 +1,5 @@
 #!al
-# Workspace watcher consistency (design decision 7): changes made to
+# Workspace watcher consistency: changes made to
 # workspace .al files OUTSIDE the server (created, modified, deleted by
 # the test process) reach the index through the platform watcher thread;
 # the server rebuilds the index debounced and workspace/symbol reflects

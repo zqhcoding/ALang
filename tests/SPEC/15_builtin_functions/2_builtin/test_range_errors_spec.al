@@ -1,5 +1,5 @@
 #!al
-# SPEC 15.2: range() error paths
+# range() error paths
 # range(s, e, step) with step=0 throws RuntimeError
 
 # step=0 throws

@@ -1,4 +1,4 @@
-# Test path constants - SPEC 12.3.7
+# Test path constants
 import path
 
 # path.sep is a string of length 1

@@ -1,4 +1,4 @@
-# waitAll / waitAny combinator contract pins (SPEC 13.2.5 / 13.2.6) plus
+# waitAll / waitAny combinator contract pins plus
 # handle .wait() edge semantics (13.2.4). Deterministic by construction:
 # gated coroutines (atomic spin on yield) so completion order is commanded,
 # never raced. Excluded here (known defect, see reviews/issues/):
@@ -97,9 +97,9 @@ assert(wc.result == 1, "gated child finishes after waitAny timeout")
 
 # faulting children observed via waitAll and waitAny: the rethrow is
 # catchable, idempotent, and identical across runtimes (the observation
-# rethrow preserves the original class name, SPEC 22.8). The faulted
+# rethrow preserves the original class name). The faulted
 # child is listed FIRST: a fault floating at a scheduling point before its
-# observation kills a single-worker process by design (SPEC 13.6/13.14
+# observation kills a single-worker process by design (the
 # defer only in parallel).
 f = co Boom()
 g = co Ok(3)
@@ -115,7 +115,7 @@ try {
 } catch e {
     assert(type(e).name == "Exception", "fault class on repeat: " + type(e).name)
 }
-# waitAny: returns the faulted child's index (no interception, SPEC 13.2.6)
+# waitAny: returns the faulted child's index (no interception)
 q = co Boom()
 qi = waitAny([q])
 assert(qi == 0, "waitAny over a faulted child returns its index")

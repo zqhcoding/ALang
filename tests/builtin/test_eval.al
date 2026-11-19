@@ -1,4 +1,4 @@
-# Test eval() builtin - SPEC 18.6
+# Test eval() builtin
 # eval(code[, globals, locals]) -> any: compile+exec, return last expr value
 
 # Simple expression
@@ -70,10 +70,9 @@ try {
     assert(true)
 }
 
-# RED: eval with unclosed parenthesis crashes the process (exit 1) instead of
-# throwing a catchable RuntimeError. SPEC §18.6 says "compile errors throw
-# RuntimeError". This is an impl bug, not tested here to avoid crashing the runner.
-# Documented for future fix.
+# eval with unclosed parenthesis must throw a catchable RuntimeError, not
+# crash the process (exit 1). Compile errors from eval'd code surface as
+# catchable RuntimeError like every other eval failure.
 
 # Type mismatch: non-string code
 try {

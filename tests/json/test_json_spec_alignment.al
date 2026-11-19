@@ -1,4 +1,4 @@
-# SPEC 12.3.10 alignment guards: typed errors, cycle detection, codepoint positions
+# alignment guards: typed errors, cycle detection, codepoint positions
 import json
 
 # --- stringify: indent must be int or void ---
@@ -36,7 +36,7 @@ try {
   assert(false, "expected TypeError, got: " + type(e).name)
 }
 
-# --- stringify: void value maps to null (SPEC table) ---
+# --- stringify: void value maps to null ---
 assert(json.stringify(void) == "null")
 assert(json.dumps({"k": void}) == "{\"k\":null}")
 

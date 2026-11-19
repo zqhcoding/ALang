@@ -2,7 +2,7 @@ import http
 import time
 import json
 
-# --- handler recipes replacing the removed data serve modes (SPEC 12.3.3) ---
+# --- handler recipes replacing the removed data serve modes ---
 # Replicates the old route-dict serve contract: GET/HEAD/DELETE/OPTIONS
 # answer the static body; POST/PUT/PATCH echo the request body with the
 # X-Test header appended (the contract the route-mode tests assert).
@@ -94,7 +94,7 @@ callCount = _state["count"]
 
 # chunkCb must have been called EXACTLY once (no trailing bursts delivered).
 assert(callCount == 1, "chunkCb called " + str(callCount) + " times after abort (expected 1)")
-# Abort returns the partial Response (spec sec.12.3.3): status 200, body from the
+# Abort returns the partial Response: status 200, body from the
 # delivered chunk(s). The four burst writes may coalesce into one TCP segment,
 # so the first (only) callback invocation may already carry later frames --
 # only "first" is guaranteed to be in the body.

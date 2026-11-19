@@ -1,6 +1,6 @@
 #!al
 # Guard: the 1-argument range loop specialization must match the documented
-# range() semantics (SPEC 5.2.3: range materializes an int list immediately)
+# range() semantics (range materializes an int list immediately)
 # and the observable behavior of the 2-argument form.
 #
 # Today the 1-arg lowering re-evaluates the bound expression every iteration

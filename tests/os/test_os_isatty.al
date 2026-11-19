@@ -1,4 +1,4 @@
-# Test os.isatty / os.consoleOwned - SPEC 12.3.9
+# Test os.isatty / os.consoleOwned
 import os
 
 # isatty: bool for the default fd (stdin) and for explicit fds; both

@@ -1,4 +1,4 @@
-# Generator contract pins (SPEC 13.9.1): exhaustion, terminal rethrow,
+# Generator contract pins: exhaustion, terminal rethrow,
 # static generator detection, parameter/this binding, iteration integration,
 # blocking bodies, nested next, bare-yield co-block. Excluded (known
 # defects, see reviews/issues/): type().name of a generator object, and the
@@ -44,7 +44,7 @@ try {
     assert(e.message == "gen-boom", "body exception message")
 }
 # repeat next() after the fault keeps the original class and message
-# (SPEC 13.9.1 "subsequent next() throws the same exception"; unified by
+# (subsequent next() throws the same exception; unified by
 # the generator terminal-fault fix, see reviews/issues/)
 try {
     g2.next()

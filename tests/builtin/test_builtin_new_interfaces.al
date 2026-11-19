@@ -1,4 +1,4 @@
-# SPEC §18.6: builtin new interfaces - isinstance, hasattr, getattr, setattr, repr, etc.
+# builtin new interfaces - isinstance, hasattr, getattr, setattr, repr, etc.
 import sys
 
 # Test 1: isinstance

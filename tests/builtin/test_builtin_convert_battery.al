@@ -1,5 +1,5 @@
 #!al
-# Conversion intrinsic battery (SPEC 18.6 type-conversion + char sections).
+# Conversion intrinsic battery (type-conversion + char sections).
 # Pins include two documented-ambiguous lenient parses (int/float of trailing
 # garbage), kept until an owner ruling changes them.
 

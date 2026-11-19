@@ -1,5 +1,5 @@
 # Generators: `yield expr` marks the function a generator; calling it returns
-# a generator object consumed via next()/for-in/iter() (SPEC 13.9).
+# a generator object consumed via next()/for-in/iter().
 import time
 
 function CountTo(n) {

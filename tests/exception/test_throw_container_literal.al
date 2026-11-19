@@ -1,6 +1,6 @@
 #!al
 # Guard: `throw <list literal>` must throw the list value itself
-# (SPEC 18.1.1: throw accepts arbitrary values).
+# (throw accepts arbitrary values).
 #
 # Current behavior: the parser yields no value expression for a list literal
 # directly after `throw`, so the statement compiles as a BARE re-throw

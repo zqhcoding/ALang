@@ -1,6 +1,6 @@
 #!al
 
-# SPEC 12.3.6: empty
+# empty
 
 assert(set().empty())
 
@@ -12,4 +12,4 @@ assert(!s.empty())
 s.clear()
 assert(s.empty())
 
-<: "PASS: §12.3.6 empty\n"
+<: "PASS: empty\n"

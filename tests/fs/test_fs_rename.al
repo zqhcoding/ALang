@@ -1,5 +1,5 @@
-# Test fs.rename - SPEC 12.3.6
-# Updated to new SPEC semantics: rename returns void, errors throw typed exceptions.
+# Test fs.rename
+# Updated: rename returns void, errors throw typed exceptions.
 import fs
 
 SRC = "/tmp/alang_fs_rename_src.txt"

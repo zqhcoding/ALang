@@ -1,5 +1,5 @@
 # A class defined inside a function body: its methods reference the enclosing
-# function's local variable. Per SPEC 6.7.1 the read resolves automatically
+# function's local variable. the read resolves automatically
 # through an upvalue, and the write with `extern` must reach the outer
 # variable. The closure created for the method during class instantiation
 # carries the captured upvalue array; the method-call dispatch must bind that

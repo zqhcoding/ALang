@@ -1,5 +1,5 @@
 #!al
-# §7.5.8: builtin symbol shadowing vs class method name collision
+# builtin symbol shadowing vs class method name collision
 #
 # Verified rules:
 # 1. A class method whose name collides with a global intrinsic (e.g. `format`)
@@ -39,4 +39,4 @@ function GetFmt() {
 }
 assert(GetFmt() == "user-string", "module var shadows intrinsic in fn scope")
 
-<: "PASS: §7.5.8 builtin shadowing vs class method\n"
+<: "PASS: builtin shadowing vs class method\n"

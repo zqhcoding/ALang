@@ -1,5 +1,5 @@
 #!al
-# SPEC 8.1.2: try/finally
+# try/finally
 fin1 = false
 try { } finally { fin1 = true }
 assert(fin1)
@@ -13,4 +13,4 @@ fin3 = false
 try { try { throw "inner" } finally { fin3 = true } } catch e { }
 assert(fin3)
 
-<: "PASS: §8.1.2 try/finally\n"
+<: "PASS: try/finally\n"

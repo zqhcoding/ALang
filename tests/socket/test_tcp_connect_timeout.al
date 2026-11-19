@@ -1,4 +1,4 @@
-# SPEC §12.3.2/§27: tcpConnect(tcp timeout param) and typed socket exceptions.
+# tcpConnect(tcp timeout param) and typed socket exceptions.
 #   - connect to a non-listening port throws ConnectionRefusedError (.peerHost/.peerPort)
 #   - connect to a delayed/never-accepting peer with a short timeout throws TimeoutError (.timeoutSec)
 #   - tcpRecv with a timeout on a silent peer throws TimeoutError (.timeoutSec)

@@ -1,6 +1,6 @@
 #!al
 
-# SPEC 10.6.12: String subscript access
+# String subscript access
 
 s = "hello"
 assert(s[0] == "h")
@@ -17,4 +17,4 @@ assert(s[2] == "l")
 assert(s[3] == "l")
 assert(s[4] == "o")
 
-<: "PASS: §10.6.12 subscript\n"
+<: "PASS: subscript\n"

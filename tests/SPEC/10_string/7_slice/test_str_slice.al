@@ -1,6 +1,6 @@
 #!al
 
-# SPEC 10.7: String/array slice
+# String/array slice
 
 s = "hello world"
 
@@ -29,4 +29,4 @@ assert(s[:-5] == "hello ")
 assert(s[1:4] == "ell")
 assert(s[6:11] == "world")
 
-<: "PASS: §10.7 slice\n"
+<: "PASS: slice\n"

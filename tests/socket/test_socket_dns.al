@@ -1,4 +1,4 @@
-# Test socket.dnsResolve - SPEC 12.3.2
+# Test socket.dnsResolve
 # dnsResolve is async (coroutine-based); must be called in `co` context.
 import socket
 
@@ -29,7 +29,7 @@ assert(result2.contains("0") || result2.contains("1") || result2.contains("2") |
        result2.contains("4") || result2.contains("5") || result2.contains("6") || result2.contains("7") ||
        result2.contains("8") || result2.contains("9"))
 
-# Type mismatch throws TypeError (SPEC §12.3.2)
+# Type mismatch throws TypeError
 try {
     socket.dnsResolve(42)
     assert(false, "dnsResolve(42) should throw TypeError")
@@ -57,7 +57,7 @@ try {
     assert(false, "should throw TypeError, got: " + type(e).name)
 }
 
-# Non-existent host throws DnsError (SPEC §12.3.2)
+# Non-existent host throws DnsError
 function ResolveNonExistent() {
     try {
         socket.dnsResolve("zzzz.invalid")

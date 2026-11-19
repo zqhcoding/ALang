@@ -1,7 +1,7 @@
 # Pin: waitAll/waitAny validate every list element as a coroutine handle even
 # when the list is a pure-int list (intMode storage keeps elements out of the
 # object vector; the intrinsics must flush before validating).
-# SPEC 13.2.5/13.2.6: non-handle elements raise TypeError.
+# non-handle elements raise TypeError.
 
 try {
   waitAll([1, 2])

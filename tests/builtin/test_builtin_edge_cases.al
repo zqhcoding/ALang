@@ -1,4 +1,4 @@
-# SPEC §18.6: int("08") throws ValueError (invalid octal); int hex/octal; bool truthiness; len codepoints
+# int("08") throws ValueError (invalid octal); int hex/octal; bool truthiness; len codepoints
 # Edge case tests for builtin type conversion and checking
 
 # Test 1: int("0x1F") parses as hex (base autodetect)
@@ -99,7 +99,7 @@ try {
 
 # Test 18: str conversion
 assert(str(42) == "42")
-assert(str(3.14).contains("3.14"))  # float formatting via ToString (SPEC 18.6), same as print
+assert(str(3.14).contains("3.14")) # float formatting via ToString, same as print
 assert(str(true) == "true")
 assert(str(void) == "void")
 

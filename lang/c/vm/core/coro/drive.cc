@@ -554,7 +554,7 @@ Slot VM::IntrinsicWaitAny(const SlotArgsView &args) {
       MnEnterSafepointIfRequested();
     }
     if (fatalPanicPending_.load(std::memory_order_acquire)) {
-      // A worker hit an unrecovered panic (SPEC 13.6): no further user code
+      // A worker hit an unrecovered panic: no further user code
       // may run - tear down and exit here (only the coordinator may).
       RunFatalPanicExit();
     }
@@ -598,7 +598,7 @@ Slot VM::IntrinsicWaitAny(const SlotArgsView &args) {
       // target is always driven (same contract as RunCoroUntilDone driving
       // its target - the observer explicitly waits on it, the yield-park
       // freeze would deadlock the very wait that holds the handle);
-      // bystander frames respect the rotation freeze (SPEC 13.8) with the
+      // bystander frames respect the rotation freeze with the
       // same valve and blocked-target lift as the round-robin pump.
       bool isTarget = false;
       for (auto *hf : targets) {
@@ -1027,7 +1027,7 @@ depthCapResolved:
       }
       MnEnterSafepointIfRequested();
       if (fatalPanicPending_.load(std::memory_order_acquire)) {
-        // A worker hit an unrecovered panic (SPEC 13.6): no further user code
+        // A worker hit an unrecovered panic: no further user code
         // may run - tear down and exit here (only the coordinator may).
         RunFatalPanicExit();
       }
@@ -1061,7 +1061,7 @@ depthCapResolved:
         // unrelated timeout event fired, stalling the whole request.
         break;
       }
-      // Cooperative rotation contract (SPEC 13.8): a coroutine parked by its
+      // Cooperative rotation contract: a coroutine parked by its
       // own bare `yield` stays frozen out of the rotation while its handle is
       // held, so the parked-at-yield observation ("suspended") is
       // deterministic on every platform and under stress preemption. The
@@ -1250,7 +1250,7 @@ depthCapResolved:
           // I/O threads (BlockingWorkQueue + CoroCompletionHub), stdin watchers,
           // and timers. The internal postFd is always in the epoll set so
           // completions are always deliverable even without external watchers.
-          // Pump-quiescence deadlock backstop (SPEC 13.3): the park-time check
+          // Pump-quiescence deadlock backstop: the park-time check
           // is conservative while other slices are live, so a mutual park that
           // raced past it reaches here instead - nothing running, nothing
           // queued, no native completion pending, no event-loop work. Blocking

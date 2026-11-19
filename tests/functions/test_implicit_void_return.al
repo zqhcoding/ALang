@@ -1,6 +1,6 @@
 #!al
 # Guard: a function whose only return paths sit inside an `if` (no trailing
-# return) must yield void on the fall-through path (SPEC 5.4.6: bare return
+# return) must yield void on the fall-through path (bare return
 # and fall-through both produce void; 18.2 void semantics).
 #
 # Today the compiler sees the if-body's ReturnVal as the function's last

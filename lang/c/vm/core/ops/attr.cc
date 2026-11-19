@@ -266,7 +266,7 @@ void VM::InstLoadAttr(ssize_t offset) {
     if (attrObj->chanData != nullptr) {
       // Channel attributes: ch.len / ch.closed (read-only views). Under the
       // channel mutex: parallel workers mutate buffer/closed under it
-      // (SPEC 13.14 serialization contract); an unlocked read races torn
+      // (serialization contract); an unlocked read races torn
       // deque updates.
       if (attrId == nameIntern_.Intern("len")) {
         size_t len = 0;
@@ -879,7 +879,7 @@ void VM::InstLoadSubscript(ssize_t offset) {
   // Dict subscript access: d[key] where key can be any hashable type
   if (entitySlot.IsObject() && entitySlot.GetPtr() != nullptr) {
     Object *obj = static_cast<Object *>(entitySlot.GetPtr());
-    // Weak dict family subscript read (spec 15.5: the weak dict surface
+    // Weak dict family subscript read (the weak dict surface
     // matches the plain dict). Route through the method bridge so the
     // wrapper/upgrade protocol stays in one place; a missing key raises
     // KeyError exactly like the plain dict form.
@@ -977,10 +977,10 @@ void VM::InstLoadSubscript(ssize_t offset) {
 //   the cursor lives inside the Iterator object, so idx is passed through.
 // - List / String / Bytes: index-based element access identical to
 //   LoadSubscript semantics, with the cursor read from idx.
-// Dict gains direct support (spec 10.4): the cursor indexes the dense
+// Dict gains direct support: the cursor indexes the dense
 // insertion-ordered entry storage and yields keys - no iterator object is
 // allocated and the live entry count is re-read every iteration, matching
-// the list path. Set direct iteration stays rejected (spec 5.2.2 closed
+// the list path. Set direct iteration stays rejected (closed
 // form list - iterate .members() or iter(s) explicitly).
 void VM::InstForInAdvance(ssize_t jumpTarget) {
   LOG_D << "ForInAdvance jumpTarget=" << jumpTarget;
@@ -1012,7 +1012,7 @@ void VM::InstForInAdvance(ssize_t jumpTarget) {
       CurrentStack().EmplaceBack(Slot::Int(idx + 1));
       return;
     }
-    // --- Dict (spec 10.4: `for k : d` yields keys in first-insertion order) ---
+    // --- Dict (`for k : d` yields keys in first-insertion order) ---
     // The hidden idx local is the cursor: entry `cursor` of the dense
     // insertion-ordered storage (dead entries skipped, live length re-read
     // every iteration - same live-view semantics as the list path). No
@@ -1054,7 +1054,7 @@ void VM::InstForInAdvance(ssize_t jumpTarget) {
         return;
       }
       if (wc->mode == WeakContainer_WeakSet) {
-        // WeakSet direct for-in (spec 15.5): walk the inner set's live
+        // WeakSet direct for-in: walk the inner set's live
         // members, upgrading weak wrappers to their referents.
         if (inner->setData == nullptr) {
           E().frame_->pc = jumpTarget;
@@ -1245,8 +1245,8 @@ void VM::InstStoreSubscript(ssize_t offset) {
   const auto &valueSlot = *(CurrentStack().rbegin() + 2);
 
   if (entitySlot.IsString()) {
-    // String target: the store path cannot mutate a string (immutability,
-    // SPEC 9); naming the string keeps the diagnostic from pointing users
+    // String target: the store path cannot mutate a string (strings are
+    // immutable); naming the string keeps the diagnostic from pointing users
     // at the list path.
     throw TypeError("string does not support subscript assignment (strings are immutable); build a new string instead",
                     GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
@@ -1272,7 +1272,7 @@ void VM::InstStoreSubscript(ssize_t offset) {
   CycleInsertionCheck(reinterpret_cast<GcHeader *>(obj), indexSlot);
   CycleInsertionCheck(reinterpret_cast<GcHeader *>(obj), valueSlot);
 
-  // Weak dict family subscript store (spec 15.5: the weak dict surface
+  // Weak dict family subscript store (the weak dict surface
   // matches the plain dict; its own example is d["cache"] = big). Route
   // through the method bridge so the weak-side wrapping protocol stays in
   // one place. WeakSet stays rejected like the plain set (no subscript
@@ -1334,7 +1334,7 @@ void VM::InstStoreSubscript(ssize_t offset) {
                        GetCurrentColStart(), GetCurrentColLen());
     }
     if (static_cast<size_t>(index) >= arr->Len()) {
-      // Gap-fill auto-extend (spec 8.4): gaps become int 0 so no
+      // Gap-fill auto-extend: gaps become int 0 so no
       // <invalid>/void slot can leak into user data (int-mode resize
       // already fills 0), and a hard ceiling keeps a garbage index from
       // turning a single store into an unbounded allocation.
@@ -1820,8 +1820,8 @@ const Slot *VM::FindAttrForCall(Object *obj, uint32_t attrId) {
 }
 
 // Resolve the per-instance method closure that carries captured upvalues.
-// A method whose body references enclosing function locals (SPEC 6.7.1
-// auto-upvalue) is compiled with freeVarNames and gets a fresh closure per
+// A method whose body references enclosing function locals (auto-upvalue)
+// is compiled with freeVarNames and gets a fresh closure per
 // instance at class-init time (BuildClassInitVarsCache refuses to snapshot
 // free-var methods); the closure is stored in the instance's flatAttrs under
 // the method's symbol slot. The method-table dispatch paths only carry the

@@ -156,7 +156,7 @@ static bool StripJsoncNoise(const std::string &in, std::string &out, std::vector
       i++;  // point at '/'
       continue;
     }
-    // NaN / Infinity always rejected (SPEC)
+    // NaN / Infinity always rejected
     if (JsonScanToken(in, i, "NaN") || JsonScanToken(in, i, "Infinity") || JsonScanToken(in, i, "-Infinity") ||
         JsonScanToken(in, i, "+Infinity")) {
       return false;
@@ -180,7 +180,7 @@ static bool StripJsoncNoise(const std::string &in, std::string &out, std::vector
 // ============================================================
 // Decode: cJSON tree -> LangSlot
 // ============================================================
-// ===== Number fidelity (SPEC sec.12.3: numbers survive a parse/stringify
+// ===== Number fidelity (numbers survive a parse/stringify
 // round-trip with both value and type intact) =====
 // cJSON parses every number through strtod and keeps no literal text, so two
 // literal shapes lose information: integers beyond 2^53 lose low bits before
@@ -371,7 +371,6 @@ static LangSlot CjsonItemToSlot(LangModuleApi *api, cJSON *item) {
       }
       // Magnitude beyond int64: strtoll would silently clamp at the
       // boundary, so degrade to float exactly like the >= 2^64 token path
-      // (SPEC sec.12.3).
       return api->MakeFloat(strtod(intLit, nullptr));
     }
     return api->MakeString(item->valuestring);
@@ -380,7 +379,7 @@ static LangSlot CjsonItemToSlot(LangModuleApi *api, cJSON *item) {
     double d = item->valuedouble;
     // Int64-range integral values become int (no 1e15 cap: doubles >= 2^53
     // that pass the integral test are exactly representable); beyond the
-    // int64 boundary they stay float (SPEC sec.12.3).
+    // int64 boundary they stay float.
     if (d >= -9223372036854775808.0 && d < 9223372036854775808.0 && d == floor(d)) {
       return api->MakeInt(static_cast<int64_t>(d));
     }
@@ -776,7 +775,7 @@ LangSlot JsonStringify(LangModuleApi *api, LangSlot *args, int argc) {
     api->ThrowTypedError(api, "TypeError", "stringify requires a value argument");
     return api->MakeString("");
   }
-  // Signature per SPEC: stringify(value, indent=void, sortKeys=false)
+  // Signature: stringify(value, indent=void, sortKeys=false)
   int indent = 0;
   if (argc >= 2 && args[1].type != LANG_SLOT_VOID) {
     if (args[1].type != LANG_SLOT_INT) {
@@ -795,7 +794,7 @@ LangSlot JsonStringify(LangModuleApi *api, LangSlot *args, int argc) {
   }
   // Top-level strictness: module namespaces / class instances and callables
   // have no JSON representation; serializing them as {} / null would mask
-  // data loss behind a valid document (SPEC sec.12.3 stringify table).
+  // data loss behind a valid document (stringify table).
   // Nested occurrences keep the documented degradation (null / skipped).
   const LangSlot &top = args[0];
   if (top.type == LANG_SLOT_FUNCTION || top.type == LANG_SLOT_ITERATOR ||

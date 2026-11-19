@@ -1,5 +1,5 @@
 #!al
-# SPEC 20.6: native-module loading gate -- --no-native forbids every
+# native-module loading gate -- --no-native forbids every
 # dlopen (stdlib natives included); --allow-native=<mod> whitelists; the
 # ungated default imports normally.
 import fs
@@ -17,4 +17,4 @@ assert(r.find("fs.write") >= 0, %"whitelisted import still passes the function-l
 r = os.popen(%"{bin} {dir}/native_child_fs.al 2>&1")
 assert(r.find("WROTE") >= 0, %"ungated import must succeed, got: {r}")
 fs.removeFile("native_out_tmp.txt")
-<: "PASS: §20.6 native load gate"
+<: "PASS: native load gate"

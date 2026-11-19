@@ -1,5 +1,5 @@
 #!al
-# Positive pins: exception propagation to the .result waiter (SPEC 13.6).
+# Positive pins: exception propagation to the .result waiter.
 # A fail-fast coroutine (main reaches .result before any slice boundary)
 # surfaces its exception as a catchable RuntimeError at .result, and main
 # continues normally afterwards.

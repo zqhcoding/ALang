@@ -1,5 +1,5 @@
 #!al
-# empty blocks and degenerate bodies (SPEC §17.2)
+# empty blocks and degenerate bodies
 x = 0
 if true { }
 if false { } else { }
@@ -20,6 +20,6 @@ assert(r == void)
 # empty class body instantiates fine
 class Bare { }
 b = Bare()
-assert(type(b).name == "Bare")  # instances report their class name (SPEC 18.3)
+assert(type(b).name == "Bare") # instances report their class name
 
 <: "empty blocks PASS"

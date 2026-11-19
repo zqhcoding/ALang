@@ -1,4 +1,4 @@
-# Test signal module: waitSignal timeout semantics (SPEC 12.3.13)
+# Test signal module: waitSignal timeout semantics
 # The timeout/probe blocks run on both platforms using a platform-conditional
 # signal name. The delivery-wakes-early block needs os.kill self-delivery
 # (POSIX user signals) - Windows delivery is covered by test_signal_winch.al.

@@ -72,7 +72,7 @@ typedef struct StmtNode {
     struct {
       ExprConstPtr name{nullptr};
       ExprConstPtr typeName{nullptr};
-      bool isConst{false};  // `const x : T` -- read-only binding (spec 3.4/6.x)
+      bool isConst{false};  // `const x : T` -- read-only binding
     } TypeDecl;
     struct {
       ExprConstPtr target{nullptr};

@@ -175,7 +175,7 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
           // Native classes carry no compiler Code entry (classCodeIndex sentinel);
           // their ClassInfo has attrNames without attrDefaults, so the copy loops
           // below would index an empty vector. Inheritance from native classes is
-          // unsupported (SPEC sec.7.11) -- reject with a guiding compile error.
+          // unsupported -- reject with a guiding compile error.
           if (baseInfo.classCodeIndex == static_cast<size_t>(-1)) {
             frontend::RaiseFrontendFatal(
               parser_->filename(), lineno, name->columnStart, nameColLen,
@@ -388,7 +388,7 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
   // Register a preliminary ClassInfo before nested classes and method bodies
   // compile. CompileCall's initializer paths read classInfos_ for the attribute
   // table; without this entry the in-flight class resolves to an empty ClassInfo
-  // and self-construction (spec 7.5.7 priority #2, 7.2.3) fails with misleading
+  // and self-construction (the construction-priority rules) fails with misleading
   // "too many arguments ... (max: 0)" / "symbol ... not found" errors. Attribute
   // defaults reference AST literals, and the sequential-initializer path falls
   // back to compiling them when class constants are not built yet. The full
@@ -465,7 +465,7 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
         }
 
         // Objects are constructed through attribute initializers and the
-        // initializer call (SPEC 7.2); no method runs during construction.
+        // initializer call; no method runs during construction.
         // A method sharing its class's name reads like a constructor, so
         // reject the definition outright.
         if (mName == className) {
@@ -473,16 +473,16 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
                                        methodColLen,
                                        "method '" + mName +
                                          "' cannot share its class's name: objects are constructed through "
-                                         "attribute initializers, no method is invoked at construction (SPEC 7.2)");
+                                         "attribute initializers, no method is invoked at construction");
         }
-        // Guiding diagnostic (SPEC 7.2): Python/JS corpus defines constructors
+        // Guiding diagnostic: Python/JS corpus defines constructors
         // as '__init__'/'constructor'; ALang has no constructor protocol, so
         // such a method would compile but silently never run.
         if (mName == "__init__" || mName == "constructor") {
           frontend::RaiseFrontendFatal(parser_->filename(), methodName->lineStart, methodName->columnStart,
                                        methodColLen,
                                        "ALang has no constructors; use attribute initializers and '" + className +
-                                         "(name=value)' initializer calls (SPEC 7.2)");
+                                         "(name=value)' initializer calls");
         }
 
         InstCall defineMethod = {.inst = Inst_DefineFunc,
@@ -620,14 +620,14 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
           } else if (argStmt->type == StmtType_Assign && argStmt->stmt.Assign.target->type == ExprType_Name) {
             argName = *argStmt->stmt.Assign.target->expr.Name.identifier;
             if (argStmt->stmt.Assign.value->type != ExprType_Literal) {
-              // SPEC sec.6.2.1: parameter defaults must be literals. Methods
+              // parameter defaults must be literals. Methods
               // previously accepted the declaration (the End placeholder made
               // the parameter required) and failed calls at runtime with
               // "missing required argument" -- reject at compile time the
               // same way module-level functions are.
               frontend::RaiseFrontendFatal(parser_->filename(), argStmt->lineStart,
                                            argStmt->stmt.Assign.value->columnStart, 1,
-                                           "method parameter default must be a literal (SPEC sec.6.2.1)");
+                                           "method parameter default must be a literal");
             }
             if (argStmt->stmt.Assign.value->type == ExprType_Literal) {
               const auto &literal = argStmt->stmt.Assign.value->expr.Literal;
@@ -670,7 +670,7 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
 
         // Process method body
         lastInst_ = {.inst = Inst_End, .offset = 0, .lineno = 0, .colStart = 0, .colLen = 0};
-        // Forward-local pre-scan (spec 6.7, see CompileFunction): registered
+        // Forward-local pre-scan (see CompileFunction): registered
         // after the params so the class-attribute filter can honor param
         // shadowing.
         PushForwardLocalNames(methodStmt.body, methodStmt.len);

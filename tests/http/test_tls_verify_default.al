@@ -1,5 +1,5 @@
 #!al
-# Guard: https certificate verification is ON by default (SPEC 12.3.2).
+# Guard: https certificate verification is ON by default.
 #
 # A local openssl s_server with a self-signed certificate stands in for a
 # self-signed/MITM host:

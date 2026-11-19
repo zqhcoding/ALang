@@ -1,6 +1,6 @@
 #!al
 # Positive pins: keyword-argument error paths on user functions are catchable
-# runtime TypeErrors (SPEC 6.3.5).
+# runtime TypeErrors.
 
 function Add(a, b) {
     return a + b

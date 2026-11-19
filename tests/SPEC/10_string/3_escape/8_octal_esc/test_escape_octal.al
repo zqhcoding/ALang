@@ -28,4 +28,4 @@ assert(b"\e" == b"\x1b")
 # values above \377 are compile errors
 # (guard: tests/lexer/test_escape_octal_range.expected)
 
-<: "PASS: 9.3.8 escape octal\n"
+<: "PASS: escape octal\n"

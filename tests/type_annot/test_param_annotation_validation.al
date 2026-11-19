@@ -1,5 +1,5 @@
 #!al
-# Parameter annotations are real constraints (SPEC 3.3.4): mismatches throw
+# Parameter annotations are real constraints: mismatches throw
 # a catchable TypeError at the call site; class annotations match via MRO.
 function Greet(name : str, times : int) {
   return %"hi {name} x{times}"

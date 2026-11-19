@@ -1,5 +1,5 @@
 #!al
-# SPEC 7.9.1: single inheritance - class B(A); attribute initializers are
+# single inheritance - class B(A); attribute initializers are
 # inherited regardless of their form (scalar literal, void, list, dict).
 class A { x = 1 }
 class B(A) { y = 2 }
@@ -25,4 +25,4 @@ class Override(Container) {
 o = Override()
 assert(len(o.items) == 1 && o.items[0] == 9, "child override wins")
 assert(o.n == 100, "sibling attrs keep parent defaults")
-<: "PASS: §7.9.1 single inheritance\n"
+<: "PASS: single inheritance\n"

@@ -60,7 +60,7 @@ if child {
   # The final converged round's freed ledger names the island exactly; the
   # grace/kept/ambig accounting must never leave a permanent Ambiguous leak
   # (ambig>0 on the LAST collect round would mean a verdict that never
-  # converges - the #281-family signature).
+  # converges - the kept-on-grace re-verdict signature).
   lastCollect = ""
   for ln : txt.split("\n") {
     if ln.contains("[GCROUND] kind=collect") {

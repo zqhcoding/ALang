@@ -1,5 +1,5 @@
 #!al
-# SPEC 3.8 (stage-4 ruling A): annotation validation does NO numeric
+# Annotation validation does NO numeric
 # widening, bidirectionally strict.
 #
 # The negative half (x : float = 5 / x : int = 5.5 are compile errors)

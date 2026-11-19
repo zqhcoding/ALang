@@ -1,4 +1,4 @@
-# SPEC sec.12.3.6: fs edge cases - binary mode, copyFile overwrite, rename, size on dir
+# fs edge cases - binary mode, copyFile overwrite, rename, size on dir
 import fs
 
 # Test 1: binary mode read returns bytes, text mode returns str
@@ -36,7 +36,7 @@ fs.removeFile("/tmp/test_edge_dst.txt")
 result = fs.copyFile  # just check function exists
 assert(type(fs.copyFile).name == "function" || type(fs.copyFile).name == "intrinsic")
 
-# Test 4: fs.size on directory returns -1 (SPEC: not inode size)
+# Test 4: fs.size on directory returns -1 (not inode size)
 fs.mkDir("/tmp/test_edge_sizedir", existOk=true)
 sz = fs.size("/tmp/test_edge_sizedir")
 assert(sz == -1, "size on directory should return -1, got: " + str(sz))

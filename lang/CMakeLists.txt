@@ -52,7 +52,7 @@ endif()
 add_executable(al cli/main.cc cli/options.cc cli/self_extract.cc cli/pack.cc cli/run_cmd.cc cli/capability_scan.cc)
 target_link_libraries(al ${ALANG_OBJ})
 
-# Create als language server (docs/design/als.md): links the same object
+# Create als language server: links the same object
 # set as al plus the lang/lsp sources (frontend facade, position model,
 # JSON-RPC over the vendored cJSON, feature handlers, formatter, stub
 # generation). Output goes next to al so bin/als -> ../lib keeps serving

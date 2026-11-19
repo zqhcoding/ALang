@@ -64,7 +64,7 @@ w3 = co function(tf) {
 }(f)
 r3 = w3.result
 assert(r3 == "TimeoutError", "worker waitAny timeout form (got " + str(r3) + ")")
-assert(f.state != "done", "timed-out target keeps running (SPEC 13.2.4)")
+assert(f.state != "done", "timed-out target keeps running")
 f.cancel()
 try {
     f.result

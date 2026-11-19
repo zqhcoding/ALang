@@ -51,7 +51,7 @@ Check("kw-key", str(sorted([1, 2, 3], key=Neg)) == "[3, 2, 1]")
 Check("kw-rev", str(sorted([1, 2, 3], reverse=true)) == "[3, 2, 1]")
 Check("kw-key-rev", str(sorted([1, 2, 3], key=Neg, reverse=true)) == "[1, 2, 3]")
 
-# --- stability: ties keep their original relative order (spec 8.7.8) ---
+# --- stability: ties keep their original relative order ---
 
 recs = [{"n": "b", "s": 2}, {"n": "a", "s": 2}, {"n": "c", "s": 1}]
 ByS = function(e) { return e["s"] }

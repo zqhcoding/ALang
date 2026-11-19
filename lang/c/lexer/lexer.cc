@@ -560,8 +560,8 @@ Token Lexer::GetLiteral() {
   SetLineInfo(&tok);
   if (tok.type == TokenType_InvalidString) {
     // Exception here. The token name carries a ready-made message when the
-    // scanner diagnosed a specific defect (e.g. trailing-dot float, issue
-    // #13); otherwise it is the generic malformed-literal error.
+    // scanner diagnosed a specific defect (e.g. trailing-dot float);
+    // otherwise it is the generic malformed-literal error.
     frontend::RaiseFrontendFatal(filename_, lineno_, column_, 1,
                                  tok.name.empty() ? "unexpected literal string format." : tok.name);
   }

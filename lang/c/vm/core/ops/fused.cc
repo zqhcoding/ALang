@@ -84,7 +84,7 @@ Object *VM::EnsureNativeModuleLoaded(const std::string &moduleName) {
   if (loadResult.handle == nullptr) {
     // Same contract as the POSIX path: a native library that fails to load
     // (garbage file, missing deps, bad PE) raises a catchable ImportError
-    // at import time (SPEC 8.3.5.13).
+    // at import time.
     throw ImportError(FormatModuleLoadError(moduleName, libPath, loadResult), GetCurrentFileName(), GetCurrentLineno(),
                       GetCurrentColStart(), GetCurrentColLen());
   }
@@ -255,7 +255,7 @@ void __attribute__((always_inline)) VM::InstBinaryAddConst(ssize_t offset) {
     GcUnref(reinterpret_cast<GcHeader *>(newObj));
     CurrentStack().EmplaceBack(std::move(slot));
   } else if (lhs.Type() == SlotBytes && cons.type == ConstType_bytes) {
-    // Bytes + bytes literal (SPEC sec.9.8: bytes follow Python 3 semantics).
+    // Bytes + bytes literal (bytes follow Python 3 semantics).
     Slot rhs = ConvertConstType(cons);
     GcBytes *lb = lhs.GetBytes();
     GcBytes *rb = rhs.GetBytes();
@@ -287,7 +287,7 @@ void __attribute__((always_inline)) VM::InstBinaryAddConst(ssize_t offset) {
         : stringPool_.StoreUniqueTrusted(std::move(result), GetSlotCodepointCount(lhs) + GetSlotCodepointCount(rhs)));
     CurrentStack().EmplaceBack(std::move(slot));
   } else if (lhs.Type() == SlotString || cons.type == ConstType_str || cons.type == ConstType_fstr) {
-    // Mixed str+non-str addition is a TypeError (SPEC sec.4.2: no implicit
+    // Mixed str+non-str addition is a TypeError (no implicit
     // concatenation) - "1 + \"s\"" must not silently produce "1s".
     Slot rhs = ConvertConstType(cons);
     throw TypeError(std::string("'") + GetSlotTypeStr(lhs) + "' and '" + GetSlotTypeStr(rhs) +
@@ -969,7 +969,7 @@ void VM::InstIncLocal(ssize_t offset) {
   } else if ((lhs.Type() == SlotString || cons.type == ConstType_str || cons.type == ConstType_fstr) &&
              cons.type != End) {
     // String concatenation: s = s + "str" - BOTH sides must be strings
-    // (SPEC sec.4.2: no implicit concatenation).
+    // (no implicit concatenation).
     if (lhs.Type() != SlotString || !(cons.type == ConstType_str || cons.type == ConstType_fstr)) {
       throw TypeError(std::string("'") + GetSlotTypeStr(lhs) + "' and '" +
                         std::string(ToStr(static_cast<LtId>(cons.type))) +
@@ -992,7 +992,7 @@ void VM::InstIncLocal(ssize_t offset) {
     }
     lhs = Slot::String(stringPool_.StoreUnique(std::move(result)));
   } else if (lhs.Type() == SlotBytes && cons.type == ConstType_bytes) {
-    // Bytes += bytes literal (SPEC sec.10.8.2) - same slab-routed concat as
+    // Bytes += bytes literal - same slab-routed concat as
     // the stack InstBinaryAddConst bytes path; the function-level GcGuard
     // covers the allocation window.
     GcBytes *lb = lhs.GetBytes();
@@ -1103,7 +1103,7 @@ void __attribute__((always_inline)) VM::InstArithAddLocal(ssize_t offset) {
         ? stringPool_.StoreUnique(std::move(result))
         : stringPool_.StoreUniqueTrusted(std::move(result), GetSlotCodepointCount(lhs) + GetSlotCodepointCount(rhs)));
   } else if (lhs.Type() == SlotBytes && rhs.Type() == SlotBytes) {
-    // Bytes + bytes concat (SPEC sec.10.8.2: b1 + b2 is legal bytes
+    // Bytes + bytes concat (b1 + b2 is legal bytes
     // concatenation). Same slab-routed buffer as the stack InstBinaryAdd
     // bytes path. No GcGuard: operands are rooted local slots (the string
     // branches above rely on the same) and the result is published to the
@@ -1121,10 +1121,10 @@ void __attribute__((always_inline)) VM::InstArithAddLocal(ssize_t offset) {
     }
     lhs = Slot::Bytes(GcNew<GcBytes>(std::move(result)));
   } else if (lhs.Type() == SlotString || rhs.Type() == SlotString) {
-    // Mixed str+non-str addition is a TypeError (SPEC sec.4.2: no implicit
-    // concatenation; sec.4.6.1: += is plain sugar for the binary form).
+    // Mixed str+non-str addition is a TypeError (no implicit
+    // concatenation; += is plain sugar for the binary form).
     // This fused path must agree with the stack InstBinaryAdd and the slice
-    // hot path, which reject the same shape (the sec.10.8.2 matrix: bytes
+    // hot path, which reject the same shape (the bytes matrix: bytes
     // never concat into str).
     throw TypeError(std::string("'") + GetSlotTypeStr(lhs) + "' and '" + GetSlotTypeStr(rhs) +
                       "' cannot be added; use str(x) for explicit conversion",

@@ -8,4 +8,4 @@ val *= 2
 assert(val == 210)
 val /= 10
 assert(val == 21.0)
-<: "PASS: §4.6.3 chained augmented assignment\n"
+<: "PASS: chained augmented assignment\n"

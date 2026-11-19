@@ -1,4 +1,4 @@
-# SPEC 14.2.4: c.wait([timeoutMs]) - bounded .result. Without a timeout it
+# c.wait([timeoutMs]) - bounded .result. Without a timeout it
 # behaves like .result; with one, expiry throws a catchable TimeoutError and
 # the coroutine itself keeps running (a later wait still returns the value).
 import time

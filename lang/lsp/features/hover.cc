@@ -17,7 +17,7 @@
 // textDocument/hover (features/hover.cc): the identifier at the position
 // resolves to the declaration form (annotation, initializer inference,
 // function signature, module import) plus the attached `#` doc-comment
-// block (SPEC 1.3). Stub knowledge (native modules, stdlib sources,
+// block. Stub knowledge (native modules, stdlib sources,
 // intrinsics, builtin methods) answers names the document does not
 // declare, including member access on imported modules and on typed
 // receivers. Resolution is name-based with a row-scope heuristic (the

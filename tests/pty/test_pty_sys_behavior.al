@@ -1,4 +1,4 @@
-# SPEC §12.3.11: pty.write returns int; §12.3.12: sys.platform returns "darwin" on macOS
+# pty.write returns int; sys.platform returns "darwin" on macOS
 import pty
 import os
 import sys

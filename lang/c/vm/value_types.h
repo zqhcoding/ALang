@@ -41,7 +41,7 @@ struct HeapFrame;
 namespace lang {
 namespace vm {
 
-// Mutex: non-reentrant, FIFO waiter queue (SPEC 13.13). The data is a raw
+// Mutex: non-reentrant, FIFO waiter queue. The data is a raw
 // C-heap allocation owned by the channel-style object (leaked at exit like
 // WaitGroupData/ChannelData).
 struct MutexWaiter {
@@ -68,13 +68,13 @@ struct MutexData {
   size_t ownedFrameDepth{0};
 };
 
-// Atomic int cell (SPEC 13.13): single-word RMW primitives; the M:N
+// Atomic int cell: single-word RMW primitives; the M:N
 // migration maps these onto std::atomic<int64_t> acquire/release.
 struct AtomicData {
   std::atomic<int64_t> value{0};
 };
 
-// coScope: structured-concurrency scope (SPEC 13.13). Children are
+// coScope: structured-concurrency scope. Children are
 // registered at run(); wait() joins all and applies fail-fast.
 struct ScopeData {
   mutable std::mutex mu;  // guards children registration (parallel workers)
@@ -251,7 +251,7 @@ struct Object {
   // Every attrs/flatAttrs write site must route its value through this
   // (call sites grep-able as NoteAttrValue). One predictable branch on the
   // hot path; concurrent writes on the same object are user-ordered per
-  // SPEC 13.5, same as the attrs themselves.
+  // Same tracking as the attrs themselves.
   void NoteAttrValue(const Slot &v) {
     if (!attrsEverHeldGc) {
       const void *p = v.GcPtr();
@@ -277,7 +277,7 @@ struct Object {
   // they must be deleted here. UnrefChildSlots and ClearChildSlots delete
   // them BEFORE calling this destructor and null the pointers; this
   // destructor is the safety net for objects freed outside those paths
-  // (SPEC 22.7: native payloads tied to the object lifetime). The data-struct
+  // (native payloads tied to the object lifetime). The data-struct
   // pins are released here for the same reason - the shared release paths
   // null the fields first, so this only fires for a free that bypassed them.
   ~Object() {

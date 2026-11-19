@@ -1,5 +1,5 @@
 #!al
-# Positive pins: extern scoping edges (SPEC 6.7/6.7.1).
+# Positive pins: extern scoping edges.
 # - extern with a comma-separated list declares several names
 # - extern declared after a local assignment does not rebind: writes keep
 #   going to the local

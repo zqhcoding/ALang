@@ -1,7 +1,7 @@
 #!al
 # LSP hover consistency: the declaration form (annotation, initializer
 # inference, signature, import) plus the attached `#` doc-comment block
-# (SPEC 1.3), the stub-manifest answers (native module functions,
+# , the stub-manifest answers (native module functions,
 # builtin methods on typed receivers), and the row-scope heuristic.
 
 import fs

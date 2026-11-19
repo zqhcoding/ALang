@@ -1,4 +1,4 @@
-# Test float() builtin - SPEC 18.6
+# Test float() builtin
 # float(x) -> float: int->convert, string->parse, bool->0.0/1.0
 
 # float from int

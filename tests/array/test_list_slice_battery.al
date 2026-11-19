@@ -1,5 +1,5 @@
 #!al
-# List slicing battery (SPEC 9.7 slice rules apply to lists): default bounds
+# List slicing battery (slice rules apply to lists): default bounds
 # per step sign, negative indexes, negative step, out-of-range clamping in
 # both directions, step=0 rejection, new-list identity.
 

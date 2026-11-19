@@ -1,4 +1,4 @@
-# SPEC §12.3.5: array new interfaces - linspace, diag, full, identity, fromBytes, .T, norm, trace, etc.
+# array new interfaces - linspace, diag, full, identity, fromBytes, .T, norm, trace, etc.
 import array
 
 # Test 1: linspace

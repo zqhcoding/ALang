@@ -7,4 +7,4 @@ function TripleAdd(x) {
 }
 result = TripleAdd(10)
 assert(result == 30)
-<: "PASS: §6.3.4 nested call\n"
+<: "PASS: nested call\n"

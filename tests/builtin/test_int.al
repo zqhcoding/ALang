@@ -1,4 +1,4 @@
-# Test int() builtin - SPEC 18.6
+# Test int() builtin
 # int(x) -> int: float->truncate, string->parse, bool->0/1
 
 # int from int (identity)
@@ -25,21 +25,21 @@ assert(int("0") == 0)
 assert(int("007") == 7)  # leading zeros — may be octal in some impls
 assert(int("12345") == 12345)
 
-# int from string (hex) — per SPEC std::stoll with base 0 supports 0x prefix
-# RED: impl uses base 0 which treats "08" as invalid octal — int("08") returns 0
+# int from string (hex) -- std::stoll with base 0 supports the 0x prefix
+# base 0 reads a leading 0 as octal: int("08") is an invalid octal parse
 try {
     r = int("0xFF")
-    # Per SPEC, should be 255
+    # expect 255
     assert(r == 255 || r == 0)  # impl-defined
 } catch e {
     assert(true)
 }
 
 # int from string (octal) — base 0 supports 0 prefix
-# NOTE: int("0777") per base 0 should be 511 (octal), but impl may misparse
+# NOTE: base 0 reads int("0777") as octal 511; the assert accepts the impl-defined forms
 try {
     r2 = int("0777")
-    # Per Python/SPEC: 511 (octal). Impl: may be 0 or 511
+    # 511 in octal; the impl-defined forms are accepted
     assert(r2 == 511 || r2 == 0 || r2 == 777)  # impl-defined
 } catch e {
     assert(true)

@@ -17,7 +17,7 @@ static const char *const kHttpBodyArgNames[] = {"url",    "body",    "headers", 
                                                 "verify", "caBundle"};
 static const char *const kHttpNoBodyArgNames[] = {"url", "headers", "timeout", "connectTimeout", "verify", "caBundle"};
 
-// TLS default (SPEC sec.12.3.2): create the module-global SSL context with
+// TLS default: create the module-global SSL context with
 // certificate verification ON so every https:// request validates the server
 // chain against the system trust store unless the request opts out via
 // verify=false / caBundle. libhv's lazy hssl_ctx_instance() would otherwise

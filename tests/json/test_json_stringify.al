@@ -1,5 +1,5 @@
-# Test json.stringify - SPEC 12.3.10
-# Updated to new SPEC API: stringify(value, indent=void, sortKeys=false)
+# Test json.stringify
+# Updated: stringify(value, indent=void, sortKeys=false)
 # Default output is COMPACT; indent=N pretty-prints with N spaces per level.
 # Dict keys are emitted in the dict's insertion order; sortKeys=true sorts
 # them alphabetically.

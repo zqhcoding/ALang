@@ -15,7 +15,7 @@
  */
 
 // LSP protocol types/serialization and capabilities
-// (docs/design/als.md sec.2, the protocol.{h,cc} module). Owns:
+// (the protocol.{h,cc} module). Owns:
 //   - the LSP range/position serialization (frontend byte spans -> LSP
 //     ranges under the negotiated encoding)
 //   - the initialize-result capabilities document

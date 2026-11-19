@@ -1,6 +1,6 @@
 #!al
-# Named initializer through a symbol-imported class (spec 12.1.12 cross-module
-# class instantiation, 12.1.3 symbol import binds the symbol value, 7.2.2/7.3
+# Named initializer through a symbol-imported class (cross-module
+# class instantiation, symbol import binds the symbol value, named
 # named initialization and aliases).
 #
 # A symbol-imported class is a class-valued alias, so `Box(value=99)` must

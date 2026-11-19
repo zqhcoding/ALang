@@ -1,5 +1,5 @@
 #!al
-# SPEC 14.8: coroutine states -- verify .state returns correct strings for each state
+# coroutine states -- verify .state returns correct strings for each state
 
 # CORO_READY/RUNNING ("ready"/"running"): a trivial coroutine may already be
 # done before the observer reads .state (an idle worker finishes it first),

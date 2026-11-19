@@ -1,5 +1,5 @@
-# Test math error paths - SPEC 12.3.4
-# Updated to new SPEC semantics: type mismatches throw TypeError (no silent 0.0);
+# Test math error paths
+# Updated: type mismatches throw TypeError (no silent 0.0);
 # domain errors throw DomainError; overflow throws OverflowError.
 import math
 
@@ -16,7 +16,7 @@ try {
 }
 try {
   math.sqrt(true)
-  assert(false, "bool is NOT int per SPEC")
+  assert(false, "bool is NOT int")
 } catch e : TypeError {
 }
 try {

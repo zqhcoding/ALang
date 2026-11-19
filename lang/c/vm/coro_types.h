@@ -415,7 +415,7 @@ struct HeapFrame : public GcHeader {
   // (idempotently) instead of returning the raw value. Never set on the
   // normal completion path.
   bool faulted{false};
-  // Bare-yield park marker (SPEC 13.8): set when a slice ends because the
+  // Bare-yield park marker: set when a slice ends because the
   // coroutine itself executed `yield` (not when a slice budget preempted it),
   // cleared whenever the frame is dispatched again. The legacy round-robin
   // skips these in the pass that immediately follows a main-coroutine yield,
@@ -424,7 +424,7 @@ struct HeapFrame : public GcHeader {
   bool yieldParked{false};
   // Steady-clock ms when the coroutine parked via its own bare `yield`. The
   // rotation keeps yield-parked coroutines frozen (they must observe
-  // "suspended" until an observer drives them, SPEC 13.8) with two releases:
+  // "suspended" until an observer drives them) with two releases:
   // the pump target being BLOCKED (the rotation is the only progress source,
   // e.g. a waitGroup worker yielding between increments) and a starvation
   // valve (coroutines parked longer than kYieldParkFreezeMs run again so
@@ -453,7 +453,7 @@ struct HeapFrame : public GcHeader {
   // into its own frameStack_. Set after the claim + swap, cleared after the
   // swap-back. The RunCoroSlice entry exemption (same-thread JIT nested
   // re-entry) checks this instead of the stale `currentCoro_ == hf` proxy  --
-  // c4897bb1's currentCoro_ restore made the proxy fire on stale values,
+  // the currentCoro_ restore at slice end made the proxy fire on stale values,
   // bypassing the claim CAS and producing a real double-run under stress.
   std::atomic<bool> sliceActive{false};
   // Current-owner thread token (the address of a thread_local int, unique and

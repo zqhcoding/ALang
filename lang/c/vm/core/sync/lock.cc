@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-// Locking and structured-concurrency primitives (SPEC 13.13):
+// Locking and structured-concurrency primitives:
 // mutex/atomic/coScope/waitGroup methods, the wg.wait and waitAny
 // timeout machinery, and the cancellation-time detach paths,
 // extracted verbatim from vm.cc.
@@ -103,7 +103,7 @@ void VM::WakeWaitGroupWaiters(WaitGroupData *data) {
   data->waiters.clear();
 }
 
-// ============================ mutex/atomic/coScope (SPEC 13.13) ============================
+// ============================ mutex/atomic/coScope ============================
 
 Slot VM::HandleMutexMethod(Object *m, const std::string &method, const SlotArgsView &args, bool *parked) {
   // Track mutex ownership on the frame's held-mutex list (see
@@ -215,7 +215,7 @@ Slot VM::HandleMutexMethod(Object *m, const std::string &method, const SlotArgsV
       throw RuntimeError("mutex lock would block the main coroutine", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
-    // SPEC 13.13.1: the MAIN coroutine must never block on a mutex - a
+    // the MAIN coroutine must never block on a mutex - a
     // contended lock throws immediately (the guard used to compare against
     // nullptr, dead code since main runs as a coroutine frame). Sub-coros
     // fall through to the all-asleep deadlock check like every park.
@@ -432,7 +432,7 @@ Slot VM::HandleScopeMethod(Object *sc, const std::string &method, const SlotArgs
         try {
           RunCoroUntilDone(child, hasDeadline ? &deadline : nullptr);
         } catch (TimeoutError &) {
-          // SPEC 13.13.3: the timeout must still cancel the still-running
+          // the timeout must still cancel the still-running
           // children - swallow here and fall through to the fail-fast block
           // (which cancels and throws the scope's own TimeoutError).
           timedOut = true;

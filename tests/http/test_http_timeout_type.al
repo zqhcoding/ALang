@@ -1,7 +1,7 @@
 #!al
 # Guard: http timeout / connectTimeout must be numeric. A non-numeric
 # timeout used to silently fall back to the module default, hiding mistyped
-# arguments (SPEC 12.3.0 strict typing). The type check fires before any
+# arguments (strict typing). The type check fires before any
 # connection, so no live server is needed.
 import http
 

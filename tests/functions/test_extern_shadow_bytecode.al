@@ -1,5 +1,5 @@
 #!al
-# Bytecode-level guard for the extern write rule (spec 6.7): inside a nested
+# Bytecode-level guard for the extern write rule: inside a nested
 # function, a write-first assignment to an outer-scope name without `extern`
 # silently creates a new local instead of updating the outer variable. Reads
 # resolve through the scope chain but stores land in a fresh local slot, so
@@ -133,7 +133,7 @@ function ScanDump(dump) {
 # --- detector self-tests ---------------------------------------------------
 SELFTEST = tmpDir + "/al_extern_shadow_selftest.al"
 
-# The read-then-shadow shape (C1) is a compile error since spec 6.7 made
+# The read-then-shadow shape (C1) is a compile error since the extern rules made
 # read-then-bare-assign of an outer name illegal: verify the compiler rejects
 # it (the message text itself is pinned by the SPEC negative tests).
 badCode1 = "function Make() {\n    c = 0\n"

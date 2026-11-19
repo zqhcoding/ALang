@@ -226,8 +226,8 @@ static bool ProbeConnectRefused(const std::string &host, int port) {
 }
 #endif
 
-// Classify a transport failure for the typed exceptions SPEC sec.12.3.3
-// promises (TimeoutError / DnsError / ConnectionRefusedError / OSError). The
+// Classify a transport failure for the module's typed exceptions
+// (TimeoutError / DnsError / ConnectionRefusedError / OSError). The
 // DNS pre-check runs only on the failure path (zero cost on success).
 static void HttpHvClassifyFailure(int ret, const std::string &url, int *errClass, int *errcode, std::string *errHost,
                                   int *errPort) {
@@ -285,7 +285,7 @@ static void HttpDoRequestSync(HttpRequestTask *task) {
         (int)(task->timeoutSec * 1000), (int)(task->connectTimeoutSec * 1000));
 
   auto *cli = http_client_new();
-  // TLS (SPEC sec.12.3.2): the module-global context created at init
+  // TLS: the module-global context created at init
   // verifies server certificates against the system trust store. A request
   // with an explicit caBundle or verify=false needs its own context; it is
   // freed after the synchronous send completes (the client itself frees the
@@ -342,7 +342,7 @@ static void HttpDoRequestSync(HttpRequestTask *task) {
   result->errPort = 0;
   if (ret != 0) {
     // Request failed before any HTTP response: classify the failure so the
-    // adapter can throw the typed exception SPEC sec.12.3.3 promises.
+    // adapter can throw the module's typed exception.
     std::string errHost;
     int errPort = 0;
     HttpHvClassifyFailure(ret, task->url, &result->errClass, &result->errcode, &errHost, &errPort);
@@ -433,7 +433,7 @@ void HttpHvDoAsync(const char *method, const char *url, const char *body, int bo
   // connection storms no longer explode the thread count. The task is
   // self-freeing (HttpDoRequestSync deletes it after the callback).
   // Initialize the completion hub first: the pool's quiescent-exemption
-  // probe (watchdog, SPEC 19.3.1) arms only in event-loop mode, and this
+  // probe (watchdog) arms only in event-loop mode, and this
   // submit is the only pool entry http coroutines park on.
   CoroCompletionHub::Instance().Initialize(api);
   BlockingWorkQueue::Instance().Submit(WorkItem{HttpDoRequestSyncThunk, task, nullptr});
@@ -540,7 +540,7 @@ static void HttpDoPostStreamSync(HttpStreamTask *task) {
 
   auto &state = task->state;
   auto *cli = http_client_new();
-  // TLS (SPEC sec.12.3.2): same contract as the synchronous path -- global
+  // TLS: same contract as the synchronous path -- global
   // verify-on default, per-request context only for explicit opt-out or
   // caBundle, freed after the client is deleted.
   hssl_ctx_t taskCtx = nullptr;
@@ -842,7 +842,7 @@ void *HttpHvServeQueue(const char *host, int port, void (*wakeupCb)(void *ctx), 
   qs->server = new hv::HttpServer(qs->service);
   qs->server->setHost(host);
   if (certFile != nullptr && keyFile != nullptr) {
-    // TLS listener (SPEC sec.12.3.2): the requested port serves https only.
+    // TLS listener: the requested port serves https only.
     // newSslCtx hands ownership to the server (freed on stop).
     hssl_ctx_opt_t sslOpt;
     memset(&sslOpt, 0, sizeof(sslOpt));

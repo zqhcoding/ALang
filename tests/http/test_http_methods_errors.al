@@ -1,5 +1,5 @@
-# Test http client error paths - SPEC 12.3.3
-# Failure semantics per SPEC §12.3.3: argument type mismatches throw
+# Test http client error paths
+# Failure semantics per argument type mismatches throw
 # TypeError; request failures throw DnsError / ConnectionRefusedError
 # (.peerHost/.peerPort) / TimeoutError (.timeoutSec) / OSError — never a
 # silent void. All cases below are offline-stable (loopback / invalid TLD).

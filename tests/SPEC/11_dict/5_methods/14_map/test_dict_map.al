@@ -1,6 +1,6 @@
 #!al
 
-# SPEC 11.5.14: map
+# map
 
 function DoubleVal(k, v) {
   return v * 2
@@ -12,4 +12,4 @@ assert(r["a"] == 2)
 assert(r["b"] == 4)
 assert(r["c"] == 6)
 
-<: "PASS: §11.5.14 map\n"
+<: "PASS: map\n"

@@ -1,11 +1,11 @@
 #!al
 # Regression: a class method whose name collides with a global builtin
 # intrinsic (e.g. `format`) is NOT resolved by a bare call inside another
-# method — the bare name resolves to the global builtin (SPEC 7.5.7 priority
+# method -- the bare name resolves to the global builtin (the name-resolution
 # #1), so class methods must be called explicitly via `this.`/`self.`.
 #
 # Root cause: after `format(x, spec)` was added as a global intrinsic
-# (SPEC 18.6), stdlib/logging.al `_Handler.handle` used a bare `format(record)`
+# , stdlib/logging.al `_Handler.handle` used a bare `format(record)`
 # intending `this.format(record)`; the bare call resolved to the intrinsic and
 # produced a raw dict string instead of the formatted log line.
 

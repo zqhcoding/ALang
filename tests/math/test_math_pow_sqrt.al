@@ -1,4 +1,4 @@
-# Test math.sqrt and math.pow - SPEC 12.3.4
+# Test math.sqrt and math.pow
 import math
 
 # sqrt
@@ -10,7 +10,7 @@ assert(math.sqrt(2) > 1.4142)
 assert(math.sqrt(2) < 1.4143)
 assert(math.sqrt(100) == 10.0)
 
-# sqrt of negative throws DomainError (new SPEC: no longer returns nan)
+# sqrt of negative throws DomainError (new no longer returns nan)
 try {
   sn = math.sqrt(-1.0)
   assert(false, "sqrt(-1) should throw DomainError")

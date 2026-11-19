@@ -1,6 +1,6 @@
 #!al
-# §7.11: native classes (Exception)
+# native classes (Exception)
 e = Exception("test")
 assert(type(e).name == "Exception")
 assert(e.message == "test")
-<: "PASS: §7.11 native class\n"
+<: "PASS: native class\n"

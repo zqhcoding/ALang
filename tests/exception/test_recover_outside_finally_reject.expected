@@ -1,2 +1,2 @@
 // EXIT_CODE=1
-recover() is only allowed inside a finally block (SPEC 13.6.1)
+recover() is only allowed inside a finally block

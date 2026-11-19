@@ -391,7 +391,7 @@ void VM::RunFatalPanicExit() {
   MnShutdownWorkers(false);
   RunExitHandlers();
   EmergencyReleaseAll();
-  exit(1);  // SPEC 13.6: an unrecovered panic kills the process with status 1
+  exit(1);  // an unrecovered panic kills the process with status 1
 }
 
 bool VM::MnContainsRunnable(HeapFrame *hf) const {
@@ -989,7 +989,7 @@ void VM::MnWorkerLoop() {
     for (;;) {
       MnEnterSafepointIfRequested();
       if (fatalPanicPending_.load(std::memory_order_acquire)) {
-        // A worker hit an unrecovered panic (SPEC 13.6): the coordinator is
+        // A worker hit an unrecovered panic: the coordinator is
         // killing the process - workers must not dismantle shared state, so
         // just stop dispatching. No user code may run after the panic printed.
         break;

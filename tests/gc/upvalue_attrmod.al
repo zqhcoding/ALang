@@ -1,6 +1,6 @@
 # Fixture module for the attrs-sourced upvalue capture guard. The class
 # attribute closures reference the enclosing function's local 'x', which
-# makes 'x' a free variable of those closures (SPEC 6.7.1 auto-upvalue read).
+# makes 'x' a free variable of those closures (auto-upvalue read).
 func makeProbe() {
     x = 1
 

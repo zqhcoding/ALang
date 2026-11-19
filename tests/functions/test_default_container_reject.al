@@ -1,6 +1,6 @@
 #!al
 # Pin: function-parameter defaults must be compile-time constants - a call
-# expression default is rejected at compile time (SPEC 6.2.1). The container
+# expression default is rejected at compile time. The container
 # extension accepts nested LITERALS only; a non-constant expression inside a
 # container default is rejected the same way.
 

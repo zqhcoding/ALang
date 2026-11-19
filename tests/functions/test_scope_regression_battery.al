@@ -1,5 +1,5 @@
 #!al
-# Regression battery for the scope system (spec 3.4.1 / 5.2.2 / 6.7):
+# Regression battery for the scope system:
 #   1. extern through a grandparent chain (module > f > g > h): h writes the
 #      local of f two levels up; guards the extern depth resolution unit.
 #   2. reversed for-in (`~`) with an extern-declared element routes outward.

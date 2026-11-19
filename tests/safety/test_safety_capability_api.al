@@ -1,5 +1,5 @@
 #!al
-# capability runtime API contract (SPEC 21.9): query reports the verdict,
+# capability runtime API contract: query reports the verdict,
 # request fails closed in gated runs, revoke irreversibly narrows -- and a
 # revoke applies to ungated runs too (no --allow flag restores it).
 import capability

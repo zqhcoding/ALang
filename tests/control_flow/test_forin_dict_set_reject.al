@@ -1,8 +1,8 @@
 #!al
-# Pins: for-in iterable forms per SPEC 5.2.2/10.4.
-# - dict iterates keys in insertion order (SPEC 10.4: "for k : d" yields
+# Pins: for-in iterable forms /10.4.
+# - dict iterates keys in insertion order ("for k : d" yields
 #   keys like keys()).
-# - set direct iteration is still rejected (SPEC 5.2.2 closed form list;
+# - set direct iteration is still rejected (closed form list;
 #   iterate .members() or iter(s) explicitly).
 
 d = {"a": 1, "b": 2}

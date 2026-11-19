@@ -1,4 +1,4 @@
-# Test pty.spawn - SPEC 12.3.10
+# Test pty.spawn
 import pty
 import os
 import sys

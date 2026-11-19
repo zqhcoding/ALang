@@ -14,8 +14,8 @@
  * limitations under the License.
  */
 
-// Open-document store for the language server (docs/design/als.md sec.2,
-// the document.{h,cc} module): full-text sync (TextDocumentSyncKind.Full),
+// Open-document store for the language server (the
+// document.{h,cc} module): full-text sync (TextDocumentSyncKind.Full),
 // versions, the 200ms diagnostics debounce, and the per-document parse
 // cache. Parses are serialized through the store: the AST node pools are
 // process-global, so at most one parsed outcome is live at a time (see

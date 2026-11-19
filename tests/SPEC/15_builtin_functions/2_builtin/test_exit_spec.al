@@ -1,9 +1,9 @@
 #!al
-# SPEC 15.2: exit(code) terminates process with given exit code
+# exit(code) terminates process with given exit code
 # Note: exit() actually terminates; this test verifies it's callable.
 # Actual exit-code behavior requires subprocess tests.
 
-# Per SPEC: exit(int|float) -> void
+# Per exit(int|float) -> void
 # Per impl: non-int arg defaults to code 0
 # These would terminate the test process, so they're documented but not tested here.
 

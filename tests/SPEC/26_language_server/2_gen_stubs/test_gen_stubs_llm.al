@@ -1,5 +1,5 @@
 #!al
-# SPEC 26 (als): --gen-stubs produces the four JSON manifests and --llm
+# (als): --gen-stubs produces the four JSON manifests and --llm
 # additionally writes llm_context.md (canonical style + traps + API surface).
 import fs
 import os

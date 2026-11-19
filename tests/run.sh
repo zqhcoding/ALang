@@ -787,8 +787,7 @@ run_test_round() {
             # loops take ~100x wall time (test_co_slice_interleave needs
             # ~135s per mode under AL_CO_SCHED_STRESS=on vs 1s normal), so
             # the amplifier round gets a wider budget instead of
-            # deterministic false-positive timeouts (see
-            # docs/agents/co_mn_debugging.md).
+            # deterministic false-positive timeouts (a known stress-mode interaction).
             case "$ROUND_ENV" in
                 *AL_CO_SCHED_STRESS=on*)
                     if [ "$test_budget" -lt 180 ]; then

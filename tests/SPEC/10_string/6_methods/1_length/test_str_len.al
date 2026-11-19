@@ -1,6 +1,6 @@
 #!al
 
-# SPEC 10.6.1: String length
+# String length
 
 s = "hello"
 assert(s.len == 5)
@@ -20,4 +20,4 @@ assert(c.len == 1)
 s2 = "hello world"
 assert(s2.len == 11)
 
-<: "PASS: §10.6.1 str.len\n"
+<: "PASS: str.len\n"

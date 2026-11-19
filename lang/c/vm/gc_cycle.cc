@@ -305,7 +305,7 @@ void GcCollector::CycleRound() {
 // cycle table is the independent visited storage - no header pollution.
 // Safety: an island whose members are all unmarked with all-internal rc is
 // reclaimed exactly like a candidate-driven island; anything the root census
-// names (C++ holders, the #268 family) keeps its external margin.
+// names (C++ holders) keeps its external margin.
 void GcCollector::ExplicitCycleRound() {
   const int64_t roundStart = SteadyNowMsCycle();
   CycleRoundHead();

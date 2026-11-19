@@ -1,7 +1,7 @@
 #!al
 # Function-frame version of test_float_attr_box_guard's E2E. The original
 # loops live at module level and stopped being traced when module frames were
-# excluded from the JIT (b0f21b8 — module-frame locals are module globals and
+# excluded from the JIT (module-frame locals are module globals and
 # compiled traces bypass the attr sync), so that file's "fully traced"
 # coverage silently degraded to interpreter-only. This file restores the
 # fully-traced box-transition coverage:

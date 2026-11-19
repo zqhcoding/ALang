@@ -1,4 +1,4 @@
-# Test os.uname, os.pid, os.ppid - SPEC 12.3.8
+# Test os.uname, os.pid, os.ppid
 import os
 
 # uname returns dict with all 5 fields

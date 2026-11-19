@@ -1,5 +1,5 @@
 #!al
-# SPEC 14.10: waitGroup -- coroutine synchronization
+# waitGroup -- coroutine synchronization
 # waitGroup() creates a WaitGroup; add(n)/done()/wait() synchronize coroutines.
 
 import time

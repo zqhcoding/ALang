@@ -14,8 +14,8 @@
  * limitations under the License.
  */
 
-// LSP feature computations over a parsed document (docs/design/als.md
-// sec.2, the features/*.cc modules). One file per feature family; all
+// LSP feature computations over a parsed document (the
+// features/*.cc modules). One file per feature family; all
 // position math goes through lsp/protocol.h (byte spans in, negotiated
 // encoding out). Entry points take the parse outcome and document text;
 // none of them retain AST references past the call.

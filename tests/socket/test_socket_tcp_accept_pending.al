@@ -1,4 +1,4 @@
-# Test socket manual listener pending queue + close-wake - SPEC 12.3.2
+# Test socket manual listener pending queue + close-wake
 # Covers: connections arriving before tcpAccept are queued (not lost);
 # multiple sequential clients; a parked accept woken by listener close.
 import socket

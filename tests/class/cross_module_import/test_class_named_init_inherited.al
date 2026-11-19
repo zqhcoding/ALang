@@ -1,7 +1,7 @@
 # Coverage: named-argument construction on a cross-module subclass. Inherited
 # attributes not provided at the call site must fall back to the parent's
 # initializer (scalar constant, container segment, or init bytecode), per
-# SPEC 7.9.1. Bare inherited attributes (no initializer anywhere) still
+# Bare inherited attributes (no initializer anywhere) still
 # require an explicit value.
 
 import class_inherit_container_init_cov_lib.CovBase as CovBase

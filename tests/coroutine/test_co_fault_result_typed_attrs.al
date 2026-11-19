@@ -5,7 +5,7 @@
 # a catch could not inspect the exit code and a rethrow that reached the
 # top level exited 0 instead of 7. The observer rethrow must preserve the
 # fault's value slot and ext attrs (same contract as the generator fault
-# delivery, SPEC 13.9.1).
+# delivery).
 
 import sys
 

@@ -120,7 +120,7 @@ static LangSlot MakeIntResult(int64_t val) {
   return result;
 }
 
-// Throw RegexError carrying .pattern/.position/.errorCode per SPEC 12.3.1.
+// Throw RegexError carrying .pattern/.position/.errorCode
 // .position is a codepoint index (B8) — erroffset from PCRE2 is a byte offset
 // into the pattern, so convert it. Pass -1 when no offset applies.
 static void ThrowRegexError(LangModuleApi *api, const char *pattern, int errcode, PCRE2_SIZE erroffset) {
@@ -188,7 +188,7 @@ static LangSlot BuildMatchObject(LangModuleApi *api, const char *text, pcre2_mat
     return MakeVoidResult();
   }
 
-  // Store original text; expose it publicly as .string per SPEC (m.string)
+  // Store original text; expose it publicly as .string (m.string)
   api->SetAttr(api, obj.value.objVal, "__text", api->MakeString(text));
   api->SetAttr(api, obj.value.objVal, "string", api->MakeString(text));
   // Source compiled RegexObject (.re); void when built by module-level functions.
@@ -723,7 +723,7 @@ LangSlot ReCompile(LangModuleApi *api, LangSlot *args, int argc) {
 
   api->SetAttr(api, obj.value.objVal, "__pattern", api->MakeString(pattern));
   api->SetAttr(api, obj.value.objVal, "__flags", MakeIntResult((long)flags));
-  // Public attributes per SPEC (r.pattern / r.flags)
+  // Public attributes (r.pattern / r.flags)
   api->SetAttr(api, obj.value.objVal, "pattern", api->MakeString(pattern));
   api->SetAttr(api, obj.value.objVal, "flags", MakeIntResult((long)flags));
   // Self-reference so matches built by this object can expose .re
@@ -783,7 +783,7 @@ LangSlot ReMatchGroups(LangModuleApi *api, LangSlot *args, int argc) {
   LangSlot countSlot = api->GetAttr(api, matchObj, "__gcount");
   int64_t gcount = (countSlot.type == LANG_SLOT_INT) ? countSlot.value.intVal : 0;
 
-  // Optional default for unmatched groups (SPEC: groups(default=void))
+  // Optional default for unmatched groups (groups(default=void))
   bool hasDefault = false;
   LangSlot defaultSlot;
   if (argc >= 1) {
@@ -808,7 +808,7 @@ LangSlot ReMatchGroups(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 // groupDict() — dict of capture groups keyed by index (1-based ints).
-// Named-group support is pending; keys are numeric per SPEC note.
+// Named-group support is pending; keys are numeric.
 LangSlot ReMatchGroupDict(LangModuleApi *api, LangSlot *args, int argc) {
   void *matchObj = api->namespaceObj;
   if (matchObj == nullptr) {
@@ -1346,7 +1346,7 @@ LangSlot ReRegexSplit(LangModuleApi *api, LangSlot *args, int argc) {
   return resultList;
 }
 
-// ========== New SPEC 12.3.1 functions ==========
+// ========== New functions ==========
 
 // re.escape(string) — backslash-escape every non-alphanumeric ASCII char so
 // the result matches the literal input (old-Python semantics).
@@ -1363,7 +1363,7 @@ LangSlot ReEscape(LangModuleApi *api, LangSlot *args, int argc) {
       // Multi-byte UTF-8 codepoint: output the full sequence without
       // escaping. PCRE2 is compiled with PCRE2_UTF, which treats these as
       // literal codepoints — backslash-escaping each byte (e.g. \xE4\xB8
-      // for 中) produces an invalid pattern that pcre2_compile rejects.
+      // for a 3-byte codepoint) produces an invalid pattern that pcre2_compile rejects.
       int seqLen = 0;
       if ((c & 0xE0) == 0xC0) {
         seqLen = 2;

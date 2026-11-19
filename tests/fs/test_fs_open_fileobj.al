@@ -1,5 +1,5 @@
-# Test fs.open + FileObj methods - SPEC sec.12.3.6
-# Updated to new SPEC semantics: readLine keeps \n, EOF -> void, errors throw.
+# Test fs.open + FileObj methods
+# Updated: readLine keeps \n, EOF -> void, errors throw.
 import fs
 import sys
 import os

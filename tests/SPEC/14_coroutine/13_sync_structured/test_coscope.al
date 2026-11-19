@@ -1,4 +1,4 @@
-# SPEC 14.13 coScope: structured join; fail-fast on child fault; timeout
+# coScope: structured join; fail-fast on child fault; timeout
 # cancels the remaining children.
 import time
 

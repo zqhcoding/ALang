@@ -1,4 +1,4 @@
-# Test pty PTY object lifecycle methods - SPEC 12.3.10
+# Test pty PTY object lifecycle methods
 import pty
 import os
 import sys
@@ -42,9 +42,9 @@ assert(!sh.poll())
 
 code = sh.wait()
 assert(type(code).name == "int")
-# Per SPEC: signal-terminated returns 128 + signal on POSIX; 0 for clean exit
+# Per signal-terminated returns 128 + signal on POSIX; 0 for clean exit
 # After kill, code may be non-zero
-# Per SPEC: "已被 wait()/kill()/close() 回收后返回 -1"
+# A handle reaped by wait()/kill()/close() returns -1
 # So second wait() should return -1
 code2 = sh.wait()
 assert(code2 == -1)

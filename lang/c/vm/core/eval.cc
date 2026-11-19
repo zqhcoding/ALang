@@ -174,7 +174,7 @@ Slot VM::CallFunctionAndReturn(size_t codeIndex, Object *moduleObject, Upvalue *
   // E() access below (see EnsureExecBound).
   EnsureExecBound();
 
-  // Cpp-transport region (docs/design/exception_transport.md): nested ALang
+  // Cpp-transport region: nested ALang
   // execution under a native callback. TrThrow sites running under this loop
   // must keep the C++ unwind - the region-limited handler search in the catch
   // below owns the callee-region semantics (a fast longjmp to the enclosing

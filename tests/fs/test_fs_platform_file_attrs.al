@@ -1,6 +1,6 @@
 # Test: fs.stat / fs.scanDir platform file attributes (hidden/system).
 #
-# Platform contract (SPEC 12.3.6): the fields exist on EVERY platform; on
+# Platform contract: the fields exist on EVERY platform; on
 # Windows they carry the native FILE_ATTRIBUTE semantics, on POSIX they are
 # constant false (the dot prefix is an application-layer convention). This
 # test asserts the portable surface; the Windows values are verified by the
