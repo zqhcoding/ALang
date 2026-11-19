@@ -106,15 +106,17 @@ const char *CapabilityKindName(CapabilityKind kind) {
 }
 
 CapabilityDecision VM::CheckFsPath(const std::string &path, bool write) {
-  const CapabilityPolicy &policy = capabilityPolicy_;
+  // Resolve outside the lock: canonicalization does filesystem syscalls.
   const std::string canonical = CanonicalizePath(path);
+  std::lock_guard<std::mutex> lock(capabilityMutex_);
+  const CapabilityPolicy &policy = capabilityPolicy_;
   // Revocation list first: a revoke narrows ungated runs too.
   for (const auto &deny : policy.fsDenyPaths) {
     if (PathPrefixMatch(canonical, deny)) {
       return CapabilityDecision::Deny;
     }
   }
-  if (IsToggleRevoked(write ? CapabilityKind::FsWrite : CapabilityKind::FsRead)) {
+  if (IsToggleRevokedUnlocked(write ? CapabilityKind::FsWrite : CapabilityKind::FsRead)) {
     return CapabilityDecision::Deny;
   }
   if (!policy.enabled || policy.allowAll || policy.doorsOpen) {
@@ -133,6 +135,7 @@ CapabilityDecision VM::CheckFsPath(const std::string &path, bool write) {
 }
 
 CapabilityDecision VM::CheckNetHost(const std::string &host, bool listen) {
+  std::lock_guard<std::mutex> lock(capabilityMutex_);
   const CapabilityPolicy &policy = capabilityPolicy_;
   // Revocation list first.
   for (const auto &rule : policy.netDenyHosts) {
@@ -140,7 +143,7 @@ CapabilityDecision VM::CheckNetHost(const std::string &host, bool listen) {
       return CapabilityDecision::Deny;
     }
   }
-  if (IsToggleRevoked(listen ? CapabilityKind::NetListen : CapabilityKind::NetConnect)) {
+  if (IsToggleRevokedUnlocked(listen ? CapabilityKind::NetListen : CapabilityKind::NetConnect)) {
     return CapabilityDecision::Deny;
   }
   if (!policy.enabled || policy.allowAll || policy.doorsOpen) {
@@ -158,6 +161,7 @@ CapabilityDecision VM::CheckNetHost(const std::string &host, bool listen) {
 }
 
 CapabilityDecision VM::CheckEnvName(const std::string &name, bool write) {
+  std::lock_guard<std::mutex> lock(capabilityMutex_);
   const CapabilityPolicy &policy = capabilityPolicy_;
   // Revocation list first.
   for (const auto &rule : policy.envDenyNames) {
@@ -165,7 +169,7 @@ CapabilityDecision VM::CheckEnvName(const std::string &name, bool write) {
       return CapabilityDecision::Deny;
     }
   }
-  if (IsToggleRevoked(write ? CapabilityKind::EnvWrite : CapabilityKind::EnvRead)) {
+  if (IsToggleRevokedUnlocked(write ? CapabilityKind::EnvWrite : CapabilityKind::EnvRead)) {
     return CapabilityDecision::Deny;
   }
   if (!policy.enabled || policy.allowAll || policy.doorsOpen) {
@@ -183,6 +187,11 @@ CapabilityDecision VM::CheckEnvName(const std::string &name, bool write) {
 }
 
 bool VM::IsToggleRevoked(CapabilityKind kind) const {
+  std::lock_guard<std::mutex> lock(capabilityMutex_);
+  return IsToggleRevokedUnlocked(kind);
+}
+
+bool VM::IsToggleRevokedUnlocked(CapabilityKind kind) const {
   for (CapabilityKind revoked : capabilityPolicy_.revokedToggles) {
     if (revoked == kind) {
       return true;
@@ -191,8 +200,105 @@ bool VM::IsToggleRevoked(CapabilityKind kind) const {
   return false;
 }
 
+void VM::SetCapabilityPolicy(const CapabilityPolicy &policy) {
+  std::lock_guard<std::mutex> lock(capabilityMutex_);
+  capabilityPolicy_ = policy;
+}
+
+CapabilityPolicy VM::SnapshotCapabilityPolicy() const {
+  std::lock_guard<std::mutex> lock(capabilityMutex_);
+  return capabilityPolicy_;
+}
+
+bool VM::CapabilityGateEnabled() const {
+  std::lock_guard<std::mutex> lock(capabilityMutex_);
+  return capabilityPolicy_.enabled && !capabilityPolicy_.allowAll;
+}
+
+bool VM::CapabilityGateActive() const {
+  std::lock_guard<std::mutex> lock(capabilityMutex_);
+  if (capabilityPolicy_.enabled && !capabilityPolicy_.allowAll) {
+    return true;
+  }
+  if (maxFsWriteBytes_.load(std::memory_order_relaxed) > 0) {
+    return true;
+  }
+  return !capabilityPolicy_.fsDenyPaths.empty() || !capabilityPolicy_.netDenyHosts.empty() ||
+         !capabilityPolicy_.envDenyNames.empty() || !capabilityPolicy_.nativeDenyModules.empty() ||
+         !capabilityPolicy_.revokedToggles.empty();
+}
+
+// Runtime governance setters: narrow-only, CAS-monotonic so concurrent
+// lowerings from separate M:N workers can never resurrect a higher value.
+
+bool VM::NarrowQuota(RuntimeQuota which, long ceiling) {
+  std::atomic<long> *target = nullptr;
+  switch (which) {
+    case RuntimeQuota::OutputBytes:
+      target = &maxOutputBytes_;
+      break;
+    case RuntimeQuota::FsWriteBytes:
+      target = &maxFsWriteBytes_;
+      break;
+    case RuntimeQuota::Coroutines:
+      target = &maxCoroutines_;
+      break;
+    case RuntimeQuota::HeapBytes:
+      target = &maxHeapBytes_;
+      break;
+  }
+  long current = target->load(std::memory_order_relaxed);
+  for (;;) {
+    if (ceiling < 1 || (current > 0 && ceiling >= current)) {
+      return false;
+    }
+    if (target->compare_exchange_weak(current, ceiling, std::memory_order_relaxed, std::memory_order_relaxed)) {
+      return true;
+    }
+  }
+}
+
+void VM::ShortenRunBudget(long ms) {
+  const auto next = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
+  auto current = runBudgetDeadline_.load(std::memory_order_relaxed);
+  for (;;) {
+    const auto candidate = (current == std::chrono::steady_clock::time_point{} || next < current) ? next : current;
+    if (runBudgetDeadline_.compare_exchange_weak(current, candidate, std::memory_order_relaxed,
+                                                 std::memory_order_relaxed)) {
+      return;
+    }
+  }
+}
+
+bool VM::LowerSliceBudget(int ms) {
+  int current = coroSliceBudgetMs_.load(std::memory_order_relaxed);
+  for (;;) {
+    if (ms < 1 || ms >= current) {
+      return false;
+    }
+    if (coroSliceBudgetMs_.compare_exchange_weak(current, ms, std::memory_order_relaxed, std::memory_order_relaxed)) {
+      return true;
+    }
+  }
+}
+
+long VM::RuntimeQuotaCeiling(RuntimeQuota which) const {
+  switch (which) {
+    case RuntimeQuota::OutputBytes:
+      return maxOutputBytes_.load(std::memory_order_relaxed);
+    case RuntimeQuota::FsWriteBytes:
+      return maxFsWriteBytes_.load(std::memory_order_relaxed);
+    case RuntimeQuota::Coroutines:
+      return maxCoroutines_.load(std::memory_order_relaxed);
+    case RuntimeQuota::HeapBytes:
+      return maxHeapBytes_.load(std::memory_order_relaxed);
+  }
+  return 0;
+}
+
 // capability.revoke backend: irreversible policy narrowing.
 void VM::RevokeCapability(CapabilityKind kind, const std::string &resource) {
+  std::lock_guard<std::mutex> lock(capabilityMutex_);
   switch (kind) {
     case CapabilityKind::FsRead:
     case CapabilityKind::FsWrite:
@@ -219,21 +325,16 @@ void VM::RevokeCapability(CapabilityKind kind, const std::string &resource) {
       }
       break;
     case CapabilityKind::NativeLoad:
-      capabilityPolicy_.nativeAll = false;
+      // Deny-list form: the module is denied even when the blanket
+      // nativeAll flag or a whitelist entry would allow it (deny wins,
+      // same ordering as the fs/net/env revocations). Toggle form (empty
+      // resource) denies every native load.
       if (!resource.empty()) {
-        // Whitelist mode keeps only the still-allowed modules.
-        auto &allowed = capabilityPolicy_.nativeModules;
-        for (auto it = allowed.begin(); it != allowed.end(); ++it) {
-          if (*it == resource) {
-            allowed.erase(it);
-            break;
-          }
-        }
-        capabilityPolicy_.enabled = true;
+        capabilityPolicy_.nativeDenyModules.push_back(resource);
       } else {
         capabilityPolicy_.revokedToggles.push_back(kind);
-        capabilityPolicy_.enabled = true;
       }
+      capabilityPolicy_.enabled = true;
       break;
     default:
       capabilityPolicy_.revokedToggles.push_back(kind);
@@ -243,9 +344,10 @@ void VM::RevokeCapability(CapabilityKind kind, const std::string &resource) {
 }
 
 CapabilityDecision VM::CheckToggle(CapabilityKind kind) {
+  std::lock_guard<std::mutex> lock(capabilityMutex_);
   const CapabilityPolicy &policy = capabilityPolicy_;
   // Revocation first: narrows ungated runs too.
-  if (IsToggleRevoked(kind)) {
+  if (IsToggleRevokedUnlocked(kind)) {
     return CapabilityDecision::Deny;
   }
   if (!policy.enabled || policy.allowAll) {
@@ -289,7 +391,19 @@ CapabilityDecision VM::CheckToggle(CapabilityKind kind) {
 }
 
 CapabilityDecision VM::CheckNativeModuleLoad(const std::string &moduleName) {
+  std::lock_guard<std::mutex> lock(capabilityMutex_);
   const CapabilityPolicy &policy = capabilityPolicy_;
+  // Revocation first: the toggle form denies every native load, the
+  // module-name form denies that module even when the blanket nativeAll
+  // flag (or a whitelist entry) would allow it.
+  if (IsToggleRevokedUnlocked(CapabilityKind::NativeLoad)) {
+    return CapabilityDecision::Deny;
+  }
+  for (const auto &rule : policy.nativeDenyModules) {
+    if (rule == moduleName) {
+      return CapabilityDecision::Deny;
+    }
+  }
   if (!policy.enabled || policy.allowAll || policy.nativeAll || policy.doorsOpen) {
     return CapabilityDecision::Allow;
   }
@@ -358,11 +472,11 @@ void VM::GateNativeCallStr(const NativeFuncExt *ext, const std::vector<std::stri
   // the quota applies to ungated runs too. Covers the content-carrying write
   // family (arg0 = path, arg1 = content). Oversize throws the catchable
   // BudgetExceededError (kind "fs") before any side effect.
-  if (ext != nullptr && maxFsWriteBytes_ > 0 && ext->capModule == "fs") {
+  if (ext != nullptr && maxFsWriteBytes_.load(std::memory_order_relaxed) > 0 && ext->capModule == "fs") {
     static const char *const kContentFns[] = {"writeFile", "writeBytes", "appendFile"};
     const std::string &quotaFn = ext->capFunc;
     if (std::find(std::begin(kContentFns), std::end(kContentFns), quotaFn) != std::end(kContentFns) &&
-        args.size() >= 2 && static_cast<long>(args[1].size()) > maxFsWriteBytes_) {
+        args.size() >= 2 && static_cast<long>(args[1].size()) > maxFsWriteBytes_.load(std::memory_order_relaxed)) {
       throw BudgetExceededError("fs write size exceeds the budget (--max-fs-bytes)", GetCurrentFileName(),
                                 GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen(), "fs");
     }

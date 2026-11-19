@@ -205,7 +205,8 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   const auto savedSliceDeadline = E().sliceDeadline_;
   const bool savedDeadlineBlown = E().coroDeadlineBlown_;
   const bool savedDeadlineHit = E().sliceDeadlineHit_;
-  E().sliceDeadline_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(kCoroSliceTimeBudgetMs);
+  E().sliceDeadline_ =
+    std::chrono::steady_clock::now() + std::chrono::milliseconds(coroSliceBudgetMs_.load(std::memory_order_relaxed));
   E().sliceDeadlineHit_ = false;
   if (savedDeadlineBlown) {
     // A nested native callback overstayed the previous slice's deadline:
@@ -604,13 +605,13 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
             // the script wrap up gracefully; hard budgets are the enforced
             // variant and terminate via the watchdog terminal). The heap
             // quota rides the same delivery channel.
-            if (!runBudgetDelivered && runBudgetDeadline_ != std::chrono::steady_clock::time_point{} &&
-                RunBudgetExpired()) {
+            if (!runBudgetDelivered && RunBudgetExpired()) {
               runBudgetHit = true;
               runBudgetKind = "time";
             }
-            if (!runBudgetDelivered && maxHeapBytes_ > 0 &&
-                GcCollector::instance().PageCount() * 64 * 1024 > static_cast<size_t>(maxHeapBytes_)) {
+            if (!runBudgetDelivered && maxHeapBytes_.load(std::memory_order_relaxed) > 0 &&
+                GcCollector::instance().PageCount() * 64 * 1024 >
+                  static_cast<size_t>(maxHeapBytes_.load(std::memory_order_relaxed))) {
               runBudgetHit = true;
               runBudgetKind = "heap";
             }

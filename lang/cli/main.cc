@@ -223,9 +223,10 @@ LoadedModules LoadBundleModules(const std::string &bundleDir, const struct argum
 }
 
 // Assemble the capability policy from the CLI flags (--permission/--agent and
-// the --allow-* family) and stamp it onto the VM before Run. The policy is
-// host-injected: script code cannot mutate it afterwards (os.setEnv has no
-// reach here).
+// the --allow-* family) and stamp it onto the VM before Run. The allow-side
+// policy is host-injected (os.setEnv has no reach here); afterwards script
+// code can only NARROW it through the capability module (revoke and the
+// quota/budget lowering API) -- widening stays host-only.
 static void ApplyCapabilityPolicy(vm::VM &vm, const struct arguments &args) {
   // Resource quotas are independent of the gate (--max-* flags work on
   // ungated runs too), so they wire before the gate early-return.

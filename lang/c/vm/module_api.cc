@@ -16,6 +16,7 @@
 
 #include <thread>
 #include <functional>
+#include <limits>
 #include "common/logger.h"
 #include <unordered_set>
 #include <vector>
@@ -1854,7 +1855,7 @@ static LangSlot CapabilityRequestFn(LangModuleApi *api, LangSlot *args, int argc
     api->ThrowTypedError(api, "ValueError", ("capability.request: unknown capability '" + cap + "'").c_str());
     return api->MakeVoid();
   }
-  const auto &policy = vm->GetCapabilityPolicy();
+  const CapabilityPolicy policy = vm->SnapshotCapabilityPolicy();
   // Ungated runs grant everything that is not revoked (a revoke narrows
   // them too); gated non-interactive runs have no prompt channel (the
   // permission broker arrives with the host integration), so a request
@@ -1879,6 +1880,111 @@ static LangSlot CapabilityRevokeFn(LangModuleApi *api, LangSlot *args, int argc)
   }
   vm->RevokeCapability(kind, resource);
   return api->MakeVoid();
+}
+
+// Runtime quota names for capability.setQuota / capability.quota: aligned
+// with the BudgetExceededError kinds and the --max-* startup flags.
+static bool RuntimeQuotaFromName(const std::string &name, RuntimeQuota &out) {
+  if (name == "output") {
+    out = RuntimeQuota::OutputBytes;
+  } else if (name == "fs") {
+    out = RuntimeQuota::FsWriteBytes;
+  } else if (name == "coroutines") {
+    out = RuntimeQuota::Coroutines;
+  } else if (name == "heap") {
+    out = RuntimeQuota::HeapBytes;
+  } else {
+    return false;
+  }
+  return true;
+}
+
+static LangSlot CapabilitySetQuotaFn(LangModuleApi *api, LangSlot *args, int argc) {
+  auto *vm = static_cast<VM *>(api->vm);
+  if (argc < 2 || args[0].type != LANG_SLOT_STRING || args[1].type != LANG_SLOT_INT) {
+    api->ThrowTypedError(api, "TypeError", "capability.setQuota requires (kind: str, ceiling: int)");
+    return api->MakeVoid();
+  }
+  const std::string kind = std::string(args[0].value.strVal, args[0].strLen);
+  RuntimeQuota quota;
+  if (!RuntimeQuotaFromName(kind, quota)) {
+    api->ThrowTypedError(
+      api, "ValueError",
+      ("capability.setQuota: unknown quota '" + kind + "' (valid kinds: output, fs, coroutines, heap)").c_str());
+    return api->MakeVoid();
+  }
+  const long long raw = args[1].value.intVal;
+  if (raw < 1) {
+    api->ThrowTypedError(api, "ValueError", "capability.setQuota: the ceiling must be >= 1 (0 means unlimited)");
+    return api->MakeVoid();
+  }
+  if (raw > static_cast<long long>(std::numeric_limits<long>::max())) {
+    api->ThrowTypedError(api, "ValueError", "capability.setQuota: the ceiling is out of range");
+    return api->MakeVoid();
+  }
+  if (!vm->NarrowQuota(quota, static_cast<long>(raw))) {
+    api->ThrowTypedError(api, "ValueError",
+                         ("capability.setQuota: the ceiling can only be lowered, never raised or repeated (current " +
+                          std::to_string(vm->RuntimeQuotaCeiling(quota)) + ", 0 = unlimited)")
+                           .c_str());
+    return api->MakeVoid();
+  }
+  return api->MakeVoid();
+}
+
+static LangSlot CapabilityQuotaFn(LangModuleApi *api, LangSlot *args, int argc) {
+  auto *vm = static_cast<VM *>(api->vm);
+  if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
+    api->ThrowTypedError(api, "TypeError", "capability.quota requires (kind: str)");
+    return api->MakeVoid();
+  }
+  const std::string kind = std::string(args[0].value.strVal, args[0].strLen);
+  RuntimeQuota quota;
+  if (!RuntimeQuotaFromName(kind, quota)) {
+    api->ThrowTypedError(
+      api, "ValueError",
+      ("capability.quota: unknown quota '" + kind + "' (valid kinds: output, fs, coroutines, heap)").c_str());
+    return api->MakeVoid();
+  }
+  return api->MakeInt(vm->RuntimeQuotaCeiling(quota));
+}
+
+static LangSlot CapabilityShortenTimeoutFn(LangModuleApi *api, LangSlot *args, int argc) {
+  auto *vm = static_cast<VM *>(api->vm);
+  if (argc < 1 || args[0].type != LANG_SLOT_INT) {
+    api->ThrowTypedError(api, "TypeError", "capability.shortenTimeout requires (ms: int)");
+    return api->MakeVoid();
+  }
+  const long long raw = args[0].value.intVal;
+  if (raw < 1 || raw > static_cast<long long>(std::numeric_limits<long>::max())) {
+    api->ThrowTypedError(api, "ValueError", "capability.shortenTimeout: ms must be a positive duration");
+    return api->MakeVoid();
+  }
+  vm->ShortenRunBudget(static_cast<long>(raw));
+  return api->MakeVoid();
+}
+
+static LangSlot CapabilitySetSliceBudgetFn(LangModuleApi *api, LangSlot *args, int argc) {
+  auto *vm = static_cast<VM *>(api->vm);
+  if (argc < 1 || args[0].type != LANG_SLOT_INT) {
+    api->ThrowTypedError(api, "TypeError", "capability.setSliceBudget requires (ms: int)");
+    return api->MakeVoid();
+  }
+  const int ms = static_cast<int>(args[0].value.intVal);
+  if (!vm->LowerSliceBudget(ms)) {
+    api->ThrowTypedError(api, "ValueError",
+                         ("capability.setSliceBudget: the slice budget can only be lowered, never raised or "
+                          "repeated (current " +
+                          std::to_string(vm->SliceBudgetMs()) + " ms, floor 1 ms)")
+                           .c_str());
+    return api->MakeVoid();
+  }
+  return api->MakeVoid();
+}
+
+static LangSlot CapabilitySliceBudgetFn(LangModuleApi *api, LangSlot *args, int argc) {
+  auto *vm = static_cast<VM *>(api->vm);
+  return api->MakeInt(vm->SliceBudgetMs());
 }
 
 static LangSlot GcCollectFn(LangModuleApi *api, LangSlot *args, int argc) {
@@ -2300,10 +2406,17 @@ void InitBuiltinNativeModule(const std::string &moduleName, LangModuleApi *api) 
   if (moduleName == "capability") {
     // Capability runtime API: query reports the current policy
     // verdict, request reports what a host prompt would grant (false in
-    // non-interactive gated runs), revoke irreversibly narrows the policy.
+    // non-interactive gated runs), revoke irreversibly narrows the policy,
+    // and the quota/budget setters lower ceilings only (narrow-only
+    // runtime governance; widening throws).
     api->RegisterFunction(api, "query", CapabilityQueryFn, -1);
     api->RegisterFunction(api, "request", CapabilityRequestFn, -1);
     api->RegisterFunction(api, "revoke", CapabilityRevokeFn, -1);
+    api->RegisterFunction(api, "setQuota", CapabilitySetQuotaFn, 2);
+    api->RegisterFunction(api, "quota", CapabilityQuotaFn, 1);
+    api->RegisterFunction(api, "shortenTimeout", CapabilityShortenTimeoutFn, 1);
+    api->RegisterFunction(api, "setSliceBudget", CapabilitySetSliceBudgetFn, 1);
+    api->RegisterFunction(api, "sliceBudget", CapabilitySliceBudgetFn, 0);
     return;
   }
   // Unreachable through EnsureNativeModuleLoaded (the builtin-name check
@@ -2442,7 +2555,7 @@ void PopulateModuleApi(LangModuleApi *api, VM *vm, Object *namespaceObj) {
     if (vm == nullptr || signalName == nullptr) {
       return 0;
     }
-    const auto &policy = vm->GetCapabilityPolicy();
+    const CapabilityPolicy policy = vm->SnapshotCapabilityPolicy();
     if (!policy.enabled || policy.allowAll) {
       return 0;
     }

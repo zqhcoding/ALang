@@ -4254,7 +4254,8 @@ Result VM::Run(const std::vector<Argument> &args) {
   // BudgetExceededError; the sysmon poll turns a hard budget into the
   // watchdog terminal (covers expiry inside a native call).
   if (timeoutBudgetMs_ > 0) {
-    runBudgetDeadline_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutBudgetMs_);
+    runBudgetDeadline_.store(std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutBudgetMs_),
+                             std::memory_order_relaxed);
   }
   // Parallel runtime (AL_CO_MN forms; AL_CO_MAXPROCS is the pool ceiling -
   // MnConfigure MUST precede sysmon_.Start: the poll loop reads vm_->sched_

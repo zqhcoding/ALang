@@ -32,6 +32,7 @@
 #include <iomanip>
 #include <limits>
 #include <memory>
+#include <mutex>
 #include <set>
 #include <thread>
 #include <unordered_map>
@@ -663,6 +664,10 @@ class VM {
   // coroutines. This is the production slice budget; the instruction cap is
   // retired (stress mode only).
   static constexpr int kCoroSliceTimeBudgetMs = 2;
+  // Runtime-lowerable per-slice wall-clock budget (capability.setSliceBudget;
+  // default = kCoroSliceTimeBudgetMs). Read fresh at every slice arm so a
+  // lowering from one worker takes effect on the next slice everywhere.
+  std::atomic<int> coroSliceBudgetMs_{kCoroSliceTimeBudgetMs};
   // How long a yield-parked coroutine stays frozen out of the rotation
   // (see HeapFrame::yieldParkedAtMs). Long enough that cooperative
   // observation pins are deterministic; short enough that abandoned or
@@ -1169,29 +1174,37 @@ class VM {
   SysMon sysmon_;
   bool sysmonActive_{false};
 
-  // Capability gate policy (host-injected, immutable during a run).
+  // Capability gate policy (host-injected at startup). Script code may only
+  // NARROW the effective policy at runtime (capability.revoke and the
+  // quota/budget lowering API); narrowing runs on M:N worker threads while
+  // other workers check the policy, so every access takes capabilityMutex_.
   CapabilityPolicy capabilityPolicy_;
+  mutable std::mutex capabilityMutex_;
   // Wall-clock run budget (0 = none); hard budgets abort, soft budgets throw.
   long timeoutBudgetMs_{0};
   bool timeoutHard_{false};
-  // Resource-quota storage (see SetResourceQuotas).
-  long maxOutputBytes_{0};
-  long maxFsWriteBytes_{0};
-  long maxCoroutines_{0};
-  long maxHeapBytes_{0};
+  // Resource-quota storage (see SetResourceQuotas). Ceilings are
+  // runtime-lowerable through capability.setQuota; the atomics keep a
+  // lowering from one worker race-free against readers on the cadence
+  // window, the spawn ceiling, and the write paths. 0 = unlimited.
+  std::atomic<long> maxOutputBytes_{0};
+  std::atomic<long> maxFsWriteBytes_{0};
+  std::atomic<long> maxCoroutines_{0};
+  std::atomic<long> maxHeapBytes_{0};
   // Quota counters.
   std::atomic<int64_t> outputBytesWritten_{0};
   std::atomic<int64_t> liveCoroCount_{0};
   // Armed at Run() start when a budget is set: the dispatch cadence checks
   // it for the soft (catchable BudgetExceededError) path, and the sysmon
   // poll thread checks it for the hard (dump+abort) path so a budget that
-  // expires inside a native call still terminates.
-  std::chrono::steady_clock::time_point runBudgetDeadline_{};
+  // expires inside a native call still terminates. capability.shortenTimeout
+  // re-arms it earlier mid-run (CAS-minimum), so the deadline is atomic.
+  std::atomic<std::chrono::steady_clock::time_point> runBudgetDeadline_{};
   // True when the wall-clock budget has expired (sticky, set by the cadence
   // check or the sysmon poll; consumed by both).
   bool RunBudgetExpired() const {
-    return runBudgetDeadline_ != std::chrono::steady_clock::time_point{} &&
-           std::chrono::steady_clock::now() >= runBudgetDeadline_;
+    const auto deadline = runBudgetDeadline_.load(std::memory_order_relaxed);
+    return deadline != std::chrono::steady_clock::time_point{} && std::chrono::steady_clock::now() >= deadline;
   }
 
   // True while the coordinator thread is blocked inside a full event-loop
@@ -1440,12 +1453,19 @@ class VM {
   std::string FormatAlangStackTrace(size_t maxFrames = 32);
 
   // === Capability gate (execution governance, design/ai_safety_plan.md) ===
-  // The policy is injected before Run() and never mutated by script code.
-  // Checks return Allow/Deny/Audit; EnforceCapability turns Deny into a
-  // catchable CapabilityError and Audit into a stderr event line. Every
-  // check short-circuits to Allow when the gate is disabled.
-  void SetCapabilityPolicy(const CapabilityPolicy &policy) { capabilityPolicy_ = policy; }
-  const CapabilityPolicy &GetCapabilityPolicy() const { return capabilityPolicy_; }
+  // The allow-side policy is injected before Run(). Script code may narrow
+  // it at runtime through the capability module; SetCapabilityPolicy and
+  // every check take capabilityMutex_ so a narrowing from one M:N worker
+  // never races a check on another. Checks return Allow/Deny/Audit;
+  // EnforceCapability turns Deny into a catchable CapabilityError and Audit
+  // into a stderr event line. Every check short-circuits to Allow when the
+  // gate is disabled.
+  void SetCapabilityPolicy(const CapabilityPolicy &policy);
+  // Locked copy for readers outside the check paths (capability.query and
+  // friends): the reference form would race a concurrent narrowing.
+  CapabilityPolicy SnapshotCapabilityPolicy() const;
+  // True when gated mode is active (exit() uncatchable, handler budgets).
+  bool CapabilityGateEnabled() const;
   // Wall-clock budget for the whole run (ms; 0 = none). Soft budgets throw
   // the catchable BudgetExceededError at tick checkpoints; hard budgets
   // escalate to the watchdog's dump+abort terminal.
@@ -1463,38 +1483,48 @@ class VM {
   // Resource quotas (design/ai_safety_plan.md section 4; host-injected, 0 = off).
   // output: bytes pushed to fd 1 (eprint/stderr is not counted); fsWrite:
   // per-call fs write size; coroutines: live-coroutine ceiling; heap: GC
-  // slab footprint ceiling (cadence/sysmon checked).
+  // slab footprint ceiling (cadence/sysmon checked). Script code can lower
+  // these at runtime via capability.setQuota (narrow-only).
   void SetResourceQuotas(long maxOutputBytes, long maxFsWriteBytes, long maxCoroutines, long maxHeapBytes) {
-    maxOutputBytes_ = maxOutputBytes;
-    maxFsWriteBytes_ = maxFsWriteBytes;
-    maxCoroutines_ = maxCoroutines;
-    maxHeapBytes_ = maxHeapBytes;
+    maxOutputBytes_.store(maxOutputBytes, std::memory_order_relaxed);
+    maxFsWriteBytes_.store(maxFsWriteBytes, std::memory_order_relaxed);
+    maxCoroutines_.store(maxCoroutines, std::memory_order_relaxed);
+    maxHeapBytes_.store(maxHeapBytes, std::memory_order_relaxed);
   }
-  long MaxOutputBytes() const { return maxOutputBytes_; }
-  long MaxFsWriteBytes() const { return maxFsWriteBytes_; }
-  long MaxCoroutines() const { return maxCoroutines_; }
-  long MaxHeapBytes() const { return maxHeapBytes_; }
+  long MaxOutputBytes() const { return maxOutputBytes_.load(std::memory_order_relaxed); }
+  long MaxFsWriteBytes() const { return maxFsWriteBytes_.load(std::memory_order_relaxed); }
+  long MaxCoroutines() const { return maxCoroutines_.load(std::memory_order_relaxed); }
+  long MaxHeapBytes() const { return maxHeapBytes_.load(std::memory_order_relaxed); }
+
+  // Runtime governance setters (capability module): narrow-only, script
+  // reachable, effective immediately. NarrowQuota lowers one ceiling
+  // (CAS-monotonic: concurrent lowerings never resurrect a higher value,
+  // 0 = unlimited on the current side); ShortenRunBudget moves the run
+  // deadline earlier (CAS-minimum; arms a self-imposed budget when the
+  // host set none); LowerSliceBudget lowers the per-slice wall-clock
+  // budget. All return false when the call would widen or repeat.
+  bool NarrowQuota(RuntimeQuota which, long ceiling);
+  void ShortenRunBudget(long ms);
+  bool LowerSliceBudget(int ms);
+  long RuntimeQuotaCeiling(RuntimeQuota which) const;
+  long SliceBudgetMs() const { return coroSliceBudgetMs_.load(std::memory_order_relaxed); }
 
   // capability.revoke backend: irreversibly narrow the policy.
-  // Empty resource revokes the whole door (toggle form); fs paths append to
-  // the deny list (symlink-resolved at the next check); hosts/names append
-  // to their deny lists. Deny lists apply to ungated runs too; already-open
-  // handles are not closed (Node revoke semantics, documented).
+  // Empty resource revokes the whole door (toggle form); fs paths, net
+  // hosts, env names, and native module names append to their deny lists
+  // (deny wins over allow and over the blanket flags). Deny lists apply to
+  // ungated runs too; already-open handles are not closed (Node revoke
+  // semantics, documented).
   void RevokeCapability(CapabilityKind kind, const std::string &resource);
   bool IsToggleRevoked(CapabilityKind kind) const;
   // True when the native-call boundary must render args for a decision:
   // the gate is active, a revocation list is active, or the fs write-size
-  // quota is set.
-  bool CapabilityGateActive() const {
-    if (capabilityPolicy_.enabled && !capabilityPolicy_.allowAll) {
-      return true;
-    }
-    if (maxFsWriteBytes_ > 0) {
-      return true;
-    }
-    return !capabilityPolicy_.fsDenyPaths.empty() || !capabilityPolicy_.netDenyHosts.empty() ||
-           !capabilityPolicy_.envDenyNames.empty() || !capabilityPolicy_.revokedToggles.empty();
-  }
+  // quota is set. Takes capabilityMutex_ (reads the revocation lists).
+  bool CapabilityGateActive() const;
+
+  // Unlocked toggle-revocation probe for the Check* helpers (they already
+  // hold capabilityMutex_); the public IsToggleRevoked locks.
+  bool IsToggleRevokedUnlocked(CapabilityKind kind) const;
 
   CapabilityDecision CheckFsPath(const std::string &path, bool write);
   CapabilityDecision CheckNetHost(const std::string &host, bool listen);

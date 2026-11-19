@@ -455,8 +455,8 @@ void SysMon::SysmonLoop() {
         // Hard wall-clock run budget: checked on the sysmon thread so expiry
         // inside a native call (where no dispatch cadence runs) still hits
         // the watchdog terminal. Soft budgets are the dispatch cadence's job.
-        if (vm_->runBudgetDeadline_ != std::chrono::steady_clock::time_point{} && vm_->TimeoutHard() &&
-            vm_->RunBudgetExpired()) {
+        if (vm_->runBudgetDeadline_.load(std::memory_order_relaxed) != std::chrono::steady_clock::time_point{} &&
+            vm_->TimeoutHard() && vm_->RunBudgetExpired()) {
           AbortRunBudgetExpired();
         }
         if (WatchdogEnabled()) {

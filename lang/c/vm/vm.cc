@@ -1031,16 +1031,17 @@ void VM::RunExitHandlers() {
       // waitSignal(-1) must not hang the exit path). The budget machinery
       // soft-delivers BudgetExceededError into the handler coroutine, the
       // fault ends it, and the loop moves to the next handler.
-      const bool handlerBudget = capabilityPolicy_.enabled && !capabilityPolicy_.allowAll;
-      const auto savedDeadline = runBudgetDeadline_;
+      const bool handlerBudget = CapabilityGateEnabled();
+      const auto savedDeadline = runBudgetDeadline_.load(std::memory_order_relaxed);
       const bool savedHard = timeoutHard_;
       if (handlerBudget) {
         timeoutHard_ = false;
-        runBudgetDeadline_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(kExitHandlerBudgetMs);
+        runBudgetDeadline_.store(std::chrono::steady_clock::now() + std::chrono::milliseconds(kExitHandlerBudgetMs),
+                                 std::memory_order_relaxed);
       }
       RunCoroUntilDone(hf);
       if (handlerBudget) {
-        runBudgetDeadline_ = savedDeadline;
+        runBudgetDeadline_.store(savedDeadline, std::memory_order_relaxed);
         timeoutHard_ = savedHard;
         if (hf->faulted) {
           std::cerr << "exit handler '" << callCode.name

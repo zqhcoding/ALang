@@ -3194,7 +3194,7 @@ Slot VM::IntrLifecycle(size_t argsSize, size_t posCount, size_t kwPairCount, con
       // intercepted by script catch blocks (finally pads still run, matching
       // the panic unwind semantics, but the uncaught path stays the SystemExit
       // flow so the .code exit-code contract is preserved).
-      if (capabilityPolicy_.enabled && !capabilityPolicy_.allowAll) {
+      if (CapabilityGateEnabled()) {
         err.setUncatchable(true);
       }
       throw err;

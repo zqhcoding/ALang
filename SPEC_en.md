@@ -15192,12 +15192,32 @@ Scripts can query and narrow their own permissions at runtime (the official
 |---|---|
 | `capability.query(cap, resource?)` | whether the current policy grants the capability (bool; audit mode reports true — audit never denies) |
 | `capability.request(cap, resource?)` | ungated runs already hold everything (true); gated non-interactive runs have no prompt channel and return false (fail-closed; interactive prompts arrive with the permission-broker integration) |
-| `capability.revoke(cap, resource?)` | **irreversible narrowing**: fs/net/env take a resource (exact path/host/variable-name deny); no resource = the whole door; `native.load` with a module name removes it from the whitelist. Already-open handles are not closed (Node revoke semantics, documented) |
+| `capability.revoke(cap, resource?)` | **irreversible narrowing**: fs/net/env take a resource (exact path/host/variable-name deny); no resource = the whole door; `native.load` with a module name denies that module exactly (deny wins over `--allow-native` and the whitelist). Already-open handles are not closed (Node revoke semantics, documented) |
 
 `cap` uses the §20.3 capability names. Unknown names raise `ValueError`.
 Revocation lists are consulted before the gate itself — **a revoke applies to
 ungated runs too** — and cannot be undone (no later `--allow` flag restores a
 revoked capability).
+
+#### Runtime Quota and Budget Lowering (setQuota / quota / shortenTimeout / setSliceBudget / sliceBudget)
+
+Quota and budget knobs also support runtime narrowing (lower-only, effective
+immediately, and applied to ungated runs too):
+
+| Function | Semantics |
+|---|---|
+| `capability.setQuota(kind, ceiling)` | lowers a resource-quota ceiling; `kind` ∈ `output`/`fs`/`coroutines`/`heap` (mirroring `--max-output-bytes`/`--max-fs-bytes`/`--max-coroutines`/`--max-heap`). `ceiling` must be positive and strictly below the current value (any positive value applies when the current one is 0 = unlimited); the next check already runs against the new ceiling |
+| `capability.quota(kind)` | read-only query of the current ceiling (0 = unlimited) |
+| `capability.shortenTimeout(ms)` | shortens the wall-clock budget: `deadline = min(current deadline, now+ms)`; when the host armed none this imposes a script-side budget (also a narrowing). The soft budget's deliver-once semantics are unchanged, hard budgets stay hard |
+| `capability.setSliceBudget(ms)` | lowers the per-slice wall-clock budget (a scheduling-fairness knob; default 2 ms, floor 1 ms, applied per slice) |
+| `capability.sliceBudget()` | read-only query of the current slice budget (ms) |
+
+Widening (raising a quota, extending or removing the timeout, raising the
+slice budget) always raises `ValueError` — script-side changes can only
+narrow, irreversibly; embedding hosts (C++ `SetCapabilityPolicy`/
+`SetResourceQuotas`) are not restricted. Concurrent narrowings merge to the
+monotonic minimum (CAS), so parallel M:N workers can never restore an already
+lowered ceiling.
 
 ### 20.10 Static Capability Pre-Scan (`al --capability-scan <script>`)
 

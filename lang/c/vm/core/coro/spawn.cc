@@ -84,7 +84,8 @@ HeapFrame *VM::SpawnCoroFromStack(size_t offset) {
   // Live-coroutine ceiling (--max-coroutines): the creation funnel is the
   // single gate point; exceeding throws a catchable RuntimeError at the
   // spawn site (the caller's stack is untouched at this point).
-  if (maxCoroutines_ > 0 && liveCoroCount_.load(std::memory_order_relaxed) >= maxCoroutines_) {
+  if (maxCoroutines_.load(std::memory_order_relaxed) > 0 &&
+      liveCoroCount_.load(std::memory_order_relaxed) >= maxCoroutines_.load(std::memory_order_relaxed)) {
     throw RuntimeError("coroutine limit exceeded (--max-coroutines)", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }

@@ -106,6 +106,7 @@ al --allow-fs=<dir>... --allow-net=<host>... --allow-env=VAR... \
 
 - 内建 `capability.query(cap, resource?)` / `capability.request(cap, resource?)` / `capability.revoke(cap, resource?)`：语义对齐 Deno/Node——query 只读；request 在 TTY 交互场景询问宿主（非 TTY 直接失败）；revoke 不可逆且**不关闭已打开句柄**（Node 教训写进 SPEC）
 - revoke 是"启动后降权"的正式途径：脚本自初始化阶段完成后主动收窄自身能力
+- 配额与预算旋钮同样可运行时收窄：`capability.setQuota(kind, ceiling)` / `capability.shortenTimeout(ms)` / `capability.setSliceBudget(ms)`（配查询函数 `quota` / `sliceBudget`）。**只降不升、不可逆、立即生效**（非门控运行同样生效）；加宽一律抛 `ValueError`，嵌入宿主不受限。并发收窄按单调最小值合并（CAS），M:N worker 并发调用不会回退已收窄的上限；策略读取走互斥快照，收窄与检查不竞争
 
 ## 4. 层 2：资源配额（D3 软硬双轨）
 

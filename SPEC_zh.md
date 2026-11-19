@@ -15260,9 +15260,23 @@ os.unsetEnv("MY_VAR")             # 删除环境变量
 |---|---|
 | `capability.query(cap, resource?)` | 当前策略下该能力是否已授予（返回 bool；审计模式下返回 true——审计不拒绝） |
 | `capability.request(cap, resource?)` | 非门控运行 = 已拥有（true）；门控非交互运行 = 无提示通道，返回 false（fail-closed；交互式 prompt 随 permission broker 集成提供） |
-| `capability.revoke(cap, resource?)` | **不可逆收窄**：fs/net/env 传入 resource = 精确拒绝该项（路径/主机/变量名）；resource 缺省 = 整门拒绝；`native.load` 传模块名 = 从白名单移除。已打开的句柄不回收（与 Node revoke 语义一致） |
+| `capability.revoke(cap, resource?)` | **不可逆收窄**：fs/net/env 传入 resource = 精确拒绝该项（路径/主机/变量名）；resource 缺省 = 整门拒绝；`native.load` 传模块名 = 精确拒绝该模块（deny 优先于 `--allow-native` 与白名单）。已打开的句柄不回收（与 Node revoke 语义一致） |
 
 `cap` 取 §20.3 的能力名（`fs.read`/`fs.write`/`net.connect`/`net.listen`/`env.read`/`env.write`/`run.spawn`/`native.load`/`eval`/`signal`/`exit.handler`/`terminal`/`gc.collect`）。未知能力名抛 `ValueError`。撤销清单先于门控检查——**非门控运行中的 revoke 同样生效**；撤销不可撤销（irreversible），后续 `--allow` 旗标无法恢复。
+
+#### 运行时调低配额与预算（setQuota / quota / shortenTimeout / setSliceBudget / sliceBudget）
+
+配额与预算类旋钮同样支持运行时收窄（只降不升，立即生效，非门控运行同样生效）：
+
+| 函数 | 语义 |
+|---|---|
+| `capability.setQuota(kind, ceiling)` | 调低资源配额上限；`kind` ∈ `output`/`fs`/`coroutines`/`heap`（对应 `--max-output-bytes`/`--max-fs-bytes`/`--max-coroutines`/`--max-heap`）。`ceiling` 必须为正且严格小于当前值（当前 0 = 无限时任意正值均可）；下一次检查即按新上限执行 |
+| `capability.quota(kind)` | 只读查询当前上限（0 = 无限） |
+| `capability.shortenTimeout(ms)` | 缩短墙钟预算：`deadline = min(当前 deadline, now+ms)`；宿主未设预算时即脚本自设预算（同为收窄）。软预算的"一次交付"语义不变，硬预算保持硬终态 |
+| `capability.setSliceBudget(ms)` | 调低协程片墙钟预算（调度公平性旋钮；默认 2ms，下限 1ms，逐片生效） |
+| `capability.sliceBudget()` | 只读查询当前片预算（ms） |
+
+加宽方向（调高配额、延长/解除超时、调高片预算）一律抛 `ValueError`——脚本侧永远只收窄，不可逆；嵌入宿主（C++ `SetCapabilityPolicy`/`SetResourceQuotas`）不受此限。并发收窄按单调最小值合并（CAS），M:N worker 并发调用不会把已收窄的上限调回去。
 
 ### 20.10 静态能力预扫描（`al --capability-scan <script>`）
 

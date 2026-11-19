@@ -1,7 +1,11 @@
 // Capability gate policy (execution governance for agent-run scripts,
-// design/ai_safety_plan.md). The policy is host-injected, immutable from
-// script code (never read from environment variables after construction),
-// and consulted at the native-module call boundary plus the gated builtins.
+// design/ai_safety_plan.md). The allow-side policy is host-injected at
+// startup (never read from environment variables after construction) and
+// consulted at the native-module call boundary plus the gated builtins.
+// Script code may only NARROW the effective policy at runtime through the
+// capability module (revoke, quota/timeouts ceilings); every access to the
+// policy takes the VM's capability mutex so narrowing from one M:N worker
+// never races a check on another.
 #ifndef AL_VM_CAPABILITY_H_
 #define AL_VM_CAPABILITY_H_
 
@@ -31,6 +35,11 @@ enum class CapabilityKind {
 
 enum class CapabilityDecision { Allow, Deny, Audit };
 
+// Script-facing quota ceilings for the runtime narrowing API
+// (capability.setQuota). Each maps to a --max-* startup flag; 0 means
+// unlimited. Ceilings are lower-only at runtime (CAS-monotonic).
+enum class RuntimeQuota { OutputBytes, FsWriteBytes, Coroutines, HeapBytes };
+
 // Path prefix and host rules are match lists; deny entries always win.
 struct CapabilityPolicy {
   bool enabled{false};    // gate mode active (--permission / --agent)
@@ -52,6 +61,7 @@ struct CapabilityPolicy {
   // enabled gate so a revoke narrows ungated runs too. Deny always wins.
   std::vector<std::string> netDenyHosts;
   std::vector<std::string> envDenyNames;
+  std::vector<std::string> nativeDenyModules;  // exact module names (deny)
   std::vector<CapabilityKind> revokedToggles;
 
   bool spawnAllow{false};

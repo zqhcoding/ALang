@@ -1158,10 +1158,10 @@ bool VM::WriteStdoutCooperative(StdoutWriteState *st) {
   // (stderr) is not counted: diagnostics never consume the program-output
   // budget. Checked at the cooperative writer's single choke point so both
   // the <: instruction and print/println share one counter.
-  if (maxOutputBytes_ > 0) {
+  if (maxOutputBytes_.load(std::memory_order_relaxed) > 0) {
     const size_t remaining = st->data.size() - st->off;
     const int64_t projected = outputBytesWritten_.load(std::memory_order_relaxed) + static_cast<int64_t>(remaining);
-    if (projected > maxOutputBytes_) {
+    if (projected > maxOutputBytes_.load(std::memory_order_relaxed)) {
       throw BudgetExceededError("output budget exhausted (--max-output-bytes)", GetCurrentFileName(),
                                 GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen(), "output");
     }
