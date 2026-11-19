@@ -1,5 +1,5 @@
 #!al
-# SPEC 21.3.4: `""` double-quoted string literals, escapes, multi-line
+# SPEC 23.3.4: `""` double-quoted string literals, escapes, multi-line
 
 s = "hello world"
 assert(s.len == 11)

@@ -54,7 +54,7 @@ spec restructure into the 5-part / 25-chapter layout).
 | 16 — 标准库模块 | 16_stdlib_modules/ | 44 | dirs numbered per 16.1-16.18 (1_conventions … 17_codec, 18_logging); signal (16.16) covered by tests/signal/ |
 | Part 4 — 工具与运行时 | | | |
 | 18 — CLI 与运行方式 | 18_cli/ | 2 | main options test covers 18.1-18.5 (old ch25); 6_shebang ↔ 18.6 (old 18.3) |
-| 25 — 语言服务（als） | 25_language_server/ | 1 | 1_check covers the §25.1 --check contract; formatter red lines are guarded in tests/lsp + tests/ut/lsp |
+| 25 — 语言服务（als） | 25_language_server/ | 1 | 1_check covers the §26.1 --check contract; formatter red lines are guarded in tests/lsp + tests/ut/lsp |
 | 19 — 环境变量 | 19_env_vars/ | 1 | one test covers 19.1/19.2/19.5/19.6; AL_LOG_* (19.4) covered by C++ UT tests/ut/log/; AL_VM_WATCHDOG (19.3.1) not mirrored |
 | 20 — 实现架构 | 20_runtime/ | 1 | 7_bytecode_cache/ covers 20.7 (old ch20); rest is non-testable implementation detail, JIT (20.6) covered by tests/jit/ |
 | 21 — 原生模块开发（C API） | — | 0 | covered by tests/native_module/ + 16_stdlib_modules/ |
@@ -62,7 +62,7 @@ spec restructure into the 5-part / 25-chapter layout).
 | 22 — 语法速查 | 22_syntax_reference/ | 9 | 0_reserved_keywords ↔ 22.2 (static/inline silently ignored, const read-only binding); 1_paired/ mirrors 22.3.1-22.3.9 (7_block_comments covers 22.3.7-22.3.9 together); 2_source_encoding ↔ 22.7 (old 18.5); 22.1/22.4/22.5/22.6 are reference summaries covered by ch1-ch4 tests |
 | 23 — 命名约定 | 23_naming/ | 1 | one test covers 23.1-23.6 |
 | 24 — 附录：完整示例程序 | — | 0 | runnable samples live in lang/sample/ |
-| 25 — 版本信息 | 24_appendix/ | 0 (non-testable) | version/capability summary only; the former unimplemented-features section was removed — reserved-keyword behaviors documented in §22.2, tested under 22_syntax_reference/0_reserved_keywords |
+| 25 — 版本信息 | 24_appendix/ | 0 (non-testable) | version/capability summary only; the former unimplemented-features section was removed — reserved-keyword behaviors documented in §23.2, tested under 22_syntax_reference/0_reserved_keywords |
 
 ## Known partial coverage
 

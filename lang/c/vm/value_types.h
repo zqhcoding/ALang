@@ -277,7 +277,7 @@ struct Object {
   // they must be deleted here. UnrefChildSlots and ClearChildSlots delete
   // them BEFORE calling this destructor and null the pointers; this
   // destructor is the safety net for objects freed outside those paths
-  // (SPEC 21.7: native payloads tied to the object lifetime). The data-struct
+  // (SPEC 22.7: native payloads tied to the object lifetime). The data-struct
   // pins are released here for the same reason - the shared release paths
   // null the fields first, so this only fires for a free that bypassed them.
   ~Object() {

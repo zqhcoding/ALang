@@ -1475,7 +1475,7 @@ class VM {
   long MaxCoroutines() const { return maxCoroutines_; }
   long MaxHeapBytes() const { return maxHeapBytes_; }
 
-  // capability.revoke backend (SPEC 27.9): irreversibly narrow the policy.
+  // capability.revoke backend (SPEC 20.9): irreversibly narrow the policy.
   // Empty resource revokes the whole door (toggle form); fs paths append to
   // the deny list (symlink-resolved at the next check); hosts/names append
   // to their deny lists. Deny lists apply to ungated runs too; already-open

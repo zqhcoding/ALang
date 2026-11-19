@@ -57,8 +57,6 @@ Private member convention: identifiers starting with `_` (e.g. `_balance`, `_hel
 
 ---
 
----
-
 **Part 1 · Language Core**
 
 ---
@@ -218,7 +216,7 @@ bin1 = 0b1010        # 10
 bin2 = 0B11111111    # 255
 ```
 
-> Integer range: the `int` type uses NaN-boxing with a dual representation, inline Int47 plus a heap box. Integers in `[-2^47, 2^47-1]` are stored inline in the 8-byte Slot; integers beyond that range (up to the full int64 range `[-2^63, 2^63-1]`) are automatically represented as a heap box (`kTagInt64Box`), so arithmetic results are exact with no truncation. int64 arithmetic wraps in two's complement, e.g. `INT64_MAX + 1 == INT64_MIN`. See §20.3.
+> Integer range: the `int` type uses NaN-boxing with a dual representation, inline Int47 plus a heap box. Integers in `[-2^47, 2^47-1]` are stored inline in the 8-byte Slot; integers beyond that range (up to the full int64 range `[-2^63, 2^63-1]`) are automatically represented as a heap box (`kTagInt64Box`), so arithmetic results are exact with no truncation. int64 arithmetic wraps in two's complement, e.g. `INT64_MAX + 1 == INT64_MIN`. See §21.3.
 >
 > Literal validation:
 > - A literal beyond uint64 range (e.g. `99999999999999999999`) is a compile error: `integer literal out of range for int64`
@@ -335,7 +333,7 @@ The `f"..."` and `f'...'` prefixes are equivalent to `%"..."` and `%'...'`; both
 
 ### 2.5 Boolean Literals
 
-The boolean literals are `true` and `false` (note: neither is a keyword, see §22.1).
+The boolean literals are `true` and `false` (note: neither is a keyword, see §23.1).
 
 ```al
 t = true
@@ -503,7 +501,7 @@ Legal annotation type names (shared by variable and return annotations):
 - Lowercase canonical spellings: `int`, `float`, `bool`, `str`, `bytes`, `list`, `set`, `dict`, `tensor`, `void`
 - `string` is a legal alias of `str` (fully equivalent)
 - Class names in annotations (current version): a class name — or any name outside the list above — in a variable annotation, declaration-only, or return annotation position is a compile error (a guiding error listing the legal names); parameter annotation positions accept PascalCase class names (runtime MRO matching against the argument's class, see §3.3.4)
-- Case variants (`Int`/`Float`/`Bool`/`String`/`Void`/`Tensor`, etc.) are illegal and produce the guiding error `'X' is incorrect, use '<canonical>'` (see §23 Naming Conventions)
+- Case variants (`Int`/`Float`/`Bool`/`String`/`Void`/`Tensor`, etc.) are illegal and produce the guiding error `'X' is incorrect, use '<canonical>'` (see §24 Naming Conventions)
 
 > Note: suffix type annotations in call arguments are unsupported (e.g. `foo(5 : int)`). Convert explicitly with built-ins instead: `foo(int(x))`, `foo(float(x))`, `foo(str(x))`.
 
@@ -2027,7 +2025,7 @@ function ReturnBool() {
 
 Naming rules: function names follow the general identifier rules (see "Identifier Naming Rules" in the Overview). PascalCase is recommended (`ComputeSum`, `ProcessData`); snake_case (`calculate_average`) also works.
 
-Several definition keywords are supported: `function`, `func`, `def`, `method`. The `static` / `inline` modifiers are also recognized by the parser but silently ignored — no semantic effect (§22.2).
+Several definition keywords are supported: `function`, `func`, `def`, `method`. The `static` / `inline` modifiers are also recognized by the parser but silently ignored — no semantic effect (§23.2).
 
 #### 6.1.1 Functions Without Parameters
 
@@ -2787,7 +2785,7 @@ t = void          # the last strong reference dies, the target is reclaimed at o
 - `weak` only decorates a bare attribute declaration in a class body (no initializer); the slot starts void. `weak x = 1`, or `weak` in a method / ordinary statement position, is a positioned compile error
 - Store semantics: heap values (objects/strings/bytes) are wrapped into a weak holder; scalars without heap lifetime (int/float/bool) are stored as-is (faithful round trip); storing `void` clears the slot
 - Read semantics: a live target unwraps to the target itself; a dead target reads void — the weak slot never extends the value's lifetime
-- The modifier rides the attribute through inheritance (same-module and cross-module bases alike); derived slots keep the weak semantics (see §20.5 for the weak-reference protocol)
+- The modifier rides the attribute through inheritance (same-module and cross-module bases alike); derived slots keep the weak semantics (see §21.5 for the weak-reference protocol)
 
 #### 7.1.3 Instance Independence
 
@@ -4067,8 +4065,8 @@ Exception                       # top-level base class (root of all exceptions)
 ├── StopIteration               # iterator exhausted (next() past the end)
 └── Error                       # standard error intermediate root (native module function errors)
     ├── AssertionError         # assert failure
-    ├── CapabilityError        # capability-gate denial (execution governance; see §27)
-    ├── BudgetExceededError    # resource budget exhausted (execution governance; see §27)
+    ├── CapabilityError        # capability-gate denial (execution governance; see §20)
+    ├── BudgetExceededError    # resource budget exhausted (execution governance; see §20)
     ├── TypeError              # argument type or count mismatch
     ├── ValueError             # invalid argument value (e.g. mode="q", negative size)
     │   └── UnicodeError      # [reserved] UTF-8 codec specialization
@@ -4332,12 +4330,12 @@ The classes below are defined and participate in inheritance-chain matching. Apa
 
 #### 8.3.5.15 CapabilityError / BudgetExceededError (Execution Governance)
 
-Two exception classes introduced by the execution governance (§27), both under `Error` and catchable via `try/catch`:
+Two exception classes introduced by the execution governance (§20), both under `Error` and catchable via `try/catch`:
 
 | Class | Inherits from | Trigger | Extension attributes |
 |---|---|---|---|
-| `CapabilityError` | `Error` | the capability gate denied a side-effecting operation (fs/net/env/spawn/eval/native.load/signal/terminal; see §27.3–§27.6) | `.capability` (the capability name, e.g. `"fs.write"`), `.resource` (the path/host/variable/module) |
-| `BudgetExceededError` | `Error` | a soft wall-clock budget ran out (`--timeout-ms`, see §27.7) | `.kind` (the budget kind, currently `"time"`) |
+| `CapabilityError` | `Error` | the capability gate denied a side-effecting operation (fs/net/env/spawn/eval/native.load/signal/terminal; see §20.3–§20.6) | `.capability` (the capability name, e.g. `"fs.write"`), `.resource` (the path/host/variable/module) |
+| `BudgetExceededError` | `Error` | a soft wall-clock budget ran out (`--timeout-ms`, see §20.7) | `.kind` (the budget kind, currently `"time"`) |
 
 Agent hosts can catch these by class and degrade gracefully (clean up and exit) instead of letting the process die as an uncaught error.
 
@@ -4380,8 +4378,6 @@ The `Exception("msg")` constructor takes one string argument as the message. Ins
 When no `try/catch` catches an exception, the VM prints the error (with the `^~~~` span marker) and exits. See §8.2 for the error message format.
 
 An uncaught `SystemExit` prints no span marker; the process simply exits with the code.
-
----
 
 ---
 
@@ -5014,7 +5010,7 @@ result = %"value: {num}"  # "value: 10" (f-string, recommended)
 | `\\` | backslash |
 | `\"` | double quote |
 | `\'` | single quote |
-| `\xNN` | hex escape (exactly two digits): yields codepoint U+00NN (encoded as UTF-8 when `NN >= 0x80`); full escape table in §22.3.4 |
+| `\xNN` | hex escape (exactly two digits): yields codepoint U+00NN (encoded as UTF-8 when `NN >= 0x80`); full escape table in §23.3.4 |
 | `\uXXXX` | Unicode escape (exactly 4 hex digits): yields the codepoint encoded as UTF-8, see §10.3.7 |
 | `\UXXXXXXXX` | Unicode escape (exactly 8 hex digits, codepoint <= U+10FFFF), see §10.3.7 |
 | `\0` ... `\377` | octal escape (1-3 octal digits, value <= 0o377), see §10.3.8 |
@@ -5159,7 +5155,7 @@ line3"
 ```
 
 Notes:
-- The `'''` / `"""` triple quotes are block comments (see §1.2.2 / §22.3.7), not multi-line strings.
+- The `'''` / `"""` triple quotes are block comments (see §1.2.2 / §23.3.7), not multi-line strings.
 
 ### 10.6 String Methods
 
@@ -6268,7 +6264,7 @@ b = local(5)
 ```
 
 Dedup rules:
-- Each `.al` module's canonical module id derives from the physical file's path relative to the entry directory (`..` segments encode as `__alc_parent_dir__`, see §20.7.2), independent of the name written at import time
+- Each `.al` module's canonical module id derives from the physical file's path relative to the entry directory (`..` segments encode as `__alc_parent_dir__`, see §21.7.2), independent of the name written at import time
 - Both the compiler and the runtime dedup on the canonicalized file path (`weakly_canonical`)
 - Plain imports of the same physical file share one bytecode image and one namespace; initializer-bearing imports do not participate in dedup and create an independent instance each time (see §13.1.11)
 - Writes through any namespace are visible through all namespaces of the shared instance
@@ -6300,7 +6296,7 @@ Search notes:
 - Simple-name imports (`import foo`) search in the order above
 - Search paths are independent of the interpreter process's current working directory (`cwd`)
 - Bytecode cache files (`.alc`) are stored under the entry-directory rule too, in the `.alc/` subdirectory of the entry script's directory
-- Native modules load via `dlopen` (Linux/macOS) or `LoadLibraryA` (Windows) with the entry symbol `LangModuleInit` (see §20.7)
+- Native modules load via `dlopen` (Linux/macOS) or `LoadLibraryA` (Windows) with the entry symbol `LangModuleInit` (see §21.7)
 
 ```al
 # example: entry script /home/user/project/main.al with `import helper`
@@ -7477,7 +7473,7 @@ graph outer(x) {
 
 ### 15.5 Weak References
 
-Weak references let a program observe a value without keeping it alive. ALang provides three forms: the `weakref()` builtin, four weak container types, and class-body `weak` attributes (see §7.1.2). All three share one registry protocol (see §20.5): when the target's last strong reference is released, every weak side is cleared synchronously, and all weak reads yield void from then on. Interned strings are immortal, so their weak sides never expire.
+Weak references let a program observe a value without keeping it alive. ALang provides three forms: the `weakref()` builtin, four weak container types, and class-body `weak` attributes (see §7.1.2). All three share one registry protocol (see §21.5): when the target's last strong reference is released, every weak side is cleared synchronously, and all weak reads yield void from then on. Interned strings are immortal, so their weak sides never expire.
 
 weakref(x): builds a weak reference to an object/string/bytes; `wr.get()` returns the target itself (with ordinary reference semantics) while it lives, and void once it is gone.
 
@@ -11782,7 +11778,7 @@ Signatures:
 Return values:
 - `time`: `float` (nanosecond precision typically, bounded by the `system_clock` resolution)
 - `timeMs`: `int` (int64, good to about year 292 million)
-- `timeNs`: `int` (int64, exact nanoseconds; the parts beyond the inline Int47 range are heap-boxed automatically by the VM, see §20.3)
+- `timeNs`: `int` (int64, exact nanoseconds; the parts beyond the inline Int47 range are heap-boxed automatically by the VM, see §21.3)
 - `now`: a `dict`, `sec` the Unix seconds (int), `nsec` the nanosecond part (int, 0-999999999)
 
 Exceptions:
@@ -11996,7 +11992,7 @@ Signatures:
 Return values:
 - `clock`/`monotonic`: `float` (seconds from system boot or some unspecified origin; always >= 0, monotonically increasing)
 - `monotonicMs`: `int` (milliseconds)
-- `monotonicNs`: `int` (int64 nanoseconds, exact; past ~38 hours of runtime it exceeds the inline Int47 range and the VM heap-boxes automatically, see §20.3)
+- `monotonicNs`: `int` (int64 nanoseconds, exact; past ~38 hours of runtime it exceeds the inline Int47 range and the VM heap-boxes automatically, see §21.3)
 
 Exceptions:
 
@@ -13789,7 +13785,7 @@ Coroutine-friendly asynchronous signal waiting. POSIX/macOS/Linux implement it v
 | number | `number(name: str) -> int` | the signal's number on the current platform (POSIX and Windows numbering differ — never hardcode). An unknown name throws `ValueError`. |
 | names | `names() -> list` | all **waitable** signal names on the current platform (platform differences: Linux has `SIGSTKFLT`/`SIGPWR`, macOS has `SIGINFO`; macOS's `SIGEMT` is runtime-reserved, not waitable, absent from the list). |
 
-> Naming constraint: every signal function follows §23.5's camelCase module-function convention.
+> Naming constraint: every signal function follows §24.5's camelCase module-function convention.
 
 ##### Coverage
 
@@ -14310,8 +14306,6 @@ logging.shutdown()
 
 ---
 
----
-
 **Part 4 · Tooling and Runtime**
 
 ---
@@ -14531,7 +14525,7 @@ The `--` separator divides interpreter options from script options. Everything a
 | — | `--code <CODE>` | a code string | — | executes the code string (a positional argument containing the `.al` substring — covering `.al`/`.alc`/`.alb` endings — is treated as a script file; otherwise as a code string) |
 | `-b` | `--bytecode-cache[=disable]` | `=disable`/`=0` | on | the module bytecode cache |
 | `-f` | `--from-cache` | — | off | runs from an `.alc` cache (no source needed) |
-| `-j` | `--jit[=disable]` | `=disable`/`=0` | on | JIT compilation (see §20.6) |
+| `-j` | `--jit[=disable]` | `=disable`/`=0` | on | JIT compilation (see §21.6) |
 | — | `--jit-dump` | — | off | dumps the JIT-compiled machine code (hex bytes) + IR to stderr |
 | `-B` | `--bundle` | — | off | creates a `.alb` bundle directory (automatically disables interpretation) |
 | — | `--bundle-output <DIR>` | a directory path | — | the bundle output directory (with `--bundle`) |
@@ -14539,9 +14533,9 @@ The `--` separator divides interpreter options from script options. Everything a
 | — | `--pack-lib <FILE>` | a file path | — | an extra file copied into the payload root (repeatable, with `--pack`) |
 | — | `--app-tag <TAG>` | a string | — | the app tag written into the trailer (defaults to the `-o` file name; identifies the app, not a version — `--uninstall` sweeps caches by `<TAG>-*`) |
 | — | `--app-version <VER>` | a string | — | the version string written into the trailer, injected into the embedded program at runtime via `AL_APP_VERSION` (<= 16 bytes) |
-| — | `--permission` | — | — | enable the capability gate: fs/net/env/spawn default-deny (see §27.3) |
-| — | `--agent` | — | — | the agent bundle: gate + spawn/eval/exit-handler denied + signal protection + a 10-minute hard wall-clock budget (see §27.2) |
-| — | `--permission-audit` | — | — | audit mode: record violations as stderr event lines instead of denying (see §27.8) |
+| — | `--permission` | — | — | enable the capability gate: fs/net/env/spawn default-deny (see §20.3) |
+| — | `--agent` | — | — | the agent bundle: gate + spawn/eval/exit-handler denied + signal protection + a 10-minute hard wall-clock budget (see §20.2) |
+| — | `--permission-audit` | — | — | audit mode: record violations as stderr event lines instead of denying (see §20.8) |
 | `-A` | `--allow-all` | — | — | grant every capability (escape valve; overrides all denials) |
 | — | `--allow-fs <PATH>` | a path | — | allow filesystem access under PATH (repeatable; no PATH = all) |
 | — | `--deny-fs <PATH>` | a path | — | deny filesystem access under PATH (repeatable; wins over `--allow-fs`) |
@@ -14551,11 +14545,11 @@ The `--` separator divides interpreter options from script options. Everything a
 | — | `--allow-native <MOD>` | a module | — | allow loading native module MOD (repeatable; no MOD = all; gated runs allow imports by default, per-function gates apply) |
 | — | `--no-native` | — | — | forbid loading any native module (stdlib natives included) |
 | — | `--allow-eval` | — | — | allow `eval`/`exec` in gated mode |
-| — | `--no-eval` | — | — | deny only the dynamic-evaluation surface (`eval`/`exec`/`debug.printExpr`); the resource doors stay open (solo gate, see §27.6) |
-| — | `--allow-signal` | — | — | allow re-arming/waiting on non-protected signals in gated mode (the protected table still refuses; see §27.5) |
-| — | `--timeout-ms <MS>` | an int | 0 | process-wide wall-clock budget in ms (0 = none); soft semantics by default, see §27.7 |
+| — | `--no-eval` | — | — | deny only the dynamic-evaluation surface (`eval`/`exec`/`debug.printExpr`); the resource doors stay open (solo gate, see §20.4) |
+| — | `--allow-signal` | — | — | allow re-arming/waiting on non-protected signals in gated mode (the protected table still refuses; see §20.5) |
+| — | `--timeout-ms <MS>` | an int | 0 | process-wide wall-clock budget in ms (0 = none); soft semantics by default, see §20.7 |
 | — | `--timeout-hard` | — | — | with `--timeout-ms`: exceed via the watchdog terminal (dump + abort) instead of a catchable error |
-| — | `run [--json] [governance flags] <script> [args...]` | — | — | subcommand: recovery-mode frontend diagnostics (with error codes) + child-interpreter execution; `--json` prints a structured envelope (ok/exitCode/diagnostics/stdout/stderr/durationMs/events; events parse the child stderr capability-audit lines, see §27.8); without `--json` it relays the run verbatim |
+| — | `run [--json] [governance flags] <script> [args...]` | — | — | subcommand: recovery-mode frontend diagnostics (with error codes) + child-interpreter execution; `--json` prints a structured envelope (ok/exitCode/diagnostics/stdout/stderr/durationMs/events; events parse the child stderr capability-audit lines, see §20.8); without `--json` it relays the run verbatim |
 | — | `--install` | — | — | copies this executable into the user's local executable directory under its app tag (see §18.5) |
 | — | `--uninstall` | — | — | removes the installed copy by its installed name and cleans the app's extraction cache (config files survive, see §18.5) |
 | `-V` | `--version` | — | — | prints version info and exits |
@@ -14697,8 +14691,8 @@ The reclamation mode switch `AL_GC_MODE` (replaces and removes the old `AL_GC_CY
 | Value | Semantics |
 |----|------|
 | `rc` (default) / `0` | **Pure reference counting**. Candidate capture and both collectors are off; every reclamation round degrades to the drain-only body (newborn prune + allocator drains). RC is the reclamation main path, and the newborn network (birth pin + prune) keeps covering abandoned half-built temporaries. A refcount>0 cyclic island is retained until process exit — surfaced by the `AL_GC_STATS` `report`/`preserve`/`strict` tokens rather than reclaimed. |
-| `cycle` / `1` | **The candidate-based cycle collector** (production opt-in, see §20.5): RC stays the reclamation main path and the collector only runs trial deletion over the candidate subgraph, reclaiming refcount>0 cyclic islands only. |
-| `full` / `2` | **The full mark-sweep forensics mode** (see §20.5): global root marking + whole-heap sweep. The mem_suite leak verdicts always use it — everything reachable from the roots survives and the rest is reclaimed, so the RSS-slope/live-set verdicts measure true application retention. |
+| `cycle` / `1` | **The candidate-based cycle collector** (production opt-in, see §21.5): RC stays the reclamation main path and the collector only runs trial deletion over the candidate subgraph, reclaiming refcount>0 cyclic islands only. |
+| `full` / `2` | **The full mark-sweep forensics mode** (see §21.5): global root marking + whole-heap sweep. The mem_suite leak verdicts always use it — everything reachable from the roots survives and the rest is reclaimed, so the RSS-slope/live-set verdicts measure true application retention. |
 
 An invalid value (anything but the literals above) fails fast at startup (`alang: AL_GC_MODE='...' is not one of rc|cycle|full`) — a silently mis-selected collector invalidates every memory verdict the session produces.
 
@@ -15059,7 +15053,7 @@ os.unsetEnv("MY_VAR")             # deletes an environment variable
 | `AL_COMPILE_DEPTH` | `1000` | the **compiler's expression-walk** depth cap (counted by the `CallExprHandler` dispatcher, covering binary operator chains, unary chains, call/attribute chains, nested containers — every expression-compile recursion). A flat token string (`1+1+...+1`) is expanded by the parser's **loop** — invisible to `AL_PARSE_DEPTH` — but the resulting left-deep AST recurses layer by layer at compile time; a 16k-token chain once SIGSEGV'd straight through the thread stack. Exceeding it is a compile error `expression nesting too deep to compile (limit N)` with exit; in eval/exec's embedded compile it becomes a **catchable** `RuntimeError: eval: compile error: ...` (the same policy as parse failure at that boundary). The value must be an integer >= 1 (capped at 1000000), otherwise a warning prints and the default applies.|
 | `AL_RECURSION_LIMIT` | `10000` | the ALang **function recursion** depth cap (VM frame depth, entry frame included; the self-recursion fast path's frame reuse counts too). Exceeding it throws a **catchable** `RuntimeError: maximum recursion depth exceeded (limit N)` (uncaught, it exits cleanly as a runtime error). The frame stack lives on the heap; without this limit the only outcome of runaway recursion (a missing base case) is a diagnosis-free memory-exhaustion abort. The value must be an integer >= 1 (capped at 1000000), otherwise a warning prints and the default applies. The JIT and coroutine paths enter through the same call site, so the guard covers them too.|
 | `AL_JIT` | unset | `0` disables JIT trace recording (falling back to pure interpretation, no rebuild needed). Diagnostic: isolating behavior differences between compiled traces and the interpreter. See `lang/c/vm/vm.h`. |
-| `AL_JIT_TICK` | unset (on by default) | the JIT trace back-edge tick: loop back-edges consume the slice budget, and past the limit they return to the interpreter through the dedicated yielding exit (see §14.11, §20.6.8). `0` disables.|
+| `AL_JIT_TICK` | unset (on by default) | the JIT trace back-edge tick: loop back-edges consume the slice budget, and past the limit they return to the interpreter through the dedicated yielding exit (see §14.11, §21.6.8). `0` disables.|
 | `AL_BLOCKING_QUEUE_WORKERS` | `4` | the shared blocking work pool's (BlockingWorkQueue) worker thread count (1..64, out-of-range falls back to the default). Blocking operations of http and other modules submit here; the queue caps at 1024 — at saturation it warns and executes inline, with completion callbacks still reposting through the event loop.|
 | `AL_CO_MN` | `1` | the M:N coroutine runtime's **execution-form selector**, three forms side by side: `0` = **single** — one executor (the main thread only), never promoting (the historical-behavior safety switch); `1` or unset = **lazy** (the default) — starting with one executor, the first coroutine creation (`co`/`coScope.run`) auto-promotes to the `AL_CO_MAXPROCS` cap at a quiescent point (one-way, no demotion); `2` = **eager** — the full pool at startup (the historical pre-promotion behavior). Single-coroutine scripts under lazy pay none of the container-lock, GC-quorum-handshake, and thread-memory parallel costs. Promotion semantics in §14.14.|
 | `AL_CO_MAXPROCS` | unset | the pool cap (total executors, main thread included; clamped 1..64). **Unset or `0` (the default) = chosen by hardware core count.** Shared by all three forms: in eager form it is also the immediate startup count (the two concepts coincide); in lazy form it is only the promotion target (`1` = promotion is a no-op, equal to single); in single form it is meaningless. `>1` = the main thread as coordinator (the event loop + fill-in execution) plus N-1 worker threads executing coroutine slices in parallel on the shared heap. The parallel-mode semantic boundaries are in §14.14.|
@@ -15075,11 +15069,137 @@ os.unsetEnv("MY_VAR")             # deletes an environment variable
 
 ---
 
-## 20. The ALang Implementation and Runtime Architecture
+## 20. Execution Governance (Capability Gates and Resource Budgets)
+
+This chapter defines script-execution governance for agent hosts: capabilities are deny-by-default, resources are budgeted, and the host's termination handles cannot be neutralized by script code. A normal run (no governance flags) is unaffected — the full-trust semantics are identical to previous versions.
+
+### 20.1 Threat Model and Responsibility Boundary
+
+Execution governance is a **governance layer**: it contains runaway AI-generated code and limits an agent's blast radius; it is not a security boundary against a malicious attacker — that requires OS-level sandboxes (Landlock/Seatbelt/AppContainer) and container isolation. Two capability boundaries:
+
+- `--allow-run` ≈ `--allow-all`: subprocesses run with full privileges; the language layer cannot constrain their internals
+- modules listed in `--allow-native` issue system calls directly; the gate cannot see their internals
+
+The governance configuration is host-injected (CLI flags are fixed before VM construction) and immutable from script code: `os.setEnv` has no reach into the gate configuration.
+
+### 20.2 Default Posture and the --agent Bundle
+
+Normal runs are fully trusted (seat belt). The `--agent` shorthand enables the hard-governance bundle in one flag:
+
+- the capability gate on (fs/net/env/spawn default-deny, §20.3)
+- `os.system`/`popen`/`spawn`/`pty.spawn`/`kill` (run.spawn) denied
+- `eval`/`exec`/`debug.printExpr` (eval) denied
+- `registerExitHandler` (exit.handler) denied
+- the protected signal table in effect (§20.5)
+- a 10-minute wall-clock budget with hard semantics (equivalent to `--timeout-ms=600000 --timeout-hard`; an explicit `--timeout-ms` overrides it)
+
+Individual `--allow-*` flags can override any item in the bundle; the bundle only tightens across versions.
+
+### 20.3 Capability Gates
+
+With the gate on (`--permission` or `--agent`), side-effecting APIs map onto capability checks at the call boundary:
+
+| Capability | Covered APIs | Granting flag |
+|---|---|---|
+| `fs.read` | the fs read family (open/readFile/stat/listDir/walk/...) | `--allow-fs=<dir>` |
+| `fs.write` | the fs write family (writeFile/remove*/rename/copy*/mkDir/chmod/...), `os.chDir`/`os.chmod` | `--allow-fs=<dir>` |
+| `net.connect` | `socket.tcpConnect/dnsResolve/udpSendTo`, the http client verbs | `--allow-net=<host>` |
+| `net.listen` | `socket.tcpListen/udpBind`, `http.server` | `--allow-net=<host>` |
+| `env.read` / `env.write` | `os.getEnv` / `os.setEnv`/`os.unsetEnv` | `--allow-env=<var>` |
+| `run.spawn` | `os.system/popen/spawn`, `pty.spawn`, `os.kill` | `--allow-run` |
+| `native.load` | native module loading (dlopen and built-in binding) | `--allow-native=<mod>` / `--no-native` |
+| `eval` | `eval`/`exec`/`debug.printExpr` | `--allow-eval` |
+| `signal` | `signal.enableSignals/waitSignal` (non-protected signals) | `--allow-signal` |
+| `exit.handler` | `registerExitHandler` | denied by default under `--agent`; no individual flag yet |
+| `terminal` | `setRawMode`/`feedInput`/`readRaw` | denied by default under `--agent`; no individual flag yet |
+| `gc.collect` | `gc.collect` | denied by default under `--agent`; no individual flag yet |
+
+Path-rule hard constraints: every path is symlink-resolved (weakly_canonical) before comparing against rules; deny rules always win over allow rules; directory prefixes match by path segment (`/data` does not match `/database`).
+
+Host rules: `--allow-net=example.com` matches exactly; `.example.com` matches any subdomain; URL/host:port endpoints are stripped of scheme/path/port before comparison.
+
+Denial throws a catchable `CapabilityError` (§8.3.5.15) carrying `.capability` and `.resource`. Audit mode (`--permission-audit`) does not deny; it emits one structured event line to stderr:
+
+```
+[CAPABILITY-AUDIT] {"capability":"fs.write","resource":"...","line":N}
+```
+
+Handles opened under a granted check are not revoked (revoke semantics match Node; documented explicitly).
+
+### 20.4 The --no-eval Solo Gate
+
+`--no-eval` denies only the dynamic-evaluation surface (`eval`/`exec`/`debug.printExpr` raise `CapabilityError`); the resource doors (fs/net/env/spawn/native.load/signal) stay open — a host can remove dynamic evaluation without adopting the deny-by-default posture.
+
+### 20.5 The Protected Signal Table
+
+In gated mode `SIGTERM`/`SIGINT`/`SIGQUIT`/`SIGUSR1`/`SIGUSR2` are the host's kill switch and forensics channels: `signal.enableSignals`/`signal.waitSignal` raise `CapabilityError` for them unconditionally (`--allow-signal` does not exempt them). Other signals need `--allow-signal`. Ungated runs keep the existing semantics.
+
+### 20.6 The Native-Module Load Gate
+
+In gated mode importing native modules is allowed by default (the per-function gates are the real boundary); `--no-native` forbids every load (stdlib natives included); an `--allow-native=<mod>` list narrows loading to the whitelist. Denial raises `CapabilityError` (capability `native.load`).
+
+### 20.7 The Wall-Clock Budget (--timeout-ms)
+
+`--timeout-ms <MS>` sets a process-wide wall-clock budget. Expiry delivery has two flavors:
+
+- **soft (default)**: one catchable `BudgetExceededError` (`.kind = "time"`) is delivered — a catch lets the script wrap up gracefully; the budget is one-shot and does not re-trigger after delivery
+- **hard (`--timeout-hard` or `--agent`)**: expiry goes through the watchdog terminal (a full diagnostic dump + `abort()`), checked both at the dispatch cadence and on the sysmon poll thread — a run stuck inside a long native call still terminates
+
+Exit codes: an uncaught soft budget = 1; a hard budget = signal termination (POSIX SIGABRT).
+
+### 20.7.1 Resource Quotas (--max-* flags)
+
+Quotas are independent of the gate (they work without `--permission`) and all deliver catchable errors:
+
+| Flag | Quota | Trigger point | Delivery |
+|---|---|---|---|
+| `--max-output-bytes <N>` | fd 1 output volume (eprint/stderr not counted) | single counter at the cooperative stdout writer | `BudgetExceededError` (kind `"output"`) |
+| `--max-fs-bytes <N>` | per-call fs write size (the content argument of writeFile/writeBytes/appendFile) | the fs write call boundary (before any side effect) | `BudgetExceededError` (kind `"fs"`) |
+| `--max-coroutines <N>` | live-coroutine ceiling | the coroutine-creation funnel (spawn site) | `RuntimeError: coroutine limit exceeded` |
+| `--max-heap <N>` | GC heap footprint (slab pages x 64KB) | the dispatch cadence (same channel as the wall-clock budget) | `BudgetExceededError` (kind `"heap"`, delivered once per run) |
+
+### 20.8 Audit Mode
+
+`--permission-audit` turns every would-be denial into a stderr event line (§20.3 format) so agent hosts can profile behavior and adopt restrictions gradually ("observe first, tighten later"). Events never land on stdout and do not pollute program output.
+
+### 20.9 The Runtime Capability API (`import capability`)
+
+Scripts can query and narrow their own permissions at runtime (the official
+"drop privileges after startup" route):
+
+| Function | Semantics |
+|---|---|
+| `capability.query(cap, resource?)` | whether the current policy grants the capability (bool; audit mode reports true — audit never denies) |
+| `capability.request(cap, resource?)` | ungated runs already hold everything (true); gated non-interactive runs have no prompt channel and return false (fail-closed; interactive prompts arrive with the permission-broker integration) |
+| `capability.revoke(cap, resource?)` | **irreversible narrowing**: fs/net/env take a resource (exact path/host/variable-name deny); no resource = the whole door; `native.load` with a module name removes it from the whitelist. Already-open handles are not closed (Node revoke semantics, documented) |
+
+`cap` uses the §20.3 capability names. Unknown names raise `ValueError`.
+Revocation lists are consulted before the gate itself — **a revoke applies to
+ungated runs too** — and cannot be undone (no later `--allow` flag restores a
+revoked capability).
+
+### 20.10 Static Capability Pre-Scan (`al --capability-scan <script>`)
+
+A pre-run capability manifest: a token scan over the script (following one
+level of sibling .al imports) maps module-qualified calls onto the §20.3
+capability vocabulary and prints a JSON manifest:
+
+```json
+{"capabilities":[{"capability":"fs.read","source":"fs.readFile"},{"capability":"run.spawn","source":"os.system"}]}
+```
+
+The scan **over-approximates on purpose** — a syntactically present call
+counts as a requirement (hosts generate `--allow-*` arguments from it, or a
+human reviews the list); no script code executes. Imports without capability
+mappings (e.g. `import time`) contribute nothing.
+
+---
+
+## 21. The ALang Implementation and Runtime Architecture
 
 This section describes the implementation architecture: the compilation pipeline, the execution model, value representation, memory management, and just-in-time (JIT) compilation.
 
-### 20.1 The Compilation and Execution Pipeline
+### 21.1 The Compilation and Execution Pipeline
 
 An ALang program executes through the classic four-stage pipeline lexing → parsing → bytecode compilation → VM interpretation:
 
@@ -15124,7 +15244,7 @@ The post-compile optimization passes (15, in execution order):
 
 The pass order is fixed by `Compiler::BuildDefaultPassPipeline` (`compiler.cc:150-187`); longer-matching passes must run before shorter ones that could consume the same instructions (e.g. `ArithAugLocalFusion` before `BinaryConstFusion`). When any pass reports `changed=true`, all analysis results invalidate and everything reruns.
 
-### 20.2 The Execution Model
+### 21.2 The Execution Model
 
 ALang's main execution engine is a stack-based bytecode interpreter.
 
@@ -15161,7 +15281,7 @@ struct InstCall {
 | `CompareLocalConstJumpFalse` | `(compareOp << 56) | (localIndex << 40) | (constIndex << 24) | jumpTarget` |
 | `ArithAddLocal` | `(a << 16) | b` (a, b are local indices) |
 
-### 20.3 Value Representation (Slot)
+### 21.3 Value Representation (Slot)
 
 All ALang runtime values use NaN-boxing: type tags live in the NaN mantissa bits of an IEEE 754 double, and the whole Slot occupies only 8 bytes.
 
@@ -15295,11 +15415,11 @@ Numeric and resource limits:
 | List size | none | bounded by GC memory |
 | Max locals per function | none | bounded by the symbol-pool index range |
 | Max constants per function | none | bounded by the constant-pool index range |
-| Max JIT trace length | 1024 IR nodes | `kMaxTraceLength` (see §20.6.8) |
+| Max JIT trace length | 1024 IR nodes | `kMaxTraceLength` (see §21.6.8) |
 | Coroutine time slice | a 2ms wall-clock budget (no instruction cap) | `kCoroSliceTimeBudgetMs` (see §14.3); the instruction-count budget exists only in stress mode (`AL_CO_SCHED_STRESS`, see §19.7) |
 | GC default threshold | 100000 allocations | `gc.h` (the GcCollector constructor), tunable (see §19.2) |
 
-### 20.4 Stack Frames
+### 21.4 Stack Frames
 
 Each function call has a Frame holding the operand stack, locals, and execution state:
 
@@ -15330,7 +15450,7 @@ struct Frame {
 
 The frame pool: Frames live in a preallocated `std::vector<Frame> frameStack_` (64 slots initially, doubling on overflow). `PushFrame` reuses existing slots (calling `clear()` to empty the vectors), avoiding repeated Frame allocation/free.
 
-### 20.5 Garbage Collection
+### 21.5 Garbage Collection
 
 > This section is the implementation view. The language-level memory
 > semantics, cycle-breaking mechanisms, the `gc` module contract and leak
@@ -15394,11 +15514,11 @@ The weak-reference protocol (WeakRef registry): `weakref()`, the four weak conta
 - Interned exemption: interned strings are immortal (GC roots), never enter the registry and need no unit handover; weak reads return them directly
 - The three forms: `weakref()` / `weak` attributes attach a WeakRef-shaped payload (a `weak` attribute slot stores the wrapper object and reads unwrap it, see §7.1.2); weak containers wrap their weak sides into the same shape of wrapper objects stored in an inner plain dict/set, prune dead entries lazily on access/`len()`, and iterate over a live snapshot with `iter()` (see §15.5)
 
-### 20.6 Just-In-Time Compilation
+### 21.6 Just-In-Time Compilation
 
 On top of the bytecode interpreter ALang implements a trace-based JIT, using the LuaJIT/PyPy-style trace recording + type specialization + guard model, compiling hot loops to native machine code at runtime. The JIT code lives in `lang/c/jit/`, supporting x86-64 and ARM64.
 
-#### 20.6.1 Architecture Overview
+#### 21.6.1 Architecture Overview
 
 The JIT's core idea: collect type information at runtime and compile hot loops to native machine code. Compared with interpretation, JIT-compiled code eliminates:
 - The per-instruction type-tag checks and type dispatch
@@ -15439,7 +15559,7 @@ the VM interprets bytecode normally
 
 Where the JIT enters: the VM triggers the JIT in two places — the `InstJump` handler (the non-inline path) and the `do_hot_Jump:` label (the hot-instruction fast path) — both detecting back-edges, querying the trace cache, and calling `trace->nativeCode + nativeEntryOffset` directly.
 
-#### 20.6.2 Platform and Architecture Support
+#### 21.6.2 Platform and Architecture Support
 
 The JIT supports two CPU architectures (others fall back to pure interpretation automatically):
 
@@ -15464,7 +15584,7 @@ ABI differences:
 - The SysV ABI (Linux/macOS x86-64): passes arguments in RDI/RSI/RDX/RCX/R8/R9 with 16-byte stack alignment
 - ARM64 AAPCS64: passes arguments in X0-X7; X19-X28 + LR + D8-D15 are callee-saved (`EmitPrologue` saves them)
 
-#### 20.6.3 Traceable Instructions
+#### 21.6.3 Traceable Instructions
 
 The trace recorder recognizes the following VM instructions in `RecordInstruction` and translates them to IR. Other instructions (including `try`/`catch`/`throw`/`finally`) trigger `Abort()`, adding the loop to the `untraceable_` set with no retries.
 
@@ -15496,7 +15616,7 @@ Subscripts and attribute access:
 - `Inst_LoadLocalStoreAttrImm` (fusing local-load + attr-store)*
 - `Inst_LoadAttrReturn` (fusing attr-load + return)*
 
-\* The recorder translates these three fused instructions, but they are not in `IsJitTraceableLoop`'s `traceableInsts` whitelist — when the loop body itself contains them, the loop is marked untraceable at the hot-detection stage. They appear only inside inlined method bodies (inlined method instructions are exempt from the loop whitelist — see §20.6.5 method inlining).
+\* The recorder translates these three fused instructions, but they are not in `IsJitTraceableLoop`'s `traceableInsts` whitelist — when the loop body itself contains them, the loop is marked untraceable at the hot-detection stage. They appear only inside inlined method bodies (inlined method instructions are exempt from the loop whitelist — see §21.6.5 method inlining).
 
 OOP / globals / allocation:
 - `Inst_LoadGlobal`
@@ -15505,7 +15625,7 @@ OOP / globals / allocation:
 
 Instructions that abort: `Inst_ReturnVal` (outside a non-inlined method), `Inst_LoadLocalReturn` (aborting after recording the load), all `try`/`catch`/`throw`/`finally` instructions, string-value operations, direct function calls `Inst_DoCall` / `Inst_CallIntrin`, etc.
 
-#### 20.6.4 IR Design and Type Specialization
+#### 21.6.4 IR Design and Type Specialization
 
 The JIT uses a static single-assignment (SSA) intermediate representation: every operation produces one SSA value and guards are side-effect nodes. Type specialization means int and float operations use different IR opcodes (`IR_ADD_INT` vs `IR_ADD_FLOAT`); recording embeds the expected type in `IR_GUARD_TYPE`, and a runtime type mismatch side-exits.
 
@@ -15579,7 +15699,7 @@ IR_JUMP(loop_start)                ; back to the loop head
 
 Compiled to machine code, `v0`-`v12` map directly to CPU registers, guards generate compact compare+conditional-jump instructions, and a side exit jumps to the trailing exit stub calling `JitSideExitHandler`.
 
-#### 20.6.5 Optimizations
+#### 21.6.5 Optimizations
 
 Method inlining (commits 7c4ec0b3, f2e338d1):
 
@@ -15620,7 +15740,7 @@ Micro-optimizations:
 - The StoreLocal INT shift trick: `shl rax, 16` + `shr rax, 16` normalizes before OR-ing the tag; before packing it runs an Int47 range check (a `shl 16` + `sar 16` round trip compared against the original, side-exiting on inequality) so an int64 beyond the inline range is never silently truncated (x86 and arm64 implemented alike; `CallMethodRuntime`'s IR_INT argument packing and return decoding carry the same guards)
 - The trace-cache data structures: `Uint64FlatMap<jit::Trace*>` and `Uint64FlatSet` (replacing `unordered_map`/`unordered_set`) reduce hash-lookup overhead
 
-#### 20.6.6 Side Exits and Deoptimization
+#### 21.6.6 Side Exits and Deoptimization
 
 The guard-failure flow:
 
@@ -15647,7 +15767,7 @@ The resume-point contract (the reliability of a side exit's restored PC): during
 
 The FrameStack capacity guarantee: before entering JIT native code the VM ensures `frameStack_` holds capacity for at least 16 more nested frames — a JIT trace can re-enter the interpreter for method calls via `IR_CALL_METHOD_RUNTIME` (the `RunCoroSlice` JIT entry and `HandleJitSideExit`, `vm.cc`).
 
-#### 20.6.7 Controls
+#### 21.6.7 Controls
 
 The JIT is controlled through CLI options plus the environment-variable escape hatches (`AL_JIT=0` disables trace recording, `AL_JIT_TICK=0` disables the back-edge tick — see §19.7), on by default:
 
@@ -15676,7 +15796,7 @@ Design guarantees:
 - JIT failure never affects correctness: a guard failure automatically falls back to the interpreter, with results identical to pure interpretation
 - Direct performance comparison: run the same program with `-j=disable` to compare JIT on/off
 
-#### 20.6.8 Limitations
+#### 21.6.8 Limitations
 
 The JIT currently does not support the following (loops containing them join `untraceable_` and stay interpreted forever):
 
@@ -15709,7 +15829,7 @@ Structural limitations:
 - Coroutines: the JIT does not handle `coroYieldRequested_` (the hot path exits via side exit). The back-edge tick mechanism (`AL_JIT_TICK`-controlled, on by default, `=0` off) checks a global counter at each loop back-edge, and past the limit calls `LangJitLoopTick` to check the slice's wall-clock budget and return to the interpreter through the dedicated yielding exit (without evicting the trace); enabled, traced hot loops are time-sliced normally (verified on ARM64/x86_64 SysV/Win64 hardware, see §14.11)
 - Debug hooks: breakpoints do not fire while a trace executes, until the trace exits
 
-#### 20.6.9 The Cooperation Model with the Interpreter
+#### 21.6.9 The Cooperation Model with the Interpreter
 
 JIT-compiled traces share the same Frame/vars structures as the interpreter. While JIT code executes:
 
@@ -15719,7 +15839,7 @@ JIT-compiled traces share the same Frame/vars structures as the interpreter. Whi
 - Coroutine interaction: on seeing the `coroYieldRequested_` flag a JIT trace side-exits back to the VM, keeping coroutine scheduling intact
 - The method-call fallback: uninlined methods call `JitCallMethodRuntime` via `IR_CALL_METHOD_RUNTIME`, which re-enters the VM's method dispatch, letting JIT code safely call any method
 
-### 20.7 Modules and the Bytecode Cache
+### 21.7 Modules and the Bytecode Cache
 
 ALang supports three module-loading paths:
 
@@ -15731,7 +15851,7 @@ ALang supports three module-loading paths:
 
 The bytecode cache writes compilation results to disk so later imports deserialize directly, skipping lexing/parsing/compilation. The cache file format, validation rules, and usage: 19.7.1-19.7.6.
 
-#### 20.7.1 The Cache File Format (.alc)
+#### 21.7.1 The Cache File Format (.alc)
 
 Module bytecode caches in .alc files in this binary format:
 
@@ -15783,10 +15903,10 @@ Notes:
 - The dependency list: sits after the Content hash, before the String Pool (the canonical ids of the module's import dependencies)
 - The content hash: dual 64-bit FNV-1a (two independent 64-bit FNV-1a values filling the 16-byte hash array, for content validation; not cryptographic)
 - The timestamp: the source file's mtime, for cache invalidation
-- The Build ID: the compiler build fingerprint; after an interpreter upgrade old caches invalidate and rebuild automatically (see §20.7.3)
+- The Build ID: the compiler build fingerprint; after an interpreter upgrade old caches invalidate and rebuild automatically (see §21.7.3)
 - The payload checksum: an FNV-1a checksum of the whole payload, verified before deserialization
 
-#### 20.7.2 Cache Location and Module Identity
+#### 21.7.2 Cache Location and Module Identity
 
 Cache files live in the entry script's directory under `.alc/` (`GetCachePath` / `ModuleCacheFilePath`, `bytecode_cache.cc`, `module_path.cc`). The cache path is fully determined by the module's canonical module id and the entry directory:
 
@@ -15825,7 +15945,7 @@ Example (the full structure under the entry directory's `.alc/`):
   ../lib/helper.al -> .alc/__alc_parent_dir__/lib/helper.alc (cache, a module outside the entry directory)
 ```
 
-#### 20.7.3 Cache Validation
+#### 21.7.3 Cache Validation
 
 Cache validity uses four standard checks:
 1. The Build ID: the cache header's compiler build fingerprint must match the current interpreter (old caches invalidate automatically after an upgrade)
@@ -15839,7 +15959,7 @@ Standalone execution (`-f` / `--from-cache`): runs `.alc` bytecode directly, ski
 
 If any check fails, the cache invalidates and the module recompiles.
 
-#### 20.7.4 Usage
+#### 21.7.4 Usage
 
 Enabling the cache (the default):
 ```bash
@@ -15857,13 +15977,13 @@ Clearing the cache manually:
 rm -f <entry dir>/.alc/**/*.alc
 ```
 
-#### 20.7.5 Performance Impact
+#### 21.7.5 Performance Impact
 
 - First import: compiles the module and saves the cache (~100ms for large modules)
 - A cached import: loads the bytecode directly (~1-2ms, a 50-100x speedup)
 - The hit rate: depends on module stability
 
-#### 20.7.6 Runtime Module Resolution
+#### 21.7.6 Runtime Module Resolution
 
 At runtime `Inst_ImportModule` resolves modules in this order (`vm.cc`, `module_loader.cc`):
 
@@ -15874,7 +15994,7 @@ At runtime `Inst_ImportModule` resolves modules in this order (`vm.cc`, `module_
 
 ---
 
-### 20.8 Coroutines and the Event Loop
+### 21.8 Coroutines and the Event Loop
 
 ALang supports cooperative concurrency through the `co`/`yield` keywords and an event loop:
 
@@ -15889,7 +16009,7 @@ ALang supports cooperative concurrency through the `co`/`yield` keywords and an 
 - Inter-coroutine communication: shared module-level globals (the main module's vars sync into the coroutine root frame before each slice). Note that read-modify-write compounds are not atomic and concurrent writes may lose increments (see §14.5)
 - The scheduler stall detection: when all coroutines wait and no event loop can advance, a stall counter increments; at >= 100 it throws `coroutine stalled on I/O - no event loop available`
 
-### 20.9 Thread Safety
+### 21.9 Thread Safety
 
 The ALang VM's main thread is single-threaded — bytecode interpretation, JIT compilation, GC collection, and coroutine scheduling all run on the same (VM) thread.
 
@@ -15905,7 +16025,7 @@ Data races:
 
 ---
 
-## 21. Native Module Development (The C API)
+## 22. Native Module Development (The C API)
 
 A native module is a dynamic library (`.so`) written in C/C++, loaded into ALang via `import`. Native modules can provide high-performance computation, system calls, networking, and similar capabilities.
 
@@ -15913,7 +16033,7 @@ Native modules talk to the VM through the C API, version `LANG_MODULE_API_VERSIO
 
 | Group | Functions | Purpose |
 |------|------|------|
-| **Value creation** | `MakeInt` / `MakeFloat` / `MakeBool` / `MakeString` / `MakeVoid` / `MakePtr` / `MakeBytes` | create basic-type Slots (always use these to return values; never alias args[i] directly, see §21.4) |
+| **Value creation** | `MakeInt` / `MakeFloat` / `MakeBool` / `MakeString` / `MakeVoid` / `MakePtr` / `MakeBytes` | create basic-type Slots (always use these to return values; never alias args[i] directly, see §22.4) |
 | **Container creation** | `MakeList` / `MakeDict` / `MakeSet` / `MakeObject` | create empty containers, returning Slots |
 | **Container operations** | `ListAppend` / `DictPut` / `SetAdd` | append elements to containers |
 | **Container iteration** | `ListIter` / `DictIter` / `SetIter` | walk container elements via a callback (a non-zero return stops) |
@@ -15942,7 +16062,7 @@ Context fields (state inside the `LangModuleApi` struct):
 
 Event-loop integration: native modules get the VM's event-loop handle via `GetEventLoop()`, watch file descriptors with `WatchFd(loop, fd, events, cb, ctx)` (`LANG_EVENT_READ` / `LANG_EVENT_WRITE` / `LANG_EVENT_ERROR`), and register timers with `AddEventLoopTimer(loop, delayMs, cb, ctx)`. `PostEventLoopCallback` is thread-safe and may post callbacks from background threads to the event-loop thread.
 
-### 21.1 Module Structure
+### 22.1 Module Structure
 
 Each native module is a dynamic library exporting `LangModuleInit` as its entry point:
 
@@ -15957,13 +16077,13 @@ AL_API int LangModuleInit(LangModuleApi *api) {
 
 The VM calls `LangModuleInit` once when the module is imported. The module registers all its exposed functions via `RegisterFunction`.
 
-> The toolchain-consistency requirement: native modules and the VM pass errors via C++ exceptions (ThrowError/ThrowTypedError throw C++ exceptions across the dlopen module boundary, §21.10), and exception unwinding requires compatible C++ toolchains and standard-library ABIs on both ends. A module must build with the same compiler family and major version as the VM (clang↔clang, MSVC↔MSVC, the same libstdc++ version); clang modules loading into an MSVC VM, or mixed libstdc++ versions, are an undefined-behavior surface. Ship native modules with their build-toolchain notes.
+> The toolchain-consistency requirement: native modules and the VM pass errors via C++ exceptions (ThrowError/ThrowTypedError throw C++ exceptions across the dlopen module boundary, §22.10), and exception unwinding requires compatible C++ toolchains and standard-library ABIs on both ends. A module must build with the same compiler family and major version as the VM (clang↔clang, MSVC↔MSVC, the same libstdc++ version); clang modules loading into an MSVC VM, or mixed libstdc++ versions, are an undefined-behavior surface. Ship native modules with their build-toolchain notes.
 >
 > The status-form error channel (no exceptions crossing the boundary): `SetPendingError(api, typeName, msg)` reports failures via "store + return", and the VM throws the equivalent typed exception within its own frame at the call boundary — pure-C modules, or modules whose exception ABI differs from the VM, can report errors through this channel and escape the toolchain-consistency constraint (which binds only the throw-form channel). The pending slot is per-call: cleared before each native call and consumed at call completion; it cannot combine with CoroBlock (a parked call discards the pending slot, and the re-dispatched call reports again).
 >
 > The module ABI stability window: the `LangModuleApi` struct allows only tail appends of new members (function pointers or internal bookkeeping fields); existing members' offsets/signatures freeze once published; incompatible changes must bump `LANG_MODULE_API_VERSION`, with the VM rejecting modules whose version mismatches. The `version` bump rules: (1) appending members (tail appends) does not bump — old modules keep loading (the VM reads only its known prefix; the VM initializes new fields); (2) changing an existing member's signature/semantics, deleting members, or reordering — bumps the major version and the VM rejects mismatches; (3) a `LangSlot` layout change bumps too. Modules should rely only on `api->version` to judge the available surface and never assume the struct's size.
 
-### 21.2 Function Signatures
+### 22.2 Function Signatures
 
 Every native function's signature must be:
 
@@ -15978,7 +16098,7 @@ Parameters:
 
 Return value: a `LangSlot` struct representing the function's return value.
 
-### 21.3 The LangSlot Type System
+### 22.3 The LangSlot Type System
 
 `LangSlot` is a C struct (trivially copyable) composed of a type tag and a value union:
 
@@ -16013,7 +16133,7 @@ The available type constants:
 - `LANG_SLOT_BOOL` — a boolean (`value.boolVal`)
 - `LANG_SLOT_INT` — an integer (`value.intVal`)
 - `LANG_SLOT_FLOAT` — a float (`value.floatVal`)
-- `LANG_SLOT_STRING` — a string (`value.strVal`, a length-preserving copy staged by the VM; the VM frees it when consuming the return value — modules must not, see §21.6. Byte length lives in the `strLen` tail field / `LangSlotStrLen`; embedded NULs are preserved)
+- `LANG_SLOT_STRING` — a string (`value.strVal`, a length-preserving copy staged by the VM; the VM frees it when consuming the return value — modules must not, see §22.6. Byte length lives in the `strLen` tail field / `LangSlotStrLen`; embedded NULs are preserved)
 - `LANG_SLOT_PTR` — an opaque pointer (`value.ptrVal`, outside the GC)
 - `LANG_SLOT_OBJECT` — a GC-managed object (`value.objVal`, an `Object*`)
 - `LANG_SLOT_VOID` — no value
@@ -16021,7 +16141,7 @@ The available type constants:
 - `LANG_SLOT_BYTES` — a byte string (`value.ptrVal` pointing at a `LangBytesBuffer`; created by `MakeBytes`, freed by the VM when consuming the return value)
 - `LANG_SLOT_ITERATOR` — a native iterator (`value.ptrVal`; created by `MakeNativeIterator`)
 
-### 21.4 Creating Return Values: Always Use the Make* Functions
+### 22.4 Creating Return Values: Always Use the Make* Functions
 
 A native function's return value must be created through the `api->Make*` factories. This is the most important rule.
 
@@ -16124,7 +16244,7 @@ static LangSlot ReturnArgSafely(LangModuleApi *api, LangSlot *args, int argc) {
 }
 ```
 
-### 21.5 Creating and Operating Objects
+### 22.5 Creating and Operating Objects
 
 #### Creating an object and setting attributes
 
@@ -16173,7 +16293,7 @@ static LangSlot MakeIdSet(LangModuleApi *api, LangSlot *args, int argc) {
 }
 ```
 
-### 21.6 String Ownership Rules
+### 22.6 String Ownership Rules
 
 `LANG_SLOT_STRING` strings pass in as length-preserving copies (argument slots
 keep embedded NULs and record the true byte length in the `strLen` tail field;
@@ -16193,17 +16313,17 @@ Call-scope ownership tracking: on entering each native call the VM empties and a
 
 The ownership discipline (mandatory): values never handed to the VM do not go through `MakeString`. Use `MakeString`/`MakeBytes` only at the boundary where a value reaches VM-visible storage (return values, attributes, container elements); values used purely inside native code (log assembly, path joining, error-message construction) always use `std::string` — never MakeString-then-read-`strVal` "for convenience", since such buffers lean on the sweep as a backstop, needlessly complicating lifetimes and readily leaking again on new dispatch paths (historical cases: the sys module's init and the fs/json error helpers). Native buffers in background threads/task objects are likewise outside call-scope protection and must carry their own explicit ownership and release points.
 
-### 21.7 GC Reference-Counting Rules
+### 22.7 GC Reference-Counting Rules
 
 `LANG_SLOT_OBJECT` objects are GC-managed. The reference-counting rules:
 
 1. `api->MakeObject(api)`: creates a new object and adds one GC reference (`GcRef`). The returned LangSlot owns that reference
 2. Objects in arguments: `args[i].value.objVal` already carries a `GcRef` added by the VM's `ConvertVmSlotToLangSlot`; the module may use it safely
 3. Temporary objects inside the module: a temporary from `MakeObject` that is not returned to the caller has its GC reference released only implicitly; such objects are reclaimed at the next GC scan
-4. GC safety: an object from `MakeObject` stays alive until returned to the caller. If a GC fires between `MakeObject` and `return` (e.g. via many ListAppend allocations), the new object could be collected — but `MakeObject` sets `marked = true` at creation, and GC scans do not collect marked objects. Important: if the module holds an object reference long after `MakeObject` without returning, and a GC scan fires meanwhile, the object may be unmarked → collected at the next scan. For that case use `api->RetainObject`/`api->ReleaseObject` (see §21.8)
+4. GC safety: an object from `MakeObject` stays alive until returned to the caller. If a GC fires between `MakeObject` and `return` (e.g. via many ListAppend allocations), the new object could be collected — but `MakeObject` sets `marked = true` at creation, and GC scans do not collect marked objects. Important: if the module holds an object reference long after `MakeObject` without returning, and a GC scan fires meanwhile, the object may be unmarked → collected at the next scan. For that case use `api->RetainObject`/`api->ReleaseObject` (see §22.8)
 5. Never call `GcRef`/`GcUnref` directly: they are internal APIs; modules should not call them. All reference management completes automatically through `Make*` and `CleanupLangSlotArgs`
 
-### 21.8 CallFunction and RetainObject/ReleaseObject
+### 22.8 CallFunction and RetainObject/ReleaseObject
 
 Modules can call ALang functions via `api->CallFunction`:
 
@@ -16254,7 +16374,7 @@ if (result.type == LANG_SLOT_OBJECT) {
 return result;  // return result normally; the VM handles the references
 ```
 
-### 21.9 Coroutine Support (yield)
+### 22.9 Coroutine Support (yield)
 
 Native modules can support coroutine yield for asynchronous operations. The basic pattern:
 
@@ -16298,7 +16418,7 @@ How the yield path works:
 - The `LangSlot` returned afterwards (usually `MakeVoid()` or `MakeString("")`) is discarded by the VM (the yield path). When the coroutine resumes, the instruction re-dispatches and the function is called again
 - On the second call `api->resumeContext != nullptr`, so the function takes the resume path and returns the real result
 
-### 21.10 Error Handling
+### 22.10 Error Handling
 
 Use `api->ThrowError` to throw a catchable runtime error:
 
@@ -16330,9 +16450,9 @@ static LangSlot SafeDivide(LangModuleApi *api, LangSlot *args, int argc) {
 }
 ```
 
-`SetPendingError(api, typeName, msg)` stores the pending error and returns normally; the VM consumes the slot at that native call's completion boundary and throws the equivalent typed exception within its own frame (`typeName` as `nullptr` gives the plain RuntimeError form, matching `ThrowError`). ALang-side catching behaves exactly as with the throw form (typed catch, exception attributes, position info). The pending slot is per-call and cannot combine with CoroBlock (§21.1).
+`SetPendingError(api, typeName, msg)` stores the pending error and returns normally; the VM consumes the slot at that native call's completion boundary and throws the equivalent typed exception within its own frame (`typeName` as `nullptr` gives the plain RuntimeError form, matching `ThrowError`). ALang-side catching behaves exactly as with the throw form (typed catch, exception attributes, position info). The pending slot is per-call and cannot combine with CoroBlock (§22.1).
 
-### 21.11 A Complete Example
+### 22.11 A Complete Example
 
 A complete native module example:
 
@@ -16383,16 +16503,14 @@ assert(p.score == 100)
 
 ---
 
----
-
 **Part 5 · Reference and Appendix**
 
 ---
 
-## 22. Syntax Reference
+## 23. Syntax Reference
 This chapter is a lookup reference: the keyword list, paired symbols, every use of brackets and the colon, and source-file encoding rules.
 
-### 22.1 Keywords
+### 23.1 Keywords
 
 The keywords below are defined in `keyword.list` and cannot serve as identifiers:
 
@@ -16425,7 +16543,7 @@ The keywords below are defined in `keyword.list` and cannot serve as identifiers
 
 > Note: `true` and `false` are not keywords but boolean literals (matched in the lexer via `TYPE(bool)`, taking precedence over identifiers). `not` is not a keyword but a logical operator (equivalent to `!`, matched as an operator in the lexer). None of the three can serve as identifiers.
 
-### 22.2 Reserved Keywords
+### 23.2 Reserved Keywords
 
 | Keyword | Description | Parsing behavior |
 |--------|------|---------|
@@ -16438,9 +16556,9 @@ The keywords below are defined in `keyword.list` and cannot serve as identifiers
 
 ---
 
-### 22.3 Paired Symbols (Block-Closing Paired Symbols)
+### 23.3 Paired Symbols (Block-Closing Paired Symbols)
 
-#### 22.3.1 `()` Parentheses
+#### 23.3.1 `()` Parentheses
 
 | Use | Example | Notes |
 |------|------|------|
@@ -16458,7 +16576,7 @@ Syntax rules:
 - Object initialization supports both named `(key=val)` and positional `(val1, val2)` syntax
 - `(expr)` is expression grouping, not a single-element list (distinct from `[expr]`)
 
-#### 22.3.2 `[]` Square Brackets
+#### 23.3.2 `[]` Square Brackets
 
 | Use | Example | Notes |
 |------|------|------|
@@ -16479,7 +16597,7 @@ Syntax rules:
 - In slice syntax `:` separates; start/end/step are all omissible
 - Slices never error on out-of-range bounds — they truncate automatically
 
-#### 22.3.3 `{}` Braces
+#### 23.3.3 `{}` Braces
 
 | Use | Example | Notes |
 |------|------|------|
@@ -16499,7 +16617,7 @@ Syntax rules:
 - `{expr, expr}` without a colon → a set literal
 - Empty `{ }` = an empty dict (not an empty set)
 
-#### 22.3.4 `""` Double Quotes
+#### 23.3.4 `""` Double Quotes
 
 | Use | Example | Notes |
 |------|------|------|
@@ -16534,11 +16652,11 @@ Syntax rules:
 - Strings may span lines (containing literal newlines)
 - Unlisted escapes (e.g. `\q`, `\8`, `\9`) are compile errors (`unexpected string literal`); `\u`/`\U` in `b"..."` byte strings are compile errors too
 
-#### 22.3.5 `''` Single Quotes
+#### 23.3.5 `''` Single Quotes
 
 Single quotes work exactly like double quotes and are interchangeable.
 
-#### 22.3.6 `<>` Angle Brackets (Compound Operators)
+#### 23.3.6 `<>` Angle Brackets (Compound Operators)
 
 | Use | Example | Notes |
 |------|------|------|
@@ -16550,7 +16668,7 @@ Syntax rules:
 - `<:` and `>:` are independent compound operators (single tokens of two characters each)
 - `print()` is the built-in function equivalent to `<:`
 
-#### 22.3.7 `'''...'''` Triple Single Quotes (Block Comments)
+#### 23.3.7 `'''...'''` Triple Single Quotes (Block Comments)
 
 The `'''` triple-quote block comment:
 
@@ -16572,7 +16690,7 @@ Syntax rules:
 - Two quotes `''` are the empty-string literal (not a comment); four quotes `''''` are a `'''` comment start plus one stray `'`
 - No nesting: the first `'''` closes the comment
 
-#### 22.3.8 `"""..."""` Triple Double Quotes (Block Comments)
+#### 23.3.8 `"""..."""` Triple Double Quotes (Block Comments)
 
 The double-quote version, fully equivalent to `'''...'''`:
 
@@ -16588,10 +16706,10 @@ function Skipped() {
 Syntax rules:
 - Starts and ends with three consecutive double quotes `"""`
 - Fully equivalent to `'''...'''`; choose as needed
-- Single-line, inline, and multi-line forms (as §22.3.7)
+- Single-line, inline, and multi-line forms (as §23.3.7)
 - Two quotes `""` are the empty-string literal (not a comment)
 
-#### 22.3.9 `/*...*/` Block Comment Symbols
+#### 23.3.9 `/*...*/` Block Comment Symbols
 
 Fully equivalent to the triple quotes:
 
@@ -16607,11 +16725,11 @@ function Skipped() {
 Syntax rules:
 - Starts with `/*`, ends with `*/`
 - Equivalent to triple-quote comments; choose as needed
-- Single-line, inline, and multi-line forms (as §22.3.7)
+- Single-line, inline, and multi-line forms (as §23.3.7)
 
 ---
 
-### 22.4 Bracket-Purpose Summary
+### 23.4 Bracket-Purpose Summary
 
 The important distinctions:
 
@@ -16626,7 +16744,7 @@ The important distinctions:
 | `"text"` | a string literal | double quotes |
 | `%"text {x}"` | a formatted string | double quotes with a `%` prefix, interpolating |
 
-### 22.5 Code Blocks
+### 23.5 Code Blocks
 
 Code blocks use `{ }` (C style):
 
@@ -16643,7 +16761,7 @@ function Foo() {
 
 Note: spaces and tabs only separate tokens; they never delimit blocks (blocks are delimited by `{}`).
 
-### 22.6 The Many Uses of `:`
+### 23.6 The Many Uses of `:`
 
 `:` is multi-purpose; its meaning depends on context:
 
@@ -16658,7 +16776,7 @@ Note: spaces and tabs only separate tokens; they never delimit blocks (blocks ar
 | Slices | separating start/end/step | `arr[1:5:2]` |
 | Dicts | the key-value separator | `{"key": "value"}` |
 
-### 22.7 Source-File Encoding
+### 23.7 Source-File Encoding
 
 - Source files are UTF-8. String literals, f-strings, and comments pass UTF-8 bytes through transparently; Unicode letters in identifiers follow the "Identifier Naming Rules".
 - A UTF-8 BOM (`EF BB BF`) at the start of the first line is skipped automatically by the lexer — consistent with `fs.readFile`'s BOM stripping (§16) and the standard-input path; BOM-less files are unaffected.
@@ -16667,15 +16785,15 @@ Note: spaces and tabs only separate tokens; they never delimit blocks (blocks ar
 
 ---
 
-## 23. Naming Conventions
+## 24. Naming Conventions
 
 Identifier casing, private-member prefixes, and the built-in-name collision rules are defined here; the compiler issues guiding errors per this chapter.
 
-### 23.1 Identifier Naming Rules
+### 24.1 Identifier Naming Rules
 
 Identifiers (variables, functions, classes, etc.) must start with a letter (`a-z`/`A-Z`), an underscore `_`, or a Unicode letter, followed by letters, digits, underscores, or Unicode letters. The ASCII regex: `[a-zA-Z_][a-zA-Z0-9_]*`. Case-sensitive. Unicode letters are supported: non-ASCII characters judge by the Unicode XID_Start (first) / XID_Continue (subsequent) classes (Unicode 16.0), and UTF-8 sequences must be valid (strict RFC 3629: overlong encodings, surrogates, beyond U+10FFFF, and truncation all error); combining marks (class Mn, e.g. U+0301) cannot start an identifier but may continue one. No NFC/NFD normalization: composed and decomposed forms are distinct identifiers. Invisible format characters (class Cf: zero-width space U+200B, bidi controls U+202A-202E, U+FEFF, etc.), symbols, and emoji are not identifier characters and error clearly at lex time. Keywords remain ASCII; an XID_Continue suffix makes `ifπ` lex as one identifier. Module/directory naming remains ASCII-only for now. Identifier length has no explicit cap (the lexer buffers lines dynamically).
 
-### 23.2 Casing Conventions
+### 24.2 Casing Conventions
 
 | Category | Convention | Examples |
 |------|------|------|
@@ -16687,7 +16805,7 @@ Identifiers (variables, functions, classes, etc.) must start with a letter (`a-z
 | Module/directory names | snake_case allowed | `math_utils`, `string_utils` |
 | File names | snake_case allowed | `test_array_methods.al`, `repl_utils/` |
 
-### 23.3 snake_case Rejection
+### 24.3 snake_case Rejection
 
 Built-in type method names must be camelCase. The VM explicitly rejects snake_case and other misspellings at method dispatch with guiding errors:
 
@@ -16702,7 +16820,7 @@ Built-in type method names must be camelCase. The VM explicitly rejects snake_ca
 
 String methods reject 4 wrong aliases (`rFind`/`startswith`/`endswith`/`rStrip`), with `rfind` and `rstrip` as the all-lowercase exceptions; list methods reject `to_string`; dict methods reject `to_string`; set methods reject `to_list` and `to_string`.
 
-### 23.4 The Private-Member Convention
+### 24.4 The Private-Member Convention
 
 Identifiers starting with `_` (including the `__` double-underscore form) are private members:
 
@@ -16710,7 +16828,7 @@ Identifiers starting with `_` (including the `__` double-underscore form) are pr
 - Class-level private: `_attr`, `_method()` are accessible only inside class methods (bare `_attr` or `this._attr`)
 - Accessing a `_`-prefixed member from outside (e.g. `module._var`, `obj._attr`) is a compile-time error (and a runtime error on dynamic paths)
 
-### 23.5 Built-in Function Naming
+### 24.5 Built-in Function Naming
 
 | Category | Convention | Examples |
 |------|------|------|
@@ -16721,11 +16839,11 @@ Identifiers starting with `_` (including the `__` double-underscore form) are pr
 
 The constraint (mandatory for new native/stdlib modules): functions and methods exported via `LangModuleInit`'s `RegisterFunction`/`RegisterFunctionN` (native modules) or by stdlib source modules must use camelCase (multi-word: a lowercase first word, e.g. `waitSignal`, `getTermSize`); single words all-lowercase (e.g. `names`, `kill`). Never export built-in APIs in PascalCase or snake_case.
 
-### 23.6 Reserved Words
+### 24.6 Reserved Words
 
-Every keyword in the keyword list (§22.1) is unusable as an identifier. `true` and `false` (boolean literals) and `not` (a logical operator) take precedence over identifier matching in the lexer and cannot serve as identifiers.
+Every keyword in the keyword list (§23.1) is unusable as an identifier. `true` and `false` (boolean literals) and `not` (a logical operator) take precedence over identifier matching in the lexer and cannot serve as identifiers.
 
-### 23.7 Canonical Style Quick Reference
+### 24.7 Canonical Style Quick Reference
 
 A small number of equivalent-spelling families exist in the language (historical and cross-language compatibility). This section designates the **canonical form** for each family. Non-canonical forms are legal and never rejected, but the docs, the formatter, and the lint all steer toward the canonical column; new code should use the canonical form consistently. Spellings carried over from other languages are NOT equivalent families (e.g. `for x in arr`, `lambda`, `__init__`) -- they are not legal syntax and produce a guiding error instead (§5.2.2, §6.1, §7.2, §8.1).
 
@@ -16750,15 +16868,15 @@ A small number of equivalent-spelling families exist in the language (historical
 | Import-initializer separator | `,` | `;` |
 | Length read | the `.len` property | `len(x)` (prefer the property for containers) |
 
-Canonicalization is not a language hard constraint: the compiler never rejects a non-canonical form and no new rejection tables are added for existing aliases (the §23.3 snake_case rejections and the per-method guiding errors still apply). The formatter's canonicalize mode (§25.3) and the lint style hints (`als --check --strict`) both follow this table.
+Canonicalization is not a language hard constraint: the compiler never rejects a non-canonical form and no new rejection tables are added for existing aliases (the §24.3 snake_case rejections and the per-method guiding errors still apply). The formatter's canonicalize mode (§26.3) and the lint style hints (`als --check --strict`) both follow this table.
 
 ---
 
-## 24. Appendix: Complete Example Programs
+## 25. Appendix: Complete Example Programs
 
 Runnable full-program samples; smaller fragment examples live in each chapter's body.
 
-### 24.1 A Basic Example
+### 25.1 A Basic Example
 
 ```al
 #!al
@@ -16782,7 +16900,7 @@ function Main() {
 Main()
 ```
 
-### 24.2 A Class Example
+### 25.2 A Class Example
 
 ```al
 #!al
@@ -16806,7 +16924,7 @@ p.SetAge(25)
 p.Greet()
 ```
 
-### 24.3 A Module Example
+### 25.3 A Module Example
 
 ```al
 #!al
@@ -16820,14 +16938,14 @@ result = math.factorial(5)
 import config(environment="production")
 <: %"Environment: {config.environment}\n"
 ```
-## 25. Language Server (als)
+## 26. Language Server (als)
 
 `als` is the official ALang language server (the ALang equivalent of
 clangd). It shares the interpreter's frontend (lexer/parser/compiler), so
 diagnostics are semantically identical; it speaks LSP 3.17 over stdio and
 works with any LSP client.
 
-### 25.1 Command-Line Forms
+### 26.1 Command-Line Forms
 
 | Command | Behaviour |
 |---|---|
@@ -16842,7 +16960,7 @@ Syntax-level diagnostics use statement-level error recovery: one file
 reports multiple diagnostics (capped at 50), so later statement errors are
 no longer hidden by the first one.
 
-### 25.2 Capability Matrix
+### 26.2 Capability Matrix
 
 - Text sync: full (`TextDocumentSyncKind.Full`)
 - Diagnostics: `publishDiagnostics` (parse level; `--semantic` extends to compile level)
@@ -16881,7 +16999,7 @@ no longer hidden by the first one.
 - Position encoding: negotiated via `positionEncodings`; `utf-8` preferred
   (byte columns pass through), `utf-16` fallback
 
-### 25.3 Formatting Rules
+### 26.3 Formatting Rules
 
 The als formatter is a comment-preserving token-level formatter with fixed
 rules:
@@ -16899,7 +17017,7 @@ rules:
 - Red lines: formatting is idempotent (formatting its own output
   changes nothing); comments are preserved
 
-### 25.3.1 Strict lint (`als --check --strict`)
+### 26.3.1 Strict lint (`als --check --strict`)
 
 `--strict` appends WARNING-severity lint hints to the diagnostics JSON (never
 errors), covering three families:
@@ -16907,7 +17025,7 @@ errors), covering three families:
 - **duplicate top-level definitions**: the same top-level function name
   defined more than once (the later one silently wins at runtime)
 - **snake_case user identifiers**: top-level function names containing an
-  underscore (the canonical form is PascalCase, §23.7; builtin-API camelCase
+  underscore (the canonical form is PascalCase, §24.7; builtin-API camelCase
   is unaffected)
 - **unused imports**: the bound name (alias or last module-namespace segment)
   never appears again after the import statement
@@ -16915,7 +17033,7 @@ errors), covering three families:
 The checks are a token-stream scan after parsing
 (design/ai_affinity_plan.md section 3.4); advisory only, never blocking.
 
-### 25.4 Tooling Tests
+### 26.4 Tooling Tests
 
 als consistency tests live in `tests/lsp/` (ALang scripts driving the real
 als over stdio with scripted JSON-RPC assertions) and `tests/ut/lsp/`
@@ -16925,135 +17043,10 @@ reusable frontend layer (`Frontend::Parse`) is covered by
 
 ---
 
-## 26. Version Information
+## 27. Version Information
 
 - Language version: v0.1 (injected as `LANG_VERSION` by the build script `build.sh`; the CMake `project` version 1.0 does not drive the language version)
-- Capabilities and limitations: a trace-based JIT (x86-64 and ARM64 backends, including Apple Silicon W^X and the Windows Win64 ABI) covering int/float arithmetic, object attributes, method inlining, class-init caching, and related optimizations. `co`/`yield`/`waitGroup` coroutines integrate with socket/http/fs/os/time I/O. The standard library provides the native re/socket/http/math/array/fs/path/time/os/json/pty/sys/debug modules and the ALang-source logging module. Limitations: circular imports are unsupported; the JIT does not support string operations, exception handling, dict/set operations, multiple-inheritance attribute remapping, etc. (details in §20.6.8).
+- Capabilities and limitations: a trace-based JIT (x86-64 and ARM64 backends, including Apple Silicon W^X and the Windows Win64 ABI) covering int/float arithmetic, object attributes, method inlining, class-init caching, and related optimizations. `co`/`yield`/`waitGroup` coroutines integrate with socket/http/fs/os/time I/O. The standard library provides the native re/socket/http/math/array/fs/path/time/os/json/pty/sys/debug modules and the ALang-source logging module. Limitations: circular imports are unsupported; the JIT does not support string operations, exception handling, dict/set operations, multiple-inheritance attribute remapping, etc. (details in §21.6.8).
 
 ---
 
-## 27. Execution Governance (Capability Gates and Resource Budgets)
-
-This chapter defines script-execution governance for agent hosts: capabilities are deny-by-default, resources are budgeted, and the host's termination handles cannot be neutralized by script code. A normal run (no governance flags) is unaffected — the full-trust semantics are identical to previous versions.
-
-### 27.1 Threat Model and Responsibility Boundary
-
-Execution governance is a **governance layer**: it contains runaway AI-generated code and limits an agent's blast radius; it is not a security boundary against a malicious attacker — that requires OS-level sandboxes (Landlock/Seatbelt/AppContainer) and container isolation. Two capability boundaries:
-
-- `--allow-run` ≈ `--allow-all`: subprocesses run with full privileges; the language layer cannot constrain their internals
-- modules listed in `--allow-native` issue system calls directly; the gate cannot see their internals
-
-The governance configuration is host-injected (CLI flags are fixed before VM construction) and immutable from script code: `os.setEnv` has no reach into the gate configuration.
-
-### 27.2 Default Posture and the --agent Bundle
-
-Normal runs are fully trusted (seat belt). The `--agent` shorthand enables the hard-governance bundle in one flag:
-
-- the capability gate on (fs/net/env/spawn default-deny, §27.3)
-- `os.system`/`popen`/`spawn`/`pty.spawn`/`kill` (run.spawn) denied
-- `eval`/`exec`/`debug.printExpr` (eval) denied
-- `registerExitHandler` (exit.handler) denied
-- the protected signal table in effect (§27.5)
-- a 10-minute wall-clock budget with hard semantics (equivalent to `--timeout-ms=600000 --timeout-hard`; an explicit `--timeout-ms` overrides it)
-
-Individual `--allow-*` flags can override any item in the bundle; the bundle only tightens across versions.
-
-### 27.3 Capability Gates
-
-With the gate on (`--permission` or `--agent`), side-effecting APIs map onto capability checks at the call boundary:
-
-| Capability | Covered APIs | Granting flag |
-|---|---|---|
-| `fs.read` | the fs read family (open/readFile/stat/listDir/walk/...) | `--allow-fs=<dir>` |
-| `fs.write` | the fs write family (writeFile/remove*/rename/copy*/mkDir/chmod/...), `os.chDir`/`os.chmod` | `--allow-fs=<dir>` |
-| `net.connect` | `socket.tcpConnect/dnsResolve/udpSendTo`, the http client verbs | `--allow-net=<host>` |
-| `net.listen` | `socket.tcpListen/udpBind`, `http.server` | `--allow-net=<host>` |
-| `env.read` / `env.write` | `os.getEnv` / `os.setEnv`/`os.unsetEnv` | `--allow-env=<var>` |
-| `run.spawn` | `os.system/popen/spawn`, `pty.spawn`, `os.kill` | `--allow-run` |
-| `native.load` | native module loading (dlopen and built-in binding) | `--allow-native=<mod>` / `--no-native` |
-| `eval` | `eval`/`exec`/`debug.printExpr` | `--allow-eval` |
-| `signal` | `signal.enableSignals/waitSignal` (non-protected signals) | `--allow-signal` |
-| `exit.handler` | `registerExitHandler` | denied by default under `--agent`; no individual flag yet |
-| `terminal` | `setRawMode`/`feedInput`/`readRaw` | denied by default under `--agent`; no individual flag yet |
-| `gc.collect` | `gc.collect` | denied by default under `--agent`; no individual flag yet |
-
-Path-rule hard constraints: every path is symlink-resolved (weakly_canonical) before comparing against rules; deny rules always win over allow rules; directory prefixes match by path segment (`/data` does not match `/database`).
-
-Host rules: `--allow-net=example.com` matches exactly; `.example.com` matches any subdomain; URL/host:port endpoints are stripped of scheme/path/port before comparison.
-
-Denial throws a catchable `CapabilityError` (§8.3.5.15) carrying `.capability` and `.resource`. Audit mode (`--permission-audit`) does not deny; it emits one structured event line to stderr:
-
-```
-[CAPABILITY-AUDIT] {"capability":"fs.write","resource":"...","line":N}
-```
-
-Handles opened under a granted check are not revoked (revoke semantics match Node; documented explicitly).
-
-### 27.4 The --no-eval Solo Gate
-
-`--no-eval` denies only the dynamic-evaluation surface (`eval`/`exec`/`debug.printExpr` raise `CapabilityError`); the resource doors (fs/net/env/spawn/native.load/signal) stay open — a host can remove dynamic evaluation without adopting the deny-by-default posture.
-
-### 27.5 The Protected Signal Table
-
-In gated mode `SIGTERM`/`SIGINT`/`SIGQUIT`/`SIGUSR1`/`SIGUSR2` are the host's kill switch and forensics channels: `signal.enableSignals`/`signal.waitSignal` raise `CapabilityError` for them unconditionally (`--allow-signal` does not exempt them). Other signals need `--allow-signal`. Ungated runs keep the existing semantics.
-
-### 27.6 The Native-Module Load Gate
-
-In gated mode importing native modules is allowed by default (the per-function gates are the real boundary); `--no-native` forbids every load (stdlib natives included); an `--allow-native=<mod>` list narrows loading to the whitelist. Denial raises `CapabilityError` (capability `native.load`).
-
-### 27.7 The Wall-Clock Budget (--timeout-ms)
-
-`--timeout-ms <MS>` sets a process-wide wall-clock budget. Expiry delivery has two flavors:
-
-- **soft (default)**: one catchable `BudgetExceededError` (`.kind = "time"`) is delivered — a catch lets the script wrap up gracefully; the budget is one-shot and does not re-trigger after delivery
-- **hard (`--timeout-hard` or `--agent`)**: expiry goes through the watchdog terminal (a full diagnostic dump + `abort()`), checked both at the dispatch cadence and on the sysmon poll thread — a run stuck inside a long native call still terminates
-
-Exit codes: an uncaught soft budget = 1; a hard budget = signal termination (POSIX SIGABRT).
-
-### 27.7.1 Resource Quotas (--max-* flags)
-
-Quotas are independent of the gate (they work without `--permission`) and all deliver catchable errors:
-
-| Flag | Quota | Trigger point | Delivery |
-|---|---|---|---|
-| `--max-output-bytes <N>` | fd 1 output volume (eprint/stderr not counted) | single counter at the cooperative stdout writer | `BudgetExceededError` (kind `"output"`) |
-| `--max-fs-bytes <N>` | per-call fs write size (the content argument of writeFile/writeBytes/appendFile) | the fs write call boundary (before any side effect) | `BudgetExceededError` (kind `"fs"`) |
-| `--max-coroutines <N>` | live-coroutine ceiling | the coroutine-creation funnel (spawn site) | `RuntimeError: coroutine limit exceeded` |
-| `--max-heap <N>` | GC heap footprint (slab pages x 64KB) | the dispatch cadence (same channel as the wall-clock budget) | `BudgetExceededError` (kind `"heap"`, delivered once per run) |
-
-### 27.8 Audit Mode
-
-`--permission-audit` turns every would-be denial into a stderr event line (§27.3 format) so agent hosts can profile behavior and adopt restrictions gradually ("observe first, tighten later"). Events never land on stdout and do not pollute program output.
-
-### 27.9 The Runtime Capability API (`import capability`)
-
-Scripts can query and narrow their own permissions at runtime (the official
-"drop privileges after startup" route):
-
-| Function | Semantics |
-|---|---|
-| `capability.query(cap, resource?)` | whether the current policy grants the capability (bool; audit mode reports true — audit never denies) |
-| `capability.request(cap, resource?)` | ungated runs already hold everything (true); gated non-interactive runs have no prompt channel and return false (fail-closed; interactive prompts arrive with the permission-broker integration) |
-| `capability.revoke(cap, resource?)` | **irreversible narrowing**: fs/net/env take a resource (exact path/host/variable-name deny); no resource = the whole door; `native.load` with a module name removes it from the whitelist. Already-open handles are not closed (Node revoke semantics, documented) |
-
-`cap` uses the §27.3 capability names. Unknown names raise `ValueError`.
-Revocation lists are consulted before the gate itself — **a revoke applies to
-ungated runs too** — and cannot be undone (no later `--allow` flag restores a
-revoked capability).
-
-### 27.10 Static Capability Pre-Scan (`al --capability-scan <script>`)
-
-A pre-run capability manifest: a token scan over the script (following one
-level of sibling .al imports) maps module-qualified calls onto the §27.3
-capability vocabulary and prints a JSON manifest:
-
-```json
-{"capabilities":[{"capability":"fs.read","source":"fs.readFile"},{"capability":"run.spawn","source":"os.system"}]}
-```
-
-The scan **over-approximates on purpose** — a syntactically present call
-counts as a requirement (hosts generate `--allow-*` arguments from it, or a
-human reviews the list); no script code executes. Imports without capability
-mappings (e.g. `import time`) contribute nothing.
-
-**End of document**

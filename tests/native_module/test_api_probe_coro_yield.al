@@ -1,5 +1,5 @@
 #!al
-# Positive pins for the coroutine integration contract (SPEC 21.9 + 13.6):
+# Positive pins for the coroutine integration contract (SPEC 22.9 + 13.6):
 #   - CoroBlock + posted-callback CoroUnblock yields and resumes the native
 #     call; the resumed call returns its value into the coroutine
 #   - a CoroBlock attempted inside a NESTED native call (an ALang callback

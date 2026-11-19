@@ -49,7 +49,7 @@ bool IsBuiltinNativeModuleName(const std::string &moduleName) {
   if (moduleName == "gc") {
     return true;
   }
-  // The capability-governance facade module (SPEC 27.9): query/request/
+  // The capability-governance facade module (SPEC 20.9): query/request/
   // revoke over the host-injected policy; also VM-bound.
   return moduleName == "capability";
 }

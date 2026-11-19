@@ -489,7 +489,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
       // module binding may be defined further down the file (module
       // statements run in order), so the name is loaded by identifier and
       // resolved at runtime -- the same path a bare read of the name takes.
-      // An identifier that never binds raises NameError there (SPEC 27.5.10).
+      // An identifier that never binds raises NameError there (SPEC 8.3.5.10).
       auto emitDeferredEntityLoad = [&]() {
         int entityColLen = funcNameExpr->columnEnd - funcNameExpr->columnStart;
         if (entityColLen < 1) {

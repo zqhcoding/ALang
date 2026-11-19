@@ -4,7 +4,7 @@
 # - strings may contain raw newlines (multi-line strings, SPEC §9.5)
 # - string content is byte-transparent: valid UTF-8 (2-4 bytes) passes
 #   through and .len counts codepoints
-# - the SPEC §22 table claims a 4096-char lexer line cap, but the lexer
+# - the SPEC 23 table claims a 4096-char lexer line cap, but the lexer
 #   scans much longer lines fine — see test_long_string_line.al and the
 #   reviews/stage3_report.md (SPEC mismatch finding)
 

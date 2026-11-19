@@ -1,5 +1,5 @@
 #!al
-# SPEC 21.2: reserved keywords
+# SPEC 23.2: reserved keywords
 # static/inline are recognized but silently ignored; const (variable form)
 # is a read-only binding (see 3.5). do/goto are parse errors (not asserted
 

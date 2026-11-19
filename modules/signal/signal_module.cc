@@ -105,7 +105,7 @@ const SignalNameEntry kSignalTable[] = {
   {"SIGTSTP", SIGTSTP, true},
   {"SIGTTIN", SIGTTIN, true},
   {"SIGTTOU", SIGTTOU, true},
-  // Runtime-reserved (spec 24.3.1): the VM sends SIGURG to its own threads
+  // Runtime-reserved (spec 19.3.1): the VM sends SIGURG to its own threads
   // for async slice preemption and GC safepoint suspension, so it is
   // permanently pending in user space and enabling it would also replace
   // the VM's installed handler. number() resolves it; enable/wait refuse.
@@ -400,12 +400,12 @@ void ThrowNameIterError(LangModuleApi *api, const NameIterState &st) {
       api->ThrowTypedError(api, "CapabilityError",
                            ("signal: '" + st.rawName +
                             "' is a protected termination/forensics signal -- it cannot be re-armed or waited on in "
-                            "gated mode (spec 27)")
+                            "gated mode (spec 20)")
                              .c_str());
     } else {
       api->ThrowTypedError(
         api, "CapabilityError",
-        ("signal: '" + st.rawName + "' requires the 'signal' capability (--allow-signal, spec 27)").c_str());
+        ("signal: '" + st.rawName + "' requires the 'signal' capability (--allow-signal, spec 20)").c_str());
     }
     return;
   }
@@ -598,12 +598,12 @@ LangSlot SigWaitSignal(LangModuleApi *api, LangSlot *args, int argc) {
       api->ThrowTypedError(api, "CapabilityError",
                            ("signal: '" + canonical +
                             "' is a protected termination/forensics signal -- it cannot be re-armed or waited on in "
-                            "gated mode (spec 27)")
+                            "gated mode (spec 20)")
                              .c_str());
     } else {
       api->ThrowTypedError(
         api, "CapabilityError",
-        ("signal: '" + canonical + "' requires the 'signal' capability (--allow-signal, spec 27)").c_str());
+        ("signal: '" + canonical + "' requires the 'signal' capability (--allow-signal, spec 20)").c_str());
     }
     return api->MakeVoid();
   }

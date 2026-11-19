@@ -26,10 +26,10 @@
 | 机器可读 API 面：`als --gen-stubs` 产出 modules/stdlib/intrinsics/builtins 四张 JSON | `lang/lsp/main.cc:79`、`lang/lsp/gen_stubs.cc` |
 | JSON 诊断出口：`als --check [--semantic]` | `lang/lsp/main.cc:72` 附近 |
 | Python 风格亲和：异常类名全套（`lang/c/vm/exceptions.h:379` ExceptionHierarchy 单表）、内建函数名、切片、f-string、解构 | SPEC §8.3/§15/§23 |
-| 别名容忍吸收误写：`def/func` 等价关键字 | SPEC §22.1 |
-| 快反馈回路：裸跑毫秒级、`--test` 单跑、`.alc` 内容哈希四重失效、JIT 默认开 | SPEC §20.7 |
+| 别名容忍吸收误写：`def/func` 等价关键字 | SPEC §23.1 |
+| 快反馈回路：裸跑毫秒级、`--test` 单跑、`.alc` 内容哈希四重失效、JIT 默认开 | SPEC §21.7 |
 | 双模式阻塞 I/O：同步写法在协程中自动挂起 | SPEC §14.7/§16.1 |
-| 官方 LSP：hover 推断类型、inlayHint、自动补注解 codeAction | SPEC §25、`lang/lsp/` |
+| 官方 LSP：hover 推断类型、inlayHint、自动补注解 codeAction | SPEC §26、`lang/lsp/` |
 
 ### 1.2 常见误写清单（正典化处理方式）
 
@@ -38,8 +38,8 @@
 | `for x in arr` | 冒号分隔（`for x : arr`，SPEC §5.2.2）；`in` 是合法标识符，写 `in` 的解析行为不教学 | 引导性解析错误：`use ':' as the for-in separator (for x : arr)`，caret 指向 `in` |
 | `__init__` / `constructor` 方法 | 语言无构造方法（SPEC §7.2）；定义为同名方法是编译错误但消息不教初始化器模型 | 强化消息：`ALang has no constructors; use attribute initializers and Point(name=...) initializer calls (spec 7.2)` |
 | `lambda x: x*2` / `(x) => x*2` | 均不解析，报裸语法错误 | 引导性解析错误：`anonymous functions use 'function(v) { ... }' (spec 6.x)` |
-| `None` / `null` / `undefined` | 不存在，`void` 兼任三角色（SPEC §22.3） | 引导性错误：`'null' is not defined -- ALang uses 'void' for the absence of a value` |
-| `echo` / `console.log` / `<<` 输出 | 只有 `<:` 与 `print`（SPEC §22.3.6） | 引导性错误：`use 'print(x)' or '<: x' for output` |
+| `None` / `null` / `undefined` | 不存在，`void` 兼任三角色（SPEC §23.3） | 引导性错误：`'null' is not defined -- ALang uses 'void' for the absence of a value` |
+| `echo` / `console.log` / `<<` 输出 | 只有 `<:` 与 `print`（SPEC §23.3.6） | 引导性错误：`use 'print(x)' or '<: x' for output` |
 | `go f()` / `async f()` / `await` | 只有 `co`（SPEC §14.1） | 引导性错误：`use 'co f()' to spawn a coroutine` |
 | `x == null`、`try/catch (e)`、`except` | catch 变量无括号（SPEC §8.1） | 引导性解析错误示例：`catch variables are written without parentheses: 'catch e {'` |
 | set 直接 for-in | 现抛 TypeError（SPEC §11.x） | 消息改为教学式：`sets are not iterable -- call s.toList() first` |
@@ -93,7 +93,7 @@
 
 ### 2.5 canonical style 速查表
 
-- 产出：SPEC §23 新增"正典形式"小节 + 文档目录单页速查；等价族逐个指定正典形式与理由：
+- 产出：SPEC §24 新增"正典形式"小节 + 文档目录单页速查；等价族逐个指定正典形式与理由：
 
 | 等价族 | 正典 | 非正典（合法，文档引导 away） |
 |---|---|---|

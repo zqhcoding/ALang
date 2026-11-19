@@ -54,4 +54,4 @@ try {
 # 3. Private member access is rejected
 # (Module-level private: tested in SPEC 13.1.10)
 
-<: "PASS: §22 naming conventions (snake_case rejection)\n"
+<: "PASS: §23 naming conventions (snake_case rejection)\n"

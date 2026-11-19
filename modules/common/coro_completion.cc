@@ -107,7 +107,7 @@ void CoroCompletionHub::DelTimer(void *handle) {
   }
 }
 
-// --- Blocking-pool completion probe (SPEC 24.3.1 quiescent-pump exemption) ---
+// --- Blocking-pool completion probe (SPEC 19.3.1 quiescent-pump exemption) ---
 //
 // Pool-backed coroutine parks (os.system / os.sleep / os.popen / fs reads /
 // pty / long time.sleep) submit their work to BlockingWorkQueue and park the

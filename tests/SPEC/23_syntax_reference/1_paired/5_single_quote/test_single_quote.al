@@ -1,5 +1,5 @@
 #!al
-# SPEC 21.3.5: `''` single quotes fully equivalent to double quotes
+# SPEC 23.3.5: `''` single quotes fully equivalent to double quotes
 
 s = 'hello'
 assert(s == "hello")
@@ -20,4 +20,4 @@ dq = "it's fine"
 sq = 'it\'s fine'
 assert(dq == sq)
 
-<: "PASS: §21.3.5 single quotes"
+<: "PASS: §23.3.5 single quotes"

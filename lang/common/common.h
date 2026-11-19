@@ -49,6 +49,10 @@ typedef SSIZE_T ssize_t;
 namespace lang {
 namespace frontend {
 std::string DiagStageCodePrefix();
+// Diagnostic output stream (process-global; default stderr -- the script's
+// stdout is program data) and the --stdout-diagnostics transition valve.
+std::ostream *&DiagOutputStream();
+void SetDiagOutputStream(std::ostream *stream);
 }  // namespace frontend
 }  // namespace lang
 
@@ -174,8 +178,14 @@ static inline void ReportError(const std::string &filename, const int line, cons
   // include cycle): keeps "file:line:col: <class>: <msg>" intact for
   // text-pattern tooling.
   const std::string codePrefix = lang::frontend::DiagStageCodePrefix();
+  // Diagnostics render on stderr (the script's stdout is program data);
+  // --stdout-diagnostics retargets the stream for legacy pipelines. std::cerr
+  // is unit-buffered and VM program output is a raw ::write, so with 2>&1 the
+  // merged stream order equals the real emission order -- no buffering
+  // reordering is possible.
+  std::ostream &diag = *lang::frontend::DiagOutputStream();
   if (line <= 0) {
-    std::cout << codePrefix << filename << ": " << msg << '\n';
+    diag << codePrefix << filename << ": " << msg << '\n';
     return;
   }
   // Clamp the caret span to the actual source line. Exception positions can
@@ -202,24 +212,24 @@ static inline void ReportError(const std::string &filename, const int line, cons
       safeColLen = lineLen + 1 - safeCol;
     }
   }
-  std::cout << codePrefix << filename << ':' << line << ':' << (safeCol + 1) << ": " << msg << '\n';
+  diag << codePrefix << filename << ':' << line << ':' << (safeCol + 1) << ": " << msg << '\n';
   if (!src.empty()) {
-    std::cout << "    " << src << '\n';
+    diag << "    " << src << '\n';
     // Caret alignment uses terminal display width (East-Asian wide/fullwidth = 2 cells): a
     // CJK/wide character before the error position occupies 2 terminal cells
     // but 1 codepoint, so byte-offset spacing would drift. The printed
     // line:col number above stays byte-based for tooling compatibility.
     const int displayCol = DisplayWidthRange(src.data(), static_cast<size_t>(safeCol));
-    std::cout << "    ";
+    diag << "    ";
     for (int i = 0; i < displayCol; ++i) {
-      std::cout << ' ';
+      diag << ' ';
     }
-    std::cout << '^';
+    diag << '^';
     const int displayLen = DisplayWidthRange(src.data() + safeCol, static_cast<size_t>(safeColLen)) - 1;
     for (int i = 0; i < displayLen; ++i) {
-      std::cout << '~';
+      diag << '~';
     }
-    std::cout << '\n';
+    diag << '\n';
   }
 }
 
@@ -227,7 +237,7 @@ static inline void ReportError(const std::string &filename, const int line, cons
   ReportError(filename, line, col, 1, msg);
 }
 
-// Non-fatal compile diagnostic (spec section 26.2). Reuses the ReportError source-span
+// Non-fatal compile diagnostic (spec section 8.2.1). Reuses the ReportError source-span
 // layout with a "warning: " headline prefix; compilation continues and the
 // exit code is unaffected. Suppressed entirely when AL_WARN_SUPPRESS is set to a
 // non-empty value other than "0".
@@ -238,10 +248,11 @@ static inline void ReportWarning(const std::string &filename, const int line, co
     return;
   }
   ReportError(filename, line, col, colLen, "warning: " + msg);
-  // Flush so a compile-time warning lands on fd 1 before the program runs:
-  // VM stdout writes bypass the cout buffer (raw ::write), which would
-  // otherwise reorder the warning after program output.
-  std::cout.flush();
+  // Flush so a compile-time warning lands in its stream before the program
+  // runs: VM stdout writes are raw ::write, and the compat-valve case (the
+  // diagnostic stream retargeted to cout) would otherwise let program output
+  // reorder the buffered warning.
+  lang::frontend::DiagOutputStream()->flush();
 }
 
 static inline void ReportWarning(const std::string &filename, const int line, const int col, const std::string &msg) {
@@ -250,7 +261,7 @@ static inline void ReportWarning(const std::string &filename, const int line, co
 
 // Report a runtime exception at the VM top level. The headline is composed
 // from the exception's own type and text ("<TypeName>: <message>", spec
-// §26.1/§27); the type prefix is omitted for the root Exception class and
+// spec 8.2); the type prefix is omitted for the root Exception class and
 // user-thrown plain values. Reuses the same source-span layout as
 // ReportError. The lexer/parser compile path keeps using ReportError directly.
 static inline void ReportException(const std::string &filename, const int line, const int col, const int colLen,

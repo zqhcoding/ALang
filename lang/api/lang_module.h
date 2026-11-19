@@ -505,7 +505,7 @@ struct LangModuleApi {
   // stable).
   void (*SetWindowResizeHook)(LangModuleApi *api, void (*cb)(void *ctx), void *ctx);
 
-  // Status-form error reporting (SPEC 21.10): report a failure WITHOUT a
+  // Status-form error reporting (SPEC 22.10): report a failure WITHOUT a
   // C++ exception crossing the module boundary. A native function stores a
   // pending error here and returns normally (the return value is
   // discarded); the VM raises the equivalent typed exception at the call

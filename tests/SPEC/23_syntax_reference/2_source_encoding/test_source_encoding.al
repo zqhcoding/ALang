@@ -1,5 +1,5 @@
 #!al
-# SPEC 21.7: source file encoding
+# SPEC 23.7: source file encoding
 #
 # Testable claims:
 # - source is UTF-8; string literals / f-strings / comments are byte-

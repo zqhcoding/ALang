@@ -1,5 +1,5 @@
 #!al
-# Positive pins for the native-module error contract (SPEC 21.10 + 27.5.13):
+# Positive pins for the native-module error contract (SPEC 22.10 + 27.5.13):
 #   - ThrowError raises a catchable RuntimeError carrying the ALang call-site
 #     location (filename/lineno/colStart/colLen)
 #   - ThrowTypedError raises a catchable exception whose className supports

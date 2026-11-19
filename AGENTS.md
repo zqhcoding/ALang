@@ -113,7 +113,7 @@ Git hooks are active on any machine after its first `build.sh`/`build.ps1` run (
 - **Throw paths bypass the call-end sweep** (C++ unwinding skips it): error
   helpers must free their message buffers before throwing, or assemble the
   message as `std::string` and convert only at the throw boundary.
-- Contract details and the three consumption routes: SPEC §21.6.
+- Contract details and the three consumption routes: SPEC §22.6.
 
 ## Naming Conventions
 

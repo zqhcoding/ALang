@@ -1,5 +1,5 @@
 #!al
-# SPEC 21.3.3: `{}` -- blocks, class/graph bodies, dict/set literals, f-string braces
+# SPEC 23.3.3: `{}` -- blocks, class/graph bodies, dict/set literals, f-string braces
 
 # code block / function body
 function Twice(x) {
@@ -32,4 +32,4 @@ assert(line == "value = 7")
 lit = %"{{literal}}"
 assert(lit == "{literal}")
 
-<: "PASS: §21.3.3 braces"
+<: "PASS: §23.3.3 braces"

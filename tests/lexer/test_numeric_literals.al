@@ -23,7 +23,7 @@ assert(0x7FFFFFFFFFFFFFFF == 9223372036854775807)
 # int64 max is exact, no wrap
 int64max = 9223372036854775807
 assert(int64max == 9223372036854775807)
-assert(int64max + 1 == -9223372036854775808)  # int64 arithmetic wraps per §22
+assert(int64max + 1 == -9223372036854775808)  # int64 arithmetic wraps per §23
 
 # documented literal wrap: > int64 but <= uint64 wraps via two's complement
 assert(9223372036854775808 == -9223372036854775808)

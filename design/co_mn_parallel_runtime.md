@@ -31,7 +31,7 @@
 | 依赖 | 位置 | 改造 |
 |---|---|---|
 | `nameIntern_` interning 表 | `vm.h` | 读写锁或分片锁；intern 冲突检测原子化 |
-| thread-local retainer 集（native Make* 注册清扫） | SPEC §21.8 | 改为 per-(thread,call-scope) 栈；native 模块不再假设"我的线程就是 VM 线程" |
+| thread-local retainer 集（native Make* 注册清扫） | SPEC §22.8 | 改为 per-(thread,call-scope) 栈；native 模块不再假设"我的线程就是 VM 线程" |
 | `CoroCompletionHub` / `BlockingWorkQueue`（进程级单例） | `modules/common/` | 多事件循环分片或 hub 分片化；完成回调必须投递到**拥有该协程的调度器线程**（affinity，见 1.5） |
 | stdout 写串行化状态（owner 协程 + FIFO 队列） | `vm.cc` WriteStdoutCooperative | 队列加锁；owner 语义保持（协程可能迁移线程，状态必须跟协程走而不是跟线程走） |
 | stdin watcher / rewind 状态 | `vm.cc` | 同上，状态挂协程不挂线程 |
@@ -56,7 +56,7 @@
 
 | 依赖 | 位置 | 改造 |
 |---|---|---|
-| §21.6 值创建/清扫契约假设单 VM 线程 | `module_api.cc` | api 表按线程分发；Make* retainer 集线程局部化（1.3）；文档重写 |
+| §22.6 值创建/清扫契约假设单 VM 线程 | `module_api.cc` | api 表按线程分发；Make* retainer 集线程局部化（1.3）；文档重写 |
 | 各模块 worker 线程 marshal 回 VM 线程的模式 | `modules/*/` | 回投目标从"唯一 VM 线程"改为"协程所属调度器"——需要完成回调携带协程 id → 目标队列映射 |
 | glibc `FILE*` 线程局部性（fs 模块同步豁口的根因） | `modules/fs/` | 路线 B 后可重新评估：FILE* 用 `fs.open` 的 `fileno` + 非阻塞化，或改 openat/read 系 |
 

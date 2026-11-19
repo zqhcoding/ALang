@@ -587,7 +587,7 @@ bool RunGenStubs(const std::string &outDir, std::string *err, bool llmBundle) {
     md += "forms, the hallucination traps, and the machine-readable API surface (see the JSON siblings\n";
     md += "for full signatures).\n\n";
 
-    md += "## Canonical style (SPEC 23.7)\n\n";
+    md += "## Canonical style (SPEC 24.7)\n\n";
     md += "Use the canonical form; equivalent spellings exist but stay canonical in new code:\n\n";
     md += "- function definitions: `function` (not func/def/method); classes: `class` (not cls)\n";
     md += "- logical not: `!` (not `not`); continue: `continue` (not cont); instance ref: `this` (not self)\n";

@@ -1,5 +1,5 @@
 #!al
-# Positive pins for the native-module value/call contract (SPEC 21.3-21.9):
+# Positive pins for the native-module value/call contract (SPEC 22.3-21.9):
 #   - ABI version is visible to the module (handshake probe)
 #   - MakeObject + SetAttr round-trips attributes into ALang
 #   - container consumption route: ListAppend inside a native call mutates the

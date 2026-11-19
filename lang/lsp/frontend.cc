@@ -61,7 +61,7 @@ void RunParse(ParseOutcome &outcome, const ParseOptions &options) {
 //   1. duplicate top-level function definitions (the later one silently
 //      wins at runtime)
 //   2. snake_case top-level user identifiers (PascalCase is the canonical
-//      form, SPEC 23.2; builtin-API camelCase is unaffected)
+//      form, SPEC 24.2; builtin-API camelCase is unaffected)
 //   3. unused imports (the bound name never appears again after the
 //      import statement)
 // Warnings only -- never errors -- so strict mode never breaks a build.
@@ -163,7 +163,7 @@ void RunStrictLint(ParseOutcome &outcome) {
     }
     if (def.name.find('_') != std::string::npos) {
       frontend::ReportFrontendWarning(filename, def.line, def.col, std::max<int>(1, static_cast<int>(def.name.size())),
-                                      "user functions use PascalCase (spec 23.2): '" + def.name + "'");
+                                      "user functions use PascalCase (spec 24.2): '" + def.name + "'");
     }
   }
   // 3: unused imports -- the bound name never appears as an identifier

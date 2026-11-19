@@ -108,7 +108,7 @@ const char *CapabilityKindName(CapabilityKind kind) {
 CapabilityDecision VM::CheckFsPath(const std::string &path, bool write) {
   const CapabilityPolicy &policy = capabilityPolicy_;
   const std::string canonical = CanonicalizePath(path);
-  // Revocation list first: a revoke narrows ungated runs too (SPEC 27.9).
+  // Revocation list first: a revoke narrows ungated runs too (SPEC 20.9).
   for (const auto &deny : policy.fsDenyPaths) {
     if (PathPrefixMatch(canonical, deny)) {
       return CapabilityDecision::Deny;
@@ -134,7 +134,7 @@ CapabilityDecision VM::CheckFsPath(const std::string &path, bool write) {
 
 CapabilityDecision VM::CheckNetHost(const std::string &host, bool listen) {
   const CapabilityPolicy &policy = capabilityPolicy_;
-  // Revocation list first (SPEC 27.9).
+  // Revocation list first (SPEC 20.9).
   for (const auto &rule : policy.netDenyHosts) {
     if (HostMatch(host, rule)) {
       return CapabilityDecision::Deny;
@@ -159,7 +159,7 @@ CapabilityDecision VM::CheckNetHost(const std::string &host, bool listen) {
 
 CapabilityDecision VM::CheckEnvName(const std::string &name, bool write) {
   const CapabilityPolicy &policy = capabilityPolicy_;
-  // Revocation list first (SPEC 27.9).
+  // Revocation list first (SPEC 20.9).
   for (const auto &rule : policy.envDenyNames) {
     if (rule == name) {
       return CapabilityDecision::Deny;
@@ -191,7 +191,7 @@ bool VM::IsToggleRevoked(CapabilityKind kind) const {
   return false;
 }
 
-// capability.revoke backend (SPEC 27.9): irreversible policy narrowing.
+// capability.revoke backend (SPEC 20.9): irreversible policy narrowing.
 void VM::RevokeCapability(CapabilityKind kind, const std::string &resource) {
   switch (kind) {
     case CapabilityKind::FsRead:
@@ -244,7 +244,7 @@ void VM::RevokeCapability(CapabilityKind kind, const std::string &resource) {
 
 CapabilityDecision VM::CheckToggle(CapabilityKind kind) {
   const CapabilityPolicy &policy = capabilityPolicy_;
-  // Revocation first (SPEC 27.9): narrows ungated runs too.
+  // Revocation first (SPEC 20.9): narrows ungated runs too.
   if (IsToggleRevoked(kind)) {
     return CapabilityDecision::Deny;
   }
@@ -319,7 +319,7 @@ void VM::EnforceCapability(CapabilityDecision decision, CapabilityKind kind, con
   }
   const std::string capName = CapabilityKindName(kind);
   throw CapabilityError(
-    "capability '" + capName + "' denied for '" + resource + "' (run with the matching --allow flag, spec 27)",
+    "capability '" + capName + "' denied for '" + resource + "' (run with the matching --allow flag, spec 20)",
     GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen(), capName, resource);
 }
 

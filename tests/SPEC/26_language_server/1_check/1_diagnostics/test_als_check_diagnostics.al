@@ -1,6 +1,6 @@
 #!al
 
-# SPEC 24.1: als --check prints a JSON array of diagnostics and exits 1 when
+# SPEC 26.1: als --check prints a JSON array of diagnostics and exits 1 when
 # errors exist, 0 for clean files. Statement-level recovery reports
 # multiple errors from one file.
 

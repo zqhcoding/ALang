@@ -433,7 +433,7 @@ void HttpHvDoAsync(const char *method, const char *url, const char *body, int bo
   // connection storms no longer explode the thread count. The task is
   // self-freeing (HttpDoRequestSync deletes it after the callback).
   // Initialize the completion hub first: the pool's quiescent-exemption
-  // probe (watchdog, SPEC 24.3.1) arms only in event-loop mode, and this
+  // probe (watchdog, SPEC 19.3.1) arms only in event-loop mode, and this
   // submit is the only pool entry http coroutines park on.
   CoroCompletionHub::Instance().Initialize(api);
   BlockingWorkQueue::Instance().Submit(WorkItem{HttpDoRequestSyncThunk, task, nullptr});

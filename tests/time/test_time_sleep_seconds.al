@@ -35,7 +35,7 @@ try {
 }
 
 # Test 5: time.timeNs returns large exact int nanosecond value.
-# int64 via Int47 inline + heap-boxed dual representation (see §22.3).
+# int64 via Int47 inline + heap-boxed dual representation (see spec 23.3).
 ns = time.timeNs()
 assert(type(ns).name == "int", "timeNs should return int, got: " + type(ns).name)
 assert(ns > 1700000000000000000, "timeNs should be large (epoch ns)")

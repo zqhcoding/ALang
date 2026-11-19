@@ -84,7 +84,7 @@ Object *VM::EnsureNativeModuleLoaded(const std::string &moduleName) {
   if (loadResult.handle == nullptr) {
     // Same contract as the POSIX path: a native library that fails to load
     // (garbage file, missing deps, bad PE) raises a catchable ImportError
-    // at import time (SPEC 27.5.13).
+    // at import time (SPEC 8.3.5.13).
     throw ImportError(FormatModuleLoadError(moduleName, libPath, loadResult), GetCurrentFileName(), GetCurrentLineno(),
                       GetCurrentColStart(), GetCurrentColLen());
   }

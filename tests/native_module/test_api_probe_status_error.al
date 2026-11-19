@@ -1,5 +1,5 @@
 #!al
-# Status-form native error reporting (SPEC 21.10): SetPendingError stores a
+# Status-form native error reporting (SPEC 22.10): SetPendingError stores a
 # pending failure instead of throwing a C++ exception across the module
 # boundary; the VM raises the equivalent typed exception at the call
 # boundary, inside its own frames. Pure-C or foreign-toolchain modules can
