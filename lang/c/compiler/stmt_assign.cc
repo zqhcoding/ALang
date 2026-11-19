@@ -1240,6 +1240,14 @@ bool Compiler::CompileGraph(StmtConstPtr stmt) {
       graphCode->argNames.emplace_back(argName);
       graphCode->argDefaults.emplace_back(Constant());
     } else if (argStmt->type == StmtType_Assign && argStmt->stmt.Assign.target->type == ExprType_Name &&
+               argStmt->stmt.Assign.value == nullptr && argStmt->stmt.Assign.typeName != nullptr) {
+      // Bare annotated parameter (`name : type`): no default value.
+      argName = *argStmt->stmt.Assign.target->expr.Name.identifier;
+      LOG_D << "param: " << argName;
+      graphCode->argNames.emplace_back(argName);
+      graphCode->argDefaults.emplace_back(Constant());
+      RecordParamAnnotation(graphCode, argStmt->stmt.Assign.typeName, parser_->filename());
+    } else if (argStmt->type == StmtType_Assign && argStmt->stmt.Assign.target->type == ExprType_Name &&
                argStmt->stmt.Assign.value->type == ExprType_Literal) {
       argName = *argStmt->stmt.Assign.target->expr.Name.identifier;
       const auto &literal = argStmt->stmt.Assign.value->expr.Literal;
@@ -1247,6 +1255,7 @@ bool Compiler::CompileGraph(StmtConstPtr stmt) {
       LOG_D << "default param: " << argName << ": " << defaultParam;
       graphCode->argNames.emplace_back(argName);
       graphCode->argDefaults.emplace_back(Constant());
+      RecordParamAnnotation(graphCode, argStmt->stmt.Assign.typeName, parser_->filename());
     } else {
       frontend::RaiseFrontendFatal(parser_->filename(), lineno, name->columnStart, 1, "invalid graph parameters.");
     }
