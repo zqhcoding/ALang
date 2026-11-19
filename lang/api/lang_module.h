@@ -120,13 +120,7 @@ typedef struct LangFuncRef {
   void *callable;
 } LangFuncRef;
 
-#ifdef __cplusplus
-extern "C" {
-#endif
 AL_API void LangFreeFunctionRef(LangFuncRef *ref);
-#ifdef __cplusplus
-}
-#endif
 
 // ---------- Native function signature ----------
 // Receives: api pointer, argument array, argument count.
@@ -135,7 +129,9 @@ typedef LangSlot (*LangNativeFunc)(struct LangModuleApi *api, LangSlot *args, in
 
 // ---------- Module API struct ----------
 // Passed to LangModuleInit. Contains function pointers for
-// registering functions, creating values, and coroutine yield.
+// registering functions, creating values, and coroutine yield. The member
+// order is the module ABI: new entries append at the struct tail so the
+// offsets of existing members never shift.
 typedef struct LangModuleApi LangModuleApi;
 
 struct LangModuleApi {
@@ -411,9 +407,7 @@ struct LangModuleApi {
   // CoroBlockWithCleanup instead of being registered globally here.
   void (*RegisterCoroContextCleanup)(LangModuleApi *api, void (*cleanup)(void *ctx));
 
-  // Process currently-posted event loop callbacks without blocking. Appended
-  // at the struct tail so it does not shift the offset of any existing member
-  // (keeps the module ABI stable).
+  // Process currently-posted event loop callbacks without blocking.
   // Modules use this to collect orphaned wakeups after completing an async
   // operation (e.g. a stream whose final wakeup was posted around the same
   // time the completion resumed and stopped the loop).
@@ -428,8 +422,6 @@ struct LangModuleApi {
   // 'func' must be a LANG_SLOT_FUNCTION obtained from MakeFunction.
   // 'args' is an array of LangSlot arguments.
   // Must be called on the main VM thread (not from libhv worker threads).
-  // Appended at the struct tail so it does not shift the offset of any
-  // existing member (keeps the module ABI stable).
   LangSlot (*RunFunctionToCompletion)(LangModuleApi *api, LangSlot func, LangSlot *args, int argc);
   // Spawn a child coroutine on the parallel scheduler (v3). The completion
   // callback fires exactly once at CORO_DONE with the result slot; 'faulted'
@@ -440,14 +432,10 @@ struct LangModuleApi {
 
   // Create a bytes slot from raw data (may contain embedded NULs).
   // data is copied into a LangBytesBuffer; the VM frees it when converting.
-  // Appended at the struct tail so it does not shift the offset of any
-  // existing member (keeps the module ABI stable).
   LangSlot (*MakeBytes)(LangModuleApi *api, const char *data, size_t len);
 
   // Register a native function as a method on an arbitrary object, WITH
   // parameter names (enables keyword arguments at call sites).
-  // Appended at the struct tail so it does not shift the offset of any
-  // existing member (keeps the module ABI stable).
   void (*RegisterObjectMethodN)(LangModuleApi *api, void *obj, const char *name, LangNativeFunc func, int argCount,
                                 const char *const *argNames);
 
@@ -455,41 +443,29 @@ struct LangModuleApi {
   // JSONDecodeError .position/.line/.col). attrNames/attrValues are parallel
   // arrays of length attrCount; each value's LangSlot type determines the
   // exposed attribute type (INT -> int, FLOAT -> float, STRING -> str).
-  // Appended at the struct tail so adding it does NOT shift the offset of any
-  // existing member (keeps the module ABI stable).
   void (*ThrowTypedErrorEx)(LangModuleApi *api, const char *typeName, const char *msg, const char *const *attrNames,
                             const LangSlot *attrValues, int attrCount);
 
   // Introspect a plain object's container kind so native modules can tell an
   // EMPTY list from an EMPTY dict/set (iteration callbacks report zero for all).
   // Returns: 0 = plain object, 1 = array/list, 2 = dict, 3 = set.
-  // Appended at the struct tail so adding it does NOT shift the offset of any
-  // existing member (keeps the module ABI stable).
   int (*GetContainerKind)(LangModuleApi *api, void *obj);
 
-  // Return a list of loaded module names (for sys.modules()). Appended at
-  // the struct tail so it does not shift the offset of any existing member
-  // (keeps the module ABI stable).
+  // Return a list of loaded module names (for sys.modules()).
   LangSlot (*GetLoadedModules)(LangModuleApi *api);
 
   // Look up `funcName` in module `moduleName`'s namespace and call it with
   // the given positional args. Returns the result, or a void slot if the
   // module/function is not found (callers that need a typed error should
-  // detect the void and throw via ThrowTypedError). Appended at the struct
-  // tail so it does not shift the offset of any existing member (keeps the
-  // module ABI stable).
+  // detect the void and throw via ThrowTypedError).
   LangSlot (*CallModuleFunction)(LangModuleApi *api, const char *moduleName, const char *funcName, LangSlot *args,
                                  int argc);
 
   // Return the current coroutine id (0 when not running inside a coroutine).
-  // For log correlation across coroutines. Appended at the struct tail so it
-  // does not shift the offset of any existing member (keeps the module ABI
-  // stable).
+  // For log correlation across coroutines.
   uint64_t (*GetCoroutineId)(void);
 
-  // Return a per-process-stable thread id for log correlation. Appended at
-  // the struct tail so it does not shift the offset of any existing member
-  // (keeps the module ABI stable).
+  // Return a per-process-stable thread id for log correlation.
   uint64_t (*GetThreadId)(void);
 
   // Console window resize hook (Windows SIGWINCH equivalent). The VM drains
@@ -500,9 +476,7 @@ struct LangModuleApi {
   // such a record is consumed. Coalescing is the receiver's job (a resize
   // storm must collapse into one wake). Pass cb == nullptr to unregister.
   // Never fires on POSIX (SIGWINCH arrives through the kernel); the entry is
-  // populated there too but stays inert. Appended at the struct tail so it
-  // does not shift the offset of any existing member (keeps the module ABI
-  // stable).
+  // populated there too but stays inert.
   void (*SetWindowResizeHook)(LangModuleApi *api, void (*cb)(void *ctx), void *ctx);
 
   // Status-form error reporting: report a failure WITHOUT a
@@ -543,9 +517,7 @@ struct LangModuleApi {
   // Load a native module by name if it is not cached yet (no-op on a cache
   // hit), so a module can depend on another module without the user
   // importing it first (e.g. http Response.json() -> json.parse). Throws a
-  // catchable ImportError when the module cannot be loaded. Appended at the
-  // struct tail so it does not shift the offset of any existing member
-  // (keeps the module ABI stable).
+  // catchable ImportError when the module cannot be loaded.
   void (*EnsureNativeModuleLoaded)(LangModuleApi *api, const char *moduleName);
 
   // Store an object attribute WITHOUT consuming a Make*/argument handout
@@ -556,9 +528,7 @@ struct LangModuleApi {
   // from the object's legitimate owners. Use this function when `val` is a
   // raw borrow the module does not own - e.g. a receiver handed back through
   // api->namespaceObj - and the attribute must keep it alive (m.re back-
-  // reference). Appending a LANG_SLOT_VOID slot is a no-op. Appended at the
-  // struct tail so it does not shift the offset of any existing member
-  // (keeps the module ABI stable).
+  // reference). Appending a LANG_SLOT_VOID slot is a no-op.
   void (*SetAttrBorrow)(LangModuleApi *api, void *objPtr, const char *attrName, LangSlot val);
 
   // Drop every staged early wake matching (heapFrame, ioContext) - the
@@ -570,16 +540,13 @@ struct LangModuleApi {
   // context (the coroutine frame pointer the module parked with, plus the
   // context pointer itself). Unclaimed completions re-arm by module protocol
   // (re-post on rejection) or are intentionally dropped (the wait is over).
-  // Appended at the struct tail so it does not shift the offset of any
-  // existing member (keeps the module ABI stable).
   void (*CancelStagedNativeWake)(LangModuleApi *api, void *heapFrame, void *ioContext);
 
   // Capability-gate signal query (execution governance): 0 = the operation
   // may proceed; 1 = the 'signal' capability is required (--allow-signal);
   // 2 = the signal is protected (termination/forensics kill switch) and can
   // never be re-armed or waited on while the gate is on. 0 whenever the
-  // gate is disabled. Appended at the struct tail so it does not shift the
-  // offset of any existing member (keeps the module ABI stable).
+  // gate is disabled.
   int (*CapabilitySignalGateDenied)(LangModuleApi *api, const char *signalName);
 };
 
@@ -597,8 +564,11 @@ typedef LangSlot (*LangSpawnFunctionCoro)(LangModuleApi *api, LangSlot func, Lan
                                           void (*onComplete)(void *ctx, LangSlot *result, bool faulted));
 
 // ---------- API version ----------
-// 4: LangSlot grew the strLen tail field (length-aware string staging for
-// native-call args) - a layout change, bumps per the version rule.
+// The VM copies this value into api->version at module load and native
+// modules validate it there. Bump it whenever a struct layout in this header
+// changes (any LangSlot or LangModuleApi field added, removed, or retyped),
+// so a module built against a stale header is rejected at load instead of
+// reading shifted fields.
 #define LANG_MODULE_API_VERSION 1
 
 #ifdef __cplusplus
