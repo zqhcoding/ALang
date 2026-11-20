@@ -275,6 +275,11 @@ class VM {
   // TakeStdoutResumeState untracks a state when its writer actually resumes;
   // shutdown frees whatever remains.
   std::vector<StdoutWriteState *> pendingStdoutResumeStates_;
+  // Lifecycle audit for StdoutWriteState: allocation, instruction-completion
+  // free, and teardown-side deletes all walk one ring, and the teardown
+  // deletes validate liveness first - an already-freed state is skipped and
+  // reported instead of aborting the process, with the ring flushed beside
+  // the crash dumps so the freeing path can be attributed afterwards.
   void TrackPendingStdoutResumeState(StdoutWriteState *st) {
     std::lock_guard<std::mutex> lock(stdoutStateMutex_);
     pendingStdoutResumeStates_.push_back(st);
@@ -2785,6 +2790,15 @@ void SnapshotNativeHeldRefs(std::vector<GcHeader *> &out);
 // Leak-canary capture (see gc_canary.cc): (header, site) pairs, stamped
 // entries only - taken in ~VM before the registry clears.
 void SnapshotNativeHeldSites(std::vector<std::pair<GcHeader *, const char *>> &out);
+// StdoutWriteState lifecycle audit: every allocation and free walks one
+// ring; the shutdown-side deletes validate liveness and skip an
+// already-freed state (reporting it) instead of aborting, flushing the
+// ring beside the crash dumps for post-mortem attribution.
+void StdoutStateAuditAlloc(void *st, const char *site);
+void StdoutStateAuditFree(void *st, const char *site);
+bool StdoutStateAuditIsLive(void *st);
+void StdoutStateAuditReportStale(void *st, const char *site);
+void StdoutStateAuditFlush(const char *why);
 // Weak-registry probe support (AL_RAWHOLDER_PROBE): registry membership check
 // for VM::ScanWeakRegistriesForPtr.
 bool GcNativeHeldRegistryContains(GcHeader *h);

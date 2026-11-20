@@ -1143,6 +1143,7 @@ Slot VM::IntrPrint(size_t argsSize, size_t posCount, size_t kwPairCount, const S
       StdoutWriteState *st = TakeStdoutResumeState();
       if (st == nullptr) {
         st = new StdoutWriteState();
+        StdoutStateAuditAlloc(st, "print");
         for (size_t i = 0; i < argsSize; ++i) {
           if (i > 0) {
             st->data += ' ';
@@ -1151,6 +1152,7 @@ Slot VM::IntrPrint(size_t argsSize, size_t posCount, size_t kwPairCount, const S
         }
       }
       if (WriteStdoutCooperative(st)) {
+        StdoutStateAuditFree(st, "print-complete");
         delete st;
       }
       break;
@@ -1222,6 +1224,7 @@ Slot VM::IntrPrint(size_t argsSize, size_t posCount, size_t kwPairCount, const S
       StdoutWriteState *st = TakeStdoutResumeState();
       if (st == nullptr) {
         st = new StdoutWriteState();
+        StdoutStateAuditAlloc(st, "println");
         for (size_t i = 0; i < argsSize; ++i) {
           if (i > 0) {
             st->data += ' ';
@@ -1231,6 +1234,7 @@ Slot VM::IntrPrint(size_t argsSize, size_t posCount, size_t kwPairCount, const S
         st->data += '\n';
       }
       if (WriteStdoutCooperative(st)) {
+        StdoutStateAuditFree(st, "println-complete");
         delete st;
       }
       break;
@@ -1423,11 +1427,13 @@ Slot VM::IntrRead(size_t argsSize, size_t posCount, size_t kwPairCount, const Sl
             StdoutWriteState *st = TakeStdoutResumeState();
             if (st == nullptr) {
               st = new StdoutWriteState();
+              StdoutStateAuditAlloc(st, "prompt");
               st->data = promptSlot.GetString()->c_str();
             }
             if (!WriteStdoutCooperative(st)) {
               break;  // parked on a full buffer; resume continues the prompt
             }
+            StdoutStateAuditFree(st, "prompt-complete");
             delete st;
             E().currentCoro_->inputPromptDone = true;
           }

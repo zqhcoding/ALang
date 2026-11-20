@@ -23,6 +23,11 @@
 #include "common/logger.h"
 #include "vm/core/io/terminal.h"
 
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <unordered_map>
+
 #ifndef _WIN32
 #include <fcntl.h>
 #include <unistd.h>
@@ -53,6 +58,102 @@ namespace vm {
 
 extern void (*gWindowResizeHook)(void *ctx);
 extern void *gWindowResizeHookCtx;
+
+// ---- StdoutWriteState lifecycle audit ----
+// One ring plus a live-set covers every allocation and free of a stdout
+// resume state. The shutdown-side deletes validate liveness before freeing:
+// an already-freed (or never-allocated) pointer reaching a teardown registry
+// is skipped and reported instead of aborting the process inside libmalloc,
+// and the ring is flushed beside the crash dumps so the double-free path
+// can be attributed after the fact.
+struct StdoutStateAuditEvent {
+  void *st;
+  const char *site;
+  unsigned seq;
+  char op;
+};
+static std::mutex g_stdoutStateAuditMutex;
+static StdoutStateAuditEvent g_stdoutStateAuditRing[128];
+static unsigned g_stdoutStateAuditSeq = 0;
+static unsigned g_stdoutStateAuditCount = 0;
+static std::unordered_map<void *, unsigned> g_stdoutStateAuditLive;
+
+void StdoutStateAuditAlloc(void *st, const char *site) {
+  std::lock_guard<std::mutex> lock(g_stdoutStateAuditMutex);
+  g_stdoutStateAuditSeq += 1;
+  g_stdoutStateAuditLive[st] = g_stdoutStateAuditSeq;
+  auto &ev = g_stdoutStateAuditRing[g_stdoutStateAuditSeq % 128];
+  ev.st = st;
+  ev.site = site;
+  ev.seq = g_stdoutStateAuditSeq;
+  ev.op = 'A';
+  g_stdoutStateAuditCount += 1;
+}
+
+void StdoutStateAuditFree(void *st, const char *site) {
+  std::lock_guard<std::mutex> lock(g_stdoutStateAuditMutex);
+  g_stdoutStateAuditSeq += 1;
+  g_stdoutStateAuditLive.erase(st);
+  auto &ev = g_stdoutStateAuditRing[g_stdoutStateAuditSeq % 128];
+  ev.st = st;
+  ev.site = site;
+  ev.seq = g_stdoutStateAuditSeq;
+  ev.op = 'F';
+  g_stdoutStateAuditCount += 1;
+}
+
+bool StdoutStateAuditIsLive(void *st) {
+  std::lock_guard<std::mutex> lock(g_stdoutStateAuditMutex);
+  return g_stdoutStateAuditLive.count(st) > 0;
+}
+
+void StdoutStateAuditReportStale(void *st, const char *site) {
+  std::fprintf(stderr, "[STALE-RESUME] st=%p skipped at %s (not live)\n", st, site);
+  StdoutStateAuditFlush(site);
+}
+
+void StdoutStateAuditFlush(const char *why) {
+  std::lock_guard<std::mutex> lock(g_stdoutStateAuditMutex);
+  if (g_stdoutStateAuditCount == 0) {
+    return;
+  }
+  // Land the ring beside the crash dumps (same dir resolution as the
+  // crash writer: AL_CRASH_DUMP_DIR | TMPDIR | /tmp, leaf alang_crash).
+  const char *base = std::getenv("AL_CRASH_DUMP_DIR");
+  std::string dir;
+  if (base != nullptr && base[0] != '\0') {
+    dir = base;
+  } else {
+    const char *tmp = std::getenv("TMPDIR");
+    if (tmp == nullptr || tmp[0] == '\0') {
+      tmp = "/tmp";
+    }
+    dir = std::string(tmp);
+    while (dir.size() > 1 && dir.back() == '/') {
+      dir.pop_back();
+    }
+    dir += "/alang_crash";
+  }
+  std::error_code ec;
+  std::filesystem::create_directories(dir, ec);
+  char path[512];
+  std::snprintf(path, sizeof(path), "%s/al_stdout_audit_%d.log", dir.c_str(), static_cast<int>(getpid()));
+  FILE *f = std::fopen(path, "w");
+  if (f == nullptr) {
+    return;
+  }
+  std::fprintf(f, "why: %s\nseq: %u events: %u live: %zu\n", why, g_stdoutStateAuditSeq, g_stdoutStateAuditCount,
+               g_stdoutStateAuditLive.size());
+  unsigned start = g_stdoutStateAuditSeq >= 128u ? g_stdoutStateAuditSeq - 127u : 1u;
+  for (unsigned i = start; i <= g_stdoutStateAuditSeq; i += 1) {
+    const auto &ev = g_stdoutStateAuditRing[i % 128];
+    std::fprintf(f, "%u %c st=%p site=%s\n", ev.seq, ev.op, ev.st, ev.site);
+  }
+  for (const auto &[st, seq] : g_stdoutStateAuditLive) {
+    std::fprintf(f, "LIVE st=%p allocSeq=%u\n", st, seq);
+  }
+  std::fclose(f);
+}
 
 namespace {
 // Strip a leading UTF-8 BOM (EF BB BF) from a fully assembled stdin string.
@@ -1103,11 +1204,13 @@ void VM::InstStdCout(ssize_t offset) {
     }
     const auto &slot = CurrentStack().Back();
     st = new StdoutWriteState();
+    StdoutStateAuditAlloc(st, "stdcout");
     st->data = ToString(slot);
     CurrentStack().PopBack();
   }
   LOG_D << "std out value: " << (st->off > 0 ? "<resumed>" : st->data) << ", remaining=" << (st->data.size() - st->off);
   if (WriteStdoutCooperative(st)) {
+    StdoutStateAuditFree(st, "stdcout-complete");
     delete st;
   } else {
     // Parked on a full buffer: rewind PC so the StdCout instruction
@@ -1249,7 +1352,17 @@ bool VM::WriteStdoutCooperative(StdoutWriteState *st) {
       // across the park; no other coroutine's write can interleave.
       auto *entry = new CoroNativeContextEntry();
       entry->ctx = st;
-      entry->cleanup = [](void *ctx) { delete static_cast<StdoutWriteState *>(ctx); };
+      entry->cleanup = [](void *ctx) {
+        // The park's teardown owner: validate against the lifecycle audit
+        // before freeing - a state already freed on another path must not
+        // abort the process here (same contract as the shutdown sweep).
+        if (!StdoutStateAuditIsLive(ctx)) {
+          StdoutStateAuditReportStale(ctx, "park-cleanup");
+          return;
+        }
+        StdoutStateAuditFree(ctx, "park-cleanup");
+        delete static_cast<StdoutWriteState *>(ctx);
+      };
       E().currentCoro_->coroNativeContext.store(entry, std::memory_order_relaxed);
       E().currentCoro_->coroNativeContextWrapped.store(true, std::memory_order_relaxed);
       LOG_D << "stdout park hf=" << (void *)E().currentCoro_ << " off=" << st->off << " size=" << st->data.size();

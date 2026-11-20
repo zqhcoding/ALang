@@ -241,6 +241,16 @@ void VM::CleanupCoroNativeContexts() {
     staleResumeStates.swap(pendingStdoutResumeStates_);
   }
   for (auto *st : staleResumeStates) {
+    // Validate against the lifecycle audit before freeing: a state already
+    // freed on another path (or a pointer never allocated by the state's
+    // allocator) reaching this registry must not abort the process inside
+    // libmalloc - skip it, report it, and let the flushed audit ring name
+    // the path that freed it.
+    if (!StdoutStateAuditIsLive(st)) {
+      StdoutStateAuditReportStale(st, "teardown-stale-resume");
+      continue;
+    }
+    StdoutStateAuditFree(st, "teardown-stale-resume");
     delete st;
   }
   // Walk the GC heap and free native-module context held in any HeapFrame's
@@ -304,6 +314,10 @@ void VM::CleanupCoroNativeContexts() {
     }
     delete entry;
   }
+  // The shutdown sweep is the last owner of stdout resume states: flush the
+  // lifecycle audit beside the crash dumps on every teardown so clean runs
+  // and anomalies are both attributable afterwards.
+  StdoutStateAuditFlush("teardown-end");
 }
 
 VMExec::~VMExec() {
