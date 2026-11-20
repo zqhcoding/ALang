@@ -180,17 +180,16 @@ fi
 ASAN_ENV=""
 ASAN_VAR=""
 ASAN_LIB=""
-# Honor the -A flag, but also keep the LD_PRELOAD wrapper sticky across
-# incremental builds: if the existing build cache is ASan-enabled, test
-# invocations must still preload the ASan runtime even when -A is not passed
-# again (running `bash build.sh -i` after `bash build.sh -A` would otherwise
-# load ASan-linked _py.so without a preloaded runtime and abort). Only applies
-# to incremental builds; a full build wipes the cache and rebuilds per the
-# flags actually passed.
+# Honor the -A flag, but also keep instrumented builds sticky across
+# incremental builds: if the existing build cache is ASan-enabled, keep the
+# flag on even when -A is not passed again, so a plain `bash build.sh -i`
+# does not flip the flavor under the cache. Only applies to incremental
+# builds; a full build wipes the cache and rebuilds per the flags actually
+# passed.
 if [ -z "$ASAN" ] && [ -n "$INC_BUILD" ] && [ -f "${BUILD_DIR}/CMakeCache.txt" ] && \
    grep -qi "^ENABLE_ASAN:BOOL=ON$" "${BUILD_DIR}/CMakeCache.txt"; then
     ASAN="-DENABLE_ASAN=on"
-    echo "-- Detected ASan-enabled build cache; preloading ASan runtime for test invocations"
+    echo "-- Detected ASan-enabled build cache; keeping AddressSanitizer on"
 fi
 if [ -z "$TSAN" ] && [ -n "$INC_BUILD" ] && [ -f "${BUILD_DIR}/CMakeCache.txt" ] && \
    grep -qi "^ENABLE_TSAN:BOOL=ON$" "${BUILD_DIR}/CMakeCache.txt"; then
@@ -247,7 +246,18 @@ if [ -n "$ASAN" ]; then
     fi
     ASAN_ENV="env $ASAN_VAR=$ASAN_LIB ASAN_OPTIONS=$ASAN_OPTIONS LSAN_OPTIONS=exitcode=0"
 fi
-AL_RUN="$ASAN_ENV $OUTPUT_DIR/bin/al"
+# The bundled sanitizer runtime copy sits in bin/ next to the executable and
+# every image in the layout carries @executable_path as its FIRST rpath, so
+# the @rpath sanitizer dependency of the binary AND of every module resolves
+# to that one file: the runtime is resident from process launch, before any
+# dlopen, and all images share a single instance. al invocations therefore
+# need no library preload; the preload wrapper stays only for foreign hosts
+# (python check_api) whose rpaths cannot reach the bundled copy.
+AL_RUN_ENV=""
+if [ -n "$ASAN" ]; then
+    AL_RUN_ENV="env ASAN_OPTIONS=$ASAN_OPTIONS LSAN_OPTIONS=exitcode=0"
+fi
+AL_RUN="$AL_RUN_ENV $OUTPUT_DIR/bin/al"
 
 # Make sure the build directory exists
 make_sure_build_dir()
@@ -305,7 +315,7 @@ if [ -d "$STDLIB_DIR" ]; then
       cp "${BUILD_DIR}/modules/http/libhv-src/lib/libhv${SHARED_LIB_EXT}" "$STDLIB_NATIVE_DIR/"
     fi
     export AL_MODULE_PATH="$STDLIB_NATIVE_DIR"
-    $ASAN_ENV "${BUILD_DIR}/lang/al" "$al_file" 2>/dev/null || true
+    $AL_RUN_ENV "${BUILD_DIR}/lang/al" "$al_file" 2>/dev/null || true
     unset AL_MODULE_PATH
     # Find the generated .alc cache (standard location: alongside source or in cache structure)
     alc_found=""
@@ -481,21 +491,41 @@ collect_to_dir() {
         continue
       fi
 
-      cp -H "$resolved" "${target_dir}/lib/${dep_name}"
+      # Sanitizer runtimes bundle into bin/ (next to the executable): every
+      # image in the layout carries @executable_path as its FIRST rpath, so
+      # the @rpath sanitizer dependency of the binary AND of every module
+      # resolves to this one copy - a single runtime instance by
+      # construction. Bundling into lib/ instead left the binary and the
+      # un-rewritten modules resolving the toolchain original while the
+      # rewritten module loaded the lib/ copy, and the second runtime
+      # instance self-destructed at init.
+      if [[ "$dep_name" == libclang_rt.* ]]; then
+        cp -H "$resolved" "${target_dir}/bin/${dep_name}"
+      else
+        cp -H "$resolved" "${target_dir}/lib/${dep_name}"
+      fi
       openssl_copied="${openssl_copied} ${dep_name}"
 
       # Rewrite the load command in BOTH libhv and libhttp so they use
       # @loader_path (the directory of the loading binary) instead of
-      # the original absolute/Homebrew install name.
+      # the original absolute/Homebrew install name. Sanitizer runtimes are
+      # NOT rewritten: their @rpath reference resolves through each image's
+      # own @executable_path-first rpath to the single bin/ copy above.
       if command -v install_name_tool &>/dev/null; then
         for target_dylib in "${target_dir}/lib/libhv.dylib" "${target_dir}/lib/libhttp.dylib"; do
           [ -f "$target_dylib" ] || continue
-          # Only rewrite if the original load command still references the
-          # absolute path (no-op if already rewritten in a prior pass).
-          # -F: treat dep_path literally (Homebrew paths contain . / @ + etc.)
-          if otool -L "$target_dylib" 2>/dev/null | grep -Fq "$dep_path"; then
-            install_name_tool -change "$dep_path" "@loader_path/${dep_name}" "$target_dylib" 2>/dev/null || true
-          fi
+          case "$dep_name" in
+            libclang_rt.*)
+              ;;
+            *)
+              # Only rewrite if the original load command still references the
+              # absolute path (no-op if already rewritten in a prior pass).
+              # -F: treat dep_path literally (Homebrew paths contain . / @ + etc.)
+              if otool -L "$target_dylib" 2>/dev/null | grep -Fq "$dep_path"; then
+                install_name_tool -change "$dep_path" "@loader_path/${dep_name}" "$target_dylib" 2>/dev/null || true
+              fi
+              ;;
+          esac
         done
       fi
     done
