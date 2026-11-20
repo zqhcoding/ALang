@@ -3,7 +3,9 @@
 - **分类**: 构建/打包 × ASan 运行时生命周期（sanitizer interceptor 安装）× 套件判据盲区
 - **风险**: **中**——macOS ASan 构建上 logging（16 项）/http（~50 项）/socket（2 项）三类目在无预载直跑时 100% abort（"Interceptors are not working"，进程内第二个运行时实例初始化自毁）；在 build.sh 包装预载环境（DYLD_INSERT_LIBRARIES + verify_interceptors=0）下 logging 类目仍 BUS（"nested bug in the same thread"）。即当前 HEAD 上 **没有任何运行环境能让 logging 类目在 ASan 构建通过**——这三类目的 ASan 内存安全验证能力实质丧失；同时所有现行门禁都测不到它（ASan 聚焦门禁 11-11 轮的 16 类目不含 logging/http/socket；release 全量门禁无 ASan）。
 - **日期**: 2026-11-16（蓝军审计轮执行聚焦门禁时当场发现；机制本体 fab392bd 于 2026-11-03 落树，先于 11-11 审计窗口）
-- **状态**: open（蓝军已定位双重机制并验证过单一化修复方向，见「根因」与「修复方向」）
+- **状态**: resolved（2026-11-20 单一化落树 `7f3c9a7a1`：运行时副本移至 bin/ +
+  全镜像 @rpath 统一解析；logging 16/16、http+socket 75/75 四轮绿、打包
+  自解压冷启动 exit 0、宿主 aui ASan 免变通直跑——三类目 ASan 验证能力恢复）
 
 ## 观测行为（实测，2026-11-16 本机 macOS arm64 ASan 构建，HEAD c381833c）
 
