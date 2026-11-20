@@ -197,9 +197,14 @@ int CaptureChild(const std::string &exePath, const std::vector<std::string> &arg
 // envelope. Matches the CLI option names (options.cc).
 bool IsForwardedFlag(const std::string &arg) {
   static const char *const kPrefixes[] = {
-    "--permission",   "--permission-audit", "--agent",        "--allow-fs",          "--deny-fs",    "--allow-net",
-    "--allow-env",    "--allow-run",        "--allow-native", "--no-native",         "--allow-eval", "--no-eval",
-    "--allow-signal", "--timeout-ms",       "--timeout-hard", "--stdout-diagnostics"};
+    "--permission",        "--permission-audit", "--allow-fs",          "--deny-fs",         "--allow-net",
+    "--allow-env",         "--allow-run",        "--allow-native",      "--no-native",       "--allow-eval",
+    "--no-eval",           "--allow-signal",     "--timeout-ms",        "--timeout-hard",    "--no-run",
+    "--deny-net",          "--deny-env",         "--deny-native",       "--allow-fs-read",   "--allow-fs-write",
+    "--allow-net-connect", "--allow-net-listen", "--allow-env-read",    "--allow-env-write", "--allow-exit-handler",
+    "--allow-terminal",    "--allow-gc-collect", "--no-fs-read",        "--no-fs-write",     "--no-net-connect",
+    "--no-net-listen",     "--no-env-read",      "--no-env-write",      "--no-signal",       "--no-exit-handler",
+    "--no-terminal",       "--no-gc-collect",    "--stdout-diagnostics"};
   for (const char *p : kPrefixes) {
     const size_t n = std::strlen(p);
     if (arg.compare(0, n, p) == 0 && (arg.size() == n || arg[n] == '=')) {
@@ -234,8 +239,10 @@ int RunRunCommand(int argc, char **argv) {
       childFlags.push_back(arg);
       // Space-separated value forms take the next argument too (--allow-fs
       // PATH, --timeout-ms MS).
-      static const char *const kValued[] = {"--allow-fs",  "--deny-fs",      "--allow-net",
-                                            "--allow-env", "--allow-native", "--timeout-ms"};
+      static const char *const kValued[] = {
+        "--allow-fs",       "--deny-fs",         "--allow-net",      "--allow-env",         "--allow-native",
+        "--timeout-ms",     "--allow-fs-read",   "--allow-fs-write", "--allow-net-connect", "--allow-net-listen",
+        "--allow-env-read", "--allow-env-write", "--deny-net",       "--deny-env",          "--deny-native"};
       bool valued = false;
       for (const char *p : kValued) {
         if (arg == p) {

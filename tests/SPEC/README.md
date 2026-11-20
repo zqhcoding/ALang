@@ -54,7 +54,7 @@ spec restructure into the 5-part / 25-chapter layout).
 | 16 — 标准库模块 | 16_stdlib_modules/ | 44 | dirs numbered per 16.1-16.18 (1_conventions … 17_codec, 18_logging); signal (16.16) covered by tests/signal/ |
 | Part 4 — 工具与运行时 | | | |
 | 18 — CLI 与运行方式 | 18_cli/ | 2 | main options test covers 18.1-18.5 (old ch25); 6_shebang ↔ 18.6 (old 18.3) |
-| 20 — 执行管控 | 20_governance/ | 11 | subprocess tests (sys.executable form): 2_agent_bundle/3_capability_gates/4_no_eval_solo/5_signal_protection/6_native_gate/7_wall_clock_budget/7_1_resource_quotas/8_audit_mode/9_capability_api/9_1_runtime_lowering/10_capability_scan mirror SPEC 20.2-20.10; 20.1 is narrative (threat-model text, not directly testable) |
+| 20 — 执行管控 | 20_governance/ | 12 | subprocess tests (sys.executable form): 2_default_deny/3_capability_gates/4_no_eval_solo/5_signal_protection/6_native_gate/7_wall_clock_budget/7_1_resource_quotas/8_audit_mode/9_capability_api/9_1_runtime_lowering/10_capability_scan/11_recipes mirror SPEC 20.2-20.11; 20.1 is narrative (threat-model text, not directly testable) |
 | 26 — 语言服务（als） | 26_language_server/ | 3 | 1_check covers the §26.1 --check contract; 2_gen_stubs covers --gen-stubs manifests + the --llm bundle; 3_strict_lint covers §26.3.1; formatter red lines are guarded in tests/lsp + tests/ut/lsp |
 | 19 — 环境变量 | 19_env_vars/ | 1 | one test covers 19.1/19.2/19.5/19.6; AL_LOG_* (19.4) covered by C++ UT tests/ut/log/; AL_VM_WATCHDOG (19.3.1) not mirrored |
 | 21 — 实现架构 | 21_runtime/ | 1 | 7_bytecode_cache/ covers 21.7; rest is non-testable implementation detail, JIT (21.6) covered by tests/jit/ |

@@ -4214,7 +4214,7 @@ try {
 }
 ```
 
-> 执行管控（§20）下的条件行为：门控模式（`--permission`/`--agent`）中 `exit()` 是宿主的终止手段，抛出的 `SystemExit` **绕过全部 catch**（仅 `finally` 垫照常运行），未捕获路径不变——退出码 `code` 契约保留。非门控运行可捕获如上。
+> 执行管控（§20）下的条件行为：门控模式（`--permission`）中 `exit()` 是宿主的终止手段，抛出的 `SystemExit` **绕过全部 catch**（仅 `finally` 块照常执行），未捕获路径不变——退出码 `code` 契约保留。非门控运行可捕获如上。
 
 #### 8.3.5.3 StopIteration
 
@@ -7323,7 +7323,7 @@ age = input("Enter age: ")    # 数字输入自动推断为 int
 | 函数 | 签名 | 说明 |
 | --- | --- | --- |
 | `exit(code)` | `(int=0) -> void` | 抛 `SystemExit`（而非 `std::exit`）；未捕获则终止进程 |
-| `registerExitHandler(fn)` | `(function) -> void` | 注册进程退出钩子：主模块正常返回、`exit()`/`sys.exit()`、未捕获异常三类退出路径都会先运行已注册钩子；每个钩子限 2 秒墙钟（门控模式，超时截断并报 stderr，见 §20）；`--agent` 下注册本身被拒绝 |
+| `registerExitHandler(fn)` | `(function) -> void` | 注册进程退出钩子：主模块正常返回、`exit()`/`sys.exit()`、未捕获异常三类退出路径都会先运行已注册钩子；每个钩子限 2 秒墙钟（门控模式，超时截断并报 stderr，见 §20）；门控模式下注册默认拒绝（`--allow-exit-handler` 授予） |
 | `assert(cond, msg)` | `(any[, str]) -> void` | truthy 检查：接受任意值（不要求真布尔值），falsy 值失败；失败抛 `AssertionError`（默认消息 `assertion failed, got <value>`，含源位置 `^~~~` 跨度，可被 `try/catch` 捕获） |
 | `eval(code, globals, locals)` | `(str[, dict[, dict]]) -> any` | 动态求值；`globals`/`locals` 是独立沙箱，修改不影响调用作用域；代码编译失败抛可捕获的 `RuntimeError`（消息前缀 `eval: syntax error:`，位置指向调用点；编译器同时输出带 caret 的定位诊断），运行期错误按正常异常抛出 |
 | `exec(code, globals, locals)` | `(str[, dict[, dict]]) -> void` | 动态执行；同 `eval` 沙箱语义与编译失败行为 |
@@ -14615,20 +14615,42 @@ al --version
 | — | `--pack-lib <FILE>` | 文件路径 | — | 额外复制进 payload 根目录的文件（可重复，与 `--pack` 配合） |
 | — | `--app-tag <TAG>` | 字符串 | — | 写入 trailer 的应用标签（默认取 `-o` 文件名；标识应用而非版本，`--uninstall` 按 `<TAG>-*` 清扫缓存） |
 | — | `--app-version <VER>` | 字符串 | — | 写入 trailer 的版本串，运行时经 `AL_APP_VERSION` 注入内嵌程序（≤16 字节） |
-| — | `--permission` | — | — | 启用能力门控：fs/net/env/spawn 默认拒绝（见 §20.3） |
-| — | `--agent` | — | — | agent 组合包：门控 + spawn/eval/exit-handler 拒绝 + 信号保护 + 10 分钟硬墙钟预算（见 §20.2） |
+| — | `--permission` | — | — | 启用能力门控：fs/net/env/spawn 默认拒绝（见 §20.2/§20.3） |
 | — | `--permission-audit` | — | — | 审计模式：违规只记 stderr 事件行不拒绝（见 §20.8） |
-| `-A` | `--allow-all` | — | — | 授予全部能力（逃生阀，覆盖一切拒绝项） |
-| — | `--allow-fs <PATH>` | 路径 | — | 允许 PATH 下的文件系统访问（可重复；不带 PATH = 全部） |
-| — | `--deny-fs <PATH>` | 路径 | — | 拒绝 PATH 下的文件系统访问（可重复；优先于 `--allow-fs`） |
-| — | `--allow-net <HOST>` | 主机 | — | 允许到 HOST 的网络访问，支持 `.suffix` 后缀匹配（可重复；不带 HOST = 全部） |
-| — | `--allow-env <VAR>` | 变量名 | — | 允许环境变量 VAR 的读写（可重复；不带 VAR = 全部） |
+| `-A` | `--allow-all` | — | — | 授予全部能力（逃生阀；不覆盖拒绝清单与 `--no-*` 无条件拒绝选项） |
+| — | `--allow-fs <PATH>` | 路径 | — | 允许 PATH 下的文件系统读+写访问（可重复；不带 PATH 表示整个文件系统，写作 `--allow-fs=`——带值选项会把紧随其后的脚本文件名当作自己的参数） |
+| — | `--allow-fs-read <PATH>` | 路径 | — | 允许 PATH 下的文件系统读访问（可重复；`--allow-fs-read=` 表示整个文件系统可读） |
+| — | `--allow-fs-write <PATH>` | 路径 | — | 允许 PATH 下的文件系统写访问（可重复；`--allow-fs-write=` 表示整个文件系统可写） |
+| — | `--deny-fs <PATH>` | 路径 | — | 拒绝 PATH 下的文件系统访问，读写双向（可重复；优先于任何 fs 授予与 `-A`） |
+| — | `--no-fs-read` | — | — | 无条件拒绝全部文件系统读取（优先于任何 fs 授予与 `-A`；非门控运行同样生效） |
+| — | `--no-fs-write` | — | — | 无条件拒绝全部文件系统写入（优先于任何 fs 授予与 `-A`；非门控运行同样生效） |
+| — | `--allow-net <HOST>` | 主机 | — | 允许到 HOST 的连接+监听，支持 `.suffix` 后缀匹配（可重复；`--allow-net=` 表示所有主机） |
+| — | `--allow-net-connect <HOST>` | 主机 | — | 允许到 HOST 的连接（可重复；`--allow-net-connect=` 表示所有主机） |
+| — | `--allow-net-listen <HOST>` | 主机 | — | 允许在 HOST 上监听（可重复；`--allow-net-listen=` 表示所有主机） |
+| — | `--deny-net <HOST>` | 主机 | — | 拒绝到 HOST 的网络访问，连接+监听双向（可重复；优先于任何 net 授予与 `-A`） |
+| — | `--no-net-connect` | — | — | 无条件拒绝全部网络连接（优先于任何 net 授予与 `-A`；非门控运行同样生效） |
+| — | `--no-net-listen` | — | — | 无条件拒绝全部网络监听（优先于任何 net 授予与 `-A`；非门控运行同样生效） |
+| — | `--allow-env <VAR>` | 变量名 | — | 允许环境变量 VAR 的读+写（可重复；`--allow-env=` 表示全部变量） |
+| — | `--allow-env-read <VAR>` | 变量名 | — | 允许读取环境变量 VAR（可重复；`--allow-env-read=` 表示全部变量可读） |
+| — | `--allow-env-write <VAR>` | 变量名 | — | 允许写入环境变量 VAR（可重复；`--allow-env-write=` 表示全部变量可写） |
+| — | `--deny-env <VAR>` | 变量名 | — | 拒绝环境变量 VAR，读写双向（可重复；优先于任何 env 授予与 `-A`） |
+| — | `--no-env-read` | — | — | 无条件拒绝全部环境变量读取（优先于任何 env 授予与 `-A`；非门控运行同样生效） |
+| — | `--no-env-write` | — | — | 无条件拒绝全部环境变量写入（优先于任何 env 授予与 `-A`；非门控运行同样生效） |
 | — | `--allow-run` | — | — | 允许派生子进程（`os.system/popen/spawn`、`pty.spawn`、`os.kill`） |
-| — | `--allow-native <MOD>` | 模块名 | — | 允许装载原生模块 MOD（可重复；不带 MOD = 全部；默认门控模式下导入即允许，函数级门生效） |
+| — | `--no-run` | — | — | 无条件拒绝子进程派生（优先于 `--allow-run` 与 `-A`） |
+| — | `--allow-native <MOD>` | 模块名 | — | 允许装载原生模块 MOD（可重复；`--allow-native=` = 全部；默认门控模式下导入即允许，函数级门生效） |
+| — | `--deny-native <MOD>` | 模块名 | — | 拒绝装载原生模块 MOD（可重复；优先于白名单与 `-A`） |
 | — | `--no-native` | — | — | 禁止装载任何原生模块（含标准库原生模块） |
 | — | `--allow-eval` | — | — | 门控模式下允许 `eval`/`exec` |
-| — | `--no-eval` | — | — | 仅禁用动态求值面（`eval`/`exec`/`debug.printExpr`）；资源门保持开放（solo 门，见 §20.4） |
+| — | `--no-eval` | — | — | 无条件拒绝 `eval`/`exec`/`debug.printExpr`，并附带 solo 门（资源门保持开放，见 §20.4）；优先于 `--allow-eval` 与 `-A` |
 | — | `--allow-signal` | — | — | 门控模式下允许非保护信号的 re-arm/wait（保护信号表仍拒绝，见 §20.5） |
+| — | `--no-signal` | — | — | 无条件拒绝 `signal.enableSignals/waitSignal`（优先于 `--allow-signal` 与 `-A`） |
+| — | `--allow-exit-handler` | — | — | 门控模式下允许 `registerExitHandler`（门控默认拒绝） |
+| — | `--no-exit-handler` | — | — | 无条件拒绝 `registerExitHandler`（优先于 `--allow-exit-handler` 与 `-A`） |
+| — | `--allow-terminal` | — | — | 门控模式下允许终端 raw-mode 操作（`setRawMode/feedInput/readRaw`） |
+| — | `--no-terminal` | — | — | 无条件拒绝终端 raw-mode 操作（优先于 `--allow-terminal` 与 `-A`） |
+| — | `--allow-gc-collect` | — | — | 门控模式下允许 `gc.collect` |
+| — | `--no-gc-collect` | — | — | 无条件拒绝 `gc.collect`（优先于 `--allow-gc-collect` 与 `-A`） |
 | — | `--timeout-ms <MS>` | 整数 | 0 | 墙钟总预算毫秒数（0 = 不限）；软语义默认，见 §20.7 |
 | — | `--timeout-hard` | — | — | 与 `--timeout-ms` 同用：超限走看门狗终态（dump + abort）而非可捕获异常 |
 | — | `--stdout-diagnostics` | — | — | 过渡期兼容阀：诊断（错误/警告/未捕获报告）改道 stdout；默认 stderr（见 §8.2.1） |
@@ -14637,7 +14659,7 @@ al --version
 | — | `--max-fs-bytes <BYTES>` | 字节 | 0 | 单次 fs 写大小上限（先于副作用拒绝；见 §20.7.1） |
 | — | `--max-coroutines <N>` | 整数 | 0 | 活协程数量上限（spawn 站点抛错；见 §20.7.1） |
 | — | `--capability-scan <script>` | 文件 | — | 静态能力预扫描：输出 JSON 能力清单，不执行脚本（见 §20.10） |
-| — | `run [--json] [管控旗标] <script> [args...]` | — | — | 子命令：恢复式前端诊断（带错误码）+ 子解释器执行；`--json` 输出结构化 envelope（ok/exitCode/diagnostics/stdout/stderr/durationMs/events，事件为子进程 stderr 的能力审计行解析，见 §20.8）；不带 `--json` 时原样转发执行 |
+| — | `run [--json] [管控选项] <script> [args...]` | — | — | 子命令：恢复式前端诊断（带错误码）+ 子解释器执行；`--json` 输出结构化 envelope（ok/exitCode/diagnostics/stdout/stderr/durationMs/events，事件为子进程 stderr 的能力审计行解析，见 §20.8）；不带 `--json` 时原样转发执行 |
 | — | `--install` | — | — | 以应用标签将本可执行文件复制到用户本地可执行目录（见 §18.5） |
 | — | `--uninstall` | — | — | 按安装名移除已安装副本并清理本应用解压缓存（配置文件保留，见 §18.5） |
 | `-V` | `--version` | — | — | 显示版本信息并退出 |
@@ -14689,7 +14711,7 @@ payload 内容（ALPA 格式，扁平文件名条目）：
 - 导入树可达的原生模块库（如 `fs.dll`/`libfs.so`）；
 - 原生库的非系统动态库依赖闭包（Windows 用 dumpbin、macOS 用 otool、Linux 用 ldd 逐层收集；系统内置库不打包，VC 运行库打包）。
 
-运行：直接执行打包后的文件。打包程序的实参面 = 保留终结动作之外的全部参数：除 `--install` / `--uninstall` / `--version` 三个互斥的终结动作外，其余参数按原顺序逐字传入内嵌程序（进入 `sys.argv`，并按 §18.4 规则解析出 `sys.opts`）。解释器自身的选项在打包态不存在：运行时调试旗标属于源码态，产物不暴露；`--` 无特殊含义，与其他参数一样透传。
+运行：直接执行打包后的文件。打包程序的实参面 = 保留终结动作之外的全部参数：除 `--install` / `--uninstall` / `--version` 三个互斥的终结动作外，其余参数按原顺序逐字传入内嵌程序（进入 `sys.argv`，并按 §18.4 规则解析出 `sys.opts`）。解释器自身的选项在打包态不存在：运行时调试选项属于源码态，产物不暴露；`--` 无特殊含义，与其他参数一样透传。
 
 ```bash
 ./tide                             # 运行内嵌程序
@@ -15161,7 +15183,7 @@ os.unsetEnv("MY_VAR")             # 删除环境变量
 
 ## 20. 执行管控（能力门控与资源预算）
 
-本章定义面向 agent 宿主的脚本执行治理：能力默认可拒、资源可预算、宿主的终止手段不可被脚本抵消。普通运行（无管控旗标）不受任何影响——全信任语义与既有版本完全一致。
+本章定义面向 agent 宿主的脚本执行治理：能力默认可拒、资源可预算、宿主的终止手段不可被脚本抵消。普通运行（无管控选项）不受任何影响——全信任语义与既有版本完全一致。
 
 ### 20.1 威胁模型与职责边界
 
@@ -15170,39 +15192,40 @@ os.unsetEnv("MY_VAR")             # 删除环境变量
 - `--allow-run` ≈ `--allow-all`：子进程以自身全权运行，语言层无法约束其内部行为
 - `--allow-native` 列出的模块直发系统调用，语言层门控对其内部行为无效
 
-管控配置为宿主注入（CLI 旗标在 VM 构造前定型），脚本代码不可变更：`os.setEnv` 对门控配置无影响面。
+管控配置为宿主注入（CLI 选项在 VM 构造前定型），脚本代码不可变更：`os.setEnv` 对门控配置无影响面。
 
-### 20.2 默认姿态与 --agent 组合包
+### 20.2 门控开启后的默认行为
 
-普通运行全信任（seat belt）。`--agent` 速记旗标一次性启用硬管控组合包：
+普通运行完全放行（seat belt）。`--permission` 开启门控后，未显式授予的操作一律拒绝：
 
-- 能力门控开启（fs/net/env/spawn 默认拒绝，见 §20.3）
-- `os.system`/`popen`/`spawn`/`pty.spawn`/`kill`（run.spawn）拒绝
-- `eval`/`exec`/`debug.printExpr`（eval）拒绝
-- `registerExitHandler`（exit.handler）拒绝
+- 文件系统读写、网络连接/监听、环境变量读写、子进程（`run.spawn`）、`eval`、`signal`、`exit.handler`、`terminal`、`gc.collect` 全部默认拒绝，逐项以 `--allow-*` 显式授予（见 §20.3）
+- **原生模块导入默认放行**（`native.load`）：标准库本身经 dlopen 装载（`import fs` 必须可用），函数级 fs/net/env 门才是真正的边界；`--no-native` 可整体关闭（含标准库）
+- `exit`/`exit.handler`：`exit()` 成为宿主的终止手段（不可被脚本捕获，`finally` 块照常执行）；`registerExitHandler` 默认拒绝，`--allow-exit-handler` 显式授予
 - 信号保护表生效（见 §20.5）
-- 墙钟预算 10 分钟、硬语义（等价 `--timeout-ms=600000 --timeout-hard`，可被显式 `--timeout-ms` 覆盖）
+- `--timeout-ms` 隐式开启门控；`--max-*` 配额不会
 
-单项 `--allow-*` 旗标可覆盖组合包内任何一项；组合包随版本演进只加严不减配。
+典型场景的选项组合（agent 沙箱、只读执行、受限网络客户端等）见 §20.11 配方表。
 
 ### 20.3 能力门控
 
-`--permission`（或 `--agent`）开启门控后，副作用 API 经调用边界映射到能力检查：
+`--permission` 开启门控后，副作用 API 经调用边界映射到能力检查：
 
-| 能力名 | 覆盖 API | 授予旗标 |
+| 能力名 | 覆盖 API | 授予选项 |
 |---|---|---|
-| `fs.read` | fs 读族（open/readFile/stat/listDir/walk/...） | `--allow-fs=<dir>` |
-| `fs.write` | fs 写族（writeFile/remove*/rename/copy*/mkDir/chmod/...）、`os.chDir`/`os.chmod` | `--allow-fs=<dir>` |
-| `net.connect` | `socket.tcpConnect/dnsResolve/udpSendTo`、http 客户端动词 | `--allow-net=<host>` |
-| `net.listen` | `socket.tcpListen/udpBind`、`http.server` | `--allow-net=<host>` |
-| `env.read` / `env.write` | `os.getEnv` / `os.setEnv`/`os.unsetEnv` | `--allow-env=<var>` |
-| `run.spawn` | `os.system/popen/spawn`、`pty.spawn`、`os.kill` | `--allow-run` |
-| `native.load` | 原生模块装载（dlopen 与内建绑定） | `--allow-native=<mod>` / `--no-native` |
-| `eval` | `eval`/`exec`/`debug.printExpr` | `--allow-eval` |
+| `fs.read` | fs 读族（open/readFile/stat/listDir/walk/...） | `--allow-fs=<dir>` / `--allow-fs-read=<dir>` |
+| `fs.write` | fs 写族（writeFile/remove*/rename/copy*/mkDir/chmod/...）、`os.chDir`/`os.chmod` | `--allow-fs=<dir>` / `--allow-fs-write=<dir>` |
+| `net.connect` | `socket.tcpConnect/dnsResolve/udpSendTo`、http 客户端动词 | `--allow-net=<host>` / `--allow-net-connect=<host>` |
+| `net.listen` | `socket.tcpListen/udpBind`、`http.server` | `--allow-net=<host>` / `--allow-net-listen=<host>` |
+| `env.read` / `env.write` | `os.getEnv` / `os.setEnv`/`os.unsetEnv` | `--allow-env=<var>` / `--allow-env-read=<var>` / `--allow-env-write=<var>` |
+| `run.spawn` | `os.system/popen/spawn`、`pty.spawn`、`os.kill` | `--allow-run`（无条件拒绝：`--no-run`） |
+| `native.load` | 原生模块装载（dlopen 与内建绑定） | `--allow-native=<mod>` / `--no-native` / `--deny-native=<mod>` |
+| `eval` | `eval`/`exec`/`debug.printExpr` | `--allow-eval`（无条件拒绝：`--no-eval`，优先于授予与 `-A`） |
 | `signal` | `signal.enableSignals/waitSignal`（非保护信号） | `--allow-signal` |
-| `exit.handler` | `registerExitHandler` | `--agent` 下默认拒绝，暂无单项旗标 |
-| `terminal` | `setRawMode`/`feedInput`/`readRaw` | `--agent` 下默认拒绝，暂无单项旗标 |
-| `gc.collect` | `gc.collect` | `--agent` 下默认拒绝，暂无单项旗标 |
+| `exit.handler` | `registerExitHandler` | `--allow-exit-handler`（门控默认拒绝） |
+| `terminal` | `setRawMode`/`feedInput`/`readRaw` | `--allow-terminal` |
+| `gc.collect` | `gc.collect` | `--allow-gc-collect` |
+
+判定顺序：先查无条件拒绝选项（`--no-*`，覆盖全部 13 个能力种类）与拒绝清单（`--deny-*`），命中即拒绝——`-A` 和任何授予都不能解除；其次看 `-A`，未被无条件拒绝时全部放行；门控开启后，未显式授予的操作一律默认拒绝，`--allow-*` 逐一放行。`--deny-fs`/`--deny-net`/`--deny-env` 对读写双向生效；fs/net/env 各自的方向拆分选项只影响本方向，旧三选项（`--allow-fs`/`--allow-net`/`--allow-env`）保持读写同时授予的语义。
 
 路径规则硬约束：所有路径先做符号链接解析（weakly_canonical）再与规则比较，deny 规则永远优先于 allow；目录前缀按路径段匹配（`/data` 不匹配 `/database`）。
 
@@ -15218,7 +15241,7 @@ os.unsetEnv("MY_VAR")             # 删除环境变量
 
 ### 20.4 --no-eval solo 门
 
-`--no-eval` 仅禁用动态求值面（`eval`/`exec`/`debug.printExpr` 抛 `CapabilityError`），资源门（fs/net/env/spawn/native.load/signal）保持开放——宿主可以只拆掉动态求值能力而不必采纳默认拒绝姿态。
+`--no-eval` 仅拒绝动态求值（`eval`/`exec`/`debug.printExpr` 抛 `CapabilityError`），资源门（fs/net/env/spawn/native.load/signal）保持开放——宿主可以只拆掉动态求值能力，而不必让全部资源都默认拒绝。
 
 ### 20.5 信号保护表
 
@@ -15233,15 +15256,15 @@ os.unsetEnv("MY_VAR")             # 删除环境变量
 `--timeout-ms <MS>` 设定进程级墙钟总预算。到期交付语义分两档：
 
 - **软（默认）**：交付**一次**可捕获的 `BudgetExceededError`（`.kind = "time"`）——捕获后脚本可优雅收尾；预算一次性，交付后不再重复触发
-- **硬（`--timeout-hard` 或 `--agent`）**：超限走看门狗终态（完整诊断 dump + `abort()`），派发节拍点与 sysmon 轮询线程双路检查——卡在长原生调用中也能终止
+- **硬（`--timeout-hard`）**：超限走看门狗终态（完整诊断 dump + `abort()`），派发节拍点与 sysmon 轮询线程双路检查——卡在长原生调用中也能终止
 
 退出码：软超限未捕获 = 1；硬超限 = 信号终止（POSIX SIGABRT）。
 
-### 20.7.1 资源配额（--max-* 旗标）
+### 20.7.1 资源配额（--max-* 选项）
 
 配额独立于门控（不带 `--permission` 也生效），全部交付可捕获异常：
 
-| 旗标 | 配额 | 触发点 | 交付 |
+| 选项 | 配额 | 触发点 | 交付 |
 |---|---|---|---|
 | `--max-output-bytes <N>` | fd 1 输出量（eprint/stderr 不计入） | stdout 协作写路径单点计数 | `BudgetExceededError`（kind `"output"`） |
 | `--max-fs-bytes <N>` | 单次 fs 写大小（writeFile/writeBytes/appendFile 的内容参数） | fs 写调用边界（先于任何副作用） | `BudgetExceededError`（kind `"fs"`） |
@@ -15262,7 +15285,7 @@ os.unsetEnv("MY_VAR")             # 删除环境变量
 | `capability.request(cap, resource?)` | 非门控运行 = 已拥有（true）；门控非交互运行 = 无提示通道，返回 false（fail-closed；交互式 prompt 随 permission broker 集成提供） |
 | `capability.revoke(cap, resource?)` | **不可逆收窄**：fs/net/env 传入 resource = 精确拒绝该项（路径/主机/变量名）；resource 缺省 = 整门拒绝；`native.load` 传模块名 = 精确拒绝该模块（deny 优先于 `--allow-native` 与白名单）。已打开的句柄不回收（与 Node revoke 语义一致） |
 
-`cap` 取 §20.3 的能力名（`fs.read`/`fs.write`/`net.connect`/`net.listen`/`env.read`/`env.write`/`run.spawn`/`native.load`/`eval`/`signal`/`exit.handler`/`terminal`/`gc.collect`）。未知能力名抛 `ValueError`。撤销清单先于门控检查——**非门控运行中的 revoke 同样生效**；撤销不可撤销（irreversible），后续 `--allow` 旗标无法恢复。
+`cap` 取 §20.3 的能力名（`fs.read`/`fs.write`/`net.connect`/`net.listen`/`env.read`/`env.write`/`run.spawn`/`native.load`/`eval`/`signal`/`exit.handler`/`terminal`/`gc.collect`）。未知能力名抛 `ValueError`。撤销清单先于门控检查——**非门控运行中的 revoke 同样生效**；撤销不可撤销（irreversible），后续 `--allow` 选项无法恢复。
 
 #### 运行时调低配额与预算（setQuota / quota / shortenTimeout / setSliceBudget / sliceBudget）
 
@@ -15287,6 +15310,114 @@ os.unsetEnv("MY_VAR")             # 删除环境变量
 ```
 
 扫描采取**超集近似**——语法上出现的调用即计入需求（宿主据此生成 `--allow-*` 参数或人工审查）；不执行任何脚本代码。无能力映射的导入（如 `import time`）不产生条目。
+
+### 20.11 典型场景与命令组合（配方表）
+
+本章的选项按操作逐项拆分：每种能力都有对应的授予选项（`--allow-*`）与无条件拒绝选项（`--no-*`），路径、主机、环境变量另有一组精确拒绝的清单选项（`--deny-*`）。下表按场景给出常用组合。语言本身不提供预设选项——agent 沙箱、只读执行这类场景，都是这几组选项的组合。
+
+**阅读配方前需要知道的几点**：
+
+- 判定顺序：`--no-*` 与 `--deny-*` 最优先，`-A` 其次，然后是 `--allow-*` 授予与默认拒绝
+- 无条件拒绝选项在**非门控运行同样生效**（与运行时 `capability.revoke` 的语义一致）；`-A` 不能解除任何无条件拒绝
+- 门控开启后默认拒绝的操作：文件系统读写、网络连接/监听、环境变量读写、子进程、`eval`、`signal`、`exit.handler`、`terminal`、`gc.collect`；原生模块导入默认放行（`--no-native` 可关闭）
+- 整域放行要写成空值形式（如 `--allow-fs-read=`）：带值选项后面如果直接跟脚本文件名，会被当作选项自己的参数
+- 注意 `--timeout-ms` 会顺带开启门控；`--max-*` 配额不会
+- 只读运行若要求连 `.alc` 编译缓存也不写入磁盘，再加 `--bytecode-cache=disable`
+
+#### agent 沙箱
+
+| 场景 | 命令 |
+|---|---|
+| 标准 agent 沙箱 | `al --permission --timeout-ms=600000 --timeout-hard app.al` |
+| agent + 文件工作区 | `al --permission --allow-fs=<workdir> --timeout-ms=600000 --timeout-hard app.al` |
+| agent + 白名单网络 | `al --permission --allow-net-connect=api.example.com --timeout-ms=300000 --timeout-hard app.al` |
+| agent + 白名单原生模块 | `al --permission --allow-native=json --allow-native=re --timeout-ms=600000 --timeout-hard app.al` |
+| agent + 解锁退出钩子 | `al --permission --allow-exit-handler --timeout-ms=600000 --timeout-hard app.al` |
+| agent + 解锁动态求值 | `al --permission --allow-eval --timeout-ms=600000 --timeout-hard app.al` |
+
+#### 只读执行
+
+| 场景 | 命令 |
+|---|---|
+| 整个文件系统与环境变量只读（可再被 `--allow-*` 放行） | `al --permission --allow-fs-read= --allow-env-read= app.al` |
+| 只读的严格形式（`-A` 与后续授予也无法恢复写权限） | `al --permission --allow-fs-read= --allow-env-read= --no-fs-write --no-env-write app.al` |
+| 只读 + 单点输出目录 | `al --permission --allow-fs-read= --allow-env-read= --allow-fs-write=<outdir> app.al` |
+| 只读 + 隐藏敏感子树 | `al --permission --allow-fs-read= --allow-env-read= --deny-fs=<secrets-dir> app.al` |
+| 严格只读（连编译缓存都不写入磁盘） | `al --permission --allow-fs-read= --allow-env-read= --bytecode-cache=disable app.al` |
+| 只读 + 单变量环境白名单 | `al --permission --allow-fs-read= --allow-env-read=API_TOKEN app.al` |
+| 只读 + 禁网 | `al --permission --allow-fs-read= --allow-env-read= --no-net-connect --no-net-listen app.al` |
+
+#### 网络受限
+
+| 场景 | 命令 |
+|---|---|
+| 单主机 API 客户端 | `al --permission --allow-net-connect=api.example.com app.al` |
+| 子域批量授权（`.suffix` 规则） | `al --permission --allow-net-connect=.example.com app.al` |
+| 本地服务监听 | `al --permission --allow-net-listen=127.0.0.1 app.al` |
+| 所有主机可监听 | `al --permission --allow-net-listen= app.al` |
+| 仅监听、禁止外连（webhook 接收器） | `al --permission --allow-net-listen= --no-net-connect app.al` |
+| 连接与监听全部禁止 | `al --permission --no-net-connect --no-net-listen app.al` |
+| 放行所有主机、拒绝个别主机 | `al --permission --allow-net= --deny-net=evil.example.com app.al` |
+
+#### 文件系统受限
+
+| 场景 | 命令 |
+|---|---|
+| 构建脚本（工作区可读写 + 子进程） | `al --permission --allow-fs=<builddir> --allow-run app.al` |
+| 配置读 / 输出写分离 | `al --permission --allow-fs-read=<confdir> --allow-fs-write=<outdir> app.al` |
+| 追加日志型（整个文件系统可读，仅日志目录可写） | `al --permission --allow-fs-read= --allow-fs-write=<logdir> app.al` |
+| 只写不读（如把机密数据写入指定目录） | `al --permission --allow-fs-write=<dir> --no-fs-read app.al` |
+| 保护源码子树（工作区内单路径禁写） | `al --permission --allow-fs=<dir> --deny-fs=<dir>/src app.al` |
+| 纯计算（文件系统全部禁止） | `al --permission --no-fs-read --no-fs-write app.al` |
+
+#### 环境变量
+
+| 场景 | 命令 |
+|---|---|
+| 单变量注入读取 | `al --permission --allow-env-read=API_TOKEN app.al` |
+| 全读禁写（容器配置面） | `al --permission --allow-env-read= --no-env-write app.al` |
+| 写白名单（子进程环境准备） | `al --permission --allow-env-read= --allow-env-write=MY_APP_HOME app.al` |
+| 双变量双向授予 | `al --permission --allow-env-read=API_TOKEN --allow-env-write=APP_MODE app.al` |
+
+#### 子进程 / 原生模块 / 动态求值
+
+| 场景 | 命令 |
+|---|---|
+| 工具链放行（构建/打包） | `al --permission --allow-fs=<dir> --allow-run app.al` |
+| 禁用子进程，且 `-A` 也无法放行 | `al -A --no-run app.al` |
+| 原生模块白名单 | `al --permission --allow-native=json --allow-native=re app.al` |
+| 禁单个原生模块 | `al --permission --deny-native=ffi_ext app.al` |
+| 禁动态求值但资源开放（solo 门） | `al --no-eval app.al` |
+| 门控 + eval 例外 | `al --permission --allow-eval app.al` |
+| 禁 gc.collect / 终端 raw-mode | `al --permission --no-gc-collect --no-terminal app.al` |
+
+#### 资源限流（配额可独立于门控使用）
+
+| 场景 | 命令 |
+|---|---|
+| CI 单测限流 | `al --max-coroutines=64 --max-output-bytes=1000000 app.al` |
+| 内存受限长任务 | `al --max-heap=536870912 --timeout-ms=3600000 app.al` |
+| 输出防刷屏 | `al --max-output-bytes=100000 app.al` |
+| fs 单次写量限流 | `al --max-fs-bytes=1000000 app.al` |
+| 限流 + 硬超时 | `al --max-coroutines=64 --timeout-ms=10000 --timeout-hard app.al`（注意：`--timeout-ms` 会隐式开门控） |
+
+#### 审计与观测
+
+| 场景 | 命令 |
+|---|---|
+| 先观测后收紧 | `al --permission --permission-audit app.al`（按 stderr 审计行逐步加 `--allow-*`） |
+| 宿主事件流集成 | `al run --json --permission app.al`（events 数组，见 §20.8） |
+| 静态能力门禁（不执行） | `al --capability-scan app.al`（见 §20.10） |
+| 审计 + 工作区 | `al --permission --permission-audit --allow-fs=<dir> app.al` |
+
+#### 运行时降权（脚本内主动收窄，见 §20.9）
+
+| 场景 | 组合 |
+|---|---|
+| 启动放行 + 自初始化后降权 | `al --permission --allow-fs=<dir> --allow-net=api.example.com app.al`，脚本初始化完成后 `capability.revoke("fs.write")` / `capability.revoke("net.connect")` |
+| 预算内自缩短 | 脚本内 `capability.shortenTimeout(30000)` |
+| 运行时收紧内存 | 脚本内 `capability.setQuota("heap", 268435456)` |
+| 收紧协程片预算 | 脚本内 `capability.setSliceBudget(1)` |
 
 ---
 
@@ -15557,10 +15688,10 @@ ALang 的内存回收以引用计数（RC）为唯一生产回收路径，收集
 
 - 引用计数（Ref-Counting，主流程）：`GcRef`/`GcUnref` 即时释放 refcount=0 的对象（级联销毁：finalizer → 子槽释放 → 内存归还 slab）。绝大多数对象（包括全部非环垃圾）由 RC 路径回收
 - `rc`（默认）：纯 RC。候选捕获与两套收集器全部关闭，回收轮降级为 drain-only 轮；refcount>0 的成环岛保留至进程退出，由 `AL_GC_STATS` 的 `report`/`preserve`/`strict` 令牌显形（岛报告落转储目录，不落 stderr）
-- 候选式环收集器（`cycle`，生产可选）：以"降档不归零"（rc 2→1）为候选信号的 trial-deletion 环收集器，只回收 refcount>0 的成环岛，永不释放 rc>0 的非环对象，GC 严格退化，只作为环回收的最后手段。新生儿网络（birth pin + 屏障 prune，rc/cycle 两模式共用）兜住半构造临时量；嵌入宿主 teardown 由 host-teardown 门禁保护（`SetEmbedTeardown`）。弱持有审计已落地：stdout 协作写余量、extern shadow 等借用窗口均改为真实引用持有，候选快照的旗标先清后放
+- 候选式环收集器（`cycle`，生产可选）：以"降档不归零"（rc 2→1）为候选信号的 trial-deletion 环收集器，只回收 refcount>0 的成环岛，永不释放 rc>0 的非环对象，GC 严格退化，只作为环回收的最后手段。新生儿网络（birth pin + 屏障 prune，rc/cycle 两模式共用）兜住半构造临时量；嵌入宿主 teardown 由 host-teardown 门禁保护（`SetEmbedTeardown`）。弱持有审计已落地：stdout 协作写余量、extern shadow 等借用窗口均改为真实引用持有，候选快照的选项先清后放
 - 标记-清除（Mark-Sweep，`full` 取证模式）：全局 mark-sweep，回收所有不可达对象（含循环引用），清除阶段无视 refcount。保留为泄漏侦测/取证后备（mem_suite 泄漏判定固定使用），生产路径不依赖
 - 容器的内嵌数据结构持有真实引用：Object 的 listData/dictData/setData 挂靠时 `GcRef`、脱离时经 `DeferDataChildRelease` 延迟至下一个 safepoint 轮释放（借引用窗口保持有效，等价于旧孤儿清扫的生命周期模型）
-- 新生儿网络（rc/cycle 模式）：`GcNew` 出生的对象自带一枚收集器持有的 birth pin；个真实引用经 ticket 机制释放 pin；从未被引用的新生儿由轮屏障 prune 退役旗标与记账，对象本身保留至 VM teardown 整体释放，因为原生 handout 借用窗口（模块 API LangSlot 持有者、非参与者 I/O 线程）没有引用计数边，销毁不安全；保留量有界（仅构造中途抛出路径），迟到首引用仍经条目擦除正常释放 pin
+- 新生儿网络（rc/cycle 模式）：`GcNew` 出生的对象自带一枚收集器持有的 birth pin；个真实引用经 ticket 机制释放 pin；从未被引用的新生儿由轮屏障 prune 退役选项与记账，对象本身保留至 VM teardown 整体释放，因为原生 handout 借用窗口（模块 API LangSlot 持有者、非参与者 I/O 线程）没有引用计数边，销毁不安全；保留量有界（仅构造中途抛出路径），迟到首引用仍经条目擦除正常释放 pin
 
 GC 触发条件：
 - 每次堆分配（`GcNew<T>`）递增 `allocCount_`
@@ -15606,7 +15737,7 @@ GC 关键设计决策：
 
 弱引用协议（WeakRef 注册表）：`weakref()`、四类弱容器与类体 `weak` 属性共用一个分片注册表（目标头 → 侵入式 WeakRefData 链），结构变更与升级校验都在目标分片锁下进行，弱侧载荷不持引用计数单位：
 
-- 附加/升级：建立弱引用时按目标头挂链并置 `kWeakReferedBit`（此后 FreeObject 才走清除路径）；读取（`get()`/弱属性解包/弱容器解析）时在分片锁内校验后 `fetch_add` 一枚单位交给调用方：dying 旗标已立或 rc 已归零时拒绝升级，杜绝复活已销毁对象
+- 附加/升级：建立弱引用时按目标头挂链并置 `kWeakReferedBit`（此后 FreeObject 才走清除路径）；读取（`get()`/弱属性解包/弱容器解析）时在分片锁内校验后 `fetch_add` 一枚单位交给调用方：dying 选项已立或 rc 已归零时拒绝升级，杜绝复活已销毁对象
 - 同步清除：销毁路径先立 `kWeakDyingFlag` 再级联，级联前清空指向该目标的所有节点并摘除注册表条目，弱侧死亡读取是同步语义，不依赖任何后续收集轮；`WeakRef` 载荷对象自身销毁时先摘链再回收内存
 - 驻留豁免：interned 字符串永生（GC 根），不进注册表、无需单位交接，弱读取直接返还
 - 三种形态：`weakref()`/`weak` 属性以 WeakRef 形态载荷挂链（`weak` 属性槽存的是包装器对象，读取解包，见 §7.1.2）；弱容器把弱侧包装为同一形态的包装器对象存入内部普通 dict/set，死亡条目在访问/`len()` 时惰性清除，`iter()` 走存活快照（见 §15.5）

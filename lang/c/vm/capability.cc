@@ -122,10 +122,10 @@ CapabilityDecision VM::CheckFsPath(const std::string &path, bool write) {
   if (!policy.enabled || policy.allowAll || policy.doorsOpen) {
     return CapabilityDecision::Allow;
   }
-  const auto &allowPaths = write ? policy.fsWritePaths : policy.fsReadPaths;
-  if (policy.fsAll) {
+  if (policy.fsAll || (write ? policy.fsWriteAll : policy.fsReadAll)) {
     return CapabilityDecision::Allow;
   }
+  const auto &allowPaths = write ? policy.fsWritePaths : policy.fsReadPaths;
   for (const auto &allow : allowPaths) {
     if (PathPrefixMatch(canonical, allow)) {
       return CapabilityDecision::Allow;
@@ -149,10 +149,11 @@ CapabilityDecision VM::CheckNetHost(const std::string &host, bool listen) {
   if (!policy.enabled || policy.allowAll || policy.doorsOpen) {
     return CapabilityDecision::Allow;
   }
-  if (policy.netAll) {
+  if (policy.netAll || (listen ? policy.netListenAll : policy.netConnectAll)) {
     return CapabilityDecision::Allow;
   }
-  for (const auto &rule : policy.netHosts) {
+  const auto &allowHosts = listen ? policy.netListenHosts : policy.netConnectHosts;
+  for (const auto &rule : allowHosts) {
     if (HostMatch(host, rule)) {
       return CapabilityDecision::Allow;
     }
@@ -175,10 +176,11 @@ CapabilityDecision VM::CheckEnvName(const std::string &name, bool write) {
   if (!policy.enabled || policy.allowAll || policy.doorsOpen) {
     return CapabilityDecision::Allow;
   }
-  if (policy.envAll) {
+  if (policy.envAll || (write ? policy.envWriteAll : policy.envReadAll)) {
     return CapabilityDecision::Allow;
   }
-  for (const auto &rule : policy.envNames) {
+  const auto &allowNames = write ? policy.envWriteNames : policy.envReadNames;
+  for (const auto &rule : allowNames) {
     if (rule == name) {
       return CapabilityDecision::Allow;
     }

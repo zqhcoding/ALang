@@ -1,7 +1,7 @@
 #!al
 # --no-eval solo gate: the dynamic-evaluation surface is denied while the
 # resource doors (fs/net/env/spawn) stay open -- killing eval must not
-# silently adopt the full deny-by-default posture.
+# silently adopt the full deny-by-default behavior.
 import fs
 import os
 import safety_test_util

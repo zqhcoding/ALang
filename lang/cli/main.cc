@@ -222,80 +222,201 @@ LoadedModules LoadBundleModules(const std::string &bundleDir, const struct argum
   return result;
 }
 
-// Assemble the capability policy from the CLI flags (--permission/--agent and
-// the --allow-* family) and stamp it onto the VM before Run. The allow-side
-// policy is host-injected (os.setEnv has no reach here); afterwards script
-// code can only NARROW it through the capability module (revoke and the
-// quota/budget lowering API) -- widening stays host-only.
-static void ApplyCapabilityPolicy(vm::VM &vm, const struct arguments &args) {
+// Layered capability policy assembly (granularity from coarse to fine):
+//   L0 default    --permission turns the gate on with everything denied
+//                by default except native module imports; --no-eval
+//                additionally gates only dynamic evaluation (resource
+//                gates stay open).
+//   L1 grants    --allow-* (direction split for fs/net/env) plus the toggle
+//                grants lift the default deny per operation.
+//   L2 denials   --deny-* lists and the full --no-* family (one unconditional
+//                denial per capability kind); the checks consult them first,
+//                so a denial overrides every grant and even -A, and stays
+//                effective in ungated runs.
+//   L3 budgets   --max-* quotas and --timeout-* (quotas run ungated too).
+// Order of decision: denials first, then -A, then the grants and the default
+// deny. Legacy bare flags (--allow-fs/--allow-net/--allow-env with no value)
+// grant the whole domain in BOTH directions. The allow-side policy is
+// host-injected (os.setEnv has no reach here); afterwards script code can
+// only NARROW it through the capability module -- widening stays host-only.
+static void ApplyResourceQuotas(vm::VM &vm, const struct arguments &args) {
   // Resource quotas are independent of the gate (--max-* flags work on
   // ungated runs too), so they wire before the gate early-return.
   vm.SetResourceQuotas(args.maxOutputBytes, args.maxFsBytes, args.maxCoroutines, args.maxHeapBytes);
-  if (!args.capabilityEnabled) {
-    return;
-  }
+}
+
+static vm::CapabilityPolicy BuildPolicyBase(const struct arguments &args) {
   vm::CapabilityPolicy policy;
   policy.enabled = true;
   policy.auditMode = args.capabilityAudit;
   policy.allowAll = args.allowAll;
-  policy.fsAll = false;
-  policy.fsReadPaths = args.allowFs;
-  policy.fsWritePaths = args.allowFs;
+  // --no-eval solo mode: only the dynamic-evaluation surface is gated.
+  policy.doorsOpen = args.noEval;
+  return policy;
+}
+
+static void ApplyPolicyDenies(vm::CapabilityPolicy &policy, const struct arguments &args) {
   policy.fsDenyPaths = args.denyFs;
-  // --allow-fs without a PATH grants the whole filesystem.
+  policy.netDenyHosts = args.denyNet;
+  policy.envDenyNames = args.denyEnv;
+  policy.nativeDenyModules = args.denyNative;
+  // The --no-* family: one unconditional denial per capability kind. They
+  // override -A and every grant, and (like the deny lists) they narrow
+  // ungated runs too because the checks consult them before the enabled
+  // gate.
+  if (args.noRun) {
+    policy.revokedToggles.push_back(vm::CapabilityKind::Spawn);
+  }
+  if (args.noFsRead) {
+    policy.revokedToggles.push_back(vm::CapabilityKind::FsRead);
+  }
+  if (args.noFsWrite) {
+    policy.revokedToggles.push_back(vm::CapabilityKind::FsWrite);
+  }
+  if (args.noNetConnect) {
+    policy.revokedToggles.push_back(vm::CapabilityKind::NetConnect);
+  }
+  if (args.noNetListen) {
+    policy.revokedToggles.push_back(vm::CapabilityKind::NetListen);
+  }
+  if (args.noEnvRead) {
+    policy.revokedToggles.push_back(vm::CapabilityKind::EnvRead);
+  }
+  if (args.noEnvWrite) {
+    policy.revokedToggles.push_back(vm::CapabilityKind::EnvWrite);
+  }
+  if (args.noNative) {
+    policy.revokedToggles.push_back(vm::CapabilityKind::NativeLoad);
+  }
+  if (args.noEval) {
+    policy.revokedToggles.push_back(vm::CapabilityKind::Eval);
+  }
+  if (args.noSignal) {
+    policy.revokedToggles.push_back(vm::CapabilityKind::Signal);
+  }
+  if (args.noExitHandler) {
+    policy.revokedToggles.push_back(vm::CapabilityKind::ExitHandler);
+  }
+  if (args.noTerminal) {
+    policy.revokedToggles.push_back(vm::CapabilityKind::Terminal);
+  }
+  if (args.noGcCollect) {
+    policy.revokedToggles.push_back(vm::CapabilityKind::GcCollect);
+  }
+}
+
+static void ApplyPolicyGrants(vm::CapabilityPolicy &policy, const struct arguments &args) {
+  // fs: legacy --allow-fs fills both direction lists; a bare value turns
+  // fsAll on (both directions, whole fs). Direction flags fill their own
+  // side only.
   for (const auto &p : args.allowFs) {
     if (p.empty()) {
       policy.fsAll = true;
+    } else {
+      policy.fsReadPaths.push_back(p);
+      policy.fsWritePaths.push_back(p);
     }
   }
-  policy.netAll = false;
-  policy.netHosts = args.allowNet;
+  for (const auto &p : args.allowFsRead) {
+    if (p.empty()) {
+      policy.fsReadAll = true;
+    } else {
+      policy.fsReadPaths.push_back(p);
+    }
+  }
+  for (const auto &p : args.allowFsWrite) {
+    if (p.empty()) {
+      policy.fsWriteAll = true;
+    } else {
+      policy.fsWritePaths.push_back(p);
+    }
+  }
+  // net: legacy --allow-net fills both direction lists; bare value = all.
   for (const auto &h : args.allowNet) {
     if (h.empty()) {
       policy.netAll = true;
+    } else {
+      policy.netConnectHosts.push_back(h);
+      policy.netListenHosts.push_back(h);
     }
   }
-  policy.envAll = false;
-  policy.envNames = args.allowEnv;
+  for (const auto &h : args.allowNetConnect) {
+    if (h.empty()) {
+      policy.netConnectAll = true;
+    } else {
+      policy.netConnectHosts.push_back(h);
+    }
+  }
+  for (const auto &h : args.allowNetListen) {
+    if (h.empty()) {
+      policy.netListenAll = true;
+    } else {
+      policy.netListenHosts.push_back(h);
+    }
+  }
+  // env: legacy --allow-env fills both direction lists; bare value = all.
   for (const auto &n : args.allowEnv) {
     if (n.empty()) {
       policy.envAll = true;
+    } else {
+      policy.envReadNames.push_back(n);
+      policy.envWriteNames.push_back(n);
     }
   }
-  policy.spawnAllow = args.allowRun;
-  // Native module loading: the gate defaults to ALLOW for module import (the
+  for (const auto &n : args.allowEnvRead) {
+    if (n.empty()) {
+      policy.envReadAll = true;
+    } else {
+      policy.envReadNames.push_back(n);
+    }
+  }
+  for (const auto &n : args.allowEnvWrite) {
+    if (n.empty()) {
+      policy.envWriteAll = true;
+    } else {
+      policy.envWriteNames.push_back(n);
+    }
+  }
+  // Toggles. Native module loading defaults to ALLOW for import (the
   // per-function fs/net/env/spawn gates are the real boundary); --no-native
   // forbids every dlopen, and an explicit --allow-native=<mod> list turns
   // into a whitelist.
+  policy.spawnAllow = args.allowRun;
   policy.nativeAll = true;
   policy.nativeModules = args.allowNative;
   if (args.noNative) {
     policy.nativeAll = false;
     policy.nativeModules.clear();
+  } else if (args.allowNativeAll) {
+    // Bare --allow-native: the whole native door stays open, matching the
+    // default explicitly.
   } else if (!args.allowNative.empty()) {
     policy.nativeAll = false;
   }
   policy.evalAllow = args.allowEval;
   policy.signalAllow = args.signalAllow;
-  policy.exitHandlerAllow = !args.agentBundle;  // agent bundle: handlers denied
-  policy.terminalAllow = false;
-  policy.gcCollectAllow = false;
-  // --no-eval solo mode: only the dynamic-evaluation surface is gated.
-  if (args.noEval) {
-    policy.doorsOpen = true;
+  // Uniform toggle behavior: every toggle defaults to denied under the gate
+  // (exit handlers included), granted only by the matching --allow-* flag.
+  policy.exitHandlerAllow = args.allowExitHandler;
+  policy.terminalAllow = args.allowTerminal;
+  policy.gcCollectAllow = args.allowGcCollect;
+}
+
+static void ApplyRunBudget(vm::VM &vm, const struct arguments &args) {
+  if (args.timeoutMs > 0) {
+    vm.SetTimeoutBudget(args.timeoutMs, args.timeoutHard);
   }
-  // --agent bundle defaults: a 10-minute hard wall-clock budget unless the
-  // caller set --timeout-ms explicitly.
-  long timeoutMs = args.timeoutMs;
-  if (args.agentBundle && timeoutMs <= 0) {
-    timeoutMs = 600000;
-    vm.SetTimeoutBudget(timeoutMs, true);
-    vm.SetCapabilityPolicy(policy);
+}
+
+static void ApplyCapabilityPolicy(vm::VM &vm, const struct arguments &args) {
+  ApplyResourceQuotas(vm, args);
+  if (!args.capabilityEnabled) {
     return;
   }
-  if (timeoutMs > 0) {
-    vm.SetTimeoutBudget(timeoutMs, args.timeoutHard);
-  }
+  vm::CapabilityPolicy policy = BuildPolicyBase(args);
+  ApplyPolicyDenies(policy, args);
+  ApplyPolicyGrants(policy, args);
+  ApplyRunBudget(vm, args);
   vm.SetCapabilityPolicy(policy);
 }
 

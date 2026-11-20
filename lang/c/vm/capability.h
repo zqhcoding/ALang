@@ -46,16 +46,28 @@ struct CapabilityPolicy {
   bool auditMode{false};  // record violations instead of denying
   bool allowAll{false};   // -A escape valve: grant everything
 
-  bool fsAll{false};
-  std::vector<std::string> fsReadPaths;   // canonical dir prefixes (allow)
-  std::vector<std::string> fsWritePaths;  // canonical dir prefixes (allow)
-  std::vector<std::string> fsDenyPaths;   // canonical dir prefixes (deny)
+  // Direction-split allow grants. The bare legacy flags (--allow-fs,
+  // --allow-net, --allow-env) grant BOTH directions and, with no value, the
+  // whole domain; the direction flags fill only their own side. Deny lists
+  // are shared across directions and always win.
+  bool fsAll{false};                      // bare --allow-fs: both directions, whole fs
+  bool fsReadAll{false};                  // bare --allow-fs-read: whole fs readable
+  bool fsWriteAll{false};                 // bare --allow-fs-write: whole fs writable
+  std::vector<std::string> fsReadPaths;   // canonical dir prefixes (allow, read)
+  std::vector<std::string> fsWritePaths;  // canonical dir prefixes (allow, write)
+  std::vector<std::string> fsDenyPaths;   // canonical dir prefixes (deny, both)
 
-  bool netAll{false};
-  std::vector<std::string> netHosts;  // exact host or ".suffix" match
+  bool netAll{false};                        // bare --allow-net: connect+listen, all hosts
+  bool netConnectAll{false};                 // bare --allow-net-connect: all hosts connectable
+  bool netListenAll{false};                  // bare --allow-net-listen: all hosts listenable
+  std::vector<std::string> netConnectHosts;  // exact host or ".suffix" (allow, connect)
+  std::vector<std::string> netListenHosts;   // exact host or ".suffix" (allow, listen)
 
-  bool envAll{false};
-  std::vector<std::string> envNames;  // exact variable names
+  bool envAll{false};                      // bare --allow-env: read+write, all variables
+  bool envReadAll{false};                  // bare --allow-env-read: all variables readable
+  bool envWriteAll{false};                 // bare --allow-env-write: all variables writable
+  std::vector<std::string> envReadNames;   // exact variable names (allow, read)
+  std::vector<std::string> envWriteNames;  // exact variable names (allow, write)
 
   // Revocation lists (capability.revoke): checked BEFORE the
   // enabled gate so a revoke narrows ungated runs too. Deny always wins.

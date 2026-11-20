@@ -63,23 +63,48 @@ struct arguments {
   // trailer and exit (terminal action like install/uninstall).
   bool versionApp;
   // === Capability gate (execution governance, design/ai_safety_plan.md) ===
-  // --permission / --agent enable the gate; --allow-*/--deny-* shape the
-  // policy; -A grants everything; --permission-audit records violations.
+  // Layered flags: --permission sets the base posture (default-deny),
+  // --allow-*/--deny-* grant or refuse per operation (direction split for
+  // fs/net/env), and every --no-* is a hard denial that beats every grant
+  // and -A (also effective in ungated runs). Budgets live in --max-*/--timeout-*.
+  // Composition order is documented in ApplyCapabilityPolicy (main.cc).
   bool capabilityEnabled;
-  bool agentBundle;
   bool capabilityAudit;
   bool allowAll;
   std::vector<std::string> allowFs;
+  std::vector<std::string> allowFsRead;
+  std::vector<std::string> allowFsWrite;
   std::vector<std::string> denyFs;
   std::vector<std::string> allowNet;
+  std::vector<std::string> allowNetConnect;
+  std::vector<std::string> allowNetListen;
+  std::vector<std::string> denyNet;
   std::vector<std::string> allowEnv;
+  std::vector<std::string> allowEnvRead;
+  std::vector<std::string> allowEnvWrite;
+  std::vector<std::string> denyEnv;
   bool allowRun;
+  bool noRun;
+  bool noFsRead;
+  bool noFsWrite;
+  bool noNetConnect;
+  bool noNetListen;
+  bool noEnvRead;
+  bool noEnvWrite;
   bool noNative;
+  std::vector<std::string> denyNative;
   bool allowNativeAll;
   std::vector<std::string> allowNative;
   bool allowEval;
-  bool signalAllow;
   bool noEval;
+  bool signalAllow;
+  bool noSignal;
+  bool allowExitHandler;
+  bool noExitHandler;
+  bool allowTerminal;
+  bool noTerminal;
+  bool allowGcCollect;
+  bool noGcCollect;
   long maxHeapBytes;
   long maxOutputBytes;
   long maxFsBytes;

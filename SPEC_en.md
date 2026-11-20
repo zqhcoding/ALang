@@ -4206,7 +4206,7 @@ try {
 ```
 
 > Conditional behavior under execution governance (§20): in gated mode
-> (`--permission`/`--agent`) `exit()` is the host's termination handle and the
+> (`--permission`) `exit()` is the host's termination handle and the
 > thrown `SystemExit` **bypasses all catch blocks** (finally pads still run);
 > the uncaught path is unchanged and the exit-code `code` contract is
 > preserved. Ungated runs catch as above.
@@ -7274,7 +7274,7 @@ age = input("Enter age: ")    # numeric input auto-infers to int
 | Function | Signature | Description |
 | --- | --- | --- |
 | `exit(code)` | `(int=0) -> void` | **throws `SystemExit`** (rather than `std::exit`); uncaught, it terminates the process |
-| `registerExitHandler(fn)` | `(function) -> void` | registers a process-exit hook: all three exit paths (normal main-module return, `exit()`/`sys.exit()`, uncaught exceptions) run registered hooks first; each hook is capped at 2s wall-clock in gated mode (cut off and reported on stderr, see §20); registration itself is denied under `--agent` |
+| `registerExitHandler(fn)` | `(function) -> void` | registers a process-exit hook: all three exit paths (normal main-module return, `exit()`/`sys.exit()`, uncaught exceptions) run registered hooks first; each hook is capped at 2s wall-clock in gated mode (cut off and reported on stderr, see §20); registration itself is denied by the gate (`--allow-exit-handler` grants it) |
 | `assert(cond, msg)` | `(any[, str]) -> void` | truthy check: accepts any value (a real bool not required); falsy values fail; failure throws `AssertionError` (default message `assertion failed, got <value>`, with the source `^~~~` span, catchable via `try/catch`) |
 | `eval(code, globals, locals)` | `(str[, dict[, dict]]) -> any` | dynamic evaluation; `globals`/`locals` are isolated sandboxes and never touch the calling scope; **a compile failure throws a catchable `RuntimeError`** (message prefix `eval: syntax error:`, positioned at the call site; the compiler also prints a caret diagnostic), runtime errors throw as normal exceptions |
 | `exec(code, globals, locals)` | `(str[, dict[, dict]]) -> void` | dynamic execution; same sandbox semantics and compile-failure behavior as `eval` |
@@ -14548,20 +14548,42 @@ The `--` separator divides interpreter options from script options. Everything a
 | — | `--pack-lib <FILE>` | a file path | — | an extra file copied into the payload root (repeatable, with `--pack`) |
 | — | `--app-tag <TAG>` | a string | — | the app tag written into the trailer (defaults to the `-o` file name; identifies the app, not a version — `--uninstall` sweeps caches by `<TAG>-*`) |
 | — | `--app-version <VER>` | a string | — | the version string written into the trailer, injected into the embedded program at runtime via `AL_APP_VERSION` (<= 16 bytes) |
-| — | `--permission` | — | — | enable the capability gate: fs/net/env/spawn default-deny (see §20.3) |
-| — | `--agent` | — | — | the agent bundle: gate + spawn/eval/exit-handler denied + signal protection + a 10-minute hard wall-clock budget (see §20.2) |
+| — | `--permission` | — | — | enable the capability gate: fs/net/env/spawn default-deny (see §20.2/§20.3) |
 | — | `--permission-audit` | — | — | audit mode: record violations as stderr event lines instead of denying (see §20.8) |
-| `-A` | `--allow-all` | — | — | grant every capability (escape valve; overrides all denials) |
-| — | `--allow-fs <PATH>` | a path | — | allow filesystem access under PATH (repeatable; no PATH = all) |
-| — | `--deny-fs <PATH>` | a path | — | deny filesystem access under PATH (repeatable; wins over `--allow-fs`) |
-| — | `--allow-net <HOST>` | a host | — | allow network access to HOST, with `.suffix` subdomain matching (repeatable; no HOST = all) |
-| — | `--allow-env <VAR>` | a name | — | allow reading/writing environment variable VAR (repeatable; no VAR = all) |
+| `-A` | `--allow-all` | — | — | grant every capability (escape valve; never overrides deny lists or the `--no-*` unconditional denials) |
+| — | `--allow-fs <PATH>` | a path | — | allow filesystem READ+WRITE access under PATH (repeatable; no PATH = the whole fs, written as `--allow-fs=` — a valued flag would consume the following script path as its own argument) |
+| — | `--allow-fs-read <PATH>` | a path | — | allow filesystem READ access under PATH (repeatable; `--allow-fs-read=` = whole fs readable) |
+| — | `--allow-fs-write <PATH>` | a path | — | allow filesystem WRITE access under PATH (repeatable; `--allow-fs-write=` = whole fs writable) |
+| — | `--deny-fs <PATH>` | a path | — | deny filesystem access under PATH, both directions (repeatable; overrides every fs grant and `-A`) |
+| — | `--no-fs-read` | — | — | unconditionally forbid every filesystem read (overrides every fs grant and `-A`; effective in ungated runs too) |
+| — | `--no-fs-write` | — | — | unconditionally forbid every filesystem write (overrides every fs grant and `-A`; effective in ungated runs too) |
+| — | `--allow-net <HOST>` | a host | — | allow CONNECT+LISTEN for HOST, with `.suffix` subdomain matching (repeatable; `--allow-net=` = all) |
+| — | `--allow-net-connect <HOST>` | a host | — | allow CONNECT to HOST (repeatable; `--allow-net-connect=` = all) |
+| — | `--allow-net-listen <HOST>` | a host | — | allow LISTEN on HOST (repeatable; `--allow-net-listen=` = all) |
+| — | `--deny-net <HOST>` | a host | — | deny network access to HOST, both directions (repeatable; overrides every net grant and `-A`) |
+| — | `--no-net-connect` | — | — | unconditionally forbid every network connect (overrides every net grant and `-A`; effective in ungated runs too) |
+| — | `--no-net-listen` | — | — | unconditionally forbid every network listen (overrides every net grant and `-A`; effective in ungated runs too) |
+| — | `--allow-env <VAR>` | a name | — | allow reading+writing environment variable VAR (repeatable; `--allow-env=` = all) |
+| — | `--allow-env-read <VAR>` | a name | — | allow reading environment variable VAR (repeatable; `--allow-env-read=` = all reads) |
+| — | `--allow-env-write <VAR>` | a name | — | allow writing environment variable VAR (repeatable; `--allow-env-write=` = all writes) |
+| — | `--deny-env <VAR>` | a name | — | deny environment variable VAR, both directions (repeatable; overrides every env grant and `-A`) |
+| — | `--no-env-read` | — | — | unconditionally forbid every environment read (overrides every env grant and `-A`; effective in ungated runs too) |
+| — | `--no-env-write` | — | — | unconditionally forbid every environment write (overrides every env grant and `-A`; effective in ungated runs too) |
 | — | `--allow-run` | — | — | allow spawning subprocesses (`os.system/popen/spawn`, `pty.spawn`, `os.kill`) |
-| — | `--allow-native <MOD>` | a module | — | allow loading native module MOD (repeatable; no MOD = all; gated runs allow imports by default, per-function gates apply) |
+| — | `--no-run` | — | — | unconditionally forbid subprocess spawning (overrides `--allow-run` and `-A`) |
+| — | `--allow-native <MOD>` | a module | — | allow loading native module MOD (repeatable; `--allow-native=` = all; gated runs allow imports by default, per-function gates apply) |
+| — | `--deny-native <MOD>` | a module | — | deny loading native module MOD (repeatable; overrides the whitelist and `-A`) |
 | — | `--no-native` | — | — | forbid loading any native module (stdlib natives included) |
 | — | `--allow-eval` | — | — | allow `eval`/`exec` in gated mode |
-| — | `--no-eval` | — | — | deny only the dynamic-evaluation surface (`eval`/`exec`/`debug.printExpr`); the resource doors stay open (solo gate, see §20.4) |
+| — | `--no-eval` | — | — | unconditionally forbid dynamic evaluation (`eval`/`exec`/`debug.printExpr`) plus the solo gate (resource doors stay open); overrides `--allow-eval` and `-A` (see §20.4) |
 | — | `--allow-signal` | — | — | allow re-arming/waiting on non-protected signals in gated mode (the protected table still refuses; see §20.5) |
+| — | `--no-signal` | — | — | unconditionally forbid `signal.enableSignals/waitSignal` (overrides `--allow-signal` and `-A`) |
+| — | `--allow-exit-handler` | — | — | allow `registerExitHandler` in gated mode (denied by default under the gate) |
+| — | `--no-exit-handler` | — | — | unconditionally forbid `registerExitHandler` (overrides `--allow-exit-handler` and `-A`) |
+| — | `--allow-terminal` | — | — | allow terminal raw-mode operations in gated mode (`setRawMode/feedInput/readRaw`) |
+| — | `--no-terminal` | — | — | unconditionally forbid terminal raw-mode operations (overrides `--allow-terminal` and `-A`) |
+| — | `--allow-gc-collect` | — | — | allow `gc.collect` in gated mode |
+| — | `--no-gc-collect` | — | — | unconditionally forbid `gc.collect` (overrides `--allow-gc-collect` and `-A`) |
 | — | `--timeout-ms <MS>` | an int | 0 | process-wide wall-clock budget in ms (0 = none); soft semantics by default, see §20.7 |
 | — | `--timeout-hard` | — | — | with `--timeout-ms`: exceed via the watchdog terminal (dump + abort) instead of a catchable error |
 | — | `--stdout-diagnostics` | — | — | transition valve: diagnostics (errors/warnings/uncaught reports) go to stdout; stderr by default (see §8.2.1) |
@@ -15103,37 +15125,38 @@ Execution governance is a **governance layer**: it contains runaway AI-generated
 
 The governance configuration is host-injected (CLI flags are fixed before VM construction) and immutable from script code: `os.setEnv` has no reach into the gate configuration.
 
-### 20.2 Default Posture and the --agent Bundle
+### 20.2 Gate-On Default Behavior
 
-Normal runs are fully trusted (seat belt). The `--agent` shorthand enables the hard-governance bundle in one flag:
+Normal runs are fully trusted (seat belt). With `--permission` the gate turns on and everything becomes default-denied:
 
-- the capability gate on (fs/net/env/spawn default-deny, §20.3)
-- `os.system`/`popen`/`spawn`/`pty.spawn`/`kill` (run.spawn) denied
-- `eval`/`exec`/`debug.printExpr` (eval) denied
-- `registerExitHandler` (exit.handler) denied
-- the protected signal table in effect (§20.5)
-- a 10-minute wall-clock budget with hard semantics (equivalent to `--timeout-ms=600000 --timeout-hard`; an explicit `--timeout-ms` overrides it)
+- fs read/write, net connect/listen, env read/write, `run.spawn`, `eval`, `signal`, `exit.handler`, `terminal`, `gc.collect` are all default-denied and granted per operation by the matching `--allow-*` flag (see §20.3)
+- the **native module import door stays open** (`native.load`): the stdlib itself loads through dlopen (`import fs` must keep working), and the function-level fs/net/env gates are the real boundary; `--no-native` closes it entirely (stdlib included)
+- `exit`/`exit.handler`: `exit()` becomes the host's termination handle (uncatchable by script catch blocks, finally pads still run); `registerExitHandler` is default-denied, granted by `--allow-exit-handler`
+- the protected signal table is in effect (§20.5)
+- `--timeout-ms` implicitly turns the gate on; `--max-*` quotas do not
 
-Individual `--allow-*` flags can override any item in the bundle; the bundle only tightens across versions.
+Typical scenario combinations (agent sandbox, read-only execution, restricted network clients, ...) are listed in the §20.11 recipe tables.
 
 ### 20.3 Capability Gates
 
-With the gate on (`--permission` or `--agent`), side-effecting APIs map onto capability checks at the call boundary:
+With the gate on (`--permission`), side-effecting APIs map onto capability checks at the call boundary:
 
 | Capability | Covered APIs | Granting flag |
 |---|---|---|
-| `fs.read` | the fs read family (open/readFile/stat/listDir/walk/...) | `--allow-fs=<dir>` |
-| `fs.write` | the fs write family (writeFile/remove*/rename/copy*/mkDir/chmod/...), `os.chDir`/`os.chmod` | `--allow-fs=<dir>` |
-| `net.connect` | `socket.tcpConnect/dnsResolve/udpSendTo`, the http client verbs | `--allow-net=<host>` |
-| `net.listen` | `socket.tcpListen/udpBind`, `http.server` | `--allow-net=<host>` |
-| `env.read` / `env.write` | `os.getEnv` / `os.setEnv`/`os.unsetEnv` | `--allow-env=<var>` |
-| `run.spawn` | `os.system/popen/spawn`, `pty.spawn`, `os.kill` | `--allow-run` |
-| `native.load` | native module loading (dlopen and built-in binding) | `--allow-native=<mod>` / `--no-native` |
-| `eval` | `eval`/`exec`/`debug.printExpr` | `--allow-eval` |
-| `signal` | `signal.enableSignals/waitSignal` (non-protected signals) | `--allow-signal` |
-| `exit.handler` | `registerExitHandler` | denied by default under `--agent`; no individual flag yet |
-| `terminal` | `setRawMode`/`feedInput`/`readRaw` | denied by default under `--agent`; no individual flag yet |
-| `gc.collect` | `gc.collect` | denied by default under `--agent`; no individual flag yet |
+| `fs.read` | the fs read family (open/readFile/stat/listDir/walk/...) | `--allow-fs=<dir>` / `--allow-fs-read=<dir>` |
+| `fs.write` | the fs write family (writeFile/remove*/rename/copy*/mkDir/chmod/...), `os.chDir`/`os.chmod` | `--allow-fs=<dir>` / `--allow-fs-write=<dir>` |
+| `net.connect` | `socket.tcpConnect/dnsResolve/udpSendTo`, the http client verbs | `--allow-net=<host>` / `--allow-net-connect=<host>` |
+| `net.listen` | `socket.tcpListen/udpBind`, `http.server` | `--allow-net=<host>` / `--allow-net-listen=<host>` |
+| `env.read` / `env.write` | `os.getEnv` / `os.setEnv`/`os.unsetEnv` | `--allow-env=<var>` / `--allow-env-read=<var>` / `--allow-env-write=<var>` |
+| `run.spawn` | `os.system/popen/spawn`, `pty.spawn`, `os.kill` | `--allow-run` (unconditional deny: `--no-run`) |
+| `native.load` | native module loading (dlopen and built-in binding) | `--allow-native=<mod>` / `--no-native` / `--deny-native=<mod>` |
+| `eval` | `eval`/`exec`/`debug.printExpr` | `--allow-eval` (unconditional deny: `--no-eval`, overrides grants and `-A`) |
+| `signal` | `signal.enableSignals/waitSignal` (non-protected signals) | `--allow-signal` (unconditional deny: `--no-signal`) |
+| `exit.handler` | `registerExitHandler` | `--allow-exit-handler` (denied by default under the gate; unconditional deny: `--no-exit-handler`) |
+| `terminal` | `setRawMode`/`feedInput`/`readRaw` | `--allow-terminal` (unconditional deny: `--no-terminal`) |
+| `gc.collect` | `gc.collect` | `--allow-gc-collect` (unconditional deny: `--no-gc-collect`) |
+
+Order of decision: first the unconditional denials (`--no-*`, one per capability kind — 13/13) and the deny lists (`--deny-*`), which nothing can undo — neither `-A` nor any grant; then `-A`, which grants everything not unconditionally denied; then the default deny, which the `--allow-*` grants lift one by one. `--deny-fs`/`--deny-net`/`--deny-env` apply in both directions; each direction-split flag affects its own side only, and the three legacy flags (`--allow-fs`/`--allow-net`/`--allow-env`) keep their both-directions grant semantics.
 
 Path-rule hard constraints: every path is symlink-resolved (weakly_canonical) before comparing against rules; deny rules always win over allow rules; directory prefixes match by path segment (`/data` does not match `/database`).
 
@@ -15149,7 +15172,7 @@ Handles opened under a granted check are not revoked (revoke semantics match Nod
 
 ### 20.4 The --no-eval Solo Gate
 
-`--no-eval` denies only the dynamic-evaluation surface (`eval`/`exec`/`debug.printExpr` raise `CapabilityError`); the resource doors (fs/net/env/spawn/native.load/signal) stay open — a host can remove dynamic evaluation without adopting the deny-by-default posture.
+`--no-eval` denies only dynamic evaluation (`eval`/`exec`/`debug.printExpr` raise `CapabilityError`); the resource gates (fs/net/env/spawn/native.load/signal) stay open — a host can remove dynamic evaluation without denying every resource by default.
 
 ### 20.5 The Protected Signal Table
 
@@ -15164,7 +15187,7 @@ In gated mode importing native modules is allowed by default (the per-function g
 `--timeout-ms <MS>` sets a process-wide wall-clock budget. Expiry delivery has two flavors:
 
 - **soft (default)**: one catchable `BudgetExceededError` (`.kind = "time"`) is delivered — a catch lets the script wrap up gracefully; the budget is one-shot and does not re-trigger after delivery
-- **hard (`--timeout-hard` or `--agent`)**: expiry goes through the watchdog terminal (a full diagnostic dump + `abort()`), checked both at the dispatch cadence and on the sysmon poll thread — a run stuck inside a long native call still terminates
+- **hard (`--timeout-hard`)**: expiry goes through the watchdog terminal (a full diagnostic dump + `abort()`), checked both at the dispatch cadence and on the sysmon poll thread — a run stuck inside a long native call still terminates
 
 Exit codes: an uncaught soft budget = 1; a hard budget = signal termination (POSIX SIGABRT).
 
@@ -15233,6 +15256,114 @@ The scan **over-approximates on purpose** — a syntactically present call
 counts as a requirement (hosts generate `--allow-*` arguments from it, or a
 human reviews the list); no script code executes. Imports without capability
 mappings (e.g. `import time`) contribute nothing.
+
+### 20.11 Typical Scenarios and Command Combinations (Recipes)
+
+This chapter's flags are split per operation: every capability kind has a grant flag (`--allow-*`) and an unconditional-deny flag (`--no-*`), and paths, hosts, and environment variables additionally have exact-deny list flags (`--deny-*`). The tables below list common combinations by scenario. The language itself ships no preset flags — scenarios such as the agent sandbox or read-only execution are compositions of these flags.
+
+**Read this before using the recipes**:
+
+- Order of decision: `--no-*` and `--deny-*` come first, then `-A`, then the `--allow-*` grants and the default deny
+- The unconditional denials are **effective in ungated runs too** (the same mechanics as the runtime `capability.revoke`); `-A` cannot undo any of them
+- With the gate on, these are denied by default: fs read/write, net connect/listen, env read/write, spawn, `eval`, `signal`, `exit.handler`, `terminal`, `gc.collect`; native imports stay allowed (close with `--no-native`)
+- Whole-domain grants are written with an empty `=` value (`--allow-fs-read=`): a valued flag would otherwise consume the following script file name as its own argument
+- Note that `--timeout-ms` also turns the gate on; `--max-*` quotas do not
+- For read-only runs that must not even write `.alc` compile caches, add `--bytecode-cache=disable`
+
+#### Agent sandbox
+
+| Scenario | Command |
+|---|---|
+| Standard agent sandbox | `al --permission --timeout-ms=600000 --timeout-hard app.al` |
+| agent + file workspace | `al --permission --allow-fs=<workdir> --timeout-ms=600000 --timeout-hard app.al` |
+| agent + whitelisted network | `al --permission --allow-net-connect=api.example.com --timeout-ms=300000 --timeout-hard app.al` |
+| agent + whitelisted native modules | `al --permission --allow-native=json --allow-native=re --timeout-ms=600000 --timeout-hard app.al` |
+| agent + exit handlers allowed | `al --permission --allow-exit-handler --timeout-ms=600000 --timeout-hard app.al` |
+| agent + dynamic evaluation allowed | `al --permission --allow-eval --timeout-ms=600000 --timeout-hard app.al` |
+
+#### Read-only execution
+
+| Scenario | Command |
+|---|---|
+| Whole-fs/env reads (further grants still possible) | `al --permission --allow-fs-read= --allow-env-read= app.al` |
+| Whole reads, strict form (`-A` and later grants cannot restore write access) | `al --permission --allow-fs-read= --allow-env-read= --no-fs-write --no-env-write app.al` |
+| Read-only + one writable output dir | `al --permission --allow-fs-read= --allow-env-read= --allow-fs-write=<outdir> app.al` |
+| Read-only + hidden secrets subtree | `al --permission --allow-fs-read= --allow-env-read= --deny-fs=<secrets-dir> app.al` |
+| Strict read-only (compile caches excluded too) | `al --permission --allow-fs-read= --allow-env-read= --bytecode-cache=disable app.al` |
+| Read-only + single-variable env whitelist | `al --permission --allow-fs-read= --allow-env-read=API_TOKEN app.al` |
+| Read-only + no network | `al --permission --allow-fs-read= --allow-env-read= --no-net-connect --no-net-listen app.al` |
+
+#### Restricted networking
+
+| Scenario | Command |
+|---|---|
+| Single-host API client | `al --permission --allow-net-connect=api.example.com app.al` |
+| Subdomain batch grant (`.suffix` rule) | `al --permission --allow-net-connect=.example.com app.al` |
+| Local service listen | `al --permission --allow-net-listen=127.0.0.1 app.al` |
+| Listen on all hosts | `al --permission --allow-net-listen= app.al` |
+| Listen-only, no outbound (webhook receiver) | `al --permission --allow-net-listen= --no-net-connect app.al` |
+| Both connect and listen forbidden | `al --permission --no-net-connect --no-net-listen app.al` |
+| Grant all hosts, deny one | `al --permission --allow-net= --deny-net=evil.example.com app.al` |
+
+#### Restricted filesystem
+
+| Scenario | Command |
+|---|---|
+| Build script (writable workspace + subprocesses) | `al --permission --allow-fs=<builddir> --allow-run app.al` |
+| Config reads / output writes split | `al --permission --allow-fs-read=<confdir> --allow-fs-write=<outdir> app.al` |
+| Append-log style (whole-fs reads, only log dir writable) | `al --permission --allow-fs-read= --allow-fs-write=<logdir> app.al` |
+| Write-only, never readable (e.g. dropping secrets into a directory) | `al --permission --allow-fs-write=<dir> --no-fs-read app.al` |
+| Protected source subtree (single-path deny inside a grant) | `al --permission --allow-fs=<dir> --deny-fs=<dir>/src app.al` |
+| Pure computation (fs fully denied) | `al --permission --no-fs-read --no-fs-write app.al` |
+
+#### Environment variables
+
+| Scenario | Command |
+|---|---|
+| One injected variable | `al --permission --allow-env-read=API_TOKEN app.al` |
+| All reads, no writes (container configuration) | `al --permission --allow-env-read= --no-env-write app.al` |
+| Write whitelist (preparing a child environment) | `al --permission --allow-env-read= --allow-env-write=MY_APP_HOME app.al` |
+| Two variables, each direction granted | `al --permission --allow-env-read=API_TOKEN --allow-env-write=APP_MODE app.al` |
+
+#### Subprocesses / native modules / dynamic evaluation
+
+| Scenario | Command |
+|---|---|
+| Toolchain unlock (build/pack) | `al --permission --allow-fs=<dir> --allow-run app.al` |
+| Subprocess ban the escape valve cannot lift | `al -A --no-run app.al` |
+| Native module whitelist | `al --permission --allow-native=json --allow-native=re app.al` |
+| Deny a single native module | `al --permission --deny-native=ffi_ext app.al` |
+| No dynamic evaluation, resources open (solo gate) | `al --no-eval app.al` |
+| Gate + eval exception | `al --permission --allow-eval app.al` |
+| Deny gc.collect / terminal raw mode | `al --permission --no-gc-collect --no-terminal app.al` |
+
+#### Resource budgets (usable without the gate)
+
+| Scenario | Command |
+|---|---|
+| CI test limits | `al --max-coroutines=64 --max-output-bytes=1000000 app.al` |
+| Memory-capped long task | `al --max-heap=536870912 --timeout-ms=3600000 app.al` |
+| Output flood guard | `al --max-output-bytes=100000 app.al` |
+| Per-call fs write-size cap | `al --max-fs-bytes=1000000 app.al` |
+| Budgets + hard timeout | `al --max-coroutines=64 --timeout-ms=10000 --timeout-hard app.al` (note: `--timeout-ms` implicitly turns the gate on) |
+
+#### Audit and observability
+
+| Scenario | Command |
+|---|---|
+| Observe first, tighten later | `al --permission --permission-audit app.al` (add `--allow-*` flags step by step from the stderr audit lines) |
+| Host event-stream integration | `al run --json --permission app.al` (events array, see §20.8) |
+| Static capability gate (no execution) | `al --capability-scan app.al` (see §20.10) |
+| Audit + workspace | `al --permission --permission-audit --allow-fs=<dir> app.al` |
+
+#### Runtime privilege dropping (script-side narrowing, see §20.9)
+
+| Scenario | Combination |
+|---|---|
+| Grant at startup, drop after self-init | `al --permission --allow-fs=<dir> --allow-net=api.example.com app.al`; once initialization completes the script calls `capability.revoke("fs.write")` / `capability.revoke("net.connect")` |
+| Shorten the budget from inside | script calls `capability.shortenTimeout(30000)` |
+| Tighten memory at runtime | script calls `capability.setQuota("heap", 268435456)` |
+| Tighten the coroutine slice budget | script calls `capability.setSliceBudget(1)` |
 
 ---
 

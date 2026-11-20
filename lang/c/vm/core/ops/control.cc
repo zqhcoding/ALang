@@ -437,7 +437,7 @@ bool VM::ExceptionHandlerSearch(Exception *ex, HeapFrame *hf) {
       }
       continue;
     }
-    // Panic unwinding skips catch handlers; finally pads run.
+    // Panic unwinding skips catch handlers; finally blocks run.
     if ((ex->isPanic() || ex->isUncatchable()) && !handler.isFinally) {
       continue;
     }

@@ -3191,7 +3191,7 @@ Slot VM::IntrLifecycle(size_t argsSize, size_t posCount, size_t kwPairCount, con
       SystemExit err("SystemExit", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       err.setExtAttr("code", ExceptionAttrValue::FromInt(code));
       // Gated mode: exit() is the host's termination handle and cannot be
-      // intercepted by script catch blocks (finally pads still run, matching
+      // intercepted by script catch blocks (finally blocks still run, matching
       // the panic unwind semantics, but the uncaught path stays the SystemExit
       // flow so the .code exit-code contract is preserved).
       if (CapabilityGateEnabled()) {

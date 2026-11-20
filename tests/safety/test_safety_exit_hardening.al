@@ -29,9 +29,11 @@ assert(p.exitCode() == 3, %"gated exit must preserve the exit code, got: {p.exit
 r = os.popen(%"{bin} --permission {dir}/safety_child_exit_finally.al")
 assert(r.find("finally-ran") >= 0, %"gated exit must run finally pads, got: {r}")
 
-# 4. Gated: a hanging exit handler is cut off by the wall-clock cap.
+# 4. Gated: a hanging exit handler is cut off by the wall-clock cap (the
+# uniform toggle behavior denies handlers under the gate; the explicit
+# --allow-exit-handler grant restores them).
 start = time.monotonicMs()
-p = os.spawn([bin, "--permission", dir + "/safety_child_exit_handler.al"])
+p = os.spawn([bin, "--permission", "--allow-exit-handler", dir + "/safety_child_exit_handler.al"])
 deadline = start + 30000
 while !p.exited() {
   if time.monotonicMs() > deadline {

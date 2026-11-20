@@ -34,7 +34,11 @@ static bool LongOptionTakesArg(const char *name) {
          strcmp(name, "app-version") == 0 || strcmp(name, "allow-fs") == 0 || strcmp(name, "deny-fs") == 0 ||
          strcmp(name, "allow-net") == 0 || strcmp(name, "allow-env") == 0 || strcmp(name, "allow-native") == 0 ||
          strcmp(name, "timeout-ms") == 0 || strcmp(name, "max-heap") == 0 || strcmp(name, "max-output-bytes") == 0 ||
-         strcmp(name, "max-fs-bytes") == 0 || strcmp(name, "max-coroutines") == 0;
+         strcmp(name, "max-fs-bytes") == 0 || strcmp(name, "max-coroutines") == 0 ||
+         strcmp(name, "allow-fs-read") == 0 || strcmp(name, "allow-fs-write") == 0 ||
+         strcmp(name, "allow-net-connect") == 0 || strcmp(name, "allow-net-listen") == 0 ||
+         strcmp(name, "allow-env-read") == 0 || strcmp(name, "allow-env-write") == 0 || strcmp(name, "deny-net") == 0 ||
+         strcmp(name, "deny-env") == 0 || strcmp(name, "deny-native") == 0;
 }
 
 static int FindArgBoundary(int argc, char **argv) {
@@ -104,22 +108,44 @@ static void PrintUsage() {
   std::cerr << "  --app-tag TAG     Application tag for the packed trailer (default: output file name)" << std::endl;
   std::cerr << "  --app-version VER Release string advertised to the packed app via AL_APP_VERSION" << std::endl;
   std::cerr << "  --permission      Enable the capability gate (fs/net/env/spawn default-deny)" << std::endl;
-  std::cerr << "  --agent           Agent bundle: gate + spawn/eval/native denied + signal protection + timeout"
-            << std::endl;
   std::cerr << "  --permission-audit  Record capability violations on stderr instead of denying" << std::endl;
-  std::cerr << "  -A, --allow-all   Grant every capability (escape valve)" << std::endl;
-  std::cerr << "  --allow-fs PATH   Allow filesystem access under PATH (repeatable)" << std::endl;
-  std::cerr << "  --deny-fs PATH    Deny filesystem access under PATH (wins over --allow-fs)" << std::endl;
-  std::cerr << "  --allow-net HOST  Allow network access to HOST (repeatable)" << std::endl;
-  std::cerr << "  --allow-env VAR   Allow environment variable VAR (repeatable)" << std::endl;
+  std::cerr << "  -A, --allow-all   Grant every capability (never overrides --no-* unconditional denials)" << std::endl;
+  std::cerr << "  --allow-fs PATH   Allow filesystem READ+WRITE access under PATH (repeatable)" << std::endl;
+  std::cerr << "  --allow-fs-read PATH   Allow filesystem READ access under PATH (repeatable)" << std::endl;
+  std::cerr << "  --allow-fs-write PATH  Allow filesystem WRITE access under PATH (repeatable)" << std::endl;
+  std::cerr << "  --deny-fs PATH    Deny filesystem access under PATH (wins over every fs allow)" << std::endl;
+  std::cerr << "  --allow-net HOST  Allow network CONNECT+LISTEN for HOST (repeatable)" << std::endl;
+  std::cerr << "  --allow-net-connect HOST  Allow network CONNECT to HOST (repeatable)" << std::endl;
+  std::cerr << "  --allow-net-listen HOST   Allow network LISTEN on HOST (repeatable)" << std::endl;
+  std::cerr << "  --deny-net HOST   Deny network access to HOST (wins over every net allow)" << std::endl;
+  std::cerr << "  --allow-env VAR   Allow reading+writing environment variable VAR (repeatable)" << std::endl;
+  std::cerr << "  --allow-env-read VAR   Allow reading environment variable VAR (repeatable)" << std::endl;
+  std::cerr << "  --allow-env-write VAR  Allow writing environment variable VAR (repeatable)" << std::endl;
+  std::cerr << "  --deny-env VAR    Deny environment variable VAR (wins over every env allow)" << std::endl;
   std::cerr << "  --allow-run       Allow spawning subprocesses" << std::endl;
+  std::cerr << "  --no-run          Forbid spawning subprocesses (overrides --allow-run and -A)" << std::endl;
+  std::cerr << "  --no-fs-read      Forbid every filesystem read (overrides all fs grants and -A)" << std::endl;
+  std::cerr << "  --no-fs-write     Forbid every filesystem write (overrides all fs grants and -A)" << std::endl;
+  std::cerr << "  --no-net-connect  Forbid every network connect (overrides all net grants and -A)" << std::endl;
+  std::cerr << "  --no-net-listen   Forbid every network listen (overrides all net grants and -A)" << std::endl;
+  std::cerr << "  --no-env-read     Forbid every environment read (overrides all env grants and -A)" << std::endl;
+  std::cerr << "  --no-env-write    Forbid every environment write (overrides all env grants and -A)" << std::endl;
   std::cerr << "  --allow-native MOD  Allow loading native module MOD (repeatable)" << std::endl;
+  std::cerr << "  --deny-native MOD Deny loading native module MOD (wins over every native allow)" << std::endl;
   std::cerr << "  --no-native       Forbid loading any native module" << std::endl;
   std::cerr << "  --allow-eval      Allow eval/exec in gated mode" << std::endl;
-  std::cerr << "  --timeout-ms MS   Wall-clock budget in ms (0 = none)" << std::endl;
-  std::cerr << "  --timeout-hard    With --timeout-ms: abort via the watchdog on exceed" << std::endl;
+  std::cerr << "  --no-eval         Forbid eval/exec (resource doors stay open; overrides --allow-eval and -A)"
+            << std::endl;
   std::cerr << "  --allow-signal    Allow signal.enableSignals/waitSignal in gated mode" << std::endl;
-  std::cerr << "  --no-eval         Forbid eval/exec (resource doors stay open)" << std::endl;
+  std::cerr << "  --no-signal       Forbid signal.enableSignals/waitSignal (overrides --allow-signal and -A)"
+            << std::endl;
+  std::cerr << "  --allow-exit-handler  Allow registerExitHandler in gated mode (denied by default)" << std::endl;
+  std::cerr << "  --no-exit-handler  Forbid registerExitHandler (overrides --allow-exit-handler and -A)" << std::endl;
+  std::cerr << "  --allow-terminal  Allow terminal raw-mode operations in gated mode" << std::endl;
+  std::cerr << "  --no-terminal     Forbid terminal raw-mode operations (overrides --allow-terminal and -A)"
+            << std::endl;
+  std::cerr << "  --allow-gc-collect  Allow gc.collect in gated mode" << std::endl;
+  std::cerr << "  --no-gc-collect   Forbid gc.collect (overrides --allow-gc-collect and -A)" << std::endl;
   std::cerr << "  --max-heap BYTES  GC heap footprint ceiling" << std::endl;
   std::cerr << "  --max-output-bytes BYTES  stdout byte ceiling (stderr not counted)" << std::endl;
   std::cerr << "  --max-fs-bytes BYTES  per-call fs write-size ceiling" << std::endl;
@@ -131,6 +157,138 @@ static void PrintUsage() {
   std::cerr << "  -V, --version     Show program version" << std::endl;
 }
 
+// Single binding point for every capability flag (both platform parsers
+// delegate here, so the two option tables cannot drift apart). Returns true
+// when key names a capability flag. Bare values (nullptr/empty) mean
+// "grant the whole domain" for the list flags. Every capability flag except
+// the --max-* budgets turns the gate on.
+static bool ApplyCapabilityFlag(struct arguments *arguments, const char *key, const char *arg) {
+  const bool bare = arg == nullptr || arg[0] == '\0';
+  if (strcmp(key, "permission") == 0) {
+    arguments->capabilityEnabled = true;
+  } else if (strcmp(key, "permission-audit") == 0) {
+    arguments->capabilityAudit = true;
+    arguments->capabilityEnabled = true;
+  } else if (strcmp(key, "allow-all") == 0 || strcmp(key, "A") == 0) {
+    arguments->allowAll = true;
+    arguments->capabilityEnabled = true;
+  } else if (strcmp(key, "allow-fs") == 0) {
+    arguments->allowFs.push_back(bare ? "" : arg);
+    arguments->capabilityEnabled = true;
+  } else if (strcmp(key, "allow-fs-read") == 0) {
+    arguments->allowFsRead.push_back(bare ? "" : arg);
+    arguments->capabilityEnabled = true;
+  } else if (strcmp(key, "allow-fs-write") == 0) {
+    arguments->allowFsWrite.push_back(bare ? "" : arg);
+    arguments->capabilityEnabled = true;
+  } else if (strcmp(key, "deny-fs") == 0) {
+    arguments->denyFs.push_back(bare ? "" : arg);
+    arguments->capabilityEnabled = true;
+  } else if (strcmp(key, "allow-net") == 0) {
+    arguments->allowNet.push_back(bare ? "" : arg);
+    arguments->capabilityEnabled = true;
+  } else if (strcmp(key, "allow-net-connect") == 0) {
+    arguments->allowNetConnect.push_back(bare ? "" : arg);
+    arguments->capabilityEnabled = true;
+  } else if (strcmp(key, "allow-net-listen") == 0) {
+    arguments->allowNetListen.push_back(bare ? "" : arg);
+    arguments->capabilityEnabled = true;
+  } else if (strcmp(key, "deny-net") == 0) {
+    arguments->denyNet.push_back(bare ? "" : arg);
+    arguments->capabilityEnabled = true;
+  } else if (strcmp(key, "allow-env") == 0) {
+    arguments->allowEnv.push_back(bare ? "" : arg);
+    arguments->capabilityEnabled = true;
+  } else if (strcmp(key, "allow-env-read") == 0) {
+    arguments->allowEnvRead.push_back(bare ? "" : arg);
+    arguments->capabilityEnabled = true;
+  } else if (strcmp(key, "allow-env-write") == 0) {
+    arguments->allowEnvWrite.push_back(bare ? "" : arg);
+    arguments->capabilityEnabled = true;
+  } else if (strcmp(key, "deny-env") == 0) {
+    arguments->denyEnv.push_back(bare ? "" : arg);
+    arguments->capabilityEnabled = true;
+  } else if (strcmp(key, "allow-run") == 0) {
+    arguments->allowRun = true;
+    arguments->capabilityEnabled = true;
+  } else if (strcmp(key, "no-run") == 0) {
+    arguments->noRun = true;
+    arguments->capabilityEnabled = true;
+  } else if (strcmp(key, "no-fs-read") == 0) {
+    arguments->noFsRead = true;
+    arguments->capabilityEnabled = true;
+  } else if (strcmp(key, "no-fs-write") == 0) {
+    arguments->noFsWrite = true;
+    arguments->capabilityEnabled = true;
+  } else if (strcmp(key, "no-net-connect") == 0) {
+    arguments->noNetConnect = true;
+    arguments->capabilityEnabled = true;
+  } else if (strcmp(key, "no-net-listen") == 0) {
+    arguments->noNetListen = true;
+    arguments->capabilityEnabled = true;
+  } else if (strcmp(key, "no-env-read") == 0) {
+    arguments->noEnvRead = true;
+    arguments->capabilityEnabled = true;
+  } else if (strcmp(key, "no-env-write") == 0) {
+    arguments->noEnvWrite = true;
+    arguments->capabilityEnabled = true;
+  } else if (strcmp(key, "allow-native") == 0) {
+    if (bare) {
+      arguments->allowNativeAll = true;
+    } else {
+      arguments->allowNative.push_back(arg);
+    }
+    arguments->capabilityEnabled = true;
+  } else if (strcmp(key, "deny-native") == 0) {
+    if (!bare) {
+      arguments->denyNative.push_back(arg);
+    }
+    arguments->capabilityEnabled = true;
+  } else if (strcmp(key, "no-native") == 0) {
+    arguments->noNative = true;
+    arguments->capabilityEnabled = true;
+  } else if (strcmp(key, "allow-eval") == 0) {
+    arguments->allowEval = true;
+    arguments->capabilityEnabled = true;
+  } else if (strcmp(key, "no-eval") == 0) {
+    arguments->noEval = true;
+    arguments->capabilityEnabled = true;
+  } else if (strcmp(key, "allow-signal") == 0) {
+    arguments->signalAllow = true;
+    arguments->capabilityEnabled = true;
+  } else if (strcmp(key, "no-signal") == 0) {
+    arguments->noSignal = true;
+    arguments->capabilityEnabled = true;
+  } else if (strcmp(key, "allow-exit-handler") == 0) {
+    arguments->allowExitHandler = true;
+    arguments->capabilityEnabled = true;
+  } else if (strcmp(key, "no-exit-handler") == 0) {
+    arguments->noExitHandler = true;
+    arguments->capabilityEnabled = true;
+  } else if (strcmp(key, "allow-terminal") == 0) {
+    arguments->allowTerminal = true;
+    arguments->capabilityEnabled = true;
+  } else if (strcmp(key, "no-terminal") == 0) {
+    arguments->noTerminal = true;
+    arguments->capabilityEnabled = true;
+  } else if (strcmp(key, "allow-gc-collect") == 0) {
+    arguments->allowGcCollect = true;
+    arguments->capabilityEnabled = true;
+  } else if (strcmp(key, "no-gc-collect") == 0) {
+    arguments->noGcCollect = true;
+    arguments->capabilityEnabled = true;
+  } else if (strcmp(key, "timeout-ms") == 0) {
+    arguments->timeoutMs = bare ? 0 : atol(arg);
+    arguments->capabilityEnabled = true;
+  } else if (strcmp(key, "timeout-hard") == 0) {
+    arguments->timeoutHard = true;
+    arguments->capabilityEnabled = true;
+  } else {
+    return false;
+  }
+  return true;
+}
+
 static bool ParseOptionWin(struct arguments *arguments, const char *key, const char *arg) {
   // Short options like -j=disable pass "=disable" (with leading '=') through
   // GetOptionsWin's shortArg = &arg[j+1]. Long options --jit=disable have the
@@ -138,6 +296,11 @@ static bool ParseOptionWin(struct arguments *arguments, const char *key, const c
   // identically.
   if (arg != nullptr && arg[0] == '=') {
     ++arg;
+  }
+  // Capability flags share one binding point with the argp parser (see
+  // ApplyCapabilityFlag); everything else stays in this chain.
+  if (ApplyCapabilityFlag(arguments, key, arg)) {
+    return true;
   }
   if (strcmp(key, "verbose") == 0 || strcmp(key, "v") == 0) {
     arguments->lex = true;
@@ -183,57 +346,6 @@ static bool ParseOptionWin(struct arguments *arguments, const char *key, const c
     arguments->appTag = arg;
   } else if (strcmp(key, "app-version") == 0) {
     arguments->appVersion = arg;
-  } else if (strcmp(key, "permission") == 0) {
-    arguments->capabilityEnabled = true;
-  } else if (strcmp(key, "agent") == 0) {
-    arguments->agentBundle = true;
-    arguments->capabilityEnabled = true;
-  } else if (strcmp(key, "permission-audit") == 0) {
-    arguments->capabilityAudit = true;
-    arguments->capabilityEnabled = true;
-  } else if (strcmp(key, "allow-all") == 0 || strcmp(key, "A") == 0) {
-    arguments->allowAll = true;
-    arguments->capabilityEnabled = true;
-  } else if (strcmp(key, "allow-fs") == 0) {
-    arguments->allowFs.push_back(arg != nullptr ? arg : "");
-    arguments->capabilityEnabled = true;
-  } else if (strcmp(key, "deny-fs") == 0) {
-    arguments->denyFs.push_back(arg != nullptr ? arg : "");
-    arguments->capabilityEnabled = true;
-  } else if (strcmp(key, "allow-net") == 0) {
-    arguments->allowNet.push_back(arg != nullptr ? arg : "");
-    arguments->capabilityEnabled = true;
-  } else if (strcmp(key, "allow-env") == 0) {
-    arguments->allowEnv.push_back(arg != nullptr ? arg : "");
-    arguments->capabilityEnabled = true;
-  } else if (strcmp(key, "allow-run") == 0) {
-    arguments->allowRun = true;
-    arguments->capabilityEnabled = true;
-  } else if (strcmp(key, "allow-native") == 0) {
-    if (arg == nullptr || arg[0] == '\0') {
-      arguments->allowNativeAll = true;
-    } else {
-      arguments->allowNative.push_back(arg);
-    }
-    arguments->capabilityEnabled = true;
-  } else if (strcmp(key, "no-native") == 0) {
-    arguments->noNative = true;
-    arguments->capabilityEnabled = true;
-  } else if (strcmp(key, "allow-eval") == 0) {
-    arguments->allowEval = true;
-    arguments->capabilityEnabled = true;
-  } else if (strcmp(key, "timeout-ms") == 0) {
-    arguments->timeoutMs = arg != nullptr ? atol(arg) : 0;
-    arguments->capabilityEnabled = true;
-  } else if (strcmp(key, "timeout-hard") == 0) {
-    arguments->timeoutHard = true;
-    arguments->capabilityEnabled = true;
-  } else if (strcmp(key, "allow-signal") == 0) {
-    arguments->signalAllow = true;
-    arguments->capabilityEnabled = true;
-  } else if (strcmp(key, "no-eval") == 0) {
-    arguments->noEval = true;
-    arguments->capabilityEnabled = true;
   } else if (strcmp(key, "max-heap") == 0) {
     arguments->maxHeapBytes = arg != nullptr ? atol(arg) : 0;
   } else if (strcmp(key, "max-output-bytes") == 0) {
@@ -377,13 +489,11 @@ static struct argp_option options[] = {
   {"app-tag", 9, "<TAG>", 0, "Application tag for the packed trailer (default: output file name)"},
   {"app-version", 10, "<VER>", 0, "Release string advertised to the packed app via AL_APP_VERSION"},
   {"permission", 11, 0, 0, "Enable the capability gate: fs/net/env/spawn default-deny"},
-  {"agent", 12, 0, 0,
-   "Agent bundle: permission gate + spawn/eval/native denied + signal protection + 10min hard timeout"},
   {"permission-audit", 13, 0, 0, "Record capability violations on stderr instead of denying"},
-  {"allow-all", 'A', 0, 0, "Grant every capability (escape valve; overrides all denials)"},
-  {"allow-fs", 14, "<PATH>", 0, "Allow filesystem access under PATH (repeatable; no PATH = all)"},
-  {"deny-fs", 15, "<PATH>", 0, "Deny filesystem access under PATH (repeatable; wins over --allow-fs)"},
-  {"allow-net", 16, "<HOST>", 0, "Allow network access to HOST (repeatable; no HOST = all)"},
+  {"allow-all", 'A', 0, 0, "Grant every capability (escape valve; never overrides --no-* unconditional denials)"},
+  {"allow-fs", 14, "<PATH>", 0, "Allow filesystem READ+WRITE access under PATH (repeatable; no PATH = all)"},
+  {"deny-fs", 15, "<PATH>", 0, "Deny filesystem access under PATH (repeatable; wins over every fs allow)"},
+  {"allow-net", 16, "<HOST>", 0, "Allow network CONNECT+LISTEN for HOST (repeatable; no HOST = all)"},
   {"allow-env", 17, "<VAR>", 0, "Allow environment variable VAR (repeatable; no VAR = all)"},
   {"allow-run", 18, 0, 0, "Allow spawning subprocesses (os.system/popen/spawn/pty.spawn/kill)"},
   {"allow-native", 19, "<MOD>", 0, "Allow loading native module MOD (repeatable; no MOD = all)"},
@@ -392,7 +502,36 @@ static struct argp_option options[] = {
   {"timeout-ms", 22, "<MS>", 0, "Wall-clock budget in ms (0 = none); requires the permission gate"},
   {"timeout-hard", 23, 0, 0, "With --timeout-ms: abort via the watchdog instead of a catchable error"},
   {"allow-signal", 24, 0, 0, "Allow signal.enableSignals/waitSignal in gated mode"},
-  {"no-eval", 25, 0, 0, "Forbid eval/exec (solo gate: resource doors stay open)"},
+  {"no-eval", 25, 0, 0, "Forbid eval/exec (solo gate: resource gates stay open; overrides --allow-eval and -A)"},
+  {"allow-fs-read", 32, "<PATH>", 0, "Allow filesystem READ access under PATH (repeatable; no PATH = all)"},
+  {"allow-fs-write", 33, "<PATH>", 0, "Allow filesystem WRITE access under PATH (repeatable; no PATH = all)"},
+  {"allow-net-connect", 34, "<HOST>", 0, "Allow network CONNECT to HOST (repeatable; no HOST = all)"},
+  {"allow-net-listen", 35, "<HOST>", 0, "Allow network LISTEN on HOST (repeatable; no HOST = all)"},
+  {"deny-net", 36, "<HOST>", 0, "Deny network access to HOST (repeatable; wins over every net allow)"},
+  {"allow-env-read", 37, "<VAR>", 0, "Allow reading environment variable VAR (repeatable; no VAR = all)"},
+  {"allow-env-write", 38, "<VAR>", 0, "Allow writing environment variable VAR (repeatable; no VAR = all)"},
+  {"deny-env", 39, "<VAR>", 0, "Deny environment variable VAR (repeatable; wins over every env allow)"},
+  {"deny-native", 40, "<MOD>", 0, "Deny loading native module MOD (repeatable; wins over every native allow)"},
+  {"no-run", 41, 0, 0, "Forbid spawning subprocesses (overrides --allow-run and -A)"},
+  {"no-fs-read", 45, 0, 0,
+   "Forbid every filesystem read (overrides all fs grants and -A; effective in ungated runs too)"},
+  {"no-fs-write", 46, 0, 0,
+   "Forbid every filesystem write (overrides all fs grants and -A; effective in ungated runs too)"},
+  {"no-net-connect", 47, 0, 0,
+   "Forbid every network connect (overrides all net grants and -A; effective in ungated runs too)"},
+  {"no-net-listen", 48, 0, 0,
+   "Forbid every network listen (overrides all net grants and -A; effective in ungated runs too)"},
+  {"no-env-read", 49, 0, 0,
+   "Forbid every environment read (overrides all env grants and -A; effective in ungated runs too)"},
+  {"no-env-write", 50, 0, 0,
+   "Forbid every environment write (overrides all env grants and -A; effective in ungated runs too)"},
+  {"allow-exit-handler", 42, 0, 0, "Allow registerExitHandler in gated mode (denied by default)"},
+  {"no-exit-handler", 52, 0, 0, "Forbid registerExitHandler (overrides --allow-exit-handler and -A)"},
+  {"allow-terminal", 43, 0, 0, "Allow terminal raw-mode operations in gated mode"},
+  {"no-terminal", 53, 0, 0, "Forbid terminal raw-mode operations (overrides --allow-terminal and -A)"},
+  {"allow-gc-collect", 44, 0, 0, "Allow gc.collect in gated mode"},
+  {"no-gc-collect", 54, 0, 0, "Forbid gc.collect (overrides --allow-gc-collect and -A)"},
+  {"no-signal", 51, 0, 0, "Forbid signal.enableSignals/waitSignal (overrides --allow-signal and -A)"},
   {"max-heap", 26, "<BYTES>", 0, "GC heap footprint ceiling (soft budget error; wins per run)"},
   {"max-output-bytes", 27, "<BYTES>", 0, "stdout byte ceiling (catchable budget error; stderr not counted)"},
   {"max-fs-bytes", 28, "<BYTES>", 0, "per-call fs write-size ceiling (writeFile/writeBytes/appendFile)"},
@@ -412,6 +551,59 @@ static error_t ParseOption(int key, char *arg, struct argp_state *state) {
   }
   struct arguments *arguments = (struct arguments *)state->input;
   LOG_D << "key: " << std::hex << key;
+  // Capability flags share one binding point with the hand-rolled parser
+  // (see ApplyCapabilityFlag); argp hands over the long name for each key.
+  static const struct {
+    int key;
+    const char *name;
+  } kCapabilityKeys[] = {
+    {11, "permission"},
+    {13, "permission-audit"},
+    {'A', "allow-all"},
+    {14, "allow-fs"},
+    {32, "allow-fs-read"},
+    {33, "allow-fs-write"},
+    {15, "deny-fs"},
+    {16, "allow-net"},
+    {34, "allow-net-connect"},
+    {35, "allow-net-listen"},
+    {36, "deny-net"},
+    {17, "allow-env"},
+    {37, "allow-env-read"},
+    {38, "allow-env-write"},
+    {39, "deny-env"},
+    {18, "allow-run"},
+    {41, "no-run"},
+    {45, "no-fs-read"},
+    {46, "no-fs-write"},
+    {47, "no-net-connect"},
+    {48, "no-net-listen"},
+    {49, "no-env-read"},
+    {50, "no-env-write"},
+    {19, "allow-native"},
+    {40, "deny-native"},
+    {20, "no-native"},
+    {21, "allow-eval"},
+    {25, "no-eval"},
+    {24, "allow-signal"},
+    {51, "no-signal"},
+    {42, "allow-exit-handler"},
+    {52, "no-exit-handler"},
+    {43, "allow-terminal"},
+    {53, "no-terminal"},
+    {44, "allow-gc-collect"},
+    {54, "no-gc-collect"},
+    {22, "timeout-ms"},
+    {23, "timeout-hard"},
+  };
+  for (const auto &entry : kCapabilityKeys) {
+    if (entry.key == key) {
+      if (!ApplyCapabilityFlag(arguments, entry.name, arg)) {
+        return ARGP_ERR_UNKNOWN;
+      }
+      return 0;
+    }
+  }
   switch (key) {
     case 'v':
       arguments->lex = true;
@@ -494,89 +686,6 @@ static error_t ParseOption(int key, char *arg, struct argp_state *state) {
 
     case 8:
       arguments->uninstallApp = true;
-      break;
-
-    case 11:
-      arguments->capabilityEnabled = true;
-      break;
-
-    case 12:
-      arguments->agentBundle = true;
-      arguments->capabilityEnabled = true;
-      break;
-
-    case 13:
-      arguments->capabilityAudit = true;
-      arguments->capabilityEnabled = true;
-      break;
-
-    case 'A':
-      arguments->allowAll = true;
-      arguments->capabilityEnabled = true;
-      break;
-
-    case 14:
-      arguments->allowFs.push_back(arg != nullptr ? arg : "");
-      arguments->capabilityEnabled = true;
-      break;
-
-    case 15:
-      arguments->denyFs.push_back(arg != nullptr ? arg : "");
-      arguments->capabilityEnabled = true;
-      break;
-
-    case 16:
-      arguments->allowNet.push_back(arg != nullptr ? arg : "");
-      arguments->capabilityEnabled = true;
-      break;
-
-    case 17:
-      arguments->allowEnv.push_back(arg != nullptr ? arg : "");
-      arguments->capabilityEnabled = true;
-      break;
-
-    case 18:
-      arguments->allowRun = true;
-      arguments->capabilityEnabled = true;
-      break;
-
-    case 19:
-      if (arg == nullptr || arg[0] == '\0') {
-        arguments->allowNativeAll = true;
-      } else {
-        arguments->allowNative.push_back(arg);
-      }
-      arguments->capabilityEnabled = true;
-      break;
-
-    case 20:
-      arguments->noNative = true;
-      arguments->capabilityEnabled = true;
-      break;
-
-    case 21:
-      arguments->allowEval = true;
-      arguments->capabilityEnabled = true;
-      break;
-
-    case 22:
-      arguments->timeoutMs = arg != nullptr ? atol(arg) : 0;
-      arguments->capabilityEnabled = true;
-      break;
-
-    case 23:
-      arguments->timeoutHard = true;
-      arguments->capabilityEnabled = true;
-      break;
-
-    case 24:
-      arguments->signalAllow = true;
-      arguments->capabilityEnabled = true;
-      break;
-
-    case 25:
-      arguments->noEval = true;
-      arguments->capabilityEnabled = true;
       break;
 
     case 26:

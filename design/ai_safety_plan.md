@@ -10,9 +10,9 @@
 
 | 决策 | 内容 |
 |---|---|
-| D1 默认姿态：**分层默认** | 普通运行保持全信任（Node 的 seat belt 定位）；`--agent` 快捷旗标一次性启用硬管控组合包（fs/net/env/spawn 默认拒绝 + 资源配额 + 信号保护 + no-eval），agent 场景一条命令进入受限执行。不采用 Deno 式全局默认拒绝 |
+| D1 默认拒绝规则：**分层默认** | 普通运行保持全信任（Node 的 seat belt 定位）；场景配方一次性表达硬管控（SPEC §20.11：agent 配方 = 门控默认拒绝 + 资源配额 + 信号保护 + 超时），agent 场景一条命令进入受限执行。不采用 Deno 式全局默认拒绝 |
 | D2 门控粒度：Deno 式可限定范围授权 | `--allow-*` 按目录/host/变量名限粒度，`--deny-*` 覆盖 `--allow-*`，`-A` 逃生阀；权限不是开关而是范围规则 |
-| D3 配额语义：软硬双轨 | 软超限抛**可捕获**异常（agent 可降级续跑）；硬超限走看门狗终态（dump + 强制终止）。`--agent` 组合包默认硬，单项旗标可配软 |
+| D3 配额语义：软硬双轨 | 软超限抛**可捕获**异常（agent 可降级续跑）；硬超限走看门狗终态（dump + 强制终止）。硬语义由 `--timeout-hard` 显式给出，单项选项可配软 |
 | D4 语言层只管语义级门控与 VM 原生配额 | OS 沙箱（Landlock/Seatbelt/AppContainer）只编排不实现；原生模块行为、子进程内部、凭证隔离明确划出（§8） |
 
 ## 1. 威胁模型与分层职责
@@ -61,7 +61,7 @@
 
 ## 3. 层 1：能力门控
 
-### 3.1 旗标语法（D2）
+### 3.1 选项语法（D2）
 
 ```
 al --allow-fs=<dir>... --allow-net=<host>... --allow-env=VAR... \
@@ -70,20 +70,22 @@ al --allow-fs=<dir>... --allow-net=<host>... --allow-env=VAR... \
    --deny-fs=/etc --deny-net=internal.corp script.al
 ```
 
-- **默认全拒**（`--agent` 或显式 `--permission` 时）；普通运行不受影响（D1）
+- **默认全拒**（`--permission` 门控下）；普通运行不受影响（D1）
 - `--deny-*` 永远覆盖 `--allow-*`（先给大类再抠敏感子集）；`-A/--allow-all` 逃生阀
 - 权限配置可写入项目文件，但加载时机在权限模型生效之后（§1.2 教训三）
 
-### 3.2 `--agent` 组合包（D1）
+### 3.2 场景配方（原 `--agent` 组合包）
 
-`--agent` 等价于：`--permission`（进入门控模式、fs/net/env/spawn 默认拒绝）+ `--timeout-ms`（若未显式给值取默认硬预算）+ `--max-output-bytes` 默认值 + 信号保护表启用（§5）+ `--no-eval` + exit handler 超时（§5）。单项旗标可覆盖组合包内任何一项。组合包精确清单在 SPEC 新章节中钉死，随版本演进只加严不减配。
+不设预设选项：场景由细粒度选项组合而成，典型配方表钉在 SPEC §20.11。agent 沙箱场景的配方为 `--permission --timeout-ms=600000 --timeout-hard`（门控 + 硬预算；spawn/eval/exit-handler 等由门控默认拒绝天然覆盖）。§20.11 覆盖 agent 沙箱、只读执行、受限网络/文件访问、环境变量白名单、资源限流、审计观测、运行时降权等场景族。
 
 ### 3.3 拦截面与门控清单
 
 - **原生模块**：`LangModuleApi` 注册/调用边界插门层——fs（open/read/write/remove/rename/chmod 族）、os（system/popen/spawn/kill/setEnv/unsetEnv/chDir/chmod）、socket（全部）、http（全部 + server）、pty.spawn、signal（enable/wait）、debug（breakPoint/printExpr）、gc.collect、time.sleep 不设门（无副作用）
 - **内建**：`eval`/`exec`（§6）、`exit`/`registerExitHandler`（§5）、`setRawMode`/`feedInput`/`readRaw`、`panic` 不设门（脚本自杀面，配额管）
 - 判定失败的统一出口：抛 `CapabilityError`（§3.4）；audit 模式（§3.6）只记录
-- 门配置为宿主注入的 C++ 层不可变结构（VM 构造时定型），**不走环境变量**（§2.2 旋钮改写教训）；`os.setEnv` 对权限配置无影响面
+- 门配置为宿主注入的 C++ 层结构（VM 构造时定型），**不走环境变量**（§2.2 旋钮改写教训）；`os.setEnv` 对权限配置无影响面；脚本侧运行时只能收窄（revoke 与配额/预算调低 API，§3.7）
+- **CLI 选项分层**（粒度由粗到细，无预设选项）：L0 默认拒绝规则（`--permission` 开启门控后未授予即拒绝；`--no-eval` 附加 solo 门）→ L1 授予（`--allow-*`，fs/net/env 按读/写、连/听、读/写方向拆分，旧三选项保持双向语义）→ L2 拒绝（`--deny-*` 清单 + **全套 `--no-*` 无条件拒绝，覆盖全部 13 个能力种类**，优先于 `-A` 与一切授予，非门控运行同样生效）→ L3 预算（`--max-*`/`--timeout-*`）。判定顺序：无条件拒绝与清单最优先，`-A` 其次，然后是授予与默认拒绝。**完整性约束**：每个 CapabilityKind 必须同时具备 `--allow-*` 与 `--no-*` 选项（新增能力种类时同步补齐两个选项）；toggle 类在门控下统一默认拒绝（exit.handler 与其余 toggle 一致）。原生模块导入默认放行（标准库经 dlopen 装载，`import fs` 必须可用，函数级门是真边界）；场景组合配方钉在 SPEC §20.11
+- 双平台解析器（argp 与 Win/macOS 手写链）共享单一选项绑定函数（`ApplyCapabilityFlag`），选项语义不允许两表漂移
 
 ### 3.4 CapabilityError
 
@@ -110,17 +112,17 @@ al --allow-fs=<dir>... --allow-net=<host>... --allow-env=VAR... \
 
 ## 4. 层 2：资源配额（D3 软硬双轨）
 
-| 配额 | 旗标 | 软语义 | 硬语义 | 实现落点 |
+| 配额 | 选项 | 软语义 | 硬语义 | 实现落点 |
 |---|---|---|---|---|
 | 墙钟总预算 | `--timeout-ms N` | 抛可捕获 `BudgetExceededError`（属性 `.kind="time"`） | 走看门狗 DumpAndAbort 终态，退出码 124 | 节拍检查点累计 deadline（sysmon SIGURG 通道）；原生调用驻留见 §4.5 |
-| 堆上限 | `--max-heap M`（字节） | 抛可捕获 `AllocationError` | 同旗标 `hard` 变体终态 | `gc_collector.h:957` 棘轮旁加硬顶判定 |
+| 堆上限 | `--max-heap M`（字节） | 抛可捕获 `AllocationError` | 同选项 `hard` 变体终态 | `gc_collector.h:957` 棘轮旁加硬顶判定 |
 | stdout 输出量 | `--max-output-bytes N` | 抛可捕获 `BudgetExceededError`（`.kind="output"`） | 硬模式直接终止写协程 | stdout 协作写路径计数（`lang/c/vm/core/io/stdio.cc`）；防 agent 上下文洪泛的关键项 |
 | 单文件写入 | `--max-fs-bytes N` | `CapabilityError` 同族可捕获异常 | — | fs 模块 write 路径 |
 | 协程数量 | `--max-coroutines N` | spawn 处抛可捕获 RuntimeError | — | 调度器创建计数（worker 线程池已有 1..64 钳制先例，`core/mn/scheduler.cc`） |
 | 输出转义过滤 | `--filter-ansi` | — | — | stdout/pty 写出时剥离 ANSI 转义序列（WASI 实践，防 TUI 注入） |
 
 - 配额判定全部挂节拍检查点/写路径单点，零常态开销（预算关闭时与现有深度上限同价）
-- 软超限异常可被 `catch`；`--agent` 默认硬模式（D3），单项 `soft` 后缀切换
+- 软超限异常可被 `catch`；硬语义走 `--timeout-hard` 显式选项（D3）
 
 ### 4.5 原生调用驻留盲区
 
@@ -130,7 +132,7 @@ al --allow-fs=<dir>... --allow-net=<host>... --allow-env=VAR... \
 
 ## 5. 层 3：退出与信号治理
 
-受限模式（`--permission`/`--agent`）下生效，普通运行不变：
+受限模式（`--permission`）下生效，普通运行不变：
 
 1. **保护信号表**：`SIGTERM`/`SIGINT`/`SIGQUIT`/`SIGUSR1`/`SIGUSR2` 加入不可等待表（模式复制 `signal_module.cc:108-112` 的 SIGURG 先例）——脚本 `enableSignals/waitSignal` 对表内信号抛 `CapabilityError`（无门控模式仍可等待，保持普通用法不变）
 2. **exit 不可拦截**：`exit()`/`sys.exit` 抛出的 `SystemExit` 在受限模式下绕过 `catch`（仅 `finally` 垫运行，复用 panic 的展开语义 SPEC §14.6.1）
@@ -152,7 +154,7 @@ al --allow-fs=<dir>... --allow-net=<host>... --allow-env=VAR... \
 ## 7. 层 5：Agent 工具链配套
 
 1. **`al run --json` 事件合流**：`events` 词汇表统一定义——`capability_denied`、`capability_audit`、`budget_exceeded`、`native_call_resident`、`signal_protected`、`exit_forced`；每事件带 `capability/resource/line` 字段。诊断形状与错误码归 `ai_affinity_plan.md` §3.1/§3.5
-2. **静态能力预扫描**：`al --capability-scan script.al`——解析 import 图 + 模块函数调用点，输出该脚本"需要的能力清单"（fs 写、net host、spawn、eval...），供 agent 宿主在运行前生成 `--allow-*` 参数或人审。扫描器放 `lang/lsp/`（与诊断同源的前端），清单格式与 §3.1 旗标一一对应
+2. **静态能力预扫描**：`al --capability-scan script.al`——解析 import 图 + 模块函数调用点，输出该脚本"需要的能力清单"（fs 写、net host、spawn、eval...），供 agent 宿主在运行前生成 `--allow-*` 参数或人审。扫描器放 `lang/lsp/`（与诊断同源的前端），清单格式与 §3.1 选项一一对应
 3. **permission broker 接口**：`AL_PERMISSION_BROKER`（受限模式下生效）——所有门判定经 unix domain socket 问外部策略进程，broker 失联即拒绝并终止进程（Deno broker 模式：判定外置、失败封闭）。首版只在门层留接口，代理实现是宿主侧职责
 4. **嵌入宿主能力子集**：`LangModuleApi`/`c_api.h` 增加配额与门配置注入 API（`SetCapabilityPolicy`/`SetBudgets`），apy（`py/`）进程内嵌入默认继承宿主全权、可显式收窄——嵌入面与 CLI 面同一门层实现
 
@@ -164,13 +166,13 @@ al --allow-fs=<dir>... --allow-net=<host>... --allow-env=VAR... \
 - `--allow-native` 列出的模块直发系统调用，语言层门控对其内部行为无效
 - `os.spawn` 出的子进程继承 OS 权限，不继承 ALang 能力规则（进程级边界归 OS 沙箱编排，§9）
 - 凭证不落地、整机 egress、多租户隔离是容器/部署层职责
-- 门控/配额是**治理层**（约束 AI 写错、限制 agent 影响范围），不是安全边界（对抗恶意攻击者需 OS/容器层配合）——Node "seat belt" 定位与 Deno "security boundary" 定位之间的现实立场：`--agent` 组合包目标是**防失控**，不宣称防恶意
+- 门控/配额是**治理层**（约束 AI 写错、限制 agent 影响范围），不是安全边界（对抗恶意攻击者需 OS/容器层配合）——Node "seat belt" 定位与 Deno "security boundary" 定位之间的现实立场：场景配方（§20.11）目标是**防失控**，不宣称防恶意
 
 ## 9. 阶段划分
 
 | 优先级 | 内容 | 提交切分 |
 |---|---|---|
-| P0 | 门层骨架（VM 构造时注入的不可变策略结构）+ `CapabilityError` + fs/net/env/run 四门 + `--agent` 组合包 + `--no-eval`/`--no-native` + 信号保护表 + audit 模式 + `--timeout-ms` 硬/软双语义 | 门层与异常类先行（含 SPEC 章节骨架）；四门逐模块小步提交，每步带 `tests/safety/` 守卫；信号治理独立提交 |
+| P0 | 门层骨架（VM 构造时注入的不可变策略结构）+ `CapabilityError` + fs/net/env/run 四门 + 场景配方（§20.11）+ `--no-eval`/`--no-native` + 信号保护表 + audit 模式 + `--timeout-ms` 硬/软双语义 | 门层与异常类先行（含 SPEC 章节骨架）；四门逐模块小步提交，每步带 `tests/safety/` 守卫；信号治理独立提交 |
 | P1 | `--max-heap`/`--max-output-bytes`/`--max-fs-bytes`/`--max-coroutines` + `capability.query/request/revoke` + 静态能力预扫描 + `al run --json` events 合流 + exit handler 超时 | 配额逐项提交（软硬语义各带钉测）；预扫描与 JSON 输出独立提交 |
 | P2 | permission broker 接口 + OS 沙箱编排（`--sandbox-os` 策略对象）+ bundle 签名信任链 + 嵌入宿主 API 收窄 + `--filter-ansi` | 逐项独立设计单 |
 

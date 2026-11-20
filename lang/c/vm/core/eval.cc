@@ -791,7 +791,7 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
       if (IsStaleExceptionHandler(handler)) {
         continue;
       }
-      // Panic unwinding skips catch handlers; finally pads run.
+      // Panic unwinding skips catch handlers; finally blocks run.
       if ((ex.isPanic() || ex.isUncatchable()) && !handler.isFinally) {
         continue;
       }
