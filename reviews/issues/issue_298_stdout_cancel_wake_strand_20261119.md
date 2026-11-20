@@ -4,7 +4,11 @@
 - **风险**：**高**——TUI/多协程写 stdout 的宿主应用在 cancel 竞争下可稳定复现 30s 静默楔死
   （watchdog `quiescent blocking pump` 击杀，SIGABRT）；本 session 以蒸馏用例 10/10 复现。
 - **日期**：2026-11-19（以 crash 目录取证为引子的蒸馏扫描发现）
-- **状态**: open（两个契约缺口已修 `4e1e77691`；残余搁浅面仍开，见「根因方向」③）
+- **状态**: resolved（2026-11-20 闭环：两个契约缺口已修 `4e1e77691`，守卫
+  `tests/pty/test_stdout_cancel_wakeup.al` 双构建三轮绿；「StopEventLoop 闩锁
+  残余面」经复验为 harness 缺陷假象——驱动的 `pty.poll()` 按退出码语义误用
+  （契约：true=运行中，false=已退出，见 `test_pty_lifecycle.al`），29.1s
+  "搁浅" 实为驱动在已退出子进程上空转至自身 deadline，子进程侧无挂起）
 
 ## 观测行为（实测，release 与 ASan 构建均可复现）
 
@@ -21,11 +25,11 @@
    两者均违反 `FinishCoro` 注释明示的契约（"The dead frame must not hold
    waiter entries in any primitive: a handoff to a dead waiter silently
    loses the value (its wake is rejected)"）。
-3. 残余面（未修）：修复后 `cancel_mixed` 经 pty 驱动（持续背压）仍 ~30s 搁浅，
-   需驱动端关闭 pty master（EIO）才解锁。证据指向 `StdoutWritableCallback`
-   的 `lang::StopEventLoop`（drain 完成 → 停循环）与后续 park 形态（sleep/
-   stdout）的交互：循环闩锁在 stopped，timer/注册依赖泵重入的路径被搁浅；
-   ASan 楔死轮另观测到 `stdoutBackoffArmed_` 零进度退避与 dismiss 的组合。
+3. ~~残余面（未修）~~（2026-11-20 复验撤销）：修复后驱动侧观测到的 ~29s
+   "搁浅" 为 harness 缺陷——`pty.poll()` 被按退出码消费，而其契约是运行中
+   返回 true；子进程实际早已正常退出（COROTRACE：main `finish-coro
+   faulted=0`），驱动在已退出子进程上空转至自身 30s deadline。修正 poll
+   语义后全部 cancel 形态 1-2s 干净退出（12/12，无 watchdog 击杀）。
 
 ## 影响
 
