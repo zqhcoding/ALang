@@ -126,6 +126,22 @@ static LangSlot ProbeListConsume(LangModuleApi *api, LangSlot *args, int argc) {
   return api->MakeVoid();
 }
 
+// Variadic int probe: reports the delivered arg count and the sum of the
+// int args. The method-frame arg-delivery repro (test_native_method_
+// frame_args.al) drives it with 15 positional ints from a class method.
+static LangSlot ProbeSumArgs(LangModuleApi *api, LangSlot *args, int argc) {
+  int64_t sum = 0;
+  for (int i = 0; i < argc; ++i) {
+    if (args[i].type == LANG_SLOT_INT) {
+      sum += args[i].value.intVal;
+    }
+  }
+  LangSlot out = api->MakeDict(api);
+  api->DictPut(api, &out, api->MakeString("argc"), api->MakeInt(argc));
+  api->DictPut(api, &out, api->MakeString("sum"), api->MakeInt(sum));
+  return out;
+}
+
 static LangSlot ProbeThrowPlain(LangModuleApi *api, LangSlot *, int) {
   api->ThrowError(api, "probe-plain-error");
   return api->MakeVoid();
@@ -314,6 +330,7 @@ extern "C" AL_API int LangModuleInit(LangModuleApi *api) {
   api->RegisterFunction(api, "makeUnconsumed", ProbeMakeUnconsumed, 0);
   api->RegisterFunction(api, "objRoundtrip", ProbeObjRoundtrip, 0);
   api->RegisterFunction(api, "listConsume", ProbeListConsume, 1);
+  api->RegisterFunction(api, "sumArgs", ProbeSumArgs, -1);
   api->RegisterFunction(api, "throwPlain", ProbeThrowPlain, 0);
   api->RegisterFunction(api, "throwTyped", ProbeThrowTyped, 0);
   api->RegisterFunction(api, "throwEx", ProbeThrowEx, 0);
