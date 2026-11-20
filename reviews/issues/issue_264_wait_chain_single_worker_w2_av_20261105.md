@@ -47,3 +47,19 @@ set AL_CO_MN=0
 output\bin\al tests\coroutine\test_co_wait_chain_native_stack.al
 # rc=-1073741819 (0xC0000005)，4/4 确定性；macOS 同命令 rc=0
 ```
+
+## 2026-11-20 蓝军审计追加（Linux 面）
+
+dp（deepin/gcc，HEAD `4f6573c71` + cli 修复补丁）单 worker 实机复现同族：
+
+```bash
+AL_CO_MN=0 output/bin/al tests/coroutine/test_co_wait_chain_native_stack.al
+# rc=139 SIGSEGV（crash dump 落 alang_crash；dump 无符号——release 剥离，
+# frame[2] 起为 libc/al 混合帧，行级归因待红方带符号复跑）
+```
+
+- dp 聚焦套件 --fresh single-worker 轮同红（445/447 之一）；
+- macOS 同测试 rc=0（原观测不变）；
+- 面从 w2 专属扩展为「w2 + dp 双平台、单 worker 专属」——非 Windows 事件
+  环独有，#214 抢占通道/深链嵌套泵的单 worker 形态嫌疑升级；
+- 状态维持 open（红方 bisect 域），w2/dp 两门禁均挂预期红。

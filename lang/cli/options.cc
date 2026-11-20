@@ -84,79 +84,6 @@ static int FindArgBoundary(int argc, char **argv) {
   return argc;
 }
 
-#if defined(_WIN32) || defined(__APPLE__)
-
-static void PrintUsage() {
-  std::cerr << "Usage: al [OPTIONS] [*.al or 'code string'] [-- script-options...]" << std::endl;
-  std::cerr << "  -v, --verbose     Print verbose output (tokens, AST, bytecode)" << std::endl;
-  std::cerr << "  -s, --silent      Don't print compile output" << std::endl;
-  std::cerr << "  -l, --lex         Print lexer tokens" << std::endl;
-  std::cerr << "  -p, --parse       Print parser AST" << std::endl;
-  std::cerr << "  -c, --compile     Print compiler bytecode" << std::endl;
-  std::cerr << "  -t, --timing      Print phase timing" << std::endl;
-  std::cerr << "  -r, --run[=disable]  Interpret code (default: enabled)" << std::endl;
-  std::cerr << "  -o, --output FILE Output bytecode to FILE" << std::endl;
-  std::cerr << "  --code CODE       Execute code string" << std::endl;
-  std::cerr << "  -b, --bytecode-cache[=disable]  Enable module bytecode cache" << std::endl;
-  std::cerr << "  -j, --jit[=disable]  Enable JIT compilation" << std::endl;
-  std::cerr << "  --jit-dump        Dump JIT compiled machine code to stderr" << std::endl;
-  std::cerr << "  -f, --from-cache  Run from .alc bytecode cache" << std::endl;
-  std::cerr << "  -B, --bundle      Create .alb bundle directory" << std::endl;
-  std::cerr << "  --bundle-output DIR  Output bundle directory path" << std::endl;
-  std::cerr << "  --pack            Create a self-extracting single-file executable" << std::endl;
-  std::cerr << "  --pack-lib FILE   Extra file copied into the packed payload (repeatable)" << std::endl;
-  std::cerr << "  --app-tag TAG     Application tag for the packed trailer (default: output file name)" << std::endl;
-  std::cerr << "  --app-version VER Release string advertised to the packed app via AL_APP_VERSION" << std::endl;
-  std::cerr << "  --permission      Enable the capability gate (fs/net/env/spawn default-deny)" << std::endl;
-  std::cerr << "  --permission-audit  Record capability violations on stderr instead of denying" << std::endl;
-  std::cerr << "  -A, --allow-all   Grant every capability (never overrides --no-* unconditional denials)" << std::endl;
-  std::cerr << "  --allow-fs PATH   Allow filesystem READ+WRITE access under PATH (repeatable)" << std::endl;
-  std::cerr << "  --allow-fs-read PATH   Allow filesystem READ access under PATH (repeatable)" << std::endl;
-  std::cerr << "  --allow-fs-write PATH  Allow filesystem WRITE access under PATH (repeatable)" << std::endl;
-  std::cerr << "  --deny-fs PATH    Deny filesystem access under PATH (wins over every fs allow)" << std::endl;
-  std::cerr << "  --allow-net HOST  Allow network CONNECT+LISTEN for HOST (repeatable)" << std::endl;
-  std::cerr << "  --allow-net-connect HOST  Allow network CONNECT to HOST (repeatable)" << std::endl;
-  std::cerr << "  --allow-net-listen HOST   Allow network LISTEN on HOST (repeatable)" << std::endl;
-  std::cerr << "  --deny-net HOST   Deny network access to HOST (wins over every net allow)" << std::endl;
-  std::cerr << "  --allow-env VAR   Allow reading+writing environment variable VAR (repeatable)" << std::endl;
-  std::cerr << "  --allow-env-read VAR   Allow reading environment variable VAR (repeatable)" << std::endl;
-  std::cerr << "  --allow-env-write VAR  Allow writing environment variable VAR (repeatable)" << std::endl;
-  std::cerr << "  --deny-env VAR    Deny environment variable VAR (wins over every env allow)" << std::endl;
-  std::cerr << "  --allow-run       Allow spawning subprocesses" << std::endl;
-  std::cerr << "  --no-run          Forbid spawning subprocesses (overrides --allow-run and -A)" << std::endl;
-  std::cerr << "  --no-fs-read      Forbid every filesystem read (overrides all fs grants and -A)" << std::endl;
-  std::cerr << "  --no-fs-write     Forbid every filesystem write (overrides all fs grants and -A)" << std::endl;
-  std::cerr << "  --no-net-connect  Forbid every network connect (overrides all net grants and -A)" << std::endl;
-  std::cerr << "  --no-net-listen   Forbid every network listen (overrides all net grants and -A)" << std::endl;
-  std::cerr << "  --no-env-read     Forbid every environment read (overrides all env grants and -A)" << std::endl;
-  std::cerr << "  --no-env-write    Forbid every environment write (overrides all env grants and -A)" << std::endl;
-  std::cerr << "  --allow-native MOD  Allow loading native module MOD (repeatable)" << std::endl;
-  std::cerr << "  --deny-native MOD Deny loading native module MOD (wins over every native allow)" << std::endl;
-  std::cerr << "  --no-native       Forbid loading any native module" << std::endl;
-  std::cerr << "  --allow-eval      Allow eval/exec in gated mode" << std::endl;
-  std::cerr << "  --no-eval         Forbid eval/exec (resource doors stay open; overrides --allow-eval and -A)"
-            << std::endl;
-  std::cerr << "  --allow-signal    Allow signal.enableSignals/waitSignal in gated mode" << std::endl;
-  std::cerr << "  --no-signal       Forbid signal.enableSignals/waitSignal (overrides --allow-signal and -A)"
-            << std::endl;
-  std::cerr << "  --allow-exit-handler  Allow registerExitHandler in gated mode (denied by default)" << std::endl;
-  std::cerr << "  --no-exit-handler  Forbid registerExitHandler (overrides --allow-exit-handler and -A)" << std::endl;
-  std::cerr << "  --allow-terminal  Allow terminal raw-mode operations in gated mode" << std::endl;
-  std::cerr << "  --no-terminal     Forbid terminal raw-mode operations (overrides --allow-terminal and -A)"
-            << std::endl;
-  std::cerr << "  --allow-gc-collect  Allow gc.collect in gated mode" << std::endl;
-  std::cerr << "  --no-gc-collect   Forbid gc.collect (overrides --allow-gc-collect and -A)" << std::endl;
-  std::cerr << "  --max-heap BYTES  GC heap footprint ceiling" << std::endl;
-  std::cerr << "  --max-output-bytes BYTES  stdout byte ceiling (stderr not counted)" << std::endl;
-  std::cerr << "  --max-fs-bytes BYTES  per-call fs write-size ceiling" << std::endl;
-  std::cerr << "  --max-coroutines N  live-coroutine ceiling" << std::endl;
-  std::cerr << "  --stdout-diagnostics  Print diagnostics to stdout instead of stderr (transition valve)" << std::endl;
-  std::cerr << "  --install         Copy this executable into the user-local bin dir" << std::endl;
-  std::cerr << "  --uninstall       Remove the installed copy and this app's extraction cache (config kept)"
-            << std::endl;
-  std::cerr << "  -V, --version     Show program version" << std::endl;
-}
-
 // Single binding point for every capability flag (both platform parsers
 // delegate here, so the two option tables cannot drift apart). Returns true
 // when key names a capability flag. Bare values (nullptr/empty) mean
@@ -287,6 +214,79 @@ static bool ApplyCapabilityFlag(struct arguments *arguments, const char *key, co
     return false;
   }
   return true;
+}
+
+#if defined(_WIN32) || defined(__APPLE__)
+
+static void PrintUsage() {
+  std::cerr << "Usage: al [OPTIONS] [*.al or 'code string'] [-- script-options...]" << std::endl;
+  std::cerr << "  -v, --verbose     Print verbose output (tokens, AST, bytecode)" << std::endl;
+  std::cerr << "  -s, --silent      Don't print compile output" << std::endl;
+  std::cerr << "  -l, --lex         Print lexer tokens" << std::endl;
+  std::cerr << "  -p, --parse       Print parser AST" << std::endl;
+  std::cerr << "  -c, --compile     Print compiler bytecode" << std::endl;
+  std::cerr << "  -t, --timing      Print phase timing" << std::endl;
+  std::cerr << "  -r, --run[=disable]  Interpret code (default: enabled)" << std::endl;
+  std::cerr << "  -o, --output FILE Output bytecode to FILE" << std::endl;
+  std::cerr << "  --code CODE       Execute code string" << std::endl;
+  std::cerr << "  -b, --bytecode-cache[=disable]  Enable module bytecode cache" << std::endl;
+  std::cerr << "  -j, --jit[=disable]  Enable JIT compilation" << std::endl;
+  std::cerr << "  --jit-dump        Dump JIT compiled machine code to stderr" << std::endl;
+  std::cerr << "  -f, --from-cache  Run from .alc bytecode cache" << std::endl;
+  std::cerr << "  -B, --bundle      Create .alb bundle directory" << std::endl;
+  std::cerr << "  --bundle-output DIR  Output bundle directory path" << std::endl;
+  std::cerr << "  --pack            Create a self-extracting single-file executable" << std::endl;
+  std::cerr << "  --pack-lib FILE   Extra file copied into the packed payload (repeatable)" << std::endl;
+  std::cerr << "  --app-tag TAG     Application tag for the packed trailer (default: output file name)" << std::endl;
+  std::cerr << "  --app-version VER Release string advertised to the packed app via AL_APP_VERSION" << std::endl;
+  std::cerr << "  --permission      Enable the capability gate (fs/net/env/spawn default-deny)" << std::endl;
+  std::cerr << "  --permission-audit  Record capability violations on stderr instead of denying" << std::endl;
+  std::cerr << "  -A, --allow-all   Grant every capability (never overrides --no-* unconditional denials)" << std::endl;
+  std::cerr << "  --allow-fs PATH   Allow filesystem READ+WRITE access under PATH (repeatable)" << std::endl;
+  std::cerr << "  --allow-fs-read PATH   Allow filesystem READ access under PATH (repeatable)" << std::endl;
+  std::cerr << "  --allow-fs-write PATH  Allow filesystem WRITE access under PATH (repeatable)" << std::endl;
+  std::cerr << "  --deny-fs PATH    Deny filesystem access under PATH (wins over every fs allow)" << std::endl;
+  std::cerr << "  --allow-net HOST  Allow network CONNECT+LISTEN for HOST (repeatable)" << std::endl;
+  std::cerr << "  --allow-net-connect HOST  Allow network CONNECT to HOST (repeatable)" << std::endl;
+  std::cerr << "  --allow-net-listen HOST   Allow network LISTEN on HOST (repeatable)" << std::endl;
+  std::cerr << "  --deny-net HOST   Deny network access to HOST (wins over every net allow)" << std::endl;
+  std::cerr << "  --allow-env VAR   Allow reading+writing environment variable VAR (repeatable)" << std::endl;
+  std::cerr << "  --allow-env-read VAR   Allow reading environment variable VAR (repeatable)" << std::endl;
+  std::cerr << "  --allow-env-write VAR  Allow writing environment variable VAR (repeatable)" << std::endl;
+  std::cerr << "  --deny-env VAR    Deny environment variable VAR (wins over every env allow)" << std::endl;
+  std::cerr << "  --allow-run       Allow spawning subprocesses" << std::endl;
+  std::cerr << "  --no-run          Forbid spawning subprocesses (overrides --allow-run and -A)" << std::endl;
+  std::cerr << "  --no-fs-read      Forbid every filesystem read (overrides all fs grants and -A)" << std::endl;
+  std::cerr << "  --no-fs-write     Forbid every filesystem write (overrides all fs grants and -A)" << std::endl;
+  std::cerr << "  --no-net-connect  Forbid every network connect (overrides all net grants and -A)" << std::endl;
+  std::cerr << "  --no-net-listen   Forbid every network listen (overrides all net grants and -A)" << std::endl;
+  std::cerr << "  --no-env-read     Forbid every environment read (overrides all env grants and -A)" << std::endl;
+  std::cerr << "  --no-env-write    Forbid every environment write (overrides all env grants and -A)" << std::endl;
+  std::cerr << "  --allow-native MOD  Allow loading native module MOD (repeatable)" << std::endl;
+  std::cerr << "  --deny-native MOD Deny loading native module MOD (wins over every native allow)" << std::endl;
+  std::cerr << "  --no-native       Forbid loading any native module" << std::endl;
+  std::cerr << "  --allow-eval      Allow eval/exec in gated mode" << std::endl;
+  std::cerr << "  --no-eval         Forbid eval/exec (resource doors stay open; overrides --allow-eval and -A)"
+            << std::endl;
+  std::cerr << "  --allow-signal    Allow signal.enableSignals/waitSignal in gated mode" << std::endl;
+  std::cerr << "  --no-signal       Forbid signal.enableSignals/waitSignal (overrides --allow-signal and -A)"
+            << std::endl;
+  std::cerr << "  --allow-exit-handler  Allow registerExitHandler in gated mode (denied by default)" << std::endl;
+  std::cerr << "  --no-exit-handler  Forbid registerExitHandler (overrides --allow-exit-handler and -A)" << std::endl;
+  std::cerr << "  --allow-terminal  Allow terminal raw-mode operations in gated mode" << std::endl;
+  std::cerr << "  --no-terminal     Forbid terminal raw-mode operations (overrides --allow-terminal and -A)"
+            << std::endl;
+  std::cerr << "  --allow-gc-collect  Allow gc.collect in gated mode" << std::endl;
+  std::cerr << "  --no-gc-collect   Forbid gc.collect (overrides --allow-gc-collect and -A)" << std::endl;
+  std::cerr << "  --max-heap BYTES  GC heap footprint ceiling" << std::endl;
+  std::cerr << "  --max-output-bytes BYTES  stdout byte ceiling (stderr not counted)" << std::endl;
+  std::cerr << "  --max-fs-bytes BYTES  per-call fs write-size ceiling" << std::endl;
+  std::cerr << "  --max-coroutines N  live-coroutine ceiling" << std::endl;
+  std::cerr << "  --stdout-diagnostics  Print diagnostics to stdout instead of stderr (transition valve)" << std::endl;
+  std::cerr << "  --install         Copy this executable into the user-local bin dir" << std::endl;
+  std::cerr << "  --uninstall       Remove the installed copy and this app's extraction cache (config kept)"
+            << std::endl;
+  std::cerr << "  -V, --version     Show program version" << std::endl;
 }
 
 static bool ParseOptionWin(struct arguments *arguments, const char *key, const char *arg) {

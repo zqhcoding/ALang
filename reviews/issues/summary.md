@@ -801,3 +801,31 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
 - **#291 → open（2026-11-16 蓝军立案，68a33f5e 连带测试桩缺口）**：resume_free UT 桩缺 SetAttr——pty 修复批在 PtyRead 恢复路径头部新增 `api->SetAttr(..., "__readCtx", api->MakeVoid())` 注销写点，UT 桩（MakeStubApi）未实现 SetAttr → `PtyResumeErrorCase(api, PtyRead, ...)` 空函数指针调用 SEGV（pc=0，ASan 帧链已符号化）。UT 段 1 项红；pty 修复批绿门禁范围（--only pty,coroutine,socket）不含 UT 子套件故漏网。修复 = 桩补 SetAttr no-op 实现，单点小修（tests/ut/resume_free/test_resume_free.cc）。
 - **ut/cli 4 项失败归因 #288**（self-extract 端到端打包件冷启动 rc=34304 "Interceptors are not working"，打包布局运行时晚装自毁——详见 #288 受累面第 3 条）。
 - **#292 → open（2026-11-17 蓝军立案，f57d8f28 前后双测量）**：GC Full-Forensics 轮 8 项测试 480s 超时挂死（coro_cancel_frame_churn / closure_container_churn / mode_matrix / slab_cache_walk_select_cancel / mn_channel_forin_park / list_method_receiver_park_churn / mn_send_park_forin / coro_rethrow_queue_ref——全部「仅 full-forensics 轮红、其余五轮绿」跨轮不一致）；同签名 mem_suite 预算面（deep_return_forest SWEEPKEEP cls=list rc=1 kept 307.9 万对象 / intern_key_escape，c381833c 实测 c381833c 前绿→窗口回归）。`f57d8f28` 后五轮全绿但 Full-Forensics 轮 64/72 维持——FULL 门 keep 恒真裁定 × ASan 慢跑轮耗时放大叠加，移交收敛专项（裁定器对不可达持有者岛降级判死方向已在 #281 单内记录）。
+
+## 2026-11-20 蓝方审计轮（全部问题单修复情况审计 + 11-16 后实现批次审计）
+
+**台账补行（#293–#299，11-17..11-19 立案但漏录台账）**：
+
+| # | 分类 | 风险 | 状态 | 标题 | 日期 | 测试用例路径 |
+|---|------|------|------|------|------|--------------|
+| 293 | vm/gc（对象生命周期 × finalizer） | 中 | **open**（SPEC 守卫转诊断信号；实现修复待排期） | 类方法 `__finalize` 不触发——CallFinalizer 仅走 native-handle 注册路径，method 形态析构从未执行（SPEC §17.1.2 偏差） | 2026-11-17 | tests/SPEC/17_memory_governance/2_lifecycle_finalize/test_finalize.al（method 形态诊断信号） |
+| 294 | vm/ops（RUN_TENSOR 面） | 低 | **open**（缺口转工单跟踪） | 类成员字符串值转 tensor 的转换缺口——Slot::Tensor(nullptr) 占位（历史遗留标记摘除转单） | 2026-11-17 | 复现命令内嵌单据（RUN_TENSOR 构建） |
+| 295 | jit/recorder | 中 | **open**（按既有设计意图封存） | list 下标加载在 JIT 轨迹录制中不可用（entity 类型守卫拒收 IR_PTR，恒 Abort 侧退出；无正确性风险，优化能力为零） | 2026-11-19 | 复现/判据内嵌单据（--jit-dump 0 list 下标 trace） |
+| 296 | vm/semantics | 中 | **closed（invalid——误诊，2026-11-20 蓝军裁定）** | str 与 number 混合相加静默拼接——**前提被证伪**：本机 release+ASan 双构建全形态探针均抛 `[AL3001] TypeError`；行为自 09-11 #16 修复持续至今无翻转窗口；疑似立单方使用了陈旧二进制。守卫注释失实（85a9ab3dd 引入）同批修正，`.expected` 钉未动 | 2026-11-19 | tests/type_annot/test_str_concat_error.al + .expected（契约不变） |
+| 297 | graph/编译器（崩溃） | 高 | **resolved（同 session 修复验收）** | 裸注解图参数编译 SIGSEGV（fault addr 0x0，`argStmt->stmt.Assign.value` 空解引用） | 2026-11-19 | tests/graph/test_graph_params.al（转绿，蓝军 11-20 复验 rc=0） |
+| 298 | vm/stdout（挂死） | 高 | **resolved（2026-11-20 闭环）** | 协程 cancel × stdout 写竞争唤醒搁浅（死 lock waiter 不剪除 + 唤醒被拒绝消费，watchdog 击杀；蒸馏用例 10/10 复现） | 2026-11-19 | tests/pty/test_stdout_cancel_wakeup.al（蓝军 11-20 复验 rc=0） |
+| 299 | vm/teardown（崩溃） | 高 | **resolved（2026-11-20 闭环）** | `~VM → CleanupCoroNativeContexts` 释放非本分配指针（libmalloc abort）——#298 生命周期契约修复消除触发条件后收尾路径可达且干净 | 2026-11-19 | 宿主快照 8/8 零命中 + ASan 双构建（见单据） |
+
+**本轮验收与新立**：
+
+- **#291 → resolved（2026-11-20 蓝军验收）**：已修未录（`6aa3e9d82` 11-17 补 SetAttr 桩）——ASan 同等编译直跑 rc=0、15 cases PASS；档案 `tofix_issue_291_resolved.md` 补建（与 #282 同款「已修未录」模式）。
+- **#288 → resolved（2026-11-20 蓝军验收）**：`7f3c9a7a1` 运行时副本移 bin/ 打包单一化——ASan 树 `--only logging,http,socket` 三轮 91/91+91/91+75/75 全绿（原三门在 ASan 无任何可运行环境的面消除）。
+- **#296 → closed（invalid）**：见上表。
+- **新立 #300（高）**：`defb1138c` 把 `ApplyCapabilityFlag` 圈进 `#if defined(_WIN32) || defined(__APPLE__)` 分支，Linux argp 分支（options.cc:601）同样调用 → gcc/Linux 构建断裂（deepin 实机验证，master 阻塞；macOS/Windows 两平台不暴露）。蓝军按 #170/#209 先例代为最小修复（函数移出平台分支，零逻辑变更）解锁 Linux 门禁，dp 实机 rc=0。
+- **新立 #301（中）**：参数注解运行时校验只做容器形态不做元素类型——`list[int]` 形参收 `["a"]` 放行，与 SPEC §3.3.4「对每个实参校验注解」承诺不符；标量/MRO 面实测完好。守卫 `tests/type_annot/test_param_container_runtime_depth.al`（现状钉，定案方向二选一入单）。
+- **capability 门攻击面探针（新特性批 0c60156ec..a984bfe4a）**：默认拒绝矩阵 7/7 全过（fs.read/fs.write/net.connect/env.read/spawn/eval/gc.collect 全部可捕获 CapabilityError 且 `.capability` 属性正确）；fs 路径边界 6/6 全过（sibling 前缀陷阱/`..` 逃逸/symlink 逃逸/直接越界全堵，weakly_canonical 访问时解析）；precedence 3/3 全过（`-A` 不能复活 `--no-*`、revoke 收窄未门控运行、`--no-eval` solo 资源门保持开放）；quota 实测（--max-output-bytes 抛 BudgetExceededError、--max-coroutines 生效但抛 RuntimeError——异常族不一致立 #304）；audit 模式按设计工作。**新发现 #302（高，安全 DX）**：安全旗标错位（脚本路径之后）静默吞掉且门控失效 rc=0（fail-open），与未知旗标在前的响亮 rc=1 不对称——详见单据。**新发现 #303（中）**：`--capability-scan` 对动态派发调用产出空清单（`m.op(path)` → `{"capabilities":[]}`），与 §20.10「超集近似」声明相悖——空清单会被宿主读作「无需能力」，静默欠近似通道。
+- **过程发现**：红方 11-20 在途并行改动（stdio.cc/vm.cc/vm.h/intrinsics.cc，StdoutWriteState lifecycle audit）中间态编译不过且不可触碰——本轮全量验证改在临时 worktree（HEAD `4f6573c71` 纯净检出）承载；16:11 本机二进制经 mtime 对账确认为干净 HEAD 构建，此前探针结果全部有效。
+- **新立 #303**（中，见上条 capability 探针行）与 **#304**（低-中：配额异常族不一致——RuntimeQuota 家族命中时应统一 BudgetExceededError，协程上限现抛裸 RuntimeError，宿主 `catch e : BudgetExceededError` 统一接住面失效；对齐方向入单）。本轮 capability/scan/quota 攻击面共立 #300–#304 五单。
+- **新立 #305（高，ASan gc 门禁抓获）**：cycle 模式 safepoint 入口 `GcCollector::DiagRound` 空指针解引用 SIGSEGV——`test_gc_module_mode_matrix.al` ASan 主轮+single-worker 轮 2/2 确定性红（11-16 六模式轮全绿后的新回归窗口，候选 a984bfe4a/1ae007ce8）；release 双构建同形态 rc=0，ASan 专属面；与 #290 残余面同域且升级为崩溃。dump 帧链内联入单。
+- **开放单本机复验（2026-11-20）**：#285（forensics 契约窗口）本机 ASan 直跑 + 10/10 采样全绿——11-14 立案的扰动面在当前 HEAD 零复现（按 #134 先例待第二平台会话零复现后定案）；#221（FULL 门 EndSweep UAF）`AL_GC_CYCLE=0 AL_GC_THRESHOLD=1` ASan 8/8 采样干净（与红方 28 轮、蓝军 11-11 轮 10 轮累计 46+）；#268（churn 残余滞留）探针形态与前测一致（整 dict 3 只 / str 1.8 万，有界恒定，无恶化）；#293（method `__finalize` 不触发）现状复确认（含显式 cycle collect 后仍不触发，open 维持）；#295（list 下标 JIT 封存）`--jit-dump` 0 条 list 下标 trace 现状一致（open 维持）。
+- **w2 实机门禁新立/重开（2026-11-20，聚焦套件 fs/gc/coroutine/pty/module）**：**#277 重开 tofix**——rename-over-open-file 实抛 PermissionError（MoveFileExW 对被占用目标返回 ERROR_ACCESS_DENIED(5) 而非 SHARING_VIOLATION(32)，身份判定落空；11-11「代码审阅验收」裁定面被实机推翻，平台错误身份族改以实机断言为验收门槛）；**#308**（中）#283 pty.write str Windows 臂返回 `<unknown>`（11-13 修复晚于上次 w2 门禁，Windows 臂从未实机跑过）；**#309**（中）pty.wait 提前返回（0.066s vs 子进程 0.7s 生命周期）；**#310 closed（non-issue）**——金丝雀「分叉」实为守卫自身 Windows 可移植性三连缺陷（CRLF 残留 / 第一版修复的 "\r" 字面量使 child 指纹 +1/+1 两平台假分叉【教训：指纹类守卫编辑必须零新字面量，改 chr(13)】/ Windows 反斜杠 site 路径），三修落树后 macOS + w2 双平台 rc=0，金丝雀本体两平台形态逐字全等（无 Windows 滞留面）。#134/#133 家族 flake 在场按既有面记录。

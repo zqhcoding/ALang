@@ -11,7 +11,9 @@ try {
 } catch e {
     caught = true
     assert(type(e).name == "NameError", "early call must raise NameError, got " + type(e).name)
-    assert(e.message == "undefined module symbol 'Later'", "NameError message, got: " + e.message)
+    # prefix pin: the may-carry did-you-mean / guidance suffixes appended by
+    # the diagnostics layer are DX additions, not part of the contract
+    assert(e.message.startsWith("undefined module symbol 'Later'"), "NameError message, got: " + e.message)
 }
 assert(caught, "early call must raise a catchable NameError")
 

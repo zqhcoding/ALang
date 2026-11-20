@@ -21,6 +21,14 @@ namespace {
 // Canonical, symlink-resolved form used for every path comparison. Paths are
 // resolved as far as they exist (weakly_canonical) so a deny rule on a not-
 // yet-created file inside a denied directory still matches.
+// u8string() yields std::u8string under the MSVC C++20 arm and std::string
+// under the POSIX C++17 arm; the iterator-pair copy normalizes both to a
+// narrow UTF-8 buffer.
+static std::string PathU8Bytes(const std::filesystem::path &p) {
+  const auto bytes = p.u8string();
+  return std::string(bytes.begin(), bytes.end());
+}
+
 std::string CanonicalizePath(const std::string &path) {
   if (path.empty()) {
     return path;
@@ -28,9 +36,9 @@ std::string CanonicalizePath(const std::string &path) {
   std::error_code ec;
   auto canonical = std::filesystem::weakly_canonical(std::filesystem::u8path(path), ec);
   if (ec) {
-    return std::filesystem::path(path).lexically_normal().u8string();
+    return PathU8Bytes(std::filesystem::path(path).lexically_normal());
   }
-  std::string out = canonical.u8string();
+  std::string out = PathU8Bytes(canonical);
   // Directory prefixes compare with a trailing separator so /data does not
   // match /database.
   if (!out.empty() && out.back() != std::filesystem::path::preferred_separator) {

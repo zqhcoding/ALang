@@ -1,15 +1,12 @@
 #!al
 # Regression guard: mixed str arithmetic must be a TypeError.
 #
-# The reference's coercion contract rejects str + number (no implicit
-# concatenation; convert explicitly with str(x) or fstr()) in both operand
-# orders. The implementation instead silently concatenates: InstBinaryAdd's
-# "lhs.IsString() || rhs.IsString()" branch (lang/c/vm/vm.cc:6265) runs
-# AppendSlotStr on BOTH operands, so 1 + "s" yields "1s" with exit 0.
-#
-# The divergence is tracked in
-# reviews/issues/issue_296_mixed_str_concat_no_typeerror_20261119.md; this
-# file is the live reproduction of that behavior.
+# The coercion contract rejects str + number (no implicit concatenation;
+# convert explicitly with str(x) or fstr()) in both operand orders. The
+# mixed-type rejection lives in the add sites across the interpreter and
+# fused dispatch rings (vm core ops arith_compare/fused and the coroutine
+# slice path). The companion .expected pins the diagnostic text and the
+# non-zero exit, so a regression back to silent concatenation fails here.
 
 x = 1 + "s"
 <: "unreachable"

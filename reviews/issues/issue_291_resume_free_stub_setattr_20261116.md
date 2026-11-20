@@ -9,7 +9,10 @@
   so only write is driven here」，但该注释防御的是 os.spawn 分支；pty.read 的
   恢复分支自 `68a33f5e` 起也走 SetAttr 了。
 - **日期**: 2026-11-16（蓝军审计轮 UT 段发现）
-- **状态**: open（修复方向附后，单点小修）
+- **状态**: **resolved（2026-11-17 红方修复 `6aa3e9d82`；2026-11-20 蓝军验收）**。
+  修复 = MakeStubApi 桩补 SetAttr（no-op 写点）。蓝军验收：ASan 同等编译
+  直跑 `tests/ut/resume_free` rc=0、`PASS: resume-path free contract (15 cases)`
+  （修复前 pc=0 SEGV）。档案 `tofix_issue_291_resolved.md`。
 
 ## 观测行为（实测，2026-11-16 本机 macOS arm64，UT 按 run.sh 同等 ASan 编译）
 

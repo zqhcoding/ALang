@@ -63,6 +63,7 @@ if child {
   repoDir = here[0:len(here) - len("tests/gc/test_gc_canary_baseline.al")]
   fingerprint = []
   for ln : rep.split("\n") {
+    ln = ln.replace(chr(13), "")  # Windows-side text mode yields CRLF; chr(13) avoids a new interned literal that would shift the fingerprint
     if ln.startsWith("sample h=") || ln.startsWith("native-held site=") {
       continue
     }
@@ -71,6 +72,7 @@ if child {
       if ln.contains(repoDir) {
         ln = ln.replace(repoDir, "")
       }
+      ln = ln.replace(chr(92), chr(47))  # Windows site paths use backslashes; the baseline is slash-normalized
       fingerprint.append(ln)
     }
   }
