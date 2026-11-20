@@ -94,3 +94,11 @@
 - 蓝军三次踩中 #302 旗标错位 fail-open（探针/复核命令把旗标写在脚本路径后被静默吞掉）——该缺陷的实际危害比立案时预估更高。
 - 套件断点续跑的陈旧判定（dp tests/.run_state 残留）产过假绿——聚焦甄别一律 `--fresh`。
 - 守卫编辑纪律新增教训：指纹类守卫（canary）的任何脚本行变更都会移动指纹——编辑必须用零新字面量构造（chr(13)/chr(47)）。
+
+## 7. 遗留与顺延（如实记录）
+
+- **dp TSan 腿（#187 判据）顺延**：本轮 dp 腿交付了构建门禁 + 聚焦套件 + #305/#264 两个新面；#187 的 TSan 翻转协议需在 dp 新建 TSan 构建态（scratch worktree + 全量构建 + tsan3/tsan4 churn 守卫矩阵），其权威判据本就依赖下游 ut_model_tree 会话——顺延至下一轮与下游会话合并执行。
+- **dp ASan 腿顺延**：同因（dp 单构建态约束），本轮 dp 以 release 聚焦套件承载。
+- **#292 收敛专项未推进**：本轮双测量（ASan full-forensics 64/72 + mem_suite 27/29）确认窗口回归（≤11-16）在 HEAD 持续、release 面健康（full-forensics 75/75）——维持 open 移交收敛专项，未新测。
+- **#134/#133 w2 flake 家族**：conpty repaint/popen console mode 在聚焦轮间歇红，按既有面记录未深挖。
+- **#302 的 Windows 臂验证未做**：GetOptionsWin 对错位旗标的行为（静默吞 or 报错）待 w2 专项；POSIX 臂 fail-open 已实锤立案。
