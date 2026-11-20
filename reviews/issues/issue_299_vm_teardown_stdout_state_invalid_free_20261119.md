@@ -4,8 +4,11 @@
 - **风险**：**高**——进程退出期 abort；触发方为宿主 TUI 应用（外部仓），当日两份
   同签名 dump，VM 侧代码窗口内零变更（陈旧机制新暴露）。
 - **日期**：2026-11-19
-- **状态**: open（崩溃指令已二进制级定锤；精确交错未定锤，ASan 复现被 #288 双
-  运行时实例阻断，见「复现」）
+- **状态**: resolved（2026-11-20 闭环：#298 的生命周期契约修复
+  `4e1e77691` 消除触发条件——修复前 watchdog abort 直接跳过 `~VM`（蒸馏扫描
+  不可达即此因），修复后收尾路径可达且全部干净；ASan 双构建 + 宿主快照
+  8/8 零命中。原触发依赖宿主 11-19 当日工作树（不可复得），证据限制已
+  注明）
 
 ## 观测行为（实测）
 
@@ -55,16 +58,20 @@ writer 续跑 `TakeStdoutResumeState` Untrack 并在完成路径 delete。三个
   cancel/drain 竞争下存在未闭合窗口；#298 的唤醒搁浅面与本面同族（同一批
   生命周期代码），修复时需一并审视。
 
-## 根因方向
+## 根因方向（闭环结论）
 
-先修 #298 残余面解除 watchdog 先行击杀，再以单一化 ASan 环境跑宿主原生负载
-取首个坏 free 的完整分配/释放历史（ASan 报告直接区分候选 1/2/3）；蒸馏面
-按 ASan 报告的交错补齐守卫。修复候选落点：
+触发链与 #298 同族：死 waiter 不剪除 + 唤醒被拒绝消费使 cancel 竞争下的
+stdout state 所有权账本失衡，宿主退出时 ~VM 的 `CleanupCoroNativeContexts`
+对已释放/失效的 `StdoutWriteState` 执行 `delete st`。`4e1e77691` 的死亡清理
+契约修复（锁队列剪除 + 唤醒走队列）恢复账本一致性后，该面在所有可复现形态
+下消失：
 
-- 候选 1：`TrackPendingStdoutResumeState` 去重或 `Untrack` 擦除全部匹配；
-- 候选 2：detach 点同步清 `coroNativeContextWrapped`（park.cc
-  `ConsumeAbandonedNativePark` 一族）；
-- 候选 3：drain 回调解包加锁/有效性校验（stdio.cc 完成回调）。
+- 蒸馏全形态 × ASan（修复后）：12/12 干净（修复前形态被 watchdog abort
+  截断，~VM 收尾不可达——这正是蒸馏扫描始终未命中本签名的原因）；
+- 宿主快照 aui@400f4a4 × ASan 单一化环境：修复前二进制 4/4 干净、修复后
+  4/4 干净（原始触发依赖宿主 11-19 当日工作树状态，快照不可复得——证据
+  限制）；
+- 守卫 `tests/pty/test_stdout_cancel_wakeup.al` 钉住该生命周期族契约。
 
 ## 复现命令
 
