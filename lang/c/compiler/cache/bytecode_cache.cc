@@ -104,11 +104,13 @@ std::string BytecodeCache::GetCachePath(const std::string &moduleName, const std
 }
 
 // FNV-1a 64 over the opcode table (names in declaration order, both the
-// core and the optional instruction lists). Any compiler-side change to the
-// instruction set - added, removed, renamed, reordered opcodes - changes
-// this fingerprint, which invalidates every existing cache and forces a
-// clean recompile instead of executing bytecode whose opcode values may
-// have shifted.
+// core and the optional instruction lists) plus the compiler semantics
+// version. Any compiler-side change to the instruction set - added, removed,
+// renamed, reordered opcodes - changes this fingerprint through the table
+// names; a change that only shifts what bytecode gets emitted changes it
+// through the semantics version, which the emitting commit must bump. Either
+// way every existing cache invalidates and forces a clean recompile instead
+// of executing bytecode the current compiler would have written differently.
 static std::string BuildOpcodeTableSeed() {
   std::string seed = "alang-opcodes-v1:";
 #define INSTRUCTION(I) seed += #I ";";
@@ -117,6 +119,7 @@ static std::string BuildOpcodeTableSeed() {
 #define INSTRUCTION(I) seed += #I ";";
 #include "../instruction_opt.list"
 #undef INSTRUCTION
+  seed += "semantics:" + std::to_string(kCompilerSemanticsVersion) + ";";
   return seed;
 }
 

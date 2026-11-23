@@ -48,12 +48,20 @@ constexpr uint32_t kCacheMagic = 0x31434C41;  // "ALC1" in little-endian
 constexpr uint32_t kCacheVersion = 1;
 
 // Build fingerprint bound into every cache header: a hash over the opcode
-// table (names in declaration order) so bytecode compiled by a different
-// compiler build - shifted opcode values, changed dispatch semantics - can
-// never pass validation. Any mismatch invalidates the cache, which is then
-// silently recompiled: a stale cache must degrade to a rebuild, never to a
-// crash.
+// table (names in declaration order) plus the compiler semantics version
+// below, so bytecode compiled by a different compiler build - shifted
+// opcode values, changed dispatch semantics, changed emission patterns -
+// can never pass validation. Any mismatch invalidates the cache, which is
+// then silently recompiled: a stale cache must degrade to a rebuild, never
+// to a crash.
 constexpr size_t kBuildIdSize = 8;
+// Compiler semantics version folded into the build fingerprint. The opcode
+// table hash alone cannot see compiler changes that alter emitted bytecode
+// without renaming opcodes (constraint checks, instruction pairing, symbol
+// binding, diagnostics). Bump this constant in the same commit whenever a
+// compiler change shifts what bytecode gets emitted; caches written by
+// older compilers then fail the header check and recompile cleanly.
+constexpr uint32_t kCompilerSemanticsVersion = 2;
 const std::array<uint8_t, kBuildIdSize> &CompilerBuildId();
 
 // Simple hash size (16 bytes for quick validation)
