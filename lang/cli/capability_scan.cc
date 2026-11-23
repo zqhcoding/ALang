@@ -94,11 +94,149 @@ std::string JsonEscape(const std::string &s) {
   return out;
 }
 
+// The capability vocabulary of one module id, used when a call through that
+// module cannot be mapped onto a single entry (a relayed receiver or a
+// member name the scan cannot attribute). Counting the whole vocabulary
+// keeps the manifest a superset, as the gate contract promises.
+void ModuleVocabulary(const std::string &mod, std::vector<std::string> *out) {
+  if (mod == "fs") {
+    out->push_back("fs.read");
+    out->push_back("fs.write");
+  } else if (mod == "os") {
+    out->push_back("run.spawn");
+    out->push_back("env.read");
+    out->push_back("env.write");
+    out->push_back("fs.write");
+  } else if (mod == "socket" || mod == "http") {
+    out->push_back("net.connect");
+    out->push_back("net.listen");
+  } else if (mod == "pty") {
+    out->push_back("run.spawn");
+  } else if (mod == "signal") {
+    out->push_back("signal");
+  } else if (mod == "debug") {
+    out->push_back("eval");
+  } else if (mod == "gc") {
+    out->push_back("gc.collect");
+  }
+}
+
+// Resolve a call receiver to its module id: either a bound import name or a
+// local alias assigned from one (m = f). Alias chains resolve with a depth
+// cap so a self-referential assignment loop cannot spin.
+const std::string *ResolveReceiver(const std::string &recv, const std::map<std::string, std::string> &modulePrefixes,
+                                   const std::map<std::string, std::string> &aliases) {
+  const std::string *bound = nullptr;
+  auto it = modulePrefixes.find(recv);
+  if (it != modulePrefixes.end()) {
+    return &it->second;
+  }
+  std::string cur = recv;
+  for (int depth = 0; depth < 8; ++depth) {
+    auto ait = aliases.find(cur);
+    if (ait == aliases.end()) {
+      return nullptr;
+    }
+    auto mit = modulePrefixes.find(ait->second);
+    if (mit != modulePrefixes.end()) {
+      return &mit->second;
+    }
+    cur = ait->second;
+  }
+  (void)bound;
+  return nullptr;
+}
+
+// Map one module-qualified call onto a capability entry. Returns false when
+// the member name carries no capability mapping (the caller then falls back
+// to the module's whole vocabulary).
+bool MapModuleCall(const std::string &mod, const std::string &fn, const std::string &shape, std::set<Need> *needs) {
+  if (mod == "fs") {
+    static const char *const kRead[] = {"open",     "readFile", "readBytes",  "exists", "isDir",
+                                        "isFile",   "isLink",   "isWritable", "size",   "stat",
+                                        "realpath", "listDir",  "scanDir",    "walk"};
+    static const char *const kWrite[] = {"writeFile", "writeBytes", "appendFile", "removeFile", "removeTree", "rename",
+                                         "copyFile",  "copyTree",   "mkDir",      "removeDir",  "chmod",      "touch"};
+    for (const char *r : kRead) {
+      if (fn == r) {
+        needs->insert({"fs.read", shape});
+        return true;
+      }
+    }
+    for (const char *w : kWrite) {
+      if (fn == w) {
+        needs->insert({"fs.write", shape});
+        return true;
+      }
+    }
+    return false;
+  }
+  if (mod == "os") {
+    if (fn == "system" || fn == "popen" || fn == "popenBytes" || fn == "spawn" || fn == "kill") {
+      needs->insert({"run.spawn", shape});
+    } else if (fn == "getEnv") {
+      needs->insert({"env.read", shape});
+    } else if (fn == "setEnv" || fn == "unsetEnv") {
+      needs->insert({"env.write", shape});
+    } else if (fn == "chDir" || fn == "chmod") {
+      needs->insert({"fs.write", shape});
+    } else {
+      return false;
+    }
+    return true;
+  }
+  if (mod == "socket") {
+    if (fn == "tcpListen" || fn == "udpBind") {
+      needs->insert({"net.listen", shape});
+    } else {
+      needs->insert({"net.connect", shape});
+    }
+    return true;
+  }
+  if (mod == "http") {
+    if (fn == "server") {
+      needs->insert({"net.listen", shape});
+    } else {
+      needs->insert({"net.connect", shape});
+    }
+    return true;
+  }
+  if (mod == "pty") {
+    needs->insert({"run.spawn", shape});
+    return true;
+  }
+  if (mod == "signal") {
+    if (fn == "enableSignals" || fn == "waitSignal") {
+      needs->insert({"signal", shape});
+      return true;
+    }
+    return false;
+  }
+  if (mod == "debug") {
+    if (fn == "printExpr" || fn == "setHook") {
+      needs->insert({"eval", shape});
+      return true;
+    }
+    return false;
+  }
+  if (mod == "gc") {
+    if (fn == "collect") {
+      needs->insert({"gc.collect", shape});
+      return true;
+    }
+    return false;
+  }
+  return false;
+}
+
 // Scan one file's tokens. modulePrefixes maps import-bound names to their
-// module id ("fs", "os", "http.server"...); bareCalls collects unqualified
-// calls that map onto capabilities (eval/exec).
+// module id ("fs", "os", "http.server..."); aliases maps local names assigned
+// from a bound import (m = f) to that source name; bareCalls collects
+// unqualified calls that map onto capabilities (eval/exec). The collect
+// phase builds the import/alias tables only - call mapping runs in a second
+// pass over all files, so a relay assigned after its use site still resolves.
 void ScanTokens(const std::vector<lexer::Token> &tokens, std::map<std::string, std::string> &modulePrefixes,
-                std::set<Need> &needs) {
+                std::map<std::string, std::string> &aliases, std::set<Need> &needs, bool collectPhase) {
   const size_t n = tokens.size();
   for (size_t i = 0; i < n; ++i) {
     const auto &tok = tokens[i];
@@ -167,74 +305,49 @@ void ScanTokens(const std::vector<lexer::Token> &tokens, std::map<std::string, s
     if (tok.type == lexer::TokenType_Identifier && i + 2 < n && tokens[i + 1].type == lexer::TokenType_Separator &&
         tokens[i + 1].data.sp == lexer::SpId_Dot && tokens[i + 2].type == lexer::TokenType_Identifier) {
       const std::string prefix = tok.name;
-      auto mit = modulePrefixes.find(prefix);
-      if (mit == modulePrefixes.end()) {
+      if (collectPhase) {
+        i += 2;
         continue;
       }
-      const std::string &mod = mit->second;
+      const std::string *modPtr = ResolveReceiver(prefix, modulePrefixes, aliases);
+      if (modPtr == nullptr) {
+        // Ordinary object call (or a relay the scan cannot attribute);
+        // nothing to map here.
+        i += 2;
+        continue;
+      }
+      const std::string &mod = *modPtr;
       const std::string fn = tokens[i + 2].name;
       const std::string shape = mod + "." + fn;
-      if (mod == "fs") {
-        static const char *const kRead[] = {"open",     "readFile", "readBytes",  "exists", "isDir",
-                                            "isFile",   "isLink",   "isWritable", "size",   "stat",
-                                            "realpath", "listDir",  "scanDir",    "walk"};
-        static const char *const kWrite[] = {"writeFile",  "writeBytes", "appendFile", "removeFile",
-                                             "removeTree", "rename",     "copyFile",   "copyTree",
-                                             "mkDir",      "removeDir",  "chmod",      "touch"};
-        for (const char *r : kRead) {
-          if (fn == r) {
-            needs.insert({"fs.read", shape});
-            break;
-          }
-        }
-        for (const char *w : kWrite) {
-          if (fn == w) {
-            needs.insert({"fs.write", shape});
-            break;
-          }
-        }
-      } else if (mod == "os") {
-        if (fn == "system" || fn == "popen" || fn == "popenBytes" || fn == "spawn" || fn == "kill") {
-          needs.insert({"run.spawn", shape});
-        } else if (fn == "getEnv") {
-          needs.insert({"env.read", shape});
-        } else if (fn == "setEnv" || fn == "unsetEnv") {
-          needs.insert({"env.write", shape});
-        } else if (fn == "chDir" || fn == "chmod") {
-          needs.insert({"fs.write", shape});
-        }
-      } else if (mod == "socket") {
-        if (fn == "tcpListen" || fn == "udpBind") {
-          needs.insert({"net.listen", shape});
-        } else {
-          needs.insert({"net.connect", shape});
-        }
-      } else if (mod == "http") {
-        if (fn == "server") {
-          needs.insert({"net.listen", shape});
-        } else {
-          needs.insert({"net.connect", shape});
-        }
-      } else if (mod == "pty") {
-        needs.insert({"run.spawn", shape});
-      } else if (mod == "signal") {
-        if (fn == "enableSignals" || fn == "waitSignal") {
-          needs.insert({"signal", shape});
-        }
-      } else if (mod == "debug") {
-        if (fn == "printExpr" || fn == "setHook") {
-          needs.insert({"eval", shape});
-        }
-      } else if (mod == "gc") {
-        if (fn == "collect") {
-          needs.insert({"gc.collect", shape});
+      const bool mapped = MapModuleCall(mod, fn, shape, &needs);
+      if (!mapped) {
+        // A known module receiver whose member the scan cannot attribute
+        // (variable-relayed method name): count the module's whole
+        // vocabulary so the manifest stays a superset.
+        std::vector<std::string> vocab;
+        ModuleVocabulary(mod, &vocab);
+        for (const std::string &cap : vocab) {
+          needs.insert({cap, shape});
         }
       }
       i += 2;
       continue;
     }
+    // Local alias assignment: X = Y where Y is (or routes to) a bound
+    // import name. Recorded in the collect phase; the call pass resolves
+    // these receivers through ResolveReceiver. In the call pass the branch
+    // only skips the left-hand name, so a member shape on the right side
+    // (g = f.readFile) still gets its precise entry.
+    if (tok.type == lexer::TokenType_Identifier && i + 2 < n && tokens[i + 1].type == lexer::TokenType_Operator &&
+        tokens[i + 1].data.op == OpId_Assign && tokens[i + 2].type == lexer::TokenType_Identifier) {
+      if (collectPhase) {
+        aliases[tok.name] = tokens[i + 2].name;
+        i += 2;
+      }
+      continue;
+    }
     // Unqualified dynamic evaluation.
-    if (tok.type == lexer::TokenType_Identifier && (tok.name == "eval" || tok.name == "exec")) {
+    if (!collectPhase && tok.type == lexer::TokenType_Identifier && (tok.name == "eval" || tok.name == "exec")) {
       needs.insert({"eval", tok.name});
     }
   }
@@ -248,6 +361,7 @@ int RunCapabilityScan(int argc, char **argv) {
     return 2;
   }
   std::map<std::string, std::string> modulePrefixes;
+  std::map<std::string, std::string> aliases;
   std::set<Need> needs;
   std::set<std::string> scanned;
   std::vector<std::string> queue;
@@ -255,6 +369,9 @@ int RunCapabilityScan(int argc, char **argv) {
     queue.push_back(argv[i]);
   }
   std::vector<std::string> imports;
+  // Collected token streams: the call-mapping pass reruns after discovery so
+  // the import/alias tables are complete for every file.
+  std::map<std::string, std::vector<lexer::Token>> tokenCache;
   while (!queue.empty()) {
     const std::string file = queue.back();
     queue.pop_back();
@@ -268,9 +385,9 @@ int RunCapabilityScan(int argc, char **argv) {
     }
     try {
       lexer::Lexer lexer(text.c_str(), file);
-      const auto &tokens = lexer.Tokens();
-      const size_t before = imports.size();
-      ScanTokens(tokens, modulePrefixes, needs);
+      tokenCache[file] = lexer.Tokens();
+      // Collect phase: imports and alias assignments only.
+      ScanTokens(tokenCache[file], modulePrefixes, aliases, needs, true);
       // Follow sibling .al imports one level deep (recorded via module ids
       // that look like source modules).
       for (auto it = modulePrefixes.begin(); it != modulePrefixes.end(); ++it) {
@@ -286,7 +403,6 @@ int RunCapabilityScan(int argc, char **argv) {
           }
         }
       }
-      (void)before;
     } catch (const std::exception &) {
       // Unreadable/lex-fatal file: report what the scan saw so far.
     }
@@ -298,6 +414,10 @@ int RunCapabilityScan(int argc, char **argv) {
       }
     }
     imports.clear();
+  }
+  // Call-mapping pass over the complete import/alias tables.
+  for (const auto &entry : tokenCache) {
+    ScanTokens(entry.second, modulePrefixes, aliases, needs, false);
   }
   std::string out = "{\"capabilities\":[";
   bool first = true;

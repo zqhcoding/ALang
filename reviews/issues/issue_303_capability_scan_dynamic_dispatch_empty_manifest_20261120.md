@@ -9,7 +9,14 @@
   需求），但动态派发形态连「语法上出现」都无法计入——实际是欠近似，
   且无任何 undecidable 标记。
 - **日期**: 2026-11-20（蓝军 capability 攻击探针轮实测）
-- **状态**: open（两方向定案建议附后）
+- **状态**: **tofix（2026-11-23 红方按超集承诺方向修复落树待验收）**——扫描
+  改两遍制：先收集全部文件的 import 绑定与别名赋值（`m = f`），再映射调用；
+  接收者经别名链解析到模块后，未映射的成员名把该模块全部能力词汇计入清单
+  （fs→read/write、os→spawn/env/native 域、socket/http→connect/listen 等，
+  别名链深度封顶）。可见形态条目保持精确；无门控导入的普通对象调用仍产出
+  空清单。SPEC §20.10 补一句中转调用计入说明（承诺本身不变）。
+  守卫 tests/cli/test_capability_scan_dynamic_dispatch.al 三臂全过（可见
+  精确、中转超集非空、普通脚本不膨胀）。
 
 ## 观测行为（实测，HEAD `4f6573c71`，macOS arm64 release）
 
