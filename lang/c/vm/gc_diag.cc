@@ -258,6 +258,22 @@ struct RcAuditRootMatchSink {
 
 constexpr size_t kRcAuditHolderLines = 4;
 
+// Region markers for the diagnostic round: the atomic loads inside the walks
+// are opaque to ASan (a raw SIGSEGV skips the sanitizer report), so a
+// regional stderr trail is the fastest post-mortem attribution tool. Gated
+// behind AL_DIAG_TRACE to keep normal runs silent.
+static bool DiagTraceOn() {
+  static const bool on = std::getenv("AL_DIAG_TRACE") != nullptr;
+  return on;
+}
+#define DIAG_TRACE(region)                                 \
+  do {                                                     \
+    if (DiagTraceOn()) {                                   \
+      std::fprintf(stderr, "[DIAG-TRACE] %s\n", (region)); \
+      std::fflush(stderr);                                 \
+    }                                                      \
+  } while (0)
+
 void NameUnaccountedHolders(VM *vm, GcHeader *target, std::vector<std::string> &out) {
   size_t named = 0;
   GcCollector::instance().ForEachHeapObject([&](GcHeader *h) {
@@ -356,6 +372,10 @@ void GcCollector::DiagRound() {
     op = diagOp_;
     target = diagTarget_;
     arg = diagArg_;
+    // Consume the request completely: leaving the op behind would let a
+    // re-armed barrier re-run the round against a cleared target (the
+    // retainers/auditObject walk dereferences it).
+    diagOp_ = GcDiagOp::kAudit;
     diagTarget_ = nullptr;
     diagRequested_ = false;
   }
@@ -376,6 +396,7 @@ void GcCollector::DiagRound() {
 
   switch (op) {
     case GcDiagOp::kRcAudit: {
+      DIAG_TRACE("kRcAudit-enter");
       // Universal rc bookkeeping audit: every non-interned, non-namespace
       // heap object's rc minus its enumerable strong units. Design intent
       // is NOT completeness - an unaccounted unit (rc > expected) is a
@@ -443,6 +464,7 @@ void GcCollector::DiagRound() {
             }
           });
       });
+      DIAG_TRACE("kRcAudit-newborn");
       // 3. Collector-owned pins: newborn birth pins, queued candidate pins,
       //    pending data-child pins (temp roots ride the root walk).
       {
@@ -467,6 +489,7 @@ void GcCollector::DiagRound() {
           }
         }
       }
+      DIAG_TRACE("kRcAudit-candidate");
       {
         std::lock_guard<std::mutex> lock(candidateMutex_);
         for (const auto &entry : candidateDeque_) {
@@ -486,6 +509,7 @@ void GcCollector::DiagRound() {
           }
         }
       }
+      DIAG_TRACE("kRcAudit-dataRelease");
       {
         std::lock_guard<std::mutex> lock(dataReleaseMutex_);
         for (GcHeader *h : pendingDataReleases_) {
@@ -511,6 +535,7 @@ void GcCollector::DiagRound() {
       for (const auto &kv : expected) {
         out.rcEdges += static_cast<uint64_t>(kv.second > 0 ? kv.second : 0);
       }
+      DIAG_TRACE("kRcAudit-diff");
       // 4. The diff.
       ForEachHeapObject([&](GcHeader *h) {
         if (memdbg::MemDebugOn() &&
@@ -525,6 +550,7 @@ void GcCollector::DiagRound() {
         if (rc <= 0) {
           return;
         }
+        DIAG_TRACE("kRcAudit-sample");
         out.rcAudited += 1;
         const auto it = expected.find(h);
         const int64_t exp = it == expected.end() ? 0 : it->second;
@@ -583,6 +609,7 @@ void GcCollector::DiagRound() {
     }
 
     case GcDiagOp::kFindCycles: {
+      DIAG_TRACE("kFindCycles");
       // Island groups over the unmarked set, through the UNCHANGED
       // trial-deletion verdict (reclamation redirected into the record).
       // Collector-less builds strip gc_cycle.cc: the op refuses.
@@ -615,6 +642,16 @@ void GcCollector::DiagRound() {
 
     case GcDiagOp::kRetainers:
     case GcDiagOp::kAuditObject: {
+      DIAG_TRACE("kRetainers-enter");
+      // The holder walk dereferences the target: a consumed round clears it
+      // (and the consumption above resets the stale op), so a null here
+      // means the round ran without its request - report the loss instead
+      // of faulting on the null header.
+      if (target == nullptr) {
+        out.ok = false;
+        out.error = "diagnostic round ran without its target (displaced or re-armed request)";
+        break;
+      }
       // Reverse-holder walk over the quiesced heap plus the root structures.
       // The target's langslot handout pin (the module call's argument) keeps
       // it alive through the round.
@@ -658,6 +695,7 @@ void GcCollector::DiagRound() {
             }
           });
       });
+      DIAG_TRACE("kRetainers-rootslot");
       bool rootNamed = false;
       RootMatchSink sink{target, &rootNamed, &edges};
       if (vm_ != nullptr) {
@@ -672,6 +710,7 @@ void GcCollector::DiagRound() {
     }
 
     case GcDiagOp::kSnapshot: {
+      DIAG_TRACE("kSnapshot");
       // Live-set histogram archive (everything on the heap, reachable or
       // not - the snapshot is the auditor's baseline, not a leak report).
       GcDiagSnapshot snap;
@@ -693,6 +732,7 @@ void GcCollector::DiagRound() {
     }
 
     case GcDiagOp::kDiff: {
+      DIAG_TRACE("kDiff");
       const GcDiagSnapshot *base = nullptr;
       for (const auto &snap : diagSnapshots_) {
         if (snap.id == arg) {

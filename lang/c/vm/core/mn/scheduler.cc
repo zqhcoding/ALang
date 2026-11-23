@@ -1419,8 +1419,17 @@ void VM::MnEnterSafepointIfRequested() {
       // kDiag: the diagnostic round (the gc module's read-only surface) - a
       // single barrier pass over the quiesced heap, no convergence, no
       // reclamation. The request/report travel through the collector's diag
-      // slots.
-      gc.DiagRound();
+      // slots. Runs ONLY when a request is staged: the convergence epilogue
+      // below re-arms the barrier without touching the round kind, so a
+      // displaced or consumed diagnostic must not re-execute against the
+      // collector's cleared slots (the retainers/auditObject walk
+      // dereferences the target). A displaced staged request is re-armed by
+      // the cadence hook's DiagStaged branch, so skipping here loses
+      // nothing - and the skip reads as a zero-progress round, ending the
+      // displaced convergence cleanly.
+      if (gc.DiagStaged()) {
+        gc.DiagRound();
+      }
     }
     gc.EndSweep();
     sched_->collectInFlight_.store(0, std::memory_order_relaxed);
