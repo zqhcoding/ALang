@@ -561,6 +561,223 @@ size_t VM::FindBaseClassCodeIndex(size_t classCodeIndex, const std::string &base
   return SIZE_MAX;
 }
 
+// Locate the attribute's init segment inside a class's bytecode: the
+// instruction group ending at the StoreLocal that targets the attribute's
+// symbol. Callable slots (methods / nested classes) are not attribute
+// initializers, and a group carrying the inherited-init marker means this
+// class itself inherited the initializer from a higher ancestor rather than
+// declaring it. The last matching group wins (redeclaration semantics).
+static bool FindAttrInitSegment(const Code &code, const std::string &attrName, size_t &segStart, size_t &segEnd,
+                                size_t &segSymIndex) {
+  const auto &insts = code.insts;
+  const auto &syms = code.symbols;
+  ssize_t groupStart = 0;
+  bool found = false;
+  for (size_t ii = 0; ii < insts.size(); ++ii) {
+    const auto &inst = insts[ii];
+    if (inst.inst != Inst_StoreLocal && inst.inst != Inst_StoreLocalFast) {
+      continue;
+    }
+    const ssize_t curGroupStart = groupStart;
+    groupStart = static_cast<ssize_t>(ii) + 1;
+    if (inst.offset < 0 || static_cast<size_t>(inst.offset) >= syms.size()) {
+      continue;
+    }
+    if (syms[static_cast<size_t>(inst.offset)] != attrName) {
+      continue;
+    }
+    if (code.classMethodNames.count(attrName) > 0 ||
+        (ii > 0 && (insts[ii - 1].inst == Inst_DefineClass || insts[ii - 1].inst == Inst_DefineFunc))) {
+      continue;
+    }
+    bool hasMarker = false;
+    for (ssize_t k = curGroupStart; k <= static_cast<ssize_t>(ii); ++k) {
+      if (insts[k].inst == Inst_InheritAttrInit) {
+        hasMarker = true;
+        break;
+      }
+    }
+    if (hasMarker) {
+      continue;
+    }
+    segStart = static_cast<size_t>(curGroupStart);
+    segEnd = ii;
+    segSymIndex = static_cast<size_t>(inst.offset);
+    found = true;
+  }
+  return found;
+}
+
+bool VM::FindInheritedAttrInitSegment(size_t classCodeIndex, const std::string &attrName, size_t &segCodeIndex,
+                                      size_t &segStart, size_t &segEnd, size_t &segSymIndex) {
+  // DFS pre-order over the base chain (left-to-right, diamonds deduped):
+  // the nearest declaration along the inheritance chain wins, matching the
+  // method-resolution order the runtime uses for inherited methods.
+  auto resolveBases = [this](size_t codeIdx, std::vector<size_t> &out) {
+    for (const auto &baseName : codes_[codeIdx].baseClassNames) {
+      size_t idx = FindBaseClassCodeIndex(codeIdx, baseName);
+      if (idx != SIZE_MAX && idx < codes_.size() && codes_[idx].type == CodeClass) {
+        out.push_back(idx);
+      }
+    }
+  };
+  std::set<size_t> visited;
+  std::vector<size_t> seed;
+  resolveBases(classCodeIndex, seed);
+  std::vector<size_t> stack;
+  for (size_t i = seed.size(); i > 0; --i) {
+    stack.push_back(seed[i - 1]);  // reversed so the leftmost base pops first
+  }
+  while (!stack.empty()) {
+    const size_t cur = stack.back();
+    stack.pop_back();
+    if (cur >= codes_.size() || visited.count(cur) > 0) {
+      continue;
+    }
+    visited.insert(cur);
+    if (FindAttrInitSegment(codes_[cur], attrName, segStart, segEnd, segSymIndex)) {
+      segCodeIndex = cur;
+      return true;
+    }
+    std::vector<size_t> bases;
+    resolveBases(cur, bases);
+    for (size_t i = bases.size(); i > 0; --i) {
+      stack.push_back(bases[i - 1]);
+    }
+  }
+  return false;
+}
+
+void VM::InstInheritAttrInit(ssize_t offset) {
+  LOG_D << "offset: " << offset;
+  Frame *initFrame = E().frame_;
+  const size_t initFrameDepth = E().frameDepth_;
+  CHECK_IF_FAIL(initFrame != nullptr && initFrame->type == CodeClass);
+  const Code &subCode = codes_[initFrame->code];
+  CHECK_IF_FAIL(offset >= 0 && static_cast<size_t>(offset) < subCode.symbols.size());
+  const auto &attrName = subCode.symbols[static_cast<size_t>(offset)];
+
+  size_t segCodeIndex = 0;
+  size_t segStart = 0;
+  size_t segEnd = 0;
+  size_t segSymIndex = 0;
+  if (!FindInheritedAttrInitSegment(initFrame->code, attrName, segCodeIndex, segStart, segEnd, segSymIndex)) {
+    throw RuntimeError(
+      "internal error: no initializer found for inherited attribute '" + attrName + "' of class '" + subCode.name + "'",
+      GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+  const Code &segCode = codes_[segCodeIndex];
+
+  // The segment must run under the DECLARING ancestor's module semantics:
+  // its module-symbol offsets and module-local code indexes belong to the
+  // ancestor's unit, so the frame resolves through the ancestor's defining
+  // module namespace (the same module object class definition recorded).
+  Object *defModule = nullptr;
+  if (segCode.definingModulePtr_ != 0) {
+    defModule = reinterpret_cast<Object *>(segCode.definingModulePtr_);
+  } else {
+    ContainerGuard containerGuard(*this);
+    auto *modPtr = classDefiningModule_.Find(segCodeIndex);
+    if (modPtr != nullptr) {
+      defModule = *modPtr;
+    }
+  }
+  if (defModule == nullptr) {
+    throw RuntimeError("internal error: inherited attribute '" + attrName + "' has no defining module",
+                       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+
+  // Push the ancestor frame and pre-fill vars from its constants, mirroring
+  // InstNewObject's default fill (no init arguments here). The segment's
+  // loads then observe exactly what a direct instantiation of the ancestor
+  // would observe.
+  E().frame_ = PushFrame(segCodeIndex);
+  E().frame_->type = CodeClass;
+  E().frame_->moduleObject = defModule;
+  const auto &segConstants = segCode.constants;
+  for (size_t i = 0; i < segCode.symbols.size() && i < segConstants.size(); ++i) {
+    if (segConstants[i].type != End) {
+      E().frame_->vars[i] = ConvertConstType(segConstants[i]);
+    }
+  }
+  E().frame_->pc = segStart;
+  const size_t ancDepth = E().frameDepth_;
+
+  // Bounded run of the ancestor's init segment [segStart, segEnd], draining
+  // callee frames exactly like RunClassInit does. The segment ends at its
+  // StoreLocal; once the ancestor frame's pc passes segEnd the evaluated
+  // value sits in the ancestor frame's vars.
+  while (true) {
+    if (E().coroYieldRequested_) {
+      throw RuntimeError("async I/O (blocking call) inside an inherited class attribute initializer is not supported",
+                         GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
+    Frame &topFrame = *E().frame_;
+    if (E().frameDepth_ == ancDepth && topFrame.pc > segEnd) {
+      break;
+    }
+    const auto &insts = codes_[topFrame.code].insts;
+    if (topFrame.pc >= insts.size()) {
+      throw RuntimeError("internal error: inherited attribute initializer segment ran past its end",
+                         GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
+    const InstCall inst = insts[topFrame.pc];
+    topFrame.pc++;
+    switch (inst.inst) {
+#define INSTRUCTION(I)    \
+  case Inst_##I:          \
+    Inst##I(inst.offset); \
+    break;
+#include "compiler/instruction.list"
+#include "compiler/instruction_opt.list"
+#undef INSTRUCTION
+      case Inst_End:
+        break;
+      default:
+        throw RuntimeError("internal VM error", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                           GetCurrentColLen());
+    }
+    while (E().frameDepth_ > ancDepth && !E().coroYieldRequested_) {
+      E().frame_ = &E().frameStack_[E().frameDepth_ - 1];
+      E().AnchorIP();
+      while (E().frameDepth_ > ancDepth && E().ip_ < E().ipEnd_ && !E().coroYieldRequested_) {
+        ssize_t off = E().ip_->offset;
+        int instType = E().ip_->inst;
+        ++E().ip_;
+        E().frame_->pc = E().ip_ - E().frame_->instsBase;
+        switch (instType) {
+#define INSTRUCTION(I) \
+  case Inst_##I:       \
+    Inst##I(off);      \
+    break;
+#include "compiler/instruction.list"
+#include "compiler/instruction_opt.list"
+#undef INSTRUCTION
+          case Inst_End:
+            break;
+          default:
+            throw RuntimeError("internal VM error", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                               GetCurrentColLen());
+        }
+      }
+    }
+  }
+
+  // The segment's StoreLocal landed the initializer value in the ancestor
+  // frame's vars. Transfer it onto the class-init frame's operand stack
+  // (the following StoreLocal binds it to the attribute slot) while the
+  // ancestor frame still roots it, then pop back to the init frame.
+  Frame &ancFrame = E().frameStack_[ancDepth - 1];
+  SlotStack &initStack = E().frameStack_[initFrameDepth - 1].slots;
+  CHECK_IF_FAIL(segSymIndex < ancFrame.vars.size());
+  initStack.EmplaceBack(ancFrame.vars[segSymIndex]);
+  if (E().openUpvalues_ != nullptr) {
+    CloseUpvaluesForFrame(&ancFrame);
+  }
+  PopFrame();
+  E().frame_ = &E().frameStack_[E().frameDepth_ - 1];
+}
+
 // Typed catch filter for SlotObject values (rule 2). The
 // resolution mirrors the type() intrinsic exactly so the filter matches the
 // names users see from type(e).name: container subtypes first, then module /

@@ -78,3 +78,4 @@ INSTRUCTION(LoadUpvalue)    // Load value from upvalue by index: push upvalues[o
 INSTRUCTION(StoreUpvalue)   // Store value into upvalue by index: pop stack[-1], write to upvalues[offset]
 INSTRUCTION(Co)             // Create coroutine: pop func+args from stack, push coroutine handle
 INSTRUCTION(Yield)          // Yield coroutine: voluntarily yield control to scheduler
+INSTRUCTION(InheritAttrInit) // Evaluate an inherited attribute initializer under the declaring ancestor's module context; offset = attribute symbol index in the current class code

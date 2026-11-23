@@ -538,6 +538,21 @@ class VM {
   // in the defining module's namespace attrs (import statements / class
   // definitions); the entry-globals scan remains as a fallback.
   size_t FindBaseClassCodeIndex(size_t classCodeIndex, const std::string &baseName);
+  // Evaluate an inherited class-attribute initializer under its declaring
+  // ancestor's module context (Inst_InheritAttrInit). The initializer's
+  // instruction segment lives in the ancestor's class bytecode, whose
+  // module-symbol offsets and module-local code indexes are per-unit; running
+  // it inside the subclass's frame would re-resolve them against the wrong
+  // unit's tables. This walks the base chain (MRO: DFS left-to-right), runs
+  // the nearest real segment in the ancestor's frame/defining-module context,
+  // and drops the evaluated value onto the class-init frame's operand stack.
+  void InstInheritAttrInit(ssize_t offset);
+  // Walk the base chain of classCodeIndex (MRO: DFS left-to-right, diamonds
+  // deduped) and locate the nearest ancestor whose class bytecode carries a
+  // real (non-marker) init segment for attrName. Returns false when no
+  // ancestor declares one.
+  bool FindInheritedAttrInitSegment(size_t classCodeIndex, const std::string &attrName, size_t &segCodeIndex,
+                                    size_t &segStart, size_t &segEnd, size_t &segSymIndex);
   // Typed catch filter for SlotObject values (rule 2): resolve
   // the user-visible type name exactly like type() (list/dict/set, module,
   // class name) and honor the "declared class or subclass" contract via the

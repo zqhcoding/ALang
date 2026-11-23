@@ -968,12 +968,15 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
       // Inherited attribute whose parent initializer is non-literal (void /
       // list / dict / set literals, runtime expressions). The constants patch
       // above only carries literal parent constants; non-literal initializers
-      // live in the parent's class bytecode, so copy the parent's init segment
-      // (the instruction span ending at StoreLocal to the attribute's symbol)
-      // and remap it into this class's bytecode. The parent may be cross-module
-      // (segment came from the defining module) or same-module (the parent
-      // itself inherited the attribute cross-module and its class bytecode
-      // already carries a copied segment).
+      // live in the parent's class bytecode as the instruction span ending at
+      // StoreLocal to the attribute's symbol. Same-module parents carry that
+      // span into this class's bytecode verbatim (offsets stay unit-local,
+      // remapped by name). Cross-module parents must NOT copy the span: its
+      // module-symbol offsets and module-local code indexes belong to the
+      // parent's unit and would re-resolve against the wrong tables here.
+      // Instead emit the inherited-init marker; at instantiation the VM
+      // evaluates the declaring ancestor's original segment under the
+      // ancestor's module context.
       if (!alreadyInClassContext) {
         codeStack_.emplace(classCodeIndex);  // Switch to class code
       }
@@ -1020,64 +1023,117 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
       std::vector<InstCall> segment(parentCode->insts.begin() + segStart, parentCode->insts.begin() + segEnd + 1);
       std::vector<std::string> parentSymbols = parentCode->symbols;
 
-      for (const auto &inst : segment) {
-        InstCall copiedInst = inst;
-        switch (copiedInst.inst) {
-          case Inst_LoadConst: {
-            if (copiedInst.offset >= 0) {
-              if (static_cast<size_t>(copiedInst.offset) >= parentCode->constants.size()) {
-                frontend::RaiseFrontendFatal(
-                  parser_->filename(), lineno, name->columnStart, nameColLen,
-                  "attribute '" + attr.first + "' initializer references an out-of-range constant");
-              }
-              const auto &srcConst = parentCode->constants[static_cast<size_t>(copiedInst.offset)];
-              size_t newIdx = codes_[classCodeIndex].constants.size();
-              codes_[classCodeIndex].constants.emplace_back(srcConst);
-              auto &copied = codes_[classCodeIndex].constants.back();
-              if ((copied.type == ConstType_str || copied.type == ConstType_fstr || copied.type == ConstType_bytes) &&
-                  copied.value.str != nullptr) {
-                // Re-intern into this code's pool: the source constant's
-                // pointer references the parent code's string pool.
-                copied.value.str = InternString(ConstantString(copied));
-              }
-              copiedInst.offset = static_cast<ssize_t>(newIdx);
-            }
-            break;
-          }
-          case Inst_StoreLocal:
-          case Inst_StoreLocalFast:
-          case Inst_LoadLocal: {
-            // Class-init locals are class symbols: remap by name into this class.
-            if (copiedInst.offset >= 0 && static_cast<size_t>(copiedInst.offset) < parentSymbols.size()) {
-              const auto &symName = parentSymbols[static_cast<size_t>(copiedInst.offset)];
-              auto childSymIt = codes_[classCodeIndex].symbolIndex.find(symName);
-              if (childSymIt == codes_[classCodeIndex].symbolIndex.end()) {
-                frontend::RaiseFrontendFatal(parser_->filename(), lineno, name->columnStart, nameColLen,
-                                             "attribute '" + attr.first + "' initializer references '" + symName +
-                                               "' which is not inherited by class '" + className + "'");
-              }
-              copiedInst.offset = childSymIt->second;
-            }
-            break;
-          }
-          case Inst_DefineFunc:
-          case Inst_DefineGraph:
-          case Inst_DefineClass:
-          case Inst_EnterBlock:
-          case Inst_NewObject:
-          case Inst_CallDirect:
-          case Inst_CallDirectLocalConstSub:
-            // These reference module-local code indexes that cannot be
-            // expressed in this module's bytecode without cloning the whole
-            // referenced code closure.
-            frontend::RaiseFrontendFatal(parser_->filename(), lineno, name->columnStart, nameColLen,
-                                         "attribute '" + attr.first +
-                                           "' initializer references module-local code, which is not "
-                                           "supported for cross-module inheritance yet");
-          default:
-            break;  // Stack-only or globally indexed: copy verbatim
+      if (crossIter != crossModuleAttrSource.end()) {
+        // Cross-module parent: emit the inherited-init marker instead of the
+        // segment. The marker's operand is this attribute's symbol index; at
+        // instantiation the VM resolves the attribute name through it, walks
+        // the base chain, and runs the declaring ancestor's segment in the
+        // ancestor's frame and defining-module context.
+        auto childAttrIt = codes_[classCodeIndex].symbolIndex.find(attr.first);
+        if (childAttrIt == codes_[classCodeIndex].symbolIndex.end()) {
+          frontend::RaiseFrontendFatal(parser_->filename(), lineno, name->columnStart, nameColLen,
+                                       "attribute '" + attr.first + "' is not registered in class '" + className + "'");
         }
-        AddInstruction(copiedInst);
+        ssize_t childAttrSym = childAttrIt->second;
+        for (const auto &inst : segment) {
+          switch (inst.inst) {
+            case Inst_DefineFunc:
+            case Inst_DefineGraph:
+            case Inst_DefineClass:
+            case Inst_EnterBlock:
+            case Inst_NewObject:
+            case Inst_CallDirect:
+            case Inst_CallDirectLocalConstSub:
+              // The parent segment's module-local code indexes are valid only
+              // in the parent unit; keep the long-standing loud rejection for
+              // this subset instead of silently executing unverified
+              // cross-unit dispatch.
+              frontend::RaiseFrontendFatal(parser_->filename(), lineno, name->columnStart, nameColLen,
+                                           "attribute '" + attr.first +
+                                             "' initializer references module-local code, which is not "
+                                             "supported for cross-module inheritance yet");
+            default:
+              break;
+          }
+        }
+        InstCall marker = {.inst = Inst_InheritAttrInit,
+                           .offset = childAttrSym,
+                           .lineno = lineno,
+                           .colStart = name->columnStart,
+                           .colLen = nameColLen};
+        AddInstruction(marker);
+        InstCall storeInit = {.inst = Inst_StoreLocal,
+                              .offset = childAttrSym,
+                              .lineno = 0,
+                              .colStart = name->columnStart,
+                              .colLen = nameColLen};
+        AddInstruction(storeInit);
+      } else {
+        for (const auto &inst : segment) {
+          InstCall copiedInst = inst;
+          switch (copiedInst.inst) {
+            case Inst_LoadConst: {
+              if (copiedInst.offset >= 0) {
+                if (static_cast<size_t>(copiedInst.offset) >= parentCode->constants.size()) {
+                  frontend::RaiseFrontendFatal(
+                    parser_->filename(), lineno, name->columnStart, nameColLen,
+                    "attribute '" + attr.first + "' initializer references an out-of-range constant");
+                }
+                const auto &srcConst = parentCode->constants[static_cast<size_t>(copiedInst.offset)];
+                size_t newIdx = codes_[classCodeIndex].constants.size();
+                codes_[classCodeIndex].constants.emplace_back(srcConst);
+                auto &copied = codes_[classCodeIndex].constants.back();
+                if ((copied.type == ConstType_str || copied.type == ConstType_fstr || copied.type == ConstType_bytes) &&
+                    copied.value.str != nullptr) {
+                  // Re-intern into this code's pool: the source constant's
+                  // pointer references the parent code's string pool.
+                  copied.value.str = InternString(ConstantString(copied));
+                }
+                copiedInst.offset = static_cast<ssize_t>(newIdx);
+              }
+              break;
+            }
+            case Inst_StoreLocal:
+            case Inst_StoreLocalFast:
+            case Inst_LoadLocal:
+            case Inst_InheritAttrInit: {
+              // Class-init locals and the inherited-init marker name an
+              // attribute by class symbol: remap by name into this class.
+              // The marker case carries a same-module parent's own
+              // cross-module inheritance down the chain; at instantiation the
+              // marker still walks from THIS class, so the declaring
+              // ancestor's segment is found and evaluated in its unit.
+              if (copiedInst.offset >= 0 && static_cast<size_t>(copiedInst.offset) < parentSymbols.size()) {
+                const auto &symName = parentSymbols[static_cast<size_t>(copiedInst.offset)];
+                auto childSymIt = codes_[classCodeIndex].symbolIndex.find(symName);
+                if (childSymIt == codes_[classCodeIndex].symbolIndex.end()) {
+                  frontend::RaiseFrontendFatal(parser_->filename(), lineno, name->columnStart, nameColLen,
+                                               "attribute '" + attr.first + "' initializer references '" + symName +
+                                                 "' which is not inherited by class '" + className + "'");
+                }
+                copiedInst.offset = childSymIt->second;
+              }
+              break;
+            }
+            case Inst_DefineFunc:
+            case Inst_DefineGraph:
+            case Inst_DefineClass:
+            case Inst_EnterBlock:
+            case Inst_NewObject:
+            case Inst_CallDirect:
+            case Inst_CallDirectLocalConstSub:
+              // These reference module-local code indexes that cannot be
+              // expressed in this module's bytecode without cloning the whole
+              // referenced code closure.
+              frontend::RaiseFrontendFatal(parser_->filename(), lineno, name->columnStart, nameColLen,
+                                           "attribute '" + attr.first +
+                                             "' initializer references module-local code, which is not "
+                                             "supported for cross-module inheritance yet");
+            default:
+              break;  // Stack-only or globally indexed: copy verbatim
+          }
+          AddInstruction(copiedInst);
+        }
       }
 
       if (!alreadyInClassContext) {
