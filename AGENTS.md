@@ -94,6 +94,11 @@ Git hooks are active on any machine after its first `build.sh`/`build.ps1` run (
   contract", not "(SPEC sec.6.2.1)"). A full `reviews/issues/issue_<n>_*.md`
   path is the one allowed tracker reference.
 - **Comments English only** (no Chinese or other non-English).
+- **Write in natural human written language**: comments, SPEC/doc text, commit
+  messages, issue tickets, and chat summaries must read like a human wrote
+  them. No AI-flavored phrasing — no odd coinages, no slogan-style bullet
+  fragments, no jargon where a plain word fits. If a reader would stumble
+  over the wording, rewrite the sentence.
 - Format C++ with the project `.clang-format` (Google-based, 2-space, 120 cols), e.g.
   `~/.vscode/extensions/ms-vscode.cpptools-*/LLVM/bin/clang-format -i <file>`. Do not sort includes.
 - **clang-format gate is hard**: pre-commit rejects the commit unless every staged C/C++ file is
