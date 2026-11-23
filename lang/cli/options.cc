@@ -84,6 +84,31 @@ static int FindArgBoundary(int argc, char **argv) {
   return argc;
 }
 
+// Fail-closed option placement: every interpreter option must precede the
+// script path. Both parsers stop consuming options at the first non-option
+// token, so a governance flag typed after the script path used to land in
+// the script's own argument list unprocessed - the capability gate stayed
+// open with a zero exit code (silent fail-open). Tokens after the explicit
+// "--" separator are script arguments and stay exempt. Bare "-" is a
+// conventional script argument and stays exempt too.
+static void RejectMisplacedOptions(int argc, char **argv, int boundary) {
+  if (boundary >= argc || strcmp(argv[boundary], "--") == 0) {
+    return;
+  }
+  for (int i = boundary; i < argc; ++i) {
+    if (strcmp(argv[i], "--") == 0) {
+      return;
+    }
+    if (argv[i][0] == '-' && argv[i][1] != '\0') {
+      std::cerr << "option '" << argv[i]
+                << "' appears after the script path: options must precede the script (use "
+                   "'--' to separate script arguments)"
+                << std::endl;
+      exit(1);
+    }
+  }
+}
+
 // Single binding point for every capability flag (both platform parsers
 // delegate here, so the two option tables cannot drift apart). Returns true
 // when key names a capability flag. Bare values (nullptr/empty) mean
@@ -394,6 +419,7 @@ static struct arguments GetOptionsWin(int argc, char **argv, bool noScriptOk) {
   arguments.noScriptOk = noScriptOk;
 
   int boundary = FindArgBoundary(argc, argv);
+  RejectMisplacedOptions(argc, argv, boundary);
 
   int scriptArgStart = boundary;
   if (boundary < argc && strcmp(argv[boundary], "--") == 0) {
@@ -824,6 +850,7 @@ struct arguments GetOptions(int argc, char **argv, bool noScriptOk) {
   arguments.noScriptOk = noScriptOk;
 
   int boundary = FindArgBoundary(argc, argv);
+  RejectMisplacedOptions(argc, argv, boundary);
 
   int scriptArgStart = boundary;
   if (boundary < argc && strcmp(argv[boundary], "--") == 0) {

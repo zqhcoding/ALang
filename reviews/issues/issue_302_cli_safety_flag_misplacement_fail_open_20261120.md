@@ -8,7 +8,15 @@
   沙箱变成敞开运行，无任何信号。对安全门控，失败必须 fail-closed
   （响亮报错），静默 fail-open 是安全 DX 的反面教材。
 - **日期**: 2026-11-20（蓝军 capability 攻击探针轮实测抓获）
-- **状态**: open（修复方向附后）
+- **状态**: **tofix（2026-11-23 红方修复落树待验收）**——两个解析臂统一在
+  选项区结束点做错位检查：脚本路径之后、`--` 分隔符之前出现任何以 `-`
+  开头的参数（裸 `-` 除外）直接报错退出（rc=1，消息点名 offending 参数并
+  指引 `--` 用法）。POSIX argp 臂与 Windows GetOptionsWin 臂共用同一检查
+  函数（RejectMisplacedOptions，options.cc）；打包态 GetOptionsSfx 契约
+  （逐字透传）不受影响。SPEC §20.11 补选项位置契约条目；守卫
+  tests/cli/test_option_after_script_reject.al 五臂全过（错位布尔/短值/
+  带值旗标 rc=1 + 报错文本、`--` 分隔符照常透传、旗标在前门控照常生效）；
+  tests/cli 新类目已注册 run.sh + run.ps1。Windows 臂待实机复核（w2）。
 
 ## 观测行为（实测，HEAD `4f6573c71`，macOS arm64 release）
 

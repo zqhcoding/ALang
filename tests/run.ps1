@@ -74,7 +74,7 @@ $categories = @(
     "string", "class", "class/cross_module_import", "logging", "module",
     "fs", "time", "os", "json", "math", "sys", "signal", "debug", "path",
     "io", "exception", "graph", "error", "integration", "cache", "void", "builtin", "repl", "safety",
-    "coroutine", "socket", "http", "pty", "gc", "re", "lsp", "error_lineno", "jit", "native",
+    "coroutine", "socket", "http", "pty", "gc", "re", "lsp", "error_lineno", "jit", "native", "cli",
     "native_module", "module_dedup", "watchdog", "fuzz"
 )
 
