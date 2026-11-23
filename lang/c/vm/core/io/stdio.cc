@@ -1181,10 +1181,9 @@ bool VM::StdoutOwnershipWait() {
     return false;
   }
   CoroBlock(me);
-  // Parked waiting for ownership: rewind PC so the instruction re-dispatches
-  // on wake (stdout-owning parks take their slot fresh from the stack).
-  E().ip_ = E().frame_->instsBase + E().frame_->pc - 1;
-  E().frame_->pc = E().ip_ - E().frame_->instsBase;
+  // No rewind here either (same contract as the worker path above): the
+  // park sites own the single rewind - InstStdCout for the instruction
+  // form, the intrinsic epilogue for print/println.
   return true;
 }
 
@@ -1199,6 +1198,15 @@ void VM::InstStdCout(ssize_t offset) {
   // ownership, so gate the check on the same condition the cooperative
   // writer uses.
   if (StdoutOwnershipWait()) {
+    // Parked waiting for ownership: rewind the pc so the resume
+    // re-dispatches THIS instruction. The value slot stays on the stack
+    // (it is read after the ownership check on the re-execution). The
+    // rewind lives HERE, not inside StdoutOwnershipWait: the intrinsic
+    // callers park through the same helper but their epilogue owns the
+    // rewind, and a rewind in both places double-fired onto the argument
+    // push.
+    E().ip_ = E().frame_->instsBase + E().frame_->pc - 1;
+    E().frame_->pc = E().ip_ - E().frame_->instsBase;
     return;
   }
   StdoutWriteState *st = TakeStdoutResumeState();
