@@ -3996,6 +3996,163 @@ std::string VM::FormatAlangStackTrace(size_t maxFrames) {
 // them). Builtin annotations match slot tags; class annotations walk the
 // parent-class chain. Note: no numeric promotion (annotation rules are
 // strict both ways, matching variable annotations).
+bool VM::SlotMatchesClass(const Slot &val, const std::string &expected) {
+  if (!val.IsObject() || val.GetPtr() == nullptr) {
+    return false;
+  }
+  auto *obj = static_cast<Object *>(val.GetPtr());
+  // Instance-of against the class chain: the argument's own class code plus
+  // every ancestor reachable through baseClassCodeIndexes (populated by the
+  // class linking step at definition time, so a defined instance always has
+  // the chain available). A bounded breadth-first walk covers multiple
+  // inheritance; the bound keeps a malformed chain from spinning.
+  std::vector<int> toVisit{static_cast<int>(obj->classCodeIndex)};
+  std::set<int> visited;
+  for (size_t qi = 0; qi < toVisit.size() && qi < 64; ++qi) {
+    const int cur = toVisit[qi];
+    if (cur <= 0 || cur >= static_cast<int>(codes_.size())) {
+      continue;
+    }
+    if (!visited.insert(cur).second) {
+      continue;
+    }
+    if (codes_[static_cast<size_t>(cur)].name == expected) {
+      return true;
+    }
+    for (size_t baseIdx : codes_[static_cast<size_t>(cur)].baseClassCodeIndexes) {
+      const int base = static_cast<int>(baseIdx);
+      if (base > 0 && base < static_cast<int>(codes_.size())) {
+        toVisit.push_back(base);
+      }
+    }
+  }
+  return false;
+}
+
+// The element annotation for parameter position idx of a parameterized
+// container annotation: the nested structured annotation when present, else
+// the plain name; wildcard positions yield an unconstrained annotation.
+static TypeAnnotation ElementAnnotationOf(const TypeAnnotation &ann, size_t idx) {
+  if (idx < ann.paramAnnotations.size() && !ann.paramAnnotations[idx].baseType.empty()) {
+    return ann.paramAnnotations[idx];
+  }
+  TypeAnnotation plain;
+  if (idx < ann.paramTypes.size() && ann.paramTypes[idx] != "*") {
+    plain.baseType = ann.paramTypes[idx];
+  }
+  return plain;
+}
+
+// Render an annotation back to source form ("list[int]", "dict[str, int]")
+// for mismatch messages; mirrors the compiler's renderer closely enough for
+// diagnostics (nested annotations recurse through paramAnnotations).
+static std::string RenderAnnotation(const TypeAnnotation &ann) {
+  std::string s = ann.baseType;
+  if (!ann.paramTypes.empty()) {
+    s += "[";
+    for (size_t i = 0; i < ann.paramTypes.size(); ++i) {
+      if (i > 0) {
+        s += ", ";
+      }
+      if (i < ann.paramAnnotations.size() && !ann.paramAnnotations[i].baseType.empty()) {
+        s += RenderAnnotation(ann.paramAnnotations[i]);
+      } else {
+        s += ann.paramTypes[i];
+      }
+    }
+    s += "]";
+  }
+  return s;
+}
+
+bool VM::ValidateElementValue(const Slot &val, const TypeAnnotation &ann, std::string *mismatch) {
+  const std::string &base = ann.baseType;
+  if (base.empty() || ann.wildcard) {
+    return true;  // unconstrained position (wildcard or unannotated element)
+  }
+  std::string got;
+  bool ok = true;
+  if (base == "int") {
+    ok = val.Type() == SlotInt;
+    got = GetSlotTypeStr(val);
+  } else if (base == "float") {
+    ok = val.Type() == SlotFloat;
+    got = GetSlotTypeStr(val);
+  } else if (base == "bool") {
+    ok = val.Type() == SlotBool;
+    got = GetSlotTypeStr(val);
+  } else if (base == "str" || base == "string") {
+    ok = val.IsString();
+    got = GetSlotTypeStr(val);
+  } else if (base == "bytes") {
+    ok = val.IsBytes();
+    got = GetSlotTypeStr(val);
+  } else if (base == "list") {
+    ok = val.IsObject() && val.GetPtr() != nullptr && static_cast<Object *>(val.GetPtr())->listData != nullptr;
+    got = GetSlotTypeStr(val);
+    if (ok && !ann.paramTypes.empty()) {
+      auto *listObj = static_cast<Object *>(val.GetPtr());
+      auto *listData = listObj->listData;
+      TypeAnnotation elemAnn = ElementAnnotationOf(ann, 0);
+      if (listData->intMode) {
+        // The compact all-int representation: every element is an int64, so
+        // the list passes an int element annotation and fails any other.
+        if (elemAnn.baseType.empty() || elemAnn.wildcard) {
+          return true;
+        }
+        if (elemAnn.baseType != "int") {
+          ok = false;
+          got = "int";
+        }
+      } else {
+        for (const Slot &elem : listData->elements) {
+          if (!ValidateElementValue(elem, elemAnn, &got)) {
+            ok = false;
+          }
+        }
+      }
+    }
+  } else if (base == "set") {
+    ok = val.IsObject() && val.GetPtr() != nullptr && static_cast<Object *>(val.GetPtr())->setData != nullptr;
+    got = GetSlotTypeStr(val);
+    if (ok && !ann.paramTypes.empty()) {
+      auto *setObj = static_cast<Object *>(val.GetPtr());
+      TypeAnnotation elemAnn = ElementAnnotationOf(ann, 0);
+      setObj->setData->members.ForEach([&](const Slot &elem) {
+        if (!ValidateElementValue(elem, elemAnn, &got)) {
+          ok = false;
+        }
+      });
+    }
+  } else if (base == "dict") {
+    ok = val.IsObject() && val.GetPtr() != nullptr && static_cast<Object *>(val.GetPtr())->dictData != nullptr;
+    got = GetSlotTypeStr(val);
+    if (ok && ann.paramTypes.size() >= 2) {
+      auto *dictObj = static_cast<Object *>(val.GetPtr());
+      TypeAnnotation keyAnn = ElementAnnotationOf(ann, 0);
+      TypeAnnotation valAnn = ElementAnnotationOf(ann, 1);
+      dictObj->dictData->entries.ForEach([&](const Slot &key, const Slot &value) {
+        if (!ValidateElementValue(key, keyAnn, &got)) {
+          ok = false;
+        }
+        if (!ValidateElementValue(value, valAnn, &got)) {
+          ok = false;
+        }
+      });
+    }
+  } else if (!base.empty() && isupper(static_cast<unsigned char>(base[0]))) {
+    ok = SlotMatchesClass(val, base);
+    got = val.IsObject() && val.GetPtr() != nullptr ? static_cast<Object *>(val.GetPtr())->className
+                                                    : std::string(GetSlotTypeStr(val));
+  } else {
+    return true;  // tensor/void and other bases: no element check in this pass
+  }
+  if (!ok && mismatch != nullptr) {
+    *mismatch = got;
+  }
+  return ok;
+}
+
 void VM::ValidateParamTypes(const Code &code, const Frame &frame, size_t providedArgs, int callLineno, int callColStart,
                             int callColLen) {
   if (code.argTypes.empty() && code.argClassTypes.empty()) {
@@ -4006,26 +4163,16 @@ void VM::ValidateParamTypes(const Code &code, const Frame &frame, size_t provide
     std::string mismatch;
     if (i < code.argClassTypes.size() && !code.argClassTypes[i].empty()) {
       // User-class annotation: the argument must be an instance of that
-      // class or of a subclass (parent-code chain walk).
+      // class or of a subclass (the class chain walk covers multiple
+      // inheritance).
       const std::string &expected = code.argClassTypes[i];
-      if (!val.IsObject() || val.GetPtr() == nullptr) {
-        mismatch = std::string(GetSlotTypeStr(val));
-      } else {
-        auto *obj = static_cast<Object *>(val.GetPtr());
-        bool classMatch = false;
-        int classIndex = obj->classCodeIndex;
-        for (int hops = 0; hops < 32 && classIndex > 0 && classIndex < static_cast<int>(codes_.size()); ++hops) {
-          if (codes_[static_cast<size_t>(classIndex)].name == expected) {
-            classMatch = true;
-            break;
-          }
-          classIndex = codes_[static_cast<size_t>(classIndex)].parentClassCodeIndex;
+      if (!SlotMatchesClass(val, expected)) {
+        std::string mismatch = "<invalid>";
+        if (val.IsObject() && val.GetPtr() != nullptr) {
+          mismatch = static_cast<Object *>(val.GetPtr())->className;
+        } else {
+          mismatch = std::string(GetSlotTypeStr(val));
         }
-        if (!classMatch) {
-          mismatch = obj->className;
-        }
-      }
-      if (!mismatch.empty()) {
         throw TypeError("parameter '" + code.argNames[i] + "' expects class '" + expected + "', got '" + mismatch + "'",
                         GetCurrentFileName(), callLineno, callColStart, callColLen);
       }
@@ -4076,6 +4223,19 @@ void VM::ValidateParamTypes(const Code &code, const Frame &frame, size_t provide
       default:
         ok = true;
         break;  // fstr/tensor: no runtime tag check in this pass
+    }
+    if (ok && i < code.argAnnotations.size() && !code.argAnnotations[i].paramTypes.empty()) {
+      // Parameterized container annotation: the shape matched, now the
+      // elements (list/set members, dict keys+values) must satisfy the
+      // element annotations. The check walks the whole container once per
+      // call - the cost is bounded by the argument's own size and applies
+      // only to annotated container parameters.
+      std::string elemMismatch;
+      if (!ValidateElementValue(val, code.argAnnotations[i], &elemMismatch)) {
+        throw TypeError("parameter '" + code.argNames[i] + "' expects '" + RenderAnnotation(code.argAnnotations[i]) +
+                          "', got element '" + elemMismatch + "'",
+                        GetCurrentFileName(), callLineno, callColStart, callColLen);
+      }
     }
     if (!ok) {
       throw TypeError("parameter '" + code.argNames[i] + "' expects '" + expectedName + "', got '" +

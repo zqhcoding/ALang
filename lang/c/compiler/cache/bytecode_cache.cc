@@ -1194,6 +1194,22 @@ void BytecodeCache::WriteString(std::ostream &out, const std::string &s) {
   out.write(s.data(), s.size());
 }
 
+// Full parameter annotation round-trip: base name, wildcard flag, the
+// parameter name list, and the nested structured annotations (parallel to
+// the name list). Field order matches DeserializeTypeAnnotation.
+void BytecodeCache::SerializeTypeAnnotation(std::ostream &out, const TypeAnnotation &ann) {
+  WriteString(out, ann.baseType);
+  WriteVarintU32(out, ann.wildcard ? 1u : 0u);
+  WriteVarintU32(out, static_cast<uint32_t>(ann.paramTypes.size()));
+  for (const auto &param : ann.paramTypes) {
+    WriteString(out, param);
+  }
+  WriteVarintU32(out, static_cast<uint32_t>(ann.paramAnnotations.size()));
+  for (const auto &nested : ann.paramAnnotations) {
+    SerializeTypeAnnotation(out, nested);
+  }
+}
+
 void BytecodeCache::WriteStringRef(std::ostream &out, uint32_t ref) { WriteVarintU32(out, ref); }
 
 uint32_t BytecodeCache::ReadU32(std::istream &in) {
@@ -1232,6 +1248,31 @@ std::string BytecodeCache::ReadString(std::istream &in) {
     throw CacheCorruptionError{};
   }
   return s;
+}
+
+// Mirror of SerializeTypeAnnotation; every count is bounded by the remaining
+// stream so a corrupted cache fails fast instead of allocating wildly.
+TypeAnnotation BytecodeCache::DeserializeTypeAnnotation(std::istream &in) {
+  TypeAnnotation ann;
+  ann.baseType = ReadString(in);
+  ann.wildcard = ReadVarintU32(in) != 0;
+  const uint32_t paramCount = ReadVarintU32(in);
+  if (paramCount > RemainingBytes(in)) {
+    throw CacheCorruptionError{};
+  }
+  ann.paramTypes.resize(paramCount);
+  for (uint32_t i = 0; i < paramCount; ++i) {
+    ann.paramTypes[i] = ReadString(in);
+  }
+  const uint32_t nestedCount = ReadVarintU32(in);
+  if (nestedCount > RemainingBytes(in)) {
+    throw CacheCorruptionError{};
+  }
+  ann.paramAnnotations.resize(nestedCount);
+  for (uint32_t i = 0; i < nestedCount; ++i) {
+    ann.paramAnnotations[i] = DeserializeTypeAnnotation(in);
+  }
+  return ann;
 }
 
 uint32_t BytecodeCache::ReadStringRef(std::istream &in) { return ReadVarintU32(in); }
@@ -1548,6 +1589,13 @@ void BytecodeCache::SerializeCode(std::ostream &out, const Code &code, const std
     WriteString(out, name);
   }
 
+  // Full parameter annotations - parameterized element types for the runtime
+  // element-level check (list[int], dict[str, int], list[list[str]]).
+  WriteVarintU32(out, static_cast<uint32_t>(code.argAnnotations.size()));
+  for (const auto &ann : code.argAnnotations) {
+    SerializeTypeAnnotation(out, ann);
+  }
+
   // Var types - use varint for size and values
   WriteVarintU32(out, static_cast<uint32_t>(code.varTypes.size()));
   for (const auto &type : code.varTypes) {
@@ -1801,6 +1849,13 @@ Code BytecodeCache::DeserializeCode(std::istream &in, std::deque<std::string> &s
   code.argClassTypes.resize(argClassTypeCount);
   for (uint32_t i = 0; i < argClassTypeCount; ++i) {
     code.argClassTypes[i] = ReadString(in);
+  }
+
+  // Full parameter annotations - parameterized element types
+  uint32_t argAnnotationCount = boundedCount(ReadVarintU32(in));
+  code.argAnnotations.resize(argAnnotationCount);
+  for (uint32_t i = 0; i < argAnnotationCount; ++i) {
+    code.argAnnotations[i] = DeserializeTypeAnnotation(in);
   }
 
   // Var types - use varint

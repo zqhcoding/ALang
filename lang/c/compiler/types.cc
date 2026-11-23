@@ -137,6 +137,7 @@ void RecordParamAnnotation(Code *code, ExprConstPtr ann, const std::string &file
   const size_t paramIndex = code->argNames.size() - 1;
   code->argTypes.resize(code->argNames.size(), End);
   code->argClassTypes.resize(code->argNames.size());
+  code->argAnnotations.resize(code->argNames.size());
   if (ann == nullptr) {
     return;
   }
@@ -154,6 +155,20 @@ void RecordParamAnnotation(Code *code, ExprConstPtr ann, const std::string &file
   std::string canonical, guide;
   ConstType resolved = End;
   if (LegalAnnotationName(base, canonical, guide) && BuiltinAnnotationType(canonical, resolved)) {
+    // Builtin base: resolve the full annotation tree (parameterized element
+    // types, list[int] / dict[str, int] / list[list[str]]) for the runtime
+    // element-level check. Nested param names are validated inside the
+    // resolve; an offending name reports the same guiding error the plain
+    // base path above produces.
+    TypeAnnotation full;
+    bool nestedLegal = true;
+    std::string nestedGuide, nestedBad;
+    ResolveTypeAnnotation(ann, full, nestedLegal, nestedGuide, nestedBad);
+    if (!nestedLegal) {
+      frontend::RaiseFrontendFatal(filename, ann->lineStart, ann->columnStart, 1,
+                                   AnnotationNameError(nestedBad, nestedGuide));
+    }
+    code->argAnnotations[paramIndex] = std::move(full);
     code->argTypes[paramIndex] = resolved;
     return;
   }

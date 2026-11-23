@@ -1571,6 +1571,17 @@ class VM {
   void ValidateParamTypes(const Code &code, const Frame &frame, size_t providedArgs, int callLineno, int callColStart,
                           int callColLen);
 
+  // Element-level annotation check used by ValidateParamTypes for
+  // parameterized containers (list[int], dict[str, int], list[list[str]]).
+  // Sets mismatch to the offending value's type name and returns false when
+  // the value violates the annotation; unconstrained slots (wildcards,
+  // plain-name bases) always pass. Class names resolve through the MRO walk.
+  bool ValidateElementValue(const Slot &val, const compiler::TypeAnnotation &ann, std::string *mismatch);
+
+  // MRO match for a user-class annotation: true when the value is an object
+  // whose class chain names the expected class.
+  bool SlotMatchesClass(const Slot &val, const std::string &expected);
+
   // === Trace hook API (sys.setTrace) ===
   void SetTraceHook(const Slot &func);
   Slot GetTraceHook() const;

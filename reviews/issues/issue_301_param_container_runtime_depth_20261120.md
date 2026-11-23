@@ -7,7 +7,21 @@
   `func G(xs : list[int])` 收 `["a"]` 静默放行。标量（int/float/bool/str）与
   PascalCase 类名（MRO）的运行时校验实测完好。
 - **日期**: 2026-11-20（蓝军审计轮参数注解探针）
-- **状态**: open（SPEC-实现分歧，守卫落盘）
+- **状态**: **tofix（2026-11-23 红方按 SPEC 方案 1 修复落树待验收）**——
+  两面修复：
+  1. **元素级运行时校验**（SPEC §3.3.4 承诺）：Code 增并行 `argAnnotations`
+     （编译期 ResolveTypeAnnotation 全量解析，缓存载荷头序列化往返，
+     kCompilerSemanticsVersion 随载荷变更翻 3）；运行时 callee 入口对
+     `list/set` 逐成员、`dict` 逐键值递归校验元素注解，类元素走 MRO，
+     `*` 通配与裸容器不校验；int 压缩表示的 list 按 int 内容判定；
+     元素不匹配消息 `parameter '<名>' expects '<注解>', got element '<类型>'`。
+  2. **连带修复（同条款既有缺陷）**：类名注解的 MRO 匹配此前从未爬过
+     基类链（walk 用了方法码的 parentClassCodeIndex，实例链应为类码的
+     baseClassCodeIndexes）——子类实参被父类注解拒绝，违反 §3.3.4「父类
+     链可满足」；改为 baseClassCodeIndexes 有界 BFS（多重继承覆盖）。
+  SPEC §3.3.4 第 3 条补元素校验句；蓝军守卫期望翻转并扩面（dict/set/
+  通配/裸容器/类链三态）。type_annot 36/36 + class/functions/jit
+  187/187 全绿。
 
 ## 观测行为（实测，HEAD `4f6573c71`，macOS arm64 release）
 

@@ -34,6 +34,7 @@ namespace compiler {
 struct Code;
 struct Constant;
 struct InstCall;
+struct TypeAnnotation;
 }  // namespace compiler
 }  // namespace lang
 
@@ -59,9 +60,10 @@ constexpr size_t kBuildIdSize = 8;
 // table hash alone cannot see compiler changes that alter emitted bytecode
 // without renaming opcodes (constraint checks, instruction pairing, symbol
 // binding, diagnostics). Bump this constant in the same commit whenever a
-// compiler change shifts what bytecode gets emitted; caches written by
-// older compilers then fail the header check and recompile cleanly.
-constexpr uint32_t kCompilerSemanticsVersion = 2;
+// compiler change shifts what bytecode gets emitted or the cache payload
+// layout; caches written by older compilers then fail the header check and
+// recompile cleanly.
+constexpr uint32_t kCompilerSemanticsVersion = 3;
 const std::array<uint8_t, kBuildIdSize> &CompilerBuildId();
 
 // Simple hash size (16 bytes for quick validation)
@@ -206,6 +208,10 @@ class BytecodeCache {
   void WriteS64(std::ostream &out, ssize_t v);
   void WriteString(std::ostream &out, const std::string &s);
   void WriteStringRef(std::ostream &out, uint32_t ref);
+
+  // Full parameter annotations (recursive: nested parameterized elements)
+  void SerializeTypeAnnotation(std::ostream &out, const compiler::TypeAnnotation &ann);
+  compiler::TypeAnnotation DeserializeTypeAnnotation(std::istream &in);
 
   uint32_t ReadU32(std::istream &in);
   uint64_t ReadU64(std::istream &in);

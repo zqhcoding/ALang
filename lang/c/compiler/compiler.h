@@ -203,6 +203,10 @@ struct Code {
   // parallel to argNames, empty when the parameter has no class annotation.
   // Runtime validation matches the argument's class name via MRO.
   std::vector<std::string> argClassTypes;
+  // Full parameter annotations (parallel to argNames): base type plus the
+  // parameterized element types (list[int], dict[str, int], list[list[str]]).
+  // The runtime callee-entry check walks container elements against these.
+  std::vector<TypeAnnotation> argAnnotations;
   std::vector<Constant> argDefaults;           // Parameter default values.
   std::vector<std::string> baseClassNames;     // Base class names (for multiple inheritance)
   std::vector<size_t> baseClassCodeIndexes;    // Lazy-cached base class code indexes (populated at runtime)
