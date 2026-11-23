@@ -26,6 +26,8 @@
 
 #include <chrono>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <string_view>
 #include <vector>
 
@@ -36,6 +38,10 @@ namespace vm {
 void VM::InstLoadIntrin(ssize_t offset) {
   const auto &name = GlobalSyms()[offset];
   LOG_D << "offset: " << offset << "/" << GlobalVars().size() << ", name: " << name;
+  if (std::getenv("AL_INTR_TRACE") != nullptr && E().currentCoro_ != nullptr) {
+    std::fprintf(stderr, "[INTR-TRACE] load coroId=%llu pc=%lld stack=%zu offset=%zd\n", E().currentCoro_->logCoroId,
+                 static_cast<long long>(E().frame_->pc), CurrentStack().Size(), offset);
+  }
   Slot intrinSlot;
   switch (offset) {
     case intrinsic::IntrinsicType_bool: {
@@ -350,6 +356,10 @@ void VM::InstLoadIntrin(ssize_t offset) {
 
 // Load an ops by offset.
 void VM::InstCallIntrin(ssize_t offset) {
+  if (std::getenv("AL_INTR_TRACE") != nullptr && E().currentCoro_ != nullptr) {
+    std::fprintf(stderr, "[INTR-TRACE] call coroId=%llu pc=%lld stack=%zu offset=%zd\n", E().currentCoro_->logCoroId,
+                 static_cast<long long>(E().frame_->pc), CurrentStack().Size(), offset);
+  }
   if (CurrentStack().Size() < 1) {
     throw RuntimeError("invalid intrinsic call. stack size: " + std::to_string(CurrentStack().Size()),
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
@@ -492,7 +502,8 @@ void VM::InstCallIntrin(ssize_t offset) {
         dump += " [";
         dump += std::to_string(static_cast<int>(CurrentStack()[d].Type()));
         if (CurrentStack()[d].IsString()) {
-          dump += ":" + CurrentStack()[d].GetString()->c_str();
+          dump += ":";
+          dump += CurrentStack()[d].GetString()->c_str();
         }
         dump += "]";
       }
@@ -510,6 +521,11 @@ void VM::InstCallIntrin(ssize_t offset) {
   // the state to READY (see the CallNative yield check above).
   if (E().currentCoro_ != nullptr &&
       (E().currentCoro_->state == CORO_WAITING || E().currentCoro_->parkTeardown.load(std::memory_order_seq_cst))) {
+    if (std::getenv("AL_INTR_TRACE") != nullptr) {
+      std::fprintf(stderr, "[INTR-TRACE] park coroId=%llu pc=%lld stack=%zu\n",
+                   static_cast<unsigned long long>(E().currentCoro_->logCoroId), static_cast<long long>(E().frame_->pc),
+                   CurrentStack().Size());
+    }
     E().ip_ = E().frame_->instsBase + E().frame_->pc - 1;
     E().frame_->pc = E().ip_ - E().frame_->instsBase;
     E().coroYieldRequested_ = true;

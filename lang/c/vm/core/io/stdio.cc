@@ -1126,10 +1126,15 @@ bool VM::StdoutOwnershipWait() {
     }
     LOG_D << "stdout lockwait hf=" << (void *)me << " owner=" << (void *)cur;
     CoroBlock(me);
-    // Parked waiting for ownership: rewind PC so the instruction re-dispatches
-    // on wake (stdout-owning parks take their slot fresh from the stack).
-    E().ip_ = E().frame_->instsBase + E().frame_->pc - 1;
-    E().frame_->pc = E().ip_ - E().frame_->instsBase;
+    // No rewind here: CoroBlock saved retryPc (the call instruction) and the
+    // slice continues unwinding - the caller's park check rewinds the pc
+    // exactly once (the same single-rewind contract as the EAGAIN park
+    // path). A rewind here as well landed the resume on the argument-push
+    // instruction, re-pushing the call's argument: the re-executed call
+    // then read the stale argument where the intrinsic slot belongs
+    // ("invalid intrinsic" on a coroutine loop println whose slice broke
+    // across the ownership wait). The parked slots ride the frame swap and
+    // the re-dispatched call consumes them.
     return true;
   }
   if (E().nestedNativeDepth_ > 0) {
