@@ -314,10 +314,13 @@ void VM::CleanupCoroNativeContexts() {
     }
     delete entry;
   }
-  // The shutdown sweep is the last owner of stdout resume states: flush the
-  // lifecycle audit beside the crash dumps on every teardown so clean runs
-  // and anomalies are both attributable afterwards.
-  StdoutStateAuditFlush("teardown-end");
+  // The shutdown sweep is the last owner of stdout resume states. The audit
+  // flush stays silent on disk for clean runs (an anomalous teardown already
+  // flushed through the skip path); a forensics session forces the full
+  // per-run flush with AL_STDOUT_AUDIT=1.
+  if (std::getenv("AL_STDOUT_AUDIT") != nullptr) {
+    StdoutStateAuditFlush("teardown-end");
+  }
 }
 
 VMExec::~VMExec() {
