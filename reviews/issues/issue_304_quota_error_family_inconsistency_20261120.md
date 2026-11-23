@@ -8,7 +8,13 @@
   时实际抛裸 `RuntimeError: coroutine limit exceeded (--max-coroutines)`，
   统一接住面失效（只能兜底 catch 全部）。
 - **日期**: 2026-11-20（蓝军 quota 探针实测）
-- **状态**: open（对齐方向附后）
+- **状态**: **tofix（2026-11-23 红方对齐落树待验收）**——spawn 站点的协程
+  上限抛点改抛 `BudgetExceededError`（`.kind = "coroutines"`），消息保持
+  `coroutine limit exceeded (--max-coroutines)` 不变（既有断言按消息钉）；
+  同一检查点同时覆盖 `--max-coroutines` 与 `capability.setQuota` 运行时
+  调低两种入口。SPEC §20.7 配额表行与 §8.3.5.15 `.kind` 清单同步；SPEC
+  守卫 test_resource_quotas.al 协程臂补异常族断言；safety/runtime-tuning
+  注释同步。聚焦门禁 safety + SPEC 20_governance 全绿。
 
 ## 观测行为（实测，HEAD `4f6573c71`，macOS arm64 release）
 

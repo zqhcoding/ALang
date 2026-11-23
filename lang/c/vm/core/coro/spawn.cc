@@ -81,13 +81,15 @@ HeapFrame *VM::SpawnCoroFromStack(size_t offset) {
   // the only ALang runner - which is what makes the mid-slice promotion
   // quiescent (see MnPromote).
   MnPromote();
-  // Live-coroutine ceiling (--max-coroutines): the creation funnel is the
-  // single gate point; exceeding throws a catchable RuntimeError at the
-  // spawn site (the caller's stack is untouched at this point).
+  // Live-coroutine ceiling (--max-coroutines and capability.setQuota): the
+  // creation funnel is the single gate point; exceeding throws the same
+  // catchable budget error the other soft quotas deliver, so hosts catch
+  // one exception family for every resource ceiling (the message names the
+  // flag form).
   if (maxCoroutines_.load(std::memory_order_relaxed) > 0 &&
       liveCoroCount_.load(std::memory_order_relaxed) >= maxCoroutines_.load(std::memory_order_relaxed)) {
-    throw RuntimeError("coroutine limit exceeded (--max-coroutines)", GetCurrentFileName(), GetCurrentLineno(),
-                       GetCurrentColStart(), GetCurrentColLen());
+    throw BudgetExceededError("coroutine limit exceeded (--max-coroutines)", GetCurrentFileName(), GetCurrentLineno(),
+                              GetCurrentColStart(), GetCurrentColLen(), "coroutines");
   }
   liveCoroCount_.fetch_add(1, std::memory_order_relaxed);
   auto &stack = CurrentStack();

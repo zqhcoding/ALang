@@ -1,6 +1,6 @@
 #!al
 # Child fixture: spawn live coroutines past a runtime-lowered coroutine
-# ceiling -- the spawn-site RuntimeError must fire with no --max-coroutines
+# ceiling -- the spawn-site budget error must fire with no --max-coroutines
 # flag.
 import capability
 import time

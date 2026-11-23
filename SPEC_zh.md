@@ -4352,7 +4352,7 @@ int("abc")                   # 抛 ValueError（无法转换为整数）
 | 类 | 继承自 | 触发场景 | 扩展属性 |
 |---|---|---|---|
 | `CapabilityError` | `Error` | 门控模式下能力被拒绝（fs/net/env/spawn/eval/native.load/signal/terminal 等，见 §20.3–§20.6） | `.capability`（能力名，如 `"fs.write"`）、`.resource`（资源，路径/host/变量名/模块名） |
-| `BudgetExceededError` | `Error` | 软墙钟预算耗尽（`--timeout-ms`，见 §20.7） | `.kind`（预算种类，当前为 `"time"`） |
+| `BudgetExceededError` | `Error` | 软资源预算耗尽（`--timeout-ms` 与四项 `--max-*` 配额，见 §20.7） | `.kind`（预算种类：`"time"`/`"output"`/`"fs"`/`"heap"`/`"coroutines"`） |
 
 agent 宿主可按类捕获后降级处理（清理并优雅退出），而不是让进程以未捕获错误终止。
 
@@ -15268,7 +15268,7 @@ os.unsetEnv("MY_VAR")             # 删除环境变量
 |---|---|---|---|
 | `--max-output-bytes <N>` | fd 1 输出量（eprint/stderr 不计入） | stdout 协作写路径单点计数 | `BudgetExceededError`（kind `"output"`） |
 | `--max-fs-bytes <N>` | 单次 fs 写大小（writeFile/writeBytes/appendFile 的内容参数） | fs 写调用边界（先于任何副作用） | `BudgetExceededError`（kind `"fs"`） |
-| `--max-coroutines <N>` | 活协程数量上限 | 协程创建漏斗（spawn 站点） | `RuntimeError: coroutine limit exceeded` |
+| `--max-coroutines <N>` | 活协程数量上限 | 协程创建漏斗（spawn 站点） | `BudgetExceededError`（kind `"coroutines"`） |
 | `--max-heap <N>` | GC 堆占用量（slab 页 × 64KB） | 派发节拍点（墙钟预算同路） | `BudgetExceededError`（kind `"heap"`，每次运行交付一次） |
 
 ### 20.8 审计模式
