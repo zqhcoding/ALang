@@ -1,9 +1,9 @@
-# Issue #300 — [vm/coroutine] main 先结束时 loop 内 println 报 "invalid intrinsic"（协程未观察 fault）
+# Issue #312 — [vm/coroutine] main 先结束时 loop 内 println 报 "invalid intrinsic"（协程未观察 fault）
 
 - **类目**：vm（协程调度 × 内建指令派发）/ 缺陷（fault 逃逸为 RuntimeError）
 - **风险**：中——任意「协程循环内 println/print 且 main 不等待」的脚本在协程
   恢复时报 unhandled exception；退出语义受损（rc=1）
-- **日期**：2026-11-20（#299 审计仪器烟测时发现）
+- **日期**：2026-11-20（#299 审计仪器烟测时发现；2026-11-23 自 #300 重编号——该号已被并发的 linux-gcc 构建中断票据占用）
 - **状态**: open
 
 ## 现象（实测）
