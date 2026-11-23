@@ -8,8 +8,11 @@
   null 解引用（macOS release 时序侥幸避开）。Linux 门禁 gc 类目被阻塞，
   Linux 生产 cycle 应用命中同形态即崩。
 - **日期**: 2026-11-20（蓝军审计轮 ASan gc 门禁抓获后于 dp 实机扩面）
-- **状态**: open（回归窗口 11-16..11-20；候选批次 a984bfe4a/1ae007ce8；
-  修复方向附后）
+- **状态**: resolved（2026-11-23 根因定锤并修复 `ef05461c0`：诊断轮与
+  explicit 收敛的位移交互使 DiagRound 以陈旧 op + null target 重跑——
+  kDiag 分支加 DiagStaged 门控 + 消费时重置 op + 无 target 上报不复引用；
+  mode_matrix 复现 2/3 SIGSEGV → 20/20 干净（cycle/full 双模式），
+  套件内已完成轮次 4/4 PASS。平台矩阵的 Linux 行待实机复验）
 
 ## 平台矩阵（实测，HEAD `4f6573c71`）
 
@@ -70,13 +73,36 @@ budget tuning——heap quota 触碰 GC 分配/安全点记账面）、`1ae007ce
 （ALANG_NO_COLLECTORS 编译模式——收集器构造面）、`7f3c9a7a1`（ASan
 打包单一化——与 GC 无关，低嫌疑）。候选红方 bisect 起点 = a984bfe4a。
 
-## 修复方向
+## 根因（2026-11-23 定案，bisect 免除）
 
-1. DiagRound 全部链/表游走点补空头设防（null 头 → 记 corrupt 样本跳过，
-   与 #290 的封毒探测同策略）；
-2. safepoint 内嵌诊断轮是否该在 ASan/诊断模式下延后到安全窗口收尾——
-   诊断职责不应有崩溃能力；
-3. 红方 bisect a984bfe4a 前后双测量定案（#292 同款流程）。
+不是候选提交的字段损坏，而是**诊断轮与 explicit 收敛的调度交互**：
+
+1. `gc.collect("full"/"cycle")` 启动 explicit 收敛（gcExplicit_=true），
+   收敛中途 `gc.retainers/snapshot/diff`（mode_matrix 测试 :110/:117/:120
+   正是此交错）把轮类位移为 kDiag——RequestDiagRound 只改 kind，不清
+   gcExplicit_；
+2. safepoint 无条件执行 DiagRound（消费 diagOp_/diagTarget_，但 **不重置
+   diagOp_**）；其 drain 步骤可能 free（progressed=true）；
+3. 收敛收尾按**陈旧 kind=kDiag** 重新拉起 barrier → 下一轮 DiagRound 以
+   陈旧 op=kRetainers + **diagTarget_=null** 重跑 →
+   `target->refcount.load()` 原子加载落 0x0（ASan 不插桩原子操作 → 裸
+   SIGSEGV；release 时序常避开第二步的 progressed 窗口，故
+   release 存活/ASan 确定性）。
+
+## 修复（ef05461c0）
+
+- runCollection 的 kDiag 分支加 `DiagStaged()` 门控：无暂存请求的
+  重拉轮不执行（读作零进度轮 → 位移收敛干净终止）；
+- DiagRound 消费请求时重置 diagOp_（杜绝陈旧 op 复用）；
+- kRetainers/kAuditObject 对 null target 上报 error 不复引用
+  （报告走既有 {op, error} 形态）。
+
+## 复验
+
+- 复现命令修复前 2/3 rc=139 → 修复后 20/20 rc=0（cycle/full 双模式）；
+- gc Full-Forensics 套件轮：mode_matrix 已完成 4 轮全 PASS（套件其余
+  FAIL 为该轮已知预算超时家族，与本单无关）；
+- DIAG_TRACE 区段标记（AL_DIAG_TRACE）留作后续取证工具。
 
 ## 复现命令
 
