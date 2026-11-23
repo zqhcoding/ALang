@@ -1,0 +1,2 @@
+// EXIT_CODE=1
+initializer must provide value for attribute 'needs' (class 'Bare' has no default value)

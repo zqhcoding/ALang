@@ -1512,6 +1512,14 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
             continue;
           }
 
+          // Member-access compilation registers non-attribute names (e.g. the
+          // last segment of mod.CONST inside a class-body initializer
+          // expression) in the class symbol pool as LoadAttr operands. They
+          // are not attributes: no constructor slot, no required-value check.
+          if (codes_[classCodeIdx].classAttrNames.count(sym) == 0) {
+            continue;
+          }
+
           // Regular attribute
           auto iter = attrValueMap.find(sym);
           if (iter == attrValueMap.end()) {

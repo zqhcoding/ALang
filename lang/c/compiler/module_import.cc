@@ -124,6 +124,13 @@ static void ComputeImportedClassInits(const vm::StableVector<Code> &codes,
       if (code.classMethodNames.count(sym) > 0) {
         continue;  // Methods are not initializer slots
       }
+      // Member-access compilation registers non-attribute names (e.g. the
+      // last segment of mod.CONST inside a class-body initializer) in the
+      // class symbol pool as LoadAttr operands; they are not initializer
+      // slots and must not enter the required-attribute table.
+      if (code.classAttrNames.count(sym) == 0) {
+        continue;
+      }
       // Find this symbol's StoreLocal, if any; a DefineClass/DefineFunc right
       // before it marks a nested class / method slot rather than an attribute.
       bool hasStore = false;
