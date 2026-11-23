@@ -4,7 +4,11 @@
 - **风险**：中——任意「协程循环内 println/print 且 main 不等待」的脚本在协程
   恢复时报 unhandled exception；退出语义受损（rc=1）
 - **日期**：2026-11-20（#299 审计仪器烟测时发现；2026-11-23 自 #300 重编号——该号已被并发的 linux-gcc 构建中断票据占用）
-- **状态**: open
+- **状态**: resolved（2026-11-23 根因定锤并修复 `4ec2da092`：stdout 所有权
+  等待 park 的双重 pc 回退——StdoutOwnershipWait 内部回退 + 调用点回退在同
+  一切片叠加，恢复落在参数压栈指令上重推参数，重执行调用读到旧参数槽。
+  契约改为 StdoutOwnershipWait 不回退、调用点自持单次回退（InstStdCout /
+  intrinsic epilogue 各自负责）；故障形态 10/10 转绿 + 四轮套件全绿）
 
 ## 现象（实测）
 
