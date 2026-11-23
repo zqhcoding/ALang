@@ -142,6 +142,26 @@ static LangSlot ProbeSumArgs(LangModuleApi *api, LangSlot *args, int argc) {
   return out;
 }
 
+// Position-weighted variadic int probe: reports the delivered arg count and
+// the sum of (position * int value) with 1-based positions. A plain sum only
+// pins the delivered multiset of values; the position weighting pins the 1:1
+// positional mapping itself -- any swap, shift, or overwrite of the delivered
+// order changes the weighted sum while leaving the plain sum untouched. Bool
+// and non-int args contribute 0, so a trailing false attribute arg shifts the
+// weighting of nothing and is reported only through argc.
+static LangSlot ProbeWeightedSumArgs(LangModuleApi *api, LangSlot *args, int argc) {
+  int64_t wsum = 0;
+  for (int i = 0; i < argc; ++i) {
+    if (args[i].type == LANG_SLOT_INT) {
+      wsum += static_cast<int64_t>(i + 1) * args[i].value.intVal;
+    }
+  }
+  LangSlot out = api->MakeDict(api);
+  api->DictPut(api, &out, api->MakeString("argc"), api->MakeInt(argc));
+  api->DictPut(api, &out, api->MakeString("wsum"), api->MakeInt(wsum));
+  return out;
+}
+
 static LangSlot ProbeThrowPlain(LangModuleApi *api, LangSlot *, int) {
   api->ThrowError(api, "probe-plain-error");
   return api->MakeVoid();
@@ -331,6 +351,7 @@ extern "C" AL_API int LangModuleInit(LangModuleApi *api) {
   api->RegisterFunction(api, "objRoundtrip", ProbeObjRoundtrip, 0);
   api->RegisterFunction(api, "listConsume", ProbeListConsume, 1);
   api->RegisterFunction(api, "sumArgs", ProbeSumArgs, -1);
+  api->RegisterFunction(api, "weightedSumArgs", ProbeWeightedSumArgs, -1);
   api->RegisterFunction(api, "throwPlain", ProbeThrowPlain, 0);
   api->RegisterFunction(api, "throwTyped", ProbeThrowTyped, 0);
   api->RegisterFunction(api, "throwEx", ProbeThrowEx, 0);
