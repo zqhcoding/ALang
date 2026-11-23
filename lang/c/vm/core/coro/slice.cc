@@ -458,6 +458,11 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   if (hf->coroNativeContext.load(std::memory_order_relaxed) != nullptr) {
     hf->coroResumingNative = true;
   }
+  if (std::getenv("AL_INTR_TRACE") != nullptr) {
+    std::fprintf(stderr, "[INTR-TRACE] resume coroId=%llu pc=%lld stack=%zu resumingNative=%d\n",
+                 static_cast<unsigned long long>(hf->logCoroId), static_cast<long long>(hf->retryPc), hf->stack.size(),
+                 hf->coroResumingNative ? 1 : 0);
+  }
 
 #ifdef __GNUC__
 #define INSTRUCTION(I) &&do_##I,

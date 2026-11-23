@@ -486,9 +486,21 @@ void VM::InstCallIntrin(ssize_t offset) {
     case intrinsic::IntrinsicType_WeakSet:
       resultSlot = IntrWeakContainer(argsSize, posCount, kwPairCount, intrinsicSlot);
       break;
-    default:
-      throw RuntimeError("invalid intrinsic", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
-                         GetCurrentColLen());
+    default: {
+      std::string dump;
+      for (size_t d = 0; d < CurrentStack().Size(); ++d) {
+        dump += " [";
+        dump += std::to_string(static_cast<int>(CurrentStack()[d].Type()));
+        if (CurrentStack()[d].IsString()) {
+          dump += ":" + CurrentStack()[d].GetString()->c_str();
+        }
+        dump += "]";
+      }
+      throw RuntimeError("invalid intrinsic (slot type " + std::to_string(static_cast<int>(intrinsicSlot.Type())) +
+                           ", stack size " + std::to_string(CurrentStack().Size()) + ", argsSize " +
+                           std::to_string(argsSize) + ", stack" + dump + ")",
+                         GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
   }
   LOG_D << "Call intrisic. argsSize: " << argsSize;
 
