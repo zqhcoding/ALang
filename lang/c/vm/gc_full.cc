@@ -225,6 +225,13 @@ void GcCollector::SweepPhase() {
   }();
   static const int sweepLiveScanCap = 8;
   int sweepLiveLogged = 0;
+  // Process-lifetime scan budget on top of the per-round cap: a
+  // non-converging keep verdict re-enters this sweep every round, and the
+  // forensic island scan (a whole-heap walk per node) re-ran for every
+  // round's first victims - hundreds of scans plus a stderr flood dominated
+  // the round's wall clock. The first scans carry the attribution value;
+  // later rounds re-scan the same islands, so the budget is lifetime.
+  static int sweepLiveScanTotal = 0;
   // Verdict-collect emit budget: same capture-session knob as the sweep-live
   // echo (AL_SWEEPLIVE_ECHO); silent by default, ring always keeps entries.
   uint64_t verdictEmitBudget = static_cast<uint64_t>(sweepLiveEchoCap);
@@ -327,7 +334,9 @@ void GcCollector::SweepPhase() {
             std::fprintf(stderr, "[SWEEPLIVE] obj=%p type=%d cls=%s count=%llu\n", reinterpret_cast<void *>(cur),
                          static_cast<int>(cur->type), cls, (unsigned long long)rc);
           }
-          if (sweepLiveScanOn && sweepLiveLogged <= sweepLiveScanCap && vm_ != nullptr) {
+          if (sweepLiveScanOn && sweepLiveLogged <= sweepLiveScanCap && sweepLiveScanTotal < sweepLiveScanCap &&
+              vm_ != nullptr) {
+            sweepLiveScanTotal += 1;
             // Memory is still intact (frees happen below); the scan is
             // read-only and the heap is quiesced at the safepoint barrier.
             // 1-based victim ordinal (sweepLiveLogged counts every first-grace
