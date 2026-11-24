@@ -435,6 +435,20 @@ Slot VM::CallFunctionAndReturn(size_t codeIndex, Object *moduleObject, Upvalue *
   return result;
 }
 
+void VM::RunMethodFinalizer(Object *obj, ssize_t codeIndex, Object *module, Upvalue **upvalues) {
+  if (codeIndex < 0 || static_cast<size_t>(codeIndex) >= codes_.size()) {
+    return;
+  }
+  std::vector<Slot> callArgs;
+  // Class-declared method code receives the dying object as self in
+  // vars[0] (the same binding the inline method dispatch does); a closure
+  // assigned to the attribute runs without a receiver.
+  if (codes_[static_cast<size_t>(codeIndex)].parentClassCodeIndex != 0) {
+    callArgs.push_back(Slot::MakeObject(obj));
+  }
+  CallFunctionAndReturn(static_cast<size_t>(codeIndex), module, upvalues, callArgs);
+}
+
 // Run a function to completion as a fresh child coroutine. Mirrors the
 // coroutine construction in InstCo (root module frame + function frame) but
 // synchronously drives the child to completion via RunCoroUntilDone, which

@@ -964,6 +964,26 @@ void GcCollector::RunTrialDeletion(const std::vector<CandidateEntry> &snapshot, 
     for (uint32_t idx : island) {
       cycleTable_[idx].h->refcount.store(0x7FFFFFFF, std::memory_order_relaxed);
     }
+    // Method-form __finalize members keep the native inline behavior here:
+    // an island member dies together with its cycle partners inside this
+    // one pinned pass - a queued method would read partners the same pass
+    // frees, so there is no sound deferral window (unlike the full-mode
+    // sweep, whose rc-0 members cannot reference each other). Gated on the
+    // sweep census token so production rounds pay nothing.
+    if (vm_ != nullptr && memdbg::GcStatsConfig().sweep) {
+      const uint32_t finalizeKey = vm_->InternName("__finalize");
+      for (uint32_t idx : island) {
+        GcHeader *ih = cycleTable_[idx].h;
+        if (ih->type == GcType_Object) {
+          ssize_t codeIndex = -1;
+          Object *module = nullptr;
+          Upvalue **upvalues = nullptr;
+          if (vm_->ResolveFinalizer(reinterpret_cast<Object *>(ih), finalizeKey, codeIndex, module, upvalues) == 2) {
+            dbgFinalizeSkippedCondemned.fetch_add(1, std::memory_order_relaxed);
+          }
+        }
+      }
+    }
     for (uint32_t idx : island) {
       CallFinalizer(cycleTable_[idx].h);
     }

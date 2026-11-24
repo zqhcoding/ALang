@@ -1819,6 +1819,88 @@ const Slot *VM::FindAttrForCall(Object *obj, uint32_t attrId) {
   return nullptr;
 }
 
+int VM::ResolveFinalizer(Object *obj, uint32_t attrId, ssize_t &codeIndex, Object *&module, Upvalue **&upvalues) {
+  // Dynamic attribute override: a closure (or a native-handle registration)
+  // assigned to the instance at runtime.
+  auto *dynAttr = obj->attrs.Find(attrId);
+  if (dynAttr != nullptr) {
+    if (dynAttr->Type() == SlotNativeFunc) {
+      return 1;
+    }
+    if (dynAttr->Type() == SlotFunction) {
+      CallableExt *c = dynAttr->GetCallable();
+      if (c != nullptr && c->codeIndex >= 0 && static_cast<size_t>(c->codeIndex) < codes_.size()) {
+        codeIndex = c->codeIndex;
+        module = static_cast<Object *>(c->module);
+        upvalues = c->upvalues;
+        return 2;
+      }
+    }
+    return 0;
+  }
+  // Per-class faces, gated by the lazily resolved per-class cache: classes
+  // that never declare a method-form __finalize pay one atomic load here,
+  // so the per-death cost for the common (finalizer-free) shape stays at
+  // one dynamic-attrs Find - exactly the pre-pipeline CallFinalizer cost.
+  if (obj->classCodeIndex != 0 && obj->classCodeIndex < codes_.size()) {
+    auto &classCode = codes_[obj->classCodeIndex];
+    ssize_t cached = classCode.finalizeMethodIndex_;
+    if (cached == -2) {
+      return 0;
+    }
+    // Per-instance method closure first (auto-upvalue methods get a fresh
+    // closure per instance, stored in flatAttrs under the method's symbol
+    // slot; its upvalue array is what the callee frame needs).
+    auto *symIdx = classCode.symbolIndexFlat.Find(attrId);
+    if (symIdx != nullptr && static_cast<size_t>(*symIdx) < obj->flatAttrs.size()) {
+      const Slot &flatSlot = obj->flatAttrs[static_cast<size_t>(*symIdx)];
+      if (flatSlot.Type() == SlotFunction) {
+        CallableExt *c = flatSlot.GetCallable();
+        if (c != nullptr && c->codeIndex >= 0 && static_cast<size_t>(c->codeIndex) < codes_.size()) {
+          if (cached == -1) {
+            classCode.finalizeMethodIndex_ = c->codeIndex;
+          }
+          codeIndex = c->codeIndex;
+          module = static_cast<Object *>(c->module);
+          upvalues = c->upvalues;
+          return 2;
+        }
+      }
+    }
+    if (cached == -1) {
+      // Resolve once from the class method table (own methods; inherited
+      // methods are linked into the subclass table at link time) and cache
+      // the verdict - both faces are immutable after the one-time link.
+      auto *methodVal = classCode.methodTableFlat.Find(attrId);
+      if (methodVal != nullptr && *methodVal < codes_.size() && codes_[*methodVal].type == CodeFunction) {
+        cached = static_cast<ssize_t>(*methodVal);
+        classCode.finalizeMethodIndex_ = cached;
+      } else {
+        classCode.finalizeMethodIndex_ = -2;
+        return 0;
+      }
+    }
+    // Table dispatch with the cached method index.
+    const auto &methodCode = codes_[static_cast<size_t>(cached)];
+    codeIndex = cached;
+    upvalues = nullptr;
+    // The defining module of the class that OWNS the method: module-
+    // qualified references in the body resolve through that module's
+    // imports (the same owner rule the inline method dispatch uses).
+    size_t ownerIdx = obj->classCodeIndex;
+    if (methodCode.parentClassCodeIndex != 0 && methodCode.parentClassCodeIndex < codes_.size() &&
+        codes_[methodCode.parentClassCodeIndex].type == CodeClass) {
+      ownerIdx = methodCode.parentClassCodeIndex;
+    }
+    module = nullptr;
+    if (ownerIdx < codes_.size() && codes_[ownerIdx].definingModulePtr_ != 0) {
+      module = reinterpret_cast<Object *>(codes_[ownerIdx].definingModulePtr_);
+    }
+    return 2;
+  }
+  return 0;
+}
+
 // Resolve the per-instance method closure that carries captured upvalues.
 // A method whose body references enclosing function locals (auto-upvalue)
 // is compiled with freeVarNames and gets a fresh closure per

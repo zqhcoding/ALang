@@ -4588,6 +4588,23 @@ Result VM::Run(const std::vector<Argument> &args) {
   sysmon_.Stop();
   sysmonActive_ = false;
   MnShutdownWorkers();
+  // Deferred method-form __finalize dispatch at normal completion: drain
+  // entries queued during the run, then enqueue every still-live object
+  // carrying a method-form __finalize and drain until the queue empties
+  // (a finalizer may drop further method-form objects). Runs AFTER the
+  // worker shutdown - the enqueue walk visits every live object with a
+  // lock-free attribute read, which is only single-thread-safe once no
+  // worker can mutate attrs concurrently - and before the embed-teardown
+  // gate: the teardown's wholesale release then frees already-finalized
+  // objects through their no-op native leg.
+  {
+    auto &gc = GcCollector::instance();
+    gc.DrainPendingFinalizes();
+    gc.QueueLiveMethodFinalizers();
+    while (gc.HasPendingFinalizes()) {
+      gc.DrainPendingFinalizes();
+    }
+  }
   // Fatal-panic backstop: a worker flagged an unrecovered panic while main
   // completed its own program normally - still kill with the panic contract
   // (workers already shut down above, so this is teardown + exit only).

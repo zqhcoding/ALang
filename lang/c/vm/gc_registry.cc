@@ -128,9 +128,12 @@ void GcCollector::FreeObject(GcHeader *obj) {
   EraseAllocSite(obj);
   // Candidate/pending-pin flag cleanup: a freed object's buffer entries are
   // recognized as dead at round time by these cleared flags (see
-  // BufferCandidate / DeferDataChildRelease).
-  if ((obj->sweepGrace.load(std::memory_order_relaxed) & (kCandidateFlag | kPendingPinFlag)) != 0) {
-    obj->sweepGrace.fetch_and(~(kCandidateFlag | kPendingPinFlag), std::memory_order_relaxed);
+  // BufferCandidate / DeferDataChildRelease / FinalizeOrDefer - a finalize
+  // drain entry whose object died in the same drain's cascades is skipped
+  // by the same cleared-ticket discipline).
+  if ((obj->sweepGrace.load(std::memory_order_relaxed) & (kCandidateFlag | kPendingPinFlag | kPendingFinalizeFlag)) !=
+      0) {
+    obj->sweepGrace.fetch_and(~(kCandidateFlag | kPendingPinFlag | kPendingFinalizeFlag), std::memory_order_relaxed);
   }
   // The weak bits must not leak into the slot's next occupant: a recycled
   // header inheriting the dying flag would make every upgrade against the

@@ -128,6 +128,14 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   if (hf->state == CORO_WAITING) {
     return 0;
   }
+  // Deferred method-finalize drain: mutator-side safe point, outside any
+  // barrier window (a round parks every mutator, so no slice reaches here
+  // while one runs). Finalizer methods execute via the nested call driver
+  // on this thread's own executor; entries queued by foreign threads are
+  // drained under the finalize mutex.
+  if (GcCollector::instance().HasPendingFinalizes()) {
+    GcCollector::instance().DrainPendingFinalizes();
+  }
   // Single ownership boundary (parallel runtime): claim the coroutine by
   // flipping it to RUNNING before its stack is swapped out of the frame.
   // Every runner - worker pop, assist loop, readyQueue_ pump, generator
@@ -594,6 +602,14 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
             // per-instruction call cost a thread_local vector access through
             // the dyld TLV thunk on every dispatched instruction).
             GcCollector::instance().DrainDeferredTempRoots();
+            // Deferred method-finalize drain, folded into the same cadence
+            // gate: queued entries stay bounded by one cadence window of
+            // deaths, so eager-liveness observers keep their bounds while
+            // the finalizer bodies still only execute here (an instruction
+            // boundary, never mid-cascade).
+            if (GcCollector::instance().HasPendingFinalizes()) {
+              GcCollector::instance().DrainPendingFinalizes();
+            }
             // Explicit-collect arrival, folded into the same cadence gate (one
             // extra thread_local load per window, never per instruction - the
             // same TLV-thunk cost argument as the temp-root drain above): the

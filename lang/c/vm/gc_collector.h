@@ -21,6 +21,7 @@
 #include "vm/gc_slab.h"
 
 #include <chrono>
+#include <unordered_set>
 
 namespace lang {
 namespace vm {
@@ -604,6 +605,49 @@ class GcCollector {
   void ClearChildSlots(GcHeader *obj);
   void DecRefChildStrings(GcHeader *obj);
   void CallFinalizer(GcHeader *obj);
+
+  // Method-form __finalize dispatch (the deferred-finalize pipeline):
+  //
+  // The destroy cascade cannot run an ALang method inline (the earlier
+  // attempt dead-locked the frame-release ordering: the cascade frees the
+  // object while a caller frame slot still holds it). FinalizeOrDefer is the
+  // cascade hook: native-handle finalizers run inline exactly as before,
+  // method-form finalizers park the whole cascade - the queue retains one
+  // refcount unit (the object and its attribute slots stay intact; the
+  // retained unit also keeps every child alive through the rc arithmetic,
+  // so no condemnation pass can free a partner out from under the queued
+  // method) and the caller skips UnrefChildSlots/FreeObject.
+  //
+  // The drain runs at mutator-side safe points (RunCoroSlice entry, an
+  // explicit collect request, VM teardown): each entry runs its method via
+  // the nested call driver, then drops the queue's unit so the ordinary
+  // cascade completes the destruction. Condemnation passes that cannot
+  // defer (island members die with their cycle partners inside one pinned
+  // pass; EndSweep-drain entries may already name freed partners) keep the
+  // native inline behavior and are counted as diagnostic skips.
+  bool FinalizeOrDefer(GcHeader *obj);
+  // Native-handle __finalize leg (extracted from CallFinalizer so the
+  // cascade hook can dispatch on an already-resolved slot without a second
+  // attrs Find).
+  void RunNativeFinalizer(Object *o, const Slot &fnSlot);
+  // EndSweep-drain variant: a sweep-deferred entry's slots may name partners
+  // the round's sweep already freed, so the dead-target slots are cleared
+  // (degrade-to-clear via the active t_endSweepDeadSet) before the cascade
+  // parks. Returns false when the caller must cascade inline (native form).
+  bool DeferSweepFinalize(GcHeader *obj, const std::unordered_set<GcHeader *> &dead);
+  // Drain entries queued by FinalizeOrDefer. Must run OUTSIDE any barrier
+  // window (it executes ALang code); no-op when nothing is queued.
+  void DrainPendingFinalizes();
+  // Teardown helper: enqueue every still-live object carrying a method-form
+  // __finalize so the drain runs their finalizers while the heap is fully
+  // coherent, before ReleaseAll's wholesale pass. The drain must run after
+  // this (and repeat until the queue empties - finalizers may drop further
+  // method-form objects).
+  void QueueLiveMethodFinalizers();
+  bool HasPendingFinalizes() const { return pendingFinalizeCount_.load(std::memory_order_acquire) != 0; }
+  // Flag + retain one unit + append under the mutex (shared by all three
+  // enqueue faces).
+  void EnqueueFinalizeEntry(GcHeader *h);
   // Orphan side of the grace lockstep: the parent's child-clearing paths null
   // the data-struct fields; drop the keep stamp so the orphaned struct
   // collects on the next sweep instead of leaking forever.
@@ -1308,6 +1352,18 @@ class GcCollector {
   }
   std::mutex dataReleaseMutex_;
   std::vector<GcHeader *> pendingDataReleases_;
+  // Deferred method-finalize queue (FinalizeOrDefer / DrainPendingFinalizes).
+  // Finalizers are rare, so entries go straight under the mutex - no TLS
+  // batching like the data-release pipeline. pendingFinalizeCount_ mirrors
+  // pendingFinalizes_ size for the lock-free "anything to do?" check on the
+  // per-slice and per-collect hot paths.
+  std::mutex finalizeMutex_;
+  std::vector<GcHeader *> pendingFinalizes_;
+  std::atomic<size_t> pendingFinalizeCount_{0};
+  // Census for the condemnation passes that keep the native inline behavior
+  // (island members, EndSweep-drain entries whose partners this round
+  // already freed): AL_GC_STATS token "sweep" prints the tally.
+  std::atomic<uint64_t> dbgFinalizeSkippedCondemned{0};
   // Round bookkeeping: prune/scan timings for the round accounting.
   int64_t pendingPruneMs_{0};
   int64_t pendingCycleMs_{0};

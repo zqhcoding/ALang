@@ -175,9 +175,12 @@ inline bool GcHookClaimCandidateFloor(GcHeader *h, GcCollector &gc, uint64_t pre
           // runs the cascade (memory stays intact for the round's snapshot
           // walks).
           gc.DeferFree(h);
+        } else if (!gc.FinalizeOrDefer(h)) {
+          // Method-form __finalize: the cascade parked behind the finalize
+          // queue's retained unit; the drain completes the destruction at
+          // the next mutator safe point.
         } else {
           gc.NoteRcDestroyFrame();
-          gc.CallFinalizer(h);
           gc.UnrefChildSlots(h);
           gc.FreeObject(h);
         }
@@ -273,7 +276,15 @@ inline void GcUnrefImpl(GcHeader *h, bool trackCandidate) {
     // leave the object either dead-and-unreferenced or alive-with-a-unit).
     h->sweepGrace.fetch_or(kWeakDyingFlag, std::memory_order_acq_rel);
     WeakRegistry::ClearTarget(h);
-    gc.CallFinalizer(h);
+    if (!gc.FinalizeOrDefer(h)) {
+      // Method-form __finalize: the whole cascade parks behind the finalize
+      // queue's retained unit (running the ALang method inline here
+      // dead-locked the frame-release ordering - the cascade frees the
+      // object while a caller frame slot still holds it). The drain runs
+      // the method and drops the queue's unit at the next mutator safe
+      // point, and the ordinary cascade completes the destruction there.
+      return;
+    }
     gc.UnrefChildSlots(h);
     // No manual unlink here: FreeObject unlinks under the register mutex.
     // The old unlink-then-FreeObject pair double-unlinked - harmless

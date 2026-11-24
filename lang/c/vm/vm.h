@@ -1785,6 +1785,24 @@ class VM {
   Slot CallFunctionAndReturn(size_t codeIndex, Object *moduleObject, Upvalue **upvalues,
                              const std::vector<Slot> &callArgs);
 
+  // Run one deferred method-form __finalize (the deferred-finalize drain's
+  // execution leg). A class-declared method code (parentClassCodeIndex
+  // != 0) receives the dying object as self in vars[0]; a closure form runs
+  // without a receiver. Exceptions propagate to the drain, which swallows
+  // them per the finalizer contract.
+  void RunMethodFinalizer(Object *obj, ssize_t codeIndex, Object *module, Upvalue **upvalues);
+
+  // Resolve the __finalize dispatch for an exclusively-owned dying object
+  // (the deferred-finalize pipeline): dynamic attribute closures, per-class
+  // flat-attribute closures, then the class method table (own and linked
+  // inherited methods). Lock-free on purpose - destroy cascades can run
+  // while a caller holds the container lock, and the condemned object has
+  // no concurrent mutator. Returns 0 when no method-form finalizer exists,
+  // 1 when a native-handle registration occupies the slot (the cascade's
+  // inline CallFinalizer leg handles it), 2 when a method dispatch was
+  // resolved into (codeIndex, module, upvalues).
+  int ResolveFinalizer(Object *obj, uint32_t attrId, ssize_t &codeIndex, Object *&module, Upvalue **&upvalues);
+
   // Run a function to completion as a fresh child coroutine and return its
   // result. Unlike CallFunctionAndReturn (which executes on the caller's
   // E().frameStack_ and cannot handle coroutine yields), this spawns a dedicated

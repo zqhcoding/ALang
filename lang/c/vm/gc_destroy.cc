@@ -119,12 +119,23 @@ void GcCollector::EndSweep() {
       ++dbgRcNonZero;
       continue;
     }
-    CallFinalizer(h);
-    UnrefChildSlots(h);
-    // No manual unlink: FreeObject unlinks under the register mutex (the
-    // old unlink here double-unlinked with FreeObject's own).
-    FreeObject(h);
-    ++dbgFreed;
+    // Native-handle finalizers run here exactly as before. A method-form
+    // __finalize defers into the finalize queue instead: this entry's
+    // attribute slots may name partners the round's sweep already freed,
+    // so DeferSweepFinalize first clears exactly those slots (the same
+    // degrade-to-clear discipline the UnrefChildSlots pass below gets from
+    // t_endSweepDeadSet) and then parks the whole cascade behind a
+    // retained unit - the drain runs the method at the next mutator safe
+    // point, where user code may execute.
+    if (DeferSweepFinalize(h, sweptSet)) {
+      // Inline leg (native handle or no finalizer): the caller owns the
+      // cascade, exactly like the pre-pipeline shape.
+      UnrefChildSlots(h);
+      // No manual unlink: FreeObject unlinks under the register mutex (the
+      // old unlink here double-unlinked with FreeObject's own).
+      FreeObject(h);
+      ++dbgFreed;
+    }
   }
   if (drainDebugOn) {
     std::fprintf(
@@ -592,6 +603,56 @@ void GcCollector::ClearChildSlots(GcHeader *obj) {
   }
 }
 
+void GcCollector::RunNativeFinalizer(Object *o, const Slot &fnSlot) {
+  auto *nf = fnSlot.GetNativeFunc();
+  auto nativeFunc = reinterpret_cast<LangNativeFunc>(nf->func);
+  auto *apiStruct = static_cast<LangModuleApi *>(nf->api);
+  // nf->api is the module's SHARED api struct: parallel workers hold cached
+  // shallow clones of it, and any thread may be entering a native call while
+  // this finalizer runs. Never mutate the shared struct here - a worker's
+  // next native call would observe heapFrame == nullptr or a stale
+  // namespaceObj pointing at this dying object (UAF after the sweep frees
+  // it). Run the finalizer on this thread's own clone and restore its
+  // per-call fields afterwards so sequential finalizers stay isolated.
+  auto *api = vm_->CloneApiForThread(apiStruct);
+  void *savedHeapFrame = api->heapFrame;
+  void *savedResumeContext = api->resumeContext;
+  void *savedNamespaceObj = api->namespaceObj;
+  api->heapFrame = nullptr;
+  api->resumeContext = nullptr;
+  api->namespaceObj = o;
+  LangSlot args[1];
+  // GcGuard prevents a re-entrant sweep if the finalizer allocates GC
+  // objects (OnAlloc fires Collect when gcDisableCount_ == 0), which
+  // would corrupt the sweep iteration we are currently inside.
+  GcGuard _g;
+  try {
+    nativeFunc(api, args, 0);
+  } catch (const Exception &) {
+    api->heapFrame = savedHeapFrame;
+    api->resumeContext = savedResumeContext;
+    api->namespaceObj = savedNamespaceObj;
+    throw;
+  } catch (const std::exception &e) {
+    api->heapFrame = savedHeapFrame;
+    api->resumeContext = savedResumeContext;
+    api->namespaceObj = savedNamespaceObj;
+    // A native finalizer can fire mid-sweep or during teardown, where no
+    // ALang frame exists to receive an error and an escaping exception
+    // would terminate the process. Report loudly and let the destroy
+    // cascade continue: a failing destructor must not block reclamation.
+    std::fprintf(stderr, "[FATAL] native finalizer failed: %s\n", e.what());
+  } catch (...) {
+    api->heapFrame = savedHeapFrame;
+    api->resumeContext = savedResumeContext;
+    api->namespaceObj = savedNamespaceObj;
+    std::fprintf(stderr, "[FATAL] native finalizer failed: unknown error\n");
+  }
+  api->heapFrame = savedHeapFrame;
+  api->resumeContext = savedResumeContext;
+  api->namespaceObj = savedNamespaceObj;
+}
+
 void GcCollector::CallFinalizer(GcHeader *obj) {
   // Second net behind the GcUnref guard: a finalizer dispatch on memory the
   // slab already freed busts with the full forensics chain instead of
@@ -611,54 +672,206 @@ void GcCollector::CallFinalizer(GcHeader *obj) {
   auto *o = reinterpret_cast<Object *>(obj);
   auto *found = o->attrs.Find(vm_->InternName("__finalize"));
   if (found != nullptr && found->Type() == SlotNativeFunc) {
-    auto *nf = found->GetNativeFunc();
-    auto nativeFunc = reinterpret_cast<LangNativeFunc>(nf->func);
-    auto *apiStruct = static_cast<LangModuleApi *>(nf->api);
-    // nf->api is the module's SHARED api struct: parallel workers hold cached
-    // shallow clones of it, and any thread may be entering a native call while
-    // this finalizer runs. Never mutate the shared struct here - a worker's
-    // next native call would observe heapFrame == nullptr or a stale
-    // namespaceObj pointing at this dying object (UAF after the sweep frees
-    // it). Run the finalizer on this thread's own clone and restore its
-    // per-call fields afterwards so sequential finalizers stay isolated.
-    auto *api = vm_->CloneApiForThread(apiStruct);
-    void *savedHeapFrame = api->heapFrame;
-    void *savedResumeContext = api->resumeContext;
-    void *savedNamespaceObj = api->namespaceObj;
-    api->heapFrame = nullptr;
-    api->resumeContext = nullptr;
-    api->namespaceObj = o;
-    LangSlot args[1];
-    // GcGuard prevents a re-entrant sweep if the finalizer allocates GC
-    // objects (OnAlloc fires Collect when gcDisableCount_ == 0), which
-    // would corrupt the sweep iteration we are currently inside.
-    GcGuard _g;
-    try {
-      nativeFunc(api, args, 0);
-    } catch (const Exception &) {
-      api->heapFrame = savedHeapFrame;
-      api->resumeContext = savedResumeContext;
-      api->namespaceObj = savedNamespaceObj;
-      throw;
-    } catch (const std::exception &e) {
-      api->heapFrame = savedHeapFrame;
-      api->resumeContext = savedResumeContext;
-      api->namespaceObj = savedNamespaceObj;
-      // A native finalizer can fire mid-sweep or during teardown, where no
-      // ALang frame exists to receive an error and an escaping exception
-      // would terminate the process. Report loudly and let the destroy
-      // cascade continue: a failing destructor must not block reclamation.
-      std::fprintf(stderr, "[FATAL] native finalizer failed: %s\n", e.what());
-    } catch (...) {
-      api->heapFrame = savedHeapFrame;
-      api->resumeContext = savedResumeContext;
-      api->namespaceObj = savedNamespaceObj;
-      std::fprintf(stderr, "[FATAL] native finalizer failed: unknown error\n");
-    }
-    api->heapFrame = savedHeapFrame;
-    api->resumeContext = savedResumeContext;
-    api->namespaceObj = savedNamespaceObj;
+    RunNativeFinalizer(o, *found);
   }
+}
+
+// ================== deferred method-finalize pipeline ==================
+
+void GcCollector::EnqueueFinalizeEntry(GcHeader *h) {
+  // Flag first, unit second: the flag is the dedup ticket (a concurrent
+  // cascade cannot exist - the queue's unit is the only one left after the
+  // destroying decrement - so ordering only guards the drain's own ticket
+  // reads), the retained unit is what keeps the object and, through the
+  // ordinary slot units, its whole attribute-reachable subgraph alive until
+  // the drain runs. The unit goes through GcRef so the ref-recording
+  // forensics see it exactly like every other retain (the drain's drop
+  // unref is recorded too - the ledger stays balanced).
+  h->sweepGrace.fetch_or(kPendingFinalizeFlag, std::memory_order_acq_rel);
+  GcRef(h);
+  {
+    std::lock_guard<std::mutex> lock(finalizeMutex_);
+    pendingFinalizes_.push_back(h);
+  }
+  pendingFinalizeCount_.fetch_add(1, std::memory_order_release);
+}
+
+bool GcCollector::FinalizeOrDefer(GcHeader *obj) {
+  // Only Object instances carry a user-visible __finalize slot; every other
+  // type (and any pre-VM death) takes the native/no-op path unchanged.
+  if (obj == nullptr || obj->type != GcType_Object || vm_ == nullptr) {
+    CallFinalizer(obj);
+    return true;
+  }
+  // Already queued (or its finalizer already ran at a drain and this is the
+  // completion cascade): the flag owns the dispatch - one entry, one run,
+  // and a recycled slot never inherits the ticket (FreeObject clears it).
+  if ((obj->sweepGrace.load(std::memory_order_relaxed) & kPendingFinalizeFlag) != 0) {
+    CallFinalizer(obj);
+    return true;
+  }
+  auto *o = reinterpret_cast<Object *>(obj);
+  const uint32_t key = vm_->InternName("__finalize");
+  // The object is exclusively owned here (the destroying decrement removed
+  // the last real reference), so the lock-free resolution is safe and the
+  // container lock must not be taken (cascades can run while a caller holds
+  // it). One dynamic-attrs Find covers the two slot forms; the per-class
+  // lazy cache keeps the no-finalizer shape at exactly that one Find (the
+  // pre-pipeline CallFinalizer cost).
+  const Slot *found = o->attrs.Find(key);
+  if (found != nullptr && found->Type() == SlotNativeFunc) {
+    RunNativeFinalizer(o, *found);
+    return true;
+  }
+  ssize_t codeIndex = -1;
+  Object *module = nullptr;
+  Upvalue **upvalues = nullptr;
+  if ((found == nullptr || found->Type() != SlotFunction) &&
+      vm_->ResolveFinalizer(o, key, codeIndex, module, upvalues) != 2) {
+    // No finalizer anywhere: nothing to run, the caller cascades straight
+    // through.
+    return true;
+  }
+  // Method form: park the whole cascade (finalizer + child unrefs + free).
+  // The earlier inline attempt dead-locked the frame-release ordering - the
+  // cascade frees the object while a caller frame slot still holds it. The
+  // drain completes the destruction at the next mutator safe point.
+  EnqueueFinalizeEntry(obj);
+  return false;
+}
+
+bool GcCollector::DeferSweepFinalize(GcHeader *obj, const std::unordered_set<GcHeader *> &dead) {
+  if (obj == nullptr || obj->type != GcType_Object || vm_ == nullptr) {
+    CallFinalizer(obj);
+    return true;
+  }
+  if ((obj->sweepGrace.load(std::memory_order_relaxed) & kPendingFinalizeFlag) != 0) {
+    CallFinalizer(obj);
+    return true;
+  }
+  auto *o = reinterpret_cast<Object *>(obj);
+  const uint32_t key = vm_->InternName("__finalize");
+  const Slot *found = o->attrs.Find(key);
+  if (found != nullptr && found->Type() == SlotNativeFunc) {
+    RunNativeFinalizer(o, *found);
+    return true;
+  }
+  ssize_t codeIndex = -1;
+  Object *module = nullptr;
+  Upvalue **upvalues = nullptr;
+  if ((found == nullptr || found->Type() != SlotFunction) &&
+      vm_->ResolveFinalizer(o, key, codeIndex, module, upvalues) != 2) {
+    return true;
+  }
+  // This entry's slots may name partners the round's sweep already freed
+  // (mark-sweep condemnation overrides the slot units). Clear exactly those
+  // slots before queueing: the queued method must not read freed partners,
+  // and the completion cascade's UnrefChildSlots must not unref them. The
+  // dead-set is active (t_endSweepDeadSet), so ReleaseChildSlot degrades to
+  // a clear for dead targets and leaves live slots untouched.
+  o->attrs.ForEach([&dead, obj](uint32_t, Slot &val) {
+    const SlotType t = val.Type();
+    if (t == SlotFunction || t == SlotGraph || t == SlotClass) {
+      return;
+    }
+    GcHeader *target = val.GcPtr();
+    if (target != nullptr && target != obj && dead.find(target) != dead.end()) {
+      ReleaseChildSlot(val);
+    }
+  });
+  for (auto &v : o->flatAttrs) {
+    const SlotType t = v.Type();
+    if (t == SlotFunction || t == SlotGraph || t == SlotClass) {
+      continue;
+    }
+    GcHeader *target = v.GcPtr();
+    if (target != nullptr && target != obj && dead.find(target) != dead.end()) {
+      ReleaseChildSlot(v);
+    }
+  }
+  EnqueueFinalizeEntry(obj);
+  return false;
+}
+
+void GcCollector::DrainPendingFinalizes() {
+  if (pendingFinalizeCount_.load(std::memory_order_acquire) == 0 || vm_ == nullptr || EmbedTeardown()) {
+    return;
+  }
+  // Never run user code inside a barrier window: the round walks the heap
+  // raw and a parked thread cannot receive a nested quorum join. The slice
+  // entry that follows the round drains instead.
+  if (SweepInProgress()) {
+    return;
+  }
+  std::vector<GcHeader *> pending;
+  {
+    std::lock_guard<std::mutex> lock(finalizeMutex_);
+    pending.swap(pendingFinalizes_);
+    pendingFinalizeCount_.store(0, std::memory_order_release);
+  }
+  for (GcHeader *h : pending) {
+    // Stale-entry gate FIRST, before any header touch (the probes read
+    // shadow/canary only, never live-slot semantics): a finalizer run
+    // earlier in this same drain may have dropped the last real reference
+    // of another queued object, whose cascade then freed it. Under a plain
+    // release build the gate is inert and the flag ticket below carries the
+    // discipline, exactly like the data-release drain.
+    if (memdbg::MemDebugOn() || memdbg::DeadRefOn()) {
+      uint64_t canary = 0;
+      if (lang::vm::SafeReadQword(reinterpret_cast<uintptr_t>(h) + 8, &canary) && slab().DeadRefCanaryHit(h, &canary)) {
+        continue;
+      }
+    }
+    // Liveness ticket: FreeObject clears the flag, so a cleared flag names
+    // an object that died outside this drain's ownership - skip it (the
+    // unit it carried was absorbed by whatever freed it).
+    if ((h->sweepGrace.load(std::memory_order_relaxed) & kPendingFinalizeFlag) == 0) {
+      continue;
+    }
+    auto *o = reinterpret_cast<Object *>(h);
+    const uint32_t key = vm_->InternName("__finalize");
+    ssize_t codeIndex = -1;
+    Object *module = nullptr;
+    Upvalue **upvalues = nullptr;
+    if (vm_->ResolveFinalizer(o, key, codeIndex, module, upvalues) == 2) {
+      try {
+        vm_->RunMethodFinalizer(o, codeIndex, module, upvalues);
+      } catch (const Exception &) {
+        // SPEC: a finalizer's exception never escapes; destruction
+        // completes and the script continues.
+      } catch (const std::exception &e) {
+        std::fprintf(stderr, "[FATAL] method finalizer failed: %s\n", e.what());
+      } catch (...) {
+        std::fprintf(stderr, "[FATAL] method finalizer failed: unknown error\n");
+      }
+    }
+    // Drop the queue's retained unit: the completion cascade runs
+    // (FinalizeOrDefer sees the still-standing flag, skips the re-queue,
+    // and the caller unrefs children and frees). NoCandidate - the drop is
+    // collector bookkeeping, not a mutator decrement.
+    GcUnrefNoCandidate(h);
+  }
+}
+
+void GcCollector::QueueLiveMethodFinalizers() {
+  if (vm_ == nullptr || EmbedTeardown()) {
+    return;
+  }
+  const uint32_t key = vm_->InternName("__finalize");
+  ForEachObject([&](GcHeader *h) {
+    if (h->type != GcType_Object) {
+      return;
+    }
+    if ((h->sweepGrace.load(std::memory_order_relaxed) & kPendingFinalizeFlag) != 0) {
+      return;
+    }
+    ssize_t codeIndex = -1;
+    Object *module = nullptr;
+    Upvalue **upvalues = nullptr;
+    if (vm_->ResolveFinalizer(reinterpret_cast<Object *>(h), key, codeIndex, module, upvalues) == 2) {
+      EnqueueFinalizeEntry(h);
+    }
+  });
 }
 
 }  // namespace vm

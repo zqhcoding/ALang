@@ -206,6 +206,14 @@ static constexpr uint32_t kWeakDyingFlag = 0x00000200u;
 // empty registry lookup on the death path. Lets FreeObject skip the shard
 // lock entirely for objects nobody ever weak-referenced.
 static constexpr uint32_t kWeakReferedBit = 0x00000400u;
+// sweepGrace bit 11: the header sits in the deferred method-finalize queue
+// (FinalizeOrDefer). One flag, one entry, one run: the destroy cascade's
+// defer path dedups on it, the drain skips entries whose object the same
+// drain's cascades already freed, and a recycled slot must not inherit it
+// (FreeObject clears it with the other liveness flags). The queue owns one
+// retained refcount unit while the flag stands, so a flagged object cannot
+// be re-condemned behind the drain's back through the rc path.
+static constexpr uint32_t kPendingFinalizeFlag = 0x00000800u;
 // Registered-object stamp: RegisterObject writes this into the GcHeader
 // padding byte at offset 9 (between `marked` and `sweepGrace` - the canary
 // remnants observed there prove nothing else touches it on live objects).

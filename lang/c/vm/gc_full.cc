@@ -585,6 +585,31 @@ void GcCollector::SweepPhase() {
     }
     cur = next;
   }
+  // Method-form __finalize members cannot run their ALang method inside the
+  // barrier round: extract them from the pass and park the whole cascade
+  // behind the finalize queue's retained unit. Their attribute slots stay
+  // intact for the method body, their children stay alive through the
+  // ordinary slot units (the queue's unit plus every slot unit keeps the
+  // subgraph above rc 0, so no later pass condemns a partner), and the
+  // drain runs the method at the next mutator safe point.
+  std::vector<GcHeader *> finalizeMembers;
+  if (vm_ != nullptr) {
+    const uint32_t finalizeKey = vm_->InternName("__finalize");
+    for (auto it = toFree.begin(); it != toFree.end();) {
+      GcHeader *h = *it;
+      if (h->type == GcType_Object && (h->sweepGrace.load(std::memory_order_relaxed) & kPendingFinalizeFlag) == 0) {
+        ssize_t codeIndex = -1;
+        Object *module = nullptr;
+        Upvalue **upvalues = nullptr;
+        if (vm_->ResolveFinalizer(reinterpret_cast<Object *>(h), finalizeKey, codeIndex, module, upvalues) == 2) {
+          finalizeMembers.push_back(h);
+          it = toFree.erase(it);
+          continue;
+        }
+      }
+      ++it;
+    }
+  }
   // Pin all objects' refcounts before calling finalizers. A finalizer may modify
   // attributes, dropping the last RC reference to another object already in toFree.
   // Without pinning, GcUnref would recursively FreeObject that object, and the
@@ -646,6 +671,18 @@ void GcCollector::SweepPhase() {
     FreeObject(obj);
   }
   memdbg::SetRecordFreePath(0);
+  // Park the extracted method-finalize members: normalize the absorbed sweep
+  // pin down to the queue's own retained unit, then enqueue. All mutators
+  // are parked inside the barrier, so the transient zero between the store
+  // and the enqueue's increment has no observers. The verdict bookkeeping
+  // the round consumed (grace cohorts, cached keep stamps) resets too - the
+  // member is alive again under the queue's unit, and a stale grace debt
+  // would re-enter the next round's verdict pass as a permanent Ambiguous.
+  for (GcHeader *h : finalizeMembers) {
+    h->refcount.store(0, std::memory_order_relaxed);
+    h->sweepGrace.fetch_and(~(kSweepGraceCounterMask | kSweepKeepFlag), std::memory_order_relaxed);
+    EnqueueFinalizeEntry(h);
+  }
   lastSweepFreed_ = toFree.size();
   roundAcc_.freedTotal = toFree.size();
 }

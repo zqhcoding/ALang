@@ -1881,6 +1881,12 @@ void VM::MnArriveExplicitCollect() {
 
 void VM::RequestExplicitCollect(GcRoundKind kind) {
   auto &gc = GcCollector::instance();
+  // Deferred method-finalize drain runs FIRST, on the requesting thread,
+  // before any barrier state is touched: this is a plain instruction-boundary
+  // context (no quorum held), so the finalizer's nested execution is safe in
+  // every mode, and a collect() call deterministically observes the
+  // finalizers of everything dropped before it.
+  gc.DrainPendingFinalizes();
   if (sched_ == nullptr || sched_->shutdown_) {
     // No barrier exists (pre-Run construction) or the workers already
     // stopped (teardown): nothing can be requested - refuse.

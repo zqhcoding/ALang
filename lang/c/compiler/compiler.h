@@ -226,6 +226,15 @@ struct Code {
   // True when the runtime one-time cross-module method link (VM::LinkClassMethods)
   // has run for this class. Not serialized; re-linked per session at DefineClass.
   bool methodsLinked{false};
+  // Lazily resolved method-form __finalize dispatch for the deferred-finalize
+  // pipeline (GcCollector::FinalizeOrDefer): -1 = unresolved, -2 = this class
+  // declares no method-form __finalize (own or linked inherited), >= 0 = the
+  // method code index. Runtime-only (not serialized, same discipline as
+  // methodsLinked); resolved once per class from the flat per-instance
+  // closure face and the linked method table, both immutable after the
+  // one-time link, so the idempotent lazy store races benignly (aligned
+  // 64-bit stores on the supported platforms).
+  ssize_t finalizeMethodIndex_{-1};
   vm::StableVector<std::string> stringPool;  // Stable string storage for Constant::value.str
   std::vector<std::string> freeVarNames;     // Free variables captured from enclosing scopes
   // Names bound as real locals in this code: parameters and bindings created
