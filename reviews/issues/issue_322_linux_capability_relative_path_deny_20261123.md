@@ -1,4 +1,4 @@
-# Issue #314 — [capability/Linux·高] 相对路径的 fs 门检查在 libstdc++ 下全部误拒：weakly_canonical 不解析 cwd，`--allow-fs` 路径 grant 全断（Linux 主机实机门禁抓获）
+# Issue #322 — [capability/Linux·高] 相对路径的 fs 门检查在 libstdc++ 下全部误拒：weakly_canonical 不解析 cwd，`--allow-fs` 路径 grant 全断（Linux 主机实机门禁抓获）
 
 - **分类**: 运行时（capability fs 路径检查 × 标准库平台差异）——可用性缺陷
 - **风险**: **高**——Linux 实机上任何**相对路径**的 fs 写/读在门控运行一律
@@ -7,7 +7,7 @@
   （libc++）不受影响——libc++ 的 `weakly_canonical` 对相对输入解析 cwd，
   libstdc++ 保持相对形态，两侧标准库行为分歧。
 - **日期**: 2026-11-23（红方 Linux 主机实机门禁 SPEC 抓获）
-- **状态**: **resolved（同会话修复）**
+- **状态**: **resolved（同会话修复）**（原立单号 #314 与同日开发者会话单撞号，2026-11-24 迁移为 #322；#314 归属类体成员访问初始化器泄漏单）
 
 ## 观测行为（Linux 主机实机，gcc 12.3 / libstdc++，release）
 

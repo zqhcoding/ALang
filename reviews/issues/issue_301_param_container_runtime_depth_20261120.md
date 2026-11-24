@@ -7,7 +7,10 @@
   `func G(xs : list[int])` 收 `["a"]` 静默放行。标量（int/float/bool/str）与
   PascalCase 类名（MRO）的运行时校验实测完好。
 - **日期**: 2026-11-20（蓝军审计轮参数注解探针）
-- **状态**: **tofix（2026-11-23 红方按 SPEC 方案 1 修复落树待验收）**——
+- **状态**: **resolved（2026-11-24 红方验收）**——守卫直跑 rc=0（container-elem
+  / dict-elem / set-elem 拒绝、dict-ok、类链 direct/subclass-ok sibling-deny
+  全部正确）+ 聚焦套件 type_annot,cli,safety 三模式 53/53 全绿（macOS ASan
+  树 `c2e773b7`）。修复内容：
   两面修复：
   1. **元素级运行时校验**（SPEC §3.3.4 承诺）：Code 增并行 `argAnnotations`
      （编译期 ResolveTypeAnnotation 全量解析，缓存载荷头序列化往返，

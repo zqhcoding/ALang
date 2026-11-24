@@ -1,4 +1,4 @@
-# Issue #313 — [可移植性/构建·高] 诊断 trace 的裸 uint64_t 直传 %llu：Linux/gcc 构建 -Werror=format 断裂（Linux 主机实机门禁抓获）
+# Issue #321 — [可移植性/构建·高] 诊断 trace 的裸 uint64_t 直传 %llu：Linux/gcc 构建 -Werror=format 断裂（Linux 主机实机门禁抓获）
 
 - **分类**: 运行时（协程诊断 trace × 平台格式差异）——构建断裂
 - **风险**: **高**——Linux 是权威泄漏门禁平台，构建断裂阻塞全部门禁；与
@@ -6,7 +6,7 @@
   与 `%llu`（`unsigned long long`）不匹配，clang 不暴露、MSVC 不暴露，
   gcc `-Werror=format` 硬失败）。
 - **日期**: 2026-11-23（红方 Linux 主机实机门禁构建抓获）
-- **状态**: **resolved（同会话修复）**——`lang/c/vm/core/intrinsics.cc`
+- **状态**: **resolved（同会话修复）**（原立单号 #313 与同日开发者会话单撞号，2026-11-24 迁移为 #321；#313 归属跨模块属性初始化器单）——`lang/c/vm/core/intrinsics.cc`
   两处 `[INTR-TRACE]` 站点（load/call）裸传 `E().currentCoro_->logCoroId`
   给 `%llu`，补 `static_cast<unsigned long long>`（与 park 站点的既有写法
   对齐）。Linux 主机实机 release 构建验证 rc=0。
