@@ -34,6 +34,12 @@ deadline = time.timeMs() + 5000
 while time.timeMs() < deadline && !sh.poll() {
     sh.read(50)
 }
+if !sh.poll() {
+    # ConPTY input delivery is lossy while the child is producing output
+    # (the DA1 comments in the adapter), so the exit line may not have
+    # landed. Force the teardown instead of blocking wait() forever.
+    sh.kill()
+}
 sh.wait()
 sh.close()
 
