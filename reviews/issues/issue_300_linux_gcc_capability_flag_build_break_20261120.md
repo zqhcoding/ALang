@@ -32,7 +32,7 @@ lang/cli/run_cmd.cc:154:3: error: 'waitpid' was not declared in this scope
 
 增量构建 `make` 错误 2 中止；`output/bin/al` 停留在 2026-11-14 旧二进制。
 两处修复均为一行级（断裂 1 = 函数移出平台分支；断裂 2 = 补条件 include），
-蓝军同批代修并经 dp 实机验证。
+蓝军同批代修并经 Linux 主机实机验证。
 
 ## 根因
 
@@ -57,7 +57,7 @@ Linux argp）共同可见。不动任何逻辑与选项表。
 
 ## 影响面
 
-- Linux 门禁（dp：聚焦套件/TSan/ASan/mem_suite）全部被阻塞；
+- Linux 门禁（Linux 主机：聚焦套件/TSan/ASan/mem_suite）全部被阻塞；
 - 本周 capability/诊断/LSP/compiler 批次（11-16..11-20 约 55 提交）在
   Linux 面零验证记录；
 - macOS/Windows 不受影响。

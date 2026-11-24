@@ -21,7 +21,7 @@
 
 - macOS 本地：两夹具正常路径 PASS（SKIP 分支不触发）+ 缓存清理后复跑 PASS；
   三个拒绝钉测 rc=1 行为不变。
-- w2 实机（已执行）：iswritable 走 Windows SKIP 臂 rc=0；scandir_denied
+- Windows 实机（已执行）：iswritable 走 Windows SKIP 臂 rc=0；scandir_denied
   补充修复预清理 chmod 门控（平台守卫外的 try/chmod 在 Windows 抛 OSError
   未被 FileNotFoundError 捕获——修复后 fs 类别 384/384 全绿含该用例双轮）。
 

@@ -1,6 +1,6 @@
 # 阶段 9 蓝军验收报告 —— RC/GC 角色重构与崩溃修复批次（2026-10-15 → 10-25）
 
-> 执行：蓝军验收会话（macOS arm64 本机 + Linux x86_64 `ub` + 下游 FA/ATUI 本地仓）。
+> 执行：蓝军验收会话（macOS arm64 本机 + Linux x86_64 `Ubuntu 主机` + 下游 FA/ATUI 本地仓）。
 > 基线：2bb77e7a（验收主体）/ 712e937a（验收期间并行会话追加 3 个 docs 提交，代码面等同）。
 > 结论速览：**基线门禁 1192/1193 + 1170 + 261 + 41（唯一红 = mem_suite gc_cycle_key_member）**；
 > 19 张 tofix 中 **14 张验收转正**；**#199 环收集器默认化验收不通过**（新立 #206 致命）；
@@ -59,14 +59,14 @@ rename _resolved）、#167（归因反转成立 + 守卫 40/40 fresh）、#185�
 （fresh+cache 双跑）、#190、#192、#193、#194a、#194b、#195（判据修正后探针 PASS——
 事件环签名成立；原 CPU 口径差异详见单内审计节）、#196、#197、#198。
 
-**维持 tofix（4）**：#141（Windows 金丝雀复验待 w2——本会话 w2 被并行红方会话占用
+**维持 tofix（4）**：#141（Windows 金丝雀复验待 Windows 主机——本会话 Windows 主机被并行红方会话占用
 且重启）、#171（树内放大器 fa_soak137.al 系红方未提交工件，本轮无法复跑；B2 diff
 审读通过；终验待下游）、#191（mem_suite 29/29 被 #204 阻塞；REFREC 对账红方已于
 10-24 批次完成；shutdown-window SLABDEAD 残留与 #201 同域）、#199（**验收不通过**：
 embed teardown 面通过——apy 20/20 + gc_cycle_embed UT + canary 20/20——但默认翻转
 被 #206 阻塞；翻转须待 #206+#204 修复后重验全量门禁）。
 
-**open 单处置**：#134/#172/#173/#176/#177/#178/#183 维持（w2/下游会话本轮不可用）；
+**open 单处置**：#134/#172/#173/#176/#177/#178/#183 维持（Windows 主机/下游会话本轮不可用）；
 #201 **复现确认**（默认臂 2/3 "exit code=-1" teardown 窗口死亡，与单内 2/3 概率吻合，
 维持 open）；#202 **根因定案回填**（环收集器默认化 × O(n²) 岛成员扫描 × ASan 放大；
 AL_GC_CYCLE=0 恢复线性基线——修复与 #206 同提交）。
@@ -77,7 +77,7 @@ AL_GC_CYCLE=0 恢复线性基线——修复与 #206 同提交）。
 
 ## 6. 平台会话记录
 
-- **Linux (ub)**：TSan 矩阵（#137）全绿（n=1×8 / churn×3 / safepool UT 五探针 0
+- **Linux (Ubuntu 主机)**：TSan 矩阵（#137）全绿（n=1×8 / churn×3 / safepool UT 五探针 0
   race，86 TU 逐对象插桩档案链接）；#205 崩溃、#204/#206 跨平台复现确认。ASan 权威
   门禁两轮终态（清场独占重跑后）：**~185 红经逐层归因全部收口为三类非 VM 缺陷**——
   ① http/socket 全类目假红 = 蓝军手工 collect 缺口（`make -k` 未续过 `_py` 断点，
@@ -92,7 +92,7 @@ AL_GC_CYCLE=0 恢复线性基线——修复与 #206 同提交）。
   吞掉的 cp 失败制造了两小时假信号）。注：`_py` 目标因机器 Python.h 缺失
   （/usr/include/python3.14 为 Pillow 伪头）构建失败，主目标全部建成（未改构建
   系统）。
-- **Windows (w2)**：两台机器中途重启（用户操作），恢复后完成侦察：HEAD 712e937a
+- **Windows (Windows 主机)**：两台机器中途重启（用户操作），恢复后完成侦察：HEAD 712e937a
   干净且与 origin 同点；并行红方会话的 3 个 docs 提交在案（含其 #203 string_join
   churn ramp 单）；#196 相关未推送 gc.cc/gc.h 修复经比对已被 master `329fc317`
   邮戳方案取代（patch 已取证保全）。**build.ps1 实测 RC≠0 → 新立 #209**（pthread_self
@@ -138,7 +138,7 @@ AL_GC_CYCLE=0 恢复线性基线——修复与 #206 同提交）。
 
 ## 第二轮验收：红方 19 笔修复批（2026-10-27，HEAD 9a275a52 基）
 
-> 范围：`80dbc6f9..c50078f1`（红方对我方 #204/#205/#206/#207/#208/#209/#210 全部落树修复 + 4 个 crash 家族甄别链 + 2 个 feat）。平台：macOS M4（本机）+ Linux ub（9800X3D）本轮；Windows w2 下轮补验。
+> 范围：`80dbc6f9..c50078f1`（红方对我方 #204/#205/#206/#207/#208/#209/#210 全部落树修复 + 4 个 crash 家族甄别链 + 2 个 feat）。平台：macOS M4（本机）+ Linux Ubuntu 主机（9800X3D）本轮；Windows Windows 主机下轮补验。
 
 ### 判定总表
 
@@ -150,7 +150,7 @@ AL_GC_CYCLE=0 恢复线性基线——修复与 #206 同提交）。
 | 205（高） | `db263091` backtrace() CFI 展开 | **验收通过** | 纯净 Release 实机 AL_MEM_DEBUG=1 rc=0（原 139） |
 | 207（中） | `bbc8c853`+甄别链（EndSweep UAP 等 4 家族） | **部分闭环** | UAP 面修（红方 8/8+3/3）+ dedup stress 双平台 4 轮门禁零复现；open 面：premature-free 记账 + collect 持有（TSan 同族见 #213）；tofix_207.md 已被红方整体改写为本家族单（原挂起定位叙述以台账行为准——单据卫生注记） |
 | 210（低-中） | `88f872a6` EINTR 重试 | **验收通过（三分法）** | ① 可见性面=环境（fuseblk/NTFS chmod no-op，探针实证）；② EINTR=无害加固（误诊方向）；③ OVERUNREF 面已消（ASan 四语料 0 echo，对照原 1070） |
-| 209（高） | `683b4c97` 七形态 | **待 w2 复验** | 红方自验 build rc=0 + mn 冒烟；蓝军 Windows 会话未执行 |
+| 209（高） | `683b4c97` 七形态 | **待 Windows 主机复验** | 红方自验 build rc=0 + mn 冒烟；蓝军 Windows 会话未执行 |
 | 199 | — | **验收通过** | teardown 面 jit×40+退出干净、默认化生效（#206/#204 解锁）；alg 重复调用 SEGV 另案 #212 |
 | 191 | — | **终验通过** | mem_suite 29/29 双平台（唯一红面 key_member 转绿） |
 | 200 | — | **验收通过** | dedup stress 双平台 4 轮零 double-run（262/262 ×4） |
@@ -178,11 +178,11 @@ AL_GC_CYCLE=0 恢复线性基线——修复与 #206 同提交）。
 
 ### 待办
 
-- w2 Windows 会话：build rc=0 + 全量三模式矩阵（#141/#172/#176/#178/#183/#192/#173/#196 解锁复测）+ #203 churn 复测 + #209 终验。
+- Windows 实机会话：build rc=0 + 全量三模式矩阵（#141/#172/#176/#178/#183/#192/#173/#196 解锁复测）+ #203 churn 复测 + #209 终验。
 - atui 修复 `_provider` 漂移后：#171 放大器复跑 + #202 下游 ut_event 判据。
 - 红方修复队列：#213（TSan 竞争家族）→ #212（alg 重入）→ tofix_207 open 面（premature-free 记账 + collect 持有）→ #203（Windows churn）。
 
-### w2 Windows 会话（2026-10-27 补录）
+### Windows 实机会话（2026-10-27 补录）
 
 - **#209 终验通过**：矩阵前蓝军又捕两回归面（`7127d04b` sysmon 裸 pthread_t、
   `7251a292` gc.h 裸 `__attribute__`——红方 rc=0 验证早于这两个 feat），修复
@@ -194,7 +194,7 @@ AL_GC_CYCLE=0 恢复线性基线——修复与 #206 同提交）。
   safepoint_pool=间歇 livelock（#214，967s 人工终止）；rawmode=单次 flake（#215）。
 - **新单**：#214（Windows safepoint livelock + run.ps1 无 per-UT 超时 + checkpoint
   跨运行合并污染注记）、#215（fs 夹具可移植性家族）。
-- ub 侧收尾：Release 纯净态恢复（0 sanitizer 链接，冒烟过）；w2 侧 schtasks
+- Ubuntu 主机 侧收尾：Release 纯净态恢复（0 sanitizer 链接，冒烟过）；Windows 主机侧 schtasks
   任务清理、.run_state 陈旧 checkpoint 清除。
 
 ### 红方修复队列（更新）
@@ -207,9 +207,9 @@ run.ps1 UT 超时）→ #212（alg 重入）→ tofix_207 open 面 → #215（�
 
 > 被验收对象：红方 2026-10-28/29 交织批次（GC 批 #206/#204/根枚举重构 + spawn
 > 管道 + 取证 + coro 完成中枢 + extern 警告语义），蓝军会话时点 HEAD
-> `06122eb8` → `0ecbac7a`（含蓝方中间提交）。执行面：macOS 本机 + ub Linux
->（ssh）+ w2 Windows（ssh/schtasks），w2 期间目录迁移 `D:\repo\alang` →
-> `D:\repo\alang-tmp`。
+> `06122eb8` → `0ecbac7a`（含蓝方中间提交）。执行面：macOS 本机 + Ubuntu 主机 Linux
+>（ssh）+ Windows 实机（ssh/schtasks），Windows 主机期间完成检出目录的整体迁移（旧根
+> → 新根，路径从略）。
 
 ### 三平台门禁结果
 
@@ -217,12 +217,12 @@ run.ps1 UT 超时）→ #212（alg 重入）→ tofix_207 open 面 → #215（�
 |---|---|---|---|
 | macOS 本机 | gc+coroutine 聚焦 4 轮（214+214+170+44） | 641/642 | 唯一红 = 取证自足守卫单 worker 轮 = 既有 #223 面 |
 | macOS 本机 | mem_suite | **27/29** | coro_lifecycle + deep_return_forest FAIL_LEAK = #227 家族（open）；fs_finalize 绿（drain 修复生效）、string_join 本轮绿 |
-| ub Linux | 全量 gate2（Release）+ utfocus | 64/66（resume_free + mem_suite） | resume_free = 新立 #225（gcc libsanitizer 启动段错误）；mem_suite = deep_return_forest + string_join 真增长形态（#220 升级） |
-| ub Linux | TSan 九轮协议（3 测试 × 3） | 7/9 轮零报告 | mn_chaos 2/3 轮 3 报告 = 新族 CoroCompletionHub 懒初始化竞争（新立 #226）；#213 所修两面零出现 |
-| w2 Windows | 全量矩阵 run 3（迁移后净树 + 真 spawn + flush 修复） | 1188/1201 + 1167/1180 + 259/262 | 14 失败全数甄别（见下表） |
-| w2 Windows | run 3 复核（cwd 修复后 withSuites 聚焦） | UT 23/23 + SPEC + cache 绿 | mem_suite 28/29（coro_lifecycle = #227 面） |
+| Ubuntu 主机 Linux | 全量 gate2（Release）+ utfocus | 64/66（resume_free + mem_suite） | resume_free = 新立 #225（gcc libsanitizer 启动段错误）；mem_suite = deep_return_forest + string_join 真增长形态（#220 升级） |
+| Ubuntu 主机 Linux | TSan 九轮协议（3 测试 × 3） | 7/9 轮零报告 | mn_chaos 2/3 轮 3 报告 = 新族 CoroCompletionHub 懒初始化竞争（新立 #226）；#213 所修两面零出现 |
+| Windows 实机| 全量矩阵 run 3（迁移后净树 + 真 spawn + flush 修复） | 1188/1201 + 1167/1180 + 259/262 | 14 失败全数甄别（见下表） |
+| Windows 实机| run 3 复核（cwd 修复后 withSuites 聚焦） | UT 23/23 + SPEC + cache 绿 | mem_suite 28/29（coro_lifecycle = #227 面） |
 
-### w2 run 3 十四失败全数甄别（蓝军逐项复验）
+### Windows 主机 run 3 十四失败全数甄别（蓝军逐项复验）
 
 | 失败 | 根因 | 处置 |
 |---|---|---|
@@ -245,15 +245,15 @@ run.ps1 UT 超时）→ #212（alg 重入）→ tofix_207 open 面 → #215（�
 
 - `c6001437` fix(harness)：run.ps1 退出句柄 flush（rc=0 误判族）。
 - 本轮 cwd 修复 + resume_free UT 清单补 TU（见上表两行）。
-- `67cc4b4d` fix(gc)：CycleRound/Collect 双路 DrainDeferredFrees（#228；#176 Windows fail-fast 面随之消除，w2 两轮复核 fs_finalize PASS）。
+- `67cc4b4d` fix(gc)：CycleRound/Collect 双路 DrainDeferredFrees（#228；#176 Windows fail-fast 面随之消除，Windows 主机两轮复核 fs_finalize PASS）。
 - `43de1f34` feat(gc)：AL_FRAME_LEAK_SCAN holder census + AL_CO_TRACE 轨迹（#227 取证工具）。
 - `48db1f6c` test(mem_suite)：泄漏判定改产线循环收集器形态（与 Windows 孪生对齐；AL_GC_FULL=1 硬编码移除）。
 - `0ecbac7a` fix(vm)：census 调试格式符（Linux LP64 uint64_t≠unsigned long）。
 
 ### 台账刷新
 
-- #176 → 已修复（drain 根因，w2 双轮 fs_finalize PASS）。
-- #220 → 判据面收口（run 3 w2 全 PASS；残余 = #227 面）。
+- #176 → 已修复（drain 根因，Windows 主机双轮 fs_finalize PASS）。
+- #220 → 判据面收口（run 3 Windows 主机全 PASS；残余 = #227 面）。
 - #183：pty_liveness 双轮 FAIL 甄别为 cwd 缺口非用例回归（tofix_183 更正注记）。
 - #213：验收协议在其所修两面零出现（TSan 9 轮）；新族分案 #226。
 - #202/#171：atui `_provider` 漂移仍阻塞下游判据（维持 open）。
@@ -263,9 +263,9 @@ run.ps1 UT 超时）→ #212（alg 重入）→ tofix_207 open 面 → #215（�
 - 红方修复队列：**#226**（hub 懒初始化）→ **#225**（asan_default_options 启动段错误，gcc 侧）→ **#227**（帧泄漏，蓝方 census 工具已备）→ **#229**（缓存重放/键语义）→ #212（alg 重入）→ tofix_207 open 面。
 - 测试维护（可移交）：#215 追加面（forensics Windows 臂平台分支）；warning_pins 可选自保钉（--bytecode-cache=disable）。
 
-### 净树全量复核矩阵（已收口，2026-10-29 22:13 w2）
+### 净树全量复核矩阵（已收口，2026-10-29 22:13 Windows 主机）
 
-"已排入"的净树复核已完成（`matrix_w2.log`，3 轮，cwd 修复 + GC 面修 +
+"已排入"的净树复核已完成（`matrix` 门禁日志（机器本地文件名从略），3 轮，cwd 修复 + GC 面修 +
 真 spawn 同树）：
 
 | 轮次 | 结果 |
@@ -277,7 +277,7 @@ run.ps1 UT 超时）→ #212（alg 重入）→ tofix_207 open 面 → #215（�
 
 唯一失败 = `gc/test_gc_forensics_dump_selfsufficiency.al`（#215 追加面：
 Windows 臂 POSIX shell 语法，已归档移交）。本轮即 cwd 钉扎（`b56c13d2`）、
-GC 面修（`67cc4b4d`/`43de1f34`/`48db1f6c`）的 w2 实机验证轮——本轮验收
+GC 面修（`67cc4b4d`/`43de1f34`/`48db1f6c`）的 Windows 实机验证轮——本轮验收
 闭环。
 
 ### 第二轮续验收·续（2026-10-30，红方修复批 #225-#229 审计）
@@ -288,26 +288,26 @@ GC 面修（`67cc4b4d`/`43de1f34`/`48db1f6c`）的 w2 实机验证轮——本�
   （指针写先于 mode_ 宣告）——代码审读通过 + TSan mn_chaos ×4 全 rc=0 零报告
   （修复前基线 2/3 轮 3 报告）。
 - **#225 → resolved**：`d4983426` raw environ 扫描（零拦截函数调用）+ hook
-  及助手 no_sanitize(address)——ub 实弹重建轻档 UT detect_leaks=1 ×3 全
+  及助手 no_sanitize(address)——Ubuntu 主机 实弹重建轻档 UT detect_leaks=1 ×3 全
   rc=0（修复前 4/5 启动段错误零输出）+ Linux 套件 resume_free 绿。
 - **#229 → resolved**：`66aee2a0`（缓存载荷诊断段重放）——warning_pins
   fresh+cache 双跑全 PASS（修复前缓存命中零输出）+ 套件绿；Windows 缓存键
   mtime 粒度面同批收口。
 - **#215 追加面**：`71ec1731` 守卫平台分支（Windows SKIP=SEH/WER 契约 +
-  single-worker leg2 skip=公开缺陷腿）——w2 实机 SKIP 臂 rc=0。
+  single-worker leg2 skip=公开缺陷腿）——Windows 实机 SKIP 臂 rc=0。
 - **#227/#228**：`28654ba4` spawn 队列 pin + `67cc4b4d` cycle round drain +
-  `f05b3fec` trapped 页释放——w2 mem_suite rc=0（新 envelope 判定全绿）。
-  **注**：ub mem_suite string_join/deep_return_forest 增长形态仍在
+  `f05b3fec` trapped 页释放——Windows 主机 mem_suite rc=0（新 envelope 判定全绿）。
+  **注**：Ubuntu 主机 mem_suite string_join/deep_return_forest 增长形态仍在
   （gate4 实测）——#220 Linux 面维持跟踪，不回退两单。
 - **新特性**：CLI `--pack/--install/--uninstall` 生命周期（`9ed5ccb8`）——
   self-extract UT 全绿（lifecycle/e2e/CLI 三层）。
 
 **门禁**：本机四轮全零失败（1211+1188+265+47，ASan 二进制在场下更强判据）；
-ub gate4 @ 全 HEAD 1210/1212（残余=forensics Linux UUID 面 + mem_suite 两
-增长面）；w2 聚焦批全绿（守卫 SKIP 臂/双 spawn/mem_suite rc=0）。
+Ubuntu 主机 gate4 @ 全 HEAD 1210/1212（残余=forensics Linux UUID 面 + mem_suite 两
+增长面）；Windows 主机聚焦批全绿（守卫 SKIP 臂/双 spawn/mem_suite rc=0）。
 
 **新立 #230（中高）**：fs_finalize 用例成本爆炸——macOS 39+ CPU 分钟不终止
-（基线秒级）、w2 6× 放大（716s）、ub 正常；`48db1f6c` 产线收集器判定形态
+（基线秒级）、Windows 主机 6× 放大（716s）、Ubuntu 主机 正常；`48db1f6c` 产线收集器判定形态
 × 新 drain 路径成本放大，平台分叉指向 macOS finalize churn 热点。套件
 mem_suite 段时效失效，红方需 case 预算 + drain 热点收敛。
 
@@ -332,7 +332,7 @@ deep_return_forest）→ #212 → tofix_207 open 面。
 - benchmark Release 全带内（对照红方新基线：dict_get_set 443/449、gc_pause 143/140、throw_propagate 80/81、try_catch_hot 134/134、class_instantiate 1012/1022——JIT 例外传输与覆盖扩展收益保持）。
 - FULL 门 #230 实弹：`AL_GC_FULL=1` mem_rc_grow_drop 轮末 live 收敛波动 2k-11k（修复前 +2370/轮→42k）。
 
-**验收判定**：#236、#242-#252、#254、#255 直跑守卫翻 resolved；#227/#228/#229/#230/#232/#233(主签名)/#235/#237/#226 本机实弹复核通过；#209/#214/#219 遗留簿记补翻 + 20 份 tofix 档案 rename `_resolved`。**待远端**：#222（w2 19:00 后）、#225/#223-Linux（ub 待连）。
+**验收判定**：#236、#242-#252、#254、#255 直跑守卫翻 resolved；#227/#228/#229/#230/#232/#233(主签名)/#235/#237/#226 本机实弹复核通过；#209/#214/#219 遗留簿记补翻 + 20 份 tofix 档案 rename `_resolved`。**待远端**：#222（Windows 主机 19:00 后）、#225/#223-Linux（Ubuntu 主机 待连）。
 
 **新立（TSan 审计轮）**：
 - **#257（高）**：M:N worker 侧 `CanBeCycleMember` 候选筛查 × 主线程释放路径竞争——macOS TSan coroutine 全类目扫描发现，worktree 基线 A/B（aba7f2a9）确证窗口被本批 `a2d19f0e`/`fa0a2b8f` 候选快速路径放大至 4/4（基线 2/8）；第二报告为 Slab Free × 并发原子写（UAF 级）。触发面 = `test_co_channel_select_object_handoff.al`。
@@ -341,20 +341,20 @@ deep_return_forest）→ #212 → tofix_207 open 面。
 
 **遗留队列（更新）**：#257/#258（新立）→ #256（红方已修正根因方向：信道 send-park 丢失唤醒，修复由认领方跟进）→ #222/#225/#223-Linux（远端复核）→ #220 Linux 增长面 → #233 残留面 / #239 / #240 / #241 / #253 / #234 设计项 → #202/#171（atui `_provider` 漂移外部依赖）。
 
-## 审计轮三（2026-11-04，w2/ub 实机日 + 第三方上报）
+## 审计轮三（2026-11-04，Windows/Ubuntu 主机 实机日 + 第三方上报）
 
 **构建修复（本机改+提交，bundle 送远端验证）**：
-- `cab9d112`：stdio.cc 补 windows.h（stdin 路径从 vm.cc 抽取时丢失——MSVC 全量 DWORD/HANDLE/ReadConsoleInput 未声明）；native_class_plugin.cc TU 级 #undef GetObject（wingdi 宏碰撞）。w2 build.ps1 rc=0。
-- `6f6c114d`：**slot.h 顶部守卫式 #undef**——重档 UT 构建未定义 SKIP_RUN_TENSOR → vm.h 拉入 executor 链 → kernel_lib.h 的 windows.h 抢在 slot.h 前定义宏 → 声明被改写 GetObjectA → 9 张重档 UT 全灭（C2039）。主构建靠 tensor 门跳链侥幸存活，**开 RUN_TENSOR 的 Windows 主构建同雷潜伏**。w2 干净轮 UT 9 张全绿 + BUILDFAILS=0 收口。
+- `cab9d112`：stdio.cc 补 windows.h（stdin 路径从 vm.cc 抽取时丢失——MSVC 全量 DWORD/HANDLE/ReadConsoleInput 未声明）；native_class_plugin.cc TU 级 #undef GetObject（wingdi 宏碰撞）。Windows 主机 build.ps1 rc=0。
+- `6f6c114d`：**slot.h 顶部守卫式 #undef**——重档 UT 构建未定义 SKIP_RUN_TENSOR → vm.h 拉入 executor 链 → kernel_lib.h 的 windows.h 抢在 slot.h 前定义宏 → 声明被改写 GetObjectA → 9 张重档 UT 全灭（C2039）。主构建靠 tensor 门跳链侥幸存活，**开 RUN_TENSOR 的 Windows 主构建同雷潜伏**。Windows 主机干净轮 UT 9 张全绿 + BUILDFAILS=0 收口。
 - `b56d00ab`：run.ps1 UT 构建失败输出落盘（First-40 窗口被 50+ 源文件 cl 回显占满吞错误——本次三角定位的关键工具）+ fs 符号链接夹具 skip 臂 os.exit 笔误改 exit 内建。
 - `（测试修复）`sfx app-tag 夹具硬编码 /tmp 在 Windows 重根到 cwd 盘——改 TMPDIR/TEMP/仓库本地三级回退。
 
-**w2 干净轮（jit,fs + WithSuites @ 06268146）**：UT 全绿、mem_suite PASS、fs 绿；残余失败 = **#260 家族三张**（str 下标误编译 sumZ=41/4000、dict 下标总和错值、if-else 形状 x86 录制 abort 零 IR——双 x86 工具链交叉证据，arm64 全绿）。
+**Windows 主机干净轮（jit,fs + WithSuites @ 06268146）**：UT 全绿、mem_suite PASS、fs 绿；残余失败 = **#260 家族三张**（str 下标误编译 sumZ=41/4000、dict 下标总和错值、if-else 形状 x86 录制 abort 零 IR——双 x86 工具链交叉证据，arm64 全绿）。
 
 **新立**：#261（Windows popen cmd /c 引号契约失守——四测试脸同根：dup_kwarg/graph_nested_reject/repl_stdin_contract/logging_stream_target；遮蔽 #254/#242 守卫的 Windows 真实状态；spawn argv 为对照通道）、#262（第三方上报：App 内核 spawn 子进程 >~450B 帧应答后死亡、≤~410B 存活、裸 al 父进程同帧存活；今日批内二进制触发——证据补全清单在单，复现走 tests/handover）。
 
 **#259 事件**：770a61de 落盘预期红守卫（listDir×search 递归交织 slab 腐坏，单线程确定性 SIGSEGV）——蓝军本机 rc=139 复现；红方同日自立案（7747d43b，吸收蓝军 03:39Z dump 证据），蓝军代立文件撤销。**该单为当前最高危 open（致命级）**。
 
-**ub 终态**：同步至 06268146；门禁双轮 1251/1254（3 失败 = #259/#256 预期红 + #260）；mem_suite **29/29**（#220 Linux 增长面 string_join/deep_return_forest 翻绿）；#223 取证守卫 Linux 面 rc=0（uuid/build-id 断言过）；#225 ASan 轻档 UT ×4 rc=0（行已翻 resolved）。
+**Ubuntu 主机 终态**：同步至 06268146；门禁双轮 1251/1254（3 失败 = #259/#256 预期红 + #260）；mem_suite **29/29**（#220 Linux 增长面 string_join/deep_return_forest 翻绿）；#223 取证守卫 Linux 面 rc=0（uuid/build-id 断言过）；#225 ASan 轻档 UT ×4 rc=0（行已翻 resolved）。
 
-**遗留队列（更新）**：**#259（致命，红方认领中）→ #260（致命，x86 JIT 三面）→ #262（高，证据补全）→ #261（中高）→ #256 → #222（w2 safepoint_pool 五探针直跑待补——本轮 UT 全绿含 safepoint_pool，注意二者非同一物：套件 UT=编译直跑，#222 验收=工单配方五探针）→ #233 残留 / #239 / #240 / #241 / #253 / #234 → #202/#171（atui 外部依赖）**。
+**遗留队列（更新）**：**#259（致命，红方认领中）→ #260（致命，x86 JIT 三面）→ #262（高，证据补全）→ #261（中高）→ #256 → #222（Windows 主机 safepoint_pool 五探针直跑待补——本轮 UT 全绿含 safepoint_pool，注意二者非同一物：套件 UT=编译直跑，#222 验收=工单配方五探针）→ #233 残留 / #239 / #240 / #241 / #253 / #234 → #202/#171（atui 外部依赖）**。

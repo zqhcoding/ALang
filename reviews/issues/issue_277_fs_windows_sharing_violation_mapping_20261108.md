@@ -3,12 +3,12 @@
 - **分类**: modules/fs（Windows errno 映射层）——错误分类缺陷
 - **风险**: **低**：功能行为本身正确（Windows 文件占用语义，非缺陷）；问题在错误身份混淆——"文件被占用"（暂时性，close 后可重试）与"ACL 权限不足"（配置性）两种需要不同处置的失败，下游拿到的是同一个 PermissionError 且 message 均为 "permission denied"，无法编程区分
 - **日期**: 2026-11-08
-- **状态**: **fixed（2026-11-24 红方按重开节方向修复落树，待 w2 实机
+- **状态**: **fixed（2026-11-24 红方按重开节方向修复落树，待 Windows 实机
   验收）**——rename 与 removeFile 的 EACCES 失败点补独占 CreateFileW
   身份探测（无 share 位打开目标）：命中 SHARING/LOCK_VIOLATION 即重戳
   identity，调用方既有判定随之落 FileInUseError；真实 ACL 拒绝维持
-  PermissionError。2026-11-20 蓝军 w2 实机门禁重开的断言为验收门槛。
-  当日 w2 基线复跑的重复立案 #318 并入本单（closed-dup）。
+  PermissionError。2026-11-20 蓝军 Windows 实机门禁重开的断言为验收门槛。
+  当日 Windows 主机基线复跑的重复立案 #318 并入本单（closed-dup）。
 
 ## 现象（Windows 11 实测）
 
@@ -64,7 +64,7 @@ EACCES → PermissionError 分支。三者语义不同：共享冲突是**暂时
 可在 `tests/fs/` 落一个用例；POSIX 上 open 期间 rename 直接成功，无需条件
 跳过（断言写为"成功或共享冲突类别"即可双平台稳定）。
 
-## 2026-11-20 重开节（w2 实机门禁，蓝军）
+## 2026-11-20 重开节（Windows 实机门禁，蓝军）
 
 实机断言（`output\bin\al tests\fs\test_fs_sharing_violation_identity.al`）：
 
@@ -73,7 +73,7 @@ test_fs_sharing_violation_identity.al:42: AssertionError: rename over an
 open file raised an unrelated error: rename: permission denied
 ```
 
-- w2 聚焦套件三轮全红（稳定失败集成员）；
+- Windows 主机聚焦套件三轮全红（稳定失败集成员）；
 - 根因方向：`PlatformRename` 走 `MoveFileExW(MOVEFILE_REPLACE_EXISTING)`，
   目标被 `fs.open` 句柄持有时 Win32 返回 **ERROR_ACCESS_DENIED (5)** 而非
   ERROR_SHARING_VIOLATION (32)——`fs_adapter.cc:240` 把 5 归入 EACCES 后，

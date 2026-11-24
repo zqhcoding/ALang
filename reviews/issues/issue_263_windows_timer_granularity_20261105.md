@@ -5,14 +5,14 @@
   `channelSelect(_, 1)`、短超时 wait 全部按 ~15.6ms 解析；长跑泵类负载墙钟
   放大 5-16 倍，可把套件 30s 预算压爆；语义层违反 SPEC「timeoutMs 毫秒」承诺）
 - **日期**: 2026-11-05
-- **状态**: open（红方取证立案；#256 修复在 w2 门禁上暴露）
+- **状态**: open（红方取证立案；#256 修复在 Windows 主机门禁上暴露）
 
 ## 观测行为（实测，Windows 主机 vs macOS arm64 对照）
 
 探针（100 次 1ms 空闲 `channelSelect([[ch,"recv"]], 1)`；随后 100 次
 `time.sleep(0.001)`）：
 
-| 路径 | Windows 主机 | macOS arm64 |
+| 路径 | Windows 主机| macOS arm64 |
 |---|---|---|
 | 100×1ms select | **1594ms（15.9ms/次）** | 126ms（1.26ms/次） |
 | 100×1ms sleep | **1593ms（15.9ms/次）** | 126ms（1.26ms/次） |
@@ -22,7 +22,7 @@ select 与 sleep 同倍率失真 → 缺口在**事件循环定时器等待解�
 waitable timer 默认分辨率），事件循环的 1ms 定时器等待被向上取整到下一粒度
 边界。子毫秒与 1-15ms 的全部 deadline 晚触发最多 ~15ms。
 
-下游效应（w2 门禁实测，#256 修复后 1ms 超时 select 从忙旋变真 park）：
+下游效应（Windows 主机门禁实测，#256 修复后 1ms 超时 select 从忙旋变真 park）：
 
 - `test_co_channel_select_timeout_uaf.al`：12000 次迭代（含 ~10000 次空转
   park）× 15.9ms ≫ 120s 等待 → `pol.wait` TimeoutError；

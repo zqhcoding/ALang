@@ -103,6 +103,6 @@ CompileBinary 右操作数为括号三元时，与赋值右值路径对齐（复
 
 ## 下游影响记录
 
-AUI（`~/repo/aui`）菜单布局回收特性因本缺陷延后：ComputeLayout 的
+AUI（下游仓 `<aui-checkout>`）菜单布局回收特性因本缺陷延后：ComputeLayout 的
 `contentH = H - (nativeMenu ? 2 : 3)` 触发形态 1/3；已回退为原布局
 （原生菜单启用期行 0 暂留空），待本缺陷修复后重落。

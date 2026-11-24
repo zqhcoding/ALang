@@ -5,7 +5,7 @@
 - **日期**：2026-10-27
 - **状态**: resolved（2026-10-29 蓝军验收通过：macOS 正常臂 + 缓存清理双跑绿；状态行 2026-11-16 审计对齐）
 
-## 实测甄别（w2 i7-1260P，HEAD bece1a11 + 可移植补丁）
+## 实测甄别（Windows 实机（i7-1260P，HEAD bece1a11 + 可移植补丁）
 
 | 测试 | 现象 | 甄别 |
 |---|---|---|
@@ -29,7 +29,7 @@ output\bin\al.exe tests\fs\test_fs_iswritable.al        # OSError: chmod is not 
 output\bin\al.exe tests\fs\test_fs_scandir_iterate_denied.al   # "chmod 0 never became visible" 超时
 ```
 
-## 追加（2026-10-29 蓝军 w2 run 3 甄别）：取证自足守卫用例使用 POSIX-only shell 语法
+## 追加（2026-10-29 蓝军 Windows 主机 run 3 甄别）：取证自足守卫用例使用 POSIX-only shell 语法
 
 `gc/test_gc_forensics_dump_selfsufficiency.al` 在 Windows 双轮恒 FAIL，断言
 "self-test must print its dump path, got: "（空）。stderr 实锤三连：

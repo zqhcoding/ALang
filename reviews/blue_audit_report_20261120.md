@@ -1,18 +1,18 @@
 # 蓝方审计轮报告（2026-11-20）：全部问题单修复情况审计 + 11-16 后实现批次审计
 
-> 执行环境：本机 macOS arm64（release 树 `~/repo/alang` + ASan 树 `~/repo/alang-tmp`，均 `build.sh -i` 保状态）+ 临时 worktree（HEAD `4f6573c71` 纯净检出，承载全量套件与 benchmark）+ 远端实机 w2（Win11/MSVC）与 dp（deepin/gcc）。两台远端此前分别自 11-14/11-04 未验证。
+> 执行环境：本机 macOS arm64（release 树 `<checkout-release>` + ASan 树 `<checkout-asan>`，均 `build.sh -i` 保状态）+ 临时 worktree（HEAD `4f6573c71` 纯净检出，承载全量套件与 benchmark）+ 远端实机 Windows 主机（Win11/MSVC）与 Linux 主机（Deepin/gcc）。两台远端此前分别自 11-14/11-04 未验证。
 
 ## 1. P0 远程门禁（用户指令优先执行）——三平台构建面全部断裂被抓获
 
 | 平台 | 状态 | 缺陷 |
 |---|---|---|
-| dp（Linux/gcc） | **断裂 → 蓝军代修后 rc=0** | **#300 断裂 1**：`defb1138c` 把 `ApplyCapabilityFlag` 圈进 `#if defined(_WIN32)\|\|defined(__APPLE__)`，Linux argp 分支（options.cc:601）同调用 → gcc 未声明错误；**#300 断裂 2**：`10f0178c7` 的 `run_cmd.cc` 用 `waitpid` 未 include `<sys/wait.h>` |
-| w2（Windows/MSVC） | **断裂 → 蓝军代修后 BUILD_RC=0** | **#300 断裂 3**：`capability.cc` `u8string()` 在 MSVC C++20 臂（lang/CMakeLists.txt:26 平台分支）返回 `std::u8string`，赋 `std::string` → C2440；POSIX C++17 臂返回 `std::string` 故 clang 不暴露 |
+| Linux 主机（gcc） | **断裂 → 蓝军代修后 rc=0** | **#300 断裂 1**：`defb1138c` 把 `ApplyCapabilityFlag` 圈进 `#if defined(_WIN32)\|\|defined(__APPLE__)`，Linux argp 分支（options.cc:601）同调用 → gcc 未声明错误；**#300 断裂 2**：`10f0178c7` 的 `run_cmd.cc` 用 `waitpid` 未 include `<sys/wait.h>` |
+| Windows 主机（Windows/MSVC） | **断裂 → 蓝军代修后 BUILD_RC=0** | **#300 断裂 3**：`capability.cc` `u8string()` 在 MSVC C++20 臂（lang/CMakeLists.txt:26 平台分支）返回 `std::u8string`，赋 `std::string` → C2440；POSIX C++17 臂返回 `std::string` 故 clang 不暴露 |
 | 本机（macOS/clang） | 通过（16:11 干净 HEAD 构建；mtime 对账确证未混入红方在途改动） | — |
 
-- 三处均为一行级平台宏/include 缺口，蓝军按 #170/#209 先例代修（`ApplyCapabilityFlag` 移出平台分支、补条件 include、`PathU8Bytes` 迭代器对归一）并经 dp/w2 实机验证；clang-format 干净。#300 单内附完整根因与验证记录。
+- 三处均为一行级平台宏/include 缺口，蓝军按 #170/#209 先例代修（`ApplyCapabilityFlag` 移出平台分支、补条件 include、`PathU8Bytes` 迭代器对归一）并经 Linux 主机/Windows 实机验证；clang-format 干净。#300 单内附完整根因与验证记录。
 - **教训**：Linux 门禁自 11-04、Windows 门禁自 11-14 后未跑，本周约 55 提交（capability/诊断/LSP/compiler 大批次）三平台断裂/回归积累无人发现——门禁频率规程应回到「每批次三平台构建 + 冒烟」。
-- dp 打包步另暴露基建观察项：`build.sh` 依赖 `ldconfig -p` 做依赖可解析性验证，非 root ssh 会话 PATH 无 /sbin 时误报 `Unresolvable ... libssl.so.3`（环境有 libssl3；`PATH=$PATH:/sbin` 后 rc=0）。建议 build.sh 用 `command -v ldconfig || /sbin/ldconfig` 回退或直接以 ldd 结果为准（8-25 引入的旧逻辑，非本周回归，记观察项不立单）。
+- Linux 主机 打包步另暴露基建观察项：`build.sh` 依赖 `ldconfig -p` 做依赖可解析性验证，非 root ssh 会话 PATH 无 /sbin 时误报 `Unresolvable ... libssl.so.3`（环境有 libssl3；`PATH=$PATH:/sbin` 后 rc=0）。建议 build.sh 用 `command -v ldconfig || /sbin/ldconfig` 回退或直接以 ldd 结果为准（8-25 引入的旧逻辑，非本周回归，记观察项不立单）。
 
 ## 2. 全部问题单修复情况审计（台账对账 + 验收）
 
@@ -36,7 +36,7 @@
 | #285 | ASan 直跑 + **10/10 采样全绿**（11-14 立案的 rcAudit 窗口扰动零复现；按 #134 先例待第二平台会话定案） |
 | #221 | `AL_GC_CYCLE=0 AL_GC_THRESHOLD=1` ASan **8/8 干净**（累计 46+ 轮零复现） |
 | #268 | 滞留形态与前测一致（整 dict 3 只 / str 1.8 万，有界恒定，无恶化）——open 维持 |
-| #264 | **dp Linux 实机新增同族面**：单 worker `AL_CO_MN=0` rc=139 SIGSEGV（dump 无符号待红方带符号复跑）；面从 w2 专属扩为双平台，单内补录 |
+| #264 | **Linux 主机实机新增同族面**：单 worker `AL_CO_MN=0` rc=139 SIGSEGV（dump 无符号待红方带符号复跑）；面从 Windows 主机专属扩为双平台，单内补录 |
 
 ## 3. 本周实现批次审计（11-16..11-20，~55 提交）+ 蓝军新面猎捕
 
@@ -79,8 +79,8 @@
 |---|---|
 | worktree（release，纯净 HEAD）全量套件 | 主轮 1374/1375（唯一红=已修漂移钉）+ single 1343/1344 + forced-parallel 1343/1343 + stress 280/280 + GC 三模式轮 75/75 ×3（cycle/full/stress/**full-forensics 75/75——release 面健康**）——除已修漂移外全绿 |
 | ASan 树 `--only gc` 六模式轮 | 主 71/72 + single 71/72 + forced 71/72 + stress 72/72 + cycle 71/72 + **full-forensics 64/72**——全部红 = #305（mode_matrix ×5）+ #292（full-forensics 八项族，与 11-16 状态一致） |
-| dp 聚焦套件（--fresh，7 轮） | 446/447 + 445/447 + 446/447 + 176/176 + GC 轮——唯一双红 = #305（mode_matrix，4 轮）+ #264（wait_chain single-worker）；其余全绿 |
-| w2 聚焦套件（fs/gc/coroutine/pty/module） | 稳定失败集 = #277 重开 + #308 + #309（+ canary 三连修前）；修复后 canary 双平台转绿；#134/#133 flake 按既有面记录 |
+| Linux 主机聚焦套件（--fresh，7 轮） | 446/447 + 445/447 + 446/447 + 176/176 + GC 轮——唯一双红 = #305（mode_matrix，4 轮）+ #264（wait_chain single-worker）；其余全绿 |
+| Windows 主机聚焦套件（fs/gc/coroutine/pty/module） | 稳定失败集 = #277 重开 + #308 + #309（+ canary 三连修前）；修复后 canary 双平台转绿；#134/#133 flake 按既有面记录 |
 | ASan 树 logging/http/socket（#288 验收） | 91/91 + 91/91 + 75/75 全绿 |
 | ASan 树 mem_suite | **27/29**——双 FAIL_BUDGET = intern_key_escape + deep_return_forest（600s 预算击穿 / SWEEPKEEP "holder island rooted outside the mark roots" 同签名）= **#292 mem 面与 11-16 状态一致**（11-14 基线 3fbae846d 该两面为绿 → 窗口回归 11-14..11-16 在 HEAD 持续）；exception_churn PASS（#281 修复面维持） |
 
@@ -92,13 +92,13 @@
 
 - 红方 11-20 在途并行改动（stdio.cc/vm.cc/vm.h/intrinsics.cc，StdoutWriteState lifecycle audit）中间态编译不过——本轮全量验证改由临时 worktree（HEAD 纯净检出 + pcre2-src 拷贝）承载；16:11 本机二进制经 mtime 对账为干净 HEAD 构建，全部探针结果有效。
 - 蓝军三次踩中 #302 旗标错位 fail-open（探针/复核命令把旗标写在脚本路径后被静默吞掉）——该缺陷的实际危害比立案时预估更高。
-- 套件断点续跑的陈旧判定（dp tests/.run_state 残留）产过假绿——聚焦甄别一律 `--fresh`。
+- 套件断点续跑的陈旧判定（Linux 主机 tests/.run_state 残留）产过假绿——聚焦甄别一律 `--fresh`。
 - 守卫编辑纪律新增教训：指纹类守卫（canary）的任何脚本行变更都会移动指纹——编辑必须用零新字面量构造（chr(13)/chr(47)）。
 
 ## 7. 遗留与顺延（如实记录）
 
-- **dp TSan 腿（#187 判据）顺延**：本轮 dp 腿交付了构建门禁 + 聚焦套件 + #305/#264 两个新面；#187 的 TSan 翻转协议需在 dp 新建 TSan 构建态（scratch worktree + 全量构建 + tsan3/tsan4 churn 守卫矩阵），其权威判据本就依赖下游 ut_model_tree 会话——顺延至下一轮与下游会话合并执行。
-- **dp ASan 腿顺延**：同因（dp 单构建态约束），本轮 dp 以 release 聚焦套件承载。
+- **Linux 主机 TSan 腿（#187 判据）顺延**：本轮 Linux 主机 腿交付了构建门禁 + 聚焦套件 + #305/#264 两个新面；#187 的 TSan 翻转协议需在 Linux 主机 新建 TSan 构建态（scratch worktree + 全量构建 + tsan3/tsan4 churn 守卫矩阵），其权威判据本就依赖下游 ut_model_tree 会话——顺延至下一轮与下游会话合并执行。
+- **Linux 主机 ASan 腿顺延**：同因（Linux 主机 单构建态约束），本轮 Linux 主机 以 release 聚焦套件承载。
 - **#292 收敛专项未推进**：本轮双测量（ASan full-forensics 64/72 + mem_suite 27/29）确认窗口回归（≤11-16）在 HEAD 持续、release 面健康（full-forensics 75/75）——维持 open 移交收敛专项，未新测。
-- **#134/#133 w2 flake 家族**：conpty repaint/popen console mode 在聚焦轮间歇红，按既有面记录未深挖。
-- **#302 的 Windows 臂验证未做**：GetOptionsWin 对错位旗标的行为（静默吞 or 报错）待 w2 专项；POSIX 臂 fail-open 已实锤立案。
+- **#134/#133 Windows 主机 flake 家族**：conpty repaint/popen console mode 在聚焦轮间歇红，按既有面记录未深挖。
+- **#302 的 Windows 臂验证未做**：GetOptionsWin 对错位旗标的行为（静默吞 or 报错）待 Windows 主机专项；POSIX 臂 fail-open 已实锤立案。

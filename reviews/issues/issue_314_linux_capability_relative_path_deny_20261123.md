@@ -1,4 +1,4 @@
-# Issue #314 — [capability/Linux·高] 相对路径的 fs 门检查在 libstdc++ 下全部误拒：weakly_canonical 不解析 cwd，`--allow-fs` 路径 grant 全断（dp 实机门禁抓获）
+# Issue #314 — [capability/Linux·高] 相对路径的 fs 门检查在 libstdc++ 下全部误拒：weakly_canonical 不解析 cwd，`--allow-fs` 路径 grant 全断（Linux 主机实机门禁抓获）
 
 - **分类**: 运行时（capability fs 路径检查 × 标准库平台差异）——可用性缺陷
 - **风险**: **高**——Linux 实机上任何**相对路径**的 fs 写/读在门控运行一律
@@ -6,10 +6,10 @@
   SPEC 门控配方表（agent 沙箱、只读执行）在 Linux 全部失效。macOS
   （libc++）不受影响——libc++ 的 `weakly_canonical` 对相对输入解析 cwd，
   libstdc++ 保持相对形态，两侧标准库行为分歧。
-- **日期**: 2026-11-23（红方 dp 实机门禁 SPEC 抓获）
+- **日期**: 2026-11-23（红方 Linux 主机实机门禁 SPEC 抓获）
 - **状态**: **resolved（同会话修复）**
 
-## 观测行为（dp 实机，gcc 12.3 / libstdc++，release）
+## 观测行为（Linux 主机实机，gcc 12.3 / libstdc++，release）
 
 ```bash
 output/bin/al --permission '--allow-fs=/home/<user>/repo/alang' probe.al
@@ -43,7 +43,7 @@ weakly_canonical("/tmp/abs.txt")   → "/tmp/abs.txt"
 - 门控运行的 fs 相对路径写/读（capability.cc 全部 CanonicalizePath 消费：
   allow/deny 前缀比对、audit 记录）；
 - SPEC `20_governance/3_capability_gates/test_capability_gates.al`（allow-fs
-  臂，dp 首红信号）；net/env 门不受影响（域名/变量名不走路径 canonical 化）。
+  臂，Linux 主机 首红信号）；net/env 门不受影响（域名/变量名不走路径 canonical 化）。
 
 ## 复现
 
@@ -57,4 +57,4 @@ output/bin/al --permission '--allow-fs=<cwd>' /tmp/probe.al   # 修复后 WROTE
 ## 复现测试用例
 
 SPEC `20_governance/3_capability_gates/test_capability_gates.al`（allow-fs
-臂即复现，无需新落盘守卫；dp 聚焦门禁绿为关单判据）。
+臂即复现，无需新落盘守卫；Linux 主机 聚焦门禁绿为关单判据）。

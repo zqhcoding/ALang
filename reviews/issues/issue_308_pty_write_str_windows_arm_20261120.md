@@ -5,18 +5,18 @@
   （`<unknown>`），含 NUL 的 str 载荷按 #283 修复本应长度保全写入；Windows
   宿主（TUI/协议载荷）的 pty.write 返回值契约破坏，NUL 后载荷是否截断
   亦未验证（返回值异常使断言先行失败）。
-- **日期**: 2026-11-20（蓝军 w2 实机门禁，#283 修复 11-13 晚于 11-07 上一次
-  w2 门禁，Windows 臂从未实机跑过）
+- **日期**: 2026-11-20（蓝军 Windows 实机门禁，#283 修复 11-13 晚于 11-07 上一次
+  Windows 主机门禁，Windows 臂从未实机跑过）
 - **状态**: open（#283 Windows 臂补验不通过，回 tofix）
 
-## 观测行为（实测，w2 Win11/MSVC release，HEAD `4f6573c71`）
+## 观测行为（实测，Windows 实机（Win11/MSVC release，HEAD `4f6573c71`）
 
 ```text
 tests/pty/test_pty_write_str_nul.al:27: AssertionError: pty.write str should
 deliver 4 bytes, returned: <unknown>
 ```
 
-- w2 聚焦套件三轮全红（稳定失败集成员）；
+- Windows 主机聚焦套件三轮全红（稳定失败集成员）；
 - macOS 同守卫 rc=0（#283 POSIX 臂完好）；
 - `<unknown>` = pty.write 返回槽渲染形态——Windows pty 写路径（ConPTY
   写支路）返回了错误占位/void/Invalid 槽而非字节计数。
@@ -37,7 +37,7 @@ Windows PtyWrite str 臂对齐 POSIX 语义：返回写入字节数（int）；�
 ## 复现命令
 
 ```powershell
-# w2：output\bin\al tests\pty\test_pty_write_str_nul.al   # rc=1
+# Windows 主机：output\bin\al tests\pty\test_pty_write_str_nul.al   # rc=1
 # macOS：output/bin/al tests/pty/test_pty_write_str_nul.al  # rc=0
 ```
 

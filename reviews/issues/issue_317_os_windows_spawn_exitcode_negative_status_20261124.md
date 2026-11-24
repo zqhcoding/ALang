@@ -11,7 +11,7 @@
   顺藤排查抓获）
 - **状态**: closed（当日修复）
 
-## 观测行为（实测，w2 / Windows 11）
+## 观测行为（实测，Windows 11）
 
 ```
 父进程 os.spawn(al --permission --timeout-ms=1000 --timeout-hard hot_loop.al)

@@ -50,7 +50,7 @@ env.read=allowed  spawn=NO-DENY  eval=NO-DENY  gc.collect=NO-DENY
 POSIX argp 解析器在遇到第一个非选项参数（脚本路径）后默认停止解析
 剩余 argv；`--permission` 等旗标落在脚本路径之后时既不进能力策略也
 不报错，被当作未消费的自由参数静默丢弃。Windows 自研解析器
-（GetOptionsWin）行为未验证（待 w2 轮补测）。SPEC §20.11 配方表只记载了
+（GetOptionsWin）行为未验证（待 Windows 主机轮补测）。SPEC §20.11 配方表只记载了
 「带值选项后面直接跟脚本文件名会被当作选项自己的参数」，未覆盖布尔
 安全旗标的错位形态。
 
@@ -91,4 +91,4 @@ SPEC_zh §20（执行治理）、§20.11（配方表注意事项）、§18（CLI
 ## 源码证据
 
 `lang/cli/options.cc` argp 解析分支（ParseOption → argp 默认参数重排
-停止点）；Windows 臂 GetOptionsWin 待 w2 会话补验证。
+停止点）；Windows 臂 GetOptionsWin 待 Windows 主机会话补验证。

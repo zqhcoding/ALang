@@ -2,11 +2,11 @@
 
 - **分类**: 运行时（crash dump × ASan 集成）/ Linux
 - **风险**: **高**（Linux 上所有带该 TU 的 ASan UT 在启动即崩——泄漏门禁 UT（resume_free）三轮全 FAIL；检测能力整体下线，非单测面）
-- **日期**: 2026-10-29（蓝军 ub 验收会话甄别）
-- **状态**: resolved（2026-11-04 蓝军独立验收通过：ub 实弹重建轻档 UT；状态行 2026-11-16 审计对齐）
+- **日期**: 2026-10-29（蓝军 Ubuntu 主机 验收会话甄别）
+- **状态**: resolved（2026-11-04 蓝军独立验收通过：Ubuntu 主机 实弹重建轻档 UT；状态行 2026-11-16 审计对齐）
 - **关联**: #219（取证自足四 dump 闭环依赖该函数族）/ 5ce84806（取证特性本体）/ tests/run.sh 泄漏门禁
 
-## 观测行为（实测，ub Linux x86_64 gcc 15.2，HEAD `06122eb8`）
+## 观测行为（实测，Ubuntu 主机 Linux x86_64 gcc 15.2，HEAD `06122eb8`）
 
 - 套件内：`ut/resume_free` gate1/gate2/utfocus **三轮全 FAIL**（其余 23 个 UT 全绿）。
 - 手工复刻轻档 UT 链接（与 run.sh 配方一致：event_loop/crash_dump/terminal/logger +
@@ -54,7 +54,7 @@ ASan 拦截的库函数**（getenv/strlen 均在列；gcc 实现下拦截器此�
 ## 复现命令
 
 ```
-# ub Linux，HEAD 06122eb8
+# Ubuntu 主机 Linux，HEAD 06122eb8
 c++ -std=c++17 -O2 -o /tmp/utfree/resume_free tests/ut/resume_free/test_resume_free.cc \
   lang/c/vm/event_loop.cc lang/c/vm/crash_dump.cc lang/c/vm/core/io/terminal.cc \
   lang/common/logger.cc modules/pty/pty_adapter.cc modules/os/os_adapter.cc \

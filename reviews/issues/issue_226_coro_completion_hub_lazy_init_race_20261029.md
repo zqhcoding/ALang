@@ -6,7 +6,7 @@
 - **状态**: resolved（2026-10-30 蓝军验收通过：修复 `d65e28a0` initMutex_ 双检锁 + 指针写先于 mode_；状态行 2026-11-16 审计对齐）
 - **关联**: #213（本单验收时新出——#213 所修探针读/marked 位两面在 HEAD 九轮判据零出现，本族为交织批次 `5924e064` coro 完成中枢引入的新面）；#208 同域（CoroUnblock 通道）
 
-## 观测行为（实测，ub Linux TSan 构建，HEAD `06122eb8`，TSAN_OPTIONS=halt_on_error=0）
+## 观测行为（实测，Ubuntu 主机 Linux TSan 构建，HEAD `06122eb8`，TSAN_OPTIONS=halt_on_error=0）
 
 九轮协议（3 测试 × 3 轮）：
 
@@ -50,6 +50,6 @@ release 搭配指针字段的发布序），或模块加载期一次性预初始
 ## 复现命令
 
 ```
-# ub Linux TSan 构建（bash build.sh -T），TSAN_OPTIONS="halt_on_error=0"
+# Ubuntu 主机 Linux TSan 构建（bash build.sh -T），TSAN_OPTIONS="halt_on_error=0"
 ./output/bin/al tests/coroutine/test_co_mn_chaos.al   # 负载相关，多跑数轮
 ```

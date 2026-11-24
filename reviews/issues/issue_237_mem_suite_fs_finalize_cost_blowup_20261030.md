@@ -1,4 +1,4 @@
-# Issue #235 — [gc/mem_suite] fs_finalize 用例成本爆炸（macOS 39+ CPU 分钟不终止 vs 基线秒级；w2 6× 放大）
+# Issue #235 — [gc/mem_suite] fs_finalize 用例成本爆炸（macOS 39+ CPU 分钟不终止 vs 基线秒级；Windows 主机 6× 放大）
 
 - **分类**: 测试基建（mem_suite 判定形态 × GC 成本交互）/ 跨平台
 - **风险**: **中高**（套件 mem_suite 段被单用例阻塞——全量门禁从 ~2 分钟 mem_suite 变为 40 分钟+不终止，门禁时效性失效；非内存正确性面）
@@ -11,12 +11,12 @@
 ```
 [fs_finalize] running ...   # 39+ CPU 分钟 100% 单核未终止（蓝军外科终止）
 # 昨日基线（bece1a11 + 06122eb8 同机）：mem_suite 全套 ~119s 含 fs_finalize 秒级
-# w2 run 3（同批）：mem_suite 716s（全套 6× 放大，但能完成）
-# ub gate4：mem_suite 75s 完成（Linux 正常）
+# Windows 主机 run 3（同批）：mem_suite 716s（全套 6× 放大，但能完成）
+# Ubuntu 主机 gate4：mem_suite 75s 完成（Linux 正常）
 ```
 
 用例预算：`mem_fs_finalize.al` 双层 while（100000×100000 上界）——上界内但
-macOS 实测执行成本爆炸；平台分叉（mac 爆炸 / w2 6× / ub 正常）指向
+macOS 实测执行成本爆炸；平台分叉（mac 爆炸 / Windows 主机 6× / Ubuntu 主机 正常）指向
 **finalize churn × 循环收集器/新 drain 路径的成本放大**，非死循环。
 
 ## 根因方向

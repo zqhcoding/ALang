@@ -1,4 +1,4 @@
-# Wedge probe W2: interactive /bin/sh ignores SIGTERM by POSIX convention,
+# Wedge probe: the pty close path vs a SIGTERM-ignoring child. interactive /bin/sh ignores SIGTERM by POSIX convention,
 # so the close path must run the full 2s grace + SIGKILL + master hangup +
 # blocking reap. With an endless writer installed and nobody draining the
 # master, the child sits in a full-slave-buffer write. Bounded close here is
@@ -21,4 +21,4 @@ while i <= ROUNDS {
     i += 1
 }
 
-print("done w2")
+print("done")

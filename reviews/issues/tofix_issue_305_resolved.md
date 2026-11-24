@@ -41,6 +41,6 @@ bisect 免除。
 
 ## 遗留
 
-- 平台矩阵 Linux release 行待实机复验（dp 侧重跑同命令）；
+- 平台矩阵 Linux release 行待实机复验（Linux 主机 侧重跑同命令）；
 - 该轮预算超时家族（closure_container_churn 等 480s 超时）为独立
   开放缺陷，不在本单范围。

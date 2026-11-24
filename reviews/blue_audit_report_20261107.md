@@ -15,8 +15,8 @@ rc_grow_drop / rc_intrinsic_churn / deep_return_forest / coro_lifecycle 全 PASS
 
 **B 组·平台受限按代码审阅验收（7 张）**：#141（写者类经 #164 闭合；下游 FA soak 待实机）、
 #167（归因反转定案 + 重写守卫本机绿）、#171（共享 retainer 注册表；下游 A/B 受 atui 漂移）、
-#173（macOS 守卫直跑绿；Windows 臂待实机）、#183（record-vs-keystroke；w2 全绿在案）、
-#260（ub x86-64 三守卫在案 + 本机 arm64 绿；w2 终验待）、#261（w2 四脸在案 + 本机 POSIX 零回归）。
+#173（macOS 守卫直跑绿；Windows 臂待实机）、#183（record-vs-keystroke；Windows 主机全绿在案）、
+#260（Ubuntu 主机 x86-64 三守卫在案 + 本机 arm64 绿；Windows 主机终验待）、#261（Windows 主机四脸在案 + 本机 POSIX 零回归）。
 待补实机腿已逐一注明在 resolved 档案内。
 
 **C 组·台账对账**：#224 #231 #233 #234 #239（issue 单已 resolved、台账行 stale）同步状态列
@@ -111,5 +111,5 @@ mem_suite 29/29、单测复核（wg pin / cjk frame / weak operators）各 ×2 �
 - 新立案 4 张全部 open 待红方：**#272**（弱容器算子面，RED）/ **#273**（wg×故障楔死，
   spec-ambiguous 定案建议在单内）/ **#274**（lsp 助手计长 + CJK 守卫已绿）/ **#275**
   （类体空初始化器静默，RED，既有）；
-- 平台待补腿：#141 FA soak / #171 下游 A/B（受 atui 漂移）/ #173 #260 w2 实机；
+- 平台待补腿：#141 FA soak / #171 下游 A/B（受 atui 漂移）/ #173 #260 Windows 实机；
 - 观察 O-1/O-2/O-3 供红方裁量。

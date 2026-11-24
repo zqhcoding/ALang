@@ -1,17 +1,17 @@
-# Issue #313 — [可移植性/构建·高] 诊断 trace 的裸 uint64_t 直传 %llu：Linux/gcc 构建 -Werror=format 断裂（dp 实机门禁抓获）
+# Issue #313 — [可移植性/构建·高] 诊断 trace 的裸 uint64_t 直传 %llu：Linux/gcc 构建 -Werror=format 断裂（Linux 主机实机门禁抓获）
 
 - **分类**: 运行时（协程诊断 trace × 平台格式差异）——构建断裂
 - **风险**: **高**——Linux 是权威泄漏门禁平台，构建断裂阻塞全部门禁；与
   #300 的 capability 旗标断裂同族（LP64 下 `uint64_t` = `unsigned long`，
   与 `%llu`（`unsigned long long`）不匹配，clang 不暴露、MSVC 不暴露，
   gcc `-Werror=format` 硬失败）。
-- **日期**: 2026-11-23（红方 dp 实机门禁构建抓获）
+- **日期**: 2026-11-23（红方 Linux 主机实机门禁构建抓获）
 - **状态**: **resolved（同会话修复）**——`lang/c/vm/core/intrinsics.cc`
   两处 `[INTR-TRACE]` 站点（load/call）裸传 `E().currentCoro_->logCoroId`
   给 `%llu`，补 `static_cast<unsigned long long>`（与 park 站点的既有写法
-  对齐）。dp 实机 release 构建验证 rc=0。
+  对齐）。Linux 主机实机 release 构建验证 rc=0。
 
-## 观测行为（dp 实机，gcc，release）
+## 观测行为（Linux 主机实机，gcc，release）
 
 ```
 intrinsics.cc:360:55: error: format '%llu' expects argument of type
@@ -32,7 +32,7 @@ bash build.sh -i   # intrinsics.cc 编译失败，-Werror=format
 
 ## 复现测试用例
 
-构建门禁本体（dp 聚焦套件构建步）即复现与验收，无需新落盘守卫；全量
+构建门禁本体（Linux 主机聚焦套件构建步）即复现与验收，无需新落盘守卫；全量
 `-Werror` 构建通过即关单判据。
 
 ## 根因

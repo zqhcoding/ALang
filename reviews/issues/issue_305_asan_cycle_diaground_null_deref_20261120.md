@@ -7,7 +7,7 @@
   release 5/5 存活、full 模式三构建 0/3 全绿。平台矩阵指向时序敏感的
   null 解引用（macOS release 时序侥幸避开）。Linux 门禁 gc 类目被阻塞，
   Linux 生产 cycle 应用命中同形态即崩。
-- **日期**: 2026-11-20（蓝军审计轮 ASan gc 门禁抓获后于 dp 实机扩面）
+- **日期**: 2026-11-20（蓝军审计轮 ASan gc 门禁抓获后于 Linux 主机实机扩面）
 - **状态**: resolved（2026-11-23 根因定锤并修复 `ef05461c0`：诊断轮与
   explicit 收敛的位移交互使 DiagRound 以陈旧 op + null target 重跑——
   kDiag 分支加 DiagStaged 门控 + 消费时重置 op + 无 target 上报不复引用；
@@ -22,7 +22,7 @@
 | macOS arm64 ASan（alang-tmp 16:11 二进制） | **3/3 崩（rc=139）** | 0/3 |
 | Linux x86-64 release（deepin/gcc 实机） | **5/5 崩（rc=139）** | 0/3 |
 
-- dp 聚焦套件（--only module,fs,coroutine,gc,jit,graph,exception,type_annot）
+- Linux 主机聚焦套件（--only module,fs,coroutine,gc,jit,graph,exception,type_annot）
   三轮：mode_matrix 3/3 轮全红（主轮/单 worker/forced-parallel）；
   stress 轮 176/176 绿；
 - ASan gc 套件：主轮 71/72 + single-worker 71/72，唯一红 = mode_matrix。
@@ -30,7 +30,7 @@
 ## 观测行为（实测，HEAD `4f6573c71`，macOS arm64）
 
 ```bash
-# ASan 构建（~/repo/alang-tmp output/bin/al，16:11 干净 HEAD 构建）：
+# ASan 构建（ASan 树 <checkout-asan> output/bin/al，16:11 干净 HEAD 构建）：
 AL_MATRIX_CHILD=run AL_GC_MODE=cycle output/bin/al tests/gc/test_gc_module_mode_matrix.al
 # rc=139 SIGSEGV；crash dump 落 alang_crash 目录
 

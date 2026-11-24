@@ -2,7 +2,7 @@
 
 - **分类**: 编译器 × 字节码缓存（可观测语义分叉）/ 跨平台
 - **风险**: **中**（警告属诊断非执行语义，但 fresh/cached 两次运行可观测行为不同；套件内警告钉无用例因此在 Windows 单 worker 轮恒红）
-- **日期**: 2026-10-29（蓝军 w2 矩阵 run 3 甄别 + macOS 本地对照）
+- **日期**: 2026-10-29（蓝军 Windows 主机矩阵 run 3 甄别 + macOS 本地对照）
 - **状态**: resolved（2026-10-30 蓝军验收通过：修复 `66aee2a0` warning_pins 面；状态行 2026-11-16 审计对齐）
 - **关联**: tests/functions/test_extern_warning_pins.al（受苦用例）；#215（测试可移植性家族，另一 Windows 面）；spec 6.7（警告语义出处）
 
@@ -22,7 +22,7 @@ output/bin/al /tmp/warnprobe/case1.al   # 零输出（缓存命中 case1.alc，�
 粒度让紧邻重写命中旧缓存：
 
 ```
-# w2（Windows host），同一 case 路径：
+# Windows 主机（Windows host），同一 case 路径：
 首跑            → warning 在场（444B stdout）
 重写后 ~50ms 再跑 → 零输出（缓存命中，警告丢失）
 --bytecode-cache=disable → warning 在场（444B）
@@ -34,7 +34,7 @@ macOS 同操作（重写 → 重跑）警告仍在场——键失效生效。两
 缺失 FAIL）。缓存位置 = case 文件所在目录的 `.alc/`（Windows 为
 `%TEMP%\.alc\`，跨轮存活）。
 
-## 套件证据（w2 run 3 矩阵 + 蓝军甄别）
+## 套件证据（Windows 主机 run 3 矩阵 + 蓝军甄别）
 
 - run 3：`functions/test_extern_warning_pins.al` 主轮 + 单 worker 轮双 FAIL。
 - 蓝军定位出**套件 cwd 缺口**（run.ps1 `Invoke-Alang` 未设

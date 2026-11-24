@@ -20,21 +20,21 @@
 
 ## 测试（与实施同提交）
 
-- w2 实机（已执行）：pty 类别全绿（`test_pty_liveness_key_response.al` ——
+- Windows 实机（已执行）：pty 类别全绿（`test_pty_liveness_key_response.al` ——
   忙 TUI + 按键响应契约——与 `test_pty_popen_console_mode.al` 均过；历史启用
   实验的回归面由 record-vs-keystroke 门控消除）。
 - macOS 本地：pty 类别聚焦轮（POSIX 路径重构后回归确认）。
 
 ## 边界
 
-- records 上报抖动形态（ConPTY 伪控制台）为主要风险面——w2 实测覆盖；
+- records 上报抖动形态（ConPTY 伪控制台）为主要风险面——Windows 主机实测覆盖；
   空唤醒安全性由 earlyWake 登记在 park 侧的幂等对账兜底（既有机制）。
 
-## 验收追加（2026-10-29 蓝军 w2 矩阵）：liveness 契约用例双轮 FAIL（exit 8）
+## 验收追加（2026-10-29 蓝军 Windows 主机矩阵）：liveness 契约用例双轮 FAIL（exit 8）
 
 `pty/test_pty_liveness_key_response.al`（本单新增契约用例）在蓝军两轮全量矩阵
 （bece1a11+蓝 军补丁树 / 06122eb8 冲突消解树）均 FAIL，退出码 8（非调度
-flake 形态）。红方批次腿记录"w2 pty 全绿含 liveness 契约"与本数据矛盾——
+flake 形态）。红方批次腿记录"Windows 主机 pty 全绿含 liveness 契约"与本数据矛盾——
 嫌疑面：.env/env-lines 套件上下文（Invoke-Alang 环境注入）vs 红方手动直跑
 环境差；或 `6b22af85`（stdin 真键门控）与 record-vs-keystroke 协议在套件
 并发压力下的组合面。待红方按套件上下文复测定性。
@@ -45,6 +45,6 @@ flake 形态）。红方批次腿记录"w2 pty 全绿含 liveness 契约"与本�
 经 run 3 甄别**不是用例回归**：run.ps1 `Invoke-Alang` 未设
 `ProcessStartInfo.WorkingDirectory`，子进程 cwd 停在 PowerShell 进程原始目录
 （schtasks 下为 System32），用例内相对路径子进程全断。cwd 修复（蓝方
-run.ps1 提交）后该用例在 w2 双轮复验 **PASS**。state 第三列是秒数非退出码，
+run.ps1 提交）后该用例在 Windows 主机双轮复验 **PASS**。state 第三列是秒数非退出码，
 "exit 8" 系当时误读。红方"手动直跑全绿"的记录与套件数据由此对齐——撤回
 回归嫌疑，本单判定不受影响。

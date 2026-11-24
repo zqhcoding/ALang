@@ -3,7 +3,7 @@
 - **状态**: tofix（落树待验收）
 - **处置日期**: 2026-10-26
 
-## 单内三处（蓝军 w2 报告）
+## 单内三处（蓝军 Windows 主机报告）
 
 1. **park.cc / slice.cc `pthread_self` 裸用**（CoroTraceEnabled 诊断字段）：
    改用既有可移植替身 `GetTidStr()`（coro_internal.h，`std::this_thread::get_id`），
@@ -33,7 +33,7 @@
 
 ## 验证
 
-- **w2 实机（i7-1260P / VS2022 BuildTools MSVC 19.44）**：configure +
+- **Windows 实机（i7-1260P / VS2022 BuildTools MSVC 19.44）**：configure +
   `cmake --build . --config Release` rc=0、0 编译错误 0 链接错误（修复前
   C3861 ×2 + C2039 + C2065 + C2280 + LNK2001/2019 共 7 形态）。
   说明：因 ssh 会话无法稳定承载 build.ps1 全脚本后台化，本轮以 build.ps1 的
@@ -43,17 +43,17 @@
   + test_co_park_registry_dedup PASS。
 - macOS 侧（同一批源码）：全量聚焦 gc/coroutine/array/dict/set/class
   292+292+167+40 ×4 轮全绿；benchmark 53/53 正确性、行值噪声带内（dict_get_set
-  2259→2275、gc_pause 154→158 等 ≤2%）；验证 w2 面修复未破坏 POSIX 构建。
-- w2 工作区验证后已恢复干净（补丁与临时文件清除；build 产物为已修复版本，
+  2259→2275、gc_pause 154→158 等 ≤2%）；验证 Windows 主机面修复未破坏 POSIX 构建。
+- Windows 主机工作区验证后已恢复干净（补丁与临时文件清除；build 产物为已修复版本，
   源码待合并后重建即一致）。
 
 ## 问题单
 
 `reviews/issues/issue_209_windows_msvc_build_break_20261026.md`。
 
-## 2026-10-27 蓝军 w2 会话：两处回归面（7127d04b/7251a292 后）+ 修复
+## 2026-10-27 蓝军 Windows 主机会话：两处回归面（7127d04b/7251a292 后）+ 修复
 
-红方 683b4c97 的 w2 rc=0 验证早于两个后续提交，二者各自再破 MSVC 构建：
+红方 683b4c97 的 Windows 主机 rc=0 验证早于两个后续提交，二者各自再破 MSVC 构建：
 
 1. **`7127d04b`**（suspend 栈捕获）：`CaptureWorkerStack` 定义体裸用
    `pthread_t`——所有调用方均在 `#ifndef _WIN32` 块内而定义体漏守卫。
@@ -64,7 +64,7 @@
    `__declspec(no_sanitize_address)`，其余走 attribute；clang-format 顺带
    清理该区域既有尾随空白）。
 
-**w2 实机复验（蓝军 2026-10-27）**：两补丁输送后 build.ps1 rc=0（0 error）；
+**Windows 实机复验（蓝军 2026-10-27）**：两补丁输送后 build.ps1 rc=0（0 error）；
 mn_chaos（counters=72/60/1380 faults=3）+ dedup 冒烟双绿；全量三模式矩阵
 1185/1190 + 1167/1169 + 261/261（五红全部甄别为独立单据：#214 livelock、
 #215 夹具家族×2、gc_pool=本文第 2 条已修、rawmode=flake）。#209 判定转

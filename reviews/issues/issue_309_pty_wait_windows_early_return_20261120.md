@@ -5,17 +5,17 @@
   ≥0.7s）：等待语义破坏使依赖 wait 收尾的 Windows 宿主读到未完成的子
   进程状态（输出截断、退出码竞速）；生命周期契约（§12.3.11 wait 覆盖
   子进程到退出）在 Windows 臂失效。
-- **日期**: 2026-11-20（蓝军 w2 实机门禁）
+- **日期**: 2026-11-20（蓝军 Windows 实机门禁）
 - **状态**: open
 
-## 观测行为（实测，w2 Win11/MSVC release，HEAD `4f6573c71`）
+## 观测行为（实测，Windows 实机（Win11/MSVC release，HEAD `4f6573c71`）
 
 ```text
 tests/pty/test_pty_wait_coro.al:41: AssertionError: wait must cover the
 child lifetime, elapsed 0.065767799969762564
 ```
 
-- w2 聚焦套件三轮全红（稳定失败集成员）；
+- Windows 主机聚焦套件三轮全红（稳定失败集成员）；
 - macOS 同守卫 rc=0。
 
 ## 根因方向
@@ -29,7 +29,7 @@ terminate 子进程树，若测试驱动先关 master，wait 捕获的是 ConPTY
 ## 复现命令
 
 ```powershell
-# w2：output\bin\al tests\pty\test_pty_wait_coro.al   # rc=1
+# Windows 主机：output\bin\al tests\pty\test_pty_wait_coro.al   # rc=1
 # macOS：output/bin/al tests/pty/test_pty_wait_coro.al  # rc=0
 ```
 

@@ -4,12 +4,12 @@
 - **风险**: **高**——能力门控的硬预算承诺「超时进程必须被终止」；Windows 上
   热循环子进程越过 1s 预算 deadline 后既不软报错也不终止，CPU 100% 忙旋
   直至被外部杀死。守卫 test_safety_timeout_budget.al 第三臂 30s 截止断言
-  失败；长时间运行会累积孤儿进程（本次 w2 会话留下 3 个）。安全语义上
+  失败；长时间运行会累积孤儿进程（本次 Windows 主机会话留下 3 个）。安全语义上
   等价于 fail-open：宿主以为 --timeout-hard 兜底，实际没有任何终止发生。
-- **日期**: 2026-11-24（w2 基线门禁复跑时抓获）
+- **日期**: 2026-11-24（Windows 基线门禁复跑时抓获）
 - **状态**: closed（当日修复，见下）
 
-## 观测行为（实测，w2 / Windows 11，5c2c95a7）
+## 观测行为（实测，Windows 11，5c2c95a7）
 
 ```
 al --permission --timeout-ms=2000 --timeout-hard safety_child_hot_loop_catch.al
@@ -36,7 +36,7 @@ runBudgetHit 处理）→ `VM::SysMonAbortRunBudget()` → `SysMon::DumpAndAbort
 雪上加霜的是 `DumpAndAbort` 的 re-entry 守卫（`static atomic<bool>
 dumping`）：sysmon 线程随后每 500ms 的 stall 升级（4 轮 preempt 耗尽后）
 再次调用 `DumpAndAbort` 时被守卫挡成空操作，`abort()` 永远不会发生。
-结果 = 进程无限忙旋、无诊断、无终止。三个 w2 孤儿进程（11:25/13:53/
+结果 = 进程无限忙旋、无诊断、无终止。三个 Windows 主机孤儿进程（11:25/13:53/
 14:03 的硬预算子进程）全部由此解释。
 
 POSIX 侧等价路径走 `pthread_kill(self, SIGUSR1)` 自捕获（信号处理器在

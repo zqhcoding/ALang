@@ -56,7 +56,7 @@ output/bin/al tests/gc/test_gc_forensics_dump_selfsufficiency.al
 
 ## 追加（2026-10-29 蓝军验收第二腿）：Linux 面完整缺失（非单 worker 专属）
 
-ub Linux 门禁（2026-10-29，HEAD `06122eb8`）：
+Ubuntu 主机 Linux 门禁（2026-10-29，HEAD `06122eb8`）：
 
 - `gc/test_gc_forensics_dump_selfsufficiency.al` **主轮/单 worker/GC stress 三轮全 FAIL**
   （macOS 仅单 worker 轮 FAIL——两平台失败面不同根）。
@@ -107,7 +107,7 @@ slide/UUID/module-map 段原为 Apple 专属（mach-o），Linux dump 三段全�
 Linux 面：`dl_iterate_phdr` 遍历取主映像 load bias（slide 等价）+ ELF
 `NT_GNU_BUILD_ID` note（作为 uuid 行）+ 同款 module-map 行；`build.sh` 的
 build_info 指纹写补 `readelf -n` 分支（Linux 读同一 NT_GNU_BUILD_ID → dump ↔
-build_info 映射在 Linux 成立）。验证：ub（Linux x86-64）取证守卫
+build_info 映射在 Linux 成立）。验证：Ubuntu 主机（Linux x86-64）取证守卫
 test_gc_forensics_dump_selfsufficiency 全绿（原恒红的 uuid 断言过）+ macOS 守卫
 回归绿。
 

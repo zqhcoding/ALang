@@ -5,7 +5,7 @@
 - **日期**：2026-10-27
 - **状态**: resolved（2026-11-03 蓝军验收落账：per-executor 原子旗标抢占通道 livelock 层证据链；状态行 2026-11-16 审计对齐）
 
-## 观测行为（实测，w2 i7-1260P，HEAD bece1a11 + 蓝军可移植补丁，Release build.ps1 rc=0）
+## 观测行为（实测，Windows 实机（i7-1260P，HEAD bece1a11 + 蓝军可移植补丁，Release build.ps1 rc=0）
 
 `tests/run.ps1` 全量三模式矩阵 UT 段：
 

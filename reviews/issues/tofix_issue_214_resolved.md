@@ -54,7 +54,7 @@ coordinator executor 旗标 → 限期内归零 = cadence check 真到达）；�
 
 - 本地 POSIX：全量套件多轮（抢占改动落地后的各轮全绿）+ 新 UT async_preempt
   3/3；Linux TSan 9 轮判据零 race（#213 批次同树）。
-- w2 实机：fs 聚焦 + UT 段全绿（conpty 经预算标记 60s 过；async_preempt 与
+- Windows 实机：fs 聚焦 + UT 段全绿（conpty 经预算标记 60s 过；async_preempt 与
   safepoint_pool 两 UT 的 Windows 面分别另案 #218/#221，run.ps1 SKIP）；PTY
   类别全绿（含 liveness key response）。
 - harness 三处实战认定：timed WaitForExit 后 ExitCode 需参数版冲刷 →
@@ -71,6 +71,6 @@ coordinator executor 旗标 → 限期内归零 = cadence check 真到达）；�
 退出码全为 0（verdict 判定与落账读取竞速的直接证据）。
 
 蓝军修复 `c6001437`：timed wait 后补阻塞 `$p.WaitForExit()`（进程已亡时
-立即返回，退出码转稳定），w2 全量矩阵重跑验证中。
+立即返回，退出码转稳定），Windows 全量矩阵重跑验证中。
 
 判定保持 tofix：本面闭环后 #214 整单进入验收。
