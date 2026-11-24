@@ -39,8 +39,9 @@ void VM::InstLoadIntrin(ssize_t offset) {
   const auto &name = GlobalSyms()[offset];
   LOG_D << "offset: " << offset << "/" << GlobalVars().size() << ", name: " << name;
   if (std::getenv("AL_INTR_TRACE") != nullptr && E().currentCoro_ != nullptr) {
-    std::fprintf(stderr, "[INTR-TRACE] load coroId=%llu pc=%lld stack=%zu offset=%zd\n", E().currentCoro_->logCoroId,
-                 static_cast<long long>(E().frame_->pc), CurrentStack().Size(), offset);
+    std::fprintf(stderr, "[INTR-TRACE] load coroId=%llu pc=%lld stack=%zu offset=%zd\n",
+                 static_cast<unsigned long long>(E().currentCoro_->logCoroId), static_cast<long long>(E().frame_->pc),
+                 CurrentStack().Size(), offset);
   }
   Slot intrinSlot;
   switch (offset) {
@@ -357,8 +358,9 @@ void VM::InstLoadIntrin(ssize_t offset) {
 // Load an ops by offset.
 void VM::InstCallIntrin(ssize_t offset) {
   if (std::getenv("AL_INTR_TRACE") != nullptr && E().currentCoro_ != nullptr) {
-    std::fprintf(stderr, "[INTR-TRACE] call coroId=%llu pc=%lld stack=%zu offset=%zd\n", E().currentCoro_->logCoroId,
-                 static_cast<long long>(E().frame_->pc), CurrentStack().Size(), offset);
+    std::fprintf(stderr, "[INTR-TRACE] call coroId=%llu pc=%lld stack=%zu offset=%zd\n",
+                 static_cast<unsigned long long>(E().currentCoro_->logCoroId), static_cast<long long>(E().frame_->pc),
+                 CurrentStack().Size(), offset);
   }
   if (CurrentStack().Size() < 1) {
     throw RuntimeError("invalid intrinsic call. stack size: " + std::to_string(CurrentStack().Size()),
