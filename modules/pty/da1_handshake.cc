@@ -68,20 +68,27 @@ void Da1CancelBurst(void *key) {
 }
 
 bool Da1BurstTick(void *key) {
-  std::lock_guard<std::mutex> lock(g_mutex);
-  auto it = g_entries.find(key);
-  if (it == g_entries.end() || !it->second.cancel) {
-    return false;
+  void *pipe = nullptr;
+  {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    auto it = g_entries.find(key);
+    if (it == g_entries.end() || !it->second.cancel) {
+      return false;
+    }
+    if (it->second.cancel->load(std::memory_order_relaxed)) {
+      return false;
+    }
+    pipe = it->second.pipe;
   }
-  if (it->second.cancel->load(std::memory_order_relaxed)) {
-    return false;
-  }
-  if (it->second.pipe != nullptr) {
-    // Write under the registry mutex: user writes cancel the burst under
-    // the same mutex before writing keystrokes, so an in-flight burst
-    // response never lands after user data in ConPTY's parser.
+  // The write stays OUTSIDE the registry mutex: a WriteFile into ConPTY's
+  // input pipe can block on backpressure (the child has not started reading
+  // console input yet), and holding the registry mutex across that wait
+  // would freeze every user write parking on the same mutex. User writes
+  // cancel the burst under the mutex before writing keystrokes, so a burst
+  // response that races user data is bounded to this one in-flight write.
+  if (pipe != nullptr) {
     DWORD written = 0;
-    WriteFile(it->second.pipe, kDa1Response, sizeof(kDa1Response) - 1, &written, nullptr);
+    WriteFile(pipe, kDa1Response, sizeof(kDa1Response) - 1, &written, nullptr);
   }
   return true;
 }
@@ -90,7 +97,7 @@ bool Da1OnOutputChunk(void *key, const char *buf, int n) {
   if (key == nullptr || buf == nullptr || n <= 0) {
     return false;
   }
-  std::lock_guard<std::mutex> lock(g_mutex);
+  std::unique_lock<std::mutex> lock(g_mutex);
   auto it = g_entries.find(key);
   if (it == g_entries.end()) {
     return false;
@@ -151,21 +158,23 @@ bool Da1OnOutputChunk(void *key, const char *buf, int n) {
   }
 
   if (hits > 0) {
-    if (e.pipe != nullptr) {
-      // One answer per query, under the registry mutex so the answers
-      // never interleave with a burst write; user writes cancel the burst
-      // first and each 5-byte answer is a single atomic pipe write in
-      // ConPTY's parser.
-      for (int i = 0; i < hits; ++i) {
-        DWORD written = 0;
-        WriteFile(e.pipe, kDa1Response, sizeof(kDa1Response) - 1, &written, nullptr);
-      }
-    }
-    if (e.cancel) {
+    void *pipe = e.pipe;
+    // The answer writes stay OUTSIDE the registry mutex (same backpressure
+    // deadlock as Da1BurstTick): a WriteFile into a full ConPTY input pipe
+    // must not pin the mutex every user write parks on. The handle value is
+    // copied under the lock; a close racing the write only fails the write.
+    if (e.cancel != nullptr) {
       // The deterministic answer is out: remaining blind burst writes
       // would only risk landing next to user keystrokes inside ConPTY's
       // input parser.
       e.cancel->store(true, std::memory_order_relaxed);
+    }
+    lock.unlock();
+    if (pipe != nullptr) {
+      for (int i = 0; i < hits; ++i) {
+        DWORD written = 0;
+        WriteFile(pipe, kDa1Response, sizeof(kDa1Response) - 1, &written, nullptr);
+      }
     }
   }
   return hits > 0;
