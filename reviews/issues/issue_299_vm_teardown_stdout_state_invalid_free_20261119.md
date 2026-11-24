@@ -4,7 +4,11 @@
 - **风险**：**高**——进程退出期 abort；触发方为宿主 TUI 应用（外部仓），当日两份
   同签名 dump，VM 侧代码窗口内零变更（陈旧机制新暴露）。
 - **日期**：2026-11-19
-- **状态**: **open（2026-11-20 重开）**——重开依据：当日 4 份新 dump
+- **状态**: **resolved（2026-11-24 审计实锤定案闭环）**——仪器在真实会话
+  首次命中（两份 `al_stdout_audit_*.log`，`why: teardown-stale-resume`），
+  环内 A/F 全平衡且无 teardown 释放事件，据此定锤第四候选（Track 晚于
+  唤醒的悬垂登记窗口，见下）；修复 + 双报警后全形态复验干净。历史：
+  2026-11-20 重开（当日 4 份新 dump
   （11:04 freeaccess、14:52/14:54/14:56 freeaccess、16:04 aui inputs.al）
   全部命中当前全修复源码的 release 构建（UUID 35F8C25F 对账一致），
   `CleanupCoroNativeContexts+0x54` 同签名复发——前次「随 #298 修复消除」
@@ -65,6 +69,61 @@ writer 续跑 `TakeStdoutResumeState` Untrack 并在完成路径 delete。三个
    崩溃点在 stale-resume 循环而非 deferred 循环，此候选需交错证明）；
 3. **drain 回调解包 UAF**：`entry->ctx` 读取时 entry 已被并行路径删除 →
    垃圾指针入册 → 收尾 `delete st` on garbage（"not allocated" 的另一形态）。
+
+## 定案证据与根因（2026-11-24）
+
+### 仪器实锤
+
+真实会话命中共 **7 份审计文件**（`why: teardown-stale-resume`）：
+11-23 的 64844（11:03）、78339（11:29）、14370（14:55）、86267（18:08）、
+76083（20:00）与 11-24 的 62811（09:58）、65212（10:08）——全部修复前
+二进制，同一签名跨两日稳定复现。抽深两份（62811：38 事件 19 个 state；
+65212：258 事件 129 个 state）：
+
+- 62811：38 事件（19 个 state），A/F 全配对（alloc=stdcout / free=
+  stdcout-complete），live=0；
+- 65212：258 事件（129 个 state），同形态全平衡，live=0。
+
+关键推理：两环均**无 teardown 释放事件**（`site=teardown-stale-resume`
+的 F 不存在）→ ReportStale 走的是「不 live」分支 → 登记册里残留的
+指针指向**已被正常完成路径释放的 state**。环仅保留末 128 事件（65212
+前 130 条被覆盖），残留登记的诞生时刻不可见——但形态已唯一确定。
+
+### 根因（第四候选，实锤）
+
+`StdoutWritableCallback` 的登记**晚于唤醒**：`CoroUnblock` 接受即发布
+ctx，并行运行时下 worker 可立刻拾起 READY writer 续跑——
+`TakeStdoutResumeState`（此时 Untrack 空擦，无害）消费 state → 完成路径
+`delete`；主线程回调随后才执行 `Track`，**登记的是悬垂指针**。退出时
+registry sweep 校验 liveness 失败 → ReportStale（观测形态精确吻合：
+ReportStale 而非释放路径、环内无 teardown F、A/F 全平衡）。原三个候选
+（重复 Track / abandonedParks wrapped 解耦 / drain 回调解包 UAF）在
+人工交错推演中均无法构造出该形态，此窗口为唯一闭合解。
+
+### 修复
+
+- `stdio.cc` `StdoutWritableCallback`：Track 移到 `CoroUnblock` **之前**
+  （登记先于发布，消费路径的 Untrack 必然命中）；唤醒被拒绝时回退登记
+  （拒绝保持 frame wrapper 持有，堆遍历经 cleanup 释放，册内不双记）；
+- `vm.h` `TrackPendingStdoutResumeState` 加两个出生点报警：
+  track-after-free（对已释放指针登记 → 当场报
+  `[STDOUT-AUDIT] track-after-free` 并拒登）与 double-track（重复登记
+  → `[STDOUT-AUDIT] double-track` 并拒登）——任何残余面在诞生点显名，
+  不再等到收尾环推断。
+
+### 复验
+
+- release：aud3/aud5 stdout churn、`test_stdout_cancel_wakeup.al`
+  （PASS，16395B drained）、M:N 并行 churn 压力（8 协程 × 200 轮 × 183B
+  行 ≈ 305KB/轮，慢读管道放大 EAGAIN park→drain→wake 窗口，`pipefail`
+  捕获真实退出码）20/20 轮干净；
+- ASan（alang-tmp 镜像同步后）：同压力 15/15 轮干净，零 ASan 报告、零
+  审计报警、零新增看门狗转储；
+- 验证方法学注记：首轮压力 fixture 因 `"worker-" + id`（str+int）全部
+  worker 即时 TypeError，`wg.wait()` 永等被看门狗 30s 击杀——管道读端
+  掩盖了非零退出码，得出过 35 轮假阴性；由看门狗转储的
+  Unobserved Coroutine Faults 段当场定揭。修正后（`str(id)` +
+  `pipefail`）复验数据如上，此前的假轮次不作为证据。
 
 ## 复现（当前状态）
 

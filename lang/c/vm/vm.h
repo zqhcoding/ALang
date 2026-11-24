@@ -117,6 +117,8 @@ void PopulateModuleApi(LangModuleApi *api, VM *vm, Object *namespaceObj);
 // alongside the other module-api glue.
 void InitBuiltinNativeModule(const std::string &moduleName, LangModuleApi *api);
 
+bool StdoutStateAuditIsLive(void *st);
+
 class VM {
   friend struct jit::TraceRecorder;
   friend class SysMon;
@@ -281,7 +283,21 @@ class VM {
   // reported instead of aborting the process, with the ring flushed beside
   // the crash dumps so the freeing path can be attributed afterwards.
   void TrackPendingStdoutResumeState(StdoutWriteState *st) {
+    // Birth-point alarms for the shutdown registry: a state that was already
+    // freed (the wake-then-track window this registry closes) or a pointer
+    // tracked twice must be named at the moment it happens, not inferred
+    // from the teardown ring after the fact.
+    if (!StdoutStateAuditIsLive(st)) {
+      std::fprintf(stderr, "[STDOUT-AUDIT] track-after-free st=%p\n", static_cast<void *>(st));
+      return;
+    }
     std::lock_guard<std::mutex> lock(stdoutStateMutex_);
+    for (size_t i = 0; i < pendingStdoutResumeStates_.size(); ++i) {
+      if (pendingStdoutResumeStates_[i] == st) {
+        std::fprintf(stderr, "[STDOUT-AUDIT] double-track st=%p\n", static_cast<void *>(st));
+        return;
+      }
+    }
     pendingStdoutResumeStates_.push_back(st);
   }
   void UntrackPendingStdoutResumeState(StdoutWriteState *st) {

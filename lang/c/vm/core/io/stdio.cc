@@ -588,15 +588,22 @@ static void StdoutWritableCallback(void *vmCtx, int fd, uint32_t events) {
       // raw StdoutWriteState moves back to the coroutine.
       ctx = static_cast<CoroNativeContextEntry *>(ctx)->ctx;
     }
-    bool woke = vm->CoroUnblock(hf, ctx) == 0;
-    if (woke && ctx != nullptr) {
-      // Accepted wake: CoroUnblock deleted the wrapper that owned the state,
-      // so from here the raw state is only claimed when the writer's next
-      // instruction re-runs (TakeStdoutResumeState). Track it for shutdown:
-      // a writer left READY behind a finishing main would otherwise leak it.
-      // A rejected wake keeps the frame's wrapper, which the shutdown heap
-      // walk frees through its registered cleanup.
+    if (ctx != nullptr) {
+      // Track BEFORE the wake: in the parallel runtime the woken writer's
+      // slice can start on a worker the moment CoroUnblock publishes the
+      // context, consume the state through TakeStdoutResumeState, and free
+      // it before this callback reaches its own tracking call - a tracking
+      // entry added after that window holds a freed pointer, and the
+      // shutdown sweep then reports it stale (teardown-stale-resume).
       vm->TrackPendingStdoutResumeState(static_cast<StdoutWriteState *>(ctx));
+    }
+    bool woke = vm->CoroUnblock(hf, ctx) == 0;
+    if (!woke && ctx != nullptr) {
+      // Rejected wake: the frame keeps its park wrapper, which owns the
+      // state until the shutdown heap walk frees it through the registered
+      // cleanup - drop the pre-wake tracking entry so the registry does not
+      // double-own the state.
+      vm->UntrackPendingStdoutResumeState(static_cast<StdoutWriteState *>(ctx));
     }
   }
   if (vm->StdoutWatchDismissIfIdle()) {
