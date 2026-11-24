@@ -3,7 +3,12 @@
 # termination/forensics signals (SIGTERM/SIGINT/SIGQUIT/SIGUSR1/SIGUSR2)
 # can never be re-armed or waited on -- even with --allow-signal -- because
 # they are the host's kill switch; ordinary signals need --allow-signal.
+# The exercised names are platform-shaped: the refusal only applies to a
+# signal the platform actually has and can wait on, so Windows exercises
+# SIGINT (its only waitable protected signal) while POSIX adds SIGTERM and
+# the forensics-dump SIGUSR2.
 import os
+import sys
 import safety_test_util
 
 bin = safety_test_util.SysExec()
@@ -22,7 +27,8 @@ r = os.popen(%"{bin} --permission --allow-signal {dir}/safety_child_signal.al 2>
 assert(r.find("ENABLED") >= 0, %"allow-signal must grant, got: {r}")
 
 # Protected signals are refused even with --allow-signal.
-for name : ["SIGTERM", "SIGINT", "SIGUSR2"] {
+protected = sys.platform == "windows" ? ["SIGINT"] : ["SIGTERM", "SIGINT", "SIGUSR2"]
+for name : protected {
   cmd = bin + " --permission --allow-signal " + dir + "/safety_child_signal_protected.al " + name + " 2>&1"
   r = os.popen(cmd)
   assert(r.find("protected") >= 0, %"{name} must be protected, got: {r}")
