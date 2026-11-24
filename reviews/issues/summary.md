@@ -835,6 +835,22 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
 
 ## 红方修复批（2026-11-24，多平台实机缺陷轮 + 台账欠账补录）
 
+- **#293 → fixed（2026-11-24 红方按延迟派发方案实现落树，待蓝军验收）**：类方法 `__finalize`
+  从未触发——CallFinalizer 仅走 native-handle 注册路径。内联执行在销毁级联内会重排帧释放
+  时序（级联释放对象时调用方帧槽仍持有它，SLABDEAD），改为延迟派发管线：级联只打标入
+  deferred-finalize 队列（队列持 GcRef 记账单位，子图钉在 rc≥1 任何 condemn 面都够不到），
+  安全点（切片入口 / dispatch cadence 门 / 显式 collect 请求 / Run 尾 worker 关停后的单线程
+  窗口）以嵌套调用驱动执行方法体后丢单位完成销毁。解析面覆盖动态闭包 / flat 属性闭包 /
+  类方法表（owner 模块归属规则同内联派发），每类惰性缓存使无 finalizer 类型的死亡成本保持
+  单次 attrs Find；island 成员维持 native 内联（无延迟窗口），EndSweep 停车条目先清死伙伴
+  槽再入队，full 模式 toFree 成员提取 + 簿记归一。SPEC 17.1.2 守卫翻转断言（触发恰一次），
+  gc 聚焦套件 433/433 × 3 轮全绿（活性谷 / 记账平衡 / forensics 收敛三面）。
+- **#320 → closed（2026-11-24 定性：Linux 主机环境漂移，非代码回归）**：可构建区间自动
+  bisect 全红、纯文档提交被判 first bad（物理不可能签名）、假定 good 边界 6d893ffe5 复测
+  同样挂死、选择性退化（cjk 写通过、停车/背压面挂死）、同期 libssl-dev 消失（全量构建
+  configure 断裂）——宿主内核/系统更新嫌疑，运维审计跟进。守卫保留在树作为宿主行为
+  哨兵；宿主恢复后应回绿，若审计确认无变更则重开并按停车路径专项排查。
+
 - **#316 → closed（当日修复 `bf4c3a95`）**：Windows 实机硬预算守卫自挂起——watchdog DumpNativeStack 对 VM 线程自身 SuspendThread（挂起句柄即自己），诊断路径把运行时挂死。修复 = 调用方属 VM 线程时内联 RtlCaptureStackBackTrace 自采（Start 时捕获 vmWinThreadId_），跨线程路径维持 SuspendThread/GetContext。守卫 `test_safety_timeout_budget.al` Windows 实机 14/14。
 - **#317 → closed（当日修复 `b451f4cd`）**：os.spawn 的 exited()/exitCode() 以退出码符号位判「未退出」——fail-fast 负数状态码（0xC0000409 → -1073740791）永远观测不到。修复 = exited() 改按缓存 verdict 属性判定（POSIX/Windows 双臂），exitCode() 同源；`test_os_spawn_exit_probe.al` 双平台绿。
 - **#318 → closed（dup of #277）**：fs rename EACCES 形态与 #277 实为同一缺陷（MoveFileExW 对被占用目标返回 ACCESS_DENIED 而非 SHARING_VIOLATION），并入 #277 承载。
