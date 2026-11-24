@@ -553,11 +553,15 @@ collect_to_dir() {
     elif [ "${BUNDLE_OPENSSL:-0}" = "1" ]; then
       # -- BUNDLE mode: copy OpenSSL libs using ldconfig (portable, no arch hardcodes) --
       openssl_copied=""
+      BUNDLE_LDCONFIG="ldconfig"
+      if ! command -v ldconfig >/dev/null 2>&1 && [ -x /sbin/ldconfig ]; then
+        BUNDLE_LDCONFIG="/sbin/ldconfig"
+      fi
       for dep_name in $non_self_deps; do
         [ -f "${target_dir}/lib/${dep_name}" ] && continue
 
         # Locate via ldconfig — works on any Linux distro regardless of arch
-        resolved=$(ldconfig -p 2>/dev/null | awk -v lib="$dep_name" '$0 ~ "^[[:space:]]+" lib "[[:space:]]" {print $NF; exit}')
+        resolved=$("$BUNDLE_LDCONFIG" -p 2>/dev/null | awk -v lib="$dep_name" '$0 ~ "^[[:space:]]+" lib "[[:space:]]" {print $NF; exit}')
 
         # Fallback: CMakeCache root (for locally-built OpenSSL)
         if [ -z "$resolved" ] && [ -n "$openssl_root" ]; then
@@ -593,12 +597,23 @@ collect_to_dir() {
 
     else
       # -- Verify-only mode (default): confirm all deps are resolvable --
+      # Non-root ssh sessions often lack /sbin in PATH, where bare `ldconfig`
+      # resolves to nothing and every dependency reads as unresolvable; fall
+      # back to /sbin/ldconfig and finally to the well-known loader paths.
+      LDCONFIG_BIN="ldconfig"
+      if ! command -v ldconfig >/dev/null 2>&1 && [ -x /sbin/ldconfig ]; then
+        LDCONFIG_BIN="/sbin/ldconfig"
+      fi
       for dep_name in $non_self_deps; do
         if [ -f "${target_dir}/lib/${dep_name}" ]; then
           continue
         fi
-        # Check system search path via ldconfig
-        if ldconfig -p 2>/dev/null | awk -v lib="$dep_name" '$0 ~ "^[[:space:]]+" lib "[[:space:]]" {found=1} END{exit !found}'; then
+        # Check system search path via ldconfig, then the loader's default dirs
+        if "$LDCONFIG_BIN" -p 2>/dev/null | awk -v lib="$dep_name" '$0 ~ "^[[:space:]]+" lib "[[:space:]]" {found=1} END{exit !found}'; then
+          continue
+        fi
+        if [ -f "/usr/lib/${dep_name}" ] || [ -f "/usr/lib64/${dep_name}" ] || [ -f "/lib/${dep_name}" ] ||
+          [ -f "/lib64/${dep_name}" ] || [ -f "/usr/local/lib/${dep_name}" ]; then
           continue
         fi
         ld_conflict="${ld_conflict} ${dep_name}"
