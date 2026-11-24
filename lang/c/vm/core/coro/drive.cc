@@ -886,13 +886,19 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_p
   static constexpr size_t kParkHeadroomLevels = 4;
   const size_t driveDepth = static_cast<size_t>(E().nestedDriveDepth_);
   HeapFrame *parkSelf = E().currentCoro_;
+  // Native-stack floor: the actual guard regardless of per-level frame cost
+  // (the level cap is calibrated per compiler; gcc builds pin far larger
+  // RunCoroSlice frames than the clang calibration assumed). A breached
+  // floor also skips the park escape hatch - the park teardown itself pins
+  // frames the remaining reserve cannot hold.
+  const bool nativeFloorBreached = E().NativeStackFloorBreached();
   // Safe in both runtimes: the worker threads run 8MB stacks (MnStartWorkers),
   // so the park teardown at depth has the same headroom budget as the main
   // thread; previously the 512KB default worker stack overflowed inside the
   // park unwind before the cap protected anything, which is why this escape
   // was once single-worker only.
   const bool parkable = parkSelf != nullptr && parkSelf != mainCoro_;
-  if (parkable && driveDepth + kParkHeadroomLevels >= maxWaitDriveDepth_) {
+  if (!nativeFloorBreached && parkable && driveDepth + kParkHeadroomLevels >= maxWaitDriveDepth_) {
     MnWaitForResult(hf, deadline);
     if (hf->state == CORO_DONE) {
       // Completed in the registration window (or the deadline threw): the
@@ -900,7 +906,7 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_p
       goto depthCapResolved;
     }
   }
-  if (driveDepth >= maxWaitDriveDepth_) {
+  if (nativeFloorBreached || driveDepth >= maxWaitDriveDepth_) {
     throw RuntimeError("coroutine wait chain too deep (native stack budget " + std::to_string(maxWaitDriveDepth_) +
                          " nested pumps; tune AL_CO_WAIT_CHAIN_DEPTH)",
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());

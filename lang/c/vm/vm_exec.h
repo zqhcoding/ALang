@@ -176,6 +176,26 @@ struct VMExec {
   // catchable RuntimeError aligned with the AL_RECURSION_LIMIT contract.
   int nestedDriveDepth_ = 0;
 
+  // Native-stack floor for the wait-drive guard (see RunCoroUntilDone): the
+  // address a nested pump must not push below, captured per exec from the
+  // binding thread's stack region minus a reserve. Null when the query
+  // failed - the per-level depth cap alone still applies. The level cap is
+  // calibrated per compiler (frame sizes differ several-fold between
+  // clang and gcc builds), so the floor is what makes the guard
+  // self-calibrating: the catchable wait-chain error fires on actual
+  // native-stack proximity, whatever the per-level cost on this build.
+  const char *nativeStackFloor_{nullptr};
+
+  // True when the current frame is at or below the native-stack floor (the
+  // guard reserve is exhausted). Always false without a captured floor.
+  bool NativeStackFloorBreached() const {
+    if (nativeStackFloor_ == nullptr) {
+      return false;
+    }
+    const char *sp = reinterpret_cast<const char *>(__builtin_frame_address(0));
+    return sp <= nativeStackFloor_;
+  }
+
   // ==== Interpreter execution state ====
   std::vector<Frame> frameStack_;
   size_t frameDepth_{0};  // Top of stack (0 = empty, frameDepth_ - 1 = current frame)

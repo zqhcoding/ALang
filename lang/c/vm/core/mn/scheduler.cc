@@ -18,6 +18,12 @@
 // safepoint barrier, runnable queues, result waits and the
 // pool-exec drive, extracted verbatim from vm.cc.
 
+// pthread_getattr_np (glibc) is behind _GNU_SOURCE; this file's first
+// include pulls glibc headers, so the feature macro must come first.
+#if defined(__linux__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE
+#endif
+
 #include "vm/native_wait.h"
 #include "vm/vm.h"
 #include "common/logger.h"
@@ -247,6 +253,55 @@ void VM::SpawnMnWorkers(int count) {
 // published under sched_->mu_, so a round requested concurrently sees the
 // new executor count atomically and simply waits for the fresh workers to
 // arrive at their loop tops. No demotion: once parallel, always parallel.
+void VM::RecordNativeStackFloor(VMExec &exec) {
+  // One megabyte of headroom below the floor: the catchable wait-chain throw
+  // and its unwind, plus the park teardown path, must fit without touching
+  // the guard page. The per-level depth cap stays as the first line of
+  // defense; the floor covers builds whose frame sizes exceed the
+  // calibration (gcc emits a far larger RunCoroSlice frame than clang).
+  constexpr size_t kNativeStackReserveBytes = 1024u * 1024u;
+#if defined(_WIN32)
+  ULONG_PTR stackLo = 0;
+  ULONG_PTR stackHi = 0;
+  GetCurrentThreadStackLimits(&stackLo, &stackHi);
+  exec.nativeStackFloor_ = stackLo != 0 ? reinterpret_cast<const char *>(stackLo + kNativeStackReserveBytes) : nullptr;
+#elif defined(__APPLE__)
+  // Darwin's pthread_get_stackaddr_np returns the stack boundary at the
+  // high end for some thread shapes; pick whichever end brackets the
+  // current frame address (stacks grow down) so the floor always lands
+  // below it.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+  const void *stackAddr = pthread_get_stackaddr_np(pthread_self());
+  const size_t stackSize = pthread_get_stacksize_np(pthread_self());
+#pragma clang diagnostic pop
+  const char *stackLow = nullptr;
+  if (stackAddr != nullptr && stackSize > 0) {
+    const char *sp = reinterpret_cast<const char *>(__builtin_frame_address(0));
+    const char *asLow = static_cast<const char *>(stackAddr);
+    const char *asHighBase = static_cast<const char *>(stackAddr) - stackSize;
+    if (sp >= asLow && sp < asLow + stackSize) {
+      stackLow = asLow;
+    } else if (sp >= asHighBase && sp < asHighBase + stackSize) {
+      stackLow = asHighBase;
+    }
+  }
+  exec.nativeStackFloor_ = stackLow != nullptr ? stackLow + kNativeStackReserveBytes : nullptr;
+#else
+  pthread_attr_t attr;
+  if (pthread_getattr_np(pthread_self(), &attr) != 0) {
+    exec.nativeStackFloor_ = nullptr;
+    return;
+  }
+  void *stackBase = nullptr;
+  size_t stackSize = 0;
+  pthread_attr_getstack(&attr, &stackBase, &stackSize);
+  pthread_attr_destroy(&attr);
+  exec.nativeStackFloor_ =
+    stackBase != nullptr ? static_cast<const char *>(stackBase) + kNativeStackReserveBytes : nullptr;
+#endif
+}
+
 void VM::MnPromote() {
   if (!mnLazy_ || mnParallel_) {
     return;

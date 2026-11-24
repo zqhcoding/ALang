@@ -2179,7 +2179,16 @@ class VM {
       exec->sysThread_ = pthread_self();
     }
 #endif
+    if (exec != nullptr) {
+      RecordNativeStackFloor(*exec);
+    }
   }
+
+  // Capture the binding thread's native-stack floor (stack base plus a
+  // reserve) into the exec for the wait-drive guard. Best-effort: a failed
+  // platform query leaves the floor unset and the per-level cap alone
+  // applies.
+  void RecordNativeStackFloor(VMExec &exec);
   // Lazily bind a private exec for non-main threads that execute VM code
   // (BlockingWorkQueue pool threads running chunk callbacks). Registered for
   // GC-root tracing. No-op on the coordinator thread (uses execDefault_).

@@ -180,6 +180,7 @@ VM::VM(Compiler *compiler, bool singleFunctionMode)
   // primitives (module code running on the main thread wraps blocking
   // syscalls; workers and pool execs bind through BindExec).
   t_boundVm = this;
+  RecordNativeStackFloor(E());
   E().thrownValue_ = Slot::Void();
   GcCollector::instance().SetVM(this);
   native::RegisterNativeClassHandlers(*this);
@@ -212,6 +213,7 @@ VM::VM(const std::vector<Code> &codes, const std::string &filename, bool singleF
   // primitives (module code running on the main thread wraps blocking
   // syscalls; workers and pool execs bind through BindExec).
   t_boundVm = this;
+  RecordNativeStackFloor(E());
   E().thrownValue_ = Slot::Void();
   GcCollector::instance().SetVM(this);
   native::RegisterNativeClassHandlers(*this);
