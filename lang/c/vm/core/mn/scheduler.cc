@@ -261,10 +261,14 @@ void VM::RecordNativeStackFloor(VMExec &exec) {
   // calibration (gcc emits a far larger RunCoroSlice frame than clang).
   constexpr size_t kNativeStackReserveBytes = 1024u * 1024u;
 #if defined(_WIN32)
-  ULONG_PTR stackLo = 0;
-  ULONG_PTR stackHi = 0;
-  GetCurrentThreadStackLimits(&stackLo, &stackHi);
-  exec.nativeStackFloor_ = stackLo != 0 ? reinterpret_cast<const char *>(stackLo + kNativeStackReserveBytes) : nullptr;
+  // No low-end stack query without processthreadsapi headers and a Win8
+  // target macro; the runtime provisions 8MB stacks everywhere (main via
+  // /STACK, workers explicit), so measure from the bind-time frame
+  // downward. On a smaller custom stack the floor underflows the real base
+  // and the per-level cap alone applies - same as before this guard.
+  constexpr size_t kThreadStackBudgetBytes = 8u * 1024u * 1024u;
+  const char *bindSp = reinterpret_cast<const char *>(_AddressOfReturnAddress());
+  exec.nativeStackFloor_ = bindSp - (kThreadStackBudgetBytes - kNativeStackReserveBytes);
 #elif defined(__APPLE__)
   // Darwin's pthread_get_stackaddr_np returns the stack boundary at the
   // high end for some thread shapes; pick whichever end brackets the
