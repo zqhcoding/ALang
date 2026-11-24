@@ -192,7 +192,11 @@ struct VMExec {
     if (nativeStackFloor_ == nullptr) {
       return false;
     }
+#if defined(_MSC_VER)
+    const char *sp = reinterpret_cast<const char *>(_AddressOfReturnAddress());
+#else
     const char *sp = reinterpret_cast<const char *>(__builtin_frame_address(0));
+#endif
     return sp <= nativeStackFloor_;
   }
 
