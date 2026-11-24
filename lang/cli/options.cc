@@ -84,14 +84,66 @@ static int FindArgBoundary(int argc, char **argv) {
   return argc;
 }
 
-// Fail-closed option placement: every interpreter option must precede the
-// script path. Both parsers stop consuming options at the first non-option
-// token, so a governance flag typed after the script path used to land in
-// the script's own argument list unprocessed - the capability gate stayed
-// open with a zero exit code (silent fail-open). Tokens after the explicit
-// "--" separator are script arguments and stay exempt. Bare "-" is a
-// conventional script argument and stays exempt too.
-static void RejectMisplacedOptions(int argc, char **argv, int boundary) {
+// Names of every control option (the capability gate, its grants and
+// denials, and the resource budgets). Two uses share this list: the
+// AL_OPTIONS environment channel only accepts these (anything else in the
+// variable exits with an error), and a control option typed after the
+// script path draws a stderr warning - the token itself is still passed to
+// the script verbatim, per the two-level argument contract (interpreter
+// options before the script path, everything after belongs to the script).
+static const char *const kControlOptionNames[] = {
+  "permission",      "permission-audit", "allow-all",          "allow-fs",         "deny-fs",
+  "allow-net",       "allow-env",        "allow-run",          "allow-native",     "deny-native",
+  "allow-eval",      "allow-signal",     "allow-exit-handler", "allow-terminal",   "allow-gc-collect",
+  "allow-fs-read",   "allow-fs-write",   "allow-net-connect",  "allow-net-listen", "allow-env-read",
+  "allow-env-write", "no-run",           "no-native",          "no-eval",          "no-signal",
+  "no-exit-handler", "no-terminal",      "no-gc-collect",      "no-fs-read",       "no-fs-write",
+  "no-net-connect",  "no-net-listen",    "no-env-read",        "no-env-write",     "deny-net",
+  "deny-env",        "timeout-ms",       "timeout-hard",       "max-heap",         "max-output-bytes",
+  "max-fs-bytes",    "max-coroutines",   "capability-scan",
+};
+static const char kControlShortOptions[] = "A";
+
+static bool IsControlOptionName(const char *name) {
+  // "A" is the short form of --allow-all; the capability binding point
+  // accepts it as a key, so the environment channel accepts it too.
+  if (strcmp(name, "A") == 0) {
+    return true;
+  }
+  for (const char *known : kControlOptionNames) {
+    if (strcmp(name, known) == 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
+static bool IsControlOptionToken(const char *token) {
+  if (token[0] == '-' && token[1] == '-') {
+    const char *eqPos = strchr(token + 2, '=');
+    const size_t nameLen = eqPos != nullptr ? static_cast<size_t>(eqPos - (token + 2)) : strlen(token + 2);
+    if (nameLen == 0) {
+      return false;
+    }
+    std::string name(token + 2, nameLen);
+    return IsControlOptionName(name.c_str());
+  }
+  if (token[0] == '-' && token[1] != '\0' && token[1] != '-') {
+    for (size_t i = 1; token[i] != '\0'; ++i) {
+      if (strchr(kControlShortOptions, token[i]) != nullptr) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+// Warn (without consuming or rejecting) when a control option sits after
+// the script path: the two-level argument contract passes it to the script
+// verbatim, but its silent loss is exactly the misplacement the capability
+// gate cannot afford to leave invisible. The scan stops at the explicit
+// "--" separator and skips the script token itself.
+static void WarnMisplacedControlOptions(int argc, char **argv, int boundary) {
   if (boundary >= argc || strcmp(argv[boundary], "--") == 0) {
     return;
   }
@@ -99,12 +151,11 @@ static void RejectMisplacedOptions(int argc, char **argv, int boundary) {
     if (strcmp(argv[i], "--") == 0) {
       return;
     }
-    if (argv[i][0] == '-' && argv[i][1] != '\0') {
+    if (IsControlOptionToken(argv[i])) {
       std::cerr << "option '" << argv[i]
-                << "' appears after the script path: options must precede the script (use "
-                   "'--' to separate script arguments)"
+                << "' appears after the script path: it is passed to the script as an argument and the "
+                   "interpreter does not apply it"
                 << std::endl;
-      exit(1);
     }
   }
 }
@@ -239,6 +290,67 @@ static bool ApplyCapabilityFlag(struct arguments *arguments, const char *key, co
     return false;
   }
   return true;
+}
+
+// The AL_OPTIONS environment channel: a space-separated list of control
+// options applied before the command line, so a host can keep the
+// capability gate on regardless of how the command line is assembled
+// (precedent: NODE_OPTIONS and JAVA_TOOL_OPTIONS). Command-line options are
+// parsed afterwards and override the environment per option; list options
+// compound (both entries stay in the list). Only control options are
+// accepted here - anything else exits with an error instead of being
+// ignored, and packed apps never read the variable (their argument surface
+// is verbatim forwarding).
+static void ApplyEnvironmentOptions(struct arguments *arguments) {
+  const char *raw = std::getenv("AL_OPTIONS");
+  if (raw == nullptr || raw[0] == '\0') {
+    return;
+  }
+  const std::string value = raw;
+  std::cerr << "Picked up AL_OPTIONS=" << value << std::endl;
+  size_t pos = 0;
+  while (pos < value.size()) {
+    while (pos < value.size() && (value[pos] == ' ' || value[pos] == '\t')) {
+      ++pos;
+    }
+    const size_t start = pos;
+    while (pos < value.size() && value[pos] != ' ' && value[pos] != '\t') {
+      ++pos;
+    }
+    if (start == pos) {
+      break;
+    }
+    const std::string token = value.substr(start, pos - start);
+    std::string longName;
+    std::string shortKey;
+    const char *key = nullptr;
+    const char *arg = nullptr;
+    if (token.rfind("--", 0) == 0 && token.size() > 2) {
+      const size_t eqPos = token.find('=', 2);
+      if (eqPos != std::string::npos) {
+        longName = token.substr(2, eqPos - 2);
+        arg = token.c_str() + eqPos + 1;
+      } else {
+        longName = token.substr(2);
+      }
+      key = longName.c_str();
+    } else if (token[0] == '-' && token.size() > 1) {
+      shortKey = token.substr(1);
+      key = shortKey.c_str();
+    } else {
+      key = token.c_str();
+    }
+    if (key == nullptr || !IsControlOptionName(key)) {
+      std::cerr << "AL_OPTIONS only accepts control options (--permission, --allow-*, --deny-*, --no-*, "
+                   "--max-*, --timeout-*, --capability-scan, -A); got '"
+                << token << "'" << std::endl;
+      exit(1);
+    }
+    if (!ApplyCapabilityFlag(arguments, key, arg)) {
+      std::cerr << "AL_OPTIONS only accepts control options; got '" << token << "'" << std::endl;
+      exit(1);
+    }
+  }
 }
 
 #if defined(_WIN32) || defined(__APPLE__)
@@ -418,8 +530,10 @@ static struct arguments GetOptionsWin(int argc, char **argv, bool noScriptOk) {
   arguments.jitDump = false;
   arguments.noScriptOk = noScriptOk;
 
+  ApplyEnvironmentOptions(&arguments);
+
   int boundary = FindArgBoundary(argc, argv);
-  RejectMisplacedOptions(argc, argv, boundary);
+  WarnMisplacedControlOptions(argc, argv, boundary);
 
   int scriptArgStart = boundary;
   if (boundary < argc && strcmp(argv[boundary], "--") == 0) {
@@ -849,8 +963,10 @@ struct arguments GetOptions(int argc, char **argv, bool noScriptOk) {
   arguments.jitDump = false;
   arguments.noScriptOk = noScriptOk;
 
+  ApplyEnvironmentOptions(&arguments);
+
   int boundary = FindArgBoundary(argc, argv);
-  RejectMisplacedOptions(argc, argv, boundary);
+  WarnMisplacedControlOptions(argc, argv, boundary);
 
   int scriptArgStart = boundary;
   if (boundary < argc && strcmp(argv[boundary], "--") == 0) {

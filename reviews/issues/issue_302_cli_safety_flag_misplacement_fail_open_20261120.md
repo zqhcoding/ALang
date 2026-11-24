@@ -8,15 +8,23 @@
   沙箱变成敞开运行，无任何信号。对安全门控，失败必须 fail-closed
   （响亮报错），静默 fail-open 是安全 DX 的反面教材。
 - **日期**: 2026-11-20（蓝军 capability 攻击探针轮实测抓获）
-- **状态**: **tofix（2026-11-23 红方修复落树待验收）**——两个解析臂统一在
-  选项区结束点做错位检查：脚本路径之后、`--` 分隔符之前出现任何以 `-`
-  开头的参数（裸 `-` 除外）直接报错退出（rc=1，消息点名 offending 参数并
-  指引 `--` 用法）。POSIX argp 臂与 Windows GetOptionsWin 臂共用同一检查
-  函数（RejectMisplacedOptions，options.cc）；打包态 GetOptionsSfx 契约
-  （逐字透传）不受影响。SPEC §20.11 补选项位置契约条目；守卫
-  tests/cli/test_option_after_script_reject.al 五臂全过（错位布尔/短值/
-  带值旗标 rc=1 + 报错文本、`--` 分隔符照常透传、旗标在前门控照常生效）；
-  tests/cli 新类目已注册 run.sh + run.ps1。Windows 臂待实机复核（w2）。
+- **状态**: **closed（2026-11-24 定案：命令行用法错误，非语言实现缺陷；
+  缓解手段落树）**——界后透传是业界一致的 argv 契约（CPython/Java/Ruby/
+  PHP/Perl/Lua/Node/Go 均把脚本路径之后的 token 原样交给脚本，无一家对
+  「错位选项」报错），宿主按此契约组装命令行（tide 的 `al main.al --gui`
+  即依赖该形态），先前的硬拒绝实现破坏了下游，已撤销。保留两项缓解：
+  (1) 管控选项出现在脚本路径之后时 stderr 打一行警告（照常透传、rc 不
+  变），让「门控没开」从无声变有声；(2) 新增环境变量 `AL_OPTIONS` 预置
+  管控选项通道——宿主不经命令行也能把门控按住（先例 NODE_OPTIONS/
+  JAVA_TOOL_OPTIONS）：空格分隔、先于命令行应用、命令行同名选项覆盖、
+  清单类叠加、只收管控选项（其他内容直接报错退出）、设置后 stderr 打
+  `Picked up AL_OPTIONS=...`、打包态单文件程序不读取。SPEC §19.8 与
+  §20.11 同步更新；守卫 tests/cli/test_option_after_script_passthrough.al
+  （六臂：错位布尔/短/带值旗标透传+警告、分隔符透传且不告警、旗标在前
+  门控生效、普通运行无误报）与 tests/cli/test_al_options_env.al（五臂：
+  env 门控生效、env 授权生效、非管控选项报错退出、短形 `-A` 接受、清空
+  后无 pickup 标记）全过三平台轮。旧守卫
+  test_option_after_script_reject.al 随硬拒绝一起撤销。
 
 ## 观测行为（实测，HEAD `4f6573c71`，macOS arm64 release）
 
