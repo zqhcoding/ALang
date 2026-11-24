@@ -34,9 +34,21 @@ std::string CanonicalizePath(const std::string &path) {
     return path;
   }
   std::error_code ec;
-  auto canonical = std::filesystem::weakly_canonical(std::filesystem::u8path(path), ec);
+  std::filesystem::path input = std::filesystem::u8path(path);
+  // libstdc++'s weakly_canonical keeps a relative input relative (libc++
+  // resolves it against the cwd), which breaks every prefix match against
+  // the stored absolute allow/deny dirs. Resolve relative inputs against
+  // the process cwd explicitly so both standard libraries agree.
+  if (input.is_relative()) {
+    std::error_code cwdEc;
+    auto cwd = std::filesystem::current_path(cwdEc);
+    if (!cwdEc) {
+      input = cwd / input;
+    }
+  }
+  auto canonical = std::filesystem::weakly_canonical(input, ec);
   if (ec) {
-    return PathU8Bytes(std::filesystem::path(path).lexically_normal());
+    return PathU8Bytes(input.lexically_normal());
   }
   std::string out = PathU8Bytes(canonical);
   // Directory prefixes compare with a trailing separator so /data does not
