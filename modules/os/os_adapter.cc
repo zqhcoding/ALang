@@ -1474,16 +1474,26 @@ LangSlot OsSpawnCloseStdin(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 LangSlot OsSpawnExited(LangModuleApi *api, LangSlot *args, int argc) {
-  int probed = SpawnProbeExit(api, api->namespaceObj);
-  return api->MakeBool(probed >= 0 ? 1 : 0);
+  SpawnProbeExit(api, api->namespaceObj);
+  // Report the reaped verdict from the attribute, not from the probed code:
+  // the code's sign is not an "observed" marker (Windows fail-fast deaths
+  // carry a negative status; POSIX signal deaths map to 128+sig, but the
+  // attribute is the contract on every platform).
+  LangSlot exited = api->GetAttr(api, api->namespaceObj, "__exited");
+  return api->MakeBool(exited.type == LANG_SLOT_INT && exited.value.intVal != 0 ? 1 : 0);
 }
 
 LangSlot OsSpawnExitCode(LangModuleApi *api, LangSlot *args, int argc) {
-  int probed = SpawnProbeExit(api, api->namespaceObj);
-  if (probed < 0) {
+  SpawnProbeExit(api, api->namespaceObj);
+  LangSlot exited = api->GetAttr(api, api->namespaceObj, "__exited");
+  if (!(exited.type == LANG_SLOT_INT && exited.value.intVal != 0)) {
     return api->MakeVoid();
   }
-  return api->MakeInt(probed);
+  LangSlot code = api->GetAttr(api, api->namespaceObj, "__exitCode");
+  if (code.type != LANG_SLOT_INT) {
+    return api->MakeVoid();
+  }
+  return api->MakeInt(code.value.intVal);
 }
 
 LangSlot OsSpawnPid(LangModuleApi *api, LangSlot *args, int argc) {

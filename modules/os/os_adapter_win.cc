@@ -435,16 +435,25 @@ static LangSlot OsSpawnWinCloseStdin(LangModuleApi *api, LangSlot *args, int arg
 }
 
 static LangSlot OsSpawnWinExited(LangModuleApi *api, LangSlot *args, int argc) {
-  int probed = SpawnProbeExit(api, api->namespaceObj);
-  return api->MakeBool(probed >= 0 ? 1 : 0);
+  SpawnProbeExit(api, api->namespaceObj);
+  // Report the reaped verdict from the attribute, not from the probed code:
+  // a fail-fast death on Windows carries the 0xC0000409 status, which is
+  // negative as an int32 and would read as "still running".
+  LangSlot exited = api->GetAttr(api, api->namespaceObj, "__exited");
+  return api->MakeBool(exited.type == LANG_SLOT_INT && exited.value.intVal != 0 ? 1 : 0);
 }
 
 static LangSlot OsSpawnWinExitCode(LangModuleApi *api, LangSlot *args, int argc) {
-  int probed = SpawnProbeExit(api, api->namespaceObj);
-  if (probed < 0) {
+  SpawnProbeExit(api, api->namespaceObj);
+  LangSlot exited = api->GetAttr(api, api->namespaceObj, "__exited");
+  if (!(exited.type == LANG_SLOT_INT && exited.value.intVal != 0)) {
     return api->MakeVoid();
   }
-  return api->MakeInt(probed);
+  LangSlot code = api->GetAttr(api, api->namespaceObj, "__exitCode");
+  if (code.type != LANG_SLOT_INT) {
+    return api->MakeVoid();
+  }
+  return api->MakeInt(code.value.intVal);
 }
 
 static LangSlot OsSpawnWinPid(LangModuleApi *api, LangSlot *args, int argc) {
