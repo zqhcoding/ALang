@@ -38,6 +38,80 @@ if [ -n "$staged" ]; then
     fi
 fi
 
+# Privacy & machine-identity hygiene gate (AGENTS.md "Privacy & Machine-Identity
+# Hygiene"): scan the ADDED lines of the staged diff for machine-identifying
+# content. Two layers, fully generalized - no alias list is stored on disk,
+# none lives in this file:
+#   1. Structural patterns (always enforced): ssh targets with ports, user-
+#      rooted home paths, drive-rooted private checkout roots, LAN IPs,
+#      personal email addresses - generic shapes.
+#   2. Machine-identity tokens derived from standard system locations on
+#      this machine: the local hostname, the local user name, and the ssh
+#      aliases/hosts from ~/.ssh/config and ~/.ssh/known_hosts (wildcards
+#      and hashed entries skipped). Tokens matching this repo's own remote
+#      hosts or already common in the tree (a token occurring in more than
+#      a few tracked files would flag legitimate prose forever) are
+#      excluded. The derivation follows the operator's real environment
+#      wherever it runs; nothing is configured or written.
+# The scan skips this hooks directory (the tooling itself).
+if [ -n "$staged" ]; then
+    added_privacy="$(git diff --cached --unified=0 | awk '
+        /^\+\+\+ / {
+            file = $0
+            sub(/^\+\+\+ /, "", file)
+            sub(/^b\//, "", file)
+            next
+        }
+        /^--- / { next }
+        /^\+/ {
+            if (file !~ /^\.githooks\//) print file ":" substr($0, 2)
+        }
+    ')"
+    privacy_hits="$(printf '%s\n' "$added_privacy" | grep -E 'ssh -p[0-9]|/Users/[^/ ]|/home/[^/ ]|[A-Za-z]:[\\/]Users|[A-Za-z]:[\\/]repo|~/repo|(^|[^0-9.])(192\.168\.[0-9]+\.|10\.[0-9]+\.[0-9]+\.|172\.(1[6-9]|2[0-9]|3[01])\.)|[^/A-Za-z0-9][A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}' || true)"
+    if [ -n "$privacy_hits" ]; then
+        record "machine-identifying content in added lines (AGENTS.md privacy rules):$privacy_hits"
+    fi
+    # Derive the identity tokens for this machine (layer 2).
+    identity_tokens="$(hostname -s 2>/dev/null; hostname 2>/dev/null; id -un 2>/dev/null)"
+    if [ -f "$HOME/.ssh/config" ]; then
+        config_tokens="$(awk '
+            tolower($1) == "host" || tolower($1) == "hostname" {
+                for (i = 2; i <= NF; ++i) if ($i !~ /[*?]/) print $i
+            }
+        ' "$HOME/.ssh/config" 2>/dev/null)"
+        identity_tokens="$identity_tokens
+$config_tokens"
+    fi
+    if [ -f "$HOME/.ssh/known_hosts" ]; then
+        known_tokens="$(awk '$1 !~ /^\|1\|/ { print $1 }' "$HOME/.ssh/known_hosts" 2>/dev/null | sed 's/^\[//;s/\]:[0-9]*$//')"
+        identity_tokens="$identity_tokens
+$known_tokens"
+    fi
+    # Repo's own remote hosts are public collaboration endpoints, not private.
+    remote_hosts="$(git remote get-url origin 2>/dev/null | sed -E 's#^[a-z]+://##; s#^[^/]*@##; s#[:/].*##' || true)"
+    token_hits=""
+    for tok in $(printf '%s\n' "$identity_tokens" | sort -u | grep -Ev '^$|^(\*|\.)' || true); do
+        case "$remote_hosts" in
+            ?*) case "$tok" in *"$remote_hosts"*) continue ;; esac ;;
+        esac
+        tok="$(printf '%s' "$tok" | sed 's/[^A-Za-z0-9._-]//g')"
+        case "$tok" in
+            ''|*[!A-Za-z0-9._-]*) continue ;;
+        esac
+        # Skip tokens already common in the tree (>= 6 tracked files contain
+        # them): those are legitimate vocabulary, not identity leaks.
+        common="$(git grep -l -w -F "$tok" HEAD -- 2>/dev/null | wc -l | tr -d ' ')"
+        if [ "${common:-0}" -ge 6 ]; then
+            continue
+        fi
+        hits="$(printf '%s\n' "$added_privacy" | grep -w -F "$tok" || true)"
+        token_hits="$token_hits$hits"
+    done
+    if [ -n "$token_hits" ]; then
+        record "machine-identity token in added lines (derived from this machine's hostname/user/ssh config, AGENTS.md privacy rules):$token_hits"
+    fi
+fi
+
 # Non-ASCII comment check: added/modified lines whose first non-space tokens
 # are comment markers ('#' in *.al; '//' / '/*' / '*' in C/C++) must stay
 # ASCII. String literals and identifiers are untouched.

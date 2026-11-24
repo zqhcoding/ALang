@@ -38,13 +38,14 @@ Git hooks are active on any machine after its first `build.sh`/`build.ps1` run (
 ## Sensitive Info Neutrality — ENFORCED
 
 - **Committed code, docs, and issue filings must never record machine- or developer-private
-  information**: hostnames and ssh targets/ports (e.g. `ssh -pNNNN w1`), personal home
-  directories (`/Users/*`, `/home/*`, `C:\Users\<name>`), private checkout layouts
-  (`~/repo/<sibling>`, `D:\repo\*`), usernames or personal email addresses.
+  information**: hostnames and ssh targets/ports (e.g. `ssh -pNNNN <host>`), personal home
+  directories (user-rooted home paths), private checkout layouts
+  (`<home>/repo/<sibling>`-style tilde-rooted repo paths,
+  drive-rooted repo paths), usernames or personal email addresses.
 - **Reproduction commands must be neutralized**: name platforms generically ("Windows
   host", "macOS arm64") and take machine-specific values from env vars (`AL_BIN`,
   `FA_APP_DIR`, `AL_SOAK_*`, …) or `<checkout>`-style placeholders. Generic placeholders
-  (`C:\Users\test`, sample output trimmed to `<home>`) are fine.
+  (`<drive>:\Users\test`, sample output trimmed to `<home>`) are fine.
 - Raw crash dumps never land in-tree (see Defect Evidence): distill decisive lines into
   the ticket inline, then delete the raw file.
 
@@ -380,3 +381,25 @@ build host", `<user>`.
 - Scan reused/embedded docs and fixtures for identifying strings before
   committing; if a violation slips in, remove it in a hygiene commit of
   its own.
+- **Host-alias shorthand is an asset codename**: the single-label nicknames
+  a session uses for its verification/build machines (letter-plus-number
+  style tags and similar) must never appear in tracked content - in prose,
+  in reproduction commands, in file or directory names, or in commit
+  messages. Write "the Windows build host / Windows 实机", "the Linux
+  build host / Linux 主机", "macOS (arm64)" instead, and use `<checkout>` /
+  `<user>` placeholders for machine-specific values.
+- **Machine enforcement**: the pre-commit hook scans ADDED lines of every
+  staged change for structural patterns (ssh targets with ports, user-rooted
+  home paths, drive-rooted private checkout roots, LAN IPs, personal email
+  addresses) and for machine-identity tokens derived from standard system
+  locations on each machine: the local hostname, the local user name, and
+  the ssh aliases and hosts the operator actually uses (`~/.ssh/config`
+  Host/HostName tokens and `~/.ssh/known_hosts` entries, minus wildcards,
+  minus this repo's own remote hosts, minus tokens already common in the
+  tree). The derivation is zero-config - no alias list is ever written to
+  disk by an agent, none lives in the tree, and the mechanism follows the
+  operator's real environment wherever it runs.
+- **Agent self-scan before committing**: when staging docs, tickets, or
+  prose of any kind, review the staged diff for the structural patterns and
+  machine-identity tokens above. Reading the rule is not compliance - the
+  scan is part of the commit checklist, same as `git diff --cached` review.
