@@ -181,7 +181,8 @@ class SysMon {
 
   // VM thread identity for native stack capture.
 #ifdef _WIN32
-  void *vmThreadHandle_{nullptr};  // HANDLE, duplicated at Start
+  void *vmThreadHandle_{nullptr};   // HANDLE, duplicated at Start
+  unsigned long vmWinThreadId_{0};  // Win32 thread id, captured at Start
 #else
   pthread_t vmThreadId_{};
 #endif

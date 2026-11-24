@@ -324,6 +324,7 @@ void SysMon::Start(uint64_t timeoutMs, VM *vm) {
   HANDLE hSelf = GetCurrentThread();
   DuplicateHandle(GetCurrentProcess(), hSelf, GetCurrentProcess(), &vmThreadHandle_,
                   THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT, FALSE, 0);
+  vmWinThreadId_ = GetCurrentThreadId();
 #else
   vmThreadId_ = pthread_self();
 
@@ -1099,6 +1100,39 @@ void SysMon::DumpNativeStack(std::string &out) {
   }
 #else
   // Windows: suspend the VM thread, walk its stack with StackWalk64, resume.
+  // The budget terminal (dispatch-cadence escalation) calls DumpAndAbort on
+  // the VM thread itself, and SuspendThread on the current thread would
+  // freeze the caller mid-dump: the re-entry guard then turns every later
+  // dump attempt into a no-op and the process spins forever without a
+  // banner or dump. When the caller is the VM thread, capture the caller's
+  // own stack inline instead - no suspension needed.
+  if (vmWinThreadId_ != 0 && GetCurrentThreadId() == vmWinThreadId_) {
+    void *frames[64];
+    const USHORT captured = RtlCaptureStackBackTrace(0, 64, frames, nullptr);
+    HANDLE hProc = GetCurrentProcess();
+    SymInitialize(hProc, nullptr, TRUE);
+    for (USHORT i = 0; i < captured; ++i) {
+      char symBuf[sizeof(SYMBOL_INFO) + 256];
+      PSYMBOL_INFO sym = reinterpret_cast<PSYMBOL_INFO>(symBuf);
+      sym->SizeOfStruct = sizeof(SYMBOL_INFO);
+      sym->MaxNameLen = 255;  // must match the buffer tail, else SymFromAddr yields empty names
+      DWORD64 disp = 0;
+      const DWORD64 pc = static_cast<DWORD64>(reinterpret_cast<uintptr_t>(frames[i]));
+      if (SymFromAddr(hProc, pc, &disp, sym)) {
+        char line[512];
+        std::snprintf(line, sizeof(line), "  #%u  %s+0x%llx  [0x%llx]\n", static_cast<unsigned>(i), sym->Name,
+                      static_cast<unsigned long long>(disp), static_cast<unsigned long long>(pc));
+        out += line;
+      } else {
+        char line[128];
+        std::snprintf(line, sizeof(line), "  #%u  0x%llx\n", static_cast<unsigned>(i),
+                      static_cast<unsigned long long>(pc));
+        out += line;
+      }
+    }
+    SymCleanup(hProc);
+    return;
+  }
   if (vmThreadHandle_ == nullptr) {
     out += "  (VM thread handle not available)\n";
     return;
