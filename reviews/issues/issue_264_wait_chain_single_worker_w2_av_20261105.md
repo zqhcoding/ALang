@@ -4,7 +4,30 @@
 - **风险**: 中（单 worker 模式确定性崩溃 rc=0xC0000005；并行模式全绿；macOS
   arm64 ×3 全绿；**基线 1d2e3708 即 4/4 AV——早于本批全部提交**）
 - **日期**: 2026-11-05
-- **状态**: open（红方 bisect 取证立案；非本批引入，w2 门禁预期红挂账）
+- **状态**: **resolved（2026-11-24 红方根因定案并修复，dp 实机验证）**
+
+## 2026-11-24 根因定案与修复（红方）
+
+1. **dp 带符号复跑**：nm 符号化 64 帧全为
+   `RunCoroSlice → RunCoroUntilDone → HandleCoroMethod → InstCallMethodImm
+   → InstLoadLocalCallMethodImm` 六帧循环——wait chain 原生递归，最深帧
+   死在 `RunCoroSlice+0x2c`（函数序言）＝栈保护页，native 栈耗尽。
+2. **为何 #165 的深度上限没拦住**：`kDefaultMaxWaitDriveDepth`（release
+   64）按 clang 每级 ~90KB 标定；gcc 的 RunCoroSlice 巨帧远大于该标定，
+   64 级在 8MB 栈上于上限触发前就撞保护页——静态标定跨编译器失效。
+3. **修复**：exec 绑定时捕获所在线程的栈底（平台查询：glibc
+   pthread_getattr_np / Darwin pthread_get_stackaddr_np【按当前帧地址
+   自选区间低端，Darwin 语义报高端】/ Windows GetCurrentThreadStackLimits）
+   减 1MB 余量记 nativeStackFloor_；RunCoroUntilDone 的深度闸门在级数
+   上限之外加实际帧地址越底检查——命中即抛同一可捕获
+   RuntimeError（"wait chain too deep"）；越底时同时跳过 park 逃生门
+   （park teardown 自身还要压帧）。守卫自校准：任何编译器/架构/构建
+   组合都按真实栈逼近度收口。
+4. **验证**：dp 实机（原 5/5 rc=139）单 worker rc=0 PASS + 并行 rc=0
+   PASS；macOS ASan 四形态（单 worker ×3 + 并行）rc=0；dp 聚焦
+   coroutine 四轮 177+177+176+176 全绿（含 #264 挂账的 single-worker
+   轮转绿）。w2 臂（同栈底守卫 GetCurrentThreadStackLimits 分支）随
+   下一次 Windows 实机门禁复核。
 
 ## 观测行为（实测）
 
