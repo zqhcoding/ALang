@@ -1210,6 +1210,23 @@ void SysMon::DumpAndAbort(const char *reason, uint64_t staleTimerId, uint64_t st
     return;
   }
 
+  // Forensic breadcrumb: print the reason immediately, before any dump
+  // stage runs. A dump stage that wedges (a lock the stopped thread holds,
+  // a capture primitive that stalls) then still leaves the reason visible
+  // on stderr, and the AL_DUMP_TRACE stage markers (below) pin down the
+  // wedged stage.
+  const bool traceStages = std::getenv("AL_DUMP_TRACE") != nullptr;
+  auto traceStage = [traceStages](const char *stage) {
+    if (traceStages) {
+      std::fprintf(stderr, "[DUMPTRACE] %s\n", stage);
+      std::fflush(stderr);
+    }
+  };
+  if (traceStages) {
+    std::fprintf(stderr, "[DUMPTRACE] enter: %s\n", reason);
+    std::fflush(stderr);
+  }
+
   auto now = static_cast<uint64_t>(
     std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
   uint64_t last = lastProgressMs_.load(std::memory_order_relaxed);
@@ -1245,6 +1262,7 @@ void SysMon::DumpAndAbort(const char *reason, uint64_t staleTimerId, uint64_t st
   dump += hdr;
 
   dump += "=== Coroutine State ===\n";
+  traceStage("coro-state");
   DumpCoroState(dump);
   dump += "\n";
 
@@ -1262,8 +1280,10 @@ void SysMon::DumpAndAbort(const char *reason, uint64_t staleTimerId, uint64_t st
   }
 
   // Worker phase tags: which loop section each worker is parked in.
+  traceStage("faults");
   if (vm_ != nullptr && vm_->sched_ != nullptr) {
     dump += "=== Worker Phases ===\n";
+    traceStage("worker-phases");
     AppendExecDiagnostics(vm_, dump);
     std::lock_guard<std::mutex> lock(vm_->sched_->phaseMutex_);
     int wid = 1;
@@ -1293,10 +1313,13 @@ void SysMon::DumpAndAbort(const char *reason, uint64_t staleTimerId, uint64_t st
   }
 
   dump += "=== Event Loop State ===\n";
+  traceStage("event-loop");
   DumpEventLoopState(dump);
   dump += "\n";
 
+  traceStage("native-stack");
   DumpNativeStack(dump);
+  traceStage("native-stack-done");
 
 #ifndef _WIN32
   // Worker-thread stacks: hangs frequently live in a worker that never
@@ -1335,7 +1358,9 @@ void SysMon::DumpAndAbort(const char *reason, uint64_t staleTimerId, uint64_t st
   dump += "Aborting. Set AL_VM_WATCHDOG=off to disable.\n";
 
   // Write dump to file (shared out-of-tree dump dir, PID-suffixed name).
+  traceStage("dump-write");
   std::string logPath = WatchdogDumpWrite(dump);
+  traceStage("dump-write-done");
 
   // Print summary to stderr so it's visible in the terminal.
   // Raw fprintf, not lang::log: fires while the VM is hung -- the logger
