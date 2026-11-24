@@ -8,7 +8,17 @@
   (2) `pty.write(str)`（含 NUL 场景）不返回写入字节数，脚本拿到
   `<unknown>`——守卫断言 `n == 4` 失败，返回值契约在 Windows 上缺失。
 - **日期**: 2026-11-24（w2 基线门禁复跑抓获，三个连续轮一致失败）
-- **状态**: open
+- **状态**: **fixed（2026-11-24 红方拆解定性，待 w2 实机验收）**——两个
+  「缺口」一根因不同：
+  (1) wait 生命周期**改判 fixture 可移植性问题**（非产品缺陷）：Windows
+  臂用 `cmd.exe /c exit 7`（立即退出）而 POSIX 臂有 `sleep 0.8`，0.062s
+  是 fixture 自身时序；PtyWait 的 WaitForSingleObject(INFINITE) 路径本身
+  正确。fixture 已补 ping 延迟对齐两臂生命周期。
+  (2) write(str) 返回计数**实为产品缺陷已修**：Windows PtyWrite 全程
+  MakeVoid（POSIX 契约 = 空载荷 0、成功回传字节数），已对齐
+  MakeInt(total)。
+  (2') 附带核实：Windows 臂未注册 writeBytes（POSIX 有）——独立缺口，
+  不在本单范围，下游需要时另立单。
 
 ## 观测行为（实测，w2 / Windows 11，bea52460）
 

@@ -15,8 +15,9 @@ function isWindows() {
 # --- 1) coroutine path: wait() parks while the event loop stays live ---
 
 # Spawn a child that exits on its own after ~0.8s with a known code.
+# Windows has no sleep in cmd: ping -n 2 waits one interval (~1s) first.
 if isWindows() {
-    sh = pty.spawn(["cmd.exe", "/c", "exit 7"], 30, 100)
+    sh = pty.spawn(["cmd.exe", "/c", "ping -n 2 127.0.0.1 > NUL & exit 7"], 30, 100)
 } else {
     sh = pty.spawn(["/bin/sh", "-c", "sleep 0.8; exit 7"], 30, 100)
 }

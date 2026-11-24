@@ -364,7 +364,7 @@ LangSlot PtyWrite(LangModuleApi *api, LangSlot *args, int argc) {
   const char *data = args[0].value.strVal;
   size_t len = LangSlotStrLen(&args[0]);
   if (len == 0) {
-    return api->MakeVoid();
+    return api->MakeInt(0);
   }
 
   // A user write means input delivery is already flowing: stop the startup
@@ -389,12 +389,12 @@ LangSlot PtyWrite(LangModuleApi *api, LangSlot *args, int argc) {
     DWORD written = 0;
     if (!WriteFile(inWrite, data + total, static_cast<DWORD>(len - total), &written, nullptr) || written == 0) {
       api->ThrowError(api, "pty.write: write failed");
-      return api->MakeVoid();
+      return api->MakeInt(0);
     }
     total += written;
   }
 
-  return api->MakeVoid();
+  return api->MakeInt(static_cast<long>(total));
 }
 
 // ========== PtyRead ==========
