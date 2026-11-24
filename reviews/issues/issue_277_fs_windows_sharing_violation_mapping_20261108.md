@@ -3,11 +3,12 @@
 - **分类**: modules/fs（Windows errno 映射层）——错误分类缺陷
 - **风险**: **低**：功能行为本身正确（Windows 文件占用语义，非缺陷）；问题在错误身份混淆——"文件被占用"（暂时性，close 后可重试）与"ACL 权限不足"（配置性）两种需要不同处置的失败，下游拿到的是同一个 PermissionError 且 message 均为 "permission denied"，无法编程区分
 - **日期**: 2026-11-08
-- **状态**: **tofix（2026-11-20 蓝军 w2 实机门禁重开）**——Windows 臂实机
-  断言补录 FAIL：rename-over-open-file 实抛 PermissionError 而非
-  FileInUseError（见文末「2026-11-20 重开节」）。原 resolved 记录（2026-11-11
-  POSIX 臂本机终验 + Windows 臂代码审阅验收）保留为历史，实机门禁推翻
-  「代码审阅通过」的裁定面。
+- **状态**: **fixed（2026-11-24 红方按重开节方向修复落树，待 w2 实机
+  验收）**——rename 与 removeFile 的 EACCES 失败点补独占 CreateFileW
+  身份探测（无 share 位打开目标）：命中 SHARING/LOCK_VIOLATION 即重戳
+  identity，调用方既有判定随之落 FileInUseError；真实 ACL 拒绝维持
+  PermissionError。2026-11-20 蓝军 w2 实机门禁重开的断言为验收门槛。
+  当日 w2 基线复跑的重复立案 #318 并入本单（closed-dup）。
 
 ## 现象（Windows 11 实测）
 

@@ -185,6 +185,23 @@ static bool FsLastWin32SharingViolation() {
 #endif
 }
 
+#ifdef _WIN32
+// Win32 reports ERROR_ACCESS_DENIED both for a genuine ACL denial and for a
+// path held open by another handle (the deletion/replacement block), so the
+// raw error alone cannot separate "retry after the holder closes" from "fix
+// the permissions". Probe the path with an exclusive open (no share bits): a
+// sharing/lock violation there means something holds the file.
+static bool Win32PathHeldOpen(const wchar_t *path) {
+  HANDLE h = CreateFileW(path, GENERIC_READ, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (h != INVALID_HANDLE_VALUE) {
+    CloseHandle(h);
+    return false;
+  }
+  DWORD e = GetLastError();
+  return e == ERROR_SHARING_VIOLATION || e == ERROR_LOCK_VIOLATION;
+}
+#endif
+
 static int PlatformRemove(const char *path) {
 #ifdef _WIN32
   std::wstring wpath = U8ToWide(path);
@@ -200,6 +217,12 @@ static int PlatformRemove(const char *path) {
         unsigned long dos = 0;
         if (_get_doserrno(&dos) == 0) {
           t_lastFsWin32Error = dos;
+        }
+        // _wremove surfaces a held-open file as EACCES/ACCESS_DENIED, not as
+        // a sharing violation; re-stamp the identity when the exclusive-open
+        // probe says the path is held, so the caller reports FileInUseError.
+        if (errno == EACCES && Win32PathHeldOpen(wpath.c_str())) {
+          t_lastFsWin32Error = ERROR_SHARING_VIOLATION;
         }
       }
       return ret;
@@ -233,6 +256,12 @@ static int PlatformRename(const char *oldpath, const char *newpath) {
   }
   DWORD wErr = GetLastError();
   t_lastFsWin32Error = wErr;
+  // MoveFileExW replacing a destination that another handle holds open comes
+  // back as ACCESS_DENIED, not SHARING_VIOLATION; re-stamp the identity when
+  // the exclusive-open probe confirms the destination is held.
+  if (wErr == ERROR_ACCESS_DENIED && Win32PathHeldOpen(wnew.c_str())) {
+    t_lastFsWin32Error = ERROR_SHARING_VIOLATION;
+  }
   if (wErr == ERROR_NOT_SAME_DEVICE) {
     errno = EXDEV;
   } else if (wErr == ERROR_FILE_NOT_FOUND || wErr == ERROR_PATH_NOT_FOUND || wErr == ERROR_INVALID_NAME) {
