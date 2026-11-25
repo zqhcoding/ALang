@@ -911,3 +911,8 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
   misfire 假设证伪（出生 pin 三清除路径配对原子，11-13 的"无可枚举持有者"系根枚举面
   后续补齐前的观测盲区）。遗留观测面：主帧自指 heapFrame rc=3/exp=2 校准信号（审计
   自身协调器面系统偏移，非真实悬空）。
+- **#221 → resolved（2026-11-25 定案）**：FULL 门 EndSweep deferred-destroy UAF 按工单
+  闭环判据定案——方向 1 硬化落树（DeferFree 捕获槽位 generation，EndSweep drain 逐条
+  比对失配即跳过，与候选缓冲 ABA 防御同款，[DRAINDBG] 增 stale 桶观测；不依赖 MemDebug），
+  macOS ASan 8/8 + Linux x86_64 ASan 8/8（第二平台首会话，http 裁剪工作树）零复现，
+  累计 0/62（原面 ~15% 下 P≈1e-5）判面消亡。

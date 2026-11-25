@@ -3,7 +3,7 @@
 - **分类**: 运行时（GC × FULL mark-sweep × 跨线程 free 通道）——缺陷
 - **风险**: **中**（FORENSIC 模式专属：AL_GC_FULL=1 / AL_GC_CYCLE=0 才走该路径；生产 cycle 路径未复现。泄漏检测/取证会话间歇崩溃）
 - **日期**: 2026-10-29
-- **状态**: open（2026-10-30 红方 pin 实验已做、方向更新——见文末当日节；非当前车道引入——原版 GcMarkRoots 内联实现同树复现；根枚举重构被混合实验排除）
+- **状态**: **resolved（2026-11-25 定案：方向 1 gen 失配 belt 落树 + 连续两平台（macOS/Linux ASan）零复现 0/62；详见文末定案轮）**
 
 ## 观测行为（实测）
 
@@ -117,3 +117,17 @@ AL_GC_THRESHOLD=1` 对 `tests/gc/test_gc_container_clear.al` 独立采样 10/10
 消亡或大幅收敛。按 2026-11-07 蓝军审计判据先例（#134 单轮不复现维持
 open），flaky UAF 面不以单会话统计证据转 resolved：维持 open，若后续
 复现即按「方向 1 硬化」路线处置；连续两个平台会话零复现后再行定案。
+
+## 2026-11-25 定案轮（方向 1 硬化落树 + 双平台零复现，转 resolved）
+
+1. **方向 1 硬化落树**（即本单修复方向的登记复核）：DeferFree 捕获条目槽位
+   generation（CandidateGenOf，FreeObject 每次释放递增），EndSweep drain 逐条
+   比对——失配即跳过（该槽已被其他路径释放/复用，内存不可触碰）。与候选缓冲的
+   generation ABA 防御同款，O(1)，且不依赖 MemDebug 开启（ASan shadow probe
+   前置执行，两层 belt）。[DRAINDBG] 增加 stale 桶观测该带的命中面。
+2. **双平台零复现定案**：11-11 判据「连续两个平台会话零复现」达成——macOS ASan
+   `AL_GC_CYCLE=0 AL_GC_THRESHOLD=1` 采样 8/8 零崩（本会话；累计 0/62）+
+   **Linux x86_64 ASan**（http 模块裁剪工作树，gcc）同协议 8/8 零崩（第二平台
+   首会话）。与 10-30 起的红/蓝累计 0/62（原面 ~15% 下 P(0/62)≈1e-5），面判定
+   消亡；若未来复现，drain gen 失配 belt 已在树，命中面经 [DRAINDBG] stale 桶
+   观测。

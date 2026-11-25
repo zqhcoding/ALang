@@ -47,7 +47,7 @@ bool DrDebugOn() {
 
 void GcCollector::DeferFree(GcHeader *h) {
   std::lock_guard<std::mutex> lock(deferMutex_);
-  deferredFrees_.push_back(h);
+  deferredFrees_.push_back(DeferredFreeEntry{h, CandidateGenOf(h)});
 }
 
 // EndSweep's deferred-destroy drain sets this to the round's swept set: a
@@ -59,7 +59,7 @@ void GcCollector::DeferFree(GcHeader *h) {
 thread_local std::unordered_set<GcHeader *> *t_endSweepDeadSet = nullptr;
 
 void GcCollector::EndSweep() {
-  std::vector<GcHeader *> pending;
+  std::vector<DeferredFreeEntry> pending;
   {
     std::lock_guard<std::mutex> lock(deferMutex_);
     pending.swap(deferredFrees_);
@@ -96,7 +96,9 @@ void GcCollector::EndSweep() {
   uint64_t dbgProbe = 0;
   uint64_t dbgRcNonZero = 0;
   uint64_t dbgFreed = 0;
-  for (auto *h : pending) {
+  uint64_t dbgStale = 0;
+  for (const auto &entry : pending) {
+    GcHeader *h = entry.header;
     if (!drainSeen.insert(h).second) {
       ++dbgDup;
       continue;
@@ -104,6 +106,16 @@ void GcCollector::EndSweep() {
     ++dbgEntries;
     if (sweptSet.find(h) != sweptSet.end()) {
       ++dbgSwept;
+      continue;
+    }
+    // Generation belt: the slot's generation was captured at defer time and
+    // FreeObject bumps it on every free, so a mismatch means the object was
+    // destroyed by another path between the defer and this drain (the slot
+    // may even be reused by a later allocation) - its memory must not be
+    // touched, and unlike the ASan shadow probe below this check works with
+    // MemDebug off.
+    if (CandidateGenOf(h) != entry.gen) {
+      ++dbgStale;
       continue;
     }
     // Stale-entry guard: an entry whose slot was already freed (poisoned by
@@ -139,9 +151,11 @@ void GcCollector::EndSweep() {
   }
   if (drainDebugOn) {
     std::fprintf(
-      stderr, "[DRAINDBG] entries=%llu dup=%llu swept=%llu probe=%llu rcNonZero=%llu freed=%llu sweptSetSize=%zu\n",
+      stderr,
+      "[DRAINDBG] entries=%llu dup=%llu swept=%llu probe=%llu rcNonZero=%llu freed=%llu stale=%llu sweptSetSize=%zu\n",
       (unsigned long long)dbgEntries, (unsigned long long)dbgDup, (unsigned long long)dbgSwept,
-      (unsigned long long)dbgProbe, (unsigned long long)dbgRcNonZero, (unsigned long long)dbgFreed, sweptSet.size());
+      (unsigned long long)dbgProbe, (unsigned long long)dbgRcNonZero, (unsigned long long)dbgFreed,
+      (unsigned long long)dbgStale, sweptSet.size());
   }
   t_endSweepDeadSet = nullptr;
   std::vector<GcHeader *> parked;

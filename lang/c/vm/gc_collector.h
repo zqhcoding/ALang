@@ -1209,10 +1209,20 @@ class GcCollector {
   // barrier collector sees every thread's registrations.
   std::mutex tempRootsMutex_;
   std::vector<GcHeader *> tempRoots_;
-  // Sweep-phase cross-thread free deferral (see BeginSweep/EndSweep).
+  // Sweep-phase cross-thread free deferral (see BeginSweep/EndSweep). Each
+  // entry carries the slot generation captured at defer time: FreeObject
+  // bumps the slot's generation on every free, so a drain entry whose
+  // generation no longer matches names a slot that was freed (possibly
+  // reused) after the defer - the destroy someone else already ran. The
+  // comparison is the drain's O(1) liveness belt and, unlike the ASan
+  // shadow probe, does not depend on MemDebug being on.
+  struct DeferredFreeEntry {
+    GcHeader *header;
+    uint16_t gen;
+  };
   std::atomic<bool> sweeping_{false};
   std::mutex deferMutex_;
-  std::vector<GcHeader *> deferredFrees_;
+  std::vector<DeferredFreeEntry> deferredFrees_;
   // All-objects publications parked while a barrier round runs (see
   // RegisterObject); EndSweep splices them back once the walks are done.
   std::mutex pendingRegMutex_;
