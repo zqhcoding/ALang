@@ -815,6 +815,38 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
 | 297 | graph/编译器（崩溃） | 高 | **resolved（同 session 修复验收）** | 裸注解图参数编译 SIGSEGV（fault addr 0x0，`argStmt->stmt.Assign.value` 空解引用） | 2026-11-19 | tests/graph/test_graph_params.al（转绿，蓝军 11-20 复验 rc=0） |
 | 298 | vm/stdout（挂死） | 高 | **resolved（2026-11-20 闭环）** | 协程 cancel × stdout 写竞争唤醒搁浅（死 lock waiter 不剪除 + 唤醒被拒绝消费，watchdog 击杀；蒸馏用例 10/10 复现） | 2026-11-19 | tests/pty/test_stdout_cancel_wakeup.al（蓝军 11-20 复验 rc=0） |
 | 299 | vm/teardown（崩溃） | 高 | **resolved（2026-11-20 闭环）** | `~VM → CleanupCoroNativeContexts` 释放非本分配指针（libmalloc abort）——#298 生命周期契约修复消除触发条件后收尾路径可达且干净 | 2026-11-19 | 宿主快照 8/8 零命中 + ASan 双构建（见单据） |
+| 300 | build（三平台断裂） | 高 | **resolved（2026-11-24 台账归一并复核）** | capability 批 ×3 处平台宏/include 缺口致 gcc/MSVC 构建断裂（蓝军代修实机验证，见批次节） | 2026-11-20 | 复现命令内嵌单据（三平台构建门禁） |
+| 301 | compiler/类型注解 | 中 | resolved（2026-11-24 红方验收；蓝军 11-25 复核守卫 rc=0 成立） | 参数容器注解只查形态不查元素类型（`list[int]` 收 `["a"]` 放行） | 2026-11-20 | tests/type_annot/test_param_container_runtime_depth.al |
+| 302 | cli/安全 | 高 | **closed（定案：用法错误，非实现缺陷）** | 安全旗标置于脚本路径后被透传吞掉（与未知旗标响亮拒绝不对称）——AL_OPTIONS 预设通道补齐宿主注入正途；组合语义缺口转 #326 | 2026-11-20 | tests/cli/test_option_after_script_passthrough.al |
+| 303 | cli/capability-scan | 中 | resolved（2026-11-24 红方验收；两遍制恢复超集承诺） | `--capability-scan` 对动态派发产出空清单（静默欠近似） | 2026-11-20 | tests/cli/test_capability_scan_dynamic_dispatch.al |
+| 304 | vm/异常族 | 低-中 | resolved（2026-11-24 红方验收；蓝军 11-25 复核守卫 rc=0） | 协程上限抛裸 RuntimeError 而非 BudgetExceededError（`.kind` 统一接住面失效） | 2026-11-20 | tests/safety/test_safety_quotas.al |
+| 305 | gc/诊断轮 | 高 | **resolved（2026-11-23 `ef05461c0`，11-25 聚焦轮复绿）** | cycle 模式 safepoint 入口 DiagRound 以陈旧 op + null target 重跑 SIGSEGV（ASan gc 门禁抓获） | 2026-11-20 | tests/gc/test_gc_module_mode_matrix.al |
+| 306 | cache/指纹 | 中 | **tofix（`133458a1b` 落树待验收）** | `.alc` 缓存指纹不含编译器语义版本——行为变更被陈旧缓存掩蔽 | 2026-11-20 | tests/cache/test_alc_compiler_version_fingerprint.al |
+| — | （#307 为编号空洞：11-20 批跳号无文件无迁移记录，2026-11-25 台账归一注记） | — | — | — | — | — |
+| 308 | pty/Windows | 中 | open（#283 Windows 臂补验不通过回退） | pty.write(str) Windows 臂返回 `<unknown>`（写入计数契约缺失）——修复 `6044cacab` 待实机复核 | 2026-11-20 | tests/pty/test_pty_write_str_nul.al |
+| 309 | pty/Windows | 中 | open | pty.wait 提前返回（子进程 0.7s 生命周期 vs wait 0.066s）——fixture 可移植性定性，实机补录遗留 | 2026-11-20 | tests/pty/test_pty_wait_coro.al |
+| 310 | tests/守卫可移植性 | 低 | **closed（non-issue）** | canary 守卫「双平台分叉」实为守卫自身三连缺陷（CRLF/字面量漂移/路径分隔符），本体全等 | 2026-11-20 | tests/gc/test_gc_canary_fingerprint.al |
+| 311 | native_module/诊断 | 低 | resolved（11-23 同会话修，四轮 18/18 复验） | 方法帧原生调用实参截断误诊案（探针/文档修正） | 2026-11-23 | tests/native_module/*（批次内） |
+| 312 | vm/stdout | 高 | **resolved（2026-11-23 根因定锤并修复）** | 协程循环 println 触发 invalid intrinsic fault——stdout 所有权 park 双重 pc 回退（`5c76fc4fb`/`3bcb46519` 单点化） | 2026-11-20 | tests/coroutine/test_co_stdout_lock*.al 族 |
+| 313 | compiler/跨模块继承 | 中-高 | resolved（11-23 同会话修，下游 FA/TIDE 级联闭环） | 跨模块非字面量属性初始化器在实例化单元错误解析父单元符号（静默错绑/IndexError） | 2026-11-23 | tests/class/test_class_body_attr_crossmod_const.al 等 4 守卫 |
+| 314 | compiler/类体 | 中 | resolved（11-23 同会话修） | 类体成员访问初始化器末段泄漏进必填属性表（零参构造误报缺属性） | 2026-11-23 | tests/class/（守卫转绿，含 d96b8a32d 复现对） |
+| 315 | build/cache | 中 | resolved（2026-11-25 方向 B 落树；蓝军内容哈希可复现性审读通过） | CompilerBuildId 只哈希 opcode 表——行为变更不使 `.alc` 失效（编译器源集内容哈希折入构建期指纹） | 2026-11-23 | tests/cache 6/6×3 + 端到端 mtime 对账（见 tofix 档案） |
+| 316 | vm/Windows 诊断 | 中 | closed（当日修复 `bf4c3a95`） | Windows 硬预算守卫 watchdog 对 VM 线程自身 SuspendThread 自挂起（诊断路径挂死） | 2026-11-24 | tests/cli/test_safety_timeout_budget.al 实机 14/14 |
+| 317 | os/Windows | 中 | closed（当日修复 `b451f4cd`） | os.spawn exited()/exitCode() 以退出码符号位判未退出——负数 NT 状态码永远观测不到 | 2026-11-24 | tests/os/test_os_spawn_exit_probe.al 双平台 |
+| 318 | fs/Windows | 中 | closed（dup of #277） | rename-over-open 报 ACCESS_DENIED 而非 SHARING_VIOLATION（与 #277 同一缺陷，并入承载） | 2026-11-24 | tests/fs/test_fs_sharing_violation_identity.al |
+| 319 | pty/Windows | 中 | resolved（2026-11-25 实机验收 + 守卫极性修正） | write 计数契约 + wait 生命周期（fixture 可移植性定性）；kill 兜底极性写反系守卫自身缺陷（`1783ac7e3`） | 2026-11-24 | tests/pty/test_pty_write_str_nul.al、test_pty_wait_coro.al |
+| 320 | pty/Linux | 中 | **closed（Linux 主机环境漂移定案，非代码回归）** | 可构建区间 bisect 全红 + 物理不可能签名 + 同期系统包变动——宿主审计跟进；守卫留树作哨兵 | 2026-11-24 | tests/pty/test_pty_write_no_reader.al、test_pty_backpressure*.al |
+| 321 | build/Linux | 低 | resolved（`38e1a7447` 同会话修；原 #313 撞号迁移） | INTR-TRACE `%llu`×uint64_t 断 Linux/gcc -Werror 构建 | 2026-11-23 | 构建门禁即守卫 |
+| 322 | cli/Linux | 中 | resolved（`dcec35f93` 同会话修；原 #314 撞号迁移） | capability fs 检查相对路径未按 cwd 规范化（`--allow-fs` 授予形态误拒） | 2026-11-23 | tests/cli/safety 聚焦臂 |
+| 323 | vm/eventloop | 低-中 | **resolved（2026-11-25 蓝军回归验收）** | kqueue one-shot「取消-投递竞争」误报 lost-wakeup ERROR——expectedOrphans 分类记账（守卫 3/3 + co/ev 门禁 179×4 全绿） | 2026-11-25 | tests/coroutine/test_co_kqueue_timer_orphan.al（已转正） |
+| 324 | jit/后端（修复批引入） | **高** | **open** | float 下标编译路径覆写 index IR 寄存器 → 循环携带下标局部污染回帧（JIT≠解释器，实测指针量级垃圾索引崩溃）；连带下界缺失 OOB 读 + x86 listData-guard 栈修复错位 | 2026-11-25 | tests/jit/test_subscript_index_reuse_poison.al（RED） |
+| 325 | gc/finalizer 队列（修复批引入） | **高** | **open** | full 模式 method-finalize 提取保留指向同轮已释放伙伴的属性槽——drain 即 dead-object bust（实测双构建必崩；修复前为丢回调，修复后升级为必崩） | 2026-11-25 | tests/gc/test_gc_finalize_partner_island.al（RED） |
+| 326 | cli/安全（组合面） | **高** | **open** | `--permission --no-eval` 组合静默解除整个能力门（实测组合下被门控 fs 读放行 rc=0，fail-open） | 2026-11-25 | tests/cli/test_permission_no_eval_composition.al（RED） |
+| 327 | cli/AL_OPTIONS | 中 | **open** | 环境通道拒绝白名单与错误文案宣称的 `--max-*`/`--capability-scan`——宿主注入预算即每次调用 exit(1) 自断 | 2026-11-25 | tests/cli/test_al_options_budget_flags.al（RED） |
+| 328 | cli/解析 | 低-中 | **open** | `--help` 承诺的无值授权形态未实现（必选值语义吞脚本路径） | 2026-11-25 | tests/cli/test_allow_flag_value_optional.al（RED） |
+| 329 | gc/腰带判序（修复批引入） | 中 | **open** | deferred-destroy 代际读先于 ASan 影子探针——恰在保护对象上先 use-after-poison（同仓 PruneNewborns 有正序先例） | 2026-11-25 | 静态实锤（原因见单），观测辅助 `[DRAINDBG] stale=` |
+| 330 | pty/Windows（修复批引入） | 中 | **open** | DA1 应答出锁后句柄 use-after-close 复用竞窗（5 字节可写进无关句柄） | 2026-11-25 | 静态实锤（竞窗时序见单） |
+| 331 | mn/Windows（修复批引入） | 中 | **open** | Windows worker 栈实为 1MB——wait-chain 地板守卫死码，注释/提交说明与实现互斥 | 2026-11-25 | 静态实锤 + Windows 实机验收项 |
 
 **本轮验收与新立**：
 
@@ -942,4 +974,32 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
   上限 4096 防御帽。守卫 `tests/coroutine/test_co_kqueue_timer_orphan.al` 转绿 ×3
   （修复前同负载 3/3 必红,1,054–1,762 行/8s）;fixture 边界加固为
   `recv + leftover == sent` 严格账目;聚焦门禁 coroutine、eventloop 全绿。详见
-  `tofix_issue_323.md`,待蓝军回归验收。
+  `tofix_issue_323.md`,待蓝军回归验收。**2026-11-25 蓝军回归验收通过 → resolved**：
+  守卫直跑 3/3 rc=0；`--fresh --only coroutine,eventloop` 聚焦门禁 179/179 × 4 轮
+  零失败；expectedOrphans 锁内配对与上限 fail-noisy 设计审读通过；档案已按协议
+  重命名 `tofix_issue_323_resolved.md`。
+
+## 2026-11-25 蓝军审计轮（11-23..11-25 修复批次全量审计 + 台账归一）
+
+- 报告：`reviews/blue_audit_report_20261125.md`（批次审读记录、验收证据、过程审计）。
+- **#323 → resolved**（见上节验收记录）。
+- **新立 #324–#331 八张**（高危三：JIT 下标寄存器污染错编、finalizer 队列伙伴死引用
+  必崩、`--permission --no-eval` 能力门 fail-open；5 枚 RED 守卫随单落盘：jit 1、
+  gc 1、cli 3）。其中 #324/#325/#326 为**修复批次自身引入的回归面**，红方守卫盲区
+  同源：只测常量/单面形态。
+- **红方自验收单复核**：#301/#303/#304（守卫直跑复验绿，判 resolved 成立，但流程
+  违规记入报告 §4.1）；#295（resolved 当日窗口含 #324 高危面——面转 #324 处置）；
+  #293 fixed 批引入 #325（转单处置）。
+- **台账归一**：主表补齐 #300–#323 缺行（24 行）+ 本轮 8 行；#307 注记编号空洞；
+  #306 tofix 档案与 #301/#303/#304 验收档案补建随红方下一批。
+- **卫生移交**：`capability_scan.cc:146` `(void)bound;` 违硬规；SPEC_en 缺 AL_OPTIONS
+  段；`test_co_kqueue_timer_orphan_churn.al` 被套件全平台独立收集（建议 SKIP 门或
+  改名）；观察项 O-1（stdout 审计环无条件锁成本）/O-2（AL_OPTIONS 子进程洗除 vs
+  提交说明措辞）/O-3（DiagRound consumed 哨兵复用活枚举值）。
+- 门禁：coroutine,eventloop 179/179×4；jit,gc,cli 聚焦六轮 147×3+73×3，失败集合
+  与 5 枚新 RED 守卫精确一致（#325 六轮恒定红），零意外失败（报告 §5）。
+- 远端（Linux）复验腿：#323 SKIP 臂实测 rc=0；#324/#325 的 x86_64 腿被宿主环境
+  阻塞（libssl-dev 消失、全量 configure 断裂，与 #320 漂移记录同源；该 build 目录
+  本次尝试前已无 makefile，既有 11-24 二进制未受损），顺延补验并录入两单。
+  过程发现 O-4：红方 11-25 两处跨平台证据（#221 裁剪工作树、#295 双架构载体未注）
+  不满足独立复现纪律，要求后续记录工作树形态与构建命令（报告 §6）。
