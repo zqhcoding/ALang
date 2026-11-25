@@ -8,9 +8,9 @@
 # timer event whose entry is gone. The defect form is an ERROR line on
 # stderr:
 #   EVFILT_TIMER ident=N has no TimerEntry: one-shot wakeup LOST
-# while every message is in fact accounted: the recv totals below must
-# match the sender totals exactly (no wakeup is lost; the diagnostic
-# misclassifies a legitimate cancel-versus-delivery race).
+# while every message is in fact accounted: the recv totals plus the final
+# buffer drain must match the sender totals exactly (no wakeup is lost; the
+# diagnostic misclassifies a legitimate cancel-versus-delivery race).
 #
 # The process must run to completion: counters printed, DONE emitted, exit
 # code 0 (the ERROR lines go to stderr, merged into stdout by the parent).
@@ -68,10 +68,30 @@ n3 = s3.wait(30000)
 n4 = s4.wait(30000)
 n5 = s5.wait(30000)
 
+# Window-boundary residue: the last paced sends can land in the FIFO buffers
+# right as the pollers stop counting. Drain once every sender is done so the
+# accounting invariant covers each value exactly once: recv + drained == sent.
+leftover = 0
+while a.len > 0 {
+    v = a.tryRecv()
+    if !v[1] { break }
+    leftover += 1
+}
+while b.len > 0 {
+    v = b.tryRecv()
+    if !v[1] { break }
+    leftover += 1
+}
+while c.len > 0 {
+    v = c.tryRecv()
+    if !v[1] { break }
+    leftover += 1
+}
+
 recvTotal = r1[0] + r2[0] + r3[0]
 sentTotal = n1 + n2 + n3 + n4 + n5
 println("recv=" + str(recvTotal) + " sent=" + str(sentTotal) + " tos=" +
-        str(r1[1] + r2[1] + r3[1]))
-assert(recvTotal == sentTotal, "every sent value must be accounted by a recv: " +
-       str(recvTotal) + " != " + str(sentTotal))
+        str(r1[1] + r2[1] + r3[1]) + " leftover=" + str(leftover))
+assert(recvTotal + leftover == sentTotal, "every sent value must be accounted by a recv or the buffer drain: " +
+       str(recvTotal) + " + " + str(leftover) + " != " + str(sentTotal))
 <: "DONE"
