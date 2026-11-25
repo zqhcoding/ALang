@@ -1,0 +1,39 @@
+# Issue #329 — [gc/ASan·中] deferred-destroy 代际腰带在 ASan 构建先读毒化区后探针——本应退休的滞留条目反而触发 use-after-poison
+
+- **分类**: GC / `146a16de9`（#221 方向 1 腰带）引入的判序缺陷
+- **风险**: **中** —— 腰带声称"MemDebug 无关"的 O(1) 兜底，但顺序恰好相反：
+  MemDebug/ASan 开启时，「已释放未复用」的滞留条目（腰带的设计保护对象）会在
+  影子安全探针**之前**被 `CandidateGenOf` 直接 memcpy 读取 offset 10..11（落在
+  free 时毒化的 `[8..size)` 窗）→ use-after-poison 硬故障。发布版无此问题
+  （读位合法），故 #221 的 8/8×双平台采样不构成对该序缺陷的反证。
+- **日期**: 2026-11-25（蓝军审计 146a16de9 逐 diff）
+- **状态**: **open**
+
+## 复现测试用例
+
+无落盘守卫：触发需要「defer 与 drain 之间该槽被别路释放且未复用」的竞窗
+构造（#221 本体形态），无确定性独立复现路径；复现判据以代码证据 +
+未来 `[DRAINDBG] stale>0 且 ASan 构建 rc=0` 观测为验收辅助。
+
+## 源码证据
+
+- `lang/c/vm/gc_destroy.cc:117` `if (CandidateGenOf(h) != entry.gen)` 位于
+  `:126` 的 `memdbg::MemDebugOn() && slab().AsanProbeRangePublic(h+8, 8)` 之前。
+- `lang/c/vm/gc_types.h:235-239` `CandidateGenOf` = 明文 memcpy offset 10..11。
+- `lang/c/vm/gc_slab.h:275-279` free 即毒化 `[8..size)`（含 10..11）。
+- 同仓纪律先例：`lang/c/vm/gc_newborn.cc:111-131`——「Freed-slot guard
+  BEFORE the identity read」，注释明记该倒序曾产 prune use-after-poison 崩溃
+  （fibonacci smoke），cycle 游走亦经 `SafeReadQword`（`gc_cycle.cc:530-533`）。
+- `gc_destroy.cc:112-116` 腰带注释自称"unlike the ASan shadow probe below
+  this check works with MemDebug off"——论据成立（非 ASan 构建），但序错位
+  使 ASan 构建失去既有保护层。
+
+## 修复方向建议
+
+一行调序：探针先于代际读（或 `CandidateGenOf` 改走 `SafeReadQword`+影子
+预判），照抄 `PruneNewborns` 形态即可。附带建议：为 `[DRAINDBG]` 的
+`stale=` 桶补一条可落盘观测路径（当前仅 AL_GC_STATS=sweep 打印、无测试钉），
+使腰带"有在兜 vs 没在兜"可判定。
+
+**验收标准**：调序后 ASan 构建 FULL 模式 stress 采样零 use-after-poison；
+腰带语义不回退（非 ASan 构建 stale 跳过率不变）。
