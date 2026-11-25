@@ -1814,7 +1814,6 @@ class VM {
                                const std::vector<Slot> &callArgs);
 
  private:
-  Slot ConvertConstType(ConstType type, const std::string &value);
   Slot ConvertConstType(const Constant &cons);
   // Container-literal default fill: builds a fresh list/set/dict Object
   // from the constant aggregate tree (per-call new value).

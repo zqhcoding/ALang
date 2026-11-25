@@ -178,62 +178,6 @@ bool VM::BuildClassInitVarsCache(const Code &classCode) {
   return true;
 }
 
-Slot VM::ConvertConstType(ConstType type, const std::string &value) {
-  Slot slot;
-  switch (type) {
-    case ConstType_void: {
-      slot = Slot::Void();
-      return slot;
-    }
-    case ConstType_bool: {
-      slot = Slot::Bool(value == "true" ? true : false);
-      return slot;
-    }
-    case ConstType_int: {
-      slot = Slot::Int(ParseInt64Literal(value));
-      return slot;
-    }
-    case ConstType_float: {
-      slot = Slot::Float(std::stof(value));
-      return slot;
-    }
-    case ConstType_str: {
-      GcString *gs = stringPool_.Intern(value);
-      slot = Slot::String(gs);
-      return slot;
-    }
-    case ConstType_fstr: {
-      // F-string constants are handled by fstr intrinsic, not as regular constants
-      GcString *gs = stringPool_.Intern(value);
-      slot = Slot::String(gs);
-      return slot;
-    }
-    case ConstType_bytes: {
-      auto *gb = GcNew<GcBytes>(value);
-      slot = Slot::Bytes(gb);
-      return slot;
-    }
-    case ConstType_list:
-    case ConstType_set:
-    case ConstType_dict: {
-      // These types are not used as constants, they are created via intrinsics
-      throw TypeError("unexpected constant type " + std::to_string(type), GetCurrentFileName(), GetCurrentLineno(),
-                      GetCurrentColStart(), GetCurrentColLen());
-      slot = Slot();
-      return slot;
-    }
-    case ConstType_tensor: {
-      slot = Slot::Tensor(nullptr);  // string-valued members convert to a null tensor (reviews/issues/issue_294)
-      return slot;
-    }
-    default:
-      throw TypeError("unexpected constant type " + std::to_string(type), GetCurrentFileName(), GetCurrentLineno(),
-                      GetCurrentColStart(), GetCurrentColLen());
-      slot = Slot();
-      return slot;
-  }
-}
-
 Slot VM::ConvertConstType(const Constant &cons) {
   Slot slot;
   switch (cons.type) {
@@ -270,6 +214,15 @@ Slot VM::ConvertConstType(const Constant &cons) {
       // mutable defaults never alias across calls).
       slot = ConvertConstAggregate(cons);
       return slot;
+    case ConstType_tensor:
+      // A tensor-declared member or parameter cannot take its value from a
+      // compile-time constant: the constant carries no tensor payload, and
+      // the historical null-tensor placeholder was silent and unreachable
+      // from the script side. A tensor value comes from the tensor()
+      // intrinsic at runtime; fail loudly here.
+      throw TypeError(
+        "a tensor-declared target cannot be initialized from a compile-time constant; use the tensor() intrinsic",
+        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     default:
       throw TypeError("unexpected constant type " + std::to_string(cons.type), GetCurrentFileName(), GetCurrentLineno(),
                       GetCurrentColStart(), GetCurrentColLen());
@@ -931,7 +884,18 @@ void VM::InstNewObject(ssize_t offset) {
     if (i < argsSize) {
       varSlot = initArgs[i];
     } else if (i < classCode.constants.size() && classCode.constants[i].type != End) {
-      // Use default value from constants (pre-converted)
+      // Use default value from constants (pre-converted). A tensor-declared
+      // member cannot take its value from a compile-time constant: the
+      // compiler records the literal's own type, the constant carries no
+      // tensor payload, and silently binding the raw value was the
+      // null-tensor placeholder face - the member walks around as a plain
+      // value under a tensor annotation. The tensor() intrinsic at runtime
+      // is the only producer; fail loudly.
+      if (i < classCode.varTypes.size() && classCode.varTypes[i] == ConstType_tensor) {
+        throw TypeError(
+          "a tensor-declared member cannot be initialized from a compile-time constant; use the tensor() intrinsic",
+          GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+      }
       varSlot = ConvertConstType(classCode.constants[i]);
     } else {
       // No value - use default (void)

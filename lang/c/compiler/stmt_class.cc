@@ -338,6 +338,26 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
       if (assignStmt.target->type == ExprType_Name) {
         const auto &attrName = *assignStmt.target->expr.Name.identifier;
 
+        // Member annotation contract - the same compile-time validation
+        // locals get: the declared type must accept the initializer's
+        // inferred type. Without it a tensor-declared member silently bound
+        // a plain string (the constant never converts, and the script side
+        // never sees an error - the null-tensor placeholder face).
+        if (assignStmt.typeName != nullptr) {
+          TypeAnnotation ann;
+          bool baseLegal = true;
+          std::string guide, badName;
+          ConstType vt = ResolveTypeAnnotation(assignStmt.typeName, ann, baseLegal, guide, badName);
+          RecordTypeExpr(assignStmt.typeName);
+          if (!baseLegal) {
+            frontend::RaiseFrontendFatal(parser_->filename(), assignStmt.typeName->lineStart,
+                                         assignStmt.typeName->columnStart, 1, AnnotationNameError(badName, guide));
+          }
+          if (vt != End) {
+            ValidateTypeAnnotation(attrName, 0, assignStmt.value, ann);
+          }
+        }
+
         // Add attribute name to symbols (use classCodeIndex directly)
         AddSymbolTo(classCodeIndex, attrName);
 

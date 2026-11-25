@@ -873,3 +873,14 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
   UT 语言归档以自有 include 集编译缓存 TU（无生成头），经 __has_include 守卫跳过该项，
   两个进程各自算 build id 无需一致。端到端验证：源内容编辑 → 头哈希变化 → 缓存 TU 重编
   → 陈旧 .alc 拒用重写（mtime 对比）；cache 套件 6/6 ×3 轮全绿。
+- **#294 → resolved（2026-11-25 定性修正 + 编译期前置落树）**：原前提（静默 null tensor
+  占位）属死代码标记——`(ConstType, string)` 重载零调用方，全部调用点走 `(Constant&)`
+  重载，编译器常量按字面量自身类型记录，tensor 类型常量根本不入流水线。实际行为面：局部
+  形态早有编译期校验（stmt_assign 标注路径），类成员形态此前无编译期校验、实例化时以无
+  语境的 unexpected-constant 运行期报错（响亮但时机晚、文案不带标注语境）。收口三件：
+  类体成员收集补与局部同等的 ValidateTypeAnnotation（两形态前端统一报
+  "type mismatch ... expected 'tensor'"）；死重载整体摘除；运行期常量路径补响亮 TypeError
+  保险（(Constant&) 的 tensor 分支 + InstNewObject 的 varTypes 检查，指向 tensor() 内建）。
+  守卫 `tests/class/test_class_tensor_member_const_init.al`——坏脚本无法存活于守卫自身
+  编译单元，父进程写临时文件、子解释器运行、断言 AL2001 文案出现且成功标记缺席；
+  class 58/58 ×3 轮全绿。
