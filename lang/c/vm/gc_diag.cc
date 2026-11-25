@@ -582,6 +582,67 @@ void GcCollector::DiagRound() {
           }
         }
       });
+      // Accounted-sample holder naming (AL_RC_AUDIT_ACCT=<bucket-name>): the
+      // ledger-clean face the strand investigations need. An object whose
+      // units all sit on enumerable surfaces passes the diff silently, so a
+      // bounded retention (whole containers held until exit by some root
+      // surface) is invisible to the unaccounted report. When the env names
+      // a bucket, the first few audited objects of that bucket with the
+      // requested rc get the same holder walk the unaccounted samples get,
+      // printed straight to stderr.
+      {
+        const char *acctEnv = std::getenv("AL_RC_AUDIT_ACCT");
+        if (acctEnv != nullptr && *acctEnv != '\0') {
+          const char *rcEnv = std::getenv("AL_RC_AUDIT_ACCT_RC");
+          const int64_t wantRc = rcEnv == nullptr ? 1 : std::strtoll(rcEnv, nullptr, 10);
+          int named = 0;
+          ForEachHeapObject([&](GcHeader *h) {
+            if (named >= 8) {
+              return;
+            }
+            if (IsInterned(h) || (h->sweepGrace.load(std::memory_order_relaxed) & kModuleNsFlag) != 0) {
+              return;
+            }
+            const int64_t rcNow = static_cast<int64_t>(h->refcount.load(std::memory_order_acquire) & ~kInternedFlag);
+            if (rcNow != wantRc || TypeNameOf(static_cast<int>(h->type)) != acctEnv) {
+              return;
+            }
+            std::vector<std::string> holders;
+            NameUnaccountedHolders(vm_, h, holders);
+            // Per-surface probes: which ledger surface (if any) actually
+            // holds a unit for this object. NameUnaccountedHolders covers
+            // heap edges + root slots + temp roots; the registries it does
+            // not search are probed here explicitly.
+            auto &gci = GcCollector::instance();
+            const char *surface = "none";
+            if ((h->sweepGrace.load(std::memory_order_relaxed) & kPendingPinFlag) != 0) {
+              surface = "pending-pin-flag";
+            } else if ((h->sweepGrace.load(std::memory_order_relaxed) & kBirthPinFlag) != 0) {
+              surface = "birth-pin-flag";
+            } else if ((h->sweepGrace.load(std::memory_order_relaxed) & kCandidateFlag) != 0) {
+              surface = "candidate-flag";
+            } else {
+              std::lock_guard<std::mutex> drLock(gci.dataReleaseMutex_);
+              for (GcHeader *e : gci.pendingDataReleases_) {
+                if (e == h) {
+                  surface = "pendingDataReleases-entry";
+                  break;
+                }
+              }
+            }
+            std::fprintf(stderr, "[RC-AUDIT-ACCT] %s rc=%lld surface=%s holders:", acctEnv, (long long)rcNow, surface);
+            if (holders.empty()) {
+              std::fprintf(stderr, " (none named)");
+            } else {
+              for (const auto &hd : holders) {
+                std::fprintf(stderr, " [%s]", hd.c_str());
+              }
+            }
+            std::fprintf(stderr, "\n");
+            named += 1;
+          });
+        }
+      }
       out.ok = true;
       break;
     }

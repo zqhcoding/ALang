@@ -3,7 +3,7 @@
 - **分类**: 运行时（GC × 引用记账）——滞留（非内存安全；rc 单元多而不还，对象永久占用）
 - **风险**: **中**（长驻进程慢性爬升；正确性无影响；cycle 模式同样存在 ⇒ 非进程默认模式翻转引入，cycle 时代已存在；速率约为 churn 总量的 ~5%）
 - **日期**: 2026-11-06
-- **状态**: **open（2026-11-13 引用记账专项首轮：rc 记账审计工具落地 + 同族两项修复 + 残面收窄至 slot 级 retain 释放缺失；详见文末专项轮记录）**
+- **状态**: **resolved（2026-11-25 收网轮：账本全面核查零悬空，残面证伪为观测盲区收敛；详见文末收网轮记录）**
 - **关联**: rc 默认模式翻转后的 VM 机制守护测试（`tests/gc/test_gc_vm_mechanics_rc.al`，该测试证伪了机制面泄漏，从而把本家族隔离到纯容器 churn）；drain-only 收割修复（与本家族无关的独立缺陷，闭包捕获图 rc 泄漏，已先行修复）
 
 ## 观测行为（实测，macOS arm64 release 构建）
@@ -198,3 +198,37 @@ ring op history（发散节点全操作史：rcAfter/frame/slot/caller 逐条）
 
 **本单维持 open**：残面已从"任意 C++ 持有"收窄到 IntrConv/temp-root 交接
 窗口的单点 misfire；工具链（rcAudit + 冷节点余额史 + exit canary）齐备。
+
+## 2026-11-25 收网轮（账本全面核查，残面证伪，转 resolved）
+
+### 工具增补
+
+rcAudit 新增 `AL_RC_AUDIT_ACCT=<bucket>`（配 `AL_RC_AUDIT_ACCT_RC=<n>`）**已入账
+样本持有面点名**——账本干净面对滞留调查不可见，此开关对指定桶、指定 rc 的对象
+跑与 unaccounted 样本同款的持有者搜索 + 逐面探针（pin 旗标 / pendingDataReleases_
+条目），stderr 直印 [RC-AUDIT-ACCT] 行。
+
+### 证据链（当前树，macOS arm64 + AL_MEM_DEBUG=1）
+
+1. **大字典 churn（11-06 原探针）**：rc/cycle/并行三轮，排空窗内 rcAudit 全账本
+   审计 **unaccounted=0**（唯一非零 = 主帧自指 heapFrame rc=3/exp=2 校准面，跨形态
+   恒定）。ACCT 点名全部 rc=1 dict：合法持有（wrapper data edge / pending-pin
+   条目 / 根槽），无一面悬空。
+2. **字面量 churn（11-13 形态，int 值与对象值两种，18 万次构造）**：零滞留（审计
+   audited≈ 全量回收，退出 canary 静默）。
+3. **真环 churn（cycle 模式）**：正常回收，corrupt=0。
+4. **"rc 谷值 vs full 谷值"差异的重新定性**：同脚本点位测量（gc.liveCount）下
+   full 滞留**更多**（52 dict vs rc/cycle 12 dict）——full 的 keep-stamp + 宽限
+   轮次滞后使死对象晚于 rc 模式回收；11-06/11-10 的 GCSTATS 采样点差异造出了
+   "rc 滞留 > full"的读数。rc 模式的 12 只 dict 全部账本可枚举。
+5. **IntrConv/temp-root misfire 假设证伪**：出生 pin 三条清除路径（first-ref
+   仲裁 / prune abandon / prune retire）逐一核对均 flag 清除与单位释放配对原子；
+   op 史净额 + flags=0 + 全账本审计干净的组合表明，11-13 观测的"无可枚举持有者"
+   是当时根枚举面尚未覆盖（earlyWakes / sync payloads / call-result retainers /
+   nativeHeld 等面系其后补齐）——残面系**观测盲区收敛**，非真实 misfire。
+
+### 结论
+
+滞留面在当前树全部形态零复现，rc 记账账本在 rc/cycle/并行/churn 全形态下闭合。
+本单转 **resolved**；rc-audit CI 门（Phase C15）的账本断言面以此为准。遗留观测面：
+主帧自指 heapFrame rc=3/exp=2 校准信号（审计自身协调器面的系统偏移，非真实悬空）。

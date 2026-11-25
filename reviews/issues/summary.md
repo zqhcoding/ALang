@@ -903,3 +903,11 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
   X16 地址寄存器，`ldr d1,[x16]` 解引用立即数；lldb 反汇编实证，地址改由死 index 寄存器
   承载）。守卫 tests/jit/test_list_subscript_record.al 五形态全链路 + 双标记；jit 类目
   67/67 ×3 双架构（arm64/x86_64）全绿。
+- **#268 → resolved（2026-11-25 收网轮）**：容器 churn 滞留面全形态证伪——rcAudit 增
+  AL_RC_AUDIT_ACCT 已入账样本持有面点名后，大字典 churn（rc/cycle/并行）排空窗账本
+  unaccounted=0，ACCT 点名全部 rc=1 dict 为合法持有（wrapper 边 / pending-pin / 根槽）；
+  字面量 churn（int/对象值 18 万次构造）零滞留；"rc 谷值 > full 谷值"重定性为 GCSTATS
+  采样时点假象（同点位下 full 因 keep-stamp + 宽限轮次反而滞留更多）；IntrConv/temp-root
+  misfire 假设证伪（出生 pin 三清除路径配对原子，11-13 的"无可枚举持有者"系根枚举面
+  后续补齐前的观测盲区）。遗留观测面：主帧自指 heapFrame rc=3/exp=2 校准信号（审计
+  自身协调器面系统偏移，非真实悬空）。
