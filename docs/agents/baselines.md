@@ -584,6 +584,32 @@ arming), accepted as the fair-share foundation cost.
 
 ## Test Baseline
 
+**Date:** 2026-11-25 | **Binary:** output/bin/al (macOS, Release)
+**Commit:** aaa054e0 vicinity — transitional full-suite run spanning the
+finalizer-pipeline commit (fda88fc9) plus the cache-fingerprint and
+tensor-constant sessions; the binary was rebuilt mid-run several times, so
+treat this as a checkpoint record, not a clean gate.
+
+| Round | Total | Pass | Fail |
+|---|---|---|---|
+| 1 Main | 1389 | 1374 | 15 |
+| 2 SPEC | 423 | 423 | 0 |
+| 3 Single-Worker | 1358 | 1358 | 0 |
+| 4 Forced-Parallel | 1357 | 1357 | 0 |
+| 5 Stress | 281 | 281 | 0 |
+| 6-8 GC rounds | 75 x3 | 75 x3 | 0 |
+
+The 15 main-round failures are all C++ UTs failing with "Build failed (no
+lang archive)" — the archive TU referenced the generated fingerprint header
+that only the cmake build provides; fixed with a __has_include guard and
+verified by archive rebuild + ut/frontend + ut/slot links/runs. Everything
+else green in all rounds. The focused gates for the two new commits ran
+clean: class 58/58 x3, cache 6/6 x3 (macOS ASan) and 64/64 x3 (Linux gcc
+Release). A clean full-suite gate should be recorded here on the next
+periodic check.
+
+---
+
 **Date:** 2026-11-14 | **Binary:** output/bin/al (macOS, Apple M4, Release)
 **Commit:** 3fbae846d — the pure-RC memory-system series' closing full-suite
 gate (B8-B13, the #281/#268 session, C14-C16, D17-D20 all landed).
