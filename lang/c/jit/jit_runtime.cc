@@ -20,6 +20,13 @@ const JitObjectOffsets &GetJitObjectOffsets() {
     o.listDataOff = reinterpret_cast<const char *>(&dummyObj.listData) - reinterpret_cast<const char *>(&dummyObj);
     o.elementsDataOff =
       reinterpret_cast<const char *>(&dummyList.elements) - reinterpret_cast<const char *>(&dummyList);
+    // The vector's end pointer sits one word past the begin pointer (libc++
+    // __begin_/__end_ and libstdc++ _M_start/_M_finish share the layout), so
+    // the compiled subscript bounds guard reads it directly and compares the
+    // element address against it: byte length = end - begin, and the guard
+    // exits whenever the element address is at or past the end (an unsigned
+    // compare that also catches wrapped negative offsets).
+    o.elementsSizeOff = o.elementsDataOff + sizeof(void *);
     o.slotDataOff = 0;
     o.flatAttrsDataOff =
       reinterpret_cast<const char *>(&dummyObj.flatAttrs) - reinterpret_cast<const char *>(&dummyObj);

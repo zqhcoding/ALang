@@ -1363,7 +1363,9 @@ void TraceCompilerArm64::CompileLoadSubscriptInt(const IrNode &node, IrRef resul
     sideExitOffsets_.resize(node.exitId + 1, 0);
   }
 
-  // Load listData->elements.data() (vector data pointer)
+  // Load the vector's end pointer and then elements.data() (both read
+  // listData, which the second load overwrites).
+  emitter_.EmitLdrRegRegImm(Arm64Emitter::X17, entityReg, static_cast<int32_t>(offs.elementsSizeOff));
   emitter_.EmitLdrRegRegImm(entityReg, entityReg, static_cast<int32_t>(offs.elementsDataOff));
 
   // Compute address: elements + index * sizeof(Slot) + slotDataOff
@@ -1371,6 +1373,15 @@ void TraceCompilerArm64::CompileLoadSubscriptInt(const IrNode &node, IrRef resul
   emitter_.EmitMovRegImm32(Arm64Emitter::X16, kSlotSize);
   emitter_.EmitMulRegReg(Arm64Emitter::X16, Arm64Emitter::X16, indexReg);
   emitter_.EmitAddRegReg(resultReg, Arm64Emitter::X16, entityReg);
+  // Bounds guard: the recorded index was in range, but the list may have
+  // shrunk (or been reassigned to a shorter list) between record time and
+  // any later replay - an element address at or past the vector's end
+  // pointer must side-exit instead of reading out of bounds. The unsigned
+  // compare (COND_CS) also catches wrapped negative offsets.
+  emitter_.EmitCmpRegReg(resultReg, Arm64Emitter::X17);
+  patchInsn = codeBuf_.size();
+  emitter_.EmitBcond(Arm64Emitter::COND_CS, 0);
+  guardPatches_.push_back({patchInsn, node.exitId});
   emitter_.EmitAddRegRegImm(resultReg, resultReg, static_cast<int32_t>(offs.slotDataOff));
 
   // Load the NaN-boxed slot data and decode int (sign-extend 47-bit)
@@ -1398,20 +1409,37 @@ void TraceCompilerArm64::CompileLoadSubscriptFloat(const IrNode &node, IrRef res
     sideExitOffsets_.resize(node.exitId + 1, 0);
   }
 
+  // Load the vector's end pointer and then elements.data() (both read
+  // listData, which the second load overwrites).
+  emitter_.EmitLdrRegRegImm(Arm64Emitter::X17, entityReg, static_cast<int32_t>(offs.elementsSizeOff));
   emitter_.EmitLdrRegRegImm(entityReg, entityReg, static_cast<int32_t>(offs.elementsDataOff));
 
-  // Compute address in X16
+  // Compute the element address. The address lives in indexReg: the index's
+  // last use is the mul below, so its register is dead from there on, and
+  // the element type guard's immediate compares (EmitCmpRegImm uses X16 as
+  // its scratch) must not be able to destroy the address the final load
+  // reads through. The historical float-load deopt SEGV was exactly that
+  // clobber: the guard compare overwrote X16 (the address) and the load then
+  // dereferenced the immediate instead of the element.
   emitter_.EmitMovRegImm32(Arm64Emitter::X16, kSlotSize);
   emitter_.EmitMulRegReg(Arm64Emitter::X16, Arm64Emitter::X16, indexReg);
-  emitter_.EmitAddRegReg(Arm64Emitter::X16, Arm64Emitter::X16, entityReg);
-  emitter_.EmitAddRegRegImm(Arm64Emitter::X16, Arm64Emitter::X16, static_cast<int32_t>(offs.slotDataOff));
+  emitter_.EmitAddRegReg(indexReg, Arm64Emitter::X16, entityReg);
+  // Bounds guard (see CompileLoadSubscriptInt): the element address at or
+  // past the vector's end pointer side-exits; the unsigned compare also
+  // catches wrapped negative offsets. The exit fires with only emitter
+  // scratch live (no stack fixup needed, same as the type guards below).
+  emitter_.EmitCmpRegReg(indexReg, Arm64Emitter::X17);
+  patchInsn = codeBuf_.size();
+  emitter_.EmitBcond(Arm64Emitter::COND_CS, 0);
+  guardPatches_.push_back({patchInsn, node.exitId});
+  emitter_.EmitAddRegRegImm(indexReg, indexReg, static_cast<int32_t>(offs.slotDataOff));
 
   // Element type guard: the raw 64-bit slot must actually be a double.
   // top16 >= 0xFFF0 means a NaN-boxed non-float; top16 == 0x7FFC is the
   // heap-boxed int64 encoding - reading either as raw double bits returns
   // garbage. Deopt to the interpreter instead. Only X16/X17 touch here
   // (emitter scratch, never IR regs).
-  emitter_.EmitLdrRegRegImm(Arm64Emitter::X17, Arm64Emitter::X16, 0);
+  emitter_.EmitLdrRegRegImm(Arm64Emitter::X17, indexReg, 0);
   emitter_.EmitLsrRegRegImm(Arm64Emitter::X17, Arm64Emitter::X17, 48);
   emitter_.EmitCmpRegImm(Arm64Emitter::X17, 0xFFF0);
   patchInsn = codeBuf_.size();
@@ -1423,7 +1451,7 @@ void TraceCompilerArm64::CompileLoadSubscriptFloat(const IrNode &node, IrRef res
   guardPatches_.push_back({patchInsn, node.exitId});
 
   // Load float (raw double bits) from slot
-  emitter_.EmitLdrDRegRegImm(resultDReg, Arm64Emitter::X16, 0);
+  emitter_.EmitLdrDRegRegImm(resultDReg, indexReg, 0);
 }
 
 // String ASCII subscript via the runtime helper: the helper re-validates the

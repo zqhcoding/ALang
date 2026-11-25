@@ -2337,20 +2337,21 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       }
       IrRef idxRef = PopStack();
       IrRef entityRef = PopStack();
-      // List-subscript loads are intentionally NOT recordable: this check
-      // demands IR_INT for the ENTITY — a list object's ref is IR_PTR, so it
-      // can never pass and no list-subscript load is ever recorded. Unlocking
-      // it requires runtime validation of the compiled subscript paths on
-      // both architectures: the arm64/x86 float-load deopt crashes (SEGV
-      // inside the never-executed code) and the int-load path lacks an
-      // element-type guard entirely. Tracked in
-      // reviews/issues/issue_295_jit_list_subscript_recorder_dead_20261119.md;
-      // tests/jit/test_subscript_type_flip.al pins the recording semantics.
-      if (entityRef.type != IR_INT || idxRef.type != IR_INT) {
+      if (!recording_) {
+        return false;
+      }
+      // List-subscript loads record with the IR_PTR entity. The compiled
+      // int/float paths re-check the list shape (listData non-null), bounds
+      // (element address against the vector's end pointer) and element type
+      // (NaN-box tag guards) at runtime and side-exit to the interpreter on
+      // any mismatch, so type flips, shrinkage and reassigned lists all
+      // resume with the interpreter's full semantics. The resume pc is the
+      // stack-neutral SafeResumePc, matching the string/dict paths.
+      if (entityRef.type != IR_PTR || idxRef.type != IR_INT) {
         Abort("load_subscript.7");
         return false;
       }
-      SideExit &exit = NewSideExit(vm_.E().frame_->code, static_cast<size_t>(currentPc_));
+      SideExit &exit = NewSideExit(startCodeIndex_, SafeResumePc());
       IrRef resultRef;
       if (elemJitType == JitSlotInt) {
         resultRef = NewRef(IR_INT);

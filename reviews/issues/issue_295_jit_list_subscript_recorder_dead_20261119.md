@@ -5,7 +5,21 @@
   形状的优化能力为零；且守卫条件与语义目标（"实体+下标均为 int 才可录制"）
   名不符实，容易在后续维护中被"顺手修掉"而引入真实缺陷）
 - **日期**: 2026-11-19
-- **状态**: open（按既有设计意图封存；解锁需先补两类前置能力，见根因方向）
+- **状态**: **resolved（2026-11-25 前置能力补齐后解锁）**——两类前置均已落地：
+  1. **元素类型守卫**：复查发现 int/float 两条编译路径的 NaN-box 标签守卫已在位
+     （int 的 EmitIntTagGuard 覆盖堆框 int64 形态，float 的 top16 守卫覆盖 NaN 框非浮点
+     与 0x7FFC 堆框）；解锁期间抓获并修复**历史 float-load deopt SEGV 的真身**——arm64
+     float 路径的元素类型守卫用 EmitCmpRegImm 做 imm 比较，其 X16 scratch 毁掉了 X16 里
+     的元素地址，随后的 `ldr d1, [x16]` 解引用立即数 0x7ffc（lldb 反汇编实证）；地址改
+     由已死的 index 寄存器承载。
+  2. **边界守卫**：两条后端的 int/float 加载路径原缺重放期边界复查（录制时查、重放不查，
+     缩容/改绑短列表即 OOB）——补元素地址对 vector end 指针的无符号比较（负索引回绕同捕），
+     end 指针经 `elementsSizeOff`（elementsDataOff + 字长）在数据指针加载前先行捕获。
+  录制器封条解除（IR_PTR 实体 + IR_INT 下标），恢复 pc 改用与 string/dict 路径一致的
+  栈中性 SafeResumePc。守卫 `tests/jit/test_list_subscript_record.al`（稳态 int/float
+  列表、float→int 与 int→object 类型翻转、缩容入解释器 IndexError 语义，配 .jitdump
+  录制覆盖 + .jitoff 等价双臂）；jit 类目 67/67 ×3（arm64 macOS）+ 67/67 ×3（x86_64
+  Linux gcc）双架构全绿。
 
 ## 现象（实测）
 

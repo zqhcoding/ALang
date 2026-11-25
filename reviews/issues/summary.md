@@ -897,3 +897,9 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
   Windows 5/5 直跑 + POSIX 复验通过。pty 类目残面：conpty_repaint 2/3 红为 #134 已定性
   OS 面（守卫 Windows 保持红态），wait_coro/rawmode_off_on_cycle 各 1/3 红为已知计时
   抖动族，按既有面记录。
+- **#295 → resolved（2026-11-25 前置能力补齐后解锁）**：list 下标录制封条解除——双后端
+  int/float 加载路径补重放期边界守卫（元素地址 vs vector end 指针，无符号比较同捕负索引
+  回绕），并修复历史 float-load deopt SEGV 真身（arm64 类型守卫的 imm 比较 scratch 毁掉
+  X16 地址寄存器，`ldr d1,[x16]` 解引用立即数；lldb 反汇编实证，地址改由死 index 寄存器
+  承载）。守卫 tests/jit/test_list_subscript_record.al 五形态全链路 + 双标记；jit 类目
+  67/67 ×3 双架构（arm64/x86_64）全绿。

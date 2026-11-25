@@ -1883,12 +1883,24 @@ void TraceCompiler::CompileLoadSubscriptInt(const IrNode &node, IrRef result) {
   }
 
   // Load listData->elements.data() (vector data pointer at offset elementsDataOff)
+  // after capturing the vector's end pointer (both read listData, which the
+  // second load overwrites).
+  emitter_.EmitMovRegMem(X86Emitter::R11, entityReg, static_cast<int32_t>(offs.elementsSizeOff));
   emitter_.EmitMovRegMem(entityReg, entityReg, static_cast<int32_t>(offs.elementsDataOff));
 
   // Compute address: elements.data() + index * sizeof(Slot) + slotDataOff
   emitter_.EmitMovRegImm32(resultReg, kSlotSize);
   emitter_.EmitImulRegReg(resultReg, indexReg);
   emitter_.EmitAddRegReg(resultReg, entityReg);
+  // Bounds guard: the recorded index was in range, but the list may have
+  // shrunk (or been reassigned to a shorter list) between record time and
+  // any later replay - an element address at or past the vector's end
+  // pointer must side-exit instead of reading out of bounds. The unsigned
+  // compare also catches wrapped negative offsets.
+  emitter_.EmitCmpRegReg(resultReg, X86Emitter::R11);
+  size_t boundsPatch = emitter_.CurrentOffset() + 2;
+  emitter_.EmitJcc(0x03, 0);
+  guardPatches_.push_back({boundsPatch, node.exitId});
   // Add slotDataOff (0 for NaN-boxed slots)
   emitter_.EmitAddRegImm32(resultReg, static_cast<int32_t>(offs.slotDataOff));
 
@@ -1919,15 +1931,25 @@ void TraceCompiler::CompileLoadSubscriptFloat(const IrNode &node, IrRef result) 
     sideExitOffsets_.resize(node.exitId + 1, 0);
   }
 
-  // Load listData->elements.data()
+  // Load the vector's end pointer and then elements.data() (both read
+  // listData, which the second load overwrites).
+  emitter_.EmitMovRegMem(X86Emitter::R11, entityReg, static_cast<int32_t>(offs.elementsSizeOff));
   emitter_.EmitMovRegMem(entityReg, entityReg, static_cast<int32_t>(offs.elementsDataOff));
 
-  // Compute address: use resultXmm's temp GP reg for address computation
+  // Compute address: use resultXmm's temp GP reg for address calculation
   // We need a temp GP reg for address calculation. Use RAX as scratch.
   emitter_.EmitPushReg(X86Emitter::RAX);
   emitter_.EmitMovRegImm32(X86Emitter::RAX, kSlotSize);
   emitter_.EmitImulRegReg(X86Emitter::RAX, indexReg);
   emitter_.EmitAddRegReg(X86Emitter::RAX, entityReg);
+  // Bounds guard (see CompileLoadSubscriptInt): an element address at or
+  // past the vector's end pointer side-exits; the unsigned compare also
+  // catches wrapped negative offsets. RAX is already pushed, so the side
+  // exit's stack fixup covers this branch too.
+  emitter_.EmitCmpRegReg(X86Emitter::RAX, X86Emitter::R11);
+  size_t boundsPatch2 = emitter_.CurrentOffset() + 2;
+  emitter_.EmitJcc(0x03, 0);
+  guardPatches_.push_back({boundsPatch2, node.exitId});
   emitter_.EmitAddRegImm32(X86Emitter::RAX, static_cast<int32_t>(offs.slotDataOff));
 
   // Element type guard: the raw 64-bit slot must actually be a double.
