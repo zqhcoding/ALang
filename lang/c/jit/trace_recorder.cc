@@ -155,6 +155,7 @@ void TraceRecorder::Start(size_t codeIndex, size_t pc) {
   localRefMap_.clear();
   constRefMap_.clear();
   stackRefMap_.clear();
+  subscriptOperandRefs_.clear();
   sideExits_.clear();
   // Exit id 0 is reserved as the "no exit" sentinel: the compilers test
   // `exitId != 0` to decide whether an overflow/type guard exists, so the
@@ -208,6 +209,7 @@ void TraceRecorder::Abort(const char *reason) {
   localRefMap_.clear();
   constRefMap_.clear();
   stackRefMap_.clear();
+  subscriptOperandRefs_.clear();
   recInsts_.clear();
   sideExits_.clear();
   nextSideExitId_ = 1;
@@ -2341,14 +2343,27 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
         return false;
       }
       // List-subscript loads record with the IR_PTR entity. The compiled
-      // int/float paths re-check the list shape (listData non-null), bounds
-      // (element address against the vector's end pointer) and element type
-      // (NaN-box tag guards) at runtime and side-exit to the interpreter on
-      // any mismatch, so type flips, shrinkage and reassigned lists all
-      // resume with the interpreter's full semantics. The resume pc is the
-      // stack-neutral SafeResumePc, matching the string/dict paths.
+      // int/float paths re-check the list shape, bounds (element address
+      // against the vector's end pointer) and element type (NaN-box tag
+      // guards) at runtime and side-exit to the interpreter on any mismatch,
+      // so type flips, shrinkage and reassigned lists all resume with the
+      // interpreter's full semantics. The resume pc is the stack-neutral
+      // SafeResumePc, matching the string/dict paths.
       if (entityRef.type != IR_PTR || idxRef.type != IR_INT) {
         Abort("load_subscript.7");
+        return false;
+      }
+      // The compiled load chains consume the entity and index registers as
+      // scratch (the entity register becomes listData, the index register
+      // becomes the element address on the float path). A ref shared with an
+      // earlier subscript node in the same trace therefore reads a clobbered
+      // register: the second `lst[0] + lst[1]` load would dereference the
+      // first load's begin pointer. Such shapes stay interpreted - aborting
+      // the recording is sound (the interpreter keeps full semantics) and
+      // the single-subscript hot-loop shape, the one that matters for
+      // coverage, still compiles.
+      if (!subscriptOperandRefs_.insert(entityRef.id).second || !subscriptOperandRefs_.insert(idxRef.id).second) {
+        Abort("load_subscript.shared_operand");
         return false;
       }
       SideExit &exit = NewSideExit(startCodeIndex_, SafeResumePc());

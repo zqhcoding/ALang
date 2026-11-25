@@ -5,6 +5,7 @@
 #include "compiler/compiler.h"
 #include <vector>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace lang {
 namespace vm {
@@ -34,6 +35,11 @@ struct TraceRecorder {
   std::unordered_map<uint32_t, IrRef> localRefMap_;
   std::unordered_map<uint32_t, IrRef> constRefMap_;
   std::vector<IrRef> stackRefMap_;
+  // IR ref ids already consumed as a subscript operand in this trace: the
+  // compiled load chains treat the operand registers as scratch, so a
+  // second subscript naming the same ref would read clobbered register
+  // state (see the load_subscript recording note).
+  std::unordered_set<uint32_t> subscriptOperandRefs_;
 
   // Per-instruction recording stream (entry-frame instructions only, one
   // entry per dispatched instruction): the bytecode pc of the instruction,
