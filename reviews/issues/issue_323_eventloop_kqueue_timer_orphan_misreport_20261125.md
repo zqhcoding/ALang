@@ -7,9 +7,9 @@
   1,054–1,762 行（每次尝试均命中，ident 从 328 起即出现）。同签名噪声会稀释并误导
   真正记账缺陷的排查（fail-fast 面失去可信度）。
 - **日期**: 2026-11-25（Tide 下游 `--web` 告警移交，本仓独立复现定性）
-- **状态**: **tofix**（红方修复已落树：expectedOrphans 分类记账 + 守卫
-  `tests/coroutine/test_co_kqueue_timer_orphan.al` 转绿；根因/修复/验证记录见
-  `tofix_issue_323.md`，待蓝军验收）
+- **状态**: **resolved**（2026-11-25 蓝军回归验收通过：守卫直跑 3/3 rc=0，
+  coroutine+eventloop 聚焦门禁 179/179 × 4 轮零失败；expectedOrphans 分类记账
+  与 debug 降级复核成立，`tofix_issue_323_resolved.md`）
 
 ## 现象（实测）
 
