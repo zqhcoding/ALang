@@ -104,15 +104,30 @@ std::string BytecodeCache::GetCachePath(const std::string &moduleName, const std
 }
 
 // FNV-1a 64 over the opcode table (names in declaration order, both the
-// core and the optional instruction lists) plus the compiler semantics
-// version. Any compiler-side change to the instruction set - added, removed,
-// renamed, reordered opcodes - changes this fingerprint through the table
-// names; a change that only shifts what bytecode gets emitted changes it
-// through the semantics version, which the emitting commit must bump. Either
-// way every existing cache invalidates and forces a clean recompile instead
-// of executing bytecode the current compiler would have written differently.
+// core and the optional instruction lists), the compiler semantics version,
+// and the compiler source fingerprint. Any compiler-side change to the
+// instruction set changes this fingerprint through the table names; a
+// serialized-payload change changes it through the semantics version; a
+// change that only shifts what bytecode gets emitted changes it through the
+// source fingerprint (the build folds a content hash of the
+// bytecode-producing source set in via the generated header). Either way
+// every existing cache invalidates and forces a clean recompile instead of
+// executing bytecode the current compiler would have written differently -
+// without the source fingerprint such an emission-only change would leave
+// stale downstream caches valid until an unrelated opcode-table change
+// forced a rebuild (the stale-cache masking face).
 static std::string BuildOpcodeTableSeed() {
   std::string seed = "alang-opcodes-v1:";
+  // The generated header comes from the cmake configure (the content hash of
+  // the bytecode-producing source set). Builds without it - the UT language
+  // archive compiles the cache TU with its own include set - skip the term;
+  // each process computes its own build id, so the two need not agree.
+#if __has_include("compiler_fingerprint.h")
+#include "compiler_fingerprint.h"
+#endif
+#ifdef ALANG_COMPILER_FINGERPRINT
+  seed += "srcfp:" ALANG_COMPILER_FINGERPRINT ";";
+#endif
 #define INSTRUCTION(I) seed += #I ";";
 #include "../instruction.list"
 #undef INSTRUCTION

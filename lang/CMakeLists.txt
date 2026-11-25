@@ -37,6 +37,31 @@ include_directories(${CMAKE_CURRENT_SOURCE_DIR}/ir)
 include_directories(${CMAKE_CURRENT_SOURCE_DIR}/rt)
 include_directories(${CMAKE_CURRENT_SOURCE_DIR}/api)
 
+# Compiler source fingerprint (the .alc validity seed): a content hash of the
+# bytecode-producing source set folded into the cache build id. A compiler-side
+# behavior change invalidates every existing .alc even when the opcode table
+# and the serialized-payload semantics version stand still - without it a
+# pre-existing bytecode defect stays masked by stale downstream caches until
+# an unrelated opcode-table change forces a rebuild, and the defect's first
+# appearance time decouples from its introduction time. The hash recomputes at
+# BUILD time via the custom target below: plain incremental builds never
+# re-run configure, and CONFIGURE_DEPENDS only re-globs when the file list
+# changes, so a configure-time hash would freeze and miss exactly the
+# content-edit case it exists for. The target runs on every build and
+# rewrites the header only when the hash moved, so the cache sources
+# recompile only then. The vm/runtime/jit/cli faces execute bytecode rather
+# than produce it and stay out of the set on purpose.
+set(ALANG_FINGERPRINT_HEADER "${CMAKE_CURRENT_BINARY_DIR}/generated/compiler_fingerprint.h")
+add_custom_target(compiler_fingerprint ALL
+  COMMAND ${CMAKE_COMMAND}
+          -DLANG_DIR=${CMAKE_CURRENT_SOURCE_DIR}
+          -DOUT=${ALANG_FINGERPRINT_HEADER}
+          -DOUT_DIR=${CMAKE_CURRENT_BINARY_DIR}/generated
+          -DFP_DIRS="c/compiler\;c/lexer\;c/parser\;c/ir\;c/common\;common"
+          -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/compiler_fingerprint.cmake
+  COMMENT "Refreshing compiler source fingerprint")
+include_directories(${CMAKE_CURRENT_BINARY_DIR}/generated)
+
 # Add compiler, ir, runtime, and common directories
 add_subdirectory(common)
 add_subdirectory(c)

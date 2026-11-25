@@ -862,3 +862,14 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
 - **#303 → resolved（2026-11-24 红方验收）**：`9f73036b1` capability-scan 两遍制（import 绑定与别名赋值先收集、别名链解析接收者，未映射成员名计入该模块全部能力词汇——恢复超集承诺）。守卫三臂直跑 rc=0 + 同上聚焦套件全绿。
 - **#304 → resolved（2026-11-24 红方验收）**：`23f59aa2f` 协程上限抛点对齐 BudgetExceededError（`.kind = "coroutines"`，消息不变；覆盖 `--max-coroutines` 与 `capability.setQuota` 双入口）。守卫直跑 rc=0 + 同上聚焦套件全绿。
 - **编号迁移（2026-11-24，撞号修正）**：11-23 Linux 主机门禁会话立单与开发者会话 #313/#314 撞号（两会话独立取号）——`issue_313_linux_gcc_intr_trace_format_break`（已修 `38e1a7447`）迁移为 **#321**，`issue_314_linux_capability_relative_path_deny`（已修 `dcec35f93`）迁移为 **#322**；#313/#314 归属开发者会话跨模块属性初始化器两单不变。
+
+## 2026-11-25 收口批（编译器缓存指纹 + tensor 常量缺口）
+
+- **#315 → resolved（2026-11-25 方向 B 落树）**：CompilerBuildId 在 opcode 表之外折入
+  编译器源集内容哈希（compiler/lexer/parser/ir/共享 common 目录的内容 SHA1，自定义
+  cmake 目标**构建期**重算，哈希不变不改写生成头以避免无谓重编）。构建期而非 configure
+  期是关键——增量构建从不重跑 cmake，CONFIGURE_DEPENDS 只对文件清单变化重新 glob，
+  configure 期哈希会在增量构建中冻结，恰好错过它要覆盖的内容编辑场景（实施中实测确认）。
+  UT 语言归档以自有 include 集编译缓存 TU（无生成头），经 __has_include 守卫跳过该项，
+  两个进程各自算 build id 无需一致。端到端验证：源内容编辑 → 头哈希变化 → 缓存 TU 重编
+  → 陈旧 .alc 拒用重写（mtime 对比）；cache 套件 6/6 ×3 轮全绿。
