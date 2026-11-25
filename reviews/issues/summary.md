@@ -935,3 +935,11 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
   实测消息账目全平等（无真实丢失）。守卫
   `tests/coroutine/test_co_kqueue_timer_orphan.al`（+ `_churn.al` fixture）当前预期
   失败；修复方向（expectedOrphans 分类记账，改动限 `__APPLE__` 臂）附单，待红方处置。
+- **#323 → tofix（2026-11-25 红方当日修复）**：eventloop macOS 分支 expectedOrphans
+  分类记账落树——`DelTimer` 的 EV_DELETE 得 ENOENT 且条目从 `timers` 摘除、以及
+  deadline 兜底先删挡不住已入队事件两处记录 ident,两个收割点同临界段消费记录并降级
+  debug;未记录孤儿保留 ERROR(double-remove 仍可检出);改动限 `__APPLE__` 路径,
+  上限 4096 防御帽。守卫 `tests/coroutine/test_co_kqueue_timer_orphan.al` 转绿 ×3
+  （修复前同负载 3/3 必红,1,054–1,762 行/8s）;fixture 边界加固为
+  `recv + leftover == sent` 严格账目;聚焦门禁 coroutine、eventloop 全绿。详见
+  `tofix_issue_323.md`,待蓝军回归验收。

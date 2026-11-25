@@ -7,8 +7,9 @@
   1,054–1,762 行（每次尝试均命中，ident 从 328 起即出现）。同签名噪声会稀释并误导
   真正记账缺陷的排查（fail-fast 面失去可信度）。
 - **日期**: 2026-11-25（Tide 下游 `--web` 告警移交，本仓独立复现定性）
-- **状态**: **open**（红态守卫已落盘 `tests/coroutine/test_co_kqueue_timer_orphan.al`，
-  当前预期失败；修复方向附单、未实现——蓝军纪律，待红方合入后守卫转正）
+- **状态**: **tofix**（红方修复已落树：expectedOrphans 分类记账 + 守卫
+  `tests/coroutine/test_co_kqueue_timer_orphan.al` 转绿；根因/修复/验证记录见
+  `tofix_issue_323.md`，待蓝军验收）
 
 ## 现象（实测）
 
@@ -42,8 +43,9 @@ ident 散布 328 → 138,197（≈138k 定时器 churn），首发于启动后 <
 ## 复现测试用例
 
 - `tests/coroutine/test_co_kqueue_timer_orphan.al` —— 守卫（父进程，`os.popen`
-  子进程合并 stderr），断言负载输出零 `has no TimerEntry`；**当前状态：预期失败（红）**，
-  直跑 rc=1，报 "EVFILT_TIMER orphan events misreported as lost wakeups: N lines"。
+  子进程合并 stderr），断言负载输出零 `has no TimerEntry`；立案时**预期失败（红）**
+  （rc=1，报 "EVFILT_TIMER orphan events misreported as lost wakeups: N lines"，
+  N=1,054–1,762），红方修复落树后转绿，蓝军验收为正式判定。
 - `tests/coroutine/test_co_kqueue_timer_orphan_churn.al` —— 子负载 fixture：
   3 个 poller 协程 `channelSelect([[ch,"recv"]], 1)` × 5 个 1ms 节拍 sender，
   8 秒窗口；自身账目断言 recv==sent 恒绿（证明无真实丢失）。
@@ -86,7 +88,7 @@ select 完成后的拆除是预期终态；对已触发 one-shot 的迟到事件
 bookkeeping bug" 与行为契约矛盾（唤醒未丢失，实测消息全数交付）。诊断日志级别本身
 SPEC 未定义（spec-ambiguous），以行为契约与 fail-fast 诊断的可信性为判定标准。
 
-## 根因方向与修复建议（未实现，待红方处置）
+## 根因方向与修复建议（红方已按此方向实现，见 tofix_issue_323.md）
 
 收割点无法区分两种「无条目」：
 
