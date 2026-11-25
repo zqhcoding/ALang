@@ -20,6 +20,12 @@
   列表、float→int 与 int→object 类型翻转、缩容入解释器 IndexError 语义，配 .jitdump
   录制覆盖 + .jitoff 等价双臂）；jit 类目 67/67 ×3（arm64 macOS）+ 67/67 ×3（x86_64
   Linux gcc）双架构全绿。
+  后续收尾：双下标同实体形态（`lst[0] + lst[1]`）在合并 trace 下暴露加载链的
+  操作数寄存器复用崩坏（ASan 构建 SIGSEGV，lldb 实证第一段加载把实体寄存器写成
+  begin 指针后第二段按实体解引用）——录制器增 subscriptOperandRefs_ 消重，复用
+  先前操作数引用的 shape 保守放弃录制退回解释器（语义无损），单下标热循环形态
+  （覆盖面主体）仍正常编译；ASan 构建上 jit+class+cache 131/131 ×3、gc 七模式
+  轮全绿复核通过。
 
 ## 现象（实测）
 
