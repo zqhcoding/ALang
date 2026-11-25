@@ -916,3 +916,9 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
   比对失配即跳过，与候选缓冲 ABA 防御同款，[DRAINDBG] 增 stale 桶观测；不依赖 MemDebug），
   macOS ASan 8/8 + Linux x86_64 ASan 8/8（第二平台首会话，http 裁剪工作树）零复现，
   累计 0/62（原面 ~15% 下 P≈1e-5）判面消亡。
+- **#292 → resolved（2026-11-25 收口）**：超时族 8 项 11-23 已转绿（72/72 零超时）后，
+  剩余开放面当日闭合——mem_suite 慢构建预算面同口径复测 **29/29 全绿**
+  （deep_return_forest / intern_key_escape 均 PASS、live 包络有界），全程 SWEEPKEEP
+  零行（「mark roots 之外的持有者岛」成片不收敛面在 mem_suite 形态亦消失）；方向②
+  （持有链记账汇合）由 #268 收网轮实质完成，方向①（降级判死）对现存形态失去作用对象，
+  keep 恒真语义维持原设计。
