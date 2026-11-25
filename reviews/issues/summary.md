@@ -925,3 +925,13 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
 - **#295 收尾（2026-11-25）**：双下标同实体形态的合并 trace 寄存器复用崩坏以录制器
   消重收口（subscriptOperandRefs_，复用即弃录退解释器，语义无损）；ASan 构建
   jit+class+cache 131/131 ×3 + gc 七模式轮全绿。
+
+## 2026-11-25 蓝军复现批（Tide 下游告警移交 · eventloop 诊断误报定性）
+
+- **#323 → open（当日立案，红态守卫 `e5fed333` 随单落盘）**：macOS kqueue 分支把
+  「one-shot 定时器已触发 × DelTimer 取消同批竞争」误报为 ERROR "one-shot wakeup
+  LOST (timer bookkeeping bug)"——收割点无法区分预期孤儿事件（唤醒已由会合/超时臂
+  送达）与真记账缺陷；下游 Tide --web ~2 行/700ms、本仓 8s 窗口 1,054–1,762 行，
+  实测消息账目全平等（无真实丢失）。守卫
+  `tests/coroutine/test_co_kqueue_timer_orphan.al`（+ `_churn.al` fixture）当前预期
+  失败；修复方向（expectedOrphans 分类记账，改动限 `__APPLE__` 臂）附单，待红方处置。
