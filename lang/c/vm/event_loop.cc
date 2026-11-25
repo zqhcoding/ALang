@@ -37,6 +37,7 @@
 #include <vector>
 #include <list>
 #include <mutex>
+#include <unordered_set>
 #include <condition_variable>
 #include <thread>
 #include <algorithm>
@@ -127,6 +128,16 @@ struct EventLoop {
   // lost increment produces a duplicate kqueue ident - the second EV_ADD
   // replaces the first timer's registration, so one sleeper never wakes.
   std::atomic<uintptr_t> nextTimerId{256};
+  // Cancel-versus-delivery registry for one-shot timers (guarded by
+  // timersMutex). A one-shot EVFILT_TIMER deletes its kernel filter when it
+  // fires, so a DelTimer that erases a still-listed entry whose EV_DELETE
+  // answered ENOENT has an already-queued event that kqueue can never
+  // retract. The ident is recorded here at the erase site and consumed by
+  // whichever harvest site next finds a timer event with no entry: the
+  // expected orphan is dropped with a debug line, while an unrecorded
+  // orphan keeps the loud error (that shape means the entry vanished with
+  // no cancel path owning the race - a real bookkeeping failure).
+  std::unordered_set<uintptr_t> expectedOrphans;
 #elif defined(_WIN32)
   SOCKET wakeupFd{INVALID_SOCKET};
   struct sockaddr_in wakeupAddr;
@@ -674,6 +685,14 @@ void FreeEventLoop(EventLoop *loop) {
 
 void PollStdinOnce(EventLoop *loop, bool allowEof);
 
+#ifdef __APPLE__
+// Insurance cap for the expected-orphan registry: records pair 1:1 with
+// queued one-shot events and stay tiny under any real churn, so reaching
+// this size means the pairing broke and later harvests must keep failing
+// loudly instead of silently absorbing the accumulation.
+static constexpr size_t kExpectedOrphanCap = 4096;
+#endif
+
 // Fire timers whose deadline has passed, from inside a RunEventLoop pass.
 // Returns the number of callbacks delivered. Called when a bounded poll
 // returns zero events: the scheduler's own recovery sweep only runs AFTER
@@ -729,20 +748,36 @@ static int FireExpiredTimersInLoop(EventLoop *loop) {
         }
       }
       if (!found) {
-        // Consumed one-shot event with no entry: the waiter can never be
-        // resumed (one-shot timers do not re-fire); never silent.
-        LOG_E << "FireExpiredTimers: EVFILT_TIMER ident=" << (unsigned long long)ident
-              << " has no TimerEntry: one-shot wakeup LOST (timer bookkeeping bug)";
+        // A fired one-shot whose entry was cancelled before this harvest
+        // (EV_DELETE answered ENOENT at the cancel site, event already
+        // queued): expected, the waiter was woken by its completion path.
+        // Never silently consume the pairing record - it is one event.
+        if (loop->expectedOrphans.erase(ident) > 0) {
+          LOG_D << "FireExpiredTimers: EVFILT_TIMER ident=" << (unsigned long long)ident
+                << " was a cancelled one-shot - orphan event dropped";
+        } else {
+          // No entry and no cancel record: the waiter can never be resumed
+          // (one-shot timers do not re-fire); never silent.
+          LOG_E << "FireExpiredTimers: EVFILT_TIMER ident=" << (unsigned long long)ident
+                << " has no TimerEntry: one-shot wakeup LOST (timer bookkeeping bug)";
+        }
       }
     }
     // Deadline fallback: entries overdue with no retrievable kernel event
     // (delivery dropped). Cancel the filter first -- a queued event behind
     // the deletion would otherwise report "no TimerEntry" after the wake.
+    // The deletion cannot retract an event the kernel already enqueued
+    // (ENOENT: the one-shot auto-deleted at delivery), and this dispatch
+    // removes the entry, so that queued event is recorded as an expected
+    // orphan for whichever harvest site meets it next.
     for (auto it = loop->timers.begin(); it != loop->timers.end();) {
       if (it->deadlineMs <= now) {
         struct kevent del;
         EV_SET(&del, it->timerId, EVFILT_TIMER, EV_DELETE, 0, 0, nullptr);
-        kevent(loop->kqFd, &del, 1, nullptr, 0, nullptr);
+        if (kevent(loop->kqFd, &del, 1, nullptr, 0, nullptr) < 0 && errno == ENOENT &&
+            loop->expectedOrphans.size() < kExpectedOrphanCap) {
+          loop->expectedOrphans.insert(it->timerId);
+        }
         loop->firing.splice(loop->firing.end(), loop->timers, it++);
         ++fired;
       } else {
@@ -969,8 +1004,12 @@ void RunEventLoop(EventLoop *loop) {
         }
         // Move the entry to the firing staging list under the lock, then
         // invoke through the guarded dispatcher (a concurrent DelTimer marks
-        // a drained entry cancelled instead of removing it).
+        // a drained entry cancelled instead of removing it). A not-found
+        // event consults the cancel-versus-delivery registry in the same
+        // critical section: a record means the entry was erased while this
+        // already-queued one-shot event waited to be harvested.
         bool found = false;
+        bool expectedOrphan = false;
         {
           std::lock_guard<std::mutex> lock(loop->timersMutex);
           for (auto it = loop->timers.begin(); it != loop->timers.end(); ++it) {
@@ -980,14 +1019,26 @@ void RunEventLoop(EventLoop *loop) {
               break;
             }
           }
+          if (!found) {
+            expectedOrphan = loop->expectedOrphans.erase(ident) > 0;
+          }
         }
         if (found) {
           DispatchFiringTimers(loop);
+        } else if (expectedOrphan) {
+          // The cancel path erased a fired one-shot's entry: EV_DELETE had
+          // answered ENOENT (the filter auto-deletes at delivery) and the
+          // queued event survived the deletion. The waiter was woken by its
+          // completion path before the teardown, so the event is redundant,
+          // not a lost wakeup.
+          LOG_D << "EVFILT_TIMER ident=" << (unsigned long long)ident
+                << " was a cancelled one-shot - orphan event dropped";
         } else {
-          // A queued one-shot timer event with no TimerEntry means the map
-          // entry was removed before dispatch (early DelTimer or double
-          // remove). The event is consumed either way and one-shot timers
-          // never re-fire, so the waiter strands; never silent.
+          // A queued one-shot timer event with no TimerEntry and no cancel
+          // record means the entry vanished without a DelTimer owning the
+          // race (double remove). The event is consumed either way and
+          // one-shot timers never re-fire, so the waiter strands; never
+          // silent.
           LOG_E << "EVFILT_TIMER ident=" << (unsigned long long)ident
                 << " has no TimerEntry: one-shot wakeup LOST (timer bookkeeping bug)";
         }
@@ -1684,11 +1735,15 @@ void DelTimer(EventLoop *loop, void *timerHandle) {
 
 #ifdef __APPLE__
   // Kernel-side cancel first (harmless ENOENT for an already-fired one-shot
-  // filter, which auto-deletes itself on delivery).
+  // filter, which auto-deletes itself on delivery). ENOENT is also the
+  // signal that the fired event is already queued and retraction is
+  // impossible: when the list entry goes away below, one orphan event is
+  // owed to the harvest sites - record it there, consume it once.
   uintptr_t appleTimerId = reinterpret_cast<uintptr_t>(timerHandle);
   struct kevent ev;
   EV_SET(&ev, appleTimerId, EVFILT_TIMER, EV_DELETE, 0, 0, nullptr);
-  kevent(loop->kqFd, &ev, 1, nullptr, 0, nullptr);
+  const int delResult = kevent(loop->kqFd, &ev, 1, nullptr, 0, nullptr);
+  const bool firedBeforeCancel = (delResult < 0 && errno == ENOENT);
 #endif
 
   bool resolved = false;
@@ -1725,6 +1780,13 @@ void DelTimer(EventLoop *loop, void *timerHandle) {
     for (auto it = loop->timers.begin(); it != loop->timers.end(); ++it) {
       if (it->timerId == appleTimerId) {
         loop->timers.erase(it);
+        // Fired before the cancel (ENOENT above): exactly one orphan event
+        // is still owed to a harvest site. A firing-list hit below needs
+        // no record - the event was already consumed by the drain that
+        // staged the entry.
+        if (firedBeforeCancel && loop->expectedOrphans.size() < kExpectedOrphanCap) {
+          loop->expectedOrphans.insert(appleTimerId);
+        }
         resolved = true;
         break;
       }
