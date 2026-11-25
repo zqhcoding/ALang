@@ -884,3 +884,16 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
   守卫 `tests/class/test_class_tensor_member_const_init.al`——坏脚本无法存活于守卫自身
   编译单元，父进程写临时文件、子解释器运行、断言 AL2001 文案出现且成功标记缺席；
   class 58/58 ×3 轮全绿。
+- **#277 → resolved（2026-11-25 Windows 实机验收）**：Windows rename/removeFile 独占
+  打开探测身份重戳（f0c3984f0）实机验收通过——`test_fs_sharing_violation_identity.al`
+  三轮全绿，fs 类目 34/34 ×3 轮全绿。11-20 实机门禁重开的断言门槛（rename-over-open
+  报 FileInUseError）关闭。
+- **#319 → resolved（2026-11-25 Windows 实机验收 + 守卫极性修正）**：write 计数契约实机
+  实测通过（空载荷 0 / "a\0bc" 4 / 尾 NUL 2）；wait 生命周期面维持 fixture 可移植性定性。
+  守卫 `test_pty_write_str_nul.al` 首轮三轮全红暴露 **fixture kill 兜底极性写反**——
+  `if !sh.poll()` 只在子进程已死时 kill（poll() 语义 true=存活），Windows 上 `exit\r\n`
+  命中 ConPTY 输入丢失面（#134 家族）→ cmd 存活 → 兜底不触发 → wait() INFINITE 挂死
+  （阻塞 native 不可抢占，watchdog 击杀）；POSIX exit 总能落地故从未暴露。极性修正后
+  Windows 5/5 直跑 + POSIX 复验通过。pty 类目残面：conpty_repaint 2/3 红为 #134 已定性
+  OS 面（守卫 Windows 保持红态），wait_coro/rawmode_off_on_cycle 各 1/3 红为已知计时
+  抖动族，按既有面记录。

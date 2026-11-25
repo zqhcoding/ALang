@@ -8,7 +8,7 @@
   (2) `pty.write(str)`（含 NUL 场景）不返回写入字节数，脚本拿到
   `<unknown>`——守卫断言 `n == 4` 失败，返回值契约在 Windows 上缺失。
 - **日期**: 2026-11-24（Windows 基线门禁复跑抓获，三个连续轮一致失败）
-- **状态**: **fixed（2026-11-24 红方拆解定性，待 Windows 实机验收）**——两个
+- **状态**: **resolved（2026-11-25 Windows 实机验收）**——两个
   「缺口」一根因不同：
   (1) wait 生命周期**改判 fixture 可移植性问题**（非产品缺陷）：Windows
   臂用 `cmd.exe /c exit 7`（立即退出）而 POSIX 臂有 `sleep 0.8`，0.062s
@@ -19,6 +19,16 @@
   MakeInt(total)。
   (2') 附带核实：Windows 臂未注册 writeBytes（POSIX 有）——独立缺口，
   不在本单范围，下游需要时另立单。
+  实机验收（2026-11-25）：fs/pty 聚焦套件三轮，fs 全绿；pty 类目中
+  `test_pty_wait_coro.al` 2/3 绿（残面为已知计时抖动族），write 计数契约
+  实测通过。守卫 `test_pty_write_str_nul.al` 首轮三轮全红——**fixture 的
+  kill 兜底极性写反**（`if !sh.poll()` 只在子进程已死时 kill，活的子进程
+  等不到兜底；poll() 两平台语义一致 = true 存活）：Windows 上 `exit\r\n`
+  命中 ConPTY 输入丢失面（#134 家族，~25% 丢失率）→ cmd 未收到 exit →
+  存活 → 兜底不触发 → `wait()` INFINITE 挂死（阻塞 native 不可抢占，
+  watchdog 击杀）；POSIX 上 exit 总能落地故从未暴露。守卫极性已修正
+  （读循环与 kill 均按「存活」判定），Windows 主机 5/5 直跑 + POSIX 臂
+  复验通过；macOS 臂跑法同步受益（exit 落地即退出读循环，不再烧满 5s）。
 
 ## 观测行为（实测，Windows 11，bea52460）
 

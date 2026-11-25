@@ -31,13 +31,16 @@ assert(n2 == 2, %"pty.write str trailing NUL should deliver 2 bytes, returned: {
 
 sh.write("exit\r\n")
 deadline = time.timeMs() + 5000
-while time.timeMs() < deadline && !sh.poll() {
+while time.timeMs() < deadline && sh.poll() {
     sh.read(50)
 }
-if !sh.poll() {
+if sh.poll() {
     # ConPTY input delivery is lossy while the child is producing output
     # (the DA1 comments in the adapter), so the exit line may not have
-    # landed. Force the teardown instead of blocking wait() forever.
+    # landed. Force the teardown instead of blocking wait() forever -
+    # wait() parks the VM thread in an un-preemptible native call, and
+    # poll() reports true while the child is alive, so the kill must fire
+    # on a live child only.
     sh.kill()
 }
 sh.wait()
