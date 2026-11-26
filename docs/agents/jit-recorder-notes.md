@@ -1,15 +1,54 @@
 # Agent Reference: JIT Trace Recorder Notes
 
-Hard-won findings from the M-4 investigation. Read BEFORE touching the JIT
+Findings recorded during the M-4 investigation. Read this page before touching the JIT
 trace recorder (lang/c/vm TraceRecorder / IR recording), the inliner, or
-side-exit resume points. These are invariants -- violating them reintroduces
-recorded traces with corrupted state.
+side-exit resume points. Each item below is an invariant. Violating one reintroduces
+recorded traces that carry corrupted state.
 
-## JIT Trace Recorder Notes (hard-won, from the M-4 investigation)
+## JIT Trace Recorder Notes (recorded during the M-4 investigation)
 
-- **`TraceRecorder::currentPc_` is the recording instruction's bytecode pc PLUS ONE**: the dispatch loop pre-increments `frame_->pc` (`frame_->pc = ip_ - instsBase` after `++ip_`) before `RecordInstruction` runs. `currentPc_ - 1` is the guarded instruction's own pc; `currentPc_` is its fall-through. Misreading this caused an off-by-one resume during the M-4 fix (the then-branch's first instruction was silently skipped).
-- **The interpreter's operand stack is frozen at loop-head depth for the entire compiled run** (compiled traces receive only `vars` + `Frame`). A side-exit resume pc is sound only if (a) the bytecode model's stack depth there equals the loop-head depth — any deeper pops values that were never pushed — and (b) nothing between the resume pc and the guard re-executes a statement the compiled trace already committed (a replayed store or fallback call silently corrupts state; observed: an accumulator incremented once per deopt on top of the compiled execution). New mid-body guards must route through `TraceRecorder::SafeResumePc()` — never hand-pick `currentPc_-1` / `startPc_`.
-- **Fallback call results (`IR_CALL_METHOD_RUNTIME`) are raw IR_VOID slots**: the result's runtime type is unknowable at record time. Raw bits flow soundly through stores (`CompileStoreLocal`'s IR_VOID branch); arithmetic/compare/attr-store consumers abort recording at their type checks. Never "type" a fallback result (IR_INT + tag guard) — a runtime type flip makes the guard fail every iteration → per-iteration deopt churn with loop-head replay.
-- **Hook asymmetry between dispatch paths**: hot instructions have inline `do_hot_*` copies inside `RunCoroSlice`; cold ones go through `dispatch_table` to the full handlers. A recorder hook placed only in a cold handler creates shape-dependent behavior — the taken-branch abort hook in `COMPARE_JUMP_INST` permanently untraceable-ed every loop whose recorded iteration took a non-fused compare (stack operands) while fused compares (hot copies, no hook) traced fine. Recorder hooks belong in the dispatch loop before dispatch or inside `RecordInstruction`.
-- **Tracing is selective — assert traced-ness, don't assume it**: module-frame loops never trace (b0f21b8 gate); direct local-attr loads abort (no flat-attr mapping in caller bytecode); stack-receiver method calls are not whitelisted; fallback results consumed by arithmetic/compares abort. A module-level "fully traced E2E" test silently degrades to interpreter-only — this rotted `test_float_attr_box_guard` and `test_jit_dump_output` undetected. Mark traced-coverage tests with a `<test>.al.jitdump` marker (the harness adds a `--jit-dump` run and the `.expected` "Trace IR" pattern must match).
-- **Debugging order for trace coverage**: `TraceRecorder::Abort` logs at error level with the reason, loop key, and positions — plus `--jit-dump` IR dumps (only printed for traces that actually compile; module-level loops print nothing). lldb as the fallback: breakpoints on `TraceRecorder::Abort` / `VM::HandleJitSideExit`, args in registers (x0=this, x1=codeIndex, x2=resume pc, x3=exitId).
+- `TraceRecorder::currentPc_` equals the bytecode pc of the instruction being recorded,
+  plus one. The dispatch loop pre-increments `frame_->pc` (`frame_->pc = ip_ - instsBase`
+  after `++ip_`) before `RecordInstruction` runs, so `currentPc_ - 1` is the pc of the
+  guarded instruction itself, and `currentPc_` is its fall-through. Misreading this caused
+  an off-by-one resume during the M-4 fix: the first instruction of the taken branch was
+  silently skipped.
+- The interpreter's operand stack stays at the loop-head depth for the entire compiled
+  run, because a compiled trace receives only `vars` + `Frame`. A side-exit resume pc is
+  sound only under two conditions. First, the bytecode model's stack depth at that point
+  must equal the loop-head depth; a deeper position pops values that were never pushed.
+  Second, nothing between the resume pc and the guard may re-execute a statement the
+  compiled trace already committed; a replayed store or fallback call silently corrupts
+  state. This was observed once: an accumulator was incremented once per deopt on top of
+  the compiled execution. New guards in the loop body must route through
+  `TraceRecorder::SafeResumePc()`, never a hand-picked `currentPc_-1` or `startPc_`.
+- The result of a fallback call (`IR_CALL_METHOD_RUNTIME`) is a raw IR_VOID slot, because
+  the result's runtime type is unknowable at record time. The raw bits flow soundly
+  through stores (the IR_VOID branch of `CompileStoreLocal`); arithmetic, compare, and
+  attribute-store consumers abort recording at their type checks instead. Never assign a
+  recorded type to a fallback result (IR_INT plus a tag guard): if the runtime type flips,
+  the guard fails on every iteration, which turns into a deopt and loop-head replay per
+  iteration.
+- The two dispatch paths handle recorder hooks differently. Hot instructions have inline
+  `do_hot_*` copies inside `RunCoroSlice`, while cold instructions go through
+  `dispatch_table` to the full handlers. A recorder hook placed only in a cold handler
+  produces behavior that depends on the instruction shape. The taken-branch abort hook in
+  `COMPARE_JUMP_INST` once permanently marked every loop untraceable whose recorded
+  iteration took a non-fused compare (stack operands), while loops using fused compares
+  (the hot copies, which have no hook) traced fine. Place recorder hooks in the dispatch
+  loop before dispatch, or inside `RecordInstruction`.
+- Tracing is selective, so a test must assert that a loop actually traced instead of
+  assuming it. Module-frame loops never trace (the gate from b0f21b8). Direct
+  local-attribute loads abort recording (the caller bytecode has no flat-attribute
+  mapping). Method calls with a stack receiver are not on the whitelist. Fallback results
+  consumed by arithmetic or comparisons abort recording. A module-level test that claims
+  "fully traced E2E" can silently degrade to interpreter-only execution; that is how
+  `test_float_attr_box_guard` and `test_jit_dump_output` went stale undetected. Mark
+  trace-coverage tests with a `<test>.al.jitdump` marker: the harness then adds a
+  `--jit-dump` run, and the "Trace IR" pattern in the `.expected` file must match.
+- When debugging trace coverage, start with the logs. `TraceRecorder::Abort` logs the
+  abort reason, loop key, and positions at error level, and `--jit-dump` adds IR dumps,
+  though dumps are only printed for traces that actually compile; module-level loops
+  print nothing. If the logs are not enough, use lldb as the fallback: set breakpoints on
+  `TraceRecorder::Abort` and `VM::HandleJitSideExit`, and read the arguments from
+  registers (x0=this, x1=codeIndex, x2=resume pc, x3=exitId).

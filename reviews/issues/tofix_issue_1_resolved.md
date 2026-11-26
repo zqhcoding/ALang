@@ -39,7 +39,7 @@
 | `[1,2,3][0:2]` | `[1, 2]`（len==2） |
 | `"abcdef"[0]` | `"a"` |
 | `[1,2,3].len`、`"a,b".split(",")[1]`、`([1,2,3])[1]` | 正常 |
-| 回归：operators / basic / string / list / array / dict 等 категорий | 无新增失败 |
+| 回归：operators / basic / string / list / array / dict 等类目 | 无新增失败 |
 
 ## 备注（对问题单的回应）
 

@@ -1,25 +1,25 @@
 # Issue #289 — [vm/gc] 弱容器包装对象提前释放：test_gc_weak_containers 在 ASan 构建确定性 use-after-poison（WeakWrapperDead 读已释放包装头）
 
-- **分类**: 运行时（GC × 弱容器包装对象生命周期）——内存安全
-- **风险**: **高**——ASan 构建确定性崩溃（3/3）；release 下为静默读已释放内存（读
-  `weakData->referent` 悬垂指针），弱值字典/弱键字典的存活判定可能在真实工作负载
-  下误判（has/get/len 的 prune 语义失真，最坏情形访问已重用槽位的伪 weakData）。
-  2026-11-11 蓝军审计门禁同测试 ASan ×5 全绿——回归落在 2026-11-11..11-16 窗口
-  （嫌疑面：collector 接缝重构 / 显式 collect 语义 / gc 拆分，见下）。
-- **日期**: 2026-11-16（蓝军审计轮聚焦门禁发现）
-- **状态**: **resolved（2026-11-16 红方闭环）**。修复提交：弱容器包装注册表
-  （`WeakContainerData::wrapperFor`）改为**持有每个包装对象一个真实引用单位**
-  （插入 GcRef、清理 erase+GcUnref、容器析构统一释放），审计台账同步计入该
-  注册表。红方探针实证的根因与蓝军假设（collect trial deletion 误判）不同：
-  崩溃轮 **gc rounds: (none collected yet)——无任何 collect 运行**，包装对象
-  由 rc 路径释放（free 环 `path=rc` 批量记录），释放点回溯钉定为
-  `WeakContainerPrune` 的死键收集向量析构——prune 释放内层容器条目后，
-  `dead` 向量的作用域末尾析构把包装对象最后一个单位放掉（rc→0 → slab 封毒），
-  随后的 stale-map 清理循环按裸借用解引用已释放包装头。raw 借用与 prune 自身
-  的释放序列结构性冲突，map 持单位后死检查解引用始终安全。验收：
-  `test_gc_weak_containers.al` 恢复绿 + 新守卫
-  `test_gc_weak_wrapper_map_ownership.al`（修复前必红的精确崩序）+
-  `test_gc_weak_container_stress.al`（四形态 churn × 显式 collect 压力）。
+- **分类**: 运行时（GC × 弱容器包装对象生命周期），内存安全
+- **风险**: **高**。ASan 构建确定性崩溃（3/3）；release 构建下是静默读已释放内存
+  （`weakData->referent` 悬垂指针），弱值字典与弱键字典的存活判定可能在真实工作负载
+  下误判（has/get/len 的 prune 语义失真，最坏情况访问到已被重用槽位上的伪 weakData）。
+  2026-11-11 蓝军审计门禁在同测试上 ASan ×5 全部通过，这次回归出现在 2026-11-11..11-16 窗口内
+  （嫌疑改动：collector 接缝重构、显式 collect 语义、gc 拆分，见下）。
+- **日期**: 2026-11-16（蓝军审计轮的门禁检查中发现）
+- **状态**: resolved（2026-11-16 红方闭环）。修复提交：弱容器包装注册表
+  （`WeakContainerData::wrapperFor`）改为为每个包装对象持有一个真实引用单位
+  （插入时取 GcRef、清理时 erase+GcUnref、容器析构时统一释放），审计记录同步把该
+  注册表计入。红方探针实证的根因与蓝军假设（collect 的 trial deletion 误判）不同：
+  崩溃那一轮 **gc rounds: (none collected yet)，没有执行过任何 collect**，包装对象
+  是经 rc 路径释放的（free 环里成批的 `path=rc` 记录）。释放点回溯固定到
+  `WeakContainerPrune` 的死键收集向量析构：prune 释放内层容器条目后，
+  `dead` 向量在作用域末尾析构，把包装对象的最后一个引用单位放掉（rc→0，slab 封毒），
+  随后的 stale-map 清理循环再用裸借用解引用已释放的包装头。裸借用与 prune 自身的
+  释放序列存在结构性冲突；map 承担持有引用之后，死检查的解引用始终安全。验收：
+  `test_gc_weak_containers.al` 恢复通过，加上新守卫
+  `test_gc_weak_wrapper_map_ownership.al`（修复前必然失败的精确崩溃序列）与
+  `test_gc_weak_container_stress.al`（四形态 churn（反复创建并丢弃对象）× 显式 collect 压力）。
 
 ## 观测行为（实测，2026-11-16 本机 macOS arm64 ASan 构建，HEAD c381833c）
 
@@ -32,30 +32,31 @@ READ of size 8 at 0x0001060bf7c0 thread T0
        (output/bin/al:arm64+0x100350914)
 ```
 
-符号核验（nm）：`WeakWrapperDead` @ 0x1003508d4 → pc = 函数 +0x40，即
-`w->weakData->referent.load()` 的 8 字节指针读——**`w`（弱包装对象）已进 slab
-封毒区**（#190 修复后 ASan 构建的 carve 封毒无条件生效，free 路径封毒 → 读已
-释放槽位即 use-after-poison）。套件聚焦轮同类目其余测试全绿
-（test_gc_weak_container_operators PASS、test_gc_weakref PASS）——仅此一测触发。
+符号核验（nm）：`WeakWrapperDead` @ 0x1003508d4，pc = 函数起始 +0x40，正好是
+`w->weakData->referent.load()` 的 8 字节指针读。这说明 `w`（弱包装对象）已经进了 slab
+封毒区：#190 修复后，ASan 构建的 carve 封毒无条件生效，free 路径会先封毒，读已
+释放槽位立即触发 use-after-poison。套件聚焦轮里同类目其余测试都通过
+（test_gc_weak_container_operators PASS、test_gc_weakref PASS），只有这一个测试触发。
 
 ## 影响
 
 弱容器四形态（WeakValueDict/WeakKeyDict/WeakValueSet/WeakKeySet）的包装对象
-存活判定读已释放内存：prune/has/get/len 的死活判定依赖 `referent` 读值，悬垂读
-使判死/判活结果未定义；且包装对象槽位重用后可伪造成任意对象头。
+存活判定会读已释放内存：prune/has/get/len 的死活判定依赖 `referent` 的读值，悬垂读
+使判死或判活的结果未定义；并且包装对象的槽位被重用后，可以伪装成任意对象头。
 
 ## 根因方向（蓝军）
 
-窗口内 gc 系列提交改变了自动 collect 的可达性语义：显式 root-marked cycle
+窗口内的 gc 系列提交改变了自动 collect 的可达性语义：显式 root-marked cycle
 collection（`1ab3ded0`，GcMarkRoots + 全部未标记对象进 trial deletion）、
-candidate pin 旗标（`448e27ec` 种子化）、collector 接缝重构（`961c7fb9`）与
-gc 单体拆分（`d2f42a53`）。弱包装对象（WeakMakeWrapper 产物，被容器条目与
-`wrapperFor` 注册表双引用）若在某轮 trial deletion 中不被任何根面锚定且
-candidate pin 判定失误，即被整对象释放（含 weakData）；此后容器操作按既有
-引用读其头。**嫌疑提交按嫌疑度排序**：`1ab3ded0` / `448e27ec` / `62b87c10`
-（collect 语义）> `961c7fb9` / `d2f42a53`（拆分/接缝，声称零逻辑变更）。
-修复面：weakData 持有者（wrapper）在 collect 的 candidate 判定中显式豁免或
-由容器注册表锚定；回归面为弱容器族全测试 + 显式 collect 混合弱容器守卫。
+candidate pin 标志（`448e27ec` 种子化）、collector 接缝重构（`961c7fb9`）与
+gc 单体拆分（`d2f42a53`）。弱包装对象是 WeakMakeWrapper 的产物，被容器条目和
+`wrapperFor` 注册表双重引用。如果它在某轮 trial deletion 中不被任何 GC 根锚定，
+而 candidate pin 的判定又失误，它就会被整体释放（连 weakData 一起）；之后
+容器操作仍按既有引用去读它的头。**嫌疑提交按嫌疑度排序**：`1ab3ded0` / `448e27ec` / `62b87c10`
+（collect 语义）大于 `961c7fb9` / `d2f42a53`（拆分与接缝，声称零逻辑变更）。
+修复方向：在 collect 的 candidate 判定中显式豁免 weakData 的持有者（wrapper），
+或者由容器注册表把它锚定。回归验证范围：弱容器一族的全部测试，加上
+显式 collect 与混合弱容器的新守卫。
 
 ## 复现命令
 
@@ -69,13 +70,13 @@ output/bin/al tests/gc/test_gc_weakref.al
 
 ## 复现测试用例
 
-- 现存守卫即复现：`tests/gc/test_gc_weak_containers.al`（2026-11-11 ASan ×5 绿，
-  现确定性红——修复验收 = 本测恢复绿 + 弱容器族 + 显式 collect 混合形态新守卫）。
+- 现存守卫本身就是复现用例：`tests/gc/test_gc_weak_containers.al`（2026-11-11 在 ASan 下
+  跑 5 轮都通过，现在确定性失败。修复验收 = 本测试恢复通过 + 弱容器一族 + 显式 collect 混合形态新守卫）。
 
 ## SPEC 引用
 
-SPEC §15.5 弱容器（弱侧死亡语义：死条目消失、活条目解析存活值——判死依赖
-referent 读值，读已释放包装使语义不可定义）；§22.3 Slot/GC 引用计数。
+SPEC §15.5 弱容器（弱侧死亡语义：死条目消失、活条目解析出存活值。判死依赖
+referent 的读值，读到已释放的包装对象会让语义无法定义）；§22.3 Slot/GC 引用计数。
 
 ## 源码证据
 

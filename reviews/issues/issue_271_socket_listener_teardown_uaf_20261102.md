@@ -1,15 +1,16 @@
 # Issue #240 — [socket/内存安全] 关闭带活跃已接受连接的监听端时 UAF 崩溃
 
-- **类目**：socket / 内存安全（use-after-free）
-- **风险**：高（fire-and-forget 监听是 SPEC 背书的推荐形态，回显后立即关监听即可能触发）
-- **日期**：2026-11-02
-- **状态**: resolved（2026-11-07 蓝军验收通过：守卫 test_socket_listener_close_active.al 于 socket 聚焦 25/25 ×4 全绿；LangModuleApi 句柄化解耦复核无回归）
+- 类目：socket / 内存安全（use-after-free）
+- 风险：高。fire-and-forget（创建后丢弃句柄、让监听持续运行）的监听方式是 SPEC 推荐的形态，回显之后立即关闭监听就可能触发本崩溃。
+- 日期：2026-11-02
+- 状态: resolved。2026-11-07 蓝军验收通过：守卫 test_socket_listener_close_active.al 在 socket 聚焦运行中 25/25，连续 4 轮全绿；LangModuleApi 句柄化解耦复核无回归。
 
 
 ## 现象（实测）
 
-监听端 `tcpListen` + 客户端连接/回显/关闭后，立刻 `udpClose(srv)` 关闭监听端，
-约 1/5 概率 SIGSEGV，崩在 `OnClientReadEvent`（事件分发解引用监听 ctx）。
+监听端用 `tcpListen` 建立，客户端完成连接、回显、关闭之后，立刻调用 `udpClose(srv)`
+关闭监听端，约 1/5 的概率出现 SIGSEGV，崩溃点在 `OnClientReadEvent`（事件分发时
+解引用监听端的 ctx）。
 
 ## 复现命令（临时目录内，任意 127.0.0.1 高位端口）
 
@@ -23,20 +24,21 @@
 # 重复 ~5 轮观察偶发 SIGSEGV
 ```
 
-崩溃日志（取证会话产物，不入库）关键帧：
-`OnClientReadEvent` → 解引用 `listenerCtx->langApi`，故障地址 `0x4d` 量级（空槽偏移）。
+崩溃日志的关键帧如下（日志是现场排查会话的产物，不入库）：
+`OnClientReadEvent` 解引用 `listenerCtx->langApi`，故障地址在 `0x4d` 量级，即空槽的偏移。
 
 ## 影响
 
-服务收尾路径（stop → close）偶发进程崩溃；与 SPEC §12.3.2 的
-「fire-and-forget：裸表达式创建后丢弃句柄，监听持续工作」契约冲突的收尾期窗口。
+服务收尾路径（stop 之后 close）会偶发进程崩溃。SPEC §12.3.2 允许
+「fire-and-forget：裸表达式创建后丢弃句柄，监听持续工作」；本问题正是这种用法下
+关闭监听时出现的收尾窗口，与该契约冲突。
 
 ## 根因方向
 
-`socket_adapter.cc`：已接受客户端 fd 的事件 watcher 以**监听端 SocketContext**
+`socket_adapter.cc`：已接受客户端 fd 的事件 watcher 把监听端的 SocketContext
 作为回调 user-data 注册（`:1054` 附近）；`TearDownListenerCtx` 在 `udpClose`
-时释放该 ctx（`:173-189`），但客户端 fd 的 watcher 仍处于 armed 状态，下一轮
-事件分发 `OnClientReadEvent` 解引用已释放的监听 ctx（`:1020-1022`）。
+时释放这个 ctx（`:173-189`），而客户端 fd 的 watcher 仍处于 armed 状态，下一轮
+事件分发的 `OnClientReadEvent` 就解引用了已释放的监听 ctx（`:1020-1022`）。
 
 ## 修复方向
 

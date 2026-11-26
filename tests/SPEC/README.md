@@ -15,8 +15,8 @@ tests/SPEC/<chapter>_<name>/<section>_<name>/<subsection>_<name>/test_<purpose>.
   must be updated
 - **Spec mismatch tracking**: If the implementation disagrees with the spec (test passes
   with spec-expected behavior but implementation does something different), the divergence
-  is recorded as diagnostic output in the guard and tracked in a `reviews/issues/` ticket -
-  no in-comment pending-work markers
+  is recorded as diagnostic output in the guard and tracked in a `reviews/issues/` ticket;
+  no pending-work markers are kept in code comments
 
 ## Maintenance Rules
 
@@ -68,13 +68,13 @@ spec restructure into the 5-part / 25-chapter layout).
 
 ## Known partial coverage
 
-- 20_governance tests are subprocess-shaped (the gate/budget/quota flags are
-  host-injected CLI state): each runs a gated child via os.popen with `2>&1`
+- 20_governance tests each run as a child process (the gate/budget/quota flags are
+  CLI state injected by the host): each runs a gated child via os.popen with `2>&1`
   and asserts on the combined stream. Diagnostics render on stderr (§8.2.1),
   so the combined capture is required by the assertions.
 - The guiding-error families (for-in separator, catch parens, void/co/output
-  aliases, set toList, string repeat) are guarded by pattern pins in
-  tests/error/ (the SPEC runner asserts exit codes, not message shapes).
+  aliases, set toList, string repeat) are guarded in tests/error/ by tests that
+  pin the message patterns (the SPEC runner asserts exit codes, not message shapes).
 - Error-code prefixes ([AL1001]/[AL2001]/[AL3001]) are pinned in
   tests/error/test_error_code_prefix*.al for the same reason.
 
@@ -85,13 +85,14 @@ listed here.
 
 - **14.11 协程限制** — every claim is an absence ("无 channel", no cancel/send/recv),
   a racy demonstration (non-atomic counter writes), or an implementation-internal
-  fact (JIT yield blindness, FILE* sync). None can be positively asserted in a
-  green single-file test; the testable positive contracts are covered by
-  14_coroutine/8_state and siblings.
+  fact (the JIT trace does not observe yield points, FILE* synchronization). None
+  can be positively asserted in a green single-file test; the testable positive
+  contracts are covered by 14_coroutine/8_state and siblings.
 - **19.3.1 `AL_VM_WATCHDOG`** — verifying it requires setting the env var before
-  process start, running a deliberately hanging child, and asserting the child
-  dies. SPEC .al tests cannot spawn the interpreter (no reliable binary path)
-  and a self-hanging test would itself time out as FAIL. Harness-level concern.
+   process start, running a deliberately hanging child, and asserting the child
+   dies. SPEC .al tests cannot spawn the interpreter (no reliable binary path)
+   and a self-hanging test would itself time out as FAIL. This is a harness-level
+   concern.
 - **19.4 `AL_LOG_*` 日志配置** — the C++ logger reads AL_LOG_* in a static
   initializer before main() runs, so in-language `os.setEnv` cannot influence
   it. The correct coverage layer is the C++ UT suite tests/ut/log/ (env parsing,

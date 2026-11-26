@@ -1,23 +1,23 @@
 # tofix_issue_202 — ASan 构建纯 ALang 热路径超线性退化：环收集轮 O(n²) 成员扫描（红方处置）
 
-- **状态**: tofix（落树待验收）
+- **状态**: tofix（已合入主线，待验收）
 - **处置日期**: 2026-10-26
-- **关联**: #206（同提交；蓝军审计已定案两者同根因域——`8008807b` 环收集器
+- **关联**: #206（同提交；蓝军审计已定案两者同根因域：`8008807b` 环收集器
   默认化暴露 `CycleRound` 的二次方轮成本）
 
 ## 根因（采纳蓝军审计定案）
 
-蓝军三臂 A/B + 零构建甄别：回归窗口 bisect 至 `8008807b`（环收集器默认翻转），
-翻转前与 `AL_GC_CYCLE=0` 同速线性——元凶是环收集器模式本身，非 wait points/
+蓝军三臂 A/B + 零构建甄别：回归窗口 bisect（二分定位）至 `8008807b`（环收集器默认翻转），
+翻转前与 `AL_GC_CYCLE=0` 同速线性，根因是环收集器模式本身，而非 wait points/
 USR2/forensics。超线性机制：lex 循环每字节产一事件，整 chunk 事件在 Feed 末
-一次性死亡 → 单个收集轮出现 island ≈ processed ≈ 65536 的巨岛 →
+一次性集体死亡，单个收集轮出现 island ≈ processed ≈ 65536 的超大规模成环结构，
 `CycleRound` 的 `isSnapshot`/`inIsland` 嵌套线性成员扫描（gc_cycle.cc 原
 297-309/355-368）为 O(island × processed)，ASan 插桩放大约 20×。常数项 2×
-为环模式每对象簿记的 ASan 放大（不在本单修复面）。
+为环模式每对象记账操作在 ASan 下的放大（不在本工单修复范围）。
 
 ## 修复
 
-`CycleRound` 两处成员判定改哈希集合（与 #206 的旗标修复同提交）：
+`CycleRound` 两处成员判定改哈希集合（与 #206 的标志位修复同提交）：
 
 1. safe 交叉检查的 `isSnapshot`：`processedSet`（`std::unordered_set`，随
    processed 入列同步插入）O(1) 命中，替代对 `processed` 的逐成员线性扫描；
@@ -29,8 +29,8 @@ USR2/forensics。超线性机制：lex 循环每字节产一事件，整 chunk �
 
 ## 验证
 
-- 修复判据（单内）：ASan 下微标本回到线性（`AL_MICRO_CHUNKS=16` ≤ ~60s）。
-  本机 macOS 面以 release 轮次账本代理验证：111k 节点单轮 mark 相位 85ms
+- 修复判据（工单内）：ASan 下微基准样本回到线性（`AL_MICRO_CHUNKS=16` ≤ ~60s）。
+  本机 macOS 侧以 release 构建的轮次记账记录做代理验证：111k 节点单轮 mark 相位 85ms
   （修复前 2.3s@128k，O(n²) 项已消除）；ASan 臂复测随 Linux 会话补录（权威
   泄漏门禁平台）。
 - 上游判据 ut_event.al 300s 预算内完成：属下游（ATUI）实机会话，待下游复跑。

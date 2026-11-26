@@ -15,9 +15,9 @@
 
 | 文件 | 变更 |
 |---|---|
-| `compiler.h` | `strLen` 注释扩展为 bytes/str/fstr；新增 `ConstantString(cons)` 辅助（strLen 非零按长度取，零回退 strlen——标识符名常量不可能含 NUL，回退精确，空串两种方式等价） |
+| `compiler.h` | `strLen` 注释扩展为 bytes/str/fstr；新增 `ConstantString(cons)` 辅助（strLen 非零按长度取，零回退 strlen；标识符名常量不可能含 NUL，回退精确，空串两种方式等价） |
 | `compiler.cc` | CompileLiteral str/fstr 记录 `strLen = value.size()`；类属性字面量默认值、默认参数同；4 处 re-intern 站点改 `InternString(ConstantString(...))`（原隐式转换正是截断点）；`FindConstantIndex` str/fstr 去重改 `ConstantString(cons) == str`（原 strcmp 去重使 `"a\0b"` 与 `"a"` 碰撞）；`StabilizeModuleCodes` 两处池拷贝长度感知 |
-| `bytecode_cache.cc` | `BuildStringPool` 常量/argDefaults 收集长度感知（原截断收集导致序列化查表 not-found——实测暴露于本修复）；`SerializeConstant` 长度感知；`DeserializeConstant` 回读置 `strLen = pool[ref].size()`；Dump 两处同步 |
+| `bytecode_cache.cc` | `BuildStringPool` 常量/argDefaults 收集长度感知（原截断收集导致序列化查表 not-found，由本修复实测暴露）；`SerializeConstant` 长度感知；`DeserializeConstant` 回读置 `strLen = pool[ref].size()`；Dump 两处同步 |
 | `bytecode_cache.h` | `kCacheVersion` **保持 1 不变**：缓存格式与旧版双向兼容（字符串走长度前缀的共享池，旧缓存可读、新缓存可被旧实现读取；差异仅在含 NUL 常量的内容本身）。项目未发布、不存在线上旧缓存，不引入版本号变更；stdlib/测试缓存由 build.sh 与 run.sh 按源文件时间戳正常再生成 |
 | `gc.h` | `Intern(const char*, size_t)` 重载 |
 | `vm.cc` | `ConvertConstType` / `StabilizeConstants` / `PreInternCodeStringConstants` 三处 intern 改 `Intern(ConstantString(cons))` |
@@ -28,12 +28,12 @@
 |---|---|
 | `vm.cc CompareSlots` | string_view(c_str()) → 按 `GcStrData::data()/size()` 全字节视图比较 |
 | `vm.h COMPARE_OP` | strcmp → `GcStrData::compare`（basic_string，char_traits memcmp 语义；interned 指针相等快路径保留） |
-| `vm.cc RunCoroSlice` 热路径 | 等长分支 strcmp → `memcmp`（与该分支既有的首字节**无符号**比较一致） |
+| `vm.cc RunCoroSlice` 热路径 | 等长分支 strcmp → `memcmp`（与该分支既有的首字节无符号比较一致） |
 | `vm.cc InstCompareLocalConstJumpFalse` | 对常量侧按 `strLen`（或 strlen 回退）+ memcmp 全内容比较 |
 | `vm.cc list contains/indexOf`（4 处）| `strcmp == 0` → `data == data` |
 | `vm.cc sort/min/max`（3 处）| `strcmp < 0` → `data < data` |
 
-**行为变化说明**：strcmp 按有符号 char 比较，memcmp/char_traits 按无符号——对含 ≥0x80 字节的字符串**排序**结果有变：新序 = UTF-8 码位序（CJK 排在 ASCII 后，符合直觉且与 x86 JIT 首字节无符号比较一致）；无相等性判断之外的测试钉住旧序，套件全绿。等值/不等值对 NUL 自由字符串零变化。
+**行为变化说明**：strcmp 按有符号 char 比较，memcmp/char_traits 按无符号。对含 ≥0x80 字节的字符串，排序结果有变：新序 = UTF-8 码位序（CJK 排在 ASCII 后，符合直觉且与 x86 JIT 首字节无符号比较一致）；相等性判断之外没有测试依赖旧排序，套件全绿。等值/不等值判断对不含 NUL 的字符串零变化。
 
 ## 验证记录（macOS arm64 / Apple M4，2026-09-10）
 

@@ -1,15 +1,16 @@
 # Issue #120 — [SPEC 测试基建/低] `delay_server.py` Python mock server 违反 dogfooding 铁律
 
 - **分类**: 测试基建（SPEC §12.3.3 http 客户端超时测试的 fixture 服务）
-- **风险**: **低**（功能正确但违反 AGENTS.md「Test / Helper Scripts Must Be ALang」
-  硬性约束；且存在固定端口碰撞面）
+- **风险**: 低（功能正确，但违反 AGENTS.md「Test / Helper Scripts Must Be ALang」
+  的硬性约束；另外固定端口可能与本机其他程序冲突）
 - **日期**: 2026-10-02
-- **状态**: resolved（2026-10-02 蓝军验收通过：#123 修复解锁后迁移完成——delay_server.al
-  落盘（PyFloatStr 保真 + lifetimeSec 自终止）并入 SPEC 套件，`test_http_timeout.al`
-  四段断言全过含重叠窗口真并发；全量双轮 SPEC 段全绿；`tofix_issue_120_resolved.md`）
-- **历史**: open（迁移方案已定案并完成首版实现；实施受阻于新立 **#123**——
-  ALang 版 fixture 的重叠延迟请求在单实例 http.server 内串行化，
-  test_http_timeout 步 4 超时；Python fixture 暂留，待 #123 修复后重启迁移）
+- **状态**: resolved（2026-10-02 蓝军验收通过。#123 修复后迁移完成：delay_server.al
+  写入支持目录（PyFloatStr 保真 + lifetimeSec 自终止），并入 SPEC 套件；
+  `test_http_timeout.al` 四段断言全部通过，其中包括重叠窗口的真并发场景；
+  SPEC 全量套件连续两轮全绿；见 `tofix_issue_120_resolved.md`）
+- **历史**: open（迁移方案已定案并完成首版实现。实施受阻于新立 #123：
+  ALang 版 fixture 的重叠延迟请求在单实例 http.server 内被串行化，
+  test_http_timeout 步 4 超时。Python fixture 暂留，待 #123 修复后重启迁移）
 
 ## 复现测试用例
 
@@ -37,7 +38,7 @@ AGENTS.md「Test / Helper Scripts Must Be ALang (dogfooding)」：mock server
 自 `delay_server.py` 实测锁定，迁移版必须逐字保真：
 
 - 路径 `/delay/<seconds>`：延迟 `<seconds>` 秒后响应 200，body
-  `ok-sleep-<seconds>`，其中 `<seconds>` 为 **Python `str(float)` 形态**
+   `ok-sleep-<seconds>`，其中 `<seconds>` 为 Python `str(float)` 形态
   （整数秒渲染为 `3.0` 而非 `3`——ALang `str(3.0)` 渲染为 `3`，需在
   fixture 内补 `.0` 后缀逻辑，实测 `test_http_timeout.al` 断言
   `body == "ok-sleep-3.0"`）；
@@ -55,7 +56,7 @@ AGENTS.md「Test / Helper Scripts Must Be ALang (dogfooding)」：mock server
 2. `tests/SPEC/run.sh` 启动命令换为 `"$AL_BIN" "$SCRIPT_DIR/support/delay_server.al" "$DELAY_PORT"`；
 3. `test_http_timeout.al` 头注释路径同步；
 4. 删除 `delay_server.py`；
-5. 端口碰撞面：run.sh 增加 listener 就绪探测（探测失败立即 FAIL 并归因），
+5. 端口占用冲突：run.sh 增加 listener 就绪探测（探测失败立即 FAIL 并归因），
    端口机制本身维持现状（改随机端口属特性级，另行立单）。
 
 ## SPEC 引用
@@ -74,7 +75,7 @@ AGENTS.md「Test / Helper Scripts Must Be ALang (dogfooding)」：mock server
 
 - 2026-10-02 红方清理批次：delay_server.al 首版实现完成（http.server +
   req["path"] 解析 + 延迟响应；Python str(float) 形态经 PyFloatStr 保真；
-  顺序延迟四路径实测逐字吻合契约）。**并发形态受阻**：test_http_timeout
+   顺序延迟四路径实测逐字吻合契约）。并发形态受阻：test_http_timeout
   步 3/4 的服务端 handler 在客户端超时后仍持有派发槽，步 4 的 3s 延迟
   实测 5s+ 返回（默认超时 5s）→ 超时失败。定位为 http.server 单实例
   handler 串行化（park/自旋/流式三形态同症状，双实例对照并发正常），

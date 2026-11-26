@@ -6,26 +6,26 @@
 
 ## 根因与修复
 
-SPEC §18.6 明文 dict/set 不支持的键/元素类型（如嵌套 list）抛 TypeError、
-§10.1 键合法清单为封闭式（不含容器），实现却在所有入口放行并以对象身份
-作 hash——内容相等查找 miss、变异键搁浅条目。三个缺口：
+SPEC §18.6 明文 dict/set 不支持的键/元素类型（如嵌套 list）抛 TypeError，
+§10.1 的键合法清单为封闭式（不含容器）。实现却在所有入口放行，并以对象身份
+作 hash，结果是内容相等的查找 miss、键变异后原条目无法找回。缺口有三处：
 
-1. `dict()`/`set()` 构造（字面量同路）：键类型白名单含 `SlotObject`
-   泛指——list/dict/set 实例（均为 SlotObject）被整体放行；
+1. `dict()`/`set()` 构造（字面量走同一路径）：键类型白名单包含 `SlotObject`
+   这个泛指，list/dict/set 实例（均为 SlotObject）被整体放行；
 2. `InstStoreSubscript` dict 分支：键零校验；
 3. `dict.put()/insert()`、`set.add()`：零校验。
 
-修复：新增统一谓词 `IsLegalContainerKey`（允许 int/float/bool/str/bytes/
-type 对象/异常/非容器类实例——前五者与 type 的 hash 均为内容基；容器
-实例（listData/dictData/setData 非空）与 tensor 等其余类型拒绝），应用于
-全部入口。**不改动源码调用面之外的第三分发路径会导致漏网**——实际共修
-五处：两 intrinsic 构造、StoreSubscript dict 分支、HandleDictMethod put、
+修复：新增统一谓词 `IsLegalContainerKey`（允许 int/float/bool/str/bytes/type
+对象/异常/非容器类实例。前五者与 type 的 hash 均为内容基；容器实例
+（listData/dictData/setData 非空）与 tensor 等其余类型拒绝），并应用于
+全部入口。**只要还有一条分发路径没有覆盖，就会漏网**。本次实际共修五处：
+两 intrinsic 构造、StoreSubscript dict 分支、HandleDictMethod put、
 HandleSetMethod add，外加 `InstCallMethod`/`InstCallBuiltinMethod` 中 set.add
-的两条指针比较快路径与融合 BUILTIN_ADD 指令（先期只改 HandleSetMethod
-时探针实测 `s.add([3])` 仍经快路径放行，印证必须全路径覆盖）。
+的两条指针比较快路径与融合 BUILTIN_ADD 指令。先期只改 HandleSetMethod 时，
+探针实测 `s.add([3])` 仍经快路径放行，印证了必须全路径覆盖。
 
-bytes/type 键从「构造拒绝、下标放行」的两态统一为放行（hash/相等均为
-内容基，无搁浅问题，与 issue 修复建议一致）。
+bytes/type 键从"构造拒绝、下标放行"的两态统一为放行。两者的 hash 与相等均为
+内容基，不存在条目找不回的问题，与 issue 修复建议一致。
 
 ## 验证记录（红方）
 
@@ -35,4 +35,4 @@ bytes/type 键从「构造拒绝、下标放行」的两态统一为放行（has
   `set([1])`、`s.add([3])`、`d.put([9],1)`；合法键不回归：int/float/bool/
   str/bytes/type 对象/类实例七类键实测可写可读。
 - `test_dict_methods_battery.al`、`test_set_ops_battery.al`、
-  `test_dict_methods.al`、tests/dict、tests/set、tests/builtin 全绿。
+  `test_dict_methods.al`、tests/dict、tests/set、tests/builtin 全部通过。

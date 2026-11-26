@@ -1,7 +1,7 @@
 # 141 — [VM/内存安全] FreeAccess(Windows ASan)SlabAllocator::Refill 共享 freelist 野指针 AV(一次性,写者未定位)
 
 - **分类**: VM 内存安全(slab 堆内陈旧写 → 延迟野解引用;写者未定位)
-- **风险**: **高**(下游 GUI 应用一次性崩溃;macOS release 已现第二平台真实现场;护栏已落地,等下一次现场指纹或白盒审计命中)
+- **风险**: 高(下游 GUI 应用出现一次性崩溃。macOS release 已出现第二个平台的真实现场。护栏已实现,等待下一次现场指纹或白盒审计命中)
 - **日期**: 2026-10-08
 - **状态**: resolved（2026-11-07 蓝军验收：写者类经 #164 修复闭合（代码核验在案）；TSan 四类跨 worker 野写修复与 macOS TRAP 回归均已验收；下游 FA Windows 金丝雀复验为外部会话面，按平台受限裁定以代码审阅验收）
 
@@ -22,14 +22,14 @@ Thread T13 created by T0 here:
 
 - 行号逐位核对:崩溃二进制与 HEAD(`21280d04` 时代,含 #135 有界 refill)完全一致——`gc.h:347` 即 `for (... i < kRefillBatch && cut->next != nullptr; ...)` 共享 freelist 行走循环,`vm.cc:7538/7930` 对应当前树的 `MnStartWorkers` 调用/线程创建点。
 - 崩溃语义:`gc.h:336` 处 `chain = b.freelist->next` 读取成功且非空,`347` 行走 `cut->next` 时 AV——**共享 freelist 第 2 个节点的 `next` 指针是野值**。T13 为 M:N worker(分配线程),非清扫线程。
-- ASan 报 `access-violation` 而非 `heap-buffer-overflow`:slab 页为整块 `malloc`/`mmap`(gc.h `AllocPage`),**页内槽位之间无隔离区**,堆内腐蚀对 ASan 不可见,只有链走查踩到野指针才显形——崩溃点与腐蚀点严重解耦。
+- ASan 报 `access-violation` 而非 `heap-buffer-overflow`:slab 页为整块 `malloc`/`mmap`(gc.h `AllocPage`),页内槽位之间无隔离区。堆内腐蚀对 ASan 不可见,只有链走查踩到野指针才暴露出来。崩溃点与腐蚀点严重解耦。
 - 用户报告仅出现一次;多轮人工点击复跑(默认环境 + `AL_CO_MN=0` 对照)均未复现。
 
 ## 定位过程(2026-10-08,macOS/win-host 双平台)
 
 1. **分配器守恒性排除**:全工作负载(mem_suite 全源、事件总线 churn、exception/intrinsic churn;release/ASan × `AL_GC_THRESHOLD∈{1,64,5000,默认}` × M:N/单 worker × macOS/win-host)下 `AL_SLAB_VERIFY=1`(外部/错桶 Free)与 `=2`(共享 freelist 整链走查)全程零命中;`AL_SLAB_DEPTH` 采样证实槽位守恒(页数×槽 ≈ f + cache + live,例:b128 页 15×511=7665,f=7478,c≈180,live≈2)。分配器自身无槽位丢失、无错桶、无链腐蚀。
-2. **落点漂移定性(为何现在才崩)**:#135 有界 refill 使共享 freelist 从"≈0 常驻"(整段即被 splice 进线程 cache)变为**长期驻留数千槽**(实测 f=7527)。对已释放槽位的陈旧写(过早释放类缺陷的必然产物)过去落在几微秒内即被复用的 cache 槽上(腐蚀对象,隐性或异形崩溃);现在高概率落在长寿的共享 freelist 节点 → 延迟的 Refill 野解引用。**#135 不是缺陷引入者,是显形放大器**。
-3. **与 #137 的关系**:#137(VM 布局敏感野写)已于上游以 macOS TSan 布局重建实验关闭——`12fa2734` quorum fence 终态上复现失败。但 **FA 崩溃树包含 `12fa2734`**,故本单写者要么是 fence 覆盖面之外的残余路径,要么是独立野写者。#137 关单实验未覆盖 Windows 布局 + FA 工作负载。
+2. **落点漂移定性(为何现在才崩)**:#135 有界 refill 使共享 freelist 从"≈0 常驻"(整段即被 splice 进线程 cache)变为**长期驻留数千槽**(实测 f=7527)。对已释放槽位的陈旧写(过早释放类缺陷的必然产物)过去落在几微秒内即被复用的 cache 槽上(腐蚀对象,隐性或异形崩溃);现在高概率落在长寿的共享 freelist 节点上,造成延迟的 Refill 野解引用。**#135 不是缺陷引入者,只是让既有问题更早暴露的放大器**。
+3. **与 #137 的关系**:#137(VM 布局敏感野写)已于上游以 macOS TSan 布局重建实验关闭——`12fa2734` quorum fence 终态上复现失败。但 **FA 崩溃树包含 `12fa2734`**,故本单写者要么是 fence 覆盖范围之外的残余路径,要么是独立野写者。#137 关单实验未覆盖 Windows 布局 + FA 工作负载。
 4. **本地复现未命中**:按 FA 形态构造的 VM 级 soak(事件总线:生产者协程洪流 + 主帧有界 channelSelect 派发 + fs.listDir/Dict/字符串重建 + 闭包 upvalue churn + 拷贝协程;放大至 3760 事件/轮 × 数十轮)release/ASan 全绿;事件循环、select 窗口、pump 形态均覆盖。
 
 ## 影响与根因方向
@@ -38,9 +38,9 @@ Thread T13 created by T0 here:
 - 根因方向(嫌疑排序):某条路径持有已释放对象的 Slot/GcHeader 指针并跨 GC 边界写入(过早释放类);野写者写小枚举/指针值到空闲槽(与 #137 同族,布局漂移受害区);slab 内部缓冲越界(增长路径已审计配对,嫌疑低)。
 - 白盒审计目标:`E().frame_->type = CodeModule/Function/Class` 九个写点(vm.cc:5594/5652/7479/14839/16566/18861/19382/19589/20316)的 frame_ 来源;`poolExecs_` 复用/teardown 与 sysmon、事件循环引用的交接窗口;upvalue close 路径 `*stackPtr` 写的指针失效点(vm.cc:202-205/6824-6825)。
 
-## 已落地的检测护栏(下次出现即当场捕获)
+## 已实现的检测护栏(下次出现即当场捕获)
 
-| 护栏 | 提交 | 捕获面 |
+| 护栏 | 提交 | 捕获范围 |
 |---|---|---|
 | `AL_SLAB_VERIFY=2` 共享 freelist 每轮整链走查(节点须在本桶页内 + 链长有界,`[SLABCHAIN]` 引爆) | `a2c9aaa9`/`38dd6db7` | 链节点腐蚀(FA 崩溃的同点位,提前到 GC 轮边界) |
 | `AL_SLAB_POISON` 金丝雀(默认开启):共享 freelist 槽位 `[8..64)` 涂 `0x5AFEC0DEBAADF00D`,refill 出槽校验,`[SLABCANARY]` 打印 7 个 qword 存活字节 | `3c5317f2` | 一切落在驻留槽位 `[8..64)` 的陈旧写,残留值直接刻画写者形态(NaN-box Slot 标签 / `CodeType` 枚举 / 原始指针) |
@@ -74,8 +74,8 @@ AL_VM_WATCHDOG=off TERM=xterm-256color AL_SLAB_VERIFY=2 \
 - 无关观察(非腐蚀信号):每轮会话捕获头部一条 stderr
   `<atui-checkout>\atui\terminal\backend.al:63:15: CancelledError: unhandled exception in
   coroutine: coroutine cancelled`——teardown 取消输入协程时取消异常逸出到 VM 的协程故障
-  打印(stderr 无缓冲先落盘,故显于文件头);进程仍 exit 0,属外观噪声,不构成 bust。
-## 2026-10-08 现场补充:macOS release 首例(守卫静默 → 定位到 thread cache 驻留面)
+  打印(stderr 无缓冲,先写入文件,所以出现在文件头部);进程仍 exit 0,属外观噪声,不构成 bust。
+## 2026-10-08 现场补充:macOS release 首例(守卫静默,定位到 thread cache 驻留槽位)
 
 下游 FreeAccess macOS 会话崩溃(默认环境,无 AL_* 定制;二进制为当日 17:29 构建的
 HEAD `86d2c21d` 时代,含 #124 修复与全部 #141 护栏):
@@ -91,8 +91,8 @@ HEAD `86d2c21d` 时代,含 #124 修复与全部 #141 护栏):
 ```
 
 - 崩溃点:`GcNew<Object>+52` = `SlabAllocator::Alloc` 的 **线程 cache 弹出路径**
-  (`cache[idx] = node->next`,gc.h)——不是 #141 Windows 现场的 Refill 共享链行走点,
-  而是同一野写族的另一显形面。
+  (`cache[idx] = node->next`,gc.h)。这里不是 #141 Windows 现场的 Refill 共享链行走点,
+  而是同一野写族暴露出的另一种形态。
 - 形态:FA 退出窗口。stderr 时序:先有 teardown 取消输入协程的
   `backend.al:63:15: CancelledError` 噪声行,后崩;事件环显示双 channelSelect 5ms
   轮询器全程活跃(最后 48 条事件为两组交替 select-state ctx 的 Pop/DelTimer),
@@ -101,10 +101,10 @@ HEAD `86d2c21d` 时代,含 #124 修复与全部 #141 护栏):
 - **守卫静默的关键推论**:该二进制含共享链每轮行走(默认开)与金丝雀,均未引爆。
   共享链行走只覆盖 `b.freelist`,金丝雀只涂共享链进入槽 `[8..64)`;**线程 cache
   驻留槽对两者均不可见**。野写落在 cache 驻留槽(或落在最后一次 Collect 之后)即可
-  无声存活到 cache-pop 野解引用。写者嫌疑面收窄为:**线程 cache 驻留槽上的陈旧写**
+  无声存活到 cache-pop 野解引用。写者嫌疑范围收窄为:**线程 cache 驻留槽上的陈旧写**
   (过早释放类,写者仍为悬垂引用的持有者)。
-- 取证行解码勘误(防再误读):`[CRASH] dispatching timer: ctx=0x0 cb=0x0 id=N` 中
-  ctx/cb 在回调返回后清零、id 永不清零——该形态表示"最近一次派发已完成",并非
+- 崩溃现场行解读的勘误(防止再次误读):`[CRASH] dispatching timer: ctx=0x0 cb=0x0 id=N` 中
+  ctx/cb 在回调返回后清零、id 永不清零。该形态表示"最近一次派发已完成",并非
   空回调派发;只有 `in-flight` 形态才指向正在执行的回调。
 
 ### 白盒审计补充(同日)
@@ -117,17 +117,17 @@ HEAD `86d2c21d` 时代,含 #124 修复与全部 #141 护栏):
   泊车状态在取消路径的悬垂遗留。
 - **关停顺序**:MnShutdownWorkers join 全部 worker 后才 ReleaseAll/`~VM`,
   worker 不可能在堆整体释放后仍执行切片——崩溃不在 C++ 关停 UAF 窗口内,
-  属 ALang 执行期(应用层退出循环仍在跑 VM)的稳态腐蚀显形。
-- **select×cancel 值吞噬语义**(最小复现钉定,非腐蚀):被取消的 select 泊车协程
+  属 ALang 执行期(应用层退出循环仍在跑 VM)的稳态腐蚀暴露出的崩溃。
+- **select×cancel 的值丢弃语义**(最小复现已将其固定,非腐蚀):被取消的 select 泊车协程
   若已消费缓冲值,值随协程死亡丢失(at-most-once under cancel);测试按
   单调 FIFO + 下界断言处理,不按精确总量。
 - **post-#124 pin 配平**:`performRecv`/rendezvous 取值的 pin 随槽位移动契约由
   `test_co_channel_rendezvous_object` / `test_co_channel_select_object_handoff`
   看护,本轮全绿;未发现新失衡。
 
-### 已落地的取证增强(下次现场即全指纹捕获)
+### 已实现的现场排查增强(下次出现崩溃现场即捕获完整指纹)
 
-- 崩溃报告落盘:`<TMPDIR>/alang_crash/al_crash_<UTC时刻>_<pid>.log`
+- 崩溃报告写入文件:`<TMPDIR>/alang_crash/al_crash_<UTC时刻>_<pid>.log`
   (`AL_CRASH_DUMP_DIR` 覆盖;启动时保留最新 20 份),stderr 与文件双写;
   Windows 维持时间戳 `.dmp`。`AL_CRASH_DUMP_SELFTEST=1` 非致命自检。
 - `si_addr` + 故障 pc + 故障地址周边 17 个 qword 安全读转储(写入者指纹原位捕获)。
@@ -135,7 +135,7 @@ HEAD `86d2c21d` 时代,含 #124 修复与全部 #141 护栏):
   `[CRASH] vm frame:`(故障协程 id/函数/pc)、`[CRASH] gc rounds:`(最近 32 轮)、
   `[CRASH] slab busts:`(完整性护栏命中史)、timer 行 in-flight/completed 显式区分。
 - **共享链行走 + safepoint 到达线程自走 cache 链**(`[SLABCACHE]`,默认开):
-  补上本次暴露的 cache 驻留面盲区——下一个现场将在 GC 轮边界引爆并给出指纹,
+   补上本次暴露的 cache 驻留槽盲区——下一个现场将在 GC 轮边界引爆并给出指纹,
   或在 cache-pop 故障原位给出内存指纹。
 - 看护:`tests/gc/test_gc_crash_dump_selftest.al`(自检全链)、
   `tests/gc/test_gc_slab_cache_walk_select_cancel.al`(双 5ms 轮询 + 取消循环 +
@@ -143,10 +143,10 @@ HEAD `86d2c21d` 时代,含 #124 修复与全部 #141 护栏):
 
 - 闭环标准:(a) 白盒审计定位写者并修复,soak + 全门禁验证;或 (b) 金丝雀在真实/soak 现场捕获指纹后按指纹修复。
 
-## 2026-10-09 现场二:写者指纹首次捕获(cache-pop 野指针原位取证)
+## 2026-10-09 现场二:写者指纹首次捕获(cache-pop 野指针的原位现场排查)
 
-同一野写族在取证版二进制上复现(下游 FA macOS 会话,默认环境;stderr 全文与
-`<TMPDIR>/.../alang_crash/al_crash_20261009_005741_25805.log` 落盘,未入库):
+同一野写族在带现场排查能力的二进制上复现(下游 FA macOS 会话,默认环境;stderr 全文与
+`<TMPDIR>/.../alang_crash/al_crash_20261009_005741_25805.log` 已写入文件,未入库):
 
 ```
 [CRASH] fault addr: 0x0100000009cb6deb
@@ -157,7 +157,7 @@ HEAD `86d2c21d` 时代,含 #124 修复与全部 #141 护栏):
 
 - 崩溃机制:主线程 bucket-4(256B)cache 弹出时,链头已是野值
   `0x0100000009cb6deb`——即**上一个 pop 从某个 cache 驻留槽 B 的 offset 0(链域
-  qword)读出的值**。B 已作为内存交给 GcNew,野值在下一 pop 显形。崩溃点
+  qword)读出的值**。B 已作为内存交给 GcNew,野值在下一 pop 时暴露。崩溃点
   `App::RunOnce` pc=132(InstNewObject→RunClassInit→GcNew<Object> 200B)只是
   无辜的下一个分配者。
 - **写者指纹(写入 B+0 的 8 字节)**:`EB 6D CB 09 00 00 00 01`。
@@ -170,7 +170,7 @@ HEAD `86d2c21d` 时代,含 #124 修复与全部 #141 护栏):
 - **时间窗**:主线程,上次干净 safepoint cache 行走(seq=352,`slab busts: none`)
   后 **86ms** 内;正值churn 突发(4 秒内 32 轮 GC,单轮 freed 最高 47.7k,
   pages 244→265,双 5ms select 轮询器全程活跃)。
-- **写者嫌疑面收窄**:持有 bucket-4 级内部缓冲(flatAttrs/elements/哈希桶数组/
+- **写者嫌疑范围收窄**:持有 bucket-4 级内部缓冲(flatAttrs/elements/哈希桶数组/
   字符串与 bytes 堆数据)悬垂指针的路径,跨 GC 边界写入内容字节——原生模块
   (atui_image/atui_diff/atui_text 的解码缓冲)与 fs 读路径持裸数据指针跨轮,
   为首要审计对象。
@@ -182,7 +182,7 @@ HEAD `86d2c21d` 时代,含 #124 修复与全部 #141 护栏):
 - 下一次现场预期:pop-time 检查在投毒后第一次分配即引爆,`[SLABPOP]` 给出
   被投毒槽的全部幸存字节(写者写入的完整内容,而非单个 qword)。
 
-### 2026-10-09 深挖:channelSelect 交接窗口加固(写者嫌疑面第一嫌疑修复)
+### 2026-10-09 深挖:channelSelect 交接窗口加固(写者嫌疑范围中第一嫌疑的修复)
 
 结构解码与暴露窗口分析(GcHeader 32B:refcount/type/marked/prev/next;Object 200B:
 header+className(std::string)+attrs+classCodeIndex+九个载荷指针+flatAttrs;List 88B):
@@ -196,16 +196,16 @@ header+className(std::string)+attrs+classCodeIndex+九个载荷指针+flatAttrs;
 - 修复:returnPair 全程 TempRoot 守护——新增 `SlotTempRoot`(按 SlotType 提取
   堆头,object/string/bytes/callable/coro/exception/int64-box 全覆盖),value 与
   pairObj 双守护,对齐 list 内建既有模式(vm.cc:11831 注释所述契约)。
-- 若写者即此窗口,本修复直接闭环;若另有写者,mprotect 页陷阱(见取证增强)
+- 若写者即此窗口,本修复直接闭环;若另有写者,mprotect 页陷阱(见现场排查增强)
   将在下次现场给出其原生栈。
 - 同批修复 pop-guard 慢路径宽松缺陷:复核补 8 对齐(本次现场错位野值
   `0xad2b2990a` 曾溜过仅查页归属的复核,晚一拍引爆)。
 
-### 取证补全(与加固配套,一次性配齐)
+### 现场排查补全(与加固配套,一次性配齐)
 
 - **mprotect 页陷阱 `AL_SLAB_TRAP=1`**(默认关):释放槽隔离不复用,整页全空
-  即 mprotect(PROT_READ)——悬垂写穿透即**在写者现场** SIGSEGV,abort 取证
-  直接给出写者原生栈 + vm frame。被陷阱页在下一 GC 轮回流通,驻留内存上界 =
+  即 mprotect(PROT_READ),悬垂写穿透时**在写者现场** SIGSEGV,abort 时
+  转储的现场信息直接给出写者原生栈 + vm frame。被陷阱页在下一 GC 轮回流通,驻留内存上界 =
   单轮释放量(实测 trap 开启多驻留 7/51 页,有界)。这是把"指纹"变"人赃并获"
   的决定性手段;写者若落在部分存活页仍有盲区,由 pop-guard + 金丝雀补位。
 - `[SLABPOP]` 升级:转储投毒槽**完整 256B** + 前后邻槽各 64B(此前仅 ±64B
@@ -269,7 +269,7 @@ VM::FindLoadedName (vm.cc:6844)
   **悬垂写、写值受控**。ASan 双向 heap-use-after-free 报告，free 栈直指
   `FlatHashMap::Rehash → SlabAlloc::deallocate → SlabAllocator::Free`。
 - 桶数组 ≤8192B 回 slab 池（本单两次下游现场的 freelist/cache-pop 崩溃签名
-  同域）；>8192B 回 malloc（ASan 取证形态）。守卫
+  同域）；>8192B 回 malloc（ASan 下的现场排查形态）。守卫
   `tests/gc/test_gc_upvalue_module_attrs_dangle.al`（RED）。
 - 本单既有护栏（金丝雀/整链走查/SLABPOP/mprotect 陷阱）对写者依然有效且互补：
   复现驱动可作 soak 语料放大验证修复后的腐蚀归零。
@@ -289,7 +289,7 @@ VM::FindLoadedName (vm.cc:6844)
   SLABCANARY/SLABCHAIN/SLABPOP 命中。macOS 侧累计 release 会话
   （1000+ 轮）继续零 bust。
 - **TRAP 路径受阻（新单 #168）**：`AL_SLAB_TRAP=1` 下的 FA boot 崩溃与
-  trap-churn 秒崩均定性为**陷阱页节点未剔除线程 cache**的取证工具自身
+  trap-churn 秒崩均定性为**陷阱页节点未剔除线程 cache**的现场排查工具自身
   缺陷（基线二进制同崩，非写者复活）——TRAP soak 验证待 #168 修复后
   补跑。本单闭环标准 (a) 的「白盒审计定位写者并修复」已达成；最终关单
   以 #168 修复后的 TRAP soak 复跑 + 下游 FreeAccess 实机观察为准。
@@ -350,7 +350,7 @@ cache 驻留槽的偏移 0。非 NaN-box Slot（top-16 非 0xFFFx）、非 #164 
   （驱动已删除，如需重建按上文形态描述与 env 约定）,
   静默（零崩溃零转储）即场景闭环。
 - 附件处置：两份原始 crash dump（035227Z 修复前金丝雀指纹 / 042803Z 修复树字节错位
-  指纹）按取证规则蒸馏入上文矩阵后删除，不再随单入库——决定性行已全部在上引
+  指纹）按现场排查材料的处置规则提炼入上文矩阵后删除，不再随单入库。决定性行已全部在上引
   （free-push 毒值 / cache bust `<<8` 错位指针 / vm frame / gc rounds）。
 - 复现命令（FA 与 atui 为同级 checkout）：
 
@@ -361,7 +361,7 @@ cache 驻留槽的偏移 0。非 NaN-box Slot（top-16 非 0xFFFx）、非 #164 
 
 ### 2026-10-10 陷阱期现场波分类(20 份 dump)与指纹交叉印证
 
-`al_crash` 目录 20 份 dump 逐个分诊(本会话取证二进制,含 #164 修复波):
+`al_crash` 目录 20 份 dump 逐个分诊(本会话的现场排查用二进制,含 #164 修复波):
 
 - **[SLABPOP] `033258Z`(真捕获,与 #164 后独立写者同型)**:被投毒槽
   `0x8ad1b0910` 全 256B 转储 = **死去的 list-Object 遗体**——`+0x20` "list"
@@ -372,7 +372,7 @@ cache 驻留槽的偏移 0。非 NaN-box Slot（top-16 非 0xFFFx）、非 #164 
   (byte-shifted 真实指针 `<<8` 写入 bucket-4 节点链域)**同类不同值**:
   写者类 = 向已释放/隔离内存的链域写内部偏移指针。
 - **SIGBUS 波**(`033146Z`/`032136Z`/`032244Z` + 02:17Z 爆发)= **#168** 的
-  工具缺陷显形(陷阱页节点仍被 cache-pop 分发,无辜分配者写只读页),
+  工具缺陷暴露(陷阱页节点仍被 cache-pop 分发,无辜分配者写只读页),
   已由 `4229ba83` 存在性核验修复;本会话对 `033146Z` 的离线符号化证实
   故障写为无辜的 `vector<Slot>` 扩容慢路径(独立写者理论不因此动摇)。
 - **SIGABRT ×7**(`033153/155/156`、`034135/137/139`、`034314Z`)= SysMon
@@ -414,14 +414,14 @@ invalid cp 2050180 at offset 4: 6f 05 a5 04 ff 74 22 44 60 fb 01 1b 5b 31
 
 坏前导 `0xc1`/`0xfb` 后随非续字节（含紧随的 `\x1b[?1003h` 等正常序列），损坏落在
 文本/帧缓冲字节而非 GC 结构本身——与「对已释放槽位的陈旧写落在编码器行缓冲/字符串
-数据上」的隐性显形一致（同 ticket 已载的 corrupt 隐性/异形崩溃语义）。损坏轮的模型
+数据上」的隐性暴露形态一致（同 ticket 已载的 corrupt 隐性/异形崩溃语义）。损坏轮的模型
 错位级联出 23-52 条场景断言失败，掩盖真实时序结果。
 
 环境注记：同机存在第三方失控进程（单核 100% 已运行数日）+ 事件循环空转单
 （`issue_170`，鼠标事件后 RunEventLoop 100% CPU）——负载放大时序敏感度，但字节
 损坏与 SIGSEGV 无法由负载解释，仍指向野写。基线（无当次下游改动的相邻提交）历史
 上亦出现纯时序型 flake，但从未出现 invalid-cp 字节损坏；含新增 CJK 常量表的三轮
-中两轮现损坏/崩溃。若需复跑取证：FA smoke 套件即驱动（`tests/e2e/smoke.al`），
+中两轮出现损坏/崩溃。若需复跑并采集现场：FA smoke 套件即驱动（`tests/e2e/smoke.al`），
 建议在其上叠加 `AL_SLAB_VERIFY=2` 与金丝雀（默认在线）等待当场引爆。
 
 ### 2026-10-10 中段 SIGSEGV 完整解码(073828Z)+ 双探测器落地 + 13 轮场景覆盖结论
@@ -471,7 +471,7 @@ invalid cp 2050180 at offset 4: 6f 05 a5 04 ff 74 22 44 60 fb 01 1b 5b 31
   场景中段两份启动期 SIGABRT = SysMon 看门狗(与既往波同型,非本守卫)。
 - SIGABRT ×8(2026-10-12 早波)= 损坏期 abort(栈回溯不可信),随伴证据。
 
-### 2026-10-13 蓝军验收(野指针 Free 守卫为取证工具,通过)
+### 2026-10-13 蓝军验收(野指针 Free 守卫属于现场排查工具,通过)
 
 - **机制审读通过**:快查 `CacheLinkSane` 为既有 deref-free 判定(null 放行 +
   8 字节对齐 + `pageMin/pageMax` relaxed 原子读),慢路径 `pageMutex_` 下权威页表
@@ -479,16 +479,16 @@ invalid cp 2050180 at offset 4: 6f 05 a5 04 ff 74 22 44 60 fb 01 1b 5b 31
   ——无误报形态;快查通过但非基址的槽内指针由既有 canary/linkage 探测器兜底,
   行为与守卫落地前一致。
 - **复跑零误爆**:`--only gc --fresh` 29/29 双轮(含 `AL_SLAB_TRAP=1` churn,
-  守卫与陷阱模式共存面),全程 **[SLABWILD] 零输出**。
+  守卫与陷阱模式并存的场景),全程 **[SLABWILD] 零输出**。
 - **开销验收**:`benchmark/run.sh --al-only --c-only` 全量正确性 PASS;守卫唯一直接
-  作用面 `gc_pause` 持平(99/90 vs 2026-10-12 基线 100,复跑三连 0.09s)——热 Free
+  作用的指标 `gc_pause` 持平(99/90 vs 2026-10-12 基线 100,复跑三连 0.09s)——热 Free
   路径两条 relaxed 载入无可测代价;alloc 相关其余行(list_append_pop/set_member/
   char_at 等 +5~10%)处于 baselines 既有跨会话噪声带(char_at 1148-1247、
   set_member 423-590 历史记录),binop_int 离群 143 复跑回落 130,判噪声非回归。
 - **结论**:守卫作为 #141 写者捕获工具**验收通过**;本单维持 **open**——闭环仍待
   `[SLABWILD]` 现场 dump 指认真实写者(Join/ScanDir 形态复现即捕获)。
 
-## 2026-10-14 注记:ASan 取证通道修复(工具链阻塞排除)
+## 2026-10-14 注记:ASan 现场排查通道修复(工具链阻塞排除)
 
 ASan 构建自 `RegisterSignalAltStack` 落地(2026-10-09)起实际不可用:每线程 256KB
 备用信号栈以 `malloc` 分配并经 `sigaltstack` 登记,而 ASan 线程退出钩子
@@ -496,5 +496,5 @@ ASan 构建自 `RegisterSignalAltStack` 落地(2026-10-09)起实际不可用:每
 登记的地址——malloc 地址非页对齐,munmap EINVAL,进程在首个注册过 altstack 的
 pthread(worker/pool)退出时 abort(fibonacci 冒烟输出全对后死在退出窗口)。
 已改为 mmap 专属页对齐映射修复(POSIX 通用,Linux ASan 同样受益)。ASan 下的
-写入现场捕获面(slab 槽位 poison-on-free → use-after-poison,Free 路径)随之
-恢复可用;下游 ASan 版反馈回流的取证通道就绪。
+写入现场捕获能力(slab 槽位 poison-on-free → use-after-poison,Free 路径)随之
+恢复可用;下游 ASan 版反馈回流的现场排查通道就绪。

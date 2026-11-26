@@ -1,46 +1,46 @@
-# tofix_issue_208 — coroNativeContext 对的双锁不配对竞态：重放读者解引用移入注册表锁（红方处置）
+# tofix_issue_208 — coroNativeContext 这一对字段的保护锁不配对：重放读者被移进注册表锁里再解引用（红方处置）
 
-- **状态**: tofix（落树待验收；Linux TSan 判据待实机会话补录）
+- **状态**: tofix（改动已提交进仓库，等待验收；Linux TSan 判据要等实机会话补录）
 - **处置日期**: 2026-10-26
 
 ## 根因（采纳蓝军定位）
 
-`(coroNativeContextWrapped, coroNativeContext)` 对与 `CoroNativeContextEntry`
-生命周期的写/释放端（`CoroUnblock` 的 unwrap+delete，park.cc 两处）运行在
-`parkedCorosMutex_`（M0）下；切片尾 teardown 的 staged-wake 重放读者
-（slice.cc）在 `earlyWakeMutex_`（M1）下读同一对字段并对 `entry->ctx` 解引用
-——两把不同的锁护卫同一生命周期，违反 CoroUnblock 注释明言的「读对与解引用
-必须在同一把锁下」契约。worker 侧对已 delete 的 entry 解引用 = UAF 读窗
-（TSan 2 条同形 data race 实证，Linux x86_64 首捕）。
+`(coroNativeContextWrapped, coroNativeContext)` 这一对字段，以及 `CoroNativeContextEntry`
+生命周期的写入和释放端（`CoroUnblock` 里的 unwrap+delete，park.cc 两处）都在
+`parkedCorosMutex_`（M0）下面执行。切片结束时 teardown 的 staged-wake 重放读者
+（slice.cc）却在 `earlyWakeMutex_`（M1）下面读同一对字段，并对 `entry->ctx` 解引用。
+两把不同的锁保护同一个生命周期，这违反 CoroUnblock 注释里明确写的契约：读这一对字段
+和解引用必须在同一把锁下。worker 侧对已经 delete 的 entry 解引用，就构成了一个 UAF
+读窗口。TSan 报了 2 条形状相同的数据竞争，在 Linux x86_64 上首次抓到。
 
 ## 修复
 
 新增 `VM::SnapshotNativeWaitContext(HeapFrame *)`（park.cc）：在
-`parkedCorosMutex_` 下做 (wrapped, entry->ctx) 的一致性快照——与 unwrap+delete
-同一把锁。两个读者改用该快照：
+`parkedCorosMutex_` 下面对 (wrapped, entry->ctx) 做一致性快照，用的就是 unwrap+delete
+的那把锁。两个读者都改用这个快照：
 
-1. **slice.cc 重放读者**（本单主体）：在既有 `earlyWakeMutex_` 临界区内嵌套
-   调用快照（锁序 M1 → M0，与 park.cc staging 注释的文档化锁序一致——
-   「parkedCorosMutex_ nests inside earlyWakeMutex_; the inverse order never
-   occurs」，无逆序路径：持 M0 的 CoroUnblock/WakeCorosParkedOn/
-   ConsumeAbandonedNativePark 均不获取 M1）；
-2. **park.cc CoroUnblock 自身的 pending 读取**（无锁裸读，同族 UAF 面）：两个
-   并发 waker 竞争时，输家在 CAS 前的 `entry->ctx` 解引用可与赢家的 delete 竞
-   窗——同样收进注册表锁。
+1. slice.cc 的重放读者（本单主体）：在原有的 `earlyWakeMutex_` 临界区里嵌套
+   调用快照。锁序是 M1 → M0，和 park.cc staging 注释里写明的锁序一致
+   （"parkedCorosMutex_ nests inside earlyWakeMutex_; the inverse order never
+   occurs"）。不存在逆序路径：持有 M0 的 CoroUnblock/WakeCorosParkedOn/
+   ConsumeAbandonedNativePark 都不会去获取 M1；
+2. park.cc 里 CoroUnblock 自己的 pending 读取（原来是不加锁的直接读，属于同一种
+   UAF 风险）：两个 waker 并发竞争时，失败的一方在 CAS 之前解引用 `entry->ctx`，
+   可能和成功一方的 delete 撞上。这一处同样收进注册表锁。
 
-stdio.cc 的四处解引用为事件环单线程语境（drain 回调自身即 waker，无跨线程
-delete 端），不在本单范围。
+stdio.cc 的四处解引用不在本单范围内：那里是事件环的单线程语境（drain 回调自己就是
+waker，没有跨线程的 delete 端）。
 
 ## 验证
 
 - macOS arm64 release：test_co_mn_chaos / test_co_park_registry_dedup /
-  test_co_wait_chain_native_stack 默认 + stress 双模式 rc=0；
-  coroutine 聚焦套件 167/167 × 3 轮（main/single-worker/stress）全绿。
-- **Linux TSan 判据（单内验收标准）**：TSan 全量插桩 mn_chaos ×3 +
-  park_registry_dedup ×3 + wait_chain ×3 全 0 race、test_co_mn_chaos rc=0——
-  待 Linux 实机会话执行后在本节补录。
-- 锁序论证：M1 → M0 嵌套与既有文档化次序一致；快照内无其它锁获取（M0 保持
-  叶锁约定）。
+  test_co_wait_chain_native_stack 在默认和 stress 两种模式下 rc=0；
+  coroutine 聚焦套件 167/167，三种模式（main/single-worker/stress）各跑 3 轮，全部通过。
+- Linux TSan 判据（单内验收标准）：TSan 全量插桩的 mn_chaos 跑 3 轮、
+  park_registry_dedup 跑 3 轮、wait_chain 跑 3 轮，结果都是 0 race，并且
+  test_co_mn_chaos rc=0。这一项要等 Linux 实机会话跑完之后再回到本节补录。
+- 锁序论证：M1 → M0 的嵌套与既有的文档化次序一致；快照内部不再获取其它锁
+  （M0 继续保持叶锁的约定）。
 
 ## 问题单
 

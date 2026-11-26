@@ -1,12 +1,12 @@
 # tofix Issue #23: dict[K, V] 参数化校验（键/值类型推断 + matches Dict 分支）
 
 - **红方修复**：2026-09-11
-- **对应 issue**：`issue_23_dict_param_validation_20260910.md`（中，spec-first——SPEC §18.4 已声明目标态）
+- **对应 issue**：`issue_23_dict_param_validation_20260910.md`（中，spec-first：SPEC §18.4 已声明目标态）
 - **状态**：tofix（待蓝军验收）
 
-## 修复内容（compiler.cc，~45 行评估兑现）
+## 修复内容（compiler.cc，~45 行推断实现）
 
-1. `InferTypeFromExpr` 的 `ExprType_Dict` 分支：遍历 `keys[]`/`values[]` 推断——`params = [keyType, valType]`；同型→具体类型，混型→通配（空字典 params 为空）。
+1. `InferTypeFromExpr` 的 `ExprType_Dict` 分支：遍历 `keys[]`/`values[]` 推断，得到 `params = [keyType, valType]`；同型→具体类型，混型→通配（空字典 params 为空）。
 2. `matches()` 容器参数块纳入 Dict：`params[0]↔paramTypes[0]`（键）、`params[1]↔paramTypes[1]`（值）；单参数注解（`dict[str]`）仅校验键。
 3. 消息构造器经 `ParamKindsString()` 输出 `dict[str, int]` 形态。
 
@@ -19,6 +19,6 @@
 
 ## 验证记录（macOS arm64 / Apple M4，2026-09-11）
 
-1. 守卫 `tests/type_annot/test_dict_param_validation.al` 转正（exit 1 + `type mismatch for variable`）。
+1. 守卫 `tests/type_annot/test_dict_param_validation.al` 转正（原为 exit 1 + `type mismatch for variable`）。
 2. `tests/basic/test_type_param_annot.al`、`tests/type_annot/test_parametric_matrix.al` 正向无回归。
-3. 全量套件失败台账与修复前台账一致（仅剩各待修守卫 + io 遗留）。
+3. 全量套件的失败记录与修复前一致（仅剩各待修守卫 + io 遗留）。

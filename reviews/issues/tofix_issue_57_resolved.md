@@ -8,9 +8,9 @@
 
 `f(b=2, 1)`（位置实参跟随关键字实参）的处置是打印一条
 `warning: positional argument cannot follow keyword argument` 后
-`exit(EXIT_FAILURE)`，且无任何错误级消息。SPEC §6.3.5 定性为**编译错误**；
-致命结果配 warning 前缀与静默退出，正是 #14 批次清理过的「致命路径 warning:
-前缀」同族缺陷——CI 日志中极易被误读为「警告但继续运行」。
+`exit(EXIT_FAILURE)`，且无任何错误级消息。SPEC §6.3.5 将其定性为编译错误；
+致命结果却配 warning 前缀并静默退出，这正是 #14 批次清理过的「致命路径 warning:
+前缀」同族缺陷。CI 日志中它极易被误读为「警告但继续运行」。
 
 ## 修复内容
 
@@ -24,5 +24,5 @@
 ## 验证记录（macOS arm64 / Apple M4，2026-09-14）
 
 1. **守卫复验**：`tests/functions/test_positional_after_keyword.al` + `.expected`
-   rc=1 + 消息匹配（守卫模式兼容两种形态，按 issue 说明免改转正）。
+   rc=1 且消息匹配（守卫模式兼容两种输出形态，按 issue 说明无需修改即可转为通过）。
 2. 全量回归见 `reviews/issues/summary.md` 阶段 5 节。

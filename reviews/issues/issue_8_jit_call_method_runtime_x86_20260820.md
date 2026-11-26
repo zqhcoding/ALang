@@ -2,10 +2,10 @@
 
 - **问题编号**: 8
 - **问题分类**: JIT 正确性 bug（trace 回退路径 / 方法调用）
-- **风险等级**: **高**——循环内调用超过内联白名单（>15 指令）的方法时，JIT 回退到 `IR_CALL_METHOD_RUNTIME`，在 x86-64（Linux / Windows）上死循环（CPU 100%，无输出），进程永不退出。程序不会报错，仅表现为挂起。
+- **风险等级**: 高。循环内调用超过内联白名单（>15 指令）的方法时，JIT 回退到 `IR_CALL_METHOD_RUNTIME`，在 x86-64（Linux / Windows）上死循环（CPU 100%，无输出），进程永不退出。程序不会报错，仅表现为挂起。
 - **日期**: 2026-08-20
-- **状态**: **resolved**（2026-08-21 三平台验收通过，6344e9e 修复 ARM64 status 读取）
-- **来源**: Stage 2 跨平台审计（Linux x86-64 运行 30 个 JIT 测试的 disable-vs-default 对照时发现）——`tests/jit/test_inline_threshold_exceed.al` 在 Linux/Windows 上 JIT 模式无限循环，macOS arm64 正常通过。
+- **状态**: resolved（2026-08-21 三平台验收通过，6344e9e 修复 ARM64 status 读取）
+- **来源**: Stage 2 跨平台审计（Linux x86-64 运行 30 个 JIT 测试的 disable-vs-default 对照时发现）。`tests/jit/test_inline_threshold_exceed.al` 在 Linux/Windows 上 JIT 模式无限循环，macOS arm64 正常通过。
 
 ## SPEC 中预期行为引用
 
@@ -14,9 +14,9 @@
 
 ## 实际实现源码证据（JIT dump）
 
-- 测试 `test_inline_threshold_exceed.al`：循环 `while i < 1500 { sum = sum + c.BigMethod(i % 10) }`，`BigMethod` 含 15 条加法 + return，共 16+ 条指令，**超过内联白名单上限（15）**，故 trace 记录时对该调用发射 `IR_CALL_METHOD_RUNTIME`（`trace_compiler.cc` / `trace_compiler_arm64.cc` 中 `IR_CALL_METHOD_RUNTIME` 分支）。
+- 测试 `test_inline_threshold_exceed.al`：循环 `while i < 1500 { sum = sum + c.BigMethod(i % 10) }`，`BigMethod` 含 15 条加法 + return，共 16+ 条指令，超过内联白名单上限（15），故 trace 记录时对该调用发射 `IR_CALL_METHOD_RUNTIME`（`trace_compiler.cc` / `trace_compiler_arm64.cc` 中 `IR_CALL_METHOD_RUNTIME` 分支）。
 - macOS arm64：该测试通过（jit=0），说明 ARM64 的 `IR_CALL_METHOD_RUNTIME` 路径正确（方法执行后 side-exit 回 loop start，evict trace，由解释器续跑）。
-- Linux x86-64 与 Windows x64：JIT 模式下**永不退出**（`timeout 20` 返回 124），无任何输出。
+- Linux x86-64 与 Windows x64：JIT 模式下进程永不退出（`timeout 20` 返回 124），无任何输出。
 
 ## 根因定位（待开发者确认）
 
@@ -38,7 +38,7 @@
 4. `IR_LOAD_GLOBAL` 把所有全局值硬编码为 `IR_INT`。导入模块对象因此以 NaN-boxed int 进入
    `CALL_METHOD_RUNTIME`，release benchmark `module/import_cache_hit` 会 SIGSEGV。
 5. string/container built-in method 不适用于 class-only `JitCallMethodRuntime`。错误录制会不断失败、side-exit、
-   重新变热并重复编译，造成 `string/trim_count` 极端慢/超时。
+   重新变热并重复编译，造成 `string/trim_count` 极慢甚至超时。
 
 修复内容：
 
@@ -54,21 +54,21 @@
 
 ## 复现实验（2026-08-20）
 
-**最小复现**：`tests/jit/test_inline_threshold_exceed.al`（本测试即最小复现）。
+最小复现：`tests/jit/test_inline_threshold_exceed.al`（本测试即最小复现）。
 
 | 平台 | 模式 | 行为 | 结果 |
 |------|------|------|------|
 | macOS arm64 (release) | default JIT | 正确输出 201750, exit 0 | ✓ |
 | macOS arm64 (release) | --jit=disable | 正确输出 201750, exit 0 | ✓ |
 | Linux x86-64 (ASan Debug, output/bin/al) | default JIT | 无限循环, timeout 124 | ✗ |
-| Linux x86-64 (release, build_rel/bin/al) | default JIT | 无限循环, timeout 124 | ✗ **（非 ASan 也复现）** |
+| Linux x86-64 (release, build_rel/bin/al) | default JIT | 无限循环, timeout 124 | ✗（非 ASan 也复现） |
 | Windows x64 (MSVC Debug) | default JIT | 无限循环, timeout 124 | ✗ |
 
-非 ASan release 同样复现，排除 ASan 干扰；证明是 **x86-64 平台真实 JIT 缺陷**。
+非 ASan release 同样复现，排除 ASan 干扰；证明是 x86-64 平台的真实 JIT 缺陷。
 
 ## 危害与现象
 
-- 循环内调用大型方法（>15 指令）→ JIT 无限循环挂起，无报错，进程需外部 kill。
+- 循环内调用大型方法（>15 指令）后，JIT 无限循环挂起，无报错，进程需外部终止。
 - 与 Issue #6（`-j=disable` 失效）叠加会更难排查：用户无法用 CLI 关闭 JIT 绕开。
 - 相比 Issue #7（结果错误但能退出），此 bug 直接挂死，运维影响更大。
 
@@ -80,12 +80,12 @@
 
 ## 复现测试用例
 
-`tests/jit/test_inline_threshold_exceed.al` 即守卫用例。当前在 Linux/Windows 上 JIT 模式挂起（timeout 124），在 macOS arm64 上通过——修复后三平台应全部通过。
+`tests/jit/test_inline_threshold_exceed.al` 即守卫用例。当前在 Linux/Windows 上 JIT 模式挂起（timeout 124），在 macOS arm64 上通过；修复后三平台应全部通过。
 
 ## 备注
 
 - 蓝军已按纪律不改 ALang 实现；定位到 `IR_CALL_METHOD_RUNTIME` 回退路径级别，具体修复行待开发者。
-- 该测试在 macOS arm64 上通过、x86-64 挂起，是**平台相关的 JIT 缺陷**，与 Issue #7（三平台一致的 guard 缺陷）性质不同。
+- 该测试在 macOS arm64 上通过、x86-64 挂起，是平台相关的 JIT 缺陷，与 Issue #7（三平台一致的 guard 缺陷）性质不同。
 - 测试以 `timeout 60` 守护防止在 CI 上挂死整个套件。
 
 ## 开发者验证（2026-08-20）
@@ -100,7 +100,7 @@
 
 ## 蓝军验收（2026-08-21，macOS arm64 Apple M4）
 
-**结论：resolved — x86-64 修复确认，ARM64 回退已修复（6344e9e），三平台验收通过。**
+结论：resolved。x86-64 修复已确认，ARM64 回退问题由 6344e9e 修复，三平台验收通过。
 
 ### 通过项
 
@@ -120,14 +120,14 @@
 `JitCallMethodRuntime` 写 `int32_t *status = 0`（4 字节），但
 `TraceCompilerArm64::CompileCallMethodRuntime`（trace_compiler_arm64.cc:978）用
 `EmitLdrRegRegImm`（`kLdrX = 0xF9400000`，64 位 `LDR X16`）读取 8 字节。高 4 字节是
-未初始化栈垃圾，64 位 `CMP X16, 0` 永远 != 0，`Bcond COND_NE` 总是跳转 side-exit。
+未初始化的栈上残留数据，64 位 `CMP X16, 0` 永远 != 0，`Bcond COND_NE` 总是跳转 side-exit。
 
 x86-64 用 `EmitCmpDwordMemImm`（32 位 DWORD 比较）所以不受影响。
 
 ### 影响范围
 
 - 仅 ARM64：任何 JIT 循环中 `CALL_METHOD_RUNTIME` 调用的方法有副作用时，副作用在首次
-  JIT 迭代被重复执行；trace 被立即驱逐，性能退化为解释器
+  JIT 迭代被重复执行；trace 被立即驱逐，性能退化到解释器水平
 - x86-64（Linux、Windows）不受影响
 - 详细分析见 `tofix_issue_8_resolved.md`
 
@@ -139,6 +139,6 @@ x86-64 用 `EmitCmpDwordMemImm`（32 位 DWORD 比较）所以不受影响。
 | Linux x86-64 | 33/33 | — | — | x86-64 本身不受影响 |
 | Windows x64 | 33/33 | — | — | x86-64 本身不受影响 |
 
-**ARM64 回退修复**：`EmitLdrWRegRegImm`（kLdrW=0xB9400000，4 字节 `LDR Wt`）零扩展到 `Xt`，
+ARM64 回退修复：`EmitLdrWRegRegImm`（kLdrW=0xB9400000，4 字节 `LDR Wt`）零扩展到 `Xt`，
 现有 64 位 `CMP X16,#0` 保持正确。审计确认其余 2 处 `EmitLdrRegRegImm(X16,...)` 读取完整
 64 位 `Slot` union 做 NaN-tag 比较，非 `int32_t` status，无需修改。

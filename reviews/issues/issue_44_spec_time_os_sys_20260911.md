@@ -1,4 +1,4 @@
-# Issue #44: SPEC time/os/sys 模块与命令行参数描述失实族
+# Issue #44: SPEC time/os/sys 模块与命令行参数的多处描述失实
 
 - **分类**：SPEC 一致性（原生模块 time/os/sys + CLI 参数）
 - **风险等级**：中
@@ -10,7 +10,7 @@
 
 ### time / os
 - pty 示例 `time.sleep(100)`（10006 行区段 @78cdcb41）：按现行"单位统一为秒"规则将挂起 100 秒；系旧 int=毫秒语义残留，本意应为 `time.sleep(0.1)`（`modules/time/time_adapter.cc` 注释自证）。
-- `os.popen` ProcessError 触发条件"popen() 失败**或子进程异常退出**"（9379 行区段）与同节"命令不存在：shell 返非零退出码…stdout 为空 → popen 返 \"\""互斥；实现仅 spawn 失败抛 ProcessError，退出状态从不触发。且 ValueError ".position" 实测恒为 -1（流式读取无字节位置）。
+- `os.popen` ProcessError 触发条件"popen() 失败**或子进程异常退出**"（9379 行区段）与同节"命令不存在：shell 返非零退出码…stdout 为空 → popen 返 \"\""互斥；实现仅 spawn 失败抛 ProcessError，退出状态从不触发。且 ValueError ".position" 实测始终为 -1（流式读取无字节位置）。
 - `os.getTermSize` 用例注释"通常 80x24（**非 TTY**）或 120x40"（9551–9561 行区段）与同节"非 TTY：抛 OSError（不伪造默认尺寸）"及实现矛盾。
 - `os.uname` "异常"小节格式错乱（9481–9483 行区段）：混入"无参数"等非异常 bullet；实现失败返空 dict 应移入行为段。
 - `os.chmod` Windows 边界表内两说（9617–9621 行区段）：异常表"Windows 不支持"（正确，与实现一致）vs 边界情形"仅支持设置只读位"（陈旧）。
@@ -34,7 +34,7 @@ printf 'import sys\n<: sys.argv\n' > /tmp/argv.al
 
 ## 修复方案建议（供开发者合入）
 
-1. pty 示例 `time.sleep(100)` → `time.sleep(0.1)`；popen ProcessError 改"启动失败；子进程非零退出/信号终止不抛错"，`.position` 注明恒 -1。
+1. pty 示例 `time.sleep(100)` → `time.sleep(0.1)`；popen ProcessError 改"启动失败；子进程非零退出/信号终止不抛错"，`.position` 注明始终为 -1。
 2. getTermSize 删"（非 TTY）"分支注释；uname 异常块整理；chmod Windows 统一为"抛 OSError"；ppid/os.sleep 补限定。
 3. `--` 规则两处限定为"脚本名紧邻处/解释器区的 `--` 被消费；脚本参数中间的 `--` 保留在 argv、仅不进入 opts"；argv[0] 改"规范化绝对路径"；§25.4 补"下一参数以 `-` 开头时按布尔标志处理"。
 4. 改错字；12.3.13/14 对调或重排编号。

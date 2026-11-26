@@ -1,10 +1,10 @@
 # Issue #322 — [capability/Linux·高] 相对路径的 fs 门检查在 libstdc++ 下全部误拒：weakly_canonical 不解析 cwd，`--allow-fs` 路径 grant 全断（Linux 主机实机门禁抓获）
 
-- **分类**: 运行时（capability fs 路径检查 × 标准库平台差异）——可用性缺陷
-- **风险**: **高**——Linux 实机上任何**相对路径**的 fs 写/读在门控运行一律
-  CapabilityError（fail-closed，无安全危害但全部门控 fs 场景不可用）；
+- **分类**: 运行时（capability fs 路径检查 × 标准库平台差异），可用性缺陷
+- **风险**: **高**。Linux 实机上任何**相对路径**的 fs 写/读在门控运行下一律
+  CapabilityError（fail-closed，无安全危害，但全部门控 fs 场景不可用）；
   SPEC 门控配方表（agent 沙箱、只读执行）在 Linux 全部失效。macOS
-  （libc++）不受影响——libc++ 的 `weakly_canonical` 对相对输入解析 cwd，
+  （libc++）不受影响：libc++ 的 `weakly_canonical` 对相对输入解析 cwd，
   libstdc++ 保持相对形态，两侧标准库行为分歧。
 - **日期**: 2026-11-23（红方 Linux 主机实机门禁 SPEC 抓获）
 - **状态**: **resolved（同会话修复）**（原立单号 #314 与同日开发者会话单撞号，2026-11-24 迁移为 #322；#314 归属类体成员访问初始化器泄漏单）
@@ -28,7 +28,7 @@ weakly_canonical("./rel2.txt")     → "/tmp/rel2.txt"   （显式 ./ 才解析�
 weakly_canonical("/tmp/abs.txt")   → "/tmp/abs.txt"
 ```
 
-（libc++ 同输入全部解析为绝对路径——macOS 门禁因此从未暴露。）
+（libc++ 同输入全部解析为绝对路径，macOS 门禁因此从未暴露此问题。）
 
 ## 根因
 
@@ -38,7 +38,7 @@ weakly_canonical("/tmp/abs.txt")   → "/tmp/abs.txt"
 永不匹配。修复：相对输入先显式拼 cwd 再 canonical 化（两标准库行为归一，
 `std::filesystem::current_path` 失败时保持原输入走回退）。
 
-## 影响面
+## 影响范围
 
 - 门控运行的 fs 相对路径写/读（capability.cc 全部 CanonicalizePath 消费：
   allow/deny 前缀比对、audit 记录）；
@@ -57,4 +57,4 @@ output/bin/al --permission '--allow-fs=<cwd>' /tmp/probe.al   # 修复后 WROTE
 ## 复现测试用例
 
 SPEC `20_governance/3_capability_gates/test_capability_gates.al`（allow-fs
-臂即复现，无需新落盘守卫；Linux 主机 聚焦门禁绿为关单判据）。
+臂即复现，无需新增守卫用例文件；Linux 主机 聚焦门禁通过即为关单判据）。

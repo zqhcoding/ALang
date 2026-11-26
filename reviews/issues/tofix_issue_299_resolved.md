@@ -1,18 +1,18 @@
-# tofix_issue_299 — 退出收尾对 stdout resume state 的 invalid free（已闭环）
+# tofix_issue_299 — 退出收尾对 stdout resume state 的 invalid free（已处理完毕）
 
-- **状态**: resolved（2026-11-20 随 #298 生命周期契约修复闭环）
+- **状态**: resolved（2026-11-20 随 #298 生命周期契约修复一并解决）
 - **登记日期**: 2026-11-19
 - **关联**: `issue_299_vm_teardown_stdout_state_invalid_free_20261119.md`；
   修复 `4e1e77691`；守卫 `tests/pty/test_stdout_cancel_wakeup.al`
 
 ## 定案
 
-崩溃点二进制级定锤：`~VM → CleanupCoroNativeContexts+0x54` 的
-`delete st`（UUID 一致二进制反汇编，+0x50 `bl __ZdlPv`，非虚表路径）——
-对已释放/失效的 `StdoutWriteState` 释放。触发链与 #298 同族：死 waiter
-不剪除 + 唤醒被拒绝消费使 cancel 竞争下的 stdout state 所有权账本失衡；
-宿主 TUI 应用（frame pipeline worker 协程 + timer 高频 + 退出期渲染写）
-的负载形态抵达该窗口。
+崩溃点已在二进制级确认：`~VM → CleanupCoroNativeContexts+0x54` 的
+`delete st`（UUID 一致的二进制反汇编，+0x50 处为 `bl __ZdlPv`，不是虚表路径），
+即对一个已释放或已失效的 `StdoutWriteState` 再次释放。触发链与 #298 同族：
+死 waiter 不被剪除、唤醒又被拒绝消费，使 cancel 竞争下 stdout state 的
+所有权记账失衡。宿主 TUI 应用（frame pipeline worker 协程 + timer 高频 +
+退出期渲染写）的负载形态恰好进入该窗口。
 
 ## 修复内容
 
@@ -32,11 +32,11 @@
 
 ## 证据限制
 
-原始触发依赖宿主 11-19 当日工作树（开发中未提交状态，不可复得）；快照
-复现尝试未命中。ASan 精确交错报告不可得，定锤依据为崩溃点指令级取证 +
-触发链与 #298 的同族性 + 修复后全形态消空的归因一致性。
+原始触发依赖宿主 11-19 当日工作树（开发中未提交状态，不可复得），快照
+复现尝试未命中。ASan 精确交错报告不可得，确认依据为崩溃点的指令级排查 +
+触发链与 #298 的同族性 + 修复后各形态崩溃消失的归因一致性。
 
 ## 遗留
 
-无独立遗留面。#288（双运行时实例）仍 open，是 ASan 宿主侧复现的环境性
-前置；本单闭环不依赖其闭环。
+无独立的遗留问题。#288（双运行时实例）仍 open，是 ASan 宿主侧复现所缺的
+环境性前置条件；本单了结不依赖 #288 的了结。

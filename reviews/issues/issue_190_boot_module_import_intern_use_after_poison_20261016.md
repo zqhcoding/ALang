@@ -16,8 +16,8 @@ suites that import modules are currently unable to run.
 ## Status
 resolved（2026-11-11 蓝军本机 ASan 全矩阵验收通过：AL_MEM_DEBUG=0 import boot 8/8 exit 0、AL_MEM_DEBUG=1 2/2、test_string_const_cache_uaf.al --double PASS、ASan 构建 module 类目 36/36 ×3 轮全绿；2026-10-16 红方修复落树：根因双面——①门控不对称（主导，解释
 AL_MEM_DEBUG=0 的确定性）：`SealSharedSlot`（carve 封毒 + 金丝雀）无条件生效于
-ASan 构建，而 pop 路径的 unpoison 与 Free 路径的封毒被 `MemDebugOn` 门控——
-=0 时 carve 页槽位被封毒且交付前无人解除，每个新 carve 页的分配必然
+ASan 构建，而 pop 路径的 unpoison 与 Free 路径的封毒被 `MemDebugOn` 门控，
+所以 =0 时 carve 页槽位被封毒且交付前无人解除，每个新 carve 页的分配必然
 use-after-poison（import 程序的 Intern 风暴触发 carve → 必崩）；②mmap 陈旧
 shadow 继承 + carve 首槽直返无 unpoison（=1 交互会话的 1-in-N 面）。
 SPEC 引用：`A_LANG_SPECIFICATION.md` §21.7（slab 槽位生命周期 live→freed→
@@ -26,7 +26,7 @@ handed out 的毒 shadow 建立与解除必须成对且同门控）、§22.3。�
 
 ## 复现测试用例
 
-- **守卫（已落盘，绿）**：`tests/module/` 全类目（每个测试都 import 模块并在
+- **守卫（已入库，绿）**：`tests/module/` 全类目（每个测试都 import 模块并在
   VM 构造期走 Intern → carve 路径；ASan 构建三模式即守卫）+ 精确复现
   （`tests/cache/test_string_const_cache_uaf.al` --double 压 VM 构造 Intern）；
 - **单据原生复现**（本单复现命令节，`AL_MEM_DEBUG=0` + `import fs`，修复前

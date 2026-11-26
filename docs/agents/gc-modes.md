@@ -1,72 +1,77 @@
-# GC Modes — Responsibilities, Invariants, Discipline
+# GC Modes: Responsibilities, Invariants, and Working Discipline
 
 The mode selector is `AL_GC_MODE` ∈ `rc | cycle | full`, fixed at process
-start (unknown values abort at startup naming the variable). Spec
-contract: SPEC §17; debugging SOP: `docs/agents/memory-debugging.md`.
+start. An unknown value aborts at startup and names the variable. The spec
+contract is SPEC §17; the debugging procedure is
+`docs/agents/memory-debugging.md`.
 
 ## rc — the production default
 
-- Pure reference counting is the ONLY reclamation path. Rounds degrade to
-  drain-only (newborn prune + allocator drains). No candidates, no
-  sweeping, no cycle reclamation.
-- Invariant: rc == the sum of enumerable strong edges
-  (`gc.rcAudit()`'s `corrupt == 0` hard invariant).
-- Refcount-positive islands are retained until exit — by design. The exit
-  canary classifies them; `gc.collect("cycle")` (root-marked seeds)
-  reclaims them on demand.
-- Explicit collect: deterministic — the freed ledger is assertable
-  (`lastCollect.freed`), island reclamation converges in the call.
+- Pure reference counting is the only reclamation path. Rounds fall back to
+  drain-only work (newborn prune plus allocator drains). There are no
+  candidates, no sweeping, and no cycle reclamation.
+- Invariant: rc equals the sum of the enumerable strong edges. This is the
+  `corrupt == 0` hard invariant checked by `gc.rcAudit()`.
+- Refcount-positive islands (cycles that refcounting cannot break) are kept
+  until exit, by design. The exit canary classifies them, and
+  `gc.collect("cycle")` (with root-marked seeds) reclaims them on demand.
+- An explicit collect is deterministic: the record of freed objects can be
+  asserted (`lastCollect.freed`), and island reclamation finishes within the
+  call.
 
-## cycle — the production-optional collector
+## cycle — the collector that production may enable
 
-- RC stays the main path; trial-deletion reclaims refcount-positive
-  islands over the candidate buffer's slice (purple-decrement candidacy,
-  collector pin per candidate).
-- Invariants: the scan never frees rc>0 objects without a validated
-  island verdict (cross-check expects snapshot rc + one pin; a mismatch
-  drops the whole island conservatively); truncation only leaks, never
-  frees live state.
-- Candidate-pinned members are alive-biased under the explicit
-  root-marked round (the pin reads as external margin) — island
-  reclamation rides the automatic candidate rounds; the pacing gate
-  (100 ms) shapes the drain rate.
-- Prohibitions: no candidate manufacture outside purple decrements
-  (`GcUnrefNoCandidate` for collector bookkeeping); no island member
-  destruction outside the reclamation tail.
+- Reference counting stays the main path. Trial deletion reclaims
+  refcount-positive islands over the slice held in the candidate buffer
+  (candidacy through purple decrements, one collector pin per candidate).
+- Invariants: the scan never frees an rc>0 object without a validated island
+  verdict. The cross-check expects the snapshot rc plus one pin, and on a
+  mismatch the whole island is dropped from the round to stay safe.
+  Truncation can only leak, never free live state.
+- In an explicit root-marked round, candidate-pinned members are treated as
+  live, because the pin looks like a reference from outside. Island
+  reclamation happens in the automatic candidate rounds, and the pacing gate
+  (100 ms) controls the drain rate.
+- Prohibitions: candidates are created only by purple decrements
+  (`GcUnrefNoCandidate` exists for collector bookkeeping), and no island
+  member may be destroyed outside the reclamation tail.
 
 ## full — the forensic oracle
 
-- Global mark-sweep with the grace ladder (0→1→2 rounds before a verdict)
-  and the holder-island verdict. The mem_suite's leak verdicts key on it.
-- Invariants: reachable state survives every round body; unreachable
-  reclaimables converge within the explicit cap; a permanent Ambiguous
-  verdict names a holding-surface leak (the #281-family signature — file,
-  do not tune).
-- Sweep-phase frees ignore refcounts for unmarked objects past grace —
-  the only place in the runtime where rc>0 objects may be destroyed.
+- Global mark-sweep with a grace ladder (0→1→2 rounds before a verdict)
+  and the holder-island verdict. The mem_suite's leak verdicts key on this
+  mode.
+- Invariants: reachable state survives every round body, and unreachable
+  reclaimables converge within the explicit cap. A permanent Ambiguous
+  verdict names a leak: an object is still held alive by a GC root. It
+  matches the issue #281 family signature, so report it as an issue and do
+  not tune around it.
+- Sweep-phase frees ignore refcounts for unmarked objects past grace. This
+  is the only place in the runtime where rc>0 objects may be destroyed.
 
 ## collect boundaries (every mode)
 
-- `gc.collect("cycle"|"full")` is statement-level synchronous and
-  convergent (≤ 8 rounds, then `truncated`). Requests born inside a
-  GcGuard window defer to the next guard-free cadence window; a script
-  ending before arrival leaves the state `deferred` (the teardown drain
-  is the backstop).
-- Requests merge with in-flight automatic machinery; the second collect's
-  state may legitimately read `deferred`/`none` while the merge resolves.
-- Results surface exclusively through `gc.stats()["lastCollect"]`.
+- `gc.collect("cycle"|"full")` is synchronous at the statement level and
+  convergent: it finishes within 8 rounds, and after that the state reads
+  `truncated`. A request issued inside a GcGuard window defers to the next
+  guard-free cadence window; a script that ends before arrival leaves the
+  state `deferred`, and the teardown drain is the final guarantee.
+- Requests merge with the automatic machinery already in flight. While a
+  merge resolves, the second collect's state may legitimately read
+  `deferred`/`none`.
+- Results are visible only through `gc.stats()["lastCollect"]`.
 
 ## ALANG_NO_COLLECTORS discipline
 
-The compile switch strips the collectors (gc_cycle/gc_full out of the
-link; the forensics helpers stay). It is a compile-time gate, not a CI
-burden:
+This compile switch strips the collectors from the link (gc_cycle and
+gc_full are removed; the forensics helpers stay). It is a compile-time gate,
+not a CI burden:
 
-- `gc.collect` refuses at registration; a flag binary requesting
-  cycle/full aborts fail-fast.
-- Build it after every gc-touching change (`bash build.sh -N`); restore
-  the normal build with a FULL `bash build.sh` — incremental builds do
-  not flip the CMakeCache switch.
-- rc behavior must be identical with collectors stripped; if a change
-  needs a collector symbol outside `if constexpr (kGcCollectorsBuilt)`
+- `gc.collect` refuses to register; a binary built with the flag that
+  requests cycle or full aborts immediately at startup.
+- Build it after every change that touches gc (`bash build.sh -N`); restore
+  the normal build with a full `bash build.sh`, because incremental builds
+  do not flip the CMakeCache switch.
+- rc behavior must be identical with the collectors stripped. If a change
+  needs a collector symbol outside the `if constexpr (kGcCollectorsBuilt)`
   guards, the layering is wrong.

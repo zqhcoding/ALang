@@ -1,6 +1,6 @@
 # Issue 8 Developer Fix Handoff — RESOLVED (ARM64 regression fixed)
 
-- Status: **resolved** (2026-08-21 三平台验收通过)
+- Status: **resolved** (2026-08-21, accepted on all three platforms)
 - Fix commit: `6344e9e` — `fix(jit/arm64): use 32-bit LDR for int32_t status in CompileCallMethodRuntime`
 - Verifier: blue team (macOS arm64, Linux x86-64, Windows x64)
 

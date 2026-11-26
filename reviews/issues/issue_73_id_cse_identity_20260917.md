@@ -2,7 +2,7 @@
 
 - **分类**: 编译器优化 / 内建语义
 - **日期**: 2026-09-17
-- **状态**: **non-issue**（2026-09-18 红方精确归因：非 CSE，系临时对象生命周期 × Slab 地址重用；2026-09-19 蓝军复核确认——字节码无去重 + CPython 同为 True，见 tofix_issue_73_resolved.md）
+- **状态**: **non-issue**（2026-09-18 红方精确归因：不是 CSE（公共子表达式消除），而是临时对象生命周期 × Slab 地址重用；2026-09-19 蓝军复核确认：字节码无去重，CPython 同为 True，见 tofix_issue_73_resolved.md）
 - **风险等级**: 低
 
 ## 现象
@@ -23,9 +23,9 @@ id(p) != id(q)          # true  —— 命名变量正常
 
 ## 复现测试用例
 
-- `tests/builtin/test_builtin_misc_battery.al`（GREEN 守卫：钉定命名变量的
+- `tests/builtin/test_builtin_misc_battery.al`（GREEN 守卫：固定命名变量的
   id 契约 `id(x) == id(x)`、`id(x) != id(y)`；同语句字面量矛盾形态留档于本单，
-  不钉错误行为）
+  不把错误行为写进断言）
 
 ## SPEC 引用
 
@@ -34,8 +34,8 @@ id(p) != id(q)          # true  —— 命名变量正常
 
 ## 源码证据（方向）
 
-- `lang/c/vm/vm.cc:10476–10489`：id 本体按 `val.GetPtr()` 返回，无缓存——
-  排除 id intrinsic 自身；
+- `lang/c/vm/vm.cc:10476–10489`：id 本体按 `val.GetPtr()` 返回，无缓存，
+  由此排除 id intrinsic 自身；
 - 指向编译器 Pass 对相同子表达式（内建调用形态）的语句级去重
   （15 个优化 Pass 中的常量/公共子表达式类，`lang/c/compiler/` pass 管线），
   待红方在 pass 层精确归因。

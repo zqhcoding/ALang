@@ -25,8 +25,8 @@ x = 1 + "s"    # 期望（按类型强制约定）: TypeError
 ## 根因方向
 
 `lang/c/vm/vm.cc` 的 `InstBinaryAdd`：`lhs.IsString() || rhs.IsString()`
-分支对**两个操作数**都调用 `AppendSlotStr`，字符串分支吞掉了
-number+string 组合，未按算术类型强制规则先校验混合类型。
+分支对**两个操作数**都调用 `AppendSlotStr`，字符串分支把
+number+string 组合也当成字符串拼接处理，未按算术类型强制规则先校验混合类型。
 
 ## 期望行为
 
@@ -70,7 +70,7 @@ printf 'x = 1 + "s"\n<: x\n' > /tmp/mixed_add.al && al /tmp/mixed_add.al
    `lang/c/vm/core/ops/fused.cc:294/976/1130`、
    `lang/c/vm/core/coro/slice.cc:919` 五个加法站点。
 4. **守卫注释修正**：`tests/type_annot/test_str_concat_error.al` 头注释曾
-   被改为宣称「实现静默拼接、本文件是活体复现」，与实际行为相反
+   被改为宣称「实现静默拼接、本文件可直接复现」，与实际行为相反
    （`85a9ab3dd` 引入的注释失实）；2026-11-20 按事实修正，`.expected`
    钉与脚本体未动，守卫契约不变。
 
@@ -78,5 +78,5 @@ printf 'x = 1 + "s"\n<: x\n' > /tmp/mixed_add.al && al /tmp/mixed_add.al
 若远端出现静默拼接则说明远端树/二进制陈旧，属环境问题而非语言缺陷）。
 
 疑似病因：立单方在 11-19 于某个陈旧二进制（早于 09-11 #16 修复的构建，
-或 PATH 上的旧 `al`）上验证后落单。二进制身份核验（HEAD 对账 + 输出
+或 PATH 上的旧 `al`）上验证后提交了本工单。二进制身份核验（核对 HEAD 版本 + 输出
 形态检查）应纳入立单前规程。

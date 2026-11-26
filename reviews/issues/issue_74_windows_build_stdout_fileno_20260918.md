@@ -2,7 +2,7 @@
 
 - **分类**: 可移植性 / 构建断裂
 - **日期**: 2026-09-18
-- **状态**: **resolved**（2026-09-18 红方修复合入 21146039；2026-09-19 Windows 实机构建 RC=0 + 红方套件 909/909 + 蓝军复验守卫全过，见 tofix_issue_74_resolved.md）
+- **状态**: resolved（2026-09-18 红方修复合入 21146039；2026-09-19 Windows 实机构建 RC=0，红方套件 909/909，蓝军复验守卫全部通过，见 tofix_issue_74_resolved.md）
 - **风险等级**: 高（master 在 Windows x64/MSVC 完全无法编译，阻塞所有 Windows 验证）
 
 ## 现象
@@ -29,7 +29,7 @@ lang\c\vm\vm.cc(13107,27): error C2065: "STDOUT_FILENO" 未声明的标识符
 - 引入提交：`f935e324`（fix(vm): drain parked stdout writes in the stdout-writable
   callback，2026-09-17 23:15）；
 - `lang/c/vm/vm.cc:13061`：`lang::WatchFd(eventLoop_, STDOUT_FILENO, ...)`；
-- `lang/c/vm/vm.cc:13107`：`ssize_t n = ::write(STDOUT_FILENO, ...)` ——
+- `lang/c/vm/vm.cc:13107`：`ssize_t n = ::write(STDOUT_FILENO, ...)`。
   两处均为 POSIX 专有（MSVC 无 `STDOUT_FILENO`/`::write`）。
 
 ## 危害
@@ -43,5 +43,5 @@ Windows 回归全部被阻塞；同一系列（75fb806f/f935e324）的 kqueue/ev
 按既有平台分流惯例包 `#ifdef _WIN32`：Windows 分支用
 `_fileno(stdout)` + `_write`（或 `GetStdHandle(STD_OUTPUT_HANDLE)` +
 `WriteFile`），并确保 stdout-writable 事件在 Windows 事件后端的注册语义
-与 POSIX 对齐；或暂回退该 drain 路径至平台中立的写法。修复后需在
-Windows x64 实机全量构建 + 套件复跑（本单即回归门槛）。
+与 POSIX 对齐；或暂时把该 drain 路径回退为平台中立的写法。修复后需在
+Windows x64 实机全量构建并复跑套件（本单即回归门槛）。

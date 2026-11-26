@@ -1,15 +1,15 @@
 # Agent Reference: Architecture, Syntax, Cross-Platform
 
-Split out of AGENTS.md. Read this when the task touches internals (compiler,
-VM, IR, native modules) or platform-specific behavior. `SPEC_zh.md`
-remains the authoritative language reference.
+This file is split out from AGENTS.md. Read it when the task touches the
+internals (compiler, VM, IR, native modules) or platform-specific behavior.
+`SPEC_zh.md` remains the authoritative language reference.
 
 ## Language Feature Requirements
 
 **Type annotations:**
 - `a = 5 : int` (value annotation after)
 - `a : int = 5` (type annotation before value)
-- `a : int` (type declaration without initialization; must assign before use, otherwise runtime error)
+- `a : int` (type declaration without initialization; the variable must be assigned before use, otherwise using it is a runtime error)
 - `function foo() : int` (return type annotation; runtime type checking)
 
 **Nested function scope:**
@@ -22,27 +22,27 @@ ALang is a programming language implementation, supporting both interpreted byte
 
 ### Core Components (lang/c/)
 
-**Lexer** (`lang/c/lexer/`): Tokenizes source code. Tracks indentation levels and inserts phony `}` tokens when indent decreases to close blocks. Reads from files or strings.
+**Lexer** (`lang/c/lexer/`): Tokenizes source code. It tracks indentation levels and inserts a phony `}` token when the indent decreases, to close blocks. It reads input from files or strings.
 
-**Parser** (`lang/c/parser/`): Builds AST from tokens using recursive descent. Handles expressions, statements, functions, graphs, classes.
+**Parser** (`lang/c/parser/`): Builds the AST from tokens using recursive descent. Handles expressions, statements, functions, graphs, and classes.
 
-**Compiler** (`lang/c/compiler/`): Generates bytecode instructions with symbol pools and constant pools. Uses visitor pattern to traverse AST. The implementation is split into module files: types.cc (annotations/inference), stmt_assign.cc, stmt_class.cc, stmt_control.cc, stmt_try_io.cc, module_import.cc, expr_binary.cc, expr_containers.cc, expr_call.cc, expr_name.cc, expr_co.cc and symbols.cc; compiler.cc is the driver (Compile() entry, pass pipeline, handler tables). Shared module statics live in compiler_internal.h. compiler.h keeps the Compiler class + the bytecode data model (Inst/InstCall/Constant/Code).
+**Compiler** (`lang/c/compiler/`): Generates bytecode instructions with symbol pools and constant pools. It uses the visitor pattern to traverse the AST. The implementation is split into module files: types.cc (annotations/inference), stmt_assign.cc, stmt_class.cc, stmt_control.cc, stmt_try_io.cc, module_import.cc, expr_binary.cc, expr_containers.cc, expr_call.cc, expr_name.cc, expr_co.cc and symbols.cc. compiler.cc is the driver (Compile() entry, pass pipeline, handler tables). Shared module statics live in compiler_internal.h. compiler.h holds the Compiler class and the bytecode data model (Inst/InstCall/Constant/Code).
 
-**VM** (`lang/c/vm/`): Stack-based bytecode interpreter. Executes instructions with call frames for function/graph execution. Includes GraphExecutor for tensor operations. The VM value layer lives in thematic headers (`slot.h` NaN-boxed Slot + SlotStack, `exceptions.h` exception classes + hierarchy tables + value rendering, `value_types.h` GC payload containers, `coro_types.h` frames/HeapFrame, `vm_exec.h` per-thread exec state + scheduler); `vm.h` is the umbrella holding the VM class. The implementation is split under `vm/core/` by module responsibility: `ops/` (instruction families: load_store, arith_compare, control, attr, call, class_ops, iterator, fused), `builtin/` (string/bytes/list/dict/set methods + shared key/decode helpers), `sync/` (channel, lock), `coro/` (spawn, slice, drive, generator, park + coro_internal.h seams), `mn/` (scheduler), `io/` (stdio, terminal), plus `intrinsics.cc`, `eval.cc`, `import.cc`, `debug_trace.cc`, `gc_roots.cc`. `vm.cc` remains the lifecycle/entry core. Cross-module helpers live in `core/*/[builtin,coro,io]_internal.h`. NOTE: Release builds require LTO (`CMAKE_INTERPROCEDURAL_OPTIMIZATION` in lang/CMakeLists.txt) - the dispatch loops inline their hot handlers, which only the linker can restore across the core/ TU boundaries.
+**VM** (`lang/c/vm/`): A stack-based bytecode interpreter. It executes instructions with call frames for function and graph execution, and includes GraphExecutor for tensor operations. The VM value layer lives in thematic headers: `slot.h` (the NaN-boxed Slot and SlotStack), `exceptions.h` (the exception classes, hierarchy tables, and value rendering), `value_types.h` (the GC payload containers), `coro_types.h` (frames and HeapFrame), and `vm_exec.h` (per-thread exec state and the scheduler). `vm.h` is the umbrella header that holds the VM class. The implementation is split under `vm/core/` by module responsibility: `ops/` (the instruction families load_store, arith_compare, control, attr, call, class_ops, iterator, fused), `builtin/` (the string, bytes, list, dict, and set methods plus the shared key and decode helpers), `sync/` (channel, lock), `coro/` (spawn, slice, drive, generator, park, plus the coro_internal.h seams), `mn/` (the scheduler), and `io/` (stdio, terminal), along with `intrinsics.cc`, `eval.cc`, `import.cc`, `debug_trace.cc`, and `gc_roots.cc`. `vm.cc` remains the lifecycle and entry core. Cross-module helpers live in `core/*/[builtin,coro,io]_internal.h`. NOTE: Release builds require LTO (`CMAKE_INTERPROCEDURAL_OPTIMIZATION` in lang/CMakeLists.txt). The dispatch loops inline their hot handlers, and only the linker can restore those inlinings across the core/ TU boundaries.
 
-**M:N execution forms** (`lang/c/vm/core/mn/scheduler.cc`): `AL_CO_MN` selects the form - `0` single (one executor, never promotes), `1`/unset **lazy** (the default: single until the first `co` spawn promotes to the `AL_CO_MAXPROCS` ceiling at a provably quiescent point - the spawning thread is the only ALang runner beforehand), `2` eager (full pool at startup). `AL_CO_MAXPROCS` is the pool ceiling in every form. The promotion publishes `totalWorkers_` under the scheduler mutex so the GC barrier quorum arithmetic absorbs the executor-count bump atomically; the runner matrix (run.sh/run.ps1) covers all three forms every gate (default round = lazy, single-worker round = `AL_CO_MN=0`, forced-parallel round = `AL_CO_MN=2`).
+**M:N execution forms** (`lang/c/vm/core/mn/scheduler.cc`): `AL_CO_MN` selects the form. `0` is single: one executor, never promotes. `1` or unset is **lazy**, the default: the runtime stays single until the first `co` spawn promotes to the `AL_CO_MAXPROCS` ceiling at a provably quiescent point, and beforehand the spawning thread is the only ALang runner. `2` is eager: the full pool exists at startup. `AL_CO_MAXPROCS` is the pool ceiling in every form. The promotion publishes `totalWorkers_` under the scheduler mutex, so the GC barrier quorum calculation accounts for the higher executor count atomically. The runner scripts (run.sh/run.ps1) cover all three forms in every gated run: the default round is lazy, the single-worker round uses `AL_CO_MN=0`, and the forced-parallel round uses `AL_CO_MN=2`.
 
-**SysMon service thread** (`lang/c/vm/sysmon.cc`): started with every VM; polls executors every 500us for targeted SIGURG preemption of overlong coroutine slices (`AL_CO_PREEMPT_MS`), retake of local queues stranded by long native calls (`AL_CO_RETAKE_MS`), and GC-safepoint nudges. Rides the same thread as the hang-abort watchdog (default on, `AL_VM_WATCHDOG=off` disables): stale-timer, quiescent-blocking-pump, and VM-thread heartbeat-stall checks at a 500ms real-time cadence (the last skipped while the VM thread is pump-resident; the quiescent-pump check covers that shape). Coroutine slices carry no instruction cap in production - the 2ms wall-clock budget (`kCoroSliceTimeBudgetMs`) is the fair-share mechanism; `AL_CO_SCHED_STRESS` shrinks slices to ~12 instructions as a race amplifier.
+**SysMon service thread** (`lang/c/vm/sysmon.cc`): started with every VM. Every 500us it polls the executors to send a targeted SIGURG preemption to overlong coroutine slices (`AL_CO_PREEMPT_MS`), to retake local queues left unprocessed by long native calls (`AL_CO_RETAKE_MS`), and to prompt threads toward GC safepoints. The same thread also carries the hang-abort watchdog (on by default; `AL_VM_WATCHDOG=off` disables it): checks for stale timers, the quiescent blocking pump, and VM-thread heartbeat stalls, at a 500ms real-time cadence. The heartbeat check is skipped while the VM thread is inside the pump; the quiescent-pump check covers that case. Coroutine slices carry no instruction cap in production; the 2ms wall-clock budget (`kCoroSliceTimeBudgetMs`) is the fair-share mechanism. `AL_CO_SCHED_STRESS` shrinks slices to ~12 instructions to amplify races.
 
-**GC safepoint barrier** (`MnEnterSafepointIfRequested` in vm.cc): the quorum is `safepointCount == totalWorkers && poolArrived == poolMembers` - the fixed executor set (main + spawned workers, `totalWorkers`) plus every pool-thread member currently inside ALang execution (`CallFunctionAndReturn`/`RunFunctionToCompletion` on a non-executor thread: join at the outermost call's entry before any heap op, leave on every exit path). The scheduler exists in EVERY mode (single worker included - `totalWorkers == 1`), so `HandleGcThreshold` always requests the barrier and never collects inline; a collection round may only be run by an executor (GcMarkRoots walks coordinator-only structures). A pool member that completes the quorum hands off via `quorumReached` instead of collecting. Modeled after the Go runtime's P-token STW handshake. Arrival points: worker loop / drive / waitAny tops (executors), the nested dispatch loop's 64-instruction cadence (callbacks - first instruction included), EvalOrExec's loop, and the JIT back-edge tick (which exits the trace so the enclosing loop can park). GcGuard regions defer arrival (the guard only suppresses the local thread's collection). `tests/ut/safepoint_pool` drives the whole surface; `tests/http/test_http_post_streaming_gc_churn.al` guards the event-loop marshaling design at the ALang level.
+**GC safepoint barrier** (`MnEnterSafepointIfRequested` in vm.cc): the quorum is `safepointCount == totalWorkers && poolArrived == poolMembers` - the fixed executor set (main + spawned workers, `totalWorkers`) plus every pool-thread member currently inside ALang execution (`CallFunctionAndReturn`/`RunFunctionToCompletion` on a non-executor thread: such a thread joins at the entry of its outermost call, before any heap operation, and leaves on every exit path). The scheduler exists in every mode, single worker included (`totalWorkers == 1`), so `HandleGcThreshold` always requests the barrier and never collects inline. A collection round may only be run by an executor, because GcMarkRoots walks coordinator-only structures. A pool member that completes the quorum hands off via `quorumReached` instead of collecting. The design follows the Go runtime's stop-the-world (STW) handshake over P tokens. Threads arrive for the barrier at the top of the worker loop, drive, and waitAny (executors), at the nested dispatch loop's 64-instruction cadence (callbacks, first instruction included), in EvalOrExec's loop, and at the JIT back-edge tick (which exits the trace so the enclosing loop can park). GcGuard regions defer arrival (the guard only suppresses collection on the local thread). `tests/ut/safepoint_pool` exercises the whole mechanism; `tests/http/test_http_post_streaming_gc_churn.al` guards the event-loop marshaling design at the ALang level.
 
 ### IR/Runtime (lang/ir/, lang/rt/)
 
-**Ops** (`lang/ir/ops/`): Tensor operation definitions (matmul, norm, gelu, softmax, add, etc.) defined via `ops.list` macro pattern.
+**Ops** (`lang/ir/ops/`): Tensor operation definitions (matmul, norm, gelu, softmax, add, etc.) defined through the `ops.list` macro pattern.
 
 **Tensor** (`lang/ir/tensor/`): Tensor representation and data structures for graph mode execution.
 
-**Runtime** (`lang/rt/runtime/`): GraphExecutor builds and executes tensor computation graphs. Includes kernel library and memory pool management.
+**Runtime** (`lang/rt/runtime/`): GraphExecutor builds and executes tensor computation graphs. It includes a kernel library and memory pool management.
 
 ### Python Bindings (py/)
 
@@ -50,7 +50,7 @@ ALang is a programming language implementation, supporting both interpreted byte
 - `@jit` - JIT compile Python functions as bytecode (function mode)
 - `@alg` - Compile as tensor computation graph (graph mode)
 
-Entry point: `py/lang_py/pybind11_api.cc` provides `DALangPy_` class used by decorators in `py/python/apy/api.py`.
+Entry point: `py/lang_py/pybind11_api.cc` provides the `DALangPy_` class used by the decorators in `py/python/apy/api.py`.
 
 ### Key Patterns
 
@@ -84,7 +84,7 @@ graph net(x, y) {
 ```
 
 Key syntax features:
-- `{ }` defines code blocks - whitespace/indentation has no semantic meaning for blocks
+- `{ }` defines code blocks. Whitespace and indentation have no semantic meaning for blocks.
 - `<:` operator prints values (output operator)
 - `>:input` reads input (input operator)
 - `graph` keyword defines tensor computation graphs
@@ -128,23 +128,23 @@ Separate `.ps1` scripts are provided for native Windows builds using MSVC + cmak
 
 ### GC Design Philosophy
 
-**RC is the reclamation main path; the collectors are opt-in.** The mode selector is `AL_GC_MODE=rc|cycle|full` (literal values primary, `0/1/2` aliases; default `rc`):
+Reference counting (RC) is the main reclamation path, and the collectors are opt-in. The mode selector is `AL_GC_MODE=rc|cycle|full`; the literal values are primary, `0/1/2` are aliases, and the default is `rc`:
 
-- **Ref-counting** (`GcRef`/`GcUnref`) eagerly frees objects at refcount=0, cascading through `UnrefChildSlots` (finalizer -> child unrefs -> slab free). Nearly every object - all acyclic garbage - dies here without any GC involvement.
-- **`rc` (the DEFAULT)**: pure refcounting. No candidate capture, no collector walks; every requested round degrades to the drain-only body. A refcount-positive island is retained until exit - the `AL_GC_STATS` `report`/`preserve`/`strict` tokens surface it instead of reclaiming it (the island report lands in the dump directory, never on stderr).
-- **Trial-deletion cycle collector** (`AL_GC_MODE=cycle`, production opt-in): candidates are objects whose refcount was decremented WITHOUT reaching zero (the purple condition). Rounds run barrier-quiesced trial deletion over the candidate subgraph only - O(candidates + subgraph), never freeing anything with rc > 0, so the mark-sweep premature-free defenses have no role. A newborn net (birth pins + barrier prune) covers abandoned half-built temporaries; the embed teardown is protected by the host-teardown gate (`SetEmbedTeardown` at ~VM entry - the thread-local batches die before exit()-window slot releases, issue #199). The pre-flip weak-holder audit landed: the stdout cooperative-write remainder and the extern shadow borrow windows hold real references now, and the cycle round clears snapshot candidate flags before the pin release so phantom pending units never reach the deferred-release drain.
-- **Mark-sweep** (`AL_GC_MODE=full`, the forensic mode) catches everything unreachable including RC cycles; the sweep frees non-string objects **regardless of refcount**. Kept for leak detection/forensics (the mem_suite leak verdicts pin it); the production path does not depend on it.
-- **Data-struct real refs**: an Object's listData/dictData/setData carry a real GcRef while attached (`Object::Set*Data`). Detaches defer the pin release to the next safepoint round (`DeferDataChildRelease` -> `DrainPendingDataReleases`), preserving the borrow-window lifetime the orphan sweep always provided; liveness filtering (`kPendingPinFlag`) lets the drain skip children the same round's sweep already collected.
-- **Newborn net (rc and cycle modes)**: `GcNew` births carry one collector-owned pin; the first real reference releases it via a fetch_and ticket; never-referenced newborns are retired by the barrier prune (flag + accounting) but retained until VM teardown - native handout borrow windows carry no refcount edge, so destroying is unsafe. The retention is bounded (exception-mid-construction paths only); a late first reference still releases the pin through the entry erase.
-- **Drain-only safepoint rounds**: retired container buffers (SlabAlloc::DeferFree) and data-child pin releases drain at a dedicated cheap round (no mark/sweep), so allocator churn never demands a full collection. Retired-volume pressure (8 MiB) requests one, bypassing the coalescing interval.
-- **Round accounting**: every round records phase timings (roots/mark/sweep/adjust/reap/verify/drain/prune) and victim classes (rc0 / rc>0 / graced / kept / cycle island) into the memdbg round ring and `[GCSTATS]`/`[GCROUND]` output - the numbers that decide "is the GC doing RC's job" are measurable, not assumed.
-- **Integrity walks are opt-in**: the shared-freelist walk (`[SLABCHAIN]`) and thread-cache walk (`[SLABCACHE]`) run only under `AL_SLAB_VERIFY=2` (they cost gc_pause ~8ms per round when default-on; forensics sessions raise the knob).
+- **Ref-counting** (`GcRef`/`GcUnref`) frees objects eagerly once their refcount reaches 0, cascading through `UnrefChildSlots` (finalizer, then child unrefs, then slab free). Nearly every object, meaning all acyclic garbage, is freed here without any GC involvement.
+- **`rc` (the default)** is pure refcounting. There is no candidate capture and no collector walk; every requested round falls back to the drain-only body. A refcount-positive island is kept until exit; the `AL_GC_STATS` `report`/`preserve`/`strict` settings show it rather than reclaim it (the island report is written to the dump directory, never to stderr).
+- **Trial-deletion cycle collector** (`AL_GC_MODE=cycle`, opt-in for production use): candidates are objects whose refcount was decremented without reaching zero (the purple condition). Each round runs barrier-quiesced trial deletion over the candidate subgraph only, so the cost is O(candidates + subgraph). Nothing with rc > 0 is ever freed, so the mark-sweep defenses against premature free have no role. Newborn objects are covered by a protection net (birth pins plus barrier pruning) that catches abandoned half-built temporaries. The embedder teardown is protected by the host-teardown gate (`SetEmbedTeardown` at ~VM entry; the thread-local batches are freed before the slot releases in the exit() window, issue #199). The pre-flip audit of weak holders is complete: the stdout cooperative-write remainder and the extern shadow borrow windows now hold real references, and a cycle round clears snapshot candidate flags before the pin release, so phantom pending units never reach the deferred-release drain.
+- **Mark-sweep** (`AL_GC_MODE=full`, the forensic mode) catches everything unreachable, including RC cycles. The sweep frees non-string objects regardless of their refcount. This mode is kept for leak detection and forensics (the mem_suite leak verdicts depend on it); the production path does not depend on it.
+- **Data-structure real references**: an Object's listData/dictData/setData carry a real GcRef while attached (`Object::Set*Data`). Detaching defers the pin release to the next safepoint round (`DeferDataChildRelease` -> `DrainPendingDataReleases`), which preserves the borrow-window lifetime the orphan sweep always provided. The liveness filter (`kPendingPinFlag`) lets the drain skip children that the same round's sweep already collected.
+- **Newborn protection net (rc and cycle modes)**: every `GcNew` birth carries one collector-owned pin, and the first real reference releases it through a fetch_and ticket. A newborn that is never referenced is retired by the barrier prune (flag plus accounting) but retained until VM teardown: a native handout borrow window carries no refcount edge, so destroying the object there would be unsafe. The retention is bounded (only the exception-mid-construction paths); a late first reference still releases the pin when the entry is erased.
+- **Drain-only safepoint rounds**: retired container buffers (SlabAlloc::DeferFree) and data-child pin releases are drained in a dedicated cheap round with no mark and no sweep, so allocator churn never forces a full collection. When the retired volume reaches the 8 MiB pressure point it requests such a round, bypassing the coalescing interval.
+- **Round accounting**: every round records the phase timings (roots/mark/sweep/adjust/reap/verify/drain/prune) and the victim classes (rc0 / rc>0 / graced / kept / cycle island) into the memdbg round ring and the `[GCSTATS]`/`[GCROUND]` output. The numbers that decide "is the GC doing RC's job" are measured, not assumed.
+- **Integrity walks are opt-in**: the shared-freelist walk (`[SLABCHAIN]`) and the thread-cache walk (`[SLABCACHE]`) run only under `AL_SLAB_VERIFY=2`. When enabled by default they cost gc_pause ~8ms per round, so forensics sessions raise the setting.
 
 ### Known Trade-offs (Intentional)
 
-- **Deferred data-child releases**: a detached listData/dictData/setData keeps its parent's pin until the next round drain, so eager RC destroys no longer cascade into the child's entries buffers - borrow windows over those buffers (eval-stack materializations, module-API handouts) stay valid. The cost: an orphaned child's memory (and its payload) survives until the next round; the pending volume is capped (`kPendingDataReleaseCap`) because each pending child also inflates the incremental live count the adaptive threshold scales with.
-- **FULL-mode sweep still frees rc>0 objects** (cycles, after the 2-round grace + holder-island verdict). The verdict is a leak-safe fallback: budget exhaustion or an unattributable fan-in keeps the object. In cycle mode this machinery is absent by construction (rc>0 objects are never freed).
-- **Embedder signal handlers**: the CLI installs full fatal-signal forensics in main(); embedders get a lean opt-in chain via `AL_CRASH_FORENSICS=1` (`InstallEmbeddedForensics`, wired at ~VM start).
+- **Deferred data-child releases**: a detached listData/dictData/setData keeps its parent's pin until the next round drain, so eager RC destroys no longer cascade into the child's entry buffers. Borrow windows over those buffers (eval-stack materializations, module-API handouts) stay valid. The cost: an orphaned child's memory, including its payload, is kept until the next round. The pending volume is capped (`kPendingDataReleaseCap`) because each pending child also raises the incremental live count, which the adaptive threshold scales with.
+- **FULL-mode sweep still frees rc>0 objects** (cycles, after the 2-round grace plus the holder-island verdict). The verdict is a leak-safe fallback: if the budget is exhausted or the fan-in cannot be attributed, the object is kept. In cycle mode this machinery does not exist by construction (rc>0 objects are never freed).
+- **Embedder signal handlers**: the CLI installs full fatal-signal forensics in main(). Embedders get a minimal opt-in chain via `AL_CRASH_FORENSICS=1` (`InstallEmbeddedForensics`, installed at ~VM start).
 
 ### SSL Support
 
@@ -154,15 +154,17 @@ The http module uses libhv with OpenSSL enabled (`WITH_OPENSSL=ON`). HTTPS reque
 
 - **DONE (issue #9, 2026-09-10): Unicode identifiers.** The lexer accepts
   XID_Start/XID_Continue (Unicode 16.0, strict RFC 3629) non-ASCII identifier
-  characters; keyword boundary treats XID_Continue as name chars (`ifπ` is one
-  identifier). Tables are generated into `lang/common/xid_tables.h` /
-  `eaw_tables.h` by `lang/common/gen_unicode_tables.al` (run with
-  `output/bin/al`; UCD files from unicode.org, not committed). The UTF-8
-  decoder lives in `lang/common/utf8.h` (single source; `gc.h` delegates).
+  characters, and the keyword boundary treats XID_Continue characters as part
+  of a name (`ifπ` is one identifier). The tables are generated into
+  `lang/common/xid_tables.h` / `eaw_tables.h` by
+  `lang/common/gen_unicode_tables.al` (run with `output/bin/al`; UCD files
+  come from unicode.org and are not committed). The UTF-8 decoder lives in
+  `lang/common/utf8.h`, the single source; `gc.h` delegates to it.
 - **DONE: Tier-2 caret alignment.** Error carets render by terminal display
   width (East-Asian Wide/Fullwidth = 2 cells) via `DisplayWidthRange` in
-  `lang/common/common.h`; printed `line:col` numbers stay byte-based.
+  `lang/common/common.h`. The printed `line:col` numbers stay byte-based.
 - String literals / f-strings / bytes / comments were always byte-transparent.
-- Unicode OPERATORS and Unicode digits in numeric literals remain unsupported
-  (unrecognized-character errors, by design); no `\u{}` string escapes yet.
-- Banner chars use `chr(codepoint)` directly (e.g., `chr(9617)` for `░`).
+- Unicode operators and Unicode digits in numeric literals remain unsupported
+  and produce unrecognized-character errors, by design. There are no `\u{}`
+  string escapes yet.
+- Banner characters use `chr(codepoint)` directly (e.g., `chr(9617)` for `░`).

@@ -1,16 +1,16 @@
 # 266 — [运行时 GC/高] FULL 模式 mark-sweep 在 key-member 环工作负载上确定性 SIGSEGV（RC 级联释放通道）
 
-- **分类**: 运行时（GC × FULL mark-sweep × RC 级联销毁通道）——缺陷
-- **风险**: **高（取证模式内）**：`AL_GC_MODE=full` 下该工作负载 5/5 确定性崩溃（非 flaky）。生产 rc/cycle 路径不受影响（cycle 门 28+1 全绿；P1 模式翻转前 mem_suite 默认即 cycle 门，从未把 full 模式放进门禁，故该缺陷此前不可见）
+- **分类**: 运行时（GC × FULL mark-sweep × RC 级联销毁通道）内的缺陷
+- **风险**: 高（限于诊断模式）：`AL_GC_MODE=full` 下该工作负载 5/5 确定性崩溃，不是 flaky（偶发失败）。生产 rc/cycle 路径不受影响（cycle 门 28+1 全绿；P1 模式翻转前 mem_suite 默认即 cycle 门，从未把 full 模式放进门禁，故该缺陷此前不可见）
 - **日期**: 2026-11-05
-- **状态**: **resolved（2026-11-06 根因定位并修复；mem_suite 门已迁回 full 模式 29/29）**
+- **状态**: resolved（2026-11-06 根因定位并修复；mem_suite 门已迁回 full 模式 29/29）
 
 ## 观测行为（实测）
 
 `AL_GC_MODE=full AL_GC_THRESHOLD=5000 AL_CO_MAXPROCS=1 AL_CO_MN=1` 跑
-`tests/gc/mem_suite/src/mem_gc_cycle_key_member.al`（dict 以对象为键、键回指 dict 的环形状，30 轮替换 churn）：
+`tests/gc/mem_suite/src/mem_gc_cycle_key_member.al`（dict 以对象为键、键回指 dict 的环形状，30 轮替换 churn（反复创建并丢弃对象））：
 
-- 前 5 个取证轮正常：`freedTotal` 0/0/4245/274214/294800，`graced` 峰值 **910422**（issue_230
+- 前 5 个诊断轮正常：`freedTotal` 0/0/4245/274214/294800，`graced` 峰值 **910422**（issue_230
   的 sweep-grace 积累形态），`rc>0` 受害者为主；
 - 第 6 轮前后主线程 SIGSEGV（exit 139），崩溃栈（dladdr 符号化）：
 
@@ -24,8 +24,8 @@ frame[8] lang::vm::GcUnrefImpl(...)
 frame[9] (anonymous namespace)::ReleaseChildSlot(lang::vm::Slot&)
 ```
 
-即 **RC 级联销毁**（非 sweep 清扫自身、非 EndSweep drain）在 FreeObject→slab Free
-上触雷——与 #221（ASan use-after-poison @ EndSweep deferred-destroy drain）、
+即 RC 级联销毁（不是 sweep 清扫自身，也不是 EndSweep drain）在 FreeObject→slab Free
+上触雷。与 #221（ASan use-after-poison @ EndSweep deferred-destroy drain）、
 #230（full 模式 sweep-grace 积累）同族但站点不同：清扫释放的 `rc>0` 岛成员
 （带 0x7FFFFFFF 岛钉）与其 RC 级联的交叠窗口。
 
@@ -38,21 +38,21 @@ AL_GC_MODE=full AL_GC_THRESHOLD=5000 AL_CO_MAXPROCS=1 AL_CO_MN=1 \
 ```
 
 同用例 `AL_GC_MODE=cycle`（mem_suite 门语义）5/5 PASS；不设 `AL_GC_THRESHOLD`
-（自适应阈值）的 full 直跑未复现——大阈值下取证轮次数少、级联窗口未命中。
+（自适应阈值）的 full 直跑未复现：大阈值下诊断轮次数少、级联窗口未命中。
 
 ## 影响
 
-- mem_suite 泄漏判定无法迁往 full 门（28/29，key_member FAIL_CRASH）——泄漏门语义
+- mem_suite 泄漏判定无法迁往 full 门（28/29，key_member FAIL_CRASH）。泄漏门禁语义
   维持 cycle 收集器；
-- full 取证会话在此类 key-member 环 churn 上不可用：跑不完即崩，取证价值失效；
+- full 诊断会话在此类 key-member 环 churn 上不可用：跑不完即崩，诊断价值失效；
 - 生产 rc/cycle 路径零影响（崩溃全链在 RC 级联 × 岛钉释放的交叠，cycle 门无
   mark-sweep 的 0x7FFFFFFF 钉语义）。
 
 ## 根因方向
 
-方向一（首要怀疑）：full 清扫对 `rc>0` 受害者的钉释放顺序——岛成员以
-`0x7FFFFFFF` 钉住后按"finalizer → UnrefChildSlots → free"序列走查，但**清扫
-批次内非岛成员的 RC 级联**（最后 pin 释放后的 `_Exit` 前普通 destroy）可能级联
+方向一（首要怀疑）：full 清扫对 `rc>0` 受害者的钉释放顺序。岛成员被 `0x7FFFFFFF`
+固定后按"finalizer → UnrefChildSlots → free"序列走查，但清扫批次内非岛成员的
+RC 级联（最后 pin 释放后的 `_Exit` 前普通 destroy）可能级联
 进入已释放/已清扫的子图（graced 两轮宽限与 0x7FFFFFFF 钉的交叠）；对齐 #221
 红方实验的"stale-referenced-object"方向。
 
@@ -60,22 +60,22 @@ AL_GC_MODE=full AL_GC_THRESHOLD=5000 AL_CO_MAXPROCS=1 AL_CO_MN=1 \
 内对象状态跨轮演化（第二轮才判死的第一轮 graced 成员 vs 第一轮已释放的子图），
 宽限重判路径对已释放子槽的判定缺护栏。
 
-## 根因（2026-11-06 定案，ASan 取证）
+## 根因（2026-11-06 定案，ASan 现场排查）
 
-ASan 构建 3/3 复现，报告 `use-after-poison` 于 `SweepBatchIslandVerdicts`
-reverse-map 构建的 `target->marked` 读取——**存活对象的槽指向已释放对象**。
-[VERDICT-STALE] 探针（读毒前 safe-read 取证）点名两端：src = rc=0 的
+ASan 构建 3/3 复现，报告 `use-after-poison` 出现在 `SweepBatchIslandVerdicts`
+reverse-map 构建时对 `target->marked` 的读取上：存活对象的槽指向已释放对象。
+[VERDICT-STALE] 探针（读毒前先做 safe-read 排查）点名两端：src = rc=0 的
 Dict/Set 数据子（orphan-keep 形态存活），target = 带 0x7FFFFFFF 钉 + splice
 自链 + free canary 的 verdict 判死者。
 
-链路：verdict 判死一座岛时，`CollectDataChildrenNow` 只收编 rc==0 数据子；
-**带借用钉（rc>0：iterator 持有、已排队的延迟释放票据）的数据子被跳过并跨轮
-存活**，其 entry 槽仍指向本轮已判死释放的岛成员。同轮 EndSweep drain（或后续
+链路：verdict 判死一座岛时，`CollectDataChildrenNow` 只把 rc==0 的数据子纳入回收；
+带借用钉（rc>0：iterator 持有、已排队的延迟释放票据）的数据子被跳过并跨轮
+存活，其 entry 槽仍指向本轮已判死释放的岛成员。同轮 EndSweep drain（或后续
 轮次钉耗尽时）`DrainPendingDataReleases → GcUnrefNoCandidate(数据子)` →
-rc 归零走析构 → 对已释放成员 `GcUnref` —— release 构建经 RC 级联放大为
+rc 归零走析构 → 对已释放成员 `GcUnref`。release 构建经 RC 级联放大为
 `SlabAllocator::Free` SIGSEGV（本单崩溃栈），ASan 构建则表现为下一轮
 verdict 走查的 use-after-poison。与工单初判的两个方向均不同：既非钉释放顺序、
-亦非宽限重判护栏，而是**判死岛的存活数据子与其 entry 槽的一致性缺口**。
+亦非宽限重判护栏，而是判死岛的存活数据子与其 entry 槽之间的一致性缺口。
 
 ## 修复（2026-11-06 落树）
 
@@ -89,9 +89,9 @@ verdict 走查的 use-after-poison。与工单初判的两个方向均不同：�
 
 `lang/c/vm/core/gc_roots.cc` + `vm.h`（纵深防御）：
 3. verdict 批量判定新增 `Deferred` 裁决：闭包触达未过期宽限的未标记成员时整
-   组延期（uncached，下轮重判）——宽限 cohort 分裂的岛不再半判死；
+   组延期（uncached，下轮重判），宽限 cohort 分裂的岛不再半判死；
 4. reverse-map 构建在读 target 头部前做 slab 毒探针（`AsanProbeRange` 公有化），
-   残余陈旧槽以 [VERDICT-STALE] 带两端身份爆掉而非裸崩。
+   残余陈旧槽不再裸崩，而是带两端身份先报 [VERDICT-STALE]。
 
 ## 验证
 

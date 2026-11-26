@@ -1,4 +1,4 @@
-# Issue #75 — typed catch 容器/类实例过滤器失效
+# Issue #75 — 带类型的 catch 对容器和类实例的类型过滤器失效
 
 - **分类**: VM 运行时（异常类型过滤）
 - **风险**: 中
@@ -11,7 +11,7 @@
 
 ## 现象
 
-用户抛出容器值或类实例后，对应类型的 catch 过滤器全部 miss，落入兜底 bare catch：
+用户抛出容器值或类实例后，对应类型的 catch 过滤器全部 miss，落入默认的 bare catch：
 
 - `try { throw [1] } catch e : list { } catch e { }` → list 过滤器 miss，bare catch 接住，`type(e).name == "list"`
 - `catch e : dict` / `catch e : set` / `catch e : Plain`（类实例）同形态 miss
@@ -24,7 +24,7 @@
 ## 源码证据
 
 - `lang/c/vm/vm.h:2207` `GetSlotTypeStr`：`SlotObject` 分支返回 `"object"`——list/dict/set/类实例全部是 `SlotObject` 载体。
-- `lang/c/vm/vm.cc:18535`（`InstTypeCheck`）：非异常值走 `match = (GetSlotTypeStr(val) == expectedType)` 精确字符串比较 → `"object" != "list"` 恒 false。
+- `lang/c/vm/vm.cc:18535`（`InstTypeCheck`）：非异常值走 `match = (GetSlotTypeStr(val) == expectedType)` 精确字符串比较 → `"object" != "list"` 始终为 false。
 - 对照：用户可见的 `type(e).name` 走另一条解析链（按 `listData/dictData/setData` 细分），返回 `"list"/"dict"/"set"/"Plain"`——两条类型命名链分叉即根因。
 
 ## 危害

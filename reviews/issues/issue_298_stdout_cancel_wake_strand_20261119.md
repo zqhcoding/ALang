@@ -1,12 +1,12 @@
-# Issue #298 — [vm/stdout] 协程 cancel × stdout 写竞争下的唤醒搁浅（quiescent wedge）：死 lock waiter 不剪除 + 唤醒被拒绝消费已修，StopEventLoop 闩锁面仍开
+# Issue #298 — [vm/stdout] 协程 cancel × stdout 写竞争下的唤醒搁浅（quiescent wedge）：死 lock waiter 不剪除 + 唤醒被拒绝消费已修，StopEventLoop 闩锁问题仍未修复
 
 - **类目**：vm（协程 × 协作式 stdout × 所有权锁）/ 挂死（watchdog 击杀）
 - **风险**：**高**——TUI/多协程写 stdout 的宿主应用在 cancel 竞争下可稳定复现 30s 静默楔死
   （watchdog `quiescent blocking pump` 击杀，SIGABRT）；本 session 以蒸馏用例 10/10 复现。
-- **日期**：2026-11-19（以 crash 目录取证为引子的蒸馏扫描发现）
+- **日期**：2026-11-19（以 crash 目录的现场排查记录为引子的蒸馏扫描发现）
 - **状态**: resolved（2026-11-20 闭环：两个契约缺口已修 `4e1e77691`，守卫
   `tests/pty/test_stdout_cancel_wakeup.al` 双构建三轮绿；「StopEventLoop 闩锁
-  残余面」经复验为 harness 缺陷假象——驱动的 `pty.poll()` 按退出码语义误用
+  残余问题」经复验为 harness 缺陷假象——驱动的 `pty.poll()` 按退出码语义误用
   （契约：true=运行中，false=已退出，见 `test_pty_lifecycle.al`），29.1s
   "搁浅" 实为驱动在已退出子进程上空转至自身 deadline，子进程侧无挂起）
 
@@ -17,7 +17,7 @@
    watchdog dump 关键态：main WAITING 在 `<:`（retryPc 指向写指令）、
    `stdout watch: flag=0 registered=0 parkedWriters=0`、事件循环无 armed 源、
    死 writer 均 DONE 且 fault 未观察。
-2. 机制定锤（两个已修面）：
+2. 机制已确认（两处问题已修复）：
    - `StdoutTeardown` 死亡清理只剪 buffer 注册表与所有权，**不剪
      `stdoutLockWaiters_`**——死于锁等待态的协程留在队列；
    - `WakeNextStdoutWaiter` 弹出队首后**无视 `CoroUnblock` 拒绝返回值**——
@@ -25,7 +25,7 @@
    两者均违反 `FinishCoro` 注释明示的契约（"The dead frame must not hold
    waiter entries in any primitive: a handoff to a dead waiter silently
    loses the value (its wake is rejected)"）。
-3. ~~残余面（未修）~~（2026-11-20 复验撤销）：修复后驱动侧观测到的 ~29s
+3. ~~残余问题（未修）~~（2026-11-20 复验撤销）：修复后驱动侧观测到的 ~29s
    "搁浅" 为 harness 缺陷——`pty.poll()` 被按退出码消费，而其契约是运行中
    返回 true；子进程实际早已正常退出（COROTRACE：main `finish-coro
    faulted=0`），驱动在已退出子进程上空转至自身 30s deadline。修正 poll
@@ -37,7 +37,7 @@
   时可触发 30s 挂死并被 watchdog SIGABRT 击杀；crash 目录当日新增 15+ 同签名
   dump（本 session 蒸馏扫描产物，均已清理）。
 
-## 根因方向（残余面）
+## 根因方向（尚未修复）
 
 ① `StopEventLoop` 是全局闩锁：drain 回调「writer 完成 → 停循环交还调度器」
    的协议假设停循环后无其它 park 形态依赖循环，而 sleep/stdin/stdout 的后续
@@ -63,9 +63,9 @@
 AL_FIX_MODE=cancel_mixed output/bin/al <fixture.al>    # 修复前：10/10 → 30s 后 watchdog SIGABRT
 ```
 
-COROTRACE 取证：`AL_CO_TRACE=1` 输出 unblock/park 序列（staged/deferred/reject
+COROTRACE 现场排查：`AL_CO_TRACE=1` 输出 unblock/park 序列（staged/deferred/reject
 路径可见）。守卫测试（fixture + driver）已编写并验证 RED（未修复 ASan 二进制
-`wedged past budget`）；因残余面未闭暂不入树，随残余面修复同 session 转绿入
+`wedged past budget`）；因上述问题尚未解决暂不入树，待修复后随同一 session 转绿并入
 `tests/pty/`（fixture: `stdout_churn_app.al`，driver:
 `test_stdout_cancel_wakeup.al`，两文件内容见本 ticket 归档时的配套提交）。
 
@@ -79,7 +79,7 @@ SPEC §16 协程（cancel 契约）；§22.6 原生模块 API 所有权（coroNa
 - `lang/c/vm/core/mn/scheduler.cc` `VM::StdoutTeardown`（已修：补
   `EraseStdoutLockWaiter`）；
 - `lang/c/vm/core/io/stdio.cc` `VM::WakeNextStdoutWaiter`（已修：拒绝后继续
-  走队列）、`StdoutWritableCallback`（`StopEventLoop` 与零进度退避分支，残余
-  面）、`RegisterStdoutWatcherOnLoop`（`stdoutBackoffArmed_` 静默跳过）；
+  走队列）、`StdoutWritableCallback`（`StopEventLoop` 与零进度退避分支，尚未
+  修复的）、`RegisterStdoutWatcherOnLoop`（`stdoutBackoffArmed_` 静默跳过）；
 - `lang/c/vm/core/coro/drive.cc` 调度器泵重入门（stdout/stdin 门控 vs timer
-  park 无门控，残余面）。
+  park 无门控，尚未修复）。

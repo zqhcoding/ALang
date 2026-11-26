@@ -8,7 +8,7 @@
 ## 复现
 
 `AL_CO_SCHED_STRESS=on timeout 60 output/bin/al tests/coroutine/test_park_registry_dedup.al`
-→ 3/3 SIGABRT（无 stress 时 0/8 失败—— Amplifier 必需）。
+→ 3/3 SIGABRT（不开 stress 时 0/8 失败，必须借助 stress 放大（Amplifier）才能复现）。
 
 ## 守卫转储
 

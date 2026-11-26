@@ -1,11 +1,11 @@
-# Issue #59: spec-ambiguous 定案建议单——作用域/函数语义四处未定义行为（均已钉测）
+# Issue #59: spec-ambiguous 定案建议单：作用域/函数语义四处未定义行为（现状均已有测试固定）
 
 - **日期**: 2026-09-13
 - **状态**: resolved（2026-09-15 蓝军验收通过；见 `tofix_issue_59_resolved.md`）
 - **严重度**: 低
 - **类别**: SPEC 歧义（阶段 5 作用域/函数/控制流专项）
-- **发现途径**: 阶段 5 实现审计 + 探针；各行为均有落盘钉测，实现现状自洽，
-  本单仅请求 SPEC 补文档/定案，不含实现缺陷
+- **发现途径**: 阶段 5 实现审计 + 探针。各行为均已有写入仓库的固定测试，实现现状自洽，
+  本单仅请求 SPEC 补文档或定案，不含实现缺陷
 
 ## 歧义清单与定案建议
 
@@ -13,16 +13,16 @@
 
 - 现状：if/while/for 体（及裸 `{}` 块）内创建的变量在块外可见；块内读写外层
   变量就地生效（无按块副本）。§3.4/§5 均未声明块是否引入作用域。
-- 钉测：`tests/control_flow/test_block_scope_visibility.al`（PASS）
-- 建议：按现状写入 §3.4——「作用域以函数为界；块不引入新作用域」。§5.2.2
+- 固定现状的测试：`tests/control_flow/test_block_scope_visibility.al`（PASS）
+- 建议：按现状写入 §3.4：「作用域以函数为界；块不引入新作用域」。§5.2.2
   L1327（for 元素循环后存活）已是该模型的间接证据。
 
 ### A2. 容器参数为引用语义（标量值语义已在 §6.2.3）
 
 - 现状：函数内对 list/dict 参数的原位修改（append/下标写）对调用方可见；
   标量重赋值不影响调用方。§6.2.3 只声明标量「值传递」，§6.2.4 只读示例。
-- 钉测：`tests/functions/test_container_param_semantics.al`（PASS）
-- 建议：§6.2.3 增补一行——「容器（list/dict/set/bytes/对象）参数按引用传递，
+- 固定测试：`tests/functions/test_container_param_semantics.al`（PASS）
+- 建议：§6.2.3 增补一行：「容器（list/dict/set/bytes/对象）参数按引用传递，
   函数内的原位修改对调用方可见；标量按值传递」。
 
 ### A3. extern 声明不存在的名字 = 创建模块级全局
@@ -30,7 +30,7 @@
 - 现状：`extern new_name` + 赋值会在模块级创建全局变量（无诊断）。§6.7 定义
   extern 为「声明名字属于外层作用域（父函数局部或模块全局）」，未覆盖「两处
   都不存在」的形态。
-- 钉测：`tests/functions/test_extern_edges.al`（PASS，case MakeGlobal）
+- 固定测试：`tests/functions/test_extern_edges.al`（PASS，case MakeGlobal）
 - 建议：按现状文档化（extern 解析顺序：父函数局部 → 模块全局 → 均无则创建
   模块全局）；或定案为编译错误（需红方评估既有生态依赖，含 REPL）。
 
@@ -39,14 +39,14 @@
 - 现状：循环元素与函数内同名局部/参数共享同一槽位（循环后保持最后值；参数
   可被循环体改写）。§5.2.2 只说明元素变量循环后存活（L1327），未说明与既有
   绑定的合并规则。
-- 钉测：`tests/control_flow/test_shadowing_basics.al`（PASS）
-- 建议：§5.2.2 增补——「元素变量复用函数内同名既有绑定（无每轮新作用域）；
+- 固定测试：`tests/control_flow/test_shadowing_basics.al`（PASS）
+- 建议：§5.2.2 增补：「元素变量复用函数内同名既有绑定（无每轮新作用域）；
   循环结束后该名字保持最后迭代的值」。
 
 ## 附注
 
-- `&&`/`||` 结果值二态性（短路=布尔字面量、求值=右操作数）为阶段 3 已记录
-  歧义（reviews/stage3_report.md），本轮补钉测
+- `&&`/`||` 的求值结果有两种取值（发生短路时是布尔字面量，正常求值时是右操作数）。
+  这是阶段 3 已记录的歧义（reviews/stage3_report.md），本轮补写固定测试
   `tests/control_flow/test_short_circuit_effects.al`（PASS），不重复立单。
 - 相关已定案先例：§6.5 闭包影子（#27 验收轮定案）、§6.7.1 extern 后置声明
   （既有 SPEC）、读写顺序无关写入规则（d47e18054 刚刷新）。

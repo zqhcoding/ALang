@@ -163,7 +163,7 @@
 - re `\w \d \s`：SPEC 称按 Unicode 码点处理；实现未开 `PCRE2_UCP`，实测 `\d` 不匹配阿拉伯-印度数字、`\w` 不匹配 CJK（码点**偏移**属实，字符类不属实）。归 #42。
 - math 概括句"所有函数…返回 float（除 min/max）"被同节表格推翻（sign/gcd/lcm→int、clamp/sum/prod 保 int、is*→bool）。归 #42。
 - `fs.stat.isLink` 描述与实现相反（实现对原始路径做 lstat，符号链接返回 true）；`f.readLine`"单行最长 4KB"失实（动态缓冲无上限）；`§27.3` 缺 fs UTF-8 `ValueError` 的 `.position` 行（实现确有）；`f.writeBytes` 实现也收 str。归 #43。
-- `path.sep` SPEC"Windows `\"\\'`"失实：实现恒 `"/"`（跨平台一致，`path_module.cc` 注释自证）；path.join 坏表（8393 区段多余第三列）。归 #43。
+- `path.sep` SPEC"Windows `\"\\'`"失实：实现始终返回 `"/"`（跨平台一致，`path_module.cc` 注释自证）；path.join 坏表（8393 区段多余第三列）。归 #43。
 - os/time/pty 杂项：pty 示例 `time.sleep(100)` 旧毫秒语义（现单位统一秒，应 0.1）；`os.popen` ProcessError"子进程异常退出"未实现且与同节 9379 矛盾；`os.getTermSize` 用例注释"非 TTY 80x24"与同节"非 TTY 抛 OSError"及实现矛盾；`os.chmod` Windows 行为表内两说（实现=直接抛 OSError）；`os.ppid` "始终 > 0"与 Windows 失败回退 -1；`os.sleep` "等同于 time.sleep"在协程极端值上不成立。归 #44。
 - sys/argv：`--` 分隔符"不出现在 argv 中"过宽（仅解释器区边界的 `--` 被消费，脚本参数中间的 `--` 保留在 argv；`lang/cli/options.cc`）；`sys.argv[0]` 实为规范化绝对路径非"命令行中给出的路径"；§25.4 简化规则丢掉"值不得以 `-` 开头"限定。归 #44。
 - pty：Windows 未注册 `fileno`/`readBytes`（`pty_adapter_win.cc` 注册表穷举无此二者），SPEC 的 Windows 行为描述失实；read 上限 65536 实为 65535；对象方法表双表头叠置。归 #46。

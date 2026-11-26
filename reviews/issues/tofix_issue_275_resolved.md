@@ -1,30 +1,31 @@
 # tofix_issue_275 — 类体属性空初始化器静默接受 → 解析期拒绝
 
 - **对应 issue**: `issue_275_class_attr_empty_initializer_silent_20261107.md`
-- **状态**: **resolved（2026-11-11 蓝军验收通过）**
+- **状态**: resolved（2026-11-11 蓝军验收通过）
 - **修复提交**: `21f1ddc1` fix(parser): reject an empty right-hand side after assignment operators
 - **日期**: 2026-11-08
 
 ## 根因
 
-`ParseAssign` 消费 `=` 后 `ParseExpr` 失败仅 `return nullptr`（不回退、不诊断）：
-类体语句流位置已越过 `=`，`}` 交给外层块收口——`x = }` 整体静默，属性从
-ClassInfo 消失，运行期报远离现场的 AttributeError；模块级 `x =`（EOF）同样
-rc=0 静默。同族：multi-assign 空 RHS 静默回退重解析、aug-assign 空 RHS 静默。
+`ParseAssign` 消费 `=` 后，`ParseExpr` 失败时只 `return nullptr`（不回退、不诊断）：
+类体语句流的位置已越过 `=`，`}` 交给外层块闭合。于是 `x = }` 整体被静默丢弃，
+属性从 ClassInfo 消失，运行期在远离出错位置的地方报 AttributeError。模块级
+`x =`（EOF）同样以 rc=0 静默结束。同族缺陷：multi-assign 空 RHS 静默回退
+重解析、aug-assign 空 RHS 静默丢弃。
 
 ## 修复内容（lang/c/parser/parser.cc/.h）
 
-提交后空 RHS 为硬语法错误：单目标/多目标/增强赋值三形态统一走
-`RejectEmptyAssignRhs()`——"expected expression after '='"，caret 指向阻断
-token（含换行收口形 `x = \n}`）。保留专属下游诊断的形态不收编（避免劫持既有
-定位契约）：`>:`/`<:` 语句形（§4.8.2 文档化的赋值前缀静默丢弃）、前导 `.`
-（float 专属消息）、`(`/`[`/`{` 开括号（回退路径的 "can not handle token"
-定位报告）。换行续行保持合法（值在下一行照常解析）。
+越过提交点后，空 RHS 是硬语法错误：单目标、多目标、增强赋值三种形态统一走
+`RejectEmptyAssignRhs()`，报 "expected expression after '='"，caret 指向阻断
+token，含以换行闭合块部的形态 `x = \n}`。已有专属下游诊断的形态不并入本错误
+（避免劫持既有的定位契约）：`>:`/`<:` 语句形态（§4.8.2 文档化的赋值前缀
+静默丢弃）、前导 `.`（float 专属消息）、`(`/`[`/`{` 开括号（回退路径的
+"can not handle token" 定位报告）。换行续行保持合法：值在下一行照常解析。
 
 ## 验证
 
 - RED 守卫转绿：`tests/class/test_class_attr_empty_initializer_reject.al`
-  rc=1 + 引导诊断（单形 + 换行收口形）；
+  rc=1 + 引导诊断（单行形态 + 换行闭合形态）；
 - 定点回归：unclosed-paren / mismatched-bracket / dot-float / `x = >:int`
   四形态诊断不变（`test_malformed_double_assign` 按新消息同步）；
 - eval 路径：`eval("x =")` 抛可捕获 RuntimeError（errorRecovery 消化 fatal）；
@@ -32,7 +33,7 @@ token（含换行收口形 `x = \n}`）。保留专属下游诊断的形态不�
 
 ## 蓝军验收（2026-11-11）
 
-- RED 守卫直跑 rc=1 + caret 指阻断 `}`（换行收口形），`.expected` 钉
+- RED 守卫直跑 rc=1 + caret 指阻断 `}`（换行闭合形态），与 `.expected` 声明的
   EXIT_CODE=1 一致；
 - 定点探针四形态诊断不回退：`x = (1 + 2`（回退路径定位报告）、`x = 5.`
   （float 专属消息）、`x = >:int`（typed-read 既有诊断）、`x = = 5`（新消息）

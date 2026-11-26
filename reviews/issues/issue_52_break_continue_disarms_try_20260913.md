@@ -1,4 +1,4 @@
-# Issue #52: try 体内 break/continue 使 catch 失效——循环后同 try 区域内的 throw 逃逸
+# Issue #52: try 体内 break/continue 使 catch 失效，循环后同 try 区域内的 throw 逃逸
 
 - **日期**: 2026-09-13
 - **状态**: resolved（2026-09-15 蓝军验收通过；见 `tofix_issue_52_resolved.md`）
@@ -8,9 +8,9 @@
 
 ## 现象
 
-`break`/`continue` 位于 **try 保护区域内**时，jump 前发射的 `Inst_TryExit` 会把该 try
-的 handler 弹掉，而 jump 目标（循环出口/循环头后的代码）在词法上**仍处于同一 try
-区域内**。此后同 try 区域内的 `throw` 不再被捕获：
+`break`/`continue` 位于 try 保护区域内时，jump 前发射的 `Inst_TryExit` 会把该 try
+的 handler 弹掉，而 jump 目标（循环出口或循环头后的代码）在词法上仍处于同一个 try
+区域内。此后同 try 区域内的 `throw` 不再被捕获：
 
 ```
 try {
@@ -27,24 +27,24 @@ try {
 ```
 
 注：`continue` 在「try 每轮重进」的循环形态下侥幸无害（下一轮 `Inst_TryEnter` 重新
-注册 handler，`total=33` 探针正常），但**最后一轮 continue** 与**一切 break** 都会
-留下无 handler 的 try 尾部区域。
+注册 handler，`total=33` 探针正常），但最后一轮 continue 与一切 break 都会
+留下没有 handler 的 try 尾部区域。
 
 ## 根因
 
 - `lang/c/compiler/compiler.cc:3762-3766`（CompileBreak）/ `:3796-3800`
-  （CompileContinue）：按 Compiler 级全局计数 `tryDepth_` 发射 `Inst_TryExit`——该
-  计数包含**包裹循环的 try**，而不仅是循环体内自己开的 try；
+  （CompileContinue）：按 Compiler 级全局计数 `tryDepth_` 发射 `Inst_TryExit`。该
+  计数包含包裹循环的 try，而不仅是循环体内自己开的 try；
 - `lang/c/vm/vm.cc:14816-14821` 附近：`Inst_TryExit` 无条件
   `exceptionHandlers_.pop_back()`，无归属校验；
 - 循环出口 patch 目标在 try 体内（compiler.cc:3258-3262 等）。
 
 ## SPEC 引用
 
-- §5.3.1/§5.3.2：break/continue 终止/跳过的是**循环**，语义上不应影响循环体外
-  （但同 try 体内）代码的异常保护；§20 try/catch（catch 覆盖 try 体内全部语句）。
+- §5.3.1/§5.3.2：break/continue 终止或跳过的是循环，语义上不应影响循环体外
+  （但在同一 try 体内）代码的异常保护；§20 try/catch（catch 覆盖 try 体内全部语句）。
 - 对照：catch 体内的 break/continue 已有专门处理与测试（tests/exception/
-  test_catch_body_control_flow.al），try **体内**的形态无人覆盖。
+  test_catch_body_control_flow.al），try 体内的形态无人覆盖。
 
 ## 复现测试用例
 
@@ -54,11 +54,11 @@ try {
 ## 风险等级与危害
 
 高。异常保护静默失效：错误处理代码在「循环 + break」这一极常见组合下变成
-「有时能捕获、有时致命」，且依赖循环是否走到 break/continue——典型的隐蔽生产
-缺陷形态。
+「有时能捕获、有时致命」，结果取决于循环是否走到 break/continue。这是典型的
+隐蔽生产缺陷形态。
 
 ## 修复方案建议（蓝军仅建议，不合入）
 
 循环编译入口记录 `loopEntryTryDepth_ = tryDepth_`；CompileBreak/Continue 只发射
-`tryDepth_ - loopEntryTryDepth_` 个 `Inst_TryExit`（即只弹**循环体内部**自开的
-try）。与 catch 体控制的既有处理（compiler.cc:4524 附近注释描述的机制）对齐。
+`tryDepth_ - loopEntryTryDepth_` 个 `Inst_TryExit`，即只弹掉循环体内部自己开的
+try。与 catch 体控制的既有处理（compiler.cc:4524 附近注释描述的机制）对齐。

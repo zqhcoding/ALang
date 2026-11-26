@@ -1,23 +1,23 @@
-# tofix Issue #70: not/! 与条件真值同表（字符串不再被拒）
+# tofix Issue #70: not/! 与条件共用同一真值表（字符串不再被拒）
 
 - **修复**: 2026-09-18（提交 `8fde977a`）
 - **对应 issue**: `issue_70_not_truthiness_divergence_20260917.md`
-- **状态**: **resolved**（2026-09-19 蓝军第二轮验收通过；首轮阻塞项 conv_int_str 性能回归与微漂移经 21a100d8 消除，A/B 复验通过）
+- **状态**: resolved（2026-09-19 蓝军第二轮验收通过；首轮的阻塞项 conv_int_str 性能回归与微漂移经 21a100d8 消除，A/B（两版本对照）复验通过）
 
 ## 根因与修复
 
-真值判定三套口径：`bool(x)` 全支持、条件上下文（InstJumpTrue/False）支持
-str/bytes/type/exception/native-class/ptr、`not`（InstUnaryNot）仅
-bool/void/int/float——`s=""` 时 `if s` 走 falsy 分支而 `not s` 直接抛
-TypeError，与 §4.5.3「not 为逻辑非且与条件语义同源」矛盾。
+真值判定原先有三套互不一致的口径：`bool(x)` 全类型支持；条件上下文
+（InstJumpTrue/False）支持 str/bytes/type/exception/native-class/ptr；
+`not`（InstUnaryNot）只支持 bool/void/int/float。`s=""` 时 `if s` 走 falsy 分支，
+而 `not s` 直接抛 TypeError，与 §4.5.3「not 为逻辑非且与条件语义同源」矛盾。
 
 修复：将 InstJumpFalse 的真值表提取为 vm.h 内联共享辅助
 `VM::SlotConditionTruth`（bool/void/int/float/str/bytes/type/exception/
-native-class/ptr 十类可用；str/bytes 按携带字节长判定——NUL 开头非空串
-仍为 truthy；容器在三种上下文一致拒绝），`InstJumpTrue`/`InstJumpFalse`/
-`InstUnaryNot` 三站点共同驱动。`not x` 恰为「x 的条件真值」取反；容器
-`not` 保持 TypeError（与条件契约一致，见阶段 5 钉测）；bool() 真值
-（空容器 falsy）不动——A5 容器真值统一性仍为 spec-ambiguous 待定案。
+native-class/ptr 十类可用；str/bytes 按携带字节长判定，NUL 开头的非空串
+仍为 truthy；容器在三种上下文一致拒绝），由 `InstJumpTrue`/`InstJumpFalse`/
+`InstUnaryNot` 三个站点共同驱动。`not x` 即「x 的条件真值」取反；容器
+`not` 保持 TypeError（与条件契约一致，见阶段 5 的锁定测试）；bool() 真值
+（空容器 falsy）不动——A5 容器真值统一性仍为 spec-ambiguous，待定案。
 
 ## 验证记录（红方）
 

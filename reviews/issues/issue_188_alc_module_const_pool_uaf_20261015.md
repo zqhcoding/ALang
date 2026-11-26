@@ -10,7 +10,7 @@ VM / bytecode cache / memory safety
 ## SPEC reference
 `A_LANG_SPECIFICATION.md` §20 模块字节码缓存（`.alc` 往返必须与源编译语义一致：
 常量池反序列化后的生命周期与 VM 可见性等同于源码编译产物）；§21.6 GC 引用计数
-规则（所有权移交/调用末扫除——反序列化产物归属 VM 后不得依赖短寿命源池）。
+规则（所有权移交与调用结束时的扫除：反序列化产物归属 VM 后不得依赖短寿命源池）。
 
 ## Risk
 高 — deterministic ASan heap-use-after-free (SIGABRT) on every cache-hit run of the affected

@@ -9,7 +9,7 @@
 ## 复现情况（修复前验证）
 
 `tests/error/test_array_method_len_call.al`：`result.len()` 输出误导性错误
-`error: unknown array method 'len'`，但 `len` 作为属性**存在**，只是不支持方法调用形式。
+`error: unknown array method 'len'`，但 `len` 作为属性确实存在，只是不支持方法调用形式。
 
 ## 修复内容
 
@@ -38,12 +38,12 @@
 | `tests/error/test_array_method_len_call.al`（守卫测试） | exit=1，输出 `error: 'len' is a property, not a method -- use '.len' without parentheses`，与 `.expected` 匹配 |
 | `r.doesNotExist()`（真正未知方法） | 仍为 `error: unknown array method 'doesNotExist'`（兜底逻辑不受影响） |
 | `.len` 属性访问（`r.len`、`[1,2,3].len`、`{"k":1}.len`） | 正常 |
-| 回归：array / list / dict / string категорий | 无新增失败 |
+| 回归：array / list / dict / string 各类用例 | 无新增失败 |
 
 ## 待报告者验收
 
-- 请运行 `tests/error/test_array_method_len_call.al` 确认转正（exit=1 + 提示属性写法）；
-- 请确认 `.len` 属性形式（SPEC §8.1/§10.3/§9.6）不受影响；
+- 请运行 `tests/error/test_array_method_len_call.al` 确认转正（exit=1 + 提示属性写法）。
+- 请确认 `.len` 属性形式（SPEC §8.1/§10.3/§9.6）不受影响。
 - 请运行完整测试套件回归，确认无新增失败。
 
 ## 报告者验收（2026-08-19）

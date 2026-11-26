@@ -3,8 +3,8 @@
 - **分类**：Windows 平台运行时/测试基建（GC 陷阱模式、pty、watchdog、fs 终结器）
 - **风险等级**：中（Windows 全量套件无法全绿，遮蔽未来回归信号）
 - **日期**：2026-10-12
-- **状态**：open（4 项中 3 项树内处置已落——readBytes 补齐/watchdog 平台化/
-  反压守卫 Windows SKIP 门，均待实机复核；余 fs_finalize 0xC0000409 与
+- **状态**：open（4 项中 3 项已在树内处置：readBytes 补齐、watchdog 平台化、
+  反压守卫加 Windows SKIP 门，均待实机复核。剩余 fs_finalize 0xC0000409 与
   slab trap 两项待实机定位）
 - **发现阶段**：vm 拆分重构的 Windows 验证（macOS→Windows git bundle 交付后）
 
@@ -12,7 +12,7 @@
 
 在 Windows 11 / MSVC 2022 (19.44, x64) 上运行 `tests/run.ps1 -fresh`（提交
 ae0bdc498，vm 拆分 + LTO 修复之后），全量 3 轮 1135+1114+246 中 4 项失败。
-将代码切回**重构前基线 241d6985** 逐一复测，4 项全部同样失败——均为预存在
+将代码切回重构前基线 241d6985 逐一复测，4 项全部同样失败，均为预存在
 平台缺陷，与本次重构无关：
 
 | 测试 | 现象（旧基线复测证据） |
@@ -38,26 +38,26 @@ powershell -ExecutionPolicy Bypass -File tests\gc\mem_suite\run.ps1
 
 ## 根因方向
 
-1. `fs_finalize` 0xC0000409：Windows 文件系统原生模块终结路径的 fail-fast
-   （栈缓冲/快速失败家族），需 minidump 或 WER 事件定位。
+1. `fs_finalize` 0xC0000409：Windows 文件系统原生模块终结路径触发 fail-fast
+   （栈缓冲区越界保护家族），需 minidump 或 WER 事件定位。
 2. slab trap：AL_SLAB_TRAP 的 VirtualProtect 隔离/解除路径在 Windows
    页粒度/守护页语义下崩溃；崩溃点符号因 MSVC 增量链接漂移未定位
    （栈顶落在 GraphExecutor/LangFreeFunctionRef 邻域的旧符号名上）。
-3. pty：Windows pty 层缺 `readBytes`（posix 模块在 Windows 的方法面不全）。
+3. pty：Windows pty 层缺 `readBytes`，posix 模块在 Windows 实现的方法集合不全。
 4. watchdog kill：Windows 无 SIGKILL 等价语义，池等待-终止测试需平台分支。
 
 ## 处置进度（2026-10-12，树内可做项）
 
-| 项 | 处置 | 验证面 |
+| 项 | 处置 | 验证情况 |
 |---|---|---|
-| pty.readBytes 缺失 | Windows 臂补齐 `PtyReadBytes`（PtyReadPipe 直读 + 协程 worker 分派 + DA1 握手，长度感知保留内嵌 NUL；注册面与 POSIX 臂对齐） | 待实机（macOS 不编译 Windows 臂，仅静态对齐） |
-| watchdog `sleep` 缺失 | 测试子进程按平台分支（POSIX `sleep`，Windows `ping -n` 无头长任务） | macOS 双轮+stress 绿；Windows 待实机 |
-| 反压守卫 Windows FAIL | 恢复 stdout-park 家族 Windows SKIP 门（`SKIP (POSIX-only)`） | macOS 行为不变（全绿）；Windows 待实机 |
+| pty.readBytes 缺失 | Windows 侧补齐 `PtyReadBytes`（PtyReadPipe 直读 + 协程 worker 分派 + DA1 握手，长度感知保留内嵌 NUL；注册接口与 POSIX 侧对齐） | 待实机（macOS 不编译 Windows 侧实现，仅静态对齐） |
+| watchdog `sleep` 缺失 | 测试子进程按平台分支（POSIX 用 `sleep`，Windows 用 `ping -n` 充当长任务） | macOS 双轮+stress 绿；Windows 待实机 |
+| 反压守卫 Windows FAIL | 恢复 stdout-park 家族的 Windows SKIP 门（`SKIP (POSIX-only)`） | macOS 行为不变（全绿）；Windows 待实机 |
 | mem_suite fs_finalize 0xC0000409 | 未动，待实机（minidump/WER 定位） | — |
 | slab trap VirtualProtect 崩溃 | 未动，待实机 | — |
 
 ## 影响
 
-Windows 全量套件存在固定 4 项红噪声，后续回归（含本次 vm/core/ 拆分的
-后续阶段）在 Windows 上的判别被遮蔽。建议按上述 4 项分别立案修复或在
+Windows 全量套件持续存在固定的 4 项失败用例，后续回归（含本次 vm/core/ 拆分的
+后续阶段）在 Windows 上的判别被这 4 项遮蔽。建议按上述 4 项分别立案修复，或在
 run.ps1 中对平台不可用项做 SKIP 标注（参照 conpty/raw_mode 的先例）。

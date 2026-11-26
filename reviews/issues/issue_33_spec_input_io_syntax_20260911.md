@@ -3,7 +3,7 @@
 - **分类**：SPEC 一致性（I/O 运算符）
 - **风险等级**：高（特性的首要示例语法实际不工作，赋值目标被静默丢弃）
 - **日期**：2026-09-11
-- **状态**：resolved（2026-09-12 专项闭环；实现修复或 SPEC 刷新已落地，记录见 reviews/issues/summary.md）
+- **状态**：resolved（2026-09-12 专项处理完成；实现修复或 SPEC 刷新已完成，记录见 reviews/issues/summary.md）
 - **发现来源**：`reviews/spec_audit_20260911.md` §BC1
 
 ## 现象
@@ -14,11 +14,11 @@ SPEC §4.8.2（1003–1022 行区段 @78cdcb41）以 `name = >:input` / `age = >
 
 - `name =` 被静默丢弃（`ParseAssign` 在 RHS 解析失败时不回退已消费 token），bytecode 仅剩 `StdCin input`；
 - `name` 未被赋值，后续使用报 `NameError: not defined symbol: 'name'`；
-- 若后续不再使用 `name`，则**全程静默**（exit 0），输入值去向不明。
+- 若后续不再使用 `name`，则全程静默（exit 0），输入值去向不明。
 
-实际可用形式是先声明后读取：`x : int` + `>: x`（`tests/io/test_stdin.al` 中所有 `name = >:input` 形态示例均被注释，旁证）。
+实际可用的形式是先声明后读取：`x : int` + `>: x`。`tests/io/test_stdin.al` 中所有 `name = >:input` 形态示例均被注释掉，这一点可以佐证上述结论。
 
-另：SPEC 1001 行"`input()` 作用等同于 `>:input`"不准确——`input()` 表达式自动推断类型、EOF 返 void、非法数字降级 str（`lang/c/vm/vm.cc:8529`）；`>: x` 类型化读取、EOF 抛 `EOFError`、非法数字抛 `ValueError`。两者差异 SPEC 未区分。
+另外，SPEC 1001 行"`input()` 作用等同于 `>:input`"的说法不准确：`input()` 作为表达式会自动推断类型，EOF 返回 void，非法数字降级为 str（`lang/c/vm/vm.cc:8529`）；而 `>: x` 是按类型读取，EOF 抛 `EOFError`，非法数字抛 `ValueError`。两者的差异在 SPEC 中没有区分。
 
 ## 复现
 
@@ -36,4 +36,4 @@ printf 'x : int\n>: x\n<: x\n' > /tmp/in.al && echo 42 | ./output/bin/al /tmp/in
 
 ## 关联
 
-- 审计报告 `reviews/spec_audit_20260911.md`；协程语境下的输入语义矛盾归 #47
+- 审计报告 `reviews/spec_audit_20260911.md`；协程语境下的输入语义矛盾在 #47 处理。

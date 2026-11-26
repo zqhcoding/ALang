@@ -1,7 +1,8 @@
 # AGENTS.md
 
 Guidance for AI coding agents (opencode / codex / Claude Code / ...) working in this repository.
-This file is loaded into every agent session. Reference depth lives in `docs/agents/` — read on demand.
+This file is loaded into every agent session. Detailed reference material lives in
+`docs/agents/`; read it on demand.
 
 ## Agent Docs Index
 
@@ -12,10 +13,10 @@ This file is loaded into every agent session. Reference depth lives in `docs/age
 | `docs/agents/jit-recorder-notes.md` | JIT trace recorder, inliner, side-exit resume points |
 | `docs/agents/history.md` | Historical changelog (spec is authoritative) |
 | `docs/agents/logging.md` | C++ logging macros + `AL_LOG_*` env config |
-| `docs/agents/co_mn_debugging.md` | M:N flaky/hang/crash triage: watchdog, stress scheduling, TSan, abort forensics |
-| `docs/agents/memory-debugging.md` | Memory leak hunts: instrument ladder, rcAudit/canary/REFREC reading, full A/B |
+| `docs/agents/co_mn_debugging.md` | Debugging a flaky, hanging or crashing M:N test: watchdog dumps, stress scheduling, ThreadSanitizer, crash-dump reading |
+| `docs/agents/memory-debugging.md` | Hunting memory leaks: which instrumentation to add and in what order, reading rcAudit/canary/REFREC output, full A/B runs |
 | `docs/agents/gc-modes.md` | GC mode semantics, collector invariants, collect boundaries, ALANG_NO_COLLECTORS |
-| `docs/agents/tsan.md` | Building/driving ThreadSanitizer on macOS arm64 (local gate patch, pitfalls, race-hunt recipes, findings) |
+| `docs/agents/tsan.md` | Building and driving ThreadSanitizer on macOS arm64: local gate patch, pitfalls, how to look for races, findings |
 
 ## Hard Rules (enforced)
 
@@ -28,14 +29,15 @@ This file is loaded into every agent session. Reference depth lives in `docs/age
 | Only commit files you actually modified | manual: `git add <specific-files>` + `git diff --cached` |
 | **NEVER `git push`** (any form, incl. `-f`/`--force`) | manual: strict, no exemption |
 | **NEVER use `ALANG_SKIP_FORMAT=1`** (format-gate escape valve is human-only) | manual: strict, no exemption; hook also blocks agent-marked sessions |
-| **No private machine/dev info in-tree** (see Sensitive Info Neutrality) | manual: scrub before commit; `git diff --cached` review |
-| **Repro/probe cases only under `tests/`** (see Repro Case Placement); `agent/` is removed and stays removed | `.githooks/pre-commit` blocks any `agent/**` staging; placement/standalone rules reviewed per commit |
+| **No private machine/dev info in-tree** (see Machine and Developer Privacy) | manual: scrub before commit; `git diff --cached` review |
+| **Repro/probe cases only under `tests/`** (see Repro Case Placement); the `agent/` directory is removed and stays removed | `.githooks/pre-commit` blocks any `agent/**` staging; placement/standalone rules reviewed per commit |
 | **NEVER leave `TODO`/`FIXME`/`XXX` or any pending-work marker in code or comments** (see Code Style); every session closes its work — open defects are tracked in `reviews/issues/` tickets, never in comments | manual: strict, no exemption |
 
 Git hooks are active on any machine after its first `build.sh`/`build.ps1` run (sets
-`core.hooksPath` to `.githooks/`); one-time silent-skip if a repo has never been built.
+`core.hooksPath` to `.githooks/`). In a repo that has never been built the hooks are skipped
+once, silently.
 
-## Sensitive Info Neutrality — ENFORCED
+## Machine and Developer Privacy (enforced)
 
 - **Committed code, docs, and issue filings must never record machine- or developer-private
   information**: hostnames and ssh targets/ports (e.g. `ssh -pNNNN <host>`), personal home
@@ -49,7 +51,21 @@ Git hooks are active on any machine after its first `build.sh`/`build.ps1` run (
 - Raw crash dumps never land in-tree (see Defect Evidence): distill decisive lines into
   the ticket inline, then delete the raw file.
 
-## Git Commit Rules — ENFORCED
+## Documentation Prose Style (MUST follow)
+
+- **Plain human written style, no AI tone** (MUST — specs, tickets, docs, comments and all
+  prose): write plain declarative sentences like an engineer's technical documentation. No
+  marketing tone, no decorative bold chains, no dash chains, no formulaic filler or slogan
+  phrases, no bullet-point theater; one plain sentence per technical fact. If a reader would
+  stumble over the wording, rewrite the sentence.
+- **No self-coined jargon, no telegraphic noun stacks** (MUST — specs, tickets, docs and
+  all prose): every term is either an established name or a plain phrase that reads without
+  decoding the repo. Invented compressions are forbidden: saying "a net-closure round"
+  for the final audit sweep, "a root surface" for the set of GC roots, or "ledger" for
+  the allocation bookkeeping. Write the full clause instead. Stiff literal calques are judged the same way: if a human
+  engineer would not write the phrase in a normal technical document, it is rewritten.
+
+## Git Commit Rules (enforced)
 
 - **Subject**: single line, `type(scope): summary`, ≤ 100 chars (e.g. `fix(vm): …`).
 - **Body**: ≤ 8 non-blank lines, ≤ 3 paragraphs (blank-line separated), ≤ 10 physical lines
@@ -76,13 +92,13 @@ Git hooks are active on any machine after its first `build.sh`/`build.ps1` run (
   `git push -f`/`--force`. No exemption, even when explicitly asked — refuse and keep the
   commit local.
 
-## Code Style — ENFORCED (clang-format + pre-commit)
+## Code Style (enforced: clang-format + pre-commit)
 
 - **No pending-work markers in code or comments**: `TODO`, `FIXME`, `XXX`,
   `KNOWN ISSUE`, "kept red"/"RED until" status notes, or any "to be done later"
   note is forbidden — every session's work must reach a closed state. Guards
-  assert the contract that is actually fixed and record open-face signals as
-  diagnostic output; open defects are tracked in `reviews/issues/` tickets
+  assert the contract that is actually fixed and record the signals that are still
+  open as diagnostic output; open defects are tracked in `reviews/issues/` tickets
   (referenced only by full `reviews/issues/issue_<n>_*.md` path), never as
   in-code markers.
 - Comments (and user-visible diagnostic strings) must be **self-contained**:
@@ -95,11 +111,8 @@ Git hooks are active on any machine after its first `build.sh`/`build.ps1` run (
   contract", not "(SPEC sec.6.2.1)"). A full `reviews/issues/issue_<n>_*.md`
   path is the one allowed tracker reference.
 - **Comments English only** (no Chinese or other non-English).
-- **Write in natural human written language**: comments, SPEC/doc text, commit
-  messages, issue tickets, and chat summaries must read like a human wrote
-  them. No AI-flavored phrasing — no odd coinages, no slogan-style bullet
-  fragments, no jargon where a plain word fits. If a reader would stumble
-  over the wording, rewrite the sentence.
+- Prose style (comments, SPEC/doc text, commit messages, issue tickets, chat summaries):
+  see Documentation Prose Style above.
 - Format C++ with the project `.clang-format` (Google-based, 2-space, 120 cols), e.g.
   `~/.vscode/extensions/ms-vscode.cpptools-*/LLVM/bin/clang-format -i <file>`. Do not sort includes.
 - **clang-format gate is hard**: pre-commit rejects the commit unless every staged C/C++ file is
@@ -119,7 +132,7 @@ Git hooks are active on any machine after its first `build.sh`/`build.ps1` run (
 - **Prefer `++i` over `i++`** unless post-increment semantics are required.
 - **Never suppress unused-result with `(void)` cast** — handle the return value properly.
 
-## Native Module API Ownership — ENFORCED (leak gate)
+## Native Module API Ownership (enforced, leak gate)
 
 - **Values that never reach the VM must NOT go through `api->MakeString`/`MakeBytes`.**
   Make* registers the buffer for call-scope sweep; values only handed to the VM
@@ -128,7 +141,7 @@ Git hooks are active on any machine after its first `build.sh`/`build.ps1` run (
 - **Throw paths bypass the call-end sweep** (C++ unwinding skips it): error
   helpers must free their message buffers before throwing, or assemble the
   message as `std::string` and convert only at the throw boundary.
-- Contract details and the three consumption routes: SPEC §22.6.
+- Contract details and the three consumption routes are in SPEC §22.6.
 
 ## Naming Conventions
 
@@ -140,7 +153,7 @@ Git hooks are active on any machine after its first `build.sh`/`build.ps1` run (
 - Preserve C stdlib names (`sockaddr_in`, `getaddrinfo`). No `alang_` prefix — use `Lang`.
 - NO snake_case identifiers (except macros / C stdlib names).
 
-### ALang (`*.al` files it-self)
+### ALang (`*.al` files themselves)
 - **PascalCase**: function definitions/calls, class methods (`ParseAction`, `SetName`).
 - **camelCase**: locals, params, class attributes (`actionPos`).
 - **camelCase**: built-in type methods (`.toString()`, `.append()`) and module functions
@@ -247,7 +260,7 @@ capability; report the gap explicitly so it can be scheduled as a language/stdli
 Exceptions: build/benchmark infrastructure scripts (`build.sh`, `tests/run.sh`,
 `benchmark/run.sh`, …) stay in shell/CMake.
 
-## Repro Case Placement — ENFORCED
+## Repro Case Placement (enforced)
 
 Reproduction and probe assets (issue repro drivers, probe instruments, spike harnesses,
 A/B fixture apps) live **only under `tests/`** — nowhere else in the tree. The former
@@ -256,9 +269,9 @@ A/B fixture apps) live **only under `tests/`** — nowhere else in the tree. The
 
 - **Suite repros**: `tests/<category>/test_*.al` — standalone, in-tree fixtures only,
   `assert()`-validated, within the per-test budget. Guards never ship as
-  TODO-marked expected-red: a guard asserts the contract that is fixed and records
-  remaining-face signals as diagnostic output; the open face itself is tracked in a
-  `reviews/issues/` ticket and the guard goes green in the same session that fixes it.
+  TODO-marked expected-red: a guard asserts the contract that is fixed and records the
+  signals that are still open as diagnostic output; the unfinished part is tracked in a
+  `reviews/issues/` ticket, and the guard goes green in the same session that fixes it.
 - **Host-app soaks / acceptance harnesses**: `tests/handover/<case>/` with a README —
   still ALang-driven, prerequisites via env vars, run manually, never part of the default
   suite (see `tests/handover/tide_soak/`).
@@ -279,7 +292,7 @@ A/B fixture apps) live **only under `tests/`** — nowhere else in the tree. The
   must never be hand-deleted; only a full `bash build.sh` regenerates them.
 - `.alc` caches are gitignored; when adding/rewriting a test, delete its `.alc` first.
 
-## Third-Party Vendor Code — DO NOT MODIFY
+## Third-Party Vendor Code (do not modify)
 
 `modules/*/lib*-src/` (libhv, PCRE2, cJSON, …) are strictly read-only. Never edit their
 `.h`/`.c`/`.cpp` to add exports or fix bugs — keep them stock for cross-platform builds. Solve
@@ -366,7 +379,7 @@ When tests fail or behave inconsistently with latest source, rule out staleness 
   `build.ps1`), then re-run.
 - **Stale `.alc`**: caches under `tests/**/.alc/` shadow source changes — clear them (gitignored;
   the run scripts refresh caches). Delete a rewritten test's `.alc` before re-running.
-## Privacy & Machine-Identity Hygiene (MUST follow)
+## Privacy and Machine-Identity Hygiene (MUST follow)
 
 Never write machine names, hostnames, user names, user-rooted paths, SSH
 aliases, ports, LAN IPs, or asset/device codenames into commit-tracked

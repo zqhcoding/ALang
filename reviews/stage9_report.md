@@ -13,7 +13,7 @@
   纪律 / mark 根集 / 环收集器与默认翻转 / REFREC 观测性 / native wait points。
 - 门禁：全量四形态单轮（main 1193 / single-worker 1170 / stress 261 / GC-stress 41）
   + SPEC 383/383 + UT + mem_suite + cache；本机 release + Linux ASan（LSan 权威门禁）+
-  Linux TSan（#137 矩阵）；下游 FA 复现；ATUI 三臂 A/B。
+  Linux TSan（#137 矩阵）；下游 FA 复现；ATUI 三臂 A/B（新旧构建交替对照）。
 
 ## 2. 基线门禁（2026-10-25，HEAD 2bb77e7a，fresh 构建）
 
@@ -27,8 +27,8 @@
 SPEC 383/383；UT 全过；cache 套件 PASS。mem_suite 唯一红 = `gc_cycle_key_member`
 FAIL_LEAK 627MB → **#204**（见 §4）。慢例：mem_suite 114s、backpressure 54s。
 
-对照红方 2026-10-24 记录（1192+1169+261+41 零失败）：本次红项为其判定面
-负载侥幸（详见 #204 单内分析：<2s 免判 + 轮次密度随负载漂移）。
+对照红方 2026-10-24 记录（1192+1169+261+41 零失败）：本轮出现的红项当时未现，
+属判定受机器负载左右的侥幸（详见 #204 单内分析：<2s 免判 + 轮次密度随负载漂移）。
 
 ## 3. RC/GC 重构七簇审计结论（静态面全部通过）
 
@@ -47,21 +47,21 @@ FAIL_LEAK 627MB → **#204**（见 §4）。慢例：mem_suite 114s、backpressu
 | # | 风险 | 一句话 | 关键证据 |
 |---|---|---|---|
 | **#206** | **致命** | 环收集器轮次安全检查被持久化 kDestroyDeferredFlag 投毒：首轮之后所有环岛拒绝回收 | GCROUND：R1 freed=8454、R2+ freed=0；CYCLESAFE：失败成员 rc 记账自洽、唯一条件 claimed=1；**修复方案已验证**（幸存者清旗 → freed 128k/轮、live=16）；macOS+Linux 双平台复现；RED 守卫 tests/gc/test_gc_cycle_round_reclaim.al（lastLive=331462） |
-| **#204** | 高 | FULL 取证模式批量环泄漏：verdictScanBudget_=64 × 宽限 2 轮 × 阈值棘轮死亡螺旋 | mem_suite key_member FAIL_LEAK 627MB；KeepAlive 缓存永不再裁；<2s 免判漏洞掩盖 basic/self/mixed；Linux ASan live-floor 面 coro_lifecycle/stress_heavy/bigstring 三例同样红 |
+| **#204** | 高 | FULL 现场排查模式下的批量环泄漏：verdictScanBudget_=64 × 宽限 2 轮 × 阈值棘轮死亡螺旋 | mem_suite key_member FAIL_LEAK 627MB；KeepAlive 缓存永不再裁；<2s 免判漏洞掩盖 basic/self/mixed；Linux ASan live-floor 面 coro_lifecycle/stress_heavy/bigstring 三例同样红 |
 | **#205** | 高 | AL_MEM_DEBUG=1 Linux release 开机即崩（REFREC RA(1/2) 帧链穿走 × LTO 无帧指针） | 确定性 rc=139@VM 构造期首个 GcRef；AL_REF_REC=0 绕过验证；崩溃栈 RecordRefOp←GcRef←StabilizeConstants |
 | **#207** | 中 | park_registry_dedup stress 概率性 quiescent-pump 挂起（1/24） | dump：Timers:2 firing:0 与 "nothing armed" 矛盾；select-park 轮询定时器疑似丢失重挂；#200 的 double-run 面 24 轮零复现（其修复本体成立） |
 | **#208** | 高 | coroNativeContext 对双锁不配对竞态（Linux TSan 实证） | CoroUnblock unwrap 在 parkedCorosMutex_ 下 delete（park.cc:192），teardown staged-wake 重放在 earlyWakeMutex_ 下解引用（slice.cc:1608）；代码晚于 #137 macOS 矩阵 |
 
 ## 5. 逐单验收结论
 
-**转正（14）**：#137（Linux TSan 矩阵全绿：n=1×8 / churn×3 / safepool UT 0 race；tofix 已
+**转正（14）**：#137（Linux TSan 矩阵全绿：n=1×8 / churn（反复创建并丢弃对象）×3 / safepool UT 0 race；tofix 已
 rename _resolved）、#167（归因反转成立 + 守卫 40/40 fresh）、#185、#186、#187、#188
 （fresh+cache 双跑）、#190、#192、#193、#194a、#194b、#195（判据修正后探针 PASS——
 事件环签名成立；原 CPU 口径差异详见单内审计节）、#196、#197、#198。
 
 **维持 tofix（4）**：#141（Windows 金丝雀复验待 Windows 主机——本会话 Windows 主机被并行红方会话占用
 且重启）、#171（树内放大器 fa_soak137.al 系红方未提交工件，本轮无法复跑；B2 diff
-审读通过；终验待下游）、#191（mem_suite 29/29 被 #204 阻塞；REFREC 对账红方已于
+审读通过；终验待下游）、#191（mem_suite 29/29 被 #204 阻塞；REFREC 核对已由红方于
 10-24 批次完成；shutdown-window SLABDEAD 残留与 #201 同域）、#199（**验收不通过**：
 embed teardown 面通过——apy 20/20 + gc_cycle_embed UT + canary 20/20——但默认翻转
 被 #206 阻塞；翻转须待 #206+#204 修复后重验全量门禁）。
@@ -89,13 +89,13 @@ AL_GC_CYCLE=0 恢复线性基线——修复与 #206 同提交）。
   **零 LSan/ASan 内存安全报告**——RC/GC 重构在 Linux 权威泄漏门禁下无新增泄漏。
   流程教训两条入库：权威门禁期间必须独占机器（首轮与 TSan 归档构建同机同跑的
   干扰虽非本轮红因，仍属违规操作）；手工 collect 必须逐项核验（`2>/dev/null`
-  吞掉的 cp 失败制造了两小时假信号）。注：`_py` 目标因机器 Python.h 缺失
+  掩盖的 cp 失败制造了两小时假信号）。注：`_py` 目标因机器 Python.h 缺失
   （/usr/include/python3.14 为 Pillow 伪头）构建失败，主目标全部建成（未改构建
   系统）。
 - **Windows (Windows 主机)**：两台机器中途重启（用户操作），恢复后完成侦察：HEAD 712e937a
   干净且与 origin 同点；并行红方会话的 3 个 docs 提交在案（含其 #203 string_join
   churn ramp 单）；#196 相关未推送 gc.cc/gc.h 修复经比对已被 master `329fc317`
-  邮戳方案取代（patch 已取证保全）。**build.ps1 实测 RC≠0 → 新立 #209**（pthread_self
+  邮戳方案取代（patch 已作为证据留存）。**build.ps1 实测 RC≠0 → 新立 #209**（pthread_self
   裸用 ×2 + MnWorkerTrampoline 声明缺失，MSVC C3861/C2039）——**HEAD 在 Windows 不可
   编译，Windows 面矩阵（#141/#172/#176/#178/#183/#192/#173/#196 复测）整体被阻塞**，
   现场日志留存于 <checkout>\build_blue.log。
@@ -117,7 +117,7 @@ AL_GC_CYCLE=0 恢复线性基线——修复与 #206 同提交）。
    fixup 回引入提交）；蓝军不改实现代码，移交红方清理。
 2. **SPEC §24 环境变量缺口 6 项**：AL_GC_MAX_THRESHOLD、AL_MEM_DEBUG、
    AL_REF_BALANCE_REPORT、AL_SLAB_TRAP、AL_CO_WAIT_CHAIN_DEPTH、AL_EV_DBG 未收录。
-   ——两项均已在本轮收口（注释回溯改写 + SPEC 补录，见提交记录）。
+   ——两项均已在本轮完成收尾（注释回溯改写 + SPEC 补录，见提交记录）。
 3. **撞号处置**：并行会话已提交其 issue_203（string_join churn ramp Windows）；蓝军
    原拟 #203/#204 重编号为 **#206**/#204/#205（按 15cbc2fa 先例本地让号），台账与
    交叉引用已同步。
@@ -144,7 +144,7 @@ AL_GC_CYCLE=0 恢复线性基线——修复与 #206 同提交）。
 
 | 单 | 红方修复 | 蓝军判定 | 关键复核证据 |
 |---|---|---|---|
-| 206（致命） | `80dbc6f9` 幸存者清投机旗标（与蓝军验证方案逐字一致） | **验收通过** | RED 守卫 ×3 门禁轮全绿（rounds=50 lastLive=59）；双平台全量门禁零失败；benchmark 冷机复测带内 |
+| 206（致命） | `80dbc6f9` 幸存者清除投机标记（与蓝军验证方案逐字一致） | **验收通过** | RED 守卫 ×3 门禁轮全绿（rounds=50 lastLive=59）；双平台全量门禁零失败；benchmark 冷机复测带内 |
 | 204（高） | `acbf789f` 批量反边闭包 + 仅确证 Keep 缓存 | **验收通过** | mem_suite 29/29 双平台（key_member FAIL→PASS，freedTotal 0→267k）；FULL=1 churn 单跑绿（套件 FULL 慢模式×预算截断=伪影）；benchmark 无回归 |
 | 208（高） | `82bbfc4d` 注册表锁内快照 | **验收通过** | Linux TSan ×9 报告零 #208 帧面（红方"全 0 race"表述过宽，残留 race 另案 #213） |
 | 205（高） | `db263091` backtrace() CFI 展开 | **验收通过** | 纯净 Release 实机 AL_MEM_DEBUG=1 rc=0（原 139） |
@@ -158,8 +158,8 @@ AL_GC_CYCLE=0 恢复线性基线——修复与 #206 同提交）。
 
 ### 新立单（本轮）
 
-- **#212（高）**：embed alg 模块模式第二次调用确定性 SIGSEGV——090146ee 基线同型复现=既有缺陷；判别矩阵钉死与 GC/环收集器无关。上轮 embed canary 口径缺口（未测 alg 重复调用）如实记录。
-- **#213（高）**：TSan GC 引用操作/金丝雀探针竞争家族——9 轮全报（10-15/9/3），帧面 100% 在 DeadRefCanaryHitFast（无所有权协议读已释放槽位）/GcHeader 旗标/BufferCandidate；与 tofix_207 open 面同域。
+- **#212（高）**：embed alg 模块模式第二次调用确定性 SIGSEGV——090146ee 基线同型复现=既有缺陷；判别矩阵确证与 GC/环收集器无关。上轮 embed canary 口径缺口（未测 alg 重复调用）如实记录。
+- **#213（高）**：TSan GC 引用操作/金丝雀探针竞争家族——9 轮全报（10-15/9/3），帧面 100% 在 DeadRefCanaryHitFast（无所有权协议读已释放槽位）/GcHeader 标志位/BufferCandidate；与 tofix_207 open 面同域。
 
 ### #211 定案（测量工件）
 
@@ -168,7 +168,7 @@ AL_GC_CYCLE=0 恢复线性基线——修复与 #206 同提交）。
 ### 基础设施修复（蓝方，本轮 2 笔）
 
 - `9a275a52`：gcc15 -Werror=pessimizing-move 构建断裂（`return std::move(local)`；clang 不报此警告故 mac 门禁漏网）。
-- `296a3fc0`：tests/run.sh ASan UT 预载 × uutils coreutils（rust）timeout——fork+wait 使 rust timeout 自扫自泄恒 exit 1；预载改 `env` 间接（exec 链清场）。修复前 ut/resume_free 在 Linux 恒红（假红），修复后 3/3 绿。
+- `296a3fc0`：tests/run.sh ASan UT 预载 × uutils coreutils（rust）timeout——fork+wait 使 rust 版 timeout 扫描并泄漏其自身进程，始终 exit 1；预载改 `env` 间接（exec 链清场）。修复前 ut/resume_free 在 Linux 恒红（假红），修复后 3/3 绿。
 
 ### 测试纪律发现（移交项）
 
@@ -191,7 +191,7 @@ AL_GC_CYCLE=0 恢复线性基线——修复与 #206 同提交）。
   0MB ≤ 17.7 限，growth settled）。
 - **全量矩阵**：1185/1190 + 1167/1169 + 261/261（stress 全绿），SPEC 383/383。
   五红甄别：gc_pool=attribute 面（已修）；iswritable/scandir=夹具家族（#215）；
-  safepoint_pool=间歇 livelock（#214，967s 人工终止）；rawmode=单次 flake（#215）。
+  safepoint_pool=间歇 livelock（忙等空转不前进，#214，967s 人工终止）；rawmode=单次 flake（#215）。
 - **新单**：#214（Windows safepoint livelock + run.ps1 无 per-UT 超时 + checkpoint
   跨运行合并污染注记）、#215（fs 夹具可移植性家族）。
 - Ubuntu 主机 侧收尾：Release 纯净态恢复（0 sanitizer 链接，冒烟过）；Windows 主机侧 schtasks
@@ -206,7 +206,7 @@ run.ps1 UT 超时）→ #212（alg 重入）→ tofix_207 open 面 → #215（�
 ## 2026-10-29 红方批次蓝军验收（RC/GC 角色重构批次 × 三平台会话）
 
 > 被验收对象：红方 2026-10-28/29 交织批次（GC 批 #206/#204/根枚举重构 + spawn
-> 管道 + 取证 + coro 完成中枢 + extern 警告语义），蓝军会话时点 HEAD
+> 管道 + 现场排查 + coro 完成中枢 + extern 警告语义），蓝军会话时点 HEAD
 > `06122eb8` → `0ecbac7a`（含蓝方中间提交）。执行面：macOS 本机 + Ubuntu 主机 Linux
 >（ssh）+ Windows 实机（ssh/schtasks），Windows 主机期间完成检出目录的整体迁移（旧根
 > → 新根，路径从略）。
@@ -215,7 +215,7 @@ run.ps1 UT 超时）→ #212（alg 重入）→ tofix_207 open 面 → #215（�
 
 | 平台 | 轮次 | 结果 | 残红甄别 |
 |---|---|---|---|
-| macOS 本机 | gc+coroutine 聚焦 4 轮（214+214+170+44） | 641/642 | 唯一红 = 取证自足守卫单 worker 轮 = 既有 #223 面 |
+| macOS 本机 | gc+coroutine 聚焦 4 轮（214+214+170+44） | 641/642 | 唯一红 = 现场排查自足性守卫在单 worker 轮失败 = 既有 #223 面 |
 | macOS 本机 | mem_suite | **27/29** | coro_lifecycle + deep_return_forest FAIL_LEAK = #227 家族（open）；fs_finalize 绿（drain 修复生效）、string_join 本轮绿 |
 | Ubuntu 主机 Linux | 全量 gate2（Release）+ utfocus | 64/66（resume_free + mem_suite） | resume_free = 新立 #225（gcc libsanitizer 启动段错误）；mem_suite = deep_return_forest + string_join 真增长形态（#220 升级） |
 | Ubuntu 主机 Linux | TSan 九轮协议（3 测试 × 3） | 7/9 轮零报告 | mn_chaos 2/3 轮 3 报告 = 新族 CoroCompletionHub 懒初始化竞争（新立 #226）；#213 所修两面零出现 |
@@ -233,9 +233,9 @@ run.ps1 UT 超时）→ #212（alg 重入）→ tofix_207 open 面 → #215（�
 
 ### 新立单（本轮）
 
-- **#223 平台维度**（f285d179）：取证 dump UUID 段 Mach-O 门 → Linux 三轮恒红。
+- **#223 平台维度**（f285d179）：现场排查 dump 的 UUID 段带 Mach-O 门控 → Linux 三轮恒红。
 - **#224**（06122eb8）：spawn 管道原语上游实现审计（write NUL 截断契约 + 五形态盲区）。
-- **#225**（cc046b9c）：`__asan_default_options` gcc libsanitizer 旗标初始化期启动段错误——gdb 定死 InitializeDefaultFlags→+175 影子加载、垃圾指针；轻档 UT 恒崩/重档 LTO 幸免/macOS 不受累；Linux ASan 泄漏门禁整体下线。
+- **#225**（cc046b9c）：`__asan_default_options` gcc libsanitizer 标志位初始化期启动段错误——gdb 定死 InitializeDefaultFlags→+175 影子加载、垃圾指针；轻档 UT 恒崩/重档 LTO 幸免/macOS 不受累；Linux ASan 泄漏门禁整体下线。
 - **#226**（cf6e1937）：CoroCompletionHub 懒初始化无同步（mode_ 裸枚举 + 6 函数指针字段，M:N 并发 sleep 竞争，含野指针调用窗）——#213 验收协议在其所修两面零出现。
 - **#227**（6c127420）：完成态协程 HeapFrame 泄漏（per-frame 残余引用单位；holder census + refnode 轨迹诊断 43de1f34 配套）；本批前既有。
 - **#228**（6c127420）：CycleRound 缺 retired-buffer drain → **蓝方已修**（67cc4b4d）。
@@ -246,7 +246,7 @@ run.ps1 UT 超时）→ #212（alg 重入）→ tofix_207 open 面 → #215（�
 - `c6001437` fix(harness)：run.ps1 退出句柄 flush（rc=0 误判族）。
 - 本轮 cwd 修复 + resume_free UT 清单补 TU（见上表两行）。
 - `67cc4b4d` fix(gc)：CycleRound/Collect 双路 DrainDeferredFrees（#228；#176 Windows fail-fast 面随之消除，Windows 主机两轮复核 fs_finalize PASS）。
-- `43de1f34` feat(gc)：AL_FRAME_LEAK_SCAN holder census + AL_CO_TRACE 轨迹（#227 取证工具）。
+- `43de1f34` feat(gc)：AL_FRAME_LEAK_SCAN holder census + AL_CO_TRACE 轨迹（#227 现场排查工具）。
 - `48db1f6c` test(mem_suite)：泄漏判定改产线循环收集器形态（与 Windows 孪生对齐；AL_GC_FULL=1 硬编码移除）。
 - `0ecbac7a` fix(vm)：census 调试格式符（Linux LP64 uint64_t≠unsigned long）。
 
@@ -273,7 +273,7 @@ run.ps1 UT 超时）→ #212（alg 重入）→ tofix_207 open 面 → #215（�
 | 主轮 | **1200/1201** |
 | 单 worker | **1179/1180** |
 | stress | **262/262** |
-| mem_suite | **PASS**（716s，#227 残面在产线收集器形态下未现） |
+| mem_suite | **PASS**（716s，#227 的残留现象在产线收集器形态下未出现） |
 
 唯一失败 = `gc/test_gc_forensics_dump_selfsufficiency.al`（#215 追加面：
 Windows 臂 POSIX shell 语法，已归档移交）。本轮即 cwd 钉扎（`b56c13d2`）、
@@ -346,15 +346,15 @@ deep_return_forest）→ #212 → tofix_207 open 面。
 **构建修复（本机改+提交，bundle 送远端验证）**：
 - `cab9d112`：stdio.cc 补 windows.h（stdin 路径从 vm.cc 抽取时丢失——MSVC 全量 DWORD/HANDLE/ReadConsoleInput 未声明）；native_class_plugin.cc TU 级 #undef GetObject（wingdi 宏碰撞）。Windows 主机 build.ps1 rc=0。
 - `6f6c114d`：**slot.h 顶部守卫式 #undef**——重档 UT 构建未定义 SKIP_RUN_TENSOR → vm.h 拉入 executor 链 → kernel_lib.h 的 windows.h 抢在 slot.h 前定义宏 → 声明被改写 GetObjectA → 9 张重档 UT 全灭（C2039）。主构建靠 tensor 门跳链侥幸存活，**开 RUN_TENSOR 的 Windows 主构建同雷潜伏**。Windows 主机干净轮 UT 9 张全绿 + BUILDFAILS=0 收口。
-- `b56d00ab`：run.ps1 UT 构建失败输出落盘（First-40 窗口被 50+ 源文件 cl 回显占满吞错误——本次三角定位的关键工具）+ fs 符号链接夹具 skip 臂 os.exit 笔误改 exit 内建。
+- `b56d00ab`：run.ps1 UT 构建失败输出写入文件（First-40 窗口被 50+ 源文件 cl 回显占满吞错误——本次三角定位的关键工具）+ fs 符号链接夹具 skip 臂 os.exit 笔误改 exit 内建。
 - `（测试修复）`sfx app-tag 夹具硬编码 /tmp 在 Windows 重根到 cwd 盘——改 TMPDIR/TEMP/仓库本地三级回退。
 
 **Windows 主机干净轮（jit,fs + WithSuites @ 06268146）**：UT 全绿、mem_suite PASS、fs 绿；残余失败 = **#260 家族三张**（str 下标误编译 sumZ=41/4000、dict 下标总和错值、if-else 形状 x86 录制 abort 零 IR——双 x86 工具链交叉证据，arm64 全绿）。
 
 **新立**：#261（Windows popen cmd /c 引号契约失守——四测试脸同根：dup_kwarg/graph_nested_reject/repl_stdin_contract/logging_stream_target；遮蔽 #254/#242 守卫的 Windows 真实状态；spawn argv 为对照通道）、#262（第三方上报：App 内核 spawn 子进程 >~450B 帧应答后死亡、≤~410B 存活、裸 al 父进程同帧存活；今日批内二进制触发——证据补全清单在单，复现走 tests/handover）。
 
-**#259 事件**：770a61de 落盘预期红守卫（listDir×search 递归交织 slab 腐坏，单线程确定性 SIGSEGV）——蓝军本机 rc=139 复现；红方同日自立案（7747d43b，吸收蓝军 03:39Z dump 证据），蓝军代立文件撤销。**该单为当前最高危 open（致命级）**。
+**#259 事件**：770a61de 将预期红守卫写入仓库（listDir×search 递归交织 slab 腐坏，单线程确定性 SIGSEGV）——蓝军本机 rc=139 复现；红方同日自立案（7747d43b，吸收蓝军 03:39Z dump 证据），蓝军代立文件撤销。**该单为当前最高危 open（致命级）**。
 
-**Ubuntu 主机 终态**：同步至 06268146；门禁双轮 1251/1254（3 失败 = #259/#256 预期红 + #260）；mem_suite **29/29**（#220 Linux 增长面 string_join/deep_return_forest 翻绿）；#223 取证守卫 Linux 面 rc=0（uuid/build-id 断言过）；#225 ASan 轻档 UT ×4 rc=0（行已翻 resolved）。
+**Ubuntu 主机 终态**：同步至 06268146；门禁双轮 1251/1254（3 失败 = #259/#256 预期红 + #260）；mem_suite **29/29**（#220 Linux 增长面 string_join/deep_return_forest 翻绿）；#223 现场排查守卫 Linux 面 rc=0（uuid/build-id 断言过）；#225 ASan 轻档 UT ×4 rc=0（行已翻 resolved）。
 
 **遗留队列（更新）**：**#259（致命，红方认领中）→ #260（致命，x86 JIT 三面）→ #262（高，证据补全）→ #261（中高）→ #256 → #222（Windows 主机 safepoint_pool 五探针直跑待补——本轮 UT 全绿含 safepoint_pool，注意二者非同一物：套件 UT=编译直跑，#222 验收=工单配方五探针）→ #233 残留 / #239 / #240 / #241 / #253 / #234 → #202/#171（atui 外部依赖）**。

@@ -1,11 +1,11 @@
 # 214 — [vm/UT/Windows] ut/safepoint_pool 在 Windows 主机 livelock：GC safepoint 永不达成，sysmon preempt 广播无效
 
-- **类别**：C++ UT / M:N 调度（safepoint 池）/ 平台（Windows）
-- **风险**：**高**（UT 层确定性 livelock——967s 无进展被人工终止；同 UT 在 Linux/macOS 秒级过；Windows 全量门禁被单 UT 无限阻塞）
-- **日期**：2026-10-27
-- **状态**: resolved（2026-11-03 蓝军验收落账：per-executor 原子旗标抢占通道 livelock 层证据链；状态行 2026-11-16 审计对齐）
+- 类别：C++ UT / M:N 调度（safepoint 池）/ 平台（Windows）
+- 风险：高。UT 层出现确定性 livelock（所有线程都在运行但没有进展）：967s 无进展后被人工终止。同一个 UT 在 Linux/macOS 上秒级通过；Windows 全量门禁被这一个 UT 无限阻塞。
+- 日期：2026-10-27
+- 状态: resolved。2026-11-03 蓝军验收通过并记录：per-executor 原子标志抢占通道，以及 livelock 的证据链。状态行 2026-11-16 审计对齐。
 
-## 观测行为（实测，Windows 实机（i7-1260P，HEAD bece1a11 + 蓝军可移植补丁，Release build.ps1 rc=0）
+## 观测行为（实测，Windows 实机，i7-1260P，HEAD bece1a11 + 蓝军可移植补丁，Release build.ps1 rc=0）
 
 `tests/run.ps1` 全量三模式矩阵 UT 段：
 
@@ -18,24 +18,24 @@ sysmon.cc:741 SysmonPoll 重复告警：
 （蓝军 taskkill /PID 10660 外科终止；矩阵记 FAIL 续跑）
 ```
 
-- 慢例榜：`967s ut/safepoint_pool`（第二名 mem_suite 1056s 为正常全家桶时长）。
-- 同 UT Linux（9800X3D）单轮门禁 PASS（秒级）；macOS 门禁 PASS。
-- 矩阵内无 UT 级超时兜底（run.ps1 UT 段未设 per-UT 预算）——单 UT livelock
-  阻塞整个门禁流水线 16 分钟以上才被发现。
+- 最慢用例：`967s ut/safepoint_pool`。第二名 mem_suite 1056s，那是完整套件的正常时长。
+- 同一个 UT 在 Linux（9800X3D）单轮门禁 PASS，只需几秒；macOS 门禁同样 PASS。
+- 矩阵内没有单个 UT 的超时保底（run.ps1 的 UT 段未设 per-UT 预算）。一个 UT 进入
+  livelock 就会阻塞整个门禁流水线，16 分钟以上才被发现。
 
 ## 根因方向
 
-UT 构造的多线程 safepoint 压测形态在 Windows 调度/原子可见性组合下，某线程
-永驻原生段或屏障计数错配：sysmon 的 preempt 广播（SIGURG 在 POSIX /
-Windows 无对应抢占通道？）对该线程结构性无效——与 #198（POSIX 侧原生等待点
-包装批次）同域的 **Windows 抢占通道缺口**嫌疑：`5924e064`/`1f625c78` 的
-阻塞站点包装清单与 `7127d04b` 的 suspend 捕获均以 POSIX 为主路径，Windows
-侧 preempt 是否有等效实现需红方盘点。
+UT 构造的多线程 safepoint 压测形态，在 Windows 的调度与原子操作可见性组合下，可能有
+线程一直停留在原生代码段，或者屏障计数出现错配。sysmon 的 preempt 广播（POSIX 下用
+SIGURG，Windows 没有对应的抢占通道？）对这样的线程不起作用。这与 #198（POSIX 侧原生
+等待点包装批次）属于同一范围，怀疑方向是 Windows 的抢占通道缺口：`5924e064`/`1f625c78`
+的阻塞站点包装清单和 `7127d04b` 的 suspend 捕获都以 POSIX 为主路径，Windows 侧的
+preempt 是否有等效实现，需要红方逐项盘点。
 
 ## 连带流程缺陷
 
-- **run.ps1 UT 段缺 per-UT 超时**（run.sh 有 `ut_timeout=10/60`）：Windows
-  门禁可被单 UT 无限期阻塞。修复方向：对齐 run.sh 的预算语义。
+- run.ps1 的 UT 段缺少 per-UT 超时（run.sh 有 `ut_timeout=10/60`）：Windows
+  门禁可以被单个 UT 无限期阻塞。修复方向是套用 run.sh 的预算语义。
 
 ## 复现
 
@@ -46,9 +46,9 @@ powershell -File tests\run.ps1 -single -only gc -withSuites
 # 观察标志：alang_ut_safepoint_pool 进程 CPU 持续增长 + sysmon "safepoint unreached" 告警连发
 ```
 
-## 附：checkpoint 污染注记
+## 附：checkpoint 污染说明
 
-蓝军外科终止挂死 UT 后，run.ps1 将 FAIL 写入 `tests/.run_state`；后续聚焦跑
-未加 `-fresh` 时该陈旧判定被并入 Final Summary（实际运行 6s PASS 的测试在
-失败清单中出现）——**run.ps1 的跨运行 checkpoint 合并语义需审视**（候选修法：
-聚焦跑默认重验非 PASS 项、或 final tally 只采信本次运行内的 verdict）。
+蓝军单独终止挂死的 UT 之后，run.ps1 把 FAIL 写入 `tests/.run_state`。后续聚焦运行
+如果没有加 `-fresh`，这条陈旧判定会被并入 Final Summary，于是实际运行 6s 就 PASS 的
+测试出现在失败清单里。run.ps1 跨运行合并 checkpoint 的方式需要重新审视。候选修法
+有两个：聚焦运行时默认重新验证非 PASS 项，或者最终统计只采信本次运行内的判定结果。

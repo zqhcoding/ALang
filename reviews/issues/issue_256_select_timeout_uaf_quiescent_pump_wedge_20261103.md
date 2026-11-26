@@ -16,7 +16,7 @@ rc=134（SIGABRT）。两个二进制均复现：
 - HEAD + 张量图运行时门控改动（fcfdb757、68a92bbf 两个本地提交）: **3/3**。
   → 已排除图运行时门控改动引入（原样 HEAD 即红）。
 
-watchdog dump 决定性行（stderr 摘录，dump 文件落系统临时目录按取证纪律不入树）：
+watchdog dump 决定性行（stderr 摘录，dump 文件落系统临时目录按现场排查纪律不入树）：
 
 ```
 Reason: quiescent blocking pump: no coroutine progress for 30s and nothing armed on the event loop
@@ -33,7 +33,7 @@ Coroutine #0: 0x103e60010
 `frames.wait(120000)` 等待——**main 的 120 秒 wait 超时定时器应使泵非 quiescent**。
 场景事实：五个协程中四个已 DONE（FrameLoop/TimerLoop/PollLoop/另一 Flood 均结束），
 仅 Flood(id=3) 停在 `ch.send` 永久 park（bounded channel 满、接收方全部退出），
-main RUNNING 但调用栈为空（#207 单内已定性为合法根壳形态）且滞留 readyQueue。
+main RUNNING 但调用栈为空（#207 单内已定性为合法根壳形态）且停留在 readyQueue 中。
 
 ## 复现路径
 
@@ -62,7 +62,7 @@ GC Stress 轮未及——判定跨轮不一致。
    821/836，含 15 个当时既有失败，不含本测试）；此后调度/热路径提交均属嫌疑区间。
    本测试无 socket 参与，同日 `f0623aac`（socket watcher）次之。
 2. 形态上指向 **wait 超时定时器未武装/丢失**（"nothing armed" 与 120s wait 并存），
-   或 select 超时路径在异常传输热路径化后的 armed 记账漂移；readyQueue 滞留
+   或 select 超时路径在异常传输热路径化后的 armed 记账漂移；readyQueue 中停留着
    RUNNING-空栈协程与 #200 定性的合法根壳并存，泵将其视为可推进但实际无指令可派发。
 3. 建议切入：对 main 的 `wait(120000)` 定时器武装路径 dump timers 表
    （对照 #207 的 `Timers: 2 firing: 0` 矛盾），验证 select 超时回调与异常传输
@@ -115,7 +115,7 @@ PumpEntry 在武装 deadline 定时器**之前**判定 quiescent（deadline/kick
 
 1. 首要：信道 send-park 唤醒链在 select 超时重建窗口的丢失唤醒追猎
    （IntrinsicChannelSelect 的 free/alloc 注册窗口 × ChannelSelectTimerCb
-   × recv 唤醒投递）；建议 REFREC/唤醒投递计数取证（AL_SLAB_VERIFY=2 页
-   账本审计仪可复用）。
+   × recv 唤醒投递）；建议对 REFREC/唤醒投递做计数排查（AL_SLAB_VERIFY=2 页
+   记账审计仪可复用）。
 2. 次要：sysmon PumpEntry 对"观察者截止期 > watchdog 超时"的宽限语义
    （避免 30s abort 截断合法长等待，属判据校准非缺陷）。

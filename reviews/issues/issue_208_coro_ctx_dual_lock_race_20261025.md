@@ -48,14 +48,14 @@ if (pendingCtx != nullptr && hf->coroNativeContextWrapped.load()) {
   当时 slice.cc 的 staged-wake 重放读者尚不存在或未达此形态（`a024375a` 2026-10-20
   停车展开、`7a38e9fa` 2026-10-24 deferredWake 均晚于该矩阵）。
 - Linux 16 核时序使 timer 回调（main）与 worker 切片尾 teardown 的窗口重叠，
-  首次显形。
+  这一竞态首次暴露。
 
 ## 危害推演
 
-worker 解引用 freed entry：读出垃圾 `->ctx` → 与 `earlyWakes_` 中该 hf 的暂存
-wake 错配（取错上下文唤醒）或纯 UAF 读（数据依赖后续解引用时可升级为 SEGV）。
-`ad1d86bc` 对等待槽的原子化只覆盖了字段读取的撕裂面，**生命周期面仍依赖
-parkedCorosMutex_ 的独占**——重放读者绕开了它。
+worker 解引用已释放的 entry：读出无效的 `->ctx`，结果是与 `earlyWakes_` 中该 hf 的暂存
+wake 错配（取错上下文唤醒），或者成为一次纯 UAF 读（数据依赖后续解引用时可升级为 SEGV）。
+`ad1d86bc` 对等待槽的原子化只覆盖了字段读取不被撕裂这一点，**生命周期仍依赖
+parkedCorosMutex_ 的独占**，而重放读者绕开了这把锁。
 
 ## 修复方向（红方参考）
 

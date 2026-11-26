@@ -41,7 +41,7 @@ bool("")             # false（正常）
   int/float，其余 TypeError；
 - 对照条件路径 `InstJumpFalse`（`lang/c/vm/vm.cc:12140+`）：额外支持
   str-by-byteLen/bytes/type/exception 等（容器显式拒绝——阶段 5
-  `tests/control_flow/test_condition_truthiness.al` 已钉定为契约）；
+  `tests/control_flow/test_condition_truthiness.al` 已将其固定为契约）；
 - `bool()`（`vm.cc:8716` 区）：容器真值全支持。
 
 ## 危害
@@ -51,7 +51,7 @@ bool("")             # false（正常）
 
 ## 修复方案建议
 
-最小收敛：InstUnaryNot 复用 InstJumpFalse 的真值判定（str/bytes 支持），
+最小修复：InstUnaryNot 复用 InstJumpFalse 的真值判定（str/bytes 支持），
 使 `not x` ≡ 条件真值取反。容器在条件上下文被拒为既定契约（见上），
 `not` 对容器维持 TypeError 与条件一致；是否统一 `bool()`/条件/`not` 三者
 （空容器真值化）为 spec-ambiguous，提请所有者定案（见阶段 6 报告 A5）。

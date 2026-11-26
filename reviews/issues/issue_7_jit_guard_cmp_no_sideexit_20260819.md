@@ -2,10 +2,10 @@
 
 - **问题编号**: 7
 - **问题分类**: JIT 正确性 bug（trace guard / side-exit 失效）
-- **风险等级**: **致命**——任何「循环内含 `if` 分支且条件在 trace 录制后翻转」的程序，body 会被静默永久跳过，结果错误且无报错。这覆盖了相当大一类真实程序（带状态翻转/相位切换的热循环）。
+- **风险等级**: **致命**。任何「循环内含 `if` 分支且条件在 trace 录制后翻转」的程序，body 会被静默永久跳过，结果错误且无报错。这覆盖了相当大一类真实程序（带状态翻转或相位切换的热循环）。
 - **日期**: 2026-08-19
 - **状态**: **resolved**（2026-08-21 蓝军三平台验收通过）
-- **来源**: Stage 2 JIT 专项测试 P0 测试 `test_guard_type_fail` 编写时发现——循环内 `if i == M { v = <new> }` 在 M >= kHotThreshold(1000) 后赋值丢失
+- **来源**: 编写 Stage 2 JIT 专项测试 P0 测试 `test_guard_type_fail` 时发现：循环内 `if i == M { v = <new> }` 在 M >= kHotThreshold(1000) 后赋值丢失
 
 ## SPEC 中预期行为引用
 
@@ -38,15 +38,15 @@ Trace IR (arm64, codeIndex=0 loopStartPc=6):
 
 录制发生在 i=1000（hot counter 达 kHotThreshold=1000）。此时 `i == 1001` 为 **FALSE**，trace 走 not-taken 路径（跳过 `if` body）。`[5] GUARD_CMP i==1001 exitId=2 pc=8` 应在后续迭代 i==1001 时（比较结果翻转为 TRUE）side-exit 到 pc=8（if body 入口），由解释器执行 `v = 0.5`。
 
-**实际行为**：i 到 1001 时 guard **未** side-exit，trace 永久跳过 body → `v = 0.5` 从不执行 → v 保持 int 0，acc 全程累加 0。输出 `v=0 acc=0`（正确值应为 `v=0.5 acc=999.5`）。
+实际行为：i 到 1001 时 guard 没有 side-exit，trace 永久跳过 body，`v = 0.5` 从不执行，v 保持 int 0，acc 全程累加 0。输出 `v=0 acc=0`（正确值应为 `v=0.5 acc=999.5`）。
 
 ## 根因定位
 
 `GUARD_CMP` IR 节点的代码生成 / 运行时 side-exit 路径有缺陷：当比较结果与录制期不一致时，未跳转到 `exitId` 指向的 side-exit stub。可能的具体位置：
 
-- `lang/c/jit/trace_compiler_arm64.cc`（ARM64 `GUARD_CMP` 发射逻辑，对应 IR op=32）——条件比较后分支到 side-exit 的逻辑可能反转或漏发；
+- `lang/c/jit/trace_compiler_arm64.cc`（ARM64 `GUARD_CMP` 发射逻辑，对应 IR op=32）：条件比较后分支到 side-exit 的逻辑可能反转或漏发；
 - `lang/c/jit/trace_compiler.cc`（x86-64 同逻辑）；
-- `lang/c/vm/vm.cc` `HandleJitSideExit`（side-exit 入口）——pc 回填是否指向 if body 入口而非下一条指令。
+- `lang/c/vm/vm.cc` `HandleJitSideExit`（side-exit 入口）：pc 回填是否指向 if body 入口而非下一条指令。
 
 蓝军未深入编译器内部定位到具体行（属开发者修复职责），但 IR dump 明确指向 `[5] GUARD_CMP` 节点失效。
 
@@ -81,25 +81,25 @@ while i < 3000 { if i == 1001 { v = 0.5 }; acc = acc + v; i = i + 1 }
 
 | M（翻转点） | default JIT 行为 | 说明 |
 |-------------|------------------|------|
-| 999 | 正确（v=0.5, acc=1000.5） | 翻转在 hot threshold 前发生，录制期已过相位，trace 含 body |
-| 1000 | **无限循环**（timeout 124） | 录制恰在翻转迭代启动，trace 录制/编译路径损坏 |
-| 1001 | v=0, acc=0（body 跳过） | 典型 GUARD_CMP 失效 |
+| 999 | 正确（v=0.5, acc=1000.5） | 翻转发生在 hot threshold 之前，录制时分支已处于翻转后的相位，trace 含 body |
+| 1000 | 无限循环（timeout 124） | 录制恰在翻转迭代启动，trace 录制/编译路径损坏 |
+| 1001 | v=0, acc=0（body 跳过） | GUARD_CMP 未 side-exit 的典型表现 |
 | 1500/2000/2500 | v=0, acc=0 | 同 1001 |
 
-M=1000 的无限循环是同一 bug 在「录制期翻转」路径下的另一种表现，根因可能在录制器对分支翻转迭代的处理（`lang/c/jit/trace_recorder.cc` 录制 `if` taken 路径 + backedge 时状态混乱）。
+M=1000 的无限循环是同一 bug 在「录制期翻转」路径下的另一种表现，根因可能在录制器对分支翻转迭代的处理（`lang/c/jit/trace_recorder.cc` 录制 `if` taken 路径与 backedge 时状态混乱）。
 
 ## 危害与现象
 
-- 循环内 `if` 分支条件在 trace 录制后翻转 → body 静默跳过，无报错，结果完全错误。
-- 翻转点恰为录制迭代（M=1000）→ 无限循环（更严重，CPU 100% 占用）。
+- 循环内 `if` 分支条件在 trace 录制后翻转时，body 被静默跳过，无报错，结果完全错误。
+- 若翻转点恰为录制迭代（M=1000），程序进入无限循环（更严重，CPU 100% 占用）。
 - 蓝军 Stage 2 的 P0 测试 `test_guard_type_fail` / `test_guard_cmp_evict` 直接暴露此 bug（预期失败，作为回归守卫保留）。
-- 此 bug 与 Issue #6（`-j=disable` 失效）叠加，曾导致蓝军误判为「解释器 bug」并耗费大量排查时间——修复 Issue #6 后才定位到 JIT。
+- 此 bug 与 Issue #6（`-j=disable` 失效）叠加，曾导致蓝军误判为「解释器 bug」并耗费大量排查时间。修复 Issue #6 之后才定位到 JIT。
 
 ## 修复方案（蓝军定位，待开发者实现）
 
 1. 审查 `GUARD_CMP`（IR op=32）在 `trace_compiler_arm64.cc` / `trace_compiler.cc` 的发射逻辑：确认比较后条件分支的方向（taken=side-exit vs fall-through=continue trace）是否正确，以及 side-exit 目标 `exitId` 是否对应正确的 `pc`（if body 入口 vs 比较下一条）。
-2. 验证 `HandleJitSideExit`（`vm.cc:8130`）回填的 `pc` 是否让解释器从 if 比较处重新执行（从而正确进/不进 body），而非跳过比较。
-3. 单独排查 M=1000（录制期翻转）的无限循环路径——可能需在 `trace_recorder.cc` 录制 `if` taken 路径时 abort 或正确处理相位切换。
+2. 验证 `HandleJitSideExit`（`vm.cc:8130`）回填的 `pc` 是否让解释器从 if 比较处重新执行（从而正确进或不进 body），而非跳过比较。
+3. 单独排查 M=1000（录制期翻转）的无限循环路径，可能需要在 `trace_recorder.cc` 录制 `if` taken 路径时 abort 或正确处理相位切换。
 4. 修复后用本 issue 的最小复现 A/B 及 Stage 2 的 `test_guard_type_fail` / `test_guard_cmp_evict` 回归。
 
 ## 复现测试用例
@@ -110,7 +110,7 @@ M=1000 的无限循环是同一 bug 在「录制期翻转」路径下的另一�
 
 - 蓝军已按纪律不改 ALang 实现；定位到 IR 节点级别，具体修复行待开发者。
 - 此 bug 严重程度高于 Issue #6；建议优先修复。
-- 修复 Issue #6（`-j=disable`）是验证/回归本 bug 的前提——否则禁用 JIT 的对照基线本身失效。
+- 修复 Issue #6（`-j=disable`）是验证与回归本 bug 的前提，否则禁用 JIT 的对照基线本身失效。
 
 ## 开发者修复记录（2026-08-20）
 

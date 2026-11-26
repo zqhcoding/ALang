@@ -3,7 +3,7 @@
 - **类目**：json / 数值保真
 - **风险**：高（ID 类大整数被静默替换为错误值，round-trip 失真且无异常）
 - **日期**：2026-11-02
-- **状态**: resolved（2026-11-03 蓝军验收通过：test_int64_fidelity.al 直跑绿；状态行 2026-11-16 审计对齐）
+- **状态**: resolved（2026-11-03 蓝军验收通过：test_int64_fidelity.al 直跑绿。状态行 2026-11-16 审计对齐）
 
 ## 现象（实测）
 
@@ -15,16 +15,16 @@ import json
 ```
 
 SPEC §12.3.10 声明"超过 2^53 的整数字面量按原始数字文本精确还原；超出
-int64 范围 → float"。2^63 边界两侧当前是 **strtoll 溢出钳位值**，既非精确
-还原也非 float。
+int64 范围 → float"。2^63 边界两侧当前得到的是 strtoll 溢出钳位值，
+既非精确还原也非 float。
 
 ## 根因方向
 
-`modules/json/json_adapter.cc:320` —— `strtoll(bigint, ...)` 结果未检查
-`errno == ERANGE`，上游 `IsInt64BeyondDouble`（`:191-207`）放行了 19 位
+`modules/json/json_adapter.cc:320` 调用 `strtoll(bigint, ...)`，结果未检查
+`errno == ERANGE`。上游 `IsInt64BeyondDouble`（`:191-207`）放行了 19 位
 量级文本。
 
 ## 修复方向
 
 检查 `errno == ERANGE` 与范围，溢出时落到 `MakeFloat` 分支（与 2^64-1
-行为一致）；补边界守卫用例（2^63-1 / 2^63 / -2^63 / -2^63-1）。
+行为一致）。补边界守卫用例（2^63-1 / 2^63 / -2^63 / -2^63-1）。

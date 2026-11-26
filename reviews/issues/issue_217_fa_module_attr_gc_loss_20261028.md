@@ -1,9 +1,9 @@
 # Issue #217 — [运行时 GC·模块系统/高] 属性查找失败对调用路径与代码布局敏感（跨函数中转的构造链丢属性）
 
-- **分类**: 运行时（GC × 模块系统 × 调用约定）——缺陷
+- **分类**: 运行时缺陷（GC × 模块系统 × 调用约定）
 - **风险**: **高**（属性查找在特定调用路径/分配布局下丢失；同族已有 #112/#113/#137/#144/#171/#188/#190）
 - **日期**: 2026-10-28
-- **状态**: resolved（根因：导入绑定存于帧本地存储，帧复用即失锚；修复：模块帧回收时将全局 re-home 进命名空间 attrs。详见文末补充章节 v3）
+- **状态**: resolved（根因：导入绑定存于帧本地存储，帧被复用时即失去锚定；修复：模块帧回收时将全局 re-home（写回）进命名空间 attrs。详见文末补充章节 v3）
 
 ## 观测行为（实测，全部可复验）
 
@@ -40,8 +40,8 @@ AL_MEM_DEBUG=0 AL_MODULE_PATH=$HOME/repo/atui/native/lib \
 相邻观测（同日同套件）：`tests/ut/ut_menubar.al` 失败于**实例属性**查找
 （`editor.al:298` `this.cfg.previewSelectionHighlight`——Config 实例的普通
 属性，默认 true），即属性丢失不限于模块对象；e2e 侧 menubar/quit_probe/smoke
-的 8 个行为断言失败大概率同根。另：首次以内存取证门默认开启运行时 watchdog
-ring dump 崩溃（dump 路径由运行时打印于系统临时目录，依下游访问策略未读取）。
+的 8 个行为断言失败大概率同根。另：首次把内存现场排查门默认开启时，出现运行时
+watchdog ring dump 崩溃（dump 路径由运行时打印于系统临时目录，依下游访问策略未读取）。
 
 ## 根因方向（按证据权重）
 
@@ -74,8 +74,9 @@ ring dump 崩溃（dump 路径由运行时打印于系统临时目录，依下�
 
 ## 补充描述 v2（2026-10-28 深夜：插桩定位后的机制链修正与当前定位）
 
-> 三轮插桩（属性失败点 / 模块创建+回收括号 rc 轨迹 / 回收 island 全成员清点 +
-> 按边普查含闭包 upvalue 分支标记 + 单对象 ref 轨迹追踪 + 引用历史环导出）之后，
+> 三轮插桩（属性失败点、模块创建与回收括号的 rc 轨迹、回收时成环结构（island）的
+> 全成员清点、按边普查（含闭包 upvalue 分支标记）、单对象 ref 轨迹追踪、
+> 引用历史环导出）之后，
 > 机制链修正如下。此前 v1 补充中"导入绑定存储不持引用"的漂移假设**被轨迹证伪**
 > （导入括号的 rc 轨迹逐操作自洽：1→2→1→2→3→4 平衡）；"命名空间对象永久化"的
 > 修复方案已按评审意见**放弃**（违背"任何对象用完即可释放"的原则）。
@@ -93,7 +94,7 @@ ring dump 崩溃（dump 路径由运行时打印于系统临时目录，依下�
 3. **回收轮的 island 成员（748 个）包含**：4 个 PreviewPane 实例（rc=2
    internalIn=2）、highlight 命名空间（rc=4 internalIn=4）、若干
    **HeapFrame（type=2，rc=1 internalIn=1——含 VM 正在执行的主根帧，
-   crash dump 的 hf=0x10c1b0010 fn=PreviewPane::OnDraw 与 island 成员同族）**、
+   crash dump 的 hf=0x10c1b0010 fn=PreviewPane::OnDraw 与成环结构成员同族）**、
    大量 dict/list/闭包。
 4. **highlight 的 4 条 internalIn 边全部是 `upv` 分支**：4 个 CodeEditor 实例
    的 attrs 持有 highlighter 闭包（`HL.OccurrenceHighlighter` 的返回闭包），
@@ -101,27 +102,27 @@ ring dump 崩溃（dump 路径由运行时打印于系统临时目录，依下�
    时计为内部边）。
 5. **正在执行的第 5 个测试的调用链**（运行帧 → pv → controller → editor →
    闭包 → ns）**没有被计入 internalIn**（运行帧不是候选、BFS 不可达）——若它
-   在场，aliveness 传播会救活 highlight。实测它**不在场且没有被算作外部锚**
+   在场，GC 的存活标记（aliveness）传播会救活 highlight。实测它**不在场且没有被算作外部锚**
    ——n.rc=4 中没有运行链的持有单位。
 
-### 2. 修正后的缺陷定性（v2b：island 成员清点后的最终版）
+### 2. 修正后的缺陷定性（v2b：成环结构成员清点后的最终版）
 
-**候选子图把活的跨模块组件图拉进了 island**：岛成员（776 个）= 4 条
-"死测试链"（PreviewPane rc=2 internalIn=2——组件自引用闭包使 pv 链成为
-真环垃圾，试删判定本没错）→ 各自的 ctrl/EditorController → CodeEditor →
-highlighter 闭包 → **upvalue 捕获的 highlight 命名空间**（4 条 `upv` 内部
-边）+ 大量 churn 瞬态容器（dict/list，rc=1，正确回收对象）。整岛闭合
-后 highlight-ns 的 4 个 rc 单位（moduleCache_ + 3 个导入方绑定）**不在
-rc 中**——即导入括号之后、回收轮之前，这 4 个锚定单位被某个释放路径
-消耗掉了（轨迹逐操作平衡 → 漂移发生在轨迹覆盖之外的两处可能：非 AL_MEM_DEBUG
-运行下被豁免记录的 native 路径，或试删快照与真实 rc 的窗口交错）。
-无环对象因此被并入"正确回收的真环垃圾岛"——**误回收的本质是锚定单位
-缺失 + 试删数学无法区分**。
+候选子图把仍然存活的跨模块组件图拉进了成环结构。成员共 776 个：4 条
+"死测试链"（PreviewPane rc=2 internalIn=2，组件自引用闭包使 pv 链成为
+真环垃圾，试删判定本没错）、各自的 ctrl/EditorController、CodeEditor、
+highlighter 闭包、upvalue 捕获的 highlight 命名空间（4 条 `upv` 内部
+边），以及大量 churn（反复创建并丢弃对象）瞬态容器（dict/list，rc=1，正确回收对象）。
+整个结构闭合后，highlight-ns 的 4 个 rc 单位（moduleCache_ + 3 个导入方绑定）
+不在 rc 中。也就是说，导入括号之后、回收轮之前，这 4 个锚定单位被某个释放路径
+消耗掉了：轨迹逐操作平衡，漂移只能发生在轨迹覆盖之外的两处，即非 AL_MEM_DEBUG
+运行下被豁免记录的 native 路径，或试删快照与真实 rc 的窗口交错。
+无环对象因此被并入"正确回收的真环垃圾结构"。误回收的本质是锚定单位
+缺失，试删数学无法区分这一点。
 
-看护性推论：修复必须恢复锚定单位的会计完整性（找到消耗点），任何
+看护性推论：修复必须恢复锚定单位的引用计数完整性（找到消耗点），任何
 "豁免/永久化"式修补都会掩盖同一消耗路径对其它对象的潜在影响。
 
-### 3. 根因与修复（已落地）
+### 3. 根因与修复（已实现）
 
 **根因（module_import.cc:286 + slice.cc 回收路径）**：`import` 绑定编译为
 `Inst_StoreLocal`——只写入模块初始化帧的 LocalVars，**从不进入命名空间
@@ -133,12 +134,12 @@ highlighter 闭包→ns 的 upvalue 捕获）死亡时，试删 island 数学恰
 
 **修复（slice.cc 模块帧回收路径）**：帧交还前将模块帧 vars 中的全部全局
 （含导入绑定）按 InstStoreGlobal 相同的键规则 re-home 进命名空间对象
-attrs——导入绑定获得 attrs 持有的永久单位，帧可安全复用；试删数学中
-锚定单位恒在场，误判不再可能。非 flag、不改变任何对象的可释放语义
+attrs：导入绑定获得 attrs 持有的永久单位，帧可安全复用；试删数学中
+锚定单位始终在场，误判不再可能。非 flag、不改变任何对象的可释放语义
 （模块命名空间本就是 moduleCache_ 语义下的进程级存活对象）。
 
-**看护用例**（tests/module/，stdlib-only standalone）：传递导入链 +
-命名空间捕获闭包 + churn 驱动回收轮 + 全链存活断言
+**看护用例**（tests/module/，仅用标准库的独立脚本）：传递导入链、
+命名空间捕获闭包、churn 驱动的回收轮、全链存活断言
 （test_module_ns_gc_lifecycle.al / test_module_ns_gc_cycle.al 及三个链模块）。
 
 ### 4. 复现命令（不变）

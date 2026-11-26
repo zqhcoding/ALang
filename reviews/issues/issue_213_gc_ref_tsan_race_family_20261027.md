@@ -1,7 +1,7 @@
-# 213 — [gc/TSan] M:N 下 GC 引用操作与 slab 死引用金丝雀的数据竞争家族（DeadRefCanaryHitFast / GcHeader 旗标 / BufferCandidate）
+# 213 — [gc/TSan] M:N 下 GC 引用操作与 slab 死引用金丝雀的数据竞争家族（DeadRefCanaryHitFast / GcHeader 标志位 / BufferCandidate）
 
-- **类别**：GC/引用记账（slab 取证层 × 并发 mutator）
-- **风险**：**高**（死引用探针无同步读已释放槽位，与槽位再分配写者构成真实 UAF 形竞争；GcHeader 非原子旗标跨线程读写；M:N chaos 下确定性触发）
+- **类别**：GC/引用记账（slab 排查层 × 并发 mutator）
+- **风险**：**高**（死引用探针无同步读已释放槽位，与槽位再分配写者构成真实 UAF 形竞争；GcHeader 非原子标志位跨线程读写；M:N chaos 下确定性触发）
 - **日期**：2026-10-27
 - **状态**: resolved（2026-10-29 蓝军验收通过：HEAD TSan 九轮两面零出现；状态行 2026-11-16 审计对齐）
 
@@ -21,7 +21,7 @@ TSan 报告退出码）：
 | 帧面簇 | 说明 |
 |---|---|
 | `SlabAllocator::DeadRefCanaryHitFast`（gc.h:697）← `GcRefDeadProbe` ← `GcRef` | **探针线程读已释放槽位的金丝雀字**，另一线程同窗 FreeObject/再分配写同一槽位——读方零同步、无所有权威约 |
-| `GcHeader` 旗标字段（sweepGrace/kCandidateFlag 邻域） | 部分旗标原子、邻近字段（marked 等）裸读写跨线程 |
+| `GcHeader` 标志位字段（sweepGrace/kCandidateFlag 邻域） | 部分标志位原子、邻近字段（marked 等）裸读写跨线程 |
 | `GcUnrefImpl`/`GcCollector::BufferCandidate`（gc.cc:267） | 候选缓冲 push 与轮次消费的锁域不交叠面 |
 
 **#208 面（coroNativeContext/CoroUnblock/parkedCorosMutex/earlyWake）零帧出现**
@@ -34,7 +34,7 @@ TSan 报告退出码）：
   的 DeadRefCanaryHitFast 竞争即该面在 TSan 视角下的同族呈现：**金丝雀探针
   与槽位生命周期管理（free→quarantine→refill）之间没有一致的所有权协议**。
 - 探针为只读不直接崩（slab 页永不 unmap 的设计前提），但竞争读到的"死对象"
-  判定本身不可信——既可漏报也可把存活槽位误判为死（误判 → 取证层伪造
+  判定本身不可信——既可漏报也可把存活槽位误判为死（误判 → 排查层伪造
   SLABDEAD bust），并腐蚀依赖该判定的引用扣减决策。
 
 ## 根因方向
@@ -43,7 +43,7 @@ TSan 报告退出码）：
    金丝雀字，不取 slab 页锁/代际戳。修复方向：读前快照代际/页代（shadow
    元数据先行，与 `MarkVerifyLooksFreed` 同法——该函数已经是"shadow 探针
    先行、不解引用"的正确范例），或金丝雀探针整体改 shadow 位图。
-2. `GcHeader` 邻近旗标字段的原子性梳理（sweepGrace 已原子，核对 marked/
+2. `GcHeader` 邻近标志位字段的原子性梳理（sweepGrace 已原子，核对 marked/
    claimed/kCandidateFlag 的访问线程约定，补原子或锁域文档）。
 3. `BufferCandidate` 锁域审计（push 无锁？与 EndSweep 消费的 happens-before）。
 

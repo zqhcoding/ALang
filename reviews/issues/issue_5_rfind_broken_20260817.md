@@ -4,8 +4,8 @@
 - **问题分类**: 字符串方法实现 bug（v0.2 Unicode 改动引入的回归）
 - **风险等级**: 高（`rFind` 对几乎所有非空前缀/子串返回 -1，连锁破坏依赖它的 logging 模块层级、SPEC find/naming/builtin 等 5 个测试）
 - **日期**: 2026-08-17
-- **状态**: **resolved**（2026-08-19 蓝军验收通过；HEAD 已含正确实现，见 tofix_issue_5_resolved.md）
-- **来源**: 完整测试套件回归观察（用户工作区改动后新增 6 个失败：`logging/test_hierarchy`、`module/test_logging`、SPEC `str_find`/`naming_conventions`/`builtin_functions`、mem_suite `exception_rethrow`——后者为 Issue #2 守卫）
+- **状态**: resolved（2026-08-19 蓝军验收通过；HEAD 已含正确实现，见 tofix_issue_5_resolved.md）
+- **来源**: 完整测试套件回归观察（用户工作区改动后新增 6 个失败：`logging/test_hierarchy`、`module/test_logging`、SPEC `str_find`/`naming_conventions`/`builtin_functions`，以及 mem_suite `exception_rethrow`，后者是 Issue #2 的守卫）
 
 ## SPEC 中预期行为引用
 
@@ -30,7 +30,7 @@
 
 HEAD 版本（正确）：`strVal.rfind(args[0].GetString()->c_str())` — 单参数，从字符串末尾向前搜索。
 
-**根因**：C++ `std::string::rfind(const char* s, pos, n)` 的语义是「在 `[0, pos]` 范围内搜索 s 的前 n 个字符」。这里误传 `pos=0, n=needleLen`，导致搜索范围被限制为字符串**开头的 n 个字节**——即只在 `str[0..needleLen)` 里找。对绝大多数输入（needle 不在字符串开头），返回 `npos` → 强制转成 -1。
+根因：C++ `std::string::rfind(const char* s, pos, n)` 的语义是「在 `[0, pos]` 范围内搜索 s 的前 n 个字符」。这里误传 `pos=0, n=needleLen`，搜索范围被限制为字符串开头的 n 个字节，也就是只在 `str[0..needleLen)` 里找。needle 不在字符串开头时（绝大多数输入都如此）返回 `npos`，最终被转成 -1。
 
 验证实验（C++ 独立复现）：
 
@@ -44,7 +44,7 @@ rfind("o")       = 7      （正确）
 
 | 失败测试 | 失败断言 | 连锁机制 |
 |----------|----------|----------|
-| `tests/logging/test_hierarchy.al` | `child.parent == parent` | `stdlib/logging.al:549` 用 `name.rFind(".")` 分割父 logger → 返回 -1 → `parent = getLogger("")`（root）而非正确的 `getLogger("a")` → 层级错误 |
+| `tests/logging/test_hierarchy.al` | `child.parent == parent` | `stdlib/logging.al:549` 用 `name.rFind(".")` 分割父 logger 的名字，返回 -1 之后得到 `parent = getLogger("")`（root），而不是正确的 `getLogger("a")`，因此层级错误 |
 | `tests/module/test_logging.al:185` | `child.parent == parent` | 同上 |
 | `tests/SPEC/9_string/6_methods/4_find/test_str_find.al` | `s.rFind("o") == 7` 等 4 条 | 直接调用 rFind |
 | `tests/SPEC/28_naming/test_naming_conventions.al` | `s.rFind("world") == 6` | 直接调用 rFind |

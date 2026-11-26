@@ -1,4 +1,4 @@
-# Issue 5 — `str.rfind` 传参错误（v0.2 Unicode 回归） — 【tofix】
+# Issue 5: `str.rfind` 传参错误（v0.2 Unicode 改动引入的回归），状态 tofix
 
 - **问题编号**: 5
 - **分类**: 字符串方法实现 bug（v0.2 Unicode 改动引入的回归）
@@ -7,16 +7,16 @@
 
 ## 复现情况（修复前验证）
 
-> 说明：修复验证时发现，当前 HEAD（`64cb0be2` 引入 v0.2 Unicode 重构，`4fbc0b21`、
-> `bc94f6aa`、`61548318` 为后随修复）中 `str.rfind` 的实现**已经是正确形式**
-> （`pos = strVal.size()`，非问题单所引用的 `0`）。因此不存在需要另行合入的新改动；
-> 本次工作为：核验根因描述、对照问题单建议、回归验证全部受影响测试。
+> 说明：验证修复时发现，当前 HEAD（`64cb0be2` 引入 v0.2 Unicode 重构，`4fbc0b21`、
+> `bc94f6aa`、`61548318` 为后随修复）中 `str.rfind` 的实现已经是正确形式
+> （`pos = strVal.size()`，不是问题单所引用的 `0`）。因此不需要再另行合入新的改动；
+> 本次做的是：核验根因描述、对照问题单的建议、回归验证全部受影响的测试。
 
 ## 根因（引用问题单，已验证一致）
 
-C++ `std::string::rfind(const char* s, pos, n)` 语义为在 `[0, pos]` 范围内搜索 s 的前 n 个字节。
-问题单所引用的错误写法 `rfind(needleGs->data.data(), 0, needleGs->data.size())` 将搜索范围
-限制在字符串开头 n 个字节，导致大多数输入返回 `npos` → `-1`。
+C++ 的 `std::string::rfind(const char* s, pos, n)` 的语义是在 `[0, pos]` 范围内搜索 s 的前 n 个字节。
+问题单引用的错误写法 `rfind(needleGs->data.data(), 0, needleGs->data.size())` 把搜索范围
+限制在字符串开头的 n 个字节，所以大多数输入返回 `npos`，结果就是 `-1`。
 
 HEAD 当前实现（`lang/c/vm/vm.cc`，`rfind` 分支）：
 
@@ -46,7 +46,7 @@ if (pos == std::string::npos) {
 
 ## 待报告者验收
 
-- 请运行上述 5 个受影响测试确认转正（问题单表格中 5 个失败项）；
+- 请运行上述 5 个受影响测试，确认它们已经转为通过（问题单表格里这 5 项是失败的）；
 - 请自行按问题单最小复现验证 `assert(s2.rFind(".") == 1)`（注意方法名现为全小写 `rfind`，
   大写 `rFind` 会得到明确指引报错 `'rFind' is incorrect, use 'rfind'`）；
 - 请运行完整测试套件回归，确认无新增失败。

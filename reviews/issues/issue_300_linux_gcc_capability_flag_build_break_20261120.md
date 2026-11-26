@@ -1,11 +1,11 @@
-# Issue #300 — [可移植性/构建·高] capability 旗标绑定函数被圈进 Win/macOS 平台分支：Linux gcc 构建断裂（master 阻塞）
+# Issue #300 — [可移植性/构建·高] capability 标志位绑定函数被划进 Win/macOS 平台分支：Linux gcc 构建断裂（master 阻塞）
 
 - **分类**: 可移植性（构建断裂 × 平台宏切分）——Linux x86-64 gcc 全量断裂
-- **风险**: **高**——`defb1138c`（2026-11-20，layered capability options）合入后
-  Linux 构建必断（deepin/gcc 实机验证），master 在 Linux 无法出二进制；
-  macOS clang 走 `__APPLE__` 分支、Windows MSVC 走 `_WIN32` 分支，两平台均
-  不暴露——与 #74/#170/#209 同族的平台宏切分断裂，且恰发生在安全治理
-  批次合入当日，Linux 门禁从未跑过该批次。
+- **风险**: **高**。`defb1138c`（2026-11-20，layered capability options）合入后
+  Linux 构建必然失败（deepin/gcc 实机验证），master 在 Linux 无法产出二进制；
+  macOS clang 走 `__APPLE__` 分支，Windows MSVC 走 `_WIN32` 分支，两个平台都不
+  暴露这个问题。这是与 #74/#170/#209 同一类的平台宏切分断裂，而且正好发生在
+  安全治理批次合入当日，Linux 门禁从未跑过该批次。
 - **日期**: 2026-11-20（蓝军审计轮 P0 远程门禁抓获）
 - **状态**: open（修复方案已附；蓝军按 #170/#209 先例代为最小修复以解锁
   Linux 门禁，验证记录见文末）
@@ -20,7 +20,7 @@ lang/cli/options.cc:601:12: error: 'ApplyCapabilityFlag' was not declared in thi
   601 |       if (!ApplyCapabilityFlag(arguments, entry.name, arg)) {
 ```
 
-**断裂 2**（`10f0178c7` 引入的 `al run` 子命令，同一门禁轮第二枪）：
+**断裂 2**（`10f0178c7` 引入的 `al run` 子命令，同一轮门禁发现的第二处）：
 
 ```text
 lang/cli/run_cmd.cc:154:3: error: 'waitpid' was not declared in this scope
@@ -30,9 +30,9 @@ lang/cli/run_cmd.cc:154:3: error: 'waitpid' was not declared in this scope
 根因 = `run_cmd.cc` 使用 POSIX `waitpid` 但未 include `<sys/wait.h>`
 （macOS clang 经传递包含侥幸可见，gcc/Linux 直接未声明）。
 
-增量构建 `make` 错误 2 中止；`output/bin/al` 停留在 2026-11-14 旧二进制。
-两处修复均为一行级（断裂 1 = 函数移出平台分支；断裂 2 = 补条件 include），
-蓝军同批代修并经 Linux 主机实机验证。
+`make` 增量构建在第 2 个错误处中止；`output/bin/al` 停留在 2026-11-14 的旧二进制。
+两处修复都是一行级（断裂 1 = 函数移出平台分支；断裂 2 = 补条件 include），
+蓝军在同一批改动里代为修复，并经 Linux 主机实机验证。
 
 ## 根因
 
@@ -42,24 +42,24 @@ lang/cli/run_cmd.cc:154:3: error: 'waitpid' was not declared in this scope
 - `ApplyCapabilityFlag`（165 行，`defb1138c` 引入的「两平台解析器共用单一
   绑定点」）定义在 `#if` 分支内；
 - 461 行 `#else`（POSIX/Linux argp 分支）内的 `ParseOption`（545 行）在
-  601 行同样调用 `ApplyCapabilityFlag`（argp 侧 capability 键分派）——
-  Linux 编译单元中该符号不存在 → 未声明错误。
+  601 行同样调用 `ApplyCapabilityFlag`（argp 侧的 capability 键分派）。
+  Linux 编译单元中不存在该符号，因此报未声明错误。
 
 注释自称「both platform parsers delegate here, so the two option tables
 cannot drift apart」，但函数本体恰好被圈进了三条平台路径中的一条。
 
-## 修复方案（最小面）
+## 修复方案（最小改动）
 
 将 `ApplyCapabilityFlag`（及其注释块，约 160–236 行）整体移至 87 行
-`#if` 之前（`struct arguments` 来自 options.h，函数零平台依赖——纯
-strcmp + arguments 字段写入），使三条平台路径（Win/macOS 自研解析器、
-Linux argp）共同可见。不动任何逻辑与选项表。
+`#if` 之前（`struct arguments` 来自 options.h，该函数不依赖任何平台特性，
+只做 strcmp 和 arguments 字段写入），使三条平台路径（Win/macOS 自研解析器、
+Linux argp）共同可见。不改动任何逻辑与选项表。
 
 ## 影响面
 
 - Linux 门禁（Linux 主机：聚焦套件/TSan/ASan/mem_suite）全部被阻塞；
 - 本周 capability/诊断/LSP/compiler 批次（11-16..11-20 约 55 提交）在
-  Linux 面零验证记录；
+  Linux 上没有任何验证记录；
 - macOS/Windows 不受影响。
 
 ## 复现命令

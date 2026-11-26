@@ -1,17 +1,17 @@
-# Issue #69 — dict/set 未拒绝嵌套 list 键/元素（SPEC §18.6 明文 TypeError），身份 hash 可被变异搁浅
+# Issue #69 — dict/set 未拒绝嵌套 list 键/元素（SPEC §18.6 明文 TypeError），身份 hash 下键变异后条目无法找回
 
 - **分类**: VM / 容器语义
 - **日期**: 2026-09-17
 - **状态**: **resolved**（2026-09-18 红方修复合入 2599f701；2026-09-19 蓝军验收通过，守卫转正，见 tofix_issue_69_resolved.md）
 - **风险等级**: 中
 
-## 波及面补记（2026-09-19，Windows 实机门槛期间发现）
+## 波及范围补记（2026-09-19，Windows 实机门槛期间发现）
 
 契约修正后 `tests/gc/mem_suite/src/mem_gc_cycle_key_member.al` 的
 `d[d] = 2`（dict 自引用作键）与 `s.add(inner)`（容器作 set 成员）两条
-构环方式变为非法，mem_suite 掉到 28/29（FAIL_CRASH = 该 TypeError）。
-此前双平台均误记为「mem_suite VmRSS 既有误判」——实际是该波及，且
-macOS/Windows 行为完全一致。已将该测试重写为合法等价构环（类实例键
+构环方式变为非法，mem_suite 降到 28/29，FAIL_CRASH 一项即该 TypeError。
+此前双平台都把它误记为「mem_suite VmRSS 既有误判」，实际是这次修正的波及，
+且 macOS/Windows 行为完全一致。已将该测试重写为合法等价构环（类实例键
 背指针、类实例 set 成员背指针、dict 值槽自引用），mem_suite 29/29、
 全量 910/910（提交 `2ad95e11`）。
 
@@ -47,14 +47,16 @@ d[k]                 # "v"  —— 条目跟随变异后的键，keys() 显示 [
 ## 源码证据
 
 - `lang/c/vm/vm.cc:14088–14096`（`InstStoreSubscript` dict 分支）：任意 Slot
-  直接作键，无键类型校验；
-- `dict()`/`set()` 构造与字面量路径同样无校验（哈希走 SlotHash 对象身份，
-  变异后 hash 不变 → `d[k]` 仍命中旧条目，内容相等的 新list 键 miss）。
+  直接作键，没有键类型校验；
+- `dict()`/`set()` 构造与字面量路径同样没有校验。这些路径的哈希走 SlotHash 的
+  对象身份：键变异后哈希不变，`d[k]` 仍命中旧条目；内容相等的新 list 键反而
+  无法命中。
 
 ## 危害
 
-- SPEC 明文要求拒绝而放行：键语义被污染；
-- 身份 hash + 可变键：内容相等查不到、变异键搁浅条目，delete/遍历行为难以推理。
+- SPEC 明文要求拒绝而实现放行，键语义被污染；
+- 身份 hash 配合可变键：内容相等查不到，键变异后原条目无法找回，
+  delete 与遍历的行为难以推理。
 
 ## 修复方案建议
 

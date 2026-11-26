@@ -2,13 +2,14 @@
 
 - **状态**: tofix
 - **登记日期**: 2026-10-26
-- **关联**: #206/#202（同在 sweepGrace/延迟销毁邻域；本单独立成案——复现不依赖投机旗标
+- **关联**: #206/#202（同在 sweepGrace/延迟销毁邻域；本单独立成案：复现不依赖投机标志位
   路径，且早于今日任何改动即存在）
 
 ## 观察到的行为（实测）
 
 `GcCollector::EndSweep` 的 deferredFrees_ 排水循环（lang/c/vm/gc.cc:886-898）在
-`sweptSet` skip 与 `refcount.load` 读取处命中 **AddressSanitizer use-after-poison**：
+`sweptSet` skip 与 `refcount.load` 读取处命中 **AddressSanitizer use-after-poison（UAP，
+读取已毒化内存）**：
 
 ```
 ERROR: AddressSanitizer: use-after-poison on address 0x00011c4c05bc
@@ -19,17 +20,17 @@ READ of size 4 at 0x00011c4c05bc thread T4
     #5 lang::vm::VM::MnWorkerLoop()+0x5d8
 ```
 
-前置噪声为同桶（bucket=1，96B list）连续 16 条：
+abort 前的日志为同桶（bucket=1，96B list）连续 16 条警告：
 
 ```
 [SLABTRAP] page not fully accounted, protection skipped
   (live/re-allocated slots or premature free): bucket=1 ... accounted=341/682
 ```
 
-该 ASan abort 正是 2026-10-26 19:55 tide 会话 SIGABRT
+该 ASan abort 正是 2026-10-26 19:55 tide 会话中那次 SIGABRT 的真实来源
 （`al_crash_20261026T115525Z_14926.log`，[ABORT] 帧 EndSweep+0x568 ←
-MnEnterSafepoint::$_1 ← MnWorkerLoop）的真实身份——此前误分类为 watchdog
-abort 落在受害者线程，已更正。
+MnEnterSafepoint::$_1 ← MnWorkerLoop）。此前它被误分类为 watchdog abort
+落在受害者线程，现已更正。
 
 ## 影响
 
@@ -37,7 +38,7 @@ abort 落在受害者线程，已更正。
   `tests/coroutine/test_co_safepoint_wait_point_survives.al` 3 轮内约 1/3 概率命中，
   命中轮整体失败）。
 - Release 构建：同一病根表现为对**已被复用槽位**的过早自由（SLABTRAP
-  premature free 警告即账目缺口），可腐蚀存活对象——与 tide/freeaccess 长会话
+  premature free 警告即账目缺口），会腐蚀存活对象，与 tide/freeaccess 长会话
   的 list 型死对象报告同族。
 
 ## 根因方向
@@ -79,38 +80,39 @@ stash 验证：撤销当日全部工作区改动后重建，同样命中 → 与
 ## 备注
 
 修复方向候选：(a) 排水条目处理前经 slab 账目验证代际/所有权（需页外元数据，
-槽内任何读在 ASan 下即 fault）；(b) 消灭重复入队——DeferFree 与 sweep 收集
-的互斥窗口收紧（`kDestroyDeferredFlag` 与 toFree 的双向对账）；(c) 排水顺序
+槽内任何读在 ASan 下即 fault）；(b) 消除重复入队：收紧 DeferFree 与 sweep 收集
+的互斥窗口（对 `kDestroyDeferredFlag` 与 toFree 做双向核对）；(c) 排水顺序
 改为子先父后，规避 `UnrefChildSlots` 触碰同集条目。
 
-## 2026-10-26 深夜进展：UAP 面已修（646a3174），残留面仍开
+## 2026-10-26 深夜进展：UAP 问题已修（646a3174），残留问题仍开放
 
-**真凶定位（全部 UAP 同址）**：EndSweep 的 pendingRegistrations_ **splice 循环**
-读取 `h->sweepGrace`（header+0xc）——条目对象若在本轮 drain 中已被 FreeObject
-释放，槽位已毒化，**flag 读取本身即 UAP**（此前误归因为 drain 的 refcount 读）。
-FreeObject 的 erase（fa2be4a）只清活向量，不清 splice 持有的 pre-drain 快照。
+**真因定位：全部 UAP 都在同一地址**：EndSweep 的 pendingRegistrations_ **splice 循环**
+读取 `h->sweepGrace`（header+0xc）。条目对象若在本轮 drain 中已被 FreeObject
+释放，槽位已毒化，flag 的读取本身就是 UAP（此前误归因为 drain 的 refcount 读）。
+FreeObject 的 erase（fa2be4a）只清理活动向量，不清 splice 持有的 pre-drain 快照。
 
 **修复（646a3174）**：splice 循环以 `MarkVerifyLooksFreed`（shadow 探针先行 +
 free-site canary 次之，均不解引用）跳过已释放条目。复现子进程 8/8+3/3 无
-abort；e2e_mouse 11/11 ×2；gc/coroutine 套件 207/208（唯一红 = 本单挂死面）。
+abort；e2e_mouse 11/11 ×2；gc/coroutine 套件 207/208（唯一失败项 = 本单的挂死问题）。
 
-**仍开**：premature-free 深层面——SLABTRAP "not fully accounted" 洪泛
-（bucket=1 每页约 341-570/682 未入账）+ collect 永不结束的挂死面
+**仍开放**：premature-free 的深层问题。表现为 SLABTRAP "not fully accounted"
+的大量输出（bucket=1 每页约 341-570/682 未入账），以及 collect 永不结束的挂死
 （"in-flight GC collect, collector is advancing" 无限 hold）。这是释放侧
-accounting 的独立缺陷，本单继续追踪。
+记账逻辑的独立缺陷，本单继续追踪。
 
-## 2026-10-27 下午：两层面收口判定
+## 2026-10-27 下午：两方面的收尾判定
 
-- **UAP 面**：已修（上文 splice 探针，646a3174）。
-- **账目洪泛面**：SLABTRAP "not fully accounted" 洪泛为第五族（native waitPoint
-  泄漏，15cb9637）提前开收的腐蚀产物，随修复消失（每轮 16+ 条 → 0）；另一会话的
+- **UAP 问题**：已修（上文 splice 探针，646a3174）。
+- **账目大量缺失问题**：SLABTRAP "not fully accounted" 的大量输出是腐蚀产物，
+  根因是第五族问题（native waitPoint 泄漏，15cb9637）使回收提前开始；随该修复
+  消失（每轮 16+ 条 → 0）；另一会话的
   quarantine recycle（449a71ef）补齐了释放侧护栏。alang-tmp 的 4 份
-  SIGSEGV/SIGBUS（closure churn / channel forin / send-park）为同一腐蚀在修复前
-  二进制上的余波，当前 master 上 3/3 复测通过，无新家族。
-- **"collect 永不结束"面改判**：30M 迭代 churn 在 ASan 取证基线下需 ~300s
-  （12M=113s / 30M≈280-300s，严格线性 ~9.3µs/迭代），此前全部 124 为外层超时；
-  sysmon 的 "collector is advancing, hold applies" 是对**合法慢收集**的正确保持。
+  SIGSEGV/SIGBUS（closure churn（反复创建并丢弃对象）/ channel forin / send-park）
+  为同一腐蚀在修复前二进制上的遗留现象，当前 master 上 3/3 复测通过，无新家族。
+- **"collect 永不结束"改判**：30M 迭代 churn 在 ASan 排查构建的基线下需 ~300s
+  （12M=113s / 30M≈280-300s，严格线性 ~9.3µs/迭代），此前观察到的 124 全部来自外层超时；
+  sysmon 的 "collector is advancing, hold applies" 是对合法慢收集的正确等待。
   无死锁。wait_point_survives 的 churn 预算改为自适应 stress 轮（141f700a），
   三轮全绿。
 
-**结论**：本单三面全部闭环（UAP 修复 / 洪泛归并第五族 / 慢收集为基线）。
+**结论**：本单三方面问题全部处理完毕：UAP 已修复；账目输出归并到第五族；慢收集确认为基线行为。

@@ -9,12 +9,12 @@
 ## 现象（实测）
 
 SPEC §17.5（双语一致）声明：`--install` / `--uninstall` / `--version` 三个终结动作
-**互斥**，且不能与其他任何参数同时给出。实现只强制了两类排斥：
+互斥，且不能与其他任何参数同时给出。实现只强制了两类检查：
 
 - `--install` ↔ `--uninstall` 互斥（`options.cc:455-458`）；
 - 终结动作 ↔ 其他参数互斥（`options.cc:459-462`）。
 
-而 `--version` 与另一终结动作**成对出现时静默按 `--version` 处理**：
+而 `--version` 与另一个终结动作成对出现时，静默按 `--version` 处理：
 
 ```bash
 ./app --version --install    # 打印 "<tag> <version>" 并退出 0（未报错、未安装）
@@ -22,17 +22,17 @@ SPEC §17.5（双语一致）声明：`--install` / `--uninstall` / `--version` 
 ```
 
 e2e 覆盖了 `--install --uninstall` 互斥与 `--version extra` 拒绝
-（`tests/ut/cli/test_self_extract.cc:622-630`），未覆盖 `--version`+动作 的组合对。
+（`tests/ut/cli/test_self_extract.cc:622-630`），未覆盖 `--version` 与动作组合的情形。
 
 ## 影响
 
-契约层面：用户依赖"三者互斥"编写脚本时，`--version --install` 不报错而静默降级
-为版本打印，安装意图被无声丢弃。无数据破坏。
+契约层面：用户依赖"三者互斥"编写脚本时，`--version --install` 不报错，静默降级
+为版本打印，安装意图被丢弃。无数据破坏。
 
 ## 根因方向
 
 `lang/cli/options.cc` `GetOptionsSfx`：`--version` 的识别优先于成对终结动作
-校验，命中即短路返回，未检查其余保留动作是否同时在场。
+校验，命中即短路返回，没有检查其余保留动作是否同时在场。
 
 ## 修复方向
 

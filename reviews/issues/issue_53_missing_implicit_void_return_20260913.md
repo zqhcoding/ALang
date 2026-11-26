@@ -8,7 +8,7 @@
 
 ## 现象
 
-函数的所有 `return` 都在 `if` 体内、函数尾部无兜底 return 时，false 路径会「跑出」
+函数的所有 `return` 都在 `if` 体内、函数尾部没有保底 return 时，false 路径会「跑出」
 指令流末尾，帧回收路径不压返回值，调用方在赋值/取值时报栈下溢：
 
 ```
@@ -27,10 +27,10 @@ b = MaybeOne(false)   # rc=1  RuntimeError: stack is empty. fail to store local.
 - `lang/c/compiler/compiler.cc:53-56`：`IsReturnLikeInst` 只看**最后一条指令**是否为
   ReturnVal/LoadLocalReturn/BinaryAddReturn；
 - `lang/c/compiler/compiler.cc:2145-2157`：`CompileFunction` 尾部据此跳过补发隐式
-  `Inst_ReturnVal(void)`——但该「最后一条 return 指令」位于 if 体内部，false 路径
+  `Inst_ReturnVal(void)`。但该「最后一条 return 指令」位于 if 体内部，false 路径
   并不会经过它；
-- `lang/c/vm/vm.cc:15989-16005` 附近：ip 越过 `instsCount` 的帧回收路径弹帧但**不压
-  任何返回值** → 调用方 `Inst_StoreLocal` 读到空栈。
+- `lang/c/vm/vm.cc:15989-16005` 附近：ip 越过 `instsCount` 的帧回收路径弹帧，但不压
+  任何返回值，调用方 `Inst_StoreLocal` 因此读到空栈。
 
 ## SPEC 引用
 
@@ -45,12 +45,12 @@ b = MaybeOne(false)   # rc=1  RuntimeError: stack is empty. fail to store local.
 
 ## 风险等级与危害
 
-高。「早退守卫 + 主逻辑无 return」是常见函数形态（守卫式编程）；一次条件不满足
-即生产崩溃，报错（stack is empty / fail to store local）与真实根因（缺隐式 return）
-完全无关。
+高。「早退守卫 + 主逻辑无 return」是常见函数形态（守卫式编程），条件一次不满足
+就会在生产环境崩溃。报错（stack is empty / fail to store local）与真实根因（缺
+隐式 return）完全无关。
 
 ## 修复方案建议（蓝军仅建议，不合入）
 
-`IsReturnLikeInst` 的判定需确认该 return 指令位于**函数体顶层语句序列末尾**（例如
-编译函数体时记录「顶层最后一条语句是否为 return 类语句」，而非看指令流末字节）。
+`IsReturnLikeInst` 的判定需确认该 return 指令位于函数体顶层语句序列的末尾。例如
+编译函数体时记录「顶层最后一条语句是否为 return 类语句」，而不是看指令流末字节。
 对 if/while/for 包裹的 return 一律视为「非全路径返回」，补发隐式 void return。

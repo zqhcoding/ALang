@@ -1,15 +1,17 @@
 # Agent Reference: Baselines
 
-Per-machine benchmark results and the rolling test baseline, split out of
-AGENTS.md so only entry-level operating rules stay in the per-session agent
-context. When performance-relevant code changes, follow the workflow in
-AGENTS.md ("Performance work"): re-measure with `bash benchmark/run.sh
+This file holds the per-machine benchmark results and the rolling test baseline.
+They were split out of AGENTS.md so that the per-session agent context keeps only
+the entry-level operating rules. When code that affects performance changes,
+follow the workflow in AGENTS.md ("Performance work"): re-measure with
+`bash benchmark/run.sh
 --al-only --c-only` and refresh the tables below in the same commit as the
 code.
 
 ### Benchmark Script Options (`benchmark/run.sh`)
 
-The benchmark script supports **combinable flags** that independently control which languages to run:
+The benchmark script takes flags that can be combined. Each flag independently
+controls which languages run:
 
 | Command | Languages Run | C Reference | Verification | Report Format |
 |---|---|---|---|---|
@@ -18,10 +20,10 @@ The benchmark script supports **combinable flags** that independently control wh
 | `bash benchmark/run.sh --al-only` | ALang only | ✗ | Skipped | AL(ms) only |
 | `bash benchmark/run.sh --c-only` | C only | — | Skipped | C(ms) only |
 
-- **`--al-only`**: Run only ALang benchmarks. Does NOT control C. No C reference, no verification, no ratio.
-- **`--c-only`**: Run only C benchmarks. Does NOT control ALang.
-- **Combination (`--al-only --c-only`)**: Run both ALang and C. Includes C reference time, correctness verification (ALang output vs C output), and AL/C ratio in the report. **This is the recommended mode for perf-driven optimization work** — fast (no Java/Go/Python/Bun), but provides C time and ratio for comparison.
-- **No flags**: Full run with all languages. Slowest but most comprehensive.
+- `--al-only`: runs only the ALang benchmarks. It does not control C, so the report has no C reference time, no verification, and no ratio.
+- `--c-only`: runs only the C benchmarks. It does not control ALang.
+- `--al-only --c-only` together: runs both ALang and C. The report carries the C reference time, the correctness verification that compares ALang output against C output, and the AL/C ratio. This is the recommended mode for performance-driven optimization work: it is fast because it skips Java, Go, Python, and Bun, and it still gives the C time and the ratio for comparison.
+- No flags: runs every language. This is the slowest option, and it covers the most.
 
 ## Performance Baseline
 
@@ -90,7 +92,7 @@ The benchmark script supports **combinable flags** that independently control wh
 ### Machine 2: Intel Core i7-8565U (deepin)
 
 **Environment:** Intel Core i7-8565U (4C/8T, 1.80GHz, max 4.60GHz), 15Gi RAM, Linux, Kernel 6.6.84-amd64-desktop-hwe
-**Context:** refreshed after the TryRunRecursiveAddSub wrap/termination hardening (dedup of the accidentally doubled recursion computation — see Test Baseline). Single run (`--al-only --c-only`): recursion/fibonacci 14 -> 8 ms (AL/C 1.60x, now better than the pre-regression 11 ms baseline); all other rows within single-run noise (string/char_at read high in this run at 4260 vs 3352 in the prior sweep — direct re-runs give ~3.5 s, transient load). Small-value rows (C <= 7 ms) remain timer-noise dominated.
+**Context:** refreshed after the TryRunRecursiveAddSub wrap and termination hardening, which removed the recursion computation that had been duplicated by accident (see Test Baseline). One run with `--al-only --c-only`: recursion/fibonacci went from 14 ms to 8 ms (AL/C 1.60x), which is better than the 11 ms baseline recorded before the regression. Every other row is within single-run noise. string/char_at read high in this run, 4260 against 3352 in the previous sweep; measuring it directly gives about 3.5 s, so the machine had transient load. Rows where the C time is small (C <= 7 ms) are still dominated by timer noise.
 **Date:** 2026-09-07 | **Binary:** output/bin/al
 
 | Benchmark | C(ms) | AL(ms) | AL/C |
@@ -154,14 +156,15 @@ The benchmark script supports **combinable flags** that independently control wh
 
 **Environment:** Apple M4, 24Gi RAM, macOS 26.6.2, clang (Command Line Tools)
 **Date:** 2026-09-16 | **Binary:** output/bin/al
-**Context:** recorded after the coroutine hybrid time-slice series (nested
-native-callback deadline marker + 0-inst yield, `kCoroSliceTimeBudgetMs`;
-JIT back-edge tick compiled but gated behind AL_JIT_TICK=1, default off —
-emitted code identical to the pre-series compiler). Same-tree A/B against
+**Context:** recorded after the coroutine hybrid time-slice series. That series
+added a deadline marker for nested native callbacks plus a 0-inst yield
+(`kCoroSliceTimeBudgetMs`), and it compiled the JIT (just-in-time compiler)
+back-edge tick but left it behind the AL_JIT_TICK=1 switch, off by default, so
+the emitted code is identical to the pre-series compiler. Same-tree A/B against
 the pre-series stash build: func/recursive_local 502 -> 501 ms,
 micro/binop_int 103 -> 103, micro/cmp_jump 63 -> 64, loop/for_array_sum
-70 -> 71, oop/class_instantiate 341 -> 342, string/char_at 969 -> 982 — all
-within single-run noise, no regression from the dispatch-loop changes.
+70 -> 71, oop/class_instantiate 341 -> 342, string/char_at 969 -> 982; every
+difference is within single-run noise, so the dispatch-loop changes caused no regression.
 
 | Benchmark | C(ms) | AL(ms) | AL/C |
 |-----------|-------|--------|------|
@@ -224,15 +227,15 @@ within single-run noise, no regression from the dispatch-loop changes.
 **Environment:** Apple M4, 24Gi RAM, macOS 26.6.2, clang (Command Line Tools)
 **Date:** 2026-09-18 | **Binary:** output/bin/al
 **Context:** refreshed after restoring the str() int fast path (std::to_string) and
-hoisting the fused binop-const diagnostics into a noinline helper so the
-always_inline handlers stop inflating the dispatcher. Same-machine A/B vs the
-pre-fix-batch baseline (b7c4dbe4, 2026-09-18): builtin/conv_int_str back to
-parity (530 -> 80 ms after the fix batch had dropped the int branch); the
+hoisting the fused binop-const diagnostics into a noinline helper, so the
+always_inline handlers stop inflating the dispatcher. Same-machine A/B against the
+pre-fix-batch baseline (b7c4dbe4, 2026-09-18): builtin/conv_int_str is back to
+parity, 530 -> 80 ms, after the fix batch had dropped the int branch. The
 2-8% drift on datastruct/dict_get_set, datastruct/list_append_pop,
-micro/binop_int, string/char_at collapsed into a +-2.6% band whose sign flips
-across rounds (annot_check -2.6% -> +4.2%) - layout noise, no semantic cost.
-The 2026-09-15 table (dict_get_set 911, char_at 955, binop_int 99) predates
-intermediate master commits and reads low across the board; the b7c4dbe4 A/B
+micro/binop_int and string/char_at collapsed into a band of +-2.6% whose sign flips
+across rounds (annot_check -2.6% -> +4.2%); that is layout noise, with no cost to
+semantics. The 2026-09-15 table (dict_get_set 911, char_at 955, binop_int 99) predates
+the intermediate master commits and reads low across the board, so the b7c4dbe4 A/B
 pair is the reference for the operator-audit fix batch.
 
 | Benchmark | C(ms) | AL(ms) | AL/C |
@@ -295,17 +298,18 @@ pair is the reference for the operator-audit fix batch.
 
 **Environment:** Apple M4, 24Gi RAM, macOS 26.6.2, clang (Command Line Tools)
 **Date:** 2026-09-18 | **Binary:** output/bin/al
-**Context:** recorded after the GC foundation thread-safety change: GcHeader.refcount
+**Context:** recorded after the GC (garbage collector) foundation thread-safety change. GcHeader.refcount
 became std::atomic<int>, GcRef/GcUnref became atomic ops, SlabAllocator gained a
-per-thread freelist cache (mutex only on page carve), and GcNew registration plus
-the intern tables became lock-guarded. Atomic ref/unref costs ~15-30% on
-refcount-heavy rows (list_append_pop 695->788, dict_get_set 911->1036,
-gc_throughput 127->168, fstr_interpolate 67->101); rows dominated by dispatch
-arithmetic shifted similarly (+17-21%) since every GcRef/GcUnref pays the atomic.
-string/char_at 955->1156 is the same atomic overhead on an already-anchored
-subscript path (the big 3799->955 win predates this from the string anchor cache).
-This is the accepted cost of the shared-heap M:N foundation; refcounts are
-slated for removal (pure mark-sweep) in a later migration step, which recovers it.
+per-thread freelist cache (the mutex is taken only when a page is carved), and GcNew
+registration plus the intern tables became lock-guarded. Atomic ref/unref costs ~15-30% on
+rows that lean on refcounting (list_append_pop 695->788, dict_get_set 911->1036,
+gc_throughput 127->168, fstr_interpolate 67->101). Rows dominated by dispatch
+arithmetic shifted similarly (+17-21%), because every GcRef/GcUnref now pays for the
+atomic operation. string/char_at 955->1156 is the same atomic overhead on an
+already-anchored subscript path (the large 3799->955 improvement came earlier, from the
+string anchor cache). This is the accepted cost of the shared-heap M:N foundation.
+Reference counting is scheduled to be removed in a later migration step, leaving pure
+mark-sweep, and that step gives this time back.
 
 | Benchmark | C(ms) | AL(ms) | AL/C |
 |-----------|-------|--------|------|
@@ -368,15 +372,15 @@ slated for removal (pure mark-sweep) in a later migration step, which recovers i
 
 **Environment:** Apple M4, 24Gi RAM, macOS 26.6.2, clang (Command Line Tools)
 **Date:** 2026-09-20 | **Binary:** output/bin/al
-**Context:** recorded after the M:N parallel runtime landed (executed state in
-per-thread VMExec via E(), GC mark as explicit worklist, scheduler + work
-stealing). The default AL_MAXPROCS=1 path pays the E() indirection and the
-mark-worklist bookkeeping: interpreter-heavy rows regressed ~15-25% vs the
-09-18 table (list_append_pop 788->967, dict_get_set 1036->1226,
+**Context:** recorded after the M:N parallel runtime was merged: the executed state now
+lives in a per-thread VMExec reached through E(), GC mark uses an explicit worklist,
+and the scheduler steals work. The default AL_MAXPROCS=1 path pays for the E()
+indirection and the mark-worklist bookkeeping. Interpreter-heavy rows regressed
+~15-25% against the 09-18 table (list_append_pop 788->967, dict_get_set 1036->1226,
 binop_int 118->150, char_at 1156->1291). This is the accepted cost of the
-shared-heap foundation; recovery paths are hoisting the exec reference per
-slice and reusing the legacy fast paths per mode. Parallel compute probe
-(4x Spin(3M) via waitAll): N=1 33ms, N=2 34ms, N=4 18ms (~2x at 4 procs).
+shared-heap foundation. The ways to win that time back are hoisting the exec reference
+once per slice and reusing the legacy fast paths per mode. A parallel compute probe
+(4x Spin(3M) through waitAll) gives N=1 33ms, N=2 34ms, N=4 18ms, about 2x faster at 4 procs.
 
 | Benchmark | C(ms) | AL(ms) | AL/C |
 |-----------|-------|--------|------|
@@ -438,19 +442,19 @@ slice and reusing the legacy fast paths per mode. Parallel compute probe
 
 **Environment:** Apple M4, 24Gi RAM, macOS 26.6.2, clang (Command Line Tools)
 **Date:** 2026-10-05 | **Binary:** output/bin/al
-**Context:** recorded after replacing the GC nursery-grace bit with explicit
-temp roots at every container-pair construction window. The nursery (one
-cycle of sweep grace for objects allocated since the last sweep) fixed the
-unrooted mid-construction sweep hole but deferred young-garbage frees into
-the next sweep: slice_copy 236 -> 277-284 (+20%), multi_assign 280 -> 303
-(+9%) versus the parent commit, gc_pause 87 -> 90. The hole is a
-construction-shape problem, not an age problem: all 49 unguarded
-wrapper/companion GcNew windows (pair builders, method result lists, dict
-conversions) now hold a TempRootGuard across the companion allocation,
-scanner-verified with zero unprotected windows remaining, and the nursery
-bit is removed. Every row below is back at the parent-commit / 2026-09-24
-noise band; the correctness guards are covered by the gc churn suite
-(pinned single-worker 20/20) and the full functional suite.
+**Context:** recorded after the GC nursery-grace bit was replaced by explicit
+temp roots at every container-pair construction window. The nursery gave objects
+allocated since the last sweep one extra cycle before they could be swept. It closed
+the hole where a sweep could free a partly built object that had no root yet, but it
+pushed the free of young garbage into the next sweep: slice_copy 236 -> 277-284
+(+20%), multi_assign 280 -> 303 (+9%) against the parent commit, gc_pause 87 -> 90.
+The hole was about the shape of the construction, not about the age of the object.
+All 49 unguarded wrapper/companion GcNew windows (pair builders, method result
+lists, dict conversions) now hold a TempRootGuard across the companion allocation;
+a scanner check found zero unprotected windows left, and the nursery bit is removed.
+Every row below is back at the parent-commit / 2026-09-24 noise band. The correctness
+guards are covered by the gc churn suite (run with a fixed single worker, 20/20) and
+the full functional suite.
 
 | Benchmark | C(ms) | AL(ms) | AL/C |
 |-----------|-------|--------|------|
@@ -512,19 +516,19 @@ noise band; the correctness guards are covered by the gc churn suite
 
 **Environment:** Apple M4, 24Gi RAM, macOS 26.6.2, clang (Command Line Tools)
 **Date:** 2026-09-24 | **Binary:** output/bin/al
-**Context:** recorded with the sysmon scheduler model complete: the per-slice
-instruction cap is retired (slices end on the 2ms wall-clock budget, explicit
-yields, or sysmon targeted preemption; the instruction count survives only as
-the AL_CO_SCHED_STRESS race amplifier). A/B against the parent commit shows a
-uniform 10-26% improvement on every dispatch-bound row because scripts run as
-mainCoro through RunCoroSlice - the retired 100-instruction cap forced a full
-coroutine save/restore (frame stack, handlers, inline caches) every 100
-instructions; unbounded slices eliminate that (dict_get_set 1615->1329,
-list_append_pop 1401->1131, char_at 1632->1299, for_array_sum 132->106,
-len_call 90->67). vs the 09-20 table the rows sit within +-15% run noise; the
-remaining allocation-heavy overhead traces to the already-committed sysmon
-observation substrate (per-instruction dispatchTick, per-slice deadline
-arming), accepted as the fair-share foundation cost.
+**Context:** recorded with the sysmon scheduler model finished. The per-slice
+instruction cap is retired: a slice now ends on the 2ms wall-clock budget, on an
+explicit yield, or on targeted preemption by sysmon, and the instruction count survives
+only as the AL_CO_SCHED_STRESS race amplifier. A/B against the parent commit shows a
+uniform 10-26% improvement on every row bound by dispatch, because scripts run as
+mainCoro through RunCoroSlice. The retired 100-instruction cap had forced a full
+coroutine save and restore (frame stack, handlers, inline caches) every 100
+instructions, and slices of unbounded length remove that cost (dict_get_set
+1615->1329, list_append_pop 1401->1131, char_at 1632->1299, for_array_sum 132->106,
+len_call 90->67). Against the 09-20 table the rows sit within +-15% run noise. The
+overhead that is left on allocation-heavy rows comes from the sysmon observation layer
+that is already committed (the per-instruction dispatchTick and the per-slice deadline
+arming); it is accepted as the cost of the fair-share foundation.
 
 | Benchmark | C(ms) | AL(ms) | AL/C |
 |-----------|-------|--------|------|
@@ -585,10 +589,10 @@ arming), accepted as the fair-share foundation cost.
 ## Test Baseline
 
 **Date:** 2026-11-25 | **Binary:** output/bin/al (macOS, Release)
-**Commit:** aaa054e0 vicinity — transitional full-suite run spanning the
-finalizer-pipeline commit (fda88fc9) plus the cache-fingerprint and
-tensor-constant sessions; the binary was rebuilt mid-run several times, so
-treat this as a checkpoint record, not a clean gate.
+**Commit:** around aaa054e0, a transitional full-suite run that spans
+the finalizer-pipeline commit (fda88fc9) and the cache-fingerprint and tensor-constant
+sessions. The binary was rebuilt several times while the run was in progress, so
+treat it as a checkpoint record rather than a clean gate.
 
 | Round | Total | Pass | Fail |
 |---|---|---|---|
@@ -599,20 +603,20 @@ treat this as a checkpoint record, not a clean gate.
 | 5 Stress | 281 | 281 | 0 |
 | 6-8 GC rounds | 75 x3 | 75 x3 | 0 |
 
-The 15 main-round failures are all C++ UTs failing with "Build failed (no
-lang archive)" — the archive TU referenced the generated fingerprint header
-that only the cmake build provides; fixed with a __has_include guard and
-verified by archive rebuild + ut/frontend + ut/slot links/runs. Everything
-else green in all rounds. The focused gates for the two new commits ran
-clean: class 58/58 x3, cache 6/6 x3 (macOS ASan) and 64/64 x3 (Linux gcc
-Release). A clean full-suite gate should be recorded here on the next
-periodic check.
+The 15 failures in the main round are all C++ UTs (unit tests) that fail with
+"Build failed (no lang archive)": the archive TU (translation unit) referenced the
+generated fingerprint header, which only the cmake build produces. The fix is a
+__has_include guard, verified by rebuilding the archive and by the ut/frontend and
+ut/slot link and run steps. Everything else is green in all rounds. The focused gates
+for the two new commits ran clean: class 58/58 x3, cache 6/6 x3 (macOS, built with
+ASan (AddressSanitizer)) and 64/64 x3 (Linux gcc Release). A clean full-suite gate
+should be recorded here at the next periodic check.
 
 ---
 
 **Date:** 2026-11-14 | **Binary:** output/bin/al (macOS, Apple M4, Release)
-**Commit:** 3fbae846d — the pure-RC memory-system series' closing full-suite
-gate (B8-B13, the #281/#268 session, C14-C16, D17-D20 all landed).
+**Commit:** 3fbae846d, the closing full-suite gate for the pure-RC memory-system
+series (B8-B13, the #281/#268 session, C14-C16 and D17-D20 all merged).
 
 | Round | Total | Pass | Fail | Time |
 |---|---|---|---|---|
@@ -624,55 +628,55 @@ gate (B8-B13, the #281/#268 session, C14-C16, D17-D20 all landed).
 | 6 GC Cycle-Collector | 73 | 73 | 0 | 2m33s |
 | 7 GC Full-Forensics | 73 | 73 | 0 | 2m22s |
 
-Sub-suites: SPEC green, C++ UTs green, mem_suite 29/29 green (the new
-end-live ceiling active), cache/flat-name/bytecode-dump suites green. The
-only red is the committed-RED finalizer mismatch mirror
-(tests/SPEC/17_memory_governance/2_lifecycle_finalize/ - the user-class
-__finalize gap, documented in the test header); it is red by design until
-the class-method finalizer lands. The new GC Full-Forensics round is green
-across the board. This is the rolling full-suite baseline.
+Sub-suites: SPEC is green, the C++ UTs are green, mem_suite is green at 29/29 with the
+new end-of-run live-object ceiling in effect, and the cache, flat-name and
+bytecode-dump suites are green. The only failure is the finalizer mismatch mirror that
+is committed in the failing state (tests/SPEC/17_memory_governance/2_lifecycle_finalize/
+- the user-class __finalize gap, documented in the test header). It is red by design
+until the class-method finalizer is implemented. The new GC Full-Forensics round is
+green throughout. This is the rolling full-suite baseline.
 
 ---
 
 **Date:** 2026-11-14 | **Binary:** output/bin/al (macOS, Apple M4, Release)
-**Commit:** 11570aba8 (D19 docs) — the pure-RC memory-system series' perf gate
-(B8 per-class counters + B9 growth alarm + B10/B11 canary + B12 site tracking
-+ B13 rc audit + the #281/#268 fixes + C14-C16 gates all landed).
+**Commit:** 11570aba8 (D19 docs), the performance gate for the pure-RC memory-system
+series: B8 per-class counters, B9 growth alarm, B10/B11 canary, B12 site tracking, B13
+refcount audit, the #281/#268 fixes and the C14-C16 gates all merged.
 
-Benchmark (`--al-only --c-only`, single sweep) vs the 2026-11-13 table: every
-row inside the noise band or better — oop/class_instantiate 625 -> 626 ms (the
+Benchmark run with `--al-only --c-only` (single sweep) compared against the 2026-11-13 table: every
+row is inside the noise band or better. oop/class_instantiate 625 -> 626 ms (the
 per-class counter stamp costs nothing measurable), datastruct/dict_get_set
-378 -> 383, gc/gc_pause 123 -> 129 (+4.8 percent, inside the single-sweep
-load-flake band), gc/gc_throughput 335 -> 341, datastruct/list_append_pop
-1357 -> 1366, micro/binop_int 9 -> 9, micro/cmp_jump 26 -> 24. The B8-B13
-additions touch GcNew/RegisterObject (one stamp plus one cached-tier load per
-allocation; classified objects add one relaxed fetch_add) and leave the
-GcRef/GcUnref hot paths untouched — zero new branches on the refcount paths,
-no measurable cost on any row.
+378 -> 383, gc/gc_pause 123 -> 129 (+4.8 percent, still inside the band where a single
+sweep on a loaded machine flakes the result), gc/gc_throughput 335 -> 341,
+datastruct/list_append_pop 1357 -> 1366, micro/binop_int 9 -> 9, micro/cmp_jump 26 -> 24.
+The B8-B13 additions touch GcNew/RegisterObject: one stamp plus one cached-tier load per
+allocation, and one relaxed fetch_add for classified objects. They leave the
+GcRef/GcUnref hot paths alone, so no new branch appears on the refcount paths and no
+row shows a measurable cost.
 
 ---
 
 **Date:** 2026-11-13 | **Binary:** output/bin/al (macOS, Apple M4, Release)
-**Commit:** 84b11b2c (feat(vm): diagnostic rounds on the gc module) - the
-full-suite gate closing the gc module series (per-type counters, explicit
-collect round kinds + convergence + lastCollect, seed trial deletion,
-root-marked cycle collect, the builtin gc module, the cadence arrival hook,
-the diagnostic rounds). Main round 1311/1311 GREEN (includes the four new
-gc-module guards and the fixed http_serve UT); stress 278/278, GC stress
-64/64, GC cycle-collector 64/64. Single-Worker 1282/1283 and
-Forced-Parallel 1281/1282: the single red is codec/test_codec_encode_nul -
-the by-design RED repro for issue_283 (codec encode NUL truncation) from
-the parallel red-team commit 64210f2c, which landed mid-gate; it is the
-only red in every round and is unrelated to the gc series. mem_suite 108s
-PASS inside the main round.
+**Commit:** 84b11b2c (feat(vm): diagnostic rounds on the gc module). This is the
+full-suite gate that closed the gc module series: per-type counters, explicit collect
+round kinds with convergence and lastCollect, seed trial deletion, root-marked cycle
+collect, the builtin gc module, the cadence arrival hook, and the diagnostic rounds.
+The main round is 1311/1311 green (it includes the four new gc-module guards and the
+fixed http_serve UT); stress 278/278, GC stress 64/64, GC cycle-collector 64/64.
+Single-Worker is 1282/1283 and Forced-Parallel is 1281/1282, and the single failure is
+codec/test_codec_encode_nul: the repro committed in the failing state on purpose for
+issue_283 (codec encode truncates the output at a NUL (zero byte)), from the parallel
+red-team commit 64210f2c, which was merged while the gate was running. It is the only
+failure in every round and has nothing to do with the gc series. mem_suite passes in
+108s inside the main round.
 
 
 **Date:** 2026-11-12 | **Binary:** output/bin/al (macOS, Apple M4, Release)
-**Commit:** 39a9316c (feat(gc): per-type live counters) — the zero-behavior
-gate for the GC seam refactor series (layered-header split d2f42a53, hook
-seam naming 961c7fb9, ALANG_NO_COLLECTORS 1ae007ce) plus the counter commit.
-**This is the current rolling full-suite baseline** (rare, expensive run —
-routine verification stays focused via `--only`, see AGENTS.md).
+**Commit:** 39a9316c (feat(gc): per-type live counters), the gate for the GC seam
+refactor series, which was required to change no behavior (layered-header split
+d2f42a53, hook seam naming 961c7fb9, ALANG_NO_COLLECTORS 1ae007ce, plus the counter
+commit). This is the current rolling full-suite baseline. The run is rare and
+expensive; routine verification stays focused through `--only`, see AGENTS.md.
 
 Default gate (rc mode, `--fresh`):
 
@@ -685,37 +689,38 @@ Default gate (rc mode, `--fresh`):
 | 5 GC Stress | 60 | 60 | 0 | 2m34s |
 | 6 GC Cycle-Collector | 60 | 60 | 0 | 0m51s |
 
-Sub-suites (main round): SPEC 395/395 PASS; GC memory suite PASS (verdicts
-under AL_GC_MODE=full); cache consistency / flat-name / bytecode-dump class
-suites PASS. The single red is `ut/http_serve` — a C++ UT that no longer
-COMPILES: the per-request SSE stream commit (3d618b60) changed
-HttpHvDequeueRequestBlocking to return HttpQueueRequestPtr (shared_ptr)
+Sub-suites in the main round: SPEC 395/395 pass; the GC memory suite passes (its
+verdicts are taken under AL_GC_MODE=full); the cache consistency, flat-name and
+bytecode-dump class suites pass. The single failure is `ut/http_serve`, a C++ UT that
+no longer compiles: the per-request SSE (Server-Sent Events) stream commit (3d618b60)
+changed HttpHvDequeueRequestBlocking to return HttpQueueRequestPtr (a shared_ptr)
 while the UT still binds the raw-pointer API (last synced at e63c705d).
-Pre-existing on master (3d618b60 landed after the 2026-11-11 baseline run),
-unrelated to the GC commits — fix scheduled as a standalone UT sync.
+The failure is already present on master (3d618b60 was merged after the 2026-11-11
+baseline run), and it is unrelated to the GC commits; the fix is scheduled as a
+standalone UT sync.
 
-Mode passes (same suite, `--fresh`, process-wide AL_GC_MODE): cycle
-1306+1278+1277+278+60+60 with the identical single red; full
-1306+1278+1277+278+60+60 identical. test_gc_vm_mechanics_rc failed once in
-the first rc pass's Single-Worker round (machine under residual load from a
-killed suite attempt) and passed on every subsequent run in all three modes
-— classified into the documented load-flake family, not a regression.
-mem_suite standalone run: PASS.
+Mode passes over the same suite (`--fresh`, AL_GC_MODE set process-wide): cycle
+mode 1306+1278+1277+278+60+60 with the same single failure; full
+mode 1306+1278+1277+278+60+60, identical. test_gc_vm_mechanics_rc failed once in
+the Single-Worker round of the first rc pass, while the machine still carried load from
+a suite attempt that had been killed; it passed every later run in all three modes. It
+belongs to the documented family of failures caused by machine load, not to a
+regression. Run on its own, mem_suite passes.
 
-Benchmark (`--al-only --c-only`, single sweep) vs the 2026-11-03 Machine-3
-table: no row regressed; alloc/GC-heavy rows moved well inside the band or
-better (oop/class_instantiate 1022 -> 625 ms, datastruct/dict_get_set
+Benchmark run with `--al-only --c-only` (a single sweep) against the 2026-11-03
+Machine-3 table: no row regressed. The allocation and GC-heavy rows moved well inside
+the band or better (oop/class_instantiate 1022 -> 625 ms, datastruct/dict_get_set
 449 -> 378, gc/gc_pause 140 -> 123, gc/gc_throughput 339 -> 335,
 datastruct/list_append_pop 1409 -> 1357, micro/binop_int 10 -> 9,
-micro/cmp_jump 25 -> 26). The per-type live counters' extra fetch_add /
-fetch_sub on the RegisterObject / FreeObject sites cost nothing measurable.
+micro/cmp_jump 25 -> 26). The extra fetch_add and fetch_sub that the per-type live
+counters add at the RegisterObject and FreeObject sites cost nothing measurable.
 
 **Date:** 2026-11-11 | **Binary:** output/bin/al (macOS, Apple M4, Release)
 **Commit:** ecf42914 (fix(vm): block native wait ends on in-flight GC rounds;
-lock upvalue list) — the full-suite gate run for the safepoint mid-round
-mutator fix (reviews/issues/issue_282). **This is the current rolling
-full-suite baseline** (rare, expensive run — routine verification stays
-focused via `--only`, see AGENTS.md).
+lock upvalue list), the full-suite gate run for the safepoint mid-round
+mutator fix (reviews/issues/issue_282). This is the current rolling
+full-suite baseline. The run is rare and expensive, so routine verification
+stays focused through `--only`, see AGENTS.md.
 
 | Round | Total | Pass | Fail | Time |
 |---|---|---|---|---|
@@ -726,190 +731,175 @@ focused via `--only`, see AGENTS.md).
 | 5 GC Stress | 60 | 60 | 0 | 2m28s |
 | 6 GC Cycle-Collector | 60 | 60 | 0 | 2m17s |
 
-Sub-suites (main round): SPEC 389/389 PASS; C++ UTs PASS; GC memory suite
-PASS; cache consistency / flat-name / bytecode-dump class suites PASS. No
-cross-round inconsistencies; exit 0. Slowest main-round items: gc/mem_suite
-118s, io/test_stdout_backpressure_pty_reader 51s, SPEC 43s. New guard in
-this run: tests/coroutine/test_co_safepoint_uvchurn.al (green in all 4
-rounds that include it).
+Sub-suites in the main round: SPEC 389/389 pass; the C++ UTs pass; the GC memory
+suite passes; the cache consistency, flat-name and bytecode-dump class suites pass.
+No inconsistencies across rounds; the runner exits 0. The slowest items in the main
+round: gc/mem_suite 118s, io/test_stdout_backpressure_pty_reader 51s, SPEC 43s. New
+guard in this run: tests/coroutine/test_co_safepoint_uvchurn.al, green in all 4
+rounds that include it.
 
 **Date:** 2026-09-23 | **Binary:** output/bin/al (macOS, M4, Release)
-**Result:** 970/970 passed (single round). Benchmark re-run (single sweep,
---al-only --c-only) shows no regression from the interpreter's new 64-
-instruction cadence wall-clock check; interpreter-heavy rows moved within or
-below the historical noise band (micro/len_call 203 -> 97, recursion/
-fibonacci 15 -> 11, oop/class_instantiate 488 -> 520 vs 492-1477 historical
-band). Verified alongside the JIT poisoned-trace closure gate, the
-interpreter slice-deadline fix, exception-slot toString dispatch, and the
-channel buffer-refill change.
+**Result:** 970/970 passed in a single round. The benchmark re-run (a single sweep,
+--al-only --c-only) shows no regression from the wall-clock check the interpreter now
+does on the 64-instruction cadence. Interpreter-heavy rows moved within or below the
+historical noise band (micro/len_call 203 -> 97, recursion/fibonacci 15 -> 11,
+oop/class_instantiate 488 -> 520 against the historical band of 492-1477). Verified
+together with the JIT poisoned-trace closure gate, the interpreter slice-deadline fix,
+exception-slot toString dispatch, and the channel buffer-refill change.
 
 
 **Date:** 2026-09-15 | **Binary:** output/bin/al (macOS, M4)
-**Result:** 821/836 passed (single round). The 15 failures are pre-existing on
-master and were each verified against a clean master build: 8 control_flow/
-functions (constant-pool IndexError in break/continue edge tests, nul-string
-truthiness, range single-form semantics, implicit void return, subscript
-call), 5 logging UTs plus SPEC 12_module/4_stdlib/1_logging/test_logging.al
-(the stdlib Formatter reads record["pid"] that its own test fixtures lack),
+**Result:** 821/836 passed in a single round. The 15 failures were already present on
+master, and each was checked against a clean master build: 8 control_flow/
+functions (a constant-pool IndexError in the break/continue edge tests, truthiness of a
+string holding a nul byte, the single-form range semantics, an implicit void return, and
+a subscript call), 5 logging UTs plus SPEC 12_module/4_stdlib/1_logging/test_logging.al
+(the stdlib Formatter reads record["pid"], which its own test fixtures do not provide),
 and coroutine/test_co_fault_result_idempotency.al. The watchdog exit fix in
-this tree additionally resolved the pty x2 and ut/cli failures seen earlier
-the same day (they are timing-sensitive and stalled under the former ~3 s
-process-exit latency).
+this tree also cleared the 2 pty (pseudo-terminal) failures and the ut/cli failures
+seen earlier the same day; they are timing-sensitive and stalled under the process-exit
+latency of about 3 s that the tree used to have.
 
 **Date:** 2026-09-13 | **Binary:** output/bin/al.exe (Windows)
-**Result:** 794/794 passed on Windows via run.ps1 (single round; SPEC 351/351,
-GC memory suite 20/20, cache consistency 36/36 + flat-name 10/10, all 12 C++
-UTs PASS). The eight parked-FIFO exit tests (tests/io/test_exit_parked_fifo_*.al,
-test_exit_with_parked_fifo_read.al) now self-skip on Windows: their scenario
-needs a POSIX FIFO created by mkfifo(1) via os.popen, and Windows has no
-writer-less FIFO equivalent (opening a pipe path fails immediately), so the
-parked-native-I/O exit path cannot be expressed there — previously 6 tests
-failed on the missing `mkfifo` and 2 (write, normal_return) false-passed
-without touching a FIFO. Each test wraps its scenario in the same runtime
-guard pattern as tests/http/test_http_serve_main_blocking.al. Both runners
+**Result:** 794/794 passed on Windows via run.ps1 in a single round (SPEC 351/351,
+GC memory suite 20/20, cache consistency 36/36 plus flat-name 10/10, and all 12 C++
+UTs pass). The eight parked-FIFO (first-in first-out pipe) exit tests
+(tests/io/test_exit_parked_fifo_*.al,
+test_exit_with_parked_fifo_read.al) now skip themselves on Windows. Their scenario
+needs a POSIX FIFO created by mkfifo(1) through os.popen, and Windows has no
+equivalent that a reader can wait on without a writer (opening a pipe path fails
+immediately), so the exit path with a coroutine parked in native I/O cannot be
+expressed there. Before the change, 6 tests failed on the missing `mkfifo` and 2
+(write, normal_return) passed without ever touching a FIFO. Each test now wraps its
+scenario in the same runtime guard pattern as
+tests/http/test_http_serve_main_blocking.al. Both runners
 (run.sh, run.ps1) now count a test whose output contains a line starting with
-"SKIP" as skipped-pass — required because these tests carry .expected files,
-and it formalizes the skip convention the pty/http tests already use. POSIX
-behavior is unchanged (run.sh fully passing on Linux/macOS with the same
-tree).
+"SKIP" as a passed skip. That is required because these tests carry .expected files,
+and it writes down the skip convention the pty and http tests already used. POSIX
+behavior is unchanged: run.sh passes fully on Linux and macOS with the same
+tree.
 
 **Date:** 2026-09-13 | **Binary:** output/bin/al
-**Result:** 792/792 passed (single round, --no-spec; SPEC 351/351 passed in a
-separate run, +8 from the new parked-FIFO exit edge cases). Refreshed after
-the exit-teardown fix series: a coroutine parked in a dual-mode background
-read/write on a FIFO (no peer) made every process exit path hang — the
-sampled stack showed main inside EmergencyReleaseAll's dlclose, running
+**Result:** 792/792 passed in a single round with --no-spec; SPEC 351/351 passed in a
+separate run, +8 from the new parked-FIFO exit edge cases. Refreshed after
+the exit-teardown fix series. A coroutine parked in a dual-mode background
+read or write on a FIFO with no peer made every process exit path hang. The
+sampled stack showed main inside the dlclose call of EmergencyReleaseAll, running
 libfs's static-destruction ~BlockingWorkQueue → Shutdown → pthread_join on a
-worker blocked in fopen(open blocks until a writer appears). Fix:
-BlockingWorkQueue is now an intentionally leaked heap singleton with no
-Shutdown/join, and the VM teardown paths (EmergencyReleaseAll and ~VM) no
-longer dlclose/FreeLibrary native modules (a blocked worker would return into
-unmapped code after unload; the import-failure dlcloses in
-InstImportNativeModule are untouched — a failed init never submitted work).
-Additionally, fs.readFile now supports non-seekable streams (FIFOs, pipes):
-regular files keep the seek/tell size probe, other streams read until EOF in
-a growing buffer (previously "readFile: seek failed"). New tests
-(tests/io/): exit(0)/exit(3)/normal-return/uncaught-exception with a parked
-FIFO read, multiple parked readers, registerExitHandler still running on the
-SystemExit path, a parked fs.writeFile to a reader-less FIFO, and a
-writer-completes-before-exit rendezvous (results cross the coroutine boundary
-via a shared list — plain name assignment inside a coroutine binds locally).
+worker blocked in fopen (the open blocks until a writer appears). Fix:
+BlockingWorkQueue is now a heap singleton that is deliberately left allocated, with no
+Shutdown or join, and the VM teardown paths (EmergencyReleaseAll and ~VM) no
+longer dlclose or FreeLibrary native modules. A blocked worker would otherwise return
+into code that is no longer mapped after the unload. The import-failure dlcloses in
+InstImportNativeModule are untouched, because a failed init never submitted work.
+In addition, fs.readFile now supports streams that cannot be
+seeked (FIFOs, pipes): regular files keep the seek/tell size probe, and other streams
+are read until EOF into a growing buffer (previously the error was "readFile: seek
+failed"). New tests (tests/io/): exit(0)/exit(3)/normal-return/uncaught-exception with
+a parked FIFO read, multiple parked readers, registerExitHandler still running on the
+SystemExit path, a parked fs.writeFile to a FIFO with no reader, and a
+rendezvous where the writer finishes before exit (the results cross the coroutine
+boundary through a shared list, because assigning to a plain name inside a coroutine
+binds a local).
 
-**Benchmark note:** idle `--al-only` run matches prior Machine-3 magnitudes
-(e.g. string/starts_ends 143 ms, type_annot/parametric_type 383 ms); the
-series touches only teardown paths and the blocking queue's lifecycle, no hot
-loop.
+**Benchmark note:** an idle run of `--al-only` matches the earlier Machine-3
+magnitudes (for example string/starts_ends 143 ms, type_annot/parametric_type 383 ms).
+The series only touches teardown paths and the lifetime of the blocking queue, not any
+hot loop.
 
 **Date:** 2026-09-12 | **Binary:** output/bin/al
-**Result:** 783/783 passed (two rounds; SPEC 351/351 included, +2 from the new
+**Result:** 783/783 passed in two rounds (SPEC 351/351 included, +2 from the new
 coroutine-state and exception-attr guards). Refreshed after the SPEC-consistency
-fix series (docs + tests): coroutine state/input semantics; builtin-function
-contracts (assert truthy-check with "assertion failed, got <value>", any/all
-container-element truthiness, zero-arg assert no-op, print kwargs rejected at
-compile time); "division by zero" message unified across the four VM binary-op
-sites; fs walk error contract / readFile BOM strip / touch mtime / open mode
-validation implemented; class inheritance from native classes rejected at
-compile time with a guiding error; module top-level bare rethrow preserves
-exception type/message/exit code; full §21–§23 architecture-doc alignment (Slot
-tag table rewritten from vm.h TagValue, strVal freed by VM not the module, cache
-format FNV-1a + varint + dependency list, Frame struct matched to vm.h, JIT GP
-pool 8(Win)/10(Linux), native-module API count 67, stale line-number references
-replaced with function+file names). SPEC test tree de-drifted: stale empty
-directory husks from the §12.3 renumber removed (2_basic_syntax, 12_modules,
-nine old-numbered dirs under 12_module/3_native/ — all file-less, untracked).
+fix series, which changed docs and tests together. The series covers: coroutine state and
+input semantics; the contracts of the builtin functions (the assert truthiness check
+reports "assertion failed, got <value>", any/all test the truthiness of container
+elements, an assert with no arguments does nothing, and print keyword arguments are
+rejected at compile time); one shared "division by zero" message across the four VM
+binary-op sites; the fs walk error contract, the BOM (byte order mark) strip in readFile,
+the mtime update in touch, and open mode validation, all implemented; class inheritance
+from native classes rejected at compile time with an error that points the way; a bare
+rethrow at module top level keeps the exception type, message and exit code; and the full
+§21–§23 architecture-doc alignment (the Slot tag table rewritten from vm.h TagValue,
+strVal freed by the VM instead of by the module, the cache format of FNV-1a plus varint
+plus dependency list, the Frame struct matched to vm.h, the JIT general-purpose register
+pool of 8(Win)/10(Linux), the native-module API count 67, and stale line-number
+references replaced by function and file names). The SPEC test tree was brought back in
+line: the empty directories left by the §12.3 renumber are deleted (2_basic_syntax,
+12_modules, and nine directories under 12_module/3_native/ that still carried old
+numbers; none of them held files and none were tracked).
 
-**Benchmark note:** idle re-run matches the 2026-09-07 Machine-2 table
-row-for-row (fibonacci 9 ms, char_at 3405 ms, dict_get_set 4042 ms,
-gc_throughput 587 ms — all within single-run noise; char_at now agrees with its
-documented ~3.5 s direct-measure value). A first run executed immediately after
-the ~40-min test suite showed uniform 1.5-2x inflation including the
-C-reference rows (the documented load-inflation signature) and was discarded.
-No performance regression from the series (expected: changes touch error paths,
-docs, and test files only). Machine-2 table intentionally not refreshed.
+**Benchmark note:** the idle re-run matches the 2026-09-07 Machine-2 table
+row for row (fibonacci 9 ms, char_at 3405 ms, dict_get_set 4042 ms,
+gc_throughput 587 ms, all within single-run noise; char_at now agrees with the ~3.5 s
+value measured directly). A first run made immediately after the ~40-min test suite
+showed a uniform 1.5-2x inflation that also hit the
+C-reference rows, which is the documented signature of measuring under load, so that run
+was discarded. The series causes no performance regression, which is expected: the
+changes touch error paths, docs, and test files only. The Machine-2 table was
+deliberately not refreshed.
 
 **Date:** 2026-09-09 | **Binary:** output/bin/al
-**Result:** 670/670 passed (single round; 670/670 also under --double earlier in the series). Refreshed after the
-exception-handler crash-fix series (found via freeloop: a `#`-commented line in the user's freeloop.json made
-`exit(1)` after the config-abort print CRASH the process with glibc "double free or corruption (out)"):
+**Result:** 670/670 passed in a single round; the same 670/670 also held under --double
+earlier in the series. Refreshed after the exception-handler crash-fix series. freeloop
+turned it up: a line commented with `#` in the user's freeloop.json made the `exit(1)`
+that follows the config-abort print crash the process with the glibc message
+"double free or corruption (out)". The fixes:
 
-- **Compiler:** `return`/`break`/`continue` inside a catch body leaked the still-live sibling catch/finally handlers
-  onto the VM's global handler stack (CompileTry widened `tryDepth_` around the try body only). Fix: the window now
-  covers each catch body (+ inline finally) by the live outer handler count.
-- **VM hardening:** `ExceptionHandler` records the pushing frame's code index; both handler searches
-  (RunCoroSlice + eval routeEvalException) skip stale handlers instead of applying them (a stale handler resumed
-  execution at its catchPc inside a FOREIGN frame — silent control-flow hijack, ambiguity-executed neighbor-code
-  bytecode, or the heap corruption above). `InstReturnVal` explicit-return now guards the empty operand stack
-  (previously `Back()` read one Slot below the buffer — ASAN heap-buffer-overflow, release heap corruption).
-- **Parser:** `ParseTry` never recorded positions and `NewStmt()` mallocs without construction, so Try statements
-  carried garbage columns; the typed-catch re-throw surfaced them as a gigabyte-long `^~~~` caret flood (~870MB,
-  effectively a hang). Fix: `MakeTryStmt` defaults the fields to -1, `ParseTry` captures the `try` token position,
-  and `ReportError` clamps the caret span to the source line.
-- **stdlib logging:** the default formatter printed `[] ERROR:` for root-logger records (empty name); the
-  `[name] ` segment is now omitted when the name is empty. `logging.error()` convenience calls always use the root
-  logger, so freeloop's pre-basicConfig startup-abort line is the visible case.
-- **freeloop (nested repo):** the four `logging.error(errMsg)` calls immediately before `_FailStartup(errMsg)`
-  duplicated the fatal line; removed (STARTUP ABORTED is the single fatal print now). `InitLoggingConfig` cannot
-  cover the abort line by design: it runs in main() after the imports, while the abort fires inside the first
-  `GetConfig()` at `import agent/core` time (accepted as-is).
+- **Compiler:** a `return`, `break`, or `continue` inside a catch body leaked the still-live sibling catch and finally handlers onto the VM's global handler stack, because CompileTry widened `tryDepth_` only around the try body. The fix extends the window to each catch body, plus the inline finally, by the number of live outer handlers.
+- **VM hardening:** `ExceptionHandler` now records the code index of the frame that pushed it, and both handler searches (RunCoroSlice and the eval routeEvalException) skip a stale handler instead of applying it. A stale handler used to resume execution at its catchPc inside a frame belonging to other code: that hijacked control flow in silence, ran bytecode from neighboring code under an ambiguous reading, or produced the heap corruption above. The explicit-return path in `InstReturnVal` now guards against an empty operand stack; previously `Back()` read one Slot below the buffer, which ASAN reports as a heap-buffer-overflow and which corrupts the heap in release builds.
+- **Parser:** `ParseTry` never recorded positions and `NewStmt()` allocated memory without constructing the statement, so Try statements carried garbage column values. A typed-catch re-throw turned them into a `^~~~` caret line about 870MB long, which effectively hung the process. The fix: `MakeTryStmt` defaults the position fields to -1, `ParseTry` records the position of the `try` token, and `ReportError` clamps the caret span to the source line.
+- **stdlib logging:** the default formatter printed `[] ERROR:` for records from the root logger, whose name is empty. The `[name] ` segment is now omitted when the name is empty. The `logging.error()` convenience calls always use the root logger, which is why the startup-abort line freeloop prints before basicConfig was the case that showed up.
+- **freeloop (nested repo):** the four `logging.error(errMsg)` calls right before `_FailStartup(errMsg)` duplicated the fatal line, so they were removed; STARTUP ABORTED is now the single fatal print. `InitLoggingConfig` cannot cover the abort line by design: it runs in main() after the imports, while the abort fires inside the first `GetConfig()` call at `import agent/core` time. That was accepted as-is.
 
-New tests: `tests/error/test_return_in_catch_handler_leak.al` (+.expected — the uncaught "fatal" must report with a
-caret span, exit 1; pre-fix it was silently swallowed by the stale handler), `tests/error/test_typed_catch_rethrow_span.al`
-(+.expected — span pinned to the `try {` line, no caret flood), `tests/exception/test_catch_body_control_flow.al`
-(assert-based: return/break/continue inside catch bodies with live siblings, typed-catch fallthrough, leak-shape
-stress), `tests/logging/test_formatter.al` extended with the empty-name record assert.
+New tests: `tests/error/test_return_in_catch_handler_leak.al`, with a .expected file, checks that the uncaught "fatal" is reported with a caret span and exits 1; before the fix the stale handler discarded it in silence. `tests/error/test_typed_catch_rethrow_span.al`, with a .expected file, checks that the span is fixed to the `try {` line and that there is no caret flood. `tests/exception/test_catch_body_control_flow.al` is assert-based: return, break and continue inside catch bodies that have live siblings, typed-catch fallthrough, and a stress loop on the leak shape. `tests/logging/test_formatter.al` gained the empty-name record assert.
 
-**Benchmark note:** machine under background load (~5-6, opencode/chrome) during verification — absolute rows
-inflated uniformly vs the 2026-09-07 idle table (the documented load-inflation signature), so the Machine-2 table is
-intentionally NOT refreshed. Same-load interleaved A/B (pre-fix vs post-fix binaries, 7-8 alternating runs each on
-dict_get_set / char_at / try_catch_hot / throw_propagate): medians within noise, distributions fully overlapping —
-no resolvable delta. By construction the changes touch only catch-body codegen (extra TryExit), handler-pop
-bookkeeping (one compare), and the ReturnVal slow path — no hot-loop interaction.
+**Benchmark note:** the machine was under background load during verification (load around 5-6, with opencode and chrome running), so every absolute row is inflated uniformly against the 2026-09-07 idle table, which is the documented signature of measuring under load; the Machine-2 table was therefore deliberately not refreshed. An interleaved A/B under the same load (pre-fix against post-fix binaries, 7-8 alternating runs each on dict_get_set, char_at, try_catch_hot and throw_propagate) gave medians within noise and fully overlapping distributions, so no difference can be resolved. By construction the changes touch only catch-body code generation (one extra TryExit), the handler-pop bookkeeping (one compare), and the ReturnVal slow path; they do not interact with the hot loop.
 
-**Older baseline (2026-09-08):** 667/667 passed (macOS single round; Windows x64 single round via run.ps1). Windows suite went 664/667 → 667/667: `ut/http_serve` now builds and passes on Windows (run.ps1 consumes `extra_flags_windows.txt` — MSVC-syntax /I//D flags + the hv.lib import lib from `build\lib\Release`, output\lib prepended to PATH for hv.dll + libssl/libcrypto-4-x64.dll at runtime, and /EHsc added to the UT cl line for the std::chrono/libhv C4530 unwind requirement); `tests/http/test_http_serve_main_blocking.al` self-skips on Windows (`os.getEnv("OS") == "Windows_NT"` guard — its spawn/kill harness is POSIX-only; the os module has no spawn-with-pid API there; serve semantics remain covered on Windows by ut/http_serve); `ut/conpty` passed in-suite. run.ps1 now prints the compiler's own diagnostics on UT build failure (a silent failure previously cost a full remote-debugging session). The jit_recorder UT's 12 deliberate `TraceRecorder::Abort()` calls no longer spam ERROR logs: the harness sets `AL_LOG_MODULES=jit:off` for that UT in both run.sh and run.ps1 (the logger reads AL_LOG_* in a static initializer, before main, so the env must come from the harness).
+**Older baseline (2026-09-08):** 667/667 passed (one round on macOS; one round on Windows x64 via run.ps1). The Windows suite went from 664/667 to 667/667: `ut/http_serve` now builds and passes on Windows. run.ps1 reads `extra_flags_windows.txt`, which carries the MSVC-syntax /I and /D flags and the hv.lib import library from `build\lib\Release`, prepends output\lib to PATH so that hv.dll and libssl/libcrypto-4-x64.dll are found at runtime, and adds /EHsc to the cl command line for the UT because std::chrono and libhv need C4530 unwind handling. `tests/http/test_http_serve_main_blocking.al` skips itself on Windows under the guard `os.getEnv("OS") == "Windows_NT"`: its spawn and kill harness is POSIX-only, and the os module has no spawn-with-pid API there; serving semantics stay covered on Windows by ut/http_serve. `ut/conpty` passed inside the suite. run.ps1 now prints the compiler's own diagnostics when a UT build fails, because a silent failure previously cost a full remote-debugging session. The 12 deliberate `TraceRecorder::Abort()` calls in the jit_recorder UT no longer fill the log with ERROR lines: the harness sets `AL_LOG_MODULES=jit:off` for that UT in both run.sh and run.ps1, because the logger reads AL_LOG_* in a static initializer before main, so the environment has to come from the harness.
 
-**Older baseline (2026-09-07):** 663/663 passed (two full rounds; SPEC included). Refreshed after two back-to-back red/green series. First the TryRunRecursiveAddSub series a63ae57..5b482c7 (tests-first: delta<=0 shape SIGSEGV + int64 wrap hardening; new tests: `tests/ut/recursive_addsub/test_recursive_addsub.cc` — heavy UT via the new `RecursiveAddSubTestAccess` friend seam: valid-shape engagement, both-direction int64 overflow wrap parity, delta==0 and delta<0 rejection — and `tests/functions/test_recursive_fastpath_int64_wrap.al` — fast path vs interpreter twins at fib(30) and both overflow directions). Then the M-4 fix series 2882085..5fac738 (safe side-exit resume points, raw-slot fallback results, taken-branch recording instead of the COMPARE_JUMP abort hook, TraceRecorder::Abort observability). The two deliberately-red M-4 repro tests from 2882085 are green: `tests/jit/test_deopt_replay_state.al` (mid-trace deopt no longer replays committed statements — k == 60000 both modes) and `tests/jit/test_trace_branch_taken.al` (taken branches record with a fall-through deopt instead of permanently untraceable-ing the loop; .jitdump asserts 2 Trace IRs). New harness: a `<test>.al.jitdump` marker makes traced-ness an assertable dimension (run.sh adds a --jit-dump run; the .expected "Trace IR" pattern must match). Also new: `tests/jit/test_attr_guard_recover.al` (control group), `tests/jit/test_attr_box_transition_fn.al` (+.jitdump/.jitoff — restores the module-level box-guard E2E that b0f21b8 silently turned interpreter-only), `tests/error/test_div_zero_hot_fn.al` / `test_mod_zero_hot_fn.al` (function-frame versions — the JIT div/mod zero-guards previously had zero firing coverage because the module-level originals never traced).
+**Older baseline (2026-09-07):** 663/663 passed in two full rounds, SPEC included. The refresh covers two fix series in a row that each started from failing tests. First the TryRunRecursiveAddSub series a63ae57..5b482c7: a delta<=0 shape used to SIGSEGV, and the int64 wrap behavior needed hardening. New tests: `tests/ut/recursive_addsub/test_recursive_addsub.cc`, a heavy UT that reaches the internals through the new `RecursiveAddSubTestAccess` friend class: it checks that a valid shape engages the fast path, that int64 overflow wraps the same way in both directions, and that delta==0 and delta<0 shapes are rejected; and `tests/functions/test_recursive_fastpath_int64_wrap.al`, which runs fib(30) through the fast path and through the interpreter and compares the two in both overflow directions. The second series is the M-4 fix series 2882085..5fac738: side exits resume at safe points, a fallback call returns a raw slot result, a taken branch is recorded instead of running the COMPARE_JUMP abort hook, and TraceRecorder::Abort became observable. The two M-4 repro tests that were committed in the failing state at 2882085 now pass: `tests/jit/test_deopt_replay_state.al`, where a deopt in the middle of a trace no longer re-runs statements that already committed (k == 60000 in both modes), and `tests/jit/test_trace_branch_taken.al`, where a taken branch records a fall-through deopt instead of marking the loop permanently untraceable (the .jitdump asserts 2 Trace IRs). The harness gained a `<test>.al.jitdump` marker, which makes traced-ness something a test can assert: run.sh adds a --jit-dump run, and the .expected file must match the "Trace IR" pattern. Further additions: `tests/jit/test_attr_guard_recover.al` as the control group; `tests/jit/test_attr_box_transition_fn.al` with .jitdump and .jitoff, which restores the module-level box-guard E2E (end-to-end) test that b0f21b8 had quietly turned interpreter-only; and `tests/error/test_div_zero_hot_fn.al` / `test_mod_zero_hot_fn.al`, the function-frame versions, because the JIT division and modulo zero guards previously never fired in a test: the module-level originals never traced.
 
-**Benchmark note:** no regression from the M-4 series (closure_capture 161 vs 158 ms, recursive_local 466 vs 471, method_dispatch 18 vs 18, cmp_jump 54 ms — deltas vs the 2026-09-04 Machine-3 table predate the series; measured twice, same values).
+**Benchmark note:** no regression from the M-4 series: closure_capture 161 against 158 ms, recursive_local 466 against 471, method_dispatch 18 against 18, cmp_jump 54 ms. The comparison against the 2026-09-04 Machine-3 table predates the series; each figure was measured twice with the same values.
 
-**Known observations (no test failures):**
-- `test_http_timeout.al` (SPEC) is startup-race flaky against its delay_server; passes on rerun.
-- macOS refuses to exec unsigned binaries named `*.app` (SIGKILL at exec) — the packer now warns when the `-o` name ends in `.app`; under any other name the same image runs.
-- M-4 RESOLVED (5fac738): mid-body side exits now resume at safe pcs (SafeResumePc walk: loop-head stack depth + no committed-statement replay) and fallback-call results are raw IR_VOID slots (no tag-guard churn). Residual design notes: fallback results consumed by arithmetic or compares still make the loop untraceable (interpreted — correct, conservative); `EmitGuardNoOverflow` remains dead code.
-- Traced-attr coverage remains narrower than the interpreter's: direct local-attr loads and stack-receiver method calls abort recording (no flat mapping / not whitelisted). Loops needing those shapes run interpreted — correct, just not JIT'd.
+**Known observations, none of them test failures:**
+- `test_http_timeout.al` (SPEC) races against the startup of its delay_server and fails occasionally; it passes on a rerun.
+- macOS refuses to exec an unsigned binary named `*.app` and sends SIGKILL at exec. The packer now warns when the `-o` name ends in `.app`; the same image runs under any other name.
+- M-4 is resolved (5fac738). A side exit in the middle of a trace body now resumes at a safe pc: SafeResumePc walks to the loop head, checks the stack depth there, and does not replay statements that already committed. A fallback call now returns a raw IR_VOID slot, so no tag guard churns. Two design notes remain. When arithmetic or a compare consumes a fallback result, the loop is still untraceable and runs interpreted, which is correct and conservative. `EmitGuardNoOverflow` is still dead code.
+- Coverage of traced attribute access is still narrower than what the interpreter handles: a direct load of a local's attribute, and a method call whose receiver sits on the stack, both stop recording (there is no flat mapping, and they are not on the allow list). A loop that needs those shapes runs interpreted, which is correct, just not compiled by the JIT.
 
-**Older baseline (2026-09-07, pre-M-4 series):** 650/650 after the audit-fix series a21e951..089c751 (pack command injection, JIT int-division semantics + div/mod zero guards, x86 attr status 32-bit compare, bundle manifest validation, SFX cache ownership/permissions, subnormal float literals, leading-zero floats, consumed-void semantics, SFX TOC hardening).
+**Older baseline (2026-09-07, pre-M-4 series):** 650/650 after the audit-fix series a21e951..089c751, which covered command injection in pack, JIT integer division semantics plus the division and modulo zero guards, the 32-bit compare for attr status on x86, bundle manifest validation, SFX (self-extracting archive) cache ownership and permissions, subnormal float literals, leading-zero float literals, consumed-void semantics, and hardening of the SFX table of contents.
 
-**Older baseline (2026-09-07, audit-fix series a21e951..089c751):** 650/650 passed (two full rounds). Covered: pack command injection, JIT int-division semantics + div/mod zero guards, x86 attr status 32-bit compare, bundle manifest validation, SFX cache ownership/permissions, subnormal float literals, leading-zero floats, consumed-void semantics, SFX TOC hardening. New tests: `tests/jit/test_div_true_division.al` (+`.jitoff`), `tests/error/test_div_zero_hot_loop.al`, `tests/error/test_mod_zero_hot_loop.al`, `tests/error/test_literal_leading_zero_float.al`, `tests/basic/test_subnormal_float.al`, `tests/ut/pack/test_pack_paths.cc`; `tests/jit/test_inline_void_setter.al` now asserts consumed-void value semantics (x == void).
+**Older baseline (2026-09-07, audit-fix series a21e951..089c751):** 650/650 passed in two full rounds. The covered items are the list above: command injection in pack, JIT integer division semantics plus the division and modulo zero guards, the 32-bit compare for attr status on x86, bundle manifest validation, SFX cache ownership and permissions, subnormal float literals, leading-zero float literals, consumed-void semantics, and hardening of the SFX table of contents. New tests: `tests/jit/test_div_true_division.al` (with `.jitoff`), `tests/error/test_div_zero_hot_loop.al`, `tests/error/test_mod_zero_hot_loop.al`, `tests/error/test_literal_leading_zero_float.al`, `tests/basic/test_subnormal_float.al`, and `tests/ut/pack/test_pack_paths.cc`. `tests/jit/test_inline_void_setter.al` now asserts the value semantics of a consumed void (x == void).
 
-**Older baseline (2026-09-06):** 640/641 passed (1 known failure — `ut/cli` from the in-progress self-extracting-app work: its step-6 corruption-message assertion fails independent of the lexer/JIT series; confirmed on a tree without those changes). No regressions from the scientific-notation lexer series (aaa541e8) or the JIT recorder series b9c8693..a1e3892 (frame-depth callee skip, real void placeholder, dead-result guard skip, inliner ref-validity gate, int attr-load type guard).
+**Older baseline (2026-09-06):** 640/641 passed. The 1 known failure is `ut/cli`, which is unfinished work on the self-extracting app: its step-6 assertion about the corruption message fails independently of the lexer and JIT series, confirmed on a tree without those changes. Neither the scientific-notation lexer series (aaa541e8) nor the JIT recorder series b9c8693..a1e3892 caused a regression. The recorder series covers skipping a callee by frame depth, a real placeholder node for void, skipping the guard for an unused result, the reference-validity check before inlining, and a type guard on an integer attribute load.
 
-**New coverage in this series (UT infra: `.jitoff` dual-mode marker, `needs_lang_obj`/`extra_sources.txt` heavy-UT builds with a stamped /tmp lang-runtime archive):**
-- `tests/ut/lexer` — scientific-notation token boundaries (caught an identifier-as-float lexer bug on first implementation)
-- `tests/ut/jit_recorder` — synthetic-VM recorder UT (JitTestAccess seam): void/native/CallDirect skip balance, placeholder is a real node, inlined-store IR shape, ref-validity gate, entry-frame-return abort
-- `tests/jit/test_scientific_notation.al`, `tests/basic/test_scientific_notation.al`, `tests/error/test_float_literal_out_of_range.al`
-- `tests/jit/test_void_call_skip.al`, `tests/jit/test_inline_void_setter.al`, `tests/jit/test_inline_rollback_void.al` (+`.jitoff` dual-mode)
-- `tests/jit/test_float_attr_box_guard.al` — fully-traced box-transition E2E unlocked (traced store of a boxed int64 into a float attr → next traced load deopts; reverse direction via re-record cycles)
+**New coverage in this series. On the UT infrastructure side that is the `.jitoff` two-mode marker, and heavy-UT builds through `needs_lang_obj` and `extra_sources.txt` against a stamped /tmp lang-runtime archive:**
+- `tests/ut/lexer` covers token boundaries for scientific notation; the first implementation exposed a lexer bug that read an identifier as a float.
+- `tests/ut/jit_recorder` is a recorder UT on a synthetic VM (reached through JitTestAccess). It checks that the skips for void, native and CallDirect balance, that the placeholder is a real node, the IR shape of an inlined store, the reference-validity gate, and the abort when the entry frame returns.
+- The script-level versions: `tests/jit/test_scientific_notation.al`, `tests/basic/test_scientific_notation.al`, and `tests/error/test_float_literal_out_of_range.al`.
+- `tests/jit/test_void_call_skip.al`, `tests/jit/test_inline_void_setter.al` and `tests/jit/test_inline_rollback_void.al`, the last two running in both modes through `.jitoff`.
+- `tests/jit/test_float_attr_box_guard.al` is the box-transition E2E test that is now fully traced: a traced store of a boxed int64 into a float attribute makes the next traced load deoptimize, and the reverse direction runs through re-record cycles.
 
-**Benchmark baseline: NOT refreshed in this series.** A concurrent task kept the machine at load ~2.4 during verification (all rows inflated ~30% uniformly, including untouched ones). Same-load A/B measurements were used instead: recorder series geomean 1.016 (pre/post inliner gate) and 1.004 (int attr-load guard) — no systematic cost; oop/method_dispatch improved 66 -> 59 ms from the void-fallback deopt fix. Refresh the Machine-2 table when the machine is idle.
+**The benchmark baseline was not refreshed in this series.** A concurrent task kept the machine at load ~2.4 during verification, so every row was inflated by ~30%, including rows the series did not touch. Measurements under the same load were used instead: the recorder series has a geometric mean of 1.016 (before against after the inliner gate) and 1.004 (for the integer attribute-load guard), which is no systematic cost. oop/method_dispatch improved 66 -> 59 ms from the void-fallback deopt fix. Refresh the Machine-2 table when the machine is idle.
 
 **Known failures:**
-- `ut/cli` — in-progress self-extracting-app WIP (see above)
+- `ut/cli` is work in progress on the self-extracting app (see above).
 
-**Known perf regression (discovered 2026-09-07, NOT from the network-interface series) — FIXED same day:**
-- `recursion/fibonacci` 11 ms → ~210-230 ms (~20x). Bisect: `b0f21b85` (fix(vm): entry-module namespace + fused-op module-global visibility) was the introducing commit — 172eeb3a runs fibonacci at 6-7 ms, b0f21b85 at 208-238 ms (verified via checkout builds + perf: the parent spends 83% in `TryRunRecursiveAddSub`). Root cause: `InstDoCall`'s native-recursion fast path (the `TryRunRecursiveAddSub` entry in vm.cc) was gated on `moduleObject == nullptr`; after b0f21b85 every entry-module function captures the new namespace object, so the gate never passed and the fast path went permanently dead. Fix: drop the moduleObject condition — the accepted 5-instruction shape touches only local[0] and int constants (symbols.size()==1, no global/attr reads), so the callee's defining module is unobservable and the fast path is semantics-preserving (gate now `argsSize == 1 && upvalues == nullptr`, with a comment at the site). b0f21b85 itself was correct and is NOT reverted.
+**A performance regression found on 2026-09-07, not caused by the network-interface series, and fixed the same day:**
+- `recursion/fibonacci` went from 11 ms to ~210-230 ms (~20x). A bisect over `b0f21b85` (fix(vm): entry-module namespace + fused-op module-global visibility) identified it as the introducing commit: 172eeb3a runs fibonacci in 6-7 ms and b0f21b85 in 208-238 ms, verified with checkout builds and perf, where the parent spends 83% of the time in `TryRunRecursiveAddSub`. The cause was that the native-recursion fast path in `InstDoCall` (the `TryRunRecursiveAddSub` entry in vm.cc) was gated on `moduleObject == nullptr`, and after b0f21b85 every function of the entry module captures the new namespace object, so the gate never passed and the fast path stayed dead. The fix drops the moduleObject condition. The accepted 5-instruction shape touches only local[0] and integer constants (symbols.size()==1, with no global or attribute read), so the module the callee was defined in is not observable, and the fast path keeps the semantics. The gate is now `argsSize == 1 && upvalues == nullptr`, with a comment at the site. b0f21b85 itself was correct and was not reverted.
 
 **Resolved since 2026-08-18 (verified passing on 2026-09-05 binary):**
-- `gc/mem_suite` → `stress_heavy`: previously recorded FAIL_LEAK — now PASS (steady state stable)
-- `gc/mem_suite` → `exception_rethrow`: previously recorded FAIL_CRASH (Issue #2) — now PASS
-- `exception/test_rethrow_loop.al`: previously Issue #2 (bare rethrow across coroutine slice) — now passes
-- `gc/mem_suite` → `bigstring_container_churn`: previously FAIL_LEAK (unbounded growth, bad_alloc at 2GB ulimit after ~200 iterations) — now PASS after the intern-pool runtime-string fix (2026-09-05)
-- `gc/mem_suite` → `bigstring_container_churn` intermittent FAIL_LEAK verdict (2026-09-16): the two-phase workload (150 growing + 150 settled iterations) defeats the RSS-slope heuristics — phase-1 growth drags `second_half_slope` and the sawtooth-peak comparison, and the 10-sample `late_steady` window is shorter than one GC sawtooth cycle (~28ms, ~130MB amplitude here), so the verdict was sampling luck. Fixed in `mem_monitor.py`: before the final FAIL in the growth branch, the final 20% of samples is split into 8 blocks and the min/max envelope drift is regressed — drift <= max(4x noise floor, 5% of peak) on both envelopes is a settled workload (PASS); a still-climbing tail (real leak) keeps raising both envelopes and still FAIL_LEAKs. Verified: synthetic leak signatures still fail; mem_suite 29/29.
+- `gc/mem_suite` → `stress_heavy`: this used to record FAIL_LEAK, and it now passes with a stable steady state.
+- `gc/mem_suite` → `exception_rethrow`: this used to record FAIL_CRASH (Issue #2), and it now passes.
+- `exception/test_rethrow_loop.al`: this was Issue #2, a bare rethrow across a coroutine slice, and it now passes.
+- `gc/mem_suite` → `bigstring_container_churn`: this used to record FAIL_LEAK, with unbounded growth and a bad_alloc at a 2GB ulimit after ~200 iterations, and it now passes after the fix that stopped interning runtime strings (2026-09-05).
+- `gc/mem_suite` → `bigstring_container_churn`, the intermittent FAIL_LEAK verdict (2026-09-16): the workload has two phases, 150 growing iterations followed by 150 settled ones, and that defeated the heuristics that read the slope of RSS (resident set size). The growth in phase 1 pulls on `second_half_slope` and on the comparison of sawtooth peaks, and the `late_steady` window of 10 samples is shorter than one GC sawtooth cycle (about ~28ms with ~130MB of amplitude here), so the verdict depended on sampling luck. The fix is in `mem_monitor.py`: before reporting the final FAIL on the growth branch, the last 20% of the samples is split into 8 blocks and the drift of the minimum and maximum envelope is fitted with a regression. If the drift stays within max(4x noise floor, 5% of peak) on both envelopes, the workload has settled and the entry passes; a tail that keeps climbing, which is a real leak, still raises both envelopes and still reports FAIL_LEAK. Verified: the synthetic leak signatures still fail, and mem_suite is 29/29.
 
 **Fixed: intern-pool retention of large runtime strings (2026-09-05):**
-- Root cause: `GcStringPool::Intern` never evicts and traced strings are permanent GC roots; every runtime string flowing through VM/native boundaries was interned, so unique large strings (json/module returns, f-strings, ToString, input/readLine/readRaw, repr) accumulated forever. This produced the FreeLoop REPL OOM shape (growing history container + per-iteration json churn → ~98% CPU, unbounded RSS).
-- Fix: new `VM::MakeDataString(std::string&&)` routes strings by size — ≤256 bytes stay interned (de-duplication preserved for identifiers/keys/short strings), longer ones become unique GC-managed strings (`StoreUnique`) reclaimed once unreachable. Applied at all runtime-data sites: `module_api.cc` LangSlot funnel (all native module string returns), arr/dict/set `toString`, `str()` fallback, f-string interpolation, `chr()`, `repr()`, `format()` fallback, `input()` (both paths), `readLine()` (all 5 branches), `readRaw()` (all 3 branches). Compile-time constants, identifier/name interning, exception metadata, numeric-format buffers, and `InternDeep` (eval-only) remain interned.
-- Verification: mem_suite 29/29 (churn entry now two-phase: 150 growing + 150 plateau iterations; pre-fix binary still aborts under 4GB ulimit with FAIL_CRASH, post-fix PASSes with slope ≈ 0 and peak < 300MB).
-- Correction (2026-10-09): the ≤256-byte Intern branch above turned out to be the short-string side of the same retention disease — every unique short runtime string (f-string interpolations, stdin lines, request keys) became a permanent GC root and grew RSS linearly in long-lived hosts (guard: `tests/gc/test_gc_ex_payload_string_retention.al`, +47 MB → +32 KB over a 300k-churn loop). `MakeDataString` now routes ALL runtime data through `StoreUnique` (no interning); only compile-time constants, identifier/name interning, exception metadata, numeric-format buffers, and `InternDeep` (eval-only) remain interned.
+- Root cause: `GcStringPool::Intern` never evicts anything, and a traced string is a permanent GC root. Every runtime string that passed through a VM or native boundary was interned, so unique large strings (json and module returns, f-strings, ToString, input/readLine/readRaw, repr) accumulated without limit. That is what produced the FreeLoop REPL (read-eval-print loop) out-of-memory shape: a history container that keeps growing plus json churn (repeatedly creating and discarding objects) on every iteration, running at ~98% CPU with unbounded RSS.
+- Fix: the new `VM::MakeDataString(std::string&&)` routes a string by its size. Strings up to ≤256 bytes stay interned, so identifiers, keys and short strings keep their de-duplication; longer ones become unique strings managed by GC (`StoreUnique`) and are reclaimed once they are unreachable. This applies at every site that produces runtime data: the LangSlot funnel in `module_api.cc` (all native module string returns), the `toString` of arr, dict and set, the `str()` fallback, f-string interpolation, `chr()`, `repr()`, the `format()` fallback, `input()` (both paths), `readLine()` (all 5 branches) and `readRaw()` (all 3 branches). Compile-time constants, identifier and name interning, exception metadata, numeric-format buffers and `InternDeep` (eval-only) stay interned.
+- Verification: mem_suite 29/29, with the churn entry now running two phases: 150 growing iterations and 150 plateau iterations. The pre-fix binary still aborts with FAIL_CRASH under a 4GB ulimit; the post-fix binary passes, with a slope of ≈ 0 and a peak below 300MB.
+- Correction (2026-10-09): the ≤256-byte Intern branch above turned out to be the short-string half of the same retention problem. Every unique short runtime string (f-string interpolations, stdin lines, request keys) became a permanent GC root, so RSS grew linearly in a long-lived host. The guard is `tests/gc/test_gc_ex_payload_string_retention.al`, which went from +47 MB to +32 KB over a loop with 300k churn iterations. `MakeDataString` now routes all runtime data through `StoreUnique` with no interning; only compile-time constants, identifier and name interning, exception metadata, numeric-format buffers and `InternDeep` (eval-only) stay interned.
 
 **Benchmark snapshot (2026-09-05, post-audit series, single run `--al-only --c-only`):**
 
@@ -968,68 +958,71 @@ bookkeeping (one compare), and the ReturnVal slow path — no hot-loop interacti
 | type_annot/parametric_type | 3 | 1777 | 592.33x |
 
 **Date:** 2026-10-06 | **Binary:** output/bin/al
-**Context:** safepoint barrier rework (pool threads into quorum; see
-reviews/issues/issue_136). No optimization intended; gate check only. The
-GC-path additions (compound quorum evaluation, stop-fd poke on barrier
-requests, LockGlobalVars engaging for pool members) show no regression:
-a same-day HEAD comparison run puts every item within run-to-run noise
-(list_append_pop 1165 vs 1158, gc_pause 90 vs 89, binop_int 137 vs 138,
-slice_copy 243 vs 246). The 2026-10-05 table's values read ~+1-5% higher
-when re-measured today on HEAD as well (dict_get_set 1470 vs 1486,
-list_append_pop 1158 vs 1108) - machine drift, not a code change. New
-fields in VMExec/VM/CoroScheduler are tail-placed on purpose (see
-reviews/issues/issue_137 for the layout-sensitive latent over-write this
-movement exposed); do not re-order them casually.
+**Context:** the safepoint barrier was reworked so that pool threads join a quorum (see
+reviews/issues/issue_136). Nothing here was meant as an optimization; this is a gate
+check only. The additions on the GC path (the compound quorum evaluation, poking the
+stop file descriptor when a barrier is requested, and LockGlobalVars engaging for pool
+members) show no regression: a comparison run against HEAD on the same day puts every
+item within run-to-run noise
+(list_append_pop 1165 against 1158, gc_pause 90 against 89, binop_int 137 against 138,
+slice_copy 243 against 246). Re-measuring the 2026-10-05 table today on HEAD also reads
+~+1-5% higher
+(dict_get_set 1470 against 1486, list_append_pop 1158 against 1108), which is machine
+drift and not a code change. The new fields in VMExec/VM/CoroScheduler were placed at
+the tail on purpose: reviews/issues/issue_137 records the latent overwrite that this
+movement exposed, and it depends on the layout, so they must not be re-ordered casually.
 
 **Date:** 2026-10-08 | **Binary:** output/bin/al
-**Context:** default-on shared-freelist integrity walk (per-Collect, no
-sampling; AL_SLAB_VERIFY=0/1 disables) + sorted page-range binary search
-for the per-node membership check. Deliberate detection cost approved as
-a tradeoff: gc_pause 95 -> 103 ms (two consistent samples, +8% on the
-GC-pause microbench), gc_throughput 211 -> 221/217, all other items
-within noise of the same-day pre-walk run (import_cache_hit 239 -> 249/
+**Context:** the shared-freelist integrity walk is now on by default, running on every
+Collect with no sampling (AL_SLAB_VERIFY=0/1 turns it off), and the per-node membership
+check uses a binary search over sorted page ranges. The detection cost was accepted
+deliberately as a tradeoff: gc_pause 95 -> 103 ms on two consistent samples (+8% on the
+GC-pause microbenchmark), gc_throughput 211 -> 221/217, and every other item within
+noise of the pre-walk run on the same day (import_cache_hit 239 -> 249/
 238, class_instantiate 465 -> 477/470, slice_copy 264 -> 275/277,
-char_at 1141 -> 1212/1207, concat 5 -> 5). The walk is O(pages log
-pages + nodes log pages) via per-bucket sorted page bounds; production
-workloads with adaptive GC thresholds run far fewer collects than the
-pause microbench, so the measured overhead is an upper bound.
+char_at 1141 -> 1212/1207, concat 5 -> 5). The walk costs O(pages log
+pages + nodes log pages), using the sorted page bounds kept per bucket. A production
+workload with adaptive GC thresholds runs far fewer collects than the pause
+microbenchmark does, so the measured overhead is an upper bound.
 
 **Date:** 2026-10-09 | **Binary:** output/bin/al
-**Context:** end-of-session gate after the bare-name resolution cluster
-(compiler), single-worker pump kick + pre-pump re-sweep (VM), idempotent
-StopEventLoop, fs attribute channel and the string trim family. Full suite
-1113/1113 + 1097/1097 + 246/246 (3 rounds). Single bench run
-(`--al-only --c-only`): AL-side rows at or better than the 2026-10-08 table
-(char_at 1223 vs 1207/1212, binop_int 3 vs 8-class small-value noise,
-gc_pause 3, gc_throughput 3, class_instantiate 479 vs 477/470,
-import_cache_hit 247 vs 249/238, slice_copy 277 = prior). The C-reference
-column differs from prior sweeps (rep-count variance), so cross-run
-comparisons key on the AL column and the ratio shape; no row regressed.
+**Context:** the gate at the end of the session, after the bare-name resolution cluster
+in the compiler, the single-worker pump kick and the pre-pump re-sweep in the VM, the
+idempotent StopEventLoop, the fs attribute channel, and the string trim family. Full suite
+1113/1113 + 1097/1097 + 246/246 over 3 rounds. One bench run with
+`--al-only --c-only`: the AL rows are at or better than the 2026-10-08 table
+(char_at 1223 against 1207/1212, binop_int 3 against 8 (the small-value class, where
+noise dominates),
+gc_pause 3, gc_throughput 3, class_instantiate 479 against 477/470,
+import_cache_hit 247 against 249/238, slice_copy 277 equal to the prior run). The C-reference
+column differs from earlier sweeps because the repetition count varies, so comparisons
+across runs key on the AL column and on the shape of the ratio. No row regressed.
 
 **Date:** 2026-10-10 | **Binary:** output/bin/al
-**Context:** gate after the upvalue wave (method-dispatch closure binding,
-attrs-capture cells, nested wait-drive depth cap, parser unterminated-call
-rejection). First bench run caught a real hot-path regression from the
-dispatch change: the interned-method-id resolution sat OUTSIDE the
-freeVarNames gate on the inline-cache hit path, adding a mutex + intern
-lookup per plain-method call - class_instantiate 472-479 -> 610 ms.
-Fixed by gating the resolution on freeVarNames (with the resolved id
-cached in constNameInternIds like the module-namespace branch); post-fix
-run: class_instantiate 489, method_dispatch 20, closure_capture 215,
-gc_pause 101 (deliberate freelist-walk band), dict_get_set 1419,
-list_append_pop 1174, char_at 1247, slice_copy 278 - all at the
-2026-10-05/08/09 noise band or better. Full suite 1129+1113+247 (3
-rounds) after the fix; FA pty soak 15/15 with default guards.
+**Context:** the gate after the upvalue wave: closure binding for method dispatch, cells
+that capture attrs, a depth cap for nested wait-drive, and rejecting an unterminated
+call in the parser. The first bench run caught a real hot-path regression from the
+dispatch change: resolving the interned method id sat outside the freeVarNames gate on
+the inline-cache hit path, so every plain method call paid a mutex plus an intern
+lookup, and class_instantiate went from 472-479 to 610 ms.
+The fix gates that resolution on freeVarNames, with the resolved id cached in
+constNameInternIds the way the module-namespace branch does it. After the fix:
+class_instantiate 489, method_dispatch 20, closure_capture 215,
+gc_pause 101 (in the band the deliberate freelist walk accounts for), dict_get_set 1419,
+list_append_pop 1174, char_at 1247, slice_copy 278; all at the
+2026-10-05/08/09 noise band or better. The full suite is 1129+1113+247 over 3
+rounds after the fix, and the FA pty soak run is 15/15 with the default guards.
 
 **Date:** 2026-10-12 | **Binary:** output/bin/al
-**Context:** recorded after the vm split (vm.cc 26.2k lines -> vm/core/ modules)
-collapsed every benchmark 3-5x: the dispatch loops inline their hot
-instruction handlers, which stopped working cross-TU. Fixed by enabling
-CMAKE_INTERPROCEDURAL_OPTIMIZATION (LTO) for Release builds. Numbers at
-or better than the 2026-10-05 table; gc_pause 100 sits in the deliberate
-freelist-walk band (10-10 note: 101); recursive_local 683 and the slice
-rows (+10-17%) are the accepted LTO layout band. Full suite
-1136+1115+247 (3 rounds), 10m23s main round (was 11m17s pre-LTO).
+**Context:** recorded after the vm split (vm.cc 26.2k lines -> vm/core/ modules), which on
+its own made every benchmark 3-5x slower: the dispatch loops inline their hot
+instruction handlers, and that inlining stopped working across translation units. The
+fix enables CMAKE_INTERPROCEDURAL_OPTIMIZATION, that is LTO (link-time optimization), for
+Release builds. The numbers are at or better than the 2026-10-05 table. gc_pause 100
+sits in the band the deliberate freelist walk accounts for (the 10-10 note recorded
+101), and recursive_local 683 with the slice rows (+10-17%) is the accepted LTO layout
+effect. The full suite is 1136+1115+247 over 3 rounds, and the main round takes 10m23s
+against 11m17s before LTO.
 
 | Benchmark | C(ms) | AL(ms) | AL/C |
 |-----------|-------|--------|------|
@@ -1089,171 +1082,175 @@ rows (+10-17%) are the accepted LTO layout band. Full suite
 
 **Date:** 2026-10-13 | **Binary:** output/bin/al
 
-**Context:** acceptance re-run after the slab wild-free guard on the Free
-path (alignment + page-span check, two relaxed atomic loads before any
-slot read). Full `--al-only --c-only` run: all correctness gates PASS;
-`gc_pause` — the only benchmark churning GcNew/GcFree through the guarded
-path — flat at 99 (baseline 100; three direct re-runs 0.09s). Alloc-adjacent
-rows drifted +5-10% (list_append_pop 1211, set_member 584, char_at 1244),
-inside the documented cross-session noise bands (char_at 1148-1247,
-set_member 423-590 across prior dated entries); binop_int's 143 outlier
-fell back to 130 on re-run. No regression attributable to the guard; the
-2026-10-12 table remains the reference.
+**Context:** the acceptance re-run after the slab wild-free guard was added on the Free
+path: it checks the alignment and the page span, using two relaxed atomic loads before
+any slot is read. The full `--al-only --c-only` run passes all correctness gates.
+`gc_pause`, the only benchmark that runs GcNew and GcFree repeatedly through the guarded
+path, stays flat at 99 (the baseline is 100; three direct re-runs gave 0.09s). Rows next
+to the allocator drifted +5-10% (list_append_pop 1211, set_member 584, char_at 1244),
+which is inside the noise band recorded across sessions (char_at 1148-1247 and
+set_member 423-590 over the earlier dated entries). The binop_int outlier of 143 came
+back to 130 on a re-run. Nothing can be attributed to the guard, so the
+2026-10-12 table stays the reference.
 
 **Date:** 2026-10-14 | **Binary:** output/bin/al
 
-**Context:** recorded after the slab-forensics decoupling (bodies moved to
-lang/c/vm/memdbg.{h,cc}; gc.h/gc.cc keep declarations + thin hooks) and the
-AL_MEM_DEBUG master switch (release default off: the hot paths collapse to
-one predictable branch). Same-tree A/B rebuild (pre-move stash vs moved
-tree, 5 hot benchmarks x3 direct runs) measured parity: binop_int
+**Context:** recorded after the slab forensics code was decoupled: the bodies moved to
+lang/c/vm/memdbg.{h,cc} while gc.h and gc.cc keep the declarations and thin hooks, and
+AL_MEM_DEBUG became the master switch (off by default in release builds, so the hot paths
+collapse to one predictable branch). A same-tree A/B rebuild (the stashed pre-move tree
+against the moved tree, 5 hot benchmarks, 3 direct runs each) measured parity: binop_int
 159/151-160, for_array_sum 130/128, gc_throughput 240/233-240,
 list_append_pop 1770/1174-1221, method_dispatch 39/38. The full tables
-below were captured in a slow machine window (uniform +25-60% vs the
-2026-10-12 reference on untouched arithmetic rows as well, e.g. binop_int
-103 -> 138-142, arithmetic/heavy 16 -> 23-24); the 2026-10-12 table remains
-the reference. No regression attributable to the refactor: the A/B delta is
-at or below noise on every row, and the release build with the master off
-differs from the pre-move tree only by branch-not-taken checks.
+below were captured while the machine was slow: every row, including the arithmetic rows
+the change did not touch, reads +25-60% against the
+2026-10-12 reference (for example binop_int 103 -> 138-142 and arithmetic/heavy
+16 -> 23-24), so the 2026-10-12 table stays the reference. Nothing can be attributed to
+the refactor: the A/B difference is at or below noise on every row, and a release build
+with the master switch off differs from the pre-move tree only by checks on the branch
+that is not taken.
 
 **Date:** 2026-10-22 | **Binary:** output/bin/al
 
-**Context:** RC-primary GC restructuring. Stage work: per-round accounting
-(phase timings + victim classes in the memdbg round ring / [GCSTATS]),
-integrity walks made opt-in (`AL_SLAB_VERIFY=2`; reverts the accepted
-gc_pause 95->103 default-on walk), O(1) incremental `AdjustThreshold`
-(no third full-heap pass per round), drain-only safepoint rounds (retired
-buffers + deferred data-child releases + newborn prune drain without
-mark/sweep; pressure cap 64MiB -> 8MiB), forensic mark-sweep isolated into
-gc_full.cc with the shared per-type child traversal in gc_children.h, and
-data-struct real refs (listData/dictData/setData attach pins; detach
-releases deferred to the round drain). The trial-deletion cycle collector
-(gc_cycle.cc, `AL_GC_CYCLE=1`) is wired and green under the ALang gc +
-coroutine suites but stays opt-in: a heap-corruption crash on the
-apy/python embed path under candidate-driven rounds is recorded as an issue
-(default remains the mark-sweep).
+**Context:** the restructuring that makes reference counting the primary mechanism. The
+work in this build: per-round accounting (phase timings and the classes of the victims,
+visible in the memdbg round ring and in [GCSTATS]); integrity walks made opt-in
+(`AL_SLAB_VERIFY=2`), which reverts the default-on walk that had cost gc_pause 95->103;
+an O(1) incremental `AdjustThreshold`, so a round no longer makes a third full-heap pass;
+drain-only safepoint rounds, which retire buffers, release the deferred data children and
+drain the newborn prune without a mark or a sweep, with the pressure cap lowered from
+64MiB to 8MiB; the forensic mark-sweep isolated into gc_full.cc, with the per-type child
+traversal shared through gc_children.h; and real references for the data structures, where
+listData, dictData and setData attach pins and a detach releases them through the round
+drain. The trial-deletion cycle collector (gc_cycle.cc, `AL_GC_CYCLE=1`) is wired up and
+passes the ALang gc and coroutine suites, but it stays opt-in: a heap-corruption crash on
+the apy/python embed path when rounds are candidate-driven is recorded as an issue, and
+the default remains the mark-sweep.
 
-Same-tree A/B (stash vs reworked tree, full `--al-only --c-only`, median of
+A same-tree A/B (the stashed tree against the reworked tree, the full `--al-only --c-only`
+run, median of
 7): gc_pause 116/113, gc_throughput 315/315, list_append_pop 2030/2059,
 set_member 967/940, dict_get_set 2110/2094, closure_capture 302/301,
-type_call 232/233, try_catch_hot 229/228 - parity on every row (delta at or
-below noise). The absolute numbers sit in a slow machine window (uniform
-+40-85% vs the 2026-10-12 reference on untouched rows as well, e.g.
-list_append_pop 1106 -> 2030 on BOTH trees); the 2026-10-12 table remains
-the reference. No regression attributable to the restructuring.
+type_call 232/233, try_catch_hot 229/228; every row is at parity, with the difference at
+or below noise. The absolute numbers come from a slow machine window: rows the change did
+not touch also read
++40-85% against the 2026-10-12 reference (for example
+list_append_pop 1106 -> 2030 on both trees), so the 2026-10-12 table stays
+the reference. Nothing can be attributed to the restructuring.
 
 **Date:** 2026-10-24 | **Binary:** output/bin/al
 
-**Context:** The trial-deletion cycle collector became the process DEFAULT
-(AL_GC_FULL=1 / AL_GC_CYCLE=0 select the forensic mark-sweep; see the flip
-commit). Two collector-mode fixes landed with it: acyclic garbage now dies
-eagerly at the candidate-pin floor (a decrement leaving the collector's own
-pin as the sole unit un-pins and destroys immediately - previously every
-formerly-buffered object waited for a round, starving destroy callbacks in
-low-allocation programs: the native-iterator churn leaked 210/210), and
-candidate entries carry a slot generation + push directly to the shared
-deque (the TLS batch that only flushed at 128 entries hid true cycles from
-rounds in quiet programs). Same-window A/B, full `--al-only` (default cycle
-vs AL_GC_FULL=1, median of 7): gc_pause 136/117, gc_throughput 701/321,
+**Context:** the trial-deletion cycle collector is now the default for the whole process
+(AL_GC_FULL=1 or AL_GC_CYCLE=0 selects the forensic mark-sweep; see the commit that
+flips it). Two collector-mode fixes came with it. Acyclic garbage now dies as soon as
+the candidate pin is the last unit holding it: a decrement that leaves only the
+collector's own pin un-pins the object and destroys it immediately. Before, every
+buffered object waited for a round, so destroy callbacks starved in programs that
+allocate little, and the native-iterator churn there leaked 210/210; a candidate entry
+now carries a slot generation and is pushed straight onto the shared deque: the
+thread-local batch, which only flushed at 128 entries, hid true cycles from rounds in
+quiet programs. An A/B inside the same window, the full `--al-only` (default cycle
+against AL_GC_FULL=1, median of 7): gc_pause 136/117, gc_throughput 701/321,
 list_append_pop 2164/2116, dict_get_set 2269/2224, set_member 953/957,
 closure_capture 300/301, type_call 239/236, try_catch_hot 229/229. The
-application rows sit at parity (<=2%); the gc rows carry the cycle-mode
-per-object bookkeeping cost (newborn registry insert + first-ref ticket +
-candidate push, one uncontended mutex each) - gc_throughput's allocation
-churn doubles, app-level composition rows do not regress. Full suite green
-on the default mode (1177+1154+260+40 across 4 rounds); mem_suite 29/29.
+application rows are at parity (within <=2%). The gc rows carry the per-object
+bookkeeping that cycle mode needs: a newborn registry insert, a first-reference ticket
+and a candidate push, each taking one uncontended mutex. That doubles the allocation
+churn in gc_throughput, while the application-level composition rows do not regress. The
+full suite is green on the default mode (1177+1154+260+40 across 4 rounds), and
+mem_suite is 29/29.
 
 **Date:** 2026-10-26 | **Binary:** output/bin/al
 
-**Context:** cycle-collector round fix: `GcUnrefImpl` now clears the
-speculative destroy-deferred claim on surviving decrements (the stale flag
-poisoned every later round's safety check - rounds two onward identified
-islands but freed nothing), and `CycleRound`'s isSnapshot/inIsland membership
-probes moved from linear scans to hash sets (a lex-churn round with
-island/processed at ~64k members made the round quadratic; 111k-node island
-mark phase 2.3s@128k -> 85ms@111k). Stash-window A/B, full `--al-only
---c-only`: gc_pause 162->167, gc_throughput 816->822, list_append_pop
+**Context:** a fix in the cycle-collector round. `GcUnrefImpl` now clears the
+speculative claim that a destroy was deferred, whenever a decrement leaves the object
+alive. A stale flag used to poison the safety check of every later round: from round two
+on, the rounds found the cyclic groups but freed nothing. The isSnapshot and inIsland
+membership probes in `CycleRound` also moved from linear scans to hash sets. A lex-churn
+round with about 64k members in the island and processed sets made each round quadratic;
+the mark phase of a 111k-node island went from 2.3s@128k to 85ms@111k, and the A/B in the
+stash window, the full `--al-only
+--c-only`, gives gc_pause 162->167, gc_throughput 816->822, list_append_pop
 2159->2200, dict_get_set 2276->2271, set_member 949->965, closure_capture
 295->306, type_call 234->240, try_catch_hot 232->239, class_instantiate
-1144->1166, char_at 2164->2198, binop_int 222->220, arithmetic/heavy 37->36
-- all rows within the same-tree single-run jitter band (back-to-back runs of
-the fixed tree itself show gc_pause 158 vs 167); 53/53 correctness matches.
-Full suite 1195+1173+261+43 with the single failure being the mem_suite
-FULL-mode face tracked separately (verdict-budget issue); focused gc
-category 40/40 x 3 rounds green.
+1144->1166, char_at 2164->2198, binop_int 222->220, arithmetic/heavy 37->36;
+every row is inside the jitter band of a single run on the same tree (back-to-back runs
+of the fixed tree itself give gc_pause 158 against 167), and 53/53 correctness results
+match. The full suite is 1195+1173+261+43, with the one failure being the mem_suite case
+in FULL mode that is tracked on its own as a verdict-budget problem; the focused gc
+category is green at 40/40 over 3 rounds.
 
 **Date:** 2026-10-26 | **Binary:** output/bin/al
 
-**Context:** FULL-mode forensic verdict rework: the per-victim island verdict
-(spent full-heap scans from a 64-pass budget; exhausted victims were cached
-KeepAlive forever - the batch-cycle leak) is replaced by one reverse-edge heap
-pass plus in-memory per-component closure walks; only PROVEN keep verdicts are
-cached now, ambiguous ones re-verdict next round. Default-mode (cycle
-collector) code is untouched except the round-accounting field; the suite
-gate runs at parity: gc_pause 154, gc_throughput 808, dict_get_set 2259,
-list_append_pop 2155, binop_int 220, arithmetic/heavy 36 - flat or better vs
-the same-day post-206 table. mem_suite 29/29 (the FAIL_LEAK corpus now frees
-~267k objects per verdict round, previously freedTotal=0); full suite
-1196+1173+261+43 green; 53/53 benchmark correctness.
+**Context:** a rework of the FULL-mode forensic verdict. The per-victim island verdict used
+to spend full-heap scans out of a 64-pass budget, and a victim whose budget was exhausted
+was cached as KeepAlive forever, which is the batch-cycle leak. It is replaced by one
+pass over the reverse edges of the heap, plus a closure walk per component in memory.
+Only verdicts that prove an object must stay alive are cached now; an ambiguous one is
+re-decided in the next round. The default-mode code (the cycle collector) is untouched
+apart from the round-accounting field. The suite gate runs at parity: gc_pause 154,
+gc_throughput 808, dict_get_set 2259,
+list_append_pop 2155, binop_int 220, arithmetic/heavy 36, which is flat or better against
+the same-day post-206 table. mem_suite is 29/29: the corpus that reported FAIL_LEAK now
+frees ~267k objects in each verdict round, where freedTotal=0 before. The full
+suite is 1196+1173+261+43 green; benchmark correctness is 53/53 across the board.
 
 **Date:** 2026-10-30 | **Binary:** output/bin/al
 
-**Context:** first entry of the interpreter hot-path recovery batch. The same
-window carried a loaded machine (load 4-8 of 10 cores from unrelated host
-work), so absolute rows read high; attribution came from an interleaved
-same-window A/B against the pre-change build (median of 5 alternating runs).
+**Context:** the first entry of the interpreter hot-path recovery batch. The machine was
+loaded during the same window (a load of 4-8 on 10 cores from unrelated host work), so the
+absolute rows read high. Attribution came from an interleaved A/B against the pre-change
+build inside the same window, the median of 5 alternating runs.
 
-Change 1 - DrainDeferredTempRoots moved from every dispatched instruction to
-the 64-instruction slice-cadence check (slice.cc): the per-instruction call
-paid a cross-TU call plus a thread_local vector probe through the dyld TLV
-thunk (`_tlv_get_addr` leaf visible in sample profiles, ~9% of dict_get_set).
-Draining only removes over-retaining roots, so a bounded drain delay is safe
-(exception throws keep the root until the next cadence drain instead of the
-next dispatch).
+Change 1 - DrainDeferredTempRoots moved out of the dispatch of every instruction and into
+the 64-instruction slice-cadence check (slice.cc). Calling it per instruction cost a
+call across translation units plus a thread_local vector probe through the dyld TLV
+(thread-local storage) thunk; the `_tlv_get_addr` leaf was visible in sample profiles and
+was about ~9% of dict_get_set. Draining only drops roots that hold an object longer than
+needed, so a bounded delay in draining is safe: a thrown exception keeps its root until
+the next cadence drain instead of until the next dispatch.
 
-A/B vs pre-change build: binop_int 235->174 (-26%), char_at 2293->1730 (-25%),
+The A/B against the pre-change build: binop_int 235->174 (-26%), char_at 2293->1730 (-25%),
 dict_get_set 2401->1919 (-20%), list_append_pop 2265->1832 (-19%),
-fibonacci 24->21, slice_copy 1251->1182, gc_throughput 825->821 - no row
-regressed; cycle-round-bound rows (slice_copy, gc_throughput) unchanged as
-expected (their cost is the trial-deletion round machinery, addressed by the
-follow-up changes). Focused suite basic+functions+coroutine+gc: 314+314+171+45
-all green across 4 rounds.
+fibonacci 24->21, slice_copy 1251->1182, gc_throughput 825->821; no row regressed. The
+rows bounded by cycle-round work (slice_copy, gc_throughput) are unchanged, as expected:
+their cost is the trial-deletion round machinery, which the follow-up changes address. The
+focused suite basic+functions+coroutine+gc is 314+314+171+45, all green across 4 rounds.
 
-Change 2 - GcUnrefImpl's surviving-decrement sweepGrace clear gated on the
-local speculative-set marker instead of running unconditionally (gc.h): a
-decrement that never set the round-active destroy claim owes no fetch_and;
-every setter still pairs its own set with a clear-or-consume (prevRc==1
-defers into the EndSweep drain), so no foreign claim is left stuck and the
-original stuck-flag race stays fixed. Same-window A/B vs the change-1 build:
-dict_get_set 2008->1939 (-3%), list_append_pop/binop_int within run noise
-(direction never worse across 30+ paired runs), gc_throughput/slice_copy
-flat (round-bound as expected). Focused suite gc+coroutine+exception+error
+Change 2 - the sweepGrace clear for a surviving decrement in GcUnrefImpl is now gated on
+the local marker for the speculative set instead of running unconditionally (gc.h). A
+decrement that never set the round-active destroy claim owes no fetch_and. Every setter
+still pairs its own set with either a clear or a consume (prevRc==1 defers into the
+EndSweep drain), so no claim belonging to someone else is left stuck, and the stuck-flag
+race stays fixed. The same-window A/B against the change-1 build:
+dict_get_set 2008->1939 (-3%); list_append_pop and binop_int are within run noise, with
+the direction never worse across 30+ paired runs; gc_throughput and slice_copy are flat,
+round-bound as expected. The focused suite gc+coroutine+exception+error is
 green across 4 rounds.
 
-Change 3 - GcRef's newborn-pin release gated on kBirthPinFlag (gc.h): the
-after==2 probe now loads the flag word before calling into the registry;
-pin-free objects (any second reference on a live single-ref object) skip
-the mutex + erase probe. Profile showed ReleaseNewbornPin at ~0.3% of the
-main thread (the after==2 shape is rarer than modeled), and the A/B reads
-flat-to-slightly-better (list_append_pop -2%, others within noise) - kept
-as a strictly-fewer-probes change with zero behavioral delta on the
-release path; the flag word is set exactly while the pin unit is
-outstanding, and the prune's erase+release still consumes each pin exactly
-once.
+Change 3 - the newborn-pin release in GcRef is now gated on kBirthPinFlag (gc.h). The
+after==2 probe reads the flag word before calling into the registry, so an object with no
+pin (any second reference on a live object that held a single reference) skips the mutex
+and the erase probe. The profile had ReleaseNewbornPin at ~0.3% of the main
+thread, and the after==2 shape turned out to be rarer than modeled, so the A/B reads
+flat-to-slightly-better (list_append_pop -2%, the rest within noise). It was kept as a
+change that strictly asks the registry less often, with no behavioral difference on the
+release path: the flag word is set exactly while the pin unit is outstanding, and the
+prune's erase plus release still consumes each pin exactly once.
 
-Change 4 - acyclic-churn containers skip cycle candidacy (gc.cc
-BufferCandidate): a leaf predicate (int-mode list; a wrapper whose only
-data child is an int-mode list and which carries no attrs/generator/scope
-payload) provably owns no back-edge-capable GC child, so it can never be a
-cycle member and its purple decrements no longer enter the candidate
-buffer. Effect on the slice_copy x10 probe: 70 rounds x ~180k candidates x
-~85ms collapsed to 1 round x 0 candidates x 16ms. Same-window A/B:
-slice_copy 1161->796 (-31%, 5/5 consistent); gc_throughput and
-class_instantiate flat BY DESIGN - their churn is class instances whose
-attrs are non-empty, so the conservative predicate keeps them candidated
-(follow-up opportunity: a monotonic attrs-ever-held-GC bit maintained at
-the attr-write sites); dict_get_set/list_append_pop/binop_int/char_at
-within noise. Focused gc+class+coroutine suite green across 4 rounds.
+Change 4 - a container with no cycles skips cycle candidacy (BufferCandidate in gc.cc).
+The leaf predicate covers an int-mode list, and a wrapper whose only data child is an
+int-mode list and which carries no attrs, generator or scope payload. Such an object
+provably owns no GC child that could hold a back edge, so it can never be part of a cycle,
+and its decrements while purple no longer enter the candidate buffer. On the slice_copy x10
+probe this collapsed 70 rounds of about 180k candidates taking ~85ms into 1 round with 0
+candidates taking 16ms. The
+same-window A/B gives slice_copy 1161->796 (-31%, 5/5 consistent). gc_throughput and
+class_instantiate are flat by design: their churn is class instances whose attrs are
+non-empty, so the conservative predicate keeps them as candidates. The follow-up option is
+a monotonic bit, maintained at the attribute write sites, recording that attrs once held a
+GC object. dict_get_set, list_append_pop, binop_int and char_at are within
+noise. The focused gc+class+coroutine suite is green across 4 rounds.
 
 | Benchmark | C(ms) | AL(ms) | AL/C |
 |-----------|-------|--------|------|
@@ -1311,22 +1308,22 @@ within noise. Focused gc+class+coroutine suite green across 4 rounds.
 | type_annot/annot_check | 4 | 106 | 26.50x |
 | type_annot/parametric_type | 4 | 912 | 228.00x |
 
-**Batch close (2026-10-30, same machine, load 2.6 window - the cleanest of
-the day):** final `--al-only --c-only` after the four changes above plus the
-watchdog dump-dir fix (non-perf). vs the pre-batch run earlier the same day
-(load ~4): slice_copy 1280->736 (-43%), multi_assign 1157->681 (-41%),
+**Batch close (2026-10-30, the same machine, a window with load 2.6, the cleanest of
+the day):** the final `--al-only --c-only` run after the four changes above plus the
+watchdog dump-directory fix, which is not a performance change. Against the pre-batch run
+earlier the same day (load ~4): slice_copy 1280->736 (-43%), multi_assign 1157->681 (-41%),
 binop_int 242->168 (-31%), char_at 2252->1609 (-29%), list_append_pop
 2323->1731 (-25%), dict_get_set 2420->1835 (-24%), set_member 1006->820
 (-18%), class_instantiate 1238->1114 (-10%), gc_throughput 821->709 (-14%),
-gc_pause 172->150 (-13%), dispatch micro rows -20..-27% (len_call, cmp_jump,
-str_subscript, len_attr); no row regressed. vs the 2026-10-12 reference
+gc_pause 172->150 (-13%), and the dispatch micro rows -20..-27% (len_call, cmp_jump,
+str_subscript, len_attr); no row regressed. Against the 2026-10-12 reference
 table a real gap remains on the allocation-churn rows (slice_copy ~2.8x,
-gc_throughput ~3.4x, class_instantiate ~2.4x, load-adjusted): the residual
-cost is the cycle collector's per-object newborn-registry bookkeeping plus
-instance-attrs churn (gc_throughput's Node / class_instantiate's Point)
-that the conservative leaf predicate keeps candidated - the follow-up
-opportunities are the monotonic attrs-ever-held-GC bit and the newborn
-registry redesign (flag-arbiter or per-thread shards).
+gc_throughput ~3.4x, class_instantiate ~2.4x, after adjusting for load). What is left is
+the per-object bookkeeping the cycle collector keeps in the newborn registry, plus the
+churn of instance attrs (the Node objects in gc_throughput and the Point objects in
+class_instantiate), which the conservative leaf predicate still treats as candidates. The
+follow-up options are the monotonic bit recording that attrs once held a GC object, and a
+redesign of the newborn registry, either arbitrated by a flag or sharded per thread.
 
 | Benchmark | C(ms) | AL(ms) | AL/C |
 |-----------|-------|--------|------|
@@ -1384,23 +1381,22 @@ registry redesign (flag-arbiter or per-thread shards).
 | type_annot/annot_check | 3 | 102 | 34.00x |
 | type_annot/parametric_type | 3 | 918 | 306.00x |
 
-**Second batch close (2026-10-31, load ~2 window):** P0-2 (the attrs
-monotonic bit) plus the MN lazy-promotion batch. vs the first batch close
+**Second batch close (2026-10-31, a window with load ~2):** P0-2 (the monotonic attrs
+bit) together with the MN lazy-promotion batch. Against the first batch close
 (same machine, load 2.6): gc_throughput 709->361 (-49% with the bit; -56%
-vs the pre-batch 821), slice_copy 1328->696, multi_assign 1229->676,
+against the pre-batch 821), slice_copy 1328->696, multi_assign 1229->676,
 dict_get_set 1940->1654, list_append_pop 1816->1530, set_member 801->743,
 class_instantiate 1142->1038, gc_pause 179->139, parametric_type
-912->806 - the lazy form removes the container locks and the O(N) quorum
-handshakes from single-coroutine scripts on top of the P0-2 candidacy
-skip. No row regressed. P0-1 (a 1-char string cache) was attempted and
-REVERTED - the existing VMExec::singleCharCache_ already covers subscript
-results (char_at allocates nothing; the flat timing proved it). P0-3
-(a lock-free newborn release) was attempted and REVERTED - the erase-on-
-release registry invariant is load-bearing (issue: the per-entry probe
-cost exploded; the TLS-batch redesign is recorded). A list-literal
-discard retention (live 175k on 500k iterations, pre-existing on the
-pre-batch build) and the deep_return_forest island-drop family stay open
-in the ledger.
+912->806; on top of the P0-2 candidacy skip, the lazy form takes the container locks and
+the O(N) quorum handshakes out of scripts that run a single
+coroutine. No row regressed. P0-1, a cache for 1-character strings, was tried and
+reverted: VMExec::singleCharCache_ already covers subscript results, char_at allocates
+nothing, and the flat timing showed that. P0-3, a lock-free newborn release, was tried
+and reverted: the rule that a release erases its own registry entry is something other
+code depends on, the probe cost per entry exploded, and the redesign toward a
+thread-local batch is recorded. Two items stay open in the records: the list-literal
+discard that retains objects (175k live over 500k iterations, already present on the
+pre-batch build), and the family of island-drop cases around deep_return_forest.
 
 | Benchmark | C(ms) | AL(ms) | AL/C |
 |-----------|-------|--------|------|
@@ -1458,63 +1454,64 @@ in the ledger.
 | type_annot/annot_check | 4 | 103 | 25.75x |
 | type_annot/parametric_type | 3 | 806 | 268.66x |
 
-**Third batch close (2026-11-01, executor-pointer pin + GC pipeline batch):**
-P0-A pins the executor pointer across RunCoroSlice and the nested pump
-(TLS loads per instruction down from ~13 to member reads: binop_int
--17 percent, char_at -7 percent, dict_get_set -5 percent); P0-C aligns
-the dict entries reserve with the index rebuild cadence (dict_get_set
--9 percent, the emplace slow path gone from the profile); P0-B hands
-char-subscript results out as borrow slots (char_at -19 percent, the
-RC pair gone from the profile). The GC batch: the single-worker pump
-loop now consumes barrier requests (the list-literal discard ratchet
-207k -> ~1.5k bounded), the candidate-pin claim no longer opens a
-flag-clear window (deep_return_forest FAIL_LEAK -> PASS, ~2s,
-dropMismatch 0), and the newborn registry became a TLS batch with
-flag-arbitrated releases (list_append_pop -7 percent, gc_throughput
--3 percent). All numbers are interleaved A/B (5 rounds per side,
-user time) under a concurrently loaded machine; the same-load relative
-deltas are the signal. Full-gate rerun pending a quiet machine: the
-sibling checkout's watchdog suite was spinning straggler children on
-the same host during this session's gate attempts (two wedges at the
-same GC-stress point; the straggler-watchdog guard fails under that
-load at the session-start baseline too - environmental, not code).
+**Third batch close (2026-11-01, the executor-pointer pin and GC pipeline batch):**
+P0-A pins the executor pointer for the duration of RunCoroSlice and of the nested pump,
+which cuts the thread-local loads per instruction from ~13 down to plain member reads
+(binop_int -17 percent, char_at -7 percent, dict_get_set -5 percent). P0-C aligns
+the reserve of the dict entries with the cadence of the index rebuild (dict_get_set
+-9 percent, and the emplace slow path is gone from the profile). P0-B returns
+character-subscript results as borrow slots (char_at -19 percent, and the
+reference-count pair is gone from the profile). In the GC part of the batch the
+single-worker pump loop now consumes barrier requests, which bounds the list-literal
+discard ratchet at 207k -> ~1.5k; the candidate-pin claim no longer opens a
+window in which the flag is clear (deep_return_forest goes from FAIL_LEAK to PASS in
+~2s, with dropMismatch 0); and the newborn registry became a thread-local batch with
+releases arbitrated by a flag (list_append_pop -7 percent, gc_throughput
+-3 percent). All of these numbers come from an interleaved A/B (5 rounds per side,
+measured as user time) on a machine that was carrying other load, so the relative
+difference under the same load is the signal. The full-gate rerun is waiting for a quiet
+machine: during this session's gate attempts the watchdog suite of a sibling checkout was
+starting child processes that lagged on the same host, with two stalls at the same
+GC-stress point, and the straggler-watchdog guard fails under that load even at the
+session-start baseline, so the cause is the environment and not the code.
 
-**Final table (2026-11-01, the executor-pin + GC pipeline batch, quiet host):**
-vs the second-batch close: char_at 1631->1289, binop_int 176->144,
+**Final table (2026-11-01, the executor-pin and GC pipeline batch, on a quiet host):**
+against the second-batch close: char_at 1631->1289, binop_int 176->144,
 dict_get_set 1654->1440, slice_copy 696->508, multi_assign 676->570,
 list_append_pop 1530->1402, set_member 743->680, gc_throughput
 361->334, str_subscript 87->71, conv_int_str 270->205, parametric_type
-806->739, class_instantiate 1038->1029. throw_propagate read 492 (a
-2 percent wobble at the noise floor; re-measures 0.48-0.49s flat).
-Full-suite gate (5 rounds): 1219/1222, 1193/1197, 1192/1196, 265/267,
-50/50 - the residual reds are the load-sensitive family (stdout pty
-backpressure, fifo wait point, channel select timeout UAF, http
-chunkcb corruption in the stress round: all pass in isolation) plus
-the straggler-watchdog guard, which no longer fires its dump and is
-filed as an open diagnostic face (it reproduces on the quiet host and
-at the session-start baseline).
+806->739, class_instantiate 1038->1029. throw_propagate read 492, which is a
+2 percent wobble at the noise floor, and re-measuring gives a flat 0.48-0.49s.
+The full-suite gate over 5 rounds: 1219/1222, 1193/1197, 1192/1196, 265/267,
+50/50; the failures left are the family that depends on machine load (stdout pty
+backpressure, the fifo wait point, the channel select timeout use-after-free, and the
+http chunkcb corruption in the stress round; each of them passes when run
+alone), plus the straggler-watchdog guard, which no longer produces its dump and is
+filed as an open diagnostic case (it reproduces both on the quiet host and at the
+session-start baseline).
 
-**Gate note (2026-10-31, the MN batch):** the runner matrix grew a
-forced-parallel round (AL_CO_MN=2) alongside the default lazy round and
-the single-worker round; all five rounds plus SPEC, C++ UTs and
-mem_suite ran green except three timing-sensitive tests that pass in
-isolation (stdout pty backpressure, fifo wait-point, channel select
-timeout UAF) and the forensics guard, which needed its straggler child
-pinned to the eager form (the lazy default leaves no workers for the
-simulator to stall - fixed in the same batch). exception_churn's
-in-gate FAIL_LEAK passed in isolation (the slope heuristic under
-multi-round residual memory). The suite round totals: 1220/1222,
+**Gate note (2026-10-31, the MN batch):** the runner matrix gained a forced-parallel
+round (AL_CO_MN=2) next to the default lazy round and the single-worker round. All five
+rounds, plus SPEC, the C++ UTs and mem_suite, were green except three timing-sensitive
+tests that pass when run alone (stdout pty backpressure, the fifo wait point, and the
+channel select timeout use-after-free), and the forensics guard, which needed its lagging
+child held to the eager form: the lazy default leaves no worker for the simulator to
+stall, and that was fixed in the same batch. The in-gate FAIL_LEAK of exception_churn
+passed when run alone, because the slope heuristic misreads memory left over from earlier
+rounds. The round totals of the suite: 1220/1222,
 1194/1197, 1195/1196, 267/267, 50/50.
 
-**Gate note (same day):** full suite across rounds: default round 1213/1217
-(4 failures, all attributed - two watchdog .expected files matched the old
-CWD-relative dump name, fixed and the six watchdog tests re-verified green;
-gc/mem_suite deep_return_forest FAIL_LEAK is PRE-EXISTING, same signature on
-the pre-batch build, filed separately), single-worker 1193/1193, stress
-265/265, gc-stress 48/48, SPEC 265/265, C++ UTs 48/48, mem_suite 28/29 (the
-one failure is the filed pre-existing case). A dispatchTick per-instruction
-batching attempt (O5) measured within layout noise with a possible +2-3% on
-two rows and was reverted per the no-measurable-benefit rule.
+**Gate note (the same day):** the full suite across rounds: the default round 1213/1217,
+with 4 failures, each explained. Two watchdog .expected files still matched the old
+working-directory-relative dump name; that was fixed and the six watchdog tests were
+re-verified green. The gc/mem_suite deep_return_forest FAIL_LEAK was already present
+before the batch, with the same signature on the pre-batch build, and is filed separately.
+Single-worker 1193/1193, stress
+265/265, gc-stress 48/48, SPEC 265/265, C++ UTs 48/48, mem_suite 28/29, where the
+one failure is the filed case that predates the batch. An attempt to batch the
+dispatchTick work per instruction (O5) measured within layout noise with a possible
++2-3% on two rows, and it was reverted under the rule that an optimization without a
+measurable benefit does not stay.
 
 ### Machine 4: 12th Gen Intel Core i7-1260P (windows)
 
@@ -1523,20 +1520,21 @@ two rows and was reverted per the no-measurable-benefit rule.
 
 **Date:** 2026-10-21 | **Binary:** output/bin/al.exe
 
-**Context:** first Windows-host entry, captured after the merged upstream
-sync (channel-select rendezvous wake, GC threshold cap, deferred-free
-O(1) index) and the shared instance-attrs locking series. All correctness
-gates PASS. Baseline caveat: the container/object churn rows
-(dict_get_set, list_append_pop, char_at, set_member, class_instantiate,
-parametric_type, slice rows) carry the allocator-retention family of
-reviews/issues/issue_203_string_join_churn_ramp_windows_20261021.md - they
-sit 22-29x over the 2026-10-12 M4 rows where the non-churn rows (arithmetic,
-micro, oop dispatch, exception) sit at the 4-7.5x machine gap, so the
-inflation is the Windows allocator retention, not interpreter overhead.
-method_dispatch (57 ms, M4 59-66) and the exception rows land AT M4
-parity - the shared-attrs container/global-vars locks on the dispatch
-path show no regression signal. Future Windows-side perf work compares
-against this table.
+**Context:** the first entry taken on a Windows host, captured after the upstream
+sync was merged (the rendezvous wake for channel select, the GC threshold cap, and the
+O(1) index for deferred frees) together with the series that moved instance attrs onto
+shared locking. All correctness gates pass. One caveat about this baseline: the rows that
+churn containers and objects (dict_get_set, list_append_pop, char_at, set_member,
+class_instantiate, parametric_type and the slice rows) carry the allocator-retention
+family described in
+reviews/issues/issue_203_string_join_churn_ramp_windows_20261021.md. They sit at
+22-29x the 2026-10-12 M4 rows, while the rows that do not churn (arithmetic,
+micro, oop dispatch, exception) sit at the 4-7.5x gap you would expect between the two
+machines, so the inflation comes from the Windows allocator holding memory rather than
+from interpreter overhead. method_dispatch (57 ms, against 59-66 on the M4) and the
+exception rows reach M4 parity; the
+shared container and global-vars locks on the dispatch path give no sign of a regression.
+Later Windows performance work compares against this table.
 
 | Benchmark | C(ms) | AL(ms) | AL/C |
 |-----------|-------|--------|------|
@@ -1594,8 +1592,8 @@ against this table.
 | type_annot/annot_check | 13 | 461 | 35.46x |
 | type_annot/parametric_type | 11 | 7809 | 709.91x |
 
-**Build baseline (2026-11-09):** Phase 1 MSVC build pipeline (MTT, combined
-target invocation, `/FS`, http source cleanup).
+**Build baseline (2026-11-09):** phase 1 of the MSVC build pipeline: MTT, one
+combined target invocation, `/FS`, and cleanup of the http sources.
 
 | Build | Before | After |
 |-------|--------|-------|
@@ -1605,26 +1603,26 @@ target invocation, `/FS`, http source cleanup).
 | ASan full | n/a | 130.6s |
 | `vm_obj` compile span | 77.4s | 38.6s |
 
-MTT runs `jobs=12` with project parallelism 4; the `/MP` fallback and
-`-Sequential` isolation modes were verified.
+MTT runs with `jobs=12` and project parallelism 4; the `/MP` fallback and
+the `-Sequential` isolation mode were both verified.
 
 ### Machine 3: Apple M4 (macOS)
 
 **Environment:** Apple M4, 24Gi RAM, macOS 26.6.2, clang (Command Line Tools)
 **Date:** 2026-11-03 | **Binary:** output/bin/al
-**Context:** recorded after the JIT coverage-extension series (Phase-T
-semantics locks, [JITSTATS] instrumentation, int()-intrinsic recording,
-string-subscript/intern-compare traces with the exit-kind fitness policy,
-dict-subscript int-key traces; the exception-transport commit from the
-prior session is also in this binary). Full suite 1251/1252 (5 rounds; the
-one failure is the pre-existing select-timeout-uaf guard, red at pristine
-HEAD). Before/after on the covered shapes (same-machine A/B against the
-pre-series commit): micro/binop_int 140 -> 10 ms (14x), string/char_at
-1190 -> 204 ms (5.8x), datastruct/dict_get_set 1480 -> 449 ms (3.3x),
+**Context:** recorded after the series that widened JIT coverage: the Phase-T
+semantics locks, the [JITSTATS] instrumentation, recording of the int() intrinsic,
+string-subscript and intern-compare traces under the exit-kind fitness policy,
+and dict-subscript traces for integer keys. The exception-transport commit from the
+previous session is in this binary as well. The full suite is 1251/1252 over 5 rounds;
+the one failure is the select-timeout use-after-free guard that was already failing, and
+it fails on a clean HEAD too. The same shapes measured before and after (a
+same-machine A/B against the pre-series commit): micro/binop_int 140 -> 10 ms (14x),
+string/char_at 1190 -> 204 ms (5.8x), datastruct/dict_get_set 1480 -> 449 ms (3.3x),
 micro/str_subscript 60 -> 18 ms (3.3x), micro/cmp_jump 77 -> 25 ms
 (3.1x). exception/throw_propagate 471 -> 81 ms and try_catch_hot
-165 -> 134 ms carry the prior session's exception-transport work. All
-other rows sit within the historical noise band vs the pre-series A/B.
+165 -> 134 ms come from the previous session's exception-transport work. Every
+other row is inside the historical noise band of the A/B against the pre-series commit.
 
 | Benchmark | C(ms) | AL(ms) | AL/C |
 |-----------|-------|--------|------|

@@ -26,6 +26,6 @@
 
 Blue team fixed an imprecise comment in `trace_recorder.cc`: the `!recordedTrue` branch
 uses `startPc_` (loop head) as the side-exit target, not `currentPc_` as the original
-comment stated. `startPc_` is the correct choice — the loop head is the safe sync point
-where the interpreter's operand stack sits at loop-head depth; resuming mid-body would
-mismatch the operand stack.
+comment stated. `startPc_` is the correct choice: the loop head is the safe sync point
+where the interpreter's operand stack sits at loop-head depth. Resuming in the middle of
+the loop body would leave the operand stack mismatched.

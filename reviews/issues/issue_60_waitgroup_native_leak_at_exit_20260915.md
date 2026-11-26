@@ -1,7 +1,7 @@
 # Issue #60: waitGroup 对象进程退出时原生 WaitGroupData 泄漏（无退出收尾 GC/终化扫除）
 
 - **日期**: 2026-09-15
-- **状态**: resolved（2026-09-15 蓝军例外授权合入析构器修复，Linux LSan 终验 0 泄漏 + 基线对照复现闭环；见 `tofix_issue_60_resolved.md`）
+- **状态**: resolved（2026-09-15 蓝军例外授权合入析构器修复，Linux LSan 终验 0 泄漏，基线对照复现也已核清；见 `tofix_issue_60_resolved.md`）
 - **严重度**: 低
 - **类别**: VM 资源生命周期（进程退出路径 × 原生附属数据）
 - **发现途径**: 阶段 5 修复验收的 Linux LeakSanitizer 专项复验（macOS ASan 无泄漏检测能力，首次可见）
@@ -30,20 +30,20 @@ waitGroup 对象泄漏一个 `WaitGroupData`。
 | RC 归零：GcUnref → **UnrefChildSlots**（gc.cc:490 delete）→ FreeObject | ✓ |
 | VM 退出 ~VM → **ReleaseAll**：CallFinalizer → 直接 FreeObject（gc.cc:157-197，跳过 ClearChildSlots） | ✗ |
 
-`ReleaseAll` 跳过 ClearChildSlots 的设计是自洽的（所有对象同批释放，GC child 无需逐个
-清；「std 成员由析构器释放」的注释假设成立）——但 `waitData` 是**裸 `new`**
-（vm.cc:8945），而 `Object` **没有显式析构器**（`FreeObject` 调用的隐式 `~Object()`
-只释放 std 成员，不管裸指针），恰好落在两条既定路径的缝隙外。
+`ReleaseAll` 跳过 ClearChildSlots 的设计本身是自洽的：所有对象同批释放，GC child 无需
+逐个清理，"std 成员由析构器释放"这条注释假设也成立。但 `waitData` 是用**裸 `new`**
+分配的（vm.cc:8945），而 `Object` **没有显式析构器**：`FreeObject` 调用的隐式 `~Object()`
+只释放 std 成员，不管裸指针。waitData 这类伴生数据因此落在两条既定释放路径的缝隙之外。
 
 存活至退出的 waitGroup（如 main 帧局部，始终在根集合、永不满足回收条件）只能经
-ReleaseAll 释放 → waitData 泄漏。与阶段 5 的 9 项修复无交集：`git diff 3329d1f9..HEAD`
-显示 `lang/c/vm/gc.cc` 零改动、`vm.cc` 中 waitGroup/waitData/WaitGroupData 相关行
-零改动。
+ReleaseAll 释放，waitData 随之泄漏。这与阶段 5 的 9 项修复无交集：`git diff 3329d1f9..HEAD`
+显示 `lang/c/vm/gc.cc` 零改动，`vm.cc` 中 waitGroup/waitData/WaitGroupData 相关行
+也零改动。
 
-**盲区三层成因**：① 阶段 1 在 macOS 执行，无泄漏检测能力（`leaks` 工具受限假阴性、
-VmRSS 监控 Linux 专属）；② `build.sh:185 LSAN_OPTIONS=exitcode=0` 使历史 Linux ASan
-全量跑的泄漏报告不判失败（本测试 2026-06-25 即存在）；③ 阶段 1 测试目标均为运行中
-GC 行为，进程退出终化不在清单。
+**盲区有三层成因**：① 阶段 1 在 macOS 上执行，没有泄漏检测能力（`leaks` 工具受限会产生
+假阴性，VmRSS 监控又是 Linux 专属）；② `build.sh:185 LSAN_OPTIONS=exitcode=0` 使历史 Linux ASan
+全量跑的泄漏报告不判失败（本测试 2026-06-25 即存在）；③ 阶段 1 的测试目标都是运行中的
+GC 行为，进程退出终化不在清单里。
 
 ## 复现测试用例
 
@@ -58,10 +58,10 @@ GC 行为，进程退出终化不在清单。
 
 ## 修复建议
 
-VM shutdown 路径（`main` 退出前）增加一次终局扫除：遍历存活 HeapFrame 局部与
-全局根，对含 `waitData`/`dictData`/`setData` 等原生附属的对象执行与 gc.cc 相同的
-释放逻辑（或实现 `GcCollectAll + CallFinalizer` 终局 pass）。同时评估同类站点：
-`FsContext` 等 native 资源对象若存活至退出是否有同样的退出泄漏窗口。
+在 VM shutdown 路径（`main` 退出前）增加一次终局扫除：遍历存活 HeapFrame 局部与
+全局根，对含 `waitData`/`dictData`/`setData` 等原生附属数据的对象执行与 gc.cc 相同的
+释放逻辑，或实现 `GcCollectAll + CallFinalizer` 终局 pass。同时评估同类站点：
+`FsContext` 等 native 资源对象若存活至进程退出，是否存在同样的退出泄漏窗口。
 
 ## 验证记录
 

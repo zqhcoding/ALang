@@ -1,29 +1,30 @@
 
 ## 2026-10-16 终态：native 持有可见性修复（共享 retainer 注册表）
 
-**根因链闭合**：TSan 追猎的四类修复之外，sweep-live 洪流指向最后一类持有者——
-模块 API 的 **thread_local retainer 集合**（CallFunction 结果按文档契约"作为 GC
-trace root"保护）。barrier 收集者只 trace 自己线程的集合，其它线程（native
-回调所在线程）retained 的对象全部对 mark 不可见 → sweep 释放（refcount>0 不豁免
-非字符串）→ 陈旧 LangSlot。**与 #186 的 temp-root 跨线程盲区同款机制**。
+根因链到这里已经闭合。TSan 追出并修掉的四类问题之外，sweep-live 的大量输出指向最后一类
+持有者：模块 API 的 thread_local retainer 集合（按文档约定，CallFunction 的结果要"作为 GC
+trace root"保护起来）。收集 barrier 的线程只 trace 自己线程上的集合，其它线程（也就是
+native 回调所在的线程）retained 的对象对 mark 阶段全部不可见，于是被 sweep 释放
+（refcount>0 对非字符串对象并不豁免），留下陈旧的 LangSlot。这个机制和 #186 的
+temp-root 跨线程不可见问题是同一个。
 
-**修复（`88e46a15` flag 方案 → `8339c910` 共享注册表终态）**：
-- `88e46a15` 以 header flag 实现 keep-alive——方向正确但有两个缺陷：Make-created
-  迭代器永久豁免 sweep（destroy 回调饿死，test_native_iterator 确定性红）+
-  ConvertLangSlotToVmSlot 的"消费即清"误伤借用语义（SetAttr/CallFunction 实参
-  复用同槽，清标志 = 剥保护）；
-- `8339c910` 撤销 flag，改为 **mutex 保护的共享 retainer 集合**（#186 同款
-  模式）：GcMarkRoots 在互斥下快照全量 retained 对象并 trace，ReleaseObject/
-  VM 关停清除。迭代器 destroy 测试转绿，FA 放大器浸泡（stress + GC1 + 终端
-  事件）ASan ×3 与 release ×2 全净、SWEEPLIVE 从 ~170 降至 4-16。
+修复过程（先用 `88e46a15` 的 flag 方案，最终形态是 `8339c910` 的共享注册表）：
+- `88e46a15` 用 header flag 实现 keep-alive。方向是对的，但有两个缺陷：由 Make 创建的
+  迭代器被永久豁免 sweep（destroy 回调永远等不到，test_native_iterator 确定性失败）；
+  ConvertLangSlotToVmSlot 的"消费一次就清除"会破坏借用的语义（SetAttr/CallFunction 的实参
+  会复用同一个槽，清掉标志就等于剥掉保护）；
+- `8339c910` 撤销 flag 方案，改成用 mutex 保护的共享 retainer 集合（和 #186 用的是同一种
+  做法）：GcMarkRoots 在互斥保护下快照全部 retained 对象并 trace，ReleaseObject 和 VM
+  关停时清除。迭代器 destroy 测试转为通过；FA 的长时间连续压测负载（stress + GC1 + 终端
+  事件）在 ASan 下跑 3 轮、release 下跑 2 轮都没有问题，SWEEPLIVE 从 ~170 降到 4-16。
 
-**闭环判据状态**：树内放大器配方全净；下游 A/B（e2e_code_editor_wheel + 8 轮
-静默 + 四网零命中）待蓝军/下游复核。#137/#141 的同族面一并由本修复闭合
-（retainer 可见性 + TSan 批次）。
+闭环判据的当前状态：树内的放大器配方全部干净；下游 A/B（e2e_code_editor_wheel + 8 轮
+静默 + 四网零命中）还要等蓝军或下游复核。#137/#141 的同族问题也由这个修复一起
+闭合（retainer 可见性 + TSan 批次）。
 
-## 2026-10-16 追加：放大器配方 + 修复后仍复现的残余写者（追猎继续）
+## 2026-10-16 追加：放大器配方 + 修复后仍复现的残余写者（排查继续）
 
-**可确定性复现的负载**（本会话落地，~70s/轮，命中率高）：
+可以确定性复现的负载（本次会话写好，每轮约 70s，命中率高）：
 
 ```bash
 cd <freeaccess-checkout>
@@ -35,42 +36,43 @@ AL_BIN=<alang>/output/bin/al SOAK_TAG=t1 timeout 150 \
 # 子进程异常退出即命中（exit 非零）。注意 macOS 信号号：SIGBUS=10、SIGSEGV=11。
 ```
 
-**修复后二进制（39b19bec，含 ad1d86bc 竞态批次）上的三张现场**：
+修复后的二进制（39b19bec，包含 ad1d86bc 的竞态修复批次）上的三份现场记录：
 
-1. **SLABPOP pop-linkage bust**（034915Z，ASan）：handedOut=0x10e0b2d10（256B 桶）
-   的缓存链读出 `newHead=0x2`——小整数写入已释放节点；prev 邻居 = **活 MouseEvent**
-   （offset-0 = 2，"MouseEven/t" 字节可见）；被弹节点自身头部形似活对象
-   （refcount=3、marked=1、className="list"）——**双重归还或陈旧写**形态。
-   vm frame：主线程 App::RunOnce pc=146。
-2. **SLABDEAD dead-object unref**（032907Z，用户交互会话）：96B list-Object 被
-   rc 释放后再次 unref；同轮 **sweep-live 环记录 17 个 refcount>0 却被 sweep 的
-   对象**（MouseEvent×3、dict(65)、Rect、Style(9)、BorderSpec、TextStyle、list、
-   AppEvent——事件/控件载荷形态）。
-3. **SIGBUS 静默死亡**（release 构建，无转储无输出）：取证缺口——pop-linkage bust
-   已补接指令飞行记录器（AL_FRAME_REC=1 时输出受害线程最后 64 条派发指令），
-   SIGBUS 处理链在 release 的该形态下未留档，待补。
+1. SLABPOP pop-linkage bust（034915Z，ASan）：handedOut=0x10e0b2d10（256B 桶）
+   的缓存链读出 `newHead=0x2`，也就是有一个小整数被写进了已经释放的节点。前一个相邻节点是
+   仍然活着的 MouseEvent（offset-0 是 2，能看见 "MouseEven/t" 这些字节）；被弹出的节点自己的
+   头部看起来像活对象（refcount=3、marked=1、className="list"）。形态上要么是同一个节点被归还了
+   两次，要么是陈旧写入。vm frame：主线程 App::RunOnce pc=146。
+2. SLABDEAD dead-object unref（032907Z，用户交互会话）：96B 的 list-Object 被
+   rc 释放之后又被 unref 一次。同一轮 sweep-live 的环形记录里有 17 个对象 refcount>0
+   却被 sweep 掉了（MouseEvent×3、dict(65)、Rect、Style(9)、BorderSpec、TextStyle、list、
+   AppEvent，都是事件和控件的载荷类型）。
+3. SIGBUS 静默死亡（release 构建，没有转储也没有输出）：这是现场信息采集的缺口。
+   pop-linkage bust 已经补上了指令飞行记录器（AL_FRAME_REC=1 时输出崩溃线程最后 64 条
+   派发指令），但 SIGBUS 处理链在 release 构建的这种形态下没有留下任何记录，还需要补。
 
-**已排除的面**：MarkProcessOne 的同步负载不对称（注册表 walk 已覆盖
-chanData/generatorHf/scopeData——代码核验）；懒缓存/等待槽/容器快路径/取证环
-（ad1d86bc 已修，TSan 0 race）；#188 常量池；TRAP 判据（trap-churn 干净）。
+已经排除的方向：MarkProcessOne 的同步负载不对称（注册表 walk 已覆盖
+chanData/generatorHf/scopeData，代码核验过）；懒缓存、等待槽、容器快路径和现场记录环
+（ad1d86bc 已修，TSan 报 0 race）；#188 常量池；TRAP 判据（trap-churn 负载干净）。
 
-**下一步**（追猎配方已具备确定性）：SIGBUS 取证链修复 → 放大器下抓写者栈 →
+下一步（复现配方已经能确定性命中）：先修 SIGBUS 的现场采集链，再用放大器抓到写者的调用栈。
 闭环判据 = 本配方 20 轮零异常 + 下游 A/B。
 
-## 蓝军验收补记（2026-10-26，缩比验收受阻定案 + 风暴面证据）
+## 蓝军验收补记（2026-10-26，缩小规模的验收受阻的定论 + 大量 OVERUNREF 的证据）
 
-- **树内放大器（fa_soak137.al）确认缺失**：系红方会话本地工件、未入树；本轮以树内
-  `fa_ab171_probe.al` + `fa_ab171_app.al` 重建等效 A/B（滚轮注入 ×5，R0 帧门槛）。
-- **放大器被下游漂移击穿**：HEAD（712e937a）、翻转提交（8008807b）、以及红方干净
-  基线（8339c910）三臂全部在 boot 期死于同一处 **atui 应用层 AttributeError**
-  （`atui/widget/code.al:618`：`_provider` 未初始化——10-23/24 的 tab-stop/gutter
-  新代码路径引入；atui HEAD 296e1b1 2026-10-26）。即 fixture 与当前 atui 树不兼容，
-  与 VM 无关（旧 VM 同死）。**放大器在 atui 修复该初始化前不可用。**
-- **风暴面证据（仅记录，受漂移告警约束）**：HEAD cycle 默认臂在死前产生
-  **19,829 条 `[OVERUNREF]`（first over-release）**（a4880241 的诚实过额释放信号），
-  112KB pty 输出后死；`AL_GC_CYCLE=0` 臂零 OVERUNREF（仅 boot AttributeError）。
-  该风暴可能为 boot 失败churn 的次生显形（漂移告警），也可能为环模式自由路径的
-  独立面——红方以钉版 atui 树（checkout 至 10-16 前后）复跑即可甄别；爆点
-  backtrace 未符号化（release），REFREC 工具链在案可取。
-- **终验路径不变**：本单闭环仍以下游 A/B + 8 轮静默 + 四网零命中为准（缩比受阻
-  不改变判据）；代码面（共享 retainer 注册表 8339c910）蓝军 diff 审读已通过。
+- 树内的放大器脚本 fa_soak137.al 确认不存在：它是红方会话的本地文件，没有提交进仓库。
+  本轮改用树内的 `fa_ab171_probe.al` + `fa_ab171_app.al` 重建等效的 A/B（滚轮注入 5 次，R0 帧门槛）。
+- 放大器被下游代码变动破坏：HEAD（712e937a）、翻转提交（8008807b）和红方的干净
+  基线（8339c910）三个臂全部在启动阶段死在同一处 atui 应用层的 AttributeError
+  （`atui/widget/code.al:618`：`_provider` 没有初始化，由 10-23/24 的 tab-stop/gutter
+  新代码路径引入；当时 atui HEAD 是 296e1b1，2026-10-26）。也就是说 fixture 与当前的 atui 树
+  不兼容，和 VM 无关（换成旧 VM 也一样死）。在 atui 修好这个初始化之前，放大器用不了。
+- 大量 OVERUNREF 的证据（只作记录，受下游漂移的告警约束）：HEAD 的 cycle 默认臂在死前产生
+  19,829 条 `[OVERUNREF]`（first over-release），这是 a4880241 的如实上报过度释放的信号，
+  112KB pty 输出之后进程死亡；`AL_GC_CYCLE=0` 的臂没有 OVERUNREF（只有启动期的 AttributeError）。
+  这一大串记录可能只是启动失败时反复创建并丢弃对象的次生现象（对应上面的漂移告警），
+  也可能是环回收模式释放路径上独立存在的问题。红方把 atui 树切回 10-16 前后的版本
+  （checkout）再跑一遍就能分辨。出问题那一处的 backtrace 没有符号化（release 构建），
+  可以用仓库里已有的 REFREC 工具链取。
+- 终验路径不变：本单闭环仍以下游 A/B + 8 轮静默 + 四网零命中为准（缩小规模的验收受阻
+  不改变判据）；代码层面（共享 retainer 注册表 8339c910）蓝军的 diff 审读已经通过。

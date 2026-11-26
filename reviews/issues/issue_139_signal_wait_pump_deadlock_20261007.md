@@ -3,7 +3,7 @@
 - **分类**: VM 运行时（M:N 调度 × signal 模块事件循环 × watchdog 覆盖面）
 - **风险**: **高**（必现死锁 + 看门狗对该形态沉默，进程只能外部强杀）
 - **日期**: 2026-10-07
-- **状态**: resolved（2026-10-10 蓝军验收通过（watchdog 守卫在场 + 全量套件绿；死锁本体净化环境不复现定性维持）；原记录：watchdog 失明已修复闭环——quiescent blocking pump 检查 + 30 秒 dump/abort；
+- **状态**: resolved（2026-10-10 蓝军验收通过（watchdog 守卫在场 + 全量套件绿；死锁本体净化环境不复现定性维持）；原记录：watchdog 探测不到的问题已修复完成——quiescent blocking pump 检查 + 30 秒 dump/abort；
   2026-10-08 净化环境重测：死锁本体现在 master 上任何环境组合均不复现，泵归属链路静态核对成立、
   载体用例已入库，见文末两节验证记录）
 
@@ -39,7 +39,7 @@ sysmon.cc:260-267：基础 watchdog（默认开，`AL_VM_WATCHDOG=off` 才关）
 
 首要嫌疑（待蓝军复验）：**sysmon 检查的是 `vm_->eventLoop_`（VM 主事件循环），
 而 signal 模块 park 的是 `Hub()`（模块侧事件循环单例）——若两者不是同一实例，
-watchdog 的 stale-timer 扫描查错了对象，对该死锁天然失明**。次要嫌疑：
+   watchdog 的 stale-timer 扫描查错了对象，天然覆盖不到该死锁形态**。次要嫌疑：
 M:N 模式下 `vm_->eventLoop_` 为 null 或未接线，检查被 `!= nullptr` 守卫跳过。
 
 另注：full watchdog（heartbeat stall → preempt → DumpAndAbort，`AL_VM_WATCHDOG=on`）
@@ -50,7 +50,7 @@ M:N 模式下 `vm_->eventLoop_` 为 null 或未接线，检查被 `!= nullptr` �
 
 - 任何"无 UI 泵的 M:N 进程 + signal.waitSignal + channel 混用"形态必死，
   下游 FreeAccess/守护类脚本只要碰到即挂死。
-- 看门狗对该形态失明，挂死进程只能人工发现并强杀——运维面完全不可观测。
+- 看门狗探测不到该形态，挂死进程只能人工发现并强杀——运维面完全不可观测。
 
 ## 根因方向（修复建议）
 
@@ -84,11 +84,11 @@ output\bin\al.exe tests\gc\test_gc_slab_refill_churn.al
 
 ## 修复验证记录（Windows 11 实测，2026-10-08）
 
-**watchdog 失明修复（sysmon quiescent blocking pump 检查）已闭环**：
+**watchdog 探测不到该形态的修复（sysmon quiescent blocking pump 检查）已完成**：
 
 1. **直接复现命中**：worker 模式 env（AL_GC_THRESHOLD=1 + AL_CO_SCHED_STRESS=on +
    AL_CO_MAXPROCS=4）直跑复现载体，进程不再无声挂死——30 秒整点
-   `al_watchdog_dump.log` 落盘，报告
+   `al_watchdog_dump.log` 写出，报告
    `No coroutine progress for 30 seconds (quiescent blocking pump)`，随后 abort
    （退出码 -1073740791 = 0xC0000409）。dump 关键帧与静态定位一致：
    VM 线程停在 WSAPoll/NtWaitForSingleObject，事件循环 **0 watcher、仅 1 个
@@ -154,6 +154,6 @@ executor 空闲泵轮），单独立项。
 
 **载体入库**：`tests/gc/test_gc_slab_refill_churn.al`（+ sidecar `.env`：
 threshold=1 + stress + MAXPROCS=4）。末轮改为排水轮（tick 0 → HandleChurner 关满
-8 个句柄）：parked 帧的保守根扫描会钉住上轮丢弃的句柄，finalizer 不跑导致 fixture
+8 个句柄）：parked 帧的保守根扫描会保留上一轮丢弃句柄的引用，finalizer 不跑导致 fixture
 清理失败。`tests/run.ps1 -test gc/test_gc_slab_refill_churn.al -fresh` 双轮
 （ALang Test Suite / Single-Worker）PASS。复现探针为临时产物，随本单闭环删除。

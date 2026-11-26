@@ -36,7 +36,7 @@ x += "s"     → x == "1s"（AugAssign 路径同样中招，且静默改写了�
 
 ## 源码证据
 
-- `lang/c/vm/vm.cc:6265` — `InstBinaryAdd` 的 `} else if (lhs.IsString() || rhs.IsString()) {` 分支：只要任一操作数是字符串就对**双方**调用 `AppendSlotStr`（int/float/bool 被转成字符串形式拼接）。该分支之前已正确处理 int/int、int/float、float/float、list+list；之后 else 分支已有正确形态的 TypeError（`only support int, float or string binary operation[+]`）。
+- `lang/c/vm/vm.cc:6265` — `InstBinaryAdd` 的 `} else if (lhs.IsString() || rhs.IsString()) {` 分支：只要任一操作数是字符串就对双方调用 `AppendSlotStr`（int/float/bool 被转成字符串形式拼接）。该分支之前已正确处理 int/int、int/float、float/float、list+list；之后 else 分支已有正确形态的 TypeError（`only support int, float or string binary operation[+]`）。
 - `+=` 路径：`CompileAugAssign` 复用同一 InstBinaryAdd，因此 `x += "s"` 同样静默拼接。
 
 ## 危害

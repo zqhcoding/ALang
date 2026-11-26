@@ -1,7 +1,7 @@
 # Issue #109 — [协程/中] Windows 单 worker 让出重派发顺序与 POSIX 分歧：观察态 ready/done 而非 suspended
 
 - **分类**: 协程运行时（Windows 单 worker 调度顺序）
-- **风险**: **中**（结果正确性不受影响，但 SPEC 13.8 认可的单 worker 确定性观察（suspended）在 Windows 上不成立；co-block 状态钉测 Windows 确定性红）
+- **风险**: **中**（结果正确性不受影响，但 SPEC 13.8 认可的单 worker 确定性观察（suspended）在 Windows 上不成立；co-block 的状态断言在 Windows 上确定性失败）
 - **日期**: 2026-09-29
 - **状态**: resolved（2026-09-30 蓝军验收通过，见 `tofix_issue_109_resolved.md`；根因为抢占停泊与裸 yield 停泊共享
   SUSPENDED 状态且轮转不加区分，墙钟抢占推进了 yield 停泊子协程）
@@ -20,7 +20,7 @@
 
 - SPEC §13.8 `suspended` 语义与 §13.3"协作式轮转"顺序：POSIX 单 worker 的确定性观察
   （test_co_state_matrix / test_co_block 的守卫断言所依赖）在 Windows 不成立。
-- `tests/coroutine/test_co_block.al` 在 Windows 单 worker 全轮确定性红（本轮 1045/1047 之一）。
+- `tests/coroutine/test_co_block.al` 在 Windows 单 worker 下每一轮都确定性失败（本轮 1045/1047 之一）。
 
 ## 根因方向（供红队参考）
 

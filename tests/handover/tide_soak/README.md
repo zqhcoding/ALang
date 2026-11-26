@@ -1,27 +1,29 @@
-# Tide-shaped native-boundary RC soak (handover case)
+# Soak of the tide app's native boundary for the release candidate (handover case)
 
-Drives the tide app (pure-ALang host of the atui native modules) under a pty
-with scripted editor churn - text insert + save (atui_diff), navigation
-(atui_text), quick-open round trips (atui_bigfile) - under GC pressure, and
-watches the child stream for the dead-object bust / ASan report that the
-field soak hit at 43 minutes. The driver lives in the alang tree (dogfooding
-rule); it only READS the external checkouts.
+This drives the tide app (a pure-ALang host for the atui native modules) in a
+pty (pseudo-terminal) with scripted editor churn: text insert and save
+(atui_diff), navigation (atui_text), and quick-open round trips
+(atui_bigfile). It runs under GC (garbage collection) pressure and watches
+the child's output stream for the dead-object abort or AddressSanitizer
+(ASan) report that an earlier field run of this soak (a long-duration
+endurance test) hit at 43 minutes. The driver script lives in the alang
+tree, following the dogfooding rule. It only reads the external checkouts.
 
 ## Prerequisites
 
-- `TIDE_APP_DIR` - absolute path to the tide checkout (containing `main.al`).
-  The sibling atui checkout supplies the native libraries
+- `TIDE_APP_DIR`: absolute path to the tide checkout, which must contain
+  `main.al`. The native libraries come from the adjacent atui checkout
   (`TIDE_APP_DIR/../atui/native/lib`) unless `AL_MODULE_PATH` is set.
-- The child interpreter is this binary (`sys.executable`), i.e. the ASan
-  build - the forensics layer (dead-object detector, holder census) must be
-  present for the detection to mean anything.
+- The child interpreter is this binary (`sys.executable`), that is, the ASan
+  build. The diagnostic layer (the dead-object detector and the holder
+  census) must be present, otherwise the detection tells us nothing.
 
 ## Optional env
 
-- `TIDE_SOAK_ROUNDS` (default 60) - editor churn rounds; one round is
-  insert + save + navigate + quick-open/close.
-- `TIDE_SOAK_GC_THRESHOLD` (default 1) - the child's AL_GC_THRESHOLD.
-- `TIDE_SOAK_SWEEPLIVE_ECHO` (default 4) - child's AL_SWEEPLIVE_ECHO.
+- `TIDE_SOAK_ROUNDS` (default 60): the number of editor churn rounds. One
+  round is insert, save, navigate, and quick-open/close.
+- `TIDE_SOAK_GC_THRESHOLD` (default 1): sets the child's AL_GC_THRESHOLD.
+- `TIDE_SOAK_SWEEPLIVE_ECHO` (default 4): sets the child's AL_SWEEPLIVE_ECHO.
 
 ## Run
 
@@ -29,6 +31,7 @@ rule); it only READS the external checkouts.
 TIDE_APP_DIR=/path/to/tide timeout 2400 output/bin/al tests/handover/tide_soak/soak_tide_event_pump.al
 ```
 
-On the dead-object bust the child prints `[SLABDEAD]` and the holder census
-(`[CENSUS] ...`), exits 139, and the driver fails with the dump file path
-from the stream. A clean run prints `PASS` after all rounds.
+When the dead-object detector fires, the child prints `[SLABDEAD]` and the
+holder census (`[CENSUS] ...`), exits with code 139, and the driver fails
+and reports the dump file path it saw in the stream. A clean run prints
+`PASS` after all rounds.

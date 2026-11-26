@@ -1,7 +1,7 @@
 #197 — [vm/coroutine] 主协程停泊帧栈残留 stale frame：resume 侧无界检出 + 二次方扫描 + 退出 drain 放大（下游 TUI 退出后 CPU 风暴数分钟）
 
 - 类别：协程运行时（M:N park/resume 帧栈 swap 不变量）
-- 风险：高（帧栈不变量 `frameDepth_ == frameStack_.size()` 被破坏且无恢复路径；陈旧帧 vars 钉住引用，长期运行内存单调增长）
+- 风险：高。帧栈不变量 `frameDepth_ == frameStack_.size()` 被破坏且无恢复路径；陈旧帧的 vars 持有引用不释放，长期运行时内存单调增长
 - 日期：2026-10-22
 - **状态**: resolved（2026-11-07 蓝军验收通过：守卫 test_co_park_stack_residue.al 于 coroutine 聚焦 4 轮全绿；park 死帧清扫复核无回归）
 
@@ -21,7 +21,7 @@
 下游 TUI 应用（tide，`main.al`，9 worker M:N 模式）一次会话：
 
 1. stderr（error.log，29,263,160 字节）共 350,678 行，其中 **323,229 行（92%）
-   是 `[DEPTH] resume coro=1 stale frame` 刷屏**。检出主体恒为同一帧
+   是 `[DEPTH] resume coro=1 stale frame` 的重复刷屏输出**。检出目标始终是同一帧
    `hf=0x106fe0010`（主协程），var 计数签名反复出现（3/5/16/9）。
 2. 残留区间随时间增长：日志首行 `depth=5 stale frame at [5] slots=0 vars=3`，
    尾段已到 `depth=7 stale frame at [21..27]` 与
@@ -36,8 +36,8 @@
    - 阶段二：`~VM() → CleanupCoroNativeContexts` 单核空转。
    - 阶段三：`GcCollector::ReleaseAll` 逐对象释放 67GB 堆
      （physical footprint 63.2G@14:44 → 67.1G@14:47，VM_ALLOCATE 86.4G /
-     707,752 区域，DefaultMallocZone 25.1G）。堆膨胀主体疑似 #194 棘轮族
-     （风暴期 alloc 速率远超 GC 轮次），但陈旧帧 vars 钉引用为持续放大项。
+      707,752 区域，DefaultMallocZone 25.1G）。堆膨胀主体疑似 #194 棘轮族
+      （风暴期 alloc 速率远超 GC 轮次），而陈旧帧的 vars 持有引用是持续的放大项。
    - 全程 `sample`（macOS）四份线程采样覆盖三阶段，主线程栈逐阶段演进。
 4. `FrameDepthSane`（vm_exec.h:163）只校验 `frameDepth_ <= frameStack_.size()`
    （深度越界方向）；`frameDepth_ < frameStack_.size()`（欠深度方向）不触发
@@ -45,7 +45,7 @@
 
 ## 复现测试用例
 
-- **落盘守卫**：`tests/coroutine/test_co_park_stack_residue.al`（+ `.env` 钉
+- **守卫用例已入库**：`tests/coroutine/test_co_park_stack_residue.al`（+ `.env` 固定
   `AL_CO_SCHED_STRESS=on` / `AL_GC_THRESHOLD=1`）。父进程以 `AL_DEPTH_TRACE=1`
   拉起子进程跑"深 throw + catch 内 park"风暴（主协程 20 轮 × 8 层深链 +
   8 spawn 协程 × 10 轮），断言子进程输出无任何 `[DEPTH]` 行且功能断言全过。
@@ -60,9 +60,9 @@
    unwinding / `wait` 驱动链回退），或某路径压帧不推进深度。此后
    park 保存 `hf->stackDepth = frameDepth_`（slice.cc:1514）把残留固化进
    停泊栈，resume 侧检出于 slice.cc:328-334。
-2. **park 侧诊断检查看错向量**（次要，独立可修）：slice.cc:1521-1528 的
+2. **park 侧诊断检查看错了向量**（次要，独立可修）：slice.cc:1521-1528 的
    `[DEPTH] park` 检查在 `swap` 与 `frameDepth_ = 0` 之后扫描
-   `E().frameStack_`——那是换出的上一轮停泊缓冲（待执行器复用），而非刚换入
+   `E().frameStack_`：那是换出的上一轮停泊缓冲（待执行器复用），而非刚换入
    `hf->stack` 的活动帧。应以 `hf->stackDepth` 为起点扫 `hf->stack`。
 3. **退出 drain 放大**：正常退出 `MnShutdownWorkers(drain=true)`
    （call.cc:3938）等待全部就绪队列清空，自重入的故障重试协程使 exit 后

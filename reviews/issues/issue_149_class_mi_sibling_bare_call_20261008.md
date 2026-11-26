@@ -2,9 +2,9 @@
 
 - **分类**: 类方法表解析（裸调用静态解析范围 × 多继承）
 - **风险**: **高**（运行时 NameError 直接崩溃；与 SPEC §7.5.7「`Add(x)` 等价于
-  `this.Add(x)`」矛盾——显式 `this.` 能动态派发到实例上存在的方法，裸调用却失败）
+  `this.Add(x)`」矛盾：显式 `this.` 能动态派发到实例上存在的方法，裸调用却失败）
 - **日期**: 2026-10-08
-- **状态**: resolved（2026-10-10 蓝军验收通过（守卫 ×3 模式 + 类簇聚焦回归））
+- **状态**: resolved（2026-10-10 蓝军验收通过，覆盖守卫 ×3 模式与类相关聚焦回归）
 
 ## 现象
 
@@ -50,4 +50,4 @@ class Thing(Mixin, WidgetBase) {}
 ## 下游影响
 
 下游 ATUI 的 Mixin 类（ScrollableMixin/HoverableMixin）方法内调用 Widget 侧方法
-（如 Invalidate）只能写显式 `this.`，无法享受隐式写法。
+（如 Invalidate）只能写显式 `this.`，无法使用隐式写法。

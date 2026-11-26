@@ -21,7 +21,7 @@ SPEC 预期：裸 rethrow 抛出的值应与原始异常值一致，外层 `catc
 - `RunCoroSlice` 入口（原 `vm.cc:11439`）将当前 `thrownValue_` 移入 `savedThrownValue`，并清空 `thrownValue_ = Slot()`（原 `vm.cc:11452`）；
 - 异常处理器 `handlerSearch`（`vm.cc:12110` 附近）将 `thrownValue_ = ex.value()` 设置为捕获的异常值；
 - **若 slice 在 handlerSearch 设置 thrownValue_ 之后、rethrow 指令（`InstThrow(-1)`，`vm.cc:11148`）执行之前耗尽 100 条指令配额，slice 退出时 `thrownValue_ = std::move(savedThrownValue)` 覆盖为 slice 入口的旧值**；
-- 下一 slice 从 catch 落地继续，`Throw -1` rethrow 使用已被覆盖的 `thrownValue_`（Void/Invalid）→ 外层 `catch e` 绑定 `SlotInvalid`，访问 e 报「variable used before initialization」。
+- 下一 slice 从 catch 落地继续，`Throw -1` rethrow 使用已被覆盖的 `thrownValue_`（Void/Invalid），于是外层 `catch e` 绑定 `SlotInvalid`，访问 e 报「variable used before initialization」。
 
 这是**指令数边界相关**的状态损坏：迭代次数决定是否会跨 slice，因此不同程序在 12~40 次迭代间随机复现。
 

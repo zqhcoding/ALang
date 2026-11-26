@@ -1,16 +1,17 @@
 # Agent Reference: C++ Logging System
 
 Split out of AGENTS.md. C++ code logs with the glog-style stream macros from
-`lang/common/logger.h`: `LOG_V/D/I/W/E/F << "msg"` (verbose/debug/info/warning/
-error/fatal). Disabled sites cost one atomic load and skip argument evaluation.
-Runtime configuration is environment driven (`AL_LOG_*` prefix; module name =
-parent directory of the source file):
+`lang/common/logger.h`. The macros are `LOG_V/D/I/W/E/F << "msg"`, standing for
+verbose/debug/info/warning/error/fatal. A log site below the active level costs
+one atomic load, and its argument evaluation is skipped. Runtime configuration
+comes from environment variables with the `AL_LOG_*` prefix; the module name is
+the parent directory of the source file:
 
-C++ code logs with the glog-style stream macros from `lang/common/logger.h`:
-`LOG_V/D/I/W/E/F << "msg"` (verbose/debug/info/warning/error/fatal). Disabled
-sites cost one atomic load and skip argument evaluation. Runtime configuration
-is environment driven (`AL_LOG_*` prefix; module name = parent directory of the
-source file):
+C++ code logs with the glog-style stream macros from `lang/common/logger.h`, the
+`LOG_V/D/I/W/E/F << "msg"` family (verbose/debug/info/warning/error/fatal). A
+disabled site costs one atomic load and skips argument evaluation. Runtime
+configuration is environment driven through the `AL_LOG_*` prefix, and the
+module name is the parent directory of the source file:
 
 | Variable | Default | Purpose |
 |---|---|---|

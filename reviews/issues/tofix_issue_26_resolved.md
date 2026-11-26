@@ -6,11 +6,12 @@
 
 ## 根因
 
-#24 修复系列以 `StdinIsRegularFile()`（`fstat S_ISREG`）把**常规文件** stdin 引到同步读；
-`/dev/null` 是**字符设备**，`S_ISREG` 为假，四条读路径（readRaw/readLine/input/`>:` 类型槽）
-仍走事件路径——macOS kqueue 接受 char 设备注册但此类描述符**永无 EOF 边沿**，协程在
-kevent() 中停车（四探针 rc=124）。同步读对 /dev/null 立即返回 0 字节 = EOF（`78cdcb41` 的
-非协程阻塞尾已证明），但协程路径此前未复用。
+#24 的修复系列用 `StdinIsRegularFile()`（`fstat S_ISREG`）把常规文件 stdin
+引到同步读。`/dev/null` 是字符设备，`S_ISREG` 为假，四条读路径
+（readRaw/readLine/input/`>:` 类型槽）仍走事件路径。macOS kqueue 接受 char
+设备注册，但此类描述符永远不会出现 EOF 边沿，协程在
+kevent() 中停车（四探针 rc=124）。同步读对 /dev/null 立即返回 0 字节，即 EOF（`78cdcb41` 的
+非协程阻塞尾已证明），但协程路径此前没有复用这一做法。
 
 ## 修复内容（lang/c/vm/vm.cc、vm.h）
 

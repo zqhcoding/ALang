@@ -1,7 +1,7 @@
 # Agent Reference: Implementation History
 
 Historical changelog of shipped features and fixes, split out of AGENTS.md.
-This is a log, not a ruleset -- current behavior is authoritative in
+This is a log, not a ruleset. Current behavior is authoritative in
 `SPEC_zh.md`. Do not re-add feature changelogs to AGENTS.md.
 
 ## Recent Implementation Updates
@@ -9,51 +9,51 @@ This is a log, not a ruleset -- current behavior is authoritative in
 ### SysMon Scheduler Model (service thread, wall-clock slices)
 
 **Files modified:**
-- `lang/c/vm/sysmon.h` / `lang/c/vm/sysmon.cc` (new) - always-on service thread started with every VM; 500us observation pass: targeted SIGURG preemption of slices live past `AL_CO_PREEMPT_MS` (consumed at the interpreter's 64-instruction cadence check / JIT back-edge tick), retake of local queues stranded by long native calls past `AL_CO_RETAKE_MS`, GC-safepoint nudges; the hang-abort watchdog rides the same thread (basic stale-timer mode by default, `AL_VM_WATCHDOG=on` adds the VM-thread heartbeat stall check; `kill -USR2` dump request handler installed for every VM)
-- `lang/c/vm/vm.h` / `lang/c/vm/vm.cc` - per-slice observation substrate (`dispatchTick`, `sliceStartUs`, sysmon thread registry); the per-slice instruction cap retired in production (`StressSliceSize()` returns unbounded; the 100-instruction count survives only as the `AL_CO_SCHED_STRESS` micro-slice race amplifier); slice end = 2ms wall-clock budget (`kCoroSliceTimeBudgetMs`) + explicit yield/block + sysmon preemption
-- `lang/c/vm/event_loop.h` / `event_loop.cc` - dispatch-lifetime safety for native modules closing sockets/canceling timers from worker threads: watchers/timers mutex-guarded, due timers stage into a `firing` list where `DelTimer` marks cancelled instead of removing, per-thread dispatch guards + `WaitForDispatchIdle` handshake in `UnwatchFd`/`DelTimer`; kqueue fixes (timer ident fall-through into fd dispatch, stale opposite filter on re-watch)
-- `SPEC_zh.md` - 13.3 (scheduling model), 24.3.1 (SysMon + watchdog modes), 24.7 (`AL_CO_PREEMPT_MS`/`AL_CO_RETAKE_MS`); `docs/agents/architecture.md`, `docs/agents/co_mn_debugging.md` updated
-- `tests/coroutine/test_co_slice_fairness.al` (new) - compute-bound coros interleave at the wall budget, no starvation; sleep coroutine not delayed by a spinner
+- `lang/c/vm/sysmon.h` / `lang/c/vm/sysmon.cc` (new): an always-on service thread started with every VM. It runs a 500us observation pass that does three things: it preempts slices still running past `AL_CO_PREEMPT_MS` with a targeted SIGURG (the deadline is consumed at the interpreter's 64-instruction cadence check and at JIT back-edge ticks), it retakes local run queues that a long native call past `AL_CO_RETAKE_MS` has left stranded, and it nudges GC safepoints. The hang-abort watchdog runs on the same thread. By default it uses stale-timer detection, and `AL_VM_WATCHDOG=on` adds the VM-thread heartbeat stall check. The `kill -USR2` dump request handler is installed for every VM.
+- `lang/c/vm/vm.h` / `lang/c/vm/vm.cc`: added the per-slice observation support data (`dispatchTick`, `sliceStartUs`, and the sysmon thread registry). The per-slice instruction cap was retired from production: `StressSliceSize()` now returns an unbounded value, and the 100-instruction count survives only as the micro-slice race amplifier under `AL_CO_SCHED_STRESS`. A slice ends when its 2ms wall-clock budget (`kCoroSliceTimeBudgetMs`) is spent, on an explicit yield or block, or when sysmon preempts it.
+- `lang/c/vm/event_loop.h` / `event_loop.cc`: made it safe for native modules to close sockets or cancel timers from worker threads while a dispatch is in flight. Watchers and timers are mutex-guarded. Due timers are staged into a `firing` list, where `DelTimer` marks a timer cancelled instead of removing it. `UnwatchFd` and `DelTimer` take per-thread dispatch guards and finish with the `WaitForDispatchIdle` handshake. kqueue fixes: a timer ident no longer falls through into fd dispatch, and re-watching clears the stale opposite filter.
+- `SPEC_zh.md` - sections 13.3 (scheduling model), 24.3.1 (SysMon and watchdog modes) and 24.7 (`AL_CO_PREEMPT_MS`/`AL_CO_RETAKE_MS`) updated; `docs/agents/architecture.md` and `docs/agents/co_mn_debugging.md` updated.
+- `tests/coroutine/test_co_slice_fairness.al` (new): compute-bound coroutines interleave at the wall-clock budget with no starvation, and a sleeping coroutine is not delayed by a spinning one.
 
-**Behavior:** pure-compute coroutines switch at ~2ms granularity instead of every 100 instructions - a full coroutine save/restore per 100 instructions is gone (uniform 10-26% benchmark win on dispatch-bound rows); GC latency is bounded by the sysmon nudge (5ms) now that slices carry no instruction budget; an executor wedged in one long native call no longer strands its queue. Stress mode remains the repro amplifier.
+**Behavior:** pure-compute coroutines now switch at ~2ms granularity instead of every 100 instructions. The full coroutine save/restore that ran every 100 instructions is gone, which won 10-26% uniformly on dispatch-bound benchmark rows. GC latency is bounded by the sysmon nudge (5ms) now that slices carry no instruction budget. An executor wedged in one long native call no longer strands its queue. Stress mode remains the amplifier for reproducing scheduling races.
 
 ### Unified C++ Logging System
 
 **Files modified:**
-- `lang/common/logger.h` / `lang/common/logger.cc` / `lang/common/CMakeLists.txt` - glog-style stream logging core (`LOG_V/D/I/W/E/F`), env-driven config (`AL_LOG_*`), size/daily rotation with age cleanup, async file sink with Error+ synchronous bypass, coroutine id tagging
-- 30+ call-site files - `LOG_OUT`/`LOG_ERROR`/`LOG_WARNING` macros and the `ELOOP_DEBUG` printf tracing migrated to stream macros; `lang/c/vm/event_loop_debug.h` deleted
-- Build system - `DEBUG_LOG_OUT` cmake switch and `build.sh -d` / `build.ps1 -log` flags removed
-- `lang/c/vm/vm.cc` - `SetCoroutineId` hooks in `RunCoroSlice`/`RunCoroUntilDone` (log lines carry a `C<id>` field inside coroutines); hot-path local-variable traces behind cached static Verbose gates
-- `tests/ut/log/test_logger.cc` - unit tests (env parsing, filtering, formats, output isolation, rotation, keep-days, multi-thread integrity, async, fatal abort, coro id)
+- `lang/common/logger.h` / `lang/common/logger.cc` / `lang/common/CMakeLists.txt`: the glog-style stream logging core (`LOG_V/D/I/W/E/F`). Configuration comes from the environment (`AL_LOG_*` variables). Rotation supports size and daily modes with age cleanup, the async file sink writes Error and above synchronously past the queue, and log lines carry a coroutine id.
+- 30+ call-site files: the `LOG_OUT`/`LOG_ERROR`/`LOG_WARNING` macros and the `ELOOP_DEBUG` printf tracing were migrated to the stream macros. `lang/c/vm/event_loop_debug.h` was deleted.
+- Build system: the `DEBUG_LOG_OUT` cmake switch and the `build.sh -d` / `build.ps1 -log` flags were removed.
+- `lang/c/vm/vm.cc`: `SetCoroutineId` hooks in `RunCoroSlice` and `RunCoroUntilDone`, so log lines carry a `C<id>` field inside coroutines. Local-variable traces on hot paths sit behind cached static Verbose gates.
+- `tests/ut/log/test_logger.cc`: unit tests for env parsing, filtering, formats, output isolation, rotation, keep-days, multi-thread integrity, async writing, fatal abort, and the coroutine id.
 
-**Behavior:** default `info` level + `stderr` sink keeps normal runs silent;
+**Behavior:** the default `info` level with the `stderr` sink keeps normal runs silent;
 a disabled log site costs one relaxed atomic load (argument evaluation is
-skipped via the glog conditional-expression trick). `FATAL` flushes and
-aborts. Module name = parent directory of the source file; per-module
-overrides may raise or silence a module via `AL_LOG_MODULES` (the override
-gate is a lock-free packed hash table — see below). Multi-DSO safe: the
-logger core is compiled once into `liblang`/`lang.dll` and exported via
+skipped via the glog conditional-expression idiom). `FATAL` flushes and
+aborts. The module name is the parent directory of the source file, and
+per-module overrides via `AL_LOG_MODULES` can raise or silence a module (the override
+gate is a lock-free packed hash table, see below). The design is safe across multiple
+DSOs: the logger core is compiled once into `liblang`/`lang.dll` and exported via
 `LANG_LOG_API` (default visibility on GCC/Clang; dllexport via the dedicated
 `logger_dll_obj` on MSVC), so `_py` and other consumers resolve against the
 single instance instead of embedding their own. On Windows the gate state is
 reached through exported functions (`LangLogGate`/`LangLogOverrideAllows`)
-instead of inline data loads — MSVC cannot interpose data symbols and
-dllimport would be required on every shared obj TU.
+instead of inline data loads. MSVC cannot interpose data symbols, and
+dllimport would be required on every shared-object translation unit.
 
 ### For-Loop Iterator Evaluate-Once Semantics (fix)
 
 **Files modified:**
 - `lang/c/compiler/compiler.h` - Added `forHiddenSeq_` counter member
 - `lang/c/compiler/compiler.cc` - `CompileFor` now evaluates a non-Name iterator expression exactly once into hidden local `__for_iter_<seq>_<elem>`; condition (`idx < iter.len`) and element load (`iter[idx]`) use it. Hidden vars renamed to `__for_idx_<seq>_<elem>` / `__for_len_<seq>_<elem>` so nested loops reusing the same element name no longer clobber each other's state
-- `tests/control_flow/test_for_over_native_call_mutation.al` (moved from `tests/gc/test_gc_for_over_native_temp.al` — the bug was compiler semantics, not GC; `.env` keeps ALANG_GC_THRESHOLD=1 as GC-churn stress) - Root-cause comment corrected (compiler double-eval, not GC ownership gap); temp dir now platform-aware (TEMP on win32, /tmp elsewhere)
-- `tests/control_flow/test_for_iter_eval_once.al` - 11 guards: call/method/subscript/reversed iterators evaluated once, alias-mutation visibility preserved, nested same-name loops, break/continue, throwing iterator, top-level scope
+- `tests/control_flow/test_for_over_native_call_mutation.al` (moved from `tests/gc/test_gc_for_over_native_temp.al`; the bug was compiler semantics, not GC; the `.env` keeps ALANG_GC_THRESHOLD=1 as GC-churn stress) - the root-cause comment was corrected (double evaluation by the compiler, not a GC ownership gap), and the temp directory is now chosen per platform (TEMP on win32, /tmp elsewhere)
+- `tests/control_flow/test_for_iter_eval_once.al` - 11 guards: call, method, subscript, and reversed iterators are evaluated once; alias-mutation visibility is preserved; nested same-name loops, break/continue, a throwing iterator, and top-level scope are covered
 
-**Root cause:** CompileFor inlined the iterator expression twice per iteration (condition + element load), so side-effecting iterators ran 2N+1 times; `for n : fs.listDir(dir) { fs.remove(...) }` re-listed a shrinking directory each iteration and visited only ~half the entries. The VM operand stack is GC-rooted, so this was never a GC/lifetime issue.
+**Root cause:** CompileFor inlined the iterator expression twice per iteration (condition and element load), so side-effecting iterators ran 2N+1 times. For example, `for n : fs.listDir(dir) { fs.remove(...) }` re-listed a shrinking directory on each iteration and visited only ~half the entries. The VM operand stack is GC-rooted, so this was never a GC/lifetime issue.
 
 **Supported:**
 - `for x : expr` evaluates `expr` exactly once (snapshot semantics like Python/C++/JS)
-- Simple Name iterators keep direct name loads (T8 len-hoist path unchanged); T9 range(N) specialization unchanged
-- Body mutation of the iterated object through aliases remains visible (.len re-read per iteration)
+- Simple Name iterators keep direct name loads (the T8 len-hoist path is unchanged); the T9 range(N) specialization is unchanged
+- Body mutation of the iterated object through aliases remains visible (.len is re-read per iteration)
 
 ### Uninitialized Variable Type Declaration
 
@@ -139,12 +139,12 @@ dllimport would be required on every shared obj TU.
 
 - Organized tests/ by syntax feature (basic, operators, control_flow, functions, array, string, class, module, io, exception, graph, error, integration)
 - 91 test files created covering all syntax features
-- Tests for unimplemented features kept as "syntax parsing tests"
+- Tests for unimplemented features were kept as "syntax parsing tests"
 
 ### Void Type
 
 **Files modified:**
-- `lang/c/vm/vm.h` - SlotVoid cases in COMPARE_OP (void==void→true, void!=X→true, ordering→false), SlotEqual (void==void→true), InstJumpTrue/False (void is falsy)
+- `lang/c/vm/vm.h` - added SlotVoid cases: in COMPARE_OP (void==void is true, void!=X is true, ordering comparisons are false), in SlotEqual (void==void is true), and in InstJumpTrue/False (void is falsy)
 - `lang/c/lexer/keyword.list` - Added `KEYWORD(void)` generating `KwId_void`
 - `lang/c/lexer/literal_type.list` - Added `TYPE(void)` generating `ConstType_void`
 - `lang/c/parser/expr.h` - Added `MatchKeywordVoid()` for void keyword parsing
@@ -181,7 +181,7 @@ dllimport would be required on every shared obj TU.
 - `lang/c/parser/parser.cc` - Added ParseTry(), ParseThrow()
 - `lang/c/compiler/compiler.cc` - Implemented CompileTry(), CompileThrow()
 - `lang/c/vm/vm.cc` - InstTryEnter, InstTryExit, InstThrow handlers
-- `lang/c/vm/vm.cc` - Run() wrapped in for(;;) { try { dispatch } catch(Exception) { handler search } }
+- `lang/c/vm/vm.cc` - wrapped the main dispatch loop: Run() now runs for(;;) { try { dispatch } catch(Exception) { handler search } }
 - `lang/c/vm/vm.cc` - Replaced all exit(EXIT_FAILURE) with throw RuntimeError
 
 **Supported:**
@@ -192,7 +192,7 @@ dllimport would be required on every shared obj TU.
 - Runtime errors (div by zero, type mismatch, undefined variable, etc.) are now catchable
 - Nested try/catch works correctly
 - Exception propagates through function calls
-- No handler found: prints error with ^~~~ span and exits (preserves previous behavior)
+- No handler found: the error prints with the ^~~~ span and the VM exits (this preserves the previous behavior)
 
 **Additionally supported:**
 - `try { } catch e : type { }` — type-specific catch (e.g., `catch e : str { }`)
@@ -202,14 +202,14 @@ dllimport would be required on every shared obj TU.
 - `try { } catch e : type { } finally { }` — full combination
 
 **Not yet supported:**
-- finally-with-return edge case (return in try/finally while exception is active)
+- The finally-with-return edge case: returning from try/finally while an exception is active
 
 ### Known Test Failures (26 expected failures)
 
 **Unimplemented features:**
 1. **Module circular imports** - `test_circular_chain.al`, `test_import_circular.al`
 
-**Expected failures (tests error handling):**
+**Expected failures (error-handling tests):**
 - Error tests verify that runtime errors produce correct output with ^~~~ spans
 - All error/ category tests are negative tests that intentionally trigger runtime errors
 

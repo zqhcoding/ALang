@@ -5,7 +5,7 @@
   `os.system/os.sleep`（协程上下文）都会杀死父 VM；对比同语义 `time.sleep(35)` 存活——
   同一语义两种结局，且 SPEC §12.3.9/§12.3.10 无此限制的记载）
 - **日期**: 2026-10-09
-- **状态**: resolved（2026-10-10 蓝军验收通过（watchdog 守卫 .env 钉 2s 超时 ×2 轮绿 + SPEC §24.3.1 同步）；原记录 2026-10-09 方向 (a)：池在飞任务的完成探测定时器）
+- **状态**: resolved（2026-10-10 蓝军验收通过（watchdog 守卫 .env 固定 2s 超时 ×2 轮绿 + SPEC §24.3.1 同步）；原记录 2026-10-09 方向 (a)：池在飞任务的完成探测定时器）
 
 ## 修复记录
 
@@ -35,8 +35,8 @@ watchdog 诊断显示主协程 `blocked in native module`、worker 5 phase -1 �
 
 ## 复现测试用例
 
-`tests/watchdog/test_watchdog_pool_wait_kill.al`（已落盘，RED 守卫：`.env` 钉
-`AL_VM_WATCHDOG_TIMEOUT=2`、子进程 `sleep 3` 超限；`.expected` 钉「两段全部完成
+`tests/watchdog/test_watchdog_pool_wait_kill.al`（已入库，RED 守卫：`.env` 固定
+`AL_VM_WATCHDOG_TIMEOUT=2`、子进程 `sleep 3` 超限；`.expected` 固定「两段全部完成
 rc=0」；当前 rc=134 abort，`--only watchdog` 下 FAIL 记账；对照段 `time.sleep(3)`
 存活证明形态判别而非负载）。守卫与既有 5 个 watchdog 测试同跑全绿/红分明。
 
@@ -56,7 +56,7 @@ output/bin/al /tmp/os_block_repro.al
 # 对照 3: import os + os.sleep(35) → rc=134 abort
 ```
 
-watchdog dump 关键行（决定性证据，完整 dump 不落盘）：
+watchdog dump 关键行（决定性证据，完整 dump 不入仓库）：
 
 ```
 Reason: quiescent blocking pump: no coroutine progress for 30s and nothing armed on the event loop

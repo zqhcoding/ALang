@@ -9,7 +9,7 @@
   `e77e2731` 新增的 Windows `PtyReadBytes` 已按 AGENTS.md 纪律实现正确修法，
   同族旧站点未同步。
 - **修复**（2026-10-13）:
-  统一收口为既有正面范式：消息拷入 `std::string` → `*AsyncContextFree(ctx)` 先于
+  统一改为既有正面范式：消息拷入 `std::string` → `*AsyncContextFree(ctx)` 先于
   throw → 尾部 return 保留为不可达防御。六站点：
   1. `modules/pty/pty_adapter.cc` `PtyRead`（单内站点 1）；
   2. `modules/pty/pty_adapter.cc` `PtyReadBytes`（单内站点 2）；

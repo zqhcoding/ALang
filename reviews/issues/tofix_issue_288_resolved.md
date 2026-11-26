@@ -7,11 +7,12 @@
 
 ## 定案
 
-打包步（fab392bd）把 sanitizer 运行时副本放进 lib/ 并只对 libhttp/libhv
+打包步（fab392bd）把 sanitizer 运行时副本放进 lib/，并只对 libhttp/libhv
 做 `@loader_path` 改写；主二进制与其余模块的 `@rpath` 依赖经各自 rpath
-（`@executable_path` → CLT 目录）解析 CLT 原件——任何 import http 的进程
-= CLT 实例 + lib/ 副本实例，第二个实例初始化时自毁（"Interceptors are
-not working"）；带包装预载时 ODR/BUS 退化面同源。
+（`@executable_path` → CLT 目录）解析到 CLT 原件。结果任何 import http 的进程
+同时加载两份运行时：CLT 原件一份，lib/ 副本一份。第二个实例初始化时自毁
+（"Interceptors are
+not working"）；带包装预载时出现的 ODR/BUS 退化是同一根源。
 
 ## 修复内容（build.sh）
 
@@ -40,4 +41,4 @@ not working"）；带包装预载时 ODR/BUS 退化面同源。
 
 ## 遗留
 
-无。宿主侧 ASan 复现的环境性前置（#299 取证路径）随本单解除。
+无。宿主侧 ASan 复现的环境性前置（#299 的排查路径）随本单解除。

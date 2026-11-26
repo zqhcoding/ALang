@@ -1,4 +1,4 @@
-# Issue #13: 尾点浮点字面量 `5.` 被静默误收——程序以错误语义继续运行（exit 0）
+# Issue #13: 尾点浮点字面量 `5.` 被静默误收，程序以错误语义继续运行（exit 0）
 
 - **分类**：词法/解析静默误收
 - **风险等级**：中（exit 0 + 语义静默偏差，非崩溃但违背「非法输入明确报错」）
@@ -10,9 +10,9 @@
 
 `x = 5.`（尾随点）不是 SPEC §2.2 定义的任何浮点形式（浮点形式为「数字.数字」「科学计数法」），但当前实现：
 
-1. 词法产出 int `5` + 悬空 Separator `.`（`MatchDecimal` 见 lexer.cc:144-153：点后非数字即终止数字，点被丢弃给分隔符通道）；
+1. 词法产出 int `5` 加一个悬空的 Separator `.`（`MatchDecimal` 见 lexer.cc:144-153：点后不是数字时数字扫描立即终止，这个点转由分隔符通道产出）；
 2. 解析器把悬空 `.` 拼到**下一行语句**上，仅向 stderr 打一条 warning（`expected identifier after '.'`，parser.cc:485，且行号指向下一行，误导定位）；
-3. **进程 exit 0 正常运行**，`x` 成为 int 5——程序以偏离源码字面意图的语义静默执行。
+3. **进程以 exit 0 正常运行**，`x` 成为 int 5。程序以偏离源码字面意图的语义静默执行。
 
 ```
 $ printf 'x = 5.\n<: x\n' | 源文件运行
@@ -25,21 +25,21 @@ x = 5.
 
 ## 复现测试用例
 
-- `tests/lexer/test_trailing_dot_float_reject.al`（+`.expected`）— **当前预期失败（RED 守卫）**：期望 `EXIT_CODE=1` + 错误信息含 `invalid float literal`；当前 exit 0 不匹配。
+- `tests/lexer/test_trailing_dot_float_reject.al`（连同 `.expected`）— **当前预期失败（RED 守卫）**：期望 `EXIT_CODE=1` 且错误信息含 `invalid float literal`；当前 exit 0 不匹配。
 
 ## SPEC 引用
 
 - §2.2 浮点数字面量：形式枚举中不存在尾点形式；§26 错误格式要求非法输入给出明确编译错误。
-- 对比：`.5`（前导点）当前被拒绝（`can not handle token: [Separator: .]`，exit 1，见 tests/lexer/test_dot_leading_float_reject.expected）——两种「非规范点形式」一个拒绝一个误收，行为自相矛盾。
+- 对比：`.5`（前导点）当前被拒绝（`can not handle token: [Separator: .]`，exit 1，见 tests/lexer/test_dot_leading_float_reject.expected）。两种「非规范点形式」一个拒绝、一个误收，行为自相矛盾。
 
 ## 源码证据
 
-- `lang/c/lexer/literal.cc:137-170` `MatchDecimal`：`c == '.' && !has_dot` 时**仅当点后是数字**才消费（144-153）；点后非数字则把已扫的 `5` 作为完整 int 返回，尾点留给 Separator 通道——词法层不产出任何「尾点浮点」错误。
+- `lang/c/lexer/literal.cc:137-170` `MatchDecimal`：`c == '.' && !has_dot` 时**仅当点后是数字**才消费（144-153）；点后非数字时把已扫描的 `5` 作为完整 int 返回，尾点留给 Separator 通道。词法层不会产出任何「尾点浮点」错误。
 - `lang/c/parser/parser.cc:485` — 悬空 `.` 到达解析器后仅 `ReportError("expected identifier after '.'")`（warning 语气），错误恢复继续，最终 `exitOnParseError_` 未触发（该行在语句间恢复路径上）。
 
 ## 危害
 
-- `5.` / `5.0` 一字之差语义不同且前者**静默通过**：数值代码中的笔误（丢数字）无法被发现——对一门以数值计算为卖点的语言是危险的静默失败模式。
+- `5.` 与 `5.0` 一字之差而语义不同，且前者**静默通过**：数值代码中丢掉数字的笔误无法被发现。对一门把数值计算作为卖点的语言来说，这是危险的静默失败模式。
 
 ## 修复方案建议（供开发者合入）
 

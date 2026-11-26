@@ -8,7 +8,7 @@
 
 ## 现象
 
-multi-assign 语句中带类型注解的目标**完全不做 mismatch 校验**——flat 与嵌套均静默放行，
+multi-assign 语句中带类型注解的目标完全不做 mismatch 校验，flat 与嵌套均静默放行，
 与单变量声明路径和「先声明后赋值」路径行为分叉：
 
 ```
@@ -28,16 +28,16 @@ x = [["s"]]                        # 嵌套 mismatch 也能捕获
 ## 根因
 
 compiler.cc multi-assign 路径（`CompileMultiAssign` 元素 store 段，约 :1420-1455）：
-a286ee88 已把注解**解析**替换为共享 `ResolveTypeAnnotation`（合法性 + bytes + 嵌套结构化
+a286ee88 已把注解解析替换为共享 `ResolveTypeAnnotation`（合法性 + bytes + 嵌套结构化
 注解均已生效，`varTypes`/`varAnnotations` 也已注册），但元素 store 是直接 `AddInstruction`
-发射（:1452），未走普通赋值路径的「推断 RHS 类型 vs varAnnotations 校验」分支——该分支
+发射（:1452），未走普通赋值路径的「推断 RHS 类型 vs varAnnotations 校验」分支。该分支
 位于 CompileAssign/名字 store 共享代码，multi-assign 从未接入。
 
-- 元素 RHS 是 `list[i]` 下标加载，编译期推断不出元素类型，编译期校验在此路线上天然受限；
-  但**声明后赋值路径能捕获**说明运行时/编译期混合校验在普通 store 上是存在的，
+- 元素 RHS 是 `list[i]` 下标加载，编译期推断不出元素类型，编译期校验在此路线上天然受限。
+  但声明后赋值路径能捕获，说明运行时/编译期混合校验在普通 store 上是存在的，
   multi-assign store 绕过了它。
 - 静态核实：a286ee88 diff 仅替换解析块（旧内联块同样零校验、同样直发 store 指令），
-  store 发射未动——**修复前后行为一致，属史前缺口**，与 #25 本轮声明范围
+  store 发射未动。修复前后行为一致，属史前缺口，与 #25 本轮声明范围
   （合法性/bytes/嵌套）无交集。
 
 ## 复现
@@ -52,8 +52,8 @@ output/bin/al /tmp/r27.al 2>&1; echo $?
 
 multi-assign 带注解目标的元素赋值与普通赋值同规则：
 - 编译期可推断（如字面量元素）时报 mismatch；不可推断时回落运行时校验或至少文档化豁免。
-- 修复后补守卫（flat + 嵌套 + 正向伴随），并核对 SPEC §13.4/§18 对 multi-assign
-  注解语义的描述是否需要刷新。
+- 修复后补守卫用例（flat + 嵌套 + 对应的正向用例），并核对 SPEC §13.4/§18 对 multi-assign
+  注解语义的描述是否需要更新。
 
 ## 附注
 

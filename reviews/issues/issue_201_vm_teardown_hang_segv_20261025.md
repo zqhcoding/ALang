@@ -1,28 +1,28 @@
 #201 — [vm/teardown] 重负载 tty 输入消化后进程退出在 teardown 阶段挂起或段错误
 
 - **类别**：VM 退出路径（teardown）/ native 模块引用计数
-- **风险**：中（应用可正常完成全部工作并打印 quit 请求，进程却在 VM teardown 阶段挂死或 SEGV；宿主侧 pty 会话将其观测为 SIGHUP(129)/SIGSEGV(139)；普通短会话未复现，需重负载输入形态）
+- **风险**：中（应用可正常完成全部工作并打印 quit 请求，进程却在 VM teardown 阶段挂起或 SEGV；宿主侧 pty 会话将其观测为 SIGHUP(129)/SIGSEGV(139)；普通短会话未复现，需重负载输入形态）
 - **日期**：2026-10-25
 - **状态**：open（登记待修；未最小化）
 
 ## 观测行为（实测）
 
 下游 FreeAccess 的 pty e2e 场景 `tests/e2e/image_preview_freeze.al`（ASAN 部署构建，
-`AL_MODULE_PATH=../atui/native/lib`，120x30 pty）在完成全部断言后退出阶段二型失败：
+`AL_MODULE_PATH=../atui/native/lib`，120x30 pty）在完成全部断言后，退出阶段出现两种形态的失败：
 
 - **形态 A**（`AL_MEM_DEBUG` 部署默认开）：应用日志确认 `app quit code=0` 已请求、
-  `[REFREC] unref node=... rc=4 → rc=3 ...` 序列开始后进程死于 SIGSEGV——harness 侧
-  `pty.wait()` reaps **139**。
+  `[REFREC] unref node=... rc=4 → rc=3 ...` 序列开始后进程死于 SIGSEGV，harness 侧
+  `pty.wait()` reaps 139。
 - **形态 B**（`AL_MEM_DEBUG=0`）：进程停在 exiting 态超过 23s 不退（ps STAT `?Es+`），
-  harness 侧 pty wait 的 hangup fallback 将其转为 **129**。
+  harness 侧 pty wait 的 hangup fallback 将其转为 129。
 
 排除项（均已实测排除）：
-- 非 ATUI App 层挂点：`App.Run()` 退出序列全部有界（service 协程 wait 2s、
+- 非 ATUI App 层的挂起点：`App.Run()` 退出序列全部有界（service 协程 wait 2s、
   App.Go join 2s、restore 幂等），且应用自身已打印 quit 请求。
-- 非 pty 窗口坍缩：pty.wait 的排空窗口已改为单调 deadline + EINTR 重试
+- 非 pty 窗口自身问题：pty.wait 中用于清空排队的窗口期已改为单调 deadline + EINTR 重试
   （本仓库 `modules/pty` 近期修复），同一场景无图片负载的最小形态
   （boot → 显示图片 → 直接 quit）**9/9 全部 code=0**；只有追加 2000 条
-  SGR 鼠标事件 flood 消化后立即 quit 的形态触发。
+  SGR 鼠标事件、flood（洪泛式事件注入）消化后立即 quit 的形态才触发。
 - 非 ATUI harness 注键竞态：`Quit(quitSeq="")`（场景自带退出键、不发第二和弦）
   下仍复现；quit 前静置 2s 无效（排除输入积压未消化）。
 
@@ -30,8 +30,8 @@
 `VM::RunCoroUntilDone → RunEventLoop → kevent`（正常事件循环，959/1497 采样点），
 另 537 点处于 `VM::MnEnterSafepointIfRequested → condition_variable::wait_for`
 （GC 屏障等待），与"App.Run() 已返回、卡在 VM teardown"一致；崩溃形态无 .ips
-（ASAN 环境未落盘），仅有 stderr 的 REFREC 尾部。决定性证据（原附件已按
-取证纪律删除，关键行在此内联）：
+（ASAN 环境下未写入文件），仅有 stderr 的 REFREC 尾部。决定性证据（原始附件已按
+现场排查材料的处置要求删除，关键行在此内联）：
 
 ```
 FA-IMGFRZ exit code=139 ps=[]
@@ -46,9 +46,9 @@ FAIL: FA-IMGFRZ exit code=139
 
 ## 影响
 
-- 下游任何"高吞吐 tty 输入后会话"（编辑器洪水输入、终端面板输出泵）在退出时
-  都可能挂死或崩溃，宿主进程管理器（pty/终端复用器）观测为非零信号退出。
-- pty.wait 的 hangup fallback 会把挂死形态转成 SIGHUP(129)，使下游无法区分
+- 下游任何"高吞吐 tty 输入之后的会话"（编辑器大量输入、终端面板输出泵）在退出时
+  都可能挂起或崩溃，宿主进程管理器（pty/终端复用器）观测为非零信号退出。
+- pty.wait 的 hangup fallback 会把挂起形态转成 SIGHUP(129)，使下游无法区分
   "应用自身崩溃"与"teardown 挂起被外部终止"。
 
 ## 根因方向

@@ -31,7 +31,7 @@
 
 `lang/c/jit/trace_recorder.cc` 的 `load_subscript` 录制分支对 ENTITY 要求
 `IR_INT`（`entityRef.type != IR_INT || idxRef.type != IR_INT` 即 Abort）。
-list 对象的 IR 引用是 `IR_PTR`，因此该守卫恒不通过——**任何 list 下标读取
+list 对象的 IR 引用是 `IR_PTR`，因此该守卫永远不通过——**任何 list 下标读取
 都无法进入轨迹录制**，每次都在 `Abort("load_subscript.7")` 处侧退出回解释器。
 该路径自引入以来从未可录制（录制能力从未激活过）。
 

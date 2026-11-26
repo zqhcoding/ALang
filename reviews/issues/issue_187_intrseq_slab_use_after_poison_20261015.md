@@ -4,23 +4,23 @@
 VM / memory safety / compiler-produced layouts
 
 ## Risk
-高 — worst-case triage shape: the SAME source, compiled fresh in a NEW process each run,
-alternates between a fully green run and an ASan use-after-poison abort, with no cache and no
-input difference. Any suite running the ASan build flakes per process; release builds read the
-poisoned slot silently (worst case: wrong values).
+High. This is the worst case for triage: the same source, compiled fresh in a new process
+each run, alternates between a fully green run and an ASan use-after-poison abort, with no
+cache and no input difference. Any suite running the ASan build flakes per process. Release
+builds read the poisoned slot silently; the worst case is wrong values.
 
 ## Date
 2026-10-15
 
 ## Status
-tofix (2026-10-16 red-side disposition: both writer faces of the f7 poison
-read are fixed — (a) the GC temp-root invisibility (#186, `7ae0fd26` shared
-temp-root registry) and (b) concurrent container mutation vs unguarded
+tofix (2026-10-16 red-side disposition: the two writer-side sources of the f7
+poison read are fixed. (a) the GC temp-root invisibility (#186, `7ae0fd26` shared
+temp-root registry). (b) concurrent container mutation racing against unguarded
 intrinsic/iterator reads (`ad1d86bc`: the early .len fast path, list slicing,
-and container-backed iterator advances now take the container lock —
+and container-backed iterator advances now take the container lock;
 IntrSeq/iter/next all route through it). Full-TSan instrumentation reports
-zero races on the FA boot and the churn guards (`docs/agents/tsan.md`);
-blue-side re-verification per the downstream ut_model_tree multi-process
+zero races on the FA boot and the churn guards (`docs/agents/tsan.md`).
+Blue-side re-verification follows the downstream ut_model_tree multi-process
 flip protocol)
 
 ## Observed behavior (measured)
@@ -44,30 +44,30 @@ READ of size 8
 
 - The poisoned address carries `f7` shadow (ASan container-annotation poison from a
   `vector<Slot>` using the runtime's `SlabAlloc`), read through `size()` inside the sequence
-  intrinsic path: an intrinsic received a `vector<Slot>` whose container storage was already
+  intrinsic path. An intrinsic received a `vector<Slot>` whose container storage was already
   destroyed or never finished construction.
 - Toggle experiment (same suite, same everything, only the class shape differs):
-  shape A (without the method) -> PASS 96/96; shape B (with the method) -> abort; later the same
-  shape-A bytes -> abort again on a different process. The class holds ~40 methods and ~30 fields
-  plus a set of tree-navigation dicts/lists; the corruption surfaces in whichever test touches
-  the affected intrinsic first.
+  shape A (without the method) passes 96/96; shape B (with the method) aborts; later, the
+  same shape-A bytes abort again on a different process. The class holds ~40 methods and
+  ~30 fields plus a set of tree-navigation dicts/lists. The corruption surfaces in whichever
+  test touches the affected intrinsic first.
 
 ## Impact
 Per-process nondeterministic memory corruption behind plain class definitions makes the ASan
 build unusable as a suite gate (flaky reds with no source change) and risks silent data
-corruption in release builds. Related but distinct from the module-cache UAF filed alongside it:
-that one is deterministic per workload and involves `BytecodeCache::Load`; this one fires on
-fresh compiles with no cache involvement and points at `SlabAlloc`/`vector<Slot>` container
-lifetime in the intrinsic call path.
+corruption in release builds. It is related to, but distinct from, the module-cache UAF
+(use-after-free) filed alongside it: that one is deterministic per workload and involves
+`BytecodeCache::Load`, while this one fires on fresh compiles with no cache involvement and
+points at `SlabAlloc`/`vector<Slot>` container lifetime in the intrinsic call path.
 
 ## Root-cause direction
 `VM::IntrSeq` (`lang/c/vm/vm.cc`) reads `vector<Slot>` payload through
 `SlabAlloc<lang::vm::Slot>`; the container annotations (`f7` poison) indicate the vector was
-destroyed (or its storage re-poisoned) while a slot referencing it stayed live on the VM stack —
-a lifetime/ownership gap between intrinsic argument marshalling and the caller frame, likely
-sensitive to allocation order (which is why the class shape shifts the odds and ASLR shifts the
-outcome). Audit `InstCallIntrin` argument staging versus `RunCoroSlice` frame slots, and the
-`SlabAlloc` container-annotation pairing (poison on dealloc / unpoison on alloc).
+destroyed (or its storage re-poisoned) while a slot referencing it stayed live on the VM stack.
+This is a lifetime/ownership gap between intrinsic argument marshalling and the caller frame,
+likely sensitive to allocation order (which is why the class shape shifts the odds and ASLR
+shifts the outcome). Audit `InstCallIntrin` argument staging versus `RunCoroSlice` frame slots,
+and the `SlabAlloc` container-annotation pairing (poison on dealloc / unpoison on alloc).
 
 ## Reproduction
 Downstream consumer repo, ASan build (paths neutralized; `AL_BIN` = this runtime's
@@ -82,5 +82,5 @@ AL_MODULE_PATH=<atui-native-lib> $AL_BIN ut_model_tree.al   # repeat: outcome ca
 
 The class-shape toggle that stabilizes/destabilizes the run is the addition of one uncalled
 method to the consumer's `Model` class (a 10-line read-only helper); both shapes are
-byte-available in the consumer's working tree history. No stdlib-only minimal repro yet: the
-trigger is the compiled shape of a ~40-method/30-field class, not a specific statement.
+byte-available in the consumer's working tree history. There is no stdlib-only minimal repro
+yet. The trigger is the compiled shape of a ~40-method/30-field class, not a specific statement.

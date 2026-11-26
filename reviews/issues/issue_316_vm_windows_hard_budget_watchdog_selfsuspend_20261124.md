@@ -1,11 +1,11 @@
-# Issue #316 — [vm/windows·高] 硬预算终端（--timeout-hard）在 Windows 上自挂起：VM 线程冻结在栈捕获里，进程永旋无 dump 无终止
+# Issue #316 — [vm/windows·高] 硬预算超时路径（--timeout-hard）在 Windows 上自挂起：VM 线程冻结在栈捕获里，进程持续忙旋，既不产生 dump 也不终止
 
-- **分类**: VM / Windows 平台（watchdog 栈捕获 × DumpAndAbort 重入守卫）
-- **风险**: **高**——能力门控的硬预算承诺「超时进程必须被终止」；Windows 上
-  热循环子进程越过 1s 预算 deadline 后既不软报错也不终止，CPU 100% 忙旋
-  直至被外部杀死。守卫 test_safety_timeout_budget.al 第三臂 30s 截止断言
-  失败；长时间运行会累积孤儿进程（本次 Windows 主机会话留下 3 个）。安全语义上
-  等价于 fail-open：宿主以为 --timeout-hard 兜底，实际没有任何终止发生。
+- **分类**: VM / Windows 平台（watchdog 栈捕获与 DumpAndAbort 重入守卫）
+- **风险**: 高。硬预算的能力承诺是「超时进程必须被终止」。在 Windows 上，热循环子进程
+  越过 1s 预算 deadline 之后既不报软错误也不终止，CPU 一直 100% 忙旋，直到被外部杀死。
+  守卫 test_safety_timeout_budget.al 的第三个分支在 30s 截止断言上失败；长时间运行会
+  累积孤儿进程，本次 Windows 主机会话留下 3 个。按安全语义这等同于 fail-open：
+  宿主以为 --timeout-hard 提供了保底终止，实际上没有任何进程被终止。
 - **日期**: 2026-11-24（Windows 基线门禁复跑时抓获）
 - **状态**: closed（当日修复，见下）
 
@@ -27,28 +27,28 @@ macOS ASan 同命令：rc=134，watchdog dump 正常落盘（终端路径在 POS
 
 ## 根因
 
-硬预算的升级调用链是 VM 线程自己触发的：分发节奏检查（slice.cc 的
+硬预算的升级调用链由 VM 线程自己触发：分发节奏检查（slice.cc 的
 runBudgetHit 处理）→ `VM::SysMonAbortRunBudget()` → `SysMon::DumpAndAbort`。
 `DumpAndAbort` 里的 `DumpNativeStack` 在 Windows 分支对 VM 线程句柄执行
-`SuspendThread`——而此刻调用者就是 VM 线程，等于**自挂起**：调用冻结在
+`SuspendThread`，而此时的调用者正是 VM 线程，等于自己挂起自己：调用冻结在
 栈捕获处，dump 文件、stderr banner、abort() 全部不会发生。
 
-雪上加霜的是 `DumpAndAbort` 的 re-entry 守卫（`static atomic<bool>
-dumping`）：sysmon 线程随后每 500ms 的 stall 升级（4 轮 preempt 耗尽后）
-再次调用 `DumpAndAbort` 时被守卫挡成空操作，`abort()` 永远不会发生。
-结果 = 进程无限忙旋、无诊断、无终止。三个 Windows 主机孤儿进程（11:25/13:53/
-14:03 的硬预算子进程）全部由此解释。
+更麻烦的是 `DumpAndAbort` 的 re-entry 守卫（`static atomic<bool>
+dumping`）：sysmon 线程随后每 500ms 的 stall 升级（4 轮 preempt 耗尽之后）
+再次调用 `DumpAndAbort` 时，被守卫挡成空操作，`abort()` 永远不会发生。
+结果是进程无限忙旋，没有诊断，也不会终止。三个 Windows 主机孤儿进程
+（11:25、13:53、14:03 的硬预算子进程）都可以由此解释。
 
-POSIX 侧等价路径走 `pthread_kill(self, SIGUSR1)` 自捕获（信号处理器在
-当前线程内跑 backtrace()），无需挂起，所以 macOS 从未复现。
+POSIX 侧的等价路径用 `pthread_kill(self, SIGUSR1)` 给自己发信号，信号处理器在当前
+线程内跑 backtrace()，不需要挂起线程，因此 macOS 从未复现。
 
 ## 修复
 
-`sysmon.cc` 的 Windows `DumpNativeStack` 分支：`Start` 时额外记录 VM 线程
-的 Win32 线程 id（`vmWinThreadId_`）；`DumpNativeStack` 发现调用者就是 VM
-线程时改走 `RtlCaptureStackBackTrace` + `SymFromAddr` 内联自捕获（无需挂
-起），只有外部调用者（sysmon 线程的 hang abort / 按需 dump）才继续走
-`SuspendThread` + `StackWalk64` 挂起路径。
+`sysmon.cc` 的 Windows `DumpNativeStack` 分支改为：`Start` 时额外记录 VM 线程
+的 Win32 线程 id（`vmWinThreadId_`）。`DumpNativeStack` 发现调用者就是 VM
+线程时，改用 `RtlCaptureStackBackTrace` 与 `SymFromAddr` 在当前线程内直接捕获
+栈，不需要挂起线程；只有外部调用者（sysmon 线程的 hang abort 或按需 dump）
+才继续走 `SuspendThread` 与 `StackWalk64` 的挂起路径。
 
 ## 复现命令
 
@@ -63,12 +63,13 @@ output\bin\al.exe --permission --timeout-ms=2000 tests\safety\safety_child_hot_l
 
 ## 守卫
 
-`tests/safety/test_safety_timeout_budget.al` 第三臂（硬预算 30s 截止轮询
-断言）在 Windows 上从红转绿；同臂在 POSIX 上保持 rc=134 形态。
+`tests/safety/test_safety_timeout_budget.al` 的第三个分支（硬预算 30s 截止轮询
+断言）在 Windows 上由失败转为通过；同一个分支在 POSIX 上保持 rc=134 的形态。
 
 ## 源码证据
 
-`lang/c/vm/sysmon.cc` Windows `DumpNativeStack` 分支（`SuspendThread
-(vmThreadHandle_)` 在调用者即 VM 线程时自挂起）；`SysMon::DumpAndAbort`
-re-entry 守卫；`lang/c/vm/core/coro/slice.cc` 分发节奏的
-`SysMonAbortRunBudget()` 调用点（VM 线程上下文）。
+`lang/c/vm/sysmon.cc` 的 Windows `DumpNativeStack` 分支：调用者就是 VM 线程时，
+`SuspendThread
+(vmThreadHandle_)` 会把自己挂起。其次是 `SysMon::DumpAndAbort` 的
+re-entry 守卫，以及 `lang/c/vm/core/coro/slice.cc` 分发节奏处的
+`SysMonAbortRunBudget()` 调用点（运行在 VM 线程上下文）。

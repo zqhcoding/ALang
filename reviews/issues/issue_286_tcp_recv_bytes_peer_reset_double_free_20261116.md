@@ -19,11 +19,11 @@ manual 监听器的服务循环内，对"客户端 connect → send → 立即 c
 
 - 主形态 **SIGABRT（exit 134）**：libmalloc 报
   `BUG_IN_CLIENT_OF_LIBMALLOC_POINTER_BEING_FREED_WAS_NOT_ALLOCATED`，
-  free 调用点恒为 `VM::InstCallMethod+0x2f48`（T7 worker，
+  free 调用点始终为 `VM::InstCallMethod+0x2f48`（T7 worker，
   `InstCallMethod ← InstCallMethodImm ← RunCoroSlice ← MnWorkerLoop`）；
 - 偶发第二形态 **SIGBUS（exit 138）**：`InstCallMethod+0x348c` wild
   dispatch（fault addr 0x60000000b），同一栈形；
-- 崩溃时刻 vm frame 恒为服务函数内的 `tcpRecvBytes` 调用
+- 崩溃时刻 vm frame 始终为服务函数内的 `tcpRecvBytes` 调用
   （repro 中 fn=Server 的 recv 调用点）。
 
 证据实例：`/var/folders/.../alang_crash/` 内 9 份 dump
@@ -37,9 +37,9 @@ manual 监听器的服务循环内，对"客户端 connect → send → 立即 c
 - 复现文件：`tests/socket/test_recv_on_peer_reset.al`（80 客户端风暴，
   纯 stdlib；修复前最新二进制 6 跑 2-3 abort，本仓库已入库）
 
-## 根因（ASan 钉定：三端同一缓冲）
+## 根因（ASan 确认：三端同一缓冲）
 
-ASan 构建（`build.sh -A`）首跑即 `heap-use-after-free`，三端齐活：
+ASan 构建（`build.sh -A`）首跑即 `heap-use-after-free`，alloc/free/use 三端都命中：
 
 - **alloc**: `OnTcpReadEvent`（T0 事件循环，socket_adapter.cc:645）——成功读
   35B，`malloc(n+1)` 后 `ctx->resultStr = data`，`CoroUnblock` 交付；
@@ -49,11 +49,11 @@ ASan 构建（`build.sh -A`）首跑即 `heap-use-after-free`，三端齐活：
 - **use**: `SocketTcpRecvBytes` :1084 → `ApiMakeBytes`（T7 worker）——resume
   已捕获 resultStr 指针，`MakeBytes` 内 memcpy 读已释放缓冲。
 
-三个叠加面：
+三个叠加成因：
 
 1. **交付无终态闸门**：成功读分支交付后不终结 wait 归属（不清 handle、
    不标终态），同批后续事件继续消费同一 ctx；
-2. **撕裂偷指针**：resume 侧 capture → `ctx->resultStr = nullptr` 两步
+2. **非原子的指针读取**：resume 侧 capture → `ctx->resultStr = nullptr` 两步
    非原子，与事件循环 `free(ctx->resultStr)` 竞争——非 ASan 下 resume 稍后
    `free(同一指针)` 即 libmalloc "not allocated" abort（free 发生在
    InstCallMethod 内的原生方法调用中，与生产栈帧完全吻合），另有一份
@@ -68,8 +68,8 @@ ASan 构建（`build.sh -A`）首跑即 `heap-use-after-free`，三端齐活：
 不 unblock、不关 fd）；交付点（成功读/EOF/错误/ENOMEM ×TCP，数据报/
 错误/ENOMEM ×UDP）staged 后即失活；park 挂载点（tcpRecv/tcpRecvBytes/
 udpRecvFrom）arm；超时/park cleanup/tcpClose/udpClose 路径对称清位。
-manual tcpAccept 同款闸门——修复过程中 80 客户端风暴暴露的同根 accept 面
-（同批连接事件在 resume 清 langCoro 前二次交付 → resultInt 被 clobber +
+manual tcpAccept 同款闸门——修复过程中 80 客户端风暴暴露的同根 accept 问题
+（同批连接事件在 resume 清 langCoro 前二次交付 → resultInt 被覆盖（clobber） +
 二次 unblock → resume 重入见全零 → "tcpAccept: accept did not complete"
 OSError 中断服务循环）：交付分支加 armed 条件并在交付后清位，同批后续
 连接落入 pending 队列（下次 tcpAccept 消费）。连接后预挂的读 watch 保持

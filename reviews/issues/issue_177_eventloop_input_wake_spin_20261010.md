@@ -1,21 +1,21 @@
 # Issue #177 — [vm/高] 输入事件后 RunEventLoop 失去空闲驻留：kevent 立即返回高频空转，常驻烧满一核
 
 - **分类**: VM 运行时（事件循环 park/wake 路径 × 线程池惊群）
-- **风险**: **高**（非内存安全、非崩溃：每个触发实例在进程余生持续烧 ~80-100% CPU；
-  伴随输入处理延迟（退出键 5s 不生效）；笔记本功耗/风扇；下游 e2e 时序级联失败。
-  触发条件单一、确定性 4/4 复现）
+- **风险**: **高**。非内存安全、非崩溃：每个触发实例在进程剩余生命周期内持续占用 ~80-100% CPU，
+  伴随输入处理延迟（退出键 5s 不生效），抬高笔记本功耗与风扇负载，下游 e2e 出现时序级联失败。
+  触发条件单一，4/4 确定性复现。
 - **日期**: 2026-10-10
-- **状态**: open（2026-10-24 红方复核更新，见文末第二节：原机制（kqueue 孤儿
-  WRITE 过滤器）已由 #195（`72b687e2`）修复并实测闭环；当前 HEAD 空转**仍复现**
-  （A/B 因果确认），但机制已变——ResizeLoop 协程等待被立即重派发的调度形态，
-  证据链与指纹已固定，待专项追猎。2026-10-12 的"未复现"结论已过时）
+- **状态**: open（2026-10-24 红方复核更新，见文末第二节。原机制（kqueue 孤儿
+  WRITE 过滤器）已由 #195（`72b687e2`）修复并实测闭环；当前 HEAD 空转仍复现
+  （A/B 双臂对照确认，即触发组与对照组各跑一遍），但机制已变：ResizeLoop 协程的
+  等待被立即重派发。证据链与指纹已固定，待专项追猎。2026-10-12 的"未复现"结论已过时）
 - **来源**: 下游 FreeAccess 会话移交
 
 ## 观测行为（实测，macOS arm64，部署版二进制）
 
-下游 FreeAccess（TUI 文件管理器，ATUI app 形态）在 pty 中运行时：**自应用收到
-第一个鼠标输入事件起，`al main.al` 进程 CPU 从 ~4% 跳到 ~80-100% 并持续到进程
-结束**。仅键盘事件（j/k/q）、或不发送任何输入，均不复现。
+下游 FreeAccess（TUI 文件管理器，ATUI app 形态）在 pty 中运行时：自应用收到
+第一个鼠标输入事件起，`al main.al` 进程 CPU 从 ~4% 跳到 ~80-100%，并持续到进程
+结束。仅键盘事件（j/k/q）、或不发送任何输入，均不复现。
 
 基线与触发对照（`/usr/bin/time -l`，同一应用、同一 pty 驱动脚本）：
 
@@ -28,22 +28,22 @@
 鼠标触发的实例同时观察到：写入 `q` 后 5s 进程仍存活（驱动脚本断言
 `still-alive: true`，4/4）；`ps` 占空比采样 79-100% 全程持续。
 
-ALang 业务层不热：应用日志（ATUI logging，`/tmp/freeaccess.log`）在整个 smoke
-套件期间仅 1-18 行/秒——烧 CPU 的不是任何 ALang 协程/定时器循环。
+ALang 业务层不是热点：应用日志（ATUI logging，`/tmp/freeaccess.log`）在整个 smoke
+套件期间仅 1-18 行/秒。占用 CPU 的不是任何 ALang 协程/定时器循环。
 
 `sample` 证据（两实例）：
 
 1. smoke 实例（100% CPU）：主线程 3107/4236 样本停在
-   `lang::RunEventLoop(lang::EventLoop*) + 1396`（循环体内），**进入 kevent
-   内核态的样本仅 3 个**；每轮循环伴随 `LoopDispatchGuard` 析构的
+   `lang::RunEventLoop(lang::EventLoop*) + 1396`（循环体内），进入 kevent
+   内核态的样本仅 3 个；每轮循环伴随 `LoopDispatchGuard` 析构的
    `std::mutex lock/unlock` + `std::condition_variable::notify_all`
    （pthread_cond_broadcast，10 worker 线程惊群）。系统时间占比极高
    （smoke 全程 122s user + 120s sys）。
 2. 鼠标复现实例（~80% CPU）：主线程 1633 样本在 `RunEventLoop+1396` 处于
-   kevent——即 kevent 以**近零超时立即返回**的 park/wake 抖动形态，
+   kevent，即 kevent 以近零超时立即返回，呈 park/wake 抖动形态，
    而非长驻阻塞。
 
-两形态互为印证：鼠标事件之后，事件循环的某个 per-iteration 唤醒源不再归零，
+两形态互为印证：鼠标事件之后，事件循环的某个每轮唤醒源不再归零，
 kevent 的超时参数失去意义（0 或已过期），循环以极高频率空转，每轮附带
 LoopDispatchGuard 的锁与 notify_all 广播。
 
@@ -53,22 +53,22 @@ LoopDispatchGuard 的锁与 notify_all 广播。
   多实例线性叠加）。
 - 输入处理被显著拖慢：复现中退出键 `q` 5s 未生效（对照无鼠标实例 <1s 退出）。
 - 下游 pty e2e 套件出现间歇性轮询预算超时与退出探针挂起（负载相关级联），
-  本问题是其主要噪声源。
+  本问题是其主要干扰来源。
 
 ## 根因方向
 
-1. 触发面：**鼠标输入事件**（SGR press/release 经 stdin → AnsiLexer →
-   dispatcher）处理完后，事件循环的某个 ready/pending 标记（或 0-deadline
-   定时器、未清空的唤醒队列项）未归零，导致 kevent timeout 计算恒为 0；
+1. 触发条件是鼠标输入事件（SGR press/release 经 stdin → AnsiLexer →
+   dispatcher）：处理完后，事件循环的某个 ready/pending 标记（或 0-deadline
+   定时器、未清空的唤醒队列项）未归零，导致 kevent timeout 计算始终为 0；
    键盘事件路径不复现，说明与鼠标事件的特定处理分支相关（hover/焦点路由
-   是 FreeAccess 鼠标路径的主要差异面）。
+   是 FreeAccess 鼠标路径的主要差异点）。
 2. `RunEventLoop` 空转形态应被抑制：无可运行任务时若检测到连续 N 次
    0-timeout kevent 返回，至少应保持有效的下次 deadline 计算；排查
    +1396 处的 deadline 求值与唤醒源清空逻辑。
 3. `LoopDispatchGuard` 每轮 `notify_all` 广播在无任务时应省略
    （10 worker 惊群放大 sys 开销）。
-4. 与 issue_142（StopEventLoop 关停期 EAGAIN 风暴，已修）区分：本问题在
-   **正常运行期**，非停机路径。
+4. 与 issue_142（StopEventLoop 关停期 EAGAIN 风暴，已修）区分：本问题发生在
+   正常运行期，不是停机路径。
 
 ## 复现命令
 
@@ -83,13 +83,13 @@ AL_MODULE_PATH=../atui/native/lib FA_START_DIR=$PWD \
 
 附件 `issue_177_repro_mouse_spin.al`：pty.spawn 起 `al main.al`，3s 后写
 `\x1b[<0;5;3M` + `\x1b[<0;5;3m`（SGR press/release），闲置 8s 后写 `q`，
-5s 后报告 `p.poll()`。注：触发工作负载是下游 TUI 形态 app（ATUI 输入/
-协程接线），暂无法用纯 stdlib 等价替代——若需要纯 stdlib 最小形，建议沿
+5s 后报告 `p.poll()`。触发工作负载是下游 TUI 形态 app（ATUI 输入/
+协程接线），暂无法用纯 stdlib 等价替代。若需要纯 stdlib 最小形，建议沿
 "事件循环 + co 阻塞读 stdin + 一条输入事件" 的结构最小化，属修复侧工作。
 
-## 2026-10-12 复测（当前 HEAD，含 EVDBG kevent 取证探针）
+## 2026-10-12 复测（当前 HEAD，含 EVDBG kevent 现场排查探针）
 
-复现驱动按附件原样（env-var 化后）A/B 双臂实测：
+复现驱动按附件原样（env-var 化后）做 A/B 双臂实测：
 
 | 场景 | real | user | sys | still-alive |
 |---|---|---|---|---|
@@ -98,17 +98,17 @@ AL_MODULE_PATH=../atui/native/lib FA_START_DIR=$PWD \
 
 结论：
 
-1. **空转未复现**：触发臂 user 0.23s / 38s real（建档时同场景为 13.94s，
-   ~80-100% 占空比）——自建档以来的调度/事件环改动（#148 泵窗口双修、
-   timer 处理批次等）已消除该显形，或触发依赖建档时点的下游构建形态。
-2. **`q` 5s 退出判据在当前下游构建上失效**：双臂均 still-alive: true
-   （对照臂无鼠标也不退出）——驱动断言已不能作为本单的健康判据，退出
+1. 空转未复现：触发臂 user 0.23s / 38s real，建档时同场景为 13.94s
+   （~80-100% 占空比）。自建档以来的调度/事件环改动（#148 泵窗口双修、
+   timer 处理批次等）已消除该现象，或触发依赖建档时点的下游构建形态。
+2. `q` 5s 退出判据在当前下游构建上失效：双臂均 still-alive: true
+   （对照臂无鼠标也不退出）。驱动断言已不能作为本单的健康判据，退出
    路径的下游行为自建档后有变化，需下游自行复核其退出语义。
-3. **取证探针已落地**：`AL_EV_DBG=1` 时 kqueue 分支逐事件打印
-   `ident/filter/data/flags`（EVFILT_READ 的 data=可读字节估计——持续
-   >0 即无人排水；filter=-7 为 macOS EVFILT_TIMER）。复测双臂期间仅见
+3. 现场排查探针已实现：`AL_EV_DBG=1` 时 kqueue 分支逐事件打印
+   `ident/filter/data/flags`。EVFILT_READ 的 data 是可读字节估计，持续
+   >0 即无人排水；filter=-7 为 macOS EVFILT_TIMER。复测双臂期间仅见
    一次性定时器以 ~33/s 正常节奏触发（1250 事件/38s，与 ATUI 轮询周期
-   一致），无 fd 级持续就绪、无零超时抖动——空转若再现，该探针可直接
+   一致），无 fd 级持续就绪、无零超时抖动。空转若再现，该探针可直接
    判别是 fd 电平源还是 timer/循环体源。
 4. 单据维持 open，待下游以当前 ALang HEAD 复核；若复现，带 `AL_EV_DBG=1`
    采样与 kevent 轨迹回填本单。
@@ -124,23 +124,23 @@ AL_MODULE_PATH=../atui/native/lib FA_START_DIR=$PWD \
 | 触发臂 × `AL_GC_CYCLE=0`（mark-sweep） | 38.14s | **34.62s** | 0.51s |
 | 触发臂 × pty 输出排空协程（驱动侧持续 read） | 38.13s | **27.39s** | 7.73s |
 
-结论：空转在当前 HEAD **稳定复现**（2026-10-12 的未复现结论过时）；与收集器
-模式无关、与 stdout 背压排空无关——鼠标事件后应用侧进入真实的分配churn风暴。
+结论：空转在当前 HEAD 稳定复现（2026-10-12 的未复现结论过时）。与收集器
+模式无关、与 stdout 背压排空无关：鼠标事件后应用侧进入真实的 churn（反复创建并丢弃对象）风暴。
 
 ### 采样与转储证据
 
-- `sample`（3s，空转窗）：top-of-stack 为 `__psynch_cvwait`（停车多数）+
-  `kevent` 975 样本（近零超时立即返回）+ **GC/分配churn 主体**
+- `sample`（3s，空转期间采样）：top-of-stack 为 `__psynch_cvwait`（停车多数）+
+  `kevent` 975 样本（近零超时立即返回）+ GC/分配 churn 主体
   （`FreeObject` 313 / `SlabAllocator::Refill` 149 / `GcUnrefImpl` 71 /
   `CycleRound` lambda 61 / `unordered_map<CycleNode>` 39 / `DeferFree` 33）；
-  `RunCoroSlice` 仅 63——ALang 字节码层不热，churn 在对象生命周期设施。
+  `RunCoroSlice` 仅 63。ALang 字节码层不是热点，churn 发生在对象生命周期设施。
   worker 栈深可见 `EndSweep → UnrefChildSlots → CallFinalizer →
   StringInternTable::Intern` 级联。
-- USR2 诊断转储（本会话已增强：worker 双容器原生栈 + 每 worker 最后运行协程
-  身份 + 每个活协程 top 帧名——`69b35f98`）：**风暴协程锁定为
-  `App::ResizeLoop → TerminalBackend::WaitResize → _waitSignal`**
-  （id=5，state=RUNNING + queued=1，retryPc=30，**nativeCtx=0x0**——帧停在
-  原生等待位但无原生上下文，即等待被立即取消/重派发的指纹）；主协程同期
+- USR2 诊断转储（本会话已增强，`69b35f98`：worker 双容器原生栈、每 worker 最后运行协程
+  身份、每个活协程 top 帧名）。风暴协程锁定为
+  `App::ResizeLoop → TerminalBackend::WaitResize → _waitSignal`：
+  id=5，state=RUNNING + queued=1，retryPc=30，nativeCtx=0x0。帧停在
+  原生等待位但无原生上下文，即等待被立即取消/重派发的指纹。主协程同期
   停在 `WriteFrame → WriteOut`。
 - 应用业务日志安静（12-15 行/s），无 repaint 风暴（BuildFrame ≤1/s）、
   无 resize 事件派发（fired=false 循环）、无故障记录。
@@ -150,21 +150,21 @@ AL_MODULE_PATH=../atui/native/lib FA_START_DIR=$PWD \
 - 顺序循环 `waitSignal(sig, 1000)×30`：30s ✓（双收集器模式）。
 - spawn 协程等待 + 主线程 `recv` 停车：10.07s ✓。
 - spawn 协程等待 + 主线程 `channelSelect(30ms/1500ms)` 循环：10.03s ✓
-  （首版探针的 0ms 为驱动脚本自身取值 bug——主循环 1.2s 窗口到期后打印
+  （首版探针的 0ms 是驱动脚本自身取值 bug：主循环 1.2s 窗口到期后打印
   未赋值 elapsed，非运行时缺陷，已排除）。
 - `waitSignal` 预约/恢复路径代码审计：resume 分支先读 `timedOut` 再释放 ✓；
   OnWaitTimer/交付/禁用三路竞态握手 ✓。
 
 ### 当前定性（红方）
 
-1. **原机制已闭环**：kqueue 孤儿 WRITE 过滤器（#195 `72b687e2`）+ stdout
-   零进展退避——建档时的烧核形态已修并实测。
-2. **新形态**：鼠标事件后 `ResizeLoop` 的 `waitSignal` 等待被立即重派发
-   （RUNNING+queued+原生等待位无 nativeCtx 指纹）→ 每轮 waiter/timer/换栈
-   分配 → GC 轮连转 → 烧核。隔离验证干净 ⇒ 依赖应用级形状（信号等待 ×
-   帧泵 × 主循环 select 的精确交错）。
-3. **下一追猎配方**：以 ResizeLoop 形状 + `AL_CO_SCHED_STRESS=on` 构造最小
+1. 原机制已修复收口：kqueue 孤儿 WRITE 过滤器（#195 `72b687e2`）+ stdout
+   零进展退避。建档时的烧核形态已修并实测。
+2. 新形态：鼠标事件后 `ResizeLoop` 的 `waitSignal` 等待被立即重派发
+   （RUNNING+queued+原生等待位无 nativeCtx 指纹），每轮产生 waiter/timer/换栈
+   分配，GC 连续回收，进而占满 CPU。隔离验证干净，说明缺陷依赖应用级形状
+   （信号等待 × 帧泵 × 主循环 select 的精确交错）。
+3. 下一步排查方案：以 ResizeLoop 形状 + `AL_CO_SCHED_STRESS=on` 构造最小
    复现（信号等待协程 × 帧泵 select 循环 × 鼠标输入注入），抓 park/unwrap/
-   re-dispatch 竞窗（#189/#200 同族嫌疑面）；取证用本会话增强的 USR2 转储
-   （`69b35f98`）——协程身份 + 帧名 + worker 栈一次抓全。
+   re-dispatch 竞态窗口（#189/#200 同族嫌疑方向）；现场排查用本会话增强的 USR2 转储
+   （`69b35f98`），协程身份 + 帧名 + worker 栈一次抓全。
 4. 本单维持 open（新形态未修）；原机制部分的验收可与 #195 验收合并。

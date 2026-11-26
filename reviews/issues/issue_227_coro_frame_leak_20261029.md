@@ -1,7 +1,7 @@
-# Issue #227 — [运行时 GC/高] 完成态协程 HeapFrame 泄漏（RC 单位滞留，cycle/FULL 双模式）
+# Issue #227 — [运行时 GC/高] 完成态协程 HeapFrame 泄漏（RC 单位未回收驻留，cycle/FULL 双模式）
 
 - **分类**: 运行时（GC × 协程生命周期 × 引用平衡）——缺陷
-- **风险**: **高**（coro churn 形态下每迭代泄漏 ~1 个 HeapFrame；长驻 M:N 应用 RSS 线性增长；FULL 模式下标记保留同样增长，且随 live 集膨胀每轮标记成本二次化——coro_lifecycle 在 FULL 下从 29s 恶化到 >280s）
+- **风险**: **高**（coro churn（反复创建并丢弃协程）形态下每迭代泄漏 ~1 个 HeapFrame；长驻 M:N 应用 RSS 线性增长；FULL 模式下标记保留同样增长，且随 live 集膨胀每轮标记成本二次化——coro_lifecycle 在 FULL 下从 29s 恶化到 >280s）
 - **日期**: 2026-10-29
 - **状态**: resolved（2026-11-07 蓝军验收通过：spawn 入队 queuePinned 修复后 mem_suite coro_lifecycle/coro_abandon/stress_heavy 帧轨迹平坦（本轮 29/29 PASS））
 
@@ -10,7 +10,7 @@
 
 `co` spawn + `.result` + 丢弃 handle 的 churn（200/20k/30k 迭代，AL_CO_MN=1）：
 
-- `[GCSTATS] frame=N` 随迭代单调线性增长（其余物种 list/dict/str 平坦）；
+- `[GCSTATS] frame=N` 随迭代单调线性增长（其余类型 list/dict/str 平坦）；
   20k 迭代 1668→15000；30k 迭代 23→31306。
 - AL_REFNODE_TRACE=HeapFrame 轨迹（单帧）：finish-coro 时 rcBefore=8，finish 的
   queue-pin unref 后 rcAfter=7；轨迹终止于 rc≈2-3，此后再无 unref——帧永久存活。
@@ -26,7 +26,7 @@
 - AL_GC_CENSUS=0（无根锚 census）同速率泄漏；
 - `f51f19ed` / `59ee14f3` worktree 复现（census/根枚举重构之前）；
 - AL_JIT_TICK=0 不变（非 JIT trace 寄存器）；
-- round 频率无关（AL_GC_THRESHOLD=1/100/5e8 的 rcAfter 分布相同——非候选 pin 滞留；
+- round 频率无关（AL_GC_THRESHOLD=1/100/5e8 的 rcAfter 分布相同——非候选 pin 未回收驻留；
   BufferCandidate 本身有 flag test-and-set 去重）。
 
 ## 根因方向

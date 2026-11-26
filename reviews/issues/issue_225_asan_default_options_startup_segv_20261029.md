@@ -1,15 +1,15 @@
-# Issue #225 — [vm/取证/ASan] `__asan_default_options` 在 gcc libsanitizer 旗标初始化期启动段错误：Linux ASan UT 泄漏门禁全灭
+# Issue #225 — [vm/现场排查/ASan] `__asan_default_options` 在 gcc libsanitizer 标志初始化期启动段错误：Linux ASan UT 泄漏门禁全部失效
 
 - **分类**: 运行时（crash dump × ASan 集成）/ Linux
-- **风险**: **高**（Linux 上所有带该 TU 的 ASan UT 在启动即崩——泄漏门禁 UT（resume_free）三轮全 FAIL；检测能力整体下线，非单测面）
-- **日期**: 2026-10-29（蓝军 Ubuntu 主机 验收会话甄别）
-- **状态**: resolved（2026-11-04 蓝军独立验收通过：Ubuntu 主机 实弹重建轻档 UT；状态行 2026-11-16 审计对齐）
-- **关联**: #219（取证自足四 dump 闭环依赖该函数族）/ 5ce84806（取证特性本体）/ tests/run.sh 泄漏门禁
+- **风险**: **高**（Linux 上所有链接该 TU 的 ASan UT 在启动阶段就崩——泄漏门禁 UT（resume_free）三轮全 FAIL；整个泄漏检测能力下线，不只是个别单测的问题）
+- **日期**: 2026-10-29（蓝军在 Ubuntu 主机的验收会话中甄别）
+- **状态**: resolved（2026-11-04 蓝军独立验收通过：在 Ubuntu 主机上真实重建轻档 UT 复验；状态行经 2026-11-16 审计对齐）
+- **关联**: #219（现场排查四份 dump 的自足闭环依赖这一组函数）/ 5ce84806（现场排查特性本体）/ tests/run.sh 泄漏门禁
 
 ## 观测行为（实测，Ubuntu 主机 Linux x86_64 gcc 15.2，HEAD `06122eb8`）
 
-- 套件内：`ut/resume_free` gate1/gate2/utfocus **三轮全 FAIL**（其余 23 个 UT 全绿）。
-- 手工复刻轻档 UT 链接（与 run.sh 配方一致：event_loop/crash_dump/terminal/logger +
+- 套件内：`ut/resume_free` gate1/gate2/utfocus **三轮全 FAIL**（其余 23 个 UT 全部通过）。
+- 手工复刻轻档 UT 的链接命令（与 run.sh 的配方一致：event_loop/crash_dump/terminal/logger +
   7 个模块适配器 + `-fsanitize=address`）：
 
 ```
@@ -26,30 +26,30 @@ ASAN_OPTIONS=detect_leaks=0 /tmp/utfree/resume_free   → rc=0（1 次，初始�
    rsi = 0xaaaaaac0144   ← 垃圾指针（getenv 返回值经插桩影子读）
 ```
 
-`movzbl 0x7fff8000(%rsi)` 是 ASan 影子内存加载——崩溃发生在该函数自身的
-插桩探针上：`__asan_default_options`（crash_dump.cc:75，getenv + 有界组串，
-逻辑本身无碍）在 **libsanitizer 拦截器/影子内存完全就绪前**被
-`InitializeDefaultFlags` 调用，其对 `getenv`/`strlen` 的插桩访问踩到未初始化
-的拦截器返回值/影子页。
+`movzbl 0x7fff8000(%rsi)` 是 ASan 影子内存加载。崩溃发生在该函数自身的
+插桩探针上：`__asan_default_options`（crash_dump.cc:75，getenv + 有界拼串，
+逻辑本身没有问题）在 **libsanitizer 拦截器和影子内存完全就绪之前**就被
+`InitializeDefaultFlags` 调用，它内部对 `getenv`/`strlen` 的插桩访问踩到了尚未初始化的
+拦截器返回值或影子页。
 
-## 分布边界（实测）
+## 受影响配置的分布（实测）
 
-- **轻档 UT（resume_free 链接形态，无 LTO）恒崩**；重档 UT（safepoint_pool，
-  langobj 档案 + LTO 链接）同函数在场却三轮全绿——LTO 内联/常量折叠改变了
-  探针形态。
-- **macOS 不受累**（clang ASan 初始化序不同，套件 resume_free 绿）。
+- 轻档 UT（resume_free 链接形态，无 LTO）每一次都崩；重档 UT（safepoint_pool，
+  langobj 档案 + LTO 链接）同一函数在场却三轮全部通过：LTO 的内联与常量折叠
+  改变了探针的形态。
+- macOS 不受影响（clang ASan 初始化顺序不同，套件内 resume_free 通过）。
 - 主程序（output/bin/al，release 无 ASan）不涉及。
 
 ## 修复方向
 
-`__asan_default_options` 的实现契约 = 返回静态字符串、**不得调用任何可能被
-ASan 拦截的库函数**（getenv/strlen 均在列；gcc 实现下拦截器此时尚未就绪）。
-红方 `5a131816` 的"allocation-free"修复仍调用 getenv——需改为：
-(a) 编译期固定串（放弃 AL_CRASH_DUMP_DIR/TMPDIR 自适应，或）
-(b) 用 `__environ` 裸数组线性扫描 + 手工长度界（无拦截函数、无插桩外呼），或
-(c) macOS/Windows 保留现有实现、Linux 用 (b)。
-另：轻档 UT 链接形态建议同步 `-fno-sanitize=address` 标注该函数
-（`__attribute__((no_sanitize("address")))`）双保险。
+`__asan_default_options` 的实现契约：只返回静态字符串，**不得调用任何可能被
+ASan 拦截的库函数**（getenv、strlen 都在其列；gcc 实现下拦截器此时尚未就绪）。
+红方 `5a131816` 的"allocation-free"修复仍然调用了 getenv，需要改为：
+(a) 编译期固定字符串（放弃 AL_CRASH_DUMP_DIR/TMPDIR 自适应）；或者
+(b) 对 `__environ` 裸数组做线性扫描，手工限定长度上界（不调用拦截函数、无插桩外呼）；或者
+(c) macOS/Windows 保留现有实现，Linux 采用 (b)。
+另外：轻档 UT 链接形态下，建议同时给该函数标注 `-fno-sanitize=address`
+（`__attribute__((no_sanitize("address")))`），作为第二重防护。
 
 ## 复现命令
 

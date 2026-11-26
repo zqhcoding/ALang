@@ -1,4 +1,4 @@
-# Issue #11: 解析器递归无深度上限——深度嵌套输入触发 SIGSEGV（段错误），而非编译错误
+# Issue #11: 解析器递归没有深度上限，深度嵌套输入触发 SIGSEGV（段错误），而不是编译错误
 
 - **分类**：解析器健壮性（崩溃）
 - **风险等级**：高
@@ -8,45 +8,45 @@
 
 ## 现象
 
-深度嵌套的**合法形态**表达式/块（以及更浅的畸形输入）使解析器栈溢出，进程以 SIGSEGV（shell 报告 exit 139）终止，无任何诊断信息——违背「非法输入明确报错不崩溃」的阶段判定标准。
+深度嵌套的合法形态表达式/块，以及比它更浅的畸形输入，都会让解析器栈溢出。进程以 SIGSEGV（段错误，shell 报告 exit 139）终止，不输出任何诊断信息。阶段 3 的判定标准要求非法输入明确报错而不是崩溃，这一现象违背了该标准。
 
 本机（macOS arm64，Apple M4，主线程栈 8MB）实测阈值：
 
 | 嵌套形态 | 通过 | 段错误 |
 |---|---|---|
-| 括号表达式 `((((…1…))))` | 7000 | **8000** |
-| 数组字面量 `[[[…7…]]]` | 5000 | **20000** |
-| 语句块 `if true { … }` 嵌套 | 5000 | **20000** |
+| 括号表达式 `((((…1…))))` | 7000 | 8000 |
+| 数组字面量 `[[[…7…]]]` | 5000 | 20000 |
+| 语句块 `if true { … }` 嵌套 | 5000 | 20000 |
 
-**平台差异关键点**：构建未设置 `/STACK`（CMakeLists.txt / build.ps1 均无），Windows MSVC 默认主线程栈 1MB——同样的崩溃在 Windows 上预计出现在 **~1000 层括号** 量级，远低于 macOS/Linux。仓库内现有测试均远低于该深度，故套件目前未暴露。
+平台差异要点：构建没有设置 `/STACK`（CMakeLists.txt 和 build.ps1 里都没有）。Windows MSVC 的主线程栈默认 1MB，同样的崩溃在 Windows 上预计出现在 ~1000 层括号量级，远低于 macOS/Linux。仓库内现有测试的嵌套深度都远低于这个量级，所以套件目前没有暴露这个问题。
 
 ## 复现测试用例
 
-- `tests/parser/test_deep_nesting_graceful.al`（+`.expected`）— **当前预期失败（RED 守卫）**：50000 层嵌套括号。`.expected` 期望 `EXIT_CODE=1` + 错误信息含 `nesting too deep`；当前 SIGSEGV(139) 不匹配 → 套件计为失败，直至开发者落地深度上限后转正。
-- `tests/parser/test_deep_nesting_ok.al` — **正向伴随测试（当前已通过）**：500 层括号、100 层数组字面量 + 下标访问、100 层语句块，深度留有 1MB 栈平台的充分余量；确保修复不会「一刀切」把合法深度也拒掉。
+- `tests/parser/test_deep_nesting_graceful.al`（+`.expected`）— 当前预期失败，作为回归守卫：输入 50000 层嵌套括号。`.expected` 期望 `EXIT_CODE=1`，错误信息含 `nesting too deep`。当前进程以 SIGSEGV(139) 结束，结果不匹配，套件因此计为失败；开发者实现深度上限之后该用例转为通过。
+- `tests/parser/test_deep_nesting_ok.al` — 正向伴随测试，当前已通过：500 层括号、100 层数组字面量加下标访问、100 层语句块。这些深度相对 1MB 栈的平台留有充足余量，用来确保修复不会把合法深度也一起拒绝。
 
 ## SPEC 引用
 
-- SPEC 未定义嵌套深度上限（§17.2 代码块、§16.1 配对符号均无相关描述）。本 issue 属「实现崩溃」而非 SPEC 冲突；修复落地后建议在 SPEC §22（数值限制表）补一行「表达式/块嵌套深度上限 N（词法/解析器限制）」，N 由开发者按实现定夺。
+- SPEC 未定义嵌套深度上限（§17.2 代码块、§16.1 配对符号均无相关描述）。本 issue 是实现崩溃，不是 SPEC 冲突。修复完成后建议在 SPEC §22（数值限制表）补一行「表达式/块嵌套深度上限 N（词法/解析器限制）」，N 由开发者按实现情况确定。
 
 ## 源码证据
 
-- `lang/c/parser/parser.cc`（2383 行）为递归下降实现：括号分组、数组/字典/集合字面量、语句块嵌套均沿 `ParseExpr → ParsePrimary → ( … ) → ParseExpr`、`ParseBlock → statement → ParseBlock` 等互递归路径无界下降；全文无任何递归深度计数/上限检查（对比：JIT trace 有 1024 上限、解释器调用深度有 Frame 扩容机制，唯独 AST 解析裸奔）。
-- 崩溃点为栈溢出（macOS 实测 8000 层 × 每层数个栈帧），`exit()` 错误路径根本来不及执行。
+- `lang/c/parser/parser.cc`（2383 行）是递归下降实现：括号分组、数组/字典/集合字面量、语句块嵌套都沿着 `ParseExpr → ParsePrimary → ( … ) → ParseExpr`、`ParseBlock → statement → ParseBlock` 这些互相递归的路径不断下降，没有停止条件。全文没有任何递归深度计数或上限检查。作为对比，JIT trace 有 1024 上限，解释器调用深度有 Frame 扩容机制，只有 AST 解析完全没有保护。
+- 崩溃点是栈溢出（macOS 实测 8000 层，每层数个栈帧），`exit()` 的错误输出路径来不及执行。
 
 ## 危害
 
-1. **崩溃无诊断**：用户拿到的是静默段错误，无行号/caret（对比：所有词法/解析错误均有 `file:line:col` + caret）。
-2. **fuzz 攻击面**：阶段 8 计划「深度嵌套 AST（栈溢出）」变异场景可直接命中；任何自动化生成器/压缩过的代码都可能触发。
-3. **平台不一致**：Windows 1MB 栈下合法深层代码也会崩。
+1. 崩溃没有诊断信息：用户拿到的是静默段错误，没有行号和 caret 指示。作为对比，所有词法/解析错误都会输出 `file:line:col` 加 caret。
+2. fuzz 攻击面：阶段 8 计划的「深度嵌套 AST（栈溢出）」变异场景可以直接命中；任何自动化生成器或压缩过的代码都可能触发。
+3. 平台不一致：Windows 1MB 栈下，合法的深层代码也会崩溃。
 
 ## 修复方案建议（供开发者合入）
 
-1. `Parser` 增加成员 `exprDepth_`/`blockDepth_`（或统一 `depth_`），在括号分组、下标/切片、数组/字典/集合字面量、语句块、一元链递归入口 `++`/RAII 递减；超过上限（建议 512–1000，兼顾 Windows 1MB 栈）时走现有 `ReportError` 路径报 `expression/block nesting too deep (limit N)` 并 exit(1)——与词法错误同形态（file:line:col + caret）。
-2. 上限值需在 Windows（1MB 默认栈）实测下留 ≥2x 余量；如需更高上限可同步用 `/STACK`（MSVC）/ `ulimit -s` 或子线程解析抬底，但**深度计数器仍是必须的**（栈抬底不改变无界递归本质）。
-3. 验收标准：`test_deep_nesting_graceful.al` 转正（exit 1 + 指定错误模式）；`test_deep_nesting_ok.al` 保持通过；全套件无回归；ASan 构建下无新错误。
+1. `Parser` 增加成员 `exprDepth_`/`blockDepth_`（或统一 `depth_`），在括号分组、下标/切片、数组/字典/集合字面量、语句块、一元链的递归入口自增 `++`，返回时用 RAII 递减。超过上限（建议 512–1000，兼顾 Windows 1MB 栈）时走现有 `ReportError` 路径，报 `expression/block nesting too deep (limit N)` 并 exit(1)，输出形式与词法错误一致（file:line:col + caret）。
+2. 上限值需要在 Windows（1MB 默认栈）实测下留 ≥2x 余量。如果要求更高的上限，可以同时用 `/STACK`（MSVC）/ `ulimit -s` 或另起线程解析来扩大栈空间，但深度计数器仍然必须有：扩大栈不改变递归无界这一事实。
+3. 验收标准：`test_deep_nesting_graceful.al` 转为通过（exit 1 加指定错误模式）；`test_deep_nesting_ok.al` 保持通过；全套件无回归；ASan 构建下没有新错误。
 
 ## 关联
 
 - 阶段 3 计划测试目标「深度嵌套 AST（栈溢出）」、完成判定「非法输入明确报错不崩溃」
-- 阶段 8 fuzz 计划「深度嵌套 AST」场景（本 issue 提前收口最高危形态）
+- 阶段 8 fuzz 计划「深度嵌套 AST」场景（本 issue 提前把风险最高的形态处理完毕）

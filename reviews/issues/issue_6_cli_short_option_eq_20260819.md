@@ -5,7 +5,7 @@
 - **风险等级**: 高（蓝军用 `-j=disable` 做"解释器对照"时 JIT 仍开着，导致对照基线失效、误判 bug 归属；用户禁用 JIT 的预期被静默忽略）
 - **日期**: 2026-08-19
 - **状态**: **resolved**（2026-08-21 蓝军三平台验收通过）
-- **来源**: Stage 2 JIT 专项测试预工作中发现——`-j=disable` 与 `--jit=disable` 行为不一致
+- **来源**: Stage 2 JIT 专项测试预工作中发现：`-j=disable` 与 `--jit=disable` 行为不一致
 
 ## SPEC 中预期行为引用
 
@@ -22,13 +22,13 @@ case 'j':
   break;
 ```
 
-GNU argp 对短选项 `-j=disable` 的处理：把 `=disable`（**含前导 `=`**）整体作为 `arg` 传入。于是 `strcmp("=disable", "disable") != 0`、`strcmp("=disable", "0") != 0` → `jitEnabled = true`（JIT 保持启用）。
+GNU argp 对短选项 `-j=disable` 的处理：把 `=disable`（**含前导 `=`**）整体作为 `arg` 传入。于是 `strcmp("=disable", "disable") != 0`、`strcmp("=disable", "0") != 0`，得到 `jitEnabled = true`（JIT 保持启用）。
 
-而长选项 `--jit=disable` 由 argp 剥离 `=`，传入 `arg="disable"` → 比较命中 → `jitEnabled = false`。
+而长选项 `--jit=disable` 由 argp 剥离 `=`，传入 `arg="disable"`，比较命中，`jitEnabled = false`。
 
 ## 复现实验（2026-08-19，release binary `output/bin/al`，macOS arm64）
 
-最小复现脚本（循环中变量 int→float 变更，m=1001 时 JIT bug 触发见 Issue #7）：
+最小复现脚本（循环中变量从 int 变为 float，m=1001 时触发 Issue #7 的 JIT bug）：
 
 ```al
 # /tmp/dbgZ.al
@@ -57,7 +57,8 @@ while i < 3000 {
 
 ## 危害与现象
 
-- 蓝军/用户用 `-j=disable` 期望禁用 JIT，实际 JIT 仍开 → 解释器对照基线失效，可能误判 bug 归属（本次即误将 JIT bug 当解释器 bug 调查许久）。
+- 蓝军/用户用 `-j=disable` 期望禁用 JIT，实际 JIT 仍开着。解释器对照基线失效，
+  可能误判 bug 归属（本次就误将 JIT bug 当作解释器 bug，调查许久）。
 - 性能调优时用户以为关闭了 JIT，实际未关，benchmark 数据失真。
 - 与 `--jit=disable` 行为不一致，违反 CLI 一致性预期。
 
@@ -78,7 +79,7 @@ while i < 3000 {
    switch (key) {
 ```
 
-放在 `ParseOption` 顶部 switch 之前，对 `'j'`/`'r'`/`'b'` 等所有带值短选项统一生效。Windows 路径 `GetOptionsWin`（line 207-222）已用 `shortArg = &arg[j+1]` 跳过短选项字母，`=disable` 会作为 `=disable` 传入 `ParseOptionWin`（line 117/125/127 同样 strcmp 比较）——同样需要剥离，建议在 `ParseOptionWin` 顶部加同样一行。
+该剥离放在 `ParseOption` 顶部、switch 之前，对 `'j'`/`'r'`/`'b'` 等所有带值短选项统一生效。Windows 路径 `GetOptionsWin`（line 207-222）已用 `shortArg = &arg[j+1]` 跳过短选项字母，`=disable` 会作为 `=disable` 传入 `ParseOptionWin`（line 117/125/127 同样用 strcmp 比较）。这里同样需要剥离，建议在 `ParseOptionWin` 顶部加同样一行。
 
 ## 复现测试用例
 

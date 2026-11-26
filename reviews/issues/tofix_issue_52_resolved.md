@@ -1,23 +1,23 @@
 # tofix Issue #52: try 体内 break/continue 不再弹掉包裹 try 的 handler
 
 - **红方修复**：2026-09-14
-- **对应 issue**：`issue_52_break_continue_disarms_try_20260913.md`（高，loop jump × 异常 handler 生命周期）
+- **对应 issue**：`issue_52_break_continue_disarms_try_20260913.md`（高，loop jump 与异常 handler 生命周期）
 - **状态**：tofix（待蓝军验收）
 
 ## 根因
 
 CompileBreak/CompileContinue 按 Compiler 级全局 `tryDepth_` 发射 `Inst_TryExit`
-（每层一条），该计数包含**包裹循环的 try**；而 VM 的 `InstTryExit` 无归属校验、
-无条件 `pop_back()`。循环出口/循环头在词法上仍处于同一 try 体内，break/continue
-提前弹掉 handler 后，同 try 区域内后续 `throw` 直接逃逸 catch（continue 在
-「每轮重进」形态侥幸无害，但末轮 continue 与一切 break 都留下无 handler 的
-try 尾部区域）。
+（每层一条），该计数包含包裹循环的 try；而 VM 的 `InstTryExit` 无归属校验、
+无条件 `pop_back()`。循环出口和循环头在词法上仍处于同一 try 体内。break/continue
+提前弹掉 handler 后，同 try 区域内后续 `throw` 直接逃逸 catch。continue 在
+"每轮重进"形态下偶然无害，但末轮 continue 与一切 break 都会留下没有
+handler 的 try 尾部区域。
 
 ## 修复内容
 
 | 文件 | 变更 |
 |---|---|
-| `lang/c/compiler/compiler.cc` | CompileWhile/CompileFor/CompileForRangeSingle 三处循环入口记录 `pendingLoopEntryTryDepths_.emplace_back(tryDepth_)`（随 #51 引入的平行栈一并压弹）；CompileBreak/CompileContinue 只发射 `tryDepth_ - pendingLoopEntryTryDepths_.back()` 条 `Inst_TryExit`——即只弹**循环体内部**自开的 try |
+| `lang/c/compiler/compiler.cc` | CompileWhile/CompileFor/CompileForRangeSingle 三处循环入口记录 `pendingLoopEntryTryDepths_.emplace_back(tryDepth_)`（随 #51 引入的平行栈一并压弹）；CompileBreak/CompileContinue 只发射 `tryDepth_ - pendingLoopEntryTryDepths_.back()` 条 `Inst_TryExit`，即只弹循环体内部自开的 try |
 
 行为变化：break/continue 跳转后，包裹循环的 try 的 handler 保持 armed；循环体内
 自开的 try（每轮重进/末轮 break）仍被正确弹出，不泄漏。与 catch 体控制的既有
@@ -37,13 +37,13 @@ try 尾部区域）。
 ## 蓝军验收记录（2026-09-15，rebase 后终态）
 
 上游于 2026-09-15 独立合入同语义修复（`14c90117`：break/continue/return 走 try 退出
-路径时运行 finally），rebase 冲突解决后**本单的 tryDepth_ 差值实现被上游
-`enclosingTries_`/`loopTryDepths_` 机制取代**（该机制为本单语义的超集：循环内自开
+路径时运行 finally）。rebase 冲突解决后，本单的 tryDepth_ 差值实现被上游
+`enclosingTries_`/`loopTryDepths_` 机制取代（该机制为本单语义的超集：循环内自开
 try 逐层弹 handler + 内联 finally 体，包裹循环的 try 保持 armed；`#51` 的
-code-object 归属校验叠加保留）。`pendingLoopEntryTryDepths_` 零残留，无冗余双轨。
+code-object 归属校验叠加保留）。`pendingLoopEntryTryDepths_` 零残留，不存在冗余的重复实现。
 
 复验（rebase 后重建）：两守卫 rc=0；正交探针 ①–④ 全过（内层 try break 无 stale
-handler 泄漏——探针经外层 try 钉死陈旧 handler 截胡路径）；catch 体控制流回归
+handler 泄漏——探针也覆盖了外层 try 抢先捕获陈旧 handler 的路径）；catch 体控制流回归
 rc=0；`finally × break/continue` 顺序探针 rc=0（finally 在 continue/break 退出路径
 按序运行、包裹 try 不被误弹）；ASan（macOS）0 报告。全量 838/838 + SPEC 357/357。
 **resolved**。

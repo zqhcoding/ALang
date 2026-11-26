@@ -39,7 +39,7 @@ c == ""           → true （期望 false！）
 3. `lang/c/vm/vm.cc:1699-1701` — `CompareSlots` 字符串分支以 `std::string_view l(lhs.GetString()->c_str())` 构造视图：`string_view(const char*)` 按strlen 计长 → `chr(0) == ""` 为 true；`!=`/`<`/`>` 等序比较同样截断。
    - 对比：dict/set 内部用的 `SlotEqual`（vm.h:1181-1191）用 `a->data == b->data`（std::string 完整比较，NUL 安全）——同一语义两条路径不一致。
 
-### 同族受影响点（建议一并收口）
+### 同族受影响点（建议一并修复）
 
 - `vm.cc:2444/2485/2522/2560` — list `contains`/`indexOf` 族用 `strcmp` 判等；
 - `vm.cc:2604/2649/2673` — list `sort`/`min`/`max` 用 `strcmp` 排序。

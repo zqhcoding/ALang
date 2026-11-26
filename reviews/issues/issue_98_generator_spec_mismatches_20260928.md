@@ -14,10 +14,10 @@ function G() { yield 1 }
 print(type(G()).name)   # "object"（预期 "generator"）
 ```
 
-同族对象均有专名：`channel`/`waitGroup`/`mutex`/`atomic`/`coScope`（`type().name`
-可辨识）。生成器包装对象（`MakeGeneratorFromCall`，`vm.cc:21388-21457`，
-`className` 未设为 "generator"）。影响：`type(x).name == "generator"` 判别、
-错误消息可读性。
+同类对象都有专名：`channel`/`waitGroup`/`mutex`/`atomic`/`coScope`（`type().name`
+可辨识）。生成器的包装对象是例外：`MakeGeneratorFromCall`（`vm.cc:21388-21457`）没有把
+`className` 设为 "generator"。受影响的是 `type(x).name == "generator"` 这类判别，
+以及错误消息的可读性。
 
 ## 2. 体内故障后重复 next() 的异常类退化
 
@@ -32,12 +32,12 @@ g.next()   # Exception "gen-boom" ✓（首次，类保留）
 g.next()   # RuntimeError "unhandled exception in coroutine: <file>:<line>: gen-boom"（类退化）
 ```
 
-首次 next() 携带 SlotException 值（类保留 ✓，生成器任务顺带修复的行为）；
-终态后的重复访问走协程故障重抛路径，类退化为 RuntimeError 且消息变形。
-与 `.result` 幂等重抛的并行形态一致但与"同样抛该异常"文本不符。
+首次 next() 携带 SlotException 值，异常类保留 ✓，这是生成器任务顺带修复的行为。
+生成器进入终态后的重复访问走协程故障重抛路径，异常类退化为 RuntimeError，消息形态
+也随之改变。该行为与 `.result` 的幂等重抛形态一致，但与 SPEC "同样抛该异常"的文本不符。
 
 ## 复现
 
 `/tmp/opencode/probe_gtype.al`、`/tmp/opencode/probe_generator.al`（G2 段）。
-合规侧守卫已落盘 `tests/coroutine/test_audit_generator.al`（首次抛出类保留断言；
-两处偏差断言按 SPEC 书写会挂红，故仅在 issue 记录）。
+合规侧守卫已入库：`tests/coroutine/test_audit_generator.al`（首次抛出类保留断言；
+两处偏差的断言若按 SPEC 书写会报失败，所以只记录在 issue 里）。

@@ -3,21 +3,21 @@
 ## 分类
 
 - 类别：VM 并发（数据竞争三族，相互独立）
-- 风险：中高（每族单独中；合单跟踪因同批发现、同协议取证、修复互不阻塞）
+- 风险：中高（每族单独为中；合为单跟踪，因为三者同批发现、按同一套排查协议确认、修复互不阻塞）
 - 日期：2026-11-03
-- **状态**: resolved（2026-11-07 蓝军验收通过：族 B jit tick 原子化 + 族 A upvalue 关闭状态机守卫（anonymous_forms/introspection/platform_console/shared_object_race/timer_closure_capture）全绿；TSan 权威面为平台受限项，按 2026-11-07 蓝军裁定以代码审阅验收；族 C SPEC §14.5 定案在树）
+- **状态**: resolved（2026-11-07 蓝军验收通过：族 B jit tick 原子化 + 族 A upvalue 关闭状态机守卫（anonymous_forms/introspection/platform_console/shared_object_race/timer_closure_capture）全绿；TSan 权威验证环境属于平台受限项，按 2026-11-07 蓝军裁定以代码审阅验收；族 C SPEC §14.5 定案在树）
 
 
 ## 发现途径
 
-同 #257：TSan 协议 coroutine 全类目扫描（174 项 ×4 轮），17 个失败用例逐个直跑甄别——**0 份为套件日志可见**（runner 不回收 stderr），直跑后全部实锤为真竞争报告（部分纯 TSan 慢化预算超时的用例已剔除，见文末清单）。对其中 5 个代表用例做基线 A/B（worktree TSan 构建）。
+同 #257：TSan 协议 coroutine 全类目扫描（174 项 ×4 轮），17 个失败用例逐个直跑甄别，其中 0 份在套件日志可见（runner 不回收 stderr），直跑后全部实锤为真竞争报告（部分纯 TSan 慢化预算超时的用例已剔除，见文末清单）。对其中 5 个代表用例做基线 A/B（worktree TSan 构建）。
 
 ## 族 A：upvalue 生命周期（关闭/读取并发）— 先于本批
 
 - 竞争双方：主线程 `CloseUpvaluesForFrame`（`InstLoadLocalReturn` 路径，写 upvalue open/close 标志 size 1 与值槽 size 8）× worker `InstLoadUpvalue`（读同址）+ `Slot::Tag()` 读。
 - 触发：协程取消/返回引发帧关闭时，M:N worker 上的另一协程仍持有并读取该 open upvalue。
 - 复现：`test_co_anonymous_forms.al`（3/3 rc=139，2-3 报告）、`test_co_timer_closure_capture.al`（rc=139，2 报告）。**基线同现**（anonymous_forms 2/2 rc=139）。
-- 方向：upvalue 关闭需与 worker 读侧同步（关闭站自旋等待/代际票据/或关闭走全局互斥）；与 #163/#164（upvalue UAF，已闭）同域但为并发面新形态。
+- 方向：upvalue 关闭需与 worker 读侧同步（关闭站自旋等待/代际票据/或关闭走全局互斥）；与 #163/#164（upvalue UAF，已闭）同域，但属于并发维度的新形态。
 
 ## 族 B：JIT LoopTick 计数器 write/write — 先于本批
 
@@ -47,4 +47,4 @@ TSAN_OPTIONS=halt_on_error=0 timeout 300 <al>/output/bin/al test_co_shared_objec
 
 ## 证据文件
 
-`/tmp/af_1..3.log`、`/tmp/ts_*.log`、`/tmp/base_*.log`（基线 A/B）——机器临时文件，决定性帧已摘录入单。
+`/tmp/af_1..3.log`、`/tmp/ts_*.log`、`/tmp/base_*.log`（基线 A/B）——机器临时文件，决定性栈帧已摘录进本单。

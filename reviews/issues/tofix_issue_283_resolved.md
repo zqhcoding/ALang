@@ -1,4 +1,4 @@
-# tofix_issue_283 — codec.encode 内嵌 U+0000 截断 → LangSlot strLen 长度分期贯通
+# tofix_issue_283 — codec.encode 内嵌 U+0000 截断：改为经 LangSlot 的 strLen 字段贯通长度信息
 
 - **对应 issue**: `issue_283_codec_encode_nul_truncation_20261113.md`
 - **状态**: **resolved（2026-11-13 红方修复 + 聚焦回归全绿）**：复现守卫
@@ -21,7 +21,7 @@
    走 C-string 构造二次确认截断。utf-8/latin-1/utf-16/gb18030 各 encode 分支
    消费同一份已截断副本，全部路径同病。
 
-issue #224（os.spawn 审计）当日已附发现本面（codec.encode 同族 NUL 截断，
+issue #224（os.spawn 审计）当日已附带记录本问题（codec.encode 存在同族 NUL 截断，
 另行跟踪）；SPEC 16.17 latin-1 行「codepoints <= U+00FF write directly」
 一对一语义与 fs/pty 各自的「str 按字节写入」条款此前即被实现违背。
 
@@ -56,11 +56,11 @@ issue #224（os.spawn 审计）当日已附发现本面（codec.encode 同族 NU
 - `pty_adapter.cc` / `pty_adapter_win.cc`：`pty.write` str 分支翻转
   （POSIX 异步路径 `malloc(len)+memcpy` 拷贝自动随之安全）。
 
-**明确不翻转**（票据同族余留记录）：`os.spawn write` str 分支（#224 决议
-钉定文本契约，`writeBytes` 重载为二进制路线，`test_os_spawn_edges.al`
-shape 5 现状钉）；`http.post` str body（str-only 签名无 bytes 路线、异步
-lifetime 铺管较深，另案）；`re` subject / `json.parse` 入参（文本语义域）；
-`LangNcValue` native-class 构造分期（独立结构体，另行跟踪）。
+**明确不翻转**（同族范围的余留记录）：`os.spawn write` str 分支（#224 决议
+固定文本契约，`writeBytes` 重载为二进制路线，`test_os_spawn_edges.al`
+shape 5 维持现状）；`http.post` str body（str-only 签名无 bytes 路线、异步
+lifetime 改动较深，另案）；`re` subject / `json.parse` 入参（文本语义域）；
+`LangNcValue` native-class 构造传参（独立结构体，另行跟踪）。
 
 ## SPEC 同步（SPEC_zh.md + SPEC_en.md）
 

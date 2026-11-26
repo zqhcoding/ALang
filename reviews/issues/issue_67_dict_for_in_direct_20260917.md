@@ -2,7 +2,7 @@
 
 - **分类**: VM / 迭代协议
 - **日期**: 2026-09-17
-- **状态**: **resolved**（2026-09-18 红方修复合入 605aee73；2026-09-19 蓝军验收通过，守卫转正，见 tofix_issue_67_resolved.md）
+- **状态**: resolved（2026-09-18 红方修复合入 605aee73；2026-09-19 蓝军验收通过，守卫转正，见 tofix_issue_67_resolved.md）
 - **风险等级**: 中
 
 ## 现象
@@ -14,10 +14,11 @@ for k : d {        # TypeError: for-in requires a list, string, bytes, or
 }
 ```
 
-SPEC §10.4 明文 `for k : d` 按插入序产出键；实现直接拒绝。
-相关事实：`iter(d)` 可用且产出键（`next()` 逐键、耗尽抛 StopIteration），
-说明迭代器协议已存在，仅 for-in 的类型分发未覆盖 dict/set。
-`for x : s`（集合）同样被拒——SPEC §11 未承诺集合直接迭代，属设计缺口备注。
+SPEC §10.4 明文规定 `for k : d` 按插入序产出键，实现直接拒绝。
+相关事实：`iter(d)` 可用并且产出键（`next()` 逐键返回、耗尽时抛 StopIteration），
+说明迭代器协议已经存在，只是 for-in 的类型分发没有覆盖 dict 和 set。
+`for x : s`（集合）同样被拒绝。SPEC §11 没有承诺集合可以直接迭代，这里只作为
+设计缺口的备注记录。
 
 ## 复现测试用例
 
@@ -31,17 +32,17 @@ SPEC §10.4 明文 `for k : d` 按插入序产出键；实现直接拒绝。
 
 ## 源码证据
 
-- `lang/c/vm/vm.cc:13931–14057`（`InstForInAdvance`）分发仅接受
-  list/string/bytes/iterator；dict/set 对象（SlotObject）落到
-  「for-in requires a list, string, bytes, or iterator, got: object」TypeError；
-- `lang/c/vm/vm.cc:11040` 区（`iter` intrinsic）已支持 dict/set → iterator。
+- `lang/c/vm/vm.cc:13931–14057`（`InstForInAdvance`）的分发只接受
+  list/string/bytes/iterator。dict 和 set 对象（SlotObject）落到
+  「for-in requires a list, string, bytes, or iterator, got: object」这条 TypeError；
+- `lang/c/vm/vm.cc:11040` 附近的 `iter` intrinsic 已经支持把 dict/set 转成 iterator。
 
 ## 危害
 
-SPEC 明文写法不可用；用户被迫改写 `d.keys()`，跨实现可移植性受损。
+SPEC 明文写出的用法不可用，用户只能改写成 `d.keys()`，跨实现的可移植性因此受损。
 
 ## 修复方案建议
 
-`InstForInAdvance` 对 dict/set 对象先走与 `iter()` 相同的迭代器适配路径
-（或编译器对 `for k : dict` 脱糖为 `for k : d.keys()`）。若所有者定案不支持，
-则需同步修订 SPEC §10.4 删除 `for k : d` 表述（spec-first 二选一）。
+`InstForInAdvance` 对 dict/set 对象先走与 `iter()` 相同的迭代器适配路径，
+或者由编译器把 `for k : dict` 脱糖为 `for k : d.keys()`。如果所有者定案为不支持，
+就要同步修订 SPEC §10.4，删掉 `for k : d` 的表述。按 spec-first 原则，两种做法只能选一种。

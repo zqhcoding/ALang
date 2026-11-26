@@ -2,13 +2,13 @@
 
 - **分类**: 编译器 / 语义正确性
 - **日期**: 2026-09-17
-- **状态**: **resolved**（2026-09-18 红方修复合入 49d2b81f；2026-09-19 蓝军验收通过，守卫转正，见 tofix_issue_64_resolved.md）
+- **状态**: resolved（2026-09-18 红方修复合入 49d2b81f；2026-09-19 蓝军验收通过，守卫转正，见 tofix_issue_64_resolved.md）
 - **风险等级**: 高
 
 ## 现象
 
 `a[0] += 5`、`a[i] *= 10`、`d["x"] += 2`、`d[k] += 7` 全部正常编译、正常执行（rc=0），
-但计算结果被丢弃、目标**没有任何更新**——程序逻辑被静默破坏，无任何诊断。
+但计算结果被丢弃，目标没有任何更新。程序逻辑被静默破坏，也得不到任何诊断信息。
 
 ## 复现测试用例
 
@@ -37,8 +37,8 @@ d["x"] += 2
 
 - `lang/c/compiler/compiler.cc:1541–1779`（`CompileAugAssign`）：仅处理
   `ExprType_Name`（1647–1743）与 `ExprType_Attribute`（1744–1776）两类目标；
-  `ExprType_Subscript` 无分支，落到函数尾部 `return true`（1778）——
-  RHS 二元运算结果留在操作数栈上被后续 PopBack 丢弃，无 store 指令发射。
+  `ExprType_Subscript` 无分支，落到函数尾部的 `return true`（1778）：
+  RHS 二元运算结果留在操作数栈上，被后续 PopBack 丢弃，没有发射 store 指令。
 
 ## 危害
 

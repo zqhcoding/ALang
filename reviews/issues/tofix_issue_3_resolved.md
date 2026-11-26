@@ -18,12 +18,12 @@
 
 ## 根因
 
-`lang/c/parser/parser.cc` `ParseStdCinCout()` 只匹配**前缀** `<:`：
+`lang/c/parser/parser.cc` `ParseStdCinCout()` 只匹配前缀 `<:`：
 
 1. `ParseExpr()` 解析 `x` 后，`<:` token 残留；
-2. 下一轮 `ParseStmts` 中 `ParseStdCinCout` 匹配 `<:`，`RemoveToken()` 后 `ParseExpr()` 返回 **null**；
+2. 下一轮 `ParseStmts` 中 `ParseStdCinCout` 匹配 `<:`，`RemoveToken()` 后 `ParseExpr()` 返回 null；
 3. `MakeStdCoutStmt(nullptr)` 生成 `value = nullptr` 的 `StmtType_StdCout` 节点；
-4. 编译器 `CompileStdCout` 对 null 调用 `CallExprHandler(stdoutVal)` → `exprHandlers_[null]` → `std::unordered_map::operator[]` 用 null key emplace → **SEGV**。
+4. 编译器 `CompileStdCout` 对 null 调用 `CallExprHandler(stdoutVal)`，进到 `exprHandlers_[null]`，`std::unordered_map::operator[]` 用 null key emplace，最终 SEGV。
 
 ## 修复内容
 

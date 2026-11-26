@@ -53,7 +53,7 @@ Given that ALang lacks `try/catch` and `eval()`, the REPL works as follows:
 - The REPL program itself runs inside the `alang` interpreter
 - It reads user input via `>:input`
 - It processes/displays input and maintains state
-- For "evaluating" expressions, since we can't call an eval function, we implement the REPL as a **smart input manager** that:
+- For "evaluating" expressions, since we can't call an eval function, we implement the REPL as an **input manager** that:
   1. Reads a line of input
   2. Handles REPL commands (help, quit, history, etc.) internally
   3. For code expressions, outputs them and tracks them in history
@@ -98,7 +98,7 @@ Implement basic string operations that ALang lacks:
 - `StringLength(s)` — get string length (use `.len` property)
 - `StringIsEmpty(s)` — check if string is empty
 
-**Note**: Since ALang has no string subscript or character access, some string operations will be limited. We'll use what's available (`.len`, concatenation, comparison) and work around limitations creatively.
+**Note**: Since ALang has no string subscript or character access, some string operations will be limited. We'll use what's available (`.len`, concatenation, comparison) and work around the limitations.
 
 ### Task 2: Array Utilities Module (`repl/repl_utils/array_utils.al`)
 Implement array operations for managing REPL state:

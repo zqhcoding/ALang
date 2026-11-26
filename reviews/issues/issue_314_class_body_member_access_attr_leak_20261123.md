@@ -20,7 +20,7 @@
 成员访问末段 `CAP` 泄漏进类的必填属性表。复现：`1d98e3d3`
 （`tests/class/test_class_body_attr_crossmod_const.al`，修复前 exit=1）。
 
-## 归属定锤（worktree 构建实证）
+## 归属确定（worktree 构建实证）
 
 - 在 `4bbccf123~1`（a5c361592，跨模块属性初始化器修复落树前、编译器与
   11-19 时代一致）临时 worktree 全量构建，跑同一复现：**同样确定性失败**
@@ -50,7 +50,7 @@
   `classAttrNames` 成员直接跳过（不占构造槽位，push 数与 `NewObject`
   操作数保持一致）；
 - `module_import.cc` `ComputeImportedClassInits`：同样过滤（导入类表路径，
-  即 AUI 实际命中面）。
+  即 AUI 实际命中的那条）。
 
 真实裸属性（无初始化器）的必填报错契约不变。
 
@@ -61,4 +61,4 @@
 `tests/class/cross_module_import/test_class_attr_init_member_access_import.al`
 （导入类表路径：零参/位置/默认值回读）、
 `tests/class/test_class_bare_attr_must_provide.al`+`.expected`
-（真裸属性报错契约钉）。
+（真裸属性报错契约的固定用例）。

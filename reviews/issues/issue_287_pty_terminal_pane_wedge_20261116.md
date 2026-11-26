@@ -1,50 +1,51 @@
-# 287 — [pty/vm] 终端 pane 关闭序列楔死 VM：release 阻塞收尸 SysMon abort，ASan 暂存唤醒重放协程栈 BUS
+# 287 — [pty/vm] 终端 pane 的关闭序列把 VM 卡死（wedge）：release 构建阻塞在等待子进程退出上，触发 SysMon abort；ASan 构建重放协程栈时报 BUS
 
 ## Category
 
-pty 模块 teardown × VM 原生停车唤醒协议 / 内存安全
+pty 模块 teardown 与 VM 原生停车唤醒协议 / 内存安全
 
 ## Risk
 
-高 —— 下游终端应用（freeaccess/aui）关 pane 即崩或挂死：release 构建协调者线程
-永久停摆触发 SysMon 看门狗 abort；ASan 构建 `AddressSanitizer: BUS`（协程切换栈
-FP 链断裂、栈展开为空）。触发序列接近确定性（ASan 单 tab 3/3，release 双 tab
-~3/5 + 挂起变体）。去掉 pty 同序列完全稳定。
+高。下游终端应用（freeaccess/aui）关闭 pane 就会崩溃或挂死：release 构建的协调者线程
+永久停摆，SysMon 看门狗 abort；ASan 构建报 `AddressSanitizer: BUS`（协程切换栈的
+FP 链断裂，栈展开结果为空）。触发序列接近确定性：ASan 单 tab 3/3，release 双 tab
+约 3/5，另有挂起变体。把 pty 从同一序列里去掉就完全稳定。
 
 ## Date
 
-2026-11-16（发现 2026-11-15，红方修复 `68a33f5e` + `c7ba7cc9`，当日关单）
+2026-11-16（发现于 2026-11-15，红方修复 `68a33f5e` + `c7ba7cc9`，当天关单）
 
 ## Status
 
-resolved（2026-11-16 蓝军复核关单；修复验收记录见 `tofix_issue_287_resolved.md`）
+resolved（2026-11-16 蓝军复核后关单；修复验收记录见 `tofix_issue_287_resolved.md`）
 
 ## 现象（实测）
 
-同一触发序列（终端 pane 的 pty 泵协程停车期间关闭 pane）在两种构建下两种失败面：
+同一个触发序列（终端 pane 的 pty 泵协程处于停车期间关闭 pane），在两种构建下表现为两种故障：
 
-1. **release**：SysMon `DumpAndAbort`（SIGABRT），watchdog dump 的 VM 线程栈
-   11/11 份同一形态——`PtyClose → TerminateChild` 阻塞 `waitpid` 的 EINTR 重试环
-   （反汇编钉定 TerminateChild+600）；child 收 SIGKILL 后在内核退出路径的 tty 写上
-   不可中断，master 挂断被池上 in-flight poll/read 持有的 open file description
-   推迟，阻塞收尸永等，SIGURG 升级只会 EINTR 重试同一调用。
-2. **ASan**：`BUS on unknown address`，READ 高位野指针，栈展开为空——暂存
-   (frame, ctx) 唤醒项跨越 `PtyAsyncContextFree` 存活，复用地址重放把已释放内存
-   当 resumeContext。
+1. release：SysMon 走 `DumpAndAbort`（SIGABRT）。watchdog dump 里 11/11 份的 VM 线程栈
+   形态相同——`PtyClose → TerminateChild` 阻塞在 `waitpid` 的 EINTR 重试环上
+   （用反汇编确认落在 TerminateChild+600）。child 收到 SIGKILL 之后，在内核的退出路径上写
+   tty 处于不可中断状态；master 挂断要等池上仍在执行的 poll/read 释放它持有的 open file
+   description，于是等待子进程退出这一步一直不返回，SIGURG 升级后也只是对同一个调用做
+   EINTR 重试。
+2. ASan：报 `BUS on unknown address`，READ 用的是高位野指针，栈展开为空——暂存
+   (frame, ctx) 的唤醒项在 `PtyAsyncContextFree` 之后仍然留在表里，地址被复用之后重放
+   把已释放的内存当成 resumeContext。
 
 ## 复现测试用例
 
-- 契约守卫（已落盘，随修复转绿）：`tests/pty/test_pty_close_inflight_read.al`
-  （停车 readBytes 被 close 后有界唤醒、不投递无关 fd 数据、close 后 readBytes
-  快速报错、热泵 × close × 收尸交错存活，6 断言）；
-- 修复新增守卫：`tests/pty/test_pty_close_stuck_writer_bounded.al`（卡写子进程
-  收尸有界）；
-- 负控探针（套件不收集）：`tests/probe_stage.al`、`tests/probe_stage_b.al`、
-  `tests/probe_wedge_w1..w4.al`——10 个纯 stdlib 变体修复后全有界
-  （close 52ms–2.1s）；
-- 完整 standalone 复现（stdlib 内复现楔死本身）10 变体均未触达，维持待办——
-  应用上下文（aui shell fixture `NewShellFixture() → term.NewTab(true) →
-  Spin(600) → CloseActive()`）已不在树中，实机复验待下游会话。
+- 契约守卫（已提交进仓库，随修复一起转为通过）：`tests/pty/test_pty_close_inflight_read.al`
+  （停车的 readBytes 在 close 之后有界唤醒、不会投递无关 fd 的数据、close 后 readBytes
+  快速报错、泵读数据、close 与等待子进程退出三者交错时存活，共 6 条断言）；
+- 修复新增的守卫：`tests/pty/test_pty_close_stuck_writer_bounded.al`（子进程卡在写时
+  等待其退出也有界）；
+- 负控探针（不被套件收集）：`tests/probe_stage.al`、`tests/probe_stage_b.al`、
+  `tests/probe_wedge_w1..w4.al`——10 个只用 stdlib 的变体在修复后全部有界
+  （close 耗时 52ms–2.1s）；
+- 完整的 standalone 复现（在 stdlib 内复现卡死本身）10 个变体都没有做到，这一项仍然是待办。
+  应用上下文的 fixture（aui shell 里的 `NewShellFixture() → term.NewTab(true) →
+  Spin(600) → CloseActive()`）已经不在本仓库中，实机复验要等下游会话。
 
 ## SPEC 引用
 
@@ -54,30 +55,31 @@ SPEC §12.3.11 pty 模块（close/terminate 语义：close 返回后对象资源
 
 ## 源码证据
 
-- `modules/pty/pty_adapter.cc` `TerminateChild`：阻塞 `waitpid(childPid, &status, 0)`
-  EINTR 重试环（反汇编 `TerminateChild+600` 与 11/11 份 watchdog dump 落点一致）；
-  `PtyClose`/`PtyFinalize` 只取消写侧（`PtyCancelInFlightWrite`），读侧 ctx 无登记；
-- `lang/c/vm/core/mn/scheduler.cc`：staged wake 注册表对模块 ctx 交付无新鲜度
-  校验（与 socket 模块 issue_286 recvArmed 单次交付闸门不对称）；
-- `FinishCoro` finish-unref trace 行在 `GcUnref` 释放帧之后读 `hf->logCoroId`
-  （trace 门控 use-after-poison，独立小修随本批）。
+- `modules/pty/pty_adapter.cc` 的 `TerminateChild`：阻塞在 `waitpid(childPid, &status, 0)`
+  的 EINTR 重试环上（反汇编得到的 `TerminateChild+600` 与 11/11 份 watchdog dump 的落点一致）；
+  `PtyClose`/`PtyFinalize` 只取消写侧（`PtyCancelInFlightWrite`），读侧 ctx 没有登记；
+- `lang/c/vm/core/mn/scheduler.cc`：staged wake 注册表在交付模块 ctx 时不校验新鲜度
+  （与 socket 模块 issue_286 的 recvArmed 单次交付闸门不对称）；
+- `FinishCoro` 的 finish-unref trace 输出行在 `GcUnref` 释放帧之后才读 `hf->logCoroId`
+  （trace 门控下的 use-after-poison，作为独立的小修随本批一起改）。
 
 ## 修复（红方，2026-11-16）
 
-1. `TerminateChild` 阻塞收尸改有界 WNOHANG 截止环（SIGKILL 后 3s）+ 收尸前
-   `DrainMasterQuiet`（清空 slave 输出队列，解除退出路径卡写）；
-2. 读侧 ctx 登记 `__readCtx`（对称 `__writeCtx`），close/kill/terminate 置取消位，
-   池上 poll/read 分片检查取消位快速返回（`PtyPollCancellable` 50ms 切片）；
-3. `PtyAsyncContextFree` 统一先 `CancelStagedNativeWake`（http 协议对齐）；
-4. VM 侧双保险：`CoroBlockWithCleanup(2)/CoroBlock` 安装模块等待槽时吊销
-   `earlyWakes_` 中 ctx 不匹配的陈旧模块暂存项（`RevokeStaleModuleWakes`，内部
-   null-ctx 暂存保留）；
-5. finish-unref trace 行改在 unref 前取值。
+1. `TerminateChild` 里等待子进程退出的阻塞调用改为有界的 WNOHANG 截止环（SIGKILL 后 3s），
+   并在等待之前先 `DrainMasterQuiet`（清空 slave 的输出队列，让退出路径不再卡在写上）；
+2. 读侧 ctx 登记为 `__readCtx`（与 `__writeCtx` 对称），close/kill/terminate 置取消位，
+   池上的 poll/read 按分片检查取消位并快速返回（`PtyPollCancellable` 的 50ms 切片）；
+3. `PtyAsyncContextFree` 统一先调用 `CancelStagedNativeWake`（与 http 协议一致）；
+4. VM 侧再加一道保护：`CoroBlockWithCleanup(2)/CoroBlock` 安装模块等待槽时，吊销
+   `earlyWakes_` 里 ctx 不匹配的陈旧模块暂存项（`RevokeStaleModuleWakes`，内部
+   null-ctx 暂存项保留）；
+5. finish-unref 的 trace 输出行改成在 unref 之前取好值。
 
 ## 验证（蓝军复核）
 
-- 聚焦套件 `--only pty,coroutine,socket` 四模式轮全绿；契约守卫
+- 聚焦套件 `--only pty,coroutine,socket` 四种模式的轮次全部通过；契约守卫
   `test_pty_close_inflight_read.al` 6/6、`test_pty_close_stuck_writer_bounded.al`
   PASS（本机 ASan 构建复跑 rc=0）；
-- http 类因 ASan 预载未穿透 runner 的环境性 abort 经直跑 8/8 代表用例复核无回归；
-- signal/time/os/fs 模块 park 用户直跑抽查 PASS。
+- http 类用例因为 ASan 预载库没有穿透 runner 而出现环境性 abort，直接运行 8/8 个代表用例
+  复核后确认没有回归；
+- signal/time/os/fs 模块中 park 的使用者直跑抽查 PASS。

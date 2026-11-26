@@ -2,7 +2,7 @@
 
 - **分类**: VM / 内置函数
 - **日期**: 2026-09-17
-- **状态**: **resolved**（2026-09-18 红方修复合入 c1dba000；首轮验收阻塞于 conv_int_str 性能回归，21a100d8 恢复 int 快路径后 2026-09-19 蓝军验收通过，见 tofix_issue_68_resolved.md）
+- **状态**: resolved（2026-09-18 红方修复合入 c1dba000；首轮验收因 conv_int_str 性能回归受阻，21a100d8 恢复 int 快路径后，2026-09-19 蓝军验收通过，见 tofix_issue_68_resolved.md）
 - **风险等级**: 中
 
 ## 现象
@@ -38,7 +38,7 @@ float 存在三套渲染，其中 str() 与 SPEC 规定不符：
 ## 危害
 
 违反 SPEC 明文（str = ToString）；字符串拼接结果与打印/插值不一致；
-大数量级浮点字符串化爆炸。int 分支 `std::to_string(int)` 与 ToString 一致，无影响。
+大数量级浮点转成的字符串长度急剧膨胀。int 分支 `std::to_string(int)` 与 ToString 一致，无影响。
 
 ## 修复方案建议
 

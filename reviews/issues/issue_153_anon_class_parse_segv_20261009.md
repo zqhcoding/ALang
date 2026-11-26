@@ -1,9 +1,9 @@
 # Issue #153 — [parser/高] `class { }` 空类名直接 SIGSEGV（ParseIdentifier nullptr 未检查）
 
 - **分类**: 解析器健壮性（类定义语句 × 空名崩溃）
-- **风险**: **高**（进程 SIGSEGV；畸形输入一段即可打崩，属 fuzzer 优先捕获面）
+- **风险**: 高（进程 SIGSEGV；畸形输入一段就能打崩，是 fuzzer 优先捕获的对象）
 - **日期**: 2026-10-09
-- **状态**: resolved（2026-10-10 蓝军验收通过：修复 `5f27edba` 带位拒绝转绿 + 全量套件绿；原 open 系状态行未同步）
+- **状态**: resolved（2026-10-10 蓝军验收通过。修复 `5f27edba` 对该输入带位置拒绝报错后转绿，全量套件绿；此前状态为 open 是因为状态行未同步）
 
 ## 现象
 
@@ -22,13 +22,13 @@ $ output/bin/al /tmp/anon_class.al
 ## 根因方向
 
 `ParseClassDef`（lang/c/parser/parser.cc:1497 附近）对类名位置调用 `ParseIdentifier()`，
-其返回 nullptr（`{` 不匹配标识符模式）后**未做任何空检查**即传给 `MakeClassStmt`；
-`MakeClassStmt`（lang/c/parser/stmt.h:765）第一行解引用 `id->lineStart` → 空指针崩溃。
+其返回 nullptr（`{` 不匹配标识符模式）后，没有做任何空指针检查就传给 `MakeClassStmt`；
+`MakeClassStmt`（lang/c/parser/stmt.h:765）第一行解引用 `id->lineStart`，造成空指针崩溃。
 修复方向二选一：
 (a) 匿名类合法化：缺名时跳过名称解析并生成无名类（需 SPEC 决策语义）；
 (b) 编译错误：`ParseIdentifier()` 返回空时报 "expected class name after 'class'" 类
-带位置诊断的错误——与 fuzzer 发现的其他畸形输入（`0x`、`1 += 2`）不同，本单是崩溃，
-最低要求为优雅报错。
+带位置诊断的错误。fuzzer 发现的其他畸形输入（`0x`、`1 += 2`）只是报错，本单是崩溃，
+最低要求是优雅报错。
 
 ## 期望
 
@@ -36,8 +36,8 @@ $ output/bin/al /tmp/anon_class.al
 
 ## 复现测试用例
 
-`tests/fuzz/test_class_anon_name_parse_segv.al`（已落盘，RED 守卫：`.expected` 钉
-「带位置编译错误 + exit 1」；当前 rc=139 SIGSEGV，`--only fuzz` 下 FAIL 记账）。
+`tests/fuzz/test_class_anon_name_parse_segv.al`（已保存在仓库中，RED 守卫：`.expected`
+固定要求「带位置编译错误 + exit 1」；当前 rc=139 SIGSEGV，在 `--only fuzz` 下计为失败）。
 
 ## 复现
 

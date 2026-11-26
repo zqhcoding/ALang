@@ -1,4 +1,4 @@
-# tofix_issue_227 — 完成态协程 HeapFrame 泄漏（RC 单位滞留）
+# tofix_issue_227 — 完成态协程 HeapFrame 泄漏（残留 RC 引用单位未释放）
 
 - **状态**: resolved（2026-10-29 修复落树 `28654ba4`，验收达标）
 - **登记日期**: 2026-10-29
@@ -7,8 +7,8 @@
 ## 定案（REFNODE 逐站点审计结论）
 
 泄漏单位 = spawn 入队分支的第二个队列引用：`SpawnCoroFromStack`（栈帧
-spawn 路径）先取调度器所有权 `GcRef`、后入队，但未置 `queuePinned`——
-入队按 "未持有" 契约再叠一单位；FinishCoro 只消费 pinned 代币，该单位
+ spawn 路径）先取调度器所有权 `GcRef`、后入队，但未置 `queuePinned`——
+入队按 "未持有" 契约再叠加一个单位；FinishCoro 只消费 pinned 代币，该单位
 永无释放点，完成态 HeapFrame 每 spawn 净余 1 个。`SpawnFunctionCoro`
 （函数路径）契约早已正确，对照成立。
 
@@ -19,7 +19,8 @@ spawn 路径）先取调度器所有权 `GcRef`、后入队，但未置 `queuePi
 
 ## 现象（全部可复验）
 
-`co` spawn + `.result` + 丢弃 handle 的 churn，每迭代净滞留 ~1 个 HeapFrame
+`co` spawn + `.result` + 丢弃 handle 的 churn（反复创建并丢弃对象），每迭代净残留
+~1 个未回收的 HeapFrame
 （cycle/FULL 双模式同现；`f51f19ed` 起既有）：
 
 | 负载 | 实测 frame 轨迹 |
@@ -42,7 +43,7 @@ spawn 路径）先取调度器所有权 `GcRef`、后入队，但未置 `queuePi
 - `AL_GC_CENSUS=0`（无 census）同速率 → 非根锚 census；
 - `f51f19ed` / `59ee14f3` worktree 同速率 → 非本次 census/根枚举重构；
 - `AL_JIT_TICK=0` 不变 → 非 JIT trace 寄存器；
-- round 频率无关（threshold 1/100/5e8 的 rcAfter 分布相同）→ 非候选 pin 滞留
+- round 频率无关（threshold 1/100/5e8 的 rcAfter 分布相同）→ 非候选 pin 未释放
   （BufferCandidate 已有 flag test-and-set 去重，pin:flag 不变式精确）。
 
 ## 审计轨迹（定案前的候选，留档）
@@ -52,7 +53,7 @@ REFNODE 轨迹显示 spawn→finish 间出现 5-6 个无配对 U 的 Slot 拷贝
 
 1. SpawnCoroFromStack 的 root.vars 模块全局快照（含上一协程 handle）×
    并行运行时懒同步（SyncModuleRootFromAttrs）交错成跨帧保留链；
-2. `.result` 观察路径 park/nested-drive 交错窗的少释放；
+2. `.result` 观察路径 park/nested-drive 交错之处少释放；
 3. rud-nested 同步泵的堆槽拷贝。
 
 FRAMELEAK census 实测泄漏帧持有者：入口 ns `c` 全局槽（合法）+ 2 个 malloc
