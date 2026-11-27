@@ -38,6 +38,13 @@
 #include <thread>
 #include <vector>
 
+#if defined(_WIN32)
+#ifndef _WIN32_WINNT
+#define _WIN32_WINNT 0x0602
+#endif
+#include <windows.h>
+#endif
+
 namespace lang {
 namespace vm {
 namespace {
@@ -261,14 +268,26 @@ void VM::RecordNativeStackFloor(VMExec &exec) {
   // calibration (gcc emits a far larger RunCoroSlice frame than clang).
   constexpr size_t kNativeStackReserveBytes = 1024u * 1024u;
 #if defined(_WIN32)
-  // No low-end stack query without processthreadsapi headers and a Win8
-  // target macro; the runtime provisions 8MB stacks everywhere (main via
-  // /STACK, workers explicit), so measure from the bind-time frame
-  // downward. On a smaller custom stack the floor underflows the real base
-  // and the per-level cap alone applies - same as before this guard.
-  constexpr size_t kThreadStackBudgetBytes = 8u * 1024u * 1024u;
-  const char *bindSp = reinterpret_cast<const char *>(_AddressOfReturnAddress());
-  exec.nativeStackFloor_ = bindSp - (kThreadStackBudgetBytes - kNativeStackReserveBytes);
+  // Query the thread's real stack bounds. Workers are plain std::thread
+  // (1 MiB default on Windows), not the 8 MiB the main thread gets from
+  // /STACK, so a fixed 8 MiB budget would put the floor far below the real
+  // stack base and the guard would never fire. Use the actual low bound and
+  // shrink the reserve when the stack cannot spare the full megabyte.
+  ULONG_PTR low = 0;
+  ULONG_PTR high = 0;
+  GetCurrentThreadStackLimits(&low, &high);
+  const char *sp = reinterpret_cast<const char *>(_AddressOfReturnAddress());
+  if (low == 0 || high <= low) {
+    exec.nativeStackFloor_ = nullptr;
+    return;
+  }
+  const size_t budget = static_cast<size_t>(high - low);
+  size_t reserve = kNativeStackReserveBytes;
+  if (reserve * 2 >= budget) {
+    reserve = budget / 4;
+  }
+  const char *floor = reinterpret_cast<const char *>(low) + reserve;
+  exec.nativeStackFloor_ = floor < sp ? floor : nullptr;
 #elif defined(__APPLE__)
   // Darwin's pthread_get_stackaddr_np returns the stack boundary at the
   // high end for some thread shapes; pick whichever end brackets the
@@ -280,8 +299,8 @@ void VM::RecordNativeStackFloor(VMExec &exec) {
   const size_t stackSize = pthread_get_stacksize_np(pthread_self());
 #pragma clang diagnostic pop
   const char *stackLow = nullptr;
+  const char *sp = reinterpret_cast<const char *>(__builtin_frame_address(0));
   if (stackAddr != nullptr && stackSize > 0) {
-    const char *sp = reinterpret_cast<const char *>(__builtin_frame_address(0));
     const char *asLow = static_cast<const char *>(stackAddr);
     const char *asHighBase = static_cast<const char *>(stackAddr) - stackSize;
     if (sp >= asLow && sp < asLow + stackSize) {
@@ -290,7 +309,12 @@ void VM::RecordNativeStackFloor(VMExec &exec) {
       stackLow = asHighBase;
     }
   }
-  exec.nativeStackFloor_ = stackLow != nullptr ? stackLow + kNativeStackReserveBytes : nullptr;
+  // If the OS reports a stack size smaller than the reserve (ulimit changes,
+  // long-lived thread quirks), the derived floor would sit ABOVE the current
+  // frame and the guard would fire at every depth. Fall back to the per-level
+  // depth cap instead of a false breach.
+  const char *darwinFloor = stackLow != nullptr ? stackLow + kNativeStackReserveBytes : nullptr;
+  exec.nativeStackFloor_ = (darwinFloor != nullptr && darwinFloor < sp) ? darwinFloor : nullptr;
 #else
   pthread_attr_t attr;
   if (pthread_getattr_np(pthread_self(), &attr) != 0) {
@@ -301,8 +325,10 @@ void VM::RecordNativeStackFloor(VMExec &exec) {
   size_t stackSize = 0;
   pthread_attr_getstack(&attr, &stackBase, &stackSize);
   pthread_attr_destroy(&attr);
-  exec.nativeStackFloor_ =
+  const char *sp = reinterpret_cast<const char *>(__builtin_frame_address(0));
+  const char *linuxFloor =
     stackBase != nullptr ? static_cast<const char *>(stackBase) + kNativeStackReserveBytes : nullptr;
+  exec.nativeStackFloor_ = (linuxFloor != nullptr && linuxFloor < sp) ? linuxFloor : nullptr;
 #endif
 }
 
