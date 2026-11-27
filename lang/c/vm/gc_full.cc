@@ -585,13 +585,36 @@ void GcCollector::SweepPhase() {
     }
     cur = next;
   }
+  // Objects already parked in the finalize queue are owned by that queue's
+  // retained unit. They can still be named as sweep candidates in cycle
+  // mode (the automatic trial-deletion round does not consult the mark
+  // roots); freeing one here would leave the queue holding a dead slot.
+  // Pull them out before the pin pass and leave their refcount untouched.
+  std::vector<GcHeader *> alreadyQueued;
+  for (auto it = toFree.begin(); it != toFree.end();) {
+    GcHeader *h = *it;
+    if (h->type == GcType_Object && (h->sweepGrace.load(std::memory_order_relaxed) & kPendingFinalizeFlag) != 0) {
+      alreadyQueued.push_back(h);
+      it = toFree.erase(it);
+      continue;
+    }
+    ++it;
+  }
+  // Pin all objects' refcounts before calling finalizers. A finalizer may modify
+  // attributes, dropping the last RC reference to another object already in toFree.
+  // Without pinning, GcUnref would recursively FreeObject that object, and the
+  // subsequent UnrefChildSlots/FreeObject passes would operate on freed memory.
+  for (auto *obj : toFree) {
+    obj->refcount.store(0x7FFFFFFF, std::memory_order_relaxed);
+  }
   // Method-form __finalize members cannot run their ALang method inside the
   // barrier round: extract them from the pass and park the whole cascade
-  // behind the finalize queue's retained unit. Their attribute slots stay
-  // intact for the method body, their children stay alive through the
-  // ordinary slot units (the queue's unit plus every slot unit keeps the
-  // subgraph above rc 0, so no later pass condemns a partner), and the
-  // drain runs the method at the next mutator safe point.
+  // behind the finalize queue's retained unit. The extraction runs AFTER the
+  // pin pass: the members carry the sweep pin while their dead partner slots
+  // are cleared below, so no GcUnref can drive a partner to zero and free it
+  // ahead of the toFree pass. Their remaining attribute slots keep the live
+  // children alive through the ordinary slot units; the drain runs the method
+  // at the next mutator safe point.
   std::vector<GcHeader *> finalizeMembers;
   if (vm_ != nullptr) {
     const uint32_t finalizeKey = vm_->InternName("__finalize");
@@ -610,12 +633,20 @@ void GcCollector::SweepPhase() {
       ++it;
     }
   }
-  // Pin all objects' refcounts before calling finalizers. A finalizer may modify
-  // attributes, dropping the last RC reference to another object already in toFree.
-  // Without pinning, GcUnref would recursively FreeObject that object, and the
-  // subsequent UnrefChildSlots/FreeObject passes would operate on freed memory.
-  for (auto *obj : toFree) {
-    obj->refcount.store(0x7FFFFFFF, std::memory_order_relaxed);
+  // A member's slots may name partners this round condemns even though the
+  // partner's refcount stayed positive: the sweep verdict overrides the slot
+  // units. Clear exactly those slots before queueing. Leaving them would let
+  // the drained method read a freed object and let the completion cascade
+  // unref a freed slot (the dead-object bust). The EndSweep queue face
+  // applies the same rule through DeferSweepFinalize.
+  if (!finalizeMembers.empty() || !alreadyQueued.empty()) {
+    std::unordered_set<GcHeader *> deadPartners(toFree.begin(), toFree.end());
+    for (GcHeader *h : finalizeMembers) {
+      ClearDeadPartnerSlots(h, deadPartners);
+    }
+    for (GcHeader *h : alreadyQueued) {
+      ClearDeadPartnerSlots(h, deadPartners);
+    }
   }
   // Release the borrow-pinned data children's entry slots NOW, while every
   // toFree member carries its sweep pin: entries into condemned members unref
@@ -680,7 +711,16 @@ void GcCollector::SweepPhase() {
   // would re-enter the next round's verdict pass as a permanent Ambiguous.
   for (GcHeader *h : finalizeMembers) {
     h->refcount.store(0, std::memory_order_relaxed);
-    h->sweepGrace.fetch_and(~(kSweepGraceCounterMask | kSweepKeepFlag), std::memory_order_relaxed);
+    // Also clear a residual deferred-destroy ticket: the queue now owns the
+    // member's one unit, and GcRef's dead-reference probe treats
+    // (rc==0 && kDestroyDeferredFlag) as a resurrect attempt. The birth pin
+    // is cleared for the same ownership reason: cycle-mode newborns carry a
+    // registry entry whose prune would otherwise release a pin unit that the
+    // normalization above already discarded, driving the queued member to
+    // zero and freeing it under the finalize queue.
+    h->sweepGrace.fetch_and(
+      ~(kSweepGraceCounterMask | kSweepKeepFlag | kDestroyDeferredFlag | kBirthPinFlag | kCandidateFlag),
+      std::memory_order_relaxed);
     EnqueueFinalizeEntry(h);
   }
   lastSweepFreed_ = toFree.size();

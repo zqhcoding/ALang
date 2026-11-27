@@ -125,6 +125,14 @@ void VM::ForEachRootSlot(Sink &&sink) {
     sink.Header(t);
   }
 
+  // Deferred method-finalize entries (queued and the one draining now): the
+  // queue's retained GcRef unit only stops the refcount path, so a
+  // mark-sweep round triggered before the finalizer runs (or from inside its
+  // body) would otherwise condemn the object and free it under the drain.
+  for (GcHeader *h : GcCollector::instance().SnapshotPendingFinalizeRoots()) {
+    sink.Header(h);
+  }
+
   // All frames in E().frameStack_, not just [0, E().frameDepth_): stale
   // frames still hold references until PushFrame's reset releases them.
   ForEachFrameStackSlot(E().frameStack_, sink);

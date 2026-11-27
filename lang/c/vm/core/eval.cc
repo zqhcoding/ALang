@@ -439,6 +439,50 @@ void VM::RunMethodFinalizer(Object *obj, ssize_t codeIndex, Object *module, Upva
   if (codeIndex < 0 || static_cast<size_t>(codeIndex) >= codes_.size()) {
     return;
   }
+  // The finalize queue drains at mutator safe points, and the slice-entry
+  // point runs before the coroutine's frames are swapped in: frameDepth_ is
+  // zero there. CallFunctionAndReturn needs a caller frame below the callee
+  // both for the return-value landing slot and for InstReturnVal's depth-1
+  // module-return branch, so install a throwaway base frame for the call.
+  // Pool execs get the same base frame permanently from EnsureExecBound; the
+  // main exec has none between slices.
+  bool pushedBase = false;
+  if (E().frameDepth_ == 0) {
+    if (E().frameStack_.empty()) {
+      E().frameStack_.resize(1);
+    }
+    E().frameStack_[0] = Frame();
+    Frame &base = E().frameStack_[0];
+    base.type = CodeModule;
+    base.code = 0;
+    base.instsBase = nullptr;
+    base.instsCount = 0;
+    base.pc = 0;
+    E().frameDepth_ = 1;
+    E().frame_ = &base;
+    E().ip_ = nullptr;
+    E().ipEnd_ = nullptr;
+    pushedBase = true;
+  }
+  struct FinalizerBaseGuard {
+    VMExec *e;
+    bool active;
+    ~FinalizerBaseGuard() {
+      if (!active) {
+        return;
+      }
+      // Drop the whole temporary stack: the base and the callee frame are
+      // both synthetic to this depth-0 call, and the callee's vars still hold
+      // the dying object as self. Leaving that stale frame in the stack would
+      // keep a dangling reference alive after the finalize queue frees the
+      // object.
+      e->frameStack_.clear();
+      e->frameDepth_ = 0;
+      e->frame_ = nullptr;
+      e->ip_ = nullptr;
+      e->ipEnd_ = nullptr;
+    }
+  } baseGuard{&E(), pushedBase};
   std::vector<Slot> callArgs;
   // Class-declared method code receives the dying object as self in
   // vars[0] (the same binding the inline method dispatch does); a closure

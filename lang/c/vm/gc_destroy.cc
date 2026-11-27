@@ -56,7 +56,7 @@ void GcCollector::DeferFree(GcHeader *h) {
 // owner's rc-destroy was claim-deferred). Unrefing freed memory is the
 // dead-object bust family; the ref is moot anyway (the target's memory is
 // gone), so the release degrades to clearing the slot.
-thread_local std::unordered_set<GcHeader *> *t_endSweepDeadSet = nullptr;
+thread_local const std::unordered_set<GcHeader *> *t_endSweepDeadSet = nullptr;
 
 void GcCollector::EndSweep() {
   std::vector<DeferredFreeEntry> pending;
@@ -705,7 +705,7 @@ void GcCollector::EnqueueFinalizeEntry(GcHeader *h) {
   GcRef(h);
   {
     std::lock_guard<std::mutex> lock(finalizeMutex_);
-    pendingFinalizes_.push_back(h);
+    pendingFinalizes_.push_back(FinalizeEntry{h, CandidateGenOf(h)});
   }
   pendingFinalizeCount_.fetch_add(1, std::memory_order_release);
 }
@@ -779,10 +779,22 @@ bool GcCollector::DeferSweepFinalize(GcHeader *obj, const std::unordered_set<GcH
   }
   // This entry's slots may name partners the round's sweep already freed
   // (mark-sweep condemnation overrides the slot units). Clear exactly those
-  // slots before queueing: the queued method must not read freed partners,
-  // and the completion cascade's UnrefChildSlots must not unref them. The
-  // dead-set is active (t_endSweepDeadSet), so ReleaseChildSlot degrades to
-  // a clear for dead targets and leaves live slots untouched.
+  // slots before queueing so the queued method never reads a freed partner
+  // and the completion cascade's UnrefChildSlots never unrefs one.
+  ClearDeadPartnerSlots(obj, dead);
+  EnqueueFinalizeEntry(obj);
+  return false;
+}
+
+void GcCollector::ClearDeadPartnerSlots(GcHeader *obj, const std::unordered_set<GcHeader *> &dead) {
+  auto *o = reinterpret_cast<Object *>(obj);
+  // ReleaseChildSlot degrades to a clear for targets in the active dead set
+  // and leaves live slots (and their units) untouched. The EndSweep drain
+  // installs the round set for its whole loop; the full-mode extraction
+  // calls this helper directly, so install the set around the walk here and
+  // restore whatever was active before.
+  const std::unordered_set<GcHeader *> *previous = t_endSweepDeadSet;
+  t_endSweepDeadSet = &dead;
   o->attrs.ForEach([&dead, obj](uint32_t, Slot &val) {
     const SlotType t = val.Type();
     if (t == SlotFunction || t == SlotGraph || t == SlotClass) {
@@ -803,8 +815,20 @@ bool GcCollector::DeferSweepFinalize(GcHeader *obj, const std::unordered_set<GcH
       ReleaseChildSlot(v);
     }
   }
-  EnqueueFinalizeEntry(obj);
-  return false;
+  t_endSweepDeadSet = previous;
+}
+
+std::vector<GcHeader *> GcCollector::SnapshotPendingFinalizeRoots() {
+  std::lock_guard<std::mutex> lock(finalizeMutex_);
+  std::vector<GcHeader *> roots;
+  roots.reserve(pendingFinalizes_.size() + inflightFinalizes_.size());
+  for (const FinalizeEntry &e : pendingFinalizes_) {
+    roots.push_back(e.header);
+  }
+  for (const FinalizeEntry &e : inflightFinalizes_) {
+    roots.push_back(e.header);
+  }
+  return roots;
 }
 
 void GcCollector::DrainPendingFinalizes() {
@@ -817,13 +841,38 @@ void GcCollector::DrainPendingFinalizes() {
   if (SweepInProgress()) {
     return;
   }
-  std::vector<GcHeader *> pending;
   {
     std::lock_guard<std::mutex> lock(finalizeMutex_);
-    pending.swap(pendingFinalizes_);
+    // A finalizer body may reach a safe point that asks for another drain.
+    // The active drain already owns the entries; re-entering would run user
+    // code recursively over the same vector.
+    if (finalizeDrainActive_) {
+      return;
+    }
+    finalizeDrainActive_ = true;
+    inflightFinalizes_.insert(inflightFinalizes_.end(), pendingFinalizes_.begin(), pendingFinalizes_.end());
+    pendingFinalizes_.clear();
     pendingFinalizeCount_.store(0, std::memory_order_release);
   }
-  for (GcHeader *h : pending) {
+  struct DrainGuard {
+    GcCollector *gc;
+    ~DrainGuard() {
+      std::lock_guard<std::mutex> lock(gc->finalizeMutex_);
+      gc->inflightFinalizes_.clear();
+      gc->finalizeDrainActive_ = false;
+    }
+  } drainGuard{this};
+
+  while (true) {
+    FinalizeEntry entry;
+    {
+      std::lock_guard<std::mutex> lock(finalizeMutex_);
+      if (inflightFinalizes_.empty()) {
+        break;
+      }
+      entry = inflightFinalizes_.back();
+    }
+    GcHeader *h = entry.header;
     // Stale-entry gate FIRST, before any header touch (the probes read
     // shadow/canary only, never live-slot semantics): a finalizer run
     // earlier in this same drain may have dropped the last real reference
@@ -833,13 +882,32 @@ void GcCollector::DrainPendingFinalizes() {
     if (memdbg::MemDebugOn() || memdbg::DeadRefOn()) {
       uint64_t canary = 0;
       if (lang::vm::SafeReadQword(reinterpret_cast<uintptr_t>(h) + 8, &canary) && slab().DeadRefCanaryHit(h, &canary)) {
+        std::lock_guard<std::mutex> lock(finalizeMutex_);
+        inflightFinalizes_.pop_back();
         continue;
       }
+    }
+    // ASan shadow probe before the generation read: an unreused freed slot
+    // is poison-sealed from offset 8, and CandidateGenOf reads offset 10.
+    if (memdbg::MemDebugOn() && slab().AsanProbeRangePublic(reinterpret_cast<char *>(h) + 8, sizeof(uint64_t))) {
+      std::lock_guard<std::mutex> lock(finalizeMutex_);
+      inflightFinalizes_.pop_back();
+      continue;
+    }
+    // Generation belt: the same retire rule the deferred-free drain applies.
+    // A mismatch means the slot was freed (and possibly reused) after this
+    // entry was queued; its retained unit was absorbed by that free.
+    if (CandidateGenOf(h) != entry.gen) {
+      std::lock_guard<std::mutex> lock(finalizeMutex_);
+      inflightFinalizes_.pop_back();
+      continue;
     }
     // Liveness ticket: FreeObject clears the flag, so a cleared flag names
     // an object that died outside this drain's ownership - skip it (the
     // unit it carried was absorbed by whatever freed it).
     if ((h->sweepGrace.load(std::memory_order_relaxed) & kPendingFinalizeFlag) == 0) {
+      std::lock_guard<std::mutex> lock(finalizeMutex_);
+      inflightFinalizes_.pop_back();
       continue;
     }
     auto *o = reinterpret_cast<Object *>(h);
@@ -848,6 +916,13 @@ void GcCollector::DrainPendingFinalizes() {
     Object *module = nullptr;
     Upvalue **upvalues = nullptr;
     if (vm_->ResolveFinalizer(o, key, codeIndex, module, upvalues) == 2) {
+      // Method finalizers are user code on the finalize queue's object. A
+      // collection started from inside the body (an allocation crossing the
+      // threshold) would run the cycle verdict over the very object being
+      // finalized; the queue's rc unit is not an external margin the trial
+      // deletion honors. Defer rounds for the duration, the same discipline
+      // the native-finalizer path uses.
+      GcGuard finalizeGuard;
       try {
         vm_->RunMethodFinalizer(o, codeIndex, module, upvalues);
       } catch (const Exception &) {
@@ -858,6 +933,12 @@ void GcCollector::DrainPendingFinalizes() {
       } catch (...) {
         std::fprintf(stderr, "[FATAL] method finalizer failed: unknown error\n");
       }
+    }
+    // Retire the inflight root BEFORE the completion unref: a round cannot
+    // run between these two operations, and the unref may free the object.
+    {
+      std::lock_guard<std::mutex> lock(finalizeMutex_);
+      inflightFinalizes_.pop_back();
     }
     // Drop the queue's retained unit: the completion cascade runs
     // (FinalizeOrDefer sees the still-standing flag, skips the re-queue,

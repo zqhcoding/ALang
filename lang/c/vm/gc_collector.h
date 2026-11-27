@@ -635,9 +635,22 @@ class GcCollector {
   // (degrade-to-clear via the active t_endSweepDeadSet) before the cascade
   // parks. Returns false when the caller must cascade inline (native form).
   bool DeferSweepFinalize(GcHeader *obj, const std::unordered_set<GcHeader *> &dead);
+  // Clear the attribute slots of one parked finalize member that point into
+  // the round's dead set. Shared by the EndSweep drain and the full-mode
+  // sweep extraction, so both queue faces apply the same discipline: the
+  // queued method must never read a partner this round freed, and the
+  // completion cascade must not unref it either. Live targets keep their
+  // slot units untouched.
+  void ClearDeadPartnerSlots(GcHeader *obj, const std::unordered_set<GcHeader *> &dead);
   // Drain entries queued by FinalizeOrDefer. Must run OUTSIDE any barrier
   // window (it executes ALang code); no-op when nothing is queued.
   void DrainPendingFinalizes();
+  // Mark-root snapshot for the finalize pipeline: entries waiting in the
+  // queue and the entry currently being drained. Their retained GcRef units
+  // only stop the refcount path; a mark-sweep round ignores rc and would
+  // otherwise free a queued member before its finalizer runs (the drain then
+  // unrefs a dead slot).
+  std::vector<GcHeader *> SnapshotPendingFinalizeRoots();
   // Teardown helper: enqueue every still-live object carrying a method-form
   // __finalize so the drain runs their finalizers while the heap is fully
   // coherent, before ReleaseAll's wholesale pass. The drain must run after
@@ -1367,8 +1380,23 @@ class GcCollector {
   // batching like the data-release pipeline. pendingFinalizeCount_ mirrors
   // pendingFinalizes_ size for the lock-free "anything to do?" check on the
   // per-slice and per-collect hot paths.
+  // The queue carries the slot generation captured at enqueue time, the same
+  // ABA belt the deferred-free drain uses: FreeObject bumps the generation,
+  // so an entry whose header generation no longer matches names a slot that
+  // was freed (and possibly reused) after it was queued, and must retire
+  // without a dispatch.
+  struct FinalizeEntry {
+    GcHeader *header;
+    uint16_t gen;
+  };
   std::mutex finalizeMutex_;
-  std::vector<GcHeader *> pendingFinalizes_;
+  std::vector<FinalizeEntry> pendingFinalizes_;
+  // Entries moved out of the queue for the active drain. Kept visible to the
+  // mark-root snapshot until each entry's finalizer has run: a GC round
+  // triggered from inside the finalizer body must not free the object being
+  // finalized or the siblings still waiting in this drain.
+  std::vector<FinalizeEntry> inflightFinalizes_;
+  bool finalizeDrainActive_{false};
   std::atomic<size_t> pendingFinalizeCount_{0};
   // Census for the condemnation passes that keep the native inline behavior
   // (island members, EndSweep-drain entries whose partners this round
