@@ -156,6 +156,7 @@ void TraceRecorder::Start(size_t codeIndex, size_t pc) {
   constRefMap_.clear();
   stackRefMap_.clear();
   subscriptOperandRefs_.clear();
+  consumedOperandReused_ = false;
   sideExits_.clear();
   // Exit id 0 is reserved as the "no exit" sentinel: the compilers test
   // `exitId != 0` to decide whether an overflow/type guard exists, so the
@@ -210,6 +211,7 @@ void TraceRecorder::Abort(const char *reason) {
   constRefMap_.clear();
   stackRefMap_.clear();
   subscriptOperandRefs_.clear();
+  consumedOperandReused_ = false;
   recInsts_.clear();
   sideExits_.clear();
   nextSideExitId_ = 1;
@@ -256,6 +258,10 @@ IrNode &TraceRecorder::AddNode(IrOpcode opcode, IrType resultType, IrRef a, IrRe
                                double constFloatVal, uint32_t localIndex, ssize_t runtimeFuncId, uint32_t guardId,
                                uint32_t exitId, size_t jumpTarget, JitSlotType expectedSlotType, size_t srcPc,
                                size_t srcCodeIndex) {
+  if (recording_ && ((a.id != 0 && subscriptOperandRefs_.count(a.id) != 0) ||
+                     (b.id != 0 && subscriptOperandRefs_.count(b.id) != 0))) {
+    consumedOperandReused_ = true;
+  }
   IrNode node;
   node.opcode = opcode;
   node.resultType = resultType;
@@ -1072,6 +1078,18 @@ bool TraceRecorder::TryInlineMethod(const compiler::Code &calleeCode, size_t cal
 }
 
 bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
+  if (!recording_) {
+    return false;
+  }
+  const bool ok = RecordInstructionImpl(inst, offset);
+  if (ok && consumedOperandReused_) {
+    Abort("load_subscript.consumed_operand");
+    return false;
+  }
+  return ok;
+}
+
+bool TraceRecorder::RecordInstructionImpl(const InstCall &inst, ssize_t offset) {
   if (!recording_) {
     return false;
   }
@@ -2362,7 +2380,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       // the recording is sound (the interpreter keeps full semantics) and
       // the single-subscript hot-loop shape, the one that matters for
       // coverage, still compiles.
-      if (!subscriptOperandRefs_.insert(entityRef.id).second || !subscriptOperandRefs_.insert(idxRef.id).second) {
+      if (subscriptOperandRefs_.count(entityRef.id) != 0 || subscriptOperandRefs_.count(idxRef.id) != 0) {
         Abort("load_subscript.shared_operand");
         return false;
       }
@@ -2378,6 +2396,10 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
                 currentPc_, startCodeIndex_);
       }
       PushStack(resultRef);
+      // From here on these refs are consumed: any later IR node that reads
+      // them sees a register the compiled load has overwritten.
+      subscriptOperandRefs_.insert(entityRef.id);
+      subscriptOperandRefs_.insert(idxRef.id);
       ++traceLength_;
       return true;
     }

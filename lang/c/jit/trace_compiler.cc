@@ -1871,10 +1871,12 @@ void TraceCompiler::CompileLoadSubscriptInt(const IrNode &node, IrRef result) {
 
   auto &offs = GetJitObjectOffsets();
 
-  // Load obj->listData
-  emitter_.EmitMovRegMem(entityReg, entityReg, static_cast<int32_t>(offs.listDataOff));
+  // Load obj->listData into R11 (emitter-reserved scratch, never an IR reg):
+  // the operand registers stay untouched so a later consumer of the entity or
+  // index ref reads the same value the interpreter would.
+  emitter_.EmitMovRegMem(X86Emitter::R11, entityReg, static_cast<int32_t>(offs.listDataOff));
   // Guard: listData != null (side exit if null)
-  emitter_.EmitCmpRegImm32(entityReg, 0);
+  emitter_.EmitCmpRegImm32(X86Emitter::R11, 0);
   size_t patchOffset = emitter_.CurrentOffset() + 2;
   emitter_.EmitJcc(0x04, 0);
   guardPatches_.push_back({patchOffset, node.exitId});
@@ -1882,24 +1884,29 @@ void TraceCompiler::CompileLoadSubscriptInt(const IrNode &node, IrRef result) {
     sideExitOffsets_.resize(node.exitId + 1, 0);
   }
 
-  // Load listData->elements.data() (vector data pointer at offset elementsDataOff)
-  // after capturing the vector's end pointer (both read listData, which the
-  // second load overwrites).
-  emitter_.EmitMovRegMem(X86Emitter::R11, entityReg, static_cast<int32_t>(offs.elementsSizeOff));
-  emitter_.EmitMovRegMem(entityReg, entityReg, static_cast<int32_t>(offs.elementsDataOff));
+  // R10 = vector end, R11 = elements.data(). Both read listData, so the
+  // second load overwrites the first scratch register.
+  emitter_.EmitMovRegMem(X86Emitter::R10, X86Emitter::R11, static_cast<int32_t>(offs.elementsSizeOff));
+  emitter_.EmitMovRegMem(X86Emitter::R11, X86Emitter::R11, static_cast<int32_t>(offs.elementsDataOff));
 
-  // Compute address: elements.data() + index * sizeof(Slot) + slotDataOff
-  emitter_.EmitMovRegImm32(resultReg, kSlotSize);
-  emitter_.EmitImulRegReg(resultReg, indexReg);
-  emitter_.EmitAddRegReg(resultReg, entityReg);
+  // Compute address: elements.data() + index * sizeof(Slot) + slotDataOff.
+  emitter_.EmitMovRegReg(resultReg, indexReg);
+  emitter_.EmitShlRegImm8(resultReg, 3);
+  emitter_.EmitAddRegReg(resultReg, X86Emitter::R11);
   // Bounds guard: the recorded index was in range, but the list may have
   // shrunk (or been reassigned to a shorter list) between record time and
   // any later replay - an element address at or past the vector's end
   // pointer must side-exit instead of reading out of bounds. The unsigned
   // compare also catches wrapped negative offsets.
-  emitter_.EmitCmpRegReg(resultReg, X86Emitter::R11);
+  emitter_.EmitCmpRegReg(resultReg, X86Emitter::R10);
   size_t boundsPatch = emitter_.CurrentOffset() + 2;
   emitter_.EmitJcc(0x03, 0);
+  guardPatches_.push_back({boundsPatch, node.exitId});
+  // Lower bound: a replay-time negative index addresses before
+  // elements.data(); the interpreter's negative-index semantics run there.
+  emitter_.EmitCmpRegReg(resultReg, X86Emitter::R11);
+  boundsPatch = emitter_.CurrentOffset() + 2;
+  emitter_.EmitJcc(0x02, 0);
   guardPatches_.push_back({boundsPatch, node.exitId});
   // Add slotDataOff (0 for NaN-boxed slots)
   emitter_.EmitAddRegImm32(resultReg, static_cast<int32_t>(offs.slotDataOff));
@@ -1920,10 +1927,15 @@ void TraceCompiler::CompileLoadSubscriptFloat(const IrNode &node, IrRef result) 
 
   auto &offs = GetJitObjectOffsets();
 
-  // Load obj->listData
-  emitter_.EmitMovRegMem(entityReg, entityReg, static_cast<int32_t>(offs.listDataOff));
+  // RAX is the instruction's scratch address register. Preserve its prior
+  // value: it can be an IR operand register, and every guard below shares
+  // this one push (the side-exit stub's fixup covers them uniformly).
+  emitter_.EmitPushReg(X86Emitter::RAX);
+  // Load obj->listData into R11 (reserved scratch): the operand registers
+  // stay untouched.
+  emitter_.EmitMovRegMem(X86Emitter::R11, entityReg, static_cast<int32_t>(offs.listDataOff));
   // Guard: listData != null
-  emitter_.EmitCmpRegImm32(entityReg, 0);
+  emitter_.EmitCmpRegImm32(X86Emitter::R11, 0);
   size_t patchOffset2 = emitter_.CurrentOffset() + 2;
   emitter_.EmitJcc(0x04, 0);
   guardPatches_.push_back({patchOffset2, node.exitId});
@@ -1931,24 +1943,27 @@ void TraceCompiler::CompileLoadSubscriptFloat(const IrNode &node, IrRef result) 
     sideExitOffsets_.resize(node.exitId + 1, 0);
   }
 
-  // Load the vector's end pointer and then elements.data() (both read
-  // listData, which the second load overwrites).
-  emitter_.EmitMovRegMem(X86Emitter::R11, entityReg, static_cast<int32_t>(offs.elementsSizeOff));
-  emitter_.EmitMovRegMem(entityReg, entityReg, static_cast<int32_t>(offs.elementsDataOff));
+  // R10 = vector end, R11 = elements.data().
+  emitter_.EmitMovRegMem(X86Emitter::R10, X86Emitter::R11, static_cast<int32_t>(offs.elementsSizeOff));
+  emitter_.EmitMovRegMem(X86Emitter::R11, X86Emitter::R11, static_cast<int32_t>(offs.elementsDataOff));
 
-  // Compute address: use resultXmm's temp GP reg for address calculation
-  // We need a temp GP reg for address calculation. Use RAX as scratch.
-  emitter_.EmitPushReg(X86Emitter::RAX);
-  emitter_.EmitMovRegImm32(X86Emitter::RAX, kSlotSize);
-  emitter_.EmitImulRegReg(X86Emitter::RAX, indexReg);
-  emitter_.EmitAddRegReg(X86Emitter::RAX, entityReg);
+  // Compute the element address in RAX. If RAX aliases the index operand the
+  // original value is on the stack and restored at the end.
+  emitter_.EmitMovRegReg(X86Emitter::RAX, indexReg);
+  emitter_.EmitShlRegImm8(X86Emitter::RAX, 3);
+  emitter_.EmitAddRegReg(X86Emitter::RAX, X86Emitter::R11);
   // Bounds guard (see CompileLoadSubscriptInt): an element address at or
   // past the vector's end pointer side-exits; the unsigned compare also
   // catches wrapped negative offsets. RAX is already pushed, so the side
   // exit's stack fixup covers this branch too.
-  emitter_.EmitCmpRegReg(X86Emitter::RAX, X86Emitter::R11);
+  emitter_.EmitCmpRegReg(X86Emitter::RAX, X86Emitter::R10);
   size_t boundsPatch2 = emitter_.CurrentOffset() + 2;
   emitter_.EmitJcc(0x03, 0);
+  guardPatches_.push_back({boundsPatch2, node.exitId});
+  // Lower bound: see CompileLoadSubscriptInt.
+  emitter_.EmitCmpRegReg(X86Emitter::RAX, X86Emitter::R11);
+  boundsPatch2 = emitter_.CurrentOffset() + 2;
+  emitter_.EmitJcc(0x02, 0);
   guardPatches_.push_back({boundsPatch2, node.exitId});
   emitter_.EmitAddRegImm32(X86Emitter::RAX, static_cast<int32_t>(offs.slotDataOff));
 
@@ -1956,19 +1971,18 @@ void TraceCompiler::CompileLoadSubscriptFloat(const IrNode &node, IrRef result) 
   // top16 >= 0xFFF0 means a NaN-boxed non-float; top16 == 0x7FFC is the
   // heap-boxed int64 encoding - reading either as raw double bits returns
   // garbage. Deopt to the interpreter instead.
-  emitter_.EmitMovRegMem(X86Emitter::R11, X86Emitter::RAX, 0);
-  emitter_.EmitShrRegImm8(X86Emitter::R11, 48);
-  emitter_.EmitCmpRegImm32(X86Emitter::R11, static_cast<int32_t>(lang::vm::Slot::kTagHigh >> 48));
+  emitter_.EmitMovRegMem(X86Emitter::R10, X86Emitter::RAX, 0);
+  emitter_.EmitShrRegImm8(X86Emitter::R10, 48);
+  emitter_.EmitCmpRegImm32(X86Emitter::R10, static_cast<int32_t>(lang::vm::Slot::kTagHigh >> 48));
   size_t typePatch = emitter_.CurrentOffset() + 2;
   emitter_.EmitJcc(0x03, 0);
   guardPatches_.push_back({typePatch, node.exitId});
-  emitter_.EmitCmpRegImm32(X86Emitter::R11, static_cast<int32_t>(lang::vm::Slot::kTagInt64Box >> 48));
+  emitter_.EmitCmpRegImm32(X86Emitter::R10, static_cast<int32_t>(lang::vm::Slot::kTagInt64Box >> 48));
   typePatch = emitter_.CurrentOffset() + 2;
   emitter_.EmitJcc(0x04, 0);
   guardPatches_.push_back({typePatch, node.exitId});
-  // Both type guards above fire with the single RAX push still live (the
-  // element address is re-derived from it after the checks) - the side-exit
-  // stub must discard it before its register pops.
+  // Every guard in this sequence fires with the single RAX push still live;
+  // the side-exit stub discards it before its register pops.
   exitStackFixup_[node.exitId] = 8;
 
   // Load float value from NaN-boxed slot at computed address

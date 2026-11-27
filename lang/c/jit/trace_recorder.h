@@ -40,6 +40,11 @@ struct TraceRecorder {
   // second subscript naming the same ref would read clobbered register
   // state (see the load_subscript recording note).
   std::unordered_set<uint32_t> subscriptOperandRefs_;
+  // Set when a later IR node consumes one of the refs above. The compiled
+  // subscript load treats those operand registers as scratch, so the trace
+  // must be discarded (the interpreter keeps full semantics) instead of
+  // letting the poisoned register value flow into the next consumer.
+  bool consumedOperandReused_{false};
 
   // Per-instruction recording stream (entry-frame instructions only, one
   // entry per dispatched instruction): the bytecode pc of the instruction,
@@ -121,6 +126,7 @@ struct TraceRecorder {
   void Abort(const char *reason = "unspecified");
   size_t SafeResumePc();
   bool RecordInstruction(const InstCall &inst, ssize_t offset);
+  bool RecordInstructionImpl(const InstCall &inst, ssize_t offset);
   Trace Finish();
 
   // True while the observed instruction belongs to the frame recording

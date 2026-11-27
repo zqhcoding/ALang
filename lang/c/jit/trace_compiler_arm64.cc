@@ -1382,6 +1382,12 @@ void TraceCompilerArm64::CompileLoadSubscriptInt(const IrNode &node, IrRef resul
   patchInsn = codeBuf_.size();
   emitter_.EmitBcond(Arm64Emitter::COND_CS, 0);
   guardPatches_.push_back({patchInsn, node.exitId});
+  // Lower bound: a replay-time negative index wraps below the vector's
+  // begin pointer; the interpreter's negative-index semantics run there.
+  emitter_.EmitCmpRegReg(resultReg, entityReg);
+  patchInsn = codeBuf_.size();
+  emitter_.EmitBcond(Arm64Emitter::COND_CC, 0);
+  guardPatches_.push_back({patchInsn, node.exitId});
   emitter_.EmitAddRegRegImm(resultReg, resultReg, static_cast<int32_t>(offs.slotDataOff));
 
   // Load the NaN-boxed slot data and decode int (sign-extend 47-bit)
@@ -1431,6 +1437,12 @@ void TraceCompilerArm64::CompileLoadSubscriptFloat(const IrNode &node, IrRef res
   emitter_.EmitCmpRegReg(indexReg, Arm64Emitter::X17);
   patchInsn = codeBuf_.size();
   emitter_.EmitBcond(Arm64Emitter::COND_CS, 0);
+  guardPatches_.push_back({patchInsn, node.exitId});
+  // Lower bound: see CompileLoadSubscriptInt. entityReg still holds the
+  // vector's begin pointer here.
+  emitter_.EmitCmpRegReg(indexReg, entityReg);
+  patchInsn = codeBuf_.size();
+  emitter_.EmitBcond(Arm64Emitter::COND_CC, 0);
   guardPatches_.push_back({patchInsn, node.exitId});
   emitter_.EmitAddRegRegImm(indexReg, indexReg, static_cast<int32_t>(offs.slotDataOff));
 
