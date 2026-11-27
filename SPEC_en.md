@@ -15166,7 +15166,7 @@ Order of decision: first the unconditional denials (`--no-*`, one per capability
 
 Path-rule hard constraints: every path is symlink-resolved (weakly_canonical) before comparing against rules; deny rules always win over allow rules; directory prefixes match by path segment (`/data` does not match `/database`).
 
-Host rules: `--allow-net=example.com` matches exactly; `.example.com` matches any subdomain; URL/host:port endpoints are stripped of scheme/path/port before comparison.
+Host rules: `--allow-net=example.com` matches exactly; `.example.com` matches any subdomain; URL/host:port endpoints are stripped of scheme/path/port before comparison. `udpSendTo(handle, data, host, port)` judges the destination host in its third slot (not the bound handle in the first), so destination grants and deny rules govern UDP sends.
 
 Denial throws a catchable `CapabilityError` (§8.3.5.15) carrying `.capability` and `.resource`. Audit mode (`--permission-audit`) does not deny; it emits one structured event line to stderr:
 

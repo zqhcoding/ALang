@@ -15241,7 +15241,7 @@ os.unsetEnv("MY_VAR")             # 删除环境变量
 
 路径规则硬约束：所有路径先做符号链接解析（weakly_canonical）再与规则比较，deny 规则永远优先于 allow；目录前缀按路径段匹配（`/data` 不匹配 `/database`）。
 
-主机规则：`--allow-net=example.com` 精确匹配，`.example.com` 后缀匹配任意子域；URL/host:port 形态的端点先剥离 scheme/path/port 再比较。
+主机规则：`--allow-net=example.com` 精确匹配，`.example.com` 后缀匹配任意子域；URL/host:port 形态的端点先剥离 scheme/path/port 再比较。`udpSendTo(handle, data, host, port)` 判定的资源是第三槽的目的 host（不是首槽的绑定句柄），因此目的 host 的授予与拒绝清单对 UDP 发送生效。
 
 拒绝抛可捕获的 `CapabilityError`（见 §8.3.5.15），携带 `.capability` 与 `.resource`。审计模式（`--permission-audit`）不拒绝，改为向 stderr 输出一行结构化事件：
 

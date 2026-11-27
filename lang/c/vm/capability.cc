@@ -646,8 +646,15 @@ void VM::GateNativeCallStr(const NativeFuncExt *ext, const std::vector<std::stri
     return;
   }
   if (mod == "socket") {
-    if (fn == "tcpConnect" || fn == "dnsResolve" || fn == "udpSendTo") {
+    if (fn == "tcpConnect" || fn == "dnsResolve") {
       const std::string host = HostFromEndpoint(argStr(0));
+      EnforceCapability(CheckNetHost(host, false), CapabilityKind::NetConnect, host);
+    } else if (fn == "udpSendTo") {
+      // udpSendTo(handle, data, host, port): the guarded resource is the
+      // destination host in slot 2, not the bound handle in slot 0. Judging
+      // the handle let destination-specific grants never match (every gated
+      // send denied) and --deny-net=<host> slip through under a broad allow.
+      const std::string host = HostFromEndpoint(argStr(2));
       EnforceCapability(CheckNetHost(host, false), CapabilityKind::NetConnect, host);
     } else if (fn == "tcpListen" || fn == "udpBind") {
       const std::string host = HostFromEndpoint(argStr(0));
