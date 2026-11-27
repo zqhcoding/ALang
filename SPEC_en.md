@@ -10337,6 +10337,7 @@ Edge cases:
 - `fs.copyFile` with `preserveMeta=true` applies the source's mode and atime/mtime (xattrs best-effort on POSIX)
 - `fs.copyTree` does not take `preserveMeta`; it always copies content only
 - `fs.copyFile` overwrites an existing target
+- `fs.copyFile` refuses a source and destination that resolve to the same path (including different spellings and a leaf symlink pointing at the source) with `OSError` (EINVAL, message contains "same file"): the copy opens the destination for writing before reading the source, which would truncate the shared file to empty - the refusal must happen before the destination opens
 - `fs.copyTree` recursively copies directories and files, preserving the structure; directory and file permission bits travel with the source; a non-empty existing target throws `FileExistsError`, an empty existing target is merged into
 - `fs.copyTree` copies interior symlinks AS links by default (matching `cp -R` / `rsync -a` / Node `fs.cp` / Go `os.CopyFS`): the link text is recreated at the destination (dangling links included), the link target's content is never read, so nothing outside the source tree is read and link cycles cannot arise
 - with `followLinks=true` interior symlinks are dereferenced instead: a directory link expands into a real directory, a file link copies its target's content; an unresolvable dangling link throws `OSError` (ENOENT), and a canonical-visited set refuses a link cycle with `OSError` (ELOOP) instead of recursing forever

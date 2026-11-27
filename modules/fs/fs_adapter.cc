@@ -1967,6 +1967,15 @@ LangSlot FsCopy(LangModuleApi *api, LangSlot *args, int argc) {
 
   std::string resolvedSrc = ResolvePath(args[0].value.strVal);
   std::string resolvedDst = ResolvePath(args[1].value.strVal);
+  // Same file (after resolution) must refuse BEFORE opening the destination:
+  // the copy opens dst "wb" first, which would truncate the shared file to
+  // empty through the source's own handle - silent data loss. Python and
+  // GNU cp refuse the same shape.
+  if (!resolvedSrc.empty() && resolvedSrc == resolvedDst) {
+    ThrowFsErrnoError(api, "OSError", "copyFile: source and destination are the same file", args[0].value.strVal,
+                      EINVAL);
+    return api->MakeVoid();
+  }
 
   // Check if source is a directory -- copyFile only copies files
   std::string origSrc = args[0].value.strVal;

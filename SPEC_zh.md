@@ -10385,6 +10385,7 @@ try {
 - `fs.copyFile` 传 `preserveMeta=true` 时会应用源的 mode 与 atime/mtime（POSIX 上的 xattr 尽力复制）
 - `fs.copyTree` 不接受 `preserveMeta` 参数，始终只复制内容
 - `fs.copyFile` 在目标已存在时覆盖目标
+- `fs.copyFile` 的源与目标解析后为同一路径（含不同拼写与叶子链接指向同一文件）时抛 `OSError`（EINVAL，消息含 "same file"）：先写后读的复制顺序会把共享文件截断为空，必须在打开目标前拒绝
 - `fs.copyTree` 递归复制目录和文件，保留原有的目录结构；目录与文件的权限位随源一起复制；目标已存在且为非空目录时抛 `FileExistsError`，已存在且为空目录时向其合并写入
 - `fs.copyTree` 默认把源树**内部的符号链接按链接本身复制**（与 `cp -R`/`rsync -a`/Node `fs.cp`/Go `os.CopyFS` 一致）：目标处重建链接文本（含悬空链接），不读取链接目标的内容，因此不会读到源树之外的文件，链接环路也无法产生
 - `fs.copyTree` 传 `followLinks=true` 时改为跟随内部符号链接：目录链接展开为真实目录，文件链接复制目标内容；无法解析的悬空链接抛 `OSError`（ENOENT）；按已访问目录的 canonical 集合检测环路，命中即抛 `OSError`（ELOOP），不会无限递归
