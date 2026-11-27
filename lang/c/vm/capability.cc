@@ -10,8 +10,13 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
+
+#if !defined(_WIN32)
+#include <pwd.h>
+#endif
 
 namespace lang {
 namespace vm {
@@ -29,12 +34,63 @@ static std::string PathU8Bytes(const std::filesystem::path &p) {
   return std::string(bytes.begin(), bytes.end());
 }
 
+// Expand a leading ~ or ~user exactly the way the fs module resolves paths,
+// so a gate rule and the operation it guards judge the same path string. A
+// script-supplied "~/x" must not canonicalize into a literal tilde directory
+// under the process cwd while the actual write lands in the real home: that
+// mismatch let a grant covering the cwd authorize (and a deny rule covering
+// the home fail to block) writes delivered through the tilde spelling.
+// Unresolvable forms (HOME unset, unknown user) keep the literal spelling,
+// which both layers then treat identically.
+static void ExpandTildePrefix(std::string &path) {
+  if (path.empty() || path[0] != '~') {
+    return;
+  }
+  size_t slashPos = path.find('/');
+#ifdef _WIN32
+  size_t altSlash = path.find('\\');
+  if (slashPos == std::string::npos || (altSlash != std::string::npos && altSlash < slashPos)) {
+    slashPos = altSlash;
+  }
+#endif
+  std::string tildePart = (slashPos == std::string::npos) ? path.substr(1) : path.substr(1, slashPos - 1);
+  std::string homeDir;
+  if (tildePart.empty()) {
+    const char *home = getenv("HOME");
+#ifdef _WIN32
+    if (home == nullptr) {
+      home = getenv("USERPROFILE");
+    }
+#endif
+    if (home != nullptr) {
+      homeDir = home;
+    }
+  } else {
+#if !defined(_WIN32)
+    struct passwd pw;
+    struct passwd *pwResult = nullptr;
+    char buf[16384];
+    if (getpwnam_r(tildePart.c_str(), &pw, buf, sizeof(buf), &pwResult) == 0 && pwResult != nullptr) {
+      homeDir = pw.pw_dir;
+    }
+#endif
+  }
+  if (!homeDir.empty()) {
+    path = (slashPos == std::string::npos) ? homeDir : homeDir + path.substr(slashPos);
+  }
+}
+
 std::string CanonicalizePath(const std::string &path) {
   if (path.empty()) {
     return path;
   }
+  // Tilde expansion first, matching the fs module's path resolution: every
+  // gate comparison (operation paths and stored rules) sees the same
+  // expanded string the filesystem layer will act on.
+  std::string expanded = path;
+  ExpandTildePrefix(expanded);
   std::error_code ec;
-  std::filesystem::path input = std::filesystem::u8path(path);
+  std::filesystem::path input = std::filesystem::u8path(expanded);
   // libstdc++'s weakly_canonical keeps a relative input relative (libc++
   // resolves it against the cwd), which breaks every prefix match against
   // the stored absolute allow/deny dirs. Resolve relative inputs against
