@@ -10,6 +10,7 @@
   写不再共享同一句柄值；`DuplicateHandle` 本身不阻塞，`WriteFile` 仍在锁外。
 - **验证**:
   - 本机（macOS）构建不编译该 `_WIN32` 源，无回归面。
-  - Windows 实机：需复跑 pty DA1 守卫族与 burst churn 采样，确认零错投递；时序论证
-    见单。本机无法执行该面。
+  - Windows 构建主机（x64/MSVC，增量构建）：`test_pty_liveness_key_response.al`、
+    `test_pty_io.al`、`test_pty_lifecycle.al`、`test_pty_write_str_nul.al` 全部 PASS，
+    覆盖 DA1 握手应答与写入路径。毫秒级 close/write 交错仍以代码时序论证为准。
 - **验收门槛**: Windows 实机 pty DA1/burst churn 零错投递；锁序论证闭合。

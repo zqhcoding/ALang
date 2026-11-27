@@ -28,6 +28,9 @@
   - ASan（独立 ASan 工作树，增量构建）：同一守卫 rc=0；`test_list_subscript_record.al`、
     `test_guard_cmp_flip_at_record.al`、`test_guard_type_fail.al`、
     `test_inline_threshold_exceed.al` 全 rc=0。
-- **待补**: x86_64 实机复跑同一守卫（含 x86 下界与共享 stub 改动）在 Linux 构建主机
-  执行；本机证据只覆盖 arm64 后端。单据内记录工作树形态与构建命令，满足独立复现纪律。
+- **跨平台验证**: Windows 构建主机（x64/MSVC，增量构建）：守卫
+  `test_subscript_index_reuse_poison.al` PASS、`test_list_subscript_record.al` PASS，
+  覆盖 x86-64 后端与 MSVC ABI。Linux 构建主机的 x86_64 腿仍被宿主缺 libssl-dev
+  阻塞（configure 在 http 模块失败），与既有环境漂移记录同源，不影响已取得的
+  arm64 + Windows x64 证据。
 - **验收门槛**: 守卫转绿；jit 类目全绿；负下标回放 JIT 输出与解释器一致。

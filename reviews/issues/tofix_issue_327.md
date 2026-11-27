@@ -25,5 +25,7 @@
   - 手验：`AL_OPTIONS=--max-heap=1073741824` 正常执行；`AL_OPTIONS=--capability-scan`
     rc=1 且消息为“only accepts control options”；裸 `--max-heap` rc=1 并提示需要值。
   - `bash tests/run.sh --fresh --only cli`：三轮 6 项，仅 #328 的 RED 守卫失败。
+  - Windows 构建主机（x64/MSVC）：守卫直跑 PASS（守卫的静默重定向由 `/dev/null`
+    改为平台 `DEVNULL`，使 Windows 臂可执行）。
 - **验收门槛**: 白名单内每个名字都可经 AL_OPTIONS 应用；预算选项正常执行；
   `--capability-scan` 明确拒绝。

@@ -15,8 +15,9 @@
   4. 头文件按需引入 `windows.h`，`_WIN32_WINNT` 设为 0x0602 以声明该 API。
 - **验证**:
   - 本机（macOS arm64）release 增量构建通过；Linux/Darwin 分支的运行时行为不变。
-  - Windows 实机：需复跑 wait-chain 守卫族（`AL_CO_WAIT_CHAIN_DEPTH` 场景）并确认
-    下限在 1MB worker 栈上可达（深链在触发前不崩、触发后抛可捕获 RuntimeError）。
-    本机无法执行该面，单据内记录待验条件。
+  - Windows 构建主机（x64/MSVC，增量构建）：
+    `tests/coroutine/test_co_wait_chain_native_stack.al` PASS。该守卫覆盖 wait-chain
+    深链在 worker 栈上的触发与可捕获错误路径；下限值本身由
+    `GetCurrentThreadStackLimits` 的真实栈界推导。
 - **验收门槛**: Windows worker 上下限来自真实栈界；深链触发可捕获错误；注释与实现
   不再矛盾。

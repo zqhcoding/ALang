@@ -13,8 +13,10 @@ import sys
 
 if sys.platform == "windows" {
     ALBIN = os.getEnv("AL_BIN", "output\\bin\\al.exe")
+    DEVNULL = "NUL"
 } else {
     ALBIN = os.getEnv("AL_BIN", "output/bin/al")
+    DEVNULL = "/dev/null"
 }
 
 SCRATCH = "/tmp/alang_cli_aloptions_budget_guard"
@@ -28,7 +30,7 @@ fs.writeFile(CHILD, "<: \"budget-child-ok\\n\"\n")
 
 os.setEnv("AL_OPTIONS", "--max-heap=1073741824")
 out = os.popen("\"" + ALBIN + "\" \"" + CHILD + "\" 2>&1", "r")
-rc = os.system("\"" + ALBIN + "\" \"" + CHILD + "\" > /dev/null 2>&1")
+rc = os.system("\"" + ALBIN + "\" \"" + CHILD + "\" > " + DEVNULL + " 2>&1")
 os.setEnv("AL_OPTIONS", "")
 
 assert(out.contains("budget-child-ok"),

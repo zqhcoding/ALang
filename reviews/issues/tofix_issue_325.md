@@ -38,4 +38,5 @@
     `test_gc_attr_cycle_reclaim`、`test_gc_coro_alloc`、`test_gc_mixed_cycle_string`、
     `test_gc_deep_return` 全 rc=0。
   - `AL_MEM_DEBUG=1 AL_GC_MODE=cycle` 直跑零 `SLABDEAD` / dead-object 记录。
+  - Windows 构建主机（x64/MSVC）：守卫默认模式 PASS。
 - **验收门槛**: 守卫全模式转绿；gc 聚焦套件全绿；#293 的延迟派发契约不变。
