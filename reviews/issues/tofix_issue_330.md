@@ -1,6 +1,6 @@
 # tofix_issue_330: DA1 应答句柄 use-after-close 竞窗
 
-- **状态**: tofix（2026-11-27，待审计方验收；Windows 实机复跑待补）
+- **状态**: tofix（2026-11-27，待审计方验收；Windows 实机守卫通过）
 - **根因**: `modules/pty/da1_handshake.cc` 的应答路径在锁内拷贝 `HANDLE` 值，解锁后
   再 `WriteFile`。`Da1Unregister` 摘表后在锁外 `CloseHandle`；Windows 句柄值关闭后
   立即可能被进程内新对象复用，应答可能（5 字节 `ESC[?6c`）写进无关句柄。原注释
