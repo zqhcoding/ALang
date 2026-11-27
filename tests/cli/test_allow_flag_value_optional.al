@@ -1,11 +1,8 @@
 #!al
-# Guard: the value-taking --allow-* flags advertise the value-optional form
-# ("repeatable; no PATH = all") in --help and SPEC, but the option parser
-# treats them as mandatory-argument, so `al --permission --allow-fs-read
-# script.al` swallows the script path as the flag value and never runs the
-# script (observed 2026-11-25: REPL-style token error instead). Contract
-# pinned: a trailing --allow-* with no value grants the whole domain and
-# the script executes.
+# Guard: value-taking --allow-* flags require a value. The whole-domain grant
+# is the documented empty-value form (`--allow-fs-read=`); the bare space
+# form (`--allow-fs-read script.al`) consumes the next token as its value, so
+# the script never runs. Both --help and SPEC now state this contract.
 import os
 import fs
 import sys
@@ -27,7 +24,17 @@ fs.mkDir(SCRATCH)
 fs.writeFile(PROBE, "grant-all-ok")
 fs.writeFile(CHILD, "import fs\n<: fs.readFile(\"" + PROBE + "\")\n")
 
-out = os.popen("\"" + ALBIN + "\" --permission --allow-fs-read \"" + CHILD + "\" 2>&1", "r")
+# Documented whole-domain form: empty value after '=' grants all fs reads and
+# the script executes.
+out = os.popen("\"" + ALBIN + "\" --permission --allow-fs-read= \"" + CHILD + "\" 2>&1", "r")
 assert(out.contains("grant-all-ok"),
-       %"bare --allow-fs-read must grant the fs.read domain and run the script; got: {out}")
-<: "PASS allow flag value-optional guard\n"
+       %"--allow-fs-read= must grant the fs.read domain and run the script; got: {out}")
+
+# The value is mandatory: the space form takes the script path as its value,
+# so the child must not run.
+out2 = os.popen("\"" + ALBIN + "\" --permission --allow-fs-read \"" + CHILD + "\" 2>&1", "r")
+assert(!out2.contains("grant-all-ok"),
+       %"bare --allow-fs-read must not run the swallowed script path; got: {out2}")
+
+fs.removeTree(SCRATCH)
+<: "PASS allow flag value contract guard\n"

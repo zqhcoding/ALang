@@ -843,7 +843,7 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
 | 325 | gc/finalizer 队列（修复批引入） | **高** | **tofix（2026-11-27，待审计方验收）** | full 模式 method-finalize 提取保留指向同轮已释放伙伴的属性槽——drain 即 dead-object bust（实测双构建必崩；修复前为丢回调，修复后升级为必崩） | 2026-11-25 | tests/gc/test_gc_finalize_partner_island.al（三模式转绿） |
 | 326 | cli/安全（组合面） | **高** | **tofix（2026-11-27，待审计方验收）** | `--permission --no-eval` 组合静默解除整个能力门（实测组合下被门控 fs 读放行 rc=0，fail-open） | 2026-11-25 | tests/cli/test_permission_no_eval_composition.al（已转绿） |
 | 327 | cli/AL_OPTIONS | 中 | **tofix（2026-11-27，待审计方验收）** | 环境通道拒绝白名单与错误文案宣称的 `--max-*`/`--capability-scan`——宿主注入预算即每次调用 exit(1) 自断 | 2026-11-25 | tests/cli/test_al_options_budget_flags.al（已转绿）+ test_al_options_env 预算/拒绝臂 |
-| 328 | cli/解析 | 低-中 | **open** | `--help` 承诺的无值授权形态未实现（必选值语义吞脚本路径） | 2026-11-25 | tests/cli/test_allow_flag_value_optional.al（RED） |
+| 328 | cli/解析 | 低-中 | **tofix（2026-11-27，待审计方验收；定案 b）** | `--help` 承诺的无值授权形态未实现（必选值语义吞脚本路径）——帮助文案改为空值 `=` 形式，守卫同步 | 2026-11-25 | tests/cli/test_allow_flag_value_optional.al（已转绿） |
 | 329 | gc/腰带判序（修复批引入） | 中 | **tofix（2026-11-27，待审计方验收）** | deferred-destroy 代际读先于 ASan 影子探针——恰在保护对象上先 use-after-poison（同仓 PruneNewborns 有正序先例） | 2026-11-25 | 静态实锤；ASan FULL 模式五测 rc=0 |
 | 330 | pty/Windows（修复批引入） | 中 | **tofix（2026-11-27，待审计方验收；Windows 实机复跑待补）** | DA1 应答出锁后句柄 use-after-close 复用竞窗（5 字节可写进无关句柄） | 2026-11-25 | 静态实锤（竞窗时序见单） |
 | 331 | mn/Windows（修复批引入） | 中 | **tofix（2026-11-27，待审计方验收；Windows 实机复跑待补）** | Windows worker 栈实为 1MB——wait-chain 下限守卫死码，注释/提交说明与实现互斥 | 2026-11-25 | 静态实锤 + Windows 实机验收项 |
