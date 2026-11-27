@@ -520,7 +520,7 @@ static void RunDnsResolve(DnsResolveCtx *dnsCtx, const char *hostnameCopy) {
   pd->ipStr = ipStr;
   free(dnsCtx);
 
-  api->PostEventLoopCallback(api->GetEventLoop(), DnsResolveCallback, pd);
+  api->PostEventLoopCallback(DnsResolveCallback, pd);
 }
 
 void SocketDnsResolve(const char *hostname, LangModuleApi *api, void (*cb)(void *ctx, const char *result), void *ctx) {
@@ -596,7 +596,7 @@ static void RunTcpConnectTask(TcpConnectTask *task) {
   LangModuleApi *api = task->api;
   free(task);
 
-  api->PostEventLoopCallback(api->GetEventLoop(), TcpConnectPostedCallback, pd);
+  api->PostEventLoopCallback(TcpConnectPostedCallback, pd);
 }
 
 void SocketTcpConnectAsync(const char *host, int port, LangModuleApi *api, void (*cb)(void *ctx, int fd, int err),

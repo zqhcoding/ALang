@@ -331,17 +331,17 @@ LangSlot PtySpawn(LangModuleApi *api, LangSlot *args, int argc) {
   api->SetAttr(api, obj.value.objVal, "__rows", api->MakeInt(rows));
   api->SetAttr(api, obj.value.objVal, "__cols", api->MakeInt(cols));
 
-  api->RegisterObjectMethod(api, obj.value.objVal, "write", PtyWrite, 1);
-  api->RegisterObjectMethod(api, obj.value.objVal, "read", PtyRead, 0);
-  api->RegisterObjectMethod(api, obj.value.objVal, "readBytes", PtyReadBytes, -1);
-  api->RegisterObjectMethod(api, obj.value.objVal, "poll", PtyPoll, 0);
-  api->RegisterObjectMethod(api, obj.value.objVal, "pid", PtyPid, 0);
-  api->RegisterObjectMethod(api, obj.value.objVal, "wait", PtyWait, 0);
-  api->RegisterObjectMethod(api, obj.value.objVal, "kill", PtyKill, 0);
-  api->RegisterObjectMethod(api, obj.value.objVal, "close", PtyClose, 0);
-  api->RegisterObjectMethod(api, obj.value.objVal, "setSize", PtySetSize, 2);
-  api->RegisterObjectMethod(api, obj.value.objVal, "getSize", PtyGetSize, 0);
-  api->RegisterObjectMethod(api, obj.value.objVal, "__finalize", PtyFinalize, 0);
+  api->RegisterObjectMethodN(api, obj.value.objVal, "write", PtyWrite, 1, nullptr);
+  api->RegisterObjectMethodN(api, obj.value.objVal, "read", PtyRead, 0, nullptr);
+  api->RegisterObjectMethodN(api, obj.value.objVal, "readBytes", PtyReadBytes, -1, nullptr);
+  api->RegisterObjectMethodN(api, obj.value.objVal, "poll", PtyPoll, 0, nullptr);
+  api->RegisterObjectMethodN(api, obj.value.objVal, "pid", PtyPid, 0, nullptr);
+  api->RegisterObjectMethodN(api, obj.value.objVal, "wait", PtyWait, 0, nullptr);
+  api->RegisterObjectMethodN(api, obj.value.objVal, "kill", PtyKill, 0, nullptr);
+  api->RegisterObjectMethodN(api, obj.value.objVal, "close", PtyClose, 0, nullptr);
+  api->RegisterObjectMethodN(api, obj.value.objVal, "setSize", PtySetSize, 2, nullptr);
+  api->RegisterObjectMethodN(api, obj.value.objVal, "getSize", PtyGetSize, 0, nullptr);
+  api->RegisterObjectMethodN(api, obj.value.objVal, "__finalize", PtyFinalize, 0, nullptr);
 
   return obj;
 }

@@ -22,18 +22,18 @@ AL_API int LangModuleInit(LangModuleApi *api) {
   }
 
   // Register module-level functions
-  api->RegisterFunction(api, "match", ReMatch, 2);
-  api->RegisterFunction(api, "fullMatch", ReFullMatch, 2);
-  api->RegisterFunction(api, "search", ReSearch, 2);
-  api->RegisterFunction(api, "findAll", ReFindAll, 2);
-  api->RegisterFunction(api, "findIter", ReFindIter, 2);
+  api->RegisterFunctionN(api, "match", ReMatch, 2, nullptr);
+  api->RegisterFunctionN(api, "fullMatch", ReFullMatch, 2, nullptr);
+  api->RegisterFunctionN(api, "search", ReSearch, 2, nullptr);
+  api->RegisterFunctionN(api, "findAll", ReFindAll, 2, nullptr);
+  api->RegisterFunctionN(api, "findIter", ReFindIter, 2, nullptr);
   // sub/subn take an optional 4th flags argument
-  api->RegisterFunction(api, "sub", ReSub, -1);
-  api->RegisterFunction(api, "subn", ReSubN, -1);
-  api->RegisterFunction(api, "split", ReSplit, -1);
-  api->RegisterFunction(api, "compile", ReCompile, -1);
-  api->RegisterFunction(api, "escape", ReEscape, 1);
-  api->RegisterFunction(api, "purge", RePurge, 0);
+  api->RegisterFunctionN(api, "sub", ReSub, -1, nullptr);
+  api->RegisterFunctionN(api, "subn", ReSubN, -1, nullptr);
+  api->RegisterFunctionN(api, "split", ReSplit, -1, nullptr);
+  api->RegisterFunctionN(api, "compile", ReCompile, -1, nullptr);
+  api->RegisterFunctionN(api, "escape", ReEscape, 1, nullptr);
+  api->RegisterFunctionN(api, "purge", RePurge, 0, nullptr);
 
   // Register flag constants
   RegisterFlag(api, "I", RE_I);

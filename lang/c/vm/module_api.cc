@@ -35,8 +35,22 @@
 namespace lang {
 namespace vm {
 
-extern "C" AL_API void LangFreeFunctionRef(LangFuncRef *ref) {
-  if (ref == nullptr) return;
+// VM-internal layout of the function reference declared opaque in
+// lang_module.h. Native modules only carry the pointer inside
+// LANG_SLOT_FUNCTION slots; this file is the only place that constructs,
+// dereferences, and frees it.
+struct LangFuncRef {
+  size_t codeIndex;
+  void *moduleObj;
+  void *upvalues;
+  void *vm;
+  void *callable;
+};
+
+static void LangFreeFunctionRef(LangFuncRef *ref) {
+  if (ref == nullptr) {
+    return;
+  }
   if (ref->callable != nullptr) {
     static_cast<CallableExt *>(ref->callable)->release();
   }
@@ -476,18 +490,6 @@ Slot ConvertLangSlotToVmSlot(VM *vm, const LangSlot &aslot) {
 
 // ========== Module API function implementations ==========
 
-static void ApiRegisterFunction(LangModuleApi *api, const char *name, LangNativeFunc func, int argCount) {
-  auto *namespaceObj = static_cast<Object *>(api->namespaceObj);
-  auto *vm = static_cast<VM *>(api->vm);
-
-  Slot nativeSlot = Slot::NativeFunc(reinterpret_cast<void *>(func), api, argCount);
-  if (auto *ext = nativeSlot.GetNativeFunc()) {
-    ext->capModule = namespaceObj->className;
-    ext->capFunc = name != nullptr ? name : "";
-  }
-  namespaceObj->attrs.Insert(vm->InternName(name), std::move(nativeSlot));
-}
-
 static void ApiRegisterFunctionN(LangModuleApi *api, const char *name, LangNativeFunc func, int argCount,
                                  const char *const *argNames) {
   auto *namespaceObj = static_cast<Object *>(api->namespaceObj);
@@ -721,54 +723,6 @@ static void ApiSetAdd(LangModuleApi *api, LangSlot *set, LangSlot elem) {
   ConsumeLangSlotGCRef(elem, nullptr, 0);
 }
 
-static int ApiCoroBlock(LangModuleApi *api, void *ioContext) {
-  auto *hf = static_cast<HeapFrame *>(api->heapFrame);
-  if (hf == nullptr) {
-    // Not in coroutine context — synchronous fallback, just continue
-    return 1;
-  }
-
-  // Check if this is a resume (api->resumeContext was set by VM before re-calling native func)
-  if (api->resumeContext != nullptr) {
-    // We are resuming — native func should check resumeContext and continue
-    return 1;
-  }
-
-  // First call: save raw ioContext without wrapping. Modules that allocate
-  // ioContext and need cleanup at VM shutdown must use CoroBlockWithCleanup
-  // instead; otherwise the raw pointer is owned by the module.
-  auto *vmCtx = static_cast<VM *>(api->vm);
-  if (vmCtx->nestedNativeDepth() > 0) {
-    throw RuntimeError(
-      "cannot yield coroutine inside a nested native call: blocking in a callback invoked by a "
-      "native function would corrupt the pending wait of the outer call",
-      vmCtx->GetCurrentFileName(), vmCtx->GetCurrentLineno(), vmCtx->GetCurrentColStart(), vmCtx->GetCurrentColLen());
-  }
-  hf->coroNativeContext.store(ioContext, std::memory_order_relaxed);
-  hf->coroNativeContextWrapped.store(false, std::memory_order_relaxed);
-  // Wait-slot install revocation: staged module wakes keyed to an OLDER
-  // context can never pair with the slot published here - drop them before
-  // a freed context's address can be recycled (see RevokeStaleModuleWakes).
-  vmCtx->RevokeStaleModuleWakes(hf, ioContext);
-  // Arm the teardown flush BEFORE publishing WAITING (same ordering contract
-  // as VM::CoroBlock): a wake that wins the WAITING->READY CAS while this
-  // coroutine's slice teardown is still in progress must defer its enqueue to
-  // the parking thread's slice-end flush. An immediate enqueue here would let
-  // a second runner claim the frame while its stack is still swapped out
-  // live in this exec (empty hf->stack against a stale stackDepth) and
-  // double-run it.
-  hf->parkTeardown.store(true, std::memory_order_seq_cst);
-  hf->ForceState(CORO_WAITING);
-  // Cancel-window re-check (same contract as VM::CoroBlock): a cancel that
-  // landed while this coroutine was RUNNING must interrupt this park; the
-  // teardown flush owns the deferred enqueue and the re-dispatched slice
-  // start delivers CancelledError through the injection point.
-  if (hf->cancelRequested.load(std::memory_order_acquire)) {
-    vmCtx->CoroForceWake(hf);
-  }
-  return 0;
-}
-
 static int ApiCoroBlockWithCleanup(LangModuleApi *api, void *ioContext, void (*cleanup)(void *ctx)) {
   auto *hf = static_cast<HeapFrame *>(api->heapFrame);
   auto *vm = static_cast<VM *>(api->vm);
@@ -803,11 +757,11 @@ static int ApiCoroBlockWithCleanup(LangModuleApi *api, void *ioContext, void (*c
   entry->cleanup = cleanup;
   hf->coroNativeContext.store(entry, std::memory_order_relaxed);
   hf->coroNativeContextWrapped.store(true, std::memory_order_relaxed);
-  // Wait-slot install revocation (see ApiCoroBlock above): drop staged
-  // module wakes keyed to an older context before the WAITING publish.
+  // Wait-slot install revocation: drop staged module wakes keyed to an older
+  // context before the WAITING publish.
   vm->RevokeStaleModuleWakes(hf, ioContext);
   // Arm the teardown flush BEFORE publishing WAITING (same ordering contract
-  // as VM::CoroBlock - see ApiCoroBlock above).
+  // as VM::CoroBlock).
   hf->parkTeardown.store(true, std::memory_order_seq_cst);
   hf->ForceState(CORO_WAITING);
   vm->ParkNativeCoro(hf);
@@ -840,8 +794,8 @@ static int ApiCoroBlockWithCleanup2(LangModuleApi *api, void *ioContext, void (*
   entry->abandon = abandon;
   hf->coroNativeContext.store(entry, std::memory_order_relaxed);
   hf->coroNativeContextWrapped.store(true, std::memory_order_relaxed);
-  // Wait-slot install revocation (see ApiCoroBlock above): drop staged
-  // module wakes keyed to an older context before the WAITING publish.
+  // Wait-slot install revocation: drop staged module wakes keyed to an older
+  // context before the WAITING publish.
   vm->RevokeStaleModuleWakes(hf, ioContext);
   hf->parkTeardown.store(true, std::memory_order_seq_cst);
   hf->ForceState(CORO_WAITING);
@@ -851,11 +805,6 @@ static int ApiCoroBlockWithCleanup2(LangModuleApi *api, void *ioContext, void (*
     vm->CoroForceWake(hf);
   }
   return 0;
-}
-
-static void ApiRegisterBlockingPump(LangModuleApi *api, void (*pump)(void *ctx), void *ctx) {
-  auto *vm = static_cast<VM *>(api->vm);
-  vm->RegisterBlockingPump(pump, ctx);
 }
 
 static int ApiCoroUnblock(LangModuleApi *api, void *hfPtr, void *ioContext) {
@@ -923,15 +872,6 @@ static LangSlot ApiGetAttr(LangModuleApi *api, void *objPtr, const char *attrNam
   return result;
 }
 
-static void ApiRegisterObjectMethod(LangModuleApi *api, void *objPtr, const char *name, LangNativeFunc func,
-                                    int argCount) {
-  auto *obj = static_cast<Object *>(objPtr);
-  auto *vm = static_cast<VM *>(api->vm);
-  Slot nativeSlot = Slot::NativeFunc(reinterpret_cast<void *>(func), api, argCount);
-  obj->NoteAttrValue(nativeSlot);
-  obj->attrs.Insert(vm->InternName(name), std::move(nativeSlot));
-}
-
 static void ApiRegisterObjectMethodN(LangModuleApi *api, void *objPtr, const char *name, LangNativeFunc func,
                                      int argCount, const char *const *argNames) {
   auto *obj = static_cast<Object *>(objPtr);
@@ -944,6 +884,7 @@ static void ApiRegisterObjectMethodN(LangModuleApi *api, void *objPtr, const cha
     }
   }
   Slot nativeSlot = Slot::NativeFunc(reinterpret_cast<void *>(func), api, argCount, std::move(names));
+  obj->NoteAttrValue(nativeSlot);
   obj->attrs.Insert(vm->InternName(name), std::move(nativeSlot));
 }
 
@@ -1141,15 +1082,14 @@ static LangSlot ApiMakeFunction(LangModuleApi *api, LangSlot funcSlot) {
   return result;
 }
 
-// Shared auto-retainer for objects returned by ApiCallFunction /
-// ApiRunFunctionToCompletion: prevents GC collection while the native
-// caller still has a LangSlot pointing at the object. The set MUST be
-// shared (mutex-protected), not thread_local: the barrier collector runs
-// on ONE thread, and a thread_local set made every other thread's
-// retained results invisible to GcMarkRoots - the sweep freed them while
-// the native holder still used them (the downstream stale-receiver crash
-// family; the same cross-thread blindness the temp-root registry fix
-// closed for intrinsic temporaries).
+// Shared auto-retainer for objects returned by ApiCallFunction: prevents GC
+// collection while the native caller still has a LangSlot pointing at the
+// object. The set MUST be shared (mutex-protected), not thread_local: the
+// barrier collector runs on ONE thread, and a thread_local set made every
+// other thread's retained results invisible to GcMarkRoots - the sweep freed
+// them while the native holder still used them (the downstream
+// stale-receiver crash family; the same cross-thread blindness the
+// temp-root registry fix closed for intrinsic temporaries).
 static std::mutex gRetainerMutex;
 static std::unordered_set<Object *> gRetainedCallResults;
 
@@ -1185,54 +1125,6 @@ static LangSlot ApiCallFunction(LangModuleApi *api, LangSlot func, LangSlot *arg
 
   // ConvertVmSlotToLangSlot transfers one GC reference to the returned
   // LangSlot. Keep that reference rooted until the native caller releases it.
-  if (result.Type() == SlotObject) {
-    Object *obj = result.GetObject();
-    std::lock_guard<std::mutex> lock(gRetainerMutex);
-    gRetainedCallResults.insert(obj);
-  }
-
-  return langResult;
-}
-
-static LangSlot ApiRunFunctionToCompletion(LangModuleApi *api, LangSlot func, LangSlot *args, int argc) {
-  if (func.type != LANG_SLOT_FUNCTION) {
-    auto *vm = static_cast<VM *>(api->vm);
-    throw TypeError("RunFunctionToCompletion requires a LANG_SLOT_FUNCTION", vm->GetCurrentFileName(),
-                    vm->GetCurrentLineno(), vm->GetCurrentColStart(), vm->GetCurrentColLen());
-  }
-
-  auto *ref = static_cast<LangFuncRef *>(func.value.ptrVal);
-  if (ref == nullptr) {
-    auto *vm = static_cast<VM *>(api->vm);
-    throw RuntimeError("RunFunctionToCompletion: null function reference", vm->GetCurrentFileName(),
-                       vm->GetCurrentLineno(), vm->GetCurrentColStart(), vm->GetCurrentColLen());
-  }
-
-  auto *vm = static_cast<VM *>(ref->vm);
-
-  // Convert LangSlot arguments to internal Slot arguments
-  std::vector<Slot> vmArgs(static_cast<size_t>(argc));
-  for (int i = 0; i < argc; ++i) {
-    vmArgs[static_cast<size_t>(i)] = ConvertLangSlotToVmSlot(vm, args[i]);
-  }
-
-  // Run the function as a fresh child coroutine so async I/O inside it can
-  // yield and resume through the event loop (unlike CallFunction, which runs
-  // on the caller's stack and cannot handle yields).
-  auto *moduleObj = static_cast<Object *>(ref->moduleObj);
-  auto *upvalues = static_cast<Upvalue **>(ref->upvalues);
-  // RunFunctionToCompletion runs the function as a fresh child coroutine and
-  // pumps the event loop, which may run OTHER coroutines. Those sibling
-  // coroutines set api->heapFrame when they enter native calls, so it must be
-  // restored for the caller's own native frame before we return.
-  void *savedHeapFrame = api->heapFrame;
-  Slot result = vm->RunFunctionToCompletion(ref->codeIndex, moduleObj, upvalues, vmArgs);
-  api->heapFrame = savedHeapFrame;
-
-  // Convert result back to LangSlot
-  LangSlot langResult = ConvertVmSlotToLangSlot(vm, result);
-
-  // ConvertVmSlotToLangSlot already supplies the caller-owned GC reference.
   if (result.Type() == SlotObject) {
     Object *obj = result.GetObject();
     std::lock_guard<std::mutex> lock(gRetainerMutex);
@@ -1331,12 +1223,6 @@ static void ApiReleaseObject(LangModuleApi *api, void *objPtr) {
       s_freedLangResources.insert(obj);
     }
   }
-}
-
-static void ApiRegisterCoroContextCleanup(LangModuleApi *api, void (*cleanup)(void *ctx)) {
-  // No-op: per-call cleanup is supplied to CoroBlockWithCleanup.
-  (void)api;
-  (void)cleanup;
 }
 
 void FreeLangSlotFunction(LangSlot &slot) {
@@ -1543,30 +1429,28 @@ static void ApiThrowTypedErrorEx(LangModuleApi *api, const char *typeName, const
 
 // ========== lang::EventLoop API wrappers ==========
 
-static void *ApiGetEventLoop(void) { return lang::GetDefaultEventLoop(); }
+// All event-loop entry points drive the VM-default loop; modules never pass
+// a loop handle around.
 
-static void ApiPostEventLoopCallback(void *loop, void (*callback)(void *ctx), void *ctx) {
-  lang::PostCallback(static_cast<lang::EventLoop *>(loop), reinterpret_cast<lang::PostedCallback>(callback), ctx);
+static void ApiPostEventLoopCallback(void (*callback)(void *ctx), void *ctx) {
+  lang::PostCallback(lang::GetDefaultEventLoop(), reinterpret_cast<lang::PostedCallback>(callback), ctx);
 }
 
-static void *ApiAddEventLoopTimer(void *loop, uint32_t delayMs, void (*cb)(void *ctx, int, uint32_t), void *ctx) {
-  return lang::AddTimer(static_cast<lang::EventLoop *>(loop), delayMs, reinterpret_cast<lang::EventCallback>(cb), ctx);
+static void *ApiAddEventLoopTimer(uint32_t delayMs, void (*cb)(void *ctx, int, uint32_t), void *ctx) {
+  return lang::AddTimer(lang::GetDefaultEventLoop(), delayMs, reinterpret_cast<lang::EventCallback>(cb), ctx);
 }
 
-static void ApiDelEventLoopTimer(void *loop, void *handle) {
-  lang::DelTimer(static_cast<lang::EventLoop *>(loop), handle);
+static void ApiDelEventLoopTimer(void *handle) { lang::DelTimer(lang::GetDefaultEventLoop(), handle); }
+
+static void ApiStopEventLoop(void) { lang::StopEventLoop(lang::GetDefaultEventLoop()); }
+
+static void ApiProcessPosts(void) { ::LangEventLoopProcessPosts(lang::GetDefaultEventLoop()); }
+
+static int ApiWatchFd(int fd, uint32_t events, void (*cb)(void *ctx, int fd, uint32_t events), void *ctx) {
+  return lang::WatchFd(lang::GetDefaultEventLoop(), fd, events, reinterpret_cast<lang::EventCallback>(cb), ctx);
 }
 
-static void ApiStopEventLoop(void *loop) { lang::StopEventLoop(static_cast<lang::EventLoop *>(loop)); }
-
-static void ApiProcessPosts(void *loop) { ::LangEventLoopProcessPosts(static_cast<lang::EventLoop *>(loop)); }
-
-static int ApiWatchFd(void *loop, int fd, uint32_t events, void (*cb)(void *ctx, int fd, uint32_t events), void *ctx) {
-  return lang::WatchFd(static_cast<lang::EventLoop *>(loop), fd, events, reinterpret_cast<lang::EventCallback>(cb),
-                       ctx);
-}
-
-static void ApiUnwatchFd(void *loop, int fd) { lang::UnwatchFd(static_cast<lang::EventLoop *>(loop), fd); }
+static void ApiUnwatchFd(int fd) { lang::UnwatchFd(lang::GetDefaultEventLoop(), fd); }
 
 // ========== Trace Hook API ==========
 
@@ -1574,12 +1458,6 @@ static void ApiSetTraceHook(LangModuleApi *api, LangSlot func) {
   auto *vm = static_cast<VM *>(api->vm);
   Slot vmSlot = ConvertLangSlotToVmSlot(vm, func);
   vm->SetTraceHook(vmSlot);
-}
-
-static LangSlot ApiGetTraceHook(LangModuleApi *api) {
-  auto *vm = static_cast<VM *>(api->vm);
-  Slot hook = vm->GetTraceHook();
-  return ConvertVmSlotToLangSlot(vm, hook);
 }
 
 // ========== Debug Module API ==========
@@ -1947,6 +1825,110 @@ static LangSlot CapabilityQuotaFn(LangModuleApi *api, LangSlot *args, int argc) 
     return api->MakeVoid();
   }
   return api->MakeInt(vm->RuntimeQuotaCeiling(quota));
+}
+
+// ========== Module-side capability gate (CheckCapability/EnforceCapability) ==========
+
+// Protected kill-switch signals: the host's termination/forensics channel.
+// Gated runs can never re-arm or wait on them, even with --allow-signal.
+static bool IsProtectedSignalName(const char *name) {
+  static const char *const kProtected[] = {"SIGTERM", "SIGINT", "SIGQUIT", "SIGUSR1", "SIGUSR2"};
+  if (name == nullptr) {
+    return false;
+  }
+  for (const char *p : kProtected) {
+    if (strcmp(name, p) == 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// Shared verdict engine: 0 = proceed (audit already logged when the policy
+// says audit), 1 = denied, 2 = protected kill-switch resource (signal only).
+// Unknown capability names are ungated and proceed.
+static int CheckCapabilityVerdict(VM *vm, const char *capability, const char *resource) {
+  if (vm == nullptr || capability == nullptr) {
+    return 0;
+  }
+  CapabilityKind kind;
+  if (!CapabilityKindFromName(capability, kind)) {
+    return 0;
+  }
+  const std::string res = resource != nullptr ? resource : "";
+  // Protected signals short-circuit before any grant: in audit mode the
+  // verdict downgrades to the event line like every other denial, otherwise
+  // the call is refused even when --allow-signal is granted.
+  if (kind == CapabilityKind::Signal && IsProtectedSignalName(resource)) {
+    const CapabilityPolicy policy = vm->SnapshotCapabilityPolicy();
+    if (!policy.enabled || policy.allowAll) {
+      return 0;
+    }
+    if (policy.auditMode) {
+      vm->AuditCapability(kind, res);
+      return 0;
+    }
+    return 2;
+  }
+  CapabilityDecision decision;
+  switch (kind) {
+    case CapabilityKind::FsRead:
+      decision = vm->CheckFsPath(res, false);
+      break;
+    case CapabilityKind::FsWrite:
+      decision = vm->CheckFsPath(res, true);
+      break;
+    case CapabilityKind::NetConnect:
+      decision = vm->CheckNetHost(res, false);
+      break;
+    case CapabilityKind::NetListen:
+      decision = vm->CheckNetHost(res, true);
+      break;
+    case CapabilityKind::EnvRead:
+      decision = vm->CheckEnvName(res, false);
+      break;
+    case CapabilityKind::EnvWrite:
+      decision = vm->CheckEnvName(res, true);
+      break;
+    default:
+      decision = vm->CheckToggle(kind);
+      break;
+  }
+  if (decision == CapabilityDecision::Allow) {
+    return 0;
+  }
+  if (decision == CapabilityDecision::Audit) {
+    vm->AuditCapability(kind, res);
+    return 0;
+  }
+  return 1;
+}
+
+static int ApiCheckCapability(LangModuleApi *api, const char *capability, const char *resource) {
+  return CheckCapabilityVerdict(static_cast<VM *>(api->vm), capability, resource);
+}
+
+static void ApiEnforceCapability(LangModuleApi *api, const char *capability, const char *resource) {
+  auto *vm = static_cast<VM *>(api->vm);
+  if (CheckCapabilityVerdict(vm, capability, resource) == 0) {
+    return;
+  }
+  CapabilityKind kind;
+  if (capability != nullptr && CapabilityKindFromName(capability, kind)) {
+    vm->EnforceCapability(CapabilityDecision::Deny, kind, resource != nullptr ? resource : "");
+  }
+}
+
+static int64_t ApiGetQuota(LangModuleApi *api, const char *kind) {
+  auto *vm = static_cast<VM *>(api->vm);
+  if (vm == nullptr || kind == nullptr) {
+    return 0;
+  }
+  RuntimeQuota quota;
+  if (!RuntimeQuotaFromName(kind, quota)) {
+    return 0;
+  }
+  return vm->RuntimeQuotaCeiling(quota);
 }
 
 static LangSlot CapabilityShortenTimeoutFn(LangModuleApi *api, LangSlot *args, int argc) {
@@ -2391,18 +2373,18 @@ static LangSlot GcRcAuditFn(LangModuleApi *api, LangSlot *args, int argc) {
 
 void InitBuiltinNativeModule(const std::string &moduleName, LangModuleApi *api) {
   if (moduleName == "gc") {
-    api->RegisterFunction(api, "collect", GcCollectFn, 1);
-    api->RegisterFunction(api, "stats", GcStatsFn, 0);
-    api->RegisterFunction(api, "liveCount", GcLiveCountFn, 1);
-    api->RegisterFunction(api, "mode", GcModeFn, 0);
-    api->RegisterFunction(api, "audit", GcAuditFn, 0);
-    api->RegisterFunction(api, "findCycles", GcFindCyclesFn, 0);
-    api->RegisterFunction(api, "retainers", GcRetainersFn, 2);
-    api->RegisterFunction(api, "snapshot", GcSnapshotFn, 0);
-    api->RegisterFunction(api, "diff", GcDiffFn, 1);
-    api->RegisterFunction(api, "auditObject", GcAuditObjectFn, 1);
-    api->RegisterFunction(api, "rcAudit", GcRcAuditFn, 0);
-    api->RegisterFunction(api, "result", GcResultFn, 0);
+    api->RegisterFunctionN(api, "collect", GcCollectFn, 1, nullptr);
+    api->RegisterFunctionN(api, "stats", GcStatsFn, 0, nullptr);
+    api->RegisterFunctionN(api, "liveCount", GcLiveCountFn, 1, nullptr);
+    api->RegisterFunctionN(api, "mode", GcModeFn, 0, nullptr);
+    api->RegisterFunctionN(api, "audit", GcAuditFn, 0, nullptr);
+    api->RegisterFunctionN(api, "findCycles", GcFindCyclesFn, 0, nullptr);
+    api->RegisterFunctionN(api, "retainers", GcRetainersFn, 2, nullptr);
+    api->RegisterFunctionN(api, "snapshot", GcSnapshotFn, 0, nullptr);
+    api->RegisterFunctionN(api, "diff", GcDiffFn, 1, nullptr);
+    api->RegisterFunctionN(api, "auditObject", GcAuditObjectFn, 1, nullptr);
+    api->RegisterFunctionN(api, "rcAudit", GcRcAuditFn, 0, nullptr);
+    api->RegisterFunctionN(api, "result", GcResultFn, 0, nullptr);
     return;
   }
   if (moduleName == "capability") {
@@ -2411,14 +2393,14 @@ void InitBuiltinNativeModule(const std::string &moduleName, LangModuleApi *api) 
     // non-interactive gated runs), revoke irreversibly narrows the policy,
     // and the quota/budget setters lower ceilings only (narrow-only
     // runtime governance; widening throws).
-    api->RegisterFunction(api, "query", CapabilityQueryFn, -1);
-    api->RegisterFunction(api, "request", CapabilityRequestFn, -1);
-    api->RegisterFunction(api, "revoke", CapabilityRevokeFn, -1);
-    api->RegisterFunction(api, "setQuota", CapabilitySetQuotaFn, 2);
-    api->RegisterFunction(api, "quota", CapabilityQuotaFn, 1);
-    api->RegisterFunction(api, "shortenTimeout", CapabilityShortenTimeoutFn, 1);
-    api->RegisterFunction(api, "setSliceBudget", CapabilitySetSliceBudgetFn, 1);
-    api->RegisterFunction(api, "sliceBudget", CapabilitySliceBudgetFn, 0);
+    api->RegisterFunctionN(api, "query", CapabilityQueryFn, -1, nullptr);
+    api->RegisterFunctionN(api, "request", CapabilityRequestFn, -1, nullptr);
+    api->RegisterFunctionN(api, "revoke", CapabilityRevokeFn, -1, nullptr);
+    api->RegisterFunctionN(api, "setQuota", CapabilitySetQuotaFn, 2, nullptr);
+    api->RegisterFunctionN(api, "quota", CapabilityQuotaFn, 1, nullptr);
+    api->RegisterFunctionN(api, "shortenTimeout", CapabilityShortenTimeoutFn, 1, nullptr);
+    api->RegisterFunctionN(api, "setSliceBudget", CapabilitySetSliceBudgetFn, 1, nullptr);
+    api->RegisterFunctionN(api, "sliceBudget", CapabilitySliceBudgetFn, 0, nullptr);
     return;
   }
   // Unreachable through EnsureNativeModuleLoaded (the builtin-name check
@@ -2432,7 +2414,6 @@ void InitBuiltinNativeModule(const std::string &moduleName, LangModuleApi *api) 
 
 void PopulateModuleApi(LangModuleApi *api, VM *vm, Object *namespaceObj) {
   api->version = LANG_MODULE_API_VERSION;
-  api->RegisterFunction = ApiRegisterFunction;
   api->RegisterFunctionN = ApiRegisterFunctionN;
   api->SetPendingError = ApiSetPendingError;
   api->pendingErrorTypeName = nullptr;
@@ -2458,11 +2439,9 @@ void PopulateModuleApi(LangModuleApi *api, VM *vm, Object *namespaceObj) {
   api->ListAppend = ApiListAppend;
   api->DictPut = ApiDictPut;
   api->SetAdd = ApiSetAdd;
-  api->CoroBlock = ApiCoroBlock;
   api->CoroBlockWithCleanup = ApiCoroBlockWithCleanup;
   api->CoroBlockWithCleanup2 = ApiCoroBlockWithCleanup2;
   api->IsVmShuttingDown = ApiIsVmShuttingDown;
-  api->RegisterBlockingPump = ApiRegisterBlockingPump;
   api->CoroUnblock = ApiCoroUnblock;
   api->CoroUnblockByContext = ApiCoroUnblockByContext;
   api->CancelStagedNativeWake = ApiCancelStagedNativeWake;
@@ -2470,14 +2449,12 @@ void PopulateModuleApi(LangModuleApi *api, VM *vm, Object *namespaceObj) {
   api->GetAttr = ApiGetAttr;
   api->SetAttr = ApiSetAttr;
   api->SetAttrBorrow = ApiSetAttrBorrow;
-  api->RegisterObjectMethod = ApiRegisterObjectMethod;
   api->RegisterObjectMethodN = ApiRegisterObjectMethodN;
   api->DictIter = ApiDictIter;
   api->ListIter = ApiListIter;
   api->SetIter = ApiSetIter;
   api->MakeFunction = ApiMakeFunction;
   api->CallFunction = ApiCallFunction;
-  api->RunFunctionToCompletion = ApiRunFunctionToCompletion;
   api->SpawnFunctionCoro = ApiSpawnFunctionCoro;
   api->RetainObject = ApiRetainObject;
   api->ReleaseObject = ApiReleaseObject;
@@ -2549,33 +2526,10 @@ void PopulateModuleApi(LangModuleApi *api, VM *vm, Object *namespaceObj) {
   // same thread_local the native logger stamps into Full-format lines.
   api->GetCoroutineId = []() -> uint64_t { return lang::log::GetCoroutineId(); };
 
-  // Capability-gate signal query: 0 allow / 1 needs --allow-signal /
-  // 2 protected kill-switch signal (never re-armable or waitable in gated
-  // mode). See lang_module.h for the contract.
-  api->CapabilitySignalGateDenied = [](LangModuleApi *api, const char *signalName) -> int {
-    auto *vm = static_cast<VM *>(api->vm);
-    if (vm == nullptr || signalName == nullptr) {
-      return 0;
-    }
-    const CapabilityPolicy policy = vm->SnapshotCapabilityPolicy();
-    if (!policy.enabled || policy.allowAll) {
-      return 0;
-    }
-    static const char *const kProtected[] = {"SIGTERM", "SIGINT", "SIGQUIT", "SIGUSR1", "SIGUSR2"};
-    for (const char *p : kProtected) {
-      if (strcmp(signalName, p) == 0) {
-        return 2;
-      }
-    }
-    return policy.signalAllow ? 0 : 1;
-  };
-
   // Per-process-stable thread id (same hash the native logger uses).
   api->GetThreadId = []() -> uint64_t {
     return static_cast<uint64_t>(std::hash<std::thread::id>{}(std::this_thread::get_id()));
   };
-  api->RegisterCoroContextCleanup = ApiRegisterCoroContextCleanup;
-  api->GetEventLoop = ApiGetEventLoop;
   api->PostEventLoopCallback = ApiPostEventLoopCallback;
   api->AddEventLoopTimer = ApiAddEventLoopTimer;
   api->DelEventLoopTimer = ApiDelEventLoopTimer;
@@ -2584,7 +2538,6 @@ void PopulateModuleApi(LangModuleApi *api, VM *vm, Object *namespaceObj) {
   api->WatchFd = ApiWatchFd;
   api->UnwatchFd = ApiUnwatchFd;
   api->SetTraceHook = ApiSetTraceHook;
-  api->GetTraceHook = ApiGetTraceHook;
   api->SetBreakPoint = ApiSetBreakPoint;
   api->ClearBreakPoint = ApiClearBreakPoint;
   api->ClearAllBreakPoints = ApiClearAllBreakPoints;
@@ -2599,6 +2552,9 @@ void PopulateModuleApi(LangModuleApi *api, VM *vm, Object *namespaceObj) {
   api->GetDebugCallback = ApiGetDebugCallback;
   api->GetScriptArgv = ApiGetScriptArgv;
   api->GetScriptOpts = ApiGetScriptOpts;
+  api->CheckCapability = ApiCheckCapability;
+  api->EnforceCapability = ApiEnforceCapability;
+  api->GetQuota = ApiGetQuota;
   api->vm = vm;
   api->namespaceObj = namespaceObj;
   api->heapFrame = nullptr;

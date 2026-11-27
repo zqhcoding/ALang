@@ -6,6 +6,12 @@
  * You may obtain a copy of the License at
  *
  * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  */
 
 #ifndef __CORO_COMPLETION_H__
@@ -28,16 +34,16 @@ class CoroCompletionHub {
   static CoroCompletionHub &Instance();
 
   // Initialize with the LangModuleApi struct from the VM.
-  // Sets lang::EventLoop function pointers directly from the api struct (no dlsym needed).
+  // Sets the event-loop function pointers directly from the api struct (no dlsym needed).
   void Initialize(void *api = nullptr);
 
   CoroCompletionMode Mode() const { return mode_.load(std::memory_order_acquire); }
   bool IsEventLoopMode() const { return Mode() == kModeEventLoop; }
 
-  // Thread-safe: post a completion callback via lang::EventLoop
+  // Thread-safe: post a completion callback via the VM event loop
   void PostCompletion(void (*cb)(void *ctx), void *ctx);
 
-  // Add a one-shot timer via lang::EventLoop. Returns timer handle (void*).
+  // Add a one-shot timer via the VM event loop. Returns timer handle (void*).
   void *AddTimer(uint32_t delayMs, void (*cb)(void *ctx), void *ctx);
 
   // Delete a previously added timer.
@@ -65,12 +71,12 @@ class CoroCompletionHub {
   std::atomic<CoroCompletionMode> mode_{kModeUninitialized};
   std::mutex initMutex_;
 
-  // lang::EventLoop function pointers (set from LangModuleApi during Initialize)
-  void *(*getLoopFn_)() = nullptr;
-  void (*postCallbackFn_)(void *loop, void (*callback)(void *), void *ctx) = nullptr;
-  void *(*addTimerFn_)(void *loop, uint32_t delayMs, void (*cb)(void *ctx, int, uint32_t), void *ctx) = nullptr;
-  void (*delTimerFn_)(void *loop, void *handle) = nullptr;
-  void (*stopLoopFn_)(void *loop) = nullptr;
+  // Event loop function pointers (set from LangModuleApi during Initialize;
+  // the loop itself is the VM default, so no loop handle is passed around)
+  void (*postCallbackFn_)(void (*callback)(void *), void *ctx) = nullptr;
+  void *(*addTimerFn_)(uint32_t delayMs, void (*cb)(void *ctx, int, uint32_t), void *ctx) = nullptr;
+  void (*delTimerFn_)(void *handle) = nullptr;
+  void (*stopLoopFn_)(void) = nullptr;
   bool (*isShuttingDownFn_)(LangModuleApi *api) = nullptr;
 
   // Pool completion probe state (see NotePoolWorkSubmitted).

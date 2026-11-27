@@ -116,7 +116,7 @@ LangSlot HttpHvPendingMarshalSweep(LangModuleApi *api, LangSlot *args, int argc)
 // Register the namespace __finalize that sweeps unconsumed marshal ctxs at VM
 // shutdown. Called once from module init.
 void HttpHvRegisterShutdownSweep(LangModuleApi *api) {
-  api->RegisterObjectMethod(api, api->namespaceObj, "__finalize", HttpHvPendingMarshalSweep, 0);
+  api->RegisterObjectMethodN(api, api->namespaceObj, "__finalize", HttpHvPendingMarshalSweep, 0, nullptr);
 }
 
 void HttpHvResultFree(HttpHvResult *result) {
@@ -387,7 +387,7 @@ static void HttpDoRequestSync(HttpRequestTask *task) {
   // (freed) event loop. The shutdown sweep frees the pending marshal ctx.
   if (task->isShuttingDown == nullptr || !task->isShuttingDown(task->api)) {
     hlogd("[HttpHv] worker: posting result to event loop");
-    task->api->PostEventLoopCallback(task->api->GetEventLoop(), HttpMarshalCallback, marshal);
+    task->api->PostEventLoopCallback(HttpMarshalCallback, marshal);
   }
 
   http_client_del(cli);
@@ -498,14 +498,14 @@ static void HttpStreamResumeCallback(void *ctx) {
     // on completion/abort, which stops the retries).
     if (state->api->CoroUnblock(state->api, state->langCoro, state->httpCtx) != 0) {
       auto *retry = new HttpStreamWakeup{w->state};
-      state->api->PostEventLoopCallback(state->api->GetEventLoop(), HttpStreamResumeCallback, retry);
+      state->api->PostEventLoopCallback(HttpStreamResumeCallback, retry);
       // The posted callback owns its ctx (ProcessPostedCallbacks never
       // frees it), so the rejected wrapper must be released here: the retry
       // carries its own shared_ptr copy, and this w has no other owner.
       delete w;
       return;
     }
-    state->api->StopEventLoop(state->api->GetEventLoop());
+    state->api->StopEventLoop();
   }
   delete w;
 }
@@ -531,7 +531,7 @@ static void NotifyStreamWakeup(const std::shared_ptr<HttpStreamState> &state) {
     return;
   }
   auto *w = new HttpStreamWakeup{state};
-  state->api->PostEventLoopCallback(state->api->GetEventLoop(), HttpStreamResumeCallback, w);
+  state->api->PostEventLoopCallback(HttpStreamResumeCallback, w);
 }
 
 static void HttpDoPostStreamSync(HttpStreamTask *task) {

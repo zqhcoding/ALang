@@ -74,7 +74,7 @@ static void HttpContextCleanup(void *ctx) { HttpContextFree(static_cast<HttpCont
 static void HttpResumeCoro(void *api, void *hf, void *ioContext) {
   auto *langApi = static_cast<LangModuleApi *>(api);
   langApi->CoroUnblock(langApi, hf, ioContext);
-  langApi->StopEventLoop(langApi->GetEventLoop());
+  langApi->StopEventLoop();
 }
 
 static void HttpOnResponse(void *ctxPtr, HttpHvResult *result) {
@@ -313,9 +313,9 @@ static LangSlot HttpMakeResponseObject(LangModuleApi *api, HttpContext *ctx) {
   ctxSlot.value.ptrVal = rc;
   api->SetAttr(api, obj.value.objVal, "__ctx", ctxSlot);
 
-  api->RegisterObjectMethod(api, obj.value.objVal, "bytes", HttpResponseBytes, 0);
-  api->RegisterObjectMethod(api, obj.value.objVal, "json", HttpResponseJson, 0);
-  api->RegisterObjectMethod(api, obj.value.objVal, "__finalize", HttpResponseFinalize, 0);
+  api->RegisterObjectMethodN(api, obj.value.objVal, "bytes", HttpResponseBytes, 0, nullptr);
+  api->RegisterObjectMethodN(api, obj.value.objVal, "json", HttpResponseJson, 0, nullptr);
+  api->RegisterObjectMethodN(api, obj.value.objVal, "__finalize", HttpResponseFinalize, 0, nullptr);
 
   hlogd("[HttpAdapter] making response: status=%d bodyLen=%ld contentType=%s", status, bodyLen, contentType);
   return obj;
@@ -446,7 +446,7 @@ LangSlot HttpPost(LangModuleApi *api, LangSlot *args, int argc) {
         // retry) while this resume was executing the throwing chunkCb. With
         // active already false the drained wakeups release themselves and
         // the shared state instead of lingering in the posted queue.
-        api->ProcessPosts(api->GetEventLoop());
+        api->ProcessPosts();
         throw;
       }
 
@@ -495,7 +495,7 @@ LangSlot HttpPost(LangModuleApi *api, LangSlot *args, int argc) {
         // chunk wakeup) completed the stream and stopped the loop, it would be
         // orphaned in the posted queue, keeping the stream state alive via its
         // shared_ptr. Drain pending callbacks so it is collected immediately.
-        api->ProcessPosts(api->GetEventLoop());
+        api->ProcessPosts();
         if (!errorMsg.empty()) {
           // Request failed before any response head was received: nothing to
           // return a Response from. Throw the typed exception SPEC
@@ -546,9 +546,9 @@ LangSlot HttpPost(LangModuleApi *api, LangSlot *args, int argc) {
         ctxSlot.type = LANG_SLOT_PTR;
         ctxSlot.value.ptrVal = rc;
         api->SetAttr(api, streamObj.value.objVal, "__ctx", ctxSlot);
-        api->RegisterObjectMethod(api, streamObj.value.objVal, "bytes", HttpResponseBytes, 0);
-        api->RegisterObjectMethod(api, streamObj.value.objVal, "json", HttpResponseJson, 0);
-        api->RegisterObjectMethod(api, streamObj.value.objVal, "__finalize", HttpResponseFinalize, 0);
+        api->RegisterObjectMethodN(api, streamObj.value.objVal, "bytes", HttpResponseBytes, 0, nullptr);
+        api->RegisterObjectMethodN(api, streamObj.value.objVal, "json", HttpResponseJson, 0, nullptr);
+        api->RegisterObjectMethodN(api, streamObj.value.objVal, "__finalize", HttpResponseFinalize, 0, nullptr);
         return streamObj;
       }
 
@@ -996,9 +996,10 @@ static LangSlot BuildRequestDict(LangModuleApi *api, const HttpQueueRequestPtr &
     LangSlot streamObj = api->MakeObject(api);
     auto *sctx = new HttpStreamCtx{req};
     api->SetAttr(api, streamObj.value.objVal, "__ctx", api->MakePtr(sctx));
-    api->RegisterObjectMethod(api, streamObj.value.objVal, "write", (LangNativeFunc)HttpStreamObjWrite, 1);
-    api->RegisterObjectMethod(api, streamObj.value.objVal, "end", (LangNativeFunc)HttpStreamObjEnd, 0);
-    api->RegisterObjectMethod(api, streamObj.value.objVal, "__finalize", (LangNativeFunc)HttpStreamObjFinalize, 0);
+    api->RegisterObjectMethodN(api, streamObj.value.objVal, "write", (LangNativeFunc)HttpStreamObjWrite, 1, nullptr);
+    api->RegisterObjectMethodN(api, streamObj.value.objVal, "end", (LangNativeFunc)HttpStreamObjEnd, 0, nullptr);
+    api->RegisterObjectMethodN(api, streamObj.value.objVal, "__finalize", (LangNativeFunc)HttpStreamObjFinalize, 0,
+                               nullptr);
     api->DictPut(api, &dict, api->MakeString("stream"), streamObj);
   }
 
@@ -1055,7 +1056,7 @@ static void HttpServerDoWakeup(void *ctx) {
   auto *api = data->langApi;
   // Post the request processing to the VM event loop (main thread): the
   // callback builds request dicts and spawns handler coros.
-  api->PostEventLoopCallback(api->GetEventLoop(), HttpProcessQueuedRequests, data);
+  api->PostEventLoopCallback(HttpProcessQueuedRequests, data);
 }
 
 // Graceful stop step 1 (called from any ALang context): reject new requests,
@@ -1121,7 +1122,7 @@ static void HttpServerMaybeFinishStop(HttpServerData *data) {
     return;  // queued-but-unprocessed requests still draining
   }
   auto *api = data->langApi;
-  api->PostEventLoopCallback(api->GetEventLoop(), HttpServerFinishStop, data);
+  api->PostEventLoopCallback(HttpServerFinishStop, data);
 }
 
 // serve() ctx cleanup (VM shutdown while parked): the sweep already closed
@@ -1217,8 +1218,8 @@ LangSlot HttpServerNew(LangModuleApi *api, LangSlot *args, int argc) {
   data->selfObj = obj.value.objVal;
   api->RetainObject(api, data->selfObj);  // server outlives the user's handle
   api->SetAttr(api, data->selfObj, "__srvId", api->MakeInt((int64_t)data->id));
-  api->RegisterObjectMethod(api, data->selfObj, "serve", (LangNativeFunc)HttpServerServe, 0);
-  api->RegisterObjectMethod(api, data->selfObj, "stop", (LangNativeFunc)HttpServerStop, 0);
+  api->RegisterObjectMethodN(api, data->selfObj, "serve", (LangNativeFunc)HttpServerServe, 0, nullptr);
+  api->RegisterObjectMethodN(api, data->selfObj, "stop", (LangNativeFunc)HttpServerStop, 0, nullptr);
 
   hlogi("[HttpAdapter] server created %s:%d", host, port);
   return obj;

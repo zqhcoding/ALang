@@ -84,7 +84,7 @@ static void OnTimeSleepExpired(void *ctx) {
   api->CoroUnblock(api, tc->langCoro, tc);
   // Stop lang::EventLoop so blocking pump returns to RunCoroUntilDone
   if (api->StopEventLoop != nullptr) {
-    api->StopEventLoop(api->GetEventLoop());
+    api->StopEventLoop();
   }
 }
 

@@ -631,15 +631,15 @@ static LangSlot MakeFileObject(LangModuleApi *api, FsContext *ctx) {
     static const char *names[] = {"size"};
     api->RegisterObjectMethodN(api, obj.value.objVal, "readBytes", FsFileReadBytes, 1, names);
   }
-  api->RegisterObjectMethod(api, obj.value.objVal, "write", FsFileWrite, 1);
-  api->RegisterObjectMethod(api, obj.value.objVal, "writeBytes", FsFileWriteBytes, 1);
-  api->RegisterObjectMethod(api, obj.value.objVal, "close", FsFileClose, 0);
+  api->RegisterObjectMethodN(api, obj.value.objVal, "write", FsFileWrite, 1, nullptr);
+  api->RegisterObjectMethodN(api, obj.value.objVal, "writeBytes", FsFileWriteBytes, 1, nullptr);
+  api->RegisterObjectMethodN(api, obj.value.objVal, "close", FsFileClose, 0, nullptr);
   // seek: (offset: int, whence: int = 0) -> int -- variadic
   {
     static const char *names[] = {"offset", "whence"};
     api->RegisterObjectMethodN(api, obj.value.objVal, "seek", FsFileSeek, 2, names);
   }
-  api->RegisterObjectMethod(api, obj.value.objVal, "tell", FsFileTell, 0);
+  api->RegisterObjectMethodN(api, obj.value.objVal, "tell", FsFileTell, 0, nullptr);
   // readLine: (keepNewline: bool = true) -> str|void -- variadic
   {
     static const char *names[] = {"keepNewline"};
@@ -650,16 +650,16 @@ static LangSlot MakeFileObject(LangModuleApi *api, FsContext *ctx) {
     static const char *names[] = {"keepNewline"};
     api->RegisterObjectMethodN(api, obj.value.objVal, "readLines", FsFileReadlines, 1, names);
   }
-  api->RegisterObjectMethod(api, obj.value.objVal, "flush", FsFileFlush, 0);
+  api->RegisterObjectMethodN(api, obj.value.objVal, "flush", FsFileFlush, 0, nullptr);
   // truncate: (size: int = void) -> void -- variadic
   {
     static const char *names[] = {"size"};
     api->RegisterObjectMethodN(api, obj.value.objVal, "truncate", FsFileTruncate, 1, names);
   }
-  api->RegisterObjectMethod(api, obj.value.objVal, "fileno", FsFileFileno, 0);
+  api->RegisterObjectMethodN(api, obj.value.objVal, "fileno", FsFileFileno, 0, nullptr);
   // iter: () -> iterator -- lazy line iterator (file object).
-  api->RegisterObjectMethod(api, obj.value.objVal, "iter", FsFileIter, 0);
-  api->RegisterObjectMethod(api, obj.value.objVal, "__finalize", FsFileFinalize, 0);
+  api->RegisterObjectMethodN(api, obj.value.objVal, "iter", FsFileIter, 0, nullptr);
+  api->RegisterObjectMethodN(api, obj.value.objVal, "__finalize", FsFileFinalize, 0, nullptr);
 
   return obj;
 }

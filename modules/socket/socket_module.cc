@@ -24,18 +24,18 @@ AL_API int LangModuleInit(LangModuleApi *api) {
     return -1;
   }
 
-  api->RegisterFunction(api, "dnsResolve", (LangNativeFunc)SocketDnsResolve, 1);
+  api->RegisterFunctionN(api, "dnsResolve", (LangNativeFunc)SocketDnsResolve, 1, nullptr);
   api->RegisterFunctionN(api, "tcpListen", (LangNativeFunc)SocketTcpListen, 3, kSocketTcpListenArgNames);
   api->RegisterFunctionN(api, "tcpAccept", (LangNativeFunc)SocketTcpAccept, 2, kSocketTcpAcceptArgNames);
   api->RegisterFunctionN(api, "tcpConnect", (LangNativeFunc)SocketTcpConnect, 3, kSocketTcpConnectArgNames);
-  api->RegisterFunction(api, "tcpSend", (LangNativeFunc)SocketTcpSend, 2);
+  api->RegisterFunctionN(api, "tcpSend", (LangNativeFunc)SocketTcpSend, 2, nullptr);
   api->RegisterFunctionN(api, "tcpRecv", (LangNativeFunc)SocketTcpRecv, 2, kSocketTcpRecvArgNames);
   api->RegisterFunctionN(api, "tcpRecvBytes", (LangNativeFunc)SocketTcpRecvBytes, 3, kSocketTcpRecvBytesArgNames);
-  api->RegisterFunction(api, "tcpClose", (LangNativeFunc)SocketTcpClose, 1);
-  api->RegisterFunction(api, "udpBind", (LangNativeFunc)SocketUdpBind, 2);
-  api->RegisterFunction(api, "udpSendTo", (LangNativeFunc)SocketUdpSendto, 4);
+  api->RegisterFunctionN(api, "tcpClose", (LangNativeFunc)SocketTcpClose, 1, nullptr);
+  api->RegisterFunctionN(api, "udpBind", (LangNativeFunc)SocketUdpBind, 2, nullptr);
+  api->RegisterFunctionN(api, "udpSendTo", (LangNativeFunc)SocketUdpSendto, 4, nullptr);
   api->RegisterFunctionN(api, "udpRecvFrom", (LangNativeFunc)SocketUdpRecvfrom, 2, kSocketUdpRecvFromArgNames);
-  api->RegisterFunction(api, "udpClose", (LangNativeFunc)SocketUdpClose, 1);
+  api->RegisterFunctionN(api, "udpClose", (LangNativeFunc)SocketUdpClose, 1, nullptr);
 
   return 0;
 }

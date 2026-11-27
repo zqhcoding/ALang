@@ -21,22 +21,22 @@ AL_API int LangModuleInit(LangModuleApi *api) {
   api->SetAttr(api, api->namespaceObj, "delimiter", delimSlot);
 
   // Register functions (all variadic where needed)
-  api->RegisterFunction(api, "join", PathJoin, -1);
-  api->RegisterFunction(api, "normalize", PathNormalize, 1);
-  api->RegisterFunction(api, "resolve", PathResolve, -1);
-  api->RegisterFunction(api, "relative", PathRelative, 2);
-  api->RegisterFunction(api, "dirName", PathDirName, 1);
-  api->RegisterFunction(api, "baseName", PathBaseName, -1);
-  api->RegisterFunction(api, "extName", PathExtName, 1);
-  api->RegisterFunction(api, "parse", PathParse, 1);
-  api->RegisterFunction(api, "format", PathFormat, 1);
-  api->RegisterFunction(api, "isAbsolute", PathIsAbsolute, 1);
-  api->RegisterFunction(api, "toSlash", PathToSlash, 1);
-  api->RegisterFunction(api, "fromSlash", PathFromSlash, 1);
-  api->RegisterFunction(api, "expandUser", PathExpandUser, -1);
-  api->RegisterFunction(api, "commonPath", PathCommonPath, -1);
-  api->RegisterFunction(api, "sameFile", PathSameFile, 2);
-  api->RegisterFunction(api, "isLink", PathIsLink, 1);
+  api->RegisterFunctionN(api, "join", PathJoin, -1, nullptr);
+  api->RegisterFunctionN(api, "normalize", PathNormalize, 1, nullptr);
+  api->RegisterFunctionN(api, "resolve", PathResolve, -1, nullptr);
+  api->RegisterFunctionN(api, "relative", PathRelative, 2, nullptr);
+  api->RegisterFunctionN(api, "dirName", PathDirName, 1, nullptr);
+  api->RegisterFunctionN(api, "baseName", PathBaseName, -1, nullptr);
+  api->RegisterFunctionN(api, "extName", PathExtName, 1, nullptr);
+  api->RegisterFunctionN(api, "parse", PathParse, 1, nullptr);
+  api->RegisterFunctionN(api, "format", PathFormat, 1, nullptr);
+  api->RegisterFunctionN(api, "isAbsolute", PathIsAbsolute, 1, nullptr);
+  api->RegisterFunctionN(api, "toSlash", PathToSlash, 1, nullptr);
+  api->RegisterFunctionN(api, "fromSlash", PathFromSlash, 1, nullptr);
+  api->RegisterFunctionN(api, "expandUser", PathExpandUser, -1, nullptr);
+  api->RegisterFunctionN(api, "commonPath", PathCommonPath, -1, nullptr);
+  api->RegisterFunctionN(api, "sameFile", PathSameFile, 2, nullptr);
+  api->RegisterFunctionN(api, "isLink", PathIsLink, 1, nullptr);
 
   return 0;
 }

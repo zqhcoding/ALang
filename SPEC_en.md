@@ -2387,7 +2387,7 @@ Native module functions (`module.func(...)`) do not support keyword arguments by
 - A parameter that is not provided is passed as `void` in its slot, and the native function detects the absence through `LANG_SLOT_VOID`
 - An unknown name, a duplicate binding (a positional argument and a keyword argument hitting the same parameter), or too many positional arguments all fail at runtime
 - Using a keyword argument on a native function that has no registered parameter names reports `native functions do not support keyword arguments`
-- A native function called with keyword arguments may yield its coroutine through `CoroBlock` (for example for network I/O). After the coroutine resumes, the instruction is dispatched again and behaves like a positional call
+- A native function called with keyword arguments may yield its coroutine through a park (`CoroBlockWithCleanup`, for example for network I/O). After the coroutine resumes, the instruction is dispatched again and behaves like a positional call
 
 ### 6.4 Recursive Functions
 
@@ -7998,7 +7998,7 @@ m = r.search("USER@EXAMPLE")
 
 ### 16.3 The socket Module (TCP/UDP/DNS)
 
-The `socket` module provides cross-platform coroutine-asynchronous I/O (Linux/macOS/Windows) built on `lang::EventLoop` (epoll/kqueue/WSAPoll). All blocking I/O is non-blocking via `WatchFd`/`CoroBlock`. The client functions (`dnsResolve`/`tcpConnect`/`tcpRecv`/`tcpRecvBytes`/`tcpAccept`/`udpRecvFrom`) are dual-mode: called from the main coroutine (top-level code) they block cooperatively to completion (or throw on timeout); inside `co` they suspend the coroutine and resume automatically on completion. `tcpListen`/`tcpSend`/`tcpClose`/`udpBind`/`udpSendTo`/`udpClose` are synchronous, callable from any context.
+The `socket` module provides cross-platform coroutine-asynchronous I/O (Linux/macOS/Windows) built on `lang::EventLoop` (epoll/kqueue/WSAPoll). All blocking I/O is non-blocking via `WatchFd` plus coroutine parks (`CoroBlockWithCleanup`). The client functions (`dnsResolve`/`tcpConnect`/`tcpRecv`/`tcpRecvBytes`/`tcpAccept`/`udpRecvFrom`) are dual-mode: called from the main coroutine (top-level code) they block cooperatively to completion (or throw on timeout); inside `co` they suspend the coroutine and resume automatically on completion. `tcpListen`/`tcpSend`/`tcpClose`/`udpBind`/`udpSendTo`/`udpClose` are synchronous, callable from any context.
 
 Import:
 ```al
@@ -14914,14 +14914,14 @@ Typical scenarios:
 | A ConPTY pipe's `ReadFile` blocking | `NtWaitForSingleObject` (Windows) | the ConPTY parser mid-conversion |
 | A VT-input `ReadFile` blocking | `NtWaitForSingleObject` (Windows) | a signal-only record with no character bytes |
 | `epoll_wait`/`kevent` blocking | `epoll_wait` / `kevent` (POSIX) | normal I/O waits (not a hang; the watchdog timeout must exceed the longest normal wait) |
-| A native module blocking | `read`/`recv`/`connect` etc. | a blocking native call not using `CoroBlock` |
+| A native module blocking | `read`/`recv`/`connect` etc. | a blocking native call that never parks via `CoroBlockWithCleanup` |
 
 False-positive protection:
 
 - The default 30-second timeout — normal I/O waits (50ms WSAPoll polls, event-loop iterations) are far shorter
 - The heartbeat-stall detection skips while the VM thread resides in a blocking pump — an armed watcher (an interactive stdin wait) may legitimately exceed any timeout; hangs inside a pump residence are the quiescent-pump detection's job, and that detection requires no registered wakeup at the pump entry, which an armed wait violates
 - The quiescent-pump detection keys on coroutine zero-progress duration — in normal operation any wait with watchers/timers assembled or coroutines rotating is not quiescent; only the pure standstill of "no runnable coroutine and no registered wakeup at the pump entry" triggers (`tests/watchdog/test_watchdog_hang_channel_deadlock.al` pins that contract; `test_watchdog_default_no_false_alarm.al` covers timer-driven `time.sleep` not triggering; the thread pool's in-flight tasks carry the completion-probe timer keeping `os.system`/`os.sleep` pool waits non-quiescent; `tests/watchdog/test_watchdog_pool_wait_kill.al` covers a timeout child surviving)
-- The heartbeat updates on every `RunCoroUntilDone` iteration — the VM thread blocking in one long native call past the threshold may false-positive the heartbeat: such operations should go through `CoroBlock`, raise `AL_VM_WATCHDOG_TIMEOUT`, or disable detection with `AL_VM_WATCHDOG=off`
+- The heartbeat updates on every `RunCoroUntilDone` iteration — the VM thread blocking in one long native call past the threshold may false-positive the heartbeat: such operations should park through `CoroBlockWithCleanup`, raise `AL_VM_WATCHDOG_TIMEOUT`, or disable detection with `AL_VM_WATCHDOG=off`
 - `time.sleep()` registers a future one-shot timer — an unexpired timer is not stale, so the stale-timer detection does not false-positive; only a timer overdue and still unfiring (a lost wakeup) counts as a hang
 
 Internal forensics switches (a non-public contract): the following environment variables serve memory/scheduling forensics and are not expanded here; their behavior may change between versions, such as `AL_FRAME_LEAK_SCAN`, `AL_GC_CENSUS` (and `_DEBUG`), `AL_GC_FAULTINJ_PHANTOM_EDGES`, `AL_GC_SWEEP_DEBUG`, `AL_SLAB_FREELIST_SCAN`, `AL_SLAB_THREAD_TRACE`, `AL_VM_STRAGGLER_SIM_COUNT`. Consult the sources (`memdbg.h`, `gc*.cc`, `scheduler.cc`) before use.
@@ -15184,7 +15184,7 @@ The solo form applies only when `--no-eval` is the sole posture flag. Combined w
 
 ### 20.5 The Protected Signal Table
 
-In gated mode `SIGTERM`/`SIGINT`/`SIGQUIT`/`SIGUSR1`/`SIGUSR2` are the host's kill switch and forensics channels: `signal.enableSignals`/`signal.waitSignal` raise `CapabilityError` for them unconditionally (`--allow-signal` does not exempt them). Other signals need `--allow-signal`. Ungated runs keep the existing semantics.
+In gated mode `SIGTERM`/`SIGINT`/`SIGQUIT`/`SIGUSR1`/`SIGUSR2` are the host's kill switch and forensics channels: `signal.enableSignals`/`signal.waitSignal` raise `CapabilityError` for them unconditionally (`--allow-signal` does not exempt them). Other signals need `--allow-signal`. In audit mode a signal denial downgrades to the structured stderr event line and the operation proceeds, like every other audit verdict. Ungated runs keep the existing semantics.
 
 ### 20.6 The Native-Module Load Gate
 
@@ -16182,10 +16182,9 @@ ALang supports cooperative concurrency through the `co`/`yield` keywords and an 
 - Coroutine creation: a `co` expression creates a HeapFrame (a GC-managed independent call stack, preallocating 32 frames)
 - The scheduling policy: the VM slices coroutine execution on a 2ms wall-clock budget (`kCoroSliceTimeBudgetMs`, see §14.3), with `RunCoroUntilDone` round-robining `readyQueue_`; under M:N the SysMon service thread handles timeout preemption and reclaim (see §19.3.1)
 - The 5 coroutine states (via `.state`): `ready` / `running` / `suspended` (slice exhaustion or `yield`) / `waiting` (I/O or `waitGroup.wait()`) / `done`
-- Blocking I/O: native modules yield the coroutine via `CoroBlock(api, ctx)` (setting `CORO_WAITING` + a resume PC) and the I/O's readiness restores it via `CoroUnblock(api, hf, ctx)` to `CORO_READY` and re-queueing. `CoroUnblock` returns the delivery result: `0` delivered; `1` refused (the coroutine is not in `CORO_WAITING`, or its parked native wait context does not match `ctx` — e.g. the coroutine is blocked on a cooperative stdout wait inside an outer call's callback). A refused wakeup must not be lost: the originating module must re-deliver (e.g. the HTTP streaming callback) or drop it once that operation has definitively ended
-- Nested blocking is forbidden: a coroutine has exactly one wait slot (`retryPc` + `coroNativeContext`). An ALang callback executing nested inside a native call (e.g. `http.post`'s `chunkCb`, running on the caller's stack via `CallFunctionAndReturn`) that blocks again would overwrite the outer call's parked wait, re-dispatching on resume with the wrong PC/context (presenting as stack underflow, a coroutine fault, or a dangling wakeup writing a freed frame). Therefore `CoroBlock`/`CoroBlockWithCleanup` throw `RuntimeError` in nested contexts, and cooperative stdout writes degrade to synchronous waits there (no park, no wait-slot overwrite)
+- Blocking I/O: native modules park the coroutine via `CoroBlockWithCleanup(api, ctx, nullptr)` (setting `CORO_WAITING` + a resume PC) and the I/O's readiness restores it via `CoroUnblock(api, hf, ctx)` to `CORO_READY` and re-queueing. `CoroUnblock` returns the delivery result: `0` delivered; `1` refused (the coroutine is not in `CORO_WAITING`, or its parked native wait context does not match `ctx` — e.g. the coroutine is blocked on a cooperative stdout wait inside an outer call's callback). A refused wakeup must not be lost: the originating module must re-deliver (e.g. the HTTP streaming callback) or drop it once that operation has definitively ended
+- Nested blocking is forbidden: a coroutine has exactly one wait slot (`retryPc` + `coroNativeContext`). An ALang callback executing nested inside a native call (e.g. `http.post`'s `chunkCb`, running on the caller's stack via `CallFunctionAndReturn`) that blocks again would overwrite the outer call's parked wait, re-dispatching on resume with the wrong PC/context (presenting as stack underflow, a coroutine fault, or a dangling wakeup writing a freed frame). Therefore coroutine parks (`CoroBlockWithCleanup`/`CoroBlockWithCleanup2`) throw `RuntimeError` in nested contexts, and cooperative stdout writes degrade to synchronous waits there (no park, no wait-slot overwrite)
 - The event loop: the VM maintains a `lang::EventLoop` (self-hosted epoll/kqueue/WSAPoll) managing stdin, timers, fd watchers, and posted completion events. When all coroutines are `waiting`, the scheduler calls `RunEventLoop` to pump
-- Blocking-pump integration: `RegisterBlockingPump` lets native modules (e.g. the http module's server) register a global pump, called when all coroutines are waiting
 - Exception propagation: an uncaught exception inside a coroutine stores into `coroExceptionValue_`, rethrown on `.result` access as `RuntimeError("unhandled exception in coroutine: " + msg)` (preserving the original class name), catchable by an outer `try/catch`
 - Inter-coroutine communication: shared module-level globals (the main module's vars sync into the coroutine root frame before each slice). Note that read-modify-write compounds are not atomic and concurrent writes may lose increments (see §14.5)
 - The scheduler stall detection: when all coroutines wait and no event loop can advance, a stall counter increments; at >= 100 it throws `coroutine stalled on I/O - no event loop available`
@@ -16220,16 +16219,16 @@ Native modules talk to the VM through the C API, version `LANG_MODULE_API_VERSIO
 | **Container iteration** | `ListIter` / `DictIter` / `SetIter` | walk container elements via a callback; a non-zero return stops the walk |
 | **Native iterators** | `MakeNativeIterator` | wraps a C callback (a next function) into an ALang lazy iterator (`LANG_SLOT_ITERATOR`) |
 | **Object attributes** | `GetAttr` / `SetAttr` | read/write object attributes |
-| **Function registration** | `RegisterFunction` / `RegisterFunctionN` | register functions in the module namespace (the `*N` variants take a LangSlot array directly) |
-| **Object method registration** | `RegisterObjectMethod` | register methods on objects |
+| **Function registration** | `RegisterFunctionN` | register functions in the module namespace (`argNames` is a C-string array or `nullptr` for positional-only functions) |
+| **Object method registration** | `RegisterObjectMethodN` | register methods on objects (`argNames` follows `RegisterFunctionN`) |
 | **Function calls** | `CallFunction` | call an ALang function (synchronously, blocking the current coroutine) |
 | **Function release** | `FreeFunction` | release a function reference |
 | **GC reference counting** | `RetainObject` / `ReleaseObject` | keep an object from GC / release a retained one |
-| **Coroutines** | `CoroBlock(api, ctx)` / `CoroUnblock(api, hf, ctx)` / `CoroBlockWithCleanup` / `CoroBlockWithCleanup2(api, ctx, cleanup, abandon)` / `CoroUnblockByContext(api, ctx)` | yield the coroutine awaiting I/O / resume on I/O completion / blocking with a cleanup callback / blocking with cleanup and abandon callbacks (safely giving up the native wait on cancellation) / wake by wait context (holding no frame pointer) |
+| **Coroutines** | `CoroBlockWithCleanup(api, ctx, cleanup)` / `CoroBlockWithCleanup2(api, ctx, cleanup, abandon)` / `CoroUnblock(api, hf, ctx)` / `CoroUnblockByContext(api, ctx)` | park the coroutine awaiting I/O (cleanup may be `nullptr` for a borrowed context) / park with cleanup and abandon callbacks (safely giving up the native wait on cancellation) / resume on I/O completion / wake by wait context (holding no frame pointer) |
 | **The shutdown latch** | `IsVmShuttingDown(api)` | the process-level flag set once VM destruction begins; background threads check it before posting, preventing post-destruction touches of the api/event loop |
-| **The blocking pump** | `RegisterBlockingPump(api, pump, ctx)` | registers a global blocking pump (called when all coroutines wait) |
-| **The event loop** | `GetEventLoop` / `PostEventLoopCallback` / `AddEventLoopTimer` / `DelEventLoopTimer` / `StopEventLoop` / `WatchFd` / `UnwatchFd` | self-hosted event-loop (epoll/kqueue/WSAPoll) integration |
-| **Trace hooks** | `SetTraceHook` / `GetTraceHook` | install/get the `sys.setTrace` callback (the `frame`/`event`/`arg` triple) |
+| **The event loop** | `PostEventLoopCallback` / `AddEventLoopTimer` / `DelEventLoopTimer` / `StopEventLoop` / `ProcessPosts` / `WatchFd` / `UnwatchFd` | self-hosted event-loop (epoll/kqueue/WSAPoll) integration; every entry drives the VM-default loop, so no loop handle is passed around |
+| **Trace hooks** | `SetTraceHook` | install/clear the `sys.setTrace` callback (the `frame`/`event`/`arg` triple) |
+| **Execution governance** | `CheckCapability` / `EnforceCapability` / `GetQuota` | query or enforce a capability verdict for a resource the module computed itself (audit mode logs the event line and proceeds; protected signals return the protected verdict to the caller), and read the current quota ceiling for fs write accounting |
 | **The debug API** | `SetBreakPoint` / `ClearBreakPoint` / `ClearAllBreakPoints` / `GetBreakPointCount` / `GetBreakPointAt` / `GetFrameDepth` / `GetPausedFrameDepth` / `GetFrameInfo` / `EvalInFrame` / `SetDebugStepMode` / `SetDebugCallback` / `GetDebugCallback` | breakpoints, stepping, frame info, expression evaluation (details in §16.15's debug module) |
 | **Script arguments** | `GetScriptArgv` / `GetScriptOpts` | the `sys.argv` list / the `sys.opts` dict (details in §16.14) |
 | **Errors** | `ThrowError(api, msg)` / `ThrowTypedError(api, cls, msg)` | throw a RuntimeError / a named-exception-class error, catchable via `try/catch` |
@@ -16237,11 +16236,11 @@ Native modules talk to the VM through the C API, version `LANG_MODULE_API_VERSIO
 
 Context fields (state inside the `LangModuleApi` struct):
 - `vm` — the opaque VM pointer
-- `namespaceObj` — the current module's namespace Object (used by `RegisterFunction` etc.)
+- `namespaceObj` — the current module's namespace Object (used by `RegisterFunctionN` etc.)
 - `heapFrame` — the current coroutine's HeapFrame (nullptr outside coroutine contexts)
 - `resumeContext` — the context pointer the VM sets on coroutine resumption (checked on the native function's second call)
 
-Event-loop integration: native modules get the VM's event-loop handle via `GetEventLoop()`, watch file descriptors with `WatchFd(loop, fd, events, cb, ctx)` (`LANG_EVENT_READ` / `LANG_EVENT_WRITE` / `LANG_EVENT_ERROR`), and register timers with `AddEventLoopTimer(loop, delayMs, cb, ctx)`. `PostEventLoopCallback` is thread-safe and may post callbacks from background threads to the event-loop thread.
+Event-loop integration: every event-loop entry point drives the VM-default loop. `WatchFd(fd, events, cb, ctx)` watches file descriptors (`LANG_EVENT_READ` / `LANG_EVENT_WRITE`) and `AddEventLoopTimer(delayMs, cb, ctx)` registers timers. `PostEventLoopCallback` is thread-safe and may post callbacks from background threads to the event-loop thread.
 
 ### 22.1 Module Structure
 
@@ -16251,16 +16250,16 @@ Each native module is a dynamic library exporting `LangModuleInit` as its entry 
 #include "lang_module.h"
 
 AL_API int LangModuleInit(LangModuleApi *api) {
-  api->RegisterFunction(api, "my_func", (LangNativeFunc)MyFunc, 2);
+  api->RegisterFunctionN(api, "my_func", (LangNativeFunc)MyFunc, 2, nullptr);
   return 0;  // 0 = success
 }
 ```
 
-The VM calls `LangModuleInit` once when the module is imported. The module registers all its exposed functions via `RegisterFunction`.
+The VM calls `LangModuleInit` once when the module is imported. The module registers all its exposed functions via `RegisterFunctionN`.
 
 > The toolchain-consistency requirement: native modules and the VM pass errors via C++ exceptions (ThrowError/ThrowTypedError throw C++ exceptions across the dlopen module boundary, §22.10), and exception unwinding requires compatible C++ toolchains and standard-library ABIs on both ends. A module must build with the same compiler family and major version as the VM (clang↔clang, MSVC↔MSVC, the same libstdc++ version); loading a clang-built module into an MSVC-built VM, or mixing libstdc++ versions, is undefined behavior. Ship native modules with their build-toolchain notes.
 >
-> The status-form error channel (no exceptions crossing the boundary): `SetPendingError(api, typeName, msg)` reports failures via "store + return", and the VM throws the equivalent typed exception within its own frame at the call boundary — pure-C modules, or modules whose exception ABI differs from the VM, can report errors through this channel and escape the toolchain-consistency constraint (which binds only the throw-form channel). The pending slot is per-call: cleared before each native call and consumed at call completion; it cannot combine with CoroBlock (a parked call discards the pending slot, and the re-dispatched call reports again).
+> The status-form error channel (no exceptions crossing the boundary): `SetPendingError(api, typeName, msg)` reports failures via "store + return", and the VM throws the equivalent typed exception within its own frame at the call boundary — pure-C modules, or modules whose exception ABI differs from the VM, can report errors through this channel and escape the toolchain-consistency constraint (which binds only the throw-form channel). The pending slot is per-call: cleared before each native call and consumed at call completion; it cannot combine with a coroutine park (`CoroBlockWithCleanup`: a parked call discards the pending slot, and the re-dispatched call reports again).
 >
 > The module ABI stability window: the `LangModuleApi` struct allows only tail appends of new members (function pointers or internal bookkeeping fields); existing members' offsets/signatures freeze once published; incompatible changes must bump `LANG_MODULE_API_VERSION`, with the VM rejecting modules whose version mismatches. The `version` bump rules: (1) appending members at the tail does not bump the version, and old modules keep loading (the VM reads only its known prefix; the VM initializes new fields); (2) changing an existing member's signature or semantics, deleting members, or reordering them bumps the major version and the VM rejects mismatched modules; (3) a `LangSlot` layout change bumps it too. Modules should rely only on `api->version` to judge which members are available and never assume the struct's size.
 
@@ -16521,12 +16520,12 @@ static LangSlot CallLangFunc(LangModuleApi *api, LangSlot *args, int argc) {
 
 Important: the `LangSlot` returned by `CallFunction` carries one caller-owned GC reference (added by `ConvertVmSlotToLangSlot`), and the object registers into the thread-local retainer set as a GC trace root. So objects returned by `CallFunction` are safe to use in native code without an immediate `RetainObject`. But for holding across multiple GC cycles or on async paths, still manage references explicitly with `RetainObject`/`ReleaseObject`.
 
-The thread and GC-safepoint contract (cross-thread calls): `CallFunction` and `RunFunctionToCompletion` may be called from any native thread. A non-executor thread's (not the main thread, not a scheduler worker) first call lazily binds a private execution context and joins the GC safepoint quorum for the call's whole execution: the entry joins the quorum before arriving at the barrier, the bytecode dispatch loop checks the barrier request every 64 instructions and parks, and the call's exit (return/yield/exception unwind) leaves the quorum. From this:
+The thread and GC-safepoint contract (cross-thread calls): `CallFunction` may be called from any native thread. A non-executor thread's (not the main thread, not a scheduler worker) first call lazily binds a private execution context and joins the GC safepoint quorum for the call's whole execution: the entry joins the quorum before arriving at the barrier, the bytecode dispatch loop checks the barrier request every 64 instructions and parks, and the call's exit (return/yield/exception unwind) leaves the quorum. From this:
 
 1. ALang code executed on non-executor threads is mutually exclusive with the GC's mark phase, so mutating containers inside callbacks is safe;
-2. The caller must not enter `CallFunction`/`RunFunctionToCompletion` while holding any native mutex: holding a native lock during the park wait deadlocks against lock holders other than the collection path (which deliberately takes no primitive payload locks);
+2. The caller must not enter `CallFunction` while holding any native mutex: holding a native lock during the park wait deadlocks against lock holders other than the collection path (which deliberately takes no primitive payload locks);
 3. Native calls inside the callback must not block indefinitely — the quorum waits for the thread to arrive (GC guards inside built-in method scopes defer arrival, but only at instruction granularity);
-4. `RunFunctionToCompletion` on a non-executor thread only parks and waits (the scheduler drives child coroutines) and never touches coordinator-only structures; the host must stop its threads' ALang calls after `Run()` returns and before VM destruction.
+`SpawnFunctionCoro` is the coroutine-spawning counterpart: the host must stop its threads' ALang calls after `Run()` returns and before VM destruction.
 
 `RetainObject`/`ReleaseObject`'s two semantics:
 
@@ -16572,7 +16571,7 @@ static void OnComplete(void *ctx) {
   auto *mc = (MyAsyncCtx *)ctx;
   mc->api->CoroUnblock(mc->api, mc->coro, mc);
   if (mc->api->StopEventLoop != nullptr) {
-    mc->api->StopEventLoop(mc->api->GetEventLoop());
+    mc->api->StopEventLoop();
   }
 }
 
@@ -16589,13 +16588,13 @@ static LangSlot MyAsyncFunc(LangModuleApi *api, LangSlot *args, int argc) {
   // the first call: start the async operation and yield
   auto *ctx = new MyAsyncCtx{api, api->heapFrame, 42};
   StartAsyncOperation(ctx);            // start async
-  api->CoroBlock(api, ctx);            // yield
+  api->CoroBlockWithCleanup(api, ctx, nullptr);  // yield
   return api->MakeVoid();              // the yield path's return value (discarded)
 }
 ```
 
 How the yield path works:
-- `CoroBlock` sets the coroutine state to `CORO_WAITING`, pausing the current coroutine
+- `CoroBlockWithCleanup` sets the coroutine state to `CORO_WAITING`, pausing the current coroutine
 - The `LangSlot` returned afterwards (usually `MakeVoid()` or `MakeString("")`) is discarded by the VM (the yield path). When the coroutine resumes, the instruction re-dispatches and the function is called again
 - On the second call `api->resumeContext != nullptr`, so the function takes the resume path and returns the real result
 
@@ -16631,7 +16630,7 @@ static LangSlot SafeDivide(LangModuleApi *api, LangSlot *args, int argc) {
 }
 ```
 
-`SetPendingError(api, typeName, msg)` stores the pending error and returns normally; the VM consumes the slot at that native call's completion boundary and throws the equivalent typed exception within its own frame (`typeName` as `nullptr` gives the plain RuntimeError form, matching `ThrowError`). ALang-side catching behaves exactly as with the throw form (typed catch, exception attributes, position info). The pending slot is per-call and cannot combine with CoroBlock (§22.1).
+`SetPendingError(api, typeName, msg)` stores the pending error and returns normally; the VM consumes the slot at that native call's completion boundary and throws the equivalent typed exception within its own frame (`typeName` as `nullptr` gives the plain RuntimeError form, matching `ThrowError`). ALang-side catching behaves exactly as with the throw form (typed catch, exception attributes, position info). The pending slot is per-call and cannot combine with a coroutine park (`CoroBlockWithCleanup`).
 
 ### 22.11 A Complete Example
 
@@ -16659,8 +16658,8 @@ static LangSlot MakePerson(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 AL_API int LangModuleInit(LangModuleApi *api) {
-  api->RegisterFunction(api, "hello", (LangNativeFunc)Hello, 1);
-  api->RegisterFunction(api, "makePerson", (LangNativeFunc)MakePerson, 1);
+  api->RegisterFunctionN(api, "hello", (LangNativeFunc)Hello, 1, nullptr);
+  api->RegisterFunctionN(api, "makePerson", (LangNativeFunc)MakePerson, 1, nullptr);
   return 0;
 }
 ```
@@ -17018,7 +17017,7 @@ Identifiers starting with `_` (including the `__` double-underscore form) are pr
 | Module functions | camelCase | `socket.tcpConnect`, `http.get`, `fs.readFile`, `time.timeNs`, `os.getEnv`, `signal.waitSignal` |
 | Module constants | lowercase camelCase | `math.pi`, `math.e`, `logging.DEBUG`, `logging.INFO` |
 
-The constraint (mandatory for new native/stdlib modules): functions and methods exported via `LangModuleInit`'s `RegisterFunction`/`RegisterFunctionN` (native modules) or by stdlib source modules must use camelCase (multi-word: a lowercase first word, e.g. `waitSignal`, `getTermSize`); single words all-lowercase (e.g. `names`, `kill`). Never export built-in APIs in PascalCase or snake_case.
+The constraint (mandatory for new native/stdlib modules): functions and methods exported via `LangModuleInit`'s `RegisterFunctionN` (native modules) or by stdlib source modules must use camelCase (multi-word: a lowercase first word, e.g. `waitSignal`, `getTermSize`); single words all-lowercase (e.g. `names`, `kill`). Never export built-in APIs in PascalCase or snake_case.
 
 ### 24.6 Reserved Words
 

@@ -159,14 +159,15 @@ enum NameError {
 // Capability-gate signal governance: while the gate is on, the host's
 // termination/forensics signals can never be re-armed or waited on by
 // script code (they are the kill switch); every other signal needs the
-// 'signal' capability (--allow-signal). Returns a denial reason or nullptr
-// when the operation may proceed (contract via CapabilitySignalGateDenied:
-// 0 allow, 1 gated, 2 protected).
+// 'signal' capability (--allow-signal). Audit mode downgrades every would-be
+// denial to the structured stderr event line and proceeds. Returns a denial
+// reason or nullptr when the operation may proceed (contract via
+// CheckCapability: 0 allow, 1 gated, 2 protected).
 static const char *SignalGateDenial(LangModuleApi *api, const std::string &canonicalName) {
-  if (api->CapabilitySignalGateDenied == nullptr) {
+  if (api->CheckCapability == nullptr) {
     return nullptr;
   }
-  int verdict = api->CapabilitySignalGateDenied(api, canonicalName.c_str());
+  int verdict = api->CheckCapability(api, "signal", canonicalName.c_str());
   if (verdict == 2) {
     return "protected";
   }
@@ -708,11 +709,11 @@ AL_API int LangModuleInit(LangModuleApi *api) {
     return -1;
   }
 
-  api->RegisterFunction(api, "enableSignals", alsignal::SigEnableSignals, -1);
-  api->RegisterFunction(api, "disableSignals", alsignal::SigDisableSignals, -1);
-  api->RegisterFunction(api, "waitSignal", alsignal::SigWaitSignal, -1);
-  api->RegisterFunction(api, "number", alsignal::SigNumber, -1);
-  api->RegisterFunction(api, "names", alsignal::SigNames, 0);
+  api->RegisterFunctionN(api, "enableSignals", alsignal::SigEnableSignals, -1, nullptr);
+  api->RegisterFunctionN(api, "disableSignals", alsignal::SigDisableSignals, -1, nullptr);
+  api->RegisterFunctionN(api, "waitSignal", alsignal::SigWaitSignal, -1, nullptr);
+  api->RegisterFunctionN(api, "number", alsignal::SigNumber, -1, nullptr);
+  api->RegisterFunctionN(api, "names", alsignal::SigNames, 0, nullptr);
 
   return 0;
 }

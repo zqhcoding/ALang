@@ -64,7 +64,7 @@ static void OnProbeYieldUnblock(void *ctx) {
   auto *data = static_cast<YieldCtx *>(ctx);
   data->api->CoroUnblock(data->api, data->coro, data);
   if (data->api->StopEventLoop != nullptr) {
-    data->api->StopEventLoop(data->api->GetEventLoop());
+    data->api->StopEventLoop();
   }
 }
 
@@ -273,12 +273,12 @@ static LangSlot ProbeYieldProbe(LangModuleApi *api, LangSlot *, int) {
     return api->MakeInt(777);
   }
   auto *ctx = new YieldCtx{api, api->heapFrame};
-  api->PostEventLoopCallback(api->GetEventLoop(), OnProbeYieldUnblock, ctx);
+  api->PostEventLoopCallback(OnProbeYieldUnblock, ctx);
   // A nested-block rejection unwinds out of CoroBlock before the resume ever
   // delivered ctx back (the posted callback's CoroUnblock is then rejected),
   // so the ctx would leak without cleanup on the throw path.
   try {
-    api->CoroBlock(api, ctx);
+    api->CoroBlockWithCleanup(api, ctx, nullptr);
   } catch (...) {
     delete ctx;
     throw;
@@ -340,30 +340,30 @@ extern "C" AL_API int LangModuleInit(LangModuleApi *api) {
   if (api->version != LANG_MODULE_API_VERSION) {
     return 1;
   }
-  api->RegisterFunction(api, "statusPlain", ProbeStatusPlain, 0);
-  api->RegisterFunction(api, "statusTyped", ProbeStatusTyped, 0);
-  api->RegisterFunction(api, "statusClean", ProbeStatusClean, 0);
-  api->RegisterFunction(api, "version", ProbeVersion, 0);
-  api->RegisterFunction(api, "retArgString", ProbeRetArgString, 1);
-  api->RegisterFunction(api, "retArgBytes", ProbeRetArgBytes, 1);
-  api->RegisterFunction(api, "retArgFunction", ProbeRetArgFunction, 1);
-  api->RegisterFunction(api, "makeUnconsumed", ProbeMakeUnconsumed, 0);
-  api->RegisterFunction(api, "objRoundtrip", ProbeObjRoundtrip, 0);
-  api->RegisterFunction(api, "listConsume", ProbeListConsume, 1);
-  api->RegisterFunction(api, "sumArgs", ProbeSumArgs, -1);
-  api->RegisterFunction(api, "weightedSumArgs", ProbeWeightedSumArgs, -1);
-  api->RegisterFunction(api, "throwPlain", ProbeThrowPlain, 0);
-  api->RegisterFunction(api, "throwTyped", ProbeThrowTyped, 0);
-  api->RegisterFunction(api, "throwEx", ProbeThrowEx, 0);
-  api->RegisterFunction(api, "callCb", ProbeCallCb, 1);
-  api->RegisterFunction(api, "cbIntoGcChurn", ProbeCbIntoGcChurn, 1);
-  api->RegisterFunction(api, "holdObject", ProbeHoldObject, 0);
-  api->RegisterFunction(api, "heldAttr", ProbeHeldAttr, 0);
-  api->RegisterFunction(api, "releaseHeld", ProbeReleaseHeld, 0);
-  api->RegisterFunction(api, "readFields", ProbeReadFields, 1);
-  api->RegisterFunction(api, "yieldProbe", ProbeYieldProbe, 0);
-  api->RegisterFunction(api, "callYielder", ProbeCallYielder, 1);
-  api->RegisterFunction(api, "makeIter", ProbeMakeIter, 1);
-  api->RegisterFunction(api, "iterDestroyed", ProbeIterDestroyed, 0);
+  api->RegisterFunctionN(api, "statusPlain", ProbeStatusPlain, 0, nullptr);
+  api->RegisterFunctionN(api, "statusTyped", ProbeStatusTyped, 0, nullptr);
+  api->RegisterFunctionN(api, "statusClean", ProbeStatusClean, 0, nullptr);
+  api->RegisterFunctionN(api, "version", ProbeVersion, 0, nullptr);
+  api->RegisterFunctionN(api, "retArgString", ProbeRetArgString, 1, nullptr);
+  api->RegisterFunctionN(api, "retArgBytes", ProbeRetArgBytes, 1, nullptr);
+  api->RegisterFunctionN(api, "retArgFunction", ProbeRetArgFunction, 1, nullptr);
+  api->RegisterFunctionN(api, "makeUnconsumed", ProbeMakeUnconsumed, 0, nullptr);
+  api->RegisterFunctionN(api, "objRoundtrip", ProbeObjRoundtrip, 0, nullptr);
+  api->RegisterFunctionN(api, "listConsume", ProbeListConsume, 1, nullptr);
+  api->RegisterFunctionN(api, "sumArgs", ProbeSumArgs, -1, nullptr);
+  api->RegisterFunctionN(api, "weightedSumArgs", ProbeWeightedSumArgs, -1, nullptr);
+  api->RegisterFunctionN(api, "throwPlain", ProbeThrowPlain, 0, nullptr);
+  api->RegisterFunctionN(api, "throwTyped", ProbeThrowTyped, 0, nullptr);
+  api->RegisterFunctionN(api, "throwEx", ProbeThrowEx, 0, nullptr);
+  api->RegisterFunctionN(api, "callCb", ProbeCallCb, 1, nullptr);
+  api->RegisterFunctionN(api, "cbIntoGcChurn", ProbeCbIntoGcChurn, 1, nullptr);
+  api->RegisterFunctionN(api, "holdObject", ProbeHoldObject, 0, nullptr);
+  api->RegisterFunctionN(api, "heldAttr", ProbeHeldAttr, 0, nullptr);
+  api->RegisterFunctionN(api, "releaseHeld", ProbeReleaseHeld, 0, nullptr);
+  api->RegisterFunctionN(api, "readFields", ProbeReadFields, 1, nullptr);
+  api->RegisterFunctionN(api, "yieldProbe", ProbeYieldProbe, 0, nullptr);
+  api->RegisterFunctionN(api, "callYielder", ProbeCallYielder, 1, nullptr);
+  api->RegisterFunctionN(api, "makeIter", ProbeMakeIter, 1, nullptr);
+  api->RegisterFunctionN(api, "iterDestroyed", ProbeIterDestroyed, 0, nullptr);
   return 0;
 }

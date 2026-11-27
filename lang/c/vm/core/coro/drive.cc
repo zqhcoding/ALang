@@ -627,10 +627,6 @@ Slot VM::IntrinsicWaitAny(const SlotArgsView &args) {
       sysmon_.NoteProgress();
     }
     if (anyWaiting) {
-      if (blockingPumpFunc_ != nullptr) {
-        blockingPumpFunc_(blockingPumpCtx_);
-        pumped = true;
-      }
       if (eventLoop_ != nullptr) {
         LangEventLoopProcessPosts(eventLoop_);
         LangEventLoopFireExpiredTimers(eventLoop_);
@@ -1167,14 +1163,7 @@ depthCapResolved:
       LOG_V << "RunCoroUntilDone: hf state=" << CoroStateStr(hf->state) << " totalInsts=" << totalInsts
             << " anyWaiting=" << (int)anyWaiting;
       if (anyWaiting) {
-        // Net module's pump (if registered) - runs hloop_run for network I/O
-        if (blockingPumpFunc_) {
-          LOG_D << "RunCoroUntilDone: calling net blockingPumpFunc_" << CoroTag();
-          blockingPumpFunc_(blockingPumpCtx_);
-          LOG_D << "RunCoroUntilDone: returned from net blockingPumpFunc_" << CoroTag();
-        }
-        // lang::EventLoop pump - only if still needed after net pump
-        // Net pump may have already unblocked all coroutines, so re-check
+        // lang::EventLoop pump
         bool stillWaiting = (hf->state == CORO_WAITING);
         if (!stillWaiting) {
           for (size_t ri = 0; ri < readyQueue_.size(); ++ri) {
@@ -1185,12 +1174,13 @@ depthCapResolved:
           }
         }
         if (!stillWaiting) {
-          // Same registry fallback as the anyWaiting scan above: the net pump
-          // cannot deliver timer/post completions, so a scheduler-owned parked
-          // coroutine is still waiting no matter what it just pumped.
+          // Same registry fallback as the anyWaiting scan above: the event
+          // loop pump cannot deliver scheduler-owned completions, so a
+          // scheduler-owned parked coroutine is still waiting no matter what
+          // it just pumped.
           stillWaiting = HasParkedNativeCoroWaiting();
         }
-        LOG_D << "RunCoroUntilDone: after net pump stillWaiting=" << (int)stillWaiting;
+        LOG_D << "RunCoroUntilDone: after event loop pump stillWaiting=" << (int)stillWaiting;
         // If any coroutine executed instructions this round (totalInsts > 0), there
         // is potential for progress from SUSPENDED coroutines (e.g. a spin loop before
         // calling feedInput). However, posted I/O completion callbacks from background
@@ -1333,7 +1323,7 @@ depthCapResolved:
           // parked on I/O whose completion raced the pump exit hangs forever.
           LangEventLoopProcessPosts(eventLoop_);
           LangEventLoopFireExpiredTimers(eventLoop_);
-        } else if (stillWaiting && !blockingPumpFunc_ && eventLoop_ == nullptr) {
+        } else if (stillWaiting && eventLoop_ == nullptr) {
           ++stallCount;
           LOG_D << "RunCoroUntilDone: no pump available, stallCount=" << stallCount;
           if (stallCount >= 100) {

@@ -6,9 +6,9 @@ AL_API int LangModuleInit(LangModuleApi *api) {
     return -1;
   }
 
-  api->RegisterFunction(api, "decode", CodecDecode, 2);
-  api->RegisterFunction(api, "encode", CodecEncode, 2);
-  api->RegisterFunction(api, "names", CodecNames, 0);
+  api->RegisterFunctionN(api, "decode", CodecDecode, 2, nullptr);
+  api->RegisterFunctionN(api, "encode", CodecEncode, 2, nullptr);
+  api->RegisterFunctionN(api, "names", CodecNames, 0, nullptr);
 
   return 0;
 }

@@ -1645,16 +1645,16 @@ LangSlot OsSpawn(LangModuleApi *api, LangSlot *args, int argc) {
   api->SetAttr(api, obj.value.objVal, "__exited", api->MakeInt(0));
   api->SetAttr(api, obj.value.objVal, "__exitCode", api->MakeInt(-1));
 
-  api->RegisterObjectMethod(api, obj.value.objVal, "write", OsSpawnWrite, 1);
-  api->RegisterObjectMethod(api, obj.value.objVal, "writeBytes", OsSpawnWriteBytes, 1);
-  api->RegisterObjectMethod(api, obj.value.objVal, "read", OsSpawnRead, 0);
-  api->RegisterObjectMethod(api, obj.value.objVal, "readBytes", OsSpawnReadBytes, 0);
-  api->RegisterObjectMethod(api, obj.value.objVal, "closeStdin", OsSpawnCloseStdin, 0);
-  api->RegisterObjectMethod(api, obj.value.objVal, "exited", OsSpawnExited, 0);
-  api->RegisterObjectMethod(api, obj.value.objVal, "exitCode", OsSpawnExitCode, 0);
-  api->RegisterObjectMethod(api, obj.value.objVal, "wait", OsSpawnWait, 0);
-  api->RegisterObjectMethod(api, obj.value.objVal, "pid", OsSpawnPid, 0);
-  api->RegisterObjectMethod(api, obj.value.objVal, "__finalize", OsSpawnFinalize, 0);
+  api->RegisterObjectMethodN(api, obj.value.objVal, "write", OsSpawnWrite, 1, nullptr);
+  api->RegisterObjectMethodN(api, obj.value.objVal, "writeBytes", OsSpawnWriteBytes, 1, nullptr);
+  api->RegisterObjectMethodN(api, obj.value.objVal, "read", OsSpawnRead, 0, nullptr);
+  api->RegisterObjectMethodN(api, obj.value.objVal, "readBytes", OsSpawnReadBytes, 0, nullptr);
+  api->RegisterObjectMethodN(api, obj.value.objVal, "closeStdin", OsSpawnCloseStdin, 0, nullptr);
+  api->RegisterObjectMethodN(api, obj.value.objVal, "exited", OsSpawnExited, 0, nullptr);
+  api->RegisterObjectMethodN(api, obj.value.objVal, "exitCode", OsSpawnExitCode, 0, nullptr);
+  api->RegisterObjectMethodN(api, obj.value.objVal, "wait", OsSpawnWait, 0, nullptr);
+  api->RegisterObjectMethodN(api, obj.value.objVal, "pid", OsSpawnPid, 0, nullptr);
+  api->RegisterObjectMethodN(api, obj.value.objVal, "__finalize", OsSpawnFinalize, 0, nullptr);
   return obj;
 #endif
 }

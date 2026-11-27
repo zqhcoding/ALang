@@ -866,10 +866,6 @@ class VM {
   void RunExitHandlers();
   std::vector<Slot> exitHandlers_;
 
-  // Event loop integration - nullptr unless registered by native module (e.g. net.so)
-  void (*blockingPumpFunc_)(void *ctx) = nullptr;
-  void *blockingPumpCtx_ = nullptr;
-
   // lang::EventLoop - self-hosted event loop for VM-internal I/O (stdin, timers)
   lang::EventLoop *eventLoop_{nullptr};
   // Watcher registration state. Atomic because park sites run on worker
@@ -1600,7 +1596,6 @@ class VM {
 
   // === Trace hook API (sys.setTrace) ===
   void SetTraceHook(const Slot &func);
-  Slot GetTraceHook() const;
   void CallTraceHook(const char *event, const Slot &arg);
 
   // === Debug module API ===
@@ -1776,9 +1771,6 @@ class VM {
   // abandoned operation's late completion is rejected by CoroUnblock's
   // matching rule). See the definition for the contract.
   void CoroForceWake(HeapFrame *hf);
-
-  // Register a blocking pump function (called by native module API during init)
-  void RegisterBlockingPump(void (*pump)(void *ctx), void *ctx);
 
   // Call a function and collect its return value (local execution loop)
   // Made public for native module API (CallFunction).

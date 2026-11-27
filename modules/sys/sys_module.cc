@@ -7,20 +7,20 @@ AL_API int LangModuleInit(LangModuleApi *api) {
   }
 
   // Trace hook functions
-  api->RegisterFunction(api, "setTrace", SysSetTrace, 1);
-  api->RegisterFunction(api, "clearTrace", SysClearTrace, 0);
+  api->RegisterFunctionN(api, "setTrace", SysSetTrace, 1, nullptr);
+  api->RegisterFunctionN(api, "clearTrace", SysClearTrace, 0, nullptr);
 
   // System info and control
-  api->RegisterFunction(api, "exit", SysExit, 1);
-  api->RegisterFunction(api, "coroId", SysCoroId, 0);
-  api->RegisterFunction(api, "tid", SysTid, 0);
+  api->RegisterFunctionN(api, "exit", SysExit, 1, nullptr);
+  api->RegisterFunctionN(api, "coroId", SysCoroId, 0, nullptr);
+  api->RegisterFunctionN(api, "tid", SysTid, 0, nullptr);
 
   // Stack frame introspection
-  api->RegisterFunction(api, "frame", SysFrame, 1);
-  api->RegisterFunction(api, "modules", SysModules, 0);
+  api->RegisterFunctionN(api, "frame", SysFrame, 1, nullptr);
+  api->RegisterFunctionN(api, "modules", SysModules, 0, nullptr);
 
   // Process memory footprint (rssKb/dataKb/sizeKb dict)
-  api->RegisterFunction(api, "processMemory", SysProcessMemory, 1);
+  api->RegisterFunctionN(api, "processMemory", SysProcessMemory, 1, nullptr);
 
   // Attributes: sys.version and sys.platform are read as attributes (not function calls)
   api->SetAttr(api, api->namespaceObj, "version", api->MakeString("v0.1"));

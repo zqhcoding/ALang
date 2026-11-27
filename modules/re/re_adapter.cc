@@ -214,12 +214,12 @@ static LangSlot BuildMatchObject(LangModuleApi *api, const char *text, pcre2_mat
   }
 
   // Register match object methods
-  api->RegisterObjectMethod(api, obj.value.objVal, "group", ReMatchGroup, 0);
-  api->RegisterObjectMethod(api, obj.value.objVal, "groups", ReMatchGroups, 0);
-  api->RegisterObjectMethod(api, obj.value.objVal, "start", ReMatchStart, 0);
-  api->RegisterObjectMethod(api, obj.value.objVal, "end", ReMatchEnd, 0);
-  api->RegisterObjectMethod(api, obj.value.objVal, "span", ReMatchSpan, 0);
-  api->RegisterObjectMethod(api, obj.value.objVal, "groupDict", ReMatchGroupDict, 0);
+  api->RegisterObjectMethodN(api, obj.value.objVal, "group", ReMatchGroup, 0, nullptr);
+  api->RegisterObjectMethodN(api, obj.value.objVal, "groups", ReMatchGroups, 0, nullptr);
+  api->RegisterObjectMethodN(api, obj.value.objVal, "start", ReMatchStart, 0, nullptr);
+  api->RegisterObjectMethodN(api, obj.value.objVal, "end", ReMatchEnd, 0, nullptr);
+  api->RegisterObjectMethodN(api, obj.value.objVal, "span", ReMatchSpan, 0, nullptr);
+  api->RegisterObjectMethodN(api, obj.value.objVal, "groupDict", ReMatchGroupDict, 0, nullptr);
 
   return obj;
 }
@@ -730,14 +730,14 @@ LangSlot ReCompile(LangModuleApi *api, LangSlot *args, int argc) {
   api->SetAttr(api, obj.value.objVal, "re", obj);
 
   // Register methods on the compiled regex object
-  api->RegisterObjectMethod(api, obj.value.objVal, "search", ReRegexSearch, 1);
-  api->RegisterObjectMethod(api, obj.value.objVal, "match", ReRegexMatch, 1);
-  api->RegisterObjectMethod(api, obj.value.objVal, "fullMatch", ReRegexFullMatch, 1);
-  api->RegisterObjectMethod(api, obj.value.objVal, "findAll", ReRegexFindAll, 1);
-  api->RegisterObjectMethod(api, obj.value.objVal, "findIter", ReRegexFindIter, 1);
-  api->RegisterObjectMethod(api, obj.value.objVal, "sub", ReRegexSub, 2);
-  api->RegisterObjectMethod(api, obj.value.objVal, "subn", ReRegexSubN, 2);
-  api->RegisterObjectMethod(api, obj.value.objVal, "split", ReRegexSplit, 1);
+  api->RegisterObjectMethodN(api, obj.value.objVal, "search", ReRegexSearch, 1, nullptr);
+  api->RegisterObjectMethodN(api, obj.value.objVal, "match", ReRegexMatch, 1, nullptr);
+  api->RegisterObjectMethodN(api, obj.value.objVal, "fullMatch", ReRegexFullMatch, 1, nullptr);
+  api->RegisterObjectMethodN(api, obj.value.objVal, "findAll", ReRegexFindAll, 1, nullptr);
+  api->RegisterObjectMethodN(api, obj.value.objVal, "findIter", ReRegexFindIter, 1, nullptr);
+  api->RegisterObjectMethodN(api, obj.value.objVal, "sub", ReRegexSub, 2, nullptr);
+  api->RegisterObjectMethodN(api, obj.value.objVal, "subn", ReRegexSubN, 2, nullptr);
+  api->RegisterObjectMethodN(api, obj.value.objVal, "split", ReRegexSplit, 1, nullptr);
 
   return obj;
 }

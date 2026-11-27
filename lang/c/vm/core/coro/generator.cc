@@ -193,9 +193,6 @@ Slot VM::DriveGeneratorStep(HeapFrame *hf) {
             "AL_CO_MAXPROCS > 1",
             GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
         }
-        if (blockingPumpFunc_) {
-          blockingPumpFunc_(blockingPumpCtx_);
-        }
         if (eventLoop_ != nullptr) {
           lang::RunEventLoop(eventLoop_);
           LangEventLoopProcessPosts(eventLoop_);

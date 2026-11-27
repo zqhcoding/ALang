@@ -21,26 +21,26 @@ AL_API int LangModuleInit(LangModuleApi *api) {
     static const char *names[] = {"name", "default"};
     api->RegisterFunctionN(api, "getEnv", OsGetenv, 2, names);
   }
-  api->RegisterFunction(api, "setEnv", OsSetenv, 2);
-  api->RegisterFunction(api, "unsetEnv", OsUnsetenv, 1);
-  api->RegisterFunction(api, "system", OsSystem, 1);
-  api->RegisterFunction(api, "popen", OsPopen, 2);
-  api->RegisterFunction(api, "spawn", OsSpawn, 1);
-  api->RegisterFunction(api, "popenBytes", OsPopenBytes, 2);
-  api->RegisterFunction(api, "getCwd", OsGetcwd, 0);
-  api->RegisterFunction(api, "chDir", OsChdir, 1);
-  api->RegisterFunction(api, "uname", OsUname, 0);
-  api->RegisterFunction(api, "pid", OsPid, 0);
-  api->RegisterFunction(api, "ppid", OsPpid, 0);
-  api->RegisterFunction(api, "getTermSize", OsGetTermSize, 0);
-  api->RegisterFunction(api, "isatty", OsIsatty, -1);
-  api->RegisterFunction(api, "consoleOwned", OsConsoleOwned, 0);
-  api->RegisterFunction(api, "uid", OsUid, 0);
-  api->RegisterFunction(api, "gid", OsGid, 0);
-  api->RegisterFunction(api, "chmod", OsChmod, 2);
-  api->RegisterFunction(api, "kill", OsKill, -1);
-  api->RegisterFunction(api, "sleep", OsSleep, 1);
-  api->RegisterFunction(api, "hostname", OsHostname, 0);
+  api->RegisterFunctionN(api, "setEnv", OsSetenv, 2, nullptr);
+  api->RegisterFunctionN(api, "unsetEnv", OsUnsetenv, 1, nullptr);
+  api->RegisterFunctionN(api, "system", OsSystem, 1, nullptr);
+  api->RegisterFunctionN(api, "popen", OsPopen, 2, nullptr);
+  api->RegisterFunctionN(api, "spawn", OsSpawn, 1, nullptr);
+  api->RegisterFunctionN(api, "popenBytes", OsPopenBytes, 2, nullptr);
+  api->RegisterFunctionN(api, "getCwd", OsGetcwd, 0, nullptr);
+  api->RegisterFunctionN(api, "chDir", OsChdir, 1, nullptr);
+  api->RegisterFunctionN(api, "uname", OsUname, 0, nullptr);
+  api->RegisterFunctionN(api, "pid", OsPid, 0, nullptr);
+  api->RegisterFunctionN(api, "ppid", OsPpid, 0, nullptr);
+  api->RegisterFunctionN(api, "getTermSize", OsGetTermSize, 0, nullptr);
+  api->RegisterFunctionN(api, "isatty", OsIsatty, -1, nullptr);
+  api->RegisterFunctionN(api, "consoleOwned", OsConsoleOwned, 0, nullptr);
+  api->RegisterFunctionN(api, "uid", OsUid, 0, nullptr);
+  api->RegisterFunctionN(api, "gid", OsGid, 0, nullptr);
+  api->RegisterFunctionN(api, "chmod", OsChmod, 2, nullptr);
+  api->RegisterFunctionN(api, "kill", OsKill, -1, nullptr);
+  api->RegisterFunctionN(api, "sleep", OsSleep, 1, nullptr);
+  api->RegisterFunctionN(api, "hostname", OsHostname, 0, nullptr);
 
   return 0;
 }

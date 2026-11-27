@@ -1434,11 +1434,6 @@ void VM::DumpStack() {
   }
 }
 
-void VM::RegisterBlockingPump(void (*pump)(void *ctx), void *ctx) {
-  blockingPumpFunc_ = pump;
-  blockingPumpCtx_ = ctx;
-}
-
 void VM::InitEventLoop() {
   eventLoop_ = lang::NewEventLoop();
   lang::SetDefaultEventLoop(eventLoop_);

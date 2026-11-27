@@ -2391,7 +2391,7 @@ g4 = Greet("Bob", greeting="Hey")  # "Hey, Bob!"
 - 调用时未提供的参数，其参数槽会传入 `void`，原生函数通过 `LANG_SLOT_VOID` 检测参数是否缺失
 - 未知的参数名、重复的参数（位置参数和关键字参数指向同一个参数）、位置参数过多，这些情况都会在运行时报错
 - 未注册参数名的原生函数使用关键字参数报错：`native functions do not support keyword arguments`
-- 使用关键字参数调用的原生函数可以通过 `CoroBlock` 让出协程（如网络 I/O）；协程恢复后指令会重新分派，行为与位置参数调用一致
+- 使用关键字参数调用的原生函数可以通过协程停泊让出（`CoroBlockWithCleanup`，如网络 I/O）；协程恢复后指令会重新分派，行为与位置参数调用一致
 
 ### 6.4 递归函数
 
@@ -8044,7 +8044,7 @@ m = r.search("USER@EXAMPLE")
 
 ### 16.3 socket 模块（TCP/UDP/DNS）
 
-`socket` 模块提供跨平台的协程异步 I/O 功能（Linux/macOS/Windows），底层使用 `lang::EventLoop`（epoll/kqueue/WSAPoll）。所有阻塞型 I/O 操作通过 `WatchFd`/`CoroBlock` 机制实现非阻塞。客户端函数（`dnsResolve`/`tcpConnect`/`tcpRecv`/`tcpRecvBytes`/`tcpAccept`/`udpRecvFrom`）为双模式：主协程（顶层代码）直接调用时协作式阻塞至完成（或超时抛错），`co` 中调用时挂起该协程、完成后自动恢复；`tcpListen`/`tcpSend`/`tcpClose`/`udpBind`/`udpSendTo`/`udpClose` 为同步函数，可在任意上下文调用。
+`socket` 模块提供跨平台的协程异步 I/O 功能（Linux/macOS/Windows），底层使用 `lang::EventLoop`（epoll/kqueue/WSAPoll）。所有阻塞型 I/O 操作通过 `WatchFd` 加协程停泊（`CoroBlockWithCleanup`）实现非阻塞。客户端函数（`dnsResolve`/`tcpConnect`/`tcpRecv`/`tcpRecvBytes`/`tcpAccept`/`udpRecvFrom`）为双模式：主协程（顶层代码）直接调用时协作式阻塞至完成（或超时抛错），`co` 中调用时挂起该协程、完成后自动恢复；`tcpListen`/`tcpSend`/`tcpClose`/`udpBind`/`udpSendTo`/`udpClose` 为同步函数，可在任意上下文调用。
 
 导入方式：
 ```al
@@ -14982,14 +14982,14 @@ Aborting. Set AL_VM_WATCHDOG=off to disable.
 | ConPTY 管道 `ReadFile` 阻塞 | `NtWaitForSingleObject` (Windows) | ConPTY parser mid-conversion |
 | VT-input `ReadFile` 阻塞 | `NtWaitForSingleObject` (Windows) | signal-only 记录，无字符字节 |
 | `epoll_wait`/`kevent` 阻塞 | `epoll_wait` / `kevent` (POSIX) | 正常 I/O 等待（非卡死，看门狗的超时需设为大于最长正常等待时间） |
-| Native 模块阻塞 | `read`/`recv`/`connect` 等 | 未使用 `CoroBlock` 的阻塞式 native 调用 |
+| Native 模块阻塞 | `read`/`recv`/`connect` 等 | 从未经过 `CoroBlockWithCleanup` 停泊的阻塞式 native 调用 |
 
 假阳性防护：
 
 - 默认 30 秒超时，正常 I/O 等待（50ms WSAPoll 轮询、事件循环迭代）远短于此
 - 心跳停摆检测在 VM 线程阻塞泵驻留期间跳过：armed watcher（交互式 stdin 等待）可以合法超过任意超时；泵驻留内的卡死由静默泵检测报告，而该检测要求泵入口处无任何已注册唤醒，armed 等待不满足
 - 静默泵检测以协程零进度时长为准，正常运行中任何有 watcher/定时器装配或协程轮转的等待都不静默；仅"无可运行协程且泵入口处无任何注册唤醒"的纯停驻会触发（`tests/watchdog/test_watchdog_hang_channel_deadlock.al` 固化该契约；`test_watchdog_default_no_false_alarm.al` 覆盖定时器驱动的 `time.sleep` 不触发）；线程池在飞任务携带的完成探测定时器令 `os.system`/`os.sleep` 等池等待不静默（`tests/watchdog/test_watchdog_pool_wait_kill.al` 覆盖超时子进程存活）
-- 心跳在 `RunCoroUntilDone` 每次迭代更新，VM 线程在单个长原生调用中阻塞超过阈值可能触发心跳误报：此类操作应使用 `CoroBlock` 异步化，或通过 `AL_VM_WATCHDOG_TIMEOUT` 提高超时，或 `AL_VM_WATCHDOG=off` 关闭检测
+- 心跳在 `RunCoroUntilDone` 每次迭代更新，VM 线程在单个长原生调用中阻塞超过阈值可能触发心跳误报：此类操作应通过 `CoroBlockWithCleanup` 停泊异步化，或通过 `AL_VM_WATCHDOG_TIMEOUT` 提高超时，或 `AL_VM_WATCHDOG=off` 关闭检测
 - `time.sleep()` 注册未来到期的一次性定时器，定时器未到期即不陈旧，陈旧定时器检测不会误报；仅当定时器已超期仍不触发（唤醒丢失）才判定卡死
 
 内部排查开关（非公开契约）：以下环境变量服务于内存/调度问题排查，不在本节逐项展开，行为可能随版本调整，如 `AL_FRAME_LEAK_SCAN`、`AL_SLAB_FREELIST_SCAN`、`AL_SLAB_THREAD_TRACE`、`AL_VM_STRAGGLER_SIM_COUNT`。使用前以源码（`memdbg.h`、`gc*.cc`、`scheduler.cc`）为准。（GC 观测族的 `AL_GC_CENSUS(_DEBUG)`/`AL_GC_SWEEP_DEBUG`/`AL_GC_FANOUT_DEBUG` 已并入 `AL_GC_STATS` 令牌值域，见 §19.2；`AL_GC_FAULTINJ_PHANTOM_EDGES` 已在 §19.2 表内文档化。）
@@ -15259,7 +15259,7 @@ solo 形态只在 `--no-eval` 是唯一的管控姿态选项时成立。与 `--p
 
 ### 20.5 信号保护表
 
-门控模式下，`SIGTERM`/`SIGINT`/`SIGQUIT`/`SIGUSR1`/`SIGUSR2` 为宿主的紧急终止手段与排查通道：`signal.enableSignals`/`signal.waitSignal` 对这些信号一律抛 `CapabilityError`（`--allow-signal` 也不豁免）。其余信号需 `--allow-signal` 授予。非门控模式语义不变。
+门控模式下，`SIGTERM`/`SIGINT`/`SIGQUIT`/`SIGUSR1`/`SIGUSR2` 为宿主的紧急终止手段与排查通道：`signal.enableSignals`/`signal.waitSignal` 对这些信号一律抛 `CapabilityError`（`--allow-signal` 也不豁免）。其余信号需 `--allow-signal` 授予。审计模式下信号拒绝降级为一条结构化 stderr 事件行并放行，与其余审计判定一致。非门控模式语义不变。
 
 ### 20.6 原生模块装载门
 
@@ -16249,10 +16249,9 @@ ALang 支持 协作式并发（Cooperative Concurrency），通过 `co`/`yield` 
 - 协程创建：`co` 表达式创建一个 HeapFrame（GC 管理的独立调用栈，预分配 32 帧容量）
 - 调度策略：VM 以 2ms 墙上时间预算为切片（`kCoroSliceTimeBudgetMs`，见 §14.3）分片执行各协程，`RunCoroUntilDone` 以 round-robin 轮转 `readyQueue_`；M:N 模式下 SysMon 服务线程负责超时抢占与回收（见 §19.3.1）
 - 5 种协程状态（`.state` 查询）：`ready` / `running` / `suspended`（时间片耗尽或 `yield`）/ `waiting`（I/O 或 `waitGroup.wait()`）/ `done`
-- I/O 阻塞：原生模块通过 `CoroBlock(api, ctx)` 让出协程（设置 `CORO_WAITING` + 回退 PC），I/O 就绪时通过 `CoroUnblock(api, hf, ctx)` 恢复为 `CORO_READY` 入队。`CoroUnblock` 返回投递结果：`0` 已投递；`1` 已拒绝（协程不在 `CORO_WAITING`，或其挂起的原生等待上下文与 `ctx` 不匹配，例如协程正阻塞在外层调用回调内部的协作式 stdout 等待上）。拒绝的唤醒不得丢失：发起方模块必须重新投递（如 HTTP 流式回调），或在该次操作已确定结束时丢弃
-- 嵌套阻塞禁止：协程的等待槽（`retryPc` + `coroNativeContext`）只有一份。在原生调用内部嵌套执行的 ALang 回调（如 `http.post` 的 `chunkCb`，经 `CallFunctionAndReturn` 跑在调用者栈上）中再次阻塞会覆写外层调用的挂起等待，恢复时以错误的 PC/上下文重派发（表现为栈下溢、协程 fault、悬挂唤醒写已释放帧）。因此嵌套上下文中 `CoroBlock`/`CoroBlockWithCleanup` 抛出 `RuntimeError`；协作式 stdout 写在嵌套上下文下降级为同步等待（不 park、不覆盖等待槽）
+- I/O 阻塞：原生模块通过 `CoroBlockWithCleanup(api, ctx, nullptr)` 停泊协程（设置 `CORO_WAITING` + 回退 PC），I/O 就绪时通过 `CoroUnblock(api, hf, ctx)` 恢复为 `CORO_READY` 入队。`CoroUnblock` 返回投递结果：`0` 已投递；`1` 已拒绝（协程不在 `CORO_WAITING`，或其挂起的原生等待上下文与 `ctx` 不匹配，例如协程正阻塞在外层调用回调内部的协作式 stdout 等待上）。拒绝的唤醒不得丢失：发起方模块必须重新投递（如 HTTP 流式回调），或在该次操作已确定结束时丢弃
+- 嵌套阻塞禁止：协程的等待槽（`retryPc` + `coroNativeContext`）只有一份。在原生调用内部嵌套执行的 ALang 回调（如 `http.post` 的 `chunkCb`，经 `CallFunctionAndReturn` 跑在调用者栈上）中再次阻塞会覆写外层调用的挂起等待，恢复时以错误的 PC/上下文重派发（表现为栈下溢、协程 fault、悬挂唤醒写已释放帧）。因此嵌套上下文中协程停泊（`CoroBlockWithCleanup`/`CoroBlockWithCleanup2`）抛出 `RuntimeError`；协作式 stdout 写在嵌套上下文下降级为同步等待（不 park、不覆盖等待槽）
 - 事件循环：VM 维护 `lang::EventLoop`（自托管 epoll/kqueue/WSAPoll），管理 stdin、定时器、文件描述符 watcher 和 posted 完成事件。当所有协程都 `waiting` 时调度器调用 `RunEventLoop` 完成事件泵送
-- 阻塞 pump 集成：`RegisterBlockingPump` 允许原生模块（如 http 模块的服务器）注册全局 pump，在所有协程 waiting 时被调用
 - 异常传播：协程内未捕获异常被存入 `coroExceptionValue_`，访问 `.result` 时以 `RuntimeError("unhandled exception in coroutine: " + msg)` 重新抛出（保留原异常类名），可被外层 `try/catch` 捕获
 - 协程间通信：共享模块级全局变量（每次协程分片前同步主模块 vars 到协程根帧）。注意"读-改-写"复合操作非原子，并发写入可能丢失增量（见 §14.5）
 - 调度器 stall 检测：当所有协程 waiting 且无事件循环可推进时，stall 计数器递增；达到 ≥100 次时抛出 `coroutine stalled on I/O - no event loop available`
@@ -16287,16 +16286,16 @@ ALang VM 主线程是单线程的，字节码解释执行、JIT 编译、GC 收�
 | **容器迭代** | `ListIter` / `DictIter` / `SetIter` | 通过 callback 遍历容器元素，callback 返回非零值时停止 |
 | **原生迭代器** | `MakeNativeIterator` | 将 C 回调（next 函数）包装为 ALang 惰性迭代器（`LANG_SLOT_ITERATOR`） |
 | **对象属性** | `GetAttr` / `SetAttr` | 读写对象属性（`GetAttr` 依次查找动态属性、dict 键与类声明字段；声明字段返回原始存储值，void 字段返回 void，`weak` 声明字段不在这里解包） |
-| **函数注册** | `RegisterFunction` / `RegisterFunctionN` | 在模块命名空间注册函数（`*N` 变体直接接 LangSlot 数组参数） |
-| **对象方法注册** | `RegisterObjectMethod` | 在对象上注册方法 |
+| **函数注册** | `RegisterFunctionN` | 在模块命名空间注册函数（`argNames` 为 C 字符串数组，仅位置参数的函数传 `nullptr`） |
+| **对象方法注册** | `RegisterObjectMethodN` | 在对象上注册方法（`argNames` 含义同 `RegisterFunctionN`） |
 | **函数调用** | `CallFunction` | 调用 ALang 函数（同步，阻塞当前协程） |
 | **函数释放** | `FreeFunction` | 释放函数引用 |
 | **GC 引用计数** | `RetainObject` / `ReleaseObject` | 防止 GC 回收 / 释放保留对象 |
-| **协程** | `CoroBlock(api, ctx)` / `CoroUnblock(api, hf, ctx)` / `CoroBlockWithCleanup` / `CoroBlockWithCleanup2(api, ctx, cleanup, abandon)` / `CoroUnblockByContext(api, ctx)` | 让出协程等待 I/O / I/O 完成后恢复协程 / 带清理回调的阻塞 / 带清理与弃置回调的阻塞（取消时安全放弃原生等待）/ 按等待上下文唤醒（不持有帧指针） |
+| **协程** | `CoroBlockWithCleanup(api, ctx, cleanup)` / `CoroBlockWithCleanup2(api, ctx, cleanup, abandon)` / `CoroUnblock(api, hf, ctx)` / `CoroUnblockByContext(api, ctx)` | 停泊协程等待 I/O（cleanup 可传 `nullptr` 表示借用上下文）/ 带清理与弃置回调的停泊（取消时安全放弃原生等待）/ I/O 完成后恢复协程 / 按等待上下文唤醒（不持有帧指针） |
 | **关机闩锁** | `IsVmShuttingDown(api)` | VM 销毁开始后置位的进程级标志；后台线程在投递前检查该标志，防止在 VM 销毁之后触碰 api 与事件循环 |
-| **阻塞 pump** | `RegisterBlockingPump(api, pump, ctx)` | 注册全局阻塞 pump（在所有协程都处于等待状态时调用） |
-| **事件循环** | `GetEventLoop` / `PostEventLoopCallback` / `AddEventLoopTimer` / `DelEventLoopTimer` / `StopEventLoop` / `WatchFd` / `UnwatchFd` | 自托管事件循环（epoll/kqueue/WSAPoll）集成 |
-| **Trace 钩子** | `SetTraceHook` / `GetTraceHook` | 安装/获取 `sys.setTrace` 回调（`frame`/`event`/`arg` 三参数） |
+| **事件循环** | `PostEventLoopCallback` / `AddEventLoopTimer` / `DelEventLoopTimer` / `StopEventLoop` / `ProcessPosts` / `WatchFd` / `UnwatchFd` | 自托管事件循环（epoll/kqueue/WSAPoll）集成；所有入口都驱动 VM 默认事件循环，不在接口间传递 loop 句柄 |
+| **Trace 钩子** | `SetTraceHook` | 安装/清除 `sys.setTrace` 回调（`frame`/`event`/`arg` 三参数） |
+| **执行治理** | `CheckCapability` / `EnforceCapability` / `GetQuota` | 对模块内部算出的资源查询/强制能力判定（审计模式记录事件行后放行；保护信号向调用方返回受保护判定），并读取当前配额上限（fs 写量核算） |
 | **调试 API** | `SetBreakPoint` / `ClearBreakPoint` / `ClearAllBreakPoints` / `GetBreakPointCount` / `GetBreakPointAt` / `GetFrameDepth` / `GetPausedFrameDepth` / `GetFrameInfo` / `EvalInFrame` / `SetDebugStepMode` / `SetDebugCallback` / `GetDebugCallback` | 断点、单步、帧信息、表达式求值（详见 §16.15 debug 模块） |
 | **脚本参数** | `GetScriptArgv` / `GetScriptOpts` | 返回 `sys.argv` 列表 / `sys.opts` 字典（详见 §16.14） |
 | **错误** | `ThrowError(api, msg)` / `ThrowTypedError(api, cls, msg)` | 抛出可被 `try/catch` 捕获的 RuntimeError / 指定异常类的错误 |
@@ -16304,11 +16303,11 @@ ALang VM 主线程是单线程的，字节码解释执行、JIT 编译、GC 收�
 
 上下文字段（`LangModuleApi` 结构体内的状态）：
 - `vm` — 不透明 VM 指针
-- `namespaceObj` — 当前模块命名空间 Object（被 `RegisterFunction` 等使用）
+- `namespaceObj` — 当前模块命名空间 Object（被 `RegisterFunctionN` 等使用）
 - `heapFrame` — 当前协程 HeapFrame（非协程上下文中为 nullptr）
 - `resumeContext` — VM 在协程恢复时设置的上下文指针（native 函数第二次调用时检查）
 
-事件循环集成：原生模块通过 `GetEventLoop()` 获取 VM 的事件循环句柄，使用 `WatchFd(loop, fd, events, cb, ctx)` 监听文件描述符（`LANG_EVENT_READ` / `LANG_EVENT_WRITE` / `LANG_EVENT_ERROR`），或用 `AddEventLoopTimer(loop, delayMs, cb, ctx)` 注册定时器。`PostEventLoopCallback` 是线程安全的，可从后台线程提交回调到事件循环线程。
+事件循环集成：所有事件循环入口都驱动 VM 默认事件循环。`WatchFd(fd, events, cb, ctx)` 监听文件描述符（`LANG_EVENT_READ` / `LANG_EVENT_WRITE`），`AddEventLoopTimer(delayMs, cb, ctx)` 注册定时器。`PostEventLoopCallback` 是线程安全的，可从后台线程提交回调到事件循环线程。
 
 ### 22.1 模块结构
 
@@ -16318,12 +16317,12 @@ ALang VM 主线程是单线程的，字节码解释执行、JIT 编译、GC 收�
 #include "lang_module.h"
 
 AL_API int LangModuleInit(LangModuleApi *api) {
-  api->RegisterFunction(api, "my_func", (LangNativeFunc)MyFunc, 2);
+  api->RegisterFunctionN(api, "my_func", (LangNativeFunc)MyFunc, 2, nullptr);
   return 0;  // 0 = success
 }
 ```
 
-`LangModuleInit` 在模块被 `import` 时调用一次。模块通过 `RegisterFunction` 注册所有对外暴露的函数。
+`LangModuleInit` 在模块被 `import` 时调用一次。模块通过 `RegisterFunctionN` 注册所有对外暴露的函数。
 
 > 工具链一致性要求：原生模块与 VM 之间通过 C++ 异常传递错误
 > （ThrowError/ThrowTypedError 以 C++ 异常跨越 dlopen 模块边界，
@@ -16337,7 +16336,7 @@ AL_API int LangModuleInit(LangModuleApi *api) {
 > msg)` 以「存储 + 返回」报告失败，VM 在调用边界内（自身栈帧）抛出等价
 > 类型化异常：纯 C 模块或异常 ABI 与 VM 不同的模块可经此通道报错，
 > 免除上述工具链一致性约束（该约束仅约束 throw 形态通道）。pending 槽
-> 以一次调用为周期：每次原生调用开始前先清除，调用完成时消费；与 CoroBlock
+> 以一次调用为周期：每次原生调用开始前先清除，调用完成时消费；与协程停泊（`CoroBlockWithCleanup`）
 > 不可并用（已停车的调用会丢弃 pending 槽，重新派发的调用再次报告）。
 >
 > 模块 ABI 稳定窗口：`LangModuleApi` 结构体只允许尾部追加新成员
@@ -16620,12 +16619,12 @@ static LangSlot CallLangFunc(LangModuleApi *api, LangSlot *args, int argc) {
 
 重要：`CallFunction` 返回的 `LangSlot` 自带 1 个 caller-owned GC 引用（由 `ConvertVmSlotToLangSlot` 添加），且对象被注册到 thread-local retainer 集中作为 GC trace 根。因此 `CallFunction` 返回的对象无需立即调用 `RetainObject` 即可在原生代码中安全使用。但若要在跨多次 GC 周期或异步路径中长期持有，仍建议使用 `RetainObject`/`ReleaseObject` 显式管理引用。
 
-线程与 GC safepoint 契约（跨线程调用）：`CallFunction`、`RunFunctionToCompletion` 可在任意原生线程上调用。非执行器线程（非主线程、非调度 worker）的首次调用会惰性绑定一个私有执行上下文，并在该调用的整个执行期间加入 GC safepoint quorum：调用入口先加入 quorum 再到达屏障，字节码派发循环每 64 条指令检查一次屏障请求并停泊，调用退出（返回/让出/异常展开）时退出 quorum。由此：
+线程与 GC safepoint 契约（跨线程调用）：`CallFunction` 可在任意原生线程上调用。非执行器线程（非主线程、非调度 worker）的首次调用会惰性绑定一个私有执行上下文，并在该调用的整个执行期间加入 GC safepoint quorum：调用入口先加入 quorum 再到达屏障，字节码派发循环每 64 条指令检查一次屏障请求并停泊，调用退出（返回/让出/异常展开）时退出 quorum。由此：
 
 1. 非执行器线程执行的 ALang 代码与 GC mark 阶段互斥，回调内变异容器是安全的；
-2. 调用者不得在持有任何原生互斥量的状态下进入 `CallFunction`/`RunFunctionToCompletion`：停泊等待期间持有原生锁，会与收集路径之外的持锁者形成死锁（收集路径刻意不获取原语 payload 锁）；
+2. 调用者不得在持有任何原生互斥量的状态下进入 `CallFunction`：停泊等待期间持有原生锁，会与收集路径之外的持锁者形成死锁（收集路径刻意不获取原语 payload 锁）；
 3. 回调内的原生调用不得无限阻塞，quorum 会等待该线程到达（内建方法作用域内的 GC 守卫会推迟到达，但仅限指令粒度）；
-4. `RunFunctionToCompletion` 在非执行器线程上仅停泊等待（子协程由调度器推进），不会触碰协调者专属结构；宿主必须在 `Run()` 返回后、VM 析构前停止其线程上的 ALang 调用。
+`SpawnFunctionCoro` 是派生子协程的对应入口；宿主必须在 `Run()` 返回后、VM 析构前停止其线程上的 ALang 调用。
 
 `RetainObject`/`ReleaseObject` 的两种语义：
 
@@ -16671,7 +16670,7 @@ static void OnComplete(void *ctx) {
   auto *mc = (MyAsyncCtx *)ctx;
   mc->api->CoroUnblock(mc->api, mc->coro, mc);
   if (mc->api->StopEventLoop != nullptr) {
-    mc->api->StopEventLoop(mc->api->GetEventLoop());
+    mc->api->StopEventLoop();
   }
 }
 
@@ -16688,13 +16687,13 @@ static LangSlot MyAsyncFunc(LangModuleApi *api, LangSlot *args, int argc) {
   // 首次调用：启动异步操作并 yield
   auto *ctx = new MyAsyncCtx{api, api->heapFrame, 42};
   StartAsyncOperation(ctx);            // 启动异步
-  api->CoroBlock(api, ctx);            // yield
+  api->CoroBlockWithCleanup(api, ctx, nullptr);  // yield
   return api->MakeVoid();              // yield 路径的返回值（会被丢弃）
 }
 ```
 
 yield 路径说明：
-- `CoroBlock` 设置协程状态为 `CORO_WAITING`，暂停当前协程
+- `CoroBlockWithCleanup` 设置协程状态为 `CORO_WAITING`，暂停当前协程
 - 之后返回的 `LangSlot`（通常是 `MakeVoid()` 或 `MakeString("")`）会被 VM 丢弃（即 yield 路径）。协程恢复后，指令重新派发，函数被再次调用
 - 第二次调用时 `api->resumeContext != nullptr`，函数进入恢复路径，返回真正的结果
 
@@ -16735,7 +16734,7 @@ static LangSlot SafeDivide(LangModuleApi *api, LangSlot *args, int argc) {
 该次原生调用的完成边界消费槽位，在自己的栈帧内抛出等价类型化异常
 （`typeName` 为 `nullptr` 时为普通 RuntimeError 形态，与 `ThrowError`
 一致）。ALang 侧捕获行为与 throw 形态完全相同（类型化 catch、异常属性、
-位置信息）。pending 槽以调用为周期，不可与 CoroBlock 并用（§22.1）。
+位置信息）。pending 槽以调用为周期，不可与协程停泊（`CoroBlockWithCleanup`）并用。
 
 ### 22.11 完整示例
 
@@ -16763,8 +16762,8 @@ static LangSlot MakePerson(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 AL_API int LangModuleInit(LangModuleApi *api) {
-  api->RegisterFunction(api, "hello", (LangNativeFunc)Hello, 1);
-  api->RegisterFunction(api, "makePerson", (LangNativeFunc)MakePerson, 1);
+  api->RegisterFunctionN(api, "hello", (LangNativeFunc)Hello, 1, nullptr);
+  api->RegisterFunctionN(api, "makePerson", (LangNativeFunc)MakePerson, 1, nullptr);
   return 0;
 }
 ```
@@ -17123,7 +17122,7 @@ function Foo() {
 | 模块函数 | camelCase | `socket.tcpConnect`、`http.get`、`fs.readFile`、`time.timeNs`、`os.getEnv`、`signal.waitSignal` |
 | 模块常量 | 小写 camelCase | `math.pi`、`math.e`、`logging.DEBUG`、`logging.INFO` |
 
-约束（新增原生/stdlib 模块时必须遵守）：通过 `LangModuleInit` 的 `RegisterFunction`/`RegisterFunctionN`（原生模块）或 stdlib 源码模块导出的函数与方法名一律使用 camelCase（多词时首个词小写，如 `waitSignal`、`getTermSize`）；单个单词则全小写（如 `names`、`kill`）。不得使用 PascalCase 或 snake_case 导出内置 API。
+约束（新增原生/stdlib 模块时必须遵守）：通过 `LangModuleInit` 的 `RegisterFunctionN`（原生模块）或 stdlib 源码模块导出的函数与方法名一律使用 camelCase（多词时首个词小写，如 `waitSignal`、`getTermSize`）；单个单词则全小写（如 `names`、`kill`）。不得使用 PascalCase 或 snake_case 导出内置 API。
 
 ### 24.6 保留字
 

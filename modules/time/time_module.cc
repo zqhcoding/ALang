@@ -17,18 +17,18 @@ AL_API int LangModuleInit(LangModuleApi *api) {
       [](void *a) { static_cast<LangModuleApi *>(a)->EndNativeWait(static_cast<LangModuleApi *>(a)); }, api);
   }
 
-  api->RegisterFunction(api, "time", TimeTime, 0);
-  api->RegisterFunction(api, "timeMs", TimeTimeMs, 0);
-  api->RegisterFunction(api, "timeNs", TimeTimeNs, 0);
-  api->RegisterFunction(api, "sleep", TimeSleep, 1);
-  api->RegisterFunction(api, "strftime", TimeStrftime, 2);
-  api->RegisterFunction(api, "localTime", TimeLocaltime, 1);
-  api->RegisterFunction(api, "gmTime", TimeGmtime, 1);
-  api->RegisterFunction(api, "clock", TimeClock, 0);
-  api->RegisterFunction(api, "monotonic", TimeMonotonic, 0);
-  api->RegisterFunction(api, "monotonicMs", TimeMonotonicMs, 0);
-  api->RegisterFunction(api, "monotonicNs", TimeMonotonicNs, 0);
-  api->RegisterFunction(api, "now", TimeNow, 0);
+  api->RegisterFunctionN(api, "time", TimeTime, 0, nullptr);
+  api->RegisterFunctionN(api, "timeMs", TimeTimeMs, 0, nullptr);
+  api->RegisterFunctionN(api, "timeNs", TimeTimeNs, 0, nullptr);
+  api->RegisterFunctionN(api, "sleep", TimeSleep, 1, nullptr);
+  api->RegisterFunctionN(api, "strftime", TimeStrftime, 2, nullptr);
+  api->RegisterFunctionN(api, "localTime", TimeLocaltime, 1, nullptr);
+  api->RegisterFunctionN(api, "gmTime", TimeGmtime, 1, nullptr);
+  api->RegisterFunctionN(api, "clock", TimeClock, 0, nullptr);
+  api->RegisterFunctionN(api, "monotonic", TimeMonotonic, 0, nullptr);
+  api->RegisterFunctionN(api, "monotonicMs", TimeMonotonicMs, 0, nullptr);
+  api->RegisterFunctionN(api, "monotonicNs", TimeMonotonicNs, 0, nullptr);
+  api->RegisterFunctionN(api, "now", TimeNow, 0, nullptr);
 
   return 0;
 }

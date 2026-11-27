@@ -32,8 +32,6 @@ void VM::SetTraceHook(const Slot &func) {
   E().lastTraceLineno_ = 0;
 }
 
-Slot VM::GetTraceHook() const { return traceHook_; }
-
 void VM::CallTraceHook(const char *event, const Slot &arg) {
   if (!traceActive_ || traceHook_.Type() != SlotFunction) {
     return;

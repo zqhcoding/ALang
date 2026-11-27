@@ -129,19 +129,6 @@ LangSlot StubMakePtr(void *) {
   return s;
 }
 
-void StubRegisterFunction(LangModuleApi *, const char *name, LangNativeFunc, int argCount) {
-  if (gRegistry != nullptr && name != nullptr) {
-    NativeRegistry::Func f;
-    f.name = name;
-    f.argCount = argCount;
-    gRegistry->funcs.push_back(std::move(f));
-  }
-}
-
-void StubRegisterObjectMethod(LangModuleApi *, void *, const char *name, LangNativeFunc, int argCount) {
-  StubRegisterFunction(nullptr, name, nullptr, argCount);
-}
-
 void StubRegisterFunctionN(LangModuleApi *, const char *name, LangNativeFunc, int argCount,
                            const char *const *argNames) {
   if (gRegistry != nullptr && name != nullptr) {
@@ -160,6 +147,11 @@ void StubRegisterFunctionN(LangModuleApi *, const char *name, LangNativeFunc, in
   }
 }
 
+void StubRegisterObjectMethodN(LangModuleApi *, void *, const char *name, LangNativeFunc, int argCount,
+                               const char *const *argNames) {
+  StubRegisterFunctionN(nullptr, name, nullptr, argCount, argNames);
+}
+
 bool StubFalse(LangModuleApi *) { return false; }
 
 LangSlot StubGetAttr(LangModuleApi *, void *, const char *) {
@@ -175,9 +167,8 @@ LangSlot StubGetAttr(LangModuleApi *, void *, const char *) {
 void PopulateRecordingApi(LangModuleApi *api) {
   std::memset(api, 0, sizeof(*api));
   api->version = LANG_MODULE_API_VERSION;
-  api->RegisterFunction = StubRegisterFunction;
   api->RegisterFunctionN = StubRegisterFunctionN;
-  api->RegisterObjectMethod = StubRegisterObjectMethod;
+  api->RegisterObjectMethodN = StubRegisterObjectMethodN;
   api->MakeInt = StubMakeInt;
   api->MakeFloat = StubMakeFloat;
   api->MakeBool = StubMakeBool;
