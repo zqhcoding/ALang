@@ -68,7 +68,7 @@ void Da1CancelBurst(void *key) {
 }
 
 bool Da1BurstTick(void *key) {
-  void *pipe = nullptr;
+  HANDLE pipe = nullptr;
   {
     std::lock_guard<std::mutex> lock(g_mutex);
     auto it = g_entries.find(key);
@@ -78,7 +78,19 @@ bool Da1BurstTick(void *key) {
     if (it->second.cancel->load(std::memory_order_relaxed)) {
       return false;
     }
-    pipe = it->second.pipe;
+    // Duplicate under the registry lock: the unregister path closes the
+    // registry's handle right after removing the entry, and Windows recycles
+    // handle values immediately, so writing through the raw value outside
+    // the lock can land in an unrelated object. The private duplicate stays
+    // valid until we close it ourselves; only the copy (non-blocking) runs
+    // under the lock, never the WriteFile.
+    if (it->second.pipe != nullptr) {
+      HANDLE dup = nullptr;
+      if (DuplicateHandle(GetCurrentProcess(), static_cast<HANDLE>(it->second.pipe), GetCurrentProcess(), &dup, 0,
+                          FALSE, DUPLICATE_SAME_ACCESS)) {
+        pipe = dup;
+      }
+    }
   }
   // The write stays OUTSIDE the registry mutex: a WriteFile into ConPTY's
   // input pipe can block on backpressure (the child has not started reading
@@ -89,6 +101,7 @@ bool Da1BurstTick(void *key) {
   if (pipe != nullptr) {
     DWORD written = 0;
     WriteFile(pipe, kDa1Response, sizeof(kDa1Response) - 1, &written, nullptr);
+    CloseHandle(pipe);
   }
   return true;
 }
@@ -158,11 +171,20 @@ bool Da1OnOutputChunk(void *key, const char *buf, int n) {
   }
 
   if (hits > 0) {
-    void *pipe = e.pipe;
+    HANDLE pipe = nullptr;
     // The answer writes stay OUTSIDE the registry mutex (same backpressure
     // deadlock as Da1BurstTick): a WriteFile into a full ConPTY input pipe
-    // must not pin the mutex every user write parks on. The handle value is
-    // copied under the lock; a close racing the write only fails the write.
+    // must not pin the mutex every user write parks on. Duplicate the
+    // handle under the lock; a concurrent unregister may close the
+    // registry's copy as soon as the entry is erased, and the raw value
+    // would then be reusable by an unrelated object.
+    if (e.pipe != nullptr) {
+      HANDLE dup = nullptr;
+      if (DuplicateHandle(GetCurrentProcess(), static_cast<HANDLE>(e.pipe), GetCurrentProcess(), &dup, 0, FALSE,
+                          DUPLICATE_SAME_ACCESS)) {
+        pipe = dup;
+      }
+    }
     if (e.cancel != nullptr) {
       // The deterministic answer is out: remaining blind burst writes
       // would only risk landing next to user keystrokes inside ConPTY's
@@ -175,6 +197,7 @@ bool Da1OnOutputChunk(void *key, const char *buf, int n) {
         DWORD written = 0;
         WriteFile(pipe, kDa1Response, sizeof(kDa1Response) - 1, &written, nullptr);
       }
+      CloseHandle(pipe);
     }
   }
   return hits > 0;

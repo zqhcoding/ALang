@@ -845,7 +845,7 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
 | 327 | cli/AL_OPTIONS | 中 | **tofix（2026-11-27，待审计方验收）** | 环境通道拒绝白名单与错误文案宣称的 `--max-*`/`--capability-scan`——宿主注入预算即每次调用 exit(1) 自断 | 2026-11-25 | tests/cli/test_al_options_budget_flags.al（已转绿）+ test_al_options_env 预算/拒绝臂 |
 | 328 | cli/解析 | 低-中 | **open** | `--help` 承诺的无值授权形态未实现（必选值语义吞脚本路径） | 2026-11-25 | tests/cli/test_allow_flag_value_optional.al（RED） |
 | 329 | gc/腰带判序（修复批引入） | 中 | **tofix（2026-11-27，待审计方验收）** | deferred-destroy 代际读先于 ASan 影子探针——恰在保护对象上先 use-after-poison（同仓 PruneNewborns 有正序先例） | 2026-11-25 | 静态实锤；ASan FULL 模式五测 rc=0 |
-| 330 | pty/Windows（修复批引入） | 中 | **open** | DA1 应答出锁后句柄 use-after-close 复用竞窗（5 字节可写进无关句柄） | 2026-11-25 | 静态实锤（竞窗时序见单） |
+| 330 | pty/Windows（修复批引入） | 中 | **tofix（2026-11-27，待审计方验收；Windows 实机复跑待补）** | DA1 应答出锁后句柄 use-after-close 复用竞窗（5 字节可写进无关句柄） | 2026-11-25 | 静态实锤（竞窗时序见单） |
 | 331 | mn/Windows（修复批引入） | 中 | **tofix（2026-11-27，待审计方验收；Windows 实机复跑待补）** | Windows worker 栈实为 1MB——wait-chain 下限守卫死码，注释/提交说明与实现互斥 | 2026-11-25 | 静态实锤 + Windows 实机验收项 |
 | 332 | stdlib/fs | **高** | **tofix（2026-11-27，待审计方验收）** | `removeTree` 对根部符号链接做 realpath 解引用后整树删除链接目标；`copyTree`/`rename` 同族解引用形态一并修正 | 2026-11-27 | tests/SPEC/16_stdlib_modules/7_fs/test_fs_removetree_symlink.al（已转绿）+ 同目录三个链接语义守卫 |
 | 333 | CLI/门控 | **高** | **tofix（2026-11-27，待审计方验收）** | `fs.open` 一律按 `fs.read` 检查：仅持读授权即可打开写模式句柄写任意可读路径，绕过 `fs.write` 与 `--max-fs-bytes` | 2026-11-27 | tests/SPEC/20_governance/3_capability_gates/test_capability_fs_open_write.al（已转绿） |
