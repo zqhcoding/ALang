@@ -10013,6 +10013,8 @@ POSIX 会忽略 `"b"` 字符，但 ALang 层根据 `"b"` 决定返回类型的�
 - 用 `"r"` 打开目录会抛 `IsADirectoryError`（ALang 主动校验，不依赖 fopen 的错误码）
 - 同一路径可以打开多次，每次各自维护独立的 FILE* 和读写位置
 - 路径中间层级的目录不存在时（如 `/no-such-dir/file`）抛 `FileNotFoundError`
+- 叶子是符号链接时按 POSIX 标准跟随：写入落在链接目标上（`fs.removeFile` 则摘除链接本身，二者分工不同）
+- `--permission` 门控下按 mode 分方向授权：含 `w`/`a`/`x`/`+` 需要 `fs.write`，含 `r` 或 `+` 需要 `fs.read`（经返回句柄的写入在打开时已获授权，句柄方法不再单独检查）
 
 用例：
 ```al
@@ -10270,6 +10272,7 @@ assert(fs.exists("/no/such/path") == false)
 - `fs.removeFile` 只删除文件和符号链接本身；传入目录路径时抛 `IsADirectoryError`
 - `fs.removeTree` 递归删除任意目录树，包括非空目录
 - 删除符号链接时，`fs.removeFile` 删除的是链接本身，不会删除链接指向的目标
+- `fs.removeTree` 的 `path` 根部是符号链接时抛 `OSError`（消息含 `realpath` 解析出的目标路径），不跟随链接删除目标；仅摘除链接本身用 `fs.removeFile`
 
 用例：
 ```al
@@ -10326,6 +10329,7 @@ assert(fs.exists("/tmp/tree") == false)
 - 重命名目录时，目标必须是空目录或不存在的目录（POSIX 限制）
 - 跨文件系统时抛 `OSError`(`EXDEV`)；需要改用 `fs.copyFile` 加 `fs.removeFile`
 - `old == new`：不做任何事，返回 `void`
+- `old` 或 `new` 根部是符号链接时按目录项语义处理：链接本身被移动或被替换，不跟随到目标（`rename(2)` 不解引用叶子；路径中间层级的链接照常解析）
 
 用例：
 ```al
@@ -10379,6 +10383,7 @@ try {
 - `fs.copyTree` 不接受 `preserveMeta` 参数，始终只复制内容
 - `fs.copyFile` 在目标已存在时覆盖目标
 - `fs.copyTree` 递归复制目录和文件，保留原有的目录结构；目标已存在且为非空目录时抛 `FileExistsError`
+- `fs.copyTree` 的 `src` 或 `dst` 根部是符号链接时抛 `OSError`（消息含 `realpath` 解析出的目标路径）：dst 侧跟随链接会向目标树合并写入；需要复制链接目标的内容时先用 `fs.realpath` 解析出真实路径
 - 大文件按 4KB 块流式复制，不整体读入内存
 
 用例：
@@ -15219,8 +15224,8 @@ os.unsetEnv("MY_VAR")             # 删除环境变量
 
 | 能力名 | 覆盖 API | 授予选项 |
 |---|---|---|
-| `fs.read` | fs 读族（open/readFile/stat/listDir/walk/...） | `--allow-fs=<dir>` / `--allow-fs-read=<dir>` |
-| `fs.write` | fs 写族（writeFile/remove*/rename/copy*/mkDir/chmod/...）、`os.chDir`/`os.chmod` | `--allow-fs=<dir>` / `--allow-fs-write=<dir>` |
+| `fs.read` | fs 读族（readFile/stat/listDir/walk/...）；`fs.open` 按 mode 归类，见下 | `--allow-fs=<dir>` / `--allow-fs-read=<dir>` |
+| `fs.write` | fs 写族（writeFile/remove*/rename/copy*/mkDir/chmod/...）、`fs.open` 的写模式（含 `w`/`a`/`x`/`+`）、`os.chDir`/`os.chmod` | `--allow-fs=<dir>` / `--allow-fs-write=<dir>` |
 | `net.connect` | `socket.tcpConnect/dnsResolve/udpSendTo`、http 客户端动词 | `--allow-net=<host>` / `--allow-net-connect=<host>` |
 | `net.listen` | `socket.tcpListen/udpBind`、`http.server` | `--allow-net=<host>` / `--allow-net-listen=<host>` |
 | `env.read` / `env.write` | `os.getEnv` / `os.setEnv`/`os.unsetEnv` | `--allow-env=<var>` / `--allow-env-read=<var>` / `--allow-env-write=<var>` |

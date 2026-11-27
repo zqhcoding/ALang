@@ -15,25 +15,35 @@
 # workspace twice (2026-11-26, 2026-11-27), because a symlink at the fixture
 # path pointed at the checkout.
 #
-# Setup (the stdlib cannot create symlinks):
-#   ln -sfn /tmp/spec_removetree_link_victim /tmp/spec_removetree_link
+# The guard in FsRemoveTree refuses a symlink root with a clear error; this
+# test pins that behavior. Setup is self-contained: the stdlib cannot create
+# symlinks, so the fixture link is created through os.system(ln).
 import fs
+import os
 
 victim = "/tmp/spec_removetree_link_victim"
 link = "/tmp/spec_removetree_link"
 
-assert(fs.isLink(link), "setup missing: ln -sfn /tmp/spec_removetree_link_victim /tmp/spec_removetree_link")
-
+if fs.isLink(link) {
+    fs.removeFile(link)
+}
 if fs.exists(victim) {
     fs.removeTree(victim)
 }
+assert(os.system("ln -sfn " + victim + " " + link) == 0, "ln setup failed")
+
 fs.mkDir(victim + "/deep", true, false)
 fs.writeFile(victim + "/deep/data.txt", "precious")
 fs.writeFile(victim + "/keep.txt", "precious")
 
-fs.removeTree(link)
-
-# Intended: whatever removeTree did to the link, the target tree survives.
+# The guard refuses the symlink root with a clear OSError naming the target.
+refused = false
+try {
+    fs.removeTree(link)
+} catch e : OSError {
+    refused = true
+}
+assert(refused, "removeTree must refuse a symlink root, not delete the target")
 assert(fs.exists(victim), "victim tree deleted: removeTree dereferenced the symlink root")
 assert(fs.exists(victim + "/deep/data.txt"), "victim content deleted through the symlink root")
 assert(fs.isLink(link), "symlink root unexpectedly removed along with the target")

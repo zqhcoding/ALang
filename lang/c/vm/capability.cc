@@ -528,9 +528,29 @@ void VM::GateNativeCallStr(const NativeFuncExt *ext, const std::vector<std::stri
   };
 
   if (mod == "fs") {
-    static const char *const kReadFns[] = {"open",     "readFile", "readBytes",  "exists", "isDir",
-                                           "isFile",   "isLink",   "isWritable", "size",   "stat",
-                                           "realpath", "listDir",  "scanDir",    "walk"};
+    if (fn == "open") {
+      // open is read OR write depending on the mode string: "w"/"a"/"x"
+      // mutate (create/truncate/append), "r" reads, "+" modes do both. The
+      // returned file handle's write methods carry no capability metadata of
+      // their own, so the mode classification here is the authorization
+      // point: classifying open as a plain read let a gated run holding only
+      // fs.read write through the handle.
+      const std::string path = argStr(0);
+      const std::string mode = argStr(1);
+      const bool writeMode = mode.find('w') != std::string::npos || mode.find('a') != std::string::npos ||
+                             mode.find('x') != std::string::npos || mode.find('+') != std::string::npos;
+      const bool readMode = mode.find('r') != std::string::npos || mode.find('+') != std::string::npos;
+      if (writeMode) {
+        EnforceCapability(CheckFsPath(path, true), CapabilityKind::FsWrite, path);
+      }
+      if (!writeMode || readMode) {
+        EnforceCapability(CheckFsPath(path, false), CapabilityKind::FsRead, path);
+      }
+      return;
+    }
+    static const char *const kReadFns[] = {"readFile", "readBytes",  "exists", "isDir", "isFile",
+                                           "isLink",   "isWritable", "size",   "stat",  "realpath",
+                                           "listDir",  "scanDir",    "walk"};
     static const char *const kWriteFns[] = {"writeFile",  "writeBytes", "appendFile", "removeFile",
                                             "removeTree", "rename",     "copyFile",   "copyTree",
                                             "mkDir",      "removeDir",  "chmod",      "touch"};

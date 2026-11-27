@@ -167,6 +167,66 @@ static bool PlatformIsSymlink(const char *path) {
 #endif
 }
 
+static void ThrowFsError(LangModuleApi *api, const char *typeName, const char *msg, const std::string &path);
+static std::string ResolvePath(const char *path);
+
+// Destructive tree operations (removeTree/copyTree) refuse a symbolic link
+// at the path root. ResolvePath canonicalizes with weakly_canonical, which
+// follows links, so an unguarded tree operation on a link root would land on
+// the link's target tree: removeTree would delete it wholesale and copyTree
+// would write into it, leaving the link itself behind as a dangling entry.
+// POSIX tree tools refuse the same shape (Python shutil.rmtree raises on a
+// symlink root); removing the link itself goes through removeFile, which
+// unlinks without following.
+static bool RefuseSymlinkRoot(LangModuleApi *api, const std::string &rawPath, const char *opName) {
+  if (!PlatformIsSymlink(rawPath.c_str())) {
+    return false;
+  }
+  std::error_code ec;
+  fs::path target = fs::weakly_canonical(fs::path(rawPath), ec);
+  std::string targetStr = ec ? rawPath : target.string();
+  std::string msg = std::string(opName) + ": refusing a symbolic link root (resolves to '" + targetStr +
+                    "'); remove the link itself with removeFile";
+  ThrowFsError(api, "OSError", msg.c_str(), rawPath);
+  return true;
+}
+
+// Resolve the parent directory of a path while keeping the leaf component
+// raw. rename acts on directory entries, so a symbolic link at the leaf must
+// be moved as the link itself instead of being dereferenced into its target
+// (rename(2) semantics; Python/Go/Node/Rust/Java all keep the link). The
+// parent still resolves tilde expansion, relative segments and intermediate
+// links, so the kernel sees a fully spelled-out directory plus the untouched
+// leaf.
+static std::string CanonicalParentKeepLeaf(const std::string &rawPath) {
+  size_t leafPos;
+#ifdef _WIN32
+  leafPos = rawPath.find_last_of("/\\");
+#else
+  leafPos = rawPath.find_last_of('/');
+#endif
+  if (leafPos == std::string::npos) {
+    std::string cwdParent = ResolvePath(".");
+    if (cwdParent.empty()) {
+      return rawPath;
+    }
+    return (cwdParent.back() == '/') ? cwdParent + rawPath : cwdParent + "/" + rawPath;
+  }
+  std::string parent = rawPath.substr(0, leafPos);
+  std::string leaf = rawPath.substr(leafPos + 1);
+  if (parent.empty()) {
+    parent = "/";
+  }
+  std::string resolvedParent = ResolvePath(parent.c_str());
+  if (resolvedParent.empty()) {
+    return rawPath;
+  }
+  if (leaf.empty()) {
+    return resolvedParent;
+  }
+  return (resolvedParent.back() == '/') ? resolvedParent + leaf : resolvedParent + "/" + leaf;
+}
+
 // Last Win32 error seen by a failing platform fs call (rename/remove/open
 // family). The CRT collapses ERROR_SHARING_VIOLATION / ERROR_LOCK_VIOLATION
 // into EACCES, but those mean "file in use" (transient - the holder's close
@@ -1698,8 +1758,10 @@ LangSlot FsRename(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeVoid();
   }
   std::string origOld = args[0].value.strVal;
-  std::string resolvedOld = ResolvePath(args[0].value.strVal);
-  std::string resolvedNew = ResolvePath(args[1].value.strVal);
+  // rename acts on the directory entry: keep the leaf raw (a symbolic link
+  // moves as the link, never dereferenced) and resolve only the parent.
+  std::string resolvedOld = CanonicalParentKeepLeaf(origOld);
+  std::string resolvedNew = CanonicalParentKeepLeaf(args[1].value.strVal);
   if (PlatformRename(resolvedOld.c_str(), resolvedNew.c_str()) != 0) {
     if (errno == ENOENT) {
       ThrowFsErrnoError(api, "FileNotFoundError", "rename: source path does not exist", origOld, errno);
@@ -2568,6 +2630,9 @@ LangSlot FsRemoveTree(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeVoid();
   }
   std::string origPath = args[0].value.strVal;
+  if (RefuseSymlinkRoot(api, origPath, "removeTree")) {
+    return api->MakeVoid();
+  }
   std::string resolvedPath = ResolvePath(args[0].value.strVal);
   std::error_code ec;
   if (!std::filesystem::exists(resolvedPath, ec)) {
@@ -2591,9 +2656,13 @@ LangSlot FsCopyTree(LangModuleApi *api, LangSlot *args, int argc) {
     api->ThrowTypedError(api, "TypeError", "copyTree requires (src: str, dst: str)");
     return api->MakeVoid();
   }
+  std::string origSrc = args[0].value.strVal;
+  std::string origDst = args[1].value.strVal;
+  if (RefuseSymlinkRoot(api, origSrc, "copyTree") || RefuseSymlinkRoot(api, origDst, "copyTree")) {
+    return api->MakeVoid();
+  }
   std::string srcPath = ResolvePath(args[0].value.strVal);
   std::string dstPath = ResolvePath(args[1].value.strVal);
-  std::string origSrc = args[0].value.strVal;
   std::error_code ec;
   if (!std::filesystem::exists(srcPath, ec)) {
     if (ec) {
