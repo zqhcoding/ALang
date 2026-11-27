@@ -1,8 +1,8 @@
-# tofix_issue_254 — REPL 违反 readLine 契约（命令永远分发不到 / EOF 时崩溃 / eval 没有防护）
+# tofix_issue_254: REPL 违反 readLine 契约（命令永远分发不到 / EOF 时崩溃 / eval 没有防护）
 
-- **状态**: tofix（2026-11-02 修复已提交进仓库，待蓝军验收）
+- **状态**: tofix（2026-11-02 修复已提交进仓库，待审计方验收）
 - **登记日期**: 2026-11-02
-- **关联**: `issue_254_repl_stdin_contract_20261102.md`；回归守卫 `tests/repl/test_repl_stdin_contract.al`（蓝军在 `6014fe98` 提交进仓库，本次修复让它转为通过）
+- **关联**: `issue_254_repl_stdin_contract_20261102.md`；回归守卫 `tests/repl/test_repl_stdin_contract.al`（审计方在 `6014fe98` 提交进仓库，本次修复让它转为通过）
 
 ## 定案
 
@@ -28,12 +28,12 @@ ReplLoop 把 readLine() 的返回值当成不带行尾的一行来用，而契�
 
 ## 验证
 
-- 守卫 `tests/repl/test_repl_stdin_contract.al`：蓝军提交时是预期失败，本次修复之后转为通过。
+- 守卫 `tests/repl/test_repl_stdin_contract.al`：审计方提交时是预期失败，本次修复之后转为通过。
   两个分支分别检查 `/quit` 分发到 Goodbye，以及空行加 EOF 时没有 TypeError、eval 也没有
   漏出错误；
 - 手工三个分支：`printf '/quit\n' | al repl/repl.al` 输出 Goodbye，rc=0；
   `printf '\n' | ...` 没有多余输出，输出 Goodbye，rc=0；
   `printf '1+2\nfoo bar\n/quit\n' | ...` 依次输出 `=> 3`、
   `!! Error: not defined symbol: 'foo'`、Goodbye，rc=0，说明输入出错之后循环还在；
-- pty 交互分支（蓝军采集现场时用的形态）：真实 tty 下 `/help` 等命令的分发恢复正常。
+- pty 交互分支（审计方采集现场时用的形态）：真实 tty 下 `/help` 等命令的分发恢复正常。
   命令分发和 EOF 处理依据的是同一条契约，管道分支转为通过就说明契约修复生效。

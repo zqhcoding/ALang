@@ -1,11 +1,11 @@
-# Issue #167 — [runtime/M:N·高] 互斥锁持有者死亡后交接的 FIFO 序可抖动：parked 等待者唤醒序可越序（守卫偶发红）
+# Issue #167: [runtime/M:N·高] 互斥锁持有者死亡后交接的 FIFO 序可抖动：parked 等待者唤醒序可越序（守卫偶发红）
 
 - **分类**: 协程运行时：mutex 停车队列与并行调度的唤醒顺序
 - **风险**: **高**（SPEC 13.13.1 承诺的严格 FIFO 顺序偶发被破坏。守卫
   `test_co_mutex_dead_owner_fifo_breadth` 以 ~0-37% 的环境相关概率偶发失败，
   是门禁稳定性的隐患。这不是本波修复引入的：三方同窗二分证实基线同样复现）
 - **日期**: 2026-10-10
-- **状态**: resolved（2026-11-07 蓝军验收：原因归属更正为 park 序不等于 spawn 序，并对 lock.cc 做了回收加固；重写后的守卫 test_co_mutex_dead_owner_fifo_breadth.al 在 coroutine 聚焦套件 4 轮全绿）
+- **状态**: resolved（2026-11-07 审计方验收：原因归属更正为 park 序不等于 spawn 序，并对 lock.cc 做了回收加固；重写后的守卫 test_co_mutex_dead_owner_fifo_breadth.al 在 coroutine 聚焦套件 4 轮全绿）
 
 
 ## 现象（实测，release，默认并行运行时）

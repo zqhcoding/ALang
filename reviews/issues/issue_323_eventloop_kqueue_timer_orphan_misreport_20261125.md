@@ -1,4 +1,4 @@
-# Issue #323 — [vm/eventloop·macOS·低-中] kqueue one-shot 定时器「取消与投递同批竞争」被误报为 ERROR "one-shot wakeup LOST (timer bookkeeping bug)"
+# Issue #323: [vm/eventloop·macOS·低-中] kqueue one-shot 定时器「取消与投递同批竞争」被误报为 ERROR "one-shot wakeup LOST (timer bookkeeping bug)"
 
 - **分类**: vm 事件循环 / macOS kqueue 分支的诊断日志记账（`lang/c/vm/event_loop.cc`），
   位于协程 `channelSelect` 超时定时器拆除握手的下游
@@ -8,7 +8,7 @@
   同样签名的干扰信息会稀释真正的定时器记账缺陷，也会误导排查，让 fail-fast
   的诊断失去可信度。
 - **日期**: 2026-11-25（Tide 下游 `--web` 告警移交，本仓独立复现定性）
-- **状态**: resolved（2026-11-25 蓝军回归验收通过：守卫直跑 3/3 rc=0，
+- **状态**: resolved（2026-11-25 审计方回归验收通过：守卫直跑 3/3 rc=0，
   coroutine+eventloop 聚焦门禁 179/179 × 4 轮零失败；expectedOrphans 分类记账
   与 debug 降级复核成立，`tofix_issue_323_resolved.md`）
 
@@ -46,7 +46,7 @@ ERROR 的定性（"wakeup LOST (timer bookkeeping bug)"）与事实相反：这�
 - `tests/coroutine/test_co_kqueue_timer_orphan.al` 是守卫（父进程，用 `os.popen`
   启动子进程并合并 stderr），断言负载输出里 `has no TimerEntry` 为零。立案时
   预期失败（rc=1，报 "EVFILT_TIMER orphan events misreported as lost wakeups: N lines"，
-  N=1,054–1,762）。红方修复进入主干后该守卫转为通过，蓝军验收是正式判定。
+  N=1,054–1,762）。开发方修复进入主干后该守卫转为通过，审计方验收是正式判定。
 - `tests/coroutine/test_co_kqueue_timer_orphan_churn.al` 是子负载 fixture：
   3 个 poller 协程用 `channelSelect([[ch,"recv"]], 1)`，配 5 个 1ms 节拍的 sender，
   运行 8 秒窗口。它自身的消息数量断言 recv==sent 始终通过，证明没有真实丢失。
@@ -93,7 +93,7 @@ select 完成之后拆除定时器是预期的最终状态。对已经触发的 
 诊断日志的级别本身 SPEC 没有定义（spec-ambiguous），判定标准取行为契约与
 fail-fast 诊断的可信性。
 
-## 根因方向与修复建议（红方已按此方向实现，见 tofix_issue_323.md）
+## 根因方向与修复建议（开发方已按此方向实现，见 tofix_issue_323.md）
 
 两个消费点都无法区分「有事件但没有条目」的两种来源：
 

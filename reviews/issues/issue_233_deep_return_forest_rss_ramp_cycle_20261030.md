@@ -1,4 +1,4 @@
-# Issue #233 — [gc/mem_suite] deep_return_forest 深返回森林 RSS 持续爬升不收敛（cycle 收集器默认形态）
+# Issue #233: [gc/mem_suite] deep_return_forest 深返回森林 RSS 持续爬升不收敛（cycle 收集器默认形态）
 
 - **分类**: 运行时（GC 的 cycle 收集器；深返回帧森林的 churn 负载，即对象被反复创建并丢弃）。缺陷
 - **风险**: **中**（mem_suite 1/29 FAIL_LEAK，全量门禁红；RSS 以 ~150-220kB/sample 线性爬升，

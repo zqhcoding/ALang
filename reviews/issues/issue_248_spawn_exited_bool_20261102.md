@@ -1,9 +1,9 @@
-# Issue #248 — [os/API] `os.spawn` 句柄 `exited()` 返回 int 0/1 而非 bool
+# Issue #248: [os/API] `os.spawn` 句柄 `exited()` 返回 int 0/1 而非 bool
 
 - **类目**：os / 返回类型
 - **风险**：中（`p.exited() == true` 恒假，因为 ALang 中 `1 == true` 为 false）
 - **日期**：2026-11-02
-- **状态**: resolved（2026-11-03 蓝军验收通过：test_os_spawn_edges.al 直跑绿 + ASan 轮绿；状态行 2026-11-16 审计对齐）
+- **状态**: resolved（2026-11-03 审计方验收通过：test_os_spawn_edges.al 直跑绿 + ASan 轮绿；状态行 2026-11-16 审计对齐）
 
 ## 现象（实测）
 

@@ -1,10 +1,10 @@
-# Issue #101 — [异常/中] 内置异常层级不能由用户构造：可以 catch 但不能 throw
+# Issue #101: [异常/中] 内置异常层级不能由用户构造：可以 catch 但不能 throw
 
 - **分类**: 异常处理（§18.1.4 / §27 层级）
 - **风险**: 中（用户无法抛出与运行时错误同类的类型化异常。typed catch 过滤器对用户代码
   只是"只读"能力）
 - **日期**: 2026-09-28
-- **状态**: resolved（2026-09-29 红方修复 f10f8cb4，随 #95 批次合入，蓝军验证通过。
+- **状态**: resolved（2026-09-29 开发方修复 f10f8cb4，随 #95 批次合入，审计方验证通过。
   补录档案见 `tofix_issue_101_resolved.md`）
 
 ## 现象
@@ -16,7 +16,7 @@ NameError（undefined module symbol）。而 §18.1.5 类型过滤 catch 支持 
 发现路径：协程生成器 repeat-next() 子类保留用例。该用例原以"无构造器"为由被删除，
 经裁定必须保留红（失败态）守卫，以暴露本问题。
 
-## 修复方向（已由红方实施，见 tofix_issue_101）
+## 修复方向（已由开发方实施，见 tofix_issue_101）
 
 全层级类名经 NativeClassRegistry 注册为原生类构造器，工厂按类名生成 ExceptionInfo。
 层级表（vm.h ExceptionHierarchy）是构造与 catch MRO（method resolution order，

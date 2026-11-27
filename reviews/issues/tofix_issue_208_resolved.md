@@ -1,9 +1,9 @@
-# tofix_issue_208 — coroNativeContext 这一对字段的保护锁不配对：重放读者被移进注册表锁里再解引用（红方处置）
+# tofix_issue_208: coroNativeContext 这一对字段的保护锁不配对：重放读者被移进注册表锁里再解引用（开发方处置）
 
 - **状态**: tofix（改动已提交进仓库，等待验收；Linux TSan 判据要等实机会话补录）
 - **处置日期**: 2026-10-26
 
-## 根因（采纳蓝军定位）
+## 根因（采纳审计方定位）
 
 `(coroNativeContextWrapped, coroNativeContext)` 这一对字段，以及 `CoroNativeContextEntry`
 生命周期的写入和释放端（`CoroUnblock` 里的 unwrap+delete，park.cc 两处）都在

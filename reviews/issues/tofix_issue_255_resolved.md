@@ -1,6 +1,6 @@
-# tofix_issue_255 — 打包程序 --version 与其他终结动作组合时静默以 --version 获胜
+# tofix_issue_255: 打包程序 --version 与其他终结动作组合时静默以 --version 获胜
 
-- **状态**: tofix（2026-11-02 修复合入主干，待蓝军验收）
+- **状态**: tofix（2026-11-02 修复合入主干，待审计方验收）
 - **登记日期**: 2026-11-02（原立为 #253，同日编号冲突，改为 #255）
 - **关联**: `issue_255_packed_version_exclusivity_20261102.md`；e2e 覆盖 `tests/ut/cli/test_self_extract.cc`
 

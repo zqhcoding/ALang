@@ -1,7 +1,7 @@
-# tofix_issue_277 — fs Windows 共享冲突映射 FileInUseError
+# tofix_issue_277: fs Windows 共享冲突映射 FileInUseError
 
 - **对应 issue**: `issue_277_fs_windows_sharing_violation_mapping_20261108.md`
-- **状态**: resolved（2026-11-11 蓝军验收：POSIX 臂已在本机完成终验；Windows 臂按代码审阅验收，win-host 实机复验待下次平台会话补录）
+- **状态**: resolved（2026-11-11 审计方验收：POSIX 臂已在本机完成终验；Windows 臂按代码审阅验收，win-host 实机复验待下次平台会话补录）
 - **修复提交**: `0d5a46cd` fix(fs): map Windows sharing violations to FileInUseError
 - **日期**: 2026-11-08
 
@@ -32,7 +32,7 @@ EACCES，与 ACL 权限拒绝无法区分：共享冲突只是暂时性占用，
 - Windows 臂（FileInUseError 类别 + close 后重试）：代码路径就绪，待 win-host
   实机复验（与 #134/#172/#178/#218 同批平台会话）。
 
-## 蓝军验收（2026-11-11）
+## 审计方验收（2026-11-11）
 
 - 本机（macOS）：守卫 rc=0（POSIX 臂 rename-over-open 的直接成功语义已固定）；
   fs 聚焦回归 33/33 全部通过；

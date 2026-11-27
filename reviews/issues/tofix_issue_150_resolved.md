@@ -1,4 +1,4 @@
-# tofix_issue_150 — 方法内出现同名成员读取后，裸属性写静默失效
+# tofix_issue_150: 方法内出现同名成员读取后，裸属性写静默失效
 
 - **根因**: 成员读取（`host.fm`）把 `fm` 以 `AddSymbol` 内联进方法符号池
   （LoadAttr/StoreAttr 的偏移复用符号池，但没有 `localDeclNames` 条目，也没有帧槽位）。
@@ -20,4 +20,4 @@
   转为失败（`test_eval_complex.al`、`test_forward_ref_top_level.al`）。
   条件收窄为「属性成员并且非真局部」之后，两个测试都转为通过。
   聚焦回归 class/basic/functions/control_flow/type_annot/module 通过。
-- **状态**: resolved（2026-10-08，同一会话兼任红方与蓝军，全量门禁见 plan.md 7.7）
+- **状态**: resolved（2026-10-08，同一会话兼任开发方与审计方，全量门禁见 plan.md 7.7）

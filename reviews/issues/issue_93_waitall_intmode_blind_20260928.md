@@ -1,9 +1,9 @@
-# Issue #93 — [协程/中] waitAll/waitAny 对纯 int 列表跳过句柄校验（intMode 盲区）
+# Issue #93: [协程/中] waitAll/waitAny 对纯 int 列表跳过句柄校验（intMode 盲区）
 
 - **分类**: 协程组合子 / 类型校验
 - **风险**: **中**（SPEC 明文的 TypeError 不抛；waitAll 静默返回空列表、waitAny 误报 ValueError）
 - **日期**: 2026-09-28
-- **状态**: resolved（2026-09-29 蓝军验收通过，证据见 stage75_coro_report.md §9）
+- **状态**: resolved（2026-09-29 审计方验收通过，证据见 stage75_coro_report.md §9）
 
 ## 现象（实测）
 

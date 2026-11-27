@@ -3,7 +3,7 @@
 - **类别**：可移植性（Windows 构建断裂，与 #74/#170 属于同一种类型）
 - **风险**：高（Windows 实机 build.ps1 的 RC≠0，Windows 侧的全部验收矩阵被阻塞）
 - **日期**：2026-10-26
-- **状态**: resolved（2026-11-03 蓝军验收通过：Windows 实机复验 2026-10-27 完成 build.ps1 rc=0；状态行 2026-11-16 审计对齐）
+- **状态**: resolved（2026-11-03 审计方验收通过：Windows 实机复验 2026-10-27 完成 build.ps1 rc=0；状态行 2026-11-16 审计对齐）
 
 ## 观测行为（实测，Win11/MSVC，HEAD 712e937a，build.ps1 全量）
 
@@ -22,7 +22,7 @@ lang\c\vm\core\mn\scheduler.cc(196,11): error C2039: "MnWorkerTrampoline": 不�
 - `MnWorkerTrampoline`（scheduler.cc:196 调用点）的成员声明疑被某处条件编译排除
   （声明在 `#ifndef _WIN32` 内而调用点在外，或者相反）。10-18 的 `c8d5b077` worker
   退役名单重构与 10-24 原生等待点批次都在可疑区间内。
-- 最后已知的 Windows 可编译提交点不早于 10-21（并行的红方会话当天用 10-21 的二进制
+- 最后已知的 Windows 可编译提交点不早于 10-21（并行的开发方会话当天用 10-21 的二进制
   在 Windows 主机上作业）。断裂是在 10-21 到 10-25 之间进入的，对应 park、slice、scheduler
   的提交。
 
@@ -36,7 +36,7 @@ fs_finalize / #178 四项 / #183 / #192 worker 栈 / #173(c) / #196 stress_heavy
 ```powershell
 # Windows 实机（<checkout> 为 Windows 主机仓根）：
 powershell -ExecutionPolicy Bypass -File build.ps1
-# 预期 rc≠0，错误如上；现场日志：<checkout>\build_blue.log（蓝军会话留存）
+# 预期 rc≠0，错误如上；现场日志：<checkout>\build_audit.log（审计方会话留存）
 ```
 
 ## 关联

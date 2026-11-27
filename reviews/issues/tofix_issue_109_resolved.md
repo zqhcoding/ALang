@@ -1,4 +1,4 @@
-# tofix_issue_109 — Windows 单 worker 让出重派发顺序与 POSIX 分歧（ready/done vs suspended）
+# tofix_issue_109: Windows 单 worker 让出重派发顺序与 POSIX 分歧（ready/done vs suspended）
 
 - **根因**: 裸 `yield` 停泊的协程与时间片预算抢占停泊的协程共享 `CORO_SUSPENDED`
   状态，legacy 轮转（readyQueue_ round-robin）对两者不加区分地重派发。当 main 的切片
@@ -30,9 +30,9 @@
     收敛为本方案。
   - 全量套件（tests/run.sh，59e4a74a+35aa2918）：主套件 1053/1053、stress 轮 1039/1039、SPEC 379/379 ×2、
     ut 203/203、mem_suite 29/29，0 失败。
-- **状态**: resolved（2026-09-30 蓝军验收通过）
+- **状态**: resolved（2026-09-30 审计方验收通过）
 
-## 蓝军验收（2026-09-29/30，macOS + Windows 实机）
+## 审计方验收（2026-09-29/30，macOS + Windows 实机）
 
 - `test_co_block.al` 单 worker 修复前确定性 FAIL → 3/3 PASS；`test_co_state_matrix.al` 单 worker 全过；
   多行探针 `yield` 后 `suspended` 确定性成立（单行 `yield return 42` 为解析歧义伪影，已记录）。

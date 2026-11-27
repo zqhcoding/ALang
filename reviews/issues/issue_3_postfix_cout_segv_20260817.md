@@ -1,10 +1,10 @@
-# Issue 3 — 后缀 `<:`（`expr <:`）触发编译器 SEGV
+# Issue 3: 后缀 `<:`（`expr <:`）触发编译器 SEGV
 
 - **问题编号**: 3
 - **问题分类**: 语法解析健壮性（非法输入导致段错误）
 - **风险等级**: 高（非法语法「表达式后接 `<:`」会让编译器直接 SEGV 崩溃，而不是给出清晰的语法错误；`x <: "expr"` 这种形式还会在用户没有察觉的情况下产生错误语义）
 - **日期**: 2026-08-17
-- **状态**: resolved（2026-08-19 蓝军验收通过；见 tofix_issue_3_resolved.md）
+- **状态**: resolved（2026-08-19 审计方验收通过；见 tofix_issue_3_resolved.md）
 
 ## SPEC 中预期行为引用
 
@@ -38,7 +38,7 @@ StmtPtr Parser::ParseStdCinCout() {
 3. `MakeStdCoutStmt(nullptr)` 生成一个 `value = nullptr` 的 `StmtType_StdCout` 节点；
 4. 编译器 `CompileStdCout`（`compiler.cc:4017`）对 null 调用 `CallExprHandler(stdoutVal)`，也就是 `exprHandlers_[null]`，`std::unordered_map::operator[]` 用 null 作 key 去 emplace，于是 SEGV。ASan 栈停在 `__hash_table::__emplace_unique_key_args`，key=0x0。
 
-## 修复方案（附补丁，蓝军验证过）
+## 修复方案（附补丁，审计方验证过）
 
 `ParseStdCinCout` 在 `ParseExpr()` 返回 null 时报告明确错误并退出：
 
@@ -61,7 +61,7 @@ StmtPtr Parser::ParseStdCinCout() {
      } else {
 ```
 
-（蓝军已验证此补丁：`x <:`、`<:` 空表达式均报清晰 error exit=1；前缀 `<: 42` 正常。实现已回退，待开发者合入。）
+（审计方已验证此补丁：`x <:`、`<:` 空表达式均报清晰 error exit=1；前缀 `<: 42` 正常。实现已回退，待开发者合入。）
 
 ## 复现测试用例
 
@@ -96,4 +96,4 @@ inner(1)
 ## 备注
 
 - 报错位置有偏移（指向后面的 `<:` 或 `}`），这是次要问题；核心是消除 SEGV。
-- 蓝军已按用户指示回退了全部实现改动；修复补丁见上文，供开发者合入。
+- 审计方已按用户指示回退了全部实现改动；修复补丁见上文，供开发者合入。

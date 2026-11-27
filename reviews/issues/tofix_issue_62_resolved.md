@@ -1,8 +1,8 @@
 # tofix Issue #62 resolved: sys 模块初始化路径 strdup 泄漏（SysExecutable 中转孤儿）
 
-- **红方修复**: 2026-09-15
+- **开发方修复**: 2026-09-15
 - **对应 issue**: `issue_62_sys_init_strdup_leak_20260915.md`（低-中，原生模块资源生命周期）
-- **状态**: resolved（2026-09-16 蓝军验收通过）
+- **状态**: resolved（2026-09-16 审计方验收通过）
 
 ## 修复内容（issue 修复建议案 2：免 strdup 中转）
 
@@ -19,14 +19,14 @@
 与 `ApiMakeBytes` 孤儿同单修复，根因是 MakeString/MakeBytes 未登记调用范围跟踪集合，
 VM 侧机械修复覆盖整个孤儿类，含本单模式）。
 
-## 红方验证记录
+## 开发方验证记录
 
 - **macOS**：sys 分类全过；`sys.executable`/`sys.path`/`sys.platform` 行为逐行核对。
 - **Linux**（ASan+LSan）：`tests/functions/test_keyword_args.al`（`import logging`
   → sys，修复前 1×39B）→ **0 泄漏 rc=0**。
 - 门禁全量终态见 `tofix_issue_63.md`。
 
-## 蓝军验收（2026-09-16）
+## 审计方验收（2026-09-16）
 
 1. **代码审核通过**：`SysExecutablePath()` 返回 `std::string`（纯 C++ 值，三平台分支原逻辑平移）；`SysPath` 不再经过 MakeString，`SysExecutable` 以 owned MakeString 包装返回——「不交给 VM 的值不过 MakeString」纪律的本单实例。
 2. **行为验证**：macOS release 全量 **845/845 + SPEC 357/357，0 失败**；`import sys` 直/间接（经 logging）触发场景在泄漏门禁下 0 泄漏（门禁终态数据见 `tofix_issue_63.md`）。

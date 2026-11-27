@@ -1,9 +1,9 @@
-# 213 — [gc/TSan] M:N 下 GC 引用操作与 slab 死引用金丝雀的数据竞争家族（DeadRefCanaryHitFast / GcHeader 标志位 / BufferCandidate）
+# 213: [gc/TSan] M:N 下 GC 引用操作与 slab 死引用金丝雀的数据竞争家族（DeadRefCanaryHitFast / GcHeader 标志位 / BufferCandidate）
 
 - **类别**：GC/引用记账（slab 排查层 × 并发 mutator）
 - **风险**：**高**（死引用探针无同步读已释放槽位，与槽位再分配写者构成真实 UAF 形竞争；GcHeader 非原子标志位跨线程读写；M:N chaos 下确定性触发）
 - **日期**：2026-10-27
-- **状态**: resolved（2026-10-29 蓝军验收通过：HEAD TSan 九轮两面零出现；状态行 2026-11-16 审计对齐）
+- **状态**: resolved（2026-10-29 审计方验收通过：HEAD TSan 九轮两面零出现；状态行 2026-11-16 审计对齐）
 
 ## 观测行为（实测，Linux x86_64 9800X3D，TSan 构建 HEAD 9a275a52 + gc_children 修复）
 
@@ -62,6 +62,6 @@ done
 
 ## 边界
 
-- 是否红方 19 笔引入未定（7251a292 动过金丝雀探针面、efe96034 动过 FreeObject/
+- 是否开发方 19 笔引入未定（7251a292 动过金丝雀探针面、efe96034 动过 FreeObject/
   pending 路径；DeadRefCanaryHitFast 本体更早存在）。TSan 基线对照（090146ee
-  同构建）待补——蓝军本轮机器预算未覆盖，交红方修复会话前置确认。
+  同构建）待补——审计方本轮机器预算未覆盖，交开发方修复会话前置确认。

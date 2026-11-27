@@ -1,4 +1,4 @@
-# tofix_issue_228 — CycleRound 补 retired-buffer drain（已修）与 cycle 门禁判定标定（已完成）
+# tofix_issue_228: CycleRound 补 retired-buffer drain（已修）与 cycle 门禁判定标定（已完成）
 
 - **状态**: resolved（2026-10-29 全部合入主干并通过验收：drain `67cc4b4d`、trap 页归还 `f05b3fec`、freelist 扫描 gating `abeeeb65`、monitor 标定 `3eb556fd`）
 - **登记日期**: 2026-10-29

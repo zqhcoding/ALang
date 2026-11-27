@@ -1,30 +1,30 @@
-# tofix_issue_213 — GC 引用操作与 slab 死引用金丝雀的数据竞争一组缺陷（TSan 判据）
+# tofix_issue_213: GC 引用操作与 slab 死引用金丝雀的数据竞争一组缺陷（TSan 判据）
 
-- **状态**: tofix（红方修复已提交进仓库，待验收）
+- **状态**: tofix（开发方修复已提交进仓库，待验收）
 - **登记日期**: 2026-10-27
 - **关联**: #207（EndSweep 排水 UAP 一组缺陷，三个方面已全部闭环）；#208（本单登记前已验收，其涉及的现象在本单 TSan 矩阵中零出现）
 
 ## TSan 基线对照（单据要求的修复前置）
 
 Linux x86_64 9800X3D，TSan 构建（gcc，`TSAN_OPTIONS=halt_on_error=0`），
-基线 090146ee（蓝军上轮验收基线）三测试 ×1 轮：
+基线 090146ee（审计方上轮验收基线）三测试 ×1 轮：
 
-| 测试 | 090146ee 实测 | 蓝军 HEAD 9a275a52 轮均值 |
+| 测试 | 090146ee 实测 | 审计方 HEAD 9a275a52 轮均值 |
 |---|---|---|
 | test_co_mn_chaos.al | 15 | 10-15 |
 | test_co_park_registry_dedup.al | 10 | 9 |
 | test_co_wait_chain_native_stack.al | 2 | 3 |
 
-边界定案：整族都是既有缺陷。基线计数与蓝军 HEAD 轮均值同量级、同一族，
-不是红方 19 笔提交引入的。
+边界定案：整族都是既有缺陷。基线计数与审计方 HEAD 轮均值同量级、同一族，
+不是开发方 19 笔提交引入的。
 
 按栈帧聚类（基线日志全量 27 份报告归并）：
 
 1. **DeadRefCanaryHitFast 探针**（gc.h:689 直读，以及作为另一方出现在 fetch_or 报告
    中）：27 份中占 22 份。探针线程不加同步地读已释放/再分配槽位的金丝雀字与计数。
 2. **CoroUnblock delete × RunCoroSlice 读**（park.cc:192 × slice.cc 基线行）：
-   2 份。这就是 #208 已修复部分在旧基线上的表现；该现象在 HEAD 判据下零出现（蓝军 9 轮已证）。
-3. **GcHeader marked 位**：本基线矩阵未出现（蓝军日志报有，属于随负载变化的稀有现象）；
+   2 份。这就是 #208 已修复部分在旧基线上的表现；该现象在 HEAD 判据下零出现（审计方 9 轮已证）。
+3. **GcHeader marked 位**：本基线矩阵未出现（审计方日志报有，属于随负载变化的稀有现象）；
    静态审计确认 `bool marked` 在无同步的情况下被多个线程读写（屏障线程写 × 注册线程 GcNew 写/读）。
 
 ## 修复
@@ -45,7 +45,7 @@ Linux x86_64 9800X3D，TSan 构建（gcc，`TSAN_OPTIONS=halt_on_error=0`），
 - Linux TSan HEAD 构建（树 = 注记修复提交 d1207ea1，x86_64 9800X3D，
   `TSAN_OPTIONS=halt_on_error=0`）×3 测试 ×3 轮 = 9 轮全绿：
   mn_chaos / park_registry_dedup / wait_chain_native_stack 全部 rc=0，且
-  race 报告为 0 份（基线同判据 15/10/2，蓝军 HEAD 轮均值 10-15/9/3）。
+  race 报告为 0 份（基线同判据 15/10/2，审计方 HEAD 轮均值 10-15/9/3）。
 - 注记实现最初用 `__tsan_read_ignore`（gcc libtsan 未导出该符号，链接失败），
   改为 libtsan/compiler-rt 双端都导出的 `AnnotateIgnoreReadsBegin/End` 作用域
   抑制（tsan_annotate.h 语义不变）。

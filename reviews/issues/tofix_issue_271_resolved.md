@@ -1,6 +1,6 @@
-# tofix_issue_240 — 关闭带活跃已接受连接的监听端时 UAF 崩溃
+# tofix_issue_240: 关闭带活跃已接受连接的监听端时 UAF 崩溃
 
-- **状态**: tofix（2026-11-02 修复入库，待蓝军验收）
+- **状态**: tofix（2026-11-02 修复入库，待审计方验收）
 - **登记日期**: 2026-11-02
 - **关联**: `issue_240_socket_listener_teardown_uaf_20261102.md`；守卫 `tests/socket/test_socket_listener_close_active.al`
 

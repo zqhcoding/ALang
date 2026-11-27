@@ -1,4 +1,4 @@
-# tofix_issue_288 — macOS ASan 双运行时实例（已闭环）
+# tofix_issue_288: macOS ASan 双运行时实例（已闭环）
 
 - **状态**: resolved（2026-11-20 单一化落树并验收）
 - **登记日期**: 2026-11-16

@@ -1,9 +1,9 @@
-# Issue #98 — [协程/低] 生成器两处 SPEC 偏差：type 名与终态重抛类退化
+# Issue #98: [协程/低] 生成器两处 SPEC 偏差：type 名与终态重抛类退化
 
 - **分类**: 协程（生成器，§13.9.1）
 - **风险**: **低**（功能正确，可观察元数据与 SPEC 文本不符）
 - **日期**: 2026-09-28
-- **状态**: resolved（2026-09-29 蓝军验收通过，证据见 stage75_coro_report.md §9）
+- **状态**: resolved（2026-09-29 审计方验收通过，证据见 stage75_coro_report.md §9）
 
 ## 1. type().name 返回 "object"，SPEC 要求 "generator"
 

@@ -1,8 +1,8 @@
-# Issue #288 — [build/asan] macOS ASan 构建存在双 sanitizer 运行时实例：libhttp 以 @loader_path 引用打包副本、其余模块与主二进制经 @rpath 解析 CLT 原件——logging 类目（stdlib logging 顶层 import http）在不带预载时整类 abort，带包装预载（verify_interceptors=0）时 BUS "nested bug"
+# Issue #288: [build/asan] macOS ASan 构建存在双 sanitizer 运行时实例：libhttp 以 @loader_path 引用打包副本、其余模块与主二进制经 @rpath 解析 CLT 原件——logging 类目（stdlib logging 顶层 import http）在不带预载时整类 abort，带包装预载（verify_interceptors=0）时 BUS "nested bug"
 
 - **分类**: 构建/打包 × ASan 运行时生命周期（sanitizer interceptor 安装）× 套件判据盲区
 - **风险**: **中**——macOS ASan 构建上 logging（16 项）/http（~50 项）/socket（2 项）三类目在无预载直跑时 100% abort（"Interceptors are not working"，进程内第二个运行时实例初始化自毁）；在 build.sh 包装预载环境（DYLD_INSERT_LIBRARIES + verify_interceptors=0）下 logging 类目仍 BUS（"nested bug in the same thread"）。即当前 HEAD 上 **没有任何运行环境能让 logging 类目在 ASan 构建通过**——这三类目的 ASan 内存安全验证能力实质丧失；同时所有现行门禁都测不到它（ASan 聚焦门禁 11-11 轮的 16 类目不含 logging/http/socket；release 全量门禁无 ASan）。
-- **日期**: 2026-11-16（蓝军审计轮执行聚焦门禁时当场发现；机制本体 fab392bd 于 2026-11-03 落树，先于 11-11 审计窗口）
+- **日期**: 2026-11-16（审计轮执行聚焦门禁时当场发现；机制本体 fab392bd 于 2026-11-03 落树，先于 11-11 审计窗口）
 - **状态**: resolved（2026-11-20 单一化落树 `7f3c9a7a1`：运行时副本移至 bin/ +
   全镜像 @rpath 统一解析；logging 16/16、http+socket 75/75 四轮绿、打包
   自解压冷启动 exit 0、宿主 aui ASan 免变通直跑——三类目 ASan 验证能力恢复）
@@ -13,7 +13,7 @@
    `Interceptors are not working. This may be because AddressSanitizer is loaded too late
    (e.g. via dlopen)`，崩溃转储 abort 栈全部落在运行时自身初始化冷路径
    （`AsanInitInternal.cold.1 → InitializePlatformEarly → Die → Atexit`）——**第二个运行时
-   实例在初始化时自毁**。红方 2026-11-16 六轮门禁的 checkpoint 状态文件记录同一失败形态：
+   实例在初始化时自毁**。开发方 2026-11-16 六轮门禁的 checkpoint 状态文件记录同一失败形态：
    logging 16 项 + http ~50 项 + socket 2 项全 FAIL（68 项），与实测一致。
 2. **包装预载环境**（与 build.sh ASAN_ENV 等价：
    `DYLD_INSERT_LIBRARIES=$(clang -print-file-name=libclang_rt.asan_osx_dynamic.dylib)
@@ -49,7 +49,7 @@
   带包装 BUS）——这三类恰好是流式 I/O 与原生模块 UAF 的高发区（#271/#286/#287 均
   在其中），ASan 维度的守卫价值当前为零；
 - 门禁盲区：ASan 聚焦门禁的常用类目集不含这三类；release 全量门禁不触发 ASan 问题；
-  红方 11-16 全量尝试的 68 项失败被按「环境性」归档并缩小绿门禁范围（pty,coroutine,
+  开发方 11-16 全量尝试的 68 项失败被按「环境性」归档并缩小绿门禁范围（pty,coroutine,
   socket 四轮），这几类目从此没有门禁覆盖。
 
 ## 复现命令
@@ -96,7 +96,7 @@ SPEC §26（构建与打包：ASan 产物布局）；docs/agents/tsan.md 的 mac
 - `stdlib/logging.al:16` 顶层 `import http`（d890d6d80 起）——logging 类目到 libhttp
   的加载链。
 
-## 修复方向（蓝军已验证方向 ①，红方裁量）
+## 修复方向（审计方已验证方向 ①，开发方裁量）
 
 1. **引用风格单一化（首选）**：libhttp/libhv 恢复 `@rpath` 引用（与其余模块一致），
    打包副本仅随独立产物（standalone/打包布局）携带、不留在开发布局的

@@ -1,8 +1,8 @@
 # tofix Issue #54: `for i : range(n)` 1 参特化对齐物化语义（快照上界 + 计数器分离）
 
-- 红方修复：2026-09-14
+- 开发方修复：2026-09-14
 - 对应 issue：`issue_54_range_single_form_live_bound_20260913.md`（中，range 特化 lowering（语法降级））
-- 状态：tofix（待蓝军验收）
+- 状态：tofix（待审计方验收）
 
 ## 根因
 

@@ -1,4 +1,4 @@
-# 287 — [pty/vm] 终端 pane 的关闭序列把 VM 卡死（wedge）：release 构建阻塞在等待子进程退出上，触发 SysMon abort；ASan 构建重放协程栈时报 BUS
+# 287: [pty/vm] 终端 pane 的关闭序列把 VM 卡死（wedge）：release 构建阻塞在等待子进程退出上，触发 SysMon abort；ASan 构建重放协程栈时报 BUS
 
 ## Category
 
@@ -13,11 +13,11 @@ FP 链断裂，栈展开结果为空）。触发序列接近确定性：ASan 单
 
 ## Date
 
-2026-11-16（发现于 2026-11-15，红方修复 `68a33f5e` + `c7ba7cc9`，当天关单）
+2026-11-16（发现于 2026-11-15，开发方修复 `68a33f5e` + `c7ba7cc9`，当天关单）
 
 ## Status
 
-resolved（2026-11-16 蓝军复核后关单；修复验收记录见 `tofix_issue_287_resolved.md`）
+resolved（2026-11-16 审计方复核后关单；修复验收记录见 `tofix_issue_287_resolved.md`）
 
 ## 现象（实测）
 
@@ -63,7 +63,7 @@ SPEC §12.3.11 pty 模块（close/terminate 语义：close 返回后对象资源
 - `FinishCoro` 的 finish-unref trace 输出行在 `GcUnref` 释放帧之后才读 `hf->logCoroId`
   （trace 门控下的 use-after-poison，作为独立的小修随本批一起改）。
 
-## 修复（红方，2026-11-16）
+## 修复（开发方，2026-11-16）
 
 1. `TerminateChild` 里等待子进程退出的阻塞调用改为有界的 WNOHANG 截止环（SIGKILL 后 3s），
    并在等待之前先 `DrainMasterQuiet`（清空 slave 的输出队列，让退出路径不再卡在写上）；
@@ -75,7 +75,7 @@ SPEC §12.3.11 pty 模块（close/terminate 语义：close 返回后对象资源
    null-ctx 暂存项保留）；
 5. finish-unref 的 trace 输出行改成在 unref 之前取好值。
 
-## 验证（蓝军复核）
+## 验证（审计方复核）
 
 - 聚焦套件 `--only pty,coroutine,socket` 四种模式的轮次全部通过；契约守卫
   `test_pty_close_inflight_read.al` 6/6、`test_pty_close_stuck_writer_bounded.al`

@@ -1,4 +1,4 @@
-# Issue #312 — [vm/coroutine] main 先结束时 loop 内 println 报 "invalid intrinsic"（协程内未被观察到的 fault）
+# Issue #312: [vm/coroutine] main 先结束时 loop 内 println 报 "invalid intrinsic"（协程内未被观察到的 fault）
 
 - **类目**：vm（协程调度与内建指令派发）。缺陷类型：fault 未被捕获，最终以 RuntimeError 抛出
 - **风险**：中。任何「协程循环内调用 println/print，而 main 不等待」的脚本都会在协程

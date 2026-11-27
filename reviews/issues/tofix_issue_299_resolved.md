@@ -1,4 +1,4 @@
-# tofix_issue_299 — 退出收尾对 stdout resume state 的 invalid free（已处理完毕）
+# tofix_issue_299: 退出收尾对 stdout resume state 的 invalid free（已处理完毕）
 
 - **状态**: resolved（2026-11-20 随 #298 生命周期契约修复一并解决）
 - **登记日期**: 2026-11-19

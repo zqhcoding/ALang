@@ -1,13 +1,13 @@
 #270 — [lsp/高] didChange 后旧 parse 仍存活：Analyze 的移动赋值触发 ~Parser 清空 AST 池，连带释放新建 AST，索引遍历读到已释放内存（Linux 下 SIGSEGV）
 
 > 编号注记：原立案时误用 #266（该号已属 FULL 门 key_member RC 级联工单），
-> 2026-11-07 蓝军记录统一重新编号为 #270；内容与证据不变。
+> 2026-11-07 审计方记录统一重新编号为 #270；内容与证据不变。
 
 - **类别**: LSP 服务端 / 前端 AST 池生命周期（违反 frontend.h 同一时刻至多一个 ParseOutcome 存活的契约）
 - **风险**: 高（真实检测器命中的堆 UAF：没有 ASan 时表现为静默 SIGSEGV；LSP 常规
   编辑-重解析路径即可触发，Linux release 实测确定性崩溃）
 - **日期**: 2026-11-05
-- **状态**: resolved（2026-11-07 蓝军验收通过：守卫 test_lsp_change_reparse_pool_lifetime.al 在 lsp 聚焦轮 19/19 跑 3 遍全绿；Change 与 Analyze 两处 Close 的不变式复核无回归）
+- **状态**: resolved（2026-11-07 审计方验收通过：守卫 test_lsp_change_reparse_pool_lifetime.al 在 lsp 聚焦轮 19/19 跑 3 遍全绿；Change 与 Analyze 两处 Close 的不变式复核无回归）
 
 
 ## 观测行为（实测）

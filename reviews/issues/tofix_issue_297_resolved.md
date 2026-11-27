@@ -1,4 +1,4 @@
-# tofix_issue_297 — 裸注解图参数编译 SIGSEGV
+# tofix_issue_297: 裸注解图参数编译 SIGSEGV
 
 - 状态: resolved（2026-11-19 修复已合入仓库并验收）
 - 登记日期: 2026-11-19

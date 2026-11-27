@@ -1,6 +1,6 @@
-# tofix_issue_248 — os.spawn 句柄 exited() 返回 int 而非 bool
+# tofix_issue_248: os.spawn 句柄 exited() 返回 int 而非 bool
 
-- **状态**: tofix（2026-11-02 修复合入主干，待蓝军验收）
+- **状态**: tofix（2026-11-02 修复合入主干，待审计方验收）
 - **登记日期**: 2026-11-02
 - **关联**: `issue_248_spawn_exited_bool_20261102.md`；守卫 `tests/os/test_os_spawn_edges.al` shape 7
 

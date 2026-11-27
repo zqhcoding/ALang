@@ -1,8 +1,8 @@
 # Issue #26: 非常规文件字符设备 stdin（`< /dev/null` 类）四读路径 EOF 挂起（macOS 复现，既有限缺口非 #24 回归）
 
-- **日期**：2026-09-11（#24 验收过程中由蓝军探针发现）
+- **日期**：2026-09-11（#24 验收过程中由审计方探针发现）
 - **风险等级**：中（`al prog.al < /dev/null` 是 nohup/CI 常见形态；挂起无诊断）
-- **状态**：resolved（2026-09-11 蓝军验收通过，见 tofix_issue_26_resolved.md）
+- **状态**：resolved（2026-09-11 审计方验收通过，见 tofix_issue_26_resolved.md）
 - **与 #24 的关系**：与 #24 同一根因——macOS kqueue 对**不产生 EOF 边沿的描述符**接受 `WatchFd` 注册后，协程停车等一个永不到达的事件。#24 修复系列（`1d053126`..`7725a4a7`）以 `StdinIsRegularFile()`（`fstat S_ISREG`）把**常规文件**引到同步读；`/dev/null` 是字符设备，`S_ISREG` 为假，仍走事件路径 → 挂起。
 
 ## 复现（macOS arm64 / Apple M4，2026-09-11 实测）
@@ -33,7 +33,7 @@ x >: int' < /dev/null                        # → rc=124 挂起（应为可捕�
   Windows `PollStdinOnce` 对 `NUL` 设备的覆盖均待验证；若 Windows 路径已覆盖（`PollStdinOnce`
   注释声称处理 disk/console/pipe），可能仅 POSIX 侧需修。
 
-## 修复方向建议（供红方评估）
+## 修复方向建议（供开发方评估）
 
 `StdinIsRegularFile()` 推广为「同步安全描述符」判定：`S_ISREG || （字符设备且非 tty）`
 （tty 保留事件路径以支持逐键交互与 `setRawMode`）。或统一在读停车前做一次

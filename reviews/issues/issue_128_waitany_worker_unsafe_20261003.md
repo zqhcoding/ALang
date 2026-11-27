@@ -1,9 +1,9 @@
-# Issue #128 — [调度/正确性] waitAny 在 worker 内执行主线程泵体：裸迭代 readyQueue_ 数据竞争 + 缺 parkTeardown 排除 + 自旋
+# Issue #128: [调度/正确性] waitAny 在 worker 内执行主线程泵体：裸迭代 readyQueue_ 数据竞争 + 缺 parkTeardown 排除 + 自旋
 
 - **分类**: 协程运行时（调度器线程契约）
 - **风险**: 高（跨线程无锁访问 coordinator-only 队列 → 撕裂/OOB；READY-in-teardown 帧被空栈运行）
 - **日期**: 2026-10-03
-- **状态**: resolved（2026-10-10 蓝军验收通过（守卫 ×3 模式 + 全量套件绿）；原记录：修复 `77236e78` + `204089bd`：worker 上下文 waitAny 停泊化（WaitAnyWorker/WaitAnyParkState/teardown），阻塞泵淘汰；守护 test_co_waitany_worker_parallel / test_co_waitany_park_cancel_teardown / test_co_waitany_park_undriven_completion ×3 轮绿）
+- **状态**: resolved（2026-10-10 审计方验收通过（守卫 ×3 模式 + 全量套件绿）；原记录：修复 `77236e78` + `204089bd`：worker 上下文 waitAny 停泊化（WaitAnyWorker/WaitAnyParkState/teardown），阻塞泵淘汰；守护 test_co_waitany_worker_parallel / test_co_waitany_park_cancel_teardown / test_co_waitany_park_undriven_completion ×3 轮绿）
 
 ## 现象
 

@@ -1,4 +1,4 @@
-# tofix_issue_138 — Windows 文件属性（hidden/system）未暴露 + ctime/atime 始终为 0，下游无法实现平台原生隐藏语义
+# tofix_issue_138: Windows 文件属性（hidden/system）未暴露 + ctime/atime 始终为 0，下游无法实现平台原生隐藏语义
 
 - **根因**: `fs.stat`（fs_adapter.cc）/`fs.scandir` 基于 POSIX `stat` 与
   `std::filesystem`。MSVCRT stat 不携带 `FILE_ATTRIBUTE_*`，且

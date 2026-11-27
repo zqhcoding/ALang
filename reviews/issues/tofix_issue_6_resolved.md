@@ -1,12 +1,12 @@
-# Issue 6 Developer Fix Handoff — RESOLVED
+# Issue 6 Developer Fix Handoff: RESOLVED
 
-- Status: resolved (2026-08-21 blue-team acceptance passed)
+- Status: resolved (2026-08-21 audit acceptance passed)
 - Fix: normalize leading `=` in POSIX and Windows short-option arguments.
 - Guards: `-j=disable`, `-r=disable`, and `-b=disable` now match long-option behavior.
 - Evidence: macOS arm64, Linux x86-64 and Windows x64 are all verified. `-j=disable` produces
   identical output to `--jit=disable`, and `--jit-dump` confirms no JIT traces when disabled.
 
-## Blue-team verification (2026-08-21)
+## Audit verification (2026-08-21)
 
 | Platform | `-j=disable` | `--jit=disable` | jit-dump empty? | Result |
 |----------|-------------|-----------------|-----------------|--------|

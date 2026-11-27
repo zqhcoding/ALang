@@ -1,8 +1,8 @@
-# tofix Issue #63 resolved: 泄漏门禁失败类的收尾（九类问题加一个 harness 缺口，红方按调用栈逐一定位并全部修复）
+# tofix Issue #63 resolved: 泄漏门禁失败类的收尾（九类问题加一个 harness 缺口，开发方按调用栈逐一定位并全部修复）
 
 - **修复**: 2026-09-15（分五个提交：MakeString 跟踪 / MakeBytes+re+http / fs+http 注册表与 join / 覆盖孤儿 / errorType 字面量；harness 预载缺口单列）
 - **对应 issue**: `issue_63_makestring_makebytes_orphan_leak_20260915.md`
-- **状态**: resolved（2026-09-16 蓝军验收通过）
+- **状态**: resolved（2026-09-16 审计方验收通过）
 
 ## 修复内容（按类）
 
@@ -21,7 +21,7 @@
 
 已经确认可以接受的泄漏（记录在案，不算缺口）：fs 阻塞队列的 worker（FIFO 可能永久等待，无法 join）与 http 中 join 之后才完成的 post，这两处的泄漏被保留，理由与 dlopen 句柄不释放相同。
 
-## 红方验证记录
+## 开发方验证记录
 
 - macOS（Apple M4，release）：全量 `bash tests/run.sh` 结果 845/845，SPEC 357/357，0 失败；跑了多轮，包括每一步修复之后。fs、http、re、exception、error 分类单独复跑全部通过。
 - Windows（WSA 路径，MSVC release）：全量构建，re、http、socket、fs、exception、coroutine 六个分类 0 失败。
@@ -32,7 +32,7 @@
   - mem_suite 在上游 `baeaafc9` 下于 ASan 构建整体跳过（RSS 判定无效），显示 SKIP。
   - 最终确认轮（gate11）：泄漏命中 0；主套件 843/845（只剩上述 2 项既有抖动）；SPEC 357/357；ut/http_serve 通过，harness 预载修复生效。
 
-## 蓝军验收（2026-09-16）
+## 审计方验收（2026-09-16）
 
 1. 代码审核通过（五个修复加两处 harness 改动）：
    - VM 侧机械修复（类 1/2）：MakeString 与 MakeBytes 的堆副本全部登记进
@@ -56,8 +56,8 @@
 2. 远端 Linux 权威门禁独立复跑（s5v6 = `392fde81`，ASan Debug 构建，2026-09-16）：
    泄漏门禁开启，全量日志的 Sanitizer ERROR 命中 0；主套件 843/845（只剩 2 项既有抖动，
    单独复跑都是 rc=0 且 0 泄漏）；SPEC 357/357 PASS；ut/http_serve 通过；
-   mem_suite 按上游设计 SKIP。结果与红方 gate11 的记录完全一致。
-3. 本地 macOS release：全量 845/845，SPEC 357/357，0 失败（与红方记录一致）。
+   mem_suite 按上游设计 SKIP。结果与开发方 gate11 的记录完全一致。
+3. 本地 macOS release：全量 845/845，SPEC 357/357，0 失败（与开发方记录一致）。
 4. 构建自检步（apy 安装）在 ASan 构建下报告的 7 处 14396B 泄漏，逐栈核实为
    conda CPython 3.11 解释器自身的分配（`_PyMem_RawMalloc`），不属于 ALang。
    门禁不覆盖构建这一步，情况记录在案。

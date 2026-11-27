@@ -2,7 +2,7 @@
 
 - **修复**: 2026-09-18（提交 `fc44d17f`）
 - **对应 issue**: `issue_66_list_minmax_typerank_20260917.md`
-- **状态**: resolved（2026-09-19 蓝军第二轮验收通过；首轮阻塞项 conv_int_str 性能回归与微漂移经 21a100d8 消除，A/B 复验通过）
+- **状态**: resolved（2026-09-19 审计方第二轮验收通过；首轮阻塞项 conv_int_str 性能回归与微漂移经 21a100d8 消除，A/B 复验通过）
 
 ## 根因与修复
 
@@ -17,7 +17,7 @@ SlotType 枚举 tag 序（bool < int < float < str）。混合列表
 min()/max()（`std::min_element` / `max_element`）三者共用同一比较器。
 空列表 IndexError 行为不变。
 
-## 验证记录（红方）
+## 验证记录（开发方）
 
 - 守卫 `tests/array/test_list_minmax_typerank.al` 转为通过（混合 min()==2、
   max()==true、与 sort 规则一致；同类型 min/max 不回归）。

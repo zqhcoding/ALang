@@ -1,4 +1,4 @@
-# tofix_issue_89 — 原生模块错误通道 status 形态 + ABI 稳定窗口（三阶段全部闭环）
+# tofix_issue_89: 原生模块错误通道 status 形态 + ABI 稳定窗口（三阶段全部闭环）
 
 - **来源**: issue_89_design_native_error_channel_exceptions_20260923.md
 - **阶段 1（短期·已实施 2026-09-27）**: SPEC §21.1 模块工具链一致性约束文档化（eb6d7b6f、4c60939e）

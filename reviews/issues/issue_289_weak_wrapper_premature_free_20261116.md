@@ -1,16 +1,16 @@
-# Issue #289 — [vm/gc] 弱容器包装对象提前释放：test_gc_weak_containers 在 ASan 构建确定性 use-after-poison（WeakWrapperDead 读已释放包装头）
+# Issue #289: [vm/gc] 弱容器包装对象提前释放：test_gc_weak_containers 在 ASan 构建确定性 use-after-poison（WeakWrapperDead 读已释放包装头）
 
 - **分类**: 运行时（GC × 弱容器包装对象生命周期），内存安全
 - **风险**: **高**。ASan 构建确定性崩溃（3/3）；release 构建下是静默读已释放内存
   （`weakData->referent` 悬垂指针），弱值字典与弱键字典的存活判定可能在真实工作负载
   下误判（has/get/len 的 prune 语义失真，最坏情况访问到已被重用槽位上的伪 weakData）。
-  2026-11-11 蓝军审计门禁在同测试上 ASan ×5 全部通过，这次回归出现在 2026-11-11..11-16 窗口内
+  2026-11-11 审计方审计门禁在同测试上 ASan ×5 全部通过，这次回归出现在 2026-11-11..11-16 窗口内
   （嫌疑改动：collector 接缝重构、显式 collect 语义、gc 拆分，见下）。
-- **日期**: 2026-11-16（蓝军审计轮的门禁检查中发现）
-- **状态**: resolved（2026-11-16 红方闭环）。修复提交：弱容器包装注册表
+- **日期**: 2026-11-16（审计轮的门禁检查中发现）
+- **状态**: resolved（2026-11-16 开发方闭环）。修复提交：弱容器包装注册表
   （`WeakContainerData::wrapperFor`）改为为每个包装对象持有一个真实引用单位
   （插入时取 GcRef、清理时 erase+GcUnref、容器析构时统一释放），审计记录同步把该
-  注册表计入。红方探针实证的根因与蓝军假设（collect 的 trial deletion 误判）不同：
+  注册表计入。开发方探针实证的根因与审计方假设（collect 的 trial deletion 误判）不同：
   崩溃那一轮 **gc rounds: (none collected yet)，没有执行过任何 collect**，包装对象
   是经 rc 路径释放的（free 环里成批的 `path=rc` 记录）。释放点回溯固定到
   `WeakContainerPrune` 的死键收集向量析构：prune 释放内层容器条目后，
@@ -44,7 +44,7 @@ READ of size 8 at 0x0001060bf7c0 thread T0
 存活判定会读已释放内存：prune/has/get/len 的死活判定依赖 `referent` 的读值，悬垂读
 使判死或判活的结果未定义；并且包装对象的槽位被重用后，可以伪装成任意对象头。
 
-## 根因方向（蓝军）
+## 根因方向（审计方）
 
 窗口内的 gc 系列提交改变了自动 collect 的可达性语义：显式 root-marked cycle
 collection（`1ab3ded0`，GcMarkRoots + 全部未标记对象进 trial deletion）、

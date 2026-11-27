@@ -1,4 +1,4 @@
-# Issue #292 — [gc/门禁] GC Full-Forensics 轮 8 项测试 480s 超时不返回（只在 full+stress 组合下不收敛）：SWEEPKEEP 成片报「holder island rooted outside the mark roots」，#281 的签名在大规模 churn 形态重现
+# Issue #292: [gc/门禁] GC Full-Forensics 轮 8 项测试 480s 超时不返回（只在 full+stress 组合下不收敛）：SWEEPKEEP 成片报「holder island rooted outside the mark roots」，#281 的签名在大规模 churn 形态重现
 
 - **分类**: 运行时（FULL 门禁的收敛判定 × 大规模 churn（反复创建并丢弃对象）形态 × 门禁自身的能力）
 - **风险**: **中**。GC Full-Forensics 这一门禁轮里 8/72 项测试都是 ~480s 超时（整轮耗时 60m31s，
@@ -7,7 +7,7 @@
   说明这个现象和模式高度相关，只有 full-forensics 会出。生产的 rc/cycle 路径不受这一轮影响，
   但 FULL 模式的收敛正确性在 ASan 这一维度上失去了验证能力；mem_suite 在慢构建上出现的
   同签名预算失败（见下）说明这不是轮内的随机干扰。
-- **日期**: 2026-11-17（蓝军在 2026-11-16 审计轮的门禁检查中发现，fix `f57d8f28` 前后各测一遍）
+- **日期**: 2026-11-17（审计方在 2026-11-16 审计轮的门禁检查中发现，fix `f57d8f28` 前后各测一遍）
 - **状态**: **resolved（2026-11-25 结束）**——扫描成本的修复 `f94f91ce2` 之后，gc 类目六种模式的
   轮次 72/72 全部通过（Full-Forensics 轮从 60m31s/8 项超时变成 6m43s 零超时，ASan 构建实测）。
   主要原因是现场采集扫描的预算按轮重置：在不收敛的 keep 形态下，同一个岛（VM 内的成环
@@ -31,7 +31,7 @@
    共 307.9 万个对象（#281 修复之后，同样签名的现象在 list-churn 形态以更大的规模重现）；
    `intern_key_escape` FAIL_BUDGET（600s / 92 轮 / 峰值 11.2GB）。这两项在
    2026-11-11 的 ASan 门禁（mem_suite 18/19）里都是 PASS，所以是本窗口的回归。
-2. fix `f57d8f28` 之后（蓝军聚焦复验 `--only gc` 六模式轮）：主轮/单 worker/
+2. fix `f57d8f28` 之后（审计方聚焦复验 `--only gc` 六模式轮）：主轮/单 worker/
    强制并行/GC stress/GC cycle 五轮 71-72/72 全部通过（#289 修的那些问题都转为通过），
    Full-Forensics 轮 64/72，同族 8 项全都还在超时：
    `test_gc_coro_cancel_frame_churn / test_gc_closure_container_churn /
@@ -53,7 +53,7 @@
 - mem_suite 在慢 ASan 构建下的预算项（deep_return_forest / intern_key_escape）与本族
   签名相同；判据（结束时的 live 上限）还没机会评估，进程就被预算限制杀掉了。
 
-## 根因方向（蓝军）
+## 根因方向（审计方）
 
 FULL 门禁的 trial-deletion 在判定候选时，对「持有者本身不可达」的岛保守地一律 keep
 （#281 修复之前就有的语义）。在这个改动窗口里，每次分配的计数器和现场采集输出（B8-B13）

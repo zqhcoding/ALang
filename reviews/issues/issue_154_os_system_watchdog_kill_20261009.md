@@ -1,11 +1,11 @@
-# Issue #154 — [runtime/watchdog/高] `os.system("sleep 60")` 阻塞超 30s 触发 watchdog 误杀（线程池等待形态无豁免）
+# Issue #154: [runtime/watchdog/高] `os.system("sleep 60")` 阻塞超 30s 触发 watchdog 误杀（线程池等待形态无豁免）
 
 - **分类**: 运行时（watchdog quiescent-pump 检测 × BlockingWorkQueue 等待形态盲区）
 - **风险**: **高**（合法程序被 SIGABRT：任何运行 >AL_VM_WATCHDOG_TIMEOUT 秒子进程的
   `os.system/os.sleep`（协程上下文）都会杀死父 VM；对比同语义 `time.sleep(35)` 存活——
   同一语义两种结局，且 SPEC §12.3.9/§12.3.10 无此限制的记载）
 - **日期**: 2026-10-09
-- **状态**: resolved（2026-10-10 蓝军验收通过（watchdog 守卫 .env 固定 2s 超时 ×2 轮绿 + SPEC §24.3.1 同步）；原记录 2026-10-09 方向 (a)：池在飞任务的完成探测定时器）
+- **状态**: resolved（2026-10-10 审计方验收通过（watchdog 守卫 .env 固定 2s 超时 ×2 轮绿 + SPEC §24.3.1 同步）；原记录 2026-10-09 方向 (a)：池在飞任务的完成探测定时器）
 
 ## 修复记录
 

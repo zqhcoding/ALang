@@ -1,5 +1,5 @@
 #!al
-# Blue-team GC test: coroutine HeapFrame GC safety under forced GC.
+# Audit-side GC test: coroutine HeapFrame GC safety under forced GC.
 # HeapFrame (GcType_Coroutine) holds a full saved call stack; GcMarkRoots
 # traces readyQueue_/stdinBlockedCoros_ and TraceObject(GcType_HeapFrame)
 # walks hf->stack. Coroutines yield (HeapFrames save their stack), GC fires

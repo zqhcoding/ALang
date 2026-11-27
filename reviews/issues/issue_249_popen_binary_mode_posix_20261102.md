@@ -1,9 +1,9 @@
-# Issue #249 — [os/平台] `os.popen`/`os.popenBytes` 的 `rb`/`wb` 模式在 POSIX 上启动失败
+# Issue #249: [os/平台] `os.popen`/`os.popenBytes` 的 `rb`/`wb` 模式在 POSIX 上启动失败
 
 - **类目**：os / 跨平台
 - **风险**：中（SPEC 声明支持四种模式，POSIX 实测两种直接抛 ProcessError）
 - **日期**：2026-11-02
-- **状态**: resolved（2026-11-03 蓝军验收通过：test_os_popen_modes.al 直跑绿 + 双轮套件绿。状态行 2026-11-16 审计对齐）
+- **状态**: resolved（2026-11-03 审计方验收通过：test_os_popen_modes.al 直跑绿 + 双轮套件绿。状态行 2026-11-16 审计对齐）
 
 ## 现象（实测）
 

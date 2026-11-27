@@ -1,6 +1,6 @@
-# tofix_issue_257 — cycle 候选捕获移到递减之前：screen/flag/pin 直到入队全程持有引用
+# tofix_issue_257: cycle 候选捕获移到递减之前：screen/flag/pin 直到入队全程持有引用
 
-- **状态**: tofix（2026-11-05 修复已提交，待蓝军验收）
+- **状态**: tofix（2026-11-05 修复已提交，待审计方验收）
 - **登记日期**: 2026-11-05
 - **关联**: `issue_257_worker_cycle_candidate_screen_race_20261103.md`；竞争复现用例
   `tests/coroutine/test_co_channel_select_object_handoff.al`（TSan ×8 协议）
@@ -48,4 +48,4 @@ TSan 报出两种形态：
 
 - tsan.md Findings #2（memdbg forensics ring 自竞争，问题在诊断仪而非解释器逻辑）
   维持 open，与本单无关。
-- #233 的残留并行重复候选问题（工单关联项）待蓝军复验时一并观察。
+- #233 的残留并行重复候选问题（工单关联项）待审计方复验时一并观察。

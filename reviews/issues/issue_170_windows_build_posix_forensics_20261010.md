@@ -1,10 +1,10 @@
-# #170 — [portability/build] 阶段 8 一批提交中的三处 POSIX 专属代码导致 MSVC 构建断裂
+# #170: [portability/build] 阶段 8 一批提交中的三处 POSIX 专属代码导致 MSVC 构建断裂
 
 - **分类**: 可移植性（Windows 构建断裂）
 - **风险**: 高（master 在 Windows 无法编译，阻断 win-host 全部门禁）
 - **日期**: 2026-10-10
-- **状态**: resolved（2026-10-10 蓝军验收通过：修复 `1ff8d2f`，win-host MSVC build.ps1 RC=0 + macOS 全量 1130/1114/247 绿 + benchmark 带内；win-host 全量套件门禁见 stage8_report.md §4.5）
-- **发现者**: 蓝军（win-host 实机门禁 W1 步骤，阶段 8 审计）
+- **状态**: resolved（2026-10-10 审计方验收通过：修复 `1ff8d2f`，win-host MSVC build.ps1 RC=0 + macOS 全量 1130/1114/247 绿 + benchmark 带内；win-host 全量套件门禁见 stage8_report.md §4.5）
+- **发现者**: 审计方（win-host 实机门禁 W1 步骤，阶段 8 审计）
 
 ## 现象
 

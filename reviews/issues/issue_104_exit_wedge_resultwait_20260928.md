@@ -1,9 +1,9 @@
-# Issue #104 — [协程/高] 退出期死锁：worker 停在结果等待 cv 上时 MnShutdownWorkers join 永久阻塞
+# Issue #104: [协程/高] 退出期死锁：worker 停在结果等待 cv 上时 MnShutdownWorkers join 永久阻塞
 
 - **分类**: 协程运行时（M:N 退出协议）
 - **风险**: 高（主协程正常结束，但进程永不退出，也没有诊断输出）
 - **日期**: 2026-09-28
-- **状态**: resolved（2026-10-01 蓝军验收通过，`tofix_issue_104_resolved.md`。根因是 currentCoro_ 被无条件清空，导致 assist 循环空转，修复提交 c4897bb1）
+- **状态**: resolved（2026-10-01 审计方验收通过，`tofix_issue_104_resolved.md`。根因是 currentCoro_ 被无条件清空，导致 assist 循环空转，修复提交 c4897bb1）
 
 ## 复现
 

@@ -1,9 +1,9 @@
-# Issue #226 — [模块 time/common] CoroCompletionHub 懒初始化无同步：M:N 并发 time.sleep 竞争 mode_ 与函数指针（Tsan 实证，存在野指针调用风险）
+# Issue #226: [模块 time/common] CoroCompletionHub 懒初始化无同步：M:N 并发 time.sleep 竞争 mode_ 与函数指针（Tsan 实证，存在野指针调用风险）
 
 - **分类**: 原生模块（coro 完成中枢 × time.sleep）/ M:N 并发
 - **风险**: **高**（不止是干扰信息：T3 可读到 `mode_ == kModeEventLoop` 而函数指针字段处于半写入态。`AddTimer` 会经未初始化的 `addTimerFn_`/`getLoopFn_` 野指针调用；两个以上协程并发 sleep 的 M:N 应用即可命中）
-- **日期**: 2026-10-29（蓝军 TSan 验收腿发现）
-- **状态**: resolved（2026-10-30 蓝军验收通过：修复 `d65e28a0` initMutex_ 双检锁 + 指针写先于 mode_；状态行 2026-11-16 审计对齐）
+- **日期**: 2026-10-29（审计方 TSan 验收腿发现）
+- **状态**: resolved（2026-10-30 审计方验收通过：修复 `d65e28a0` initMutex_ 双检锁 + 指针写先于 mode_；状态行 2026-11-16 审计对齐）
 - **关联**: #213（本单验收时新出：#213 所修的探针读与 marked 位两个问题，在 HEAD 九轮判据中零出现；本族是交织批次 `5924e064` 的 coro 完成中枢引入的新问题）；#208 同域（CoroUnblock 通道）
 
 ## 观测行为（实测，Ubuntu 主机 Linux TSan 构建，HEAD `06122eb8`，TSAN_OPTIONS=halt_on_error=0）

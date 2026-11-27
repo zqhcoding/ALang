@@ -1,7 +1,7 @@
 # Issue #63: 泄漏门禁首轮全量失败类收尾——MakeString/MakeBytes 孤儿、异常路径跳过 pcre2_code free、http marshal 退出竞态
 
 - **日期**: 2026-09-15
-- **状态**: resolved（2026-09-16 蓝军验收通过，见 `tofix_issue_63_resolved.md`；九类泄漏在 GC 收口专项里全部完成）
+- **状态**: resolved（2026-09-16 审计方验收通过，见 `tofix_issue_63_resolved.md`；九类泄漏在 GC 收口专项里全部完成）
 - **严重度**: 低-中（每次触发泄漏一次；不影响行为正确性）
 - **类别**: 原生资源生命周期（VM API 跟踪集合 / re 异常路径 / http 退出竞态）
 - **发现途径**: #61/#62 修复的 Linux LSan 验证 + 泄漏门禁首轮全量跑。对 #62 的「失败全集 = import sys」结论勘误：只有 import fs 的错误路径测试经 ThrowFsErrnoError 泄漏，与 sys 无关

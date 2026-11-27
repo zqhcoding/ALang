@@ -1,9 +1,9 @@
-# Issue #127 — [模块API/内存安全] 晚到的完成回调对已释放帧调用 CoroUnblock：fs/os/pty/time-pool/http 缺少 abandon 钩子，dnsResolve 后台线程没有 retain
+# Issue #127: [模块API/内存安全] 晚到的完成回调对已释放帧调用 CoroUnblock：fs/os/pty/time-pool/http 缺少 abandon 钩子，dnsResolve 后台线程没有 retain
 
 - **分类**: 模块 API（park 生命周期 / 完成回调帧安全）
 - **风险**: 高（取消操作并释放句柄之后，晚到的完成回调会访问已释放内存（UAF）。dnsResolve 是必然触发的路径）
 - **日期**: 2026-10-03
-- **状态**: resolved（2026-10-10 蓝军验收通过（守卫 ×3 模式 + 全量套件绿）；原记录：修复 `1b5b4902`：放弃型停泊保持 registry pin + 迟到完成消费（ConsumeAbandonedNativePark/ReleaseAbandonedPark）；守护 test_co_os_cancel_late_delivery ×3 轮绿）
+- **状态**: resolved（2026-10-10 审计方验收通过（守卫 ×3 模式 + 全量套件绿）；原记录：修复 `1b5b4902`：放弃型停泊保持 registry pin + 迟到完成消费（ConsumeAbandonedNativePark/ReleaseAbandonedPark）；守护 test_co_os_cancel_late_delivery ×3 轮绿）
 
 ## 现象
 

@@ -1,4 +1,4 @@
-# Issue #221 — [运行时 GC/中] FULL 模式 sweep 末尾 deferred-destroy 低频 UAF（ASan use-after-poison，flaky ~15%）
+# Issue #221: [运行时 GC/中] FULL 模式 sweep 末尾 deferred-destroy 低频 UAF（ASan use-after-poison，flaky ~15%）
 
 - **分类**: 运行时（GC × FULL mark-sweep × 跨线程 free 通道），缺陷类
 - **风险**: **中**（FORENSIC 模式专属：只有 AL_GC_FULL=1 / AL_GC_CYCLE=0 才走这条路径；生产 cycle 路径未复现。泄漏检测与内存排查会话中间歇性崩溃）
@@ -81,7 +81,7 @@ throw-mode stress）：当天落地的 freelistCount 页记账在 churn 负载�
 遗留的"未入账"问题在所测形态下没有复现。该审计作为常驻检测器留在门禁工具箱，
 后续任何 premature-free 的排查会话先开 `AL_SLAB_VERIFY=2` 采样。
 
-## 2026-10-30 红方实验：实施 drain pin（方向 2）后崩点未移动，根因更新为上游链接腐蚀
+## 2026-10-30 开发方实验：实施 drain pin（方向 2）后崩点未移动，根因更新为上游链接腐蚀
 
 按修复方向 2 实现了 drain pin：DeferFree 多抓一个引用单位，drain 释放后按
 prev==1 决策，逐条目自行配平，resurrect-then-drop 对撞窗口可证明已闭合；另有 DeferFree
@@ -102,7 +102,7 @@ prev==1 决策，逐条目自行配平，resurrect-then-drop 对撞窗口可证�
    票据原判 1/8+2/8。pin 版 24 轮 2 崩，崩点同址：pin 既没有修复也没有恶化，
    但证明 claim/drain 窗口不是唯一的释放通道，甚至不是主要的那条。
 
-**2026-11-08 红方复验（不改码）**：ASan 构建 28 轮采样零崩溃。按原先 ~15% 的崩溃率，出现 0/28 的概率 P(0/28)≈1.2%，强烈提示该现象已经消失或大幅收敛；`AL_SLAB_VERIFY=2` 双簿审计 3 轮也没有出现任何 [SLABLEDGER] 缺口行。这与中期 GC 批次的推进一致：#230 grace 印记修复、#233 claim 标志顺序修正、#234 TLS 出生批、#257 候选捕获前移（递减前先持引用），逐层关闭 premature-free 通道。方向 1（drain 登记复核、gen 失配跳过）保留为若现象复现时的首选加固措施；本单维持 open，等待蓝军复验。
+**2026-11-08 开发方复验（不改码）**：ASan 构建 28 轮采样零崩溃。按原先 ~15% 的崩溃率，出现 0/28 的概率 P(0/28)≈1.2%，强烈提示该现象已经消失或大幅收敛；`AL_SLAB_VERIFY=2` 双簿审计 3 轮也没有出现任何 [SLABLEDGER] 缺口行。这与中期 GC 批次的推进一致：#230 grace 印记修复、#233 claim 标志顺序修正、#234 TLS 出生批、#257 候选捕获前移（递减前先持引用），逐层关闭 premature-free 通道。方向 1（drain 登记复核、gen 失配跳过）保留为若现象复现时的首选加固措施；本单维持 open，等待审计方复验。
 
 **方向修正**：主病灶升级为 slab 释放侧 premature free 与 SLABTRAP 记账缺口对
 all-objects 链接的腐蚀，即 #207 关闭节遗留的"每页 341-570/682 未入账"问题。
@@ -111,11 +111,11 @@ EndSweep drain 的 claim 校验缺口降级为次生窗口：pin/gen 加固已�
 （AL_SLAB_VERIFY / trap 页现场排查 + free 站点双簿对照），与 #222（Windows
 DRAIN-DEAD）在同一会话处理。
 
-**2026-11-11 蓝军独立复验（维持 open）**：ASan 构建 `AL_GC_CYCLE=0
+**2026-11-11 审计方独立复验（维持 open）**：ASan 构建 `AL_GC_CYCLE=0
 AL_GC_THRESHOLD=1` 下对 `tests/gc/test_gc_container_clear.al` 独立采样 10/10
-零崩溃，`AL_SLAB_VERIFY=2` 双簿审计 1 轮零 [SLABLEDGER] 缺口行。加上红方
+零崩溃，`AL_SLAB_VERIFY=2` 双簿审计 1 轮零 [SLABLEDGER] 缺口行。加上开发方
 2026-11-08 的 28 轮，累计 0/38；按原先 ~15% 的崩溃率，P(0/38)≈0.9%，
-强烈支持该现象已消失或大幅收敛。按 2026-11-07 蓝军审计判据先例（#134：
+强烈支持该现象已消失或大幅收敛。按 2026-11-07 审计方审计判据先例（#134：
 单轮不复现则维持 open），flaky（间歇性复现）的 UAF 问题不能凭单个会话的统计证据转
 resolved：维持 open，若后续复现，按方向 1 的加固路线处理；连续两个平台
 会话零复现之后再定案。
@@ -130,6 +130,6 @@ resolved：维持 open，若后续复现，按方向 1 的加固路线处理；�
 2. **双平台零复现定案**：11-11 的判据"连续两个平台会话零复现"已达成——macOS ASan
    `AL_GC_CYCLE=0 AL_GC_THRESHOLD=1` 采样 8/8 零崩溃（本会话，累计 0/62），加上
    Linux x86_64 ASan（http 模块裁剪工作树，gcc）同协议 8/8 零崩溃（第二个平台的首个会话）。
-   连同 2026-10-30 以来红方/蓝方累计 0/62，按原先 ~15% 的崩溃率，P(0/62)≈1e-5，
+   连同 2026-10-30 以来开发方/审计方累计 0/62，按原先 ~15% 的崩溃率，P(0/62)≈1e-5，
    判定该现象已消失；若未来复现，drain gen 失配的 belt 防护已在树上，
    命中情况通过 [DRAINDBG] 的 stale 桶观测。

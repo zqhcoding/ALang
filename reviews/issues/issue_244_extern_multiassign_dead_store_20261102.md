@@ -1,9 +1,9 @@
-# Issue #244 — [compiler/作用域] extern + 多重赋值目标为死存储（外层绑定不更新）
+# Issue #244: [compiler/作用域] extern + 多重赋值目标为死存储（外层绑定不更新）
 
-- **类目**：compiler / 作用域（extern 语义）
-- **风险**：高（静默丢失写入 + 未赋值外层名 NameError，无诊断）
-- **日期**：2026-11-02
-- **状态**: resolved（2026-11-03 蓝军验收通过：test_extern_multiassign_store.al 直跑绿 + 双轮套件绿；状态行 2026-11-16 审计对齐）
+- 类目：compiler / 作用域（extern 语义）
+- 风险：高（静默丢失写入 + 未赋值外层名 NameError，无诊断）
+- 日期：2026-11-02
+- 状态: resolved（2026-11-03 审计方验收通过：test_extern_multiassign_store.al 直跑绿 + 双轮套件绿；状态行 2026-11-16 审计对齐）
 
 ## 现象（实测）
 
@@ -12,7 +12,7 @@ a = 0
 function M() {
   extern a
   a, b = [1, 2]
-  return a        # 返回 0，全局 a 仍为 0 —— 写入丢失
+  return a        # 返回 0，全局 a 仍为 0，写入丢失
 }
 
 pa = 1

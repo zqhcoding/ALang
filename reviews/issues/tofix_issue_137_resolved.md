@@ -1,6 +1,6 @@
-# tofix_issue_137 — VM 布局敏感野写（仅 TSan 可见的野写追查）（red 方处置）
+# tofix_issue_137: VM 布局敏感野写（仅 TSan 可见的野写追查）（red 方处置）
 
-- **状态**: tofix（待蓝军验收）
+- **状态**: tofix（待审计方验收）
 - **处置日期**: 2026-10-16
 - **处置摘要**: 本单验收的前置条件是「Linux x86_64 TSan 会话复跑最小复现 + safepoint_pool UT」。
   本会话已在 macOS arm64 上使 TSan 全量插桩构建可用（Apple clang 21 自带 arm64 TSan
@@ -39,14 +39,14 @@
    输出方的并发读。修复：relaxed 原子加缓存行对齐（环回绕造成的记录撕裂对现场
    排查可以接受，未定义行为不行）。
 
-## 保留项（交蓝军复核）
+## 保留项（交审计方复核）
 
 - 布局敏感性实验（把 `poolQuorumDepth_` 移回 VMExec 中部，重建崩溃发生时的数据
   布局）可在本机 TSan 构建下复跑。修复批次合入后 `n = 1`、churn、UT 全部干净；
-  若蓝军需要，可按 `docs/agents/tsan.md` 的流程重建当时的布局复测。
+  若审计方需要，可按 `docs/agents/tsan.md` 的流程重建当时的布局复测。
 - 金丝雀与三项现场记录机制默认保持开启；下一现场（无论哪个平台）将直接给出写者栈。
 
-## 蓝军验收记录（2026-10-25，Linux x86_64 TSan 会话）
+## 审计方验收记录（2026-10-25，Linux x86_64 TSan 会话）
 
 验收前置（单内「待 Linux TSan 会话复跑最小复现 + safepoint_pool UT」）全部达成：
 
@@ -60,5 +60,5 @@
 
 环境注记：构建使用 `build.sh -T`（ENABLE_TSAN=on）；UT 归档按 run.sh 方法论以
 `-flto=auto -fsanitize=thread` 逐对象编译（86 TU，281MB 归档）；FA 冷缓存 boot
-项在 Linux 无法执行（FA checkout 不在那台机器），该项以 macOS 侧红方记录
+项在 Linux 无法执行（FA checkout 不在那台机器），该项以 macOS 侧开发方记录
 （0 warnings + rc=0）覆盖。金丝雀与三项现场记录机制默认开启的状态维持不变。

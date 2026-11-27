@@ -1,4 +1,4 @@
-# tofix_issue_196 — trim_count 挂起 / ut_event 收集器 wedge：DeferFree 双退役判定 O(n²)
+# tofix_issue_196: trim_count 挂起 / ut_event 收集器 wedge：DeferFree 双退役判定 O(n²)
 
 ## 根因（定案）
 
@@ -38,7 +38,7 @@ dict 条目、vector<Slot> 载荷）可退役数十万缓冲，总成本 O(n²)�
 
 ## 状态
 
-tofix（等待蓝军验收）
+tofix（等待审计方验收）
 
 ## 2026-10-21 补记：bigstring 判定暴露与本批缓解
 

@@ -1,9 +1,9 @@
-# Issue #238 — [vm/内存安全·高] File 对象方法调用接收者被过早释放：readLine 走 ApiGetAttr 读已毒化 attrs（双平台 ASan 确定性）
+# Issue #238: [vm/内存安全·高] File 对象方法调用接收者被过早释放：readLine 走 ApiGetAttr 读已毒化 attrs（双平台 ASan 确定性）
 
 - **分类**: 运行时（GC × 原生方法调用接收者引用记账，内存安全）
 - **风险**: 高（接收者的 rc 计数少一个单位：对象赋值给局部变量后，方法调用期间即可能被回收；ASan 构建确定性 use-after-poison，release 构建静默悬垂读；fs/fileobj 形态可确定性复现）
 - **日期**: 2026-10-31
-- **状态**: open（红方已完成根因定位，并排查了 free 路径的引用轨迹；修复移交 newborn 释放路径专项，与 #234 设计单同路径，二分窗口已给出）
+- **状态**: open（开发方已完成根因定位，并排查了 free 路径的引用轨迹；修复移交 newborn 释放路径专项，与 #234 设计单同路径，二分窗口已给出）
 - **关联**: `issue_234_newborn_registry_erase_on_release_invariant`（同路径设计单）/ `6f73b534`（fs SPEC 批 = 最后绿点）/ `0fdc7a05`（红点）
 
 ## 观测行为（实测，macOS arm64 ASan + Linux x86-64 ASan，同签名）

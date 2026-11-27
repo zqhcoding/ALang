@@ -1,9 +1,9 @@
-# tofix_issue_205 — REFREC 帧链捕获改用展开器（LTO 无帧指针时沿链读 RA(1)/RA(2) 即崩）（红方处置）
+# tofix_issue_205: REFREC 帧链捕获改用展开器（LTO 无帧指针时沿链读 RA(1)/RA(2) 即崩）（开发方处置）
 
 - **状态**: tofix（落树待验收）
 - **处置日期**: 2026-10-26
 
-## 根因（采纳蓝军定位）
+## 根因（采纳审计方定位）
 
 `RecordRefOp`（lang/c/vm/memdbg.cc）为取调用者地址执行
 `__builtin_return_address(1/2)`，即沿帧指针链向上遍历。`f7f420bf` 启用 LTO 后，

@@ -1,4 +1,4 @@
-# tofix_issue_120 — SPEC delay fixture 迁移 ALang（dogfooding）
+# tofix_issue_120: SPEC delay fixture 迁移 ALang（dogfooding）
 
 - **根因**: `tests/SPEC/support/delay_server.py` 为 Python mock server，
   违反 AGENTS.md「Test / Helper Scripts Must Be ALang」铁律；ALang
@@ -17,7 +17,7 @@
   形态）；`/delay/1` 与 `/delay/2` 并发飞行实测各自按自身延迟返回；
   契约逐项保真（`ok-sleep-3.0` 渲染、非 delay 路径 `ok-sleep-0.0`、
   多段路径取首段、非法数字按 0）。
-- **状态**: tofix（待蓝军验收）
-- **蓝军验收（2026-10-02）**: resolved。delay_server.al 提交入库（PyFloatStr 保真 +
+- **状态**: tofix（待审计方验收）
+- **审计方验收（2026-10-02）**: resolved。delay_server.al 提交入库（PyFloatStr 保真 +
   lifetimeSec 自终止），并入 SPEC 套件；全量双轮 SPEC 段全绿（含 12.3.3 延迟
   语义端到端）；dogfooding 铁律恢复。

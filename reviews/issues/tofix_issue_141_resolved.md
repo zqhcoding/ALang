@@ -1,6 +1,6 @@
-# tofix_issue_141 — slab 堆内陈旧写导致延迟的野指针解引用（FA 野写追猎）（red 方处置）
+# tofix_issue_141: slab 堆内陈旧写导致延迟的野指针解引用（FA 野写追猎）（red 方处置）
 
-- **状态**: tofix（待蓝军验收）
+- **状态**: tofix（待审计方验收）
 - **处置日期**: 2026-10-16
 - **处置摘要**: 单据白盒审计定位的写者类（FindLoadedName 的模块 attrs 路径把
   FlatHashMap 内部指针交给开放 upvalue，attrs Rehash 后 InstStoreUpvalue 野写）
@@ -26,7 +26,7 @@
    通过；FA pty soak（长时间浸泡运行）TRAP=1 15/15 全部通过、零金丝雀覆写
    （trap 判据健全，没有新的陈旧写暴露）。
 
-## 保留项（交蓝军复核）
+## 保留项（交审计方复核）
 
 - 下游 FA（Windows ASan）的金丝雀指纹是在 Windows 上捕获的；修复批次后的复验需要
   Windows 实机会话（用户已列入平台复核清单）。若金丝雀再次暴露问题，排查证据链

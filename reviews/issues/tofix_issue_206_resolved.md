@@ -1,11 +1,11 @@
-# tofix_issue_206 — 环收集器轮次安全检查投毒：幸存者清除投机销毁标志位（红方处置）
+# tofix_issue_206: 环收集器轮次安全检查投毒：幸存者清除投机销毁标志位（开发方处置）
 
 - 状态: tofix（已合入仓库，待验收）
 - 处置日期: 2026-10-26
 - 关联: #202（同一提交还改了 `CycleRound` 成员判定：O(n²) 线性扫描改哈希
   集合。该项是本单的附带观察项，也是 #202 的修复方向本体）
 
-## 根因（采纳蓝军定案）
+## 根因（采纳审计方定案）
 
 `GcUnrefImpl`（lang/c/vm/gc.h）在轮内（`SweepInProgress()`）unref 的 fetch_sub
 之前投机置位 `kDestroyDeferredFlag`（设计意图：让 FULL 走查与环收集轮在 rc
@@ -57,7 +57,7 @@ epoch 校验，原 `entry.epoch == epoch` 条件恒真）。
   mem_gc_cycle_key_member 200k 迭代，默认 cycle 模式）：修复前 R1 收 8454、
   R2 起 `freedTotal=0`；修复后每轮 `freedTotal=8680/111520/118827/112869/…`
   全部非零，无累积。
-- 实测 O(n²) 消除效果：111k 节点单轮 mark 相位 85ms（修复前蓝军实测 2.3s@128k）。
+- 实测 O(n²) 消除效果：111k 节点单轮 mark 相位 85ms（修复前审计方实测 2.3s@128k）。
 - 聚焦回归：`tests/run.sh --only gc` 40/40 × 3 轮全部通过（main/single-worker/
   gc-stress）。
 - 全量门禁：4 轮 1195+1173+261+43，唯一失败 = gc/mem_suite 的

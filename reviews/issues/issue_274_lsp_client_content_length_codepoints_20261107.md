@@ -4,8 +4,8 @@
 - **风险**: 低-中（测试基建）。任何含非 ASCII 字符的载荷（CJK 注释或字符串，中文代码库的常态）
   经助手发送都会得到 `als: protocol error: invalid JSON near: …`；套件全部用例为 ASCII，
   服务端多字节路径零覆盖
-- **日期**: 2026-11-07（蓝军 LSP 边界探针发现）
-- **状态**: resolved（2026-11-11 蓝军验收通过）。`671645e5` 把助手计长改为 byteLen，CJK 守卫迁回
+- **日期**: 2026-11-07（审计方 LSP 边界探针发现）
+- **状态**: resolved（2026-11-11 审计方验收通过）。`671645e5` 把助手计长改为 byteLen，CJK 守卫迁回
   req/notify 通道直跑 rc=0，见 tofix_issue_274_resolved.md
 
 ## 观测行为（实测，macOS arm64 release）

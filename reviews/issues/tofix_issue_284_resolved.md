@@ -1,7 +1,7 @@
-# tofix_issue_284 — 融合局部加法矩阵补 bytes 分支（三处分发副本 + 语义对齐）
+# tofix_issue_284: 融合局部加法矩阵补 bytes 分支（三处分发副本 + 语义对齐）
 
 - 对应 issue: `issue_284_arith_add_local_missing_bytes_20261113.md`
-- 状态: resolved。2026-11-13 红方修复，聚焦回归全部通过。复现守卫
+- 状态: resolved。2026-11-13 开发方修复，聚焦回归全部通过。复现守卫
   `test_bytes_self_concat.al` 转绿（fresh-target / 自引用重赋值 / 复合 `+=` /
   str 自拼接 + 新增 const-RHS、list+bytes、eval 语境、JIT 热循环四组）+
   聚焦套件 `--only operators,jit,string,array,builtin,error,class,coroutine,

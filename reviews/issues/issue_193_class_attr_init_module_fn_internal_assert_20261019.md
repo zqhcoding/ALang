@@ -1,4 +1,4 @@
-# 193 — [编译器/高] 类字段初始化器调用本地模块函数：编译期内部断言 InstStoreLocal check fail，诊断没有位置信息
+# 193: [编译器/高] 类字段初始化器调用本地模块函数：编译期内部断言 InstStoreLocal check fail，诊断没有位置信息
 
 ## Category
 编译器：类字段初始化器表达式编译、模块符号解析、局部槽位分配的交叉
@@ -12,7 +12,7 @@
 2026-10-19。复现材料 2026-10-17 已写入文件但未归档工单，本次补建；实测当日基线 HEAD 仍复现。
 
 ## Status
-resolved（2026-11-07 蓝军验收通过：守卫 test_class_attr_init_module_fn_call.al 转绿（class 聚焦 79/79 ×3）；RunClassInit drain + AnchorIP 修复形态复核无回归）
+resolved（2026-11-07 审计方验收通过：守卫 test_class_attr_init_module_fn_call.al 转绿（class 聚焦 79/79 ×3）；RunClassInit drain + AnchorIP 修复形态复核无回归）
 
 
 ## Root cause (confirmed)
@@ -88,5 +88,5 @@ output/bin/al tests/class/cross_module_import/test_class_attr_init_module_fn_cal
   头注完整记录触发/对照形态与期望语义）
 - `tests/class/cross_module_import/class_attr_init_module_fn_lib.al`（配套本地模块）
 
-按红方惯例故意保持红色（FAIL）：不加 `.expected` 记录当前错误输出，守卫维持 FAIL 直到
+按开发方惯例故意保持红色（FAIL）：不加 `.expected` 记录当前错误输出，守卫维持 FAIL 直到
 修复合入主干后转绿（断言校验正向语义），避免把内部断言固化成契约。

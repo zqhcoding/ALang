@@ -1,4 +1,4 @@
-# tofix_issue_151 — 属性名与内置函数撞名时裸成员读取直接 NameError（属性不可达）
+# tofix_issue_151: 属性名与内置函数撞名时裸成员读取直接 NameError（属性不可达）
 
 - **根因**: 裸成员解析在接收者不是真局部时会命中全局层，而内置函数占据模块
   符号池头部，`FindGlobalSymbolIndex("input")` 返回 intrinsic 槽位下标，编译器发射

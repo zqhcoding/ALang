@@ -1,4 +1,4 @@
-# Issue #114 — [协程/高] yieldParked 冻结阀门释放与观察者驱动竞争，触发 double-run 守卫 abort（#111 修复引入的回归）
+# Issue #114: [协程/高] yieldParked 冻结阀门释放与观察者驱动竞争，触发 double-run 守卫 abort（#111 修复引入的回归）
 
 - **分类**: 协程运行时（M:N 调度器 / 所有权 CAS，与 #107 同族）
 - **风险**: 高（进程直接 SIGABRT，没有拦截处理；但发生频率低：default 模式每次运行约 ~12%，无需 stress 压力测试）
@@ -49,7 +49,7 @@ for i in $(seq 1 40); do output/bin/al tests/coroutine/test_co_yieldpark_wedge.a
 - **驱动**（2026-10-05 整改移除）：原
   `tests/coroutine/scheduler_probes/probe_double_run_hunt.al`，循环以子进程方式跑 wedge 形状守卫
   N 次并统计 abort 命中（`double-run detected` / `[ABORT]` 签名），支持
-  parallel/single/stress/single+stress 四模式参数。红方修复后该驱动须三模式全 0 命中。
+  parallel/single/stress/single+stress 四模式参数。开发方修复后该驱动须三模式全 0 命中。
   套件不收集探针，其看护职责已由守卫用例承担，故随测试卫生批次移除；等价验证为
   `output/bin/al tests/coroutine/test_co_yieldpark_wedge.al` × 3 轮（default/单worker/stress）。
 - **守卫**：`tests/coroutine/test_co_yieldpark_wedge.al`（原名

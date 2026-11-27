@@ -1,4 +1,4 @@
-# Issue #232 — [sysmon/hygiene] watchdog 崩溃转储写入 CWD 相对路径 `al_watchdog_dump.log`，直接运行时污染仓库根目录，并发时互相覆盖
+# Issue #232: [sysmon/hygiene] watchdog 崩溃转储写入 CWD 相对路径 `al_watchdog_dump.log`，直接运行时污染仓库根目录，并发时互相覆盖
 
 - **分类**: 运行时（sysmon watchdog × 崩溃现场证据的写入路径），设计缺陷/仓库卫生
 - **风险**: **低中**（不涉及正确性；影响：污染仓库目录树、有误提交风险；多个进程在同一 CWD 下并发写转储时互相截断，导致崩溃现场证据丢失）

@@ -1,9 +1,9 @@
-# 143 — [VM/GC 分配器] #135 有界 refill 后共享 freelist 深驻留:每轮清空→超量 carve→慢 plateau(macOS ASan mem_suite FAIL_LEAK 假象)
+# 143: [VM/GC 分配器] #135 有界 refill 后共享 freelist 深驻留:每轮清空→超量 carve→慢 plateau(macOS ASan mem_suite FAIL_LEAK 假象)
 
 - **分类**: VM 内存(分配器驻留低效,有界;非泄漏,非正确性缺陷)
 - **风险**: **低-中**(驻留超量有界且最终 plateau;但把 macOS ASan mem_suite 的 exception_churn/rc_intrinsic_churn 拉进判定窗口产生固定红点,掩盖新增回归)
 - **日期**: 2026-10-08
-- **状态**: resolved（2026-10-10 蓝军验收通过（mem_suite 门禁 PASS，实现面无改动）；原记录 2026-10-08 判据修正:ASan 泄漏判定改为 live 下限增长,分配器实现面不变;详见文末)
+- **状态**: resolved（2026-10-10 审计方验收通过（mem_suite 门禁 PASS，实现面无改动）；原记录 2026-10-08 判据修正:ASan 泄漏判定改为 live 下限增长,分配器实现面不变;详见文末)
 
 ## 现象(实测,macOS,`AL_GC_THRESHOLD=5000 AL_GC_STATS=1 AL_SLAB_DEPTH=1`)
 

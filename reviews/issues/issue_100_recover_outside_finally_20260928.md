@@ -1,4 +1,4 @@
-# Issue #100 — [协程/低·规格澄清提案] recover() 在 finally 之外静默返回 void
+# Issue #100: [协程/低·规格澄清提案] recover() 在 finally 之外静默返回 void
 
 - **分类**: 协程（panic/recover，§13.6.1）/ 规格澄清提案
 - **风险**: **低**（位置写错的 recover() 调用静默无效，本应暴露的编程错误被掩盖）
@@ -23,7 +23,7 @@ finally 内的行为（消费在途 panic / 无 panic 返回 void），未写 fi
 
 `recover()` 误写进 catch 块或普通代码路径时静默返回 void：若有在途 panic，
 **panic 被静默丢弃**（消费语义是否在任意位置生效，实测 finally 之外有在途 panic 时的
-行为需红队复核；本审计探针仅覆盖无 panic 场景），编程错误被掩盖。
+行为需开发方复核；本审计探针仅覆盖无 panic 场景），编程错误被掩盖。
 
 ## 提案
 

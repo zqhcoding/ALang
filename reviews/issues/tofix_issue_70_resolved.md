@@ -2,7 +2,7 @@
 
 - **修复**: 2026-09-18（提交 `8fde977a`）
 - **对应 issue**: `issue_70_not_truthiness_divergence_20260917.md`
-- **状态**: resolved（2026-09-19 蓝军第二轮验收通过；首轮的阻塞项 conv_int_str 性能回归与微漂移经 21a100d8 消除，A/B（两版本对照）复验通过）
+- **状态**: resolved（2026-09-19 审计方第二轮验收通过；首轮的阻塞项 conv_int_str 性能回归与微漂移经 21a100d8 消除，A/B（两版本对照）复验通过）
 
 ## 根因与修复
 
@@ -19,7 +19,7 @@ native-class/ptr 十类可用；str/bytes 按携带字节长判定，NUL 开头�
 `not` 保持 TypeError（与条件契约一致，见阶段 5 的锁定测试）；bool() 真值
 （空容器 falsy）不动——A5 容器真值统一性仍为 spec-ambiguous，待定案。
 
-## 验证记录（红方）
+## 验证记录（开发方）
 
 - 守卫 `tests/operators/test_not_truthiness.al` 转正（not ""==true、
   not "a"==false、not "0"==false、bool/int/float 一致）。

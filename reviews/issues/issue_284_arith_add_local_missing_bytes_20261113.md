@@ -1,11 +1,11 @@
-# Issue #284 — [vm/ops·resolved] 自引用重赋值 `x = x + y`（目标≡左操作数）对 bytes 抛 TypeError：InstArithAddLocal 缺少 bytes 分支
+# Issue #284: [vm/ops·resolved] 自引用重赋值 `x = x + y`（目标≡左操作数）对 bytes 抛 TypeError：InstArithAddLocal 缺少 bytes 分支
 
 - **分类**: VM 指令 / 融合算术局部指令
 - **风险**: 高。流式缓冲累积的最自然写法 `buf = buf + chunk` 全部失败；
   fresh-target 形式对同一对值却正常。两条路径语义不一致，且报错信息不指向
   真正原因。SPEC 10.8.2 明文规定 `b1 + b2` 字节拼接合法。
 - **日期**: 2026-11-13
-- **状态**: resolved。2026-11-13 红方修复 `0521132b`：在 slice 热路径和 fused.cc
+- **状态**: resolved。2026-11-13 开发方修复 `0521132b`：在 slice 热路径和 fused.cc
   两份分发副本补 bytes+bytes 拼接分支；IncLocal 补 bytes 字面量分支；
   list 追加接受 bytes 常量元素；eval 语境的混合 str 加法对齐栈式/SPEC 语义。
   矩阵差集审计详见 `tofix_issue_284_resolved.md`

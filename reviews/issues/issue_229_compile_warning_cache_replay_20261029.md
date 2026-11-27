@@ -1,9 +1,9 @@
-# Issue #229 — [编译器/字节码缓存] 编译期诊断不随缓存命中重放 + Windows 缓存键 mtime 粒度缺口：spec 6.7 警告在缓存命中下静默消失
+# Issue #229: [编译器/字节码缓存] 编译期诊断不随缓存命中重放 + Windows 缓存键 mtime 粒度缺口：spec 6.7 警告在缓存命中下静默消失
 
 - **分类**: 编译器 × 字节码缓存（可观测语义分叉）/ 跨平台
 - **风险**: 中（警告属诊断，不是执行语义，但 fresh/cached 两次运行的可观测行为不同；套件内的警告断言用例因此在 Windows 单 worker 轮始终为红）
-- **日期**: 2026-10-29（蓝军 Windows 主机矩阵 run 3 甄别，加 macOS 本地对照）
-- **状态**: resolved（2026-10-30 蓝军验收通过。修复 `66aee2a0` 处理了 warning_pins 用例的问题；状态行在 2026-11-16 审计中与实际对齐）
+- **日期**: 2026-10-29（审计方 Windows 主机矩阵 run 3 甄别，加 macOS 本地对照）
+- **状态**: resolved（2026-10-30 审计方验收通过。修复 `66aee2a0` 处理了 warning_pins 用例的问题；状态行在 2026-11-16 审计中与实际对齐）
 - **关联**: tests/functions/test_extern_warning_pins.al（受影响用例）；#215（测试可移植性家族，另一处 Windows 平台问题）；spec 6.7（警告语义出处）
 
 ## 观测行为（实测）
@@ -34,10 +34,10 @@ macOS 上同样的操作（重写后重跑）警告仍然出现，键失效正�
 缓存位置是 case 文件所在目录下的 `.alc/`（Windows 为
 `%TEMP%\.alc\`，跨轮存活）。
 
-## 套件证据（Windows 主机 run 3 矩阵 + 蓝军甄别）
+## 套件证据（Windows 主机 run 3 矩阵 + 审计方甄别）
 
 - run 3：`functions/test_extern_warning_pins.al` 主轮 + 单 worker 轮双 FAIL。
-- 蓝军定位出套件 cwd 缺口（run.ps1 的 `Invoke-Alang` 未设
+- 审计方定位出套件 cwd 缺口（run.ps1 的 `Invoke-Alang` 未设
   `WorkingDirectory`，子进程的相对路径全部失效，该问题已另行修复）。消除后重跑：
   主轮 PASS，单 worker 轮仍 FAIL，断言 `case1: warning missing, got: `。
 - 上表探针把失败定位到缓存键和重放语义上：与同进程 env（AL_CO_MAXPROCS）无关，

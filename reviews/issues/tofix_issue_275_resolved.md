@@ -1,7 +1,7 @@
-# tofix_issue_275 — 类体属性空初始化器静默接受 → 解析期拒绝
+# tofix_issue_275: 类体属性空初始化器静默接受 → 解析期拒绝
 
 - **对应 issue**: `issue_275_class_attr_empty_initializer_silent_20261107.md`
-- **状态**: resolved（2026-11-11 蓝军验收通过）
+- **状态**: resolved（2026-11-11 审计方验收通过）
 - **修复提交**: `21f1ddc1` fix(parser): reject an empty right-hand side after assignment operators
 - **日期**: 2026-11-08
 
@@ -31,7 +31,7 @@ token，含以换行闭合块部的形态 `x = \n}`。已有专属下游诊断�
 - eval 路径：`eval("x =")` 抛可捕获 RuntimeError（errorRecovery 消化 fatal）；
 - 聚焦回归六轮全绿（618×3 + 175 + 57 + 57）。
 
-## 蓝军验收（2026-11-11）
+## 审计方验收（2026-11-11）
 
 - RED 守卫直跑 rc=1 + caret 指阻断 `}`（换行闭合形态），与 `.expected` 声明的
   EXIT_CODE=1 一致；

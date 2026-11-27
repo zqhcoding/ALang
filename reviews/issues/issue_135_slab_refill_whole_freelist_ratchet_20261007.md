@@ -1,9 +1,9 @@
-# Issue #135 — [VM/GC 分配器] SlabAllocator Refill 整段搬运共享 freelist,M:N 运行时下 slab 页棘轮式增长
+# Issue #135: [VM/GC 分配器] SlabAllocator Refill 整段搬运共享 freelist,M:N 运行时下 slab 页棘轮式增长
 
 - **分类**: VM 内存(分配器饥饿 → 页高水棘轮,被 mem_suite ASan 判定捕获)
 - **风险**: **高**(默认 AL_CO_MN=on 下，GC 压力型工作负载的 GC 堆驻留按 ~(N分配线程-1)×每 GC 轮需求永久增长。实测 coro_abandon 16s 内 +246MB。GC 正确性无恙，是纯驻留/吞吐问题)
 - **日期**: 2026-10-07
-- **状态**: resolved（2026-10-10 蓝军验收通过，refill-churn 守卫 + mem_suite 门禁 PASS。原记录：有界 refill 批次修复，Windows ASan 全套 29/29 验证通过)
+- **状态**: resolved（2026-10-10 审计方验收通过，refill-churn 守卫 + mem_suite 门禁 PASS。原记录：有界 refill 批次修复，Windows ASan 全套 29/29 验证通过)
 
 ## 现象(实测,Windows ASan 构建 + mem_suite ASan verdict-mode)
 

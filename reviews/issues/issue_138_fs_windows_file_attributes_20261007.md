@@ -3,7 +3,7 @@
 - **分类**：能力缺口（跨平台支持不完整）。SPEC §12.3.6 的 `fs.stat` 字段表与当前实现一致，非规格违背
 - **风险**：中（不崩溃、不丢数据，但下游在本机平台上只能按 unix dot 惯例近似，语义错误）
 - **日期**：2026-10-07
-- **状态**：resolved（2026-10-10 蓝军验收通过：W4 attrib +h 对照探针 PASS，结果为 hidden=true/system=false、scandir 携带标志、normal 对照 false；原记录 2026-10-08 修复 `819ff7ff`：fs.stat/scandir 增加 hidden/system 字段（Windows 用 GetFileAttributesExW，POSIX 始终为 false），Windows ctime/atime 由 Win32 文件时间填充；win-host 实机 attrib +h 对照验证通过，SPEC §12.3.6 同步，tests/fs/test_fs_platform_file_attrs.al 守卫 POSIX 侧）
+- **状态**：resolved（2026-10-10 审计方验收通过：W4 attrib +h 对照探针 PASS，结果为 hidden=true/system=false、scandir 携带标志、normal 对照 false；原记录 2026-10-08 修复 `819ff7ff`：fs.stat/scandir 增加 hidden/system 字段（Windows 用 GetFileAttributesExW，POSIX 始终为 false），Windows ctime/atime 由 Win32 文件时间填充；win-host 实机 attrib +h 对照验证通过，SPEC §12.3.6 同步，tests/fs/test_fs_platform_file_attrs.al 守卫 POSIX 侧）
 - **来源**：下游 FreeAccess 移交（文件管理器需要平台原生"隐藏文件"判定）
 
 ## 观测行为（实测）

@@ -1,7 +1,7 @@
 # Issue #52: try 体内 break/continue 使 catch 失效，循环后同 try 区域内的 throw 逃逸
 
 - **日期**: 2026-09-13
-- **状态**: resolved（2026-09-15 蓝军验收通过；见 `tofix_issue_52_resolved.md`）
+- **状态**: resolved（2026-09-15 审计方验收通过；见 `tofix_issue_52_resolved.md`）
 - **严重度**: 高
 - **类别**: 编译器/VM 正确性（loop jump × 异常 handler 生命周期）
 - **发现途径**: 阶段 5 作用域/函数/控制流专项，实现审计假设 P0-2
@@ -57,7 +57,7 @@ try {
 「有时能捕获、有时致命」，结果取决于循环是否走到 break/continue。这是典型的
 隐蔽生产缺陷形态。
 
-## 修复方案建议（蓝军仅建议，不合入）
+## 修复方案建议（审计方仅建议，不合入）
 
 循环编译入口记录 `loopEntryTryDepth_ = tryDepth_`；CompileBreak/Continue 只发射
 `tryDepth_ - loopEntryTryDepth_` 个 `Inst_TryExit`，即只弹掉循环体内部自己开的

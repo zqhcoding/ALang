@@ -1,4 +1,4 @@
-# tofix_issue_149 — 多继承下裸方法调用不沿兄弟分支解析（NameError）
+# tofix_issue_149: 多继承下裸方法调用不沿兄弟分支解析（NameError）
 
 - **根因**: 方法内裸调用的静态解析（优先级 #4）只查外围类自身的成员集
   `classMethodNames/classAttrNames`（单链祖先在类完成时合并进来，单继承正常）。

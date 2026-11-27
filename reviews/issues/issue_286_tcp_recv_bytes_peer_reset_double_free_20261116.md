@@ -1,4 +1,4 @@
-# Issue #286 — [socket·resolved] 对端在服务端读取窗口内 reset 时 tcpRecvBytes 触发 malloc 双释放 abort（偶发 SIGBUS）
+# Issue #286: [socket·resolved] 对端在服务端读取窗口内 reset 时 tcpRecvBytes 触发 malloc 双释放 abort（偶发 SIGBUS）
 
 - **分类**: socket 模块 / 原生停车 IO 生命周期
 - **风险**: **高**（整个 VM 进程 abort，服务循环连带死亡；aui 真实负载 web

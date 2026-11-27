@@ -1,4 +1,4 @@
-# Issue #320 — [pty/Linux·高] Linux 主机 pty 背压族双回归：write 无读者守卫挂死 + 背压子进程空闲 CPU 超阈
+# Issue #320: [pty/Linux·高] Linux 主机 pty 背压族双回归：write 无读者守卫挂死 + 背压子进程空闲 CPU 超阈
 
 - **分类**: pty 模块 / Linux（背压路径回归，两项问题并存）
 - **风险**: **高**。两个 2026-11-20 前在 Linux 主机全绿的守卫同步转红，且
@@ -19,7 +19,7 @@
 ## 回归窗口（实测甄别）
 
 ```
-蓝军基线（2026-11-20，Linux 主机聚焦套件 446/447，pty 全绿）：HEAD `4f6573c71`
+审计方基线（2026-11-20，Linux 主机聚焦套件 446/447，pty 全绿）：HEAD `4f6573c71`
 边界复测（2026-11-24，Linux 主机实机 -i 重建 + tests/pty/.alc 清除）：HEAD
 `a8bab69e`（11-23 批次末）→ 两守卫同红（write_no_reader rc=124、
 backpressure 6.208%）。
@@ -54,7 +54,7 @@ Linux 事件环上失活：空产出的表现说明早期 spawn/写阶段就不�
 注释所述「orphan WRITE-filter spin」形态的弱化版：事件环对满管道的
 WRITE filter 空转。bisect 定位主嫌疑提交后，按两个问题分别归并结论。
 
-## 2026-11-24 bisect 记录（红方，环境漂移定案）
+## 2026-11-24 bisect 记录（开发方，环境漂移定案）
 
 可构建区间自动 bisect（Linux 主机，写无读者守卫为判据，挂死=bad）：
 

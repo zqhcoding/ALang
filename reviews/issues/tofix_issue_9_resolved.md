@@ -1,14 +1,14 @@
 # tofix Issue #9: 标识符支持 Unicode 字母（XID 字符类 + 严格 UTF-8 校验）
 
-- **红方修复**：2026-09-10
+- **开发方修复**：2026-09-10
 - **对应 issue**：`issue_9_unicode_identifier_20260909.md`（中，词法/语言特性缺失）
-- **状态**：tofix（待蓝军验收）
+- **状态**：tofix（待审计方验收）
 
 ## 根因
 
 `MatchName()`（lang/c/lexer/identifier.h）仅接受 `[a-zA-Z0-9_]`，任何非 ASCII 字节都落入 `unrecognized character` 致命路径；关键词边界判断（keyword.cc）不识别 UTF-8 连续字节，`ifπ` 会被拆成关键字 `if` 加无效字节。
 
-## 修复内容（设计方案是蓝军与所有者确认的 XID 全表方案）
+## 修复内容（设计方案是审计方与所有者确认的 XID 全表方案）
 
 | 组件 | 变更 |
 |---|---|

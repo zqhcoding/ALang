@@ -1,9 +1,9 @@
-# Issue #126 — [协程/记账] DONE 收尾记账缺口：stdin 注册表不清除、assist 完成不唤醒 waiter、单线程清扫缺 StdoutTeardown
+# Issue #126: [协程/记账] DONE 收尾记账缺口：stdin 注册表不清除、assist 完成不唤醒 waiter、单线程清扫缺 StdoutTeardown
 
 - **分类**: 协程运行时（完成路径记账一致性）
 - **风险**: **高**。stdin 悬空条目会造成 UAF（use-after-free，释放后使用），观察者协程会永久挂起，stdout 写者死亡会楔死调度器
 - **日期**: 2026-10-03
-- **状态**: resolved（2026-10-10 蓝军验收通过（守卫 ×3 模式 + 全量套件绿）。原记录：修复 `36bf54b1`：统一 FinishCoro 记账，cancel 注入 teardown 清单，stdin/stdout/resultWait/park 状态在全部路径清理完毕；守护 test_co_stdin_cancel_parked(_child) ×3 轮绿）
+- **状态**: resolved（2026-10-10 审计方验收通过（守卫 ×3 模式 + 全量套件绿）。原记录：修复 `36bf54b1`：统一 FinishCoro 记账，cancel 注入 teardown 清单，stdin/stdout/resultWait/park 状态在全部路径清理完毕；守护 test_co_stdin_cancel_parked(_child) ×3 轮绿）
 
 ## 现象
 

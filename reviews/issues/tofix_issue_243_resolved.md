@@ -1,6 +1,6 @@
-# tofix_issue_243 — 模块级 for-in 元素与 import 同名时遮蔽不恢复
+# tofix_issue_243: 模块级 for-in 元素与 import 同名时遮蔽不恢复
 
-- **状态**: tofix（2026-11-02 修复入库，待蓝军验收）
+- **状态**: tofix（2026-11-02 修复入库，待审计方验收）
 - **登记日期**: 2026-11-02
 - **关联**: `issue_243_forin_module_shadow_restore_20261102.md`；守卫 `tests/control_flow/test_forin_module_shadow_restore.al`
 

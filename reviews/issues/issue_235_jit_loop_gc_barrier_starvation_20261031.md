@@ -1,4 +1,4 @@
-# Issue #235 — [gc/观测] 容器字面量 churn（反复创建并丢弃对象）的收集轮次合并：GcGuard deferred 请求的 100ms 最小间隔是主导因素（JIT 饥饿假说已被数据否定）
+# Issue #235: [gc/观测] 容器字面量 churn（反复创建并丢弃对象）的收集轮次合并：GcGuard deferred 请求的 100ms 最小间隔是主导因素（JIT 饥饿假说已被数据否定）
 
 - **分类**: 运行时（GC × GcGuard deferred 路径 × 轮次节奏）——本工单的性质是观测记录与文档化
 - **风险**: **低**（轮次合并是有界的：deferred 请求被 `kGcRequestIntervalFloorMs=100ms`

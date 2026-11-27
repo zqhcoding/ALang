@@ -1,9 +1,9 @@
-# 142 — [VM/事件循环] StopEventLoop write(stopPipe) EAGAIN 风暴:停机阶段多线程紧循环写满管道且无退避
+# 142: [VM/事件循环] StopEventLoop write(stopPipe) EAGAIN 风暴:停机阶段多线程紧循环写满管道且无退避
 
 - **分类**: VM 运行时(事件循环停机路径、日志噪声、关停延迟)
 - **风险**: 低(不是内存安全问题;停机阶段 CPU 空转,并且每轮产生数万行 ERROR 日志;进程最终正常退出)
 - **日期**: 2026-10-08
-- **状态**: resolved（2026-10-10 蓝军验收通过：修复代码审读（stopped.exchange 幂等）+ 全量套件停机路径绿）
+- **状态**: resolved（2026-10-10 审计方验收通过：修复代码审读（stopped.exchange 幂等）+ 全量套件停机路径绿）
 
 ## 现象(实测,macOS arm64 ASan 构建)
 

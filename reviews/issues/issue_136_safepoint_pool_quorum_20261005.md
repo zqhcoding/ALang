@@ -1,9 +1,9 @@
-# Issue #136 — [GC/调度] pool 线程执行 ALang 未纳入 safepoint quorum（GC 屏障等待到齐的线程集合）：mark/sweep 并发变异与 fresh-exec 派发循环死循环
+# Issue #136: [GC/调度] pool 线程执行 ALang 未纳入 safepoint quorum（GC 屏障等待到齐的线程集合）：mark/sweep 并发变异与 fresh-exec 派发循环死循环
 
 - **分类**: 协程运行时(GC safepoint 屏障覆盖面)
 - **风险**: **高**(mark 期间容器被并发变异会造成 UAF（释放后使用）或崩溃；GC root 遭撕裂读；屏障计数被污染)
 - **日期**: 2026-10-05
-- **状态**: resolved（2026-10-10 蓝军验收通过：safepoint_pool UT 五探针、http gc-churn 与全量套件三轮全部通过。原记录：修复 `12fa2734` 已合入，内容为动态 quorum、合成基帧与计数污染修正，TSan 0 race、全量门禁绿；见 `tofix_issue_136.md`，当时待蓝军验收）
+- **状态**: resolved（2026-10-10 审计方验收通过：safepoint_pool UT 五探针、http gc-churn 与全量套件三轮全部通过。原记录：修复 `12fa2734` 已合入，内容为动态 quorum、合成基帧与计数污染修正，TSan 0 race、全量门禁绿；见 `tofix_issue_136.md`，当时待审计方验收）
 
 ## 现象(实测)
 

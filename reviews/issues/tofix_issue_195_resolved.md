@@ -1,4 +1,4 @@
-# tofix_issue_195 — TUI 空闲态 100% CPU：kqueue 孤儿过滤器 + stdout 零进展自旋 + 现场排查信息洪泛
+# tofix_issue_195: TUI 空闲态 100% CPU：kqueue 孤儿过滤器 + stdout 零进展自旋 + 现场排查信息洪泛
 
 ## 根因（定案，见 issue 单三层）
 
@@ -37,4 +37,4 @@
 
 ## 状态
 
-tofix（等待蓝军验收）
+tofix（等待审计方验收）

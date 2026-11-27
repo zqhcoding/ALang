@@ -1,10 +1,10 @@
-# Issue #171 — [vm/高] InstCallMethodImm 丢弃返回值路径造成静默状态损坏：特定方法体形态下兄弟协程事件处理停摆（后期可演变为 SLABDBL double free SIGSEGV）
+# Issue #171: [vm/高] InstCallMethodImm 丢弃返回值路径造成静默状态损坏：特定方法体形态下兄弟协程事件处理停摆（后期可演变为 SLABDBL double free SIGSEGV）
 
 - **问题编号**: 171
 - **问题分类**: VM 运行时缺陷（动态方法调用 `InstCallMethodImm` 的返回值/槽位处理；静态语义无偏离，纯运行时损坏）
 - **风险等级**: 高。没有任何 ALang 层异常，也没有输出差异，事件协程静默死亡；同一进程后续还可能触发 slab double free 导致 SIGSEGV
 - **日期**: 2026-10-10
-- **状态**: resolved。2026-11-07 蓝军验收通过：共享 retainer 注册表的 8339c910 diff 审读通过（2026-10-26 记录在案），树内迭代器 destroy 守卫测试绿。下游 A/B 复跑因 atui 应用层漂移无法进行，按平台受限裁定，以代码审阅方式验收
+- **状态**: resolved。2026-11-07 审计方验收通过：共享 retainer 注册表的 8339c910 diff 审读通过（2026-10-26 记录在案），树内迭代器 destroy 守卫测试绿。下游 A/B 复跑因 atui 应用层漂移无法进行，按平台受限裁定，以代码审阅方式验收
 
 
 ## SPEC 中预期行为引用

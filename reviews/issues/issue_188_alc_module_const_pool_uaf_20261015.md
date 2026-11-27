@@ -1,4 +1,4 @@
-# 188 — [vm/cache] module .alc cache-hit frees the module constant pool: heap-use-after-free in ConvertConstType during class construction
+# 188: [vm/cache] module .alc cache-hit frees the module constant pool: heap-use-after-free in ConvertConstType during class construction
 
 > Renumbered from a second #186 (same-day collision with
 > `issue_186_gc_temp_root_thread_local_sweep_20261015.md`); keeps the next
@@ -22,7 +22,7 @@ The downstream test runner masks it today only because it clears `.alc` before e
 2026-10-15
 
 ## Status
-resolved (2026-11-07 blue-team acceptance: guard tests/cache/test_string_const_cache_uaf.al green fresh+cached in the focused cache run; bytes-constant re-point fix reviewed against the extended multi-module shape)
+resolved (2026-11-07 audit acceptance: guard tests/cache/test_string_const_cache_uaf.al green fresh+cached in the focused cache run; bytes-constant re-point fix reviewed against the extended multi-module shape)
 
 
 ## Observed behavior (measured)

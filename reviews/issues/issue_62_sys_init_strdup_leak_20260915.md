@@ -1,7 +1,7 @@
 # Issue #62: sys 模块初始化路径 strdup 字符串无释放——每次 import sys 泄漏（门禁全量首跑暴露）
 
 - **日期**: 2026-09-15
-- **状态**: resolved（2026-09-16 蓝军验收通过，见 `tofix_issue_62_resolved.md`——SysExecutablePath 免 strdup 中转 + 家族审计独立出 #63）
+- **状态**: resolved（2026-09-16 审计方验收通过，见 `tofix_issue_62_resolved.md`——SysExecutablePath 免 strdup 中转 + 家族审计独立出 #63）
 - **严重度**: 低-中（39B+/次 × 每个 import sys 的程序；行为层面无损）
 - **类别**: 原生模块资源生命周期（sys 模块 × ApiMakeString 所有权）
 - **发现途径**: 泄漏门禁并入 harness 默认判定后的首次全量跑（844 主套件 131 失败 + SPEC 357 中 13 失败，失败全集 = 直接或经 stdlib 导入 sys 的测试）
@@ -45,7 +45,7 @@ lib 目录：`SysExecutable` 内 `api->MakeString(buf)`（module_api.cc:348 strd
 
 - §21.3（strVal 所有权契约）/ §12.3 sys 模块（MakeString 返回值的释放责任未定义）
 
-## 修复建议（供红方裁量）
+## 修复建议（供开发方裁量）
 
 1. `SysPath` 内对 `SysExecutable` 返回的 `strVal` 在使用后 `free`（若 ApiMakeString
    契约是「调用方接管」）；或

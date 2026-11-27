@@ -1,10 +1,10 @@
-# 186 — [vm/gc] temp roots 线程局注册表对 barrier 收集者不可见：sorted(key=...) 结果列表被跨线程回收（use-after-poison）
+# 186: [vm/gc] temp roots 线程局注册表对 barrier 收集者不可见：sorted(key=...) 结果列表被跨线程回收（use-after-poison）
 
 - **问题编号**: 186
 - **问题分类**: VM GC（临时根可见性）× M:N safepoint barrier（收集者线程与注册线程解耦）
 - **风险等级**: 高（任何"临时根 + 用户回调"路径，包括 sorted(key)/map/filter/any/all 和容器字面量构造，在并行模式下都可能被收集者扫掉持有者正在使用的对象；下游 FA 随机崩溃即此形态）
 - **日期**: 2026-10-15
-- **状态**: resolved（2026-11-07 蓝军验收通过：守卫 test_gc_sorted_key_parallel.al 于 gc 聚焦套件全绿；TempRoot 跨线程扫除修复形态复核无回归）
+- **状态**: resolved（2026-11-07 审计方验收通过：守卫 test_gc_sorted_key_parallel.al 于 gc 聚焦套件全绿；TempRoot 跨线程扫除修复形态复核无回归）
 
 
 ## 现象（实测证据）

@@ -1,9 +1,9 @@
-# 148 — [runtime/single-worker] 无驱动的 waitAll 完成后停在 ready 态、不再被驱动：单 worker 轮确定性失败
+# 148: [runtime/single-worker] 无驱动的 waitAll 完成后停在 ready 态、不再被驱动：单 worker 轮确定性失败
 
 - **分类**: VM 运行时（M:N 单 worker 调度 × waitAll DONE bookkeeping）
 - **风险**: 中（多 worker 与 stress 轮不受影响；single-worker 模式下回归门禁被阻塞）
 - **日期**: 2026-10-08
-- **状态**: resolved（2026-10-10 蓝军验收通过：W3 单 worker 轮在 Windows 主机上随 W2 全量三轮全部通过。修复前在 Windows 主机实测 5/5 确定性失败；macOS 三模式 39/39）
+- **状态**: resolved（2026-10-10 审计方验收通过：W3 单 worker 轮在 Windows 主机上随 W2 全量三轮全部通过。修复前在 Windows 主机实测 5/5 确定性失败；macOS 三模式 39/39）
 
 ## 现象（实测，Windows 11，master 63f57a9d 与 ea737282 均复现）
 

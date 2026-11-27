@@ -1,4 +1,4 @@
-# Issue #269 — [native-module/http/中] 流式请求陈旧 staged 唤醒可跨 ctx 释放存活，地址复用时重放悬垂 resumeContext（下游 app 两次崩溃）
+# Issue #269: [native-module/http/中] 流式请求陈旧 staged 唤醒可跨 ctx 释放存活，地址复用时重放悬垂 resumeContext（下游 app 两次崩溃）
 
 - **分类**: 运行时（VM 协程唤醒 × native 模块 ctx 生命周期）。这是一张缺陷单。
 - **风险**: 中。需要三重时间窗交汇：唤醒在 RUNNING 窗口内到达、ctx 随后被释放、后续 wait 的

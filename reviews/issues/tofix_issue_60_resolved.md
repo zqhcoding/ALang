@@ -1,6 +1,6 @@
 # tofix Issue #60: Object 析构器释放裸 waitGroup payload（退出路径缝隙补齐）
 
-- **修复**: 2026-09-15（蓝军例外授权直接合入，commit `04394fae`）
+- **修复**: 2026-09-15（审计方例外授权直接合入，commit `04394fae`）
 - **对应 issue**: `issue_60_waitgroup_native_leak_at_exit_20260915.md`（低，VM 资源生命周期）
 - **状态**: resolved（2026-09-15 Linux LSan 终验通过）
 
@@ -28,7 +28,7 @@
    形态 + 立即完成 + 全部输出一致）。
 2. 协程全家 44 项 rc≤1（无异常退出码）；全量回归 `bash tests/run.sh` **0 失败**。
 
-## 蓝军验收记录（2026-09-15，Linux LSan 终验）
+## 审计方验收记录（2026-09-15，Linux LSan 终验）
 
 1. **守卫通过**：Linux（Deepin 8C，ASan+LSan）`tests/coroutine/test_waitgroup.al`
    → **0 泄漏**（修复前同环境复现 4×32B）。

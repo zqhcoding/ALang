@@ -1,4 +1,4 @@
-# Issue #317 — [os/windows·中] os.spawn 的 exited()/exitCode() 把 fail-fast 退出码当「未退出」：负数状态码（0xC0000409）永远观测不到
+# Issue #317: [os/windows·中] os.spawn 的 exited()/exitCode() 把 fail-fast 退出码当「未退出」：负数状态码（0xC0000409）永远观测不到
 
 - **分类**: os 模块 / Windows（spawn 探针 × 退出码符号位）
 - **风险**: 中。Windows 上任何以非零状态终止的子进程都会踩中：fail-fast 0xC0000409、

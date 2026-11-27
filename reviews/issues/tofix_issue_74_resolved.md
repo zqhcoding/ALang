@@ -2,7 +2,7 @@
 
 - **修复**: 2026-09-18（提交 `21146039`）
 - **对应 issue**: `issue_74_windows_build_stdout_fileno_20260918.md`
-- **状态**: resolved（2026-09-19 蓝军验收通过：Windows 实机构建 RC=0、红方套件 909/909、蓝军复验 9 守卫全过，余 3 项环境性失败见 stage6_report §7.4）
+- **状态**: resolved（2026-09-19 审计方验收通过：Windows 实机构建 RC=0、开发方套件 909/909、审计方复验 9 守卫全过，余 3 项环境性失败见 stage6_report §7.4）
 
 ## 根因与修复
 
@@ -25,7 +25,7 @@ count 参数按签名收窄为 unsigned），POSIX 分支保持 `::write(STDOUT_
 `WriteStdoutCooperative` 的 POSIX `#else` 分支内，Windows 不编译，无需
 改动。
 
-## 验证记录（红方）
+## 验证记录（开发方）
 
 - macOS（本机）：增量构建通过；stdout 直写、协程 stdout 竞争
   （`test_co_stdout_lock`）、`test_co_basic/test_co_multi/test_waitgroup`

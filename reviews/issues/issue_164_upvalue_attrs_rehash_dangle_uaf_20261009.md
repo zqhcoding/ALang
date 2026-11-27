@@ -1,11 +1,11 @@
-# Issue #164 — [VM/内存安全·致命] FindLoadedName 把模块 attrs 桶内指针交给开放 upvalue：Rehash 后悬垂读写（#141 写者类确定性复现 + ASan 双向确证）
+# Issue #164: [VM/内存安全·致命] FindLoadedName 把模块 attrs 桶内指针交给开放 upvalue：Rehash 后悬垂读写（#141 写者类确定性复现 + ASan 双向确证）
 
 - **分类**: VM 内存安全（attrs 桶存储 × 开放 upvalue 生命周期）
 - **风险**: **致命**（release 静默堆腐蚀 + 延迟野指针崩溃。ASan 下 heap-use-after-free
   读/写双向报告。写值完全受控，即 #141 追踪的 slab 陈旧写者，本单将其从
   「一次性下游现场」变为 30 行确定性复现）
 - **日期**: 2026-10-09
-- **状态**: resolved（2026-10-10 蓝军验收通过，守卫 ×2 轮绿 + Rehash 压力场景全量套件。原记录 2026-10-10：非帧存储捕获改用闭包 cell，attrs 桶指针不再进入开放 upvalue。守卫转绿，详见文末修复记录）
+- **状态**: resolved（2026-10-10 审计方验收通过，守卫 ×2 轮绿 + Rehash 压力场景全量套件。原记录 2026-10-10：非帧存储捕获改用闭包 cell，attrs 桶指针不再进入开放 upvalue。守卫转绿，详见文末修复记录）
 
 ## 现象（实测）
 

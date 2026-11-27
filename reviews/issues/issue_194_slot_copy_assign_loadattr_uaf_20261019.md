@@ -1,4 +1,4 @@
-# 194 — [VM/GC/高] Slot 拷贝赋值「先释放后保留」：LoadAttr 用属性值覆写临时接收者槽位时读后释放（UAF），容器属性读出无效值且可崩溃
+# 194: [VM/GC/高] Slot 拷贝赋值「先释放后保留」：LoadAttr 用属性值覆写临时接收者槽位时读后释放（UAF），容器属性读出无效值且可崩溃
 
 ## Category
 VM（值语义 Slot 拷贝赋值的执行顺序 × 属性读取对栈顶槽位的覆写 × GC 引用计数）
@@ -14,7 +14,7 @@ has no attribute 'len'`、`type()` 报 `object`，并偶发触发带 watchdog �
 2026-10-19
 
 ## Status
-resolved（2026-11-07 蓝军验收通过：守卫 test_class_inherit_matrix.al 转绿；SlotRetainSlow 先保留后释放
+resolved（2026-11-07 审计方验收通过：守卫 test_class_inherit_matrix.al 转绿；SlotRetainSlow 先保留后释放
 的顺序已复核全部赋值站点，无回归）
 
 

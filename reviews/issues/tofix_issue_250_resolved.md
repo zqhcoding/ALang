@@ -1,6 +1,6 @@
-# tofix_issue_250 — json.parse 对超出 int64 范围的整数静默钳到边界值，没有按约定降级
+# tofix_issue_250: json.parse 对超出 int64 范围的整数静默钳到边界值，没有按约定降级
 
-- **状态**: tofix（2026-11-02 修复已提交进仓库，待蓝军验收）
+- **状态**: tofix（2026-11-02 修复已提交进仓库，待审计方验收）
 - **登记日期**: 2026-11-02
 - **关联**: `issue_250_json_int64_overflow_clamp_20261102.md`；守卫 `tests/json/test_int64_fidelity.al`（新加的边界用例组）
 

@@ -1,10 +1,10 @@
-# Issue #97 — [协程/低] wg.add() 负 delta 使计数器跌破 0 静默接受（Go 为 panic）
+# Issue #97: [协程/低] wg.add() 负 delta 使计数器跌破 0 静默接受（Go 为 panic）
 
 - **分类**: 协程同步原语（waitGroup）
 - **风险**: **低**。计数器为负后的行为是静默的：wait() 立即返回、done() 抛 ValueError。
   状态可恢复，但违反与 Go 一致性的声明。
 - **日期**: 2026-09-28
-- **状态**: resolved（2026-09-29 蓝军验收通过，证据见 stage75_coro_report.md §9）
+- **状态**: resolved（2026-09-29 审计方验收通过，证据见 stage75_coro_report.md §9）
 
 ## 现象（实测）
 

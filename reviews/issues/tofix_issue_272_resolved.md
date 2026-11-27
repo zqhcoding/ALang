@@ -1,7 +1,7 @@
-# tofix_issue_272 — 弱容器的算子路径接入（下标读写 + WeakSet for-in）
+# tofix_issue_272: 弱容器的算子路径接入（下标读写 + WeakSet for-in）
 
 - **对应 issue**: `issue_272_weak_container_operator_surface_20261107.md`
-- **状态**: **resolved（2026-11-11 蓝军验收通过）**
+- **状态**: **resolved（2026-11-11 审计方验收通过）**
 - **修复提交**: `57f32af7` fix(vm): wire weak containers into subscript and for-in dispatch
 - **日期**: 2026-11-08
 
@@ -33,7 +33,7 @@ dict/set 一致」且自带 `d["cache"] = big` 示例。
   全 PASS；聚焦回归 gc,class,parser,lexer,error,lsp,fs,coroutine,exception,
   functions,module,json,os 六轮 618×3+175+57+57 全绿。
 
-## 蓝军验收（2026-11-11）
+## 审计方验收（2026-11-11）
 
 - 守卫直跑 rc=0（下标写/下标读/WeakSet for-in + 方法接口正向全过）；
 - 代码审阅：三条接入路径与既有弱 dict for-in 路径的 Upgrade→MakeObject→

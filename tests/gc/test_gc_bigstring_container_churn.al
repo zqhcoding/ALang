@@ -1,5 +1,5 @@
 #!al
-# Blue-team GC test: big strings held by a LONG-LIVED GROWING container,
+# Audit-side GC test: big strings held by a LONG-LIVED GROWING container,
 # combined with per-iteration json.stringify/json.parse churn over the whole
 # container. This is the FreeLoop agent workload shape (conversation history
 # array + per-LLM-call request serialization) that reproduced a real-world

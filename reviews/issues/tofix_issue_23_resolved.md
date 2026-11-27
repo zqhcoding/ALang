@@ -1,8 +1,8 @@
 # tofix Issue #23: dict[K, V] 参数化校验（键/值类型推断 + matches Dict 分支）
 
-- **红方修复**：2026-09-11
+- **开发方修复**：2026-09-11
 - **对应 issue**：`issue_23_dict_param_validation_20260910.md`（中，spec-first：SPEC §18.4 已声明目标态）
-- **状态**：tofix（待蓝军验收）
+- **状态**：tofix（待审计方验收）
 
 ## 修复内容（compiler.cc，~45 行推断实现）
 

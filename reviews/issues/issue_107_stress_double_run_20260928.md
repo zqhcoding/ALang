@@ -1,4 +1,4 @@
-# Issue #107 — [协程/高·既有] stress 调度下 park-registry 双协程 ping-pong 触发 double-run 守卫
+# Issue #107: [协程/高·既有] stress 调度下 park-registry 双协程 ping-pong 触发 double-run 守卫
 
 - **分类**: 协程运行时（M:N 调度器 / 所有权 CAS）
 - **风险**: **高**（double-run 守卫命中 = 两个 runner 同时持有同一帧的栈，进程 SIGABRT；stress 下确定性复现）

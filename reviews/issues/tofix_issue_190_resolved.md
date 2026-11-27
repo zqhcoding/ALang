@@ -1,9 +1,9 @@
-# tofix_issue_190 — boot 期 Intern use-after-poison 修复验收档案
+# tofix_issue_190: boot 期 Intern use-after-poison 修复验收档案
 
 - **对应 issue**: `issue_190_boot_module_import_intern_use_after_poison_20261016.md`
-- **状态**: resolved（2026-11-11 蓝军本机 ASan 全矩阵验收通过）
+- **状态**: resolved（2026-11-11 审计方本机 ASan 全矩阵验收通过）
 - **修复提交**: `aa1687f0`（AllocPage 整页 unpoison + carve 首槽显式 unpoison + SealSharedSlot/金丝雀读者补 MemDebugOn 门控对称化）
-- **日期**: 2026-10-16 修复落树 / 2026-11-11 蓝军验收
+- **日期**: 2026-10-16 修复落树 / 2026-11-11 审计方验收
 
 ## 根因（双面）
 
@@ -23,7 +23,7 @@
 - `SealSharedSlot` 的封毒与金丝雀读者补上 `MemDebugOn` 门控，与 Free 封毒、
   pop 解除使用同一门控（`AL_MEM_DEBUG=0` 时毒 shadow 全链路不建立）。
 
-## 蓝军验收（2026-11-11，本机 macOS arm64 ASan 构建）
+## 审计方验收（2026-11-11，本机 macOS arm64 ASan 构建）
 
 按单内复现表逐项复跑；修复前这些形态确定性地以 134 崩溃：
 
@@ -38,5 +38,5 @@
 `=1` 会话保留双簿排查能力；修复方向与 §21.7「毒 shadow 建立与解除必须成对
 且同门控」契约一致。
 
-平台注记：FA 交互启动 ×6 与浸泡 ×2 为红方 2026-10-16 记录，本次验收未重跑
+平台注记：FA 交互启动 ×6 与浸泡 ×2 为开发方 2026-10-16 记录，本次验收未重跑
 （下游会话资产），不影响本机全矩阵结论。

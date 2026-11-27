@@ -1,4 +1,4 @@
-# tofix_issue_119 — `test_server_tls.al` scratch 目录全路径清理
+# tofix_issue_119: `test_server_tls.al` scratch 目录全路径清理
 
 - **根因**: `tests/http/test_server_tls.al` 的 scratch 目录（自签名证书/密钥）
   仅在入口做同名 pid 预清理，测试体结束后没有任何出口清理。断言失败、套件
@@ -15,7 +15,7 @@
 - **验证**: 成功路径 rc=0 且 scratch 零残留（连续复跑）；finally 路径以
   assert 中止探针验证 scratch 被清除、rc=1；套件 `--test test_server_tls.al`
   全过；52 个存量泄漏目录已从工作区清除。
-- **状态**: tofix（待蓝军验收）
-- **蓝军验收（2026-10-02）**: resolved。test_server_tls 前后 scratch 目录计数
+- **状态**: tofix（待审计方验收）
+- **审计方验收（2026-10-02）**: resolved。test_server_tls 前后 scratch 目录计数
   0→0（修复前存量 52 已清零）；SKIP 早退不创建、断言语义零改动；全量双轮含
   http 类目全绿。

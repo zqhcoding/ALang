@@ -1,4 +1,4 @@
-# tofix_issue_182 — TUI 随机永久卡死：stdout 可写 watch 注册/注销竞态使 parked writer 永久搁浅（下游 FreeAccess 复现）
+# tofix_issue_182: TUI 随机永久卡死：stdout 可写 watch 注册/注销竞态使 parked writer 永久搁浅（下游 FreeAccess 复现）
 
 - **类别**: vm / event-loop / stdout 协作写
 - **风险**: high（随机触发、无自愈路径；TUI 应用冻结 + 全程烧 CPU；无需特定负载，park/drain 循环量大的会话必然命中概率）

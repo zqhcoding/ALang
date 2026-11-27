@@ -1,6 +1,6 @@
-# tofix_issue_214 — Windows ut/safepoint_pool livelock：GC safepoint 抢占通道在 Windows 结构性缺失
+# tofix_issue_214: Windows ut/safepoint_pool livelock：GC safepoint 抢占通道在 Windows 结构性缺失
 
-- **状态**: tofix（红方修复已提交入库，待验收）
+- **状态**: tofix（开发方修复已提交入库，待验收）
 - **登记日期**: 2026-10-27
 - **关联**: #198（原生等待点包装，POSIX 主路径）；间歇型（全量矩阵高负载命中 1 次）
 
@@ -63,15 +63,15 @@ coordinator executor 标志位 → 限期内归零，说明 cadence check 真的
   控制台失效时不再连带杀死子进程（ssh 断连场景实测）；per-UT 超时实测拦截 conpty
   超预算形态（预算标记后转绿）。
 
-## 验收追加（2026-10-29 蓝军）：harness 侧残留一项——Invoke-Alang 退出码竞态
+## 验收追加（2026-10-29 审计方）：harness 侧残留一项——Invoke-Alang 退出码竞态
 
-红方修复覆盖了 UT 路径（ExitCode cmd 脚本包装），ALang 测试路径
+开发方修复覆盖了 UT 路径（ExitCode cmd 脚本包装），ALang 测试路径
 （`Invoke-Alang`）仍带原竞态：带超时 `WaitForExit(ms)` 重载返回 true 后
 直接读 `$p.ExitCode`。.NET 该重载不冲刷退出句柄，持续负载（全量矩阵主轮
 50m49s）下读到错误值：24 个 rc=0 测试误判 FAIL，state 文件随后记录的落定
 退出码全为 0（verdict 判定与记录写入竞争的直接证据）。
 
-蓝军修复 `c6001437`：timed wait 后补阻塞 `$p.WaitForExit()`（进程已退出时
+审计方修复 `c6001437`：timed wait 后补阻塞 `$p.WaitForExit()`（进程已退出时
 立即返回，退出码转稳定），Windows 全量矩阵重跑验证中。
 
 判定保持 tofix：本项闭环后 #214 整单进入验收。

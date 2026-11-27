@@ -1,8 +1,8 @@
 # tofix Issue #10: 词法分析器剥离 UTF-8 BOM 源文件前导
 
-- **红方修复**：2026-09-10
+- **开发方修复**：2026-09-10
 - **对应 issue**：`issue_10_utf8_bom_source_20260909.md`（中，词法健壮性/跨平台互操作）
-- **状态**：tofix（待蓝军验收）
+- **状态**：tofix（待审计方验收）
 
 ## 根因
 
@@ -21,4 +21,4 @@
 
 1. **守卫转正**：`tests/lexer/test_utf8_bom.al`（字节级 `EF BB BF` + `#!al` 共存）exit 0，输出 `bom PASS`。
 2. **全套件**：`bash tests/run.sh --single` → 724 项 / 714 过 / 10 失败 = 基线 713 + 本守卫转正。剩余失败为 4 个未修复的 RED 守卫（#9/#11/#12/#13）+ 6 个 issue #24（上游引入的 macOS stdin EOF/readLine 问题，见 `issue_24_stdin_eof_hang_readline_rawbytes_20260910.md`，与本修复无关。Linux 上 6 个 io 测试全绿，证实是 macOS kqueue 的平台差异）。
-3. **SPEC**：347/347（§17.5 源文件编码已由蓝军先行刷新，无需再改）。
+3. **SPEC**：347/347（§17.5 源文件编码已由审计方先行刷新，无需再改）。

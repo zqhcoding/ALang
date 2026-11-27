@@ -1,9 +1,9 @@
-# Issue #246 — [fs/语义] `fs.removeFile` 对符号链接删除的是目标文件而非链接
+# Issue #246: [fs/语义] `fs.removeFile` 对符号链接删除的是目标文件而非链接
 
 - **类目**：fs / 语义（POSIX unlink 语义偏离）
 - **风险**：高（有数据丢失：删除链接时实际删除的是目标文件；链接指向目录时反而抛 IsADirectoryError）
 - **日期**：2026-11-02
-- **状态**: resolved（2026-11-03 蓝军验收通过。test_fs_remove_symlink.al 直跑绿，双轮套件绿；状态行在 2026-11-16 审计中与实际对齐）
+- **状态**: resolved（2026-11-03 审计方验收通过。test_fs_remove_symlink.al 直跑绿，双轮套件绿；状态行在 2026-11-16 审计中与实际对齐）
 
 ## 现象（实测）
 

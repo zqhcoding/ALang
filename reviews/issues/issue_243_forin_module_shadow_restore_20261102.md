@@ -1,9 +1,9 @@
-# Issue #243 — [compiler/作用域] 模块级 for-in 元素与 import 同名时遮蔽不恢复
+# Issue #243: [compiler/作用域] 模块级 for-in 元素与 import 同名时遮蔽不恢复
 
 - **类目**：compiler / 作用域
 - **风险**：中（模块顶层执行过 `for path : arr` 之后，同名的模块命名空间再也取不回来）
 - **日期**：2026-11-02
-- **状态**: resolved（2026-11-03 蓝军验收通过：单独运行 test_forin_module_shadow_restore.al 通过，全量套件连跑两轮通过；状态行在 2026-11-16 审计时与本单实际状态对齐）
+- **状态**: resolved（2026-11-03 审计方验收通过：单独运行 test_forin_module_shadow_restore.al 通过，全量套件连跑两轮通过；状态行在 2026-11-16 审计时与本单实际状态对齐）
 
 ## 现象（实测）
 

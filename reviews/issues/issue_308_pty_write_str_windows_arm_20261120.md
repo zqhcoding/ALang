@@ -1,11 +1,11 @@
-# Issue #308 — [pty/Windows·中] pty.write str 载荷（含 NUL）Windows 臂返回 `<unknown>`：#283 双平台修复在 Windows 上的实机断言失败
+# Issue #308: [pty/Windows·中] pty.write str 载荷（含 NUL）Windows 臂返回 `<unknown>`：#283 双平台修复在 Windows 上的实机断言失败
 
 - **分类**: 原生模块 pty（Windows 臂 × str 分期修复 #283），实机断言失败
 - **风险**: **中**。`pty.write` str 路径在 Windows 上返回非字节计数值
   （`<unknown>`），含 NUL 的 str 载荷按 #283 修复本应长度保全写入。Windows
   宿主（TUI/协议载荷）的 pty.write 返回值契约被破坏；NUL 后载荷是否截断
   亦未验证（返回值异常使断言先行失败）。
-- **日期**: 2026-11-20（蓝军 Windows 实机门禁，#283 修复 11-13 晚于 11-07 上一次
+- **日期**: 2026-11-20（审计方 Windows 实机门禁，#283 修复 11-13 晚于 11-07 上一次
   Windows 主机门禁，Windows 臂从未实机跑过）
 - **状态**: open（#283 Windows 臂补验不通过，回 tofix）
 
@@ -51,5 +51,5 @@ SPEC §12.3.11（pty write 语义）、§20.6（strLen 分期契约，#283 同�
 
 ## 源码证据
 
-`modules/pty/pty_adapter.cc` PtyWrite Windows 支路（返回槽形态待红方行级
+`modules/pty/pty_adapter.cc` PtyWrite Windows 支路（返回槽形态待开发方行级
 定位）。

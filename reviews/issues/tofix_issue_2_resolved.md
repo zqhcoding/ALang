@@ -1,10 +1,10 @@
-# Issue 2 — 裸 rethrow（`throw`）跨协程 slice 边界丢失异常值 — 【tofix】
+# Issue 2: 裸 rethrow（`throw`）跨协程 slice 边界丢失异常值: 【tofix】
 
-- **问题编号**: 2
-- **分类**: 虚拟机运行时bug（异常处理 × 协程调度交互）
-- **修复状态**: tofix（修复已合入，等待问题单报告者验收与回归测试）
-- **修复日期**: 2026-08-18
-- **修复提交**: （见本文件底部 commit 记录）
+- 问题编号: 2
+- 分类: 虚拟机运行时bug（异常处理 × 协程调度交互）
+- 修复状态: tofix（修复已合入，等待问题单报告者验收与回归测试）
+- 修复日期: 2026-08-18
+- 修复提交: （见本文件底部 commit 记录）
 
 ## 复现情况（修复前验证）
 
@@ -28,15 +28,15 @@
 
 ## 修复内容
 
-按问题单附带的蓝军补丁合入：
+按问题单附带的审计方补丁合入：
 
-1. **`lang/c/vm/vm.h`** — `HeapFrame` 新增成员 `Slot thrownValue;`（与
+1. `lang/c/vm/vm.h`: `HeapFrame` 新增成员 `Slot thrownValue;`（与
    `exceptionHandlers` 一样持久化跨协程 slice，用于裸 rethrow）。
-2. **`lang/c/vm/vm.cc` `RunCoroSlice` 入口**：
+2. `lang/c/vm/vm.cc` `RunCoroSlice` 入口：
    - 由 `thrownValue_ = Slot()` 改为 `thrownValue_ = std::move(hf->thrownValue); hf->thrownValue = Slot();`
-3. **`lang/c/vm/vm.cc` `RunCoroSlice` 退出**：
+3. `lang/c/vm/vm.cc` `RunCoroSlice` 退出：
    - 持久化异常处理器处新增 `hf->thrownValue = std::move(thrownValue_);`
-4. **`lang/c/vm/gc.cc`** — `GcType_HeapFrame` 的四条路径全部补充 `thrownValue` 处理：
+4. `lang/c/vm/gc.cc`: `GcType_HeapFrame` 的四条路径全部补充 `thrownValue` 处理：
    - `GcCollector::TraceObject`：`TraceSlot(hf->thrownValue);`
    - `GcCollector::UnrefChildSlots`：字符串/字节串 refcount 递减 + `Slot::ReleaseAndClear(hf->thrownValue)`
    - `GcCollector::DecRefChildStrings`：`decRef(hf->thrownValue)`

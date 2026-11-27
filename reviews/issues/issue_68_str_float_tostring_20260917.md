@@ -1,8 +1,8 @@
-# Issue #68 — str(float) 未按 SPEC 使用 ToString，与 print/插值渲染分叉
+# Issue #68: str(float) 未按 SPEC 使用 ToString，与 print/插值渲染分叉
 
 - **分类**: VM / 内置函数
 - **日期**: 2026-09-17
-- **状态**: resolved（2026-09-18 红方修复合入 c1dba000；首轮验收因 conv_int_str 性能回归受阻，21a100d8 恢复 int 快路径后，2026-09-19 蓝军验收通过，见 tofix_issue_68_resolved.md）
+- **状态**: resolved（2026-09-18 开发方修复合入 c1dba000；首轮验收因 conv_int_str 性能回归受阻，21a100d8 恢复 int 快路径后，2026-09-19 审计方验收通过，见 tofix_issue_68_resolved.md）
 - **风险等级**: 中
 
 ## 现象

@@ -1,9 +1,9 @@
-# Issue #228 — [运行时 GC/中] cycle 轮缺少 retired-buffer drain（已修）+ cycle 模式 mem_suite 判定标定
+# Issue #228: [运行时 GC/中] cycle 轮缺少 retired-buffer drain（已修）+ cycle 模式 mem_suite 判定标定
 
 - **分类**: 运行时（GC × cycle 收集器 × 分配器）/ 测试基建
 - **风险**: **中**（drain 缺失使纯 RC churn 场景的 retired 缓冲长期不释放、分配器永久开新页——fs_finalize 实测 65k 页 / 4.2MB×64KB；标定影响 cycle 门下的 sawtooth 场景判定）
 - **日期**: 2026-10-29
-- **状态**: resolved（2026-11-07 蓝军复核确认：drain/trap 页归还/扫描 gating/monitor 标定四变更在树；cycle 门 mem_suite fs_finalize/rc_grow_drop/rc_intrinsic_churn PASS（本轮 29/29））
+- **状态**: resolved（2026-11-07 审计方复核确认：drain/trap 页归还/扫描 gating/monitor 标定四变更在树；cycle 门 mem_suite fs_finalize/rc_grow_drop/rc_intrinsic_churn PASS（本轮 29/29））
 
 
 ## 1. CycleRound 缺 drain（已修复）

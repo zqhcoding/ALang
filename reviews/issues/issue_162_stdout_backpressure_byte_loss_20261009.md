@@ -1,9 +1,9 @@
-# Issue #162 — [vm/stdout/高] stdout 协作写在 pty 积压下尾部写静默丢失，且慢读端退化为涓滴活锁
+# Issue #162: [vm/stdout/高] stdout 协作写在 pty 积压下尾部写静默丢失，且慢读端退化为涓滴活锁
 
 - **分类**: VM I/O（stdout 协作写 `WriteStdoutCooperative` × 事件循环 drain/resume × shutdown 释放路径）
 - **风险**: 高。所有以 `<:` 重定向输出且读端慢于写端的进程（SSH 会话、自动化采集、CONPTY 桥、测试 harness）都受影响：尾部数据确定性静默丢失，长时间传输退化为涓滴输出、无法完成（livelock，活锁）。下游 FreeAccess TUI 端到端实测出现间歇性帧损坏与 harness 解码崩溃。
 - **日期**: 2026-10-09
-- **状态**: resolved（2026-10-10 经蓝军验收通过：反压守卫 69s 两个场景各跑 2 轮转绿，RestoreStdoutAtExit 的退出冲刷已核验。原记录 2026-10-09。形态 1 实测根因在内核层：macOS pty slave 上
+- **状态**: resolved（2026-10-10 经审计方验收通过：反压守卫 69s 两个场景各跑 2 轮转绿，RestoreStdoutAtExit 的退出冲刷已核验。原记录 2026-10-09。形态 1 实测根因在内核层：macOS pty slave 上
   O_NONBLOCK write 成功后立即 exit，tty outq 中未转移的字节被丢弃；VM 侧翻转成非阻塞后从不恢复，
   暴露了这个窗口。形态 2 实测是内核粒度限制，不是丢失唤醒的活锁：
   pty slave outq 上限 1024 B，每个 park/drain/resume 周期恰好推进 1024 B，吞吐

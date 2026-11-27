@@ -1,4 +1,4 @@
-# Issue #230 — [运行时 GC/中] FULL 模式 sweep 的 grace 对象未回收驻留：graced 对象跨轮累积不释放，轮末 live 线性爬升
+# Issue #230: [运行时 GC/中] FULL 模式 sweep 的 grace 对象未回收驻留：graced 对象跨轮累积不释放，轮末 live 线性爬升
 
 - **分类**: 运行时（GC 的 FULL mark-sweep 模式，sweep grace/deferred-destroy 路径）。报告类型为缺陷
 - **风险**: **中**。FULL 模式专用路径：churn（反复创建并丢弃对象）负载下每轮 ~2400 个 graced 对象只标记不释放，轮末 live 以恒定速率线性上升直到进程退出。生产默认的 cycle 模式不受影响，cycle 门禁下 mem_suite 29/29 全绿。受影响的是 AL_GC_FULL=1 的用户与 FULL 的 A/B（对照测试）门禁

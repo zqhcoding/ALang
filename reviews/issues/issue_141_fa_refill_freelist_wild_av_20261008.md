@@ -1,9 +1,9 @@
-# 141 — [VM/内存安全] FreeAccess(Windows ASan)SlabAllocator::Refill 共享 freelist 野指针 AV(一次性,写者未定位)
+# 141: [VM/内存安全] FreeAccess(Windows ASan)SlabAllocator::Refill 共享 freelist 野指针 AV(一次性,写者未定位)
 
 - **分类**: VM 内存安全(slab 堆内陈旧写 → 延迟野解引用;写者未定位)
 - **风险**: 高(下游 GUI 应用出现一次性崩溃。macOS release 已出现第二个平台的真实现场。护栏已实现,等待下一次现场指纹或白盒审计命中)
 - **日期**: 2026-10-08
-- **状态**: resolved（2026-11-07 蓝军验收：写者类经 #164 修复闭合（代码核验在案）；TSan 四类跨 worker 野写修复与 macOS TRAP 回归均已验收；下游 FA Windows 金丝雀复验为外部会话面，按平台受限裁定以代码审阅验收）
+- **状态**: resolved（2026-11-07 审计方验收：写者类经 #164 修复闭合（代码核验在案）；TSan 四类跨 worker 野写修复与 macOS TRAP 回归均已验收；下游 FA Windows 金丝雀复验为外部会话面，按平台受限裁定以代码审阅验收）
 
 
 ## 现象(实测,下游 FreeAccess 移交,Windows ASan 构建)
@@ -259,7 +259,7 @@ VM::FindLoadedName (vm.cc:6844)
 
 ## 2026-10-09 写者定案：确定性复现 + ASan 原位捕获（见 #164）
 
-本单追踪的写者类已由蓝军做成**确定性复现**并实锤（新单 `issue_164` 承载全部
+本单追踪的写者类已由审计方做成**确定性复现**并实锤（新单 `issue_164` 承载全部
 证据，#141 状态推进为「写者已定位」）：
 
 - 复现形态：函数内定义类 + 类属性闭包捕获外层局部（freeVarNames）+ 定义函数
@@ -471,7 +471,7 @@ invalid cp 2050180 at offset 4: 6f 05 a5 04 ff 74 22 44 60 fb 01 1b 5b 31
   场景中段两份启动期 SIGABRT = SysMon 看门狗(与既往波同型,非本守卫)。
 - SIGABRT ×8(2026-10-12 早波)= 损坏期 abort(栈回溯不可信),随伴证据。
 
-### 2026-10-13 蓝军验收(野指针 Free 守卫属于现场排查工具,通过)
+### 2026-10-13 审计方验收(野指针 Free 守卫属于现场排查工具,通过)
 
 - **机制审读通过**:快查 `CacheLinkSane` 为既有 deref-free 判定(null 放行 +
   8 字节对齐 + `pageMin/pageMax` relaxed 原子读),慢路径 `pageMutex_` 下权威页表

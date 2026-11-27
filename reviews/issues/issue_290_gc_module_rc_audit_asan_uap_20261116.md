@@ -1,4 +1,4 @@
-# Issue #290 — [vm/gc] gc.rcAudit 审计游走读 slab 封毒内存：ASan 构建下 test_gc_module_rc_audit / SPEC test_rc_audit 确定性 use-after-poison
+# Issue #290: [vm/gc] gc.rcAudit 审计游走读 slab 封毒内存：ASan 构建下 test_gc_module_rc_audit / SPEC test_rc_audit 确定性 use-after-poison
 
 - 分类: 运行时（GC 记账审计工具 × ASan 卫生）。这是排查工具的缺陷，与生产回收正确性无关。
 - 风险: 中。ASan 构建上 rcAudit 游走确定性崩溃，审计能力在该构建不可用；
@@ -6,8 +6,8 @@
   生产 release/cycle 回收路径不受影响（工具仅在 gc.diag()/rcAudit 显式调用时运行）。
   该工具 2026-11-14 合入仓库（`c47df13c`）+ 2026-11-15 收紧（`fc8fced7d`），两次门禁均为
   release 构建，从未在 ASan 构建上验证过，本缺陷是首次暴露。
-- 日期: 2026-11-16（蓝军审计轮聚焦门禁发现）
-- 状态: partial（2026-11-16 红方）。游走已加固：DiagRound 的子边走查、
+- 日期: 2026-11-16（审计轮聚焦门禁发现）
+- 状态: partial（2026-11-16 开发方）。游走已加固：DiagRound 的子边走查、
   rc-diff 走查与三处 collector 登记表（newborn/candidate/pendingDataReleases）
   全部在读取前做 slab 封毒探测，命中则记 corrupt 样本并继续（审计的职责是报告
   损坏，不是自己因封毒崩溃），两个守卫（test_gc_module_rc_audit + SPEC test_rc_audit）从
@@ -43,12 +43,12 @@ READ of size 4 at 0x00010700f07c thread T0
 - 若审计游走对已释放槽位的读取是设计内行为（枚举含死亡对象），则需以
   ASan 无害方式实现（快照头或解封毒读），否则审计结论本身不可信。
 
-## 根因方向（蓝军）
+## 根因方向（审计方）
 
 `gc.rcAudit`/DiagRound 的堆游走（gc_diag.cc census/审计屏障采样）对已释放
 slab 槽位的 4 字节 refcount 原子读未豁免 ASan 封毒。对比：#190 修复后的
 carve 封毒 + free 封毒在 ASan 构建无条件生效，任何已释放槽位头读取都触发
-use-after-poison。修复方式由红方裁量：
+use-after-poison。修复方式由开发方裁量：
 
 1. 游走前按 slab 元数据跳过已释放槽位（与 SLABLIVE/现场排查读取遵守同一豁免
    纪律——现有排查读取已有一套「ReadAtOffset 慢路径」处理，复用其解封毒/快照协议）；

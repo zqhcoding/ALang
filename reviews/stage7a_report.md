@@ -96,7 +96,7 @@
 
 ## 6. 观察项 & SPEC 歧义（非缺陷）
 
-1. **并行运行时既有抖动族**：`coroutine/test_park_registry_dedup.al`（纯树复测亦挂/失败）、`stdout_park` 族、`test_state`、http 流媒体、gc 大字符串，均对 M:N 调度时间敏感。其中 park_registry_dedup 域与上游近期 stdin/park 提交（`b70c81cd`/`cc67f8cc`）相邻，建议红方优先排查（非 7A 引入）。
+1. **并行运行时既有抖动族**：`coroutine/test_park_registry_dedup.al`（纯树复测亦挂/失败）、`stdout_park` 族、`test_state`、http 流媒体、gc 大字符串，均对 M:N 调度时间敏感。其中 park_registry_dedup 域与上游近期 stdin/park 提交（`b70c81cd`/`cc67f8cc`）相邻，建议开发方优先排查（非 7A 引入）。
 2. **SPEC §20 未记载 `-f/--from-cache` standalone .alc 执行语义**（跳过源校验、陈旧字节码照常执行）。属刻意部署特性，建议 §20.4 增补。
 3. **`catch e : <自定义类名>` 为合法过滤形状**（MRO 匹配任意 className，探针实证），§18.1.5 类型清单未明示用户类名可作过滤器。建议 SPEC 补一句（与 #75 修复同提交）。
 4. `catch e : int` 对抛出的 bool 不匹配（GetSlotTypeStr 严格区分），与 §15 类型严格性一致，非缺陷。
@@ -120,4 +120,4 @@
 
 阶段 7A 审计完成：9 张 issue 单（1 高 / 3 中 / 2 低-中 / 3 低）+ 19 个已入库测试 + LangModuleApi 设计评审专章。
 
-**验收后记（2026-09-27）**：9 张单全部修复闭环（#75–#83 resolved，含 #84 真根因连带修复），守卫 15/15 转正，主套件双轮 1012/1012 全绿；文件层按 §3.2.1 以 `tofix_issue_N_resolved.md` 闭环（详见 `reviews/issues/summary.md` 阶段 7 验收节）。本报告"待红方修复"表述至此全部兑现。
+**验收后记（2026-09-27）**：9 张单全部修复闭环（#75–#83 resolved，含 #84 真根因连带修复），守卫 15/15 转正，主套件双轮 1012/1012 全绿；文件层按 §3.2.1 以 `tofix_issue_N_resolved.md` 闭环（详见 `reviews/issues/summary.md` 阶段 7 验收节）。本报告"待开发方修复"表述至此全部兑现。

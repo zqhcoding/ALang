@@ -13,7 +13,7 @@
 # of 'filter=-2' write-filter lines is printed for eyeballing; the CPU
 # average is the asserted criterion.
 #
-# Distilled from the removed agent/blue_accept/probe_195_idle_cpu.al
+# Distilled from the removed audit probe (probe_195_idle_cpu.al)
 # instrument (which drove the downstream atui demo_chat); the distilled
 # guard is standalone and uses only in-tree fixtures. Skipped on Windows
 # (ps-based sampling). AL_BP_CPU_MAX overrides the 5% threshold for

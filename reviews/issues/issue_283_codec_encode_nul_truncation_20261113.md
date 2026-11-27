@@ -1,11 +1,11 @@
-# Issue #283 — [stdlib/codec·高·resolved] codec.encode 在内嵌 U+0000 处截断（进参按 C-string 传递）
+# Issue #283: [stdlib/codec·高·resolved] codec.encode 在内嵌 U+0000 处截断（进参按 C-string 传递）
 
 - **分类**: 标准库原生模块 / codec
 - **风险**: **高**。违背 SPEC 16.17 latin-1 行「codepoints <= U+00FF write directly」
   的一对一语义；所有含 NUL 的字节序列构造路径被静默截断。WS 帧头长度字段、
   二进制协议、SHA-1 摘要等场景会产出错误字节流，且没有任何报错
 - **日期**: 2026-11-13
-- **状态**: resolved（2026-11-13 红方修复 `3501d26b`：`LangSlot` 增 `strLen`
+- **状态**: resolved（2026-11-13 开发方修复 `3501d26b`：`LangSlot` 增 `strLen`
   尾域，VM 边界传递改为长度保全拷贝（版本 3→4，§20.1 规则③），codec.encode 经
   `(ptr, len)` 消费；同族 fs/socket/pty str 边界传递一并翻转，SPEC 各行本就承诺
   按字节写入。复现守卫转绿 + 聚焦四轮全绿。详见 `tofix_issue_283_resolved.md`）
@@ -60,7 +60,7 @@ latin-1 / utf-8 精确 hex 断言 + 一条 10 字节 WS 帧头形态的字节表
 （`[0x81, 127, 0,0,0,0,0,1,0x11,0x70]`，64 位长度字段含 NUL——该形态的存在
 正是 latin-1 一对一语义的消费方）。
 
-## 2026-11-13 红方处置（strLen 长度传递贯通，resolved）
+## 2026-11-13 开发方处置（strLen 长度传递贯通，resolved）
 
 **修复形态（本单方向：按长度传递进参）**：截断涉及两处环节，仅改 adapter 无法修复：
 

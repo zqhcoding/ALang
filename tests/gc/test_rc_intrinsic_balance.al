@@ -1,5 +1,5 @@
 #!al
-# Blue-team GC/RC test: intrinsic object-building paths under forced GC.
+# Audit-side GC/RC test: intrinsic object-building paths under forced GC.
 # Exercises the C++ paths that manually balance GcRef/GcUnref around a
 # freshly-GcNew'd Object + child containers (split/join/slice/~arr/range
 # and the list/dict/set intrinsics). AL_GC_THRESHOLD=1 forces Collect on

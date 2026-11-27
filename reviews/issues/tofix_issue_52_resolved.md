@@ -1,8 +1,8 @@
 # tofix Issue #52: try 体内 break/continue 不再弹掉包裹 try 的 handler
 
-- **红方修复**：2026-09-14
+- **开发方修复**：2026-09-14
 - **对应 issue**：`issue_52_break_continue_disarms_try_20260913.md`（高，loop jump 与异常 handler 生命周期）
-- **状态**：tofix（待蓝军验收）
+- **状态**：tofix（待审计方验收）
 
 ## 根因
 
@@ -34,7 +34,7 @@ handler 的 try 尾部区域。
 3. **既有回归**：`tests/exception/test_catch_body_control_flow.al` rc=0（catch 体
    break/continue 机制不受影响）。全量回归见 `reviews/issues/summary.md` 阶段 5 节。
 
-## 蓝军验收记录（2026-09-15，rebase 后终态）
+## 审计方验收记录（2026-09-15，rebase 后终态）
 
 上游于 2026-09-15 独立合入同语义修复（`14c90117`：break/continue/return 走 try 退出
 路径时运行 finally）。rebase 冲突解决后，本单的 tryDepth_ 差值实现被上游

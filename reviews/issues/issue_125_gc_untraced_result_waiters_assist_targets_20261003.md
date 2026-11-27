@@ -1,9 +1,9 @@
-# Issue #125 — [GC/内存安全] parked（挂起）的观察者与 assist 驱动目标不被 mark 追踪：sweep 无视 refcount 释放运行中协程的帧
+# Issue #125: [GC/内存安全] parked（挂起）的观察者与 assist 驱动目标不被 mark 追踪：sweep 无视 refcount 释放运行中协程的帧
 
 - **分类**: 协程运行时（GC 根集完整性 / safepoint 屏障覆盖）
-- **风险**: **高**（默认并行运行时配合分配压力会触发 UAF（use-after-free，释放后仍被访问）；红方测试已复现 double-run 级联 abort）
+- **风险**: **高**（默认并行运行时配合分配压力会触发 UAF（use-after-free，释放后仍被访问）；开发方测试已复现 double-run 级联 abort）
 - **日期**: 2026-10-03
-- **状态**: resolved（2026-10-10 蓝军验收通过（守卫测试在 3 种模式与全量套件下全部通过）；原记录：修复 `36bf54b1`：mark 追踪 resultWaiters、AssistDriveGuard 登记 inFlightDrives_、assist 目标可达性；守卫 test_co_mn_gc_result_waiters / test_co_mn_gc_assist_drive 各跑 3 轮全部通过）
+- **状态**: resolved（2026-10-10 审计方验收通过（守卫测试在 3 种模式与全量套件下全部通过）；原记录：修复 `36bf54b1`：mark 追踪 resultWaiters、AssistDriveGuard 登记 inFlightDrives_、assist 目标可达性；守卫 test_co_mn_gc_result_waiters / test_co_mn_gc_assist_drive 各跑 3 轮全部通过）
 
 ## 现象（macOS arm64 release，AL_GC_THRESHOLD=500）
 

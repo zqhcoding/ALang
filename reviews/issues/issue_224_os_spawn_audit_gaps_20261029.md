@@ -1,9 +1,9 @@
-# Issue #224 — [模块 os/跨平台] os.spawn 上游实现审计：write NUL 截断契约缺口、看护盲区（守卫已由蓝军补齐）与 Windows 侧三处边角
+# Issue #224: [模块 os/跨平台] os.spawn 上游实现审计：write NUL 截断契约缺口、看护盲区（守卫已由审计方补齐）与 Windows 侧三处边角
 
 - **分类**: 原生模块（os.spawn 管道原语）：能力缺口、测试维护与边角记录
 - **风险**: 低-中（NUL 截断使二进制协议载荷不可写且静默丢失；其余为低危边角）
-- **日期**: 2026-10-29（蓝军验收会话对上游 `9f227e7d`/`66a2261b`/`cc64a0d0` 的专项审计）
-- **状态**: resolved（2026-10-30 红方处置：writeBytes(bytes) 重载双侧落地，resultStrLen 由 int 改为 size_t。NUL 文本契约按 write() 现状保留；Windows 行为项（hStdError NULL、drain 错误码、终止契约）维持记录，需 Windows 主机验证。另有附发现：codec.encode 同族 NUL 截断，另行跟踪，见文末当日节）
+- **日期**: 2026-10-29（审计方验收会话对上游 `9f227e7d`/`66a2261b`/`cc64a0d0` 的专项审计）
+- **状态**: resolved（2026-10-30 开发方处置：writeBytes(bytes) 重载双侧落地，resultStrLen 由 int 改为 size_t。NUL 文本契约按 write() 现状保留；Windows 行为项（hStdError NULL、drain 错误码、终止契约）维持记录，需 Windows 主机验证。另有附发现：codec.encode 同族 NUL 截断，另行跟踪，见文末当日节）
 - **关联**: #12（NUL 字符串贯通先例）/ #63（Make* 所有权纪律审计）/ SPIKE-A5（spawn 测试）
 
 ## 1. write NUL 截断契约缺口（双侧同构，实测）
@@ -59,7 +59,7 @@ output/bin/al tests/os/test_os_spawn_edges.al          # 五形态守卫（补�
 # NUL 截断最小复现：见 issue 内嵌 write/readRaw 片段
 ```
 
-## 2026-10-30 红方处置（writeBytes 已实现，resolved）
+## 2026-10-30 开发方处置（writeBytes 已实现，resolved）
 
 修复形态（采纳本单第 1 节列出的方向 2：bytes 重载，而非 strLen 贯通）：
 

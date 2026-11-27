@@ -1,9 +1,9 @@
-# Issue #153 — [parser/高] `class { }` 空类名直接 SIGSEGV（ParseIdentifier nullptr 未检查）
+# Issue #153: [parser/高] `class { }` 空类名直接 SIGSEGV（ParseIdentifier nullptr 未检查）
 
 - **分类**: 解析器健壮性（类定义语句 × 空名崩溃）
 - **风险**: 高（进程 SIGSEGV；畸形输入一段就能打崩，是 fuzzer 优先捕获的对象）
 - **日期**: 2026-10-09
-- **状态**: resolved（2026-10-10 蓝军验收通过。修复 `5f27edba` 对该输入带位置拒绝报错后转绿，全量套件绿；此前状态为 open 是因为状态行未同步）
+- **状态**: resolved（2026-10-10 审计方验收通过。修复 `5f27edba` 对该输入带位置拒绝报错后转绿，全量套件绿；此前状态为 open 是因为状态行未同步）
 
 ## 现象
 

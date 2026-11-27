@@ -1,4 +1,4 @@
-# Issue #318 — [fs/windows·中] 打开文件之上的 rename 报 "permission denied" 而非共享违规身份错误
+# Issue #318: [fs/windows·中] 打开文件之上的 rename 报 "permission denied" 而非共享违规身份错误
 
 - **分类**: modules/fs（Windows errno 映射层）。这是错误分类缺陷。
 - **风险**: 中。Windows 上对已被打开的目标文件执行 rename 时，底层报
@@ -10,7 +10,7 @@
   `reviews/issues/issue_277_fs_windows_sharing_violation_mapping_20261108.md`
   承载；该单 2026-11-20 的 Windows 实机重开节记录了更深的根因排查：MoveFileExW 对
   「rename 覆写被占用目标」报 ERROR_ACCESS_DENIED 而非 SHARING_VIOLATION，
-  以及独占探测的修复方向。当日红方按 #277 方案修复：rename/removeFile 的
+  以及独占探测的修复方向。当日开发方按 #277 方案修复：rename/removeFile 的
   EACCES 失败点补做独占 CreateFileW 身份探测，命中共享违规即改抛带身份的
   FileInUseError。本单证据并入 #277，守卫同为一对。
 

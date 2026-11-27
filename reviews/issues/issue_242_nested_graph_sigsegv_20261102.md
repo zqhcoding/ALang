@@ -1,9 +1,9 @@
-# Issue #242 — [graph/崩溃] 嵌套图调用 SIGSEGV
+# Issue #242: [graph/崩溃] 嵌套图调用 SIGSEGV
 
-- **类目**：graph（RUN_TENSOR）/ 崩溃
-- **风险**：高（SPEC §18.8.4 描述的用法直接崩溃进程）
-- **日期**：2026-11-02
-- **状态**: resolved（2026-11-03 蓝军验收通过：test_graph_nested_reject.al 直跑绿 + 双轮套件绿；状态行 2026-11-16 审计对齐）
+- 类目：graph（RUN_TENSOR）/ 崩溃
+- 风险：高（SPEC §18.8.4 描述的用法直接崩溃进程）
+- 日期：2026-11-02
+- 状态: resolved（2026-11-03 审计方验收通过：test_graph_nested_reject.al 直跑绿 + 双轮套件绿；状态行 2026-11-16 审计对齐）
 
 ## 现象（实测）
 

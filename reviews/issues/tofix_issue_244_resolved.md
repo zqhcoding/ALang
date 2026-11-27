@@ -1,6 +1,6 @@
-# tofix_issue_244 — extern + 多重赋值目标为死存储（外层绑定不更新）
+# tofix_issue_244: extern + 多重赋值目标为死存储（外层绑定不更新）
 
-- **状态**: tofix（2026-11-02 修复已入库，待蓝军验收）
+- **状态**: tofix（2026-11-02 修复已入库，待审计方验收）
 - **登记日期**: 2026-11-02
 - **关联**: `issue_244_extern_multiassign_dead_store_20261102.md`；守卫 `tests/functions/test_extern_multiassign_store.al`
 

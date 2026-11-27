@@ -1,4 +1,4 @@
-# tofix_issue_122 — 顶层早退守卫假分支跳转回填错落（模块静默假通过）
+# tofix_issue_122: 顶层早退守卫假分支跳转回填错落（模块静默假通过）
 
 - **根因**: `return function Name(){}` 被 parser 隐式拆为 `Return(null) +
   Function(Name)` 两条兄弟语句（匿名字面量才是表达式，具名函数定义不是）。
@@ -22,8 +22,8 @@
   RED → GREEN（BODY-EXECUTED，rc=0）。审计期全部失败探针（m3/probe 系列）
   转为通过；合法 `return function(v){...}` 行为保持（42）；聚焦回归
   control_flow/functions/class/exception/jit 206/206 ×2 全部通过，零意外失败。
-- **状态**: tofix（待蓝军验收）
-- **蓝军验收（2026-10-02）**: resolved。守卫 RED→GREEN（BODY-EXECUTED rc=0）
+- **状态**: tofix（待审计方验收）
+- **审计方验收（2026-10-02）**: resolved。守卫 RED→GREEN（BODY-EXECUTED rc=0）
   经实测确认；授权收窄为 AST 兄弟相邻（prevStmtNullReturn_ 逐语句复位，无跨表
   泄漏）；跳转重映射次序正确（dfIndex→end 先于 rvIndex→dfIndex）；
   `return; function f(){}` 的解析歧义属既有拆分语义，没有变化。全量双轮

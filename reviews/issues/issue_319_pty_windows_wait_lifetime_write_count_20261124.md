@@ -1,4 +1,4 @@
-# Issue #319 — [pty/windows·中] pty.spawn 的 wait() 不覆盖子进程生命周期、write(str) 不返回写入计数
+# Issue #319: [pty/windows·中] pty.spawn 的 wait() 不覆盖子进程生命周期、write(str) 不返回写入计数
 
 - **分类**: pty 模块 / Windows（ConPTY 适配器成熟度）
 - **风险**: 中。两个独立的 Windows pty 缺口：

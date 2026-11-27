@@ -1,10 +1,10 @@
-# Issue #169 — [vm/中] EnableRaw 漏清 IEXTEN：line discipline 截获 ^V（VLNEXT），POSIX TUI 收不到 Ctrl+V
+# Issue #169: [vm/中] EnableRaw 漏清 IEXTEN：line discipline 截获 ^V（VLNEXT），POSIX TUI 收不到 Ctrl+V
 
 - **分类**: VM 内建 `setRawMode`（termios raw 模式）× 终端 line discipline 特殊字符
 - **风险**: 中（功能性缺陷，非崩溃：POSIX 上所有 raw 模式 TUI 的 Ctrl+V 永远无法到达应用；
   附带 ^O/VDISCARD 同样被截获，并触发输出丢弃切换；单点修复，无内存安全问题）
 - **日期**: 2026-10-10
-- **状态**: resolved（2026-10-10 经蓝军验收通过：真 tty 守卫 ×2 轮转绿，vm.cc:1226 的 IEXTEN 掩码已核验。原记录 2026-10-10。修复内容：c_lflag 掩码补 IEXTEN；pty 守卫 `tests/pty/test_pty_rawmode_iexten_vlnext.al` 转绿，基线二进制 RED 复核一致，详见文末修复记录）
+- **状态**: resolved（2026-10-10 经审计方验收通过：真 tty 守卫 ×2 轮转绿，vm.cc:1226 的 IEXTEN 掩码已核验。原记录 2026-10-10。修复内容：c_lflag 掩码补 IEXTEN；pty 守卫 `tests/pty/test_pty_rawmode_iexten_vlnext.al` 转绿，基线二进制 RED 复核一致，详见文末修复记录）
 - **来源**: 下游 FreeAccess 会话移交（Ctrl+C 复制后 Ctrl+V 无法粘贴，鼠标菜单粘贴正常）
 
 ## 观测行为（实测）

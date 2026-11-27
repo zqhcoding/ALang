@@ -1,8 +1,8 @@
 # tofix Issue #18: set[T] 参数化注解逐元素校验（与 list/dict 对齐）
 
-- **红方修复**：2026-09-11
+- **开发方修复**：2026-09-11
 - **对应 issue**：`issue_18_set_param_validation_missing_20260910.md`（中，编译期类型校验完整性）
-- **状态**：tofix（待蓝军验收）
+- **状态**：tofix（待审计方验收）
 
 ## 修复内容（compiler.cc）
 

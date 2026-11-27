@@ -1,10 +1,10 @@
-# Issue #327 — [cli·中] AL_OPTIONS 拒绝自家白名单宣称接受的控制选项（--max-* / --capability-scan）→ 宿主级自断
+# Issue #327: [cli·中] AL_OPTIONS 拒绝自家白名单宣称接受的控制选项（--max-* / --capability-scan）→ 宿主级自断
 
 - **分类**: CLI 选项通道 / `AL_OPTIONS` 预设（`lang/cli/options.cc`）
 - **风险**: 中。环境变量里设置一个「白名单里、错误文案里都宣传可用」的
   选项，会使每一次解释器调用在未运行脚本前 exit(1)；宿主按文档注入预算选项时，
   整体调用自行中断。
-- **日期**: 2026-11-25（蓝军审计 5c2c95a7b）
+- **日期**: 2026-11-25（审计方审计 5c2c95a7b）
 - **状态**: open
 
 ## 现象（实测）
@@ -37,6 +37,6 @@ AL_OPTIONS=--max-heap=100000000 output/bin/al script.al
   (b) 从 `kControlOptionNames` 与错误文案移除五名（同步 `--help`），
       报错信息改为逐名指认。
 - 无论取向：白名单、应用函数、错误文案三者必须一致；守卫补 `--max-output-bytes`
-  与 `--capability-scan` 臂由红方定案后随修复扩展。
+  与 `--capability-scan` 臂由开发方定案后随修复扩展。
 
 **验收标准**：红守卫转绿；`test_al_options_env.al` 增臂覆盖被选方向。

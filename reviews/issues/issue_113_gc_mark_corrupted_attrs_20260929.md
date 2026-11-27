@@ -1,11 +1,11 @@
-# Issue #113 — [GC/高·既有] 取消停泊中的协程、所在帧消亡、共享实例闭包三者叠加导致堆损坏，GC 标记阶段段错误
+# Issue #113: [GC/高·既有] 取消停泊中的协程、所在帧消亡、共享实例闭包三者叠加导致堆损坏，GC 标记阶段段错误
 
 （2026-09-30 由 #108 改号：原编号与 fault-escape 单项用例文件 `issue_108_single_stress_fault_escape` 冲突）
 
 - **分类**: VM 运行时（GC / SlabAllocator / 协程取消路径）
 - **风险**: **高**（进程 SIGSEGV 崩溃且没有任何诊断信息；"读循环协程超时取消"是事件驱动应用的标准模式）
 - **日期**: 2026-09-29
-- **状态**: resolved（2026-09-30 红方修复 `3dc4f44b` + `59036c70`，蓝军验收通过，见 `tofix_issue_113_resolved.md`；
+- **状态**: resolved（2026-09-30 开发方修复 `3dc4f44b` + `59036c70`，审计方验收通过，见 `tofix_issue_113_resolved.md`；
   同批 `3ef57319` 将 mem_suite 的判定改为对照分配器工件，结案了 macOS RSS 噪声的咨询项）
 
 ## 复现
@@ -72,7 +72,7 @@ channelSelect 超时定时器的正常 dispatch（tag=3，ctx 为堆帧指针）
 `tests/gc/test_gc_coro_cancel_frame_churn.al`（环境变量由 `.al.env` 固定为
 `AL_GC_THRESHOLD=1` + `AL_CO_SCHED_STRESS=on`；在 gc 类目 90s 预算内运行）。
 
-## 蓝军验收（2026-09-30，macOS arm64 release，c25c3d10）
+## 审计方验收（2026-09-30，macOS arm64 release，c25c3d10）
 
 - 复现协议连续运行 8 次（环境变量固定为 `AL_GC_THRESHOLD=1` + `AL_CO_SCHED_STRESS=on`）：**8/8 干净完成**，
   修复前为 2/8 出现 SIGSEGV。全量套件运行 3 轮（含 gc 类目与 mem_suite 92-95s），全部通过。

@@ -1,8 +1,8 @@
 # tofix Issue #24: stdin EOF 挂起（macOS kqueue 常规文件无 EOF 边沿）与 readLine 终止符/解码不一致
 
-- **红方修复**：2026-09-11（四提交系列：`1d053126` → `901afd21` → `5ea6a4c5` → `7725a4a7`）
+- **开发方修复**：2026-09-11（四提交系列：`1d053126` → `901afd21` → `5ea6a4c5` → `7725a4a7`）
 - **对应 issue**：`issue_24_stdin_eof_hang_readline_rawbytes_20260910.md`（高，VM stdin 输入路径）
-- **状态**：tofix（待蓝军另行验收）
+- **状态**：tofix（待审计方另行验收）
 
 ## 根因
 
@@ -26,6 +26,6 @@
 
 ## 验证记录
 
-1. 原 6 个挂起/失败 io 测试（readraw 5 + readline_invalid_utf8）全部转正（蓝军验收批次套件
+1. 原 6 个挂起/失败 io 测试（readraw 5 + readline_invalid_utf8）全部转正（审计方验收批次套件
    763/763 两轮，含本组）。
 2. Windows 路径：run.ps1 原始字节喂入 + `-text` 夹具，readRaw 字节精确断言跨平台一致。

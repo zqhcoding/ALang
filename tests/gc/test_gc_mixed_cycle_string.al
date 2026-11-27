@@ -1,5 +1,5 @@
 #!al
-# Blue-team GC test: cycles spanning multiple container types (Object /
+# Audit-side GC test: cycles spanning multiple container types (Object /
 # Array / Dict / Set) with interned-string keys and unique-string values at
 # the leaves. Exercises the Object non-recursive DecRefChildStrings rule
 # (container children are swept independently), the string keep-alive rule,

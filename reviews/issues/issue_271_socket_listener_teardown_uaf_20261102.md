@@ -1,9 +1,9 @@
-# Issue #240 — [socket/内存安全] 关闭带活跃已接受连接的监听端时 UAF 崩溃
+# Issue #240: [socket/内存安全] 关闭带活跃已接受连接的监听端时 UAF 崩溃
 
 - 类目：socket / 内存安全（use-after-free）
 - 风险：高。fire-and-forget（创建后丢弃句柄、让监听持续运行）的监听方式是 SPEC 推荐的形态，回显之后立即关闭监听就可能触发本崩溃。
 - 日期：2026-11-02
-- 状态: resolved。2026-11-07 蓝军验收通过：守卫 test_socket_listener_close_active.al 在 socket 聚焦运行中 25/25，连续 4 轮全绿；LangModuleApi 句柄化解耦复核无回归。
+- 状态: resolved。2026-11-07 审计方验收通过：守卫 test_socket_listener_close_active.al 在 socket 聚焦运行中 25/25，连续 4 轮全绿；LangModuleApi 句柄化解耦复核无回归。
 
 
 ## 现象（实测）

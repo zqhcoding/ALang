@@ -1,4 +1,4 @@
-# Issue #121 — [GC 测试基建/低] mem_suite 的两个 Python 脚本违反 dogfooding 规则（mem_monitor 可迁移；plot_mem 属能力缺口）
+# Issue #121: [GC 测试基建/低] mem_suite 的两个 Python 脚本违反 dogfooding 规则（mem_monitor 可迁移；plot_mem 属能力缺口）
 
 - **分类**: 测试基建（tests/gc/mem_suite 监控/绘图 harness）
 - **风险**: **低**。mem_suite 是独立子套件，可用 `--no-mem` 跳过，不涉及解释器行为；
@@ -71,7 +71,7 @@ mem_suite 成文先于 dogfooding 规则；run.sh 对 mem_monitor 的内联 pyth
 
 ## 处置记录
 
-- 2026-10-02 红方清理批次：立单记录 + 缺口报告；迁移实施依赖
+- 2026-10-02 开发方清理批次：立单记录 + 缺口报告；迁移实施依赖
   `sys` 进程内存查询动词立项（本单不阻塞 tests/ 卫生批次其余项）。
 - 2026-10-07 迁移实施：mem_monitor.al 写入仓库（pty.spawn 拉起被测进程 +
   sys.processMemory(pid) 周期采样 + compute_verdict 纯计算移植；JSON schema 与

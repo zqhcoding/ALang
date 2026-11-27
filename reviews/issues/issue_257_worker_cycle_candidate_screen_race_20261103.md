@@ -5,12 +5,12 @@
 - 类别：运行时 GC × M:N 并发（数据竞争 / UAF（释放后使用）前驱）
 - 风险：**高**（screen-read 先于 pin-claim 的 TOCTOU（检查与使用之间的竞争窗口）。第二份报告已是 Slab Free × 并发原子写的 UAF 级形态。M:N 帧拆除 + 模块变量镜像覆写的组合负载可命中）
 - 日期：2026-11-03
-- **状态**: resolved（2026-11-07 蓝军验收通过：守卫 test_co_channel_select_object_handoff.al 全绿，TSan ×8 零报告在案，候选捕获前移复核确认 flag⇒pin 不变量成立）
+- **状态**: resolved（2026-11-07 审计方验收通过：守卫 test_co_channel_select_object_handoff.al 全绿，TSan ×8 零报告在案，候选捕获前移复核确认 flag⇒pin 不变量成立）
 
 
 ## 发现途径
 
-本轮蓝军验收审计（HEAD `12abaf13`，135 笔批次）按 TSan 协议对 coroutine 类目做全量扫描（macOS arm64 TSan，配方见 `docs/agents/tsan.md`）。套件 runner 不回收测试 stderr，直跑失败用例后捕获到真实竞争报告（套件日志中 ThreadSanitizer 计数为 0 是假象）。
+本轮审计方验收审计（HEAD `12abaf13`，135 笔批次）按 TSan 协议对 coroutine 类目做全量扫描（macOS arm64 TSan，配方见 `docs/agents/tsan.md`）。套件 runner 不回收测试 stderr，直跑失败用例后捕获到真实竞争报告（套件日志中 ThreadSanitizer 计数为 0 是假象）。
 
 ## 观测行为（实测）
 

@@ -3,7 +3,7 @@
 - 类别：VM / GC 策略与 watchdog 交互
 - 风险：高（正常大文件预览可杀死整个进程）
 - 日期：2026-10-20
-- 状态：resolved（2026-11-03 蓝军验收通过：守卫 test_gc_burst_threshold_cap 直接运行通过，Release 双轮，A/B 新旧版本对比；状态行 2026-11-16 审计对齐）
+- 状态：resolved（2026-11-03 审计方验收通过：守卫 test_gc_burst_threshold_cap 直接运行通过，Release 双轮，A/B 新旧版本对比；状态行 2026-11-16 审计对齐）
 
 ## 观测行为（实测）
 

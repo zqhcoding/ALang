@@ -1,9 +1,9 @@
-# 222 — [vm/gc/Windows] safepoint_pool UT 命中 DRAIN-DEAD bust：延迟数据释放排水触碰已释放/复用子对象（#214 修复揭示的下一层）
+# 222: [vm/gc/Windows] safepoint_pool UT 命中 DRAIN-DEAD bust：延迟数据释放排水触碰已释放/复用子对象（#214 修复揭示的下一层）
 
 - **类别**: VM / GC（延迟数据释放排水 × 池线程 safepoint 形态）/ Windows
 - **风险**: 高（真实检测器命中：pending release 的子对象内存已释放，且 type 字段是复用后的无效数据（539，非合法 GcType）；如果没有检测器，这就是一次静默的 use-after-free。历史注记：#214 修复前该 UT 在 Windows 主机上每次都 livelock 967s，从未执行到排水路径；本次问题是抢占通道打通后暴露的下一层，不是本批改动引入的回归）
 - **日期**: 2026-10-28
-- **状态**: resolved（2026-10-30 红方代际门落地：DataReleaseEntry{h,gen} + 排水前置代际
+- **状态**: resolved（2026-10-30 开发方代际门落地：DataReleaseEntry{h,gen} + 排水前置代际
   比对，POSIX 全门禁绿；2026-10-31 Windows 主机复验通过——safepoint_pool UT 全 5 探针 PASS、
   DRAIN-DEAD 未触发，见文末当日小节；台账行同步）
 
@@ -49,7 +49,7 @@ powershell -File tests\run.ps1 -single -only fs -withSuites    # ut/safepoint_po
 - run.ps1 对 safepoint_pool 增加 Windows SKIP（与 async_preempt 同款；POSIX
   门禁承载 safepoint quorum/池线程契约——macOS/Linux 全部通过）。
 
-## 2026-10-30 红方排水加固（先试错代际门，后落地 canary 门，部分完成）
+## 2026-10-30 开发方排水加固（先试错代际门，后落地 canary 门，部分完成）
 
 **第一版代际门已回退（fb6aa57 的前身）**：条目带 `CandidateGenOf` 代际（头部 padding
 10..11），排水前先比对代际。**该代际不单调**：padding 10..11 位于 free-site canary 的

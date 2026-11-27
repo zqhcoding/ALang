@@ -1,4 +1,4 @@
-# ALang 蓝军测试 · 阶段 3 报告：词法与语法解析专项
+# ALang 审计方测试 · 阶段 3 报告：词法与语法解析专项
 
 - **日期**：2026-09-09
 - **范围**：`lang/c/lexer/`（lexer/identifier/literal/comment/keyword/operator/separator/token）、`lang/c/parser/`（parser.cc 递归下降、字面量后缀链路，即 Issue 0/1 修复区域的系统回归）、编译期字面量常量路径、字符串比较延伸到的 VM 路径（`CompareSlots`）

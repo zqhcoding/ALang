@@ -1,4 +1,4 @@
-# tofix_issue_260 — x86-64 JIT 下标/if-else trace 家族三类误编译
+# tofix_issue_260: x86-64 JIT 下标/if-else trace 家族三类误编译
 
 - **状态**: tofix（2026-11-04 修复已合入主线，Ubuntu 主机 x86-64 已验证；Windows 主机 MSVC 验证进行中）
 - **登记日期**: 2026-11-04

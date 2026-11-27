@@ -1,6 +1,6 @@
-# tofix_issue_246 — fs.removeFile 对符号链接删除的是目标而非链接
+# tofix_issue_246: fs.removeFile 对符号链接删除的是目标而非链接
 
-- **状态**: tofix（2026-11-02 修复已合入主线，待蓝军验收）
+- **状态**: tofix（2026-11-02 修复已合入主线，待审计方验收）
 - **登记日期**: 2026-11-02
 - **关联**: `issue_246_fs_removefile_symlink_20261102.md`；守卫 `tests/fs/test_fs_remove_symlink.al`
 

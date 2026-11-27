@@ -1,4 +1,4 @@
-# 266 — [运行时 GC/高] FULL 模式 mark-sweep 在 key-member 环工作负载上确定性 SIGSEGV（RC 级联释放通道）
+# 266: [运行时 GC/高] FULL 模式 mark-sweep 在 key-member 环工作负载上确定性 SIGSEGV（RC 级联释放通道）
 
 - **分类**: 运行时（GC × FULL mark-sweep × RC 级联销毁通道）内的缺陷
 - **风险**: 高（限于诊断模式）：`AL_GC_MODE=full` 下该工作负载 5/5 确定性崩溃，不是 flaky（偶发失败）。生产 rc/cycle 路径不受影响（cycle 门 28+1 全绿；P1 模式翻转前 mem_suite 默认即 cycle 门，从未把 full 模式放进门禁，故该缺陷此前不可见）
@@ -54,7 +54,7 @@ AL_GC_MODE=full AL_GC_THRESHOLD=5000 AL_CO_MAXPROCS=1 AL_CO_MN=1 \
 固定后按"finalizer → UnrefChildSlots → free"序列走查，但清扫批次内非岛成员的
 RC 级联（最后 pin 释放后的 `_Exit` 前普通 destroy）可能级联
 进入已释放/已清扫的子图（graced 两轮宽限与 0x7FFFFFFF 钉的交叠）；对齐 #221
-红方实验的"stale-referenced-object"方向。
+开发方实验的"stale-referenced-object"方向。
 
 方向二：graced 峰值 91 万（issue_230）说明宽限队列在大 churn 下膨胀，两轮宽限
 内对象状态跨轮演化（第二轮才判死的第一轮 graced 成员 vs 第一轮已释放的子图），

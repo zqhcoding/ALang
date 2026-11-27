@@ -1,4 +1,4 @@
-# tofix_issue_148 — 单 worker 下，没有驱动者的 waitAll 在完成唤醒之后停在 READY，不再被重新驱动
+# tofix_issue_148: 单 worker 下，没有驱动者的 waitAll 在完成唤醒之后停在 READY，不再被重新驱动
 
 - **根因**（两处叠加；macOS 上被时序掩盖，Windows 上每次都出现）:
   ① 单 worker 运行时 `EnqueueRunnable` 直接推进 readyQueue_，不会去 kick 事件环。

@@ -1,4 +1,4 @@
-# Issue #160 — [parser/class/低] `class A { class B {} }` 嵌套类定义静默丢弃
+# Issue #160: [parser/class/低] `class A { class B {} }` 嵌套类定义静默丢弃
 
 - **分类**: 解析/类语义（类体内嵌类定义 × 静默丢弃畸形语法）
 - **风险**: 低（SPEC 未定义嵌套类；当前行为是静默丢弃而非报错。若 SPEC 定案

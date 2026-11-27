@@ -1,9 +1,9 @@
-# Issue #161 — [vm/GC/高] MakeDataString 把唯一的短运行时字符串永久留在 intern 池：fstr/str/repr 等 19 处调用点无界累积（成为不可回收的 GC 根）
+# Issue #161: [vm/GC/高] MakeDataString 把唯一的短运行时字符串永久留在 intern 池：fstr/str/repr 等 19 处调用点无界累积（成为不可回收的 GC 根）
 
 - **分类**: VM 内存管理（字符串驻留池策略与运行时数据字符串来源没有区分）
 - **风险**: **高**（内存无界增长：每产生一条唯一的短字符串就泄漏一条。长时间运行的宿主进程（REPL、server、事件循环）里，RSS（Resident Set Size，常驻内存占用）随运行时字符串的处理条数线性上升，GC 从不回收，进程退出前也不释放。受影响的是所有长度 ≤256 字节的运行时字符串。）
 - **日期**: 2026-10-09
-- **状态**: resolved（2026-10-10 蓝军验收通过：.env 固定阈值的守卫用例连跑 2 轮全部通过，SPEC §22.5 与 baselines 同时勘误。2026-10-09 的原记录：MakeDataString 去掉 ≤256B 的 Intern 分支，运行时数据字符串全部改走 StoreUnique，即按来源分离定案，运行时数据字符串不再进入驻留池；编译期常量、标识符、InternDeep 路径继续用 Intern。守卫 `tests/gc/test_gc_ex_payload_string_retention.al` 转为通过：原先泄漏的那条路径 +47MB 降到 +32KB，GCSTATS str live 稳定 21；全量套件通过。SPEC §22.5 补充了驻留池的适用范围说明）
+- **状态**: resolved（2026-10-10 审计方验收通过：.env 固定阈值的守卫用例连跑 2 轮全部通过，SPEC §22.5 与 baselines 同时勘误。2026-10-09 的原记录：MakeDataString 去掉 ≤256B 的 Intern 分支，运行时数据字符串全部改走 StoreUnique，即按来源分离定案，运行时数据字符串不再进入驻留池；编译期常量、标识符、InternDeep 路径继续用 Intern。守卫 `tests/gc/test_gc_ex_payload_string_retention.al` 转为通过：原先泄漏的那条路径 +47MB 降到 +32KB，GCSTATS str live 稳定 21；全量套件通过。SPEC §22.5 补充了驻留池的适用范围说明）
 
 ## 现象
 
@@ -88,7 +88,7 @@ SPEC §16.8），而插值天然产生唯一的短值（`%"item-{id}"`、`%"{hos
 
 ## 期望
 
-运行时数据字符串不应该永久驻留。修复方向（可以任选或组合，需要红方定案）：
+运行时数据字符串不应该永久驻留。修复方向（可以任选或组合，需要开发方定案）：
 
 1. 按来源分离（推荐）：MakeDataString 最初只是为了「跨 VM/原生边界的短字符串去重」。
    改为只有常量池和标识符路径保留 Intern，运行时数据路径全部走

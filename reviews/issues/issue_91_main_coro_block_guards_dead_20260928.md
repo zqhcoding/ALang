@@ -1,9 +1,9 @@
-# Issue #91 — [协程/高] "would block the main coroutine" 守卫全部失效：主协程争锁等场景静默永久死锁
+# Issue #91: [协程/高] "would block the main coroutine" 守卫全部失效：主协程争锁等场景静默永久死锁
 
 - **分类**: 协程运行时（M:N 并行运行时 / 调度守卫）
 - **风险**: 高（SPEC 明文要求的 RuntimeError 不抛；用户代码永久挂死且无诊断输出）
 - **日期**: 2026-09-28
-- **状态**: resolved（2026-09-29 蓝军验收通过，证据见 stage75_coro_report.md §9）
+- **状态**: resolved（2026-09-29 审计方验收通过，证据见 stage75_coro_report.md §9）
 
 ## 现象与根因
 
@@ -37,7 +37,7 @@ mm2.lock()               # 主协程争用 → 应抛 RuntimeError，实际永�
 - channel/select 场景的"主协程等待"本身是 §13.7 双模式合法语义（有唤醒者时必须允许）；
   缺的是无唤醒者时的死锁检测（Go 的 `fatal error: all goroutines are asleep - deadlock!`）。
   当前默认 watchdog 也不覆盖全部协程入睡的死锁（实测挂死进程无任何输出）。
-- 修复方向（供红队参考）：mutex 按 SPEC 改为 `self == mainCoro_` 判定；channel/select
+- 修复方向（供开发方参考）：mutex 按 SPEC 改为 `self == mainCoro_` 判定；channel/select
   家族实现 all-asleep 死锁检测（调度器无就绪协程、无 pending I/O、全部 WAITING 时报
   fatal），或至少接入 watchdog 心跳。
 

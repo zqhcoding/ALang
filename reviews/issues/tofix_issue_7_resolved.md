@@ -1,14 +1,14 @@
-# Issue 7 Developer Fix Handoff — RESOLVED
+# Issue 7 Developer Fix Handoff: RESOLVED
 
-- Status: **resolved** (2026-08-21 blue-team acceptance passed)
+- Status: **resolved** (2026-08-21 audit acceptance passed)
 - Fix: record the observed branch direction and emit the inverse comparison guard when
   the trace followed the false path.
 - Guards: all four former expected-failure files were removed after their tests became
-  normal exit-0 tests. Blue team added a 5th guard (`test_guard_cmp_flip_at_record.al`)
+  normal exit-0 tests. The audit team added a 5th guard (`test_guard_cmp_flip_at_record.al`)
   covering the M=1000 recording-time flip scenario (original infinite-loop case).
 - Evidence: macOS arm64, Linux x86-64, Windows x64 all verified.
 
-## Blue-team verification (2026-08-21)
+## Audit verification (2026-08-21)
 
 ### Guard tests (all exit=0)
 
@@ -24,7 +24,7 @@
 
 ### Comment fix
 
-Blue team fixed an imprecise comment in `trace_recorder.cc`: the `!recordedTrue` branch
+The audit team fixed an imprecise comment in `trace_recorder.cc`: the `!recordedTrue` branch
 uses `startPc_` (loop head) as the side-exit target, not `currentPc_` as the original
 comment stated. `startPc_` is the correct choice: the loop head is the safe sync point
 where the interpreter's operand stack sits at loop-head depth. Resuming in the middle of

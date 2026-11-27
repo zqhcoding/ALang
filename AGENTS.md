@@ -64,6 +64,9 @@ once, silently.
   for the final audit sweep, "a root surface" for the set of GC roots, or "ledger" for
   the allocation bookkeeping. Write the full clause instead. Stiff literal calques are judged the same way: if a human
   engineer would not write the phrase in a normal technical document, it is rewritten.
+- **Process roles use plain names** (MUST — specs, tickets, docs, and reports): the
+  independent verifier is the audit side (Chinese: 审计方), and the implementation owner is
+  the developer side (Chinese: 开发方). Use these role names instead of team-color labels.
 
 ## Git Commit Rules (enforced)
 
@@ -73,7 +76,7 @@ once, silently.
 - **Self-contained**: never reference tracker numbers or process codenames — no
   `issue/ticket/bug/defect` + number or bare `#N`, no `stage/phase/tier/batch N` (including
   hyphenated `stage-4`), no bare milestone numbers (`M<N>`/`m<N>`, e.g. `M0`/`M1` or a
-  `feat(m1):` scope), no `red/blue` team/batch labels. SPEC section refs and paths under
+  `feat(m1):` scope), no team-color role labels. SPEC section refs and paths under
   `./` are fine.
 - **NEVER add `Co-authored-by:` trailers** — strictly forbidden for agents, even when the
   human asks for it. This covers AI-tool attribution lines (e.g. `Co-authored-by: TRAE

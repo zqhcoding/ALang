@@ -1,4 +1,4 @@
-# tofix_issue_305 — cycle 模式 safepoint 诊断轮空指针 SIGSEGV（已结案）
+# tofix_issue_305: cycle 模式 safepoint 诊断轮空指针 SIGSEGV（已结案）
 
 - **状态**: resolved（2026-11-23 根因确定，修复已提交进树，双模式复验通过）
 - **登记日期**: 2026-11-20

@@ -1,4 +1,4 @@
-# tofix_issue_114 — yieldParked 冻结阀门释放 × 观察者驱动竞态 double-run abort
+# tofix_issue_114: yieldParked 冻结阀门释放 × 观察者驱动竞态 double-run abort
 
 - **根因（与 #107 同族同根因）**: 入队路径缺失 parkTeardown/deferredWake 握手（详见 `tofix_issue_107_resolved.md`）。
   本单形状为 default 模式 ~12% 随机命中：观察链（.result 结果等待）经 MnParkForResult 停放观察者，

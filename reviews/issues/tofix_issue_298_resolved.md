@@ -1,4 +1,4 @@
-# tofix_issue_298 — 协程 cancel × stdout 唤醒搁浅（已闭环）
+# tofix_issue_298: 协程 cancel × stdout 唤醒搁浅（已闭环）
 
 - **状态**: resolved（2026-11-20 修复合入主干并通过验收）
 - **登记日期**: 2026-11-19

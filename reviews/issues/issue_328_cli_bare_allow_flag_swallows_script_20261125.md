@@ -1,11 +1,11 @@
-# Issue #328 — [cli·低-中] 无值形态 `--allow-fs-read`（等值选项）误吞脚本路径，`--help`/SPEC 承诺与解析器矛盾
+# Issue #328: [cli·低-中] 无值形态 `--allow-fs-read`（等值选项）误吞脚本路径，`--help`/SPEC 承诺与解析器矛盾
 
 - **分类**: CLI 解析 / value-optional 承诺（`lang/cli/options.cc`）
 - **风险**: 低-中。`--help` 对 7 个取值选项明写 "no PATH = all"，但解析器
   全部按必选值处理：`al --permission --allow-fs-read script.al` 把脚本路径当成
   PATH 值吸收掉，脚本永不执行（实测落入 REPL 形态，报 `<code-string>` token 错，
   rc=1）。用户按帮助文档书写的授权全部失效，且失效时没有任何提示。
-- **日期**: 2026-11-25（蓝军审计 defb1138c capability 批）
+- **日期**: 2026-11-25（审计方审计 defb1138c capability 批）
 - **状态**: open
 
 ## 现象（实测）
@@ -30,6 +30,6 @@ output/bin/al --permission --allow-fs-read child.al
 - 修复二选一（Owner 定案）：(a) 实现 OPTION_ARG_OPTIONAL，加上下一个 token 的
   前瞻判定（POSIX argp 与 Windows GetOptionsWin 双平台），兑现帮助承诺；
   (b) 帮助文案改为「值必填（=PATH），空授权用 `--allow-fs=`」，与 SPEC 对齐。
-  蓝军倾向 (b)（两个平台的解析器差异小），(a) 需要 Windows 实机补验。
+  审计方倾向 (b)（两个平台的解析器差异小），(a) 需要 Windows 实机补验。
 
 验收标准：守卫按定案方向转为通过；`--help`、SPEC 与实际行为三方一致。

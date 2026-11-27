@@ -4,7 +4,7 @@
 - **风险**: 中（合法布局被拒，且报错指向无关 token。多行 dict 是常规写法，
   误导性的报错会把排错带偏；逗号后换行正常，冒号后换行就会触发）
 - **日期**: 2026-11-05
-- **状态**: resolved（2026-11-07 蓝军验收通过：守卫 test_dict_newline_after_colon.al 转正（parser 聚焦 79/79 ×3）；bracketDepth_ 布局直返修复复核无回归）
+- **状态**: resolved（2026-11-07 审计方验收通过：守卫 test_dict_newline_after_colon.al 转正（parser 聚焦 79/79 ×3）；bracketDepth_ 布局直返修复复核无回归）
 
 
 ## 观测行为（实测）

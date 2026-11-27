@@ -1,4 +1,4 @@
-# Issue #295 — [jit/recorder·中·open] list 下标加载在 JIT 轨迹录制中不可用（entity 类型守卫拒收 IR_PTR）
+# Issue #295: [jit/recorder·中·open] list 下标加载在 JIT 轨迹录制中不可用（entity 类型守卫拒收 IR_PTR）
 
 - **分类**: JIT / 轨迹录制器
 - **风险**: **中**（list 下标读取永远走解释器慢路径，不产生性能回退，但该操作

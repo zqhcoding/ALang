@@ -1,4 +1,4 @@
-# tofix_issue_145 — for 循环变量与类属性重名时写读不对称（循环值对裸名不可见）
+# tofix_issue_145: for 循环变量与类属性重名时写读不对称（循环值对裸名不可见）
 
 - **根因**: for-in 元素绑定创建实际局部槽（`localDeclNames` 有条目、循环头每轮
   StoreLocal 写入），但 CompileName 的 class-attribute 优先判定只豁免参数

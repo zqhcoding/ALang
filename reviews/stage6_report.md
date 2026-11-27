@@ -1,7 +1,7 @@
-# ALang 阶段 6 审计报告 — 运算符、内置函数、容器专项
+# ALang 阶段 6 审计报告: 运算符、内置函数、容器专项
 
 - **执行日期**: 2026-09-17（macOS arm64 本机，Apple M4）
-- **执行者**: 蓝军
+- **执行者**: 审计方
 - **基线**: `4a11fc50`（output/bin/al 全量增量构建，19:13 > HEAD 19:09）
 - **范围**: `vm.cc`（BINARY_OP/UNARY_*/InstLoadSubscript/InstStoreSubscript/InstLoadSlice/InstCallIntrin）、`compiler.cc`（CompileBinary/CompileAugAssign）、SPEC §4 全节 / §8 / §9 / §10 / §11 / §18.6
 - **真值标准**: `A_LANG_SPECIFICATION.md`（含行号引用）
@@ -18,7 +18,7 @@
 | 回归（macOS） | 主套件双轮 897/906（9 失败与 9 个 RED 守卫逐一对应，零意外失败）、SPEC 357/357 双轮 PASS |
 | 回归（Linux） | 主套件双轮 901/910（9 失败与 RED 守卫逐一对应）、SPEC 双轮 PASS |
 | 回归（Windows） | 主体 906：9 RED 两轮精确一致、SPEC 全过；余项见 §5（#74 阻断 master 构建，验于临时分支） |
-| 基准 | 未跑（蓝军零实现改动，无回归面） |
+| 基准 | 未跑（审计方零实现改动，无回归面） |
 
 注：plan.md 阶段 6 测试目标中的「bool+bool→int」与 SPEC §4.2（bool 不参与算术 → error）相悖，按 plan.md 自身真值标准以 SPEC 为准验证，实测实现=error 正确（见 A9）。
 
@@ -86,7 +86,7 @@
 - **A5 容器真值统一性**：bool()（空容器 falsy）vs 条件（TypeError，阶段 5 钉定契约）vs not。统一与否提请所有者定案（#70 内已附两案）。
 - **A6 正下标自动扩容去留**：#65 修复方向二选一（拒绝 vs SPEC 化+定义填充值+上限）。
 - **A7 负数 hex/oct/bin**：64 位二补码渲染（`hex(-16)`="0xfffffffffffffff0"）。§18.6 仅正数示例。已钉定。
-- **A8 snake_case 别名不可达（观察）**：HandleStringMethod 注册的 `startswith`/`endswith` 小写别名因编译器 snake_case 拦截（§18.6 尾注惯例）永不可达——死代码，行为与 SPEC 一致，红方可择机清理。
+- **A8 snake_case 别名不可达（观察）**：HandleStringMethod 注册的 `startswith`/`endswith` 小写别名因编译器 snake_case 拦截（§18.6 尾注惯例）永不可达——死代码，行为与 SPEC 一致，开发方可择机清理。
 - **A9 plan.md 措辞偏差（流程备注）**：plan.md 阶段 6 目标「bool+bool→int」与 SPEC §4.2 矛盾；按 SPEC 验证实现=error 正确。
 - **A10 §8 未重述列表下标越界行为（文档）**：§9.1/§9.8 明确「越界抛错」而 §8 只写负索引支持；实现读路径抛 IndexError 正确，建议 SPEC §8.2 补一句。
 
@@ -118,19 +118,19 @@
 ### 阶段 3–5 套件多平台补验结论
 - Linux：阶段 3–5 全部守卫随主套件绿（除阶段 6 的 9 个新 RED），无回归；
 - Windows：阶段 3–5 未新增解释器层失败；5 个稳定失败均为测试代码 POSIX 依赖
-  （建议红方统一改用 `sys.executable` + os.setEnv + feedInput(void) 替代
+  （建议开发方统一改用 `sys.executable` + os.setEnv + feedInput(void) 替代
   shell 重定向，或 run.ps1 侧为 os.popen 测试注入 `AL_BIN` 绝对路径）。
 
 ### 遗留
 - #74 修复后需在 Windows master 实机全量构建 + 套件复跑（作为 #74 的验收门槛）；
-- Windows 抖动项（fs/pty/jit/ut/cli 的轮次漂移）待红方在稳定环境复核归因。
+- Windows 抖动项（fs/pty/jit/ut/cli 的轮次漂移）待开发方在稳定环境复核归因。
 
-## 7. 修复验收记录（2026-09-18，蓝军，基线 b7c4dbe4 → master 修复批 49d2b81f..47174a76）
+## 7. 修复验收记录（2026-09-18，审计方，基线 b7c4dbe4 → master 修复批 49d2b81f..47174a76）
 
 ### 7.1 通过项
 - **9/9 RED 守卫全部转正**（fresh `.alc` 下逐个 PASS；test_slice_assign_diagnostic 经
   `.expected` 模式匹配通过，输出含 `test_slice_assign_diagnostic.al:6:4:` + caret +
-  "Slice"，红方对 `.al:5:`→`.al:6:` 的守卫勘误核实成立——原模式蓝军算错行号，
+  "Slice"，开发方对 `.al:5:`→`.al:6:` 的守卫勘误核实成立——原模式审计方算错行号，
   守卫文件切片语句确在第 6 行）；
 - 13 个绿钉电池 + 验收探针全过（A/B（新旧两个构建交替对照）域外补充：#65 的 1,000,000 上限与 `Slot::Int(0)`
   填充实测、负下标写错误文案与读路径同形；#64 嵌套下标 `grid[0][0] += 10` 与
@@ -147,10 +147,10 @@
   #71 诊断通道/文案/指认/提示四项落地；#74 POSIX 侧逐字不变；
 - **#73 归因勘误复核通过，non-issue 确认**：`--run=disable --bytecode-cache=disable -c`
   字节码 dump 中两组 `LoadIntrin/CallIntrin` 序列完整在场（无 CSE）；CPython
-  `id([1]) == id([1])` 同为 True——蓝军原 CSE 假设错误，临时对象生命周期 × Slab
+  `id([1]) == id([1])` 同为 True——审计方原 CSE 假设错误，临时对象生命周期 × Slab
   地址重用为正解；
 - SPEC 同步四处（§4.5.3 真值域/§5.2.2 五形态/§8.4 下标写边界=A6 方案二/§18.6
-  TypeError）与实现一致。注：SPEC 总数为 **371**（蓝军 9/17 报告误记 357——上游
+  TypeError）与实现一致。注：SPEC 总数为 **371**（审计方 9/17 报告误记 357——上游
   生成器/pty 系列已带入 +14，非本批新增；以本轮 371/371 为准）。
 
 ### 7.2 不通过项（验收阻塞）
@@ -158,28 +158,28 @@
    根因：#68（`c1dba000`）删除 str() 的 int 快路径
    （`std::to_string(GetInt())`）后，int 转换改走 ToString（stringstream，
    locale 感知 + 堆分配）。修复前后二进制 A/B 三轮稳定复现（80/81 vs
-   530/531）。**修复建议**：恢复 int 分支 `std::to_string`（红方 tofix_68 自证
+   530/531）。**修复建议**：恢复 int 分支 `std::to_string`（开发方 tofix_68 自证
    int 渲染与 ToString 逐字一致，保留该分支与修复目标零冲突），仅 float 走
    ToString。
 2. **系统性微漂移（待归因）**：同 A/B 下 `dict_get_set` 1006→1032（+2.2%）、
    `list_append_pop` 756→785（+3.8%）、`binop_int` 109→117（+7.3%）、
    `char_at` 1047→1116（+6.6%）、`trim_count`/`parametric_type`/`annot_check`
    +1.4~5.2%——三轮稳定同向。这些路径与修复逻辑无直接交叠（char_at 为下标读、
-   binop_int 为算术），疑似 vm.cc 体积增长带来的代码布局/内联决策位移；需红方
+   binop_int 为算术），疑似 vm.cc 体积增长带来的代码布局/内联决策位移；需开发方
    perf 归因（perf record 热点对比），若属必要正确性代价需所有者裁定并刷新
    baselines.md（沿 #16 +2% 先例），否则应消除。
-3. **#74 Windows 实机验收门槛未执行**（红方 tofix_74 自记"待执行"）。
+3. **#74 Windows 实机验收门槛未执行**（开发方 tofix_74 自记"待执行"）。
 
 ### 7.3 结论
 **保持 tofix，不予转正**。正确性面（守卫/套件/SPEC/歧义同步/#73 处置）全部通过；
 性能门禁（conv_int_str +555%）一票阻塞，微漂移待归因，#74 待 Windows 实机。
-三项补齐后蓝军即刻复验（复验面 = 本节 7.1 全部 + benchmark 对照）。
+三项补齐后审计方即刻复验（复验面 = 本节 7.1 全部 + benchmark 对照）。
 
 ### 7.4 第二轮验收（2026-09-19）：**全部通过，#64–#74 闭环**
 
-**红方补齐**（`21a100d8` + Windows 门禁 + 连带平台修复）：
+**开发方补齐**（`21a100d8` + Windows 门禁 + 连带平台修复）：
 - `21a100d8`：恢复 str() int 快路径（std::to_string 与 ToString 对 int 渲染逐字
-  一致，红方 tofix_68 自证）+ 融合常量处理器诊断文本下沉 noinline
+  一致，开发方 tofix_68 自证）+ 融合常量处理器诊断文本下沉 noinline
   `BuildBinopConstTypeMessage`——精确消除首轮 A/B 定位的"内联 ToString 膨胀
   分发器"布局漂移根因；baselines.md Machine-3 表同步刷新（代码与数据同提交）。
 - Windows 门禁执行（2026-09-19，x64/VS2022 实机）：全量构建 RC=0 + 套件
@@ -191,9 +191,9 @@
   Windows SKIP——park 协议 POSIX 专属 + ConPTY 非字节保真）、`2ad95e11`
   （mem_suite 键成员环测试对齐 #69 封闭键契约）。
 
-**蓝军复验**（HEAD 13610ce7，macOS M4）：
+**审计方复验**（HEAD 13610ce7，macOS M4）：
 - 9/9 守卫转正、13 电池 + 验收探针 + JIT 双模式探针全过；
-- 全量双轮 **910/910 全绿** + SPEC **371/371**（与红方 macOS 记录一致）；
+- 全量双轮 **910/910 全绿** + SPEC **371/371**（与开发方 macOS 记录一致）；
 - **A/B ×2 轮均值（b7c4dbe4 前缀 vs 13610ce7）**：conv_int_str 79.5→80.5ms
   （首轮 +555% 回归消除）、binop_int +1.4%、char_at −0.9%、dict_get_set
   −0.1%、list_append_pop −0.5%、trim_count −0.2%——首轮微漂移全部消除；
@@ -205,16 +205,16 @@
 - **Windows 复验**（bundle 同步 13610ce7 实机）：build RC=0；套件 906/909，
   3 失败（extern_shadow/extern_warning/http_fsread）为会话级环境项——
   standalone 直跑、Process 管道捕获、functions 全类别扫描、fresh `.alc` 四种
-  机制均 0 失败，红方同机 909/909；**9 守卫全过**为验收关键内容。
+  机制均 0 失败，开发方同机 909/909；**9 守卫全过**为验收关键内容。
 
 **闭环处置**：11 张 tofix 单 rename `_resolved`（#73 = non-issue 确认）；issue
 状态行、summary.md、plan.md 同步。阶段 6 全部判定达成，**可进入阶段 7**。
 
 ## 6. 进入下一阶段提示
 
-阶段 6 完成判定核对：类型强制表 100% 覆盖 ✓（test_coercion_matrix 全格 + JIT 等价）；`~` 双义验证 ✓（int 按位非 + 列表反转 + JIT 双模式）；场景数 ≥15 ✓（25 测试 / 10 issue）。遗留 10 张 open issue 待红方，**建议进入阶段 7（错误处理/异常/原生模块/字节码缓存）**，open 单不阻塞（沿阶段 3–5 模式红蓝并行）。
+阶段 6 完成判定核对：类型强制表 100% 覆盖 ✓（test_coercion_matrix 全格 + JIT 等价）；`~` 双义验证 ✓（int 按位非 + 列表反转 + JIT 双模式）；场景数 ≥15 ✓（25 测试 / 10 issue）。遗留 10 张 open issue 待开发方，**建议进入阶段 7（错误处理/异常/原生模块/字节码缓存）**，open 单不阻塞（沿阶段 3–5 模式红蓝并行）。
 
-## 7. 红方修复记录（2026-09-18，10 项修复合入 + 1 项 non-issue 勘误，待蓝军验收）
+## 7. 开发方修复记录（2026-09-18，10 项修复合入 + 1 项 non-issue 勘误，待审计方验收）
 
 每单一提交，9 个 RED 守卫全部转正；逐单根因/修复/验证见 `issues/tofix_issue_64.md` … `tofix_issue_74.md`：
 
@@ -234,11 +234,11 @@
 
 **歧义闭环更新**：A6（正下标扩容去留）按守卫钉定方向闭环——扩容保留 + 填 0 + 1M 上限 + SPEC §8.4 成文化（负越界 IndexError / 空隙填 0 / 上限）；A10 随 §8.4 边界语义一并成文化。A1–A5、A7–A9 维持原钉定/待定案状态。
 
-**红方验证（macOS，Apple M4，release）**：主套件双轮 **909/910**（唯一失败 `gc/mem_suite` = 既有 macOS VmRSS 误判族 6 项，斜率递减假阳性，历史 ASan 已验 0 泄漏；两轮失败集合一致）；SPEC **371/371**；benchmark `--al-only --c-only` **53/53 正确性全匹配**、热点在族（cmp_jump 70ms / binop_int 120ms / str_truth 30ms / fibonacci 5ms / char_at 1144ms）——JumpTrue/False 共表重构与 store 下标边界检查无可测回归。**#74 验收门槛**：Windows x64 MSVC 实机全量构建 + 套件复跑（修复仅新增平台分流宏体，POSIX 侧逐字不变；静态枚举 STDOUT_FILENO/::write 仅余 POSIX 编译分支内 3 处）。
+**开发方验证（macOS，Apple M4，release）**：主套件双轮 **909/910**（唯一失败 `gc/mem_suite` = 既有 macOS VmRSS 误判族 6 项，斜率递减假阳性，历史 ASan 已验 0 泄漏；两轮失败集合一致）；SPEC **371/371**；benchmark `--al-only --c-only` **53/53 正确性全匹配**、热点在族（cmp_jump 70ms / binop_int 120ms / str_truth 30ms / fibonacci 5ms / char_at 1144ms）——JumpTrue/False 共表重构与 store 下标边界检查无可测回归。**#74 验收门槛**：Windows x64 MSVC 实机全量构建 + 套件复跑（修复仅新增平台分流宏体，POSIX 侧逐字不变；静态枚举 STDOUT_FILENO/::write 仅余 POSIX 编译分支内 3 处）。
 
-## 8. 红方复验记录（2026-09-19，三项阻塞项补齐）
+## 8. 开发方复验记录（2026-09-19，三项阻塞项补齐）
 
-针对 §7.3 三项阻塞项的修复与证据（蓝军可复验面 = 三项 + §7.1 全部回归面）：
+针对 §7.3 三项阻塞项的修复与证据（审计方可复验面 = 三项 + §7.1 全部回归面）：
 
 ### 8.1 conv_int_str 真回归——已修复
 根因 = #68（`c1dba000`）删除 str() 的 int 快路径致 100 万次 int→str 走
@@ -256,7 +256,7 @@ __TEXT 2,375,680 → 2,392,064（+16KB），既有热点 handler 间布局位移
 修复 = 诊断组装抽出为 `VM::BuildBinopConstTypeMessage`
 （`__attribute__((noinline))`），四处理器只留普通调用，文案逐字不变。
 A/B 对照（worktree @ `b7c4dbe4` + libhv-src 拷贝，8 项交替 7 轮取中位）：
-修复前 8 行全同向 +2.6~10%（A 精确复现蓝军数值）；修复后每一轮都收敛
+修复前 8 行全同向 +2.6~10%（A 精确复现审计方数值）；修复后每一轮都收敛
 ±2.6% 带内且符号跨轮翻转（annot_check -2.6%→+4.2%）。conv_int_str 回归
 同提交。Machine 3 基线表已随 `21a100d8` 刷新（2026-09-18）。
 

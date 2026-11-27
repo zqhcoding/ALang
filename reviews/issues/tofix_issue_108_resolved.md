@@ -1,4 +1,4 @@
-# tofix_issue_108 — 单 worker + stress 下 waitAll 双故障逃逸（故障分类标记泄漏）
+# tofix_issue_108: 单 worker + stress 下 waitAll 双故障逃逸（故障分类标记泄漏）
 
 - **根因**: RunCoroUntilDone 的四个驱动点（通用嵌套泵、并行 assist 循环、生成器驱动、worker 顶层切片）对
   `E().observerDriveTarget_` 与 `E().sliceNoObserver_` 两个故障分类标记采用裸赋值序列做保存和恢复。观察驱动切片
@@ -21,9 +21,9 @@
   - 全量套件（tests/run.sh，含 stress 轮、SPEC、cache、bytecode-dump、ut）：主套件 1053/1053、stress 轮
     1039/1039、SPEC 379/379 ×2、ut 203/203，0 失败；`tests/gc/mem_suite` 29/29。
   - Windows 实机（<checkout>，MSVC）：同一组合 10/10 PASS，三种模式全过。
-- **状态**: resolved（2026-09-30 蓝军验收通过；#110 同根因一并收尾）
+- **状态**: resolved（2026-09-30 审计方验收通过；#110 同根因一并收尾）
 
-## 蓝军验收（2026-09-30，macOS arm64 release，c25c3d10）
+## 审计方验收（2026-09-30，macOS arm64 release，c25c3d10）
 
 - probe96_combo（单 worker+stress）：修复前 0/3 进程终止，修复后 3/3 故障可捕获；
   `test_co_fault_class_dualmode.al` 三模式全过；11 个审计守卫在该组合下全绿。

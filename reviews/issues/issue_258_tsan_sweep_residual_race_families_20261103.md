@@ -5,7 +5,7 @@
 - 类别：VM 并发（数据竞争三族，相互独立）
 - 风险：中高（每族单独为中；合为单跟踪，因为三者同批发现、按同一套排查协议确认、修复互不阻塞）
 - 日期：2026-11-03
-- **状态**: resolved（2026-11-07 蓝军验收通过：族 B jit tick 原子化 + 族 A upvalue 关闭状态机守卫（anonymous_forms/introspection/platform_console/shared_object_race/timer_closure_capture）全绿；TSan 权威验证环境属于平台受限项，按 2026-11-07 蓝军裁定以代码审阅验收；族 C SPEC §14.5 定案在树）
+- **状态**: resolved（2026-11-07 审计方验收通过：族 B jit tick 原子化 + 族 A upvalue 关闭状态机守卫（anonymous_forms/introspection/platform_console/shared_object_race/timer_closure_capture）全绿；TSan 权威验证环境属于平台受限项，按 2026-11-07 审计方裁定以代码审阅验收；族 C SPEC §14.5 定案在树）
 
 
 ## 发现途径
@@ -29,7 +29,7 @@
 
 - 竞争双方：`InstLoadAttr` × `InstLoadLocalStoreAttrImm`（同实例 attr 槽 read/write 跨 worker 并发）。
 - 复现：`test_co_shared_object_race.al`（rc=139，2 报告；该测试本身即共享对象竞争压力形态）。**基线同现**。
-- 待定案：语言层是否承诺「不同 worker 上的协程并发读写同一对象安全」——若不承诺（文档化 M:N 共享需用户侧同步），本族降级为文档缺口；若承诺，则 attr 路径需要每对象锁/无锁协议。建议红方与 SPEC 侧联合定案后拆单。
+- 待定案：语言层是否承诺「不同 worker 上的协程并发读写同一对象安全」——若不承诺（文档化 M:N 共享需用户侧同步），本族降级为文档缺口；若承诺，则 attr 路径需要每对象锁/无锁协议。建议开发方与 SPEC 侧联合定案后拆单。
 
 ## 非竞争的 TSan 失败（甄别为慢化预算超时，不入本单）
 

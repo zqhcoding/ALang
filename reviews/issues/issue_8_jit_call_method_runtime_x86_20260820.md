@@ -1,4 +1,4 @@
-# Issue 8 — JIT `IR_CALL_METHOD_RUNTIME` 回退路径在 x86-64 上无限循环（macOS arm64 正常）
+# Issue 8: JIT `IR_CALL_METHOD_RUNTIME` 回退路径在 x86-64 上无限循环（macOS arm64 正常）
 
 - **问题编号**: 8
 - **问题分类**: JIT 正确性 bug（trace 回退路径 / 方法调用）
@@ -72,7 +72,7 @@
 - 与 Issue #6（`-j=disable` 失效）叠加会更难排查：用户无法用 CLI 关闭 JIT 绕开。
 - 相比 Issue #7（结果错误但能退出），此 bug 直接挂死，运维影响更大。
 
-## 修复方案（蓝军定位，待开发者实现）
+## 修复方案（审计方定位，待开发者实现）
 
 1. 审查 `trace_compiler.cc`（x86-64）的 `IR_CALL_METHOD_RUNTIME` 发射逻辑，与 `trace_compiler_arm64.cc` 的 ARM64 版本对照。
 2. 确认方法调用返回后的控制流：应 side-exit 回 loop start（evict trace）或正确继续 trace；检查 x86-64 上是否错误地跳回被调用指令形成死循环。
@@ -84,7 +84,7 @@
 
 ## 备注
 
-- 蓝军已按纪律不改 ALang 实现；定位到 `IR_CALL_METHOD_RUNTIME` 回退路径级别，具体修复行待开发者。
+- 审计方已按纪律不改 ALang 实现；定位到 `IR_CALL_METHOD_RUNTIME` 回退路径级别，具体修复行待开发者。
 - 该测试在 macOS arm64 上通过、x86-64 挂起，是平台相关的 JIT 缺陷，与 Issue #7（三平台一致的 guard 缺陷）性质不同。
 - 测试以 `timeout 60` 守护防止在 CI 上挂死整个套件。
 
@@ -96,9 +96,9 @@
   `LOAD_GLOBAL res=ptr` 与 `CALL_METHOD_RUNTIME a=p(...)`。
 - `benchmark/run.sh --al-only --c-only` 完整通过，所有 ALang 输出与 C reference 一致；
   `module/import_cache_hit` 输出 `1999999000000`，`string/trim_count` 输出 `32000000`。
-- 状态更新为 resolved；蓝军三平台验收通过（2026-08-21）。
+- 状态更新为 resolved；审计方三平台验收通过（2026-08-21）。
 
-## 蓝军验收（2026-08-21，macOS arm64 Apple M4）
+## 审计方验收（2026-08-21，macOS arm64 Apple M4）
 
 结论：resolved。x86-64 修复已确认，ARM64 回退问题由 6344e9e 修复，三平台验收通过。
 
@@ -131,7 +131,7 @@ x86-64 用 `EmitCmpDwordMemImm`（32 位 DWORD 比较）所以不受影响。
 - x86-64（Linux、Windows）不受影响
 - 详细分析见 `tofix_issue_8_resolved.md`
 
-## 蓝军验收结果（2026-08-21 三平台）
+## 审计方验收结果（2026-08-21 三平台）
 
 | 平台 | JIT 套件 | 主套件 | Benchmark 正确性 | 备注 |
 |------|---------|--------|-----------------|------|

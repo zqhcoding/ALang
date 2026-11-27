@@ -1,8 +1,8 @@
-# Issue #65 — InstStoreSubscript 写路径：负越界静默钳到 0、正下标无上界自动扩容、`<invalid>` 槽混入用户数据
+# Issue #65: InstStoreSubscript 写路径：负越界静默钳到 0、正下标无上界自动扩容、`<invalid>` 槽混入用户数据
 
 - **分类**: VM / 容器语义
 - **日期**: 2026-09-17
-- **状态**: resolved。2026-09-18 红方修复合入 ee50476e；2026-09-19 蓝军验收通过，守卫测试转为正式用例，见 tofix_issue_65_resolved.md
+- **状态**: resolved。2026-09-18 开发方修复合入 ee50476e；2026-09-19 审计方验收通过，守卫测试转为正式用例，见 tofix_issue_65_resolved.md
 - **风险等级**: 高
 
 ## 现象（三个同根缺陷）

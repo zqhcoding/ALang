@@ -1,7 +1,7 @@
 # Issue #27: multi-assign 带注解目标的 mismatch 校验缺失（史前缺口，非 a286ee88 引入）
 
 - **日期**: 2026-09-11
-- **状态**: resolved（2026-09-11 蓝军验收通过，见 tofix_issue_27_resolved.md）
+- **状态**: resolved（2026-09-11 审计方验收通过，见 tofix_issue_27_resolved.md）
 - **严重度**: 低
 - **类别**: 编译期类型校验完整性（#19/#25 同域延伸）
 - **发现途径**: #25 补修（a286ee88）验收探针

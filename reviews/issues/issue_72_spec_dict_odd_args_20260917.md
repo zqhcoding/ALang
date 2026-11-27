@@ -1,8 +1,8 @@
-# Issue #72 — SPEC 自相矛盾：dict() 奇数参数的错误类型（TypeError vs ValueError）
+# Issue #72: SPEC 自相矛盾：dict() 奇数参数的错误类型（TypeError vs ValueError）
 
 - **分类**: SPEC 文档同步（实现无缺陷）
 - **日期**: 2026-09-17
-- **状态**: resolved。2026-09-18 SPEC 修订合入 facde1e6；2026-09-19 蓝军验收通过，SPEC §18.6 已统一为 TypeError，见 tofix_issue_72_resolved.md
+- **状态**: resolved。2026-09-18 SPEC 修订合入 facde1e6；2026-09-19 审计方验收通过，SPEC §18.6 已统一为 TypeError，见 tofix_issue_72_resolved.md
 - **风险等级**: 低
 
 ## 现象
@@ -36,4 +36,4 @@ SPEC 内部两处矛盾：
 
 按实现把 12820 修订为 `TypeError`。实现是合理的：参数数量错误归 TypeError，
 与 §18.6 头注「类型/参数错误时抛 TypeError」一致。本单属于 SPEC 文档同步，
-按惯例蓝军不修改 SPEC（issue #15 确立的模式：由所有者修订）。
+按惯例审计方不修改 SPEC（issue #15 确立的模式：由所有者修订）。

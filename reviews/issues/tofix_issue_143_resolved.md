@@ -1,4 +1,4 @@
-# tofix_issue_143 — #135 有界 refill 后共享 freelist 大量驻留：每轮清空、超量 carve、再缓慢回到平台（macOS ASan mem_suite FAIL_LEAK 伪影）
+# tofix_issue_143: #135 有界 refill 后共享 freelist 大量驻留：每轮清空、超量 carve、再缓慢回到平台（macOS ASan mem_suite FAIL_LEAK 伪影）
 
 - **处置定性**: 判据修正（信号错位），分配器实现保持原样。
 - **数据刷新（HEAD 复测）**: release 构建 slabPages 平台约 157 页（b128=79，

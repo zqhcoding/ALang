@@ -2,7 +2,7 @@
 
 - **修复**: 2026-09-18（提交 `49d2b81f`）
 - **对应 issue**: `issue_64_augassign_subscript_noop_20260917.md`
-- **状态**: **resolved**（2026-09-19 蓝军第二轮验收通过；首轮的阻塞项 conv_int_str 性能回归与微漂移已由 21a100d8 消除，A/B 复验通过）
+- **状态**: **resolved**（2026-09-19 审计方第二轮验收通过；首轮的阻塞项 conv_int_str 性能回归与微漂移已由 21a100d8 消除，A/B 复验通过）
 
 ## 根因与修复
 
@@ -15,7 +15,7 @@
 `Inst_StoreSubscript`（栈序 [value, entity, index]），与 Attribute 分支重载对象
 的求值形态一致。依据是 SPEC §4.6.2/§16.6 的展开语义与 §8.4/§10.2 的元素赋值规则。
 
-## 验证记录（红方）
+## 验证记录（开发方）
 
 - 守卫 `tests/operators/test_augassign_subscript.al` 转正，在 fresh `.alc` 下验证。
   此前该目录缓存未清时曾误判修复未生效：守卫断言跑的是旧缓存字节码，清缓存后通过。

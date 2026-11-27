@@ -1,6 +1,6 @@
-# tofix_issue_258 — TSan 残留竞争族三件：族 B 原子化 / 族 A upvalue 关闭协议 / 族 C 定案文档化
+# tofix_issue_258: TSan 残留竞争族三件：族 B 原子化 / 族 A upvalue 关闭协议 / 族 C 定案文档化
 
-- **状态**: tofix（2026-11-05 修复落树，待蓝军验收）
+- **状态**: tofix（2026-11-05 修复落树，待审计方验收）
 - **登记日期**: 2026-11-05
 - **关联**: `issue_258_tsan_sweep_residual_race_families_20261103.md`；现场排查协议同
   `docs/agents/tsan.md`（套件 runner 不回收 stderr，逐用例直跑甄别）

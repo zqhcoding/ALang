@@ -5,7 +5,7 @@
   double-run 问题不同，本形态是挂起而不是 double-run。double-run FATAL 在
   24 轮中零复现，`7a38e9fa` 修复本体成立）
 - 日期：2026-10-25
-- 状态: resolved（2026-11-07 蓝军验收通过：守卫 test_co_safepoint_wait_point_survives.al（自适应 stress 轮）于 coroutine 聚焦 4 轮全部通过；三项收尾（UAP 修复/洪泛归并第五族/慢收集判基线）复核成立）
+- 状态: resolved（2026-11-07 审计方验收通过：守卫 test_co_safepoint_wait_point_survives.al（自适应 stress 轮）于 coroutine 聚焦 4 轮全部通过；三项收尾（UAP 修复/洪泛归并第五族/慢收集判基线）复核成立）
 
 
 ## 观测行为（实测，macOS arm64，HEAD 2bb77e7a 代码版本）
@@ -35,7 +35,7 @@ quiescent 判死。
 `7a38e9fa`（READY 化后移 + deferredWake）修复的 double-run 问题在 24 轮中零复现；
 本挂起属于另一类问题（唤醒/定时器交付），不阻塞 #200 修复本体的验收，但
 stress 轮稳定性缺口仍在。deferredWake flush 与定时器重挂的交互是首要
-嫌疑点（红方下轮排查方向）。
+嫌疑点（开发方下轮排查方向）。
 
 ## 复现
 

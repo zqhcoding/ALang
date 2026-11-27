@@ -3,7 +3,7 @@
 - **分类**：VM stdin 输入路径（readRaw EOF 语义 / readLine 行装配）
 - **风险等级**：高（4 个测试进程挂起至超时）/ 中（readLine 解码错位）
 - **日期**：2026-09-10
-- **状态**：resolved（2026-09-11 蓝军验收通过，见 tofix_issue_24_resolved.md）
+- **状态**：resolved（2026-09-11 审计方验收通过，见 tofix_issue_24_resolved.md）
 - **发现阶段**：阶段 3 修复会话基线确认时发现，不在 #9–#15 范围内，按先立单再修复的纪律处理。
 
 ## 现象（本机 macOS arm64 / Apple M4，3 次复跑一致）
@@ -40,7 +40,7 @@
 - 任何 macOS/Windows 用户以管道/文件重定向喂 `readRaw` 的程序在输入耗尽后静默挂死（无超时、无诊断）。
 - readLine 对含非法 UTF-8 字节的行产生错误内容。TUI/REPL 场景（freeloop）会直接命中。
 
-## 修复方案建议（供红方参考）
+## 修复方案建议（供开发方参考）
 
 1. EOF 感知不依赖 WatchFd 是否成功：`WatchFd` 前后无条件 `fstat`，判定为常规文件/管道可同步读的形态时直接经同步路径处理；或在事件回调里对 `ReadByte()==-1`（EOF）唤醒停车协程并返 void。需覆盖 kqueue（macOS）/epoll（Linux）/SelectTracker（Windows）三后端行为矩阵。
 2. readLine 行装配的换行剥离按**字节**判定（末字节 `'\n'`）而非码位步进视图，行内容码位视图复用 `ValidSeqLenAt` 统一规则。

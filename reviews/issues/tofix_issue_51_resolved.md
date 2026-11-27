@@ -1,8 +1,8 @@
 # tofix Issue #51: 循环内嵌套/匿名函数中的 break/continue 改为编译期拒绝
 
-- **红方修复**：2026-09-14
+- **开发方修复**：2026-09-14
 - **对应 issue**：`issue_51_break_in_nested_func_corruption_20260913.md`（高，loop patching 与嵌套函数）
-- **状态**：tofix（待蓝军验收）
+- **状态**：tofix（待审计方验收）
 
 ## 根因
 
@@ -34,7 +34,7 @@ offset 字段（内层 Jump 保持 placeholder -1），运行期第一条指令�
    `if (i==3) { break }` 探针 rc=0，计数正确）。
 3. 全量回归见 `reviews/issues/summary.md` 阶段 5 节。
 
-## 蓝军验收记录（2026-09-15，rebase 后终态）
+## 审计方验收记录（2026-09-15，rebase 后终态）
 
 验收基于重放后的合并实现（`git pull --rebase` 与上游 14c90117「try 退出路径运行
 finally」同域冲突已解）：最终形态是上游 finally 机制（`enclosingTries_`/

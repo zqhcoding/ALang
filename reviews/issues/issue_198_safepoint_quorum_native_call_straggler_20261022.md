@@ -4,7 +4,7 @@
 - 风险：高（任一执行器陷入超过 30s 的长原生调用，全进程就会被看门狗 abort。缺少
   正常的收尾手段，所谓恢复等同于进程死亡）
 - 日期：2026-10-22
-- **状态**: resolved（2026-11-07 蓝军验收通过：守卫 test_co_safepoint_straggler_watchdog.al + test_eventloop_mn_idle_gc.al 全绿；native wait point 的包装范围（无界、有界、finalizer 语境、轻量链接）随档案一并复核通过）
+- **状态**: resolved（2026-11-07 审计方验收通过：守卫 test_co_safepoint_straggler_watchdog.al + test_eventloop_mn_idle_gc.al 全绿；native wait point 的包装范围（无界、有界、finalizer 语境、轻量链接）随档案一并复核通过）
 
 
 ## SPEC 中预期行为引用

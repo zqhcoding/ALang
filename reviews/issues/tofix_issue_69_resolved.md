@@ -2,7 +2,7 @@
 
 - **修复**: 2026-09-18（提交 `2599f701`）
 - **对应 issue**: `issue_69_dict_set_list_key_accept_20260917.md`
-- **状态**: **resolved**（2026-09-19 蓝军第二轮验收通过；首轮阻塞项 conv_int_str 性能回归与微漂移经 21a100d8 消除，A/B 复验通过）
+- **状态**: **resolved**（2026-09-19 审计方第二轮验收通过；首轮阻塞项 conv_int_str 性能回归与微漂移经 21a100d8 消除，A/B 复验通过）
 
 ## 根因与修复
 
@@ -27,7 +27,7 @@ HandleSetMethod add，外加 `InstCallMethod`/`InstCallBuiltinMethod` 中 set.ad
 bytes/type 键从"构造拒绝、下标放行"的两态统一为放行。两者的 hash 与相等均为
 内容基，不存在条目找不回的问题，与 issue 修复建议一致。
 
-## 验证记录（红方）
+## 验证记录（开发方）
 
 - 守卫 `tests/dict/test_dict_list_key_reject.al` 转正（dict() 构造、set()
   构造、dict 字面量、下标写四形态全部 TypeError）。

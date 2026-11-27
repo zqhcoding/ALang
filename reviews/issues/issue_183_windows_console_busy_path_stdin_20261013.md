@@ -1,11 +1,11 @@
-# 183 — [vm/coroutine] Windows 忙碌主路径的 console stdin 交付（record-vs-keystroke 消费协议缺失）
+# 183: [vm/coroutine] Windows 忙碌主路径的 console stdin 交付（record-vs-keystroke 消费协议缺失）
 
 - **问题编号**: 183
 - **问题分类**: VM 事件循环与 Windows 控制台输入（忙碌路径 fd 饥饿，平台变体）
 - **风险等级**: 中-高（与 #182 同构：下游 TUI 主循环以 `channelSelect` 帧等待持续执行指令时，
   park（协程挂起）在 console stdin 上的读者得不到唤醒；Windows 上的用户表现与 #182 的 macOS 冻结同型）
 - **日期**: 2026-10-13
-- **状态**: resolved（2026-11-07 蓝军验收：record-vs-keystroke 协议（15b7bb2c 提交的 stdin 按键门控
+- **状态**: resolved（2026-11-07 审计方验收：record-vs-keystroke 协议（15b7bb2c 提交的 stdin 按键门控
   加忙碌路径轮询）diff 审读通过；Windows 主机 pty 全绿记录在案，因平台受限，按代码审阅结论验收）
 
 

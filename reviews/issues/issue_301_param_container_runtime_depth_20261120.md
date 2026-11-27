@@ -1,4 +1,4 @@
-# Issue #301 — [vm/语义·中] 参数注解的运行时校验只做容器形态不做元素类型：`list[int]` 形参收 `["a"]` 放行，与 SPEC §3.3.4「对每个实参校验注解」承诺不符
+# Issue #301: [vm/语义·中] 参数注解的运行时校验只做容器形态不做元素类型：`list[int]` 形参收 `["a"]` 放行，与 SPEC §3.3.4「对每个实参校验注解」承诺不符
 
 - **分类**: VM / 参数注解运行时约束（特性 9680f5d01 本身）
 - **风险**: **中**。SPEC §3.3.4 明文「运行时校验：调用进入被调函数时对**每个实参**
@@ -6,8 +6,8 @@
   参数只校验容器形态（`listData/setData/dictData` 非空），不校验元素类型：
   `func G(xs : list[int])` 收到 `["a"]` 会静默放行。标量（int/float/bool/str）与
   PascalCase 类名（MRO）的运行时校验实测完好。
-- **日期**: 2026-11-20（蓝军审计轮的参数注解探针发现）
-- **状态**: resolved（2026-11-24 红方验收）。守卫用例直接运行 rc=0（container-elem
+- **日期**: 2026-11-20（审计轮的参数注解探针发现）
+- **状态**: resolved（2026-11-24 开发方验收）。守卫用例直接运行 rc=0（container-elem
   / dict-elem / set-elem 拒绝、dict-ok、类链 direct/subclass-ok sibling-deny
   全部正确）；聚焦套件 type_annot,cli,safety 在三种模式下 53/53 全部通过（macOS ASan
   树 `c2e773b7`）。修复内容：
@@ -22,7 +22,7 @@
      基类链：walk 用了方法码的 parentClassCodeIndex，实例链应该用类码的
      baseClassCodeIndexes。子类实参被父类注解拒绝，违反 §3.3.4「父类
      链可满足」。现改为沿 baseClassCodeIndexes 做有界 BFS，覆盖多重继承。
-   SPEC §3.3.4 第 3 条补上元素校验的表述；蓝军守卫的期望翻转，覆盖面扩大（dict/set/
+   SPEC §3.3.4 第 3 条补上元素校验的表述；审计方守卫的期望翻转，覆盖面扩大（dict/set/
    通配/裸容器/类链三态）。type_annot 36/36 + class/functions/jit
    187/187 全部通过。
 
@@ -63,7 +63,7 @@ func G(xs : list[int]) { return xs.len }
 
 ## 复现测试用例
 
-`tests/type_annot/test_param_container_runtime_depth.al`（蓝军已登记入库，RED
+`tests/type_annot/test_param_container_runtime_depth.al`（审计方已登记入库，RED
 状态，现状期望值随定案方向而定）。
 
 ## SPEC 引用

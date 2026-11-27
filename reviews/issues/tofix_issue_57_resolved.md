@@ -1,8 +1,8 @@
 # tofix Issue #57: pos-after-kw 致命错误去除 warning: 前缀
 
-- **红方修复**：2026-09-14
+- **开发方修复**：2026-09-14
 - **对应 issue**：`issue_57_positional_after_keyword_warning_20260913.md`（低，错误消息质量 #14 同族）
-- **状态**：tofix（待蓝军验收）
+- **状态**：tofix（待审计方验收）
 
 ## 根因
 

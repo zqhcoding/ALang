@@ -1,5 +1,5 @@
 #!al
-# Blue-team GC test: heavy string construction under aggressive GC.
+# Audit-side GC test: heavy string construction under aggressive GC.
 # Repeated concatenation grows the unique-string slab; += reassigns Slots
 # (RC churn); join() builds one string from many. Sweep must not free a
 # unique string that is still referenced (keep-alive rule + DecRefChildStrings).

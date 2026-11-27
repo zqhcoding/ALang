@@ -1,9 +1,9 @@
-# Issue #124 — [channel/内存安全] 会合与 channelSelect 交接路径的引用计数下溢（净 -1）：传输对象被提前释放，槽位复用后产生别名
+# Issue #124: [channel/内存安全] 会合与 channelSelect 交接路径的引用计数下溢（净 -1）：传输对象被提前释放，槽位复用后产生别名
 
 - **分类**: 协程运行时（channel 原语 / 值生命周期）
 - **风险**: 高。对象经零容量会合通道传输后被提前释放，而接收方仍持有引用，形成 UAF（释放后使用）；或者该内存被复用为其他对象，接收方读到错误类型的别名
 - **日期**: 2026-10-03
-- **状态**: resolved。2026-10-10 蓝军验收通过：3 个模式的守卫测试全部通过，全量套件绿。原记录：修复 `d2944699`，把 rendezvous/select 交接路径的 pin 计数所有权配平；守护测试 test_co_channel_rendezvous_object 和 test_co_channel_select_object_handoff 连跑 3 轮全绿
+- **状态**: resolved。2026-10-10 审计方验收通过：3 个模式的守卫测试全部通过，全量套件绿。原记录：修复 `d2944699`，把 rendezvous/select 交接路径的 pin 计数所有权配平；守护测试 test_co_channel_rendezvous_object 和 test_co_channel_select_object_handoff 连跑 3 轮全绿
 
 ## 现象（macOS arm64 release 构建，红测复现）
 

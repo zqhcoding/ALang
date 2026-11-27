@@ -1,6 +1,6 @@
-# tofix_issue_247 — fs.exists("") 返回 true（空路径被静默解析为 cwd）
+# tofix_issue_247: fs.exists("") 返回 true（空路径被静默解析为 cwd）
 
-- **状态**: tofix（2026-11-02 修复已合入，待蓝军验收）
+- **状态**: tofix（2026-11-02 修复已合入，待审计方验收）
 - **登记日期**: 2026-11-02
 - **关联**: `issue_247_fs_exists_empty_path_20261102.md`；守卫 `tests/fs/test_fs_empty_path.al`
 

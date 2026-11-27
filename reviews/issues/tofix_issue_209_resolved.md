@@ -1,14 +1,14 @@
-# tofix_issue_209 — Windows MSVC 构建断裂修复：pthread_self 直接调用 ×3、MnWorkerTrampoline 守卫、连带四处隐蔽问题（红方处置）
+# tofix_issue_209: Windows MSVC 构建断裂修复：pthread_self 直接调用 ×3、MnWorkerTrampoline 守卫、连带四处隐蔽问题（开发方处置）
 
 - **状态**: tofix（已合入树中，待验收）
 - **处置日期**: 2026-10-26
 
-## 单内三处（蓝军 Windows 主机报告）
+## 单内三处（审计方 Windows 主机报告）
 
 1. park.cc / slice.cc 直接裸用 `pthread_self`（CoroTraceEnabled 诊断字段）：
    改用既有可移植替身 `GetTidStr()`（coro_internal.h，`std::this_thread::get_id`），
    `%llx` → `%s`；park.cc 补 include。同形第三处在 scheduler.cc `EnqueueRunnable`
-   的 trace（MSVC 同样会撞，蓝军错误清单未列出），一并改写。
+   的 trace（MSVC 同样会撞，审计方错误清单未列出），一并改写。
 2. `MnWorkerTrampoline` 声明缺失（C2039）：定义（scheduler.cc）没有随声明
    （vm.h `#ifndef _WIN32`）加守卫——补齐 `#ifndef _WIN32` 对称守卫。
 
@@ -51,21 +51,21 @@
 
 `reviews/issues/issue_209_windows_msvc_build_break_20261026.md`。
 
-## 2026-10-27 蓝军 Windows 主机会话：两处回归（7127d04b/7251a292 之后引入）+ 修复
+## 2026-10-27 审计方 Windows 主机会话：两处回归（7127d04b/7251a292 之后引入）+ 修复
 
-红方 683b4c97 的 Windows 主机 rc=0 验证早于两个后续提交，这两个提交各自再次
+开发方 683b4c97 的 Windows 主机 rc=0 验证早于两个后续提交，这两个提交各自再次
 破坏 MSVC 构建：
 
 1. `7127d04b`（suspend 栈捕获）：`CaptureWorkerStack` 的定义体直接使用了
    `pthread_t`。所有调用方都在 `#ifndef _WIN32` 块内，但定义体漏加守卫。
-   蓝军修复 `5994f3e6`（定义体加 #ifndef _WIN32，与 CaptureThreadStack 同一做法）。
+   审计方修复 `5994f3e6`（定义体加 #ifndef _WIN32，与 CaptureThreadStack 同一做法）。
 2. `7251a292`（raw scan 声明）：gc.h 直接写裸的 `__attribute__((no_sanitize("address")))`
    （MSVC 报 C2059/C4183），gc_pool UT 构建失败。
-   蓝军修复 `deabae23`（引入 LANG_GC_NO_SANITIZE 宏：MSVC 走
+   审计方修复 `deabae23`（引入 LANG_GC_NO_SANITIZE 宏：MSVC 走
    `__declspec(no_sanitize_address)`，其余编译器走 attribute；clang-format
    顺带清理了该区域既有的尾随空白）。
 
-Windows 实机复验（蓝军 2026-10-27）：应用两个补丁后 build.ps1 rc=0（0 error）；
+Windows 实机复验（审计方 2026-10-27）：应用两个补丁后 build.ps1 rc=0（0 error）；
 mn_chaos（counters=72/60/1380 faults=3）和 dedup 冒烟双绿；全量三模式矩阵为
 1185/1190 加 1167/1169 加 261/261。五个红项全部甄别为独立单据：#214 livelock（活锁）、
 #215 夹具家族×2、gc_pool 即本文第 2 条（已修）、rawmode 是 flake（间歇性失败）。

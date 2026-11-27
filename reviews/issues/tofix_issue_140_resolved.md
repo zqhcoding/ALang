@@ -1,4 +1,4 @@
-# tofix_issue_140 — test_co_intrinsic_io.al 双重投喂形态在当前 stdin 队列语义下不可满足（Windows 默认轮固定红点）
+# tofix_issue_140: test_co_intrinsic_io.al 双重投喂形态在当前 stdin 队列语义下不可满足（Windows 默认轮固定红点）
 
 - **根因**: 7725a4a7（stdin EOF 语义统一）为四个协程读取对**追加**了主协程
   预投喂（closed-stdin 下 EOF 标记会跑赢 feeder 的投喂），但**保留了原 feeder

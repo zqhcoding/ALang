@@ -1,4 +1,4 @@
-# 191 — [vm/gc] FA 会话死对象 unref / 双重销毁：原生返回列表的引用收支失衡（三种崩溃形态：SLABDEAD / SLABDBL / NATIVEHELD）
+# 191: [vm/gc] FA 会话死对象 unref / 双重销毁：原生返回列表的引用收支失衡（三种崩溃形态：SLABDEAD / SLABDBL / NATIVEHELD）
 
 ## Category
 VM / GC / 内存安全（模块 API 的引用所有权，结合下游 FA 长会话场景）
@@ -10,7 +10,7 @@ VM / GC / 内存安全（模块 API 的引用所有权，结合下游 FA 长会�
 2026-10-16（首次捕获）/ 2026-10-17（二次、三次捕获定案）
 
 ## Status
-resolved（2026-10-27 蓝军终验通过：mem_suite 29/29 双平台门禁 key_member 由 FAIL 转 PASS；tofix 档案 2026-10-28 已 rename 为 _resolved；本状态行与台账的状态头于 2026-11-11 由蓝军审计对齐补录）。别名契约审计已完成并按结论实施：
+resolved（2026-10-27 审计方终验通过：mem_suite 29/29 双平台门禁 key_member 由 FAIL 转 PASS；tofix 档案 2026-10-28 已 rename 为 _resolved；本状态行与台账的状态头于 2026-11-11 由审计方审计对齐补录）。别名契约审计已完成并按结论实施：
 `6b6d2638` 将 rc 销毁路径统一改为 GcUnref 全部 GC 子节点（callable 槽的定义模块弱边跳过，
 moduleCache_ 根基不受偷取）；`f2987f88` 让 CreateIterator 对全部容器种类做 pin（GC 暂存固定，
 防止回收），并在每个 iterator teardown（析构清理）时释放。所有权契约反转，非 owning back-ref

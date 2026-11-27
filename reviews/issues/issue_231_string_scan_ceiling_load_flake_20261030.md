@@ -1,9 +1,9 @@
-# Issue #231 — [测试基建/低-中] string 下标线性扫描计时天花板在模式轮负载下欠稳（test_string_subscript_scan 跨轮抖动）
+# Issue #231: [测试基建/低-中] string 下标线性扫描计时天花板在模式轮负载下欠稳（test_string_subscript_scan 跨轮抖动）
 
 - **分类**: 测试基建（计时天花板 × 模式轮负载）/ 上游 perf 批次的验收事项
 - **风险**: **低-中**（测试自身为计时判定：200k 码点混合 ASCII/UTF-8 扫描，ASan 下标称 ~7s，天花板须"clear every supported build multiplier"。在全量门禁的 mode 轮（单 worker/压力轮）负载窗口内两次先失败，重试后一次 PASS 一次 FAIL。判定对机器负载敏感，全量门禁被单点抖动阻断）
 - **日期**: 2026-10-30
-- **状态**: resolved（2026-10-30 红方按方向 (b) 完成实施：8 段等分扫描 + 段速率比值判定（max/min < 8）。负载尖峰对全部段等比放大，而二次方回归呈 ~15x 段增长，因此判定对负载免疫；60s 总长 backstop 拦住真正的 hang；正确性断言（检查点读值+码点计数）原样保留）
+- **状态**: resolved（2026-10-30 开发方按方向 (b) 完成实施：8 段等分扫描 + 段速率比值判定（max/min < 8）。负载尖峰对全部段等比放大，而二次方回归呈 ~15x 段增长，因此判定对负载免疫；60s 总长 backstop 拦住真正的 hang；正确性断言（检查点读值+码点计数）原样保留）
 
 ## 观测行为（实测，全量门禁 4 轮）
 
@@ -36,7 +36,7 @@ timeout 120 output/bin/al tests/string/test_string_subscript_scan.al
 # 的 (retry after failure) 轨迹（本批次实测：主轮 retry PASS、单 worker retry FAIL）
 ```
 
-## 2026-10-30 红方处置（方向 b 实施完成，resolved）
+## 2026-10-30 开发方处置（方向 b 实施完成，resolved）
 
 判定从绝对墙钟天花板改为分段速率比值：扫描分 8 段等分（每段 25k 码点），
 断言 `max(segMs)/min(segMs) < 8`。

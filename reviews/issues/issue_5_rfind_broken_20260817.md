@@ -1,10 +1,10 @@
-# Issue 5 — `str.rFind` 传参错误导致永远返回 -1（连锁破坏 logging / SPEC find / naming / builtin_functions）
+# Issue 5: `str.rFind` 传参错误导致永远返回 -1（连锁破坏 logging / SPEC find / naming / builtin_functions）
 
 - **问题编号**: 5
 - **问题分类**: 字符串方法实现 bug（v0.2 Unicode 改动引入的回归）
 - **风险等级**: 高（`rFind` 对几乎所有非空前缀/子串返回 -1，连锁破坏依赖它的 logging 模块层级、SPEC find/naming/builtin 等 5 个测试）
 - **日期**: 2026-08-17
-- **状态**: resolved（2026-08-19 蓝军验收通过；HEAD 已含正确实现，见 tofix_issue_5_resolved.md）
+- **状态**: resolved（2026-08-19 审计方验收通过；HEAD 已含正确实现，见 tofix_issue_5_resolved.md）
 - **来源**: 完整测试套件回归观察（用户工作区改动后新增 6 个失败：`logging/test_hierarchy`、`module/test_logging`、SPEC `str_find`/`naming_conventions`/`builtin_functions`，以及 mem_suite `exception_rethrow`，后者是 Issue #2 的守卫）
 
 ## SPEC 中预期行为引用
@@ -52,7 +52,7 @@ rfind("o")       = 7      （正确）
 
 HEAD（clean stash）下这 5 个测试全部 PASS（exit=0），证实为 v0.2 改动引入。
 
-## 修复方案（附补丁，蓝军建议）
+## 修复方案（附补丁，审计方建议）
 
 保持 v0.2 的「返回 codepoint 索引」意图，但修正搜索参数：
 
@@ -67,7 +67,7 @@ HEAD（clean stash）下这 5 个测试全部 PASS（exit=0），证实为 v0.2 
 
 修复后 `strVal.rfind(needleGs->data)` 用 std::string 重载（2 参），从字符串末尾向前找完整 needle。随后 `ByteToCodepointIndex` 将字节位置转 codepoint 索引，符合 v0.2 意图。
 
-**注意**：C++ `rfind` 的 2 参 C 字符串形式 `rfind(const char* s, size_t pos)` 中第 2 参是 pos（搜索起点），传 needle 长度会错误地限制起点；必须用 string 重载 `rfind(const std::string&)` 或 `rfind(data, std::string::npos, len)`。蓝军已用 C++ 独立验证：`rfind(string)` 与 `rfind(c_str, npos, n)` 均返回正确位置 7，`rfind(data, 0, n)` 与 `rfind(data, n)` 均返回 npos。
+**注意**：C++ `rfind` 的 2 参 C 字符串形式 `rfind(const char* s, size_t pos)` 中第 2 参是 pos（搜索起点），传 needle 长度会错误地限制起点；必须用 string 重载 `rfind(const std::string&)` 或 `rfind(data, std::string::npos, len)`。审计方已用 C++ 独立验证：`rfind(string)` 与 `rfind(c_str, npos, n)` 均返回正确位置 7，`rfind(data, 0, n)` 与 `rfind(data, n)` 均返回 npos。
 
 ## 复现测试用例
 
@@ -95,4 +95,4 @@ assert(s2.rFind(".") == 1)  # 当前 -1，断言失败
 ## 备注
 
 - 修复后需重新编译 `output/lib/logging.alc`（stdlib）并回归验证。
-- 蓝军已按纪律不改 ALang 实现；此 bug 属于开发者 v0.2 Unicode 并行改动，附补丁供合入。
+- 审计方已按纪律不改 ALang 实现；此 bug 属于开发者 v0.2 Unicode 并行改动，附补丁供合入。

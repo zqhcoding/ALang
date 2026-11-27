@@ -1,9 +1,9 @@
-# Issue #109 — [协程/中] Windows 单 worker 让出重派发顺序与 POSIX 分歧：观察态 ready/done 而非 suspended
+# Issue #109: [协程/中] Windows 单 worker 让出重派发顺序与 POSIX 分歧：观察态 ready/done 而非 suspended
 
 - **分类**: 协程运行时（Windows 单 worker 调度顺序）
 - **风险**: **中**（结果正确性不受影响，但 SPEC 13.8 认可的单 worker 确定性观察（suspended）在 Windows 上不成立；co-block 的状态断言在 Windows 上确定性失败）
 - **日期**: 2026-09-29
-- **状态**: resolved（2026-09-30 蓝军验收通过，见 `tofix_issue_109_resolved.md`；根因为抢占停泊与裸 yield 停泊共享
+- **状态**: resolved（2026-09-30 审计方验收通过，见 `tofix_issue_109_resolved.md`；根因为抢占停泊与裸 yield 停泊共享
   SUSPENDED 状态且轮转不加区分，墙钟抢占推进了 yield 停泊子协程）
 
 ## 现象（实测，Windows 11 / MSVC 构建 / AL_CO_MAXPROCS=1；macOS 同模式 3/3 反证）
@@ -22,7 +22,7 @@
   （test_co_state_matrix / test_co_block 的守卫断言所依赖）在 Windows 不成立。
 - `tests/coroutine/test_co_block.al` 在 Windows 单 worker 下每一轮都确定性失败（本轮 1045/1047 之一）。
 
-## 根因方向（供红队参考）
+## 根因方向（供开发方参考）
 
 Windows 单 worker 泵的让出重派发顺序：让出者（main）似被放在就绪队列的**观测恢复路径之前**，
 且匿名函数协程帧（co-block）存在被连续派发越过 yield 的路径。POSIX 与 Windows 共享调度代码，

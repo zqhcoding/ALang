@@ -13,13 +13,13 @@
    即对象 rc 提前归零（少记了一次引用），第二任持有者销毁时形成双重释放。写入者是
    `TerminalBackend::_readRawBytes` 原生读泵。
 3. `[NATIVEHELD]` dangle（悬空句柄）：模块 API 句柄未 Release 而对象已亡。注册表
-   （红方新增的 sweep 可见性层）把这类对象从静默 UAF 变成确定性爆点，反向确证
+   （开发方新增的 sweep 可见性层）把这类对象从静默 UAF 变成确定性爆点，反向确证
    "提前归零"这个根因。
 
 三类现场签名同源：原生模块交接路径上引用收支失衡。修复分两层。先落防护（检测、
 回放、注册表）；根因配对（pin 配对 + 容器插入核算）在下一批次完成。
 
-## 修复批次（红方已合入）
+## 修复批次（开发方已合入）
 
 | commit | 内容 | 验证 |
 |---|---|---|
@@ -255,7 +255,7 @@ tide 下游两份新签名完成闭环：
 历代签名（SLABDEAD / SLABPOP / ASan Find-UAF / Alloc SEGV / SWEEPLIVE）皆为该污染的
 不同投影；此前"引用计数净负"的终账受节点地址复用污染，不可靠，已撤回。
 
-**待修复项（红方接手）**：
+**待修复项（开发方接手）**：
 1. slab `Free` push 前加 double-free 校验（cache 链 / quarantine 双查）；
 2. FreeNode 增加 per-size-class stamp 字段，pop 时校验，把污染写入者收窄到
    精确 size 类与写入时间窗；
@@ -318,7 +318,7 @@ REJECT（trace 无 REJECT 行，计时器回调根本没执行到 CoroUnblock）
 **收敛的嫌疑层**：`time.sleep(0)` 的 0ms 计时器交付链。armed 计时器过期后
 `FireExpiredTimersInLoop` 恢复并要求"下一泵周期交付"，而 pump 返回、扫描为空、
 重入泵的循环中该交付被丢弃（stopped 标志与 RunEventLoop 入口清位的竞争窗口），
-或 SleepTimerCb 的 ctx 匹配在 gen/包装层丢失。下一步（红方/下会话）：
+或 SleepTimerCb 的 ctx 匹配在 gen/包装层丢失。下一步（开发方/下会话）：
 lldb 断点 `SleepTimerCb`/`CoroUnblock`/`FireExpiredTimersInLoop`，在守卫卡死
 窗口内单步，确定丢失发生在哪一环即可定点修复。守卫本身即确定性复现入口。
 
@@ -362,7 +362,7 @@ quorum 后，但失效本体未除。**修复方向**：attrs map 结构变更�
 挂起。747cefbb 的 channelSelect rendezvous 已覆盖 select 面；纯 sleep(0) 面
 按台账的 lldb 断点方案移交下会话。
 
-## 2026-10-21 mem_suite string_join/bigstring FAIL_LEAK 现场排查（红方批次，同族引用核算）
+## 2026-10-21 mem_suite string_join/bigstring FAIL_LEAK 现场排查（开发方批次，同族引用核算）
 
 全量门禁（release，macOS）在修复 #193 残余/#196/#192 后仅余 mem_suite 两语料红：
 `string_join`（197MB not released，slope 0.26→189kB/sample）与
@@ -386,7 +386,7 @@ quorum 后，但失效本体未除。**修复方向**：attrs map 结构变更�
    round。string_join 峰值 670MB→290MB；string_join/bigstring 判定仍红
    （grace 池本体未消）。
 
-**下一步（红方/专项）**：以 REFREC 对 `append(str(j))` 最小形态（1.33/迭代）逐
+**下一步（开发方/专项）**：以 REFREC 对 `append(str(j))` 最小形态（1.33/迭代）逐
 ref/unref 核对。嫌疑收敛在 CallMethodImm 快路径 arg 停靠（`Slot &arg =
 CurrentStack().Back()` 引用跨越 `elements.push_back(arg)` 拷贝 + `PopBack` 析构
 的窗口）与 CallIntrin 返回值 pin 配对（857110de 引入的跨 safepoint 根）。

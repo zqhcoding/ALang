@@ -2,7 +2,7 @@
 
 - **修复**: 2026-09-18（提交 `45280d1b`）
 - **对应 issue**: `issue_71_operator_diag_quality_20260917.md`
-- **状态**: resolved（2026-09-19 蓝军第二轮验收通过。首轮的阻塞项 conv_int_str 性能回归与
+- **状态**: resolved（2026-09-19 审计方第二轮验收通过。首轮的阻塞项 conv_int_str 性能回归与
   微漂移已由 21a100d8 消除，A/B 对照（修复前后两次构建对比复测）通过）
 
 ## 修复内容（四项）
@@ -33,7 +33,7 @@
   诊断」，不是具体行号本身。匹配方式是固定串子串匹配（run.sh `grep -qF`）。
   按 tofix 流程同步并记录于此。
 
-## 验证记录（红方）
+## 验证记录（开发方）
 
 - `tests/error/test_operator_msg_quality.al` 转正：(b) true+true 与
   `lst*2` 均含 "only support" 且无 "const with unsupported type"；(c)
@@ -41,13 +41,13 @@
 - `tests/error/test_slice_assign_diagnostic.al` 转正（rc=1，输出含
   `test_slice_assign_diagnostic.al:6:4:` 与 caret 行、消息含 "Slice"）。
 
-## 蓝军验收反馈与红方补充（2026-09-18）
+## 审计方验收反馈与开发方补充（2026-09-18）
 
 - 验收指出：四项中文案项 (b) 把 `ConvertConstType` 加两次 `ToString`
   注入四个 `always_inline` BinConst 处理器的冷 throw 尾部，这段代码随指令体
   内联进 dispatcher 的大函数。vm.cc 的 __TEXT 由 2375680 涨至 2392064
   （+16KB），微基准出现同向漂移 +2~10%，这是微漂移归因的一部分。
-- 红方补充（提交 `21a100d8`）：文案保持逐字不变，把消息组装抽成
+- 开发方补充（提交 `21a100d8`）：文案保持逐字不变，把消息组装抽成
   `VM::BuildBinopConstTypeMessage`（`__attribute__((noinline))`，vm.h
   私有成员），四个处理器里只留一次普通调用。A/B 复测：binop_int +10.1%
   → 0%，漂移进入 ±2.6% 的噪声区间，且符号跨轮翻转（归因于布局噪声）。

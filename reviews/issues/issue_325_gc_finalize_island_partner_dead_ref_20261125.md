@@ -1,4 +1,4 @@
-# Issue #325 — [gc/full 模式·高] method-form `__finalize` 延迟队列持有同轮已释放的伙伴对象，出现死对象引用即必崩
+# Issue #325: [gc/full 模式·高] method-form `__finalize` 延迟队列持有同轮已释放的伙伴对象，出现死对象引用即必崩
 
 - **分类**: GC / `#293` 修复（fda88fc95）的 full 模式提取路径
 - **风险**: **高**，确定性崩溃（release 与 ASan+AL_MEM_DEBUG 均命中，5/5、3/3）：
@@ -6,7 +6,7 @@
   对象（`[SLABDEAD] ref on freed object` → RuntimeError "object already freed"，
   rc=1）。修复前的形态（回调不触发）只是丢失能力；修复后同一形态**变为必崩**，
   属于修复引入的新危害。
-- **日期**: 2026-11-25（蓝军对 #293 修复批次审计）
+- **日期**: 2026-11-25（审计方对 #293 修复批次审计）
 - **状态**: **open**
 
 ## 现象（实测）
@@ -41,7 +41,7 @@
 - drain 完成级联 `GcUnrefNoCandidate(h)`（`gc_destroy.cc:862-868`）会对伙伴死槽
   再次 GcUnref。freelist 链接字位于 offset 0..8 的不毒化区，release 构建下会静默
   腐化 freelist；ASan 构建则在方法体读取属性时更早崩溃，本单实测即此形态。
-- 附带发现（同一领域，蓝军代码审读所得，未实测）：
+- 附带发现（同一领域，审计方代码审读所得，未实测）：
   1. `gc_full.cc:681-685` 先 `refcount.store(0)` 再 `EnqueueFinalizeEntry→GcRef`。
      GcRef 的死引用探针（`gc_unref.h:50-55`，检测到含 kDestroyDeferredFlag 的
      标志组合即崩溃）在标志残留的场景可能**假阳性**炸出；提取先于 pin pass，
@@ -60,7 +60,7 @@ full-mode 提取路径应复用 `DeferSweepFinalize` 的死集纪律：把提取
 **验收标准**：红守卫转绿，gc 聚焦套件全部通过。`tofix_issue_293` 确立的契约
 （回调恰好触发一次）在含伙伴对象的形态下同时保持。
 
-## 跨平台注记（2026-11-25 蓝军）
+## 跨平台注记（2026-11-25 审计方）
 
 本机 release 5/5、ASan 3/3 必定失败；GC full 模式逻辑与后端架构无关。Linux x86_64
 因宿主构建环境缺 libssl-dev 当日无法复跑，顺延补验，这不影响定级。

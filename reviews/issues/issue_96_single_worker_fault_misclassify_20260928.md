@@ -1,9 +1,9 @@
-# Issue #96 — [协程/中] 单 worker 运行时故障投递位置敏感：正被观察的故障可被判为无人观察（进程致死）
+# Issue #96: [协程/中] 单 worker 运行时故障投递位置敏感：正被观察的故障可被判为无人观察（进程致死）
 
 - **分类**: 协程运行时（单 worker legacy 路径 / 故障分类）
 - **风险**: **中**（默认并行模式不受影响；单 worker 模式下 `.result`/`waitAll` 观察中的故障可绕过 try/catch 直接杀进程）
 - **日期**: 2026-09-28
-- **状态**: resolved（2026-09-29 蓝军验收通过；残留 #108 已随其修复闭环——2026-09-30 蓝军验收，见 `tofix_issue_108_resolved.md`）
+- **状态**: resolved（2026-09-29 审计方验收通过；残留 #108 已随其修复闭环——2026-09-30 审计方验收，见 `tofix_issue_108_resolved.md`）
 
 ## 现象（实测，`AL_CO_MAXPROCS=1`）
 
@@ -22,7 +22,7 @@
 （owner dies holding the lock 致死）——三处守卫已按并行模式加保护，
 注释引用本 issue。
 
-## 根因方向（供红队参考）
+## 根因方向（供开发方参考）
 
 legacy 路径的故障分类发生在 slice 边界（`vm.cc:21094-21098` 一带：
 `sliceNoObserver_` 抑制 / "fault rethrows from the slice, unwinds through

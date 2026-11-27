@@ -1,11 +1,11 @@
-# Issue #309 — [pty/Windows·中] pty.wait 提前返回：子进程存活 0.7s 却只等 0.066s 就返回，守卫「wait 必须覆盖子进程生命周期」失败
+# Issue #309: [pty/Windows·中] pty.wait 提前返回：子进程存活 0.7s 却只等 0.066s 就返回，守卫「wait 必须覆盖子进程生命周期」失败
 
 - **分类**: 原生模块 pty（Windows wait/收尸语义 × 进程生命周期）
 - **风险**: **中**。`pty.wait` 在子进程仍存活时提前返回（0.066s，预期
   ≥0.7s）：等待语义被破坏后，依赖 wait 收尾的 Windows 宿主会读到未完成的子
   进程状态（输出截断、退出码竞速）；生命周期契约（§12.3.11 wait 覆盖
   子进程到退出）在 Windows 路径上失效。
-- **日期**: 2026-11-20（蓝军 Windows 实机门禁）
+- **日期**: 2026-11-20（审计方 Windows 实机门禁）
 - **状态**: open
 
 ## 观测行为（实测，Windows 实机，Win11/MSVC release，HEAD `4f6573c71`）
@@ -43,5 +43,5 @@ SPEC §12.3.11（pty 生命周期/wait 语义）。
 
 ## 源码证据
 
-`modules/pty/pty_adapter.cc` PtyWait Windows 支路（提前返回的具体位置待红方做
+`modules/pty/pty_adapter.cc` PtyWait Windows 支路（提前返回的具体位置待开发方做
 行级定位）。

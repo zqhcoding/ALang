@@ -1,10 +1,10 @@
-# Issue 6 — CLI 短选项 `-j=disable` 未剥离前导 `=` 导致 JIT 实际未禁用
+# Issue 6: CLI 短选项 `-j=disable` 未剥离前导 `=` 导致 JIT 实际未禁用
 
 - **问题编号**: 6
 - **问题分类**: CLI 选项解析 bug（argp 短选项等号形式）
-- **风险等级**: 高（蓝军用 `-j=disable` 做"解释器对照"时 JIT 仍开着，导致对照基线失效、误判 bug 归属；用户禁用 JIT 的预期被静默忽略）
+- **风险等级**: 高（审计方用 `-j=disable` 做"解释器对照"时 JIT 仍开着，导致对照基线失效、误判 bug 归属；用户禁用 JIT 的预期被静默忽略）
 - **日期**: 2026-08-19
-- **状态**: **resolved**（2026-08-21 蓝军三平台验收通过）
+- **状态**: **resolved**（2026-08-21 审计方三平台验收通过）
 - **来源**: Stage 2 JIT 专项测试预工作中发现：`-j=disable` 与 `--jit=disable` 行为不一致
 
 ## SPEC 中预期行为引用
@@ -57,12 +57,12 @@ while i < 3000 {
 
 ## 危害与现象
 
-- 蓝军/用户用 `-j=disable` 期望禁用 JIT，实际 JIT 仍开着。解释器对照基线失效，
+- 审计方/用户用 `-j=disable` 期望禁用 JIT，实际 JIT 仍开着。解释器对照基线失效，
   可能误判 bug 归属（本次就误将 JIT bug 当作解释器 bug，调查许久）。
 - 性能调优时用户以为关闭了 JIT，实际未关，benchmark 数据失真。
 - 与 `--jit=disable` 行为不一致，违反 CLI 一致性预期。
 
-## 修复方案（附补丁，蓝军建议）
+## 修复方案（附补丁，审计方建议）
 
 在 `case 'j'`（及同模式的 `'r'`/`'b'`）比较前剥离前导 `=`：
 
@@ -94,7 +94,7 @@ while i < 3000 { if i == 1001 { v = 0.5 }; acc = acc + v; i = i + 1 }
 
 ## 备注
 
-- 蓝军已按纪律不改 ALang 实现；附补丁供开发者合入。
+- 审计方已按纪律不改 ALang 实现；附补丁供开发者合入。
 - 此 bug 直接导致 Issue #7 的调查路径复杂化（误判为解释器 bug）。修复后应回归验证两种禁用形式等价。
 
 ## 开发者修复记录（2026-08-20）
@@ -102,4 +102,4 @@ while i < 3000 { if i == 1001 { v = 0.5 }; acc = acc + v; i = i + 1 }
 - `lang/cli/options.cc` 的 POSIX `ParseOption` 与 Windows `ParseOptionWin` 均统一剥离参数前导 `=`。
 - `-j=disable`、`-r=disable`、`-b=disable` 因而与对应长选项等价。
 - Linux release 与 Windows ASan 均验证 `-j=disable tests/jit/test_guard_cmp_flip_int.al` exit 0。
-- 状态仅更新为 fixed；待蓝军独立回归后再改为 resolved。
+- 状态仅更新为 fixed；待审计方独立回归后再改为 resolved。

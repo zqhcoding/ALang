@@ -1,5 +1,5 @@
 #!al
-# Blue-team GC test: exception values (thrown objects/containers) must
+# Audit-side GC test: exception values (thrown objects/containers) must
 # survive GC. GcMarkRoots traces thrownValue_ and coroExceptionValue_.
 # Under AL_GC_THRESHOLD=1, Collect fires during churn while a caught
 # container value is still referenced by the catch handler.

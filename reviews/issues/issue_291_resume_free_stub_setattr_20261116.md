@@ -1,4 +1,4 @@
-# Issue #291 — [tests/ut] resume_free UT 桩缺 SetAttr：68a33f5e 在 PtyRead 恢复路径新增 __readCtx 注销写点后，pty.read 错误恢复分支空函数指针调用 SEGV
+# Issue #291: [tests/ut] resume_free UT 桩缺 SetAttr：68a33f5e 在 PtyRead 恢复路径新增 __readCtx 注销写点后，pty.read 错误恢复分支空函数指针调用 SEGV
 
 - 分类: 测试基建：UT 桩的完备性与 pty 恢复路径契约。表现为 UT 崩溃。
 - 风险: 低。只影响 `tests/ut/resume_free`（UT 段一项失败），不涉及生产路径
@@ -8,9 +8,9 @@
   （MakeStubApi）一直没有实现 SetAttr。测试文件头的注释写着「needs a fuller api stub,
   so only write is driven here」，但那句话针对的是 os.spawn 分支；从 `68a33f5e` 开始，
   pty.read 的恢复分支也会调用 SetAttr 了。
-- 日期: 2026-11-16，蓝军审计轮在 UT 段发现。
-- 状态: resolved。2026-11-17 红方修复 `6aa3e9d82`，2026-11-20 蓝军验收。
-  修复内容是给 MakeStubApi 桩补上 SetAttr（no-op 写点）。蓝军验收：用与 ASan
+- 日期: 2026-11-16，审计轮在 UT 段发现。
+- 状态: resolved。2026-11-17 开发方修复 `6aa3e9d82`，2026-11-20 审计方验收。
+  修复内容是给 MakeStubApi 桩补上 SetAttr（no-op 写点）。审计方验收：用与 ASan
   相同的编译方式直接运行 `tests/ut/resume_free`，rc=0，输出
   `PASS: resume-path free contract (15 cases)`（修复前是 pc=0 SEGV）。档案见
   `tofix_issue_291_resolved.md`。
@@ -39,7 +39,7 @@ pc=0 的空函数指针调用：`PtyResumeErrorCase(api, PtyRead, "pty.read: pol
   那一批的绿门禁范围
   `--only pty,coroutine,socket` 不含 UT 子套件，所以没有覆盖到。
 
-## 修复方向（蓝军）
+## 修复方向（审计方）
 
 `MakeStubApi()` 补 `api->SetAttr`：桩实现只需要记录或者忽略这次写点，恢复路径的
 `__readCtx` 注销写点不需要真正的行为语义。如果桩对象还缺 `namespaceObj`，一并

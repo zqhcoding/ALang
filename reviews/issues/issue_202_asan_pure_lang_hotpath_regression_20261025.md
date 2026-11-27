@@ -3,7 +3,7 @@
 - **类别**：VM 执行性能（ASAN 部署构建）/ 下游测试预算
 - **风险**：中（不产生错误结果，但纯 ALang 字符处理热路径的吞吐退化到原预算的数倍之外；ATUI 下游套件 ut_event.al 因此常态因超时而失败）
 - **日期**：2026-10-25
-- **状态**: resolved（2026-11-07 蓝军验收通过：哈希集合改动在 release 构建下以代理判据复核（111k 对象成环结构 mark 85ms，修复前 2.3s），本轮 mem_suite release 29/29 无超线性增长；ASan 权威臂与下游 ut_event 300s 判据在本平台无法复测，按 2026-11-07 蓝军裁定以代码审阅验收）
+- **状态**: resolved（2026-11-07 审计方验收通过：哈希集合改动在 release 构建下以代理判据复核（111k 对象成环结构 mark 85ms，修复前 2.3s），本轮 mem_suite release 29/29 无超线性增长；ASan 权威臂与下游 ut_event 300s 判据在本平台无法复测，按 2026-11-07 审计方裁定以代码审阅验收）
 
 
 ## 观测行为（实测）
@@ -43,12 +43,12 @@ AL_MODULE_PATH=<ATUI checkout>/native/lib timeout 310 <alang checkout>/output/bi
 # 微标本：64KB ~3.5s、1MB >120s（Feed 分片 64KB，纯 ASCII 文本）
 ```
 
-## 蓝军审计定案（2026-10-25/26，三臂 A/B + 零构建甄别）
+## 审计方审计定案（2026-10-25/26，三臂 A/B + 零构建甄别）
 
 嫌疑方向 (a) **坐实**：VM 环收集器默认化（`8008807b`）为根因，与 #206 同域。
 
 AnsiLexer Feed 微基准样本（纯 ASCII 64KB 分片，分片大小经 `AL_MICRO_CHUNKS` 环境变量配置；
-探针 micro202.al 写在蓝军 worktree 中，未提交进仓库）：
+探针 micro202.al 写在审计方 worktree 中，未提交进仓库）：
 
 | 构建 | 64KB | 256KB | 1MB | 耗时随规模的增长规律 |
 |---|---|---|---|---|
@@ -69,6 +69,6 @@ AnsiLexer Feed 微基准样本（纯 ASCII 64KB 分片，分片大小经 `AL_MIC
 3. 常数项 2×：环模式每对象的记账操作（newborn 注册、首引用 ticket、候选捕获的互斥量）
    在 ASan 下的放大。
 
-**修复方向（红方）**：`CycleRound` 的 `isSnapshot`/`inIsland` 成员判定改哈希集合
+**修复方向（开发方）**：`CycleRound` 的 `isSnapshot`/`inIsland` 成员判定改哈希集合
 （与 #206 的标志位修复同一提交）；可选：候选快照分批裁定。修复判据：ASan 下
 `AL_MICRO_CHUNKS=16` 回到线性（≤ ~60s），`ut_event.al` 300s 预算内完成。

@@ -1,4 +1,4 @@
-# tofix_issue_112 — 自引用闭包错误绑定到模块符号（编译器作用域/调用解析）
+# tofix_issue_112: 自引用闭包错误绑定到模块符号（编译器作用域/调用解析）
 
 - **根因**（两层叠加）:
   1. 绑定的时机: CompileAssign 先编译 RHS，之后才把赋值目标登记为局部变量。于是 RHS 里（包括它创建的闭包里）
@@ -31,9 +31,9 @@
     全量单轮套件主 1057/1057 + SPEC 379/379 + stress 1043/1043 + ut 207/207
     （唯一的 FAIL 是 test_http_timeout：SPEC fixture 的服务端在被中断后又继续跑，所以没有就位；
     把 fixture 放好之后单独重跑 PASS。这不是代码缺陷）。
-- **状态**: resolved（2026-09-30 蓝军验收通过）
+- **状态**: resolved（2026-09-30 审计方验收通过）
 
-## 蓝军验收（2026-09-30，macOS arm64 release，c25c3d10）
+## 审计方验收（2026-09-30，macOS arm64 release，c25c3d10）
 
 - 三个变体独立复验：变体 A 从 NameError 变成递归返回 3；变体 B 模块里有同名符号时输出 local-done，
   不再静默绑错；定时器重新装载链 test_co_timer_closure_stress 全部通过。

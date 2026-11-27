@@ -1,6 +1,6 @@
-# tofix_issue_251 — 首次派发前的 cancel 注入绕过协程体 catch
+# tofix_issue_251: 首次派发前的 cancel 注入绕过协程体 catch
 
-- **状态**: tofix（2026-11-02 修复落树，2026-11-03 收尾提交，待蓝军验收）
+- **状态**: tofix（2026-11-02 修复落树，2026-11-03 收尾提交，待审计方验收）
 - **登记日期**: 2026-11-02
 - **关联**: `issue_251_cancel_before_first_dispatch_20261102.md`；守卫 `tests/coroutine/test_co_cancel_before_first_dispatch.al`
 

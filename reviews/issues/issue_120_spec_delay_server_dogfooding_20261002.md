@@ -1,10 +1,10 @@
-# Issue #120 — [SPEC 测试基建/低] `delay_server.py` Python mock server 违反 dogfooding 铁律
+# Issue #120: [SPEC 测试基建/低] `delay_server.py` Python mock server 违反 dogfooding 铁律
 
 - **分类**: 测试基建（SPEC §12.3.3 http 客户端超时测试的 fixture 服务）
 - **风险**: 低（功能正确，但违反 AGENTS.md「Test / Helper Scripts Must Be ALang」
   的硬性约束；另外固定端口可能与本机其他程序冲突）
 - **日期**: 2026-10-02
-- **状态**: resolved（2026-10-02 蓝军验收通过。#123 修复后迁移完成：delay_server.al
+- **状态**: resolved（2026-10-02 审计方验收通过。#123 修复后迁移完成：delay_server.al
   写入支持目录（PyFloatStr 保真 + lifetimeSec 自终止），并入 SPEC 套件；
   `test_http_timeout.al` 四段断言全部通过，其中包括重叠窗口的真并发场景；
   SPEC 全量套件连续两轮全绿；见 `tofix_issue_120_resolved.md`）
@@ -49,7 +49,7 @@ AGENTS.md「Test / Helper Scripts Must Be ALang (dogfooding)」：mock server
 
 ## 根因方向
 
-历史 fixture 先于 dogfooding 规则成文（阶段 7A 时段）。迁移方案（红方随本单合入）：
+历史 fixture 先于 dogfooding 规则成文（阶段 7A 时段）。迁移方案（开发方随本单合入）：
 
 1. 新增 `tests/SPEC/support/delay_server.al`（`http.server` + `req["path"]`
    解析 + `time.sleep`，端口取 `sys.argv[1]`，缺省 19199）；
@@ -73,7 +73,7 @@ AGENTS.md「Test / Helper Scripts Must Be ALang (dogfooding)」：mock server
 
 ## 处置记录
 
-- 2026-10-02 红方清理批次：delay_server.al 首版实现完成（http.server +
+- 2026-10-02 开发方清理批次：delay_server.al 首版实现完成（http.server +
   req["path"] 解析 + 延迟响应；Python str(float) 形态经 PyFloatStr 保真；
    顺序延迟四路径实测逐字吻合契约）。并发形态受阻：test_http_timeout
   步 3/4 的服务端 handler 在客户端超时后仍持有派发槽，步 4 的 3s 延迟

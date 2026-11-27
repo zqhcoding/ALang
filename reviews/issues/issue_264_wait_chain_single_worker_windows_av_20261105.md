@@ -4,9 +4,9 @@
 - **风险**: 中。单 worker 模式确定性崩溃 rc=0xC0000005；并行模式全部通过；macOS
   arm64 ×3 全部通过；基线 1d2e3708 即 4/4 AV，说明问题早于本批全部提交
 - **日期**: 2026-11-05
-- **状态**: **resolved（2026-11-24 红方确定根因并修复，Linux 主机实机验证）**
+- **状态**: **resolved（2026-11-24 开发方确定根因并修复，Linux 主机实机验证）**
 
-## 2026-11-24 根因定案与修复（红方）
+## 2026-11-24 根因定案与修复（开发方）
 
 1. **Linux 主机带符号复跑**：nm 符号化的 64 帧全部是
    `RunCoroSlice → RunCoroUntilDone → HandleCoroMethod → InstCallMethodImm
@@ -71,19 +71,19 @@ output\bin\al tests\coroutine\test_co_wait_chain_native_stack.al
 # rc=-1073741819 (0xC0000005)，4/4 确定性；macOS 同命令 rc=0
 ```
 
-## 2026-11-20 蓝军审计追加（Linux）
+## 2026-11-20 审计方审计追加（Linux）
 
 Linux 主机（Deepin/gcc，HEAD `4f6573c71` + cli 修复补丁）单 worker 实机复现了同族问题：
 
 ```bash
 AL_CO_MN=0 output/bin/al tests/coroutine/test_co_wait_chain_native_stack.al
 # rc=139 SIGSEGV（crash dump 落 alang_crash；dump 无符号——release 剥离，
-# frame[2] 起为 libc/al 混合帧，行级归因待红方带符号复跑）
+# frame[2] 起为 libc/al 混合帧，行级归因待开发方带符号复跑）
 ```
 
 - Linux 主机聚焦套件 --fresh single-worker 轮同样失败（445/447 之一）；
 - macOS 同测试 rc=0（原观测不变）；
 - 影响范围从 Windows 主机专属扩展为 Windows 与 Linux 双平台、单 worker 模式专属。
   这不是 Windows 事件环独有的问题，#214 抢占通道与深链嵌套泵的单 worker 形态嫌疑上升；
-- 状态维持 open（归红方 bisect 定位），Windows 与 Linux 两个门禁均把该测试按
+- 状态维持 open（归开发方 bisect 定位），Windows 与 Linux 两个门禁均把该测试按
   预期失败记录。

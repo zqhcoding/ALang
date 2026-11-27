@@ -1,9 +1,9 @@
-# Issue #137 — [VM/内存] VM 对象内部存在布局敏感的越界写(先于 safepoint 专项发现)
+# Issue #137: [VM/内存] VM 对象内部存在布局敏感的越界写(先于 safepoint 专项发现)
 
 - 分类: VM 内存安全（未定位的越界写）
 - 风险: 中。当前靠字段布局缓解；真正发生越界写的代码位置还没有定位，任意布局变化都可能让同类崩溃重新出现。
 - 日期: 2026-10-06
-- 状态: resolved。2026-10-26 验收完成：TSan（ThreadSanitizer）验证矩阵全部干净，四类跨 worker 越界写已修复（`ad1d86bc`），2026-10-25 该批次任务改名 resolved（`tofix_issue_137_resolved.md`）。2026-11-07 蓝军审计复核，状态行与审计结论一致。
+- 状态: resolved。2026-10-26 验收完成：TSan（ThreadSanitizer）验证矩阵全部干净，四类跨 worker 越界写已修复（`ad1d86bc`），2026-10-25 该批次任务改名 resolved（`tofix_issue_137_resolved.md`）。2026-11-07 审计方审计复核，状态行与审计结论一致。
 
 
 ## 现象（实测，macOS arm64 + ThreadSanitizer 全量插桩）

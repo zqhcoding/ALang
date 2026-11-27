@@ -1,4 +1,4 @@
-# tofix_issue_133 — Windows ConPTY 启动 DA1 应答为固定 ~1s 盲爆发，负载下全部应答被丢弃，子进程输入永久死锁
+# tofix_issue_133: Windows ConPTY 启动 DA1 应答为固定 ~1s 盲爆发，负载下全部应答被丢弃，子进程输入永久死锁
 
 - **根因**:
   `Da1WriterFunc` 是固定 10 次 Sleep(100ms) 的盲目爆发写入：既不观测 ConPTY 是否已在输出流中发出

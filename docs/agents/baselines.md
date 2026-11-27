@@ -666,7 +666,7 @@ fixed http_serve UT); stress 278/278, GC stress 64/64, GC cycle-collector 64/64.
 Single-Worker is 1282/1283 and Forced-Parallel is 1281/1282, and the single failure is
 codec/test_codec_encode_nul: the repro committed in the failing state on purpose for
 issue_283 (codec encode truncates the output at a NUL (zero byte)), from the parallel
-red-team commit 64210f2c, which was merged while the gate was running. It is the only
+developer-side commit 64210f2c, which was merged while the gate was running. It is the only
 failure in every round and has nothing to do with the gc series. mem_suite passes in
 108s inside the main round.
 

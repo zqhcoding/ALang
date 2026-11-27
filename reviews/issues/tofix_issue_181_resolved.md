@@ -1,10 +1,10 @@
-# tofix_issue_181 — 编译期 SIGSEGV：脚本尾部函数内的闭包实参触发
+# tofix_issue_181: 编译期 SIGSEGV：脚本尾部函数内的闭包实参触发
 PushForwardLocalNames 越界写（下游 menubar UT 复现）
 
 - **类别**: compiler / crash
 - **风险**: high（任意达到触发规模的脚本编译即崩，无运行期规避）
 - **日期**: 2026-10-13
-- **状态**: resolved（2026-10-13 蓝军验收通过：真实下游复现 ut_menubar.al 17 函数 86/86 全绿 rc=0，修复前为编译期 SIGSEGV 139；test_closure_many_functions_compile_order 在 3 种模式下绿。本单据合并于本文件（协议偏差：无独立 issue 文件）。原记录 2026-10-13 顺序修正：CompileFunction 与 CompileClass 先 emplace 函数或类的 Code，再推 codeStack_ 与作用域栈。PushForwardLocalNames 的 CurrentCode() 类属性过滤器此前会读到保留但未构造的元素（fault 0x18 就是 parentClassCodeIndex 字段偏移；ASan container-overflow 同一位置）。下游 ut_menubar 17 函数 86/86 全绿，编译器越界自检守卫常驻
+- **状态**: resolved（2026-10-13 审计方验收通过：真实下游复现 ut_menubar.al 17 函数 86/86 全绿 rc=0，修复前为编译期 SIGSEGV 139；test_closure_many_functions_compile_order 在 3 种模式下绿。本单据合并于本文件（协议偏差：无独立 issue 文件）。原记录 2026-10-13 顺序修正：CompileFunction 与 CompileClass 先 emplace 函数或类的 Code，再推 codeStack_ 与作用域栈。PushForwardLocalNames 的 CurrentCode() 类属性过滤器此前会读到保留但未构造的元素（fault 0x18 就是 parentClassCodeIndex 字段偏移；ASan container-overflow 同一位置）。下游 ut_menubar 17 函数 86/86 全绿，编译器越界自检守卫常驻
 
 ## 现象（实测）
 

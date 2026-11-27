@@ -1,4 +1,4 @@
-# tofix_issue_194 — Slot 拷贝赋值「先释放后保留」导致 UAF 的处置档案
+# tofix_issue_194: Slot 拷贝赋值「先释放后保留」导致 UAF 的处置档案
 
 > 同一天有两份 `issue_194_*` 文件，对应两个独立缺陷（值语义的赋值顺序问题、GC 策略与
 > watchdog 的交互问题）。按 #185 的先例合并成一张 tofix 档案，分节记录。
@@ -27,4 +27,4 @@ int/double/interned string/裸指针）不需要引用操作，所以恰好正�
 
 ## 状态
 
-tofix（等待蓝军验收）
+tofix（等待审计方验收）

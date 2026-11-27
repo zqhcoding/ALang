@@ -1,4 +1,4 @@
-# §27 Version Information — No SPEC Test Cases
+# §27 Version Information: No SPEC Test Cases
 
 This directory corresponds to **§27 版本信息 (Version Information)** in `SPEC_zh.md`.
 

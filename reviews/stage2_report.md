@@ -1,7 +1,7 @@
-# ALang 蓝军测试 · 阶段 2 报告（JIT 编译正确性专项 + 跨平台审计）
+# ALang 审计方测试 · 阶段 2 报告（JIT 编译正确性专项 + 跨平台审计）
 
 - **日期**: 2026-08-20
-- **状态**: 开发者已提交全部修复，待蓝军独立验收（2026-08-20）
+- **状态**: 开发者已提交全部修复，待审计方独立验收（2026-08-20）
 - **本机**: macOS arm64（Apple M4）release binary `output/bin/al`
 - **远端**: Linux x86-64（Deepin, i7-8565U, gcc 12.3.0）+ Windows x64（Win11, MSVC 2022 Debug），只做编译、执行、复现，数据经 scp 回传本机归档
 - **基线**: tests/run.sh --single 434/434（本机）；Linux ASan 431/434；Windows 427/435（详见 §5）
@@ -11,11 +11,11 @@
 | 项目 | 数量 |
 |------|------|
 | 覆盖测试模块 | lang/c/jit/（trace_recorder / trace_compiler / trace_compiler_arm64 / emitters）+ vm.cc（InstJump 热点 / do_hot_Jump / HandleJitSideExit）+ CLI 选项解析 |
-| JIT 测试用例 | 30 个（tests/jit/：16 蓝军 + 6 开发者 OOP + 8 本阶段新增） |
+| JIT 测试用例 | 30 个（tests/jit/：16 审计方 + 6 开发者 OOP + 8 本阶段新增） |
 | 跨平台 | 3 平台 × 30 测试 disable-vs-default 对照 + 完整回归 + `--jit-dump` |
 | 发现的 JIT/CLI 缺陷 | 3 个（Issue #6 高 / #7 致命 / #8 高） |
 | SPEC 歧义点 | 0 |
-| 蓝军已验收 | 0（3 个均 open，待开发者修复） |
+| 审计方已验收 | 0（3 个均 open，待开发者修复） |
 
 **核心结论**：JIT 在 3 平台上均会生成 x86-64 / ARM64 机器码并正确执行纯算术循环，但存在 3 个真实缺陷：
 
@@ -45,7 +45,7 @@
 - **分类**: CLI 选项解析 bug
 - **源码证据**: `lang/cli/options.cc:299-301`（argp 传入 `arg="=disable"`，`strcmp` 不匹配）
 - **平台范围**: **三平台全部复现**（macOS/Linux argp、Windows GetOptionsWin）。Windows 验证：`-j=disable` 下 `test_inline_threshold_exceed` 挂起（JIT 未禁用），`--jit=disable` 正常退出
-- **现象**: `-j=disable` 实际未禁用 JIT，JIT/解释器对照基线失效（曾误导蓝军把 Issue #7 误判为解释器 bug）
+- **现象**: `-j=disable` 实际未禁用 JIT，JIT/解释器对照基线失效（曾误导审计方把 Issue #7 误判为解释器 bug）
 
 ## 3. 本阶段全套测试用例集合
 
@@ -63,7 +63,7 @@
 | test_jit_boundary_loop.al | 循环边界 guard | 通过（三平台）|
 | test_jit_method_state_flip.al | OOP 方法状态翻转 | 通过（三平台）|
 
-既有 22 个（16 蓝军 + 6 开发者 OOP：test_jit_oop_{arg_call,basic,inherit,mro,multi_call}、test_jit_while_2000）均通过。
+既有 22 个（16 审计方 + 6 开发者 OOP：test_jit_oop_{arg_call,basic,inherit,mro,multi_call}、test_jit_while_2000）均通过。
 
 ## 4. 三平台 30 测试 disable-vs-default 对照（A 节核心数据）
 
@@ -146,10 +146,10 @@ JIT 专项审计在三平台完成。3 个缺陷（Issue #6/#7/#8）均真实存
 
 ### 验收状态
 
-Issue #6/#7/#8 当前均标记 **fixed，待蓝军验收**，尚未标记 resolved。蓝军独立完成三平台回归后，方可将
+Issue #6/#7/#8 当前均标记 **fixed，待审计方验收**，尚未标记 resolved。审计方独立完成三平台回归后，方可将
 对应 `tofix_issue_N.md` 重命名为 `tofix_issue_N_resolved.md` 并更新汇总状态。
 
-## 11. 蓝军验收结果（2026-08-21）
+## 11. 审计方验收结果（2026-08-21）
 
 ### 验收状态
 
@@ -185,4 +185,4 @@ Issue #6/#7/#8 当前均标记 **fixed，待蓝军验收**，尚未标记 resolv
 
 所有之前 `jit=1`/`jit=124` 的测试在修复后均变为 `jit=0`（三平台通过）。
 新增 `test_guard_cmp_flip_at_record.al`（M=1000 录制期翻转）三平台通过。
-JIT 测试总数 30→33（含蓝军新增 `test_guard_cmp_flip_at_record.al` 及开发者新增 `test_runtime_method_once.al`、`test_runtime_global_method.al`）。
+JIT 测试总数 30→33（含审计方新增 `test_guard_cmp_flip_at_record.al` 及开发者新增 `test_runtime_method_once.al`、`test_runtime_global_method.al`）。

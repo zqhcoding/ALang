@@ -1,4 +1,4 @@
-# #172 — [gc 现场排查工具] Windows TRAP=1 churn（反复创建并丢弃对象）金丝雀捕获槽位覆写 + 后续 AV（access violation，访问违例）
+# #172: [gc 现场排查工具] Windows TRAP=1 churn（反复创建并丢弃对象）金丝雀捕获槽位覆写 + 后续 AV（access violation，访问违例）
 
 - **分类**: VM/GC 内存安全（Windows 专属）× 现场排查工具
 - **风险**: 高。金丝雀的输出证明确实存在越界写；trap 工具在 Windows 上不可用

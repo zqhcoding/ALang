@@ -1,8 +1,8 @@
 # tofix Issue #56: 故障协程 .result 幂等重抛 + 无人观察语义/状态表现写入 SPEC
 
-- 红方修复：2026-09-14（按 issue 定案建议 1/2/3 实施完成）
+- 开发方修复：2026-09-14（按 issue 定案建议 1/2/3 实施完成）
 - 对应 issue：`issue_56_coro_fault_visibility_20260913.md`（中，协程异常传播契约 + spec-ambiguous A9）
-- 状态：tofix（待蓝军验收）
+- 状态：tofix（待审计方验收）
 
 ## 根因（形态 a）
 

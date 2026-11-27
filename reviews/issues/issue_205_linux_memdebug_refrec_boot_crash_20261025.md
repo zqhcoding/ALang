@@ -6,7 +6,7 @@
   工具链（#191 系列的引用核对方法）在 Linux release 不可用**，而 Linux 是权威泄漏门禁
   平台；`AL_REF_REC=0` 可绕过（已验证），但该开关的存在意义（默认开启）被破坏）
 - **日期**：2026-10-25
-- **状态**: resolved（2026-10-27 蓝军验收通过：纯净 Release 实机 AL_MEM_DEBUG=1 mem_control rc=0；状态行 2026-11-16 审计对齐）
+- **状态**: resolved（2026-10-27 审计方验收通过：纯净 Release 实机 AL_MEM_DEBUG=1 mem_control rc=0；状态行 2026-11-16 审计对齐）
 
 ## 观测行为（实测，Linux x86_64 释放构建 2bb77e7a 同源码）
 
@@ -43,7 +43,7 @@ GcRef 经 LTO 生成 `.part/.lto_priv` 克隆，Linux x86_64 -O3 默认省略帧
 沿链向上遍历时读到垃圾「帧指针」并解引用，fault 地址 0x9。注释自述「RA(1) is best effort」，
 但 best-effort 的前提是**不崩**：无帧指针时结果不是噪声，而是 SIGSEGV。
 
-## 修复方向（红方参考）
+## 修复方向（开发方参考）
 
 - 该源文件（或捕获路径函数）以 `__attribute__((optimize("no-omit-frame-pointer")))`
   标注，或在构建配置中为 memdbg.cc 单独加 `-fno-omit-frame-pointer`；

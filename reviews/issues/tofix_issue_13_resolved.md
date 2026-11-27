@@ -1,8 +1,8 @@
 # tofix Issue #13: 尾点浮点 `5.` 词法期拒绝（invalid float literal）
 
-- **红方修复**：2026-09-10
+- **开发方修复**：2026-09-10
 - **对应 issue**：`issue_13_trailing_dot_float_misaccept_20260909.md`（中，词法/解析静默误收）
-- **状态**：tofix（待蓝军验收）
+- **状态**：tofix（待审计方验收）
 
 ## 根因
 

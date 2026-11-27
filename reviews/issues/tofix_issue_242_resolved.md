@@ -1,6 +1,6 @@
-# tofix_issue_242 — 嵌套图调用 SIGSEGV
+# tofix_issue_242: 嵌套图调用 SIGSEGV
 
-- **状态**: tofix（2026-11-03 止血落树，待蓝军验收）
+- **状态**: tofix（2026-11-03 止血落树，待审计方验收）
 - **登记日期**: 2026-11-02
 - **关联**: `issue_242_nested_graph_sigsegv_20261102.md`；守卫 `tests/graph/test_graph_nested_reject.al`
 - **范围说明**: 本单为止血（编译期拒绝 + 指导性错误）；图上下文传递的完整实现

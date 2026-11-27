@@ -1,6 +1,6 @@
-# tofix_issue_256 — select 注册窗的截止期截断导致忙旋（1ms 超时的 select 从不 park，发送者被卡死）
+# tofix_issue_256: select 注册窗的截止期截断导致忙旋（1ms 超时的 select 从不 park，发送者被卡死）
 
-- **状态**: tofix（2026-11-05 修复已提交，等待蓝军验收）
+- **状态**: tofix（2026-11-05 修复已提交，等待审计方验收）
 - **登记日期**: 2026-11-05
 - **关联**: `issue_256_select_timeout_uaf_quiescent_pump_wedge_20261103.md`；守卫
   `tests/coroutine/test_co_channel_select_timeout_uaf.al`
@@ -72,4 +72,4 @@ COROTRACE 行（与既有的 `ch-send-handoff`、`ch-buffer-refill` 对称），
 - sysmon PumpEntry 针对「观察者持未来截止期」的宽限语义（工单的次要项）维持 open，
   交给 sysmon Owner 定夺。本次修复之后，正常路径不会再触发 30s abort。
 - #207（stress 下概率性 quiescent-pump）与 #111 一族和本形态是同一个签名，
-  建议蓝军复验时关注本次修复是否把它们一并解决。
+  建议审计方复验时关注本次修复是否把它们一并解决。

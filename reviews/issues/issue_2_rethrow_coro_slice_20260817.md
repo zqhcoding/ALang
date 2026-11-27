@@ -1,10 +1,10 @@
-# Issue 2 — 裸 rethrow（`throw`）跨协程 slice 边界丢失异常值
+# Issue 2: 裸 rethrow（`throw`）跨协程 slice 边界丢失异常值
 
 - **问题编号**: 2
 - **问题分类**: 虚拟机运行时bug（异常处理 × 协程调度交互）
 - **风险等级**: 高（裸 rethrow 在循环内多次触发即产生错误的 `SlotInvalid` catch 值，且错误信息「used before initialization」误导用户以为是变量未初始化问题；仅当迭代数超过某指令数边界才复现，属隐蔽状态损坏）
 - **日期**: 2026-08-17
-- **状态**: **resolved**（2026-08-19 蓝军验收通过；见 tofix_issue_2_resolved.md）
+- **状态**: **resolved**（2026-08-19 审计方验收通过；见 tofix_issue_2_resolved.md）
 
 ## SPEC 中预期行为引用
 
@@ -25,7 +25,7 @@ SPEC 预期：裸 rethrow 抛出的值应与原始异常值一致，外层 `catc
 
 这是**指令数边界相关**的状态损坏：迭代次数决定是否会跨 slice，因此不同程序在 12~40 次迭代间随机复现。
 
-## 修复方案（附补丁，蓝军验证过）
+## 修复方案（附补丁，审计方验证过）
 
 将 `thrownValue` 与 `exceptionHandlers` 一样持久化到 `HeapFrame`，跨 slice 保存/恢复：
 
@@ -67,7 +67,7 @@ SPEC 预期：裸 rethrow 抛出的值应与原始异常值一致，外层 `catc
        Upvalue *uv = hf->openUpvalues;
 ```
 
-验证记录（蓝军完整测试）：
+验证记录（审计方完整测试）：
 
 | 场景 | 修复前 | 修复后 |
 |------|--------|--------|
@@ -116,5 +116,5 @@ for i : range(20) {
 ## 备注
 
 - 根因同时覆盖非协程路径？`RouteEvalException` 同步处理无 slice 边界，不受影响。
-- 蓝军已按用户指示回退全部实现改动（避免与开发者并行 v0.2 Unicode 特性冲突）；修复补丁见上文「修复方案」章节，供开发者合入。
+- 审计方已按用户指示回退全部实现改动（避免与开发者并行 v0.2 Unicode 特性冲突）；修复补丁见上文「修复方案」章节，供开发者合入。
 - `tests/gc/mem_suite/src/mem_gc_exception_rethrow.al`（300000 次裸 rethrow 循环）在修复后将转正，当前因同一根因失败。

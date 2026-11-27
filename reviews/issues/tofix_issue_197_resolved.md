@@ -1,6 +1,6 @@
-# tofix_issue_197 — 主协程停泊时帧栈残留数据的清扫（红方处置）
+# tofix_issue_197: 主协程停泊时帧栈残留数据的清扫（开发方处置）
 
-- **状态**: tofix（待蓝军验收）
+- **状态**: tofix（待审计方验收）
 - **处置日期**: 2026-10-24（修复合入主干 2026-10-22）
 - **修复提交**: `8d9f2557`（fix(vm): sweep dead frame residue out of parked coroutine stacks）
 

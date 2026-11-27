@@ -1,5 +1,5 @@
 #!al
-# Blue-team GC test: element reference-count churn on container clear /
+# Audit-side GC test: element reference-count churn on container clear /
 # reassignment. Replacing/clearing elements must GcUnref the old element
 # Slots (and drop string refs). AL_GC_THRESHOLD=1 forces Collect between
 # operations; an unbalanced RC shows up as double-free or premature free.

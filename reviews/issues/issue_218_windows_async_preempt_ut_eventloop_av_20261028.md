@@ -1,4 +1,4 @@
-# 218 — [vm/UT/Windows] async_preempt UT 在 Windows 的单函数 VM 生命周期命中事件环定时器派发 AV（DispatchFiringTimers 域）
+# 218: [vm/UT/Windows] async_preempt UT 在 Windows 的单函数 VM 生命周期命中事件环定时器派发 AV（DispatchFiringTimers 域）
 
 - **类别**: VM / 事件环（Windows）/ C++ UT
 - **风险**: 中（新 UT 首次在 Windows 驱动"codes-vector ctor + Run(args) 单函数模式 + 观测者线程"生命周期即确定性 AV；同域嫌疑 = #214 的 Windows 定时器/抢占脆弱面；阻塞该 UT 的 Windows 覆盖臂）

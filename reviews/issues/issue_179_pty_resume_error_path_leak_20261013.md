@@ -1,11 +1,11 @@
-# 179 — [native/pty] pty read/readBytes 恢复错误路径泄漏 PtyAsyncContext（throw 绕过释放）
+# 179: [native/pty] pty read/readBytes 恢复错误路径泄漏 PtyAsyncContext（throw 绕过释放）
 
 - **问题编号**: 179
 - **问题分类**: 原生模块资源生命周期（pty 恢复错误路径 × throw 豁口）
 - **风险等级**: 低-中（每次 poll/read 失败泄漏 ctx（约 100B 级）+ errorMsg（strdup ~30B）。仅协程上下文 pty I/O 错误路径触发，频度低，但与 AGENTS.md 泄漏门禁零豁免纪律相悖）
 - **日期**: 2026-10-13
-- **状态**: resolved（2026-10-13 红军修复：单内三站点 + 同族扫查新增三站点（os.system / fs.writeFile / fs.copyFile）一并收口；守卫 `tests/ut/resume_free/` 红/绿双验；详见 tofix_issue_179_resolved.md。2026-10-13 蓝军验收通过：守卫复跑绿 + 聚焦回归 210/210/210/154 与声明一致 + 独立全量扫查无残余豁口）
-- **发现路径**: 蓝军逐提交审计中核对 `e77e2731`（Windows readBytes 补齐）与 POSIX 臂的契约对齐时发现同族站点未同步
+- **状态**: resolved（2026-10-13 红军修复：单内三站点 + 同族扫查新增三站点（os.system / fs.writeFile / fs.copyFile）一并收口；守卫 `tests/ut/resume_free/` 红/绿双验；详见 tofix_issue_179_resolved.md。2026-10-13 审计方验收通过：守卫复跑绿 + 聚焦回归 210/210/210/154 与声明一致 + 独立全量扫查无残余豁口）
+- **发现路径**: 审计方逐提交审计中核对 `e77e2731`（Windows readBytes 补齐）与 POSIX 臂的契约对齐时发现同族站点未同步
 
 ## 现象（静态证据，代码路径确定）
 

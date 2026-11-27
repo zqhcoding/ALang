@@ -1,4 +1,4 @@
-# Issue #297 — [graph/编译器] 裸注解图参数编译 SIGSEGV（fault addr 0x0）
+# Issue #297: [graph/编译器] 裸注解图参数编译 SIGSEGV（fault addr 0x0）
 
 - **类目**：graph（编译器）/ 崩溃
 - **风险**：高（默认构建即崩；`tests/graph` 为默认套件常驻类目，崩溃可稳定复现）

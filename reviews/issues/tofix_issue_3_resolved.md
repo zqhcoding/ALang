@@ -1,4 +1,4 @@
-# Issue 3 — 后缀 `<:`（`expr <:`）触发编译器 SEGV — 【tofix】
+# Issue 3: 后缀 `<:`（`expr <:`）触发编译器 SEGV: 【tofix】
 
 - **问题编号**: 3
 - **分类**: 语法解析健壮性（非法输入导致段错误）
@@ -27,7 +27,7 @@
 
 ## 修复内容
 
-按问题单附带的蓝军补丁合入 `ParseStdCinCout()`：在 `ParseExpr()` 返回 null 时报告清晰错误并退出：
+按问题单附带的审计方补丁合入 `ParseStdCinCout()`：在 `ParseExpr()` 返回 null 时报告清晰错误并退出：
 
 ```cpp
 StmtPtr Parser::ParseStdCinCout() {

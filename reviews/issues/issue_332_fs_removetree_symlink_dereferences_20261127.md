@@ -1,9 +1,9 @@
 # Issue #332: [stdlib/fs·高] removeTree 对根部符号链接做 realpath 解引用后整树删除链接目标
 
-- **分类**: 标准库 fs 模块（FsRemoveTree 路径解析 × 符号链接语义）
-- **风险**: 高（真实数据损毁事故已发生两次：下游仓库测试夹具清理 /tmp 下与真实 checkout 同名的路径时，经指向真实 checkout 的符号链接把整个 checkout 删除）
-- **日期**: 2026-11-27
-- **状态**: open
+- 分类: 标准库 fs 模块（FsRemoveTree 路径解析 × 符号链接语义）
+- 风险: 高（真实数据损毁事故已发生两次：下游仓库测试夹具清理 /tmp 下与真实 checkout 同名的路径时，经指向真实 checkout 的符号链接把整个 checkout 删除）
+- 日期: 2026-11-27
+- 状态: open
 
 ## 现象
 
@@ -18,8 +18,8 @@ output/bin/al tests/SPEC/16_stdlib_modules/7_fs/test_fs_removetree_symlink.al
 # /tmp/spec_removetree_link_victim 已不存在；/tmp/spec_removetree_link 链接保留
 ```
 
-红 guard 用例：`tests/SPEC/16_stdlib_modules/7_fs/test_fs_removetree_symlink.al`（当前
-red，修复落地后应转绿）。
+RED 守卫用例：`tests/SPEC/16_stdlib_modules/7_fs/test_fs_removetree_symlink.al`（当前
+RED，修复落地后应转绿）。
 
 ## 根因方向
 
@@ -44,4 +44,4 @@ symlinks"）。对比之下 `FsRemoveFile` 按 POSIX unlink 语义只删链接�
 `FsRemoveTree` 对根部符号链接拒绝并抛出带目标路径的明确错误（Python
 `shutil.rmtree` 的先例：Cannot call rmtree on a symbolic link），或按 `removeFile`
 语义仅摘除链接本身；倾向拒绝（显式失败优于静默改语义，调用方可显式改用 removeFile）。
-修复后本 issue 的红 guard 用例应转绿；`FsCopyTree` 目标侧的同类防护随本批一并评估。
+修复后本 issue 的 RED 守卫用例应转绿；`FsCopyTree` 目标侧的同类防护随本批一并评估。

@@ -1,4 +1,4 @@
-# Issue #314 — [编译器/高] 类体成员访问初始化器把末段泄漏进必填属性表：零参构造报 "initializer must provide value for attribute 'CAP'"
+# Issue #314: [编译器/高] 类体成员访问初始化器把末段泄漏进必填属性表：零参构造报 "initializer must provide value for attribute 'CAP'"
 
 - **分类**: 编译器（类符号池 × 构造点必填检查）
 - **风险**: **高**（类体 `cap = lib.CAP` / `caps = [lib.CAP]` 形态零参构造确定性失败；AUI ut_caps_gate 两类命中）

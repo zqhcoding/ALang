@@ -1,7 +1,7 @@
 # Issue #53: 全部 return 路径位于 if 内（无尾部 return）的函数缺隐式 void return——调用方栈下溢
 
 - **日期**: 2026-09-13
-- **状态**: resolved（2026-09-15 蓝军验收通过；见 `tofix_issue_53_resolved.md`）
+- **状态**: resolved（2026-09-15 审计方验收通过；见 `tofix_issue_53_resolved.md`）
 - **严重度**: 高
 - **类别**: 编译器正确性（隐式 return 判定）
 - **发现途径**: 阶段 5 作用域/函数/控制流专项，实现审计假设 P0-3
@@ -49,7 +49,7 @@ b = MaybeOne(false)   # rc=1  RuntimeError: stack is empty. fail to store local.
 就会在生产环境崩溃。报错（stack is empty / fail to store local）与真实根因（缺
 隐式 return）完全无关。
 
-## 修复方案建议（蓝军仅建议，不合入）
+## 修复方案建议（审计方仅建议，不合入）
 
 `IsReturnLikeInst` 的判定需确认该 return 指令位于函数体顶层语句序列的末尾。例如
 编译函数体时记录「顶层最后一条语句是否为 return 类语句」，而不是看指令流末字节。

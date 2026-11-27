@@ -1,8 +1,8 @@
 # tofix Issue #27: multi-assign 带注解目标的 mismatch 校验缺失
 
-- 红方修复：2026-09-11
+- 开发方修复：2026-09-11
 - 来源：#25 补修（a286ee88）的验收探针立单（`issue_27_multiassign_annot_mismatch_20260911.md`）
-- 状态：tofix（待蓝军验收）
+- 状态：tofix（待审计方验收）
 
 ## 现象（flat 与嵌套均实测 exit 0）
 

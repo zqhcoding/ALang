@@ -1,8 +1,8 @@
-# Issue #69 — dict/set 未拒绝嵌套 list 键/元素（SPEC §18.6 明文 TypeError），身份 hash 下键变异后条目无法找回
+# Issue #69: dict/set 未拒绝嵌套 list 键/元素（SPEC §18.6 明文 TypeError），身份 hash 下键变异后条目无法找回
 
 - **分类**: VM / 容器语义
 - **日期**: 2026-09-17
-- **状态**: **resolved**（2026-09-18 红方修复合入 2599f701；2026-09-19 蓝军验收通过，守卫转正，见 tofix_issue_69_resolved.md）
+- **状态**: **resolved**（2026-09-18 开发方修复合入 2599f701；2026-09-19 审计方验收通过，守卫转正，见 tofix_issue_69_resolved.md）
 - **风险等级**: 中
 
 ## 波及范围补记（2026-09-19，Windows 实机门槛期间发现）

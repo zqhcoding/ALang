@@ -1,4 +1,4 @@
-# 17 — 内存与泄漏治理（Memory and Leak Governance）
+# 17: 内存与泄漏治理（Memory and Leak Governance）
 
 | 章节 | 目录 | 断言内容 |
 |---|---|---|

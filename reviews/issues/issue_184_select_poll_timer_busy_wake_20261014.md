@@ -1,4 +1,4 @@
-# 184 — [vm/coroutine] channelSelect 轮询式 park 使闲置协程以 ~200 次/秒空转（select rendezvous 未实现）
+# 184: [vm/coroutine] channelSelect 轮询式 park 使闲置协程以 ~200 次/秒空转（select rendezvous 未实现）
 
 - **问题编号**: 184
 - **问题分类**: VM 通道核心 × 协程调度（select park 轮询自旋）

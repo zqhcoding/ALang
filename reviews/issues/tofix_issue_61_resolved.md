@@ -1,8 +1,8 @@
 # tofix Issue #61 resolved: socket tcpListen/udpBind 裸 PTR 句柄改为 GC 容器句柄（finalizer + 注册表扫除）
 
-- **红方修复**: 2026-09-15
+- **开发方修复**: 2026-09-15
 - **对应 issue**: `issue_61_socket_ctx_no_finalize_20260915.md`（低-中，原生模块资源生命周期）
-- **状态**: resolved（2026-09-16 蓝军验收通过）
+- **状态**: resolved（2026-09-16 审计方验收通过）
 
 ## 方案（issue 修复建议案 1「统一容器路径」+ 语言调研定案）
 
@@ -24,7 +24,7 @@ GC 对象并配 finalizer"，裸指针属反模式。退出清理的两条路线
 | `tests/socket/test_hold_listener_exit.al` `test_hold_udp_exit.al` | 注释更新为 0 泄漏守卫契约 |
 | `tests/socket/test_handle_container_semantics.al` | 新增 assert 固定测试：容器形态、fire-and-forget（20000 次分配 churn（反复创建并丢弃对象）后连接仍成）、udp 往返、双关幂等、关后使用（OSError/TypeError）、非句柄拒绝、close 释放 fd（同端口可重绑）、双形态持有至退出 |
 
-## 红方验证记录
+## 开发方验证记录
 
 - macOS（release）：全量 `bash tests/run.sh` 846/846，0 失败；ASan 构建下
   socket/coroutine/gc 直跑 0 真实失败（2 项 rc=1 为 `.expected` 输出比对型）。
@@ -35,7 +35,7 @@ GC 对象并配 finalizer"，裸指针属反模式。退出清理的两条路线
 - 下游 freeloop 审计：全部 `.al` 仅用 `socket.dnsResolve` 与 `http.serve`，无
   tcpListen/udpBind 系句柄用法，零适配。
 
-## 蓝军验收（2026-09-16）
+## 审计方验收（2026-09-16）
 
 1. 代码审核通过：udpBind 容器 + `SocketUdpFinalize` 双路径（GC 回收/ReleaseAll）覆盖；tcpListen 注册表方案与 fire-and-forget 语义自洽（挂 finalize 会在首次 GC 误关 fd，注册表加命名空间幂等 `__finalize` 才是正解）；`udpClose` 幂等并取消挂起定时器；`udpRecvFrom` 改普通 `CoroBlock`，避免 per-frame cleanup 与 finalizer 双重释放。三处坑位注释齐备。
 2. SPEC §12.3 同步核对：容器语义/生命周期节与实现一致，五 API 签名/异常/用例重写完整。

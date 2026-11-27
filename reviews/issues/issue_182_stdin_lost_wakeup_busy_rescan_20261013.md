@@ -1,4 +1,4 @@
-# 182 — [vm/coroutine] 忙碌主循环下 stdin 唤醒丢失（fd 饥饿）：channelSelect 忙重扫绕过全部 fd 交付路径
+# 182: [vm/coroutine] 忙碌主循环下 stdin 唤醒丢失（fd 饥饿）：channelSelect 忙重扫绕过全部 fd 交付路径
 
 - **问题编号**: 182
 - **问题分类**: VM 事件循环 × 协程 I/O 唤醒（丢失唤醒 / fd 饥饿）

@@ -1,10 +1,10 @@
-# Issue 7 — JIT `GUARD_CMP` 未在分支条件翻转时 side-exit，循环内 `if` body 被永久跳过
+# Issue 7: JIT `GUARD_CMP` 未在分支条件翻转时 side-exit，循环内 `if` body 被永久跳过
 
 - **问题编号**: 7
 - **问题分类**: JIT 正确性 bug（trace guard / side-exit 失效）
 - **风险等级**: **致命**。任何「循环内含 `if` 分支且条件在 trace 录制后翻转」的程序，body 会被静默永久跳过，结果错误且无报错。这覆盖了相当大一类真实程序（带状态翻转或相位切换的热循环）。
 - **日期**: 2026-08-19
-- **状态**: **resolved**（2026-08-21 蓝军三平台验收通过）
+- **状态**: **resolved**（2026-08-21 审计方三平台验收通过）
 - **来源**: 编写 Stage 2 JIT 专项测试 P0 测试 `test_guard_type_fail` 时发现：循环内 `if i == M { v = <new> }` 在 M >= kHotThreshold(1000) 后赋值丢失
 
 ## SPEC 中预期行为引用
@@ -48,7 +48,7 @@ Trace IR (arm64, codeIndex=0 loopStartPc=6):
 - `lang/c/jit/trace_compiler.cc`（x86-64 同逻辑）；
 - `lang/c/vm/vm.cc` `HandleJitSideExit`（side-exit 入口）：pc 回填是否指向 if body 入口而非下一条指令。
 
-蓝军未深入编译器内部定位到具体行（属开发者修复职责），但 IR dump 明确指向 `[5] GUARD_CMP` 节点失效。
+审计方未深入编译器内部定位到具体行（属开发者修复职责），但 IR dump 明确指向 `[5] GUARD_CMP` 节点失效。
 
 ## 复现实验（2026-08-19，release binary，macOS arm64）
 
@@ -92,10 +92,10 @@ M=1000 的无限循环是同一 bug 在「录制期翻转」路径下的另一�
 
 - 循环内 `if` 分支条件在 trace 录制后翻转时，body 被静默跳过，无报错，结果完全错误。
 - 若翻转点恰为录制迭代（M=1000），程序进入无限循环（更严重，CPU 100% 占用）。
-- 蓝军 Stage 2 的 P0 测试 `test_guard_type_fail` / `test_guard_cmp_evict` 直接暴露此 bug（预期失败，作为回归守卫保留）。
-- 此 bug 与 Issue #6（`-j=disable` 失效）叠加，曾导致蓝军误判为「解释器 bug」并耗费大量排查时间。修复 Issue #6 之后才定位到 JIT。
+- 审计方 Stage 2 的 P0 测试 `test_guard_type_fail` / `test_guard_cmp_evict` 直接暴露此 bug（预期失败，作为回归守卫保留）。
+- 此 bug 与 Issue #6（`-j=disable` 失效）叠加，曾导致审计方误判为「解释器 bug」并耗费大量排查时间。修复 Issue #6 之后才定位到 JIT。
 
-## 修复方案（蓝军定位，待开发者实现）
+## 修复方案（审计方定位，待开发者实现）
 
 1. 审查 `GUARD_CMP`（IR op=32）在 `trace_compiler_arm64.cc` / `trace_compiler.cc` 的发射逻辑：确认比较后条件分支的方向（taken=side-exit vs fall-through=continue trace）是否正确，以及 side-exit 目标 `exitId` 是否对应正确的 `pc`（if body 入口 vs 比较下一条）。
 2. 验证 `HandleJitSideExit`（`vm.cc:8130`）回填的 `pc` 是否让解释器从 if 比较处重新执行（从而正确进或不进 body），而非跳过比较。
@@ -108,7 +108,7 @@ M=1000 的无限循环是同一 bug 在「录制期翻转」路径下的另一�
 
 ## 备注
 
-- 蓝军已按纪律不改 ALang 实现；定位到 IR 节点级别，具体修复行待开发者。
+- 审计方已按纪律不改 ALang 实现；定位到 IR 节点级别，具体修复行待开发者。
 - 此 bug 严重程度高于 Issue #6；建议优先修复。
 - 修复 Issue #6（`-j=disable`）是验证与回归本 bug 的前提，否则禁用 JIT 的对照基线本身失效。
 
@@ -127,4 +127,4 @@ fall-through 还是 jump 路径。条件在后续迭代翻转时，guard 因此�
 
 验证结果：Linux release 与 Windows ASan 下 JIT 测试全部通过；
 `test_guard_cmp_flip_int`、`test_guard_int_to_str`、`test_guard_type_fail`、`test_jit_nested_guard` 均 exit 0。
-状态更新为 resolved；蓝军三平台验收通过（2026-08-21）。
+状态更新为 resolved；审计方三平台验收通过（2026-08-21）。

@@ -1,9 +1,9 @@
-# Issue #223 — [vm/现场排查/单 worker] 看门狗 abort dump 缺 dladdr 符号化帧：AL_CO_MAXPROCS=1 确定性触发（红方现场排查批次的自守卫捕获）
+# Issue #223: [vm/现场排查/单 worker] 看门狗 abort dump 缺 dladdr 符号化帧：AL_CO_MAXPROCS=1 确定性触发（开发方现场排查批次的自守卫捕获）
 
 - **分类**: 运行时（crash dump 现场排查与帧符号化）/ 单 worker 调度形态
 - **风险**: **中高**（现场排查的自足性在单 worker 形态整体退化：真实崩溃发生在单 worker 主机或部署上时，
   dump 退化成只有裸地址的清单，离线符号化的完整流程依赖二进制文件在场；检测层没有损失，新守卫按设计拦截了退化）
-- **日期**: 2026-10-29（蓝军验收会话发现）
+- **日期**: 2026-10-29（审计方验收会话发现）
 - **状态**: resolved（三方面全部完成：Linux 指纹段、suspend-capture 的 sym 行、单 worker no-fire 的
   结构性结案，双平台守卫绿，见文末当日节）
 - **关联**: `5ce84806`（现场排查自足特性本体）/ `95f32259`（自守卫）/ #219（四份 dump 的行级定案依赖同一符号化通道）
@@ -32,7 +32,7 @@ straggler（长时间不到达安全点的协程）并产出 abort dump。该 du
 slab ops / CENSUS+SWEEPLIVE-SCAN），唯独没有任何 `sym ` 符号化帧行；
 `dump.find("(in al)")` 同样为空。
 
-套件内表现（2026-10-29 蓝军 `--fresh` 全量）：主轮 PASS、single-worker 轮
+套件内表现（2026-10-29 审计方 `--fresh` 全量）：主轮 PASS、single-worker 轮
 FAIL（1186 轮中的唯一失败）。守卫按设计拦住了退化。
 
 ## 影响
@@ -44,7 +44,7 @@ FAIL（1186 轮中的唯一失败）。守卫按设计拦住了退化。
 
 ## 根因方向
 
-`5ce84806` 的帧捕获与符号化路径在单 worker 形态下未产出候选帧集合（待红方
+`5ce84806` 的帧捕获与符号化路径在单 worker 形态下未产出候选帧集合（待开发方
 定位。嫌疑方向：straggler 的挂起点在主执行器线程时，backtrace 采集分支被跳过；
 或者 dladdr 解析在 alt-stack 处理器上下文内的行为不同。selftest 段（非看门狗
 abort 路径）的 dump 各段齐全，说明退化仅限帧采集与符号化这一条链路）。
@@ -58,7 +58,7 @@ AL_CO_MAXPROCS=1 output/bin/al tests/gc/test_gc_forensics_dump_selfsufficiency.a
 output/bin/al tests/gc/test_gc_forensics_dump_selfsufficiency.al
 ```
 
-## 追加（2026-10-29 蓝军验收第二轮）：Linux 平台上现场排查自足能力完整缺失（非单 worker 专属）
+## 追加（2026-10-29 审计方验收第二轮）：Linux 平台上现场排查自足能力完整缺失（非单 worker 专属）
 
 Ubuntu 主机 Linux 门禁（2026-10-29，HEAD `06122eb8`）：
 
@@ -103,7 +103,7 @@ AL_CO_MAXPROCS=1 AL_VM_WATCHDOG_TIMEOUT=2 AL_VM_STRAGGLER_SIM_MS=9000 \
 以及 run.sh 报的 retry-after-failure 与跨轮 verdict（裁决结果）差异与此的关系。
 （这一轮不改变既有根因方向；单 worker 能否走到 2s 超时强杀是嫌疑核心。）
 
-## 2026-10-30 红方处置（Linux 指纹段与 suspend-capture 符号化补齐）
+## 2026-10-30 开发方处置（Linux 指纹段与 suspend-capture 符号化补齐）
 
 **第 1 项（Linux UUID，守卫在 Linux 始终失败）— resolved**：crash dump 的
 slide/UUID/module-map 段原本只有 Apple 平台实现（mach-o），Linux 的 dump 三段全缺。

@@ -1,7 +1,7 @@
 # Issue #60: waitGroup 对象进程退出时原生 WaitGroupData 泄漏（无退出收尾 GC/终化扫除）
 
 - **日期**: 2026-09-15
-- **状态**: resolved（2026-09-15 蓝军例外授权合入析构器修复，Linux LSan 终验 0 泄漏，基线对照复现也已核清；见 `tofix_issue_60_resolved.md`）
+- **状态**: resolved（2026-09-15 审计方例外授权合入析构器修复，Linux LSan 终验 0 泄漏，基线对照复现也已核清；见 `tofix_issue_60_resolved.md`）
 - **严重度**: 低
 - **类别**: VM 资源生命周期（进程退出路径 × 原生附属数据）
 - **发现途径**: 阶段 5 修复验收的 Linux LeakSanitizer 专项复验（macOS ASan 无泄漏检测能力，首次可见）

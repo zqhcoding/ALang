@@ -1,8 +1,8 @@
 # tofix Issue #59: spec-ambiguous 四项作用域/函数语义定案写入 SPEC
 
-- **红方修复**：2026-09-14（按 issue 定案建议落地：四项均按现状文档化）
+- **开发方修复**：2026-09-14（按 issue 定案建议落地：四项均按现状文档化）
 - **对应 issue**：`issue_59_scope_semantics_ambiguities_20260913.md`（低，SPEC 歧义打包单）
-- **状态**：tofix（待蓝军验收）
+- **状态**：tofix（待审计方验收）
 
 ## 内容
 

@@ -2,7 +2,7 @@
 
 - 修复: 2026-09-18（提交 `facde1e6`）
 - 对应 issue: `issue_72_spec_dict_odd_args_20260917.md`
-- 状态: resolved（2026-09-19 蓝军第二轮验收通过；首轮阻塞项 conv_int_str 性能回归与小幅数值漂移经 21a100d8 消除，A/B（两版本对照）复验通过）
+- 状态: resolved（2026-09-19 审计方第二轮验收通过；首轮阻塞项 conv_int_str 性能回归与小幅数值漂移经 21a100d8 消除，A/B（两版本对照）复验通过）
 
 ## 内容
 
@@ -14,7 +14,7 @@ SPEC §18.6 内部有两种说法：概览表「参数数量必须为偶数，�
 改动仅 SPEC 一行；实现不改动。守卫 `tests/builtin/test_dict_ctor.al`（既
 有，断言奇数参数抛错）保持通过。
 
-## 验证记录（红方）
+## 验证记录（开发方）
 
 - `output/bin/al --code` 探针：`dict(1)` 抛
   `TypeError: dict() requires even number of arguments (key-value pairs)`，

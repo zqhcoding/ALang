@@ -1,4 +1,4 @@
-# Issue #281 — [gc/mem_suite/中] exception_churn 的抛出值在两种模式下都不回收：rc/FULL 双模式 live 集线性增长至 ~96 万对象，套件的 PASS 是判据在短 span 上的盲区
+# Issue #281: [gc/mem_suite/中] exception_churn 的抛出值在两种模式下都不回收：rc/FULL 双模式 live 集线性增长至 ~96 万对象，套件的 PASS 是判据在短 span 上的盲区
 
 - 分类: 运行时（GC 与异常路径的引用记账、mem_suite 判据）：一个缺陷加一个判据盲区
 - 风险: 中。生产 rc 模式下，高频异常 churn（反复抛出并丢弃异常对象）会让内存慢性爬升，每次 throw/catch 泄漏约 2.4 个对象当量。FULL 门禁遇到同一问题时等「下轮重裁」，而重裁永不收敛。mem_suite 这个 case 的 PASS 判定因为 span 太短被跳过，属于盲区，不是真的干净。
@@ -52,7 +52,7 @@ HEAD `29e9586e` 与 11-08 门禁树 `b85af814`，相同 env、相同构建（rel
 - mem_suite 判据：exception_churn 的通过是盲区里的通过。#143 判据改造（live 下限）与
   短 span 跳过的组合对这个 case 没有覆盖，套件在这一项上的结论可信度存疑。
 
-## 根因方向（移交红方）
+## 根因方向（移交开发方）
 
 1. 定位持有链（首选）：与 #268 汇合，用 ASan 构建的 SWEEPLIVE-SCAN /
    REFREC 逐个 ref 核对，找出 rc=1 的持有者。嫌疑位置：thrownValue_ 的持久化（#2 修复
@@ -68,7 +68,7 @@ HEAD `29e9586e` 与 11-08 门禁树 `b85af814`，相同 env、相同构建（rel
 - 现存驱动：`tests/gc/mem_suite/src/mem_exception_churn.al`（套件 env 即复现；
   判据盲区使它在 release 独立运行时总是 PASS——用 ASan 构建加默认 600s 预算就能
   稳定暴露 FAIL_BUDGET 和 [SWEEPKEEP] 证据）；
-- 本单验收守卫（红方修复后转绿）：修复后的同一 case 在 rc/full 双模式下末态
+- 本单验收守卫（开发方修复后转绿）：修复后的同一 case 在 rc/full 双模式下末态
   round_live 回落到基线区间（参照同套件 dict_str_leak 等 case 的 bounded 包络），
   并且判据对短 span 高强度 case 的末态 live 上限判定完成实现。
 

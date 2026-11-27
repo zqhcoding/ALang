@@ -1,7 +1,7 @@
 # Issue #51: 循环体内嵌套/匿名函数中的 break/continue 跨 code object 破坏外层指令流
 
 - **日期**: 2026-09-13
-- **状态**: resolved（2026-09-15 蓝军验收通过。见 `tofix_issue_51_resolved.md`）
+- **状态**: resolved（2026-09-15 审计方验收通过。见 `tofix_issue_51_resolved.md`）
 - **严重度**: 高
 - **类别**: 编译器正确性（loop patching × 嵌套函数）
 - **发现途径**: 阶段 5 作用域/函数/控制流专项，实现审计假设 P0-1
@@ -55,7 +55,7 @@ for x : [1,2,3] { g = function() { break } }
 与真实错误无关（指向首条语句），错误类型（IndexError: constant pool）误导排障，且
 崩溃点与缺陷点完全分离。守卫期望终态固定为编译期拒绝。
 
-## 修复方案建议（蓝军仅建议，不合入）
+## 修复方案建议（审计方仅建议，不合入）
 
 1. 最小修复：`CompileBreak`/`CompileContinue` 增加「循环栈非空，且
    `innermostLoopCodeIndex == CurrentCodeIndex()`」校验，否则走既有

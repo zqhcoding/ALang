@@ -1,6 +1,6 @@
-# tofix_issue_245 — list.unique() 按字符串形式去重，跨类型误合并
+# tofix_issue_245: list.unique() 按字符串形式去重，跨类型误合并
 
-- **状态**: tofix（2026-11-02 修复落树，待蓝军验收）
+- **状态**: tofix（2026-11-02 修复落树，待审计方验收）
 - **登记日期**: 2026-11-02
 - **关联**: `issue_245_list_unique_tostring_dedup_20261102.md`；守卫 `tests/SPEC/9_list/7_methods/18_unique/test_method_unique.al`（跨类型组新增）
 

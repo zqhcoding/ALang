@@ -1,4 +1,4 @@
-# Issue #299 — [vm/teardown] `~VM → CleanupCoroNativeContexts` 释放非本分配指针（libmalloc abort）：stdout resume state 双重释放族，宿主 TUI 应用退出路径触发
+# Issue #299: [vm/teardown] `~VM → CleanupCoroNativeContexts` 释放非本分配指针（libmalloc abort）：stdout resume state 双重释放族，宿主 TUI 应用退出路径触发
 
 - **类目**：vm（退出清理 × stdout resume state 生命周期）/ 崩溃（abort）
 - **风险**：**高**，进程在退出期 abort（异常终止）。触发方为宿主 TUI 应用（外部仓），当日有两份同签名

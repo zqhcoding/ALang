@@ -1,4 +1,4 @@
-# Issue #315 — [缓存指纹/中] CompilerBuildId 只哈希 opcode 表：不改 opcode 的编译器行为变更留下静默陈旧缓存
+# Issue #315: [缓存指纹/中] CompilerBuildId 只哈希 opcode 表：不改 opcode 的编译器行为变更留下静默陈旧缓存
 
 - **分类**: 编译器缓存（.alc 有效性指纹覆盖面）
 - **风险**: **中**（编译器行为变更后，下游既有 `.alc` 不失效，按旧字节码派生

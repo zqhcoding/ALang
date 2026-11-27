@@ -1,4 +1,4 @@
-# tofix_issue_115 — 单 worker+stress 下 mn_chaos 计数冻结
+# tofix_issue_115: 单 worker+stress 下 mn_chaos 计数冻结
 
 - **原定性**: worker 提前异常死亡 + 共享 dict RMW 丢更新（2026-10-01 升级
   为"单线程语义正确性损坏"）。
@@ -19,8 +19,8 @@
 - **验证**: 单 worker+stress 探针 2/5 → **0/5**（守卫 8 连跑全过，计数
   分布健康 c≈1360-1440）；默认并行模式 ×3 全过；迭代总量与 faults 计数
   与修复前 PASS 轮一致（faults=3）。
-- **状态**: tofix（待蓝军验收）
-- **蓝军验收（2026-10-02）**: resolved。反转论证严格复核通过——单 worker 单线程
+- **状态**: tofix（待审计方验收）
+- **审计方验收（2026-10-02）**: resolved。反转论证严格复核通过——单 worker 单线程
   ≠ 跨协程指令级顺序，stress 微切片可在 RMW 序列中间切换（与 Go 单线程多
   goroutine RMW 竞态同构），测试自注 advisory 语义在案，原「顺序语义损坏」定性
   作废；排查链条（快速失败轮/异常通道完好/确定性冻结快照）自洽。独立验证：

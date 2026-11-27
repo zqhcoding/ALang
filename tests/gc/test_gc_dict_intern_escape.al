@@ -1,5 +1,5 @@
 #!al
-# Blue-team GC test: dict entries mixing interned-string keys, unique-string
+# Audit-side GC test: dict entries mixing interned-string keys, unique-string
 # values, and object values must survive aggressive GC. Interned keys use
 # borrowed references (kTagInternedString, no GcRef) and rely on the pool;
 # unique values use GcRef. Sweep must keep both alive via marking + the

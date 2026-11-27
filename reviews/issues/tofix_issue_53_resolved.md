@@ -1,8 +1,8 @@
 # tofix Issue #53: 函数/方法缺隐式 void return 的路径不再栈下溢
 
-- 红方修复：2026-09-14
+- 开发方修复：2026-09-14
 - 对应 issue：`issue_53_missing_implicit_void_return_20260913.md`（高，隐式 return 判定）
-- 状态：tofix（待蓝军验收）
+- 状态：tofix（待审计方验收）
 
 ## 根因
 

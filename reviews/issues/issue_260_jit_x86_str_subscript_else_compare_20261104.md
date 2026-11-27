@@ -5,7 +5,7 @@
 - 类别：JIT trace 编译正确性（x86-64 后端 / 字符串下标 + 借出字符槽 + 字符串相等比较）
 - 风险：**致命**（JIT 默认启用下静默产出错误计算结果，无崩溃无告警；字符串扫描/统计类用户代码直接拿错数）
 - 日期：2026-11-04
-- **状态**: resolved（2026-11-07 蓝军验收：Ubuntu 主机 x86-64 三守卫验证在案，本机 arm64 test_str_subscript_trace.al 直跑通过；Windows 主机 MSVC 终验因该平台无法复测，按裁定以代码审阅验收）
+- **状态**: resolved（2026-11-07 审计方验收：Ubuntu 主机 x86-64 三守卫验证在案，本机 arm64 test_str_subscript_trace.al 直跑通过；Windows 主机 MSVC 终验因该平台无法复测，按裁定以代码审阅验收）
 
 
 ## 观测行为（实测，Ubuntu 主机 Linux x86-64，HEAD `cab9d112`）
@@ -46,7 +46,7 @@ output/bin/al tests/jit/test_str_subscript_trace.al              # FAIL 3/3（rc
 # Ubuntu 主机（Linux x86-64）
 output/bin/al tests/jit/test_str_subscript_trace.al                    # rc=1 确定性（3/3 + 双轮）
 output/bin/al -j=disable tests/jit/test_str_subscript_trace.al         # rc=0（解释器对照）
-# macOS arm64 同提交 rc=0（蓝军本机双轮全绿）——平台分叉锚点
+# macOS arm64 同提交 rc=0（审计方本机双轮全绿）——平台分叉锚点
 ```
 
 ## 证据
@@ -57,7 +57,7 @@ output/bin/al -j=disable tests/jit/test_str_subscript_trace.al         # rc=0（
 
 - **同族第二张**：`jit/test_subscript_dict_trace.al`（dict-subscript trace，`3b095e87`）在 Windows 主机（x86-64 MSVC）三模式全败：`AssertionError: per-window sum 0,2,..,38 = 380`（grand 总和错值，静默）；同一测试在 Ubuntu 主机（x86-64 gcc）与本机（arm64）均通过。同一 x86-64 家族在不同工具链下表现分叉，指向 arch 相关编码错误叠加工具链优化差异。
 - **矩阵上下文干扰注记**：`jit/test_if_else_trace.al` 在 Windows 主机矩阵三模式报红但直跑 PASS（`ifelse-trace-ok`），属于矩阵上下文抖动，非本族稳态失败；甄别时以直跑为准。
-- 嫌疑范围收窄：#260 主案（str 下标 else 比较）+ 本追加（dict 下标累加）均为「下标 trace 家族 × x86 后端」，与 `c3530a21`（char borrow slot）/`0274438b`/`3b095e87` 的 x86 编码相关；建议红方以 x86 汇编对照 arm64 排查同形状的槽位分配与标志位读取。
+- 嫌疑范围收窄：#260 主案（str 下标 else 比较）+ 本追加（dict 下标累加）均为「下标 trace 家族 × x86 后端」，与 `c3530a21`（char borrow slot）/`0274438b`/`3b095e87` 的 x86 编码相关；建议开发方以 x86 汇编对照 arm64 排查同形状的槽位分配与标志位读取。
 
 ## 追加观察二（2026-11-04 Windows 主机干净轮 @ `06268146`）
 

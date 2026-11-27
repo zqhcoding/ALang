@@ -1,4 +1,4 @@
-# Issue #331 — [mn/Windows·中] Windows worker 线程仍是 std::thread 默认栈：wait-chain 栈下限守卫在该平台为死码，且与提交说明/代码注释直接矛盾
+# Issue #331: [mn/Windows·中] Windows worker 线程仍是 std::thread 默认栈：wait-chain 栈下限守卫在该平台为死码，且与提交说明/代码注释直接矛盾
 
 - **分类**: M:N 调度 / `a8bab69e8`（栈下限推导）的平台前提失效
 - **风险**: **中**。`RecordNativeStackFloor` Windows 分支按「runtime 已在
@@ -9,14 +9,14 @@
   只剩 64 级封顶保护。64 级 × MSVC 实际帧尺寸若超 1MB，即回到 de8ceca3c 要修的
   SIGSEGV 原形态（gcc 大帧教训在 MSVC 帧上无对应实测）。提交说明与代码注释
   的"workers explicit"与实现不符。
-- **日期**: 2026-11-25（蓝军审计 a8bab69e8/de8ceca3c/b20922f55 批次）
+- **日期**: 2026-11-25（审计方审计 a8bab69e8/de8ceca3c/b20922f55 批次）
 - **状态**: **open**
 
 ## 复现测试用例
 
 无独立入库守卫：平台前提缺陷静态可判。深链溢出形态需要 Windows 实机 +
 构造性 wait 链（#165 守卫族 `AL_CO_WAIT_CHAIN_DEPTH` 场景在 Windows worker
-上即验证载体）。红方修复后以 Windows 实机 wait-chain 守卫族 + 下限触发
+上即验证载体）。开发方修复后以 Windows 实机 wait-chain 守卫族 + 下限触发
 debug 观测为验收。
 
 ## 源码证据
@@ -40,7 +40,7 @@ debug 观测为验收。
 栈基真值推下限；(c) 明确判定「Windows worker 仅受 64 级封顶」，修正注释与
 提交叙事，并把 MSVC 帧尺寸实测结果记入文档（`sizeof(RunCoroSlice)`
 帧 × 64 < 1MB 的
-证明）。蓝军倾向 (b)（与 Linux `pthread_getattr_np` 分支同构），(a) 需
+证明）。审计方倾向 (b)（与 Linux `pthread_getattr_np` 分支同构），(a) 需
 重开 #264 家族回归面。
 
 **验收标准**：Windows 实机下限触发可达性证据（深链构造在触发前不崩、触发后

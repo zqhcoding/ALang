@@ -6,7 +6,7 @@
 
 ### Root Cause
 
-VM constructor always created `GraphExecutor` which allocates **256MB memory pool** (`kMemPoolSize = 1024 * 1024 * 256`). This caused 2+ second startup delay even for trivial bytecode execution that doesn't use graph/tensor features.
+VM constructor always created `GraphExecutor` which allocates 256MB memory pool (`kMemPoolSize = 1024 * 1024 * 256`). This caused 2+ second startup delay even for trivial bytecode execution that doesn't use graph/tensor features.
 
 ### Solution
 
@@ -24,11 +24,11 @@ Change `graphExecutor_` from direct member to `std::unique_ptr`, lazily initiali
 | Lexer | 0.032 | 0.0014% |
 | Parser | 0.076 | 0.0034% |
 | Compiler | 0.080 | 0.0036% |
-| VM Construct | **2229.41** | **99.9897%** |
+| VM Construct | 2229.41 | 99.9897% |
 | VM Run | 0.041 | 0.0018% |
-| Total | **2229.64 ms** | 100% |
+| Total | 2229.64 ms | 100% |
 
-**Problem**: VM construction took 2229ms (99.99% of total time) for allocating 256MB memory pool.
+Problem: VM construction took 2229ms (99.99% of total time) for allocating 256MB memory pool.
 
 ---
 
@@ -42,9 +42,9 @@ Change `graphExecutor_` from direct member to `std::unique_ptr`, lazily initiali
 | Lexer | 0.015 | 13.85% |
 | Parser | 0.032 | 29.29% |
 | Compiler | 0.030 | 27.70% |
-| VM Construct | **0.0015** | **1.40%** |
+| VM Construct | 0.0015 | 1.40% |
 | VM Run | 0.030 | 27.60% |
-| Total | **0.11 ms** | 100% |
+| Total | 0.11 ms | 100% |
 
 ### Fibonacci 20
 
@@ -55,8 +55,8 @@ Change `graphExecutor_` from direct member to `std::unique_ptr`, lazily initiali
 | Parser | 0.182 | 0.58% |
 | Compiler | 0.042 | 0.13% |
 | VM Construct | 0.007 | 0.02% |
-| VM Run | **30.918** | **99.04%** |
-| Total | **31.22 ms** | 100% |
+| VM Run | 30.918 | 99.04% |
+| Total | 31.22 ms | 100% |
 
 ---
 
@@ -64,10 +64,10 @@ Change `graphExecutor_` from direct member to `std::unique_ptr`, lazily initiali
 
 | Metric | Before | After | Improvement |
 |--------|--------|-------|-------------|
-| Minimal code execution | 2229 ms | 0.11 ms | **~20,000x** |
-| Fibonacci 20 | ~2500 ms | 37 ms | **~67x** |
-| VM construction | 2229 ms | 0.0015 ms | **~1,500,000x** |
-| Empty code | 2116 ms | <0.1 ms | **~21,000x** |
+| Minimal code execution | 2229 ms | 0.11 ms | ~20,000x |
+| Fibonacci 20 | ~2500 ms | 37 ms | ~67x |
+| VM construction | 2229 ms | 0.0015 ms | ~1,500,000x |
+| Empty code | 2116 ms | <0.1 ms | ~21,000x |
 
 ---
 
@@ -91,15 +91,15 @@ real    0m0.003s   # 3 milliseconds
 
 Based on the timing report for Fibonacci 20, VM execution takes 99% of time. This is expected for interpreted bytecode. Future optimizations could include:
 
-1. **VM Direct Dispatch** (P0): Replace member function pointer dispatch with switch statement (~15-30% VM speedup)
+1. VM Direct Dispatch (P0): Replace member function pointer dispatch with switch statement (~15-30% VM speedup)
 
-2. **String Pool Hash Table** (P2): Change `std::set` to `std::unordered_set` in StringPool class (~5-10x string interning speedup)
+2. String Pool Hash Table (P2): Change `std::set` to `std::unordered_set` in StringPool class (~5-10x string interning speedup)
 
-3. **Array Storage Optimization** (P9): Replace `unordered_map<string, Slot>` with contiguous `vector<Slot>` for arrays (~10-50x array access speedup)
+3. Array Storage Optimization (P9): Replace `unordered_map<string, Slot>` with contiguous `vector<Slot>` for arrays (~10-50x array access speedup)
 
-4. **Lexer String Pool** (P1): Intern token strings to eliminate allocations
+4. Lexer String Pool (P1): Intern token strings to eliminate allocations
 
-5. **Parser Arena Allocator** (P3): Replace malloc/free with bump allocator for AST nodes
+5. Parser Arena Allocator (P3): Replace malloc/free with bump allocator for AST nodes
 
 ---
 

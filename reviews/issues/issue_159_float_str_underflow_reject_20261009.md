@@ -1,10 +1,10 @@
-# Issue #159 — [builtin/float/低-中] `float("1e-400")` 报 ValueError：IEEE 下溢（ERANGE/次正规→0.0）被当作非法输入
+# Issue #159: [builtin/float/低-中] `float("1e-400")` 报 ValueError：IEEE 下溢（ERANGE/次正规→0.0）被当作非法输入
 
 - **分类**: 内置函数数值边界（float(str) 下溢路径 × §22 / IEEE 754 语义）
 - **风险**: **低-中**。合法的极小浮点字面量文本被拒绝：跨语言数据交换中，序列化方
   产出的下溢值无法解析；与 C strtod/Python float/Go ParseFloat 的行为不一致
 - **日期**: 2026-10-09
-- **状态**: resolved（2026-10-10 蓝军验收通过（守卫 ×2 轮 + 边界探针：1e-400→0、5e-324 次正规保真、1e309 ValueError）；SPEC §18.6 同步）
+- **状态**: resolved（2026-10-10 审计方验收通过（守卫 ×2 轮 + 边界探针：1e-400→0、5e-324 次正规保真、1e309 ValueError）；SPEC §18.6 同步）
 
 ## 现象
 

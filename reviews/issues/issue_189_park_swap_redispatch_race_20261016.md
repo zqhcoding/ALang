@@ -1,10 +1,10 @@
-# 189 — [vm/coroutine] stress × 强制 GC 下 park 换栈与再派发之间的竞争窗口：空栈帧被派发（frame invariant bust，确定性复现）
+# 189: [vm/coroutine] stress × 强制 GC 下 park 换栈与再派发之间的竞争窗口：空栈帧被派发（frame invariant bust，确定性复现）
 
 - **问题编号**: 189
 - **问题分类**: 协程运行时（M:N park 保存 × 唤醒派发的竞争窗口）
 - **风险等级**: 高（确定性触发；frame invariant guard 拦截后受控 abort。没有静默损坏，但同一窗口的另一种释放形态就是 #171 族的跨帧槽写/陈旧槽写）
 - **日期**: 2026-10-16
-- **状态**: resolved（2026-11-07 蓝军验收通过。守卫 test_co_root_shell_complete.al 于 coroutine 聚焦套件 4 轮全绿，DONE 完成语义的三模式复核无回归）
+- **状态**: resolved（2026-11-07 审计方验收通过。守卫 test_co_root_shell_complete.al 于 coroutine 聚焦套件 4 轮全绿，DONE 完成语义的三模式复核无回归）
 
 
 ## SPEC 中预期行为引用
@@ -100,7 +100,7 @@ park → SUSPENDED → 观察者（wait/assist 泵）再派发，形成无限重
 DONE 判定，只能停在"根帧顶置"状态被反复驱动。旧守卫
 （FrameCodeSane 对 CodeModule 帧要求 instsCount == size）在该状态上 bust。
 
-**红方曾尝试两个方向并都撤销**：①FrameCodeSane 双形态豁免（接受根帧）：解除了
+**开发方曾尝试两个方向并都撤销**：①FrameCodeSane 双形态豁免（接受根帧）：解除了
 bust，但放行了"根帧顶置被派发"这个状态本身，且 #189 的 bust 与 SIGBUS 在负载下
 继续出现，因此撤销。②instsCount==0 单项豁免：方向相反（入口帧的 218 被误判拒绝），
 因此撤销。严格检查已恢复（当前树等于已知基线行为）。
@@ -147,7 +147,7 @@ classification chain landed in the FA dead-object unref family tracked in the ro
 `issue_191_fa_dead_object_unref_capture2_20261027` ticket). The unified child-release
 rework (ReleaseChildSlot on every rc destruction path + container-iterator pinning + scheduler
 queue gate, commits `6b6d2638`/`f2987f88`/`d6464da2`) closed the premature-free failure mode
-this capture exhibits: blue acceptance 2026-10-27 passed the dual-platform mem_suite gate
+this capture exhibits: audit acceptance 2026-10-27 passed the dual-platform mem_suite gate
 (29/29, key_member FAIL→PASS) and the forensic probes stayed silent across the soak corpus.
 No tree-side repro exists for this capture (downstream session only); any future
 `[SLABDEAD]` bust re-opens with the classification protocol below.

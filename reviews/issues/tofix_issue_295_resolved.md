@@ -1,4 +1,4 @@
-# tofix_issue_295 — 运行时模块 `module.symbol` 符号导入绑定命名空间对象 + 裸名导入不遵守同级文件优先（已关闭）
+# tofix_issue_295: 运行时模块 `module.symbol` 符号导入绑定命名空间对象 + 裸名导入不遵守同级文件优先（已关闭）
 
 - **来源**: issue_295_import_runtime_module_symbol_binding_20261119.md
 - **根因**: 两处独立缺陷：(1) 编译器 native 模块导入路径（fresh 与 cached-re-import 两个

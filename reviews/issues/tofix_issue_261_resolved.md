@@ -1,6 +1,6 @@
-# tofix_issue_261 — Windows popen/system 命令串经 cmd /c 展开时引号契约失守
+# tofix_issue_261: Windows popen/system 命令串经 cmd /c 展开时引号契约失守
 
-- **状态**: tofix（2026-11-04 修复落树，Windows 主机四个用例转绿，待蓝军验收）
+- **状态**: tofix（2026-11-04 修复落树，Windows 主机四个用例转绿，待审计方验收）
 - **登记日期**: 2026-11-04
 - **关联**: `issue_261_windows_popen_quoting_contract_20261104.md`；四个用例：
   `tests/functions/test_dup_kwarg_error_prefix.al`、`tests/graph/test_graph_nested_reject.al`、

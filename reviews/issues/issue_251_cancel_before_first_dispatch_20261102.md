@@ -1,9 +1,9 @@
-# Issue #251 — [coroutine/取消] 首次派发前的 cancel 注入绕过协程体 catch
+# Issue #251: [coroutine/取消] 首次派发前的 cancel 注入绕过协程体 catch
 
 - **类目**：coroutine / 取消语义
 - **风险**：高（"创建即取消"形态协程直接故障，SPEC 承诺的 catch 捕获失效）
 - **日期**：2026-11-02
-- **状态**: resolved（2026-11-03 蓝军验收通过：test_co_cancel_before_first_dispatch.al 直接运行通过，ASan 轮也通过；状态行 2026-11-16 审计对齐）
+- **状态**: resolved（2026-11-03 审计方验收通过：test_co_cancel_before_first_dispatch.al 直接运行通过，ASan 轮也通过；状态行 2026-11-16 审计对齐）
 - **复验**：2026-11-02 在最新构建上复验通过，且**比初报更糟**：单协程"创建即取消"
   形态 15 轮中 6 轮失败（初报因样本不足，误判为确定性通过）；"先跑 A 再创建即取消
   B"的两阶段形态 15/15 确定性失败（B 故障 + 主线程再次收到未处理的

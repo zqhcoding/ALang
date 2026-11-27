@@ -1,5 +1,5 @@
 #!al
-# Blue-team GC test: closure upvalues forming reference cycles.
+# Audit-side GC test: closure upvalues forming reference cycles.
 # TraceSlot walks upvalues of callable slots with a traceInProgress guard
 # against cycles. Verify that captured containers forming cycles through
 # upvalues survive aggressive GC, and that tearing the cycle down and

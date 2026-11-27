@@ -1,11 +1,11 @@
-# Issue #133 — [模块/pty·高] Windows ConPTY 启动时按固定 ~1s 的盲目爆发写 DA1 应答，负载下全部应答被丢弃，子进程输入永久死锁
+# Issue #133: [模块/pty·高] Windows ConPTY 启动时按固定 ~1s 的盲目爆发写 DA1 应答，负载下全部应答被丢弃，子进程输入永久死锁
 
 - **分类**: 原生模块（`modules/pty/pty_adapter_win.cc` ConPTY 启动握手）
 - **风险**: **高**（非确定性的完全输入丢失：pty.spawn 启动的交互子进程在 Windows 上可能从启动起
   就收不到任何键盘或鼠标输入，没有错误、没有诊断，表现为 TUI"定格在首帧、按键全部无效"。
   与系统负载强相关。空闲时几乎必然成功，并发或高负载时 8/8 全部失败）
 - **日期**: 2026-10-06
-- **状态**: resolved（2026-10-10 蓝军验收通过：W2 全量三轮 pty_da1 UT、conpty UT 与 pty 类目全部通过，
+- **状态**: resolved（2026-10-10 审计方验收通过：W2 全量三轮 pty_da1 UT、conpty UT 与 pty 类目全部通过，
   tofix 验证配方中的两项验证内容均已覆盖；tofix_issue_133_resolved.md 恢复原命名）
 - **发现途径**: 下游 FreeAccess/ATUI e2e（Windows）滚轮与按键用例非确定性失败。按判据规范
   （活性 = 对输入的响应）筛选收敛后，定位到 pty 模块的启动握手窗口。

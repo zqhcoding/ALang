@@ -1,7 +1,7 @@
-# tofix_issue_283 — codec.encode 内嵌 U+0000 截断：改为经 LangSlot 的 strLen 字段贯通长度信息
+# tofix_issue_283: codec.encode 内嵌 U+0000 截断：改为经 LangSlot 的 strLen 字段贯通长度信息
 
 - **对应 issue**: `issue_283_codec_encode_nul_truncation_20261113.md`
-- **状态**: **resolved（2026-11-13 红方修复 + 聚焦回归全绿）**：复现守卫
+- **状态**: **resolved（2026-11-13 开发方修复 + 聚焦回归全绿）**：复现守卫
   `test_codec_encode_nul.al` 转绿（latin-1/utf-8 精确 hex + 10 字节 WS 帧头
   形态）+ 同族 str 分期翻转守卫三件全绿（fs/socket/pty，见下）+ 聚焦套件
   codec,fs,socket,pty + SPEC 四轮 100/100、100/100、99/99、28/28 全绿

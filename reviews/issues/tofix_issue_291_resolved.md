@@ -1,8 +1,8 @@
-# tofix_issue_291 — resume_free UT 桩补 SetAttr（修复档案）
+# tofix_issue_291: resume_free UT 桩补 SetAttr（修复档案）
 
 - **对应工单**: `reviews/issues/issue_291_resume_free_stub_setattr_20261116.md`
-- **红方修复**: `6aa3e9d82`（2026-11-17，`test(ut): give the resume_free stub a SetAttr writer`）
-- **蓝军验收**: 2026-11-20
+- **开发方修复**: `6aa3e9d82`（2026-11-17，`test(ut): give the resume_free stub a SetAttr writer`）
+- **审计方验收**: 2026-11-20
 
 ## 根因
 
@@ -19,8 +19,8 @@ MakeStubApi 桩补 `SetAttr` 实现（no-op 写点；恢复路径上的 `__readC
 
 ## 验证记录
 
-- **红方自验**: 2026-11-17 随提交批次验证（UT 段恢复通过）。
-- **蓝军验收（2026-11-20，macOS arm64，HEAD `4f6573c71`）**:
+- **开发方自验**: 2026-11-17 随提交批次验证（UT 段恢复通过）。
+- **审计方验收（2026-11-20，macOS arm64，HEAD `4f6573c71`）**:
   按 run.sh 同等命令行独立编译（`-fsanitize=address` + adapter 源集）直跑：
   rc=0，输出 `PASS: resume-path free contract (15 cases)`；
   修复前形态为 pc=0 SEGV（见工单观测节）。pty 契约守卫与套件不受影响。

@@ -1,7 +1,7 @@
-# tofix_issue_278 — 括号三元右操作数编译产物损坏，修复为分支落点融合守卫
+# tofix_issue_278: 括号三元右操作数编译产物损坏，修复为分支落点融合守卫
 
 - **对应 issue**: `issue_278_ternary_paren_operand_20261110.md`
-- **状态**: resolved（2026-11-10 蓝军验收通过）。守卫 `test_ternary_paren_operand.al` 转绿（清 `.alc` 后 rc=0），增补形态守卫 `test_ternary_paren_operand_forms.al` 全绿；验收注记见 issue 单
+- **状态**: resolved（2026-11-10 审计方验收通过）。守卫 `test_ternary_paren_operand.al` 转绿（清 `.alc` 后 rc=0），增补形态守卫 `test_ternary_paren_operand_forms.al` 全绿；验收注记见 issue 单
 - **修复提交**: `c89f01e9` fix(compiler): keep bytecode fusions out of branch targets
 - **日期**: 2026-11-10
 
@@ -47,12 +47,12 @@ CompareJumpTrue/False/CompareLocalConst/LocalJumpFalse/TryEnter catchPc
 - `TypeSpecializeBinaryPass` 虚拟类型栈在 join 点会被污染（产生错误特化），但运行时
   `Binary*Int` 变体带类型守卫与回退（实测 4.5/6 正确），仅损失优化机会，本轮不改。
 
-## 新增守卫（红方）
+## 新增守卫（开发方）
 
 `tests/operators/test_ternary_paren_operand_forms.al`：表达式/全局/字面量条件、
 调用实参语境、循环内 `acc = acc - (flag ? 2 : 3)`（融合窗口 × 三元 join 组合）、
 join-on-const 融合保留对照（`(flag ? 1.5 : 2) * 3` = 4.5/6）、比较条件 × 算术。
-蓝军守卫 `tests/operators/test_ternary_paren_operand.al` 未动，随修复转绿。
+审计方守卫 `tests/operators/test_ternary_paren_operand.al` 未动，随修复转绿。
 
 ## 验证
 

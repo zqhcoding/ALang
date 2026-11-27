@@ -1,6 +1,6 @@
-# tofix_issue_282 — native wait 结束撞上 in-flight GC round：mid-round mutator 与 upvalue reaper 悬挂链导致 double free
+# tofix_issue_282: native wait 结束撞上 in-flight GC round：mid-round mutator 与 upvalue reaper 悬挂链导致 double free
 
-- **状态**: resolved（2026-11-16 蓝军审计验收）
+- **状态**: resolved（2026-11-16 审计方审计验收）
 - **修复提交**: `ecf42914` fix(vm): block native wait ends on in-flight GC
   rounds; lock upvalue list（与本单 issue 文件在同一提交中入库，2026-11-11）
 - **根因**（三层叠加，与单内「根因方向」逐条对应）:
@@ -26,9 +26,9 @@
      `ForEachUpvalue` 同锁）。
 - **验证记录**:
   - 守卫 `tests/coroutine/test_co_safepoint_uvchurn.al`（与修复同一提交入库）
-    ASan 构建直跑 PASS（2026-11-16 蓝军复跑 rc=0）；
+    ASan 构建直跑 PASS（2026-11-16 审计方复跑 rc=0）；
   - 聚焦套件 coroutine 类目（含 stress/单 worker/强制并行模式轮）2026-11-16
     门禁全绿；
   - 下游 28h 崩溃形态所依赖的两个漏洞由屏障修复关闭：mid-round mutator 不再存在，
     链表竞争窗口由锁收口，这是两层独立的纵深防御。
-- **日期**: 2026-11-16（蓝军审计补建档案；修复与守卫提交于 2026-11-11）
+- **日期**: 2026-11-16（审计方审计补建档案；修复与守卫提交于 2026-11-11）

@@ -1,5 +1,5 @@
 #!al
-# Blue-team GC test: objects with many attributes (flatAttrs vector growth
+# Audit-side GC test: objects with many attributes (flatAttrs vector growth
 # through the slab-routed SlabAlloc buffer pooling) under forced GC, plus
 # dynamic attribute addition/removal. AL_GC_THRESHOLD=1.
 

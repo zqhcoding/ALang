@@ -1,9 +1,9 @@
-# 139 — [runtime/M:N 调度] signal.waitSignal 在无 UI 泵的 M:N 进程中死锁，且基础 watchdog 30 秒 stale-timer 检查未触发
+# 139: [runtime/M:N 调度] signal.waitSignal 在无 UI 泵的 M:N 进程中死锁，且基础 watchdog 30 秒 stale-timer 检查未触发
 
 - **分类**: VM 运行时（M:N 调度 × signal 模块事件循环 × watchdog 覆盖面）
 - **风险**: **高**（必现死锁 + 看门狗对该形态沉默，进程只能外部强杀）
 - **日期**: 2026-10-07
-- **状态**: resolved（2026-10-10 蓝军验收通过（watchdog 守卫在场 + 全量套件绿；死锁本体净化环境不复现定性维持）；原记录：watchdog 探测不到的问题已修复完成——quiescent blocking pump 检查 + 30 秒 dump/abort；
+- **状态**: resolved（2026-10-10 审计方验收通过（watchdog 守卫在场 + 全量套件绿；死锁本体净化环境不复现定性维持）；原记录：watchdog 探测不到的问题已修复完成——quiescent blocking pump 检查 + 30 秒 dump/abort；
   2026-10-08 净化环境重测：死锁本体现在 master 上任何环境组合均不复现，泵归属链路静态核对成立、
   载体用例已入库，见文末两节验证记录）
 
@@ -37,7 +37,7 @@ sysmon.cc:260-267：基础 watchdog（默认开，`AL_VM_WATCHDOG=off` 才关）
 无人泵、deadline 已过期"的标准 stale-timer 形态，**理应 30 秒内 dump + abort**，
 实测 30+ 分钟无 `al_watchdog_dump.log`、无 abort。
 
-首要嫌疑（待蓝军复验）：**sysmon 检查的是 `vm_->eventLoop_`（VM 主事件循环），
+首要嫌疑（待审计方复验）：**sysmon 检查的是 `vm_->eventLoop_`（VM 主事件循环），
 而 signal 模块 park 的是 `Hub()`（模块侧事件循环单例）——若两者不是同一实例，
    watchdog 的 stale-timer 扫描查错了对象，天然覆盖不到该死锁形态**。次要嫌疑：
 M:N 模式下 `vm_->eventLoop_` 为 null 或未接线，检查被 `!= nullptr` 守卫跳过。
@@ -71,7 +71,7 @@ output\bin\al.exe tests\gc\test_gc_slab_refill_churn.al
 # 可见 CPU 时间冻结在 ~10s；30 秒后应出现 al_watchdog_dump.log（缺陷态：不出现）
 ```
 
-最小化方向（供蓝军收敛）：Scanner/Reader/BytesReader/Churner/HandleChurner
+最小化方向（供审计方收敛）：Scanner/Reader/BytesReader/Churner/HandleChurner
 五个 worker 全部可摘，只留 SignalWaiter + 主协程 `outW.recv()` 即应复现
 （若成立，死锁与 GC 无关，纯 signal×channel 交叉 park）。
 

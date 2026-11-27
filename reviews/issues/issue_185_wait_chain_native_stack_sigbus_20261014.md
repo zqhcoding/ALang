@@ -1,10 +1,10 @@
-# 185 — [vm/coroutine] 深等待链的嵌套泵触及栈守卫页（SIGBUS）；下游表现为 GC safepoint 始终无法到达的挂死
+# 185: [vm/coroutine] 深等待链的嵌套泵触及栈守卫页（SIGBUS）；下游表现为 GC safepoint 始终无法到达的挂死
 
 - **问题编号**: 185
 - **问题分类**: VM 协程调度问题：嵌套泵没有深度计数，并与 GC safepoint 交互
 - **风险等级**: 高。深等待链在默认并行调度和单 worker 下都会命中栈守卫页，静默 SIGBUS，没有任何诊断；下游宿主应用在无关负载下随机挂死
 - **日期**: 2026-10-14
-- **状态**: resolved。2026-11-07 蓝军验收通过：守卫测试 test_co_wait_chain_native_stack.al 在 coroutine 聚焦套件中 4 轮全绿；backtrace 展开器的修复形态已复核，无回归。
+- **状态**: resolved。2026-11-07 审计方验收通过：守卫测试 test_co_wait_chain_native_stack.al 在 coroutine 聚焦套件中 4 轮全绿；backtrace 展开器的修复形态已复核，无回归。
 
 
 ## 现象（实测证据）

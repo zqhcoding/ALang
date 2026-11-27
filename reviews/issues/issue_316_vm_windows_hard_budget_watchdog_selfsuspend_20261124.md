@@ -1,4 +1,4 @@
-# Issue #316 — [vm/windows·高] 硬预算超时路径（--timeout-hard）在 Windows 上自挂起：VM 线程冻结在栈捕获里，进程持续忙旋，既不产生 dump 也不终止
+# Issue #316: [vm/windows·高] 硬预算超时路径（--timeout-hard）在 Windows 上自挂起：VM 线程冻结在栈捕获里，进程持续忙旋，既不产生 dump 也不终止
 
 - **分类**: VM / Windows 平台（watchdog 栈捕获与 DumpAndAbort 重入守卫）
 - **风险**: 高。硬预算的能力承诺是「超时进程必须被终止」。在 Windows 上，热循环子进程

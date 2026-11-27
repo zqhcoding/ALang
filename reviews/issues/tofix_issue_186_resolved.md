@@ -1,6 +1,6 @@
-# tofix_issue_186 — temp roots 线程局注册表对 barrier 收集者不可见（red 方处置）
+# tofix_issue_186: temp roots 线程局注册表对 barrier 收集者不可见（red 方处置）
 
-- 状态: tofix（待蓝军验收）
+- 状态: tofix（待审计方验收）
 
 - SPEC 引用: `A_LANG_SPECIFICATION.md` §22.5（GC mark-sweep 与根集完整性），temp roots 属于根集。
 - 处置日期: 2026-10-16

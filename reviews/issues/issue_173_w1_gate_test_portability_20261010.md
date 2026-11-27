@@ -1,9 +1,9 @@
-# #173 — [tests 可移植性] win-host W2 门禁暴露的三项测试缺口（sleep 命令 / 反压守卫未定标 / stress flake）
+# #173: [tests 可移植性] win-host W2 门禁暴露的三项测试缺口（sleep 命令 / 反压守卫未定标 / stress flake）
 
 - **分类**: 测试可移植性（测试缺陷，非解释器缺陷）
 - **风险**: 低-中（失真 Windows 门禁判定；两个测试体可移植性缺口 + 一个 flake 看护项）
 - **日期**: 2026-10-10
-- **状态**: resolved（2026-11-07 蓝军验收：(a)(b)(c) 树内处置核验成立，macOS 守卫（test_stdout_backpressure_pty_reader / test_watchdog_pool_wait_kill）本轮直跑绿；Windows 实机复核按平台受限裁定以代码审阅验收）
+- **状态**: resolved（2026-11-07 审计方验收：(a)(b)(c) 树内处置核验成立，macOS 守卫（test_stdout_backpressure_pty_reader / test_watchdog_pool_wait_kill）本轮直跑绿；Windows 实机复核按平台受限裁定以代码审阅验收）
 
 
 ## (a) watchdog/test_watchdog_pool_wait_kill.al——POSIX `sleep` 命令

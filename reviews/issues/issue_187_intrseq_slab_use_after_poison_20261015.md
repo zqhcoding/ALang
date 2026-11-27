@@ -1,4 +1,4 @@
-# 187 — [vm/heap] nondeterministic use-after-poison in IntrSeq on fresh compiles: identical source flips between PASS and ASan abort across processes
+# 187: [vm/heap] nondeterministic use-after-poison in IntrSeq on fresh compiles: identical source flips between PASS and ASan abort across processes
 
 ## Category
 VM / memory safety / compiler-produced layouts
@@ -20,7 +20,7 @@ intrinsic/iterator reads (`ad1d86bc`: the early .len fast path, list slicing,
 and container-backed iterator advances now take the container lock;
 IntrSeq/iter/next all route through it). Full-TSan instrumentation reports
 zero races on the FA boot and the churn guards (`docs/agents/tsan.md`).
-Blue-side re-verification follows the downstream ut_model_tree multi-process
+Audit-side re-verification follows the downstream ut_model_tree multi-process
 flip protocol)
 
 ## Observed behavior (measured)

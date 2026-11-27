@@ -1,4 +1,4 @@
-# 192 — [vm/coroutine] 单 worker 嵌套泵深度守卫误报：顺序 result 等待链在第 ~25 次即报 "wait chain too deep" 并使驱动泵卡死
+# 192: [vm/coroutine] 单 worker 嵌套泵深度守卫误报：顺序 result 等待链在第 ~25 次即报 "wait chain too deep" 并使驱动泵卡死
 
 ## Category
 协程运行时（nested-pump（嵌套驱动泵）的深度计数与 ASan 深度上限的交互）
@@ -14,7 +14,7 @@ release 构建（上限 64）同样会到达该限制，只是需要更长的等
 2026-10-16
 
 ## Status
-resolved（2026-11-07 蓝军验收通过：test_co_mn_gc_result_waiters.al 与 test_co_wait_chain_native_stack.al 在单 worker 轮全部通过，coroutine 聚焦 4 轮没有跨轮不一致）
+resolved（2026-11-07 审计方验收通过：test_co_mn_gc_result_waiters.al 与 test_co_wait_chain_native_stack.al 在单 worker 轮全部通过，coroutine 聚焦 4 轮没有跨轮不一致）
 
 
 ## Observed behavior (measured)

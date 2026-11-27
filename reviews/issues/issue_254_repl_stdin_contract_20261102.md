@@ -1,9 +1,9 @@
-# Issue #254 — [repl/中] REPL 违反 readLine keep-terminator 与 EOF void 契约：命令分发永不匹配，空行/EOF/错误输入均致崩溃或脏输出
+# Issue #254: [repl/中] REPL 违反 readLine keep-terminator 与 EOF void 契约：命令分发永不匹配，空行/EOF/错误输入均致崩溃或脏输出
 
 - **类目**：repl / 应用层对 VM stdin 契约的误用（VM 行为本身符合 SPEC 契约，缺陷纯在 repl 消费侧）
 - **风险**：中（REPL v0.1.0 交互功能整体不可用：命令永不分发、首个错误输入即杀死进程、EOF 崩溃退出；但隔离在 repl 模块，不涉及 VM/编译器）
 - **日期**：2026-11-02
-- **状态**: resolved（2026-11-03 蓝军验收通过：test_repl_stdin_contract.al 直接运行通过，双轮套件通过；状态行 2026-11-16 审计对齐）
+- **状态**: resolved（2026-11-03 审计方验收通过：test_repl_stdin_contract.al 直接运行通过，双轮套件通过；状态行 2026-11-16 审计对齐）
 - **复验**：2026-11-02 品牌名归一改动（`"AL > "` 提示符）的 REPL 验证环节发现，管道/pty 双臂当场探测确认。
 
 ## 现象（实测）

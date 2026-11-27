@@ -1,5 +1,5 @@
 #!al
-# Blue-team GC test: objects/containers escaping through deep nested
+# Audit-side GC test: objects/containers escaping through deep nested
 # function returns must survive GC. Frames at [frameDepth_, size()) are
 # stale and traced by GcMarkRoots; also verifies return-value rooting
 # across many churn allocations in between.

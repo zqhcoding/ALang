@@ -1,4 +1,4 @@
-# Issue #298 — [vm/stdout] 协程 cancel × stdout 写竞争下的唤醒搁浅（quiescent wedge）：死 lock waiter 不剪除 + 唤醒被拒绝消费已修，StopEventLoop 闩锁问题仍未修复
+# Issue #298: [vm/stdout] 协程 cancel × stdout 写竞争下的唤醒搁浅（quiescent wedge）：死 lock waiter 不剪除 + 唤醒被拒绝消费已修，StopEventLoop 闩锁问题仍未修复
 
 - **类目**：vm（协程 × 协作式 stdout × 所有权锁）/ 挂死（watchdog 击杀）
 - **风险**：**高**——TUI/多协程写 stdout 的宿主应用在 cancel 竞争下可稳定复现 30s 静默楔死

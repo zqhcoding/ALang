@@ -2,8 +2,8 @@
 
 - **分类**: 运行时（GC 弱引用三形态之弱容器 × 算子分派），属 SPEC 与实现之间的差距
 - **风险**: 中。SPEC 章节自带示例（`d["cache"] = big`）直接失败；方法桥（put/get/has/add/len/iter）已接线，算子路径漏接，导致同一个容器有两种访问方式而只有一半可用
-- **日期**: 2026-11-07（蓝军两周提交审计发现，`b2127b7c` 弱容器批次引入）
-- **状态**: resolved（2026-11-11 蓝军验收通过）。`57f32af7` 实现下标读写走方法桥，并产出 WeakSet for-in 升级；守卫转绿。代码审阅确认 Upgrade→MakeObject→GcUnref 所有权链与既有弱 dict 路径一致，聚焦回归与 release benchmark 复验全部通过，见 tofix_issue_272_resolved.md
+- **日期**: 2026-11-07（审计方两周提交审计发现，`b2127b7c` 弱容器批次引入）
+- **状态**: resolved（2026-11-11 审计方验收通过）。`57f32af7` 实现下标读写走方法桥，并产出 WeakSet for-in 升级；守卫转绿。代码审阅确认 Upgrade→MakeObject→GcUnref 所有权链与既有弱 dict 路径一致，聚焦回归与 release benchmark 复验全部通过，见 tofix_issue_272_resolved.md
 
 ## 观测行为（实测，macOS arm64 release）
 

@@ -1,4 +1,4 @@
-# tofix_issue_236 — burst 分配导致堆棘轮增长，watchdog 误判为卡死（红方处置）
+# tofix_issue_236: burst 分配导致堆棘轮增长，watchdog 误判为卡死（开发方处置）
 
 （单据 issue_236_burst_alloc_heap_ratchet_watchdog；原与 #194 同号，重号整理时另立新号）
 
@@ -12,7 +12,7 @@
 3. 附带问题：nudge 探针在 collect 进行期间依据 gcPendingFlag_ 记录错误的进度；
    `static_cast<int>(liveCount * growthFactor_)` 在 growthFactor 较大时发生 int 溢出。
 
-### 修复（本会话红方已提交，未单独成一次提交，随批次合入）
+### 修复（本会话开发方已提交，未单独成一次提交，随批次合入）
 - `AdjustThreshold()`：自适应阈值钳制到 `AL_GC_MAX_THRESHOLD`（默认 4M 对象；
   `AL_GC_THRESHOLD` 固定模式不受影响）。先钳制再转 int，同时修掉了溢出。
 - sysmon 心跳增加对 collect 的感知：collect 进行期间改用 collector 的进度计数器替代
@@ -28,4 +28,4 @@
 
 ## 状态
 
-tofix（等待蓝军验收）
+tofix（等待审计方验收）

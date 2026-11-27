@@ -1,10 +1,10 @@
-# tofix_issue_111 — yieldParked 排除规则使观察链饿死，目标不再派发（全睡楔死）
+# tofix_issue_111: yieldParked 排除规则使观察链饿死，目标不再派发（全睡楔死）
 
 - **根因**: #109 修复（35aa2918）的排除规则是"main yield 后的那一轮 pass 跳过 yield 停泊协程"。
   当 main 在循环中反复 yield 时，每一轮 pass 都是 main-yield 后的 pass，排除因此变成永久排除，
   yield 停泊协程彻底退出轮转。套件累积调度状态下，观察链（.result 链 20 深 × 40 轮）所依赖的
   某个 yield 停泊目标被排除后永不再派发：观察者（main）在 HandleCoroMethod 泵事件循环永久等待，
-  目标停留在 readyQueue_ 中，9 个 worker 全部空闲。这就是全睡楔死（watchdog 转储与蓝军三个受害者
+  目标停留在 readyQueue_ 中，9 个 worker 全部空闲。这就是全睡楔死（watchdog 转储与审计方三个受害者
   用例 test_timer_heap_closure / test_result_mutual_cycle / test_channel_select_timeout_uaf 逐轮漂移一致）。
 - **修复（c094e749）**: 弃用按 pass 的排除，改为所有权规则：readyQueue_ 恰好持有协程的 1 个引用。
   - `refcount == 1`（用户句柄已全部丢弃）：这是 fire-and-forget 工作者（进度依赖轮转）或废弃协程
@@ -23,9 +23,9 @@
   - `tests/gc/mem_suite` 29/29（coro_abandon 的回收契约经 refcount 规则成立）。
   - 固定旧行为的守卫：test_co_block（#109）、test_yieldpark_wedge_repro、state_matrix、waitgroup、
     timer 的三个用例 × 4 模式全绿。
-- **状态**: resolved（2026-09-30 蓝军验收通过：门禁 3 连跑零楔死、victim 96/96；残留 #114 跟踪）
+- **状态**: resolved（2026-09-30 审计方验收通过：门禁 3 连跑零楔死、victim 96/96；残留 #114 跟踪）
 
-## 蓝军验收（2026-09-30，macOS arm64 release，c25c3d10）
+## 审计方验收（2026-09-30，macOS arm64 release，c25c3d10）
 
 - 门禁：全量套件 3 连跑（每轮主 1055、单 worker 1041、stress 209，含 SPEC/ut/mem_suite/cache/
   bytecode-dump）零楔死全绿；8 个 victim/守卫测试 × 4 模式 × 3 轮 = 96/96。

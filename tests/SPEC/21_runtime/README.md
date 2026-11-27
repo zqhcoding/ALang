@@ -1,4 +1,4 @@
-# §23 Runtime Architecture — No SPEC Test Cases
+# §23 Runtime Architecture: No SPEC Test Cases
 
 This directory corresponds to **§19 The ALang Implementation and Runtime Architecture (ALang 语言底层设计与运行时架构)** in `SPEC_zh.md`.
 

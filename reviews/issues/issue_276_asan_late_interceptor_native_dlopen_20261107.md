@@ -1,4 +1,4 @@
-# Issue #276 — [构建/ASAN/中] 原生模块 dlopen 晚装 ASAN interceptor，首个 logging 调用路径 SIGABRT
+# Issue #276: [构建/ASAN/中] 原生模块 dlopen 晚装 ASAN interceptor，首个 logging 调用路径 SIGABRT
 
 > 编号注记：原立案时误用 #270（该号经台账归一已属 LSP didchange parse-pool 单），
 > 2026-11-07 重编为 #276；内容与证据不变。

@@ -1,4 +1,4 @@
-# Issue #277 — [modules/fs/Windows/低] 共享冲突（ERROR_SHARING_VIOLATION）被 errno 映射为 PermissionError，与真实权限错误不可区分
+# Issue #277: [modules/fs/Windows/低] 共享冲突（ERROR_SHARING_VIOLATION）被 errno 映射为 PermissionError，与真实权限错误不可区分
 
 - 分类: modules/fs（Windows errno 映射层）。这是一个错误分类缺陷。
 - 风险: 低。功能行为本身正确（Windows 文件占用语义，非缺陷）。问题在错误身份混淆："文件被占用"是暂时性状态，close 后可重试；"ACL 权限不足"是配置问题。两种失败需要不同处置，但下游拿到的是同一个 PermissionError，且 message 均为 "permission denied"，无法编程区分。
@@ -63,7 +63,7 @@ EACCES → PermissionError 分支。三者语义不同：共享冲突是暂时�
 可以在 `tests/fs/` 写成一个用例；POSIX 上 open 期间 rename 直接成功，无需条件
 跳过（断言写为"成功或共享冲突类别"即可双平台稳定）。
 
-## 2026-11-20 重开节（Windows 实机门禁，蓝军）
+## 2026-11-20 重开节（Windows 实机门禁，审计方）
 
 实机断言（`output\bin\al tests\fs\test_fs_sharing_violation_identity.al`）：
 

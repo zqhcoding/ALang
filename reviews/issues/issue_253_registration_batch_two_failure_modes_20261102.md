@@ -1,4 +1,4 @@
-# Issue #253 — [gc/设计] 注册批量 splice 两次失败定案：FreeObject 级联递归死锁 + all-objects 链表身份腐坏（gen 16 位不足）
+# Issue #253: [gc/设计] 注册批量 splice 两次失败定案：FreeObject 级联递归死锁 + all-objects 链表身份腐坏（gen 16 位不足）
 
 - **分类**: 运行时（GC × 对象出生路径 × all-objects 注册批处理设计）
 - **风险**: **低**（设计记录 + 两次尝试均已回退，主线上无行为变化；为后续出生路径优化提供已验证的失败模式与前置条件）

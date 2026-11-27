@@ -5,7 +5,7 @@
 - 类别：原生模块 os（popen Windows 实现的命令行引号契约）
 - 风险：中高。凡是使用 popen 启动子进程、并携带含空格路径或带引号参数的 ALang 代码，在 Windows 上会静默失败，或者报出误导性的 cmd 错误；POSIX 上正常。跨平台应用一定会踩到。
 - 日期：2026-11-04
-- 状态: resolved。2026-11-07 蓝军验收：Windows 主机上四个测试全部转绿，spawn argv 的对照结果在案。本机 os/functions 聚焦运行 76/76，连续 3 轮全绿，POSIX 侧零回归。
+- 状态: resolved。2026-11-07 审计方验收：Windows 主机上四个测试全部转绿，spawn argv 的对照结果在案。本机 os/functions 聚焦运行 76/76，连续 3 轮全绿，POSIX 侧零回归。
 
 
 ## 观测行为（实测，Windows 11 真机 / MSVC，HEAD `b56d00ab`）

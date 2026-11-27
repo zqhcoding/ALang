@@ -3,7 +3,7 @@
 - 类别：协程运行时（M:N park/resume 帧栈 swap 不变量）
 - 风险：高。帧栈不变量 `frameDepth_ == frameStack_.size()` 被破坏且无恢复路径；陈旧帧的 vars 持有引用不释放，长期运行时内存单调增长
 - 日期：2026-10-22
-- **状态**: resolved（2026-11-07 蓝军验收通过：守卫 test_co_park_stack_residue.al 于 coroutine 聚焦 4 轮全绿；park 死帧清扫复核无回归）
+- **状态**: resolved（2026-11-07 审计方验收通过：守卫 test_co_park_stack_residue.al 于 coroutine 聚焦 4 轮全绿；park 死帧清扫复核无回归）
 
 
 ## SPEC 中预期行为引用

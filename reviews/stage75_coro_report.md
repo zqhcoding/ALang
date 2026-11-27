@@ -3,7 +3,7 @@
 - **日期**: 2026-09-28
 - **范围**: `co`/`yield`/句柄契约（.result/.done/.state/.wait/.cancel）/调度与时间片/waitGroup/channel/channelSelect/mutex/atomic/coScope/waitAll/waitAny/panic-recover/生成器/双模式 I/O 集成/M:N 并行运行时/内省。覆盖 SPEC §13 全域与实现侧（`lang/c/vm/vm.cc` 调度核心、`event_loop.cc`、`sysmon.cc`、`modules/common/`）
 - **方法**: 先梳理实现（调度器、状态机、停车协议、事件循环全链路），用 12 个探针脚本逐项确认不确定的语义，再把 11 个确定性守卫测试写入仓库，然后以 6 种运行时模式矩阵验证（默认并行 / 单 worker / stress / jitoff 及组合），最后对缺陷立单
-- **蓝军纪律**: 不改实现；每缺陷一单；测试全部 assert() 驱动；确定性设计（atomic 门控 / channel 握手 / 轮询状态），不断言跨协程时序（D7）
+- **审计方纪律**: 不改实现；每缺陷一单；测试全部 assert() 驱动；确定性设计（atomic 门控 / channel 握手 / 轮询状态），不断言跨协程时序（D7）
 
 ## 1. 阶段总结
 
@@ -93,7 +93,7 @@
 - **`waitAll`/`waitAny` 超时后的 `[-1, void]` vs 抛错形态**：select 超时返回哨兵、waitAll/waitAny 超时抛 TimeoutError。两套超时设计并存，SPEC 已分别写明，属设计选择，记录备查。
 - **channelSelect 轮询式不参与直接会合**：已知设计限制（design 文档明示，M:N 迁移项），本审计确认其存在但不计缺陷。
 - **`co genFn()` 拒绝发生在运行时**（SpawnCoroFromStack）而非编译期：SPEC 未指定时机，行为一致可捕获（TypeError），不计缺陷。
-- **`List::intMode` 直迭代的受影响位置**：全仓 `grep "arr->elements"` 仅 waitAll/waitAny 两处受影响（#93），其余容器路径均有 Flush/Len 保护。建议红队修复时顺手加注释防回归。
+- **`List::intMode` 直迭代的受影响位置**：全仓 `grep "arr->elements"` 仅 waitAll/waitAny 两处受影响（#93），其余容器路径均有 Flush/Len 保护。建议开发方修复时顺手加注释防回归。
 
 ## 7. Linux / Windows 手动验证清单（待远程环境）
 
@@ -105,9 +105,9 @@
 
 阶段 7.5 通过：协程的正向功能与调度稳定性在 6 模式矩阵下验证充分（全量套件双轮 1025/1025），11 个守卫文件转正为永久看护。10 项缺陷全部立单（#91-#100），其中两项高风险（主协程死锁守卫失效、互查忙等环）建议进入下一修复批次优先处置，并借这两项修复一并补齐 all-asleep 死锁检测，这是与业界（Go）相比的显著差距。
 
-## 9. 修复验收后记（2026-09-29，蓝军验收）
+## 9. 修复验收后记（2026-09-29，审计方验收）
 
-红方修复批次（37 提交，`804e19fb..97d3b88c` 及其后续）处置 #91–#100 全部十项。蓝军逐项独立验证：
+开发方修复批次（37 提交，`804e19fb..97d3b88c` 及其后续）处置 #91–#100 全部十项。审计方逐项独立验证：
 
 | # | 修复提交（主） | 验收证据 | 结论 |
 |---|---|---|---|
@@ -122,7 +122,7 @@
 | 99 | `f0dd60c8` | 停车协程进入快照（sleep 期 len=2）；join 后排空 ✓ | **resolved** |
 | 100 | `18f696d9`（编译期拒绝） | finally 外 `recover()` → 编译错误引导（SPEC 13.6.1 边界句已同步）✓ | **resolved** |
 
-**验收期新发现**：#108（#96 残留，单 worker+stress 组合故障逃逸，macOS 0/3 致死、Windows 同型复现，属跨平台一致的运行时缺陷；红方测试 `test_fault_class_dualmode.al` 该组合 3/3 致死复现）。默认门禁三轮（并行/单worker/stress）不覆盖该组合，由扩展矩阵发现。
+**验收期新发现**：#108（#96 残留，单 worker+stress 组合故障逃逸，macOS 0/3 致死、Windows 同型复现，属跨平台一致的运行时缺陷；开发方测试 `test_fault_class_dualmode.al` 该组合 3/3 致死复现）。默认门禁三轮（并行/单worker/stress）不覆盖该组合，由扩展矩阵发现。
 
 **守卫转正**：11 个审计测试解除仅并行模式的门禁（#95/#96 统一后双运行时同契约），断言收紧（RuntimeError 精确类、裸 rethrow 精确消息、生成器 repeat-next 类保留、内省排空无条件）；4 个平台验收新测试（timers/process/fs_paths/console 序列化）。
 
@@ -132,9 +132,9 @@
 
 **文件层闭环**：`tofix_issue_91..100.md` → `_resolved` ×10；#91-#100 状态行与台账同步；#108 open。
 
-## 10. 第二批修复验收后记（2026-09-30，蓝军验收）
+## 10. 第二批修复验收后记（2026-09-30，审计方验收）
 
-**批次范围**：#111 楔死（wedge，调度挂死无法推进）修复（`48228524` 所有权规则）、#112 自引用闭包（`ed495099`+`affa2c65`）、GC 堆损坏（`3dc4f44b`+`59036c70`，原编号 #108 改号 #113，tofix 由蓝军依提交证据补录）、mem_suite 判定产物（`3ef57319`），以及测试改名归一（`5ef459a3`）。
+**批次范围**：#111 楔死（wedge，调度挂死无法推进）修复（`48228524` 所有权规则）、#112 自引用闭包（`ed495099`+`affa2c65`）、GC 堆损坏（`3dc4f44b`+`59036c70`，原编号 #108 改号 #113，tofix 由审计方依提交证据补录）、mem_suite 判定产物（`3ef57319`），以及测试改名归一（`5ef459a3`）。
 
 **#111 验收（楔死本体消除）**：
 - 门禁：全量套件连续 3 轮全绿（每轮主套件 1055 + 单 worker 1041 + stress 209，含 SPEC/ut/mem_suite/cache/bytecode-dump）；修复前同样连跑三轮会三次楔死，修复后零楔死。
@@ -150,9 +150,9 @@
 
 **另核**：#107 现状行为未变（`test_co_park_registry_dedup.al` stress 下 rc=0，守卫触发并固定住进程状态，进程不亡；与其单子 3/3 SIGABRT 的差异源于 `5f85eda6` 预算适配，单子保持 open）；`test_co_fault_unobserved_fatal` standalone rc=1 为自致命契约（runner 特判），非缺陷。
 
-**文件层闭环**：`tofix_issue_108..112.md` → `_resolved` ×5（蓝军验收记录随附）；`tofix_issue_113_resolved.md` 补录；#108/#109/#110/#111/#112/#113 状态行 resolved；#96 残留注记更新为已随 #108 闭环。
+**文件层闭环**：`tofix_issue_108..112.md` → `_resolved` ×5（审计方验收记录随附）；`tofix_issue_113_resolved.md` 补录；#108/#109/#110/#111/#112/#113 状态行 resolved；#96 残留注记更新为已随 #108 闭环。
 
-## 11. FreeAccess 交接复核（2026-10-01，蓝军调查）
+## 11. FreeAccess 交接复核（2026-10-01，审计方调查）
 
 **结论：无现行缺陷。**所谓 "livelock 冻结"（livelock 即活锁：线程持续运行但不推进）为双重测量伪影，SIGSEGV 属旧构建 GC 缺陷（已修）。
 

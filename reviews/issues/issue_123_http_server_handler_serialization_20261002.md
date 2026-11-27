@@ -1,12 +1,12 @@
-# Issue #123 — [http.server/中] 单实例内重叠的慢 handler 被串行化：前一个 handler 完成之前，后续请求得不到处理
+# Issue #123: [http.server/中] 单实例内重叠的慢 handler 被串行化：前一个 handler 完成之前，后续请求得不到处理
 
 - **分类**: 运行时/原生模块（http.server 每请求 handler 协程的派发与挂起恢复交互）
 - **风险**: **中**（慢 handler（长轮询、代理、限速响应）会把同一实例的全部后续请求
   拖成串行处理；在常规的服务端并发假设下，客户端超时语义失效）
 - **日期**: 2026-10-02
-- **状态**: resolved（2026-10-02 蓝军验收通过：守卫 `test_http_server_concurrent_delay.al` 实测转绿，异步完成的所有权转移与写入形态已与既有 SSE 流对齐，审读通过；`tofix_issue_123_resolved.md`）
-- **历史**: tofix（红方修复已合入：非流式请求改为异步完成（HTTP_STATUS_NEXT + 完成路径写响应），
-  移除 hv 单工作线程上的逐请求阻塞等待；守卫转绿 + http 类别 40/40 ×3 全绿，待蓝军验收）
+- **状态**: resolved（2026-10-02 审计方验收通过：守卫 `test_http_server_concurrent_delay.al` 实测转绿，异步完成的所有权转移与写入形态已与既有 SSE 流对齐，审读通过；`tofix_issue_123_resolved.md`）
+- **历史**: tofix（开发方修复已合入：非流式请求改为异步完成（HTTP_STATUS_NEXT + 完成路径写响应），
+  移除 hv 单工作线程上的逐请求阻塞等待；守卫转绿 + http 类别 40/40 ×3 全绿，待审计方验收）
 
 ## 复现测试用例
 

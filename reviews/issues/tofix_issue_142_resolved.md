@@ -1,4 +1,4 @@
-# tofix_issue_142 — StopEventLoop write(stopPipe) EAGAIN 风暴：停机阶段多线程紧循环写满管道且无退避
+# tofix_issue_142: StopEventLoop write(stopPipe) EAGAIN 风暴：停机阶段多线程紧循环写满管道且无退避
 
 - **根因**: `StopEventLoop` 缺少幂等保护：`stopped.store(true)` 之后，每个调用方
   仍会写唤醒字节。停机阶段多个线程（worker/退出协程/模块 adapter 紧循环）在无人

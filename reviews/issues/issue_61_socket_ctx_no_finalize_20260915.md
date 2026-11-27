@@ -1,7 +1,7 @@
 # Issue #61: socket 模块 tcpListen/udpBind 返回裸 PTR SocketContext（没有 __finalize）：持有到进程退出，或者丢弃时没有 close，就会泄漏
 
 - **日期**: 2026-09-15
-- **状态**: resolved（2026-09-16 蓝军验收通过，见 `tofix_issue_61_resolved.md`。修复内容：统一到容器路径，扫描并清理命名空间注册表，保留 fire-and-forget 契约，重复关闭改为幂等，守卫用例已移出白名单）
+- **状态**: resolved（2026-09-16 审计方验收通过，见 `tofix_issue_61_resolved.md`。修复内容：统一到容器路径，扫描并清理命名空间注册表，保留 fire-and-forget 契约，重复关闭改为幂等，守卫用例已移出白名单）
 - **严重度**: 低-中（每个 128B，并且 fd 不关闭；只有用户不调用 close 时才触发；fd 最终由操作系统关闭）
 - **类别**: 原生模块资源生命周期（socket）
 - **发现途径**: 阶段 5.5 GC 收口专项 T3，针对「资源对象持有至进程退出」的定向探针，配合 Linux LSan
@@ -46,7 +46,7 @@ pty（`PtyFinalize`）、http（`HttpResponseFinalize`，`MakeObject` 容器）�
   进程退出时的保底行为）
 - §21.7 GC 引用计数规则 / §22.3（原生 ctx 依附对象的释放契约）
 
-## 修复建议（供红方裁量）
+## 修复建议（供开发方裁量）
 
 1. **统一容器路径（推荐）**：tcpListen/udpBind 返回与 tcpConnect 相同的带
    `__finalize` 的容器对象，`tcpClose`/`udpClose` 内部改为从容器 attr 取 ctx

@@ -5,7 +5,7 @@
 - 类别：运行时 VM/GC × native 容器/正则返回对象的生命周期（单线程、主协程）
 - 风险：高。确定性 SIGSEGV/SIGBUS，下游 grep/glob 工具与递归遍历场景直接崩溃
 - 日期：2026-11-04
-- **状态**: resolved（2026-11-07 蓝军验收通过：守卫 test_gc_listdir_search_interleave_churn.al 于 gc 聚焦三 GC 轮（默认/单worker/并行/stress/cycle）全绿）
+- **状态**: resolved（2026-11-07 审计方验收通过：守卫 test_gc_listdir_search_interleave_churn.al 于 gc 聚焦三 GC 轮（默认/单worker/并行/stress/cycle）全绿）
 
 
 ## 发现途径

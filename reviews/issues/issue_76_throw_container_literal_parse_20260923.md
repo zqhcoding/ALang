@@ -1,9 +1,9 @@
-# Issue #76 — `throw` 后接容器字面量：list 形态编译为裸 rethrow，dict 形态误报编译错误
+# Issue #76: `throw` 后接容器字面量：list 形态编译为裸 rethrow，dict 形态误报编译错误
 
 - **分类**: 解析器（ParseThrow 语句边界歧义）
 - **风险**: 低-中。list 形态属于静默语义错误。
 - **日期**: 2026-09-23
-- **状态**: resolved。2026-09-27 蓝军验收通过，守卫转为正式用例；修复提交见 git log
+- **状态**: resolved。2026-09-27 审计方验收通过，守卫转为正式用例；修复提交见 git log
 
 ## 复现测试用例
 
@@ -24,7 +24,7 @@
 - `lang/c/parser/parser.cc:2029-2050` `ParseThrow`：只有当
   `CurrentToken()->data.sp != SpId_LeftBrace && != SpId_RightBrace` 时才解析值表达式。
   排除 `{`/`}` 是为了保护 catch 尾部 `throw }` 裸重抛形态。`[` 未被排除，
-  但 list 字面量经 `ParseExpr` 后仍返回 nullptr（待红方进一步定位：疑与
+  但 list 字面量经 `ParseExpr` 后仍返回 nullptr（待开发方进一步定位：疑与
   后缀调用/下标的语句边界处理相关），同样落入 `MakeThrowStmt(nullptr)`，
   即裸重抛。
 - VM 侧：`lang/c/vm/vm.cc:18456` `InstThrow` offset==-1 分支，即上述两种现象的执行语义。

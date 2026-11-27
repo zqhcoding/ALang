@@ -1,8 +1,8 @@
 # tofix Issue #14: 词法/解析错误消息质量（warning 前缀/unexcepted/1_000/.5）
 
-- **红方修复**：2026-09-10
+- **开发方修复**：2026-09-10
 - **对应 issue**：`issue_14_lex_parse_message_quality_20260909.md`（低，错误信息质量）
-- **状态**：tofix（待蓝军验收）
+- **状态**：tofix（待审计方验收）
 
 ## 修复内容
 

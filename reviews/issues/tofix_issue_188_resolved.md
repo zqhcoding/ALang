@@ -1,6 +1,6 @@
-# tofix_issue_188 — .alc 缓存命中释放模块常量池（ConvertConstType use-after-free）（red 方处置）
+# tofix_issue_188: .alc 缓存命中释放模块常量池（ConvertConstType use-after-free）（red 方处置）
 
-- **状态**: tofix（待蓝军验收）
+- **状态**: tofix（待审计方验收）
 - **处置日期**: 2026-10-16
 - **根因（代码级定位）**: `VM::StabilizeConstants`（import.cc）只把 str/fstr 常量
   回填进 VM 驻留池；`ConstType_bytes` 载荷仍指向 (a) `LoadAlcBytecode` 局部

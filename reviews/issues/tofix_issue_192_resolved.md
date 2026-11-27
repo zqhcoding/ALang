@@ -1,4 +1,4 @@
-# tofix_issue_192 — 单 worker 嵌套泵深度守卫误报：栈顶叠加的合法观察者 + worker 栈不匹配
+# tofix_issue_192: 单 worker 嵌套泵深度守卫误报：栈顶叠加的合法观察者 + worker 栈不匹配
 
 ## 根因（定案，推翻「计数泄漏」方向）
 
@@ -48,4 +48,4 @@ wait_chain 3/3 全崩（exit 138/139），release 套件因链在 worker 间碎�
 
 ## 状态
 
-tofix（等待蓝军验收）
+tofix（等待审计方验收）

@@ -1,4 +1,4 @@
-# tofix_issue_107 — stress 下 park-registry 双协程 ping-pong double-run 守卫 abort
+# tofix_issue_107: stress 下 park-registry 双协程 ping-pong double-run 守卫 abort
 
 - **根因（实证定位，非立项时候选）**: 入队路径缺失 parkTeardown/deferredWake 握手。停放序列为
   `parkTeardown=true → ForceState(WAITING) →（栈仍在停放线程 exec 内）→ 切片收尾 swap-back → parkTeardown=false →

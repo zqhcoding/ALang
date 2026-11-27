@@ -4,8 +4,8 @@
 - **风险**: 中。畸形类体静默编译通过（rc=0，无任何诊断），属性从 ClassInfo/attrNames 中
   彻底消失。运行期用户只会看到 `AttributeError: object has no attribute 'x'`，诊断位置远离
   出问题的源文本。这违反诊断基线：语法错误必须报错，静默丢弃与 #166、#122 属同族误收缺陷
-- **日期**: 2026-11-07（蓝军对一组 malformed-source（畸形源文本）用例审计时发现）
-- **状态**: resolved（2026-11-11 蓝军验收通过）。提交 `21f1ddc1` 后，空 RHS 在三种形态下统一
+- **日期**: 2026-11-07（审计方对一组 malformed-source（畸形源文本）用例审计时发现）
+- **状态**: resolved（2026-11-11 审计方验收通过）。提交 `21f1ddc1` 后，空 RHS 在三种形态下统一
   报硬错误。守卫用例通过，且四种保留的诊断形态实测无回退，见 tofix_issue_275_resolved.md
 
 ## 观测行为（实测，macOS arm64 release）

@@ -1,9 +1,9 @@
-# Issue #256 — [coroutine/高] test_co_channel_select_timeout_uaf 在 HEAD 确定性 quiescent-pump 楔死（standalone 5/5，非概率性）
+# Issue #256: [coroutine/高] test_co_channel_select_timeout_uaf 在 HEAD 确定性 quiescent-pump 楔死（standalone 5/5，非概率性）
 
 - **类别**: M:N 调度（select 超时交付 / 阻塞泵 quiescent 判定）
 - **风险**: 高（standalone 确定性楔死，套件 5 轮中 3 轮红且判定跨轮不一致——HEAD 门禁被阻塞）
 - **日期**: 2026-11-03
-- **状态**: resolved（2026-11-07 蓝军验收通过：守卫 test_co_channel_select_timeout_uaf.al 于 coroutine 聚焦 4 轮全绿；注册窗截止期纳秒化修复复核无回归）
+- **状态**: resolved（2026-11-07 审计方验收通过：守卫 test_co_channel_select_timeout_uaf.al 于 coroutine 聚焦 4 轮全绿；注册窗截止期纳秒化修复复核无回归）
 
 
 ## 观测行为（实测）
@@ -72,7 +72,7 @@ GC Stress 轮未及——判定跨轮不一致。
 
 见"复现路径"。证据原始日志留存于会话临时目录（不入树），决定性内容已全文摘录如上。
 
-## 红方复核（2026-11-03 下午，修正根因方向）
+## 开发方复核（2026-11-03 下午，修正根因方向）
 
 ### ee9342dd 排除（A/B 实测）
 

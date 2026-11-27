@@ -1,6 +1,6 @@
-# tofix_issue_249 — os.popen/os.popenBytes 的 rb/wb 模式在 POSIX 启动失败
+# tofix_issue_249: os.popen/os.popenBytes 的 rb/wb 模式在 POSIX 启动失败
 
-- **状态**: tofix（2026-11-02 修复已提交，待蓝军验收）
+- **状态**: tofix（2026-11-02 修复已提交，待审计方验收）
 - **登记日期**: 2026-11-02
 - **关联**: `issue_249_popen_binary_mode_posix_20261102.md`；守卫 `tests/os/test_os_popen_modes.al`
 - **定案依据**: 用户决策，参考主流实现。POSIX `popen(3)` 规范只接受 `r`/`w`；

@@ -1,6 +1,6 @@
 #!al
 # GC micro-shape cycle guard, distilled from the removed
-# agent/blue_accept/probe_cycle_min.al scratch probe: object-keyed dict
+# audit probe (probe_cycle_min.al): object-keyed dict
 # entries, set membership, and self-referencing dicts - the small-scale
 # cycle shapes behind the collector regression family. If the collectors
 # work, live memory returns to O(1) after the loop; if live grows with

@@ -1,4 +1,4 @@
-# tofix_issue_323 — kqueue one-shot 定时器「取消-投递竞争」误报 lost-wakeup 的修复
+# tofix_issue_323: kqueue one-shot 定时器「取消-投递竞争」误报 lost-wakeup 的修复
 
 - **根因**:kqueue one-shot EVFILT_TIMER 触发时自行删除 filter 并把事件入队,`DelTimer`
   的前置 `EV_DELETE` 此后只能得到 ENOENT,无法撤回已经入队的事件。条目从 `timers` 摘除之后,
@@ -34,8 +34,8 @@
     `was a cancelled one-shot - orphan event dropped` 的 debug 命中,同时 ERROR 数量为零
     (debug 输出的开销使同批竞争变少,这是日志开销带来的效果,不是竞争消失);
   - 聚焦门禁:`bash tests/run.sh --only coroutine,eventloop` rc=0 全部通过(含新守卫,
-    8s;按维护者指示把范围限定在协程与事件循环相关类目,全量回归留到蓝军验收轮);
+    8s;按维护者指示把范围限定在协程与事件循环相关类目,全量回归留到审计方验收轮);
   - clang-format 门禁:cpptools 的 LLVM clang-format `--dry-run -Werror` 干净。
   - 下游 Tide --web 的复验暂时缺:8417 端口被已有实例占用(FA shell 端口硬编码,没有
     覆盖的通道),机制层面的验证以本仓守卫为准。
-- **验收**:等待蓝军回归。`issue_323_*.md` 的状态行已同步为 tofix。
+- **验收**:等待审计方回归。`issue_323_*.md` 的状态行已同步为 tofix。

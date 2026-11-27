@@ -1,9 +1,9 @@
-# Issue #94 — [协程/中] channelSelect 空 cases / 非法 case 项永久停车，不抛 TypeError
+# Issue #94: [协程/中] channelSelect 空 cases / 非法 case 项永久停车，不抛 TypeError
 
 - **分类**: 协程同步原语（channelSelect）
 - **风险**: 中。SPEC 明文要求 TypeError。主协程上下文直接挂死进程；协程上下文永久泄漏该协程，外加 5ms 轮询定时器空转
 - **日期**: 2026-09-28
-- **状态**: resolved（2026-09-29 蓝军验收通过，证据见 stage75_coro_report.md §9）
+- **状态**: resolved（2026-09-29 审计方验收通过，证据见 stage75_coro_report.md §9）
 
 ## 现象（实测）
 

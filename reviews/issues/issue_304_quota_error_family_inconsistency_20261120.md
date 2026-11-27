@@ -1,4 +1,4 @@
-# Issue #304 — [vm/语义·低-中] 资源配额异常族不一致：`--max-output-bytes` 抛 `BudgetExceededError` 而 `--max-coroutines` 抛 `RuntimeError`，宿主无法统一捕获资源上限异常
+# Issue #304: [vm/语义·低-中] 资源配额异常族不一致：`--max-output-bytes` 抛 `BudgetExceededError` 而 `--max-coroutines` 抛 `RuntimeError`，宿主无法统一捕获资源上限异常
 
 - **分类**: VM / 执行治理：资源配额错误族与异常类型契约
 - **风险**: 低-中。agent 宿主按 exceptions.h 的设计注释
@@ -7,8 +7,8 @@
   用 `catch e : BudgetExceededError` 统一捕获软资源上限异常。命中协程上限
   时实际抛出的是裸 `RuntimeError: coroutine limit exceeded (--max-coroutines)`，
   统一捕获失效，宿主只能 catch 全部异常做保底处理。
-- **日期**: 2026-11-20（蓝军 quota 探针实测）
-- **状态**: resolved（2026-11-24 红方验收）。test_safety_quotas 守卫
+- **日期**: 2026-11-20（审计方 quota 探针实测）
+- **状态**: resolved（2026-11-24 开发方验收）。test_safety_quotas 守卫
   直跑 rc=0（协程上限分支按异常消息匹配，异常族断言通过）；聚焦套件
   type_annot,cli,safety 三模式 53/53 全部通过（macOS ASan 树 `c2e773b7`）。
   spawn 站点的协程
@@ -36,7 +36,7 @@
 ## 源码证据
 
 - `lang/c/vm/exceptions.h` BudgetExceededError 注释（软预算契约）；
-- 协程上限抛点（RuntimeError 站点，待红方随修对齐；grep
+- 协程上限抛点（RuntimeError 站点，待开发方随修对齐；grep
   "coroutine limit exceeded" 定位）。
 
 ## 复现

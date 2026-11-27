@@ -1,4 +1,4 @@
-# Issue #305 — [gc/高危] cycle 模式 safepoint 入口 GcCollector::DiagRound 空指针解引用 SIGSEGV：macOS-ASan 与 Linux-release 双平台确定性崩溃（test_gc_module_mode_matrix 六模式轮失败；11-16 全绿后出现的新回归窗口）
+# Issue #305: [gc/高危] cycle 模式 safepoint 入口 GcCollector::DiagRound 空指针解引用 SIGSEGV：macOS-ASan 与 Linux-release 双平台确定性崩溃（test_gc_module_mode_matrix 六模式轮失败；11-16 全绿后出现的新回归窗口）
 
 - **分类**: 运行时 GC / 诊断轮（DiagRound、safepoint、cycle 收集器三者的交叉）——崩溃
 - **风险**: 高。cycle 收集器是生产默认模式。Linux release 实机
@@ -7,7 +7,7 @@
   release 5/5 存活；full 模式三构建 0/3 全部通过。平台矩阵指向时序敏感的
   null 解引用：macOS release 的时序恰好避开。Linux 门禁的 gc 类目被阻塞，
   Linux 生产 cycle 应用命中同一形态即崩溃。
-- **日期**: 2026-11-20。蓝军审计轮的 ASan gc 门禁抓获后，又在 Linux 主机实机扩面。
+- **日期**: 2026-11-20。审计轮的 ASan gc 门禁抓获后，又在 Linux 主机实机扩面。
 - **状态**: resolved（2026-11-23 确定根因并修复 `ef05461c0`：诊断轮与
   explicit 收敛的轮次位移交互使 DiagRound 以陈旧 op 和 null target 重跑。
   修复内容：kDiag 分支加 DiagStaged 门控、消费时重置 op、无 target 上报时
@@ -66,12 +66,12 @@ env: AL_GC_MODE='cycle'（子进程形态）
 
 ## 回归窗口
 
-2026-11-16 蓝军审计：`--only gc` 六模式轮 71-72/72 ×5 全部通过，唯一失败项是
+2026-11-16 审计方审计：`--only gc` 六模式轮 71-72/72 ×5 全部通过，唯一失败项是
 rc_audit committed expected-red。2026-11-20：mode_matrix 确定性失败并
 SIGSEGV。窗口内 GC 相关提交：`a984bfe4a`（runtime narrow-only quota and
 budget tuning——heap quota 触碰 GC 分配与安全点的记账）、`1ae007ce8`
 （ALANG_NO_COLLECTORS 编译模式，影响收集器构造）、`7f3c9a7a1`（ASan
-打包单一化，与 GC 无关，低嫌疑）。候选红方 bisect 起点为 a984bfe4a。
+打包单一化，与 GC 无关，低嫌疑）。候选开发方 bisect 起点为 a984bfe4a。
 
 ## 根因（2026-11-23 定案，bisect 免除）
 
@@ -123,5 +123,5 @@ SPEC §24.4（GC 模式与诊断环境变量）；§22.5（GC 收集器不变量
 
 ## 源码证据
 
-`lang/c/vm/gc_diag.cc`（DiagRound 游走站点，+0x14cc 对应点待红方行级
+`lang/c/vm/gc_diag.cc`（DiagRound 游走站点，+0x14cc 对应点待开发方行级
 定位）；`lang/c/vm/vm.cc` MnEnterSafepointIfRequested 内嵌诊断驱动点。
