@@ -76,7 +76,7 @@ struct GcLastCollect {
 // observes the quiesced heap at the barrier and reports; nothing is
 // reclaimed (findCycles records the island groups the trial-deletion verdict
 // found instead of freeing them).
-enum class GcDiagOp { kAudit, kFindCycles, kRetainers, kSnapshot, kDiff, kAuditObject, kRcAudit };
+enum class GcDiagOp { kNone, kAudit, kFindCycles, kRetainers, kSnapshot, kDiff, kAuditObject, kRcAudit };
 
 // One (type, class) histogram bucket.
 struct GcDiagTypeCount {

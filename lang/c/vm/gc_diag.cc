@@ -375,7 +375,7 @@ void GcCollector::DiagRound() {
     // Consume the request completely: leaving the op behind would let a
     // re-armed barrier re-run the round against a cleared target (the
     // retainers/auditObject walk dereferences it).
-    diagOp_ = GcDiagOp::kAudit;
+    diagOp_ = GcDiagOp::kNone;
     diagTarget_ = nullptr;
     diagRequested_ = false;
   }
@@ -395,6 +395,8 @@ void GcCollector::DiagRound() {
   }
 
   switch (op) {
+    case GcDiagOp::kNone:
+      break;
     case GcDiagOp::kRcAudit: {
       DIAG_TRACE("kRcAudit-enter");
       // Universal rc bookkeeping audit: every non-interned, non-namespace

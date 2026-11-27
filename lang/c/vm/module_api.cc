@@ -2171,6 +2171,8 @@ static const char *GcDiagTypeName(int type) {
 static LangSlot GcDiagReportToLang(LangModuleApi *api, const GcDiagResult &r) {
   const char *opName = "audit";
   switch (r.op) {
+    case GcDiagOp::kNone:
+      break;
     case GcDiagOp::kFindCycles:
       opName = "findCycles";
       break;

@@ -50,7 +50,7 @@ if altPos > sepPos { sepPos = altPos }
 dir = "."
 if sepPos > 0 { dir = selfPath.slice(0, sepPos) }
 
-child = sys.executable + " " + dir + "/test_co_kqueue_timer_orphan_churn.al 2>&1"
+child = sys.executable + " " + dir + "/co_kqueue_timer_orphan_churn_fixture.al 2>&1"
 out = os.popen(child, "r")
 
 assert(out.contains("DONE"), "churn child did not finish cleanly, got:\n" + out)

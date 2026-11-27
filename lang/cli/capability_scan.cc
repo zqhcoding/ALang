@@ -126,7 +126,6 @@ void ModuleVocabulary(const std::string &mod, std::vector<std::string> *out) {
 // cap so a self-referential assignment loop cannot spin.
 const std::string *ResolveReceiver(const std::string &recv, const std::map<std::string, std::string> &modulePrefixes,
                                    const std::map<std::string, std::string> &aliases) {
-  const std::string *bound = nullptr;
   auto it = modulePrefixes.find(recv);
   if (it != modulePrefixes.end()) {
     return &it->second;
@@ -143,7 +142,6 @@ const std::string *ResolveReceiver(const std::string &recv, const std::map<std::
     }
     cur = ait->second;
   }
-  (void)bound;
   return nullptr;
 }
 
