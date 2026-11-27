@@ -546,19 +546,11 @@ std::string VM::HostFromEndpoint(const std::string &endpoint) {
 // calls pass the reordered vector), rendered as strings. Unknown
 // modules/functions are ungated.
 void VM::GateNativeCallStr(const NativeFuncExt *ext, const std::vector<std::string> &args) {
-  // Per-call write-size quota (--max-fs-bytes): independent of the gate --
-  // the quota applies to ungated runs too. Covers the content-carrying write
-  // family (arg0 = path, arg1 = content). Oversize throws the catchable
-  // BudgetExceededError (kind "fs") before any side effect.
-  if (ext != nullptr && maxFsWriteBytes_.load(std::memory_order_relaxed) > 0 && ext->capModule == "fs") {
-    static const char *const kContentFns[] = {"writeFile", "writeBytes", "appendFile"};
-    const std::string &quotaFn = ext->capFunc;
-    if (std::find(std::begin(kContentFns), std::end(kContentFns), quotaFn) != std::end(kContentFns) &&
-        args.size() >= 2 && static_cast<long>(args[1].size()) > maxFsWriteBytes_.load(std::memory_order_relaxed)) {
-      throw BudgetExceededError("fs write size exceeds the budget (--max-fs-bytes)", GetCurrentFileName(),
-                                GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen(), "fs");
-    }
-  }
+  // The per-call write-size quota (--max-fs-bytes) is enforced by the fs
+  // module itself via GetQuota("fs") right before each side effect, so one
+  // implementation covers every content write: the namespace write family,
+  // handle writes, and whole-tree copies. The gate layer handles
+  // authorization only.
   if (ext == nullptr) {
     return;
   }

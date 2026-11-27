@@ -432,6 +432,36 @@ static void ThrowFsErrnoError(LangModuleApi *api, const char *typeName, const ch
   api->ThrowTypedErrorEx(api, typeName, msg, names, vals, 2);
 }
 
+// Per-call fs write quota (--max-fs-bytes, runtime-narrowable through
+// capability.setQuota): the fs module enforces it right before each side
+// effect so the ceiling covers every content write, including the ones the
+// call-boundary gate cannot size (handle writes, whole-tree copies).
+// 0 = unlimited.
+static int64_t FsWriteBudget(LangModuleApi *api) {
+  if (api->GetQuota == nullptr) {
+    return 0;
+  }
+  return api->GetQuota(api, "fs");
+}
+
+// Throw the catchable BudgetExceededError (kind "fs") the quota contract
+// uses; callers must have checked the budget BEFORE any side effect.
+static void ThrowFsWriteBudgetExceeded(LangModuleApi *api, const char *what) {
+  std::string msg = std::string(what) + ": fs write size exceeds the budget (--max-fs-bytes)";
+  LangSlot kindVal = api->MakeString("fs");
+  const char *names[] = {"kind"};
+  api->ThrowTypedErrorEx(api, "BudgetExceededError", msg.c_str(), names, &kindVal, 1);
+}
+
+// Shared content-length quota check for the write family: budget is the
+// current ceiling (0 = unlimited), len the bytes this call would write.
+static void FsCheckWriteBudget(LangModuleApi *api, const char *what, size_t len) {
+  int64_t budget = FsWriteBudget(api);
+  if (budget > 0 && static_cast<int64_t>(len) > budget) {
+    ThrowFsWriteBudgetExceeded(api, what);
+  }
+}
+
 // Throw a typed error on coroutine-resume from an async fs operation's
 // recorded error state (errorType/errnoVal/origPath). Frees the context
 // BEFORE throwing (the throw unwinds past any later cleanup).
@@ -1005,6 +1035,9 @@ LangSlot FsFileWriteBytes(LangModuleApi *api, LangSlot *args, int argc) {
     api->ThrowTypedError(api, "TypeError", "file.writeBytes: data must be bytes or str");
     return api->MakeInt(0);
   }
+  // Handle writes carry no capability metadata of their own (authorization
+  // happened at open time), but the per-call write quota still applies.
+  FsCheckWriteBudget(api, "file.writeBytes", dataLen);
   size_t written = 0;
   // A full pipe buffer blocks fwrite/fflush for an unbounded time - hold a
   // native wait point across the syscalls; errors are classified after End.
@@ -1050,6 +1083,9 @@ LangSlot FsFileWrite(LangModuleApi *api, LangSlot *args, int argc) {
     api->ThrowTypedError(api, "TypeError", "file.write: data must be str or bytes");
     return api->MakeInt(0);
   }
+  // Handle writes carry no capability metadata of their own (authorization
+  // happened at open time), but the per-call write quota still applies.
+  FsCheckWriteBudget(api, "file.write", dataLen);
   size_t written = 0;
   int flushFailed = 0;
   api->BeginNativeWait(api);
@@ -1619,6 +1655,7 @@ LangSlot FsWriteFile(LangModuleApi *api, LangSlot *args, int argc) {
     api->ThrowTypedError(api, "TypeError", "writeFile: content must be str or bytes");
     return api->MakeVoid();
   }
+  FsCheckWriteBudget(api, "writeFile", dataLen);
 
   // Not in coroutine context - synchronous fallback
   if (api->heapFrame == nullptr) {
@@ -1945,6 +1982,9 @@ LangSlot FsCopy(LangModuleApi *api, LangSlot *args, int argc) {
     ThrowFsError(api, "IsADirectoryError", "copyFile: source is a directory, use copyTree instead", origSrc);
     return api->MakeVoid();
   }
+  // The copy writes the source's whole content at the destination: judge the
+  // per-call quota on the source size before any destination side effect.
+  FsCheckWriteBudget(api, "copyFile", static_cast<size_t>(srcStat.st_size));
 
   // Not in coroutine context - synchronous fallback
   if (api->heapFrame == nullptr) {
@@ -2562,6 +2602,7 @@ LangSlot FsWriteBytes(LangModuleApi *api, LangSlot *args, int argc) {
   // target file). data is bytes-only.
   const char *data = ((LangBytesBuffer *)args[1].value.ptrVal)->data;
   size_t dataLen = ((LangBytesBuffer *)args[1].value.ptrVal)->len;
+  FsCheckWriteBudget(api, "writeBytes", dataLen);
   FILE *fp = PlatformFopen(resolvedPath.c_str(), "wb");
   if (fp == nullptr) {
     int err = errno;
@@ -2609,6 +2650,7 @@ LangSlot FsAppendFile(LangModuleApi *api, LangSlot *args, int argc) {
     api->ThrowTypedError(api, "TypeError", "appendFile: content must be str or bytes");
     return api->MakeVoid();
   }
+  FsCheckWriteBudget(api, "appendFile", dataLen);
   FILE *fp = PlatformFopen(resolvedPath.c_str(), "ab");
   if (fp == nullptr) {
     int err = errno;
@@ -2924,8 +2966,7 @@ LangSlot FsCopyTree(LangModuleApi *api, LangSlot *args, int argc) {
   if (budget > 0) {
     long long total = CopyTreeMeasure(st, std::filesystem::u8path(srcPath));
     if (total > budget) {
-      api->ThrowTypedErrorEx(api, "BudgetExceededError",
-                             "copyTree: tree write size exceeds the budget (--max-fs-bytes)", nullptr, nullptr, 0);
+      ThrowFsWriteBudgetExceeded(api, "copyTree");
       return api->MakeVoid();
     }
   }
@@ -3417,6 +3458,16 @@ LangSlot FsFileTruncate(LangModuleApi *api, LangSlot *args, int argc) {
   if (newSize < 0) {
     api->ThrowTypedError(api, "ValueError", "file.truncate: invalid size");
     return api->MakeVoid();
+  }
+  // A growing truncate writes (newSize - current) bytes of zeros: the growth
+  // amount is the per-call write the quota ceiling covers.
+  long curSize = 0;
+  struct stat st;
+  if (fstat(fileno(ctx->fileHandle), &st) == 0) {
+    curSize = static_cast<long>(st.st_size);
+  }
+  if (newSize > curSize) {
+    FsCheckWriteBudget(api, "file.truncate", static_cast<size_t>(newSize - curSize));
   }
   int rc;
 #ifdef _WIN32

@@ -10016,7 +10016,7 @@ POSIX 会忽略 `"b"` 字符，但 ALang 层根据 `"b"` 决定返回类型的�
 - 同一路径可以打开多次，每次各自维护独立的 FILE* 和读写位置
 - 路径中间层级的目录不存在时（如 `/no-such-dir/file`）抛 `FileNotFoundError`
 - 叶子是符号链接时按 POSIX 标准跟随：写入落在链接目标上（`fs.removeFile` 则摘除链接本身，二者分工不同）
-- `--permission` 门控下按 mode 分方向授权：含 `w`/`a`/`x`/`+` 需要 `fs.write`，含 `r` 或 `+` 需要 `fs.read`（经返回句柄的写入在打开时已获授权，句柄方法不再单独检查）
+- `--permission` 门控下按 mode 分方向授权：含 `w`/`a`/`x`/`+` 需要 `fs.write`，含 `r` 或 `+` 需要 `fs.read`（经返回句柄的写入在打开时已获授权，句柄方法不再单独检查；但 `--max-fs-bytes` 配额对句柄的每次写入与增长的 `truncate` 仍按次判定）
 
 用例：
 ```al
@@ -15287,7 +15287,7 @@ solo 形态只在 `--no-eval` 是唯一的管控姿态选项时成立。与 `--p
 | 选项 | 配额 | 触发点 | 交付 |
 |---|---|---|---|
 | `--max-output-bytes <N>` | fd 1 输出量（eprint/stderr 不计入） | stdout 协作写路径单点计数 | `BudgetExceededError`（kind `"output"`） |
-| `--max-fs-bytes <N>` | 单次 fs 写大小（writeFile/writeBytes/appendFile 的内容参数） | fs 写调用边界（先于任何副作用） | `BudgetExceededError`（kind `"fs"`） |
+| `--max-fs-bytes <N>` | 单次 fs 写大小：`writeFile`/`writeBytes`/`appendFile` 的内容参数、`copyFile` 的源文件大小、`copyTree` 的整树字节数（创建目标前预检）、句柄 `write`/`writeBytes` 的单次内容长度、增长的 `truncate` 的增量；判定由 fs 模块在每次副作用前经 `GetQuota("fs")` 完成，覆盖门控与非门控运行，`capability.setQuota` 的收窄对下一次调用生效 | fs 写副作用之前 | `BudgetExceededError`（kind `"fs"`） |
 | `--max-coroutines <N>` | 活协程数量上限 | 协程创建漏斗（spawn 站点） | `BudgetExceededError`（kind `"coroutines"`） |
 | `--max-heap <N>` | GC 堆占用量（slab 页 × 64KB） | 派发节拍点（墙钟预算同路） | `BudgetExceededError`（kind `"heap"`，每次运行交付一次） |
 

@@ -9970,7 +9970,7 @@ Edge cases:
 - The same path can be opened multiple times, and each open keeps its own FILE* and read/write position
 - A missing intermediate directory component (e.g. `/no-such-dir/file`) throws `FileNotFoundError`
 - A symlink at the leaf is followed per the POSIX standard: writes land on the link target (`fs.removeFile` instead removes the link itself; the two operations have different roles)
-- Under `--permission` the mode selects the capability direction: modes containing `w`/`a`/`x`/`+` require `fs.write`, modes containing `r` or `+` require `fs.read` (a write through the returned handle is already authorized at open time; the handle methods do not check again)
+- Under `--permission` the mode selects the capability direction: modes containing `w`/`a`/`x`/`+` require `fs.write`, modes containing `r` or `+` require `fs.read` (a write through the returned handle is already authorized at open time; the handle methods do not check again — but the `--max-fs-bytes` quota is still judged per call for handle writes and growing truncates)
 
 Examples:
 ```al
@@ -15212,7 +15212,7 @@ Quotas are independent of the gate (they work without `--permission`) and all de
 | Flag | Quota | Trigger point | Delivery |
 |---|---|---|---|
 | `--max-output-bytes <N>` | fd 1 output volume (eprint/stderr not counted) | single counter at the cooperative stdout writer | `BudgetExceededError` (kind `"output"`) |
-| `--max-fs-bytes <N>` | per-call fs write size (the content argument of writeFile/writeBytes/appendFile) | the fs write call boundary (before any side effect) | `BudgetExceededError` (kind `"fs"`) |
+| `--max-fs-bytes <N>` | per-call fs write size: the content argument of writeFile/writeBytes/appendFile, the source size of copyFile, the whole-tree byte total of copyTree (pre-checked before the destination is created), the per-call payload of handle write/writeBytes, and the growth of a size-increasing truncate; judged by the fs module via GetQuota("fs") right before each side effect, covering gated and ungated runs alike, with capability.setQuota narrowings applying to the next call | before the fs write side effect | `BudgetExceededError` (kind `"fs"`) |
 | `--max-coroutines <N>` | live-coroutine ceiling | the coroutine-creation funnel (spawn site) | `RuntimeError: coroutine limit exceeded` |
 | `--max-heap <N>` | GC heap footprint (slab pages x 64KB) | the dispatch cadence (same channel as the wall-clock budget) | `BudgetExceededError` (kind `"heap"`, delivered once per run) |
 
