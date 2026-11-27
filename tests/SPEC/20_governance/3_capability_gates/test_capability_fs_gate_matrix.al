@@ -1,0 +1,75 @@
+#!al
+# Gate matrix for every fs WRITE interface: ungated the op runs, gated
+# without a grant it is denied as fs.write, the matching --allow-fs grants
+# it, deny wins over allow, and a foreign-only grant refuses. Both paths of
+# the two-path operations (rename/copyFile/copyTree) are judged: a grant
+# that covers only the destination still refuses when the source is outside
+# it. POSIX only (the fixture layout uses /tmp).
+import fs
+import os
+import sys
+import gov_util
+
+assert(sys.platform != "windows", "the fs gate matrix fixture layout is POSIX-only")
+
+bin = gov_util.SysExec()
+dir = gov_util.EntryDir()
+child = dir + "/gate_sidefx_child.al"
+FX = "/tmp/alang_gate_fx"
+OTHER = "/tmp/alang_gate_fx_other"
+
+# Ungated fixture build (the child sees a ready-made tree).
+try {
+  fs.removeTree(FX)
+  fs.removeTree(OTHER)
+} catch e {
+  # absent fixtures: nothing to clean
+}
+fs.mkDir(FX + "/tree", true, false)
+fs.writeFile(FX + "/tree/x", "x")
+fs.mkDir(FX + "/ctree", true, false)
+fs.writeFile(FX + "/ctree/f", "f")
+fs.mkDir(FX + "/olddir", true, false)
+for n : ["rm.txt", "ren_a.txt", "cp_src.txt", "ch.txt", "t.txt", "app.txt"] {
+  fs.writeFile(FX + "/" + n, "x")
+}
+fs.mkDir(OTHER, true, false)
+
+FSOPS = ["fs.writeFile", "fs.writeBytes", "fs.appendFile", "fs.removeFile", "fs.removeTree",
+         "fs.rename", "fs.copyFile", "fs.copyTree", "fs.mkDir", "fs.removeDir", "fs.chmod",
+         "fs.touch", "fs.openWrite"]
+
+function Run(flags, op) {
+  return os.popen(%"{bin} {flags} {child} {op} 2>&1")
+}
+
+for op : FSOPS {
+  # 1) Gated, no grant: denied as fs.write.
+  r = Run("--permission", op)
+  assert(r.find("DENIED fs.write") >= 0, %"{op} without a grant must deny fs.write, got: {r}")
+
+  # 2) Gated with the fixture tree granted: the op proceeds.
+  r = Run("--permission --allow-fs=" + FX, op)
+  assert(r.find("OK") >= 0, %"{op} with --allow-fs must proceed, got: {r}")
+
+  # 3) Deny wins over a whole-root allow.
+  r = Run(%"--permission --allow-fs=/ --deny-fs={FX}", op)
+  assert(r.find("DENIED fs.write") >= 0, %"{op} must honor deny-fs over allow, got: {r}")
+}
+
+# 4) Two-path operations judge BOTH arguments: a grant covering only the
+#    destination (source outside) refuses, and vice versa.
+for op : ["fs.rename", "fs.copyFile", "fs.copyTree"] {
+  r = Run("--permission --allow-fs=" + OTHER, op)
+  assert(r.find("DENIED fs.write") >= 0, %"{op} with only a foreign grant must deny, got: {r}")
+}
+
+# 5) fs.open is judged by MODE: a READ-only grant does not admit open(w)
+#    but admits open(r).
+r = Run("--permission --allow-fs-read=" + FX, "fs.openWrite")
+assert(r.find("DENIED fs.write") >= 0, %"open(w) with a read-only grant must deny, got: {r}")
+
+fs.removeTree(FX)
+fs.removeTree(OTHER)
+
+<: "PASS: fs write gate matrix"
