@@ -289,6 +289,12 @@ static bool ApplyCapabilityFlag(struct arguments *arguments, const char *key, co
   } else {
     return false;
   }
+  // Any posture flag except --no-eval means the host asked for a real gate;
+  // budgets and timeouts are not posture flags. --no-eval stacked on one of
+  // them must only add the Eval denial, never reopen the resource doors.
+  if (strcmp(key, "no-eval") != 0 && strncmp(key, "max-", 4) != 0 && strncmp(key, "timeout-", 8) != 0) {
+    arguments->capabilityGateRequested = true;
+  }
   return true;
 }
 

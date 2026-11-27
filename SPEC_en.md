@@ -15180,6 +15180,8 @@ Handles opened under a granted check are not revoked (revoke semantics match Nod
 
 `--no-eval` denies only dynamic evaluation (`eval`/`exec`/`debug.printExpr` raise `CapabilityError`); the resource gates (fs/net/env/spawn/native.load/signal) stay open, so a host can remove dynamic evaluation without denying every resource by default.
 
+The solo form applies only when `--no-eval` is the sole posture flag. Combined with `--permission`, `--permission-audit`, or any `--allow-*`/`--deny-*`/`--no-*`, the requested gate stays on and `--no-eval` only adds the Eval denial: stacking a deny never reduces the existing denial surface.
+
 ### 20.5 The Protected Signal Table
 
 In gated mode `SIGTERM`/`SIGINT`/`SIGQUIT`/`SIGUSR1`/`SIGUSR2` are the host's kill switch and forensics channels: `signal.enableSignals`/`signal.waitSignal` raise `CapabilityError` for them unconditionally (`--allow-signal` does not exempt them). Other signals need `--allow-signal`. Ungated runs keep the existing semantics.

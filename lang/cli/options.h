@@ -70,6 +70,11 @@ struct arguments {
   // Composition order is documented in ApplyCapabilityPolicy (main.cc).
   bool capabilityEnabled;
   bool capabilityAudit;
+  // True when any capability-posture flag other than --no-eval was applied.
+  // --no-eval is a solo gate: it opens the resource doors only when it is the
+  // sole posture flag. Stacking it on --permission (or any grant/deny) keeps
+  // the requested gate and just adds the Eval denial.
+  bool capabilityGateRequested;
   bool allowAll;
   std::vector<std::string> allowFs;
   std::vector<std::string> allowFsRead;

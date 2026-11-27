@@ -841,7 +841,7 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
 | 323 | vm/eventloop | 低-中 | **resolved（2026-11-25 审计方回归验收）** | kqueue one-shot「取消-投递竞争」误报 lost-wakeup ERROR——expectedOrphans 分类记账（守卫 3/3 + co/ev 门禁 179×4 全绿） | 2026-11-25 | tests/coroutine/test_co_kqueue_timer_orphan.al（已转正） |
 | 324 | jit/后端（修复批引入） | **高** | **open** | float 下标编译路径覆写 index IR 寄存器 → 循环携带下标局部污染回帧（JIT≠解释器，实测指针量级垃圾索引崩溃）；连带下界缺失 OOB 读 + x86 listData-guard 栈修复错位 | 2026-11-25 | tests/jit/test_subscript_index_reuse_poison.al（RED） |
 | 325 | gc/finalizer 队列（修复批引入） | **高** | **tofix（2026-11-27，待审计方验收）** | full 模式 method-finalize 提取保留指向同轮已释放伙伴的属性槽——drain 即 dead-object bust（实测双构建必崩；修复前为丢回调，修复后升级为必崩） | 2026-11-25 | tests/gc/test_gc_finalize_partner_island.al（三模式转绿） |
-| 326 | cli/安全（组合面） | **高** | **open** | `--permission --no-eval` 组合静默解除整个能力门（实测组合下被门控 fs 读放行 rc=0，fail-open） | 2026-11-25 | tests/cli/test_permission_no_eval_composition.al（RED） |
+| 326 | cli/安全（组合面） | **高** | **tofix（2026-11-27，待审计方验收）** | `--permission --no-eval` 组合静默解除整个能力门（实测组合下被门控 fs 读放行 rc=0，fail-open） | 2026-11-25 | tests/cli/test_permission_no_eval_composition.al（已转绿） |
 | 327 | cli/AL_OPTIONS | 中 | **open** | 环境通道拒绝白名单与错误文案宣称的 `--max-*`/`--capability-scan`——宿主注入预算即每次调用 exit(1) 自断 | 2026-11-25 | tests/cli/test_al_options_budget_flags.al（RED） |
 | 328 | cli/解析 | 低-中 | **open** | `--help` 承诺的无值授权形态未实现（必选值语义吞脚本路径） | 2026-11-25 | tests/cli/test_allow_flag_value_optional.al（RED） |
 | 329 | gc/腰带判序（修复批引入） | 中 | **open** | deferred-destroy 代际读先于 ASan 影子探针——恰在保护对象上先 use-after-poison（同仓 PruneNewborns 有正序先例） | 2026-11-25 | 静态实锤（原因见单），观测辅助 `[DRAINDBG] stale=` |

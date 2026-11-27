@@ -15255,6 +15255,8 @@ os.unsetEnv("MY_VAR")             # 删除环境变量
 
 `--no-eval` 仅拒绝动态求值（`eval`/`exec`/`debug.printExpr` 抛 `CapabilityError`），资源门（fs/net/env/spawn/native.load/signal）保持开放。宿主可以只拆掉动态求值能力，而不必让全部资源都默认拒绝。
 
+solo 形态只在 `--no-eval` 是唯一的管控姿态选项时成立。与 `--permission`、`--permission-audit` 或任何 `--allow-*`/`--deny-*`/`--no-*` 叠加时，请求的门控保持开启，`--no-eval` 只追加 Eval 拒绝：叠加拒绝不会减少已有的拒绝面。
+
 ### 20.5 信号保护表
 
 门控模式下，`SIGTERM`/`SIGINT`/`SIGQUIT`/`SIGUSR1`/`SIGUSR2` 为宿主的紧急终止手段与排查通道：`signal.enableSignals`/`signal.waitSignal` 对这些信号一律抛 `CapabilityError`（`--allow-signal` 也不豁免）。其余信号需 `--allow-signal` 授予。非门控模式语义不变。

@@ -6,7 +6,7 @@
   native…）整体翻为放行。实测 `--permission --no-eval` 下被门控的 `fs.readFile`
   直接成功（rc=0），单用 `--permission` 时正确拒绝（CapabilityError rc=1）。
 - **日期**: 2026-11-25（审计方审计 defb1138c 的能力攻击面矩阵）
-- **状态**: **open**
+- **状态**: **tofix（2026-11-27，待审计方验收）**
 
 ## 现象（实测）
 

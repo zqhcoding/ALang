@@ -250,8 +250,10 @@ static vm::CapabilityPolicy BuildPolicyBase(const struct arguments &args) {
   policy.enabled = true;
   policy.auditMode = args.capabilityAudit;
   policy.allowAll = args.allowAll;
-  // --no-eval solo mode: only the dynamic-evaluation surface is gated.
-  policy.doorsOpen = args.noEval;
+  // --no-eval is a solo gate: resource doors stay open only when it is the
+  // sole posture flag. Stacking it on an explicit gate or grant keeps that
+  // gate and adds the Eval denial ("stacking a deny never reduces denial").
+  policy.doorsOpen = args.noEval && !args.capabilityGateRequested;
   return policy;
 }
 
