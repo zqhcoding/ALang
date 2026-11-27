@@ -9967,6 +9967,8 @@ Edge cases:
 - Opening a directory with `"r"` throws `IsADirectoryError` (ALang validates proactively, not relying on fopen errors)
 - The same path can be opened multiple times, and each open keeps its own FILE* and read/write position
 - A missing intermediate directory component (e.g. `/no-such-dir/file`) throws `FileNotFoundError`
+- A symlink at the leaf is followed per the POSIX standard: writes land on the link target (`fs.removeFile` instead removes the link itself; the two operations have different roles)
+- Under `--permission` the mode selects the capability direction: modes containing `w`/`a`/`x`/`+` require `fs.write`, modes containing `r` or `+` require `fs.read` (a write through the returned handle is already authorized at open time; the handle methods do not check again)
 
 Examples:
 ```al
@@ -10223,6 +10225,7 @@ Edge cases:
 - `fs.removeFile` deletes only files and symlinks themselves; a directory path throws `IsADirectoryError`
 - `fs.removeTree` recursively deletes any directory tree, including non-empty directories
 - Deleting a symlink with `fs.removeFile` deletes the link itself, not the target
+- `fs.removeTree` throws `OSError` when the root of `path` is a symbolic link (the message carries the target resolved by `realpath`) and does not follow the link into the target tree; use `fs.removeFile` to remove only the link
 
 Examples:
 ```al
@@ -10278,6 +10281,7 @@ Edge cases:
 - Renaming a directory: the target must be a non-existent or empty directory (a POSIX limitation)
 - A rename across filesystems throws `OSError`(`EXDEV`); use `fs.copyFile` plus `fs.removeFile` instead
 - When `old == new` the call is a no-op and returns `void`
+- A symbolic link at the root of `old` or `new` follows directory-entry semantics: the link itself is moved or replaced, never dereferenced (`rename(2)` does not follow the leaf; links in intermediate path components are still resolved)
 
 Examples:
 ```al
@@ -10331,6 +10335,7 @@ Edge cases:
 - `fs.copyTree` does not take `preserveMeta`; it always copies content only
 - `fs.copyFile` overwrites an existing target
 - `fs.copyTree` recursively copies directories and files, preserving the structure; a non-empty existing target throws `FileExistsError`
+- `fs.copyTree` throws `OSError` when the root of `src` or `dst` is a symbolic link (the message carries the target resolved by `realpath`): following the link on the `dst` side would merge the copy into the target tree; to copy the link target's content, resolve the real path with `fs.realpath` first
 - Large files stream in 4KB blocks
 
 Examples:
@@ -15144,8 +15149,8 @@ With the gate on (`--permission`), side-effecting APIs map onto capability check
 
 | Capability | Covered APIs | Granting flag |
 |---|---|---|
-| `fs.read` | the fs read family (open/readFile/stat/listDir/walk/...) | `--allow-fs=<dir>` / `--allow-fs-read=<dir>` |
-| `fs.write` | the fs write family (writeFile/remove*/rename/copy*/mkDir/chmod/...), `os.chDir`/`os.chmod` | `--allow-fs=<dir>` / `--allow-fs-write=<dir>` |
+| `fs.read` | the fs read family (readFile/stat/listDir/walk/...); `fs.open` is classified by mode, see below | `--allow-fs=<dir>` / `--allow-fs-read=<dir>` |
+| `fs.write` | the fs write family (writeFile/remove*/rename/copy*/mkDir/chmod/...), `fs.open` write modes (containing `w`/`a`/`x`/`+`), `os.chDir`/`os.chmod` | `--allow-fs=<dir>` / `--allow-fs-write=<dir>` |
 | `net.connect` | `socket.tcpConnect/dnsResolve/udpSendTo`, the http client verbs | `--allow-net=<host>` / `--allow-net-connect=<host>` |
 | `net.listen` | `socket.tcpListen/udpBind`, `http.server` | `--allow-net=<host>` / `--allow-net-listen=<host>` |
 | `env.read` / `env.write` | `os.getEnv` / `os.setEnv`/`os.unsetEnv` | `--allow-env=<var>` / `--allow-env-read=<var>` / `--allow-env-write=<var>` |

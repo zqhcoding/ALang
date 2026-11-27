@@ -3,7 +3,7 @@
 - 分类: 标准库 fs 模块（FsRemoveTree 路径解析 × 符号链接语义）
 - 风险: 高（真实数据损毁事故已发生两次：下游仓库测试夹具清理 /tmp 下与真实 checkout 同名的路径时，经指向真实 checkout 的符号链接把整个 checkout 删除）
 - 日期: 2026-11-27
-- 状态: fixed（2026-11-27。`FsRemoveTree`/`FsCopyTree`（src+dst）对根部符号链接拒绝并抛 `OSError`（消息含 `realpath` 目标）；`FsRename` 改为目录项语义——父目录规范化、叶子保留原始，链接本身被移动/替换而不解引用（rename(2)/Python/Go/Rust/Java 共识）。SPEC_zh 的 removeFile/removeTree/copyTree/rename 节补齐符号链接边界情形。红 guard `test_fs_removetree_symlink.al` 转绿；新增 `test_fs_symlink_roots.al`/`test_fs_symlink_write_semantics.al`/`test_fs_symlink_probe.al` 全绿；下游 FreeAccess 回归全绿）
+- 状态: tofix（2026-11-27，待审计方验收。`FsRemoveTree`/`FsCopyTree`（src+dst）对根部符号链接拒绝并抛 `OSError`（消息含 `realpath` 目标）；`FsRename` 改为目录项语义——父目录规范化、叶子保留原始，链接本身被移动/替换而不解引用（rename(2)/Python/Go/Rust/Java 共识）。SPEC_zh 的 removeFile/removeTree/copyTree/rename 节补齐符号链接边界情形。失败态守卫 `test_fs_removetree_symlink.al` 转绿；新增 `test_fs_symlink_roots.al`/`test_fs_symlink_write_semantics.al`/`test_fs_symlink_probe.al` 全绿；下游 FreeAccess 回归全绿）
 
 ## 现象
 

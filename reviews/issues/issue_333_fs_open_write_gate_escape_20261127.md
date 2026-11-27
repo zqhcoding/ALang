@@ -3,7 +3,7 @@
 - **分类**: CLI 能力门控（GateNativeCallStr 的 fs 函数分类 × open 的 mode 语义）
 - **风险**: 高（`--permission` 门控运行下，仅授予 `--allow-fs-read` 的脚本可用 `fs.open(path, "w")` 打开句柄后经 `fh.write` 写入任何可读路径，完整绕过 `fs.write` 门控；`--max-fs-bytes` 配额同样被句柄写入绕过）
 - **日期**: 2026-11-27
-- **状态**: fixed（2026-11-27。`GateNativeCallStr` 对 `fs.open` 按 mode 分类：含 `w`/`a`/`x`/`+` 强制 `fs.write` 检查，含 `r`/`+` 追加 `fs.read` 检查；SPEC §16.7 open 节与 §20.3 能力表同步。回归：`tests/SPEC/20_governance/3_capability_gates/test_capability_fs_open_write.al`）
+- **状态**: tofix（2026-11-27，待审计方验收。`GateNativeCallStr` 对 `fs.open` 按 mode 分类：含 `w`/`a`/`x`/`+` 强制 `fs.write` 检查，含 `r`/`+` 追加 `fs.read` 检查；SPEC §16.7 open 节与 §20.3 能力表同步。回归：`tests/SPEC/20_governance/3_capability_gates/test_capability_fs_open_write.al`）
 
 ## 现象
 
