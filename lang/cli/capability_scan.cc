@@ -150,9 +150,9 @@ const std::string *ResolveReceiver(const std::string &recv, const std::map<std::
 // to the module's whole vocabulary).
 bool MapModuleCall(const std::string &mod, const std::string &fn, const std::string &shape, std::set<Need> *needs) {
   if (mod == "fs") {
-    static const char *const kRead[] = {"open",     "readFile", "readBytes",  "exists", "isDir",
-                                        "isFile",   "isLink",   "isWritable", "size",   "stat",
-                                        "realpath", "listDir",  "scanDir",    "walk"};
+    static const char *const kRead[] = {"readFile", "readBytes",  "exists", "isDir", "isFile",
+                                        "isLink",   "isWritable", "size",   "stat",  "realpath",
+                                        "listDir",  "scanDir",    "walk"};
     static const char *const kWrite[] = {"writeFile", "writeBytes", "appendFile", "removeFile", "removeTree", "rename",
                                          "copyFile",  "copyTree",   "mkDir",      "removeDir",  "chmod",      "touch"};
     for (const char *r : kRead) {
@@ -166,6 +166,14 @@ bool MapModuleCall(const std::string &mod, const std::string &fn, const std::str
         needs->insert({"fs.write", shape});
         return true;
       }
+    }
+    // open is authorized by MODE at runtime (write modes need fs.write,
+    // read/+ modes need fs.read); the token scan cannot see the argument,
+    // so report both to keep the manifest a superset.
+    if (fn == "open") {
+      needs->insert({"fs.read", shape});
+      needs->insert({"fs.write", shape});
+      return true;
     }
     return false;
   }
@@ -194,9 +202,15 @@ bool MapModuleCall(const std::string &mod, const std::string &fn, const std::str
   if (mod == "http") {
     if (fn == "server") {
       needs->insert({"net.listen", shape});
-    } else {
-      needs->insert({"net.connect", shape});
+      return true;
     }
+    // staticFile reads a local file (the module enforces fs.read on the
+    // resolved served path); it performs no network I/O.
+    if (fn == "staticFile") {
+      needs->insert({"fs.read", shape});
+      return true;
+    }
+    needs->insert({"net.connect", shape});
     return true;
   }
   if (mod == "pty") {
