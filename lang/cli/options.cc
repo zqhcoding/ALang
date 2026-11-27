@@ -100,7 +100,7 @@ static const char *const kControlOptionNames[] = {
   "no-exit-handler", "no-terminal",      "no-gc-collect",      "no-fs-read",       "no-fs-write",
   "no-net-connect",  "no-net-listen",    "no-env-read",        "no-env-write",     "deny-net",
   "deny-env",        "timeout-ms",       "timeout-hard",       "max-heap",         "max-output-bytes",
-  "max-fs-bytes",    "max-coroutines",   "capability-scan",
+  "max-fs-bytes",    "max-coroutines",
 };
 static const char kControlShortOptions[] = "A";
 
@@ -286,6 +286,14 @@ static bool ApplyCapabilityFlag(struct arguments *arguments, const char *key, co
   } else if (strcmp(key, "timeout-hard") == 0) {
     arguments->timeoutHard = true;
     arguments->capabilityEnabled = true;
+  } else if (strcmp(key, "max-heap") == 0) {
+    arguments->maxHeapBytes = bare ? 0 : atol(arg);
+  } else if (strcmp(key, "max-output-bytes") == 0) {
+    arguments->maxOutputBytes = bare ? 0 : atol(arg);
+  } else if (strcmp(key, "max-fs-bytes") == 0) {
+    arguments->maxFsBytes = bare ? 0 : atol(arg);
+  } else if (strcmp(key, "max-coroutines") == 0) {
+    arguments->maxCoroutines = bare ? 0 : atol(arg);
   } else {
     return false;
   }
@@ -348,8 +356,12 @@ static void ApplyEnvironmentOptions(struct arguments *arguments) {
     }
     if (key == nullptr || !IsControlOptionName(key)) {
       std::cerr << "AL_OPTIONS only accepts control options (--permission, --allow-*, --deny-*, --no-*, "
-                   "--max-*, --timeout-*, --capability-scan, -A); got '"
+                   "--max-*, --timeout-*, -A); got '"
                 << token << "'" << std::endl;
+      exit(1);
+    }
+    if (strncmp(key, "max-", 4) == 0 && arg == nullptr) {
+      std::cerr << "AL_OPTIONS budget option needs a value: '" << token << "'" << std::endl;
       exit(1);
     }
     if (!ApplyCapabilityFlag(arguments, key, arg)) {
@@ -489,14 +501,6 @@ static bool ParseOptionWin(struct arguments *arguments, const char *key, const c
     arguments->appTag = arg;
   } else if (strcmp(key, "app-version") == 0) {
     arguments->appVersion = arg;
-  } else if (strcmp(key, "max-heap") == 0) {
-    arguments->maxHeapBytes = arg != nullptr ? atol(arg) : 0;
-  } else if (strcmp(key, "max-output-bytes") == 0) {
-    arguments->maxOutputBytes = arg != nullptr ? atol(arg) : 0;
-  } else if (strcmp(key, "max-fs-bytes") == 0) {
-    arguments->maxFsBytes = arg != nullptr ? atol(arg) : 0;
-  } else if (strcmp(key, "max-coroutines") == 0) {
-    arguments->maxCoroutines = arg != nullptr ? atol(arg) : 0;
   } else if (strcmp(key, "stdout-diagnostics") == 0) {
     arguments->stdoutDiagnostics = true;
   } else if (strcmp(key, "install") == 0) {
@@ -741,6 +745,10 @@ static error_t ParseOption(int key, char *arg, struct argp_state *state) {
     {54, "no-gc-collect"},
     {22, "timeout-ms"},
     {23, "timeout-hard"},
+    {26, "max-heap"},
+    {27, "max-output-bytes"},
+    {28, "max-fs-bytes"},
+    {29, "max-coroutines"},
   };
   for (const auto &entry : kCapabilityKeys) {
     if (entry.key == key) {
@@ -832,22 +840,6 @@ static error_t ParseOption(int key, char *arg, struct argp_state *state) {
 
     case 8:
       arguments->uninstallApp = true;
-      break;
-
-    case 26:
-      arguments->maxHeapBytes = arg != nullptr ? atol(arg) : 0;
-      break;
-
-    case 27:
-      arguments->maxOutputBytes = arg != nullptr ? atol(arg) : 0;
-      break;
-
-    case 28:
-      arguments->maxFsBytes = arg != nullptr ? atol(arg) : 0;
-      break;
-
-    case 29:
-      arguments->maxCoroutines = arg != nullptr ? atol(arg) : 0;
       break;
 
     case 30:

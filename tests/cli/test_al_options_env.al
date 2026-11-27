@@ -82,6 +82,35 @@ if !out.contains("Picked up AL_OPTIONS=-A") {
     failures += "short-form pickup lacks the Picked up marker; got: " + out + "; "
 }
 
+# Arm 6: a budget option is applied through the environment; the run still
+# executes normally (budgets are not gating options).
+os.setEnv("AL_OPTIONS", "--max-output-bytes=1048576")
+cmd = "\"" + ALBIN + "\" \"" + CHILD + "\" 2>&1"
+out = os.popen(cmd, "r")
+rc = os.system("\"" + ALBIN + "\" \"" + CHILD + "\" > " + DEVNULL + " 2>&1")
+if !out.contains("probe-ok") {
+    failures += "AL_OPTIONS=--max-output-bytes was not applied; got: " + out + "; "
+}
+if rc != 0 {
+    failures += "AL_OPTIONS=--max-output-bytes aborted the run; rc=" + str(rc) + "; "
+}
+
+# Arm 7: --capability-scan is a top-level scan mode, not a control option;
+# the environment channel rejects it instead of half-applying it.
+os.setEnv("AL_OPTIONS", "--capability-scan")
+cmd = "\"" + ALBIN + "\" \"" + CHILD + "\" 2>&1"
+out = os.popen(cmd, "r")
+rc = os.system("\"" + ALBIN + "\" \"" + CHILD + "\" > " + DEVNULL + " 2>&1")
+if rc == 0 {
+    failures += "AL_OPTIONS=--capability-scan exited 0; rc=" + str(rc) + "; "
+}
+if !out.contains("only accepts control options") {
+    failures += "AL_OPTIONS=--capability-scan rejection lacks the reason; got: " + out + "; "
+}
+if out.contains("probe-ok") {
+    failures += "rejected --capability-scan still ran the child; got: " + out + "; "
+}
+
 # Arm 5: clearing the variable restores plain command-line behavior and no
 # pickup marker appears.
 os.unsetEnv("AL_OPTIONS")

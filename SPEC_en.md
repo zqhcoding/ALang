@@ -15275,6 +15275,7 @@ This chapter's flags are split per operation: every capability kind has a grant 
 - The unconditional denials are **effective in ungated runs too** (the same mechanics as the runtime `capability.revoke`); `-A` cannot undo any of them
 - With the gate on, these are denied by default: fs read/write, net connect/listen, env read/write, spawn, `eval`, `signal`, `exit.handler`, `terminal`, `gc.collect`; native imports stay allowed (close with `--no-native`)
 - Whole-domain grants are written with an empty `=` value (`--allow-fs-read=`): a valued flag would otherwise consume the following script file name as its own argument
+- The `AL_OPTIONS` environment variable preloads control options (space-separated) before the command line; command-line options override it per option and list options compound. It accepts only control options (`--permission`, `--permission-audit`, `--allow-*`, `--deny-*`, `--no-*`, `--max-*`, `--timeout-*`, `-A`); budget options require a value (e.g. `--max-heap=1073741824`); `--capability-scan` is a top-level scan mode and cannot be set through the variable. Anything else exits with an error, and the run prints one `Picked up AL_OPTIONS=...` line to stderr. Packed single-file apps never read the variable
 - Note that `--timeout-ms` also turns the gate on; `--max-*` quotas do not
 - For read-only runs that must not even write `.alc` compile caches, add `--bytecode-cache=disable`
 
