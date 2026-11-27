@@ -7,7 +7,7 @@
   亦未验证（返回值异常使断言先行失败）。
 - **日期**: 2026-11-20（审计方 Windows 实机门禁，#283 修复 11-13 晚于 11-07 上一次
   Windows 主机门禁，Windows 臂从未实机跑过）
-- **状态**: open（#283 Windows 臂补验不通过，回 tofix）
+- **状态**: resolved（2026-11-25 并入 #319：Windows 实机 write 计数契约通过）
 
 ## 观测行为（实测，Windows 实机（Win11/MSVC release，HEAD `4f6573c71`）
 

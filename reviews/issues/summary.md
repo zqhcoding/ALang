@@ -808,9 +808,9 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
 
 | # | 分类 | 风险 | 状态 | 标题 | 日期 | 测试用例路径 |
 |---|------|------|------|------|------|--------------|
-| 293 | vm/gc（对象生命周期 × finalizer） | 中 | **open**（SPEC 守卫转诊断信号；实现修复待排期） | 类方法 `__finalize` 不触发——CallFinalizer 仅走 native-handle 注册路径，method 形态析构从未执行（SPEC §17.1.2 偏差） | 2026-11-17 | tests/SPEC/17_memory_governance/2_lifecycle_finalize/test_finalize.al（method 形态诊断信号） |
-| 294 | vm/ops（RUN_TENSOR 面） | 低 | **open**（缺口转工单跟踪） | 类成员字符串值转 tensor 的转换缺口——Slot::Tensor(nullptr) 占位（历史遗留标记摘除转单） | 2026-11-17 | 复现命令内嵌单据（RUN_TENSOR 构建） |
-| 295 | jit/recorder | 中 | **open**（按既有设计意图封存） | list 下标加载在 JIT 轨迹录制中不可用（entity 类型守卫拒收 IR_PTR，始终 Abort 侧退出；无正确性风险，优化能力为零） | 2026-11-19 | 复现/判据内嵌单据（--jit-dump 0 list 下标 trace） |
+| 293 | vm/gc（对象生命周期 × finalizer） | 中 | **tofix（2026-11-24 延迟派发落树，待审计方验收；同批伙伴死引用回归由 #325 修复）** | 类方法 `__finalize` 不触发——CallFinalizer 仅走 native-handle 注册路径，method 形态析构从未执行（SPEC §17.1.2 偏差） | 2026-11-17 | tests/SPEC/17_memory_governance/2_lifecycle_finalize/test_finalize.al（契约保持） |
+| 294 | vm/ops（RUN_TENSOR 面） | 低 | **resolved（2026-11-25 定性修正 + 编译期前置落树）** | 类成员字符串值转 tensor 的转换缺口——死代码标记摘除，类成员注解改为编译期统一校验 | 2026-11-17 | tests/class/test_class_tensor_member_const_init.al |
+| 295 | jit/recorder | 中 | **resolved（2026-11-25 前置能力补齐后解锁；当日窗口内的下标寄存器污染回归转 #324）** | list 下标加载在 JIT 轨迹录制中不可用（entity 类型守卫拒收 IR_PTR，始终 Abort 侧退出） | 2026-11-19 | tests/jit/test_list_subscript_record.al；#324 守卫补变量下标形态 |
 | 296 | vm/semantics | 中 | **closed（invalid——误诊，2026-11-20 审计方裁定）** | str 与 number 混合相加静默拼接——**前提被证伪**：本机 release+ASan 双构建全形态探针均抛 `[AL3001] TypeError`；行为自 09-11 #16 修复持续至今无翻转窗口；疑似立单方使用了陈旧二进制。守卫注释失实（85a9ab3dd 引入）同批修正，`.expected` 钉未动 | 2026-11-19 | tests/type_annot/test_str_concat_error.al + .expected（契约不变） |
 | 297 | graph/编译器（崩溃） | 高 | **resolved（同 session 修复验收）** | 裸注解图参数编译 SIGSEGV（fault addr 0x0，`argStmt->stmt.Assign.value` 空解引用） | 2026-11-19 | tests/graph/test_graph_params.al（转绿，审计方 11-20 复验 rc=0） |
 | 298 | vm/stdout（挂死） | 高 | **resolved（2026-11-20 闭环）** | 协程 cancel × stdout 写竞争唤醒搁浅（死 lock waiter 不剪除 + 唤醒被拒绝消费，watchdog 击杀；蒸馏用例 10/10 复现） | 2026-11-19 | tests/pty/test_stdout_cancel_wakeup.al（审计方 11-20 复验 rc=0） |
@@ -823,8 +823,8 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
 | 305 | gc/诊断轮 | 高 | **resolved（2026-11-23 `ef05461c0`，11-25 聚焦轮复绿）** | cycle 模式 safepoint 入口 DiagRound 以陈旧 op + null target 重跑 SIGSEGV（ASan gc 门禁抓获） | 2026-11-20 | tests/gc/test_gc_module_mode_matrix.al |
 | 306 | cache/指纹 | 中 | **tofix（`133458a1b` 落树待验收）** | `.alc` 缓存指纹不含编译器语义版本——行为变更被陈旧缓存掩蔽 | 2026-11-20 | tests/cache/test_alc_compiler_version_fingerprint.al |
 | — | （#307 为编号空洞：11-20 批跳号无文件无迁移记录，2026-11-25 台账归一注记） | — | — | — | — | — |
-| 308 | pty/Windows | 中 | open（#283 Windows 臂补验不通过回退） | pty.write(str) Windows 臂返回 `<unknown>`（写入计数契约缺失）——修复 `6044cacab` 待实机复核 | 2026-11-20 | tests/pty/test_pty_write_str_nul.al |
-| 309 | pty/Windows | 中 | open | pty.wait 提前返回（子进程 0.7s 生命周期 vs wait 0.066s）——fixture 可移植性定性，实机补录遗留 | 2026-11-20 | tests/pty/test_pty_wait_coro.al |
+| 308 | pty/Windows | 中 | **resolved（2026-11-25 并入 #319，Windows 实机 write 计数契约通过）** | pty.write(str) Windows 臂返回 `<unknown>`（写入计数契约缺失） | 2026-11-20 | tests/pty/test_pty_write_str_nul.al |
+| 309 | pty/Windows | 中 | **resolved（2026-11-25 并入 #319：wait 生命周期按 fixture 可移植性定性）** | pty.wait 提前返回（子进程 0.7s 生命周期 vs wait 0.066s） | 2026-11-20 | tests/pty/test_pty_wait_coro.al |
 | 310 | tests/守卫可移植性 | 低 | **closed（non-issue）** | canary 守卫「双平台分叉」实为守卫自身三连缺陷（CRLF/字面量漂移/路径分隔符），本体全等 | 2026-11-20 | tests/gc/test_gc_canary_fingerprint.al |
 | 311 | native_module/诊断 | 低 | resolved（11-23 同会话修，四轮 18/18 复验） | 方法帧原生调用实参截断误诊案（探针/文档修正） | 2026-11-23 | tests/native_module/*（批次内） |
 | 312 | vm/stdout | 高 | **resolved（2026-11-23 根因定锤并修复）** | 协程循环 println 触发 invalid intrinsic fault——stdout 所有权 park 双重 pc 回退（`5c76fc4fb`/`3bcb46519` 单点化） | 2026-11-20 | tests/coroutine/test_co_stdout_lock*.al 族 |
