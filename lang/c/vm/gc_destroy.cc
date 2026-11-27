@@ -108,23 +108,24 @@ void GcCollector::EndSweep() {
       ++dbgSwept;
       continue;
     }
+    // Stale-entry guard FIRST: an entry whose slot was already freed (poisoned
+    // by whichever path ran its destroy first) must not be touched. The
+    // generation read below lies in the poison-sealed [8..size) window, so
+    // the shadow probe has to run before it - the same order the newborn
+    // prune uses. The probe reads shadow bytes only, never the slot, so it is
+    // safe on freed memory and costs nothing in release builds.
+    if (memdbg::MemDebugOn() && slab().AsanProbeRangePublic(reinterpret_cast<char *>(h) + 8, sizeof(uint64_t))) {
+      ++dbgProbe;
+      continue;
+    }
     // Generation belt: the slot's generation was captured at defer time and
     // FreeObject bumps it on every free, so a mismatch means the object was
     // destroyed by another path between the defer and this drain (the slot
     // may even be reused by a later allocation) - its memory must not be
-    // touched, and unlike the ASan shadow probe below this check works with
+    // touched, and unlike the ASan shadow probe above this check works with
     // MemDebug off.
     if (CandidateGenOf(h) != entry.gen) {
       ++dbgStale;
-      continue;
-    }
-    // Stale-entry guard: an entry whose slot was already freed (poisoned by
-    // whichever path ran its destroy first) must not be touched - the rc
-    // load below faults on the ASan shadow (the drain use-after-poison
-    // family). The probe reads shadow bytes only, never the slot, so it is
-    // safe on freed memory and costs nothing in release builds.
-    if (memdbg::MemDebugOn() && slab().AsanProbeRangePublic(reinterpret_cast<char *>(h) + 8, sizeof(uint64_t))) {
-      ++dbgProbe;
       continue;
     }
     if (h->refcount.load(std::memory_order_relaxed) != 0) {
