@@ -10352,11 +10352,11 @@ try {
 }
 ```
 
-##### `fs.copyFile(src, dst)` / `fs.copyTree(src, dst)`
+##### `fs.copyFile(src, dst)` / `fs.copyTree(src, dst, followLinks=false)`
 
 签名：
 - `fs.copyFile(src: str, dst: str, preserveMeta: bool = false) -> void` — 复制单个文件（覆盖目标）
-- `fs.copyTree(src: str, dst: str) -> void` — 递归复制目录树
+- `fs.copyTree(src: str, dst: str, followLinks: bool = false) -> void` — 递归复制目录树
 
 参数：
 
@@ -10364,6 +10364,7 @@ try {
 |---|---|---|---|---|
 | `src` | str | 是 | — | 源路径 |
 | `dst` | str | 是 | — | 目标路径（`copy` 一个文件时已有目标会被覆盖；`copyTree` 要求目标不存在或为空目录） |
+| `followLinks` | bool | 否 | `false` | 源树内部符号链接的处理策略，见边界情形 |
 | `preserveMeta` | bool | 否 | `false` | `true` 时把源的元数据应用到副本。权限位与 atime/mtime 必须保留成功，失败时抛 `OSError`；POSIX 上的扩展属性尽力复制，复制失败不影响调用结果；Windows 没有 POSIX 权限位，只保留 mtime（与 `fs.chmod` 的行为一致），并跳过 xattr。`false`（默认）保持普通复制行为：目标获得新的时间戳和默认权限 |
 
 返回值：`void`
@@ -10384,8 +10385,11 @@ try {
 - `fs.copyFile` 传 `preserveMeta=true` 时会应用源的 mode 与 atime/mtime（POSIX 上的 xattr 尽力复制）
 - `fs.copyTree` 不接受 `preserveMeta` 参数，始终只复制内容
 - `fs.copyFile` 在目标已存在时覆盖目标
-- `fs.copyTree` 递归复制目录和文件，保留原有的目录结构；目标已存在且为非空目录时抛 `FileExistsError`
-- `fs.copyTree` 的 `src` 或 `dst` 根部是符号链接时抛 `OSError`（消息含 `realpath` 解析出的目标路径）：dst 侧跟随链接会向目标树合并写入；需要复制链接目标的内容时先用 `fs.realpath` 解析出真实路径
+- `fs.copyTree` 递归复制目录和文件，保留原有的目录结构；目录与文件的权限位随源一起复制；目标已存在且为非空目录时抛 `FileExistsError`，已存在且为空目录时向其合并写入
+- `fs.copyTree` 默认把源树**内部的符号链接按链接本身复制**（与 `cp -R`/`rsync -a`/Node `fs.cp`/Go `os.CopyFS` 一致）：目标处重建链接文本（含悬空链接），不读取链接目标的内容，因此不会读到源树之外的文件，链接环路也无法产生
+- `fs.copyTree` 传 `followLinks=true` 时改为跟随内部符号链接：目录链接展开为真实目录，文件链接复制目标内容；无法解析的悬空链接抛 `OSError`（ENOENT）；按已访问目录的 canonical 集合检测环路，命中即抛 `OSError`（ELOOP），不会无限递归
+- `fs.copyTree` 的 `dst` 位于 `src` 之内时抛 `OSError`（目标会复制自身）；`src` 或 `dst` 根部是符号链接时抛 `OSError`（消息含 `realpath` 解析出的目标路径）：dst 侧跟随链接会向目标树合并写入；需要复制链接目标的内容时先用 `fs.realpath` 解析出真实路径
+- `fs.copyTree` 跳过其它条目类型（fifo/socket/设备）；复制的写入量受 `--max-fs-bytes` 配额约束（整树字节数在创建目标前预检）
 - 大文件按 4KB 块流式复制，不整体读入内存
 
 用例：

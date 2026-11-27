@@ -37,7 +37,11 @@ AL_API int LangModuleInit(LangModuleApi *api) {
     static const char *copyNames[] = {"src", "dst", "preserveMeta"};
     api->RegisterFunctionN(api, "copyFile", FsCopy, 3, copyNames);
   }
-  api->RegisterFunctionN(api, "copyTree", FsCopyTree, 2, nullptr);
+  // copyTree(src, dst, followLinks=false) -- keyword-arg enabled
+  {
+    static const char *treeNames[] = {"src", "dst", "followLinks"};
+    api->RegisterFunctionN(api, "copyTree", FsCopyTree, 3, treeNames);
+  }
   // mkDir(path, recursive=false, existOk=false, mode=0o755) -- keyword-arg enabled
   {
     static const char *names[] = {"path", "recursive", "existOk", "mode"};

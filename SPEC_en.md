@@ -9907,7 +9907,7 @@ Module-level function overview:
 | `fs.removeTree(path)` | `(str) -> void` | sync | recursively deletes a file or an entire directory tree (non-empty directories are deleted too) |
 | `fs.rename(old, new)` | `(str, str) -> void` | sync | atomic rename (POSIX semantics; an existing target is overwritten; a cross-device rename throws `OSError`) |
 | `fs.copyFile(src, dst, preserveMeta)` | `(str, str[, bool]) -> void` | dual-mode | copies a single file (an existing target is overwritten; `preserveMeta=true` applies the source's mode and atime/mtime to the target, xattrs are copied best-effort on POSIX; the default `false` copies content only) |
-| `fs.copyTree(src, dst)` | `(str, str) -> void` | sync | recursively copies a directory tree (the target must not exist, or must be an empty directory) |
+| `fs.copyTree(src, dst, followLinks=false)` | `(str, str[, bool]) -> void` | sync | recursively copies a directory tree (the target must not exist, or must be an empty directory; interior symlinks copy as links unless `followLinks` is set) |
 | `fs.mkDir(path, recursive, existOk, mode)` | `(str[, bool[, bool[, int]]]) -> void` | sync | creates a directory; `recursive` creates intermediate directories, `existOk` tolerates an existing directory, `mode` sets the permission bits of every newly created directory (default `0o755`, the umask applies; Windows ignores it) |
 | `fs.removeDir(path)` | `(str) -> void` | sync | deletes an **empty** directory; a non-empty directory throws `OSError`(ENOTEMPTY) |
 | `fs.listDir(path)` | `(str) -> list[str]` | sync | lists directory entry names (basenames only, `.`/`..` excluded, the order is unspecified) |
@@ -10304,11 +10304,11 @@ try {
 }
 ```
 
-##### `fs.copyFile(src, dst)` / `fs.copyTree(src, dst)`
+##### `fs.copyFile(src, dst)` / `fs.copyTree(src, dst, followLinks=false)`
 
 Signatures:
 - `fs.copyFile(src: str, dst: str, preserveMeta: bool = false) -> void` — copies a single file (overwriting the target)
-- `fs.copyTree(src: str, dst: str) -> void` — recursively copies a directory tree
+- `fs.copyTree(src: str, dst: str, followLinks: bool = false) -> void` — recursively copies a directory tree
 
 Parameters:
 
@@ -10316,6 +10316,7 @@ Parameters:
 |---|---|---|---|---|
 | `src` | str | yes | — | the source path |
 | `dst` | str | yes | — | the target path (`copyFile` overwrites it; `copyTree` requires the target to be missing or an empty directory) |
+| `followLinks` | bool | no | `false` | how interior symlinks of the source tree are handled, see the edge cases |
 | `preserveMeta` | bool | no | `false` | `true` applies the source's metadata to the copy: permission bits and atime/mtime are preserved (**required**: a failure throws `OSError`); POSIX extended attributes are copied best-effort and never fail the call; Windows preserves mtime only (no POSIX permission bits, consistent with `fs.chmod`) and skips xattrs. `false` (the default) keeps plain-copy behavior: fresh timestamps and default permissions |
 
 Return value: `void`
@@ -10336,8 +10337,11 @@ Edge cases:
 - `fs.copyFile` with `preserveMeta=true` applies the source's mode and atime/mtime (xattrs best-effort on POSIX)
 - `fs.copyTree` does not take `preserveMeta`; it always copies content only
 - `fs.copyFile` overwrites an existing target
-- `fs.copyTree` recursively copies directories and files, preserving the structure; a non-empty existing target throws `FileExistsError`
-- `fs.copyTree` throws `OSError` when the root of `src` or `dst` is a symbolic link (the message carries the target resolved by `realpath`): following the link on the `dst` side would merge the copy into the target tree; to copy the link target's content, resolve the real path with `fs.realpath` first
+- `fs.copyTree` recursively copies directories and files, preserving the structure; directory and file permission bits travel with the source; a non-empty existing target throws `FileExistsError`, an empty existing target is merged into
+- `fs.copyTree` copies interior symlinks AS links by default (matching `cp -R` / `rsync -a` / Node `fs.cp` / Go `os.CopyFS`): the link text is recreated at the destination (dangling links included), the link target's content is never read, so nothing outside the source tree is read and link cycles cannot arise
+- with `followLinks=true` interior symlinks are dereferenced instead: a directory link expands into a real directory, a file link copies its target's content; an unresolvable dangling link throws `OSError` (ENOENT), and a canonical-visited set refuses a link cycle with `OSError` (ELOOP) instead of recursing forever
+- `fs.copyTree` throws `OSError` when the destination sits inside the source (the copy would recurse into itself) and when the root of `src` or `dst` is a symbolic link (the message carries the target resolved by `realpath`): following the link on the `dst` side would merge the copy into the target tree; to copy the link target's content, resolve the real path with `fs.realpath` first
+- other entry kinds (fifos, sockets, devices) are skipped; the tree's write size is covered by the `--max-fs-bytes` quota (the whole-tree byte total is checked before any destination side effect)
 - Large files stream in 4KB blocks
 
 Examples:
