@@ -2314,6 +2314,17 @@ LangSlot FsRmdir(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeVoid();
   }
   std::string origPath = args[0].value.strVal;
+  // A symbolic link root must fail like rmdir(2), which does not accept a
+  // link: resolving the path first would rmdir the LINKED directory through
+  // the link and leave the caller believing it removed the link itself.
+  // Removing the link entry goes through removeFile.
+  if (PlatformIsSymlink(origPath.c_str())) {
+    ThrowFsError(api, "NotADirectoryError",
+                 "removeDir: refusing a symbolic link path (POSIX rmdir does not accept links); remove the link "
+                 "itself with removeFile",
+                 origPath);
+    return api->MakeVoid();
+  }
   std::string resolvedPath = ResolvePath(args[0].value.strVal);
 #ifdef _WIN32
   std::wstring wpath = U8ToWide(resolvedPath.c_str());
