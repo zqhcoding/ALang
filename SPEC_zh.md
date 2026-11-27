@@ -8837,6 +8837,8 @@ s = http.server("127.0.0.1", 8080, function(req) {
 | 行为 | 说明 |
 |---|---|
 | 解析 | `req.path` 先去掉 query 部分，再做 URL 解码和词法规范化（拒绝 `..` 越界；路径穿越请求一律返回 404，绝不提供 rootDir 之外的文件） |
+| 包含 | 命中的文件按符号链接解析后必须仍位于 rootDir 之内：root 内指向根外的符号链接、URL 中带 NUL 字节的路径同样返回 404；包含检查无条件生效，与是否开启门控无关 |
+| 门控 | `--permission` 下对**解析后的服务文件路径**逐请求判定 `fs.read`（路径由 URL 在模块内算出，调用边界无法代判）；审计模式记录事件行后放行，每次被服务文件一行 |
 | 目录 | 路径解析到目录时尝试读取 `index.html`（不存在则返回 404，不生成目录列表） |
 | MIME | 按扩展名猜测（html/css/js/json/png/jpg/gif/svg/ico/txt/xml/pdf/wasm/woff/mp3/mp4…），未知类型返回 `application/octet-stream` |
 | 返回 | `{status: 200, body: <文件内容>, contentType: <MIME>}` 或 `{status: 404, body: "Not Found", contentType: "text/plain"}` |
@@ -15224,7 +15226,7 @@ os.unsetEnv("MY_VAR")             # 删除环境变量
 
 | 能力名 | 覆盖 API | 授予选项 |
 |---|---|---|
-| `fs.read` | fs 读族（readFile/stat/listDir/walk/...）；`fs.open` 按 mode 归类，见下 | `--allow-fs=<dir>` / `--allow-fs-read=<dir>` |
+| `fs.read` | fs 读族（readFile/stat/listDir/walk/...）；`fs.open` 按 mode 归类，见下；`http.staticFile` 对解析出的服务文件路径逐请求判定 | `--allow-fs=<dir>` / `--allow-fs-read=<dir>` |
 | `fs.write` | fs 写族（writeFile/remove*/rename/copy*/mkDir/chmod/...）、`fs.open` 的写模式（含 `w`/`a`/`x`/`+`）、`os.chDir`/`os.chmod` | `--allow-fs=<dir>` / `--allow-fs-write=<dir>` |
 | `net.connect` | `socket.tcpConnect/dnsResolve/udpSendTo`、http 客户端动词 | `--allow-net=<host>` / `--allow-net-connect=<host>` |
 | `net.listen` | `socket.tcpListen/udpBind`、`http.server` | `--allow-net=<host>` / `--allow-net-listen=<host>` |

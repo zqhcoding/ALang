@@ -16,6 +16,7 @@
 #include <mutex>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <filesystem>
 
 #ifdef _WIN32
 #define strcasecmp _stricmp
@@ -1470,6 +1471,51 @@ LangSlot HttpStaticFile(LangModuleApi *api, LangSlot *args, int argc) {
     // Directory request: resolve to index.html (no listing).
     std::string idx = fsPath + (fsPath.back() == '/' ? "" : "/") + "index.html";
     fsPath = idx;
+  }
+
+  if (!fsPath.empty()) {
+    // A NUL byte truncates at the syscall boundary and would silently serve
+    // a different name than the URL asked for - refuse instead.
+    if (fsPath.find('\0') != std::string::npos) {
+      fsPath.clear();
+    }
+  }
+  if (!fsPath.empty()) {
+    // Root containment: the file must resolve inside the root after symlink
+    // resolution. A symlink planted inside rootDir pointing at an arbitrary
+    // file is exactly the "escaped the root" shape the lexical guard above
+    // exists for - it must 404 the same way.
+    std::error_code rootEc;
+    std::filesystem::path realRoot =
+      std::filesystem::weakly_canonical(std::filesystem::u8path(args[1].value.strVal), rootEc);
+    std::error_code fileEc;
+    std::filesystem::path realFile = std::filesystem::weakly_canonical(std::filesystem::u8path(fsPath), fileEc);
+    if (rootEc || fileEc) {
+      fsPath.clear();  // unresolvable root or file -> 404
+    } else {
+      // u8string() yields std::u8string under the MSVC C++20 arm and
+      // std::string under the POSIX C++17 arm; the iterator-pair copy
+      // normalizes both to a narrow UTF-8 buffer.
+      auto rootBytes = realRoot.u8string();
+      auto fileBytes = realFile.u8string();
+      std::string rootStr(rootBytes.begin(), rootBytes.end());
+      std::string fileStr(fileBytes.begin(), fileBytes.end());
+      if (rootStr.empty() || fileStr.empty()) {
+        fsPath.clear();
+      } else {
+        if (rootStr.back() != std::filesystem::path::preferred_separator) {
+          rootStr += std::filesystem::path::preferred_separator;
+        }
+        if (fileStr.compare(0, rootStr.size(), rootStr) != 0) {
+          fsPath.clear();  // resolves outside the root -> 404
+        }
+      }
+    }
+  }
+  if (!fsPath.empty() && api->EnforceCapability != nullptr) {
+    // The served path is computed here from the URL, so the call-boundary
+    // gate cannot judge it: enforce fs.read on the resolved file itself.
+    api->EnforceCapability(api, "fs.read", fsPath.c_str());
   }
 
   std::string body;

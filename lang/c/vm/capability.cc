@@ -664,7 +664,11 @@ void VM::GateNativeCallStr(const NativeFuncExt *ext, const std::vector<std::stri
     return;
   }
   if (mod == "http") {
-    static const char *const kHttpVerbs[] = {"get", "post", "put", "delete", "patch", "head", "options", "staticFile"};
+    // Client verbs connect out; the judged host is the URL's host. The
+    // static file helper performs no network I/O - its fs.read enforcement
+    // lives at the served path inside the http module (the module computes
+    // the resource from the URL, so the boundary gate cannot judge it).
+    static const char *const kHttpVerbs[] = {"get", "post", "put", "delete", "patch", "head", "options"};
     if (std::find(std::begin(kHttpVerbs), std::end(kHttpVerbs), fn) != std::end(kHttpVerbs)) {
       const std::string host = HostFromEndpoint(argStr(0));
       EnforceCapability(CheckNetHost(host, false), CapabilityKind::NetConnect, host);

@@ -8791,6 +8791,8 @@ s = http.server("127.0.0.1", 8080, function(req) {
 | Behavior | Description |
 |---|---|
 | Resolution | the query is stripped from `req.path`, then it is URL-decoded and lexically normalized (`..` escapes are rejected; traversal requests always return 404; files outside rootDir are never served) |
+| Containment | the hit file must still resolve inside rootDir after symlink resolution: a symlink inside the root pointing outside, and a NUL byte in the URL, both answer 404; containment is unconditional and does not depend on the gate |
+| Gating | under `--permission` the RESOLVED served path is judged per request as `fs.read` (the path is computed from the URL inside the module, so the call boundary cannot judge it); audit mode logs one event line per served file and proceeds |
 | Directories | when the path resolves to a directory, `index.html` is tried (404 when it is absent; no directory listing is generated) |
 | MIME | guessed by extension (html/css/js/json/png/jpg/gif/svg/ico/txt/xml/pdf/wasm/woff/mp3/mp4...), unknown types become `application/octet-stream` |
 | Returns | `{status: 200, body: <file content>, contentType: <MIME>}` or `{status: 404, body: "Not Found", contentType: "text/plain"}` |
@@ -15149,7 +15151,7 @@ With the gate on (`--permission`), side-effecting APIs map onto capability check
 
 | Capability | Covered APIs | Granting flag |
 |---|---|---|
-| `fs.read` | the fs read family (readFile/stat/listDir/walk/...); `fs.open` is classified by mode, see below | `--allow-fs=<dir>` / `--allow-fs-read=<dir>` |
+| `fs.read` | the fs read family (readFile/stat/listDir/walk/...); `fs.open` is classified by mode, see below; `http.staticFile` is judged per request on the resolved served path | `--allow-fs=<dir>` / `--allow-fs-read=<dir>` |
 | `fs.write` | the fs write family (writeFile/remove*/rename/copy*/mkDir/chmod/...), `fs.open` write modes (containing `w`/`a`/`x`/`+`), `os.chDir`/`os.chmod` | `--allow-fs=<dir>` / `--allow-fs-write=<dir>` |
 | `net.connect` | `socket.tcpConnect/dnsResolve/udpSendTo`, the http client verbs | `--allow-net=<host>` / `--allow-net-connect=<host>` |
 | `net.listen` | `socket.tcpListen/udpBind`, `http.server` | `--allow-net=<host>` / `--allow-net-listen=<host>` |
