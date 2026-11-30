@@ -78,6 +78,29 @@ static FILE *PlatformFopen(const char *path, const char *mode) {
 #endif
 }
 
+// Reject fs calls whose path arguments carry an embedded NUL byte. fs
+// consumes every path as a C string, so such an argument would silently
+// truncate onto the prefix path and land the operation on a target the
+// caller never named (Python, Node, Go and Rust all refuse NUL paths).
+// pathCount caps the judgment at the leading path slots - later non-string
+// arguments (modes, flags) stay untouched. Throws ValueError and returns
+// true when a NUL is found.
+static bool FsPathArgsHaveNul(LangModuleApi *api, const char *fn, const LangSlot *args, int argc, int pathCount) {
+  for (int i = 0; i < pathCount && i < argc; ++i) {
+    const LangSlot &arg = args[i];
+    if (arg.type != LANG_SLOT_STRING || arg.value.strVal == nullptr) {
+      continue;
+    }
+    size_t len = arg.strLen != 0 ? arg.strLen : strlen(arg.value.strVal);
+    if (memchr(arg.value.strVal, '\0', len) != nullptr) {
+      std::string msg = std::string(fn) + ": path must not contain NUL bytes";
+      api->ThrowTypedError(api, "ValueError", msg.c_str());
+      return true;
+    }
+  }
+  return false;
+}
+
 static int PlatformStat(const char *path, struct stat *st) {
 #ifdef _WIN32
   struct _stat wst;
@@ -800,6 +823,10 @@ static bool IsValidOpenMode(const char *mode) {
 }
 
 LangSlot FsOpen(LangModuleApi *api, LangSlot *args, int argc) {
+  if (FsPathArgsHaveNul(api, "open", args, argc, 1)) {
+    return api->MakeVoid();
+  }
+
   if (argc < 2 || args[0].type != LANG_SLOT_STRING || args[1].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "open requires (path: str, mode: str)");
     return api->MakeVoid();
@@ -1356,6 +1383,10 @@ LangSlot FsFileReadlines(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 LangSlot FsReadFile(LangModuleApi *api, LangSlot *args, int argc) {
+  if (FsPathArgsHaveNul(api, "readFile", args, argc, 1)) {
+    return api->MakeVoid();
+  }
+
   // Resume: fread completed, return string (strict UTF-8 validated)
   if (api->resumeContext != nullptr) {
     FsAsyncContext *ctx = (FsAsyncContext *)api->resumeContext;
@@ -1542,6 +1573,10 @@ LangSlot FsReadFile(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 LangSlot FsReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
+  if (FsPathArgsHaveNul(api, "readBytes", args, argc, 1)) {
+    return api->MakeVoid();
+  }
+
   // Resume: fread completed, return raw bytes (no decode)
   if (api->resumeContext != nullptr) {
     FsAsyncContext *ctx = (FsAsyncContext *)api->resumeContext;
@@ -1684,6 +1719,10 @@ LangSlot FsReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 LangSlot FsWriteFile(LangModuleApi *api, LangSlot *args, int argc) {
+  if (FsPathArgsHaveNul(api, "writeFile", args, argc, 1)) {
+    return api->MakeVoid();
+  }
+
   // Resume: fwrite completed
   if (api->resumeContext != nullptr) {
     FsAsyncContext *ctx = (FsAsyncContext *)api->resumeContext;
@@ -1797,6 +1836,10 @@ LangSlot FsWriteFile(LangModuleApi *api, LangSlot *args, int argc) {
 
 // NOTE: Synchronous - metadata ops are fast (< 1ms). Convert to async if profiling shows stalls.
 LangSlot FsExists(LangModuleApi *api, LangSlot *args, int argc) {
+  if (FsPathArgsHaveNul(api, "exists", args, argc, 1)) {
+    return api->MakeVoid();
+  }
+
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "exists requires a string path");
     return api->MakeBool(0);
@@ -1807,6 +1850,10 @@ LangSlot FsExists(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 LangSlot FsRemove(LangModuleApi *api, LangSlot *args, int argc) {
+  if (FsPathArgsHaveNul(api, "removeFile", args, argc, 1)) {
+    return api->MakeVoid();
+  }
+
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "removeFile requires a string path");
     return api->MakeVoid();
@@ -1861,6 +1908,10 @@ LangSlot FsRemove(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 LangSlot FsRename(LangModuleApi *api, LangSlot *args, int argc) {
+  if (FsPathArgsHaveNul(api, "rename", args, argc, 2)) {
+    return api->MakeVoid();
+  }
+
   if (argc < 2 || args[0].type != LANG_SLOT_STRING || args[1].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "rename requires (old: str, new: str)");
     return api->MakeVoid();
@@ -2014,6 +2065,10 @@ static void CopyXattrsBestEffort(const std::string &srcPath, const std::string &
 #endif
 
 LangSlot FsCopy(LangModuleApi *api, LangSlot *args, int argc) {
+  if (FsPathArgsHaveNul(api, "copyFile", args, argc, 2)) {
+    return api->MakeVoid();
+  }
+
   // Resume: copy completed
   if (api->resumeContext != nullptr) {
     FsAsyncContext *ctx = (FsAsyncContext *)api->resumeContext;
@@ -2337,6 +2392,10 @@ static void MkdirAllPosix(LangModuleApi *api, const std::string &resolvedPath, c
 #endif  // !_WIN32
 
 LangSlot FsMkdir(LangModuleApi *api, LangSlot *args, int argc) {
+  if (FsPathArgsHaveNul(api, "mkDir", args, argc, 1)) {
+    return api->MakeVoid();
+  }
+
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "mkDir requires a string path");
     return api->MakeVoid();
@@ -2461,6 +2520,10 @@ LangSlot FsMkdir(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 LangSlot FsRmdir(LangModuleApi *api, LangSlot *args, int argc) {
+  if (FsPathArgsHaveNul(api, "removeDir", args, argc, 1)) {
+    return api->MakeVoid();
+  }
+
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "removeDir requires a string path");
     return api->MakeVoid();
@@ -2513,6 +2576,10 @@ LangSlot FsRmdir(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 LangSlot FsListdir(LangModuleApi *api, LangSlot *args, int argc) {
+  if (FsPathArgsHaveNul(api, "listDir", args, argc, 1)) {
+    return api->MakeVoid();
+  }
+
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "listDir requires a string path");
     return api->MakeList(api);
@@ -2612,6 +2679,10 @@ LangSlot FsListdir(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 LangSlot FsIsdir(LangModuleApi *api, LangSlot *args, int argc) {
+  if (FsPathArgsHaveNul(api, "isDir", args, argc, 1)) {
+    return api->MakeVoid();
+  }
+
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "isDir requires a string path");
     return api->MakeBool(0);
@@ -2625,6 +2696,10 @@ LangSlot FsIsdir(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 LangSlot FsIsfile(LangModuleApi *api, LangSlot *args, int argc) {
+  if (FsPathArgsHaveNul(api, "isFile", args, argc, 1)) {
+    return api->MakeVoid();
+  }
+
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "isFile requires a string path");
     return api->MakeBool(0);
@@ -2638,6 +2713,10 @@ LangSlot FsIsfile(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 LangSlot FsSize(LangModuleApi *api, LangSlot *args, int argc) {
+  if (FsPathArgsHaveNul(api, "size", args, argc, 1)) {
+    return api->MakeVoid();
+  }
+
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "size requires a string path");
     return api->MakeInt(-1);
@@ -2663,6 +2742,10 @@ LangSlot FsSize(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 LangSlot FsRealpath(LangModuleApi *api, LangSlot *args, int argc) {
+  if (FsPathArgsHaveNul(api, "realpath", args, argc, 1)) {
+    return api->MakeVoid();
+  }
+
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "realpath requires a string argument");
     return api->MakeVoid();
@@ -2706,6 +2789,10 @@ LangSlot FsRealpath(LangModuleApi *api, LangSlot *args, int argc) {
 // ========== New function implementations ==========
 
 LangSlot FsWriteBytes(LangModuleApi *api, LangSlot *args, int argc) {
+  if (FsPathArgsHaveNul(api, "writeBytes", args, argc, 1)) {
+    return api->MakeVoid();
+  }
+
   if (argc < 2 || args[0].type != LANG_SLOT_STRING || args[1].type != LANG_SLOT_BYTES) {
     api->ThrowTypedError(api, "TypeError", "writeBytes requires (path: str, data: bytes)");
     return api->MakeVoid();
@@ -2745,6 +2832,10 @@ LangSlot FsWriteBytes(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 LangSlot FsAppendFile(LangModuleApi *api, LangSlot *args, int argc) {
+  if (FsPathArgsHaveNul(api, "appendFile", args, argc, 1)) {
+    return api->MakeVoid();
+  }
+
   if (argc < 2 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "appendFile requires (path: str, content: str|bytes)");
     return api->MakeVoid();
@@ -2793,6 +2884,10 @@ LangSlot FsAppendFile(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 LangSlot FsRemoveTree(LangModuleApi *api, LangSlot *args, int argc) {
+  if (FsPathArgsHaveNul(api, "removeTree", args, argc, 1)) {
+    return api->MakeVoid();
+  }
+
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "removeTree requires a string path");
     return api->MakeVoid();
@@ -3021,6 +3116,10 @@ static long long CopyTreeMeasure(CopyTreeState &st, const std::filesystem::path 
 }
 
 LangSlot FsCopyTree(LangModuleApi *api, LangSlot *args, int argc) {
+  if (FsPathArgsHaveNul(api, "copyTree", args, argc, 2)) {
+    return api->MakeVoid();
+  }
+
   if (argc < 2 || args[0].type != LANG_SLOT_STRING || args[1].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "copyTree requires (src: str, dst: str)");
     return api->MakeVoid();
@@ -3111,6 +3210,10 @@ LangSlot FsCopyTree(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 LangSlot FsIslink(LangModuleApi *api, LangSlot *args, int argc) {
+  if (FsPathArgsHaveNul(api, "isLink", args, argc, 1)) {
+    return api->MakeVoid();
+  }
+
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "isLink requires a string path");
     return api->MakeBool(0);
@@ -3123,6 +3226,10 @@ LangSlot FsIslink(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 LangSlot FsStat(LangModuleApi *api, LangSlot *args, int argc) {
+  if (FsPathArgsHaveNul(api, "stat", args, argc, 1)) {
+    return api->MakeVoid();
+  }
+
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "stat requires a string path");
     return api->MakeVoid();
@@ -3187,6 +3294,10 @@ LangSlot FsStat(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 LangSlot FsChmod(LangModuleApi *api, LangSlot *args, int argc) {
+  if (FsPathArgsHaveNul(api, "chmod", args, argc, 1)) {
+    return api->MakeVoid();
+  }
+
   if (argc < 2 || args[0].type != LANG_SLOT_STRING || args[1].type != LANG_SLOT_INT) {
     api->ThrowTypedError(api, "TypeError", "chmod requires (path: str, mode: int)");
     return api->MakeVoid();
@@ -3217,6 +3328,10 @@ LangSlot FsChmod(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 LangSlot FsTouch(LangModuleApi *api, LangSlot *args, int argc) {
+  if (FsPathArgsHaveNul(api, "touch", args, argc, 1)) {
+    return api->MakeVoid();
+  }
+
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "touch requires a string path");
     return api->MakeVoid();
@@ -3248,6 +3363,10 @@ LangSlot FsTouch(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 LangSlot FsIsWritable(LangModuleApi *api, LangSlot *args, int argc) {
+  if (FsPathArgsHaveNul(api, "isWritable", args, argc, 1)) {
+    return api->MakeVoid();
+  }
+
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "isWritable requires a string path");
     return api->MakeBool(0);
@@ -3257,6 +3376,10 @@ LangSlot FsIsWritable(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 LangSlot FsScanDir(LangModuleApi *api, LangSlot *args, int argc) {
+  if (FsPathArgsHaveNul(api, "scanDir", args, argc, 1)) {
+    return api->MakeVoid();
+  }
+
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "scanDir requires a string path");
     return api->MakeVoid();
@@ -3469,6 +3592,10 @@ static bool FsWalkNext(void *userCtx, LangSlot *out) {
 static void FsWalkDestroy(void *userCtx) { delete static_cast<FsWalkCtx *>(userCtx); }
 
 LangSlot FsWalk(LangModuleApi *api, LangSlot *args, int argc) {
+  if (FsPathArgsHaveNul(api, "walk", args, argc, 1)) {
+    return api->MakeVoid();
+  }
+
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "walk requires a string path");
     return api->MakeVoid();
