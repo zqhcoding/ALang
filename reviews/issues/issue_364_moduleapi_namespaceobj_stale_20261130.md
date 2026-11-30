@@ -2,8 +2,9 @@
 
 - **分类**: 模块 API（api 结构状态管理）
 - **风险**: 高（临时接收者释放后，同线程后续命名空间级调用在已释放对象上 GetAttr（UAF）；或注册表状态落到错误对象）
+- **状态**: resolved（2026-11-30，本提交）：三处调用面统一保存/还原 namespaceObj——InstCallMethod 原生分支与 InstCallMethodKw 原生分支用局部 RAII guard 在全部退出路径还原前值（对齐 RunNativeFinalizer 的做法）；CallNative 在克隆侧传播调用方的 namespaceObj（kw 接收者抵达并行克隆）并在退出时还原克隆的稳定值（克隆按线程缓存，临时接收者不再跨调用残留）。
+- **证据**: A/B——守卫用"提取 callable 后经 DoCall 调用"的观测路径（该路径不触碰 namespaceObj）：旧二进制在丢弃临时接收者后读到 stale namespaceObj（断言失败）；修复后 tests/native_module/test_native_namespaceobj_restore.al 过（单次 + 20 轮交替 churn 后均见模块命名空间）。焦点回归 --only native_module 四轮 22 全 PASS。
 - **日期**: 2026-11-30
-- **状态**: tofix（2026-11-30，读码确证；P1 批次）
 
 ## 现象
 

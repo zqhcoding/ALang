@@ -481,6 +481,34 @@ static LangSlot NativeMakeSelfStoreObj(LangModuleApi *api, LangSlot *args, int a
   return holder;
 }
 
+// Namespace-obj restore contract: a native METHOD call must not leave its
+// receiver in the api struct. g_moduleNamespace records the module's own
+// namespace at init; a later namespace-level call must see exactly that
+// value, never a temporary receiver (which the script may have dropped).
+static void *g_moduleNamespace = nullptr;
+
+static LangSlot NativeMakePeekObj(LangModuleApi *api, LangSlot *args, int argc) {
+  (void)args;
+  (void)argc;
+  LangSlot holder = api->MakeObject(api);
+  LangSlot o = api->MakeObject(api);
+  api->SetAttr(api, o.value.objVal, "value", api->MakeInt(13));
+  static LangNativeFunc peekNs = [](LangModuleApi *api2, LangSlot *args2, int argc2) -> LangSlot {
+    (void)args2;
+    (void)argc2;
+    return api2->MakeVoid();
+  };
+  api->RegisterObjectMethodN(api, o.value.objVal, "peekNs", peekNs, 0, nullptr);
+  api->SetAttr(api, holder.value.objVal, "obj", o);
+  return holder;
+}
+
+static LangSlot NativeNsPeekOk(LangModuleApi *api, LangSlot *args, int argc) {
+  (void)args;
+  (void)argc;
+  return api->MakeInt(api->namespaceObj == g_moduleNamespace ? 1 : 0);
+}
+
 // make_throwing_finalizer_obj() -- creates an object whose native __finalize
 // throws a catchable RuntimeError (ThrowError). The finalizer's exception
 // must never escape the destroy cascade: the collector reports a diagnostic
@@ -671,6 +699,9 @@ AL_API int LangModuleInit(LangModuleApi *api) {
   api->RegisterFunctionN(api, "make_selfstore_obj", (LangNativeFunc)NativeMakeSelfStoreObj, 0, nullptr);
   api->RegisterFunctionN(api, "make_throwing_finalizer_obj", (LangNativeFunc)NativeMakeThrowingFinalizerObj, 0,
                          nullptr);
+  g_moduleNamespace = api->namespaceObj;
+  api->RegisterFunctionN(api, "make_peek_obj", (LangNativeFunc)NativeMakePeekObj, 0, nullptr);
+  api->RegisterFunctionN(api, "ns_peek_ok", (LangNativeFunc)NativeNsPeekOk, 0, nullptr);
   api->RegisterFunctionN(api, "set_debug_cb", (LangNativeFunc)NativeSetDebugCb, 1, nullptr);
   api->RegisterFunctionN(api, "get_debug_cb", (LangNativeFunc)NativeGetDebugCb, 0, nullptr);
   // CallFunction retainer-set semantics regressions

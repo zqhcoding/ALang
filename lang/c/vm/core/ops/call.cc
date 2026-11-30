@@ -135,10 +135,26 @@ void VM::InstDoCall(ssize_t offset) {
 
 Slot VM::CallNative(LangNativeFunc nativeFunc, LangModuleApi *apiStruct, LangSlot *langArgs, int argc, bool *yielded) {
   *yielded = false;
+  // Namespace-obj discipline: the caller's api struct carries the
+  // per-invocation receiver (kw method calls) or the module namespace
+  // (namespace-level calls). Propagate that value into this thread's clone
+  // for the call and restore the clone's stable value on every exit - the
+  // clone is cached for the thread's lifetime, so a temporary receiver left
+  // behind would make the next namespace-level call on this thread read a
+  // freed receiver or hang registry state on the wrong object (the same
+  // save/restore contract RunNativeFinalizer applies to this field).
+  void *incomingNamespaceObj = apiStruct != nullptr ? apiStruct->namespaceObj : nullptr;
   // Parallel runtime: the shared LangModuleApi struct's per-call fields would
   // race across workers - use this thread's shallow clone instead (function
   // pointers and stable context pointers are shared with the original).
   apiStruct = CloneApiForThread(apiStruct);
+  void *stableNamespaceObj = apiStruct->namespaceObj;
+  struct NamespaceObjRestoreNative {
+    LangModuleApi *api;
+    void *stable;
+    ~NamespaceObjRestoreNative() { api->namespaceObj = stable; }
+  } namespaceObjRestoreNative{apiStruct, stableNamespaceObj};
+  apiStruct->namespaceObj = incomingNamespaceObj;
 
   // Set heap_frame to current coroutine (nullptr if not in coroutine context)
   apiStruct->heapFrame = E().currentCoro_;
@@ -1761,6 +1777,20 @@ void VM::InstCallMethod(ssize_t offset) {
       // Parallel runtime: per-thread clone of the shared api struct (same
       // rationale as CallNative).
       apiStruct = CloneApiForThread(apiStruct);
+
+      // Namespace-obj restore scope: the receiver is a per-invocation borrow
+      // (the temporary receiver of a chained call can die right after), so
+      // leaving it in the thread's api clone would make the NEXT
+      // namespace-level call read a freed receiver or hang its registry
+      // state on the wrong object. Restore the previous value on every exit
+      // path - the same save/restore discipline RunNativeFinalizer applies
+      // to this field.
+      void *savedNamespaceObj = apiStruct->namespaceObj;
+      struct NamespaceObjRestore {
+        LangModuleApi *api;
+        void *saved;
+        ~NamespaceObjRestore() { api->namespaceObj = saved; }
+      } namespaceObjRestore{apiStruct, savedNamespaceObj};
 
       // Set namespaceObj to the receiver object so native methods can access it
       apiStruct->namespaceObj = obj;
@@ -3387,6 +3417,14 @@ void VM::InstCallMethodKw(ssize_t offset) {
     // etc.). heapFrame/resumeContext are set by CallNative (via CallNativeKw)
     // - do NOT touch coroResumingNative here or resume would be lost.
     auto *apiStructKw = static_cast<LangModuleApi *>(nativeFuncExt->api);
+    // Namespace-obj restore scope (same receiver-borrow contract as the
+    // non-kw method branch): restore the previous value on every exit.
+    void *savedNamespaceObjKw = apiStructKw->namespaceObj;
+    struct NamespaceObjRestoreKw {
+      LangModuleApi *api;
+      void *saved;
+      ~NamespaceObjRestoreKw() { api->namespaceObj = saved; }
+    } namespaceObjRestoreKw{apiStructKw, savedNamespaceObjKw};
     apiStructKw->namespaceObj = obj;
     GateNativeCall(nativeFuncExt, posArgs.data(), posArgs.size());
     Slot vmResult = CallNativeKw(nativeFuncExt, posArgs, kwPairs, posCount, &yielded);
