@@ -1579,14 +1579,20 @@ static bool ParseMethodArgs(LangModuleApi *api, LangSlot *args, int argc, HttpMe
   if (args[urlIdx].type != LANG_SLOT_STRING) {
     return false;
   }
-  if (hasBody && args[bodyIdx].type != LANG_SLOT_STRING) {
+  if (hasBody && args[bodyIdx].type != LANG_SLOT_STRING && args[bodyIdx].type != LANG_SLOT_BYTES) {
     return false;
   }
 
   call.url = args[urlIdx].value.strVal;
   if (hasBody) {
-    call.body = args[bodyIdx].value.strVal;
-    call.bodyLen = (int)strlen(call.body);
+    if (args[bodyIdx].type == LANG_SLOT_BYTES) {
+      const auto *buf = static_cast<const LangBytesBuffer *>(args[bodyIdx].value.ptrVal);
+      call.body = buf->data;
+      call.bodyLen = (int)buf->len;
+    } else {
+      call.body = args[bodyIdx].value.strVal;
+      call.bodyLen = (int)LangSlotStrLen(&args[bodyIdx]);
+    }
   } else {
     call.body = nullptr;
     call.bodyLen = 0;
@@ -1638,7 +1644,7 @@ static LangSlot HttpDoMethod(LangModuleApi *api, LangSlot *args, int argc, const
   HttpMethodCall call;
   if (!ParseMethodArgs(api, args, argc, call, hasBody)) {
     // argument type mismatches throw TypeError.
-    api->ThrowTypedError(api, "TypeError", "http request requires (url: str[, body: str][, headers: dict])");
+    api->ThrowTypedError(api, "TypeError", "http request requires (url: str[, body: str|bytes][, headers: dict])");
     return api->MakeVoid();
   }
 
@@ -1676,4 +1682,64 @@ LangSlot HttpHead(LangModuleApi *api, LangSlot *args, int argc) { return HttpDoM
 
 LangSlot HttpOptions(LangModuleApi *api, LangSlot *args, int argc) {
   return HttpDoMethod(api, args, argc, "OPTIONS", false);
+}
+
+// RFC 7230 token characters: any VCHAR except the separators
+// "()<>@,;:\\\"/[]?={} SP HT". The method ends up in the request line, so
+// anything outside this set (spaces, CR, LF, control bytes) is rejected here
+// instead of corrupting the request.
+static bool IsHttpToken(const char *s) {
+  if (s == nullptr || s[0] == '\0') {
+    return false;
+  }
+  for (const char *p = s; *p != '\0'; ++p) {
+    unsigned char c = static_cast<unsigned char>(*p);
+    if (c <= 0x20 || c >= 0x7f) {
+      return false;
+    }
+    if (strchr("()<>@,;:\\\"/[]?={}", c) != nullptr) {
+      return false;
+    }
+  }
+  return true;
+}
+
+LangSlot HttpRequest(LangModuleApi *api, LangSlot *args, int argc) {
+  HttpContext *ctx = (HttpContext *)api->resumeContext;
+  if (ctx != nullptr) {
+    // Resume after the transport answered: the method name only labels the
+    // log line, so the original argument array is not needed.
+    return HttpDoMethod(api, args, argc, "REQUEST", true);
+  }
+  if (argc < 2 || args[0].type != LANG_SLOT_STRING) {
+    api->ThrowTypedError(api, "TypeError", "http.request requires (method: str, url: str, ...)");
+    return api->MakeVoid();
+  }
+  const char *methodName = args[0].value.strVal;
+  if (!IsHttpToken(methodName)) {
+    api->ThrowTypedError(api, "ValueError",
+                         "http.request: method must be a non-empty HTTP token without spaces or control characters");
+    return api->MakeVoid();
+  }
+  // Resolve to the spelling the request line carries: known methods are sent
+  // in their canonical uppercase form, unknown extension methods are refused
+  // instead of being rewritten to another verb.
+  const char *method = HttpHvCanonicalMethod(methodName);
+  if (method == nullptr) {
+    std::string msg = std::string("http.request: unsupported HTTP method '") + methodName + "'";
+    api->ThrowTypedError(api, "ValueError", msg.c_str());
+    return api->MakeVoid();
+  }
+  if (argc > 2 && args[2].type != LANG_SLOT_VOID) {
+    return HttpDoMethod(api, args + 1, argc - 1, method, true);
+  }
+  // Body absent or explicitly void: drop the method and the body slot so the
+  // remaining slots line up with the body-less verbs (url, headers, ...).
+  LangSlot shifted[8];
+  int shiftedArgc = 0;
+  shifted[shiftedArgc++] = args[1];
+  for (int i = 3; i < argc && shiftedArgc < 8; ++i) {
+    shifted[shiftedArgc++] = args[i];
+  }
+  return HttpDoMethod(api, shifted, shiftedArgc, method, false);
 }

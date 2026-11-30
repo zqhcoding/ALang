@@ -11,6 +11,8 @@ LangSlot HttpDelete(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot HttpPatch(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot HttpHead(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot HttpOptions(LangModuleApi *api, LangSlot *args, int argc);
+// http.request(method, url, body, headers, ...) - any HTTP method.
+LangSlot HttpRequest(LangModuleApi *api, LangSlot *args, int argc);
 // http.server(host, port, handler) - synchronous constructor returning the
 // Server handle (serve()/stop() methods registered on it).
 LangSlot HttpServerNew(LangModuleApi *api, LangSlot *args, int argc);

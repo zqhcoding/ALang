@@ -16,6 +16,8 @@ static const char *const kHttpPostArgNames[] = {"url",     "body",           "he
 static const char *const kHttpBodyArgNames[] = {"url",    "body",    "headers", "timeout", "connectTimeout",
                                                 "verify", "caBundle"};
 static const char *const kHttpNoBodyArgNames[] = {"url", "headers", "timeout", "connectTimeout", "verify", "caBundle"};
+static const char *const kHttpRequestArgNames[] = {"method",         "url",    "body",    "headers", "timeout",
+                                                   "connectTimeout", "verify", "caBundle"};
 
 // TLS default: create the module-global SSL context with
 // certificate verification ON so every https:// request validates the server
@@ -78,12 +80,13 @@ AL_API int LangModuleInit(LangModuleApi *api) {
   api->RegisterFunctionN(api, "patch", (LangNativeFunc)HttpPatch, 7, kHttpBodyArgNames);
   api->RegisterFunctionN(api, "head", (LangNativeFunc)HttpHead, 6, kHttpNoBodyArgNames);
   api->RegisterFunctionN(api, "options", (LangNativeFunc)HttpOptions, 6, kHttpNoBodyArgNames);
+  api->RegisterFunctionN(api, "request", (LangNativeFunc)HttpRequest, 8, kHttpRequestArgNames);
   static const char *const kHttpServerArgNames[] = {"host", "port", "handler", "cert", "key"};
   api->RegisterFunctionN(api, "server", (LangNativeFunc)HttpServerNew, 5, kHttpServerArgNames);
   api->RegisterFunctionN(api, "staticFile", (LangNativeFunc)HttpStaticFile, 2, nullptr);
 
   hlogi("[HttpModule] init");
-  hlogd("[HttpModule] registered 9 functions");
+  hlogd("[HttpModule] registered 10 functions");
 
   return 0;
 }

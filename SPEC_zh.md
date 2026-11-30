@@ -8591,6 +8591,7 @@ import http
 | `http.patch(url, body, headers, timeout, connectTimeout)` | `(str, str[, dict[, num[, num]]]) -> Response` | 双模式 | 发送 PATCH 请求，返回 Response 对象 |
 | `http.head(url, headers, timeout, connectTimeout)` | `(str[, dict[, num[, num]]]) -> Response` | 双模式 | 发送 HEAD 请求，返回 Response 对象 |
 | `http.options(url, headers, timeout, connectTimeout)` | `(str[, dict[, num[, num]]]) -> Response` | 双模式 | 发送 OPTIONS 请求，返回 Response 对象 |
+| `http.request(method, url, body, headers, timeout, connectTimeout)` | `(str, str[, str\|bytes[, dict[, num[, num]]]]) -> Response` | 双模式 | 发送固定动词之外的受支持方法（如 `PROPFIND`、`MKCOL`），返回 Response 对象 |
 
 流式的 `chunkCb` 同样有两种模式：在主协程中，每个数据块到达时恢复回调执行，随后再次挂起等待下一个数据块。
 
@@ -8620,13 +8621,13 @@ import http
 |---|---|---|---|
 | `url` | str | 必填 | 目标 URL（含 scheme） |
 
-> 注意：`http.get` 目前不接受 `headers`/`body` 参数：`headers` 只有 POST/PUT/PATCH/DELETE/HEAD/OPTIONS 支持，`body` 只有 POST/PUT/PATCH 支持；传入这些参数会报 `TypeError: native function has no parameter named 'headers'`。
+> 注意：`http.get` 目前不接受 `headers`/`body` 参数：`headers` 只有 POST/PUT/PATCH/DELETE/HEAD/OPTIONS/REQUEST 支持，`body` 只有 POST/PUT/PATCH/REQUEST 支持；传入这些参数会报 `TypeError: native function has no parameter named 'headers'`。
 
 通用参数表（各参数适用于支持它的客户端函数）：
 
 | 参数 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
-| `body` | str | 必填（POST/PUT/PATCH） | 请求体 |
+| `body` | str 或 bytes | 必填（POST/PUT/PATCH）；`http.request` 可省略 | 请求体；bytes 按原始字节发送，允许内嵌 NUL |
 | `headers` | dict | `void` | 请求头字典（str→str，其他类型的条目会被跳过；`http.get` 不支持此参数） |
 | `chunkCb` | fn | `void` | 仅 `http.post` 支持：流式回调 `chunkCb(chunk: str) -> bool`，返回 `false` 时中止流 |
 | `timeout` | num（秒） | `5` | 总超时/读超时；对流式请求，它是两个数据块之间的空闲超时；LLM 流式场景应显式传入较大的值，例如 `600` |
@@ -8735,6 +8736,29 @@ c = co StreamLLM("https://api.openai.com/v1/chat/completions")
 | `http.options` | `url` | 同上 |
 
 都返回 `Response` 对象，异常与 `http.get` 相同。
+
+---
+
+##### `http.request(method, url, body=void, headers=void, timeout=5, connectTimeout=5)`
+
+签名：`(method: str, url: str, body: str|bytes = void, headers: dict = void, timeout: num = 5, connectTimeout: num = 5, verify: bool = true, caBundle: str = void) -> Response`
+
+`method` 是 HTTP 方法名，大小写不敏感，按标准大写形式写入请求行：可以发送固定动词之外的方法，例如 WebDAV 的 `PROPFIND` 与 `MKCOL`、Subversion 的 `REPORT`、CalDAV 的 `MKCALENDAR` 等。方法名必须是 RFC 7230 的 token（非空，只含可见 ASCII 且不含 `()<>@,;:\"/[]?={}` 与空白），且必须是传输层支持的方法表内的名字；不满足时抛 `ValueError`，不会改写成其他动词发送。其余参数、返回值和异常与 `http.post` 相同。
+
+`body` 可以省略或显式传 `void`，此时请求不带请求体；传 `""` 则发送零长度请求体。`headers` 必须用关键字参数传入（第三个位置参数是 `body`）。
+
+用例：
+```al
+import http
+
+# WebDAV 的 PROPFIND：固定动词无法表达
+function ListDir(url) {
+  return http.request("PROPFIND", url, headers={"Depth": "1", "Authorization": "Basic " + token})
+}
+
+c = co ListDir("https://dav.example.com/dir/")
+<: c.result.status
+```
 
 ---
 

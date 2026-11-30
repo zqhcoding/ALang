@@ -10,6 +10,7 @@
 #include <hv/herr.h>
 #include <hv/hurl.h>
 
+#include <cctype>
 #include <cstdlib>
 #include <cstring>
 #include <cmath>
@@ -278,11 +279,60 @@ static void HttpHvClassifyFailure(int ret, const std::string &url, int *errClass
 #endif
 }
 
+const char *HttpHvCanonicalMethod(const char *method) {
+  if (method == nullptr || method[0] == '\0') {
+    return nullptr;
+  }
+  enum http_method m = http_method_enum(method);
+  if (m == HTTP_CUSTOM_METHOD) {
+    // Method names are uppercase tokens; accept lowercase input and send the
+    // canonical spelling.
+    std::string upper(method);
+    for (auto &c : upper) {
+      c = static_cast<char>(toupper(static_cast<unsigned char>(c)));
+    }
+    m = http_method_enum(upper.c_str());
+    if (m == HTTP_CUSTOM_METHOD) {
+      return nullptr;
+    }
+  }
+  return http_method_str(m);
+}
+
+// Marshal a completed transport result back to the coroutine. When the VM
+// already began destruction the pending marshal stays in the registry for the
+// shutdown sweep to free, and nothing is posted into the freed event loop.
+static void HttpDeliverResult(HttpRequestTask *task, HttpHvResult *result) {
+  auto *marshal = new HttpMarshalCtx{task->api, task->cb, task->ctx, result};
+  {
+    std::lock_guard<std::mutex> lock(g_pendingMarshalMutex);
+    g_pendingMarshals.push_back(marshal);
+  }
+  if (task->isShuttingDown == nullptr || !task->isShuttingDown(task->api)) {
+    hlogd("[HttpHv] worker: posting result to event loop");
+    task->api->PostEventLoopCallback(HttpMarshalCallback, marshal);
+  }
+}
+
 static void HttpDoRequestSyncThunk(void *ctx) { HttpDoRequestSync(static_cast<HttpRequestTask *>(ctx)); }
 
 static void HttpDoRequestSync(HttpRequestTask *task) {
   hlogd("[HttpHv] worker: %s %s timeout=%dms connectTimeout=%dms", task->method.c_str(), task->url.c_str(),
         (int)(task->timeoutSec * 1000), (int)(task->connectTimeoutSec * 1000));
+
+  // The method must resolve to a spelling the request line can carry. The
+  // module validates the name before dispatch; an unknown name here is a hard
+  // failure instead of a silently rewritten GET.
+  const char *canonicalMethod = HttpHvCanonicalMethod(task->method.c_str());
+  if (canonicalMethod == nullptr) {
+    hloge("[HttpHv] worker: unsupported method '%s'", task->method.c_str());
+    auto *result = (HttpHvResult *)calloc(1, sizeof(HttpHvResult));
+    result->errcode = -1;
+    result->errClass = kHttpErrOther;
+    HttpDeliverResult(task, result);
+    delete task;
+    return;
+  }
 
   auto *cli = http_client_new();
   // TLS: the module-global context created at init
@@ -305,10 +355,7 @@ static void HttpDoRequestSync(HttpRequestTask *task) {
     }
   }
   auto req = std::make_shared<HttpRequest>();
-  req->method = http_method_enum(task->method.c_str());
-  if (req->method == HTTP_CUSTOM_METHOD) {
-    req->method = HTTP_GET;
-  }
+  req->method = http_method_enum(canonicalMethod);
   req->url = task->url;
   // libhv stores timeout/connect_timeout as uint16_t SECONDS; 0 means "not
   // set" and falls back to libhv defaults (10s connect). Round fractional
@@ -378,17 +425,7 @@ static void HttpDoRequestSync(HttpRequestTask *task) {
     }
   }
 
-  auto *marshal = new HttpMarshalCtx{task->api, task->cb, task->ctx, result};
-  {
-    std::lock_guard<std::mutex> lock(g_pendingMarshalMutex);
-    g_pendingMarshals.push_back(marshal);
-  }
-  // Teardown latch: once the VM began destruction, do not post into the
-  // (freed) event loop. The shutdown sweep frees the pending marshal ctx.
-  if (task->isShuttingDown == nullptr || !task->isShuttingDown(task->api)) {
-    hlogd("[HttpHv] worker: posting result to event loop");
-    task->api->PostEventLoopCallback(HttpMarshalCallback, marshal);
-  }
+  HttpDeliverResult(task, result);
 
   http_client_del(cli);
   if (taskCtx != nullptr) {

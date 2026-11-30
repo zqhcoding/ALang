@@ -66,6 +66,11 @@ struct HttpHvHeader {
   const char *value;
 };
 
+// Canonical spelling of a method name the transport can put into the request
+// line, or nullptr when the name is not supported. The lookup ignores case;
+// the returned pointer is a static string owned by the method table.
+const char *HttpHvCanonicalMethod(const char *method);
+
 // Generic async HTTP request for any method.
 // Callers must ensure method is a valid HTTP method string.
 // timeoutSec is the overall/read timeout; connectTimeoutSec the connect phase
