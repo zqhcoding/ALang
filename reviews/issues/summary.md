@@ -1006,3 +1006,87 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
   本次尝试前已无 makefile，既有 11-24 二进制未受损），顺延补验并录入两单。
   过程发现 O-4：开发方 11-25 两处跨平台证据（#221 裁剪工作树、#295 双架构载体未注）
   不满足独立复现纪律，要求后续记录工作树形态与构建命令（报告 §6）。
+
+## 2026-11-30 全库审计开票（#344–#417，74 单）
+
+- **报告**：`../audit_report_20261130.md`（基线 `ff4168ad`）。方法：20 领域并行子代理逐行读码 + 最高危结论直读复核，约 230 项发现归并为 74 单（家族票内含逐项清单与复现要点）。
+- **状态**：一律 `tofix（读码发现，待探针复现与修复）`；修复阶段逐条探针，无法复现的转 resolved 并附证据。
+- **阶段映射**：P0 #344–#351（本次开发批提交缺陷 + 守卫强化）；P1 #352–#389；P3 #390–#398；P4 #399–#401；P2 #402–#411；P5 #412–#417。
+- **审计期间上游已解决**：#343/`ff4168ad`（fs.stat 小数秒，对应本次发现 L1）。
+
+| # | 风险 | 一句话 |
+|---|---|---|
+| 344 | 高 | 新增 fs 守卫 Windows 分支调用不存在的 os.getenv，且 BASE=%TEMP% 会被 removeTree |
+| 345 | 高 | copyTree 配额预检与拷贝共享 visited：无环链接误报 ELOOP、菱形链接被拒、错误归因错 |
+| 346 | 高 | 链接根守卫按原始拼写探测：~/link、link/、link/. 绕过守卫删/复制链接目标 |
+| 347 | 中 | os.chDir/chmod 门控展开 ~ 而实现用字面路径（判定与执行不一致） |
+| 348 | 低 | 信号 audit 模式一调用两条事件行（边界 + 模块内各一条） |
+| 349 | 高 | copyFile 同文件仅字符串比较：硬链接截断共享 inode 假成功 |
+| 350 | 中 | ABI 删成员/重排而版本保持 1 与 SPEC 条款矛盾（裁决：改文字契约为字节一致 vendored 头） |
+| 351 | 中 | 守卫强度强化 11 项（G1–G11：断言不钉住修复契约） |
+| 352 | 致命 | fs 路径参数含 NUL 静默截断：删除/写入作用于前缀路径（全接口） |
+| 353 | 致命 | os.kill pid 截断 32 位传内核：2^32→杀进程组、2^32-1→广播；pid 0 未拒 |
+| 354 | 高 | popen/spawn/pty 输出 NUL 截断；system/setEnv/argv 参数 NUL 截断 |
+| 355 | 高 | copyFile 忽略 fclose(dst) 失败（截断假成功）；copyTree 文件源先建目标再失败 |
+| 356 | 高 | 原生持有引用泄漏/UAF：fs.walk 不释放、findIter 共享 retain、locals 泄漏、迭代器漏注销 |
+| 357 | 致命 | array 维度乘积溢出：eye(2^32) 构造即越界写；zeros 族 shape/存储失配 |
+| 358 | 高 | arange 无上限 + double→size_t UB + 不查配额；构造/apply 抛出泄漏 |
+| 359 | 致命 | list.slice/下标切片步长溢出 → 越界读崩溃 |
+| 360 | 高 | 容器遍历期间回调修改容器 → UAF/死循环（map/filter/reduce/for-in） |
+| 361 | 高 | GC：native __finalize 内复活对象仍被级联释放（UAF） |
+| 362 | 高 | GC：native __finalize 抛异常卡死屏障、回收永久停摆 |
+| 363 | 高 | EnsureNativeModuleLoaded 缓存命中无条件 GcUnref：第二次按需加载释放命名空间 |
+| 364 | 高 | 原生方法调用后 namespaceObj 不还原：后续命名空间调用 UAF/错挂 |
+| 365 | 高 | 模块 API 所有权：CallModuleFunction 消费调用者参数、转换不查 freed 集、FreeFunction 双释放 |
+| 366 | 中 | DictIter 忽略停止；Dict/Set 遍历与 attrs 读写无锁；负 argc；注册空名 |
+| 367 | 高 | JIT：内联方法体 int 加/减/乘编成除法；traced 构造器忽略实参 |
+| 368 | 高 | JIT：trace 内 park 破坏帧；异常重放双份副作用；fallback 丢默认参数 |
+| 369 | 中 | JIT 守卫缺失家族（IR_VOID 翻类型/属性全局 store 忽略状态/下标寄存器污染/零除重放/调试面/孤儿 trace） |
+| 370 | 高 | 类型特化局部运算信任注解：/= 后 IncLocalInt 读位垃圾；float 变体读出 NaN |
+| 371 | 中 | StoreAttrImm 越界静默丢弃 + 漏 GC 注记（循环不可回收）；LoadAttrImm 异常类型不一致 |
+| 372 | 高 | BinaryAddReturn 不关 upvalue（UAF）；LoadLocalReturn 模块级不停机；融合 return 跳过类型检查 |
+| 373 | 高 | 比较语义三处不一致（融合字符串长度优先/LocalLocal bool bytes 恒 false/基础同 tag 恒 true） |
+| 374 | 高 | finally 处理器泄漏家族（catch 路径 exit 不弹/finally 内 throw 双执行/外层重处理/兄弟互捕/graph 边界） |
+| 375 | 中 | TailCallSelf 省略默认参数未初始化 + 无递归上限 + 跳过参数校验 |
+| 376 | 高 | for-range 单参无类型检查；内置调用打包歧义（sorted(key=) 垃圾槽分发、≥2^20 字面量碰撞） |
+| 377 | 致命 | `a : 5` 解引用空 typeName 崩溃 |
+| 378 | 高 | 数字紧贴冒号后缀胶水：`5:str` 变字符串、`5:bool` 变 false |
+| 379 | 高 | 解析静默接受家族（空模块/残缺 try 丢弃/obj.5 非致命/续行引号盲扫/f-string 错切/空插值） |
+| 380 | 中 | 缩进一行只弹一档挂错块；dedent 错档静默；elif 链与嵌套 f-string 无深度守卫 |
+| 381 | 高 | 用户函数/类名撞内置名 → 静默死代码（影子集只登记赋值/导入） |
+| 382 | 高 | eval 无法 import 源模块；导入模块内 eval 读 A 写入口 |
+| 383 | 高 | 导入并发竞态；失败毒化 compilingModules_；仅 .alc 成环无限重执行；大小写双实例；目录劫持；失败 init 泄漏 |
+| 384 | 高 | 缓存失效面家族（依赖变更不失效/移动 checkout 旧路径锚/删源执行陈旧码/stdlib 静默失败/非原子写/--code 污染/未引号 rm/无界分配） |
+| 385 | 致命 | TLS 主机名从不校验；caBundle 失败静默回退系统信任库 |
+| 386 | 高 | 门控绕过家族（userinfo 冒号/大小写不敏感 FS/listen 解析失败回退 0.0.0.0） |
+| 387 | 高 | http 二进制 NUL 截断家族；Cookie 头丢失；req path 含 query |
+| 388 | 高 | socket 挂死/UAF 家族（recvBytes close 不唤醒/connect 陈旧帧/echo 掐断/端口包装/SIGPIPE） |
+| 389 | 中 | 治理一致性（sys.exit 可捕获/保护信号 doorsOpen 误拒/native.load 查询绕过白名单） |
+| 390 | 高 | 信号（disable UAF/回调内 waitSignal 孤儿忙旋/backtrace 非信号安全/SIGURG 假 EINTR） |
+| 391 | 中 | channelSelect 破坏挂起发送者 FIFO；截止与已提交交接竞态 |
+| 392 | 中 | 事件循环（AddTimer 回滚弹错项/WatchFd 重绑不一致/Windows timers 无锁/饱和跳过池探针） |
+| 393 | 中 | 协程配额（失败 spawn 永久占用/SpawnFunctionCoro 绕过/co mod.func 接收者槽泄漏） |
+| 394 | 中 | 生成器并发 next() 重复产出；yield 档 cancel 延迟 2s |
+| 395 | 高 | time.sleep >49.7 天协程路径立即返回（longSecs 未赋值） |
+| 396 | 高 | 模块数据竞争家族（json marker/mt19937/NdArray/下标缓存/getpwnam） |
+| 397 | 高 | spawn fd 无 close-on-exec（closeStdin 永不 EOF）；read() 无界；os.sleep 占用阻塞 worker |
+| 398 | 中 | pty（超时截断/wait 弃管 HUP 忽略子进程/尺寸不校验/UTF-8 跨块拆断） |
+| 399 | 高 | 扫描器缺口（符号导入丢能力/层级 stdlib 不传递/exit.handler terminal 缺席/词法致命 exit 0/NUL） |
+| 400 | 中 | 打包（run/--capability-scan 劫持/缓存目录可控/前缀误删/exec 位/--pack 自毁） |
+| 401 | 低 | CLI 选项（缺值吞 flag/多余位置参数丢弃/-- 泄 argv） |
+| 402 | 中 | 全局函数越界/溢出（range 回绕/repr 无界递归/iter 越界/assert 零参） |
+| 403 | 中 | 容器方法语义（filter 真值分裂/join NUL/sort 忽略比较器/-0.0 哈希违约/同名类键/slice 非整/sum 跳过） |
+| 404 | 高 | json 家族（JSONC 尾逗号+注释/jsonc=false 松散/stringify 深度/modify 嵌套重复键/add 缺 value/col 字节/偏移错位/循环泄漏） |
+| 405 | 中 | re 家族（fullMatch 回溯缺口/零宽字节步进/错误码当无匹配/NUL/flags/group/purge） |
+| 406 | 高 | GB18030 尾字节索引差一：126 码点解码错、126 错位、126 被 U+FFFD 吞 |
+| 407 | 中 | math（sum/prod/clamp double 精度/lcm 溢出/dict 当空表/pow NaN/seed 截断） |
+| 408 | 中 | codec UTF 家族（F5-F7 放行/U+FFFD 原始字节/latin-1 编码器/decode NUL） |
+| 409 | 中 | str/bytes 方法（for-in O(n²)/find 负 start/eval env NUL 改写/.length 二次错/建议表死名） |
+| 410 | 中 | path 家族（relative 空串/format 接受容器/非整静默/尾反斜杠/commonPath/Windows 编码/NUL） |
+| 411 | 中 | array 语义（matmul 零跳过/inverse 阈值/full 形状/set 错位/linspace 类型/单参 reshape/NaN/T 环岛） |
+| 412 | 低 | fs SPEC 对齐家族（errno 缺失/FIFO 读/isLink tilde/isWritable/chmod/错误类型族/truncate 缓冲） |
+| 413 | 低 | os/pty/signal/sys/time/debug/logging 对齐家族（popen 模式表/断点每指令/hook 吞异常/logging 级别/isatty/部分应用/Ctrl+C 等） |
+| 414 | 低 | socket/http 对齐家族（端口/URL 边界/HEAD/重发/超时/头注入/静默丢参/资源上限） |
+| 415 | 低 | 内置函数对齐家族（eval 增长/format 截断/repr 失真/fstr unknown/chr 代理/input 边角/map arity） |
+| 416 | 低 | 编译器/注解对齐家族（返回注解浅查/推断不对称/kw 聚合默认/注解信任面/24 位索引/池去重/重复键/模块级 return） |
+| 417 | 低 | 文档/测试卫生（SPEC 计数与措辞/注释指向已删接口/probe 游离文件/测试错位/死名表/缺 .expected） |

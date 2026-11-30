@@ -1,0 +1,21 @@
+# Issue #354: [os/pty·高] 输出与参数的 NUL 截断家族（popen/spawn/pty/system/setEnv/argv）
+
+- **分类**: os/pty 模块（数据保真）
+- **风险**: 高（子进程输出含 NUL 时静默丢数据；命令/参数与环境值含 NUL 时执行被截断的形态）
+- **日期**: 2026-11-30
+- **状态**: tofix（2026-11-30，读码发现；P1 批次）
+
+## 现象
+
+- `os.popen`/`popenBytes`：`fgets` + `std::string::operator+=(const char*)` 在首个 NUL 处停止（同步与协程两条路径同型），`printf 'a\0b'` 只得 "a"；`MakeString(output.c_str())` 再截一次。
+- `os.spawn().read()/readBytes()`：读取循环按 NUL 截断后 `MakeString(c_str())`。
+- `pty.read()`：`strdup(buf)` 直通，块内 NUL 后丢弃。
+- 参数侧：`system` 命令串、`spawn` argv 元素、`setEnv` 名/值、`chDir`/`chmod` 路径按 c_str 消费，含 NUL 即截断执行（`os.system("echo a\0b")` 执行 `echo a`）。
+
+## 影响
+
+二进制管道数据（popenBytes 承诺原始字节）静默损坏；命令注入面变形（截断可能恰好绕过审查）。
+
+## 修复方向
+
+输出侧按长度消费（读取循环已有长度，改用长度拼接；MakeString 换 MakeBytes 或长度感知构造——后者属模块 API 能力，见票 #415 相关项）；参数侧统一拒绝含 NUL 的命令/argv/环境值（ValueError）。守卫：popenBytes/spawn.readBytes 的 NUL 保真负向与正向、system/setEnv NUL 拒绝。

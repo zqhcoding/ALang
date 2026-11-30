@@ -1,0 +1,21 @@
+# Issue #366: [api·中] DictIter 忽略停止请求；Dict/Set 遍历与 GetAttr/SetAttr 无容器锁；负 argc 崩溃形
+
+- **分类**: 模块 API（迭代契约与并发）
+- **风险**: 中（契约违背 + 并行模式竞态读已释放桶；负 argc 变巨型分配）
+- **日期**: 2026-11-30
+- **状态**: tofix（2026-11-30，读码发现；P1 批次）
+
+## 现象
+
+1. `ApiDictIter` 的 `ForEach` 接收 void 返回型 std::function，回调返回非零仅退出 lambda 而非终止遍历（头文件契约"返回 0 继续，非零停止"被违背；List/Set 臂遵守）。
+2. `ApiDictIter`/`ApiSetIter` 遍历容器存储无 `ContainerGuard`（List 臂有）：并行模式下跨 worker 变更（rehash/扩容）与遍历竞态 → 读已释放桶。`ApiGetAttr` 的 attrs 哈希 Find 与 `ApiSetAttr`/注册写入同样无锁（解释器对同路径持锁）。
+3. `CallFunction`/`SpawnFunctionCoro`：`std::vector<Slot>(static_cast<size_t>(argc))`，argc=-1 包装为巨型长度抛 length_error（转 RuntimeError，崩溃形失败模式）。
+4. `RegisterFunctionN`：`capFunc` 空名有守卫但 `InternName(name)` 无（空名指针解引用）；无重名守卫（静默覆盖）。
+
+## 影响
+
+原生模块按文档使用 DictIter 停止/并发遍历时行为错误或崩溃。
+
+## 修复方向
+
+ForEach 换可中止签名；Dict/Set 遍历与 attrs 读写补容器锁（固定顺序防死锁）；argc<0 提前 TypeError；Register* 空名/重名守卫。守卫：api_probe 增补四项。
