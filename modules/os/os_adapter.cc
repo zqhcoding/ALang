@@ -1658,3 +1658,98 @@ LangSlot OsSpawn(LangModuleApi *api, LangSlot *args, int argc) {
   return obj;
 #endif
 }
+
+// os.openUrl(url) - hand a URL to the platform's default handler. The URL is
+// passed as one argv element (no shell), so URL characters cannot inject a
+// command. The call starts the opener and returns; a failure of the opener
+// itself afterwards is not observed. Failing to start the opener (missing
+// executable, permission denied) surfaces synchronously as OSError.
+LangSlot OsOpenUrl(LangModuleApi *api, LangSlot *args, int argc) {
+  if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
+    api->ThrowTypedError(api, "TypeError", "openUrl requires (url: str)");
+    return api->MakeVoid();
+  }
+  std::string url(args[0].value.strVal, LangSlotStrLen(&args[0]));
+  if (url.empty()) {
+    api->ThrowTypedError(api, "ValueError", "openUrl: url must not be empty");
+    return api->MakeVoid();
+  }
+  for (unsigned char c : url) {
+    if (c < 0x20 || c == 0x7f) {
+      api->ThrowTypedError(api, "ValueError", "openUrl: url must not contain control characters");
+      return api->MakeVoid();
+    }
+  }
+#ifdef _WIN32
+  return OsOpenUrlWin(api, args, argc);
+#else
+#ifdef __APPLE__
+  const char *opener = "open";
+#else
+  const char *opener = "xdg-open";
+#endif
+  // Double fork with a close-on-exec status pipe. The grandchild execs the
+  // opener and is re-parented to init, so no zombie accumulates in this
+  // process; the pipe stays open across both exits and closes on a successful
+  // exec, so a synchronously readable errno means the opener did not start.
+  int fds[2];
+  if (::pipe(fds) != 0) {
+    api->ThrowTypedError(api, "OSError", "openUrl: failed to create the status pipe");
+    return api->MakeVoid();
+  }
+  ::fcntl(fds[1], F_SETFD, FD_CLOEXEC);
+  pid_t middle = ::fork();
+  if (middle < 0) {
+    ::close(fds[0]);
+    ::close(fds[1]);
+    api->ThrowTypedError(api, "OSError", "openUrl: failed to start the URL opener");
+    return api->MakeVoid();
+  }
+  if (middle == 0) {
+    ::close(fds[0]);
+    pid_t leaf = ::fork();
+    if (leaf < 0) {
+      int forkErr = errno;
+      ::write(fds[1], &forkErr, sizeof(forkErr));
+      ::_exit(127);
+    }
+    if (leaf > 0) {
+      ::_exit(0);  // The grandchild is re-parented to init.
+    }
+    // The handler must not write into the caller's terminal: detach stdio
+    // before exec so a chatty opener cannot corrupt a full-screen UI.
+    int devnull = ::open("/dev/null", O_RDWR);
+    if (devnull >= 0) {
+      ::dup2(devnull, STDIN_FILENO);
+      ::dup2(devnull, STDOUT_FILENO);
+      ::dup2(devnull, STDERR_FILENO);
+      ::close(devnull);
+    }
+    char *openerArgv[3] = {const_cast<char *>(opener), const_cast<char *>(url.c_str()), nullptr};
+    ::execvp(opener, openerArgv);
+    int execErr = errno;
+    ::write(fds[1], &execErr, sizeof(execErr));
+    ::_exit(127);
+  }
+  ::close(fds[1]);
+  int status = 0;
+  while (::waitpid(middle, &status, 0) < 0) {
+    if (errno != EINTR) {
+      ::close(fds[0]);
+      api->ThrowTypedError(api, "OSError", "openUrl: failed to reap the URL opener launcher");
+      return api->MakeVoid();
+    }
+  }
+  int startErr = 0;
+  ssize_t got = 0;
+  do {
+    got = ::read(fds[0], &startErr, sizeof(startErr));
+  } while (got < 0 && errno == EINTR);
+  ::close(fds[0]);
+  if (got == static_cast<ssize_t>(sizeof(startErr))) {
+    std::string msg = std::string("openUrl: cannot start the URL opener '") + opener + "': " + ::strerror(startErr);
+    api->ThrowTypedError(api, "OSError", msg.c_str());
+  }
+  return api->MakeVoid();
+#endif
+}

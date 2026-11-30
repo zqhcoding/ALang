@@ -14,6 +14,7 @@
 #include "utf8_util.h"
 
 #include <windows.h>
+#include <shellapi.h>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -553,6 +554,23 @@ LangSlot OsSpawnWin(LangModuleApi *api, LangSlot *args, int argc) {
   api->RegisterObjectMethodN(api, obj.value.objVal, "pid", OsSpawnWinPid, 0, nullptr);
   api->RegisterObjectMethodN(api, obj.value.objVal, "__finalize", OsSpawnWinFinalize, 0, nullptr);
   return obj;
+}
+
+// Windows arm of os.openUrl. The shared entry point (os_adapter.cc) already
+// validated the URL; ShellExecuteW with the "open" verb hands it to the
+// default handler. Values <= 32 are documented failure codes.
+LangSlot OsOpenUrlWin(LangModuleApi *api, LangSlot *args, int argc) {
+  if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
+    api->ThrowTypedError(api, "TypeError", "openUrl requires (url: str)");
+    return api->MakeVoid();
+  }
+  std::wstring wurl = U8ToWide(args[0].value.strVal);
+  HINSTANCE rc = ShellExecuteW(nullptr, L"open", wurl.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+  if (reinterpret_cast<intptr_t>(rc) <= 32) {
+    std::string msg = "openUrl: ShellExecuteW failed with code " + std::to_string(reinterpret_cast<intptr_t>(rc));
+    api->ThrowTypedError(api, "OSError", msg.c_str());
+  }
+  return api->MakeVoid();
 }
 
 #endif  // _WIN32

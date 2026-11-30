@@ -12159,6 +12159,7 @@ import os
 | `os.kill(pid, signal)` | `(int, int=15) -> void` | 同步 | 向进程发送信号（默认 SIGTERM；信号 0 用于检测进程是否存在；Windows 不支持） |
 | `os.sleep(seconds)` | `(num) -> void` | 双模式 | 休眠指定秒数（等同 `time.sleep`，在 `co` 中自动让出） |
 | `os.hostname()` | `() -> str` | 同步 | 返回主机名（网络名，非 FQDN） |
+| `os.openUrl(url)` | `(str) -> void` | 同步 | 用系统默认处理程序打开 URL（通常是浏览器）。URL 作为单个参数交给平台打开器，不经 shell；启动后立即返回。无法启动打开器时抛 `OSError`；空串或含控制字符抛 `ValueError` |
 
 ---
 
@@ -12778,6 +12779,33 @@ os.sleep(2)     # 休眠 2 秒
 import os
 
 <: os.hostname()  # "myserver" 或 "MacBook-Pro"
+```
+
+##### `os.openUrl(url)`
+
+签名：`(url: str) -> void`
+
+把 URL 交给系统的默认处理程序打开（通常由默认浏览器接管），用于需要用户在场完成的交互式授权（例如 OAuth 授权页）。
+
+行为：
+- macOS 调用 `open`，Linux 及其他 POSIX 平台调用 `xdg-open`，Windows 调用 `ShellExecuteW` 的 `open` 动词。
+- URL 作为单个参数传递，不经过 shell；URL 中的特殊字符不会被解释为命令。
+- 启动打开器后立即返回，不等待它退出；打开器自身的后续失败不会回传。
+- 打开器的 stdin/stdout/stderr 重定向到空设备，打开的窗口不会写入调用方的标准流。
+
+异常：
+
+| 异常 | 触发条件 |
+|---|---|
+| `TypeError` | `url` 非 str 或参数数量不匹配 |
+| `ValueError` | `url` 为空串或含控制字符（含 CR/LF） |
+| `OSError` | 平台打开器无法启动（找不到可执行文件、权限不足等） |
+
+用例：
+```al
+import os
+
+os.openUrl("https://example.com/authorize")
 ```
 
 ### 16.11 json 模块（JSON / JSONC）

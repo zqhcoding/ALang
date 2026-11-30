@@ -41,6 +41,10 @@ AL_API int LangModuleInit(LangModuleApi *api) {
   api->RegisterFunctionN(api, "kill", OsKill, -1, nullptr);
   api->RegisterFunctionN(api, "sleep", OsSleep, 1, nullptr);
   api->RegisterFunctionN(api, "hostname", OsHostname, 0, nullptr);
+  {
+    static const char *names[] = {"url"};
+    api->RegisterFunctionN(api, "openUrl", OsOpenUrl, 1, names);
+  }
 
   return 0;
 }
