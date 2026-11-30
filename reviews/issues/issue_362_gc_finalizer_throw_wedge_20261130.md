@@ -2,8 +2,9 @@
 
 - **分类**: GC（finalizer 异常契约）
 - **风险**: 高（一次 finalizer 异常使所有 executor 卡死在屏障谓词、后续释放全部转入 deferred 永不完成：挂死 + 无界泄漏；SPEC 承诺"finalizer 异常不逃逸"）
+- **状态**: resolved（2026-11-30，本提交）：`RunNativeFinalizer` 对 `Exception` 改为吞并并输出诊断行（对齐 method 形式与 SPEC"异常不逃逸"），五个消费面（island 回收、full sweep、EndSweep 排水、RC 路径、teardown）共用该派发点，一处修复全覆盖；runCollection 轮体追加 try/catch 防御——异常逃逸时 EndSweep 并复位 collecting_/gcRequested_/gcPendingFlag_/quorumReached_ 后再传播（defense in depth）。
+- **证据**: A/B——修复前守卫在 `holder.obj = void` 处收到逃逸的 `RuntimeError: finalizer exploded`（脚本被 GC 内部路径的异常中止，违反 SPEC）；修复后 tests/native_module/test_native_finalize_throw.al 过：rc 路径与显式 full 轮两条腿各产出一条 `[FATAL] native finalizer failed: finalizer exploded` 诊断，脚本继续、后续 collect 正常、循环求值正确。焦点回归 --only native_module,gc 七轮全 PASS。
 - **日期**: 2026-11-30
-- **状态**: tofix（2026-11-30，读码发现；P1 批次）
 
 ## 现象
 

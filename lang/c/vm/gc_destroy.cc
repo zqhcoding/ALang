@@ -643,11 +643,17 @@ void GcCollector::RunNativeFinalizer(Object *o, const Slot &fnSlot) {
   GcGuard _g;
   try {
     nativeFunc(api, args, 0);
-  } catch (const Exception &) {
+  } catch (const Exception &ex) {
     api->heapFrame = savedHeapFrame;
     api->resumeContext = savedResumeContext;
     api->namespaceObj = savedNamespaceObj;
-    throw;
+    // SPEC: a finalizer's exception never escapes; destruction completes
+    // and the script continues. Swallow with a diagnostic line, same as the
+    // method-form drain - an escaping exception would skip the destroy
+    // cascade's cleanup and leave the round/barrier state set (every
+    // executor wedged at the barrier predicate, deferred releases never
+    // drained).
+    std::fprintf(stderr, "[FATAL] native finalizer failed: %s\n", ex.what());
   } catch (const std::exception &e) {
     api->heapFrame = savedHeapFrame;
     api->resumeContext = savedResumeContext;

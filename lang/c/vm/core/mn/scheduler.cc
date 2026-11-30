@@ -1463,58 +1463,78 @@ void VM::MnEnterSafepointIfRequested() {
       std::memory_order_relaxed);
     gc.BeginSweep();
     lock.unlock();
-    if (kind == GcRoundKind::kDrain) {
-      // Drain-only round: retired container buffers and trapped pages return
-      // to circulation. No mark/sweep - allocator churn must not demand full
-      // collections. GcMarkRoots is skipped, so no roots timing is handed
-      // over. This is the rc mode's automatic round body.
-      gc.DrainOnlyRound();
-    } else if (kind == GcRoundKind::kCycle) {
-      // Trial-deletion round over the candidate subgraph (gc_cycle.cc): RC
-      // stays the reclamation main path; an automatic round reclaims
-      // refcount-positive islands over the candidate buffer's slice, an
-      // EXPLICIT round (the user's break-a-cycle tool, any process mode)
-      // seeds from the root-mark walk's unmarked set instead. Collector-less
-      // builds never capture candidates and refuse explicit cycle collects
-      // at registration, so the bodies are unreachable there; the guard
-      // keeps the stripped symbols out of the link.
-      if constexpr (kGcCollectorsBuilt) {
-        if (sched_->gcExplicit_) {
-          gc.ExplicitCycleRound();
-        } else {
-          gc.CycleRound();
+    try {
+      if (kind == GcRoundKind::kDrain) {
+        // Drain-only round: retired container buffers and trapped pages return
+        // to circulation. No mark/sweep - allocator churn must not demand full
+        // collections. GcMarkRoots is skipped, so no roots timing is handed
+        // over. This is the rc mode's automatic round body.
+        gc.DrainOnlyRound();
+      } else if (kind == GcRoundKind::kCycle) {
+        // Trial-deletion round over the candidate subgraph (gc_cycle.cc): RC
+        // stays the reclamation main path; an automatic round reclaims
+        // refcount-positive islands over the candidate buffer's slice, an
+        // EXPLICIT round (the user's break-a-cycle tool, any process mode)
+        // seeds from the root-mark walk's unmarked set instead. Collector-less
+        // builds never capture candidates and refuse explicit cycle collects
+        // at registration, so the bodies are unreachable there; the guard
+        // keeps the stripped symbols out of the link.
+        if constexpr (kGcCollectorsBuilt) {
+          if (sched_->gcExplicit_) {
+            gc.ExplicitCycleRound();
+          } else {
+            gc.CycleRound();
+          }
+        }
+      } else if (kind == GcRoundKind::kFull) {
+        // Forensic mark-sweep round (gc_full.cc): global-root marking + the
+        // all-objects sweep with grace/verdict. Explicitly requestable in any
+        // process mode (the gc module's collect("full")).
+        if constexpr (kGcCollectorsBuilt) {
+          const int64_t rootsStart =
+            std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+              .count();
+          GcMarkRoots();
+          gc.SetRootsMs(
+            std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+              .count() -
+            rootsStart);
+          gc.Collect();
+        }
+      } else {
+        // kDiag: the diagnostic round (the gc module's read-only surface) - a
+        // single barrier pass over the quiesced heap, no convergence, no
+        // reclamation. The request/report travel through the collector's diag
+        // slots. Runs ONLY when a request is staged: the convergence epilogue
+        // below re-arms the barrier without touching the round kind, so a
+        // displaced or consumed diagnostic must not re-execute against the
+        // collector's cleared slots (the retainers/auditObject walk
+        // dereferences the target). A displaced staged request is re-armed by
+        // the cadence hook's DiagStaged branch, so skipping here loses
+        // nothing - and the skip reads as a zero-progress round, ending the
+        // displaced convergence cleanly.
+        if (gc.DiagStaged()) {
+          gc.DiagRound();
         }
       }
-    } else if (kind == GcRoundKind::kFull) {
-      // Forensic mark-sweep round (gc_full.cc): global-root marking + the
-      // all-objects sweep with grace/verdict. Explicitly requestable in any
-      // process mode (the gc module's collect("full")).
-      if constexpr (kGcCollectorsBuilt) {
-        const int64_t rootsStart =
-          std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
-            .count();
-        GcMarkRoots();
-        gc.SetRootsMs(
-          std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
-            .count() -
-          rootsStart);
-        gc.Collect();
+    } catch (...) {
+      // The round body must never leak the barrier state: every executor
+      // parks at the barrier predicate on collecting_/gcPendingFlag_, so an
+      // escaped exception would wedge the whole VM and leave deferred
+      // releases undrained forever. End the sweep, re-arm the quorum, then
+      // propagate. (Finalizer exceptions are swallowed at their dispatch;
+      // this is defense in depth for any other escape.)
+      try {
+        gc.EndSweep();
+      } catch (...) {
       }
-    } else {
-      // kDiag: the diagnostic round (the gc module's read-only surface) - a
-      // single barrier pass over the quiesced heap, no convergence, no
-      // reclamation. The request/report travel through the collector's diag
-      // slots. Runs ONLY when a request is staged: the convergence epilogue
-      // below re-arms the barrier without touching the round kind, so a
-      // displaced or consumed diagnostic must not re-execute against the
-      // collector's cleared slots (the retainers/auditObject walk
-      // dereferences the target). A displaced staged request is re-armed by
-      // the cadence hook's DiagStaged branch, so skipping here loses
-      // nothing - and the skip reads as a zero-progress round, ending the
-      // displaced convergence cleanly.
-      if (gc.DiagStaged()) {
-        gc.DiagRound();
-      }
+      sched_->collectInFlight_.store(0, std::memory_order_relaxed);
+      lock.lock();
+      sched_->collecting_ = false;
+      sched_->gcRequested_ = false;
+      sched_->gcPendingFlag_.store(false, std::memory_order_release);
+      sched_->quorumReached_ = false;
+      throw;
     }
     gc.EndSweep();
     sched_->collectInFlight_.store(0, std::memory_order_relaxed);

@@ -481,6 +481,30 @@ static LangSlot NativeMakeSelfStoreObj(LangModuleApi *api, LangSlot *args, int a
   return holder;
 }
 
+// make_throwing_finalizer_obj() -- creates an object whose native __finalize
+// throws a catchable RuntimeError (ThrowError). The finalizer's exception
+// must never escape the destroy cascade: the collector reports a diagnostic
+// and the script continues, with collection still working afterwards.
+static LangSlot NativeThrowingFinalize(LangModuleApi *api, LangSlot *args, int argc) {
+  (void)args;
+  (void)argc;
+  api->ThrowError(api, "finalizer exploded");
+  return api->MakeVoid();
+}
+
+static LangSlot NativeMakeThrowingFinalizerObj(LangModuleApi *api, LangSlot *args, int argc) {
+  (void)args;
+  (void)argc;
+  LangSlot o = api->MakeObject(api);
+  api->SetAttr(api, o.value.objVal, "value", api->MakeInt(11));
+  api->RegisterObjectMethodN(api, o.value.objVal, "__finalize", (LangNativeFunc)NativeThrowingFinalize, 0, nullptr);
+  // Park the object under a wrapper the script can drop (the consuming
+  // SetAttr hands the creation pin to the attr slot).
+  LangSlot holder = api->MakeObject(api);
+  api->SetAttr(api, holder.value.objVal, "obj", o);
+  return holder;
+}
+
 static LangSlot NativeMakeResurrectObj(LangModuleApi *api, LangSlot *args, int argc) {
   (void)args;
   (void)argc;
@@ -645,6 +669,8 @@ AL_API int LangModuleInit(LangModuleApi *api) {
   api->RegisterFunctionN(api, "make_resurrect_obj", (LangNativeFunc)NativeMakeResurrectObj, 0, nullptr);
   api->RegisterFunctionN(api, "release_resurrected", (LangNativeFunc)NativeReleaseResurrected, 1, nullptr);
   api->RegisterFunctionN(api, "make_selfstore_obj", (LangNativeFunc)NativeMakeSelfStoreObj, 0, nullptr);
+  api->RegisterFunctionN(api, "make_throwing_finalizer_obj", (LangNativeFunc)NativeMakeThrowingFinalizerObj, 0,
+                         nullptr);
   api->RegisterFunctionN(api, "set_debug_cb", (LangNativeFunc)NativeSetDebugCb, 1, nullptr);
   api->RegisterFunctionN(api, "get_debug_cb", (LangNativeFunc)NativeGetDebugCb, 0, nullptr);
   // CallFunction retainer-set semantics regressions
