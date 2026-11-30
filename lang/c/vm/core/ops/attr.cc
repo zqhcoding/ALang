@@ -1473,6 +1473,16 @@ void VM::InstLoadSlice(ssize_t offset) {
       }
     }
 
+    // Clamp |step| to the span width: an extreme step wraps i past the
+    // range on the first increment (signed overflow) and then indexes far
+    // outside the storage. Stepping by at most the span width yields the
+    // same element sequence with no overflow.
+    if (step > 0 && start < end && step > end - start) {
+      step = end - start;
+    } else if (step < 0 && start > end && step < end - start) {
+      step = end - start;
+    }
+
     // Build result string by stepping through CODEPOINTS (not bytes).
     GcStrData sliceStr;
     if (step > 0 && start < end) {
@@ -1651,6 +1661,17 @@ void VM::InstLoadSlice(ssize_t offset) {
         pos += step;
       }
     }
+
+    // Clamp |step| to the span width: an extreme step wraps i past the
+    // range on the first increment (signed overflow) and then indexes far
+    // outside the storage. Stepping by at most the span width yields the
+    // same element sequence with no overflow.
+    if (step > 0 && start < end && step > end - start) {
+      step = end - start;
+    } else if (step < 0 && start > end && step < end - start) {
+      step = end - start;
+    }
+
     auto *sliceGb = GcNew<GcBytes>(std::move(sliceData));
     Slot result = Slot::Bytes(sliceGb);
     CurrentStack().PopBack();  // pop step
@@ -1669,6 +1690,7 @@ void VM::InstLoadSlice(ssize_t offset) {
     ContainerGuard containerGuard(*this);
     Object *listObj = static_cast<Object *>(entitySlot.GetPtr());
     ssize_t listLen = 0;
+
     if (listObj->listData != nullptr) {
       listLen = static_cast<ssize_t>(listObj->listData->Len());
     }
@@ -1723,6 +1745,16 @@ void VM::InstLoadSlice(ssize_t offset) {
       if (end > listLen) {
         end = listLen;
       }
+    }
+
+    // Clamp |step| to the span width: an extreme step wraps i past the
+    // range on the first increment (signed overflow) and then indexes far
+    // outside the storage. Stepping by at most the span width yields the
+    // same element sequence with no overflow.
+    if (step > 0 && start < end && step > end - start) {
+      step = end - start;
+    } else if (step < 0 && start > end && step < end - start) {
+      step = end - start;
     }
 
     // Create new list object for slice result

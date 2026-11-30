@@ -3,7 +3,7 @@
 - **分类**: array 模块（资源与异常安全）
 - **风险**: 高（`arange(0, 2e9)` 预留 16GB 并循环 20 亿次 → 长时间占内存/CPU；越界 double 转换为 UB；回调抛出泄漏整块原生内存）
 - **日期**: 2026-11-30
-- **状态**: tofix（2026-11-30，读码发现；P1 批次）
+- **状态**: resolved（2026-11-30。修复：arange 的 raw 比率在 size_t 转换前校验（NaN/inf/超上限 → ValueError，杜绝平台相关的饱和转换）；元素数与 heap 配额对账（`GetQuota("heap")`，count×8 字节超顶即拒）；apply 全路径异常安全（clone unique_ptr 化 + 回调 try/catch 释放 LangFuncRef 后重抛）。守卫 `tests/array/test_array_param_safety.al` 第 2/3/4 段（NaN 比率、超上限、--max-heap 子进程配额、抛异常回调连打两轮）；array 焦点回归绿。RSS 不增长断言以 throw 路径唯一释放点守卫替代（进程级 RSS 噪声大））
 
 ## 现象
 

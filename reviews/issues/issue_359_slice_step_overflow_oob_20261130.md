@@ -3,7 +3,7 @@
 - **分类**: VM 内置类型（切片）
 - **风险**: 致命（`a.slice(5, 6, 9223372036854775807)`：首元素产出后 `5 + INT64_MAX` 回绕为负，`elements[负]` 越界读 ~9EB 偏移 → 段错误）
 - **日期**: 2026-11-30
-- **状态**: tofix（2026-11-30，读码发现；P1 批次）
+- **状态**: resolved（2026-11-30。修复：四处切片循环统一在进入循环前把 |step| 钳到跨度宽度（`a > MAX/b` 同理——钳制后 i+step 恒落在 [end,start] 区间内，序列不变、零回绕）；覆盖 list.slice（list_methods.cc）、下标切片 list/bytes/string 三形态（attr.cc LoadSlice；bytes 负向的 `i += step` 与 string 负向的 stepMag = -step 回绕一并消除）。A/B：旧二进制 slice(5,6,INT64_MAX) 越界读段错误，新二进制正常产出单元素。守卫 `tests/list/test_list_slice_step_overflow.al`（8 个溢出形态 + 3 个常规步长不变断言）；list/array/string 焦点回归绿）
 
 ## 现象
 

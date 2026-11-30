@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -346,6 +347,18 @@ static LangSlot FailValue(LangModuleApi *api, const std::string &msg) { return F
 static LangSlot FailArith(LangModuleApi *api, const std::string &msg) { return Fail(api, "ArithmeticError", msg); }
 static LangSlot FailType(LangModuleApi *api, const std::string &msg) { return Fail(api, "TypeError", msg); }
 
+// Element-count ceiling for a single constructor allocation (1e9 doubles =
+// 8 GB): larger shapes are spelling mistakes or integer overflow, not intent.
+static const int64_t kArrayMaxElements = 1000000000LL;
+
+// Positive-dimension product check for the constructors: rejects shapes
+// above the ceiling WITHOUT multiplying (a > MAX / b) - the wrapped product
+// of eye(2^32) is zero and signed overflow is UB, so the product itself can
+// never be tested.
+static bool DimProductOutOfRange(int64_t a, int64_t b) {
+  return a > kArrayMaxElements || b > kArrayMaxElements || a > kArrayMaxElements / b;
+}
+
 // ============================================================
 // Module-level constructors
 // ============================================================
@@ -365,12 +378,15 @@ static LangSlot MakeFilled(LangModuleApi *api, int ndim, int64_t r, int64_t c, d
   if (r <= 0 || (ndim == 2 && (c <= 0))) {
     return FailValue(api, "array: invalid dimensions");
   }
+  if (ndim == 2 && DimProductOutOfRange(r, c)) {
+    return FailValue(api, "array: dimensions exceed the element ceiling");
+  }
   NdArray *out = new NdArray();
   out->ndim = ndim;
   if (ndim == 2) {
     out->rows = (size_t)r;
     out->cols = (size_t)c;
-    out->data.assign((size_t)r * (size_t)c, one ? 1.0 : value);
+    out->data.assign((size_t)(r * c), one ? 1.0 : value);
   } else {
     out->rows = (size_t)r;
     out->cols = 1;
@@ -420,11 +436,14 @@ LangSlot ArrayEye(LangModuleApi *api, LangSlot *args, int argc) {
   if (n <= 0) {
     return FailValue(api, "array.eye expects n > 0");
   }
+  if (DimProductOutOfRange(n, n)) {
+    return FailValue(api, "array.eye: dimensions exceed the element ceiling");
+  }
   NdArray *out = new NdArray();
   out->ndim = 2;
   out->rows = (size_t)n;
   out->cols = (size_t)n;
-  out->data.assign((size_t)n * (size_t)n, 0.0);
+  out->data.assign((size_t)(n * n), 0.0);
   for (size_t i = 0; i < (size_t)n; i++) {
     out->data[i * (size_t)n + i] = 1.0;
   }
@@ -456,18 +475,36 @@ LangSlot ArrayArange(LangModuleApi *api, LangSlot *args, int argc) {
   // Half-open interval [start, stop): count = ceil((stop-start)/step), with a
   // post-check to guard floating-point drift (fixes arange(10,0,-3) dropping
   // the trailing element that satisfies start + i*step > stop).
+  // The raw ratio is validated BEFORE the size_t conversion: a NaN, infinity,
+  // or beyond-ceiling ratio converted to size_t is UB (saturates to SIZE_MAX
+  // on arm64, produces a platform sentinel elsewhere) - the conversion must
+  // only see a finite in-range value.
   size_t count = 0;
   if (step > 0 && stop > start) {
     double raw = (stop - start) / step;
+    if (std::isnan(raw) || std::isinf(raw) || raw > (double)kArrayMaxElements) {
+      return FailValue(api, "array.arange: element count exceeds the ceiling");
+    }
     count = static_cast<size_t>(ceil(raw));
     if (count > 0 && start + static_cast<double>(count - 1) * step >= stop) {
       count--;
     }
   } else if (step < 0 && stop < start) {
     double raw = (start - stop) / (-step);
+    if (std::isnan(raw) || std::isinf(raw) || raw > (double)kArrayMaxElements) {
+      return FailValue(api, "array.arange: element count exceeds the ceiling");
+    }
     count = static_cast<size_t>(ceil(raw));
     if (count > 0 && start + static_cast<double>(count - 1) * step <= stop) {
       count--;
+    }
+  }
+  // The element count is a heap allocation like any other: honor the runtime
+  // heap quota before reserving.
+  if (api->GetQuota != nullptr) {
+    int64_t heapQuota = api->GetQuota(api, "heap");
+    if (heapQuota > 0 && static_cast<int64_t>(count) * 8 > heapQuota) {
+      return FailValue(api, "array.arange: element count exceeds the heap quota");
     }
   }
   NdArray *out = new NdArray();
@@ -617,7 +654,7 @@ LangSlot ArrayFull(LangModuleApi *api, LangSlot *args, int argc) {
   double val = args[1].type == LANG_SLOT_INT ? static_cast<double>(args[1].value.intVal) : args[1].value.floatVal;
   NdArray *out = new NdArray();
   if (args[0].type == LANG_SLOT_INT) {
-    if (args[0].value.intVal <= 0) {
+    if (args[0].value.intVal <= 0 || args[0].value.intVal > kArrayMaxElements) {
       delete out;
       return FailValue(api, "full: invalid dimensions");
     }
@@ -645,6 +682,10 @@ LangSlot ArrayFull(LangModuleApi *api, LangSlot *args, int argc) {
     },
     &dims);
   if (dims.size() == 1 && dims[0] > 0) {
+    if (dims[0] > kArrayMaxElements) {
+      delete out;
+      return FailValue(api, "full: dimensions exceed the element ceiling");
+    }
     out->ndim = 1;
     out->rows = (size_t)dims[0];
     out->cols = 1;
@@ -652,10 +693,14 @@ LangSlot ArrayFull(LangModuleApi *api, LangSlot *args, int argc) {
     return MakeNdArrayObject(api, out);
   }
   if (dims.size() == 2 && dims[0] > 0 && dims[1] > 0) {
+    if (DimProductOutOfRange(dims[0], dims[1])) {
+      delete out;
+      return FailValue(api, "full: dimensions exceed the element ceiling");
+    }
     out->ndim = 2;
     out->rows = (size_t)dims[0];
     out->cols = (size_t)dims[1];
-    out->data.assign(out->rows * out->cols, val);
+    out->data.assign((size_t)(dims[0] * dims[1]), val);
     return MakeNdArrayObject(api, out);
   }
   delete out;
@@ -1401,22 +1446,29 @@ LangSlot NdArrayApply(LangModuleApi *api, LangSlot *args, int argc) {
     return FailType(api, "apply requires a function argument");
   }
   LangSlot fn = api->MakeFunction(api, args[0]);
-  NdArray *out = Clone(self);
-  for (size_t i = 0; i < out->data.size(); i++) {
-    LangSlot arg = api->MakeFloat(out->data[i]);
-    LangSlot r = api->CallFunction(api, fn, &arg, 1);
-    if (r.type == LANG_SLOT_INT) {
-      out->data[i] = static_cast<double>(r.value.intVal);
-    } else if (r.type == LANG_SLOT_FLOAT) {
-      out->data[i] = r.value.floatVal;
-    } else {
-      api->FreeFunction(api, fn);
-      delete out;
-      return FailType(api, "apply: function must return a number");
+  std::unique_ptr<NdArray> out(Clone(self));
+  // A user callback can throw (TypeError from the callee, budget errors):
+  // without the try/catch the clone's buffer and the function reference
+  // would leak - the throw unwinds past both free points.
+  try {
+    for (size_t i = 0; i < out->data.size(); i++) {
+      LangSlot arg = api->MakeFloat(out->data[i]);
+      LangSlot r = api->CallFunction(api, fn, &arg, 1);
+      if (r.type == LANG_SLOT_INT) {
+        out->data[i] = static_cast<double>(r.value.intVal);
+      } else if (r.type == LANG_SLOT_FLOAT) {
+        out->data[i] = r.value.floatVal;
+      } else {
+        api->FreeFunction(api, fn);
+        return FailType(api, "apply: function must return a number");
+      }
     }
+  } catch (...) {
+    api->FreeFunction(api, fn);
+    throw;
   }
   api->FreeFunction(api, fn);
-  return MakeNdArrayObject(api, out);
+  return MakeNdArrayObject(api, out.release());
 }
 
 LangSlot NdArrayFinalize(LangModuleApi *api, LangSlot *args, int argc) {

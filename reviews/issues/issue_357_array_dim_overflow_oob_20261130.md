@@ -3,7 +3,7 @@
 - **分类**: array 模块（构造参数校验）
 - **风险**: 致命（`array.eye(4294967296)`：`(2^32)*(2^32)` mod 2^64 == 0 → 空 vector 上写 `data[0]` 立即崩溃/堆破坏）
 - **日期**: 2026-11-30
-- **状态**: tofix（2026-11-30，读码发现；P1 批次）
+- **状态**: resolved（2026-11-30。修复：`DimProductOutOfRange` 无乘法检测（`a > MAX/b`，signed 乘积 UB 会让乘后检测被优化掉——首轮实现踩过）+ 元素上限 1e9；覆盖 zeros/ones（MakeFilled 2D）、eye/identity、full（int 1D、[n]、[r,c] 三形态）；A/B：旧二进制 eye(2^32) 构造即 SIGSEGV，新二进制 ValueError。守卫 `tests/array/test_array_param_safety.al` 第 1 段（四个越界形态负向）+ 第 2 段 arange 上限；array 焦点回归绿）
 
 ## 现象
 

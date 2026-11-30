@@ -470,6 +470,16 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
       }
     }
 
+    // Clamp |step| to the span width: an extreme step wraps i past the
+    // range on the first increment (signed overflow) and then indexes far
+    // outside the storage. Stepping by at most the span width yields the
+    // same element sequence with no overflow.
+    if (step > 0 && start < end && step > end - start) {
+      step = end - start;
+    } else if (step < 0 && start > end && step < end - start) {
+      step = end - start;
+    }
+
     Object *newObj = GcNew<Object>();
     GcRef(reinterpret_cast<GcHeader *>(newObj));
     GcCollector::TempRootGuard newObjGuard17(reinterpret_cast<GcHeader *>(newObj));
