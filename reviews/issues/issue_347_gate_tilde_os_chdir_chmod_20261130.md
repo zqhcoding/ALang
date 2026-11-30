@@ -3,7 +3,7 @@
 - **分类**: 治理（fs.write 门控 vs os 模块实现）
 - **风险**: 中（home 授权可被用于对 cwd 下字面 `~` 目录的 chmod；home deny 规则拒绝一个根本不触碰 home 的操作）
 - **日期**: 2026-11-30
-- **状态**: tofix（2026-11-30，提交审计发现，读码确证；P0 批次）
+- **状态**: resolved（2026-11-30。按票推荐方向修实现侧：os 模块新增 `OsExpandTilde`（HOME/USERPROFILE + ~user passwd 展开与门控/fs 同模型），`OsChdir`/`OsChmod` 把展开后路径交给 syscall。A/B 复现：旧二进制 home 授权下 `chDir("~/sub")` 落到 cwd 字面 `~` 目录报 FileNotFoundError，新二进制落点为真实 home 子目录；deny 臂拒绝不变。守卫：`test_capability_fs_tilde.al` 补 os.chDir/chmod 四臂（授权生效/拒绝不动，chmod 以 permission 位断言），os 侧两守卫同跑绿）
 
 ## 现象
 

@@ -34,6 +34,7 @@ using lang::common::U8ToWide;
 #include <sys/time.h>
 #include <fcntl.h>
 #include <poll.h>
+#include <pwd.h>
 #endif
 
 // Per-call cleanup passed to CoroBlockWithCleanup. VM shutdown invokes this
@@ -165,6 +166,54 @@ static void ThrowOsErrnoError(LangModuleApi *api, const char *typeName, const ch
   const char *names[] = {"errno"};
   LangSlot vals[] = {errnoVal};
   api->ThrowTypedErrorEx(api, typeName, msg, names, vals, 1);
+}
+
+// Expand a leading ~ or ~user prefix to the matching home directory (HOME /
+// USERPROFILE, or the passwd database for ~user). The path gate judges the
+// expanded form, so the os module must hand the syscall the same string:
+// without this, a home-granted chDir("~/dir") is judged on the home target
+// while chdir() touches a literal "~" directory under the cwd (and a home
+// deny rule refuses an operation that never reads the home).
+static std::string OsExpandTilde(const std::string &path) {
+  std::string result = path;
+  if (result.empty() || result[0] != '~') {
+    return result;
+  }
+  size_t slashPos = result.find('/');
+#ifdef _WIN32
+  size_t altSlash = result.find('\\');
+  if (slashPos == std::string::npos || (altSlash != std::string::npos && altSlash < slashPos)) {
+    slashPos = altSlash;
+  }
+#endif
+  std::string tildePart = (slashPos == std::string::npos) ? result.substr(1) : result.substr(1, slashPos - 1);
+
+  std::string homeDir;
+  if (tildePart.empty()) {
+    const char *home = getenv("HOME");
+#ifdef _WIN32
+    if (home == nullptr) {
+      home = getenv("USERPROFILE");
+    }
+#endif
+    if (home != nullptr) {
+      homeDir = home;
+    }
+  } else {
+#ifndef _WIN32
+    struct passwd pw;
+    struct passwd *pwResult = nullptr;
+    char buf[16384];
+    if (getpwnam_r(tildePart.c_str(), &pw, buf, sizeof(buf), &pwResult) == 0 && pwResult != nullptr) {
+      homeDir = pw.pw_dir;
+    }
+#endif
+  }
+
+  if (!homeDir.empty()) {
+    result = (slashPos == std::string::npos) ? homeDir : homeDir + result.substr(slashPos);
+  }
+  return result;
 }
 
 LangSlot OsSetenv(LangModuleApi *api, LangSlot *args, int argc) {
@@ -674,7 +723,11 @@ LangSlot OsChdir(LangModuleApi *api, LangSlot *args, int argc) {
     api->ThrowTypedError(api, "TypeError", "chDir requires a string path");
     return api->MakeVoid();
   }
-  const char *path = args[0].value.strVal;
+  // The gate judges the tilde-expanded path, so chdir() must see the same
+  // expansion (the raw syscall would otherwise touch a literal "~" directory
+  // under the cwd).
+  std::string expanded = OsExpandTilde(args[0].value.strVal);
+  const char *path = expanded.c_str();
 #ifdef _WIN32
   // On Windows, _chdir on a file sets errno to EINVAL or ENOENT, not ENOTDIR.
   // Check with stat to give the correct NotADirectoryError.
@@ -948,7 +1001,10 @@ LangSlot OsChmod(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeVoid();
   }
 #ifndef _WIN32
-  if (::chmod(args[0].value.strVal, static_cast<mode_t>(args[1].value.intVal)) != 0) {
+  // The gate judges the tilde-expanded path, so chmod() must see the same
+  // expansion.
+  std::string expanded = OsExpandTilde(args[0].value.strVal);
+  if (::chmod(expanded.c_str(), static_cast<mode_t>(args[1].value.intVal)) != 0) {
     if (errno == ENOENT) {
       api->ThrowTypedError(api, "FileNotFoundError", "chmod: path does not exist");
     } else if (errno == EACCES) {

@@ -1,9 +1,10 @@
 #!al
-# Gate path rules expand a leading ~ exactly like the fs module, so a grant
-# cannot be widened and a deny rule cannot be dodged by spelling the path
-# with a tilde: the judged path and the written path are always the same
-# string. POSIX only - the fixture drives the child through a shell prefix
-# that sets HOME.
+# Gate path rules expand a leading ~ exactly like the fs and os modules, so
+# a grant cannot be widened and a deny rule cannot be dodged by spelling the
+# path with a tilde: the judged path and the written path are always the
+# same string. The os-module arms pin that chDir/chmod act on the expanded
+# path too (a grant really gets through, a deny really refuses). POSIX only
+# - the fixture drives the child through a shell prefix that sets HOME.
 import fs
 import os
 import sys
@@ -50,6 +51,32 @@ assert(!fs.exists(REAL), "the denied write must not land in the fixture home")
 r = os.popen(%"HOME={HOME} {bin} --permission --allow-fs-write={HOME} --allow-fs-read={HOME} {child} {TARGET} 2>&1")
 assert(r.find("WROTE") >= 0, %"a grant covering the home must let the tilde path through, got: {r}")
 assert(fs.exists(REAL) && fs.readFile(REAL) == "tilde", "the granted tilde write must land in the fixture home")
+
+# 4-7) The os module must act on the SAME expanded path the gate judged:
+#      a home grant lets a tilde-spelled chDir/chmod through and the syscall
+#      lands in the fixture home; a home deny refuses both and leaves the
+#      fixture untouched.
+child2 = dir + "/os_tilde_child.al"
+fs.mkDir(HOME + "/sub", true, false)
+fs.writeFile(HOME + "/sub/mode.txt", "m")
+fs.chmod(HOME + "/sub/mode.txt", 420)
+
+r = os.popen(%"HOME={HOME} {bin} --permission --allow-fs-read={HOME} --allow-fs-write={HOME} {child2} chdir '~/sub' 2>&1")
+assert(r.find("CapabilityError") < 0, %"a home grant must let the tilde chDir through, got: {r}")
+assert(r.find("CWD=" + fs.realpath(HOME + "/sub")) >= 0,
+       %"the tilde chDir must land in the fixture home subdir, got: {r}")
+
+r = os.popen(%"HOME={HOME} {bin} --permission --allow-fs-read=/ --allow-fs-write=/ --deny-fs={HOME} {child2} chdir '~/sub' 2>&1")
+assert(r.find("CapabilityError") >= 0 && r.find("fs.write") >= 0,
+       %"a home deny must refuse the tilde chDir, got: {r}")
+
+r = os.popen(%"HOME={HOME} {bin} --permission --allow-fs-read={HOME} --allow-fs-write={HOME} {child2} chmod '~/sub/mode.txt' 2>&1")
+assert(r.find("MODE=384") >= 0, %"a home grant must let the tilde chmod through and change the mode, got: {r}")
+
+fs.chmod(HOME + "/sub/mode.txt", 420)
+r = os.popen(%"HOME={HOME} {bin} --permission --allow-fs-read=/ --allow-fs-write=/ --deny-fs={HOME} {child2} chmod '~/sub/mode.txt' 2>&1")
+assert(r.find("CapabilityError") >= 0, %"a home deny must refuse the tilde chmod, got: {r}")
+assert(fs.stat(HOME + "/sub/mode.txt").mode % 512 == 420, "the denied chmod must leave the mode untouched")
 
 fs.removeTree(HOME)
 
