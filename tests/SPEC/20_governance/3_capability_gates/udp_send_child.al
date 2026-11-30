@@ -12,7 +12,7 @@ try {
   socket.udpClose(u)
   print("SENT")
 } catch e : CapabilityError {
-  print("DENIED " + e.capability)
+  print("DENIED " + e.capability + " " + e.resource)
 } catch e {
-  print("GATE-OK")
+  print("SYS-ERR " + type(e).name)
 }

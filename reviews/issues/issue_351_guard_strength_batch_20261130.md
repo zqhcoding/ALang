@@ -3,7 +3,7 @@
 - **分类**: 测试守卫（强度）
 - **风险**: 中（守卫在修复被回退时仍绿，失去回归价值）
 - **日期**: 2026-11-30
-- **状态**: tofix（2026-11-30，提交审计发现；P0 批次，随各修复票同步强化）
+- **状态**: resolved（2026-11-30，全 11 项落地。G3 随票 348（audit 恰一条 + resource + 双信号臂）；G4 随票 349（errno 22 + same file 消息 + 硬链接 + 错误类型稳定段）；G5 随票 345（loop 消息/errno/目标未建/菱形/quota 双臂）；G8 随票 346（tilde + 尾分隔符臂）+ 全矩阵守卫 `test_fs_symlink_root_spellings.al`；G11 的 fs_tilde os 臂随票 347，scan 侧补 os.chDir/chmod 段。本票直接落地：G1 static_file 截断落在存在文件形态 + 外部内容不泄漏；G2 fs_gate_matrix 跨根两臂（renameCross/copyFileCross/copyTreeCross × 仅授权源/仅授权目标）；G6 两个 child 打印 resource + 目的地断言、udp 目的段 SENT 确定性化；G7 quota 家族拒绝不留字节（handle 族 = open 已建但零字节契约）；G9 net 矩阵拆 AssertAllowed（确定性操作要求 OK，闭端口探测保留 SYS-ERR）；G10 udp_edges 第 4 段补 fire-and-forget 断言。fs/safety/socket+SPEC 焦点回归三模式轮全绿）
 
 ## 清单（G1–G11）
 

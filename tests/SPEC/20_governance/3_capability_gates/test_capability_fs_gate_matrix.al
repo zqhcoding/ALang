@@ -33,7 +33,13 @@ fs.mkDir(FX + "/olddir", true, false)
 for n : ["rm.txt", "ren_a.txt", "cp_src.txt", "ch.txt", "t.txt", "app.txt"] {
   fs.writeFile(FX + "/" + n, "x")
 }
-fs.mkDir(OTHER, true, false)
+# The foreign root carries the source side of the cross-root shapes
+# (the recursive mkDir creates OTHER itself).
+fs.mkDir(OTHER + "/ctree", true, false)
+fs.writeFile(OTHER + "/ctree/f", "f")
+for n : ["ren_src.txt", "cp_src.txt"] {
+  fs.writeFile(OTHER + "/" + n, "x")
+}
 
 FSOPS = ["fs.writeFile", "fs.writeBytes", "fs.appendFile", "fs.removeFile", "fs.removeTree",
          "fs.rename", "fs.copyFile", "fs.copyTree", "fs.mkDir", "fs.removeDir", "fs.chmod",
@@ -62,6 +68,18 @@ for op : FSOPS {
 for op : ["fs.rename", "fs.copyFile", "fs.copyTree"] {
   r = Run("--permission --allow-fs=" + OTHER, op)
   assert(r.find("DENIED fs.write") >= 0, %"{op} with only a foreign grant must deny, got: {r}")
+}
+
+# 4b) The two arms that actually pin both-path judgment: the cross-root
+#     shapes name the source in OTHER and the destination in FX, so a grant
+#     covering ONLY the destination must still refuse the out-of-bounds
+#     source, and a grant covering ONLY the source must still refuse the
+#     out-of-bounds destination.
+for op : ["fs.renameCross", "fs.copyFileCross", "fs.copyTreeCross"] {
+  r = Run("--permission --allow-fs=" + FX, op)
+  assert(r.find("DENIED fs.write") >= 0, %"{op} with only the destination granted must deny, got: {r}")
+  r = Run("--permission --allow-fs=" + OTHER, op)
+  assert(r.find("DENIED fs.write") >= 0, %"{op} with only the source granted must deny, got: {r}")
 }
 
 # 5) fs.open is judged by MODE: a READ-only grant does not admit open(w)

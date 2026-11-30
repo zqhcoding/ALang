@@ -33,6 +33,12 @@ try {
     fs.copyFile(FX + "/cp_src.txt", FX + "/cp_dst.txt")
   } else if op == "fs.copyTree" {
     fs.copyTree(FX + "/ctree", FX + "/ctree_copy")
+  } else if op == "fs.renameCross" {
+    fs.rename("/tmp/alang_gate_fx_other/ren_src.txt", FX + "/ren_cross.txt")
+  } else if op == "fs.copyFileCross" {
+    fs.copyFile("/tmp/alang_gate_fx_other/cp_src.txt", FX + "/cp_dst.txt")
+  } else if op == "fs.copyTreeCross" {
+    fs.copyTree("/tmp/alang_gate_fx_other/ctree", FX + "/ctree_cross")
   } else if op == "fs.mkDir" {
     fs.mkDir(FX + "/newdir")
   } else if op == "fs.removeDir" {
@@ -95,7 +101,7 @@ try {
   }
   print("OK")
 } catch e : CapabilityError {
-  print("DENIED " + e.capability)
+  print("DENIED " + e.capability + " " + e.resource)
 } catch e {
   print("SYS-ERR " + type(e).name)
 }

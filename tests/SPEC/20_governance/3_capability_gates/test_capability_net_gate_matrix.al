@@ -3,9 +3,11 @@
 # (tcpConnect/dnsResolve/udpSendTo/http.get) are net.connect on the judged
 # host, listening shapes (tcpListen/udpBind/http.server) are net.listen, and
 # http.staticFile is fs.read on the resolved served path (the module judges
-# it per request). "Gate allowed" shows as OK or SYS-ERR - the probe
-# endpoints are closed ports, so the syscall may refuse after the gate
-# passed; only a DENIED line fails the grant case. POSIX only.
+# it per request). Operations with a deterministic success when the gate
+# allows (dnsResolve on a literal, loopback sends, port-0 listeners,
+# in-root static files) must print OK; only the closed-port connect probes
+# may answer SYS-ERR after the gate passed. A DENIED line fails a grant
+# case either way. POSIX only.
 import fs
 import os
 import sys
@@ -31,16 +33,31 @@ function Run(flags, op) {
 }
 
 function AssertAllowed(r, op) {
+  # Deterministic operation: the gate passing means the operation itself
+  # succeeds - a SYS-ERR here would be an implementation failure, not a
+  # syscall-level refusal.
+  assert(r.find("DENIED") < 0, %"{op} with the grant must not be denied, got: {r}")
+  assert(r.find("OK") >= 0, %"{op} must succeed past the gate, got: {r}")
+}
+
+function AssertAllowedClosedPort(r, op) {
+  # Closed-port connect probe: the syscall may refuse after the gate passed,
+  # so OK or SYS-ERR both prove the grant.
   assert(r.find("DENIED") < 0, %"{op} with the grant must not be denied, got: {r}")
   assert(r.find("OK") >= 0 || r.find("SYS-ERR") >= 0, %"{op} must proceed past the gate, got: {r}")
 }
 
-# 1) Outbound connect family.
-for op : ["socket.tcpConnect", "socket.dnsResolve", "http.get"] {
+# 1) Outbound connect family: dnsResolve on a literal IP is deterministic;
+#    the connect probes hit a closed port.
+r = Run("--permission", "socket.dnsResolve")
+assert(r.find("DENIED net.connect") >= 0, %"dnsResolve without a grant must deny net.connect, got: {r}")
+r = Run("--permission --allow-net=127.0.0.1", "socket.dnsResolve")
+AssertAllowed(r, "socket.dnsResolve")
+for op : ["socket.tcpConnect", "http.get"] {
   r = Run("--permission", op)
   assert(r.find("DENIED net.connect") >= 0, %"{op} without a grant must deny net.connect, got: {r}")
   r = Run("--permission --allow-net=127.0.0.1", op)
-  AssertAllowed(r, op)
+  AssertAllowedClosedPort(r, op)
 }
 
 # 2) udpSendTo needs a listening-side grant for its local bind first, then
@@ -58,7 +75,8 @@ for op : ["socket.tcpListen", "socket.udpBind", "http.server"] {
   AssertAllowed(r, op)
 }
 
-# 4) http.staticFile is fs.read on the resolved served path, not net.
+# 4) http.staticFile is fs.read on the resolved served path, not net. The
+#    probe file exists, so the allowed case is deterministic.
 r = Run("--permission", "http.staticFile")
 assert(r.find("DENIED fs.read") >= 0, %"staticFile without an fs grant must deny fs.read, got: {r}")
 assert(r.find("DENIED net.connect") < 0, %"staticFile must not be judged as net, got: {r}")

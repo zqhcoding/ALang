@@ -30,8 +30,17 @@ fs.writeFile(script3, "import fs\nfs.readFile(\"/tmp/x.txt\")\n")
 r = os.popen(%"{bin} --capability-scan {script3}")
 assert(r.find("\"fs.read\"") >= 0, %"readFile must report fs.read, got: {r}")
 
+# 4) The os-module path ops the gate judges as fs.write scan as fs.write
+#    (chDir and chmod move/change filesystem state).
+script4 = dir + "/scan_ospath_child.al"
+fs.writeFile(script4, "import os\nos.chDir(\"/tmp\")\nos.chmod(\"/tmp/x.txt\", 384)\n")
+r = os.popen(%"{bin} --capability-scan {script4}")
+assert(r.find("\"fs.write\"") >= 0, %"os.chDir/os.chmod must report fs.write, got: {r}")
+assert(r.find("net.connect") < 0, %"os path ops must not report net, got: {r}")
+
 fs.removeFile(script1)
 fs.removeFile(script2)
 fs.removeFile(script3)
+fs.removeFile(script4)
 
 <: "PASS: capability scan open/staticFile mapping"

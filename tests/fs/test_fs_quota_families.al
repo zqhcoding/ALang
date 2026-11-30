@@ -54,12 +54,14 @@ for op : ["writeFile", "writeBytes", "appendFile", "copyFile", "handleWrite", "h
   assert(r.find("BUDGET fs") >= 0, %"{op} over budget must throw BudgetExceededError(kind fs), got: {r}")
   if op == "appendFile" {
     assert(fs.readFile(BIG) == "12345", "the rejected append must not touch the file")
+  } else if op == "handleWrite" || op == "handleWriteBytes" {
+    # The handle quota fires on the write, AFTER the open created the file:
+    # the target may exist but must carry zero bytes.
+    body = fs.readBytes(HANDLE)
+    assert(body.len == 0, %"{op} rejection must leave no written bytes at {HANDLE}")
   } else {
     untouched = over[op]
-    if fs.exists(untouched) {
-      body = fs.readBytes(untouched)
-      assert(body.len == 0, %"{op} rejection must leave no written bytes at {untouched}")
-    }
+    assert(!fs.exists(untouched), %"{op} rejection must leave no target file at {untouched}")
   }
 }
 r = os.popen(%"{bin} --max-fs-bytes=4 {child} copyTree 2>&1")
@@ -67,6 +69,7 @@ assert(r.find("BUDGET fs") >= 0, %"copyTree over budget must throw BudgetExceede
 assert(!fs.exists(DST2), "the rejected copyTree must not create the destination")
 r = os.popen(%"{bin} --max-fs-bytes=4 {child} handleTruncate 2>&1")
 assert(r.find("BUDGET fs") >= 0, %"a growing truncate over budget must throw, got: {r}")
+assert(fs.exists(HANDLE) && fs.size(HANDLE) == 0, "the rejected truncate must leave the file empty on disk")
 
 # 2) Equal-to-ceiling calls pass (the ceiling is inclusive).
 r = os.popen(%"{bin} --max-fs-bytes=5 {child} writeFile 2>&1")

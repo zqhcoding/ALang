@@ -43,15 +43,24 @@ r = os.popen(%"{bin} {child} {ROOT} /%2e%2e/alang_static_outside.txt 2>&1")
 assert(r.find("STATUS=404") >= 0, %"encoded traversal must 404, got: {r}")
 
 # 4) A symlink inside the root pointing outside stays 404 - containment is
-#    unconditional, not a gate feature.
+#    unconditional, not a gate feature, and the outside file's content never
+#    leaks through the response.
 r = os.popen(%"{bin} {child} {ROOT} /link.txt 2>&1")
 assert(r.find("STATUS=404") >= 0, %"root symlink escape must 404, got: {r}")
+assert(r.find("outside-content") < 0, %"the symlink escape must not leak the outside content, got: {r}")
 r = os.popen(%"{bin} {child} {ROOT} /%6cink.txt 2>&1")
 assert(r.find("STATUS=404") >= 0, %"encoded symlink name must 404 too, got: {r}")
+assert(r.find("outside-content") < 0, %"the encoded escape must not leak the outside content, got: {r}")
 
 # 5) A NUL byte in the path answers 404 instead of serving a truncated name.
+#    The truncation-lands-on-a-real-file shape matters most: /hello.txt%00x
+#    would truncate onto the existing hello.txt, and a broken implementation
+#    would serve it with its body.
 r = os.popen(%"{bin} {child} {ROOT} /hello%00.txt 2>&1")
 assert(r.find("STATUS=404") >= 0, %"NUL-bearing path must 404, got: {r}")
+r = os.popen(%"{bin} {child} {ROOT} /hello.txt%00x 2>&1")
+assert(r.find("STATUS=404") >= 0, %"a NUL truncating onto an existing file must 404, got: {r}")
+assert(r.find("BODY=hi") < 0, %"the truncated name must not serve the real file body, got: {r}")
 
 # 6) Gated with fs.read on the root: the serve proceeds.
 r = os.popen(%"{bin} --permission --allow-fs-read={ROOT} {child} {ROOT} /hello.txt 2>&1")
