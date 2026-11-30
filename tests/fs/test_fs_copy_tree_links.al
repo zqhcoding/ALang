@@ -134,7 +134,8 @@ assert(threw, "a destination inside the source must fail")
 assert(!fs.exists(SRC + "/inside"), "the refused copy must not create the destination")
 
 # 5) Established contracts: non-empty dst refuses, empty dst merges,
-#    missing src reports FileNotFoundError.
+#    missing src reports FileNotFoundError, and a FILE source refuses
+#    before any destination side effect.
 fs.mkDir(BASE + "/nonempty", true, false)
 fs.writeFile(BASE + "/nonempty/x.txt", "x")
 threw = false
@@ -156,6 +157,14 @@ try {
 }
 assert(threw, "a missing source must report FileNotFoundError")
 assert(!fs.exists(BASE + "/never"), "the failed copy must not create the destination")
+threw = false
+try {
+  fs.copyTree(SRC + "/root.txt", BASE + "/file_src")
+} catch e : NotADirectoryError {
+  threw = true
+}
+assert(threw, "a file source must report NotADirectoryError")
+assert(!fs.exists(BASE + "/file_src"), "the file-source refusal must not create the destination")
 
 # 6) Quota interplay with follow mode: a follow-mode copy with a directory
 #    link succeeds under a generous budget (the pre-pass must not poison the

@@ -2079,9 +2079,11 @@ LangSlot FsCopy(LangModuleApi *api, LangSlot *args, int argc) {
     // Throw paths bypass the call-end sweep: free the context before the
     // I/O-error throw (the tail free below would be unreachable).
     bool ioError = !ctx->resultBool;
+    std::string pathCopy = ctx->origPath != nullptr ? ctx->origPath : "";
+    int errCopy = ctx->errnoVal;
     FsAsyncContextFree(ctx);
     if (ioError) {
-      api->ThrowTypedError(api, "OSError", "copyFile: I/O error during copy");
+      ThrowFsErrnoError(api, "OSError", "copyFile: I/O error during copy", pathCopy, errCopy != 0 ? errCopy : EIO);
     }
     return api->MakeVoid();
   }
@@ -2180,10 +2182,19 @@ LangSlot FsCopy(LangModuleApi *api, LangSlot *args, int argc) {
         break;
       }
     }
-    fclose(src);
-    fclose(dst);
-    if (!ok) {
-      api->ThrowTypedError(api, "OSError", "copyFile: I/O error during copy");
+    // A payload smaller than the stdio buffer only lands on disk at close
+    // time: a failed close (ENOSPC, EPIPE) must fail the copy instead of
+    // reporting a fake success over an empty or short destination. The
+    // write family checks fflush||fclose the same way.
+    int closeErr = 0;
+    if (fclose(src) != 0 && closeErr == 0) {
+      closeErr = errno;
+    }
+    if (fclose(dst) != 0 && closeErr == 0) {
+      closeErr = errno;
+    }
+    if (!ok || closeErr != 0) {
+      ThrowFsErrnoError(api, "OSError", "copyFile: I/O error during copy", origSrc, closeErr != 0 ? closeErr : EIO);
       return api->MakeVoid();
     }
     if (preserveMeta) {
@@ -2258,9 +2269,17 @@ LangSlot FsCopy(LangModuleApi *api, LangSlot *args, int argc) {
             break;
           }
         }
-        fclose(src);
-        fclose(dst);
-        ac->resultBool = ok ? 1 : 0;
+        int closeErr = 0;
+        if (fclose(src) != 0 && closeErr == 0) {
+          closeErr = errno;
+        }
+        if (fclose(dst) != 0 && closeErr == 0) {
+          closeErr = errno;
+        }
+        ac->resultBool = (ok && closeErr == 0) ? 1 : 0;
+        if (!ac->resultBool) {
+          ac->errnoVal = closeErr != 0 ? closeErr : EIO;
+        }
         if (ok && ac->preserveMeta) {
           const char *errMsg = nullptr;
           int err = ApplyCopyMeta(ac->destPath != nullptr ? ac->destPath : "", ac->srcMode, ac->srcAtimeSec,
@@ -3146,6 +3165,13 @@ LangSlot FsCopyTree(LangModuleApi *api, LangSlot *args, int argc) {
       return api->MakeVoid();
     }
     ThrowFsErrnoError(api, "FileNotFoundError", "copyTree: source does not exist", origSrc, ENOENT);
+    return api->MakeVoid();
+  }
+  if (!std::filesystem::is_directory(srcPath, ec)) {
+    // A file source would fail mid-walk with ENOTDIR AFTER the destination
+    // root was already created; refuse before any destination side effect.
+    ThrowFsErrnoError(api, "NotADirectoryError", "copyTree: source is not a directory (use copyFile)", origSrc,
+                      ENOTDIR);
     return api->MakeVoid();
   }
   if (std::filesystem::exists(dstPath, ec) && !std::filesystem::is_empty(dstPath, ec)) {

@@ -3,7 +3,7 @@
 - **分类**: fs 模块（拷贝完整性）
 - **风险**: 高（小文件在 close 时才真正落盘，失败被吞 → 目标空/短且报成功；文件源 copyTree 留残留目录）
 - **日期**: 2026-11-30
-- **状态**: tofix（2026-11-30，读码确证；P1 批次）
+- **状态**: resolved（2026-11-30。修复：copyFile 同步与协程 worker 两路检查 fclose(src)/fclose(dst) 返回值（小载荷在 close 时才落盘，ENOSPC/EPIPE 不再假成功），错误带 errno（resume 路径同步携带，对齐 write 族的 fflush||fclose 检查）；copyTree 在建目标根前先验证源为目录——文件源报 NotADirectoryError 且目标零残留。守卫：`test_fs_copy_file_edges.al` 第 8 段 /dev/full 注入（Linux-only，macOS 无此设备）+ `test_fs_copy_tree_links.al` 文件源负向（目标未建断言）；fs 焦点回归绿。FIFO 注入臂因 SIGPIPE 风险不入套件）
 
 ## 现象
 

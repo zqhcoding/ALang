@@ -136,6 +136,20 @@ if sys.platform != "windows" {
   assert(!fs.isLink(BASE + "/via_link.txt"), "the copy is a regular file, not a link")
 }
 
+# 8) A failed destination close fails the copy: a small payload lands on
+#    disk at fclose time, and /dev/full turns that close into ENOSPC - the
+#    copy must report the error instead of a fake success over an empty
+#    destination. Linux only (the sink device does not exist elsewhere).
+if sys.platform == "linux" {
+  threw = false
+  try {
+    fs.copyFile(BASE + "/src.txt", "/dev/full")
+  } catch e : OSError {
+    threw = true
+  }
+  assert(threw, "a failed destination close must fail the copy (ENOSPC)")
+}
+
 fs.removeTree(BASE)
 
 <: "PASS: copyFile edges"
