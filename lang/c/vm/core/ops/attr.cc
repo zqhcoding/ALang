@@ -1152,8 +1152,9 @@ void VM::InstForInAdvance(ssize_t jumpTarget) {
                          GetCurrentColStart(), GetCurrentColLen());
     }
     Slot out;
+    LangSlot producedHandout;
     try {
-      AdvanceIterator(it, out);
+      AdvanceIterator(it, out, &producedHandout);
     } catch (Exception &ex) {
       if (ex.className() == "StopIteration") {
         E().frame_->pc = jumpTarget;
@@ -1164,6 +1165,9 @@ void VM::InstForInAdvance(ssize_t jumpTarget) {
     }
     CurrentStack().EmplaceBack(std::move(out));
     CurrentStack().EmplaceBack(idxSlot);  // cursor lives inside the iterator
+    // The value is on the operand stack (a GC root) now: the native handout
+    // pin that carried it across the advance can drop.
+    ConsumeIteratorProducedRef(producedHandout);
     return;
   }
 

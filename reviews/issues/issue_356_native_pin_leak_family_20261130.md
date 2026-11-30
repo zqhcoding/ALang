@@ -3,7 +3,7 @@
 - **分类**: 模块 API（原生持有引用生命周期）
 - **风险**: 高（逐元素/逐调用单调泄漏；先销毁者触发另一持有者悬垂）
 - **日期**: 2026-11-30
-- **状态**: tofix（2026-11-30，读码确证（RetainObject 为集合插入、第二个同对象 retain 是 no-op 而 Release 逐次递减）；P1 批次）
+- **状态**: resolved（2026-11-30，四项中三项落地、一项核实为非缺陷。1. RetainObject 改真实计数（gRetainedCallResults 集合→计数 map，每持有者独立 pin）——findIter 双迭代器 UAF 关闭，快照取键适配；ReleaseObject 重构：retainer 命中路径独立于 freed-guard（消费性 sink 不再压制 retain 的配对释放），registry 按次配对增删。2. 迭代器助手：ApiListIter/ApiDictIter/ApiSetIter 的元素释放统一 ReleaseIterElemLangSlot（GcUnref 与 NativeHeldRefsRemove 配对 + 异常路径先释放再重抛）。3. 原生迭代器机制：产出值经 producedHandout 传递至值安顿点（for-in 入栈/嵌入对/收集容器）后消费（ConsumeIteratorProducedRef，不走 call-scope freed 集防跨作用域地址复用压制）——walk 元组/match 的逐个产出 pin 泄漏关闭，串行 full-mode 金丝雀普查 leak=0；GC stress 组合下的普查 islands 分离至 reviews/issues/issue_418_stress_census_walk_islands_20261130.md。4. debug.locals：金丝雀核实 frame dict 由 VM 侧 frame-info 缓存持有（可达、有界），普查 leak=0，非缺陷不改。5. fs.walk：产出元组不再额外 RetainObject（item 创建引用随 producedHandout 交接，dirs/files retain/release 配对保留）。守卫 `tests/gc/test_gc_native_pinned_leaks.al`：full-mode 金丝雀 census 零泄漏臂 + findIter 双迭代器跨销毁矩阵；gc/re/debug 焦点回归全轮绿）
 
 ## 现象
 

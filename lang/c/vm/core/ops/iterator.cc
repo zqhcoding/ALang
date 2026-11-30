@@ -51,8 +51,11 @@ Iterator *CreateIterator(IteratorKind kind, GcHeader *container) {
 
 // Advance an iterator one step, storing the yielded value in valueSlot.
 // Throws StopIteration when exhausted.
-void VM::AdvanceIterator(Iterator *it, Slot &valueSlot) {
+void VM::AdvanceIterator(Iterator *it, Slot &valueSlot, LangSlot *producedHandout) {
   bool hasValue = false;
+  if (producedHandout != nullptr) {
+    *producedHandout = LangSlot{};
+  }
   // Container-backed kinds read the source's storage: a concurrent append
   // (vector realloc) would hand this advance a freed buffer (wild deref in
   // the faulting slice). The lock covers exactly one advance. Composite kinds
@@ -182,6 +185,20 @@ void VM::AdvanceIterator(Iterator *it, Slot &valueSlot) {
         out.type = LANG_SLOT_VOID;
         if (it->nativeNext(it->nativeCtx, &out)) {
           valueSlot = ConvertLangSlotToVmSlot(this, out);
+          // The produced value carries a native handout pin (its creation
+          // reference). Hand it to the caller: consuming HERE would drop the
+          // object's last pin while the value is still a bare C++ local -
+          // under a tight collection threshold the sweep then frees it
+          // before the for-in site pushes it onto the operand stack (the
+          // dangling-single-member island family). The caller consumes once
+          // the value is safely rooted. Without any consume every yielded
+          // object kept its pin and sweep-visibility entry forever (one
+          // leaked tuple/match per yielded entry).
+          if (producedHandout != nullptr) {
+            *producedHandout = out;
+          } else {
+            ConsumeIteratorProducedRef(out);
+          }
           ++it->index;
           hasValue = true;
         }
@@ -195,7 +212,8 @@ void VM::AdvanceIterator(Iterator *it, Slot &valueSlot) {
         if (src.Type() == SlotIterator) {
           // Recursively advance the wrapped iterator.
           Slot inner;
-          AdvanceIterator(src.GetIterator(), inner);
+          LangSlot innerHandout;
+          AdvanceIterator(src.GetIterator(), inner, &innerHandout);
           // If the source is exhausted, StopIteration propagates naturally
           // (matching Python's enumerate).
           int64_t startIdx = it->slots[1].Type() == SlotInt ? it->slots[1].GetInt() : 0;
@@ -213,6 +231,9 @@ void VM::AdvanceIterator(Iterator *it, Slot &valueSlot) {
           pairData->intMode = false;
           pairData->elements.emplace_back(Slot::Int(startIdx + it->index));
           pairData->elements.emplace_back(std::move(inner));
+          // The pair now holds the value: the wrapped advance's handout pin
+          // can drop.
+          ConsumeIteratorProducedRef(innerHandout);
           ++it->index;
           valueSlot = Slot::MakeObject(pairObj);
           GcUnref(reinterpret_cast<GcHeader *>(pairObj));
@@ -227,6 +248,7 @@ void VM::AdvanceIterator(Iterator *it, Slot &valueSlot) {
         size_t srcCount = it->slots.size() - 1;
         std::vector<Slot> callArgs;
         callArgs.reserve(srcCount);
+        std::vector<LangSlot> argHandouts;
         bool allValid = true;
         for (size_t i = 0; i < srcCount; ++i) {
           const Slot &src = it->slots[1 + i];
@@ -235,13 +257,19 @@ void VM::AdvanceIterator(Iterator *it, Slot &valueSlot) {
             break;
           }
           Slot inner;
-          AdvanceIterator(src.GetIterator(), inner);
+          LangSlot innerHandout;
+          AdvanceIterator(src.GetIterator(), inner, &innerHandout);
           callArgs.emplace_back(std::move(inner));
+          argHandouts.push_back(innerHandout);
         }
         if (allValid) {
           // StopIteration propagates naturally from any exhausted source,
           // matching Python's map().
           valueSlot = CallSlotFunction(it->slots[0], callArgs);
+          // The call is done: the borrowed arguments' handout pins drop.
+          for (LangSlot &h : argHandouts) {
+            ConsumeIteratorProducedRef(h);
+          }
           ++it->index;
           hasValue = true;
         }
@@ -259,15 +287,26 @@ void VM::AdvanceIterator(Iterator *it, Slot &valueSlot) {
           // exhausted (StopIteration propagates).
           while (true) {
             Slot inner;
-            AdvanceIterator(src.GetIterator(), inner);
+            LangSlot innerHandout;
+            AdvanceIterator(src.GetIterator(), inner, &innerHandout);
             std::vector<Slot> callArgs = {inner};
             Slot verdict = CallSlotFunction(pred, callArgs);
             if (IsTruthy(verdict)) {
+              // The accepted element becomes this advance's produced value:
+              // pass its handout to the caller (consumed once the value is
+              // rooted there).
+              if (producedHandout != nullptr) {
+                *producedHandout = innerHandout;
+              } else {
+                ConsumeIteratorProducedRef(innerHandout);
+              }
               valueSlot = std::move(inner);
               ++it->index;
               hasValue = true;
               break;
             }
+            // Rejected: the element dies with this iteration.
+            ConsumeIteratorProducedRef(innerHandout);
           }
         }
       }

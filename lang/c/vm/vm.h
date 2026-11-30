@@ -523,7 +523,7 @@ class VM {
   // Advance an iterator one step, storing the yielded value in valueSlot.
   // Throws StopIteration when the iterator is exhausted. Used by next() and by
   // iterator-consuming intrinsics (list(x), enumerate, ...).
-  void AdvanceIterator(Iterator *it, Slot &valueSlot);
+  void AdvanceIterator(Iterator *it, Slot &valueSlot, LangSlot *producedHandout = nullptr);
   void InstReturnVal(ssize_t offset);
   void InstDefineFunc(ssize_t offset);
   void InstDefineGraph(ssize_t offset);
@@ -2843,6 +2843,7 @@ Slot ConvertLangSlotToVmSlot(VM *vm, const LangSlot &aslot);
 void CleanupUnconsumedArgs(LangSlot *args, size_t count);
 void FreeLangSlotString(const char *str);
 void ConsumeLangSlotGCRef(const LangSlot &resultSlot, const LangSlot *langArgs, size_t argsSize);
+void ConsumeIteratorProducedRef(const LangSlot &out);
 void FreeLangSlotFunction(LangSlot &slot);
 void SnapshotCallResultRetainers(std::vector<Object *> &out);
 void ClearCallResultRetainers();

@@ -3534,9 +3534,10 @@ LangSlot FsScanDir(LangModuleApi *api, LangSlot *args, int argc) {
 // ========== fs.walk: lazy iterator ==========
 
 // Native state for the walk generator. Holds the recursive directory
-// iterator by value (moved in). No GC references are held: paths are
-// std::string, and the produced VM objects are rooted per-element via
-// RetainObject/ReleaseObject inside the next callback.
+// iterator by value (moved in). No GC references are held across next calls:
+// paths are std::string, and each produced tuple transfers its creation
+// reference to the VM value (the intermediate lists are pinned and released
+// inside the build step).
 struct FsWalkCtx {
   LangModuleApi *api{nullptr};
   std::filesystem::recursive_directory_iterator it;
@@ -3545,11 +3546,14 @@ struct FsWalkCtx {
   bool atEnd{false};
 };
 
-// Build [dirPath, dirs[], files[]] for one directory. Every intermediate
-// object is pinned with RetainObject until the parent list takes ownership.
+// Build [dirPath, dirs[], files[]] for one directory. The intermediate
+// dirs/files lists are pinned with RetainObject until the parent list takes
+// ownership (released right after the appends); the produced tuple itself
+// keeps only its MakeList creation reference, which transfers to the VM
+// value through the iterator next-result conversion (same handoff as
+// MakeDict results through CallNative).
 static void FsWalkBuildEntry(LangModuleApi *api, LangSlot *out, const std::filesystem::path &dir) {
   LangSlot item = api->MakeList(api);
-  api->RetainObject(api, item.value.objVal);
   LangSlot dirs = api->MakeList(api);
   api->RetainObject(api, dirs.value.objVal);
   LangSlot files = api->MakeList(api);

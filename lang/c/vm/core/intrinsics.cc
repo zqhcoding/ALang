@@ -34,6 +34,19 @@
 namespace lang {
 namespace vm {
 
+// The GC header a native-iterator handout pins (null for non-heap shapes).
+// Feeds the TempRootGuard that covers an advanced value between the advance
+// and its stash into a rooted container.
+static GcHeader *HandoutHeaderOf(const LangSlot &h) {
+  if (h.type == LANG_SLOT_OBJECT) {
+    return reinterpret_cast<GcHeader *>(h.value.objVal);
+  }
+  if (h.type == LANG_SLOT_ITERATOR) {
+    return reinterpret_cast<GcHeader *>(h.value.ptrVal);
+  }
+  return nullptr;
+}
+
 // Load an intrinsic by offset.
 void VM::InstLoadIntrin(ssize_t offset) {
   const auto &name = GlobalSyms()[offset];
@@ -1021,8 +1034,11 @@ Slot VM::IntrConv(size_t argsSize, size_t posCount, size_t kwPairCount, const Sl
             // terminates the loop; other exceptions propagate.
             try {
               Slot value;
-              AdvanceIterator(it, value);
+              LangSlot producedHandout;
+              AdvanceIterator(it, value, &producedHandout);
+              GcCollector::TempRootGuard valueGuard(HandoutHeaderOf(producedHandout));
               listData->elements.emplace_back(std::move(value));
+              ConsumeIteratorProducedRef(producedHandout);
             } catch (Exception &ex) {
               if (ex.className() == "StopIteration") {
                 break;
@@ -2956,8 +2972,11 @@ Slot VM::IntrSeq(size_t argsSize, size_t posCount, size_t kwPairCount, const Slo
         try {
           Slot value;
           while (true) {
-            AdvanceIterator(iter, value);
+            LangSlot producedHandout;
+            AdvanceIterator(iter, value, &producedHandout);
+            GcCollector::TempRootGuard valueGuard(HandoutHeaderOf(producedHandout));
             accumulate(value);
+            ConsumeIteratorProducedRef(producedHandout);
           }
         } catch (Exception &ex) {
           if (ex.className() != "StopIteration") {
@@ -3103,7 +3122,10 @@ Slot VM::IntrSeq(size_t argsSize, size_t posCount, size_t kwPairCount, const Slo
                      GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
         throw ex;
       }
-      AdvanceIterator(val.GetIterator(), resultSlot);
+      LangSlot producedHandout;
+      AdvanceIterator(val.GetIterator(), resultSlot, &producedHandout);
+      GcCollector::TempRootGuard valueGuard(HandoutHeaderOf(producedHandout));
+      ConsumeIteratorProducedRef(producedHandout);
       break;
     }
     case intrinsic::IntrinsicType_callable: {

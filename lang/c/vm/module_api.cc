@@ -255,6 +255,23 @@ void CleanupUnconsumedArgs(LangSlot *args, size_t count) {
   s_freedLangResources.clear();
 }
 
+// Consume a native-iterator produced value's handout (the advance engine's
+// CallNative-equivalent: the value crossed into VM ownership, so the
+// creation pin and its sweep-visibility entry drop here). This must NOT
+// touch the call-scoped freed-guard set: the advance runs outside any call
+// scope, so an insert there would outlive its scope and - once the slab
+// reuses the address - suppress a legitimate release of an unrelated later
+// object.
+void ConsumeIteratorProducedRef(const LangSlot &out) {
+  if (out.type == LANG_SLOT_OBJECT && out.value.objVal != nullptr) {
+    NativeHeldRefsRemove(reinterpret_cast<GcHeader *>(out.value.objVal));
+    GcUnref(reinterpret_cast<GcHeader *>(out.value.objVal));
+  } else if (out.type == LANG_SLOT_ITERATOR && out.value.ptrVal != nullptr) {
+    NativeHeldRefsRemove(reinterpret_cast<GcHeader *>(out.value.ptrVal));
+    GcUnref(reinterpret_cast<GcHeader *>(out.value.ptrVal));
+  }
+}
+
 void ConsumeLangSlotGCRef(const LangSlot &resultSlot, const LangSlot *langArgs, size_t argsSize) {
   memdbg::NativeRefSiteGuard siteGuard(memdbg::NativeRefSite::ModuleApiRelease);
   if (resultSlot.type == LANG_SLOT_OBJECT && resultSlot.value.objVal != nullptr) {
@@ -929,6 +946,25 @@ static int ApiGetContainerKind(LangModuleApi *api, void *objPtr) {
   return 0;
 }
 
+// Release one iterator element's handout: free the staged string bytes, or
+// drop the object pin TOGETHER WITH its sweep-visibility entry (paired with
+// the ConvertVmSlotToLangSlot registration - an unpaired GcUnref left the
+// registry marking the element forever, so the collector never reclaimed
+// it). Runs on the normal path and before rethrowing a callback exception.
+static void ReleaseIterElemLangSlot(const LangSlot &s) {
+  if (s.type == LANG_SLOT_STRING && s.value.strVal != nullptr) {
+    s_langSlotOwnedStrings.erase(s.value.strVal);
+    if (s_freedLangResources.find(s.value.strVal) == s_freedLangResources.end()) {
+      free((void *)s.value.strVal);
+    }
+  } else if (s.type == LANG_SLOT_OBJECT && s.value.objVal != nullptr) {
+    if (s_freedLangResources.find(s.value.objVal) == s_freedLangResources.end()) {
+      GcUnref(reinterpret_cast<GcHeader *>(s.value.objVal));
+      NativeHeldRefsRemove(reinterpret_cast<GcHeader *>(s.value.objVal));
+    }
+  }
+}
+
 static void ApiDictIter(LangModuleApi *api, LangSlot *dict,
                         int (*callback)(LangModuleApi *api, LangSlot *key, LangSlot *val, void *userCtx),
                         void *userCtx) {
@@ -943,27 +979,16 @@ static void ApiDictIter(LangModuleApi *api, LangSlot *dict,
   obj->dictData->entries.ForEach([&](const Slot &key, Slot &val) {
     LangSlot langKey = ConvertVmSlotToLangSlot(vm, key);
     LangSlot langVal = ConvertVmSlotToLangSlot(vm, val);
-    int cbRet = callback(api, &langKey, &langVal, userCtx);
-    if (langKey.type == LANG_SLOT_STRING && langKey.value.strVal) {
-      s_langSlotOwnedStrings.erase(langKey.value.strVal);
-      if (s_freedLangResources.find(langKey.value.strVal) == s_freedLangResources.end()) {
-        free((void *)langKey.value.strVal);
-      }
-    } else if (langKey.type == LANG_SLOT_OBJECT && langKey.value.objVal) {
-      if (s_freedLangResources.find(langKey.value.objVal) == s_freedLangResources.end()) {
-        GcUnref(reinterpret_cast<GcHeader *>(langKey.value.objVal));
-      }
+    int cbRet;
+    try {
+      cbRet = callback(api, &langKey, &langVal, userCtx);
+    } catch (...) {
+      ReleaseIterElemLangSlot(langKey);
+      ReleaseIterElemLangSlot(langVal);
+      throw;
     }
-    if (langVal.type == LANG_SLOT_STRING && langVal.value.strVal) {
-      s_langSlotOwnedStrings.erase(langVal.value.strVal);
-      if (s_freedLangResources.find(langVal.value.strVal) == s_freedLangResources.end()) {
-        free((void *)langVal.value.strVal);
-      }
-    } else if (langVal.type == LANG_SLOT_OBJECT && langVal.value.objVal) {
-      if (s_freedLangResources.find(langVal.value.objVal) == s_freedLangResources.end()) {
-        GcUnref(reinterpret_cast<GcHeader *>(langVal.value.objVal));
-      }
-    }
+    ReleaseIterElemLangSlot(langKey);
+    ReleaseIterElemLangSlot(langVal);
     if (cbRet != 0) {
       return;
     }
@@ -990,17 +1015,14 @@ static void ApiListIter(LangModuleApi *api, LangSlot *list,
     for (auto &elemVal : obj->listData->intElements) {
       Slot elem = Slot::Int(elemVal);
       LangSlot langElem = ConvertVmSlotToLangSlot(vm, elem);
-      int cbRet = callback(api, &langElem, userCtx);
-      if (langElem.type == LANG_SLOT_STRING && langElem.value.strVal) {
-        s_langSlotOwnedStrings.erase(langElem.value.strVal);
-        if (s_freedLangResources.find(langElem.value.strVal) == s_freedLangResources.end()) {
-          free((void *)langElem.value.strVal);
-        }
-      } else if (langElem.type == LANG_SLOT_OBJECT && langElem.value.objVal) {
-        if (s_freedLangResources.find(langElem.value.objVal) == s_freedLangResources.end()) {
-          GcUnref(reinterpret_cast<GcHeader *>(langElem.value.objVal));
-        }
+      int cbRet;
+      try {
+        cbRet = callback(api, &langElem, userCtx);
+      } catch (...) {
+        ReleaseIterElemLangSlot(langElem);
+        throw;
       }
+      ReleaseIterElemLangSlot(langElem);
       if (cbRet != 0) {
         break;
       }
@@ -1008,17 +1030,14 @@ static void ApiListIter(LangModuleApi *api, LangSlot *list,
   } else {
     for (auto &elem : obj->listData->elements) {
       LangSlot langElem = ConvertVmSlotToLangSlot(vm, elem);
-      int cbRet = callback(api, &langElem, userCtx);
-      if (langElem.type == LANG_SLOT_STRING && langElem.value.strVal) {
-        s_langSlotOwnedStrings.erase(langElem.value.strVal);
-        if (s_freedLangResources.find(langElem.value.strVal) == s_freedLangResources.end()) {
-          free((void *)langElem.value.strVal);
-        }
-      } else if (langElem.type == LANG_SLOT_OBJECT && langElem.value.objVal) {
-        if (s_freedLangResources.find(langElem.value.objVal) == s_freedLangResources.end()) {
-          GcUnref(reinterpret_cast<GcHeader *>(langElem.value.objVal));
-        }
+      int cbRet;
+      try {
+        cbRet = callback(api, &langElem, userCtx);
+      } catch (...) {
+        ReleaseIterElemLangSlot(langElem);
+        throw;
       }
+      ReleaseIterElemLangSlot(langElem);
       if (cbRet != 0) {
         break;
       }
@@ -1038,17 +1057,14 @@ static void ApiSetIter(LangModuleApi *api, LangSlot *set,
   auto *vm = static_cast<VM *>(api->vm);
   for (auto &elem : obj->setData->members) {
     LangSlot langElem = ConvertVmSlotToLangSlot(vm, elem);
-    int cbRet = callback(api, &langElem, userCtx);
-    if (langElem.type == LANG_SLOT_STRING && langElem.value.strVal) {
-      s_langSlotOwnedStrings.erase(langElem.value.strVal);
-      if (s_freedLangResources.find(langElem.value.strVal) == s_freedLangResources.end()) {
-        free((void *)langElem.value.strVal);
-      }
-    } else if (langElem.type == LANG_SLOT_OBJECT && langElem.value.objVal) {
-      if (s_freedLangResources.find(langElem.value.objVal) == s_freedLangResources.end()) {
-        GcUnref(reinterpret_cast<GcHeader *>(langElem.value.objVal));
-      }
+    int cbRet;
+    try {
+      cbRet = callback(api, &langElem, userCtx);
+    } catch (...) {
+      ReleaseIterElemLangSlot(langElem);
+      throw;
     }
+    ReleaseIterElemLangSlot(langElem);
     if (cbRet != 0) {
       break;
     }
@@ -1091,7 +1107,12 @@ static LangSlot ApiMakeFunction(LangModuleApi *api, LangSlot funcSlot) {
 // stale-receiver crash family; the same cross-thread blindness the
 // temp-root registry fix closed for intrinsic temporaries).
 static std::mutex gRetainerMutex;
-static std::unordered_set<Object *> gRetainedCallResults;
+// True per-holder counting: RetainObject/CallFunction each own one reference
+// and ReleaseObject drops exactly the references its own retains added. The
+// former set semantics made a second retain of one object a no-op, so the
+// first holder's release dropped the only reference while the second holder
+// still used it (the dangling-iterator family).
+static std::unordered_map<Object *, size_t> gRetainedCallResults;
 
 static LangSlot ApiCallFunction(LangModuleApi *api, LangSlot func, LangSlot *args, int argc) {
   if (func.type != LANG_SLOT_FUNCTION) {
@@ -1128,7 +1149,7 @@ static LangSlot ApiCallFunction(LangModuleApi *api, LangSlot func, LangSlot *arg
   if (result.Type() == SlotObject) {
     Object *obj = result.GetObject();
     std::lock_guard<std::mutex> lock(gRetainerMutex);
-    gRetainedCallResults.insert(obj);
+    ++gRetainedCallResults[obj];
   }
 
   return langResult;
@@ -1187,13 +1208,12 @@ static void ApiRetainObject(LangModuleApi *api, void *objPtr) {
   }
   (void)api;
   auto *obj = static_cast<Object *>(objPtr);
-  {
-    std::lock_guard<std::mutex> lock(gRetainerMutex);
-    if (gRetainedCallResults.insert(obj).second) {
-      GcRef(reinterpret_cast<GcHeader *>(obj));
-      NativeHeldRefsAdd(reinterpret_cast<GcHeader *>(obj), "retain-object");
-    }
-  }
+  // One reference per holder: two iterators retaining one regex each carry
+  // their own count, and either one's release leaves the other's intact.
+  std::lock_guard<std::mutex> lock(gRetainerMutex);
+  ++gRetainedCallResults[obj];
+  GcRef(reinterpret_cast<GcHeader *>(obj));
+  NativeHeldRefsAdd(reinterpret_cast<GcHeader *>(obj), "retain-object");
 }
 
 static void ApiReleaseObject(LangModuleApi *api, void *objPtr) {
@@ -1203,26 +1223,35 @@ static void ApiReleaseObject(LangModuleApi *api, void *objPtr) {
   }
   (void)api;
   auto *obj = static_cast<Object *>(objPtr);
-  // Shared freed-guard set: a pointer another helper (CleanupLangSlotArgs /
-  // ConsumeLangSlotGCRef) already released in this scope must not be
-  // released again here - a struct-copied LangSlot shares one handout pin.
+  {
+    std::lock_guard<std::mutex> lock(gRetainerMutex);
+    auto it = gRetainedCallResults.find(obj);
+    if (it != gRetainedCallResults.end()) {
+      // A retain is its own reference, independent of the creation handout:
+      // a consuming sink (ListAppend/SetAttr) may already have dropped the
+      // handout pin and marked the freed-guard set, which must not suppress
+      // this release - the walk builder's retain/release pairs would leak
+      // one list per retained intermediate otherwise.
+      if (--(it->second) == 0) {
+        gRetainedCallResults.erase(it);
+        GcUnref(reinterpret_cast<GcHeader *>(obj));
+      }
+      NativeHeldRefsRemove(reinterpret_cast<GcHeader *>(obj));
+      return;
+    }
+  }
+  // Borrow-style handle (no retainer entry): a pointer another helper
+  // (CleanupLangSlotArgs / ConsumeLangSlotGCRef) already released in this
+  // scope must not be released again here - a struct-copied LangSlot shares
+  // one handout pin.
   if (s_freedLangResources.find(obj) != s_freedLangResources.end()) {
     return;
   }
-  // Drop the sweep-visibility entry even when the retainer-set erase below
-  // misses (a GetAttr-style handle never entered it): the native side no
-  // longer holds the object, so the registry must not keep it marked.
+  // Drop one sweep-visibility entry per release call (balanced with the
+  // per-retain adds) even when no unref happens (a GetAttr-style handle
+  // never unref'd anything): the native side no longer holds the object, so
+  // the registry must not keep it marked.
   NativeHeldRefsRemove(reinterpret_cast<GcHeader *>(obj));
-  {
-    std::lock_guard<std::mutex> lock(gRetainerMutex);
-    if (gRetainedCallResults.erase(obj)) {
-      GcUnref(reinterpret_cast<GcHeader *>(obj));
-      // Mark only after the actual unref: a borrow-style handle whose
-      // retainer entry missed did not release anything, and marking it would
-      // suppress a later legitimate release of another handle to the node.
-      s_freedLangResources.insert(obj);
-    }
-  }
 }
 
 void FreeLangSlotFunction(LangSlot &slot) {
@@ -1241,7 +1270,10 @@ void SnapshotCallResultRetainers(std::vector<Object *> &out) {
   // members park only inside the call, not while releasing its result).
   out.clear();
   std::lock_guard<std::mutex> lock(gRetainerMutex);
-  out.assign(gRetainedCallResults.begin(), gRetainedCallResults.end());
+  out.reserve(gRetainedCallResults.size());
+  for (const auto &entry : gRetainedCallResults) {
+    out.push_back(entry.first);
+  }
 }
 
 void ClearCallResultRetainers() {
