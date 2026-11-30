@@ -219,6 +219,20 @@ static LangSlot ProbeCbIntoGcChurn(LangModuleApi *api, LangSlot *args, int argc)
   return r;
 }
 
+// ensureModule(name) -- triggers the VM's on-demand native-module load via
+// the module-api wrapper, once per call. Calling it twice for the same name
+// exercises the cache-hit path: the wrapper balances the returned reference
+// with an unref, so a borrow-returning hit path would consume the cache's
+// own unit and free the cached namespace (the second on-demand load crash).
+static LangSlot ProbeEnsureModule(LangModuleApi *api, LangSlot *args, int argc) {
+  if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
+    api->ThrowTypedError(api, "TypeError", "ensureModule requires a module name string");
+    return api->MakeVoid();
+  }
+  api->EnsureNativeModuleLoaded(api, args[0].value.strVal);
+  return api->MakeVoid();
+}
+
 static LangSlot ProbeHoldObject(LangModuleApi *api, LangSlot *, int) {
   LangSlot obj = api->MakeObject(api);
   api->SetAttr(api, obj.value.objVal, "tag", api->MakeString("held"));
@@ -358,6 +372,7 @@ extern "C" AL_API int LangModuleInit(LangModuleApi *api) {
   api->RegisterFunctionN(api, "callCb", ProbeCallCb, 1, nullptr);
   api->RegisterFunctionN(api, "cbIntoGcChurn", ProbeCbIntoGcChurn, 1, nullptr);
   api->RegisterFunctionN(api, "holdObject", ProbeHoldObject, 0, nullptr);
+  api->RegisterFunctionN(api, "ensureModule", ProbeEnsureModule, 1, nullptr);
   api->RegisterFunctionN(api, "heldAttr", ProbeHeldAttr, 0, nullptr);
   api->RegisterFunctionN(api, "releaseHeld", ProbeReleaseHeld, 0, nullptr);
   api->RegisterFunctionN(api, "readFields", ProbeReadFields, 1, nullptr);

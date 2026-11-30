@@ -38,6 +38,13 @@ namespace vm {
 Object *VM::EnsureNativeModuleLoaded(const std::string &moduleName) {
   auto cachedIter = nativeModuleCache_.find(moduleName);
   if (cachedIter != nativeModuleCache_.end()) {
+    // Same ownership contract as the create paths below: the caller receives
+    // ONE reference and releases it after taking over (the stack slot on the
+    // import path, the module-api wrapper otherwise). A borrow here made the
+    // caller's balancing unref consume the cache's own unit - the second
+    // on-demand load freed the cached namespace and left the cache and the
+    // GC root walk dangling over freed memory.
+    GcRef(reinterpret_cast<GcHeader *>(cachedIter->second.namespaceObj));
     return cachedIter->second.namespaceObj;
   }
 

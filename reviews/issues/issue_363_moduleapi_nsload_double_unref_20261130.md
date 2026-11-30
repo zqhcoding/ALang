@@ -2,8 +2,9 @@
 
 - **分类**: 模块 API（模块加载包装）
 - **风险**: 高（同一进程第二次触发某原生模块按需加载，命名空间 rc 归 0 释放：缓存表悬垂、GC 根走查写已释放槽、后续调用 UAF）
+- **状态**: resolved（2026-11-30，本提交）：`EnsureNativeModuleLoaded` 缓存命中路径改为返回带单元引用（GcRef 后返回），与两条创建路径所有权契约对称——import 路径的栈槽与 module-api 包装各自平衡手中这一单元，命中借用的形状不再消费缓存单元。
+- **证据**: A/B——旧二进制守卫默认模式静默通过（释放后的槽被良性复用掩盖），`AL_DEAD_REF=1` 下复现 `[CRASH] why: dead-object unref (refcount path reached freed slab memory)`（第三次包装调用的 GcUnref 命中已释放命名空间）；修复后同一探针干净（parse=7），tests/native_module/test_native_ensure_module_cache.al（三次包装触发 + json.parse + collect 压力）全过。焦点回归 --only native_module 全轮 PASS。
 - **日期**: 2026-11-30
-- **状态**: tofix（2026-11-30，读码确证调用形状；P1 批次）
 
 ## 现象
 
