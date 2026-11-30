@@ -270,6 +270,132 @@ static LangSlot ProbeEnsureModule(LangModuleApi *api, LangSlot *args, int argc) 
   return api->MakeVoid();
 }
 
+// dictIterStop: fills a dict, walks it with DictIter and stops after the
+// first callback hit. Returns the number of visited entries - the walk must
+// terminate at 1, not run through every bucket (the ForEach lambda's
+// nonzero return only exited the lambda, not the traversal).
+static LangSlot ProbeDictIterStop(LangModuleApi *api, LangSlot *, int) {
+  LangSlot dict = api->MakeDict(api);
+  for (int i = 0; i < 8; ++i) {
+    api->DictPut(api, &dict, api->MakeInt(i), api->MakeInt(i * 10));
+  }
+  int visited = 0;
+  api->DictIter(
+    api, &dict,
+    [](LangModuleApi *, LangSlot *key, LangSlot *, void *ctx) {
+      int *count = static_cast<int *>(ctx);
+      ++*count;
+      (void)key;
+      return 1;  // stop after the first entry
+    },
+    &visited);
+  return api->MakeInt(visited);
+}
+
+// listIterStop: same stop contract for the List arm (already correct, kept
+// as the comparison leg of the guard).
+static LangSlot ProbeListIterStop(LangModuleApi *api, LangSlot *, int) {
+  LangSlot list = api->MakeList(api);
+  for (int i = 0; i < 8; ++i) {
+    api->ListAppend(api, &list, api->MakeInt(i));
+  }
+  int visited = 0;
+  api->ListIter(
+    api, &list,
+    [](LangModuleApi *, LangSlot *, void *ctx) {
+      int *count = static_cast<int *>(ctx);
+      ++*count;
+      return 1;
+    },
+    &visited);
+  return api->MakeInt(visited);
+}
+
+// setIterStop: same stop contract for the Set arm.
+static LangSlot ProbeSetIterStop(LangModuleApi *api, LangSlot *, int) {
+  LangSlot set = api->MakeSet(api);
+  for (int i = 0; i < 8; ++i) {
+    api->SetAdd(api, &set, api->MakeInt(i));
+  }
+  int visited = 0;
+  api->SetIter(
+    api, &set,
+    [](LangModuleApi *, LangSlot *, void *ctx) {
+      int *count = static_cast<int *>(ctx);
+      ++*count;
+      return 1;
+    },
+    &visited);
+  return api->MakeInt(visited);
+}
+
+// iterVisitsAll: the zero-return callback must still visit every entry
+// (stop-contract plumbing must not invert the walk).
+static LangSlot ProbeIterVisitsAll(LangModuleApi *api, LangSlot *, int) {
+  LangSlot dict = api->MakeDict(api);
+  for (int i = 0; i < 8; ++i) {
+    api->DictPut(api, &dict, api->MakeInt(i), api->MakeInt(i * 10));
+  }
+  int visited = 0;
+  api->DictIter(
+    api, &dict,
+    [](LangModuleApi *, LangSlot *, LangSlot *, void *ctx) {
+      ++*static_cast<int *>(ctx);
+      return 0;
+    },
+    &visited);
+  LangSlot list = api->MakeList(api);
+  for (int i = 0; i < 8; ++i) {
+    api->ListAppend(api, &list, api->MakeInt(i));
+  }
+  int listVisited = 0;
+  api->ListIter(
+    api, &list,
+    [](LangModuleApi *, LangSlot *, void *ctx) {
+      ++*static_cast<int *>(ctx);
+      return 0;
+    },
+    &listVisited);
+  return api->MakeInt(visited == 8 && listVisited == 8 ? 1 : 0);
+}
+
+// callFnNegativeArgc: CallFunction with a negative argc must raise a
+// script-catchable TypeError, not a huge allocation (std::length_error
+// escaped as a crash-shaped failure before the guard).
+static LangSlot ProbeCallFnNegativeArgc(LangModuleApi *api, LangSlot *args, int argc) {
+  (void)argc;
+  if (argc < 1 || args[0].type != LANG_SLOT_FUNCTION) {
+    api->ThrowTypedError(api, "TypeError", "callFnNegativeArgc requires a function");
+    return api->MakeVoid();
+  }
+  LangSlot fn = api->MakeFunction(api, args[0]);
+  api->CallFunction(api, fn, nullptr, -1);
+  api->FreeFunction(api, fn);
+  return api->MakeVoid();
+}
+
+static LangSlot ProbeStatusPlain(LangModuleApi *api, LangSlot *, int);
+
+// callFnBadName: registering an empty function name must raise, and a
+// duplicate registration of an existing name must raise too (no silent
+// overwrite). The duplicate leg targets the probe module's own namespace
+// (registerProbeName is registered above), driven from the script.
+static LangSlot ProbeRegisterEmptyName(LangModuleApi *api, LangSlot *args, int argc) {
+  (void)args;
+  (void)argc;
+  api->RegisterFunctionN(api, "", ProbeStatusPlain, 0, nullptr);
+  return api->MakeVoid();
+}
+
+static LangSlot ProbeRegisterDupName(LangModuleApi *api, LangSlot *args, int argc) {
+  (void)args;
+  (void)argc;
+  api->RegisterFunctionN(api, "registerProbeName", ProbeStatusPlain, 0, nullptr);
+  return api->MakeVoid();
+}
+
+static LangSlot ProbeRegisterProbeName(LangModuleApi *api, LangSlot *, int) { return api->MakeInt(7); }
+
 static LangSlot ProbeHoldObject(LangModuleApi *api, LangSlot *, int) {
   LangSlot obj = api->MakeObject(api);
   api->SetAttr(api, obj.value.objVal, "tag", api->MakeString("held"));
@@ -410,6 +536,14 @@ extern "C" AL_API int LangModuleInit(LangModuleApi *api) {
   api->RegisterFunctionN(api, "cbIntoGcChurn", ProbeCbIntoGcChurn, 1, nullptr);
   api->RegisterFunctionN(api, "holdObject", ProbeHoldObject, 0, nullptr);
   api->RegisterFunctionN(api, "ensureModule", ProbeEnsureModule, 1, nullptr);
+  api->RegisterFunctionN(api, "dictIterStop", ProbeDictIterStop, 0, nullptr);
+  api->RegisterFunctionN(api, "listIterStop", ProbeListIterStop, 0, nullptr);
+  api->RegisterFunctionN(api, "setIterStop", ProbeSetIterStop, 0, nullptr);
+  api->RegisterFunctionN(api, "iterVisitsAll", ProbeIterVisitsAll, 0, nullptr);
+  api->RegisterFunctionN(api, "callFnNegativeArgc", ProbeCallFnNegativeArgc, 1, nullptr);
+  api->RegisterFunctionN(api, "registerProbeName", ProbeRegisterProbeName, 0, nullptr);
+  api->RegisterFunctionN(api, "registerEmptyName", ProbeRegisterEmptyName, 0, nullptr);
+  api->RegisterFunctionN(api, "registerDupName", ProbeRegisterDupName, 0, nullptr);
   api->RegisterFunctionN(api, "callModuleSameArray", ProbeCallModuleSameArray, 0, nullptr);
   api->RegisterFunctionN(api, "freeFunctionAfterSetAttr", ProbeFreeFunctionAfterSetAttr, 1, nullptr);
   api->RegisterFunctionN(api, "heldAttr", ProbeHeldAttr, 0, nullptr);

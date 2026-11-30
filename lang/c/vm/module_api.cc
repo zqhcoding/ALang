@@ -583,6 +583,20 @@ static void ApiRegisterFunctionN(LangModuleApi *api, const char *name, LangNativ
   auto *namespaceObj = static_cast<Object *>(api->namespaceObj);
   auto *vm = static_cast<VM *>(api->vm);
 
+  if (name == nullptr || name[0] == '\0') {
+    throw RuntimeError("RegisterFunctionN: empty function name", vm->GetCurrentFileName(), vm->GetCurrentLineno(),
+                       vm->GetCurrentColStart(), vm->GetCurrentColLen());
+  }
+  uint32_t nameId = vm->InternName(name);
+  {
+    VM::ContainerGuard containerGuard(*vm);
+    if (namespaceObj->attrs.Find(nameId) != nullptr) {
+      throw RuntimeError("RegisterFunctionN: function already registered: " + std::string(name),
+                         vm->GetCurrentFileName(), vm->GetCurrentLineno(), vm->GetCurrentColStart(),
+                         vm->GetCurrentColLen());
+    }
+  }
+
   std::vector<std::string> names;
   if (argNames != nullptr && argCount > 0) {
     names.reserve(static_cast<size_t>(argCount));
@@ -593,9 +607,9 @@ static void ApiRegisterFunctionN(LangModuleApi *api, const char *name, LangNativ
   Slot nativeSlot = Slot::NativeFunc(reinterpret_cast<void *>(func), api, argCount, std::move(names));
   if (auto *ext = nativeSlot.GetNativeFunc()) {
     ext->capModule = namespaceObj->className;
-    ext->capFunc = name != nullptr ? name : "";
+    ext->capFunc = name;
   }
-  namespaceObj->attrs.Insert(vm->InternName(name), std::move(nativeSlot));
+  namespaceObj->attrs.Insert(nameId, std::move(nativeSlot));
 }
 
 static LangSlot ApiMakeInt(int64_t val) {
@@ -926,10 +940,22 @@ static LangSlot ApiGetAttr(LangModuleApi *api, void *objPtr, const char *attrNam
   auto *obj = static_cast<Object *>(objPtr);
   auto *vm = static_cast<VM *>(api->vm);
 
-  // First check object attrs (class instance attributes)
-  auto *found = obj->attrs.Find(vm->InternName(attrName));
-  if (found != nullptr) {
-    return ConvertVmSlotToLangSlot(vm, *found);
+  // First check object attrs (class instance attributes). Guarded: another
+  // worker's attr Insert on the same shared object can Rehash and free the
+  // bucket buffer between our Find and the found-slot read (same lock the
+  // interpreter's attr ops hold).
+  LangSlot attrResult;
+  bool haveAttr = false;
+  {
+    VM::ContainerGuard containerGuard(*vm);
+    auto *found = obj->attrs.Find(vm->InternName(attrName));
+    if (found != nullptr) {
+      attrResult = ConvertVmSlotToLangSlot(vm, *found);
+      haveAttr = true;
+    }
+  }
+  if (haveAttr) {
+    return attrResult;
   }
 
   // Then check dictData entries (dict key access). Reader-side container
@@ -964,6 +990,19 @@ static void ApiRegisterObjectMethodN(LangModuleApi *api, void *objPtr, const cha
                                      int argCount, const char *const *argNames) {
   auto *obj = static_cast<Object *>(objPtr);
   auto *vm = static_cast<VM *>(api->vm);
+  if (name == nullptr || name[0] == '\0') {
+    throw RuntimeError("RegisterObjectMethodN: empty method name", vm->GetCurrentFileName(), vm->GetCurrentLineno(),
+                       vm->GetCurrentColStart(), vm->GetCurrentColLen());
+  }
+  uint32_t nameId = vm->InternName(name);
+  {
+    VM::ContainerGuard containerGuard(*vm);
+    if (obj->attrs.Find(nameId) != nullptr) {
+      throw RuntimeError("RegisterObjectMethodN: method already registered: " + std::string(name),
+                         vm->GetCurrentFileName(), vm->GetCurrentLineno(), vm->GetCurrentColStart(),
+                         vm->GetCurrentColLen());
+    }
+  }
   std::vector<std::string> names;
   if (argNames != nullptr && argCount > 0) {
     names.reserve(static_cast<size_t>(argCount));
@@ -973,13 +1012,19 @@ static void ApiRegisterObjectMethodN(LangModuleApi *api, void *objPtr, const cha
   }
   Slot nativeSlot = Slot::NativeFunc(reinterpret_cast<void *>(func), api, argCount, std::move(names));
   obj->NoteAttrValue(nativeSlot);
-  obj->attrs.Insert(vm->InternName(name), std::move(nativeSlot));
+  {
+    VM::ContainerGuard containerGuard(*vm);
+    obj->attrs.Insert(nameId, std::move(nativeSlot));
+  }
 }
 
 static void ApiSetAttr(LangModuleApi *api, void *objPtr, const char *attrName, LangSlot val) {
   auto *vm = static_cast<VM *>(api->vm);
   auto *obj = static_cast<Object *>(objPtr);
-  obj->attrs.Insert(vm->InternName(attrName), ConvertLangSlotToVmSlot(vm, val));
+  {
+    VM::ContainerGuard containerGuard(*vm);
+    obj->attrs.Insert(vm->InternName(attrName), ConvertLangSlotToVmSlot(vm, val));
+  }
   // Consuming sink (see ApiDictPut): the stored attribute slot owns its
   // reference, so the Make*-handout pin must be released here or attr-set
   // objects keep their pin and sweep-visibility entry until teardown.
@@ -995,7 +1040,10 @@ static void ApiSetAttrBorrow(LangModuleApi *api, void *objPtr, const char *attrN
   // steal a reference from the object's legitimate owners and drift the
   // refcount toward a premature free (see ApiSetAttr for the consuming
   // counterpart and lang_module.h for the contract).
-  obj->attrs.Insert(vm->InternName(attrName), ConvertLangSlotToVmSlot(vm, val));
+  {
+    VM::ContainerGuard containerGuard(*vm);
+    obj->attrs.Insert(vm->InternName(attrName), ConvertLangSlotToVmSlot(vm, val));
+  }
 }
 
 // Container-kind introspection: 0=plain, 1=list, 2=dict, 3=set
@@ -1047,7 +1095,20 @@ static void ApiDictIter(LangModuleApi *api, LangSlot *dict,
     return;
   }
   auto *vm = static_cast<VM *>(api->vm);
+  // Reader-side container lock, same as the List/Set arms: the storage walk
+  // must not race a cross-worker mutation's rehash, and the callback body
+  // re-enters safely (the recursive mutex; the VM refuses blocking at nested
+  // depth, so no park can deadlock under the lock).
+  VM::ContainerGuard containerGuard(*vm);
+  // Early-stop contract (return 0 to continue, nonzero to stop): the callback
+  // returns through a ForEach walker that never observes its own lambda's
+  // return, so the stop flag short-circuits the remaining buckets instead of
+  // only skipping one.
+  bool stop = false;
   obj->dictData->entries.ForEach([&](const Slot &key, Slot &val) {
+    if (stop) {
+      return;
+    }
     LangSlot langKey = ConvertVmSlotToLangSlot(vm, key);
     LangSlot langVal = ConvertVmSlotToLangSlot(vm, val);
     int cbRet;
@@ -1061,9 +1122,15 @@ static void ApiDictIter(LangModuleApi *api, LangSlot *dict,
     ReleaseIterElemLangSlot(langKey);
     ReleaseIterElemLangSlot(langVal);
     if (cbRet != 0) {
+      stop = true;
+    }
+    if (stop) {
       return;
     }
   });
+  if (stop) {
+    return;
+  }
 }
 
 static void ApiListIter(LangModuleApi *api, LangSlot *list,
@@ -1126,6 +1193,9 @@ static void ApiSetIter(LangModuleApi *api, LangSlot *set,
     return;
   }
   auto *vm = static_cast<VM *>(api->vm);
+  // Same reader-side container lock as the List arm: the members walk races a
+  // cross-worker rehash/add without it (parallel mode reads freed buckets).
+  VM::ContainerGuard containerGuard(*vm);
   for (auto &elem : obj->setData->members) {
     LangSlot langElem = ConvertVmSlotToLangSlot(vm, elem);
     int cbRet;
@@ -1201,6 +1271,11 @@ static LangSlot ApiCallFunction(LangModuleApi *api, LangSlot func, LangSlot *arg
 
   auto *vm = static_cast<VM *>(ref->vm);
 
+  if (argc < 0) {
+    throw TypeError("CallFunction: negative argument count", vm->GetCurrentFileName(), vm->GetCurrentLineno(),
+                    vm->GetCurrentColStart(), vm->GetCurrentColLen());
+  }
+
   // Convert LangSlot arguments to internal Slot arguments
   std::vector<Slot> vmArgs(static_cast<size_t>(argc));
   for (int i = 0; i < argc; ++i) {
@@ -1235,6 +1310,11 @@ static LangSlot ApiSpawnFunctionCoro(LangModuleApi *api, LangSlot func, LangSlot
   auto *ref = static_cast<LangFuncRef *>(func.value.ptrVal);
   if (func.type != LANG_SLOT_FUNCTION || ref == nullptr) {
     throw TypeError("SpawnFunctionCoro requires a LANG_SLOT_FUNCTION", vm->GetCurrentFileName(), vm->GetCurrentLineno(),
+                    vm->GetCurrentColStart(), vm->GetCurrentColLen());
+  }
+
+  if (argc < 0) {
+    throw TypeError("SpawnFunctionCoro: negative argument count", vm->GetCurrentFileName(), vm->GetCurrentLineno(),
                     vm->GetCurrentColStart(), vm->GetCurrentColLen());
   }
 

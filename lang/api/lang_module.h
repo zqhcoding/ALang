@@ -154,7 +154,8 @@ struct LangModuleApi {
   // foo(x=1)). argNames is an array of argCount C-strings in declaration
   // order, or nullptr when the function takes no named parameters. On
   // keyword calls, absent optional parameters are delivered as MakeVoid()
-  // slots so the native can detect them by type/argc.
+  // slots so the native can detect them by type/argc. Throws a RuntimeError
+  // when name is null/empty or already registered (no silent overwrite).
   void (*RegisterFunctionN)(LangModuleApi *api, const char *name, LangNativeFunc func, int argCount,
                             const char *const *argNames);
 
@@ -277,7 +278,9 @@ struct LangModuleApi {
   // Spawn a child coroutine on the parallel scheduler. The completion
   // callback fires exactly once at CORO_DONE with the result slot; 'faulted'
   // is true when the coroutine ended with an uncaught exception (the result
-  // slot is then meaningless and must not be used as a value).
+  // slot is then meaningless and must not be used as a value). A negative
+  // argc throws a TypeError instead of asking the allocator for a huge
+  // argument vector.
   LangSlot (*SpawnFunctionCoro)(LangModuleApi *api, LangSlot func, LangSlot *args, int argc, void *onCompleteCtx,
                                 void (*onComplete)(void *ctx, LangSlot *result, bool faulted));
 
