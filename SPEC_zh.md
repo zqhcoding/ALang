@@ -10756,8 +10756,8 @@ try {
 | `system` | bool | 平台层面的系统属性。Windows 读取 `FILE_ATTRIBUTE_SYSTEM`；POSIX 上始终为 `false` |
 | `mode` | int | 完整的 `st_mode`（包含文件类型位，例如普通文件为 `0o100644`；取纯权限位需要 `mode & 0o777`）；Windows 上为简化值 |
 | `mtime` | float | 最后修改时间（Unix 秒，含小数） |
-| `ctime` | float | 创建/状态变更时间（Unix 秒）。Windows 由 Win32 `ftCreationTime` 填充（MSVCRT stat 不携带该值）；POSIX 为 `stat(2)` 的 `st_ctime` |
-| `atime` | float | 最后访问时间（Unix 秒）。Windows 由 Win32 `ftLastAccessTime` 填充；POSIX 为 `st_atime` |
+| `ctime` | float | 创建/状态变更时间（Unix 秒，含小数）。Windows 由 Win32 `ftCreationTime` 填充（MSVCRT stat 不携带该值）；POSIX 为 `stat(2)` 的 `st_ctime` |
+| `atime` | float | 最后访问时间（Unix 秒，含小数）。Windows 由 Win32 `ftLastAccessTime` 填充；POSIX 为 `st_atime` |
 
 异常：
 

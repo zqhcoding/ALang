@@ -10708,8 +10708,8 @@ Return value: `dict` with the fields below:
 | `system` | bool | the platform system attribute. Windows reads `FILE_ATTRIBUTE_SYSTEM`; always `false` on POSIX |
 | `mode` | int | the full `st_mode` (file-type bits included, e.g. a regular file `0o100644`; pure permission bits need `mode & 0o777`); simplified on Windows |
 | `mtime` | float | last modification time (Unix seconds, fractional) |
-| `ctime` | float | creation/status-change time (Unix seconds). Windows fills it from the Win32 `ftCreationTime` (MSVCRT stat does not carry it); POSIX uses `stat(2)`'s `st_ctime` |
-| `atime` | float | last access time (Unix seconds). Windows fills it from the Win32 `ftLastAccessTime`; POSIX uses `st_atime` |
+| `ctime` | float | creation/status-change time (Unix seconds, fractional). Windows fills it from the Win32 `ftCreationTime` (MSVCRT stat does not carry it); POSIX uses `stat(2)`'s `st_ctime` |
+| `atime` | float | last access time (Unix seconds, fractional). Windows fills it from the Win32 `ftLastAccessTime`; POSIX uses `st_atime` |
 
 Exceptions:
 

@@ -849,6 +849,7 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
 | 331 | mn/Windows（修复批引入） | 中 | **tofix（2026-11-27，待审计方验收；Windows 实机守卫通过）** | Windows worker 栈实为 1MB——wait-chain 下限守卫死码，注释/提交说明与实现互斥 | 2026-11-25 | Windows wait-chain 守卫通过 |
 | 332 | stdlib/fs | **高** | **tofix（2026-11-27，待审计方验收）** | `removeTree` 对根部符号链接做 realpath 解引用后整树删除链接目标；`copyTree`/`rename` 同族解引用形态一并修正 | 2026-11-27 | tests/SPEC/16_stdlib_modules/7_fs/test_fs_removetree_symlink.al（已转绿）+ 同目录三个链接语义守卫 |
 | 333 | CLI/门控 | **高** | **tofix（2026-11-27，待审计方验收）** | `fs.open` 一律按 `fs.read` 检查：仅持读授权即可打开写模式句柄写任意可读路径，绕过 `fs.write` 与 `--max-fs-bytes` | 2026-11-27 | tests/SPEC/20_governance/3_capability_gates/test_capability_fs_open_write.al（已转绿） |
+| 343 | stdlib/fs | 中 | **tofix（2026-11-30，待审计方验收）** | `fs.stat` 的 `mtime`/`ctime`/`atime` 只有整秒精度，规格承诺含小数的 Unix 秒——同一秒内的第二次写入得到相同时间戳，按毫秒比较的增量同步会漏检 | 2026-11-30 | tests/fs/test_fs_stat_mtime_fractional.al（已转绿） |
 
 **本轮验收与新立**：
 

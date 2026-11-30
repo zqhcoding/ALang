@@ -28,8 +28,8 @@ assert(fs.exists(tmpDir + "/test_touch.txt") == true)
 assert(fs.size(tmpDir + "/test_touch.txt") == 0)
 fs.removeFile(tmpDir + "/test_touch.txt")
 
-# Test 4: fs.touch on existing file updates mtime (no error; stat mtime has
-# 1s resolution, hence the sleep)
+# Test 4: fs.touch on existing file updates mtime (no error; the platform
+# utime granularity can be one second, hence the sleep)
 fs.writeFile(tmpDir + "/test_touch2.txt", "hello")
 mtimeBefore = fs.stat(tmpDir + "/test_touch2.txt")["mtime"]
 time.sleep(1.1)

@@ -105,14 +105,19 @@ static int PlatformStat(const char *path, struct stat *st) {
 
 // Windows file attributes + Win32 timestamps: MSVCRT stat does not carry
 // FILE_ATTRIBUTE_* and leaves st_ctime/st_atime at 0, so the platform-native
-// hidden/system semantics and the creation/access times come from here.
+// hidden/system semantics and the creation/access/write times come from here.
 // POSIX has no attribute channel (the dot prefix is an application-layer
 // convention), so hidden/system stay false and the stat times stand.
 struct PlatformFileInfo {
   bool hidden{false};
   bool system{false};
+  bool timesValid{false};
   long long creationSec{0};
+  long long creationNsec{0};
   long long accessSec{0};
+  long long accessNsec{0};
+  long long writeSec{0};
+  long long writeNsec{0};
 };
 
 static PlatformFileInfo PlatformFileInfoOf(const char *path) {
@@ -123,13 +128,24 @@ static PlatformFileInfo PlatformFileInfoOf(const char *path) {
   if (GetFileAttributesExW(wpath.c_str(), GetFileExInfoStandard, &fad) != 0) {
     info.hidden = (fad.dwFileAttributes & FILE_ATTRIBUTE_HIDDEN) != 0;
     info.system = (fad.dwFileAttributes & FILE_ATTRIBUTE_SYSTEM) != 0;
-    // FILETIME: 100ns units since 1601-01-01; POSIX epoch offset in seconds.
-    auto filetimeToSec = [](const FILETIME &ft) -> long long {
-      long long t = (static_cast<long long>(ft.dwHighDateTime) << 32) | static_cast<long long>(ft.dwLowDateTime);
-      return (t / 10000000LL) - 11644473600LL;
+    // FILETIME: 100ns units since 1601-01-01; split into Unix epoch seconds
+    // plus the sub-second remainder.
+    auto filetimeToUnix = [](const FILETIME &ft, long long *sec, long long *nsec) {
+      long long ticks = (static_cast<long long>(ft.dwHighDateTime) << 32) | static_cast<long long>(ft.dwLowDateTime);
+      ticks -= 116444736000000000LL;
+      long long whole = ticks / 10000000LL;
+      long long rem = ticks % 10000000LL;
+      if (rem < 0) {
+        rem += 10000000LL;
+        whole -= 1;
+      }
+      *sec = whole;
+      *nsec = rem * 100;
     };
-    info.creationSec = filetimeToSec(fad.ftCreationTime);
-    info.accessSec = filetimeToSec(fad.ftLastAccessTime);
+    filetimeToUnix(fad.ftCreationTime, &info.creationSec, &info.creationNsec);
+    filetimeToUnix(fad.ftLastAccessTime, &info.accessSec, &info.accessNsec);
+    filetimeToUnix(fad.ftLastWriteTime, &info.writeSec, &info.writeNsec);
+    info.timesValid = true;
   }
 #endif
   return info;
@@ -1821,28 +1837,40 @@ LangSlot FsRename(LangModuleApi *api, LangSlot *args, int argc) {
   return api->MakeVoid();
 }
 
-// Snap the source's timestamps out of a struct stat into scalar fields
-// (nanosecond precision on POSIX, second precision on Windows where the
-// shimmed struct stat carries no sub-second fields).
+// Combine a whole-second count and its nanosecond remainder into fractional
+// Unix seconds.
+static double UnixSecondsOf(long long sec, long long nsec) {
+  return static_cast<double>(sec) + static_cast<double>(nsec) / 1000000000.0;
+}
+
+// Snap a struct stat's timestamps into scalar fields (nanosecond precision on
+// POSIX, second precision on Windows where the shimmed struct stat carries no
+// sub-second fields).
 static void StatTimesToScalars(const struct stat &st, long long *atimeSec, long long *atimeNsec, long long *mtimeSec,
-                               long long *mtimeNsec) {
+                               long long *mtimeNsec, long long *ctimeSec, long long *ctimeNsec) {
 #ifdef _WIN32
   (void)st;
   *atimeSec = 0;
   *atimeNsec = 0;
   *mtimeSec = 0;
   *mtimeNsec = 0;
+  *ctimeSec = 0;
+  *ctimeNsec = 0;
 #else
 #ifdef __APPLE__
   *atimeSec = (long long)st.st_atimespec.tv_sec;
   *atimeNsec = (long long)st.st_atimespec.tv_nsec;
   *mtimeSec = (long long)st.st_mtimespec.tv_sec;
   *mtimeNsec = (long long)st.st_mtimespec.tv_nsec;
+  *ctimeSec = (long long)st.st_ctimespec.tv_sec;
+  *ctimeNsec = (long long)st.st_ctimespec.tv_nsec;
 #else
   *atimeSec = (long long)st.st_atim.tv_sec;
   *atimeNsec = (long long)st.st_atim.tv_nsec;
   *mtimeSec = (long long)st.st_mtim.tv_sec;
   *mtimeNsec = (long long)st.st_mtim.tv_nsec;
+  *ctimeSec = (long long)st.st_ctim.tv_sec;
+  *ctimeNsec = (long long)st.st_ctim.tv_nsec;
 #endif
 #endif
 }
@@ -2039,7 +2067,9 @@ LangSlot FsCopy(LangModuleApi *api, LangSlot *args, int argc) {
       long long atimeNsec = 0;
       long long mtimeSec = 0;
       long long mtimeNsec = 0;
-      StatTimesToScalars(srcStat, &atimeSec, &atimeNsec, &mtimeSec, &mtimeNsec);
+      long long ctimeSec = 0;
+      long long ctimeNsec = 0;
+      StatTimesToScalars(srcStat, &atimeSec, &atimeNsec, &mtimeSec, &mtimeNsec, &ctimeSec, &ctimeNsec);
       const char *errMsg = nullptr;
       int err = ApplyCopyMeta(resolvedDst, srcStat.st_mode & 07777, atimeSec, atimeNsec, mtimeSec, mtimeNsec, &errMsg);
       if (err != 0) {
@@ -2062,7 +2092,10 @@ LangSlot FsCopy(LangModuleApi *api, LangSlot *args, int argc) {
   actx->preserveMeta = preserveMeta ? 1 : 0;
   if (preserveMeta) {
     actx->srcMode = srcStat.st_mode & 07777;
-    StatTimesToScalars(srcStat, &actx->srcAtimeSec, &actx->srcAtimeNsec, &actx->srcMtimeSec, &actx->srcMtimeNsec);
+    long long ctimeSec = 0;
+    long long ctimeNsec = 0;
+    StatTimesToScalars(srcStat, &actx->srcAtimeSec, &actx->srcAtimeNsec, &actx->srcMtimeSec, &actx->srcMtimeNsec,
+                       &ctimeSec, &ctimeNsec);
   }
 
   FsInitCoro(api);
@@ -3028,11 +3061,31 @@ LangSlot FsStat(LangModuleApi *api, LangSlot *args, int argc) {
   }
   // stat returns a dict.
   // Platform-native file attributes: Windows exposes hidden/system from
-  // GetFileAttributesExW and fills ctime/atime from the Win32 file times
-  // (MSVCRT stat leaves them at 0); POSIX reports hidden/system as false
-  // (the dot prefix is an application-layer convention) and keeps the
-  // stat(2) times.
+  // GetFileAttributesExW and fills the timestamps from the Win32 file times
+  // (MSVCRT stat leaves ctime/atime at 0 and only carries whole seconds);
+  // POSIX reports hidden/system as false (the dot prefix is an
+  // application-layer convention) and reads the stat(2) times. Every time
+  // field keeps the sub-second part.
   PlatformFileInfo fileInfo = PlatformFileInfoOf(resolvedPath.c_str());
+  double mtime = 0.0;
+  double ctime = 0.0;
+  double atime = 0.0;
+#ifdef _WIN32
+  mtime = fileInfo.timesValid ? UnixSecondsOf(fileInfo.writeSec, fileInfo.writeNsec) : static_cast<double>(st.st_mtime);
+  ctime = UnixSecondsOf(fileInfo.creationSec, fileInfo.creationNsec);
+  atime = UnixSecondsOf(fileInfo.accessSec, fileInfo.accessNsec);
+#else
+  long long atimeSec = 0;
+  long long atimeNsec = 0;
+  long long mtimeSec = 0;
+  long long mtimeNsec = 0;
+  long long ctimeSec = 0;
+  long long ctimeNsec = 0;
+  StatTimesToScalars(st, &atimeSec, &atimeNsec, &mtimeSec, &mtimeNsec, &ctimeSec, &ctimeNsec);
+  mtime = UnixSecondsOf(mtimeSec, mtimeNsec);
+  ctime = UnixSecondsOf(ctimeSec, ctimeNsec);
+  atime = UnixSecondsOf(atimeSec, atimeNsec);
+#endif
   LangSlot result = api->MakeDict(api);
   api->DictPut(api, &result, api->MakeString("size"),
                api->MakeInt(S_ISDIR(st.st_mode) ? -1 : static_cast<long>(st.st_size)));
@@ -3042,14 +3095,9 @@ LangSlot FsStat(LangModuleApi *api, LangSlot *args, int argc) {
   api->DictPut(api, &result, api->MakeString("hidden"), api->MakeBool(fileInfo.hidden ? 1 : 0));
   api->DictPut(api, &result, api->MakeString("system"), api->MakeBool(fileInfo.system ? 1 : 0));
   api->DictPut(api, &result, api->MakeString("mode"), api->MakeInt(static_cast<long>(st.st_mode)));
-  api->DictPut(api, &result, api->MakeString("mtime"), api->MakeFloat(static_cast<double>(st.st_mtime)));
-#ifdef _WIN32
-  api->DictPut(api, &result, api->MakeString("ctime"), api->MakeFloat(static_cast<double>(fileInfo.creationSec)));
-  api->DictPut(api, &result, api->MakeString("atime"), api->MakeFloat(static_cast<double>(fileInfo.accessSec)));
-#else
-  api->DictPut(api, &result, api->MakeString("ctime"), api->MakeFloat(static_cast<double>(st.st_ctime)));
-  api->DictPut(api, &result, api->MakeString("atime"), api->MakeFloat(static_cast<double>(st.st_atime)));
-#endif
+  api->DictPut(api, &result, api->MakeString("mtime"), api->MakeFloat(mtime));
+  api->DictPut(api, &result, api->MakeString("ctime"), api->MakeFloat(ctime));
+  api->DictPut(api, &result, api->MakeString("atime"), api->MakeFloat(atime));
   return result;
 }
 
