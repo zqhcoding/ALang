@@ -680,7 +680,14 @@ void VM::GateNativeCallStr(const NativeFuncExt *ext, const std::vector<std::stri
   }
   if (mod == "signal") {
     if (fn == "enableSignals" || fn == "waitSignal") {
-      EnforceCapability(CheckToggle(CapabilityKind::Signal), CapabilityKind::Signal, fn);
+      // Enforce only: the signal module judges each signal name and records
+      // the audit event per signal (a more precise resource than the
+      // function name), so an audit-mode call logs one structured event per
+      // signal instead of an extra function-name line.
+      CapabilityDecision decision = CheckToggle(CapabilityKind::Signal);
+      if (decision == CapabilityDecision::Deny) {
+        EnforceCapability(decision, CapabilityKind::Signal, fn);
+      }
     }
     return;
   }
