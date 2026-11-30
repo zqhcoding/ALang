@@ -262,6 +262,64 @@ void CleanupUnconsumedArgs(LangSlot *args, size_t count) {
 // scope, so an insert there would outlive its scope and - once the slab
 // reuses the address - suppress a legitimate release of an unrelated later
 // object.
+// Deep-copy one argument slot for CallModuleFunction: the call path
+// consumes its argument slots at call end (CleanupUnconsumedArgs), so the
+// copies must own fresh resources and the caller's array stays a borrow it
+// can reuse across calls - strings get a fresh buffer, bytes a fresh
+// payload, function refs a fresh wrapper holding its own CallableExt
+// retain, objects their own handout pin.
+static LangSlot CloneLangSlotArg(const LangSlot &src) {
+  LangSlot copy = src;
+  copy.strLen = 0;
+  switch (src.type) {
+    case LANG_SLOT_STRING: {
+      const size_t len = LangSlotStrLen(&src);
+      auto *buf = static_cast<char *>(malloc(len + 1));
+      if (len > 0 && src.value.strVal != nullptr) {
+        memcpy(buf, src.value.strVal, len);
+      }
+      buf[len] = '\0';
+      copy.value.strVal = buf;
+      copy.strLen = len;
+      s_langSlotOwnedStrings.insert(buf);
+      break;
+    }
+    case LANG_SLOT_BYTES: {
+      auto *b = static_cast<LangBytesBuffer *>(src.value.ptrVal);
+      const size_t blen = b != nullptr ? b->len : 0;
+      auto *nb = static_cast<LangBytesBuffer *>(malloc(sizeof(LangBytesBuffer) + blen));
+      nb->len = blen;
+      if (blen > 0 && b != nullptr) {
+        memcpy(nb->data, b->data, blen);
+      }
+      copy.value.ptrVal = nb;
+      break;
+    }
+    case LANG_SLOT_FUNCTION: {
+      auto *ref = static_cast<LangFuncRef *>(src.value.ptrVal);
+      if (ref != nullptr) {
+        auto *dup = new LangFuncRef(*ref);
+        if (ref->callable != nullptr) {
+          static_cast<CallableExt *>(ref->callable)->retain();
+        }
+        copy.value.ptrVal = dup;
+      }
+      break;
+    }
+    case LANG_SLOT_OBJECT: {
+      if (src.value.objVal != nullptr) {
+        auto *h = reinterpret_cast<GcHeader *>(src.value.objVal);
+        GcRef(h);
+        NativeHeldRefsAdd(h, "call-module-arg");
+      }
+      break;
+    }
+    default:
+      break;
+  }
+  return copy;
+}
+
 void ConsumeIteratorProducedRef(const LangSlot &out) {
   if (out.type == LANG_SLOT_OBJECT && out.value.objVal != nullptr) {
     NativeHeldRefsRemove(reinterpret_cast<GcHeader *>(out.value.objVal));
@@ -433,15 +491,22 @@ Slot ConvertLangSlotToVmSlot(VM *vm, const LangSlot &aslot) {
       // field, so its value is untrusted here. VM-staged Make* results carry
       // strLen == strlen anyway, so this is exact for every sanctioned flow.
       Slot result = Slot::String(vm->MakeDataString(std::string(aslot.value.strVal)));
-      s_freedLangResources.insert(aslot.value.strVal);
-      s_langSlotOwnedStrings.erase(aslot.value.strVal);
-      free((void *)aslot.value.strVal);
+      // Consuming sink with the freed-set guard: a struct-copied slot shares
+      // one buffer across copies, and a pointer another release helper (or
+      // this conversion, twice over one reused argument array) already
+      // freed must not be freed again - the repeat release would drop a
+      // buffer a surviving slot still names.
+      if (s_freedLangResources.find(aslot.value.strVal) == s_freedLangResources.end()) {
+        s_freedLangResources.insert(aslot.value.strVal);
+        s_langSlotOwnedStrings.erase(aslot.value.strVal);
+        free((void *)aslot.value.strVal);
+      }
       return result;
     }
     case LANG_SLOT_BYTES: {
       auto *buf = static_cast<LangBytesBuffer *>(aslot.value.ptrVal);
       Slot result = Slot::Bytes(GcNew<GcBytes>(buf != nullptr ? buf->data : "", buf != nullptr ? buf->len : 0));
-      if (buf != nullptr) {
+      if (buf != nullptr && s_freedLangResources.find(buf) == s_freedLangResources.end()) {
         s_freedLangResources.insert(buf);
         s_langSlotOwnedStrings.erase(buf);
         free(buf);
@@ -474,6 +539,12 @@ Slot ConvertLangSlotToVmSlot(VM *vm, const LangSlot &aslot) {
     case LANG_SLOT_FUNCTION: {
       auto *ref = static_cast<LangFuncRef *>(aslot.value.ptrVal);
       if (ref == nullptr) {
+        return Slot::Void();
+      }
+      // Consuming sink with the freed-set guard (same shape as the string
+      // arm): a ref another helper already released must not be released a
+      // second time.
+      if (s_freedLangResources.find(ref) != s_freedLangResources.end()) {
         return Slot::Void();
       }
       auto *c = new CallableExt();
@@ -1198,7 +1269,10 @@ static void ApiFreeFunction(LangModuleApi *api, LangSlot func) {
   (void)api;
   if (func.type == LANG_SLOT_FUNCTION) {
     auto *ref = static_cast<LangFuncRef *>(func.value.ptrVal);
-    LangFreeFunctionRef(ref);
+    if (ref != nullptr && s_freedLangResources.find(ref) == s_freedLangResources.end()) {
+      s_freedLangResources.insert(ref);
+      LangFreeFunctionRef(ref);
+    }
   }
 }
 
@@ -2534,7 +2608,14 @@ void PopulateModuleApi(LangModuleApi *api, VM *vm, Object *namespaceObj) {
     LangNativeFunc nativeFunc = reinterpret_cast<LangNativeFunc>(nf->func);
     auto *apiStruct = static_cast<LangModuleApi *>(nf->api);
     bool yielded = false;
-    Slot result = vm->CallNativePublic(nativeFunc, apiStruct, args, argc, &yielded);
+    // The call consumes its argument slots at call end; hand it deep copies
+    // so the caller's array stays intact for reuse across calls.
+    std::vector<LangSlot> ownedArgs;
+    ownedArgs.reserve(argc > 0 ? static_cast<size_t>(argc) : 0);
+    for (int i = 0; i < argc; ++i) {
+      ownedArgs.push_back(CloneLangSlotArg(args[i]));
+    }
+    Slot result = vm->CallNativePublic(nativeFunc, apiStruct, ownedArgs.data(), argc, &yielded);
     if (yielded) {
       return api->MakeVoid();
     }

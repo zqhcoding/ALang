@@ -353,11 +353,17 @@ struct LangModuleApi {
 
   // Call an ALang function and return its result.
   // 'func' must be a LANG_SLOT_FUNCTION obtained from MakeFunction.
-  // 'args' is an array of LangSlot arguments.
+  // 'args' is an array of LangSlot arguments. OWNERSHIP: the call CONSUMES
+  // the argument array - string/bytes/function payloads are released at
+  // call end (the freed-set guard makes an in-scope double release safe,
+  // but a REUSED array across calls still names freed buffers), and object
+  // slots' handout pins drop. Build fresh slots per call; CallModuleFunction
+  // is the borrow-safe variant.
   // Must be called on the main VM thread (not from libhv worker threads).
   LangSlot (*CallFunction)(LangModuleApi *api, LangSlot func, LangSlot *args, int argc);
 
-  // Free a function reference created by MakeFunction.
+  // Free a function reference created by MakeFunction. Idempotent-safe: a
+  // reference another release path already consumed is skipped.
   void (*FreeFunction)(LangModuleApi *api, LangSlot func);
 
   // Retain an object returned by CallFunction to prevent GC from collecting it.
@@ -476,6 +482,9 @@ struct LangModuleApi {
   // the given positional args. Returns the result, or a void slot if the
   // module/function is not found (callers that need a typed error should
   // detect the void and throw via ThrowTypedError).
+  // OWNERSHIP: 'args' is a BORROW - the callee receives deep copies (fresh
+  // string/bytes/function/object resources) and the caller's array stays
+  // intact for reuse across calls; CallFunction is the consuming variant.
   LangSlot (*CallModuleFunction)(LangModuleApi *api, const char *moduleName, const char *funcName, LangSlot *args,
                                  int argc);
 

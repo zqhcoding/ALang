@@ -2,8 +2,9 @@
 
 - **分类**: 模块 API（slot 所有权契约）
 - **风险**: 高（模块复用自建参数数组/槽位即 double free 或悬垂读；头文件未声明"参数被消费"）
+- **状态**: resolved（2026-11-30，本提交）：三处对齐 freed 集守卫——CallModuleFunction 改为深拷贝传参（CloneLangSlotArg：字符串/字节新缓冲、函数引用新包装独立 retain、对象独立 handout pin），调用者数组为借用可跨调用复用；ConvertLangSlotToVmSlot 的 STRING/BYTES/FUNCTION 消费臂补 freed 集查询（in-scope 双重释放被安全跳过，FUNCTION 臂已释放返回 Void）；ApiFreeFunction 查 freed 集后释放并登记。头文件写明各入口所有权（CallFunction 消费、CallModuleFunction 借用、FreeFunction 幂等安全）。
+- **证据**: A/B——守卫探针"同数组两次 CallModuleFunction"在旧二进制 SIGABRT（malloc double free）；修复后 tests/native_module/test_native_slot_ownership.al 过（重用数组两调皆中、SetAttr 后双 FreeFunction 安全、金丝雀 leak=0）。焦点回归 --only native_module 四轮 23 全 PASS。
 - **日期**: 2026-11-30
-- **状态**: tofix（2026-11-30，读码确证；P1 批次）
 
 ## 现象
 

@@ -224,6 +224,43 @@ static LangSlot ProbeCbIntoGcChurn(LangModuleApi *api, LangSlot *args, int argc)
 // exercises the cache-hit path: the wrapper balances the returned reference
 // with an unref, so a borrow-returning hit path would consume the cache's
 // own unit and free the cached namespace (the second on-demand load crash).
+// callModuleSameArray(cb) -- calls another module's function through
+// CallModuleFunction passing THE SAME argument array twice. The call path
+// consumes its argument slots at call end, so CallModuleFunction must hand
+// deep copies: the caller's array (built from Make* slots) stays intact
+// and reusable. Returns 1 when both calls produced the expected result.
+static LangSlot ProbeCallModuleSameArray(LangModuleApi *api, LangSlot *args, int argc) {
+  (void)args;
+  (void)argc;
+  LangSlot strArg;
+  strArg.type = LANG_SLOT_STRING;
+  strArg.value.strVal = "41";
+  strArg.strLen = 2;
+  LangSlot callArgs[1] = {strArg};
+  LangSlot r1 = api->CallModuleFunction(api, "json", "parse", callArgs, 1);
+  LangSlot r2 = api->CallModuleFunction(api, "json", "parse", callArgs, 1);
+  int ok = r1.type == LANG_SLOT_INT && r2.type == LANG_SLOT_INT && r1.value.intVal == 41 && r2.value.intVal == 41;
+  return api->MakeInt(ok ? 1 : 0);
+}
+
+// freeFunctionAfterSetAttr(cb) -- makes a function ref, SetAttrs it onto an
+// object (the storing conversion consumes the ref), then FreeFunctions the
+// same ref slot. The second release must be skipped (freed-set guard), not
+// a double delete.
+static LangSlot ProbeFreeFunctionAfterSetAttr(LangModuleApi *api, LangSlot *args, int argc) {
+  (void)args;
+  (void)argc;
+  if (argc < 1 || args[0].type != LANG_SLOT_FUNCTION) {
+    api->ThrowTypedError(api, "TypeError", "freeFunctionAfterSetAttr requires a function");
+    return api->MakeVoid();
+  }
+  LangSlot obj = api->MakeObject(api);
+  api->SetAttr(api, obj.value.objVal, "cb", args[0]);
+  api->FreeFunction(api, args[0]);
+  api->FreeFunction(api, args[0]);
+  return api->MakeVoid();
+}
+
 static LangSlot ProbeEnsureModule(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "ensureModule requires a module name string");
@@ -373,6 +410,8 @@ extern "C" AL_API int LangModuleInit(LangModuleApi *api) {
   api->RegisterFunctionN(api, "cbIntoGcChurn", ProbeCbIntoGcChurn, 1, nullptr);
   api->RegisterFunctionN(api, "holdObject", ProbeHoldObject, 0, nullptr);
   api->RegisterFunctionN(api, "ensureModule", ProbeEnsureModule, 1, nullptr);
+  api->RegisterFunctionN(api, "callModuleSameArray", ProbeCallModuleSameArray, 0, nullptr);
+  api->RegisterFunctionN(api, "freeFunctionAfterSetAttr", ProbeFreeFunctionAfterSetAttr, 1, nullptr);
   api->RegisterFunctionN(api, "heldAttr", ProbeHeldAttr, 0, nullptr);
   api->RegisterFunctionN(api, "releaseHeld", ProbeReleaseHeld, 0, nullptr);
   api->RegisterFunctionN(api, "readFields", ProbeReadFields, 1, nullptr);
