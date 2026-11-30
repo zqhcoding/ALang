@@ -186,6 +186,7 @@ static bool PlatformIsSymlink(const char *path) {
 
 static void ThrowFsError(LangModuleApi *api, const char *typeName, const char *msg, const std::string &path);
 static std::string ResolvePath(const char *path);
+static std::string RootProbePath(const std::string &rawPath);
 
 // Destructive tree operations (removeTree/copyTree) refuse a symbolic link
 // at the path root. ResolvePath canonicalizes with weakly_canonical, which
@@ -194,14 +195,18 @@ static std::string ResolvePath(const char *path);
 // would write into it, leaving the link itself behind as a dangling entry.
 // POSIX tree tools refuse the same shape (Python shutil.rmtree raises on a
 // symlink root); removing the link itself goes through removeFile, which
-// unlinks without following.
+// unlinks without following. The probe judges the spelling the executor
+// acts on (tilde-expanded, trailing separators and "." / ".." tail segments
+// trimmed), so spelled variants of a link root cannot slip past a
+// raw-spelling probe.
 static bool RefuseSymlinkRoot(LangModuleApi *api, const std::string &rawPath, const char *opName) {
-  if (!PlatformIsSymlink(rawPath.c_str())) {
+  std::string probePath = RootProbePath(rawPath);
+  if (!PlatformIsSymlink(probePath.c_str())) {
     return false;
   }
   std::error_code ec;
-  fs::path target = fs::weakly_canonical(fs::path(rawPath), ec);
-  std::string targetStr = ec ? rawPath : target.string();
+  fs::path target = fs::weakly_canonical(fs::path(probePath), ec);
+  std::string targetStr = ec ? probePath : target.string();
   std::string msg = std::string(opName) + ": refusing a symbolic link root (resolves to '" + targetStr +
                     "'); remove the link itself with removeFile";
   ThrowFsError(api, "OSError", msg.c_str(), rawPath);
@@ -565,6 +570,50 @@ static LangSlot FsFileFinalize(LangModuleApi *api, LangSlot *args, int argc) {
 
 static void FsInitCoro(LangModuleApi *api) { CoroCompletionHub::Instance().Initialize(api); }
 
+// Expand a leading ~ or ~user prefix to the matching home directory (HOME /
+// USERPROFILE, or the passwd database for ~user). Shared by the resolving
+// execution path and the destructive-root probe so both see the same path
+// model; a prefix that resolves to nothing stays untouched.
+static void ExpandTildePrefix(std::string &path) {
+  if (path.empty() || path[0] != '~') {
+    return;
+  }
+  size_t slashPos = path.find('/');
+#ifdef _WIN32
+  size_t altSlash = path.find('\\');
+  if (slashPos == std::string::npos || (altSlash != std::string::npos && altSlash < slashPos)) {
+    slashPos = altSlash;
+  }
+#endif
+  std::string tildePart = (slashPos == std::string::npos) ? path.substr(1) : path.substr(1, slashPos - 1);
+
+  std::string homeDir;
+  if (tildePart.empty()) {
+    const char *home = getenv("HOME");
+#ifdef _WIN32
+    if (home == nullptr) {
+      home = getenv("USERPROFILE");
+    }
+#endif
+    if (home != nullptr) {
+      homeDir = home;
+    }
+  } else {
+#ifndef _WIN32
+    struct passwd pw;
+    struct passwd *pwResult = nullptr;
+    char buf[16384];
+    if (getpwnam_r(tildePart.c_str(), &pw, buf, sizeof(buf), &pwResult) == 0 && pwResult != nullptr) {
+      homeDir = pw.pw_dir;
+    }
+#endif
+  }
+
+  if (!homeDir.empty()) {
+    path = (slashPos == std::string::npos) ? homeDir : homeDir + path.substr(slashPos);
+  }
+}
+
 static std::string ResolvePath(const char *path) {
   if (path == nullptr) {
     return "";
@@ -581,42 +630,7 @@ static std::string ResolvePath(const char *path) {
   }
 
   // Step 1: Expand ~ and ~user to home directory
-  if (!result.empty() && result[0] == '~') {
-    size_t slashPos = result.find('/');
-#ifdef _WIN32
-    size_t altSlash = result.find('\\');
-    if (slashPos == std::string::npos || (altSlash != std::string::npos && altSlash < slashPos)) {
-      slashPos = altSlash;
-    }
-#endif
-    std::string tildePart = (slashPos == std::string::npos) ? result.substr(1) : result.substr(1, slashPos - 1);
-
-    std::string homeDir;
-    if (tildePart.empty()) {
-      const char *home = getenv("HOME");
-#ifdef _WIN32
-      if (home == nullptr) {
-        home = getenv("USERPROFILE");
-      }
-#endif
-      if (home != nullptr) {
-        homeDir = home;
-      }
-    } else {
-#ifndef _WIN32
-      struct passwd pw;
-      struct passwd *pwResult = nullptr;
-      char buf[16384];
-      if (getpwnam_r(tildePart.c_str(), &pw, buf, sizeof(buf), &pwResult) == 0 && pwResult != nullptr) {
-        homeDir = pw.pw_dir;
-      }
-#endif
-    }
-
-    if (!homeDir.empty()) {
-      result = (slashPos == std::string::npos) ? homeDir : homeDir + result.substr(slashPos);
-    }
-  }
+  ExpandTildePrefix(result);
 
   // Step 2: Normalize ., .., symlinks, and relative paths
   // On Windows the wide (UTF-16) path is used: std::filesystem::weakly_canonical
@@ -653,6 +667,42 @@ static std::string ResolvePath(const char *path) {
 #endif
 
   return result;
+}
+
+// The spelling a destructive operation would act on: the tilde prefix
+// expands, then trailing separators and trailing "." / ".." segments trim
+// lexically (a trailing ".." removes the segment before it, so "link/x/.."
+// names the link's root and must probe as the link). Lexical only: interior
+// links stay for the resolving execution path to interpret. This keeps the
+// destructive-root probe one step ahead of every spelling that would reach a
+// link's target through resolution.
+static std::string RootProbePath(const std::string &rawPath) {
+  std::string probe = rawPath;
+  ExpandTildePrefix(probe);
+  const char *seps =
+    "/"
+#ifdef _WIN32
+    "\\"
+#endif
+    ;
+  for (;;) {
+    while (probe.size() > 1 && strchr(seps, probe.back()) != nullptr) {
+      probe.pop_back();
+    }
+    size_t slash = probe.find_last_of(seps);
+    std::string leaf = (slash == std::string::npos) ? probe : probe.substr(slash + 1);
+    if (leaf == "." && probe.size() > 1) {
+      probe.resize(slash == std::string::npos ? 0 : slash);
+      continue;
+    }
+    if (leaf == ".." && probe.size() > 2 && slash != std::string::npos) {
+      size_t prevSlash = probe.find_last_of(seps, slash - 1);
+      probe.resize(prevSlash == std::string::npos ? 0 : prevSlash);
+      continue;
+    }
+    break;
+  }
+  return probe;
 }
 
 static LangSlot MakeFileObject(LangModuleApi *api, FsContext *ctx) {
@@ -1762,12 +1812,16 @@ LangSlot FsRemove(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeVoid();
   }
   std::string origPath = args[0].value.strVal;
-  // A symlink is removed as the link itself (POSIX unlink semantics, SPEC
-  // 12.3.6): probe the raw path first and never feed a link into
+  // A symlink is removed as the link itself (POSIX unlink semantics):
+  // probe the operation spelling first and never feed a link into
   // ResolvePath, whose canonical resolution makes removeFile delete the
   // link's target -- and a link-to-directory would even fail as IsADirectory.
-  if (PlatformIsSymlink(origPath.c_str())) {
-    if (PlatformRemove(origPath.c_str()) != 0) {
+  // The probe normalizes tilde and trailing separators / "." / ".." tails, so
+  // spelled variants of a link ("~/link", "link/", "link/.") cannot slip to
+  // the resolving branch; the unlink lands on the normalized link path.
+  std::string probePath = RootProbePath(origPath);
+  if (PlatformIsSymlink(probePath.c_str())) {
+    if (PlatformRemove(probePath.c_str()) != 0) {
       if (errno == ENOENT) {
         ThrowFsErrnoError(api, "FileNotFoundError", "removeFile: file does not exist", origPath, errno);
       } else if (errno == EACCES && FsLastWin32SharingViolation()) {
@@ -2400,8 +2454,11 @@ LangSlot FsRmdir(LangModuleApi *api, LangSlot *args, int argc) {
   // A symbolic link root must fail like rmdir(2), which does not accept a
   // link: resolving the path first would rmdir the LINKED directory through
   // the link and leave the caller believing it removed the link itself.
-  // Removing the link entry goes through removeFile.
-  if (PlatformIsSymlink(origPath.c_str())) {
+  // Removing the link entry goes through removeFile. The probe normalizes
+  // tilde and trailing separators / "." / ".." tails, so spelled variants of
+  // a link ("~/link", "link/", "link/.") cannot slip to the resolving path.
+  std::string probePath = RootProbePath(origPath);
+  if (PlatformIsSymlink(probePath.c_str())) {
     ThrowFsError(api, "NotADirectoryError",
                  "removeDir: refusing a symbolic link path (POSIX rmdir does not accept links); remove the link "
                  "itself with removeFile",

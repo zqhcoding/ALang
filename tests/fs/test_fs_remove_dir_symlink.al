@@ -56,6 +56,27 @@ try {
 }
 assert(threw, "removeDir on a dangling link must throw NotADirectoryError")
 
+# 3b) Spelled variants of a link must refuse the same way: a tilde-rooted
+#     spelling and a trailing separator both name the link, never a
+#     resolvable directory.
+TILDE_LINK = os.getEnv("HOME") + "/alang_rmdir_link/link_nonempty"
+threw = false
+try {
+  fs.removeDir(TILDE_LINK)
+} catch e {
+  threw = true
+}
+assert(threw, "removeDir must refuse the tilde-rooted link spelling")
+assert(fs.readFile(NONEMPTY + "/keep.txt") == "keep", "the tilde spelling must not touch the target")
+threw = false
+try {
+  fs.removeDir(BASE + "/link_nonempty/")
+} catch e {
+  threw = true
+}
+assert(threw, "removeDir must refuse the trailing-separator link spelling")
+assert(fs.readFile(NONEMPTY + "/keep.txt") == "keep", "the trailing-separator spelling must not touch the target")
+
 # 4) The documented escape hatch: removeFile takes the link itself, and the
 #    target dir then removes normally.
 fs.removeFile(BASE + "/link_empty")

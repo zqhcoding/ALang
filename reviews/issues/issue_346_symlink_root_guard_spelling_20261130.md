@@ -3,7 +3,7 @@
 - **分类**: fs 模块（破坏性操作符号链接安全）
 - **风险**: 高（removeTree/removeDir/removeFile/copyTree 对链接的守卫可被拼写变体绕过，作用到链接目标：删错树/删错文件，与历史 fs 删除事故同族）
 - **日期**: 2026-11-30
-- **状态**: tofix（2026-11-30，提交审计发现，读码确证；P0 批次）
+- **状态**: resolved（2026-11-30。修复：新增共享 `ExpandTildePrefix`（ResolvePath 与探测同模型）与 `RootProbePath` 词法规范化（tilde 展开 + 尾部分隔符/`.`/`..` 尾段消除，`link/x/..` 归约为 `link`）；`RefuseSymlinkRoot`/`FsRemove`/`FsRmdir` 三处探测统一走规范化拼写，removeFile 命中链接时 unlink 落在规范化路径。A/B 复现：旧二进制 `removeTree("<link>/")` 实删目标树，新二进制全矩阵拒绝。守卫：新增 `test_fs_symlink_root_spellings.al` 全矩阵（4 拼写 × 4 操作 + removeFile 删链接契约），`test_fs_remove_dir_symlink.al` 补 tilde/尾分隔符臂；symlink 相关四守卫同跑全绿）
 
 ## 现象
 
