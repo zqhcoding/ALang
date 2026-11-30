@@ -214,6 +214,14 @@ static constexpr uint32_t kWeakReferedBit = 0x00000400u;
 // retained refcount unit while the flag stands, so a flagged object cannot
 // be re-condemned behind the drain's back through the rc path.
 static constexpr uint32_t kPendingFinalizeFlag = 0x00000800u;
+// sweepGrace bit 12: the object's native __finalize dispatch already ran
+// once. Set by the native dispatch right before the run; the destroy paths
+// consult it so a resurrected object's eventual real drop (and the
+// completion cascade) does not re-run the finalizer. One run per lifetime,
+// matching the method-form queue's one-entry-one-run ticket. Cleared by
+// FreeObject with the other liveness flags so a recycled slot does not
+// inherit it.
+static constexpr uint32_t kFinalizeRanFlag = 0x00001000u;
 // Registered-object stamp: RegisterObject writes this into the GcHeader
 // padding byte at offset 9 (between `marked` and `sweepGrace` - the canary
 // remnants observed there prove nothing else touches it on live objects).

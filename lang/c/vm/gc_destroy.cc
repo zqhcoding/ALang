@@ -687,7 +687,13 @@ void GcCollector::CallFinalizer(GcHeader *obj) {
   auto *o = reinterpret_cast<Object *>(obj);
   auto *found = o->attrs.Find(vm_->InternName("__finalize"));
   if (found != nullptr && found->Type() == SlotNativeFunc) {
-    RunNativeFinalizer(o, *found);
+    // One run per lifetime: the native finalizer may have run earlier on
+    // this object (its resurrection cancelled that destroy); a later drop
+    // or completion cascade destroys it without a second dispatch.
+    if ((obj->sweepGrace.load(std::memory_order_relaxed) & kFinalizeRanFlag) == 0) {
+      obj->sweepGrace.fetch_or(kFinalizeRanFlag, std::memory_order_acq_rel);
+      RunNativeFinalizer(o, *found);
+    }
   }
 }
 
@@ -735,7 +741,21 @@ bool GcCollector::FinalizeOrDefer(GcHeader *obj) {
   // pre-pipeline CallFinalizer cost).
   const Slot *found = o->attrs.Find(key);
   if (found != nullptr && found->Type() == SlotNativeFunc) {
+    if ((obj->sweepGrace.load(std::memory_order_relaxed) & kFinalizeRanFlag) != 0) {
+      // Already ran once (a resurrection cancelled that destroy); the
+      // object dies now without a second dispatch.
+      return true;
+    }
+    obj->sweepGrace.fetch_or(kFinalizeRanFlag, std::memory_order_acq_rel);
     RunNativeFinalizer(o, *found);
+    if (obj->refcount.load(std::memory_order_relaxed) > 0) {
+      // The finalizer resurrected the object (RetainObject took a real
+      // reference past zero): cancel the destroy - the next real drop owns
+      // the full cascade, and the ran flag above keeps that drop from
+      // re-running the finalizer. Same resurrection contract as the
+      // method-form queue.
+      return false;
+    }
     return true;
   }
   ssize_t codeIndex = -1;
@@ -768,7 +788,19 @@ bool GcCollector::DeferSweepFinalize(GcHeader *obj, const std::unordered_set<GcH
   const uint32_t key = vm_->InternName("__finalize");
   const Slot *found = o->attrs.Find(key);
   if (found != nullptr && found->Type() == SlotNativeFunc) {
+    if ((obj->sweepGrace.load(std::memory_order_relaxed) & kFinalizeRanFlag) != 0) {
+      return true;
+    }
+    obj->sweepGrace.fetch_or(kFinalizeRanFlag, std::memory_order_acq_rel);
     RunNativeFinalizer(o, *found);
+    if (obj->refcount.load(std::memory_order_relaxed) > 0) {
+      // Resurrected during the sweep leg: clear the slots that name partners
+      // this round already freed (the same rule the method-form queue
+      // applies) and cancel the destroy - the next real drop owns the
+      // cascade, and the ran flag prevents a second dispatch.
+      ClearDeadPartnerSlots(obj, dead);
+      return false;
+    }
     return true;
   }
   ssize_t codeIndex = -1;

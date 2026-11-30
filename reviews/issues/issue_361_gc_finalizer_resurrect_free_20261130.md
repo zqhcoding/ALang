@@ -2,8 +2,9 @@
 
 - **分类**: GC（finalizer 契约）
 - **风险**: 高（模块在 finalizer 里 RetainObject/SetAttr 自存后，对象被 FreeObject，持有者悬垂）
+- **状态**: resolved（2026-11-30，本提交）：native `__finalize` 派发（FinalizeOrDefer/DeferSweepFinalize/CallFinalizer 三处）运行后重查 rc>0 则取消析构，对齐 method 形式复活语义；新增 `kFinalizeRanFlag`（sweepGrace bit 12）保证一次生命周期恰一次派发（复活对象的后续真实 drop 与完成级联不再重跑终结器，FreeObject 清旗）；sweep 腿复活时先 ClearDeadPartnerSlots 再取消。SPEC §17.1.2 写明复活规则（RetainObject 与属性槽自存均构成复活；属性槽真实引用使 SetAttr 自存构成单节点自环，纯 RC 不可回收，与用户自建环同型）。
+- **证据**: A/B——修复前守卫断言 `holder.resurrected.value` 读到 AttributeError（对象被无条件释放、槽位复用）；修复后 tests/native_module/test_native_finalize_resurrect.al 两形态（RetainObject 自存 + SetAttrBorrow 自存）全过，断言复活对象属性可读、跨 collect 存活、终结器恰一次；金丝雀 leak objects=0（自存臂的自环由脚本解除后干净析构）。焦点回归 --only native_module,gc 七轮全 PASS（含 GC Stress/Cycle/Full-Forensics 轮）。
 - **日期**: 2026-11-30
-- **状态**: tofix（2026-11-30，读码发现；P1 批次）
 
 ## 现象
 
