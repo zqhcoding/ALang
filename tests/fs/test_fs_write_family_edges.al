@@ -9,7 +9,7 @@ import sys
 
 BASE = "/tmp/alang_writefam"
 if sys.platform == "windows" {
-  BASE = os.getenv("TEMP")
+  BASE = os.getEnv("TEMP") + "/alang_writefam"
 }
 if fs.exists(BASE) {
   fs.removeTree(BASE)

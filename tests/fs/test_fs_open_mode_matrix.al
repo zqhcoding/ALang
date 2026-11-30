@@ -8,7 +8,7 @@ import sys
 
 BASE = "/tmp/alang_openmodes"
 if sys.platform == "windows" {
-  BASE = os.getenv("TEMP")
+  BASE = os.getEnv("TEMP") + "/alang_openmodes"
 }
 if fs.exists(BASE) {
   fs.removeTree(BASE)

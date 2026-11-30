@@ -9,7 +9,7 @@ import sys
 
 BASE = "/tmp/alang_rename_edges"
 if sys.platform == "windows" {
-  BASE = os.getenv("TEMP")
+  BASE = os.getEnv("TEMP") + "/alang_rename_edges"
 }
 if fs.exists(BASE) {
   fs.removeTree(BASE)
