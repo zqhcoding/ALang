@@ -585,6 +585,7 @@ class VM {
   size_t RemapAttrFlatIdx(size_t flatIdx, const Object *obj, size_t methodCodeIndex);
   void InstLoadSubscript(ssize_t offset);
   void InstForInAdvance(ssize_t offset);
+  void InstForInBound(ssize_t offset);
   void InstStoreSubscript(ssize_t offset);
   void InstLoadSlice(ssize_t offset);
   void InstStoreSlice(ssize_t offset);

@@ -590,6 +590,19 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
     Object *funcModule = static_cast<Object *>(args[0].GetCallable()->module);
     Upvalue **funcUpvalues = args[0].GetCallable()->upvalues;
 
+    // Snapshot the source before the first callback invocation: the walk
+    // covers exactly the elements captured here, so a callback that appends
+    // / clears / pops the source cannot reallocate or shrink the storage
+    // under the range-for (which would dereference freed or moved-from
+    // slots). The snapshot is a rooted VM list, so GC tracing keeps every
+    // copied element alive even when the callback drops the element's last
+    // other reference (pop-and-drop).
+    List *snapList = GcNew<List>();
+    GcRef(reinterpret_cast<GcHeader *>(snapList));
+    GcCollector::TempRootGuard snapListGuard(reinterpret_cast<GcHeader *>(snapList));
+    snapList->intMode = false;
+    snapList->elements = elements;
+
     Object *newObj = GcNew<Object>();
     GcRef(reinterpret_cast<GcHeader *>(newObj));
     GcCollector::TempRootGuard newObjGuard14(reinterpret_cast<GcHeader *>(newObj));
@@ -603,7 +616,7 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
     // caller's SlotArgsView points into, and a callback exception would skip
     // the paired PopBack and desync the stack.
 
-    for (auto &elem : elements) {
+    for (auto &elem : snapList->elements) {
       std::vector<Slot> callArgs = {elem};
       Slot mapped = CallFunctionAndReturn(funcCodeIndex, funcModule, funcUpvalues, callArgs);
       newData->elements.emplace_back(std::move(mapped));
@@ -616,6 +629,7 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
 
     result = Slot::MakeObject(newObj);
     GcUnref(reinterpret_cast<GcHeader *>(newObj));
+    GcUnref(reinterpret_cast<GcHeader *>(snapList));
   } else if (method == "filter") {
     if (args.empty() || args[0].Type() != SlotFunction) {
       throw TypeError("list.filter() requires a function argument", GetCurrentFileName(), GetCurrentLineno(),
@@ -624,6 +638,14 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
     size_t funcCodeIndex = args[0].GetCallable()->codeIndex;
     Object *funcModule = static_cast<Object *>(args[0].GetCallable()->module);
     Upvalue **funcUpvalues = args[0].GetCallable()->upvalues;
+
+    // Same callback-mutation snapshot as map: the predicate walks the
+    // elements captured here, immune to callback-driven append / clear / pop.
+    List *snapList = GcNew<List>();
+    GcRef(reinterpret_cast<GcHeader *>(snapList));
+    GcCollector::TempRootGuard snapListGuard(reinterpret_cast<GcHeader *>(snapList));
+    snapList->intMode = false;
+    snapList->elements = elements;
 
     Object *newObj = GcNew<Object>();
     GcRef(reinterpret_cast<GcHeader *>(newObj));
@@ -634,7 +656,7 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
     newObj->SetListData(newData);
     newData->intMode = false;
 
-    for (auto &elem : elements) {
+    for (auto &elem : snapList->elements) {
       std::vector<Slot> callArgs = {elem};
       Slot filtered = CallFunctionAndReturn(funcCodeIndex, funcModule, funcUpvalues, callArgs);
       if (filtered.Type() == SlotBool && filtered.GetBool()) {
@@ -649,6 +671,7 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
 
     result = Slot::MakeObject(newObj);
     GcUnref(reinterpret_cast<GcHeader *>(newObj));
+    GcUnref(reinterpret_cast<GcHeader *>(snapList));
   } else if (method == "reduce") {
     if (args.empty() || args[0].Type() != SlotFunction) {
       throw TypeError("list.reduce() requires a function argument", GetCurrentFileName(), GetCurrentLineno(),
@@ -667,6 +690,14 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
                         GetCurrentColStart(), GetCurrentColLen());
       }
     } else {
+      // Same callback-mutation snapshot as map: the fold walks the elements
+      // captured here, immune to callback-driven append / clear / pop.
+      List *snapList = GcNew<List>();
+      GcRef(reinterpret_cast<GcHeader *>(snapList));
+      GcCollector::TempRootGuard snapListGuard(reinterpret_cast<GcHeader *>(snapList));
+      snapList->intMode = false;
+      snapList->elements = elements;
+
       Slot accumulator;
       // Root the accumulator across callback invocations: each call can
       // trigger a collection, and the intermediate result is otherwise
@@ -675,21 +706,22 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
       if (args.size() >= 2) {
         accumulator = args[1];
         accRoot.Set(accumulator);
-        for (auto &elem : elements) {
+        for (auto &elem : snapList->elements) {
           std::vector<Slot> callArgs = {accumulator, elem};
           accumulator = CallFunctionAndReturn(funcCodeIndex, funcModule, funcUpvalues, callArgs);
           accRoot.Set(accumulator);
         }
       } else {
-        accumulator = elements[0];
+        accumulator = snapList->elements[0];
         accRoot.Set(accumulator);
-        for (size_t i = 1; i < elements.size(); ++i) {
-          std::vector<Slot> callArgs = {accumulator, elements[i]};
+        for (size_t i = 1; i < snapList->elements.size(); ++i) {
+          std::vector<Slot> callArgs = {accumulator, snapList->elements[i]};
           accumulator = CallFunctionAndReturn(funcCodeIndex, funcModule, funcUpvalues, callArgs);
           accRoot.Set(accumulator);
         }
       }
       result = std::move(accumulator);
+      GcUnref(reinterpret_cast<GcHeader *>(snapList));
     }
   } else if (method == "toString") {
     std::string arrStr = ToString(Slot::MakeObject(arr));

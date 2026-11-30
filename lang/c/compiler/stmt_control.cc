@@ -478,6 +478,36 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
   // LoadAttr-based hoist broke for-in over SlotIterator values, which carry
   // no .len attribute. All forward loops now take the unified T10 path.
 
+  // Hidden bound local: the source's live entry count as of loop entry. The
+  // loop head pushes it next to the cursor so ForInAdvance freezes the visit
+  // count: body-driven appends / inserts cannot extend the walk (removals
+  // still end it early through the live-length checks).
+  ssize_t boundIndex = -1;
+  if (!isReversed) {
+    std::string boundVarName = "__for_bound_" + std::to_string(hiddenSeq) + "_" + elemName;
+    boundIndex = FindSymbolIndex(boundVarName);
+    if (boundIndex == -1) {
+      boundIndex = AddSymbol(boundVarName);
+    }
+    {
+      auto &cd = codes_[CurrentCodeIndex()];
+      if (static_cast<size_t>(boundIndex) >= cd.varTypes.size()) {
+        cd.varTypes.resize(static_cast<size_t>(boundIndex) + 1, End);
+      }
+      cd.varTypes[static_cast<size_t>(boundIndex)] = ConstType_int;
+    }
+    EmitIteratorLoad();
+    InstCall forInBound = {
+      .inst = Inst_ForInBound, .offset = 0, .lineno = lineno, .colStart = element->columnStart, .colLen = forColLen};
+    AddInstruction(forInBound);
+    InstCall storeBound = {.inst = Inst_StoreLocal,
+                           .offset = boundIndex,
+                           .lineno = lineno,
+                           .colStart = element->columnStart,
+                           .colLen = forColLen};
+    AddInstruction(storeBound);
+  }
+
   // Loop start position
   const auto loopStartIndex = CurrentCode().insts.size();
 
@@ -492,6 +522,12 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
   ssize_t pendingForInAdvanceIndex = -1;  // T10 unified path
   if (!isReversed) {
     EmitIteratorLoad();
+    InstCall loadBound = {.inst = Inst_LoadLocal,
+                          .offset = boundIndex,
+                          .lineno = lineno,
+                          .colStart = element->columnStart,
+                          .colLen = forColLen};
+    AddInstruction(loadBound);
     InstCall loadIdx = {.inst = Inst_LoadLocal,
                         .offset = idxIndex,
                         .lineno = lineno,

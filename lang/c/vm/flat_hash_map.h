@@ -448,6 +448,25 @@ class FlatHashSet {
   ConstIterator begin() const { return ConstIterator(this, 0); }
   ConstIterator end() const { return ConstIterator(this, buckets_.size()); }
 
+  // Iterator positioned at the ordinal-th occupied bucket (0-based). Same
+  // live-ordinal contract as the dict side: iteration cursors that survive
+  // mid-loop erasures must count occupied buckets from the start, because
+  // raw-position cursors shift when removals (backshift deletion) move
+  // entries before them. Returns end() past the last occupied bucket.
+  ConstIterator OrdinalAt(size_t ordinal) const {
+    size_t live = 0;
+    for (size_t raw = 0; raw < buckets_.size(); ++raw) {
+      if (buckets_[raw].state != kStateOccupied) {
+        continue;
+      }
+      if (live == ordinal) {
+        return ConstIterator(this, raw);
+      }
+      ++live;
+    }
+    return end();
+  }
+
  private:
   static constexpr uint8_t kStateEmpty = 0;
   static constexpr uint8_t kStateOccupied = 1;

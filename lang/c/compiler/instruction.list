@@ -14,68 +14,72 @@
  * limitations under the License.
  */
 
-INSTRUCTION(LoadConst)   // Load a const value from contant table.
-INSTRUCTION(LoadName)    // Load a value by name from symbol table.
-INSTRUCTION(StoreName)   // Store the value by name into symbol table.
-INSTRUCTION(LoadLocal)   // Load a value by offset in the function namespace.
-INSTRUCTION(StoreLocal)  // Store the value by offset in the function namespace.
-INSTRUCTION(DeclareVar)  // Declare variable without initialization (marks slot as declared).
-INSTRUCTION(LoadGlobal)  // Load a value by offset in global namespace.
-INSTRUCTION(StoreGlobal) // Store the value by offset in global namespace.
-INSTRUCTION(LoadIntrin)  // Load an intrinsic by offset.
-INSTRUCTION(LoadOps)     // Load an ops by offset.
-INSTRUCTION(PopTop)      // Pop up the top from the stack.
-INSTRUCTION(BinaryAdd)   // Do binary add operation.
-INSTRUCTION(BinarySub)   // Do binary sub operation.
-INSTRUCTION(BinaryMul)   // Do binary mul operation.
-INSTRUCTION(BinaryDiv)   // Do binary div operation.
-INSTRUCTION(BinaryMod)   // Do binary modulo operation.
-INSTRUCTION(BinaryBitwiseAnd)  // Do binary bitwise AND operation.
-INSTRUCTION(BinaryBitwiseOr)   // Do binary bitwise OR operation.
-INSTRUCTION(BinaryBitwiseXor)  // Do binary bitwise XOR operation.
-INSTRUCTION(BinaryShiftLeft)   // Do binary left shift operation.
-INSTRUCTION(BinaryShiftRight)  // Do binary right shift operation.
-INSTRUCTION(UnaryMinus)  // Do unary minus operation (negate value).
-INSTRUCTION(UnaryNot)    // Do unary logical not operation (invert boolean).
-INSTRUCTION(DoCall)      // Call function or graph in new frame.
-INSTRUCTION(CallIntrin)  // Call intrinsic. Like Call.
-INSTRUCTION(CallOps)     // Call ops. Like Call.
-INSTRUCTION(ReturnVal)   // Return the value to caller frame.
-INSTRUCTION(DefineFunc)  // Make a new function with context.
-INSTRUCTION(DefineGraph) // Make a new graph with context.
-INSTRUCTION(EnterBlock)  // Enter a block with context.
-INSTRUCTION(Compare)     // Compare two operand by ==, !=, >, <, >=, or <=.
-INSTRUCTION(JumpTrue)    // Jump to offset if the condition is true.
-INSTRUCTION(JumpFalse)   // Jump to offset if the condition is false.
-INSTRUCTION(Jump)        // Jump by offset unconditionally.
-INSTRUCTION(CallDirect)  // Direct function call. offset packs (codeIndex << 32) | argc.
-INSTRUCTION(CallDirectLocalConstSub) // Direct one-arg call with local - const argument.
-INSTRUCTION(StdCin)      // Input from standard input stream.
-INSTRUCTION(StdCout)     // Output to standard output stream.
-INSTRUCTION(DefineClass) // Define a new class with method definitions.
-INSTRUCTION(NewObject)   // Create a new object instance from class.
-INSTRUCTION(LoadAttr)    // Load attribute from object (obj.attr).
-INSTRUCTION(StoreAttr)   // Store attribute to object (obj.attr = val).
-INSTRUCTION(LoadSubscript) // Load element from array/list/string (arr[index] / str[index]).
-INSTRUCTION(ForInAdvance)  // for-in loop head: pop [iter, idx]; push [elem, newIdx] or jump (offset = exit target).
-INSTRUCTION(StoreSubscript) // Store element to array/list (arr[index] = val).
-INSTRUCTION(LoadSlice)    // Load slice from array/string (arr[start:end] / str[start:end]).
-INSTRUCTION(StoreSlice)   // Store slice to array/list (arr[start:end] = val).
-INSTRUCTION(CallMethod)  // Call method on object.
-INSTRUCTION(CallMethodExplicit) // Call method with explicit target class (ParentClass.method()).
-INSTRUCTION(CallBuiltinMethod) // Call known built-in method. offset = (methodId << 24) | argCount. Stack: [obj, args...]
-INSTRUCTION(DoCallKw)        // Call function with keyword args. offset = (posCount << 20) | kwPairCount.
-INSTRUCTION(CallMethodKw)    // Call method with keyword args. offset = (posCount << 20) | kwPairCount.
-INSTRUCTION(ImportModule) // Import and initialize module: offset packs (constIdx << 20) | pairCount
-INSTRUCTION(ImportNativeModule) // Import native .so module: offset = initializer pair count
-INSTRUCTION(UnaryTilde)  // Do unary tilde operation (list reverse).
-INSTRUCTION(TryEnter)       // Push exception handler: offset packs (catchPc << 20) | catchVarIndex
-INSTRUCTION(TryExit)        // Pop exception handler (normal flow exits try block)
-INSTRUCTION(Throw)          // Throw exception value from stack; offset=-1 for re-throw
-INSTRUCTION(DupTop)         // Duplicate top of stack
-INSTRUCTION(TypeCheck)      // Check type of top-of-stack value: pops val, pushes bool; offset=constIdx into type name str
-INSTRUCTION(LoadUpvalue)    // Load value from upvalue by index: push upvalues[offset] value
-INSTRUCTION(StoreUpvalue)   // Store value into upvalue by index: pop stack[-1], write to upvalues[offset]
-INSTRUCTION(Co)             // Create coroutine: pop func+args from stack, push coroutine handle
-INSTRUCTION(Yield)          // Yield coroutine: voluntarily yield control to scheduler
-INSTRUCTION(InheritAttrInit) // Evaluate an inherited attribute initializer under the declaring ancestor's module context; offset = attribute symbol index in the current class code
+INSTRUCTION(LoadConst)                // Load a const value from contant table.
+INSTRUCTION(LoadName)                 // Load a value by name from symbol table.
+INSTRUCTION(StoreName)                // Store the value by name into symbol table.
+INSTRUCTION(LoadLocal)                // Load a value by offset in the function namespace.
+INSTRUCTION(StoreLocal)               // Store the value by offset in the function namespace.
+INSTRUCTION(DeclareVar)               // Declare variable without initialization (marks slot as declared).
+INSTRUCTION(LoadGlobal)               // Load a value by offset in global namespace.
+INSTRUCTION(StoreGlobal)              // Store the value by offset in global namespace.
+INSTRUCTION(LoadIntrin)               // Load an intrinsic by offset.
+INSTRUCTION(LoadOps)                  // Load an ops by offset.
+INSTRUCTION(PopTop)                   // Pop up the top from the stack.
+INSTRUCTION(BinaryAdd)                // Do binary add operation.
+INSTRUCTION(BinarySub)                // Do binary sub operation.
+INSTRUCTION(BinaryMul)                // Do binary mul operation.
+INSTRUCTION(BinaryDiv)                // Do binary div operation.
+INSTRUCTION(BinaryMod)                // Do binary modulo operation.
+INSTRUCTION(BinaryBitwiseAnd)         // Do binary bitwise AND operation.
+INSTRUCTION(BinaryBitwiseOr)          // Do binary bitwise OR operation.
+INSTRUCTION(BinaryBitwiseXor)         // Do binary bitwise XOR operation.
+INSTRUCTION(BinaryShiftLeft)          // Do binary left shift operation.
+INSTRUCTION(BinaryShiftRight)         // Do binary right shift operation.
+INSTRUCTION(UnaryMinus)               // Do unary minus operation (negate value).
+INSTRUCTION(UnaryNot)                 // Do unary logical not operation (invert boolean).
+INSTRUCTION(DoCall)                   // Call function or graph in new frame.
+INSTRUCTION(CallIntrin)               // Call intrinsic. Like Call.
+INSTRUCTION(CallOps)                  // Call ops. Like Call.
+INSTRUCTION(ReturnVal)                // Return the value to caller frame.
+INSTRUCTION(DefineFunc)               // Make a new function with context.
+INSTRUCTION(DefineGraph)              // Make a new graph with context.
+INSTRUCTION(EnterBlock)               // Enter a block with context.
+INSTRUCTION(Compare)                  // Compare two operand by ==, !=, >, <, >=, or <=.
+INSTRUCTION(JumpTrue)                 // Jump to offset if the condition is true.
+INSTRUCTION(JumpFalse)                // Jump to offset if the condition is false.
+INSTRUCTION(Jump)                     // Jump by offset unconditionally.
+INSTRUCTION(CallDirect)               // Direct function call. offset packs (codeIndex << 32) | argc.
+INSTRUCTION(CallDirectLocalConstSub)  // Direct one-arg call with local - const argument.
+INSTRUCTION(StdCin)                   // Input from standard input stream.
+INSTRUCTION(StdCout)                  // Output to standard output stream.
+INSTRUCTION(DefineClass)              // Define a new class with method definitions.
+INSTRUCTION(NewObject)                // Create a new object instance from class.
+INSTRUCTION(LoadAttr)                 // Load attribute from object (obj.attr).
+INSTRUCTION(StoreAttr)                // Store attribute to object (obj.attr = val).
+INSTRUCTION(LoadSubscript)            // Load element from array/list/string (arr[index] / str[index]).
+INSTRUCTION(ForInAdvance)    // for-in loop head: pop [iter, idx]; push [elem, newIdx] or jump (offset = exit target).
+INSTRUCTION(StoreSubscript)  // Store element to array/list (arr[index] = val).
+INSTRUCTION(LoadSlice)       // Load slice from array/string (arr[start:end] / str[start:end]).
+INSTRUCTION(StoreSlice)      // Store slice to array/list (arr[start:end] = val).
+INSTRUCTION(CallMethod)      // Call method on object.
+INSTRUCTION(CallMethodExplicit)  // Call method with explicit target class (ParentClass.method()).
+INSTRUCTION(
+  CallBuiltinMethod)       // Call known built-in method. offset = (methodId << 24) | argCount. Stack: [obj, args...]
+INSTRUCTION(DoCallKw)      // Call function with keyword args. offset = (posCount << 20) | kwPairCount.
+INSTRUCTION(CallMethodKw)  // Call method with keyword args. offset = (posCount << 20) | kwPairCount.
+INSTRUCTION(ImportModule)  // Import and initialize module: offset packs (constIdx << 20) | pairCount
+INSTRUCTION(ImportNativeModule)  // Import native .so module: offset = initializer pair count
+INSTRUCTION(UnaryTilde)          // Do unary tilde operation (list reverse).
+INSTRUCTION(TryEnter)            // Push exception handler: offset packs (catchPc << 20) | catchVarIndex
+INSTRUCTION(TryExit)             // Pop exception handler (normal flow exits try block)
+INSTRUCTION(Throw)               // Throw exception value from stack; offset=-1 for re-throw
+INSTRUCTION(DupTop)              // Duplicate top of stack
+INSTRUCTION(TypeCheck)    // Check type of top-of-stack value: pops val, pushes bool; offset=constIdx into type name str
+INSTRUCTION(LoadUpvalue)  // Load value from upvalue by index: push upvalues[offset] value
+INSTRUCTION(StoreUpvalue)     // Store value into upvalue by index: pop stack[-1], write to upvalues[offset]
+INSTRUCTION(Co)               // Create coroutine: pop func+args from stack, push coroutine handle
+INSTRUCTION(Yield)            // Yield coroutine: voluntarily yield control to scheduler
+INSTRUCTION(InheritAttrInit)  // Evaluate an inherited attribute initializer under the declaring ancestor's module
+                              // context; offset = attribute symbol index in the current class code
+INSTRUCTION(ForInBound)  // for-in loop-entry bound: pop source, push its live entry count (list/dict/weak) or INT64_MAX
+                         // (self-terminating kinds)

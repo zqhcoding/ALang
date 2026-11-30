@@ -14,7 +14,11 @@ for x : lst {
 }
 assert(s1 == 10, "T8 list sum mismatch: " + str(s1))
 
-# --- List: body mutates the list (generic path, .len re-read per round) ---
+# --- List: body appends to the list (loop-entry bound semantics) ---
+# The visit count is the element count at loop entry: the appended 99 stays
+# in the list but is NOT iterated, and a self-appending body cannot extend
+# the loop (the old per-round len re-read turned 'for x : l { l.append(x) }'
+# into an unbounded walk).
 lst2 = [1, 2, 3]
 seen2 = []
 for x : lst2 {
@@ -26,9 +30,9 @@ for x : lst2 {
         break
     }
 }
-# The appended 99 becomes visible because .len is re-read each round
-assert(seen2.len == 4, "mutation visibility mismatch: " + str(seen2.len))
-assert(seen2[3] == 99, "appended element should be iterated: " + str(seen2[3]))
+assert(seen2.len == 3, "loop-entry bound must not follow body appends: " + str(seen2.len))
+assert(lst2.len == 4, "the appended element stays in the list: " + str(lst2.len))
+assert(lst2[3] == 99, "appended element is preserved in the list")
 
 # --- inline list ---
 s2 = 0

@@ -43,6 +43,34 @@ Iterator *CreateIterator(IteratorKind kind, GcHeader *container) {
   it->kind = kind;
   it->container = container;
   it->index = 0;
+  // Snapshot the source's live entry count as the yield cap: loop-body
+  // mutations that grow the source (append / put) must not extend the walk.
+  switch (kind) {
+    case IteratorList:
+    case IteratorReversed: {
+      List *lst = reinterpret_cast<List *>(container);
+      if (lst != nullptr) {
+        it->bound = static_cast<int64_t>(lst->Len());
+      }
+      break;
+    }
+    case IteratorDict: {
+      Dict *dict = reinterpret_cast<Dict *>(container);
+      if (dict != nullptr) {
+        it->bound = static_cast<int64_t>(dict->entries.Size());
+      }
+      break;
+    }
+    case IteratorSet: {
+      Set *set = reinterpret_cast<Set *>(container);
+      if (set != nullptr) {
+        it->bound = static_cast<int64_t>(set->members.Size());
+      }
+      break;
+    }
+    default:
+      break;
+  }
   if (container != nullptr && !IsInterned(container)) {
     GcRef(container);
   }
@@ -74,7 +102,10 @@ void VM::AdvanceIterator(Iterator *it, Slot &valueSlot, LangSlot *producedHandou
       }
       lst->FlushIntElements();
       size_t len = lst->Len();
-      if (it->index >= 0 && static_cast<size_t>(it->index) < len) {
+      // `index < bound` freezes the visit count at the creation-time size:
+      // body-driven appends grow `len` but cannot extend the loop; body
+      // removals shrink `len` and end it early.
+      if (it->index >= 0 && it->index < it->bound && static_cast<size_t>(it->index) < len) {
         valueSlot = lst->elements[static_cast<size_t>(it->index)];
         ++it->index;
         hasValue = true;
@@ -88,7 +119,7 @@ void VM::AdvanceIterator(Iterator *it, Slot &valueSlot, LangSlot *producedHandou
       }
       lst->FlushIntElements();
       size_t len = lst->Len();
-      if (it->index >= 0 && static_cast<size_t>(it->index) < len) {
+      if (it->index >= 0 && it->index < it->bound && static_cast<size_t>(it->index) < len) {
         valueSlot = lst->elements[len - 1 - static_cast<size_t>(it->index)];
         ++it->index;
         hasValue = true;
@@ -100,11 +131,12 @@ void VM::AdvanceIterator(Iterator *it, Slot &valueSlot, LangSlot *producedHandou
       if (dict == nullptr) {
         break;
       }
-      auto iter = dict->entries.begin();
-      for (int64_t i = 0; i < it->index; ++i) {
-        ++iter;
-      }
-      if (iter != dict->entries.end()) {
+      // The cursor is a live-entry ordinal (OrdinalAt counts live entries
+      // from the start), stable across tombstones and compaction rebuilds.
+      // The bound is the live count at creation: body-driven inserts append
+      // entries but cannot extend the walk; removals end it early.
+      auto iter = dict->entries.OrdinalAt(static_cast<size_t>(it->index));
+      if (it->index < it->bound && iter != dict->entries.end()) {
         valueSlot = iter.Key();
         ++it->index;
         hasValue = true;
@@ -116,11 +148,8 @@ void VM::AdvanceIterator(Iterator *it, Slot &valueSlot, LangSlot *producedHandou
       if (set == nullptr) {
         break;
       }
-      auto iter = set->members.begin();
-      for (int64_t i = 0; i < it->index; ++i) {
-        ++iter;
-      }
-      if (iter != set->members.end()) {
+      auto iter = set->members.OrdinalAt(static_cast<size_t>(it->index));
+      if (it->index < it->bound && iter != set->members.end()) {
         valueSlot = *iter;
         ++it->index;
         hasValue = true;

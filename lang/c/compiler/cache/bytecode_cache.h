@@ -63,7 +63,7 @@ constexpr size_t kBuildIdSize = 8;
 // compiler change shifts what bytecode gets emitted or the cache payload
 // layout; caches written by older compilers then fail the header check and
 // recompile cleanly.
-constexpr uint32_t kCompilerSemanticsVersion = 3;
+constexpr uint32_t kCompilerSemanticsVersion = 4;
 const std::array<uint8_t, kBuildIdSize> &CompilerBuildId();
 
 // Simple hash size (16 bytes for quick validation)

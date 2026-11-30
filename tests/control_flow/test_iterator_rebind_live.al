@@ -2,10 +2,12 @@
 # Positive pins: for-in iterator binding semantics.
 # - a call expression iterator is evaluated exactly once (snapshot object;
 #   detailed side-effect coverage lives in test_for_iter_eval_once.al)
-# - a plain Name iterator is re-loaded at every loop head (live view):
-#   rebinding the name to a SHORTER list inside the body truncates the loop
-#   because the hidden index is checked against the new length
-# - rebinding to a longer list extends the loop
+# - a plain Name iterator is re-loaded at every loop head (live view for the
+#   object): rebinding the name to a SHORTER list inside the body truncates
+#   the loop because the hidden index is checked against the new length
+# - the visit COUNT is the loop-entry snapshot: rebinding to a longer list
+#   does not extend the loop (a self-extending rebind chain would walk
+#   unboundedly otherwise)
 
 function Src() {
     return [1, 2, 3]
@@ -34,7 +36,7 @@ for v : arr2 {
     assert(guard <= 10, "runaway loop on rebind-extend (visited " + str(guard) + " elements)")
     arr2 = [1, 10, 100]
 }
-assert(guard == 3, "rebind-extend visits exactly the new list's elements, got " + str(guard))
-assert(t3 == 111, "rebind-extend accumulates the new list's values, got " + str(t3))
+assert(guard == 1, "the visit count is the loop-entry snapshot: rebind-extend adds no visits, got " + str(guard))
+assert(t3 == 1, "rebind-extend accumulates only the original elements, got " + str(t3))
 
 <: "PASS: iterator rebind live view"

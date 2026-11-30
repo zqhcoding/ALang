@@ -364,6 +364,13 @@ struct Iterator {
   IteratorKind kind{IteratorInvalid};
   GcHeader *container{nullptr};  // GC object being iterated (GcRef'd)
   int64_t index{0};              // current position
+  // Yield cap captured at creation: the live entry count the source held
+  // when the iterator was made. Container-backed advances stop once the
+  // consumed ordinal reaches it, so loop-body mutations (append / put) that
+  // grow the source cannot extend the loop into an unbounded walk; removals
+  // end the loop early through the live-length checks. Set by CreateIterator
+  // for the list/dict/set kinds only.
+  int64_t bound{INT64_MAX};
   // Extra slots referenced by the iterator (callables for map/filter, source
   // iterators for enumerate/zip). GcRef'd/GcUnref'd manually.
   std::vector<Slot, SlabAlloc<Slot>> slots;

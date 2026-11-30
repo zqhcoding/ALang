@@ -200,6 +200,16 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const SlotAr
     Object *funcModule = static_cast<Object *>(args[0].GetCallable()->module);
     Upvalue **funcUpvalues = args[0].GetCallable()->upvalues;
 
+    // Snapshot the source before the first callback invocation: the walk
+    // covers exactly the members captured here, so a callback that adds /
+    // removes members cannot grow or reshuffle the bucket storage under the
+    // member walk (a rehash swaps the dense bucket vector, which would
+    // leave the range-for dereferencing freed slots).
+    Set *snapSet = GcNew<Set>();
+    GcRef(reinterpret_cast<GcHeader *>(snapSet));
+    GcCollector::TempRootGuard snapSetGuard(reinterpret_cast<GcHeader *>(snapSet));
+    members.ForEach([&](const Slot &m) { snapSet->members.Insert(m); });
+
     Object *newObj = GcNew<Object>();
     GcRef(reinterpret_cast<GcHeader *>(newObj));
     GcCollector::TempRootGuard newObjGuard4(reinterpret_cast<GcHeader *>(newObj));
@@ -208,7 +218,7 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const SlotAr
     Set *newSet = GcNew<Set>();
     newObj->SetSetData(newSet);
 
-    for (const Slot &m : members) {
+    for (const Slot &m : snapSet->members) {
       std::vector<Slot> callArgs = {m};
       Slot mapped = CallFunctionAndReturn(funcCodeIndex, funcModule, funcUpvalues, callArgs);
       newSet->members.Insert(mapped);
@@ -216,6 +226,7 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const SlotAr
 
     result = Slot::MakeObject(newObj);
     GcUnref(reinterpret_cast<GcHeader *>(newObj));
+    GcUnref(reinterpret_cast<GcHeader *>(snapSet));
   } else if (method == "filter") {
     if (args.empty() || args[0].Type() != SlotFunction) {
       throw TypeError("set.filter() requires a function argument", GetCurrentFileName(), GetCurrentLineno(),
@@ -225,6 +236,13 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const SlotAr
     Object *funcModule = static_cast<Object *>(args[0].GetCallable()->module);
     Upvalue **funcUpvalues = args[0].GetCallable()->upvalues;
 
+    // Same callback-mutation snapshot as map: the predicate walks the
+    // members captured here, immune to callback-driven add / remove rehash.
+    Set *snapSet = GcNew<Set>();
+    GcRef(reinterpret_cast<GcHeader *>(snapSet));
+    GcCollector::TempRootGuard snapSetGuard(reinterpret_cast<GcHeader *>(snapSet));
+    members.ForEach([&](const Slot &m) { snapSet->members.Insert(m); });
+
     Object *newObj = GcNew<Object>();
     GcRef(reinterpret_cast<GcHeader *>(newObj));
     GcCollector::TempRootGuard newObjGuard3(reinterpret_cast<GcHeader *>(newObj));
@@ -233,7 +251,7 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const SlotAr
     Set *newSet = GcNew<Set>();
     newObj->SetSetData(newSet);
 
-    for (const Slot &m : members) {
+    for (const Slot &m : snapSet->members) {
       std::vector<Slot> callArgs = {m};
       Slot filtered = CallFunctionAndReturn(funcCodeIndex, funcModule, funcUpvalues, callArgs);
       if (filtered.Type() == SlotBool && filtered.GetBool()) {
@@ -243,6 +261,7 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const SlotAr
 
     result = Slot::MakeObject(newObj);
     GcUnref(reinterpret_cast<GcHeader *>(newObj));
+    GcUnref(reinterpret_cast<GcHeader *>(snapSet));
   } else if (method == "join") {
     if (args.empty() || args[0].Type() != SlotString) {
       throw TypeError("set.join() requires a string separator argument", GetCurrentFileName(), GetCurrentLineno(),

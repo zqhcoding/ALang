@@ -227,6 +227,17 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
     Object *funcModule = static_cast<Object *>(args[0].GetCallable()->module);
     Upvalue **funcUpvalues = args[0].GetCallable()->upvalues;
 
+    // Snapshot the source before the first callback invocation: the walk
+    // covers exactly the entries captured here, so a callback that puts /
+    // pops the source cannot rehash or compact the entry storage under the
+    // walk (a rebuild swaps the dense entries vector, which would leave the
+    // entry walk dereferencing freed slots). New entries added by the
+    // callbacks are never followed.
+    Dict *snapDict = GcNew<Dict>();
+    GcRef(reinterpret_cast<GcHeader *>(snapDict));
+    GcCollector::TempRootGuard snapDictGuard(reinterpret_cast<GcHeader *>(snapDict));
+    entries.ForEach([&](const Slot &key, Slot &val) { snapDict->entries[key] = val; });
+
     Object *newObj = GcNew<Object>();
     GcRef(reinterpret_cast<GcHeader *>(newObj));
     GcCollector::TempRootGuard newObjGuard11(reinterpret_cast<GcHeader *>(newObj));
@@ -235,7 +246,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
     Dict *newDict = GcNew<Dict>();
     newObj->SetDictData(newDict);
 
-    entries.ForEach([&](const Slot &key, Slot &val) {
+    snapDict->entries.ForEach([&](const Slot &key, Slot &val) {
       std::vector<Slot> callArgs = {key, val};
       Slot mapped = CallFunctionAndReturn(funcCodeIndex, funcModule, funcUpvalues, callArgs);
       newDict->entries[key] = std::move(mapped);
@@ -243,6 +254,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
 
     result = Slot::MakeObject(newObj);
     GcUnref(reinterpret_cast<GcHeader *>(newObj));
+    GcUnref(reinterpret_cast<GcHeader *>(snapDict));
   } else if (method == "filter") {
     if (args.empty() || args[0].Type() != SlotFunction) {
       throw TypeError("dict.filter() requires a function argument", GetCurrentFileName(), GetCurrentLineno(),
@@ -252,6 +264,13 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
     Object *funcModule = static_cast<Object *>(args[0].GetCallable()->module);
     Upvalue **funcUpvalues = args[0].GetCallable()->upvalues;
 
+    // Same callback-mutation snapshot as map: the predicate walks the
+    // entries captured here, immune to callback-driven put / pop rebuilds.
+    Dict *snapDict = GcNew<Dict>();
+    GcRef(reinterpret_cast<GcHeader *>(snapDict));
+    GcCollector::TempRootGuard snapDictGuard(reinterpret_cast<GcHeader *>(snapDict));
+    entries.ForEach([&](const Slot &key, Slot &val) { snapDict->entries[key] = val; });
+
     Object *newObj = GcNew<Object>();
     GcRef(reinterpret_cast<GcHeader *>(newObj));
     GcCollector::TempRootGuard newObjGuard10(reinterpret_cast<GcHeader *>(newObj));
@@ -260,7 +279,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
     Dict *newDict = GcNew<Dict>();
     newObj->SetDictData(newDict);
 
-    entries.ForEach([&](const Slot &key, Slot &val) {
+    snapDict->entries.ForEach([&](const Slot &key, Slot &val) {
       std::vector<Slot> callArgs = {key, val};
       Slot filtered = CallFunctionAndReturn(funcCodeIndex, funcModule, funcUpvalues, callArgs);
       if (filtered.Type() == SlotBool && filtered.GetBool()) {
@@ -270,6 +289,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
 
     result = Slot::MakeObject(newObj);
     GcUnref(reinterpret_cast<GcHeader *>(newObj));
+    GcUnref(reinterpret_cast<GcHeader *>(snapDict));
   } else if (method == "reduce") {
     if (args.empty() || args[0].Type() != SlotFunction) {
       throw TypeError("dict.reduce() requires a function argument", GetCurrentFileName(), GetCurrentLineno(),
@@ -278,6 +298,14 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
     size_t funcCodeIndex = args[0].GetCallable()->codeIndex;
     Object *funcModule = static_cast<Object *>(args[0].GetCallable()->module);
     Upvalue **funcUpvalues = args[0].GetCallable()->upvalues;
+
+    // Callback-mutation snapshot: the fold walks the entries captured here,
+    // immune to callback-driven put / pop rebuilds; nothing can reach the
+    // snapshot, so its own iterators stay stable across the whole fold.
+    Dict *snapDict = GcNew<Dict>();
+    GcRef(reinterpret_cast<GcHeader *>(snapDict));
+    GcCollector::TempRootGuard snapDictGuard(reinterpret_cast<GcHeader *>(snapDict));
+    entries.ForEach([&](const Slot &key, Slot &val) { snapDict->entries[key] = val; });
 
     Slot accumulator;
     bool skipFirst = false;
@@ -288,16 +316,8 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
     if (args.size() >= 2) {
       accumulator = args[1];
       accRoot.Set(accumulator);
-    } else if (!entries.Empty()) {
-      bool gotFirst = false;
-      Slot firstVal;
-      entries.ForEach([&](const Slot &, Slot &v) {
-        if (!gotFirst) {
-          firstVal = v;
-          gotFirst = true;
-        }
-      });
-      accumulator = std::move(firstVal);
+    } else if (!snapDict->entries.Empty()) {
+      accumulator = snapDict->entries.begin().Value();
       accRoot.Set(accumulator);
       skipFirst = true;
     } else {
@@ -305,16 +325,17 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
                       GetCurrentColStart(), GetCurrentColLen());
     }
 
-    OrderedHashMap<Slot, Slot, SlotHash, SlotEqual, SlabAlloc>::Iterator iter = entries.begin();
+    OrderedHashMap<Slot, Slot, SlotHash, SlotEqual, SlabAlloc>::Iterator iter = snapDict->entries.begin();
     if (skipFirst) {
       ++iter;
     }
-    for (; iter != entries.end(); ++iter) {
+    for (; iter != snapDict->entries.end(); ++iter) {
       std::vector<Slot> callArgs = {accumulator, iter.Key(), iter.Value()};
       accumulator = CallFunctionAndReturn(funcCodeIndex, funcModule, funcUpvalues, callArgs);
       accRoot.Set(accumulator);
     }
     result = std::move(accumulator);
+    GcUnref(reinterpret_cast<GcHeader *>(snapDict));
   } else if (method == "slice") {
     // dict.slice(keys_list) -- return new dict with only specified keys
     if (args.empty() || args[0].Type() != SlotObject) {

@@ -193,6 +193,28 @@ class OrderedHashMap {
   ConstIterator begin() const { return ConstIterator(this, 0); }
   ConstIterator end() const { return ConstIterator(this, entries_.size()); }
 
+  // Iterator positioned at the ordinal-th LIVE entry (0-based). Iteration
+  // cursors that survive mid-loop erasures must be live ordinals, not raw
+  // positions: raw-position cursors shift when tombstones appear before them
+  // (begin() plus increments skips dead entries, so each earlier death moves
+  // the cursor one entry past its target). The live ordinal of an entry never
+  // changes when OTHER entries die, and Rebuild compaction preserves live
+  // order, so the ordinal is stable across both. Returns end() when the
+  // ordinal is past the last live entry.
+  Iterator OrdinalAt(size_t ordinal) {
+    size_t live = 0;
+    for (size_t raw = 0; raw < entries_.size(); ++raw) {
+      if (!entries_[raw].alive) {
+        continue;
+      }
+      if (live == ordinal) {
+        return Iterator(this, raw);
+      }
+      ++live;
+    }
+    return end();
+  }
+
  private:
   static constexpr size_t kInitialCapacity = 32;
 

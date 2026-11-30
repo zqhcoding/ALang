@@ -982,6 +982,44 @@ void VM::InstLoadSubscript(ssize_t offset) {
 // allocated and the live entry count is re-read every iteration, matching
 // the list path. Set direct iteration stays rejected (closed
 // form list - iterate .members() or iter(s) explicitly).
+// for-in loop-entry bound: pop the loop source and push its live entry count
+// as of this moment (the loop stores it once, before the first iteration).
+// List / dict / weak containers report their live entry count, so loop-body
+// mutations that GROW the source (append / put) cannot extend the walk; all
+// self-terminating kinds (string, bytes, iterator protocol, generators)
+// report INT64_MAX. Removals still end the loop early through the live
+// length checks inside ForInAdvance.
+void VM::InstForInBound(ssize_t offset) {
+  (void)offset;
+  if (CurrentStack().Size() < 1) {
+    throw RuntimeError("stack underflow for ForInBound", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                       GetCurrentColLen());
+  }
+  Slot srcSlot = CurrentStack().Back();
+  CurrentStack().PopBack();
+  int64_t bound = INT64_MAX;
+  if (srcSlot.IsObject() && srcSlot.GetPtr() != nullptr) {
+    Object *obj = static_cast<Object *>(srcSlot.GetPtr());
+    if (obj->listData != nullptr) {
+      bound = static_cast<int64_t>(obj->listData->Len());
+    } else if (obj->dictData != nullptr) {
+      bound = static_cast<int64_t>(obj->dictData->entries.Size());
+    } else if (obj->weakContainerData != nullptr) {
+      WeakContainerPrune(this, obj);
+      Slot *innerSlot = obj->attrs.Find(obj->weakContainerData->innerAttrId);
+      Object *inner = (innerSlot != nullptr && innerSlot->Type() == SlotObject) ? innerSlot->GetObject() : nullptr;
+      if (inner != nullptr) {
+        if (obj->weakContainerData->mode == WeakContainer_WeakSet && inner->setData != nullptr) {
+          bound = static_cast<int64_t>(inner->setData->members.Size());
+        } else if (inner->dictData != nullptr) {
+          bound = static_cast<int64_t>(inner->dictData->entries.Size());
+        }
+      }
+    }
+  }
+  CurrentStack().EmplaceBack(Slot::Int(bound));
+}
+
 void VM::InstForInAdvance(ssize_t jumpTarget) {
   LOG_D << "ForInAdvance jumpTarget=" << jumpTarget;
   if (CurrentStack().Size() < 2) {
@@ -990,12 +1028,16 @@ void VM::InstForInAdvance(ssize_t jumpTarget) {
   }
   Slot idxSlot = CurrentStack().Back();
   CurrentStack().PopBack();
+  Slot boundSlot = CurrentStack().Back();
+  CurrentStack().PopBack();
   Slot iterSlot = CurrentStack().Back();
   CurrentStack().PopBack();
+  const int64_t bound = boundSlot.IsInt() ? boundSlot.GetInt() : INT64_MAX;
 
   // --- List (hottest for-in target: check first) ---
-  // The length is re-read every iteration: body mutations through aliases
-  // stay visible, matching the legacy per-iteration condition semantics.
+  // The length is re-read every iteration: body removals shrink it and end
+  // the loop early, while the entry-time bound freezes the visit count so
+  // body-driven appends cannot extend the walk.
   if (iterSlot.IsObject() && iterSlot.GetPtr() != nullptr) {
     Object *obj = static_cast<Object *>(iterSlot.GetPtr());
     if (obj->listData != nullptr) {
@@ -1003,7 +1045,7 @@ void VM::InstForInAdvance(ssize_t jumpTarget) {
       obj->listData->FlushIntElements();
       const ssize_t idx = idxSlot.IsInt() ? idxSlot.GetInt() : 0;
       const size_t len = obj->listData->Len();
-      if (idx < 0 || static_cast<size_t>(idx) >= len) {
+      if (idx < 0 || idx >= bound || static_cast<size_t>(idx) >= len) {
         E().frame_->pc = jumpTarget;
         E().AnchorIP();
         return;
@@ -1015,22 +1057,18 @@ void VM::InstForInAdvance(ssize_t jumpTarget) {
     // --- Dict (`for k : d` yields keys in first-insertion order) ---
     // The hidden idx local is the cursor: entry `cursor` of the dense
     // insertion-ordered storage (dead entries skipped, live length re-read
-    // every iteration - same live-view semantics as the list path). No
-    // iterator object is created, so re-loading a dict-typed loop source
-    // each iteration cannot restart the walk.
+    // every iteration). The entry-time bound freezes the visit count: body
+    // inserts append entries but cannot extend the walk.
     if (obj->dictData != nullptr) {
       ContainerGuard containerGuard(*this);
       Dict *dict = obj->dictData;
       const ssize_t cursor = idxSlot.IsInt() ? idxSlot.GetInt() : 0;
-      if (cursor < 0 || static_cast<size_t>(cursor) >= dict->entries.Size()) {
+      if (cursor < 0 || cursor >= bound || static_cast<size_t>(cursor) >= dict->entries.Size()) {
         E().frame_->pc = jumpTarget;
         E().AnchorIP();
         return;
       }
-      auto entry = dict->entries.begin();
-      for (ssize_t i = 0; i < cursor; ++i) {
-        ++entry;
-      }
+      auto entry = dict->entries.OrdinalAt(static_cast<size_t>(cursor));
       CurrentStack().EmplaceBack(entry.Key());
       CurrentStack().EmplaceBack(Slot::Int(cursor + 1));
       return;
@@ -1063,10 +1101,12 @@ void VM::InstForInAdvance(ssize_t jumpTarget) {
         }
         Set *set = inner->setData;
         ssize_t cursor = idxSlot.IsInt() ? idxSlot.GetInt() : 0;
-        auto member = set->members.begin();
-        for (ssize_t i = 0; i < cursor; ++i) {
-          ++member;
+        if (cursor >= bound) {
+          E().frame_->pc = jumpTarget;
+          E().AnchorIP();
+          return;
         }
+        auto member = set->members.OrdinalAt(static_cast<size_t>(cursor));
         while (member != set->members.end()) {
           const Slot &m = *member;
           if (m.Type() == SlotObject && m.GetObject() != nullptr && m.GetObject()->weakData != nullptr) {
@@ -1097,11 +1137,13 @@ void VM::InstForInAdvance(ssize_t jumpTarget) {
       }
       Dict *dict = inner->dictData;
       ssize_t cursor = idxSlot.IsInt() ? idxSlot.GetInt() : 0;
+      if (cursor >= bound) {
+        E().frame_->pc = jumpTarget;
+        E().AnchorIP();
+        return;
+      }
       while (cursor >= 0 && static_cast<size_t>(cursor) < dict->entries.Size()) {
-        auto entry = dict->entries.begin();
-        for (ssize_t i = 0; i < cursor; ++i) {
-          ++entry;
-        }
+        auto entry = dict->entries.OrdinalAt(static_cast<size_t>(cursor));
         const Slot &keySlot = entry.Key();
         if (wc->mode == WeakContainer_WeakValue) {
           CurrentStack().EmplaceBack(keySlot);
