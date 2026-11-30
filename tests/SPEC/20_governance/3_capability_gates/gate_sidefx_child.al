@@ -72,6 +72,8 @@ try {
     p.wait()
   } else if op == "os.kill" {
     os.kill(os.pid(), 0)
+  } else if op == "os.killSelf" {
+    os.kill(os.pid(), 15)
   } else if op == "socket.tcpConnect" {
     socket.tcpConnect("127.0.0.1", 1, 200)
   } else if op == "socket.dnsResolve" {

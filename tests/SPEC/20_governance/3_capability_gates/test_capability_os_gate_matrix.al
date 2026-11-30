@@ -70,6 +70,11 @@ for op : ["os.system", "os.popen", "os.popenBytes", "os.spawn", "os.kill"] {
   assert(r.find("DENIED run.spawn") >= 0, %"{op} must honor --no-run over --allow-run, got: {r}")
 }
 
+# 5b) A gated run may probe itself (signal 0) but never signal itself: the
+#     structural refusal holds even under --allow-run.
+r = Run("--permission --allow-run", "os.killSelf")
+assert(r.find("DENIED run.spawn") >= 0, %"a self-targeted real signal must deny even under --allow-run, got: {r}")
+
 fs.removeTree(FX)
 
 <: "PASS: os gate matrix"

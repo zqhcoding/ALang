@@ -9,10 +9,12 @@
 #include "common/spell.h"
 
 #include <algorithm>
+#include <climits>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <unistd.h>
 
 #if !defined(_WIN32)
 #include <pwd.h>
@@ -624,6 +626,31 @@ void VM::GateNativeCallStr(const NativeFuncExt *ext, const std::vector<std::stri
       EnforceCapability(CheckToggle(CapabilityKind::Spawn), CapabilityKind::Spawn, cmd);
     } else if (fn == "kill") {
       const std::string target = argStr(0);
+      // A gated run may probe processes (signal 0) but never signal the
+      // interpreter itself: a self-targeted real signal kills the VM and
+      // every gate-side defense along with it. The adapter refuses the
+      // process-group spellings (pid <= 0) outright, so only the self pid
+      // needs the structural refusal here.
+      {
+        const std::string sigStr = argStr(1);
+        long long sigVal = 15;
+        if (!sigStr.empty()) {
+          try {
+            sigVal = std::stoll(sigStr);
+          } catch (...) {
+            sigVal = 15;
+          }
+        }
+        long long pidVal = LLONG_MAX;
+        try {
+          pidVal = std::stoll(target);
+        } catch (...) {
+          pidVal = LLONG_MAX;
+        }
+        if (sigVal != 0 && pidVal == static_cast<long long>(getpid())) {
+          EnforceCapability(CapabilityDecision::Deny, CapabilityKind::Spawn, "kill self");
+        }
+      }
       EnforceCapability(CheckToggle(CapabilityKind::Spawn), CapabilityKind::Spawn, "kill " + target);
     } else if (fn == "setEnv" || fn == "unsetEnv") {
       const std::string name = argStr(0);

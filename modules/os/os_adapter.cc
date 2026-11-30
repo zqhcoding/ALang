@@ -10,6 +10,7 @@ using lang::common::U8ToWide;
 
 #include <cerrno>
 #include <cstdio>
+#include <cstdint>
 #include <sys/stat.h>
 #include <cstdlib>
 #include <cstring>
@@ -1036,10 +1037,25 @@ LangSlot OsKill(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc >= 2) {
     sig = args[1].value.intVal;
   }
-  if (pid < 0 && pid != -1) {
-    // negative pid (other than the -1 broadcast) is a
-    // ValueError — passing it to the kernel would signal a process group.
-    api->ThrowTypedError(api, "ValueError", "kill: pid must not be negative (use -1 for the process group)");
+  // The kernel takes pid_t/int (32-bit). An int64 spelling outside that
+  // range would silently narrow to a DIFFERENT target: 2^32-1 truncates to
+  // -1 (the every-process-owned-by-user broadcast), 2^32 truncates to 0
+  // (the caller's whole process group), 2^31 truncates to INT32_MIN. Refuse
+  // out-of-range spellings outright.
+  if (pid < INT32_MIN || pid > INT32_MAX) {
+    api->ThrowTypedError(api, "ValueError", "kill: pid out of range (the kernel takes a 32-bit process id)");
+    return api->MakeVoid();
+  }
+  if (sig < INT32_MIN || sig > INT32_MAX) {
+    api->ThrowTypedError(api, "ValueError", "kill: signal out of range (the kernel takes a 32-bit signal number)");
+    return api->MakeVoid();
+  }
+  if (pid <= 0) {
+    // pid 0 (own process group) and negative pids (interpreted as process
+    // groups, -1 as every signalable process of the user) broadcast beyond
+    // the named target; process-group semantics are not exposed here.
+    api->ThrowTypedError(api, "ValueError",
+                         "kill: pid must be a positive process id (process-group forms are not available)");
     return api->MakeVoid();
   }
   if (kill(static_cast<pid_t>(pid), static_cast<int>(sig)) != 0) {
