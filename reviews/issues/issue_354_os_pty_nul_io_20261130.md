@@ -3,7 +3,7 @@
 - **分类**: os/pty 模块（数据保真）
 - **风险**: 高（子进程输出含 NUL 时静默丢数据；命令/参数与环境值含 NUL 时执行被截断的形态）
 - **日期**: 2026-11-30
-- **状态**: tofix（2026-11-30，读码发现；P1 批次）
+- **状态**: resolved（2026-11-30。修复——参数侧：os 新增 `OsArgHasNul`/`OsRejectNul`，system/popen/popenBytes 命令、spawn argv 元素、setEnv 名值、unsetEnv 名、chDir/chmod 路径含 NUL 一律 ValueError（exec/环境/路径消费均为 C 字符串，截断即变形执行）。输出侧：popen/popenBytes 读取循环 fgets→fread 按长拼接；popenBytes 字节通道 MakeBytes 按长返回（NUL 保真）；popen 文本通道输出含 NUL 时 ValueError（MakeString 无法携带 NUL，拒绝优于静默截断），resume 路径同步归类；spawn.read 文本解码 NUL 拒绝（readBytes 本就按长保真）。pty 侧：read 直接路径 NUL 块 ValueError（指向 readBytes）；异步 worker 改按长拷贝、resume 判 NUL；wait() 排空输出改长度携带（context 增 drainedOutputLen），含 NUL 存 bytes 形态属性，read 拒绝不清理（readBytes 可恢复）、readBytes 增排空消费。A/B 复现：旧二进制 popenBytes 静默截断、popen 静默截断、system/setEnv/spawn 执行截断形态。守卫 `tests/os/test_os_nul_io.al`（字节保真正向 ×2、文本拒绝、参数拒绝 ×3）；os/io/pty+SPEC 焦点回归三模式轮绿。pty Windows 分支（pty_adapter_win.cc）同型 inspection 验证，随收尾实机跑全量）
 
 ## 现象
 

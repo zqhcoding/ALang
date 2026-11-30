@@ -169,6 +169,23 @@ static void ThrowOsErrnoError(LangModuleApi *api, const char *typeName, const ch
   api->ThrowTypedErrorEx(api, typeName, msg, names, vals, 1);
 }
 
+// True when a VM-staged string argument carries an embedded NUL byte. os
+// consumes commands, argv elements, environment values and paths as C
+// strings, so such an argument would silently truncate onto its prefix
+// (a command losing its tail mid-token, a path landing on the wrong target).
+static bool OsArgHasNul(const LangSlot &arg) {
+  if (arg.type != LANG_SLOT_STRING || arg.value.strVal == nullptr) {
+    return false;
+  }
+  size_t len = arg.strLen != 0 ? arg.strLen : strlen(arg.value.strVal);
+  return memchr(arg.value.strVal, '\0', len) != nullptr;
+}
+
+static void OsRejectNul(LangModuleApi *api, const char *what) {
+  std::string msg = std::string(what) + " must not contain NUL bytes";
+  api->ThrowTypedError(api, "ValueError", msg.c_str());
+}
+
 // Expand a leading ~ or ~user prefix to the matching home directory (HOME /
 // USERPROFILE, or the passwd database for ~user). The path gate judges the
 // expanded form, so the os module must hand the syscall the same string:
@@ -222,6 +239,10 @@ LangSlot OsSetenv(LangModuleApi *api, LangSlot *args, int argc) {
     api->ThrowTypedError(api, "TypeError", "setEnv requires (name: str, value: str)");
     return api->MakeVoid();
   }
+  if (OsArgHasNul(args[0]) || OsArgHasNul(args[1])) {
+    OsRejectNul(api, "setEnv: name/value");
+    return api->MakeVoid();
+  }
   if (args[0].value.strVal[0] == '\0') {
     // empty name -> ValueError.
     api->ThrowTypedError(api, "ValueError", "setEnv: variable name must not be empty");
@@ -242,6 +263,10 @@ LangSlot OsSetenv(LangModuleApi *api, LangSlot *args, int argc) {
 LangSlot OsUnsetenv(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "unsetEnv requires a string name");
+    return api->MakeVoid();
+  }
+  if (OsArgHasNul(args[0])) {
+    OsRejectNul(api, "unsetEnv: name");
     return api->MakeVoid();
   }
   if (args[0].value.strVal[0] == '\0') {
@@ -282,6 +307,10 @@ LangSlot OsSystem(LangModuleApi *api, LangSlot *args, int argc) {
 
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "system requires a command string");
+    return api->MakeInt(-1);
+  }
+  if (OsArgHasNul(args[0])) {
+    OsRejectNul(api, "system: command");
     return api->MakeInt(-1);
   }
 
@@ -380,16 +409,18 @@ LangSlot OsPopen(LangModuleApi *api, LangSlot *args, int argc) {
       // sec.12.3.9), or ValueError(.position) for invalid UTF-8 output.
       std::string msgCopy = ctx->errorMsg;
       bool isUtf8Error = msgCopy.find("invalid UTF-8") != std::string::npos;
+      bool isNulError = msgCopy.find("NUL bytes") != std::string::npos;
       int exitCode = ctx->resultInt;
       std::string cmdCopy = ctx->cmd != nullptr ? ctx->cmd : "";
       OsAsyncContextFree(ctx);
-      if (isUtf8Error) {
-        // Invalid UTF-8 has no byte position recorded (streamed read); carry
-        // .position = -1 to satisfy the SPEC field shape.
+      if (isUtf8Error || isNulError) {
+        // Content-fidelity refusals are ValueErrors (invalid UTF-8 has no
+        // byte position recorded - streamed read; carry .position = -1 to
+        // satisfy the SPEC field shape).
         LangSlot posVal = api->MakeInt(-1);
         const char *names[] = {"position"};
         LangSlot vals[] = {posVal};
-        api->ThrowTypedErrorEx(api, "ValueError", "popen: command output contains invalid UTF-8 bytes", names, vals, 1);
+        api->ThrowTypedErrorEx(api, "ValueError", msgCopy.c_str(), names, vals, 1);
         return api->MakeString("");
       }
       LangSlot exitVal = api->MakeInt(exitCode);
@@ -418,6 +449,10 @@ LangSlot OsPopen(LangModuleApi *api, LangSlot *args, int argc) {
   // Validate the command first, independently of the mode argument.
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "popen requires (command: str[, mode: str])");
+    return api->MakeString("");
+  }
+  if (OsArgHasNul(args[0])) {
+    OsRejectNul(api, "popen: command");
     return api->MakeString("");
   }
   const char *modeStr = "r";
@@ -461,8 +496,9 @@ LangSlot OsPopen(LangModuleApi *api, LangSlot *args, int argc) {
     }
     std::string output;
     char buf[4096];
-    while (fgets(buf, sizeof(buf), fp) != nullptr) {
-      output += buf;
+    size_t nread;
+    while ((nread = fread(buf, 1, sizeof(buf), fp)) > 0) {
+      output.append(buf, nread);
     }
 #ifdef _WIN32
     _pclose(fp);
@@ -484,6 +520,10 @@ LangSlot OsPopen(LangModuleApi *api, LangSlot *args, int argc) {
     pclose(fp);
 #endif
     api->EndNativeWait(api);
+    if (output.find('\0') != std::string::npos) {
+      api->ThrowTypedError(api, "ValueError", "popen: command output contains NUL bytes (use popenBytes)");
+      return api->MakeString("");
+    }
     if (!lang::common::IsValidUtf8(output.data(), output.size())) {
       api->ThrowTypedError(api, "ValueError", "popen: command output contains invalid UTF-8 bytes");
       return api->MakeString("");
@@ -525,8 +565,9 @@ LangSlot OsPopen(LangModuleApi *api, LangSlot *args, int argc) {
         }
         std::string output;
         char buf[4096];
-        while (fgets(buf, sizeof(buf), fp) != nullptr) {
-          output += buf;
+        size_t nread;
+        while ((nread = fread(buf, 1, sizeof(buf), fp)) > 0) {
+          output.append(buf, nread);
         }
 #ifdef _WIN32
         oc->resultInt = static_cast<long>(_pclose(fp));
@@ -537,6 +578,12 @@ LangSlot OsPopen(LangModuleApi *api, LangSlot *args, int argc) {
         oc->resultStr = (char *)malloc(output.size() + 1);
         memcpy(oc->resultStr, output.c_str(), output.size());
         oc->resultStr[output.size()] = '\0';
+        if (output.find('\0') != std::string::npos) {
+          oc->errorMsg = strdup("popen: command output contains NUL bytes (use popenBytes)");
+          oc->errorType = strdup("ValueError");
+          oc->errnoVal = 0;
+          return;
+        }
         if (!lang::common::IsValidUtf8(output.data(), output.size())) {
           oc->errorMsg = strdup("popen: command output contains invalid UTF-8 bytes");
           oc->errorType = strdup("ValueError");
@@ -594,6 +641,10 @@ LangSlot OsPopenBytes(LangModuleApi *api, LangSlot *args, int argc) {
     api->ThrowTypedError(api, "TypeError", "popenBytes requires (command: str[, mode: str])");
     return api->MakeBytes(api, "", 0);
   }
+  if (OsArgHasNul(args[0])) {
+    OsRejectNul(api, "popenBytes: command");
+    return api->MakeBytes(api, "", 0);
+  }
   const char *modeStr = "r";
   if (argc >= 2 && args[1].type != LANG_SLOT_VOID) {
     if (args[1].type != LANG_SLOT_STRING) {
@@ -633,8 +684,9 @@ LangSlot OsPopenBytes(LangModuleApi *api, LangSlot *args, int argc) {
     }
     std::string output;
     char buf[4096];
-    while (fgets(buf, sizeof(buf), fp) != nullptr) {
-      output += buf;
+    size_t nread;
+    while ((nread = fread(buf, 1, sizeof(buf), fp)) > 0) {
+      output.append(buf, nread);
     }
 #ifdef _WIN32
     _pclose(fp);
@@ -678,8 +730,9 @@ LangSlot OsPopenBytes(LangModuleApi *api, LangSlot *args, int argc) {
         }
         std::string output;
         char buf[4096];
-        while (fgets(buf, sizeof(buf), fp) != nullptr) {
-          output += buf;
+        size_t nread;
+        while ((nread = fread(buf, 1, sizeof(buf), fp)) > 0) {
+          output.append(buf, nread);
         }
 #ifdef _WIN32
         oc->resultInt = static_cast<long>(_pclose(fp));
@@ -722,6 +775,10 @@ LangSlot OsGetcwd(LangModuleApi *api, LangSlot *args, int argc) {
 LangSlot OsChdir(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "chDir requires a string path");
+    return api->MakeVoid();
+  }
+  if (OsArgHasNul(args[0])) {
+    OsRejectNul(api, "chDir: path");
     return api->MakeVoid();
   }
   // The gate judges the tilde-expanded path, so chdir() must see the same
@@ -999,6 +1056,10 @@ LangSlot OsGid(LangModuleApi *api, LangSlot *args, int argc) {
 LangSlot OsChmod(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 2 || args[0].type != LANG_SLOT_STRING || args[1].type != LANG_SLOT_INT) {
     api->ThrowTypedError(api, "TypeError", "chmod requires (path: str, mode: int)");
+    return api->MakeVoid();
+  }
+  if (OsArgHasNul(args[0])) {
+    OsRejectNul(api, "chmod: path");
     return api->MakeVoid();
   }
 #ifndef _WIN32
@@ -1524,6 +1585,12 @@ static LangSlot SpawnDrain(LangModuleApi *api, void *obj, bool decode) {
         i += 1;
       }
     }
+    if (clean.find('\0') != std::string::npos) {
+      // The text view cannot carry an embedded NUL (MakeString is C-string
+      // bounded); refuse instead of silently truncating the stream.
+      api->ThrowTypedError(api, "ValueError", "spawn read: output contains NUL bytes (use readBytes)");
+      return api->MakeString("");
+    }
     return api->MakeString(clean.c_str());
   }
   return api->MakeBytes(api, out.data(), out.size());
@@ -1626,9 +1693,11 @@ bool BuildSpawnArgv(LangModuleApi *api, LangSlot *args, int argc, std::vector<st
   struct ArgvCtx {
     std::vector<std::string> *argv;
     bool hasError;
+    bool hasNul;
   } actx;
   actx.argv = &argv;
   actx.hasError = false;
+  actx.hasNul = false;
   api->ListIter(
     api, &args[0],
     [](LangModuleApi *apiCb, LangSlot *elem, void *userCtx) -> int {
@@ -1637,10 +1706,22 @@ bool BuildSpawnArgv(LangModuleApi *api, LangSlot *args, int argc, std::vector<st
         c->hasError = true;
         return 1;
       }
+      size_t len = elem->strLen != 0 ? elem->strLen : strlen(elem->value.strVal);
+      if (elem->value.strVal != nullptr && memchr(elem->value.strVal, '\0', len) != nullptr) {
+        // execve argv elements are C strings: an embedded NUL would truncate
+        // the argument to its prefix and hand the child a different command
+        // shape than the caller spelled.
+        c->hasNul = true;
+        return 1;
+      }
       c->argv->push_back(std::string(elem->value.strVal));
       return 0;
     },
     &actx);
+  if (actx.hasNul) {
+    OsRejectNul(api, "spawn: argv element");
+    return false;
+  }
   if (actx.hasError || argv.empty()) {
     api->ThrowTypedError(api, "TypeError", "spawn: argv must be a non-empty array of strings");
     return false;

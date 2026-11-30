@@ -633,6 +633,11 @@ LangSlot PtyRead(LangModuleApi *api, LangSlot *args, int argc) {
     }
     LangSlot result;
     if (ctx->resultStr != nullptr) {
+      if (ctx->resultStrLen > 0 && memchr(ctx->resultStr, '\0', static_cast<size_t>(ctx->resultStrLen)) != nullptr) {
+        PtyAsyncContextFree(ctx);
+        api->ThrowTypedError(api, "ValueError", "pty.read: output contains NUL bytes (use readBytes)");
+        return api->MakeString("");
+      }
       result = api->MakeString(ctx->resultStr);
     } else {
       result = api->MakeString("");
@@ -644,7 +649,13 @@ LangSlot PtyRead(LangModuleApi *api, LangSlot *args, int argc) {
   void *obj = api->namespaceObj;
   int masterFd = GetMasterFd(api, obj);
   // Return buffered output drained by a prior wait() before reading new data.
+  // A bytes-form buffer means the drained output carries NULs: refuse WITHOUT
+  // clearing the attribute so a readBytes call can still recover the data.
   LangSlot drained = api->GetAttr(api, obj, "__drainedOutput");
+  if (drained.type == LANG_SLOT_BYTES && drained.value.ptrVal != nullptr) {
+    api->ThrowTypedError(api, "ValueError", "pty.read: drained output contains NUL bytes (use readBytes)");
+    return api->MakeString("");
+  }
   if (drained.type == LANG_SLOT_STRING && drained.value.strVal != nullptr && drained.value.strVal[0] != '\0') {
     api->SetAttr(api, obj, "__drainedOutput", api->MakeString(""));
     return api->MakeString(drained.value.strVal);
@@ -695,6 +706,10 @@ LangSlot PtyRead(LangModuleApi *api, LangSlot *args, int argc) {
         return api->MakeString("");
       }
       if (n > 0) {
+        if (memchr(buf, '\0', static_cast<size_t>(n)) != nullptr) {
+          api->ThrowTypedError(api, "ValueError", "pty.read: output contains NUL bytes (use readBytes)");
+          return api->MakeString("");
+        }
         buf[n] = '\0';
         return api->MakeString(buf);
       }
@@ -733,8 +748,13 @@ LangSlot PtyRead(LangModuleApi *api, LangSlot *args, int argc) {
         if (ret > 0) {
           ssize_t n = read(pc->masterFd, buf, sizeof(buf) - 1);
           if (n > 0) {
-            buf[n] = '\0';
-            pc->resultStr = strdup(buf);
+            // Length-preserving copy: the NUL judgment happens on the VM
+            // thread at resume, where the typed error can be thrown.
+            pc->resultStr = static_cast<char *>(malloc(static_cast<size_t>(n)));
+            if (pc->resultStr != nullptr) {
+              memcpy(pc->resultStr, buf, static_cast<size_t>(n));
+              pc->resultStrLen = static_cast<int>(n);
+            }
           }
         } else if (ret < 0) {
           pc->errorMsg = strdup("pty.read: poll failed");
@@ -890,9 +910,18 @@ static void PtyWaitWorker(PtyAsyncContext *ctx) {
     }
     api->EndNativeWait(api);
   }
-  // Save drained output for a subsequent pty.read().
+  // Save drained output for a subsequent pty.read(). Length-preserving copy:
+  // terminal output may carry NUL bytes (control sequences), and a strdup
+  // here would truncate them away before any reader sees the data.
   if (!drained.empty()) {
-    ctx->drainedOutput = strdup(drained.c_str());
+    ctx->drainedOutputLen = static_cast<int>(drained.size());
+    ctx->drainedOutput = static_cast<char *>(malloc(drained.size() + 1));
+    if (ctx->drainedOutput != nullptr) {
+      memcpy(ctx->drainedOutput, drained.data(), drained.size());
+      ctx->drainedOutput[drained.size()] = '\0';
+    } else {
+      ctx->drainedOutputLen = 0;
+    }
   }
   if (r == childPid) {
     ctx->waitState = 1;
@@ -909,7 +938,16 @@ static void PtyWaitWorker(PtyAsyncContext *ctx) {
 // window, reset the one-shot attributes, and decode the final exit status.
 static int PtyWaitApplyResult(LangModuleApi *api, void *obj, PtyAsyncContext *ctx) {
   if (ctx->drainedOutput != nullptr) {
-    api->SetAttr(api, obj, "__drainedOutput", api->MakeString(ctx->drainedOutput));
+    // Bytes form when the drained output carries NULs (a string slot cannot
+    // preserve them): pty.read refuses the NUL-bearing form with a pointer
+    // to readBytes, and readBytes hands the raw bytes back.
+    if (ctx->drainedOutputLen > 0 &&
+        memchr(ctx->drainedOutput, '\0', static_cast<size_t>(ctx->drainedOutputLen)) != nullptr) {
+      api->SetAttr(api, obj, "__drainedOutput",
+                   api->MakeBytes(api, ctx->drainedOutput, static_cast<size_t>(ctx->drainedOutputLen)));
+    } else {
+      api->SetAttr(api, obj, "__drainedOutput", api->MakeString(ctx->drainedOutput));
+    }
   }
   int status = ctx->waitStatus;
   if (ctx->waitState == 0) {
@@ -1159,6 +1197,21 @@ LangSlot PtyReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
   if (masterFd < 0) {
     api->ThrowTypedError(api, "OSError", "pty.readBytes: PTY is not open");
     return api->MakeBytes(api, "", 0);
+  }
+  // Consume output drained by a prior wait() first (same queue pty.read
+  // serves): a bytes-form buffer carries NULs verbatim, a string form is
+  // NUL-free text. Clearing before the return mirrors pty.read.
+  LangSlot drainedB = api->GetAttr(api, obj, "__drainedOutput");
+  if (drainedB.type == LANG_SLOT_BYTES && drainedB.value.ptrVal != nullptr) {
+    auto *payload = static_cast<LangBytesBuffer *>(drainedB.value.ptrVal);
+    LangSlot out = api->MakeBytes(api, payload->data, payload->len);
+    api->SetAttr(api, obj, "__drainedOutput", api->MakeString(""));
+    return out;
+  }
+  if (drainedB.type == LANG_SLOT_STRING && drainedB.value.strVal != nullptr && drainedB.value.strVal[0] != '\0') {
+    LangSlot out = api->MakeBytes(api, drainedB.value.strVal, strlen(drainedB.value.strVal));
+    api->SetAttr(api, obj, "__drainedOutput", api->MakeString(""));
+    return out;
   }
 
   int timeoutMs = 1000;
