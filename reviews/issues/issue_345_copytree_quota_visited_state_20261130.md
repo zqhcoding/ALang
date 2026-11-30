@@ -3,7 +3,7 @@
 - **分类**: fs 模块（copyTree follow 模式状态管理）
 - **风险**: 高（配额开启 + followLinks=true 时无环树复制失败，且目标根已创建；菱形链接在任何配额下被误拒）
 - **日期**: 2026-11-30
-- **状态**: tofix（2026-11-30，提交审计发现，读码确证；P0 批次）
+- **状态**: resolved（2026-11-30。修复：预检与 walk 各用独立栈；follow 防环改为递归栈 in-stack 语义（enter/erase），菱形展开两次、祖先链接拒绝；删除死字段 bytes；walk 目标侧失败（建目录/拷文件）改附目标路径。探针双臂复现后转绿；守卫 `test_fs_copy_tree_links.al` 补菱形通过、自环 loop 消息 + errno + 目标未建、quota+followLinks 通过与预算拒绝两臂（子夹具 `copytree_follow_child.al`），`test_fs_quota_families.al` 同跑绿）
 
 ## 现象
 

@@ -2751,16 +2751,26 @@ LangSlot FsRemoveTree(LangModuleApi *api, LangSlot *args, int argc) {
 
 // State shared by the copyTree walker: the original (user-spelled) source
 // path for error reporting, whether interior symlinks are followed, and the
-// canonical directory set that detects link cycles when following. Bytes
-// accumulate across the pre-pass and the copy so quota accounting sees the
-// whole tree even when the copy aborts midway through the pre-pass.
+// per-traversal canonical stacks that refuse link cycles when following.
+// Cycle refusal is scoped to the current recursion path (entered on descent,
+// left on return): two links to one directory each expand, while a link back
+// to a directory already on the stack is a real loop. The quota pre-pass and
+// the copy walk the tree with separate stacks, so the pre-pass can never
+// poison the copy's bookkeeping.
 struct CopyTreeState {
   LangModuleApi *api;
   const std::string *origSrc;
   bool followLinks;
-  long long bytes = 0;
-  std::unordered_set<std::string> visited;
+  std::unordered_set<std::string> walkStack;
+  std::unordered_set<std::string> measureStack;
 };
+
+// Plain-string form of a path (its u8 bytes), used for canonical stack keys
+// and for error paths.
+static std::string CopyTreePathKey(const std::filesystem::path &p) {
+  auto bytes = p.u8string();
+  return std::string(bytes.begin(), bytes.end());
+}
 
 // Throw the OSError variant the tree operations use, carrying the
 // user-spelled source path and the mapped errno.
@@ -2768,19 +2778,15 @@ static void ThrowCopyTreeError(LangModuleApi *api, const std::string &origSrc, c
   ThrowFsErrnoError(api, "OSError", msg, origSrc, err);
 }
 
-// Copy one regular file and add its size to the state. Uses copy_file so the
-// copy carries the source's permissions (the previous std::filesystem::copy
-// recursive behavior).
+// Copy one regular file. Uses copy_file so the copy carries the source's
+// permissions (the previous std::filesystem::copy recursive behavior).
+// Failures attribute the destination path: the write side is where tree
+// copies fail in practice.
 static void CopyTreeFile(CopyTreeState &st, const std::filesystem::path &from, const std::filesystem::path &to) {
   std::error_code ec;
   std::filesystem::copy_file(from, to, std::filesystem::copy_options::none, ec);
   if (ec) {
-    ThrowCopyTreeError(st.api, *st.origSrc, "copyTree: failed to copy a file", ec.value());
-  }
-  std::error_code sizeEc;
-  auto size = std::filesystem::file_size(from, sizeEc);
-  if (!sizeEc) {
-    st.bytes += static_cast<long long>(size);
+    ThrowFsErrnoError(st.api, "OSError", "copyTree: failed to copy a file", CopyTreePathKey(to), ec.value());
   }
 }
 
@@ -2841,17 +2847,18 @@ static void CopyTreeWalk(CopyTreeState &st, const std::filesystem::path &src, co
         ThrowCopyTreeError(st.api, *st.origSrc, "copyTree: cannot inspect a symlink target", kindEc.value());
       }
       if (targetIsDir) {
-        auto targetBytes = target.u8string();
-        std::string key(targetBytes.begin(), targetBytes.end());
-        if (!st.visited.insert(key).second) {
+        std::string key = CopyTreePathKey(target);
+        if (!st.walkStack.insert(key).second) {
           ThrowCopyTreeError(st.api, *st.origSrc, "copyTree: symlink loop detected while following links", ELOOP);
         }
         std::error_code mkEc;
         std::filesystem::create_directory(to, target, mkEc);
         if (mkEc) {
-          ThrowCopyTreeError(st.api, *st.origSrc, "copyTree: failed to create a directory", mkEc.value());
+          ThrowFsErrnoError(st.api, "OSError", "copyTree: failed to create a directory", CopyTreePathKey(to),
+                            mkEc.value());
         }
         CopyTreeWalk(st, target, to);
+        st.walkStack.erase(key);
         continue;
       }
       CopyTreeFile(st, target, to);
@@ -2907,12 +2914,15 @@ static long long CopyTreeMeasure(CopyTreeState &st, const std::filesystem::path 
       std::filesystem::path target = CopyTreeFollowTarget(st, from);
       std::error_code kindEc;
       if (std::filesystem::is_directory(target, kindEc)) {
-        auto targetBytes = target.u8string();
-        std::string key(targetBytes.begin(), targetBytes.end());
-        if (!st.visited.insert(key).second) {
+        // The pre-pass counts a diamond (two links to one target) twice: the
+        // copy expands it twice too, so the estimate matches the bytes the
+        // copy actually writes.
+        std::string key = CopyTreePathKey(target);
+        if (!st.measureStack.insert(key).second) {
           ThrowCopyTreeError(st.api, *st.origSrc, "copyTree: symlink loop detected while following links", ELOOP);
         }
         total += CopyTreeMeasure(st, target);
+        st.measureStack.erase(key);
         continue;
       }
       std::error_code sizeEc;
@@ -2997,7 +3007,10 @@ LangSlot FsCopyTree(LangModuleApi *api, LangSlot *args, int argc) {
   st.api = api;
   st.origSrc = &origSrc;
   st.followLinks = followLinks;
-  st.visited.insert(srcStr);
+  // The source root stays on both stacks for the whole call: a link that
+  // points back at the root is a cycle (expanding it would re-walk the tree).
+  st.walkStack.insert(srcStr);
+  st.measureStack.insert(srcStr);
 
   // Quota first: --max-fs-bytes (and its runtime narrowings) covers the
   // whole tree write, checked before any destination side effect.
