@@ -64,14 +64,21 @@ assert(fs.readFile(BASE + "/dst.txt") == "payload", "the copy overwrites the des
 
 # 6) Copying a file onto itself is refused BEFORE the destination opens -
 #    the naive "wb"-then-read order would truncate the shared file to empty
-#    (Python's SameFileError and GNU cp refuse the same shape).
+#    (Python's SameFileError and GNU cp refuse the same shape). The refusal
+#    is OSError(EINVAL) with a same-file message.
 threw = false
+sameMsg = false
+sameErrno = false
 try {
   fs.copyFile(BASE + "/src.txt", BASE + "/src.txt")
 } catch e : OSError {
   threw = true
+  sameMsg = e.message.contains("same file")
+  sameErrno = e.errno == 22
 }
 assert(threw, "self-copy must be refused")
+assert(sameMsg, "the same-file refusal must carry a same-file message")
+assert(sameErrno, "the same-file refusal must carry errno 22 (EINVAL)")
 assert(fs.readFile(BASE + "/src.txt") == "payload", "self-copy refusal preserves the content")
 
 # 6b) The same-file refusal also holds through different spellings of one
@@ -85,6 +92,41 @@ try {
 }
 assert(threw, "spelled-differently same-file copy must be refused too")
 assert(fs.readFile(BASE + "/src.txt") == "payload", "content intact after the refusal")
+
+# 6c) A hard-linked destination shares the source's inode under a different
+#     path string: identity is the (st_dev, st_ino) pair, and the refusal
+#     must leave the shared content intact under BOTH names. POSIX only
+#     (hard links).
+if sys.platform != "windows" {
+  assert(os.system("ln -f " + BASE + "/src.txt " + BASE + "/hard.txt") == 0, "ln setup failed")
+  threw = false
+  try {
+    fs.copyFile(BASE + "/src.txt", BASE + "/hard.txt")
+  } catch e : OSError {
+    threw = true
+  }
+  assert(threw, "a hard-linked destination must be refused as the same file")
+  assert(fs.readFile(BASE + "/src.txt") == "payload", "the hard-link refusal preserves the source")
+  assert(fs.readFile(BASE + "/hard.txt") == "payload", "the hard-link refusal preserves the linked name")
+}
+
+# 6d) Error classification stays stable at the same path: a missing source
+#     reports FileNotFoundError and a directory source reports
+#     IsADirectoryError (the same-file check must not shadow them).
+threw = false
+try {
+  fs.copyFile(BASE + "/missing.txt", BASE + "/missing.txt")
+} catch e : FileNotFoundError {
+  threw = true
+}
+assert(threw, "a missing same-path source must report FileNotFoundError")
+threw = false
+try {
+  fs.copyFile(BASE + "/dir", BASE + "/dir")
+} catch e : IsADirectoryError {
+  threw = true
+}
+assert(threw, "a directory same-path source must report IsADirectoryError")
 
 # 7) A symlink source copies the target's content (the link is not carried).
 if sys.platform != "windows" {

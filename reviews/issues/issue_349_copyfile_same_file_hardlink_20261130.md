@@ -3,7 +3,7 @@
 - **分类**: fs 模块（copyFile 数据安全）
 - **风险**: 高（硬链接/绑定挂载/APFS firmlink 场景下源被截断为空且调用假成功）
 - **日期**: 2026-11-30
-- **状态**: tofix（2026-11-30，提交审计发现，读码确证；P0 批次）
+- **状态**: resolved（2026-11-30。修复：同路径检查移到源分类之后（缺失源报 FileNotFoundError、目录源报 IsADirectoryError）；新增 (st_dev, st_ino) 身份判定——stat(resolvedDst) 存在且 dev/ino 与源一致即拒绝（EINVAL，消息含 same file，path 归因目标拼写）；st_ino==0 的平台（stat 不带 inode 号）退回纯字符串比较。A/B 复现：旧二进制硬链接拷贝静默清空共享 inode 假成功、同路径缺失/目录源报错类型错位。守卫 `test_fs_copy_file_edges.al` 同文件段补 errno==22 + same file 消息 + 硬链接拒绝且两名下内容完好 + 6d 错误类型稳定段；quota 家族守卫同跑绿）
 
 ## 现象
 

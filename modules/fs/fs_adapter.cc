@@ -2049,17 +2049,9 @@ LangSlot FsCopy(LangModuleApi *api, LangSlot *args, int argc) {
 
   std::string resolvedSrc = ResolvePath(args[0].value.strVal);
   std::string resolvedDst = ResolvePath(args[1].value.strVal);
-  // Same file (after resolution) must refuse BEFORE opening the destination:
-  // the copy opens dst "wb" first, which would truncate the shared file to
-  // empty through the source's own handle - silent data loss. Python and
-  // GNU cp refuse the same shape.
-  if (!resolvedSrc.empty() && resolvedSrc == resolvedDst) {
-    ThrowFsErrnoError(api, "OSError", "copyFile: source and destination are the same file", args[0].value.strVal,
-                      EINVAL);
-    return api->MakeVoid();
-  }
 
-  // Check if source is a directory -- copyFile only copies files
+  // Classify the source first so a missing or directory source reports its
+  // own error type, not the same-file shape below.
   std::string origSrc = args[0].value.strVal;
   struct stat srcStat;
   if (PlatformStat(resolvedSrc.c_str(), &srcStat) != 0) {
@@ -2073,6 +2065,29 @@ LangSlot FsCopy(LangModuleApi *api, LangSlot *args, int argc) {
     ThrowFsError(api, "IsADirectoryError", "copyFile: source is a directory, use copyTree instead", origSrc);
     return api->MakeVoid();
   }
+
+  // Same file must refuse BEFORE opening the destination: the copy opens dst
+  // "wb" first, which would truncate the shared file to empty through the
+  // source's own handle - silent data loss. Python and GNU cp refuse the
+  // same shape. Identity is the resolved path AND the (st_dev, st_ino) pair:
+  // a hard link (or a bind mount / firmlink) shares the inode under a
+  // different path string, and the string comparison alone copied the file
+  // onto itself. Platforms without meaningful inode numbers in stat (st_ino
+  // stays 0) keep the string comparison only.
+  if (!resolvedSrc.empty() && resolvedSrc == resolvedDst) {
+    ThrowFsErrnoError(api, "OSError", "copyFile: source and destination are the same file", origSrc, EINVAL);
+    return api->MakeVoid();
+  }
+  if (srcStat.st_ino != 0) {
+    struct stat dstStat;
+    if (PlatformStat(resolvedDst.c_str(), &dstStat) == 0 && dstStat.st_dev == srcStat.st_dev &&
+        dstStat.st_ino == srcStat.st_ino) {
+      ThrowFsErrnoError(api, "OSError", "copyFile: source and destination are the same file", args[1].value.strVal,
+                        EINVAL);
+      return api->MakeVoid();
+    }
+  }
+
   // The copy writes the source's whole content at the destination: judge the
   // per-call quota on the source size before any destination side effect.
   FsCheckWriteBudget(api, "copyFile", static_cast<size_t>(srcStat.st_size));
