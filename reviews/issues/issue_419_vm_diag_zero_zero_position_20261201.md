@@ -3,7 +3,13 @@
 - **分类**: VM 诊断输出（MarkUnobservedFault 即时打印的格式一致性；非内存安全、非行为缺陷）
 - **风险**: 低（仅 stderr 外观噪声与格式不一致；进程退出码与功能行为不变。多次退出场景下反复出现，下游用户可见）
 - **日期**: 2026-12-01
-- **状态**: open（2026-12-01，下游 Tide/AUI 关窗采样实测后移交）
+- **状态**: resolved（2026-12-01，`MarkUnobservedFault` 即时打印复用 ReportError 的 line≤0 约定；守卫 `tests/ut/unobserved_fault_format/`）
+
+## 修复与取证
+
+- `VM::MarkUnobservedFault` 的 fprintf 增加 line≤0 分支：无位置故障打印 `文件: 类: 消息`（空文件名仍回退入口脚本、空类名仍回退 RuntimeError），有位置故障保持 `文件:行:列: 类: 消息`。`FormatUnobservedFaults`（退出报告的缩进汇总格式）维持原样，本票不涉。
+- 守卫为 C++ UT（该打印只存在于内部完成路径，.al 不可直接驱动）：`tests/ut/unobserved_fault_format/test_unobserved_fault_format.cc`——无位置故障输出不含 `:0:0`、有位置故障保持行列、空类/文件回退在无位置形态内成立；stderr 经 dup2 捕获断言全串。
+- 验证：`bash tests/run.sh` 全套（UT 段）PASS。
 
 ## 现象（实测，下游 Tide/AUI 移交）
 
