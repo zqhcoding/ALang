@@ -57,7 +57,7 @@ try {
 }
 assert(threw, "arange beyond the element ceiling must throw ValueError")
 r = array.arange(0, 5, 1)
-assert(r.len == 5 && r.at(4) == 4, "a finite arange must be unchanged")
+assert(r.size == 5 && r.at(4) == 4, "a finite arange must be unchanged")
 
 # 3) The heap quota bounds an arange allocation (child process with a small
 #    --max-heap ceiling).

@@ -10,7 +10,7 @@
 - A/B：stash 修复后重建（旧二进制 + 旧 api_probe_mod），`output/bin/al tests/native_module/test_native_module_iter_contract.al` → `AssertionError: DictIter stop contract: expected 1 visited entry, got: 8`；恢复修复后同测试 PASS。
 - 金丝雀（AL_GC_LEAKCANARY=1，遍历 + 注册守卫探针）：leak objects=0 components=0 danglingRoots=0。
 - 焦点回归 `bash tests/run.sh --only native_module`（4 轮）全 PASS，含新守卫。
-- 实现注记：ForEach 的 lambda 内先判 stop 再回调（stop 检查必须位于 lambda 开头，否则后续条目仍会先执行回调再判停止）；Dict/Set 臂 ContainerGuard 与 List 臂对齐；attrs 读写/注册写入与解释器同持 ContainerGuard；argc<0 在 CallFunction/SpawnFunctionCoro 提前 TypeError；RegisterFunctionN/RegisterObjectMethodN 空名与重名 RuntimeError。
+- 实现注记：ForEach 的 lambda 内先判 stop 再回调（stop 检查必须位于 lambda 开头，否则后续条目仍会先执行回调再判停止）；Dict/Set 臂 ContainerGuard 与 List 臂对齐；attrs 读写/注册写入与解释器同持 ContainerGuard；argc<0 在 CallFunction/SpawnFunctionCoro 提前 TypeError；RegisterFunctionN 空名与重名 RuntimeError；RegisterObjectMethodN 仅空名报错（重名守卫曾误伤每实例 `__finalize` 注册形态——socket/array 原生类逐实例注册即崩溃面——已在后续提交放宽，重名静默覆盖为既有契约）。
 
 ## 现象
 

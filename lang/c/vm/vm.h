@@ -108,11 +108,6 @@ struct SafepointPoolTestAccess;
 // delivery to a live executor + consumption at the slice-cadence check)
 // without depending on signal delivery. No production use.
 struct AsyncPreemptTestAccess;
-// Test-only access seam: UnobservedFaultTestAccess is defined solely in
-// tests/ut/unobserved_fault_format to drive MarkUnobservedFault's line
-// formatter on hand-built fault frames (the eager print fires on internal
-// completion paths no .al program can reach). No production use.
-struct UnobservedFaultTestAccess;
 
 // Module API population (defined in module_api.cc)
 void PopulateModuleApi(LangModuleApi *api, VM *vm, Object *namespaceObj);
@@ -137,8 +132,6 @@ class VM {
   friend struct SafepointPoolTestAccess;
   // Unit-test access seam (see forward declaration above).
   friend struct AsyncPreemptTestAccess;
-  // Unit-test access seam (see forward declaration above).
-  friend struct UnobservedFaultTestAccess;
 
  public:
   // Per-thread shallow clones of the shared LangModuleApi structs (parallel
@@ -2071,10 +2064,6 @@ class VM {
   // Formats the deferred unobserved-fault record for the watchdog dump
   // (SysMon is a friend). Empty string when no unobserved fault is pending.
   std::string FormatUnobservedFaults();
-  // One-line eager unobserved-fault print (MarkUnobservedFault): follows the
-  // ReportError line<=0 convention - a position-less fault renders as
-  // "file: class: message" with no fabricated ":0:0" coordinates.
-  std::string FormatUnobservedFaultLine(const HeapFrame *hf) const;
   void WgWaitTeardown(HeapFrame *hf);
   // Drops a finished coroutine's stdout park registry entry and releases
   // stdout ownership if it died holding the stream (cancelled/faulted
