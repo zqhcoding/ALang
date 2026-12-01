@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <unordered_map>
 #include <unordered_set>
+#include <unordered_set>
 
 namespace lang {
 namespace jit {
@@ -29,6 +30,10 @@ struct TraceCompilerArm64 {
   // Ref ids whose register carries a JitNewObject construction pin (released
   // at the value's last use or immediately for dead results).
   std::unordered_set<uint32_t> newObjectResultIds_;
+  // Forward branch sites (from the fallback-call three-way status check) to
+  // the shared park / exception stubs, patched after stub emission.
+  std::vector<size_t> parkPatches_;
+  std::vector<size_t> exceptionPatches_;
 
   static constexpr uint32_t kMaxGpRegs = 25;
   static constexpr uint32_t kMaxDRegs = 16;
@@ -94,6 +99,11 @@ struct TraceCompilerArm64 {
   void EmitLoopTickCheck();
   void EmitLoopTickSlowPath(size_t loopBodyStart);
   void EmitLoopTickYieldStub();
+
+  // Shared teardown + tail-call-to-HandleJitSideExit body for the yield,
+  // park and exception stubs. setResumePc=false keeps the branch site's
+  // pre-loaded X1 (the exception stub's per-node resume pc).
+  void EmitYieldTeardownTailCall(uint32_t exitId, bool setResumePc);
 
   void CompileNode(const IrNode &node, size_t nodeIndex);
 

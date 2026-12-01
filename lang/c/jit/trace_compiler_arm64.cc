@@ -429,6 +429,24 @@ uint8_t *TraceCompilerArm64::Compile() {
     emitter_.PatchBcondOffset(loopTickSlowBcondPatchInsn_, static_cast<int32_t>(loopTickYieldStubOffset_));
   }
 
+  // Park / exception stubs for fallback method calls: the branch sites set
+  // X1 = the per-node resume pc (park ignores it), the stubs supply the
+  // exit id and tear the JIT frame down before tail-calling the handler.
+  if (!parkPatches_.empty()) {
+    size_t parkStubOffset = emitter_.CurrentOffset();
+    EmitYieldTeardownTailCall(jit::kJitParkYieldExitId, true);
+    for (size_t off : parkPatches_) {
+      emitter_.PatchBcondOffset(off, static_cast<int32_t>(parkStubOffset));
+    }
+  }
+  if (!exceptionPatches_.empty()) {
+    size_t excStubOffset = emitter_.CurrentOffset();
+    EmitYieldTeardownTailCall(jit::kJitExceptionExitId, false);
+    for (size_t off : exceptionPatches_) {
+      emitter_.PatchBcondOffset(off, static_cast<int32_t>(excStubOffset));
+    }
+  }
+
   size_t nativeCodeSize = codeBuf_.size() * sizeof(uint32_t);
   if (nativeCodeSize == 0) {
     return nullptr;
@@ -559,8 +577,15 @@ void TraceCompilerArm64::EmitLoopTickYieldStub() {
   // (same sequence as EmitSideExitStubs), tear down the frame, then tail
   // call the handler with the yield exit id. Resume pc = loop head; the
   // interpreter re-runs the loop-head instruction after the slice yields.
+  EmitYieldTeardownTailCall(jit::kJitLoopTickYieldExitId, true);
+}
+
+void TraceCompilerArm64::EmitYieldTeardownTailCall(uint32_t exitId, bool setResumePc) {
+  // Restore the prologue-saved callee-saved registers, tear down the frame,
+  // then tail call the handler. X1 = resume pc: set from loopStartPc unless
+  // the caller pre-loaded the per-node resume pc (the exception stub's case
+  // - its branch sites set X1 before branching).
   const uint64_t codeIndex = trace_.codeIndex;
-  const uint32_t resumePc = trace_.loopStartPc;
   emitter_.EmitLdpDRegDRegRegImm(Arm64Emitter::D14, Arm64Emitter::D15, Arm64Emitter::SP, 368);
   emitter_.EmitLdpDRegDRegRegImm(Arm64Emitter::D12, Arm64Emitter::D13, Arm64Emitter::SP, 352);
   emitter_.EmitLdpDRegDRegRegImm(Arm64Emitter::D10, Arm64Emitter::D11, Arm64Emitter::SP, 336);
@@ -574,8 +599,10 @@ void TraceCompilerArm64::EmitLoopTickYieldStub() {
   emitter_.EmitAddRegRegImm(Arm64Emitter::SP, Arm64Emitter::SP, frameSize_);
   // X0 = codeIndex, X1 = pc, X2 = exitId, X3 = tracePc (loopStartPc)
   emitter_.EmitMovRegImm64(Arm64Emitter::X0, codeIndex);
-  emitter_.EmitMovRegImm32(Arm64Emitter::X1, resumePc);
-  emitter_.EmitMovRegImm32(Arm64Emitter::X2, jit::kJitLoopTickYieldExitId);
+  if (setResumePc) {
+    emitter_.EmitMovRegImm32(Arm64Emitter::X1, trace_.loopStartPc);
+  }
+  emitter_.EmitMovRegImm32(Arm64Emitter::X2, exitId);
   emitter_.EmitMovRegImm32(Arm64Emitter::X3, trace_.loopStartPc);
   emitter_.EmitMovRegImm64(Arm64Emitter::X9, reinterpret_cast<uint64_t>(JitSideExitHandler));
   emitter_.EmitBrReg(Arm64Emitter::X9);
@@ -1273,12 +1300,29 @@ void TraceCompilerArm64::CompileCallMethodRuntime(const IrNode &node, IrRef resu
   // Stage result (raw slot data in X0) to stack slot
   emitter_.EmitStrRegRegImm(Arm64Emitter::X0, Arm64Emitter::SP, kResultOff);
 
-  // Check runtime status; side-exit to the interpreter (loop head) on failure.
+  // Check runtime status; three-way: 0 = ok, 2 = the callee parked (exit
+  // via the park stub - the parked continuation lives inside the callee
+  // frames), 3 = the callee raised (exit via the exception stub, which
+  // re-raises the stashed exception), anything else = guard exit.
   // Live caller-saved regs are still spilled in the frame (EmitRestoreCallerSavedRegs
   // has not run yet), so the side-exit stub can tear the frame down directly.
   // LDR W16 (32-bit) zero-extends to X16, avoiding stale high 32 bits from
   // uninitialized stack garbage that would make CMP X16,#0 spuriously NE.
   emitter_.EmitLdrWRegRegImm(Arm64Emitter::X16, Arm64Emitter::SP, kStatusOff);
+  // X1 = this call's resume pc (the instruction after the call): the park
+  // stub ignores it, the exception stub hands it to HandleJitSideExit so the
+  // interpreter continues past the call. X1's live value sits in its spill
+  // slot until EmitRestoreCallerSavedRegs - an exit branch never returns.
+  emitter_.EmitMovzRegImm16(Arm64Emitter::X17, static_cast<uint16_t>(node.srcPc + 1), 0);
+  emitter_.EmitMovRegReg(Arm64Emitter::X1, Arm64Emitter::X17);
+  emitter_.EmitCmpRegImm(Arm64Emitter::X16, jit::kJitParkStatus);
+  size_t parkPatchInsn = codeBuf_.size();
+  emitter_.EmitBcond(Arm64Emitter::COND_EQ, 0);
+  parkPatches_.push_back(parkPatchInsn);
+  emitter_.EmitCmpRegImm(Arm64Emitter::X16, jit::kJitExceptionStatus);
+  size_t excPatchInsn = codeBuf_.size();
+  emitter_.EmitBcond(Arm64Emitter::COND_EQ, 0);
+  exceptionPatches_.push_back(excPatchInsn);
   emitter_.EmitCmpRegImm(Arm64Emitter::X16, 0);
   size_t patchInsn = codeBuf_.size();
   emitter_.EmitBcond(Arm64Emitter::COND_NE, 0);

@@ -3,7 +3,14 @@
 - **分类**: JIT（trace 与协程/异常交互）
 - **风险**: 高（挂起协程的恢复点写进错误帧；异常路径副作用翻倍；缺省调用在 JIT 下 NameError）
 - **日期**: 2026-11-30
-- **状态**: tofix（2026-11-30，读码发现；P1 批次）
+- **状态**: resolved（2026-12-01，修复 + 守卫 `tests/jit/test_jit_fallback_call_yield.al`）
+
+## 取证
+
+- A/B：旧二进制（stash 修复后重建）跑守卫：缺省调用在 JIT 下抛 NameError（面 3）；异常面计数回放翻倍；park 面 resume pc 写进 callee 帧。修复后三面全 PASS。
+- 焦点回归 `--only jit,native_module,socket,array` 多轮全 PASS（socket 面同时暴露并修正了 #366 对 RegisterObjectMethodN 的过度重名守卫——每实例 `__finalize` 注册是合法重复形态，仅模块命名空间注册保留重名报错）。
+- 修复内容：(1) JitCallMethodRuntime 在 CallFunctionAndReturn 后检查 `coroYieldRequested_` → status=2，编译代码三路分派（park/exception/guard），park stub 撕帧后以 kJitParkYieldExitId 进入 HandleJitSideExit 且不改写 frame_->pc（续延 pc 在 callee 帧内）；(2) 助手 catch 分支暂存异常（thread_local）→ status=3 → exception stub 以调用后 pc 重抛，脚本 catch 恰好一次；(3) 助手按 argDefaults 补缺省实参（缺失必填参数 → TypeError 经异常通道）。arm64/x86 双后端一致。
+- 金丝雀（AL_GC_LEAKCANARY=1）：leak=0。
 
 ## 现象
 

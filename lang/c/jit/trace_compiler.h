@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <unordered_map>
 #include <unordered_set>
+#include <unordered_set>
 
 namespace lang {
 namespace jit {
@@ -29,6 +30,10 @@ struct TraceCompiler {
   // Ref ids whose register carries a JitNewObject construction pin (released
   // at the value's last use or immediately for dead results).
   std::unordered_set<uint32_t> newObjectResultIds_;
+  // Forward branch sites (from the fallback-call three-way status check) to
+  // the shared park / exception stubs, patched after stub emission.
+  std::vector<size_t> parkPatches_;
+  std::vector<size_t> exceptionPatches_;
 
 #ifdef _WIN32
   static constexpr uint32_t kMaxGpRegs = 8;  // pool excludes R15 (hoisted tag-constant reg)
@@ -96,6 +101,7 @@ struct TraceCompiler {
   void EmitLoopTickCheck();
   void EmitLoopTickSlowPath(size_t loopBodyStart);
   void EmitLoopTickYieldStub();
+  void EmitYieldTeardownTailCall(uint32_t exitId, bool setResumePc);
   // Check that a raw Slot data value (loaded from a runtime call result) has
   // the inline-int tag (kTagInt); side-exit on any other representation (e.g.
   // a heap-boxed int64) so the interpreter handles the full encoding.

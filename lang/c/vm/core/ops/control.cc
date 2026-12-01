@@ -247,9 +247,30 @@ void VM::InstJump(ssize_t offset) {
 }
 
 void VM::HandleJitSideExit(size_t codeIndex, uint32_t pc, uint32_t exitId, uint32_t tracePc) {
+  E().jitRecording_ = false;
+  if (exitId == jit::kJitParkYieldExitId) {
+    // Park inside a fallback method call: the callee frames stay pushed with
+    // the continuation pc inside them and E().frame_ points at the callee -
+    // rewriting frame_->pc here would overwrite the parked continuation. The
+    // interpreter continues the callee from its own pc and the coroutine
+    // re-dispatches the yielding call. Keep the trace cached (a park is not
+    // a trace-invalidating event; the resumePc/tracePc arguments are unused
+    // for this id).
+    return;
+  }
+  if (exitId == jit::kJitExceptionExitId) {
+    // A fallback method call raised: the callee's frames were unwound by the
+    // throw, so frame_ is the traced loop's frame again - point it past the
+    // call (resumePc argument), then re-raise the stashed exception so the
+    // script's handlers run with the callee's side effects executed exactly
+    // once. TrThrow routes through the fast transport landing pad from here
+    // (the stub already tore the JIT frame down before calling this).
+    E().frame_->pc = pc;
+    E().AnchorIP();
+    TrThrow(jit::TakeStashedJitException());
+  }
   E().frame_->pc = pc;
   E().AnchorIP();
-  E().jitRecording_ = false;
   if (exitId == jit::kJitLoopTickYieldExitId) {
     // Back-edge tick yield (LangJitLoopTick returned nonzero): the scheduler
     // must run sibling coroutines. Keep the trace cached - unlike guard

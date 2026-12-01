@@ -415,6 +415,24 @@ uint8_t *TraceCompiler::Compile() {
                             static_cast<int32_t>(loopTickYieldStubOffset_ - loopTickSlowJnePatchOffset_ - 4));
   }
 
+  // Park / exception stubs for fallback method calls: the branch sites set
+  // the resume pc register (park ignores it), the stubs supply the exit id
+  // and tear the JIT frame down before calling the handler.
+  if (!parkPatches_.empty()) {
+    size_t parkStubOffset = emitter_.CurrentOffset();
+    EmitYieldTeardownTailCall(jit::kJitParkYieldExitId, true);
+    for (size_t off : parkPatches_) {
+      emitter_.PatchJccOffset(off, static_cast<int32_t>(parkStubOffset - off - 4));
+    }
+  }
+  if (!exceptionPatches_.empty()) {
+    size_t excStubOffset = emitter_.CurrentOffset();
+    EmitYieldTeardownTailCall(jit::kJitExceptionExitId, false);
+    for (size_t off : exceptionPatches_) {
+      emitter_.PatchJccOffset(off, static_cast<int32_t>(excStubOffset - off - 4));
+    }
+  }
+
   size_t nativeCodeSize = nativeCode_.size();
 #ifdef _WIN32
   void *mem = VirtualAlloc(nullptr, nativeCodeSize, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
@@ -592,10 +610,15 @@ void TraceCompiler::EmitLoopTickSlowPath(size_t loopBodyStart) {
 
 void TraceCompiler::EmitLoopTickYieldStub() {
   loopTickYieldStubOffset_ = emitter_.CurrentOffset();
+  EmitYieldTeardownTailCall(jit::kJitLoopTickYieldExitId, true);
+}
+
+void TraceCompiler::EmitYieldTeardownTailCall(uint32_t exitId, bool setResumePc) {
   // Stack is at the post-prologue state here (the slow path restored
   // everything it saved), so this mirrors the tail of EmitSideExitStubs with
-  // no stack fixup and no store commit. Resume pc = loop head; the
-  // interpreter re-runs the loop-head instruction after the slice yields.
+  // no stack fixup and no store commit. setResumePc=false keeps the branch
+  // site's pre-loaded resume pc register (the exception stub's per-node
+  // case); the other stubs use the loop head.
   const size_t resumePc = trace_.loopStartPc;
   const uint64_t codeIndex = trace_.codeIndex;
 #ifdef _WIN32
@@ -617,8 +640,10 @@ void TraceCompiler::EmitLoopTickYieldStub() {
   emitter_.EmitPopReg(X86Emitter::RBX);
   emitter_.EmitSubRegImm32(X86Emitter::RSP, 8);
   emitter_.EmitMovRegImm64(X86Emitter::RCX, codeIndex);
-  emitter_.EmitMovRegImm32(X86Emitter::RDX, resumePc);
-  emitter_.EmitMovRegImm32(X86Emitter::R8, jit::kJitLoopTickYieldExitId);
+  if (setResumePc) {
+    emitter_.EmitMovRegImm32(X86Emitter::RDX, static_cast<uint32_t>(resumePc));
+  }
+  emitter_.EmitMovRegImm32(X86Emitter::R8, exitId);
   emitter_.EmitMovRegImm32(X86Emitter::R9, trace_.loopStartPc);
   emitter_.EmitSubRegImm32(X86Emitter::RSP, 32);
   emitter_.EmitMovRegImm64(X86Emitter::RAX, reinterpret_cast<uint64_t>(JitSideExitHandler));
@@ -636,8 +661,10 @@ void TraceCompiler::EmitLoopTickYieldStub() {
   emitter_.EmitPopReg(X86Emitter::RBP);
   emitter_.EmitPopReg(X86Emitter::RBX);
   emitter_.EmitMovRegImm64(X86Emitter::RDI, codeIndex);
-  emitter_.EmitMovRegImm32(X86Emitter::RSI, resumePc);
-  emitter_.EmitMovRegImm32(X86Emitter::RDX, jit::kJitLoopTickYieldExitId);
+  if (setResumePc) {
+    emitter_.EmitMovRegImm32(X86Emitter::RSI, static_cast<uint32_t>(resumePc));
+  }
+  emitter_.EmitMovRegImm32(X86Emitter::RDX, exitId);
   emitter_.EmitMovRegImm32(X86Emitter::RCX, trace_.loopStartPc);
   emitter_.EmitMovRegImm64(X86Emitter::RAX, reinterpret_cast<uint64_t>(JitSideExitHandler));
   emitter_.EmitSubRegImm32(X86Emitter::RSP, 8);
@@ -1741,9 +1768,29 @@ void TraceCompiler::CompileCallMethodRuntime(const IrNode &node, IrRef result) {
   emitter_.EmitPopReg(X86Emitter::RCX);
   emitter_.EmitPopReg(X86Emitter::RAX);
 
-  // Check runtime status; side-exit to the interpreter (loop head) on failure.
+  // Check runtime status; three-way: 0 = ok, 2 = the callee parked (exit
+  // via the park stub - the parked continuation lives inside the callee
+  // frames), 3 = the callee raised (exit via the exception stub, which
+  // re-raises the stashed exception), anything else = guard exit.
   // The 9 pops raised rsp by 72, so the old status slot now sits at
   // rsp - (reserved + 40). Nothing between the pops and this cmp changes FLAGS.
+  // RSI = this call's resume pc (the instruction after the call): the park
+  // stub ignores it, the exception stub hands it to HandleJitSideExit so the
+  // interpreter continues past the call. RSI's live value sits in its push
+  // slot until the pops - an exit branch never returns.
+#ifdef _WIN32
+  emitter_.EmitMovRegImm32(X86Emitter::R8, static_cast<uint32_t>(node.srcPc + 1));
+#else
+  emitter_.EmitMovRegImm32(X86Emitter::RSI, static_cast<uint32_t>(node.srcPc + 1));
+#endif
+  EmitCmpDwordMemImm(X86Emitter::RSP, -(static_cast<int32_t>(reserved) + 40), jit::kJitParkStatus);
+  size_t parkPatchOffset = emitter_.CurrentOffset() + 2;
+  emitter_.EmitJcc(0x04, 0);  // JE -> park stub
+  parkPatches_.push_back(parkPatchOffset);
+  EmitCmpDwordMemImm(X86Emitter::RSP, -(static_cast<int32_t>(reserved) + 40), jit::kJitExceptionStatus);
+  size_t excPatchOffset = emitter_.CurrentOffset() + 2;
+  emitter_.EmitJcc(0x04, 0);  // JE -> exception stub
+  exceptionPatches_.push_back(excPatchOffset);
   EmitCmpDwordMemImm(X86Emitter::RSP, -(static_cast<int32_t>(reserved) + 40), 0);
   size_t patchOffset = emitter_.CurrentOffset() + 2;
   emitter_.EmitJcc(0x05, 0);  // JNZ -> side exit

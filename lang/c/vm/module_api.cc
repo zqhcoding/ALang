@@ -995,14 +995,6 @@ static void ApiRegisterObjectMethodN(LangModuleApi *api, void *objPtr, const cha
                        vm->GetCurrentColStart(), vm->GetCurrentColLen());
   }
   uint32_t nameId = vm->InternName(name);
-  {
-    VM::ContainerGuard containerGuard(*vm);
-    if (obj->attrs.Find(nameId) != nullptr) {
-      throw RuntimeError("RegisterObjectMethodN: method already registered: " + std::string(name),
-                         vm->GetCurrentFileName(), vm->GetCurrentLineno(), vm->GetCurrentColStart(),
-                         vm->GetCurrentColLen());
-    }
-  }
   std::vector<std::string> names;
   if (argNames != nullptr && argCount > 0) {
     names.reserve(static_cast<size_t>(argCount));
@@ -1014,6 +1006,11 @@ static void ApiRegisterObjectMethodN(LangModuleApi *api, void *objPtr, const cha
   obj->NoteAttrValue(nativeSlot);
   {
     VM::ContainerGuard containerGuard(*vm);
+    // No duplicate guard here: per-instance method registration is a
+    // legitimate repeated pattern (native classes register __finalize on
+    // every instance they build, and a module may re-register on the same
+    // object during re-init). Only the module-namespace registration
+    // (RegisterFunctionN) treats a duplicate name as an error.
     obj->attrs.Insert(nameId, std::move(nativeSlot));
   }
 }

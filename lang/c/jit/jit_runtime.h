@@ -1,6 +1,7 @@
 #ifndef __JIT_RUNTIME_H__
 #define __JIT_RUNTIME_H__
 
+#include "vm/exceptions.h"
 #include <atomic>
 #include <cstdint>
 #include <cstddef>
@@ -17,12 +18,6 @@ namespace jit {
 // previously bypassed it entirely).
 constexpr int64_t kJitLoopTickInterval = 4096;
 
-// Pseudo exit-id used by the back-edge yield path. Regular guard exits use
-// small sequential ids; the yield exit must be distinguishable so
-// VM::HandleJitSideExit can keep the trace cached instead of evicting it
-// (evicting on every scheduler yield would force constant re-recording).
-constexpr uint32_t kJitLoopTickYieldExitId = 0x7FFFFFFFu;
-
 // Global back-edge tick counter (defined in jit_runtime.cc): decremented by
 // the compiled check at every loop iteration; LangJitLoopTick re-arms it on
 // every slow-path entry (a counter left drained after a yield exit would
@@ -37,6 +32,37 @@ constexpr uint32_t kJitLoopTickYieldExitId = 0x7FFFFFFFu;
 // M:N shape and stay deferred (emitter surgery on both arches for a
 // best-effort yield heuristic).
 extern std::atomic<int64_t> gJitLoopTickCounter;
+
+// Fallback method-call status codes (JitCallMethodRuntime writes them; the
+// compiled three-way check dispatches on them).
+constexpr int32_t kJitParkStatus = 2;       // the callee parked (coroYieldRequested_)
+constexpr int32_t kJitExceptionStatus = 3;  // the callee raised (stashed exception)
+
+// Pseudo exit-id used by the back-edge yield path. Regular guard exits use
+// small sequential ids; the yield exit must be distinguishable so
+// VM::HandleJitSideExit can keep the trace cached instead of evicting it
+// (evicting on every scheduler yield would force constant re-recording).
+constexpr uint32_t kJitLoopTickYieldExitId = 0x7FFFFFFFu;
+
+// Pseudo exit-id for a park detected after a fallback method call: the
+// helper saw E().coroYieldRequested_ set, so the callee frames are parked
+// with the continuation pc inside them and E().frame_ points at the callee -
+// the exit path must NOT rewrite frame_->pc (that would overwrite the
+// parked continuation) and must keep the trace cached.
+constexpr uint32_t kJitParkYieldExitId = 0x7FFFFFFEu;
+
+// Pseudo exit-id for an exception raised inside a fallback method call: the
+// helper stashed the exception (the compiled trace cannot unwind C++
+// exceptions); the exit path re-raises it so the script's handlers run with
+// the callee's committed side effects executed exactly once.
+constexpr uint32_t kJitExceptionExitId = 0x7FFFFFFDu;
+
+// Stash the exception a fallback method call raised (the compiled trace
+// cannot propagate C++ exceptions). The exit stub takes it back via
+// TakeStashedJitException and re-raises it in the interpreter. Thread-local:
+// the stash and the exit stub run on the same thread.
+void StashJitException(lang::vm::Exception &&ex);
+lang::vm::Exception TakeStashedJitException();
 
 // Called from compiled trace back-edges every kJitLoopTickInterval
 // iterations. Returns nonzero when the current slice must yield (deadline

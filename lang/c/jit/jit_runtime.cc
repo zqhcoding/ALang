@@ -51,6 +51,17 @@ void JitSideExitHandler(size_t codeIndex, uint32_t pc, uint32_t exitId, uint32_t
 // N:1 model); the M:N parallel runtime replaces it with a per-scheduler-
 // thread counter.
 std::atomic<int64_t> gJitLoopTickCounter = kJitLoopTickInterval;
+
+// Exception stash for fallback method calls (see jit_runtime.h).
+static thread_local std::optional<lang::vm::Exception> gJitStashedException;
+
+void StashJitException(lang::vm::Exception &&ex) { gJitStashedException.emplace(std::move(ex)); }
+
+lang::vm::Exception TakeStashedJitException() {
+  lang::vm::Exception ex = std::move(*gJitStashedException);
+  gJitStashedException.reset();
+  return ex;
+}
 static_assert(std::atomic<int64_t>::is_always_lock_free, "the JIT emitters inline the counter's address");
 
 int64_t LangJitLoopTick(void) {
