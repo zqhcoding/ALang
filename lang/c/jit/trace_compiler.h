@@ -150,6 +150,13 @@ struct TraceCompiler {
   // Drop the JitNewObject construction pin: call LangJitReleaseObjectRef on
   // the register still holding the (masked) object pointer.
   void EmitReleaseObjectRef(X86Emitter::Reg ptrReg);
+  // Stage an object operand into dst and strip the NaN-box tag: loads from src
+  // (or from its stable push slot at [rsp + slotOff] when slotOff >= 0), then
+  // ANDs kPtrMask. Fallback method calls stage their result as raw IR_VOID
+  // slot bits (kTagObject | pointer); the recorder accepts such a raw ref as
+  // a method receiver and as the object operand of attr loads and stores, and
+  // the runtime helpers dereference it as Object* directly.
+  void StageObjectArg(X86Emitter::Reg dst, X86Emitter::Reg src, int32_t slotOff = -1);
   void CompileLoadSubscriptInt(const IrNode &node, IrRef result);
   void CompileLoadSubscriptFloat(const IrNode &node, IrRef result);
   void CompileLoadSubscriptString(const IrNode &node, IrRef result);
