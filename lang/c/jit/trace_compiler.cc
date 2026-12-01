@@ -2121,22 +2121,59 @@ void TraceCompiler::CompileNewObject(const IrNode &node, IrRef result) {
 
 void TraceCompiler::EmitReleaseObjectRef(X86Emitter::Reg ptrReg) {
   // The value register is live at this point (its last use just ran) - read
-  // it directly. One push re-aligns the call site (the compiled frame base
-  // is 16-aligned; RAX is scratch); Win64 additionally needs its 32-byte
-  // shadow space for the callee.
+  // it directly. The release call runs OUTSIDE the per-node caller-saved push
+  // sequence the other call sites use, right after an arbitrary node whose
+  // results may live in ANY caller-saved register - so this site carries the
+  // same full push/pop pair they do. A partial save (the argument register
+  // alone) lets the helper's internal register usage destroy live values:
+  // GcUnref leaves its own scratch in RDX and friends, and the trace then
+  // keeps computing with the leftovers.
   emitter_.EmitPushReg(X86Emitter::RAX);
+  emitter_.EmitPushReg(X86Emitter::RCX);
+  emitter_.EmitPushReg(X86Emitter::RDX);
+  emitter_.EmitPushReg(X86Emitter::RSI);
+  emitter_.EmitPushReg(X86Emitter::RDI);
+  emitter_.EmitPushReg(X86Emitter::R8);
+  emitter_.EmitPushReg(X86Emitter::R9);
+  emitter_.EmitPushReg(X86Emitter::R10);
+  emitter_.EmitPushReg(X86Emitter::R11);
 #ifdef _WIN32
-  emitter_.EmitSubRegImm32(X86Emitter::RSP, 0x20);
+  emitter_.EmitSubRegImm32(X86Emitter::RSP, 0x28);
   emitter_.EmitMovRegReg(X86Emitter::RCX, ptrReg);
 #else
+  emitter_.EmitSubRegImm32(X86Emitter::RSP, 0x8);
   emitter_.EmitMovRegReg(X86Emitter::RDI, ptrReg);
 #endif
   emitter_.EmitMovRegImm64(X86Emitter::RAX, reinterpret_cast<uint64_t>(LangJitReleaseObjectRef));
   emitter_.EmitCallReg(X86Emitter::RAX);
 #ifdef _WIN32
-  emitter_.EmitAddRegImm32(X86Emitter::RSP, 0x20);
+  emitter_.EmitAddRegImm32(X86Emitter::RSP, 0x28);
+#else
+  emitter_.EmitAddRegImm32(X86Emitter::RSP, 0x8);
 #endif
+  emitter_.EmitPopReg(X86Emitter::R11);
+  emitter_.EmitPopReg(X86Emitter::R10);
+  emitter_.EmitPopReg(X86Emitter::R9);
+  emitter_.EmitPopReg(X86Emitter::R8);
+  emitter_.EmitPopReg(X86Emitter::RDI);
+  emitter_.EmitPopReg(X86Emitter::RSI);
+  emitter_.EmitPopReg(X86Emitter::RDX);
+  emitter_.EmitPopReg(X86Emitter::RCX);
   emitter_.EmitPopReg(X86Emitter::RAX);
+}
+
+void TraceCompiler::StageObjectArg(X86Emitter::Reg dst, X86Emitter::Reg src, int32_t slotOff) {
+  if (slotOff >= 0) {
+    emitter_.EmitMovRegMem(dst, X86Emitter::RSP, slotOff);
+  } else {
+    emitter_.EmitMovRegReg(dst, src);
+  }
+  // Strip the NaN-box tag. R11 is emitter-reserved scratch (never an IR reg);
+  // every call site runs after the caller-saved push sequence, so R11's prior
+  // content is already stashed on the stack and dead here. A plain heap
+  // pointer passes the AND unchanged (kPtrMask covers the full pointer).
+  emitter_.EmitMovRegImm64(X86Emitter::R11, lang::vm::Slot::kPtrMask);
+  emitter_.EmitAndRegReg(dst, X86Emitter::R11);
 }
 
 void TraceCompiler::CompileLoadSubscriptInt(const IrNode &node, IrRef result) {
