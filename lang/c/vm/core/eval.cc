@@ -1094,14 +1094,18 @@ Slot VM::ApplyModuleInitializerOverride(const std::string &name, Slot slot) {
   return iter->second;
 }
 
-std::unique_lock<std::mutex> VM::LockGlobalVars() {
-  std::unique_lock<std::mutex> lock(globalVarsMutex_, std::defer_lock);
+bool VM::ModuleAttrLocksEngaged() const {
   // Parallel executors always contend for the module attrs; in single-worker
   // mode the "one thread" assumption no longer holds once a pool exec has
   // joined (module-API host threads run ALang concurrently with the main
   // drive loop), so the lock engages for the whole lifetime of any pool
   // membership. Pure single-worker runs keep the lock-free fast path.
-  if (mnParallel_ || (sched_ != nullptr && sched_->poolMembers_.load(std::memory_order_relaxed) > 0)) {
+  return mnParallel_ || (sched_ != nullptr && sched_->poolMembers_.load(std::memory_order_relaxed) > 0);
+}
+
+std::unique_lock<std::mutex> VM::LockGlobalVars() {
+  std::unique_lock<std::mutex> lock(globalVarsMutex_, std::defer_lock);
+  if (ModuleAttrLocksEngaged()) {
     lock.lock();
   }
   return lock;

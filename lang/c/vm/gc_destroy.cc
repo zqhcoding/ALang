@@ -735,6 +735,13 @@ bool GcCollector::FinalizeOrDefer(GcHeader *obj) {
   // and a recycled slot never inherits the ticket (FreeObject clears it).
   if ((obj->sweepGrace.load(std::memory_order_relaxed) & kPendingFinalizeFlag) != 0) {
     CallFinalizer(obj);
+    if (obj->refcount.load(std::memory_order_relaxed) > 0) {
+      // The completion-cascade finalizer (native form dispatched from the
+      // drain's retained-unit drop) resurrected the object: cancel the
+      // destroy like the inline path does - the next real drop owns the
+      // full cascade and the ran flag keeps it from re-running.
+      return false;
+    }
     return true;
   }
   auto *o = reinterpret_cast<Object *>(obj);
@@ -751,6 +758,21 @@ bool GcCollector::FinalizeOrDefer(GcHeader *obj) {
       // Already ran once (a resurrection cancelled that destroy); the
       // object dies now without a second dispatch.
       return true;
+    }
+    // Parallel runtime: a native finalizer runs module API calls (attr reads,
+    // fd teardown) that take the container lock, and the destroying store
+    // that dropped the last reference may hold the global-vars lock (module
+    // attr writes). Running it inline inverts the fixed container-then-globals
+    // order: this thread holds the global-vars lock and waits for the
+    // container lock while a parallel worker holds the container lock inside
+    // the method-dispatch path and waits for the global-vars lock - both
+    // wedge until the watchdog aborts. Defer to the finalize drain, which
+    // runs at mutator safe points with neither lock held; the drain's
+    // completion cascade dispatches the native finalizer through
+    // CallFinalizer below.
+    if (vm_->ModuleAttrLocksEngaged()) {
+      EnqueueFinalizeEntry(obj);
+      return false;
     }
     obj->sweepGrace.fetch_or(kFinalizeRanFlag, std::memory_order_acq_rel);
     RunNativeFinalizer(o, *found);
