@@ -215,17 +215,19 @@ static LangSlot SocketListenersFinalize(LangModuleApi *api, LangSlot *args, int 
   return api->MakeVoid();
 }
 
-// Root a listener container in the module namespace and (re)register the
-// shutdown sweep finalizer on the namespace object. Same key upserts, so the
-// repeat registration is idempotent.
+// Root a listener container in the module namespace and register the shutdown
+// sweep finalizer on the namespace object. The sweep attr's presence gates the
+// registration: RegisterObjectMethodN rejects a duplicate __finalize instead
+// of upserting, so the first listener's registry creation is the one chance
+// to register the sweep.
 static void RegisterListenerContainer(LangModuleApi *api, LangSlot container) {
   LangSlot reg = api->GetAttr(api, api->namespaceObj, kListenerRegistryKey);
   if (reg.type != LANG_SLOT_OBJECT) {
     reg = api->MakeList(api);
     api->SetAttr(api, api->namespaceObj, kListenerRegistryKey, reg);
+    api->RegisterObjectMethodN(api, api->namespaceObj, "__finalize", SocketListenersFinalize, 0, nullptr);
   }
   api->ListAppend(api, &reg, container);
-  api->RegisterObjectMethodN(api, api->namespaceObj, "__finalize", SocketListenersFinalize, 0, nullptr);
 }
 
 // Listener filter state for registry rebuild on close.
