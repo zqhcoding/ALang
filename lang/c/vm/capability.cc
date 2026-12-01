@@ -14,9 +14,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
-#include <unistd.h>
 
 #if !defined(_WIN32)
+#include <unistd.h>
 #include <pwd.h>
 #endif
 

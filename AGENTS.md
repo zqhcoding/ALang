@@ -145,6 +145,14 @@ once, silently.
   helpers must free their message buffers before throwing, or assemble the
   message as `std::string` and convert only at the throw boundary.
 - Contract details and the three consumption routes are in SPEC §22.6.
+- **`lang/api/lang_module.h` is a vendored ABI header — never edit it casually
+  (enforced)**: downstream consumers include it directly or hard-copy it and
+  run a byte-identity consistency check against their copy, so ANY in-tree
+  modification (comment, formatting, whitespace changes included) breaks
+  downstream builds. Only touch it as part of a functional ABI change that
+  requires the edit, and say so in the commit body. Document contracts and
+  behavior notes in the VM-side implementation comments
+  (`lang/c/vm/module_api.cc`) and in `reviews/issues/` tickets instead.
 
 ## Naming Conventions
 
