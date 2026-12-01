@@ -200,6 +200,12 @@ void TraceCompilerArm64::EmitLoadArgFromRegOrSpill(Arm64Emitter::Reg dst, Arm64E
   }
 }
 
+void TraceCompilerArm64::EmitLoadObjectArgFromRegOrSpill(Arm64Emitter::Reg dst, Arm64Emitter::Reg src) {
+  EmitLoadArgFromRegOrSpill(dst, src);
+  emitter_.EmitMovRegImm64(Arm64Emitter::X17, lang::vm::Slot::kPtrMask);
+  emitter_.EmitAndRegReg(dst, dst, Arm64Emitter::X17);
+}
+
 void TraceCompilerArm64::EmitReleaseObjectRef(Arm64Emitter::Reg ptrReg) {
   // The value register is live at this point (its last use just ran) - read
   // it directly, no spill window involved. Save/restore the caller-saved
@@ -1235,7 +1241,11 @@ void TraceCompilerArm64::CompileCallMethodRuntime(const IrNode &node, IrRef resu
   // After EmitSaveCallerSavedRegs the live caller-saved values (X0-X15, X18,
   // D0-D7) are spilled into the frame, so X5-X7 / X16-X17 are free scratch.
   Arm64Emitter::Reg objReg = GetGpReg(node.operandA);
-  EmitLoadArgFromRegOrSpill(Arm64Emitter::X0, objReg);
+  // The receiver ref can be a fallback call's raw result (IR_VOID slot bits
+  // with the kTagObject tag still on): a chained call like a.Make().Use()
+  // feeds this register straight into JitCallMethodRuntime, which
+  // dereferences it as Object* - strip the tag at the load.
+  EmitLoadObjectArgFromRegOrSpill(Arm64Emitter::X0, objReg);
   emitter_.EmitMovRegImm64(Arm64Emitter::X1, static_cast<uint64_t>(node.constIntVal));
   emitter_.EmitMovRegImm32(Arm64Emitter::X2, node.localIndex);
 
@@ -1352,6 +1362,10 @@ void TraceCompilerArm64::CompileCallMethodRuntime(const IrNode &node, IrRef resu
       emitter_.EmitLslRegRegImm(resultReg, resultReg, 16);
       emitter_.EmitAsrRegRegImm(resultReg, resultReg, 16);
     }
+    // IR_VOID results (the recorder's only call-result type) intentionally
+    // keep the raw slot bits in the register: the store path writes them
+    // verbatim and object consumers strip the tag at their own load sites
+    // (EmitLoadObjectArgFromRegOrSpill).
   }
 }
 
@@ -1759,8 +1773,9 @@ void TraceCompilerArm64::CompileLoadAttr(const IrNode &node, IrRef result) {
     EmitSaveCallerSavedRegs();
 
     // JitLoadAttrFloat(objPtr, flatIdx, status) -> double in D0
-    // X0 = objPtr, X1 = flatIdx, X2 = status ptr
-    EmitLoadArgFromRegOrSpill(Arm64Emitter::X0, objReg);
+    // X0 = objPtr, X1 = flatIdx, X2 = status ptr. The object ref can be a
+    // fallback call's raw result (tag still on) - strip it at the load.
+    EmitLoadObjectArgFromRegOrSpill(Arm64Emitter::X0, objReg);
     emitter_.EmitMovRegImm64(Arm64Emitter::X1, static_cast<uint64_t>(flatIdx));
     emitter_.EmitAddRegRegImm(Arm64Emitter::X2, Arm64Emitter::SP, kStatusOff);
     emitter_.EmitMovRegImm64(Arm64Emitter::X9, reinterpret_cast<uint64_t>(JitLoadAttrFloat));
@@ -1793,8 +1808,10 @@ void TraceCompilerArm64::CompileLoadAttr(const IrNode &node, IrRef result) {
   } else {
     EmitSaveCallerSavedRegs();
 
-    // JitLoadAttrInt(objPtr, flatIdx, status) -> int64 in X0
-    EmitLoadArgFromRegOrSpill(Arm64Emitter::X0, objReg);
+    // JitLoadAttrInt(objPtr, flatIdx, status) -> int64 in X0. The object ref
+    // can be a fallback call's raw result (tag still on) - strip it at the
+    // load, same as the float branch above.
+    EmitLoadObjectArgFromRegOrSpill(Arm64Emitter::X0, objReg);
     emitter_.EmitMovRegImm64(Arm64Emitter::X1, static_cast<uint64_t>(flatIdx));
     emitter_.EmitAddRegRegImm(Arm64Emitter::X2, Arm64Emitter::SP, kStatusOff);
     emitter_.EmitMovRegImm64(Arm64Emitter::X9, reinterpret_cast<uint64_t>(JitLoadAttrInt));
@@ -1833,8 +1850,10 @@ void TraceCompilerArm64::CompileStoreAttr(const IrNode &node) {
 
   if (node.operandB.type == IR_INT || node.operandB.type == IR_BOOL || node.operandB.type == IR_PTR) {
     // JitStoreAttrInt(objPtr, flatIdx, value, status)
-    // X0 = objPtr, X1 = flatIdx, X2 = value, X3 = status ptr
-    EmitLoadArgFromRegOrSpill(Arm64Emitter::X0, objReg);
+    // X0 = objPtr, X1 = flatIdx, X2 = value, X3 = status ptr. The object ref
+    // can be a fallback call's raw result (tag still on) - strip it at the
+    // load.
+    EmitLoadObjectArgFromRegOrSpill(Arm64Emitter::X0, objReg);
     emitter_.EmitMovRegImm64(Arm64Emitter::X1, static_cast<uint64_t>(flatIdx));
     // Value: operandB is in a reg that may be caller-saved (spilled).
     // Read from spill slot or reg directly into X2.
@@ -1845,8 +1864,9 @@ void TraceCompilerArm64::CompileStoreAttr(const IrNode &node) {
     emitter_.EmitBlrReg(Arm64Emitter::X9);
   } else {
     // JitStoreAttrFloat(objPtr, flatIdx, value, status)
-    // X0 = objPtr, X1 = flatIdx, D0 = value (double), X2 = status ptr
-    EmitLoadArgFromRegOrSpill(Arm64Emitter::X0, objReg);
+    // X0 = objPtr, X1 = flatIdx, D0 = value (double), X2 = status ptr. Same
+    // raw-result object operand as the int branch above.
+    EmitLoadObjectArgFromRegOrSpill(Arm64Emitter::X0, objReg);
     emitter_.EmitMovRegImm64(Arm64Emitter::X1, static_cast<uint64_t>(flatIdx));
     // Value: operandB is in a D reg that may be caller-saved (spilled).
     Arm64Emitter::DReg valDReg = GetDReg(node.operandB);

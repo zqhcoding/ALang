@@ -168,6 +168,13 @@ struct TraceCompilerArm64 {
   void EmitSaveCallerSavedRegs();
   void EmitRestoreCallerSavedRegs();
   void EmitLoadArgFromRegOrSpill(Arm64Emitter::Reg dst, Arm64Emitter::Reg src);
+  // Object-pointer variant: loads like EmitLoadArgFromRegOrSpill, then strips
+  // the NaN-box tag. Call results cross the compiled boundary as IR_VOID raw
+  // slot bits (kTagObject | pointer), and the recorder accepts a raw ref in
+  // several object-operand positions (method receiver, attr object); the
+  // runtime helpers dereference the pointer directly, so the tag must come
+  // off here. A plain heap pointer passes through the mask unchanged.
+  void EmitLoadObjectArgFromRegOrSpill(Arm64Emitter::Reg dst, Arm64Emitter::Reg src);
 
   void LoadSlotData(Arm64Emitter::Reg dst, uint32_t varIndex);
   void StoreSlotData(Arm64Emitter::Reg src, uint32_t varIndex);
