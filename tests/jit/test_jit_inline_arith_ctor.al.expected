@@ -1,0 +1,7 @@
+EXIT_CODE=0
+PASS: jit inline arithmetic and ctor args match interpreter
+Trace IR
+ADD_INT
+MUL_INT
+SUB_INT
+NEW_OBJECT

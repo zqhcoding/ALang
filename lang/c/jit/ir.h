@@ -99,6 +99,10 @@ enum JitSlotType {
   JitSlotFloat = 3,
   JitSlotString = 4,
   JitSlotObject = 5,
+  // Class (constructor callable) slots: the NewObject lowering consumes the
+  // reference and re-attaches the kTagClass encoding to the masked pointer;
+  // a global typed JitSlotClass carries a tag guard so a rebinding deopts.
+  JitSlotClass = 6,
 };
 
 struct IrRef {

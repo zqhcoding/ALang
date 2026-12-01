@@ -47,6 +47,8 @@ static uint64_t JitSlotTypeToNanTag(JitSlotType jt) {
       return Slot::kTagString;
     case JitSlotObject:
       return Slot::kTagObject;
+    case JitSlotClass:
+      return Slot::kTagClass;
     default:
       return 0;
   }
@@ -281,6 +283,15 @@ uint8_t *TraceCompiler::Compile() {
 
   EmitPrologue();
 
+  // Ref ids of the trace's constructed objects: their registers carry the
+  // construction pin that must be released at the value's last use.
+  newObjectResultIds_.clear();
+  for (size_t i = 0; i < trace_.nodes.size(); ++i) {
+    if (trace_.nodes[i].opcode == IR_NEW_OBJECT) {
+      newObjectResultIds_.insert(static_cast<uint32_t>(i));
+    }
+  }
+
   // Only traces with an internal loop (the IR_JUMP back-edge to the trace
   // head) carry the scheduler-yield tick check; straight-line traces are
   // bounded by their node count and terminate on their own.
@@ -308,6 +319,26 @@ uint8_t *TraceCompiler::Compile() {
     CompileNode(node, i);
     if (compileFailed_) {
       return nullptr;
+    }
+    // Construction-pin release: JitNewObject hands the trace a GcRef pin
+    // with no owner. At the value's last use (the register still holds the
+    // masked pointer), drop the pin - the storing path adopted its own
+    // reference and borrow-only consumers hold nothing.
+    auto releaseIfNewObjectResult = [&](const IrRef &ref) {
+      if (ref.id != 0 && newObjectResultIds_.count(ref.id) != 0) {
+        auto gpIt = lastUseGp_.find(ref.id);
+        if (gpIt != lastUseGp_.end() && gpIt->second == i) {
+          auto regIt = irRefToGpReg_.find(ref.id);
+          if (regIt != irRefToGpReg_.end()) {
+            EmitReleaseObjectRef(regIt->second);
+          }
+        }
+      }
+    };
+    releaseIfNewObjectResult(node.operandA);
+    releaseIfNewObjectResult(node.operandB);
+    for (const IrRef &ar : node.argRefs) {
+      releaseIfNewObjectResult(ar);
     }
     if (node.operandA.id != 0) {
       auto gpIt = lastUseGp_.find(node.operandA.id);
@@ -1801,6 +1832,22 @@ void TraceCompiler::CompileLoadGlobal(const IrNode &node, IrRef result) {
     emitter_.EmitShlRegImm8(resultReg, 16);
     emitter_.EmitSarRegImm8(resultReg, 16);
   } else if (result.type == IR_PTR) {
+    if (node.expectedSlotType == JitSlotClass) {
+      // Class global: guard the kTagClass encoding BEFORE masking. A global
+      // rebound to a non-class value must deopt - the masked pointer of an
+      // int slot re-tagged as kTagClass would reconstruct a garbage callable
+      // the runtime's own tag check can no longer reject. R11 is
+      // emitter-reserved scratch (never an IR reg).
+      emitter_.EmitMovRegMem(X86Emitter::R11, X86Emitter::RSP, -80);
+      emitter_.EmitShrRegImm8(X86Emitter::R11, 48);
+      emitter_.EmitCmpRegImm32(X86Emitter::R11, static_cast<int32_t>(lang::vm::Slot::kTagClass >> 48));
+      size_t classPatchOffset = emitter_.CurrentOffset() + 2;
+      emitter_.EmitJcc(0x05, 0);  // JNE -> side exit
+      guardPatches_.push_back({classPatchOffset, node.exitId});
+      if (node.exitId >= sideExitOffsets_.size()) {
+        sideExitOffsets_.resize(node.exitId + 1, 0);
+      }
+    }
     X86Emitter::Reg scratchReg = resultReg == X86Emitter::R11 ? X86Emitter::R10 : X86Emitter::R11;
     emitter_.EmitPushReg(scratchReg);
     emitter_.EmitMovRegImm64(scratchReg, lang::vm::Slot::kPtrMask);
@@ -1831,25 +1878,163 @@ void TraceCompiler::CompileNewObject(const IrNode &node, IrRef result) {
   emitter_.EmitPushReg(X86Emitter::R10);
   emitter_.EmitPushReg(X86Emitter::R11);
 
-  emitter_.EmitSubRegImm32(X86Emitter::RSP, 0x28);
-#ifdef _WIN32
+  // Reserve Win64 shadow space (32 B), a status slot (8 B), the argv buffer
+  // (initializer count * 8 B) and a result slot (8 B), kept congruent to 8
+  // modulo 16 - the same layout CompileCallMethodRuntime uses.
+  uint32_t argCount = static_cast<uint32_t>(node.argRefs.size());
+  uint32_t reserved = 0x30 + argCount * 8;
+  if (reserved % 16 == 0) {
+    reserved += 8;
+  }
+  emitter_.EmitSubRegImm32(X86Emitter::RSP, reserved);
+
+  auto PushSlotOff = [reserved](X86Emitter::Reg reg) -> int32_t {
+    int32_t idx;
+    switch (reg) {
+      case X86Emitter::RAX:
+        idx = 8;
+        break;
+      case X86Emitter::RCX:
+        idx = 7;
+        break;
+      case X86Emitter::RDX:
+        idx = 6;
+        break;
+      case X86Emitter::RSI:
+        idx = 5;
+        break;
+      case X86Emitter::RDI:
+        idx = 4;
+        break;
+      case X86Emitter::R8:
+        idx = 3;
+        break;
+      case X86Emitter::R9:
+        idx = 2;
+        break;
+      case X86Emitter::R10:
+        idx = 1;
+        break;
+      case X86Emitter::R11:
+        idx = 0;
+        break;
+      default:
+        return -1;  // not caller-saved; live value stays in the register
+    }
+    return static_cast<int32_t>(reserved) + idx * 8;
+  };
+
+  // JitNewObject(classSlotData, argCount, argValuesPtr, status)
+  // Linux SysV:  RDI=classSlotData, RSI=argCount, RDX=argValuesPtr, RCX=status
+  // Win64:       RCX=classSlotData, RDX=argCount, R8=argValuesPtr, R9=status
   X86Emitter::Reg classReg = GetGpReg(node.operandA);
-  emitter_.EmitMovRegReg(X86Emitter::RCX, classReg);
-  emitter_.EmitMovRegImm32(X86Emitter::RDX, node.constIntVal);
-  emitter_.EmitMovRegImm64(X86Emitter::R8, 0);
+  int32_t classSlotOff = PushSlotOff(classReg);
+#ifdef _WIN32
+  if (classSlotOff >= 0) {
+    emitter_.EmitMovRegMem(X86Emitter::RCX, X86Emitter::RSP, classSlotOff);
+  } else {
+    emitter_.EmitMovRegReg(X86Emitter::RCX, classReg);
+  }
+#else
+  if (classSlotOff >= 0) {
+    emitter_.EmitMovRegMem(X86Emitter::RDI, X86Emitter::RSP, classSlotOff);
+  } else {
+    emitter_.EmitMovRegReg(X86Emitter::RDI, classReg);
+  }
+#endif
+  // The class reference is a masked CallableExt pointer (IR_PTR producers
+  // strip the NaN-box tag) - re-attach kTagClass so JitNewObject's tag
+  // validation accepts the raw slot. OR is idempotent when the value still
+  // carries the tag. R10 is emitter-reserved scratch.
+  emitter_.EmitMovRegImm64(X86Emitter::R10, lang::vm::Slot::kTagClass);
+#ifdef _WIN32
+  emitter_.EmitOrRegReg(X86Emitter::RCX, X86Emitter::R10);
+#else
+  emitter_.EmitOrRegReg(X86Emitter::RDI, X86Emitter::R10);
+#endif
+
+  // Spill each initializer into the argv buffer at [rsp + 0x28 + i*8] as a
+  // raw NaN-boxed Slot data_ value (the helper adopts its own reference per
+  // bound var). Same shape as CompileCallMethodRuntime.
+  for (size_t i = 0; i < node.argRefs.size(); ++i) {
+    const IrRef &arg = node.argRefs[i];
+    int32_t argOff = 0x28 + static_cast<int32_t>(i) * 8;
+    if (arg.type == IR_FLOAT) {
+      X86Emitter::XmmReg xmm = GetXmmReg(arg);
+      EmitMovsdMemXmm(X86Emitter::RSP, argOff, xmm);
+    } else {
+      X86Emitter::Reg src = GetGpReg(arg);
+      int32_t slotOff = PushSlotOff(src);
+      if (slotOff >= 0) {
+        emitter_.EmitMovRegMem(X86Emitter::R11, X86Emitter::RSP, slotOff);
+      } else {
+        emitter_.EmitMovRegReg(X86Emitter::R11, src);
+      }
+      if (arg.type == IR_INT) {
+        // Int47 range check (same convention as CompileCallMethodRuntime):
+        // an out-of-range initializer would be silently truncated by the
+        // packing below - side exit so the interpreter constructs with full
+        // Slot::Int semantics (heap-boxed). R10 is emitter-reserved scratch.
+        emitter_.EmitMovRegReg(X86Emitter::R10, X86Emitter::R11);
+        emitter_.EmitShlRegImm8(X86Emitter::R10, 16);
+        emitter_.EmitSarRegImm8(X86Emitter::R10, 16);
+        emitter_.EmitCmpRegReg(X86Emitter::R10, X86Emitter::R11);
+        size_t rangePatchOffset = emitter_.CurrentOffset() + 2;
+        emitter_.EmitJcc(0x05, 0);  // JNE -> side exit
+        guardPatches_.push_back({rangePatchOffset, node.exitId});
+        // The check fires mid-call-setup: the 9 caller-saved pushes and the
+        // argv/status frame (reserved) are still on the stack - the
+        // side-exit stub must discard them before its register pops.
+        exitStackFixup_[node.exitId] = 9 * 8 + reserved;
+        if (node.exitId >= sideExitOffsets_.size()) {
+          sideExitOffsets_.resize(node.exitId + 1, 0);
+        }
+        emitter_.EmitShlRegImm8(X86Emitter::R11, 16);
+        emitter_.EmitShrRegImm8(X86Emitter::R11, 16);
+        emitter_.EmitMovRegImm64(X86Emitter::R10, lang::vm::Slot::kTagInt);
+        emitter_.EmitOrRegReg(X86Emitter::R11, X86Emitter::R10);
+      } else if (arg.type == IR_PTR) {
+        emitter_.EmitMovRegImm64(X86Emitter::R10, lang::vm::Slot::kTagObject);
+        emitter_.EmitOrRegReg(X86Emitter::R11, X86Emitter::R10);
+      } else {  // IR_BOOL: (3<<44) base must be ADDED, not ORed - bit 44 is
+                // already set in the base, so `or` would keep a true value at
+                // the false encoding.
+        emitter_.EmitShlRegImm8(X86Emitter::R11, 44);
+        emitter_.EmitMovRegImm64(X86Emitter::R10, 3ULL << 44);
+        emitter_.EmitAddRegReg(X86Emitter::R11, X86Emitter::R10);
+        emitter_.EmitMovRegImm64(X86Emitter::R10, lang::vm::Slot::kTagMisc);
+        emitter_.EmitOrRegReg(X86Emitter::R11, X86Emitter::R10);
+      }
+      emitter_.EmitMovMemReg(X86Emitter::RSP, argOff, X86Emitter::R11);
+    }
+  }
+
+#ifdef _WIN32
+  emitter_.EmitMovRegImm32(X86Emitter::RDX, static_cast<uint32_t>(node.constIntVal));
+  if (node.argRefs.empty()) {
+    emitter_.EmitMovRegImm64(X86Emitter::R8, 0);
+  } else {
+    emitter_.EmitLeaRegRegImm8(X86Emitter::R8, X86Emitter::RSP, 0x28);
+  }
   emitter_.EmitLeaRegRegImm8(X86Emitter::R9, X86Emitter::RSP, 0x20);
 #else
-  X86Emitter::Reg classReg = GetGpReg(node.operandA);
-  emitter_.EmitMovRegReg(X86Emitter::RDI, classReg);
-  emitter_.EmitMovRegImm32(X86Emitter::RSI, node.constIntVal);
-  emitter_.EmitMovRegImm64(X86Emitter::RDX, 0);
+  emitter_.EmitMovRegImm32(X86Emitter::RSI, static_cast<uint32_t>(node.constIntVal));
+  if (node.argRefs.empty()) {
+    emitter_.EmitMovRegImm64(X86Emitter::RDX, 0);
+  } else {
+    emitter_.EmitLeaRegRegImm8(X86Emitter::RDX, X86Emitter::RSP, 0x28);
+  }
   emitter_.EmitLeaRegRegImm8(X86Emitter::RCX, X86Emitter::RSP, 0x20);
 #endif
   emitter_.EmitMovRegImm64(X86Emitter::RAX, reinterpret_cast<uint64_t>(JitNewObject));
   emitter_.EmitCallReg(X86Emitter::RAX);
-  emitter_.EmitMovMemReg(X86Emitter::RSP, 0x20, X86Emitter::RAX);
-  emitter_.EmitAddRegImm32(X86Emitter::RSP, 0x28);
 
+  // Stage result (raw Slot data_ in RAX) into the result slot above the argv
+  // buffer; the status dword remains live at [rsp+0x20] until then.
+  emitter_.EmitMovMemReg(X86Emitter::RSP, static_cast<int32_t>(reserved) - 8, X86Emitter::RAX);
+
+  // Restore stack
+  emitter_.EmitAddRegImm32(X86Emitter::RSP, reserved);
   emitter_.EmitPopReg(X86Emitter::R11);
   emitter_.EmitPopReg(X86Emitter::R10);
   emitter_.EmitPopReg(X86Emitter::R9);
@@ -1860,8 +2045,55 @@ void TraceCompiler::CompileNewObject(const IrNode &node, IrRef result) {
   emitter_.EmitPopReg(X86Emitter::RCX);
   emitter_.EmitPopReg(X86Emitter::RAX);
 
+  // Status check (the old shape never checked - a failed construction
+  // returned a null pointer the compiled code would store as the object):
+  // side exit to the interpreter on failure, same convention as the call.
+  // The 9 pops raised rsp by 72, so the old status slot sits at
+  // rsp - (reserved + 40). Nothing between the pops and this cmp changes FLAGS.
+  EmitCmpDwordMemImm(X86Emitter::RSP, -(static_cast<int32_t>(reserved) + 40), 0);
+  size_t patchOffset = emitter_.CurrentOffset() + 2;
+  emitter_.EmitJcc(0x05, 0);  // JNZ -> side exit
+  guardPatches_.push_back({patchOffset, node.exitId});
+  if (node.exitId >= sideExitOffsets_.size()) {
+    sideExitOffsets_.resize(node.exitId + 1, 0);
+  }
+
   X86Emitter::Reg resultReg = AllocGpReg(result);
   emitter_.EmitMovRegMem(resultReg, X86Emitter::RSP, -80);
+  // JitNewObject returns the RAW constructed-object slot bits (kTagObject |
+  // pointer). Every IR_PTR producer hands consumers a masked pointer - mask
+  // here too, or a downstream attr/store helper dereferences the tag bits.
+  X86Emitter::Reg maskScratch = resultReg == X86Emitter::R11 ? X86Emitter::R10 : X86Emitter::R11;
+  emitter_.EmitPushReg(maskScratch);
+  emitter_.EmitMovRegImm64(maskScratch, lang::vm::Slot::kPtrMask);
+  emitter_.EmitAndRegReg(resultReg, maskScratch);
+  emitter_.EmitPopReg(maskScratch);
+  // Dead result (nothing consumes the constructed object in this trace):
+  // the construction pin would leak one reference per iteration - release
+  // it right here. Consumed results are released at their last-use node.
+  if (lastUseGp_.find(result.id) == lastUseGp_.end() && lastUseXmm_.find(result.id) == lastUseXmm_.end()) {
+    EmitReleaseObjectRef(resultReg);
+  }
+}
+
+void TraceCompiler::EmitReleaseObjectRef(X86Emitter::Reg ptrReg) {
+  // The value register is live at this point (its last use just ran) - read
+  // it directly. One push re-aligns the call site (the compiled frame base
+  // is 16-aligned; RAX is scratch); Win64 additionally needs its 32-byte
+  // shadow space for the callee.
+  emitter_.EmitPushReg(X86Emitter::RAX);
+#ifdef _WIN32
+  emitter_.EmitSubRegImm32(X86Emitter::RSP, 0x20);
+  emitter_.EmitMovRegReg(X86Emitter::RCX, ptrReg);
+#else
+  emitter_.EmitMovRegReg(X86Emitter::RDI, ptrReg);
+#endif
+  emitter_.EmitMovRegImm64(X86Emitter::RAX, reinterpret_cast<uint64_t>(LangJitReleaseObjectRef));
+  emitter_.EmitCallReg(X86Emitter::RAX);
+#ifdef _WIN32
+  emitter_.EmitAddRegImm32(X86Emitter::RSP, 0x20);
+#endif
+  emitter_.EmitPopReg(X86Emitter::RAX);
 }
 
 void TraceCompiler::CompileLoadSubscriptInt(const IrNode &node, IrRef result) {

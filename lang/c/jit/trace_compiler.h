@@ -6,6 +6,7 @@
 #include <vector>
 #include <cstdint>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace lang {
 namespace jit {
@@ -25,6 +26,9 @@ struct TraceCompiler {
   std::vector<X86Emitter::XmmReg> freeXmmRegs_;
   std::unordered_map<uint32_t, size_t> lastUseGp_;
   std::unordered_map<uint32_t, size_t> lastUseXmm_;
+  // Ref ids whose register carries a JitNewObject construction pin (released
+  // at the value's last use or immediately for dead results).
+  std::unordered_set<uint32_t> newObjectResultIds_;
 
 #ifdef _WIN32
   static constexpr uint32_t kMaxGpRegs = 8;  // pool excludes R15 (hoisted tag-constant reg)
@@ -136,6 +140,10 @@ struct TraceCompiler {
   void CompileCallMethodRuntime(const IrNode &node, IrRef result);
   void CompileLoadGlobal(const IrNode &node, IrRef result);
   void CompileNewObject(const IrNode &node, IrRef result);
+
+  // Drop the JitNewObject construction pin: call LangJitReleaseObjectRef on
+  // the register still holding the (masked) object pointer.
+  void EmitReleaseObjectRef(X86Emitter::Reg ptrReg);
   void CompileLoadSubscriptInt(const IrNode &node, IrRef result);
   void CompileLoadSubscriptFloat(const IrNode &node, IrRef result);
   void CompileLoadSubscriptString(const IrNode &node, IrRef result);

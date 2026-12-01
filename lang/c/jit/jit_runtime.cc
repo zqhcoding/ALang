@@ -92,6 +92,13 @@ void LangJitStoreSlotRaw(uint64_t *dst, uint64_t raw) {
   tmp.data_ = Slot::kTagMisc;
 }
 
+void LangJitReleaseObjectRef(void *obj) {
+  if (obj == nullptr) {
+    return;
+  }
+  GcUnref(reinterpret_cast<GcHeader *>(obj));
+}
+
 int64_t JitLoadSubscriptInt(int64_t entityPtr, int64_t index, int32_t *status) {
   using lang::vm::List;
   using lang::vm::Object;

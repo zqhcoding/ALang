@@ -50,6 +50,8 @@ static uint64_t JitSlotTypeToNanTag(JitSlotType jt) {
       return Slot::kTagString;
     case JitSlotObject:
       return Slot::kTagObject;
+    case JitSlotClass:
+      return Slot::kTagClass;
     default:
       return 0;
   }
@@ -198,6 +200,17 @@ void TraceCompilerArm64::EmitLoadArgFromRegOrSpill(Arm64Emitter::Reg dst, Arm64E
   }
 }
 
+void TraceCompilerArm64::EmitReleaseObjectRef(Arm64Emitter::Reg ptrReg) {
+  // The value register is live at this point (its last use just ran) - read
+  // it directly, no spill window involved. Save/restore the caller-saved
+  // pool around the helper call like every other runtime helper.
+  EmitSaveCallerSavedRegs();
+  emitter_.EmitMovRegReg(Arm64Emitter::X0, ptrReg);
+  emitter_.EmitMovRegImm64(Arm64Emitter::X9, reinterpret_cast<uint64_t>(LangJitReleaseObjectRef));
+  emitter_.EmitBlrReg(Arm64Emitter::X9);
+  EmitRestoreCallerSavedRegs();
+}
+
 void TraceCompilerArm64::LoadSlotData(Arm64Emitter::Reg dst, uint32_t varIndex) {
   emitter_.EmitLdrRegRegImm(dst, Arm64Emitter::X19, VarDataOffset(varIndex));
 }
@@ -227,7 +240,7 @@ uint8_t *TraceCompilerArm64::Compile() {
   // keeps every other fixed offset in the frame untouched.
   size_t maxArgBytes = 0;
   for (const IrNode &n : trace_.nodes) {
-    if (n.opcode == IR_CALL_METHOD_RUNTIME) {
+    if (n.opcode == IR_CALL_METHOD_RUNTIME || n.opcode == IR_NEW_OBJECT) {
       size_t bytes = n.argRefs.size() * 8;
       if (bytes > maxArgBytes) {
         maxArgBytes = bytes;
@@ -235,6 +248,15 @@ uint8_t *TraceCompilerArm64::Compile() {
     }
   }
   frameSize_ = kFrameSize + static_cast<int32_t>((maxArgBytes + 15) & ~static_cast<size_t>(15));
+
+  // Ref ids of the trace's constructed objects: their registers carry the
+  // construction pin that must be released at the value's last use.
+  newObjectResultIds_.clear();
+  for (size_t i = 0; i < trace_.nodes.size(); ++i) {
+    if (trace_.nodes[i].opcode == IR_NEW_OBJECT) {
+      newObjectResultIds_.insert(static_cast<uint32_t>(i));
+    }
+  }
 
   for (size_t i = 0; i < trace_.nodes.size(); ++i) {
     const IrNode &node = trace_.nodes[i];
@@ -315,6 +337,26 @@ uint8_t *TraceCompilerArm64::Compile() {
     CompileNode(node, i);
     if (compileFailed_) {
       return nullptr;
+    }
+    // Construction-pin release: JitNewObject hands the trace a GcRef pin
+    // with no owner. At the value's last use (the register still holds the
+    // masked pointer), drop the pin - the storing path adopted its own
+    // reference and borrow-only consumers hold nothing.
+    auto releaseIfNewObjectResult = [&](const IrRef &ref) {
+      if (ref.id != 0 && newObjectResultIds_.count(ref.id) != 0) {
+        auto gpIt = lastUseGp_.find(ref.id);
+        if (gpIt != lastUseGp_.end() && gpIt->second == i) {
+          auto regIt = irRefToGpReg_.find(ref.id);
+          if (regIt != irRefToGpReg_.end()) {
+            EmitReleaseObjectRef(regIt->second);
+          }
+        }
+      }
+    };
+    releaseIfNewObjectResult(node.operandA);
+    releaseIfNewObjectResult(node.operandB);
+    for (const IrRef &ar : node.argRefs) {
+      releaseIfNewObjectResult(ar);
     }
     if (node.operandA.id != 0) {
       auto gpIt = lastUseGp_.find(node.operandA.id);
@@ -1312,6 +1354,21 @@ void TraceCompilerArm64::CompileLoadGlobal(const IrNode &node, IrRef result) {
     emitter_.EmitLslRegRegImm(resultReg, resultReg, 16);
     emitter_.EmitAsrRegRegImm(resultReg, resultReg, 16);
   } else if (result.type == IR_PTR) {
+    if (node.expectedSlotType == JitSlotClass) {
+      // Class global: guard the kTagClass encoding BEFORE masking. A global
+      // rebound to a non-class value must deopt - the masked pointer of an
+      // int slot re-tagged as kTagClass would reconstruct a garbage callable
+      // the runtime's own tag check can no longer reject.
+      emitter_.EmitMovRegImm64(Arm64Emitter::X17, static_cast<uint64_t>(0xFFF5ULL << 48));
+      emitter_.EmitAndRegReg(Arm64Emitter::X17, resultReg, Arm64Emitter::X17);
+      emitter_.EmitCmpRegImm(Arm64Emitter::X17, 0);
+      size_t classPatchInsn = codeBuf_.size();
+      emitter_.EmitBcond(Arm64Emitter::COND_EQ, 0);
+      guardPatches_.push_back({classPatchInsn, node.exitId});
+      if (node.exitId >= sideExitOffsets_.size()) {
+        sideExitOffsets_.resize(node.exitId + 1, 0);
+      }
+    }
     emitter_.EmitMovRegImm64(Arm64Emitter::X17, lang::vm::Slot::kPtrMask);
     emitter_.EmitAndRegReg(resultReg, resultReg, Arm64Emitter::X17);
   } else if (result.type == IR_BOOL) {
@@ -1328,21 +1385,108 @@ void TraceCompilerArm64::CompileNewObject(const IrNode &node, IrRef result) {
 
   // JitNewObject(classSlotData, argCount, argValuesPtr, status)
   // X0 = classSlotData (from operandA reg), X1 = argCount (node.constIntVal),
-  // X2 = argValuesPtr (0), X3 = status ptr
+  // X2 = argValuesPtr (argv buffer; 0 when the construction has no
+  // initializers), X3 = status ptr.
   Arm64Emitter::Reg classReg = GetGpReg(node.operandA);
   EmitLoadArgFromRegOrSpill(Arm64Emitter::X0, classReg);
+  // The class reference is a masked CallableExt pointer (IR_PTR producers
+  // strip the NaN-box tag) - re-attach kTagClass so JitNewObject's tag
+  // validation accepts the raw slot. OR is idempotent when the value still
+  // carries the tag.
+  emitter_.EmitMovzRegImm16(Arm64Emitter::X17, 0xFFF5, 48);
+  emitter_.EmitOrrRegReg(Arm64Emitter::X0, Arm64Emitter::X0, Arm64Emitter::X17);
   emitter_.EmitMovRegImm32(Arm64Emitter::X1, static_cast<uint32_t>(node.constIntVal));
-  emitter_.EmitMovRegImm64(Arm64Emitter::X2, 0);
+
+  // Spill each initializer into the argv buffer at [SP, #kArgsBufBase + i*8]
+  // as a raw NaN-boxed Slot data_ value (same shape as CompileCallMethodRuntime:
+  // the helper adopts its own reference per bound var).
+  for (size_t i = 0; i < node.argRefs.size(); ++i) {
+    const IrRef &arg = node.argRefs[i];
+    int64_t off = kArgsBufBase + static_cast<int64_t>(i) * 8;
+    if (arg.type == IR_FLOAT) {
+      Arm64Emitter::DReg srcD = GetDReg(arg);
+      if (IsCallerSavedD(srcD)) {
+        emitter_.EmitLdrDRegRegImm(Arm64Emitter::D0, Arm64Emitter::SP, DSpillOff(srcD));
+      } else {
+        emitter_.EmitFmovDRegDReg(Arm64Emitter::D0, srcD);
+      }
+      emitter_.EmitStrDRegRegImm(Arm64Emitter::D0, Arm64Emitter::SP, off);
+    } else {
+      Arm64Emitter::Reg src = GetGpReg(arg);
+      EmitLoadArgFromRegOrSpill(Arm64Emitter::X6, src);
+      if (arg.type == IR_INT) {
+        // Int47 range check (same convention as CompileCallMethodRuntime): an
+        // initializer outside the inline Int47 range would be silently
+        // truncated by the packing below - side exit so the interpreter
+        // constructs with full Slot::Int semantics (heap-boxed).
+        emitter_.EmitMovRegReg(Arm64Emitter::X16, Arm64Emitter::X6);
+        emitter_.EmitLslRegRegImm(Arm64Emitter::X16, Arm64Emitter::X16, 16);
+        emitter_.EmitAsrRegRegImm(Arm64Emitter::X16, Arm64Emitter::X16, 16);
+        emitter_.EmitCmpRegReg(Arm64Emitter::X16, Arm64Emitter::X6);
+        size_t rangePatchInsn = codeBuf_.size();
+        emitter_.EmitBcond(Arm64Emitter::COND_NE, 0);
+        guardPatches_.push_back({rangePatchInsn, node.exitId});
+        if (node.exitId >= sideExitOffsets_.size()) {
+          sideExitOffsets_.resize(node.exitId + 1, 0);
+        }
+        emitter_.EmitLslRegRegImm(Arm64Emitter::X6, Arm64Emitter::X6, 16);
+        emitter_.EmitLsrRegRegImm(Arm64Emitter::X6, Arm64Emitter::X6, 16);
+        emitter_.EmitMovzRegImm16(Arm64Emitter::X17, 0xFFFC, 48);
+        emitter_.EmitOrrRegReg(Arm64Emitter::X6, Arm64Emitter::X6, Arm64Emitter::X17);
+        emitter_.EmitStrRegRegImm(Arm64Emitter::X6, Arm64Emitter::SP, off);
+      } else if (arg.type == IR_PTR) {
+        emitter_.EmitMovzRegImm16(Arm64Emitter::X17, 0xFFF1, 48);
+        emitter_.EmitOrrRegReg(Arm64Emitter::X6, Arm64Emitter::X6, Arm64Emitter::X17);
+        emitter_.EmitStrRegRegImm(Arm64Emitter::X6, Arm64Emitter::SP, off);
+      } else {  // IR_BOOL
+        emitter_.EmitCmpRegImm(Arm64Emitter::X6, 0);
+        emitter_.EmitCsetReg(Arm64Emitter::X7, Arm64Emitter::COND_NE);
+        emitter_.EmitLslRegRegImm(Arm64Emitter::X7, Arm64Emitter::X7, 44);
+        emitter_.EmitMovzRegImm16(Arm64Emitter::X16, 0xFFF3, 48);
+        emitter_.EmitAddRegReg(Arm64Emitter::X16, Arm64Emitter::X16, Arm64Emitter::X7);
+        emitter_.EmitStrRegRegImm(Arm64Emitter::X16, Arm64Emitter::SP, off);
+      }
+    }
+  }
+
+  if (node.argRefs.empty()) {
+    emitter_.EmitMovRegImm64(Arm64Emitter::X2, 0);
+  } else {
+    emitter_.EmitAddRegRegImm(Arm64Emitter::X2, Arm64Emitter::SP, kArgsBufBase);
+  }
   emitter_.EmitAddRegRegImm(Arm64Emitter::X3, Arm64Emitter::SP, kStatusOff);
   emitter_.EmitMovRegImm64(Arm64Emitter::X9, reinterpret_cast<uint64_t>(JitNewObject));
   emitter_.EmitBlrReg(Arm64Emitter::X9);
 
   emitter_.EmitStrRegRegImm(Arm64Emitter::X0, Arm64Emitter::SP, kResultOff);
 
+  // Status check (the old shape never checked - a failed construction returned
+  // a null pointer that the compiled code would store as the object): side
+  // exit to the interpreter on failure, same convention as the method call.
+  emitter_.EmitLdrWRegRegImm(Arm64Emitter::X16, Arm64Emitter::SP, kStatusOff);
+  emitter_.EmitCmpRegImm(Arm64Emitter::X16, 0);
+  size_t patchInsn = codeBuf_.size();
+  emitter_.EmitBcond(Arm64Emitter::COND_NE, 0);
+  guardPatches_.push_back({patchInsn, node.exitId});
+  if (node.exitId >= sideExitOffsets_.size()) {
+    sideExitOffsets_.resize(node.exitId + 1, 0);
+  }
+
   EmitRestoreCallerSavedRegs();
 
   Arm64Emitter::Reg resultReg = AllocGpReg(result);
   emitter_.EmitLdrRegRegImm(resultReg, Arm64Emitter::SP, kResultOff);
+  // JitNewObject returns the RAW constructed-object slot bits (kTagObject |
+  // pointer). Every IR_PTR producer hands consumers a masked pointer - mask
+  // here too, or a downstream attr/store helper dereferences the tag bits.
+  emitter_.EmitMovRegImm64(Arm64Emitter::X17, lang::vm::Slot::kPtrMask);
+  emitter_.EmitAndRegReg(resultReg, resultReg, Arm64Emitter::X17);
+  // Dead result (nothing consumes the constructed object in this trace):
+  // the construction pin would leak one reference per iteration - release
+  // it right here. Consumed results are released at their last-use node.
+  if (lastUseGp_.find(result.id) == lastUseGp_.end() && lastUseDReg_.find(result.id) == lastUseDReg_.end()) {
+    EmitReleaseObjectRef(resultReg);
+  }
 }
 
 void TraceCompilerArm64::CompileLoadSubscriptInt(const IrNode &node, IrRef result) {

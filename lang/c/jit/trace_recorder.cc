@@ -60,6 +60,11 @@ static JitSlotType SlotTypeToJitSlotType(lang::vm::SlotType slotType) {
       return JitSlotString;
     case lang::vm::SlotObject:
       return JitSlotObject;
+    // Class slots (constructor callables): the NewObject lowering consumes
+    // the reference; a class-typed global load carries its own tag guard so
+    // a later rebinding deopts instead of constructing from garbage.
+    case lang::vm::SlotClass:
+      return JitSlotClass;
     default:
       return JitSlotInvalid;
   }
@@ -646,14 +651,21 @@ bool TraceRecorder::TryInlineMethod(const compiler::Code &calleeCode, size_t cal
       case Inst_LoadLocalStoreAttrImm:
       case Inst_ReturnVal:
       case Inst_LoadAttrReturn:
+      case Inst_LoadLocalReturn:
+      case Inst_BinaryAddReturn:
       case Inst_BinaryAdd:
       case Inst_BinarySub:
       case Inst_BinaryMul:
       case Inst_BinaryDiv:
+      case Inst_BinaryAddInt:
+      case Inst_BinarySubInt:
+      case Inst_BinaryMulInt:
       case Inst_BinaryAddConst:
       case Inst_BinarySubConst:
       case Inst_BinaryMulConst:
       case Inst_BinaryDivConst:
+      case Inst_BinaryMulConstInt:
+      case Inst_BinaryDivConstInt:
         break;
       default:
         return false;
@@ -873,6 +885,7 @@ bool TraceRecorder::TryInlineMethod(const compiler::Code &calleeCode, size_t cal
         ++traceLength_;
         break;
       }
+      case Inst_BinaryAddReturn:
       case Inst_BinaryAdd:
       case Inst_BinarySub:
       case Inst_BinaryMul:
@@ -888,13 +901,13 @@ bool TraceRecorder::TryInlineMethod(const compiler::Code &calleeCode, size_t cal
         IrRef lhs = calleeStack.back();
         calleeStack.pop_back();
         IrOpcode intOp, floatOp;
-        if (inst.inst == Inst_BinaryAdd) {
+        if (inst.inst == Inst_BinaryAdd || inst.inst == Inst_BinaryAddInt || inst.inst == Inst_BinaryAddReturn) {
           intOp = IR_ADD_INT;
           floatOp = IR_ADD_FLOAT;
-        } else if (inst.inst == Inst_BinarySub) {
+        } else if (inst.inst == Inst_BinarySub || inst.inst == Inst_BinarySubInt) {
           intOp = IR_SUB_INT;
           floatOp = IR_SUB_FLOAT;
-        } else if (inst.inst == Inst_BinaryMul) {
+        } else if (inst.inst == Inst_BinaryMul || inst.inst == Inst_BinaryMulInt) {
           intOp = IR_MUL_INT;
           floatOp = IR_MUL_FLOAT;
         } else {
@@ -948,9 +961,25 @@ bool TraceRecorder::TryInlineMethod(const compiler::Code &calleeCode, size_t cal
         IrRef resultRef = NewRef(resultType);
         AddNode(op, resultType, effectiveLhs, effectiveRhs, 0, 0.0, 0, 0, 0, 0, 0, JitSlotInvalid, currentPc_,
                 startCodeIndex_);
+        if (inst.inst == Inst_BinaryAddReturn) {
+          // Fused add+return: the sum IS the callee's result.
+          PushStack(resultRef);
+          ++traceLength_;
+          return true;
+        }
         calleeStack.push_back(resultRef);
         ++traceLength_;
         break;
+      }
+      case Inst_LoadLocalReturn: {
+        uint32_t varIdx = static_cast<uint32_t>(offset);
+        auto it = calleeLocals.find(varIdx);
+        if (it == calleeLocals.end()) {
+          return false;
+        }
+        PushStack(it->second);
+        ++traceLength_;
+        return true;
       }
       case Inst_ReturnVal: {
         if (calleeStack.empty()) {
@@ -1012,7 +1041,7 @@ bool TraceRecorder::TryInlineMethod(const compiler::Code &calleeCode, size_t cal
         } else if (inst.inst == Inst_BinarySubConst) {
           intOp = IR_SUB_INT;
           floatOp = IR_SUB_FLOAT;
-        } else if (inst.inst == Inst_BinaryMulConst) {
+        } else if (inst.inst == Inst_BinaryMulConst || inst.inst == Inst_BinaryMulConstInt) {
           intOp = IR_MUL_INT;
           floatOp = IR_MUL_FLOAT;
         } else {
@@ -2759,6 +2788,10 @@ bool TraceRecorder::RecordInstructionImpl(const InstCall &inst, ssize_t offset) 
         case JitSlotObject:
           resultType = IR_PTR;
           break;
+        case JitSlotClass:
+          // Class constructor callable: the NewObject lowering consumes it.
+          resultType = IR_PTR;
+          break;
         default:
           Abort("load_global.3");
           return false;
@@ -2768,10 +2801,12 @@ bool TraceRecorder::RecordInstructionImpl(const InstCall &inst, ssize_t offset) 
       // guard (EmitIntTagGuard): a global can transition to the heap-boxed
       // kTagInt64Box encoding between trace invocations (e.g. a method call
       // stored a wide int), and the guard must deopt instead of letting the
-      // sign-extend decode misread the box pointer. Resume pc mirrors the
-      // type-guard convention (currentPc_ - 1): re-execute the load itself.
+      // sign-extend decode misread the box pointer. Class globals need one
+      // for the kTagClass guard for the same rebinding reason. Resume pc
+      // mirrors the type-guard convention (currentPc_ - 1): re-execute the
+      // load itself.
       uint32_t globalExitId = 0;
-      if (resultType == IR_INT) {
+      if (resultType == IR_INT || globalJitType == JitSlotClass) {
         globalExitId = NewSideExit(startCodeIndex_, currentPc_ > 0 ? currentPc_ - 1 : 0).exitId;
       }
       AddNode(IR_LOAD_GLOBAL, resultType, IrRef(), IrRef(), offset, 0.0, 0, 0, 0, globalExitId, 0, globalJitType,
@@ -2795,19 +2830,21 @@ bool TraceRecorder::RecordInstructionImpl(const InstCall &inst, ssize_t offset) 
         }
         argRefs.push_back(PopStack());
       }
-      // JitNewObject currently does not forward argValuesPtr (it is null),
-      // so it uses class constants for all attributes. This is correct when
-      // every initializer is a literal constant (the pushed values ARE the
-      // defaults). If any initializer is a non-constant (a variable or
-      // expression like i or i+1), the JIT would silently drop it and produce
-      // an object with default values instead of the supplied value -- abort.
+      // Reverse so argRefs[0] = initializer for flatAttrs[0] (the compiler
+      // pushes initializers in symbol order, so PopStack yields them last
+      // first - the runtime helper binds argv[i] to symbol i).
+      std::reverse(argRefs.begin(), argRefs.end());
+      // The runtime helper boxes each argv entry back into a raw Slot: every
+      // initializer ref must be a boxable value (int/float/object/bool). A
+      // void or unknown-type initializer (call result, string constant) would
+      // need a representation the spiller does not implement - fall back to
+      // the interpreter for those shapes.
       for (IrRef ref : argRefs) {
         if (ref.id >= nodes_.size()) {
           Abort("new_object.2");
           return false;
         }
-        IrOpcode op = nodes_[ref.id].opcode;
-        if (op != IR_LOAD_CONST_INT && op != IR_LOAD_CONST_FLOAT) {
+        if (ref.type != IR_INT && ref.type != IR_FLOAT && ref.type != IR_PTR && ref.type != IR_BOOL) {
           Abort("new_object.3");
           return false;
         }
@@ -2818,11 +2855,14 @@ bool TraceRecorder::RecordInstructionImpl(const InstCall &inst, ssize_t offset) 
       }
       IrRef classRef = PopStack();
       IrRef resultRef = NewRef(IR_PTR);
-      // constIntVal = argsSize so JitNewObject knows the initializer count.
-      // argValuesPtr stays 0 (null) -- JitNewObject falls through to class
-      // constants, which match the pushed defaults.
-      AddNode(IR_NEW_OBJECT, IR_PTR, classRef, IrRef(), static_cast<ssize_t>(argsSize), 0.0, 0, 0, 0, 0, 0,
-              JitSlotInvalid, currentPc_, startCodeIndex_);
+      // constIntVal = argsSize so JitNewObject knows the initializer count;
+      // argRefs spill to the argv buffer passed as argValuesPtr. The runtime
+      // helper binds argv[i] verbatim and only falls back to class constants
+      // for void entries - matching the interpreter's initArgs binding.
+      SideExit &exit = NewSideExit(startCodeIndex_, startPc_);
+      AddNode(IR_NEW_OBJECT, IR_PTR, classRef, IrRef(), static_cast<ssize_t>(argsSize), 0.0, 0, 0, 0, exit.exitId, 0,
+              JitSlotInvalid, currentPc_, startCodeIndex_)
+        .argRefs = argRefs;
       PushStack(resultRef);
       ++traceLength_;
       return true;

@@ -69,6 +69,14 @@ void JitCommitBoxedLocalAt(int64_t varsBase, int64_t localIndex, int64_t value);
 // as-is.
 void LangJitStoreSlotRaw(uint64_t *dst, uint64_t raw);
 
+// Drop one reference on an object pointer a compiled trace no longer uses:
+// JitNewObject hands the trace a construction pin (the helper's GcRef) that
+// has no owner once the value's last consumer ran - the storing path adopts
+// its own reference, and borrow-only consumers hold nothing. The compiled
+// code emits a call to this at the constructed value's last-use node (or
+// immediately when the result is dead), balancing the construction pin.
+void LangJitReleaseObjectRef(void *obj);
+
 int64_t JitLoadSubscriptInt(int64_t entityPtr, int64_t index, int32_t *status);
 double JitLoadSubscriptFloat(int64_t entityPtr, int64_t index, int64_t *status);
 
