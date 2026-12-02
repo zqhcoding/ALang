@@ -4307,7 +4307,7 @@ Inheritance: `Exception -> ArithmeticError -> ZeroDivisionError`. `type(e).name`
 
 | Message | Trigger |
 |---|---|
-| `object has no attribute '<name>'` | the object has no such attribute |
+| `class '<class>' has no attribute '<name>'` | the object has no such attribute (the message names the receiver's class) |
 | `class '<name>' has no method '<method>'` | the class has no such method |
 | `unknown string/list/dict/set/bytes method '<name>'` | the built-in type has no such method |
 | `'<snake_case>' is incorrect, use '<camelCase>'` | a snake_case method name was rejected |

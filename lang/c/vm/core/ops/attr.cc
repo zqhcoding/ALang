@@ -538,7 +538,8 @@ void VM::InstLoadAttr(ssize_t offset) {
   }
 
   throw AttributeError(
-    al::AppendSuggestion("object has no attribute '" + attrName + "'", SuggestAttrName(obj, attrName)),
+    al::AppendSuggestion("class '" + codes_[obj->classCodeIndex].name + "' has no attribute '" + attrName + "'",
+                         SuggestAttrName(obj, attrName)),
     GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
 }
 

@@ -3698,8 +3698,9 @@ Slot VM::IntrAttr(size_t argsSize, size_t posCount, size_t kwPairCount, const Sl
         } else if (argsSize == 3) {
           resultSlot = CurrentStack()[CurrentStack().Size() - argsSize + 2];
         } else {
-          AttributeError ex(std::string("object has no attribute '") + attrName + "'", GetCurrentFileName(),
-                            GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+          AttributeError ex(
+            std::string("class '") + codes_[o->classCodeIndex].name + "' has no attribute '" + attrName + "'",
+            GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
           throw ex;
         }
       } else {
@@ -3758,8 +3759,9 @@ Slot VM::IntrAttr(size_t argsSize, size_t posCount, size_t kwPairCount, const Sl
         // is rejected rather than silently succeeding on internal state.
         CheckPrivateAccess(o, attrName);
         if (!DelObjectAttr(o, attrName)) {
-          AttributeError ex(std::string("object has no attribute '") + attrName + "'", GetCurrentFileName(),
-                            GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+          AttributeError ex(
+            std::string("class '") + codes_[o->classCodeIndex].name + "' has no attribute '" + attrName + "'",
+            GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
           throw ex;
         }
       } else {

@@ -4313,7 +4313,7 @@ int("abc")                   # 抛 ValueError（无法转换为整数）
 
 | 消息 | 触发场景 |
 |---|---|
-| `object has no attribute '<name>'` | 对象无此属性 |
+| `class '<class>' has no attribute '<name>'` | 对象无此属性（消息写明接收者的类名） |
 | `class '<name>' has no method '<method>'` | 类无此方法 |
 | `unknown string/list/dict/set/bytes method '<name>'` | 内置类型方法不存在 |
 | `'<snake_case>' is incorrect, use '<camelCase>'` | snake_case 方法名被拒绝 |
