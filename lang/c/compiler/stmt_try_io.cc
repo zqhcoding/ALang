@@ -117,8 +117,11 @@ bool Compiler::CompileTry(StmtConstPtr stmt) {
   const size_t handlerCount = catchCount + (hasFinally ? 1 : 0);
 
   // Track this try for return/break/continue exits (see EnclosingTry).
-  enclosingTries_.push_back(EnclosingTry{
-    .tryStmt = stmt, .handlerCount = handlerCount, .activeHandlers = handlerCount, .hasFinally = hasFinally});
+  enclosingTries_.push_back(EnclosingTry{.tryStmt = stmt,
+                                         .handlerCount = handlerCount,
+                                         .activeHandlers = handlerCount,
+                                         .hasFinally = hasFinally,
+                                         .seq = trySeqCounter_++});
 
   // Compute catch variable symbol indices upfront
   std::vector<ssize_t> catchVarIndices(catchCount, -1);
@@ -231,25 +234,36 @@ bool Compiler::CompileTry(StmtConstPtr stmt) {
                       .colLen = tryColLen});
     }
 
-    // Handler bookkeeping for the catch path: when the VM routes an exception
-    // to this catch clause, the search has already popped THIS clause's
-    // handler, but the outer siblings (catch_{ci+1} .. catch_{catchCount-1})
-    // and the finally handler are still live on the VM handler stack. Widen
-    // tryDepth_ by that count so return/break/continue inside the catch body
-    // emit the matching Inst_TryExit instructions. Without this, leaving the
-    // catch body via return/break/continue leaks those handlers and a later
-    // unrelated exception is routed to the stale handler's catchPc inside a
-    // foreign frame (garbage bytecode execution / crash).
-    const size_t liveOuterHandlers = (catchCount - 1 - ci) + (hasFinally ? 1 : 0);
-    enclosingTries_.back().activeHandlers = liveOuterHandlers;
+    // Handler bookkeeping for the catch path: once the type check passed and
+    // the exception was stored, the sibling catch clauses must not see any
+    // exception thrown by THIS catch body - an exception raised in the body
+    // leaves the whole try statement (the finally handler, still armed, runs
+    // its landing pad and the exception propagates past the siblings). Pop
+    // the sibling handlers here, at catch-body entry, after the rethrow
+    // branch (the JumpFalse target above still reaches its Throw with the
+    // siblings armed, so the next clause gets its chance first).
+    // With the siblings popped, return/break/continue inside the catch body
+    // only need to pop the finally handler (tracked in activeHandlers).
+    for (size_t p = 0; p < catchCount - 1 - ci; ++p) {
+      AddInstruction(
+        {.inst = Inst_TryExit, .offset = 0, .lineno = tryLineno, .colStart = stmt->columnStart, .colLen = tryColLen});
+    }
+    enclosingTries_.back().activeHandlers = hasFinally ? 1 : 0;
     const size_t savedTryDepthAtCatch = tryDepth_;
-    tryDepth_ = savedTryDepthAtCatch + liveOuterHandlers;
+    tryDepth_ = savedTryDepthAtCatch + (hasFinally ? 1 : 0);
     for (size_t i = 0; i < tryStmt.catchBodyLens[ci]; ++i) {
       CallStmtHandler(tryStmt.catchBodies[ci][i]);
     }
 
-    // Inline finally (catch path)
+    // Inline finally (catch path, normal completion of the catch body): the
+    // finally handler is the only one of this try still armed - pop it before
+    // the copy so the copy runs with nothing of this try armed. A throw from
+    // inside the copy then propagates without re-entering this try's finally
+    // landing pad (no double execution), and an exit statement inside the
+    // copy pops only the outer tries' handlers.
     if (hasFinally) {
+      AddInstruction(
+        {.inst = Inst_TryExit, .offset = 0, .lineno = tryLineno, .colStart = stmt->columnStart, .colLen = tryColLen});
       enclosingTries_.back().activeHandlers = 0;
       for (size_t i = 0; i < tryStmt.finallyLen; ++i) {
         ++finallyBodyDepth_;
@@ -259,12 +273,8 @@ bool Compiler::CompileTry(StmtConstPtr stmt) {
     }
     tryDepth_ = savedTryDepthAtCatch;
 
-    // Pop remaining handlers: catch_{ci+1} ... catch_{catchCount-1} + finally
-    size_t outerPops = (catchCount - 1 - ci) + (hasFinally ? 1 : 0);
-    for (size_t p = 0; p < outerPops; ++p) {
-      AddInstruction(
-        {.inst = Inst_TryExit, .offset = 0, .lineno = tryLineno, .colStart = stmt->columnStart, .colLen = tryColLen});
-    }
+    // All of this try's handlers were popped on this path (siblings at catch
+    // entry, the finally before its inline copy): nothing left to pop.
     catchEndJumps.push_back(CurrentCode().insts.size());
     AddInstruction(
       {.inst = Inst_Jump, .offset = 0, .lineno = tryLineno, .colStart = stmt->columnStart, .colLen = tryColLen});

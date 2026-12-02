@@ -1122,9 +1122,16 @@ bool Compiler::CompileReturn(StmtConstPtr stmt) {
   // finally could double their side effects. Only deferred when some
   // enclosing try actually has a finally to run.
   auto &insts = CurrentCode().insts;
+  // A walk that starts with an empty handled-set owns this exit path: the
+  // set accumulates every layer the walk (and any exit statement compiled
+  // inside its finally copies) leaves behind, and is cleared when the
+  // outermost walk finishes so lexically later exits process every layer
+  // fresh. A walk that starts inside a finally copy inherits the outer
+  // walk's set and leaves it in place.
+  const bool exitWalkFresh = exitHandledSeqs_.empty();
   bool anyFinallyToRun = false;
-  for (auto it = enclosingTries_.rbegin(); it != enclosingTries_.rend(); ++it) {
-    if (it->hasFinally && it->activeHandlers > 0) {
+  for (const auto &layer : enclosingTries_) {
+    if (layer.hasFinally && !TryLayerHandled(layer.seq) && layer.activeHandlers > 0) {
       anyFinallyToRun = true;
       break;
     }
@@ -1143,7 +1150,16 @@ bool Compiler::CompileReturn(StmtConstPtr stmt) {
   // need the full count again. Inside the copy the count is zero, so a
   // return there neither re-inlines this try's finally nor pops its handlers
   // again (a return inside finally overrides the pending one).
+  // Layers already exited on this path (this return itself sits inside such
+  // a finally copy) are skipped: their handlers were popped and their
+  // finally ran before this statement's bytecode executes - re-processing
+  // them would inline the body twice and emit handler pops for a segment of
+  // the VM handler stack that no longer holds them.
   for (auto it = enclosingTries_.rbegin(); it != enclosingTries_.rend(); ++it) {
+    if (TryLayerHandled(it->seq)) {
+      continue;
+    }
+    exitHandledSeqs_.push_back(it->seq);
     const size_t liveHandlers = it->activeHandlers;
     for (size_t i = 0; i < liveHandlers; ++i) {
       AddInstruction(
@@ -1159,6 +1175,9 @@ bool Compiler::CompileReturn(StmtConstPtr stmt) {
       }
       it->activeHandlers = liveHandlers;
     }
+  }
+  if (exitWalkFresh) {
+    exitHandledSeqs_.clear();
   }
   if (deferredLocalIndex != -1) {
     AddInstruction({.inst = Inst_LoadLocal,
@@ -1275,6 +1294,15 @@ bool Compiler::CompileGraph(StmtConstPtr stmt) {
 
   // Graph body.
   LOG_D << "graph body len: " << graphStmt.len;
+  // Frame boundary for exception-handler bookkeeping (same rule as the
+  // function boundary below): a graph compiled inside a try body must not
+  // inherit the outer frame's live-handler state, or the graph's return
+  // would emit TryExit instructions for the OUTER frame's handlers and
+  // inline the outer frame's finally bodies into the graph's bytecode.
+  size_t savedGraphTryDepth = tryDepth_;
+  tryDepth_ = 0;
+  std::vector<EnclosingTry> savedGraphEnclosingTries = std::move(enclosingTries_);
+  enclosingTries_.clear();
   lastInst_ = {.inst = Inst_End, .offset = 0, .lineno = 0, .colStart = 0, .colLen = 0};
   // Top-level-statement-based check (see CompileFunction): a return buried in
   // an if/while body is not a graph-wide exit.
@@ -1285,6 +1313,8 @@ bool Compiler::CompileGraph(StmtConstPtr stmt) {
     CallStmtHandler(stmt);
     LOG_D << "graph body[" << i << "]: " << ToString(stmt);
   }
+  tryDepth_ = savedGraphTryDepth;
+  enclosingTries_ = std::move(savedGraphEnclosingTries);
   // Make extra return if no explicit return.
   if (!graphEndsWithReturn) {
     InstCall ret = {.inst = Inst_ReturnVal,

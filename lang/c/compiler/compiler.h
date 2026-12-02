@@ -1056,8 +1056,35 @@ class Compiler {
     size_t handlerCount;    // handlers this try pushes (catches + finally)
     size_t activeHandlers;  // handlers still live at the current compile position
     bool hasFinally;
+    // Identity within the compile unit, monotonic in push order. The exit
+    // walk records the seqs of the layers it has already left on the current
+    // exit path (exitHandledSeqs_) so an exit statement compiled INSIDE a
+    // finally copy - return/break/continue re-entering the walk - skips
+    // them: their handlers were already popped and their finally body
+    // already inlined, and re-processing would inline the body twice and
+    // emit handler pops for a segment of the VM handler stack that no
+    // longer holds them. Tries compiled inside the copy get fresh seqs and
+    // stay fully live for the nested walk.
+    size_t seq{0};
   };
   std::vector<EnclosingTry> enclosingTries_;
+
+  // Monotonic source of EnclosingTry::seq values.
+  size_t trySeqCounter_{0};
+  // Seqs of the enclosing-try layers already exited on the current exit
+  // path (see EnclosingTry::seq). The walk pushes a seq before compiling
+  // the layer's finally copy and pops it afterwards, so lexically later
+  // exit statements process every layer fresh.
+  std::vector<size_t> exitHandledSeqs_;
+
+  bool TryLayerHandled(size_t seq) const {
+    for (const size_t handled : exitHandledSeqs_) {
+      if (handled == seq) {
+        return true;
+      }
+    }
+    return false;
+  }
 
   // For each nested loop (parallel to pendingBreakJumps_), the number of
   // enclosingTries_ entries that existed when the loop was entered.

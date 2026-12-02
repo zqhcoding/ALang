@@ -954,8 +954,15 @@ bool Compiler::CompileBreak(StmtConstPtr stmt) {
                                  "break statement not inside a loop");
   }
   const size_t loopEntryDepth = loopTryDepths_.back();
+  // Path-scoped handled-set semantics: see CompileReturn. A break compiled
+  // inside a finally copy skips the layers that path already left.
+  const bool exitWalkFresh = exitHandledSeqs_.empty();
   for (size_t ti = enclosingTries_.size(); ti-- > loopEntryDepth;) {
     EnclosingTry &layer = enclosingTries_[ti];
+    if (TryLayerHandled(layer.seq)) {
+      continue;
+    }
+    exitHandledSeqs_.push_back(layer.seq);
     const size_t liveHandlers = layer.activeHandlers;
     for (size_t i = 0; i < liveHandlers; ++i) {
       AddInstruction(
@@ -971,6 +978,9 @@ bool Compiler::CompileBreak(StmtConstPtr stmt) {
       }
       layer.activeHandlers = liveHandlers;
     }
+  }
+  if (exitWalkFresh) {
+    exitHandledSeqs_.clear();
   }
   // Generate jump to loop exit
   // The actual jump target will be patched by the enclosing loop (while/for)
@@ -1010,8 +1020,14 @@ bool Compiler::CompileContinue(StmtConstPtr stmt) {
                                  "continue statement not inside a loop");
   }
   const size_t loopEntryDepth = loopTryDepths_.back();
+  // Path-scoped handled-set semantics: see CompileReturn.
+  const bool exitWalkFresh = exitHandledSeqs_.empty();
   for (size_t ti = enclosingTries_.size(); ti-- > loopEntryDepth;) {
     EnclosingTry &layer = enclosingTries_[ti];
+    if (TryLayerHandled(layer.seq)) {
+      continue;
+    }
+    exitHandledSeqs_.push_back(layer.seq);
     const size_t liveHandlers = layer.activeHandlers;
     for (size_t i = 0; i < liveHandlers; ++i) {
       AddInstruction(
@@ -1027,6 +1043,9 @@ bool Compiler::CompileContinue(StmtConstPtr stmt) {
       }
       layer.activeHandlers = liveHandlers;
     }
+  }
+  if (exitWalkFresh) {
+    exitHandledSeqs_.clear();
   }
   // Generate jump to loop condition/increment
   // The actual jump target will be patched by the enclosing loop (while/for)
