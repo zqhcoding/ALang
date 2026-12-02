@@ -3,7 +3,7 @@
 - **分类**: VM 融合指令（返回路径）
 - **风险**: 高（闭包变量悬垂/UAF；模块级 `return 局部变量` 后代码继续执行；返回注解检查被跳过）
 - **日期**: 2026-11-30
-- **状态**: tofix（2026-11-30，读码发现；P1 批次）
+- **状态**: resolved（2026-12-02，提交 6a6bbd2c：BinaryAddReturn 补 CloseUpvaluesForFrame/FinishGraph/返回类型检查（镜像 InstReturnVal 慢路径语义与顺序）；LoadLocalReturn 模块级分支补 pc=instsCount 停机与同型检查；两个融合 return 的函数帧路径统一走注解校验 + FinishGraph + upvalue 关闭。A/B 实证：旧二进制闭包跨调用别名（p1.get() 读到 p2 的写值 2）、模块级 `return total` 后继续打印、注解融合 return 静默返回错型值；修复后三者全拒。守卫 tests/functions/test_return_upvalue_close.al（经模块 holder 逃逸闭包 + 双局部相加保持 BinaryAddReturn 形态——`n + 0` 会被编译器折叠成 BinaryAddConst 使融合不发生）、tests/control_flow/test_module_return_local.al + .expected（//EXIT_CODE=0，期望零输出）、tests/type_annot/test_fused_return_type_check.al（动态来源值绕过编译期推断）。焦点回归 7 类三模式轮全绿）
 
 ## 现象
 
