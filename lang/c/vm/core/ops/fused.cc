@@ -856,14 +856,29 @@ void VM::InstLoadLocalReturn(ssize_t offset) {
   }
 
   // Module-level return (E().frameDepth_ == 1): push to CurrentStack for dispatch loop.
+  // Set pc to instsCount so a return in the middle of the module bytecode stops
+  // execution instead of running on past the return (mirrors InstReturnVal).
   if (E().frameDepth_ == 1) {
+    E().frame_->pc = E().frame_->instsCount;
     CurrentStack().EmplaceBack(std::move(ret));
     E().moduleReturnedFlag_ = true;
     return;
   }
 
+  // Same contract as InstReturnVal's slow path: return-type annotations are
+  // checked and graphs are finalized before the frame goes away.
+  const auto &returnCode = codes_[E().frame_->code];
+  if (!returnCode.returnType.empty()) {
+    SlotType expectedType = GetSlotTypeFromName(returnCode.returnType);
+    if (expectedType != SlotInvalid && expectedType != SlotVoid && ret.Type() != expectedType) {
+      throw TypeError("return type mismatch, function '" + returnCode.name + "' expects '" + returnCode.returnType +
+                        "' but got '" + GetSlotTypeStr(ret) + "'.",
+                      GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
+  }
   auto &prevFrame = E().frameStack_[E().frameDepth_ - 2];
   prevFrame.slots.EmplaceBack(std::move(ret));
+  FinishGraph(E().frameStack_[E().frameDepth_ - 1]);
   if (E().openUpvalues_ != nullptr) {
     CloseUpvaluesForFrame(E().frame_);
   }
@@ -904,8 +919,26 @@ void VM::InstBinaryAddReturn(ssize_t offset) {
     return;
   }
 
+  // Same contract as InstReturnVal's slow path: return-type annotations are
+  // checked, graphs are finalized and open upvalues are closed before the
+  // frame goes away (a closure captured this frame's slots - leaving them
+  // open points the upvalue at a popped frame).
+  const auto &returnCode = codes_[E().frame_->code];
+  if (!returnCode.returnType.empty()) {
+    SlotType expectedType = GetSlotTypeFromName(returnCode.returnType);
+    Slot &retSlot = CurrentStack().Back();
+    if (expectedType != SlotInvalid && expectedType != SlotVoid && retSlot.Type() != expectedType) {
+      throw TypeError("return type mismatch, function '" + returnCode.name + "' expects '" + returnCode.returnType +
+                        "' but got '" + GetSlotTypeStr(retSlot) + "'.",
+                      GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
+  }
   auto &prevFrame = E().frameStack_[E().frameDepth_ - 2];
   prevFrame.slots.EmplaceBack(std::move(CurrentStack().Back()));
+  FinishGraph(E().frameStack_[E().frameDepth_ - 1]);
+  if (E().openUpvalues_ != nullptr) {
+    CloseUpvaluesForFrame(E().frame_);
+  }
   PopFrame();
   E().frame_ = &E().frameStack_[E().frameDepth_ - 1];
   E().AnchorIP();
