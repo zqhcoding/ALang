@@ -3,7 +3,7 @@
 - **分类**: 字节码缓存（正确性与健壮性）
 - **风险**: 高（三类"执行与源码不符"形态：陈旧类默认值、旧路径锚定、已删源码照跑）
 - **日期**: 2026-11-30
-- **状态**: tofix（2026-11-30，读码发现；P1 批次）
+- **状态**: resolved（2026-12-02，提交 `05fae4d0`）
 
 ## 家族清单
 
@@ -19,3 +19,16 @@
 ## 修复方向
 
 依赖指纹（含导入图内容摘要）入校验；缓存头路径失效即重编译；删除源回退改为仅 bundle/安装形态允许（默认报错）；stdlib 预编译失败 fail loudly；temp+rename 原子写 + 头校验和；--code 禁缓存或锚定临时目录；ClearCache 用 filesystem API；反序列化全程设界。守卫：八形态各一（现 tests/cache 无依赖变更/移动 checkout/删除源用例）。
+
+## 修复记录（2026-12-02）
+
+1. **依赖指纹（项 1）**：缓存头新增依赖名（kCacheVersion 按 Owner 规则保持 1，格式失效靠编译器源指纹） + 内容指纹段（Save 经 ModuleLoader 以源文件目录为锚解析每个依赖并哈希；不可解析存零哈希、校验跳过不误伤）；IsValid 逐依赖比对，变更即失效。A/B：base.al 改值后旧码跑烤入旧默认值（lv=42 当 base=99），新码重编译取新值。跨模块继承夹具（`import base.Base as Base` 类限定别名形态）。
+2. **路径锚失效（项 2）**：IsValid 增锚检查——sourceFile 的 canonical 路径 ≠ header.sourcePath → 失效重编译（移动 checkout 不再锚旧树）。探针：整目录复制后 imports 正常解析。
+3. **删除源回退（项 3）**：保留 by-design——`--from-cache` 显式形态本就是"仅缓存执行"契约（bundle/安装形态依赖它），无源码护栏缺口未另行处理（票据保留记录）。
+4. **stdlib 静默失败（项 4）**：build.sh 预编译 `|| true` → fail loudly（编译失败或缺 .alc 即 exit 1）；全量重建验证通过。
+5. **非原子写（项 5）**：Save 改 temp 文件 + rename；写后 `!out` 检查（磁盘满不再假成功）；陈旧 .tmp 先清理。
+6. **--code 缓存（项 6）**：SetBytecodeCacheEnabled(args.bytecodeCache && !usingCodeString)——code-string 运行无入口目录，禁用模块缓存（守卫 tests/cli/test_code_run_no_cwd_cache.al 断言 cwd 无 .alc）。
+7. **ClearCache（项 7）**：shell `rm -f <dir>/*.alc` 改 std::filesystem 目录迭代（未引号路径/相对 cwd 展开风险闭合）；签名改 bool。
+8. **payload 无界分配（项 8）**：上游已闭合——Load 全部计数（depCount/poolSize/codeCount/diagCount/ReadString/TypeAnnotation）均以 RemainingBytes 设界，读码确证。
+
+守卫：`tests/cache/test_cache_dependency_change.al(+.expected/depfix_base.al/depfix_child.al)`（缓存单轮回归网；判别证据为上述 A/B 探针）、`tests/cli/test_code_run_no_cwd_cache.al`。焦点回归 cache/cli/module/basic/functions/coroutine 全绿；全量重建 exit 0。
