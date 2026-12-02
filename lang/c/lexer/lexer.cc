@@ -23,6 +23,7 @@
 
 #include "common/common.h"
 #include "common/diagnostic.h"
+#include "common/env_limits.h"
 #include "common/logger.h"
 
 namespace lang {
@@ -97,11 +98,18 @@ const Token MakeIndentFinishToken() {
 }  // namespace
 
 const Token Lexer::NextToken() {
+  // Drain queued phony } tokens from a multi-level indent close before any
+  // further content: one phony per closed level, in close order.
+  if (supportIndent_ && pendingIndentCloses_ > 0) {
+    --pendingIndentCloses_;
+    return MakeIndentFinishToken();
+  }
   // Skip blank line.
   while (IsLineEnd()) {
     if (eof_) {
       // Support indent feature. Handle the last line.
       if (supportIndent_ && !indents_.empty()) {
+        pendingIndentCloses_ = indents_.size() - 1;
         indents_.clear();
         return MakeIndentFinishToken();
       }
@@ -163,6 +171,23 @@ const std::vector<Token> &Lexer::Tokens() {
 }
 
 void Lexer::ExpandFString(const Token &fstrToken) {
+  // Every nesting level builds a sub-Lexer whose ExpandFString recursion
+  // runs on the native stack; without a ceiling a deeply nested
+  // interpolation chain overflows it with no diagnostic. The limit shares
+  // the parser's AL_PARSE_DEPTH knob.
+  static const int kMaxFStringNesting = static_cast<int>(ResolveEnvLimit("AL_PARSE_DEPTH", 1000));
+  static thread_local int tFStringNesting = 0;
+  if (tFStringNesting >= kMaxFStringNesting) {
+    frontend::RaiseFrontendFatal(
+      filename_, fstrToken.lineStart, fstrToken.columnStart, 1,
+      "f-string interpolation nesting too deep (limit " + std::to_string(kMaxFStringNesting) + ")");
+  }
+  ++tFStringNesting;
+  struct NestGuard {
+    NestGuard() = default;
+    ~NestGuard() { --tFStringNesting; }
+  } nestGuard;
+
   // Expand f-string into: str1 + expr1 + str2 + expr2 + ...
   // Example: %"Hello {name}, age={age}" -> "Hello " + name + ", age=" + age
   // Supports {{ -> literal {, }} -> literal }
@@ -305,23 +330,31 @@ void Lexer::ExpandFString(const Token &fstrToken) {
         // Try verbatim first; on a rejection retry the unescaped reading.
         std::string wrapped = "fstr(" + expr + ")";
         std::vector<Token> exprTokens;
-        bool exprLexed = false;
         {
-          // The probe attempt must not print its rejection: a swallowed
-          // diagnostic would pollute CLI output with an error for code that
-          // compiles. Collect into a throwaway sink instead.
-          frontend::DiagnosticSink probeSink;
-          frontend::FrontendDiagGuard diagGuard{&probeSink};
-          try {
-            Lexer tryLexer(wrapped.c_str());
-            exprTokens = tryLexer.Tokens();
-            exprLexed = true;
-          } catch (const frontend::FrontendFatal &) {
-            exprLexed = false;
+          // Probe the reading choice on this level's syntax only: raw
+          // f-string mode keeps a nested interpolation from re-entering the
+          // expansion recursion (a probe that descends would branch the
+          // probe/real tree per level - exponential re-lexing for a deep
+          // chain). The real lex below expands nested f-strings and carries
+          // the nesting-depth cap. The probe must not print its rejection: a
+          // swallowed diagnostic would pollute CLI output with an error for
+          // code that compiles.
+          bool exprLexed = false;
+          {
+            frontend::DiagnosticSink probeSink;
+            frontend::FrontendDiagGuard diagGuard{&probeSink};
+            try {
+              Lexer tryLexer(wrapped.c_str());
+              tryLexer.SetKeepFStringRaw(true);
+              (void)tryLexer.Tokens();
+              exprLexed = true;
+            } catch (const frontend::FrontendFatal &) {
+              exprLexed = false;
+            }
           }
-        }
-        if (!exprLexed) {
-          wrapped = "fstr(" + UnescapeFStringExpressionQuotes(expr) + ")";
+          if (!exprLexed) {
+            wrapped = "fstr(" + UnescapeFStringExpressionQuotes(expr) + ")";
+          }
           Lexer exprLexer(wrapped.c_str());
           exprTokens = exprLexer.Tokens();
         }
@@ -397,6 +430,9 @@ bool Lexer::HandleNewLineIndent() {
     LOG_D << "No indent at all, column_: " << column_;
   } else if (column_ == 0 && !indents_.empty()) {  // No indent, but
                                                    // there're previous indents.
+    // Module-level line: close every open block, one phony } each (the
+    // first returns through this call, the rest drain at NextToken).
+    pendingIndentCloses_ += indents_.size() - 1;
     indents_.clear();
     LOG_D << "Block end, column_: " << column_;
     return true;
@@ -418,7 +454,21 @@ bool Lexer::HandleNewLineIndent() {
     LOG_D << "lastIndentLen: " << lastIndentLen << ", currentIndentLen: " << currentIndentLen
           << ", column_: " << column_;
     if (lastIndentLen > currentIndentLen) {  // Block end.
+      // Close EVERY open level wider than this line's indent - the old
+      // single-pop left a multi-level dedent's line attached one block too
+      // deep. After closing, the remaining stack top must EQUAL this
+      // line's width: a width between two open levels (a 3-space line with
+      // 2- and 4-space blocks open) matches no block and used to be
+      // accepted silently with the statement landing in the wrong block.
       indents_.pop_back();
+      while (!indents_.empty() && indents_.back().size() > currentIndentLen) {
+        indents_.pop_back();
+        ++pendingIndentCloses_;
+      }
+      if (!indents_.empty() && indents_.back().size() != currentIndentLen) {
+        frontend::RaiseFrontendFatal(filename_, lineno_, 0, static_cast<int>(currentIndentLen),
+                                     "unindent does not match any outer indentation level");
+      }
       LOG_D << "Block end, " << lastIndentLen << ", " << currentIndentLen << ", column_: " << column_;
       return true;
     } else if (lastIndentLen < currentIndentLen) {  // New block.
@@ -428,6 +478,12 @@ bool Lexer::HandleNewLineIndent() {
         if (currentTok.IsIndentBlockStart()) {
           LOG_D << "New block start, " << lastIndentLen << ", " << currentIndentLen << ", column_: " << column_;
           indents_.emplace_back(std::move(indent));
+        } else {
+          // A line deeper than the current block with no block-opener
+          // before it: the extra indent registers nothing and the
+          // statement would silently join the current block.
+          frontend::RaiseFrontendFatal(filename_, lineno_, 0, static_cast<int>(currentIndentLen),
+                                       "unexpected indentation (no block opener at this depth)");
         }
       }
     } else {  // Same indent, ignore.

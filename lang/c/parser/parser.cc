@@ -1675,6 +1675,11 @@ StmtPtr Parser::ParseBlock() {
 }
 
 StmtPtr Parser::ParseIf(bool allowElif) {
+  // The else-if chain recurses here directly (no ParseStmts frame between
+  // chain links), so the statement-depth guard must sit on this function
+  // itself: a tens-of-thousands-link chain used to blow the native stack
+  // with no diagnostic.
+  DepthGuard depthGuard{this, stmtDepth_};
   // if or elif (elif only allowed in else-if chain via allowElif)
   if (StmtPattern::IfPattern::MatchIf(CurrentToken()) ||
       (allowElif && StmtPattern::IfPattern::MatchElif(CurrentToken()))) {

@@ -100,6 +100,11 @@ class Lexer {
   // next line as a Python-style block body).
   int bracketDepth_{0};
   std::vector<std::string> indents_;
+  // Open indent blocks closed by a dedent whose phony } tokens are still
+  // queued: the first close emits one token immediately, every additional
+  // closed level drains one phony } here before the next line's content so
+  // the parser unwinds exactly one block per token.
+  size_t pendingIndentCloses_{0};
   std::vector<Token> tokens_;
 };
 }  // namespace lexer
