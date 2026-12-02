@@ -149,6 +149,12 @@ struct CachedHeader {
   std::array<uint8_t, kHashSize> contentHash;
   std::array<uint8_t, kBuildIdSize> buildId;
   std::vector<std::string> dependencies;  // Imported module names for transitive discovery
+  // Per-dependency content fingerprints (parallel to headerDependencies).
+  // A changed dependency invalidates the importer's cache: a child class's
+  // bytecode bakes in the base class's literal defaults, so executing the
+  // cached child after an edit to the base silently ran old values.
+  std::vector<std::string> headerDependencyNames;
+  std::vector<std::array<uint8_t, kHashSize>> headerDependencyHashes;
 };
 
 // One compile-time diagnostic (warning) captured for cache replay: the same
@@ -197,7 +203,7 @@ class BytecodeCache {
   static std::vector<std::string> ExtractDependencies(const std::vector<Code> &codes);
 
   // Clear all cached modules (for clean rebuild)
-  void ClearCache(const std::string &cacheDir);
+  bool ClearCache(const std::string &cacheDir);
 
  private:
   // (stablePool_ removed — per-Code stringPool handles string lifetime)

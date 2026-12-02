@@ -16,6 +16,8 @@
 
 #include "cache/bytecode_cache.h"
 #include "compiler/cache/module_path.h"
+#include "parser/module_loader.h"
+#include "common/path_utf8.h"
 #include "compiler/compiler.h"
 
 #include <algorithm>
@@ -204,6 +206,21 @@ bool BytecodeCache::IsValid(const std::string &cachePath, const std::string &sou
     if (!in) {
       return false;
     }
+    const uint32_t depCount = ReadVarintU32(in);
+    if (!in || depCount > 4096) {
+      return false;
+    }
+    header.headerDependencyNames.clear();
+    header.headerDependencyHashes.clear();
+    for (uint32_t di = 0; di < depCount; ++di) {
+      header.headerDependencyNames.push_back(ReadString(in));
+      std::array<uint8_t, kHashSize> depHash{};
+      in.read(reinterpret_cast<char *>(depHash.data()), kHashSize);
+      if (!in) {
+        return false;
+      }
+      header.headerDependencyHashes.push_back(depHash);
+    }
     const uint64_t storedPayloadHash = ReadU64(in);
     // IsValid does not verify the body checksum (Load does); the value is
     // surfaced at debug level so header triage can compare it with Load's
@@ -245,14 +262,61 @@ bool BytecodeCache::IsValid(const std::string &cachePath, const std::string &sou
     return false;
   }
 
+  // Anchor check: the header records the absolute source path at save time.
+  // A moved checkout must not run anchored there (module search, relative
+  // imports and backtraces would resolve against the old tree, and new
+  // caches would land in it). Canonical paths differ -> recompile.
+  {
+    std::error_code anchorEc;
+    const auto currentAnchor = std::filesystem::weakly_canonical(Utf8ToPath(sourceFile), anchorEc);
+    const auto storedAnchor = std::filesystem::weakly_canonical(Utf8ToPath(header.sourcePath), anchorEc);
+    if (!anchorEc && PathToU8(currentAnchor) != PathToU8(storedAnchor)) {
+      return false;
+    }
+  }
+
+  // Dependency fingerprints: any resolved dependency whose content hash
+  // differs from the stored one invalidates the importer.
+  if (!header.headerDependencyNames.empty()) {
+    parser::ModuleLoader depLoader;
+    depLoader.SetEntryDirectory(std::filesystem::path(sourceFile).parent_path().string());
+    const size_t count = std::min(header.headerDependencyNames.size(), header.headerDependencyHashes.size());
+    for (size_t di = 0; di < count; ++di) {
+      const std::array<uint8_t, kHashSize> &stored = header.headerDependencyHashes[di];
+      const bool storedHashIsZero = std::all_of(stored.begin(), stored.end(), [](uint8_t b) { return b == 0; });
+      if (storedHashIsZero) {
+        continue;
+      }
+      std::string depFile = depLoader.FindAlModuleFile(header.headerDependencyNames[di], sourceFile);
+      if (depFile.empty()) {
+        // Unresolvable here: skip rather than invalidate (the same layout
+        // was unresolvable at save time too).
+        continue;
+      }
+      if (ComputeHash(depFile) != stored) {
+        return false;
+      }
+    }
+  }
+
   return true;
 }
 
 bool BytecodeCache::Save(const std::string &cachePath, const std::vector<Code> &codes, const std::string &moduleName,
                          const std::string &sourceFile, const std::vector<CachedDiagnostic> &diagnostics) {
-  std::ofstream out(cachePath, std::ios::binary);
+  // Atomic write: stage into a temp file and rename over the target. The
+  // old truncate-in-place write let two concurrent processes for the same
+  // entry tear each other's caches and left a truncated cache on a full
+  // disk (Save reported success on the unwritten tail).
+  const std::string tmpPath = cachePath + ".tmp";
+  {
+    // A stale temp file from a crashed writer must not block the rename.
+    std::error_code rmEc;
+    fs::remove(Utf8ToPath(tmpPath), rmEc);
+  }
+  std::ofstream out(tmpPath, std::ios::binary);
   if (!out) {
-    LOG_E << "Failed to open cache file for writing: " << cachePath;
+    LOG_E << "Failed to open cache file for writing: " << tmpPath;
     return false;
   }
 
@@ -278,6 +342,32 @@ bool BytecodeCache::Save(const std::string &cachePath, const std::vector<Code> &
   WriteU64(out, static_cast<uint64_t>(sourceStat.st_mtime));
   WriteU32(out, static_cast<uint32_t>(sourceStat.st_size));
   out.write(reinterpret_cast<const char *>(contentHash.data()), kHashSize);
+
+  // Header dependency fingerprints. Names resolve through a loader anchored
+  // at the source's directory (the same anchor the compile's import
+  // resolution used for root-relative ids); an unresolvable dependency
+  // stores a zero hash and is skipped by the validation (no false
+  // invalidation for layouts the loader cannot see from here).
+  std::vector<std::string> headerDepNames;
+  std::vector<std::array<uint8_t, kHashSize>> headerDepHashes;
+  {
+    parser::ModuleLoader depLoader;
+    depLoader.SetEntryDirectory(std::filesystem::path(sourceFile).parent_path().string());
+    for (const auto &dep : dependencies) {
+      std::string depFile = depLoader.FindAlModuleFile(dep, sourceFile);
+      headerDepNames.push_back(dep);
+      if (depFile.empty()) {
+        headerDepHashes.emplace_back();
+      } else {
+        headerDepHashes.push_back(ComputeHash(depFile));
+      }
+    }
+  }
+  WriteVarintU32(out, static_cast<uint32_t>(headerDepNames.size()));
+  for (size_t di = 0; di < headerDepNames.size(); ++di) {
+    WriteString(out, headerDepNames[di]);
+    out.write(reinterpret_cast<const char *>(headerDepHashes[di].data()), kHashSize);
+  }
 
   // Build string pool
   auto stringPool = BuildStringPool(codes);
@@ -319,6 +409,21 @@ bool BytecodeCache::Save(const std::string &cachePath, const std::vector<Code> &
   out.write(payloadBytes.data(), static_cast<std::streamsize>(payloadBytes.size()));
 
   out.close();
+  if (!out) {
+    // A full disk surfaces here: the buffered tail never reached the file.
+    LOG_E << "Failed to write cache file completely: " << tmpPath;
+    std::error_code rmEc;
+    fs::remove(Utf8ToPath(tmpPath), rmEc);
+    return false;
+  }
+  std::error_code renameEc;
+  fs::rename(Utf8ToPath(tmpPath), Utf8ToPath(cachePath), renameEc);
+  if (renameEc) {
+    LOG_E << "Failed to move staged cache file into place: " << tmpPath;
+    std::error_code rmEc;
+    fs::remove(Utf8ToPath(tmpPath), rmEc);
+    return false;
+  }
   LOG_D << "Saved bytecode cache: " << cachePath << " (" << codes.size() << " codes, " << stringPool.size()
         << " strings)";
   return true;
@@ -362,6 +467,23 @@ bool BytecodeCache::Load(const std::string &cachePath, std::vector<Code> &codes,
     in.read(reinterpret_cast<char *>(header.contentHash.data()), kHashSize);
     if (!in) {
       throw CacheCorruptionError{};
+    }
+    // Header dependency fingerprints (v2): names + hashes, same section the
+    // validator reads.
+    const uint32_t loadDepCount = ReadVarintU32(in);
+    if (!in) {
+      throw CacheCorruptionError{};
+    }
+    header.headerDependencyNames.clear();
+    header.headerDependencyHashes.clear();
+    for (uint32_t di = 0; di < loadDepCount; ++di) {
+      header.headerDependencyNames.push_back(ReadString(in));
+      std::array<uint8_t, kHashSize> depHash{};
+      in.read(reinterpret_cast<char *>(depHash.data()), kHashSize);
+      if (!in) {
+        throw CacheCorruptionError{};
+      }
+      header.headerDependencyHashes.push_back(depHash);
     }
     const uint64_t payloadHash = ReadU64(in);
 
@@ -456,14 +578,24 @@ bool BytecodeCache::Load(const std::string &cachePath, std::vector<Code> &codes,
   }
 }
 
-void BytecodeCache::ClearCache(const std::string &cacheDir) {
-#ifdef _WIN32
-  std::string cmd = "del /Q \"" + cacheDir + "\\*.alc\" 2>nul";
-#else
-  std::string cmd = "rm -f " + cacheDir + "/*.alc 2>/dev/null";
-#endif
-  int ret = system(cmd.c_str());
-  (void)ret;
+bool BytecodeCache::ClearCache(const std::string &cacheDir) {
+  // Filesystem iteration, not a shell glob: the old `rm -f <dir>/*.alc`
+  // split unquoted paths on spaces and expanded the glob against the
+  // process cwd, deleting unrelated files.
+  std::error_code ec;
+  const fs::path dir = Utf8ToPath(cacheDir);
+  if (!fs::is_directory(dir, ec)) {
+    return false;
+  }
+  for (const auto &entry : fs::directory_iterator(dir, ec)) {
+    if (ec) {
+      break;
+    }
+    if (entry.is_regular_file(ec) && entry.path().extension() == ".alc") {
+      fs::remove(entry.path(), ec);
+    }
+  }
+  return !ec;
 }
 
 std::vector<std::string> BytecodeCache::ExtractDependencies(const std::vector<Code> &codes) {

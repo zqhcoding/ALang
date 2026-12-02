@@ -315,7 +315,14 @@ if [ -d "$STDLIB_DIR" ]; then
       cp "${BUILD_DIR}/modules/http/libhv-src/lib/libhv${SHARED_LIB_EXT}" "$STDLIB_NATIVE_DIR/"
     fi
     export AL_MODULE_PATH="$STDLIB_NATIVE_DIR"
-    $AL_RUN_ENV "${BUILD_DIR}/lang/al" "$al_file" 2>/dev/null || true
+    # Stdlib precompilation must fail loudly: a silently skipped module ships
+    # a stale (or missing) .alc whose bytecode may not match the fresh
+    # binary's opcode table - the mismatch then surfaces as a confusing
+    # runtime error instead of a build failure.
+    if ! $AL_RUN_ENV "${BUILD_DIR}/lang/al" "$al_file" 2>/dev/null; then
+      echo "ERROR: stdlib precompile failed for $module_name" >&2
+      exit 1
+    fi
     unset AL_MODULE_PATH
     # Find the generated .alc cache (standard location: alongside source or in cache structure)
     alc_found=""
@@ -335,7 +342,8 @@ if [ -d "$STDLIB_DIR" ]; then
       cp "$alc_found" "${BUILD_DIR}/stdlib/${module_name}.alc"
       echo "  Found .alc: $alc_found"
     else
-      echo "  Warning: .alc not found for $module_name, skipping"
+      echo "ERROR: .alc not found for $module_name after precompile" >&2
+      exit 1
     fi
   done
 fi

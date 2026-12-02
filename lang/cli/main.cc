@@ -1189,7 +1189,9 @@ int main(int argc, char **argv) {
 
       // Compiler phase
       tCompilerStart = tParserEnd;
-      compiler::Compiler::SetBytecodeCacheEnabled(args.bytecodeCache);
+      // Code-string runs have no entry directory: module caches would land
+      // in the process cwd and drift with it, so they run cache-less.
+      compiler::Compiler::SetBytecodeCacheEnabled(args.bytecodeCache && !usingCodeString);
       compiler = new compiler::Compiler(parser);
       compiler->Compile();
       tCompilerEnd = std::chrono::high_resolution_clock::now();
