@@ -379,12 +379,17 @@ void VM::InstCallIntrin(ssize_t offset) {
     throw RuntimeError("invalid intrinsic call. stack size: " + std::to_string(CurrentStack().Size()),
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
-  // offset is either a plain arg count (no kwargs) or a packed
-  // (posCount << 20) | kwPairCount when keyword arguments are present.
-  size_t posCount = static_cast<size_t>(offset >> 20);
-  size_t kwPairCount = static_cast<size_t>(offset & 0xFFFFF);
+  // offset is either a plain arg count (no kwargs) or, with the
+  // kIntrinsicKwCallMark bit set, a packed (posCount << 20) | kwPairCount.
+  // The marker bit is mandatory for the packed form: without it a kw-only
+  // call (offset == kwPairCount) is indistinguishable from a positional
+  // call with that many args.
+  size_t posCount;
+  size_t kwPairCount;
   size_t argsSize;
-  if ((offset >> 20) != 0) {
+  if ((offset & kIntrinsicKwCallMark) != 0) {
+    posCount = static_cast<size_t>((offset & ~kIntrinsicKwCallMark) >> 20);
+    kwPairCount = static_cast<size_t>(offset & 0xFFFFF);
     argsSize = posCount + 2 * kwPairCount;
   } else {
     // Plain positional call: all slots are positional args.

@@ -894,9 +894,10 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
         }
       }
       InstCall call = {.inst = Inst_CallIntrin,
-                       .offset = hasKeywordArgs ? ((static_cast<ssize_t>(positionalArgs.size()) << 20) |
-                                                   static_cast<ssize_t>(keywordPairs.size()))
-                                                : static_cast<ssize_t>(argsList.len),
+                       .offset = hasKeywordArgs
+                                   ? (kIntrinsicKwCallMark | (static_cast<ssize_t>(positionalArgs.size()) << 20) |
+                                      static_cast<ssize_t>(keywordPairs.size()))
+                                   : static_cast<ssize_t>(argsList.len),
                        .lineno = expr->lineStart,
                        .colStart = colStart,
                        .colLen = colLen};

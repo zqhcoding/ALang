@@ -3164,6 +3164,12 @@ bool TraceRecorder::RecordInstructionImpl(const InstCall &inst, ssize_t offset) 
       // hot numeric loop produces): posCount == offset, no kwargs. The
       // intrinsic marker sits BELOW the args on the virtual stack (the
       // interpreter reads it at CurrentStack()[Size() - argsSize - 1]).
+      if ((offset & kIntrinsicKwCallMark) != 0) {
+        // Keyword-argument intrinsic calls are outside the loop whitelist;
+        // their packed offset must never be read as an arg count here.
+        Abort("call_intrin.kw");
+        return false;
+      }
       size_t argsSize = static_cast<size_t>(offset);
       if (stackRefMap_.size() < argsSize + 1) {
         Abort("call_intrin");

@@ -110,6 +110,15 @@ struct InstCall {
   int colStart{-1};  // Column start (-1 = unknown)
   int colLen{-1};    // Column length (-1 = unknown)
 };
+
+// Inst_CallIntrin keyword-argument marker. Keyword calls pack
+// (posCount << 20) | kwPairCount in the offset, but a kw-only call would
+// decode that as a plain positional arg count (offset == kwPairCount) and
+// read the first kw-name string slot as the intrinsic descriptor - dispatch
+// by the string's address bits (may exit the process). Setting this bit
+// makes the packed form unambiguous and keeps plain arg counts (container
+// literals with >= 2^20 elements included) decoding exactly.
+constexpr ssize_t kIntrinsicKwCallMark = static_cast<ssize_t>(1) << 62;
 typedef InstCall *InstCallPtr;
 typedef const InstCall *InstCallConstPtr;
 

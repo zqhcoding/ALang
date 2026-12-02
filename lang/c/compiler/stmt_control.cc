@@ -338,8 +338,21 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
   // T9: Specialize 'for elem : range(N)' pattern.
   // Skip list allocation; lower as 'elem = 0; while elem < N { body; elem += 1 }'.
   // Only single-argument range() with non-reversed iteration is supported.
-  if (!isReversed && actualIterator->type == ExprType_Call && actualIterator->expr.Call.function != nullptr &&
-      actualIterator->expr.Call.function->type == ExprType_Name &&
+  // The bare name must still resolve to the builtin intrinsic (same shadow
+  // rules as the bare intrinsic call path): a shadowing binding must drive
+  // the loop from its own return value, not the spelling-matched lowering.
+  const auto rangeIntrinsicIndex = FindGlobalSymbolIndex("range");
+  const auto rangeShadowLocalIdx = FindSymbolIndex("range");
+  const bool rangeShadowedByLocal =
+    (CurrentCode().type != CodeModule && functionShadowedIntrinsics_.count("range") > 0 && rangeShadowLocalIdx != -1 &&
+     !IsOuterScopeSymbol("range"));
+  const bool rangeShadowedInModule =
+    (rangeIntrinsicIndex != -1 && static_cast<size_t>(rangeIntrinsicIndex) < intrinsicSize_ &&
+     moduleScopeShadowedIntrinsics_.count(rangeIntrinsicIndex) > 0);
+  const bool rangeIsBuiltin = (rangeIntrinsicIndex != -1 && static_cast<size_t>(rangeIntrinsicIndex) < intrinsicSize_ &&
+                               !rangeShadowedByLocal && !rangeShadowedInModule);
+  if (!isReversed && rangeIsBuiltin && actualIterator->type == ExprType_Call &&
+      actualIterator->expr.Call.function != nullptr && actualIterator->expr.Call.function->type == ExprType_Name &&
       *(actualIterator->expr.Call.function->expr.Name.identifier) == "range" &&
       actualIterator->expr.Call.list != nullptr && actualIterator->expr.Call.list->type == ExprType_List &&
       actualIterator->expr.Call.list->expr.List.len == 1) {
@@ -770,6 +783,52 @@ bool Compiler::CompileForRangeSingle(StmtConstPtr stmt, ExprConstPtr rangeArg, c
                            .colStart = element->columnStart,
                            .colLen = forColLen};
     AddInstruction(storeBound);
+  }
+
+  // Runtime int guard. The counter loop assumes an int bound: a float bound
+  // iterates by numeric compare (looping past the call form's element count),
+  // str/bool/void bounds fall into the ordering-false fallback with zero
+  // iterations and no diagnostic. The call form rejects every one of those
+  // with TypeError, so route a non-int bound through the real range() call
+  // and let the loop form fail exactly like range(2.5) does.
+  {
+    auto &pool = constantPool(CurrentCodeIndex());
+    ssize_t tcIdx = FindConstantIndex("int", ConstType_str);
+    if (tcIdx == -1) {
+      tcIdx = static_cast<ssize_t>(pool.size());
+      pool.emplace_back(Constant{.type = ConstType_str, .value = {.str = InternString("int")}});
+    }
+    AddInstruction({.inst = Inst_LoadLocal,
+                    .offset = boundIndex,
+                    .lineno = lineno,
+                    .colStart = element->columnStart,
+                    .colLen = forColLen});
+    AddInstruction({.inst = Inst_TypeCheck,
+                    .offset = tcIdx,
+                    .lineno = lineno,
+                    .colStart = element->columnStart,
+                    .colLen = forColLen});
+    const size_t guardPassIdx = CurrentCode().insts.size();
+    AddInstruction(
+      {.inst = Inst_JumpTrue, .offset = 0, .lineno = lineno, .colStart = element->columnStart, .colLen = forColLen});
+    // Non-int bound: raise the TypeError through the real call form (this
+    // path always throws - range() rejects every non-int argument - and the
+    // PopTop only keeps the stack shape sane for unwinders).
+    AddInstruction({.inst = Inst_LoadIntrin,
+                    .offset = FindGlobalSymbolIndex("range"),
+                    .lineno = lineno,
+                    .colStart = element->columnStart,
+                    .colLen = forColLen});
+    AddInstruction({.inst = Inst_LoadLocal,
+                    .offset = boundIndex,
+                    .lineno = lineno,
+                    .colStart = element->columnStart,
+                    .colLen = forColLen});
+    AddInstruction(
+      {.inst = Inst_CallIntrin, .offset = 1, .lineno = lineno, .colStart = element->columnStart, .colLen = forColLen});
+    AddInstruction(
+      {.inst = Inst_PopTop, .offset = 0, .lineno = lineno, .colStart = element->columnStart, .colLen = forColLen});
+    CurrentCode().insts[guardPassIdx].offset = CurrentCode().insts.size();
   }
 
   // Hidden counter is always int (aligned with the generic path's counter).
