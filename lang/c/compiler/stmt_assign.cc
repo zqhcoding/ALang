@@ -1415,6 +1415,18 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
         }
       }
       LOG_D << "funcName: " << funcName << ", index: " << funcSymIndex << ", nested: " << isNestedFunction;
+      // Register the intrinsic shadow for the defined name: the shadow sets
+      // only saw assignments and imports, so a function defined with an
+      // intrinsic name stayed dead code (its calls and bare reads kept
+      // hitting the builtin descriptor).
+      if (isNestedFunction) {
+        functionShadowedIntrinsics_.insert(funcName);
+      } else {
+        auto defGlobalIdx = FindGlobalSymbolIndex(funcName);
+        if (defGlobalIdx != -1 && defGlobalIdx < static_cast<ssize_t>(intrinsicSize_)) {
+          moduleScopeShadowedIntrinsics_.insert(defGlobalIdx);
+        }
+      }
     } else {
       LOG_D << "funcName: " << funcName << " (anonymous literal), nested: " << isNestedFunction;
     }
@@ -1449,7 +1461,11 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
     // statement order.
     PushForwardLocalNames(funcStmt.body, funcStmt.len);
     classAttrRefs_.emplace_back();
-    functionShadowedIntrinsics_.clear();
+    // The shadow set is intentionally NOT cleared on entering the child
+    // code: it accumulates definition/assignment shadows across the
+    // compile, and the shadowedByLocal check pairs it with the current
+    // scope's own local index plus the outer-scope filter, so a parent
+    // scope's shadow never leaks into a child that lacks the local.
     if (!isNestedFunction && !isAnonymous) {
       funcNameToCodeIndex_[funcName] = codes_.size() - 1;
     }

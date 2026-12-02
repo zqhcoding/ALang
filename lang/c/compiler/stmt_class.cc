@@ -80,6 +80,18 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
     }
   }
   declaredClasses_.insert(className);  // Track class definition
+  // Register the intrinsic shadow for the defined name: a class defined
+  // with an intrinsic name (e.g. a container class named like a builtin)
+  // must take over reads and calls too, not stay dead code behind the
+  // builtin descriptor.
+  if (isNestedClass) {
+    functionShadowedIntrinsics_.insert(className);
+  } else {
+    auto classGlobalIdx = FindGlobalSymbolIndex(className);
+    if (classGlobalIdx != -1 && classGlobalIdx < static_cast<ssize_t>(intrinsicSize_)) {
+      moduleScopeShadowedIntrinsics_.insert(classGlobalIdx);
+    }
+  }
   LOG_D << "className: " << className << ", index: " << classSymIndex << ", nested: " << isNestedClass;
 
   // Create class code entry (stores method definitions)
