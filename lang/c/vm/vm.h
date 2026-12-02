@@ -2517,6 +2517,9 @@ class VM {
     return disabled;
   }
   bool IsJitTraceableLoop(size_t codeIndex, size_t loopPc);
+  // Debug attach: evict every cached trace on every executor (parked like
+  // side-exit evictions) so breakpoint/step execution stays interpreted.
+  void EvictJitTracesForDebug();
 
  public:
   static VM *GetCurrentVmForJit() { return currentVmForJit_; }

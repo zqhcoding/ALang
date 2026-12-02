@@ -133,6 +133,9 @@ void VM::SetBreakPoint(const std::string &filename, int lineno) {
   }
   breakPoints_.push_back({normFile, lineno});
   UpdateDebugActive();
+  if (debugActive_) {
+    EvictJitTracesForDebug();
+  }
 }
 
 void VM::ClearBreakPoint(const std::string &filename, int lineno) {
@@ -349,11 +352,19 @@ void VM::SetDebugStepMode(int mode) {
     stepOverFrameDepth_ = debugPaused_ ? debugPausedFrameDepth_ : static_cast<int>(E().frameDepth_);
   }
   UpdateDebugActive();
+  if (debugActive_) {
+    // Traces compiled before this attach bypass CheckDebugBreak; evict so
+    // breakpoint/step execution stays interpreted.
+    EvictJitTracesForDebug();
+  }
 }
 
 void VM::SetDebugCallback(const Slot &func) {
   debugCallback_ = func;
   UpdateDebugActive();
+  if (debugActive_) {
+    EvictJitTracesForDebug();
+  }
 }
 
 void VM::UpdateDebugActive() {

@@ -85,6 +85,13 @@ void VM::InstJumpFalse(ssize_t offset) {
 
 // Change the pc unconditionally.
 bool VM::IsJitTraceableLoop(size_t codeIndex, size_t loopPc) {
+  if (debugActive_) {
+    // A debug callback with breakpoints or step mode must see every line:
+    // CheckDebugBreak fires per instruction in the interpreter only, and a
+    // compiled trace bypasses it entirely (a breakpoint inside a traced loop
+    // would never trigger). Debug-attached loops stay interpreted.
+    return false;
+  }
   if (E().untraceable_.Contains(JitHotKey(codeIndex, loopPc)) > 0) {
     return false;
   }
@@ -243,6 +250,40 @@ void VM::InstJump(ssize_t offset) {
       }
       E().jitRecorder_->Start(E().frame_->code, static_cast<size_t>(offset));
     }
+  }
+}
+
+// Debug attach: a callback with breakpoints or step mode needs every line
+// to run interpreted (CheckDebugBreak fires per instruction in the
+// interpreter only), so compiled traces must go. Evict every cached trace
+// on every executor. Park instead of delete: another worker may be
+// executing a trace right now and the mmap cannot go away under it - the
+// same protocol the side-exit eviction uses.
+void VM::EvictJitTracesForDebug() {
+  auto evictExec = [&](VMExec *exec) {
+    if (exec == nullptr) {
+      return;
+    }
+    exec->jitTraceCache_.ForEach([&](const uint64_t &key, jit::Trace *&trace) {
+      if (trace != nullptr) {
+        trace->isCompiled = false;
+        {
+          std::lock_guard<std::mutex> orphanLock(jitOrphanMutex_);
+          orphanedTraces_.push_back(trace);
+        }
+        trace = nullptr;
+        if (jit::JitStatsEnabled()) {
+          jit::JitStatsInstance().evictions.fetch_add(1, std::memory_order_relaxed);
+        }
+      }
+    });
+    exec->jitTraceCache_.Clear();
+    exec->hotCounters_.clear();
+    exec->jitTraceFitness_.clear();
+  };
+  evictExec(&E());
+  for (VMExec *exec : RegisteredExecs()) {
+    evictExec(exec);
   }
 }
 
