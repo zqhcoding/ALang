@@ -1460,6 +1460,21 @@ void TraceCompilerArm64::CompileLoadGlobal(const IrNode &node, IrRef result) {
     emitter_.EmitLslRegRegImm(resultReg, resultReg, 16);
     emitter_.EmitAsrRegRegImm(resultReg, resultReg, 16);
   } else if (result.type == IR_PTR) {
+    if (node.expectedSlotType == JitSlotObject) {
+      // Object global: guard the kTagObject encoding (0xFFF1) BEFORE masking.
+      // A global rebound to a string/int/bool must deopt - the masked bits of
+      // a string slot reconstruct a pointer the attr helpers would
+      // dereference as an Object*.
+      emitter_.EmitMovRegImm64(Arm64Emitter::X17, static_cast<uint64_t>(0xFFF1ULL << 48));
+      emitter_.EmitAndRegReg(Arm64Emitter::X17, resultReg, Arm64Emitter::X17);
+      emitter_.EmitCmpRegImm(Arm64Emitter::X17, static_cast<uint64_t>(0xFFF1ULL << 48));
+      size_t objPatchInsn = codeBuf_.size();
+      emitter_.EmitBcond(Arm64Emitter::COND_NE, 0);
+      guardPatches_.push_back({objPatchInsn, node.exitId});
+      if (node.exitId >= sideExitOffsets_.size()) {
+        sideExitOffsets_.resize(node.exitId + 1, 0);
+      }
+    }
     if (node.expectedSlotType == JitSlotClass) {
       // Class global: guard the kTagClass encoding BEFORE masking. A global
       // rebound to a non-class value must deopt - the masked pointer of an
@@ -1478,6 +1493,32 @@ void TraceCompilerArm64::CompileLoadGlobal(const IrNode &node, IrRef result) {
     emitter_.EmitMovRegImm64(Arm64Emitter::X17, lang::vm::Slot::kPtrMask);
     emitter_.EmitAndRegReg(resultReg, resultReg, Arm64Emitter::X17);
   } else if (result.type == IR_BOOL) {
+    // Bool global: the slot must hold one of the two bool encodings exactly.
+    // Anything else (an unset global's invalid slot, a rebound int/object)
+    // must deopt - the interpreter re-runs the load with NameError or
+    // truthiness semantics instead of collapsing every foreign encoding to
+    // false. X17 is emitter scratch.
+    emitter_.EmitMovRegImm64(
+      Arm64Emitter::X17,
+      (static_cast<uint64_t>(lang::vm::Slot::kSubBoolTrue) << lang::vm::Slot::kSubTagShift) | lang::vm::Slot::kTagMisc);
+    emitter_.EmitCmpRegReg(resultReg, Arm64Emitter::X17);
+    size_t truePatchInsn = codeBuf_.size();
+    emitter_.EmitBcond(Arm64Emitter::COND_EQ, 0);  // matched -> normalize
+    emitter_.EmitMovRegImm64(Arm64Emitter::X17,
+                             (static_cast<uint64_t>(lang::vm::Slot::kSubBoolFalse) << lang::vm::Slot::kSubTagShift) |
+                               lang::vm::Slot::kTagMisc);
+    emitter_.EmitCmpRegReg(resultReg, Arm64Emitter::X17);
+    size_t exitPatchInsn = codeBuf_.size();
+    emitter_.EmitBcond(Arm64Emitter::COND_EQ, 0);  // matched -> normalize
+    size_t exitInsn = codeBuf_.size();
+    emitter_.EmitB(0);  // -> side exit (patched via guardPatches_)
+    emitter_.PatchBcondOffset(truePatchInsn, static_cast<int32_t>(exitInsn));
+    emitter_.PatchBcondOffset(exitPatchInsn, static_cast<int32_t>(exitInsn));
+    guardPatches_.push_back({exitInsn, node.exitId});
+    if (node.exitId >= sideExitOffsets_.size()) {
+      sideExitOffsets_.resize(node.exitId + 1, 0);
+    }
+    // Normalize to 0/1 for the IR_BOOL consumers.
     emitter_.EmitMovRegImm64(
       Arm64Emitter::X17,
       (static_cast<uint64_t>(lang::vm::Slot::kSubBoolTrue) << lang::vm::Slot::kSubTagShift) | lang::vm::Slot::kTagMisc);

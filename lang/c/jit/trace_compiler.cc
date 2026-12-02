@@ -1923,6 +1923,21 @@ void TraceCompiler::CompileLoadGlobal(const IrNode &node, IrRef result) {
     emitter_.EmitShlRegImm8(resultReg, 16);
     emitter_.EmitSarRegImm8(resultReg, 16);
   } else if (result.type == IR_PTR) {
+    if (node.expectedSlotType == JitSlotObject) {
+      // Object global: guard the kTagObject encoding BEFORE masking. A global
+      // rebound to a string/int/bool must deopt - the masked bits of a string
+      // slot reconstruct a pointer the attr helpers would dereference as an
+      // Object*. R11 is emitter-reserved scratch (never an IR reg).
+      emitter_.EmitMovRegMem(X86Emitter::R11, X86Emitter::RSP, -80);
+      emitter_.EmitShrRegImm8(X86Emitter::R11, 48);
+      emitter_.EmitCmpRegImm32(X86Emitter::R11, static_cast<int32_t>(lang::vm::Slot::kTagObject >> 48));
+      size_t objPatchOffset = emitter_.CurrentOffset() + 2;
+      emitter_.EmitJcc(0x05, 0);  // JNE -> side exit
+      guardPatches_.push_back({objPatchOffset, node.exitId});
+      if (node.exitId >= sideExitOffsets_.size()) {
+        sideExitOffsets_.resize(node.exitId + 1, 0);
+      }
+    }
     if (node.expectedSlotType == JitSlotClass) {
       // Class global: guard the kTagClass encoding BEFORE masking. A global
       // rebound to a non-class value must deopt - the masked pointer of an
@@ -1945,8 +1960,37 @@ void TraceCompiler::CompileLoadGlobal(const IrNode &node, IrRef result) {
     emitter_.EmitAndRegReg(resultReg, scratchReg);
     emitter_.EmitPopReg(scratchReg);
   } else if (result.type == IR_BOOL) {
+    // Bool global: the slot must hold one of the two bool encodings exactly.
+    // Anything else (an unset global's invalid slot, a rebound int/object)
+    // must deopt - the interpreter re-runs the load with NameError or
+    // truthiness semantics instead of collapsing every foreign encoding to
+    // false. R10/R11 are emitter-reserved scratch; the comparand register
+    // must never alias resultReg (an IR reg).
     X86Emitter::Reg scratchReg = resultReg == X86Emitter::R11 ? X86Emitter::R10 : X86Emitter::R11;
-    emitter_.EmitPushReg(scratchReg);
+    emitter_.EmitMovRegImm64(
+      scratchReg,
+      (static_cast<uint64_t>(lang::vm::Slot::kSubBoolTrue) << lang::vm::Slot::kSubTagShift) | lang::vm::Slot::kTagMisc);
+    emitter_.EmitCmpRegReg(resultReg, scratchReg);
+    size_t truePatch = emitter_.CurrentOffset() + 2;
+    emitter_.EmitJcc(0x04, 0);  // JE -> matched, keep
+    emitter_.EmitMovRegImm64(scratchReg,
+                             (static_cast<uint64_t>(lang::vm::Slot::kSubBoolFalse) << lang::vm::Slot::kSubTagShift) |
+                               lang::vm::Slot::kTagMisc);
+    emitter_.EmitCmpRegReg(resultReg, scratchReg);
+    size_t falsePatch = emitter_.CurrentOffset() + 2;
+    emitter_.EmitJcc(0x04, 0);  // JE -> matched, keep
+    size_t exitPatch = emitter_.CurrentOffset() + 2;
+    emitter_.EmitJcc(0x05, 0);  // JNE -> side exit (patched via guardPatches_)
+    // The matched paths skip over the JNE: both JE targets land past it.
+    size_t afterJne = emitter_.CurrentOffset();
+    emitter_.PatchJccOffset(truePatch, static_cast<int32_t>(afterJne) - static_cast<int32_t>(truePatch + 4));
+    emitter_.PatchJccOffset(falsePatch, static_cast<int32_t>(afterJne) - static_cast<int32_t>(falsePatch + 4));
+    guardPatches_.push_back({exitPatch, node.exitId});
+    if (node.exitId >= sideExitOffsets_.size()) {
+      sideExitOffsets_.resize(node.exitId + 1, 0);
+    }
+    // Normalize to 0/1 for the IR_BOOL consumers (same shape as before, with
+    // the alias-safe scratch).
     emitter_.EmitMovRegImm64(
       scratchReg,
       (static_cast<uint64_t>(lang::vm::Slot::kSubBoolTrue) << lang::vm::Slot::kSubTagShift) | lang::vm::Slot::kTagMisc);
@@ -1954,7 +1998,6 @@ void TraceCompiler::CompileLoadGlobal(const IrNode &node, IrRef result) {
     emitter_.EmitMovRegImm32(resultReg, 1);
     emitter_.EmitJcc(0x04, 7);
     emitter_.EmitMovRegImm32(resultReg, 0);
-    emitter_.EmitPopReg(scratchReg);
   }
 }
 

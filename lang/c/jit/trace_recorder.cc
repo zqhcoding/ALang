@@ -2829,17 +2829,21 @@ bool TraceRecorder::RecordInstructionImpl(const InstCall &inst, ssize_t offset) 
           return false;
       }
       IrRef resultRef = NewRef(resultType);
-      // Int globals need a real side exit for the compiler's inline-int tag
-      // guard (EmitIntTagGuard): a global can transition to the heap-boxed
-      // kTagInt64Box encoding between trace invocations (e.g. a method call
-      // stored a wide int), and the guard must deopt instead of letting the
-      // sign-extend decode misread the box pointer. Class globals need one
-      // for the kTagClass guard for the same rebinding reason. Resume pc
-      // mirrors the type-guard convention (currentPc_ - 1): re-execute the
-      // load itself.
+      // Every compiled global-load shape that decodes the raw slot needs a
+      // side exit for its tag/encoding guard: inline ints (kTagInt), doubles
+      // (top16 checks), objects (kTagObject before the pointer mask), bools
+      // (exact true/false encodings) and class callables (kTagClass). A
+      // global can rebind between trace invocations - an unchecked decode
+      // misreads the new value's bits as the recorded type (object -> string
+      // pointers dereferenced as Object*, unset/flipped bools collapsing to
+      // false instead of the interpreter's NameError/truthiness). Resume pc
+      // is the stack-neutral SafeResumePc: mid-expression loads must not
+      // resume at their own pc (the receiver the model pushed is missing on
+      // the frozen interpreter stack).
       uint32_t globalExitId = 0;
-      if (resultType == IR_INT || globalJitType == JitSlotClass) {
-        globalExitId = NewSideExit(startCodeIndex_, currentPc_ > 0 ? currentPc_ - 1 : 0).exitId;
+      if (resultType == IR_INT || resultType == IR_FLOAT || resultType == IR_BOOL || globalJitType == JitSlotObject ||
+          globalJitType == JitSlotClass) {
+        globalExitId = NewSideExit(startCodeIndex_, SafeResumePc()).exitId;
       }
       AddNode(IR_LOAD_GLOBAL, resultType, IrRef(), IrRef(), offset, 0.0, 0, 0, 0, globalExitId, 0, globalJitType,
               currentPc_, startCodeIndex_);
