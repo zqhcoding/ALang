@@ -3,7 +3,7 @@
 - **分类**: JIT（跨后端一致性）
 - **风险**: 中（Linux/Windows x86_64 宿主上链式调用 `a.Make().Use()` 与属性读/写对象操作数落入原始槽位 → JIT 代码内 0xFFF1 前缀地址 SIGSEGV；arm64 已由 #422 修复，x86_64 漏改）
 - **日期**: 2026-12-01
-- **状态**: tofix（2026-12-01，读码发现：审计上游合入 0c40bfe0（#422）时发现其只改 trace_compiler_arm64.*）
+- **状态**: resolved（2026-12-01，x86_64 五个原始引用消费位点统一经 StageObjectArg 装载并剥 kPtrMask；守卫 tests/jit/test_jit_method_object_return_tag.al，x86 实机 jit 类别回归）
 
 ## 事实链
 

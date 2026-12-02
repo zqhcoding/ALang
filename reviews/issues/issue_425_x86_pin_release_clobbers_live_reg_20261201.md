@@ -3,7 +3,7 @@
 - **分类**: JIT（x86_64 后端寄存器纪律）
 - **风险**: 高（Linux x86_64 宿主：跟踪构造对象的内联方法读取结果被 helper 内部残留寄存器值替换——静默错误结果，无崩溃；arm64 后端不受影响）
 - **日期**: 2026-12-01
-- **状态**: tofix（2026-12-01，Linux x86_64 实机首次执行 #367 的 x86 镜像（tests/jit/test_jit_inline_arith_ctor.al）时发现，gdb 单步定位）
+- **状态**: resolved（2026-12-01，pin 释放纳入全量寄存器保存纪律（9 push/pop + 保护区实参设置）；守卫 tests/jit/test_jit_inline_arith_ctor.al，x86 实机 ctor 守卫与 jit 类别回归）
 
 ## 事实链
 
