@@ -716,6 +716,15 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
                          filename(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
     auto *evalCompiler = new compiler::Compiler(evalParser);
+    // Module imports inside eval must anchor at the same root entry dir the
+    // main compile used: "<eval>" has no parent, so the loader fell back to
+    // the cwd and the canonical module ids diverged from the ones the
+    // runtime import probe resolves (ImportError on every eval import).
+    std::string evalEntryDir = nativeModuleLoader_.GetEntryDirectory();
+    if (!evalEntryDir.empty()) {
+      evalCompiler->SetEntryDirectory(evalEntryDir);
+      evalCompiler->AddModuleImportPath(evalEntryDir);
+    }
     evalCompiler->ImportSymbols(codes_[0].symbols);
     evalCompiler->setUseDictAccess(true);
     try {
@@ -973,6 +982,47 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
 
     // Frame exhausted: capture last stack value, sync names, then pop
     if (E().frameDepth_ > savedDepth) {
+      if (E().frame_->returnModuleToCaller && E().frame_->moduleObject != nullptr) {
+        // An import inside eval retires its module frame here. Mirror the
+        // slice executor's module return: push the namespace to the caller's
+        // stack (the eval fragment's import-binding store pops it next),
+        // cache it, and re-home the module frame's globals into the
+        // namespace attrs. The generic capture below used to eat the
+        // namespace, leaving the store on an empty stack.
+        Slot namespaceSlot = Slot::MakeObject(E().frame_->moduleObject);
+        GcUnref(reinterpret_cast<GcHeader *>(E().frame_->moduleObject));
+        if (E().frame_->cacheModule) {
+          GcRef(reinterpret_cast<GcHeader *>(E().frame_->moduleObject));
+          moduleCache_[E().frame_->code] = namespaceSlot;
+        }
+        if (E().frameDepth_ >= 2) {
+          E().frameStack_[E().frameDepth_ - 2].slots.EmplaceBack(std::move(namespaceSlot));
+        }
+        {
+          // Fill-if-absent re-home: see the slice executor's module return
+          // for why the attrs entry wins only when absent (InstStoreLocal's
+          // SyncModuleAttr already mirrored every body store).
+          const auto &modCode = codes_[E().frame_->code];
+          auto *nsObj = E().frame_->moduleObject;
+          const size_t symCount = modCode.symbols.size();
+          auto &vars = E().frame_->vars;
+          for (size_t vi = 0; vi < vars.size() && vi < symCount; ++vi) {
+            const Slot &v = vars[vi];
+            if (v.Type() == SlotInvalid || v.Type() == SlotVoid) {
+              continue;
+            }
+            const uint32_t nameId = SymInternId(E().frame_->code, static_cast<ssize_t>(vi));
+            if (nsObj->attrs.Find(nameId) == nullptr) {
+              nsObj->attrs.Insert(nameId, v);
+            }
+          }
+        }
+        if (E().openUpvalues_ != nullptr) {
+          CloseUpvaluesForFrame(E().frame_);
+        }
+        PopFrame();
+        continue;
+      }
       Slot frameResult;
       frameResult = Slot::Void();
       if (!E().frame_->slots.Empty()) {
@@ -1017,6 +1067,40 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
 
     // Frame exhausted: capture last stack value, sync names, then pop
     if (E().frameDepth_ > savedDepth) {
+      if (E().frame_->returnModuleToCaller && E().frame_->moduleObject != nullptr) {
+        // Same module-return mirror as the GCC loop above: the import's
+        // namespace must reach the eval stack, not the result slot.
+        Slot namespaceSlot = Slot::MakeObject(E().frame_->moduleObject);
+        GcUnref(reinterpret_cast<GcHeader *>(E().frame_->moduleObject));
+        if (E().frame_->cacheModule) {
+          GcRef(reinterpret_cast<GcHeader *>(E().frame_->moduleObject));
+          moduleCache_[E().frame_->code] = namespaceSlot;
+        }
+        if (E().frameDepth_ >= 2) {
+          E().frameStack_[E().frameDepth_ - 2].slots.EmplaceBack(std::move(namespaceSlot));
+        }
+        {
+          const auto &modCode = codes_[E().frame_->code];
+          auto *nsObj = E().frame_->moduleObject;
+          const size_t symCount = modCode.symbols.size();
+          auto &vars = E().frame_->vars;
+          for (size_t vi = 0; vi < vars.size() && vi < symCount; ++vi) {
+            const Slot &v = vars[vi];
+            if (v.Type() == SlotInvalid || v.Type() == SlotVoid) {
+              continue;
+            }
+            const uint32_t nameId = SymInternId(E().frame_->code, static_cast<ssize_t>(vi));
+            if (nsObj->attrs.Find(nameId) == nullptr) {
+              nsObj->attrs.Insert(nameId, v);
+            }
+          }
+        }
+        if (E().openUpvalues_ != nullptr) {
+          CloseUpvaluesForFrame(E().frame_);
+        }
+        PopFrame();
+        continue;
+      }
       Slot frameResult;
       frameResult = Slot::Void();
       if (!E().frame_->slots.Empty()) {

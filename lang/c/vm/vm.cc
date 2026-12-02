@@ -1149,34 +1149,100 @@ void VM::InternDeep(Object *obj) {
 
 void VM::SyncNamesToGlobalVars(size_t savedDepth) {
   auto *names = E().frame_ ? E().frame_->names.get() : nullptr;
-  if (names == nullptr || names->empty()) {
+  const bool haveNames = names != nullptr && !names->empty();
+  // Eval-frame local stores (import bindings compile to StoreLocal on the
+  // eval frame - the compiler pre-registers the module name as a local) never
+  // pass through the names dict. Collect the frame's symbol-bound vars so the
+  // binding survives the frame pop; without this the next eval cannot resolve
+  // the imported module name.
+  std::vector<std::pair<const std::string *, Slot *>> varPairs;
+  if (E().frame_ != nullptr) {
+    const Code &evalCode = codes_[E().frame_->code];
+    auto &evalVars = E().frame_->vars;
+    for (size_t i = 0; i < evalCode.symbols.size() && i < evalVars.size(); ++i) {
+      Slot &slot = evalVars[i];
+      if (slot.Type() == SlotInvalid || slot.Type() == SlotVoid || slot.Type() == SlotEnd) {
+        continue;
+      }
+      varPairs.emplace_back(&evalCode.symbols[i], &slot);
+    }
+  }
+  if (!haveNames && varPairs.empty()) {
     return;
   }
-  for (auto &kv : *names) {
-    const std::string &name = kv.first;
-    Slot &slot = kv.second;
+  // Sync target: the eval call site's frame. Its reads resolve against its
+  // own code symbols + vars and its module context's namespace attrs
+  // (FindLoadedName / InstLoadGlobal) - the old fixed codes_[0] target made
+  // an eval inside an imported module read that module's namespace while
+  // writing the entry module's globals.
+  const ssize_t siteDepth = savedDepth > 0 ? static_cast<ssize_t>(savedDepth) - 1 : 0;
+  Frame &siteFrame = E().frameStack_[siteDepth];
+  Code &siteCode = codes_[siteFrame.code];
+  auto syncOne = [&](const std::string &name, Slot &slot) {
     if (slot.Type() == SlotString && slot.GetString()->c_str() != nullptr) {
       slot = Slot::InternedString(stringPool_.Intern(slot.GetString()->c_str()));
     }
     if (slot.Type() == SlotObject && slot.GetPtr() != nullptr) {
       InternDeep(static_cast<Object *>(slot.GetPtr()));
     }
-    auto idxIter = codes_[0].symbolIndex.find(name);
     ssize_t idx;
-    if (idxIter == codes_[0].symbolIndex.end()) {
-      idx = static_cast<ssize_t>(codes_[0].symbols.size());
-      codes_[0].symbols.emplace_back(name);
-      codes_[0].symbolIndex[name] = idx;
-      E().frameStack_[0].SymbolIndex()[name] = idx;
-    } else {
-      idx = idxIter->second;
+    auto idxIter = siteCode.symbolIndex.find(name);
+    if (idxIter == siteCode.symbolIndex.end()) {
+      // Name unknown at the call site. The next eval's compiler seeds its
+      // symbol pool from the entry module's table, so unknown names must
+      // extend codes_[0] to stay visible across evals. With a module
+      // context at the site, the module's own table and namespace attrs
+      // also get the value (its reads resolve there).
+      ssize_t entryIdx;
+      auto entryIter = codes_[0].symbolIndex.find(name);
+      if (entryIter == codes_[0].symbolIndex.end()) {
+        entryIdx = static_cast<ssize_t>(codes_[0].symbols.size());
+        codes_[0].symbols.emplace_back(name);
+        codes_[0].symbolIndex[name] = entryIdx;
+        E().frameStack_[0].SymbolIndex()[name] = entryIdx;
+        InternCodeSymbols(0);
+      } else {
+        entryIdx = entryIter->second;
+      }
+      auto &entryVars = E().frameStack_[0].vars;
+      if (static_cast<size_t>(entryIdx) >= entryVars.size()) {
+        entryVars.resize(entryIdx + 1);
+      }
+      entryVars[static_cast<size_t>(entryIdx)] = slot;
+      if (siteFrame.moduleObject != nullptr && siteFrame.code != 0) {
+        const size_t modIdx = siteFrame.moduleObject->classCodeIndex;
+        if (modIdx < codes_.size() && codes_[modIdx].symbolIndex.find(name) == codes_[modIdx].symbolIndex.end()) {
+          codes_[modIdx].symbols.emplace_back(name);
+          codes_[modIdx].symbolIndex[name] = static_cast<ssize_t>(codes_[modIdx].symbols.size()) - 1;
+          InternCodeSymbols(modIdx);
+        }
+        auto globalLock = LockGlobalVars();
+        siteFrame.moduleObject->attrs.Insert(InternName(name), slot);
+      }
+      return;
     }
-    if (static_cast<size_t>(idx) >= GlobalVars().size()) {
-      GlobalVars().resize(idx + 1);
+    idx = idxIter->second;
+    if (static_cast<size_t>(idx) >= siteFrame.vars.size()) {
+      siteFrame.vars.resize(idx + 1);
     }
-    GlobalVars()[static_cast<size_t>(idx)] = slot;
+    siteFrame.vars[static_cast<size_t>(idx)] = slot;
+    if (siteFrame.moduleObject != nullptr) {
+      // Write the site's namespace attrs directly: SyncModuleAttr
+      // self-guards on the CURRENT frame's module context, which is the
+      // eval frame (no module context) and would silently drop the write.
+      auto globalLock = LockGlobalVars();
+      siteFrame.moduleObject->attrs.Insert(InternName(name), slot);
+    }
+  };
+  if (haveNames) {
+    for (auto &kv : *names) {
+      syncOne(kv.first, kv.second);
+    }
+    E().frame_->names.reset();
   }
-  E().frame_->names.reset();
+  for (auto &p : varPairs) {
+    syncOne(*p.first, *p.second);
+  }
 }
 
 void VM::SyncNamesToDict(Object *dict) {
