@@ -611,9 +611,23 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
   }
 
   if (!useCache) {
-    // Mark module as being compiled (for circular import detection)
+    // Mark module as being compiled (for circular import detection). RAII:
+    // a failed module compile (syntax error) used to leave the name in the
+    // process-level set forever, so the next import reported "circular
+    // import detected" instead of the real error.
     compilingModules_.insert(moduleName);
     compilingModulePath_.push_back(moduleName);
+    struct CompilingModuleGuard {
+      std::set<std::string> &set;
+      std::vector<std::string> &path;
+      const std::string &name;
+      ~CompilingModuleGuard() {
+        set.erase(name);
+        if (!path.empty()) {
+          path.pop_back();
+        }
+      }
+    } compilingModuleGuard{compilingModules_, compilingModulePath_, moduleName};
 
     // Compile the imported module independently.
     // Module codes stay independent -- not merged into main program codes_.
@@ -657,8 +671,6 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
     }
 
     // Remove from compiling set after compilation completes
-    compilingModules_.erase(moduleName);
-    compilingModulePath_.pop_back();
 
     // Store module codes for PreLoadModules (avoids runtime re-compilation)
     // Stabilize string pointers into each Code's stringPool before storing

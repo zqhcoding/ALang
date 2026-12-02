@@ -22,6 +22,8 @@
 #include "common/path_utf8.h"
 #include "compiler/cache/module_path.h"
 
+#include <algorithm>
+#include <cctype>
 #include <filesystem>
 #include <unordered_map>
 #include <vector>
@@ -38,7 +40,15 @@ static std::string CanonicalPathKey(const std::string &pathStr) {
   if (ec) {
     return pathStr;
   }
-  return PathToU8(canon);
+  std::string key = PathToU8(canon);
+#if defined(__APPLE__) || defined(_WIN32)
+  // Case-insensitive filesystems (APFS default, NTFS): fold the dedup key
+  // so 'mod' and 'Mod' resolve to one instance instead of two namespaces
+  // backed by the same physical file.
+  std::transform(key.begin(), key.end(), key.begin(),
+                 [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+#endif
+  return key;
 }
 
 void VM::InstImportModule(ssize_t offset) {
@@ -54,6 +64,19 @@ void VM::InstImportModule(ssize_t offset) {
                        GetCurrentColStart(), GetCurrentColLen());
   }
   const std::string moduleName(constVal.value.str);
+
+  // Imports mutate the registry, the path-dedup map and the shared code pool
+  // while workers may execute imports concurrently: serialize the whole
+  // instruction. The module body itself runs AFTER this function returns, so
+  // the lock never spans user code.
+  std::lock_guard<std::mutex> importLock(moduleImportMutex_);
+
+  // A previous initialization of this module threw: report the failure
+  // instead of re-executing the module body (side effects would replay).
+  if (failedModuleNames_.find(moduleName) != failedModuleNames_.end()) {
+    throw ImportError("module '" + moduleName + "' failed during a previous initialization and cannot be re-imported",
+                      GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
 
   // Check if module is already loaded in registry
   size_t moduleCodeIndex = 0;

@@ -275,8 +275,11 @@ static bool ProbeCandidate(const fs::path &dir, const std::string &leaf, std::st
   if (ec) {
     return false;
   }
-  const bool exists = fs::exists(candidate, ec);
-  if (ec || !exists) {
+  // Regular files only: a DIRECTORY named "<mod>.al" must not pass the
+  // probe (the old exists() check let it hijack resolution and the lexer
+  // failed later with a misleading "fail to read line").
+  const bool regular = fs::is_regular_file(candidate, ec);
+  if (ec || !regular) {
     return false;
   }
   out = PathToU8(candidate);

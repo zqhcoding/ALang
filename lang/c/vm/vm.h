@@ -2349,6 +2349,18 @@ class VM {
       if (hf != nullptr && hf->ownedMutexes != nullptr) {
         MutexReleaseFramesAbove(hf);
       }
+      // An import module frame killed by the unwind: release the namespace
+      // anchor (the normal retirement path releases it) and mark the module
+      // failed so a retry reports the failure instead of replaying the body
+      // (side effects would run twice and the anchor would leak per retry).
+      Frame &dead = E().frameStack_[E().frameDepth_];
+      if (dead.returnModuleToCaller && dead.moduleObject != nullptr) {
+        GcUnref(reinterpret_cast<GcHeader *>(dead.moduleObject));
+        // The namespace object's className is the import name the registry
+        // and the failed-set are keyed by (the module code's name is the
+        // canonical file path, not the import name).
+        failedModuleNames_.insert(dead.moduleObject->className);
+      }
     }
   }
 
@@ -2458,6 +2470,12 @@ class VM {
   // Modules are loaded dynamically at runtime (like eval/exec), appended to codes_
   // with index remapping. Each module's .alc cache contains module-local indices only.
   std::unordered_map<std::string, size_t> moduleRegistry_;  // moduleName -> codeIndex of module entry code in codes_
+  // Modules whose import-time body threw: InstImportModule reports the
+  // failure on retry instead of re-executing the body (side effects replay).
+  std::unordered_set<std::string> failedModuleNames_;
+  // Serializes InstImportModule's registry/dedup/code-pool mutations across
+  // workers (double first-import used to compile the module twice).
+  std::mutex moduleImportMutex_;
 
   std::unordered_map<std::string, size_t>
     moduleSourcePathToIndex_;  // canonical .al path -> codeIndex (file-path dedup)
