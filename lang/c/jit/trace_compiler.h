@@ -30,6 +30,11 @@ struct TraceCompiler {
   // Ref ids whose register carries a JitNewObject construction pin (released
   // at the value's last use or immediately for dead results).
   std::unordered_set<uint32_t> newObjectResultIds_;
+  // IR_GUARD_TYPE node indices emitted inside the loop body instead of the
+  // prologue: their local is stored within the trace with a value whose tag
+  // can differ from the guard's expectation, so the once-at-entry check
+  // cannot vouch for later reloads and the check must re-run per iteration.
+  std::unordered_set<uint32_t> inlineTypeGuardNodes_;
   // Forward branch sites (from the fallback-call three-way status check) to
   // the shared park / exception stubs, patched after stub emission.
   std::vector<size_t> parkPatches_;
@@ -92,7 +97,11 @@ struct TraceCompiler {
   uint8_t *Compile();
 
   void EmitPrologue();
-  void EmitTypeGuard(const IrNode &node);
+  // Check the guard's local against the guard's expected tag and branch to
+  // `exitId`'s side-exit stub on mismatch. Emitted in the prologue (entry
+  // check, entryExitId) or inline before the guarded reload (per-iteration
+  // check, exitId).
+  void EmitTypeGuard(const IrNode &node, uint32_t exitId);
   // Back-edge scheduler-yield machinery: a register tick counter (RBP,
   // reserved from the pool) is decremented at every loop-body entry; when it
   // drains, the slow path calls LangJitLoopTick (wall-time deadline check)

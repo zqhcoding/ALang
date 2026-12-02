@@ -403,10 +403,19 @@ size_t TraceRecorder::SafeResumePc() {
 }
 
 IrRef TraceRecorder::EmitGuardType(uint32_t varIndex, JitSlotType expectedType) {
-  SideExit &exit = NewSideExit(startCodeIndex_, currentPc_ > 0 ? currentPc_ - 1 : 0);
+  // One guard, two resume points. The compiler decides per trace whether the
+  // check runs once at entry (prologue) or on every iteration before the
+  // reload. The entry-fired check resumes at the loop head: nothing of the
+  // loop has executed yet, so nothing is skipped or replayed. The body-fired
+  // check resumes at the safe mid-body pc: the compiled run committed the
+  // prefix between the loop head and this point, and resuming there neither
+  // replays nor loses it.
+  uint32_t entryExitId = NewSideExit(startCodeIndex_, startPc_).exitId;
+  uint32_t bodyExitId = NewSideExit(startCodeIndex_, SafeResumePc()).exitId;
   IrRef guardRef = NewRef(IR_BOOL);
-  AddNode(IR_GUARD_TYPE, IR_BOOL, IrRef(), IrRef(), 0, 0.0, varIndex, 0, 0, exit.exitId, 0, expectedType, currentPc_,
-          startCodeIndex_);
+  IrNode &node = AddNode(IR_GUARD_TYPE, IR_BOOL, IrRef(), IrRef(), 0, 0.0, varIndex, 0, 0, bodyExitId, 0, expectedType,
+                         currentPc_, startCodeIndex_);
+  node.entryExitId = entryExitId;
   return guardRef;
 }
 

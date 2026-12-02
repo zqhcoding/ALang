@@ -130,6 +130,13 @@ struct IrNode {
   uint32_t guardId;
   uint32_t exitId;
 
+  // Type guards carry two resume points: exitId serves the body-emitted
+  // check (fires mid-loop with the compiled prefix committed, resumes at the
+  // safe mid-body pc), entryExitId serves the prologue-emitted check (fires
+  // at trace entry before any loop bytecode ran, resumes at the loop head).
+  // Zero for every other opcode.
+  uint32_t entryExitId;
+
   uint32_t jumpTarget;
 
   JitSlotType expectedSlotType;
@@ -153,6 +160,7 @@ struct IrNode {
         runtimeFuncId(0),
         guardId(0),
         exitId(0),
+        entryExitId(0),
         jumpTarget(0),
         expectedSlotType(JitSlotInvalid),
         argRefs(),

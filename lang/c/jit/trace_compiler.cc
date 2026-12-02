@@ -281,8 +281,47 @@ uint8_t *TraceCompiler::Compile() {
     }
   }
 
-  EmitPrologue();
+  // Classify type guards: a guard whose local is stored anywhere in the
+  // trace with a value whose runtime tag can differ from the guard's
+  // expectation (unknown-type fallback results, or a differently-tagged
+  // producer) must re-check on every iteration - the back-edge re-enters
+  // the body and the guarded load pulls whatever the previous iteration
+  // stored, unchecked by a once-at-entry check. Guards whose local never
+  // takes a risky store keep the prologue check (zero per-iteration cost).
+  inlineTypeGuardNodes_.clear();
+  auto storeTagMatchesGuard = [](IrType value, JitSlotType expected) {
+    switch (value) {
+      case IR_INT:
+        return expected == JitSlotInt;
+      case IR_FLOAT:
+        return expected == JitSlotFloat;
+      case IR_BOOL:
+        return expected == JitSlotBool;
+      case IR_PTR:
+        // IR_PTR producers may hold objects, interned strings, or class
+        // callables - only a string-expected guard accepts every possible
+        // tag (the string guard accepts owned and interned encodings).
+        return expected == JitSlotString;
+      default:
+        return false;  // IR_VOID: the runtime type is unknowable
+    }
+  };
+  for (size_t g = 0; g < trace_.nodes.size(); ++g) {
+    const IrNode &guard = trace_.nodes[g];
+    if (guard.opcode != IR_GUARD_TYPE) {
+      continue;
+    }
+    for (size_t s = 0; s < trace_.nodes.size(); ++s) {
+      const IrNode &st = trace_.nodes[s];
+      if (st.opcode == IR_STORE_LOCAL && st.localIndex == guard.localIndex &&
+          !storeTagMatchesGuard(st.operandA.type, guard.expectedSlotType)) {
+        inlineTypeGuardNodes_.insert(static_cast<uint32_t>(g));
+        break;
+      }
+    }
+  }
 
+  EmitPrologue();
   // Ref ids of the trace's constructed objects: their registers carry the
   // construction pin that must be released at the value's last use.
   newObjectResultIds_.clear();
@@ -514,8 +553,11 @@ void TraceCompiler::EmitPrologue() {
 
   for (size_t i = 0; i < trace_.nodes.size(); ++i) {
     const IrNode &node = trace_.nodes[i];
-    if (node.opcode == IR_GUARD_TYPE) {
-      EmitTypeGuard(node);
+    // Risky-store guards are emitted inline (CompileNode) and re-check per
+    // iteration; the rest fire once here, at trace entry, and resume at the
+    // loop head (nothing of the loop has run yet).
+    if (node.opcode == IR_GUARD_TYPE && inlineTypeGuardNodes_.count(static_cast<uint32_t>(i)) == 0) {
+      EmitTypeGuard(node, node.entryExitId != 0 ? node.entryExitId : node.exitId);
     }
   }
 }
@@ -674,7 +716,7 @@ void TraceCompiler::EmitYieldTeardownTailCall(uint32_t exitId, bool setResumePc)
   emitter_.EmitRet();
 }
 
-void TraceCompiler::EmitTypeGuard(const IrNode &node) {
+void TraceCompiler::EmitTypeGuard(const IrNode &node, uint32_t exitId) {
   int32_t dataOff = VarDataOffset(node.localIndex);
 
   X86Emitter::Reg tmpReg = X86Emitter::R11;
@@ -691,11 +733,11 @@ void TraceCompiler::EmitTypeGuard(const IrNode &node) {
     emitter_.EmitCmpRegImm32(tmpReg, static_cast<int32_t>(tagHigh16));
     size_t patchOffset = emitter_.CurrentOffset() + 2;
     emitter_.EmitJcc(0x03, 0);
-    guardPatches_.push_back({patchOffset, node.exitId});
+    guardPatches_.push_back({patchOffset, exitId});
     emitter_.EmitCmpRegImm32(tmpReg, static_cast<int32_t>(lang::vm::Slot::kTagInt64Box >> 48));
     patchOffset = emitter_.CurrentOffset() + 2;
     emitter_.EmitJcc(0x04, 0);  // JE -> side exit
-    guardPatches_.push_back({patchOffset, node.exitId});
+    guardPatches_.push_back({patchOffset, exitId});
   } else if (node.expectedSlotType == JitSlotString) {
     // String: accept BOTH representations - owned heap strings
     // (kTagString) and borrowed intern-pool members (kTagInternedString).
@@ -710,7 +752,7 @@ void TraceCompiler::EmitTypeGuard(const IrNode &node) {
     emitter_.EmitCmpRegImm32(tmpReg, static_cast<int32_t>(lang::vm::Slot::kTagInternedString >> 48));
     size_t patchOffset = emitter_.CurrentOffset() + 2;
     emitter_.EmitJcc(0x05, 0);  // JNE -> side exit
-    guardPatches_.push_back({patchOffset, node.exitId});
+    guardPatches_.push_back({patchOffset, exitId});
     // rel32 is measured from the end of its own field (patchOffset + 4) -
     // the same convention the guard-patch pass uses before calling
     // PatchJccOffset, which writes the already-relative displacement.
@@ -722,11 +764,11 @@ void TraceCompiler::EmitTypeGuard(const IrNode &node) {
     emitter_.EmitCmpRegImm32(tmpReg, static_cast<int32_t>(tag16));
     size_t patchOffset = emitter_.CurrentOffset() + 2;
     emitter_.EmitJcc(0x05, 0);
-    guardPatches_.push_back({patchOffset, node.exitId});
+    guardPatches_.push_back({patchOffset, exitId});
   }
 
-  if (node.exitId >= sideExitOffsets_.size()) {
-    sideExitOffsets_.resize(node.exitId + 1, 0);
+  if (exitId >= sideExitOffsets_.size()) {
+    sideExitOffsets_.resize(exitId + 1, 0);
   }
 }
 
@@ -927,6 +969,12 @@ void TraceCompiler::CompileNode(const IrNode &node, size_t nodeIndex) {
       CompileCmpFloat(IR_CMP_GE_FLOAT, node, result);
       break;
     case IR_GUARD_TYPE:
+      // Risky-store guards re-check per iteration at their recorded position
+      // (the previous iteration's store may have changed the local's tag);
+      // the rest are already emitted in the prologue.
+      if (inlineTypeGuardNodes_.count(static_cast<uint32_t>(nodeIndex)) != 0) {
+        EmitTypeGuard(node, node.exitId);
+      }
       break;
     case IR_GUARD_CMP:
       CompileGuardCmp(node);
