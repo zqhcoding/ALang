@@ -2274,7 +2274,12 @@ class VM {
   // Push a new frame for the given codeIndex. Returns pointer to the new frame.
   // Grows the executor frame stack if needed (rare after warmup due to reserve).
   __attribute__((always_inline)) Frame *PushFrame(size_t codeIndex) {
-    if (E().frameDepth_ >= maxFrameDepth_) {
+    // The caller's own self tail-call chain occupies virtual depth above
+    // frameDepth_ (InstTailCallSelf reuses the frame): count it so a chain
+    // followed by a real call still trips the limit at the same virtual
+    // depth.
+    if (E().frameDepth_ >= maxFrameDepth_ || (E().frameDepth_ > 0 && E().frame_ != nullptr &&
+                                              E().frameDepth_ + E().frame_->tailCallDepth_ >= maxFrameDepth_)) {
       // AL_RECURSION_LIMIT guard: fail BEFORE the frame goes on the stack so a
       // caught RuntimeError unwinds from an intact state (runaway-recursion
       // runaway-recursion guard; frames are heap-backed so the alternative is
@@ -2291,6 +2296,7 @@ class VM {
     frame.type = callCode.type;
     frame.code = codeIndex;
     frame.pc = 0;
+    frame.tailCallDepth_ = 0;
     frame.slots.Clear();
     size_t nVars = callCode.symbols.size();
     size_t oldVars = frame.vars.size();

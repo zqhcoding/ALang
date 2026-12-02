@@ -1587,10 +1587,34 @@ void VM::InstTailCallSelf(ssize_t offset) {
     E().frame_->vars[i] = std::move(callerStack[argStartIndex + i]);
   }
   callerStack.Resize(argStartIndex);
-  // Reset remaining vars (past argc) to uninitialized
+  // Same recursion budget as a real frame push: the reuse does not move
+  // frameDepth_, so an unbounded self tail chain would spin forever without
+  // any diagnostic. The counter resets on the next real call (PushFrame).
+  ++E().frame_->tailCallDepth_;
+  if (E().frameDepth_ + E().frame_->tailCallDepth_ >= maxFrameDepth_) {
+    throw RuntimeError("maximum recursion depth exceeded (limit " + std::to_string(maxFrameDepth_) + ")",
+                       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+  // Reset remaining vars, then fill omitted trailing parameters from the
+  // declared defaults - the base call paths do this and the fusion must not
+  // hand the re-entered frame uninitialized slots (observed as NameError on
+  // the second round of a default-arg self recursion).
   for (size_t i = argc; i < E().frame_->numVars; ++i) {
     E().frame_->vars[i] = Slot();
   }
+  const auto &selfCode = codes_[E().frame_->code];
+  const size_t paramCount = selfCode.argNames.size();
+  for (size_t i = argc; i < E().frame_->numVars && i < paramCount; ++i) {
+    const auto &def = selfCode.argDefaults[i];
+    if (HasArgDefault(def)) {
+      E().frame_->vars[i] = ConvertConstType(def);
+    } else {
+      throw TypeError("missing required argument '" + selfCode.argNames[i] + "' for function '" + selfCode.name + "'",
+                      GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
+  }
+  // Same parameter-annotation validation as the base call paths.
+  ValidateParamTypes(selfCode, *E().frame_, argc, GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   // Jump to start of function - no returnStack push means this is a true tail call.
   // Non-tail self-recursive calls in the same chain keep their returnStack entries.
   if (traceActive_) {

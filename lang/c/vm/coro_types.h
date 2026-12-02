@@ -297,6 +297,11 @@ struct Frame {
   size_t instsCount{0};                // Cached codes_[code].insts.size()
   size_t numVars{0};                   // Cached codes_[code].symbols.size()
   size_t numArgs{0};                   // Cached codes_[code].argNames.size()
+  // Self tail-call chain depth carried by this frame (InstTailCallSelf
+  // reuses the frame instead of pushing one, so the frame-depth recursion
+  // guard never sees the chain). Incremented per reuse, checked against the
+  // AL_RECURSION_LIMIT budget, reset to zero by PushFrame on real calls.
+  size_t tailCallDepth_{0};
   std::unique_ptr<std::vector<size_t>> returnStack;
   std::unique_ptr<std::vector<Slot>> savedVars;
 
