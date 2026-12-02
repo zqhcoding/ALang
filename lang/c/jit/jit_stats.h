@@ -30,6 +30,7 @@ struct JitStats {
   std::atomic<uint64_t> healthyExits{0};
   std::atomic<uint64_t> tickYields{0};
   std::atomic<uint64_t> evictions{0};
+  std::atomic<uint64_t> orphanFrees{0};
 
   // Per-loop-key breakdown. loopKey = (codeIndex << 32) | loopStartPc.
   struct PerLoop {

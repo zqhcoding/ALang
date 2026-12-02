@@ -532,6 +532,10 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
         // belong to frames the landing must settle (ContainerGuard unlocks the
         // skipped destructors would have run).
         e->lockLedgerBase_ = e->lockLedger_.size();
+        // JIT entry-depth base: a fast throw from inside a compiled trace
+        // longjmps here and skips the entry site's decrement, so the landing
+        // restores the depth that was current when this region armed.
+        e->jitDepthBase_ = e->jitExecDepth_.load(std::memory_order_relaxed);
         if (setjmp(e->fastJmp_) != 0) {
           // Landing pad. Arrive at the safepoint first (the jump crossed the
           // dispatch's arrival points), settle the lock ledger, then run the
@@ -539,6 +543,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
           // catch below uses.
           MnEnterSafepointIfRequested();
           ClearLocksAbove(e->lockLedgerBase_);
+          e->jitExecDepth_.store(static_cast<int>(e->jitDepthBase_), std::memory_order_relaxed);
           bool handled = ExceptionHandlerSearch(&e->transportedException_, hf);
           if (!handled) {
             // No ALang handler applies: surface as a C++ exception so the
@@ -1110,11 +1115,14 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
                       e->frame_ = &e->frameStack_[e->frameDepth_ - 1];
                     }
                     currentVmForJit_ = this;
+                    ReclaimOrphanedTracesIfSafe();
                     Slot *varsBase = e->frame_->vars.data();
                     Frame *framePtr = e->frame_;
                     auto traceEntry =
                       reinterpret_cast<void (*)(Slot *, Frame *)>(trace->nativeCode + trace->nativeEntryOffset);
+                    e->jitExecDepth_.fetch_add(1, std::memory_order_relaxed);
                     traceEntry(varsBase, framePtr);
+                    e->jitExecDepth_.fetch_sub(1, std::memory_order_relaxed);
                     e->AnchorIP();
                     if (jit::JitStatsEnabled()) {
                       jit::JitStatsInstance().traceEntries.fetch_add(1, std::memory_order_relaxed);

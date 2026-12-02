@@ -2499,9 +2499,17 @@ class VM {
   // Traces evicted from a VMExec jitTraceCache via a side exit. They cannot be
   // freed immediately: HandleJitSideExit runs from inside the trace's own
   // native code (the side-exit stub), so `delete` would munmap the code we
-  // are returning into. They are freed at VM shutdown (~VM /
-  // EmergencyReleaseAll) when no JIT code is executing.
+  // are returning into. A long-lived service evicts continuously, so parking
+  // until shutdown would grow without bound; instead the pressure counter
+  // triggers reclamation at trace-entry points, where the reclaiming thread
+  // is outside JIT code and every executor's jitExecDepth_ is zero (no
+  // thread can be executing any trace, so the parked mmaps are freeable).
+  static constexpr size_t kMaxOrphanedTraces = 64;
   std::vector<jit::Trace *> orphanedTraces_;
+  std::atomic<size_t> jitOrphanPressure_{0};
+  // Frees parked orphaned traces when the pressure cap is exceeded and no
+  // executor is inside JIT code. Called from the trace-entry sites.
+  void ReclaimOrphanedTracesIfSafe();
   static thread_local VM *currentVmForJit_;
   static VM *currentForDump_;
   static constexpr uint64_t JitHotKey(size_t codeIndex, size_t pc) {

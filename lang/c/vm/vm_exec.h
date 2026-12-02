@@ -296,6 +296,15 @@ struct VMExec {
   int lastTraceLineno_{0};  // Tracks line changes to suppress redundant "line" events
   std::unordered_map<uint64_t, uint32_t> hotCounters_;
   Uint64FlatMap<jit::Trace *> jitTraceCache_;
+  // Nonzero while this executor is inside a compiled trace's native code
+  // (the entry sites bracket traceEntry). Orphaned-trace reclamation frees
+  // parked traces only when every executor's depth is zero - a depth > 0
+  // means the thread may still be executing JIT code, possibly an evicted
+  // trace's, and its mmap cannot go away under it. The fast-transport
+  // landing pad restores the depth to its setjmp-time base because the
+  // longjmp skips the entry site's decrement.
+  std::atomic<int> jitExecDepth_{0};
+  size_t jitDepthBase_{0};
   Uint64FlatSet untraceable_;
   jit::TraceRecorder *jitRecorder_{nullptr};
   bool jitRecording_{false};

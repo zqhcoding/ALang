@@ -211,10 +211,13 @@ void VM::InstJump(ssize_t offset) {
           E().frame_ = &E().frameStack_[E().frameDepth_ - 1];
         }
         currentVmForJit_ = this;
+        ReclaimOrphanedTracesIfSafe();
         Slot *varsBase = E().frame_->vars.data();
         Frame *framePtr = E().frame_;
         auto traceEntry = reinterpret_cast<void (*)(Slot *, Frame *)>(trace->nativeCode + trace->nativeEntryOffset);
+        E().jitExecDepth_.fetch_add(1, std::memory_order_relaxed);
         traceEntry(varsBase, framePtr);
+        E().jitExecDepth_.fetch_sub(1, std::memory_order_relaxed);
         E().AnchorIP();
         if (jit::JitStatsEnabled()) {
           jit::JitStatsInstance().traceEntries.fetch_add(1, std::memory_order_relaxed);
@@ -314,6 +317,42 @@ void VM::JitReplayStoreAttrFromJit(uint64_t objRawSlot, uint64_t valueRawSlot, i
   if (objRawSlot != 0) {
     Slot obj = Slot::FromRawAdoptRef(objRawSlot);
     CurrentStack().PushBack(std::move(obj));
+  }
+}
+
+// Free parked orphaned traces once their count approaches the cap, but only
+// when no executor is inside JIT code: a depth > 0 means that thread may be
+// executing a trace's native code - possibly an evicted (orphaned) one - and
+// munmapping it would pull the code out from under the running thread.
+// Orphans are unreachable (their cache entries are erased), so a worker
+// entering JIT code concurrently enters a LIVE trace whose mapping is not
+// touched here; the atomic per-executor depth scan therefore cannot race a
+// free into a running trace. The pressure counter is bumped by the side-exit
+// eviction (which always runs from inside JIT code) and only checked at the
+// trace-entry sites, where this thread's own depth is zero.
+void VM::ReclaimOrphanedTracesIfSafe() {
+  if (jitOrphanPressure_.load(std::memory_order_relaxed) < kMaxOrphanedTraces) {
+    return;
+  }
+  auto depthIsZero = [](VMExec *exec) {
+    return exec == nullptr || exec->jitExecDepth_.load(std::memory_order_relaxed) == 0;
+  };
+  if (!depthIsZero(&E())) {
+    return;
+  }
+  for (VMExec *exec : RegisteredExecs()) {
+    if (!depthIsZero(exec)) {
+      return;
+    }
+  }
+  std::lock_guard<std::mutex> orphanLock(jitOrphanMutex_);
+  for (auto *t : orphanedTraces_) {
+    delete t;  // ~Trace releases the native mmap
+  }
+  orphanedTraces_.clear();
+  jitOrphanPressure_.store(0, std::memory_order_relaxed);
+  if (jit::JitStatsEnabled()) {
+    jit::JitStatsInstance().orphanFrees.fetch_add(1, std::memory_order_relaxed);
   }
 }
 
@@ -420,6 +459,7 @@ void VM::HandleJitSideExit(size_t codeIndex, uint32_t pc, uint32_t exitId, uint3
         std::lock_guard<std::mutex> orphanLock(jitOrphanMutex_);
         orphanedTraces_.push_back(*tracePtr);
       }
+      jitOrphanPressure_.fetch_add(1, std::memory_order_relaxed);
       *tracePtr = nullptr;
       if (jit::JitStatsEnabled()) {
         jit::JitStatsInstance().evictions.fetch_add(1, std::memory_order_relaxed);
