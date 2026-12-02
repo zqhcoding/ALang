@@ -311,6 +311,21 @@ SideExit &TraceRecorder::NewSideExit(size_t codeIndex, size_t pc) {
 
 bool TraceRecorder::IsBackJump(ssize_t offset) const { return static_cast<size_t>(offset) < currentPc_; }
 
+void TraceRecorder::NoteArgRefs(const std::vector<IrRef> &argRefs) {
+  // arg refs are attached after AddNode returns, so the operandA/B reuse
+  // check in AddNode cannot see them. Any argument naming a consumed
+  // subscript operand sets the same flag AddNode uses; RecordInstruction
+  // then aborts the trace (load_subscript.consumed_operand) and the loop
+  // stays interpreted - the arm64 lowering overwrites those registers, so
+  // the callee would observe a list-data pointer where the caller passed
+  // the entity or the index.
+  for (const IrRef &arg : argRefs) {
+    if (arg.id != 0 && subscriptOperandRefs_.count(arg.id) != 0) {
+      consumedOperandReused_ = true;
+    }
+  }
+}
+
 IrRef TraceRecorder::GetOrCreateLocalRef(uint32_t varIndex, JitSlotType expectedType) {
   auto it = localRefMap_.find(varIndex);
   if (it != localRefMap_.end()) {
@@ -2866,6 +2881,7 @@ bool TraceRecorder::RecordInstructionImpl(const InstCall &inst, ssize_t offset) 
           return false;
         }
       }
+      NoteArgRefs(argRefs);
       if (stackRefMap_.empty()) {
         Abort("new_object.4");
         return false;
@@ -2964,6 +2980,7 @@ bool TraceRecorder::RecordInstructionImpl(const InstCall &inst, ssize_t offset) 
           return false;
         }
       }
+      NoteArgRefs(argRefs);
       SideExit &exit = NewSideExit(startCodeIndex_, startPc_);
       // The result's slot type is unknown until the callee runs (the call is
       // recorded before the interpreter executes it), so the result ref is
@@ -3068,6 +3085,7 @@ bool TraceRecorder::RecordInstructionImpl(const InstCall &inst, ssize_t offset) 
           return false;
         }
       }
+      NoteArgRefs(argRefs);
       SideExit &exit = NewSideExit(startCodeIndex_, startPc_);
       // The result's slot type is unknown until the callee runs (the call is
       // recorded before the interpreter executes it), so the result ref is

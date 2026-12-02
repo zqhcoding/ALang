@@ -161,6 +161,13 @@ struct TraceRecorder {
                   uint32_t exitId = 0, size_t jumpTarget = 0, JitSlotType expectedSlotType = JitSlotInvalid,
                   size_t srcPc = 0, size_t srcCodeIndex = 0);
 
+  // Flag call/construction arguments that name a consumed subscript operand.
+  // AddNode covers operandA/operandB; arg refs are attached after the node is
+  // added, so the call sites run this check explicitly. The arm64 subscript
+  // lowering consumes (overwrites) the entity/index registers - a callee
+  // receiving such a ref would read a list-data pointer as its argument.
+  void NoteArgRefs(const std::vector<IrRef> &argRefs);
+
   IrRef NewRef(IrType type);
 
   SideExit &NewSideExit(size_t codeIndex, size_t pc);
