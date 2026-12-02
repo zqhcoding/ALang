@@ -1046,10 +1046,14 @@ StmtPtr Parser::ParseTypeDecl() {
   RemoveToken();  // :
   ExprPtr typeName = ParseTypeExpr();
   if (typeName == nullptr) {
+    // A non-type after ':' cannot back out into another statement shape
+    // (the name + ':' head is committed), and building the decl statement
+    // with a null type dereferences it - make this a hard positioned error
+    // instead of a warning followed by a null-pointer crash.
     std::stringstream ss;
-    ss << "warning: invalid type declaration, expected type name after ':': ";
+    ss << "invalid type declaration, expected type name after ':': ";
     ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
-    ReportError(ss.str());
+    FatalError(ss.str());
   }
   // Check that next token is not '=' (that would be an assignment with type annotation)
   if (CurrentToken() != nullptr && CurrentToken()->type == TokenType_Operator &&
