@@ -22,6 +22,7 @@
 #include "vm/vm.h"
 #include "common/logger.h"
 #include "vm/core/coro/coro_internal.h"
+#include "vm/native_wait.h"
 
 #include <chrono>
 #include <mutex>
@@ -1025,6 +1026,10 @@ depthCapResolved:
                            GetCurrentColLen());
       }
       if (sysmonActive_) {
+        // The main-executor stall injection rides the loop top ahead of the
+        // heartbeat refresh so the sysmon observes exactly one staleness
+        // window spanning the injected wait.
+        MaybeSimulateMainThreadStall();
         sysmon_.Heartbeat();
       }
       MnEnterSafepointIfRequested();

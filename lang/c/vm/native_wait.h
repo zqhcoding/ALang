@@ -11,6 +11,11 @@ namespace lang {
 namespace vm {
 void ExecutorNativeWaitBegin();
 void ExecutorNativeWaitEnd();
+
+// Test injection (see the definition in core/mn/scheduler.cc): parks the
+// MAIN executor inside a registered native wait or a bare sleep for a
+// deterministic watchdog-escalation shape. Zero cost when the env is unset.
+void MaybeSimulateMainThreadStall();
 }  // namespace vm
 }  // namespace lang
 

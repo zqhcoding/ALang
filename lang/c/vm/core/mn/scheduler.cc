@@ -97,6 +97,40 @@ void MaybeSimulateBarrierStraggler() {
   std::this_thread::sleep_for(std::chrono::milliseconds(simMs));
 }
 }  // namespace
+
+// Test injection for the MAIN executor: AL_VM_MAIN_STALL_SIM_MS parks the
+// coordinator's coroutine-loop thread (the thread the heartbeat budget is
+// keyed on) for the given duration - inside the REAL native wait-point
+// protocol when AL_VM_MAIN_STALL_SIM_WAIT=1, as a bare sleep otherwise.
+// This is the shape a blocking native module call produces on the VM
+// thread (a modal dialog, a query wait): the heartbeat freezes mid-slice,
+// no preemption can reach the thread, and the escalation path must tell a
+// registered wait (hold) from a bare wedge (abort). Called from the
+// coordinator's RunCoroUntilDone loop top; one-shot, zero cost unset.
+void MaybeSimulateMainThreadStall() {
+  static const long stallMs = [] {
+    const char *v = std::getenv("AL_VM_MAIN_STALL_SIM_MS");
+    return v != nullptr ? std::strtol(v, nullptr, 10) : 0L;
+  }();
+  static const bool stallWait = [] {
+    const char *v = std::getenv("AL_VM_MAIN_STALL_SIM_WAIT");
+    return v != nullptr && *v != '\0' && *v != '0';
+  }();
+  static std::atomic<bool> fired{false};
+  if (stallMs <= 0) {
+    return;
+  }
+  if (fired.exchange(true, std::memory_order_relaxed)) {
+    return;
+  }
+  if (stallWait) {
+    ExecutorNativeWaitBegin();
+    std::this_thread::sleep_for(std::chrono::milliseconds(stallMs));
+    ExecutorNativeWaitEnd();
+    return;
+  }
+  std::this_thread::sleep_for(std::chrono::milliseconds(stallMs));
+}
 }  // namespace vm
 }  // namespace lang
 

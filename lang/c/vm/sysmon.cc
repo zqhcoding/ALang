@@ -516,20 +516,52 @@ void SysMon::RunHangChecks() {
     }
   }
 
+  // Registered native wait on the VM thread (the wait-point protocol):
+  // the parked thread executes no bytecode and mutates no heap (the GC
+  // quorum counts it as arrived-equivalent), so the stale heartbeat is a
+  // legitimate shape - blocking module calls may outlive the base budget
+  // (a modal dialog, a query wait, a slow device). Hold the whole
+  // heartbeat-stall escalation below: the preempt rounds cannot reach a
+  // cadence check from inside the wait anyway, so escalating there only
+  // kills healthy applications after their budget. A wedged filler (the
+  // native call never returns) stays visible through the re-armed
+  // residence notice; kill -USR2 dumps on demand. The hold keys on the
+  // VM thread's own executor registration, the same counter the
+  // targeted-preempt skip (SysmonPoll) and the GC quorum consume.
+  VMExec *mainExecHold = vm_ != nullptr ? vm_->execCtx_ : nullptr;
+  const bool vmThreadInRegisteredNativeWait =
+    mainExecHold != nullptr && mainExecHold->nativeWaitDepth_.load(std::memory_order_relaxed) > 0;
+  if (WatchdogFull() && vmThreadInRegisteredNativeWait) {
+    auto nowHold = static_cast<uint64_t>(
+      std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+        .count());
+    if (nativeWaitHoldSinceMs_ == 0) {
+      nativeWaitHoldSinceMs_ = nowHold;
+      LOG_W << "watchdog: VM thread parked in a registered native wait - heartbeat-stall escalation held";
+    } else if (nowHold - nativeWaitHoldSinceMs_ >= kNativeWaitHoldRenoticeMs) {
+      LOG_W << "watchdog: VM thread native wait still held after " << (nowHold - nativeWaitHoldSinceMs_) << " ms";
+      nativeWaitHoldSinceMs_ = nowHold;
+    }
+  } else {
+    nativeWaitHoldSinceMs_ = 0;
+  }
+
   // Heartbeat stall: the VM-thread heartbeat went stale, meaning
   // RunCoroUntilDone has not iterated. This also fires when the VM
-  // thread is legitimately blocked in one long native call, so the
-  // threshold (WatchdogTimeoutSec, default 30s) must exceed any
-  // legitimate blocking call; opt out via AL_VM_WATCHDOG=off. Gated
-  // while the VM thread is inside a blocking pump entry: an armed
-  // watcher (interactive stdin wait) legitimately parks the loop past
-  // any timeout, and the quiescent-pump check above owns the wedge
-  // reporting for pump-resident stalls. Module compilation is exempt the
-  // same way: a fresh-checkout first boot compiles every imported module
-  // inside one long native region (no slice cadence checks, SIGURG cannot
+  // thread is legitimately blocked in one long native call; a call
+  // inside the registered wait-point bracket holds the escalation
+  // above, so the threshold must exceed only unregistered blocking
+  // calls; opt out via AL_VM_WATCHDOG=off. Gated while the VM thread is
+  // inside a blocking pump entry: an armed watcher (interactive stdin
+  // wait) legitimately parks the loop past any timeout, and the
+  // quiescent-pump check above owns the wedge reporting for
+  // pump-resident stalls. Module compilation is exempt the same way: a
+  // fresh-checkout first boot compiles every imported module inside one
+  // long native region (no slice cadence checks, SIGURG cannot
   // interrupt it), and aborting there loops forever because the aborted
   // run never writes its .alc caches.
-  if (WatchdogFull() && !pumpEntered_.load(std::memory_order_acquire) && !compiler::CompilerIsCompiling()) {
+  if (WatchdogFull() && !vmThreadInRegisteredNativeWait && !pumpEntered_.load(std::memory_order_acquire) &&
+      !compiler::CompilerIsCompiling()) {
     auto now = static_cast<uint64_t>(
       std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
         .count());

@@ -14930,6 +14930,8 @@ GC 调参（带参调优项，保留独立变量名）：
 | `AL_CRASH_DUMP_SELFTEST` | 未设置 | 设为 `1` 时在 CLI 启动阶段运行崩溃转储管线自检（`RunCrashDumpSelfTest`，POSIX 专属）：验证信号处理器、转储文件创建与故障地址记录链的端到端可用性。CI/发布前验证用途。见 `lang/cli/main.cc`。 |
 | `AL_VM_STRAGGLER_SIM_MS` | 未设置 | **测试故障注入器**：设为正整数毫秒时，首个到达 GC 屏障的 worker 故意停顿该时长（裸 sleep 变体，`MaybeSimulateBarrierStraggler`）。守卫用例驱动器断言屏障停顿形态下的看门狗转储必须写明屏障形状，并携带全部 worker 的原生栈。未设置时零开销。见 `lang/c/vm/core/mn/scheduler.cc`。 |
 | `AL_VM_STRAGGLER_SIM_WAIT` | 未设置 | 同上的停顿改走**真实原生等待点协议**（`BeginNativeWait` → sleep → `EndNativeWait`）：worker 以 quiescent 身份注册，停顿期间的 GC 轮正常完成、进程存活。它作为等待点原语的存活守卫，与裸 sleep 变体的"必须 abort"互为对照断言。需与 `AL_VM_STRAGGLER_SIM_MS` 同设。 |
+| `AL_VM_MAIN_STALL_SIM_MS` | 未设置 | **测试故障注入器**（主执行器变体）：设为正整数毫秒时，协调器协程循环线程在循环顶部停顿该时长（一次性，`MaybeSimulateMainThreadStall`）——复刻阻塞原生模块调用在 VM 线程上的形态（心跳于切片中途冻结、抢占无法抵达）。守卫用例以短看门狗预算断言：走等待点协议（`AL_VM_MAIN_STALL_SIM_WAIT=1`）时心跳停摆升级被持有、进程存活并留下驻留提示。未设置时零开销。见 `lang/c/vm/core/mn/scheduler.cc`、`lang/c/vm/core/coro/drive.cc`。 |
+| `AL_VM_MAIN_STALL_SIM_WAIT` | 未设置 | 同上的停顿改走**真实原生等待点协议**（`BeginNativeWait` → sleep → `EndNativeWait`）：主执行器以 quiescent 身份注册，GC 法定人数照常计数。需与 `AL_VM_MAIN_STALL_SIM_MS` 同设。 |
 
 #### 19.3.2 Slab 分配器诊断（`AL_SLAB_*`）
 
@@ -14992,7 +14994,7 @@ Windows 平台差异（无信号抢占）：定向抢占依赖 POSIX 信号（`S
 
 - 陈旧定时器检测：某个已注册的一次性定时器超期超过 `AL_VM_WATCHDOG_TIMEOUT` 仍未触发。覆盖"整个协程冻结"类卡死：丢失的一次性唤醒、死锁的事件循环。
 - 静默泵检测（quiescent blocking pump）：VM 线程进入阻塞事件泵时既无可运行协程、泵入口处也无任何已注册的唤醒（watchers/timers/pending posts，VM 自身的并行 kick 轮询定时器在其后才装配、不计入），且该状态持续超过 `AL_VM_WATCHDOG_TIMEOUT`。覆盖"等待定时器已触发销毁但唤醒丢失"的形态：此时心跳被 kick 定时器周期刷新、事件循环上又无陈旧条目，前述检测对此无感知；也覆盖应用层死锁（如无发送方的通道接收）。检测以协程零进度时长为准；泵入口处已装配定时器/等待者的等待（如 `time.sleep` 的唤醒定时器、交互式 stdin watcher）不视为静默，有界等待由自身的唤醒源驱动。线程池等待（`os.system`/`os.sleep`/`os.popen`/fs 异步读/长 `time.sleep` 等 `BlockingWorkQueue` 形态）由完成探测（completion probe）声明其外部驱动性：只要池中有在飞任务，`CoroCompletionHub` 在事件循环上维持一个 500ms 自续期的一次性探测定时器，泵入口因此非静默；最后一个任务完成后探测链停止续期，无泄漏。
-- 心跳停摆检测：VM 线程心跳超时未更新（`RunCoroUntilDone` 未再迭代）。能捕获无挂起定时器时的死锁；VM 线程处于阻塞泵驻留期间跳过：armed watcher（交互式 stdin 等待）可合法超过任意超时，泵驻留形态由静默泵检测负责报告。POSIX 上先触发最多 4 轮异步抢占（`SIGURG`，运行中的切片在下一个节拍检查点结束）再升级为转储中止，只有多轮抢占仍无法恢复的停摆（不可中断的原生调用或真正的丢失）才中止；Windows 无信号抢占，直接转储中止。
+- 心跳停摆检测：VM 线程心跳超时未更新（`RunCoroUntilDone` 未再迭代）。能捕获无挂起定时器时的死锁；VM 线程处于阻塞泵驻留期间跳过：armed watcher（交互式 stdin 等待）可合法超过任意超时，泵驻留形态由静默泵检测负责报告。VM 线程持有**已登记原生等待点**（`BeginNativeWait`/`EndNativeWait` 括住的阻塞调用，等待点协议保证该线程静止不变异堆、GC 法定人数按已到达计数）时同样持有升级：阻塞调用合法超过基础预算（模态对话框、查询等待、慢设备）不构成卡死，升级对已登记等待毫无恢复能力只会误杀健康应用；持有期间按 30s 节奏在日志留驻留提示（"heartbeat-stall escalation held"），楔死的填充调用（永不返回的原生调用）由此保持可见，`kill -USR2` 仍可随时转储。POSIX 上其余形态先触发最多 4 轮异步抢占（`SIGURG`，运行中的切片在下一个节拍检查点结束）再升级为转储中止，只有多轮抢占仍无法恢复的停摆（不可中断的原生调用或真正的丢失）才中止；Windows 无信号抢占，直接转储中止。
 
 三项检测默认全部开启（`AL_VM_WATCHDOG=on`/`1` 与未设置等价）；`off`/`0` 全部关闭。500ms 检测节奏按真实时间测量而非轮询轮次计数：Windows 默认调度器计时粒度（~15.6ms）会把 500us 的轮询等待放大到 ~15.6ms，按轮次计数会把检测节奏漂移到 ~15.6s，小于该值的 `AL_VM_WATCHDOG_TIMEOUT` 将无法生效。
 

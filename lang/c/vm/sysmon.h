@@ -171,6 +171,15 @@ class SysMon {
   uint64_t lastCollectProgress_{0};
   uint64_t collectStallSinceMs_{0};
 
+  // Registered native wait on the VM thread (the wait-point protocol): the
+  // heartbeat-stall escalation holds for the whole residence (a blocking
+  // module call may legitimately outlive the base budget - a modal dialog,
+  // a query wait). The clock anchors the residence notice, re-armed every
+  // kNativeWaitHoldRenoticeMs so a wedged filler stays visible; 0 = no
+  // hold in effect.
+  static constexpr uint64_t kNativeWaitHoldRenoticeMs = 30000;
+  uint64_t nativeWaitHoldSinceMs_{0};
+
   // GC-nudge probe: when the pending safepoint request was first observed
   // (0 = none pending), when the last preemption broadcast fired (20ms
   // cadence while pending), and when the last wedge warning went out
