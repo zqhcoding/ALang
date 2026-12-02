@@ -3,7 +3,7 @@
 - **分类**: 编译器 peephole + VM 融合指令（静默错误结果）
 - **风险**: 高（`a : int = 5; a /= 2; a += 1` 输出位垃圾而非 3.5；`x : float = 0.5; x = GetInt(); x -= 0.5` 得 NaN——均为静默错误值）
 - **日期**: 2026-11-30
-- **状态**: tofix（2026-11-30，读码确证（fusion 选择只看 varTypes、GetInt/GetFloat 无类型检查、DivLocalInt 注释承认类型迁移）；P1 批次）
+- **状态**: resolved（2026-12-01，提交 299fe8cb：IncLocalInt/IncLocalFloat/DecLocalInt/DecLocalFloat/MulLocalInt/MulLocalFloat 六变体运行时按实际槽表示分派——预期类型走快路径、兄弟数值类型按实际表示计算、其余回退完整 fused handler；slice.cc 的 do_hot_IncLocalInt/IncLocalFloat 内联副本同步；守卫 tests/jit/test_typed_local_fused_dispatch.al（修复前 int 注解 `/=` 后 `+=` 输出位垃圾，修复后 3.5）。注解重赋值本就受编译器校验，守卫改用动态来源赋值构造迁移）
 
 ## 现象
 

@@ -3,7 +3,7 @@
 - **分类**: VM 融合指令（属性访问）
 - **风险**: 中（写静默丢失 + 仅经该路径形成的引用环在 cycle 模式不可回收；异常类型变化破坏 catch : AttributeError）
 - **日期**: 2026-11-30
-- **状态**: tofix（2026-11-30，读码发现；P1 批次）
+- **状态**: resolved（2026-12-02。修复分四层：① StoreAttrImm 平坦写路径补齐通用 store 的 GC 纪律（weak 包裹/CycleInsertionCheck/NoteAttrValue）；② 两个融合 handler 在非对象接收者与布局未命中时按恢复出的符号索引回退通用 handler——LoadAttrImm 的类接收者 TypeError 与越界 RuntimeError 均变为带类名的 AttributeError，StoreAttrImm 越界不再静默丢写而是落到动态属性桶；③ RemapAttrFlatIdx 名字重映射失败改返回失效哨兵（原实现原样返回父布局索引，接收者布局错位时写同号异名槽）；④ 通用 load/store 的平坦快路径信任已记录索引前先校验该槽位仍叫此名（守卫 A/B 实证：陈旧条目缓存下 `this.w = 41` 把值写进接收者 z 槽、getattr 读回 z=41，修复后 w 动态落桶、z 保持 5，JIT 开/关双模式一致）。编译期 AttrImmFusionPass 把 `_` 前缀属性留在通用路径（私有检查所在）。守卫：tests/gc/test_gc_attr_cycle_method_store.al（仅经融合 store 成环的 candidacy 网）、tests/class/test_attr_imm_error_alignment.al（catch : AttributeError 对齐，旧二进制 TypeError/RuntimeError 判别）、tests/class/test_attr_imm_layout_fallback.al + stale_layout/ 夹具（陈旧布局两阶段子进程，旧二进制 z=41 判别）。焦点回归 17 类 820×3 轮 + stress/GC 三模式轮全绿）
 
 ## 现象
 
