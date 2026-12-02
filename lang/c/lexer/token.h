@@ -52,6 +52,11 @@ typedef struct Token {
   int lineEnd;
   int columnStart;
   int columnEnd;
+  // Numeric literal carried a glued type suffix ("5:int"): token.len spans
+  // the suffix while name holds only the numeric text. Lets the parser
+  // reject the suffix in call-argument position exactly like the spaced
+  // annotation form.
+  bool gluedTypeSuffix{false};
   std::string name;
 
   bool IsSeparatorSpace() const {

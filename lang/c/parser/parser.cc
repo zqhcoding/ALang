@@ -1315,6 +1315,16 @@ ExprPtr Parser::ParseTypeExpr() {
 }
 
 void Parser::RejectCallArgAnnotation() {
+  // A glued numeric suffix ("f(5:int)") produces a single literal token - no
+  // separate ':' token follows, so the spaced-form check below never fires
+  // and the suffix slipped through silently while "f(5 : int)" was rejected.
+  // The argument's last consumed token carries the glue provenance.
+  TokenConstPtr prev = PreviousToken();
+  if (prev != nullptr && prev->type == TokenType_Literal && prev->gluedTypeSuffix) {
+    FatalError(prev,
+               "type annotation in call arguments is not supported; "
+               "use type conversion instead: int(value), float(value), str(value)");
+  }
   SkipCommentTokens();
   if (CurrentToken() == nullptr || CurrentToken()->type != TokenType_Separator ||
       CurrentToken()->data.sp != SpId_Colon) {

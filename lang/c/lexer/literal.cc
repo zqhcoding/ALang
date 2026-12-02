@@ -66,10 +66,39 @@ std::unordered_set<char> _alphabets = {
 };
 
 namespace {
+// The glued literal-type suffix (`5:int`) is a numeric-literal spelling of a
+// scalar conversion. Only the scalar conversions that actually compile are
+// matchable: int/float/bool/str. Container/void names (list, set, dict,
+// tensor, void) and bytes/fstr are NOT suffix-matchable - they used to
+// produce garbage constants (a "5"-shaped list constant fails far away with
+// "unexpected constant type") and now fall through to the plain-number +
+// annotation parse, whose errors point at the real spot.
+constexpr const char *kGluedSuffixTypes[] = {"int", "float", "bool", "str"};
+
+bool IsIdentifierChar(char c) {
+  return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
+}
+
 size_t StartsWithLiteralType(const char *literal, size_t *count) {
   for (size_t i = 0; i < LiteralId_End; ++i) {
-    if (strstr(literal, _typesStr[i]) == literal) {
-      *count = strlen(_typesStr[i]);
+    bool allowed = false;
+    for (const char *typeName : kGluedSuffixTypes) {
+      if (strcmp(_typesStr[i], typeName) == 0) {
+        allowed = true;
+        break;
+      }
+    }
+    if (!allowed) {
+      continue;
+    }
+    size_t len = strlen(_typesStr[i]);
+    if (strncmp(literal, _typesStr[i], len) == 0 && !IsIdentifierChar(literal[len])) {
+      // Full-word match: the type name must end at a non-identifier char
+      // (or end of input). A bare prefix match used to swallow identifier
+      // continuations - "5:strconv" claimed "str", "{1:intValue}" claimed
+      // "int" and re-lexed the dict as a block, and a ternary's
+      // "c ? 1 :intVar" hijacked the colon.
+      *count = len;
       return i;
     }
   }
@@ -408,6 +437,7 @@ Token FindLiteral(const char *start) {
       li = LiteralId_int;
     }
     token.data.lt = li;
+    token.gluedTypeSuffix = count > 0;
     token.start = start;
     token.len = radixPos + count;
     token.name.assign(start, radixPos);
@@ -460,6 +490,7 @@ Token FindLiteral(const char *start) {
       li = LiteralId_float;
     }
     token.data.lt = li;
+    token.gluedTypeSuffix = count > 0;
     token.start = start;
     token.len = pos + count;
     token.name.assign(start, pos);

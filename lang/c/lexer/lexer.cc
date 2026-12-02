@@ -409,7 +409,9 @@ const Token Lexer::TokenInLine() {
     if (token.lineStart == token.lineEnd) {  // Not multiple lines.
       assert(token.len >= token.name.size());
       column_ += token.len;
-      if (token.data.lt == LiteralId_str) {
+      // Glued numeric suffixes ("5:str") already span the full suffix in
+      // token.len - they are not quoted, so no quote columns to swallow.
+      if (token.data.lt == LiteralId_str && !token.gluedTypeSuffix) {
         column_ += 2;          // Swallow two ' or " for string literal.
         token.columnEnd += 2;  // Include closing quote in span
       }
@@ -417,15 +419,15 @@ const Token Lexer::TokenInLine() {
         column_ += 3;          // Swallow prefix (% or f) and two ' or " for f-string literal.
         token.columnEnd += 3;  // Include prefix and closing quote in span
       }
-      if (token.data.lt == LiteralId_bytes) {
+      if (token.data.lt == LiteralId_bytes && !token.gluedTypeSuffix) {
         column_ += 3;          // Swallow b prefix and two ' or " for byte string literal.
         token.columnEnd += 3;  // Include prefix and closing quote in span
       }
     }
-    if (token.data.lt == LiteralId_str) {
+    if (token.data.lt == LiteralId_str && !token.gluedTypeSuffix) {
       token.name = UnescapeString(token.name);
     }
-    if (token.data.lt == LiteralId_bytes) {
+    if (token.data.lt == LiteralId_bytes && !token.gluedTypeSuffix) {
       token.name = UnescapeBytes(token.name);
     }
     return token;
