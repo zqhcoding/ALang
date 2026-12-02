@@ -136,8 +136,14 @@ uint64_t LangJitSubscriptString(int64_t gsPtr, int64_t index);
 int64_t JitLoadAttrInt(int64_t objPtr, int64_t flatIdx, int32_t *status);
 double JitLoadAttrFloat(int64_t objPtr, int64_t flatIdx, int64_t *status);
 
-void JitStoreAttrInt(int64_t objPtr, int64_t flatIdx, int64_t value, int32_t *status);
-void JitStoreAttrFloat(int64_t objPtr, int64_t flatIdx, double value, int32_t *status);
+void JitStoreAttrInt(int64_t objPtr, int64_t flatIdx, int64_t value, int64_t recordedClassCodeIndex, int32_t *status);
+void JitStoreAttrFloat(int64_t objPtr, int64_t flatIdx, double value, int64_t recordedClassCodeIndex, int32_t *status);
+// Re-arm a failed compiled attr store for interpreter execution: pushes the
+// value and object slots back onto the interpreter's operand stack so the
+// store instruction itself can re-run with its full semantics (flat remap,
+// dictionary and hash fallbacks). Called from the store's side-exit stub
+// before the interpreter resumes at the store's own pc.
+void JitReplayStoreAttr(int64_t objRawSlot, int64_t valueRawSlot, int32_t isFloat);
 
 struct JitObjectOffsets {
   size_t listDataOff;

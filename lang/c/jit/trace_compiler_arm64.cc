@@ -462,6 +462,8 @@ uint8_t *TraceCompilerArm64::Compile() {
 
   EmitSideExitStubs();
 
+  EmitAttrRedoStubs();
+
   PatchGuardJumps();
 
   if (loopBackPatchOffset_ != 0) {
@@ -1937,6 +1939,23 @@ void TraceCompilerArm64::CompileStoreAttr(const IrNode &node) {
 
   EmitSaveCallerSavedRegs();
 
+  // Status-failure bookkeeping for this store (see AttrRedoStub): the
+  // operands' frame locations, refined by the branch below.
+  AttrRedoStub redo{};
+  redo.exitId = node.exitId;
+  redo.valIsFloat = node.operandB.type == IR_FLOAT;
+  redo.pushObj = node.jumpTarget == 0;  // 1 marks the fused load-local-store form
+  redo.objReg = static_cast<uint8_t>(objReg);
+  redo.objSpillOff = IsCallerSavedGp(objReg) ? GpSpillOff(objReg) : -1;
+  redo.valReg = 0;
+  redo.valSpillOff = -1;
+  if (!redo.valIsFloat) {
+    Arm64Emitter::Reg valReg = GetGpReg(node.operandB);
+    redo.valReg = static_cast<uint8_t>(valReg);
+    redo.valSpillOff = IsCallerSavedGp(valReg) ? GpSpillOff(valReg) : -1;
+  }
+  const bool checkStatus = node.exitId != 0;
+
   if (node.operandB.type == IR_INT || node.operandB.type == IR_BOOL || node.operandB.type == IR_PTR) {
     // JitStoreAttrInt(objPtr, flatIdx, value, status)
     // X0 = objPtr, X1 = flatIdx, X2 = value, X3 = status ptr. The object ref
@@ -1948,7 +1967,8 @@ void TraceCompilerArm64::CompileStoreAttr(const IrNode &node) {
     // Read from spill slot or reg directly into X2.
     Arm64Emitter::Reg valReg = GetGpReg(node.operandB);
     EmitLoadArgFromRegOrSpill(Arm64Emitter::X2, valReg);
-    emitter_.EmitAddRegRegImm(Arm64Emitter::X3, Arm64Emitter::SP, kStatusOff);
+    emitter_.EmitMovRegImm64(Arm64Emitter::X3, static_cast<uint64_t>(node.runtimeFuncId));
+    emitter_.EmitAddRegRegImm(Arm64Emitter::X4, Arm64Emitter::SP, kStatusOff);
     emitter_.EmitMovRegImm64(Arm64Emitter::X9, reinterpret_cast<uint64_t>(JitStoreAttrInt));
     emitter_.EmitBlrReg(Arm64Emitter::X9);
   } else {
@@ -1962,15 +1982,80 @@ void TraceCompilerArm64::CompileStoreAttr(const IrNode &node) {
     if (IsCallerSavedD(valDReg)) {
       // Restore from spill into D0
       emitter_.EmitLdrDRegRegImm(Arm64Emitter::D0, Arm64Emitter::SP, DSpillOff(valDReg));
+      redo.valSpillOff = DSpillOff(valDReg);
     } else {
       emitter_.EmitFmovDRegDReg(Arm64Emitter::D0, valDReg);
+      // Callee-saved D: the prologue saved it in the frame (D8 at 320,
+      // ascending) - the redo stub reads the 64 double bits back from there.
+      redo.valSpillOff = 320 + static_cast<int32_t>(valDReg - Arm64Emitter::D8) * 8;
     }
-    emitter_.EmitAddRegRegImm(Arm64Emitter::X2, Arm64Emitter::SP, kStatusOff);
+    emitter_.EmitMovRegImm64(Arm64Emitter::X3, static_cast<uint64_t>(node.runtimeFuncId));
+    emitter_.EmitAddRegRegImm(Arm64Emitter::X4, Arm64Emitter::SP, kStatusOff);
     emitter_.EmitMovRegImm64(Arm64Emitter::X9, reinterpret_cast<uint64_t>(JitStoreAttrFloat));
     emitter_.EmitBlrReg(Arm64Emitter::X9);
   }
 
+  // Status check: a failed store (out-of-range flat index or a
+  // different-class receiver) must not silently drop or misdirect the write
+  // - the redo stub re-arms the operands and the interpreter re-executes
+  // the store with its full semantics. Inlined-method stores (no redo exit)
+  // keep the old unchecked shape.
+  if (checkStatus) {
+    emitter_.EmitLdrRegRegImm(Arm64Emitter::X17, Arm64Emitter::SP, kStatusOff);
+    emitter_.EmitCmpRegImm(Arm64Emitter::X17, 0);
+    size_t statusPatch = codeBuf_.size();
+    emitter_.EmitBcond(Arm64Emitter::COND_NE, 0);
+    attrRedoPatches_.push_back({statusPatch, node.exitId});
+    if (node.exitId >= sideExitOffsets_.size()) {
+      sideExitOffsets_.resize(node.exitId + 1, 0);
+    }
+  }
+
   EmitRestoreCallerSavedRegs();
+  if (checkStatus) {
+    attrRedoStubs_.push_back(redo);
+  }
+}
+
+void TraceCompilerArm64::EmitAttrRedoStubs() {
+  for (const AttrRedoStub &stub : attrRedoStubs_) {
+    // Byte offset of the stub: the patch helpers take instruction indexes
+    // for the patch site but byte offsets for the target.
+    size_t stubStart = emitter_.CurrentOffset();
+    // Args: X0 = raw tagged object slot (0 when the store reads its object
+    // from a local), X1 = raw value bits, W2 = isFloat. The store's caller-
+    // saved registers are spilled in the frame and callee-saved ones are
+    // still live, so the argument setup can read either source freely.
+    if (stub.pushObj) {
+      if (stub.objSpillOff >= 0) {
+        emitter_.EmitLdrRegRegImm(Arm64Emitter::X0, Arm64Emitter::SP, stub.objSpillOff);
+      } else {
+        emitter_.EmitMovRegReg(Arm64Emitter::X0, static_cast<Arm64Emitter::Reg>(stub.objReg));
+      }
+    } else {
+      emitter_.EmitMovRegImm64(Arm64Emitter::X0, 0);
+    }
+    if (stub.valSpillOff >= 0) {
+      emitter_.EmitLdrRegRegImm(Arm64Emitter::X1, Arm64Emitter::SP, stub.valSpillOff);
+    } else {
+      emitter_.EmitMovRegReg(Arm64Emitter::X1, static_cast<Arm64Emitter::Reg>(stub.valReg));
+    }
+    emitter_.EmitMovRegImm32(Arm64Emitter::X2, stub.valIsFloat ? 1 : 0);
+    emitter_.EmitMovRegImm64(Arm64Emitter::X9, reinterpret_cast<uint64_t>(JitReplayStoreAttr));
+    emitter_.EmitBlrReg(Arm64Emitter::X9);
+    // Join the generic side-exit stub (restore + handler with this exit's
+    // resume pc, the store's own pc). SP is at the post-prologue frame.
+    size_t joinInsn = codeBuf_.size();
+    emitter_.EmitB(0);
+    emitter_.PatchBOffset(joinInsn, static_cast<int32_t>(sideExitOffsets_[stub.exitId]));
+    for (auto &p : attrRedoPatches_) {
+      if (p.second == stub.exitId) {
+        emitter_.PatchBcondOffset(p.first, static_cast<int32_t>(stubStart));
+      }
+    }
+  }
+  attrRedoStubs_.clear();
+  attrRedoPatches_.clear();
 }
 
 void TraceCompilerArm64::EmitSideExitStubs() {

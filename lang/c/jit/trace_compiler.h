@@ -81,6 +81,25 @@ struct TraceCompiler {
     uint32_t localIndex;
   };
   std::vector<StoreCommitInfo> storeCommits_;
+  // Failed attr stores replay through the interpreter: the status-failure
+  // branch jumps to a per-site stub that pushes the operands back onto the
+  // interpreter's operand stack (JitReplayStoreAttr) and joins the generic
+  // side-exit path, which resumes at the store's own pc. Offsets are in the
+  // in-flight stack frame (the 9-register spill area the store call built);
+  // a negative spill offset means the value still lives in the register
+  // (callee-saved, untouched by the helper).
+  struct AttrRedoStub {
+    uint32_t exitId;
+    bool pushObj;         // stack-operand stores push value+obj, local-obj stores value only
+    int32_t objSpillOff;  // >= 0: raw tagged object bits at [rsp+off]; -1: objReg
+    uint8_t objReg;
+    int32_t valSpillOff;  // >= 0: value bits at [rsp+off]; -1: valReg
+    uint8_t valReg;
+    bool valIsFloat;
+  };
+  std::vector<AttrRedoStub> attrRedoStubs_;
+  // Status-check branch sites (JNE) to patch with their redo stub offsets.
+  std::vector<std::pair<size_t, uint32_t>> attrRedoPatches_;
   size_t loopBackPatchOffset_;
   // Back-edge yield-tick plumbing (only for traces with an internal loop):
   // patch positions are 0 until emitted; see EmitLoopTickCheck/SlowPath/
@@ -116,6 +135,11 @@ struct TraceCompiler {
   // a heap-boxed int64) so the interpreter handles the full encoding.
   void EmitIntTagGuard(X86Emitter::Reg rawReg, uint32_t exitId);
   void EmitSideExitStubs();
+  // Per-site stubs for failed attr stores: push the operands back onto the
+  // interpreter's operand stack (JitReplayStoreAttr), then join the generic
+  // side-exit path, which resumes at the store's own pc. Emitted after
+  // EmitSideExitStubs so the generic stub offsets are known.
+  void EmitAttrRedoStubs();
   void PatchGuardJumps();
 
   void CompileNode(const IrNode &node, size_t nodeIndex);

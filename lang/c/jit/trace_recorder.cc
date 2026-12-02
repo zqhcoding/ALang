@@ -617,8 +617,23 @@ bool TraceRecorder::RecordStoreAttrImm(ssize_t offset) {
     Abort("store_attr_imm.7");
     return false;
   }
-  AddNode(IR_STORE_ATTR, IR_VOID, objRef, valRef, static_cast<ssize_t>(flatIdx), 0.0, 0, 0, 0, 0, 0, JitSlotInvalid,
-          currentPc_, startCodeIndex_);
+  // Helper-status failure exit: the redo stub re-arms the operands and the
+  // interpreter re-executes the store instruction itself, so the resume pc
+  // is the store's own pc and the model stack depth there (entry + 2) must
+  // match what the redo stub pushes. Deeper shapes (the store nested inside
+  // a larger expression) stay untraced.
+  if (stackRefMap_.size() != entryStackDepth_) {
+    Abort("store_attr_imm.8");
+    return false;
+  }
+  SideExit &statusExit = NewSideExit(startCodeIndex_, currentPc_ > 0 ? currentPc_ - 1 : 0);
+  // runtimeFuncId carries the recorded receiver's class code index: the
+  // store helper validates it so a re-entered trace with a different-class
+  // receiver (divergent multiple-inheritance layout) redoes the store
+  // interpreted with the layout remap instead of writing a wrong attr slot.
+  AddNode(IR_STORE_ATTR, IR_VOID, objRef, valRef, static_cast<ssize_t>(flatIdx), 0.0, 0,
+          static_cast<ssize_t>(obj->classCodeIndex), 0, statusExit.exitId, 0, JitSlotInvalid, currentPc_,
+          startCodeIndex_);
   ++traceLength_;
   return true;
 }
@@ -870,8 +885,8 @@ bool TraceRecorder::TryInlineMethod(const compiler::Code &calleeCode, size_t cal
         if (val.type != IR_INT && val.type != IR_FLOAT) {
           return false;
         }
-        AddNode(IR_STORE_ATTR, IR_VOID, obj, val, static_cast<ssize_t>(flatIdx), 0.0, 0, 0, 0, 0, 0, JitSlotInvalid,
-                currentPc_, startCodeIndex_);
+        AddNode(IR_STORE_ATTR, IR_VOID, obj, val, static_cast<ssize_t>(flatIdx), 0.0, 0,
+                static_cast<ssize_t>(objPtr->classCodeIndex), 0, 0, 0, JitSlotInvalid, currentPc_, startCodeIndex_);
         ++traceLength_;
         break;
       }
@@ -908,8 +923,8 @@ bool TraceRecorder::TryInlineMethod(const compiler::Code &calleeCode, size_t cal
         if (val.type != IR_INT && val.type != IR_FLOAT) {
           return false;
         }
-        AddNode(IR_STORE_ATTR, IR_VOID, obj, val, static_cast<ssize_t>(flatIdx), 0.0, 0, 0, 0, 0, 0, JitSlotInvalid,
-                currentPc_, startCodeIndex_);
+        AddNode(IR_STORE_ATTR, IR_VOID, obj, val, static_cast<ssize_t>(flatIdx), 0.0, 0,
+                static_cast<ssize_t>(objPtr->classCodeIndex), 0, 0, 0, JitSlotInvalid, currentPc_, startCodeIndex_);
         ++traceLength_;
         break;
       }
@@ -2677,8 +2692,22 @@ bool TraceRecorder::RecordInstructionImpl(const InstCall &inst, ssize_t offset) 
       if (!recording_) {
         return false;
       }
-      AddNode(IR_STORE_ATTR, IR_VOID, objRef, valRef, static_cast<ssize_t>(flatIdx), 0.0, 0, 0, 0, 0, 0, JitSlotInvalid,
-              currentPc_, startCodeIndex_);
+      // Helper-status failure exit (see RecordStoreAttrImm): the fused
+      // load-local-store form reads its object from the local, so the redo
+      // stub pushes only the value and the interpreter re-runs the
+      // instruction from its own pc.
+      if (stackRefMap_.size() != entryStackDepth_) {
+        Abort("load_local_store_attr_imm.8");
+        return false;
+      }
+      SideExit &statusExit = NewSideExit(startCodeIndex_, currentPc_ > 0 ? currentPc_ - 1 : 0);
+      // jumpTarget marks the fused load-local-store form: the redo stub
+      // pushes only the value (the instruction reads its object from the
+      // local), while stack-operand stores push value+object. runtimeFuncId
+      // carries the recorded receiver's class (see RecordStoreAttrImm).
+      AddNode(IR_STORE_ATTR, IR_VOID, objRef, valRef, static_cast<ssize_t>(flatIdx), 0.0, 0,
+              static_cast<ssize_t>(obj->classCodeIndex), 0, statusExit.exitId, 1, JitSlotInvalid, currentPc_,
+              startCodeIndex_);
       ++traceLength_;
       return true;
     }

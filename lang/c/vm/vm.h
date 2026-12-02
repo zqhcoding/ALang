@@ -2540,6 +2540,12 @@ class VM {
     return codes_[codeIndex].name.c_str();
   }
   void HandleJitSideExit(size_t codeIndex, uint32_t pc, uint32_t exitId, uint32_t tracePc);
+  // Re-arm a failed compiled attr store for interpreter execution: pushes
+  // the value (and, when the store pops its object off the stack, the raw
+  // object slot) onto the operand stack so the store instruction can re-run
+  // at its own pc with the interpreter's full semantics. Called from the
+  // store's JIT side-exit stub via JitReplayStoreAttr.
+  void JitReplayStoreAttrFromJit(uint64_t objRawSlot, uint64_t valueRawSlot, int32_t isFloat);
 };
 
 #define BINARY_OP(OpName, OpSymbol)                                                                                  \

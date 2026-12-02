@@ -278,19 +278,27 @@ double JitLoadAttrFloat(int64_t objPtr, int64_t flatIdx, int64_t *status) {
   return attr.GetFloat();
 }
 
-void JitStoreAttrInt(int64_t objPtr, int64_t flatIdx, int64_t value, int32_t *status) {
+void JitStoreAttrInt(int64_t objPtr, int64_t flatIdx, int64_t value, int64_t recordedClassCodeIndex, int32_t *status) {
   using lang::vm::Object;
   using lang::vm::Slot;
   Object *obj = reinterpret_cast<Object *>(objPtr);
   if (obj == nullptr || flatIdx < 0 || static_cast<size_t>(flatIdx) >= obj->flatAttrs.size()) {
     *status = 1;
+    return;
+  }
+  // A receiver of a different class must not take the recorded flat index:
+  // a divergent (multiple-inheritance) layout would redirect the write to
+  // whatever attr sits at that index in the receiver's layout. The redo
+  // re-executes the store interpreted, which applies the layout remap.
+  if (recordedClassCodeIndex > 0 && obj->classCodeIndex != static_cast<size_t>(recordedClassCodeIndex)) {
+    *status = 2;
     return;
   }
   *status = 0;
   obj->flatAttrs[static_cast<size_t>(flatIdx)] = Slot::Int(value);
 }
 
-void JitStoreAttrFloat(int64_t objPtr, int64_t flatIdx, double value, int32_t *status) {
+void JitStoreAttrFloat(int64_t objPtr, int64_t flatIdx, double value, int64_t recordedClassCodeIndex, int32_t *status) {
   using lang::vm::Object;
   using lang::vm::Slot;
   Object *obj = reinterpret_cast<Object *>(objPtr);
@@ -298,8 +306,20 @@ void JitStoreAttrFloat(int64_t objPtr, int64_t flatIdx, double value, int32_t *s
     *status = 1;
     return;
   }
+  if (recordedClassCodeIndex > 0 && obj->classCodeIndex != static_cast<size_t>(recordedClassCodeIndex)) {
+    *status = 2;
+    return;
+  }
   *status = 0;
   obj->flatAttrs[static_cast<size_t>(flatIdx)] = Slot::Float(value);
+}
+
+void JitReplayStoreAttr(int64_t objRawSlot, int64_t valueRawSlot, int32_t isFloat) {
+  VM *vm = VM::GetCurrentVmForJit();
+  if (vm == nullptr) {
+    return;
+  }
+  vm->JitReplayStoreAttrFromJit(static_cast<uint64_t>(objRawSlot), static_cast<uint64_t>(valueRawSlot), isFloat);
 }
 
 // JitCallMethodRuntime: called from JIT-compiled code to execute a method call.

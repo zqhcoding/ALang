@@ -437,6 +437,8 @@ uint8_t *TraceCompiler::Compile() {
 
   EmitSideExitStubs();
 
+  EmitAttrRedoStubs();
+
   PatchGuardJumps();
 
   if (loopBackPatchOffset_ != 0) {
@@ -2931,9 +2933,30 @@ void TraceCompiler::CompileStoreAttr(const IrNode &node) {
       case X86Emitter::RAX:
         return subBytes + 0x40;
       default:
-        abort();
+        return -1;  // callee-saved; the register survives the helper call
     }
   };
+
+  // Status-failure bookkeeping for this store: the operands' in-flight
+  // locations, refined by the branch below (the float branch stages its
+  // value into the fixed [rsp+0] slot, int stores keep it in the spill
+  // area or a callee-saved register). Nodes without a redo exit (inlined
+  // method-body stores) keep the old shape: the helper's status was never
+  // checked there and the loop-head replay on failure would double their
+  // callee-side effects.
+  AttrRedoStub redo{};
+  redo.exitId = node.exitId;
+  redo.valIsFloat = node.operandB.type == IR_FLOAT;
+  redo.pushObj = node.jumpTarget == 0;  // 1 marks the fused load-local-store form
+  redo.objReg = static_cast<uint8_t>(objReg);
+  redo.objSpillOff = pushedGpSlotOffset(objReg, 0);
+  redo.valReg = 0;
+  redo.valSpillOff = -1;
+  if (!redo.valIsFloat) {
+    redo.valReg = static_cast<uint8_t>(GetGpReg(node.operandB));
+    redo.valSpillOff = pushedGpSlotOffset(static_cast<X86Emitter::Reg>(redo.valReg), 0);
+  }
+  const bool checkStatus = node.exitId != 0;
 
   if (node.operandB.type == IR_INT) {
     // Int store: value in GP register
@@ -2950,9 +2973,28 @@ void TraceCompiler::CompileStoreAttr(const IrNode &node) {
     } else {
       emitter_.EmitMovRegReg(X86Emitter::R8, valReg);
     }
-    emitter_.EmitLeaRegRegImm8(X86Emitter::R9, X86Emitter::RSP, 0x20);
+    emitter_.EmitMovRegImm64(X86Emitter::R9, static_cast<uint64_t>(node.runtimeFuncId));
+    emitter_.EmitLeaRegRegImm8(X86Emitter::RAX, X86Emitter::RSP, 0x28);
+    emitter_.EmitMovMemReg(X86Emitter::RSP, 0x20, X86Emitter::RAX);
     emitter_.EmitMovRegImm64(X86Emitter::RAX, reinterpret_cast<uint64_t>(JitStoreAttrInt));
     emitter_.EmitCallReg(X86Emitter::RAX);
+    redo.objSpillOff = pushedGpSlotOffset(objReg, 0x38);
+    redo.valSpillOff = pushedGpSlotOffset(valReg, 0x38);
+    if (checkStatus) {
+      // Status check while the in-flight frame is still up: a failed store
+      // (out-of-range flat index or a different-class receiver) must not
+      // silently drop or misdirect the write - the redo stub re-arms the
+      // operands and the interpreter re-executes the store with its full
+      // semantics.
+      EmitCmpDwordMemImm(X86Emitter::RSP, 0x28, 0);
+      size_t statusPatch = emitter_.CurrentOffset() + 2;
+      emitter_.EmitJcc(0x05, 0);  // JNE -> redo stub
+      attrRedoPatches_.push_back({statusPatch, node.exitId});
+      if (node.exitId >= sideExitOffsets_.size()) {
+        sideExitOffsets_.resize(node.exitId + 1, 0);
+      }
+      exitStackFixup_[node.exitId] = 9 * 8 + 0x38;
+    }
     emitter_.EmitAddRegImm32(X86Emitter::RSP, 0x38);
 #else
     emitter_.EmitSubRegImm32(X86Emitter::RSP, 8);
@@ -2963,23 +3005,50 @@ void TraceCompiler::CompileStoreAttr(const IrNode &node) {
     } else {
       emitter_.EmitMovRegReg(X86Emitter::RDX, valReg);
     }
-    emitter_.EmitLeaRegRegImm8(X86Emitter::RCX, X86Emitter::RSP, 0);
+    emitter_.EmitMovRegImm64(X86Emitter::RCX, static_cast<uint64_t>(node.runtimeFuncId));
+    emitter_.EmitLeaRegRegImm8(X86Emitter::R8, X86Emitter::RSP, 0);
     emitter_.EmitMovRegImm64(X86Emitter::RAX, reinterpret_cast<uint64_t>(JitStoreAttrInt));
     emitter_.EmitCallReg(X86Emitter::RAX);
+    redo.objSpillOff = pushedGpSlotOffset(objReg, 8);
+    redo.valSpillOff = pushedGpSlotOffset(valReg, 8);
+    if (checkStatus) {
+      EmitCmpDwordMemImm(X86Emitter::RSP, 0, 0);
+      size_t statusPatch = emitter_.CurrentOffset() + 2;
+      emitter_.EmitJcc(0x05, 0);  // JNE -> redo stub
+      attrRedoPatches_.push_back({statusPatch, node.exitId});
+      if (node.exitId >= sideExitOffsets_.size()) {
+        sideExitOffsets_.resize(node.exitId + 1, 0);
+      }
+      exitStackFixup_[node.exitId] = 9 * 8 + 8;
+    }
     emitter_.EmitAddRegImm32(X86Emitter::RSP, 8);
 #endif
   } else {
-    // Float store: value in XMM register, pass via stack
+    // Float store: value in XMM register, staged through [rsp+0]
     X86Emitter::XmmReg valXmm = GetXmmReg(node.operandB);
+    redo.valSpillOff = 0;  // the staged double bits at [rsp+0]
 #ifdef _WIN32
     emitter_.EmitSubRegImm32(X86Emitter::RSP, 0x38);
     EmitMovsdMemXmm(X86Emitter::RSP, 0, valXmm);
     StageObjectArg(X86Emitter::RCX, objReg);
     emitter_.EmitMovRegImm64(X86Emitter::RDX, static_cast<uint64_t>(flatIdx));
     EmitMovsdXmmMem(X86Emitter::XMM2, X86Emitter::RSP, 0);
-    emitter_.EmitLeaRegRegImm8(X86Emitter::R9, X86Emitter::RSP, 0x20);
+    emitter_.EmitMovRegImm64(X86Emitter::R9, static_cast<uint64_t>(node.runtimeFuncId));
+    emitter_.EmitLeaRegRegImm8(X86Emitter::RAX, X86Emitter::RSP, 0x28);
+    emitter_.EmitMovMemReg(X86Emitter::RSP, 0x20, X86Emitter::RAX);
     emitter_.EmitMovRegImm64(X86Emitter::RAX, reinterpret_cast<uint64_t>(JitStoreAttrFloat));
     emitter_.EmitCallReg(X86Emitter::RAX);
+    redo.objSpillOff = pushedGpSlotOffset(objReg, 0x38);
+    if (checkStatus) {
+      EmitCmpDwordMemImm(X86Emitter::RSP, 0x28, 0);
+      size_t statusPatch = emitter_.CurrentOffset() + 2;
+      emitter_.EmitJcc(0x05, 0);  // JNE -> redo stub
+      attrRedoPatches_.push_back({statusPatch, node.exitId});
+      if (node.exitId >= sideExitOffsets_.size()) {
+        sideExitOffsets_.resize(node.exitId + 1, 0);
+      }
+      exitStackFixup_[node.exitId] = 9 * 8 + 0x38;
+    }
     emitter_.EmitAddRegImm32(X86Emitter::RSP, 0x38);
 #else
     emitter_.EmitSubRegImm32(X86Emitter::RSP, 24);
@@ -2987,11 +3056,26 @@ void TraceCompiler::CompileStoreAttr(const IrNode &node) {
     StageObjectArg(X86Emitter::RDI, objReg);
     emitter_.EmitMovRegImm64(X86Emitter::RSI, static_cast<uint64_t>(flatIdx));
     EmitMovsdXmmMem(X86Emitter::XMM0, X86Emitter::RSP, 0);
-    emitter_.EmitLeaRegRegImm8(X86Emitter::RCX, X86Emitter::RSP, 8);
+    emitter_.EmitMovRegImm64(X86Emitter::RCX, static_cast<uint64_t>(node.runtimeFuncId));
+    emitter_.EmitLeaRegRegImm8(X86Emitter::R8, X86Emitter::RSP, 8);
     emitter_.EmitMovRegImm64(X86Emitter::RAX, reinterpret_cast<uint64_t>(JitStoreAttrFloat));
     emitter_.EmitCallReg(X86Emitter::RAX);
+    redo.objSpillOff = pushedGpSlotOffset(objReg, 24);
+    if (checkStatus) {
+      EmitCmpDwordMemImm(X86Emitter::RSP, 8, 0);
+      size_t statusPatch = emitter_.CurrentOffset() + 2;
+      emitter_.EmitJcc(0x05, 0);  // JNE -> redo stub
+      attrRedoPatches_.push_back({statusPatch, node.exitId});
+      if (node.exitId >= sideExitOffsets_.size()) {
+        sideExitOffsets_.resize(node.exitId + 1, 0);
+      }
+      exitStackFixup_[node.exitId] = 9 * 8 + 24;
+    }
     emitter_.EmitAddRegImm32(X86Emitter::RSP, 24);
 #endif
+  }
+  if (checkStatus) {
+    attrRedoStubs_.push_back(redo);
   }
 
   emitter_.EmitPopReg(X86Emitter::R11);
@@ -3003,6 +3087,48 @@ void TraceCompiler::CompileStoreAttr(const IrNode &node) {
   emitter_.EmitPopReg(X86Emitter::RDX);
   emitter_.EmitPopReg(X86Emitter::RCX);
   emitter_.EmitPopReg(X86Emitter::RAX);
+}
+
+void TraceCompiler::EmitAttrRedoStubs() {
+  for (const AttrRedoStub &stub : attrRedoStubs_) {
+    size_t stubStart = emitter_.CurrentOffset();
+    // Args: RDI = raw tagged object slot (0 when the store reads its object
+    // from a local), RSI = raw value bits, EDX = isFloat. Every caller-saved
+    // register is spilled at this point (the in-flight frame is still up), so
+    // using them as argument registers is safe; the generic stub's restore
+    // sequence reads everything from the stack.
+    if (stub.pushObj) {
+      if (stub.objSpillOff >= 0) {
+        emitter_.EmitMovRegMem(X86Emitter::RDI, X86Emitter::RSP, stub.objSpillOff);
+      } else {
+        emitter_.EmitMovRegReg(X86Emitter::RDI, static_cast<X86Emitter::Reg>(stub.objReg));
+      }
+    } else {
+      emitter_.EmitMovRegImm64(X86Emitter::RDI, 0);
+    }
+    if (stub.valSpillOff >= 0) {
+      emitter_.EmitMovRegMem(X86Emitter::RSI, X86Emitter::RSP, stub.valSpillOff);
+    } else {
+      emitter_.EmitMovRegReg(X86Emitter::RSI, static_cast<X86Emitter::Reg>(stub.valReg));
+    }
+    emitter_.EmitMovRegImm32(X86Emitter::RDX, stub.valIsFloat ? 1 : 0);
+    emitter_.EmitMovRegImm64(X86Emitter::RAX, reinterpret_cast<uint64_t>(JitReplayStoreAttr));
+    emitter_.EmitCallReg(X86Emitter::RAX);
+    // Join the generic side-exit stub: it discards the in-flight frame
+    // (exitStackFixup_), restores the prologue-saved registers and calls the
+    // handler with this exit's resume pc (the store's own pc).
+    size_t jmpField = emitter_.CurrentOffset() + 1;
+    emitter_.EmitJmp(0);
+    int32_t target = sideExitOffsets_[stub.exitId] != 0 ? static_cast<int32_t>(sideExitOffsets_[stub.exitId]) : 0;
+    emitter_.PatchJmpOffset(jmpField, target - static_cast<int32_t>(jmpField) - 4);
+    for (auto &p : attrRedoPatches_) {
+      if (p.second == stub.exitId) {
+        emitter_.PatchJccOffset(p.first, static_cast<int32_t>(stubStart) - static_cast<int32_t>(p.first) - 4);
+      }
+    }
+  }
+  attrRedoStubs_.clear();
+  attrRedoPatches_.clear();
 }
 
 void TraceCompiler::EmitSideExitStubs() {

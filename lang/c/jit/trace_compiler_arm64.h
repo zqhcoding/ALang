@@ -78,6 +78,23 @@ struct TraceCompilerArm64 {
     uint32_t localIndex;
   };
   std::vector<StoreCommitInfo> storeCommits_;
+  // Failed attr stores replay through the interpreter: the status-failure
+  // branch jumps to a per-site stub that pushes the operands back onto the
+  // interpreter's operand stack (JitReplayStoreAttr) and joins the generic
+  // side-exit path, which resumes at the store's own pc. Spill offsets are
+  // frame slots; a negative spill offset means the value still lives in the
+  // register (callee-saved, untouched by the store helper).
+  struct AttrRedoStub {
+    uint32_t exitId;
+    bool pushObj;         // stack-operand stores push value+obj, local-obj stores value only
+    int32_t objSpillOff;  // >= 0: raw tagged object bits at [sp+off]; -1: objReg
+    uint8_t objReg;
+    int32_t valSpillOff;  // >= 0: value bits at [sp+off]; -1: valReg (GP or callee-saved D via its prologue slot)
+    uint8_t valReg;
+    bool valIsFloat;
+  };
+  std::vector<AttrRedoStub> attrRedoStubs_;
+  std::vector<std::pair<size_t, uint32_t>> attrRedoPatches_;
   size_t loopBackPatchOffset_;
   // Back-edge yield-tick plumbing (only for traces with an internal loop);
   // indices are instruction indices into codeBuf_, 0 until emitted.
@@ -99,6 +116,8 @@ struct TraceCompilerArm64 {
   // check, exitId).
   void EmitTypeGuard(const IrNode &node, uint32_t exitId);
   void EmitSideExitStubs();
+  // Per-site stubs for failed attr stores (see AttrRedoStub).
+  void EmitAttrRedoStubs();
   void PatchGuardJumps();
   // Back-edge scheduler-yield machinery (mirrors the x86 implementation):
   // a register tick counter (X28, reserved from the pool) is decremented at

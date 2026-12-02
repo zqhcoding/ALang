@@ -145,8 +145,11 @@ bool VM::IsJitTraceableLoop(size_t codeIndex, size_t loopPc) {
                                                           Inst_StoreSubscript,
                                                           Inst_LoadAttr,
                                                           Inst_LoadAttrImm,
+                                                          Inst_LoadLocalAttrImm,
+                                                          Inst_LoadAttrReturn,
                                                           Inst_StoreAttr,
                                                           Inst_StoreAttrImm,
+                                                          Inst_LoadLocalStoreAttrImm,
                                                           Inst_PopTop,
                                                           Inst_CallMethodImm,
                                                           Inst_LoadLocalCallMethodImm,
@@ -284,6 +287,33 @@ void VM::EvictJitTracesForDebug() {
   evictExec(&E());
   for (VMExec *exec : RegisteredExecs()) {
     evictExec(exec);
+  }
+}
+
+// Re-arm a failed compiled attr store (JitReplayStoreAttr): pushes the
+// value - and, for stack-operand stores, the raw object slot - onto the
+// operand stack so the interpreter can re-execute the store instruction at
+// its own pc. The compiled trace held both operands as aliases (registers,
+// no owning reference); the stack slots take their own references, so the
+// object reconstructs with an adopted reference released by the stack
+// teardown. Push order mirrors the bytecode model at the store's pc: value
+// below, object on top (the store pops object first, then value). A null
+// object slot marks the fused load-local-store form, which reads its object
+// from the local and needs only the value re-armed.
+void VM::JitReplayStoreAttrFromJit(uint64_t objRawSlot, uint64_t valueRawSlot, int32_t isFloat) {
+  using lang::vm::Slot;
+  Slot val;
+  if (isFloat != 0) {
+    double d;
+    memcpy(&d, &valueRawSlot, sizeof(double));
+    val = Slot::Float(d);
+  } else {
+    val = Slot::Int(static_cast<int64_t>(valueRawSlot));
+  }
+  CurrentStack().PushBack(std::move(val));
+  if (objRawSlot != 0) {
+    Slot obj = Slot::FromRawAdoptRef(objRawSlot);
+    CurrentStack().PushBack(std::move(obj));
   }
 }
 
