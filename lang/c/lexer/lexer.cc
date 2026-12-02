@@ -51,6 +51,10 @@ int OctalDigitVal(char o) {
 }
 
 std::string UnescapeFStringExpressionQuotes(const std::string &expr) {
+  // f-string authoring style: {classify(\"error\")} writes the expression's
+  // string delimiters escaped. Strip every \" / \' pair; the verbatim
+  // reading is tried first by the caller, so this plain strip only runs for
+  // expressions that do not lex as-is.
   std::stringstream ss;
   for (size_t i = 0; i < expr.size(); ++i) {
     if (expr[i] == '\\' && i + 1 < expr.size() && (expr[i + 1] == '"' || expr[i + 1] == '\'')) {
@@ -62,6 +66,7 @@ std::string UnescapeFStringExpressionQuotes(const std::string &expr) {
   }
   return ss.str();
 }
+
 }  // namespace
 
 Lexer::Lexer(const std::string &filename) : filename_{filename}, sourceFileStream_{std::ifstream()} {
@@ -215,16 +220,39 @@ void Lexer::ExpandFString(const Token &fstrToken) {
       // Start of interpolation expression.
       flushText();
       // Find matching } accounting for nested braces (e.g. dict/set
-      // literals inside the interpolation expression). A simple
-      // find('}') would stop at the first } which may belong to a
-      // nested literal like {"dim": true}.
+      // literals inside the interpolation expression) and string literals
+      // inside those nested braces. The old scan counted braces without
+      // looking at quotes, so {"a}b"} closed the interpolation at the }
+      // inside the string literal and re-lexed the tail as stray tokens.
       size_t endBrace = std::string::npos;
       {
         int depth = 1;
+        char quoteChar = 0;
         for (size_t i = pos + 1; i < len; ++i) {
-          if (content[i] == '{') {
+          char ch = content[i];
+          if (quoteChar != 0) {
+            if (ch == '\\') {
+              ++i;  // Skip the escaped character inside the string.
+              continue;
+            }
+            if (ch == quoteChar) {
+              quoteChar = 0;
+            }
+            continue;
+          }
+          if (ch == '\\' && i + 1 < len && (content[i + 1] == '\'' || content[i + 1] == '"')) {
+            // Authoring-style escaped quote: a literal quote character in
+            // the expression, not a string-state opener.
+            ++i;
+            continue;
+          }
+          if (ch == '\'' || ch == '"') {
+            quoteChar = ch;
+            continue;
+          }
+          if (ch == '{') {
             ++depth;
-          } else if (content[i] == '}') {
+          } else if (ch == '}') {
             --depth;
             if (depth == 0) {
               endBrace = i;
@@ -238,6 +266,19 @@ void Lexer::ExpandFString(const Token &fstrToken) {
                                      "unmatched '{' in f-string");
       }
       std::string expr = content.substr(pos + 1, endBrace - pos - 1);
+      // An empty interpolation expands to zero tokens ("a{}b" became "ab"),
+      // silently editing the program text; reject it instead.
+      bool exprBlank = true;
+      for (char ch : expr) {
+        if (ch != ' ' && ch != '\t' && ch != '\n') {
+          exprBlank = false;
+          break;
+        }
+      }
+      if (exprBlank) {
+        frontend::RaiseFrontendFatal(filename_, fstrToken.lineStart, fstrToken.columnStart, 1,
+                                     "empty '{}' interpolation in f-string");
+      }
       if (!expr.empty()) {
         if (needPlus) {
           Token plusToken = TraverseOpTable("+");
@@ -255,8 +296,35 @@ void Lexer::ExpandFString(const Token &fstrToken) {
         } else {
           exprBraceCol = static_cast<int>(pos) - static_cast<int>(lineStartIdx);
         }
-        expr = "fstr(" + UnescapeFStringExpressionQuotes(expr) + ")";
-        Lexer exprLexer(expr.c_str());
+        // Re-lex the extracted expression. Two legitimate readings exist:
+        //  1. verbatim (escapes intact) - {m["a\"b"]} where the \" is a
+        //     genuine escaped quote inside a string of the expression;
+        //  2. unescaped f-string authoring style - {classify("error")} may
+        //     be written {classify(\"error\")} with the string delimiters
+        //     escaped, which only parses after stripping those backslashes.
+        // Try verbatim first; on a rejection retry the unescaped reading.
+        std::string wrapped = "fstr(" + expr + ")";
+        std::vector<Token> exprTokens;
+        bool exprLexed = false;
+        {
+          // The probe attempt must not print its rejection: a swallowed
+          // diagnostic would pollute CLI output with an error for code that
+          // compiles. Collect into a throwaway sink instead.
+          frontend::DiagnosticSink probeSink;
+          frontend::FrontendDiagGuard diagGuard{&probeSink};
+          try {
+            Lexer tryLexer(wrapped.c_str());
+            exprTokens = tryLexer.Tokens();
+            exprLexed = true;
+          } catch (const frontend::FrontendFatal &) {
+            exprLexed = false;
+          }
+        }
+        if (!exprLexed) {
+          wrapped = "fstr(" + UnescapeFStringExpressionQuotes(expr) + ")";
+          Lexer exprLexer(wrapped.c_str());
+          exprTokens = exprLexer.Tokens();
+        }
         // The sub-lexer numbers its synthetic single-line string from line 1,
         // so its tokens must be shifted back onto the real source position of
         // the interpolation -- otherwise instruction linenos and error spans
@@ -265,7 +333,7 @@ void Lexer::ExpandFString(const Token &fstrToken) {
         // Expression first char sits at synthetic column 5 (after "fstr(");
         // map it onto the file column right after '{'.
         const int colOffset = (exprBraceCol + 1) - 5;
-        for (const Token &t : exprLexer.Tokens()) {
+        for (const Token &t : exprTokens) {
           Token ot = t;
           ot.lineStart += lineOffset;
           ot.lineEnd += lineOffset;
@@ -590,15 +658,38 @@ Token Lexer::GetLiteral() {
                                    "scanning multiple lines string.");
     }
     ReadLine();
-    const char *column = strchr(line_.c_str(), *tok.data.str);
-    if (column != nullptr) {  // Found the end of string.
+    // Escape-aware scan for the closing quote: a continuation line may hold
+    // \" (or \') as string content. The first line's scan is escape-aware
+    // (the literal matcher), but this loop used a blind strchr, so the
+    // escaped quote terminated the string mid-content and the rest of the
+    // line re-lexed as code tokens.
+    const char *lineData = line_.c_str();
+    const char *scan = lineData;
+    const char *closePos = nullptr;
+    while (*scan != '\0') {
+      if (*scan == '\\') {
+        // Skip the escaped character (a trailing backslash stays content).
+        if (scan[1] != '\0') {
+          scan += 2;
+        } else {
+          ++scan;
+        }
+        continue;
+      }
+      if (*scan == *tok.data.str) {
+        closePos = scan;
+        break;
+      }
+      ++scan;
+    }
+    if (closePos != nullptr) {  // Found the end of string.
       tok.name.append(1, '\n');
-      auto len = column - line_.c_str();  // No ' or ".
-      tok.name.append(line_.c_str(), len);
+      auto len = closePos - lineData;  // No ' or ".
+      tok.name.append(lineData, len);
       tok.type = TokenType_Literal;
       tok.data.lt = isFString ? LiteralId_fstr : (isByteString ? LiteralId_bytes : LiteralId_str);
       tok.lineEnd = lineno_;
-      tok.columnEnd = column - line_.c_str();
+      tok.columnEnd = closePos - lineData;
       column_ += len + 1;  // With closing ' or ".
       return tok;
     } else {

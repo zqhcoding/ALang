@@ -446,7 +446,7 @@ ExprPtr Parser::ParseSubscript(ExprPtr entity) {
         // Parse expression for either start of slice or single index
         ExprPtr expr = ParseExpr();
         if (expr == nullptr) {
-          return nullptr;
+          FatalError("expected expression after '['");
         }
 
         // Check if next token is ':' → this is a slice
@@ -459,7 +459,7 @@ ExprPtr Parser::ParseSubscript(ExprPtr entity) {
           // No ':' found → subscript: entity[index]
           if (afterExprTok == nullptr || afterExprTok->type != TokenType_Separator ||
               afterExprTok->data.sp != SpId_RightBracket) {
-            return nullptr;
+            RejectUnterminatedSubscript();
           }
           RemoveToken();  // consume ']'
           sub = MakeSubscriptExpr(sub, expr, bracketCol);
@@ -485,12 +485,12 @@ ExprPtr Parser::ParseSubscript(ExprPtr entity) {
           // Parse step expression
           step = ParseExpr();
           if (step == nullptr) {
-            return nullptr;
+            RejectUnterminatedSubscript();
           }
           TokenConstPtr stepBracketTok = CurrentToken();
           if (stepBracketTok == nullptr || stepBracketTok->type != TokenType_Separator ||
               stepBracketTok->data.sp != SpId_RightBracket) {
-            return nullptr;
+            RejectUnterminatedSubscript();
           }
           RemoveToken();  // consume ']'
           sub = MakeSliceExpr(sub, start, nullptr, step, bracketCol);
@@ -504,7 +504,7 @@ ExprPtr Parser::ParseSubscript(ExprPtr entity) {
         // Parse end expression
         end = ParseExpr();
         if (end == nullptr) {
-          return nullptr;
+          RejectUnterminatedSubscript();
         }
         // Check for second ':' (step) or ']'
         TokenConstPtr afterEndTok = CurrentToken();
@@ -520,12 +520,12 @@ ExprPtr Parser::ParseSubscript(ExprPtr entity) {
           } else {
             step = ParseExpr();
             if (step == nullptr) {
-              return nullptr;
+              RejectUnterminatedSubscript();
             }
             TokenConstPtr stepBracketTok = CurrentToken();
             if (stepBracketTok == nullptr || stepBracketTok->type != TokenType_Separator ||
                 stepBracketTok->data.sp != SpId_RightBracket) {
-              return nullptr;
+              RejectUnterminatedSubscript();
             }
             RemoveToken();  // consume ']'
             sub = MakeSliceExpr(sub, start, end, step, bracketCol);
@@ -536,7 +536,7 @@ ExprPtr Parser::ParseSubscript(ExprPtr entity) {
           RemoveToken();  // consume ']'
           sub = MakeSliceExpr(sub, start, end, nullptr, bracketCol);
         } else {
-          return nullptr;
+          RejectUnterminatedSubscript();
         }
       }
     } else {
@@ -560,8 +560,11 @@ ExprPtr Parser::ParseAttribute(ExprPtr entity) {
     RemoveToken();  // .
     ExprPtr id = ParseIdentifier();
     if (id == nullptr) {
-      ReportError("expected identifier after '.'");
-      return attr;
+      // The '.' head is committed: silently accepting made the parser
+      // re-report the same error, compile the partial attribute chain and
+      // run it (undefined-symbol noise at runtime, and the broken module
+      // even reached the bytecode cache).
+      FatalError("expected identifier after '.'");
     }
     attr = MakeAttributeExpr(attr, id);
   }
@@ -1171,6 +1174,17 @@ void Parser::RejectEmptyAssignRhs() {
     }
   }
   FatalError("expected expression after '='");
+}
+
+// A subscript/slice whose '[' (and often the index expression) is already
+// consumed cannot backtrack into another statement shape: silently
+// unwinding made ParseStmts stop at the partial line and compile an empty
+// module with exit 0. Mirror the unterminated-call twin, which is fatal.
+void Parser::RejectUnterminatedSubscript() {
+  std::stringstream ss;
+  ss << "unterminated subscript or slice, expected ']'. unrecognized token: ";
+  ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
+  FatalError(ss.str());
 }
 
 // Augmented Assign, such as +=, -=, *=, /=, %=
@@ -2066,15 +2080,16 @@ StmtPtr Parser::ParseTry() {
 
   // Parse try body: { ... }
   if (!StmtPattern::GraphPattern::MatchBodyStart(CurrentToken())) {
-    LOG_E << "expected { after try";
-    return nullptr;
+    // The 'try' head is committed (no other statement starts with it);
+    // dropping the whole try and parsing the rest as ordinary statements
+    // compiled a program that does not match the source with no diagnostic.
+    FatalError(tryToken, "expected '{' after try");
   }
   RemoveToken();  // {
   Stmts tryBody;
   ParseStmts(&tryBody);
   if (!StmtPattern::GraphPattern::MatchBodyEnd(CurrentToken())) {
-    LOG_E << "expected } after try body";
-    return nullptr;
+    FatalError(tryToken, "expected '}' after try body");
   }
   RemoveToken();  // }
 
@@ -2099,8 +2114,7 @@ StmtPtr Parser::ParseTry() {
         if (varToken != nullptr && varToken->type == TokenType_Separator && varToken->data.sp == SpId_LeftParenthesis) {
           FatalError(varToken, "catch variables are written without parentheses: 'catch e {'");
         }
-        LOG_E << "expected variable name or { after catch";
-        return nullptr;
+        FatalError(varToken != nullptr ? varToken : tryToken, "expected variable name or '{' after catch");
       }
       clause.catchVar = MakeNameExpr(varToken);
       RemoveToken();  // variable name
@@ -2119,8 +2133,7 @@ StmtPtr Parser::ParseTry() {
           clause.typeName = ParseTypeExpr();
         }
         if (clause.typeName == nullptr) {
-          LOG_E << "expected type name after : in catch";
-          return nullptr;
+          FatalError(tryToken, "expected type name after ':' in catch");
         }
       }
     }
@@ -2128,16 +2141,15 @@ StmtPtr Parser::ParseTry() {
     // Parse catch body: { ... }
     if (!StmtPattern::GraphPattern::MatchBodyStart(CurrentToken())) {
       if (clause.catchVar != nullptr) {
-        LOG_E << "expected { after catch variable";
+        FatalError(tryToken, "expected '{' after catch variable");
       } else {
-        LOG_E << "expected { after catch";
+        FatalError(tryToken, "expected '{' after catch");
       }
-      return nullptr;
     }
     RemoveToken();  // {
     ParseStmts(&clause.body);
     if (!StmtPattern::GraphPattern::MatchBodyEnd(CurrentToken())) {
-      LOG_E << "expected } after catch body";
+      FatalError(tryToken, "expected '}' after catch body");
       return nullptr;
     }
     RemoveToken();  // }

@@ -1,0 +1,2 @@
+// EXIT_CODE=1
+empty '{}' interpolation in f-string

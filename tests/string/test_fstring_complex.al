@@ -207,17 +207,9 @@ function TestEscapeWithInterpolation() {
   <: "  PASS: escape with interpolation\n"
 }
 
-function TestEmptyInterpolation() {
-  <: "\nTest empty interpolation {}:\n"
-
-  str = %"a{}b"
-  <: %"  \"{str}\"\n"
-
-  assert(str == "ab")
-  if str == "ab" {
-    <: "  PASS: empty interpolation\n"
-  }
-}
+# Empty interpolation ("a{}b" silently became "ab") is rejected at compile
+# time now; the positioned-error guard lives in
+# tests/lexer/test_fstring_empty_interp.al.
 
 function TestFstringAsFunctionArg() {
   <: "\nTest f-string as function argument:\n"
@@ -394,7 +386,6 @@ TestSingleQuoteFstring()
 TestModuloInExpression()
 TestStringMethodInFstring()
 TestEscapeWithInterpolation()
-TestEmptyInterpolation()
 TestFstringAsFunctionArg()
 TestMixedQuotes()
 TestModuloBeforeFstring()
