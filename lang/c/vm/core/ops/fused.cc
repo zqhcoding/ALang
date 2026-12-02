@@ -1033,6 +1033,14 @@ void __attribute__((always_inline)) VM::InstIncLocalInt(ssize_t offset) {
                     GetCurrentColStart(), GetCurrentColLen());
   }
   const auto &cons = consts()[constIndex];
+  // Dispatch on the runtime slot type: an int-annotated local transitions to
+  // float after `/=` (true division stores a float) and the annotation does
+  // not re-check assignments. Decoding a float slot's raw bits as an int
+  // compounding garbage. The generic fused handler covers every type pair.
+  if (!lhs.IsInt()) {
+    InstIncLocal(offset);
+    return;
+  }
   // Inline Int47 decode when possible (branch-free); GetInt() covers the
   // heap-box fallback.
   int64_t cur = lhs.IsInlineInt() ? lhs.GetInlineInt() : lhs.GetInt();
@@ -1052,6 +1060,14 @@ void VM::InstIncLocalFloat(ssize_t offset) {
                     GetCurrentColStart(), GetCurrentColLen());
   }
   const auto &cons = consts()[constIndex];
+  // Dispatch on the runtime slot type: a float-annotated local can hold an
+  // int slot (assignments flow through dynamically-typed values), and
+  // GetFloat() on an int slot reads the NaN-boxed raw bits as a double. The
+  // generic fused handler covers every type pair.
+  if (!lhs.IsDouble()) {
+    InstIncLocal(offset);
+    return;
+  }
   if (cons.type == ConstType_int) {
     lhs = Slot::Float(lhs.GetFloat() + static_cast<double>(cons.value.int_));
   } else {
@@ -1289,6 +1305,18 @@ void VM::InstDecLocalInt(ssize_t offset) {
                     GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
   const auto &cons = consts()[c];
+  // Runtime slot dispatch (see InstIncLocalInt): an int-annotated local can
+  // hold a float slot after `/=`; decode it as its actual type instead.
+  if (lhs.IsDouble()) {
+    double sub = cons.type == ConstType_int ? static_cast<double>(cons.value.int_) : cons.value.float_;
+    lhs = Slot::Float(lhs.GetFloat() - sub);
+    SyncMutatedModuleLocal(a, lhs);
+    return;
+  }
+  if (!lhs.IsInt()) {
+    throw TypeError("-= only supports int or float, got: " + ToString(lhs), GetCurrentFileName(), GetCurrentLineno(),
+                    GetCurrentColStart(), GetCurrentColLen());
+  }
   lhs = Slot::Int(SubWrap64(lhs.GetInt(), cons.value.int_));
   SyncMutatedModuleLocal(a, lhs);
 }
@@ -1304,6 +1332,18 @@ void VM::InstDecLocalFloat(ssize_t offset) {
                     GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
   const auto &cons = consts()[c];
+  // Runtime slot dispatch (see InstIncLocalFloat): a float-annotated local
+  // can hold an int slot; GetFloat() on it would read NaN.
+  if (lhs.IsInt()) {
+    lhs = Slot::Float(static_cast<double>(lhs.GetInt()) -
+                      (cons.type == ConstType_int ? static_cast<double>(cons.value.int_) : cons.value.float_));
+    SyncMutatedModuleLocal(a, lhs);
+    return;
+  }
+  if (!lhs.IsDouble()) {
+    throw TypeError("-= only supports int or float, got: " + ToString(lhs), GetCurrentFileName(), GetCurrentLineno(),
+                    GetCurrentColStart(), GetCurrentColLen());
+  }
   if (cons.type == ConstType_int) {
     lhs = Slot::Float(lhs.GetFloat() - static_cast<double>(cons.value.int_));
   } else {
@@ -1323,6 +1363,17 @@ void VM::InstMulLocalInt(ssize_t offset) {
                     GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
   const auto &cons = consts()[c];
+  // Runtime slot dispatch (see InstIncLocalInt).
+  if (lhs.IsDouble()) {
+    double mul = cons.type == ConstType_int ? static_cast<double>(cons.value.int_) : cons.value.float_;
+    lhs = Slot::Float(lhs.GetFloat() * mul);
+    SyncMutatedModuleLocal(a, lhs);
+    return;
+  }
+  if (!lhs.IsInt()) {
+    throw TypeError("*= only supports int or float, got: " + ToString(lhs), GetCurrentFileName(), GetCurrentLineno(),
+                    GetCurrentColStart(), GetCurrentColLen());
+  }
   lhs = Slot::Int(MulWrap64(lhs.GetInt(), cons.value.int_));
   SyncMutatedModuleLocal(a, lhs);
 }
@@ -1338,6 +1389,17 @@ void VM::InstMulLocalFloat(ssize_t offset) {
                     GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
   const auto &cons = consts()[c];
+  // Runtime slot dispatch (see InstIncLocalFloat).
+  if (lhs.IsInt()) {
+    lhs = Slot::Float(static_cast<double>(lhs.GetInt()) *
+                      (cons.type == ConstType_int ? static_cast<double>(cons.value.int_) : cons.value.float_));
+    SyncMutatedModuleLocal(a, lhs);
+    return;
+  }
+  if (!lhs.IsDouble()) {
+    throw TypeError("*= only supports int or float, got: " + ToString(lhs), GetCurrentFileName(), GetCurrentLineno(),
+                    GetCurrentColStart(), GetCurrentColLen());
+  }
   if (cons.type == ConstType_int) {
     lhs = Slot::Float(lhs.GetFloat() * static_cast<double>(cons.value.int_));
   } else {

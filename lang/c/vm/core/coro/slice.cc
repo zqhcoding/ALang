@@ -847,6 +847,20 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
                                   GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen()));
               }
               const auto &cons = consts()[constIndex];
+              // Runtime slot dispatch (see InstIncLocalInt): an int-annotated
+              // local can hold a float slot after `/=`; decoding it as an int
+              // compounding garbage. Fall back to the full fused handler.
+              if (!lhs.IsInt()) {
+                // The full handler applies the update and its module sync.
+                InstIncLocal(offset);
+                if (e->coroYieldRequested_) {
+                  break;
+                }
+                if (e->moduleReturnedFlag_) {
+                  goto moduleCheck;
+                }
+                continue;
+              }
               // Inline Int47 decode when possible (branch-free); GetInt() covers
               // the heap-box fallback.
               int64_t cur = lhs.IsInlineInt() ? lhs.GetInlineInt() : lhs.GetInt();
@@ -872,6 +886,20 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
                                   GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen()));
               }
               const auto &cons = consts()[constIndex];
+              // Runtime slot dispatch (see InstIncLocalFloat): a float-annotated
+              // local can hold an int slot; GetFloat() on it would read NaN. Fall
+              // back to the full fused handler.
+              if (!lhs.IsDouble()) {
+                // The full handler applies the update and its module sync.
+                InstIncLocal(offset);
+                if (e->coroYieldRequested_) {
+                  break;
+                }
+                if (e->moduleReturnedFlag_) {
+                  goto moduleCheck;
+                }
+                continue;
+              }
               if (cons.type == ConstType_int) {
                 lhs = Slot::Float(lhs.GetFloat() + static_cast<double>(cons.value.int_));
               } else {
