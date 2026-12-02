@@ -3,7 +3,7 @@
 - **分类**: 编译器 try/finally（控制流）
 - **风险**: 高（泄漏的 stale handler 吞掉同函数后续异常 / finally 体执行两次 / 兄弟 catch 捕获本应传播的异常——静默改变异常流向）
 - **日期**: 2026-11-30
-- **状态**: tofix（2026-11-30，读码确证编译器侧 activeHandlers=0 与运行期 armed 的错位；P1 批次）
+- **状态**: resolved（2026-12-02，提交 d4b5de61。① catch 路径在 catch 体入口弹兄弟 handler（类型检查失配的 rethrow 分支仍带兄弟在臂，下一 catch 先得到机会），体内异常只落 finally landing pad（兄弟互捕关闭）；finally 内联副本前先弹 finally handler——副本内 throw 传播不重入（双执行关闭）、副本内退出语句弹出数与运行期一致（泄漏关闭）；② 退出枚举引入路径局部 handled-seq 集（EnclosingTry::seq + exitHandledSeqs_，最外层走结束清空）：finally 副本内的 return/break/continue 跳过本路径已离开的层，不再二次内联/二次弹栈，副本内新编译的 try 获全新 seq 正常参与嵌套走；③ CompileGraph 边界清空 tryDepth_/enclosingTries_（镜像函数边界）。守卫 tests/exception/test_finally_handler_lifecycle.al（五段：副本 throw 单次、兄弟互捕、嵌套 finally exit、catch 内 return、词法后继退出新鲜走；A/B 旧二进制 f1 双执行 RED）+ tests/graph/test_graph_try_boundary.al（RUN_TENSOR 构建判别，默认构建自跳过）。焦点回归 8 类全绿）
 
 ## 家族清单
 
