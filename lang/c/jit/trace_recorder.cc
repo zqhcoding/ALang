@@ -500,7 +500,11 @@ bool TraceRecorder::RecordArithLocal(ssize_t offset, IrOpcode intOp, IrOpcode fl
       // re-executes the division and raises ZeroDivisionError) and record the
       // float division. The old shape recorded IR_DIV_INT with an IR_INT
       // result and stored an int into the local — silently wrong values.
-      EmitGuardCmpInt(bRef, EmitLoadConstIntRef(0), IR_CMP_NE_INT, startPc_);
+      // SafeResumePc: the arith_local form reads operands from frame vars, so
+      // resuming at the division's own pc needs no operand-stack traffic and
+      // replays nothing; the loop-head fallback would re-run this iteration's
+      // committed stores and calls.
+      EmitGuardCmpInt(bRef, EmitLoadConstIntRef(0), IR_CMP_NE_INT, SafeResumePc());
       IrRef aFloat = NewRef(IR_FLOAT);
       AddNode(IR_INT_TO_FLOAT, IR_FLOAT, aRef, IrRef(), 0, 0.0, 0, 0, 0, 0, 0, JitSlotInvalid, currentPc_,
               startCodeIndex_);
@@ -923,7 +927,11 @@ bool TraceRecorder::TryInlineMethod(const compiler::Code &calleeCode, size_t cal
             // '/' is true division: guard the divisor against zero and convert
             // both operands to float. The old IR_DIV_INT-with-IR_FLOAT-result
             // shape aborted at compile time (register-class mismatch).
-            EmitGuardCmpInt(rhs, EmitLoadConstIntRef(0), IR_CMP_NE_INT, startPc_);
+            // SafeResumePc: a commit-free inlined callee resumes at the call's
+            // own pc (the interpreter re-runs the callee, which raises); a
+            // callee with a pre-guard commit blocks the walk and falls back to
+            // the loop head, the pre-existing replay-prone convention.
+            EmitGuardCmpInt(rhs, EmitLoadConstIntRef(0), IR_CMP_NE_INT, SafeResumePc());
             IrRef lhsFloat = NewRef(IR_FLOAT);
             AddNode(IR_INT_TO_FLOAT, IR_FLOAT, lhs, IrRef(), 0, 0.0, 0, 0, 0, 0, 0, JitSlotInvalid, currentPc_,
                     startCodeIndex_);
