@@ -731,6 +731,8 @@ PassResult StoreLocalFastPass::RunOnCode(PassContext *context, size_t codeIndex,
 //
 // Matches:  LoadAttr(symIdx) | StoreAttr(symIdx)
 //   Constraint: code->symIdxToFlatAttrIndex must have a flat index for symIdx
+//   Exclusion: _-prefixed attr names keep the generic handlers (private-
+//     access check + its diagnostics run there on every access)
 // Generates: LoadAttrImm | StoreAttrImm
 // Offset: flatAttrIndex (direct array index, no hash lookup at runtime)
 // Effect: Replaces hash-table attribute lookup with direct indexed access.
@@ -743,6 +745,14 @@ PassResult AttrImmFusionPass::RunOnCode(PassContext *context, size_t codeIndex, 
   auto &insts = code->insts;
   for (auto &inst : insts) {
     if (inst.inst == Inst_LoadAttr || inst.inst == Inst_StoreAttr) {
+      // Private members stay on the generic handlers, which run the
+      // private-access check on every access; the direct-index fast path
+      // has no name left to check (the offset became the flat index).
+      if (static_cast<size_t>(inst.offset) < code->symbols.size() &&
+          !code->symbols[static_cast<size_t>(inst.offset)].empty() &&
+          code->symbols[static_cast<size_t>(inst.offset)][0] == '_') {
+        continue;
+      }
       auto *flatVal = code->symIdxToFlatAttrIndex.Find(static_cast<uint32_t>(inst.offset));
       if (flatVal != nullptr) {
         size_t flatIdx = *flatVal;

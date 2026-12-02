@@ -3183,8 +3183,11 @@ void VM::InstLoadLocalStoreAttrImm(ssize_t offset) {
         obj->flatAttrs[baseIdx] = std::move(valueSlot);
       }
       obj->NoteAttrValue(obj->flatAttrs[baseIdx]);
+      return;
     }
-    return;
+    // Outside the receiver's layout (remap failure sentinel or missing
+    // slot): the generic store resolves the attr by name instead of
+    // dropping the write.
   }
 
   // Fallback: push obj and value to stack, delegate to StoreAttrImm

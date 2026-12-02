@@ -1873,6 +1873,20 @@ class VM {
   // or the method receiver itself (this). Single source of truth for the
   // allow-list shared by CheckPrivateAccess and the reflection builtins.
   bool IsInternalObjectAccess(Object *obj);
+  // Recover the symbol-pool index a fused attr-imm instruction was compiled
+  // from. AttrImmFusionPass rewrites LoadAttr/StoreAttr offsets into flat
+  // attr indexes, dropping the symbol index the generic attr handlers key
+  // on; the fused handlers' slow paths re-derive it from the method's
+  // parent-class layout (the flat index names the attr's slot there, and
+  // that layout survives .alc cache loads) and the method's own symbol
+  // pool. False when the index is out of the parent layout or the name is
+  // absent from the method pool (generic-path instruction).
+  bool RecoverAttrSymIdx(size_t flatIdx, ssize_t &symIdxOut);
+  // Slow paths of the fused attr handlers: re-enter the generic handlers
+  // with the recovered symbol index, inheriting their duck-typed receiver
+  // forms, dynamic-attr fallback and diagnostics.
+  void LoadAttrThroughSymIdx(size_t flatIdx);
+  void StoreAttrThroughSymIdx(size_t flatIdx);
 
   // Find class code index by class name
   size_t FindClassCodeIndex(const std::string &className);

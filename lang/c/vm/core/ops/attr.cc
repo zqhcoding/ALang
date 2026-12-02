@@ -36,6 +36,12 @@
 // Ceiling for the gap-fill auto-extent in InstStoreSubscript.
 constexpr ssize_t kListMaxElements = 1000000;
 
+// RemapAttrFlatIdx failure sentinel: the receiver's class layout has no slot
+// for the attribute the fused site was compiled against. Fused handlers treat
+// it as their slow-path trigger; the value can never collide with a real
+// instruction offset (flat attr indexes are small non-negative numbers).
+constexpr size_t kInvalidAttrFlatIdx = static_cast<size_t>(-1);
+
 namespace lang {
 namespace vm {
 
@@ -337,11 +343,17 @@ void VM::InstLoadAttr(ssize_t offset) {
   }
 
   // Flat attr array fast path (compile-time-known index, works across objects)
+  // The recorded index is only trusted when the receiver's layout still
+  // names the same attr at that slot: a receiver class compiled against a
+  // different layout of this class would otherwise read a same-numbered
+  // slot of a different attr (stale-cache layouts, divergent inheritance).
   if (!obj->flatAttrs.empty()) {
     auto *flatVal = codes_[E().frame_->code].symIdxToFlatAttrIndex.Find(static_cast<uint32_t>(offset));
     if (flatVal != nullptr) {
       size_t flatIdx = *flatVal;
-      if (flatIdx < obj->flatAttrs.size()) {
+      if (flatIdx < obj->flatAttrs.size() && obj->classCodeIndex < codes_.size() &&
+          flatIdx < codes_[obj->classCodeIndex].symInternIds.size() &&
+          codes_[obj->classCodeIndex].symInternIds[flatIdx] == attrId) {
         Slot attrCopy = obj->flatAttrs[flatIdx];  // own before the stack assign frees the receiver
         if (isWeakAttr) {
           attrCopy = WeakAttrUnwrap(std::move(attrCopy));
@@ -597,7 +609,12 @@ void VM::InstStoreAttr(ssize_t offset) {
     auto *flatVal = codes_[E().frame_->code].symIdxToFlatAttrIndex.Find(static_cast<uint32_t>(offset));
     if (flatVal != nullptr) {
       size_t flatIdx = *flatVal;
-      if (flatIdx < obj->flatAttrs.size()) {
+      // Same-name guard as the generic load's flat fast path: the recorded
+      // index only applies when the receiver's layout still names this attr
+      // at that slot (stale-cache layouts, divergent inheritance).
+      if (flatIdx < obj->flatAttrs.size() && obj->classCodeIndex < codes_.size() &&
+          flatIdx < codes_[obj->classCodeIndex].symInternIds.size() &&
+          codes_[obj->classCodeIndex].symInternIds[flatIdx] == attrId) {
         obj->flatAttrs[flatIdx] = *storeVal;
         obj->NoteAttrValue(*storeVal);
         stored = true;
@@ -678,6 +695,10 @@ void VM::InstStoreAttr(ssize_t offset) {
 
 // Load attribute from object using flat index directly (compile-time-known)
 // Stack: [object] -> [value]
+// Returns kInvalidAttrFlatIdx when the receiver's class layout has no slot
+// for the attribute the site was compiled against (the name-based remap
+// found nothing) - callers must fall back to the name-keyed generic
+// handlers instead of writing a same-numbered slot of a different attr.
 size_t VM::RemapAttrFlatIdx(size_t flatIdx, const Object *obj, size_t methodCodeIndex) {
   if (methodCodeIndex >= codes_.size()) {
     return flatIdx;
@@ -710,35 +731,37 @@ size_t VM::RemapAttrFlatIdx(size_t flatIdx, const Object *obj, size_t methodCode
       return *cached;
     }
   }
-  size_t remapped = flatIdx;
   if (flatIdx < parentCode.symbols.size()) {
     const auto it = childCode.attrNameToFlatIndex.find(parentCode.symbols[flatIdx]);
     if (it != childCode.attrNameToFlatIndex.end()) {
-      remapped = it->second;
       ContainerGuard containerGuard(*this);
-      codes_[methodCodeIndex].attrRemapCache.Insert(key, remapped);
+      codes_[methodCodeIndex].attrRemapCache.Insert(key, it->second);
+      return it->second;
     }
   }
-  return remapped;
+  return kInvalidAttrFlatIdx;
 }
 
 // Load attribute from object using flat index directly (compile-time-known)
 // Stack: [object] -> [value]
 void VM::InstLoadAttrImm(ssize_t offset) {
-  size_t flatIdx = static_cast<size_t>(offset);
+  size_t siteFlatIdx = static_cast<size_t>(offset);
   if (CurrentStack().Empty()) {
     throw RuntimeError("stack empty for LoadAttrImm", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                        GetCurrentColLen());
   }
   Slot &objSlot = CurrentStack().Back();
-  if (!objSlot.IsObject()) {
-    throw TypeError("expected object slot for LoadAttrImm, got: " + std::string(GetSlotTypeStr(objSlot)),
-                    GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  if (!objSlot.IsObject() || objSlot.GetPtr() == nullptr) {
+    // Duck-typed receivers (dict sugar, strings, classes, exceptions) reach
+    // fused sites the same way the defining class's instances do; the
+    // generic handler owns their access forms and diagnostics.
+    LoadAttrThroughSymIdx(siteFlatIdx);
+    return;
   }
   Object *obj = static_cast<Object *>(objSlot.GetPtr());
   // When method is inherited, flatIdx refers to parent's symbol pool;
   // remap to child's flat index if layouts differ (e.g. multiple inheritance).
-  flatIdx = RemapAttrFlatIdx(flatIdx, obj, E().frame_->code);
+  size_t flatIdx = RemapAttrFlatIdx(siteFlatIdx, obj, E().frame_->code);
   if (flatIdx < obj->flatAttrs.size()) {
     Slot loaded = obj->flatAttrs[flatIdx];
     if (WeakAttrFlatOn(obj, flatIdx)) {
@@ -748,36 +771,99 @@ void VM::InstLoadAttrImm(ssize_t offset) {
     CurrentStack().EmplaceBack(std::move(loaded));
     return;
   }
-  throw RuntimeError("flat attribute index out of range", GetCurrentFileName(), GetCurrentLineno(),
-                     GetCurrentColStart(), GetCurrentColLen());
+  // Out of the receiver's layout (receiver class missing the attr the site
+  // was compiled for): resolve through the generic handler, which scans the
+  // receiver's class by attr name, falls back to the dynamic attrs bucket
+  // and raises AttributeError with the class name when nothing matches.
+  LoadAttrThroughSymIdx(siteFlatIdx);
+}
+
+bool VM::RecoverAttrSymIdx(size_t flatIdx, ssize_t &symIdxOut) {
+  auto &methodCode = codes_[E().frame_->code];
+  // The site's flat index names a slot in the method's parent-class layout:
+  // AttrImmFusionPass recorded attrNameToFlatIndex[name] there, and that
+  // layout is rebuilt for cache-loaded codes (unlike the compile-time site
+  // map, which is memory-only). The attr name at that slot recovers the
+  // symbol-pool index the generic handlers key on.
+  const size_t parentCCI = methodCode.parentClassCodeIndex;
+  if (parentCCI == 0 || parentCCI >= codes_.size() || flatIdx >= codes_[parentCCI].symbols.size()) {
+    return false;
+  }
+  const std::string &attrName = codes_[parentCCI].symbols[flatIdx];
+  if (attrName.empty()) {
+    return false;
+  }
+  for (size_t si = 0; si < methodCode.symbols.size(); ++si) {
+    if (methodCode.symbols[si] == attrName) {
+      symIdxOut = static_cast<ssize_t>(si);
+      return true;
+    }
+  }
+  return false;
+}
+
+void VM::LoadAttrThroughSymIdx(size_t flatIdx) {
+  ssize_t symIdx = -1;
+  if (!RecoverAttrSymIdx(flatIdx, symIdx)) {
+    throw RuntimeError("flat attribute index out of range", GetCurrentFileName(), GetCurrentLineno(),
+                       GetCurrentColStart(), GetCurrentColLen());
+  }
+  InstLoadAttr(symIdx);
 }
 
 // Store attribute to object using flat index directly (compile-time-known)
 // Stack: [value, object] -> []
 void VM::InstStoreAttrImm(ssize_t offset) {
-  size_t flatIdx = static_cast<size_t>(offset);
+  size_t siteFlatIdx = static_cast<size_t>(offset);
   if (CurrentStack().Size() < 2) {
     throw RuntimeError("need value and object for StoreAttrImm. stack size: " + std::to_string(CurrentStack().Size()),
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
   const auto &objSlot = CurrentStack().Back();
   const auto &valueSlot = *(CurrentStack().rbegin() + 1);
-  if (!objSlot.IsObject()) {
-    throw TypeError("expected object slot for StoreAttrImm, got: " + std::string(GetSlotTypeStr(objSlot)),
-                    GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  if (!objSlot.IsObject() || objSlot.GetPtr() == nullptr) {
+    // The generic handler owns non-object receivers (dict-sugar stores) and
+    // its TypeError / null-object diagnostics.
+    StoreAttrThroughSymIdx(siteFlatIdx);
+    return;
   }
   Object *obj = static_cast<Object *>(objSlot.GetPtr());
   // Remap flat index for inherited methods (see RemapAttrFlatIdx)
-  flatIdx = RemapAttrFlatIdx(flatIdx, obj, E().frame_->code);
+  size_t flatIdx = RemapAttrFlatIdx(siteFlatIdx, obj, E().frame_->code);
   if (flatIdx < obj->flatAttrs.size()) {
+    // Same GC discipline as the generic store: declared-weak attrs wrap the
+    // value into a holder (no strong edge, no insertion probe); every other
+    // store runs the cycle insertion probe before the slot takes the
+    // reference, and every store notes GC-capable values so the cycle
+    // collector keeps the instance a reclamation candidate.
     if (WeakAttrFlatOn(obj, flatIdx)) {
-      obj->flatAttrs[flatIdx] = WeakAttrWrap(valueSlot);
+      Slot weakWrap = WeakAttrWrap(valueSlot);
+      obj->flatAttrs[flatIdx] = weakWrap;
+      obj->NoteAttrValue(weakWrap);
     } else {
+      CycleInsertionCheck(reinterpret_cast<GcHeader *>(obj), valueSlot);
       obj->flatAttrs[flatIdx] = valueSlot;
+      obj->NoteAttrValue(valueSlot);
     }
+  } else {
+    // Out of the receiver's layout: the generic store resolves the attr by
+    // name (flat scan, inline cache, dynamic attrs bucket), so a receiver
+    // class the site was not compiled for still receives the write instead
+    // of losing it silently.
+    StoreAttrThroughSymIdx(siteFlatIdx);
+    return;
   }
   CurrentStack().PopBack();  // pop object
   CurrentStack().PopBack();  // pop value
+}
+
+void VM::StoreAttrThroughSymIdx(size_t flatIdx) {
+  ssize_t symIdx = -1;
+  if (!RecoverAttrSymIdx(flatIdx, symIdx)) {
+    throw RuntimeError("flat attribute index out of range", GetCurrentFileName(), GetCurrentLineno(),
+                       GetCurrentColStart(), GetCurrentColLen());
+  }
+  InstStoreAttr(symIdx);
 }
 
 // Load element from list (arr[index])
