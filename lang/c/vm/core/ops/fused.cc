@@ -749,11 +749,15 @@ void VM::InstCompareLocalConstJumpFalse(ssize_t offset) {
     } else if (lhsStr->data.data() == rhsCStr) {
       cmp_res = 0;
     } else {
+      // Full lexicographic ordering (the base Slot string compare's
+      // std::string::compare semantics): compare the common prefix, break
+      // ties by length. A length-first rule gave "b" < "aa" true in this
+      // fused form and false in the expression form.
       const size_t lhsLen = lhsStr->data.size();
-      if (lhsLen != rhsCLen) {
+      const size_t commonLen = (lhsLen < rhsCLen) ? lhsLen : rhsCLen;
+      cmp_res = (commonLen != 0) ? memcmp(lhsStr->data.data(), rhsCStr, commonLen) : 0;
+      if (cmp_res == 0 && lhsLen != rhsCLen) {
         cmp_res = (lhsLen < rhsCLen) ? -1 : 1;
-      } else {
-        cmp_res = (lhsLen != 0) ? memcmp(lhsStr->data.data(), rhsCStr, lhsLen) : 0;
       }
     }
     switch (compareOp) {

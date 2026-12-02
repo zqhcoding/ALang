@@ -522,6 +522,14 @@ COMPARE_OP(>)                            // NOLINT(whitespace/operators)
         return l == r;
       case OpId_NotEqual:
         return l != r;
+      case OpId_GreaterThan:
+        return l > r;
+      case OpId_LessThan:
+        return l < r;
+      case OpId_GreaterEqual:
+        return l >= r;
+      case OpId_LessEqual:
+        return l <= r;
       default:
         return false;
     }
@@ -558,12 +566,25 @@ COMPARE_OP(>)                            // NOLINT(whitespace/operators)
         return false;
     }
   }
-  // Fallback: use Slot comparison operators
+  // Fallback: the Slot comparison operators carry the full per-type
+  // semantics - bytes memcmp ordering, bool ordering (false < true), and
+  // ordering on same-tag non-scalars returning false. Delegating the
+  // ordering ops keeps the fused compare-jump forms on one semantics with
+  // the expression form instead of a local shape answering false where the
+  // expression form answers per type.
   switch (compareOp) {
     case OpId_Equal:
       return lhs == rhs;
     case OpId_NotEqual:
       return lhs != rhs;
+    case OpId_GreaterThan:
+      return lhs > rhs;
+    case OpId_LessThan:
+      return lhs < rhs;
+    case OpId_GreaterEqual:
+      return lhs >= rhs;
+    case OpId_LessEqual:
+      return lhs <= rhs;
     default:
       return false;
   }

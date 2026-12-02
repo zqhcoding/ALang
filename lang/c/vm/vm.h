@@ -2863,9 +2863,17 @@ inline bool VM::SlotConditionTruth(const Slot &val, bool &out) {
             << ' ' << ToString(rhs);                                                                                  \
       return res;                                                                                                     \
     } else if (lhs.Tag() == rhs.Tag()) {                                                                              \
-      /* Same unhandled type: compare by offset/addr */                                                               \
-      bool res = (strcmp(#CompareOpSymbol, "==") == 0) ? (lhs.GetOffset() == rhs.GetOffset()) : true;                 \
-      if (strcmp(#CompareOpSymbol, "!=") == 0) res = (lhs.GetOffset() != rhs.GetOffset());                            \
+      /* Same unhandled type (objects, functions, ...): == / != compare */                                            \
+      /* identity; ordering is not supported and returns false (the     */                                            \
+      /* fused local-local form answers the same - one semantics).      */                                            \
+      bool res;                                                                                                       \
+      if (strcmp(#CompareOpSymbol, "==") == 0) {                                                                      \
+        res = (lhs.GetOffset() == rhs.GetOffset());                                                                   \
+      } else if (strcmp(#CompareOpSymbol, "!=") == 0) {                                                               \
+        res = (lhs.GetOffset() != rhs.GetOffset());                                                                   \
+      } else {                                                                                                        \
+        res = false;                                                                                                  \
+      }                                                                                                               \
       LOG_D << "compare TT result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol  \
             << ' ' << ToString(rhs);                                                                                  \
       return res;                                                                                                     \

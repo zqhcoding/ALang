@@ -728,6 +728,7 @@ complex = 10 + 5 * 2 - 8 / 4  # 运算符优先级: 10 + 10 - 2 = 18
 | float | int | 提升为 float 比较 |
 | float | float | 数值比较 |
 | str | str | `strcmp` 字典序比较 |
+| bytes | bytes | 字节字典序比较（公共前缀 memcmp，等前缀时短者小） |
 | bool | bool | 布尔比较（false < true） |
 | 同类型（对象等） | 同类型 | 指针相等性比较（`==`/`!=`），排序比较返回 false |
 | 不同类型 | 不同类型 | `==` → false，`!=` → true，排序比较 → false |

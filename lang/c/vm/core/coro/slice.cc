@@ -1296,14 +1296,17 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
                   cmpRes = 0;
                 } else {
                   const GcString *rhsStr = static_cast<const GcString *>(rhsGcPtr);
+                  // Full lexicographic ordering (the base Slot string
+                  // compare's std::string::compare semantics): compare the
+                  // common prefix, break ties by length. A length-first
+                  // rule made "b" < "aa" true in this fused form and false
+                  // in the expression form.
                   size_t lhsLen = lhsStr->data.size();
                   size_t rhsLen = rhsStr->data.size();
-                  if (lhsLen != rhsLen) {
+                  size_t commonLen = (lhsLen < rhsLen) ? lhsLen : rhsLen;
+                  cmpRes = (commonLen != 0) ? memcmp(lhsStr->data.data(), rhsStr->data.data(), commonLen) : 0;
+                  if (cmpRes == 0 && lhsLen != rhsLen) {
                     cmpRes = (lhsLen < rhsLen) ? -1 : 1;
-                  } else {
-                    // Equal length: memcmp over the full byte range (NUL-safe;
-                    // byte ordering == codepoint ordering for UTF-8).
-                    cmpRes = memcmp(lhsStr->data.data(), rhsStr->data.data(), lhsLen);
                   }
                 }
                 switch (compareOp) {
