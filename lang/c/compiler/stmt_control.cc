@@ -346,10 +346,9 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
   const bool rangeShadowedByLocal =
     (CurrentCode().type != CodeModule && functionShadowedIntrinsics_.count("range") > 0 && rangeShadowLocalIdx != -1 &&
      !IsOuterScopeSymbol("range"));
-  const bool rangeShadowedInModule =
-    (rangeIntrinsicIndex != -1 && static_cast<size_t>(rangeIntrinsicIndex) < intrinsicSize_ &&
-     moduleScopeShadowedIntrinsics_.count(rangeIntrinsicIndex) > 0);
-  const bool rangeIsBuiltin = (rangeIntrinsicIndex != -1 && static_cast<size_t>(rangeIntrinsicIndex) < intrinsicSize_ &&
+  const bool rangeShadowedInModule = (rangeIntrinsicIndex != -1 && rangeIntrinsicIndex < intrinsicSize_ &&
+                                      moduleScopeShadowedIntrinsics_.count(rangeIntrinsicIndex) > 0);
+  const bool rangeIsBuiltin = (rangeIntrinsicIndex != -1 && rangeIntrinsicIndex < intrinsicSize_ &&
                                !rangeShadowedByLocal && !rangeShadowedInModule);
   if (!isReversed && rangeIsBuiltin && actualIterator->type == ExprType_Call &&
       actualIterator->expr.Call.function != nullptr && actualIterator->expr.Call.function->type == ExprType_Name &&
