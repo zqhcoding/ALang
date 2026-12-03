@@ -120,6 +120,15 @@ void StubThrowTypedError(LangModuleApi *api, const char *typeName, const char *m
   throw ResumeThrow(std::string(typeName != nullptr ? typeName : "?") + "|" + (msg != nullptr ? msg : ""));
 }
 
+void StubThrowTypedErrorEx(LangModuleApi *api, const char *typeName, const char *msg, const char *const *attrNames,
+                           const LangSlot *attrValues, int attrCount) {
+  (void)api;
+  (void)attrNames;
+  (void)attrValues;
+  (void)attrCount;
+  throw ResumeThrow(std::string(typeName != nullptr ? typeName : "?") + "|" + (msg != nullptr ? msg : ""));
+}
+
 LangModuleApi *MakeStubApi() {
   auto *api = static_cast<LangModuleApi *>(calloc(1, sizeof(LangModuleApi)));
   api->MakeString = StubMakeString;
@@ -129,6 +138,7 @@ LangModuleApi *MakeStubApi() {
   api->SetAttr = StubSetAttr;
   api->ThrowError = StubThrowError;
   api->ThrowTypedError = StubThrowTypedError;
+  api->ThrowTypedErrorEx = StubThrowTypedErrorEx;
   return api;
 }
 
