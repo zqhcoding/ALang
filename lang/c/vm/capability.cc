@@ -9,15 +9,20 @@
 #include "common/spell.h"
 
 #include <algorithm>
+#include <cctype>
 #include <climits>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <map>
+#include <mutex>
+#include <string>
 
 #if !defined(_WIN32)
 #include <unistd.h>
 #include <pwd.h>
+#include <sys/stat.h>
 #endif
 
 namespace lang {
@@ -82,6 +87,91 @@ static void ExpandTildePrefix(std::string &path) {
   }
 }
 
+// Case-insensitive filesystems accept every casing of an existing path, so a
+// deny rule spelled in one case must also match an operation path spelled in
+// another (otherwise the rule is bypassable on macOS/Windows volumes). The
+// sensitivity of the volume holding a path is probed by stat-ing the path and
+// a case-flipped variant and comparing identity; the probe result is cached
+// per existing directory to keep the gate path cheap.
+static std::mutex g_caseProbeMutex;
+static std::map<std::string, bool> g_caseInsensitiveDirs;
+
+static std::string CaseFlip(const std::string &s) {
+  std::string out = s;
+  for (char &c : out) {
+    unsigned char u = static_cast<unsigned char>(c);
+    if (std::isalpha(u)) {
+      c = std::islower(u) ? static_cast<char>(std::toupper(u)) : static_cast<char>(std::tolower(u));
+    }
+  }
+  return out;
+}
+
+static bool DirIsCaseInsensitive(const std::string &dir) {
+  {
+    std::lock_guard<std::mutex> lock(g_caseProbeMutex);
+    auto it = g_caseInsensitiveDirs.find(dir);
+    if (it != g_caseInsensitiveDirs.end()) {
+      return it->second;
+    }
+  }
+  bool insensitive = false;
+#ifdef _WIN32
+  // Windows volume paths resolve case-insensitively (NTFS default).
+  insensitive = true;
+#else
+  std::string variant = CaseFlip(dir);
+  if (variant != dir) {
+    struct stat orig = {};
+    struct stat flipped = {};
+    if (::stat(dir.c_str(), &orig) == 0 && ::stat(variant.c_str(), &flipped) == 0 && orig.st_dev == flipped.st_dev &&
+        orig.st_ino == flipped.st_ino) {
+      insensitive = true;
+    }
+  }
+#endif
+  std::lock_guard<std::mutex> lock(g_caseProbeMutex);
+  if (g_caseInsensitiveDirs.size() > 256) {
+    g_caseInsensitiveDirs.clear();
+  }
+  g_caseInsensitiveDirs[dir] = insensitive;
+  return insensitive;
+}
+
+// Nearest existing ancestor directory of a canonical path (the probe and the
+// cache key work on directories that actually exist; a path whose tail does
+// not exist inherits the sensitivity of its existing prefix).
+static std::string ExistingAncestorDir(const std::filesystem::path &p) {
+  std::filesystem::path cur = p;
+  for (int hops = 0; hops < 16 && !cur.empty(); ++hops) {
+    std::error_code ec;
+    if (std::filesystem::exists(cur, ec) && !ec) {
+      return PathU8Bytes(cur);
+    }
+    std::filesystem::path parent = cur.parent_path();
+    if (parent == cur) {
+      break;
+    }
+    cur = parent;
+  }
+  return std::string();
+}
+
+// Fold a canonical path to lowercase when the volume holding it resolves
+// paths case-insensitively. Both operation paths and stored rules run through
+// this, so gate comparisons stay consistent on either volume kind.
+static void FoldCaseIfInsensitive(const std::string &canonical, std::string *out) {
+  if (out->empty()) {
+    return;
+  }
+  std::string dir = ExistingAncestorDir(std::filesystem::u8path(canonical));
+  if (!dir.empty() && DirIsCaseInsensitive(dir)) {
+    for (char &c : *out) {
+      c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    }
+  }
+}
+
 std::string CanonicalizePath(const std::string &path) {
   if (path.empty()) {
     return path;
@@ -105,15 +195,18 @@ std::string CanonicalizePath(const std::string &path) {
     }
   }
   auto canonical = std::filesystem::weakly_canonical(input, ec);
+  std::string out;
   if (ec) {
-    return PathU8Bytes(input.lexically_normal());
+    out = PathU8Bytes(input.lexically_normal());
+  } else {
+    out = PathU8Bytes(canonical);
   }
-  std::string out = PathU8Bytes(canonical);
   // Directory prefixes compare with a trailing separator so /data does not
   // match /database.
   if (!out.empty() && out.back() != std::filesystem::path::preferred_separator) {
     out += std::filesystem::path::preferred_separator;
   }
+  FoldCaseIfInsensitive(out, &out);
   return out;
 }
 
@@ -518,7 +611,11 @@ void VM::EnforceCapability(CapabilityDecision decision, CapabilityKind kind, con
 }
 
 // Strip a URL scheme and path, keeping host[:port]; also handles bare
-// "host:port" forms.
+// "host:port" forms. The authority may carry a userinfo prefix
+// ("user:pass@host"), which is stripped before the port split: cutting the
+// last colon of an unstripped authority would misread "name:pass@real-host"
+// as the host "name" and authorize the connection against a host the
+// transport never dials.
 std::string VM::HostFromEndpoint(const std::string &endpoint) {
   std::string rest = endpoint;
   const auto schemePos = rest.find("://");
@@ -528,6 +625,12 @@ std::string VM::HostFromEndpoint(const std::string &endpoint) {
   const auto pathPos = rest.find_first_of("/?#");
   if (pathPos != std::string::npos) {
     rest = rest.substr(0, pathPos);
+  }
+  // Userinfo is everything before the last '@' of the authority (a raw '@'
+  // inside userinfo is not allowed, so the last one is the delimiter).
+  const auto atPos = rest.rfind('@');
+  if (atPos != std::string::npos) {
+    rest = rest.substr(atPos + 1);
   }
   // IPv6 literal [..]: keep the bracketed form as one host token.
   if (!rest.empty() && rest[0] == '[') {

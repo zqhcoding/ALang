@@ -1373,6 +1373,10 @@ LangSlot SocketTcpListen(LangModuleApi *api, LangSlot *args, int argc) {
   }
 
   int fd = SocketTcpListen(host, port);
+  if (fd == -2) {
+    api->ThrowTypedError(api, "DnsError", "tcpListen: host resolution failed");
+    return api->MakeVoid();
+  }
   if (fd < 0) {
 #ifdef _WIN32
     ThrowSockErrno(api, "tcpListen: bind/listen failed", WSAGetLastError());
@@ -1694,6 +1698,11 @@ LangSlot SocketUdpBind(LangModuleApi *api, LangSlot *args, int argc) {
   ctx->peerHost = nullptr;
 
   int fd = SocketUdpBind(host, port);
+  if (fd == -2) {
+    SocketContextRelease(ctx);
+    api->ThrowTypedError(api, "DnsError", "udpBind: host resolution failed");
+    return api->MakeVoid();
+  }
   if (fd < 0) {
     SocketContextRelease(ctx);
 #ifdef _WIN32

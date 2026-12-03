@@ -343,7 +343,13 @@ int SocketTcpListen(const char *host, int port) {
   memset(&addr, 0, sizeof(addr));
   addr.sin_family = AF_INET;
   addr.sin_port = htons(port);
-  ResolveAddr(&addr.sin_addr, host);
+  // A host the resolver cannot turn into an address must fail the listen:
+  // falling back to INADDR_ANY would bind every interface while the caller
+  // (and any gate rule) judged the request by the unresolvable name.
+  if (!ResolveAddr(&addr.sin_addr, host)) {
+    SOCK_CLOSE(s);
+    return -2;
+  }
 
   if (bind(s, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
 #ifdef _WIN32
@@ -418,7 +424,12 @@ int SocketUdpBind(const char *host, int port) {
   memset(&addr, 0, sizeof(addr));
   addr.sin_family = AF_INET;
   addr.sin_port = htons(port);
-  ResolveAddr(&addr.sin_addr, host);
+  // Same fail-closed contract as tcpListen: an unresolvable bind host must
+  // not silently widen to every interface.
+  if (!ResolveAddr(&addr.sin_addr, host)) {
+    SOCK_CLOSE(s);
+    return -2;
+  }
 
   if (bind(s, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
 #ifdef _WIN32
