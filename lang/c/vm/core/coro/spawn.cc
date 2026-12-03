@@ -132,17 +132,14 @@ HeapFrame *VM::SpawnCoroFromStack(size_t offset) {
     uint32_t methodId = InternName(methodName);
     auto *methodVal = methodTableFlat.Find(methodId);
     if (methodVal == nullptr) {
-      // Copy the entry out under the container lock: the receiver object can
-      // be shared, and a concurrent dynamic-attr Insert rehashes the map.
+      // Resolve an attribute-held callable through the same flat-first
+      // lookup the reflection builtins use: declared slots are the
+      // authoritative store (the attrs hash only mirrors them as of the
+      // last populate and may predate the latest store), dynamic names
+      // land in the hash. FindObjectAttr holds the container lock itself,
+      // so a concurrent dynamic-attr Insert rehashing the map stays safe.
       Slot foundAttr;
-      {
-        ContainerGuard containerGuard(*this);
-        auto *found = obj->attrs.Find(methodId);
-        if (found != nullptr) {
-          foundAttr = *found;
-        }
-      }
-      if (foundAttr.Type() == SlotFunction) {
+      if (FindObjectAttr(obj, methodName.c_str(), foundAttr) && foundAttr.Type() == SlotFunction) {
         codeIndex = foundAttr.GetCallable()->codeIndex;
         moduleObject = static_cast<Object *>(foundAttr.GetCallable()->module);
         upvalues = foundAttr.GetCallable()->upvalues;

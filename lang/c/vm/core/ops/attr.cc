@@ -354,12 +354,20 @@ void VM::InstLoadAttr(ssize_t offset) {
       if (flatIdx < obj->flatAttrs.size() && obj->classCodeIndex < codes_.size() &&
           flatIdx < codes_[obj->classCodeIndex].symInternIds.size() &&
           codes_[obj->classCodeIndex].symInternIds[flatIdx] == attrId) {
-        Slot attrCopy = obj->flatAttrs[flatIdx];  // own before the stack assign frees the receiver
-        if (isWeakAttr) {
-          attrCopy = WeakAttrUnwrap(std::move(attrCopy));
+        // A deleted (delattr) declared slot holds no value, and a void slot
+        // of a non-attribute symbol is an inherited nested-class placeholder:
+        // both fall through to the name-based resolution below (not-found
+        // diagnostics, base-class member reveal). void of a real attribute is
+        // a value and returns from here.
+        const Slot &flatSlot = obj->flatAttrs[flatIdx];
+        if (flatSlot.Type() != SlotInvalid && (flatSlot.Type() != SlotVoid || VoidFlatSlotIsAttrValue(obj, flatIdx))) {
+          Slot attrCopy = flatSlot;  // own before the stack assign frees the receiver
+          if (isWeakAttr) {
+            attrCopy = WeakAttrUnwrap(std::move(attrCopy));
+          }
+          CurrentStack().Back() = std::move(attrCopy);
+          return;
         }
-        CurrentStack().Back() = std::move(attrCopy);
-        return;
       }
     }
   }
@@ -381,13 +389,20 @@ void VM::InstLoadAttr(ssize_t offset) {
     if (icHit) {
       uint32_t classGuard = static_cast<uint32_t>(packedIc >> 32);
       size_t flatIdx = static_cast<size_t>(packedIc & 0xFFFFFFFF);
+      // Same discipline as the compile-time fast path above: a deleted slot
+      // holds no value, and a void slot of a non-attribute symbol is an
+      // inherited nested-class placeholder - both fall through to the
+      // name-based paths instead of handing the raw slot to the program.
       if (obj->classCodeIndex == classGuard && flatIdx < obj->flatAttrs.size()) {
-        Slot attrCopy = obj->flatAttrs[flatIdx];  // own before the stack assign frees the receiver
-        if (isWeakAttr) {
-          attrCopy = WeakAttrUnwrap(std::move(attrCopy));
+        const Slot &flatSlot = obj->flatAttrs[flatIdx];
+        if (flatSlot.Type() != SlotInvalid && (flatSlot.Type() != SlotVoid || VoidFlatSlotIsAttrValue(obj, flatIdx))) {
+          Slot attrCopy = flatSlot;  // own before the stack assign frees the receiver
+          if (isWeakAttr) {
+            attrCopy = WeakAttrUnwrap(std::move(attrCopy));
+          }
+          CurrentStack().Back() = std::move(attrCopy);
+          return;
         }
-        CurrentStack().Back() = std::move(attrCopy);
-        return;
       }
     }
   }
@@ -401,7 +416,19 @@ void VM::InstLoadAttr(ssize_t offset) {
     for (size_t fi = 0; fi < classCode.symInternIds.size() && fi < obj->flatAttrs.size(); ++fi) {
       if (classCode.symInternIds[fi] == attrId) {
         Slot &flatVal = obj->flatAttrs[fi];
-        if (flatVal.Type() != SlotInvalid && flatVal.Type() != SlotVoid) {
+        // Declared attribute: the flat slot is the authoritative value and
+        // void is a real value (an `attr = void` store must read back as
+        // void). The attrs hash only mirrors declared names as of the last
+        // populate, so falling through to it on void would surface a value
+        // captured before the void store. Warm the inline cache so later
+        // reads take the direct flat path instead of this scan. A void slot
+        // whose symbol is not a class attribute is an inherited nested-class
+        // placeholder - the hash/hierarchy machinery below reveals the base
+        // nested class for it.
+        if (flatVal.Type() == SlotVoid) {
+          if (!VoidFlatSlotIsAttrValue(obj, fi)) {
+            break;
+          }
           uint64_t packed = (static_cast<uint64_t>(obj->classCodeIndex) << 32) | fi;
           {
             ContainerGuard containerGuard(*this);
@@ -412,7 +439,21 @@ void VM::InstLoadAttr(ssize_t offset) {
             attrCopy = WeakAttrUnwrap(std::move(attrCopy));
           }
           CurrentStack().Back() = std::move(attrCopy);
-          LOG_D << "Loaded attr (flat): " << attrName << " = " << ToString(attrCopy);
+          LOG_D << "Loaded void attr (flat): " << attrName;
+          return;
+        }
+        if (flatVal.Type() != SlotInvalid) {
+          uint64_t packed = (static_cast<uint64_t>(obj->classCodeIndex) << 32) | fi;
+          {
+            ContainerGuard containerGuard(*this);
+            codes_[E().frame_->code].attrIcCache.Insert(static_cast<uint32_t>(offset), packed);
+          }
+          Slot attrCopy = flatVal;  // own before the stack assign frees the receiver
+          if (isWeakAttr) {
+            attrCopy = WeakAttrUnwrap(std::move(attrCopy));
+          }
+          CurrentStack().Back() = std::move(attrCopy);
+          LOG_D << "Loaded attr (flat): " << attrName << " = " << ToString(flatVal);
           return;
         }
         break;
@@ -762,19 +803,28 @@ void VM::InstLoadAttrImm(ssize_t offset) {
   // When method is inherited, flatIdx refers to parent's symbol pool;
   // remap to child's flat index if layouts differ (e.g. multiple inheritance).
   size_t flatIdx = RemapAttrFlatIdx(siteFlatIdx, obj, E().frame_->code);
+  // A deleted (delattr) declared slot holds no value, and a void slot of a
+  // non-attribute symbol is an inherited nested-class placeholder: fall back
+  // to the generic handler, whose not-found diagnostics and base-class
+  // member reveal own the read. void of a real attribute is a value and
+  // returns from here.
   if (flatIdx < obj->flatAttrs.size()) {
-    Slot loaded = obj->flatAttrs[flatIdx];
-    if (WeakAttrFlatOn(obj, flatIdx)) {
-      loaded = WeakAttrUnwrap(std::move(loaded));
+    const Slot &flatSlot = obj->flatAttrs[flatIdx];
+    if (flatSlot.Type() != SlotInvalid && (flatSlot.Type() != SlotVoid || VoidFlatSlotIsAttrValue(obj, flatIdx))) {
+      Slot loaded = flatSlot;
+      if (WeakAttrFlatOn(obj, flatIdx)) {
+        loaded = WeakAttrUnwrap(std::move(loaded));
+      }
+      CurrentStack().PopBack();
+      CurrentStack().EmplaceBack(std::move(loaded));
+      return;
     }
-    CurrentStack().PopBack();
-    CurrentStack().EmplaceBack(std::move(loaded));
-    return;
   }
   // Out of the receiver's layout (receiver class missing the attr the site
-  // was compiled for): resolve through the generic handler, which scans the
-  // receiver's class by attr name, falls back to the dynamic attrs bucket
-  // and raises AttributeError with the class name when nothing matches.
+  // was compiled for), or the declared slot was deleted or is a placeholder:
+  // resolve through the generic handler, which scans the receiver's class by
+  // attr name, falls back to the dynamic attrs bucket and raises
+  // AttributeError with the class name when nothing matches.
   LoadAttrThroughSymIdx(siteFlatIdx);
 }
 

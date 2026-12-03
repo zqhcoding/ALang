@@ -726,19 +726,21 @@ bool VM::HasObjectAttr(Object *obj, const char *attrName) {
   // Intern completed above, so the container lock is never nested inside the
   // intern lock here (the reverse order exists on guarded ToString paths).
   ContainerGuard containerGuard(*this);
-  auto *slot = obj->attrs.Find(attrId);
-  if (slot != nullptr && slot->Type() != SlotInvalid) return true;
-  // Also check flatAttrs via classCodeIndex
+  // Declared attributes resolve from flatAttrs: the flat slot is the
+  // authoritative value, void included (a declared attribute exists until
+  // delattr), and a delattr'd slot holds no value. The attrs hash only
+  // mirrors declared names as of the last populate, so it never decides
+  // existence for a declared name.
   if (obj->classCodeIndex > 0 && obj->classCodeIndex < codes_.size() && !obj->flatAttrs.empty()) {
     auto &classCode = codes_[obj->classCodeIndex];
     for (size_t fi = 0; fi < classCode.symInternIds.size() && fi < obj->flatAttrs.size(); ++fi) {
-      if (classCode.symInternIds[fi] == attrId && obj->flatAttrs[fi].Type() != SlotInvalid &&
-          obj->flatAttrs[fi].Type() != SlotVoid) {
-        return true;
+      if (classCode.symInternIds[fi] == attrId) {
+        return obj->flatAttrs[fi].Type() != SlotInvalid;
       }
     }
   }
-  return false;
+  auto *slot = obj->attrs.Find(attrId);
+  return slot != nullptr && slot->Type() != SlotInvalid;
 }
 
 bool VM::FindObjectAttr(Object *obj, const char *attrName, Slot &out) {
@@ -748,19 +750,26 @@ bool VM::FindObjectAttr(Object *obj, const char *attrName, Slot &out) {
   // Guard the whole lookup: a concurrent dynamic-attr Insert on the same
   // shared object can Rehash between the flatAttrs scan and the Find.
   ContainerGuard containerGuard(*this);
-  // Check flatAttrs via classCodeIndex first
+  // Declared attributes resolve from flatAttrs first: the flat slot is the
+  // authoritative value, void included (an `attr = void` store reads back as
+  // void here too). A delattr'd declared slot holds no value and returns
+  // absent; the attrs hash never backs a declared name (its declared-name
+  // entries are a populate-time mirror and may predate the latest store).
   if (obj->classCodeIndex > 0 && obj->classCodeIndex < codes_.size() && !obj->flatAttrs.empty()) {
     auto &classCode = codes_[obj->classCodeIndex];
     for (size_t fi = 0; fi < classCode.symInternIds.size() && fi < obj->flatAttrs.size(); ++fi) {
-      if (classCode.symInternIds[fi] == attrId && obj->flatAttrs[fi].Type() != SlotInvalid &&
-          obj->flatAttrs[fi].Type() != SlotVoid) {
-        out = obj->flatAttrs[fi];
+      if (classCode.symInternIds[fi] == attrId) {
+        const Slot &flatVal = obj->flatAttrs[fi];
+        if (flatVal.Type() == SlotInvalid) {
+          return false;
+        }
+        out = flatVal;
         return true;
       }
     }
   }
   auto *slot = obj->attrs.Find(attrId);
-  if (slot != nullptr && slot->Type() != SlotInvalid && slot->Type() != SlotVoid) {
+  if (slot != nullptr && slot->Type() != SlotInvalid) {
     out = *slot;
     return true;
   }
@@ -771,26 +780,40 @@ void VM::SetObjectAttr(Object *obj, const char *attrName, const Slot &val) {
   if (obj == nullptr) return;
   std::string name(attrName);
   uint32_t attrId = nameIntern_.Intern(name);
-  // ins-check (AL_GC_STATS token, no-op unless set): one probe for both store
-  // shapes below (flatAttrs / attrs) - the host is this object in both.
-  CycleInsertionCheck(reinterpret_cast<GcHeader *>(obj), val);
+  // Same wrap/probe discipline as the attribute store instruction: a
+  // declared-weak attr wraps the value into a holder (no strong edge, no
+  // insertion probe); every other store runs the cycle insertion probe
+  // (ins-check AL_GC_STATS token, no-op unless set).
+  const bool isWeakAttr = WeakAttrOn(obj, attrId);
+  Slot weakWrap;
+  const Slot *storeVal = &val;
+  if (isWeakAttr) {
+    weakWrap = WeakAttrWrap(val);
+    storeVal = &weakWrap;
+  } else {
+    CycleInsertionCheck(reinterpret_cast<GcHeader *>(obj), val);
+  }
   // Guard the mutation: two workers inserting dynamic attrs on the same
   // shared object race MaybeGrow/Rehash - without the lock one insert can
   // land in the old bucket array or drop a concurrent entry (the
   // unsynchronized-map contract puts exclusion at this access layer).
   ContainerGuard containerGuard(*this);
-  // Try flatAttrs first
+  // Try flatAttrs first: declared names are authoritative in flatAttrs, so
+  // both store shapes must keep the slot current (the note matters on the
+  // flat path too - the cycle collector reads it to mark the instance a
+  // reclamation candidate).
   if (obj->classCodeIndex > 0 && obj->classCodeIndex < codes_.size() && !obj->flatAttrs.empty()) {
     auto &classCode = codes_[obj->classCodeIndex];
     for (size_t fi = 0; fi < classCode.symInternIds.size() && fi < obj->flatAttrs.size(); ++fi) {
       if (classCode.symInternIds[fi] == attrId) {
-        obj->flatAttrs[fi] = val;
+        obj->flatAttrs[fi] = *storeVal;
+        obj->NoteAttrValue(*storeVal);
         return;
       }
     }
   }
-  obj->attrs.Insert(attrId, val);
-  obj->NoteAttrValue(val);
+  obj->attrs.Insert(attrId, *storeVal);
+  obj->NoteAttrValue(*storeVal);
 }
 
 bool VM::DelObjectAttr(Object *obj, const char *attrName) {
@@ -3126,13 +3149,19 @@ void VM::InstLoadLocalAttrImm(ssize_t offset) {
     size_t baseIdx = flatIndex;
     Object *obj = static_cast<Object *>(objSlot.GetPtr());
     baseIdx = RemapAttrFlatIdx(baseIdx, obj, E().frame_->code);
+    // Same read discipline as InstLoadAttrImm: a deleted slot holds no value
+    // and a void slot of a non-attribute symbol is an inherited nested-class
+    // placeholder - both fall back to the generic resolution.
     if (baseIdx < obj->flatAttrs.size()) {
-      Slot loaded = obj->flatAttrs[baseIdx];
-      if (WeakAttrFlatOn(obj, baseIdx)) {
-        loaded = WeakAttrUnwrap(std::move(loaded));
+      const Slot &flatSlot = obj->flatAttrs[baseIdx];
+      if (flatSlot.Type() != SlotInvalid && (flatSlot.Type() != SlotVoid || VoidFlatSlotIsAttrValue(obj, baseIdx))) {
+        Slot loaded = flatSlot;
+        if (WeakAttrFlatOn(obj, baseIdx)) {
+          loaded = WeakAttrUnwrap(std::move(loaded));
+        }
+        CurrentStack().EmplaceBack(std::move(loaded));
+        return;
       }
-      CurrentStack().EmplaceBack(std::move(loaded));
-      return;
     }
   }
 
@@ -3209,14 +3238,20 @@ void VM::InstLoadAttrReturn(ssize_t offset) {
     size_t baseIdx = flatIdx;
     Object *obj = static_cast<Object *>(objSlot.GetPtr());
     baseIdx = RemapAttrFlatIdx(baseIdx, obj, E().frame_->code);
+    // Same read discipline as InstLoadAttrImm: a deleted slot holds no value
+    // and a void slot of a non-attribute symbol is an inherited nested-class
+    // placeholder - both fall back to the generic resolution.
     if (baseIdx < obj->flatAttrs.size()) {
-      Slot loaded = obj->flatAttrs[baseIdx];
-      if (WeakAttrFlatOn(obj, baseIdx)) {
-        loaded = WeakAttrUnwrap(std::move(loaded));
+      const Slot &flatSlot = obj->flatAttrs[baseIdx];
+      if (flatSlot.Type() != SlotInvalid && (flatSlot.Type() != SlotVoid || VoidFlatSlotIsAttrValue(obj, baseIdx))) {
+        Slot loaded = flatSlot;
+        if (WeakAttrFlatOn(obj, baseIdx)) {
+          loaded = WeakAttrUnwrap(std::move(loaded));
+        }
+        CurrentStack().EmplaceBack(std::move(loaded));
+        InstReturnVal(0);
+        return;
       }
-      CurrentStack().EmplaceBack(std::move(loaded));
-      InstReturnVal(0);
-      return;
     }
   }
 

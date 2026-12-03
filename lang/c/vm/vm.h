@@ -1292,10 +1292,6 @@ class VM {
   // defined inline next to UNARY_NOT_OP below. Returns false when the slot
   // type is not usable as a condition.
   static bool SlotConditionTruth(const Slot &val, bool &out);
-  bool HasObjectAttr(Object *obj, const char *attrName);
-  bool FindObjectAttr(Object *obj, const char *attrName, Slot &out);
-  void SetObjectAttr(Object *obj, const char *attrName, const Slot &val);
-  bool DelObjectAttr(Object *obj, const char *attrName);
   Slot CallSlotFunction(const Slot &funcSlot, const std::vector<Slot> &args);
 
   // === Optimized instructions (instruction_opt.list order) ===
@@ -2194,12 +2190,45 @@ class VM {
     const size_t n = cc.symInternIds.size() < obj->flatAttrs.size() ? cc.symInternIds.size() : obj->flatAttrs.size();
     for (size_t fi = 0; fi < n; ++fi) {
       if (cc.symInternIds[fi] == attrId) {
+        // A deleted (delattr) declared slot holds no value: report absent.
+        // void is a real value and returns below.
+        if (obj->flatAttrs[fi].Type() == SlotInvalid) {
+          return false;
+        }
         out = obj->flatAttrs[fi];
         return true;
       }
     }
     return false;
   }
+
+  // Void flat slots are ambiguous: the attribute holds the void value, or
+  // the slot is a void placeholder for an inherited non-attribute symbol
+  // (nested-class names copied into a derived symbol pool stay unstored, and
+  // class init fills un-stored symbols with void). Only the former reads as
+  // void; the latter must resolve through the hash/hierarchy machinery,
+  // which reveals the base nested class. True when the slot's symbol is a
+  // class attribute of the receiver's class (void is a real value there).
+  bool VoidFlatSlotIsAttrValue(const Object *obj, size_t flatIdx) const {
+    if (obj->classCodeIndex == 0 || obj->classCodeIndex >= codes_.size()) {
+      return true;
+    }
+    const Code &cc = codes_[obj->classCodeIndex];
+    if (flatIdx >= cc.symbols.size()) {
+      return true;
+    }
+    return cc.classAttrNames.count(cc.symbols[flatIdx]) > 0;
+  }
+
+  // Attribute reflection helpers for the getattr/hasattr/setattr/delattr
+  // builtins and the native module API. Declared attributes resolve from
+  // flatAttrs (the authoritative store, void included); the attrs hash
+  // backs dynamic names. Public: the native module bridge and coroutine
+  // spawn resolve attributes through them outside the VM core.
+  bool HasObjectAttr(Object *obj, const char *attrName);
+  bool FindObjectAttr(Object *obj, const char *attrName, Slot &out);
+  void SetObjectAttr(Object *obj, const char *attrName, const Slot &val);
+  bool DelObjectAttr(Object *obj, const char *attrName);
   // Forensic access for non-VM call sites (the slab dead-object bust runs on
   // SlabAllocator): the calling thread's executor state, null when the thread
   // never ran a slice (pool workers before first dispatch).

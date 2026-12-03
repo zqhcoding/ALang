@@ -1,41 +1,36 @@
 #!al
-# KNOWN VM BUG RED REPRO (this test fails until the VM defect is fixed).
+# Regression guard: a void store to a declared attribute must read back as
+# void through every read path.
 #
-# Bug: a void store to a declared flat attribute leaves a stale snapshot in
-# the attrs hash, and every read through a site whose inline cache never
-# warmed (void attributes are never cached) resolves through that stale
-# hash entry.
+# Contract: a declared attribute's authoritative value lives in its flat
+# slot. After `attr = void` every read returns void, including reads through
+# a site whose inline cache never warmed (void attributes used to be excluded
+# from the inline cache, so such a site resolved through the attrs hash,
+# whose declared-name entries are a populate-time snapshot taken by
+# dir/vars/len).
 #
-# Expected behavior: "RESULT clean", exit 0 -- a declared attribute's
-#   authoritative value lives in its flat slot; after `attr = void` every
-#   read returns void.
-# Observed behavior: "RESULT stale raw={line: 0, col: 0}", exit 1 --
-#   deterministic on a fresh compile (3/3). Mode note for the fixer: the
-#   suite's later rounds load the cached bytecode (AL_CO_MN=0 / AL_CO_MN=2
-#   rounds) and may print "RESULT clean"; the authoritative red state is a
-#   fresh-compile run:
-#     output/bin/al tests/class/test_class_void_store_stale_hash.al
+# History: this test was committed red against the stale-snapshot defect
+# (a void store left the pre-void value in the attrs hash, and cold read
+# sites returned it on every execution; deterministic on a fresh compile,
+# while cache-loaded rounds were clean only because their stores took the
+# generic path and populated the runtime inline cache). The VM fix makes
+# every suite round green.
 #
-# VM chain (lang/c/vm/core/ops/attr.cc + ops/class_ops.cc):
-#   1. dir(obj) / len(obj) run LazyPopulateAttrs, copying the flat slots
-#      into the name-keyed attrs hash (a one-time snapshot).
+# Read-path chain (lang/c/vm/core/ops/attr.cc + ops/class_ops.cc):
+#   1. dir(obj) / len(obj) / vars(obj) refresh the declared-name mirror of
+#      the flat slots into the name-keyed attrs hash.
 #   2. A later assignment of void (attr = void) stores SlotVoid into
-#      flatAttrs only; the attrs hash keeps the pre-clear value.
+#      flatAttrs only; the attrs hash mirror is refreshed on the next
+#      populate, never trusted ahead of the flat slot.
 #   3. The read path's inline-cache hit returns the flat slot directly
-#      (correct), but an inline-cache MISS scans symInternIds and BREAKS on
-#      a SlotVoid flat slot into the attrs hash lookup, which still holds
-#      the snapshot. Void attributes never populate the inline cache, so a
-#      site whose first execution happens after the void write resolves
-#      through the hash on every read.
+#      (correct), and an inline-cache MISS now returns the declared slot's
+#      void directly instead of falling to the hash.
 #
 # Real-world trigger (AUI MarkdownEditor in a shell): the editor clears
 # _curRaw/_sourceText during the source-mode exit; a later event dispatch
 # reads them through cold sites and sees the pre-clear dict, which then
 # participates in writes and crashes downstream (KeyError on a missing
 # node field). Full analysis: reviews/issues/issue_427_void_store_stale_attr_hash_20261202.md
-#
-# Resolution: when the VM fix lands this test turns green in every suite
-# round; keep it as the permanent regression guard.
 
 class Widget {
     _alive = true

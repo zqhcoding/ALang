@@ -2994,6 +2994,8 @@ c.count = 100
 <: c.count  # 100
 ```
 
+属性值的存储规则：声明属性（类体中声明的属性）的权威存储是实例的属性槽，声明属性从实例化起就存在，直到被 `delattr` 删除；属性值可以是任何值，包括 `void`。给声明属性赋 `void` 是把槽清为 `void` 值，此后任何读取（属性访问、`getattr`、`vars`、`dir`、原生 API）都返回 `void`，`hasattr` 返回 `true`。`delattr` 删除属性后，读取抛 `AttributeError`，`hasattr` 返回 `false`；重新赋值会让属性恢复存在。反射内建（`getattr`/`hasattr`/`vars`/`dir`）与属性访问读取的是同一份存储，`getattr(obj, name, default)` 在属性存在但值为 `void` 时返回 `void` 而不是 `default`。
+
 #### 7.4.3 嵌套属性
 
 ```al
@@ -7100,8 +7102,8 @@ if type(x) == type(42) {
 | 弱引用 | `WeakKeyDict()` / `WeakValueDict()` / `WeakDict()` / `WeakSet()` | `() -> 容器` | 弱容器（键/值/双端/成员弱持有，见 §15.5）；不收参数 |
 | 类型与属性 | `type(x)` | `(any) -> TypeDesc` | 返回类型描述符；`.name` 取类型名 |
 | 类型与属性 | `isinstance(x, t)` | `(any, TypeDesc) -> bool` | 判断 `x` 是否为 `t` 或其子类的实例 |
-| 类型与属性 | `hasattr(obj, name)` | `(any, str) -> bool` | 判断对象是否具有指定属性 |
-| 类型与属性 | `getattr(obj, name, default)` | `(any, str[, any]) -> any` | 取属性值；两参形态属性不存在时抛 `AttributeError`，三参形态返回 `default`；外部访问 `_` 私有成员抛 `AttributeError`（带 default 形态返 `default`，不泄露） |
+| 类型与属性 | `hasattr(obj, name)` | `(any, str) -> bool` | 判断对象是否具有指定属性（声明属性在被 `delattr` 前始终存在，值为 `void` 也算存在） |
+| 类型与属性 | `getattr(obj, name, default)` | `(any, str[, any]) -> any` | 取属性值（属性值为 `void` 时返回 `void`）；两参形态属性不存在时抛 `AttributeError`，三参形态返回 `default`；外部访问 `_` 私有成员抛 `AttributeError`（带 default 形态返 `default`，不泄露） |
 | 类型与属性 | `setattr(obj, name, val)` | `(any, str, any) -> void` | 设置对象属性；外部写 `_` 私有成员抛 `AttributeError` |
 | 类型与属性 | `delattr(obj, name)` | `(any, str) -> void` | 删除对象属性；外部删 `_` 私有成员抛 `AttributeError` |
 | 类型与属性 | `callable(x)` | `(any) -> bool` | 判断是否可调用（function/class） |
@@ -7204,8 +7206,8 @@ array ↔ list 互转（`array` 为 `array` 模块的 ndarray，完整 API 见 �
 | --- | --- | --- |
 | `type(x)` | `(any) -> TypeDesc` | 类型描述符；`.name` 返类型名 |
 | `isinstance(x, t)` | `(any, TypeDesc) -> bool` | `type(x)` 是否为 `t` 或其子类 |
-| `hasattr(obj, name)` | `(any, str) -> bool` | 对象是否有属性 |
-| `getattr(obj, name, default)` | `(any, str[, any]) -> any` | 取属性；两参形态不存在抛 `AttributeError`，三参形态返回 `default` |
+| `hasattr(obj, name)` | `(any, str) -> bool` | 对象是否有属性（声明属性在被 `delattr` 前始终存在，值为 `void` 也算存在） |
+| `getattr(obj, name, default)` | `(any, str[, any]) -> any` | 取属性（属性值为 `void` 时返回 `void`）；两参形态不存在抛 `AttributeError`，三参形态返回 `default` |
 | `setattr(obj, name, val)` | `(any, str, any) -> void` | 设置属性（外部写 `_` 私有成员抛 `AttributeError`） |
 | `delattr(obj, name)` | `(any, str) -> void` | 删除属性（外部删 `_` 私有成员抛 `AttributeError`） |
 | `callable(x)` | `(any) -> bool` | 是否可调用（function/class） |
@@ -16355,7 +16357,7 @@ ALang VM 主线程是单线程的，字节码解释执行、JIT 编译、GC 收�
 | **容器操作** | `ListAppend` / `DictPut` / `SetAdd` | 向容器追加元素 |
 | **容器迭代** | `ListIter` / `DictIter` / `SetIter` | 通过 callback 遍历容器元素，callback 返回非零值时停止 |
 | **原生迭代器** | `MakeNativeIterator` | 将 C 回调（next 函数）包装为 ALang 惰性迭代器（`LANG_SLOT_ITERATOR`） |
-| **对象属性** | `GetAttr` / `SetAttr` | 读写对象属性（`GetAttr` 依次查找动态属性、dict 键与类声明字段；声明字段返回原始存储值，void 字段返回 void，`weak` 声明字段不在这里解包） |
+| **对象属性** | `GetAttr` / `SetAttr` | 读写对象属性（`GetAttr` 先查类声明字段——flat 槽是声明属性的权威存储，声明属性直到被 `delattr` 前都存在，`void` 字段返回 `void`，`weak` 声明字段不在这里解包；再依次查动态属性与 dict 键。`SetAttr` 对声明字段写入 flat 槽，动态属性写入 attrs） |
 | **函数注册** | `RegisterFunctionN` | 在模块命名空间注册函数（`argNames` 为 C 字符串数组，仅位置参数的函数传 `nullptr`） |
 | **对象方法注册** | `RegisterObjectMethodN` | 在对象上注册方法（`argNames` 含义同 `RegisterFunctionN`） |
 | **函数调用** | `CallFunction` | 调用 ALang 函数（同步，阻塞当前协程） |

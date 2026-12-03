@@ -968,9 +968,13 @@ void VM::InstNewObject(ssize_t offset) {
   }
 }
 
-// Lazy-populate attrs hash map from flatAttrs when first accessed by name lookup.
-// This avoids O(N) hash table inserts per object when all attr access goes through
-// InstLoadAttrImm (which uses flatAttrs directly) or the inline method cache.
+// Refresh the attrs hash mirror of declared attributes from flatAttrs.
+// Called by the name-keyed reflection surfaces (dir/vars/len) and the
+// generic attr fallback before they read the hash. Insert replaces existing
+// entries, so the mirror always matches the current flat slots: a value
+// captured before a later store (such as an `attr = void` clear) can never
+// surface. Dynamic attrs are untouched - they are not declared symbols and
+// never live in flatAttrs.
 void LazyPopulateAttrs(struct Object *obj, const struct Code &classCode) {
   // Guarded: callers vary (some hold the container mutex already - the
   // recursive mutex makes the nesting safe; unguarded callers get the same
@@ -979,10 +983,8 @@ void LazyPopulateAttrs(struct Object *obj, const struct Code &classCode) {
   // outside M:N mode.
   VM::ContainerGuard containerGuard(*GcCollector::instance().vm());
   for (size_t i = 0; i < obj->flatAttrs.size() && i < classCode.symInternIds.size(); ++i) {
-    if (obj->attrs.Find(classCode.symInternIds[i]) == nullptr) {
-      obj->attrs.Insert(classCode.symInternIds[i], obj->flatAttrs[i]);
-      obj->NoteAttrValue(obj->flatAttrs[i]);
-    }
+    obj->attrs.Insert(classCode.symInternIds[i], obj->flatAttrs[i]);
+    obj->NoteAttrValue(obj->flatAttrs[i]);
   }
 }
 

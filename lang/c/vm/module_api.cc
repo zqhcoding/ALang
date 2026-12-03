@@ -940,10 +940,25 @@ static LangSlot ApiGetAttr(LangModuleApi *api, void *objPtr, const char *attrNam
   auto *obj = static_cast<Object *>(objPtr);
   auto *vm = static_cast<VM *>(api->vm);
 
-  // First check object attrs (class instance attributes). Guarded: another
-  // worker's attr Insert on the same shared object can Rehash and free the
-  // bucket buffer between our Find and the found-slot read (same lock the
-  // interpreter's attr ops hold).
+  // Declared class fields live in flatAttrs (positional) and are the
+  // authoritative store for their names, so resolve them FIRST, whatever the
+  // slot holds - a void field is a legitimate value the caller interprets as
+  // absent. FlatFieldOn resolves through the class's interned symbol ids
+  // (the same resolution the interpreter's attr inline cache uses on a
+  // miss); weak-declared fields are not unwrapped here (native readers see
+  // raw storage). The attrs hash only mirrors declared names as of the last
+  // populate, so consulting it first could surface a snapshot captured
+  // before a later store.
+  Slot flatSlot;
+  if (vm->FlatFieldOn(obj, attrName, flatSlot)) {
+    return ConvertVmSlotToLangSlot(vm, flatSlot);
+  }
+
+  // Dynamic attributes (declared names never land here - every store path
+  // writes declared names to flatAttrs). Guarded: another worker's attr
+  // Insert on the same shared object can Rehash and free the bucket buffer
+  // between our Find and the found-slot read (same lock the interpreter's
+  // attr ops hold).
   LangSlot attrResult;
   bool haveAttr = false;
   {
@@ -969,16 +984,6 @@ static LangSlot ApiGetAttr(LangModuleApi *api, void *objPtr, const char *attrNam
     if (found != nullptr) {
       return ConvertVmSlotToLangSlot(vm, *found);
     }
-  }
-
-  // Declared class fields live in flatAttrs (positional), not in the attrs
-  // hash: FlatFieldOn resolves the field index through the class's interned
-  // symbol ids (the interpreter's attr inline-cache miss resolution) and
-  // returns the field slot whatever it holds - a void field is a legitimate
-  // value the caller interprets as absent.
-  Slot flatSlot;
-  if (vm->FlatFieldOn(obj, attrName, flatSlot)) {
-    return ConvertVmSlotToLangSlot(vm, flatSlot);
   }
 
   LangSlot result = {};
@@ -1018,10 +1023,12 @@ static void ApiRegisterObjectMethodN(LangModuleApi *api, void *objPtr, const cha
 static void ApiSetAttr(LangModuleApi *api, void *objPtr, const char *attrName, LangSlot val) {
   auto *vm = static_cast<VM *>(api->vm);
   auto *obj = static_cast<Object *>(objPtr);
-  {
-    VM::ContainerGuard containerGuard(*vm);
-    obj->attrs.Insert(vm->InternName(attrName), ConvertLangSlotToVmSlot(vm, val));
-  }
+  // Route through the interpreter's attribute store: declared names write
+  // the authoritative flatAttrs slot (a hash-only write would be invisible
+  // to ALang reads of the same name), dynamic names land in the attrs hash,
+  // and the cycle insertion probe plus the attr GC note run like every
+  // other store shape.
+  vm->SetObjectAttr(obj, attrName, ConvertLangSlotToVmSlot(vm, val));
   // Consuming sink (see ApiDictPut): the stored attribute slot owns its
   // reference, so the Make*-handout pin must be released here or attr-set
   // objects keep their pin and sweep-visibility entry until teardown.
@@ -1037,10 +1044,9 @@ static void ApiSetAttrBorrow(LangModuleApi *api, void *objPtr, const char *attrN
   // steal a reference from the object's legitimate owners and drift the
   // refcount toward a premature free (see ApiSetAttr for the consuming
   // counterpart and lang_module.h for the contract).
-  {
-    VM::ContainerGuard containerGuard(*vm);
-    obj->attrs.Insert(vm->InternName(attrName), ConvertLangSlotToVmSlot(vm, val));
-  }
+  // Same store discipline as ApiSetAttr: declared names are authoritative
+  // in flatAttrs, dynamic names in the attrs hash.
+  vm->SetObjectAttr(obj, attrName, ConvertLangSlotToVmSlot(vm, val));
 }
 
 // Container-kind introspection: 0=plain, 1=list, 2=dict, 3=set
