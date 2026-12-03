@@ -836,6 +836,27 @@ Slot VM::IntrinsicChannelSelect(const SlotArgsView &args) {
       Slot value = data->buffer.front();
       data->buffer.pop_front();
       ChannelUnpin(value);
+      // FIFO refill, same contract as the recv main path: the oldest parked
+      // sender's value moves into the freed slot so later sends cannot jump
+      // the queue (a parked sender precedes every send issued after it
+      // parked - without the refill, sustained traffic starves it forever).
+      // Pin ownership moves with the slot; the sender's consumed-cleanup
+      // sees a Void value and skips Unpin.
+      ChannelSendWaiter *oldest = nullptr;
+      for (auto &w : data->sendWaiters) {
+        if (!w.consumed) {
+          oldest = &w;
+          break;
+        }
+      }
+      if (oldest != nullptr && data->buffer.size() < data->cap) {
+        data->buffer.push_back(oldest->value);
+        oldest->value = Slot::Void();
+        oldest->consumed = true;
+        if (oldest->hf != nullptr) {
+          CoroUnblock(oldest->hf, nullptr);
+        }
+      }
       return value;
     }
     for (auto &w : data->sendWaiters) {
@@ -1157,6 +1178,82 @@ Slot VM::IntrinsicChannelSelect(const SlotArgsView &args) {
     return round;
   }
 
+  // Terminal deadline resolution: per case, under the channel mutex, either
+  // report a peer's landed handoff (a consumed entry is an irrevocable
+  // commit - reporting a timeout while the value crossed would make the
+  // caller resend or undercount) or erase our not-yet-consumed entry so no
+  // peer scan can consume it after this point. Consumption and this check
+  // serialize on the same mutex, so the contract holds exactly: timeout
+  // implies nothing was delivered, delivery implies the committed case.
+  auto resolveDeadlineCases = [&]() -> Slot {
+    for (size_t i = 0; i < parsed.size(); ++i) {
+      ChannelSelectCase &c = parsed[i];
+      ChannelData *data = c.chan->chanData;
+      int verdict = 0;
+      int64_t commitIdx = -1;
+      Slot value;
+      {
+        std::lock_guard<std::mutex> caseLock(data->mu);
+        if (c.isSend) {
+          for (auto it = data->sendWaiters.begin(); it != data->sendWaiters.end(); ++it) {
+            if (it->hf != self) {
+              continue;
+            }
+            const bool closedByClose = it->closedWake;
+            // A close wake still owns the value's pin; a receiver handoff
+            // moved it with the value (Void here).
+            ChannelUnpin(it->value);
+            data->sendWaiters.erase(it);
+            if (closedByClose) {
+              verdict = 2;
+            } else if (it->consumed) {
+              verdict = 1;
+              commitIdx = static_cast<int64_t>(i);
+              value = Slot::Void();
+            }
+            break;
+          }
+        } else {
+          for (auto it = data->recvWaiters.begin(); it != data->recvWaiters.end(); ++it) {
+            if (it->hf != self) {
+              continue;
+            }
+            if (it->consumed && it->hasValue) {
+              // Pin ownership moves with the copied value (erased
+              // un-unpinned, unpinned here; returnPair's temp root covers
+              // the pair construction).
+              value = it->value;
+              it->value = Slot::Void();
+              ChannelUnpin(value);
+              data->recvWaiters.erase(it);
+              verdict = 1;
+              commitIdx = static_cast<int64_t>(i);
+            } else {
+              data->recvWaiters.erase(it);
+            }
+            break;
+          }
+        }
+      }
+      if (verdict != 0) {
+        teardownState();
+        if (verdict == 1) {
+          return returnPair(commitIdx, value);
+        }
+        throw ChannelClosedError(kChannelClosedMsg, GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                                 GetCurrentColLen());
+      }
+    }
+    teardownState();
+    return returnPair(-1, Slot::Void());
+  };
+  if (hasDeadline && std::chrono::steady_clock::now() >= deadline) {
+    // Terminal timeout return: clear the parked select state. A stale state
+    // makes the next call take the resume path, reuse the expired deadline,
+    // and return instantly - a busy spin that never parks and starves the
+    // event-loop pump (and every timer armed on it).
+    return resolveDeadlineCases();
+  }
   // Nothing ready and no consumed entry: register a waiter entry per case
   // channel and park. A deadline-less select parks with NO timer - its
   // wake sources are the registered peers (send/recv handoff, close) and
@@ -1167,14 +1264,6 @@ Slot VM::IntrinsicChannelSelect(const SlotArgsView &args) {
   if (self == nullptr) {
     throw RuntimeError("channelSelect would block the main coroutine", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
-  }
-  if (hasDeadline && std::chrono::steady_clock::now() >= deadline) {
-    // Terminal timeout return: clear the parked select state. A stale state
-    // makes the next call take the resume path, reuse the expired deadline,
-    // and return instantly - a busy spin that never parks and starves the
-    // event-loop pump (and every timer armed on it).
-    teardownState();
-    return returnPair(-1, Slot::Void());
   }
   // (Re)build the park state. A resumed dispatch moves the previous state's
   // registrations (their channel pins transfer with the vector) so the
@@ -1269,9 +1358,9 @@ Slot VM::IntrinsicChannelSelect(const SlotArgsView &args) {
     // on a full channel after every consumer exited its loop).
     const auto remaining = deadline - std::chrono::steady_clock::now();
     if (remaining <= std::chrono::steady_clock::duration::zero()) {
-      // The deadline expired between the expiry check and the park.
-      teardownState();
-      return returnPair(-1, Slot::Void());
+      // The deadline expired between the expiry check and the park: same
+      // commit-or-abandon resolution as the first terminal return.
+      return resolveDeadlineCases();
     }
     // Round the timer delay UP to a whole millisecond (min 1): the timer
     // must never fire before the deadline, and a sub-millisecond remainder
