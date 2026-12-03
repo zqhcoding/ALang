@@ -692,7 +692,8 @@ static inline StmtPtr MakeReturnStmt(ExprConstPtr value) {
   RETURN_AND_TRACE_STMT_NODE(stmt);
 }
 
-static inline StmtPtr MakeGraphStmt(ExprConstPtr id, const Stmts &args, const Stmts &body) {
+static inline StmtPtr MakeGraphStmt(ExprConstPtr id, const Stmts &args, const Stmts &body,
+                                    TokenConstPtr closeTok = nullptr) {
   StmtPtr stmt = NewStmt();
   stmt->type = StmtType_Graph;
   stmt->stmt.Graph.name = id;
@@ -707,19 +708,28 @@ static inline StmtPtr MakeGraphStmt(ExprConstPtr id, const Stmts &args, const St
     stmt->stmt.Graph.body[i] = body[i];
   }
   stmt->lineStart = id->lineStart;
-  if (!body.empty()) {
-    stmt->lineEnd = body.back()->lineEnd;
-  }
   stmt->columnStart = id->columnStart;
-  if (!body.empty()) {
-    stmt->columnEnd = body.back()->columnEnd;
+  // Row range: the statement owns its whole block, so the closing brace's
+  // row is the true end (a dropped-on-recovery body must not collapse the
+  // span above lines the block still covers); without a closing token the
+  // last body statement's end stays the fallback.
+  if (closeTok != nullptr) {
+    stmt->lineEnd = closeTok->lineEnd;
+    stmt->columnEnd = closeTok->columnEnd;
+  } else {
+    if (!body.empty()) {
+      stmt->lineEnd = body.back()->lineEnd;
+    }
+    if (!body.empty()) {
+      stmt->columnEnd = body.back()->columnEnd;
+    }
   }
   RETURN_AND_TRACE_STMT_NODE(stmt);
 }
 
 static inline StmtPtr MakeFunctionStmt(ExprConstPtr id, const Stmts &args, const Stmts &body,
                                        ExprConstPtr returnType = nullptr, bool isAnonymous = false, size_t kwLineno = 0,
-                                       int kwColStart = 0, int kwColEnd = 0) {
+                                       int kwColStart = 0, int kwColEnd = 0, TokenConstPtr closeTok = nullptr) {
   StmtPtr stmt = NewStmt();
   stmt->type = StmtType_Function;
   stmt->stmt.Function.name = id;
@@ -738,21 +748,31 @@ static inline StmtPtr MakeFunctionStmt(ExprConstPtr id, const Stmts &args, const
   // Location: prefer the name expr; for anonymous literals fall back to the
   // `function` keyword position so compiler diagnostics keep line/column.
   stmt->lineStart = id != nullptr ? id->lineStart : kwLineno;
-  if (!body.empty()) {
-    stmt->lineEnd = body.back()->lineEnd;
-  } else {
-    stmt->lineEnd = id != nullptr ? id->lineEnd : kwLineno;
-  }
   stmt->columnStart = id != nullptr ? id->columnStart : kwColStart;
-  if (!body.empty()) {
-    stmt->columnEnd = body.back()->columnEnd;
+  // Row range: the statement owns its whole block, so the closing brace's
+  // row is the true end (a dropped-on-recovery body must not collapse the
+  // span above lines the block still covers); without a closing token the
+  // body's end stays the fallback.
+  if (closeTok != nullptr) {
+    stmt->lineEnd = closeTok->lineEnd;
+    stmt->columnEnd = closeTok->columnEnd;
   } else {
-    stmt->columnEnd = id != nullptr ? id->columnEnd : kwColEnd;
+    if (!body.empty()) {
+      stmt->lineEnd = body.back()->lineEnd;
+    } else {
+      stmt->lineEnd = id != nullptr ? id->lineEnd : kwLineno;
+    }
+    if (!body.empty()) {
+      stmt->columnEnd = body.back()->columnEnd;
+    } else {
+      stmt->columnEnd = id != nullptr ? id->columnEnd : kwColEnd;
+    }
   }
   RETURN_AND_TRACE_STMT_NODE(stmt);
 }
 
-static inline StmtPtr MakeClassStmt(ExprConstPtr id, ExprConstPtr bases, const Stmts &body) {
+static inline StmtPtr MakeClassStmt(ExprConstPtr id, ExprConstPtr bases, const Stmts &body,
+                                    TokenConstPtr closeTok = nullptr) {
   StmtPtr stmt = NewStmt();
   stmt->type = StmtType_Class;
   stmt->stmt.Class.name = id;
@@ -763,21 +783,30 @@ static inline StmtPtr MakeClassStmt(ExprConstPtr id, ExprConstPtr bases, const S
     stmt->stmt.Class.body[i] = body[i];
   }
   stmt->lineStart = id->lineStart;
-  int lineEnd;
-  if (body.empty()) {
-    lineEnd = id->lineEnd;
-  } else {
-    lineEnd = body.back()->lineEnd;
-  }
-  stmt->lineEnd = lineEnd;
   stmt->columnStart = id->columnStart;
-  int columnEnd;
-  if (body.empty()) {
-    columnEnd = id->columnEnd;
+  // Row range: the statement owns its whole block, so the closing brace's
+  // row is the true end (a dropped-on-recovery body must not collapse the
+  // span above lines the block still covers); without a closing token the
+  // body's end stays the fallback.
+  if (closeTok != nullptr) {
+    stmt->lineEnd = closeTok->lineEnd;
+    stmt->columnEnd = closeTok->columnEnd;
   } else {
-    columnEnd = body.back()->columnEnd;
+    int lineEnd;
+    if (body.empty()) {
+      lineEnd = id->lineEnd;
+    } else {
+      lineEnd = body.back()->lineEnd;
+    }
+    stmt->lineEnd = lineEnd;
+    int columnEnd;
+    if (body.empty()) {
+      columnEnd = id->columnEnd;
+    } else {
+      columnEnd = body.back()->columnEnd;
+    }
+    stmt->columnEnd = columnEnd;
   }
-  stmt->columnEnd = columnEnd;
   RETURN_AND_TRACE_STMT_NODE(stmt);
 }
 

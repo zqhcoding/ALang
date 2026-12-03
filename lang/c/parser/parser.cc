@@ -994,8 +994,8 @@ ExprPtr Parser::ParseCo() {
     }
     const TokenConstPtr braceEnd = CurrentToken();
     RemoveToken();  // }
-    StmtPtr funcStmt =
-      MakeFunctionStmt(nullptr, Stmts(), stmts, nullptr, /*isAnonymous=*/true, kwLineno, kwColStart, kwColEnd);
+    StmtPtr funcStmt = MakeFunctionStmt(nullptr, Stmts(), stmts, nullptr, /*isAnonymous=*/true, kwLineno, kwColStart,
+                                        kwColEnd, braceEnd);
     ExprPtr anon = MakeAnonFuncExpr(funcStmt);
     Exprs emptyArgs;
     ExprPtr args = MakeListExpr(braceStart, braceEnd, emptyArgs);
@@ -1459,8 +1459,9 @@ StmtPtr Parser::ParseGraphDef() {
       ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
       FatalError(ss.str());
     }
+    const TokenConstPtr braceEnd = CurrentToken();
     RemoveToken();  // }
-    return MakeGraphStmt(id, args, stmts);
+    return MakeGraphStmt(id, args, stmts, braceEnd);
   }
   return nullptr;
 }
@@ -1588,8 +1589,10 @@ StmtPtr Parser::ParseFunctionTail(ExprConstPtr id, size_t kwLineno, int kwColSta
     ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
     FatalError(ss.str());
   }
+  const TokenConstPtr braceEnd = CurrentToken();
   RemoveToken();  // }
-  return MakeFunctionStmt(id, args, stmts, returnType, /*isAnonymous=*/id == nullptr, kwLineno, kwColStart, kwColEnd);
+  return MakeFunctionStmt(id, args, stmts, returnType, /*isAnonymous=*/id == nullptr, kwLineno, kwColStart, kwColEnd,
+                          braceEnd);
 }
 
 StmtPtr Parser::ParseClassDef() {
@@ -1662,8 +1665,9 @@ StmtPtr Parser::ParseClassDef() {
       ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
       FatalError(ss.str());
     }
+    const TokenConstPtr braceEnd = CurrentToken();
     RemoveToken();  // }
-    return MakeClassStmt(id, bases, stmts);
+    return MakeClassStmt(id, bases, stmts, braceEnd);
   }
   return nullptr;
 }

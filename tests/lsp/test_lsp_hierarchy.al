@@ -91,7 +91,7 @@ assert(callerItem.get("kind") == 12, "function kind, got " + str(callerItem.get(
 assert(callerItem.get("uri") == uri, "item uri")
 assert(callerItem.get("selectionRange").get("start").get("line") == 3, "selection line")
 assert(callerItem.get("selectionRange").get("start").get("character") == 9, "selection character")
-assert(callerItem.get("range").get("end").get("line") == 4, "declaration range covers the body")
+assert(callerItem.get("range").get("end").get("line") == 5, "declaration range covers the body")
 
 # prepare inside a body falls back to the enclosing function
 items = PrepareAt(4, 10)

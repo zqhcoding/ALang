@@ -55,11 +55,12 @@ void CollectFoldsFromBody(const parser::StmtConstPtr *body, size_t len, std::vec
       case parser::StmtType_While:
       case parser::StmtType_Try:
       case parser::StmtType_Block: {
-        // The parser's lineEnd is the last BODY line; the fold extends
-        // through the closing line so a collapsed block reads as
+        // The parser's lineEnd is the closing brace's row (block
+        // statements own their whole span), so the fold range covers the
+        // header through the closing line and a collapsed block reads as
         // `header { ... }` in the editor.
         if (stmt->lineEnd >= stmt->lineStart) {
-          out->push_back(Fold{stmt->lineStart, stmt->lineEnd + 1});
+          out->push_back(Fold{stmt->lineStart, stmt->lineEnd});
         }
         // Recurse into whatever bodies this statement owns.
         switch (stmt->type) {

@@ -252,6 +252,10 @@ inline MemberContext MemberContextAt(const frontend::ParseOutcome &parse, int li
     }
     if (tok.type == lexer::TokenType_Identifier) {
       ctx.entityName = tok.name;
+    } else if (tok.type == lexer::TokenType_Keyword && tok.data.kw == lexer::KwId_this) {
+      // `this` lexes as a keyword, so a this-receiver must be recognized
+      // here or the member context falls back to the default scope list.
+      ctx.entityName = "this";
     } else if (tok.type == lexer::TokenType_Literal) {
       ctx.literalType = LiteralTypeName(tok.data.lt);
     }
