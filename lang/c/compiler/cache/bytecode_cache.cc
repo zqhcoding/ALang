@@ -665,6 +665,16 @@ bool BytecodeCache::SaveStandalone(const std::string &cachePath, const std::vect
   std::array<uint8_t, kHashSize> zeroHash = {};
   out.write(reinterpret_cast<const char *>(zeroHash.data()), kHashSize);
 
+  // Header dependency fingerprints section (v2 readers parse it right after
+  // the content hash, before the payload checksum). Standalone caches have
+  // no source layout to fingerprint, so every dependency stores the zero
+  // hash the validator skips - the section shape stays identical to Save's.
+  WriteVarintU32(out, static_cast<uint32_t>(dependencies.size()));
+  for (size_t di = 0; di < dependencies.size(); ++di) {
+    WriteString(out, dependencies[di]);
+    out.write(reinterpret_cast<const char *>(zeroHash.data()), kHashSize);
+  }
+
   // Build string pool
   auto stringPool = BuildStringPool(codes);
   auto stringIndex = BuildStringIndex(stringPool);
