@@ -33,6 +33,7 @@
 #include <execinfo.h>
 #include <signal.h>
 #include <sys/stat.h>
+#include <sys/ucontext.h>
 #include <unistd.h>
 #if defined(__APPLE__)
 #include <mach/mach.h>
@@ -90,16 +91,72 @@ static CapturedStack g_capturedStack;
 static std::mutex g_stackMutex;
 static std::atomic<bool> g_dumpRequested{false};
 
-static void SysmonStackCaptureHandler(int sig) {
+// Walk the frame-pointer chain of the interrupted context. Everything here
+// is a register read or a plain memory load - no allocation, no locks -
+// because glibc's backtrace() is not async-signal-safe (it allocates on the
+// first call per process and takes dl/unwind-table locks; re-entering them
+// from a signal on a thread inside malloc deadlocks the allocator and
+// turns the watchdog dump into the crash). The plausibility checks bound the
+// walk: 16-byte alignment, strictly increasing frame addresses above the
+// interrupted SP, and a bounded distance from it. A frame compiled without a
+// frame pointer breaks the chain early - the dump degrades to the frames up
+// to the break (the interrupted PC is always frame 0). The sysmon thread
+// formats the raw pointers with backtrace_symbols OUTSIDE the handler.
+static void SysmonStackCaptureHandler(int sig, siginfo_t *, void *uctxVoid) {
   (void)sig;
   if (g_dumpRequested.load(std::memory_order_acquire)) {
     // Dump request (kill -USR2): the sysmon thread reacts, the interrupted
     // thread does nothing signal-unsafe here.
     return;
   }
-  // backtrace() is listed as async-signal-safe by glibc; this is the standard
-  // pattern for capturing a thread's stack from a signal handler.
-  g_capturedStack.count = backtrace(g_capturedStack.frames, CapturedStack::kMaxFrames);
+  void *frames[CapturedStack::kMaxFrames];
+  int count = 0;
+  uintptr_t pc = 0;
+  uintptr_t fp = 0;
+  uintptr_t sp = 0;
+  ucontext_t *uc = static_cast<ucontext_t *>(uctxVoid);
+  if (uc != nullptr) {
+#if defined(__APPLE__) && defined(__aarch64__)
+    pc = uc->uc_mcontext->__ss.__pc;
+    fp = uc->uc_mcontext->__ss.__fp;
+    sp = uc->uc_mcontext->__ss.__sp;
+#elif defined(__APPLE__) && defined(__x86_64__)
+    pc = uc->uc_mcontext->__ss.__rip;
+    fp = uc->uc_mcontext->__ss.__rbp;
+    sp = uc->uc_mcontext->__ss.__rsp;
+#elif defined(__linux__) && defined(__aarch64__)
+    pc = uc->uc_mcontext.pc;
+    fp = uc->uc_mcontext.regs[29];
+    sp = uc->uc_mcontext.sp;
+#elif defined(__linux__) && defined(__x86_64__)
+    pc = uc->uc_mcontext.gregs[REG_RIP];
+    fp = uc->uc_mcontext.gregs[REG_RBP];
+    sp = uc->uc_mcontext.gregs[REG_RSP];
+#endif
+  }
+  if (pc != 0) {
+    frames[count++] = reinterpret_cast<void *>(pc);
+  }
+  // The frame-pointer chain: [fp] = caller's fp, [fp + 8] = return address
+  // into the caller (both x86_64 and arm64 layouts). A broken chain stops
+  // the walk without any write.
+  uintptr_t prevFp = 0;
+  while (count < CapturedStack::kMaxFrames && fp != 0 && fp % 16 == 0 && fp > sp && fp - sp < (8u << 20) &&
+         fp > prevFp) {
+    uintptr_t *frameWords = reinterpret_cast<uintptr_t *>(fp);
+    uintptr_t nextFp = frameWords[0];
+    uintptr_t retAddr = frameWords[1];
+    if (retAddr < 0x1000) {
+      break;  // not a plausible code address
+    }
+    frames[count++] = reinterpret_cast<void *>(retAddr);
+    prevFp = fp;
+    fp = nextFp;
+  }
+  g_capturedStack.count = count;
+  for (int i = 0; i < count; ++i) {
+    g_capturedStack.frames[i] = frames[i];
+  }
   g_capturedStack.ready.store(true, std::memory_order_release);
 }
 
@@ -328,12 +385,14 @@ void SysMon::Start(uint64_t timeoutMs, VM *vm) {
 #else
   vmThreadId_ = pthread_self();
 
-  // Install SIGUSR1 handler for native stack capture.
+  // Install SIGUSR1 handler for native stack capture. SA_SIGINFO: the
+  // handler reads the interrupted PC/FP/SP from the ucontext (see the
+  // handler comment for why backtrace() cannot run there).
   struct sigaction sa;
   std::memset(&sa, 0, sizeof(sa));
-  sa.sa_handler = SysmonStackCaptureHandler;
+  sa.sa_sigaction = SysmonStackCaptureHandler;
+  sa.sa_flags = SA_SIGINFO | SA_RESTART;
   sigemptyset(&sa.sa_mask);
-  sa.sa_flags = SA_RESTART;
   sigaction(SIGUSR1, &sa, nullptr);
 
   InstallDumpRequestSignalHandler();
@@ -724,13 +783,16 @@ void SysMon::SysmonPoll() {
       // marks the target executor; the slice ends at its next cadence check
       // / JIT back-edge tick. A slice inside a long native call keeps
       // getting flagged (flag waits) but is never aborted - per-slice
-      // preemption is unlimited by design. Executors inside a registered
-      // native wait are skipped: on POSIX the EINTR ping cannot reach a
-      // cadence check from inside a syscall, and on platforms that do not
-      // restart open(2) it only corrupts the blocking call with a spurious
-      // EINTR. (The flag alone would be harmless there, but the ping is
-      // part of the same delivery and is what justifies the skip.)
-      if (nowUs - start > static_cast<int64_t>(preemptUs) && e->nativeWaitDepth_.load(std::memory_order_relaxed) == 0) {
+      // preemption is unlimited by design. Executors inside a native call
+      // are skipped: a registered native wait by explicit depth, and an
+      // UNREGISTERED one by the frozen tick (no dispatch-tick progress for
+      // one poll round = the executor is not running interpreter/JIT code,
+      // so the ping cannot reach a cadence check there anyway) - on
+      // poll/select-based natives the repeated EINTR only corrupts the
+      // blocking call. The flag alone would be harmless there, but the ping
+      // is part of the same delivery and is what justifies the skip.
+      if (nowUs - start > static_cast<int64_t>(preemptUs) && !frozen &&
+          e->nativeWaitDepth_.load(std::memory_order_relaxed) == 0) {
         preemptExecs.push_back(e);
 #ifndef _WIN32
         preemptPings.push_back(e->sysThread_);
@@ -766,7 +828,7 @@ void SysMon::SysmonPoll() {
       const uint64_t tick = mainExec->dispatchTick_.load(std::memory_order_relaxed);
       const bool frozen = tick == mainExec->probeLastTick_.load(std::memory_order_relaxed);
       mainExec->probeLastTick_.store(tick, std::memory_order_relaxed);
-      if (nowUs - start > static_cast<int64_t>(preemptUs) &&
+      if (nowUs - start > static_cast<int64_t>(preemptUs) && !frozen &&
           mainExec->nativeWaitDepth_.load(std::memory_order_relaxed) == 0) {
         preemptExecs.push_back(mainExec);
 #ifndef _WIN32

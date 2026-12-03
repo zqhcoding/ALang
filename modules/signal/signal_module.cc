@@ -388,6 +388,11 @@ int DisableElementCb(LangModuleApi *api, LangSlot *elem, void *userCtx) {
   }
   for (SignalWaiter *w : wakeList) {
     CancelWaiterTimer(w);
+    // Same ownership shape as the delivery and timeout wake paths: PumpWaiter
+    // consumes one reference on the successful resume, so the failing-disable
+    // path must supply one or the waiter is freed under the parked coroutine
+    // (the resume then dereferences freed memory).
+    SignalWaiterRetain(w);
     PumpWaiter(w);
   }
   return 0;
@@ -672,7 +677,17 @@ LangSlot SigWaitSignal(LangModuleApi *api, LangSlot *args, int argc) {
     }
   }
 
-  api->CoroBlockWithCleanup2(api, w, WaiterCleanup, WaiterCleanup);
+  // The park can refuse (nested native call): the waiter and its timer are
+  // already registered at that point, and leaving them behind makes the
+  // timer an orphan that pumps a coroutine already running (permanent
+  // repost churn burning a core). Tear the registration down and let the
+  // refusal propagate.
+  try {
+    api->CoroBlockWithCleanup2(api, w, WaiterCleanup, WaiterCleanup);
+  } catch (...) {
+    RemoveAndFreeWaiter(w);
+    throw;
+  }
   return api->MakeVoid();
 }
 
