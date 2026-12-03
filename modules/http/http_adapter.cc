@@ -2,6 +2,7 @@
 #include "http_hv.h"
 
 #include <hv/hlog.h>
+#include <hv/herr.h>
 
 #include <cstdio>
 #include <cstdlib>
@@ -162,11 +163,16 @@ static void ThrowHttpError(LangModuleApi *api, int errClass, int errcode, const 
     return;
   }
   if (errClass == kHttpErrTls) {
+    // TLS setup never got far enough to verify anything: a caBundle named by
+    // the request could not be loaded (fail-closed, no request sent). Other
+    // TLS failures are handshake/verification failures against the target.
+    const char *msg = errcode == -ERR_NEW_SSL_CTX ? "http request: TLS setup failed (caBundle could not be loaded)"
+                                                  : "http request: TLS certificate verification failed";
     LangSlot hostVal = api->MakeString(host.c_str());
     LangSlot portVal = api->MakeInt(port);
     const char *names[] = {"peerHost", "peerPort"};
     LangSlot vals[] = {hostVal, portVal};
-    api->ThrowTypedErrorEx(api, "VerifyError", "http request: TLS certificate verification failed", names, vals, 2);
+    api->ThrowTypedErrorEx(api, "VerifyError", msg, names, vals, 2);
     return;
   }
   LangSlot errnoVal = api->MakeInt(errcode);

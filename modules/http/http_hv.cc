@@ -9,13 +9,24 @@
 #include <hv/HttpContext.h>
 #include <hv/herr.h>
 #include <hv/hurl.h>
+#include <hv/hssl.h>
 
+// The vendored libhv is built with the OpenSSL backend (modules/http
+// CMakeLists forces WITH_OPENSSL), so an hssl_ctx_t is an SSL_CTX*. The
+// module links OpenSSL::SSL directly and reaches through to the context's
+// X509 verify parameters: with SSL_VERIFY_PEER alone OpenSSL validates the
+// certificate chain but never compares it against the host the URL names.
+#include <openssl/ssl.h>
+#include <openssl/x509v3.h>
+
+#include <algorithm>
 #include <cctype>
 #include <cstdlib>
 #include <cstring>
 #include <cmath>
 #include <cerrno>
 #include <cstdio>
+#include <list>
 
 #ifdef _WIN32
 #include <winsock2.h>
@@ -279,6 +290,95 @@ static void HttpHvClassifyFailure(int ret, const std::string &url, int *errClass
 #endif
 }
 
+// Pin the URL host's identity into the context's X509 verify parameters so
+// the handshake rejects a certificate whose subject does not match the host
+// the caller asked for (chain validation alone accepts any trusted cert,
+// including one issued for a different host). IP-literal hosts must go
+// through the param's IP field: dNSName matching never accepts an address
+// literal, and matching an IP against a certificate requires an iPAddress
+// subjectAltName entry.
+static bool HttpHvPinHostIdentity(hssl_ctx_t ctx, const std::string &host) {
+  if (ctx == nullptr || host.empty()) {
+    return false;
+  }
+  if (strcmp(hssl_backend(), "openssl") != 0) {
+    return false;
+  }
+  in_addr v4;
+  in6_addr v6;
+  bool isIp = inet_pton(AF_INET, host.c_str(), &v4) == 1 || inet_pton(AF_INET6, host.c_str(), &v6) == 1;
+  X509_VERIFY_PARAM *param = SSL_CTX_get0_param((SSL_CTX *)ctx);
+  if (param == nullptr) {
+    return false;
+  }
+  return (isIp ? X509_VERIFY_PARAM_set1_ip_asc(param, host.c_str())
+               : X509_VERIFY_PARAM_set1_host(param, host.c_str(), host.size())) == 1;
+}
+
+// Per-host client contexts for the default verify-on path. The module-global
+// context is shared across requests to different hosts, so a pinned host
+// identity cannot live there; each host gets its own context whose verify
+// parameters name it. Contexts are cached per host (loading the system trust
+// store per request would dominate request latency) and evicted
+// least-recently-used beyond the cap.
+static std::mutex g_hostCtxMutex;
+static std::list<std::pair<std::string, hssl_ctx_t>> g_hostCtxs;
+static const size_t kMaxHostCtxs = 8;
+
+static hssl_ctx_t HttpHvHostContext(const std::string &host) {
+  std::string key(host);
+  std::transform(key.begin(), key.end(), key.begin(), [](unsigned char c) { return (char)std::tolower(c); });
+  {
+    std::lock_guard<std::mutex> lock(g_hostCtxMutex);
+    for (auto it = g_hostCtxs.begin(); it != g_hostCtxs.end(); ++it) {
+      if (it->first == key) {
+        g_hostCtxs.splice(g_hostCtxs.begin(), g_hostCtxs, it);
+        return it->second;
+      }
+    }
+  }
+  hssl_ctx_opt_t opt;
+  memset(&opt, 0, sizeof(opt));
+  opt.endpoint = HSSL_CLIENT;
+  opt.verify_peer = 1;
+  hssl_ctx_t ctx = hssl_ctx_new(&opt);
+  if (ctx == nullptr || !HttpHvPinHostIdentity(ctx, host)) {
+    // No context whose handshake could enforce the host identity: return
+    // null and let the worker fail the request closed (no chain-only
+    // fallback that would silently accept a foreign-host certificate).
+    if (ctx != nullptr) {
+      hssl_ctx_free(ctx);
+    }
+    hloge("[HttpHv] per-host TLS context setup failed (host=%s)", host.c_str());
+    return nullptr;
+  }
+  std::lock_guard<std::mutex> lock(g_hostCtxMutex);
+  g_hostCtxs.emplace_front(key, ctx);
+  while (g_hostCtxs.size() > kMaxHostCtxs) {
+    hssl_ctx_free(g_hostCtxs.back().second);
+    g_hostCtxs.pop_back();
+  }
+  return ctx;
+}
+
+// A dedicated per-request TLS context could not be created with the requested
+// verification (caBundle failed to load, context allocation failed, host
+// identity could not be pinned). Deliver a TLS-classified failure without
+// connecting: sending the request after dropping the caller's private-CA
+// pinning or the host-identity check would defeat the protections the call
+// asked for.
+static HttpHvResult *HttpHvTlsSetupFailureResult(const std::string &host, int port) {
+  auto *result = (HttpHvResult *)calloc(1, sizeof(HttpHvResult));
+  if (result == nullptr) {
+    return nullptr;
+  }
+  result->errcode = -ERR_NEW_SSL_CTX;
+  result->errClass = kHttpErrTls;
+  result->errHost = strdup(host.c_str());
+  result->errPort = port;
+  return result;
+}
+
 const char *HttpHvCanonicalMethod(const char *method) {
   if (method == nullptr || method[0] == '\0') {
     return nullptr;
@@ -335,24 +435,62 @@ static void HttpDoRequestSync(HttpRequestTask *task) {
   }
 
   auto *cli = http_client_new();
-  // TLS: the module-global context created at init
-  // verifies server certificates against the system trust store. A request
-  // with an explicit caBundle or verify=false needs its own context; it is
-  // freed after the synchronous send completes (the client itself frees the
-  // SSL object, not this context).
+  // TLS: a verify-on https request enforces both the certificate chain and
+  // the server's identity for the host the URL names. verify=false / caBundle
+  // requests use a dedicated per-request context (freed after the send); a
+  // default request uses a cached per-host context whose X509 verify
+  // parameters pin the URL host. Setup failure fails the request closed
+  // before any connection is made.
+  HUrl hurl;
+  hurl.parse(task->url);
+  bool isHttps = hurl.scheme == "https";
   hssl_ctx_t taskCtx = nullptr;
-  if (!task->verifyPeer || !task->caBundle.empty()) {
+  bool taskCtxOwned = false;
+  bool tlsSetupFailed = false;
+  if (isHttps) {
     hssl_ctx_opt_t opt;
     memset(&opt, 0, sizeof(opt));
     opt.endpoint = HSSL_CLIENT;
     opt.verify_peer = task->verifyPeer ? 1 : 0;
     opt.ca_file = task->caBundle.c_str();
-    taskCtx = hssl_ctx_new(&opt);
-    if (taskCtx != nullptr) {
-      http_client_set_ssl_ctx(cli, taskCtx);
+    if (task->verifyPeer) {
+      if (!task->caBundle.empty()) {
+        taskCtx = hssl_ctx_new(&opt);
+        if (taskCtx == nullptr) {
+          hloge("[HttpHv] worker: hssl_ctx_new failed (caBundle=%s)", task->caBundle.c_str());
+        } else if (!HttpHvPinHostIdentity(taskCtx, hurl.host)) {
+          hssl_ctx_free(taskCtx);
+          taskCtx = nullptr;
+        } else {
+          taskCtxOwned = true;
+        }
+      } else {
+        taskCtx = HttpHvHostContext(hurl.host);
+      }
+      if (taskCtx == nullptr) {
+        tlsSetupFailed = true;
+      } else {
+        http_client_set_ssl_ctx(cli, taskCtx);
+      }
     } else {
-      hloge("[HttpHv] worker: hssl_ctx_new failed (caBundle=%s)", task->caBundle.c_str());
+      taskCtx = hssl_ctx_new(&opt);
+      if (taskCtx != nullptr) {
+        taskCtxOwned = true;
+        http_client_set_ssl_ctx(cli, taskCtx);
+      } else {
+        hloge("[HttpHv] worker: unverified TLS context allocation failed");
+      }
     }
+  }
+  if (tlsSetupFailed) {
+    hloge("[HttpHv] worker: TLS setup failed, request not sent (url=%s)", task->url.c_str());
+    auto *result = HttpHvTlsSetupFailureResult(hurl.host, hurl.port);
+    if (result != nullptr) {
+      HttpDeliverResult(task, result);
+    }
+    http_client_del(cli);
+    delete task;
+    return;
   }
   auto req = std::make_shared<HttpRequest>();
   req->method = http_method_enum(canonicalMethod);
@@ -428,7 +566,7 @@ static void HttpDoRequestSync(HttpRequestTask *task) {
   HttpDeliverResult(task, result);
 
   http_client_del(cli);
-  if (taskCtx != nullptr) {
+  if (taskCtx != nullptr && taskCtxOwned) {
     hssl_ctx_free(taskCtx);
   }
   delete task;
@@ -577,22 +715,65 @@ static void HttpDoPostStreamSync(HttpStreamTask *task) {
 
   auto &state = task->state;
   auto *cli = http_client_new();
-  // TLS: same contract as the synchronous path -- global
-  // verify-on default, per-request context only for explicit opt-out or
-  // caBundle, freed after the client is deleted.
+  // TLS: same contract as the synchronous path -- verify-on https requests
+  // pin the URL host's identity into the context (cached per host for
+  // default requests, dedicated per request for caBundle), verify=false
+  // uses a dedicated unverified context, and setup failure fails the
+  // stream closed before any connection.
+  HUrl hurl;
+  hurl.parse(task->url);
+  bool isHttps = hurl.scheme == "https";
   hssl_ctx_t taskCtx = nullptr;
-  if (!task->verifyPeer || !task->caBundle.empty()) {
+  bool taskCtxOwned = false;
+  bool tlsSetupFailed = false;
+  if (isHttps) {
     hssl_ctx_opt_t opt;
     memset(&opt, 0, sizeof(opt));
     opt.endpoint = HSSL_CLIENT;
     opt.verify_peer = task->verifyPeer ? 1 : 0;
     opt.ca_file = task->caBundle.c_str();
-    taskCtx = hssl_ctx_new(&opt);
-    if (taskCtx != nullptr) {
-      http_client_set_ssl_ctx(cli, taskCtx);
+    if (task->verifyPeer) {
+      if (!task->caBundle.empty()) {
+        taskCtx = hssl_ctx_new(&opt);
+        if (taskCtx == nullptr) {
+          hloge("[HttpHv] stream worker: hssl_ctx_new failed (caBundle=%s)", task->caBundle.c_str());
+        } else if (!HttpHvPinHostIdentity(taskCtx, hurl.host)) {
+          hssl_ctx_free(taskCtx);
+          taskCtx = nullptr;
+        } else {
+          taskCtxOwned = true;
+        }
+      } else {
+        taskCtx = HttpHvHostContext(hurl.host);
+      }
+      if (taskCtx == nullptr) {
+        tlsSetupFailed = true;
+      } else {
+        http_client_set_ssl_ctx(cli, taskCtx);
+      }
     } else {
-      hloge("[HttpHv] stream worker: hssl_ctx_new failed (caBundle=%s)", task->caBundle.c_str());
+      taskCtx = hssl_ctx_new(&opt);
+      if (taskCtx != nullptr) {
+        taskCtxOwned = true;
+        http_client_set_ssl_ctx(cli, taskCtx);
+      } else {
+        hloge("[HttpHv] stream worker: unverified TLS context allocation failed");
+      }
     }
+  }
+  if (tlsSetupFailed) {
+    hloge("[HttpHv] stream worker: TLS setup failed, request not sent (url=%s)", task->url.c_str());
+    {
+      std::lock_guard<std::mutex> lock(state->mtx);
+      state->errorMsg = "TLS setup failed (caBundle could not be loaded or host identity could not be pinned)";
+      state->errClass = kHttpErrTls;
+      state->errcode = -ERR_NEW_SSL_CTX;
+      state->errHost = hurl.host;
+      state->errPort = hurl.port;
+    }
+    http_client_del(cli);
+    delete task;
+    return;
   }
   auto req = std::make_shared<HttpRequest>();
   req->method = http_method_enum("POST");
@@ -691,7 +872,7 @@ static void HttpDoPostStreamSync(HttpStreamTask *task) {
   NotifyStreamWakeup(state);
 
   http_client_del(cli);
-  if (taskCtx != nullptr) {
+  if (taskCtx != nullptr && taskCtxOwned) {
     hssl_ctx_free(taskCtx);
   }
   delete task;
