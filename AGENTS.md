@@ -89,6 +89,23 @@ once, silently.
 - **English only** (no non-ASCII anywhere in the message).
 - **Stage only your own files**: `git add <specific-files>`, never `git add -A`/`git add .`.
   Review `git diff --cached` before committing. Never commit unrelated or untracked files.
+- **Commit completeness reconciliation** (every commit): before staging, run
+  `git status --porcelain` and account for every dirty and untracked file — each one is
+  staged into the current commit, or consciously deferred with a note for the next commit
+  or ticket. Reviewing the staged diff alone is not enough: it checks whether what was
+  staged is right, not whether everything modified was staged. A leftover the commit
+  description does not mention is a missed file waiting to break a clean checkout.
+- **Declaration and implementation commit together**: a commit that adds or changes a
+  function must include the file that declares it (class member declarations, exported
+  API headers) in the same commit. When the declaration edit happened earlier in the
+  session than the rest of the change, re-check the header before committing.
+- **Committed-tree build check for cross-file changes**: a commit spanning declaration and
+  implementation (headers, ABI, build files) is verified from the committed tree, not the
+  working tree: `git worktree add <tmp> HEAD`, run the build there, remove the worktree
+  afterward. Incremental builds compile the working tree and are blind to uncommitted
+  files, so a green local build proves nothing about what a clean checkout will do. A
+  worktree lacks the gitignored vendored dirs (`modules/*/pcre2-src` and similar); copy
+  them into the worktree before building, or the build stops on the network fetch.
 - **One commit per completed subtask**; commit after the fix is verified, then move on.
 - **NEVER `git push` — strictly forbidden.** No form of pushing is allowed: `git push`,
   `git push origin`/`<remote>`, `git push <branch>`, `git push --all`, `git push --tags`,
