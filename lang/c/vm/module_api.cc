@@ -1590,6 +1590,13 @@ static void ApiThrowTypedErrorEx(LangModuleApi *api, const char *typeName, const
   }
   RuntimeError err(msg, filename, lineno, colStart, colLen);
   err.setClassName(typeName);
+  // Gated mode: SystemExit thrown by native modules (sys.exit) is the
+  // host's termination handle, exactly like the exit() intrinsic - script
+  // catch blocks cannot intercept it (only finally blocks run), while the
+  // uncaught path keeps the .code exit-code contract.
+  if (vm != nullptr && typeName != nullptr && strcmp(typeName, "SystemExit") == 0 && vm->CapabilityGateEnabled()) {
+    err.setUncatchable(true);
+  }
   for (int i = 0; i < attrCount; ++i) {
     if (attrNames == nullptr || attrValues == nullptr || attrNames[i] == nullptr) {
       continue;
@@ -2047,10 +2054,13 @@ static int CheckCapabilityVerdict(VM *vm, const char *capability, const char *re
   const std::string res = resource != nullptr ? resource : "";
   // Protected signals short-circuit before any grant: in audit mode the
   // verdict downgrades to the event line like every other denial, otherwise
-  // the call is refused even when --allow-signal is granted.
+  // the call is refused even when --allow-signal is granted. Doors-open mode
+  // (--no-eval solo) keeps every resource door open, matching CheckToggle's
+  // shape: the host opened all the doors but eval, so protected signals are
+  // allowed there too.
   if (kind == CapabilityKind::Signal && IsProtectedSignalName(resource)) {
     const CapabilityPolicy policy = vm->SnapshotCapabilityPolicy();
-    if (!policy.enabled || policy.allowAll) {
+    if (!policy.enabled || policy.allowAll || policy.doorsOpen) {
       return 0;
     }
     if (policy.auditMode) {
@@ -2078,6 +2088,12 @@ static int CheckCapabilityVerdict(VM *vm, const char *capability, const char *re
       break;
     case CapabilityKind::EnvWrite:
       decision = vm->CheckEnvName(res, true);
+      break;
+    case CapabilityKind::NativeLoad:
+      // The query must agree with the real load decision: the toggle-only
+      // check ignores the allow-native whitelist and would report a denial
+      // for a module the loader would happily load (the reverse too).
+      decision = vm->CheckNativeModuleLoad(res);
       break;
     default:
       decision = vm->CheckToggle(kind);
