@@ -391,6 +391,13 @@ bool CrashDumpBegin(const char *why) {
     pos = AppendCrashEnvField(envLine, sizeof(envLine), pos, "AL_CO_MN");
     pos = AppendCrashEnvField(envLine, sizeof(envLine), pos, "AL_CO_MAXPROCS");
     pos = AppendCrashEnvField(envLine, sizeof(envLine), pos, "AL_CO_SCHED_STRESS");
+    // Diagnostics-token and watchdog selectors: a mis-set AL_GC_STATS
+    // (unknown token, or the mutually exclusive preserve+strict pair) fails
+    // fast on the first slab op as a bare direct-abort, and a watchdog
+    // abort carries its own reason - both are indistinguishable from a real
+    // crash without these values in the dump.
+    pos = AppendCrashEnvField(envLine, sizeof(envLine), pos, "AL_GC_STATS");
+    pos = AppendCrashEnvField(envLine, sizeof(envLine), pos, "AL_VM_WATCHDOG");
 #if defined(ALANG_NO_COLLECTORS)
     std::snprintf(envLine + pos, sizeof(envLine) - pos, "%scollectors=stripped", pos > 0 ? " " : "");
 #else
