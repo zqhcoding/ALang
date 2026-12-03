@@ -178,6 +178,34 @@
 - 未复现票处理：逐条探针；无法复现的转 resolved 并附证据。
 - 远端验证：每阶段批次后 bundle 同步远端 Linux/Windows 主机做焦点验证；平台特定修复随修随验；全部完成后三平台各一次全量 tests，全 PASS。
 
+## 修复进度（2026-12-03 刷新）
+
+每票的修复记录（方案、验证、逐提交号）在各票据文件内：`reviews/issues/issue_<n>_*.md`。批次级对应提交如下。
+
+| 批次 | 状态 | 主要修复提交 |
+|---|---|---|
+| P0 #344–#351 | 完成 | `8dbe0bef` `b6d73396` `626960d1` `a32933f6` `70f4e4df` `89e85c7c` `4d23cbf7` `6f8d78f2`（守卫矩阵强化）；ABI 表述随 SPEC 修正提交落 |
+| P1 #352–#356 | 完成 | `849a627b` `6f2a232c` `c4cb5101` `c78c9fda` `fbb6e7c0` `eb3e9528` `716e9bdc` |
+| P1 #357–#366 | 完成 | `0934652f` `ac6fda33` `c3f89b9c` `b27b4735` `a81e4e6d` `e6635f38` `eb3e9528` `716e9bdc` |
+| P1 #367–#376 | 完成 | `931bbc0b` `797981fb` `0c40bfe0` `f29a482f` `156ed7c2` `207fd181` `97fe0cca` `55bdcf91` `4058b0f9` `81d1801e` `e83c47b2` `12144e95` `3a75cced` `299fe8cb` `6a6bbd2c` `7ca37bf2` `d4b5de61` `a68ef484` `48dac9a3` `6c522088` `45ec6e2e` |
+| P1 #377–#384 | 完成 | `fbd5e90c` `360785f6` `411e2408` `546427c7` `3b9ef22e` `ec0bd455` `332fa50d` `f3fae1ce` `d17e26a0` |
+| P1 #385–#389 | 完成 | `860885b7` `12b0c99a` `e029a5ba` `9cd99485` `4c3d9269` |
+| P3 #390–#391 | 完成 | `a2519725` `b7719685` |
+| P3 #392–#398 | 未开始 | — |
+
+### 上游协处理项
+
+- **#427（class void 值 stale hash 崩溃）**：所有者已在 `464aeec3` 以声明式 `classAttrNames` 槽位判别方案修复（覆盖四个加载面与反射 API 族，void 成为一等值）；本仓先前自修的两个提交在合入时移除，修复与守卫以上游版本为准。
+
+### 新增任务（所有者 2026-12-03 指示）
+
+1. **Windows pty（ConPTY）全场景自闭环验证与修复**：下游应用反馈 Windows 下 pty 模块大量异常与功能不全。要求以 ALang 自身驱动 pty 模块做全场景功能验证（pty 覆盖缺口 15 项：bytes 写、超时边界、HUP 忽略子进程、rows/cols 校验、UTF-8 跨块拆断等，对应票据 #398 与 P6 覆盖矩阵），修复全部已知与潜在问题；macOS 侧保证编译通过，Windows 行为待实机验证批次确认。
+2. **tests 存量基线失败修复**：`ut/unobserved_fault_format`（编译错）、`ut/cli`、`ut/resume_free`、`gc/mem_suite`（监控器 UTF-8 读取崩溃）4 例在基线 HEAD 即失败，须修复；同时甄别 `lsp/test_lsp_completion`、`sys/test_sfx_app_tag`、`ut/http_serve` 属存量或合入附带。
+
+### 剩余队列
+
+P3 #392–#398（事件循环注册、协程配额、生成器并发、time.sleep 长秒、数据竞争、spawn fd、pty 家族，其中 pty 任务并入上面新增任务 1）→ P4 #399–#401 → P2 #402–#411 → P5 #412–#417 → 存量基线失败（新增任务 2，可与各批穿插）→ P6 覆盖矩阵 → 三平台全量收尾（远端 Linux 验证因网络恢复情况另行安排增量同步）。
+
 ## 测试覆盖缺口（P6 输入，摘录）
 
 各领域审计均产出逐接口覆盖矩阵，零覆盖场景包括但不限于：fs 句柄 24 项（readLine NUL/CRLF/超 4KB 行、truncate 后读、跨协程共用句柄）、fs 破坏性接口的链接拼写矩阵（本票 #346 修复范围）、os 26 项（system/popen/sleep 协程路径零覆盖、kill 广播矩阵）、pty 15 项（bytes 写、超时边界、HUP 忽略子进程）、signal 12 项、socket/http 30+ 项（端口边界、close 竞态、二进制体、Range）、json 20 项（深度、并发、NUL、重复键）、re 16 项（非 ASCII/NUL/病态模式零覆盖）、math/codec 40 项（acosh/atanh/erf 族零覆盖、GB18030 trail 边界）、array 25 项（fromBytes 零覆盖、越界断言零）、path 12 项（NUL/extra args 零）、list/dict/set 35 项（回调改容器、-0.0 键、sort(cmp) 零）、内置 45 项（每内置 arity 矩阵零）、编译器/lexer 25 项（后缀胶水、残缺 try、缩进错位零）、缓存/导入 15 项（依赖变更、移动 checkout、并发导入零）、GC 10 项（finalizer 抛/复活零）、协程 11 项（失败 spawn 配额、并发 next 零）、治理 15 项（符号导入、打包 hijack 零）。P6 按「接口 × 场景维度」矩阵补守卫，破坏性操作统一套用加固清单（普通/链接文件/链接目录/悬空/环/`~/`/尾分隔符/点段/NUL/空路径/fifo/硬链接/TOCTOU/Unicode/只读/部分失败 × 每个破坏性接口，断言拒绝 + 磁盘零变化）。
