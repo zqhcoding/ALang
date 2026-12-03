@@ -200,7 +200,7 @@
 ### 新增任务（所有者 2026-12-03 指示）
 
 1. **Windows pty（ConPTY）全场景自闭环验证与修复**：下游应用反馈 Windows 下 pty 模块大量异常与功能不全。要求以 ALang 自身驱动 pty 模块做全场景功能验证（pty 覆盖缺口 15 项：bytes 写、超时边界、HUP 忽略子进程、rows/cols 校验、UTF-8 跨块拆断等，对应票据 #398 与 P6 覆盖矩阵），修复全部已知与潜在问题；macOS 侧保证编译通过，Windows 行为待实机验证批次确认。
-2. **tests 存量基线失败修复**：`ut/unobserved_fault_format`（编译错）、`ut/cli`、`ut/resume_free`、`gc/mem_suite`（监控器 UTF-8 读取崩溃）4 例在基线 HEAD 即失败，须修复；同时甄别 `lsp/test_lsp_completion`、`sys/test_sfx_app_tag`、`ut/http_serve` 属存量或合入附带。
+2. **tests 存量基线失败修复**（2026-12-03 完成）：`ut/unobserved_fault_format`（`76e814dd`，恢复被夹带 revert 的 position-less fault 打印）、`ut/cli`（`83a3fe61`，SaveStandalone 补写头部依赖段，同时修复打包应用冷启动）、`ut/resume_free`（`72a10257`，stub 补 ThrowTypedErrorEx）、`gc/mem_suite`（`d1a24f9a`，pty 读缓冲补 NUL 终止修堆越读 + MakeString/MakeBytes 重置陈旧 freed 守卫修 json churn 泄漏；`e8893e92` 顺带修复 lsp/test_lsp_completion——parser 块语句行域延伸到闭括号）。基线甄别结果：`sys/test_sfx_app_tag`、`ut/http_serve` 随上述修复转绿，lsp 套件全绿。
 
 ### 新增任务 2 甄别与修复记录（2026-12-03 复核）
 
@@ -211,7 +211,7 @@
 
 ### 剩余队列
 
-P3 #392–#398（事件循环注册、协程配额、生成器并发、time.sleep 长秒、数据竞争、spawn fd、pty 家族，其中 pty 任务并入上面新增任务 1）→ P4 #399–#401 → P2 #402–#411 → P5 #412–#417 → 存量基线失败（新增任务 2，可与各批穿插）→ P6 覆盖矩阵 → 三平台全量收尾（远端 Linux 验证因网络恢复情况另行安排增量同步）。
+P3 #392–#398（事件循环注册、协程配额、生成器并发、time.sleep 长秒、数据竞争、spawn fd、pty 家族，其中 pty 任务并入上面新增任务 1）→ P4 #399–#401 → P2 #402–#411 → P5 #412–#417 → P6 覆盖矩阵 → 三平台全量收尾（远端 Linux 验证因网络恢复情况另行安排增量同步）。
 
 ## 测试覆盖缺口（P6 输入，摘录）
 
