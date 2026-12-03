@@ -1026,13 +1026,36 @@ run_test_round() {
             # extra compile+link flags (one flag group per line, '#' comments
             # ok) appended to the build command, e.g. -I/-D/-L/-l/-Wl,rpath.
             # "$PROJECT_ROOT" inside a line is substituted with the repo root.
+            # "$OPENSSL_INC" / "$OPENSSL_LIB" are substituted with the locally
+            # discovered openssl include and library directories (http_hv.cc
+            # includes <openssl/ssl.h> and links the TLS identity pinning
+            # symbols; the main build gets both from CMake's find_package, the
+            # UT harness must probe them: pkg-config first, then the common
+            # keg/homebrew prefixes, then the default system locations).
             ut_flags=""
             if [ -f "$ut_dir/extra_flags.txt" ]; then
+                if [ -z "$OPENSSL_INC_DIR" ]; then
+                    OPENSSL_INC_DIR="$(pkg-config --cflags-only-I openssl 2>/dev/null || true)"
+                    OPENSSL_LIB_DIR="$(pkg-config --libs-only-L openssl 2>/dev/null || true)"
+                    if [ -z "$OPENSSL_INC_DIR" ]; then
+                        for cand in /opt/homebrew/opt/openssl@3 /usr/local/opt/openssl@3 /opt/homebrew /usr/local /usr; do
+                            if [ -f "$cand/include/openssl/ssl.h" ]; then
+                                OPENSSL_INC_DIR="-I$cand/include"
+                                if [ -d "$cand/lib" ] && [ "$cand" != "/usr" ]; then
+                                    OPENSSL_LIB_DIR="-L$cand/lib"
+                                fi
+                                break
+                            fi
+                        done
+                    fi
+                fi
                 while IFS= read -r line; do
                     case "$line" in
                         ''|\#*) continue ;;
                         *) ut_flags="$ut_flags ${line//\$PROJECT_ROOT/$PROJECT_ROOT}" ;;
                     esac
+                    ut_flags="${ut_flags//\$OPENSSL_INC/$OPENSSL_INC_DIR}"
+                    ut_flags="${ut_flags//\$OPENSSL_LIB/$OPENSSL_LIB_DIR}"
                 done < "$ut_dir/extra_flags.txt"
             fi
             if [ -f "$ut_dir/needs_lang_obj" ]; then

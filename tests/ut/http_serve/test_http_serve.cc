@@ -74,7 +74,7 @@ void TestBlockingDequeueServesRealRequest() {
     assert(req != nullptr);
     assert(std::string(HttpHvRequestMethod(req)) == "GET");
     assert(std::string(HttpHvRequestPath(req)) == "/ut");
-    HttpHvRespondRequest(req, 200, "ut-ok", "text/plain");
+    HttpHvRespondRequest(req, 200, "ut-ok", 5, "text/plain");
   });
 
   // Give the waiter time to actually enter cv.wait.

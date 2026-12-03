@@ -8,6 +8,11 @@
 -I modules/http/libhv-src/include
 -I lang/api
 -DENABLE_LIBHV_LOG
+$OPENSSL_INC
+$OPENSSL_LIB
+-lssl
+-lcrypto
 -L $PROJECT_ROOT/build/lib
 -lhv
 -Wl,-rpath,$PROJECT_ROOT/build/lib
+-Wl,-rpath,$OPENSSL_LIB
