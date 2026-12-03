@@ -544,8 +544,12 @@ static void HttpDoRequestSync(HttpRequestTask *task) {
       result->body[result->bodyLen] = '\0';
     }
     // Capture response headers (deep-copy into NUL-terminated strings so the
-    // caller does not need to keep the libhv response alive).
-    int hcount = static_cast<int>(resp->headers.size());
+    // caller does not need to keep the libhv response alive). Set-Cookie
+    // headers never reach resp->headers: the parser moves them into the
+    // parsed cookie structs, so they are reconstructed here from resp->cookies
+    // (each dump() carries the attributes; a duplicate Set-Cookie name in the
+    // dict form keeps the last one).
+    int hcount = static_cast<int>(resp->headers.size()) + static_cast<int>(resp->cookies.size());
     result->numHeaders = hcount;
     if (hcount > 0) {
       result->headerNames = (char **)calloc(static_cast<size_t>(hcount), sizeof(char *));
@@ -557,6 +561,15 @@ static void HttpDoRequestSync(HttpRequestTask *task) {
         }
         result->headerNames[idx] = strdup(kv.first.c_str());
         result->headerValues[idx] = strdup(kv.second.c_str());
+        ++idx;
+      }
+      for (const auto &cookie : resp->cookies) {
+        if (idx >= hcount) {
+          break;
+        }
+        std::string ck = cookie.dump();
+        result->headerNames[idx] = strdup("Set-Cookie");
+        result->headerValues[idx] = strdup(ck.c_str());
         ++idx;
       }
       result->numHeaders = idx;
@@ -814,6 +827,11 @@ static void HttpDoPostStreamSync(HttpStreamTask *task) {
       for (const auto &kv : res->headers) {
         state->responseHeaders.emplace_back(kv.first, kv.second);
       }
+      // Set-Cookie headers are parsed into the cookie structs (never into
+      // headers); reconstruct them so streamed responses can carry cookies.
+      for (const auto &cookie : res->cookies) {
+        state->responseHeaders.emplace_back("Set-Cookie", cookie.dump());
+      }
       return;
     }
     if (st == HP_BODY && data != nullptr && size > 0) {
@@ -1011,6 +1029,20 @@ void *HttpHvServeQueue(const char *host, int port, void (*wakeupCb)(void *ctx), 
     for (auto &[name, value] : hvReq->headers) {
       req->headers.emplace_back(name, value);
     }
+    // libhv's HTTP/1 parser moves Cookie headers out of the header map into
+    // the parsed cookie structs, so a plain header copy loses every request
+    // cookie. Rebuild one Cookie header entry from the parsed cookies (name
+    // plus its key/value pairs, joined the way the header was sent).
+    if (!hvReq->cookies.empty()) {
+      std::string cookieHeader;
+      for (const auto &cookie : hvReq->cookies) {
+        if (!cookieHeader.empty()) {
+          cookieHeader += "; ";
+        }
+        cookieHeader += cookie.dump();
+      }
+      req->headers.emplace_back("Cookie", cookieHeader);
+    }
 
     {
       std::lock_guard<std::mutex> lock(qs->mtx);
@@ -1193,13 +1225,16 @@ const char *HttpHvRequestHeaderValue(const HttpQueueRequestPtr &req, int i) {
   return req->headers[(size_t)i].second.c_str();
 }
 
-void HttpHvRespondRequest(const HttpQueueRequestPtr &req, int statusCode, const char *body, const char *contentType) {
-  hlogd("[HttpHv] respond: id=%d status=%d bodyLen=%d", req->id, statusCode, body ? (int)strlen(body) : 0);
+void HttpHvRespondRequest(const HttpQueueRequestPtr &req, int statusCode, const char *body, int bodyLen,
+                          const char *contentType) {
+  hlogd("[HttpHv] respond: id=%d status=%d bodyLen=%d", req->id, statusCode, bodyLen);
   {
     std::lock_guard<std::mutex> lock(req->mtx);
     req->statusCode = statusCode;
-    if (body != nullptr) {
-      req->responseBody = body;
+    if (body != nullptr && bodyLen > 0) {
+      req->responseBody.assign(body, static_cast<size_t>(bodyLen));
+    } else {
+      req->responseBody.clear();
     }
     if (contentType != nullptr) {
       req->contentType = contentType;

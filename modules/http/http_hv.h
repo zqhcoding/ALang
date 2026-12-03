@@ -177,7 +177,9 @@ const char *HttpHvRequestHeaderValue(const HttpQueueRequestPtr &req, int i);
 void HttpHvRequestReleasePayload(const HttpQueueRequestPtr &req);
 
 // Set the response on a request and signal the waiting libhv thread.
-void HttpHvRespondRequest(const HttpQueueRequestPtr &req, int statusCode, const char *body, const char *contentType);
+// bodyLen is the exact body length in bytes (the body may contain NULs).
+void HttpHvRespondRequest(const HttpQueueRequestPtr &req, int statusCode, const char *body, int bodyLen,
+                          const char *contentType);
 
 // Start a streaming (SSE) response: flushes any writes buffered before the
 // start, marks the request started. The writer is stored in req for

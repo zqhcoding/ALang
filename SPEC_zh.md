@@ -8635,7 +8635,7 @@ import http
 |---|---|---|---|
 | `body` | str 或 bytes | 必填（POST/PUT/PATCH）；`http.request` 可省略 | 请求体；bytes 按原始字节发送，允许内嵌 NUL |
 | `headers` | dict | `void` | 请求头字典（str→str，其他类型的条目会被跳过；`http.get` 不支持此参数） |
-| `chunkCb` | fn | `void` | 仅 `http.post` 支持：流式回调 `chunkCb(chunk: str) -> bool`，返回 `false` 时中止流 |
+| `chunkCb` | fn | `void` | 仅 `http.post` 支持：流式回调 `chunkCb(chunk: bytes) -> bool`，返回 `false` 时中止流 |
 | `timeout` | num（秒） | `5` | 总超时/读超时；对流式请求，它是两个数据块之间的空闲超时；LLM 流式场景应显式传入较大的值，例如 `600` |
 | `connectTimeout` | num（秒） | `5` | TCP 连接阶段的超时；若超过 `timeout`，以 `timeout` 为准 |
 
@@ -8699,8 +8699,9 @@ function GetJSON(url) {
 签名：见客户端函数总览
 
 `chunkCb` 流式约定：
-- 签名：`chunkCb(chunk: str) -> bool`
+- 签名：`chunkCb(chunk: bytes) -> bool`
 - 每个数据块到达时调用一次，可以实时处理（例如 LLM 的 token 流）
+- chunk 是原始字节：二进制响应体不再被 NUL 截断，文本内容可用 `str(chunk)` 转换
 - 返回 `true`：继续接收
 - 返回 `false`：立即中止流，`http.post` 返回 `Response`，`body` 为已接收的部分
 - 抛出异常：流被中止，异常向上传播

@@ -54,7 +54,7 @@ assert(received.len >= 1, "HTTPS streaming delivered at least one chunk")
 # Full body must equal the concatenation of all delivered chunks.
 full = ""
 for c : received {
-    full = full + c
+    full = full + str(c)
 }
 assert(full == result.body, "reassembled chunks equal the returned body")
 

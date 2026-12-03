@@ -119,7 +119,7 @@ got = ""
 contended = http.post("http://127.0.0.1:" + str(PORT) + "/x", "{}", {"Content-Type": "application/json"},
                       chunkCb=function(c) {
     extern got
-    got = got + c
+    got = got + str(c)
     <: "."  # nested-context write; under contention this must spin, not corrupt
     return true
 }, timeout=10)

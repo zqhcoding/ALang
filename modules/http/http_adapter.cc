@@ -418,7 +418,7 @@ LangSlot HttpPost(LangModuleApi *api, LangSlot *args, int argc) {
             s->chunks.pop_front();
             s->deliveredBody += chunk;
           }
-          LangSlot chunkSlot = api->MakeString(chunk.c_str());
+          LangSlot chunkSlot = api->MakeBytes(api, chunk.data(), (int)chunk.size());
           LangSlot cbRes = api->CallFunction(api, s->chunkCb, &chunkSlot, 1);
           // Contract: chunkCb returning bool false aborts the stream early.
           // Stop draining immediately so trailing already-queued chunks are not
@@ -580,6 +580,12 @@ LangSlot HttpPost(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc >= 2 && args[1].type == LANG_SLOT_STRING) {
     postBody = args[1].value.strVal;
     postLen = (int)strlen(postBody);
+  } else if (argc >= 2 && args[1].type == LANG_SLOT_BYTES) {
+    // A bytes body is sent byte-for-byte (NUL bytes included), matching the
+    // http.request contract.
+    const auto *buf = static_cast<const LangBytesBuffer *>(args[1].value.ptrVal);
+    postBody = buf->data;
+    postLen = (int)buf->len;
   }
   if (argc >= 5) {
     timeoutSec = HttpTimeoutSeconds(api, args[4], "http.post");
@@ -830,6 +836,7 @@ static bool HttpApplyHandlerResult(LangModuleApi *api, HttpServerData *data, con
                                    LangSlot &result, bool faulted) {
   int statusCode = 200;
   const char *responseBody = "";
+  int responseBodyLen = 0;
   const char *contentType = "text/plain";
   bool isStream = false;
   bool stopRequested = false;
@@ -837,16 +844,19 @@ static bool HttpApplyHandlerResult(LangModuleApi *api, HttpServerData *data, con
   if (faulted) {
     statusCode = 500;
     responseBody = "Internal Server Error";
+    responseBodyLen = (int)strlen(responseBody);
     contentType = "text/plain";
   } else if (result.type == LANG_SLOT_BOOL) {
     // Stop signal: respond 204 and shut the server down gracefully.
     if (!result.value.boolVal) {
       statusCode = 204;
       responseBody = "";
+      responseBodyLen = 0;
       stopRequested = true;
     }
   } else if (result.type == LANG_SLOT_STRING) {
     responseBody = result.value.strVal;
+    responseBodyLen = (int)LangSlotStrLen(&result);
   } else if (result.type == LANG_SLOT_OBJECT) {
     LangSlot stopVal = api->GetAttr(api, result.value.objVal, "stop");
     if (stopVal.type == LANG_SLOT_BOOL && stopVal.value.boolVal) {
@@ -867,6 +877,14 @@ static bool HttpApplyHandlerResult(LangModuleApi *api, HttpServerData *data, con
     LangSlot bodyVal = api->GetAttr(api, result.value.objVal, "body");
     if (bodyVal.type == LANG_SLOT_STRING) {
       responseBody = bodyVal.value.strVal;
+      responseBodyLen = (int)LangSlotStrLen(&bodyVal);
+    } else if (bodyVal.type == LANG_SLOT_BYTES) {
+      // A bytes body is the binary-faithful response shape: it goes out
+      // byte-for-byte (NUL bytes included) instead of being cut at the first
+      // NUL of a string conversion.
+      const auto *buf = static_cast<const LangBytesBuffer *>(bodyVal.value.ptrVal);
+      responseBody = buf->data;
+      responseBodyLen = (int)buf->len;
     }
     LangSlot ctVal = api->GetAttr(api, result.value.objVal, "contentType");
     if (ctVal.type == LANG_SLOT_STRING) {
@@ -875,6 +893,7 @@ static bool HttpApplyHandlerResult(LangModuleApi *api, HttpServerData *data, con
   } else if (result.type == LANG_SLOT_VOID) {
     statusCode = 204;
     responseBody = "";
+    responseBodyLen = 0;
   }
 
   if (isStream) {
@@ -885,7 +904,7 @@ static bool HttpApplyHandlerResult(LangModuleApi *api, HttpServerData *data, con
     HttpHvStreamStart(req, statusCode, contentType);
     HttpServerTrackStream(data, req);
   } else {
-    HttpHvRespondRequest(req, statusCode, responseBody, contentType);
+    HttpHvRespondRequest(req, statusCode, responseBody, responseBodyLen, contentType);
   }
   return stopRequested;
 }
@@ -962,11 +981,20 @@ static LangSlot BuildRequestDict(LangModuleApi *api, const HttpQueueRequestPtr &
     api->DictPut(api, &dict, key, val);
   }
 
-  // path
+  // path (query string split off: route matching keys on the bare path) and
+  // query (everything after '?', not decoded).
   {
+    const char *rawPath = HttpHvRequestPath(req);
+    const char *qpos = rawPath != nullptr ? strchr(rawPath, '?') : nullptr;
+    std::string barePath =
+      qpos != nullptr ? std::string(rawPath, (size_t)(qpos - rawPath)) : std::string(rawPath ? rawPath : "");
+    std::string query = qpos != nullptr ? std::string(qpos + 1) : std::string();
     LangSlot key = api->MakeString("path");
-    LangSlot val = api->MakeString(HttpHvRequestPath(req));
+    LangSlot val = api->MakeString(barePath.c_str());
     api->DictPut(api, &dict, key, val);
+    LangSlot qkey = api->MakeString("query");
+    LangSlot qval = api->MakeString(query.c_str());
+    api->DictPut(api, &dict, qkey, qval);
   }
 
   // body
@@ -1550,7 +1578,11 @@ LangSlot HttpStaticFile(LangModuleApi *api, LangSlot *args, int argc) {
   }
   {
     LangSlot k = api->MakeString("body");
-    LangSlot v = api->MakeString(ok ? body.c_str() : "Not Found");
+    // Binary-faithful body: a bytes value carries the file bytes whole (NUL
+    // bytes included). The response-sending path consumes bytes bodies
+    // directly, so images and other binary assets are not cut at the first
+    // NUL of a string conversion.
+    LangSlot v = ok ? api->MakeBytes(api, body.data(), (int)body.size()) : api->MakeString("Not Found");
     api->DictPut(api, &resp, k, v);
   }
   {

@@ -173,7 +173,7 @@ check("sse chunkCb Response fields (status/body/contentType)",
 delivered = ""
 function Collect(c) {
     extern delivered
-    delivered = delivered + c
+    delivered = delivered + str(c)
     return true
 }
 r2b = http.post(URL, json.stringify({"ct": "sse"}), HDRS, chunkCb=Collect, timeout=1)

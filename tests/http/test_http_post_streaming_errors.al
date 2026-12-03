@@ -73,7 +73,7 @@ function Cb500(chunk) {
     extern chunks500
     extern body500
     chunks500 = chunks500 + 1
-    body500 = body500 + chunk
+    body500 = body500 + str(chunk)
     return true
 }
 function Fetch500() {

@@ -17,9 +17,10 @@ function Handle(req) {
     path = req["path"]
     if path.contains("/burst") {
         st = req["stream"]
-        # The iteration index rides in the query ("/burst?it=N"); the writer
-        # coroutine streams that iteration's token set on ITS OWN stream.
-        it = int(path.slice(10))
+        # The iteration index rides in the query ("/burst?it=N") and req["query"]
+        # carries it after the path/query split ("it=N" -> slice(3) -> N); the
+        # writer coroutine streams that iteration's token set on ITS OWN stream.
+        it = int(req["query"].slice(3))
         co {
             for j : range(8) {
                 st.write("it" + str(it) + "-c" + str(j))
@@ -90,7 +91,8 @@ for i : range(iterations) {
     }
     assert(_state["chunks"].len >= 1, "it" + str(i) + ": no chunks delivered")
     for c : _state["chunks"] {
-        assert(c.contains("it" + str(i) + "-c"), "it" + str(i) + ": foreign chunk [" + str(c) + "] delivered")
+        sc = str(c)
+        assert(sc.contains("it" + str(i) + "-c"), "it" + str(i) + ": foreign chunk [" + str(c) + "] delivered")
     }
 }
 

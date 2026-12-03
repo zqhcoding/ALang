@@ -106,10 +106,12 @@ assert(rB.body == "BBBBB", "B returned its own body, got '" + str(rB.body) + "'"
 assert(chunksA.len >= 1, "A delivered at least one chunk")
 assert(chunksB.len >= 1, "B delivered at least one chunk")
 for c : chunksA {
-    assert(c.contains("AAAAA") || c == "AAAAA", "A chunk has A data")
+    sc = str(c)
+    assert(sc.contains("AAAAA") || sc == "AAAAA", "A chunk has A data")
 }
 for c : chunksB {
-    assert(c.contains("BBBBB") || c == "BBBBB", "B chunk has B data")
+    sc = str(c)
+    assert(sc.contains("BBBBB") || sc == "BBBBB", "B chunk has B data")
 }
 
 <: "PASS"
