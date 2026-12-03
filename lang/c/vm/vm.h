@@ -806,6 +806,17 @@ class VM {
   // and their timer/post wakeups are never delivered (join deadlock).
   bool HasParkedNativeCoroWaiting();
 
+  // True while any registered coroutine sits in CORO_WAITING with a live
+  // wrapped CoroNativeContextEntry, i.e. parked through CoroBlockWithCleanup
+  // while the module's own native loop drives the wait (an http serve loop,
+  // a pty reader). The watchdog's quiescent-pump check holds on this shape:
+  // such a park keeps the pump quiescent by construction and the VM event
+  // loop cannot see the module's progress. Plain VM parks (channel recv,
+  // timers, stdin, wg.wait) never wrap a context and stay subject to the
+  // check. Read under parkedCorosMutex_; frames in the registry are pinned,
+  // so the scan is lifetime-safe from the sysmon thread.
+  bool HasWrappedNativeParkWaiting();
+
   // Early native-wake staging: arm-then-park modules (e.g. time.sleep arming
   // a 1ms timer, then parking) can have the completion fire on the event
   // loop before the sleeping coroutine's thread publishes CORO_WAITING

@@ -561,13 +561,31 @@ void SysMon::RunHangChecks() {
   // timer that started the wait has already fired and gone - the
   // stale-timer and heartbeat-stall checks cannot see this shape (a
   // one-shot wakeup that fired and was lost, or an app-level deadlock).
-  // Runs in basic mode: the signature is precise, not a heuristic.
+  // A coroutine parked through CoroBlockWithCleanup (wrapped native wait
+  // context) produces the same pump shape legitimately and is held below;
+  // runs in basic mode: the signature is precise, not a heuristic.
   const uint64_t quiescentSince = quiescentSinceMs_.load(std::memory_order_acquire);
   if (quiescentSince != 0) {
     auto now = static_cast<uint64_t>(
       std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
         .count());
     if (now > quiescentSince && (now - quiescentSince) > timeoutMs_) {
+      // Native-park hold: a coroutine parked through CoroBlockWithCleanup
+      // (wrapped native wait context - an http serve loop, a pty reader)
+      // keeps the pump quiescent by construction - the module's own native
+      // loop drives progress and the VM event loop cannot see it. That
+      // shape is a legitimate long-lived process, not a wedge: a
+      // long-running server was killed here after 30 idle seconds when
+      // launched without AL_VM_WATCHDOG=off. Plain VM parks (channel recv,
+      // timers, stdin) never wrap a context and stay subject to the check.
+      // Reset the streak so the check re-arms from zero once the native
+      // park ends; a wedge that outlives the park aborts on a fresh
+      // streak, and a lost VM-timer wakeup aborts through the stale-timer
+      // check above instead.
+      if (vm_ != nullptr && vm_->HasWrappedNativeParkWaiting()) {
+        quiescentSinceMs_.store(0, std::memory_order_relaxed);
+        return;
+      }
       std::string reason = "quiescent blocking pump: no coroutine progress for " +
                            std::to_string((now - quiescentSince) / 1000) + "s and nothing armed on the event loop";
       DumpAndAbort(reason.c_str(), 0, 0, now - quiescentSince);

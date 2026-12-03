@@ -777,5 +777,22 @@ bool VM::HasParkedNativeCoroWaiting() {
   return false;
 }
 
+bool VM::HasWrappedNativeParkWaiting() {
+  // Narrower than HasParkedNativeCoroWaiting: only frames parked through
+  // CoroBlockWithCleanup carry a wrapped CoroNativeContextEntry, and the
+  // entry exists exactly while the module's own native loop drives the
+  // wait (CoroUnblock unwraps it at wake). Plain VM parks - channel recv,
+  // timers, stdin, wg.wait - register here too but never wrap a context,
+  // so they stay subject to the watchdog's quiescent-pump check.
+  std::lock_guard<std::mutex> lock(parkedCorosMutex_);
+  for (auto *hf : nativeParkedCoros_) {
+    if (hf->state == CORO_WAITING && hf->coroNativeContextWrapped.load(std::memory_order_relaxed) &&
+        hf->coroNativeContext.load(std::memory_order_relaxed) != nullptr) {
+      return true;
+    }
+  }
+  return false;
+}
+
 }  // namespace vm
 }  // namespace lang
