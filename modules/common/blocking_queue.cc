@@ -131,6 +131,13 @@ void BlockingWorkQueue::Submit(WorkItem item) {
   if (waitBegin != nullptr) {
     waitBegin(waitCtx_);
   }
+  // In-flight bracket for the hub's quiescent-exemption probe, same
+  // contract as the queued path: the inline run below is an arbitrary
+  // blocking syscall executing on the submitting thread, and without the
+  // armed probe the sysmon watchdog's quiescent check could abort a
+  // healthy VM mid-block (a saturated queue is exactly when long blocking
+  // operations end up inline).
+  CoroCompletionHub::Instance().NotePoolWorkSubmitted();
   if (item.func != nullptr) {
     item.func(item.ctx);
   }
@@ -140,4 +147,5 @@ void BlockingWorkQueue::Submit(WorkItem item) {
   if (item.onComplete != nullptr) {
     item.onComplete(item.ctx);
   }
+  CoroCompletionHub::Instance().NotePoolWorkFinished();
 }

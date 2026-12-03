@@ -1094,23 +1094,28 @@ void RunEventLoop(EventLoop *loop) {
           << " pending=" << ELDLoopedPostedCount(loop) << " watchers=" << (int)loop->watchers.size() << ")";
     int timeoutMs = -1;
     uint64_t now = GetNowMs();
-    for (auto &t : loop->timers) {
-      if (t.active && t.expireTimeMs <= now) {
-        timeoutMs = 0;
-        break;
-      }
-    }
-    if (timeoutMs != 0) {
+    // Worker threads push and erase timer entries concurrently with this
+    // loop thread's scan; an unlocked std::list traversal can tear.
+    {
+      std::lock_guard<std::mutex> lock(loop->timersMutex);
       for (auto &t : loop->timers) {
-        if (!t.active) {
-          continue;
+        if (t.active && t.expireTimeMs <= now) {
+          timeoutMs = 0;
+          break;
         }
-        int64_t remaining = (int64_t)(t.expireTimeMs - now);
-        if (remaining < 0) {
-          remaining = 0;
-        }
-        if (timeoutMs < 0 || (int)remaining < timeoutMs) {
-          timeoutMs = (int)remaining;
+      }
+      if (timeoutMs != 0) {
+        for (auto &t : loop->timers) {
+          if (!t.active) {
+            continue;
+          }
+          int64_t remaining = (int64_t)(t.expireTimeMs - now);
+          if (remaining < 0) {
+            remaining = 0;
+          }
+          if (timeoutMs < 0 || (int)remaining < timeoutMs) {
+            timeoutMs = (int)remaining;
+          }
         }
       }
     }
@@ -1505,10 +1510,20 @@ int WatchFd(EventLoop *loop, int fd, uint32_t events, EventCallback cb, void *ct
   }
 
   WatchEntry *existing = nullptr;
+  // Pre-mutation snapshot for the failure paths: a rebind that the kernel
+  // refuses must restore the OLD registration (table and kernel agree on
+  // the previous event set) instead of leaving the table pointing at a
+  // callback the kernel never calls.
+  uint32_t oldEvents = 0;
+  EventCallback oldCallback = nullptr;
+  void *oldCtx = nullptr;
   {
     std::lock_guard<std::mutex> wlock(loop->watchersMutex);
     existing = FindWatcher(loop, fd);
     if (existing != nullptr) {
+      oldEvents = existing->events;
+      oldCallback = existing->callback;
+      oldCtx = existing->ctx;
       existing->events = events;
       existing->callback = cb;
       existing->ctx = ctx;
@@ -1528,9 +1543,16 @@ int WatchFd(EventLoop *loop, int fd, uint32_t events, EventCallback cb, void *ct
   ev.data.fd = fd;
   int op = (existing != nullptr) ? EPOLL_CTL_MOD : EPOLL_CTL_ADD;
   if (epoll_ctl(loop->epollFd, op, fd, &ev) < 0) {
-    if (existing == nullptr) {
-      std::lock_guard<std::mutex> wlock(loop->watchersMutex);
-      loop->watchers.pop_back();
+    std::lock_guard<std::mutex> wlock(loop->watchersMutex);
+    // Erase THIS fd's entry: a concurrent WatchFd may have pushed its own
+    // entry after ours, so a pop_back would erase theirs.
+    loop->watchers.erase(
+      std::remove_if(loop->watchers.begin(), loop->watchers.end(), [fd](const WatchEntry &w) { return w.fd == fd; }),
+      loop->watchers.end());
+    if (existing != nullptr) {
+      // Rebind refused: put the old registration back so the table entry
+      // matches the event set the kernel still delivers.
+      loop->watchers.push_back({fd, oldEvents, oldCallback, oldCtx});
     }
     return -1;
   }
@@ -1566,9 +1588,30 @@ int WatchFd(EventLoop *loop, int fd, uint32_t events, EventCallback cb, void *ct
     if (getenv("AL_EV_DBG") != nullptr) {
       fprintf(stderr, "[EVDBG] WatchFd fd=%d EV_ADD FAILED errno=%d\n", fd, errno);
     }
-    if (existing == nullptr) {
-      std::lock_guard<std::mutex> wlock(loop->watchersMutex);
-      loop->watchers.pop_back();
+    std::lock_guard<std::mutex> wlock(loop->watchersMutex);
+    // Erase THIS fd's entry: a concurrent WatchFd may have pushed its own
+    // entry after ours, so a pop_back would erase theirs.
+    loop->watchers.erase(
+      std::remove_if(loop->watchers.begin(), loop->watchers.end(), [fd](const WatchEntry &w) { return w.fd == fd; }),
+      loop->watchers.end());
+    if (existing != nullptr) {
+      // Rebind refused after the old filters were deleted: re-register the
+      // old event set so kernel and table agree on the previous interest,
+      // and put the old entry back. If even the restore fails, the table
+      // entry stays erased - a consistent "no watch" beats a table entry
+      // the kernel never calls (the permanent-mute shape).
+      struct kevent restore[2];
+      int nr = 0;
+      if (oldEvents & kEventRead) {
+        EV_SET(&restore[nr++], fd, EVFILT_READ, EV_ADD, 0, 0, nullptr);
+      }
+      if (oldEvents & kEventWrite) {
+        EV_SET(&restore[nr++], fd, EVFILT_WRITE, EV_ADD, 0, 0, nullptr);
+      }
+      const bool restored = nr == 0 || kevent(loop->kqFd, restore, nr, nullptr, 0, nullptr) >= 0;
+      if (restored) {
+        loop->watchers.push_back({fd, oldEvents, oldCallback, oldCtx});
+      }
     }
     return -1;
   }
@@ -1577,6 +1620,9 @@ int WatchFd(EventLoop *loop, int fd, uint32_t events, EventCallback cb, void *ct
   }
 #elif defined(_WIN32)
   (void)existing;
+  (void)oldEvents;
+  (void)oldCallback;
+  (void)oldCtx;
   // WSAPoll works directly on the fd; no registration needed
 #endif
 
@@ -1673,8 +1719,17 @@ void *AddTimer(EventLoop *loop, uint32_t delayMs, EventCallback cb, void *ctx) {
   ev.data.u64 = (1ULL << 63) | timerId;
   if (epoll_ctl(loop->epollFd, EPOLL_CTL_ADD, tfd, &ev) < 0) {
     LOG_E << "AddTimer: epoll_ctl ADD failed fd=" << tfd << " errno=" << errno;
+    // Roll back THIS entry by identity: a concurrent AddTimer may have
+    // pushed its own entry after ours, so a pop_back would erase theirs
+    // (their one-shot wakeup then never dispatches) and leave ours in the
+    // list with no kernel registration behind it.
     std::lock_guard<std::mutex> lock(loop->timersMutex);
-    loop->timers.pop_back();
+    for (auto it = loop->timers.begin(); it != loop->timers.end(); ++it) {
+      if (it->timerId == timerId) {
+        loop->timers.erase(it);
+        break;
+      }
+    }
     close(tfd);
     return nullptr;
   }
@@ -1699,8 +1754,17 @@ void *AddTimer(EventLoop *loop, uint32_t delayMs, EventCallback cb, void *ctx) {
     if (getenv("AL_EV_DBG") != nullptr) {
       fprintf(stderr, "[EVDBG] AddTimer id=%llu EV_ADD FAILED errno=%d\n", (unsigned long long)timerId, errno);
     }
+    // Roll back THIS entry by identity: a concurrent AddTimer may have
+    // pushed its own entry after ours, so a pop_back would erase theirs
+    // (their one-shot wakeup then never dispatches) and leave ours in the
+    // list with no kernel registration behind it.
     std::lock_guard<std::mutex> lock(loop->timersMutex);
-    loop->timers.pop_back();
+    for (auto it = loop->timers.begin(); it != loop->timers.end(); ++it) {
+      if (it->timerId == timerId) {
+        loop->timers.erase(it);
+        break;
+      }
+    }
     return nullptr;
   }
 

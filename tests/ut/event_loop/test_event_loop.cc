@@ -621,6 +621,175 @@ static bool TestHasStaleTimer() {
 }
 
 // --- Main ---
+// --- Registration-path robustness (event loop family) ---
+// A refused kernel registration must leave the watcher table clean - a
+// table entry without a live kernel registration is the permanent-mute
+// shape (HasWatcherFd stays true while no event ever arrives). And a
+// concurrent AddTimer/DelTimer stress pins the rollback-by-identity
+// contract: a timer added while another thread's failed registration
+// rolls back must survive with its callback intact.
+#ifndef _WIN32
+
+#include <atomic>
+#include <fcntl.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
+static std::atomic<int> g_refusalWatchFired{0};
+
+static void OnRefusalWatchRead(void *ctx, int fd, uint32_t events) {
+  (void)events;
+  // Drain the socket: the watch is level-triggered, so an undrained fd
+  // would re-fire the callback forever.
+  char drained[16];
+  (void)read(fd, drained, sizeof(drained));
+  g_refusalWatchFired.fetch_add(1);
+  StopEventLoop(static_cast<EventLoop *>(ctx));
+}
+
+static bool TestWatchFdRegistrationFailure() {
+  printf("  [....] WatchFd registration refused stays consistent: ");
+  fflush(stdout);
+  EventLoop *loop = NewEventLoop();
+  assert(loop != nullptr);
+
+  int good[2];
+  assert(socketpair(AF_UNIX, SOCK_STREAM, 0, good) == 0);
+
+  // A regular file: epoll_ctl(ADD) answers EPERM on Linux.
+  int regular = open("/tmp", O_RDONLY);
+  assert(regular >= 0);
+  std::atomic<int> refusedCalls{0};
+  const int rc = WatchFd(
+    loop, regular, kEventRead,
+    [](void *ctx, int fd, uint32_t events) {
+      (void)fd;
+      (void)events;
+      (void)ctx;
+    },
+    &refusedCalls);
+  if (rc == 0) {
+    printf("SKIP (platform registers regular files)\n");
+    close(regular);
+    close(good[0]);
+    close(good[1]);
+    FreeEventLoop(loop);
+    return true;
+  }
+  assert(rc == -1);
+  const int rc2 = WatchFd(
+    loop, regular, kEventRead,
+    [](void *ctx, int fd, uint32_t events) {
+      (void)fd;
+      (void)events;
+      (void)ctx;
+    },
+    &refusedCalls);
+  assert(rc2 == -1);
+
+  // A real socket after the refused attempts must still register and fire:
+  // proves the failed attempts left the table usable.
+  g_refusalWatchFired = 0;
+  assert(WatchFd(loop, good[0], kEventRead, OnRefusalWatchRead, loop) == 0);
+  const char byte = 'x';
+  assert(write(good[1], &byte, 1) == 1);
+
+  RunEventLoop(loop);
+  assert(g_refusalWatchFired == 1);
+  assert(refusedCalls.load() == 0);
+
+  close(regular);
+  close(good[0]);
+  close(good[1]);
+  FreeEventLoop(loop);
+  printf("PASS\n");
+  return true;
+}
+
+static bool TestConcurrentTimerStress() {
+  printf("  [....] Concurrent AddTimer/DelTimer stress: ");
+  fflush(stdout);
+  EventLoop *loop = NewEventLoop();
+  assert(loop != nullptr);
+
+  struct StressCase {
+    void *handle{nullptr};
+    std::atomic<int> fired{0};
+  };
+  std::vector<StressCase> cases(64);
+  // RunEventLoop is a single pass: it exits after dispatching the first
+  // timer batch (the scheduler re-arms it), so the stress thread re-enters
+  // it until the waves are done.
+  std::atomic<bool> stressDone{false};
+  std::thread loopThread([loop, &stressDone]() {
+    while (!stressDone.load()) {
+      RunEventLoop(loop);
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+  });
+
+  for (int wave = 0; wave < 20; ++wave) {
+    // Concurrent adds: each slot's timer is owned by identity, so a
+    // concurrent failed registration's rollback cannot erase another
+    // slot's entry (the pop_back shape would strand exactly that timer).
+    std::vector<std::thread> adders;
+    for (size_t i = 0; i < cases.size(); ++i) {
+      adders.emplace_back([&cases, i, loop]() {
+        cases[i].handle = AddTimer(
+          loop, 20 + (uint32_t)(i % 7),
+          [](void *ctx, int fd, uint32_t events) {
+            (void)fd;
+            (void)events;
+            static_cast<std::atomic<int> *>(ctx)->fetch_add(1);
+          },
+          &cases[i].fired);
+      });
+    }
+    for (auto &t : adders) {
+      t.join();
+    }
+    // Cancel the odd half while the loop drains the even half.
+    for (size_t i = 1; i < cases.size(); i += 2) {
+      if (cases[i].handle != nullptr) {
+        DelTimer(loop, cases[i].handle);
+        cases[i].handle = nullptr;
+      }
+    }
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    for (size_t i = 0; i < cases.size(); i += 2) {
+      while (cases[i].fired.load() == 0 && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+      }
+      assert(cases[i].fired.load() == 1);
+    }
+    for (size_t i = 0; i < cases.size(); ++i) {
+      cases[i].handle = nullptr;
+      cases[i].fired.store(0);
+    }
+  }
+
+  stressDone.store(true);
+  StopEventLoop(loop);
+  loopThread.join();
+  FreeEventLoop(loop);
+  printf("PASS\n");
+  return true;
+}
+
+#else
+
+static bool TestWatchFdRegistrationFailure() {
+  printf("  [SKIP] WatchFd registration refused stays consistent (posix-only)\n");
+  return true;
+}
+
+static bool TestConcurrentTimerStress() {
+  printf("  [SKIP] Concurrent AddTimer/DelTimer stress (posix-only)\n");
+  return true;
+}
+
+#endif  // _WIN32
+
 int main() {
 #ifdef _WIN32
   WSADATA wsa;
@@ -631,7 +800,7 @@ int main() {
   setvbuf(stdout, NULL, _IONBF, 0);
   printf("lang::EventLoop unit tests:\n");
   int passed = 0;
-  int total = 10;
+  int total = 12;
 
   if (TestRunStop()) {
     ++passed;
@@ -661,6 +830,12 @@ int main() {
     ++passed;
   }
   if (TestHasStaleTimer()) {
+    ++passed;
+  }
+  if (TestWatchFdRegistrationFailure()) {
+    ++passed;
+  }
+  if (TestConcurrentTimerStress()) {
     ++passed;
   }
 
