@@ -38,7 +38,14 @@ typedef SOCKET sock_t;
 #define FROM_SOCK(s) (s)
 #define TO_SOCK(fd) (fd)
 #define SOCK_CLOSE(fd) close(fd)
+// Linux has no SO_NOSIGPIPE; MSG_NOSIGNAL on each send is the per-call
+// equivalent. Without it, a write after the peer sent RST raises SIGPIPE
+// and kills the whole process.
+#ifdef __linux__
+#define SOCK_WRITE(fd, buf, len) send(fd, (buf), (size_t)(len), MSG_NOSIGNAL)
+#else
 #define SOCK_WRITE(fd, buf, len) write(fd, (buf), (size_t)(len))
+#endif
 #define SOCK_READ(fd, buf, len) read(fd, (buf), (size_t)(len))
 #define SOCK_ERRNO errno
 #define IS_EAGAIN(e) ((e) == EAGAIN || (e) == EWOULDBLOCK)
@@ -458,7 +465,13 @@ int SocketUdpSendto(int fd, const char *data, int len, const char *host, int por
     return -2;
   }
 
+#ifdef __linux__
+  // Same SIGPIPE discipline as SOCK_WRITE: datagram sends must not raise
+  // SIGPIPE either (Linux lacks SO_NOSIGPIPE).
+  return (int)sendto(TO_SOCK(fd), data, (size_t)len, MSG_NOSIGNAL, (struct sockaddr *)&addr, sizeof(addr));
+#else
   return (int)sendto(TO_SOCK(fd), data, (size_t)len, 0, (struct sockaddr *)&addr, sizeof(addr));
+#endif
 }
 
 void RawUdpClose(int fd) {

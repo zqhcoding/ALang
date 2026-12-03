@@ -7655,7 +7655,7 @@ fs 模块中接收路径参数的函数（除 `fs.realpath` 外）自动应用�
 - 参数数量不符一律抛 `TypeError`
 - 数值参数会把 `int` 自动转成 `float`，但 `bool` 不算作 `int`（`bool` 参数不能传给期望 `int` 的参数）
 - 路径参数必须是 `str`，不接受 `bytes`
-- 数值溢出不做检测（端口参数超出 int32 范围时会被直接截断，不抛 `OverflowError`）
+- 端口参数超出 `[0, 65535]` 一律抛 `TypeError`（不做截断，也不抛 `OverflowError`）；连接与数据报目标（`tcpConnect`/`udpSendTo`）还要求非 0，bind 形态（`tcpListen`/`udpBind`）的 `0` 表示临时端口
 
 跨平台一致性
 
@@ -8148,8 +8148,8 @@ c = co BadResolve()
 
 | 参数 | 类型 | 必填 | 说明 |
 |---|---|---|---|
-| `host` | str | 是 | 绑定地址（如 `"0.0.0.0"`/`"127.0.0.1"`）；解析失败回退 `INADDR_ANY` |
-| `port` | int | 是 | TCP 端口（1-65535） |
+| `host` | str | 是 | 绑定地址（如 `"0.0.0.0"`/`"127.0.0.1"`）；解析失败抛 `DnsError`，不回退 `INADDR_ANY` |
+| `port` | int | 是 | TCP 端口（`0` 为临时端口，1-65535） |
 | `manual` | bool | 否 | `true` 关闭内置回显服务，改为手动 accept 模式（连接排队等待 `tcpAccept`）；缺省 `false` |
 
 返回值：`obj` — 监听句柄容器对象（内部持有原生监听套接字；`type(h).name == "dict"`）。关闭监听使用 `socket.udpClose(handle)`。句柄无 GC finalizer：丢弃句柄不影响监听（fire-and-forget，见「句柄生命周期」）；由显式关闭或 VM 关停时的退出清理释放。
@@ -8266,7 +8266,7 @@ socket.udpClose(srv)
 | 参数 | 类型 | 必填 | 默认值 | 说明 |
 |---|---|---|---|---|
 | `host` | str | 是 | — | 远端主机名或 IPv4 |
-| `port` | int | 是 | — | 远端端口 |
+| `port` | int | 是 | — | 远端端口（1-65535，`0` 抛 `TypeError`） |
 | `timeout` | num | 否 | `void`（系统默认） | 连接超时秒数 |
 
 返回值：`obj` — 连接对象（含 `__ctx__` 内部指针，不可直接访问；通过 `socket.tcpSend`/`tcpRecv` 等使用）
@@ -8472,7 +8472,7 @@ socket.udpClose(srv)
 
 | 异常 | 触发条件 | errno |
 |---|---|---|
-| `TypeError` | 参数类型不匹配 | — |
+| `TypeError` | 参数类型不匹配；`port` 超出 `[0, 65535]` | — |
 | `OSError` | `bind` 失败（端口占用） | EADDRINUSE |
 | `PermissionError` | `bind` 到特权端口且无权限 | EACCES |
 

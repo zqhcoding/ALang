@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstdint>
 #include <cerrno>
+#include <string>
 #ifdef _WIN32
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -21,7 +22,14 @@ typedef int socklen_t;
 #include <arpa/inet.h>
 #include <unistd.h>
 #define SOCK_READ(fd, buf, len) read(fd, buf, len)
+// Linux has no SO_NOSIGPIPE; MSG_NOSIGNAL on each send is the per-call
+// equivalent (a write after an RST would otherwise raise SIGPIPE and kill
+// the whole process). The raw layer mirrors this for its own write path.
+#ifdef __linux__
+#define SOCK_WRITE(fd, buf, len) send(fd, (buf), (size_t)(len), MSG_NOSIGNAL)
+#else
 #define SOCK_WRITE(fd, buf, len) write(fd, buf, len)
+#endif
 #define SOCK_CLOSE(fd) close(fd)
 #define SOCK_RECVFROM(fd, buf, len, fl, addr, alen) recvfrom(fd, buf, len, fl, addr, alen)
 #define SOCK_GETSOCKOPT(fd, level, optname, optval, optlen) getsockopt(fd, level, optname, optval, optlen)
@@ -464,6 +472,15 @@ static SocketContext *LiveUdpHandleCtx(LangModuleApi *api, const LangSlot &slot,
   return ctx;
 }
 
+// Every socket call takes the port as an int; a value outside the 16-bit
+// range would wrap silently at the htons boundary (70000 dials 4464), so the
+// adapter validates before any syscall. Connects and datagram targets require
+// a concrete port within [1, 65535]; the bind forms (tcpListen/udpBind)
+// additionally accept 0, the established ephemeral-bind contract.
+static bool SocketPortValid(int port) { return port >= 1 && port <= 65535; }
+
+static bool SocketBindPortValid(int port) { return port >= 0 && port <= 65535; }
+
 LangSlot SocketTcpConnect(LangModuleApi *api, LangSlot *args, int argc) {
   SocketContext *ctx = static_cast<SocketContext *>(api->resumeContext);
   if (ctx != nullptr) {
@@ -503,6 +520,10 @@ LangSlot SocketTcpConnect(LangModuleApi *api, LangSlot *args, int argc) {
 
   const char *host = args[0].value.strVal;
   int port = (int)args[1].value.intVal;
+  if (!SocketPortValid(port)) {
+    api->ThrowTypedError(api, "TypeError", "tcpConnect port must be within [1, 65535]");
+    return api->MakeVoid();
+  }
   double timeoutSec = 0.0;
   if (argc >= 3 && args[2].type != LANG_SLOT_VOID) {
     if (args[2].type != LANG_SLOT_INT && args[2].type != LANG_SLOT_FLOAT) {
@@ -1246,15 +1267,16 @@ LangSlot SocketTcpClose(LangModuleApi *api, LangSlot *args, int argc) {
       RawTcpClose(fd);
       ctx->handle = nullptr;
     }
-    // A recv parked on this ctx just lost both wake sources (watcher +
-    // timer): stage the closed marker, then wake it context-keyed or it
-    // parks forever. The registry scan is frame-pointer-free (a cached
+    // A recv (tcpRecv, op==2), an accept (op==3), or a byte recv
+    // (tcpRecvBytes, op==5) parked on this ctx just lost both wake sources
+    // (watcher + timer): stage the closed marker, then wake it context-keyed
+    // or it parks forever. The registry scan is frame-pointer-free (a cached
     // frame pointer has no lifetime guarantee once the recv resumed and its
     // coroutine completed - a concurrent sweep frees the frame); a park the
     // scan misses (registration race) observes the marker via its own
-    // post-park check. The recv's park reference outlives the release below
-    // for the in-flight resume.
-    if (ctx->op == 2 || ctx->op == 3) {
+    // post-park check. The park reference outlives the release below for the
+    // in-flight resume.
+    if (ctx->op == 2 || ctx->op == 3 || ctx->op == 5) {
       ctx->cancelled = 1;
       ctx->recvArmed = 0;
       ctx->firstErrcode = kSockErrClosed;
@@ -1272,34 +1294,126 @@ LangSlot SocketTcpClose(LangModuleApi *api, LangSlot *args, int argc) {
 
 // Echo handler for listener-accepted connections (tcpListen runs a minimal
 // accept-and-echo service; richer servers use the http module). ctxVoid is
-// the LangModuleApi handle (a VM-owned pointer that outlives every watcher):
-// registering the LISTENER's SocketContext here instead made the handler
-// dereference freed memory whenever the listener was closed while accepted
-// connections were still armed (TearDownListenerCtx frees the listener ctx
-// but client fd watchers stay registered until their fd closes). Without
-// the unwatch-before-close discipline below, closed client fds would also
-// leave stale watcher entries behind; the kernel reuses the fd number for a
-// later connection and the stale entry's callback/ctx pair dispatches
-// against the new owner (freed-ctx callbacks under M:N close races).
-static void OnClientReadEvent(void *ctxVoid, int fd, uint32_t events) {
-  (void)events;
-  LangModuleApi *api = static_cast<LangModuleApi *>(ctxVoid);
-  char buf[4096];
-  int n = (int)SOCK_READ(fd, buf, sizeof(buf));
-  if (n > 0) {
-    int written = (int)SOCK_WRITE(fd, buf, (size_t)n);
-    if (written < 0) {
-      if (api != nullptr) {
-        api->UnwatchFd(fd);
-      }
-      SOCK_CLOSE(fd);
+// the per-connection echo session: registering the LISTENER's SocketContext
+// here instead made the handler dereference freed memory whenever the
+// listener was closed while accepted connections were still armed
+// (TearDownListenerCtx frees the listener ctx but client fd watchers stay
+// registered until their fd closes). Without the unwatch-before-close
+// discipline below, closed client fds would also leave stale watcher entries
+// behind; the kernel reuses the fd number for a later connection and the
+// stale entry's callback/ctx pair dispatches against the new owner
+// (freed-ctx callbacks under M:N close races).
+//
+// Each session buffers the unsent tail of every read: a short write or an
+// EAGAIN (send buffer full) is transient, not fatal - the watcher flips to
+// WRITE readiness and the tail flushes before the connection returns to
+// READ. Dropping the tail or closing on EAGAIN lost bytes under load
+// (SPEC promises a byte-faithful echo). While a tail is pending the watcher
+// stays armed for READ as well: pausing reads during backpressure would
+// stall the whole connection once the kernel buffers fill (the peer's sends
+// would never complete, so nothing drains). Reading is capped while a tail
+// is pending so a client that never reads cannot grow the buffer unboundedly.
+// Sessions live only on the event loop thread (accept, read, write, and
+// their closes all dispatch there), so no locking is needed.
+struct EchoSession {
+  int fd;
+  LangModuleApi *api;
+  std::string pending;
+  bool closeAfterFlush{false};
+};
+
+static const size_t kEchoReadCapWhilePending = 256 * 1024;
+
+static void OnEchoEvent(void *ctxVoid, int fd, uint32_t events);
+
+static void EchoSessionClose(EchoSession *s) {
+  s->api->UnwatchFd(s->fd);
+  SOCK_CLOSE(s->fd);
+  delete s;
+}
+
+// Re-arm the watcher for the session's current state: READ when idle, READ +
+// WRITE while a tail is pending (keep draining the peer during backpressure),
+// WRITE only after the peer hung up (flush the tail, then close).
+static void EchoSessionRearm(EchoSession *s) {
+  if (s->closeAfterFlush) {
+    if (s->pending.empty()) {
+      EchoSessionClose(s);
+      return;
     }
-  } else {
-    if (api != nullptr) {
-      api->UnwatchFd(fd);
-    }
-    SOCK_CLOSE(fd);
+    s->api->WatchFd(s->fd, LANG_EVENT_WRITE, OnEchoEvent, s);
+    return;
   }
+  uint32_t mask = s->pending.empty() ? LANG_EVENT_READ : (uint32_t)(LANG_EVENT_READ | LANG_EVENT_WRITE);
+  s->api->WatchFd(s->fd, mask, OnEchoEvent, s);
+}
+
+static void OnEchoEvent(void *ctxVoid, int fd, uint32_t events) {
+  auto *s = static_cast<EchoSession *>(ctxVoid);
+  if (s == nullptr || s->fd != fd) {
+    return;
+  }
+  if ((events & (uint32_t)LANG_EVENT_READ) != 0 && !s->closeAfterFlush) {
+    char buf[4096];
+    bool fatal = false;
+    while (true) {
+      int n = (int)SOCK_READ(fd, buf, sizeof(buf));
+      if (n > 0) {
+        s->pending.append(buf, (size_t)n);
+        if (s->pending.size() >= kEchoReadCapWhilePending) {
+          break;  // backpressure cap: flush first, the watcher re-fires
+        }
+        continue;
+      }
+      if (n == 0) {
+        s->closeAfterFlush = true;  // peer hung up: flush the tail, then close
+        break;
+      }
+#ifdef _WIN32
+      int err = WSAGetLastError();
+      if (err == WSAEWOULDBLOCK || err == WSAEINPROGRESS || err == WSAEINTR) {
+        break;
+      }
+#else
+      int err = errno;
+      if (err == EAGAIN || err == EWOULDBLOCK || err == EINTR) {
+        break;
+      }
+#endif
+      fatal = true;
+      break;
+    }
+    if (fatal) {
+      EchoSessionClose(s);
+      return;
+    }
+  }
+  if ((events & (uint32_t)LANG_EVENT_WRITE) != 0) {
+    while (!s->pending.empty()) {
+      int w = (int)SOCK_WRITE(s->fd, s->pending.data(), s->pending.size());
+      if (w > 0) {
+        s->pending.erase(0, (size_t)w);
+        continue;
+      }
+      if (w < 0) {
+#ifdef _WIN32
+        int err = WSAGetLastError();
+        if (err != WSAEWOULDBLOCK && err != WSAEINPROGRESS && err != WSAEINTR) {
+          EchoSessionClose(s);
+          return;
+        }
+#else
+        int err = errno;
+        if (err != EAGAIN && err != EWOULDBLOCK && err != EINTR) {
+          EchoSessionClose(s);
+          return;
+        }
+#endif
+      }
+      break;  // send buffer full: the rearm below keeps the watcher armed
+    }
+  }
+  EchoSessionRearm(s);
 }
 
 static void OnTcpAcceptEvent(void *ctxVoid, int listenFd, uint32_t events) {
@@ -1344,13 +1458,15 @@ static void OnTcpAcceptEvent(void *ctxVoid, int listenFd, uint32_t events) {
     return;
   }
 
-  // Echo mode (manualAccept == 0): the client watcher carries the api handle,
-  // NOT the listener context: the listener ctx dies with udpClose while
-  // accepted connections keep echoing, so any listener-owned pointer here
-  // would dangle.
-  int ret = api->WatchFd(clientFd, LANG_EVENT_READ, OnClientReadEvent, api);
+  // Echo mode (manualAccept == 0): the client watcher carries a per-connection
+  // echo session (fd + pending tail), NOT the listener context: the listener
+  // ctx dies with udpClose while accepted connections keep echoing, so any
+  // listener-owned pointer here would dangle.
+  auto *session = new EchoSession{clientFd, api, std::string(), false};
+  int ret = api->WatchFd(clientFd, LANG_EVENT_READ, OnEchoEvent, session);
   if (ret != 0) {
     SOCK_CLOSE(clientFd);
+    delete session;
   }
 }
 
@@ -1362,6 +1478,10 @@ LangSlot SocketTcpListen(LangModuleApi *api, LangSlot *args, int argc) {
 
   const char *host = args[0].value.strVal;
   int port = (int)args[1].value.intVal;
+  if (!SocketBindPortValid(port)) {
+    api->ThrowTypedError(api, "TypeError", "tcpListen port must be within [0, 65535]");
+    return api->MakeVoid();
+  }
 
   int manual = 0;
   if (argc >= 3 && args[2].type != LANG_SLOT_VOID) {
@@ -1690,6 +1810,10 @@ LangSlot SocketUdpBind(LangModuleApi *api, LangSlot *args, int argc) {
 
   const char *host = args[0].value.strVal;
   int port = (int)args[1].value.intVal;
+  if (!SocketBindPortValid(port)) {
+    api->ThrowTypedError(api, "TypeError", "udpBind port must be within [0, 65535]");
+    return api->MakeVoid();
+  }
 
   SocketContext *ctx = SocketContextNew();
   ctx->langCoro = nullptr;
@@ -1751,6 +1875,10 @@ LangSlot SocketUdpSendto(LangModuleApi *api, LangSlot *args, int argc) {
   int len = (int)strlen(data);
   const char *host = args[2].value.strVal;
   int port = (int)args[3].value.intVal;
+  if (!SocketPortValid(port)) {
+    api->ThrowTypedError(api, "TypeError", "udpSendTo port must be within [1, 65535]");
+    return api->MakeVoid();
+  }
 
   int fd = static_cast<int>(reinterpret_cast<intptr_t>(ctx->handle));
   // A hostname target resolves inline (getaddrinfo can block for seconds on
@@ -1945,12 +2073,14 @@ LangSlot SocketUdpClose(LangModuleApi *api, LangSlot *args, int argc) {
     RawUdpClose(fd);
     ctx->handle = nullptr;
   }
-  // A recvfrom parked on this ctx just lost both wake sources: stage the
+  // A recv parked on this ctx just lost both wake sources: stage the
   // closed marker, then wake context-keyed (same contract as tcpClose - no
   // raw frame pointer, see there). op==4 is a tcpAccept parked on a manual
   // listener: same wake contract, and the queued connections die with the
-  // listener fd (nothing can consume them after teardown).
-  if (ctx->op == 2 || ctx->op == 3 || ctx->op == 4) {
+  // listener fd (nothing can consume them after teardown). op==5
+  // (tcpRecvBytes) parked on the same container shape gets the identical
+  // wake: without it a cross-coroutine udpClose parks that waiter forever.
+  if (ctx->op == 2 || ctx->op == 3 || ctx->op == 4 || ctx->op == 5) {
     ctx->cancelled = 1;
     ctx->recvArmed = 0;
     ctx->firstErrcode = kSockErrClosed;
