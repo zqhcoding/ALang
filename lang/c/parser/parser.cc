@@ -560,6 +560,20 @@ ExprPtr Parser::ParseAttribute(ExprPtr entity) {
     RemoveToken();  // .
     ExprPtr id = ParseIdentifier();
     if (id == nullptr) {
+      if (errorRecovery_) {
+        // Editor parse: a document under edit is full of dangling member
+        // accesses (`return this.` mid-typing). Keep the parse alive so the
+        // enclosing scopes keep their row spans: return the entity
+        // unchanged, record the diagnostic the compile path would raise as
+        // a fatal, and let the next token start the next statement.
+        TokenConstPtr tok = Finish() ? PreviousToken() : CurrentToken();
+        if (tok != nullptr) {
+          int len = (tok->columnEnd > tok->columnStart) ? (tok->columnEnd - tok->columnStart) : 1;
+          frontend::RecordFrontendDiag(filename(), tok->lineStart, tok->columnStart, len,
+                                       "expected identifier after '.'");
+        }
+        break;
+      }
       // The '.' head is committed: silently accepting made the parser
       // re-report the same error, compile the partial attribute chain and
       // run it (undefined-symbol noise at runtime, and the broken module
