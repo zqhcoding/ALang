@@ -748,11 +748,16 @@ LangSlot PtyRead(LangModuleApi *api, LangSlot *args, int argc) {
         if (ret > 0) {
           ssize_t n = read(pc->masterFd, buf, sizeof(buf) - 1);
           if (n > 0) {
-            // Length-preserving copy: the NUL judgment happens on the VM
-            // thread at resume, where the typed error can be thrown.
-            pc->resultStr = static_cast<char *>(malloc(static_cast<size_t>(n)));
+            // Length-preserving copy WITH a terminator: the NUL judgment
+            // happens on the VM thread at resume (memchr over resultStrLen,
+            // which excludes the terminator), and the string result is
+            // staged through MakeString, whose strlen must land exactly on
+            // the terminator - an unterminated buffer would read past the
+            // allocation and glue heap bytes onto the capture.
+            pc->resultStr = static_cast<char *>(malloc(static_cast<size_t>(n) + 1));
             if (pc->resultStr != nullptr) {
               memcpy(pc->resultStr, buf, static_cast<size_t>(n));
+              pc->resultStr[n] = '\0';
               pc->resultStrLen = static_cast<int>(n);
             }
           }

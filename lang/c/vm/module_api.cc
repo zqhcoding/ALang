@@ -647,6 +647,12 @@ static LangSlot ApiMakeString(const char *str) {
   // orphan-MakeString leak class: slots used only as intermediates (e.g. module
   // init paths) or as ThrowTypedErrorEx extension attributes never reach a
   // converting sink and previously leaked their strdup.
+  // A fresh allocation can land on an address an earlier buffer freed in this
+  // call scope; the freed-guard set still names the OLD buffer there, so the
+  // guard must reset for the new owner - otherwise the new buffer's consuming
+  // release sees the stale entry, skips the free, and every recycled-address
+  // Make* result leaks (the json parse-churn growth).
+  s_freedLangResources.erase(result.value.strVal);
   s_langSlotOwnedStrings.insert(result.value.strVal);
   return result;
 }
@@ -664,7 +670,10 @@ static LangSlot ApiMakeBytes(LangModuleApi *api, const char *data, size_t len) {
   // call-scope tracking set so consumption (conversion to a VM slot) or the
   // end-of-call sweep frees it. ConvertLangSlotToVmSlot's BYTES case inserts
   // the pointer into s_freedLangResources, which keeps the sweep from
-  // double-freeing buffers that were already converted.
+  // double-freeing buffers that were already converted. A recycled address
+  // carries a stale guard entry for the old buffer - reset it (same reason
+  // as the ApiMakeString arm).
+  s_freedLangResources.erase(result.value.ptrVal);
   s_langSlotOwnedStrings.insert(result.value.ptrVal);
   return result;
 }
