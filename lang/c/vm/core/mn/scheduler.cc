@@ -873,6 +873,20 @@ void VM::EnqueueRunnable(HeapFrame *hf) {
   }
 }
 
+std::string VM::FormatUnobservedFaultLine(const HeapFrame *hf) const {
+  const std::string &fname = !hf->faultFilename.empty() ? hf->faultFilename : filename();
+  const std::string &cls = !hf->faultClassName.empty() ? hf->faultClassName : "RuntimeError";
+  // Same line<=0 convention as ReportError: a position-less fault (e.g. the
+  // honest-cancel DONE conversion records faultLineno = 0) prints
+  // "file: class: message" - a bare "file:0:0:" would dress the missing
+  // position up as coordinates.
+  if (hf->faultLineno <= 0) {
+    return fname + ": " + cls + ": " + hf->faultMessage + "\n";
+  }
+  return fname + ":" + std::to_string(hf->faultLineno) + ":" + std::to_string(hf->faultColStart) + ": " + cls + ": " +
+         hf->faultMessage + "\n";
+}
+
 void VM::MarkUnobservedFault(HeapFrame *hf) {
   // Idempotent + race-free: the same fault is classified on several
   // completion paths (the slice-end pump-contain classify and the unified
@@ -914,10 +928,7 @@ void VM::MarkUnobservedFault(HeapFrame *hf) {
   // format so the fault site is visible immediately, whether the process
   // later recovers (an observer registers and consumes the fault) or aborts.
   {
-    const std::string &fname = !hf->faultFilename.empty() ? hf->faultFilename : filename();
-    const std::string &cls = !hf->faultClassName.empty() ? hf->faultClassName : "RuntimeError";
-    std::fprintf(stderr, "%s:%lld:%d: %s: %s\n", fname.c_str(), static_cast<long long>(hf->faultLineno),
-                 hf->faultColStart, cls.c_str(), hf->faultMessage.c_str());
+    std::fprintf(stderr, "%s", FormatUnobservedFaultLine(hf).c_str());
     std::fflush(stderr);
   }
 }
