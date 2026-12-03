@@ -202,6 +202,13 @@
 1. **Windows pty（ConPTY）全场景自闭环验证与修复**：下游应用反馈 Windows 下 pty 模块大量异常与功能不全。要求以 ALang 自身驱动 pty 模块做全场景功能验证（pty 覆盖缺口 15 项：bytes 写、超时边界、HUP 忽略子进程、rows/cols 校验、UTF-8 跨块拆断等，对应票据 #398 与 P6 覆盖矩阵），修复全部已知与潜在问题；macOS 侧保证编译通过，Windows 行为待实机验证批次确认。
 2. **tests 存量基线失败修复**：`ut/unobserved_fault_format`（编译错）、`ut/cli`、`ut/resume_free`、`gc/mem_suite`（监控器 UTF-8 读取崩溃）4 例在基线 HEAD 即失败，须修复；同时甄别 `lsp/test_lsp_completion`、`sys/test_sfx_app_tag`、`ut/http_serve` 属存量或合入附带。
 
+### 新增任务 2 甄别与修复记录（2026-12-03 复核）
+
+- 四例基线失败在当前 HEAD 全部通过（所涉修复此前批次已落库）：`ut/unobserved_fault_format`、`ut/cli`、`ut/resume_free`、`gc/mem_suite`（监控器全量 78 例通过，UTF-8 读取崩溃未复现）。
+- `lsp/test_lsp_completion`：合入附带。`411e2408` 的悬空成员访问硬错误在 lsp 恢复模式下丢弃整条语句，包围 class/function 行区间塌缩，`this.` 补全退化为全局列表。修复：`ParseAttribute` 在 recovery 模式记录同文案非致命诊断并保持语句可解析（编译路径不变），票据 `reviews/issues/issue_429_lsp_dangling_member_access_recovery_20261203.md`。
+- `ut/http_serve`：合入附带。`HttpHvRespondRequest` 增加 contentType 参数后 UT 未同步；UT 链接 http_hv.cc 需 openssl 头与库，tests/run.sh 增加 `$OPENSSL_INC`/`$OPENSSL_LIB` 运行时探测（pkg-config 及常见 keg 前缀），不落机器路径。修复提交 `3c84ee21`。
+- `sys/test_sfx_app_tag`：当前 HEAD 通过（3 轮），非存量失败。
+
 ### 剩余队列
 
 P3 #392–#398（事件循环注册、协程配额、生成器并发、time.sleep 长秒、数据竞争、spawn fd、pty 家族，其中 pty 任务并入上面新增任务 1）→ P4 #399–#401 → P2 #402–#411 → P5 #412–#417 → 存量基线失败（新增任务 2，可与各批穿插）→ P6 覆盖矩阵 → 三平台全量收尾（远端 Linux 验证因网络恢复情况另行安排增量同步）。
