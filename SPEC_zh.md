@@ -9107,7 +9107,7 @@ import math
 | 特殊 | `math.erfc(x)` | `(num) -> float` | 互补误差函数（`1 - erf(x)`） |
 | 特殊 | `math.tgamma(x)` | `(num) -> float` | Gamma 函数 |
 | 特殊 | `math.lgamma(x)` | `(num) -> float` | Gamma 函数的自然对数 |
-| 随机 | `math.seed(n)` | `(int) -> void` | 用 `n` 初始化 mt19937 随机数生成器，使后续 `random()` 的序列可复现 |
+| 随机 | `math.seed(n)` | `(int) -> void` | 用 `n` 初始化调用线程的 mt19937 实例，使该线程后续 `random()` 的序列可复现（生成器为每线程实例；并行下不同线程各自独立） |
 
 ---
 
