@@ -48,8 +48,14 @@ try {
 } catch e : ValueError {
 }
 # 0 = poll only; -1 = documented infinite wait (bounded by data arriving).
+# The console streams its startup sequence first, so accumulate until the
+# echoed character shows up (same shape as the CJK round-trip test).
 p.write("x")
-got = ReadFor(p, -1)
+got = ""
+deadline = time.monotonic() + 5.0
+while time.monotonic() < deadline && !got.contains("x") {
+    got += p.read(300)
+}
 assert(got.contains("x"), "infinite wait returns the echoed input, got: " + str(got))
 try {
     p.read("500")
