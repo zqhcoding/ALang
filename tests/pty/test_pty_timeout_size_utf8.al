@@ -199,12 +199,12 @@ if !isWindows() {
     assert(code == 7, "Windows wait returns the exit code, got: " + str(code))
     assert(p8.pid() == -1, "reaped child reports pid -1, got: " + str(p8.pid()))
     assert(p8.read(200).contains("abc"), "drained output readable after wait")
-    # A live child killed via kill() is reaped by wait with the terminate
-    # exit code; the reap stays one-shot.
+    # kill() reaps the child itself and clears the pid (one-shot disposal
+    # on both consoles), so the follow-up wait reports the already-reaped
+    # shape: -1, twice.
     p9 = pty.spawn(["cmd.exe"], 30, 100)
     p9.kill()
-    code9 = p9.wait()
-    assert(code9 != -1, "killed child wait returns the terminate code, got: " + str(code9))
-    assert(p9.wait() == -1, "second wait returns -1 after the one-shot reap")
+    assert(p9.wait() == -1, "wait after kill reports the reaped shape")
+    assert(p9.wait() == -1, "second wait still reports the reaped shape")
 }
 print("PASS pty timeout/size/utf8/wait family")
