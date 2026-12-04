@@ -42,9 +42,10 @@ ok = false
 try {
     array.linspace(0, 1, -1)
 } catch e {
-    ok = type(e).name == "TypeError"
+    # SPEC tables num < 1 as ValueError (the type mismatch stays TypeError)
+    ok = type(e).name == "ValueError"
 }
-assert(ok, "linspace(num=-1) must raise TypeError")
+assert(ok, "linspace(num=-1) must raise ValueError")
 
 # item: valid linspace still works (returns an NdArray object)
 ok = true

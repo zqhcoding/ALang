@@ -377,7 +377,13 @@ static bool DimProductOutOfRange(int64_t a, int64_t b) {
 // Module-level constructors
 // ============================================================
 LangSlot ArrayNdarray(LangModuleApi *api, LangSlot *args, int argc) {
-  if (argc < 1) {
+  if (argc != 1 || args[0].type != LANG_SLOT_OBJECT) {
+    return FailType(api, "array.ndarray expects a list argument");
+  }
+  // Dicts and sets iterated zero elements through the list iterator and
+  // surfaced as "empty list" ValueErrors; require a real list (SPEC: the
+  // argument type itself is a TypeError).
+  if (api->GetContainerKind != nullptr && api->GetContainerKind(api, args[0].value.objVal) != 1) {
     return FailType(api, "array.ndarray expects a list argument");
   }
   std::string err;
@@ -575,8 +581,11 @@ LangSlot ArrayLinspace(LangModuleApi *api, LangSlot *args, int argc) {
   double stop = args[1].type == LANG_SLOT_INT ? static_cast<double>(args[1].value.intVal) : args[1].value.floatVal;
   int64_t num = 50;
   if (argc >= 3) {
-    if (args[2].type != LANG_SLOT_INT || args[2].value.intVal <= 0) {
+    if (args[2].type != LANG_SLOT_INT) {
       return FailType(api, "linspace: count must be a positive int");
+    }
+    if (args[2].value.intVal <= 0) {
+      return FailValue(api, "linspace: count must be a positive int");
     }
     num = args[2].value.intVal;
   }
@@ -682,19 +691,35 @@ LangSlot ArrayFull(LangModuleApi *api, LangSlot *args, int argc) {
     delete out;
     return FailType(api, "full: shape must be int or list");
   }
-  // Read dims from list
-  std::vector<int64_t> dims;
+  if (api->GetContainerKind != nullptr && api->GetContainerKind(api, args[0].value.objVal) != 1) {
+    // Dicts and sets iterated zero elements and silently degraded to 1D.
+    delete out;
+    return FailType(api, "full: shape must be int or list");
+  }
+  // Read dims from list; a non-int element is a TypeError (a silent drop
+  // turned full([2.5, 3], v) into a length-3 1D array).
+  struct ShapeCtx {
+    std::vector<int64_t> dims;
+    bool bad;
+  } sc{{}, false};
   api->ListIter(
     api, &args[0],
     [](LangModuleApi *api2, LangSlot *elem, void *userCtx) {
       (void)api2;
-      auto *d = static_cast<std::vector<int64_t> *>(userCtx);
+      auto *c = static_cast<ShapeCtx *>(userCtx);
       if (elem->type == LANG_SLOT_INT) {
-        d->push_back(elem->value.intVal);
+        c->dims.push_back(elem->value.intVal);
+      } else {
+        c->bad = true;
       }
       return 0;
     },
-    &dims);
+    &sc);
+  if (sc.bad) {
+    delete out;
+    return FailType(api, "full: shape elements must be ints");
+  }
+  std::vector<int64_t> &dims = sc.dims;
   if (dims.size() == 1 && dims[0] > 0) {
     if (dims[0] > kArrayMaxElements) {
       delete out;
@@ -810,9 +835,8 @@ static LangSlot DoMatmul(LangModuleApi *api, const NdArray *a, const NdArray *b,
     for (size_t i = 0; i < m; i++) {
       for (size_t k = 0; k < n; k++) {
         double av = a->data[i * n + k];
-        if (av == 0.0) {
-          continue;
-        }
+        // No zero skip: 0 * NaN/inf is NaN per IEEE and numpy semantics, and
+        // skipping the zero factor silently produced 0 for those rows.
         for (size_t j = 0; j < p; j++) {
           out->data[i * p + j] += av * b->data[k * p + j];
         }
@@ -915,10 +939,15 @@ LangSlot NdArrayReshape(LangModuleApi *api, LangSlot *args, int argc) {
     return FailType(api, "reshape called on invalid ndarray");
   }
   int64_t r = -1, c = -1;
-  if (argc >= 1 && !TryGetInt(args, argc, 0, &r)) {
+  if (argc != 2) {
+    // SPEC's reshape takes both dimensions; a single-arg form silently
+    // inferred the column count.
+    return FailType(api, "reshape requires exactly two dimensions (r, c)");
+  }
+  if (!TryGetInt(args, argc, 0, &r)) {
     return FailType(api, "reshape: dimensions must be ints");
   }
-  if (argc >= 2 && !TryGetInt(args, argc, 1, &c)) {
+  if (!TryGetInt(args, argc, 1, &c)) {
     return FailType(api, "reshape: dimensions must be ints");
   }
   size_t total = self->data.size();
@@ -983,7 +1012,9 @@ LangSlot NdArrayInverse(LangModuleApi *api, LangSlot *args, int argc) {
         pivot = row;
       }
     }
-    if (best < 1e-12) {
+    if (best == 0.0) {
+      // Exact-zero pivot column: singular. A fixed 1e-12 floor misjudged
+      // legitimately invertible small-scale matrices (1e-20 scale).
       return FailArith(api, "inverse: matrix is singular");
     }
     if (pivot != col) {
@@ -1042,7 +1073,7 @@ LangSlot NdArrayDet(LangModuleApi *api, LangSlot *args, int argc) {
         pivot = row;
       }
     }
-    if (best < 1e-12) {
+    if (best == 0.0) {
       return api->MakeFloat(0.0);
     }
     if (pivot != col) {
@@ -1260,6 +1291,9 @@ LangSlot NdArrayMax(LangModuleApi *api, LangSlot *args, int argc) {
   }
   double best = self->data[0];
   for (double v : self->data) {
+    if (std::isnan(v)) {
+      return api->MakeFloat(v);  // NaN propagates (numpy semantics)
+    }
     if (v > best) {
       best = v;
     }
@@ -1276,6 +1310,9 @@ LangSlot NdArrayMin(LangModuleApi *api, LangSlot *args, int argc) {
   }
   double best = self->data[0];
   for (double v : self->data) {
+    if (std::isnan(v)) {
+      return api->MakeFloat(v);  // NaN propagates (numpy semantics)
+    }
     if (v < best) {
       best = v;
     }
@@ -1431,8 +1468,12 @@ LangSlot NdArraySet(LangModuleApi *api, LangSlot *args, int argc) {
   NdArray *self = GetSelf(api);
   // fill/set mutates the buffer: exclusive for the whole op.
   std::unique_lock<std::shared_mutex> wlock = LockWrite(self);
-  if (self == nullptr || argc < 2 || args[0].type != LANG_SLOT_INT) {
+  if (self == nullptr || args[0].type != LANG_SLOT_INT) {
     return FailType(api, "set requires (index, value)");
+  }
+  if (self->ndim == 1 && argc != 2) {
+    // A 1D set(i, j, val) silently wrote args[1] and dropped val.
+    return FailType(api, "set on a 1D array requires (index, value)");
   }
   auto toDouble = [](const LangSlot &s) {
     return s.type == LANG_SLOT_INT ? static_cast<double>(s.value.intVal) : s.value.floatVal;
