@@ -16,3 +16,15 @@
 ## 修复方向
 
 符号导入按解析目标登记真实能力；传递扫描走完整模块解析（含搜索路径）；裸调用集合补 exit.handler/terminal 词表；词法致命 exit 非 0 + 清单带 incomplete 标记；扫描用长度感知输入。守卫：五形态清单内容断言（对照运行期门控判定为超集）。
+
+## 修复记录（2026-12-04）
+
+状态：tofix，等待审计方验收。五形态全部修复，代码提交为 `c6d51cbb`。
+
+1. 符号导入：扫描按解析器的 import 头形状解析（点分、斜杠层级、别名），登记符号所属的真实模块与能力（`import os.system as run2` 正确产出 run.spawn）；`native.load` 使用真实模块 id。
+2. 传递扫描：层级导入与 stdlib 源模块沿完整搜索链解析（导入文件目录 → AL_MODULE_PATH → 解释器同目录 lib），支持子目录与 `..` 段；解析失败的 import 记为缺失不中断。
+3. 裸调用词表：补 exit.handler（registerExitHandler）与 terminal（setRawMode/feedInput/readRaw）映射，直接调用与别名调用均经 MapSymbolCall 归一。
+4. 词法致命：源文件经文件 lexer 读取，词法致命不再 exit 0——清单带 `"incomplete": true` 且进程 exit 1（rc 键控宿主不再按"无能力"放行）。
+5. NUL 截断：扫描输入走长度感知文件 lexer，与运行时对 NUL 源的同形诊断一致。
+
+验证：守卫 `tests/cli/test_capability_scan_gap_family.al`（五形态清单内容断言，对照运行期门控为超集）四轮全绿；`--only cli` 聚焦回归 8×3 全绿。
