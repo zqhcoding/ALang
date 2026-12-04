@@ -6,7 +6,10 @@ import os
 import path
 import sys
 
-assert(sys.platform != "windows", "the pty spawn gate uses a POSIX child; run on a POSIX host")
+if sys.platform == "windows" {
+    <: "SKIP: POSIX-only test (the spawn gate uses /bin/echo as the child)"
+    exit(0)
+}
 
 bin = sys.executable
 dir = path.dirName(sys.argv[0])

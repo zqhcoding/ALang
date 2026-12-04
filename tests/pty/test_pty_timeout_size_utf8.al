@@ -130,6 +130,9 @@ p4.close()
 # next read (or a readBytes call) completes it. The Windows console echoes
 # decoded characters, so there the full-sequence round-trip is asserted
 # (the byte-transparent split shape is covered by the ConPTY UT).
+if isWindows() {
+    <: "SKIP: byte-transparent split echo is POSIX-only (the Windows arm asserts the full-sequence round-trip below)"
+} else {
 p5 = pty.spawn(["cat"], 24, 80)
 p5.write(b"\xe4")
 first = ReadFor(p5, 200)
@@ -164,6 +167,7 @@ while time.monotonic() < deadline {
 assert(tail == b"\xad", "readBytes continues the stream raw, got: " + str(tail))
 p5.kill()
 p5.close()
+}
 
 # Full-sequence integrity on the character-echoing console.
 p7 = pty.spawn(["cmd.exe"], 30, 100)
