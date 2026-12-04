@@ -961,15 +961,18 @@ void VM::InstLoadSubscript(ssize_t offset) {
     // `while i < s.len { ... s[i] ... }` then cost O(n) in total instead of
     // O(n^2); random backward access still falls back to a full rescan.
     size_t bytePos;
-    size_t anchorIdx = gs->subCacheIdx;
-    size_t anchorOff = gs->subCacheOff;
-    if (anchorIdx > 0 && anchorIdx <= uindex && anchorOff <= strView.size()) {
-      bytePos = CodepointToByteIndex(strView.substr(anchorOff), uindex - anchorIdx) + anchorOff;
+    // The anchor pair moves as one atomic unit (see GcString::subAnchor): a
+    // concurrent subscript on the same string can flip the cache between
+    // this load and its use, but a single load cannot tear the pair. The
+    // plausibility check still discards an anchor that no longer fits this
+    // lookup (the winner's pair) and falls back to the full scan.
+    const GcString::SubAnchor anchor = gs->subAnchor.load(std::memory_order_relaxed);
+    if (anchor.idx > 0 && anchor.idx <= uindex && anchor.off <= strView.size()) {
+      bytePos = CodepointToByteIndex(strView.substr(anchor.off), uindex - anchor.idx) + anchor.off;
     } else {
       bytePos = CodepointToByteIndex(strView, uindex);
     }
-    gs->subCacheIdx = uindex;
-    gs->subCacheOff = bytePos;
+    gs->subAnchor.store(GcString::SubAnchor{uindex, bytePos}, std::memory_order_relaxed);
     size_t charByteLen = ValidSeqLenAt(strView, bytePos);
     if (charByteLen == 0) {
       charByteLen = 1;

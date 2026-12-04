@@ -19,6 +19,8 @@
 
 #include "vm/gc_collector.h"
 
+#include <atomic>
+
 namespace lang {
 namespace vm {
 
@@ -222,8 +224,15 @@ struct GcString {
   // immutable so the mapping never goes stale; caching the last lookup lets
   // sequential s[i] scans advance in O(1) per step instead of rescanning
   // from the start, which made character loops over long strings quadratic.
-  mutable size_t subCacheIdx = 0;
-  mutable size_t subCacheOff = 0;
+  // The pair moves as ONE atomic unit: two workers subscripting the same
+  // string must never observe a torn (idx, off) pair - the mismatched pair
+  // anchors the next lookup at a wrong byte position and returns a wrong
+  // character.
+  struct SubAnchor {
+    size_t idx;
+    size_t off;
+  };
+  mutable std::atomic<SubAnchor> subAnchor{SubAnchor{0, 0}};
 
   // Accessors.
   size_t CodepointCount() const { return codepointCount; }

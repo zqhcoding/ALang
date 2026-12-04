@@ -271,14 +271,18 @@ LangSlot MathFabs(LangModuleApi *api, LangSlot *args, int argc) {
   return api->MakeFloat(fabs(GetNumArg(api, args, argc, 0, "fabs requires a numeric argument")));
 }
 
-// mt19937 state shared by random()/seed(); lazily time-seeded on first random()
+// Per-thread mt19937 state for random()/seed(): the process-level instance
+// was an unlocked data race under M:N scheduling (UB and torn sequences),
+// and seed(n) could not hold per-thread. Each thread lazily time-seeds its
+// own instance; seed(n) re-seeds the CALLING thread's instance (per-thread
+// reproducibility), which the SPEC documents.
 static std::mt19937 &Rng() {
-  static std::mt19937 rng(static_cast<unsigned>(time(nullptr)));
+  static thread_local std::mt19937 rng(static_cast<unsigned>(time(nullptr)));
   return rng;
 }
 
 LangSlot MathRandom(LangModuleApi *api, LangSlot *args, int argc) {
-  static std::uniform_real_distribution<double> dist(0.0, 1.0);
+  static thread_local std::uniform_real_distribution<double> dist(0.0, 1.0);
   return api->MakeFloat(dist(Rng()));
 }
 

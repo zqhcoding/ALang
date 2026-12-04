@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <shared_mutex>
 #include <string>
 #include <utility>
 #include <vector>
@@ -22,7 +23,20 @@ struct NdArray {
   size_t rows;               // 2D: row count; 1D: vector length
   size_t cols;               // 2D: col count; 1D: 1
   std::vector<double> data;  // row-major
+  // Op-granularity data access: native ops run on worker threads under
+  // M:N scheduling, so a reader (sum) racing a writer (fill) on the same
+  // array would tear. Writers take the exclusive side, readers share.
+  mutable std::shared_mutex mu;
 };
+
+// Reader lock for one op's whole data access. Multi-array ops take shared
+// locks only, so no lock ordering can deadlock.
+static std::shared_lock<std::shared_mutex> LockRead(const NdArray *a) {
+  return std::shared_lock<std::shared_mutex>(a->mu);
+}
+
+// Writer lock for the mutating ops (fill/set).
+static std::unique_lock<std::shared_mutex> LockWrite(NdArray *a) { return std::unique_lock<std::shared_mutex>(a->mu); }
 
 // Strict getters: a present-but-wrong-typed argument must
 // raise TypeError, never be silently truncated to a default value.
@@ -749,6 +763,8 @@ static LangSlot MakeRowList(LangModuleApi *api, const NdArray *arr, size_t row) 
 
 LangSlot NdArrayToList(LangModuleApi *api, LangSlot *args, int argc) {
   NdArray *self = GetSelf(api);
+  // Reader op: shared for the whole data access.
+  std::shared_lock<std::shared_mutex> rlock = LockRead(self);
   if (self == nullptr) {
     return FailType(api, "toList called on invalid ndarray");
   }
@@ -848,6 +864,8 @@ static LangSlot DoMatmul(LangModuleApi *api, const NdArray *a, const NdArray *b,
 
 LangSlot NdArrayMatmul(LangModuleApi *api, LangSlot *args, int argc) {
   NdArray *self = GetSelf(api);
+  // Reader op: shared for the whole data access.
+  std::shared_lock<std::shared_mutex> rlock = LockRead(self);
   NdArray *other = argc >= 1 ? GetArrayArg(api, args[0]) : nullptr;
   if (self == nullptr || other == nullptr) {
     return FailType(api, "matmul expects an ndarray argument");
@@ -857,6 +875,8 @@ LangSlot NdArrayMatmul(LangModuleApi *api, LangSlot *args, int argc) {
 
 LangSlot NdArrayDot(LangModuleApi *api, LangSlot *args, int argc) {
   NdArray *self = GetSelf(api);
+  // Reader op: shared for the whole data access.
+  std::shared_lock<std::shared_mutex> rlock = LockRead(self);
   NdArray *other = argc >= 1 ? GetArrayArg(api, args[0]) : nullptr;
   if (self == nullptr || other == nullptr) {
     return FailType(api, "dot expects an ndarray argument");
@@ -866,6 +886,8 @@ LangSlot NdArrayDot(LangModuleApi *api, LangSlot *args, int argc) {
 
 LangSlot NdArrayTranspose(LangModuleApi *api, LangSlot *args, int argc) {
   NdArray *self = GetSelf(api);
+  // Reader op: shared for the whole data access.
+  std::shared_lock<std::shared_mutex> rlock = LockRead(self);
   if (self == nullptr) {
     return FailType(api, "transpose called on invalid ndarray");
   }
@@ -887,6 +909,8 @@ LangSlot NdArrayTranspose(LangModuleApi *api, LangSlot *args, int argc) {
 
 LangSlot NdArrayReshape(LangModuleApi *api, LangSlot *args, int argc) {
   NdArray *self = GetSelf(api);
+  // Reader op: shared for the whole data access.
+  std::shared_lock<std::shared_mutex> rlock = LockRead(self);
   if (self == nullptr) {
     return FailType(api, "reshape called on invalid ndarray");
   }
@@ -935,6 +959,8 @@ LangSlot NdArrayReshape(LangModuleApi *api, LangSlot *args, int argc) {
 
 LangSlot NdArrayInverse(LangModuleApi *api, LangSlot *args, int argc) {
   NdArray *self = GetSelf(api);
+  // Reader op: shared for the whole data access.
+  std::shared_lock<std::shared_mutex> rlock = LockRead(self);
   if (self == nullptr) {
     return FailType(api, "inverse called on invalid ndarray");
   }
@@ -995,6 +1021,8 @@ LangSlot NdArrayInverse(LangModuleApi *api, LangSlot *args, int argc) {
 
 LangSlot NdArrayDet(LangModuleApi *api, LangSlot *args, int argc) {
   NdArray *self = GetSelf(api);
+  // Reader op: shared for the whole data access.
+  std::shared_lock<std::shared_mutex> rlock = LockRead(self);
   if (self == nullptr) {
     return FailType(api, "det called on invalid ndarray");
   }
@@ -1157,6 +1185,8 @@ static LangSlot DoBinary(LangModuleApi *api, const NdArray *self, BinOp op, Lang
 
 LangSlot NdArrayAdd(LangModuleApi *api, LangSlot *args, int argc) {
   NdArray *self = GetSelf(api);
+  // Reader op: shared for the whole data access.
+  std::shared_lock<std::shared_mutex> rlock = LockRead(self);
   if (self == nullptr || argc < 1) {
     return FailType(api, "add expects an argument");
   }
@@ -1165,6 +1195,8 @@ LangSlot NdArrayAdd(LangModuleApi *api, LangSlot *args, int argc) {
 
 LangSlot NdArraySub(LangModuleApi *api, LangSlot *args, int argc) {
   NdArray *self = GetSelf(api);
+  // Reader op: shared for the whole data access.
+  std::shared_lock<std::shared_mutex> rlock = LockRead(self);
   if (self == nullptr || argc < 1) {
     return FailType(api, "sub expects an argument");
   }
@@ -1173,6 +1205,8 @@ LangSlot NdArraySub(LangModuleApi *api, LangSlot *args, int argc) {
 
 LangSlot NdArrayMul(LangModuleApi *api, LangSlot *args, int argc) {
   NdArray *self = GetSelf(api);
+  // Reader op: shared for the whole data access.
+  std::shared_lock<std::shared_mutex> rlock = LockRead(self);
   if (self == nullptr || argc < 1) {
     return FailType(api, "mul expects an argument");
   }
@@ -1181,6 +1215,8 @@ LangSlot NdArrayMul(LangModuleApi *api, LangSlot *args, int argc) {
 
 LangSlot NdArrayDiv(LangModuleApi *api, LangSlot *args, int argc) {
   NdArray *self = GetSelf(api);
+  // Reader op: shared for the whole data access.
+  std::shared_lock<std::shared_mutex> rlock = LockRead(self);
   if (self == nullptr || argc < 1) {
     return FailType(api, "div expects an argument");
   }
@@ -1189,6 +1225,8 @@ LangSlot NdArrayDiv(LangModuleApi *api, LangSlot *args, int argc) {
 
 LangSlot NdArraySum(LangModuleApi *api, LangSlot *args, int argc) {
   NdArray *self = GetSelf(api);
+  // Reader op: shared for the whole data access.
+  std::shared_lock<std::shared_mutex> rlock = LockRead(self);
   if (self == nullptr) {
     return FailType(api, "sum called on invalid ndarray");
   }
@@ -1201,6 +1239,8 @@ LangSlot NdArraySum(LangModuleApi *api, LangSlot *args, int argc) {
 
 LangSlot NdArrayMean(LangModuleApi *api, LangSlot *args, int argc) {
   NdArray *self = GetSelf(api);
+  // Reader op: shared for the whole data access.
+  std::shared_lock<std::shared_mutex> rlock = LockRead(self);
   if (self == nullptr || self->data.empty()) {
     return FailValue(api, "mean called on invalid or empty ndarray");
   }
@@ -1213,6 +1253,8 @@ LangSlot NdArrayMean(LangModuleApi *api, LangSlot *args, int argc) {
 
 LangSlot NdArrayMax(LangModuleApi *api, LangSlot *args, int argc) {
   NdArray *self = GetSelf(api);
+  // Reader op: shared for the whole data access.
+  std::shared_lock<std::shared_mutex> rlock = LockRead(self);
   if (self == nullptr || self->data.empty()) {
     return FailValue(api, "max called on invalid or empty ndarray");
   }
@@ -1227,6 +1269,8 @@ LangSlot NdArrayMax(LangModuleApi *api, LangSlot *args, int argc) {
 
 LangSlot NdArrayMin(LangModuleApi *api, LangSlot *args, int argc) {
   NdArray *self = GetSelf(api);
+  // Reader op: shared for the whole data access.
+  std::shared_lock<std::shared_mutex> rlock = LockRead(self);
   if (self == nullptr || self->data.empty()) {
     return FailValue(api, "min called on invalid or empty ndarray");
   }
@@ -1241,6 +1285,8 @@ LangSlot NdArrayMin(LangModuleApi *api, LangSlot *args, int argc) {
 
 LangSlot NdArrayAbs(LangModuleApi *api, LangSlot *args, int argc) {
   NdArray *self = GetSelf(api);
+  // Reader op: shared for the whole data access.
+  std::shared_lock<std::shared_mutex> rlock = LockRead(self);
   if (self == nullptr) {
     return FailType(api, "abs called on invalid ndarray");
   }
@@ -1253,6 +1299,8 @@ LangSlot NdArrayAbs(LangModuleApi *api, LangSlot *args, int argc) {
 
 LangSlot NdArraySqrt(LangModuleApi *api, LangSlot *args, int argc) {
   NdArray *self = GetSelf(api);
+  // Reader op: shared for the whole data access.
+  std::shared_lock<std::shared_mutex> rlock = LockRead(self);
   if (self == nullptr) {
     return FailType(api, "sqrt called on invalid ndarray");
   }
@@ -1270,6 +1318,8 @@ LangSlot NdArraySqrt(LangModuleApi *api, LangSlot *args, int argc) {
 // norm([p]) — Lp norm, default p=2
 LangSlot NdArrayNorm(LangModuleApi *api, LangSlot *args, int argc) {
   NdArray *self = GetSelf(api);
+  // Reader op: shared for the whole data access.
+  std::shared_lock<std::shared_mutex> rlock = LockRead(self);
   if (self == nullptr) {
     return FailType(api, "norm called on invalid ndarray");
   }
@@ -1296,6 +1346,8 @@ LangSlot NdArrayNorm(LangModuleApi *api, LangSlot *args, int argc) {
 // trace() — sum of diagonal (square matrix)
 LangSlot NdArrayTrace(LangModuleApi *api, LangSlot *args, int argc) {
   NdArray *self = GetSelf(api);
+  // Reader op: shared for the whole data access.
+  std::shared_lock<std::shared_mutex> rlock = LockRead(self);
   if (self == nullptr || self->ndim != 2 || self->rows != self->cols) {
     return FailValue(api, "trace requires a square matrix");
   }
@@ -1309,6 +1361,8 @@ LangSlot NdArrayTrace(LangModuleApi *api, LangSlot *args, int argc) {
 // fill(val) — in-place fill
 LangSlot NdArrayFill(LangModuleApi *api, LangSlot *args, int argc) {
   NdArray *self = GetSelf(api);
+  // fill/set mutates the buffer: exclusive for the whole op.
+  std::unique_lock<std::shared_mutex> wlock = LockWrite(self);
   if (self == nullptr || argc < 1 || (args[0].type != LANG_SLOT_INT && args[0].type != LANG_SLOT_FLOAT)) {
     return FailType(api, "fill requires a numeric argument");
   }
@@ -1322,6 +1376,8 @@ LangSlot NdArrayFill(LangModuleApi *api, LangSlot *args, int argc) {
 // flatten() — copy as 1D
 LangSlot NdArrayFlatten(LangModuleApi *api, LangSlot *args, int argc) {
   NdArray *self = GetSelf(api);
+  // Reader op: shared for the whole data access.
+  std::shared_lock<std::shared_mutex> rlock = LockRead(self);
   if (self == nullptr) {
     return FailType(api, "flatten called on invalid ndarray");
   }
@@ -1336,6 +1392,8 @@ LangSlot NdArrayFlatten(LangModuleApi *api, LangSlot *args, int argc) {
 // copy() — deep copy
 LangSlot NdArrayCopy(LangModuleApi *api, LangSlot *args, int argc) {
   NdArray *self = GetSelf(api);
+  // Reader op: shared for the whole data access.
+  std::shared_lock<std::shared_mutex> rlock = LockRead(self);
   if (self == nullptr) {
     return FailType(api, "copy called on invalid ndarray");
   }
@@ -1345,6 +1403,8 @@ LangSlot NdArrayCopy(LangModuleApi *api, LangSlot *args, int argc) {
 // at(i[, j]) — element access with bounds check
 LangSlot NdArrayAt(LangModuleApi *api, LangSlot *args, int argc) {
   NdArray *self = GetSelf(api);
+  // Reader op: shared for the whole data access.
+  std::shared_lock<std::shared_mutex> rlock = LockRead(self);
   if (self == nullptr || argc < 1 || args[0].type != LANG_SLOT_INT) {
     return FailType(api, "at requires integer index");
   }
@@ -1369,6 +1429,8 @@ LangSlot NdArrayAt(LangModuleApi *api, LangSlot *args, int argc) {
 // set(i[, j], val) — element assignment with bounds check
 LangSlot NdArraySet(LangModuleApi *api, LangSlot *args, int argc) {
   NdArray *self = GetSelf(api);
+  // fill/set mutates the buffer: exclusive for the whole op.
+  std::unique_lock<std::shared_mutex> wlock = LockWrite(self);
   if (self == nullptr || argc < 2 || args[0].type != LANG_SLOT_INT) {
     return FailType(api, "set requires (index, value)");
   }
@@ -1403,6 +1465,8 @@ LangSlot NdArraySet(LangModuleApi *api, LangSlot *args, int argc) {
 // row(i) — extract row as 1D ndarray
 LangSlot NdArrayRow(LangModuleApi *api, LangSlot *args, int argc) {
   NdArray *self = GetSelf(api);
+  // Reader op: shared for the whole data access.
+  std::shared_lock<std::shared_mutex> rlock = LockRead(self);
   if (self == nullptr || self->ndim != 2 || argc < 1 || args[0].type != LANG_SLOT_INT) {
     return FailType(api, "row requires an integer index on a 2D array");
   }
@@ -1421,6 +1485,8 @@ LangSlot NdArrayRow(LangModuleApi *api, LangSlot *args, int argc) {
 // col(j) — extract column as 1D ndarray
 LangSlot NdArrayCol(LangModuleApi *api, LangSlot *args, int argc) {
   NdArray *self = GetSelf(api);
+  // Reader op: shared for the whole data access.
+  std::shared_lock<std::shared_mutex> rlock = LockRead(self);
   if (self == nullptr || self->ndim != 2 || argc < 1 || args[0].type != LANG_SLOT_INT) {
     return FailType(api, "col requires an integer index on a 2D array");
   }
@@ -1442,6 +1508,8 @@ LangSlot NdArrayCol(LangModuleApi *api, LangSlot *args, int argc) {
 // apply(fn) — element-wise ALang function application
 LangSlot NdArrayApply(LangModuleApi *api, LangSlot *args, int argc) {
   NdArray *self = GetSelf(api);
+  // Reader op: shared for the whole data access.
+  std::shared_lock<std::shared_mutex> rlock = LockRead(self);
   if (self == nullptr || argc < 1 || (args[0].type != LANG_SLOT_FUNCTION && args[0].type != LANG_SLOT_PTR)) {
     return FailType(api, "apply requires a function argument");
   }

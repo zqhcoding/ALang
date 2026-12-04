@@ -328,14 +328,19 @@ LangSlot PathExpandUser(LangModuleApi *api, LangSlot *args, int argc) {
     api->ThrowTypedError(api, "OSError", "expandUser: ~user expansion is not supported on Windows");
     return api->MakeString("");
 #else
-    errno = 0;
-    struct passwd *pw = getpwnam(userPart.c_str());
-    if (pw == nullptr || pw->pw_dir == nullptr || pw->pw_dir[0] == '\0') {
+    // Reentrant lookup: getpwnam returns a static buffer that two workers
+    // expanding ~user concurrently would tear (fs/os use _r for the same
+    // reason).
+    struct passwd pw;
+    struct passwd *pwResult = nullptr;
+    char buf[16384];
+    if (getpwnam_r(userPart.c_str(), &pw, buf, sizeof(buf), &pwResult) != 0 || pwResult == nullptr ||
+        pw.pw_dir == nullptr || pw.pw_dir[0] == '\0') {
       std::string msg = "expandUser: unknown user '" + userPart + "'";
       api->ThrowTypedError(api, "OSError", msg.c_str());
       return api->MakeString("");
     }
-    homeDir = pw->pw_dir;
+    homeDir = pw.pw_dir;
 #endif
   }
 

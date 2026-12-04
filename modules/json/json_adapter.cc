@@ -190,8 +190,13 @@ static bool StripJsoncNoise(const std::string &in, std::string &out, std::vector
 // the cJSON parse and restored to int/float slots afterwards. Number tokens
 // only occur in value positions (JSON object keys are always quoted), so keys
 // are never substituted.
-static std::string *g_intMarker = nullptr;    // set only while a substituted parse is in flight
-static std::string *g_floatMarker = nullptr;  // set only while a substituted parse is in flight
+// thread_local: the pointers name the CALLING thread's stack locals (the
+// marker strings live in JsonParse's frame), and the decode callbacks run
+// synchronously on the same thread. A process-level static let worker B's
+// parse clear worker A's in-flight markers (ints decoding as strings) and
+// dangle the stack pointer between workers.
+static thread_local std::string *g_intMarker = nullptr;
+static thread_local std::string *g_floatMarker = nullptr;
 
 // True when the token is a pure integer literal whose magnitude exceeds 2^53
 // (double precision boundary) and fits in int64. digits excludes any sign.
