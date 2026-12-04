@@ -15,3 +15,14 @@
 ## 修复方向
 
 for-in 复用 anchor 缓存或预计算码位偏移表；find 负 start 回绕（对齐其它索引）；env 同步不做 intern 改写（保真引用）；错误指引闭环 + 方法表清理。守卫：大字符串遍历时延上限、find 负 start、eval env NUL 保真、`.length` 指引链。
+
+## 修复记录（2026-12-04）
+
+状态：tofix，等待审计方验收。四形态复核：三处修复、一处为既有引导设计（部分补充），代码提交见本节末尾。
+
+1. for-in O(n²)：直接 for-in 与 iter() 两条字符串推进路径接入下标路径已有的 GcString::subAnchor 顺序锚——逐码点推进时从上一位置续扫，20 万字符 for-in 从约 4 分钟降到 ~80ms；随机回退访问仍整扫。
+2. find 负 start：回绕语义与其余索引形式对齐（`find("a", -3)` 从末尾第 3 个码点起查），越负钳 0。
+3. eval env 同步：值按引用忠实传递，移除字符串 intern 改写与 InternDeep 重建——env 内含 NUL 字符串不再被 c_str 截断改写，NUL 前缀键不再合并（`{"a\0b"}` 保真往返）。
+4. 指引链 + 建议表：`.length()` 指引改为指向真实存在的 '.len'（原指引到不存在的 '.length' 属性形成二次错误）；kStringMethods 补 byteLen。rFind/rStrip/startswith/endswith 复核为有意的引导别名（处理器抛指路错误），非死名，保留。
+
+验证：守卫 `tests/string/test_string_surface_family.al`（20 万字符时延上限、find 负 start 回绕、eval NUL 保真、指引链）全绿；聚焦回归 string+basic+SPEC 全绿（http_timeout 单轮一次连接拒绝为服务启动竞态，单项复跑通过）。

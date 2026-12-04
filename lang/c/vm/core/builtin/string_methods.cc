@@ -129,7 +129,15 @@ Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const SlotA
     }
     size_t startCp = 0;
     if (args.size() >= 2 && args[1].Type() == SlotInt) {
-      startCp = static_cast<size_t>(args[1].GetInt());
+      int64_t startRaw = args[1].GetInt();
+      if (startRaw < 0) {
+        // Negative start wraps from the end like every other index form.
+        startRaw += static_cast<int64_t>(gs->CodepointCount());
+        if (startRaw < 0) {
+          startRaw = 0;
+        }
+      }
+      startCp = static_cast<size_t>(startRaw);
       if (startCp > gs->CodepointCount()) {
         startCp = gs->CodepointCount();
       }
@@ -579,9 +587,15 @@ Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const SlotA
       result = Slot::String(stringPool_.StoreUnique(std::move(sliceStr)));
     }
   } else {
-    if (method == "len" || method == "length") {
-      throw AttributeError("'" + method + "' is a property, not a method -- use '." + method + "' without parentheses",
-                           GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    if (method == "len") {
+      throw AttributeError("'len' is a property, not a method -- use '.len' without parentheses", GetCurrentFileName(),
+                           GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
+    if (method == "length") {
+      // Strings expose the size as '.len'; guiding a caller to '.length'
+      // used to loop into a second error because no such property exists.
+      throw AttributeError("'length' is not a string property or method -- use '.len'", GetCurrentFileName(),
+                           GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
     throw AttributeError(al::AppendSuggestion("unknown string method '" + method + "'",
                                               al::SuggestName(method, al::CandidatesFrom(lang::vm::kStringMethods))),

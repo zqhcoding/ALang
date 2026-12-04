@@ -1179,12 +1179,9 @@ void VM::SyncNamesToGlobalVars(size_t savedDepth) {
   Frame &siteFrame = E().frameStack_[siteDepth];
   Code &siteCode = codes_[siteFrame.code];
   auto syncOne = [&](const std::string &name, Slot &slot) {
-    if (slot.Type() == SlotString && slot.GetString()->c_str() != nullptr) {
-      slot = Slot::InternedString(stringPool_.Intern(slot.GetString()->c_str()));
-    }
-    if (slot.Type() == SlotObject && slot.GetPtr() != nullptr) {
-      InternDeep(static_cast<Object *>(slot.GetPtr()));
-    }
+    // Values cross by reference: interning here rebuilt every user container
+    // string through c_str(), truncating embedded NULs and merging NUL-prefixed
+    // dict keys - the caller's data must not be rewritten.
     ssize_t idx;
     auto idxIter = siteCode.symbolIndex.find(name);
     if (idxIter == siteCode.symbolIndex.end()) {
@@ -1252,12 +1249,8 @@ void VM::SyncNamesToDict(Object *dict) {
   }
   for (auto &kv : *E().frame_->names) {
     Slot &slot = kv.second;
-    if (slot.Type() == SlotString && slot.GetString()->c_str() != nullptr) {
-      slot = Slot::InternedString(stringPool_.Intern(slot.GetString()->c_str()));
-    }
-    if (slot.Type() == SlotObject && slot.GetPtr() != nullptr) {
-      InternDeep(static_cast<Object *>(slot.GetPtr()));
-    }
+    // Values cross faithfully (no intern rewrite: c_str() truncated embedded
+    // NULs in user-visible results).
     Slot key = Slot::InternedString(stringPool_.Intern(kv.first));
     dict->dictData->entries[key] = slot;
   }

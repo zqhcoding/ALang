@@ -163,7 +163,19 @@ void VM::AdvanceIterator(Iterator *it, Slot &valueSlot, LangSlot *producedHandou
       }
       size_t cpCount = gs->CodepointCount();
       if (it->index >= 0 && static_cast<size_t>(it->index) < cpCount) {
-        size_t bytePos = CodepointToByteIndex(gs->data, static_cast<size_t>(it->index));
+        // Sequential anchor (same mechanism as the subscript path): the
+        // iterator advances one codepoint per step, so resuming from the
+        // last position keeps iter()/for-in linear.
+        const GcString::SubAnchor anchor = gs->subAnchor.load(std::memory_order_relaxed);
+        size_t bytePos;
+        if (anchor.idx > 0 && anchor.idx <= static_cast<size_t>(it->index) && anchor.off <= gs->data.size()) {
+          bytePos = CodepointToByteIndex(std::string_view(gs->data.data() + anchor.off, gs->data.size() - anchor.off),
+                                         static_cast<size_t>(it->index) - anchor.idx) +
+                    anchor.off;
+        } else {
+          bytePos = CodepointToByteIndex(gs->data, static_cast<size_t>(it->index));
+        }
+        gs->subAnchor.store(GcString::SubAnchor{static_cast<size_t>(it->index), bytePos}, std::memory_order_relaxed);
         size_t clen = ValidSeqLenAt(gs->data, bytePos);
         if (clen == 0) {
           clen = 1;

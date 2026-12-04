@@ -13,9 +13,9 @@ namespace lang {
 namespace vm {
 
 inline constexpr const char *const kStringMethods[] = {
-  "byte",   "bytes", "char",   "contains",   "count",      "endsWith", "endswith", "find",    "len",
-  "length", "lower", "lstrip", "rFind",      "rStrip",     "repeat",   "replace",  "reverse", "rfind",
-  "rstrip", "slice", "split",  "startsWith", "startswith", "strip",    "trim",     "upper"};
+  "byte",  "bytes",  "byteLen", "char",   "contains",   "count",      "endsWith", "endswith", "find",
+  "len",   "length", "lower",   "lstrip", "rFind",      "rStrip",     "repeat",   "replace",  "reverse",
+  "rfind", "rstrip", "slice",   "split",  "startsWith", "startswith", "strip",    "trim",     "upper"};
 inline constexpr const char *const kListMethods[] = {
   "append", "clear",   "contains", "count",  "empty", "filter",   "first",     "flatten", "index", "insert",
   "join",   "last",    "len",      "length", "map",   "max",      "min",       "pop",     "push",  "reduce",

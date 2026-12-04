@@ -1369,7 +1369,17 @@ void VM::InstForInAdvance(ssize_t jumpTarget) {
       E().AnchorIP();
       return;
     }
-    const size_t bytePos = CodepointToByteIndex(strView, static_cast<size_t>(index));
+    // Same sequential anchor the subscript path uses: for-in advances by
+    // one codepoint per step, so resuming from the last lookup keeps the
+    // whole walk linear instead of rescanning from byte 0 every step.
+    const GcString::SubAnchor anchor = gs->subAnchor.load(std::memory_order_relaxed);
+    size_t bytePos;
+    if (anchor.idx > 0 && anchor.idx <= static_cast<size_t>(index) && anchor.off <= strView.size()) {
+      bytePos = CodepointToByteIndex(strView.substr(anchor.off), static_cast<size_t>(index) - anchor.idx) + anchor.off;
+    } else {
+      bytePos = CodepointToByteIndex(strView, static_cast<size_t>(index));
+    }
+    gs->subAnchor.store(GcString::SubAnchor{static_cast<size_t>(index), bytePos}, std::memory_order_relaxed);
     size_t charByteLen = ValidSeqLenAt(strView, bytePos);
     if (charByteLen == 0) {
       charByteLen = 1;
