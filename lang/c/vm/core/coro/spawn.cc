@@ -85,13 +85,30 @@ HeapFrame *VM::SpawnCoroFromStack(size_t offset) {
   // creation funnel is the single gate point; exceeding throws the same
   // catchable budget error the other soft quotas deliver, so hosts catch
   // one exception family for every resource ceiling (the message names the
-  // flag form).
+  // flag form). The increment pairs atomically with the check and every
+  // validation failure below gives the unit back (see the wrapper): a
+  // failed spawn (non-function callee, arity, missing args, bad param
+  // types) must not permanently burn quota, or repeated failed attempts
+  // refuse every later spawn.
+  const int64_t liveAfterAdd = liveCoroCount_.fetch_add(1, std::memory_order_relaxed) + 1;
   if (maxCoroutines_.load(std::memory_order_relaxed) > 0 &&
-      liveCoroCount_.load(std::memory_order_relaxed) >= maxCoroutines_.load(std::memory_order_relaxed)) {
+      liveAfterAdd > maxCoroutines_.load(std::memory_order_relaxed)) {
+    liveCoroCount_.fetch_sub(1, std::memory_order_relaxed);
     throw BudgetExceededError("coroutine limit exceeded (--max-coroutines)", GetCurrentFileName(), GetCurrentLineno(),
                               GetCurrentColStart(), GetCurrentColLen(), "coroutines");
   }
-  liveCoroCount_.fetch_add(1, std::memory_order_relaxed);
+  try {
+    return SpawnCoroFromStackImpl(offset);
+  } catch (...) {
+    liveCoroCount_.fetch_sub(1, std::memory_order_relaxed);
+    throw;
+  }
+}
+
+// The quota-unit holder: runs after the ceiling gate consumed one unit and
+// before the coroutine is enqueued (from there on FinishCoro owns the
+// decrement). The unit is released on every validation throw above.
+HeapFrame *VM::SpawnCoroFromStackImpl(size_t offset) {
   auto &stack = CurrentStack();
   if (stack.Size() < 1) {
     throw RuntimeError("invalid coroutine call", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
@@ -109,6 +126,12 @@ HeapFrame *VM::SpawnCoroFromStack(size_t offset) {
   Object *moduleObject = nullptr;
   Upvalue **upvalues = nullptr;
   bool isMethod = false;
+  // The SlotString form (`co obj.Method(...)`, `co mod.func(...)`) pushes
+  // the receiver BELOW the name slot; a callee without a 'this' parameter
+  // is resolved as a plain function but the receiver slot still needs its
+  // pop, or every such spawn strands one slot (and pins the receiver
+  // object, leaking the module namespace under a spawn loop).
+  bool methodForm = funcNameSlot.Type() == SlotString;
 
   if (funcNameSlot.Type() == SlotString) {
     // Method coroutine: co obj.Method(args)
@@ -252,6 +275,14 @@ HeapFrame *VM::SpawnCoroFromStack(size_t offset) {
     if (!stack.Empty()) {
       stack.PopBack();
     }
+    if (methodForm) {
+      // `co mod.func(...)` / `co obj.attrFn(...)`: the callee resolved as a
+      // plain function, but the receiver slot the compiler pushed below the
+      // name slot is still on the operand stack - pop it too.
+      if (!stack.Empty()) {
+        stack.PopBack();
+      }
+    }
   }
 
   // Missing-argument direction: a plain call fills defaults (or throws
@@ -335,6 +366,17 @@ Slot VM::SpawnFunctionCoro(size_t codeIndex, Object *moduleObject, Upvalue **upv
   // has a hole. Safe from any calling thread: the state flips are the same
   // pattern the spawn-instruction path already exercises from workers.
   MnPromote();
+  // Same live-coroutine ceiling as SpawnCoroFromStack: handler-mode spawns
+  // (http.serve) are unbounded by construction, so an uncounted funnel
+  // would bypass --max-coroutines entirely. FinishCoro's exactly-once gate
+  // owns the decrement for these frames like every other coroutine.
+  const int64_t liveAfterAdd = liveCoroCount_.fetch_add(1, std::memory_order_relaxed) + 1;
+  if (maxCoroutines_.load(std::memory_order_relaxed) > 0 &&
+      liveAfterAdd > maxCoroutines_.load(std::memory_order_relaxed)) {
+    liveCoroCount_.fetch_sub(1, std::memory_order_relaxed);
+    throw BudgetExceededError("coroutine limit exceeded (--max-coroutines)", GetCurrentFileName(), GetCurrentLineno(),
+                              GetCurrentColStart(), GetCurrentColLen(), "coroutines");
+  }
   const auto &callCode = codes()[codeIndex];
   HeapFrame *hf = GcNew<HeapFrame>();
   // Construction anchor: released after the scheduler + completion refs are

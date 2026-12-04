@@ -2049,6 +2049,10 @@ class VM {
   // Spawns a coroutine from the stack layout `co f(args)` ([fn, args...]);
   // returns the spawned handle with the creation GcRef held by the caller.
   HeapFrame *SpawnCoroFromStack(size_t offset);
+  // The quota-unit holder behind SpawnCoroFromStack: validation and frame
+  // setup after the ceiling gate consumed one live-coroutine unit. A
+  // validation throw releases the unit before propagating.
+  HeapFrame *SpawnCoroFromStackImpl(size_t offset);
   // Spawn a child coroutine from (codeIndex, module, upvalues, args) without
   // an ALang stack: schedOwned, rooted by the scheduler, driven by workers.
   // onComplete (optional) fires exactly once at CORO_DONE with the result
