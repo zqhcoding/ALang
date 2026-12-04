@@ -129,6 +129,23 @@ void StubThrowTypedErrorEx(LangModuleApi *api, const char *typeName, const char 
   throw ResumeThrow(std::string(typeName != nullptr ? typeName : "?") + "|" + (msg != nullptr ? msg : ""));
 }
 
+// The stub has no executor and no GC, so the native-wait registration pair is
+// a no-op; the resume branches only require the slots to be callable.
+void StubBeginNativeWait(LangModuleApi *api) { (void)api; }
+
+void StubEndNativeWait(LangModuleApi *api) { (void)api; }
+
+// The stub has no object model: every attribute read misses, so the pty
+// read reassembly treats the pending UTF-8 carry-over as empty.
+LangSlot StubGetAttr(LangModuleApi *api, void *obj, const char *attrName) {
+  (void)api;
+  (void)obj;
+  (void)attrName;
+  LangSlot s;
+  s.type = LANG_SLOT_VOID;
+  return s;
+}
+
 LangModuleApi *MakeStubApi() {
   auto *api = static_cast<LangModuleApi *>(calloc(1, sizeof(LangModuleApi)));
   api->MakeString = StubMakeString;
@@ -136,9 +153,12 @@ LangModuleApi *MakeStubApi() {
   api->MakeVoid = StubMakeVoid;
   api->MakeBytes = StubMakeBytes;
   api->SetAttr = StubSetAttr;
+  api->GetAttr = StubGetAttr;
   api->ThrowError = StubThrowError;
   api->ThrowTypedError = StubThrowTypedError;
   api->ThrowTypedErrorEx = StubThrowTypedErrorEx;
+  api->BeginNativeWait = StubBeginNativeWait;
+  api->EndNativeWait = StubEndNativeWait;
   return api;
 }
 
