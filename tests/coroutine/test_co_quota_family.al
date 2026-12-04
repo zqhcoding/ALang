@@ -78,20 +78,25 @@ assert(failCount == 5, "five failing spawn shapes recorded, got: " + str(failCou
 # still be accepted (a leaked unit would refuse them with
 # BudgetExceededError).
 handles = []
-done[0] = 0
 i = 0
 while i < 4 {
     handles.append(co function() {
         time.sleep(0.15)
-        done[0] = done[0] + 1
     })
     i = i + 1
 }
-deadline = time.monotonic() + 5.0
-while done[0] < 4 && time.monotonic() < deadline {
-    time.sleep(0.02)
+# Completion is observed per handle: a shared counter incremented by
+# concurrent sleepers is a read-modify-write race under the documented
+# unsynchronized-concurrency contract, not a scheduler signal.
+i = 0
+while i < 4 {
+    try {
+        handles[i].wait(10000)
+    } catch e : TimeoutError {
+        assert(false, "post-failure sleeper " + str(i) + " did not complete")
+    }
+    i = i + 1
 }
-assert(done[0] == 4, "post-failure spawns all accepted and ran, got: " + str(done[0]))
 
 # ---- 2. The ceiling still fires for genuinely live coroutines --------------
 done[0] = 0
@@ -99,7 +104,6 @@ i = 0
 while i < 4 {
     handles.append(co function() {
         time.sleep(0.25)
-        done[0] = done[0] + 1
     })
     i = i + 1
 }
@@ -113,17 +117,21 @@ try {
     threw = true
 }
 assert(threw, "the fifth live spawn must hit the ceiling")
-deadline = time.monotonic() + 5.0
-while done[0] < 4 && time.monotonic() < deadline {
-    time.sleep(0.02)
+i = 4
+while i < 8 {
+    try {
+        handles[i].wait(10000)
+    } catch e : TimeoutError {
+        assert(false, "ceiling sleeper " + str(i) + " did not complete")
+    }
+    i = i + 1
 }
-assert(done[0] == 4, "ceiling sleepers all completed, got: " + str(done[0]))
 # Freed by completion: a fresh spawn is accepted again.
 h = co function() {
     done[0] = done[0] + 1
 }
 h.wait()
-assert(done[0] == 5, "post-completion spawn accepted")
+assert(done[0] == 1, "post-completion spawn accepted")
 
 # ---- 3. Method-form spawn of an attr-held function releases the receiver ---
 # `co holder.fn(i)` resolves to a plain function (no 'this' in argNames);
@@ -135,11 +143,12 @@ done[0] = 0
 i = 0
 while i < 50 {
     h = co holder.fn(i)
-    deadline2 = time.monotonic() + 5.0
-    while done[0] < i + 1 && time.monotonic() < deadline2 {
-        time.sleep(0.01)
+    try {
+        h.wait(10000)
+    } catch e : TimeoutError {
+        assert(false, "method-form spawn " + str(i) + " did not complete")
     }
-    assert(done[0] == i + 1, "method-form spawn " + str(i) + " completed")
+    assert(done[0] == i + 1, "method-form spawn " + str(i) + " side effect recorded")
     i = i + 1
 }
 holder = 0
