@@ -73,9 +73,14 @@ LangSlot PathNormalize(LangModuleApi *api, LangSlot *args, int argc) {
   if (result.empty()) {
     result = ".";
   }
-  while (result.size() > 1 && (result.back() == '/' || result.back() == '\\')) {
+  if (result.size() > 1 && result.back() == '/') {
     result.pop_back();
   }
+#ifdef _WIN32
+  if (result.size() > 1 && result.back() == '\\') {
+    result.pop_back();
+  }
+#endif
   return api->MakeString(result.c_str());
 }
 
@@ -101,27 +106,41 @@ LangSlot PathResolve(LangModuleApi *api, LangSlot *args, int argc) {
   if (!foundAbsolute) {
     std::error_code ec;
     fs::path cwd = fs::current_path(ec);
-    if (!ec) {
-      result = cwd / result;
+    if (ec) {
+      api->ThrowTypedError(api, "RuntimeError", "resolve: cannot determine the current working directory");
+      return api->MakeVoid();
     }
+    result = cwd / result;
   }
   std::string resultStr = ToSlash(result.lexically_normal().string());
-  // Strip trailing separator (lexically_normal adds one on some paths)
-  if (resultStr.size() > 1 && (resultStr.back() == '/' || resultStr.back() == '\\')) {
+  // Strip trailing separator (lexically_normal adds one on some paths); on
+  // POSIX a trailing backslash is a filename character, not a separator.
+  if (resultStr.size() > 1 && resultStr.back() == '/') {
     resultStr.pop_back();
   }
+#ifdef _WIN32
+  if (resultStr.size() > 1 && resultStr.back() == '\\') {
+    resultStr.pop_back();
+  }
+#endif
   return api->MakeString(resultStr.c_str());
 }
 
 // path.relative(from, to) — compute relative path
 LangSlot PathRelative(LangModuleApi *api, LangSlot *args, int argc) {
-  if (argc < 2 || args[0].type != LANG_SLOT_STRING || args[1].type != LANG_SLOT_STRING) {
-    api->ThrowTypedError(api, "TypeError", "relative requires two string arguments");
+  if (argc != 2 || args[0].type != LANG_SLOT_STRING || args[1].type != LANG_SLOT_STRING) {
+    api->ThrowTypedError(api, "TypeError", "relative requires exactly two string arguments");
     return api->MakeVoid();
   }
   fs::path from(args[0].value.strVal);
   fs::path to(args[1].value.strVal);
   fs::path result = to.lexically_relative(from);
+  if (result.empty()) {
+    // lexically_relative returns empty for crossed roots, mixed absolute and
+    // relative forms, and '..' escapes; the documented proximate semantics
+    // fall back to the target path itself.
+    result = to;
+  }
   return api->MakeString(ToSlash(result.string()).c_str());
 }
 
@@ -143,13 +162,17 @@ LangSlot PathDirName(LangModuleApi *api, LangSlot *args, int argc) {
 
 // path.basename(p[, ext]) — filename, optionally strip ext
 LangSlot PathBaseName(LangModuleApi *api, LangSlot *args, int argc) {
-  if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
-    api->ThrowTypedError(api, "TypeError", "basename requires a string argument");
+  if (argc < 1 || argc > 2 || args[0].type != LANG_SLOT_STRING) {
+    api->ThrowTypedError(api, "TypeError", "basename requires (path[, ext])");
     return api->MakeVoid();
   }
   fs::path p(args[0].value.strVal);
   std::string name = p.filename().string();
-  if (argc >= 2 && args[1].type == LANG_SLOT_STRING) {
+  if (argc == 2) {
+    if (args[1].type != LANG_SLOT_STRING) {
+      api->ThrowTypedError(api, "TypeError", "basename ext must be a string");
+      return api->MakeVoid();
+    }
     std::string ext(args[1].value.strVal);
     if (!ext.empty() && name.size() >= ext.size() && name.compare(name.size() - ext.size(), ext.size(), ext) == 0) {
       name = name.substr(0, name.size() - ext.size());
@@ -210,8 +233,14 @@ static bool GetFormatField(LangModuleApi *api, void *parts, const char *name, st
 // Field values that are present but not strings raise ValueError; absent
 // fields are simply omitted from the reconstruction.
 LangSlot PathFormat(LangModuleApi *api, LangSlot *args, int argc) {
-  if (argc < 1 || args[0].type != LANG_SLOT_OBJECT) {
-    api->ThrowTypedError(api, "TypeError", "format requires a dict argument");
+  if (argc != 1 || args[0].type != LANG_SLOT_OBJECT) {
+    api->ThrowTypedError(api, "TypeError", "format requires exactly one dict argument");
+    return api->MakeVoid();
+  }
+  // Lists and sets are objects too but not dicts: their fields all read void
+  // and the result silently degraded to "".
+  if (api->GetContainerKind != nullptr && api->GetContainerKind(api, args[0].value.objVal) != 2) {
+    api->ThrowTypedError(api, "TypeError", "format requires exactly one dict argument");
     return api->MakeVoid();
   }
 
@@ -396,20 +425,35 @@ LangSlot PathCommonPath(LangModuleApi *api, LangSlot *args, int argc) {
     }
     common.resize(j);
   }
+  // Absolute and relative inputs share no root: treating their segment
+  // overlap as common produced "a/b" for ("/a/b", "a/b").
+  bool anyAbsolute = false;
+  bool anyRelative = false;
+  for (int i = 0; i < argc; ++i) {
+    char c0 = args[i].value.strVal[0];
+    if (c0 == '/' || c0 == '\\') {
+      anyAbsolute = true;
+    } else {
+      anyRelative = true;
+    }
+  }
+  if (anyAbsolute && anyRelative) {
+    return api->MakeString("");
+  }
+  bool allAbsolute = anyAbsolute;
   if (common.empty()) {
-    // No shared segments -> empty string (even for absolute inputs)
+    // No shared segments. One input being the root itself still makes the
+    // root the common prefix ("/" vs "/a" -> "/"); two absolute paths that
+    // only share the root have no common path ("/a/b" vs "/c/d" -> "").
+    for (int i = 0; i < argc; ++i) {
+      const std::string &v = args[i].value.strVal;
+      if (v == "/" || v == "\\") {
+        return api->MakeString("/");
+      }
+    }
     return api->MakeString("");
   }
   std::string out;
-  // Preserve a leading separator when every input is an absolute path
-  bool allAbsolute = true;
-  for (int i = 0; i < argc; ++i) {
-    char c0 = args[i].value.strVal[0];
-    if (!(c0 == '/' || c0 == '\\')) {
-      allAbsolute = false;
-      break;
-    }
-  }
   if (allAbsolute) {
     out += '/';
   }

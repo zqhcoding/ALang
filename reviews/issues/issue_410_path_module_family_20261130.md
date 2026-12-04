@@ -18,3 +18,17 @@
 ## 修复方向
 
 relative 补 proximate 语义；format/类型/argc 严格化；POSIX 尾反斜杠保留 + getcwd 失败抛错；commonPath 根处理；Windows 宽路径 + try/catch 对齐 fs；NUL 拒绝。守卫：七形态。
+
+## 修复记录（2026-12-04）
+
+状态：tofix，等待审计方验收。七形态复核：五处修复、一处部分修复、一处延后（ABI 缺口），代码提交见本节末尾。
+
+1. relative：lexically_relative 结果为空（跨根、混合绝对/相对、`..` 逃逸）时回退 to 本身（规范 proximate 语义）。
+2. format：仅接受 dict（GetContainerKind 检查），list/set 抛 TypeError，不再四字段全 VOID 返回空串。
+3. 类型/argc 严格化：relative/format/baseName 补上界与参数类型校验（多余位置参数 TypeError、非字符串 ext TypeError）；dirname/extname 等在注册层已有定参守卫。
+4. normalize/resolve：POSIX 上尾部反斜杠是文件名字符——只剥 `/`（Windows 分支保留原剥 `\` 行为）；resolve 的 getcwd 失败抛 RuntimeError，不再静默返回相对路径。
+5. commonPath：混合绝对/相对返回 ""（原被当作公共段）；仅共享根的绝对路径返回 ""（对齐规范示例 `/a/b` vs `/c/d`）；某输入恰为根时根作为前缀返回 `/`。
+6. Windows 宽路径守卫：部分修复——本机为 POSIX 无法实测 GBK locale 行为，构造路径的 system_error 处理随 Windows 实机验证批次确认。
+7. NUL 截断：输入在模块边界前已按 C 串截断（长度感知 MakeString 属 vendored ABI 功能变更，同 #405/#408 缺口），延后。
+
+验证：守卫 `tests/path/test_path_edge_semantics.al` 六形态全绿；聚焦回归 path+basic+SPEC 全绿。
