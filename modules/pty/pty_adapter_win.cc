@@ -759,19 +759,25 @@ static void PtyWaitWorkerWin(PtyAsyncContext *ctx) {
       break;
     }
   }
-  if (WaitForSingleObject(hProcess, 0) != WAIT_OBJECT_0) {
-    // Escalate: TerminateProcess is the SIGKILL shape.
-    TerminateProcess(hProcess, 1);
-    if (WaitForSingleObject(hProcess, 2000) != WAIT_OBJECT_0) {
-      ctx->waitState = 0;  // alive even after termination: keep the pid
-    }
-  }
-  if (ctx->waitState != 0) {
+  if (WaitForSingleObject(hProcess, 0) == WAIT_OBJECT_0) {
+    // Exited during the drain window: capture the exit code.
     DWORD code = 0;
     if (GetExitCodeProcess(hProcess, &code)) {
       ctx->waitState = 1;
       ctx->waitStatus = static_cast<int>(code);
+    }
+  } else {
+    // Escalate: TerminateProcess is the SIGKILL shape.
+    TerminateProcess(hProcess, 1);
+    if (WaitForSingleObject(hProcess, 2000) == WAIT_OBJECT_0) {
+      DWORD code = 0;
+      if (GetExitCodeProcess(hProcess, &code)) {
+        ctx->waitState = 1;
+        ctx->waitStatus = static_cast<int>(code);
+      }
     } else {
+      // Alive even after termination: keep the pid (the handle keeps its
+      // disposal ability) and let the resume return the no-code shape.
       ctx->waitState = 0;
     }
   }
