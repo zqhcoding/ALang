@@ -1,19 +1,23 @@
-// `al --capability-scan` implementation: token-scan the script (plus one
-// level of sibling .al imports) and emit a JSON capability manifest. The
-// scan maps module-qualified calls onto the capability vocabulary of the
-// gate (fs/net/env/run/eval/signal/native) so the output mirrors the
-// --allow-* flag grammar.
+// `al --capability-scan` implementation: token-scan the script (plus every
+// transitively imported source module resolvable through the module search
+// chain) and emit a JSON capability manifest. The scan maps
+// module-qualified calls onto the capability vocabulary of the gate
+// (fs/net/env/run/eval/signal/native/exit-handler/terminal) so the output
+// mirrors the --allow-* flag grammar.
 
 #include "capability_scan.h"
 
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <map>
 #include <set>
 #include <string>
 #include <vector>
 
+#include "common/diagnostic.h"
+#include "common/path_utf8.h"
 #include "lexer/lexer.h"
 #include "self_extract.h"
 
@@ -21,6 +25,7 @@ namespace lang {
 namespace cli {
 
 namespace {
+namespace fs = std::filesystem;
 using namespace lexer;
 
 struct Need {
@@ -35,29 +40,86 @@ struct Need {
   }
 };
 
-bool ReadText(const std::string &path, std::string *out) {
-  std::ifstream in(path, std::ios::binary);
-  if (!in.is_open()) {
-    return false;
-  }
-  std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-  *out = std::move(text);
-  return true;
+// One dot-form import (`import os.system as run2`): the bound name is a
+// FUNCTION value resolved from module <mod>, symbol <fn>. Calls through the
+// bound name (directly or via a local alias) demand the symbol's capability.
+struct SymbolImport {
+  std::string mod;
+  std::string fn;
+};
+
+bool IsRegularFile(const fs::path &candidate) {
+  std::error_code ec;
+  const bool regular = fs::is_regular_file(candidate, ec);
+  return !ec && regular;
 }
 
-// The .al sibling of an imported module, when it lives next to the current
-// file (one level deep; deeper graphs are not followed).
-std::string SiblingModulePath(const std::string &currentFile, const std::string &modulePath) {
-  size_t slash = currentFile.find_last_of("/\\");
-  std::string dir = slash == std::string::npos ? std::string(".") : currentFile.substr(0, slash);
-  // Namespace = last path segment; module file = <namespace>.al next to the
-  // importing file (first search hit).
-  std::string ns = modulePath;
-  size_t sep = ns.find_last_of("/\\");
-  if (sep != std::string::npos) {
-    ns = ns.substr(sep + 1);
+// Probe one module-search candidate: canonicalize, test existence. A search
+// root that cannot be probed (permissions, bad encoding) is skipped, never a
+// process-fatal error.
+std::string ProbeSourceFile(const fs::path &dir, const std::string &leaf) {
+  std::error_code ec;
+  const fs::path candidate = fs::weakly_canonical(dir / Utf8ToPath(leaf), ec);
+  if (ec || !IsRegularFile(candidate)) {
+    return "";
   }
-  return dir + "/" + ns + ".al";
+  return PathToU8(candidate);
+}
+
+// The module search chain for source (.al) modules, mirroring the runtime
+// loader's order: the importing file's directory first (subdirectory and
+// parent-directory segments inside <modPath> are honored - a hierarchical
+// import resolves into its real subdirectory), then AL_MODULE_PATH entries,
+// then the interpreter-relative lib directory. Only .al sources are probed:
+// .alc/.so modules carry no scannable source, and their capability
+// contributions come from the module vocabulary map below.
+std::string ResolveModuleSource(const std::string &modPath, const std::string &currentFile) {
+  const std::string leaf = modPath + ".al";
+  std::string found;
+  if (!currentFile.empty()) {
+    const fs::path currentDir = Utf8ToPath(currentFile).parent_path();
+    if (!currentDir.empty()) {
+      found = ProbeSourceFile(currentDir, leaf);
+      if (!found.empty()) {
+        return found;
+      }
+    }
+  }
+  const char *langPath = std::getenv("AL_MODULE_PATH");
+  if (langPath != nullptr) {
+    const std::string paths(langPath);
+    size_t start = 0;
+    while (start <= paths.size()) {
+      const size_t end = paths.find_first_of(
+#ifdef _WIN32
+        ";"
+#else
+        ":"
+#endif
+        ,
+        start);
+      const std::string entry = end == std::string::npos ? paths.substr(start) : paths.substr(start, end - start);
+      if (!entry.empty()) {
+        found = ProbeSourceFile(Utf8ToPath(entry), leaf);
+        if (!found.empty()) {
+          return found;
+        }
+      }
+      if (end == std::string::npos) {
+        break;
+      }
+      start = end + 1;
+    }
+  }
+  const std::string selfExe = sfx::SelfExePath();
+  if (!selfExe.empty()) {
+    const fs::path libDir = Utf8ToPath(selfExe).parent_path() / ".." / "lib";
+    found = ProbeSourceFile(libDir, leaf);
+    if (!found.empty()) {
+      return found;
+    }
+  }
+  return "";
 }
 
 std::string JsonEscape(const std::string &s) {
@@ -139,6 +201,30 @@ const std::string *ResolveReceiver(const std::string &recv, const std::map<std::
     auto mit = modulePrefixes.find(ait->second);
     if (mit != modulePrefixes.end()) {
       return &mit->second;
+    }
+    cur = ait->second;
+  }
+  return nullptr;
+}
+
+// Resolve a bare call name to a dot-form symbol import: the name itself, or
+// a local alias assigned from it (m = run2). Alias chains resolve with the
+// same depth cap as ResolveReceiver.
+const SymbolImport *ResolveBareSymbol(const std::string &name, const std::map<std::string, SymbolImport> &symbolImports,
+                                      const std::map<std::string, std::string> &aliases) {
+  auto it = symbolImports.find(name);
+  if (it != symbolImports.end()) {
+    return &it->second;
+  }
+  std::string cur = name;
+  for (int depth = 0; depth < 8; ++depth) {
+    auto ait = aliases.find(cur);
+    if (ait == aliases.end()) {
+      return nullptr;
+    }
+    auto sit = symbolImports.find(ait->second);
+    if (sit != symbolImports.end()) {
+      return &sit->second;
     }
     cur = ait->second;
   }
@@ -241,43 +327,85 @@ bool MapModuleCall(const std::string &mod, const std::string &fn, const std::str
   return false;
 }
 
+// Map a dot-form symbol call (direct or relayed) onto its capability entry,
+// with the same vocabulary fallback a module receiver gets.
+void MapSymbolCall(const SymbolImport &sym, const std::string &shape, std::set<Need> *needs) {
+  if (MapModuleCall(sym.mod, sym.fn, shape, needs)) {
+    return;
+  }
+  std::vector<std::string> vocab;
+  ModuleVocabulary(sym.mod, &vocab);
+  for (const std::string &cap : vocab) {
+    needs->insert({cap, shape});
+  }
+}
+
 // Scan one file's tokens. modulePrefixes maps import-bound names to their
-// module id ("fs", "os", "http.server..."); aliases maps local names assigned
-// from a bound import (m = f) to that source name; bareCalls collects
-// unqualified calls that map onto capabilities (eval/exec). The collect
-// phase builds the import/alias tables only - call mapping runs in a second
-// pass over all files, so a relay assigned after its use site still resolves.
+// module id ("fs", "os", "utils/helper..."); symbolImports maps dot-form
+// import bindings to their (module, symbol) pair; aliases maps local names
+// assigned from a bound import (m = f) to that source name; bareCalls are
+// handled inline. The collect phase builds the import/alias tables only -
+// call mapping runs in a second pass over all files, so a relay assigned
+// after its use site still resolves.
 void ScanTokens(const std::vector<lexer::Token> &tokens, std::map<std::string, std::string> &modulePrefixes,
-                std::map<std::string, std::string> &aliases, std::set<Need> &needs, bool collectPhase) {
+                std::map<std::string, SymbolImport> &symbolImports, std::map<std::string, std::string> &aliases,
+                std::set<Need> &needs, bool collectPhase) {
   const size_t n = tokens.size();
   for (size_t i = 0; i < n; ++i) {
     const auto &tok = tokens[i];
     if (tok.type == lexer::TokenType_Keyword && tok.data.kw == lexer::KwId_import) {
       // import PATH[/PATH...][.symbol][: init(...)] [as ALIAS]: the head
       // ends at the first token the grammar cannot continue (newlines are
-      // not tokens). segments join with '/'; the bound name is the alias or
-      // the last segment (module namespace rule).
+      // not tokens). Path segments join with '/'; a ".." pair navigates to
+      // the parent directory (two adjacent Dot separators, as the parser's
+      // import grammar reads them); a single Dot starts the symbol. The
+      // bound name is the alias, or the symbol for dot form, or the last
+      // path segment (module namespace rule).
       size_t j = i + 1;
-      std::vector<std::string> segments;
+      std::vector<std::string> pathSegs;
+      std::string symbol;
       std::string alias;
-      bool dotForm = false;
+      bool symbolPhase = false;
+      bool malformed = false;
       for (; j < n; ++j) {
         const auto &t = tokens[j];
         if (t.type == lexer::TokenType_Identifier) {
-          // Two adjacent identifiers (no '/', '.' or ':' between them) cannot
-          // both belong to the import path: the second one starts the next
-          // statement (newlines are not tokens, so adjacency is the boundary).
-          if (!segments.empty() && tokens[j - 1].type == lexer::TokenType_Identifier) {
+          if (symbolPhase) {
+            symbol = t.name;
             break;
           }
-          segments.push_back(t.name);
+          // A path segment continues only after '/' (the parser's rule);
+          // an identifier right after the path head or after a ".."
+          // segment starts the next statement (newlines are not tokens,
+          // so adjacency is the boundary).
+          if (!pathSegs.empty() && tokens[j - 1].type != lexer::TokenType_Operator) {
+            break;
+          }
+          pathSegs.push_back(t.name);
           continue;
         }
         if (t.type == lexer::TokenType_Operator) {
+          if (symbolPhase || t.data.op != OpId_Div) {
+            break;
+          }
           continue;  // '/' path separators
         }
         if (t.type == lexer::TokenType_Separator && t.data.sp == lexer::SpId_Dot) {
-          dotForm = true;
+          if (symbolPhase) {
+            malformed = true;
+            break;
+          }
+          // A second Dot means the parent-directory segment (".."); a
+          // single Dot starts the symbol. The parser continues the path
+          // after ".." only on '/', so an identifier right after ends the
+          // import head (handled by the identifier rule above).
+          if (j + 1 < n && tokens[j + 1].type == lexer::TokenType_Separator &&
+              tokens[j + 1].data.sp == lexer::SpId_Dot) {
+            pathSegs.push_back("..");
+            ++j;  // consume the second dot; the loop head skips the first
+            continue;
+          }
+          symbolPhase = true;
           continue;
         }
         if (t.type == lexer::TokenType_Separator && t.data.sp == lexer::SpId_Colon) {
@@ -295,20 +423,29 @@ void ScanTokens(const std::vector<lexer::Token> &tokens, std::map<std::string, s
         }
         break;  // any other token ends the import head
       }
-      if (!segments.empty()) {
-        std::string path;
-        for (size_t s = 0; s < segments.size(); ++s) {
-          if (s > 0) {
-            path += "/";
-          }
-          path += segments[s];
+      if (malformed || pathSegs.empty()) {
+        i = j > i ? j - 1 : i;
+        continue;
+      }
+      std::string path;
+      for (size_t s = 0; s < pathSegs.size(); ++s) {
+        if (s > 0) {
+          path += "/";
         }
-        const std::string bound = alias.empty() ? segments.back() : alias;
+        path += pathSegs[s];
+      }
+      if (!symbol.empty()) {
+        // Dot form: the bound name resolves ONE symbol from module <path>;
+        // the import loads the module immediately, so the manifest names
+        // it for native.load (the module id, which is what the gate
+        // compares), and calls through the bound name demand the symbol's
+        // capability (mapped in the call pass).
+        const std::string bound = alias.empty() ? symbol : alias;
+        symbolImports[bound] = {path, symbol};
+        needs.insert({"native.load", path});
+      } else {
+        const std::string bound = alias.empty() ? pathSegs.back() : alias;
         modulePrefixes[bound] = path;
-        if (dotForm) {
-          // Symbol import: the imported symbol joins the unqualified space.
-          needs.insert({"native.load", path});
-        }
       }
       i = j > i ? j - 1 : i;
       continue;
@@ -347,9 +484,9 @@ void ScanTokens(const std::vector<lexer::Token> &tokens, std::map<std::string, s
     }
     // Local alias assignment: X = Y where Y is (or routes to) a bound
     // import name. Recorded in the collect phase; the call pass resolves
-    // these receivers through ResolveReceiver. In the call pass the branch
-    // only skips the left-hand name, so a member shape on the right side
-    // (g = f.readFile) still gets its precise entry.
+    // these receivers through ResolveReceiver/ResolveBareSymbol. In the
+    // call pass the branch only skips the left-hand name, so a member shape
+    // on the right side (g = f.readFile) still gets its precise entry.
     if (tok.type == lexer::TokenType_Identifier && i + 2 < n && tokens[i + 1].type == lexer::TokenType_Operator &&
         tokens[i + 1].data.op == OpId_Assign && tokens[i + 2].type == lexer::TokenType_Identifier) {
       if (collectPhase) {
@@ -358,9 +495,25 @@ void ScanTokens(const std::vector<lexer::Token> &tokens, std::map<std::string, s
       }
       continue;
     }
-    // Unqualified dynamic evaluation.
-    if (!collectPhase && tok.type == lexer::TokenType_Identifier && (tok.name == "eval" || tok.name == "exec")) {
-      needs.insert({"eval", tok.name});
+    // Bare-call shapes on the unqualified space. Name-based (no argument
+    // inspection): the superset contract counts a bare occurrence even
+    // when runtime control flow would not reach it.
+    if (!collectPhase && tok.type == lexer::TokenType_Identifier) {
+      if (tok.name == "eval" || tok.name == "exec") {
+        needs.insert({"eval", tok.name});
+      } else if (tok.name == "registerExitHandler") {
+        needs.insert({"exit.handler", tok.name});
+      } else if (tok.name == "setRawMode" || tok.name == "feedInput" || tok.name == "readRaw") {
+        needs.insert({"terminal", tok.name});
+      } else {
+        // A bare call of a dot-form symbol import (directly or through a
+        // local alias): map the symbol's capability with the same
+        // vocabulary fallback a module receiver gets.
+        const SymbolImport *sym = ResolveBareSymbol(tok.name, symbolImports, aliases);
+        if (sym != nullptr) {
+          MapSymbolCall(*sym, sym->mod + "." + sym->fn, &needs);
+        }
+      }
     }
   }
 }
@@ -373,6 +526,7 @@ int RunCapabilityScan(int argc, char **argv) {
     return 2;
   }
   std::map<std::string, std::string> modulePrefixes;
+  std::map<std::string, SymbolImport> symbolImports;
   std::map<std::string, std::string> aliases;
   std::set<Need> needs;
   std::set<std::string> scanned;
@@ -380,56 +534,59 @@ int RunCapabilityScan(int argc, char **argv) {
   for (int i = 0; i < argc; ++i) {
     queue.push_back(argv[i]);
   }
-  std::vector<std::string> imports;
   // Collected token streams: the call-mapping pass reruns after discovery so
   // the import/alias tables are complete for every file.
   std::map<std::string, std::vector<lexer::Token>> tokenCache;
+  bool incomplete = false;
+  std::string incompleteReason;
   while (!queue.empty()) {
     const std::string file = queue.back();
     queue.pop_back();
     if (!scanned.insert(file).second) {
       continue;
     }
-    std::string text;
-    if (!ReadText(file, &text)) {
+    if (!IsRegularFile(Utf8ToPath(file))) {
       std::fprintf(stderr, "capability-scan: cannot read %s\n", file.c_str());
       return 2;
     }
     try {
-      lexer::Lexer lexer(text.c_str(), file);
+      // The file-based lexer reads the source line by line from disk - the
+      // same input path a real run takes, so a NUL byte inside the source
+      // lexes as data instead of silently truncating the scan at it.
+      lexer::Lexer lexer(file);
       tokenCache[file] = lexer.Tokens();
-      // Collect phase: imports and alias assignments only.
-      ScanTokens(tokenCache[file], modulePrefixes, aliases, needs, true);
-      // Follow sibling .al imports one level deep (recorded via module ids
-      // that look like source modules).
-      for (auto it = modulePrefixes.begin(); it != modulePrefixes.end(); ++it) {
-        if (scanned.count(it->second) > 0) {
-          continue;
-        }
-        std::string sibling = SiblingModulePath(file, it->second);
-        std::ifstream probe(sibling, std::ios::binary);
-        if (probe.is_open()) {
-          probe.close();
-          if (scanned.count(sibling) == 0) {
-            imports.push_back(sibling);
-          }
-        }
-      }
-    } catch (const std::exception &) {
-      // Unreadable/lex-fatal file: report what the scan saw so far.
+    } catch (const frontend::FrontendFatal &e) {
+      // Lex-fatal source: the diagnostic is already on stderr (the raise
+      // prints it before throwing). A token-dropped manifest that exits 0
+      // would read to a gating host as "needs no capability" - mark the
+      // manifest incomplete and fail the scan instead.
+      incomplete = true;
+      incompleteReason = file + ": " + e.what();
+      continue;
     }
-    // One level deep only: mark the direct sibling imports as scanned after
-    // processing them (handled via the scanned set above).
-    for (const auto &imp : imports) {
-      if (queue.size() < 64) {
-        queue.push_back(imp);
+    // Collect phase: imports and alias assignments only.
+    ScanTokens(tokenCache[file], modulePrefixes, symbolImports, aliases, needs, true);
+    // Follow every import of this file transitively through the module
+    // search chain (the importing file's directory first, then
+    // AL_MODULE_PATH, then the interpreter-relative lib directory); the
+    // scanned set breaks cycles.
+    std::vector<std::string> discovered;
+    for (const auto &entry : modulePrefixes) {
+      discovered.push_back(entry.second);
+    }
+    for (const auto &entry : symbolImports) {
+      discovered.push_back(entry.second.mod);
+    }
+    for (const std::string &modPath : discovered) {
+      const std::string source = ResolveModuleSource(modPath, file);
+      if (!source.empty() && scanned.count(source) == 0) {
+        queue.push_back(source);
       }
     }
-    imports.clear();
   }
   // Call-mapping pass over the complete import/alias tables.
   for (const auto &entry : tokenCache) {
-    ScanTokens(entry.second, modulePrefixes, aliases, needs, false);
+    ScanTokens(entry.second, modulePrefixes, symbolImports, aliases, needs, false);
   }
   std::string out = "{\"capabilities\":[";
   bool first = true;
@@ -440,11 +597,15 @@ int RunCapabilityScan(int argc, char **argv) {
     first = false;
     out += "{\"capability\":\"" + JsonEscape(need.capability) + "\",\"source\":\"" + JsonEscape(need.source) + "\"}";
   }
-  out += "]}";
+  out += "]";
+  if (incomplete) {
+    out += ",\"incomplete\":true,\"reason\":\"" + JsonEscape(incompleteReason) + "\"";
+  }
+  out += "}";
   std::fputs(out.c_str(), stdout);
   std::fputc('\n', stdout);
   std::fflush(stdout);
-  return 0;
+  return incomplete ? 1 : 0;
 }
 
 }  // namespace cli
