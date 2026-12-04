@@ -173,13 +173,26 @@ LangSlot PtySpawn(LangModuleApi *api, LangSlot *args, int argc) {
   int rows = kDefaultRows;
   int cols = kDefaultCols;
   int nextArg = 1;
-  if (argc > nextArg && args[nextArg].type == LANG_SLOT_INT) {
+  if (argc > nextArg) {
+    // spawn validates like setSize: a non-int size is a TypeError (not a
+    // silent default), and the effective pair must fit the console window.
+    if (args[nextArg].type != LANG_SLOT_INT) {
+      api->ThrowTypedError(api, "TypeError", "pty.spawn: rows must be an int");
+      return api->MakeVoid();
+    }
     rows = static_cast<int>(args[nextArg].value.intVal);
     ++nextArg;
   }
-  if (argc > nextArg && args[nextArg].type == LANG_SLOT_INT) {
+  if (argc > nextArg) {
+    if (args[nextArg].type != LANG_SLOT_INT) {
+      api->ThrowTypedError(api, "TypeError", "pty.spawn: cols must be an int");
+      return api->MakeVoid();
+    }
     cols = static_cast<int>(args[nextArg].value.intVal);
     ++nextArg;
+  }
+  if (PtyValidateSizeRange(api, static_cast<long long>(rows), static_cast<long long>(cols)) != 0) {
+    return api->MakeVoid();
   }
 
   std::vector<std::string> argv;
@@ -457,7 +470,9 @@ LangSlot PtyRead(LangModuleApi *api, LangSlot *args, int argc) {
     }
     LangSlot result;
     if (ctx->resultStr != nullptr) {
-      result = api->MakeString(ctx->resultStr);
+      // Shared string assembly: pending carry-over + NUL contract + lenient
+      // decode (a ConPTY frame boundary can split a UTF-8 sequence).
+      result = PtyMakeReadString(api, api->namespaceObj, ctx->resultStr, strlen(ctx->resultStr));
     } else {
       result = api->MakeString("");
     }
@@ -474,7 +489,18 @@ LangSlot PtyRead(LangModuleApi *api, LangSlot *args, int argc) {
   HANDLE inWrite = GetHandleAttr(api, obj, "__inWrite");
 
   int timeoutMs = 1000;
-  if (argc >= 1 && args[0].type == LANG_SLOT_INT) {
+  if (argc >= 1) {
+    if (args[0].type != LANG_SLOT_INT) {
+      api->ThrowTypedError(api, "TypeError", "pty.read: timeout must be an int");
+      return api->MakeString("");
+    }
+    // Range check BEFORE the cast: a truncating cast turns 2^32 into 0
+    // (instant empty return) and 2^31 into a negative (infinite wait) -
+    // both contradict the documented contract for non-negative timeouts.
+    if (args[0].value.intVal > 2147483647LL) {
+      api->ThrowTypedError(api, "ValueError", "pty.read: timeout out of range (max 2147483647)");
+      return api->MakeString("");
+    }
     timeoutMs = static_cast<int>(args[0].value.intVal);
     if (timeoutMs < 0) {
       // Negative timeout: wait indefinitely for data.
@@ -490,8 +516,7 @@ LangSlot PtyRead(LangModuleApi *api, LangSlot *args, int argc) {
       // Deterministic DA1 handshake: if this chunk carries the query,
       // answer it now (also stops the startup fallback burst).
       Da1OnOutputChunk(inWrite, buf, n);
-      buf[n] = '\0';
-      return api->MakeString(buf);
+      return PtyMakeReadString(api, api->namespaceObj, buf, static_cast<size_t>(n));
     }
     return api->MakeString("");
   }
@@ -559,7 +584,7 @@ LangSlot PtyReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
       return api->MakeBytes(api, "", 0);
     }
     if (ctx->resultStr != nullptr && ctx->resultStrLen > 0) {
-      result = api->MakeBytes(api, ctx->resultStr, static_cast<size_t>(ctx->resultStrLen));
+      result = PtyMakeReadBytes(api, api->namespaceObj, ctx->resultStr, static_cast<size_t>(ctx->resultStrLen));
     } else {
       result = api->MakeBytes(api, "", 0);
     }
@@ -581,6 +606,12 @@ LangSlot PtyReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
       api->ThrowTypedError(api, "TypeError", "pty.readBytes: timeout must be an int");
       return api->MakeBytes(api, "", 0);
     }
+    // Same range contract as pty.read: no truncating cast (2^32 would read
+    // as an instant poll, 2^31 as an infinite wait).
+    if (args[0].value.intVal > 2147483647LL) {
+      api->ThrowTypedError(api, "ValueError", "pty.readBytes: timeout out of range (max 2147483647)");
+      return api->MakeBytes(api, "", 0);
+    }
     timeoutMs = static_cast<int>(args[0].value.intVal);
     if (timeoutMs < 0) {
       timeoutMs = -1;
@@ -596,7 +627,7 @@ LangSlot PtyReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
       // Deterministic DA1 handshake: if this chunk carries the query, answer
       // it now (parity with pty.read).
       Da1OnOutputChunk(inWrite, buf, n);
-      return api->MakeBytes(api, buf, static_cast<size_t>(n));
+      return PtyMakeReadBytes(api, api->namespaceObj, buf, static_cast<size_t>(n));
     }
     return api->MakeBytes(api, "", 0);
   }
@@ -681,8 +712,99 @@ LangSlot PtyPid(LangModuleApi *api, LangSlot *args, int argc) {
 
 // ========== PtyWait ==========
 
+// Bounded wait core (worker shape): drain the ConPTY output pipe while
+// probing the process, so a child blocked writing to a full pipe can exit
+// (the POSIX wait drains its master for the same reason); escalate to
+// TerminateProcess past the window; leave the child-pid attribute intact
+// when even the termination cannot land (the handle keeps its disposal
+// ability instead of the abandon shape that made kill/close no-ops).
+// waitState 1 = reaped (resultInt carries the exit code), 0 = alive after
+// escalation. Drained output rides ctx->drainedOutput for the resume.
+static void PtyWaitWorkerWin(PtyAsyncContext *ctx) {
+  HANDLE hProcess = static_cast<HANDLE>(ctx->winProcessHandle);
+  HANDLE outRead = static_cast<HANDLE>(ctx->readHandle);
+  std::string drained;
+  double deadline = GetNowMs() + 15000.0;
+  for (;;) {
+    DWORD wr = WaitForSingleObject(hProcess, 50);
+    if (wr == WAIT_OBJECT_0) {
+      break;
+    }
+    // Drain whatever the child pushed out during the window (discard into
+    // the drained buffer for later reads, same contract as the POSIX arm).
+    DWORD avail = 0;
+    if (PeekNamedPipe(outRead, nullptr, 0, nullptr, &avail, nullptr) && avail > 0) {
+      char buf[4096];
+      DWORD n = 0;
+      while (PeekNamedPipe(outRead, nullptr, 0, nullptr, &avail, nullptr) && avail > 0) {
+        if (!ReadFile(outRead, buf, sizeof(buf), &n, nullptr) || n == 0) {
+          break;
+        }
+        drained.append(buf, static_cast<size_t>(n));
+      }
+    }
+    if (GetNowMs() >= deadline) {
+      break;
+    }
+  }
+  if (WaitForSingleObject(hProcess, 0) != WAIT_OBJECT_0) {
+    // Escalate: TerminateProcess is the SIGKILL shape.
+    TerminateProcess(hProcess, 1);
+    if (WaitForSingleObject(hProcess, 2000) != WAIT_OBJECT_0) {
+      ctx->waitState = 0;  // alive even after termination: keep the pid
+    }
+  }
+  if (ctx->waitState != 0) {
+    DWORD code = 0;
+    if (GetExitCodeProcess(hProcess, &code)) {
+      ctx->waitState = 1;
+      ctx->waitStatus = static_cast<int>(code);
+    } else {
+      ctx->waitState = 0;
+    }
+  }
+  if (!drained.empty()) {
+    ctx->drainedOutputLen = static_cast<int>(drained.size());
+    ctx->drainedOutput = static_cast<char *>(malloc(drained.size() + 1));
+    if (ctx->drainedOutput != nullptr) {
+      memcpy(ctx->drainedOutput, drained.data(), drained.size());
+      ctx->drainedOutput[drained.size()] = '\0';
+    } else {
+      ctx->drainedOutputLen = 0;
+    }
+  }
+}
+
 LangSlot PtyWait(LangModuleApi *api, LangSlot *args, int argc) {
+  (void)args;
+  (void)argc;
   void *obj = api->namespaceObj;
+
+  // Resume: apply the worker's outcome. A reaped child resets __childPid
+  // (one-shot reap); a child that survived TerminateProcess keeps the pid
+  // so kill/close/finalizer keep their disposal ability, and wait returns
+  // -1 like the no-code-yet shape.
+  if (api->resumeContext != nullptr) {
+    PtyAsyncContext *ctx = static_cast<PtyAsyncContext *>(api->resumeContext);
+    if (ctx->drainedOutput != nullptr) {
+      if (ctx->drainedOutputLen > 0 &&
+          memchr(ctx->drainedOutput, '\0', static_cast<size_t>(ctx->drainedOutputLen)) != nullptr) {
+        api->SetAttr(api, obj, "__drainedOutput",
+                     api->MakeBytes(api, ctx->drainedOutput, static_cast<size_t>(ctx->drainedOutputLen)));
+      } else {
+        api->SetAttr(api, obj, "__drainedOutput", api->MakeString(ctx->drainedOutput));
+      }
+    }
+    int code = -1;
+    const bool reaped = ctx->waitState == 1;
+    if (reaped) {
+      code = ctx->waitStatus;
+      api->SetAttr(api, obj, "__childPid", api->MakeInt(-1));
+    }
+    PtyAsyncContextFree(ctx);
+    return api->MakeInt(code);
+  }
+
   if (GetChildPid(api, obj) < 0) {
     return api->MakeInt(-1);
   }
@@ -691,14 +813,58 @@ LangSlot PtyWait(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeInt(-1);
   }
 
-  WaitForSingleObject(hProcess, INFINITE);
-  DWORD code = 0;
-  if (!GetExitCodeProcess(hProcess, &code)) {
+  PtyAsyncContext *ctx = static_cast<PtyAsyncContext *>(calloc(1, sizeof(PtyAsyncContext)));
+  if (ctx == nullptr) {
+    api->ThrowError(api, "wait: allocation failed");
     return api->MakeInt(-1);
   }
-  // Reap is one-shot: subsequent wait() returns -1, poll() returns false.
-  api->SetAttr(api, obj, "__childPid", api->MakeInt(-1));
-  return api->MakeInt(static_cast<long>(code));
+  ctx->langCoro = api->heapFrame;
+  ctx->langApi = api;
+  ctx->winProcessHandle = hProcess;
+  ctx->readHandle = GetHandleAttr(api, obj, "__outRead");
+
+  if (api->heapFrame != nullptr) {
+    // Coroutine context: the bounded drain window runs up to ~15s, which
+    // would freeze the event loop and every other coroutine. Dispatch the
+    // blocking core to the pool and park (the pty read/write shape).
+    CoroCompletionHub::Instance().Initialize(api);
+    BlockingWorkQueue::Instance().Submit({
+      .func = [](void *c) { PtyWaitWorkerWin(static_cast<PtyAsyncContext *>(c)); },
+      .ctx = ctx,
+      .onComplete =
+        [](void *c) {
+          CoroCompletionHub::Instance().PostCompletion(
+            [](void *c2) {
+              auto *pc = static_cast<PtyAsyncContext *>(c2);
+              auto *api2 = static_cast<LangModuleApi *>(pc->langApi);
+              api2->CoroUnblock(api2, pc->langCoro, pc);
+            },
+            c);
+        },
+    });
+    api->CoroBlockWithCleanup(api, ctx, PtyCoroContextCleanup);
+    return api->MakeInt(-1);
+  }
+
+  // Finalizer/embedder context: run the blocking core inline on the
+  // calling thread.
+  PtyWaitWorkerWin(ctx);
+  if (ctx->drainedOutput != nullptr) {
+    if (ctx->drainedOutputLen > 0 &&
+        memchr(ctx->drainedOutput, '\0', static_cast<size_t>(ctx->drainedOutputLen)) != nullptr) {
+      api->SetAttr(api, obj, "__drainedOutput",
+                   api->MakeBytes(api, ctx->drainedOutput, static_cast<size_t>(ctx->drainedOutputLen)));
+    } else {
+      api->SetAttr(api, obj, "__drainedOutput", api->MakeString(ctx->drainedOutput));
+    }
+  }
+  int code = -1;
+  if (ctx->waitState == 1) {
+    code = ctx->waitStatus;
+    api->SetAttr(api, obj, "__childPid", api->MakeInt(-1));
+  }
+  PtyAsyncContextFree(ctx);
+  return api->MakeInt(code);
 }
 
 // ========== PtyKill ==========
@@ -760,6 +926,9 @@ LangSlot PtySetSize(LangModuleApi *api, LangSlot *args, int argc) {
 
   if (argc < 2 || args[0].type != LANG_SLOT_INT || args[1].type != LANG_SLOT_INT) {
     api->ThrowError(api, "pty.setSize: arguments must be (rows, cols)");
+    return api->MakeVoid();
+  }
+  if (PtyValidateSizeRange(api, args[0].value.intVal, args[1].value.intVal) != 0) {
     return api->MakeVoid();
   }
 

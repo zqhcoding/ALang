@@ -344,13 +344,27 @@ LangSlot PtySpawn(LangModuleApi *api, LangSlot *args, int argc) {
   int rows = kDefaultRows;
   int cols = kDefaultCols;
   int nextArg = 1;
-  if (argc > nextArg && args[nextArg].type == LANG_SLOT_INT) {
+  if (argc > nextArg) {
+    // spawn validates like setSize: a non-int size is a TypeError (not a
+    // silent default), and the effective pair must fit the window the
+    // kernel accepts.
+    if (args[nextArg].type != LANG_SLOT_INT) {
+      api->ThrowTypedError(api, "TypeError", "pty.spawn: rows must be an int");
+      return api->MakeVoid();
+    }
     rows = static_cast<int>(args[nextArg].value.intVal);
     ++nextArg;
   }
-  if (argc > nextArg && args[nextArg].type == LANG_SLOT_INT) {
+  if (argc > nextArg) {
+    if (args[nextArg].type != LANG_SLOT_INT) {
+      api->ThrowTypedError(api, "TypeError", "pty.spawn: cols must be an int");
+      return api->MakeVoid();
+    }
     cols = static_cast<int>(args[nextArg].value.intVal);
     ++nextArg;
+  }
+  if (PtyValidateSizeRange(api, static_cast<long long>(rows), static_cast<long long>(cols)) != 0) {
+    return api->MakeVoid();
   }
 
   std::vector<std::string> argv;
@@ -633,12 +647,9 @@ LangSlot PtyRead(LangModuleApi *api, LangSlot *args, int argc) {
     }
     LangSlot result;
     if (ctx->resultStr != nullptr) {
-      if (ctx->resultStrLen > 0 && memchr(ctx->resultStr, '\0', static_cast<size_t>(ctx->resultStrLen)) != nullptr) {
-        PtyAsyncContextFree(ctx);
-        api->ThrowTypedError(api, "ValueError", "pty.read: output contains NUL bytes (use readBytes)");
-        return api->MakeString("");
-      }
-      result = api->MakeString(ctx->resultStr);
+      // NUL contract and UTF-8 carry-over both handled by the shared
+      // string assembly (pending + chunk -> clean text, residual kept).
+      result = PtyMakeReadString(api, api->namespaceObj, ctx->resultStr, static_cast<size_t>(ctx->resultStrLen));
     } else {
       result = api->MakeString("");
     }
@@ -658,7 +669,8 @@ LangSlot PtyRead(LangModuleApi *api, LangSlot *args, int argc) {
   }
   if (drained.type == LANG_SLOT_STRING && drained.value.strVal != nullptr && drained.value.strVal[0] != '\0') {
     api->SetAttr(api, obj, "__drainedOutput", api->MakeString(""));
-    return api->MakeString(drained.value.strVal);
+    // Same reassembly as chunk reads: the drain itself can end mid-sequence.
+    return PtyMakeReadString(api, obj, drained.value.strVal, strlen(drained.value.strVal));
   }
   if (masterFd < 0) {
     api->ThrowTypedError(api, "OSError", "pty.read: PTY is not open");
@@ -669,6 +681,13 @@ LangSlot PtyRead(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc >= 1) {
     if (args[0].type != LANG_SLOT_INT) {
       api->ThrowTypedError(api, "TypeError", "pty.read: timeout must be an int");
+      return api->MakeString("");
+    }
+    // Range check BEFORE the cast: a truncating cast turns 2^32 into 0
+    // (instant empty return) and 2^31 into a negative (infinite wait) -
+    // both contradict the documented contract for non-negative timeouts.
+    if (args[0].value.intVal > 2147483647LL) {
+      api->ThrowTypedError(api, "ValueError", "pty.read: timeout out of range (max 2147483647)");
       return api->MakeString("");
     }
     timeoutMs = static_cast<int>(args[0].value.intVal);
@@ -706,12 +725,9 @@ LangSlot PtyRead(LangModuleApi *api, LangSlot *args, int argc) {
         return api->MakeString("");
       }
       if (n > 0) {
-        if (memchr(buf, '\0', static_cast<size_t>(n)) != nullptr) {
-          api->ThrowTypedError(api, "ValueError", "pty.read: output contains NUL bytes (use readBytes)");
-          return api->MakeString("");
-        }
-        buf[n] = '\0';
-        return api->MakeString(buf);
+        // Same reassembly contract as the coroutine path (the embedder/
+        // finalizer read shares the pending carry-over).
+        return PtyMakeReadString(api, obj, buf, static_cast<size_t>(n));
       }
     }
     return api->MakeString("");
@@ -991,9 +1007,36 @@ static int PtyWaitApplyResult(LangModuleApi *api, void *obj, PtyAsyncContext *ct
     }
     api->EndNativeWait(api);
     if (r == 0) {
-      // Child still alive after SIGHUP + 3s - give up, don't hang.
-      api->SetAttr(api, obj, "__childPid", api->MakeInt(-1));
-      return -1;
+      // Child still alive after SIGHUP + 3s: escalate to SIGKILL (the
+      // abandon shape must not strand the child with a handle that lost
+      // its disposal ability - the old code cleared __childPid here,
+      // making kill()/close()/finalizer all no-ops on a live process).
+      api->BeginNativeWait(api);
+      kill(static_cast<pid_t>(ctx->waitChildPid), SIGKILL);
+      double reapDeadline = PtyNowMs() + 2000.0;
+      pid_t k = 0;
+      for (;;) {
+        k = waitpid(static_cast<pid_t>(ctx->waitChildPid), &status, WNOHANG);
+        if (k != 0) {
+          break;
+        }
+        if (PtyNowMs() >= reapDeadline) {
+          break;
+        }
+        PtyPacedSleepMs(50);
+      }
+      api->EndNativeWait(api);
+      if (k != 0) {
+        // Reaped after the escalation: decode the signal-death status like
+        // the normal path below.
+        r = k;
+      } else {
+        // SIGKILL-immune (stuck in an uninterruptible kernel section):
+        // KEEP the pid on the object so kill()/close()/finalizer keep
+        // retrying, and report the same "no exit code yet" result a live
+        // child would. Distinguishable from the reaped -1 via poll().
+        return -1;
+      }
     }
   } else if (ctx->waitState == 2) {
     api->SetAttr(api, obj, "__childPid", api->MakeInt(-1));
@@ -1129,6 +1172,9 @@ LangSlot PtySetSize(LangModuleApi *api, LangSlot *args, int argc) {
     api->ThrowTypedError(api, "TypeError", "pty.setSize: arguments must be (rows, cols)");
     return api->MakeVoid();
   }
+  if (PtyValidateSizeRange(api, args[0].value.intVal, args[1].value.intVal) != 0) {
+    return api->MakeVoid();
+  }
 
   struct winsize ws;
   ws.ws_row = static_cast<unsigned short>(args[0].value.intVal);
@@ -1189,7 +1235,8 @@ LangSlot PtyReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
     }
     LangSlot result;
     if (ctx->resultStr != nullptr && ctx->resultStrLen > 0) {
-      result = api->MakeBytes(api, ctx->resultStr, static_cast<size_t>(ctx->resultStrLen));
+      // The byte stream includes any carry-over a prior pty.read held back.
+      result = PtyMakeReadBytes(api, api->namespaceObj, ctx->resultStr, static_cast<size_t>(ctx->resultStrLen));
     } else {
       result = api->MakeBytes(api, "", 0);
     }
@@ -1209,12 +1256,12 @@ LangSlot PtyReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
   LangSlot drainedB = api->GetAttr(api, obj, "__drainedOutput");
   if (drainedB.type == LANG_SLOT_BYTES && drainedB.value.ptrVal != nullptr) {
     auto *payload = static_cast<LangBytesBuffer *>(drainedB.value.ptrVal);
-    LangSlot out = api->MakeBytes(api, payload->data, payload->len);
+    LangSlot out = PtyMakeReadBytes(api, obj, payload->data, static_cast<size_t>(payload->len));
     api->SetAttr(api, obj, "__drainedOutput", api->MakeString(""));
     return out;
   }
   if (drainedB.type == LANG_SLOT_STRING && drainedB.value.strVal != nullptr && drainedB.value.strVal[0] != '\0') {
-    LangSlot out = api->MakeBytes(api, drainedB.value.strVal, strlen(drainedB.value.strVal));
+    LangSlot out = PtyMakeReadBytes(api, obj, drainedB.value.strVal, strlen(drainedB.value.strVal));
     api->SetAttr(api, obj, "__drainedOutput", api->MakeString(""));
     return out;
   }
@@ -1223,6 +1270,12 @@ LangSlot PtyReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc >= 1) {
     if (args[0].type != LANG_SLOT_INT) {
       api->ThrowTypedError(api, "TypeError", "pty.readBytes: timeout must be an int");
+      return api->MakeBytes(api, "", 0);
+    }
+    // Same range contract as pty.read: no truncating cast (2^32 would read
+    // as an instant poll, 2^31 as an infinite wait).
+    if (args[0].value.intVal > 2147483647LL) {
+      api->ThrowTypedError(api, "ValueError", "pty.readBytes: timeout out of range (max 2147483647)");
       return api->MakeBytes(api, "", 0);
     }
     timeoutMs = static_cast<int>(args[0].value.intVal);
@@ -1322,7 +1375,7 @@ LangSlot PtyReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
       return api->MakeBytes(api, "", 0);
     }
     if (n > 0) {
-      return api->MakeBytes(api, buf, static_cast<size_t>(n));
+      return PtyMakeReadBytes(api, obj, buf, static_cast<size_t>(n));
     }
   }
   return api->MakeBytes(api, "", 0);
