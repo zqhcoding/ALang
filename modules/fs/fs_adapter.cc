@@ -189,7 +189,17 @@ static bool PlatformIsWritable(const char *path) {
   }
   return (attrs & FILE_ATTRIBUTE_READONLY) == 0;
 #else
-  return access(path, W_OK) == 0;
+  if (access(path, W_OK) == 0) {
+    return true;
+  }
+  // access(W_OK) fails for a 0200 directory when the search bit is missing
+  // (path traversal needs x); the write intent is still readable from the
+  // mode bits, which is what the predicate documents.
+  struct stat st;
+  if (stat(path, &st) == 0) {
+    return (st.st_mode & S_IWUSR) != 0;
+  }
+  return false;
 #endif
 }
 
@@ -990,6 +1000,18 @@ LangSlot FsFileReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
   // Read from current position to EOF
   long long curPos = PlatformFileSize(ctx->fileHandle);
   curPos = ftell(ctx->fileHandle);
+  if (!StreamIsRegularFile(ctx->fileHandle)) {
+    // FIFO/pipe: read to EOF instead of probing the size with a seek.
+    size_t nRead = 0;
+    char *buf = ReadWholeStreamUntilEof(ctx->fileHandle, &nRead);
+    if (buf == nullptr) {
+      api->ThrowTypedError(api, "OSError", "file.readBytes: read failed");
+      return api->MakeBytes(api, "", 0);
+    }
+    LangSlot result = api->MakeBytes(api, buf, nRead);
+    free(buf);
+    return result;
+  }
   if (fseek(ctx->fileHandle, 0, SEEK_END) != 0) {
     api->ThrowTypedError(api, "OSError", "file.readBytes: seek failed");
     return api->MakeBytes(api, "", 0);
@@ -1078,6 +1100,19 @@ LangSlot FsFileRead(LangModuleApi *api, LangSlot *args, int argc) {
 
   // Read from CURRENT position to EOF (fix bug: was resetting to 0)
   long long curPos = ftell(ctx->fileHandle);
+  if (!StreamIsRegularFile(ctx->fileHandle)) {
+    // FIFO/pipe: read to EOF instead of probing the size with a seek.
+    size_t nRead = 0;
+    char *buf = ReadWholeStreamUntilEof(ctx->fileHandle, &nRead);
+    if (buf == nullptr) {
+      api->ThrowTypedError(api, "OSError", "file.read: read failed");
+      return api->MakeString("");
+    }
+    char *content = StripUtf8BomView(buf, &nRead);
+    LangSlot result = makeResult(content, nRead);
+    free(buf);
+    return result;
+  }
   if (fseek(ctx->fileHandle, 0, SEEK_END) != 0) {
     api->ThrowTypedError(api, "OSError", "file.read: seek failed");
     return api->MakeString("");
@@ -1521,6 +1556,7 @@ LangSlot FsReadFile(LangModuleApi *api, LangSlot *args, int argc) {
         if (PlatformStat(ac->path, &st) == 0 && S_ISDIR(st.st_mode)) {
           ac->errorMsg = strdup("readFile: path is a directory");
           ac->errorType = "IsADirectoryError";
+          ac->errnoVal = EISDIR;
           return;
         }
         FILE *fp = PlatformFopen(ac->path, "rb");
@@ -1536,6 +1572,8 @@ LangSlot FsReadFile(LangModuleApi *api, LangSlot *args, int argc) {
           fclose(fp);
           if (buf == nullptr) {
             ac->errorMsg = strdup("readFile: read failed");
+            ac->errorType = "OSError";
+            ac->errnoVal = EIO;
             return;
           }
           ac->content = buf;
@@ -1544,6 +1582,8 @@ LangSlot FsReadFile(LangModuleApi *api, LangSlot *args, int argc) {
         if (fseek(fp, 0, SEEK_END) != 0) {
           fclose(fp);
           ac->errorMsg = strdup("readFile: seek failed");
+          ac->errorType = "OSError";
+          ac->errnoVal = errno;
           return;
         }
         long long fileSize = PlatformFileSize(fp);
@@ -1557,6 +1597,8 @@ LangSlot FsReadFile(LangModuleApi *api, LangSlot *args, int argc) {
         if (buf == nullptr) {
           fclose(fp);
           ac->errorMsg = strdup("readFile: malloc failed");
+          ac->errorType = "OSError";
+          ac->errnoVal = ENOMEM;
           return;
         }
         size_t nRead = fread(buf, 1, static_cast<size_t>(fileSize), fp);
@@ -1630,6 +1672,21 @@ LangSlot FsReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
       ThrowFsErrnoError(api, typeName, msg, origPath, err);
       return api->MakeBytes(api, "", 0);
     }
+    if (!StreamIsRegularFile(fp)) {
+      // Non-seekable stream (FIFO, pipe): read until EOF instead of probing
+      // the size with a seek (which fails on these files) -- readFile has
+      // the same branch and the SPEC reads a FIFO to EOF.
+      size_t nRead = 0;
+      char *buf = ReadWholeStreamUntilEof(fp, &nRead);
+      fclose(fp);
+      if (buf == nullptr) {
+        ThrowFsErrnoError(api, "OSError", "readBytes: read failed", args[0].value.strVal, errno);
+        return api->MakeBytes(api, "", 0);
+      }
+      LangSlot result = api->MakeBytes(api, buf, nRead);
+      free(buf);
+      return result;
+    }
     if (fseek(fp, 0, SEEK_END) != 0) {
       fclose(fp);
       ThrowFsErrnoError(api, "OSError", "readBytes: seek failed", args[0].value.strVal, errno);
@@ -1687,9 +1744,25 @@ LangSlot FsReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
           RecordOpenFailure(ac, "readBytes", ac->origPath);
           return;
         }
+        if (!StreamIsRegularFile(fp)) {
+          size_t n = 0;
+          char *buf = ReadWholeStreamUntilEof(fp, &n);
+          fclose(fp);
+          if (buf == nullptr) {
+            ac->errorMsg = strdup("readBytes: read failed");
+            ac->errorType = "OSError";
+            ac->errnoVal = EIO;
+            return;
+          }
+          ac->content = buf;
+          ac->contentLen = static_cast<long>(n);
+          return;
+        }
         if (fseek(fp, 0, SEEK_END) != 0) {
           fclose(fp);
           ac->errorMsg = strdup("readBytes: seek failed");
+          ac->errorType = "OSError";
+          ac->errnoVal = errno;
           return;
         }
         long long fileSize = PlatformFileSize(fp);
@@ -1703,6 +1776,8 @@ LangSlot FsReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
         if (buf == nullptr) {
           fclose(fp);
           ac->errorMsg = strdup("readBytes: malloc failed");
+          ac->errorType = "OSError";
+          ac->errnoVal = ENOMEM;
           return;
         }
         size_t nRead = fread(buf, 1, static_cast<size_t>(fileSize), fp);
@@ -3244,11 +3319,13 @@ LangSlot FsIslink(LangModuleApi *api, LangSlot *args, int argc) {
     api->ThrowTypedError(api, "TypeError", "isLink requires a string path");
     return api->MakeBool(0);
   }
-  // Check the ORIGINAL path, not ResolvePath -- ResolvePath uses
-  // weakly_canonical which follows symlinks, so is_symlink on the resolved
-  // (canonical) path always returns false for valid symlinks.
+  // Expand the tilde prefix like every other fs probe, but do NOT resolve:
+  // ResolvePath's weakly_canonical follows symlinks, so is_symlink on the
+  // resolved (canonical) path always returns false for valid symlinks.
+  std::string origPath = args[0].value.strVal;
+  ExpandTildePrefix(origPath);
   std::error_code ec;
-  return api->MakeBool(std::filesystem::is_symlink(args[0].value.strVal, ec) ? 1 : 0);
+  return api->MakeBool(std::filesystem::is_symlink(origPath, ec) ? 1 : 0);
 }
 
 LangSlot FsStat(LangModuleApi *api, LangSlot *args, int argc) {
@@ -3271,11 +3348,14 @@ LangSlot FsStat(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeVoid();
   }
   // Determine whether the ORIGINAL path is a symlink (stat follows symlinks,
-  // so st_mode from PlatformStat reflects the target, not the link).
+  // so st_mode from PlatformStat reflects the target, not the link). The
+  // tilde prefix expands like every other fs probe; the rest stays raw.
   bool isLink = false;
   {
+    std::string linkPath = origPath;
+    ExpandTildePrefix(linkPath);
     std::error_code linkEc;
-    isLink = std::filesystem::is_symlink(origPath, linkEc);
+    isLink = std::filesystem::is_symlink(linkPath, linkEc);
   }
   // stat returns a dict.
   // Platform-native file attributes: Windows exposes hidden/system from
@@ -3326,6 +3406,10 @@ LangSlot FsChmod(LangModuleApi *api, LangSlot *args, int argc) {
 
   if (argc < 2 || args[0].type != LANG_SLOT_STRING || args[1].type != LANG_SLOT_INT) {
     api->ThrowTypedError(api, "TypeError", "chmod requires (path: str, mode: int)");
+    return api->MakeVoid();
+  }
+  if (args[1].value.intVal < 0 || args[1].value.intVal > 07777) {
+    api->ThrowTypedError(api, "ValueError", "chmod: mode out of range (0..07777)");
     return api->MakeVoid();
   }
   std::string origPath = args[0].value.strVal;
@@ -3768,6 +3852,14 @@ LangSlot FsFileTruncate(LangModuleApi *api, LangSlot *args, int argc) {
   if (newSize > curSize) {
     FsCheckWriteBudget(api, "file.truncate", static_cast<size_t>(newSize - curSize));
   }
+  // Flush the stdio buffer first: the ftruncate acts on the file descriptor,
+  // and any buffered-but-unwritten bytes would silently vanish while a
+  // buffered read position would answer stale data on the next read.
+  long prePos = ftell(ctx->fileHandle);
+  if (fflush(ctx->fileHandle) != 0) {
+    api->ThrowTypedError(api, "OSError", "file.truncate: flush failed");
+    return api->MakeVoid();
+  }
   int rc;
 #ifdef _WIN32
   rc = _chsize(fileno(ctx->fileHandle), newSize);
@@ -3778,6 +3870,12 @@ LangSlot FsFileTruncate(LangModuleApi *api, LangSlot *args, int argc) {
     // truncate failure (disk full, permissions) throws OSError.
     api->ThrowTypedError(api, "OSError", "file.truncate: truncate failed");
     return api->MakeVoid();
+  }
+  // Re-clamp the stdio position to the (possibly shrunk) end so a following
+  // read sees the truncated file, not the pre-truncate buffer position.
+  long clamped = newSize < prePos ? newSize : prePos;
+  if (ftell(ctx->fileHandle) > clamped) {
+    fseek(ctx->fileHandle, clamped, SEEK_SET);
   }
   return api->MakeVoid();
 }
