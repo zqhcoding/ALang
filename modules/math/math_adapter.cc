@@ -90,8 +90,10 @@ LangSlot MathPow(LangModuleApi *api, LangSlot *args, int argc) {
   }
   double x = GetNumArg(api, args, argc, 0, "pow requires numeric arguments");
   double y = GetNumArg(api, args, argc, 1, "pow requires numeric arguments");
-  // Negative base with fractional exponent has no real value
-  if (x < 0 && y != trunc(y)) {
+  // Negative base with fractional exponent has no real value; a NaN exponent
+  // must reach pow() (IEEE NaN result), not trip the domain check
+  // (trunc(NaN) != NaN is always true).
+  if (x < 0 && !std::isnan(y) && y != trunc(y)) {
     ThrowDomain(api, "pow: negative base with fractional exponent");
     return api->MakeVoid();
   }
@@ -502,7 +504,12 @@ LangSlot MathLcm(LangModuleApi *api, LangSlot *args, int argc) {
     if (g == 0) {
       return api->MakeInt(l);
     }
-    l = l / g * vAbs;
+    int64_t next = 0;
+    if (IntMulOverflow(l / g, vAbs, &next)) {
+      ThrowOverflow(api, "lcm: result out of int64 range");
+      return api->MakeVoid();
+    }
+    l = next;
   }
   return api->MakeInt(l);
 }
@@ -571,6 +578,18 @@ LangSlot MathClamp(LangModuleApi *api, LangSlot *args, int argc) {
     api->ThrowTypedError(api, "TypeError", "clamp requires exactly 3 numeric arguments");
     return api->MakeVoid();
   }
+  // All-int arguments clamp in int64 arithmetic: the double round-trip lost
+  // bits past 2^53 and cast UB near INT64_MAX.
+  if (IsIntSlot(args, 0) && IsIntSlot(args, 1) && IsIntSlot(args, 2)) {
+    int64_t lo64 = args[1].value.intVal;
+    int64_t hi64 = args[2].value.intVal;
+    if (lo64 > hi64) {
+      api->ThrowTypedError(api, "ValueError", "clamp: lo must not exceed hi");
+      return api->MakeVoid();
+    }
+    int64_t x64 = args[0].value.intVal;
+    return api->MakeInt(x64 < lo64 ? lo64 : (x64 > hi64 ? hi64 : x64));
+  }
   double lo = GetNumArg(api, args, argc, 1, "clamp");
   double hi = GetNumArg(api, args, argc, 2, "clamp");
   if (lo > hi) {
@@ -579,10 +598,6 @@ LangSlot MathClamp(LangModuleApi *api, LangSlot *args, int argc) {
   }
   double x = GetNumArg(api, args, argc, 0, "clamp");
   double r = x < lo ? lo : (x > hi ? hi : x);
-  // Preserve all-int type
-  if (IsIntSlot(args, 0) && IsIntSlot(args, 1) && IsIntSlot(args, 2)) {
-    return api->MakeInt(static_cast<int64_t>(r));
-  }
   return api->MakeFloat(r);
 }
 
@@ -593,18 +608,26 @@ LangSlot MathClamp(LangModuleApi *api, LangSlot *args, int argc) {
 // every element is an int slot (sum/prod keep int-typed results then).
 struct NumListCtx {
   std::vector<double> values;
+  std::vector<int64_t> ints;  // exact int64 mirrors of the int elements
   bool bad;
   bool allInts;
 };
 
-static std::vector<double> GetNumList(LangModuleApi *api, LangSlot *args, int argc, const char *funcName,
-                                      bool *allInts) {
+static std::vector<double> GetNumList(LangModuleApi *api, LangSlot *args, int argc, const char *funcName, bool *allInts,
+                                      std::vector<int64_t> *intsOut = nullptr) {
   *allInts = true;
   if (argc < 1 || args[0].type != LANG_SLOT_OBJECT) {
     api->ThrowTypedError(api, "TypeError", funcName);
     return {};
   }
-  NumListCtx ctx{{}, false, true};
+  // Dicts and sets iterate zero elements through the list iterator, which
+  // used to read as an empty list (sum 0, mean "empty list" error); require
+  // a real list.
+  if (api->GetContainerKind != nullptr && api->GetContainerKind(api, args[0].value.objVal) != 1) {
+    api->ThrowTypedError(api, "TypeError", funcName);
+    return {};
+  }
+  NumListCtx ctx{{}, {}, false, true};
   api->ListIter(
     api, &args[0],
     [](LangModuleApi *api2, LangSlot *elem, void *userCtx) {
@@ -615,6 +638,7 @@ static std::vector<double> GetNumList(LangModuleApi *api, LangSlot *args, int ar
         c->allInts = false;
       } else if (elem->type == LANG_SLOT_INT) {
         c->values.push_back(static_cast<double>(elem->value.intVal));
+        c->ints.push_back(elem->value.intVal);
       } else {
         c->bad = true;
       }
@@ -624,6 +648,9 @@ static std::vector<double> GetNumList(LangModuleApi *api, LangSlot *args, int ar
   if (ctx.bad) {
     api->ThrowTypedError(api, "TypeError", funcName);
     return {};
+  }
+  if (intsOut != nullptr) {
+    *intsOut = std::move(ctx.ints);
   }
   *allInts = ctx.allInts;
   return ctx.values;
@@ -637,7 +664,8 @@ static void RequireNonEmpty(LangModuleApi *api, size_t n) {
 
 LangSlot MathSum(LangModuleApi *api, LangSlot *args, int argc) {
   bool allInts = false;
-  std::vector<double> v = GetNumList(api, args, argc, "sum requires a list of numbers", &allInts);
+  std::vector<int64_t> ints;
+  std::vector<double> v = GetNumList(api, args, argc, "sum requires a list of numbers", &allInts, &ints);
   if (!allInts) {
     double s = 0.0;
     for (double x : v) {
@@ -645,9 +673,10 @@ LangSlot MathSum(LangModuleApi *api, LangSlot *args, int argc) {
     }
     return api->MakeFloat(s);
   }
+  // Exact int64 accumulation: the double round-trip lost bits past 2^53 and
+  // cast UB near INT64_MAX; the ints vector carries the original values.
   int64_t s = 0;
-  for (double x : v) {
-    int64_t xi = static_cast<int64_t>(x);
+  for (int64_t xi : ints) {
     if (IntAddOverflow(s, xi, &s)) {
       ThrowOverflow(api, "sum: integer overflow");
       return api->MakeVoid();
@@ -658,7 +687,8 @@ LangSlot MathSum(LangModuleApi *api, LangSlot *args, int argc) {
 
 LangSlot MathProd(LangModuleApi *api, LangSlot *args, int argc) {
   bool allInts = false;
-  std::vector<double> v = GetNumList(api, args, argc, "prod requires a list of numbers", &allInts);
+  std::vector<int64_t> ints;
+  std::vector<double> v = GetNumList(api, args, argc, "prod requires a list of numbers", &allInts, &ints);
   if (!allInts) {
     double p = 1.0;
     for (double x : v) {
@@ -667,8 +697,7 @@ LangSlot MathProd(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeFloat(p);
   }
   int64_t p = 1;
-  for (double x : v) {
-    int64_t xi = static_cast<int64_t>(x);
+  for (int64_t xi : ints) {
     if (IntMulOverflow(p, xi, &p)) {
       ThrowOverflow(api, "prod: integer overflow");
       return api->MakeVoid();

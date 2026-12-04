@@ -16,3 +16,15 @@
 ## 修复方向
 
 全 int 输入走 int64 路径（prod/lcm 用溢出检查 → OverflowError）；容器类型校验（TypeError）；NaN 指数走 IEEE；seed 行为文档化或全宽。守卫：五形态。
+
+## 修复记录（2026-12-04）
+
+状态：tofix，等待审计方验收。五形态全部修复（seed 按规范文档化路线），代码提交见本节末尾。
+
+1. int64 精确路径：GetNumList 同步收集元素的确切 int64 值，sum/prod 的全 int 分支改用原值累加（IntAdd/IntMulOverflow 守卫），clamp 的全 int 分支直接 int64 比较——2^53+1 参与运算不再差 1，近 INT64_MAX 不再 UB。
+2. lcm 溢出：每步乘法过 IntMulOverflow，回绕负值/归零改为 OverflowError；lcm(2^32, 2^32) = 2^32。
+3. 容器校验：GetNumList 增加 GetContainerKind 检查（仅接受 list）——dict/set/plain object 抛 TypeError，不再静默零迭代。
+4. pow NaN 指数：负底分数指数检查排除 NaN，NaN 指数到达 pow()（IEEE NaN 结果）。
+5. seed：生成器为 mt19937（32 位种子）是既有事实，按"文档化"路线在 SPEC 的 math.seed 行为段明文记载 32 位截断（`seed(n)` 与 `seed(n + 2^32)` 同序列）；升级 mt19937_64 会改变全部既有随机序列，未采用。
+
+验证：守卫 `tests/math/test_math_exact_int_family.al` 四形态全绿（seed 行为不变无需守卫）；聚焦回归 math+basic+SPEC 49/49 ×2 全绿。
