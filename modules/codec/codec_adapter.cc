@@ -15,13 +15,16 @@ constexpr uint32_t kEuro = 0x20AC;  // GB18030 single byte 0x80
 // (mirrors the VM's Utf8CharByteLen: invalid/continuation bytes count 1).
 size_t Utf8SeqLen(const std::string &raw, size_t i) {
   unsigned char c = static_cast<unsigned char>(raw[i]);
-  if (c >= 0xC0 && c <= 0xDF) {
+  // Mirror the VM decoder's sequence table exactly: C0/C1 (overlong heads),
+  // F5-F7 (> U+10FFFF heads) and stray continuation bytes are single units,
+  // so the shared decode/encode walks reject what the VM rejects.
+  if (c >= 0xC2 && c <= 0xDF) {
     return 2;
   }
   if (c >= 0xE0 && c <= 0xEF) {
     return 3;
   }
-  if (c >= 0xF0 && c <= 0xF7) {
+  if (c >= 0xF0 && c <= 0xF4) {
     return 4;
   }
   return 1;
@@ -154,7 +157,10 @@ void EncodeUtf16(const std::string &utf8, bool little, std::string &out) {
       cp = (cp << 6) | (cc & 0x3F);
     }
     if (!ok) {
-      EncodeCp(out, kReplacement);  // leave the malformed bytes as text
+      // The output is UTF-16: the replacement character must be encoded in
+      // the target encoding, not as raw UTF-8 bytes (EF BF BD leaked into
+      // UTF-16 streams when the input carried invalid bytes).
+      putUnit(kReplacement);
       i += 1;
       continue;
     }
@@ -324,7 +330,12 @@ void EncodeGb18030(const std::string &utf8, std::string &out) {
       cp = (cp << 6) | (cc & 0x3F);
     }
     if (!ok) {
-      EncodeCp(out, kReplacement);
+      // The output is GB18030: emit the GB18030 encoding of U+FFFD
+      // (84 31 A4 37), not its UTF-8 bytes.
+      out += static_cast<char>(0x84);
+      out += static_cast<char>(0x31);
+      out += static_cast<char>(0xA4);
+      out += static_cast<char>(0x37);
       i += 1;
       continue;
     }
@@ -439,9 +450,23 @@ LangSlot CodecEncode(LangModuleApi *api, LangSlot *args, int argc) {
         continue;
       }
       size_t seqLen = Utf8SeqLen(utf8, i);
+      bool ok = seqLen >= 2 && i + seqLen <= len;
       uint32_t cp = c & (seqLen == 2 ? 0x1F : (seqLen == 3 ? 0x0F : 0x07));
-      for (size_t k = 1; k < seqLen && i + k < len; ++k) {
-        cp = (cp << 6) | (static_cast<unsigned char>(utf8[i + k]) & 0x3F);
+      for (size_t k = 1; ok && k < seqLen; ++k) {
+        unsigned char cc = static_cast<unsigned char>(utf8[i + k]);
+        if ((cc & 0xC0) != 0x80) {
+          ok = false;
+          break;
+        }
+        cp = (cp << 6) | (cc & 0x3F);
+      }
+      if (!ok) {
+        // Invalid byte: one '?' per byte, and the walk advances one byte so
+        // a malformed sequence's continuation bytes each get their own mark
+        // instead of being swallowed by the nominal sequence length.
+        out += '?';
+        i += 1;
+        continue;
       }
       i += seqLen;
       if (cp <= 0xFF) {

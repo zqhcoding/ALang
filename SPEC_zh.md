@@ -14017,7 +14017,7 @@ assert(signal.waitSignal("SIGHUP", 0) == false)
 
 | API | 签名 | 说明 |
 |---|---|---|
-| `codec.decode(b, name)` | `(bytes, str) -> str` | 将字节序列按 `name` 编码解码为字符串；无效序列按替换语义处理 |
+| `codec.decode(b, name)` | `(bytes, str) -> str` | 将字节序列按 `name` 编码解码为字符串；无效序列按替换语义处理。结果含 U+0000 时字符串在 NUL 处截断（与 `fs.readFile` 同一以 NUL 结尾的存储约定），需要保留 NUL 的往返请用 bytes 形态 |
 | `codec.encode(s, name)` | `(str, str) -> bytes` | 将字符串编码为 `name` 编码的字节序列；不可映射码位按替换语义处理 |
 | `codec.names()` | `() -> list[str]` | 支持的编码名列表：`["utf-8", "utf-16le", "utf-16be", "latin-1", "gb18030"]` |
 
