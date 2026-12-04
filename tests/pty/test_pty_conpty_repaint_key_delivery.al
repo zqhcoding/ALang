@@ -457,7 +457,7 @@ if mode == "early" || (sweepFull && mode == "all") {
 # While it stands, a loss here is recorded as diagnostic output and the run
 # exits clean so the suite tracks everything else; AL_PROBE_STRICT=1
 # restores the hard assertion for manual diagnosis rounds.
-if totalLoss > 0 && isWindows() && os.getEnv("AL_PROBE_STRICT", "") != "1" {
+if totalLoss > 0 && sys.platform == "windows" && os.getEnv("AL_PROBE_STRICT", "") != "1" {
     <: "OPEN-DEFECT-DIAGNOSTIC: key delivery lost " + str(totalLoss) + "/" + str(totalRounds)
         + " rounds under repaint/burst on Windows (issue_134, open; loss is upstream of ALang)"
     exit(0)
