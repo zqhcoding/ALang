@@ -41,6 +41,47 @@ static bool LongOptionTakesArg(const char *name) {
          strcmp(name, "deny-env") == 0 || strcmp(name, "deny-native") == 0;
 }
 
+// A value-taking option binds the next argv unconditionally (both this hand
+// parser and GNU argp), so a flag-shaped token there is silently swallowed:
+// `--allow-fs --allow-fs-write /data script.al` bound the grant to the next
+// flag and turned the path into the entry program. A value may still start
+// with '-' when it is a negative number or a lone "-" (stdin convention).
+static bool IsPlausibleOptionValue(const char *token) {
+  if (token == nullptr || token[0] != '-') {
+    return true;
+  }
+  if (token[1] == '\0') {
+    return true;
+  }
+  const char second = token[1];
+  return (second >= '0' && second <= '9') || second == '.';
+}
+
+static void RequireOptionValue(const char *optionToken, int argc, char **argv, int i) {
+  if (i + 1 >= argc || !IsPlausibleOptionValue(argv[i + 1])) {
+    std::cerr << "option '" << optionToken << "' requires a value" << std::endl;
+    exit(1);
+  }
+}
+
+// Domain-grant capability flags accept an empty value (= the whole domain),
+// so a bare form is meaningful: when the next token is another option or the
+// interpreter section ends, the flag binds the domain-wide form instead of
+// stealing a flag or erroring. Budgets and entry options have no bare form.
+static bool BareCapabilityOption(const char *name) {
+  static const char *const kNames[] = {
+    "allow-fs",          "allow-fs-read",    "allow-fs-write", "deny-fs",     "allow-net",
+    "allow-net-connect", "allow-net-listen", "deny-net",       "allow-env",   "allow-env-read",
+    "allow-env-write",   "deny-env",         "allow-native",   "deny-native",
+  };
+  for (const char *known : kNames) {
+    if (strcmp(name, known) == 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
 static int FindArgBoundary(int argc, char **argv) {
   for (int i = 1; i < argc; ++i) {
     if (strcmp(argv[i], "--") == 0) {
@@ -51,11 +92,32 @@ static int FindArgBoundary(int argc, char **argv) {
       if (argv[i][2] != '\0') {
         const char *eqPos = strchr(argv[i], '=');
         if (eqPos != nullptr) {
+          // `--code=X`: the code string IS the entry program, so every token
+          // after this one is a script argument (the script slot is taken).
+          const size_t nameLen = static_cast<size_t>(eqPos - (argv[i] + 2));
+          if (nameLen == 4 && strncmp(argv[i] + 2, "code", 4) == 0) {
+            return i + 1;
+          }
           continue;
         }
         std::string nameOnly = std::string(argv[i] + 2);
-        if (LongOptionTakesArg(nameOnly.c_str()) && i + 1 < argc) {
+        if (LongOptionTakesArg(nameOnly.c_str())) {
+          if (BareCapabilityOption(nameOnly.c_str()) && (i + 1 >= argc || !IsPlausibleOptionValue(argv[i + 1]))) {
+            // Normalize to the '=' form: the domain-wide bind is then
+            // uniform in every parser (the hand loop and argp both read the
+            // attached value). argv strings are writable for the process
+            // lifetime, and the copy is deliberately never freed.
+            std::string eqForm = std::string(argv[i]) + "=";
+            argv[i] = strdup(eqForm.c_str());
+            continue;
+          }
+          RequireOptionValue(argv[i], argc, argv, i);
           ++i;
+          // `--code X`: the consumed value IS the entry program, so the
+          // boundary sits right after it (same rule as the '=' form).
+          if (nameOnly == "code") {
+            return i + 1;
+          }
         }
       }
       continue;
@@ -71,7 +133,8 @@ static int FindArgBoundary(int argc, char **argv) {
             break;
           }
         }
-        if (anyTakesArg && i + 1 < argc) {
+        if (anyTakesArg) {
+          RequireOptionValue(argv[i], argc, argv, i);
           ++i;
         }
       }
@@ -557,12 +620,16 @@ static struct arguments GetOptionsWin(int argc, char **argv, bool noScriptOk) {
   for (int i = 1; i < argCount; ++i) {
     const char *arg = argv[i];
     if (arg[0] != '-') {
-      if (arguments.scriptFile[0] == '?' && arguments.codeString == nullptr) {
-        if (strstr(arg, ".al") != nullptr || strstr(arg, ".alb") != nullptr) {
-          arguments.scriptFile = arg;
-        } else {
-          arguments.codeString = arg;
-        }
+      // The boundary scan stops at the first positional (or right after a
+      // --code entry string), so this branch sees at most one positional: the
+      // script file. A second one means the scan was bypassed (SFX-free hand
+      // call) - GNU argp rejects it the same way instead of silently running
+      // the first positional only.
+      if (arguments.scriptFile[0] == '?') {
+        arguments.scriptFile = arg;
+      } else {
+        PrintUsage();
+        exit(1);
       }
       continue;
     }

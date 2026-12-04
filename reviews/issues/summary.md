@@ -1073,7 +1073,7 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
 | 398 | 中 | pty（超时截断/wait 弃管 HUP 忽略子进程/尺寸不校验/UTF-8 跨块拆断） |
 | 399 | 高 | tofix：扫描器缺口已修复（符号导入按解析目标登记真实能力、层级与 stdlib 源模块走完整搜索链传递、裸调用词表补 exit.handler/terminal、词法致命 incomplete 清单 + exit 1、文件 lexer 与运行时 NUL 同判）；守卫 test_capability_scan_gap_family.al 四轮绿；提交 c6d51cbb，待验收 |
 | 400 | 中 | tofix：打包家族五形态已修复（SFX 探针前移 + 保留字逐字转发、Windows owner SID 校验 + 提取后属主复检、缓存清理改 tag-hash 全名匹配、AlpaSource.executable + kAlpaAttrExecutable 写入、PackApp 同文件守卫前移）；ut/cli e2e + 守卫三轮绿；提交 b937cdde，待验收（Windows 实机待远端批次） |
-| 401 | 低 | CLI 选项（缺值吞 flag/多余位置参数丢弃/-- 泄 argv） |
+| 401 | 低 | tofix：CLI 选项家族已修复（缺值吞 flag → 共享边界扫描器检验：无裸值形态报 requires a value、域授权旗标改绑裸值并归一 `--flag=` 使手写/argp 一致；`--code` 代码串后 token 全部转脚本参数（原首位置参数被静默丢弃）；`--` 中段保留为规范已定案行为不改，守卫锁定）；SPEC udp 目的地用例此前靠误绑偶然通过，夹具绑定主机与探测目的地分离后真实验证 deny 胜出；守卫九臂 + cli/safety/SPEC 聚焦回归全绿，待验收 |
 | 402 | 中 | 全局函数越界/溢出（range 回绕/repr 无界递归/iter 越界/assert 零参） |
 | 403 | 中 | 容器方法语义（filter 真值分裂/join NUL/sort 忽略比较器/-0.0 哈希违约/同名类键/slice 非整/sum 跳过） |
 | 404 | 高 | json 家族（JSONC 尾逗号+注释/jsonc=false 松散/stringify 深度/modify 嵌套重复键/add 缺 value/col 字节/偏移错位/循环泄漏） |

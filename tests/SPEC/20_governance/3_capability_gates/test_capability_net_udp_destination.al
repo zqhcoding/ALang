@@ -3,7 +3,9 @@
 # the bound handle in the first slot: a destination-specific grant admits the
 # send, a destination deny rule wins even under a broad allow, and an
 # ungranted destination is refused. Sending itself needs a listening-side
-# grant for the local bind, so every case carries --allow-net-listen=127.0.0.1.
+# grant for the local bind, so every case carries --allow-net-listen=0.0.0.0 (the
+# bind host differs from the probe destination on purpose: a deny rule on the
+# destination must not also block the fixture bind).
 import os
 import gov_util
 
@@ -11,7 +13,7 @@ bin = gov_util.SysExec()
 dir = gov_util.EntryDir()
 
 child = dir + "/udp_send_child.al"
-LISTEN = "--allow-net-listen=127.0.0.1"
+LISTEN = "--allow-net-listen=0.0.0.0"
 
 # 1) No connect-side grant: denied as net.connect on the destination.
 r = os.popen(%"{bin} --permission {LISTEN} {child} 127.0.0.1 1 2>&1")
