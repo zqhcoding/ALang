@@ -19,16 +19,35 @@ static LangSlot ThrowJsonDecodeError(LangModuleApi *api, const std::string &text
   if (byteOffset > text.size()) {
     byteOffset = text.size();
   }
-  // Compute 1-based line and column from the byte offset (UTF-8 aware: count
-  // codepoints within the line, matching ALang string indexing)
+  // Compute 1-based line and column from the byte offset. The column counts
+  // codepoints within the line (one UTF-8 sequence is one column step; a
+  // byte walk inflated the column past the codepoint position on non-ASCII
+  // lines); invalid bytes count as single units like the VM decoder.
   size_t line = 1;
   size_t col = 1;
-  for (size_t i = 0; i < byteOffset && i < text.size(); ++i) {
-    if (text[i] == '\n') {
-      ++line;
-      col = 1;
-    } else {
+  {
+    size_t i = 0;
+    while (i < byteOffset && i < text.size()) {
+      if (text[i] == '\n') {
+        ++line;
+        col = 1;
+        ++i;
+        continue;
+      }
+      unsigned char c = static_cast<unsigned char>(text[i]);
+      size_t seqLen = 1;
+      if (c >= 0xF0 && c <= 0xF4) {
+        seqLen = 4;
+      } else if (c >= 0xE0 && c <= 0xEF) {
+        seqLen = 3;
+      } else if (c >= 0xC2 && c <= 0xDF) {
+        seqLen = 2;
+      }
+      if (i + seqLen > byteOffset) {
+        break;  // sequence straddles the error offset
+      }
       ++col;
+      i += seqLen;
     }
   }
   // B8: .position is a codepoint index (like all ALang offsets), not a byte
@@ -109,7 +128,8 @@ static bool JsonScanToken(const std::string &s, size_t &i, const char *word) {
   return false;
 }
 
-static bool StripJsoncNoise(const std::string &in, std::string &out, std::vector<size_t> *mapOut = nullptr) {
+static bool StripJsoncNoise(const std::string &in, std::string &out, std::vector<size_t> *mapOut = nullptr,
+                            size_t *failOffset = nullptr) {
   out.clear();
   out.reserve(in.size());
   if (mapOut != nullptr) {
@@ -159,13 +179,34 @@ static bool StripJsoncNoise(const std::string &in, std::string &out, std::vector
     // NaN / Infinity always rejected
     if (JsonScanToken(in, i, "NaN") || JsonScanToken(in, i, "Infinity") || JsonScanToken(in, i, "-Infinity") ||
         JsonScanToken(in, i, "+Infinity")) {
+      if (failOffset != nullptr) {
+        *failOffset = i;
+      }
       return false;
     }
-    // Trailing comma: comma followed only by whitespace then } or ]
+    // Trailing comma: comma followed only by whitespace and comments then }
+    // or ]. A comment between the comma and the brace used to keep the comma
+    // alive (the stripped text then failed cJSON on the leftover comma).
     if (c == ',') {
       size_t j = i + 1;
-      while (j < in.size() && (in[j] == ' ' || in[j] == '\t' || in[j] == '\r' || in[j] == '\n')) {
-        ++j;
+      bool scanning = true;
+      while (j < in.size() && scanning) {
+        if (in[j] == ' ' || in[j] == '\t' || in[j] == '\r' || in[j] == '\n') {
+          ++j;
+        } else if (in[j] == '/' && j + 1 < in.size() && in[j + 1] == '/') {
+          j += 2;
+          while (j < in.size() && in[j] != '\n') {
+            ++j;
+          }
+        } else if (in[j] == '/' && j + 1 < in.size() && in[j + 1] == '*') {
+          j += 2;
+          while (j + 1 < in.size() && !(in[j] == '*' && in[j + 1] == '/')) {
+            ++j;
+          }
+          j = (j + 2 <= in.size()) ? j + 2 : in.size();
+        } else {
+          scanning = false;
+        }
       }
       if (j < in.size() && (in[j] == '}' || in[j] == ']')) {
         continue;  // drop the trailing comma
@@ -227,6 +268,102 @@ static bool IsInt64BeyondDouble(const char *s, size_t len, bool negative) {
 // comments are already stripped before this runs. `subToSrc` (when non-null)
 // records, for every output byte, the source byte it represents so parse
 // positions can be mapped back despite the length changes.
+// Strict number/string token validation shared by both parse modes: cJSON's
+// strtod accepts shapes JSON rejects (01, 1., 1e) and raw control bytes
+// inside strings, so the document is checked before the tree build.
+static bool ValidateJsonNumberAt(const std::string &s, size_t start, size_t &endOut) {
+  const size_t n = s.size();
+  size_t i = start;
+  if (i < n && s[i] == '-') {
+    ++i;
+  }
+  if (i >= n || s[i] < '0' || s[i] > '9') {
+    return false;
+  }
+  if (s[i] == '0') {
+    ++i;
+    if (i < n && s[i] >= '0' && s[i] <= '9') {
+      return false;  // leading zero (01)
+    }
+  } else {
+    while (i < n && s[i] >= '0' && s[i] <= '9') {
+      ++i;
+    }
+  }
+  if (i < n && s[i] == '.') {
+    ++i;
+    if (i >= n || s[i] < '0' || s[i] > '9') {
+      return false;  // trailing dot (1.)
+    }
+    while (i < n && s[i] >= '0' && s[i] <= '9') {
+      ++i;
+    }
+  }
+  if (i < n && (s[i] == 'e' || s[i] == 'E')) {
+    ++i;
+    if (i < n && (s[i] == '+' || s[i] == '-')) {
+      ++i;
+    }
+    if (i >= n || s[i] < '0' || s[i] > '9') {
+      return false;  // bare exponent (1e)
+    }
+    while (i < n && s[i] >= '0' && s[i] <= '9') {
+      ++i;
+    }
+  }
+  endOut = i;
+  return true;
+}
+
+static bool ValidateJsonTokens(const std::string &s, const char **errMsg, size_t *errOffset) {
+  const size_t n = s.size();
+  size_t i = 0;
+  bool inString = false;
+  while (i < n) {
+    const char c = s[i];
+    if (inString) {
+      if (static_cast<unsigned char>(c) < 0x20) {
+        *errMsg = "parse: raw control byte inside a string";
+        *errOffset = i;
+        return false;
+      }
+      if (c == '\\') {
+        i += (i + 1 < n) ? 2 : 1;
+        continue;
+      }
+      if (c == '"') {
+        inString = false;
+      }
+      ++i;
+      continue;
+    }
+    if (c == '"') {
+      inString = true;
+      ++i;
+      continue;
+    }
+    if (c == '-' || (c >= '0' && c <= '9')) {
+      size_t end = 0;
+      if (!ValidateJsonNumberAt(s, i, end)) {
+        *errMsg = "parse: invalid number literal";
+        *errOffset = i;
+        return false;
+      }
+      // A number token followed directly by another numeric continuation
+      // (1.2.3, 1e2e3) is two tokens glued together - JSON has no such form.
+      if (end < n && (s[end] == '.' || s[end] == 'e' || s[end] == 'E' || (s[end] >= '0' && s[end] <= '9'))) {
+        *errMsg = "parse: invalid number literal";
+        *errOffset = i;
+        return false;
+      }
+      i = end;
+      continue;
+    }
+    ++i;
+  }
+  return true;
+}
+
 static bool SubstituteNumberLiterals(const std::string &in, const std::string &intMarker,
                                      const std::string &floatMarker, std::string &out, std::vector<size_t> *subToSrc) {
   bool substituted = false;
@@ -504,6 +641,10 @@ static void IndentTo(std::string &out, const std::string &unit, int depth) {
 }
 
 // Collect dict entries as sorted key/value text pairs when sortKeys is set
+// EncodeValue recurses container-deep; the cap matches the parse side so
+// stringify cannot overflow the native stack on deeply nested input.
+static constexpr int kMaxEncodeDepth = 1000;
+
 struct SortCtx {
   LangModuleApi *api;
   std::string unit;
@@ -511,24 +652,32 @@ struct SortCtx {
   bool sortKeys;
   std::vector<const void *> &seen;
   std::vector<KVPair> pairs;
+  // The iteration API forbids throwing across the callback boundary (the
+  // element pin would leak); failures are recorded and rethrown after the
+  // iteration returns.
+  std::exception_ptr error;
 };
 
 static void DictEntryToString(LangModuleApi *api, LangSlot *key, LangSlot *val, void *userCtx) {
   auto *c = static_cast<SortCtx *>(userCtx);
-  std::string keyStr;
-  if (key->type == LANG_SLOT_STRING) {
-    keyStr = key->value.strVal;
-  } else if (key->type == LANG_SLOT_INT) {
-    keyStr = std::to_string(key->value.intVal);
-  } else if (key->type == LANG_SLOT_FLOAT) {
-    keyStr = JsonFormatDouble(key->value.floatVal);
-  } else {
-    return;
+  try {
+    std::string keyStr;
+    if (key->type == LANG_SLOT_STRING) {
+      keyStr = key->value.strVal;
+    } else if (key->type == LANG_SLOT_INT) {
+      keyStr = std::to_string(key->value.intVal);
+    } else if (key->type == LANG_SLOT_FLOAT) {
+      keyStr = JsonFormatDouble(key->value.floatVal);
+    } else {
+      return;
+    }
+    KVPair p;
+    p.key = keyStr;
+    EncodeValue(c->api, val, c->unit, c->depth + 1, c->sortKeys, c->seen, p.value);
+    c->pairs.push_back(std::move(p));
+  } catch (...) {
+    c->error = std::current_exception();
   }
-  KVPair p;
-  p.key = keyStr;
-  EncodeValue(c->api, val, c->unit, c->depth + 1, c->sortKeys, c->seen, p.value);
-  c->pairs.push_back(std::move(p));
 }
 
 struct ListEncCtx {
@@ -538,17 +687,25 @@ struct ListEncCtx {
   bool sortKeys;
   std::vector<const void *> &seen;
   std::vector<std::string> items;
+  std::exception_ptr error;
 };
 
 static void ListElemToString(LangModuleApi *api, LangSlot *elem, void *userCtx) {
   auto *c = static_cast<ListEncCtx *>(userCtx);
-  std::string item;
-  EncodeValue(c->api, elem, c->unit, c->depth + 1, c->sortKeys, c->seen, item);
-  c->items.push_back(std::move(item));
+  try {
+    std::string item;
+    EncodeValue(c->api, elem, c->unit, c->depth + 1, c->sortKeys, c->seen, item);
+    c->items.push_back(std::move(item));
+  } catch (...) {
+    c->error = std::current_exception();
+  }
 }
 
 static void EncodeValue(LangModuleApi *api, LangSlot *slot, const std::string &unit, int depth, bool sortKeys,
                         std::vector<const void *> &seen, std::string &out) {
+  if (depth >= kMaxEncodeDepth) {
+    api->ThrowTypedError(api, "ValueError", "stringify: nesting deeper than 1000 levels");
+  }
   // Cycle guard: a container that contains itself would recurse forever.
   if (slot->type == LANG_SLOT_OBJECT && slot->value.objVal != nullptr) {
     for (const void *p : seen) {
@@ -585,10 +742,15 @@ static void EncodeValue(LangModuleApi *api, LangSlot *slot, const std::string &u
         api->DictIter(
           api, slot,
           [](LangModuleApi *a, LangSlot *k, LangSlot *v, void *u) -> int {
+            auto *c = static_cast<SortCtx *>(u);
             DictEntryToString(a, k, v, u);
-            return 0;
+            return c->error != nullptr ? 1 : 0;
           },
           &ctx);
+        if (ctx.error != nullptr) {
+          seen.pop_back();
+          std::rethrow_exception(ctx.error);
+        }
         if (sortKeys) {
           std::sort(ctx.pairs.begin(), ctx.pairs.end(), [](const KVPair &a, const KVPair &b) { return a.key < b.key; });
         }
@@ -618,22 +780,19 @@ static void EncodeValue(LangModuleApi *api, LangSlot *slot, const std::string &u
         ListEncCtx ctx{api, unit, depth, sortKeys, seen, {}};
         void *iterFn = kind == 1 ? (void *)1 : (void *)2;
         (void)iterFn;
+        auto elemCallback = [](LangModuleApi *a, LangSlot *e, void *u) -> int {
+          auto *c = static_cast<ListEncCtx *>(u);
+          ListElemToString(a, e, u);
+          return c->error != nullptr ? 1 : 0;
+        };
         if (kind == 1) {
-          api->ListIter(
-            api, slot,
-            [](LangModuleApi *a, LangSlot *e, void *u) -> int {
-              ListElemToString(a, e, u);
-              return 0;
-            },
-            &ctx);
+          api->ListIter(api, slot, elemCallback, &ctx);
         } else {
-          api->SetIter(
-            api, slot,
-            [](LangModuleApi *a, LangSlot *e, void *u) -> int {
-              ListElemToString(a, e, u);
-              return 0;
-            },
-            &ctx);
+          api->SetIter(api, slot, elemCallback, &ctx);
+        }
+        if (ctx.error != nullptr) {
+          seen.pop_back();
+          std::rethrow_exception(ctx.error);
         }
         if (ctx.items.empty()) {
           out += "[]";
@@ -685,10 +844,23 @@ LangSlot JsonParse(LangModuleApi *api, LangSlot *args, int argc) {
 
   std::string effective = text;
   std::vector<size_t> effToText;
+  size_t noiseFailOffset = 0;
   if (jsonc) {
-    if (!StripJsoncNoise(text, effective, &effToText)) {
-      return ThrowJsonDecodeError(api, text, 0, "parse: NaN/Infinity are not valid JSON");
+    if (!StripJsoncNoise(text, effective, &effToText, &noiseFailOffset)) {
+      return ThrowJsonDecodeError(api, text, noiseFailOffset, "parse: NaN/Infinity are not valid JSON");
     }
+  }
+
+  const char *tokenErr = nullptr;
+  size_t tokenErrOffset = 0;
+  if (!ValidateJsonTokens(effective, &tokenErr, &tokenErrOffset)) {
+    size_t mapped = tokenErrOffset;
+    if (jsonc && !effToText.empty()) {
+      if (mapped < effToText.size()) {
+        mapped = effToText[mapped];
+      }
+    }
+    return ThrowJsonDecodeError(api, text, mapped, tokenErr);
   }
 
   // Number-fidelity pass: swap literals whose faithful decode needs the

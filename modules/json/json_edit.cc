@@ -116,12 +116,16 @@ void BuildCpMap(const std::string &s, std::vector<size_t> *out) {
   while (i < s.size()) {
     out->push_back(i);
     unsigned char c = static_cast<unsigned char>(s[i]);
+    // Sequence lengths mirror the VM's UTF-8 decoder exactly: F5-FF lead
+    // bytes, overlong C0/C1 heads and stray continuations are single units,
+    // so the offsets stay aligned with ALang string indexing on documents
+    // carrying invalid bytes.
     size_t len = 1;
     if (c >= 0xF0 && c <= 0xF4) {
       len = 4;
-    } else if (c >= 0xE0) {
+    } else if (c >= 0xE0 && c <= 0xEF) {
       len = 3;
-    } else if (c >= 0xC2) {
+    } else if (c >= 0xC2 && c <= 0xDF) {
       len = 2;
     }
     if (i + len > s.size()) {
@@ -517,11 +521,16 @@ struct WalkResult {
   const EditNode *node = nullptr;
   const EditNode *parent = nullptr;  // nullptr for the root
   size_t index = 0;                  // index within the parent's entries/items
+  // Every node from the root to the target: an edit through an object that
+  // carries duplicate keys would rewrite the first occurrence while the
+  // parsed value is the last one written, so such a chain is refused.
+  std::vector<const EditNode *> chain;
 };
 
 WalkResult Walk(const EditNode *root, const std::vector<PathSeg> &path) {
   WalkResult w;
   w.node = root;
+  w.chain.push_back(root);
   for (const PathSeg &seg : path) {
     const EditNode *cur = w.node;
     if (cur->kind == "object") {
@@ -541,6 +550,7 @@ WalkResult Walk(const EditNode *root, const std::vector<PathSeg> &path) {
       w.parent = cur;
       w.index = found;
       w.node = cur->entries[found].val.get();
+      w.chain.push_back(w.node);
     } else if (cur->kind == "array") {
       if (!seg.isIndex) {
         throw ScanError{"array at " + PathToString(path) + " requires an integer index"};
@@ -551,6 +561,7 @@ WalkResult Walk(const EditNode *root, const std::vector<PathSeg> &path) {
       w.parent = cur;
       w.index = static_cast<size_t>(seg.index);
       w.node = cur->items[w.index].val.get();
+      w.chain.push_back(w.node);
     } else {
       throw ScanError{"path " + PathToString(path) + " descends into a scalar value"};
     }
@@ -935,11 +946,20 @@ std::string ApplyModifyOpInner(LangModuleApi *api, const std::string &text, cons
   }
   const std::string nl = tree.crlf ? std::string("\r\n") : std::string("\n");
 
+  auto rejectUnsafe = [](const WalkResult &w) {
+    for (const EditNode *n : w.chain) {
+      if (n->unsafe) {
+        throw ScanError{"document contains duplicate keys on the edit path"};
+      }
+    }
+  };
+
   if (op.op == "set") {
     if (!op.hasValue) {
       throw ScanError{"missing 'value'"};
     }
     WalkResult w = Walk(root, op.path);
+    rejectUnsafe(w);
     const EditNode *n = w.node;
     ByteEdit e;
     if (n->kind == "object" || n->kind == "array") {
@@ -965,7 +985,11 @@ std::string ApplyModifyOpInner(LangModuleApi *api, const std::string &text, cons
   }
 
   if (op.op == "add") {
+    if (!op.hasValue) {
+      throw ScanError{"missing 'value' for add"};
+    }
     WalkResult w = Walk(root, op.path);
+    rejectUnsafe(w);
     const EditNode *p = w.node;
     if (p->kind != "object" && p->kind != "array") {
       throw ScanError{"add target must be an object or array"};
@@ -1046,6 +1070,7 @@ std::string ApplyModifyOpInner(LangModuleApi *api, const std::string &text, cons
       throw ScanError{"cannot remove the root document"};
     }
     WalkResult w = Walk(root, op.path);
+    rejectUnsafe(w);
     const EditNode *parent = w.parent;
     size_t idx = w.index;
     bool isObj = parent->kind == "object";
