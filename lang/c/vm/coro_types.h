@@ -541,6 +541,11 @@ struct HeapFrame : public GcHeader {
   // Never enqueued in readyQueue_ - the scheduler does not own it.
   bool isGenerator{false};
   bool generatorYielded{false};  // Set by Inst_Yield (offset=1) so the step driver stops at the yield
+  // Step-driver re-entrancy gate (Python's "generator already executing"):
+  // two coroutines calling next()/for-in on one generator interleave slices
+  // on the same frame and would both observe the same yielded value. The
+  // driver claims the flag for the whole step and releases it on every exit.
+  std::atomic<bool> generatorExecuting{false};
   std::vector<ExceptionHandler> exceptionHandlers;  // Persisted across coroutine slices
   Slot thrownValue;                // Exception value persisted across coroutine slices (for bare rethrow)
   Upvalue *openUpvalues{nullptr};  // Open upvalue chain persisted across coroutine slices

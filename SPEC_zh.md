@@ -6861,6 +6861,7 @@ r2 = c2.result   # 2050
 - 迭代器组合子：`map`/`filter`/`zip`/`enumerate` 经 `iter(gen)` 接入生成器（与其它
   迭代器源一致）。
 - `co` 互斥：`co genFn()` 编译期拒绝（生成器由调用方逐步驱动，不由调度器调度），抛 `TypeError`。
+- 重入门：一次 `next()` 驱动期间（含体内阻塞 I/O 的事件循环泵窗）再次驱动同一生成器抛 `ValueError`（"generator already executing"，Python 语义），体内自重入同样受限；步进结束后门释放。
 - 参数绑定：调用时的实参在首次 `next()` 之前即已绑定；`this` 绑定对方法生成器同样适用（`obj.genMethod()` 返回的生成器内 `this` 可用）。
 - 异常传播：函数体内未捕获异常从 `next()`/迭代处抛出，生成器随后终止（后续 `next()` 同样抛该异常）。
 - 阻塞体内合法：生成器体内可执行阻塞 I/O（`time.sleep` 等）；`next()` 驱动期间运转事件循环直至下一产出点。

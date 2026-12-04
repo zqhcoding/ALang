@@ -159,6 +159,14 @@ Slot VM::DriveGeneratorStep(HeapFrame *hf) {
   // Nested steps (next() called from inside a coroutine) must restore the
   // caller's coroutine context on every exit path.
   HeapFrame *savedCoro = E().currentCoro_;
+  // Step re-entrancy gate (Python's "generator already executing"): two
+  // drivers claiming the same generator interleave slices on this frame and
+  // both observe the same yielded value - the second driver is refused for
+  // the whole step.
+  if (hf->generatorExecuting.exchange(true, std::memory_order_acq_rel)) {
+    throw ValueError("generator already executing", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                     GetCurrentColLen());
+  }
   try {
     hf->generatorYielded = false;
     while (true) {
@@ -204,9 +212,11 @@ Slot VM::DriveGeneratorStep(HeapFrame *hf) {
     }
   } catch (...) {
     E().currentCoro_ = savedCoro;
+    hf->generatorExecuting.store(false, std::memory_order_release);
     throw;
   }
   E().currentCoro_ = savedCoro;
+  hf->generatorExecuting.store(false, std::memory_order_release);
   if (hf->state == CORO_DONE) {
     if (hf->faulted) {
       ThrowCoroFault(hf);

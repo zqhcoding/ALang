@@ -610,8 +610,12 @@ Slot VM::IntrinsicWaitAny(const SlotArgsView &args) {
       }
       bool dispatchable = other->state == CORO_READY && !other->parkTeardown.load(std::memory_order_seq_cst);
       if (!dispatchable && other->state == CORO_SUSPENDED) {
+        // A requested cancellation lifts the yield-park freeze: the
+        // suspended observation it protects is moot once the user cancels,
+        // and the SPEC bounds the cancel delivery by one slice.
         dispatchable = isTarget || !other->yieldParked || anyWaiting ||
                        other->refcount.load(std::memory_order_acquire) == 1 ||
+                       other->cancelRequested.load(std::memory_order_acquire) ||
                        nowMs - other->yieldParkedAtMs >= kYieldParkFreezeMs;
       }
       if (dispatchable) {
@@ -1094,10 +1098,16 @@ depthCapResolved:
         // not dispatchable by state: the in-slice claim would succeed
         // against the woken state and enter with an empty stack. Its
         // teardown flush re-enqueues it once the stack is saved.
-        bool dispatchable = (other->state == CORO_READY && !other->parkTeardown.load(std::memory_order_seq_cst)) ||
-                            (other->state == CORO_SUSPENDED && (!other->yieldParked || pumpTargetBlocked ||
-                                                                other->refcount.load(std::memory_order_acquire) == 1 ||
-                                                                nowMs - other->yieldParkedAtMs >= kYieldParkFreezeMs));
+        bool dispatchable =
+          (other->state == CORO_READY && !other->parkTeardown.load(std::memory_order_seq_cst)) ||
+          (other->state == CORO_SUSPENDED &&
+           (!other->yieldParked || pumpTargetBlocked || other->refcount.load(std::memory_order_acquire) == 1 ||
+            // A requested cancellation lifts the yield-park
+            // freeze: the cancelled coroutine must receive
+            // the injection within one slice, not after the
+            // two-second valve.
+            other->cancelRequested.load(std::memory_order_acquire) ||
+            nowMs - other->yieldParkedAtMs >= kYieldParkFreezeMs));
         if (dispatchable) {
           LOG_V << "RunCoroUntilDone: round-robin run other hf=" << (void *)other
                 << " (state=" << CoroStateStr(other->state) << ")";
