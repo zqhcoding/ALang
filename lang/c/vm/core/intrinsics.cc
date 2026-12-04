@@ -1212,6 +1212,13 @@ Slot VM::IntrPrint(size_t argsSize, size_t posCount, size_t kwPairCount, const S
       // assert(cond) or assert(cond, message)
       // accepts any truthy value (not just SlotBool); failure
       // throws AssertionError (Error subclass), not RuntimeError.
+      if (argsSize < 1) {
+        // Zero arguments would index past the argument area (the popped
+        // stack slot) and read garbage as the condition - reject like the
+        // other fixed-arity builtins.
+        throw TypeError("assert() requires a condition", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                        GetCurrentColLen());
+      }
       const size_t stackSize = CurrentStack().Size();
       const auto &condSlot = CurrentStack()[stackSize - argsSize];
       // Truthiness matches InstJumpTrue semantics (vm.cc:8027): bool/int/
@@ -2122,33 +2129,44 @@ Slot VM::IntrObj(size_t argsSize, size_t posCount, size_t kwPairCount, const Slo
       listObj->classCodeIndex = 0;
       List *listData = GcNew<List>();
       listObj->SetListData(listData);
-      // Span computed in unsigned arithmetic: (end - start) in signed math
-      // overflows for extreme bounds (e.g. start = INT64_MIN, end near
-      // INT64_MAX). Reserve is capped - a count beyond kMaxReserve would
-      // allocate hundreds of MB up front for a range the loop itself will
-      // only reach if the machine has that much memory anyway.
+      // Count-driven iteration: the element count is derived in unsigned
+      // arithmetic (exact for any int64 bounds pair), and each advance stays
+      // inside the value sequence, so the accumulator can never wrap past
+      // INT64_MAX/INT64_MIN the way `i += step` did (range(1, 5, INT64_MAX)
+      // produced wrapped negatives; range(INT64_MAX-1, INT64_MAX, 2) never
+      // terminated).
       static constexpr int64_t kMaxReserve = 1LL << 26;
-      const auto reserveCount = [](uint64_t span, int64_t stepAbs) -> size_t {
-        const uint64_t count = span / static_cast<uint64_t>(stepAbs) + (span % static_cast<uint64_t>(stepAbs) ? 1 : 0);
-        return count <= static_cast<uint64_t>(kMaxReserve) ? static_cast<size_t>(count) : 0;
+      const auto elementCount = [](uint64_t span, int64_t stepAbs) -> uint64_t {
+        const uint64_t stepU = static_cast<uint64_t>(stepAbs);
+        return span / stepU + (span % stepU != 0 ? 1 : 0);
       };
       if (step > 0 && start < end) {
         const uint64_t span = static_cast<uint64_t>(end) - static_cast<uint64_t>(start);
-        const size_t res = reserveCount(span, step);
+        const uint64_t count = elementCount(span, step);
+        const size_t res = count <= static_cast<uint64_t>(kMaxReserve) ? static_cast<size_t>(count) : 0;
         if (res > 0) {
           listData->intElements.reserve(res);
         }
-        for (int64_t i = start; i < end; i += step) {
+        int64_t i = start;
+        for (uint64_t n = 0; n < count; ++n) {
           listData->intElements.push_back(i);
+          if (n + 1 < count) {
+            i += step;
+          }
         }
       } else if (step < 0 && start > end) {
         const uint64_t span = static_cast<uint64_t>(start) - static_cast<uint64_t>(end);
-        const size_t res = reserveCount(span, -step);
+        const uint64_t count = elementCount(span, -step);
+        const size_t res = count <= static_cast<uint64_t>(kMaxReserve) ? static_cast<size_t>(count) : 0;
         if (res > 0) {
           listData->intElements.reserve(res);
         }
-        for (int64_t i = start; i > end; i += step) {
+        int64_t i = start;
+        for (uint64_t n = 0; n < count; ++n) {
           listData->intElements.push_back(i);
+          if (n + 1 < count) {
+            i += step;
+          }
         }
       }
       resultSlot = Slot::MakeObject(listObj);

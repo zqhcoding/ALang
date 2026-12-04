@@ -55,6 +55,12 @@ assert([0])
 assert({})
 assert(set())
 
-# zero-arg assert() is currently a silent no-op (no TypeError, no assertion);
-# documented as a deviation from the "type/argument errors throw TypeError" rule
-assert()
+# zero-arg assert() rejects like every other fixed-arity builtin: a missing
+# condition is a TypeError, not a silent no-op
+raised = false
+try {
+    assert()
+} catch e : TypeError {
+    raised = true
+}
+assert(raised, "assert() with no condition must raise TypeError")

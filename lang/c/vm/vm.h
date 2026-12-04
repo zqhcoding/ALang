@@ -1304,7 +1304,7 @@ class VM {
   std::string SyncReadLineKeepTerminator();
 
   // Builtin helpers for intrinsics
-  std::string ReprValue(const Slot &val);
+  std::string ReprValue(const Slot &val, int depth = 0);
   bool IsTruthy(const Slot &val);
   // Shared truth table for condition contexts (JumpTrue/JumpFalse/unary-not);
   // defined inline next to UNARY_NOT_OP below. Returns false when the slot

@@ -541,7 +541,12 @@ void LazyPopulateAttrs(struct Object *obj, const struct Code &classCode);
 
 // === Builtin helper functions (shared by intrinsics) ===
 
-std::string VM::ReprValue(const Slot &val) {
+std::string VM::ReprValue(const Slot &val, int depth) {
+  // Self-referencing containers recurse forever without a cap; the rendering
+  // truncates at the same depth bound the print path uses.
+  if (depth >= 10) {
+    return "<...>";
+  }
   switch (val.Type()) {
     case SlotVoid:
       return "void";
@@ -648,7 +653,7 @@ std::string VM::ReprValue(const Slot &val) {
         arr->FlushIntElements();
         for (size_t i = 0; i < arr->elements.size(); ++i) {
           if (i > 0) s += ", ";
-          s += ReprValue(arr->elements[i]);
+          s += ReprValue(arr->elements[i], depth + 1);
         }
         s += "]";
         return s;
@@ -659,7 +664,7 @@ std::string VM::ReprValue(const Slot &val) {
         size_t i = 0;
         d->entries.ForEach([&](const Slot &key, Slot &val) {
           if (i > 0) s += ", ";
-          s += ReprValue(key) + ": " + ReprValue(val);
+          s += ReprValue(key, depth + 1) + ": " + ReprValue(val, depth + 1);
           ++i;
         });
         s += "}";
@@ -671,7 +676,7 @@ std::string VM::ReprValue(const Slot &val) {
         size_t i = 0;
         set->members.ForEach([&](const Slot &elem) {
           if (i > 0) s += ", ";
-          s += ReprValue(elem);
+          s += ReprValue(elem, depth + 1);
           ++i;
         });
         s += "}";
