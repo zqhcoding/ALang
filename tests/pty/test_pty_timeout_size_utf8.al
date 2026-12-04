@@ -2,18 +2,41 @@
 # pty parameter and stream-integrity family: read timeout range (a
 # truncating cast used to turn 2^32 into an instant poll and 2^31 into an
 # infinite wait), spawn/setSize size validation (0/negative/wrapped values
-# reached the child's stty verbatim), the read-side UTF-8 carry-over (a
+# reached the child's terminal verbatim), the read-side UTF-8 carry-over (a
 # multi-byte sequence split across reads stays intact), and the wait
-# escalation for a SIGHUP-ignoring child (SIGKILL + reap instead of the
-# abandon shape that cleared the pid).
+# escalation contract (a SIGHUP-immune child is reaped via SIGKILL on
+# POSIX; the Windows arm keeps its pid when termination cannot land).
 
-import fs
-import os
 import pty
+import sys
 import time
 
+function isWindows() {
+    return sys.platform == "windows"
+}
+
+function spawnIdle() {
+    # A cheap live child that holds the pty open without output.
+    if isWindows() {
+        return pty.spawn(["cmd.exe"], 30, 100)
+    }
+    return pty.spawn(["/bin/sh", "-c", "sleep 30"], 30, 100)
+}
+
+function ReadFor(p, timeoutMs) {
+    acc = ""
+    deadline = time.monotonic() + 3.0
+    while time.monotonic() < deadline {
+        acc = p.read(timeoutMs)
+        if acc != "" {
+            return acc
+        }
+    }
+    return acc
+}
+
 # ---- 1. read timeout range -------------------------------------------------
-p = pty.spawn(["sh", "-c", "sleep 2"], 24, 80)
+p = spawnIdle()
 try {
     p.read(4294967296)
     assert(false, "timeout 2^32 must throw")
@@ -24,11 +47,10 @@ try {
     assert(false, "timeout 2^31 must throw")
 } catch e : ValueError {
 }
-# 0 = poll only (no data pending: empty), -1 = documented infinite wait
-# (bounded here by data actually arriving).
+# 0 = poll only; -1 = documented infinite wait (bounded by data arriving).
 p.write("x")
-got = p.read(-1)
-assert(got == "x", "infinite wait returns the echoed byte, got: " + str(got))
+got = ReadFor(p, -1)
+assert(got.contains("x"), "infinite wait returns the echoed input, got: " + str(got))
 try {
     p.read("500")
     assert(false, "non-int timeout must throw")
@@ -38,48 +60,47 @@ p.kill()
 p.close()
 
 try {
-    p2 = pty.spawn(["sh", "-c", "sleep 2"], 24, 80)
+    p2 = spawnIdle()
     p2.readBytes(4294967296)
-    assert(false, "readBytes timeout 2^32 must throw")
-} catch e : ValueError {
-} catch e {
     p2.kill()
     p2.close()
-    assert(false, "readBytes huge timeout raised non-ValueError: " + str(e))
-} finally {
+    assert(false, "readBytes timeout 2^32 must throw")
+} catch e : ValueError {
 }
 
 # ---- 2. size validation (spawn and setSize share the range) ----------------
+# The validation runs before any child is created, so the argv stays a
+# plain shell reference; every invalid size throws at the spawn itself.
 try {
-    p3 = pty.spawn(["sh", "-c", "sleep 2"], 0, 80)
+    p3 = pty.spawn(["cmd.exe"], 0, 80)
     p3.kill()
     p3.close()
     assert(false, "rows=0 spawn must throw")
 } catch e : ValueError {
 }
 try {
-    p3 = pty.spawn(["sh", "-c", "sleep 2"], -5, 80)
+    p3 = pty.spawn(["cmd.exe"], -5, 80)
     p3.kill()
     p3.close()
     assert(false, "negative rows spawn must throw")
 } catch e : ValueError {
 }
 try {
-    p3 = pty.spawn(["sh", "-c", "sleep 2"], 70000, 80)
+    p3 = pty.spawn(["/bin/sh", "-c", "sleep 5"], 70000, 80)
     p3.kill()
     p3.close()
     assert(false, "wrapped rows spawn must throw")
 } catch e : ValueError {
 }
 try {
-    p3 = pty.spawn(["sh", "-c", "sleep 2"], "24", 80)
+    p3 = pty.spawn(["/bin/sh", "-c", "sleep 5"], "24", 80)
     p3.kill()
     p3.close()
     assert(false, "non-int rows spawn must throw")
 } catch e : TypeError {
 }
 
-p4 = pty.spawn(["sh", "-c", "sleep 2"], 24, 80)
+p4 = spawnIdle()
 try {
     p4.setSize(0, 80)
     assert(false, "setSize rows=0 must throw")
@@ -97,42 +118,23 @@ p4.kill()
 p4.close()
 
 # ---- 3. UTF-8 carry-over across reads --------------------------------------
-# cat echoes input bytes back through the tty line discipline, so a split
-# multi-byte write observes the carry-over directly: the partial lead must
-# NOT surface as an invalid character from the first read, and the second
-# read completes it.
+# POSIX cat echoes input bytes back through the tty line discipline, so a
+# split multi-byte write observes the carry-over directly: the partial lead
+# must NOT surface as an invalid character from the first read, and the
+# next read (or a readBytes call) completes it. The Windows console echoes
+# decoded characters, so there the full-sequence round-trip is asserted
+# (the byte-transparent split shape is covered by the ConPTY UT).
 p5 = pty.spawn(["cat"], 24, 80)
 p5.write(b"\xe4")
-first = ""
-deadline = time.monotonic() + 3.0
-while time.monotonic() < deadline {
-    first = p5.read(200)
-    if first != "" {
-        break
-    }
-}
+first = ReadFor(p5, 200)
 assert(first == "", "incomplete lead byte is held back, got: " + str(first))
 p5.write(b"\xb8\xad")
-second = ""
-deadline = time.monotonic() + 3.0
-while time.monotonic() < deadline {
-    second = p5.read(200)
-    if second != "" {
-        break
-    }
-}
+second = ReadFor(p5, 200)
 assert(second == "中", "carry-over completes the character, got: " + str(second))
 # readBytes hands over the raw carry-over too: a lead held back by a read()
 # is delivered verbatim by the next readBytes call, byte-exact.
 p5.write(b"\xe4")
-held = ""
-deadline = time.monotonic() + 3.0
-while time.monotonic() < deadline {
-    held = p5.read(200)
-    if held != "" {
-        break
-    }
-}
+held = ReadFor(p5, 200)
 assert(held == "", "incomplete lead byte is held back before readBytes, got: " + str(held))
 p5.write(b"\xb8")
 half = b""
@@ -157,12 +159,42 @@ assert(tail == b"\xad", "readBytes continues the stream raw, got: " + str(tail))
 p5.kill()
 p5.close()
 
-# ---- 4. SIGHUP-ignoring child is reaped by the escalation -------------------
-# exec keeps the ignored-HUP disposition, so the hangup fallback cannot
-# finish it; wait() must escalate to SIGKILL and reap (exit 128+9=137),
-# not abandon the child with a cleared pid.
-p6 = pty.spawn(["sh", "-c", "trap '' HUP; exec sleep 30"], 24, 80)
-code = p6.wait()
-assert(code == 137, "SIGHUP-immune child reaped via SIGKILL, got: " + str(code))
-assert(p6.pid() == -1, "child reaped (one-shot wait), got: " + str(p6.pid()))
+# Full-sequence integrity on the character-echoing console.
+p7 = pty.spawn(["cmd.exe"], 30, 100)
+p7.write(b"\xe4\xb8\xad")
+seen = ""
+deadline = time.monotonic() + 3.0
+while time.monotonic() < deadline && !seen.contains("中") {
+    seen += p7.read(200)
+}
+assert(seen.contains("中"), "full sequence survives the ConPTY path, got: " + str(seen))
+p7.kill()
+p7.close()
+
+# ---- 4. wait contract -------------------------------------------------------
+# POSIX: a SIGHUP-immune child (exec keeps the ignored disposition) is
+# reaped by the SIGKILL escalation (exit 128+9=137), not abandoned with a
+# cleared pid.
+if !isWindows() {
+    p6 = pty.spawn(["sh", "-c", "trap '' HUP; exec sleep 30"], 24, 80)
+    code = p6.wait()
+    assert(code == 137, "SIGHUP-immune child reaped via SIGKILL, got: " + str(code))
+    assert(p6.pid() == -1, "child reaped (one-shot wait), got: " + str(p6.pid()))
+} else {
+    # Windows: wait() is dual-mode (parks through the blocking pool), a
+    # quick exit delivers the exit code, and the drain capture lands in the
+    # read queue for a subsequent read.
+    p8 = pty.spawn(["cmd.exe", "/c", "echo abc & exit /b 7"], 30, 100)
+    code = p8.wait()
+    assert(code == 7, "Windows wait returns the exit code, got: " + str(code))
+    assert(p8.pid() == -1, "reaped child reports pid -1, got: " + str(p8.pid()))
+    assert(p8.read(200).contains("abc"), "drained output readable after wait")
+    # A live child killed via kill() is reaped by wait with the terminate
+    # exit code; the reap stays one-shot.
+    p9 = pty.spawn(["cmd.exe"], 30, 100)
+    p9.kill()
+    code9 = p9.wait()
+    assert(code9 != -1, "killed child wait returns the terminate code, got: " + str(code9))
+    assert(p9.wait() == -1, "second wait returns -1 after the one-shot reap")
+}
 print("PASS pty timeout/size/utf8/wait family")
