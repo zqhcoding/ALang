@@ -191,8 +191,8 @@ Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const SlotA
     throw AttributeError("'endswith' is incorrect, use 'endsWith'", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
   } else if (method == "replace") {
-    if (args.size() < 2 || args[0].Type() != SlotString || args[1].Type() != SlotString) {
-      throw TypeError("str.replace() requires two string arguments", GetCurrentFileName(), GetCurrentLineno(),
+    if (args.size() != 2 || args[0].Type() != SlotString || args[1].Type() != SlotString) {
+      throw TypeError("str.replace() requires exactly two string arguments", GetCurrentFileName(), GetCurrentLineno(),
                       GetCurrentColStart(), GetCurrentColLen());
     }
     const GcStrData &oldStr = args[0].GetString()->data;

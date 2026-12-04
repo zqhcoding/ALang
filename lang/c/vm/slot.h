@@ -913,7 +913,14 @@ inline void Slot::SlotMoveAssignSlow(uint64_t newData) {
 struct SlotHash {
   size_t operator()(const Slot &s) const noexcept {
     if (s.IsDouble()) {
-      return std::hash<double>{}(s.GetFloat());
+      // Value-equal doubles must hash equal: -0.0 == 0.0 per SlotEqual, so
+      // the bit hash must not split them (a set would lose contains() and
+      // remove() whenever the probe chain separated the two zeros).
+      double d = s.GetFloat();
+      if (d == 0.0) {
+        d = 0.0;
+      }
+      return std::hash<double>{}(d);
     }
     if (s.IsInt()) {
       return std::hash<int64_t>{}(s.GetInt());

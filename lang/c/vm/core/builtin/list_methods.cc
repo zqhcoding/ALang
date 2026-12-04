@@ -329,6 +329,10 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
     result = Slot::Int(cnt);
     result = Slot::Int(cnt);
   } else if (method == "sort") {
+    if (!args.empty()) {
+      throw TypeError("list.sort() takes no arguments; the sort order is fixed by the builtin ranking",
+                      GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
     std::stable_sort(elements.begin(), elements.end(), ListSortLess);
     result = Slot::MakeObject(arr);
   } else if (method == "reverse") {
@@ -353,6 +357,10 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
     result = Slot::Bool(elements.empty());
     result = Slot::Bool(elements.empty());
   } else if (method == "min") {
+    if (!args.empty()) {
+      throw TypeError("list.min() takes no arguments", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                      GetCurrentColLen());
+    }
     if (elements.empty()) {
       throw IndexError("list.min() on empty list", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                        GetCurrentColLen());
@@ -361,6 +369,10 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
     auto it = std::min_element(elements.begin(), elements.end(), ListSortLess);
     result = *it;
   } else if (method == "max") {
+    if (!args.empty()) {
+      throw TypeError("list.max() takes no arguments", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                      GetCurrentColLen());
+    }
     if (elements.empty()) {
       throw IndexError("list.max() on empty list", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                        GetCurrentColLen());
@@ -382,6 +394,9 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
       } else if (elem.Type() == SlotFloat) {
         hasFloat = true;
         floatSum += elem.GetFloat();
+      } else {
+        throw TypeError("list.sum() elements must be numbers", GetCurrentFileName(), GetCurrentLineno(),
+                        GetCurrentColStart(), GetCurrentColLen());
       }
     }
     if (hasFloat) {
@@ -394,7 +409,8 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
       throw TypeError("list.join() requires a string separator argument", GetCurrentFileName(), GetCurrentLineno(),
                       GetCurrentColStart(), GetCurrentColLen());
     }
-    const std::string sep(args[0].GetString()->c_str() ? args[0].GetString()->c_str() : "");
+    const GcStrData &sepData = args[0].GetString()->data;
+    const std::string sep(sepData.data(), sepData.size());
     std::string joined;
     for (size_t i = 0; i < elements.size(); ++i) {
       if (i > 0) {
@@ -406,7 +422,11 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
   } else if (method == "slice") {
     // arr.slice(start[, end[, step]]) - functional alternative to arr[start:end:step]
     ssize_t step = 1;
-    if (args.size() >= 3 && args[2].Type() == SlotInt) {
+    if (args.size() >= 3) {
+      if (args[2].Type() != SlotInt) {
+        throw TypeError("slice step must be an int", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                        GetCurrentColLen());
+      }
       step = args[2].GetInt();
     }
     if (step == 0) {
@@ -415,7 +435,11 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
     }
 
     ssize_t start;
-    if (args.size() >= 1 && args[0].Type() == SlotInt) {
+    if (args.size() >= 1) {
+      if (args[0].Type() != SlotInt) {
+        throw TypeError("slice start must be an int", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                        GetCurrentColLen());
+      }
       start = args[0].GetInt();
       if (start < 0) {
         start += listLen;
@@ -448,6 +472,9 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
     } else if (args.size() >= 2 && args[1].Type() == SlotVoid) {
       // SlotVoid means explicitly omitted end
       end = step > 0 ? listLen : -1;
+    } else if (args.size() >= 2) {
+      throw TypeError("slice end must be an int", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                      GetCurrentColLen());
     } else {
       // No end argument provided: default based on step direction
       end = step > 0 ? listLen : -1;
@@ -659,7 +686,7 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
     for (auto &elem : snapList->elements) {
       std::vector<Slot> callArgs = {elem};
       Slot filtered = CallFunctionAndReturn(funcCodeIndex, funcModule, funcUpvalues, callArgs);
-      if (filtered.Type() == SlotBool && filtered.GetBool()) {
+      if (IsTruthy(filtered)) {
         newData->elements.emplace_back(elem);
       }
     }

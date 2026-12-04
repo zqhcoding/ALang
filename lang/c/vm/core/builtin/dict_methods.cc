@@ -282,7 +282,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
     snapDict->entries.ForEach([&](const Slot &key, Slot &val) {
       std::vector<Slot> callArgs = {key, val};
       Slot filtered = CallFunctionAndReturn(funcCodeIndex, funcModule, funcUpvalues, callArgs);
-      if (filtered.Type() == SlotBool && filtered.GetBool()) {
+      if (IsTruthy(filtered)) {
         newDict->entries[key] = val;
       }
     });
@@ -376,7 +376,8 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
       throw TypeError("dict.join() requires a string separator argument", GetCurrentFileName(), GetCurrentLineno(),
                       GetCurrentColStart(), GetCurrentColLen());
     }
-    const std::string sep(args[0].GetString()->c_str() ? args[0].GetString()->c_str() : "");
+    const GcStrData &sepData = args[0].GetString()->data;
+    const std::string sep(sepData.data(), sepData.size());
     std::string joined;
     size_t i = 0;
     entries.ForEach([&](const Slot &key, Slot &val) {

@@ -254,7 +254,7 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const SlotAr
     for (const Slot &m : snapSet->members) {
       std::vector<Slot> callArgs = {m};
       Slot filtered = CallFunctionAndReturn(funcCodeIndex, funcModule, funcUpvalues, callArgs);
-      if (filtered.Type() == SlotBool && filtered.GetBool()) {
+      if (IsTruthy(filtered)) {
         newSet->members.Insert(m);
       }
     }
@@ -267,7 +267,8 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const SlotAr
       throw TypeError("set.join() requires a string separator argument", GetCurrentFileName(), GetCurrentLineno(),
                       GetCurrentColStart(), GetCurrentColLen());
     }
-    const std::string sep(args[0].GetString()->c_str() ? args[0].GetString()->c_str() : "");
+    const GcStrData &sepData = args[0].GetString()->data;
+    const std::string sep(sepData.data(), sepData.size());
     std::string joined;
     size_t i = 0;
     for (const Slot &m : members) {
