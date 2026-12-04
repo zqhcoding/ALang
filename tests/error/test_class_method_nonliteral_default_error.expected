@@ -1,2 +1,2 @@
 // EXIT_CODE=1
-method parameter default must be a literal
+invalid function parameters: default value must be a compile-time constant (literal, nested container literal, or void), got a non-constant expression

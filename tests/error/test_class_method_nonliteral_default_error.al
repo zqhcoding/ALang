@@ -1,10 +1,9 @@
 #!al
-# Guiding error: parameter defaults must be literals. Module
-# level functions already reject `f(p = void)` at compile time; class
-# methods must reject it the same way instead of accepting the declaration
+# Guiding error: parameter defaults must be compile-time constants. A class
+# method must reject a variable reference instead of accepting the declaration
 # and failing calls at runtime with "missing required argument".
 class Renderer {
-    function Invalidate(rect = void) {
+    function Invalidate(rect = missingValue) {
         return void
     }
 }

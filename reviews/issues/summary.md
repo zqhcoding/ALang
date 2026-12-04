@@ -1091,4 +1091,4 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
 | 416 | 低 | 编译器/注解对齐家族（返回注解浅查/推断不对称/kw 聚合默认/注解信任面/24 位索引/池去重/重复键/模块级 return） |
 | 417 | 低 | 文档/测试卫生（SPEC 计数与措辞/注释指向已删接口/probe 游离文件/测试错位/死名表/缺 .expected） |
 | 431 | 高 | 类继承跨模块反射损坏：继承方法 hasattr 恒 false，entry 脚本子类调用继承方法直接 AttributeError（编译器 stmt_class.cc 跨模块基类块只并入属性、显式跳过方法名，同模块块两者并入；下游覆盖式弹层能力探测失效） |
-| 432 | 中 | 类方法默认参数拒绝 void 字面量（`method parameter default must be a literal`），与规范"默认参数值"允许 void 的表格矛盾；模块函数同形合法，方法走更窄的标量路径 |
+| 432 | 中 | tofix：类方法默认参数已统一常量默认值解析，等待回归验收；原问题为拒绝 void 字面量（`method parameter default must be a literal`），与规范"默认参数值"允许 void 的表格矛盾；模块函数同形合法，方法走更窄的标量路径 |

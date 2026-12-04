@@ -651,42 +651,10 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
             argName = *argStmt->stmt.Assign.target->expr.Name.identifier;
           } else if (argStmt->type == StmtType_Assign && argStmt->stmt.Assign.target->type == ExprType_Name) {
             argName = *argStmt->stmt.Assign.target->expr.Name.identifier;
-            if (argStmt->stmt.Assign.value->type != ExprType_Literal) {
-              // parameter defaults must be literals. Methods
-              // previously accepted the declaration (the End placeholder made
-              // the parameter required) and failed calls at runtime with
-              // "missing required argument" -- reject at compile time the
-              // same way module-level functions are.
-              frontend::RaiseFrontendFatal(parser_->filename(), argStmt->lineStart,
-                                           argStmt->stmt.Assign.value->columnStart, 1,
-                                           "method parameter default must be a literal");
-            }
-            if (argStmt->stmt.Assign.value->type == ExprType_Literal) {
-              const auto &literal = argStmt->stmt.Assign.value->expr.Literal;
-              const auto &defaultParam = *literal.value;
-              defaultVal.type = static_cast<ConstType>(literal.kind);
-              switch (literal.kind) {
-                case LiteralId_int:
-                  defaultVal.value.int_ = ParseIntLiteralOrDie(defaultParam, parser_->filename(), argStmt->lineStart,
-                                                               argStmt->stmt.Assign.value->columnStart, 1);
-                  break;
-                case LiteralId_float:
-                  defaultVal.value.float_ = ParseFloatLiteralOrDie(defaultParam, parser_->filename(),
-                                                                   argStmt->lineStart, argStmt->columnStart, 1);
-                  break;
-                case LiteralId_bool:
-                  defaultVal.value.bool_ = (defaultParam == "true");
-                  break;
-                case LiteralId_str:
-                case LiteralId_fstr:
-                  defaultVal.value.str = InternString(defaultParam);
-                  defaultVal.strLen = defaultParam.size();
-                  break;
-                default:
-                  defaultVal.value.str = InternString(defaultParam);
-                  defaultVal.strLen = defaultParam.size();
-                  break;
-              }
+            std::string defaultError;
+            if (!BuildConstDefaultTree(argStmt->stmt.Assign.value, defaultVal, defaultError)) {
+              frontend::RaiseFrontendFatal(parser_->filename(), argStmt->stmt.Assign.value->lineStart,
+                                           argStmt->stmt.Assign.value->columnStart, 1, defaultError);
             }
           }
           if (!argName.empty()) {
