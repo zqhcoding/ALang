@@ -369,13 +369,23 @@ LangSlot PtyWrite(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeVoid();
   }
 
-  if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
-    api->ThrowError(api, "pty.write: argument must be a string");
+  // Same payload contract as the POSIX arm: str or bytes (a terminal can
+  // carry escape sequences with NUL bytes that the text view cannot).
+  if (argc < 1 || (args[0].type != LANG_SLOT_STRING && args[0].type != LANG_SLOT_BYTES)) {
+    api->ThrowError(api, "pty.write: argument must be str or bytes");
     return api->MakeVoid();
   }
 
-  const char *data = args[0].value.strVal;
-  size_t len = LangSlotStrLen(&args[0]);
+  const char *data = nullptr;
+  size_t len = 0;
+  if (args[0].type == LANG_SLOT_STRING) {
+    data = args[0].value.strVal;
+    len = LangSlotStrLen(&args[0]);
+  } else {
+    auto *payload = static_cast<LangBytesBuffer *>(args[0].value.ptrVal);
+    data = payload != nullptr ? payload->data : nullptr;
+    len = payload != nullptr ? static_cast<size_t>(payload->len) : 0;
+  }
   if (len == 0) {
     return api->MakeInt(0);
   }
