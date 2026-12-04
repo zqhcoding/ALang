@@ -89,9 +89,16 @@ static void OnTimeSleepExpired(void *ctx) {
 }
 
 LangSlot TimeSleep(LangModuleApi *api, LangSlot *args, int argc) {
-  // Resume: free context and return void
+  // Resume: free context and return void. A cancellation force-wakes the
+  // parked coroutine before the timer fires, so the resume path may own an
+  // ARMED wake source - cancel it or the late fire dereferences freed
+  // memory.
   if (api->resumeContext != nullptr) {
     TimeAsyncContext *ctx = (TimeAsyncContext *)api->resumeContext;
+    if (ctx->handle != nullptr) {
+      CoroCompletionHub::Instance().DelTimer(ctx->handle);
+      ctx->handle = nullptr;
+    }
     TimeAsyncContextFree(ctx);
     return api->MakeVoid();
   }

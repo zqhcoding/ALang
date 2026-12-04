@@ -1137,9 +1137,59 @@ LangSlot OsKill(LangModuleApi *api, LangSlot *args, int argc) {
 // sleep(seconds) — alias of time.sleep with unified seconds semantics.
 // Mirrors the time module's coroutine-aware implementation using the event
 // loop timer when available, thread sleep otherwise.
+// Event-loop timer wake for the coroutine sleep (same contract as
+// time.sleep's timer path): the blocking pool holds only four workers
+// shared with system/popen/wait/pty reads, so a resident sleep there
+// delayed every other blocking task by its whole duration.
+static void OnOsSleepExpired(void *ctx) {
+  auto *oc = (OsAsyncContext *)ctx;
+  auto *api = (LangModuleApi *)oc->langApi;
+  oc->timerHandle = nullptr;
+  api->CoroUnblock(api, oc->langCoro, oc);
+  // Stop lang::EventLoop so the blocking pump returns to RunCoroUntilDone.
+  if (api->StopEventLoop != nullptr) {
+    api->StopEventLoop();
+  }
+}
+
+// Normal-exit cleanup (frame died while parked): cancel the armed wake
+// source and free.
+static void OsSleepCoroContextCleanup(void *ctx) {
+  auto *oc = (OsAsyncContext *)ctx;
+  if (oc == nullptr) {
+    return;
+  }
+  if (oc->timerHandle != nullptr) {
+    CoroCompletionHub::Instance().DelTimer(oc->timerHandle);
+    oc->timerHandle = nullptr;
+  }
+  OsAsyncContextFree(oc);
+}
+
+// Cancel-time abandon: the timer owns this sleep's single wake source -
+// cancel it and free (mirrors TimeParkAbandon).
+static void OsSleepParkAbandon(void *ctx) {
+  auto *oc = (OsAsyncContext *)ctx;
+  if (oc == nullptr) {
+    return;
+  }
+  oc->langCoro = nullptr;
+  if (oc->timerHandle != nullptr) {
+    CoroCompletionHub::Instance().DelTimer(oc->timerHandle);
+    oc->timerHandle = nullptr;
+    OsAsyncContextFree(oc);
+  }
+}
+
 LangSlot OsSleep(LangModuleApi *api, LangSlot *args, int argc) {
   if (api->resumeContext != nullptr) {
     OsAsyncContext *ctx = (OsAsyncContext *)api->resumeContext;
+    // Same armed-wake-source rule as time.sleep's resume path: a cancel
+    // force-wake beats the timer, so cancel it before freeing.
+    if (ctx->timerHandle != nullptr) {
+      CoroCompletionHub::Instance().DelTimer(ctx->timerHandle);
+      ctx->timerHandle = nullptr;
+    }
     OsAsyncContextFree(ctx);
     return api->MakeVoid();
   }
@@ -1166,9 +1216,18 @@ LangSlot OsSleep(LangModuleApi *api, LangSlot *args, int argc) {
   OsAsyncContext *ctx = OsAsyncContextNew();
   ctx->langCoro = api->heapFrame;
   ctx->langApi = api;
-  ctx->resultInt = static_cast<long>(delayMs);  // ms delay for the thread-pool path
 
   CoroCompletionHub::Instance().Initialize(api);
+
+  if (CoroCompletionHub::Instance().IsEventLoopMode()) {
+    // Event-loop mode: a zero-worker timer, exactly like time.sleep.
+    ctx->timerHandle = CoroCompletionHub::Instance().AddTimer(delayMs, OnOsSleepExpired, ctx);
+    api->CoroBlockWithCleanup2(api, ctx, OsSleepCoroContextCleanup, OsSleepParkAbandon);
+    return api->MakeVoid();
+  }
+
+  // Standalone mode: pool sleep (no event loop to arm a timer on).
+  ctx->resultInt = static_cast<long>(delayMs);  // ms delay for the thread-pool path
 
   BlockingWorkQueue::Instance().Submit({
     .func =
@@ -1524,6 +1583,14 @@ static LangSlot SpawnDrain(LangModuleApi *api, void *obj, bool decode) {
     ssize_t n = ::read(outFd, buf, sizeof(buf));
     if (n > 0) {
       out.append(buf, static_cast<size_t>(n));
+      // Per-call cap: a fast writer can keep the pipe non-empty forever,
+      // and the drain loop would never return (unbounded accumulation on
+      // the VM thread). One read() hands back at most ~1MB; the rest stays
+      // in the pipe for the next call (the protocol-IPC read loop in the
+      // SPEC accumulates across calls).
+      if (out.size() >= 1024 * 1024) {
+        break;
+      }
       if (static_cast<size_t>(n) < sizeof(buf)) {
         // Likely drained for now; one more probe keeps large payloads
         // from waiting for the next tick.
@@ -1744,6 +1811,15 @@ LangSlot OsSpawn(LangModuleApi *api, LangSlot *args, int argc) {
     api->ThrowTypedError(api, "OSError", "spawn: pipe failed");
     return api->MakeVoid();
   }
+  // All four ends carry close-on-exec: a later child (spawn/pty/system)
+  // must not inherit the parent's held ends - an inherited write end keeps
+  // this child's stdin open past closeStdin, EOF never arrives, and the
+  // wait hangs to its timeout. dup2 in the forked child clears the flag on
+  // the DUPLICATED fd, so the stdio wiring survives exec unchanged.
+  fcntl(inPipe[0], F_SETFD, FD_CLOEXEC);
+  fcntl(inPipe[1], F_SETFD, FD_CLOEXEC);
+  fcntl(outPipe[0], F_SETFD, FD_CLOEXEC);
+  fcntl(outPipe[1], F_SETFD, FD_CLOEXEC);
   // A dead child must not kill the runtime with SIGPIPE mid-write; the
   // write path reports EPIPE instead (socket's per-socket SO_NOSIGPIPE
   // does not cover plain pipes).

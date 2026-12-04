@@ -16,6 +16,7 @@ typedef struct OsAsyncContext {
   int errnoVal;         // errno carried for .errno extension attrs
   int fd;               // spawn handle fd (stdin fd for write, child pid for wait)
   void *handleVal;      // spawn handle value (Windows: stdin write / process HANDLE)
+  void *timerHandle;    // coroutine sleep: the event-loop timer wake source (else null)
 } OsAsyncContext;
 
 OsAsyncContext *OsAsyncContextNew(void);
