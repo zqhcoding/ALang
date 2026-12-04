@@ -1745,6 +1745,34 @@ bool Compiler::BuildConstDefaultTree(ExprConstPtr expr, Constant &out, std::stri
     return true;
   }
 
+  // Scalar literal defaults (int/float/bool/str/fstr). Class methods route
+  // every default through this builder, so the flat literal forms the
+  // function parameter path accepts must be accepted here too. Unknown
+  // literal kinds follow the function path's catch-all and intern the text.
+  if (expr->type == ExprType_Literal) {
+    const auto &literal = expr->expr.Literal;
+    const auto &text = *literal.value;
+    out.type = static_cast<ConstType>(literal.kind);
+    switch (literal.kind) {
+      case LiteralId_int:
+        out.value.int_ = ParseIntLiteralOrDie(text, parser_->filename(), expr->lineStart, expr->columnStart, 1);
+        break;
+      case LiteralId_float:
+        out.value.float_ = ParseFloatLiteralOrDie(text, parser_->filename(), expr->lineStart, expr->columnStart, 1);
+        break;
+      case LiteralId_bool:
+        out.value.bool_ = (text == "true");
+        break;
+      case LiteralId_str:
+      case LiteralId_fstr:
+      default:
+        out.value.str = InternString(text);
+        out.strLen = text.size();
+        break;
+    }
+    return true;
+  }
+
   ConstType kind = End;
   if (expr->type == ExprType_List) {
     kind = ConstType_list;
