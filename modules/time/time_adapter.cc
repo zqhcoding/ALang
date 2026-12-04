@@ -130,6 +130,10 @@ LangSlot TimeSleep(LangModuleApi *api, LangSlot *args, int argc) {
     TimeAsyncContext *ctxLong = TimeAsyncContextNew();
     ctxLong->langCoro = api->heapFrame;
     ctxLong->langApi = api;
+    // The fallback closure sleeps on THIS field: it was never assigned (a
+    // calloc zero), so the documented full-precision long sleep actually
+    // slept zero seconds and completed instantly.
+    ctxLong->longSecs = secs;
     CoroCompletionHub::Instance().Initialize(api);
     BlockingWorkQueue::Instance().Submit({
       .func =
