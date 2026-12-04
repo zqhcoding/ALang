@@ -20,4 +20,4 @@
   `AL_CO_MAXPROCS=1` 下 5/5 确定性失败，修复后 PASS（并行轮也包含在内）；
   coroutine 类目聚焦回归三种模式 153/153 各 3 轮；Windows 构建机上 coroutine/class/fs/
   string 四类聚焦套件三轮 247+247+153 全部通过。
-- **状态**: resolved（2026-10-08，本单由同一人承担红蓝两方角色，全量门禁见 plan.md 7.7）
+- **状态**: resolved（2026-10-08，本单由同一人承担红蓝两方角色，全量门禁见 README.md 7.7）

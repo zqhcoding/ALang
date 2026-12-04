@@ -21,4 +21,4 @@
 - **验证**（ASan 构建）: exception_churn 下限 27→21、rc_intrinsic_churn
   515→57、bigstring_container_churn 4481→4225——三者全部 FAIL_LEAK → PASS；
   真泄漏探针（全局 list 无限增长）**+48 万对象正确 FAIL_LEAK**（判据有效性）。
-- **状态**: resolved（2026-10-09，兼任红蓝，全量门禁见 plan.md 7.7）
+- **状态**: resolved（2026-10-09，兼任红蓝，全量门禁见 README.md 7.7）

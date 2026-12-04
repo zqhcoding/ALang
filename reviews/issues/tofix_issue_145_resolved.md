@@ -16,4 +16,4 @@
   RED → GREEN（循环体读 [1,2,3]、循环后 x==3、属性不被改写）；聚焦回归
   class/basic/functions/control_flow/type_annot/module/error/exception
   **331/331 ×2 全绿**（类簇五单齐后的收口数字）；win-host 实机通过。
-- **状态**: resolved（2026-10-08，兼任红蓝，全量门禁见 plan.md 7.7）
+- **状态**: resolved（2026-10-08，兼任红蓝，全量门禁见 README.md 7.7）

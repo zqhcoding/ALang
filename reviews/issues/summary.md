@@ -1,6 +1,6 @@
 # ALang 审计方测试 Issue 汇总表
 
-> 每发现问题单更新。状态：open / resolved / non-issue / ask。开发者修复后更新 `tofix_issue_N.md`，审计方回归验收通过后重命名为 `tofix_issue_N_resolved.md` 并刷新状态。
+> 每发现问题单更新。状态：open / resolved / non-issue / ask。开发者修复后更新 `tofix_issue_N.md`，审计方回归验收通过后重命名为 `tofix_issue_N_resolved.md` 并刷新状态。**取号**：`issue_N_*` 与 `tofix_issue_N*`（含 `_resolved`）共享同一序号空间，新编号 = 两族现有最大编号 + 1，须数值提取后取最大——字典序（`ls | sort | tail`）会把小号误判为最大，禁用。命名与流转协议见 `../README.md` §3.2。
 
 | # | 分类 | 风险 | 状态 | 标题 | 日期 | 测试用例路径 |
 |---|------|------|------|------|------|--------------|
@@ -1090,3 +1090,5 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
 | 415 | 低 | 内置函数对齐家族（eval 增长/format 截断/repr 失真/fstr unknown/chr 代理/input 边角/map arity） |
 | 416 | 低 | 编译器/注解对齐家族（返回注解浅查/推断不对称/kw 聚合默认/注解信任面/24 位索引/池去重/重复键/模块级 return） |
 | 417 | 低 | 文档/测试卫生（SPEC 计数与措辞/注释指向已删接口/probe 游离文件/测试错位/死名表/缺 .expected） |
+| 431 | 高 | 类继承跨模块反射损坏：继承方法 hasattr 恒 false，entry 脚本子类调用继承方法直接 AttributeError（编译器 stmt_class.cc 跨模块基类块只并入属性、显式跳过方法名，同模块块两者并入；下游覆盖式弹层能力探测失效） |
+| 432 | 中 | 类方法默认参数拒绝 void 字面量（`method parameter default must be a literal`），与规范"默认参数值"允许 void 的表格矛盾；模块函数同形合法，方法走更窄的标量路径 |

@@ -25,7 +25,7 @@ SPEC §4.2 明文规定 `str | int/float/bool → error（不自动拼接）`，
 
 **生态迁移（本次提交一并完成）**：stdlib 与测试中依赖隐式拼接的调用点迁移至 `str(x)` 显式转换或 f-string：stdlib/logging.al 9 处、SPEC §9.2.6 测试按所有者裁决重写（断言 TypeError + 显式转换/f-string 正例）、tests/string、tests/exception（throw 载荷）、tests/re、tests/math、tests/fs、tests/pty、tests/os、tests/time、tests/dict、tests/set、tests/array、tests/basic、tests/debug、tests/builtin、tests/logging、tests/integration、12_module cli_args 共 ~30 文件。
 
-**规则文档更新**：AGENTS.md Code Style 与 reviews/plan.md §3.3 新增「代码注释与提交信息自包含」纪律（本修复同时清理了全部相关表述）。
+**规则文档更新**：AGENTS.md Code Style 与 reviews/README.md §3.3 新增「代码注释与提交信息自包含」纪律（本修复同时清理了全部相关表述）。
 
 ## 验证记录（macOS arm64 / Apple M4，2026-09-11）
 

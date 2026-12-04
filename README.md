@@ -167,6 +167,7 @@ bash benchmark/run.sh --al-only --c-only   # ALang 与 C 对照基准
 | [SPEC_zh.md](SPEC_zh.md) / [SPEC_en.md](SPEC_en.md) | 语言规格说明书（权威参考） |
 | [docs/design/](docs/design/) | 设计笔记：语言服务（als）、异常传输、JIT 覆盖面 |
 | [docs/agents/](docs/agents/) | 面向贡献者的工程守则（架构、GC、调试方法论等，另见 [AGENTS.md](AGENTS.md)） |
+| [reviews/](reviews/) | 审计与缺陷单：分阶段审计计划与问题单协议（[reviews/README.md](reviews/README.md)）、issue 单索引（[reviews/issues/summary.md](reviews/issues/summary.md)） |
 | [NOTICE](NOTICE) / [LICENSES/](LICENSES/) | 许可证与第三方组件说明 |
 
 ## 许可证

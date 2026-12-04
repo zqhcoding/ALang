@@ -17,4 +17,4 @@
   从失败转为通过（`th.ScrollTo()` 返回 "invalidated"）；win-host 实机通过；
   聚焦回归 class/basic/functions/control_flow/module/exception/error/parser
   通过；模块函数/内置函数解析优先级回归（method_shadows_intrinsic 等）无变化。
-- **状态**: resolved（2026-10-08，兼任红蓝，全量门禁见 plan.md 7.7）
+- **状态**: resolved（2026-10-08，兼任红蓝，全量门禁见 README.md 7.7）

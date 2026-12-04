@@ -109,7 +109,7 @@ AL_GC_CYCLE=0 恢复线性基线——修复与 #206 同提交）。
 
 ## 7. 纪律与流程发现
 
-1. **tracker 编号入树 9 处**（plan.md §3.3 违反，验收阻塞项）：lang/c/vm/memdbg.h:21、
+1. **tracker 编号入树 9 处**（README.md §3.3 违反，验收阻塞项）：lang/c/vm/memdbg.h:21、
    gc.h:916、gc.h:1159、event_loop.h:136、A_LANG_SPECIFICATION.md §22.5（"issue #199"）、
    tests/ut/gc_cycle_embed/test_gc_cycle_embed.cc:1/:99、tests/coroutine/
    test_co_waiting_visibility.al:35/:51、tests/functions/

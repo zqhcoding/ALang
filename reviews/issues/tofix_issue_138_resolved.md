@@ -23,4 +23,4 @@
     scandir 逐条 hidden 正确（PASS-138）；fs 类目 26/26；
     聚焦套件 coroutine/class/fs/string 三轮 247+247+153 全绿。
   - win-host 临时分支/探针/bundle 已清理，远端恢复原 HEAD。
-- **状态**: resolved（2026-10-08，兼任红蓝，全量门禁见 plan.md 7.7）
+- **状态**: resolved（2026-10-08，兼任红蓝，全量门禁见 README.md 7.7）

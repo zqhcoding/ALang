@@ -93,4 +93,4 @@ A/B（对照试验）定案：HEAD `29e9586e` 与 11-08 门禁树 `b85af814` 的
   维持 open；
 - 表行：summary #191 状态头、#240 转 resolved、#221 佐证追加；
 - 新立：`issue_281_exception_churn_thrown_value_retention_20261111.md`；
-- 本表与 plan.md 进度跟踪行同步。
+- 本表与 README.md 进度跟踪行同步。

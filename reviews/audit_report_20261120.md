@@ -26,7 +26,7 @@
 
 ### 2.2 台账漏登补齐
 
-- summary.md 补 **#293–#299** 七行（11-17..11-19 立案漏录）；plan.md 进度表补本轮行。
+- summary.md 补 **#293–#299** 七行（11-17..11-19 立案漏录）；README.md 进度表补本轮行。
 - #293（method `__finalize` 不触发）现状复确认：含显式 `gc.collect("cycle")` 后仍不触发，open 维持；#295（list 下标 JIT 封存）`--jit-dump` 0 条 list 下标 trace 现状一致，open 维持。
 
 ### 2.3 开放单本机复验

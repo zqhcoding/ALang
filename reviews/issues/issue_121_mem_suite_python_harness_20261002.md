@@ -58,7 +58,7 @@ mem_suite 成文先于 dogfooding 规则；run.sh 对 mem_monitor 的内联 pyth
 - 约束来源：AGENTS.md「Test / Helper Scripts Must Be ALang (dogfooding)」
   及其 Exceptions 条款（「report the gap explicitly so it can be scheduled
   as a language/stdlib task」——本单即该报告）。
-- 关联历史：macOS 无 VmRSS 监控（/proc 依赖），在 plan.md 阶段 1/2 的记录中
+- 关联历史：macOS 无 VmRSS 监控（/proc 依赖），在 README.md 阶段 1/2 的记录中
   多次作为「VmRSS 误判」的根因出现；`sys` 进程内存动词实现完成后，可一并消除
   macOS 误判族。
 

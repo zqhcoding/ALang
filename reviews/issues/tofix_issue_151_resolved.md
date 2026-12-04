@@ -21,4 +21,4 @@
   RED → GREEN，并扩展了后备断言（属性 `str` 撞名：裸读得属性值、
   `builtin.str(42) == "42"`、`builtin.len("abcd") == 4`）；win-host 实机通过；
   聚焦回归 class/basic/functions/module/type_annot/control_flow 通过。
-- **状态**: resolved（2026-10-08，兼任红蓝，全量门禁见 plan.md 7.7）
+- **状态**: resolved（2026-10-08，兼任红蓝，全量门禁见 README.md 7.7）

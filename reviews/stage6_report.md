@@ -20,7 +20,7 @@
 | 回归（Windows） | 主体 906：9 RED 两轮精确一致、SPEC 全过；余项见 §5（#74 阻断 master 构建，验于临时分支） |
 | 基准 | 未跑（审计方零实现改动，无回归面） |
 
-注：plan.md 阶段 6 测试目标中的「bool+bool→int」与 SPEC §4.2（bool 不参与算术 → error）相悖，按 plan.md 自身真值标准以 SPEC 为准验证，实测实现=error 正确（见 A9）。
+注：README.md 阶段 6 测试目标中的「bool+bool→int」与 SPEC §4.2（bool 不参与算术 → error）相悖，按 README.md 自身真值标准以 SPEC 为准验证，实测实现=error 正确（见 A9）。
 
 ## 2. 缺陷清单（风险降序）
 
@@ -87,7 +87,7 @@
 - **A6 正下标自动扩容去留**：#65 修复方向二选一（拒绝 vs SPEC 化+定义填充值+上限）。
 - **A7 负数 hex/oct/bin**：64 位二补码渲染（`hex(-16)`="0xfffffffffffffff0"）。§18.6 仅正数示例。已钉定。
 - **A8 snake_case 别名不可达（观察）**：HandleStringMethod 注册的 `startswith`/`endswith` 小写别名因编译器 snake_case 拦截（§18.6 尾注惯例）永不可达——死代码，行为与 SPEC 一致，开发方可择机清理。
-- **A9 plan.md 措辞偏差（流程备注）**：plan.md 阶段 6 目标「bool+bool→int」与 SPEC §4.2 矛盾；按 SPEC 验证实现=error 正确。
+- **A9 README.md 措辞偏差（流程备注）**：README.md 阶段 6 目标「bool+bool→int」与 SPEC §4.2 矛盾；按 SPEC 验证实现=error 正确。
 - **A10 §8 未重述列表下标越界行为（文档）**：§9.1/§9.8 明确「越界抛错」而 §8 只写负索引支持；实现读路径抛 IndexError 正确，建议 SPEC §8.2 补一句。
 
 ## 5. 平台验证状态（2026-09-18 补验完成）
@@ -208,7 +208,7 @@
   机制均 0 失败，开发方同机 909/909；**9 守卫全过**为验收关键内容。
 
 **闭环处置**：11 张 tofix 单 rename `_resolved`（#73 = non-issue 确认）；issue
-状态行、summary.md、plan.md 同步。阶段 6 全部判定达成，**可进入阶段 7**。
+状态行、summary.md、README.md 同步。阶段 6 全部判定达成，**可进入阶段 7**。
 
 ## 6. 进入下一阶段提示
 

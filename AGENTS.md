@@ -360,8 +360,14 @@ On crash/segfault/heap corruption:
 VM/compiler/runtime problems found during internal work or reported by downstream consumers
 (e.g. FreeAccess handovers) are registered as tickets under `reviews/issues/`:
 
-1. File name: `issue_<next-number>_<slug>_<YYYYMMDD>.md` (numbers increment; pick the next
-   free one from the directory).
+1. File name: `issue_<next-number>_<slug>_<YYYYMMDD>.md`. The number space is shared
+   across the `issue_<n>_` and `tofix_issue_<n>` families (including `_resolved` files) —
+   the next number is the numeric maximum over both families plus one. Never derive it
+   from a lexicographic listing tail (`ls | sort | tail` ranks `issue_99` after
+   `issue_100` and hands out an already-taken number); extract the numbers and take the
+   numeric maximum. The naming and status-flow protocol is specified in
+   `reviews/README.md` §3.2 (file-name forms per lifecycle stage, status never in the
+   file name, per-ticket purpose matrix and violation checklist in §3.2.5).
 2. Ticket body follows the existing template: title (`#N — [module/risk] summary`), category,
    risk, date, status, observed behavior (measured), impact, root-cause direction, and
    reproduction commands (body in Chinese, matching the repo's docs).

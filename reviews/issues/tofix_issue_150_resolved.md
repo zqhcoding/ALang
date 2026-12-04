@@ -20,4 +20,4 @@
   转为失败（`test_eval_complex.al`、`test_forward_ref_top_level.al`）。
   条件收窄为「属性成员并且非真局部」之后，两个测试都转为通过。
   聚焦回归 class/basic/functions/control_flow/type_annot/module 通过。
-- **状态**: resolved（2026-10-08，同一会话兼任开发方与审计方，全量门禁见 plan.md 7.7）
+- **状态**: resolved（2026-10-08，同一会话兼任开发方与审计方，全量门禁见 README.md 7.7）

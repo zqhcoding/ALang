@@ -19,4 +19,4 @@
   遗留糖正向形态（`Contact(email("x"))`）与后续位置的内联类构造
   （`test_class_mixed_named_args.al`）保持原行为；聚焦回归
   class/basic/functions/control_flow/type_annot/module 仅剩当期其他 open 单的已知 RED。
-- **状态**: resolved（2026-10-08 验收，红蓝由同一人兼任；全量门禁 1113+1097+246 见 plan.md 7.7）
+- **状态**: resolved（2026-10-08 验收，红蓝由同一人兼任；全量门禁 1113+1097+246 见 README.md 7.7）
