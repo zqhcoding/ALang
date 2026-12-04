@@ -745,7 +745,21 @@ bool VM::HasObjectAttr(Object *obj, const char *attrName) {
     }
   }
   auto *slot = obj->attrs.Find(attrId);
-  return slot != nullptr && slot->Type() != SlotInvalid;
+  if (slot != nullptr && slot->Type() != SlotInvalid) {
+    return true;
+  }
+  // Method surface: an attribute read falls back to the class method table
+  // (own plus runtime-linked inherited entries), so the existence probe must
+  // answer from the same storage or reflection disagrees with access --
+  // cross-module inherited methods are runtime-linked and never become
+  // instance attribute slots.
+  if (obj->classCodeIndex > 0 && obj->classCodeIndex < codes_.size()) {
+    auto *mv = codes_[obj->classCodeIndex].methodTableFlat.Find(attrId);
+    if (mv != nullptr && *mv < codes_.size() && codes_[*mv].type == CodeFunction) {
+      return true;
+    }
+  }
+  return false;
 }
 
 bool VM::FindObjectAttr(Object *obj, const char *attrName, Slot &out) {

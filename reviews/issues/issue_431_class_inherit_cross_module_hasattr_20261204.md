@@ -42,3 +42,12 @@ AUI 覆盖式弹层关闭协议依赖 `hasattr(top, "DismissAnchors")` 做能力
 ## 验收
 
 复现测试转绿；`hasattr` 对跨模块继承方法返回 true；entry 脚本子类可调用导入父类方法；同模块继承既有行为不回归。
+
+## 修复记录（2026-12-04）
+
+状态：tofix，等待审计方验收。两处修复使两个失效面（反射缺失、entry 子类分发失败）闭合，代码提交见本节末尾。
+
+1. 编译器跨模块继承：stmt_class.cc 的跨模块基类处理把父类 classMethodNames 并入子类集合（原只导入属性、对方法显式跳过）——方法名进入子类方法表构建路径，entry 脚本子类的继承方法分发恢复（原 `s2.M()` 抛 AttributeError）。
+2. 运行时反射：HasObjectAttr 在实例属性（flatAttrs + attrs 哈希）未命中时回退类方法表（methodTableFlat，含 LinkClassMethods 运行时链接的跨模块继承项）——与属性读取共用同一存储（属性读取本就走方法表回退），hasattr 与 `s.M` 判定一致；跨模块继承方法永不落实例属性槽，原实现反射面恒缺。
+
+验证：守卫 `tests/class/test_class_inherit_cross_module_hasattr.al` 转绿（module-sub 与 entry-sub 的 hasattr 与调用全部通过）；聚焦回归 class+functions+SPEC 131/131 ×2 全绿（同模块继承行为无回归）。

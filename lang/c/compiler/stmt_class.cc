@@ -294,6 +294,14 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
     const auto &modCodes = sharedModuleData_->codes[cmb.first];
     const auto &parentCode = modCodes[cmb.second];
     const auto &parentClassName = parentCode.name;
+    // Inherited method names join the child's method-name set: hasattr and
+    // method dispatch share this table. The cross-module path only imported
+    // attributes, so reflection never saw inherited methods and entry-script
+    // subclasses could not dispatch them at all (same-module inheritance
+    // merges both sides and works).
+    for (const auto &mn : parentCode.classMethodNames) {
+      codes_[classCodeIndex].classMethodNames.insert(mn);
+    }
     for (size_t si = 0; si < parentCode.symbols.size(); ++si) {
       const auto &sym = parentCode.symbols[si];
       if (parentCode.classMethodNames.count(sym) > 0) {
