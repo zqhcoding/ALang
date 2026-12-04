@@ -720,11 +720,23 @@ LangSlot PtyPid(LangModuleApi *api, LangSlot *args, int argc) {
 // ability instead of the abandon shape that made kill/close no-ops).
 // waitState 1 = reaped (resultInt carries the exit code), 0 = alive after
 // escalation. Drained output rides ctx->drainedOutput for the resume.
+// Monotonic wall offset for the bounded wait windows (the event loop's
+// GetNowMs lives behind a different TU; this file carries its own).
+static uint64_t PtyNowMsWin(void) {
+  static LARGE_INTEGER freq = {0};
+  if (freq.QuadPart == 0) {
+    QueryPerformanceFrequency(&freq);
+  }
+  LARGE_INTEGER cnt;
+  QueryPerformanceCounter(&cnt);
+  return (uint64_t)(cnt.QuadPart * 1000ULL / freq.QuadPart);
+}
+
 static void PtyWaitWorkerWin(PtyAsyncContext *ctx) {
   HANDLE hProcess = static_cast<HANDLE>(ctx->winProcessHandle);
   HANDLE outRead = static_cast<HANDLE>(ctx->readHandle);
   std::string drained;
-  double deadline = GetNowMs() + 15000.0;
+  double deadline = static_cast<double>(PtyNowMsWin()) + 15000.0;
   for (;;) {
     DWORD wr = WaitForSingleObject(hProcess, 50);
     if (wr == WAIT_OBJECT_0) {
@@ -743,7 +755,7 @@ static void PtyWaitWorkerWin(PtyAsyncContext *ctx) {
         drained.append(buf, static_cast<size_t>(n));
       }
     }
-    if (GetNowMs() >= deadline) {
+    if (static_cast<double>(PtyNowMsWin()) >= deadline) {
       break;
     }
   }
