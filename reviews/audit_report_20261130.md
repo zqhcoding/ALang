@@ -193,6 +193,7 @@
 | P3 #390–#398 | 完成 | `dd03cce8` `9ea806cf` `a08ef2d0` `576646f9` `22906382` `6592bbd8` `f315671b` `f3463da3` `127f6ffc`（#398 Windows 臂已经实机编译+pty 套件+conpty UT 验证） |
 | P3 #430（新发现"唤醒丢失"，定性为守卫侧非原子计数器竞态，运行时零丢失） | resolved | 守卫改逐句柄 wait + 移除 MAXPROCS 钉，COROTRACE 证据与对照实验入票 |
 | P2 #402–#411 + #431 | 完成（#402 越界 `f0c9714e`、#403 容器语义 `31061348`、#404 json `df6c1b33`、#405 re `3b0dfccd`、#406 GB18030 `057639f4`、#407 math `938c8c0a`、#408 codec `70379524`、#409 str/bytes `aea04ee0`、#410 path `103359f5`、#411 array `54370213`、#431 跨模块继承 hasattr+分发 `c1fa6f78`；#405/#408/#410 的 NUL 长度传递与 Windows 宽路径为记录在案的 ABI/平台延后项） | 完成 |
+| P5 #412 | 完成（fs 对齐家族 `141d6746`：worker 错误属性、FIFO 流式读、tilde isLink、chmod 范围、truncate 冲刷；#413–#417 待办） | 完成 |
 | P4 #399–#401 | 完成（代码侧；Windows 实机与远端 Linux 待验证批次） | `c6d51cbb` `b937cdde` `e4c92847`（#401 缺值吞 flag/`--code` 入口边界修复 + 域授权裸值归一，SPEC udp 夹具分离绑定与探测主机） |
 | 编译器回归（#432 统一提交使类方法标量默认值落入非常量拒绝分支，全量重建 stdlib 预编译失败暴露） | tofix | `adaf59c3`（BuildConstDefaultTree 补标量字面量分支，八形态复现 + 全量构建 + 聚焦回归通过）；UT resume_free 桩补新 api 槽位 `520233f6` |
 
