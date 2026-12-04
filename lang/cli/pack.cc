@@ -163,7 +163,7 @@ struct FlatFiles {
     }
     seenNames.insert(lower);
     seenPaths.insert(sourcePath);
-    files.push_back({entryName, sourcePath});
+    files.push_back({entryName, sourcePath, sfx::SourceIsExecutable(sourcePath)});
   }
 
   static std::string ToLower(std::string s) {
@@ -758,6 +758,21 @@ int PackApp(compiler::Compiler *compiler, const std::string &mainModuleName, con
   if (interpreter.empty()) {
     std::cerr << "cannot determine the running interpreter path" << std::endl;
     return EXIT_FAILURE;
+  }
+
+  // Same-file guard, checked before any workspace work: `-o` pointing at the
+  // running interpreter would open the output stream first (truncating the
+  // interpreter to zero bytes) and then fail reading the now-empty source -
+  // a destroyed installation. fs::equivalent also catches symlink aliases;
+  // a missing output path skips the check (normal first-pack case).
+  {
+    std::error_code eq;
+    if (fs::exists(fs::path(outputPath), eq) && fs::equivalent(fs::path(outputPath), fs::path(interpreter), eq) &&
+        !eq) {
+      std::cerr << "output path is the running interpreter binary; choose a different -o target: " << outputPath
+                << std::endl;
+      return EXIT_FAILURE;
+    }
   }
 
   // 1. Build the bundle in a temp workspace. The workspace name carries a

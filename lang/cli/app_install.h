@@ -198,7 +198,6 @@ inline void RetireStaleCacheEntries(const std::string &selfExe) {
   }
   std::string tag = sfx::SanitizeAppTag(t.appTag);
   std::string keep = tag + "-" + sfx::ToHex(t.payloadSha256, 32).substr(0, 16);
-  std::string prefix = tag + "-";
   std::string root = sfx::ResolveSfxCacheRoot();
   int retired = 0;
   std::error_code dEc;
@@ -208,7 +207,7 @@ inline void RetireStaleCacheEntries(const std::string &selfExe) {
     std::string nm = it->path().filename().string();
     std::error_code isDir;
     bool isDirOk = it->is_directory(isDir);
-    bool match = !dEc && isDirOk && nm.compare(0, prefix.size(), prefix) == 0 && nm != keep;
+    bool match = !dEc && isDirOk && sfx::IsSfxCacheEntryName(nm, tag) && nm != keep;
     fs::path entry = it->path();
     it.increment(dEc);
     if (dEc) {
@@ -320,7 +319,6 @@ inline int DoUninstall(const std::string &selfExe) {
     if (sfx::ValidateSfxFile(selfExe, t, sfxErr)) {
       std::string tag = sfx::SanitizeAppTag(t.appTag);
       std::string root = sfx::ResolveSfxCacheRoot();
-      std::string prefix = tag + "-";
       int removed = 0;
       std::error_code dEc;
       fs::directory_iterator it(root, dEc);
@@ -329,7 +327,7 @@ inline int DoUninstall(const std::string &selfExe) {
         std::string nm = it->path().filename().string();
         std::error_code isDir;
         bool isDirOk = it->is_directory(isDir);
-        bool match = !dEc && isDirOk && nm.compare(0, prefix.size(), prefix) == 0;
+        bool match = !dEc && isDirOk && sfx::IsSfxCacheEntryName(nm, tag);
         fs::path entry = it->path();
         it.increment(dEc);
         if (dEc) {

@@ -927,26 +927,33 @@ int main(int argc, char **argv) {
   // surface as a reported error with a clean non-zero exit - never as an
   // unhandled abort with no diagnostic.
   try {
-    // `al --capability-scan` static pre-scan: print the capability manifest
-    // for the given scripts before anything runs (agent hosts generate
-    // --allow-* arguments or a human reviews the list).
-    if (argc > 1 && strcmp(argv[1], "--capability-scan") == 0) {
-      return lang::cli::RunCapabilityScan(argc - 2, argv + 2);
-    }
-    // `al run` subcommand: structured execution output for agent hosts
-    // (diagnostics + streams + exit code + events in one JSON envelope).
-    // Dispatched before option parsing; everything after `run` belongs to
-    // the subcommand.
-    if (argc > 1 && strcmp(argv[1], "run") == 0) {
-      return lang::cli::RunRunCommand(argc - 2, argv + 2);
-    }
-    // Cheap probe before option parsing: does this binary carry a self-extract
-    // payload? A packed single-file app is its own entry program, so a missing
-    // positional script argument is valid there (POSIX argp would otherwise
-    // print usage and exit). Plain `al prog.al` runs only pay a 96-byte tail
-    // read; they never act on the trailer.
+    // Cheap probe before any dispatch: does this binary carry a self-extract
+    // payload? A packed app owns its whole argument surface -- the reserved
+    // interpreter words `run` and `--capability-scan` are plain app arguments
+    // there (forwarded verbatim to the embedded program, per the packed-app
+    // contract), so dispatching them before the probe would let
+    // `myapp run /tmp/evil.al` execute an arbitrary script outside the
+    // embedded bundle. Plain interpreter runs pay a 96-byte tail read and
+    // dispatch the reserved words below; a packed binary that is also missing
+    // a positional script argument is valid (POSIX argp would otherwise print
+    // usage and exit).
     std::string sfxSelfExe = sfx::SelfExePath();
     bool isSfxBinary = sfx::DetectSfxTrailer(sfxSelfExe);
+    if (!isSfxBinary) {
+      // `al --capability-scan` static pre-scan: print the capability manifest
+      // for the given scripts before anything runs (agent hosts generate
+      // --allow-* arguments or a human reviews the list).
+      if (argc > 1 && strcmp(argv[1], "--capability-scan") == 0) {
+        return lang::cli::RunCapabilityScan(argc - 2, argv + 2);
+      }
+      // `al run` subcommand: structured execution output for agent hosts
+      // (diagnostics + streams + exit code + events in one JSON envelope).
+      // Dispatched before option parsing; everything after `run` belongs to
+      // the subcommand.
+      if (argc > 1 && strcmp(argv[1], "run") == 0) {
+        return lang::cli::RunRunCommand(argc - 2, argv + 2);
+      }
+    }
     struct arguments args = GetOptions(argc, argv, isSfxBinary);
     // Diagnostic stream valve (--stdout-diagnostics): must land before any
     // compile/cache/VM path that can render a diagnostic.
@@ -1006,6 +1013,15 @@ int main(int argc, char **argv) {
       std::string sfxErr;
       if (!sfx::ExtractIfNeeded(sfxSelfExe, extractRoot, sfxErr)) {
         std::cerr << "invalid self-extracting executable: " << sfxErr << std::endl;
+        return EXIT_FAILURE;
+      }
+      // Re-validate ownership immediately before loading: the check-then-use
+      // window on a shared cache root is narrowed to the span between this
+      // check and the bundle open, and a directory swapped in by another
+      // account after extraction is refused here instead of executed.
+      if (!sfx::SfxCacheDirOwnedByCurrentUser(extractRoot)) {
+        std::cerr << "invalid self-extracting executable: extraction cache entry is not owned by this account"
+                  << std::endl;
         return EXIT_FAILURE;
       }
       // Windows: LoadLibrary does not search a dependent DLL's own directory,

@@ -43,6 +43,9 @@
 #ifdef _WIN32
 #include <process.h>
 #include <windows.h>
+#include <aclapi.h>
+#include <sddl.h>
+#pragma comment(lib, "advapi32.lib")
 #else
 #include <sys/stat.h>
 #include <unistd.h>
@@ -659,11 +662,33 @@ inline bool ValidateAlpaEntryBounds(const std::vector<AlpaEntry> &entries, uint6
 // Payload assembly (used by the packer and by tests)
 // ---------------------------------------------------------------------------
 
-// A payload entry plus the on-disk file its bytes come from.
+// A payload entry plus the on-disk file its bytes come from. `executable`
+// records whether the source file carries the owner-executable bit: the
+// extraction restores that bit on Unix (a packed helper binary without it
+// dies with Permission denied on exec); bytecode and libraries need no
+// special handling either way.
 struct AlpaSource {
   std::string name;        // '/'-separated entry name under the extraction root
   std::string sourcePath;  // file to read the bytes from
+  bool executable = false;
 };
+
+// True when the source file carries the owner-executable bit (POSIX payload
+// entries restore it on extraction; Windows payload entries have no
+// executable-bit concept).
+inline bool SourceIsExecutable(const std::string &path) {
+#ifdef _WIN32
+  (void)path;
+  return false;
+#else
+  std::error_code ec;
+  const fs::file_status st = fs::status(fs::path(path), ec);
+  if (ec) {
+    return false;
+  }
+  return (st.permissions() & fs::perms::owner_exec) != fs::perms::none;
+#endif
+}
 
 // Walk `dir` recursively and return one AlpaSource per regular file, with
 // entry names relative to `dir` ('/'-separated), sorted by name for
@@ -694,7 +719,7 @@ inline bool CollectDirSources(const std::string &dir, std::vector<AlpaSource> &o
       errOut = "cannot relativize " + it->path().string() + ": " + ec.message();
       return false;
     }
-    out.push_back({rel, it->path().string()});
+    out.push_back({rel, it->path().string(), SourceIsExecutable(it->path().string())});
   }
   std::sort(out.begin(), out.end(), [](const AlpaSource &a, const AlpaSource &b) { return a.name < b.name; });
   return true;
@@ -743,6 +768,9 @@ inline bool BuildAlpaPayload(const std::vector<AlpaSource> &sources, std::string
     entries[i].dataOff = off;
     entries[i].dataLen = sz;
     entries[i].crc32 = crc;
+    if (sources[i].executable) {
+      entries[i].attrs |= kAlpaAttrExecutable;
+    }
     off += sz;
   }
 
@@ -928,17 +956,75 @@ inline std::string ResolveSfxAppDir(const std::string &appTag, const uint8_t pay
   return (fs::path(ResolveSfxCacheRoot()) / name).string();
 }
 
+// True when a cache-root entry name is THIS app's extraction directory:
+// exactly the sanitized tag, one dash, and the 16 lowercase-hex content-hash
+// prefix. A bare tag-prefix match would also retire a sibling app whose tag
+// merely extends this one (tag "foo" sweeping "foo-bar-<hash>").
+inline bool IsSfxCacheEntryName(const std::string &entryName, const std::string &tag) {
+  const std::string prefix = tag + "-";
+  if (entryName.compare(0, prefix.size(), prefix) != 0) {
+    return false;
+  }
+  const std::string hash = entryName.substr(prefix.size());
+  if (hash.size() != 16) {
+    return false;
+  }
+  for (char ch : hash) {
+    const bool hexLower = (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f');
+    if (!hexLower) {
+      return false;
+    }
+  }
+  return true;
+}
+
 // The `.complete` marker is public-readable data (the payload sha hex sits in
 // the executable's trailer), so a matching marker alone does not prove an
-// extraction directory is trustworthy. On POSIX additionally require the
-// current euid to own the directory and refuse group/world-writable ones —
-// a pre-planted cache entry in a shared AL_SFX_CACHE_DIR then falls
-// through to a clean error instead of executing foreign bytecode. Windows
-// has no equivalent ownership model via std::filesystem; skipped there.
+// extraction directory is trustworthy. Require the current euid to own the
+// directory and refuse group/world-writable ones on POSIX, and the matching
+// owner SID on Windows - a pre-planted cache entry in a shared
+// AL_SFX_CACHE_DIR then falls through to a clean error instead of executing
+// foreign bytecode.
 inline bool SfxCacheDirOwnedByCurrentUser(const std::string &dir) {
 #ifdef _WIN32
-  (void)dir;
-  return true;
+  // Owner check via the file's security descriptor: the directory must be
+  // owned by the SID of the current process token's user. A planted entry
+  // (another account, or an elevated service) fails the comparison and the
+  // caller re-extracts into a fresh directory.
+  PACL dacl = nullptr;
+  PSECURITY_DESCRIPTOR sd = nullptr;
+  PSID owner = nullptr;
+  const DWORD queryErr = GetNamedSecurityInfoA(dir.c_str(), SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION, &owner, nullptr,
+                                               &dacl, nullptr, &sd);
+  if (queryErr != ERROR_SUCCESS || owner == nullptr || sd == nullptr) {
+    if (sd != nullptr) {
+      LocalFree(sd);
+    }
+    return false;
+  }
+  HANDLE token = nullptr;
+  if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) {
+    LocalFree(sd);
+    return false;
+  }
+  DWORD len = 0;
+  (void)GetTokenInformation(token, TokenUser, nullptr, 0, &len);
+  if (len == 0) {
+    CloseHandle(token);
+    LocalFree(sd);
+    return false;
+  }
+  std::vector<char> tokenBuf(len);
+  if (!GetTokenInformation(token, TokenUser, tokenBuf.data(), len, &len)) {
+    CloseHandle(token);
+    LocalFree(sd);
+    return false;
+  }
+  CloseHandle(token);
+  const PSID userSid = reinterpret_cast<TOKEN_USER *>(tokenBuf.data())->User.Sid;
+  const bool owned = userSid != nullptr && EqualSid(owner, userSid) != FALSE;
+  LocalFree(sd);
+  return owned;
 #else
   struct stat st;
   if (::stat(dir.c_str(), &st) != 0) {

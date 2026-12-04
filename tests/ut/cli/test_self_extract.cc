@@ -335,6 +335,28 @@ static void TestCacheDirResolution() {
   SetEnvVar("AL_SFX_CACHE_DIR", "");
 }
 
+// The extraction-cache entry name shape is exact: <tag>-<16 lowercase hex>.
+// A bare tag-prefix match swept sibling apps whose tag merely extends this
+// one (tag "foo" deleting "foo-bar-<hash>").
+static void TestSfxCacheEntryNameMatching() {
+  assert(IsSfxCacheEntryName("tide-deadbeef00000000", "tide"));
+  assert(IsSfxCacheEntryName("my_app_1_0-abcdef0123456789", "my_app_1_0"));
+  // Sibling-tag shapes must not match.
+  assert(!IsSfxCacheEntryName("tide-bar-deadbeef00000000", "tide"));
+  assert(!IsSfxCacheEntryName("tideish-deadbeef00000000", "tide"));
+  // Hash-part shape guards: wrong length, non-hex, uppercase, extra tail.
+  assert(!IsSfxCacheEntryName("tide-deadbeef0000000", "tide"));
+  assert(!IsSfxCacheEntryName("tide-deadbeef000000000", "tide"));
+  assert(!IsSfxCacheEntryName("tide-deadbeef0000000g", "tide"));
+  assert(!IsSfxCacheEntryName("tide-DEADBEEF00000000", "tide"));
+  assert(!IsSfxCacheEntryName("tide-deadbeef00000000extra", "tide"));
+  // No dash / empty tag / bare tag without hash.
+  assert(!IsSfxCacheEntryName("tide", "tide"));
+  assert(!IsSfxCacheEntryName("tide-", "tide"));
+  assert(!IsSfxCacheEntryName("other-deadbeef00000000", "tide"));
+  printf("cache entry name shape: OK\n");
+}
+
 // ---------------------------------------------------------------------------
 // End-to-end extraction flow
 // ---------------------------------------------------------------------------
@@ -542,7 +564,28 @@ static void TestEndToEndPackAndRun() {
   //    stdlib logging.alc + native module DLLs/SOs).
   std::string err;
   std::vector<AlpaSource> sources;
+  // A packed helper binary carries the executable bit on disk; the payload
+  // must record it so the extraction restores it (a helper without +x dies
+  // with Permission denied when the app derives it).
+  fs::path helper = ws / "bundle" / "helper-bin";
+  WriteFileBytes(helper.string(), "#!/bin/sh\necho helper\n");
+#ifndef _WIN32
+  fs::permissions(helper, fs::perms::owner_all | fs::perms::group_exec | fs::perms::others_exec,
+                  fs::perm_options::replace, ec);
+  assert(!ec);
+#endif
   assert(CollectDirSources((ws / "bundle").string(), sources, err));
+  bool helperMarked = false;
+  for (const auto &s : sources) {
+    if (s.name == "helper-bin") {
+      helperMarked = s.executable;
+    }
+  }
+#ifndef _WIN32
+  assert(helperMarked);
+#else
+  (void)helperMarked;
+#endif
   std::vector<AlpaSource> libSources;
   assert(CollectDirSources(libDir.string(), libSources, err));
   sources.insert(sources.end(), libSources.begin(), libSources.end());
@@ -600,6 +643,47 @@ static void TestEndToEndPackAndRun() {
   ExpectOut(out, "argc=4");
   ExpectOut(out, "argv1=--key");
   ExpectOut(out, "opts=");
+
+  // The reserved interpreter words are plain app arguments in packed mode:
+  // a dispatch of `run` or `--capability-scan` before the payload probe
+  // would let `myapp run /tmp/evil.al` execute an arbitrary script outside
+  // the embedded bundle. Both must reach the app verbatim.
+  out.clear();
+  rc = RunCapture(std::string(Quote(packedExe.string())) + " run /tmp/evil.al 2>&1", out);
+  assert(rc == 0);
+  ExpectOut(out, "argc=3");
+  ExpectOut(out, "argv1=run");
+  ExpectOut(out, "argv2=/tmp/evil.al");
+
+  out.clear();
+  rc = RunCapture(std::string(Quote(packedExe.string())) + " --capability-scan x.al 2>&1", out);
+  assert(rc == 0);
+  ExpectOut(out, "argc=3");
+  ExpectOut(out, "argv1=--capability-scan");
+  ExpectOut(out, "argv2=x.al");
+
+  // The packed helper binary's executable bit survived extraction (POSIX).
+#ifndef _WIN32
+  fs::path extractedHelper = ws / "cache" / "sfxe2e-deadbeef00000000" / "helper-bin";
+  {
+    // The extraction dir name is content-addressed; locate it by prefix.
+    std::error_code iterEc;
+    fs::path found;
+    for (const auto &entry : fs::directory_iterator(ws / "cache", iterEc)) {
+      const std::string nm = entry.path().filename().string();
+      if (nm.rfind("sfxe2e-", 0) == 0) {
+        found = entry.path() / "helper-bin";
+        break;
+      }
+    }
+    assert(!found.empty());
+    extractedHelper = found;
+    std::error_code permEc;
+    const auto perms = fs::status(extractedHelper, permEc).permissions();
+    assert(!permEc);
+    assert((perms & fs::perms::owner_exec) != fs::perms::none);
+  }
+#endif
 
   // Interpreter runtime flags do not exist in packed mode: `-j` reaches the
   // app as a plain argument instead of toggling the JIT.
@@ -1059,12 +1143,17 @@ static void TestInstallRetiresStaleCacheEntries() {
   std::string stale1 = cacheRoot + "/tide-1111111111111111";
   std::string stale2 = cacheRoot + "/tide-2222222222222222";
   std::string foreign = cacheRoot + "/other-3333333333333333";
+  // A sibling app whose tag merely extends this one: a bare tag-prefix
+  // sweep would delete it with the tag "tide" entries.
+  std::string sibling = cacheRoot + "/tide-bar-4444444444444444";
   fs3::create_directories(stale1, ec);
   fs3::create_directories(stale2, ec);
   fs3::create_directories(foreign, ec);
+  fs3::create_directories(sibling, ec);
   WriteFileBytes(stale1 + "/main.alc", "x");
   WriteFileBytes(stale2 + "/main.alc", "x");
   WriteFileBytes(foreign + "/main.alc", "x");
+  WriteFileBytes(sibling + "/main.alc", "x");
 
   // v1 artifact: its own extraction entry is pre-created and must survive.
   std::vector<std::string> fp1;
@@ -1086,6 +1175,7 @@ static void TestInstallRetiresStaleCacheEntries() {
   assert(!fs3::exists(stale1, ec));  // same-tag stale entry retired
   assert(!fs3::exists(stale2, ec));  // same-tag stale entry retired
   assert(fs3::exists(foreign, ec));  // other app untouched
+  assert(fs3::exists(sibling, ec));  // extended-tag sibling untouched
   assert(fs3::exists(own1, ec));     // installing payload's entry kept
 
   // v2 artifact (same tag, different payload): upgrading retires the v1
@@ -1108,6 +1198,7 @@ static void TestInstallRetiresStaleCacheEntries() {
   assert(!fs3::exists(own1, ec));  // previous version's entry retired
   assert(fs3::exists(own2, ec));   // current payload's entry kept
   assert(fs3::exists(foreign, ec));
+  assert(fs3::exists(sibling, ec));
 
   if (oldHome != nullptr)
     SetEnvVar("HOME", oldHome);
@@ -1132,6 +1223,7 @@ int main() {
   TestAlpaTocRoundTrip();
   TestEntryNameSafety();
   TestCacheDirResolution();
+  TestSfxCacheEntryNameMatching();
   TestExtractFlow();
   TestExtractConcurrentIdempotent();
   TestExtractCorruptionLeavesNoPartialDir();
