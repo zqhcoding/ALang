@@ -62,7 +62,9 @@ function TrailIdx(tr) {
     if tr <= 0x7E {
         return tr - 0x40
     }
-    return 63 + (tr - 0x81)
+    # 0x80..0xFE occupies slots 63..189; an 0x81 bias collided trail 0x80
+    # with trail 0x7E's slot and dropped one mapping from both directions.
+    return 63 + (tr - 0x80)
 }
 
 # Linear index of a four-byte sequence (GB18030 spec formula).
@@ -200,7 +202,7 @@ function main(argv) {
             t = i % 190
             trail = 0x40 + t
             if t >= 63 {
-                trail = 0x81 + (t - 63)
+                trail = 0x80 + (t - 63)
             }
             rev.append(gbk[i] * 0x10000 + lead * 0x100 + trail)
         }

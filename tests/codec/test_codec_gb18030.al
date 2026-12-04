@@ -20,6 +20,13 @@ assert(codec.decode(b"\xb9\xfa", "gb18030") == "国", "gb18030 guo decode")
 assert(codec.decode(b"\xa1\xa4", "gb18030") == chr(0xB7), "gb18030 middot decode")
 assert(codec.decode(b"\x81\x40", "gb18030") == chr(0x4E02), "gb18030 gbk-ext decode")
 assert(codec.encode("中", "gb18030").hex() == "d6d0", "gb18030 zhong encode (shortest form)")
+# The trail-byte slot map: 0x80..0xFE occupies the 127 slots after 0x40..0x7E.
+# An 0x81 bias collided trail 0x80 with trail 0x7E, so one of the pair decoded
+# as the other and the loser was unreachable on encode.
+assert(codec.decode(b"\x81\x7e", "gb18030") == chr(0x4E8A), "gb18030 trail 0x7e decode")
+assert(codec.decode(b"\x81\x80", "gb18030") == chr(0x4E90), "gb18030 trail 0x80 decode")
+assert(codec.encode(chr(0x4E8A), "gb18030").hex() == "817e", "gb18030 trail 0x7e encode")
+assert(codec.encode(chr(0x4E90), "gb18030").hex() == "8180", "gb18030 trail 0x80 encode")
 assert(codec.encode("国", "gb18030").hex() == "b9fa", "gb18030 guo encode (shortest form)")
 
 # -- 4. four-byte linear space ---------------------------------------------------------

@@ -175,7 +175,11 @@ void EncodeUtf16(const std::string &utf8, bool little, std::string &out) {
 
 // ---------- gb18030 ----------
 
-int TrailIdx(int tr) { return tr <= 0x7E ? tr - 0x40 : 63 + (tr - 0x81); }
+// Trail byte -> slot inside one lead's 190-entry row: 0x40..0x7E (63 slots)
+// then 0x80..0xFE (127 slots). The high class starts at slot 63 with trail
+// 0x80 - an 0x81 bias made trail 0x80 collide with trail 0x7E's slot, so one
+// of the two code points was unreachable in both decode and encode.
+int TrailIdx(int tr) { return tr <= 0x7E ? tr - 0x40 : 63 + (tr - 0x80); }
 
 // Linear index -> code point via the four-byte ranges (0 = unmapped).
 uint32_t RangeCpForLin(int32_t lin) {
