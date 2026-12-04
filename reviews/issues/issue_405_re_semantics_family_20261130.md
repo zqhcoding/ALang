@@ -17,3 +17,17 @@
 ## 修复方向
 
 fullMatch 换 ENDANCHORED；零宽步进按 UTF-8 边界前进；错误码区分（上限/UTF 错误抛 RegexError，NOMATCH 才终止）；统一长度感知入口或拒绝 NUL；flags 校验；compile 缓存 compiled code（对象持有）+ purge 落实；group 参数严格化。守卫：六形态。
+
+## 修复记录（2026-12-04）
+
+状态：tofix，等待审计方验收。七形态复核：六处修复、一处定案延后（ABI 缺口），代码提交见本节末尾。
+
+1. fullMatch 回溯：改为 PCRE2_ANCHORED|PCRE2_ENDANCHORED 整体匹配——PCRE2 在锚定区间内仍会尝试更短分支，`a|ab` 对 "ab" 经 "ab" 成功；原"未锚定首配 + 事后核对"形态在首配非全文时直接 void。
+2. 零宽步进：split/findIter（模块级与 regex 对象级）的零宽推进改按一个完整 UTF-8 序列（非法字节单步，与 VM 解码器一致），`split("", "a中b")` 不再把多字节字符切成替换字节碎片。
+3. 匹配上限/UTF 错误：match/search/fullMatch/split/findIter 的非 NOMATCH 失败（match limit、recursion limit、UTF 校验）抛 RegexError（.pattern/.position/.errorCode），不再当"无匹配"。
+4. flags 校验：三处 flags 参数改为显式校验——非 int/负数抛 TypeError，未知位抛 TypeError（已知位 I/M/S/A/X）。
+5. group 索引：非 int 或负数抛 TypeError（原静默按 0 返回整体匹配）。
+6. purge/缓存：实现 (flags, pattern) 编译缓存——match/search/fullMatch/findAll/split/sub/subn 及 regex 对象方法经缓存取码（互斥锁全程持有，purge 不可能释放正在匹配的码）；findIter 保持私有编译（迭代器生命周期长于调用）；re.purge() 真正清空缓存。
+7. NUL 截断：延后——模式与主串长度传递需要长度感知的 MakeString 槽位，而 `lang/api/lang_module.h` 是字节一致性校验的 vendored ABI 头，新增槽位属功能性 ABI 变更需单独提交；本批记录缺口，后续随 ABI 变更批次处理。
+
+验证：守卫 `tests/re/test_re_semantics_family.al` 六形态全绿；聚焦回归 re+basic+SPEC 55/55 ×2 全绿。
