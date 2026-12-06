@@ -7113,7 +7113,7 @@ if type(x) == type(42) {
 | 类型与属性 | `dir(obj)` | `(any) -> list[str]` | 列出对象的所有属性名；外部枚举不含 `_` 私有名 |
 | 类型与属性 | `vars(obj)` | `(any) -> dict` | 返回对象属性字典；外部枚举不含 `_` 私有名 |
 | 数值 | `abs(x)` | `(int\|float) -> int\|float` | 绝对值（类型保持） |
-| 数值 | `min(*args)` / `min(arr)` | `(...num) -> num` 或 `(list) -> num` | 取最小值（变参或单 list 参数；int+int→int，混合→float） |
+| 数值 | `min(*args)` / `min(arr)` | `(...num) -> num` 或 `(list) -> num` | 取最小值（变参或单 list 参数；int+int→int，混合→float；空 list 抛 `ValueError`；NaN 参与比较时按双精度语义保持粘滞） |
 | 数值 | `max(*args)` / `max(arr)` | `(...num) -> num` 或 `(list) -> num` | 取最大值（参数形式与类型规则同 `min`） |
 | 数值 | `sum(arr, start)` | `(list[, num=0]) -> num` | 求和（从 `start` 起累加） |
 | 数值 | `hash(x)` | `(any) -> int` | 返回哈希值（dict/set 内部使用） |
@@ -7137,7 +7137,7 @@ if type(x) == type(42) {
 | I/O | `println(...)` | `(...any) -> void` | 同 `print` 但末尾换行 |
 | I/O | `eprint(...)` | `(...any) -> void` | 变参输出到 stderr |
 | I/O | `readLine(prompt)` | `([str]) -> str\|void` | 读取一行输入（支持提示符）；结果**保留行尾终止符**（`\n` 或 `\r\n`；无终止符的末尾片段原样返回）；EOF 返回 void |
-| I/O | `input(prompt)` | `([str]) -> any` | 读取一行输入并**自动推断类型**（带引号→str、数字→int/float、否则 str）；EOF 返回 void |
+| I/O | `input(prompt)` | `([str]) -> any` | 读取一行输入并**自动推断类型**（带引号→str、数字→int/float（十进制，无隐式八进制）、否则 str）；空行返回空字符串（与 EOF 的 void 区分）；EOF 返回 void |
 | I/O | `readRaw(n)` | `(int) -> str\|void` | 从 stdin 读取 n 字节；EOF 返回 void。每次调用恰好返回已达字节数，单字节读取永不返回空串，也不丢失已消费字节；结果串可含原始字节（语义见 §10.1 原始字节规则） |
 | I/O | `setRawMode(b)` | `(bool) -> void` | 启用/禁用终端 raw 模式；启用时清除行规程输入翻译位（cfmakeraw 输入集：ICRNL/INLCR/IGNCR/IXON 等）与 `ICANON`/`ECHO`/`ISIG`，按键字节原样可达（Enter=CR `0x0d` 不被改写为 LF）；非 tty stdin 为 no-op |
 | I/O | `feedInput(s)` | `(str\|void) -> void` | 把输入预置到输入队列；传 `void` **关闭输入流**（EOF：`readRaw`/`readLine`/`input` 返回 void，类型槽 `>:x` 抛 `EOFError`）；传 `""` 为空数据项（读取器不可见，非 EOF） |
@@ -7148,9 +7148,9 @@ if type(x) == type(42) {
 | 控制流 | `eval(code, globals, locals)` | `(str[, dict[, dict]]) -> any` | 动态求值表达式（globals/locals 为独立沙箱，不影响调用作用域；代码编译失败抛可捕获 `RuntimeError`，见 §15.2 eval 详述） |
 | 控制流 | `exec(code, globals, locals)` | `(str[, dict[, dict]]) -> void` | 动态执行代码（沙箱语义同 `eval`） |
 | 控制流 | `waitGroup()` | `() -> waitGroup` | 创建 WaitGroup 同步原语（见 §14.10） |
-| 字符 | `chr(n)` | `(int) -> str` | Unicode 码点 → UTF-8 字符串（0–0x10FFFF；越界抛 `ValueError`） |
+| 字符 | `chr(n)` | `(int) -> str` | Unicode 码点 → UTF-8 字符串（0–0x10FFFF；越界与 UTF-16 代理区 0xD800–0xDFFF 抛 `ValueError`——代理码点无 UTF-8 编码） |
 | 字符 | `ord(s)` | `(str) -> int` | 首字符 → Unicode 码点 |
-| 字符串表示 | `repr(x)` | `(any) -> str` | 返回明确表示（字符串加引号等） |
+| 字符串表示 | `repr(x)` | `(any) -> str` | 返回明确表示（字符串加引号等）；浮点与 `str` 一致，取最短往返形式 |
 
 ---
 
@@ -7304,7 +7304,7 @@ evens = list(filter(function(x) { return x % 2 == 0 }, [1,2,3,4]))
 | `println(...)` | `(...any) -> void` | print + 换行 |
 | `eprint(...)` | `(...any) -> void` | 输出到 stderr |
 | `readLine(prompt)` | `([str]) -> str\|void` | 支持 prompt 参数；**保留行尾终止符**（`\n`/`\r\n`）；EOF 返回 void |
-| `input(prompt)` | `([str]) -> any` | **自动推断类型**（带引号→str、数字→int/float、否则 str）；EOF 返回 void；支持 prompt 参数 |
+| `input(prompt)` | `([str]) -> any` | **自动推断类型**（带引号→str、数字→int/float 十进制、否则 str）；空行返回空字符串；EOF 返回 void；支持 prompt 参数 |
 | `readRaw(n)` | `(int) -> str\|void` | 读取 n 字节；EOF 返回 void；单字节读取永不返回空串、不丢字节，结果可含原始字节（§10.1） |
 | `setRawMode(b)` | `(bool) -> void` | 启用/禁用终端 raw 模式；启用时清除行规程输入翻译位（cfmakeraw 输入集：ICRNL/INLCR/IGNCR/IXON 等）与 `ICANON`/`ECHO`/`ISIG`，按键字节原样可达（Enter=CR `0x0d` 不被改写为 LF）；非 tty stdin 为 no-op |
 | `feedInput(s)` | `(str\|void) -> void` | 把输入预置到队列；`void` 关闭输入流（EOF），`""` 为不可见的空数据项 |
@@ -7312,7 +7312,7 @@ evens = list(filter(function(x) { return x % 2 == 0 }, [1,2,3,4]))
 
 行为：
 - `print` 接受变参，参数间以空格分隔；不支持关键字参数
-- `input` 自动推断类型（带引号→str、数字→int/float、否则 str；EOF 返回 void）
+- `input` 自动推断类型（带引号→str、数字→int/float 十进制、否则 str）；空行返回空字符串；EOF 返回 void
 - `readLine` 支持 prompt 参数（打印提示符再读取）
 
 用例：

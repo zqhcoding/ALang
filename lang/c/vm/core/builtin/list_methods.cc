@@ -22,6 +22,7 @@
 
 #include "common/spell.h"
 #include "vm/core/builtin/method_names.h"
+#include "vm/core/builtin/slot_order.h"
 #include "common/logger.h"
 #include "builtin_internal.h"
 
@@ -31,44 +32,9 @@ namespace lang {
 namespace vm {
 
 // Handle list method dispatch
-// Shared cross-type ordering for list sort()/min()/max():
-// int < float < string < bool, then same-type value comparison. min/max
-// must agree with sort's ranking - a mixed-list min() is sort's first
-// element, not a SlotType tag-order artifact.
-static int ListSortTypeRank(SlotType t) {
-  switch (t) {
-    case SlotInt:
-      return 0;
-    case SlotFloat:
-      return 1;
-    case SlotString:
-      return 2;
-    case SlotBool:
-      return 3;
-    default:
-      return 4;
-  }
-}
-
-static bool ListSortLess(const Slot &a, const Slot &b) {
-  const int ra = ListSortTypeRank(a.Type());
-  const int rb = ListSortTypeRank(b.Type());
-  if (ra != rb) {
-    return ra < rb;
-  }
-  switch (a.Type()) {
-    case SlotInt:
-      return a.GetInt() < b.GetInt();
-    case SlotFloat:
-      return a.GetFloat() < b.GetFloat();
-    case SlotString:
-      return a.GetString()->data < b.GetString()->data;
-    case SlotBool:
-      return !a.GetBool() && b.GetBool();  // false < true
-    default:
-      return a.GetPtr() < b.GetPtr();
-  }
-}
+// Shared cross-type ordering for list sort()/sorted()/min()/max() lives in
+// slot_order.h (int < float < string < bool by type rank, then same-type
+// value comparison) so every consumer agrees rank-for-rank.
 
 // Temp-root RAII for a Slot that lives in a C++ local across nested
 // CallFunctionAndReturn invocations (each invocation can trigger a
@@ -333,7 +299,7 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
       throw TypeError("list.sort() takes no arguments; the sort order is fixed by the builtin ranking",
                       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
-    std::stable_sort(elements.begin(), elements.end(), ListSortLess);
+    std::stable_sort(elements.begin(), elements.end(), SlotSortLess);
     result = Slot::MakeObject(arr);
   } else if (method == "reverse") {
     std::reverse(elements.begin(), elements.end());
@@ -366,7 +332,7 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
                        GetCurrentColLen());
     }
     // Same ranking as sort(): min/max agree with the sort order.
-    auto it = std::min_element(elements.begin(), elements.end(), ListSortLess);
+    auto it = std::min_element(elements.begin(), elements.end(), SlotSortLess);
     result = *it;
   } else if (method == "max") {
     if (!args.empty()) {
@@ -377,7 +343,7 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
       throw IndexError("list.max() on empty list", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                        GetCurrentColLen());
     }
-    auto it = std::max_element(elements.begin(), elements.end(), ListSortLess);
+    auto it = std::max_element(elements.begin(), elements.end(), SlotSortLess);
     result = *it;
   } else if (method == "sum") {
     // Exact int64 accumulation (mirrors the global sum() intrinsic): ints

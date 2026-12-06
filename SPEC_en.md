@@ -7079,7 +7079,7 @@ Built-ins (intrinsics) are available globally without `import`. All built-ins th
 | I/O | `println(...)` | `(...any) -> void` | like `print` with a trailing newline |
 | I/O | `eprint(...)` | `(...any) -> void` | variadic output to stderr |
 | I/O | `readLine(prompt)` | `([str]) -> str\|void` | reads a line (optional prompt); the result **keeps the line terminator** (`\n` or `\r\n`; a final fragment without one returns as-is); EOF returns void |
-| I/O | `input(prompt)` | `([str]) -> any` | reads a line and **auto-infers the type** (quoted → str, number → int/float, otherwise str); EOF returns void |
+| I/O | `input(prompt)` | `([str]) -> any` | reads a line and **auto-infers the type** (quoted → str, number → int/float (decimal, no implicit octal), otherwise str); an empty line returns the empty string (distinct from EOF's void); EOF returns void |
 | I/O | `readRaw(n)` | `(int) -> str\|void` | reads n bytes from stdin; EOF returns void. Each call returns exactly the bytes already available; a single-byte read never returns an empty string and never loses consumed bytes; the result may carry raw bytes (semantics in §10.1's raw-byte rules) |
 | I/O | `setRawMode(b)` | `(bool) -> void` | enables/disables terminal raw mode; enabling clears the line-discipline input translation bits (the cfmakeraw input set: ICRNL/INLCR/IGNCR/IXON etc.) and `ICANON`/`ECHO`/`ISIG`, so key bytes arrive verbatim (Enter=CR `0x0d` is not rewritten to LF); a no-op on non-tty stdin |
 | I/O | `feedInput(s)` | `(str\|void) -> void` | pre-feeds the input queue; `void` **closes the input stream** (EOF: `readRaw`/`readLine`/`input` return void, the typed slot `>:x` raises `EOFError`); `""` is an empty data item (invisible to the reader, not EOF) |
@@ -7090,9 +7090,9 @@ Built-ins (intrinsics) are available globally without `import`. All built-ins th
 | Control flow | `eval(code, globals, locals)` | `(str[, dict[, dict]]) -> any` | evaluates an expression dynamically (globals/locals are isolated sandboxes and do not touch the calling scope; compile failures throw a catchable `RuntimeError`, see the eval details below) |
 | Control flow | `exec(code, globals, locals)` | `(str[, dict[, dict]]) -> void` | executes code dynamically (same sandbox semantics as `eval`) |
 | Control flow | `waitGroup()` | `() -> waitGroup` | creates a WaitGroup primitive (see §14.10) |
-| Characters | `chr(n)` | `(int) -> str` | Unicode codepoint → UTF-8 string (0-0x10FFFF; out of range raises `ValueError`) |
+| Characters | `chr(n)` | `(int) -> str` | Unicode codepoint → UTF-8 string (0-0x10FFFF; out of range and the UTF-16 surrogate range 0xD800-0xDFFF raise `ValueError` - surrogates have no UTF-8 encoding) |
 | Characters | `ord(s)` | `(str) -> int` | first character → Unicode codepoint |
-| String form | `repr(x)` | `(any) -> str` | unambiguous representation (quotes strings, etc.) |
+| String form | `repr(x)` | `(any) -> str` | unambiguous representation (quotes strings, etc.); floats match `str` and use the shortest round-tripping form |
 
 ---
 
@@ -7246,7 +7246,7 @@ evens = list(filter(function(x) { return x % 2 == 0 }, [1,2,3,4]))
 | `println(...)` | `(...any) -> void` | print + newline |
 | `eprint(...)` | `(...any) -> void` | output to stderr |
 | `readLine(prompt)` | `([str]) -> str\|void` | optional prompt; **keeps the line terminator** (`\n`/`\r\n`); EOF returns void |
-| `input(prompt)` | `([str]) -> any` | **auto-infers the type** (quoted → str, number → int/float, otherwise str); EOF returns void; optional prompt |
+| `input(prompt)` | `([str]) -> any` | **auto-infers the type** (quoted → str, number → int/float (decimal, no implicit octal), otherwise str); an empty line returns the empty string; EOF returns void; optional prompt |
 | `readRaw(n)` | `(int) -> str\|void` | reads n bytes; EOF returns void; a single-byte read never returns an empty string nor loses bytes, and the result may carry raw bytes (§10.1) |
 | `setRawMode(b)` | `(bool) -> void` | enables/disables terminal raw mode; enabling clears the line-discipline input translation bits (the cfmakeraw input set: ICRNL/INLCR/IGNCR/IXON etc.) and `ICANON`/`ECHO`/`ISIG`, so key bytes arrive verbatim (Enter=CR `0x0d` not rewritten to LF); a no-op on non-tty stdin |
 | `feedInput(s)` | `(str\|void) -> void` | pre-feeds the queue; `void` closes the input stream (EOF); `""` is an invisible empty data item |
@@ -7338,7 +7338,7 @@ registerExitHandler(CloseHandles)   # runs CloseHandles first, then FlushLogs
 
 | Function | Signature | Description |
 |---|---|---|
-| `chr(n)` | `(int) -> str` | Unicode codepoint → UTF-8 string (0-0x10FFFF; out of range raises `ValueError`) |
+| `chr(n)` | `(int) -> str` | Unicode codepoint → UTF-8 string (0-0x10FFFF; out of range and the surrogate range raise `ValueError`) |
 | `ord(s)` | `(str) -> int` | first character → Unicode codepoint; returns U+FFFD (65533) when the leading bytes cannot start a complete valid UTF-8 sequence |
 
 Examples:

@@ -39,9 +39,11 @@ assert(l5 == "\n" || l5 == "" || l5.len <= 1)
 # Note: this is impl-defined; some impls return empty string instead
 # Skip the EOF test since stdin may be redirected
 
-# readLine ignores args (always reads a line)
+# readLine(prompt) takes an optional STRING prompt (SPEC 15.2); the old
+# int-argument form was accepted but completely ignored
 feedInput("with args\n")
-r1 = readLine(42)
+r1 = readLine("prompt> ")
 assert(type(r1).name == "str")
+assert(r1.contains("with args"))
 
 print("test_readLine: PASS")

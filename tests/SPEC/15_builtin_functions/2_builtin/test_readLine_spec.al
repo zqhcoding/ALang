@@ -27,7 +27,8 @@ feedInput("type_check\n")
 r_typed = readLine()
 assert(type(r_typed).name == "str")
 
-# Type mismatch: readLine ignores args
+# readLine(prompt) takes an optional string prompt (SPEC 15.2)
 feedInput("with_args\n")
-r = readLine(42)
+r = readLine("prompt> ")
 assert(type(r).name == "str")
+assert(r.contains("with_args"))

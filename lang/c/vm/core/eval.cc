@@ -687,19 +687,20 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
   // Cpp-transport region: eval/exec compiles and dispatches its own code
   // below; keep every throw inside it on the C++ unwind path.
   CppRegionGuard cppRegion{E()};
-  // Step 0: Try compilation cache (keyed by string content)
+  // Step 0: Try the resident-code cache (keyed by string content)
   std::string cacheKey(codeStr);
-  std::vector<Code> evalCodes;
+  size_t baseIdx = 0;
   bool fromCache = false;
   {
     std::lock_guard<std::recursive_mutex> cacheLock(lazyCacheMutex_);
     auto iter = evalCache_.find(cacheKey);
-    if (iter != evalCache_.end() && iter->second.moduleSymCount == codes_[0].symbols.size()) {
-      evalCodes = iter->second.codes;  // Deep copy
+    if (iter != evalCache_.end()) {
+      baseIdx = iter->second.baseIdx;
       fromCache = true;
     }
   }
 
+  std::vector<Code> evalCodes;
   if (!fromCache) {
     // Step 1: Lex + Parse + Compile. A malformed string must throw a
     // RuntimeError (survivable, catchable by the evaluator's caller), never
@@ -757,65 +758,79 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
       StabilizeConstants(code.constants);
     }
 
-    // Cache before deleting the compiler
-    {
-      std::lock_guard<std::recursive_mutex> cacheLock(lazyCacheMutex_);
-      evalCache_[cacheKey] = {evalCodes, codes_[0].symbols.size()};
-    }
-
     delete evalCompiler;
     delete evalParser;
     delete evalLexer;
-  }
 
-  // Step 2: Append compiled codes to VM codes_
-  size_t baseIdx = codes_.size();
-  for (auto &c : evalCodes) {
-    codes_.push_back(std::move(c));
-  }
-  InternCodeSymbols(baseIdx);
-
-  // Step 3: Merge all eval symbols into main module's symbol table.
-  // Use name-based merging (not index-based) so cached codes work correctly
-  // even when the module's symbol pool has grown since the cache was created.
-  {
-    auto &mainSyms = codes_[0].symbols;
-    auto &mainSymIdx = codes_[0].symbolIndex;
-    const auto &evalSyms = codes_[baseIdx].symbols;
-    for (const auto &sym : evalSyms) {
-      if (mainSymIdx.find(sym) == mainSymIdx.end()) {
-        ssize_t idx = static_cast<ssize_t>(mainSyms.size());
-        mainSyms.push_back(sym);
-        mainSymIdx[sym] = idx;
-        E().frameStack_[0].SymbolIndex()[sym] = idx;
+    // Publish under the cache lock. A concurrent eval of the same source
+    // may have appended its own copy between our miss and our compile:
+    // the winner's base index stands and our codes are discarded (memory
+    // only, no correctness impact).
+    {
+      std::lock_guard<std::recursive_mutex> cacheLock(lazyCacheMutex_);
+      auto iter = evalCache_.find(cacheKey);
+      if (iter != evalCache_.end()) {
+        baseIdx = iter->second.baseIdx;
+        fromCache = true;
+      } else {
+        // Step 2: Append compiled codes to VM codes_ (resident, once).
+        baseIdx = codes_.size();
+        for (auto &c : evalCodes) {
+          codes_.push_back(std::move(c));
+        }
+        InternCodeSymbols(baseIdx);
+        evalCache_[cacheKey] = {baseIdx};
       }
     }
-    if (mainSyms.size() > GlobalVars().size()) {
-      GlobalVars().resize(mainSyms.size());
-    }
-    InternCodeSymbols(0);
   }
 
-  // Step 4: Adjust code index offsets for DefineFunc/DefineGraph/DefineClass/CallDirect
-  size_t numEval = codes_.size() - baseIdx;
-  for (size_t i = 0; i < numEval; ++i) {
-    for (auto &inst : codes_[baseIdx + i].insts) {
-      if (inst.inst == Inst_DefineFunc || inst.inst == Inst_DefineGraph || inst.inst == Inst_DefineClass ||
-          inst.inst == Inst_EnterBlock) {
-        inst.offset += baseIdx;
-      } else if (inst.inst == Inst_CallDirect) {
-        uint64_t packed = static_cast<uint64_t>(inst.offset);
-        size_t codeIdx = static_cast<size_t>(packed >> 32);
-        int argc = static_cast<int>(packed & 0xFFFFFFFFULL);
-        inst.offset =
-          static_cast<ssize_t>((static_cast<uint64_t>(codeIdx + baseIdx) << 32) | static_cast<uint64_t>(argc));
-      } else if (inst.inst == Inst_CallDirectLocalConstSub) {
-        uint64_t packed = static_cast<uint64_t>(inst.offset);
-        size_t codeIdx = static_cast<size_t>(packed >> 32);
-        size_t localIdx = static_cast<size_t>((packed >> 16) & 0xFFFFULL);
-        size_t constIdx = static_cast<size_t>(packed & 0xFFFFULL);
-        inst.offset = static_cast<ssize_t>((static_cast<uint64_t>(codeIdx + baseIdx) << 32) |
-                                           (static_cast<uint64_t>(localIdx) << 16) | static_cast<uint64_t>(constIdx));
+  // Steps 3-4 run only when the codes were just appended: the resident
+  // codes from a cache hit already carry the merged symbols and adjusted
+  // offsets, and the module symbol pool only ever grows (append-only), so
+  // their baked indices stay valid.
+  if (!fromCache) {
+    // Step 3: Merge all eval symbols into main module's symbol table.
+    // Use name-based merging (not index-based) so cached codes work correctly
+    // even when the module's symbol pool has grown since the cache was created.
+    {
+      auto &mainSyms = codes_[0].symbols;
+      auto &mainSymIdx = codes_[0].symbolIndex;
+      const auto &evalSyms = codes_[baseIdx].symbols;
+      for (const auto &sym : evalSyms) {
+        if (mainSymIdx.find(sym) == mainSymIdx.end()) {
+          ssize_t idx = static_cast<ssize_t>(mainSyms.size());
+          mainSyms.push_back(sym);
+          mainSymIdx[sym] = idx;
+          E().frameStack_[0].SymbolIndex()[sym] = idx;
+        }
+      }
+      if (mainSyms.size() > GlobalVars().size()) {
+        GlobalVars().resize(mainSyms.size());
+      }
+      InternCodeSymbols(0);
+    }
+
+    // Step 4: Adjust code index offsets for DefineFunc/DefineGraph/DefineClass/CallDirect
+    size_t numEval = codes_.size() - baseIdx;
+    for (size_t i = 0; i < numEval; ++i) {
+      for (auto &inst : codes_[baseIdx + i].insts) {
+        if (inst.inst == Inst_DefineFunc || inst.inst == Inst_DefineGraph || inst.inst == Inst_DefineClass ||
+            inst.inst == Inst_EnterBlock) {
+          inst.offset += baseIdx;
+        } else if (inst.inst == Inst_CallDirect) {
+          uint64_t packed = static_cast<uint64_t>(inst.offset);
+          size_t codeIdx = static_cast<size_t>(packed >> 32);
+          int argc = static_cast<int>(packed & 0xFFFFFFFFULL);
+          inst.offset =
+            static_cast<ssize_t>((static_cast<uint64_t>(codeIdx + baseIdx) << 32) | static_cast<uint64_t>(argc));
+        } else if (inst.inst == Inst_CallDirectLocalConstSub) {
+          uint64_t packed = static_cast<uint64_t>(inst.offset);
+          size_t codeIdx = static_cast<size_t>(packed >> 32);
+          size_t localIdx = static_cast<size_t>((packed >> 16) & 0xFFFFULL);
+          size_t constIdx = static_cast<size_t>(packed & 0xFFFFULL);
+          inst.offset = static_cast<ssize_t>((static_cast<uint64_t>(codeIdx + baseIdx) << 32) |
+                                             (static_cast<uint64_t>(localIdx) << 16) | static_cast<uint64_t>(constIdx));
+        }
       }
     }
   }

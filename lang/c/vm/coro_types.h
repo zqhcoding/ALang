@@ -500,6 +500,9 @@ struct HeapFrame : public GcHeader {
   // start - the flag suppresses a second prompt emission on every wake
   // re-dispatch until the line is consumed.
   bool inputPromptDone{false};
+  // Same contract for the readLine(prompt) form: flag lives until the line
+  // (or EOF) is consumed, then resets so the next readLine prints again.
+  bool readLinePromptDone{false};
   // Opaque channelSelect state (lang::vm::ChannelSelectState, defined in
   // vm.cc) while the coroutine is parked in channelSelect.
   void *selectState{nullptr};

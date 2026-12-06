@@ -2506,12 +2506,14 @@ class VM {
     return methodNameCache_[id];
   }
 
-  // Eval/exec compilation cache: key = code string, value = compiled codes.
-  // Avoids re-lexing/re-parsing/re-compiling the same eval/exec string on
-  // repeated calls (e.g., inside a loop or in a REPL).
+  // Eval/exec compilation cache: key = code string, value = the RESIDENT
+  // base index of the codes appended to codes_ on first compile. Repeats
+  // reuse the resident codes directly. The old copy-then-append flow
+  // appended a fresh code set on every call and re-interned the whole
+  // module symbol table, so a loop over the same eval string grew codes_
+  // without bound and slowed down quadratically.
   struct EvalCacheEntry {
-    std::vector<Code> codes;  // Compiled codes (strings already interned)
-    size_t moduleSymCount;    // codes_[0].symbols.size() at cache time
+    size_t baseIdx;  // first resident code index in codes_
   };
   std::unordered_map<std::string, EvalCacheEntry> evalCache_;
 

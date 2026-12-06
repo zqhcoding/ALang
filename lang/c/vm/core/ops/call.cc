@@ -562,17 +562,9 @@ std::string VM::ReprValue(const Slot &val, int depth) {
       if (std::isinf(d)) {
         return std::signbit(d) ? "-inf" : "inf";
       }
-      std::string s = std::to_string(d);
-      // Trim trailing zeros after decimal point
-      if (s.find('.') != std::string::npos) {
-        size_t last = s.find_last_not_of('0');
-        if (s[last] == '.') {
-          s.erase(last);
-        } else {
-          s.erase(last + 1);
-        }
-      }
-      return s;
+      // Shortest round-trip (shared with str/fstr): the old fixed-6-decimals
+      // trim collapsed repr(1.0000001) to "1" and disagreed with str().
+      return FloatToShortest(d);
     }
     case SlotString: {
       // repr: strings are shown in double quotes, with embedded quotes and

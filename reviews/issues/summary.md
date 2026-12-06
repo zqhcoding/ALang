@@ -1130,7 +1130,7 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
 | 412 | 低 | fs SPEC 对齐家族（errno 缺失/FIFO 读/isLink tilde/isWritable/chmod/错误类型族/truncate 缓冲） |
 | 413 | 低 | os/pty/signal/sys/time/debug/logging 对齐家族（popen 模式表/断点每指令/hook 吞异常/logging 级别/isatty/部分应用/Ctrl+C 等） |
 | 414 | 低 | socket/http 对齐家族（端口/URL 边界/HEAD/重发/超时/头注入/静默丢参/资源上限） |
-| 415 | 低 | 内置函数对齐家族（eval 增长/format 截断/repr 失真/fstr unknown/chr 代理/input 边角/map arity） |
+| 415 | 低 | resolved：内置函数对齐家族已修复（eval/exec code 驻留复用终止无界增长/hex-oct-bin-format 一次性字符串/enumerate-zip-map 按 SPEC 懒化且 map 多列表/input 十进制与空行空串/readLine 字符串提示符/exit 非整 TypeError/format 先量长渲染/repr-str-fstr 统一最短往返浮点/fstr 渲染补齐类型/chr 拒代理区/sorted 与 sort 比较器统一 slot_order.h）；SPEC zh-en 五处同步；守卫九个转绿，聚焦回归四轮 271/275（唯一红为预先存在的取消窗口缺陷 #433） |
 | 416 | 低 | resolved：编译器/注解对齐家族已修复（返回注解复用参数同款校验/推断覆盖 Unary 与数值二元/kw 聚合与 void 默认值识别对齐 HasArgDefault/CallMethodImm 与 kw 打包位宽编译守卫/0b-0o 常量去重/dict 重复常量键与模块顶层 return 编译拒绝/注解信任面定案静态查推断可得表达式）；SPEC §3.3.5/§11.1/§13.1 zh-en 同步；守卫七个（type_annot×4、functions、module、dict）转绿，聚焦回归三轮全绿 |
 | 417 | 低 | resolved：文档/测试卫生家族已修复（SPEC ABI 计数 78→73 + 门控路径 tilde 语义补录、六处陈旧注释改现行接口、扫描清单字段名笔误、5 个游离探针删除、4 个 list 测试迁位、token 命名表缺逗号越界读修复、建议表死名清理、TryEnter 注释勘误；.expected 甄别已存在）；守卫 tests/ut/token_names/ + tests/ut/method_names/ 转绿，聚焦回归三轮全绿 |
 | 418 | 中 | open：GC stress 组合下 walk 产出元组在金丝雀普查中被判为单成员 island（消费后仍被登记持有）；串行与常规模式全部干净，从原生持有引用生命周期修复的验证中分离立案，该票的串行语义修复与功能守卫已落地 |
@@ -1148,3 +1148,5 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
 | 430 | 高 | resolved：burst spawn 4 个 sleep 协程的"唤醒丢失"定性为守卫侧非原子计数器竞态（运行时唤醒零丢失；COROTRACE 全链路证据 + 无竞态对照实验） |
 | 431 | 高 | 类继承跨模块反射损坏：继承方法 hasattr 恒 false，entry 脚本子类调用继承方法直接 AttributeError（编译器 stmt_class.cc 跨模块基类块只并入属性、显式跳过方法名，同模块块两者并入；下游覆盖式弹层能力探测失效） |
 | 432 | 中 | tofix：类方法默认参数已统一常量默认值解析，等待回归验收；原问题为拒绝 void 字面量（`method parameter default must be a literal`），与规范"默认参数值"允许 void 的表格矛盾；模块函数同形合法，方法走更窄的标量路径。回归补遗：统一提交一度使顶层标量默认值（`= 1`/`= ""` 等）落入"非常量表达式"拒绝分支（全量重建 stdlib/logging.al 编译失败暴露），已在常量默认值树构建器补充标量字面量分支修复，八种默认值形态最小复现 + 全量构建 + 聚焦回归（唯一失败为另案 RED 守卫）通过 |
+| 433 | 高 | open：cancel 窗口竞态守卫族确定性失败——t.wait 对已取消目标抛出 className 为 RegexError 的异常（预期 CancelledError，四张取消窗口守卫全红）；定界为预先存在（7ab86298f 独立构建复现），与 12-06 P5 批次无关；排查方向为注入点异常类名来源与 wait 重投递复用路径 |
+

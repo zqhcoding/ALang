@@ -28,6 +28,7 @@
 #include "vm/gc.h"
 #include "ops/ops_name.h"
 
+#include <charconv>
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
@@ -624,6 +625,18 @@ inline SlotType GetSlotTypeFromName(const std::string &typeName) {
 
 void AppendSlotStrRecursive(const Slot &slot, std::string &result, int depth = 0);
 
+// Shortest round-trip float rendering: std::to_chars (chars_format::general)
+// produces the shortest digit string that parses back to the same double,
+// so str(x)/repr(x)/fstr agree and repr(1.0000001) is "1.0000001" instead
+// of the fixed-6-decimals trim that collapsed it to "1". Environments
+// without floating-point to_chars fall back to the max_digits10 form
+// (round-trip safe, just not shortest).
+inline std::string FloatToShortest(double d) {
+  char buf[64];
+  auto res = std::to_chars(buf, buf + sizeof(buf), d);
+  return std::string(buf, res.ptr);
+}
+
 inline void GetSlotStr(const Slot &slot, std::stringstream &ss) {
   switch (slot.Type()) {
     case SlotBool: {
@@ -635,7 +648,7 @@ inline void GetSlotStr(const Slot &slot, std::stringstream &ss) {
       break;
     }
     case SlotFloat: {
-      ss << std::setprecision(std::numeric_limits<double>::max_digits10) << slot.GetFloat();
+      ss << FloatToShortest(slot.GetFloat());
       break;
     }
     case SlotString: {
@@ -802,9 +815,7 @@ inline void AppendSlotStr(const Slot &slot, std::basic_string<char, std::char_tr
       result += std::to_string(slot.GetInt());
       break;
     case SlotFloat: {
-      std::stringstream ss;
-      ss << std::setprecision(std::numeric_limits<double>::max_digits10) << slot.GetFloat();
-      result += ss.str();
+      result += FloatToShortest(slot.GetFloat());
       break;
     }
     case SlotString:
@@ -863,6 +874,48 @@ inline void AppendSlotStr(const Slot &slot, std::basic_string<char, std::char_tr
     case SlotIterator:
       result += "<iterator>";
       break;
+    case SlotFunction:
+    case SlotGraph:
+    case SlotClass: {
+      // Mirror GetSlotStr's rendering exactly (fstr must agree with str):
+      // the ostream path streams the callable pointer, i.e. hex %p form.
+      const char *kind = slot.Type() == SlotFunction ? "function:" : (slot.Type() == SlotGraph ? "graph:" : "class:");
+      char ptrBuf[32];
+      snprintf(ptrBuf, sizeof(ptrBuf), "%p", slot.GetCallable());
+      result += kind;
+      result += ptrBuf;
+      break;
+    }
+    case SlotNativeClass: {
+      result += "native:";
+      result += std::to_string(slot.GetNativeClassIndex());
+      break;
+    }
+    case SlotModule:
+      result += "module:";
+      result += std::to_string(slot.GetOffset());
+      break;
+    case SlotVoid:
+      result += "void";
+      break;
+    case SlotTensor: {
+      char ptrBuf[32];
+      snprintf(ptrBuf, sizeof(ptrBuf), "%p", slot.GetObject());
+      result += "tensor:";
+      result += ptrBuf;
+      break;
+    }
+    case SlotOps:
+      result += "ops:";
+      result += ops::ToStr(slot.GetOp());
+      break;
+    case SlotIntrinsic: {
+      char ptrBuf[32];
+      snprintf(ptrBuf, sizeof(ptrBuf), "%p", slot.GetObject());
+      result += "intrinsic:";
+      result += ptrBuf;
+      break;
+    }
     default:
       result += "<unknown>";
       break;

@@ -317,6 +317,52 @@ void VM::AdvanceIterator(Iterator *it, Slot &valueSlot, LangSlot *producedHandou
       }
       break;
     }
+    case IteratorZip: {
+      // slots[0..N-1] = source iterators. One combined advance yields a
+      // list of the N current values; StopIteration from any exhausted
+      // source propagates naturally (shortest-wins). Rooting follows the
+      // IteratorEnumerate pair discipline: the tuple object is a C++ local
+      // while the per-source List allocations can trigger collections, so
+      // it is a temp root from the moment it exists.
+      if (!it->slots.empty()) {
+        const size_t srcCount = it->slots.size();
+        Object *tupleObj = GcNew<Object>();
+        GcRef(reinterpret_cast<GcHeader *>(tupleObj));
+        GcCollector::TempRootGuard tupleGuard(reinterpret_cast<GcHeader *>(tupleObj));
+        tupleObj->className = "list";
+        tupleObj->classCodeIndex = 0;
+        List *tupleData = GcNew<List>();
+        tupleObj->SetListData(tupleData);
+        tupleData->intMode = false;
+        tupleData->elements.reserve(srcCount);
+        std::vector<LangSlot> handouts;
+        handouts.reserve(srcCount);
+        for (size_t i = 0; i < srcCount; ++i) {
+          const Slot &src = it->slots[i];
+          if (src.Type() != SlotIterator) {
+            StopIteration ex("StopIteration", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                             GetCurrentColLen());
+            throw ex;
+          }
+          Slot inner;
+          LangSlot innerHandout;
+          AdvanceIterator(src.GetIterator(), inner, &innerHandout);
+          tupleData->elements.push_back(std::move(inner));
+          handouts.push_back(innerHandout);
+        }
+        ++it->index;
+        valueSlot = Slot::MakeObject(tupleObj);
+        GcUnref(reinterpret_cast<GcHeader *>(tupleObj));
+        // The tuple now owns copies of every value: the per-source handout
+        // pins can drop (this iterator's own produced value is the plain
+        // object slot above, no handout transfer needed).
+        for (LangSlot &h : handouts) {
+          ConsumeIteratorProducedRef(h);
+        }
+        hasValue = true;
+      }
+      break;
+    }
     case IteratorFilter: {
       // slots[0] = predicate, slots[1] = source iterator. Repeatedly advance
       // the source, yielding elements for which the predicate is truthy.

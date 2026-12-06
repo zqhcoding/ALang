@@ -21,6 +21,7 @@
 #include "vm/vm.h"
 #include "common/logger.h"
 #include "vm/core/builtin/builtin_internal.h"
+#include "vm/core/builtin/slot_order.h"
 #include "vm/core/coro/coro_internal.h"
 #include "vm/core/io/terminal.h"
 
@@ -1333,17 +1334,48 @@ Slot VM::IntrRead(size_t argsSize, size_t posCount, size_t kwPairCount, const Sl
       // Flush stdout before reading input to ensure prompt is visible
       std::cout << std::flush;
 
-      // Accept 0 or 1 int argument (maxDisplayWidth)
+      // SPEC form: readLine([prompt]) takes an optional string prompt,
+      // printed before reading. The old signature accepted a single int
+      // (a maxDisplayWidth that was parsed and then completely ignored).
+      std::string prompt;
       if (argsSize >= 1) {
         const auto &arg = CurrentStack()[CurrentStack().Size() - argsSize];
-        if (arg.Type() != SlotInt) {
-          throw TypeError("readLine() argument must be int", GetCurrentFileName(), GetCurrentLineno(),
+        if (arg.Type() != SlotString) {
+          throw TypeError("readLine() prompt must be a string", GetCurrentFileName(), GetCurrentLineno(),
                           GetCurrentColStart(), GetCurrentColLen());
         }
+        prompt = arg.GetString()->c_str();
       }
       if (argsSize > 1) {
         throw TypeError("readLine() takes 0 or 1 arguments", GetCurrentFileName(), GetCurrentLineno(),
                         GetCurrentColStart(), GetCurrentColLen());
+      }
+      if (!prompt.empty()) {
+        // Same cooperative-writer discipline as input()'s prompt: a direct
+        // stdout write could interleave with another coroutine's in-flight
+        // write. Both parks rewind the pc; readLinePromptDone suppresses a
+        // second emission on the re-dispatch.
+        if (E().currentCoro_ != nullptr && eventLoop_ != nullptr) {
+          if (StdoutOwnershipWait()) {
+            break;
+          }
+          if (!E().currentCoro_->readLinePromptDone) {
+            StdoutWriteState *st = TakeStdoutResumeState();
+            if (st == nullptr) {
+              st = new StdoutWriteState();
+              StdoutStateAuditAlloc(st, "readline-prompt");
+              st->data = prompt;
+            }
+            if (!WriteStdoutCooperative(st)) {
+              break;  // parked on a full buffer; resume continues the prompt
+            }
+            StdoutStateAuditFree(st, "readline-prompt-complete");
+            delete st;
+            E().currentCoro_->readLinePromptDone = true;
+          }
+        } else {
+          std::cout << prompt << std::flush;
+        }
       }
 
       // Check input queue first (for testing via feedInput). ConsumeInputQueueLine
@@ -1354,6 +1386,9 @@ Slot VM::IntrRead(size_t argsSize, size_t posCount, size_t kwPairCount, const Sl
       // is restored to the queue and resumed after more input).
       std::string line;
       QueueLineResult qResult = ConsumeInputQueueLine(line);
+      if (E().currentCoro_ != nullptr) {
+        E().currentCoro_->readLinePromptDone = false;
+      }
       if (qResult == QueueLineResult::kEof) {
         // EOF contract (unified across all read paths): readLine returns
         // void -- the same sentinel readRaw maps to void. The historical
@@ -1363,6 +1398,9 @@ Slot VM::IntrRead(size_t argsSize, size_t posCount, size_t kwPairCount, const Sl
         break;
       }
       if (qResult == QueueLineResult::kLine) {
+        if (E().currentCoro_ != nullptr) {
+          E().currentCoro_->readLinePromptDone = false;
+        }
         resultSlot = Slot::String(MakeDataString(std::move(line)));
         break;
       }
@@ -1384,6 +1422,7 @@ Slot VM::IntrRead(size_t argsSize, size_t posCount, size_t kwPairCount, const Sl
           // returned bare, and EOF with no bytes maps to void (empty result
           // here). Queued feedInput bytes are consumed first (FIFO) and the
           // stream-sourced bytes are BOM-stripped -- see the helper.
+          E().currentCoro_->readLinePromptDone = false;
           std::string fline = SyncReadLineKeepTerminator();
           if (fline.empty()) {
             resultSlot = Slot::Void();
@@ -1422,10 +1461,12 @@ Slot VM::IntrRead(size_t argsSize, size_t posCount, size_t kwPairCount, const Sl
           }
         }
         if (reResult == QueueLineResult::kLine) {
+          E().currentCoro_->readLinePromptDone = false;
           resultSlot = Slot::String(MakeDataString(std::move(reLine)));
           break;
         }
         if (reResult == QueueLineResult::kEof) {
+          E().currentCoro_->readLinePromptDone = false;
           resultSlot = Slot::Void();
           break;
         }
@@ -1445,6 +1486,9 @@ Slot VM::IntrRead(size_t argsSize, size_t posCount, size_t kwPairCount, const Sl
       // coroutine path (keep-terminator line, void at EOF), working for
       // every stdin kind (console / pipe / regular file) on every platform
       // -- SyncReadByte provides the platform split.
+      if (E().currentCoro_ != nullptr) {
+        E().currentCoro_->readLinePromptDone = false;
+      }
       std::string fline = SyncReadLineKeepTerminator();
       if (fline.empty()) {
         resultSlot = Slot::Void();
@@ -1503,8 +1547,11 @@ Slot VM::IntrRead(size_t argsSize, size_t posCount, size_t kwPairCount, const Sl
       // reuse the int()/float() semantics (base-0 via std::stoll/strtod), but
       // a parse failure here degrades to a string, never throws.
       auto inferInputType = [this](const std::string &line, Slot &out) -> bool {
+        // Empty line is a string value (""), NOT the EOF sentinel: the old
+        // void return made a read-until-void loop stop on the first empty
+        // line, indistinguishable from stream end.
         if (line.empty()) {
-          out = Slot::Void();
+          out = Slot::String(MakeDataString(std::string()));
           return true;
         }
         // Quoted -> string (strip the surrounding quotes), including empty "".
@@ -1513,13 +1560,14 @@ Slot VM::IntrRead(size_t argsSize, size_t posCount, size_t kwPairCount, const Sl
           out = Slot::String(MakeDataString(line.substr(1, n - 2)));
           return true;
         }
-        // Integer (with sign, no leading/trailing junk) -> int. A leading '0'
-        // followed by a digit would be read as octal by std::stoll(base 0); the
-        // common "0" case is fine, and bare "3.14" fails int, falling to float.
+        // Integer (with sign, no leading/trailing junk) -> int. Parsed in
+        // base 10: std::strtoll(base 0) read a leading-zero line like
+        // "0644" as octal 420, contradicting int("0644") -> 644 (SPEC: no
+        // implicit octal anywhere).
         if (!line.empty()) {
           char *end = nullptr;
           errno = 0;
-          long long intVal = std::strtoll(line.c_str(), &end, 0);
+          long long intVal = std::strtoll(line.c_str(), &end, 10);
           if (errno != ERANGE && end != nullptr && *end == '\0') {
             out = Slot::Int(static_cast<ssize_t>(intVal));
             return true;
@@ -2194,6 +2242,15 @@ Slot VM::IntrObj(size_t argsSize, size_t posCount, size_t kwPairCount, const Slo
                       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
         throw ex;
       }
+      // Surrogate code points (D800-DFFF) have no UTF-8 encoding: the old
+      // range-only check encoded them as 3-byte CESU-8 style sequences that
+      // strict decoders reject and ord() read back as the replacement char.
+      if (v64 >= 0xD800 && v64 <= 0xDFFF) {
+        ValueError ex(
+          "chr() argument is a UTF-16 surrogate code point (0xD800-0xDFFF) with no UTF-8 encoding: " + ToString(arg),
+          GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+        throw ex;
+      }
       const int v = static_cast<int>(v64);
       int len = 0;
       if (v < 0x80) {
@@ -2408,7 +2465,7 @@ Slot VM::IntrObj(size_t argsSize, size_t posCount, size_t kwPairCount, const Slo
       // LLP64 (Windows) has 32-bit unsigned long; widen to unsigned long long
       // so negative int64 renders as full 64-bit two's complement everywhere.
       snprintf(buf, sizeof(buf), "0x%llx", static_cast<unsigned long long>(n));
-      resultSlot = Slot::InternedString(stringPool_.Intern(std::string(buf)));
+      resultSlot = Slot::String(MakeDataString(std::string(buf)));
       break;
     }
     case intrinsic::IntrinsicType_oct: {
@@ -2428,7 +2485,7 @@ Slot VM::IntrObj(size_t argsSize, size_t posCount, size_t kwPairCount, const Slo
       // LLP64 (Windows) has 32-bit unsigned long; widen to unsigned long long
       // so negative int64 renders as full 64-bit two's complement everywhere.
       snprintf(buf, sizeof(buf), "0o%llo", static_cast<unsigned long long>(n));
-      resultSlot = Slot::InternedString(stringPool_.Intern(std::string(buf)));
+      resultSlot = Slot::String(MakeDataString(std::string(buf)));
       break;
     }
     case intrinsic::IntrinsicType_bin: {
@@ -2445,7 +2502,7 @@ Slot VM::IntrObj(size_t argsSize, size_t posCount, size_t kwPairCount, const Slo
       }
       int64_t n = val.GetInt();
       if (n == 0) {
-        resultSlot = Slot::InternedString(stringPool_.Intern(std::string("0b0")));
+        resultSlot = Slot::String(MakeDataString(std::string("0b0")));
       } else {
         std::string s = "0b";
         uint64_t un = static_cast<uint64_t>(n);
@@ -2456,7 +2513,7 @@ Slot VM::IntrObj(size_t argsSize, size_t posCount, size_t kwPairCount, const Slo
         for (int i = highest; i >= 0; --i) {
           s += (un & (1ULL << i)) ? '1' : '0';
         }
-        resultSlot = Slot::InternedString(stringPool_.Intern(s));
+        resultSlot = Slot::String(MakeDataString(std::move(s)));
       }
       break;
     }
@@ -2482,16 +2539,16 @@ Slot VM::IntrObj(size_t argsSize, size_t posCount, size_t kwPairCount, const Slo
             // LLP64 (Windows) has 32-bit unsigned long; widen to unsigned long
             // long so negative int64 renders as 64-bit two's complement.
             snprintf(buf, sizeof(buf), fmt[0] == 'X' ? "%llX" : "%llx", static_cast<unsigned long long>(n));
-            resultSlot = Slot::InternedString(stringPool_.Intern(std::string(buf)));
+            resultSlot = Slot::String(MakeDataString(std::string(buf)));
             break;
           } else if (strcmp(fmt, "o") == 0) {
             char buf[32];
             snprintf(buf, sizeof(buf), "%llo", static_cast<unsigned long long>(n));
-            resultSlot = Slot::InternedString(stringPool_.Intern(std::string(buf)));
+            resultSlot = Slot::String(MakeDataString(std::string(buf)));
             break;
           } else if (strcmp(fmt, "b") == 0) {
             if (n == 0) {
-              resultSlot = Slot::InternedString(stringPool_.Intern(std::string("0")));
+              resultSlot = Slot::String(MakeDataString(std::string("0")));
             } else {
               std::string s;
               uint64_t un = static_cast<uint64_t>(n);
@@ -2502,7 +2559,7 @@ Slot VM::IntrObj(size_t argsSize, size_t posCount, size_t kwPairCount, const Slo
               for (int i = highest; i >= 0; --i) {
                 s += (un & (1ULL << i)) ? '1' : '0';
               }
-              resultSlot = Slot::InternedString(stringPool_.Intern(s));
+              resultSlot = Slot::String(MakeDataString(std::move(s)));
             }
             break;
           }
@@ -2517,9 +2574,23 @@ Slot VM::IntrObj(size_t argsSize, size_t posCount, size_t kwPairCount, const Slo
             if (dot != nullptr && dot < f && isdigit(static_cast<unsigned char>(dot[1]))) {
               precision = atoi(dot + 1);
             }
-            char buf[64];
-            snprintf(buf, sizeof(buf), "%.*f", precision, d);
-            resultSlot = Slot::InternedString(stringPool_.Intern(std::string(buf)));
+            // Size-then-render: the fixed 64-byte buffer silently truncated
+            // high-precision specs (format(1.5, ".100f") lost its tail at 63
+            // chars). snprintf with a null buffer measures the needed length.
+            int needed = snprintf(nullptr, 0, "%.*f", precision, d);
+            if (needed < 0) {
+              RuntimeError ex("format() rendering failed", GetCurrentFileName(), GetCurrentLineno(),
+                              GetCurrentColStart(), GetCurrentColLen());
+              throw ex;
+            }
+            std::string out(static_cast<size_t>(needed), '\0');
+            int written = snprintf(out.data(), static_cast<size_t>(needed) + 1, "%.*f", precision, d);
+            if (written != needed) {
+              RuntimeError ex("format() rendering failed", GetCurrentFileName(), GetCurrentLineno(),
+                              GetCurrentColStart(), GetCurrentColLen());
+              throw ex;
+            }
+            resultSlot = Slot::String(MakeDataString(std::move(out)));
             break;
           }
         }
@@ -2661,21 +2732,10 @@ Slot VM::IntrSeq(size_t argsSize, size_t posCount, size_t kwPairCount, const Slo
         // reverse=true stays a stable sort (ties keep their original relative
         // order) instead of mirroring the ascending result.
         const bool rev = reverseFlag;
-        auto keyLess = [](const Slot &ka, const Slot &kb) {
-          if (ka.Type() == SlotInt && kb.Type() == SlotInt) {
-            return ka.GetInt() < kb.GetInt();
-          }
-          if (ka.Type() == SlotFloat && kb.Type() == SlotFloat) {
-            return ka.GetFloat() < kb.GetFloat();
-          }
-          if (ka.Type() == SlotInt && kb.Type() == SlotFloat) {
-            return static_cast<double>(ka.GetInt()) < kb.GetFloat();
-          }
-          if (ka.Type() == SlotFloat && kb.Type() == SlotInt) {
-            return ka.GetFloat() < static_cast<double>(kb.GetInt());
-          }
-          return ToString(ka) < ToString(kb);
-        };
+        // Same comparator as list.sort (slot_order.h): rank-first ordering,
+        // replacing the old ToString string-compare fallback that ranked
+        // mixed lists differently from sort().
+        auto keyLess = [](const Slot &ka, const Slot &kb) { return SlotSortLess(ka, kb); };
         std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) {
           if (rev) {
             return keyLess(keyCache[b], keyCache[a]);
@@ -2693,37 +2753,11 @@ Slot VM::IntrSeq(size_t argsSize, size_t posCount, size_t kwPairCount, const Slo
         releaseKeyRoots();
       } else {
         if (reverseFlag) {
-          std::stable_sort(sortedData->elements.begin(), sortedData->elements.end(), [](const Slot &a, const Slot &b) {
-            if (a.Type() == SlotInt && b.Type() == SlotInt) {
-              return a.GetInt() > b.GetInt();
-            }
-            if (a.Type() == SlotFloat && b.Type() == SlotFloat) {
-              return a.GetFloat() > b.GetFloat();
-            }
-            if (a.Type() == SlotInt && b.Type() == SlotFloat) {
-              return static_cast<double>(a.GetInt()) > b.GetFloat();
-            }
-            if (a.Type() == SlotFloat && b.Type() == SlotInt) {
-              return a.GetFloat() > static_cast<double>(b.GetInt());
-            }
-            return ToString(a) > ToString(b);
-          });
+          std::stable_sort(sortedData->elements.begin(), sortedData->elements.end(),
+                           [](const Slot &a, const Slot &b) { return SlotSortLess(b, a); });
         } else {
-          std::stable_sort(sortedData->elements.begin(), sortedData->elements.end(), [](const Slot &a, const Slot &b) {
-            if (a.Type() == SlotInt && b.Type() == SlotInt) {
-              return a.GetInt() < b.GetInt();
-            }
-            if (a.Type() == SlotFloat && b.Type() == SlotFloat) {
-              return a.GetFloat() < b.GetFloat();
-            }
-            if (a.Type() == SlotInt && b.Type() == SlotFloat) {
-              return static_cast<double>(a.GetInt()) < b.GetFloat();
-            }
-            if (a.Type() == SlotFloat && b.Type() == SlotInt) {
-              return a.GetFloat() < static_cast<double>(b.GetInt());
-            }
-            return ToString(a) < ToString(b);
-          });
+          std::stable_sort(sortedData->elements.begin(), sortedData->elements.end(),
+                           [](const Slot &a, const Slot &b) { return SlotSortLess(a, b); });
         }
       }
       resultSlot = Slot::MakeObject(sortedObj);
@@ -2763,59 +2797,39 @@ Slot VM::IntrSeq(size_t argsSize, size_t posCount, size_t kwPairCount, const Slo
       int64_t start = 0;
       if (argsSize == 2) {
         const auto &startSlot = CurrentStack()[CurrentStack().Size() - 1];
-        if (startSlot.Type() == SlotInt) {
-          start = startSlot.GetInt();
+        if (startSlot.Type() != SlotInt) {
+          // SPEC: enumerate(arr, start) takes an int start; the old path
+          // silently read a non-int slot as 0.
+          TypeError ex("enumerate() start must be an int", GetCurrentFileName(), GetCurrentLineno(),
+                       GetCurrentColStart(), GetCurrentColLen());
+          throw ex;
+        }
+        start = startSlot.GetInt();
+      }
+      // Lazy path for every source shape (SPEC: enumerate returns an
+      // iterator): lists wrap through SourceIteratorFromSlot, generators via
+      // MakeGeneratorIteratorSlot, existing iterators pass through. The old
+      // list path materialized the whole pair list (double memory on large
+      // inputs) while iterator inputs stayed lazy.
+      Iterator *sourceIt = nullptr;
+      if (IsGeneratorObject(val)) {
+        Slot genItSlot = MakeGeneratorIteratorSlot(static_cast<Object *>(val.GetPtr()));
+        sourceIt = genItSlot.GetIterator();
+      } else {
+        sourceIt = SourceIteratorFromSlot(val);
+        if (sourceIt == nullptr) {
+          TypeError ex("enumerate() first argument must be a list, iterator or generator", GetCurrentFileName(),
+                       GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+          throw ex;
         }
       }
-      // Lazy path: any iterator source (including generators via iter()).
-      // Wraps in IteratorEnumerate, yielding [index, value] pairs per step.
-      if (val.Type() == SlotIterator || IsGeneratorObject(val)) {
-        Slot sourceSlot;
-        if (IsGeneratorObject(val)) {
-          sourceSlot = MakeGeneratorIteratorSlot(static_cast<Object *>(val.GetPtr()));
-        } else {
-          sourceSlot = val;
-        }
-        Iterator *it = CreateIterator(IteratorEnumerate, nullptr);
-        GcRef(reinterpret_cast<GcHeader *>(it));
-        it->slots.push_back(sourceSlot);
-        it->slots.push_back(Slot::Int(start));
-        resultSlot = Slot::MakeIterator(it);
-        GcUnref(reinterpret_cast<GcHeader *>(it));
-        break;
-      }
-      if (val.Type() != SlotObject || val.GetObject()->listData == nullptr) {
-        TypeError ex("enumerate() first argument must be a list, iterator or generator", GetCurrentFileName(),
-                     GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-        throw ex;
-      }
-      List *src = val.GetObject()->listData;
-      src->FlushIntElements();
-      Object *resultObj = GcNew<Object>();
-      GcRef(reinterpret_cast<GcHeader *>(resultObj));
-      GcCollector::TempRootGuard resultObjGuard4(reinterpret_cast<GcHeader *>(resultObj));
-      resultObj->className = "list";
-      resultObj->classCodeIndex = 0;
-      List *resultData = GcNew<List>();
-      GcCollector::TempRootGuard resultDataGuard2(reinterpret_cast<GcHeader *>(resultData));
-      resultObj->SetListData(resultData);
-      resultData->intMode = false;
-      for (size_t i = 0; i < src->elements.size(); ++i) {
-        Object *pairObj = GcNew<Object>();
-        GcRef(reinterpret_cast<GcHeader *>(pairObj));
-        GcCollector::TempRootGuard pairObjGuard(reinterpret_cast<GcHeader *>(pairObj));
-        pairObj->className = "list";
-        pairObj->classCodeIndex = 0;
-        List *pairData = GcNew<List>();
-        pairObj->SetListData(pairData);
-        pairData->intMode = false;
-        pairData->elements.push_back(Slot::Int(static_cast<int64_t>(start + i)));
-        pairData->elements.push_back(src->elements[i]);
-        resultData->elements.push_back(Slot::MakeObject(pairObj));
-        GcUnref(reinterpret_cast<GcHeader *>(pairObj));
-      }
-      resultSlot = Slot::MakeObject(resultObj);
-      GcUnref(reinterpret_cast<GcHeader *>(resultObj));
+      Iterator *it = CreateIterator(IteratorEnumerate, nullptr);
+      GcRef(reinterpret_cast<GcHeader *>(it));
+      it->slots.push_back(Slot::MakeIterator(sourceIt));
+      GcUnref(reinterpret_cast<GcHeader *>(sourceIt));
+      it->slots.push_back(Slot::Int(start));
+      resultSlot = Slot::MakeIterator(it);
+      GcUnref(reinterpret_cast<GcHeader *>(it));
       break;
     }
     case intrinsic::IntrinsicType_zip: {
@@ -2824,80 +2838,66 @@ Slot VM::IntrSeq(size_t argsSize, size_t posCount, size_t kwPairCount, const Slo
                      GetCurrentColStart(), GetCurrentColLen());
         throw ex;
       }
-      size_t minLen = SIZE_MAX;
+      // Lazy path (SPEC: zip returns an iterator): wrap every source list /
+      // iterator and let the IteratorZip advance step yield one combined
+      // list per position, stopping at the shortest source (StopIteration
+      // from any exhausted source propagates). The old path materialized
+      // the whole result (double memory on large inputs).
+      Iterator *it = GcNew<Iterator>();
+      GcRef(reinterpret_cast<GcHeader *>(it));
+      it->kind = IteratorZip;
+      it->index = 0;
       for (size_t i = 0; i < argsSize; ++i) {
         const auto &arg = CurrentStack()[CurrentStack().Size() - argsSize + i];
-        if (arg.Type() != SlotObject || arg.GetObject()->listData == nullptr) {
-          TypeError ex("zip() arguments must be lists", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
-                       GetCurrentColLen());
+        Iterator *srcIt = SourceIteratorFromSlot(arg);
+        if (srcIt == nullptr) {
+          GcUnref(reinterpret_cast<GcHeader *>(it));
+          TypeError ex("zip() arguments must be lists or iterators", GetCurrentFileName(), GetCurrentLineno(),
+                       GetCurrentColStart(), GetCurrentColLen());
           throw ex;
         }
-        arg.GetObject()->listData->FlushIntElements();
-        size_t len = arg.GetObject()->listData->Len();
-        if (len < minLen) {
-          minLen = len;
-        }
+        it->slots.push_back(Slot::MakeIterator(srcIt));
+        GcUnref(reinterpret_cast<GcHeader *>(srcIt));
       }
-      Object *resultObj = GcNew<Object>();
-      GcRef(reinterpret_cast<GcHeader *>(resultObj));
-      GcCollector::TempRootGuard resultObjGuard3(reinterpret_cast<GcHeader *>(resultObj));
-      resultObj->className = "list";
-      resultObj->classCodeIndex = 0;
-      List *resultData = GcNew<List>();
-      GcCollector::TempRootGuard resultDataGuard(reinterpret_cast<GcHeader *>(resultData));
-      resultObj->SetListData(resultData);
-      resultData->intMode = false;
-      for (size_t i = 0; i < minLen; ++i) {
-        Object *tupleObj = GcNew<Object>();
-        GcRef(reinterpret_cast<GcHeader *>(tupleObj));
-        GcCollector::TempRootGuard tupleObjGuard(reinterpret_cast<GcHeader *>(tupleObj));
-        tupleObj->className = "list";
-        tupleObj->classCodeIndex = 0;
-        List *tupleData = GcNew<List>();
-        tupleObj->SetListData(tupleData);
-        tupleData->intMode = false;
-        for (size_t j = 0; j < argsSize; ++j) {
-          const auto &arg = CurrentStack()[CurrentStack().Size() - argsSize + j];
-          List *srcList = arg.GetObject()->listData;
-          tupleData->elements.push_back(srcList->elements[i]);
-        }
-        resultData->elements.push_back(Slot::MakeObject(tupleObj));
-        GcUnref(reinterpret_cast<GcHeader *>(tupleObj));
-      }
-      resultSlot = Slot::MakeObject(resultObj);
-      GcUnref(reinterpret_cast<GcHeader *>(resultObj));
+      resultSlot = Slot::MakeIterator(it);
+      GcUnref(reinterpret_cast<GcHeader *>(it));
       break;
     }
     case intrinsic::IntrinsicType_map: {
-      if (argsSize != 2) {
-        TypeError ex("map() requires exactly 2 arguments", GetCurrentFileName(), GetCurrentLineno(),
+      if (argsSize < 2) {
+        TypeError ex("map() requires a function and at least one list", GetCurrentFileName(), GetCurrentLineno(),
                      GetCurrentColStart(), GetCurrentColLen());
         throw ex;
       }
-      const auto &funcSlot = CurrentStack()[CurrentStack().Size() - 2];
-      const auto &listSlot = CurrentStack()[CurrentStack().Size() - 1];
+      const auto &funcSlot = CurrentStack()[CurrentStack().Size() - argsSize];
       if (funcSlot.Type() != SlotIntrinsic && funcSlot.Type() != SlotNativeFunc && funcSlot.Type() != SlotFunction) {
         TypeError ex("map() first argument must be a function", GetCurrentFileName(), GetCurrentLineno(),
                      GetCurrentColStart(), GetCurrentColLen());
         throw ex;
       }
       // map() returns a lazy iterator, not a materialized list.
-      // The callback is stored in slots[0] and the source iterator in slots[1];
-      // both are GC-traced via Iterator.slots. The source may be a List or an
-      // existing iterator (lazy pipelines compose).
-      Iterator *srcIt = SourceIteratorFromSlot(listSlot);
-      if (srcIt == nullptr) {
-        TypeError ex("map() second argument must be a list or iterator", GetCurrentFileName(), GetCurrentLineno(),
-                     GetCurrentColStart(), GetCurrentColLen());
-        throw ex;
-      }
+      // The callback is stored in slots[0] and one source iterator per
+      // remaining argument in slots[1..N] (SPEC: map(fn, *arrs)); the
+      // IteratorMap advance step advances all sources per position and
+      // stops when any of them is exhausted. Each source may be a List or
+      // an existing iterator (lazy pipelines compose).
       Iterator *it = GcNew<Iterator>();
       GcRef(reinterpret_cast<GcHeader *>(it));
       it->kind = IteratorMap;
       it->index = 0;
       it->slots.push_back(funcSlot);  // copy of stack slot; refcounted callback
-      it->slots.push_back(Slot::MakeIterator(srcIt));
-      GcUnref(reinterpret_cast<GcHeader *>(srcIt));
+      for (size_t i = 1; i < argsSize; ++i) {
+        const auto &listSlot = CurrentStack()[CurrentStack().Size() - argsSize + i];
+        Iterator *srcIt = SourceIteratorFromSlot(listSlot);
+        if (srcIt == nullptr) {
+          GcUnref(reinterpret_cast<GcHeader *>(it));
+          TypeError ex("map() argument " + std::to_string(i) + " must be a list or iterator", GetCurrentFileName(),
+                       GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+          throw ex;
+        }
+        it->slots.push_back(Slot::MakeIterator(srcIt));
+        GcUnref(reinterpret_cast<GcHeader *>(srcIt));
+      }
       resultSlot = Slot::MakeIterator(it);
       GcUnref(reinterpret_cast<GcHeader *>(it));
       break;
@@ -3263,11 +3263,14 @@ Slot VM::IntrLifecycle(size_t argsSize, size_t posCount, size_t kwPairCount, con
       int code = 0;
       if (argsSize == 1) {
         const auto &arg = CurrentStack()[CurrentStack().Size() - argsSize];
-        if (arg.Type() == SlotInt) {
-          code = static_cast<int>(arg.GetInt());
-        } else if (arg.Type() == SlotFloat) {
-          code = static_cast<int>(arg.GetFloat());
+        // SPEC: exit(code) takes an int. The old path silently accepted a
+        // float (1.9 -> 1) and turned bool/string arguments into exit code
+        // 0, which read as a clean exit.
+        if (arg.Type() != SlotInt) {
+          throw TypeError("exit() code must be an int, got: " + std::string(GetSlotTypeStr(arg)), GetCurrentFileName(),
+                          GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
         }
+        code = static_cast<int>(arg.GetInt());
       }
       SystemExit err("SystemExit", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       err.setExtAttr("code", ExceptionAttrValue::FromInt(code));
