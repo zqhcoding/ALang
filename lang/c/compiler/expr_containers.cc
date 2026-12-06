@@ -145,6 +145,48 @@ bool Compiler::CompileDict(ExprConstPtr expr) {
                        .colLen = dictColLen};
   AddInstruction(loadDict);
 
+  // Duplicate constant keys are rejected at compile time (a literal repeated
+  // in one dict display is almost always a bug; the runtime otherwise kept
+  // the last value silently). Only literal keys are comparable statically;
+  // non-constant keys (variables, expressions) keep the runtime last-wins
+  // semantics. Value identity is by parsed value, not spelling, so 0b1 and
+  // 1 collide while int 1 and str "1" do not.
+  auto constKeyIdentity = [&](ExprConstPtr key) -> std::string {
+    if (key == nullptr || key->type != ExprType_Literal) {
+      return "";
+    }
+    const auto &literal = key->expr.Literal;
+    const auto &text = *literal.value;
+    switch (literal.kind) {
+      case LiteralId_int:
+        return "int:" +
+               std::to_string(ParseIntLiteralOrDie(text, parser_->filename(), key->lineStart, key->columnStart, 1));
+      case LiteralId_float:
+        return "float:" +
+               std::to_string(ParseFloatLiteralOrDie(text, parser_->filename(), key->lineStart, key->columnStart, 1));
+      case LiteralId_bool:
+        return "bool:" + text;
+      case LiteralId_str:
+        return "str:" + text;
+      default:
+        return "";  // fstr and other kinds stay runtime-judged
+    }
+  };
+  std::unordered_map<std::string, ExprConstPtr> seenKeys;
+  for (size_t i = 0; i < dict.len; ++i) {
+    const std::string identity = constKeyIdentity(dict.keys[i]);
+    if (identity.empty()) {
+      continue;
+    }
+    auto [it, inserted] = seenKeys.emplace(identity, dict.keys[i]);
+    if (!inserted) {
+      frontend::RaiseFrontendFatal(
+        parser_->filename(), dict.keys[i]->lineStart, dict.keys[i]->columnStart,
+        dict.keys[i]->columnEnd > dict.keys[i]->columnStart ? dict.keys[i]->columnEnd - dict.keys[i]->columnStart : 1,
+        "duplicate key '" + *dict.keys[i]->expr.Literal.value + "' in dict literal; keep one entry per key");
+    }
+  }
+
   // Push all key-value pairs onto stack AFTER intrinsic
   // Order: key0, value0, key1, value1, ...
   for (size_t i = 0; i < dict.len; ++i) {
@@ -359,8 +401,15 @@ size_t Compiler::DeKwargsAndEmitArgs(const Code &targetCode, size_t thisSlotOffs
       size_t argIdx = pi + thisSlotOffset;
       if (argIdx < targetCode.argDefaults.size()) {
         const auto &def = targetCode.argDefaults[argIdx];
+        // Same accepted set as the runtime's HasArgDefault: scalars, the
+        // void literal, and container aggregates (fresh container per fill).
+        // Aggregate/void defaults used to fall through to the missing-
+        // argument error while the positional call path filled them fine.
         bool hasDef = (def.type == ConstType_int || def.type == ConstType_float || def.type == ConstType_bool ||
-                       ((def.type == ConstType_str || def.type == ConstType_fstr) && def.value.str != nullptr));
+                       ((def.type == ConstType_str || def.type == ConstType_fstr) && def.value.str != nullptr) ||
+                       def.type == ConstType_void ||
+                       ((def.type == ConstType_list || def.type == ConstType_set || def.type == ConstType_dict) &&
+                        def.agg != nullptr));
         if (hasDef) {
           size_t constIdx = constantPool(CurrentCodeIndex()).size();
           constantPool(CurrentCodeIndex()).emplace_back(def);

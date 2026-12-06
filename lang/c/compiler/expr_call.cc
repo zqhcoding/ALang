@@ -43,6 +43,24 @@
 namespace lang {
 namespace compiler {
 
+void Compiler::GuardKwCallFieldWidth(size_t posCount, size_t kwCount, int lineno, int colStart, int colLen) {
+  constexpr size_t kFieldLimit = static_cast<size_t>(1) << 20;
+  if (posCount >= kFieldLimit || kwCount >= kFieldLimit) {
+    frontend::RaiseFrontendFatal(parser_->filename(), lineno, colStart, colLen,
+                                 "call argument count exceeds the keyword-call encoding limit of " +
+                                   std::to_string(kFieldLimit - 1) + " per field");
+  }
+}
+
+void Compiler::GuardMethodNameIndex(ssize_t methodNameIndex, int lineno, int colStart) {
+  constexpr ssize_t kIndexLimit = static_cast<ssize_t>(1) << 24;
+  if (methodNameIndex >= kIndexLimit) {
+    frontend::RaiseFrontendFatal(parser_->filename(), lineno, colStart, 1,
+                                 "method-name constant index exceeds the call-method encoding limit of " +
+                                   std::to_string(kIndexLimit - 1) + "; split the module or reduce distinct names");
+  }
+}
+
 bool Compiler::CompileCall(ExprConstPtr expr) {
   CHECK_IF_NULL(expr);
   LOG_D << ToString(expr);
@@ -275,6 +293,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
           if (attrHasKw) {
             // Cross-module class instantiation with keyword args
             EmitKeywordArgs(attrPosArgs, attrKwPairs, lineno, funcNameExpr->columnStart, callColLen);
+            GuardKwCallFieldWidth(attrPosArgs.size(), attrKwPairs.size(), expr->lineStart, expr->columnStart, 1);
             ssize_t packedOffset =
               (static_cast<ssize_t>(attrPosArgs.size()) << 20) | static_cast<ssize_t>(attrKwPairs.size());
             InstCall newObjKw = {.inst = Inst_DoCallKw,
@@ -360,6 +379,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                     << " args";
             } else {
               EmitKeywordArgs(attrPosArgs, attrKwPairs, lineno, funcNameExpr->columnStart, callColLen);
+              GuardKwCallFieldWidth(attrPosArgs.size(), attrKwPairs.size(), expr->lineStart, expr->columnStart, 1);
               ssize_t packedOffset =
                 (static_cast<ssize_t>(attrPosArgs.size()) << 20) | static_cast<ssize_t>(attrKwPairs.size());
               InstCall call = {.inst = Inst_DoCallKw,
@@ -432,6 +452,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
             CallExprHandler(argsList.values[i]);
           }
           // Call method (method name from const pool, no LoadConst needed)
+          GuardMethodNameIndex(methodNameIndex, expr->lineStart, expr->columnStart);
           InstCall callMethod = {.inst = Inst_CallMethodImm,
                                  .offset = (static_cast<ssize_t>(argsList.len) << 24) | methodNameIndex,
                                  .lineno = expr->lineStart,
@@ -446,6 +467,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
           if (methodIter != codes_[classIdx].methodTable.end()) {
             size_t totalArgs = DeKwargsAndEmitArgs(methodIter->second, 1, attrPosArgs, attrKwPairs, funcName, lineno,
                                                    funcNameExpr->columnStart, callColLen);
+            GuardMethodNameIndex(methodNameIndex, expr->lineStart, expr->columnStart);
             InstCall callMethod = {.inst = Inst_CallMethodImm,
                                    .offset = (static_cast<ssize_t>(totalArgs) << 24) | methodNameIndex,
                                    .lineno = expr->lineStart,
@@ -462,6 +484,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                                        .colLen = callColLen};
             AddInstruction(loadMethodName);
             EmitKeywordArgs(attrPosArgs, attrKwPairs, lineno, funcNameExpr->columnStart, callColLen);
+            GuardKwCallFieldWidth(attrPosArgs.size(), attrKwPairs.size(), expr->lineStart, expr->columnStart, 1);
             ssize_t packedOffset =
               (static_cast<ssize_t>(attrPosArgs.size()) << 20) | static_cast<ssize_t>(attrKwPairs.size());
             InstCall callMethod = {.inst = Inst_CallMethodKw,
@@ -685,6 +708,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
         for (size_t i = 0; i < argsList.len; ++i) {
           CallExprHandler(argsList.values[i]);
         }
+        GuardMethodNameIndex(methodNameIndex, expr->lineStart, expr->columnStart);
         InstCall callMethod = {.inst = Inst_CallMethodImm,
                                .offset = (static_cast<ssize_t>(argsList.len) << 24) | methodNameIndex,
                                .lineno = expr->lineStart,
@@ -701,6 +725,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                                    .colLen = callColLen};
         AddInstruction(loadMethodName);
         EmitKeywordArgs(attrPosArgs, attrKwPairs, lineno, funcNameExpr->columnStart, callColLen);
+        GuardKwCallFieldWidth(attrPosArgs.size(), attrKwPairs.size(), expr->lineStart, expr->columnStart, 1);
         ssize_t packedOffset =
           (static_cast<ssize_t>(attrPosArgs.size()) << 20) | static_cast<ssize_t>(attrKwPairs.size());
         InstCall callMethod = {.inst = Inst_CallMethodKw,
@@ -764,6 +789,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
         CallExprHandler(argsList.values[i]);
       }
       // CallMethodImm instruction (stack: [object, args...], method name from const pool)
+      GuardMethodNameIndex(methodNameIndex, expr->lineStart, expr->columnStart);
       InstCall callMethod = {.inst = Inst_CallMethodImm,
                              .offset = (static_cast<ssize_t>(argsList.len) << 24) | methodNameIndex,
                              .lineno = expr->lineStart,
@@ -780,6 +806,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                                  .colLen = callColLen};
       AddInstruction(loadMethodName);
       EmitKeywordArgs(attrPosArgs, attrKwPairs, funcNameExpr->lineStart, funcNameExpr->columnStart, callColLen);
+      GuardKwCallFieldWidth(attrPosArgs.size(), attrKwPairs.size(), expr->lineStart, expr->columnStart, 1);
       ssize_t packedOffset =
         (static_cast<ssize_t>(attrPosArgs.size()) << 20) | static_cast<ssize_t>(attrKwPairs.size());
       InstCall callMethod = {.inst = Inst_CallMethodKw,
@@ -892,6 +919,9 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
         if (colLen < 1) {
           colLen = 1;
         }
+      }
+      if (hasKeywordArgs) {
+        GuardKwCallFieldWidth(positionalArgs.size(), keywordPairs.size(), expr->lineStart, colStart, colLen);
       }
       InstCall call = {.inst = Inst_CallIntrin,
                        .offset = hasKeywordArgs
@@ -1204,6 +1234,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
           }
         }
         EmitKeywordArgs(runPosArgs, runKwPairs, lineno, funcNameExpr->columnStart, kwCallColLen);
+        GuardKwCallFieldWidth(runPosArgs.size(), runKwPairs.size(), expr->lineStart, expr->columnStart, 1);
         ssize_t packedOffset =
           (static_cast<ssize_t>(runPosArgs.size()) << 20) | static_cast<ssize_t>(runKwPairs.size());
         InstCall newObjKw = {.inst = Inst_DoCallKw,
@@ -1661,6 +1692,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
       } else {
         // Has keyword args - use DoCallKw (dynamic target, cannot de-kwargs at compile time)
         EmitKeywordArgs(positionalArgs, keywordPairs, lineno, funcNameExpr->columnStart, callColLen);
+        GuardKwCallFieldWidth(positionalArgs.size(), keywordPairs.size(), expr->lineStart, expr->columnStart, 1);
         ssize_t packedOffset =
           (static_cast<ssize_t>(positionalArgs.size()) << 20) | static_cast<ssize_t>(keywordPairs.size());
         InstCall call = {.inst = Inst_DoCallKw,
@@ -1710,6 +1742,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
             for (size_t i = 0; i < argsList.len; ++i) {
               CallExprHandler(argsList.values[i]);
             }
+            GuardMethodNameIndex(methodNameIndex, expr->lineStart, expr->columnStart);
             InstCall callMethod = {.inst = Inst_CallMethodImm,
                                    .offset = (static_cast<ssize_t>(argsList.len) << 24) | methodNameIndex,
                                    .lineno = expr->lineStart,
@@ -1724,6 +1757,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
               // Known method - de-kwargs: reorder keyword args by parameter order
               size_t totalArgs = DeKwargsAndEmitArgs(methodIter->second, 1, positionalArgs, keywordPairs, funcName,
                                                      lineno, funcNameExpr->columnStart, callColLen);
+              GuardMethodNameIndex(methodNameIndex, expr->lineStart, expr->columnStart);
               InstCall callMethod = {.inst = Inst_CallMethodImm,
                                      .offset = (static_cast<ssize_t>(totalArgs) << 24) | methodNameIndex,
                                      .lineno = expr->lineStart,
@@ -1741,6 +1775,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                                          .colLen = callColLen};
               AddInstruction(loadMethodName);
               EmitKeywordArgs(positionalArgs, keywordPairs, lineno, funcNameExpr->columnStart, callColLen);
+              GuardKwCallFieldWidth(positionalArgs.size(), keywordPairs.size(), expr->lineStart, expr->columnStart, 1);
               ssize_t packedOffset =
                 (static_cast<ssize_t>(positionalArgs.size()) << 20) | static_cast<ssize_t>(keywordPairs.size());
               InstCall callMethod = {.inst = Inst_CallMethodKw,
@@ -1862,6 +1897,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
           AddInstruction(call);
         } else {
           EmitKeywordArgs(positionalArgs, keywordPairs, lineno, funcNameExpr->columnStart, callColLen);
+          GuardKwCallFieldWidth(positionalArgs.size(), keywordPairs.size(), expr->lineStart, expr->columnStart, 1);
           ssize_t packedOffset =
             (static_cast<ssize_t>(positionalArgs.size()) << 20) | static_cast<ssize_t>(keywordPairs.size());
           InstCall call = {.inst = Inst_DoCallKw,
@@ -1913,6 +1949,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
               << ")";
       } else {
         EmitKeywordArgs(positionalArgs, keywordPairs, lineno, funcNameExpr->columnStart, callColLen);
+        GuardKwCallFieldWidth(positionalArgs.size(), keywordPairs.size(), expr->lineStart, expr->columnStart, 1);
         ssize_t packedOffset =
           (static_cast<ssize_t>(positionalArgs.size()) << 20) | static_cast<ssize_t>(keywordPairs.size());
         InstCall call = {.inst = Inst_DoCallKw,
@@ -1993,6 +2030,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
         } else {
           // Has keyword args - use DoCallKw (dynamic target)
           EmitKeywordArgs(positionalArgs, keywordPairs, lineno, funcNameExpr->columnStart, callColLen);
+          GuardKwCallFieldWidth(positionalArgs.size(), keywordPairs.size(), expr->lineStart, expr->columnStart, 1);
           ssize_t packedOffset =
             (static_cast<ssize_t>(positionalArgs.size()) << 20) | static_cast<ssize_t>(keywordPairs.size());
           InstCall call = {.inst = Inst_DoCallKw,
@@ -2039,6 +2077,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
             for (size_t i = 0; i < argsList.len; ++i) {
               CallExprHandler(argsList.values[i]);
             }
+            GuardMethodNameIndex(methodNameIndex, expr->lineStart, expr->columnStart);
             InstCall callMethod = {.inst = Inst_CallMethodImm,
                                    .offset = (static_cast<ssize_t>(argsList.len) << 24) | methodNameIndex,
                                    .lineno = expr->lineStart,
@@ -2054,6 +2093,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                                        .colLen = callColLen};
             AddInstruction(loadMethodName);
             EmitKeywordArgs(positionalArgs, keywordPairs, lineno, funcNameExpr->columnStart, callColLen);
+            GuardKwCallFieldWidth(positionalArgs.size(), keywordPairs.size(), expr->lineStart, expr->columnStart, 1);
             ssize_t packedOffset =
               (static_cast<ssize_t>(positionalArgs.size()) << 20) | static_cast<ssize_t>(keywordPairs.size());
             InstCall callMethod = {.inst = Inst_CallMethodKw,
@@ -2084,6 +2124,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
 
       if (hasKeywordArgs) {
         EmitKeywordArgs(positionalArgs, keywordPairs, lineno, funcNameExpr->columnStart, callColLen);
+        GuardKwCallFieldWidth(positionalArgs.size(), keywordPairs.size(), expr->lineStart, expr->columnStart, 1);
         ssize_t packedOffset =
           (static_cast<ssize_t>(positionalArgs.size()) << 20) | static_cast<ssize_t>(keywordPairs.size());
         InstCall call = {.inst = Inst_DoCallKw,
@@ -2126,6 +2167,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
   }
   if (callableHasKw) {
     EmitKeywordArgs(callablePosArgs, callableKwPairs, expr->lineStart, expr->columnStart, callColLen);
+    GuardKwCallFieldWidth(callablePosArgs.size(), callableKwPairs.size(), expr->lineStart, expr->columnStart, 1);
     ssize_t packedOffset =
       (static_cast<ssize_t>(callablePosArgs.size()) << 20) | static_cast<ssize_t>(callableKwPairs.size());
     InstCall call = {.inst = Inst_DoCallKw,

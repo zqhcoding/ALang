@@ -265,7 +265,13 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
       }
     }
 
-    // Fused ImportModule: offset packs (constIdx << 20) | pairCount
+    // Fused ImportModule: offset packs (constIdx << 20) | pairCount. The
+    // pair count owns the low 20 bits; a larger count would spill into the
+    // module-name index, so the emitter rejects it at compile time.
+    if (initializerPairCount >= (static_cast<size_t>(1) << 20)) {
+      frontend::RaiseFrontendFatal(parser_->filename(), lineno, stmt->columnStart, importColLen,
+                                   "module initializer element count exceeds the import encoding limit");
+    }
     ssize_t packedOffset =
       (static_cast<ssize_t>(moduleNameConstIndex) << 20) | static_cast<ssize_t>(initializerPairCount);
     InstCall importModule = {.inst = Inst_ImportModule,

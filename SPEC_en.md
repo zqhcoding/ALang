@@ -494,7 +494,7 @@ function Empty() : void {
 }
 ```
 
-When the return annotation is not void, the type that is actually returned is checked at runtime, and a mismatch raises `TypeError`, for example `function Bar() : int` returning a string. The `: void` annotation does not check the return value today; it is only a marker.
+When the return annotation is not void, the type that is actually returned is checked at runtime, and a mismatch raises `TypeError`, for example `function Bar() : int` returning a string. The check matches the parameter-annotation strictness: numeric/bool/string/bytes compare by slot tag, and `list`/`set`/`dict` annotations match the actual container object (a class instance does not satisfy a container annotation, same as parameters). The `: void` annotation does not check the return value today; it is only a marker.
 
 The same list of legal annotation names applies to variable annotations and to return annotations:
 
@@ -5539,7 +5539,7 @@ d2 = {"a": 1, "b": 2, "c": 3}
 d3 = dict("x", 10, "y", 20)
 ```
 
-Dict keys keep their original type. Integers, floats, booleans, strings, `bytes`, class objects, and type objects all work as keys. Keys of different types are independent, so int 1 and string "1" are two different keys. A container type (list/dict/set) cannot be a key; using one raises `TypeError`.
+Dict keys keep their original type. Integers, floats, booleans, strings, `bytes`, class objects, and type objects all work as keys. Keys of different types are independent, so int 1 and string "1" are two different keys. A container type (list/dict/set) cannot be a key; using one raises `TypeError`. Duplicate constant keys inside one dict literal are a compile error (int/float/bool/str literal keys compare by value, so `0b1` and `1` collide). Non-constant keys (variables, expressions) get no static check and still keep the last-wins runtime semantics.
 
 Dicts preserve insertion order: entries are kept in the order they were first inserted. Iteration (`for k : d`, `keys()`/`values()`/`items()`) and `json.stringify` output both follow that order. Assigning to an existing key updates only the value and does not change the entry's position. A deleted key that is re-inserted goes to the end.
 
@@ -6017,6 +6017,8 @@ s = {1, 2, 3}
 
 
 ### 13.1 Module Imports
+
+Module top-level code cannot use `return` (compile error: `'return' is not allowed at module top level; wrap the code in a function and call it instead`). To end a stretch of top-level logic early, wrap it in a function and call it.
 
 #### 13.1.1 Basic Import
 

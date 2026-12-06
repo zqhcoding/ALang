@@ -60,6 +60,14 @@ void VM::InstLoadConst(ssize_t offset) {
     case ConstType_void:
       slot = Slot::Void();
       break;
+    case ConstType_list:
+    case ConstType_set:
+    case ConstType_dict:
+      // Container-aggregate pool constant (kw-call default fills emit these):
+      // build a FRESH container per load so mutable defaults never alias
+      // across calls, same contract as the runtime default-fill path.
+      slot = ConvertConstAggregate(cons);
+      break;
     case ConstType_bool:
       slot = Slot::Bool(cons.value.bool_);
       break;

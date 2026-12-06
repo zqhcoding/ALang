@@ -382,9 +382,29 @@ ssize_t Compiler::FindConstantIndex(const std::string &str, int kind) {
       switch (kind) {
         case ConstType_int: {
           try {
+            // Prefix-aware parse: base-0 strtoll stops at the 'b'/'o' radix
+            // letter, so 0b/0o literals never matched their pool entry and
+            // re-interned on every occurrence (value stayed correct, pool
+            // size grew). Strip the prefix and parse with the explicit base,
+            // mirroring ParseIntLiteralOrDie's prefix handling.
+            int base = 10;
+            std::string digits = str;
+            if (digits.size() >= 2 && digits[0] == '0') {
+              const char radixChar = digits[1];
+              if (radixChar == 'x' || radixChar == 'X') {
+                base = 16;
+                digits = digits.substr(2);
+              } else if (radixChar == 'o' || radixChar == 'O') {
+                base = 8;
+                digits = digits.substr(2);
+              } else if (radixChar == 'b' || radixChar == 'B') {
+                base = 2;
+                digits = digits.substr(2);
+              }
+            }
             size_t pos;
-            ssize_t val = ParseInt64Literal(str, 0, &pos);
-            return pos == str.size() && cons.value.int_ == val;
+            ssize_t val = ParseInt64Literal(digits, base, &pos);
+            return pos == digits.size() && cons.value.int_ == val;
           } catch (...) {
             return false;
           }

@@ -870,13 +870,17 @@ void VM::InstLoadLocalReturn(ssize_t offset) {
   }
 
   // Same contract as InstReturnVal's slow path: return-type annotations are
-  // checked and graphs are finalized before the frame goes away.
+  // checked (same strictness as the parameter path - containers by data
+  // pointer, not the bare slot tag) and graphs are finalized before the
+  // frame goes away.
   const auto &returnCode = codes_[E().frame_->code];
   if (!returnCode.returnType.empty()) {
-    SlotType expectedType = GetSlotTypeFromName(returnCode.returnType);
-    if (expectedType != SlotInvalid && expectedType != SlotVoid && ret.Type() != expectedType) {
+    compiler::TypeAnnotation returnAnn;
+    returnAnn.baseType = returnCode.returnType;
+    std::string got;
+    if (!ValidateElementValue(ret, returnAnn, &got)) {
       throw TypeError("return type mismatch, function '" + returnCode.name + "' expects '" + returnCode.returnType +
-                        "' but got '" + GetSlotTypeStr(ret) + "'.",
+                        "' but got '" + got + "'.",
                       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
   }
@@ -924,16 +928,19 @@ void VM::InstBinaryAddReturn(ssize_t offset) {
   }
 
   // Same contract as InstReturnVal's slow path: return-type annotations are
-  // checked, graphs are finalized and open upvalues are closed before the
-  // frame goes away (a closure captured this frame's slots - leaving them
-  // open points the upvalue at a popped frame).
+  // checked (same strictness as the parameter path - containers by data
+  // pointer, not the bare slot tag), graphs are finalized and open upvalues
+  // are closed before the frame goes away (a closure captured this frame's
+  // slots - leaving them open points the upvalue at a popped frame).
   const auto &returnCode = codes_[E().frame_->code];
   if (!returnCode.returnType.empty()) {
-    SlotType expectedType = GetSlotTypeFromName(returnCode.returnType);
+    compiler::TypeAnnotation returnAnn;
+    returnAnn.baseType = returnCode.returnType;
     Slot &retSlot = CurrentStack().Back();
-    if (expectedType != SlotInvalid && expectedType != SlotVoid && retSlot.Type() != expectedType) {
+    std::string got;
+    if (!ValidateElementValue(retSlot, returnAnn, &got)) {
       throw TypeError("return type mismatch, function '" + returnCode.name + "' expects '" + returnCode.returnType +
-                        "' but got '" + GetSlotTypeStr(retSlot) + "'.",
+                        "' but got '" + got + "'.",
                       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
   }

@@ -1104,6 +1104,20 @@ bool Compiler::CompileReturn(StmtConstPtr stmt) {
   if (stmt->type != StmtType_Return) {
     return false;
   }
+  // Module-level (top-level) code has no frame to return from: the runtime
+  // used to treat the non-fused path as a halt with no diagnostics, so the
+  // statement was rejected nowhere and silently ended the module. Compile
+  // time rejects it instead; a module that needs early exit restructures
+  // into a function.
+  if (CurrentCode().type == CodeModule) {
+    int moduleRetColLen = stmt->columnEnd - stmt->columnStart;
+    if (moduleRetColLen < 1) {
+      moduleRetColLen = 1;
+    }
+    frontend::RaiseFrontendFatal(parser_->filename(), stmt->lineStart, stmt->columnStart, moduleRetColLen,
+                                 "'return' is not allowed at module top level; wrap the code in a function and "
+                                 "call it instead");
+  }
   // Evaluate the return expression WHILE the enclosing try handlers are still
   // active so that exceptions thrown by a yielding native call (e.g.
   // 'return socket.dnsResolve(bad_host)' whose resume throws DnsError) are

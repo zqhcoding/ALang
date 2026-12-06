@@ -533,6 +533,14 @@ class Compiler {
   bool BuildConstDefaultTree(ExprConstPtr expr, Constant &out, std::string &err);
   bool CompileCall(ExprConstPtr expr);
   bool CompileKwPair(ExprConstPtr expr);
+  // Field-width guards for the packed call offsets. The keyword-call
+  // encodings pack (posCount << 20) | kwCount into one offset; a count that
+  // outgrows its 20-bit field spills into the neighbor and silently
+  // corrupts the call, so the emitter rejects it at compile time.
+  void GuardKwCallFieldWidth(size_t posCount, size_t kwCount, int lineno, int colStart, int colLen);
+  // The CallMethodImm encodings pack (argCount << 24) | methodNameIndex;
+  // same spill hazard for the 24-bit method-name constant index.
+  void GuardMethodNameIndex(ssize_t methodNameIndex, int lineno, int colStart);
   void EmitKeywordArgs(const std::vector<ExprConstPtr> &positionalArgs,
                        const std::vector<std::pair<std::string, ExprConstPtr>> &keywordPairs, int lineno, int colStart,
                        int colLen);

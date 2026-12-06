@@ -593,14 +593,94 @@ InferredType Compiler::InferTypeFromExpr(ExprConstPtr expr) {
       break;
     }
     case ExprType_Binary: {
+      const OpId op = expr->expr.Binary.op;
+      auto l = InferTypeFromExpr(expr->expr.Binary.left);
+      auto r = InferTypeFromExpr(expr->expr.Binary.right);
       // A string on either side of '+' makes the whole expression a string
       // (f-strings are lexed into "text" + fstr(expr) + ... concatenations).
-      // Non-string '+' (numeric add, list concat) stays Unknown.
-      if (expr->expr.Binary.op == OpId_Add) {
-        auto l = InferTypeFromExpr(expr->expr.Binary.left);
-        auto r = InferTypeFromExpr(expr->expr.Binary.right);
-        if (l.kind == InferredType::String || r.kind == InferredType::String) {
-          result.kind = InferredType::String;
+      if (op == OpId_Add && (l.kind == InferredType::String || r.kind == InferredType::String)) {
+        result.kind = InferredType::String;
+        break;
+      }
+      // List + list concatenates (list concat), independent of the element
+      // annotations.
+      if (op == OpId_Add && l.kind == InferredType::List && r.kind == InferredType::List) {
+        result.kind = InferredType::List;
+        break;
+      }
+      if (l.kind == InferredType::Unknown || r.kind == InferredType::Unknown) {
+        break;  // stay Unknown - the annotation check skips Unknown operands
+      }
+      const bool lNum = (l.kind == InferredType::Int || l.kind == InferredType::Float);
+      const bool rNum = (r.kind == InferredType::Float || r.kind == InferredType::Int);
+      const bool bothInt = (l.kind == InferredType::Int && r.kind == InferredType::Int);
+      switch (op) {
+        case OpId_Equal:
+        case OpId_NotEqual:
+        case OpId_GreaterThan:
+        case OpId_LessThan:
+        case OpId_GreaterEqual:
+        case OpId_LessEqual:
+        case OpId_LogicalOr:
+        case OpId_LogicalAnd:
+          result.kind = InferredType::Bool;
+          break;
+        case OpId_ShiftLeft:
+        case OpId_ShiftRight:
+        case OpId_BitwiseAnd:
+        case OpId_BitwiseOr:
+        case OpId_BitwiseXor:
+          if (bothInt) {
+            result.kind = InferredType::Int;
+          }
+          break;
+        case OpId_Add:
+        case OpId_Sub:
+        case OpId_Mul:
+          if (bothInt) {
+            result.kind = InferredType::Int;
+          } else if (lNum && rNum) {
+            result.kind = InferredType::Float;
+          }
+          break;
+        case OpId_Div:
+          // Division is always true division in ALang (int / int -> float,
+          // SPEC 4.1.4) - the result is a float for any numeric operand pair.
+          if (lNum && rNum) {
+            result.kind = InferredType::Float;
+          }
+          break;
+        case OpId_Mod:
+          if (bothInt) {
+            result.kind = InferredType::Int;
+          } else if (lNum && rNum) {
+            result.kind = InferredType::Float;
+          }
+          break;
+        default:
+          break;  // assignment ops and non-arithmetic shapes stay Unknown
+      }
+      break;
+    }
+    case ExprType_Unary: {
+      const OpId op = expr->expr.Unary.op;
+      auto inner = InferTypeFromExpr(expr->expr.Unary.operand);
+      if (op == OpId_LogicalNot) {
+        // not / ! always produces a bool regardless of operand type.
+        result.kind = InferredType::Bool;
+      } else if (op == OpId_Sub) {
+        // Unary minus: numeric operand keeps its numeric kind (-5 is an int,
+        // -5.0 a float) - previously Unknown, which skipped the annotation
+        // check for the literal `x : float = -5` form.
+        if (inner.kind == InferredType::Int || inner.kind == InferredType::Float) {
+          result.kind = inner.kind;
+        }
+      } else if (op == OpId_Tilde) {
+        // Bitwise-not is int-only; the list-reverse spelling keeps List.
+        if (inner.kind == InferredType::Int) {
+          result.kind = InferredType::Int;
+        } else if (inner.kind == InferredType::List) {
+          result.kind = InferredType::List;
         }
       }
       break;

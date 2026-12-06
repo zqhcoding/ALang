@@ -979,13 +979,22 @@ void VM::InstReturnVal(ssize_t offset) {
     }
     Slot slot = std::move(CurrentStack().Back());
 
-    // Check return type if function has type annotation
+    // Check return type if function has type annotation. Same strictness as
+    // the parameter path (ValidateElementValue): containers are matched by
+    // their data pointer, user classes by the class chain - the bare slot-tag
+    // compare let a class instance pass a `list`/`set`/`dict` annotation
+    // (both map to SlotObject) and skipped unknown base names entirely.
+    // Class names are not legal in return annotations today, so the class
+    // branch is unreachable, but sharing the validator keeps the two paths
+    // from drifting again. Return annotations carry no element parameters,
+    // so only the base kind is checked.
     if (!code().returnType.empty()) {
-      SlotType expectedType = GetSlotTypeFromName(code().returnType);
-      // void type annotation means "no type constraint" (like Any)
-      if (expectedType != SlotInvalid && expectedType != SlotVoid && slot.Type() != expectedType) {
+      TypeAnnotation returnAnn;
+      returnAnn.baseType = code().returnType;
+      std::string got;
+      if (!ValidateElementValue(slot, returnAnn, &got)) {
         throw TypeError("return type mismatch, function '" + code().name + "' expects '" + code().returnType +
-                          "' but got '" + GetSlotTypeStr(slot) + "'.",
+                          "' but got '" + got + "'.",
                         GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
     }

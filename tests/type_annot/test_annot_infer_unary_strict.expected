@@ -1,0 +1,2 @@
+// EXIT_CODE=1
+expected 'float' but inferred 'int'
