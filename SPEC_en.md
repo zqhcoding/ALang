@@ -15173,7 +15173,7 @@ With the gate on (`--permission`), side-effecting APIs map onto capability check
 
 Order of decision: first the unconditional denials (`--no-*`, one per capability kind, 13/13) and the deny lists (`--deny-*`), which nothing can undo, neither `-A` nor any grant; then `-A`, which grants everything not unconditionally denied; then the default deny, which the `--allow-*` grants lift one by one. `--deny-fs`/`--deny-net`/`--deny-env` apply in both directions; each direction-split flag affects its own side only, and the three legacy flags (`--allow-fs`/`--allow-net`/`--allow-env`) keep their both-directions grant semantics.
 
-Path-rule hard constraints: every path is symlink-resolved (weakly_canonical) before comparing against rules; deny rules always win over allow rules; directory prefixes match by path segment (`/data` does not match `/database`).
+Path-rule hard constraints: every path — both the operation path and the stored rule paths — has `~`/`~user` expanded before symlink resolution (weakly_canonical) and comparison; deny rules always win over allow rules; directory prefixes match by path segment (`/data` does not match `/database`).
 
 Host rules: `--allow-net=example.com` matches exactly; `.example.com` matches any subdomain; URL/host:port endpoints are stripped of scheme/path/port before comparison. `udpSendTo(handle, data, host, port)` judges the destination host in its third slot (not the bound handle in the first), so destination grants and deny rules govern UDP sends.
 
@@ -16218,7 +16218,7 @@ Data races:
 
 A native module is a dynamic library (`.so`) written in C/C++, loaded into ALang via `import`. Native modules can provide high-performance computation, system calls, networking, and similar capabilities.
 
-Native modules talk to the VM through the C API, version `LANG_MODULE_API_VERSION = 1` (`lang/api/lang_module.h`). The module entry is `AL_API int LangModuleInit(LangModuleApi *api)`, called by the VM after `dlopen`. The full API's function pointers (78) are grouped by purpose below. The grouping is only an overview; per-function details appear in this chapter's later sections:
+Native modules talk to the VM through the C API, version `LANG_MODULE_API_VERSION = 1` (`lang/api/lang_module.h`). The module entry is `AL_API int LangModuleInit(LangModuleApi *api)`, called by the VM after `dlopen`. The full API's function pointers (73) are grouped by purpose below. The grouping is only an overview; per-function details appear in this chapter's later sections:
 
 | Group | Functions | Purpose |
 |------|------|------|

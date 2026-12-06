@@ -1132,7 +1132,7 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
 | 414 | 低 | socket/http 对齐家族（端口/URL 边界/HEAD/重发/超时/头注入/静默丢参/资源上限） |
 | 415 | 低 | 内置函数对齐家族（eval 增长/format 截断/repr 失真/fstr unknown/chr 代理/input 边角/map arity） |
 | 416 | 低 | 编译器/注解对齐家族（返回注解浅查/推断不对称/kw 聚合默认/注解信任面/24 位索引/池去重/重复键/模块级 return） |
-| 417 | 低 | 文档/测试卫生（SPEC 计数与措辞/注释指向已删接口/probe 游离文件/测试错位/死名表/缺 .expected） |
+| 417 | 低 | resolved：文档/测试卫生家族已修复（SPEC ABI 计数 78→73 + 门控路径 tilde 语义补录、六处陈旧注释改现行接口、扫描清单字段名笔误、5 个游离探针删除、4 个 list 测试迁位、token 命名表缺逗号越界读修复、建议表死名清理、TryEnter 注释勘误；.expected 甄别已存在）；守卫 tests/ut/token_names/ + tests/ut/method_names/ 转绿，聚焦回归三轮全绿 |
 | 418 | 中 | open：GC stress 组合下 walk 产出元组在金丝雀普查中被判为单成员 island（消费后仍被登记持有）；串行与常规模式全部干净，从原生持有引用生命周期修复的验证中分离立案，该票的串行语义修复与功能守卫已落地 |
 | 419 | 低 | resolved：未观察故障的即时打印对无位置故障输出 "文件:0:0"，与 ReportError 的 line≤0 约定不一致；MarkUnobservedFault 即时打印复用该约定修复；守卫 tests/ut/unobserved_fault_format/ |
 | 420 | 高 | resolved：M:N 并行下 native 终结器内联执行引发锁序反转（VM 线程持全局锁取容器锁、worker 持容器锁取全局锁，互等至 watchdog abort，宿主长连接应用必现挂死）；并行锁启用时终结器改为排队到终结器 drain，在无锁安全点完成派发；守卫 tests/socket/test_socket_finalize_mn_parallel_store.al |

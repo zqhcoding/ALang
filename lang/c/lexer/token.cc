@@ -26,7 +26,7 @@ namespace lexer {
 const char *_tokensStr[] = {
 #include "token_type.list"
   "ContStr",
-  "InvalidStr"
+  "InvalidStr",
   "End",
 };
 #undef TOKEN

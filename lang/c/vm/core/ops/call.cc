@@ -1894,7 +1894,7 @@ void VM::InstCallMethod(ssize_t offset) {
 
       // If CoroBlock was called (yield), rewind PC so instruction is re-dispatched on resume
       // A concurrent off-thread CoroUnblock can win the WAITING->READY CAS between the
-      // ApiCoroBlock publication and this check, so state alone can read READY even though
+      // CoroBlockWithCleanup2 publication and this check, so state alone can read READY even though
       // the native call yielded. parkTeardown is armed before that publication and cleared
       // only at the slice-end teardown - it keeps this check true in that window.
       if (E().currentCoro_ != nullptr &&

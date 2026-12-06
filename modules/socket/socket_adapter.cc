@@ -1049,7 +1049,7 @@ LangSlot SocketTcpRecv(LangModuleApi *api, LangSlot *args, int argc) {
     ctx->timerHandle = api->AddEventLoopTimer(delayMs, OnSocketTimeout, ctx);
   }
 
-  // NOTE: CoroBlockWithCleanup (not plain CoroBlock) parks this recv: the
+  // NOTE: CoroBlockWithCleanup2 parks this recv: the
   // registration pins the frame for its whole park (fire-and-forget coros
   // parked in a recv are GC-safe) and lets tcpClose's context-keyed wake
   // find it. Ownership is two references - the conn object's __finalize
@@ -2020,7 +2020,7 @@ LangSlot SocketUdpRecvfrom(LangModuleApi *api, LangSlot *args, int argc) {
     ctx->timerHandle = api->AddEventLoopTimer(delayMs, OnSocketTimeout, ctx);
   }
 
-  // NOTE: CoroBlockWithCleanup (not plain CoroBlock) parks this recvfrom:
+  // NOTE: CoroBlockWithCleanup2 parks this recvfrom:
   // the registration pins the frame for its whole park and lets udpClose's
   // context-keyed wake find it (see the tcpRecv park path). Ownership is two
   // references - the handle container's __finalize (SocketUdpFinalize) drops

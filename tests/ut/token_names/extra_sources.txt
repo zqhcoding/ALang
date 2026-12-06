@@ -1,0 +1,5 @@
+lang/c/lexer/token.cc
+lang/c/lexer/literal.cc
+lang/c/lexer/keyword.cc
+lang/c/lexer/operator.cc
+lang/c/lexer/separator.cc

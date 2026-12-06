@@ -15313,7 +15313,7 @@ os.unsetEnv("MY_VAR")             # 删除环境变量
 
 判定顺序：先查无条件拒绝选项（`--no-*`，覆盖全部 13 个能力种类）与拒绝清单（`--deny-*`），命中即拒绝，`-A` 和任何授予都不能解除；其次看 `-A`，未被无条件拒绝时全部放行；门控开启后，未显式授予的操作一律默认拒绝，`--allow-*` 逐一放行。`--deny-fs`/`--deny-net`/`--deny-env` 对读写双向生效；fs/net/env 各自的方向拆分选项只影响本方向，旧三选项（`--allow-fs`/`--allow-net`/`--allow-env`）保持读写同时授予的语义。
 
-路径规则硬约束：所有路径先做符号链接解析（weakly_canonical）再与规则比较，deny 规则永远优先于 allow；目录前缀按路径段匹配（`/data` 不匹配 `/database`）。
+路径规则硬约束：所有路径（操作路径与存储的规则路径两侧）先展开 `~`/`~user`，再做符号链接解析（weakly_canonical）后比较，deny 规则永远优先于 allow；目录前缀按路径段匹配（`/data` 不匹配 `/database`）。
 
 主机规则：`--allow-net=example.com` 精确匹配，`.example.com` 后缀匹配任意子域；URL/host:port 形态的端点先剥离 scheme/path/port 再比较。`udpSendTo(handle, data, host, port)` 判定的资源是第三槽的目的 host（不是首槽的绑定句柄），因此目的 host 的授予与拒绝清单对 UDP 发送生效。
 
@@ -16350,7 +16350,7 @@ ALang VM 主线程是单线程的，字节码解释执行、JIT 编译、GC 收�
 
 原生模块是用 C/C++ 编写的动态链接库（`.so`），通过 `import` 语法加载到 ALang 中。原生模块可以提供高性能计算、系统调用、网络操作等能力。
 
-原生模块通过 C API 与 VM 交互，API 版本 `LANG_MODULE_API_VERSION = 1`（`lang/api/lang_module.h`）。模块入口为 `AL_API int LangModuleInit(LangModuleApi *api)`，在 `dlopen` 后由 VM 调用。完整 API 的函数指针（78 个）按功能分组列出如下。该分组只是功能概览，各函数的细节见本章后续小节：
+原生模块通过 C API 与 VM 交互，API 版本 `LANG_MODULE_API_VERSION = 1`（`lang/api/lang_module.h`）。模块入口为 `AL_API int LangModuleInit(LangModuleApi *api)`，在 `dlopen` 后由 VM 调用。完整 API 的函数指针（73 个）按功能分组列出如下。该分组只是功能概览，各函数的细节见本章后续小节：
 
 | 分组 | 函数 | 用途 |
 |------|------|------|

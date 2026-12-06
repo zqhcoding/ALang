@@ -273,8 +273,8 @@ while n < )AL";
 }
 
 // Probe 3: a pool exec driving a child coroutine to completion
-// (RunFunctionToCompletion - the module-API "run this function, blocking
-// natives allowed" entry). The pool thread must park while the coordinator
+// (VM::RunFunctionToCompletion - spawns a fresh child coroutine and runs it
+// to completion, blocking natives allowed). The pool thread must park while the coordinator
 // (single worker, via the external-submit mailbox) or the scheduler workers
 // (parallel) advance the child; before the rework the pool caller fell into
 // the coordinator's nested pump (readyQueue_ iteration, event-loop pumping)

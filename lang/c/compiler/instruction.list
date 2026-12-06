@@ -70,7 +70,7 @@ INSTRUCTION(CallMethodKw)  // Call method with keyword args. offset = (posCount 
 INSTRUCTION(ImportModule)  // Import and initialize module: offset packs (constIdx << 20) | pairCount
 INSTRUCTION(ImportNativeModule)  // Import native .so module: offset = initializer pair count
 INSTRUCTION(UnaryTilde)          // Do unary tilde operation (list reverse).
-INSTRUCTION(TryEnter)            // Push exception handler: offset packs (catchPc << 20) | catchVarIndex
+INSTRUCTION(TryEnter)            // Push exception handler: offset packs (catchPc << 32) | catchVarIndex
 INSTRUCTION(TryExit)             // Pop exception handler (normal flow exits try block)
 INSTRUCTION(Throw)               // Throw exception value from stack; offset=-1 for re-throw
 INSTRUCTION(DupTop)              // Duplicate top of stack

@@ -482,11 +482,11 @@ struct HeapFrame : public GcHeader {
   // frame's result slot does not carry them for raw typed throws (no value
   // slot), so the attrs must be persisted on the frame itself.
   std::unordered_map<std::string, ExceptionAttrValue> faultExtAttrs;
-  // Saved native function context for I/O resume. When the native function
-  // used CoroBlockWithCleanup, the raw void* is wrapped in a heap-allocated
-  // CoroNativeContextEntry (ctx + cleanup) so VM shutdown can dispatch the
-  // correct per-call cleanup. When the native function used plain CoroBlock,
-  // the raw void* is stored directly and is owned by the native module.
+  // Saved native function context for I/O resume. Native functions always
+  // park through CoroBlockWithCleanup/CoroBlockWithCleanup2, so the void*
+  // is wrapped in a heap-allocated CoroNativeContextEntry (ctx + cleanup)
+  // and VM shutdown can dispatch the correct per-call cleanup. The wrapper
+  // is owned by the VM; the cleanup callback itself is the native module's.
   // Atomics: wakers on different threads publish/consume the wait slot while
   // another worker may still be reading it (CoroUnblock read vs publish, and
   // the resuming slice's unwrap read vs a late wake's publish). The multi-field

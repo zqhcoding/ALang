@@ -1777,7 +1777,7 @@ static LangSlot ApiGetScriptOpts(LangModuleApi *api) {
 //
 // The memory-governance facade: the namespace is constructed by
 // EnsureNativeModuleLoaded's built-in branch and these functions bind through
-// the standard RegisterFunction machinery, so every call flows through
+// the standard RegisterFunctionN machinery, so every call flows through
 // CallNative's GcGuard and call-scope slot discipline exactly like a
 // dlopen'd module's. collect() registers the explicit round on the barrier
 // path (RequestExplicitCollect - registering inside the call's GcGuard is

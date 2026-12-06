@@ -1815,8 +1815,8 @@ class VM {
   // E().frameStack_ and cannot handle coroutine yields), this spawns a dedicated
   // HeapFrame coroutine and runs it via RunCoroUntilDone, so the function may
   // use async I/O (blocking natives like fs.readFile) that yields and resumes
-  // through the event loop. Made public for native module API
-  // (RunFunctionToCompletion).
+  // through the event loop. Made public for the internal exec/drive paths and
+  // the C++ test harness.
   Slot RunFunctionToCompletion(size_t codeIndex, Object *moduleObject, Upvalue **upvalues,
                                const std::vector<Slot> &callArgs);
 

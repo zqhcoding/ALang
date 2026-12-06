@@ -9,10 +9,10 @@
 
 ```bash
 $ al --capability-scan open_write.al
-{"needs":[{"capability":"fs.read","source":"fs.open"}]}    # 缺 fs.write
+{"capabilities":[{"capability":"fs.read","source":"fs.open"}]}    # 缺 fs.write
 
 $ al --capability-scan static.al
-{"needs":[{"capability":"net.connect","source":"http.staticFile"}]}   # 错报，漏 fs.read
+{"capabilities":[{"capability":"net.connect","source":"http.staticFile"}]}   # 错报，漏 fs.read
 ```
 
 ## 影响
