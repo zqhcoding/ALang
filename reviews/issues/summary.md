@@ -322,6 +322,7 @@
 
 | 111 | #109 回归（yieldParked 按轮排除 → main 连续 yield 时永久饿死 → 观察链楔死）改为**所有权规则**：readyQueue_ 持 1 引用，refcount==1（句柄已丢）照常轮转（fire-and-forget / 废弃回收），refcount>=2（句柄持有）冻结至观察驱动；kYieldParkFreezeMs 阀门 + 阻塞泵目标两类释放 | c094e749 | 全量套件 3 连跑（27 调度轮）零楔死全绿；8 victim × 4 模式 × 3 轮 96/96；**验收期新发现回归面 → #114 open**（冻结阀门释放 × 观察者驱动竞窗 → double-run abort，default ~12%，parent 0/30 对照） |
 | 112 | 自引用闭包（`name = function(){...uses name...}`）错误绑定模块符号：① CompileAssign 预绑定（全作用域链未绑定才登记局部，类属性/extern/const/先读跳过）② 调用路径 LEGB 修正（scope-chain 提升到模块 global 前）③ 直接读守卫（spec 6.7 先读后写编译错误存活） | ed49509 + affa2c65 | 三变体（NameError/静默错绑/定时器重武装）全修复；语义保持探针全过；test_class_barename_* ×6 + test_anonymous_func 全过；全量套件 3 轮全绿 |
+| 113 | GC | 高 | resolved（2026-09-30） | 取消停泊中的协程、所在帧消亡、共享实例闭包三者叠加导致堆损坏，GC 标记阶段段错误 | 2026-09-29 | tests/gc/test_gc_coro_cancel_frame_churn.al |
 
 - 同期 GC 批次（原编号 #108 与 fault-escape 单冲突，**改号 #113**）：堆损坏两排序危害（stats 走查 × SweepPhase 无锁摘链；ReleaseAll 子槽次序）+ slab 线程缓存单向囤积（RSS 随跨线程交接累积）修复（`3dc4f44b`+`59036c70`，判定工件 `3ef57319`）→ **审计方验收通过**（复现协议 8/8 干净，修复前 2/8 SIGSEGV；mem_suite RSS 噪声咨询项一并收敛）。详见 `tofix_issue_113_resolved.md`。
 - **验收期新开**：#114（#111 修复回归面，double-run abort）、#115（mn_chaos 单 worker+stress worker 组饥饿，**长期既有**——804e19fb 审计基线即 2/5，四代构建同量级，非批次引入）。#107（stress double-run）行为未变（守卫触发后固定该行为，进程不亡）。
@@ -365,6 +366,7 @@
 | 107 | 协程运行时（M:N 调度器/所有权） | 高 | **resolved**（2026-10-01 修复：入队握手集中化 EnqueueRunnable；3/3 复现 → 5/5 绿 + 守卫恢复 stress 模式） | stress 调度下 park-registry ping-pong 触发 double-run 守卫 SIGABRT | 2026-09-28 | tests/coroutine/test_co_park_registry_dedup.al（stress SKIP 门禁移除，3 模式全绿） |
 | 114 | 协程运行时（M:N 调度器/所有权） | 高 | **resolved**（2026-10-01 修复：与 #107 同根因；四模式 × 40 轮探针 0 命中） | yieldParked 冻结阀门释放 × 观察者驱动竞态 → double-run abort（default ~12%） | 2026-09-30 | tests/coroutine/test_co_yieldpark_wedge.al（原 wedge_repro 更名；复现驱动 probe_double_run_hunt 已随 2026-10-05 卫生批次移除，等价验证 = 守卫 ×3 模式轮） |
 | 115 | 协程运行时（单 worker 同步 × stress） | 中（反转后降级：测试不变量健全性，非运行时缺陷） | **resolved**（2026-10-02 审计方验收通过：反转论证严格复核成立——单 worker 单线程 ≠ 跨协程指令级顺序，微切片 RMW 丢更新属 Go 式合法语义，原「顺序语义损坏」定性作废；探针独立复跑 3×0/5） | 单 worker+stress 组合：mn_chaos worker 组计数冻结 | 2026-09-30 | tests/coroutine/test_co_mn_chaos.al（单发组合 env 见单据；复现驱动 probe_chaos_single_stress 已随 2026-10-05 卫生批次移除） |
+| 116 | 下游报告/结论 | — | resolved（2026-10-01） | FreeAccess 交接案复核：无现行缺陷，"冻结"均为测量伪影，SIGSEGV 属旧构建 GC（已修） | 2026-10-01 | tests/handover/atui_liveness、tests/pty/test_pty_liveness_key_response.al 等 |
 | 117 | 协程创建/编译器 | 低 | **resolved**（2026-10-01 修复：模块级函数 de-kwargs + 其余形态引导错误；SPEC §13.1 同步；2026-10-02 审计方审计发现静态解析未覆盖遮蔽/重绑定面 → 新立 #118） | `co` 调用不支持关键字实参（误导性报错） | 2026-10-01 | tests/coroutine/test_co_call_kwargs.al + test_co_call_kwargs_negative.al（3 模式全绿） |
 | 118 | 编译器×协程（#117 审计延伸） | 低-中 | **resolved**（2026-10-02 审计方验收通过：四守卫 3 模式全绿 + 假阳性探针 4/4 + 15+1 写入站点穷举核对；两观察项记录于验收节不阻塞。开发方修复：CompileCo kwargs 三道作用域拒绝（遮蔽/闭包捕获/重绑定——moduleFuncRebindNames_ 15 写入站点记录）+ SpawnCoroFromStack 缺参方向默认值填补/missing required argument（方法分支同族）；三枚 RED 守卫转绿 + 新增闭包守卫；SPEC §13.1 同步） | `co` kwargs 静态解析与运行期实际被调者分叉：参数/局部遮蔽同名模块函数时静默错绑（形态 A）、元数不同时误导性运行时错误（形态 B）、模块级重绑定后编译期以旧签名误拒而普通调用同程序通过（形态 C）；关联既有缺口 F-2——co spawn 缺参方向无元数检查（延迟报 uninit） | 2026-10-02 | tests/coroutine/test_co_kwargs_shadow_reject.al、test_co_kwargs_rebind_reject.al、test_co_spawn_missing_arg_reject.al（均已转绿）+ test_co_kwargs_closure_shadow_reject.al（新增，绿） |
 | 119 | 测试基建（tests/http 临时目录生命周期） | 低 | **resolved**（2026-10-02 审计方验收通过：scratch 计数 0→0、存量 52 清零、断言语义零改动；try/finally 全路径清理 `4c28433e`） | `test_server_tls.al` scratch 目录仅入口清理、无出口清理——断言失败/中止/超时被杀即泄漏 `.tmp_srv_tls_<pid>/`（含自签名密钥材料），实证 52 个 | 2026-10-02 | tests/http/test_server_tls.al（泄漏源本身；守卫断言零改动） |
@@ -445,6 +447,36 @@
 | 260 | jit/x86（下标/if-else trace 家族 x86 后端缺陷三合一：str 比较 sumZ=41/4000、dict 总和错值、if-else 形状录制 abort 零 IR——双 x86 工具链交叉，arm64 全绿） | 致命 | **resolved（2026-11-07 审计方验收：Ubuntu 主机 x86-64 三守卫在案 + 本机 arm64 守卫绿；Windows 主机终验按平台受限裁定以代码审阅验收）** | 默认 JIT 配置静默错值，字符串扫描/过滤类用户代码直接拿错数 | 2026-11-04 | tests/jit/test_str_subscript_trace.al 等（转绿）；issue_260 + tofix_issue_260 |
 | 261 | os/Windows（popen 命令串经 cmd /c 引号契约失守：带引号路径/--code/空格路径四测试全断；argv 数组 spawn 可靠） | 中高 | **resolved（2026-11-07 审计方验收：Windows 主机四脸转绿在案 + 本机 os/functions 76/76 ×3 零 POSIX 回归）** | Windows 上 popen 带引号即踩，跨平台应用静默失败 | 2026-11-04 | tests/functions/test_dup_kwarg_error_prefix.al 等（Windows 主机直跑转绿）；issue_261 + tofix_issue_261 |
 | 262 | app-kernel/os（App 内核上下文 spawn 子进程管道大帧 >~450B 应答后死亡：≤~410B 存活、裸 al 父进程同帧存活；今日批内二进制触发上午旧二进制不触发——第三方上报代立案） | 高 | **closed（2026-11-07，根因定位并修复：PushFrame 帧数组重分配后调用方栈重推导，`75624432`；单据状态行为准，台账行 2026-11-10 开发方批次同步）** | 内核 spawn 服务子进程在真实协议帧尺寸下不稳定死亡 | 2026-11-04 | 报告方 mock 证据链（request=473 got=473 → respond-done → exit）；issue_262 |
+| 263 | rt/Windows | 中 | open（2026-11-05） | 事件循环定时器粒度 ~15.6ms：≤15ms 的毫秒定时全部晚触发（1ms select 循环把墙钟时间放大 16 倍） | 2026-11-05 | 复现命令内嵌于 issue 单 |
+| 264 | rt/Windows | 中 | resolved（2026-11-24） | test_co_wait_chain_native_stack 单 worker 模式确定性访问违例（Windows 主机独有，基线版本同样失败） | 2026-11-05 | tests/coroutine/test_co_wait_chain_native_stack.al |
+| 265 | parser | 中 | resolved（2026-11-07） | dict 字面量键值冒号后换行导致解析状态错乱，报出远离现场的误导性 token 错误 | 2026-11-05 | tests/parser/test_dict_newline_after_colon.al |
+| 266 | 运行时 GC | 高 | resolved（2026-11-06） | FULL 模式 mark-sweep 在 key-member 环工作负载上确定性 SIGSEGV（RC 级联释放通道） | 2026-11-05 | tests/gc/mem_suite/src/mem_gc_cycle_key_member.al |
+| 267 | lsp/Windows | 中 | open（2026-11-05） | als 语言服务端在 Windows 从未构建且 stdio 管道无响应（WaitReadable/ReadMessage 路径未验证） | 2026-11-05 | 复现命令内嵌于 issue 单 |
+| 268 | vm/内存未回收驻留 | 中 | resolved（2026-11-25） | 容器大容量 churn（反复创建并丢弃对象）后少量字符串/元素对象 rc>0 却不可达：rc 与 cycle 双模式同样驻留，full 完整扫描后即回收（持有者位于全部被追踪的 GC 根之外） | 2026-11-06 | tests/gc/test_gc_vm_mechanics_rc.al |
+| 269 | native-module/http | 中 | resolved（2026-11-06） | 流式请求陈旧 staged 唤醒可跨 ctx 释放存活，地址复用时重放悬垂 resumeContext（下游 app 两次崩溃） | 2026-11-06 | tests/http/test_http_post_streaming_stale_wake_reuse.al |
+| 270 | lsp | 高 | resolved（2026-11-07） | didChange 后旧 parse 仍存活：Analyze 的移动赋值触发 ~Parser 清空 AST 池，连带释放新建 AST，索引遍历读到已释放内存（Linux 下 SIGSEGV） | 2026-11-05 | tests/lsp/test_lsp_formatter.al、tests/lsp/test_lsp_change_reparse_pool_lifetime.al |
+| 271 | socket/内存安全 | 高 | resolved（2026-11-07） | 关闭带活跃已接受连接的监听端时 UAF 崩溃 | 2026-11-02 | 复现命令内嵌于 issue 单 |
+| 272 | gc/弱引用 | 中 | resolved（2026-11-11） | 弱容器算子支持缺失：下标读写与 WeakSet 直接 for-in 被 TypeError 拒绝（SPEC §15.5 明文承诺与普通 dict/set 一致） | 2026-11-07 | tests/gc/test_gc_weak_container_operators.al |
+| 273 | 协程/契约 | 中 | resolved（2026-11-11） | waitGroup 计数与协程故障没有联动：故障协程不再执行 done()，无超时 wait() 永久挂死（由 watchdog 保底 abort） | 2026-11-07 | tests/coroutine/test_co_wg_fault_counter_pin.al |
+| 274 | tests/lsp | 低-中 | resolved（2026-11-11） | lsp_client 测试助手 Content-Length 按码点计数：多字节载荷帧错位，LSP 全套件零非 ASCII 覆盖（服务端多字节正确性未被套件验证） | 2026-11-07 | tests/lsp/lsp_client.al、tests/lsp/test_lsp_cjk_frame.al |
+| 275 | parser/类 | 中 | resolved（2026-11-11） | 类体属性空初始化器被静默接受：`class A { x = }` 编译通过且属性被静默丢弃（模块级同样写法会报错，类体不报） | 2026-11-07 | tests/class/test_class_attr_empty_initializer_reject.al |
+| 276 | 构建/ASAN | 中 | resolved（2026-11-07） | 原生模块 dlopen 晚装 ASAN interceptor，首个 logging 调用路径 SIGABRT | 2026-11-07 | tests/logging/test_asan_late_interceptor_native_dlopen.al |
+| 277 | modules/fs/Windows | 低 | resolved（2026-11-25） | 共享冲突（ERROR_SHARING_VIOLATION）被 errno 映射为 PermissionError，与真实权限错误不可区分 | 2026-11-08 | tests/fs/test_fs_sharing_violation_identity.al |
+| 278 | 编译器/表达式 | 高 | tofix（2026-11-10） | 括号三元表达式作为二元算术运算符的右操作数时编译产物错误 | 2026-11-10 | tests/operators/test_ternary_paren_operand.al |
+| 279 | modules/pty/Windows | 中 | open（2026-11-08） | conpty 下 wheel/scroll-region 类 pty e2e 间歇性失败 | 2026-11-08 | tests/e2e/e2e_list_wheel.al、tests/e2e/e2e_code_editor_wheel.al 等 |
+| 280 | 模块/pty | 高 | fixed（2026-11-10） | pty:write 在 VM 线程内联阻塞排空：子进程不读 stdin 时卡死 VM 线程（watchdog abort），并发 close 复用 fd 号可关到无关 pty | 2026-11-10 | tests/e2e/burst.al、tests/pty/test_pty_write_no_reader.al 等 |
+| 281 | gc/mem_suite | 中 | resolved（2026-11-13） | exception_churn 的抛出值在两种模式下都不回收：rc/FULL 双模式 live 集线性增长至 ~96 万对象，套件的 PASS 是判据在短 span 上的盲区 | 2026-11-11 | tests/gc/mem_suite/src/mem_exception_churn.al、tests/gc/mem_suite/mem_monitor.al |
+| 282 | vm/gc | 高 | resolved（2026-11-16） | native wait 结束撞上 in-flight GC round… | 2026-11-11 | tests/coroutine/test_co_safepoint_uvchurn.al |
+| 283 | stdlib/codec | 高 | resolved（2026-11-13） | codec.encode 在内嵌 U+0000 处截断（进参按 C-string 传递） | 2026-11-13 | tests/codec/test_codec_encode_nul.al |
+| 284 | vm/ops | 高 | resolved（2026-11-13） | 自引用重赋值 `x = x + y`（目标≡左操作数）对 bytes 抛 TypeError：InstArithAddLocal 缺少 bytes 分支 | 2026-11-13 | tests/SPEC/10_string/8_bytes/test_bytes_self_concat.al |
+| 285 | gc | 低 | resolved（2026-11-24） | 回收成环结构之后审计用的引用计数记录被扰动：collect 结束立刻调用 rcAudit 报 | 2026-11-14 | tests/gc/test_gc_forensics_cycle.al |
+| 286 | socket | 高 | resolved（2026-11-16） | 对端在服务端读取窗口内 reset 时 tcpRecvBytes 触发 malloc 双释放 abort（偶发 SIGBUS） | 2026-11-16 | tests/socket/test_recv_on_peer_reset.al |
+| 287 | pty/vm | 高 | resolved（2026-11-16） | 终端 pane 的关闭序列把 VM 卡死（wedge）：release 构建阻塞在等待子进程退出上，触发 SysMon abort；ASan 构建重放协程栈时报 BUS | 2026-11-16 | tests/pty/test_pty_close_inflight_read.al 等 |
+| 288 | build/asan | 中 | resolved（2026-11-20） | macOS ASan 构建存在双 sanitizer 运行时实例… | 2026-11-16 | tests/logging/test_basic_config.al 等 |
+| 289 | vm/gc | 高 | resolved（2026-11-16） | 弱容器包装对象提前释放：test_gc_weak_containers 在 ASan 构建确定性 use-after-poison（WeakWrapperDead 读已释放包装头） | 2026-11-16 | tests/gc/test_gc_weak_containers.al、tests/gc/test_gc_weak_container_operators.al 等 |
+| 290 | vm/gc | 中 | partial（2026-11-16） | gc.rcAudit 审计游走读 slab 封毒内存：ASan 构建下 test_gc_module_rc_audit / SPEC test_rc_audit 确定性 use-after-poison | 2026-11-16 | tests/gc/test_gc_module_rc_audit.al 等 |
+| 291 | tests/ut | 低 | resolved（2026-11-17） | resume_free UT 桩缺 SetAttr：68a33f5e 在 PtyRead 恢复路径新增 __readCtx 注销写点后，pty.read 错误恢复分支空函数指针调用 SEGV | 2026-11-16 | tests/ut/resume_free、tests/ut/resume_free/test_resume_free.cc |
+| 292 | gc/门禁 | 中 | resolved（2026-11-25） | GC Full-Forensics 轮 8 项测试 480s 超时不返回（只在 full+stress 组合下不收敛）… | 2026-11-17 | tests/gc/mem_suite/run.sh、tests/gc/test_gc_closure_container_churn.al 等 |
 ## 阶段 8 审计方审计与验收（2026-10-10）
 
 | 190 | VM/GC（boot 期 Intern use-after-poison：slab 毒 shadow 生命周期门控不对称 + mmap 陈旧 shadow 继承） | 高 | **resolved**（2026-11-11 审计方本机 ASan 全矩阵验收通过；状态头已对齐，2026-11-16 审计落账。原 2026-10-16 开发方修复记录：：①门控不对称（主导——`SealSharedSlot` carve 封毒无条件 vs pop 解除被 `MemDebugOn` 门控 → `AL_MEM_DEBUG=0` 时每个新 carve 页分配必崩，import Intern 风暴触发 → 确定性 boot 崩）；②`::mmap` 绕过拦截器继承陈旧毒 + carve 首槽直返无 unpoison（=1 交互面）。修复：SealSharedSlot/金丝雀读者补 MemDebugOn 门控 + AllocPage 整页 lift + carve 槽显式 unpoison；验证：单内复现表全绿、FA 启动 ×6、浸泡 ×2、聚焦三模式绿） | VM 构造期 StabilizeConstants→Intern→GcNew<GcString> 写入 f7 毒槽（import 程序必崩于 ASan 构建，AL_MEM_DEBUG=0/1 两种面） | 2026-10-16 | tests/module/（ASan 三模式即守卫）+ tests/cache/test_string_const_cache_uaf.al --double + 单内复现命令 |
@@ -489,6 +521,7 @@
 | 228 | vm/gc（CycleRound 缺 retired-buffer drain + ASan trap 页不归还 + cycle 门 mem_suite 判定标定） | 中 | **resolved（2026-11-07 审计方复核确认：cycle 门 mem_suite 关键三例 PASS，29/29）** | ASan 门禁页爆炸；呼吸被误判泄漏（换门批次 5 失败场景的标定半边） | 2026-10-29 | tests/gc/mem_suite/run.sh（cycle 门默认，AL_MEM_SUITE_FULL=1 退回 FULL A/B） |
 | 229 | 编译器/字节码缓存（编译期诊断不随缓存命中重放 + Windows 缓存键 mtime 粒度缺口：spec 6.7 警告缓存命中下静默消失） | 中 | **resolved（2026-10-30 审计方验收通过：修复 `66aee2a0`（rebase 前 `0263baa0`）——warning_pins fresh+cache 双跑全 PASS（修复前缓存命中零输出）+ Ubuntu 主机 gate4 套件内绿；重面 2（Windows 缓存键 mtime 粒度）随同批收口；原甄别：macOS fresh=警告/缓存命中=零输出；Windows 重写同路径后仍命中旧缓存，`--bytecode-cache=disable` 警告复归；warning_pins 主轮 PASS/单 worker 轮 FAIL）** | 警告钉无用例 Windows 恒红；fresh/cached 语义分叉 | 2026-10-29 | tests/functions/test_extern_warning_pins.al |
 | 237 | gc/mem_suite（fs_finalize 用例成本爆炸：macOS 39+ CPU 分钟不终止 vs 基线秒级，Windows 主机 6× 放大 716s，Ubuntu 主机 正常——平台分叉指向 finalize churn × 新 drain 路径成本放大） | 中高 | **resolved（2026-10-30 开发方复核：票据原观察不可复现——d6c5d56c..HEAD 的 lang//modules//构建系统零 diff、monitor 修复 4287e071 先于 d6c5d56c，同机同源三形态全秒级（cycle 直跑 3.3s / run.sh 精确复刻 4.1s PASS / AL_MEM_SUITE_FULL=1 3.0s live 平坦），原观察判为宿主态污染（同机并行重套件）或该检出树 stale 混合构建二进制；耐久修复=用例级预算落地：monitor `--budget`（到点 kill 子进程、FAIL_BUDGET 判定、stderr 尾行现场排查、--recompute 保持判定、JSON 记 budget_exceeded/budget_sec），run.sh release 240s/ASan 600s（AL_MEM_SUITE_BUDGET 可覆写），run.ps1 同步 `--budget`；验证=预算击穿形态（1s→FAIL_BUDGET rc=-1）、正常 PASS、release 全套 28/29（fs_finalize 秒级 PASS；deep_return_forest FAIL_LEAK 系基线即红的 #220 族增长面，stash A/B 坐实与本修复无关））** | 全量门禁时效失效（mem_suite 段 40 分钟+） | 2026-10-30 | tests/gc/mem_suite/src/mem_fs_finalize.al + run.sh |
+| 238 | vm/内存安全 | 高 | open（2026-10-31） | File 对象方法调用接收者被过早释放：readLine 走 ApiGetAttr 读已毒化 attrs（双平台 ASan 确定性） | 2026-10-31 | tests/fs/test_fileobj_behavior.al |
 
 注（2026-10-30 开发方修复落树待验收，`0263baa0`）：修面 1 重放语义——Compiler 记录警告（extern-global 创建/spec 6.7 + extern-after-local/spec 6.7.1 两站点）随内联发射入 `warnings_`；.alc 载荷尾部新增诊断段（filename/line/col/colLen/message，恒写计数），校验和覆盖；Load 仅在 codes 块后有余字节时读段——旧格式缓存（无段，校验和=deps+pool+codes）原样加载，kCacheVersion 保持 1，双向兼容。重放点三处：main.cc 主程序缓存命中、module_import.cc 编译器模块导入缓存命中、debug_trace.cc LoadAlcBytecode（VM .alc 漏斗，含 VM 模块缓存路径）；重放经 ReportWarning（AL_WARN_SUPPRESS 仍生效），standalone .alc（无源文件）不重放。面 2（Windows mtime 粒度）随面 1 消解：同内容重写+缓存命中在重放语义下可观测行为正确（警告在场），异内容重写由既有内容哈希拦住，无需改键。验证：票据探针 fresh/cached/抑制三态（警告在场/在场/静默）、模块缓存探针双跑一致、test_extern_warning_pins 增 case1b 重放钉（二跑=缓存命中须警告）+ 聚焦门禁 functions/module/class-cross/debug PASS、SPEC 警告钉双跑字节级一致。 |
 | 230 | 运行时 GC/FULL 门（sweep grace 期内未回收驻留：churn 下每轮 ~2400 个 graced 对象只标记不释放，轮末 live 等差爬升至退出） | 中 | **resolved（2026-10-30，`41acc497`：根因=keep 印记值 100(0x64) 位组合含 kPendingPinFlag——被印记数据结构的死亡 defer 撞去重早退、释放条目永不入队，延迟 pin 固定 rc=1 且裁定循环以 grace>=100 静默跳过每轮；修复=grace 计数器收窄 bit0..1 + keep 改专位 kSweepKeepFlag + 全部印记/清除保标志 + GcUnrefImpl 认领位无条件清除（轮末残留毒化 cycle 岛检查，#206 同族）；验证=FULL 门 FAIL_LEAK→PASS（live 42k→7.3k 平台对齐 cycle 门）、mem_suite 29/29、gc 44/44×3 轮）** | FULL 门 A/B 三场景红；AL_GC_FULL=1 长跑应用轮末 live 无界增长 | 2026-10-30 | tests/gc/mem_suite（AL_GC_FULL=1 单场景）；复现配方 inline 于 issue_230 |
@@ -849,6 +882,15 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
 | 331 | mn/Windows（修复批引入） | 中 | **tofix（2026-11-27，待审计方验收；Windows 实机守卫通过）** | Windows worker 栈实为 1MB——wait-chain 下限守卫死码，注释/提交说明与实现互斥 | 2026-11-25 | Windows wait-chain 守卫通过 |
 | 332 | stdlib/fs | **高** | **tofix（2026-11-27，待审计方验收）** | `removeTree` 对根部符号链接做 realpath 解引用后整树删除链接目标；`copyTree`/`rename` 同族解引用形态一并修正 | 2026-11-27 | tests/SPEC/16_stdlib_modules/7_fs/test_fs_removetree_symlink.al（已转绿）+ 同目录三个链接语义守卫 |
 | 333 | CLI/门控 | **高** | **tofix（2026-11-27，待审计方验收）** | `fs.open` 一律按 `fs.read` 检查：仅持读授权即可打开写模式句柄写任意可读路径，绕过 `fs.write` 与 `--max-fs-bytes` | 2026-11-27 | tests/SPEC/20_governance/3_capability_gates/test_capability_fs_open_write.al（已转绿） |
+| 334 | CLI/门控 | 高 | fixed（2026-11-27） | 门控路径规则不做 ~ 展开：授权可放大、拒绝清单可被 ~/ 拼写绕过 | 2026-11-27 | tests/SPEC/20_governance/3_capability_gates/test_capability_fs_tilde.al |
+| 335 | CLI/门控 | 高 | fixed（2026-11-27） | udpSendTo 门控判定首槽句柄：目的 host 的授予永不命中、deny 清单可被绕过 | 2026-11-27 | tests/SPEC/20_governance/3_capability_gates/test_capability_net_udp_destination.al |
+| 336 | http/门控 | 高 | fixed（2026-11-27） | http.staticFile 门控归类为 net.connect 且无根包含：门控下误拒、根内符号链接可服务根外文件 | 2026-11-27 | tests/SPEC/20_governance/3_capability_gates/test_capability_static_file.al |
+| 337 | fs | 中高 | fixed（2026-11-27） | fs.removeDir 解引用符号链接根：经链接 rmdir 目标目录，违反 SPEC"rmdir 不接受符号链接" | 2026-11-27 | tests/fs/test_fs_remove_dir_symlink.al |
+| 338 | CLI/扫描 | 中 | fixed（2026-11-27） | --capability-scan 把 fs.open 只报 fs.read（写模式漏报）、把 http.staticFile 报成 net.connect | 2026-11-27 | tests/SPEC/20_governance/10_capability_scan/test_capability_scan_open_static.al |
+| 339 | fs | 中 | fixed（2026-11-27） | fs.copyTree 跟随内部符号链接：可读到源树外内容、链接环路无防护、不拒绝 dst 在 src 内 | 2026-11-27 | tests/fs/test_fs_copy_tree_links.al |
+| 340 | fs/配额 | 中 | fixed（2026-11-27） | --max-fs-bytes 只覆盖三个写函数：句柄写入与 copy 族可绕过配额，且判定实现分裂在门控层 | 2026-11-27 | tests/fs/test_fs_quota_families.al、tests/safety/test_safety_quotas.al |
+| 341 | CLI/门控 | 中 | fixed（2026-11-27） | 信号门控忽略审计模式：--permission-audit 下普通信号与保护信号仍被拒绝 | 2026-11-27 | tests/safety/test_safety_signal_audit.al 等 |
+| 342 | fs | 中高 | fixed（2026-11-27） | fs.copyFile 同文件拷贝清空源文件："wb" 先于读取打开目标，自引用复制即数据丢失 | 2026-11-27 | tests/fs/test_fs_copy_file_edges.al |
 | 343 | stdlib/fs | 中 | **tofix（2026-11-30，待审计方验收）** | `fs.stat` 的 `mtime`/`ctime`/`atime` 只有整秒精度，规格承诺含小数的 Unix 秒——同一秒内的第二次写入得到相同时间戳，按毫秒比较的增量同步会漏检 | 2026-11-30 | tests/fs/test_fs_stat_mtime_fractional.al（已转绿） |
 
 **本轮验收与新立**：
@@ -1013,6 +1055,7 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
 - **状态**：一律 `tofix（读码发现，待探针复现与修复）`；修复阶段逐条探针，无法复现的转 resolved 并附证据。
 - **阶段映射**：P0 #344–#351（本次开发批提交缺陷 + 守卫强化）；P1 #352–#389；P3 #390–#398；P4 #399–#401；P2 #402–#411；P5 #412–#417。
 - **审计期间上游已解决**：#343/`ff4168ad`（fs.stat 小数秒，对应本次发现 L1）。
+- **台账补行（2026-12-06 全量对账补录）**：#418–#430 为 2026-11-30..12-03 期间立案（JIT/GC/socket/lsp/sysmon/coro 批次）但漏录本表，现按编号补入 #417 与 #431 之间；#113/#116/#238/#263–#292/#334–#342 同批补入各自邻段。
 
 | # | 风险 | 一句话 |
 |---|---|---|
@@ -1090,5 +1133,18 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
 | 415 | 低 | 内置函数对齐家族（eval 增长/format 截断/repr 失真/fstr unknown/chr 代理/input 边角/map arity） |
 | 416 | 低 | 编译器/注解对齐家族（返回注解浅查/推断不对称/kw 聚合默认/注解信任面/24 位索引/池去重/重复键/模块级 return） |
 | 417 | 低 | 文档/测试卫生（SPEC 计数与措辞/注释指向已删接口/probe 游离文件/测试错位/死名表/缺 .expected） |
+| 418 | 中 | open：GC stress 组合下 walk 产出元组在金丝雀普查中被判为单成员 island（消费后仍被登记持有）；串行与常规模式全部干净，从原生持有引用生命周期修复的验证中分离立案，该票的串行语义修复与功能守卫已落地 |
+| 419 | 低 | resolved：未观察故障的即时打印对无位置故障输出 "文件:0:0"，与 ReportError 的 line≤0 约定不一致；MarkUnobservedFault 即时打印复用该约定修复；守卫 tests/ut/unobserved_fault_format/ |
+| 420 | 高 | resolved：M:N 并行下 native 终结器内联执行引发锁序反转（VM 线程持全局锁取容器锁、worker 持容器锁取全局锁，互等至 watchdog abort，宿主长连接应用必现挂死）；并行锁启用时终结器改为排队到终结器 drain，在无锁安全点完成派发；守卫 tests/socket/test_socket_finalize_mn_parallel_store.al |
+| 421 | 中 | resolved：第二个 tcpListen 触发 `__finalize` 重复注册抛错（RegisterListenerContainer 假设幂等，ABI 实际拒绝重复，fire-and-forget 多监听场景不可用）；注册收口到首次建 registry 时；守卫 tests/socket/test_handle_container_semantics.al |
+| 422 | 高 | resolved：编译调用路径的裸 slot 结果带 kTagObject 标签流入对象指针消费点（解引用 0xFFF1 前缀垃圾地址，字段实测确定性 SIGSEGV）；对象指针操作数在装载点统一剥 tag；守卫 tests/jit/test_jit_method_object_return_tag.al |
+| 423 | 中 | open：宿主应用 SIGBUS 于 GcNew<Object>，slab freelist 疑似被踩（单次观测、低频；崩点是读者不是写入者，真实破坏源未知）；诊断证据与 soak 计划内嵌票据，需宿主长跑复测 |
+| 424 | 中 | resolved：x86_64 后端未同步 #422 的原始引用掩码（回退调用结果作为接收者/属性对象直接解引用，Linux/Windows x86_64 宿主链式调用落 0xFFF1 前缀地址 SIGSEGV）；五个原始引用消费位点统一经 StageObjectArg 装载并剥 kPtrMask；守卫同 #422，x86 实机 jit 类别回归 |
+| 425 | 高 | resolved：x86_64 构造 pin 释放调用游离于全量寄存器保存纪律之外，摧毁活跃 IR 值（跟踪构造对象的内联方法读取结果被 helper 内部残留寄存器值替换，静默错误结果无崩溃）；pin 释放纳入全量寄存器保存纪律（9 push/pop + 保护区实参设置）；守卫 tests/jit/test_jit_inline_arith_ctor.al，arm64 后端不受影响 |
+| 426 | 低 | open：JIT 覆盖缺口三处（全 int 列表下标/非 this 接收者属性 store/LoadAttr class 翻转重定向）；无正确性问题——不可记录形态一律回退解释器语义正确，仅覆盖率受限 |
+| 427 | 高 | resolved：void 赋值后声明属性读取穿到 attrs hash 陈旧快照（inline cache 不缓存 void 槽，跨事件读取到历史状态且陈旧对象可继续参与读写）；全部读取面统一为"声明属性的权威值在 flat 槽，void 是合法属性值"，守卫测试全轮转绿 |
+| 428 | 中 | resolved：看门狗 quiescent 检查误杀 native 阻塞协程（合法长驻进程——http 服务器等——无 AL_VM_WATCHDOG=off 保护时空闲 30 秒被以"挂死"名义 abort）；修复提交随本票落库 |
+| 429 | 中 | resolved：悬空成员访问的硬错误破坏 lsp 补全（用户正在输入 `this.`、`obj.` 的文档是编辑常态，解析硬错误恢复丢弃整条语句，包围 class/function 的行区间塌缩，成员补全退化为全局列表）；修复提交随本票落库 |
+| 430 | 高 | resolved：burst spawn 4 个 sleep 协程的"唤醒丢失"定性为守卫侧非原子计数器竞态（运行时唤醒零丢失；COROTRACE 全链路证据 + 无竞态对照实验） |
 | 431 | 高 | 类继承跨模块反射损坏：继承方法 hasattr 恒 false，entry 脚本子类调用继承方法直接 AttributeError（编译器 stmt_class.cc 跨模块基类块只并入属性、显式跳过方法名，同模块块两者并入；下游覆盖式弹层能力探测失效） |
 | 432 | 中 | tofix：类方法默认参数已统一常量默认值解析，等待回归验收；原问题为拒绝 void 字面量（`method parameter default must be a literal`），与规范"默认参数值"允许 void 的表格矛盾；模块函数同形合法，方法走更窄的标量路径。回归补遗：统一提交一度使顶层标量默认值（`= 1`/`= ""` 等）落入"非常量表达式"拒绝分支（全量重建 stdlib/logging.al 编译失败暴露），已在常量默认值树构建器补充标量字面量分支修复，八种默认值形态最小复现 + 全量构建 + 聚焦回归（唯一失败为另案 RED 守卫）通过 |
