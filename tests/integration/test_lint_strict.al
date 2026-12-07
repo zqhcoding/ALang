@@ -10,7 +10,9 @@ import path
 alBin = cli_run_util.SysExec()
 dir = cli_run_util.EntryDir()
 # The als binary sits next to al (bin/al -> bin/als); swap the basename only.
-alsBin = path.dirName(alBin) + "/" + path.baseName(alBin).replace("al", "als", 1)
+# str.replace is strictly two-argument (no count parameter), and the basename
+# carries exactly one "al" occurrence in both spellings ("al", "al.exe").
+alsBin = path.dirName(alBin) + "/" + path.baseName(alBin).replace("al", "als")
 
 lintFile = dir + "/lint_strict_fixture.al"
 fs.writeFile(lintFile, "import fs\nimport os\n\ndef snake_fn(a) {\n  return a\n}\n\ndef snake_fn(b) {\n  return b\n}\n\nprint(snake_fn(1))\n")
