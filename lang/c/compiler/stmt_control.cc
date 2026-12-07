@@ -399,6 +399,17 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
     AddInstruction(storeIter);
   }
 
+  // Module-scope element binding over an intrinsic name (e.g. 'for id : ...')
+  // shadows the builtin from here on: body reads resolve to the element slot
+  // instead of the LoadIntrin fast path, and the binding keeps the last
+  // element value after the loop, matching a module-level assignment of the
+  // same name. Registered only after the iterator expression compiles so a
+  // self-referencing iterator (e.g. 'for sum : sum(xs)') still snapshots the
+  // builtin call form before the first element store lands in the slot.
+  if (CurrentCode().type == CodeModule && elemIndex >= 0 && elemIndex < intrinsicSize_) {
+    moduleScopeShadowedIntrinsics_.insert(elemIndex);
+  }
+
   // Emit the iterator value for condition/element-load: hidden local when the
   // iterator was materialized into a temp, otherwise the original expression.
   auto EmitIteratorLoad = [&]() {
@@ -782,6 +793,14 @@ bool Compiler::CompileForRangeSingle(StmtConstPtr stmt, ExprConstPtr rangeArg, c
                            .colStart = element->columnStart,
                            .colLen = forColLen};
     AddInstruction(storeBound);
+  }
+
+  // Same module-scope intrinsic shadow registration as the generic path,
+  // placed after the bound expression compiles: the pre-loop bound read (the
+  // 'len' in 'for len : range(len(xs))') must still reach the builtin, while
+  // body reads resolve to the element slot.
+  if (CurrentCode().type == CodeModule && elemIndex >= 0 && elemIndex < intrinsicSize_) {
+    moduleScopeShadowedIntrinsics_.insert(elemIndex);
   }
 
   // Runtime int guard. The counter loop assumes an int bound: a float bound

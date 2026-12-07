@@ -40,4 +40,13 @@ function SlashAfterLoop() {
 _r = SlashAfterLoop()
 assert(_r[0] == "a.al", "in-loop element must shadow module namespace")
 assert(_r[1] == "/x/y", "module namespace must be restored after loop")
+# An element named like a built-in shadows the intrinsic from the loop on
+# (module-level binding rule), and the iterator expression still evaluates
+# against the pre-loop binding: `sorted` below first calls the built-in.
+sortedSeen = []
+for sorted : sorted([3, 1, 2]) {
+  sortedSeen.append(sorted)
+}
+assert(sortedSeen[0] == 1 && sortedSeen[1] == 2 && sortedSeen[2] == 3, "in-loop element must shadow the builtin")
+assert(sorted == 3, "element binding must keep last iterated value")
 <: "PASS: for-in loop\n"

@@ -39,4 +39,17 @@ function GetFmt() {
 }
 assert(GetFmt() == "user-string", "module var shadows intrinsic in fn scope")
 
+# A module-level for-in element named like a built-in shadows the intrinsic
+# the same way an assignment does: in-loop reads see the element, the binding
+# keeps the last iterated value after the loop, and a later assignment
+# rebinds the same name.
+idSeen = []
+for id : ["open", "save"] {
+  idSeen.append(id)
+}
+assert(idSeen[0] == "open" && idSeen[1] == "save", "loop element shadows builtin intrinsic")
+assert(id == "save", "element binding keeps last iterated value")
+id = "rebound"
+assert(id == "rebound", "assignment rebinds the loop-bound name")
+
 <: "PASS: builtin shadowing vs class method\n"
