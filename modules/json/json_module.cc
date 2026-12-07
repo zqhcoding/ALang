@@ -11,23 +11,23 @@ AL_API int LangModuleInit(LangModuleApi *api) {
   //   parse(text, jsonc=true), stringify(value, indent=void, sortKeys=false)
   {
     static const char *parseNames[] = {"text", "jsonc"};
-    api->RegisterFunctionN(api, "parse", JsonParse, 2, parseNames);
+    api->RegisterFunction(api, "parse", JsonParse, 2, parseNames);
     static const char *stringifyNames[] = {"value", "indent", "sortKeys"};
-    api->RegisterFunctionN(api, "stringify", JsonStringify, 3, stringifyNames);
-    api->RegisterFunctionN(api, "dumps", JsonDumps, 3, stringifyNames);
-    api->RegisterFunctionN(api, "loads", JsonLoads, 2, parseNames);
+    api->RegisterFunction(api, "stringify", JsonStringify, 3, stringifyNames);
+    api->RegisterFunction(api, "dumps", JsonDumps, 3, stringifyNames);
+    api->RegisterFunction(api, "loads", JsonLoads, 2, parseNames);
   }
 
   // Text-level JSONC edit API (comment/format preserving saves).
   {
     static const char *scanNames[] = {"text"};
-    api->RegisterFunctionN(api, "scan", JsonScan, 1, scanNames);
+    api->RegisterFunction(api, "scan", JsonScan, 1, scanNames);
     static const char *locateNames[] = {"text", "path"};
-    api->RegisterFunctionN(api, "locate", JsonLocate, 2, locateNames);
+    api->RegisterFunction(api, "locate", JsonLocate, 2, locateNames);
     static const char *editNames[] = {"text", "edits"};
-    api->RegisterFunctionN(api, "edit", JsonEdit, 2, editNames);
+    api->RegisterFunction(api, "edit", JsonEdit, 2, editNames);
     static const char *modifyNames[] = {"text", "ops"};
-    api->RegisterFunctionN(api, "modify", JsonModify, 2, modifyNames);
+    api->RegisterFunction(api, "modify", JsonModify, 2, modifyNames);
   }
 
   return 0;

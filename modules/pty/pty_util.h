@@ -121,7 +121,7 @@ static inline std::string PtyGetPendingBytes(LangModuleApi *api, void *obj) {
 }
 
 static inline void PtySetPendingBytes(LangModuleApi *api, void *obj, const std::string &data) {
-  api->SetAttr(api, obj, "__pendingBytes", api->MakeBytes(api, data.data(), data.size()));
+  api->SetAttr(api, obj, "__pendingBytes", api->MakeBytes(data.data(), data.size()));
 }
 
 // String-form read result: prepend the pending carry-over, enforce the
@@ -135,12 +135,12 @@ static inline LangSlot PtyMakeReadString(LangModuleApi *api, void *obj, const ch
   buf.append(data != nullptr ? data : "", len);
   if (buf.find('\0') != std::string::npos) {
     api->ThrowTypedError(api, "ValueError", "pty.read: output contains NUL bytes (use readBytes)");
-    return api->MakeString("");
+    return api->MakeString("", 0);
   }
   std::string residual;
   std::string clean = PtyLenientUtf8Decode(buf, residual);
   PtySetPendingBytes(api, obj, residual);
-  return api->MakeString(clean.c_str());
+  return api->MakeString(clean.data(), clean.size());
 }
 
 // Bytes-form read result: the pending carry-over belongs to the byte
@@ -150,7 +150,7 @@ static inline LangSlot PtyMakeReadBytes(LangModuleApi *api, void *obj, const cha
   std::string buf = PtyGetPendingBytes(api, obj);
   buf.append(data != nullptr ? data : "", len);
   PtySetPendingBytes(api, obj, "");
-  return api->MakeBytes(api, buf.data(), buf.size());
+  return api->MakeBytes(buf.data(), buf.size());
 }
 
 #endif  // __PTY_UTIL_H__

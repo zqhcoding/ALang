@@ -754,7 +754,7 @@ LangSlot SigWaitSignal(LangModuleApi *api, LangSlot *args, int argc) {
   // repost churn burning a core). Tear the registration down and let the
   // refusal propagate.
   try {
-    api->CoroBlockWithCleanup2(api, w, WaiterCleanup, WaiterCleanup);
+    api->CoroBlockWithAbandon(api, w, WaiterCleanup, WaiterCleanup);
   } catch (...) {
     RemoveAndFreeWaiter(w);
     throw;
@@ -780,7 +780,7 @@ LangSlot SigNumber(LangModuleApi *api, LangSlot *args, int argc) {
 LangSlot SigNames(LangModuleApi *api, LangSlot *args, int argc) {
   LangSlot list = api->MakeList(api);
   for (const std::string &name : WaitableSignalNames()) {
-    LangSlot elem = api->MakeString(name.c_str());
+    LangSlot elem = api->MakeString(name.data(), name.size());
     api->ListAppend(api, &list, elem);
   }
   return list;
@@ -795,11 +795,11 @@ AL_API int LangModuleInit(LangModuleApi *api) {
     return -1;
   }
 
-  api->RegisterFunctionN(api, "enableSignals", alsignal::SigEnableSignals, -1, nullptr);
-  api->RegisterFunctionN(api, "disableSignals", alsignal::SigDisableSignals, -1, nullptr);
-  api->RegisterFunctionN(api, "waitSignal", alsignal::SigWaitSignal, -1, nullptr);
-  api->RegisterFunctionN(api, "number", alsignal::SigNumber, -1, nullptr);
-  api->RegisterFunctionN(api, "names", alsignal::SigNames, 0, nullptr);
+  api->RegisterFunction(api, "enableSignals", alsignal::SigEnableSignals, -1, nullptr);
+  api->RegisterFunction(api, "disableSignals", alsignal::SigDisableSignals, -1, nullptr);
+  api->RegisterFunction(api, "waitSignal", alsignal::SigWaitSignal, -1, nullptr);
+  api->RegisterFunction(api, "number", alsignal::SigNumber, -1, nullptr);
+  api->RegisterFunction(api, "names", alsignal::SigNames, 0, nullptr);
 
   return 0;
 }

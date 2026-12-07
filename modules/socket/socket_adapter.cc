@@ -21,6 +21,9 @@ typedef int socklen_t;
 #else
 #include <arpa/inet.h>
 #include <unistd.h>
+
+// NUL-terminated literal or buffer to a length-carried string slot.
+static LangSlot MkStr(LangModuleApi *api, const char *s) { return api->MakeString(s, strlen(s)); }
 #define SOCK_READ(fd, buf, len) read(fd, buf, len)
 // Linux has no SO_NOSIGPIPE; MSG_NOSIGNAL on each send is the per-call
 // equivalent (a write after an RST would otherwise raise SIGPIPE and kill
@@ -225,7 +228,7 @@ static LangSlot SocketListenersFinalize(LangModuleApi *api, LangSlot *args, int 
 
 // Root a listener container in the module namespace and register the shutdown
 // sweep finalizer on the namespace object. The sweep attr's presence gates the
-// registration: RegisterObjectMethodN rejects a duplicate __finalize instead
+// registration: RegisterObjectMethod rejects a duplicate __finalize instead
 // of upserting, so the first listener's registry creation is the one chance
 // to register the sweep.
 static void RegisterListenerContainer(LangModuleApi *api, LangSlot container) {
@@ -233,7 +236,7 @@ static void RegisterListenerContainer(LangModuleApi *api, LangSlot container) {
   if (reg.type != LANG_SLOT_OBJECT) {
     reg = api->MakeList(api);
     api->SetAttr(api, api->namespaceObj, kListenerRegistryKey, reg);
-    api->RegisterObjectMethodN(api, api->namespaceObj, "__finalize", SocketListenersFinalize, 0, nullptr);
+    api->RegisterObjectMethod(api, api->namespaceObj, "__finalize", SocketListenersFinalize, 0, nullptr);
   }
   api->ListAppend(api, &reg, container);
 }
@@ -299,7 +302,7 @@ static void ThrowSocketCtxError(LangModuleApi *api, SocketContext *ctx) {
   int err = ctx->connectError;
   int soErr = ctx->firstErrcode;
   const char *peerHost = ctx->peerHost != nullptr ? ctx->peerHost : "";
-  LangSlot peerHostVal = api->MakeString(peerHost);
+  LangSlot peerHostVal = MkStr(api, peerHost);
   LangSlot peerPortVal = api->MakeInt(ctx->resultPort);
   LangSlot timeoutVal = api->MakeFloat(ctx->timeoutSec);
   // Copy error info out first, then drop the owner reference. cancelled=1
@@ -509,7 +512,7 @@ LangSlot SocketTcpConnect(LangModuleApi *api, LangSlot *args, int argc) {
     // Success: return connection dict
     LangSlot connObj = api->MakeDict(api);
     api->SetAttr(api, connObj.value.objVal, kCtxKey, api->MakePtr(ctx));
-    api->RegisterObjectMethodN(api, connObj.value.objVal, "__finalize", SocketTcpFinalize, 0, nullptr);
+    api->RegisterObjectMethod(api, connObj.value.objVal, "__finalize", SocketTcpFinalize, 0, nullptr);
     return connObj;
   }
 
@@ -561,7 +564,7 @@ LangSlot SocketTcpConnect(LangModuleApi *api, LangSlot *args, int argc) {
     ctx->timerHandle = api->AddEventLoopTimer(delayMs, OnSocketTimeout, ctx);
   }
 
-  api->CoroBlockWithCleanup2(api, ctx, SocketCoroContextCleanup, SocketCoroContextCleanup);
+  api->CoroBlockWithAbandon(api, ctx, SocketCoroContextCleanup, SocketCoroContextCleanup);
   return api->MakeVoid();
 }
 
@@ -972,7 +975,7 @@ LangSlot SocketTcpRecv(LangModuleApi *api, LangSlot *args, int argc) {
       }
     }
     if (resultStr != nullptr) {
-      LangSlot result = api->MakeString(resultStr);
+      LangSlot result = MkStr(api, resultStr);
       free((void *)resultStr);
       return result;
     }
@@ -1000,7 +1003,7 @@ LangSlot SocketTcpRecv(LangModuleApi *api, LangSlot *args, int argc) {
 
   ctx = static_cast<SocketContext *>(ctxSlot.value.ptrVal);
   if (ctx == nullptr || ctx->handle == nullptr) {
-    return api->MakeString("");
+    return api->MakeString("", 0);
   }
   if (ctx->kind != 0) {
     // A listener or UDP handle carries a context too; recv needs a
@@ -1064,7 +1067,7 @@ LangSlot SocketTcpRecv(LangModuleApi *api, LangSlot *args, int argc) {
     ctx->timerHandle = api->AddEventLoopTimer(delayMs, OnSocketTimeout, ctx);
   }
 
-  // NOTE: CoroBlockWithCleanup2 parks this recv: the
+  // NOTE: CoroBlockWithAbandon parks this recv: the
   // registration pins the frame for its whole park (fire-and-forget coros
   // parked in a recv are GC-safe) and lets tcpClose's context-keyed wake
   // find it. Ownership is two references - the conn object's __finalize
@@ -1074,7 +1077,7 @@ LangSlot SocketTcpRecv(LangModuleApi *api, LangSlot *args, int argc) {
   // release the park reference here because no resume will ever come.
   int blocked;
   try {
-    blocked = api->CoroBlockWithCleanup2(api, ctx, SocketRecvParkCleanup, SocketRecvParkCleanup);
+    blocked = api->CoroBlockWithAbandon(api, ctx, SocketRecvParkCleanup, SocketRecvParkCleanup);
   } catch (...) {
     SocketContextRelease(ctx);
     throw;
@@ -1147,7 +1150,7 @@ LangSlot SocketTcpRecvBytes(LangModuleApi *api, LangSlot *args, int argc) {
       return api->MakeVoid();
     }
     if (resultStr != nullptr) {
-      LangSlot result = api->MakeBytes(api, resultStr, (size_t)(resultLen > 0 ? resultLen : 0));
+      LangSlot result = api->MakeBytes(resultStr, (size_t)(resultLen > 0 ? resultLen : 0));
       free((void *)resultStr);
       return result;
     }
@@ -1173,7 +1176,7 @@ LangSlot SocketTcpRecvBytes(LangModuleApi *api, LangSlot *args, int argc) {
 
   ctx = static_cast<SocketContext *>(ctxSlot.value.ptrVal);
   if (ctx == nullptr || ctx->handle == nullptr) {
-    return api->MakeBytes(api, "", 0);
+    return api->MakeBytes("", 0);
   }
   if (ctx->kind != 0) {
     // Listener or UDP handle: recv needs a connected socket (see tcpRecv).
@@ -1242,7 +1245,7 @@ LangSlot SocketTcpRecvBytes(LangModuleApi *api, LangSlot *args, int argc) {
   // Same park contract as tcpRecv (see there).
   int blocked;
   try {
-    blocked = api->CoroBlockWithCleanup2(api, ctx, SocketRecvParkCleanup, SocketRecvParkCleanup);
+    blocked = api->CoroBlockWithAbandon(api, ctx, SocketRecvParkCleanup, SocketRecvParkCleanup);
   } catch (...) {
     SocketContextRelease(ctx);
     throw;
@@ -1579,7 +1582,7 @@ static LangSlot MakeConnObject(LangModuleApi *api, int fd) {
   conn->kind = 0;
   LangSlot connObj = api->MakeDict(api);
   api->SetAttr(api, connObj.value.objVal, kCtxKey, api->MakePtr(conn));
-  api->RegisterObjectMethodN(api, connObj.value.objVal, "__finalize", SocketTcpFinalize, 0, nullptr);
+  api->RegisterObjectMethod(api, connObj.value.objVal, "__finalize", SocketTcpFinalize, 0, nullptr);
   return connObj;
 }
 
@@ -1703,12 +1706,12 @@ LangSlot SocketTcpAccept(LangModuleApi *api, LangSlot *args, int argc) {
     ctx->timerHandle = api->AddEventLoopTimer(delayMs, OnSocketTimeout, ctx);
   }
 
-  // Same park contract as tcpRecv (see there): CoroBlockWithCleanup2 pins
+  // Same park contract as tcpRecv (see there): CoroBlockWithAbandon pins
   // the frame and lets udpClose's context-keyed wake find it; rejection
   // paths release the park reference here because no resume will ever come.
   int blocked;
   try {
-    blocked = api->CoroBlockWithCleanup2(api, ctx, SocketRecvParkCleanup, SocketRecvParkCleanup);
+    blocked = api->CoroBlockWithAbandon(api, ctx, SocketRecvParkCleanup, SocketRecvParkCleanup);
   } catch (...) {
     SocketContextRelease(ctx);
     throw;
@@ -1877,7 +1880,7 @@ LangSlot SocketUdpBind(LangModuleApi *api, LangSlot *args, int argc) {
   // leaks. udpSendTo/udpRecvFrom/udpClose dereference the same __ctx__ attr.
   LangSlot handleObj = api->MakeDict(api);
   api->SetAttr(api, handleObj.value.objVal, kCtxKey, api->MakePtr(ctx));
-  api->RegisterObjectMethodN(api, handleObj.value.objVal, "__finalize", SocketUdpFinalize, 0, nullptr);
+  api->RegisterObjectMethod(api, handleObj.value.objVal, "__finalize", SocketUdpFinalize, 0, nullptr);
   return handleObj;
 }
 
@@ -1981,9 +1984,9 @@ LangSlot SocketUdpRecvfrom(LangModuleApi *api, LangSlot *args, int argc) {
     if (resultStr != nullptr) {
       // dict {data, host, port}.
       LangSlot dict = api->MakeDict(api);
-      api->DictPut(api, &dict, api->MakeString("data"), api->MakeString(resultStr));
-      api->DictPut(api, &dict, api->MakeString("host"), api->MakeString(peerHost != nullptr ? peerHost : ""));
-      api->DictPut(api, &dict, api->MakeString("port"), api->MakeInt(resultPort));
+      api->DictPut(api, &dict, MkStr(api, "data"), MkStr(api, resultStr));
+      api->DictPut(api, &dict, MkStr(api, "host"), MkStr(api, peerHost != nullptr ? peerHost : ""));
+      api->DictPut(api, &dict, MkStr(api, "port"), api->MakeInt(resultPort));
       free((void *)resultStr);
       if (peerHost != nullptr) {
         free((void *)peerHost);
@@ -2060,7 +2063,7 @@ LangSlot SocketUdpRecvfrom(LangModuleApi *api, LangSlot *args, int argc) {
     ctx->timerHandle = api->AddEventLoopTimer(delayMs, OnSocketTimeout, ctx);
   }
 
-  // NOTE: CoroBlockWithCleanup2 parks this recvfrom:
+  // NOTE: CoroBlockWithAbandon parks this recvfrom:
   // the registration pins the frame for its whole park and lets udpClose's
   // context-keyed wake find it (see the tcpRecv park path). Ownership is two
   // references - the handle container's __finalize (SocketUdpFinalize) drops
@@ -2069,7 +2072,7 @@ LangSlot SocketUdpRecvfrom(LangModuleApi *api, LangSlot *args, int argc) {
   // release the park reference here because no resume will ever come.
   int blocked;
   try {
-    blocked = api->CoroBlockWithCleanup2(api, ctx, SocketRecvParkCleanup, SocketRecvParkCleanup);
+    blocked = api->CoroBlockWithAbandon(api, ctx, SocketRecvParkCleanup, SocketRecvParkCleanup);
   } catch (...) {
     SocketContextRelease(ctx);
     throw;
@@ -2174,7 +2177,7 @@ LangSlot SocketDnsResolve(LangModuleApi *api, LangSlot *args, int argc) {
   SocketContext *ctx = static_cast<SocketContext *>(api->resumeContext);
   if (ctx != nullptr) {
     if (ctx->resultStr != nullptr) {
-      LangSlot result = api->MakeString(ctx->resultStr);
+      LangSlot result = MkStr(api, ctx->resultStr);
       free((void *)ctx->resultStr);
       ctx->resultStr = nullptr;
       SocketContextRelease(ctx);
@@ -2204,6 +2207,6 @@ LangSlot SocketDnsResolve(LangModuleApi *api, LangSlot *args, int argc) {
 
   SocketDnsResolve(hostname, api, OnDnsResolved, ctx);
 
-  api->CoroBlockWithCleanup2(api, ctx, SocketCoroContextCleanup, SocketCoroContextCleanup);
+  api->CoroBlockWithAbandon(api, ctx, SocketCoroContextCleanup, SocketCoroContextCleanup);
   return api->MakeVoid();
 }

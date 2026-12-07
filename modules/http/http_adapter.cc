@@ -19,6 +19,9 @@
 #include <sys/types.h>
 #include <filesystem>
 
+// NUL-terminated literal or buffer to a length-carried string slot.
+static LangSlot MkStr(LangModuleApi *api, const char *s) { return api->MakeString(s, strlen(s)); }
+
 #ifdef _WIN32
 #define strcasecmp _stricmp
 // MSVC's sys/stat.h has the S_IF* constants but not the POSIX S_IS* macros.
@@ -247,7 +250,7 @@ static void ThrowHttpError(LangModuleApi *api, int errClass, int errcode, const 
     return;
   }
   if (errClass == kHttpErrRefused) {
-    LangSlot hostVal = api->MakeString(host.c_str());
+    LangSlot hostVal = api->MakeString(host.data(), host.size());
     LangSlot portVal = api->MakeInt(port);
     const char *names[] = {"peerHost", "peerPort"};
     LangSlot vals[] = {hostVal, portVal};
@@ -260,7 +263,7 @@ static void ThrowHttpError(LangModuleApi *api, int errClass, int errcode, const 
     // TLS failures are handshake/verification failures against the target.
     const char *msg = errcode == -ERR_NEW_SSL_CTX ? "http request: TLS setup failed (caBundle could not be loaded)"
                                                   : "http request: TLS certificate verification failed";
-    LangSlot hostVal = api->MakeString(host.c_str());
+    LangSlot hostVal = api->MakeString(host.data(), host.size());
     LangSlot portVal = api->MakeInt(port);
     const char *names[] = {"peerHost", "peerPort"};
     LangSlot vals[] = {hostVal, portVal};
@@ -369,10 +372,10 @@ static void HttpResponseCtxFree(HttpResponseCtx *rc) {
 static LangSlot HttpResponseBytes(LangModuleApi *api, LangSlot *args, int argc) {
   LangSlot ctxSlot = api->GetAttr(api, api->namespaceObj, "__ctx");
   if (ctxSlot.type != LANG_SLOT_PTR || ctxSlot.value.ptrVal == nullptr) {
-    return api->MakeBytes(api, "", 0);
+    return api->MakeBytes("", 0);
   }
   auto *rc = static_cast<HttpResponseCtx *>(ctxSlot.value.ptrVal);
-  return api->MakeBytes(api, rc->bodyStr, rc->bodyLen);
+  return api->MakeBytes(rc->bodyStr, rc->bodyLen);
 }
 
 // Response.json() -> any (parses body via the json module; throws on failure)
@@ -387,7 +390,7 @@ static LangSlot HttpResponseJson(LangModuleApi *api, LangSlot *args, int argc) {
   // is the sanitized UTF-8 text view (invalid sequences became U+FFFD).
   api->EnsureNativeModuleLoaded(api, "json");
   std::string bodyText = HttpUtf8Sanitize(rc->bodyStr, rc->bodyLen);
-  LangSlot bodyArg = api->MakeString(bodyText.c_str());
+  LangSlot bodyArg = api->MakeString(bodyText.data(), bodyText.size());
   LangSlot parseResult = api->CallModuleFunction(api, "json", "parse", &bodyArg, 1);
   return parseResult;
 }
@@ -428,7 +431,7 @@ static LangSlot HttpMakeResponseObject(LangModuleApi *api, HttpContext *ctx) {
   int status = (ctx != nullptr) ? ctx->resultStatus : 0;
   std::string bodyText = HttpUtf8Sanitize(bodyCStr, (size_t)(bodyLen > 0 ? bodyLen : 0));
 
-  api->SetAttr(api, obj.value.objVal, "body", api->MakeString(bodyText.c_str()));
+  api->SetAttr(api, obj.value.objVal, "body", api->MakeString(bodyText.data(), bodyText.size()));
   api->SetAttr(api, obj.value.objVal, "status", api->MakeInt(static_cast<int64_t>(status)));
   api->SetAttr(api, obj.value.objVal, "ok", api->MakeBool((status >= 200 && status <= 299) ? 1 : 0));
 
@@ -447,7 +450,7 @@ static LangSlot HttpMakeResponseObject(LangModuleApi *api, HttpContext *ctx) {
       }
     }
   }
-  api->SetAttr(api, obj.value.objVal, "contentType", api->MakeString(contentType));
+  api->SetAttr(api, obj.value.objVal, "contentType", MkStr(api, contentType));
 
   // headers dict: copy each header (skip __ctx which we add below).
   LangSlot headersDict = api->MakeDict(api);
@@ -458,7 +461,7 @@ static LangSlot HttpMakeResponseObject(LangModuleApi *api, HttpContext *ctx) {
       if (hn == nullptr || hv == nullptr) {
         continue;
       }
-      api->DictPut(api, &headersDict, api->MakeString(hn), api->MakeString(hv));
+      api->DictPut(api, &headersDict, MkStr(api, hn), MkStr(api, hv));
     }
   }
   api->SetAttr(api, obj.value.objVal, "headers", headersDict);
@@ -476,9 +479,9 @@ static LangSlot HttpMakeResponseObject(LangModuleApi *api, HttpContext *ctx) {
   ctxSlot.value.ptrVal = rc;
   api->SetAttr(api, obj.value.objVal, "__ctx", ctxSlot);
 
-  api->RegisterObjectMethodN(api, obj.value.objVal, "bytes", HttpResponseBytes, 0, nullptr);
-  api->RegisterObjectMethodN(api, obj.value.objVal, "json", HttpResponseJson, 0, nullptr);
-  api->RegisterObjectMethodN(api, obj.value.objVal, "__finalize", HttpResponseFinalize, 0, nullptr);
+  api->RegisterObjectMethod(api, obj.value.objVal, "bytes", HttpResponseBytes, 0, nullptr);
+  api->RegisterObjectMethod(api, obj.value.objVal, "json", HttpResponseJson, 0, nullptr);
+  api->RegisterObjectMethod(api, obj.value.objVal, "__finalize", HttpResponseFinalize, 0, nullptr);
 
   hlogd("[HttpAdapter] making response: status=%d bodyLen=%ld contentType=%s", status, bodyLen, contentType);
   return obj;
@@ -583,7 +586,7 @@ LangSlot HttpPost(LangModuleApi *api, LangSlot *args, int argc) {
             s->chunks.pop_front();
             s->deliveredBody += chunk;
           }
-          LangSlot chunkSlot = api->MakeBytes(api, chunk.data(), (int)chunk.size());
+          LangSlot chunkSlot = api->MakeBytes(chunk.data(), (int)chunk.size());
           LangSlot cbRes = api->CallFunction(api, s->chunkCb, &chunkSlot, 1);
           // Contract: chunkCb returning bool false aborts the stream early.
           // Stop draining immediately so trailing already-queued chunks are not
@@ -690,7 +693,7 @@ LangSlot HttpPost(LangModuleApi *api, LangSlot *args, int argc) {
         }
         LangSlot streamObj = api->MakeObject(api);
         std::string bodyText = HttpUtf8Sanitize(body.data(), body.size());
-        api->SetAttr(api, streamObj.value.objVal, "body", api->MakeString(bodyText.c_str()));
+        api->SetAttr(api, streamObj.value.objVal, "body", api->MakeString(bodyText.data(), bodyText.size()));
         api->SetAttr(api, streamObj.value.objVal, "status", api->MakeInt(streamStatus));
         api->SetAttr(api, streamObj.value.objVal, "ok",
                      api->MakeBool((streamStatus >= 200 && streamStatus <= 299) ? 1 : 0));
@@ -702,10 +705,11 @@ LangSlot HttpPost(LangModuleApi *api, LangSlot *args, int argc) {
             break;
           }
         }
-        api->SetAttr(api, streamObj.value.objVal, "contentType", api->MakeString(contentType));
+        api->SetAttr(api, streamObj.value.objVal, "contentType", MkStr(api, contentType));
         LangSlot headersDict = api->MakeDict(api);
         for (const auto &kv : streamHeaders) {
-          api->DictPut(api, &headersDict, api->MakeString(kv.first.c_str()), api->MakeString(kv.second.c_str()));
+          api->DictPut(api, &headersDict, api->MakeString(kv.first.data(), kv.first.size()),
+                       api->MakeString(kv.second.data(), kv.second.size()));
         }
         api->SetAttr(api, streamObj.value.objVal, "headers", headersDict);
         auto *rc = static_cast<HttpResponseCtx *>(calloc(1, sizeof(HttpResponseCtx)));
@@ -719,9 +723,9 @@ LangSlot HttpPost(LangModuleApi *api, LangSlot *args, int argc) {
         ctxSlot.type = LANG_SLOT_PTR;
         ctxSlot.value.ptrVal = rc;
         api->SetAttr(api, streamObj.value.objVal, "__ctx", ctxSlot);
-        api->RegisterObjectMethodN(api, streamObj.value.objVal, "bytes", HttpResponseBytes, 0, nullptr);
-        api->RegisterObjectMethodN(api, streamObj.value.objVal, "json", HttpResponseJson, 0, nullptr);
-        api->RegisterObjectMethodN(api, streamObj.value.objVal, "__finalize", HttpResponseFinalize, 0, nullptr);
+        api->RegisterObjectMethod(api, streamObj.value.objVal, "bytes", HttpResponseBytes, 0, nullptr);
+        api->RegisterObjectMethod(api, streamObj.value.objVal, "json", HttpResponseJson, 0, nullptr);
+        api->RegisterObjectMethod(api, streamObj.value.objVal, "__finalize", HttpResponseFinalize, 0, nullptr);
         return streamObj;
       }
 
@@ -1161,8 +1165,8 @@ static LangSlot BuildRequestDict(LangModuleApi *api, const HttpQueueRequestPtr &
 
   // method
   {
-    LangSlot key = api->MakeString("method");
-    LangSlot val = api->MakeString(HttpHvRequestMethod(req));
+    LangSlot key = MkStr(api, "method");
+    LangSlot val = MkStr(api, HttpHvRequestMethod(req));
     api->DictPut(api, &dict, key, val);
   }
 
@@ -1174,33 +1178,33 @@ static LangSlot BuildRequestDict(LangModuleApi *api, const HttpQueueRequestPtr &
     std::string barePath =
       qpos != nullptr ? std::string(rawPath, (size_t)(qpos - rawPath)) : std::string(rawPath ? rawPath : "");
     std::string query = qpos != nullptr ? std::string(qpos + 1) : std::string();
-    LangSlot key = api->MakeString("path");
-    LangSlot val = api->MakeString(barePath.c_str());
+    LangSlot key = MkStr(api, "path");
+    LangSlot val = api->MakeString(barePath.data(), barePath.size());
     api->DictPut(api, &dict, key, val);
-    LangSlot qkey = api->MakeString("query");
-    LangSlot qval = api->MakeString(query.c_str());
+    LangSlot qkey = MkStr(api, "query");
+    LangSlot qval = api->MakeString(query.data(), query.size());
     api->DictPut(api, &dict, qkey, qval);
   }
 
   // body
   {
     const char *body = HttpHvRequestBody(req);
-    LangSlot key = api->MakeString("body");
-    LangSlot val = api->MakeString(body ? body : "");
+    LangSlot key = MkStr(api, "body");
+    LangSlot val = MkStr(api, body ? body : "");
     api->DictPut(api, &dict, key, val);
   }
 
   // headers (as sub-dict)
   {
-    LangSlot key = api->MakeString("headers");
+    LangSlot key = MkStr(api, "headers");
     LangSlot headersDict = api->MakeDict(api);
     int numHeaders = HttpHvRequestNumHeaders(req);
     for (int i = 0; i < numHeaders; ++i) {
       const char *hdrName = HttpHvRequestHeaderName(req, i);
       const char *hdrVal = HttpHvRequestHeaderValue(req, i);
       if (hdrName != nullptr && hdrVal != nullptr) {
-        LangSlot hk = api->MakeString(hdrName);
-        LangSlot hv = api->MakeString(hdrVal);
+        LangSlot hk = MkStr(api, hdrName);
+        LangSlot hv = MkStr(api, hdrVal);
         api->DictPut(api, &headersDict, hk, hv);
       }
     }
@@ -1216,11 +1220,11 @@ static LangSlot BuildRequestDict(LangModuleApi *api, const HttpQueueRequestPtr &
     LangSlot streamObj = api->MakeObject(api);
     auto *sctx = new HttpStreamCtx{req};
     api->SetAttr(api, streamObj.value.objVal, "__ctx", api->MakePtr(sctx));
-    api->RegisterObjectMethodN(api, streamObj.value.objVal, "write", (LangNativeFunc)HttpStreamObjWrite, 1, nullptr);
-    api->RegisterObjectMethodN(api, streamObj.value.objVal, "end", (LangNativeFunc)HttpStreamObjEnd, 0, nullptr);
-    api->RegisterObjectMethodN(api, streamObj.value.objVal, "__finalize", (LangNativeFunc)HttpStreamObjFinalize, 0,
-                               nullptr);
-    api->DictPut(api, &dict, api->MakeString("stream"), streamObj);
+    api->RegisterObjectMethod(api, streamObj.value.objVal, "write", (LangNativeFunc)HttpStreamObjWrite, 1, nullptr);
+    api->RegisterObjectMethod(api, streamObj.value.objVal, "end", (LangNativeFunc)HttpStreamObjEnd, 0, nullptr);
+    api->RegisterObjectMethod(api, streamObj.value.objVal, "__finalize", (LangNativeFunc)HttpStreamObjFinalize, 0,
+                              nullptr);
+    api->DictPut(api, &dict, MkStr(api, "stream"), streamObj);
   }
 
   return dict;
@@ -1455,8 +1459,8 @@ LangSlot HttpServerNew(LangModuleApi *api, LangSlot *args, int argc) {
   data->selfObj = obj.value.objVal;
   api->RetainObject(api, data->selfObj);  // server outlives the user's handle
   api->SetAttr(api, data->selfObj, "__srvId", api->MakeInt((int64_t)data->id));
-  api->RegisterObjectMethodN(api, data->selfObj, "serve", (LangNativeFunc)HttpServerServe, 0, nullptr);
-  api->RegisterObjectMethodN(api, data->selfObj, "stop", (LangNativeFunc)HttpServerStop, 0, nullptr);
+  api->RegisterObjectMethod(api, data->selfObj, "serve", (LangNativeFunc)HttpServerServe, 0, nullptr);
+  api->RegisterObjectMethod(api, data->selfObj, "stop", (LangNativeFunc)HttpServerStop, 0, nullptr);
 
   hlogi("[HttpAdapter] server created %s:%d", host, port);
   return obj;
@@ -1520,7 +1524,7 @@ static LangSlot HttpServerServe(LangModuleApi *api, LangSlot *args, int argc) {
   data->serveCtx = ctx;
   data->serveCoro = api->heapFrame;
   try {
-    api->CoroBlockWithCleanup2(api, ctx, HttpServerServeCtxCleanup, HttpServerServeCtxAbandon);
+    api->CoroBlockWithAbandon(api, ctx, HttpServerServeCtxCleanup, HttpServerServeCtxAbandon);
   } catch (...) {
     // Nested-native park refusal: the serve coroutine never parks, so the
     // serving marker must be released here exactly as the cancel-time
@@ -1791,22 +1795,22 @@ LangSlot HttpStaticFile(LangModuleApi *api, LangSlot *args, int argc) {
 
   LangSlot resp = api->MakeDict(api);
   {
-    LangSlot k = api->MakeString("status");
+    LangSlot k = MkStr(api, "status");
     LangSlot v = api->MakeInt(ok ? 200 : 404);
     api->DictPut(api, &resp, k, v);
   }
   {
-    LangSlot k = api->MakeString("body");
+    LangSlot k = MkStr(api, "body");
     // Binary-faithful body: a bytes value carries the file bytes whole (NUL
     // bytes included). The response-sending path consumes bytes bodies
     // directly, so images and other binary assets are not cut at the first
     // NUL of a string conversion.
-    LangSlot v = ok ? api->MakeBytes(api, body.data(), (int)body.size()) : api->MakeString("Not Found");
+    LangSlot v = ok ? api->MakeBytes(body.data(), (int)body.size()) : MkStr(api, "Not Found");
     api->DictPut(api, &resp, k, v);
   }
   {
-    LangSlot k = api->MakeString("contentType");
-    LangSlot v = api->MakeString(ok ? HttpStaticMimeType(fsPath) : "text/plain");
+    LangSlot k = MkStr(api, "contentType");
+    LangSlot v = MkStr(api, ok ? HttpStaticMimeType(fsPath) : "text/plain");
     api->DictPut(api, &resp, k, v);
   }
   return resp;

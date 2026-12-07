@@ -11,6 +11,9 @@
 #include <string>
 #include <thread>
 
+// NUL-terminated literal or buffer to a length-carried string slot.
+static LangSlot MkStr(LangModuleApi *api, const char *s) { return api->MakeString(s, strlen(s)); }
+
 // Free a TimeAsyncContext held in a HeapFrame's coroNativeContext. Passed to
 // CoroBlockWithCleanup so VM shutdown can free timer contexts from coroutines
 // abandoned in CORO_WAITING state (otherwise leaked at process exit).
@@ -193,7 +196,7 @@ LangSlot TimeSleep(LangModuleApi *api, LangSlot *args, int argc) {
   if (CoroCompletionHub::Instance().IsEventLoopMode()) {
     // lang::EventLoop mode: use AddTimer for zero-thread overhead
     ctx->handle = CoroCompletionHub::Instance().AddTimer(delayMs, OnTimeSleepExpired, ctx);
-    api->CoroBlockWithCleanup2(api, ctx, TimeCoroContextCleanup, TimeParkAbandon);
+    api->CoroBlockWithAbandon(api, ctx, TimeCoroContextCleanup, TimeParkAbandon);
     return api->MakeVoid();
   }
 
@@ -301,34 +304,34 @@ static std::string StrftimeDynamic(const char *format, const tm &lt) {
 LangSlot TimeStrftime(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 2 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "strftime requires (format: str, timestamp: num)");
-    return api->MakeString("");
+    return api->MakeString("", 0);
   }
   if (argc > 2) {
     api->ThrowTypedError(api, "TypeError", "strftime takes exactly two arguments");
-    return api->MakeString("");
+    return api->MakeString("", 0);
   }
   double tsd = GetTimestampArg(api, args, argc, 1, "strftime requires a numeric timestamp");
   time_t ts = static_cast<time_t>(tsd);
   tm lt;
   if (!ConvertLocaltime(ts, &lt)) {
     ThrowTimestampRange(api, "strftime");
-    return api->MakeString("");
+    return api->MakeString("", 0);
   }
   std::string out = StrftimeDynamic(args[0].value.strVal, lt);
-  return api->MakeString(out.c_str());
+  return api->MakeString(out.data(), out.size());
 }
 
 static LangSlot MakeTimeDict(LangModuleApi *api, tm *lt) {
   LangSlot dict = api->MakeDict(api);
-  api->DictPut(api, &dict, api->MakeString("year"), api->MakeInt(static_cast<long>(lt->tm_year + 1900)));
-  api->DictPut(api, &dict, api->MakeString("month"), api->MakeInt(static_cast<long>(lt->tm_mon + 1)));
-  api->DictPut(api, &dict, api->MakeString("day"), api->MakeInt(static_cast<long>(lt->tm_mday)));
-  api->DictPut(api, &dict, api->MakeString("hour"), api->MakeInt(static_cast<long>(lt->tm_hour)));
-  api->DictPut(api, &dict, api->MakeString("min"), api->MakeInt(static_cast<long>(lt->tm_min)));
-  api->DictPut(api, &dict, api->MakeString("sec"), api->MakeInt(static_cast<long>(lt->tm_sec)));
-  api->DictPut(api, &dict, api->MakeString("wday"), api->MakeInt(static_cast<long>(lt->tm_wday)));
-  api->DictPut(api, &dict, api->MakeString("yday"), api->MakeInt(static_cast<long>(lt->tm_yday)));
-  api->DictPut(api, &dict, api->MakeString("isdst"), api->MakeInt(static_cast<long>(lt->tm_isdst)));
+  api->DictPut(api, &dict, MkStr(api, "year"), api->MakeInt(static_cast<long>(lt->tm_year + 1900)));
+  api->DictPut(api, &dict, MkStr(api, "month"), api->MakeInt(static_cast<long>(lt->tm_mon + 1)));
+  api->DictPut(api, &dict, MkStr(api, "day"), api->MakeInt(static_cast<long>(lt->tm_mday)));
+  api->DictPut(api, &dict, MkStr(api, "hour"), api->MakeInt(static_cast<long>(lt->tm_hour)));
+  api->DictPut(api, &dict, MkStr(api, "min"), api->MakeInt(static_cast<long>(lt->tm_min)));
+  api->DictPut(api, &dict, MkStr(api, "sec"), api->MakeInt(static_cast<long>(lt->tm_sec)));
+  api->DictPut(api, &dict, MkStr(api, "wday"), api->MakeInt(static_cast<long>(lt->tm_wday)));
+  api->DictPut(api, &dict, MkStr(api, "yday"), api->MakeInt(static_cast<long>(lt->tm_yday)));
+  api->DictPut(api, &dict, MkStr(api, "isdst"), api->MakeInt(static_cast<long>(lt->tm_isdst)));
   return dict;
 }
 
@@ -411,7 +414,7 @@ LangSlot TimeNow(LangModuleApi *api, LangSlot *args, int argc) {
   int64_t sec = total / 1000000000LL;
   int64_t nsec = total % 1000000000LL;
   LangSlot dict = api->MakeDict(api);
-  api->DictPut(api, &dict, api->MakeString("sec"), api->MakeInt(sec));
-  api->DictPut(api, &dict, api->MakeString("nsec"), api->MakeInt(nsec));
+  api->DictPut(api, &dict, MkStr(api, "sec"), api->MakeInt(sec));
+  api->DictPut(api, &dict, MkStr(api, "nsec"), api->MakeInt(nsec));
   return dict;
 }

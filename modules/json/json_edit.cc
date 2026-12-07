@@ -12,6 +12,9 @@
 #include <string>
 #include <vector>
 
+// NUL-terminated literal or buffer to a length-carried string slot.
+static LangSlot MkStr(LangModuleApi *api, const char *s) { return api->MakeString(s, strlen(s)); }
+
 // ============================================================
 // Text-level JSONC edit API: scan / locate / edit / modify.
 //
@@ -460,14 +463,14 @@ JsoncTree ScanText(const std::string &text) {
 // Tree -> ALang dict conversion
 // ============================================================
 void PutInt(LangModuleApi *api, LangSlot *d, const char *k, size_t v) {
-  LangSlot key = api->MakeString(k);
+  LangSlot key = MkStr(api, k);
   api->DictPut(api, d, key, api->MakeInt(static_cast<int64_t>(v)));
 }
 
 LangSlot NodeToSlot(LangModuleApi *api, const JsoncTree &tree, const EditNode *n) {
   LangSlot d = api->MakeDict(api);
-  LangSlot kindKey = api->MakeString("kind");
-  api->DictPut(api, &d, kindKey, api->MakeString(n->kind.c_str()));
+  LangSlot kindKey = MkStr(api, "kind");
+  api->DictPut(api, &d, kindKey, api->MakeString(n->kind.data(), n->kind.size()));
   PutInt(api, &d, "triviaStart", tree.CpOfByte(n->triviaStart));
   if (n->kind == "value") {
     PutInt(api, &d, "start", tree.CpOfByte(n->start));
@@ -477,38 +480,38 @@ LangSlot NodeToSlot(LangModuleApi *api, const JsoncTree &tree, const EditNode *n
   PutInt(api, &d, "open", tree.CpOfByte(n->open));
   PutInt(api, &d, "close", tree.CpOfByte(n->close));
   if (n->unsafe) {
-    LangSlot unsafeKey = api->MakeString("unsafe");
+    LangSlot unsafeKey = MkStr(api, "unsafe");
     api->DictPut(api, &d, unsafeKey, api->MakeBool(1));
   }
   LangSlot arr = api->MakeList(api);
   if (n->kind == "object") {
     for (const EditMember &m : n->entries) {
       LangSlot e = api->MakeDict(api);
-      LangSlot k1 = api->MakeString("key");
-      api->DictPut(api, &e, k1, api->MakeString(m.key.c_str()));
+      LangSlot k1 = MkStr(api, "key");
+      api->DictPut(api, &e, k1, api->MakeString(m.key.data(), m.key.size()));
       PutInt(api, &e, "keyStart", tree.CpOfByte(m.keyStart));
       PutInt(api, &e, "triviaStart", tree.CpOfByte(m.triviaStart));
-      LangSlot k4 = api->MakeString("val");
+      LangSlot k4 = MkStr(api, "val");
       api->DictPut(api, &e, k4, NodeToSlot(api, tree, m.val.get()));
       long long comma = m.comma < 0 ? -1 : static_cast<long long>(tree.CpOfByte(static_cast<size_t>(m.comma)));
-      LangSlot k5 = api->MakeString("comma");
+      LangSlot k5 = MkStr(api, "comma");
       api->DictPut(api, &e, k5, api->MakeInt(comma));
       api->ListAppend(api, &arr, e);
     }
-    LangSlot ek = api->MakeString("entries");
+    LangSlot ek = MkStr(api, "entries");
     api->DictPut(api, &d, ek, arr);
   } else {
     for (const EditItem &it : n->items) {
       LangSlot e = api->MakeDict(api);
       PutInt(api, &e, "triviaStart", tree.CpOfByte(it.triviaStart));
-      LangSlot k2 = api->MakeString("val");
+      LangSlot k2 = MkStr(api, "val");
       api->DictPut(api, &e, k2, NodeToSlot(api, tree, it.val.get()));
       long long comma = it.comma < 0 ? -1 : static_cast<long long>(tree.CpOfByte(static_cast<size_t>(it.comma)));
-      LangSlot k3 = api->MakeString("comma");
+      LangSlot k3 = MkStr(api, "comma");
       api->DictPut(api, &e, k3, api->MakeInt(comma));
       api->ListAppend(api, &arr, e);
     }
-    LangSlot ek = api->MakeString("items");
+    LangSlot ek = MkStr(api, "items");
     api->DictPut(api, &d, ek, arr);
   }
   return d;
@@ -1112,7 +1115,7 @@ LangSlot ApplyModifyOp(LangModuleApi *api, const std::string &text, const Modify
   std::string prefix = "modify: op " + std::to_string(opNo) + " (" + op.op + " " + PathToString(op.path) + "): ";
   try {
     std::string out = ApplyModifyOpInner(api, text, op);
-    return api->MakeString(out.c_str());
+    return api->MakeString(out.data(), out.size());
   } catch (const ScanError &err) {
     api->ThrowTypedError(api, "JsonEditError", (prefix + err.msg).c_str());
     return api->MakeVoid();
@@ -1157,8 +1160,8 @@ LangSlot JsonScan(LangModuleApi *api, LangSlot *args, int argc) {
   try {
     JsoncTree tree = ScanText(text);
     LangSlot d = NodeToSlot(api, tree, tree.root.get());
-    LangSlot k = api->MakeString("indentUnit");
-    api->DictPut(api, &d, k, api->MakeString(tree.indentUnit.c_str()));
+    LangSlot k = MkStr(api, "indentUnit");
+    api->DictPut(api, &d, k, api->MakeString(tree.indentUnit.data(), tree.indentUnit.size()));
     return d;
   } catch (const ScanError &err) {
     api->ThrowTypedError(api, "JsonEditError", ("scan: " + err.msg).c_str());
@@ -1190,8 +1193,8 @@ LangSlot JsonLocate(LangModuleApi *api, LangSlot *args, int argc) {
         w.parent->kind == "object" ? w.parent->entries[w.index].triviaStart : w.parent->items[w.index].triviaStart;
     }
     LangSlot d = api->MakeDict(api);
-    LangSlot kindKey = api->MakeString("kind");
-    api->DictPut(api, &d, kindKey, api->MakeString(n->kind.c_str()));
+    LangSlot kindKey = MkStr(api, "kind");
+    api->DictPut(api, &d, kindKey, api->MakeString(n->kind.data(), n->kind.size()));
     PutInt(api, &d, "triviaStart", tree.CpOfByte(triviaStart));
     if (n->kind == "value") {
       PutInt(api, &d, "start", tree.CpOfByte(n->start));
@@ -1324,7 +1327,7 @@ LangSlot JsonEdit(LangModuleApi *api, LangSlot *args, int argc) {
       bedits.push_back(std::move(be));
     }
     std::string out = ApplyByteEdits(text, bedits);
-    return api->MakeString(out.c_str());
+    return api->MakeString(out.data(), out.size());
   } catch (const ScanError &err) {
     api->ThrowTypedError(api, "JsonEditError", ("edit: " + err.msg).c_str());
     return api->MakeVoid();
@@ -1395,5 +1398,5 @@ LangSlot JsonModify(LangModuleApi *api, LangSlot *args, int argc) {
     }
     cur = r.value.strVal;
   }
-  return api->MakeString(cur.c_str());
+  return api->MakeString(cur.data(), cur.size());
 }

@@ -185,7 +185,7 @@ Slot VM::CallNative(LangNativeFunc nativeFunc, LangModuleApi *apiStruct, LangSlo
     resultSlot = nativeFunc(apiStruct, langArgs, argc);
   } catch (const Exception &) {
     LOG_D << "NATIVE-CALL< CallNative THREW native=" << (void *)nativeFunc << CoroTag();
-    // Designed ALang error flow (api->ThrowError & friends): rethrow as-is.
+    // Designed ALang error flow (api->ThrowTypedError & friends): rethrow as-is.
     CleanupUnconsumedArgs(langArgs, static_cast<size_t>(argc));
     throw;
   } catch (const std::exception &e) {
@@ -220,7 +220,7 @@ Slot VM::CallNative(LangNativeFunc nativeFunc, LangModuleApi *apiStruct, LangSlo
   if (E().currentCoro_ != nullptr &&
       (E().currentCoro_->state == CORO_WAITING || E().currentCoro_->parkTeardown.load(std::memory_order_seq_cst))) {
     // The native function returned a result before yielding (typically
-    // MakeString("") / MakeVoid()). ConvertLangSlotToVmSlot would free the
+    // MakeString("", 0) / MakeVoid()). ConvertLangSlotToVmSlot would free the
     // strdup'd string - but since we skip conversion, free it here.
     if (resultSlot.type == LANG_SLOT_STRING) {
       FreeLangSlotString(resultSlot.value.strVal);
@@ -437,7 +437,7 @@ void VM::InstDoCallKw(ssize_t offset) {
   }
 
   // Handle native function call with keyword args (parameter names must have
-  // been registered via RegisterFunctionN). Absent optional params are filled
+  // been registered via RegisterFunction). Absent optional params are filled
   // with Void slots so the native can detect them by type/argc.
   if (funcSlot.Type() == SlotNativeFunc) {
     auto *nativeFuncExt = funcSlot.GetNativeFunc();
@@ -1895,7 +1895,7 @@ void VM::InstCallMethod(ssize_t offset) {
 
       // If CoroBlock was called (yield), rewind PC so instruction is re-dispatched on resume
       // A concurrent off-thread CoroUnblock can win the WAITING->READY CAS between the
-      // CoroBlockWithCleanup2 publication and this check, so state alone can read READY even though
+      // CoroBlockWithAbandon publication and this check, so state alone can read READY even though
       // the native call yielded. parkTeardown is armed before that publication and cleared
       // only at the slice-end teardown - it keeps this check true in that window.
       if (E().currentCoro_ != nullptr &&

@@ -32,6 +32,9 @@
 #include <unistd.h>
 #endif
 
+// NUL-terminated literal or buffer to a length-carried string slot.
+static LangSlot MkStr(LangModuleApi *api, const char *s) { return api->MakeString(s, strlen(s)); }
+
 namespace lang {
 namespace vm {
 
@@ -578,20 +581,20 @@ Slot ConvertLangSlotToVmSlot(VM *vm, const LangSlot &aslot) {
 
 // ========== Module API function implementations ==========
 
-static void ApiRegisterFunctionN(LangModuleApi *api, const char *name, LangNativeFunc func, int argCount,
-                                 const char *const *argNames) {
+static void ApiRegisterFunction(LangModuleApi *api, const char *name, LangNativeFunc func, int argCount,
+                                const char *const *argNames) {
   auto *namespaceObj = static_cast<Object *>(api->namespaceObj);
   auto *vm = static_cast<VM *>(api->vm);
 
   if (name == nullptr || name[0] == '\0') {
-    throw RuntimeError("RegisterFunctionN: empty function name", vm->GetCurrentFileName(), vm->GetCurrentLineno(),
+    throw RuntimeError("RegisterFunction: empty function name", vm->GetCurrentFileName(), vm->GetCurrentLineno(),
                        vm->GetCurrentColStart(), vm->GetCurrentColLen());
   }
   uint32_t nameId = vm->InternName(name);
   {
     VM::ContainerGuard containerGuard(*vm);
     if (namespaceObj->attrs.Find(nameId) != nullptr) {
-      throw RuntimeError("RegisterFunctionN: function already registered: " + std::string(name),
+      throw RuntimeError("RegisterFunction: function already registered: " + std::string(name),
                          vm->GetCurrentFileName(), vm->GetCurrentLineno(), vm->GetCurrentColStart(),
                          vm->GetCurrentColLen());
     }
@@ -633,14 +636,21 @@ static LangSlot ApiMakeBool(int val) {
   return result;
 }
 
-static LangSlot ApiMakeString(const char *str) {
+static LangSlot ApiMakeString(const char *data, size_t len) {
   LangSlot result = {};
   result.type = LANG_SLOT_STRING;
-  // strdup to avoid stack-use-after-return: InternString in ConvertLangSlotToVmSlot
-  // copies the string (so the strdup'd copy leaks harmlessly), but intermediate stack
-  // reuse could corrupt the original pointer before InternString reads it.
-  result.value.strVal = strdup(str ? str : "");
-  result.strLen = strlen(result.value.strVal);  // MakeString input is C-string bounded
+  // Heap copy to avoid stack-use-after-return: InternString in
+  // ConvertLangSlotToVmSlot copies the string (so the heap copy leaks
+  // harmlessly), but intermediate stack reuse could corrupt the original
+  // pointer before InternString reads it. len is authoritative and may count
+  // embedded NULs; the copy stays NUL-terminated for strlen-based consumers.
+  char *copy = static_cast<char *>(malloc(len + 1));
+  if (len > 0 && data != nullptr) {
+    memcpy(copy, data, len);
+  }
+  copy[len] = '\0';
+  result.value.strVal = copy;
+  result.strLen = len;
   // Register the copy in the call-scope tracking set. Consumption (conversion to
   // a VM slot) frees and unregisters it; CleanupUnconsumedArgs frees whatever is
   // left when the native call ends - on return AND on throw - which closes the
@@ -657,7 +667,7 @@ static LangSlot ApiMakeString(const char *str) {
   return result;
 }
 
-static LangSlot ApiMakeBytes(LangModuleApi *api, const char *data, size_t len) {
+static LangSlot ApiMakeBytes(const char *data, size_t len) {
   LangSlot result = {};
   result.type = LANG_SLOT_BYTES;
   auto *buf = static_cast<LangBytesBuffer *>(malloc(sizeof(LangBytesBuffer) + (len > 0 ? len : 0)));
@@ -883,8 +893,8 @@ static int ApiCoroBlockWithCleanup(LangModuleApi *api, void *ioContext, void (*c
   return 0;
 }
 
-static int ApiCoroBlockWithCleanup2(LangModuleApi *api, void *ioContext, void (*cleanup)(void *ctx),
-                                    void (*abandon)(void *ctx)) {
+static int ApiCoroBlockWithAbandon(LangModuleApi *api, void *ioContext, void (*cleanup)(void *ctx),
+                                   void (*abandon)(void *ctx)) {
   auto *hf = static_cast<HeapFrame *>(api->heapFrame);
   auto *vm = static_cast<VM *>(api->vm);
   if (hf == nullptr) {
@@ -1000,12 +1010,12 @@ static LangSlot ApiGetAttr(LangModuleApi *api, void *objPtr, const char *attrNam
   return result;
 }
 
-static void ApiRegisterObjectMethodN(LangModuleApi *api, void *objPtr, const char *name, LangNativeFunc func,
-                                     int argCount, const char *const *argNames) {
+static void ApiRegisterObjectMethod(LangModuleApi *api, void *objPtr, const char *name, LangNativeFunc func,
+                                    int argCount, const char *const *argNames) {
   auto *obj = static_cast<Object *>(objPtr);
   auto *vm = static_cast<VM *>(api->vm);
   if (name == nullptr || name[0] == '\0') {
-    throw RuntimeError("RegisterObjectMethodN: empty method name", vm->GetCurrentFileName(), vm->GetCurrentLineno(),
+    throw RuntimeError("RegisterObjectMethod: empty method name", vm->GetCurrentFileName(), vm->GetCurrentLineno(),
                        vm->GetCurrentColStart(), vm->GetCurrentColLen());
   }
   uint32_t nameId = vm->InternName(name);
@@ -1024,7 +1034,7 @@ static void ApiRegisterObjectMethodN(LangModuleApi *api, void *objPtr, const cha
     // legitimate repeated pattern (native classes register __finalize on
     // every instance they build, and a module may re-register on the same
     // object during re-init). Only the module-namespace registration
-    // (RegisterFunctionN) treats a duplicate name as an error.
+    // (RegisterFunction) treats a duplicate name as an error.
     obj->attrs.Insert(nameId, std::move(nativeSlot));
   }
 }
@@ -1541,22 +1551,7 @@ void SnapshotNativeHeldSites(std::vector<std::pair<GcHeader *, const char *>> &o
   }
 }
 
-// ========== ApiThrowError ==========
-
-static void ApiThrowError(LangModuleApi *api, const char *msg) {
-  auto *vm = static_cast<VM *>(api->vm);
-  std::string filename;
-  int lineno = 0;
-  int colStart = 0;
-  int colLen = 1;
-  if (vm != nullptr) {
-    filename = vm->GetCurrentFileName();
-    lineno = vm->GetCurrentLineno();
-    colStart = vm->GetCurrentColStart();
-    colLen = vm->GetCurrentColLen();
-  }
-  throw RuntimeError(msg, filename, lineno, colStart, colLen);
-}
+// ========== ApiThrowTypedError ==========
 
 static void ApiThrowTypedError(LangModuleApi *api, const char *typeName, const char *msg) {
   auto *vm = static_cast<VM *>(api->vm);
@@ -1735,9 +1730,10 @@ static LangSlot ApiGetDebugCallback(LangModuleApi *api) {
 static LangSlot ApiGetScriptArgv(LangModuleApi *api) {
   auto *vm = static_cast<VM *>(api->vm);
   LangSlot list = ApiMakeList(api);
-  ApiListAppend(api, &list, ApiMakeString(vm->GetScriptFilename().c_str()));
+  const std::string scriptFile = vm->GetScriptFilename();
+  ApiListAppend(api, &list, ApiMakeString(scriptFile.data(), scriptFile.size()));
   for (const auto &arg : vm->GetScriptOpts()) {
-    ApiListAppend(api, &list, ApiMakeString(arg.c_str()));
+    ApiListAppend(api, &list, ApiMakeString(arg.data(), arg.size()));
   }
   return list;
 }
@@ -1757,15 +1753,15 @@ static LangSlot ApiGetScriptOpts(LangModuleApi *api) {
       if (eqPos != std::string::npos) {
         key = opts[i].substr(2, eqPos - 2);
         value = opts[i].substr(eqPos + 1);
-        ApiDictPut(api, &dict, ApiMakeString(key.c_str()), ApiMakeString(value.c_str()));
+        ApiDictPut(api, &dict, ApiMakeString(key.data(), key.size()), ApiMakeString(value.data(), value.size()));
       } else {
         key = opts[i].substr(2);
         if (i + 1 < opts.size() && (opts[i + 1].empty() || opts[i + 1][0] != '-')) {
           value = opts[i + 1];
           ++i;
-          ApiDictPut(api, &dict, ApiMakeString(key.c_str()), ApiMakeString(value.c_str()));
+          ApiDictPut(api, &dict, ApiMakeString(key.data(), key.size()), ApiMakeString(value.data(), value.size()));
         } else {
-          ApiDictPut(api, &dict, ApiMakeString(key.c_str()), ApiMakeBool(1));
+          ApiDictPut(api, &dict, ApiMakeString(key.data(), key.size()), ApiMakeBool(1));
         }
       }
     }
@@ -1777,7 +1773,7 @@ static LangSlot ApiGetScriptOpts(LangModuleApi *api) {
 //
 // The memory-governance facade: the namespace is constructed by
 // EnsureNativeModuleLoaded's built-in branch and these functions bind through
-// the standard RegisterFunctionN machinery, so every call flows through
+// the standard RegisterFunction machinery, so every call flows through
 // CallNative's GcGuard and call-scope slot discipline exactly like a
 // dlopen'd module's. collect() registers the explicit round on the barrier
 // path (RequestExplicitCollect - registering inside the call's GcGuard is
@@ -2148,13 +2144,13 @@ static int64_t ApiGetQuota(LangModuleApi *api, const char *kind) {
 static LangSlot ApiGetEntryDirectory(LangModuleApi *api) {
   auto *vm = static_cast<VM *>(api->vm);
   if (vm == nullptr) {
-    return api->MakeString("");
+    return api->MakeString("", 0);
   }
   // Refreshed per call: the import resolver owns the authoritative value
   // (set once at startup), and the fresh MakeString copy is handed to the
   // VM as the return value, so no shared buffer or lifetime is exposed.
   std::string entryDir = vm->EntryDirectory();
-  return api->MakeString(entryDir.c_str());
+  return api->MakeString(entryDir.data(), entryDir.size());
 }
 
 static LangSlot CapabilityShortenTimeoutFn(LangModuleApi *api, LangSlot *args, int argc) {
@@ -2221,7 +2217,7 @@ static LangSlot GcStatsFn(LangModuleApi *api, LangSlot *args, int argc) {
   for (size_t i = 0; i < kGcTypeBucketCount; ++i) {
     const uint64_t n = gc.LiveCountOfType(kGcTypeBuckets[i].type);
     known += n;
-    api->DictPut(api, &dict, api->MakeString(kGcTypeBuckets[i].name), api->MakeInt(static_cast<int64_t>(n)));
+    api->DictPut(api, &dict, MkStr(api, kGcTypeBuckets[i].name), api->MakeInt(static_cast<int64_t>(n)));
   }
   uint64_t other = 0;
   for (int t = 0; t < GcType_Count; ++t) {
@@ -2229,34 +2225,34 @@ static LangSlot GcStatsFn(LangModuleApi *api, LangSlot *args, int argc) {
   }
   other -= known;
   live = known + other;
-  api->DictPut(api, &dict, api->MakeString("other"), api->MakeInt(static_cast<int64_t>(other)));
-  api->DictPut(api, &dict, api->MakeString("live"), api->MakeInt(static_cast<int64_t>(live)));
-  api->DictPut(api, &dict, api->MakeString("slabPages"), api->MakeInt(static_cast<int64_t>(gc.slab().PageCount())));
-  api->DictPut(api, &dict, api->MakeString("mallocLive"),
+  api->DictPut(api, &dict, MkStr(api, "other"), api->MakeInt(static_cast<int64_t>(other)));
+  api->DictPut(api, &dict, MkStr(api, "live"), api->MakeInt(static_cast<int64_t>(live)));
+  api->DictPut(api, &dict, MkStr(api, "slabPages"), api->MakeInt(static_cast<int64_t>(gc.slab().PageCount())));
+  api->DictPut(api, &dict, MkStr(api, "mallocLive"),
                api->MakeInt(static_cast<int64_t>(gc.slab().MallocAllocBytes() - gc.slab().MallocFreeBytes())));
   // Bookkeeping counters: intern pool occupancy, the prune's abandoned-newborn
   // running total, and the currently queued deferred data-child releases.
   auto *statsVm = static_cast<VM *>(api->vm);
-  api->DictPut(api, &dict, api->MakeString("internPoolSize"),
+  api->DictPut(api, &dict, MkStr(api, "internPoolSize"),
                api->MakeInt(static_cast<int64_t>(statsVm->InternedStringCount())));
-  api->DictPut(api, &dict, api->MakeString("abandonedNewborns"),
+  api->DictPut(api, &dict, MkStr(api, "abandonedNewborns"),
                api->MakeInt(static_cast<int64_t>(gc.AbandonedNewbornCount())));
-  api->DictPut(api, &dict, api->MakeString("pendingDataReleases"),
+  api->DictPut(api, &dict, MkStr(api, "pendingDataReleases"),
                api->MakeInt(static_cast<int64_t>(gc.PendingDataReleaseCount())));
   switch (GcCollectorMode()) {
     case GcMode::kRc:
-      api->DictPut(api, &dict, api->MakeString("mode"), api->MakeString("rc"));
+      api->DictPut(api, &dict, MkStr(api, "mode"), MkStr(api, "rc"));
       break;
     case GcMode::kCycle:
-      api->DictPut(api, &dict, api->MakeString("mode"), api->MakeString("cycle"));
+      api->DictPut(api, &dict, MkStr(api, "mode"), MkStr(api, "cycle"));
       break;
     case GcMode::kFull:
-      api->DictPut(api, &dict, api->MakeString("mode"), api->MakeString("full"));
+      api->DictPut(api, &dict, MkStr(api, "mode"), MkStr(api, "full"));
       break;
   }
   const GcLastCollect lc = gc.SnapshotLastCollect();
   LangSlot last = api->MakeDict(api);
-  api->DictPut(api, &last, api->MakeString("state"), api->MakeString(GcLastCollect::StateName(lc.state)));
+  api->DictPut(api, &last, MkStr(api, "state"), MkStr(api, GcLastCollect::StateName(lc.state)));
   const char *kindName = "drain";
   switch (lc.kind) {
     case GcRoundKind::kCycle:
@@ -2272,11 +2268,11 @@ static LangSlot GcStatsFn(LangModuleApi *api, LangSlot *args, int argc) {
       kindName = "drain";
       break;
   }
-  api->DictPut(api, &last, api->MakeString("kind"), api->MakeString(kindName));
-  api->DictPut(api, &last, api->MakeString("rounds"), api->MakeInt(lc.rounds));
-  api->DictPut(api, &last, api->MakeString("freed"), api->MakeInt(static_cast<int64_t>(lc.freed)));
-  api->DictPut(api, &last, api->MakeString("durationMs"), api->MakeInt(lc.durationMs));
-  api->DictPut(api, &dict, api->MakeString("lastCollect"), last);
+  api->DictPut(api, &last, MkStr(api, "kind"), MkStr(api, kindName));
+  api->DictPut(api, &last, MkStr(api, "rounds"), api->MakeInt(lc.rounds));
+  api->DictPut(api, &last, MkStr(api, "freed"), api->MakeInt(static_cast<int64_t>(lc.freed)));
+  api->DictPut(api, &last, MkStr(api, "durationMs"), api->MakeInt(lc.durationMs));
+  api->DictPut(api, &dict, MkStr(api, "lastCollect"), last);
   return dict;
 }
 
@@ -2326,13 +2322,13 @@ static LangSlot GcModeFn(LangModuleApi *api, LangSlot *args, int argc) {
   (void)argc;
   switch (GcCollectorMode()) {
     case GcMode::kRc:
-      return api->MakeString("rc");
+      return MkStr(api, "rc");
     case GcMode::kCycle:
-      return api->MakeString("cycle");
+      return MkStr(api, "cycle");
     case GcMode::kFull:
-      return api->MakeString("full");
+      return MkStr(api, "full");
   }
-  return api->MakeString("rc");
+  return MkStr(api, "rc");
 }
 
 // ---- Diagnostics (audit/findCycles/retainers/snapshot/diff/auditObject) ----
@@ -2404,88 +2400,92 @@ static LangSlot GcDiagReportToLang(LangModuleApi *api, const GcDiagResult &r) {
       break;
   }
   LangSlot dict = api->MakeDict(api);
-  api->DictPut(api, &dict, api->MakeString("op"), api->MakeString(opName));
+  api->DictPut(api, &dict, MkStr(api, "op"), MkStr(api, opName));
   if (!r.ok) {
-    api->DictPut(api, &dict, api->MakeString("error"), api->MakeString(r.error.c_str()));
+    api->DictPut(api, &dict, MkStr(api, "error"), api->MakeString(r.error.data(), r.error.size()));
     return dict;
   }
   if (r.op == GcDiagOp::kRetainers || r.op == GcDiagOp::kAuditObject) {
-    api->DictPut(api, &dict, api->MakeString("refcount"), api->MakeInt(static_cast<int64_t>(r.refcount)));
-    api->DictPut(api, &dict, api->MakeString("expectedIn"), api->MakeInt(r.expectedIn));
+    api->DictPut(api, &dict, MkStr(api, "refcount"), api->MakeInt(static_cast<int64_t>(r.refcount)));
+    api->DictPut(api, &dict, MkStr(api, "expectedIn"), api->MakeInt(r.expectedIn));
     LangSlot holders = api->MakeList(api);
     for (const auto &hd : r.holders) {
       LangSlot d = api->MakeDict(api);
-      api->DictPut(api, &d, api->MakeString(hd.kind.c_str()), api->MakeString(hd.detail.c_str()));
+      api->DictPut(api, &d, api->MakeString(hd.kind.data(), hd.kind.size()),
+                   api->MakeString(hd.detail.data(), hd.detail.size()));
       api->ListAppend(api, &holders, d);
     }
-    api->DictPut(api, &dict, api->MakeString("holders"), holders);
+    api->DictPut(api, &dict, MkStr(api, "holders"), holders);
     return dict;
   }
   if (r.op == GcDiagOp::kFindCycles) {
-    api->DictPut(api, &dict, api->MakeString("islandCount"), api->MakeInt(static_cast<int64_t>(r.islandCount)));
+    api->DictPut(api, &dict, MkStr(api, "islandCount"), api->MakeInt(static_cast<int64_t>(r.islandCount)));
     LangSlot islands = api->MakeList(api);
     for (const auto &is : r.islands) {
       LangSlot d = api->MakeDict(api);
-      api->DictPut(api, &d, api->MakeString("members"), api->MakeInt(static_cast<int64_t>(is.members)));
+      api->DictPut(api, &d, MkStr(api, "members"), api->MakeInt(static_cast<int64_t>(is.members)));
       LangSlot buckets = api->MakeDict(api);
       for (const auto &tc : is.byType) {
         const std::string key = std::string(GcDiagTypeName(tc.type)) + (tc.className.empty() ? "" : ":" + tc.className);
-        api->DictPut(api, &buckets, api->MakeString(key.c_str()), api->MakeInt(static_cast<int64_t>(tc.count)));
+        api->DictPut(api, &buckets, api->MakeString(key.data(), key.size()),
+                     api->MakeInt(static_cast<int64_t>(tc.count)));
       }
-      api->DictPut(api, &d, api->MakeString("byType"), buckets);
+      api->DictPut(api, &d, MkStr(api, "byType"), buckets);
       api->ListAppend(api, &islands, d);
     }
-    api->DictPut(api, &dict, api->MakeString("islands"), islands);
+    api->DictPut(api, &dict, MkStr(api, "islands"), islands);
     return dict;
   }
   if (r.op == GcDiagOp::kRcAudit) {
-    api->DictPut(api, &dict, api->MakeString("audited"), api->MakeInt(static_cast<int64_t>(r.rcAudited)));
-    api->DictPut(api, &dict, api->MakeString("unaccounted"), api->MakeInt(static_cast<int64_t>(r.rcUnaccounted)));
-    api->DictPut(api, &dict, api->MakeString("corrupt"), api->MakeInt(static_cast<int64_t>(r.rcCorrupt)));
-    api->DictPut(api, &dict, api->MakeString("edges"), api->MakeInt(static_cast<int64_t>(r.rcEdges)));
+    api->DictPut(api, &dict, MkStr(api, "audited"), api->MakeInt(static_cast<int64_t>(r.rcAudited)));
+    api->DictPut(api, &dict, MkStr(api, "unaccounted"), api->MakeInt(static_cast<int64_t>(r.rcUnaccounted)));
+    api->DictPut(api, &dict, MkStr(api, "corrupt"), api->MakeInt(static_cast<int64_t>(r.rcCorrupt)));
+    api->DictPut(api, &dict, MkStr(api, "edges"), api->MakeInt(static_cast<int64_t>(r.rcEdges)));
     LangSlot buckets = api->MakeDict(api);
     for (const auto &tc : r.histogram) {
       const std::string key = std::string(GcDiagTypeName(tc.type)) + (tc.className.empty() ? "" : ":" + tc.className);
-      api->DictPut(api, &buckets, api->MakeString(key.c_str()), api->MakeInt(static_cast<int64_t>(tc.count)));
+      api->DictPut(api, &buckets, api->MakeString(key.data(), key.size()),
+                   api->MakeInt(static_cast<int64_t>(tc.count)));
     }
-    api->DictPut(api, &dict, api->MakeString("unaccountedByType"), buckets);
+    api->DictPut(api, &dict, MkStr(api, "unaccountedByType"), buckets);
     LangSlot corrupt = api->MakeDict(api);
     for (const auto &tc : r.rcCorruptHist) {
       const std::string key = std::string(GcDiagTypeName(tc.type)) + (tc.className.empty() ? "" : ":" + tc.className);
-      api->DictPut(api, &corrupt, api->MakeString(key.c_str()), api->MakeInt(static_cast<int64_t>(tc.count)));
+      api->DictPut(api, &corrupt, api->MakeString(key.data(), key.size()),
+                   api->MakeInt(static_cast<int64_t>(tc.count)));
     }
-    api->DictPut(api, &dict, api->MakeString("corruptByType"), corrupt);
+    api->DictPut(api, &dict, MkStr(api, "corruptByType"), corrupt);
     LangSlot samples = api->MakeList(api);
     for (const auto &s : r.rcUnaccountedSamples) {
       LangSlot d = api->MakeDict(api);
       const std::string typeName = std::string(GcDiagTypeName(s.type)) + (s.className.empty() ? "" : ":" + s.className);
-      api->DictPut(api, &d, api->MakeString("type"), api->MakeString(typeName.c_str()));
-      api->DictPut(api, &d, api->MakeString("rc"), api->MakeInt(s.rc));
-      api->DictPut(api, &d, api->MakeString("expected"), api->MakeInt(s.expected));
-      api->DictPut(api, &d, api->MakeString("flags"), api->MakeInt(static_cast<int64_t>(s.flags & 0xFFFF)));
+      api->DictPut(api, &d, MkStr(api, "type"), api->MakeString(typeName.data(), typeName.size()));
+      api->DictPut(api, &d, MkStr(api, "rc"), api->MakeInt(s.rc));
+      api->DictPut(api, &d, MkStr(api, "expected"), api->MakeInt(s.expected));
+      api->DictPut(api, &d, MkStr(api, "flags"), api->MakeInt(static_cast<int64_t>(s.flags & 0xFFFF)));
       LangSlot holders = api->MakeList(api);
       for (const auto &hd : s.holders) {
-        api->ListAppend(api, &holders, api->MakeString(hd.c_str()));
+        api->ListAppend(api, &holders, api->MakeString(hd.data(), hd.size()));
       }
-      api->DictPut(api, &d, api->MakeString("holders"), holders);
+      api->DictPut(api, &d, MkStr(api, "holders"), holders);
       api->ListAppend(api, &samples, d);
     }
-    api->DictPut(api, &dict, api->MakeString("unaccountedSamples"), samples);
+    api->DictPut(api, &dict, MkStr(api, "unaccountedSamples"), samples);
     LangSlot corruptSamples = api->MakeList(api);
     for (const auto &s : r.rcCorruptSamples) {
       LangSlot d = api->MakeDict(api);
       const std::string typeName = std::string(GcDiagTypeName(s.type)) + (s.className.empty() ? "" : ":" + s.className);
-      api->DictPut(api, &d, api->MakeString("type"), api->MakeString(typeName.c_str()));
-      api->DictPut(api, &d, api->MakeString("rc"), api->MakeInt(s.rc));
-      api->DictPut(api, &d, api->MakeString("expected"), api->MakeInt(s.expected));
+      api->DictPut(api, &d, MkStr(api, "type"), api->MakeString(typeName.data(), typeName.size()));
+      api->DictPut(api, &d, MkStr(api, "rc"), api->MakeInt(s.rc));
+      api->DictPut(api, &d, MkStr(api, "expected"), api->MakeInt(s.expected));
       LangSlot holders = api->MakeList(api);
       for (const auto &hd : s.holders) {
-        api->ListAppend(api, &holders, api->MakeString(hd.c_str()));
+        api->ListAppend(api, &holders, api->MakeString(hd.data(), hd.size()));
       }
-      api->DictPut(api, &d, api->MakeString("holders"), holders);
+      api->DictPut(api, &d, MkStr(api, "holders"), holders);
       api->ListAppend(api, &corruptSamples, d);
     }
-    api->DictPut(api, &dict, api->MakeString("corruptSamples"), corruptSamples);
+    api->DictPut(api, &dict, MkStr(api, "corruptSamples"), corruptSamples);
     return dict;
   }
   // audit / snapshot / diff: a histogram dict keyed by type[:class], plus the
@@ -2493,12 +2493,12 @@ static LangSlot GcDiagReportToLang(LangModuleApi *api, const GcDiagResult &r) {
   LangSlot buckets = api->MakeDict(api);
   for (const auto &tc : r.histogram) {
     const std::string key = std::string(GcDiagTypeName(tc.type)) + (tc.className.empty() ? "" : ":" + tc.className);
-    api->DictPut(api, &buckets, api->MakeString(key.c_str()), api->MakeInt(static_cast<int64_t>(tc.count)));
+    api->DictPut(api, &buckets, api->MakeString(key.data(), key.size()), api->MakeInt(static_cast<int64_t>(tc.count)));
   }
-  api->DictPut(api, &dict, api->MakeString("total"), api->MakeInt(static_cast<int64_t>(r.unreachable)));
-  api->DictPut(api, &dict, api->MakeString("byType"), buckets);
+  api->DictPut(api, &dict, MkStr(api, "total"), api->MakeInt(static_cast<int64_t>(r.unreachable)));
+  api->DictPut(api, &dict, MkStr(api, "byType"), buckets);
   if (r.op == GcDiagOp::kSnapshot) {
-    api->DictPut(api, &dict, api->MakeString("id"), api->MakeInt(static_cast<int64_t>(r.snapshotId)));
+    api->DictPut(api, &dict, MkStr(api, "id"), api->MakeInt(static_cast<int64_t>(r.snapshotId)));
   }
   return dict;
 }
@@ -2599,18 +2599,18 @@ static LangSlot GcRcAuditFn(LangModuleApi *api, LangSlot *args, int argc) {
 
 void InitBuiltinNativeModule(const std::string &moduleName, LangModuleApi *api) {
   if (moduleName == "gc") {
-    api->RegisterFunctionN(api, "collect", GcCollectFn, 1, nullptr);
-    api->RegisterFunctionN(api, "stats", GcStatsFn, 0, nullptr);
-    api->RegisterFunctionN(api, "liveCount", GcLiveCountFn, 1, nullptr);
-    api->RegisterFunctionN(api, "mode", GcModeFn, 0, nullptr);
-    api->RegisterFunctionN(api, "audit", GcAuditFn, 0, nullptr);
-    api->RegisterFunctionN(api, "findCycles", GcFindCyclesFn, 0, nullptr);
-    api->RegisterFunctionN(api, "retainers", GcRetainersFn, 2, nullptr);
-    api->RegisterFunctionN(api, "snapshot", GcSnapshotFn, 0, nullptr);
-    api->RegisterFunctionN(api, "diff", GcDiffFn, 1, nullptr);
-    api->RegisterFunctionN(api, "auditObject", GcAuditObjectFn, 1, nullptr);
-    api->RegisterFunctionN(api, "rcAudit", GcRcAuditFn, 0, nullptr);
-    api->RegisterFunctionN(api, "result", GcResultFn, 0, nullptr);
+    api->RegisterFunction(api, "collect", GcCollectFn, 1, nullptr);
+    api->RegisterFunction(api, "stats", GcStatsFn, 0, nullptr);
+    api->RegisterFunction(api, "liveCount", GcLiveCountFn, 1, nullptr);
+    api->RegisterFunction(api, "mode", GcModeFn, 0, nullptr);
+    api->RegisterFunction(api, "audit", GcAuditFn, 0, nullptr);
+    api->RegisterFunction(api, "findCycles", GcFindCyclesFn, 0, nullptr);
+    api->RegisterFunction(api, "retainers", GcRetainersFn, 2, nullptr);
+    api->RegisterFunction(api, "snapshot", GcSnapshotFn, 0, nullptr);
+    api->RegisterFunction(api, "diff", GcDiffFn, 1, nullptr);
+    api->RegisterFunction(api, "auditObject", GcAuditObjectFn, 1, nullptr);
+    api->RegisterFunction(api, "rcAudit", GcRcAuditFn, 0, nullptr);
+    api->RegisterFunction(api, "result", GcResultFn, 0, nullptr);
     return;
   }
   if (moduleName == "capability") {
@@ -2619,14 +2619,14 @@ void InitBuiltinNativeModule(const std::string &moduleName, LangModuleApi *api) 
     // non-interactive gated runs), revoke irreversibly narrows the policy,
     // and the quota/budget setters lower ceilings only (narrow-only
     // runtime governance; widening throws).
-    api->RegisterFunctionN(api, "query", CapabilityQueryFn, -1, nullptr);
-    api->RegisterFunctionN(api, "request", CapabilityRequestFn, -1, nullptr);
-    api->RegisterFunctionN(api, "revoke", CapabilityRevokeFn, -1, nullptr);
-    api->RegisterFunctionN(api, "setQuota", CapabilitySetQuotaFn, 2, nullptr);
-    api->RegisterFunctionN(api, "quota", CapabilityQuotaFn, 1, nullptr);
-    api->RegisterFunctionN(api, "shortenTimeout", CapabilityShortenTimeoutFn, 1, nullptr);
-    api->RegisterFunctionN(api, "setSliceBudget", CapabilitySetSliceBudgetFn, 1, nullptr);
-    api->RegisterFunctionN(api, "sliceBudget", CapabilitySliceBudgetFn, 0, nullptr);
+    api->RegisterFunction(api, "query", CapabilityQueryFn, -1, nullptr);
+    api->RegisterFunction(api, "request", CapabilityRequestFn, -1, nullptr);
+    api->RegisterFunction(api, "revoke", CapabilityRevokeFn, -1, nullptr);
+    api->RegisterFunction(api, "setQuota", CapabilitySetQuotaFn, 2, nullptr);
+    api->RegisterFunction(api, "quota", CapabilityQuotaFn, 1, nullptr);
+    api->RegisterFunction(api, "shortenTimeout", CapabilityShortenTimeoutFn, 1, nullptr);
+    api->RegisterFunction(api, "setSliceBudget", CapabilitySetSliceBudgetFn, 1, nullptr);
+    api->RegisterFunction(api, "sliceBudget", CapabilitySliceBudgetFn, 0, nullptr);
     return;
   }
   // Unreachable through EnsureNativeModuleLoaded (the builtin-name check
@@ -2640,7 +2640,7 @@ void InitBuiltinNativeModule(const std::string &moduleName, LangModuleApi *api) 
 
 void PopulateModuleApi(LangModuleApi *api, VM *vm, Object *namespaceObj) {
   api->version = LANG_MODULE_API_VERSION;
-  api->RegisterFunctionN = ApiRegisterFunctionN;
+  api->RegisterFunction = ApiRegisterFunction;
   api->SetPendingError = ApiSetPendingError;
   api->pendingErrorTypeName = nullptr;
   api->pendingErrorMsg = nullptr;
@@ -2666,7 +2666,7 @@ void PopulateModuleApi(LangModuleApi *api, VM *vm, Object *namespaceObj) {
   api->DictPut = ApiDictPut;
   api->SetAdd = ApiSetAdd;
   api->CoroBlockWithCleanup = ApiCoroBlockWithCleanup;
-  api->CoroBlockWithCleanup2 = ApiCoroBlockWithCleanup2;
+  api->CoroBlockWithAbandon = ApiCoroBlockWithAbandon;
   api->IsVmShuttingDown = ApiIsVmShuttingDown;
   api->CoroUnblock = ApiCoroUnblock;
   api->CoroUnblockByContext = ApiCoroUnblockByContext;
@@ -2675,7 +2675,7 @@ void PopulateModuleApi(LangModuleApi *api, VM *vm, Object *namespaceObj) {
   api->GetAttr = ApiGetAttr;
   api->SetAttr = ApiSetAttr;
   api->SetAttrBorrow = ApiSetAttrBorrow;
-  api->RegisterObjectMethodN = ApiRegisterObjectMethodN;
+  api->RegisterObjectMethod = ApiRegisterObjectMethod;
   api->DictIter = ApiDictIter;
   api->ListIter = ApiListIter;
   api->SetIter = ApiSetIter;
@@ -2685,7 +2685,6 @@ void PopulateModuleApi(LangModuleApi *api, VM *vm, Object *namespaceObj) {
   api->RetainObject = ApiRetainObject;
   api->ReleaseObject = ApiReleaseObject;
   api->FreeFunction = ApiFreeFunction;
-  api->ThrowError = ApiThrowError;
   api->ThrowTypedError = ApiThrowTypedError;
   api->ThrowTypedErrorEx = ApiThrowTypedErrorEx;
   api->GetContainerKind = ApiGetContainerKind;
@@ -2695,11 +2694,11 @@ void PopulateModuleApi(LangModuleApi *api, VM *vm, Object *namespaceObj) {
     if (vm != nullptr) {
       // ALang source modules
       for (const auto &kv : vm->GetModuleRegistry()) {
-        api->ListAppend(api, &list, api->MakeString(kv.first.c_str()));
+        api->ListAppend(api, &list, api->MakeString(kv.first.data(), kv.first.size()));
       }
       // Native .so modules
       for (const auto &kv : vm->GetNativeModuleCache()) {
-        api->ListAppend(api, &list, api->MakeString(kv.first.c_str()));
+        api->ListAppend(api, &list, api->MakeString(kv.first.data(), kv.first.size()));
       }
     }
     return list;

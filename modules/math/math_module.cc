@@ -15,70 +15,70 @@ AL_API int LangModuleInit(LangModuleApi *api) {
     return -1;
   }
 
-  api->RegisterFunctionN(api, "sqrt", MathSqrt, 1, nullptr);
-  api->RegisterFunctionN(api, "pow", MathPow, 2, nullptr);
-  api->RegisterFunctionN(api, "sin", MathSin, 1, nullptr);
-  api->RegisterFunctionN(api, "cos", MathCos, 1, nullptr);
-  api->RegisterFunctionN(api, "tan", MathTan, 1, nullptr);
-  api->RegisterFunctionN(api, "asin", MathAsin, 1, nullptr);
-  api->RegisterFunctionN(api, "acos", MathAcos, 1, nullptr);
-  api->RegisterFunctionN(api, "atan", MathAtan, 1, nullptr);
-  api->RegisterFunctionN(api, "atan2", MathAtan2, 2, nullptr);
-  api->RegisterFunctionN(api, "exp", MathExp, 1, nullptr);
-  api->RegisterFunctionN(api, "log", MathLog, 1, nullptr);
-  api->RegisterFunctionN(api, "log2", MathLog2, 1, nullptr);
-  api->RegisterFunctionN(api, "log10", MathLog10, 1, nullptr);
-  api->RegisterFunctionN(api, "ceil", MathCeil, 1, nullptr);
-  api->RegisterFunctionN(api, "floor", MathFloor, 1, nullptr);
-  api->RegisterFunctionN(api, "round", MathRound, 1, nullptr);
-  api->RegisterFunctionN(api, "trunc", MathTrunc, 1, nullptr);
-  api->RegisterFunctionN(api, "fabs", MathFabs, 1, nullptr);
-  api->RegisterFunctionN(api, "random", MathRandom, 0, nullptr);
-  api->RegisterFunctionN(api, "seed", MathSeed, 1, nullptr);
-  api->RegisterFunctionN(api, "min", MathMin, 2, nullptr);
-  api->RegisterFunctionN(api, "max", MathMax, 2, nullptr);
+  api->RegisterFunction(api, "sqrt", MathSqrt, 1, nullptr);
+  api->RegisterFunction(api, "pow", MathPow, 2, nullptr);
+  api->RegisterFunction(api, "sin", MathSin, 1, nullptr);
+  api->RegisterFunction(api, "cos", MathCos, 1, nullptr);
+  api->RegisterFunction(api, "tan", MathTan, 1, nullptr);
+  api->RegisterFunction(api, "asin", MathAsin, 1, nullptr);
+  api->RegisterFunction(api, "acos", MathAcos, 1, nullptr);
+  api->RegisterFunction(api, "atan", MathAtan, 1, nullptr);
+  api->RegisterFunction(api, "atan2", MathAtan2, 2, nullptr);
+  api->RegisterFunction(api, "exp", MathExp, 1, nullptr);
+  api->RegisterFunction(api, "log", MathLog, 1, nullptr);
+  api->RegisterFunction(api, "log2", MathLog2, 1, nullptr);
+  api->RegisterFunction(api, "log10", MathLog10, 1, nullptr);
+  api->RegisterFunction(api, "ceil", MathCeil, 1, nullptr);
+  api->RegisterFunction(api, "floor", MathFloor, 1, nullptr);
+  api->RegisterFunction(api, "round", MathRound, 1, nullptr);
+  api->RegisterFunction(api, "trunc", MathTrunc, 1, nullptr);
+  api->RegisterFunction(api, "fabs", MathFabs, 1, nullptr);
+  api->RegisterFunction(api, "random", MathRandom, 0, nullptr);
+  api->RegisterFunction(api, "seed", MathSeed, 1, nullptr);
+  api->RegisterFunction(api, "min", MathMin, 2, nullptr);
+  api->RegisterFunction(api, "max", MathMax, 2, nullptr);
 
   // Classification
-  api->RegisterFunctionN(api, "isinf", MathIsinf, 1, nullptr);
-  api->RegisterFunctionN(api, "isnan", MathIsnan, 1, nullptr);
-  api->RegisterFunctionN(api, "isfinite", MathIsfinite, 1, nullptr);
+  api->RegisterFunction(api, "isinf", MathIsinf, 1, nullptr);
+  api->RegisterFunction(api, "isnan", MathIsnan, 1, nullptr);
+  api->RegisterFunction(api, "isfinite", MathIsfinite, 1, nullptr);
 
   // Hyperbolic
-  api->RegisterFunctionN(api, "sinh", MathSinh, 1, nullptr);
-  api->RegisterFunctionN(api, "cosh", MathCosh, 1, nullptr);
-  api->RegisterFunctionN(api, "tanh", MathTanh, 1, nullptr);
-  api->RegisterFunctionN(api, "asinh", MathAsinh, 1, nullptr);
-  api->RegisterFunctionN(api, "acosh", MathAcosh, 1, nullptr);
-  api->RegisterFunctionN(api, "atanh", MathAtanh, 1, nullptr);
+  api->RegisterFunction(api, "sinh", MathSinh, 1, nullptr);
+  api->RegisterFunction(api, "cosh", MathCosh, 1, nullptr);
+  api->RegisterFunction(api, "tanh", MathTanh, 1, nullptr);
+  api->RegisterFunction(api, "asinh", MathAsinh, 1, nullptr);
+  api->RegisterFunction(api, "acosh", MathAcosh, 1, nullptr);
+  api->RegisterFunction(api, "atanh", MathAtanh, 1, nullptr);
 
   // Utility (hypot/gcd/lcm are variadic)
-  api->RegisterFunctionN(api, "hypot", MathHypot, -1, nullptr);
-  api->RegisterFunctionN(api, "copysign", MathCopysign, 2, nullptr);
-  api->RegisterFunctionN(api, "fmod", MathFmod, 2, nullptr);
-  api->RegisterFunctionN(api, "gcd", MathGcd, -1, nullptr);
-  api->RegisterFunctionN(api, "lcm", MathLcm, -1, nullptr);
-  api->RegisterFunctionN(api, "degrees", MathDegrees, 1, nullptr);
-  api->RegisterFunctionN(api, "radians", MathRadians, 1, nullptr);
-  api->RegisterFunctionN(api, "cbrt", MathCbrt, 1, nullptr);
-  api->RegisterFunctionN(api, "sign", MathSign, 1, nullptr);
-  api->RegisterFunctionN(api, "clamp", MathClamp, 3, nullptr);
+  api->RegisterFunction(api, "hypot", MathHypot, -1, nullptr);
+  api->RegisterFunction(api, "copysign", MathCopysign, 2, nullptr);
+  api->RegisterFunction(api, "fmod", MathFmod, 2, nullptr);
+  api->RegisterFunction(api, "gcd", MathGcd, -1, nullptr);
+  api->RegisterFunction(api, "lcm", MathLcm, -1, nullptr);
+  api->RegisterFunction(api, "degrees", MathDegrees, 1, nullptr);
+  api->RegisterFunction(api, "radians", MathRadians, 1, nullptr);
+  api->RegisterFunction(api, "cbrt", MathCbrt, 1, nullptr);
+  api->RegisterFunction(api, "sign", MathSign, 1, nullptr);
+  api->RegisterFunction(api, "clamp", MathClamp, 3, nullptr);
 
   // Statistics
-  api->RegisterFunctionN(api, "sum", MathSum, 1, nullptr);
-  api->RegisterFunctionN(api, "prod", MathProd, 1, nullptr);
-  api->RegisterFunctionN(api, "mean", MathMean, 1, nullptr);
-  api->RegisterFunctionN(api, "variance", MathVariance, 1, nullptr);
-  api->RegisterFunctionN(api, "stddev", MathStddev, 1, nullptr);
-  api->RegisterFunctionN(api, "median", MathMedian, 1, nullptr);
+  api->RegisterFunction(api, "sum", MathSum, 1, nullptr);
+  api->RegisterFunction(api, "prod", MathProd, 1, nullptr);
+  api->RegisterFunction(api, "mean", MathMean, 1, nullptr);
+  api->RegisterFunction(api, "variance", MathVariance, 1, nullptr);
+  api->RegisterFunction(api, "stddev", MathStddev, 1, nullptr);
+  api->RegisterFunction(api, "median", MathMedian, 1, nullptr);
 
   // Special
-  api->RegisterFunctionN(api, "ldexp", MathLdexp, 2, nullptr);
-  api->RegisterFunctionN(api, "frexp", MathFrexp, 1, nullptr);
-  api->RegisterFunctionN(api, "modf", MathModf, 1, nullptr);
-  api->RegisterFunctionN(api, "erf", MathErf, 1, nullptr);
-  api->RegisterFunctionN(api, "erfc", MathErfc, 1, nullptr);
-  api->RegisterFunctionN(api, "tgamma", MathTgamma, 1, nullptr);
-  api->RegisterFunctionN(api, "lgamma", MathLgamma, 1, nullptr);
+  api->RegisterFunction(api, "ldexp", MathLdexp, 2, nullptr);
+  api->RegisterFunction(api, "frexp", MathFrexp, 1, nullptr);
+  api->RegisterFunction(api, "modf", MathModf, 1, nullptr);
+  api->RegisterFunction(api, "erf", MathErf, 1, nullptr);
+  api->RegisterFunction(api, "erfc", MathErfc, 1, nullptr);
+  api->RegisterFunction(api, "tgamma", MathTgamma, 1, nullptr);
+  api->RegisterFunction(api, "lgamma", MathLgamma, 1, nullptr);
 
   RegisterConst(api, "pi", M_PI);
   RegisterConst(api, "e", M_E);

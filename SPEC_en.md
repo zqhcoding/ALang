@@ -2382,7 +2382,7 @@ Implementation details:
 
 Native module functions:
 
-Native module functions (`module.func(...)`) do not support keyword arguments by default. If the module registered its parameter names with `RegisterFunctionN`, keyword calls work under the same rules as ALang functions:
+Native module functions (`module.func(...)`) do not support keyword arguments by default. If the module registered its parameter names with `RegisterFunction`, keyword calls work under the same rules as ALang functions:
 
 - Arguments are reordered by name and do not have to follow the declaration order; they may be mixed with positional arguments as long as the positional ones come first
 - A parameter that is not provided is passed as `void` in its slot, and the native function detects the absence through `LANG_SLOT_VOID`
@@ -16255,7 +16255,7 @@ ALang supports cooperative concurrency through the `co`/`yield` keywords and an 
 - The scheduling policy: the VM slices coroutine execution on a 2ms wall-clock budget (`kCoroSliceTimeBudgetMs`, see §14.3), with `RunCoroUntilDone` round-robining `readyQueue_`; under M:N the SysMon service thread handles timeout preemption and reclaim (see §19.3.1)
 - The 5 coroutine states (via `.state`): `ready` / `running` / `suspended` (slice exhaustion or `yield`) / `waiting` (I/O or `waitGroup.wait()`) / `done`
 - Blocking I/O: native modules park the coroutine via `CoroBlockWithCleanup(api, ctx, nullptr)` (setting `CORO_WAITING` + a resume PC) and the I/O's readiness restores it via `CoroUnblock(api, hf, ctx)` to `CORO_READY` and re-queueing. `CoroUnblock` returns the delivery result: `0` delivered; `1` refused (the coroutine is not in `CORO_WAITING`, or its parked native wait context does not match `ctx` — e.g. the coroutine is blocked on a cooperative stdout wait inside an outer call's callback). A refused wakeup must not be lost: the originating module must re-deliver (e.g. the HTTP streaming callback) or drop it once that operation has definitively ended
-- Nested blocking is forbidden: a coroutine has exactly one wait slot (`retryPc` + `coroNativeContext`). An ALang callback executing nested inside a native call (e.g. `http.post`'s `chunkCb`, running on the caller's stack via `CallFunctionAndReturn`) that blocks again would overwrite the outer call's parked wait, re-dispatching on resume with the wrong PC/context (presenting as stack underflow, a coroutine fault, or a dangling wakeup writing a freed frame). Therefore coroutine parks (`CoroBlockWithCleanup`/`CoroBlockWithCleanup2`) throw `RuntimeError` in nested contexts, and cooperative stdout writes degrade to synchronous waits there (no park, no wait-slot overwrite)
+- Nested blocking is forbidden: a coroutine has exactly one wait slot (`retryPc` + `coroNativeContext`). An ALang callback executing nested inside a native call (e.g. `http.post`'s `chunkCb`, running on the caller's stack via `CallFunctionAndReturn`) that blocks again would overwrite the outer call's parked wait, re-dispatching on resume with the wrong PC/context (presenting as stack underflow, a coroutine fault, or a dangling wakeup writing a freed frame). Therefore coroutine parks (`CoroBlockWithCleanup`/`CoroBlockWithAbandon`) throw `RuntimeError` in nested contexts, and cooperative stdout writes degrade to synchronous waits there (no park, no wait-slot overwrite)
 - The event loop: the VM maintains a `lang::EventLoop` (self-hosted epoll/kqueue/WSAPoll) managing stdin, timers, fd watchers, and posted completion events. When all coroutines are `waiting`, the scheduler calls `RunEventLoop` to pump
 - Exception propagation: an uncaught exception inside a coroutine stores into `coroExceptionValue_`, rethrown on `.result` access as `RuntimeError("unhandled exception in coroutine: " + msg)` (preserving the original class name), catchable by an outer `try/catch`
 - Inter-coroutine communication: shared module-level globals (the main module's vars sync into the coroutine root frame before each slice). Note that read-modify-write compounds are not atomic and concurrent writes may lose increments (see §14.5)
@@ -16291,24 +16291,24 @@ Native modules talk to the VM through the C API, version `LANG_MODULE_API_VERSIO
 | **Container iteration** | `ListIter` / `DictIter` / `SetIter` | walk container elements via a callback; a non-zero return stops the walk |
 | **Native iterators** | `MakeNativeIterator` | wraps a C callback (a next function) into an ALang lazy iterator (`LANG_SLOT_ITERATOR`) |
 | **Object attributes** | `GetAttr` / `SetAttr` | read/write object attributes |
-| **Function registration** | `RegisterFunctionN` | register functions in the module namespace (`argNames` is a C-string array or `nullptr` for positional-only functions) |
-| **Object method registration** | `RegisterObjectMethodN` | register methods on objects (`argNames` follows `RegisterFunctionN`) |
+| **Function registration** | `RegisterFunction` | register functions in the module namespace (`argNames` is a C-string array or `nullptr` for positional-only functions) |
+| **Object method registration** | `RegisterObjectMethod` | register methods on objects (`argNames` follows `RegisterFunction`) |
 | **Function calls** | `CallFunction` | call an ALang function (synchronously, blocking the current coroutine) |
 | **Function release** | `FreeFunction` | release a function reference |
 | **GC reference counting** | `RetainObject` / `ReleaseObject` | keep an object from GC / release a retained one |
-| **Coroutines** | `CoroBlockWithCleanup(api, ctx, cleanup)` / `CoroBlockWithCleanup2(api, ctx, cleanup, abandon)` / `CoroUnblock(api, hf, ctx)` / `CoroUnblockByContext(api, ctx)` | park the coroutine awaiting I/O (cleanup may be `nullptr` for a borrowed context) / park with cleanup and abandon callbacks (safely giving up the native wait on cancellation) / resume on I/O completion / wake by wait context (holding no frame pointer) |
+| **Coroutines** | `CoroBlockWithCleanup(api, ctx, cleanup)` / `CoroBlockWithAbandon(api, ctx, cleanup, abandon)` / `CoroUnblock(api, hf, ctx)` / `CoroUnblockByContext(api, ctx)` | park the coroutine awaiting I/O (cleanup may be `nullptr` for a borrowed context) / park with cleanup and abandon callbacks (safely giving up the native wait on cancellation) / resume on I/O completion / wake by wait context (holding no frame pointer) |
 | **The shutdown latch** | `IsVmShuttingDown(api)` | the process-level flag set once VM destruction begins; background threads check it before posting, preventing post-destruction touches of the api/event loop |
 | **The event loop** | `PostEventLoopCallback` / `AddEventLoopTimer` / `DelEventLoopTimer` / `StopEventLoop` / `ProcessPosts` / `WatchFd` / `UnwatchFd` | self-hosted event-loop (epoll/kqueue/WSAPoll) integration; every entry drives the VM-default loop, so no loop handle is passed around |
 | **Trace hooks** | `SetTraceHook` | install/clear the `sys.setTrace` callback (the `frame`/`event`/`arg` triple) |
 | **Execution governance** | `CheckCapability` / `EnforceCapability` / `GetQuota` | query or enforce a capability verdict for a resource the module computed itself (audit mode logs the event line and proceeds; protected signals return the protected verdict to the caller), and read the current quota ceiling for fs write accounting |
 | **The debug API** | `SetBreakPoint` / `ClearBreakPoint` / `ClearAllBreakPoints` / `GetBreakPointCount` / `GetBreakPointAt` / `GetFrameDepth` / `GetPausedFrameDepth` / `GetFrameInfo` / `EvalInFrame` / `SetDebugStepMode` / `SetDebugCallback` / `GetDebugCallback` | breakpoints, stepping, frame info, expression evaluation (details in §16.15's debug module) |
 | **Script arguments** | `GetScriptArgv` / `GetScriptOpts` | the `sys.argv` list / the `sys.opts` dict (details in §16.14) |
-| **Errors** | `ThrowError(api, msg)` / `ThrowTypedError(api, cls, msg)` | throw a RuntimeError / a named-exception-class error, catchable via `try/catch` |
+| **Errors** | `ThrowTypedError(api, cls, msg)` | throw a named-exception-class error catchable via `try/catch` (pass `"RuntimeError"` as `cls` for the plain runtime error) |
 | **Function references** | `MakeFunction` | create a callable function reference from an existing Slot |
 
 Context fields (state inside the `LangModuleApi` struct):
 - `vm` — the opaque VM pointer
-- `namespaceObj` — the current module's namespace Object (used by `RegisterFunctionN` etc.)
+- `namespaceObj` — the current module's namespace Object (used by `RegisterFunction` etc.)
 - `heapFrame` — the current coroutine's HeapFrame (nullptr outside coroutine contexts)
 - `resumeContext` — the context pointer the VM sets on coroutine resumption (checked on the native function's second call)
 
@@ -16322,14 +16322,14 @@ Each native module is a dynamic library exporting `LangModuleInit` as its entry 
 #include "lang_module.h"
 
 AL_API int LangModuleInit(LangModuleApi *api) {
-  api->RegisterFunctionN(api, "my_func", (LangNativeFunc)MyFunc, 2, nullptr);
+  api->RegisterFunction(api, "my_func", (LangNativeFunc)MyFunc, 2, nullptr);
   return 0;  // 0 = success
 }
 ```
 
-The VM calls `LangModuleInit` once when the module is imported. The module registers all its exposed functions via `RegisterFunctionN`.
+The VM calls `LangModuleInit` once when the module is imported. The module registers all its exposed functions via `RegisterFunction`.
 
-> The toolchain-consistency requirement: native modules and the VM pass errors via C++ exceptions (ThrowError/ThrowTypedError throw C++ exceptions across the dlopen module boundary, §22.10), and exception unwinding requires compatible C++ toolchains and standard-library ABIs on both ends. A module must build with the same compiler family and major version as the VM (clang↔clang, MSVC↔MSVC, the same libstdc++ version); loading a clang-built module into an MSVC-built VM, or mixing libstdc++ versions, is undefined behavior. Ship native modules with their build-toolchain notes.
+> The toolchain-consistency requirement: native modules and the VM pass errors via C++ exceptions (ThrowTypedError throws C++ exceptions across the dlopen module boundary, §22.10), and exception unwinding requires compatible C++ toolchains and standard-library ABIs on both ends. A module must build with the same compiler family and major version as the VM (clang↔clang, MSVC↔MSVC, the same libstdc++ version); loading a clang-built module into an MSVC-built VM, or mixing libstdc++ versions, is undefined behavior. Ship native modules with their build-toolchain notes.
 >
 > The status-form error channel (no exceptions crossing the boundary): `SetPendingError(api, typeName, msg)` reports failures via "store + return", and the VM throws the equivalent typed exception within its own frame at the call boundary — pure-C modules, or modules whose exception ABI differs from the VM, can report errors through this channel and escape the toolchain-consistency constraint (which binds only the throw-form channel). The pending slot is per-call: cleared before each native call and consumed at call completion; it cannot combine with a coroutine park (`CoroBlockWithCleanup`: a parked call discards the pending slot, and the re-dispatched call reports again).
 >
@@ -16372,13 +16372,12 @@ typedef struct {
 The `strLen` tail field carries the string payload's true byte length (strings
 may carry embedded NULs per §10.1, which a C-string pointer cannot express).
 The VM writes it when staging native-call arguments (`ConvertVmSlotToLangSlot`)
-and in `MakeString` (whose input is a bounded C-string, so `strLen = strlen`
-there). A non-NULL `strVal` with `strLen == 0` means NUL-terminated text — consumers
+and in `MakeString` (which records the `len` it is given). A non-NULL `strVal` with `strLen == 0` means NUL-terminated text — consumers
 fall back to `strlen` (the same convention as the compiler's `Constant::strLen`).
 Read argument lengths through `LangSlotStrLen(&args[i])`, which applies these rules.
-Note: `strLen` is authoritative only on VM-staged argument slots; slots a
-module hand-builds (error extension attributes, `CallFunction` arguments) cannot
-set it, and the VM consumes such slots with `strlen` semantics.
+Note: `strLen` is authoritative only on VM-staged argument slots and `MakeString`
+results; slots a module hand-builds (error extension attributes, `CallFunction`
+arguments) keep `strLen` at 0, and the VM consumes such slots with `strlen` semantics.
 
 The available type constants:
 - `LANG_SLOT_INVALID` — uninitialized
@@ -16404,7 +16403,7 @@ A native function's return value must be created through the `api->Make*` factor
 static LangSlot MyFunc(LangModuleApi *api, LangSlot *args, int argc) {
   return api->MakeInt(42);                          // an integer
   return api->MakeFloat(3.14);                      // a float
-  return api->MakeString("hello");                  // a string
+  return api->MakeString("hello", strlen("hello"));                  // a string
   return api->MakeBool(true);                       // a bool
   return api->MakeVoid();                           // void
   return api->MakeObject(api);                      // a new object
@@ -16453,7 +16452,7 @@ api->SetAttr(api, obj.value.objVal, "ref", args[0]);
 api->ListAppend(api, &list, args[1]);
 
 // safe: DictPut likewise
-api->DictPut(api, &dict, api->MakeString("key"), args[2]);
+api->DictPut(api, &dict, api->MakeString("key", strlen("key")), args[2]);
 
 // safe: SetAdd likewise
 api->SetAdd(api, &set, args[3]);
@@ -16486,7 +16485,7 @@ static LangSlot ReturnArgSafely(LangModuleApi *api, LangSlot *args, int argc) {
     case LANG_SLOT_BOOL:
       return api->MakeBool(args[0].value.boolVal);
     case LANG_SLOT_STRING:
-      return api->MakeString(args[0].value.strVal);  // MakeString strdups internally
+      return api->MakeString(args[0].value.strVal, strlen(args[0].value.strVal));  // MakeString copies by len
     case LANG_SLOT_OBJECT:
       // to return an object, create a new one and copy attributes
       return api->MakeVoid();  // or return through other means
@@ -16503,7 +16502,7 @@ static LangSlot ReturnArgSafely(LangModuleApi *api, LangSlot *args, int argc) {
 ```cpp
 static LangSlot MakePerson(LangModuleApi *api, LangSlot *args, int argc) {
   LangSlot obj = api->MakeObject(api);
-  api->SetAttr(api, obj.value.objVal, "name", api->MakeString("Alice"));
+  api->SetAttr(api, obj.value.objVal, "name", api->MakeString("Alice", strlen("Alice")));
   api->SetAttr(api, obj.value.objVal, "age", api->MakeInt(30));
   return obj;
 }
@@ -16527,8 +16526,8 @@ static LangSlot MakeNumberList(LangModuleApi *api, LangSlot *args, int argc) {
 ```cpp
 static LangSlot MakeConfig(LangModuleApi *api, LangSlot *args, int argc) {
   LangSlot dict = api->MakeDict(api);
-  api->DictPut(api, &dict, api->MakeString("host"), api->MakeString("localhost"));
-  api->DictPut(api, &dict, api->MakeString("port"), api->MakeInt(8080));
+  api->DictPut(api, &dict, api->MakeString("host", strlen("host")), api->MakeString("localhost", strlen("localhost")));
+  api->DictPut(api, &dict, api->MakeString("port", strlen("port")), api->MakeInt(8080));
   return dict;
 }
 ```
@@ -16552,10 +16551,10 @@ keep embedded NULs and record the true byte length in the `strLen` tail field;
 the buffer stays NUL-terminated, so strlen-based consumers are unchanged). The
 ownership rules:
 
-1. `api->MakeString(str)`: internally strdups the passed `str` (the input is C-string bounded, so `strLen = strlen`); the returned LangSlot owns that copy. The VM frees the copy when converting the result
+1. `api->MakeString(data, len)`: internally copies `len` bytes from `data` and appends a trailing NUL (strlen-based consumers unaffected; `strLen = len`; `data` may contain embedded NULs); the returned LangSlot owns that copy. The VM frees the copy when converting the result. NUL-terminated literals and buffers pass `strlen(data)` as `len`
 2. Strings in arguments: `args[i].value.strVal` is a length-preserving copy the VM created (embedded NULs preserved); the module may read it safely. Get the byte length via `LangSlotStrLen(&args[i])` and stage payloads as a `(ptr, len)` pair (e.g. `std::string(ptr, len)`)
 3. Modules must not free argument strings directly: argument cleanup is `CleanupLangSlotArgs`'s job
-4. Returning an argument string: must go through `api->MakeString(args[i].value.strVal)` to create a new copy — never return `args[i]` directly. Note `MakeString`'s input is C-string bounded — text with embedded NULs cannot come back through it (the decode-side platform limitation, the SPEC 16.17 platform note)
+4. Returning an argument string: must go through `api->MakeString(args[i].value.strVal, strlen(args[i].value.strVal))` to create a new copy — never return `args[i]` directly. Text with embedded NULs must travel as a `(data, len)` pair carrying the true byte length
 
 Call-scope ownership tracking: on entering each native call the VM empties and archives the thread-local "slot holding set" (`PushLangSlotScope`); buffers created by `MakeString`/`MakeBytes` register into it automatically. At call end `CleanupUnconsumedArgs` frees buffers in the holding set that were not consumed — giving MakeString buffers three consumption paths:
 
@@ -16652,7 +16651,7 @@ static LangSlot MyAsyncFunc(LangModuleApi *api, LangSlot *args, int argc) {
   // the resume path: return the result
   if (api->resumeContext != nullptr) {
     auto *ctx = (MyAsyncCtx *)api->resumeContext;
-    LangSlot result = api->MakeString(ctx->someData ? "done" : "");
+    LangSlot result = ctx->someData ? api->MakeString("done", strlen("done")) : api->MakeString("", 0);
     delete ctx;
     return result;
   }
@@ -16667,28 +16666,28 @@ static LangSlot MyAsyncFunc(LangModuleApi *api, LangSlot *args, int argc) {
 
 How the yield path works:
 - `CoroBlockWithCleanup` sets the coroutine state to `CORO_WAITING`, pausing the current coroutine
-- The `LangSlot` returned afterwards (usually `MakeVoid()` or `MakeString("")`) is discarded by the VM (the yield path). When the coroutine resumes, the instruction re-dispatches and the function is called again
+- The `LangSlot` returned afterwards (usually `MakeVoid()` or `MakeString("", 0)`) is discarded by the VM (the yield path). When the coroutine resumes, the instruction re-dispatches and the function is called again
 - On the second call `api->resumeContext != nullptr`, so the function takes the resume path and returns the real result
 
 ### 22.10 Error Handling
 
-Use `api->ThrowError` to throw a catchable runtime error:
+Use `api->ThrowTypedError` to throw a catchable error; pass `"RuntimeError"` as the type name for the plain runtime error:
 
 ```cpp
 static LangSlot SafeDivide(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 2 || args[0].type != LANG_SLOT_INT || args[1].type != LANG_SLOT_INT) {
-    api->ThrowError(api, "divide requires two integers");
-    return api->MakeVoid();  // ThrowError does not return; this line never runs
+    api->ThrowTypedError(api, "RuntimeError", "divide requires two integers");
+    return api->MakeVoid();  // ThrowTypedError does not return; this line never runs
   }
   if (args[1].value.intVal == 0) {
-    api->ThrowError(api, "division by zero");
+    api->ThrowTypedError(api, "RuntimeError", "division by zero");
     return api->MakeVoid();
   }
   return api->MakeInt(args[0].value.intVal / args[1].value.intVal);
 }
 ```
 
-`ThrowError` throws an exception catchable on the ALang side via `try`/`catch`.
+`ThrowTypedError` throws an exception catchable on the ALang side via `try`/`catch`.
 
 The status form (no exceptions crossing the boundary): modules that cannot or will not throw C++ exceptions across the module boundary (pure-C modules, toolchains whose exception ABI differs from the VM's) use `SetPendingError` instead:
 
@@ -16702,7 +16701,7 @@ static LangSlot SafeDivide(LangModuleApi *api, LangSlot *args, int argc) {
 }
 ```
 
-`SetPendingError(api, typeName, msg)` stores the pending error and returns normally; the VM consumes the slot at that native call's completion boundary and throws the equivalent typed exception within its own frame (`typeName` as `nullptr` gives the plain RuntimeError form, matching `ThrowError`). ALang-side catching behaves exactly as with the throw form (typed catch, exception attributes, position info). The pending slot is per-call and cannot combine with a coroutine park (`CoroBlockWithCleanup`).
+`SetPendingError(api, typeName, msg)` stores the pending error and returns normally; the VM consumes the slot at that native call's completion boundary and throws the equivalent typed exception within its own frame (`typeName` as `nullptr` gives the plain RuntimeError form, the `ThrowTypedError` `"RuntimeError"` shape). ALang-side catching behaves exactly as with the throw form (typed catch, exception attributes, position info). The pending slot is per-call and cannot combine with a coroutine park (`CoroBlockWithCleanup`).
 
 ### 22.11 A Complete Example
 
@@ -16718,20 +16717,20 @@ static LangSlot Hello(LangModuleApi *api, LangSlot *args, int argc) {
                      ? args[0].value.strVal : "world";
   char buf[256];
   snprintf(buf, sizeof(buf), "Hello, %s!", name);
-  return api->MakeString(buf);
+  return api->MakeString(buf, strlen(buf));
 }
 
 static LangSlot MakePerson(LangModuleApi *api, LangSlot *args, int argc) {
   LangSlot obj = api->MakeObject(api);
   api->SetAttr(api, obj.value.objVal, "name",
-               (argc > 0) ? args[0] : api->MakeString("unknown"));
+               (argc > 0) ? args[0] : api->MakeString("unknown", strlen("unknown")));
   api->SetAttr(api, obj.value.objVal, "score", api->MakeInt(100));
   return obj;
 }
 
 AL_API int LangModuleInit(LangModuleApi *api) {
-  api->RegisterFunctionN(api, "hello", (LangNativeFunc)Hello, 1, nullptr);
-  api->RegisterFunctionN(api, "makePerson", (LangNativeFunc)MakePerson, 1, nullptr);
+  api->RegisterFunction(api, "hello", (LangNativeFunc)Hello, 1, nullptr);
+  api->RegisterFunction(api, "makePerson", (LangNativeFunc)MakePerson, 1, nullptr);
   return 0;
 }
 ```
@@ -17089,7 +17088,7 @@ Identifiers starting with `_` (including the `__` double-underscore form) are pr
 | Module functions | camelCase | `socket.tcpConnect`, `http.get`, `fs.readFile`, `time.timeNs`, `os.getEnv`, `signal.waitSignal` |
 | Module constants | lowercase camelCase | `math.pi`, `math.e`, `logging.DEBUG`, `logging.INFO` |
 
-The constraint (mandatory for new native/stdlib modules): functions and methods exported via `LangModuleInit`'s `RegisterFunctionN` (native modules) or by stdlib source modules must use camelCase (multi-word: a lowercase first word, e.g. `waitSignal`, `getTermSize`); single words all-lowercase (e.g. `names`, `kill`). Never export built-in APIs in PascalCase or snake_case.
+The constraint (mandatory for new native/stdlib modules): functions and methods exported via `LangModuleInit`'s `RegisterFunction` (native modules) or by stdlib source modules must use camelCase (multi-word: a lowercase first word, e.g. `waitSignal`, `getTermSize`); single words all-lowercase (e.g. `names`, `kill`). Never export built-in APIs in PascalCase or snake_case.
 
 ### 24.6 Reserved Words
 

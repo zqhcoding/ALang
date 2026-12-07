@@ -9,6 +9,9 @@
 #include <cstdlib>
 #include <cstring>
 
+// NUL-terminated literal or buffer to a length-carried string slot.
+static LangSlot MkStr(LangModuleApi *api, const char *s) { return api->MakeString(s, strlen(s)); }
+
 static LangSlot NativeAdd(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc != 2) {
     return api->MakeVoid();
@@ -20,12 +23,12 @@ static LangSlot NativeAdd(LangModuleApi *api, LangSlot *args, int argc) {
 
 static LangSlot NativeGreet(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc != 1) {
-    return api->MakeString("Hello, stranger!");
+    return MkStr(api, "Hello, stranger!");
   }
   const char *name = (args[0].type == LANG_SLOT_STRING) ? args[0].value.strVal : "stranger";
   char buf[256];
   snprintf(buf, sizeof(buf), "Hello, %s!", name);
-  return api->MakeString(buf);
+  return MkStr(api, buf);
 }
 
 static LangSlot NativeMakeList(LangModuleApi *api, LangSlot *args, int argc) {
@@ -116,11 +119,11 @@ static LangSlot NativeMakeBigString(LangModuleApi *api, LangSlot *args, int argc
   int64_t n = (argc > 0 && args[0].type == LANG_SLOT_INT) ? args[0].value.intVal : 10;
   char *buf = (char *)malloc((size_t)(n + 1));
   if (buf == nullptr) {
-    return api->MakeString("");
+    return api->MakeString("", 0);
   }
   memset(buf, 'x', (size_t)n);
   buf[n] = '\0';
-  LangSlot result = api->MakeString(buf);
+  LangSlot result = MkStr(api, buf);
   free(buf);
   return result;
 }
@@ -132,7 +135,7 @@ static LangSlot NativeMakeDict(LangModuleApi *api, LangSlot *args, int argc) {
   for (int64_t i = 0; i < n; ++i) {
     char key[32];
     snprintf(key, sizeof(key), "k%lld", (long long)i);
-    api->DictPut(api, &dict, api->MakeString(key), api->MakeInt(i * 10));
+    api->DictPut(api, &dict, MkStr(api, key), api->MakeInt(i * 10));
   }
   return dict;
 }
@@ -153,7 +156,7 @@ static LangSlot NativeReturnArg(LangModuleApi *api, LangSlot *args, int argc) {
   if (idx >= 0 && idx < (int64_t)argc) {
     LangSlot src = args[(size_t)idx];
     if (src.type == LANG_SLOT_STRING) {
-      return api->MakeString(src.value.strVal);
+      return MkStr(api, src.value.strVal);
     }
     if (src.type == LANG_SLOT_INT) {
       return api->MakeInt(src.value.intVal);
@@ -265,7 +268,7 @@ static LangSlot NativeYieldMakeObject(LangModuleApi *api, LangSlot *args, int ar
   return api->MakeVoid();
 }
 
-// kw(a, b, c) -- registered via RegisterFunctionN to enable keyword args.
+// kw(a, b, c) -- registered via RegisterFunction to enable keyword args.
 // Returns a string describing which parameters were provided (Void marks
 // absent optional params delivered by the VM).
 static LangSlot NativeKw(LangModuleApi *api, LangSlot *args, int argc) {
@@ -275,7 +278,7 @@ static LangSlot NativeKw(LangModuleApi *api, LangSlot *args, int argc) {
   const char *c = (argc > 2 && args[2].type == LANG_SLOT_BOOL) ? "bool" : "void";
   char buf[64];
   snprintf(buf, sizeof(buf), "a=%s,b=%s,c=%s", a, b, c);
-  return api->MakeString(buf);
+  return MkStr(api, buf);
 }
 
 // kw_yield(x) -- yields (CoroBlock), then returns "yield:<x>" on resume.
@@ -301,7 +304,7 @@ static LangSlot NativeKwYield(LangModuleApi *api, LangSlot *args, int argc) {
     auto *ctx = static_cast<KwYieldCtx *>(api->resumeContext);
     char buf[96];
     snprintf(buf, sizeof(buf), "yield:%s", ctx->x);
-    LangSlot result = api->MakeString(buf);
+    LangSlot result = MkStr(api, buf);
     delete ctx;
     return result;
   }
@@ -390,7 +393,7 @@ static LangSlot NativeMakeFinalizingPair(LangModuleApi *api, LangSlot *args, int
     }
     return api->MakeVoid();
   };
-  api->RegisterObjectMethodN(api, aSlot.value.objVal, "__finalize", (LangNativeFunc)finalizeFunc, 0, nullptr);
+  api->RegisterObjectMethod(api, aSlot.value.objVal, "__finalize", (LangNativeFunc)finalizeFunc, 0, nullptr);
   LangSlot result = api->MakeList(api);
   api->ListAppend(api, &result, aSlot);
   api->ListAppend(api, &result, bSlot);
@@ -473,7 +476,7 @@ static LangSlot NativeMakeSelfStoreObj(LangModuleApi *api, LangSlot *args, int a
   g_resurrectHolder = holder.value.objVal;
   LangSlot o = api->MakeObject(api);
   api->SetAttr(api, o.value.objVal, "value", api->MakeInt(9));
-  api->RegisterObjectMethodN(api, o.value.objVal, "__finalize", (LangNativeFunc)NativeSelfStoreFinalize, 0, nullptr);
+  api->RegisterObjectMethod(api, o.value.objVal, "__finalize", (LangNativeFunc)NativeSelfStoreFinalize, 0, nullptr);
   // Park the object under the holder's "obj" attr (the consuming SetAttr
   // hands the creation pin to the attr slot): the script drops holder.obj
   // and the destroy cascade reaches the finalizer while the holder is alive.
@@ -498,7 +501,7 @@ static LangSlot NativeMakePeekObj(LangModuleApi *api, LangSlot *args, int argc) 
     (void)argc2;
     return api2->MakeVoid();
   };
-  api->RegisterObjectMethodN(api, o.value.objVal, "peekNs", peekNs, 0, nullptr);
+  api->RegisterObjectMethod(api, o.value.objVal, "peekNs", peekNs, 0, nullptr);
   api->SetAttr(api, holder.value.objVal, "obj", o);
   return holder;
 }
@@ -516,7 +519,7 @@ static LangSlot NativeNsPeekOk(LangModuleApi *api, LangSlot *args, int argc) {
 static LangSlot NativeThrowingFinalize(LangModuleApi *api, LangSlot *args, int argc) {
   (void)args;
   (void)argc;
-  api->ThrowError(api, "finalizer exploded");
+  api->ThrowTypedError(api, "RuntimeError", "finalizer exploded");
   return api->MakeVoid();
 }
 
@@ -525,7 +528,7 @@ static LangSlot NativeMakeThrowingFinalizerObj(LangModuleApi *api, LangSlot *arg
   (void)argc;
   LangSlot o = api->MakeObject(api);
   api->SetAttr(api, o.value.objVal, "value", api->MakeInt(11));
-  api->RegisterObjectMethodN(api, o.value.objVal, "__finalize", (LangNativeFunc)NativeThrowingFinalize, 0, nullptr);
+  api->RegisterObjectMethod(api, o.value.objVal, "__finalize", (LangNativeFunc)NativeThrowingFinalize, 0, nullptr);
   // Park the object under a wrapper the script can drop (the consuming
   // SetAttr hands the creation pin to the attr slot).
   LangSlot holder = api->MakeObject(api);
@@ -540,7 +543,7 @@ static LangSlot NativeMakeResurrectObj(LangModuleApi *api, LangSlot *args, int a
   g_resurrectHolder = holder.value.objVal;
   LangSlot o = api->MakeObject(api);
   api->SetAttr(api, o.value.objVal, "value", api->MakeInt(7));
-  api->RegisterObjectMethodN(api, o.value.objVal, "__finalize", (LangNativeFunc)NativeResurrectFinalize, 0, nullptr);
+  api->RegisterObjectMethod(api, o.value.objVal, "__finalize", (LangNativeFunc)NativeResurrectFinalize, 0, nullptr);
   // Park the object under the holder's "obj" attr (the consuming SetAttr
   // hands the creation pin to the attr slot): the script drops holder.obj
   // and the destroy cascade runs the finalizer while the holder is alive.
@@ -666,47 +669,46 @@ static LangSlot NativeCallMakeChurnRelease(LangModuleApi *api, LangSlot *args, i
 }
 
 AL_API int LangModuleInit(LangModuleApi *api) {
-  api->RegisterFunctionN(api, "add", (LangNativeFunc)NativeAdd, 2, nullptr);
-  api->RegisterFunctionN(api, "greet", (LangNativeFunc)NativeGreet, 1, nullptr);
-  api->RegisterFunctionN(api, "MakeList", (LangNativeFunc)NativeMakeList, 0, nullptr);
+  api->RegisterFunction(api, "add", (LangNativeFunc)NativeAdd, 2, nullptr);
+  api->RegisterFunction(api, "greet", (LangNativeFunc)NativeGreet, 1, nullptr);
+  api->RegisterFunction(api, "MakeList", (LangNativeFunc)NativeMakeList, 0, nullptr);
   // Extended GC test functions
-  api->RegisterFunctionN(api, "make_object", (LangNativeFunc)NativeMakeObject, 0, nullptr);
-  api->RegisterFunctionN(api, "make_iter", (LangNativeFunc)NativeMakeIter, 1, nullptr);
-  api->RegisterFunctionN(api, "iter_created", (LangNativeFunc)NativeIterCreated, 0, nullptr);
-  api->RegisterFunctionN(api, "iter_destroyed", (LangNativeFunc)NativeIterDestroyed, 0, nullptr);
-  api->RegisterFunctionN(api, "make_big_list", (LangNativeFunc)NativeMakeBigList, 1, nullptr);
-  api->RegisterFunctionN(api, "make_big_string", (LangNativeFunc)NativeMakeBigString, 1, nullptr);
-  api->RegisterFunctionN(api, "make_dict", (LangNativeFunc)NativeMakeDict, 1, nullptr);
-  api->RegisterFunctionN(api, "make_set", (LangNativeFunc)NativeMakeSet, 1, nullptr);
-  api->RegisterFunctionN(api, "return_arg", (LangNativeFunc)NativeReturnArg, -1, nullptr);
-  api->RegisterFunctionN(api, "return_arg_as_object", (LangNativeFunc)NativeReturnArgAsObject, 1, nullptr);
-  api->RegisterFunctionN(api, "return_bytes", (LangNativeFunc)NativeReturnBytes, 1, nullptr);
-  api->RegisterFunctionN(api, "make_linked_obj", (LangNativeFunc)NativeMakeLinkedObject, 1, nullptr);
-  api->RegisterFunctionN(api, "make_temp_objs", (LangNativeFunc)NativeMakeTempObjects, 1, nullptr);
-  api->RegisterFunctionN(api, "yield_make_object", (LangNativeFunc)NativeYieldMakeObject, 0, nullptr);
-  api->RegisterFunctionN(api, "call_func", (LangNativeFunc)NativeCallFunc, -1, nullptr);
-  api->RegisterFunctionN(api, "save_func", (LangNativeFunc)NativeSaveFunc, 1, nullptr);
-  api->RegisterFunctionN(api, "call_saved", (LangNativeFunc)NativeCallSaved, -1, nullptr);
-  api->RegisterFunctionN(api, "make_obj_42", (LangNativeFunc)NativeMakeObj42, 0, nullptr);
+  api->RegisterFunction(api, "make_object", (LangNativeFunc)NativeMakeObject, 0, nullptr);
+  api->RegisterFunction(api, "make_iter", (LangNativeFunc)NativeMakeIter, 1, nullptr);
+  api->RegisterFunction(api, "iter_created", (LangNativeFunc)NativeIterCreated, 0, nullptr);
+  api->RegisterFunction(api, "iter_destroyed", (LangNativeFunc)NativeIterDestroyed, 0, nullptr);
+  api->RegisterFunction(api, "make_big_list", (LangNativeFunc)NativeMakeBigList, 1, nullptr);
+  api->RegisterFunction(api, "make_big_string", (LangNativeFunc)NativeMakeBigString, 1, nullptr);
+  api->RegisterFunction(api, "make_dict", (LangNativeFunc)NativeMakeDict, 1, nullptr);
+  api->RegisterFunction(api, "make_set", (LangNativeFunc)NativeMakeSet, 1, nullptr);
+  api->RegisterFunction(api, "return_arg", (LangNativeFunc)NativeReturnArg, -1, nullptr);
+  api->RegisterFunction(api, "return_arg_as_object", (LangNativeFunc)NativeReturnArgAsObject, 1, nullptr);
+  api->RegisterFunction(api, "return_bytes", (LangNativeFunc)NativeReturnBytes, 1, nullptr);
+  api->RegisterFunction(api, "make_linked_obj", (LangNativeFunc)NativeMakeLinkedObject, 1, nullptr);
+  api->RegisterFunction(api, "make_temp_objs", (LangNativeFunc)NativeMakeTempObjects, 1, nullptr);
+  api->RegisterFunction(api, "yield_make_object", (LangNativeFunc)NativeYieldMakeObject, 0, nullptr);
+  api->RegisterFunction(api, "call_func", (LangNativeFunc)NativeCallFunc, -1, nullptr);
+  api->RegisterFunction(api, "save_func", (LangNativeFunc)NativeSaveFunc, 1, nullptr);
+  api->RegisterFunction(api, "call_saved", (LangNativeFunc)NativeCallSaved, -1, nullptr);
+  api->RegisterFunction(api, "make_obj_42", (LangNativeFunc)NativeMakeObj42, 0, nullptr);
   static const char *kwArgNames[] = {"a", "b", "c"};
-  api->RegisterFunctionN(api, "kw", (LangNativeFunc)NativeKw, 3, kwArgNames);
+  api->RegisterFunction(api, "kw", (LangNativeFunc)NativeKw, 3, kwArgNames);
   static const char *kwYieldArgNames[] = {"x"};
-  api->RegisterFunctionN(api, "kw_yield", (LangNativeFunc)NativeKwYield, 1, kwYieldArgNames);
+  api->RegisterFunction(api, "kw_yield", (LangNativeFunc)NativeKwYield, 1, kwYieldArgNames);
   // GC/RC ownership regression helpers
-  api->RegisterFunctionN(api, "make_finalizing_pair", (LangNativeFunc)NativeMakeFinalizingPair, 0, nullptr);
-  api->RegisterFunctionN(api, "make_resurrect_obj", (LangNativeFunc)NativeMakeResurrectObj, 0, nullptr);
-  api->RegisterFunctionN(api, "release_resurrected", (LangNativeFunc)NativeReleaseResurrected, 1, nullptr);
-  api->RegisterFunctionN(api, "make_selfstore_obj", (LangNativeFunc)NativeMakeSelfStoreObj, 0, nullptr);
-  api->RegisterFunctionN(api, "make_throwing_finalizer_obj", (LangNativeFunc)NativeMakeThrowingFinalizerObj, 0,
-                         nullptr);
+  api->RegisterFunction(api, "make_finalizing_pair", (LangNativeFunc)NativeMakeFinalizingPair, 0, nullptr);
+  api->RegisterFunction(api, "make_resurrect_obj", (LangNativeFunc)NativeMakeResurrectObj, 0, nullptr);
+  api->RegisterFunction(api, "release_resurrected", (LangNativeFunc)NativeReleaseResurrected, 1, nullptr);
+  api->RegisterFunction(api, "make_selfstore_obj", (LangNativeFunc)NativeMakeSelfStoreObj, 0, nullptr);
+  api->RegisterFunction(api, "make_throwing_finalizer_obj", (LangNativeFunc)NativeMakeThrowingFinalizerObj, 0, nullptr);
   g_moduleNamespace = api->namespaceObj;
-  api->RegisterFunctionN(api, "make_peek_obj", (LangNativeFunc)NativeMakePeekObj, 0, nullptr);
-  api->RegisterFunctionN(api, "ns_peek_ok", (LangNativeFunc)NativeNsPeekOk, 0, nullptr);
-  api->RegisterFunctionN(api, "set_debug_cb", (LangNativeFunc)NativeSetDebugCb, 1, nullptr);
-  api->RegisterFunctionN(api, "get_debug_cb", (LangNativeFunc)NativeGetDebugCb, 0, nullptr);
+  api->RegisterFunction(api, "make_peek_obj", (LangNativeFunc)NativeMakePeekObj, 0, nullptr);
+  api->RegisterFunction(api, "ns_peek_ok", (LangNativeFunc)NativeNsPeekOk, 0, nullptr);
+  api->RegisterFunction(api, "set_debug_cb", (LangNativeFunc)NativeSetDebugCb, 1, nullptr);
+  api->RegisterFunction(api, "get_debug_cb", (LangNativeFunc)NativeGetDebugCb, 0, nullptr);
   // CallFunction retainer-set semantics regressions
-  api->RegisterFunctionN(api, "call_and_churn", (LangNativeFunc)NativeCallAndChurn, 1, nullptr);
-  api->RegisterFunctionN(api, "call_retain_release", (LangNativeFunc)NativeCallRetainRelease, 1, nullptr);
-  api->RegisterFunctionN(api, "call_make_churn_release", (LangNativeFunc)NativeCallMakeChurnRelease, -1, nullptr);
+  api->RegisterFunction(api, "call_and_churn", (LangNativeFunc)NativeCallAndChurn, 1, nullptr);
+  api->RegisterFunction(api, "call_retain_release", (LangNativeFunc)NativeCallRetainRelease, 1, nullptr);
+  api->RegisterFunction(api, "call_make_churn_release", (LangNativeFunc)NativeCallMakeChurnRelease, -1, nullptr);
   return 0;
 }

@@ -9,6 +9,9 @@
 #ifndef _WIN32
 #include <pwd.h>
 #include <sys/types.h>
+
+// NUL-terminated literal or buffer to a length-carried string slot.
+static LangSlot MkStr(LangModuleApi *api, const char *s) { return api->MakeString(s, strlen(s)); }
 #endif
 
 namespace fs = std::filesystem;
@@ -55,7 +58,7 @@ LangSlot PathJoin(LangModuleApi *api, LangSlot *args, int argc) {
     }
     result /= fs::path(args[i].value.strVal);
   }
-  return api->MakeString(ToSlash(result.string()).c_str());
+  return MkStr(api, ToSlash(result.string()).c_str());
 }
 
 // path.normalize(p) — collapse . and .., normalize separators
@@ -81,7 +84,7 @@ LangSlot PathNormalize(LangModuleApi *api, LangSlot *args, int argc) {
     result.pop_back();
   }
 #endif
-  return api->MakeString(result.c_str());
+  return api->MakeString(result.data(), result.size());
 }
 
 // path.resolve(...) — resolve to absolute path (lexical, prepends cwd if relative)
@@ -123,7 +126,7 @@ LangSlot PathResolve(LangModuleApi *api, LangSlot *args, int argc) {
     resultStr.pop_back();
   }
 #endif
-  return api->MakeString(resultStr.c_str());
+  return api->MakeString(resultStr.data(), resultStr.size());
 }
 
 // path.relative(from, to) — compute relative path
@@ -141,7 +144,7 @@ LangSlot PathRelative(LangModuleApi *api, LangSlot *args, int argc) {
     // fall back to the target path itself.
     result = to;
   }
-  return api->MakeString(ToSlash(result.string()).c_str());
+  return MkStr(api, ToSlash(result.string()).c_str());
 }
 
 // path.dirname(p) — parent directory
@@ -157,7 +160,7 @@ LangSlot PathDirName(LangModuleApi *api, LangSlot *args, int argc) {
   while (result.size() > 1 && result.back() == '/') {
     result.pop_back();
   }
-  return api->MakeString(result.c_str());
+  return api->MakeString(result.data(), result.size());
 }
 
 // path.basename(p[, ext]) — filename, optionally strip ext
@@ -178,7 +181,7 @@ LangSlot PathBaseName(LangModuleApi *api, LangSlot *args, int argc) {
       name = name.substr(0, name.size() - ext.size());
     }
   }
-  return api->MakeString(name.c_str());
+  return api->MakeString(name.data(), name.size());
 }
 
 // path.extname(p) — extension (with leading dot)
@@ -188,7 +191,7 @@ LangSlot PathExtName(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeVoid();
   }
   fs::path p(args[0].value.strVal);
-  return api->MakeString(p.extension().string().c_str());
+  return MkStr(api, p.extension().string().c_str());
 }
 
 // path.parse(p) — return dict with {root, dir, base, name, ext}
@@ -200,11 +203,11 @@ LangSlot PathParse(LangModuleApi *api, LangSlot *args, int argc) {
   fs::path p(args[0].value.strVal);
 
   LangSlot dict = api->MakeDict(api);
-  api->DictPut(api, &dict, api->MakeString("root"), api->MakeString(ToSlash(p.root_path().string()).c_str()));
-  api->DictPut(api, &dict, api->MakeString("dir"), api->MakeString(ToSlash(p.parent_path().string()).c_str()));
-  api->DictPut(api, &dict, api->MakeString("base"), api->MakeString(p.filename().string().c_str()));
-  api->DictPut(api, &dict, api->MakeString("name"), api->MakeString(p.stem().string().c_str()));
-  api->DictPut(api, &dict, api->MakeString("ext"), api->MakeString(p.extension().string().c_str()));
+  api->DictPut(api, &dict, MkStr(api, "root"), MkStr(api, ToSlash(p.root_path().string()).c_str()));
+  api->DictPut(api, &dict, MkStr(api, "dir"), MkStr(api, ToSlash(p.parent_path().string()).c_str()));
+  api->DictPut(api, &dict, MkStr(api, "base"), MkStr(api, p.filename().string().c_str()));
+  api->DictPut(api, &dict, MkStr(api, "name"), MkStr(api, p.stem().string().c_str()));
+  api->DictPut(api, &dict, MkStr(api, "ext"), MkStr(api, p.extension().string().c_str()));
   return dict;
 }
 
@@ -265,9 +268,9 @@ LangSlot PathFormat(LangModuleApi *api, LangSlot *args, int argc) {
   if (hasBase && !base.empty()) {
     if (hasDir && !dir.empty()) {
       fs::path result = fs::path(dir) / base;
-      return api->MakeString(ToSlash(result.string()).c_str());
+      return MkStr(api, ToSlash(result.string()).c_str());
     }
-    return api->MakeString(base.c_str());
+    return api->MakeString(base.data(), base.size());
   }
 
   // Otherwise, reconstruct from name + ext
@@ -280,9 +283,9 @@ LangSlot PathFormat(LangModuleApi *api, LangSlot *args, int argc) {
   }
   if (hasDir && !dir.empty()) {
     fs::path result = fs::path(dir) / filename;
-    return api->MakeString(ToSlash(result.string()).c_str());
+    return MkStr(api, ToSlash(result.string()).c_str());
   }
-  return api->MakeString(filename.c_str());
+  return api->MakeString(filename.data(), filename.size());
 }
 
 // path.isAbsolute(p) — check if path is absolute
@@ -301,7 +304,7 @@ LangSlot PathToSlash(LangModuleApi *api, LangSlot *args, int argc) {
     api->ThrowTypedError(api, "TypeError", "toSlash requires a string argument");
     return api->MakeVoid();
   }
-  return api->MakeString(ToSlash(args[0].value.strVal).c_str());
+  return MkStr(api, ToSlash(args[0].value.strVal).c_str());
 }
 
 // path.fromSlash(p) — convert forward slash to OS-native
@@ -310,7 +313,7 @@ LangSlot PathFromSlash(LangModuleApi *api, LangSlot *args, int argc) {
     api->ThrowTypedError(api, "TypeError", "fromSlash requires a string argument");
     return api->MakeVoid();
   }
-  return api->MakeString(ToNative(args[0].value.strVal).c_str());
+  return MkStr(api, ToNative(args[0].value.strVal).c_str());
 }
 
 // path.expanduser(p) — expand ~ to home directory (pure getenv, no fs access)
@@ -321,7 +324,7 @@ LangSlot PathExpandUser(LangModuleApi *api, LangSlot *args, int argc) {
   }
   const char *path = args[0].value.strVal;
   if (path == nullptr || path[0] != '~') {
-    return api->MakeString(path ? path : "");
+    return MkStr(api, path ? path : "");
   }
 
   std::string result(path);
@@ -348,14 +351,14 @@ LangSlot PathExpandUser(LangModuleApi *api, LangSlot *args, int argc) {
       // no silent passthrough when the home directory
       // cannot be determined.
       api->ThrowTypedError(api, "OSError", "expandUser: cannot determine home directory");
-      return api->MakeString("");
+      return api->MakeString("", 0);
     }
     homeDir = home;
   } else {
 #ifdef _WIN32
     // ~user lookup requires the POSIX passwd database.
     api->ThrowTypedError(api, "OSError", "expandUser: ~user expansion is not supported on Windows");
-    return api->MakeString("");
+    return api->MakeString("", 0);
 #else
     // Reentrant lookup: getpwnam returns a static buffer that two workers
     // expanding ~user concurrently would tear (fs/os use _r for the same
@@ -367,14 +370,14 @@ LangSlot PathExpandUser(LangModuleApi *api, LangSlot *args, int argc) {
         pw.pw_dir == nullptr || pw.pw_dir[0] == '\0') {
       std::string msg = "expandUser: unknown user '" + userPart + "'";
       api->ThrowTypedError(api, "OSError", msg.c_str());
-      return api->MakeString("");
+      return api->MakeString("", 0);
     }
     homeDir = pw.pw_dir;
 #endif
   }
 
   result = homeDir + (slashPos == std::string::npos ? "" : result.substr(slashPos));
-  return api->MakeString(ToSlash(result).c_str());
+  return MkStr(api, ToSlash(result).c_str());
 }
 
 // ============================================================
@@ -438,7 +441,7 @@ LangSlot PathCommonPath(LangModuleApi *api, LangSlot *args, int argc) {
     }
   }
   if (anyAbsolute && anyRelative) {
-    return api->MakeString("");
+    return api->MakeString("", 0);
   }
   bool allAbsolute = anyAbsolute;
   if (common.empty()) {
@@ -448,10 +451,10 @@ LangSlot PathCommonPath(LangModuleApi *api, LangSlot *args, int argc) {
     for (int i = 0; i < argc; ++i) {
       const std::string &v = args[i].value.strVal;
       if (v == "/" || v == "\\") {
-        return api->MakeString("/");
+        return MkStr(api, "/");
       }
     }
-    return api->MakeString("");
+    return api->MakeString("", 0);
   }
   std::string out;
   if (allAbsolute) {
@@ -470,7 +473,7 @@ LangSlot PathCommonPath(LangModuleApi *api, LangSlot *args, int argc) {
   if (out.size() == 2 && out[1] == ':') {
     out += '/';
   }
-  return api->MakeString(out.c_str());
+  return api->MakeString(out.data(), out.size());
 }
 
 // sameFile(a, b) — canonical comparison (resolves symlinks/relative paths)

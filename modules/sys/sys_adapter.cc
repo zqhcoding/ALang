@@ -17,6 +17,9 @@
 #include <psapi.h>
 #endif
 
+// NUL-terminated literal or buffer to a length-carried string slot.
+static LangSlot MkStr(LangModuleApi *api, const char *s) { return api->MakeString(s, strlen(s)); }
+
 LangSlot SysSetTrace(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_FUNCTION) {
     // TypeError when the argument is not a function (a
@@ -196,9 +199,9 @@ LangSlot SysProcessMemory(LangModuleApi *api, LangSlot *args, int argc) {
   }
 
   LangSlot dict = api->MakeDict(api);
-  api->DictPut(api, &dict, api->MakeString("rssKb"), api->MakeInt(rssKb));
-  api->DictPut(api, &dict, api->MakeString("dataKb"), api->MakeInt(dataKb));
-  api->DictPut(api, &dict, api->MakeString("sizeKb"), api->MakeInt(sizeKb));
+  api->DictPut(api, &dict, MkStr(api, "rssKb"), api->MakeInt(rssKb));
+  api->DictPut(api, &dict, MkStr(api, "dataKb"), api->MakeInt(dataKb));
+  api->DictPut(api, &dict, MkStr(api, "sizeKb"), api->MakeInt(sizeKb));
   return dict;
 }
 
@@ -240,7 +243,7 @@ static std::string SysExecutablePath() {
 LangSlot SysExecutable(LangModuleApi *api, LangSlot *args, int argc) {
   (void)args;
   (void)argc;
-  return api->MakeString(SysExecutablePath().c_str());
+  return MkStr(api, SysExecutablePath().c_str());
 }
 
 // sys.path - module search path list. Mirrors the import resolver's real
@@ -273,7 +276,7 @@ LangSlot SysPath(LangModuleApi *api, LangSlot *args, int argc) {
         start);
       std::string entry = (end == std::string::npos) ? paths.substr(start) : paths.substr(start, end - start);
       if (!entry.empty()) {
-        api->ListAppend(api, &list, api->MakeString(entry.c_str()));
+        api->ListAppend(api, &list, api->MakeString(entry.data(), entry.size()));
       }
       if (end == std::string::npos) {
         break;
@@ -288,10 +291,10 @@ LangSlot SysPath(LangModuleApi *api, LangSlot *args, int argc) {
     size_t slash = exeDir.find_last_of("/\\");
     if (slash != std::string::npos) {
       exeDir = exeDir.substr(0, slash) + "/../lib";
-      api->ListAppend(api, &list, api->MakeString(exeDir.c_str()));
+      api->ListAppend(api, &list, api->MakeString(exeDir.data(), exeDir.size()));
     }
   }
   // POSIX system module directory (the loader appends it unconditionally)
-  api->ListAppend(api, &list, api->MakeString("/usr/lib/alang"));
+  api->ListAppend(api, &list, MkStr(api, "/usr/lib/alang"));
   return list;
 }

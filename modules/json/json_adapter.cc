@@ -12,6 +12,9 @@
 #include <vector>
 #include <algorithm>
 
+// NUL-terminated literal or buffer to a length-carried string slot.
+static LangSlot MkStr(LangModuleApi *api, const char *s) { return api->MakeString(s, strlen(s)); }
+
 // ============================================================
 // Error helper: JSONDecodeError with .position/.line/.col/.doc
 // ============================================================
@@ -79,7 +82,7 @@ static LangSlot ThrowJsonDecodeError(LangModuleApi *api, const std::string &text
   LangSlot posSlot = api->MakeInt(static_cast<long>(cpIndex));
   LangSlot lineSlot = api->MakeInt(static_cast<long>(line));
   LangSlot colSlot = api->MakeInt(static_cast<long>(col));
-  LangSlot docSlot = api->MakeString(text.c_str());
+  LangSlot docSlot = api->MakeString(text.data(), text.size());
   const char *names[] = {"position", "line", "col", "doc"};
   LangSlot vals[] = {posSlot, lineSlot, colSlot, docSlot};
   api->ThrowTypedErrorEx(api, "JSONDecodeError", located.c_str(), names, vals, 4);
@@ -515,7 +518,7 @@ static LangSlot CjsonItemToSlot(LangModuleApi *api, cJSON *item) {
       // boundary, so degrade to float exactly like the >= 2^64 token path
       return api->MakeFloat(strtod(intLit, nullptr));
     }
-    return api->MakeString(item->valuestring);
+    return MkStr(api, item->valuestring);
   }
   if (cJSON_IsNumber(item)) {
     double d = item->valuedouble;
@@ -540,7 +543,7 @@ static LangSlot CjsonItemToSlot(LangModuleApi *api, cJSON *item) {
     LangSlot dict = api->MakeDict(api);
     cJSON *child = item->child;
     while (child) {
-      api->DictPut(api, &dict, api->MakeString(child->string), CjsonItemToSlot(api, child));
+      api->DictPut(api, &dict, MkStr(api, child->string), CjsonItemToSlot(api, child));
       child = child->next;
     }
     return dict;
@@ -950,14 +953,14 @@ LangSlot JsonParse(LangModuleApi *api, LangSlot *args, int argc) {
 LangSlot JsonStringify(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1) {
     api->ThrowTypedError(api, "TypeError", "stringify requires a value argument");
-    return api->MakeString("");
+    return api->MakeString("", 0);
   }
   // Signature: stringify(value, indent=void, sortKeys=false)
   int indent = 0;
   if (argc >= 2 && args[1].type != LANG_SLOT_VOID) {
     if (args[1].type != LANG_SLOT_INT) {
       api->ThrowTypedError(api, "TypeError", "stringify: indent must be an int or void");
-      return api->MakeString("");
+      return api->MakeString("", 0);
     }
     indent = args[1].value.intVal > 0 ? static_cast<int>(args[1].value.intVal) : 0;
   }
@@ -965,7 +968,7 @@ LangSlot JsonStringify(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc >= 3 && args[2].type != LANG_SLOT_VOID) {
     if (args[2].type != LANG_SLOT_BOOL) {
       api->ThrowTypedError(api, "TypeError", "stringify: sortKeys must be a bool");
-      return api->MakeString("");
+      return api->MakeString("", 0);
     }
     sortKeys = args[2].value.boolVal != 0;
   }
@@ -978,7 +981,7 @@ LangSlot JsonStringify(LangModuleApi *api, LangSlot *args, int argc) {
       (top.type == LANG_SLOT_OBJECT && top.value.objVal != nullptr &&
        (api->GetContainerKind ? api->GetContainerKind(api, top.value.objVal) : 0) == 0)) {
     api->ThrowTypedError(api, "TypeError", "stringify: value is not JSON serializable");
-    return api->MakeString("");
+    return api->MakeString("", 0);
   }
 
   std::vector<const void *> seen;
@@ -988,7 +991,7 @@ LangSlot JsonStringify(LangModuleApi *api, LangSlot *args, int argc) {
     unit.assign(static_cast<size_t>(indent), ' ');
   }
   EncodeValue(api, &args[0], unit, 0, sortKeys, seen, out);
-  return api->MakeString(out.c_str());
+  return api->MakeString(out.data(), out.size());
 }
 
 LangSlot JsonDumps(LangModuleApi *api, LangSlot *args, int argc) { return JsonStringify(api, args, argc); }

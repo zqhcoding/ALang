@@ -6,18 +6,18 @@ AL_API int LangModuleInit(LangModuleApi *api) {
     return -1;
   }
 
-  api->RegisterFunctionN(api, "ndarray", ArrayNdarray, 1, nullptr);
-  api->RegisterFunctionN(api, "zeros", ArrayZeros, -1, nullptr);
-  api->RegisterFunctionN(api, "ones", ArrayOnes, -1, nullptr);
-  api->RegisterFunctionN(api, "eye", ArrayEye, 1, nullptr);
-  api->RegisterFunctionN(api, "arange", ArrayArange, -1, nullptr);
-  api->RegisterFunctionN(api, "zerosLike", ArrayZerosLike, 1, nullptr);
-  api->RegisterFunctionN(api, "onesLike", ArrayOnesLike, 1, nullptr);
-  api->RegisterFunctionN(api, "linspace", ArrayLinspace, -1, nullptr);
-  api->RegisterFunctionN(api, "diag", ArrayDiag, 1, nullptr);
-  api->RegisterFunctionN(api, "full", ArrayFull, 2, nullptr);
-  api->RegisterFunctionN(api, "identity", ArrayIdentity, 1, nullptr);
-  api->RegisterFunctionN(api, "fromBytes", ArrayFromBytes, -1, nullptr);
+  api->RegisterFunction(api, "ndarray", ArrayNdarray, 1, nullptr);
+  api->RegisterFunction(api, "zeros", ArrayZeros, -1, nullptr);
+  api->RegisterFunction(api, "ones", ArrayOnes, -1, nullptr);
+  api->RegisterFunction(api, "eye", ArrayEye, 1, nullptr);
+  api->RegisterFunction(api, "arange", ArrayArange, -1, nullptr);
+  api->RegisterFunction(api, "zerosLike", ArrayZerosLike, 1, nullptr);
+  api->RegisterFunction(api, "onesLike", ArrayOnesLike, 1, nullptr);
+  api->RegisterFunction(api, "linspace", ArrayLinspace, -1, nullptr);
+  api->RegisterFunction(api, "diag", ArrayDiag, 1, nullptr);
+  api->RegisterFunction(api, "full", ArrayFull, 2, nullptr);
+  api->RegisterFunction(api, "identity", ArrayIdentity, 1, nullptr);
+  api->RegisterFunction(api, "fromBytes", ArrayFromBytes, -1, nullptr);
 
   return 0;
 }

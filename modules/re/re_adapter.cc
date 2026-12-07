@@ -13,6 +13,9 @@
 #include <cstdio>
 #include <cstdlib>
 
+// NUL-terminated literal or buffer to a length-carried string slot.
+static LangSlot MkStr(LangModuleApi *api, const char *s) { return api->MakeString(s, strlen(s)); }
+
 // ========== Internal helpers ==========
 
 // User-level flag definitions (matching Python re module)
@@ -159,7 +162,7 @@ static void ThrowRegexError(LangModuleApi *api, const char *pattern, int errcode
   PCRE2_UCHAR buffer[256];
   pcre2_get_error_message(errcode, buffer, sizeof(buffer));
   int64_t cp = (erroffset == PCRE2_UNSET) ? -1 : ByteOffsetToCodepoint(pattern, strlen(pattern), erroffset);
-  LangSlot patternSlot = api->MakeString(pattern);
+  LangSlot patternSlot = MkStr(api, pattern);
   LangSlot posSlot = api->MakeInt(static_cast<long>(cp));
   LangSlot codeSlot = api->MakeInt(errcode);
   std::string msg = std::string("re: pattern error at position ") + std::to_string(cp) + ": " + (const char *)buffer;
@@ -172,7 +175,7 @@ static void ThrowRegexError(LangModuleApi *api, const char *pattern, int errcode
 static void ThrowRegexRuntimeError(LangModuleApi *api, const char *pattern, int errcode, const char *fn) {
   PCRE2_UCHAR buffer[256];
   pcre2_get_error_message(errcode, buffer, sizeof(buffer));
-  LangSlot patternSlot = api->MakeString(pattern);
+  LangSlot patternSlot = MkStr(api, pattern);
   LangSlot posSlot = api->MakeInt(-1);
   LangSlot codeSlot = api->MakeInt(errcode);
   std::string msg = std::string("re.") + fn + ": " + (const char *)buffer;
@@ -230,8 +233,8 @@ static LangSlot BuildMatchObject(LangModuleApi *api, const char *text, pcre2_mat
   }
 
   // Store original text; expose it publicly as .string (m.string)
-  api->SetAttr(api, obj.value.objVal, "__text", api->MakeString(text));
-  api->SetAttr(api, obj.value.objVal, "string", api->MakeString(text));
+  api->SetAttr(api, obj.value.objVal, "__text", MkStr(api, text));
+  api->SetAttr(api, obj.value.objVal, "string", MkStr(api, text));
   // Source compiled RegexObject (.re); void when built by module-level functions.
   // The slot is a raw borrow of the receiver (api->namespaceObj) - the module
   // holds no pin for it - so the back-reference must go through the
@@ -255,12 +258,12 @@ static LangSlot BuildMatchObject(LangModuleApi *api, const char *text, pcre2_mat
   }
 
   // Register match object methods
-  api->RegisterObjectMethodN(api, obj.value.objVal, "group", ReMatchGroup, 0, nullptr);
-  api->RegisterObjectMethodN(api, obj.value.objVal, "groups", ReMatchGroups, 0, nullptr);
-  api->RegisterObjectMethodN(api, obj.value.objVal, "start", ReMatchStart, 0, nullptr);
-  api->RegisterObjectMethodN(api, obj.value.objVal, "end", ReMatchEnd, 0, nullptr);
-  api->RegisterObjectMethodN(api, obj.value.objVal, "span", ReMatchSpan, 0, nullptr);
-  api->RegisterObjectMethodN(api, obj.value.objVal, "groupDict", ReMatchGroupDict, 0, nullptr);
+  api->RegisterObjectMethod(api, obj.value.objVal, "group", ReMatchGroup, 0, nullptr);
+  api->RegisterObjectMethod(api, obj.value.objVal, "groups", ReMatchGroups, 0, nullptr);
+  api->RegisterObjectMethod(api, obj.value.objVal, "start", ReMatchStart, 0, nullptr);
+  api->RegisterObjectMethod(api, obj.value.objVal, "end", ReMatchEnd, 0, nullptr);
+  api->RegisterObjectMethod(api, obj.value.objVal, "span", ReMatchSpan, 0, nullptr);
+  api->RegisterObjectMethod(api, obj.value.objVal, "groupDict", ReMatchGroupDict, 0, nullptr);
 
   return obj;
 }
@@ -490,7 +493,7 @@ LangSlot ReFindAll(LangModuleApi *api, LangSlot *args, int argc) {
       // No capturing groups: add full match string
       size_t len = (size_t)(ovector[1] - ovector[0]);
       std::string matchStr(text + ovector[0], len);
-      api->ListAppend(api, &resultList, api->MakeString(matchStr.c_str()));
+      api->ListAppend(api, &resultList, api->MakeString(matchStr.data(), matchStr.size()));
     } else {
       // Has groups: add list of group strings
       LangSlot groupList = api->MakeList(api);
@@ -498,9 +501,9 @@ LangSlot ReFindAll(LangModuleApi *api, LangSlot *args, int argc) {
         if (ovector[2 * i] != PCRE2_UNSET) {
           size_t len = (size_t)(ovector[2 * i + 1] - ovector[2 * i]);
           std::string groupStr(text + ovector[2 * i], len);
-          api->ListAppend(api, &groupList, api->MakeString(groupStr.c_str()));
+          api->ListAppend(api, &groupList, api->MakeString(groupStr.data(), groupStr.size()));
         } else {
-          api->ListAppend(api, &groupList, api->MakeString(""));
+          api->ListAppend(api, &groupList, api->MakeString("", 0));
         }
       }
       api->ListAppend(api, &resultList, groupList);
@@ -673,7 +676,7 @@ LangSlot ReSub(LangModuleApi *api, LangSlot *args, int argc) {
   if (!ok) {
     return MakeVoidResult();
   }
-  return api->MakeString(result.out.c_str());
+  return api->MakeString(result.out.data(), result.out.size());
 }
 
 LangSlot ReSubN(LangModuleApi *api, LangSlot *args, int argc) {
@@ -704,7 +707,7 @@ LangSlot ReSubN(LangModuleApi *api, LangSlot *args, int argc) {
 
   // Return [result_string, count]
   LangSlot resultList = api->MakeList(api);
-  api->ListAppend(api, &resultList, api->MakeString(result.out.c_str()));
+  api->ListAppend(api, &resultList, api->MakeString(result.out.data(), result.out.size()));
   api->ListAppend(api, &resultList, MakeIntResult((long)result.count));
   return resultList;
 }
@@ -752,14 +755,14 @@ LangSlot ReSplit(LangModuleApi *api, LangSlot *args, int argc) {
     // Add text segment before this match
     size_t segLen = (size_t)(ovector[0] - lastEnd);
     std::string segment(text + lastEnd, segLen);
-    api->ListAppend(api, &resultList, api->MakeString(segment.c_str()));
+    api->ListAppend(api, &resultList, api->MakeString(segment.data(), segment.size()));
 
     // Add group captures as separate elements (like Python's re.split)
     for (int i = 1; i < rc; ++i) {
       if (ovector[2 * i] != PCRE2_UNSET) {
         size_t groupLen = (size_t)(ovector[2 * i + 1] - ovector[2 * i]);
         std::string groupStr(text + ovector[2 * i], groupLen);
-        api->ListAppend(api, &resultList, api->MakeString(groupStr.c_str()));
+        api->ListAppend(api, &resultList, api->MakeString(groupStr.data(), groupStr.size()));
       }
     }
 
@@ -776,7 +779,7 @@ LangSlot ReSplit(LangModuleApi *api, LangSlot *args, int argc) {
   if (lastEnd <= (PCRE2_SIZE)textLen) {
     size_t remainingLen = (size_t)((PCRE2_SIZE)textLen - lastEnd);
     std::string remaining(text + lastEnd, remainingLen);
-    api->ListAppend(api, &resultList, api->MakeString(remaining.c_str()));
+    api->ListAppend(api, &resultList, api->MakeString(remaining.data(), remaining.size()));
   }
 
   return resultList;
@@ -803,23 +806,23 @@ LangSlot ReCompile(LangModuleApi *api, LangSlot *args, int argc) {
     return MakeVoidResult();
   }
 
-  api->SetAttr(api, obj.value.objVal, "__pattern", api->MakeString(pattern));
+  api->SetAttr(api, obj.value.objVal, "__pattern", MkStr(api, pattern));
   api->SetAttr(api, obj.value.objVal, "__flags", MakeIntResult((long)flags));
   // Public attributes (r.pattern / r.flags)
-  api->SetAttr(api, obj.value.objVal, "pattern", api->MakeString(pattern));
+  api->SetAttr(api, obj.value.objVal, "pattern", MkStr(api, pattern));
   api->SetAttr(api, obj.value.objVal, "flags", MakeIntResult((long)flags));
   // Self-reference so matches built by this object can expose .re
   api->SetAttr(api, obj.value.objVal, "re", obj);
 
   // Register methods on the compiled regex object
-  api->RegisterObjectMethodN(api, obj.value.objVal, "search", ReRegexSearch, 1, nullptr);
-  api->RegisterObjectMethodN(api, obj.value.objVal, "match", ReRegexMatch, 1, nullptr);
-  api->RegisterObjectMethodN(api, obj.value.objVal, "fullMatch", ReRegexFullMatch, 1, nullptr);
-  api->RegisterObjectMethodN(api, obj.value.objVal, "findAll", ReRegexFindAll, 1, nullptr);
-  api->RegisterObjectMethodN(api, obj.value.objVal, "findIter", ReRegexFindIter, 1, nullptr);
-  api->RegisterObjectMethodN(api, obj.value.objVal, "sub", ReRegexSub, 2, nullptr);
-  api->RegisterObjectMethodN(api, obj.value.objVal, "subn", ReRegexSubN, 2, nullptr);
-  api->RegisterObjectMethodN(api, obj.value.objVal, "split", ReRegexSplit, 1, nullptr);
+  api->RegisterObjectMethod(api, obj.value.objVal, "search", ReRegexSearch, 1, nullptr);
+  api->RegisterObjectMethod(api, obj.value.objVal, "match", ReRegexMatch, 1, nullptr);
+  api->RegisterObjectMethod(api, obj.value.objVal, "fullMatch", ReRegexFullMatch, 1, nullptr);
+  api->RegisterObjectMethod(api, obj.value.objVal, "findAll", ReRegexFindAll, 1, nullptr);
+  api->RegisterObjectMethod(api, obj.value.objVal, "findIter", ReRegexFindIter, 1, nullptr);
+  api->RegisterObjectMethod(api, obj.value.objVal, "sub", ReRegexSub, 2, nullptr);
+  api->RegisterObjectMethod(api, obj.value.objVal, "subn", ReRegexSubN, 2, nullptr);
+  api->RegisterObjectMethod(api, obj.value.objVal, "split", ReRegexSplit, 1, nullptr);
 
   return obj;
 }
@@ -857,7 +860,7 @@ LangSlot ReMatchGroup(LangModuleApi *api, LangSlot *args, int argc) {
   if (!gr.matched) {
     return MakeVoidResult();
   }
-  return api->MakeString(gr.str.c_str());
+  return api->MakeString(gr.str.data(), gr.str.size());
 }
 
 LangSlot ReMatchGroups(LangModuleApi *api, LangSlot *args, int argc) {
@@ -882,7 +885,7 @@ LangSlot ReMatchGroups(LangModuleApi *api, LangSlot *args, int argc) {
   for (long i = 1; i < gcount; ++i) {
     GroupResult gr = GetGroupEx(api, matchObj, (int)i);
     if (gr.matched) {
-      api->ListAppend(api, &resultList, api->MakeString(gr.str.c_str()));
+      api->ListAppend(api, &resultList, api->MakeString(gr.str.data(), gr.str.size()));
     } else if (hasDefault) {
       api->ListAppend(api, &resultList, defaultSlot);
     } else {
@@ -907,7 +910,7 @@ LangSlot ReMatchGroupDict(LangModuleApi *api, LangSlot *args, int argc) {
   for (long i = 1; i < gcount; ++i) {
     GroupResult gr = GetGroupEx(api, matchObj, (int)i);
     LangSlot key = api->MakeInt(i);
-    LangSlot val = gr.matched ? api->MakeString(gr.str.c_str()) : MakeVoidResult();
+    LangSlot val = gr.matched ? api->MakeString(gr.str.data(), gr.str.size()) : MakeVoidResult();
     api->DictPut(api, &dict, key, val);
   }
   return dict;
@@ -1159,16 +1162,16 @@ LangSlot ReRegexFindAll(LangModuleApi *api, LangSlot *args, int argc) {
     if (rc == 1) {
       size_t len = (size_t)(ovector[1] - ovector[0]);
       std::string matchStr(text + ovector[0], len);
-      api->ListAppend(api, &resultList, api->MakeString(matchStr.c_str()));
+      api->ListAppend(api, &resultList, api->MakeString(matchStr.data(), matchStr.size()));
     } else {
       LangSlot groupList = api->MakeList(api);
       for (int i = 1; i < rc; ++i) {
         if (ovector[2 * i] != PCRE2_UNSET) {
           size_t len = (size_t)(ovector[2 * i + 1] - ovector[2 * i]);
           std::string groupStr(text + ovector[2 * i], len);
-          api->ListAppend(api, &groupList, api->MakeString(groupStr.c_str()));
+          api->ListAppend(api, &groupList, api->MakeString(groupStr.data(), groupStr.size()));
         } else {
-          api->ListAppend(api, &groupList, api->MakeString(""));
+          api->ListAppend(api, &groupList, api->MakeString("", 0));
         }
       }
       api->ListAppend(api, &resultList, groupList);
@@ -1313,7 +1316,7 @@ LangSlot ReRegexSub(LangModuleApi *api, LangSlot *args, int argc) {
   if (!ok) {
     return MakeVoidResult();
   }
-  return api->MakeString(result.out.c_str());
+  return api->MakeString(result.out.data(), result.out.size());
 }
 
 // RegexObject.subn(replacement, text) -> [resultString, count]: the object
@@ -1350,7 +1353,7 @@ LangSlot ReRegexSubN(LangModuleApi *api, LangSlot *args, int argc) {
     return MakeVoidResult();
   }
   LangSlot resultList = api->MakeList(api);
-  api->ListAppend(api, &resultList, api->MakeString(result.out.c_str()));
+  api->ListAppend(api, &resultList, api->MakeString(result.out.data(), result.out.size()));
   api->ListAppend(api, &resultList, MakeIntResult((long)result.count));
   return resultList;
 }
@@ -1404,13 +1407,13 @@ LangSlot ReRegexSplit(LangModuleApi *api, LangSlot *args, int argc) {
 
     size_t segLen = (size_t)(ovector[0] - lastEnd);
     std::string segment(text + lastEnd, segLen);
-    api->ListAppend(api, &resultList, api->MakeString(segment.c_str()));
+    api->ListAppend(api, &resultList, api->MakeString(segment.data(), segment.size()));
 
     for (int i = 1; i < rc; ++i) {
       if (ovector[2 * i] != PCRE2_UNSET) {
         size_t groupLen = (size_t)(ovector[2 * i + 1] - ovector[2 * i]);
         std::string groupStr(text + ovector[2 * i], groupLen);
-        api->ListAppend(api, &resultList, api->MakeString(groupStr.c_str()));
+        api->ListAppend(api, &resultList, api->MakeString(groupStr.data(), groupStr.size()));
       }
     }
 
@@ -1425,7 +1428,7 @@ LangSlot ReRegexSplit(LangModuleApi *api, LangSlot *args, int argc) {
   if (lastEnd <= (PCRE2_SIZE)textLen) {
     size_t remainingLen = (size_t)((PCRE2_SIZE)textLen - lastEnd);
     std::string remaining(text + lastEnd, remainingLen);
-    api->ListAppend(api, &resultList, api->MakeString(remaining.c_str()));
+    api->ListAppend(api, &resultList, api->MakeString(remaining.data(), remaining.size()));
   }
 
   return resultList;
@@ -1471,7 +1474,7 @@ LangSlot ReEscape(LangModuleApi *api, LangSlot *args, int argc) {
       ++p;
     }
   }
-  return api->MakeString(out.c_str());
+  return api->MakeString(out.data(), out.size());
 }
 
 // re.purge() clears the compiled-pattern cache.

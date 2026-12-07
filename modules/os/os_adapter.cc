@@ -38,6 +38,9 @@ using lang::common::U8ToWide;
 #include <fcntl.h>
 #include <poll.h>
 #include <pwd.h>
+
+// NUL-terminated literal or buffer to a length-carried string slot.
+static LangSlot MkStr(LangModuleApi *api, const char *s) { return api->MakeString(s, strlen(s)); }
 #endif
 
 // Per-call cleanup passed to CoroBlockWithCleanup. VM shutdown invokes this
@@ -159,7 +162,7 @@ LangSlot OsGetenv(LangModuleApi *api, LangSlot *args, int argc) {
     }
     return api->MakeVoid();
   }
-  return api->MakeString(val);
+  return MkStr(api, val);
 }
 
 // Throw a typed os error carrying .errno (and optionally .path)
@@ -299,7 +302,7 @@ LangSlot OsSystem(LangModuleApi *api, LangSlot *args, int argc) {
       // is unreachable once ThrowError unwinds.
       std::string msg(ctx->errorMsg);
       OsAsyncContextFree(ctx);
-      api->ThrowError(api, msg.c_str());
+      api->ThrowTypedError(api, "RuntimeError", msg.c_str());
       return api->MakeInt(resultInt);
     }
     LangSlot result = api->MakeInt(resultInt);
@@ -423,25 +426,25 @@ LangSlot OsPopen(LangModuleApi *api, LangSlot *args, int argc) {
         const char *names[] = {"position"};
         LangSlot vals[] = {posVal};
         api->ThrowTypedErrorEx(api, "ValueError", msgCopy.c_str(), names, vals, 1);
-        return api->MakeString("");
+        return api->MakeString("", 0);
       }
       LangSlot exitVal = api->MakeInt(exitCode);
-      LangSlot cmdVal = api->MakeString(cmdCopy.c_str());
+      LangSlot cmdVal = api->MakeString(cmdCopy.data(), cmdCopy.size());
       const char *names[] = {"exitCode", "cmd"};
       LangSlot vals[] = {exitVal, cmdVal};
       api->ThrowTypedErrorEx(api, "ProcessError", msgCopy.c_str(), names, vals, 2);
-      return api->MakeString("");
+      return api->MakeString("", 0);
     }
     LangSlot result;
     if (ctx->resultStr != nullptr) {
       if (!lang::common::IsValidUtf8(ctx->resultStr, static_cast<size_t>(ctx->resultStrLen))) {
         OsAsyncContextFree(ctx);
         api->ThrowTypedError(api, "ValueError", "popen: command output contains invalid UTF-8 bytes");
-        return api->MakeString("");
+        return api->MakeString("", 0);
       }
-      result = api->MakeString(ctx->resultStr);
+      result = MkStr(api, ctx->resultStr);
     } else {
-      result = api->MakeString("");
+      result = api->MakeString("", 0);
     }
     OsAsyncContextFree(ctx);
     return result;
@@ -451,17 +454,17 @@ LangSlot OsPopen(LangModuleApi *api, LangSlot *args, int argc) {
   // Validate the command first, independently of the mode argument.
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "popen requires (command: str[, mode: str])");
-    return api->MakeString("");
+    return api->MakeString("", 0);
   }
   if (OsArgHasNul(args[0])) {
     OsRejectNul(api, "popen: command");
-    return api->MakeString("");
+    return api->MakeString("", 0);
   }
   const char *modeStr = "r";
   if (argc >= 2 && args[1].type != LANG_SLOT_VOID) {
     if (args[1].type != LANG_SLOT_STRING) {
       api->ThrowTypedError(api, "TypeError", "popen requires (command: str[, mode: str])");
-      return api->MakeString("");
+      return api->MakeString("", 0);
     }
     modeStr = args[1].value.strVal;
   }
@@ -469,7 +472,7 @@ LangSlot OsPopen(LangModuleApi *api, LangSlot *args, int argc) {
   if (!IsValidPopenMode(modeStr)) {
     api->ThrowTypedError(api, "ValueError",
                          "popen: mode must be \"r\" or \"w\" (pipes are byte channels; use popenBytes for bytes)");
-    return api->MakeString("");
+    return api->MakeString("", 0);
   }
 
   // Not in coroutine context - synchronous fallback (finalizer or embedder
@@ -494,7 +497,7 @@ LangSlot OsPopen(LangModuleApi *api, LangSlot *args, int argc) {
     if (fp == nullptr) {
       api->EndNativeWait(api);
       ThrowOsErrnoError(api, "ProcessError", "popen: failed to spawn command", errno);
-      return api->MakeString("");
+      return api->MakeString("", 0);
     }
     std::string output;
     char buf[4096];
@@ -524,13 +527,13 @@ LangSlot OsPopen(LangModuleApi *api, LangSlot *args, int argc) {
     api->EndNativeWait(api);
     if (output.find('\0') != std::string::npos) {
       api->ThrowTypedError(api, "ValueError", "popen: command output contains NUL bytes (use popenBytes)");
-      return api->MakeString("");
+      return api->MakeString("", 0);
     }
     if (!lang::common::IsValidUtf8(output.data(), output.size())) {
       api->ThrowTypedError(api, "ValueError", "popen: command output contains invalid UTF-8 bytes");
-      return api->MakeString("");
+      return api->MakeString("", 0);
     }
-    return api->MakeString(output.c_str());
+    return api->MakeString(output.data(), output.size());
   }
 
   // First call: create context, dispatch to background thread, yield
@@ -606,7 +609,7 @@ LangSlot OsPopen(LangModuleApi *api, LangSlot *args, int argc) {
   });
 
   api->CoroBlockWithCleanup(api, ctx, OsCoroContextCleanup);
-  return api->MakeString("");
+  return api->MakeString("", 0);
 }
 
 LangSlot OsPopenBytes(LangModuleApi *api, LangSlot *args, int argc) {
@@ -621,17 +624,17 @@ LangSlot OsPopenBytes(LangModuleApi *api, LangSlot *args, int argc) {
       std::string cmdCopy = ctx->cmd != nullptr ? ctx->cmd : "";
       OsAsyncContextFree(ctx);
       LangSlot exitVal = api->MakeInt(exitCode);
-      LangSlot cmdVal = api->MakeString(cmdCopy.c_str());
+      LangSlot cmdVal = api->MakeString(cmdCopy.data(), cmdCopy.size());
       const char *names[] = {"exitCode", "cmd"};
       LangSlot vals[] = {exitVal, cmdVal};
       api->ThrowTypedErrorEx(api, "ProcessError", msgCopy.c_str(), names, vals, 2);
-      return api->MakeBytes(api, "", 0);
+      return api->MakeBytes("", 0);
     }
     LangSlot result;
     if (ctx->resultStr != nullptr) {
-      result = api->MakeBytes(api, ctx->resultStr, static_cast<size_t>(ctx->resultStrLen));
+      result = api->MakeBytes(ctx->resultStr, static_cast<size_t>(ctx->resultStrLen));
     } else {
-      result = api->MakeBytes(api, "", 0);
+      result = api->MakeBytes("", 0);
     }
     OsAsyncContextFree(ctx);
     return result;
@@ -641,24 +644,24 @@ LangSlot OsPopenBytes(LangModuleApi *api, LangSlot *args, int argc) {
   // Validate the command first, independently of the mode argument.
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "popenBytes requires (command: str[, mode: str])");
-    return api->MakeBytes(api, "", 0);
+    return api->MakeBytes("", 0);
   }
   if (OsArgHasNul(args[0])) {
     OsRejectNul(api, "popenBytes: command");
-    return api->MakeBytes(api, "", 0);
+    return api->MakeBytes("", 0);
   }
   const char *modeStr = "r";
   if (argc >= 2 && args[1].type != LANG_SLOT_VOID) {
     if (args[1].type != LANG_SLOT_STRING) {
       api->ThrowTypedError(api, "TypeError", "popenBytes requires (command: str[, mode: str])");
-      return api->MakeBytes(api, "", 0);
+      return api->MakeBytes("", 0);
     }
     modeStr = args[1].value.strVal;
   }
   if (!IsValidPopenMode(modeStr)) {
     api->ThrowTypedError(api, "ValueError",
                          "popenBytes: mode must be \"r\" or \"w\" (already a byte channel, no \"b\" modifier)");
-    return api->MakeBytes(api, "", 0);
+    return api->MakeBytes("", 0);
   }
 
   // Not in coroutine context - synchronous fallback (native wait point
@@ -682,7 +685,7 @@ LangSlot OsPopenBytes(LangModuleApi *api, LangSlot *args, int argc) {
       // popen failure is a ProcessError, never a silent
       // empty-bytes return.
       ThrowOsErrnoError(api, "ProcessError", "popenBytes: failed to spawn command", errno);
-      return api->MakeBytes(api, "", 0);
+      return api->MakeBytes("", 0);
     }
     std::string output;
     char buf[4096];
@@ -696,7 +699,7 @@ LangSlot OsPopenBytes(LangModuleApi *api, LangSlot *args, int argc) {
     pclose(fp);
 #endif
     api->EndNativeWait(api);
-    return api->MakeBytes(api, output.data(), output.size());
+    return api->MakeBytes(output.data(), output.size());
   }
 
   // First call: create context, dispatch to background thread, yield
@@ -760,7 +763,7 @@ LangSlot OsPopenBytes(LangModuleApi *api, LangSlot *args, int argc) {
   });
 
   api->CoroBlockWithCleanup(api, ctx, OsCoroContextCleanup);
-  return api->MakeString("");
+  return api->MakeString("", 0);
 }
 
 LangSlot OsGetcwd(LangModuleApi *api, LangSlot *args, int argc) {
@@ -771,7 +774,7 @@ LangSlot OsGetcwd(LangModuleApi *api, LangSlot *args, int argc) {
     ThrowOsErrnoError(api, "OSError", "getCwd: cannot determine current directory", errno);
     return api->MakeVoid();
   }
-  return api->MakeString(buf);
+  return MkStr(api, buf);
 }
 
 LangSlot OsChdir(LangModuleApi *api, LangSlot *args, int argc) {
@@ -828,7 +831,7 @@ LangSlot OsChdir(LangModuleApi *api, LangSlot *args, int argc) {
 // shape the staticFile root-containment comparison uses).
 static LangSlot OsSlotFromPath(LangModuleApi *api, const std::filesystem::path &p) {
   auto bytes = p.u8string();
-  return api->MakeString(std::string(bytes.begin(), bytes.end()).c_str());
+  return MkStr(api, std::string(bytes.begin(), bytes.end()).c_str());
 }
 
 static bool OsResolveTempBase(LangModuleApi *api, std::filesystem::path &out) {
@@ -972,7 +975,7 @@ LangSlot OsMkTmpFile(LangModuleApi *api, LangSlot *args, int argc) {
 LangSlot OsUname(LangModuleApi *api, LangSlot *args, int argc) {
   LangSlot dict = api->MakeDict(api);
 #ifdef _WIN32
-  api->DictPut(api, &dict, api->MakeString("sysname"), api->MakeString("Windows"));
+  api->DictPut(api, &dict, MkStr(api, "sysname"), MkStr(api, "Windows"));
   wchar_t computerName[MAX_COMPUTERNAME_LENGTH + 1];
   DWORD size = MAX_COMPUTERNAME_LENGTH + 1;
   if (GetComputerNameW(computerName, &size)) {
@@ -984,19 +987,19 @@ LangSlot OsUname(LangModuleApi *api, LangSlot *args, int argc) {
     char buf[MAX_COMPUTERNAME_LENGTH * 4 + 1];
     int len = WideCharToMultiByte(CP_UTF8, 0, computerName, -1, buf, static_cast<int>(sizeof(buf)), nullptr, nullptr);
     if (len > 0 && len < static_cast<int>(sizeof(buf))) {
-      api->DictPut(api, &dict, api->MakeString("nodename"), api->MakeString(buf));
+      api->DictPut(api, &dict, MkStr(api, "nodename"), MkStr(api, buf));
     } else {
       // Raw fprintf, not lang::log: native modules deliberately do not link
       // against liblang (LangApi pointer only), so the logger core is not
       // reachable here. Win32-only degradation path.
       fprintf(stderr, "[OsUname] WideCharToMultiByte failed or truncated: len=%d bufSize=%d err=%lu\n", len,
               static_cast<int>(sizeof(buf)), static_cast<unsigned long>(GetLastError()));
-      api->DictPut(api, &dict, api->MakeString("nodename"), api->MakeString(""));
+      api->DictPut(api, &dict, MkStr(api, "nodename"), api->MakeString("", 0));
     }
   } else {
     // Raw fprintf, see the module-linkage note above.
     fprintf(stderr, "[OsUname] GetComputerNameW failed: err=%lu\n", static_cast<unsigned long>(GetLastError()));
-    api->DictPut(api, &dict, api->MakeString("nodename"), api->MakeString(""));
+    api->DictPut(api, &dict, MkStr(api, "nodename"), api->MakeString("", 0));
   }
   OSVERSIONINFOW osvi;
   ZeroMemory(&osvi, sizeof(osvi));
@@ -1009,12 +1012,12 @@ LangSlot OsUname(LangModuleApi *api, LangSlot *args, int argc) {
     // null terminator snprintf writes, so 32 bytes is sufficient.
     char buf[32];
     snprintf(buf, sizeof(buf), "%lu.%lu", osvi.dwMajorVersion, osvi.dwMinorVersion);
-    api->DictPut(api, &dict, api->MakeString("release"), api->MakeString(buf));
+    api->DictPut(api, &dict, MkStr(api, "release"), MkStr(api, buf));
     snprintf(buf, sizeof(buf), "%lu", osvi.dwBuildNumber);
-    api->DictPut(api, &dict, api->MakeString("version"), api->MakeString(buf));
+    api->DictPut(api, &dict, MkStr(api, "version"), MkStr(api, buf));
   } else {
-    api->DictPut(api, &dict, api->MakeString("release"), api->MakeString(""));
-    api->DictPut(api, &dict, api->MakeString("version"), api->MakeString(""));
+    api->DictPut(api, &dict, MkStr(api, "release"), api->MakeString("", 0));
+    api->DictPut(api, &dict, MkStr(api, "version"), api->MakeString("", 0));
   }
   SYSTEM_INFO si;
   GetSystemInfo(&si);
@@ -1033,17 +1036,17 @@ LangSlot OsUname(LangModuleApi *api, LangSlot *args, int argc) {
       arch = "arm";
       break;
   }
-  api->DictPut(api, &dict, api->MakeString("machine"), api->MakeString(arch));
+  api->DictPut(api, &dict, MkStr(api, "machine"), MkStr(api, arch));
 #else
   struct utsname info;
   if (uname(&info) != 0) {
     return dict;
   }
-  api->DictPut(api, &dict, api->MakeString("sysname"), api->MakeString(info.sysname));
-  api->DictPut(api, &dict, api->MakeString("nodename"), api->MakeString(info.nodename));
-  api->DictPut(api, &dict, api->MakeString("release"), api->MakeString(info.release));
-  api->DictPut(api, &dict, api->MakeString("version"), api->MakeString(info.version));
-  api->DictPut(api, &dict, api->MakeString("machine"), api->MakeString(info.machine));
+  api->DictPut(api, &dict, MkStr(api, "sysname"), MkStr(api, info.sysname));
+  api->DictPut(api, &dict, MkStr(api, "nodename"), MkStr(api, info.nodename));
+  api->DictPut(api, &dict, MkStr(api, "release"), MkStr(api, info.release));
+  api->DictPut(api, &dict, MkStr(api, "version"), MkStr(api, info.version));
+  api->DictPut(api, &dict, MkStr(api, "machine"), MkStr(api, info.machine));
 #endif
   return dict;
 }
@@ -1113,9 +1116,9 @@ LangSlot OsGetTermSize(LangModuleApi *api, LangSlot *args, int argc) {
     api->ThrowTypedError(api, "OSError", "getTermSize: cannot determine terminal size");
     return dict;
   }
-  api->DictPut(api, &dict, api->MakeString("cols"),
+  api->DictPut(api, &dict, MkStr(api, "cols"),
                api->MakeInt(static_cast<long>(csbi.srWindow.Right - csbi.srWindow.Left + 1)));
-  api->DictPut(api, &dict, api->MakeString("rows"),
+  api->DictPut(api, &dict, MkStr(api, "rows"),
                api->MakeInt(static_cast<long>(csbi.srWindow.Bottom - csbi.srWindow.Top + 1)));
 #else
   struct winsize ws;
@@ -1123,8 +1126,8 @@ LangSlot OsGetTermSize(LangModuleApi *api, LangSlot *args, int argc) {
     ThrowOsErrnoError(api, "OSError", "getTermSize: cannot determine terminal size", errno);
     return dict;
   }
-  api->DictPut(api, &dict, api->MakeString("cols"), api->MakeInt(static_cast<long>(ws.ws_col)));
-  api->DictPut(api, &dict, api->MakeString("rows"), api->MakeInt(static_cast<long>(ws.ws_row)));
+  api->DictPut(api, &dict, MkStr(api, "cols"), api->MakeInt(static_cast<long>(ws.ws_col)));
+  api->DictPut(api, &dict, MkStr(api, "rows"), api->MakeInt(static_cast<long>(ws.ws_row)));
 #endif
   return dict;
 }
@@ -1388,7 +1391,7 @@ LangSlot OsSleep(LangModuleApi *api, LangSlot *args, int argc) {
   if (CoroCompletionHub::Instance().IsEventLoopMode()) {
     // Event-loop mode: a zero-worker timer, exactly like time.sleep.
     ctx->timerHandle = CoroCompletionHub::Instance().AddTimer(delayMs, OnOsSleepExpired, ctx);
-    api->CoroBlockWithCleanup2(api, ctx, OsSleepCoroContextCleanup, OsSleepParkAbandon);
+    api->CoroBlockWithAbandon(api, ctx, OsSleepCoroContextCleanup, OsSleepParkAbandon);
     return api->MakeVoid();
   }
 
@@ -1432,14 +1435,14 @@ LangSlot OsHostname(LangModuleApi *api, LangSlot *args, int argc) {
     ThrowOsErrnoError(api, "OSError", "hostname: conversion failed", static_cast<int>(GetLastError()));
     return api->MakeVoid();
   }
-  return api->MakeString(buf);
+  return MkStr(api, buf);
 #else
   char buf[256];
   if (gethostname(buf, sizeof(buf)) != 0) {
     ThrowOsErrnoError(api, "OSError", "hostname: failed to query host name", errno);
     return api->MakeVoid();
   }
-  return api->MakeString(buf);
+  return MkStr(api, buf);
 #endif
 }
 
@@ -1741,7 +1744,7 @@ LangSlot OsSpawnWait(LangModuleApi *api, LangSlot *args, int argc) {
 static LangSlot SpawnDrain(LangModuleApi *api, void *obj, bool decode) {
   int outFd = SpawnFd(api, obj, "__stdoutFd");
   if (outFd < 0) {
-    return decode ? api->MakeString("") : api->MakeBytes(api, "", 0);
+    return decode ? api->MakeString("", 0) : api->MakeBytes("", 0);
   }
   std::string out;
   char buf[8192];
@@ -1781,7 +1784,7 @@ static LangSlot SpawnDrain(LangModuleApi *api, void *obj, bool decode) {
     break;
   }
   if (out.empty()) {
-    return decode ? api->MakeString("") : api->MakeBytes(api, "", 0);
+    return decode ? api->MakeString("", 0) : api->MakeBytes("", 0);
   }
   if (decode) {
     // Lenient decode: protocol framing can split a UTF-8 sequence across
@@ -1822,11 +1825,11 @@ static LangSlot SpawnDrain(LangModuleApi *api, void *obj, bool decode) {
       // The text view cannot carry an embedded NUL (MakeString is C-string
       // bounded); refuse instead of silently truncating the stream.
       api->ThrowTypedError(api, "ValueError", "spawn read: output contains NUL bytes (use readBytes)");
-      return api->MakeString("");
+      return api->MakeString("", 0);
     }
-    return api->MakeString(clean.c_str());
+    return api->MakeString(clean.data(), clean.size());
   }
-  return api->MakeBytes(api, out.data(), out.size());
+  return api->MakeBytes(out.data(), out.size());
 }
 
 LangSlot OsSpawnRead(LangModuleApi *api, LangSlot *args, int argc) { return SpawnDrain(api, api->namespaceObj, true); }
@@ -2040,16 +2043,16 @@ LangSlot OsSpawn(LangModuleApi *api, LangSlot *args, int argc) {
   api->SetAttr(api, obj.value.objVal, "__exited", api->MakeInt(0));
   api->SetAttr(api, obj.value.objVal, "__exitCode", api->MakeInt(-1));
 
-  api->RegisterObjectMethodN(api, obj.value.objVal, "write", OsSpawnWrite, 1, nullptr);
-  api->RegisterObjectMethodN(api, obj.value.objVal, "writeBytes", OsSpawnWriteBytes, 1, nullptr);
-  api->RegisterObjectMethodN(api, obj.value.objVal, "read", OsSpawnRead, 0, nullptr);
-  api->RegisterObjectMethodN(api, obj.value.objVal, "readBytes", OsSpawnReadBytes, 0, nullptr);
-  api->RegisterObjectMethodN(api, obj.value.objVal, "closeStdin", OsSpawnCloseStdin, 0, nullptr);
-  api->RegisterObjectMethodN(api, obj.value.objVal, "exited", OsSpawnExited, 0, nullptr);
-  api->RegisterObjectMethodN(api, obj.value.objVal, "exitCode", OsSpawnExitCode, 0, nullptr);
-  api->RegisterObjectMethodN(api, obj.value.objVal, "wait", OsSpawnWait, 0, nullptr);
-  api->RegisterObjectMethodN(api, obj.value.objVal, "pid", OsSpawnPid, 0, nullptr);
-  api->RegisterObjectMethodN(api, obj.value.objVal, "__finalize", OsSpawnFinalize, 0, nullptr);
+  api->RegisterObjectMethod(api, obj.value.objVal, "write", OsSpawnWrite, 1, nullptr);
+  api->RegisterObjectMethod(api, obj.value.objVal, "writeBytes", OsSpawnWriteBytes, 1, nullptr);
+  api->RegisterObjectMethod(api, obj.value.objVal, "read", OsSpawnRead, 0, nullptr);
+  api->RegisterObjectMethod(api, obj.value.objVal, "readBytes", OsSpawnReadBytes, 0, nullptr);
+  api->RegisterObjectMethod(api, obj.value.objVal, "closeStdin", OsSpawnCloseStdin, 0, nullptr);
+  api->RegisterObjectMethod(api, obj.value.objVal, "exited", OsSpawnExited, 0, nullptr);
+  api->RegisterObjectMethod(api, obj.value.objVal, "exitCode", OsSpawnExitCode, 0, nullptr);
+  api->RegisterObjectMethod(api, obj.value.objVal, "wait", OsSpawnWait, 0, nullptr);
+  api->RegisterObjectMethod(api, obj.value.objVal, "pid", OsSpawnPid, 0, nullptr);
+  api->RegisterObjectMethod(api, obj.value.objVal, "__finalize", OsSpawnFinalize, 0, nullptr);
   return obj;
 #endif
 }

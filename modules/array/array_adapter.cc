@@ -10,6 +10,9 @@
 #include <utility>
 #include <vector>
 
+// NUL-terminated literal or buffer to a length-carried string slot.
+static LangSlot MkStr(LangModuleApi *api, const char *s) { return api->MakeString(s, strlen(s)); }
+
 // ============================================================
 // Internal ndarray data.
 //
@@ -135,37 +138,37 @@ static LangSlot MakeNdArrayObjectWithT(LangModuleApi *api, NdArray *arr, LangSlo
   api->SetAttr(api, obj.value.objVal, "shape", shapeSlot);
   api->SetAttr(api, obj.value.objVal, "ndim", api->MakeInt(arr->ndim));
   api->SetAttr(api, obj.value.objVal, "size", api->MakeInt(static_cast<int64_t>(arr->data.size())));
-  api->SetAttr(api, obj.value.objVal, "dtype", api->MakeString("float64"));
+  api->SetAttr(api, obj.value.objVal, "dtype", MkStr(api, "float64"));
 
-  api->RegisterObjectMethodN(api, obj.value.objVal, "toList", NdArrayToList, 0, nullptr);
-  api->RegisterObjectMethodN(api, obj.value.objVal, "matmul", NdArrayMatmul, 1, nullptr);
-  api->RegisterObjectMethodN(api, obj.value.objVal, "dot", NdArrayDot, 1, nullptr);
-  api->RegisterObjectMethodN(api, obj.value.objVal, "transpose", NdArrayTranspose, 0, nullptr);
-  api->RegisterObjectMethodN(api, obj.value.objVal, "inverse", NdArrayInverse, 0, nullptr);
-  api->RegisterObjectMethodN(api, obj.value.objVal, "det", NdArrayDet, 0, nullptr);
-  api->RegisterObjectMethodN(api, obj.value.objVal, "add", NdArrayAdd, 1, nullptr);
-  api->RegisterObjectMethodN(api, obj.value.objVal, "sub", NdArraySub, 1, nullptr);
-  api->RegisterObjectMethodN(api, obj.value.objVal, "mul", NdArrayMul, 1, nullptr);
-  api->RegisterObjectMethodN(api, obj.value.objVal, "div", NdArrayDiv, 1, nullptr);
-  api->RegisterObjectMethodN(api, obj.value.objVal, "sum", NdArraySum, 0, nullptr);
-  api->RegisterObjectMethodN(api, obj.value.objVal, "mean", NdArrayMean, 0, nullptr);
-  api->RegisterObjectMethodN(api, obj.value.objVal, "max", NdArrayMax, 0, nullptr);
-  api->RegisterObjectMethodN(api, obj.value.objVal, "min", NdArrayMin, 0, nullptr);
-  api->RegisterObjectMethodN(api, obj.value.objVal, "abs", NdArrayAbs, 0, nullptr);
-  api->RegisterObjectMethodN(api, obj.value.objVal, "sqrt", NdArraySqrt, 0, nullptr);
-  api->RegisterObjectMethodN(api, obj.value.objVal, "reshape", NdArrayReshape, -1, nullptr);
+  api->RegisterObjectMethod(api, obj.value.objVal, "toList", NdArrayToList, 0, nullptr);
+  api->RegisterObjectMethod(api, obj.value.objVal, "matmul", NdArrayMatmul, 1, nullptr);
+  api->RegisterObjectMethod(api, obj.value.objVal, "dot", NdArrayDot, 1, nullptr);
+  api->RegisterObjectMethod(api, obj.value.objVal, "transpose", NdArrayTranspose, 0, nullptr);
+  api->RegisterObjectMethod(api, obj.value.objVal, "inverse", NdArrayInverse, 0, nullptr);
+  api->RegisterObjectMethod(api, obj.value.objVal, "det", NdArrayDet, 0, nullptr);
+  api->RegisterObjectMethod(api, obj.value.objVal, "add", NdArrayAdd, 1, nullptr);
+  api->RegisterObjectMethod(api, obj.value.objVal, "sub", NdArraySub, 1, nullptr);
+  api->RegisterObjectMethod(api, obj.value.objVal, "mul", NdArrayMul, 1, nullptr);
+  api->RegisterObjectMethod(api, obj.value.objVal, "div", NdArrayDiv, 1, nullptr);
+  api->RegisterObjectMethod(api, obj.value.objVal, "sum", NdArraySum, 0, nullptr);
+  api->RegisterObjectMethod(api, obj.value.objVal, "mean", NdArrayMean, 0, nullptr);
+  api->RegisterObjectMethod(api, obj.value.objVal, "max", NdArrayMax, 0, nullptr);
+  api->RegisterObjectMethod(api, obj.value.objVal, "min", NdArrayMin, 0, nullptr);
+  api->RegisterObjectMethod(api, obj.value.objVal, "abs", NdArrayAbs, 0, nullptr);
+  api->RegisterObjectMethod(api, obj.value.objVal, "sqrt", NdArraySqrt, 0, nullptr);
+  api->RegisterObjectMethod(api, obj.value.objVal, "reshape", NdArrayReshape, -1, nullptr);
   // New methods
-  api->RegisterObjectMethodN(api, obj.value.objVal, "norm", NdArrayNorm, -1, nullptr);
-  api->RegisterObjectMethodN(api, obj.value.objVal, "trace", NdArrayTrace, 0, nullptr);
-  api->RegisterObjectMethodN(api, obj.value.objVal, "fill", NdArrayFill, 1, nullptr);
-  api->RegisterObjectMethodN(api, obj.value.objVal, "flatten", NdArrayFlatten, 0, nullptr);
-  api->RegisterObjectMethodN(api, obj.value.objVal, "copy", NdArrayCopy, 0, nullptr);
-  api->RegisterObjectMethodN(api, obj.value.objVal, "at", NdArrayAt, -1, nullptr);
-  api->RegisterObjectMethodN(api, obj.value.objVal, "set", NdArraySet, -1, nullptr);
-  api->RegisterObjectMethodN(api, obj.value.objVal, "row", NdArrayRow, 1, nullptr);
-  api->RegisterObjectMethodN(api, obj.value.objVal, "col", NdArrayCol, 1, nullptr);
-  api->RegisterObjectMethodN(api, obj.value.objVal, "apply", NdArrayApply, 1, nullptr);
-  api->RegisterObjectMethodN(api, obj.value.objVal, "__finalize", NdArrayFinalize, 0, nullptr);
+  api->RegisterObjectMethod(api, obj.value.objVal, "norm", NdArrayNorm, -1, nullptr);
+  api->RegisterObjectMethod(api, obj.value.objVal, "trace", NdArrayTrace, 0, nullptr);
+  api->RegisterObjectMethod(api, obj.value.objVal, "fill", NdArrayFill, 1, nullptr);
+  api->RegisterObjectMethod(api, obj.value.objVal, "flatten", NdArrayFlatten, 0, nullptr);
+  api->RegisterObjectMethod(api, obj.value.objVal, "copy", NdArrayCopy, 0, nullptr);
+  api->RegisterObjectMethod(api, obj.value.objVal, "at", NdArrayAt, -1, nullptr);
+  api->RegisterObjectMethod(api, obj.value.objVal, "set", NdArraySet, -1, nullptr);
+  api->RegisterObjectMethod(api, obj.value.objVal, "row", NdArrayRow, 1, nullptr);
+  api->RegisterObjectMethod(api, obj.value.objVal, "col", NdArrayCol, 1, nullptr);
+  api->RegisterObjectMethod(api, obj.value.objVal, "apply", NdArrayApply, 1, nullptr);
+  api->RegisterObjectMethod(api, obj.value.objVal, "__finalize", NdArrayFinalize, 0, nullptr);
 
   // .T attribute: eager transpose with involution back-reference
   if (backRef.type == LANG_SLOT_OBJECT) {

@@ -62,12 +62,17 @@ struct ResumeThrow : std::runtime_error {
 
 std::vector<char *> g_stringCopies;
 
-LangSlot StubMakeString(const char *str) {
-  char *copy = strdup(str != nullptr ? str : "");
+LangSlot StubMakeString(const char *data, size_t len) {
+  char *copy = static_cast<char *>(malloc(len + 1));
+  if (len > 0 && data != nullptr) {
+    memcpy(copy, data, len);
+  }
+  copy[len] = '\0';
   g_stringCopies.push_back(copy);
   LangSlot s;
   s.type = LANG_SLOT_STRING;
   s.value.strVal = copy;
+  s.strLen = len;
   return s;
 }
 
@@ -97,8 +102,7 @@ void StubSetAttr(LangModuleApi *api, void *obj, const char *attrName, LangSlot v
   }
 }
 
-LangSlot StubMakeBytes(LangModuleApi *api, const char *data, size_t len) {
-  (void)api;
+LangSlot StubMakeBytes(const char *data, size_t len) {
   auto *buf = static_cast<LangBytesBuffer *>(malloc(sizeof(LangBytesBuffer) + (len > 0 ? len : 1)));
   buf->len = len;
   if (len > 0) {
@@ -108,11 +112,6 @@ LangSlot StubMakeBytes(LangModuleApi *api, const char *data, size_t len) {
   s.type = LANG_SLOT_BYTES;
   s.value.ptrVal = buf;
   return s;
-}
-
-void StubThrowError(LangModuleApi *api, const char *msg) {
-  (void)api;
-  throw ResumeThrow(std::string("RuntimeError|") + (msg != nullptr ? msg : ""));
 }
 
 void StubThrowTypedError(LangModuleApi *api, const char *typeName, const char *msg) {
@@ -154,7 +153,6 @@ LangModuleApi *MakeStubApi() {
   api->MakeBytes = StubMakeBytes;
   api->SetAttr = StubSetAttr;
   api->GetAttr = StubGetAttr;
-  api->ThrowError = StubThrowError;
   api->ThrowTypedError = StubThrowTypedError;
   api->ThrowTypedErrorEx = StubThrowTypedErrorEx;
   api->BeginNativeWait = StubBeginNativeWait;

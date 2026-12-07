@@ -17,7 +17,7 @@ AL_API int LangModuleInit(LangModuleApi *api) {
       [](void *a) { static_cast<LangModuleApi *>(a)->EndNativeWait(static_cast<LangModuleApi *>(a)); }, api);
   }
 
-  api->RegisterFunctionN(api, "spawn", PtySpawn, -1, nullptr);
+  api->RegisterFunction(api, "spawn", PtySpawn, -1, nullptr);
 
   return 0;
 }

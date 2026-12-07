@@ -28,6 +28,9 @@
 
 #include "lang_module.h"
 
+// NUL-terminated literal or buffer to a length-carried string slot.
+static LangSlot MkStr(LangModuleApi *api, const char *s) { return api->MakeString(s, strlen(s)); }
+
 static int g_iterDestroys = 0;
 
 struct IterCtx {
@@ -102,16 +105,16 @@ static LangSlot ProbeRetArgFunction(LangModuleApi *api, LangSlot *args, int argc
 static LangSlot ProbeMakeUnconsumed(LangModuleApi *api, LangSlot *, int) {
   for (int i = 0; i < 8; ++i) {
     std::string label = "unconsumed-string-" + std::to_string(i);
-    api->MakeString(label.c_str());
+    api->MakeString(label.data(), label.size());
   }
-  api->MakeBytes(api, "unconsumed-bytes-payload", 23);
+  api->MakeBytes("unconsumed-bytes-payload", 23);
   api->MakeObject(api);
   return api->MakeVoid();
 }
 
 static LangSlot ProbeObjRoundtrip(LangModuleApi *api, LangSlot *, int) {
   LangSlot obj = api->MakeObject(api);
-  api->SetAttr(api, obj.value.objVal, "name", api->MakeString("probe"));
+  api->SetAttr(api, obj.value.objVal, "name", MkStr(api, "probe"));
   api->SetAttr(api, obj.value.objVal, "age", api->MakeInt(33));
   return obj;
 }
@@ -122,7 +125,7 @@ static LangSlot ProbeListConsume(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_OBJECT) {
     return api->MakeVoid();
   }
-  api->ListAppend(api, &args[0], api->MakeString("pushed-by-native"));
+  api->ListAppend(api, &args[0], MkStr(api, "pushed-by-native"));
   return api->MakeVoid();
 }
 
@@ -137,8 +140,8 @@ static LangSlot ProbeSumArgs(LangModuleApi *api, LangSlot *args, int argc) {
     }
   }
   LangSlot out = api->MakeDict(api);
-  api->DictPut(api, &out, api->MakeString("argc"), api->MakeInt(argc));
-  api->DictPut(api, &out, api->MakeString("sum"), api->MakeInt(sum));
+  api->DictPut(api, &out, MkStr(api, "argc"), api->MakeInt(argc));
+  api->DictPut(api, &out, MkStr(api, "sum"), api->MakeInt(sum));
   return out;
 }
 
@@ -157,13 +160,13 @@ static LangSlot ProbeWeightedSumArgs(LangModuleApi *api, LangSlot *args, int arg
     }
   }
   LangSlot out = api->MakeDict(api);
-  api->DictPut(api, &out, api->MakeString("argc"), api->MakeInt(argc));
-  api->DictPut(api, &out, api->MakeString("wsum"), api->MakeInt(wsum));
+  api->DictPut(api, &out, MkStr(api, "argc"), api->MakeInt(argc));
+  api->DictPut(api, &out, MkStr(api, "wsum"), api->MakeInt(wsum));
   return out;
 }
 
 static LangSlot ProbeThrowPlain(LangModuleApi *api, LangSlot *, int) {
-  api->ThrowError(api, "probe-plain-error");
+  api->ThrowTypedError(api, "RuntimeError", "probe-plain-error");
   return api->MakeVoid();
 }
 
@@ -383,14 +386,14 @@ static LangSlot ProbeStatusPlain(LangModuleApi *api, LangSlot *, int);
 static LangSlot ProbeRegisterEmptyName(LangModuleApi *api, LangSlot *args, int argc) {
   (void)args;
   (void)argc;
-  api->RegisterFunctionN(api, "", ProbeStatusPlain, 0, nullptr);
+  api->RegisterFunction(api, "", ProbeStatusPlain, 0, nullptr);
   return api->MakeVoid();
 }
 
 static LangSlot ProbeRegisterDupName(LangModuleApi *api, LangSlot *args, int argc) {
   (void)args;
   (void)argc;
-  api->RegisterFunctionN(api, "registerProbeName", ProbeStatusPlain, 0, nullptr);
+  api->RegisterFunction(api, "registerProbeName", ProbeStatusPlain, 0, nullptr);
   return api->MakeVoid();
 }
 
@@ -398,7 +401,7 @@ static LangSlot ProbeRegisterProbeName(LangModuleApi *api, LangSlot *, int) { re
 
 static LangSlot ProbeHoldObject(LangModuleApi *api, LangSlot *, int) {
   LangSlot obj = api->MakeObject(api);
-  api->SetAttr(api, obj.value.objVal, "tag", api->MakeString("held"));
+  api->SetAttr(api, obj.value.objVal, "tag", MkStr(api, "held"));
   g_heldObject = obj.value.objVal;
   api->RetainObject(api, g_heldObject);
   return api->MakeVoid();
@@ -417,7 +420,7 @@ static LangSlot ProbeReadFields(LangModuleApi *api, LangSlot *args, int argc) {
   LangSlot d = api->MakeDict(api);
   for (const char *name : names) {
     LangSlot v = api->GetAttr(api, obj, name);
-    LangSlot k = api->MakeString(name);
+    LangSlot k = MkStr(api, name);
     api->DictPut(api, &d, k, v);
   }
   return d;
@@ -517,41 +520,41 @@ extern "C" AL_API int LangModuleInit(LangModuleApi *api) {
   if (api->version != LANG_MODULE_API_VERSION) {
     return 1;
   }
-  api->RegisterFunctionN(api, "statusPlain", ProbeStatusPlain, 0, nullptr);
-  api->RegisterFunctionN(api, "statusTyped", ProbeStatusTyped, 0, nullptr);
-  api->RegisterFunctionN(api, "statusClean", ProbeStatusClean, 0, nullptr);
-  api->RegisterFunctionN(api, "version", ProbeVersion, 0, nullptr);
-  api->RegisterFunctionN(api, "retArgString", ProbeRetArgString, 1, nullptr);
-  api->RegisterFunctionN(api, "retArgBytes", ProbeRetArgBytes, 1, nullptr);
-  api->RegisterFunctionN(api, "retArgFunction", ProbeRetArgFunction, 1, nullptr);
-  api->RegisterFunctionN(api, "makeUnconsumed", ProbeMakeUnconsumed, 0, nullptr);
-  api->RegisterFunctionN(api, "objRoundtrip", ProbeObjRoundtrip, 0, nullptr);
-  api->RegisterFunctionN(api, "listConsume", ProbeListConsume, 1, nullptr);
-  api->RegisterFunctionN(api, "sumArgs", ProbeSumArgs, -1, nullptr);
-  api->RegisterFunctionN(api, "weightedSumArgs", ProbeWeightedSumArgs, -1, nullptr);
-  api->RegisterFunctionN(api, "throwPlain", ProbeThrowPlain, 0, nullptr);
-  api->RegisterFunctionN(api, "throwTyped", ProbeThrowTyped, 0, nullptr);
-  api->RegisterFunctionN(api, "throwEx", ProbeThrowEx, 0, nullptr);
-  api->RegisterFunctionN(api, "callCb", ProbeCallCb, 1, nullptr);
-  api->RegisterFunctionN(api, "cbIntoGcChurn", ProbeCbIntoGcChurn, 1, nullptr);
-  api->RegisterFunctionN(api, "holdObject", ProbeHoldObject, 0, nullptr);
-  api->RegisterFunctionN(api, "ensureModule", ProbeEnsureModule, 1, nullptr);
-  api->RegisterFunctionN(api, "dictIterStop", ProbeDictIterStop, 0, nullptr);
-  api->RegisterFunctionN(api, "listIterStop", ProbeListIterStop, 0, nullptr);
-  api->RegisterFunctionN(api, "setIterStop", ProbeSetIterStop, 0, nullptr);
-  api->RegisterFunctionN(api, "iterVisitsAll", ProbeIterVisitsAll, 0, nullptr);
-  api->RegisterFunctionN(api, "callFnNegativeArgc", ProbeCallFnNegativeArgc, 1, nullptr);
-  api->RegisterFunctionN(api, "registerProbeName", ProbeRegisterProbeName, 0, nullptr);
-  api->RegisterFunctionN(api, "registerEmptyName", ProbeRegisterEmptyName, 0, nullptr);
-  api->RegisterFunctionN(api, "registerDupName", ProbeRegisterDupName, 0, nullptr);
-  api->RegisterFunctionN(api, "callModuleSameArray", ProbeCallModuleSameArray, 0, nullptr);
-  api->RegisterFunctionN(api, "freeFunctionAfterSetAttr", ProbeFreeFunctionAfterSetAttr, 1, nullptr);
-  api->RegisterFunctionN(api, "heldAttr", ProbeHeldAttr, 0, nullptr);
-  api->RegisterFunctionN(api, "releaseHeld", ProbeReleaseHeld, 0, nullptr);
-  api->RegisterFunctionN(api, "readFields", ProbeReadFields, 1, nullptr);
-  api->RegisterFunctionN(api, "yieldProbe", ProbeYieldProbe, 0, nullptr);
-  api->RegisterFunctionN(api, "callYielder", ProbeCallYielder, 1, nullptr);
-  api->RegisterFunctionN(api, "makeIter", ProbeMakeIter, 1, nullptr);
-  api->RegisterFunctionN(api, "iterDestroyed", ProbeIterDestroyed, 0, nullptr);
+  api->RegisterFunction(api, "statusPlain", ProbeStatusPlain, 0, nullptr);
+  api->RegisterFunction(api, "statusTyped", ProbeStatusTyped, 0, nullptr);
+  api->RegisterFunction(api, "statusClean", ProbeStatusClean, 0, nullptr);
+  api->RegisterFunction(api, "version", ProbeVersion, 0, nullptr);
+  api->RegisterFunction(api, "retArgString", ProbeRetArgString, 1, nullptr);
+  api->RegisterFunction(api, "retArgBytes", ProbeRetArgBytes, 1, nullptr);
+  api->RegisterFunction(api, "retArgFunction", ProbeRetArgFunction, 1, nullptr);
+  api->RegisterFunction(api, "makeUnconsumed", ProbeMakeUnconsumed, 0, nullptr);
+  api->RegisterFunction(api, "objRoundtrip", ProbeObjRoundtrip, 0, nullptr);
+  api->RegisterFunction(api, "listConsume", ProbeListConsume, 1, nullptr);
+  api->RegisterFunction(api, "sumArgs", ProbeSumArgs, -1, nullptr);
+  api->RegisterFunction(api, "weightedSumArgs", ProbeWeightedSumArgs, -1, nullptr);
+  api->RegisterFunction(api, "throwPlain", ProbeThrowPlain, 0, nullptr);
+  api->RegisterFunction(api, "throwTyped", ProbeThrowTyped, 0, nullptr);
+  api->RegisterFunction(api, "throwEx", ProbeThrowEx, 0, nullptr);
+  api->RegisterFunction(api, "callCb", ProbeCallCb, 1, nullptr);
+  api->RegisterFunction(api, "cbIntoGcChurn", ProbeCbIntoGcChurn, 1, nullptr);
+  api->RegisterFunction(api, "holdObject", ProbeHoldObject, 0, nullptr);
+  api->RegisterFunction(api, "ensureModule", ProbeEnsureModule, 1, nullptr);
+  api->RegisterFunction(api, "dictIterStop", ProbeDictIterStop, 0, nullptr);
+  api->RegisterFunction(api, "listIterStop", ProbeListIterStop, 0, nullptr);
+  api->RegisterFunction(api, "setIterStop", ProbeSetIterStop, 0, nullptr);
+  api->RegisterFunction(api, "iterVisitsAll", ProbeIterVisitsAll, 0, nullptr);
+  api->RegisterFunction(api, "callFnNegativeArgc", ProbeCallFnNegativeArgc, 1, nullptr);
+  api->RegisterFunction(api, "registerProbeName", ProbeRegisterProbeName, 0, nullptr);
+  api->RegisterFunction(api, "registerEmptyName", ProbeRegisterEmptyName, 0, nullptr);
+  api->RegisterFunction(api, "registerDupName", ProbeRegisterDupName, 0, nullptr);
+  api->RegisterFunction(api, "callModuleSameArray", ProbeCallModuleSameArray, 0, nullptr);
+  api->RegisterFunction(api, "freeFunctionAfterSetAttr", ProbeFreeFunctionAfterSetAttr, 1, nullptr);
+  api->RegisterFunction(api, "heldAttr", ProbeHeldAttr, 0, nullptr);
+  api->RegisterFunction(api, "releaseHeld", ProbeReleaseHeld, 0, nullptr);
+  api->RegisterFunction(api, "readFields", ProbeReadFields, 1, nullptr);
+  api->RegisterFunction(api, "yieldProbe", ProbeYieldProbe, 0, nullptr);
+  api->RegisterFunction(api, "callYielder", ProbeCallYielder, 1, nullptr);
+  api->RegisterFunction(api, "makeIter", ProbeMakeIter, 1, nullptr);
+  api->RegisterFunction(api, "iterDestroyed", ProbeIterDestroyed, 0, nullptr);
   return 0;
 }

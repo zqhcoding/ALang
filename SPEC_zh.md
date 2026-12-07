@@ -2388,7 +2388,7 @@ g4 = Greet("Bob", greeting="Hey")  # "Hey, Bob!"
 
 原生模块函数：
 
-原生模块函数（`module.func(...)`）默认不支持关键字参数。若模块注册时通过 `RegisterFunctionN` 提供了参数名，则支持关键字参数调用，规则与 ALang 函数一致：
+原生模块函数（`module.func(...)`）默认不支持关键字参数。若模块注册时通过 `RegisterFunction` 提供了参数名，则支持关键字参数调用，规则与 ALang 函数一致：
 
 - 参数按名称重排，与声明顺序无关；可与位置参数混合（位置参数在前）
 - 调用时未提供的参数，其参数槽会传入 `void`，原生函数通过 `LANG_SLOT_VOID` 检测参数是否缺失
@@ -16386,7 +16386,7 @@ ALang 支持 协作式并发（Cooperative Concurrency），通过 `co`/`yield` 
 - 调度策略：VM 以 2ms 墙上时间预算为切片（`kCoroSliceTimeBudgetMs`，见 §14.3）分片执行各协程，`RunCoroUntilDone` 以 round-robin 轮转 `readyQueue_`；M:N 模式下 SysMon 服务线程负责超时抢占与回收（见 §19.3.1）
 - 5 种协程状态（`.state` 查询）：`ready` / `running` / `suspended`（时间片耗尽或 `yield`）/ `waiting`（I/O 或 `waitGroup.wait()`）/ `done`
 - I/O 阻塞：原生模块通过 `CoroBlockWithCleanup(api, ctx, nullptr)` 停泊协程（设置 `CORO_WAITING` + 回退 PC），I/O 就绪时通过 `CoroUnblock(api, hf, ctx)` 恢复为 `CORO_READY` 入队。`CoroUnblock` 返回投递结果：`0` 已投递；`1` 已拒绝（协程不在 `CORO_WAITING`，或其挂起的原生等待上下文与 `ctx` 不匹配，例如协程正阻塞在外层调用回调内部的协作式 stdout 等待上）。拒绝的唤醒不得丢失：发起方模块必须重新投递（如 HTTP 流式回调），或在该次操作已确定结束时丢弃
-- 嵌套阻塞禁止：协程的等待槽（`retryPc` + `coroNativeContext`）只有一份。在原生调用内部嵌套执行的 ALang 回调（如 `http.post` 的 `chunkCb`，经 `CallFunctionAndReturn` 跑在调用者栈上）中再次阻塞会覆写外层调用的挂起等待，恢复时以错误的 PC/上下文重派发（表现为栈下溢、协程 fault、悬挂唤醒写已释放帧）。因此嵌套上下文中协程停泊（`CoroBlockWithCleanup`/`CoroBlockWithCleanup2`）抛出 `RuntimeError`；协作式 stdout 写在嵌套上下文下降级为同步等待（不 park、不覆盖等待槽）
+- 嵌套阻塞禁止：协程的等待槽（`retryPc` + `coroNativeContext`）只有一份。在原生调用内部嵌套执行的 ALang 回调（如 `http.post` 的 `chunkCb`，经 `CallFunctionAndReturn` 跑在调用者栈上）中再次阻塞会覆写外层调用的挂起等待，恢复时以错误的 PC/上下文重派发（表现为栈下溢、协程 fault、悬挂唤醒写已释放帧）。因此嵌套上下文中协程停泊（`CoroBlockWithCleanup`/`CoroBlockWithAbandon`）抛出 `RuntimeError`；协作式 stdout 写在嵌套上下文下降级为同步等待（不 park、不覆盖等待槽）
 - 事件循环：VM 维护 `lang::EventLoop`（自托管 epoll/kqueue/WSAPoll），管理 stdin、定时器、文件描述符 watcher 和 posted 完成事件。当所有协程都 `waiting` 时调度器调用 `RunEventLoop` 完成事件泵送
 - 异常传播：协程内未捕获异常被存入 `coroExceptionValue_`，访问 `.result` 时以 `RuntimeError("unhandled exception in coroutine: " + msg)` 重新抛出（保留原异常类名），可被外层 `try/catch` 捕获
 - 协程间通信：共享模块级全局变量（每次协程分片前同步主模块 vars 到协程根帧）。注意"读-改-写"复合操作非原子，并发写入可能丢失增量（见 §14.5）
@@ -16422,24 +16422,24 @@ ALang VM 主线程是单线程的，字节码解释执行、JIT 编译、GC 收�
 | **容器迭代** | `ListIter` / `DictIter` / `SetIter` | 通过 callback 遍历容器元素，callback 返回非零值时停止 |
 | **原生迭代器** | `MakeNativeIterator` | 将 C 回调（next 函数）包装为 ALang 惰性迭代器（`LANG_SLOT_ITERATOR`） |
 | **对象属性** | `GetAttr` / `SetAttr` | 读写对象属性（`GetAttr` 先查类声明字段——flat 槽是声明属性的权威存储，声明属性直到被 `delattr` 前都存在，`void` 字段返回 `void`，`weak` 声明字段不在这里解包；再依次查动态属性与 dict 键。`SetAttr` 对声明字段写入 flat 槽，动态属性写入 attrs） |
-| **函数注册** | `RegisterFunctionN` | 在模块命名空间注册函数（`argNames` 为 C 字符串数组，仅位置参数的函数传 `nullptr`） |
-| **对象方法注册** | `RegisterObjectMethodN` | 在对象上注册方法（`argNames` 含义同 `RegisterFunctionN`） |
+| **函数注册** | `RegisterFunction` | 在模块命名空间注册函数（`argNames` 为 C 字符串数组，仅位置参数的函数传 `nullptr`） |
+| **对象方法注册** | `RegisterObjectMethod` | 在对象上注册方法（`argNames` 含义同 `RegisterFunction`） |
 | **函数调用** | `CallFunction` | 调用 ALang 函数（同步，阻塞当前协程） |
 | **函数释放** | `FreeFunction` | 释放函数引用 |
 | **GC 引用计数** | `RetainObject` / `ReleaseObject` | 防止 GC 回收 / 释放保留对象 |
-| **协程** | `CoroBlockWithCleanup(api, ctx, cleanup)` / `CoroBlockWithCleanup2(api, ctx, cleanup, abandon)` / `CoroUnblock(api, hf, ctx)` / `CoroUnblockByContext(api, ctx)` | 停泊协程等待 I/O（cleanup 可传 `nullptr` 表示借用上下文）/ 带清理与弃置回调的停泊（取消时安全放弃原生等待）/ I/O 完成后恢复协程 / 按等待上下文唤醒（不持有帧指针） |
+| **协程** | `CoroBlockWithCleanup(api, ctx, cleanup)` / `CoroBlockWithAbandon(api, ctx, cleanup, abandon)` / `CoroUnblock(api, hf, ctx)` / `CoroUnblockByContext(api, ctx)` | 停泊协程等待 I/O（cleanup 可传 `nullptr` 表示借用上下文）/ 带清理与弃置回调的停泊（取消时安全放弃原生等待）/ I/O 完成后恢复协程 / 按等待上下文唤醒（不持有帧指针） |
 | **关机闩锁** | `IsVmShuttingDown(api)` | VM 销毁开始后置位的进程级标志；后台线程在投递前检查该标志，防止在 VM 销毁之后触碰 api 与事件循环 |
 | **事件循环** | `PostEventLoopCallback` / `AddEventLoopTimer` / `DelEventLoopTimer` / `StopEventLoop` / `ProcessPosts` / `WatchFd` / `UnwatchFd` | 自托管事件循环（epoll/kqueue/WSAPoll）集成；所有入口都驱动 VM 默认事件循环，不在接口间传递 loop 句柄 |
 | **Trace 钩子** | `SetTraceHook` | 安装/清除 `sys.setTrace` 回调（`frame`/`event`/`arg` 三参数） |
 | **执行治理** | `CheckCapability` / `EnforceCapability` / `GetQuota` | 对模块内部算出的资源查询/强制能力判定（审计模式记录事件行后放行；保护信号向调用方返回受保护判定），并读取当前配额上限（fs 写量核算） |
 | **调试 API** | `SetBreakPoint` / `ClearBreakPoint` / `ClearAllBreakPoints` / `GetBreakPointCount` / `GetBreakPointAt` / `GetFrameDepth` / `GetPausedFrameDepth` / `GetFrameInfo` / `EvalInFrame` / `SetDebugStepMode` / `SetDebugCallback` / `GetDebugCallback` | 断点、单步、帧信息、表达式求值（详见 §16.15 debug 模块） |
 | **脚本参数** | `GetScriptArgv` / `GetScriptOpts` | 返回 `sys.argv` 列表 / `sys.opts` 字典（详见 §16.14） |
-| **错误** | `ThrowError(api, msg)` / `ThrowTypedError(api, cls, msg)` | 抛出可被 `try/catch` 捕获的 RuntimeError / 指定异常类的错误 |
+| **错误** | `ThrowTypedError(api, cls, msg)` | 抛出可被 `try/catch` 捕获的指定异常类错误（`cls` 传 `"RuntimeError"` 即普通运行时错误） |
 | **函数引用** | `MakeFunction` | 用现有 Slot 创建可调用函数引用 |
 
 上下文字段（`LangModuleApi` 结构体内的状态）：
 - `vm` — 不透明 VM 指针
-- `namespaceObj` — 当前模块命名空间 Object（被 `RegisterFunctionN` 等使用）
+- `namespaceObj` — 当前模块命名空间 Object（被 `RegisterFunction` 等使用）
 - `heapFrame` — 当前协程 HeapFrame（非协程上下文中为 nullptr）
 - `resumeContext` — VM 在协程恢复时设置的上下文指针（native 函数第二次调用时检查）
 
@@ -16453,15 +16453,15 @@ ALang VM 主线程是单线程的，字节码解释执行、JIT 编译、GC 收�
 #include "lang_module.h"
 
 AL_API int LangModuleInit(LangModuleApi *api) {
-  api->RegisterFunctionN(api, "my_func", (LangNativeFunc)MyFunc, 2, nullptr);
+  api->RegisterFunction(api, "my_func", (LangNativeFunc)MyFunc, 2, nullptr);
   return 0;  // 0 = success
 }
 ```
 
-`LangModuleInit` 在模块被 `import` 时调用一次。模块通过 `RegisterFunctionN` 注册所有对外暴露的函数。
+`LangModuleInit` 在模块被 `import` 时调用一次。模块通过 `RegisterFunction` 注册所有对外暴露的函数。
 
 > 工具链一致性要求：原生模块与 VM 之间通过 C++ 异常传递错误
-> （ThrowError/ThrowTypedError 以 C++ 异常跨越 dlopen 模块边界，
+> （ThrowTypedError 以 C++ 异常跨越 dlopen 模块边界，
 > §22.10），异常展开（unwinding）要求两端使用兼容的 C++ 工具链与
 > 标准库 ABI。模块必须与 VM 使用同一编译器家族及主版本构建
 > （如 clang↔clang、MSVC↔MSVC、同版本 libstdc++）；把 clang 构建的模块加载进
@@ -16520,12 +16520,12 @@ typedef struct {
 
 `strLen` 尾域承载字符串载荷的真实字节长度（§10.1 字符串可携带内嵌 NUL，
 C-string 指针无法表达长度）。VM 在分期原生调用参数（`ConvertVmSlotToLangSlot`）
-以及在 `MakeString`（其入参是有界 C-string，此时 `strLen = strlen`）时都会写入该字段；
+以及在 `MakeString`（记录其收到的 `len`）时都会写入该字段；
 `strVal` 非空而 `strLen == 0` 表示 NUL 终止文本，消费方回退到 `strlen`（与编译器
 常量池 `Constant::strLen` 的约定相同）。参数槽的长度应通过 `LangSlotStrLen(&args[i])`
-读取，该函数按上述语义取值。注意：`strLen` 仅在 VM 分期的参数槽上权威；
-模块手工构造的 `LANG_SLOT_STRING` 槽（错误扩展属性、`CallFunction` 实参）
-无法设置它，VM 消费这类槽时按 `strlen` 处理。
+读取，该函数按上述语义取值。注意：`strLen` 仅在 VM 分期的参数槽与 `MakeString`
+结果上权威；模块手工构造的 `LANG_SLOT_STRING` 槽（错误扩展属性、`CallFunction` 实参）
+保持 `strLen` 为 0，VM 消费这类槽时按 `strlen` 处理。
 
 可用的类型常量：
 - `LANG_SLOT_INVALID` — 未初始化
@@ -16632,7 +16632,7 @@ static LangSlot ReturnArgSafely(LangModuleApi *api, LangSlot *args, int argc) {
     case LANG_SLOT_BOOL:
       return api->MakeBool(args[0].value.boolVal);
     case LANG_SLOT_STRING:
-      return api->MakeString(args[0].value.strVal);  // MakeString 内部会 strdup
+      return api->MakeString(args[0].value.strVal, strlen(args[0].value.strVal));  // MakeString 按 len 复制
     case LANG_SLOT_OBJECT:
       // 需要返回对象时，创建一个新对象并复制属性
       return api->MakeVoid();  // 或通过其他方式返回
@@ -16697,15 +16697,15 @@ static LangSlot MakeIdSet(LangModuleApi *api, LangSlot *args, int argc) {
 NUL 并在 `strLen` 尾域记录真实字节长度；缓冲区仍 NUL 终止，`strlen` 消费方
 行为不变）。所有权规则：
 
-1. `api->MakeString(str)`：内部 `strdup` 传入的 `str`（入参 C-string 有界，
-   `strLen = strlen`），返回的 LangSlot 拥有该副本的所有权。VM 在转换结果时会释放这个副本
+1. `api->MakeString(data, len)`：内部按 `len` 复制 `data` 并追加 NUL 结尾（兼容 strlen 消费方；
+   `strLen = len`，`data` 可含内嵌 NUL），返回的 LangSlot 拥有该副本的所有权。VM 在转换结果时
+   会释放这个副本；C-string 有界的字面量与缓冲区传 `strlen(data)` 作为 `len`
 2. 参数中的字符串：`args[i].value.strVal` 是 VM 创建的长度保全副本（内嵌
    NUL 完整保留），模块可以安全读取；字节长度经 `LangSlotStrLen(&args[i])`
    取得，以 `(ptr, len)` 对分期载荷（如 `std::string(ptr, len)`）
 3. 模块不应直接释放参数字符串：参数清理由 VM 的 `CleanupLangSlotArgs` 自动处理
-4. 返回参数字符串：必须通过 `api->MakeString(args[i].value.strVal)` 创建新的副本，不要直接返回 `args[i]`；
-   注意 `MakeString` 入参是 C-string 有界的，含内嵌 NUL 的文本无法经它返回
-   （decode 侧平台限制，SPEC 16.17 Platform note）
+4. 返回参数字符串：必须通过 `api->MakeString(args[i].value.strVal, strlen(args[i].value.strVal))`
+   创建新的副本，不要直接返回 `args[i]`；含内嵌 NUL 的文本以 `(data, len)` 对传递真实字节长度
 
 调用作用域追踪（call-scope ownership tracking）：每次原生调用进入时，VM 将
 thread-local 的「slot 持有集」清空并存档（`PushLangSlotScope`）；`MakeString`/
@@ -16815,7 +16815,7 @@ static LangSlot MyAsyncFunc(LangModuleApi *api, LangSlot *args, int argc) {
   // 恢复路径：返回结果
   if (api->resumeContext != nullptr) {
     auto *ctx = (MyAsyncCtx *)api->resumeContext;
-    LangSlot result = api->MakeString(ctx->someData ? "done" : "");
+    LangSlot result = ctx->someData ? api->MakeString("done", strlen("done")) : api->MakeString("", 0);
     delete ctx;
     return result;
   }
@@ -16830,28 +16830,28 @@ static LangSlot MyAsyncFunc(LangModuleApi *api, LangSlot *args, int argc) {
 
 yield 路径说明：
 - `CoroBlockWithCleanup` 设置协程状态为 `CORO_WAITING`，暂停当前协程
-- 之后返回的 `LangSlot`（通常是 `MakeVoid()` 或 `MakeString("")`）会被 VM 丢弃（即 yield 路径）。协程恢复后，指令重新派发，函数被再次调用
+- 之后返回的 `LangSlot`（通常是 `MakeVoid()` 或 `MakeString("", 0)`）会被 VM 丢弃（即 yield 路径）。协程恢复后，指令重新派发，函数被再次调用
 - 第二次调用时 `api->resumeContext != nullptr`，函数进入恢复路径，返回真正的结果
 
 ### 22.10 错误处理
 
-使用 `api->ThrowError` 抛出可捕获的运行时错误：
+使用 `api->ThrowTypedError` 抛出可捕获的错误，`typeName` 传 `"RuntimeError"` 即普通运行时错误：
 
 ```cpp
 static LangSlot SafeDivide(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 2 || args[0].type != LANG_SLOT_INT || args[1].type != LANG_SLOT_INT) {
-    api->ThrowError(api, "divide requires two integers");
-    return api->MakeVoid();  // ThrowError 不返回，此行不会执行
+    api->ThrowTypedError(api, "RuntimeError", "divide requires two integers");
+    return api->MakeVoid();  // ThrowTypedError 不返回，此行不会执行
   }
   if (args[1].value.intVal == 0) {
-    api->ThrowError(api, "division by zero");
+    api->ThrowTypedError(api, "RuntimeError", "division by zero");
     return api->MakeVoid();
   }
   return api->MakeInt(args[0].value.intVal / args[1].value.intVal);
 }
 ```
 
-`ThrowError` 会抛出一个可在 ALang 侧通过 `try`/`catch` 捕获的异常。
+`ThrowTypedError` 会抛出一个可在 ALang 侧通过 `try`/`catch` 捕获的异常。
 
 status 形态（无异常跨界）：不能或不愿以 C++ 异常跨越模块边界报错的
 模块（纯 C 模块、异常 ABI 与 VM 不同的工具链）改用 `SetPendingError`：
@@ -16868,8 +16868,8 @@ static LangSlot SafeDivide(LangModuleApi *api, LangSlot *args, int argc) {
 
 `SetPendingError(api, typeName, msg)` 存储挂起错误并正常返回；VM 在
 该次原生调用的完成边界消费槽位，在自己的栈帧内抛出等价类型化异常
-（`typeName` 为 `nullptr` 时为普通 RuntimeError 形态，与 `ThrowError`
-一致）。ALang 侧捕获行为与 throw 形态完全相同（类型化 catch、异常属性、
+（`typeName` 为 `nullptr` 时为普通 RuntimeError 形态，即 `ThrowTypedError`
+的 `"RuntimeError"` 形态）。ALang 侧捕获行为与 throw 形态完全相同（类型化 catch、异常属性、
 位置信息）。pending 槽以调用为周期，不可与协程停泊（`CoroBlockWithCleanup`）并用。
 
 ### 22.11 完整示例
@@ -16886,7 +16886,7 @@ static LangSlot Hello(LangModuleApi *api, LangSlot *args, int argc) {
                      ? args[0].value.strVal : "world";
   char buf[256];
   snprintf(buf, sizeof(buf), "Hello, %s!", name);
-  return api->MakeString(buf);
+  return api->MakeString(buf, strlen(buf));
 }
 
 static LangSlot MakePerson(LangModuleApi *api, LangSlot *args, int argc) {
@@ -16898,8 +16898,8 @@ static LangSlot MakePerson(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 AL_API int LangModuleInit(LangModuleApi *api) {
-  api->RegisterFunctionN(api, "hello", (LangNativeFunc)Hello, 1, nullptr);
-  api->RegisterFunctionN(api, "makePerson", (LangNativeFunc)MakePerson, 1, nullptr);
+  api->RegisterFunction(api, "hello", (LangNativeFunc)Hello, 1, nullptr);
+  api->RegisterFunction(api, "makePerson", (LangNativeFunc)MakePerson, 1, nullptr);
   return 0;
 }
 ```
@@ -17258,7 +17258,7 @@ function Foo() {
 | 模块函数 | camelCase | `socket.tcpConnect`、`http.get`、`fs.readFile`、`time.timeNs`、`os.getEnv`、`signal.waitSignal` |
 | 模块常量 | 小写 camelCase | `math.pi`、`math.e`、`logging.DEBUG`、`logging.INFO` |
 
-约束（新增原生/stdlib 模块时必须遵守）：通过 `LangModuleInit` 的 `RegisterFunctionN`（原生模块）或 stdlib 源码模块导出的函数与方法名一律使用 camelCase（多词时首个词小写，如 `waitSignal`、`getTermSize`）；单个单词则全小写（如 `names`、`kill`）。不得使用 PascalCase 或 snake_case 导出内置 API。
+约束（新增原生/stdlib 模块时必须遵守）：通过 `LangModuleInit` 的 `RegisterFunction`（原生模块）或 stdlib 源码模块导出的函数与方法名一律使用 camelCase（多词时首个词小写，如 `waitSignal`、`getTermSize`）；单个单词则全小写（如 `names`、`kill`）。不得使用 PascalCase 或 snake_case 导出内置 API。
 
 ### 24.6 保留字
 

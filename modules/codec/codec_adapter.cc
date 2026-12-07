@@ -4,6 +4,9 @@
 #include <cstdint>
 #include <string>
 
+// NUL-terminated literal or buffer to a length-carried string slot.
+static LangSlot MkStr(LangModuleApi *api, const char *s) { return api->MakeString(s, strlen(s)); }
+
 namespace {
 
 constexpr uint32_t kReplacement = 0xFFFD;
@@ -414,7 +417,7 @@ LangSlot CodecDecode(LangModuleApi *api, LangSlot *args, int argc) {
   }
   // Platform note: MakeString is NUL-terminated (same as fs.readFile), so
   // decoded text containing U+0000 truncates there.
-  return api->MakeString(out.c_str());
+  return api->MakeString(out.data(), out.size());
 }
 
 LangSlot CodecEncode(LangModuleApi *api, LangSlot *args, int argc) {
@@ -478,7 +481,7 @@ LangSlot CodecEncode(LangModuleApi *api, LangSlot *args, int argc) {
   } else {
     EncodeGb18030(utf8, out);
   }
-  return api->MakeBytes(api, out.data(), out.size());
+  return api->MakeBytes(out.data(), out.size());
 }
 
 LangSlot CodecNames(LangModuleApi *api, LangSlot *args, int argc) {
@@ -489,7 +492,7 @@ LangSlot CodecNames(LangModuleApi *api, LangSlot *args, int argc) {
   LangSlot list = api->MakeList(api);
   const char *names[] = {"utf-8", "utf-16le", "utf-16be", "latin-1", "gb18030"};
   for (const char *n : names) {
-    api->ListAppend(api, &list, api->MakeString(n));
+    api->ListAppend(api, &list, MkStr(api, n));
   }
   return list;
 }

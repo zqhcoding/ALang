@@ -362,7 +362,7 @@ struct CoroNativeContextEntry {
   void *ctx{nullptr};
   void (*cleanup)(void *ctx){nullptr};
   // Cancel-time release: the coroutine abandoned this park (the resume will
-  // never come). Set via CoroBlockWithCleanup2. May run on any thread and
+  // never come). Set via CoroBlockWithAbandon. May run on any thread and
   // must not throw: the module cancels its wake sources (timers / fd
   // watchers) and drops the park's own reference. When null, the cancel
   // consume defers to the shutdown cleanup (the context stays alive - the
@@ -492,7 +492,7 @@ struct HeapFrame : public GcHeader {
   // slot), so the attrs must be persisted on the frame itself.
   std::unordered_map<std::string, ExceptionAttrValue> faultExtAttrs;
   // Saved native function context for I/O resume. Native functions always
-  // park through CoroBlockWithCleanup/CoroBlockWithCleanup2, so the void*
+  // park through CoroBlockWithCleanup/CoroBlockWithAbandon, so the void*
   // is wrapped in a heap-allocated CoroNativeContextEntry (ctx + cleanup)
   // and VM shutdown can dispatch the correct per-call cleanup. The wrapper
   // is owned by the VM; the cleanup callback itself is the native module's.

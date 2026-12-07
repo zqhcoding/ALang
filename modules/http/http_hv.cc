@@ -131,7 +131,7 @@ LangSlot HttpHvPendingMarshalSweep(LangModuleApi *api, LangSlot *args, int argc)
 // Register the namespace __finalize that sweeps unconsumed marshal ctxs at VM
 // shutdown. Called once from module init.
 void HttpHvRegisterShutdownSweep(LangModuleApi *api) {
-  api->RegisterObjectMethodN(api, api->namespaceObj, "__finalize", HttpHvPendingMarshalSweep, 0, nullptr);
+  api->RegisterObjectMethod(api, api->namespaceObj, "__finalize", HttpHvPendingMarshalSweep, 0, nullptr);
 }
 
 void HttpHvResultFree(HttpHvResult *result) {

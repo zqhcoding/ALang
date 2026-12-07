@@ -35,6 +35,9 @@ using lang::common::U8ToWide;
 #include <unistd.h>
 #include <utime.h>
 #include <pwd.h>
+
+// NUL-terminated literal or buffer to a length-carried string slot.
+static LangSlot MkStr(LangModuleApi *api, const char *s) { return api->MakeString(s, strlen(s)); }
 #endif
 
 // Per-call cleanup passed to CoroBlockWithCleanup. VM shutdown invokes this
@@ -472,14 +475,14 @@ static FsContext *GetFileCtx(LangModuleApi *api) {
 // Throw a typed filesystem error carrying .path (and optionally .errno)
 // extension attributes
 static void ThrowFsError(LangModuleApi *api, const char *typeName, const char *msg, const std::string &path) {
-  LangSlot pathVal = api->MakeString(path.c_str());
+  LangSlot pathVal = api->MakeString(path.data(), path.size());
   const char *names[] = {"path"};
   api->ThrowTypedErrorEx(api, typeName, msg, names, &pathVal, 1);
 }
 
 static void ThrowFsErrnoError(LangModuleApi *api, const char *typeName, const char *msg, const std::string &path,
                               int err) {
-  LangSlot pathVal = api->MakeString(path.c_str());
+  LangSlot pathVal = api->MakeString(path.data(), path.size());
   LangSlot errnoVal = api->MakeInt(err);
   const char *names[] = {"path", "errno"};
   LangSlot vals[] = {pathVal, errnoVal};
@@ -502,7 +505,7 @@ static int64_t FsWriteBudget(LangModuleApi *api) {
 // uses; callers must have checked the budget BEFORE any side effect.
 static void ThrowFsWriteBudgetExceeded(LangModuleApi *api, const char *what) {
   std::string msg = std::string(what) + ": fs write size exceeds the budget (--max-fs-bytes)";
-  LangSlot kindVal = api->MakeString("fs");
+  LangSlot kindVal = MkStr(api, "fs");
   const char *names[] = {"kind"};
   api->ThrowTypedErrorEx(api, "BudgetExceededError", msg.c_str(), names, &kindVal, 1);
 }
@@ -754,42 +757,42 @@ static LangSlot MakeFileObject(LangModuleApi *api, FsContext *ctx) {
   // read: (size: int = void) -> str|bytes -- variadic with optional size
   {
     static const char *names[] = {"size"};
-    api->RegisterObjectMethodN(api, obj.value.objVal, "read", FsFileRead, 1, names);
+    api->RegisterObjectMethod(api, obj.value.objVal, "read", FsFileRead, 1, names);
   }
   // readBytes: (size: int = void) -> bytes -- variadic with optional size
   {
     static const char *names[] = {"size"};
-    api->RegisterObjectMethodN(api, obj.value.objVal, "readBytes", FsFileReadBytes, 1, names);
+    api->RegisterObjectMethod(api, obj.value.objVal, "readBytes", FsFileReadBytes, 1, names);
   }
-  api->RegisterObjectMethodN(api, obj.value.objVal, "write", FsFileWrite, 1, nullptr);
-  api->RegisterObjectMethodN(api, obj.value.objVal, "writeBytes", FsFileWriteBytes, 1, nullptr);
-  api->RegisterObjectMethodN(api, obj.value.objVal, "close", FsFileClose, 0, nullptr);
+  api->RegisterObjectMethod(api, obj.value.objVal, "write", FsFileWrite, 1, nullptr);
+  api->RegisterObjectMethod(api, obj.value.objVal, "writeBytes", FsFileWriteBytes, 1, nullptr);
+  api->RegisterObjectMethod(api, obj.value.objVal, "close", FsFileClose, 0, nullptr);
   // seek: (offset: int, whence: int = 0) -> int -- variadic
   {
     static const char *names[] = {"offset", "whence"};
-    api->RegisterObjectMethodN(api, obj.value.objVal, "seek", FsFileSeek, 2, names);
+    api->RegisterObjectMethod(api, obj.value.objVal, "seek", FsFileSeek, 2, names);
   }
-  api->RegisterObjectMethodN(api, obj.value.objVal, "tell", FsFileTell, 0, nullptr);
+  api->RegisterObjectMethod(api, obj.value.objVal, "tell", FsFileTell, 0, nullptr);
   // readLine: (keepNewline: bool = true) -> str|void -- variadic
   {
     static const char *names[] = {"keepNewline"};
-    api->RegisterObjectMethodN(api, obj.value.objVal, "readLine", FsFileReadline, 1, names);
+    api->RegisterObjectMethod(api, obj.value.objVal, "readLine", FsFileReadline, 1, names);
   }
   // readLines: (keepNewline: bool = true) -> list[str] -- variadic
   {
     static const char *names[] = {"keepNewline"};
-    api->RegisterObjectMethodN(api, obj.value.objVal, "readLines", FsFileReadlines, 1, names);
+    api->RegisterObjectMethod(api, obj.value.objVal, "readLines", FsFileReadlines, 1, names);
   }
-  api->RegisterObjectMethodN(api, obj.value.objVal, "flush", FsFileFlush, 0, nullptr);
+  api->RegisterObjectMethod(api, obj.value.objVal, "flush", FsFileFlush, 0, nullptr);
   // truncate: (size: int = void) -> void -- variadic
   {
     static const char *names[] = {"size"};
-    api->RegisterObjectMethodN(api, obj.value.objVal, "truncate", FsFileTruncate, 1, names);
+    api->RegisterObjectMethod(api, obj.value.objVal, "truncate", FsFileTruncate, 1, names);
   }
-  api->RegisterObjectMethodN(api, obj.value.objVal, "fileno", FsFileFileno, 0, nullptr);
+  api->RegisterObjectMethod(api, obj.value.objVal, "fileno", FsFileFileno, 0, nullptr);
   // iter: () -> iterator -- lazy line iterator (file object).
-  api->RegisterObjectMethodN(api, obj.value.objVal, "iter", FsFileIter, 0, nullptr);
-  api->RegisterObjectMethodN(api, obj.value.objVal, "__finalize", FsFileFinalize, 0, nullptr);
+  api->RegisterObjectMethod(api, obj.value.objVal, "iter", FsFileIter, 0, nullptr);
+  api->RegisterObjectMethod(api, obj.value.objVal, "__finalize", FsFileFinalize, 0, nullptr);
 
   return obj;
 }
@@ -962,24 +965,24 @@ LangSlot FsFileReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
   FsContext *ctx = GetFileCtx(api);
   if (ctx == nullptr || !ctx->isOpen) {
     api->ThrowTypedError(api, "OSError", "file.readBytes: file is not open");
-    return api->MakeBytes(api, "", 0);
+    return api->MakeBytes("", 0);
   }
 
   if (argc >= 1 && args[0].type != LANG_SLOT_VOID && args[0].type != LANG_SLOT_INT) {
     // size must be an int when provided.
     api->ThrowTypedError(api, "TypeError", "file.readBytes: size must be an int");
-    return api->MakeBytes(api, "", 0);
+    return api->MakeBytes("", 0);
   }
   if (argc >= 1 && args[0].type == LANG_SLOT_INT) {
     int64_t count = args[0].value.intVal;
     if (count <= 0) {
       api->ThrowTypedError(api, "ValueError", "file.readBytes: size must be positive");
-      return api->MakeBytes(api, "", 0);
+      return api->MakeBytes("", 0);
     }
     char *buf = (char *)malloc(static_cast<size_t>(count));
     if (buf == nullptr) {
       api->ThrowTypedError(api, "OSError", "file.readBytes: out of memory");
-      return api->MakeBytes(api, "", 0);
+      return api->MakeBytes("", 0);
     }
     // A blocking handle (FIFO/pipe/tty) makes fread wait for data - hold a
     // native wait point across the syscall; errors are classified after End.
@@ -990,9 +993,9 @@ LangSlot FsFileReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
       clearerr(ctx->fileHandle);
       free(buf);
       api->ThrowTypedError(api, "OSError", "file.readBytes: read failed");
-      return api->MakeBytes(api, "", 0);
+      return api->MakeBytes("", 0);
     }
-    LangSlot result = api->MakeBytes(api, buf, nRead);
+    LangSlot result = api->MakeBytes(buf, nRead);
     free(buf);
     return result;
   }
@@ -1006,27 +1009,27 @@ LangSlot FsFileReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
     char *buf = ReadWholeStreamUntilEof(ctx->fileHandle, &nRead);
     if (buf == nullptr) {
       api->ThrowTypedError(api, "OSError", "file.readBytes: read failed");
-      return api->MakeBytes(api, "", 0);
+      return api->MakeBytes("", 0);
     }
-    LangSlot result = api->MakeBytes(api, buf, nRead);
+    LangSlot result = api->MakeBytes(buf, nRead);
     free(buf);
     return result;
   }
   if (fseek(ctx->fileHandle, 0, SEEK_END) != 0) {
     api->ThrowTypedError(api, "OSError", "file.readBytes: seek failed");
-    return api->MakeBytes(api, "", 0);
+    return api->MakeBytes("", 0);
   }
   long long endPos = PlatformFileSize(ctx->fileHandle);
   long long remaining = endPos - curPos;
   if (remaining <= 0) {
     PlatformSeek(ctx->fileHandle, curPos, SEEK_SET);
-    return api->MakeBytes(api, "", 0);
+    return api->MakeBytes("", 0);
   }
   PlatformSeek(ctx->fileHandle, curPos, SEEK_SET);
   char *buf = (char *)malloc(static_cast<size_t>(remaining));
   if (buf == nullptr) {
     api->ThrowTypedError(api, "OSError", "file.readBytes: out of memory");
-    return api->MakeBytes(api, "", 0);
+    return api->MakeBytes("", 0);
   }
   api->BeginNativeWait(api);
   size_t nRead = fread(buf, 1, static_cast<size_t>(remaining), ctx->fileHandle);
@@ -1035,9 +1038,9 @@ LangSlot FsFileReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
     clearerr(ctx->fileHandle);
     free(buf);
     api->ThrowTypedError(api, "OSError", "file.readBytes: read failed");
-    return api->MakeBytes(api, "", 0);
+    return api->MakeBytes("", 0);
   }
-  LangSlot result = api->MakeBytes(api, buf, nRead);
+  LangSlot result = api->MakeBytes(buf, nRead);
   free(buf);
   return result;
 }
@@ -1047,7 +1050,7 @@ LangSlot FsFileRead(LangModuleApi *api, LangSlot *args, int argc) {
   FsContext *ctx = GetFileCtx(api);
   if (ctx == nullptr || !ctx->isOpen) {
     api->ThrowTypedError(api, "OSError", "file.read: file is not open");
-    return api->MakeString("");
+    return api->MakeString("", 0);
   }
 
   bool binary = IsBinaryMode(ctx->mode);
@@ -1055,17 +1058,17 @@ LangSlot FsFileRead(LangModuleApi *api, LangSlot *args, int argc) {
   // Helper to validate UTF-8 and return string, or bytes in binary mode
   auto makeResult = [&](char *buf, size_t nRead) -> LangSlot {
     if (binary) {
-      LangSlot result = api->MakeBytes(api, buf, nRead);
+      LangSlot result = api->MakeBytes(buf, nRead);
       free(buf);
       return result;
     }
     // Text mode: validate UTF-8
     if (!lang::common::IsValidUtf8(buf, nRead)) {
       ThrowUtf8ValueErrorCleanup(api, "file.read", buf, nRead, [buf]() { free(buf); });
-      return api->MakeString("");
+      return api->MakeString("", 0);
     }
     buf[nRead] = '\0';
-    LangSlot result = api->MakeString(buf);
+    LangSlot result = MkStr(api, buf);
     free(buf);
     return result;
   };
@@ -1073,18 +1076,18 @@ LangSlot FsFileRead(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc >= 1 && args[0].type != LANG_SLOT_VOID && args[0].type != LANG_SLOT_INT) {
     // size must be an int when provided.
     api->ThrowTypedError(api, "TypeError", "file.read: size must be an int");
-    return api->MakeString("");
+    return api->MakeString("", 0);
   }
   if (argc >= 1 && args[0].type == LANG_SLOT_INT) {
     int64_t count = args[0].value.intVal;
     if (count <= 0) {
       api->ThrowTypedError(api, "ValueError", "file.read: size must be positive");
-      return api->MakeString("");
+      return api->MakeString("", 0);
     }
     char *buf = (char *)malloc(static_cast<size_t>(count) + 1);
     if (buf == nullptr) {
       api->ThrowTypedError(api, "OSError", "file.read: out of memory");
-      return api->MakeString("");
+      return api->MakeString("", 0);
     }
     api->BeginNativeWait(api);
     size_t nRead = fread(buf, 1, static_cast<size_t>(count), ctx->fileHandle);
@@ -1093,7 +1096,7 @@ LangSlot FsFileRead(LangModuleApi *api, LangSlot *args, int argc) {
       clearerr(ctx->fileHandle);
       free(buf);
       api->ThrowTypedError(api, "OSError", "file.read: read failed");
-      return api->MakeString("");
+      return api->MakeString("", 0);
     }
     return makeResult(buf, nRead);
   }
@@ -1106,7 +1109,7 @@ LangSlot FsFileRead(LangModuleApi *api, LangSlot *args, int argc) {
     char *buf = ReadWholeStreamUntilEof(ctx->fileHandle, &nRead);
     if (buf == nullptr) {
       api->ThrowTypedError(api, "OSError", "file.read: read failed");
-      return api->MakeString("");
+      return api->MakeString("", 0);
     }
     char *content = StripUtf8BomView(buf, &nRead);
     LangSlot result = makeResult(content, nRead);
@@ -1115,19 +1118,19 @@ LangSlot FsFileRead(LangModuleApi *api, LangSlot *args, int argc) {
   }
   if (fseek(ctx->fileHandle, 0, SEEK_END) != 0) {
     api->ThrowTypedError(api, "OSError", "file.read: seek failed");
-    return api->MakeString("");
+    return api->MakeString("", 0);
   }
   long long endPos = PlatformFileSize(ctx->fileHandle);
   long long remaining = endPos - curPos;
   if (remaining <= 0) {
     PlatformSeek(ctx->fileHandle, curPos, SEEK_SET);
-    return binary ? api->MakeBytes(api, "", 0) : api->MakeString("");
+    return binary ? api->MakeBytes("", 0) : api->MakeString("", 0);
   }
   PlatformSeek(ctx->fileHandle, curPos, SEEK_SET);
   char *buf = (char *)malloc(static_cast<size_t>(remaining) + 1);
   if (buf == nullptr) {
     api->ThrowTypedError(api, "OSError", "file.read: out of memory");
-    return api->MakeString("");
+    return api->MakeString("", 0);
   }
   api->BeginNativeWait(api);
   size_t nRead = fread(buf, 1, static_cast<size_t>(remaining), ctx->fileHandle);
@@ -1136,7 +1139,7 @@ LangSlot FsFileRead(LangModuleApi *api, LangSlot *args, int argc) {
     clearerr(ctx->fileHandle);
     free(buf);
     api->ThrowTypedError(api, "OSError", "file.read: read failed");
-    return api->MakeString("");
+    return api->MakeString("", 0);
   }
   return makeResult(buf, nRead);
 }
@@ -1344,7 +1347,7 @@ LangSlot FsFileReadline(LangModuleApi *api, LangSlot *args, int argc) {
     }
   }
 
-  return api->MakeString(line.c_str());
+  return api->MakeString(line.data(), line.size());
 }
 
 LangSlot FsFileReadlines(LangModuleApi *api, LangSlot *args, int argc) {
@@ -1388,7 +1391,7 @@ LangSlot FsFileReadlines(LangModuleApi *api, LangSlot *args, int argc) {
           api->ThrowTypedError(api, "ValueError", "file.readLines: line contains invalid UTF-8 bytes");
           return api->MakeList(api);
         }
-        api->ListAppend(api, &list, api->MakeString(line.c_str()));
+        api->ListAppend(api, &list, api->MakeString(line.data(), line.size()));
       }
       break;
     }
@@ -1410,7 +1413,7 @@ LangSlot FsFileReadlines(LangModuleApi *api, LangSlot *args, int argc) {
         api->ThrowTypedError(api, "ValueError", "file.readLines: line contains invalid UTF-8 bytes");
         return api->MakeList(api);
       }
-      api->ListAppend(api, &list, api->MakeString(line.c_str()));
+      api->ListAppend(api, &list, api->MakeString(line.data(), line.size()));
       line.clear();
     }
   }
@@ -1427,7 +1430,7 @@ LangSlot FsReadFile(LangModuleApi *api, LangSlot *args, int argc) {
     FsAsyncContext *ctx = (FsAsyncContext *)api->resumeContext;
     if (ctx->errorMsg != nullptr) {
       RethrowAsyncError(api, ctx);  // frees ctx, then throws
-      return api->MakeString("");
+      return api->MakeString("", 0);
     }
     LangSlot result;
     if (ctx->content != nullptr) {
@@ -1435,11 +1438,11 @@ LangSlot FsReadFile(LangModuleApi *api, LangSlot *args, int argc) {
       char *content = StripUtf8BomView(ctx->content, &contentLen);
       if (!lang::common::IsValidUtf8(content, contentLen)) {
         ThrowUtf8ValueErrorCleanup(api, "readFile", content, contentLen, [ctx]() { FsAsyncContextFree(ctx); });
-        return api->MakeString("");
+        return api->MakeString("", 0);
       }
-      result = api->MakeString(content);
+      result = MkStr(api, content);
     } else {
-      result = api->MakeString("");
+      result = api->MakeString("", 0);
     }
     FsAsyncContextFree(ctx);
     return result;
@@ -1447,7 +1450,7 @@ LangSlot FsReadFile(LangModuleApi *api, LangSlot *args, int argc) {
 
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "readFile requires a string path");
-    return api->MakeString("");
+    return api->MakeString("", 0);
   }
 
   std::string resolvedPath = ResolvePath(args[0].value.strVal);
@@ -1460,7 +1463,7 @@ LangSlot FsReadFile(LangModuleApi *api, LangSlot *args, int argc) {
       struct stat st;
       if (PlatformStat(resolvedPath.c_str(), &st) == 0 && S_ISDIR(st.st_mode)) {
         ThrowFsError(api, "IsADirectoryError", "readFile: path is a directory", origPath);
-        return api->MakeString("");
+        return api->MakeString("", 0);
       }
     }
     FILE *fp = PlatformFopen(resolvedPath.c_str(), "rb");
@@ -1474,7 +1477,7 @@ LangSlot FsReadFile(LangModuleApi *api, LangSlot *args, int argc) {
       } else {
         ThrowFsErrnoError(api, "OSError", "readFile: cannot open file", origPath, errno);
       }
-      return api->MakeString("");
+      return api->MakeString("", 0);
     }
     if (!StreamIsRegularFile(fp)) {
       // Non-seekable stream (FIFO, pipe): read until EOF instead of probing
@@ -1484,40 +1487,40 @@ LangSlot FsReadFile(LangModuleApi *api, LangSlot *args, int argc) {
       fclose(fp);
       if (buf == nullptr) {
         ThrowFsErrnoError(api, "OSError", "readFile: read failed", origPath, errno);
-        return api->MakeString("");
+        return api->MakeString("", 0);
       }
       // BOM strip before validation so .position offsets match the returned
       // string; buf itself stays the free() base.
       char *content = StripUtf8BomView(buf, &nRead);
       if (!lang::common::IsValidUtf8(content, nRead)) {
         ThrowUtf8ValueErrorCleanup(api, "readFile", content, nRead, [buf]() { free(buf); });
-        return api->MakeString("");
+        return api->MakeString("", 0);
       }
-      LangSlot result = api->MakeString(content);
+      LangSlot result = MkStr(api, content);
       free(buf);
       return result;
     }
     if (fseek(fp, 0, SEEK_END) != 0) {
       fclose(fp);
       ThrowFsErrnoError(api, "OSError", "readFile: seek failed", origPath, errno);
-      return api->MakeString("");
+      return api->MakeString("", 0);
     }
     long long fileSize = PlatformFileSize(fp);
     if (fileSize < 0) {
       fclose(fp);
       ThrowFsErrnoError(api, "OSError", "readFile: cannot determine file size", origPath, errno);
-      return api->MakeString("");
+      return api->MakeString("", 0);
     }
     if (fileSize == 0) {
       fclose(fp);
-      return api->MakeString("");
+      return api->MakeString("", 0);
     }
     fseek(fp, 0, SEEK_SET);
     char *buf = (char *)malloc(static_cast<size_t>(fileSize) + 1);
     if (buf == nullptr) {
       fclose(fp);
       ThrowFsErrnoError(api, "OSError", "readFile: out of memory", origPath, ENOMEM);
-      return api->MakeString("");
+      return api->MakeString("", 0);
     }
     size_t nRead = fread(buf, 1, static_cast<size_t>(fileSize), fp);
     buf[nRead] = '\0';
@@ -1527,9 +1530,9 @@ LangSlot FsReadFile(LangModuleApi *api, LangSlot *args, int argc) {
     char *content = StripUtf8BomView(buf, &nRead);
     if (!lang::common::IsValidUtf8(content, nRead)) {
       ThrowUtf8ValueErrorCleanup(api, "readFile", content, nRead, [buf]() { free(buf); });
-      return api->MakeString("");
+      return api->MakeString("", 0);
     }
-    LangSlot result = api->MakeString(content);
+    LangSlot result = MkStr(api, content);
     free(buf);
     return result;
   }
@@ -1611,7 +1614,7 @@ LangSlot FsReadFile(LangModuleApi *api, LangSlot *args, int argc) {
   });
 
   api->CoroBlockWithCleanup(api, actx, FsCoroContextCleanup);
-  return api->MakeString("");
+  return api->MakeString("", 0);
 }
 
 LangSlot FsReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
@@ -1624,13 +1627,13 @@ LangSlot FsReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
     FsAsyncContext *ctx = (FsAsyncContext *)api->resumeContext;
     if (ctx->errorMsg != nullptr) {
       RethrowAsyncError(api, ctx);  // frees ctx, then throws
-      return api->MakeBytes(api, "", 0);
+      return api->MakeBytes("", 0);
     }
     LangSlot result;
     if (ctx->content != nullptr) {
-      result = api->MakeBytes(api, ctx->content, static_cast<size_t>(ctx->contentLen));
+      result = api->MakeBytes(ctx->content, static_cast<size_t>(ctx->contentLen));
     } else {
-      result = api->MakeBytes(api, "", 0);
+      result = api->MakeBytes("", 0);
     }
     FsAsyncContextFree(ctx);
     return result;
@@ -1638,7 +1641,7 @@ LangSlot FsReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
 
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "readBytes requires a string path");
-    return api->MakeBytes(api, "", 0);
+    return api->MakeBytes("", 0);
   }
 
   std::string resolvedPath = ResolvePath(args[0].value.strVal);
@@ -1651,7 +1654,7 @@ LangSlot FsReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
     struct stat st;
     if (PlatformStat(resolvedPath.c_str(), &st) == 0 && S_ISDIR(st.st_mode)) {
       ThrowFsErrnoError(api, "IsADirectoryError", "readBytes: path is a directory", args[0].value.strVal, EISDIR);
-      return api->MakeBytes(api, "", 0);
+      return api->MakeBytes("", 0);
     }
     FILE *fp = PlatformFopen(resolvedPath.c_str(), "rb");
     if (fp == nullptr) {
@@ -1670,7 +1673,7 @@ LangSlot FsReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
         msg = "readBytes: path is a directory";
       }
       ThrowFsErrnoError(api, typeName, msg, origPath, err);
-      return api->MakeBytes(api, "", 0);
+      return api->MakeBytes("", 0);
     }
     if (!StreamIsRegularFile(fp)) {
       // Non-seekable stream (FIFO, pipe): read until EOF instead of probing
@@ -1681,32 +1684,32 @@ LangSlot FsReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
       fclose(fp);
       if (buf == nullptr) {
         ThrowFsErrnoError(api, "OSError", "readBytes: read failed", args[0].value.strVal, errno);
-        return api->MakeBytes(api, "", 0);
+        return api->MakeBytes("", 0);
       }
-      LangSlot result = api->MakeBytes(api, buf, nRead);
+      LangSlot result = api->MakeBytes(buf, nRead);
       free(buf);
       return result;
     }
     if (fseek(fp, 0, SEEK_END) != 0) {
       fclose(fp);
       ThrowFsErrnoError(api, "OSError", "readBytes: seek failed", args[0].value.strVal, errno);
-      return api->MakeBytes(api, "", 0);
+      return api->MakeBytes("", 0);
     }
     long long fileSize = PlatformFileSize(fp);
     if (fileSize <= 0) {
       fclose(fp);
-      return api->MakeBytes(api, "", 0);
+      return api->MakeBytes("", 0);
     }
     fseek(fp, 0, SEEK_SET);
     char *buf = (char *)malloc(static_cast<size_t>(fileSize));
     if (buf == nullptr) {
       fclose(fp);
       api->ThrowTypedError(api, "OSError", "readBytes: out of memory");
-      return api->MakeBytes(api, "", 0);
+      return api->MakeBytes("", 0);
     }
     size_t nRead = fread(buf, 1, static_cast<size_t>(fileSize), fp);
     fclose(fp);
-    LangSlot result = api->MakeBytes(api, buf, nRead);
+    LangSlot result = api->MakeBytes(buf, nRead);
     free(buf);
     return result;
   }
@@ -1790,7 +1793,7 @@ LangSlot FsReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
   });
 
   api->CoroBlockWithCleanup(api, actx, FsCoroContextCleanup);
-  return api->MakeBytes(api, "", 0);
+  return api->MakeBytes("", 0);
 }
 
 LangSlot FsWriteFile(LangModuleApi *api, LangSlot *args, int argc) {
@@ -2724,7 +2727,7 @@ LangSlot FsListdir(LangModuleApi *api, LangSlot *args, int argc) {
       std::string name(static_cast<size_t>(bufLen) - 1, '\0');
       int len = WideCharToMultiByte(CP_UTF8, 0, findData.cFileName, -1, &name[0], bufLen, nullptr, nullptr);
       if (len > 0) {
-        api->ListAppend(api, &list, api->MakeString(name.c_str()));
+        api->ListAppend(api, &list, api->MakeString(name.data(), name.size()));
       }
     }
   } while (FindNextFileW(hFind, &findData));
@@ -2758,7 +2761,7 @@ LangSlot FsListdir(LangModuleApi *api, LangSlot *args, int argc) {
     if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) {
       continue;
     }
-    api->ListAppend(api, &list, api->MakeString(entry->d_name));
+    api->ListAppend(api, &list, MkStr(api, entry->d_name));
   }
   // readdir returning nullptr with errno != 0 signals an I/O error, not EOF  --
   // fail loudly instead of silently returning a partial listing.
@@ -2877,7 +2880,7 @@ LangSlot FsRealpath(LangModuleApi *api, LangSlot *args, int argc) {
   if (result.empty()) {
     result = input;
   }
-  return api->MakeString(result.c_str());
+  return api->MakeString(result.data(), result.size());
 }
 
 // ========== New function implementations ==========
@@ -3385,17 +3388,17 @@ LangSlot FsStat(LangModuleApi *api, LangSlot *args, int argc) {
   atime = UnixSecondsOf(atimeSec, atimeNsec);
 #endif
   LangSlot result = api->MakeDict(api);
-  api->DictPut(api, &result, api->MakeString("size"),
+  api->DictPut(api, &result, MkStr(api, "size"),
                api->MakeInt(S_ISDIR(st.st_mode) ? -1 : static_cast<long>(st.st_size)));
-  api->DictPut(api, &result, api->MakeString("isDir"), api->MakeBool(S_ISDIR(st.st_mode) ? 1 : 0));
-  api->DictPut(api, &result, api->MakeString("isFile"), api->MakeBool(S_ISREG(st.st_mode) ? 1 : 0));
-  api->DictPut(api, &result, api->MakeString("isLink"), api->MakeBool(isLink ? 1 : 0));
-  api->DictPut(api, &result, api->MakeString("hidden"), api->MakeBool(fileInfo.hidden ? 1 : 0));
-  api->DictPut(api, &result, api->MakeString("system"), api->MakeBool(fileInfo.system ? 1 : 0));
-  api->DictPut(api, &result, api->MakeString("mode"), api->MakeInt(static_cast<long>(st.st_mode)));
-  api->DictPut(api, &result, api->MakeString("mtime"), api->MakeFloat(mtime));
-  api->DictPut(api, &result, api->MakeString("ctime"), api->MakeFloat(ctime));
-  api->DictPut(api, &result, api->MakeString("atime"), api->MakeFloat(atime));
+  api->DictPut(api, &result, MkStr(api, "isDir"), api->MakeBool(S_ISDIR(st.st_mode) ? 1 : 0));
+  api->DictPut(api, &result, MkStr(api, "isFile"), api->MakeBool(S_ISREG(st.st_mode) ? 1 : 0));
+  api->DictPut(api, &result, MkStr(api, "isLink"), api->MakeBool(isLink ? 1 : 0));
+  api->DictPut(api, &result, MkStr(api, "hidden"), api->MakeBool(fileInfo.hidden ? 1 : 0));
+  api->DictPut(api, &result, MkStr(api, "system"), api->MakeBool(fileInfo.system ? 1 : 0));
+  api->DictPut(api, &result, MkStr(api, "mode"), api->MakeInt(static_cast<long>(st.st_mode)));
+  api->DictPut(api, &result, MkStr(api, "mtime"), api->MakeFloat(mtime));
+  api->DictPut(api, &result, MkStr(api, "ctime"), api->MakeFloat(ctime));
+  api->DictPut(api, &result, MkStr(api, "atime"), api->MakeFloat(atime));
   return result;
 }
 
@@ -3580,14 +3583,14 @@ LangSlot FsScanDir(LangModuleApi *api, LangSlot *args, int argc) {
     const std::filesystem::directory_entry &entry = *it;
     LangSlot item = api->MakeDict(api);
     std::string name = PathToU8(entry.path().filename());
-    api->DictPut(api, &item, api->MakeString("name"), api->MakeString(name.c_str()));
-    api->DictPut(api, &item, api->MakeString("isDir"), api->MakeBool(entry.is_directory(ec) ? 1 : 0));
-    api->DictPut(api, &item, api->MakeString("isFile"), api->MakeBool(entry.is_regular_file(ec) ? 1 : 0));
-    api->DictPut(api, &item, api->MakeString("isLink"), api->MakeBool(entry.is_symlink(ec) ? 1 : 0));
+    api->DictPut(api, &item, MkStr(api, "name"), api->MakeString(name.data(), name.size()));
+    api->DictPut(api, &item, MkStr(api, "isDir"), api->MakeBool(entry.is_directory(ec) ? 1 : 0));
+    api->DictPut(api, &item, MkStr(api, "isFile"), api->MakeBool(entry.is_regular_file(ec) ? 1 : 0));
+    api->DictPut(api, &item, MkStr(api, "isLink"), api->MakeBool(entry.is_symlink(ec) ? 1 : 0));
     // Per-entry hidden attribute (Windows: GetFileAttributesW; POSIX: false,
     // mirroring fs.stat so downstreams do not need per-entry stat calls).
     PlatformFileInfo entryInfo = PlatformFileInfoOf(PathToU8(entry.path()).c_str());
-    api->DictPut(api, &item, api->MakeString("hidden"), api->MakeBool(entryInfo.hidden ? 1 : 0));
+    api->DictPut(api, &item, MkStr(api, "hidden"), api->MakeBool(entryInfo.hidden ? 1 : 0));
     auto fsize = entry.file_size(ec);
     // directories report size -1.
     long sizeVal;
@@ -3596,7 +3599,7 @@ LangSlot FsScanDir(LangModuleApi *api, LangSlot *args, int argc) {
     } else {
       sizeVal = fsize != static_cast<uintmax_t>(-1) ? static_cast<long>(fsize) : -1;
     }
-    api->DictPut(api, &item, api->MakeString("size"), api->MakeInt(sizeVal));
+    api->DictPut(api, &item, MkStr(api, "size"), api->MakeInt(sizeVal));
     api->ListAppend(api, &result, item);
     ec.clear();
     it.increment(ec);
@@ -3647,9 +3650,9 @@ static void FsWalkBuildEntry(LangModuleApi *api, LangSlot *out, const std::files
   for (auto &child : std::filesystem::directory_iterator(dir, childEc)) {
     std::string childName = PathToU8(child.path().filename());
     if (child.is_directory(childEc)) {
-      api->ListAppend(api, &dirs, api->MakeString(childName.c_str()));
+      api->ListAppend(api, &dirs, api->MakeString(childName.data(), childName.size()));
     } else {
-      api->ListAppend(api, &files, api->MakeString(childName.c_str()));
+      api->ListAppend(api, &files, api->MakeString(childName.data(), childName.size()));
     }
   }
 
@@ -3659,7 +3662,7 @@ static void FsWalkBuildEntry(LangModuleApi *api, LangSlot *out, const std::files
 #ifdef _WIN32
   std::replace(dirStr.begin(), dirStr.end(), '\\', '/');
 #endif
-  api->ListAppend(api, &item, api->MakeString(dirStr.c_str()));
+  api->ListAppend(api, &item, api->MakeString(dirStr.data(), dirStr.size()));
   api->ListAppend(api, &item, dirs);
   api->ListAppend(api, &item, files);
   // dirs/files are now owned by item's element list.
@@ -3897,7 +3900,7 @@ static bool FsFileIterNext(void *userCtx, LangSlot *out) {
   if (c->pos >= c->lines.size()) {
     return false;
   }
-  *out = c->api->MakeString(c->lines[c->pos].c_str());
+  *out = MkStr(c->api, c->lines[c->pos].c_str());
   ++c->pos;
   return true;
 }

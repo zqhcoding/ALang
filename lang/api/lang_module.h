@@ -74,13 +74,14 @@ typedef struct {
     void *objVal;
   } value;
   // Byte length of a LANG_SLOT_STRING payload that may contain embedded
-  // NULs (ALang strings are length-carried). The VM records
-  // the true byte length when staging native-call arguments and in
-  // MakeString (strlen there: the input is C-string bounded). A zero length
-  // with a non-NULL strVal means NUL-terminated text - consumers fall back
-  // to strlen (same convention as the compiler's Constant::strLen). Read it
-  // with LangSlotStrLen below; authoritative only on VM-staged argument
-  // slots (modules hand-building LANG_SLOT_STRING slots cannot set it).
+  // NULs (ALang strings are length-carried). The VM records the true byte
+  // length when staging native-call arguments, and MakeString records the
+  // len it is given. A zero length with a non-NULL strVal means
+  // NUL-terminated text - consumers fall back to strlen (same convention as
+  // the compiler's Constant::strLen). Read it with LangSlotStrLen below;
+  // authoritative only on slots produced by the VM (staged argument slots
+  // and MakeString results - modules hand-building LANG_SLOT_STRING slots
+  // keep strLen at 0 and the strlen fallback applies).
   size_t strLen;
 } LangSlot;
 
@@ -126,6 +127,10 @@ typedef LangSlot (*LangNativeFunc)(struct LangModuleApi *api, LangSlot *args, in
 // governance. The struct is grouped by topic; downstream native-module
 // builds vendor this header byte-identical and rebuild against it, so the
 // member layout is agreed by the copied header, not by the version macro.
+// Parameter convention: slots whose VM-side implementation needs VM or heap
+// access take the api pointer as their first parameter; pure value packing
+// (MakeInt/MakeFloat/MakeBool/MakeString/MakeVoid/MakeBytes/MakePtr), the
+// default event-loop transport entries, and the thread-id queries do not.
 typedef struct LangModuleApi LangModuleApi;
 
 struct LangModuleApi {
@@ -156,15 +161,15 @@ struct LangModuleApi {
   // keyword calls, absent optional parameters are delivered as MakeVoid()
   // slots so the native can detect them by type/argc. Throws a RuntimeError
   // when name is null/empty or already registered (no silent overwrite).
-  void (*RegisterFunctionN)(LangModuleApi *api, const char *name, LangNativeFunc func, int argCount,
-                            const char *const *argNames);
+  void (*RegisterFunction)(LangModuleApi *api, const char *name, LangNativeFunc func, int argCount,
+                           const char *const *argNames);
 
   // Register a native function as a method on an arbitrary object, WITH
-  // parameter names. Similar to RegisterFunctionN but for any object, not
+  // parameter names. Similar to RegisterFunction but for any object, not
   // just the module namespace. When called as obj.method(args...),
-  // api->namespaceObj is set to obj. argNames follows RegisterFunctionN.
-  void (*RegisterObjectMethodN)(LangModuleApi *api, void *obj, const char *name, LangNativeFunc func, int argCount,
-                                const char *const *argNames);
+  // api->namespaceObj is set to obj. argNames follows RegisterFunction.
+  void (*RegisterObjectMethod)(LangModuleApi *api, void *obj, const char *name, LangNativeFunc func, int argCount,
+                               const char *const *argNames);
 
   // === Value construction ===
 
@@ -172,12 +177,17 @@ struct LangModuleApi {
   LangSlot (*MakeInt)(int64_t val);
   LangSlot (*MakeFloat)(double val);
   LangSlot (*MakeBool)(int val);
-  LangSlot (*MakeString)(const char *str);
+  // Create a length-carried string slot from an explicit (data, len) pair.
+  // data is copied and may contain embedded NULs; len is the byte length
+  // (0 for an empty string) and is recorded in the slot's strLen, so a
+  // MakeString result carries its true length instead of a strlen guess.
+  // NUL-terminated literals and buffers pass strlen(data) as len.
+  LangSlot (*MakeString)(const char *data, size_t len);
   LangSlot (*MakeVoid)(void);
 
   // Create a bytes slot from raw data (may contain embedded NULs).
   // data is copied into a LangBytesBuffer; the VM frees it when converting.
-  LangSlot (*MakeBytes)(LangModuleApi *api, const char *data, size_t len);
+  LangSlot (*MakeBytes)(const char *data, size_t len);
 
   // Create a plain object (no array/dict/set data).
   // The returned object has an empty attrs map. Use SetAttr to add attributes.
@@ -250,8 +260,8 @@ struct LangModuleApi {
   // cleanup then applies, and the context stays alive until then). The
   // entry is consumed either way - it is never reinterpreted as a resume
   // context by a later native call.
-  int (*CoroBlockWithCleanup2)(LangModuleApi *api, void *ioContext, void (*cleanup)(void *ctx),
-                               void (*abandon)(void *ctx));
+  int (*CoroBlockWithAbandon)(LangModuleApi *api, void *ioContext, void (*cleanup)(void *ctx),
+                              void (*abandon)(void *ctx));
 
   // Unblock(Resume) a coroutine from I/O-waiting state.
   // Called inside an event-loop callback when an I/O event completes.
@@ -395,10 +405,6 @@ struct LangModuleApi {
 
   // === Error reporting ===
 
-  // Report an error from a native function.
-  // Throws a catchable RuntimeError with the current source location.
-  void (*ThrowError)(LangModuleApi *api, const char *msg);
-
   // Report a typed error from a native function.
   // Throws a catchable exception with className set to typeName (e.g.
   // "FileNotFoundError", "DnsError"), carrying the current source location.
@@ -418,7 +424,8 @@ struct LangModuleApi {
   // discarded); the VM raises the equivalent typed exception at the call
   // boundary, inside its own frames - usable from pure C modules or modules
   // built with a toolchain whose exception ABI differs from the VM's.
-  // typeName may be nullptr (plain RuntimeError shape, same as ThrowError).
+  // typeName may be nullptr (plain RuntimeError shape - the
+  // ThrowTypedError("RuntimeError", msg) equivalent).
   // The strings are read once at the call boundary and must stay valid
   // until the native function returns (string literals qualify). The slot
   // is per invocation: reset before every native call, consumed only when
@@ -471,6 +478,12 @@ struct LangModuleApi {
   LangSlot (*GetScriptArgv)(LangModuleApi *api);
   // Get script named opts as a dict (--key value / --key=value pairs)
   LangSlot (*GetScriptOpts)(LangModuleApi *api);
+
+  // Return the canonical entry directory of the running script as a fresh
+  // string slot (the primary module search root, kept in sync with the
+  // import resolver's search order); an empty string when unavailable.
+  // sys.path() reports it as its first entry.
+  LangSlot (*GetEntryDirectory)(LangModuleApi *api);
 
   // Return a list of loaded module names (for sys.modules()).
   LangSlot (*GetLoadedModules)(LangModuleApi *api);
@@ -556,17 +569,11 @@ struct LangModuleApi {
   // the side effect so quota limits cover internally-computed writes too
   // (file-handle writes, copies). Unknown kinds return 0.
   int64_t (*GetQuota)(LangModuleApi *api, const char *kind);
-
-  // Return the canonical entry directory of the running script as a fresh
-  // string slot (the primary module search root, kept in sync with the
-  // import resolver's search order); an empty string when unavailable.
-  // sys.path() reports it as its first entry.
-  LangSlot (*GetEntryDirectory)(LangModuleApi *api);
 };
 
 // ---------- Module entry point ----------
 // Each .so must export this symbol. Called once on dlopen.
-// The module should call api->RegisterFunctionN() for each function it provides.
+// The module should call api->RegisterFunction() for each function it provides.
 // Return 0 on success, non-zero on failure.
 AL_API int LangModuleInit(LangModuleApi *api);
 

@@ -8,7 +8,7 @@
 #include <cstdlib>
 #include <cstring>
 
-// Named parameters for HTTP client functions. Registered via RegisterFunctionN
+// Named parameters for HTTP client functions. Registered via RegisterFunction
 // so callers can use keyword arguments (e.g. http.get(url, timeout=20)).
 static const char *const kHttpGetArgNames[] = {"url", "timeout", "connectTimeout", "verify", "caBundle"};
 static const char *const kHttpPostArgNames[] = {"url",     "body",           "headers", "chunkCb",
@@ -71,19 +71,19 @@ AL_API int LangModuleInit(LangModuleApi *api) {
 
   // Sweep unconsumed worker-result marshals AND close live servers at VM
   // shutdown (ReleaseAll). The chained finalizer lives in the adapter.
-  api->RegisterObjectMethodN(api, api->namespaceObj, "__finalize", (LangNativeFunc)HttpModuleFinalize, 0, nullptr);
+  api->RegisterObjectMethod(api, api->namespaceObj, "__finalize", (LangNativeFunc)HttpModuleFinalize, 0, nullptr);
 
-  api->RegisterFunctionN(api, "get", (LangNativeFunc)HttpGet, 5, kHttpGetArgNames);
-  api->RegisterFunctionN(api, "post", (LangNativeFunc)HttpPost, 8, kHttpPostArgNames);
-  api->RegisterFunctionN(api, "put", (LangNativeFunc)HttpPut, 7, kHttpBodyArgNames);
-  api->RegisterFunctionN(api, "delete", (LangNativeFunc)HttpDelete, 6, kHttpNoBodyArgNames);
-  api->RegisterFunctionN(api, "patch", (LangNativeFunc)HttpPatch, 7, kHttpBodyArgNames);
-  api->RegisterFunctionN(api, "head", (LangNativeFunc)HttpHead, 6, kHttpNoBodyArgNames);
-  api->RegisterFunctionN(api, "options", (LangNativeFunc)HttpOptions, 6, kHttpNoBodyArgNames);
-  api->RegisterFunctionN(api, "request", (LangNativeFunc)HttpRequest, 8, kHttpRequestArgNames);
+  api->RegisterFunction(api, "get", (LangNativeFunc)HttpGet, 5, kHttpGetArgNames);
+  api->RegisterFunction(api, "post", (LangNativeFunc)HttpPost, 8, kHttpPostArgNames);
+  api->RegisterFunction(api, "put", (LangNativeFunc)HttpPut, 7, kHttpBodyArgNames);
+  api->RegisterFunction(api, "delete", (LangNativeFunc)HttpDelete, 6, kHttpNoBodyArgNames);
+  api->RegisterFunction(api, "patch", (LangNativeFunc)HttpPatch, 7, kHttpBodyArgNames);
+  api->RegisterFunction(api, "head", (LangNativeFunc)HttpHead, 6, kHttpNoBodyArgNames);
+  api->RegisterFunction(api, "options", (LangNativeFunc)HttpOptions, 6, kHttpNoBodyArgNames);
+  api->RegisterFunction(api, "request", (LangNativeFunc)HttpRequest, 8, kHttpRequestArgNames);
   static const char *const kHttpServerArgNames[] = {"host", "port", "handler", "cert", "key"};
-  api->RegisterFunctionN(api, "server", (LangNativeFunc)HttpServerNew, 5, kHttpServerArgNames);
-  api->RegisterFunctionN(api, "staticFile", (LangNativeFunc)HttpStaticFile, 2, nullptr);
+  api->RegisterFunction(api, "server", (LangNativeFunc)HttpServerNew, 5, kHttpServerArgNames);
+  api->RegisterFunction(api, "staticFile", (LangNativeFunc)HttpStaticFile, 2, nullptr);
 
   hlogi("[HttpModule] init");
   hlogd("[HttpModule] registered 10 functions");

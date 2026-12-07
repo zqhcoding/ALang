@@ -344,7 +344,7 @@ LangSlot OsSpawnWinWait(LangModuleApi *api, LangSlot *args, int argc) {
 static LangSlot SpawnWinDrain(LangModuleApi *api, void *obj, bool decode) {
   HANDLE outRd = SpawnHandle(api, obj, "__stdoutRd");
   if (outRd == nullptr) {
-    return decode ? api->MakeString("") : api->MakeBytes(api, "", 0);
+    return decode ? api->MakeString("", 0) : api->MakeBytes("", 0);
   }
   std::string out;
   char buf[8192];
@@ -375,7 +375,7 @@ static LangSlot SpawnWinDrain(LangModuleApi *api, void *obj, bool decode) {
     out.append(buf, static_cast<size_t>(n));
   }
   if (out.empty()) {
-    return decode ? api->MakeString("") : api->MakeBytes(api, "", 0);
+    return decode ? api->MakeString("", 0) : api->MakeBytes("", 0);
   }
   if (decode) {
     // Lenient decode: protocol framing can split a UTF-8 sequence across
@@ -412,9 +412,9 @@ static LangSlot SpawnWinDrain(LangModuleApi *api, void *obj, bool decode) {
         i += 1;
       }
     }
-    return api->MakeString(clean.c_str());
+    return api->MakeString(clean.data(), clean.size());
   }
-  return api->MakeBytes(api, out.data(), out.size());
+  return api->MakeBytes(out.data(), out.size());
 }
 
 static LangSlot OsSpawnWinRead(LangModuleApi *api, LangSlot *args, int argc) {
@@ -543,16 +543,16 @@ LangSlot OsSpawnWin(LangModuleApi *api, LangSlot *args, int argc) {
   api->SetAttr(api, obj.value.objVal, "__exitCode", api->MakeInt(-1));
   CloseHandle(pi.hThread);
 
-  api->RegisterObjectMethodN(api, obj.value.objVal, "write", OsSpawnWinWrite, 1, nullptr);
-  api->RegisterObjectMethodN(api, obj.value.objVal, "writeBytes", OsSpawnWinWriteBytes, 1, nullptr);
-  api->RegisterObjectMethodN(api, obj.value.objVal, "read", OsSpawnWinRead, 0, nullptr);
-  api->RegisterObjectMethodN(api, obj.value.objVal, "readBytes", OsSpawnWinReadBytes, 0, nullptr);
-  api->RegisterObjectMethodN(api, obj.value.objVal, "closeStdin", OsSpawnWinCloseStdin, 0, nullptr);
-  api->RegisterObjectMethodN(api, obj.value.objVal, "exited", OsSpawnWinExited, 0, nullptr);
-  api->RegisterObjectMethodN(api, obj.value.objVal, "exitCode", OsSpawnWinExitCode, 0, nullptr);
-  api->RegisterObjectMethodN(api, obj.value.objVal, "wait", OsSpawnWinWait, 0, nullptr);
-  api->RegisterObjectMethodN(api, obj.value.objVal, "pid", OsSpawnWinPid, 0, nullptr);
-  api->RegisterObjectMethodN(api, obj.value.objVal, "__finalize", OsSpawnWinFinalize, 0, nullptr);
+  api->RegisterObjectMethod(api, obj.value.objVal, "write", OsSpawnWinWrite, 1, nullptr);
+  api->RegisterObjectMethod(api, obj.value.objVal, "writeBytes", OsSpawnWinWriteBytes, 1, nullptr);
+  api->RegisterObjectMethod(api, obj.value.objVal, "read", OsSpawnWinRead, 0, nullptr);
+  api->RegisterObjectMethod(api, obj.value.objVal, "readBytes", OsSpawnWinReadBytes, 0, nullptr);
+  api->RegisterObjectMethod(api, obj.value.objVal, "closeStdin", OsSpawnWinCloseStdin, 0, nullptr);
+  api->RegisterObjectMethod(api, obj.value.objVal, "exited", OsSpawnWinExited, 0, nullptr);
+  api->RegisterObjectMethod(api, obj.value.objVal, "exitCode", OsSpawnWinExitCode, 0, nullptr);
+  api->RegisterObjectMethod(api, obj.value.objVal, "wait", OsSpawnWinWait, 0, nullptr);
+  api->RegisterObjectMethod(api, obj.value.objVal, "pid", OsSpawnWinPid, 0, nullptr);
+  api->RegisterObjectMethod(api, obj.value.objVal, "__finalize", OsSpawnWinFinalize, 0, nullptr);
   return obj;
 }
 
