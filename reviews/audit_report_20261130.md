@@ -222,6 +222,8 @@
 
 P0–P5 全部完成（P5 六张：#412–#417）。P5 收尾随批处理完成：#414 十二项全闭（守卫 10 张 + SPEC zh/en）；#433 定性为守卫侧燃烧器与 #405 语义变更冲突，运行时零缺陷，四张取消窗口守卫已换燃烧器转绿；tofix 验收 12 张（#306、#324–#333、#343）全部通过并转 resolved；#437/#438 两张守卫语义相悖票按现行规范处置（删除/对齐规范组合）；开放票复核一轮完成（#238/#290 双双转 resolved，#426 收窄为 partial 两项，#418 复探仍复现且 holder 归因 newborn birth pin，#263/#267/#279/#423 记录无变化）。
 
+ABI 整备与 NUL 家族收口（2026-12-07）：`lang_module.h` 长度感知整备以单提交落库（MakeString 改 (data, len)、MakeBytes 去 api、Register 两槽去 N 后缀、CoroBlockWithCleanup2→CoroBlockWithAbandon、ThrowError 删除、GetEntryDirectory 移组；43 文件，committed-tree worktree 构建 + 16 类目四轮聚焦回归含 SPEC/UT/mem_suite 全绿，aui 侧按同哈希头文件同步并全量重编译）。随之闭合三张 P2 延后形态：#405 NUL（pattern/subject 长度传递 PCRE2、编译缓存键含长度、findIter 复制保真）、#408 decode NUL（输出长度承载；VM 侧 ConvertLangSlotToVmSlot 字符串转换改 strLen 权威，否则长度感知输出在边界仍被截断）、#410 item 7 NUL（15 入口 + format 字段 ValueError 拒绝，item 6 Windows 宽路径仍挂实机批次）。SPEC 同步：re 章节新增长度语义段、codec.decode 行改长度承载契约、http .body 行与 pty.write 说明的 NUL 截断描述改为长度承载（http .body 守卫期望同步更新为全载荷视图）。连带发现并修复 PopFrame 失败导入分支释放后读（#440，ASan 视角暴露的 pre-existing 缺陷）与 codec 陈旧断言（chr 孤立代理契约对齐）。AGENTS.md 新增提交消息行宽规则（每行 ≤100 列）并同步 commit-msg hook 强制；5 张历史单行 body 提交经 filter-branch 重写为多行形态（逐提交树哈希全等验证，force-push 由所有者执行）。
+
 其后开放项：#426 partial（intMode 下标记录路径 + LoadAttr recordedClass 校验）；#418（stress 组合 walk 元组 island，holder 已定界 newborn pending list）；#263/#267/#279（Windows 实机批次）；#423（宿主 soak 复测）；P6 覆盖矩阵；三平台全量收尾（远端 Linux/Windows 验证随网络恢复另行安排增量同步）。#430 已定性守卫侧竞态并解决（SPEC §14.5 非原子读改写契约）。#431 已随 P2 批次完成（`ad428b40`）。#432/#434/#435 开发方修复已落树待验收（#435 修复 `ff35bb18`）。
 
 ## 测试覆盖缺口（P6 输入，摘录）
