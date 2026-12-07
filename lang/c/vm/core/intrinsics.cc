@@ -1611,6 +1611,15 @@ Slot VM::IntrRead(size_t argsSize, size_t posCount, size_t kwPairCount, const Sl
         // devices on macOS).
         if (StdinReadsSync()) {
           std::string str = ReadInputLine();
+          // Zero bytes = EOF (void). A real empty line still carries its
+          // newline here, so the raw length separates the two cases; the
+          // stripping below must not run first or both collapse to "" and
+          // read-until-void loops spin forever on a closed stream.
+          if (str.empty()) {
+            E().currentCoro_->inputPromptDone = false;
+            resultSlot = Slot::Void();
+            break;
+          }
           // Strip trailing newline(s) - input() returns the line content
           // without the line terminator.
           while (!str.empty() && (str.back() == '\n' || str.back() == '\r')) {
@@ -1655,6 +1664,16 @@ Slot VM::IntrRead(size_t argsSize, size_t posCount, size_t kwPairCount, const Sl
         // through to the queue consume below.
       }
       std::string str = ReadInputLine();
+      // Zero bytes = EOF (void): the empty-line "" value is a real data line
+      // and still carries its newline here, so the raw length separates the
+      // two cases (same contract as the stdinReadsSync path above).
+      if (str.empty()) {
+        if (E().currentCoro_ != nullptr) {
+          E().currentCoro_->inputPromptDone = false;
+        }
+        resultSlot = Slot::Void();
+        break;
+      }
       // Strip trailing newline(s) - input() returns the line content
       // without the line terminator.
       while (!str.empty() && (str.back() == '\n' || str.back() == '\r')) {
