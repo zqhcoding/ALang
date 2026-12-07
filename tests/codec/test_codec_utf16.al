@@ -30,9 +30,11 @@ dangling = b"\x2a"
 assert(codec.decode(dangling, "utf-16le") == chr(0xFFFD),
        "dangling trailing byte -> FFFD")
 
-# a lone surrogate in the input string encodes as U+FFFD units
-assert(codec.encode(chr(0xD800), "utf-16le").hex() == "fdff",
-       "lone surrogate encodes as FFFD unit")
+# lone surrogates cannot exist in an ALang string (chr rejects them,
+# string literals reject the escape); the replacement char encodes as
+# one utf-16 unit
+assert(codec.encode(chr(0xFFFD), "utf-16le").hex() == "fdff",
+       "replacement char encodes as one utf-16 unit")
 
 # -- 4. round-trip fidelity ----------------------------------------------------------
 sample = "plain 中文 emoji " + chr(0x1F600) + " mixed\n\t"
