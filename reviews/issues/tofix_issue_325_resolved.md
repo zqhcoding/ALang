@@ -1,6 +1,6 @@
 # tofix_issue_325: full 模式 method-finalize 伙伴死引用
 
-- **状态**: tofix（2026-11-27，待审计方验收）
+- **状态**: resolved（2026-12-07 审计方验收：守卫 test_gc_finalize_partner_island.al 直跑 PASS（三模式），mem_suite 全绿）
 - **根因**（`lang/c/vm/gc_full.cc` 原提取块）: method-form finalize 成员在 pin pass
   之前从 `toFree` 提取。伙伴对象即使 rc 仍为正，也会被同一轮的 sweep verdict 判死并在
   `FreeObject` 释放，而提取成员的属性槽仍指向它；drain 执行方法体时读取已释放对象。

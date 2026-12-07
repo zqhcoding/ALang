@@ -1,6 +1,6 @@
 # tofix_issue_333: fs.open 的 mode 能力分类
 
-- **状态**: tofix（2026-11-27，待审计方验收）
+- **状态**: resolved（2026-12-07 审计方验收：守卫 test_capability_fs_open_write.al 直跑 PASS）
 - **根因**: `lang/c/vm/capability.cc` 的 `GateNativeCallStr` 把 `open` 放进读族，
   一律按 `CheckFsPath(path, false)`（`fs.read`）检查。`fs.open` 支持全部 fopen 写模式，
   只持 `fs.read` 授权的门控运行可以打开写句柄，再经 `fh.write` 写入任意可读路径，

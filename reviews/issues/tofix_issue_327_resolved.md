@@ -1,6 +1,6 @@
 # tofix_issue_327: AL_OPTIONS 预算选项自断
 
-- **状态**: tofix（2026-11-27，待审计方验收）
+- **状态**: resolved（2026-12-07 审计方验收：守卫 test_al_options_budget_flags.al 直跑 PASS）
 - **根因**: `kControlOptionNames` 与拒绝文案把 `--max-*`、`--capability-scan` 列为
   可接受，但 `ApplyCapabilityFlag` 没有对应分支。环境变量里出现预算选项时先通过
   白名单，再在绑定点落空，报“only accepts control options”并 exit(1)，宿主注入预算

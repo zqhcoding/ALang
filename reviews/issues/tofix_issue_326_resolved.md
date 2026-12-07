@@ -1,6 +1,6 @@
 # tofix_issue_326: `--permission --no-eval` 组合 fail-open
 
-- **状态**: tofix（2026-11-27，待审计方验收）
+- **状态**: resolved（2026-12-07 审计方验收：守卫 test_permission_no_eval_composition.al 直跑 PASS）
 - **根因**: `lang/cli/main.cc` 的 `BuildPolicyBase` 无条件执行
   `policy.doorsOpen = args.noEval`。`doorsOpen` 在 `capability.cc` 里是「资源门全部
   提前放行」的短路位，第二个标志把显式 `--permission` 的整体默认拒绝翻成放行。

@@ -1,6 +1,6 @@
 # tofix_issue_331: Windows worker 栈下限按真实栈界推导
 
-- **状态**: tofix（2026-11-27，待审计方验收；Windows 实机守卫通过）
+- **状态**: resolved（2026-12-07 审计方验收：Windows 实机守卫通过（票内记录）；GetCurrentThreadStackLimits 实栈界推导在树）
 - **根因**: `RecordNativeStackFloor` 的 Windows 分支按「运行时处处 8MB 栈（main 走
   /STACK，workers 显式）」推导 `bindSp - 7MB` 下限；实际 `SpawnMnWorkers` 的 Windows
   分支是裸 `std::thread`（默认 1MB）。下限比真实栈底低 6MB，`NativeStackFloorBreached`

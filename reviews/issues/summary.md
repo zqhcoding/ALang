@@ -854,7 +854,7 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
 | 303 | cli/capability-scan | 中 | resolved（2026-11-24 开发方验收；两遍制恢复超集承诺） | `--capability-scan` 对动态派发产出空清单（静默欠近似） | 2026-11-20 | tests/cli/test_capability_scan_dynamic_dispatch.al |
 | 304 | vm/异常族 | 低-中 | resolved（2026-11-24 开发方验收；审计方 11-25 复核守卫 rc=0） | 协程上限抛裸 RuntimeError 而非 BudgetExceededError（`.kind` 统一接住面失效） | 2026-11-20 | tests/safety/test_safety_quotas.al |
 | 305 | gc/诊断轮 | 高 | **resolved（2026-11-23 `ef05461c0`，11-25 聚焦轮复绿）** | cycle 模式 safepoint 入口 DiagRound 以陈旧 op + null target 重跑 SIGSEGV（ASan gc 门禁抓获） | 2026-11-20 | tests/gc/test_gc_module_mode_matrix.al |
-| 306 | cache/指纹 | 中 | **tofix（`133458a1b` 落树待验收）** | `.alc` 缓存指纹不含编译器语义版本——行为变更被陈旧缓存掩蔽 | 2026-11-20 | tests/cache/test_alc_compiler_version_fingerprint.al |
+| 306 | cache/指纹 | 中 | **resolved（2026-12-07 审计方验收：守卫直跑 PASS（缓存指纹随编译器语义版本失效））** | `.alc` 缓存指纹不含编译器语义版本——行为变更被陈旧缓存掩蔽 | 2026-11-20 | tests/cache/test_alc_compiler_version_fingerprint.al |
 | — | （#307 为编号空洞：11-20 批跳号无文件无迁移记录，2026-11-25 台账归一注记） | — | — | — | — | — |
 | 308 | pty/Windows | 中 | **resolved（2026-11-25 并入 #319，Windows 实机 write 计数契约通过）** | pty.write(str) Windows 臂返回 `<unknown>`（写入计数契约缺失） | 2026-11-20 | tests/pty/test_pty_write_str_nul.al |
 | 309 | pty/Windows | 中 | **resolved（2026-11-25 并入 #319：wait 生命周期按 fixture 可移植性定性）** | pty.wait 提前返回（子进程 0.7s 生命周期 vs wait 0.066s） | 2026-11-20 | tests/pty/test_pty_wait_coro.al |
@@ -872,16 +872,16 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
 | 321 | build/Linux | 低 | resolved（`38e1a7447` 同会话修；原 #313 撞号迁移） | INTR-TRACE `%llu`×uint64_t 断 Linux/gcc -Werror 构建 | 2026-11-23 | 构建门禁即守卫 |
 | 322 | cli/Linux | 中 | resolved（`dcec35f93` 同会话修；原 #314 撞号迁移） | capability fs 检查相对路径未按 cwd 规范化（`--allow-fs` 授予形态误拒） | 2026-11-23 | tests/cli/safety 聚焦臂 |
 | 323 | vm/eventloop | 低-中 | **resolved（2026-11-25 审计方回归验收）** | kqueue one-shot「取消-投递竞争」误报 lost-wakeup ERROR——expectedOrphans 分类记账（守卫 3/3 + co/ev 门禁 179×4 全绿） | 2026-11-25 | tests/coroutine/test_co_kqueue_timer_orphan.al（已转正） |
-| 324 | jit/后端（修复批引入） | **高** | **tofix（2026-11-27，待审计方验收）** | float 下标编译路径覆写 index IR 寄存器 → 循环携带下标局部污染回帧（JIT≠解释器，实测指针量级垃圾索引崩溃）；连带下界缺失 OOB 读 + x86 listData-guard 栈修复错位 | 2026-11-25 | tests/jit/test_subscript_index_reuse_poison.al（arm64 release/ASan + Windows x64 实机转绿） |
-| 325 | gc/finalizer 队列（修复批引入） | **高** | **tofix（2026-11-27，待审计方验收）** | full 模式 method-finalize 提取保留指向同轮已释放伙伴的属性槽——drain 即 dead-object bust（实测双构建必崩；修复前为丢回调，修复后升级为必崩） | 2026-11-25 | tests/gc/test_gc_finalize_partner_island.al（三模式 + Windows x64 转绿） |
-| 326 | cli/安全（组合面） | **高** | **tofix（2026-11-27，待审计方验收）** | `--permission --no-eval` 组合静默解除整个能力门（实测组合下被门控 fs 读放行 rc=0，fail-open） | 2026-11-25 | tests/cli/test_permission_no_eval_composition.al（已转绿） |
-| 327 | cli/AL_OPTIONS | 中 | **tofix（2026-11-27，待审计方验收）** | 环境通道拒绝白名单与错误文案宣称的 `--max-*`/`--capability-scan`——宿主注入预算即每次调用 exit(1) 自断 | 2026-11-25 | tests/cli/test_al_options_budget_flags.al（已转绿，含 Windows 臂）+ test_al_options_env 预算/拒绝臂 |
-| 328 | cli/解析 | 低-中 | **tofix（2026-11-27，待审计方验收；定案 b）** | `--help` 承诺的无值授权形态未实现（必选值语义吞脚本路径）——帮助文案改为空值 `=` 形式，守卫同步 | 2026-11-25 | tests/cli/test_allow_flag_value_optional.al（已转绿） |
-| 329 | gc/腰带判序（修复批引入） | 中 | **tofix（2026-11-27，待审计方验收）** | deferred-destroy 代际读先于 ASan 影子探针——恰在保护对象上先 use-after-poison（同仓 PruneNewborns 有正序先例） | 2026-11-25 | 静态实锤；ASan FULL 模式五测 rc=0 |
-| 330 | pty/Windows（修复批引入） | 中 | **tofix（2026-11-27，待审计方验收；Windows 实机守卫通过）** | DA1 应答出锁后句柄 use-after-close 复用竞窗（5 字节可写进无关句柄） | 2026-11-25 | Windows pty DA1/liveness/io/lifecycle 守卫通过；时序论证见单 |
-| 331 | mn/Windows（修复批引入） | 中 | **tofix（2026-11-27，待审计方验收；Windows 实机守卫通过）** | Windows worker 栈实为 1MB——wait-chain 下限守卫死码，注释/提交说明与实现互斥 | 2026-11-25 | Windows wait-chain 守卫通过 |
-| 332 | stdlib/fs | **高** | **tofix（2026-11-27，待审计方验收）** | `removeTree` 对根部符号链接做 realpath 解引用后整树删除链接目标；`copyTree`/`rename` 同族解引用形态一并修正 | 2026-11-27 | tests/SPEC/16_stdlib_modules/7_fs/test_fs_removetree_symlink.al（已转绿）+ 同目录三个链接语义守卫 |
-| 333 | CLI/门控 | **高** | **tofix（2026-11-27，待审计方验收）** | `fs.open` 一律按 `fs.read` 检查：仅持读授权即可打开写模式句柄写任意可读路径，绕过 `fs.write` 与 `--max-fs-bytes` | 2026-11-27 | tests/SPEC/20_governance/3_capability_gates/test_capability_fs_open_write.al（已转绿） |
+| 324 | jit/后端（修复批引入） | **高** | **resolved（2026-12-07 审计方验收：守卫直跑 PASS（JIT/解释器双模式 rc=0））** | float 下标编译路径覆写 index IR 寄存器 → 循环携带下标局部污染回帧（JIT≠解释器，实测指针量级垃圾索引崩溃）；连带下界缺失 OOB 读 + x86 listData-guard 栈修复错位 | 2026-11-25 | tests/jit/test_subscript_index_reuse_poison.al（arm64 release/ASan + Windows x64 实机转绿） |
+| 325 | gc/finalizer 队列（修复批引入） | **高** | **resolved（2026-12-07 审计方验收：守卫直跑 PASS（三模式）+ mem_suite 全绿）** | full 模式 method-finalize 提取保留指向同轮已释放伙伴的属性槽——drain 即 dead-object bust（实测双构建必崩；修复前为丢回调，修复后升级为必崩） | 2026-11-25 | tests/gc/test_gc_finalize_partner_island.al（三模式 + Windows x64 转绿） |
+| 326 | cli/安全（组合面） | **高** | **resolved（2026-12-07 审计方验收：守卫直跑 PASS（组合门控收口））** | `--permission --no-eval` 组合静默解除整个能力门（实测组合下被门控 fs 读放行 rc=0，fail-open） | 2026-11-25 | tests/cli/test_permission_no_eval_composition.al（已转绿） |
+| 327 | cli/AL_OPTIONS | 中 | **resolved（2026-12-07 审计方验收：守卫直跑 PASS（预算选项环境通道））** | 环境通道拒绝白名单与错误文案宣称的 `--max-*`/`--capability-scan`——宿主注入预算即每次调用 exit(1) 自断 | 2026-11-25 | tests/cli/test_al_options_budget_flags.al（已转绿，含 Windows 臂）+ test_al_options_env 预算/拒绝臂 |
+| 328 | cli/解析 | 低-中 | **resolved（2026-12-07 审计方验收：守卫直跑 PASS（定案 b 帮助文案对齐 SPEC））** | `--help` 承诺的无值授权形态未实现（必选值语义吞脚本路径）——帮助文案改为空值 `=` 形式，守卫同步 | 2026-11-25 | tests/cli/test_allow_flag_value_optional.al（已转绿） |
+| 329 | gc/腰带判序（修复批引入） | 中 | **resolved（2026-12-07 审计方验收：代码序复核（影子探针先于代际读）+ gc 类全绿）** | deferred-destroy 代际读先于 ASan 影子探针——恰在保护对象上先 use-after-poison（同仓 PruneNewborns 有正序先例） | 2026-11-25 | 静态实锤；ASan FULL 模式五测 rc=0 |
+| 330 | pty/Windows（修复批引入） | 中 | **resolved（2026-12-07 审计方验收：Windows 实机守卫通过（票内记录），macOS 编译通过）** | DA1 应答出锁后句柄 use-after-close 复用竞窗（5 字节可写进无关句柄） | 2026-11-25 | Windows pty DA1/liveness/io/lifecycle 守卫通过；时序论证见单 |
+| 331 | mn/Windows（修复批引入） | 中 | **resolved（2026-12-07 审计方验收：Windows 实机守卫通过（票内记录），实栈界推导在树）** | Windows worker 栈实为 1MB——wait-chain 下限守卫死码，注释/提交说明与实现互斥 | 2026-11-25 | Windows wait-chain 守卫通过 |
+| 332 | stdlib/fs | **高** | **resolved（2026-12-07 审计方验收：三张 SPEC fs 链接语义守卫直跑 PASS）** | `removeTree` 对根部符号链接做 realpath 解引用后整树删除链接目标；`copyTree`/`rename` 同族解引用形态一并修正 | 2026-11-27 | tests/SPEC/16_stdlib_modules/7_fs/test_fs_removetree_symlink.al（已转绿）+ 同目录三个链接语义守卫 |
+| 333 | CLI/门控 | **高** | **resolved（2026-12-07 审计方验收：守卫直跑 PASS（fs.open 写模式门控））** | `fs.open` 一律按 `fs.read` 检查：仅持读授权即可打开写模式句柄写任意可读路径，绕过 `fs.write` 与 `--max-fs-bytes` | 2026-11-27 | tests/SPEC/20_governance/3_capability_gates/test_capability_fs_open_write.al（已转绿） |
 | 334 | CLI/门控 | 高 | fixed（2026-11-27） | 门控路径规则不做 ~ 展开：授权可放大、拒绝清单可被 ~/ 拼写绕过 | 2026-11-27 | tests/SPEC/20_governance/3_capability_gates/test_capability_fs_tilde.al |
 | 335 | CLI/门控 | 高 | fixed（2026-11-27） | udpSendTo 门控判定首槽句柄：目的 host 的授予永不命中、deny 清单可被绕过 | 2026-11-27 | tests/SPEC/20_governance/3_capability_gates/test_capability_net_udp_destination.al |
 | 336 | http/门控 | 高 | fixed（2026-11-27） | http.staticFile 门控归类为 net.connect 且无根包含：门控下误拒、根内符号链接可服务根外文件 | 2026-11-27 | tests/SPEC/20_governance/3_capability_gates/test_capability_static_file.al |
@@ -891,7 +891,7 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
 | 340 | fs/配额 | 中 | fixed（2026-11-27） | --max-fs-bytes 只覆盖三个写函数：句柄写入与 copy 族可绕过配额，且判定实现分裂在门控层 | 2026-11-27 | tests/fs/test_fs_quota_families.al、tests/safety/test_safety_quotas.al |
 | 341 | CLI/门控 | 中 | fixed（2026-11-27） | 信号门控忽略审计模式：--permission-audit 下普通信号与保护信号仍被拒绝 | 2026-11-27 | tests/safety/test_safety_signal_audit.al 等 |
 | 342 | fs | 中高 | fixed（2026-11-27） | fs.copyFile 同文件拷贝清空源文件："wb" 先于读取打开目标，自引用复制即数据丢失 | 2026-11-27 | tests/fs/test_fs_copy_file_edges.al |
-| 343 | stdlib/fs | 中 | **tofix（2026-11-30，待审计方验收）** | `fs.stat` 的 `mtime`/`ctime`/`atime` 只有整秒精度，规格承诺含小数的 Unix 秒——同一秒内的第二次写入得到相同时间戳，按毫秒比较的增量同步会漏检 | 2026-11-30 | tests/fs/test_fs_stat_mtime_fractional.al（已转绿） |
+| 343 | stdlib/fs | 中 | **resolved（2026-12-07 审计方验收：守卫直跑 PASS（mtime 亚秒精度））** | `fs.stat` 的 `mtime`/`ctime`/`atime` 只有整秒精度，规格承诺含小数的 Unix 秒——同一秒内的第二次写入得到相同时间戳，按毫秒比较的增量同步会漏检 | 2026-11-30 | tests/fs/test_fs_stat_mtime_fractional.al（已转绿） |
 
 **本轮验收与新立**：
 

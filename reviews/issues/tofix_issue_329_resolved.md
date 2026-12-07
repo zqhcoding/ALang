@@ -1,6 +1,6 @@
 # tofix_issue_329: deferred-destroy 代际读先于 ASan 影子探针
 
-- **状态**: tofix（2026-11-27，待审计方验收）
+- **状态**: resolved（2026-12-07 审计方验收：代码序复核：gc_destroy.cc 影子探针先于代际读（与 newborn 剪枝同序）；gc 类全绿）
 - **根因**: `lang/c/vm/gc_destroy.cc` 的 EndSweep deferred-destroy drain 先执行
   `CandidateGenOf(h)`（明文读 header offset 10..11），再执行 ASan 影子探针。free
   会毒化 `[8..size)`，因此一个「已释放未复用」的驻留条目恰好先在代际读上触发

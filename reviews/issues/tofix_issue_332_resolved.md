@@ -1,6 +1,6 @@
 # tofix_issue_332: removeTree / copyTree / rename 的符号链接根语义
 
-- **状态**: tofix（2026-11-27，待审计方验收）
+- **状态**: resolved（2026-12-07 审计方验收：三张 SPEC fs 符号链接守卫直跑 PASS）
 - **根因**: `FsRemoveTree` 和 `FsCopyTree` 先把路径交给 `ResolvePath`
   （`weakly_canonical`，会跟随符号链接），再对解析后的路径执行树操作。路径根部是
   符号链接时，删除/复制落到链接目标上，链接本身留在原地，调用成功返回且没有告警。

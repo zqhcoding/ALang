@@ -1,6 +1,6 @@
 # tofix_issue_324: JIT 下标操作数寄存器污染
 
-- **状态**: tofix（2026-11-27，待审计方验收）
+- **状态**: resolved（2026-12-07 审计方验收：守卫 test_subscript_index_reuse_poison.al 直跑 PASS（JIT/解释器双模式 rc=0））
 - **根因**:
   1. `lang/c/jit/trace_compiler_arm64.cc` 的 float 下标路径把元素地址写进 index IR
      寄存器；录制器只拦「第二个 subscript 复用同一 ref」，不拦后续算术/存帧消费，

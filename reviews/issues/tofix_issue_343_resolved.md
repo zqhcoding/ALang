@@ -1,6 +1,6 @@
 # tofix_issue_343: fs.stat 的 mtime/ctime/atime 只有整秒精度
 
-- **状态**: tofix（2026-11-30，待审计方验收）
+- **状态**: resolved（2026-12-07 审计方验收：守卫 test_fs_stat_mtime_fractional.al 直跑 PASS）
 - **根因**: `FsStat` 直接用 `st.st_mtime`/`st.st_ctime`/`st.st_atime` 组装三个时间
   字段，这些字段是整秒的 `time_t`；亚秒部分在 `st_mtim.tv_nsec`（Linux）或
   `st_mtimespec.tv_nsec`（macOS）里，Windows 的 `_wstat` 同样只给整秒。规格承诺

@@ -1,6 +1,6 @@
 # tofix_issue_328: --allow-* 无值授权形态
 
-- **状态**: tofix（2026-11-27，待审计方验收）
+- **状态**: resolved（2026-12-07 审计方验收：守卫 test_allow_flag_value_optional.al 直跑 PASS（SPEC 对齐定案））
 - **根因**: `--help` 的 10 个取值授权选项写「repeatable; no PATH = all」，但解析器按
   必选值处理。`al --permission --allow-fs-read script.al` 把脚本路径当成 PATH 值，
   脚本不执行且没有提示。SPEC §19.8/§20.11 早已文档化「值必填、空值 `--allow-fs=`
