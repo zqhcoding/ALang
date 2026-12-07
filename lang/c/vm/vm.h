@@ -2416,11 +2416,16 @@ class VM {
       // (side effects would run twice and the anchor would leak per retry).
       Frame &dead = E().frameStack_[E().frameDepth_];
       if (dead.returnModuleToCaller && dead.moduleObject != nullptr) {
+        // Copy the import name BEFORE the unref: on the failure path the
+        // frame holds the namespace's last reference (rc 1 -> 0 frees the
+        // object immediately), and the failed-set is keyed by the import
+        // name the className carries.
+        std::string failedName = dead.moduleObject->className;
         GcUnref(reinterpret_cast<GcHeader *>(dead.moduleObject));
         // The namespace object's className is the import name the registry
         // and the failed-set are keyed by (the module code's name is the
         // canonical file path, not the import name).
-        failedModuleNames_.insert(dead.moduleObject->className);
+        failedModuleNames_.insert(std::move(failedName));
       }
     }
   }

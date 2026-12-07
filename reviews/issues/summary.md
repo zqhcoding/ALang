@@ -1156,3 +1156,5 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
 | 438 | 低-中 | **resolved（2026-12-07 审计方处置：fixture 断言改为规范组合——实测 sys.path[0] 入口目录、[1]/[2] 注入项、空条目跳过，运行时与规范一致；遮蔽序断言保留；守卫 PASS + 聚焦回归 78/78 三轮全绿）** | AL_MODULE_PATH 多路径守卫 fixture 断言旧序（首个注入项在 sys.path[0]），运行时与现行规范一致，fixture 预期相悖（60d8c5404 引入，2026-11-09）；A/B 定界为预存在 |
 
 | 439 | 低 | open：isinstance 第二参接受字符串类型名（`isinstance(1, "int")` 返回 true），偏离内置表 (any, TypeDesc) 签名；宽松形态掩盖类型名笔误，与 getattr 族严格性不一致；P6 覆盖矩阵盘点发现，契约方向=非 TypeDesc 一律 TypeError 或单独文档化按名形态二选一 |
+
+| 440 | 中 | **resolved（2026-12-07 ABI 验证轮 ASan 构建发现：PopFrame 失败导入分支先 GcUnref 后读 className，帧持末引用时 rc 归零即释放，读落已释放 slab；修复=快照 className 后再入集，ASan 守卫完整通过 + module,codec 聚焦回归全绿；pre-existing 于 ad564010e，release 视角潜伏）** | VM 失败导入路径释放后读（use-after-poison），ASan 必现中止、release 潜伏 |
