@@ -7594,7 +7594,7 @@ Blocking function list (`dual-mode`):
 - `pty.read`, `pty.readBytes`
 - `time.sleep`
 
-Synchronous operations (never yield, `sync`): `fs.writeBytes`/`appendFile`/`removeFile`/`removeTree`/`copyTree`/`rename`/`mkDir`/`removeDir`/`listDir`/`scanDir`/`walk`/`exists`/`isDir`/`isFile`/`isLink`/`size`/`stat`/`realpath`/`chmod`/`touch`/`open`, `socket.tcpListen`/`tcpSend`/`tcpClose`/`udpBind`/`udpSendTo`/`udpClose`, `http.staticFile` (and the SSE stream handle methods `stream.write`/`stream.end`), `pty.spawn`/`write`/`poll`/`pid`/`kill`/`close`/`setSize`/`getSize`, `os.getEnv`/`setEnv`/`unsetEnv`/`getCwd`/`chDir`/`uname`/`pid`/`ppid`/`getTermSize`/`isatty`/`consoleOwned`/`uid`/`gid`/`hostname`/`chmod`/`kill`, `time.time*`/`now`/`strftime`/`localTime`/`gmTime`/`clock`/`monotonic*`.
+Synchronous operations (never yield, `sync`): `fs.writeBytes`/`appendFile`/`removeFile`/`removeTree`/`copyTree`/`rename`/`mkDir`/`removeDir`/`listDir`/`scanDir`/`walk`/`exists`/`isDir`/`isFile`/`isLink`/`size`/`stat`/`realpath`/`chmod`/`touch`/`open`, `socket.tcpListen`/`tcpSend`/`tcpClose`/`udpBind`/`udpSendTo`/`udpClose`, `http.staticFile` (and the SSE stream handle methods `stream.write`/`stream.end`), `pty.spawn`/`write`/`poll`/`pid`/`kill`/`close`/`setSize`/`getSize`, `os.getEnv`/`setEnv`/`unsetEnv`/`getCwd`/`chDir`/`tmpDir`/`mkTmpDir`/`mkTmpFile`/`uname`/`pid`/`ppid`/`getTermSize`/`isatty`/`consoleOwned`/`uid`/`gid`/`hostname`/`chmod`/`kill`, `time.time*`/`now`/`strftime`/`localTime`/`gmTime`/`clock`/`monotonic*`.
 
 Type-checking convention
 
@@ -12080,6 +12080,9 @@ import os
 | `os.spawn(argv)` | `([str]) -> SpawnPipe` | sync | spawns a child with stdin/stdout pipes, returning a handle (a protocol-IPC primitive; on all platforms: POSIX uses pipe/fork/execvp and Windows uses CreateProcess plus anonymous pipes) |
 | `os.getCwd()` | `() -> str` | sync | the current working directory (absolute) |
 | `os.chDir(path)` | `(str) -> void` | sync | switches the working directory (immediately affects later relative resolution) |
+| `os.tmpDir()` | `() -> str` | sync | resolves the system temporary directory (POSIX reads `TMPDIR` then falls back to the standard temp locations; Windows goes through `GetTempPathW`); deterministic within the process, no trailing separator |
+| `os.mkTmpDir(prefix=void)` | `([str]) -> str` | sync | exclusively creates a unique subdirectory inside the temp directory (`al_` plus a random 16-hex-digit suffix, bounded retries) and returns the path; POSIX mode 0700 (Windows inherits the %TEMP% ACL); the caller cleans up via `fs.removeTree` |
+| `os.mkTmpFile(prefix=void)` | `([str]) -> str` | sync | exclusively creates (O_EXCL/CREATE_NEW, 0600) an empty file inside the temp directory and returns the path; the caller opens it via `fs.open` and cleans up via `fs.removeFile`; no TOCTOU window |
 | `os.uname()` | `() -> dict` | sync | a system-info dict (sysname/nodename/release/version/machine) |
 | `os.pid()` | `() -> int` | sync | the current process ID |
 | `os.ppid()` | `() -> int` | sync | the parent process ID |
@@ -12572,6 +12575,56 @@ try {
 } catch e : OSError {
   <: "Windows does not support uid"
 }
+```
+
+##### `os.tmpDir()` / `os.mkTmpDir(prefix=void)` / `os.mkTmpFile(prefix=void)`
+
+Signatures:
+- `os.tmpDir() -> str` — resolves the system temporary directory
+- `os.mkTmpDir(prefix: str = void) -> str` — exclusively creates a unique temporary subdirectory
+- `os.mkTmpFile(prefix: str = void) -> str` — exclusively creates a unique empty temporary file
+
+Parameter:
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `prefix` | str | no | entry-name prefix, default `al_`; must not contain path separators (`/`, `\`), otherwise `ValueError` is thrown — an entry name can never escape the temp directory's containment boundary |
+
+Return value: `str` — the entry's absolute path. `tmpDir` returns without a trailing separator and is deterministic within the process (same value on every call).
+
+Resolution rule (unified across platforms): POSIX reads the `TMPDIR` environment variable and falls back to the standard temp locations when it is missing or unusable; Windows goes through `GetTempPathW` (`TMP`/`TEMP` → the per-user profile temp directory). The resolution matches the runtime's own infrastructure (pack self-extract, the crash-dump resolver), so scripts no longer hand-roll the `TMPDIR`/`TEMP`/`TMP` fallback chain.
+
+Exceptions:
+
+| Exception | Trigger | errno |
+|---|---|---|
+| `TypeError` | prefix is not a string | — |
+| `ValueError` | prefix contains a path separator | — |
+| `OSError` | the temp directory could not be resolved; no unique name could be allocated within the retry cap (64 attempts) | — |
+
+Edge cases:
+- `mkTmpDir`/`mkTmpFile` retry with a fresh name on a (rare) collision; the random suffix is 16 hex digits
+- `mkTmpDir` carries POSIX mode 0700 (`owner_all`); Windows inherits the per-user %TEMP% ACL
+- `mkTmpFile` creates exclusively (O_EXCL / `CREATE_NEW`) and closes immediately, leaving no TOCTOU window
+- The lifecycle belongs to the caller: directories go through `fs.removeTree`, files through `fs.removeFile`
+- Gating: under `--permission` this family is the system-temp-area exception and is not judged as `fs.write` (the temp area is per-user isolated; entry names cannot cross the containment boundary; the runtime's own infrastructure uses the same area ungated)
+
+Example:
+```al
+import os
+import fs
+
+base = os.tmpDir()          # e.g. "/tmp" (macOS: $TMPDIR without the trailing separator)
+work = os.mkTmpDir()        # base + "/al_" + 16 hex digits
+fs.writeFile(work + "/state.txt", "v")
+...
+fs.removeTree(work)         # caller cleans up
+
+scratch = os.mkTmpFile("probe_")
+fh = fs.open(scratch, "w")
+fh.write("x")
+fh.close()
+fs.removeFile(scratch)
 ```
 
 ##### `os.chmod(path, mode)`
@@ -15169,7 +15222,7 @@ With the gate on (`--permission`), side-effecting APIs map onto capability check
 | Capability | Covered APIs | Granting flag |
 |---|---|---|
 | `fs.read` | the fs read family (readFile/stat/listDir/walk/...); `fs.open` is classified by mode, see below; `http.staticFile` is judged per request on the resolved served path | `--allow-fs=<dir>` / `--allow-fs-read=<dir>` |
-| `fs.write` | the fs write family (writeFile/remove*/rename/copy*/mkDir/chmod/...), `fs.open` write modes (containing `w`/`a`/`x`/`+`), `os.chDir`/`os.chmod` | `--allow-fs=<dir>` / `--allow-fs-write=<dir>` |
+| `fs.write` | the fs write family (writeFile/remove*/rename/copy*/mkDir/chmod/...), `fs.open` write modes (containing `w`/`a`/`x`/`+`), `os.chDir`/`os.chmod`; exception: `os.tmpDir`/`os.mkTmpDir`/`os.mkTmpFile` are ungated (the system temp area is per-user isolated, entry names cannot cross the containment boundary, and the runtime's own infrastructure uses the same area ungated) | `--allow-fs=<dir>` / `--allow-fs-write=<dir>` |
 | `net.connect` | `socket.tcpConnect/dnsResolve/udpSendTo`, the http client verbs | `--allow-net=<host>` / `--allow-net-connect=<host>` |
 | `net.listen` | `socket.tcpListen/udpBind`, `http.server` | `--allow-net=<host>` / `--allow-net-listen=<host>` |
 | `env.read` / `env.write` | `os.getEnv` / `os.setEnv`/`os.unsetEnv` | `--allow-env=<var>` / `--allow-env-read=<var>` / `--allow-env-write=<var>` |

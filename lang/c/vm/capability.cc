@@ -765,6 +765,13 @@ void VM::GateNativeCallStr(const NativeFuncExt *ext, const std::vector<std::stri
       const std::string path = argStr(0);
       EnforceCapability(CheckFsPath(path, true), CapabilityKind::FsWrite, path);
     }
+    // tmpDir/mkTmpDir/mkTmpFile stay outside the gate by contract: the
+    // system scratch area is the runtime's own infrastructure zone (the
+    // packer's self-extract and the crash-dump resolver use it ungated), it
+    // is per-user isolated (owner-only mode on POSIX, the profile-temp ACL
+    // on Windows), and the entry names cannot escape it (path separators
+    // are rejected in the prefix). Gating them as fs.write would demand a
+    // machine-specific allow path from every gated run.
     return;
   }
   if (mod == "socket") {

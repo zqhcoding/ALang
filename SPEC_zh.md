@@ -7651,7 +7651,7 @@ fs 模块中接收路径参数的函数（除 `fs.realpath` 外）自动应用�
 - `pty.read`、`pty.readBytes`
 - `time.sleep`
 
-同步操作（不让出协程，`同步`）：`fs.writeBytes`/`appendFile`/`removeFile`/`removeTree`/`copyTree`/`rename`/`mkDir`/`removeDir`/`listDir`/`scanDir`/`walk`/`exists`/`isDir`/`isFile`/`isLink`/`size`/`stat`/`realpath`/`chmod`/`touch`/`open`、`socket.tcpListen`/`tcpSend`/`tcpClose`/`udpBind`/`udpSendTo`/`udpClose`、`http.staticFile`（及 SSE 流句柄方法 `stream.write`/`stream.end`）、`pty.spawn`/`write`/`poll`/`pid`/`kill`/`close`/`setSize`/`getSize`、`os.getEnv`/`setEnv`/`unsetEnv`/`getCwd`/`chDir`/`uname`/`pid`/`ppid`/`getTermSize`/`isatty`/`consoleOwned`/`uid`/`gid`/`hostname`/`chmod`/`kill`、`time.time*`/`now`/`strftime`/`localTime`/`gmTime`/`clock`/`monotonic*`。
+同步操作（不让出协程，`同步`）：`fs.writeBytes`/`appendFile`/`removeFile`/`removeTree`/`copyTree`/`rename`/`mkDir`/`removeDir`/`listDir`/`scanDir`/`walk`/`exists`/`isDir`/`isFile`/`isLink`/`size`/`stat`/`realpath`/`chmod`/`touch`/`open`、`socket.tcpListen`/`tcpSend`/`tcpClose`/`udpBind`/`udpSendTo`/`udpClose`、`http.staticFile`（及 SSE 流句柄方法 `stream.write`/`stream.end`）、`pty.spawn`/`write`/`poll`/`pid`/`kill`/`close`/`setSize`/`getSize`、`os.getEnv`/`setEnv`/`unsetEnv`/`getCwd`/`chDir`/`tmpDir`/`mkTmpDir`/`mkTmpFile`/`uname`/`pid`/`ppid`/`getTermSize`/`isatty`/`consoleOwned`/`uid`/`gid`/`hostname`/`chmod`/`kill`、`time.time*`/`now`/`strftime`/`localTime`/`gmTime`/`clock`/`monotonic*`。
 
 类型转换约定
 
@@ -12165,6 +12165,9 @@ import os
 | `os.spawn(argv)` | `([str]) -> SpawnPipe` | 同步 | 通过 stdin/stdout 管道 spawn 子进程并返回句柄（协议 IPC 原语；全平台实现：POSIX 用 pipe/fork/execvp，Windows 用 CreateProcess + 匿名管道） |
 | `os.getCwd()` | `() -> str` | 同步 | 获取当前工作目录（绝对路径） |
 | `os.chDir(path)` | `(str) -> void` | 同步 | 切换当前工作目录（立即影响后续相对路径解析） |
+| `os.tmpDir()` | `() -> str` | 同步 | 解析系统临时目录（POSIX 读 `TMPDIR` 后回退标准临时位；Windows 经 `GetTempPathW`）；进程内确定性，无尾分隔符 |
+| `os.mkTmpDir(prefix=void)` | `([str]) -> str` | 同步 | 在临时目录内独占创建唯一子目录（`al_`+随机十六进制后缀，重试上限），返回路径；权限 POSIX 0700（Windows 继承 %TEMP% ACL）；调用方 `fs.removeTree` 清理 |
+| `os.mkTmpFile(prefix=void)` | `([str]) -> str` | 同步 | 在临时目录内独占创建（O_EXCL/CREATE_NEW，0600）空文件并返回路径；调用方 `fs.open` 使用、`fs.removeFile` 清理；免 TOCTOU |
 | `os.uname()` | `() -> dict` | 同步 | 返回系统信息 dict（sysname/nodename/release/version/machine） |
 | `os.pid()` | `() -> int` | 同步 | 返回当前进程 ID |
 | `os.ppid()` | `() -> int` | 同步 | 返回父进程 ID |
@@ -12659,6 +12662,56 @@ try {
 } catch e : OSError {
   <: "Windows 不支持 uid"
 }
+```
+
+##### `os.tmpDir()` / `os.mkTmpDir(prefix=void)` / `os.mkTmpFile(prefix=void)`
+
+签名：
+- `os.tmpDir() -> str` — 解析系统临时目录
+- `os.mkTmpDir(prefix: str = void) -> str` — 独占创建唯一临时子目录
+- `os.mkTmpFile(prefix: str = void) -> str` — 独占创建唯一临时空文件
+
+参数：
+
+| 参数 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `prefix` | str | 否 | 条目名前缀，缺省 `al_`；不得含路径分隔符（`/`、`\`），否则抛 `ValueError`——条目名不可越过临时目录的包含边界 |
+
+返回值：`str` — 条目的绝对路径。`tmpDir` 的返回无尾分隔符，且进程内确定性（多次调用同值）。
+
+解析规则（跨平台统一）：POSIX 读 `TMPDIR` 环境变量，缺失或不可用时回退标准临时位（`/tmp` 等）；Windows 经 `GetTempPathW`（`TMP`/`TEMP` → 每用户 profile 临时目录）。该解析与运行时自身基础设施（打包自解压、崩溃转储）一致，脚本无需再手写 `TMPDIR`/`TEMP`/`TMP` 回退链。
+
+异常：
+
+| 异常 | 触发条件 | errno |
+|---|---|---|
+| `TypeError` | prefix 非字符串 | — |
+| `ValueError` | prefix 含路径分隔符 | — |
+| `OSError` | 临时目录解析失败；分配重试上限（64 次）内无法取得唯一名 | — |
+
+边界情形：
+- `mkTmpDir`/`mkTmpFile` 名冲突（极少见）自动换名重试；随机后缀 16 位十六进制
+- `mkTmpDir` POSIX 权限 0700（`owner_all`）；Windows 继承 %TEMP% 的每用户 ACL
+- `mkTmpFile` 以独占创建（O_EXCL / `CREATE_NEW`）建立后立即关闭，无 TOCTOU 窗口
+- 生命周期归调用方：目录用 `fs.removeTree`、文件用 `fs.removeFile` 清理
+- 门控：`--permission` 下本族属系统临时区例外，不经 `fs.write` 判定（临时区每用户隔离；条目名不可越过包含边界；打包自解压与崩溃转储等运行时基础设施同样免门控使用该区域）
+
+用例：
+```al
+import os
+import fs
+
+base = os.tmpDir()          # 如 "/tmp"（macOS 为 $TMPDIR 去尾分隔符）
+work = os.mkTmpDir()        # base + "/al_" + 16 位十六进制
+fs.writeFile(work + "/state.txt", "v")
+...
+fs.removeTree(work)         # 调用方清理
+
+scratch = os.mkTmpFile("probe_")
+fh = fs.open(scratch, "w")
+fh.write("x")
+fh.close()
+fs.removeFile(scratch)
 ```
 
 ##### `os.chmod(path, mode)`
@@ -15308,7 +15361,7 @@ os.unsetEnv("MY_VAR")             # 删除环境变量
 | 能力名 | 覆盖 API | 授予选项 |
 |---|---|---|
 | `fs.read` | fs 读族（readFile/stat/listDir/walk/...）；`fs.open` 按 mode 归类，见下；`http.staticFile` 对解析出的服务文件路径逐请求判定 | `--allow-fs=<dir>` / `--allow-fs-read=<dir>` |
-| `fs.write` | fs 写族（writeFile/remove*/rename/copy*/mkDir/chmod/...）、`fs.open` 的写模式（含 `w`/`a`/`x`/`+`）、`os.chDir`/`os.chmod` | `--allow-fs=<dir>` / `--allow-fs-write=<dir>` |
+| `fs.write` | fs 写族（writeFile/remove*/rename/copy*/mkDir/chmod/...）、`fs.open` 的写模式（含 `w`/`a`/`x`/`+`）、`os.chDir`/`os.chmod`；例外：`os.tmpDir`/`os.mkTmpDir`/`os.mkTmpFile` 免门控（系统临时区每用户隔离、条目名不可越过包含边界，运行时基础设施同区免门控） | `--allow-fs=<dir>` / `--allow-fs-write=<dir>` |
 | `net.connect` | `socket.tcpConnect/dnsResolve/udpSendTo`、http 客户端动词 | `--allow-net=<host>` / `--allow-net-connect=<host>` |
 | `net.listen` | `socket.tcpListen/udpBind`、`http.server` | `--allow-net=<host>` / `--allow-net-listen=<host>` |
 | `env.read` / `env.write` | `os.getEnv` / `os.setEnv`/`os.unsetEnv` | `--allow-env=<var>` / `--allow-env-read=<var>` / `--allow-env-write=<var>` |

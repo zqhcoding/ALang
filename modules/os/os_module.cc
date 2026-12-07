@@ -29,6 +29,9 @@ AL_API int LangModuleInit(LangModuleApi *api) {
   api->RegisterFunctionN(api, "popenBytes", OsPopenBytes, 2, nullptr);
   api->RegisterFunctionN(api, "getCwd", OsGetcwd, 0, nullptr);
   api->RegisterFunctionN(api, "chDir", OsChdir, 1, nullptr);
+  api->RegisterFunctionN(api, "tmpDir", OsTmpDir, 0, nullptr);
+  api->RegisterFunctionN(api, "mkTmpDir", OsMkTmpDir, -1, nullptr);
+  api->RegisterFunctionN(api, "mkTmpFile", OsMkTmpFile, -1, nullptr);
   api->RegisterFunctionN(api, "uname", OsUname, 0, nullptr);
   api->RegisterFunctionN(api, "pid", OsPid, 0, nullptr);
   api->RegisterFunctionN(api, "ppid", OsPpid, 0, nullptr);

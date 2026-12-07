@@ -19,6 +19,8 @@ using lang::common::U8ToWide;
 #include <mutex>
 #include <chrono>
 #include <thread>
+#include <filesystem>
+#include <random>
 #ifdef _WIN32
 #include <windows.h>
 #include <direct.h>
@@ -808,6 +810,162 @@ LangSlot OsChdir(LangModuleApi *api, LangSlot *args, int argc) {
     }
     return api->MakeVoid();
   }
+  return api->MakeVoid();
+}
+
+// ---------- temporary-directory family ----------
+//
+// std::filesystem::temp_directory_path resolves the system scratch area the
+// same way the runtime's own infrastructure does (pack.cc, the crash-dump
+// resolver): POSIX consults TMPDIR and falls back through the standard temp
+// locations, Windows wraps GetTempPathW. The resolved value is stable for
+// the process lifetime on every platform, so scripts no longer hand-roll
+// the TMPDIR/TEMP/TMP fallback chain.
+
+// Narrow UTF-8 slot from a filesystem path: u8string() yields std::u8string
+// under the MSVC C++20 arm and std::string under the POSIX C++17 arm; the
+// iterator-pair copy normalizes both to a narrow UTF-8 buffer (the same
+// shape the staticFile root-containment comparison uses).
+static LangSlot OsSlotFromPath(LangModuleApi *api, const std::filesystem::path &p) {
+  auto bytes = p.u8string();
+  return api->MakeString(std::string(bytes.begin(), bytes.end()).c_str());
+}
+
+static bool OsResolveTempBase(LangModuleApi *api, std::filesystem::path &out) {
+  std::error_code ec;
+  std::filesystem::path base = std::filesystem::temp_directory_path(ec);
+  if (ec || base.empty()) {
+    ThrowOsErrnoError(api, "OSError", "tmpDir: cannot resolve the system temporary directory",
+                      ec ? ec.value() : ENOENT);
+    return false;
+  }
+  // macOS exports TMPDIR with a trailing separator and the resolver passes
+  // it through verbatim; normalize to the canonical no-trailing-separator
+  // form so the base composes with prefixed joins and string comparisons
+  // the same way on every platform (a lone root keeps its separator).
+  if (base.has_relative_path() && base.filename().empty()) {
+    base = base.parent_path();
+  }
+  out = base;
+  return true;
+}
+
+// Optional prefix argument shared by mkTmpDir/mkTmpFile: void keeps the
+// "al_" default. A prefix carrying path separators would move the entry
+// outside the resolved temp directory, defeating the family's containment
+// contract, so separators are rejected outright.
+static bool OsTmpPrefixArg(LangModuleApi *api, LangSlot *args, int argc, std::string &prefix) {
+  prefix = "al_";
+  if (argc >= 1 && args[0].type != LANG_SLOT_VOID) {
+    if (args[0].type != LANG_SLOT_STRING) {
+      api->ThrowTypedError(api, "TypeError", "mkTmpDir/mkTmpFile prefix must be a string");
+      return false;
+    }
+    if (OsArgHasNul(args[0])) {
+      OsRejectNul(api, "mkTmpDir/mkTmpFile prefix");
+      return false;
+    }
+    prefix = args[0].value.strVal;
+    if (prefix.find('/') != std::string::npos || prefix.find('\\') != std::string::npos) {
+      api->ThrowTypedError(api, "ValueError", "mkTmpDir/mkTmpFile prefix must not contain path separators");
+      return false;
+    }
+  }
+  return true;
+}
+
+static uint64_t OsTmpRandom64() {
+  std::random_device rd;
+  return (static_cast<uint64_t>(rd()) << 32) ^ rd();
+}
+
+LangSlot OsTmpDir(LangModuleApi *api, LangSlot *args, int argc) {
+  (void)args;
+  (void)argc;
+  std::filesystem::path base;
+  if (!OsResolveTempBase(api, base)) {
+    return api->MakeVoid();
+  }
+  return OsSlotFromPath(api, base);
+}
+
+LangSlot OsMkTmpDir(LangModuleApi *api, LangSlot *args, int argc) {
+  std::string prefix;
+  if (!OsTmpPrefixArg(api, args, argc, prefix)) {
+    return api->MakeVoid();
+  }
+  std::filesystem::path base;
+  if (!OsResolveTempBase(api, base)) {
+    return api->MakeVoid();
+  }
+  std::mt19937_64 gen(OsTmpRandom64());
+  for (int attempt = 0; attempt < 64; ++attempt) {
+    char suffix[24];
+    std::snprintf(suffix, sizeof(suffix), "%016llx", (unsigned long long)(gen() ^ attempt));
+    std::filesystem::path candidate = base / (prefix + suffix);
+    std::error_code ec;
+    bool created = std::filesystem::create_directory(candidate, ec);
+    if (!ec) {
+      if (created) {
+#ifndef _WIN32
+        std::error_code permEc;
+        std::filesystem::permissions(candidate, std::filesystem::perms::owner_all, permEc);
+#endif
+        return OsSlotFromPath(api, candidate);
+      }
+      // Already existed as a directory: name collision, retry fresh.
+      continue;
+    }
+    if (ec != std::errc::file_exists) {
+      ThrowOsErrnoError(api, "OSError", "mkTmpDir: failed to create the temporary directory", ec.value());
+      return api->MakeVoid();
+    }
+    // file_exists: retry with a fresh suffix.
+  }
+  api->ThrowTypedError(api, "OSError", "mkTmpDir: could not allocate a unique directory name");
+  return api->MakeVoid();
+}
+
+LangSlot OsMkTmpFile(LangModuleApi *api, LangSlot *args, int argc) {
+  std::string prefix;
+  if (!OsTmpPrefixArg(api, args, argc, prefix)) {
+    return api->MakeVoid();
+  }
+  std::filesystem::path base;
+  if (!OsResolveTempBase(api, base)) {
+    return api->MakeVoid();
+  }
+  std::mt19937_64 gen(OsTmpRandom64());
+  for (int attempt = 0; attempt < 64; ++attempt) {
+    char suffix[24];
+    std::snprintf(suffix, sizeof(suffix), "%016llx", (unsigned long long)(gen() ^ attempt));
+    std::filesystem::path candidate = base / (prefix + suffix);
+#ifdef _WIN32
+    HANDLE h = CreateFileW(candidate.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h != INVALID_HANDLE_VALUE) {
+      CloseHandle(h);
+      return OsSlotFromPath(api, candidate);
+    }
+    DWORD werr = GetLastError();
+    if (werr != ERROR_FILE_EXISTS) {
+      ThrowOsErrnoError(api, "OSError", "mkTmpFile: failed to create the temporary file", (int)werr);
+      return api->MakeVoid();
+    }
+#else
+    int fd = open(candidate.c_str(), O_CREAT | O_EXCL | O_WRONLY, 0600);
+    if (fd >= 0) {
+      close(fd);
+      return OsSlotFromPath(api, candidate);
+    }
+    int err = errno;
+    if (err != EEXIST) {
+      ThrowOsErrnoError(api, "OSError", "mkTmpFile: failed to create the temporary file", err);
+      return api->MakeVoid();
+    }
+#endif
+    // Name collision: retry with a fresh suffix.
+  }
+  api->ThrowTypedError(api, "OSError", "mkTmpFile: could not allocate a unique file name");
   return api->MakeVoid();
 }
 
