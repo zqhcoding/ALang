@@ -7,21 +7,20 @@
 # slice start disposes the select poll state and delivers CancelledError
 #
 
-import re
+import json
 import time
 
 chA = channel(0)
 chB = channel(0)
 
-function NativeThenSelect(payload) {
+function NativeThenSelect() {
     # ~100ms of native CPU: the slice stays RUNNING and cannot be preempted.
-    re.match("(a+)+$", payload)
+    json.parse("[" + "1,".repeat(1000000) + "1]")
     return channelSelect([[chA, "recv"], [chB, "recv"]], 5000)
 }
 
-payload = "a".repeat(26) + "!"
 
-t = co NativeThenSelect(payload)
+t = co NativeThenSelect()
 
 # Observe the target mid-native-call so the cancel is stored while RUNNING;
 # the select park happens later in the SAME slice. In the single-worker

@@ -10,20 +10,19 @@
 # then delivers CancelledError through the normal injection point (SPEC
 # 13.2.3: a parked coroutine's wait is interrupted immediately by cancel).
 
-import re
+import json
 import time
 
-function NativeThenRecv(chx, payload) {
+function NativeThenRecv(chx) {
     # ~100ms of native CPU: the slice stays RUNNING and cannot be preempted
     # (native calls run outside the interpreter's cadence checks).
-    re.match("(a+)+$", payload)
+    json.parse("[" + "1,".repeat(1000000) + "1]")
     return chx.recv()
 }
 
 ch = channel(0)
-payload = "a".repeat(26) + "!"
 
-t = co NativeThenRecv(ch, payload)
+t = co NativeThenRecv(ch)
 
 # Observe the target mid-native-call so the cancel is stored while it is
 # RUNNING; the recv park happens later in the SAME slice. In the
@@ -45,7 +44,7 @@ t.cancel()
 # CancelledError and t.wait re-raises it here. The native prefix call is
 # uninterruptible by design (it holds the slice outside the interpreter's
 # cadence), and the instrumentation multiplier is huge on detector builds
-# (the catastrophic re.match below runs ~40x slower under ASan), so the
+# (the json parse below runs tens of times slower under ASan), so the
 # window is observed with repeated short waits under a generous overall
 # deadline instead of one fixed budget. The defect this guard pins - a
 # park published after the cancel never waking at all - keeps the target

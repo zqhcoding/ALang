@@ -3,7 +3,7 @@
 - **分类**: VM 运行时（协程取消 × 停车窗口注入 × 异常对象身份）
 - **风险**: 高（取消路径的异常注入面出现错误类型的异常对象；四张取消窗口守卫全数失败，取消语义的守卫网当前是红的）
 - **日期**: 2026-12-06
-- **状态**: open（2026-12-06 登记于 P5 #415 批次的聚焦回归甄别；与该批次改动无关，见下）
+- **状态**: resolved（2026-12-07，守卫侧根因，运行时无缺陷，见文末修复记录）
 
 ## 现象（实测，macOS arm64）
 
@@ -42,3 +42,22 @@ timeout 60 output/bin/al tests/coroutine/test_co_cancel_sleep_window_race.al
 2. `t.wait` 对已取消目标的异常对象复用路径：wait 重投递时是否复用了错误的 Exception 对象（池上另一类型）。
 3. 对照 43cc43c04（cancel 跨停车窗口投递修复）之后引入或暴露的注入路径——该提交改动了
    CoroBlock/MnParkForResult 的 cancel 重查逻辑。
+
+## 修复记录（2026-12-07）
+
+根因在守卫，不在取消路径。票据假设的两种形态（className 字符串错位、wait 重投递拿错对象）均不成立：
+运行输出第一行就是答案——`RegexError: unhandled exception in coroutine: re.match: match limit exceeded`，
+被捕获的是一个**真实**的 RegexError，不是被错标的 CancelledError。
+
+四张测试以灾难性回溯正则 `re.match("(a+)+$", "a".repeat(26) + "!")` 作「~100ms 原生 CPU 燃烧器」（目的：
+让目标协程的 slice 停在原生调用内不可抢占）。该燃烧器依赖 #405 修复（`2659df6d`）之前的旧语义——匹配上限
+超出静默当作「无匹配」。#405 按 SPEC 对齐后「上限/UTF 错误一律抛 RegexError」（与 sub 的既有行为一致），
+燃烧器在达到上限时（约数毫秒，远早于预期的 100ms）抛出 RegexError，目标协程以该 fault 收场，`t.wait`
+重投递的正是这个真实 fault。票据「失败早于 P5 #415」的定界与此吻合：#405 落库（12-04）同样早于该定界点。
+
+修复（守卫侧）：四张测试的燃烧器改为 `json.parse("[" + "1,".repeat(1000000) + "1]")`（实测 build ~8ms +
+parse ~95ms，全程单条原生调用链，slice 同样停在原生内不可抢占，且确定性不抛错）；删除 payload 形参与
+`import re`。取消窗口语义本身零改动。
+
+验证：四张守卫直接运行全 PASS（`test_co_cancel_{sleep,send,select,park}_window_race.al`）；coroutine
+类别全量聚焦回归另行随批次运行。

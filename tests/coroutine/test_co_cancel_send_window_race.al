@@ -6,19 +6,18 @@
 # by an external receiver). The park must observe the pending cancel at
 # WAITING-publish time and force-wake itself.
 
-import re
+import json
 
-function NativeThenSend(chx, payload, v) {
+function NativeThenSend(chx, v) {
     # ~100ms of native CPU: the slice stays RUNNING and cannot be preempted.
-    re.match("(a+)+$", payload)
+    json.parse("[" + "1,".repeat(1000000) + "1]")
     chx.send(v)
     return "sent"
 }
 
 ch = channel(0)
-payload = "a".repeat(26) + "!"
 
-t = co NativeThenSend(ch, payload, 42)
+t = co NativeThenSend(ch, 42)
 
 # Observe the target mid-native-call so the cancel is stored while RUNNING;
 # the send park happens later in the SAME slice. In the single-worker

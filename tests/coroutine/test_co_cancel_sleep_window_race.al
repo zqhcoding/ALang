@@ -10,19 +10,19 @@
 # is still inside the 3s sleep; the cancel is delivered only after the
 # sleep completes.
 
-import re
+import json
 import time
 
-function NativeThenSleep(payload, secs) {
-    # ~100ms of native CPU: the slice stays RUNNING and cannot be preempted.
-    re.match("(a+)+$", payload)
+function NativeThenSleep(secs) {
+    # ~100ms of native CPU (json parse over a large literal array): the slice
+    # stays RUNNING and cannot be preempted.
+    json.parse("[" + "1,".repeat(1000000) + "1]")
     time.sleep(secs)
     return "slept"
 }
 
-payload = "a".repeat(26) + "!"
 
-t = co NativeThenSleep(payload, 3.0)
+t = co NativeThenSleep(3.0)
 
 # Observe the target mid-native-call so the cancel is stored while RUNNING;
 # the sleep park happens later in the SAME slice. In the single-worker
