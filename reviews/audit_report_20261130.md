@@ -3,7 +3,7 @@
 ## 元信息
 
 - **审计对象**：ALang 全部语言层（lexer/parser/compiler/VM/GC/JIT/协程调度）、全部内置函数与内置类型方法、全部原生模块（fs/os/socket/http/pty/signal/sys/time/debug/json/re/math/codec/path/array）、治理层（capability 门控/静态扫描/CLI/打包）与字节码缓存、模块导入。
-- **审计基线**：`ff4168ad`。文中行号以该基线为准，后续提交会使行号漂移，以「文件路径 + 代码引用」为准定位。
+- **审计基线**：`906c3bc4`。文中行号以该基线为准，后续提交会使行号漂移，以「文件路径 + 代码引用」为准定位。
 - **方法**：按 20 个领域并行子代理逐行读码 → 对最高危结论逐条直读复核（本报告标注「已读码确证」）→ 发现统一归并为问题单 #344–#417（74 单，覆盖约 230 项发现）。静态读码结论在修复阶段逐条探针复现；无法复现的转 resolved 并在单内附证据。
 - **裁决（所有者已确认）**：
   1. 模块 ABI 保持 `LANG_MODULE_API_VERSION 1`（atui 弃用，aui 为现役下游，字节同步即布局契约）；
@@ -16,7 +16,7 @@
 
 | 审计发现 | 解决提交 |
 |---|---|
-| fs.stat 的 mtime/ctime/atime 截断到整秒（上游单 #343） | `ff4168ad`（平台时间戳小数秒 + 守卫 `tests/fs/test_fs_stat_mtime_fractional.al`） |
+| fs.stat 的 mtime/ctime/atime 截断到整秒（上游单 #343） | `906c3bc4`（平台时间戳小数秒 + 守卫 `tests/fs/test_fs_stat_mtime_fractional.al`） |
 
 ## 统计
 
@@ -184,38 +184,43 @@
 
 | 批次 | 状态 | 主要修复提交 |
 |---|---|---|
-| P0 #344–#351 | 完成 | `8dbe0bef` `b6d73396` `626960d1` `a32933f6` `70f4e4df` `89e85c7c` `4d23cbf7` `6f8d78f2`（守卫矩阵强化）；ABI 表述随 SPEC 修正提交落 |
-| P1 #352–#356 | 完成 | `849a627b` `6f2a232c` `c4cb5101` `c78c9fda` `fbb6e7c0` `eb3e9528` `716e9bdc` |
-| P1 #357–#366 | 完成 | `0934652f` `ac6fda33` `c3f89b9c` `b27b4735` `a81e4e6d` `e6635f38` `eb3e9528` `716e9bdc` |
-| P1 #367–#376 | 完成 | `931bbc0b` `797981fb` `0c40bfe0` `f29a482f` `156ed7c2` `207fd181` `97fe0cca` `55bdcf91` `4058b0f9` `81d1801e` `e83c47b2` `12144e95` `3a75cced` `299fe8cb` `6a6bbd2c` `7ca37bf2` `d4b5de61` `a68ef484` `48dac9a3` `6c522088` `45ec6e2e` |
-| P1 #377–#384 | 完成 | `fbd5e90c` `360785f6` `411e2408` `546427c7` `3b9ef22e` `ec0bd455` `332fa50d` `f3fae1ce` `d17e26a0` |
-| P1 #385–#389 | 完成 | `860885b7` `12b0c99a` `e029a5ba` `9cd99485` `4c3d9269` |
-| P3 #390–#398 | 完成 | `dd03cce8` `9ea806cf` `a08ef2d0` `576646f9` `22906382` `6592bbd8` `f315671b` `f3463da3` `127f6ffc`（#398 Windows 臂已经实机编译+pty 套件+conpty UT 验证） |
+| P0 #344–#351 | 完成 | `727e64c2` `61b8881a` `15a8d4d1` `e5c9d27b` `d405d453` `ca13ec7b` `7bd658b4` `96f8d04e`（守卫矩阵强化）；ABI 表述随 SPEC 修正提交落 |
+| P1 #352–#356 | 完成 | `41847878` `daba1689` `6723cfca` `ac92f9ba` `a61e75c3` `84c1952e` `0dc61600` |
+| P1 #357–#366 | 完成 | `db7aaac9` `d4ecd7e2` `01a30c87` `e3f825cb` `cbe4d6d9` `0564de47` `84c1952e` `0dc61600` |
+| P1 #367–#376 | 完成 | `7fd63145` `ace31623` `b71864b9` `2d880c0d` `35c676f6` `539b4b46` `82430c88` `30ccaf83` `e5360e5f` `adf3f4ac` `6db37b3f` `8e550cfd` `7cd93dae` `4accd0c1` `639f4f8f` `73885c4b` `ddd713e5` `3d1565b7` `ff57c4d2` `c7c38e83` `50f8aaaa` |
+| P1 #377–#384 | 完成 | `aa7fdb37` `64b9c79f` `d319322e` `d18ea3fa` `05d9dafb` `d4a3e4a1` `ad564010` `3fb579ee` `3e230338` |
+| P1 #385–#389 | 完成 | `ce1bd7c8` `9337c4bc` `9e42fbae` `86d70b75` `6e5edb64` |
+| P3 #390–#398 | 完成 | `61cef5a5` `9f9a23b5` `1a7a9f94` `a03f88f4` `7924fcd7` `31b981f4` `aee13ac5` `563fe184` `498e001c`（#398 Windows 臂已经实机编译+pty 套件+conpty UT 验证） |
 | P3 #430（新发现"唤醒丢失"，定性为守卫侧非原子计数器竞态，运行时零丢失） | resolved | 守卫改逐句柄 wait + 移除 MAXPROCS 钉，COROTRACE 证据与对照实验入票 |
-| P2 #402–#411 + #431 | 完成（#402 越界 `f0c9714e`、#403 容器语义 `31061348`、#404 json `df6c1b33`、#405 re `3b0dfccd`、#406 GB18030 `057639f4`、#407 math `938c8c0a`、#408 codec `70379524`、#409 str/bytes `aea04ee0`、#410 path `103359f5`、#411 array `54370213`、#431 跨模块继承 hasattr+分发 `c1fa6f78`；#405/#408/#410 的 NUL 长度传递与 Windows 宽路径为记录在案的 ABI/平台延后项） | 完成 |
-| P5 #412 | 完成（fs 对齐家族 `141d6746`：worker 错误属性、FIFO 流式读、tilde isLink、chmod 范围、truncate 冲刷；#413–#417 待办） | 完成 |
-| P4 #399–#401 | 完成（代码侧；Windows 实机与远端 Linux 待验证批次） | `c6d51cbb` `b937cdde` `e4c92847`（#401 缺值吞 flag/`--code` 入口边界修复 + 域授权裸值归一，SPEC udp 夹具分离绑定与探测主机） |
-| 编译器回归（#432 统一提交使类方法标量默认值落入非常量拒绝分支，全量重建 stdlib 预编译失败暴露） | tofix | `adaf59c3`（BuildConstDefaultTree 补标量字面量分支，八形态复现 + 全量构建 + 聚焦回归通过）；UT resume_free 桩补新 api 槽位 `520233f6` |
+| P2 #402–#411 + #431 | 完成（#402 越界 `04029341`、#403 容器语义 `ae43cfd0`、#404 json `70a4ccd5`、#405 re `2659df6d`、#406 GB18030 `b174f45b`、#407 math `de7f5e9a`、#408 codec `18324390`、#409 str/bytes `5982e1eb`、#410 path `7585a943`、#411 array `ca4acd87`、#431 跨模块继承 hasattr+分发 `ad428b40`；#405/#408/#410 的 NUL 长度传递与 Windows 宽路径为记录在案的 ABI/平台延后项） | 完成 |
+| P5 #412 | 完成 | `e748575b`（fs 对齐家族：worker 错误属性、FIFO 流式读、tilde 展开 isLink、chmod 范围、truncate 冲刷） |
+| P5 #413 | 完成 | `bfb2a30d`（平台家族：debug 帧局部 tracer 与行变化门、logging 级别严格化、sys frame/exit/processMemory/sys.path、time 严格 arity 与 NaN/inf、signal 保留信号与原子 enable、pty errno 家族、SPEC zh/en 九处同步）；input EOF 回归随批次修复 `04819c7a` |
+| P5 #414 | 进行中 | socket/http 对齐家族（端口校验/URL 边界/HEAD/重发/超时/头注入/静默丢参/资源上限，12 项） |
+| P5 #415 | 完成 | `5fcf302f`（内置函数家族：SPEC 对齐 + eval/exec 代码对象驻留复用） |
+| P5 #416 | 完成 | `5256df63`（编译器注解家族：注解严格性与参数一致 + 打包调用字段守卫） |
+| P5 #417 | 完成 | `58c99d06`（文档卫生家族：token 名表缺口 + 文档/测试布局清理） |
+| P4 #399–#401 | 完成（代码侧；Windows 实机与远端 Linux 待验证批次） | `aae1d836` `2966632d` `58b18bd1`（#401 缺值吞 flag/`--code` 入口边界修复 + 域授权裸值归一，SPEC udp 夹具分离绑定与探测主机） |
+| 编译器回归（#432 统一提交使类方法标量默认值落入非常量拒绝分支，全量重建 stdlib 预编译失败暴露） | tofix | `28adfd74`（BuildConstDefaultTree 补标量字面量分支，八形态复现 + 全量构建 + 聚焦回归通过）；UT resume_free 桩补新 api 槽位 `d1154209` |
 
 ### 上游协处理项
 
-- **#427（class void 值 stale hash 崩溃）**：所有者已在 `464aeec3` 以声明式 `classAttrNames` 槽位判别方案修复（覆盖四个加载面与反射 API 族，void 成为一等值）；本仓先前自修的两个提交在合入时移除，修复与守卫以上游版本为准。
+- **#427（class void 值 stale hash 崩溃）**：所有者已在 `da69989f` 以声明式 `classAttrNames` 槽位判别方案修复（覆盖四个加载面与反射 API 族，void 成为一等值）；本仓先前自修的两个提交在合入时移除，修复与守卫以上游版本为准。
 
 ### 新增任务（所有者 2026-12-03 指示）
 
 1. **Windows pty（ConPTY）全场景自闭环验证与修复**：下游应用反馈 Windows 下 pty 模块大量异常与功能不全。要求以 ALang 自身驱动 pty 模块做全场景功能验证（pty 覆盖缺口 15 项：bytes 写、超时边界、HUP 忽略子进程、rows/cols 校验、UTF-8 跨块拆断等，对应票据 #398 与 P6 覆盖矩阵），修复全部已知与潜在问题；macOS 侧保证编译通过，Windows 行为待实机验证批次确认。
-2. **tests 存量基线失败修复**（2026-12-03 完成）：`ut/unobserved_fault_format`（`76e814dd`，恢复被夹带 revert 的 position-less fault 打印）、`ut/cli`（`83a3fe61`，SaveStandalone 补写头部依赖段，同时修复打包应用冷启动）、`ut/resume_free`（`72a10257`，stub 补 ThrowTypedErrorEx）、`gc/mem_suite`（`d1a24f9a`，pty 读缓冲补 NUL 终止修堆越读 + MakeString/MakeBytes 重置陈旧 freed 守卫修 json churn 泄漏；`e8893e92` 顺带修复 lsp/test_lsp_completion——parser 块语句行域延伸到闭括号）。基线甄别结果：`sys/test_sfx_app_tag`、`ut/http_serve` 随上述修复转绿，lsp 套件全绿。
+2. **tests 存量基线失败修复**（2026-12-03 完成）：`ut/unobserved_fault_format`（`4148cab4`，恢复被夹带 revert 的 position-less fault 打印）、`ut/cli`（`dd74f3af`，SaveStandalone 补写头部依赖段，同时修复打包应用冷启动）、`ut/resume_free`（`be52ca38`，stub 补 ThrowTypedErrorEx）、`gc/mem_suite`（`a035a511`，pty 读缓冲补 NUL 终止修堆越读 + MakeString/MakeBytes 重置陈旧 freed 守卫修 json churn 泄漏；`001ea067` 顺带修复 lsp/test_lsp_completion——parser 块语句行域延伸到闭括号）。基线甄别结果：`sys/test_sfx_app_tag`、`ut/http_serve` 随上述修复转绿，lsp 套件全绿。
 
 ### 新增任务 2 甄别与修复记录（2026-12-03 复核）
 
 - 四例基线失败在当前 HEAD 全部通过（所涉修复此前批次已落库）：`ut/unobserved_fault_format`、`ut/cli`、`ut/resume_free`、`gc/mem_suite`（监控器全量 78 例通过，UTF-8 读取崩溃未复现）。
-- `lsp/test_lsp_completion`：合入附带。`411e2408` 的悬空成员访问硬错误在 lsp 恢复模式下丢弃整条语句，包围 class/function 行区间塌缩，`this.` 补全退化为全局列表。修复：`ParseAttribute` 在 recovery 模式记录同文案非致命诊断并保持语句可解析（编译路径不变），票据 `reviews/issues/issue_429_lsp_dangling_member_access_recovery_20261203.md`。
-- `ut/http_serve`：合入附带。`HttpHvRespondRequest` 增加 contentType 参数后 UT 未同步；UT 链接 http_hv.cc 需 openssl 头与库，tests/run.sh 增加 `$OPENSSL_INC`/`$OPENSSL_LIB` 运行时探测（pkg-config 及常见 keg 前缀），不落机器路径。修复提交 `3c84ee21`。
+- `lsp/test_lsp_completion`：合入附带。`d319322e` 的悬空成员访问硬错误在 lsp 恢复模式下丢弃整条语句，包围 class/function 行区间塌缩，`this.` 补全退化为全局列表。修复：`ParseAttribute` 在 recovery 模式记录同文案非致命诊断并保持语句可解析（编译路径不变），票据 `reviews/issues/issue_429_lsp_dangling_member_access_recovery_20261203.md`。
+- `ut/http_serve`：合入附带。`HttpHvRespondRequest` 增加 contentType 参数后 UT 未同步；UT 链接 http_hv.cc 需 openssl 头与库，tests/run.sh 增加 `$OPENSSL_INC`/`$OPENSSL_LIB` 运行时探测（pkg-config 及常见 keg 前缀），不落机器路径。修复提交 `c6ed27fd`。
 - `sys/test_sfx_app_tag`：当前 HEAD 通过（3 轮），非存量失败。
 
-### 剩余队列
+### 剩余队列（2026-12-07 刷新）
 
-P4 #399–#401 代码侧完成（2026-12-04，见进度表；平台验证随批次）。下一批：P2 #402–#411 → P5 #412–#417 → P6 覆盖矩阵 → 三平台全量收尾（远端 Linux 验证因网络恢复情况另行安排增量同步）。#430（"唤醒丢失"）已定性为守卫侧竞态并解决：并发守卫完成判定一律逐句柄 wait 或独立槽位（SPEC §14.5 非原子读改写契约）。#431（跨模块继承 hasattr，开放缺陷 RED 守卫）随 P2 语言正确性批次处理。
+P0–P4 与 P2 全部完成；P5 五张完成（#412、#413、#415–#417），#414（socket/http 对齐家族）进行中。其后依次：#433（cancel 窗口 RegexError 类名，四张协程守卫 RED）排查修复；tofix 验收（#306、#324–#333、#343，修复已落树待审计方验收）；开放票复核（#238、#263、#267、#279、#290、#418、#423、#426，其中 Windows 侧三张待实机批次）；P6 覆盖矩阵；三平台全量收尾（远端 Linux/Windows 验证随网络恢复另行安排增量同步）。#430（"唤醒丢失"）已定性为守卫侧竞态并解决：并发守卫完成判定一律逐句柄 wait 或独立槽位（SPEC §14.5 非原子读改写契约）。#431 已随 P2 批次完成（`ad428b40`）。#432/#434 开发方修复已落树待验收；#435（for 循环名绑定读内置）开发方修复中。
 
 ## 测试覆盖缺口（P6 输入，摘录）
 
