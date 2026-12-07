@@ -37,6 +37,14 @@ typedef struct SocketContext {
   int pendingFds[16];  // accepted fds queued for the next tcpAccept
   int pendingCount;
   int recvMax;  // tcpRecvBytes per-call read cap (bytes)
+  // Handle kind carried by the container object owning this context:
+  // 0 = a tcpConnect/tcpAccept connection, 1 = a tcpListen listener,
+  // 2 = a udpBind UDP handle. The typed-error contract distinguishes
+  // "not this module's handle at all" (TypeError) from "a handle of the
+  // wrong family" (also TypeError), so recv/send entry points can reject
+  // a connection parked on a listener fd or a datagram call on a TCP
+  // socket instead of failing deep inside a syscall with a confusing error.
+  int kind;
 
   // Refcount: 1 = the owner side (coro resume / close / finalize paths). Each
   // still-queued posted completion callback (the async TCP connect handoff)

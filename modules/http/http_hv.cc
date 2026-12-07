@@ -10,6 +10,7 @@
 #include <hv/herr.h>
 #include <hv/hurl.h>
 #include <hv/hssl.h>
+#include <hv/hsocket.h>
 
 // The vendored libhv is built with the OpenSSL backend (modules/http
 // CMakeLists forces WITH_OPENSSL), so an hssl_ctx_t is an SSL_CTX*. The
@@ -32,6 +33,8 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #else
+#include <arpa/inet.h>
+#include <netinet/in.h>
 #include <netdb.h>
 #endif
 #include <queue>
@@ -252,6 +255,23 @@ static void HttpHvClassifyFailure(int ret, const std::string &url, int *errClass
     *errClass = kHttpErrTimeout;
     return;
   }
+#ifdef _WIN32
+  if (ret == -WSAETIMEDOUT) {
+    // The connect phase failed on its own budget (libhv returns the negated
+    // WSA code from its connect timeout); a connect-phase timeout is a
+    // TimeoutError by the module's contract, not a generic OSError.
+    *errClass = kHttpErrTimeout;
+    return;
+  }
+#else
+  if (ret == -ETIMEDOUT) {
+    // The connect phase failed on its own budget (libhv returns the negated
+    // errno from its connect timeout); a connect-phase timeout is a
+    // TimeoutError by the module's contract, not a generic OSError.
+    *errClass = kHttpErrTimeout;
+    return;
+  }
+#endif
   if (ret == -ERR_NEW_SSL_CTX || ret == -ERR_NEW_SSL || ret == -ERR_SSL_HANDSHAKE) {
     // libhv collapses explicit SSL setup failures into its SSL error codes.
     *errClass = kHttpErrTls;
@@ -495,10 +515,17 @@ static void HttpDoRequestSync(HttpRequestTask *task) {
   auto req = std::make_shared<HttpRequest>();
   req->method = http_method_enum(canonicalMethod);
   req->url = task->url;
+  // Disable the stock fail retry: HttpRequest::Init presets retry_count=1,
+  // which resends the whole request once after a send/recv failure - a
+  // non-idempotent POST whose first attempt the server already acted on
+  // would be submitted twice. Retrying is the caller's decision.
+  req->retry_count = 0;
+  req->retry_delay = 0;
   // libhv stores timeout/connect_timeout as uint16_t SECONDS; 0 means "not
   // set" and falls back to libhv defaults (10s connect). Round fractional
   // seconds UP so e.g. connectTimeout=0.001 becomes 1s instead of truncating
-  // to 0 and silently blocking for the 10s default on unroutable hosts.
+  // to 0 and silently blocking for the 10s default on unroutable hosts. The
+  // adapter validates the value range.
   req->timeout = static_cast<uint16_t>(std::ceil(task->timeoutSec));
   req->connect_timeout = static_cast<uint16_t>(std::ceil(task->connectTimeoutSec));
 
@@ -791,6 +818,10 @@ static void HttpDoPostStreamSync(HttpStreamTask *task) {
   auto req = std::make_shared<HttpRequest>();
   req->method = http_method_enum("POST");
   req->url = task->url;
+  // No stock fail retry and a caller-budgeted dial phase: same contract as
+  // the buffered request path.
+  req->retry_count = 0;
+  req->retry_delay = 0;
   // http_client_exec derives so_rcvtimeo from req->timeout on each recv call,
   // so this is a per-recv idle timeout -- callers pass a generous value for
   // long-spaced streaming chunks (e.g. LLM token generation). req->connect_timeout
@@ -993,6 +1024,15 @@ struct HttpQueueServer : HttpServerBase {
   void *wakeupCtx{nullptr};
 };
 
+// Backpressure bounds for the queue server. Concurrent requests beyond the
+// pending cap get 503 (the server is overloaded, not broken); a declared
+// request body beyond the size cap gets 413 before the handler runs. A
+// chunked body that never declares its size is accumulated by the parser
+// before the handler sees it - that residual unbounded shape is a transport
+// limitation, recorded in the module ticket.
+static const size_t kHttpPendingRequestCap = 256;
+static const size_t kHttpRequestBodyCap = 64 * 1024 * 1024;
+
 void *HttpHvServeQueue(const char *host, int port, void (*wakeupCb)(void *ctx), void *wakeupCtx, const char *certFile,
                        const char *keyFile) {
   hlogd("[HttpHv] serveQueue %s:%d tls=%d", host, port, certFile != nullptr);
@@ -1011,6 +1051,23 @@ void *HttpHvServeQueue(const char *host, int port, void (*wakeupCb)(void *ctx), 
     if (!qs->running || !qs->accepting) {
       hlogw("[HttpHv] request rejected: server stopping or shut down");
       return 503;
+    }
+    {
+      std::lock_guard<std::mutex> lock(qs->mtx);
+      if (qs->pendingRequests.size() >= kHttpPendingRequestCap) {
+        hlogw("[HttpHv] request rejected: pending queue full (%d)", (int)qs->pendingRequests.size());
+        return 503;
+      }
+    }
+    {
+      std::string cl = ctx->request->GetHeader("Content-Length");
+      if (!cl.empty()) {
+        long long declared = atoll(cl.c_str());
+        if (declared > (long long)kHttpRequestBodyCap) {
+          hlogw("[HttpHv] request rejected: declared body %lld over the cap", declared);
+          return 413;
+        }
+      }
     }
 
     HttpRequest *hvReq = ctx->request.get();
@@ -1254,6 +1311,12 @@ void HttpHvRespondRequest(const HttpQueueRequestPtr &req, int statusCode, const 
   if (req->writer != nullptr) {
     req->writer->response->status_code = (http_status)req->statusCode;
     if (req->method == "HEAD") {
+      // A HEAD response carries the same header set GET would return -
+      // including the Content-Length of the would-be body - while the body
+      // itself is never sent (RFC 9110 semantics; libhv's parser skips the
+      // body of HEAD responses). Zeroing the length here would make every
+      // HEAD response claim an empty resource.
+      req->writer->response->headers["Content-Length"] = hv::to_string((long long)req->responseBody.size());
       req->writer->response->body = "";
     } else {
       req->writer->response->body = req->responseBody;

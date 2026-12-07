@@ -8072,8 +8072,8 @@ import socket
 | `socket.tcpAccept(listener[, timeout])` | `(obj[, num]) -> obj` | 双模式 | 从 `manual=true` 监听句柄接受一个连接（可设超时），返回连接对象（返回值结构与 `tcpConnect` 相同）；对端连接先到时从待接队列立即取回 |
 | `socket.tcpConnect(host, port[, timeout])` | `(str, int[, num]) -> obj` | 双模式 | 建立 TCP 连接（可设超时），返回连接对象供后续收发使用 |
 | `socket.tcpSend(conn, data)` | `(obj, str|bytes) -> int` | 同步 | 通过连接发送数据，返回实际发送字节数（部分发送或缓冲满时返回实际值或 0，不抛错）；str/bytes 均按长度发送（含 NUL） |
-| `socket.tcpRecv(conn[, timeout])` | `(obj[, num]) -> str` | 双模式 | 从连接接收数据（单次最多 4096 字节的部分读）；对端关闭返回 `""` |
-| `socket.tcpRecvBytes(conn[, maxBytes][, timeout])` | `(obj[, int][, num]) -> bytes` | 双模式 | 按原始字节接收（单次最多 maxBytes 字节，默认 4096，上限 1MB）；对端关闭返回空 bytes |
+| `socket.tcpRecv(conn[, timeout])` | `(obj[, num]) -> str` | 双模式 | 从连接接收数据（单次最多 4096 字节的部分读）；对端关闭返回 `""`；对非连接对象（普通 dict、监听句柄、UDP 句柄）抛 `TypeError` |
+| `socket.tcpRecvBytes(conn[, maxBytes][, timeout])` | `(obj[, int][, num]) -> bytes` | 双模式 | 按原始字节接收（单次最多 maxBytes 字节，默认 4096，上限 1MB）；对端关闭返回空 bytes；对非连接对象抛 `TypeError` |
 | `socket.tcpClose(conn)` | `(obj) -> void` | 同步 | 关闭连接并释放资源；对已关闭连接重复关闭为幂等空操作 |
 | `socket.udpBind(host, port)` | `(str, int) -> obj` | 同步 | 创建并绑定 UDP 套接字，返回套接字句柄对象 |
 | `socket.udpSendTo(handle, data, host, port)` | `(obj, str, str, int) -> int` | 同步 | 向指定地址发送 UDP 数据报，返回实际发送字节数 |
@@ -8179,6 +8179,7 @@ c = co BadResolve()
 - 手动 accept 模式（`manual=true`）：不启动回显；接受的连接进入容量 16 的待接队列等待 `tcpAccept`，队列溢出的连接被关闭（拒绝）。手动模式下必须用 `tcpAccept` 取连接；在回显句柄上调用 `tcpAccept` 抛 `TypeError`
 - 监听容器登记进模块级注册表（GC 可达），保证「创建后丢弃句柄」的监听器持续工作；fd 与原生上下文由显式 `udpClose` 或退出清理释放。手动监听器被关闭时，待接队列中的连接一并关闭
 - 接受的连接（两种模式）均默认开启 `TCP_NODELAY`（禁用 Nagle，避免请求-响应模式与延迟 ACK 交互产生数十毫秒级停顿）
+- 接受的连接 fd 不被子进程继承（close-on-exec）：`os.spawn` 子进程不会持有连接 fd，父进程关闭后对端立即看到断开
 
 平台差异：Windows 的 `SO_REUSEADDR` 允许对同一端口重复绑定（语义较 POSIX 宽松），因此 `EADDRINUSE` 的 `OSError` 保证仅在 Linux/macOS 上成立；Windows 上端口被其它进程占用时可能成功返回，须以实际行为为准。
 
@@ -8482,6 +8483,8 @@ socket.udpClose(srv)
 | `OSError` | `bind` 失败（端口占用） | EADDRINUSE |
 | `PermissionError` | `bind` 到特权端口且无权限 | EACCES |
 
+datagram 端点遵循 POSIX bind 契约：对同一地址与端口的第二次 `udpBind` 抛 `OSError`（EADDRINUSE）——UDP 不设置 `SO_REUSEADDR`，通配地址与具体地址的两个句柄不能静默共享同一端口；显式 `udpClose` 后立即重绑同一端口总是可行（datagram socket 无 TIME_WAIT）。`tcpListen` 保留 `SO_REUSEADDR` 快速重绑定。
+
 用例：
 ```al
 import socket
@@ -8583,7 +8586,7 @@ socket.udpClose(42)     # TypeError：非句柄对象
 
 ### 16.4 http 模块（HTTP 客户端/服务器）
 
-`http` 模块提供 HTTP 客户端和服务器功能，事件循环由 `lang::EventLoop` 驱动。`http://` 和 `https://` 两种 URL 都直接支持，TLS 是内建的。TLS 证书校验默认开启：`https://` 请求会验证服务器证书链和主机名，信任库默认使用系统 CA。校验失败时抛 `VerifyError`（MRO 父类为 `ConnectionError`/`OSError`，附带 `.peerHost`/`.peerPort` 字段）。所有请求动词都支持两个关键字参数：`verify`（bool，默认 true，显式关闭校验后由调用方自行承担安全风险）和 `caBundle`（str，CA 证书束路径，用于显式信任私签证书）。客户端请求函数有两种工作模式：在主协程（顶层代码）中调用时协作式阻塞直到完成；在 `co` 协程中调用时挂起该协程并让出调度，完成后自动恢复。服务器以句柄形式工作：`http.server(host, port, handler)` 同步完成创建与绑定，并立即返回句柄。`Server.serve()` 有两种工作模式，会阻塞直到 `Server.stop()` 被调用或进程退出。`Server.stop()` 同步发起优雅停服。服务端 TLS：在 `http.server(host, port, handler, cert=..., key=...)` 中提供证书和私钥后，该端口只以 https 监听，证书和私钥必须成对提供。每个请求由一个独立的协程处理。每个请求字典都携带该请求专属的 SSE 流句柄（`req["stream"]`，见下文）。`http.staticFile` 和流句柄方法（`stream.write`/`stream.end`）是同步函数，可以在任意上下文中调用。
+`http` 模块提供 HTTP 客户端和服务器功能，事件循环由 `lang::EventLoop` 驱动。`http://` 和 `https://` 两种 URL 都直接支持，TLS 是内建的。TLS 证书校验默认开启：`https://` 请求会验证服务器证书链和主机名，信任库默认使用系统 CA。校验失败时抛 `VerifyError`（MRO 父类为 `ConnectionError`/`OSError`，附带 `.peerHost`/`.peerPort` 字段）。所有请求动词都支持两个关键字参数：`verify`（bool，默认 true，显式关闭校验后由调用方自行承担安全风险）和 `caBundle`（str，CA 证书束路径，用于显式信任私签证书）。客户端 URL 必须是绝对地址：携带 `http://` 或 `https://` scheme 与非空主机名，相对路径、空串、裸主机名抛 `ValueError`。客户端不做失败自动重发：传输失败（含连接被重置）直接抛出对应异常，是否重试由调用方决定——非幂等请求（POST 等）的重复提交因此不会静默发生。请求头名与值不得含 CR/LF，否则抛 `ValueError`。客户端请求函数有两种工作模式：在主协程（顶层代码）中调用时协作式阻塞直到完成；在 `co` 协程中调用时挂起该协程并让出调度，完成后自动恢复。服务器以句柄形式工作：`http.server(host, port, handler)` 同步完成创建与绑定，并立即返回句柄。`Server.serve()` 有两种工作模式，会阻塞直到 `Server.stop()` 被调用或进程退出。`Server.stop()` 同步发起优雅停服。服务端 TLS：在 `http.server(host, port, handler, cert=..., key=...)` 中提供证书和私钥后，该端口只以 https 监听，证书和私钥必须成对提供。每个请求由一个独立的协程处理。每个请求字典都携带该请求专属的 SSE 流句柄（`req["stream"]`，见下文）。`http.staticFile` 和流句柄方法（`stream.write`/`stream.end`）是同步函数，可以在任意上下文中调用。服务器对并发请求设上限：待处理请求队列满（256）时新请求收到 `503`；声明的请求体超过 64MB 时收到 `413`，handler 不会执行。
 
 日志开关：`http` 模块的传输层日志由环境变量 `AL_HTTP_LOG` 控制，取值是整数日志级别（`0`=VERBOSE…`5`=FATAL）。设置该变量后日志启用，输出到当前目录的 `libhttp.YYYYMMDD.log`；未设置时默认禁用。详情见 §19.3。
 
@@ -8613,7 +8616,7 @@ import http
 
 | 属性/方法 | 类型 | 说明 |
 |---|---|---|
-| `.body` | str | 响应体字符串，已做 UTF-8 解码；非 UTF-8 响应可能包含 U+FFFD 替换字符 |
+| `.body` | str | 响应体字符串，已做 UTF-8 解码；无效字节序列以 U+FFFD 替换字符替换；str 视图在首个 NUL 字节处截断，完整原始字节经 `.bytes()` 获取 |
 | `.status` | int | HTTP 状态码（如 `200`、`404`、`500`） |
 | `.headers` | dict[str,str] | 响应头字典 |
 | `.contentType` | str | Content-Type 响应头 |
@@ -8640,10 +8643,10 @@ import http
 | 参数 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
 | `body` | str 或 bytes | 必填（POST/PUT/PATCH）；`http.request` 可省略 | 请求体；bytes 按原始字节发送，允许内嵌 NUL |
-| `headers` | dict | `void` | 请求头字典（str→str，其他类型的条目会被跳过；`http.get` 不支持此参数） |
+| `headers` | dict | `void` | 请求头字典（str→str，其他类型的条目会被跳过；头名与值不得含 CR/LF，否则抛 `ValueError`；`http.get` 不支持此参数） |
 | `chunkCb` | fn | `void` | 仅 `http.post` 支持：流式回调 `chunkCb(chunk: bytes) -> bool`，返回 `false` 时中止流 |
-| `timeout` | num（秒） | `5` | 总超时/读超时；对流式请求，它是两个数据块之间的空闲超时；LLM 流式场景应显式传入较大的值，例如 `600` |
-| `connectTimeout` | num（秒） | `5` | TCP 连接阶段的超时；若超过 `timeout`，以 `timeout` 为准 |
+| `timeout` | num（秒） | `5` | 总超时/读超时；必须是有限正数且不超过 65535（负数、0、NaN/inf、超界抛 `ValueError`）；对流式请求，它是两个数据块之间的空闲超时；LLM 流式场景应显式传入较大的值，例如 `600` |
+| `connectTimeout` | num（秒） | `5` | TCP 连接阶段的超时；值域同 `timeout`；若超过 `timeout`，以 `timeout` 为准。连接期超时抛 `TimeoutError`（携带 `.timeoutSec`）。记录在案的传输层约束：连接阶段存在 10 秒的内部上限，高于 10 秒的 `connectTimeout` 按 10 秒生效 |
 
 返回值：`Response` 对象（任何 HTTP 状态码都返回 Response，包括 4xx/5xx）
 
@@ -8653,11 +8656,12 @@ import http
 
 | 异常 | 触发条件 | 附加字段 |
 |---|---|---|
-| `TypeError` | 参数类型不匹配 | — |
+| `TypeError` | 参数类型不匹配（含 `verify` 非 bool、`caBundle` 非字符串） | — |
+| `ValueError` | URL 不含 `http://`/`https://` scheme 或主机名为空；`timeout`/`connectTimeout` 为负数、0、非有限值或超过 65535；请求头名/值含 CR/LF | — |
 | `DnsError` | URL 主机名解析失败 | — |
 | `ConnectionRefusedError` | 连接被拒绝 | `.peerHost` `.peerPort` |
 | `VerifyError` | TLS 证书校验失败（自签/过期/主机名不匹配；`verify=false` 可显式关闭） | `.peerHost` `.peerPort` |
-| `TimeoutError` | 请求超时 | `.timeoutSec` |
+| `TimeoutError` | 请求超时（总超时或连接期超时） | `.timeoutSec` |
 | `OSError` | 其他网络错误（TLS 失败、协议错误、连接重置等） | `.errno` |
 
 - 返回 `Response` 对象，调用方用 `.status`/`.ok`/`.body` 区分成功与失败
@@ -8745,7 +8749,7 @@ c = co StreamLLM("https://api.openai.com/v1/chat/completions")
 | `http.put` | `url` `body` | `headers` `timeout` `connectTimeout` |
 | `http.patch` | `url` `body` | 同上 |
 | `http.delete` | `url` | `headers` `timeout` `connectTimeout` |
-| `http.head` | `url` | 同上（HTTP 规范中 HEAD 响应无 body，`.body` 通常为 `""`） |
+| `http.head` | `url` | 同上（HTTP 规范中 HEAD 响应无 body，`.body` 通常为 `""`；响应头与对应 GET 相同，`Content-Length` 镜像 GET 的响应体长度） |
 | `http.options` | `url` | 同上 |
 
 都返回 `Response` 对象，异常与 `http.get` 相同。
@@ -8809,9 +8813,9 @@ c = co ListDir("https://dav.example.com/dir/")
 | 参数 | 类型 | 必填 | 说明 |
 |---|---|---|---|
 | `host` | str | 是 | 绑定地址（如 `"127.0.0.1"`） |
-| `port` | int | 是 | 绑定端口 |
+| `port` | int | 是 | 绑定端口（0-65535，超界抛 `TypeError`） |
 | `handler` | function | 是 | 请求处理函数（见「请求字典结构」与「Handler 返回值」） |
-| `cert` | str | 否 | TLS 证书（PEM）；提供时该端口仅以 https 监听 |
+| `cert` | str | 否 | TLS 证书（PEM）；提供时该端口仅以 https 监听；提供非字符串值抛 `TypeError`（不会静默回落为明文监听） |
 | `key` | str | 否 | TLS 私钥（PEM）；必须与 `cert` 成对提供（否则 `TypeError`） |
 
 行为：同步创建并绑定服务器，成功后立即返回 `Server` 句柄。绑定失败（例如端口被占用）时同步抛 `OSError`，错误在创建时就暴露出来，而不是等到服务启动之后。服务器创建完成后就可以接受请求；是否阻塞等待停服，由 `Server.serve()` 决定。
@@ -8877,7 +8881,8 @@ s = http.server("127.0.0.1", 8080, function(req) {
 | 包含 | 命中的文件按符号链接解析后必须仍位于 rootDir 之内：root 内指向根外的符号链接、URL 中带 NUL 字节的路径同样返回 404；包含检查无条件生效，与是否开启门控无关 |
 | 门控 | `--permission` 下对**解析后的服务文件路径**逐请求判定 `fs.read`（路径由 URL 在模块内算出，调用边界无法代判）；审计模式记录事件行后放行，每次被服务文件一行 |
 | 目录 | 路径解析到目录时尝试读取 `index.html`（不存在则返回 404，不生成目录列表） |
-| MIME | 按扩展名猜测（html/css/js/json/png/jpg/gif/svg/ico/txt/xml/pdf/wasm/woff/mp3/mp4…），未知类型返回 `application/octet-stream` |
+| 类型 | 只服务常规文件：命名管道（FIFO）、设备节点等非常规文件返回 404，不会阻塞 handler 等待写入方 |
+| MIME | 按扩展名猜测（扩展名匹配大小写不敏感，`IMG.PNG` 返回 `image/png`；html/css/js/json/png/jpg/gif/svg/ico/txt/xml/pdf/wasm/woff/mp3/mp4…），未知类型返回 `application/octet-stream` |
 | 返回 | `{status: 200, body: <文件内容>, contentType: <MIME>}` 或 `{status: 404, body: "Not Found", contentType: "text/plain"}` |
 
 Handler 写法示例：旧数据模式对应的 handler 实现方式（数据入参模式已移除）：

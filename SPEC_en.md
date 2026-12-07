@@ -8017,8 +8017,8 @@ import socket
 | `socket.tcpAccept(listener[, timeout])` | `(obj[, num]) -> obj` | dual-mode | accepts one connection from a `manual=true` listener handle (optional timeout), returning a connection object (with the same structure as `tcpConnect`'s return value); connections that arrived earlier are returned immediately from the pending queue |
 | `socket.tcpConnect(host, port[, timeout])` | `(str, int[, num]) -> obj` | dual-mode | establishes a TCP connection (optional timeout), returning a connection object for subsequent I/O |
 | `socket.tcpSend(conn, data)` | `(obj, str|bytes) -> int` | sync | sends data over the connection, returning the number of bytes actually sent (a partial send or a full buffer returns the actual value or 0, without throwing); both str and bytes payloads send by length (NUL bytes included) |
-| `socket.tcpRecv(conn[, timeout])` | `(obj[, num]) -> str` | dual-mode | receives from the connection (a partial read of at most 4096 bytes); a peer close returns `""` |
-| `socket.tcpRecvBytes(conn[, maxBytes][, timeout])` | `(obj[, int][, num]) -> bytes` | dual-mode | receives raw bytes (a partial read, at most maxBytes per call, default 4096, cap 1MB); the peer closing returns empty bytes |
+| `socket.tcpRecv(conn[, timeout])` | `(obj[, num]) -> str` | dual-mode | receives from the connection (a partial read of at most 4096 bytes); a peer close returns `""`; a non-connection object (plain dict, listener handle, UDP handle) raises `TypeError` |
+| `socket.tcpRecvBytes(conn[, maxBytes][, timeout])` | `(obj[, int][, num]) -> bytes` | dual-mode | receives raw bytes (a partial read, at most maxBytes per call, default 4096, cap 1MB); the peer closing returns empty bytes; a non-connection object raises `TypeError` |
 | `socket.tcpClose(conn)` | `(obj) -> void` | sync | closes the connection and frees resources; re-closing a closed connection is an idempotent no-op |
 | `socket.udpBind(host, port)` | `(str, int) -> obj` | sync | creates and binds a UDP socket, returning the socket handle object |
 | `socket.udpSendTo(handle, data, host, port)` | `(obj, str, str, int) -> int` | sync | sends a UDP datagram to the given address, returning the bytes actually sent |
@@ -8124,6 +8124,7 @@ Behavior:
 - Manual accept mode (`manual=true`): no echo; accepted connections enter a pending queue of capacity 16 waiting for `tcpAccept`; connections beyond the queue capacity are closed (rejected). Manual listeners must use `tcpAccept` — calling `tcpAccept` on an echo handle throws `TypeError`
 - The listener container registers in the module-level registry (GC-reachable), guaranteeing "create and drop the handle" listeners keep working; the fd and native context are freed by explicit `udpClose` or the exit cleanup. Closing a manual listener also closes the connections queued in its pending queue
 - Accepted connections (both modes) default to `TCP_NODELAY` (Nagle disabled, avoiding the tens-of-milliseconds stalls caused by the interaction of the request-response pattern with delayed ACK)
+- Accepted connection fds are not inherited by child processes (close-on-exec): `os.spawn` children never hold a connection fd, and the peer sees the disconnect as soon as the parent closes
 
 Platform differences: Windows's `SO_REUSEADDR` allows repeated binds on the same port (looser than POSIX), so the `EADDRINUSE` `OSError` guarantee holds only on Linux/macOS; on Windows a port held by another process may still succeed — verify by actual behavior.
 
@@ -8423,9 +8424,11 @@ Exceptions:
 
 | Exception | Trigger | errno |
 |---|---|---|
-| `TypeError` | argument type mismatch | — |
+| `TypeError` | argument type mismatch; `port` outside `[0, 65535]` | — |
 | `OSError` | `bind` failed (port in use) | EADDRINUSE |
 | `PermissionError` | `bind` to a privileged port without permission | EACCES |
+
+Datagram endpoints follow the POSIX bind contract: a second `udpBind` to the same address and port raises `OSError` (EADDRINUSE) — UDP does not set `SO_REUSEADDR`, so a wildcard binding and a specific-address binding cannot silently share one port and split the datagram stream; rebinding the same port right after an explicit `udpClose` always works (datagram sockets have no TIME_WAIT). `tcpListen` keeps `SO_REUSEADDR` for fast rebinding.
 
 Examples:
 ```al
@@ -8528,7 +8531,7 @@ socket.udpClose(42)     # TypeError: not a handle object
 
 ### 16.4 The http Module (HTTP Client/Server)
 
-The `http` module provides HTTP client and server functionality, with the event loop driven by `lang::EventLoop`. Both `http://` and `https://` URLs work directly because TLS is built in. TLS certificate verification is on by default: `https://` requests validate the server certificate chain and host name, and the trust store defaults to the system CAs. A verification failure throws `VerifyError` (MRO parents `ConnectionError`/`OSError`, carrying `.peerHost`/`.peerPort`). Every request verb accepts two keyword arguments: `verify` (bool, default true; if you disable verification explicitly, you carry the security responsibility yourself) and `caBundle` (str, a CA bundle path for explicitly trusting private certificates). The client request functions have two modes: called from the main coroutine (top-level code) they block cooperatively until completion; called inside `co` they suspend that coroutine, yield scheduling, and resume automatically on completion. The server works through a handle: `http.server(host, port, handler)` synchronously creates and binds the server and returns the handle immediately. `Server.serve()` has two modes and blocks until `Server.stop()` is called or the process exits. `Server.stop()` synchronously starts a graceful shutdown. For server-side TLS, after `http.server(host, port, handler, cert=..., key=...)` is given a certificate and a private key, that port listens https-only; the certificate and key must be provided as a pair. Each request is handled by its own coroutine. Every request dict carries a per-request SSE stream handle (`req["stream"]`, see below). `http.staticFile` and the stream handle methods (`stream.write`/`stream.end`) are synchronous and callable from any context.
+The `http` module provides HTTP client and server functionality, with the event loop driven by `lang::EventLoop`. Both `http://` and `https://` URLs work directly because TLS is built in. TLS certificate verification is on by default: `https://` requests validate the server certificate chain and host name, and the trust store defaults to the system CAs. A verification failure throws `VerifyError` (MRO parents `ConnectionError`/`OSError`, carrying `.peerHost`/`.peerPort`). Every request verb accepts two keyword arguments: `verify` (bool, default true; if you disable verification explicitly, you carry the security responsibility yourself) and `caBundle` (str, a CA bundle path for explicitly trusting private certificates). Client URLs must be absolute: carrying an `http://` or `https://` scheme and a non-empty host; a relative path, an empty string, or a bare host name throws `ValueError`. The client never resends a failed request on its own: a transport failure (including a connection reset) surfaces as its typed exception, and retrying is the caller's decision — a non-idempotent request (POST and friends) is therefore never silently submitted twice. Request header names and values must not contain CR/LF, otherwise `ValueError` is thrown. The client request functions have two modes: called from the main coroutine (top-level code) they block cooperatively until completion; called inside `co` they suspend that coroutine, yield scheduling, and resume automatically on completion. The server works through a handle: `http.server(host, port, handler)` synchronously creates and binds the server and returns the handle immediately. `Server.serve()` has two modes and blocks until `Server.stop()` is called or the process exits. `Server.stop()` synchronously starts a graceful shutdown. For server-side TLS, after `http.server(host, port, handler, cert=..., key=...)` is given a certificate and a private key, that port listens https-only; the certificate and key must be provided as a pair. Each request is handled by its own coroutine. Every request dict carries a per-request SSE stream handle (`req["stream"]`, see below). `http.staticFile` and the stream handle methods (`stream.write`/`stream.end`) are synchronous and callable from any context. The server bounds concurrent requests: once the pending-request queue is full (256), new requests get `503`; a declared request body beyond 64MB gets `413` and the handler never runs.
 
 Logging: the http module's transport-layer logging is controlled by the environment variable `AL_HTTP_LOG`, whose value is an integer log level (`0`=VERBOSE ... `5`=FATAL). Setting the variable enables logging into `libhttp.YYYYMMDD.log` in the current directory; when it is unset, logging is disabled by default. See §19.3.
 
@@ -8557,7 +8560,7 @@ All client functions return a `Response` object:
 
 | Attribute/Method | Type | Description |
 |---|---|---|
-| `.body` | str | the response body, UTF-8 decoded; non-UTF-8 responses may contain U+FFFD replacements |
+| `.body` | str | the response body, UTF-8 decoded; invalid byte sequences are replaced with U+FFFD; the str view is truncated at the first NUL byte, and the full raw bytes are available through `.bytes()` |
 | `.status` | int | the HTTP status code (e.g. `200`, `404`, `500`) |
 | `.headers` | dict[str,str] | the response headers |
 | `.contentType` | str | the Content-Type header |
@@ -8584,10 +8587,10 @@ Common parameter table (each parameter applies to the client functions that supp
 | Parameter | Type | Default | Description |
 |---|---|---|---|
 | `body` | str | required (POST/PUT/PATCH) | the request body |
-| `headers` | dict | `void` | request headers (str→str; entries of other types are skipped; `http.get` does not accept this parameter) |
+| `headers` | dict | `void` | request headers (str→str; entries of other types are skipped; header names and values must not contain CR/LF, otherwise `ValueError` is thrown; `http.get` does not accept this parameter) |
 | `chunkCb` | fn | `void` | supported by `http.post` only: the streaming callback `chunkCb(chunk: str) -> bool`; returning `false` aborts the stream |
-| `timeout` | num (seconds) | `5` | the total/read timeout; for streaming requests it is the idle timeout between two chunks; for LLM streaming pass a large explicit value such as `600` |
-| `connectTimeout` | num (seconds) | `5` | the timeout for the TCP connect phase; when it exceeds `timeout`, `timeout` takes precedence |
+| `timeout` | num (seconds) | `5` | the total/read timeout; must be a finite positive number not above 65535 (negative, 0, NaN/inf, and out-of-range values throw `ValueError`); for streaming requests it is the idle timeout between two chunks; for LLM streaming pass a large explicit value such as `600` |
+| `connectTimeout` | num (seconds) | `5` | the timeout for the TCP connect phase; same value range as `timeout`; when it exceeds `timeout`, `timeout` takes precedence. A connect-phase timeout throws `TimeoutError` (carrying `.timeoutSec`). Recorded transport constraint: the connect phase has a 10-second internal cap, so a `connectTimeout` above 10 seconds takes effect as 10 seconds |
 
 Return value: a `Response` object (any HTTP status returns a Response, including 4xx/5xx)
 
@@ -8597,11 +8600,12 @@ Exceptions:
 
 | Exception | Trigger | Extra fields |
 |---|---|---|
-| `TypeError` | argument type mismatch | — |
+| `TypeError` | argument type mismatch (including a non-bool `verify` or a non-string `caBundle`) | — |
+| `ValueError` | the URL lacks an `http://`/`https://` scheme or has an empty host; `timeout`/`connectTimeout` negative, 0, non-finite, or above 65535; request header names/values containing CR/LF | — |
 | `DnsError` | the URL host failed to resolve | — |
 | `ConnectionRefusedError` | connection refused | `.peerHost` `.peerPort` |
 | `VerifyError` | TLS verification failed (self-signed certificate, expired certificate, or hostname mismatch; `verify=false` disables verification explicitly) | `.peerHost` `.peerPort` |
-| `TimeoutError` | the request timed out | `.timeoutSec` |
+| `TimeoutError` | the request timed out (total timeout or connect-phase timeout) | `.timeoutSec` |
 | `OSError` | other network errors (TLS failure, protocol errors, connection resets, etc.) | `.errno` |
 
 - Returns a `Response` object; the caller distinguishes success/failure via `.status`/`.ok`/`.body`
@@ -8688,7 +8692,7 @@ Signatures resemble `http.get`/`http.post`, depending on whether the HTTP method
 | `http.put` | `url` `body` | `headers` `timeout` `connectTimeout` |
 | `http.patch` | `url` `body` | same |
 | `http.delete` | `url` | `headers` `timeout` `connectTimeout` |
-| `http.head` | `url` | same (per the HTTP spec a HEAD response has no body; `.body` is usually `""`) |
+| `http.head` | `url` | same (per the HTTP spec a HEAD response has no body; `.body` is usually `""`; the response headers mirror the matching GET, with `Content-Length` reflecting the GET body length) |
 | `http.options` | `url` | same |
 
 All return a `Response` object; exceptions match `http.get`.
@@ -8729,9 +8733,9 @@ Parameters:
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `host` | str | yes | bind address (e.g. `"127.0.0.1"`) |
-| `port` | int | yes | bind port |
+| `port` | int | yes | bind port (0-65535; out of range throws `TypeError`) |
 | `handler` | function | yes | the request handler (see "Request dict structure" and "Handler return values") |
-| `cert` | str | no | TLS certificate (PEM); when provided the port listens https-only |
+| `cert` | str | no | TLS certificate (PEM); when provided the port listens https-only; a non-string value throws `TypeError` (it never silently falls back to a plaintext listener) |
 | `key` | str | no | TLS private key (PEM); must be provided together with `cert` (otherwise `TypeError`) |
 
 Behavior: constructs and binds the server synchronously, returning the `Server` handle immediately on success. A bind failure (for example the port is in use) throws `OSError` synchronously, so the error surfaces at the construction site rather than after the service starts. The server accepts requests as soon as it is created; whether it blocks waiting for a stop is decided by `Server.serve()`.
@@ -8797,7 +8801,8 @@ s = http.server("127.0.0.1", 8080, function(req) {
 | Containment | the hit file must still resolve inside rootDir after symlink resolution: a symlink inside the root pointing outside, and a NUL byte in the URL, both answer 404; containment is unconditional and does not depend on the gate |
 | Gating | under `--permission` the RESOLVED served path is judged per request as `fs.read` (the path is computed from the URL inside the module, so the call boundary cannot judge it); audit mode logs one event line per served file and proceeds |
 | Directories | when the path resolves to a directory, `index.html` is tried (404 when it is absent; no directory listing is generated) |
-| MIME | guessed by extension (html/css/js/json/png/jpg/gif/svg/ico/txt/xml/pdf/wasm/woff/mp3/mp4...), unknown types become `application/octet-stream` |
+| File type | only regular files are served: a named pipe (FIFO), a device node, or any other non-regular entry answers 404 and never blocks the handler waiting for a writer |
+| MIME | guessed by extension (extension matching is case-insensitive — `IMG.PNG` serves `image/png`; html/css/js/json/png/jpg/gif/svg/ico/txt/xml/pdf/wasm/woff/mp3/mp4...), unknown types become `application/octet-stream` |
 | Returns | `{status: 200, body: <file content>, contentType: <MIME>}` or `{status: 404, body: "Not Found", contentType: "text/plain"}` |
 
 Handler recipe: how the old data-mode behavior is implemented with a handler (the arg=dict input mode was removed):

@@ -541,6 +541,7 @@ LangSlot SocketTcpConnect(LangModuleApi *api, LangSlot *args, int argc) {
   ctx->peerHost = strdup(host);
   ctx->op = 1;
   ctx->cancelled = 0;
+  ctx->kind = 0;
 
   // Launch async DNS + connect in background thread. The thread ALWAYS posts
   // OnTcpConnectReady(ctx) when done - even on cancellation - so the posted
@@ -985,14 +986,28 @@ LangSlot SocketTcpRecv(LangModuleApi *api, LangSlot *args, int argc) {
 
   LangSlot ctxSlot = api->GetAttr(api, args[0].value.objVal, kCtxKey);
   if (ctxSlot.type != LANG_SLOT_PTR) {
-    // Already closed (a previous tcpClose cleared __ctx__): idempotent
-    // no-op
+    // Either a previously closed connection (tcpClose cleared __ctx__ and
+    // marked __closed__: idempotent no-op) or an object that never was a
+    // connection (plain dict, listener handle, numbers): the closed mark
+    // separates the two shapes.
+    LangSlot closed = api->GetAttr(api, args[0].value.objVal, kClosedKey);
+    if (closed.type == LANG_SLOT_BOOL && closed.value.boolVal != 0) {
+      return api->MakeVoid();
+    }
+    api->ThrowTypedError(api, "TypeError", "tcpRecv requires a connection object (from tcpConnect or tcpAccept)");
     return api->MakeVoid();
   }
 
   ctx = static_cast<SocketContext *>(ctxSlot.value.ptrVal);
   if (ctx == nullptr || ctx->handle == nullptr) {
     return api->MakeString("");
+  }
+  if (ctx->kind != 0) {
+    // A listener or UDP handle carries a context too; recv needs a
+    // connected socket. The syscall-level failure of a recv on a listening
+    // fd (ENOTCONN) must not surface instead of the contract error.
+    api->ThrowTypedError(api, "TypeError", "tcpRecv requires a connection object (from tcpConnect or tcpAccept)");
+    return api->MakeVoid();
   }
 
   double timeoutSec = 0.0;
@@ -1146,14 +1161,24 @@ LangSlot SocketTcpRecvBytes(LangModuleApi *api, LangSlot *args, int argc) {
 
   LangSlot ctxSlot = api->GetAttr(api, args[0].value.objVal, kCtxKey);
   if (ctxSlot.type != LANG_SLOT_PTR) {
-    // Already closed (a previous tcpClose cleared __ctx__): idempotent
-    // no-op (same as tcpRecv).
+    // Closed connection (idempotent no-op) or never-a-connection object
+    // (TypeError), same shape distinction as tcpRecv.
+    LangSlot closed = api->GetAttr(api, args[0].value.objVal, kClosedKey);
+    if (closed.type == LANG_SLOT_BOOL && closed.value.boolVal != 0) {
+      return api->MakeVoid();
+    }
+    api->ThrowTypedError(api, "TypeError", "tcpRecvBytes requires a connection object (from tcpConnect or tcpAccept)");
     return api->MakeVoid();
   }
 
   ctx = static_cast<SocketContext *>(ctxSlot.value.ptrVal);
   if (ctx == nullptr || ctx->handle == nullptr) {
     return api->MakeBytes(api, "", 0);
+  }
+  if (ctx->kind != 0) {
+    // Listener or UDP handle: recv needs a connected socket (see tcpRecv).
+    api->ThrowTypedError(api, "TypeError", "tcpRecvBytes requires a connection object (from tcpConnect or tcpAccept)");
+    return api->MakeVoid();
   }
 
   int maxBytes = 4096;
@@ -1517,6 +1542,7 @@ LangSlot SocketTcpListen(LangModuleApi *api, LangSlot *args, int argc) {
   ctx->peerHost = nullptr;
   ctx->handle = reinterpret_cast<void *>(static_cast<intptr_t>(fd));
   ctx->manualAccept = manual;
+  ctx->kind = 1;
 
   int ret = api->WatchFd(fd, LANG_EVENT_READ, OnTcpAcceptEvent, ctx);
   if (ret != 0) {
@@ -1550,6 +1576,7 @@ static LangSlot MakeConnObject(LangModuleApi *api, int fd) {
   conn->resultStr = nullptr;
   conn->peerHost = nullptr;
   conn->handle = reinterpret_cast<void *>(static_cast<intptr_t>(fd));
+  conn->kind = 0;
   LangSlot connObj = api->MakeDict(api);
   api->SetAttr(api, connObj.value.objVal, kCtxKey, api->MakePtr(conn));
   api->RegisterObjectMethodN(api, connObj.value.objVal, "__finalize", SocketTcpFinalize, 0, nullptr);
@@ -1820,6 +1847,7 @@ LangSlot SocketUdpBind(LangModuleApi *api, LangSlot *args, int argc) {
   ctx->langApi = api;
   ctx->resultStr = nullptr;
   ctx->peerHost = nullptr;
+  ctx->kind = 2;
 
   int fd = SocketUdpBind(host, port);
   if (fd == -2) {
@@ -1868,6 +1896,12 @@ LangSlot SocketUdpSendto(LangModuleApi *api, LangSlot *args, int argc) {
     } else {
       api->ThrowTypedError(api, "TypeError", "udpSendTo requires a handle object (from udpBind)");
     }
+    return api->MakeVoid();
+  }
+  if (ctx->kind != 2) {
+    // A connection or listener object carries a context of the wrong
+    // family: datagram sends need the udpBind handle.
+    api->ThrowTypedError(api, "TypeError", "udpSendTo requires a handle object (from udpBind)");
     return api->MakeVoid();
   }
 
@@ -1970,6 +2004,12 @@ LangSlot SocketUdpRecvfrom(LangModuleApi *api, LangSlot *args, int argc) {
   int closed = 0;
   ctx = LiveUdpHandleCtx(api, args[0], &closed);
   if (ctx == nullptr) {
+    api->ThrowTypedError(api, "TypeError", "udpRecvFrom requires a valid UDP handle");
+    return api->MakeVoid();
+  }
+  if (ctx->kind != 2) {
+    // A connection or listener object: datagram receives need the udpBind
+    // handle (same family check as udpSendTo).
     api->ThrowTypedError(api, "TypeError", "udpRecvFrom requires a valid UDP handle");
     return api->MakeVoid();
   }

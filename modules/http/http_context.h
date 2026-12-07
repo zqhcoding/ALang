@@ -31,6 +31,12 @@ typedef struct HttpContext {
   // std::shared_ptr<HttpStreamState> (see http_hv.h). Non-null only while an
   // http.post(url, body, headers, chunkCb) streaming call is in flight.
   void *streamShared;
+  // Set when the calling coroutine abandoned this context without parking on
+  // it (a nested-native park refusal throws past CoroBlockWithCleanup, and
+  // the worker thread still holds the raw pointer for the completion
+  // callback). HttpOnResponse frees such a context instead of resuming the
+  // dead coroutine, so the abandoned wait neither leaks nor dereferences.
+  int cancelled;
 } HttpContext;
 
 HttpContext *HttpContextNew(void);

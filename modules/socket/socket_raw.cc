@@ -10,6 +10,7 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <mswsock.h>
+#include <windows.h>
 #else
 #include <cerrno>
 #include <netdb.h>
@@ -395,16 +396,33 @@ int SocketTcpAccept(int listenFd) {
   if (!SOCK_VALID(clientFd)) {
     return -1;
   }
+  // Accept sockets must not leak into child processes: an inherited
+  // connection fd keeps its peer's data readable inside a spawn child that
+  // never closes it, and the parent's close then never reaches the wire.
+  SetHandleInformation(clientFd, HANDLE_FLAG_INHERIT, 0);
   u_long mode = 1;
   ioctlsocket(clientFd, FIONBIO, &mode);
 #else
   socklen_t addrlen = sizeof(clientAddr);
+  // accept4 with SOCK_CLOEXEC closes the accept-to-mark race; plain accept
+  // plus an explicit FD_CLOEXEC fcntl covers platforms without accept4.
+  // Either way the connection fd must not leak into child processes: an
+  // inherited fd keeps the peer's bytes readable inside a spawn child that
+  // never closes it, and the parent's close then never reaches the wire.
+#ifdef __APPLE__
   sock_t clientFd = accept(listenFd, (struct sockaddr *)&clientAddr, &addrlen);
+#else
+  sock_t clientFd = accept4(listenFd, (struct sockaddr *)&clientAddr, &addrlen, SOCK_CLOEXEC);
+#endif
   if (!SOCK_VALID(clientFd)) {
     return -1;
   }
   int flags = fcntl(clientFd, F_GETFL, 0);
   fcntl(clientFd, F_SETFL, flags | O_NONBLOCK);
+  int fdFlags = fcntl(clientFd, F_GETFD, 0);
+  if (fdFlags >= 0) {
+    fcntl(clientFd, F_SETFD, fdFlags | FD_CLOEXEC);
+  }
 #endif
   return FROM_SOCK(clientFd);
 }
@@ -424,8 +442,10 @@ int SocketUdpBind(const char *host, int port) {
     return -1;
   }
 
-  int optval = 1;
-  setsockopt(s, SOL_SOCKET, SO_REUSEADDR, (const char *)&optval, sizeof(optval));
+  // No SO_REUSEADDR here: datagram endpoints follow the POSIX bind contract
+  // (a second bind to the same address:port fails with EADDRINUSE), so a
+  // wildcard binding and a specific-address binding cannot silently share
+  // one port and split the datagram stream between two handles.
 
   struct sockaddr_in addr;
   memset(&addr, 0, sizeof(addr));

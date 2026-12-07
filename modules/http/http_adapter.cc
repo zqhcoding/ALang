@@ -35,35 +35,62 @@
 // `timeout` / `connectTimeout` keyword arguments.
 static const double kHttpDefaultTimeoutSec = 5.0;
 
+// Upper bound for client timeouts in seconds: the transport layer carries
+// the timeout fields as 16-bit whole seconds, so a larger value cannot be
+// honored (and silently wrapping it to 0 would disable the timeout). The
+// adapter rejects out-of-range values instead.
+static const double kHttpMaxTimeoutSec = 65535.0;
+
 // Returns the numeric second value of a timeout slot (int/float). An absent
-// (void) slot keeps the module default; any other type is a TypeError
-// (strict typing) - silently falling back would hide a mistyped
-// `timeout="abc"`.
+// (void) slot keeps the module default; a non-number is a TypeError (strict
+// typing) - silently falling back would hide a mistyped `timeout="abc"`. A
+// non-finite, non-positive, or over-range value is a ValueError: the
+// transport cannot honor it, and silently clamping would run the request
+// under a different budget than the caller asked for.
 static double HttpTimeoutSeconds(LangModuleApi *api, const LangSlot &slot, const char *verb) {
   if (slot.type == LANG_SLOT_VOID) {
     return kHttpDefaultTimeoutSec;
   }
+  double secs = 0.0;
   if (slot.type == LANG_SLOT_INT) {
-    return static_cast<double>(slot.value.intVal);
+    secs = static_cast<double>(slot.value.intVal);
+  } else if (slot.type == LANG_SLOT_FLOAT) {
+    secs = slot.value.floatVal;
+  } else {
+    std::string msg = std::string(verb) + ": timeout must be a number (seconds)";
+    api->ThrowTypedError(api, "TypeError", msg.c_str());
+    return kHttpDefaultTimeoutSec;
   }
-  if (slot.type == LANG_SLOT_FLOAT) {
-    return slot.value.floatVal;
+  if (!(secs > 0.0) || secs > kHttpMaxTimeoutSec) {
+    // NaN fails `> 0.0`; infinities and values over the transport cap land
+    // in the same branch.
+    std::string msg = std::string(verb) + ": timeout must be a finite number of seconds within (0, 65535]";
+    api->ThrowTypedError(api, "ValueError", msg.c_str());
+    return kHttpDefaultTimeoutSec;
   }
-  std::string msg = std::string(verb) + ": timeout must be a number (seconds)";
-  api->ThrowTypedError(api, "TypeError", msg.c_str());
-  return kHttpDefaultTimeoutSec;
+  return secs;
 }
 
 // Reads the TLS keyword arguments shared by every request verb: `verify`
-// (bool, default true - certificate verification is on by
-// default) and `caBundle` (path to a CA bundle file, default none). Absent
-// (void) slots keep the defaults.
-static void HttpVerifyKwArgs(LangSlot *args, int argc, int verifyIdx, int caBundleIdx, bool &verifyPeer,
-                             std::string &caBundle) {
-  if (argc > verifyIdx && args[verifyIdx].type == LANG_SLOT_BOOL) {
+// (bool, default true - certificate verification is on by default) and
+// `caBundle` (path to a CA bundle file, default none). Absent (void) slots
+// keep the defaults; a present slot of the wrong type is a TypeError -
+// silently treating `verify=1` or a non-string caBundle as its default
+// would flip the security posture the caller asked for.
+static void HttpVerifyKwArgs(LangModuleApi *api, LangSlot *args, int argc, int verifyIdx, int caBundleIdx,
+                             bool &verifyPeer, std::string &caBundle) {
+  if (argc > verifyIdx && args[verifyIdx].type != LANG_SLOT_VOID) {
+    if (args[verifyIdx].type != LANG_SLOT_BOOL) {
+      api->ThrowTypedError(api, "TypeError", "verify must be a bool");
+      return;
+    }
     verifyPeer = args[verifyIdx].value.boolVal;
   }
-  if (argc > caBundleIdx && args[caBundleIdx].type == LANG_SLOT_STRING) {
+  if (argc > caBundleIdx && args[caBundleIdx].type != LANG_SLOT_VOID) {
+    if (args[caBundleIdx].type != LANG_SLOT_STRING) {
+      api->ThrowTypedError(api, "TypeError", "caBundle must be a string path");
+      return;
+    }
     caBundle = args[caBundleIdx].value.strVal;
   }
 }
@@ -72,6 +99,62 @@ static void HttpVerifyKwArgs(LangSlot *args, int argc, int verifyIdx, int caBund
 // invokes these for HeapFrames abandoned in CORO_WAITING state, freeing the
 // native contexts that would otherwise leak at process exit.
 static void HttpContextCleanup(void *ctx) { HttpContextFree(static_cast<HttpContext *>(ctx)); }
+
+// The client functions take an absolute URL by contract: the scheme selects
+// plain or TLS transport and the host names the peer. A relative or empty
+// URL has no peer - falling back to a transport default host would silently
+// send the request somewhere the caller did not name. Rejects anything that
+// does not carry an http:// or https:// scheme with a non-empty host.
+static void HttpValidateUrl(LangModuleApi *api, const char *url, const char *verb) {
+  bool ok = false;
+  if (url != nullptr) {
+    const char *rest = nullptr;
+    if (strncmp(url, "http://", 7) == 0) {
+      rest = url + 7;
+    } else if (strncmp(url, "https://", 8) == 0) {
+      rest = url + 8;
+    }
+    // The host run ends at the first '/', '?', or '#'; it must be non-empty.
+    ok = rest != nullptr && rest[0] != '\0' && rest[0] != '/' && rest[0] != '?' && rest[0] != '#';
+  }
+  if (!ok) {
+    std::string msg = std::string(verb) + ": url must be an absolute http:// or https:// URL naming a host";
+    api->ThrowTypedError(api, "ValueError", msg.c_str());
+  }
+}
+
+// Request headers go onto the wire verbatim between the request line and
+// the body, so a CR or LF inside a name or value would let the caller forge
+// extra header lines or terminate the header section early. Both parts are
+// checked; a violation is a ValueError, and the collected strdup'd pairs are
+// freed before the throw (the exception path skips the caller's cleanup).
+static bool HttpHeaderLineSafe(const char *s) {
+  for (const char *p = s; p != nullptr && *p != '\0'; ++p) {
+    if (*p == '\r' || *p == '\n') {
+      return false;
+    }
+  }
+  return true;
+}
+
+static void HttpFreeHeaders(std::vector<HttpHvHeader> &headers) {
+  for (const auto &h : headers) {
+    free((void *)h.name);
+    free((void *)h.value);
+  }
+  headers.clear();
+}
+
+static void HttpValidateHeaders(LangModuleApi *api, std::vector<HttpHvHeader> &headers, const char *verb) {
+  for (const auto &h : headers) {
+    if (!HttpHeaderLineSafe(h.name) || !HttpHeaderLineSafe(h.value)) {
+      HttpFreeHeaders(headers);
+      std::string msg = std::string(verb) + ": header names and values must not contain CR or LF";
+      api->ThrowTypedError(api, "ValueError", msg.c_str());
+      return;
+    }
+  }
+}
 
 static void HttpResumeCoro(void *api, void *hf, void *ioContext) {
   auto *langApi = static_cast<LangModuleApi *>(api);
@@ -82,6 +165,15 @@ static void HttpResumeCoro(void *api, void *hf, void *ioContext) {
 static void HttpOnResponse(void *ctxPtr, HttpHvResult *result) {
   HttpContext *ctx = (HttpContext *)ctxPtr;
   if (ctx == nullptr) {
+    return;
+  }
+  if (ctx->cancelled) {
+    // The coroutine that owned this wait abandoned it (a nested-native park
+    // refusal threw past the block). The worker still delivered into this
+    // context, so it is released here - resuming the dead coroutine would
+    // be a use-after-free. The result itself stays with the marshal
+    // callback, which frees it after this returns.
+    HttpContextFree(ctx);
     return;
   }
 
@@ -198,6 +290,65 @@ static void ThrowHttpCtxError(LangModuleApi *api, HttpContext *ctx) {
 // Response object construction helpers.
 // -----------------------------------------------------------------------------
 
+// SPEC contract for Response.body: the response bytes are delivered as UTF-8
+// text, with byte sequences that are not valid UTF-8 replaced by U+FFFD
+// (EF BF BD) instead of surfacing raw mojibake. .bytes() exposes the raw
+// payload for binary consumers; this normalization applies to the text
+// views (.body and the .json() parse input).
+static std::string HttpUtf8Sanitize(const char *data, size_t len) {
+  static const char kRepl[] = "\xEF\xBF\xBD";
+  std::string out;
+  out.reserve(len);
+  size_t i = 0;
+  const unsigned char *p = (const unsigned char *)data;
+  while (i < len) {
+    unsigned char c = p[i];
+    if (c < 0x80) {
+      out.push_back((char)c);
+      ++i;
+      continue;
+    }
+    size_t need = 0;
+    unsigned cp = 0;
+    unsigned minCp = 0;
+    if (c >= 0xC2 && c <= 0xDF) {
+      need = 1;
+      cp = c & 0x1Fu;
+      minCp = 0x80;
+    } else if (c >= 0xE0 && c <= 0xEF) {
+      need = 2;
+      cp = c & 0x0Fu;
+      minCp = 0x800;
+    } else if (c >= 0xF0 && c <= 0xF4) {
+      need = 3;
+      cp = c & 0x07u;
+      minCp = 0x10000;
+    }
+    if (need == 0 || i + need >= len) {
+      out.append(kRepl, 3);
+      ++i;
+      continue;
+    }
+    bool ok = true;
+    for (size_t k = 1; k <= need; ++k) {
+      unsigned char cc = p[i + k];
+      if ((cc & 0xC0) != 0x80) {
+        ok = false;
+        break;
+      }
+      cp = (cp << 6) | (cc & 0x3Fu);
+    }
+    if (!ok || cp < minCp || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) {
+      out.append(kRepl, 3);
+      ++i;
+      continue;
+    }
+    out.append((const char *)p + i, need + 1);
+    i += need + 1;
+  }
+  return out;
+}
+
 // Native side-context for a Response object. Holds the raw body bytes (so
 // .bytes() can return them) and the body as a UTF-8 string (for .json()).
 // Freed by HttpResponseFinalize when the object is GC'd.
@@ -232,9 +383,11 @@ static LangSlot HttpResponseJson(LangModuleApi *api, LangSlot *args, int argc) {
   }
   auto *rc = static_cast<HttpResponseCtx *>(ctxSlot.value.ptrVal);
   // The http module owns its json dependency: load json on demand so
-  // Response.json() works without the user importing json first.
+  // Response.json() works without the user importing json first. The body
+  // is the sanitized UTF-8 text view (invalid sequences became U+FFFD).
   api->EnsureNativeModuleLoaded(api, "json");
-  LangSlot bodyArg = api->MakeString(rc->bodyStr);
+  std::string bodyText = HttpUtf8Sanitize(rc->bodyStr, rc->bodyLen);
+  LangSlot bodyArg = api->MakeString(bodyText.c_str());
   LangSlot parseResult = api->CallModuleFunction(api, "json", "parse", &bodyArg, 1);
   return parseResult;
 }
@@ -267,12 +420,15 @@ static LangSlot HttpMakeResponseObject(LangModuleApi *api, HttpContext *ctx) {
   LangSlot obj = api->MakeObject(api);
 
   // Body as string (UTF-8; NUL-terminated by adapter contract). Falls back
-  // to "" when the request produced no body (e.g. HEAD).
+  // to "" when the request produced no body (e.g. HEAD). Invalid UTF-8 byte
+  // sequences are replaced with U+FFFD per the SPEC contract; the raw bytes
+  // stay available through .bytes() below.
   const char *bodyCStr = (ctx != nullptr && ctx->resultStr != nullptr) ? ctx->resultStr : "";
   long bodyLen = (ctx != nullptr) ? static_cast<long>(ctx->resultInt) : 0;
   int status = (ctx != nullptr) ? ctx->resultStatus : 0;
+  std::string bodyText = HttpUtf8Sanitize(bodyCStr, (size_t)(bodyLen > 0 ? bodyLen : 0));
 
-  api->SetAttr(api, obj.value.objVal, "body", api->MakeString(bodyCStr));
+  api->SetAttr(api, obj.value.objVal, "body", api->MakeString(bodyText.c_str()));
   api->SetAttr(api, obj.value.objVal, "status", api->MakeInt(static_cast<int64_t>(status)));
   api->SetAttr(api, obj.value.objVal, "ok", api->MakeBool((status >= 200 && status <= 299) ? 1 : 0));
 
@@ -357,12 +513,13 @@ LangSlot HttpGet(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc >= 3) {
     connectTimeoutSec = HttpTimeoutSeconds(api, args[2], "http.get");
   }
-  HttpVerifyKwArgs(args, argc, 3, 4, verifyPeer, caBundle);
+  HttpVerifyKwArgs(api, args, argc, 3, 4, verifyPeer, caBundle);
   if (url == nullptr) {
     // argument type mismatches throw TypeError.
     api->ThrowTypedError(api, "TypeError", "http.get requires (url: str[, timeout: num[, connectTimeout: num]])");
     return api->MakeVoid();
   }
+  HttpValidateUrl(api, url, "http.get");
 
   hlogd("[HttpAdapter] GET %s timeout=%.1fs connectTimeout=%.1fs verify=%d", url, timeoutSec, connectTimeoutSec,
         (int)verifyPeer);
@@ -374,7 +531,15 @@ LangSlot HttpGet(LangModuleApi *api, LangSlot *args, int argc) {
 
   HttpHvGetAsync(url, timeoutSec, connectTimeoutSec, verifyPeer, caBundle.c_str(), api, HttpOnResponse, ctx);
 
-  api->CoroBlockWithCleanup(api, ctx, HttpContextCleanup);
+  try {
+    api->CoroBlockWithCleanup(api, ctx, HttpContextCleanup);
+  } catch (...) {
+    // A nested-native park refusal throws past the block: no resume will
+    // ever come. Mark abandoned so the worker's completion callback releases
+    // the context instead of resuming the dead coroutine.
+    ctx->cancelled = 1;
+    throw;
+  }
   return api->MakeVoid();
 }
 
@@ -524,7 +689,8 @@ LangSlot HttpPost(LangModuleApi *api, LangSlot *args, int argc) {
           streamStatus = 200;  // fallback if worker didn't capture (shouldn't happen)
         }
         LangSlot streamObj = api->MakeObject(api);
-        api->SetAttr(api, streamObj.value.objVal, "body", api->MakeString(body.c_str()));
+        std::string bodyText = HttpUtf8Sanitize(body.data(), body.size());
+        api->SetAttr(api, streamObj.value.objVal, "body", api->MakeString(bodyText.c_str()));
         api->SetAttr(api, streamObj.value.objVal, "status", api->MakeInt(streamStatus));
         api->SetAttr(api, streamObj.value.objVal, "ok",
                      api->MakeBool((streamStatus >= 200 && streamStatus <= 299) ? 1 : 0));
@@ -595,12 +761,13 @@ LangSlot HttpPost(LangModuleApi *api, LangSlot *args, int argc) {
   }
   bool verifyPeer = true;
   std::string caBundle;
-  HttpVerifyKwArgs(args, argc, 6, 7, verifyPeer, caBundle);
+  HttpVerifyKwArgs(api, args, argc, 6, 7, verifyPeer, caBundle);
   if (url == nullptr || postBody == nullptr) {
     // argument type mismatches throw TypeError.
     api->ThrowTypedError(api, "TypeError", "http.post requires (url: str, body: str[, headers: dict[, chunkCb: fn]])");
     return api->MakeVoid();
   }
+  HttpValidateUrl(api, url, "http.post");
 
   std::vector<HttpHvHeader> headers;
   if (argc >= 3 && args[2].type == LANG_SLOT_OBJECT) {
@@ -616,6 +783,8 @@ LangSlot HttpPost(LangModuleApi *api, LangSlot *args, int argc) {
       },
       &headers);
   }
+  // CR/LF injection check; a violation frees the pairs and throws.
+  HttpValidateHeaders(api, headers, "http.post");
 
   ctx = HttpContextNew();
   ctx->langCoro = api->heapFrame;
@@ -652,7 +821,16 @@ LangSlot HttpPost(LangModuleApi *api, LangSlot *args, int argc) {
       free((void *)h.value);
     }
 
-    api->CoroBlockWithCleanup(api, ctx, HttpContextCleanup);
+    try {
+      api->CoroBlockWithCleanup(api, ctx, HttpContextCleanup);
+    } catch (...) {
+      // Nested-native park refusal: no resume will ever come. The stream
+      // state survives through the worker's shared_ptr; freeing the context
+      // marks the stream inactive (pending wakeups no-op) and releases the
+      // chunk callback reference.
+      HttpContextFree(ctx);
+      throw;
+    }
     return api->MakeVoid();
   }
 
@@ -666,7 +844,14 @@ LangSlot HttpPost(LangModuleApi *api, LangSlot *args, int argc) {
     free((void *)h.value);
   }
 
-  api->CoroBlockWithCleanup(api, ctx, HttpContextCleanup);
+  try {
+    api->CoroBlockWithCleanup(api, ctx, HttpContextCleanup);
+  } catch (...) {
+    // Nested-native park refusal (see the GET path): the worker's completion
+    // callback releases the abandoned context.
+    ctx->cancelled = 1;
+    throw;
+  }
   return api->MakeVoid();
 }
 
@@ -1205,15 +1390,32 @@ LangSlot HttpServerNew(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeVoid();
   }
   const char *host = args[0].value.strVal;
-  int port = (int)args[1].value.intVal;
+  int64_t portInt = args[1].value.intVal;
+  if (portInt < 0 || portInt > 65535) {
+    // Same 16-bit port contract as the socket module: a wider value would
+    // wrap at the htons boundary and bind a port the caller did not name.
+    api->ThrowTypedError(api, "TypeError", "http.server port must be within [0, 65535]");
+    return api->MakeVoid();
+  }
+  int port = (int)portInt;
   // Optional TLS: cert= + key= switch the listener to
-  // https (both must be provided together).
+  // https (both must be provided together). A present, non-string value is
+  // a TypeError: silently dropping a mistyped cert would start a PLAINTEXT
+  // listener where the caller asked for TLS.
   const char *certFile = nullptr;
   const char *keyFile = nullptr;
-  if (argc >= 4 && args[3].type == LANG_SLOT_STRING) {
+  if (argc >= 4 && args[3].type != LANG_SLOT_VOID) {
+    if (args[3].type != LANG_SLOT_STRING) {
+      api->ThrowTypedError(api, "TypeError", "http.server cert must be a PEM string path");
+      return api->MakeVoid();
+    }
     certFile = args[3].value.strVal;
   }
-  if (argc >= 5 && args[4].type == LANG_SLOT_STRING) {
+  if (argc >= 5 && args[4].type != LANG_SLOT_VOID) {
+    if (args[4].type != LANG_SLOT_STRING) {
+      api->ThrowTypedError(api, "TypeError", "http.server key must be a PEM string path");
+      return api->MakeVoid();
+    }
     keyFile = args[4].value.strVal;
   }
   if ((certFile != nullptr) != (keyFile != nullptr)) {
@@ -1317,7 +1519,15 @@ static LangSlot HttpServerServe(LangModuleApi *api, LangSlot *args, int argc) {
   auto *ctx = new HttpServerCtx{data};
   data->serveCtx = ctx;
   data->serveCoro = api->heapFrame;
-  api->CoroBlockWithCleanup2(api, ctx, HttpServerServeCtxCleanup, HttpServerServeCtxAbandon);
+  try {
+    api->CoroBlockWithCleanup2(api, ctx, HttpServerServeCtxCleanup, HttpServerServeCtxAbandon);
+  } catch (...) {
+    // Nested-native park refusal: the serve coroutine never parks, so the
+    // serving marker must be released here exactly as the cancel-time
+    // abandonment would (implicit graceful stop, reusable server object).
+    HttpServerServeCtxAbandon(ctx);
+    throw;
+  }
   return api->MakeVoid();
 }
 
@@ -1394,9 +1604,11 @@ static bool HttpStaticNormalize(const std::vector<std::string> &segs, std::vecto
 }
 
 static const char *HttpStaticMimeType(const std::string &path) {
+  // Extension matching is case-insensitive (IMG.PNG serves image/png); a
+  // caller's file naming must not change the declared content type.
   auto endsWith = [&path](const char *suffix) {
     size_t n = std::strlen(suffix);
-    return path.size() >= n && path.compare(path.size() - n, n, suffix) == 0;
+    return path.size() >= n && strcasecmp(path.c_str() + (path.size() - n), suffix) == 0;
   };
   if (endsWith(".html") || endsWith(".htm")) {
     return "text/html";
@@ -1555,19 +1767,26 @@ LangSlot HttpStaticFile(LangModuleApi *api, LangSlot *args, int argc) {
   std::string body;
   bool ok = false;
   if (!fsPath.empty()) {
-    // The whole-file read runs inline in a handler coroutine on an executor
-    // thread - a large file or a slow/stale NFS handle would stall the
-    // executor outside any safepoint accounting. The stream work is pure
-    // C++ I/O (no GC-heap access), so it holds a native wait point.
-    api->BeginNativeWait(api);
-    std::ifstream f(fsPath, std::ios::binary);
-    if (f) {
-      std::ostringstream ss;
-      ss << f.rdbuf();
-      body = ss.str();
-      ok = true;
+    // Only regular files are served. A FIFO (or device node) planted under
+    // the root would otherwise block the handler coroutine inside the open
+    // until a writer appears - a non-regular entry is a 404, same as a
+    // missing file.
+    struct stat rst;
+    if (::stat(fsPath.c_str(), &rst) == 0 && S_ISREG(rst.st_mode)) {
+      // The whole-file read runs inline in a handler coroutine on an executor
+      // thread - a large file or a slow/stale NFS handle would stall the
+      // executor outside any safepoint accounting. The stream work is pure
+      // C++ I/O (no GC-heap access), so it holds a native wait point.
+      api->BeginNativeWait(api);
+      std::ifstream f(fsPath, std::ios::binary);
+      if (f) {
+        std::ostringstream ss;
+        ss << f.rdbuf();
+        body = ss.str();
+        ok = true;
+      }
+      api->EndNativeWait(api);
     }
-    api->EndNativeWait(api);
   }
 
   LangSlot resp = api->MakeDict(api);
@@ -1635,6 +1854,7 @@ static bool ParseMethodArgs(LangModuleApi *api, LangSlot *args, int argc, HttpMe
     call.body = nullptr;
     call.bodyLen = 0;
   }
+  HttpValidateUrl(api, call.url, "http.request");
 
   if (argc > hdrIdx && args[hdrIdx].type == LANG_SLOT_OBJECT) {
     api->DictIter(
@@ -1649,6 +1869,8 @@ static bool ParseMethodArgs(LangModuleApi *api, LangSlot *args, int argc, HttpMe
       },
       &call.headers);
   }
+  // CR/LF injection check; a violation frees the pairs and throws.
+  HttpValidateHeaders(api, call.headers, "http.request");
 
   // Optional timeouts follow the headers slot (timeout, connectTimeout).
   if (argc > hdrIdx + 1) {
@@ -1659,7 +1881,7 @@ static bool ParseMethodArgs(LangModuleApi *api, LangSlot *args, int argc, HttpMe
   }
 
   // TLS keyword arguments (verify, caBundle) follow the timeouts.
-  HttpVerifyKwArgs(args, argc, hdrIdx + 3, hdrIdx + 4, call.verifyPeer, call.caBundle);
+  HttpVerifyKwArgs(api, args, argc, hdrIdx + 3, hdrIdx + 4, call.verifyPeer, call.caBundle);
 
   return true;
 }
@@ -1702,7 +1924,14 @@ static LangSlot HttpDoMethod(LangModuleApi *api, LangSlot *args, int argc, const
     free((void *)h.value);
   }
 
-  api->CoroBlockWithCleanup(api, ctx, HttpContextCleanup);
+  try {
+    api->CoroBlockWithCleanup(api, ctx, HttpContextCleanup);
+  } catch (...) {
+    // Nested-native park refusal (see the GET path): the worker's completion
+    // callback releases the abandoned context.
+    ctx->cancelled = 1;
+    throw;
+  }
   return api->MakeVoid();
 }
 
