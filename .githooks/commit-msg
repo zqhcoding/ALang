@@ -53,6 +53,15 @@ if [ "$subject_len" -gt 100 ]; then
     record "subject is $subject_len characters (>100)"
 fi
 
+# Line length: every message line - subject and body - stays within 100
+# columns. Bodies wrap into multiple lines; a body line must never carry a
+# whole paragraph as one physical line. Messages are ASCII-only (checked
+# above), so awk's per-line character count is exact.
+long_lines=$(printf '%s\n' "$msg" | awk 'length($0) > 100 { count++ } END { print count + 0 }')
+if [ "$long_lines" -gt 0 ]; then
+    record "$long_lines line(s) exceed 100 characters (wrap the body into multiple lines)"
+fi
+
 if [ -n "$body" ]; then
     body_phys=$(printf '%s\n' "$body" | wc -l | tr -d ' ')
     body_text=$(printf '%s' "$body" | grep -c '[^[:space:]]' || true)
@@ -100,10 +109,11 @@ fi
 
 if [ -n "$violations" ]; then
     echo "ERROR: commit message rejected by AGENTS.md Git Commit Rules." >&2
-    echo "Rules: subject <= 100 chars; body <= 8 non-blank lines, <= 3" >&2
-    echo "paragraphs, <= 10 physical lines; no tracker/process references;" >&2
-    echo "no co-authored-by trailers (AI or human attribution); English" >&2
-    echo "only. Fix the message and retry; NEVER bypass with --no-verify." >&2
+    echo "Rules: every line <= 100 chars; subject <= 100 chars; body <= 8" >&2
+    echo "non-blank lines, <= 3 paragraphs, <= 10 physical lines; no" >&2
+    echo "tracker/process references; no co-authored-by trailers (AI or" >&2
+    echo "human attribution); English only. Fix the message and retry;" >&2
+    echo "NEVER bypass with --no-verify." >&2
     echo "Violations:$violations" >&2
     echo "" >&2
     echo "Message:" >&2

@@ -73,6 +73,9 @@ once, silently.
 - **Subject**: single line, `type(scope): summary`, ≤ 100 chars (e.g. `fix(vm): …`).
 - **Body**: ≤ 8 non-blank lines, ≤ 3 paragraphs (blank-line separated), ≤ 10 physical lines
   (blanks included). There is no exemption ("larger changes may relax" is gone).
+- **Line length**: every message line — subject and body — stays within 100 characters. Wrap
+  body sentences across lines; a body line must never carry a whole paragraph as one physical
+  line. Enforced by `.githooks/commit-msg` (any line over the limit rejects the commit).
 - **Self-contained**: never reference tracker numbers or process codenames — no
   `issue/ticket/bug/defect` + number or bare `#N`, no `stage/phase/tier/batch N` (including
   hyphenated `stage-4`), no bare milestone numbers (`M<N>`/`m<N>`, e.g. `M0`/`M1` or a
