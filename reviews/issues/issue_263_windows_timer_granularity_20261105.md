@@ -59,3 +59,7 @@ park（挂起等待））：
 - 涉及测试：`test_co_channel_select_timeout_uaf.al`、
   `test_co_forin_park_churn.al`、`test_gc_list_method_receiver_park_churn.al`
   （计数按跨平台真实 park 成本重标定，覆盖形态不变）。
+
+## 复核（2026-12-07）
+
+审计方复核：本机（macOS arm64）无法驱动 Windows 宿主症状面，状态无变化；随 Windows 实机验证批次一并处理。

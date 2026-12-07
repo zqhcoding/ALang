@@ -45,3 +45,7 @@ powershell -File tests\run.ps1 -Only lsp
 - tests/lsp 类目在 Windows 不可用（其余类目不受影响）。
 - 上游 LSP 批次的 Windows 门禁缺失：build.ps1 目标清单漏项已补，
   stdio 响应路径需要一次专门的 Windows 调试轮。
+
+## 复核（2026-12-07）
+
+审计方复核：本机（macOS arm64）无法驱动 Windows 宿主症状面，状态无变化；随 Windows 实机验证批次一并处理。

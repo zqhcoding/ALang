@@ -3,7 +3,7 @@
 - **分类**: 运行时（GC × 原生方法调用接收者引用记账，内存安全）
 - **风险**: 高（接收者的 rc 计数少一个单位：对象赋值给局部变量后，方法调用期间即可能被回收；ASan 构建确定性 use-after-poison，release 构建静默悬垂读；fs/fileobj 形态可确定性复现）
 - **日期**: 2026-10-31
-- **状态**: open（开发方已完成根因定位，并排查了 free 路径的引用轨迹；修复移交 newborn 释放路径专项，与 #234 设计单同路径，二分窗口已给出）
+- **状态**: resolved（2026-12-07 审计方复核：缺陷不再复现——release 与 ASan 构建下 tests/fs/test_fileobj_behavior.al 各 3/3 rc=0（原双平台 ASan 确定性 use-after-poison 与 release 侧 "file is not open" 均消失）；由原生持有引用生命周期批次（#356 `a61e75c3`）及其后的 Make*/freed-guard 与迭代器助手修复顺带闭合，根因方向的引用记账缺口已被堵住。原 newborn 释放路径专项（#234）继续按其自身节奏推进
 - **关联**: `issue_234_newborn_registry_erase_on_release_invariant`（同路径设计单）/ `6f73b534`（fs SPEC 批 = 最后绿点）/ `0fdc7a05`（红点）
 
 ## 观测行为（实测，macOS arm64 ASan + Linux x86-64 ASan，同签名）

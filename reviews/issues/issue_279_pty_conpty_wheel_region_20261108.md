@@ -31,3 +31,7 @@ AUI（或 ATUI）仓的 `tests/e2e/e2e_list_wheel.al`、`tests/e2e/e2e_code_edit
 2. conpty 输出缓冲和事件投递的时序抖动，使 wheel 注入后立即断言时读到旧帧。
    这是 wheel 类间歇失败的候选根因；
 3. pty.spawn 在 conpty 下的尺寸协商（rows/cols）与 resize 事件投递时点存在差异。
+
+## 复核（2026-12-07）
+
+审计方复核：本机（macOS arm64）无法驱动 Windows 宿主症状面，状态无变化；随 Windows 实机验证批次一并处理。

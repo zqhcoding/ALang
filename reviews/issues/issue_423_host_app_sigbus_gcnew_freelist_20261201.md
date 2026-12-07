@@ -41,3 +41,7 @@ slot 撕写源，但未证实即未闭环。
 宿主应用路径以环境变量带入（`AL_BIN=<repo>/output/bin/al`、`FA_APP_DIR=<host app dir>`）；
 树内等效守卫：`output/bin/al tests/socket/test_socket_finalize_mn_parallel_store.al`（#420 守卫，
 覆盖并行 finalize churn）。
+
+## 复核（2026-12-07）
+
+审计方复核：宿主长跑（soak） prerequisites 不在本仓可驱动范围，状态无变化；待宿主应用按票内 soak 计划复测。

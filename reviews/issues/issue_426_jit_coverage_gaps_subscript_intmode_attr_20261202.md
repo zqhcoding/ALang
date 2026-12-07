@@ -3,7 +3,7 @@
 - **分类**: JIT（覆盖缺口 + 残余暴露）
 - **风险**: 低（无正确性问题——不可记录形态一律回退解释器，语义正确；仅覆盖率受限）
 - **日期**: 2026-12-02
-- **状态**: open（2026-12-02，#369 修复过程中读码/测试发现）
+- **状态**: partial（2026-12-07 审计方复核：清单第 2 项已闭——symIdxToFlatAttrIndex 现由 stmt_assign.cc（约 10 处）、expr_name.cc、expr_binary.cc 多形态填充，非 this 接收者的属性 store 可记录；第 1 项（intMode 下标不可记录）与第 3 项（LoadAttr 缺 recordedClass 校验，JitLoadAttrInt/Float 仅查 flatIdx 与值 tag）代码复核仍成立，继续开放。2026-12-02，#369 修复过程中读码/测试发现）
 
 ## 清单
 

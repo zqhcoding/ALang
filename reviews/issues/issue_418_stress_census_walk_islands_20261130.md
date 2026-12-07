@@ -3,7 +3,7 @@
 - **分类**: GC（M:N 调度 + 阈值收集 + 新生代登记的交互）
 - **风险**: 中（仅 GC stress 轮环境出现；串行与常规模式全部干净；普查可见但 exit canary 的 leak 判定为 islands 而非 dangling 泄漏域外的真持有）
 - **日期**: 2026-11-30
-- **状态**: open（2026-11-30，从原生持有引用生命周期修复（reviews/issues/issue_356_native_pin_leak_family_20261130.md）的验证中分离；该票的串行语义修复与功能守卫已落地）
+- **状态**: open（2026-12-07 审计方复探：当前树仍复现——同环境普查 leak=237 components=237 danglingRoots=128，形态一致（单成员 List island，rc=1 margin=1）；本次普查首次把 holder 归因到 **"newborn pending list (birth pin)"**，直接支持根因方向 1（跨线程消费后新生代登记判 abandoned、prune 以 birth pin 保留至 teardown）。2026-11-30，从原生持有引用生命周期修复（reviews/issues/issue_356_native_pin_leak_family_20261130.md）的验证中分离；该票的串行语义修复与功能守卫已落地）
 
 ## 现象
 
