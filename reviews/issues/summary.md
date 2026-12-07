@@ -1120,12 +1120,12 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
 | 402 | 中 | 全局函数越界/溢出（range 回绕/repr 无界递归/iter 越界/assert 零参） |
 | 403 | 中 | 容器方法语义（filter 真值分裂/join NUL/sort 忽略比较器/-0.0 哈希违约/同名类键/slice 非整/sum 跳过） |
 | 404 | 高 | json 家族（JSONC 尾逗号+注释/jsonc=false 松散/stringify 深度/modify 嵌套重复键/add 缺 value/col 字节/偏移错位/循环泄漏） |
-| 405 | 中 | re 家族（fullMatch 回溯缺口/零宽字节步进/错误码当无匹配/NUL/flags/group/purge） |
+| 405 | 中 | **resolved（2026-12-07 验收：NUL 形态随 ABI 整备闭合——pattern/subject 以（指针，字节长度）对传入 PCRE2，findIter 复制长度保真，编译缓存键含长度，VM 字符串转换改 strLen 权威；守卫 test_re_nul_payloads.al 13 断言全绿，SPEC re 章节补长度语义；六形态全闭）** | re 家族（fullMatch 回溯缺口/零宽字节步进/错误码当无匹配/NUL/flags/group/purge） |
 | 406 | 高 | GB18030 尾字节索引差一：126 码点解码错、126 错位、126 被 U+FFFD 吞 |
 | 407 | 中 | math（sum/prod/clamp double 精度/lcm 溢出/dict 当空表/pow NaN/seed 截断） |
-| 408 | 中 | codec UTF 家族（F5-F7 放行/U+FFFD 原始字节/latin-1 编码器/decode NUL） |
+| 408 | 中 | **resolved（2026-12-07 验收：decode NUL 随 ABI 整备闭合——输出（data, len）长度承载 + VM 转换器 strLen 权威，utf-8/utf-16le/latin-1 NUL 往返无损；守卫 test_codec_nul_roundtrip.al 12 断言全绿，SPEC codec.decode 行改长度承载契约，原文档化截断处置撤销）** | codec UTF 家族（F5-F7 放行/U+FFFD 原始字节/latin-1 编码器/decode NUL） |
 | 409 | 中 | str/bytes 方法（for-in O(n²)/find 负 start/eval env NUL 改写/.length 二次错/建议表死名） |
-| 410 | 中 | path 家族（relative 空串/format 接受容器/非整静默/尾反斜杠/commonPath/Windows 编码/NUL） |
+| 410 | 中 | **tofix（六处修复已验收：item 7 NUL 拒绝随 ABI 整备闭合——15 入口 + format 字段 ValueError 拒绝，守卫 test_path_nul_reject.al 18 断言全绿；item 6 Windows 宽路径仍待实机批次）** | path 家族（relative 空串/format 接受容器/非整静默/尾反斜杠/commonPath/Windows 编码/NUL） |
 | 411 | 中 | array 语义（matmul 零跳过/inverse 阈值/full 形状/set 错位/linspace 类型/单参 reshape/NaN/T 环岛） |
 | 412 | 低 | fs SPEC 对齐家族（errno 缺失/FIFO 读/isLink tilde/isWritable/chmod/错误类型族/truncate 缓冲） |
 | 413 | 低 | resolved：os/pty/signal/sys/time/debug/logging 对齐家族已修复（debug 断点每帧行变化门 + hook 异常重抛 + setTrace 帧局部 tracer 含 GC 登记/logging 级别校验 TypeError 与注册名反查 + basicConfig 关闭旧 handler/StartBackend 文件态标志修重试假成功/sys.frame int64 域与 exit 非 int TypeError 与 processMemory 32 位域与 sys.path 四项真实顺序含新 ABI 尾槽位 GetEntryDirectory/time 严格 arity 与 NaN-inf ValueError 与 waitSignal 32 位上界/os isatty 32 位域与 chDir-chmod-hostname 挂 .errno/signal SIGUSR1-2 运行时保留与 enableSignals 两遍原子化与按信号解锁与 Windows Ctrl+C 未启用不吞）；SPEC zh-en 九处同步含治理门控段（protected 断言由文件名虚过改为异常类断言）；守卫十一个新增或扩展转绿，聚焦回归八类四轮全绿（180/152/151/12） |

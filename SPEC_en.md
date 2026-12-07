@@ -7663,6 +7663,8 @@ Flags combine by addition: `re.I + re.M + re.S` (or bitwise OR `re.I | re.M | re
 | `re.escape(string)` | `(str) -> str` | escapes special characters so the string is safe to use as a literal pattern |
 | `re.purge()` | `() -> void` | clears the regex compile cache (frees memory) |
 
+Length semantics: `pattern` and `text` reach the regex engine as (pointer, byte-length) pairs, so an embedded U+0000 participates in matching instead of truncating the input; the outputs (match text, `findAll`/`split` fragments, `sub` results) are length-carried the same way and round-trip NUL-carrying input intact.
+
 ---
 
 ##### `re.match(pattern, text[, flags])` / `re.fullMatch` / `re.search`
@@ -8560,7 +8562,7 @@ All client functions return a `Response` object:
 
 | Attribute/Method | Type | Description |
 |---|---|---|
-| `.body` | str | the response body, UTF-8 decoded; invalid byte sequences are replaced with U+FFFD; the str view is truncated at the first NUL byte, and the full raw bytes are available through `.bytes()` |
+| `.body` | str | the response body, UTF-8 decoded; invalid byte sequences are replaced with U+FFFD; the str view is length-carried and preserves an embedded U+0000 (like every module string), and the full raw bytes are available through `.bytes()` |
 | `.status` | int | the HTTP status code (e.g. `200`, `404`, `500`) |
 | `.headers` | dict[str,str] | the response headers |
 | `.contentType` | str | the Content-Type header |
@@ -11244,6 +11246,8 @@ import path
 | `path.sameFile(a, b)` | `(str, str) -> bool` | whether two paths point at the same file (`weakly_canonical` comparison; touches the filesystem) |
 | `path.isLink(p)` | `(str) -> bool` | whether the path itself is a symlink (lstat, no follow; a broken link returns `true`) |
 
+NUL rejection: every path entry (including the five `format` fields) refuses input carrying an embedded U+0000 with a `ValueError` (message contains "path must not contain NUL bytes"); the same refusal as the fs and os modules, so a C-string truncation cannot land the operation on the prefix path.
+
 ---
 
 ##### `path.join(...args)`
@@ -12309,7 +12313,7 @@ Handle methods:
 
 | Method | Signature | Mode | Semantics |
 |---|---|---|---|
-| `write(s)` | `(str) -> void` | dual-mode | writes fully to the child's stdin (blocks on a full pipe; yields inside `co`); a child that has already exited throws `OSError` (EPIPE made explicit; the runtime ignores SIGPIPE). Note: a string truncates at the first NUL byte |
+| `write(s)` | `(str) -> void` | dual-mode | writes fully to the child's stdin (blocks on a full pipe; yields inside `co`); a child that has already exited throws `OSError` (EPIPE made explicit; the runtime ignores SIGPIPE). Note: a string is written length-carried, embedded U+0000 bytes included |
 | `writeBytes(b)` | `(bytes) -> void` | dual-mode | writes raw bytes fully (NUL included; for binary protocol frames) |
 | `read()` | `() -> str` | sync | **non-blocking** drain of stdout, `""` when no new data; lenient UTF-8 decode (protocol framing may split multi-byte sequences, which are then replaced with U+FFFD rather than throwing an error) |
 | `readBytes()` | `() -> bytes` | sync | a non-blocking drain of stdout raw bytes (for byte-exact framing) |
@@ -13946,7 +13950,7 @@ assert(signal.waitSignal("SIGHUP", 0) == false)
 
 | API | Signature | Description |
 |---|---|---|
-| `codec.decode(b, name)` | `(bytes, str) -> str` | decodes the byte sequence per the `name` encoding into a string; invalid sequences take replacement semantics |
+| `codec.decode(b, name)` | `(bytes, str) -> str` | decodes the byte sequence per the `name` encoding into a string; invalid sequences take replacement semantics. The result is length-carried — an embedded U+0000 survives intact and `len` reports the true byte length — and round-trips losslessly through the bytes-safe `encode` |
 | `codec.encode(s, name)` | `(str, str) -> bytes` | encodes the string into the `name` encoding's byte sequence; unmappable codepoints take replacement semantics |
 | `codec.names()` | `() -> list[str]` | the supported encoding names: `["utf-8", "utf-16le", "utf-16be", "latin-1", "gb18030"]` |
 
@@ -13974,7 +13978,7 @@ Error semantics:
 | `TypeError` | `decode`'s first argument is not bytes / `encode`'s is not str / the name is not a str / an argument count mismatch |
 | `ValueError` | `name` is not among `codec.names()`'s encodings |
 
-Platform note: the `decode` result returns via `MakeString` (NUL-terminated semantics, same as `fs.readFile`); a U+0000 in the decoded text truncates there; for byte-exact binary data use `fs.readBytes`.
+Platform note: the `decode` result is length-carried — a U+0000 in the decoded text survives intact and `len` reports the true byte length; `encode` accepts NUL-carrying text and writes it byte-exactly, so decode/encode round-trips without loss. For raw binary semantics use `fs.readBytes`.
 
 Examples:
 

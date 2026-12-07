@@ -25,17 +25,21 @@ time.sleep(0.3)
 resp = http.get(%"http://127.0.0.1:{PORT}/invalid", timeout=3, connectTimeout=3)
 assert(resp.status == 200, "invalid-utf8 route must answer 200")
 # U+FFFD is the three-byte EF BF BD sequence. The str body is the UTF-8 text
-# view truncated at the first NUL (0x00), so the visible prefix carries the
-# two replacements produced before the NUL: the truncated 0xC3 lead and the
-# never-valid 0xFF. The bytes() accessor carries the whole payload.
+# view of the whole payload, length-carried like every module string: each of
+# the four invalid sequences (truncated 0xC3 lead, never-valid 0xFF, orphan
+# continuation 0x80, lead 0xC3 on a non-continuation 0x28) becomes exactly one
+# U+FFFD, and the NUL plus everything after it survive intact. The bytes()
+# accessor carries the raw payload unchanged.
 replCount = 0
 i = resp.body.find("\uFFFD")
 while i >= 0 {
     replCount = replCount + 1
     i = resp.body.find("\uFFFD", i + 1)
 }
-assert(replCount == 2, %"the pre-NUL invalid bytes must each become one U+FFFD, saw {replCount}")
-assert(resp.body.find("end") == -1, "the str view must end at the first NUL")
+assert(replCount == 4, %"every invalid byte must become one U+FFFD, saw {replCount}")
+expectBody = "ok\uFFFD\uFFFD\x00end\uFFFD\uFFFD("
+assert(resp.body == expectBody, %"the str view must carry the whole sanitized payload, saw len {resp.body.len}")
+assert(resp.body.len == 11, %"the str view length counts the preserved NUL, saw {resp.body.len}")
 
 raw = resp.bytes()
 assert(raw.len == 11, %"bytes() must carry the raw payload length, got: {raw.len}")

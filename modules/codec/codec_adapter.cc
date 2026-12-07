@@ -415,8 +415,9 @@ LangSlot CodecDecode(LangModuleApi *api, LangSlot *args, int argc) {
   } else {
     DecodeGb18030(raw, out);
   }
-  // Platform note: MakeString is NUL-terminated (same as fs.readFile), so
-  // decoded text containing U+0000 truncates there.
+  // Length-carried return: decoded text keeps embedded U+0000 bytes and the
+  // slot records the true byte length (the encode side is bytes-safe as
+  // well, so text with NULs round-trips through the pair).
   return api->MakeString(out.data(), out.size());
 }
 

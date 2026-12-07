@@ -489,11 +489,13 @@ Slot ConvertLangSlotToVmSlot(VM *vm, const LangSlot &aslot) {
     case LANG_SLOT_STRING: {
       // Copy before free: route through MakeDataString so large runtime
       // strings stay GC-reclaimable instead of interning permanently.
-      // strlen semantics, NOT strLen: modules may hand-build LANG_SLOT_STRING
-      // slots (error attrs, CallFunction args) without setting the tail
-      // field, so its value is untrusted here. VM-staged Make* results carry
-      // strLen == strlen anyway, so this is exact for every sanctioned flow.
-      Slot result = Slot::String(vm->MakeDataString(std::string(aslot.value.strVal)));
+      // Length-carried semantics: a slot whose strLen is set (MakeString
+      // results, VM-staged argument slots) carries the true byte length and
+      // may contain embedded NULs. Hand-built slots keep strLen 0 and fall
+      // back to strlen (NUL-terminated text) - exact for every sanctioned
+      // flow either way.
+      const size_t byteLen = LangSlotStrLen(&aslot);
+      Slot result = Slot::String(vm->MakeDataString(std::string(aslot.value.strVal, byteLen)));
       // Consuming sink with the freed-set guard: a struct-copied slot shares
       // one buffer across copies, and a pointer another release helper (or
       // this conversion, twice over one reused argument array) already

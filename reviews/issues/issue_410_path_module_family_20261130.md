@@ -21,7 +21,17 @@ relative 补 proximate 语义；format/类型/argc 严格化；POSIX 尾反斜�
 
 ## 修复记录（2026-12-04）
 
-状态：tofix，等待审计方验收。七形态复核：五处修复、一处部分修复、一处延后（ABI 缺口），代码提交见本节末尾。
+状态：tofix，等待审计方验收。八形态复核：六处修复、一处部分修复（item 6 Windows 宽路径待实机）、一处随 ABI 整备闭合（item 7 NUL），代码提交见本节末尾。
+
+### item 7 修复记录（2026-12-07）
+
+NUL 拒绝随 `lang_module.h` 长度感知 ABI 整备闭合：新增 `PathArgsHaveNul` 入口
+拒绝——全部 15 个路径函数对携带内嵌 U+0000 的字符串参数抛 `ValueError`（消息含
+"path must not contain NUL bytes"，与 fs/os 模块的既有拒绝同形）；`format` 的
+base/dir/name/ext 四字段经长度感知读取（`GetFormatField` 改 strLen 权威提取，
+原 strlen 赋值会先截断后检查）后同检。守卫
+`tests/path/test_path_nul_reject.al`（15 入口 + format + 无 NUL 输入行为不变，
+18 断言）全绿；SPEC path 章节新增 NUL 拒绝段（zh/en）。
 
 1. relative：lexically_relative 结果为空（跨根、混合绝对/相对、`..` 逃逸）时回退 to 本身（规范 proximate 语义）。
 2. format：仅接受 dict（GetContainerKind 检查），list/set 抛 TypeError，不再四字段全 VOID 返回空串。

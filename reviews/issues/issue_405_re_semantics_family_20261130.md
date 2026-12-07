@@ -3,7 +3,7 @@
 - **分类**: re 模块
 - **风险**: 中（匹配结果静默错误/切碎非法 UTF-8/病态模式永不抛错）
 - **日期**: 2026-11-30
-- **状态**: tofix（2026-11-30，读码发现；P2 批次）
+- **状态**: resolved（2026-12-07 审计方验收：NUL 形态随 ABI 整备闭合，六形态全部闭环）
 
 ## 家族清单
 
@@ -21,6 +21,22 @@ fullMatch 换 ENDANCHORED；零宽步进按 UTF-8 边界前进；错误码区分
 ## 修复记录（2026-12-04）
 
 状态：tofix，等待审计方验收。七形态复核：六处修复、一处定案延后（ABI 缺口），代码提交见本节末尾。
+
+## 验收记录（2026-12-07）
+
+状态：resolved。延后的形态 4（pattern/subject 经 ZERO_TERMINATED 消费导致 NUL 截断）
+随 `lang_module.h` 长度感知 ABI 整备闭合：
+
+- pattern/subject 以（指针，字节长度）对传入 PCRE2——compile、match/search/fullMatch、
+  sub/subn 的 substitute（text 与 replacement 双侧）、findAll/split 扫描循环全部去
+  ZERO_TERMINATED；findIter 迭代器的 strdup 复制改为 malloc+memcpy 长度保真复制。
+- 编译缓存键改为含字节长度的完整键（原 strlen 键对含 NUL 模式错并缓存项）。
+- 匹配输出经长度感知 `MakeString` 返回；Match 对象的 `__text`/`string` 存全量 subject。
+- VM 侧 `ConvertLangSlotToVmSlot` 字符串转换改为 strLen 权威（strLen 为 0 时回退
+  strlen，手工构造槽位契约不变），否则长度感知输出在 VM 边界仍被截断。
+- 验证：守卫 `tests/re/test_re_nul_payloads.al`（search/match/fullMatch/findAll/split/
+  sub/subn/compile/findIter × NUL 载荷，13 断言）全绿；16 类目四轮聚焦回归（含 SPEC/UT/
+  mem_suite）通过；SPEC 16.x re 章节新增长度语义段（zh/en）。
 
 1. fullMatch 回溯：改为 PCRE2_ANCHORED|PCRE2_ENDANCHORED 整体匹配——PCRE2 在锚定区间内仍会尝试更短分支，`a|ab` 对 "ab" 经 "ab" 成功；原"未锚定首配 + 事后核对"形态在首配非全文时直接 void。
 2. 零宽步进：split/findIter（模块级与 regex 对象级）的零宽推进改按一个完整 UTF-8 序列（非法字节单步，与 VM 解码器一致），`split("", "a中b")` 不再把多字节字符切成替换字节碎片。

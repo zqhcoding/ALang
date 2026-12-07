@@ -7718,6 +7718,8 @@ import re
 | `re.escape(string)` | `(str) -> str` | 转义字符串中所有正则特殊字符，使结果可以安全地作为字面模式使用 |
 | `re.purge()` | `() -> void` | 清空正则编译缓存（释放内存） |
 
+长度语义：`pattern` 与 `text` 以（指针，字节长度）对传入正则引擎，内嵌 U+0000 参与匹配而非截断输入；匹配输出（Match 文本、`findAll`/`split` 片段、`sub` 结果）同样按长度承载，携带 NUL 的输入在各输出形态中完整往返。
+
 ---
 
 ##### `re.match(pattern, text[, flags])` / `re.fullMatch` / `re.search`
@@ -8616,7 +8618,7 @@ import http
 
 | 属性/方法 | 类型 | 说明 |
 |---|---|---|
-| `.body` | str | 响应体字符串，已做 UTF-8 解码；无效字节序列以 U+FFFD 替换字符替换；str 视图在首个 NUL 字节处截断，完整原始字节经 `.bytes()` 获取 |
+| `.body` | str | 响应体字符串，已做 UTF-8 解码；无效字节序列以 U+FFFD 替换字符替换；str 视图按长度承载，内嵌 U+0000 完整保留（与全部模块字符串一致），完整原始字节经 `.bytes()` 获取 |
 | `.status` | int | HTTP 状态码（如 `200`、`404`、`500`） |
 | `.headers` | dict[str,str] | 响应头字典 |
 | `.contentType` | str | Content-Type 响应头 |
@@ -11327,6 +11329,8 @@ import path
 | `path.sameFile(a, b)` | `(str, str) -> bool` | 判断两路径是否指向同一文件（`weakly_canonical` 比较，访问文件系统） |
 | `path.isLink(p)` | `(str) -> bool` | 判断路径本身是否为符号链接（基于 lstat，不跟随；破损的链接返回 `true`） |
 
+NUL 拒绝：全部路径入口（含 `format` 的五个字段）拒绝携带内嵌 U+0000 的输入，抛 `ValueError`（消息含 "path must not contain NUL bytes"）；与 `fs`/`os` 的同名拒绝一致，避免 C 字符串截断把操作落到前缀路径上。
+
 ---
 
 ##### `path.join(...args)`
@@ -12396,7 +12400,7 @@ try {
 
 | 方法 | 签名 | 模式 | 语义 |
 |---|---|---|---|
-| `write(s)` | `(str) -> void` | 双模式 | 全量写入子进程 stdin（管道满时阻塞；`co` 中让出）；子进程已退出时抛 `OSError`（EPIPE 显式抛出，运行时忽略 SIGPIPE）。注意：字符串在首个 NUL 字节处截断 |
+| `write(s)` | `(str) -> void` | 双模式 | 全量写入子进程 stdin（管道满时阻塞；`co` 中让出）；子进程已退出时抛 `OSError`（EPIPE 显式抛出，运行时忽略 SIGPIPE）。注意：字符串按长度承载写入，内嵌 U+0000 字节原样写出 |
 | `writeBytes(b)` | `(bytes) -> void` | 双模式 | 全量写入原始字节（含 NUL，协议二进制帧用） |
 | `read()` | `() -> str` | 同步 | **非阻塞**排空 stdout，无新数据时返回 `""`；UTF-8 宽松解码（协议分帧可能切开多字节序列，此时替换为 U+FFFD 而不是抛出错误） |
 | `readBytes()` | `() -> bytes` | 同步 | 非阻塞排空 stdout 原始字节（用于按字节精确分帧） |
@@ -14079,7 +14083,7 @@ assert(signal.waitSignal("SIGHUP", 0) == false)
 
 | API | 签名 | 说明 |
 |---|---|---|
-| `codec.decode(b, name)` | `(bytes, str) -> str` | 将字节序列按 `name` 编码解码为字符串；无效序列按替换语义处理。结果含 U+0000 时字符串在 NUL 处截断（与 `fs.readFile` 同一以 NUL 结尾的存储约定），需要保留 NUL 的往返请用 bytes 形态 |
+| `codec.decode(b, name)` | `(bytes, str) -> str` | 将字节序列按 `name` 编码解码为字符串；无效序列按替换语义处理。结果字符串按长度承载，内嵌 U+0000 完整保留（`len` 为真实字节长度），与字节安全的 `encode` 构成无损往返 |
 | `codec.encode(s, name)` | `(str, str) -> bytes` | 将字符串编码为 `name` 编码的字节序列；不可映射码位按替换语义处理 |
 | `codec.names()` | `() -> list[str]` | 支持的编码名列表：`["utf-8", "utf-16le", "utf-16be", "latin-1", "gb18030"]` |
 
@@ -14107,7 +14111,7 @@ GB18030 映射表：映射数据由 `modules/codec/gen_gb18030_tables.al` 从宿
 | `TypeError` | `decode` 首参非 bytes / `encode` 首参非 str / name 非 str / 参数个数不符 |
 | `ValueError` | `name` 不是 `codec.names()` 中的编码名 |
 
-平台说明：`decode` 结果经 `MakeString` 返回（NUL 结尾语义，与 `fs.readFile` 相同），解码文本中包含 U+0000 时在该处截断；需要字节级保真的二进制数据请使用 `fs.readBytes`。
+平台说明：`decode` 结果按长度承载返回，解码文本中的 U+0000 完整保留且 `len` 为真实字节长度；`encode` 接受含 NUL 的文本并按字节写出，decode/encode 往返无损。需要二进制语义的原始字节请使用 `fs.readBytes`。
 
 用例：
 
