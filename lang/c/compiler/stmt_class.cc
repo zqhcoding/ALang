@@ -42,6 +42,39 @@
 namespace lang {
 namespace compiler {
 
+// Record whether an inherited attribute will receive its default by the end of
+// class compilation, judged from the parent's compiled code. A literal parent
+// default lands as a constants patch, a non-literal one as an init segment or
+// an inherited-init marker; both happen after method compilation, so the
+// record gives in-flight-class construction (methods, nested classes building
+// the enclosing class) its only visibility into that coverage. A bare
+// attribute -- no default anywhere on the parent chain -- erases any stale
+// record and keeps requiring an initializer value.
+void Compiler::RecordInheritedAttrDefault(Code &childCode, const std::string &attrName, const Code &parentCode,
+                                          size_t parentSymIdx) {
+  if (parentSymIdx < parentCode.constants.size() && parentCode.constants[parentSymIdx].type != End) {
+    Constant cons = parentCode.constants[parentSymIdx];
+    if ((cons.type == ConstType_str || cons.type == ConstType_fstr || cons.type == ConstType_bytes) &&
+        cons.value.str != nullptr) {
+      // Re-intern into this code's pool: the source constant's pointer
+      // references the parent code's string pool, which belongs to another
+      // code object (possibly from a different module Compiler).
+      cons.value.str = InternString(ConstantString(cons));
+    }
+    childCode.classInheritedAttrDefaults[attrName] = cons;
+    return;
+  }
+  if (ClassInitStoresToSymbol(parentCode, static_cast<ssize_t>(parentSymIdx))) {
+    static const std::string emptyStr = "";
+    Constant placeholder;
+    placeholder.type = End;
+    placeholder.value.str = emptyStr.c_str();  // Valid pointer to stable empty string
+    childCode.classInheritedAttrDefaults[attrName] = placeholder;
+    return;
+  }
+  childCode.classInheritedAttrDefaults.erase(attrName);
+}
+
 bool Compiler::CompileClass(StmtConstPtr stmt) {
   CHECK_IF_NULL(stmt);
   LOG_D << ToString(stmt);
@@ -215,7 +248,16 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
               auto parentSymIt = codes_[baseInfo.classCodeIndex].symbolIndex.find(attrName);
               if (parentSymIt != codes_[baseInfo.classCodeIndex].symbolIndex.end()) {
                 sameModuleAttrSource[attrName] = {baseInfo.classCodeIndex, static_cast<size_t>(parentSymIt->second)};
+                RecordInheritedAttrDefault(codes_[classCodeIndex], attrName, codes_[baseInfo.classCodeIndex],
+                                           static_cast<size_t>(parentSymIt->second));
+              } else {
+                codes_[classCodeIndex].classInheritedAttrDefaults.erase(attrName);
               }
+            } else {
+              // A later base re-declares the attribute with its own default:
+              // construction resolves through the AST default and no longer
+              // depends on the inherited initializer record.
+              codes_[classCodeIndex].classInheritedAttrDefaults.erase(attrName);
             }
             LOG_D << "Inherited attribute: " << attrName << " (with default: " << (attrDefault ? "yes" : "no") << ")";
           }
@@ -320,6 +362,7 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
         codes_[classCodeIndex].classWeakAttrNames.insert(sym);
       }
       crossModuleAttrSource[sym] = {cmbIdx, si};
+      RecordInheritedAttrDefault(codes_[classCodeIndex], sym, parentCode, si);
       LOG_D << "Cross-module inherited attribute: " << sym << " from " << cmb.first << "." << parentClassName;
     }
   }

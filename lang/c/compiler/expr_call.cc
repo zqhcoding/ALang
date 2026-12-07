@@ -1353,6 +1353,45 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                                      .colLen = callColLen};
                 AddInstruction(loadVoid);
                 hasValue = true;
+              } else {
+                auto inheritedIt = namedClassCode.classInheritedAttrDefaults.find(attrName);
+                if (inheritedIt != namedClassCode.classInheritedAttrDefaults.end()) {
+                  // Inherited default not yet materialized: a literal parent
+                  // default is patched into constants[] and a non-literal one
+                  // becomes an init segment or inherited-init marker, both
+                  // after method compilation. Use the recorded parent value.
+                  int callColLen = expr->columnEnd - expr->columnStart;
+                  if (callColLen < 1) {
+                    callColLen = 1;
+                  }
+                  const auto &inheritedDefault = inheritedIt->second;
+                  if (inheritedDefault.type != End) {
+                    size_t currentConstIndex = constantPool(CurrentCodeIndex()).size();
+                    constantPool(CurrentCodeIndex()).emplace_back(inheritedDefault);
+                    auto &copied = constantPool(CurrentCodeIndex()).back();
+                    if ((copied.type == ConstType_str || copied.type == ConstType_fstr ||
+                         copied.type == ConstType_bytes) &&
+                        copied.value.str != nullptr) {
+                      copied.value.str = InternString(ConstantString(copied));
+                    }
+                    InstCall loadConst = {.inst = Inst_LoadConst,
+                                          .offset = static_cast<ssize_t>(currentConstIndex),
+                                          .lineno = lineno,
+                                          .colStart = funcNameExpr->columnStart,
+                                          .colLen = callColLen};
+                    AddInstruction(loadConst);
+                  } else {
+                    // The class's init bytecode fills the slot at NewObject
+                    // time: push a placeholder.
+                    InstCall loadVoid = {.inst = Inst_LoadConst,
+                                         .offset = -1,
+                                         .lineno = lineno,
+                                         .colStart = funcNameExpr->columnStart,
+                                         .colLen = callColLen};
+                    AddInstruction(loadVoid);
+                  }
+                  hasValue = true;
+                }
               }
             }
             if (!hasValue) {
@@ -1588,10 +1627,42 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                                    .colLen = seqColLen};
               AddInstruction(loadVoid);
             } else {
-              // No default - should have been provided by user or inherited constant
-              frontend::RaiseFrontendFatal(parser_->filename(), lineno, expr->columnStart, callColLen,
-                                           "initializer must provide value for attribute '" + sym + "' (class '" +
-                                             actualClassName + "' has no default value)");
+              auto inheritedIt = classCode.classInheritedAttrDefaults.find(sym);
+              if (inheritedIt == classCode.classInheritedAttrDefaults.end()) {
+                // No default - should have been provided by user or inherited constant
+                frontend::RaiseFrontendFatal(parser_->filename(), lineno, expr->columnStart, callColLen,
+                                             "initializer must provide value for attribute '" + sym + "' (class '" +
+                                               actualClassName + "' has no default value)");
+              }
+              const auto &inheritedDefault = inheritedIt->second;
+              if (inheritedDefault.type != End) {
+                // Literal inherited default: the class constants table is not
+                // built yet while the class is still compiling, so load the
+                // recorded parent constant instead.
+                size_t currentConstIndex = constantPool(CurrentCodeIndex()).size();
+                constantPool(CurrentCodeIndex()).emplace_back(inheritedDefault);
+                auto &copied = constantPool(CurrentCodeIndex()).back();
+                if ((copied.type == ConstType_str || copied.type == ConstType_fstr || copied.type == ConstType_bytes) &&
+                    copied.value.str != nullptr) {
+                  copied.value.str = InternString(ConstantString(copied));
+                }
+                InstCall loadConst = {.inst = Inst_LoadConst,
+                                      .offset = static_cast<ssize_t>(currentConstIndex),
+                                      .lineno = lineno,
+                                      .colStart = funcNameExpr->columnStart,
+                                      .colLen = seqColLen};
+                AddInstruction(loadConst);
+              } else {
+                // Non-literal inherited default: the class's init bytecode
+                // (copied segment or inherited-init marker) fills the slot at
+                // NewObject time. Push a placeholder.
+                InstCall loadVoid = {.inst = Inst_LoadConst,
+                                     .offset = -1,
+                                     .lineno = lineno,
+                                     .colStart = funcNameExpr->columnStart,
+                                     .colLen = seqColLen};
+                AddInstruction(loadVoid);
+              }
             }
           } else if (iter->second.first) {
             // User provided value - compile it

@@ -1149,4 +1149,5 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
 | 431 | 高 | 类继承跨模块反射损坏：继承方法 hasattr 恒 false，entry 脚本子类调用继承方法直接 AttributeError（编译器 stmt_class.cc 跨模块基类块只并入属性、显式跳过方法名，同模块块两者并入；下游覆盖式弹层能力探测失效） |
 | 432 | 中 | tofix：类方法默认参数已统一常量默认值解析，等待回归验收；原问题为拒绝 void 字面量（`method parameter default must be a literal`），与规范"默认参数值"允许 void 的表格矛盾；模块函数同形合法，方法走更窄的标量路径。回归补遗：统一提交一度使顶层标量默认值（`= 1`/`= ""` 等）落入"非常量表达式"拒绝分支（全量重建 stdlib/logging.al 编译失败暴露），已在常量默认值树构建器补充标量字面量分支修复，八种默认值形态最小复现 + 全量构建 + 聚焦回归（唯一失败为另案 RED 守卫）通过 |
 | 433 | 高 | open：cancel 窗口竞态守卫族确定性失败——t.wait 对已取消目标抛出 className 为 RegexError 的异常（预期 CancelledError，四张取消窗口守卫全红）；定界为预先存在（7ab86298f 独立构建复现），与 12-06 P5 批次无关；排查方向为注入点异常类名来源与 wait 重投递复用路径 |
+| 434 | 中 | tofix：跨模块继承类的同类内构造误报继承属性缺默认值（继承默认值载体——常量补丁/段拷贝/InheritAttrInit 标记——均在方法编译之后才就绪）；修复在基类合并时于类 Code 提前记录继承默认值（字面量记父类常量、非字面量记 End 占位、裸属性保持拒绝），顺序与命名构造校验消费该记录；一并修复同根因的字面量默认值与同模块孙辈链变种；守卫 tests/class/test_class_inherited_default_literal.al、test_class_inherited_default_chain.al 加工单守卫三张全绿，聚焦回归 class 双轮 67/67，待审计方验收 |
 

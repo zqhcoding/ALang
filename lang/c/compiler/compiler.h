@@ -277,6 +277,18 @@ struct Code {
   // Attribute name to flat index mapping for class codes (index in symbols[]).
   // Populated during class compilation.
   std::unordered_map<std::string, size_t> attrNameToFlatIndex;
+  // Inherited attributes whose default resolves only at the end of class
+  // compilation: a literal parent default is patched into constants[] late,
+  // a non-literal one becomes an init segment or an inherited-init marker
+  // late. Recorded when a cross-module base (or a same-module base that
+  // itself inherited cross-module) is merged, so construction while the class
+  // is still being compiled -- from its own methods or nested classes --
+  // can validate initializer coverage before those late steps run. A literal
+  // entry holds the parent's constant re-interned into this code's pool; an
+  // End-typed entry means an init segment fills the slot at NewObject and the
+  // constructor path pushes a void placeholder. Compile-time only, not
+  // serialized.
+  std::unordered_map<std::string, Constant> classInheritedAttrDefaults;
   // For method codes: maps symbol pool index (used as LoadAttr offset)
   // to the class flat attr index. Populated during method body compilation.
   vm::Uint32FlatMap<size_t> symIdxToFlatAttrIndex;
@@ -821,6 +833,12 @@ class Compiler {
     CurrentCode().stringPool.push_back(s);
     return CurrentCode().stringPool.back().c_str();
   }
+
+  // Record whether an inherited attribute will receive its default by the end
+  // of class compilation, judged from the parent's compiled code. Defined in
+  // stmt_class.cc next to the base-class merge loops that call it.
+  void RecordInheritedAttrDefault(Code &childCode, const std::string &attrName, const Code &parentCode,
+                                  size_t parentSymIdx);
 
   // Track class aliases: aliasName -> className
   // Used to generate NewObject for alias() calls instead of DoCall
