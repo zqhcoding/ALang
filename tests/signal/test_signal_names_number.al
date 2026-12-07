@@ -16,14 +16,14 @@ if isWindows {
 }
 
 foundWinch = false
-foundUsr1 = false
+foundCont = false
 foundTerm = false
 for nm : names {
     if nm == "SIGWINCH" {
         foundWinch = true
     }
-    if nm == "SIGUSR1" {
-        foundUsr1 = true
+    if nm == "SIGCONT" {
+        foundCont = true
     }
     if nm == "SIGTERM" {
         foundTerm = true
@@ -31,17 +31,37 @@ for nm : names {
 }
 assert(foundWinch)
 if not isWindows {
-    assert(foundUsr1)
+    assert(foundCont)
     assert(foundTerm)
 }
 
-# Non-waitable signals never appear in Names()
+# Runtime-reserved signals never appear in Names(): SIGUSR1 drives the VM's
+# per-thread stack capture and SIGUSR2 is the external dump request signal,
+# so enabling or waiting on them is refused on every platform.
 for nm : names {
     assert(nm != "SIGKILL")
     assert(nm != "SIGSTOP")
     assert(nm != "SIGSEGV")
     assert(nm != "SIGABRT")
-    assert(nm != "SIGURG")  # runtime-reserved on POSIX; absent on Windows
+    assert(nm != "SIGURG")   # runtime-reserved on POSIX; absent on Windows
+    assert(nm != "SIGUSR1")  # runtime-reserved (stack capture)
+    assert(nm != "SIGUSR2")  # runtime-reserved (external dump)
+}
+
+# number() still resolves the reserved names, but enable/wait refuse them
+assert(signal.number("SIGUSR1") >= 1)
+assert(signal.number("SIGUSR2") >= 1)
+try {
+    signal.enableSignals(["SIGUSR1"])
+    assert(false)
+} catch e {
+    assert(true)
+}
+try {
+    signal.waitSignal("SIGUSR2", 0)
+    assert(false)
+} catch e {
+    assert(true)
 }
 
 # number() resolves platform numbers for every waitable name
@@ -57,11 +77,11 @@ if not isWindows {
 }
 assert(signal.number("SIGSEGV") >= 1)
 
-# Bare names are canonicalized (USR1 exists only where SIGUSR1 is waitable)
+# Bare names are canonicalized (bare forms canonicalize like any other name)
 try {
-    assert(signal.number("USR1") == signal.number("SIGUSR1"))
+    assert(signal.number("CONT") == signal.number("SIGCONT"))
 } catch e {
-    assert(isWindows)  # platform has no SIGUSR1; the ValueError is expected
+    assert(isWindows)  # the Windows table has no SIGCONT; the ValueError is expected
 }
 assert(signal.number("WINCH") == signal.number("SIGWINCH"))
 

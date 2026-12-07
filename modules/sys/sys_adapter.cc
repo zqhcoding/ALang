@@ -1,5 +1,6 @@
 #include "sys_adapter.h"
 
+#include <cstdint>
 #include <cstdlib>
 #include <fstream>
 #include <string>
@@ -43,11 +44,19 @@ LangSlot SysFrame(LangModuleApi *api, LangSlot *args, int argc) {
   }
   int skip = 0;
   if (argc >= 1 && args[0].type == LANG_SLOT_INT) {
-    skip = static_cast<int>(args[0].value.intVal);
-  }
-  if (skip < 0) {
-    // depth < 0 -> void.
-    return api->MakeVoid();
+    // Narrow in the int64 domain first: a 64-bit depth spelling that
+    // truncates through int would wrap 2^31 to a negative depth (void) and
+    // 2^32 to zero (the top frame) instead of the documented clamp to the
+    // bottom frame.
+    long long depth = static_cast<long long>(args[0].value.intVal);
+    if (depth < 0) {
+      // depth < 0 -> void.
+      return api->MakeVoid();
+    }
+    if (depth > INT32_MAX) {
+      depth = INT32_MAX;  // clamps to the bottom frame below
+    }
+    skip = static_cast<int>(depth);
   }
   int totalDepth = api->GetFrameDepth(api);
   if (totalDepth <= 0) {
@@ -61,9 +70,15 @@ LangSlot SysFrame(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 LangSlot SysExit(LangModuleApi *api, LangSlot *args, int argc) {
-  // throws SystemExit carrying .code; uncaught -> process exits with code
+  // throws SystemExit carrying .code; uncaught -> process exits with code.
+  // Strict int like the exit() builtin: a float code (2.0) silently
+  // becoming 0 turns a deliberate failure exit into a success.
   int code = 0;
-  if (argc >= 1 && args[0].type == LANG_SLOT_INT) {
+  if (argc >= 1 && args[0].type != LANG_SLOT_VOID) {
+    if (args[0].type != LANG_SLOT_INT) {
+      api->ThrowTypedError(api, "TypeError", "sys.exit expects an int exit code (void keeps the default 0)");
+      return api->MakeVoid();
+    }
     code = static_cast<int>(args[0].value.intVal);
   }
   LangSlot codeVal = api->MakeInt(code);
@@ -103,6 +118,13 @@ LangSlot SysTid(LangModuleApi *api, LangSlot *args, int argc) {
 LangSlot SysProcessMemory(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_INT) {
     api->ThrowTypedError(api, "TypeError", "processMemory expects an integer pid");
+    return api->MakeVoid();
+  }
+  // The kernel takes a 32-bit pid; macOS proc_pidinfo narrows through int.
+  // Narrowing in the int64 domain first would turn 2^32+5 into pid 5 and
+  // query the WRONG process, so out-of-range spellings are refused outright.
+  if (args[0].value.intVal > 2147483647LL) {
+    api->ThrowTypedError(api, "TypeError", "processMemory: pid out of range (the kernel takes a 32-bit process id)");
     return api->MakeVoid();
   }
   const long pid = static_cast<long>(args[0].value.intVal);
@@ -221,10 +243,21 @@ LangSlot SysExecutable(LangModuleApi *api, LangSlot *args, int argc) {
   return api->MakeString(SysExecutablePath().c_str());
 }
 
-// sys.path - module search path list (AL_MODULE_PATH + exe-relative lib dirs)
+// sys.path - module search path list. Mirrors the import resolver's real
+// search order: the canonical entry directory of the running script first,
+// then AL_MODULE_PATH entries (colon-separated on POSIX, semicolon on
+// Windows), then the interpreter-relative lib directory, then the POSIX
+// system module directory. The loader owns the authoritative order; keep
+// this listing in sync with it.
 LangSlot SysPath(LangModuleApi *api, LangSlot *args, int argc) {
   LangSlot list = api->MakeList(api);
-  // AL_MODULE_PATH entries (colon-separated on POSIX, semicolon on Windows)
+  // Entry directory: the primary search root (replaces cwd so import
+  // resolution does not depend on where the program is launched from).
+  LangSlot entryDir = api->GetEntryDirectory(api);
+  if (entryDir.type == LANG_SLOT_STRING && entryDir.strLen > 0) {
+    api->ListAppend(api, &list, entryDir);
+  }
+  // AL_MODULE_PATH entries
   const char *alangPath = std::getenv("AL_MODULE_PATH");
   if (alangPath != nullptr) {
     std::string paths(alangPath);
@@ -258,5 +291,7 @@ LangSlot SysPath(LangModuleApi *api, LangSlot *args, int argc) {
       api->ListAppend(api, &list, api->MakeString(exeDir.c_str()));
     }
   }
+  // POSIX system module directory (the loader appends it unconditionally)
+  api->ListAppend(api, &list, api->MakeString("/usr/lib/alang"));
   return list;
 }

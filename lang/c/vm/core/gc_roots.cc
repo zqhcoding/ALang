@@ -238,6 +238,9 @@ bool SweepLiveScanChildren(GcHeader *holder, GcHeader *victim, std::string &edge
             }
           }
         }
+        if (hit(f.traceLocalHook, "hf.traceLocalHook")) {
+          return true;
+        }
         if (f.moduleObject != nullptr && reinterpret_cast<GcHeader *>(f.moduleObject) == victim) {
           edgeOut = "hf.moduleObject[" + std::to_string(fi) + "]";
           return true;
@@ -728,6 +731,7 @@ void VM::ScanExecFramesForPtr(GcHeader *victim) {
       for (size_t i = 0; i < f.slots.Size(); ++i) {
         check(f.slots[i], "slots", i);
       }
+      check(f.traceLocalHook, "traceLocalHook", 0);
     }
   };
   // Parked coro frames (module-api parks) - the mark traces them via
@@ -996,6 +1000,7 @@ void VM::SweepLiveScanIsland(GcHeader *victim) {
       for (size_t i = 0; i < f.slots.Size(); ++i) {
         check(f.slots[i], "slots[" + std::to_string(i) + "]");
       }
+      check(f.traceLocalHook, "traceLocalHook");
       if (f.retainedCallable.GcPtr() == victim) {
         std::fprintf(stderr,
                      "[SWEEPLIVE-SCAN] C++ HOLDER %s frame=%zu edge=retainedCallable (NOT traced by GcMarkRoots)\n",

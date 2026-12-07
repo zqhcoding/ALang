@@ -4,6 +4,7 @@
 #include "coro_completion.h"
 
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <ctime>
 #include <cstring>
@@ -107,8 +108,20 @@ LangSlot TimeSleep(LangModuleApi *api, LangSlot *args, int argc) {
     api->ThrowTypedError(api, "TypeError", "sleep requires a number of seconds");
     return api->MakeVoid();
   }
+  if (argc > 1) {
+    api->ThrowTypedError(api, "TypeError", "sleep takes exactly one argument");
+    return api->MakeVoid();
+  }
   // SPEC fix: BOTH int and float mean SECONDS (old impl treated int as ms)
   double secs = args[0].type == LANG_SLOT_FLOAT ? args[0].value.floatVal : static_cast<double>(args[0].value.intVal);
+  // NaN/inf must not reach the sleep primitives: a NaN delay compares false
+  // against every bound and lands in the timer math as an unspecified value
+  // (0ms timer that never fires, or an immediate return depending on the
+  // path), silently turning the sleep into a no-op or a hang.
+  if (!std::isfinite(secs)) {
+    api->ThrowTypedError(api, "ValueError", "sleep: delay must be finite");
+    return api->MakeVoid();
+  }
   if (secs < 0) {
     api->ThrowTypedError(api, "ValueError", "sleep: delay must not be negative");
     return api->MakeVoid();
@@ -208,13 +221,26 @@ LangSlot TimeSleep(LangModuleApi *api, LangSlot *args, int argc) {
   return api->MakeVoid();
 }
 
-// Accept int|float epoch seconds (SPEC fix: int timestamps were rejected)
+// Common failure message for out-of-range timestamps. Declared before
+// GetTimestampArg so the NaN/inf check can reuse the same ValueError shape.
+static void ThrowTimestampRange(LangModuleApi *api, const char *fn);
+
+// Accept int|float epoch seconds (SPEC fix: int timestamps were rejected).
+// NaN/inf spellings fail the finite check and surface as the same
+// timestamp-out-of-range ValueError a bounded-but-unconvertible value gets:
+// casting NaN through time_t is unspecified and yields platform-dependent
+// garbage dictionaries on the successful-looking path.
 static double GetTimestampArg(LangModuleApi *api, LangSlot *args, int argc, int idx, const char *fn) {
   if (argc <= idx || (args[idx].type != LANG_SLOT_INT && args[idx].type != LANG_SLOT_FLOAT)) {
     api->ThrowTypedError(api, "TypeError", fn);
     return 0;
   }
-  return args[idx].type == LANG_SLOT_INT ? static_cast<double>(args[idx].value.intVal) : args[idx].value.floatVal;
+  double v = args[idx].type == LANG_SLOT_INT ? static_cast<double>(args[idx].value.intVal) : args[idx].value.floatVal;
+  if (!std::isfinite(v)) {
+    ThrowTimestampRange(api, fn);
+    return 0;
+  }
+  return v;
 }
 
 // Convert an epoch timestamp to local time. Returns false (leaving *out
@@ -277,6 +303,10 @@ LangSlot TimeStrftime(LangModuleApi *api, LangSlot *args, int argc) {
     api->ThrowTypedError(api, "TypeError", "strftime requires (format: str, timestamp: num)");
     return api->MakeString("");
   }
+  if (argc > 2) {
+    api->ThrowTypedError(api, "TypeError", "strftime takes exactly two arguments");
+    return api->MakeString("");
+  }
   double tsd = GetTimestampArg(api, args, argc, 1, "strftime requires a numeric timestamp");
   time_t ts = static_cast<time_t>(tsd);
   tm lt;
@@ -303,6 +333,10 @@ static LangSlot MakeTimeDict(LangModuleApi *api, tm *lt) {
 }
 
 LangSlot TimeLocaltime(LangModuleApi *api, LangSlot *args, int argc) {
+  if (argc > 1) {
+    api->ThrowTypedError(api, "TypeError", "localTime takes exactly one argument");
+    return api->MakeDict(api);
+  }
   double tsd = GetTimestampArg(api, args, argc, 0, "localTime requires a numeric timestamp");
   time_t ts = static_cast<time_t>(tsd);
   tm lt;
@@ -314,6 +348,10 @@ LangSlot TimeLocaltime(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 LangSlot TimeGmtime(LangModuleApi *api, LangSlot *args, int argc) {
+  if (argc > 1) {
+    api->ThrowTypedError(api, "TypeError", "gmTime takes exactly one argument");
+    return api->MakeDict(api);
+  }
   double tsd = GetTimestampArg(api, args, argc, 0, "gmTime requires a numeric timestamp");
   time_t ts = static_cast<time_t>(tsd);
   tm gt;

@@ -3,6 +3,7 @@ import pty
 import os
 import sys
 
+function RunAlignmentGuards() {
 if sys.platform == "windows" {
   print("test_pty_spec_alignment: SKIP (posix-only guards)")
   return
@@ -110,3 +111,6 @@ try {
 }
 
 print("test_pty_spec_alignment: PASS")
+}
+
+RunAlignmentGuards()

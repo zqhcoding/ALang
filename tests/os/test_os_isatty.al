@@ -49,4 +49,16 @@ try {
   assert(false, "expected TypeError, got: " + type(e).name)
 }
 
+# --- a 64-bit fd spelling must not truncate through int ---
+# 2^32 truncated to int wraps to 0 (stdin), which would report stdin's tty
+# verdict for a descriptor that cannot exist.
+try {
+    os.isatty(4294967296)
+    assert(false, "fd above 32-bit range should throw ValueError")
+} catch e : ValueError {
+    assert(e.message.contains("range"))
+} catch e {
+    assert(false, "expected ValueError, got: " + type(e).name)
+}
+
 print("test_os_isatty: PASS")

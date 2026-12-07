@@ -6,7 +6,7 @@ import signal
 import time
 import sys
 
-sig = "SIGUSR2"
+sig = "SIGALRM"
 if sys.platform == "windows" {
     sig = "SIGBREAK"
 }
@@ -42,12 +42,12 @@ if sys.platform == "windows" {
 import os
 function Killer() {
     time.sleep(0.3)
-    os.kill(os.pid(), signal.number("SIGUSR2"))
+    os.kill(os.pid(), signal.number("SIGALRM"))
     return 1
 }
 t3 = time.monotonicMs()
 c = co Killer()
-assert(signal.waitSignal("SIGUSR2", 10000) == true)
+assert(signal.waitSignal("SIGALRM", 10000) == true)
 woken = time.monotonicMs() - t3
 assert(woken < 9000)  # woken by the signal, not by the timeout
 

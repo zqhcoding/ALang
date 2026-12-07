@@ -13,27 +13,27 @@ if sys.platform == "windows" {
     exit(0)
 }
 
-signal.enableSignals(["SIGUSR2", "SIGWINCH"])
+signal.enableSignals(["SIGALRM", "SIGWINCH"])
 
 # Two rapid kills -> one coalesced pending -> exactly one delivery
-os.kill(os.pid(), signal.number("SIGUSR2"))
-os.kill(os.pid(), signal.number("SIGUSR2"))
+os.kill(os.pid(), signal.number("SIGALRM"))
+os.kill(os.pid(), signal.number("SIGALRM"))
 time.sleep(0.15)  # let the watcher settle with no waiter registered
 
-assert(signal.waitSignal("SIGUSR2", 3000) == true)   # the coalesced pair
-assert(signal.waitSignal("SIGUSR2", 0) == false)     # no second delivery survived
+assert(signal.waitSignal("SIGALRM", 3000) == true)   # the coalesced pair
+assert(signal.waitSignal("SIGALRM", 0) == false)     # no second delivery survived
 
 # Bursts coalesce across different signals independently
-os.kill(os.pid(), signal.number("SIGUSR2"))
-os.kill(os.pid(), signal.number("SIGUSR2"))
+os.kill(os.pid(), signal.number("SIGALRM"))
+os.kill(os.pid(), signal.number("SIGALRM"))
 os.kill(os.pid(), signal.number("SIGWINCH"))
 os.kill(os.pid(), signal.number("SIGWINCH"))
 time.sleep(0.15)
 
 assert(signal.waitSignal("SIGWINCH", 3000) == true)
 assert(signal.waitSignal("SIGWINCH", 0) == false)
-assert(signal.waitSignal("SIGUSR2", 3000) == true)
-assert(signal.waitSignal("SIGUSR2", 0) == false)
+assert(signal.waitSignal("SIGALRM", 3000) == true)
+assert(signal.waitSignal("SIGALRM", 0) == false)
 
 # A signal raised many times while parked delivers as a single wake: the
 # burst completes BEFORE the wait starts, so all 10 kills collapse into one
@@ -41,7 +41,7 @@ assert(signal.waitSignal("SIGUSR2", 0) == false)
 function BurstKiller() {
     i = 0
     while i < 10 {
-        os.kill(os.pid(), signal.number("SIGUSR2"))
+        os.kill(os.pid(), signal.number("SIGALRM"))
         i = i + 1
     }
     return 1
@@ -49,7 +49,7 @@ function BurstKiller() {
 c = co BurstKiller()
 assert(c.result == 1)
 time.sleep(0.15)  # let the watcher settle with no waiter registered
-assert(signal.waitSignal("SIGUSR2", 3000) == true)
-assert(signal.waitSignal("SIGUSR2", 0) == false)
+assert(signal.waitSignal("SIGALRM", 3000) == true)
+assert(signal.waitSignal("SIGALRM", 0) == false)
 
 print("test_signal_coalesce: PASS")

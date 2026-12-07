@@ -383,6 +383,7 @@ void GcCollector::UnrefChildSlots(GcHeader *obj) {
             ReleaseChildSlot(sv);
           }
         }
+        ReleaseChildSlot(f.traceLocalHook);
       }
       ReleaseChildSlot(hf->result);
       ReleaseChildSlot(hf->thrownValue);
@@ -469,6 +470,7 @@ void GcCollector::DecRefChildStrings(GcHeader *obj) {
             decRef(sv);
           }
         }
+        decRef(f.traceLocalHook);
       }
       decRef(hf->result);
       decRef(hf->thrownValue);
@@ -602,6 +604,7 @@ void GcCollector::ClearChildSlots(GcHeader *obj) {
             Slot::ReleaseAndClear(sv);
           }
         }
+        Slot::ReleaseAndClear(f.traceLocalHook);
       }
       Slot::ReleaseAndClear(hf->result);
       Slot::ReleaseAndClear(hf->thrownValue);

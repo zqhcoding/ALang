@@ -22,6 +22,7 @@ struct PtyAsyncContext {
   size_t writeTotal;  // bytes written when the drain finished
   int writeErr;       // 0 ok, 1 write failed, 2 write returned 0, 3 pty closed mid-drain
   int writeErrno;     // errno captured when writeErr was set (diagnostics)
+  int readErrno;      // errno captured when errorMsg was set on the async read paths (carried as .errno)
   // Set by the close/kill/terminate paths through the object's __writeCtx
   // (pool write drain) or __readCtx (pool poll/read) attribute BEFORE they
   // close the master fd: close() frees the fd number for fresh spawns, so

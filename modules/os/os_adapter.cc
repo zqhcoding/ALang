@@ -796,14 +796,15 @@ LangSlot OsChdir(LangModuleApi *api, LangSlot *args, int argc) {
   }
 #endif
   if (chdir(path) != 0) {
-    if (errno == ENOENT) {
-      api->ThrowTypedError(api, "FileNotFoundError", "chDir: directory does not exist");
-    } else if (errno == EACCES) {
-      api->ThrowTypedError(api, "PermissionError", "chDir: permission denied");
-    } else if (errno == ENOTDIR) {
-      api->ThrowTypedError(api, "NotADirectoryError", "chDir: path is not a directory");
+    int err = errno;
+    if (err == ENOENT) {
+      ThrowOsErrnoError(api, "FileNotFoundError", "chDir: directory does not exist", err);
+    } else if (err == EACCES) {
+      ThrowOsErrnoError(api, "PermissionError", "chDir: permission denied", err);
+    } else if (err == ENOTDIR) {
+      ThrowOsErrnoError(api, "NotADirectoryError", "chDir: path is not a directory", err);
     } else {
-      api->ThrowTypedError(api, "OSError", "chDir: failed to change directory");
+      ThrowOsErrnoError(api, "OSError", "chDir: failed to change directory", err);
     }
     return api->MakeVoid();
   }
@@ -986,6 +987,12 @@ LangSlot OsIsatty(LangModuleApi *api, LangSlot *args, int argc) {
       api->ThrowTypedError(api, "TypeError", "isatty: fd must be an int");
       return api->MakeVoid();
     }
+    // Narrow in the int64 domain: a 64-bit fd spelling truncated through
+    // int wraps 2^32 to 0 and reports stdin's tty verdict for it.
+    if (args[0].value.intVal > 2147483647LL) {
+      api->ThrowTypedError(api, "ValueError", "isatty: fd out of range (the kernel takes a 32-bit descriptor)");
+      return api->MakeVoid();
+    }
     fd = static_cast<int>(args[0].value.intVal);
     if (fd < 0) {
       api->ThrowTypedError(api, "ValueError", "isatty: fd must be >= 0");
@@ -1067,12 +1074,13 @@ LangSlot OsChmod(LangModuleApi *api, LangSlot *args, int argc) {
   // expansion.
   std::string expanded = OsExpandTilde(args[0].value.strVal);
   if (::chmod(expanded.c_str(), static_cast<mode_t>(args[1].value.intVal)) != 0) {
-    if (errno == ENOENT) {
-      api->ThrowTypedError(api, "FileNotFoundError", "chmod: path does not exist");
-    } else if (errno == EACCES) {
-      api->ThrowTypedError(api, "PermissionError", "chmod: permission denied");
+    int err = errno;
+    if (err == ENOENT) {
+      ThrowOsErrnoError(api, "FileNotFoundError", "chmod: path does not exist", err);
+    } else if (err == EACCES) {
+      ThrowOsErrnoError(api, "PermissionError", "chmod: permission denied", err);
     } else {
-      api->ThrowTypedError(api, "OSError", "chmod: failed to change permissions");
+      ThrowOsErrnoError(api, "OSError", "chmod: failed to change permissions", err);
     }
     return api->MakeVoid();
   }
@@ -1257,20 +1265,20 @@ LangSlot OsHostname(LangModuleApi *api, LangSlot *args, int argc) {
   wchar_t name[MAX_COMPUTERNAME_LENGTH + 1];
   DWORD size = MAX_COMPUTERNAME_LENGTH + 1;
   if (!GetComputerNameW(name, &size)) {
-    api->ThrowTypedError(api, "OSError", "hostname: failed to query computer name");
+    ThrowOsErrnoError(api, "OSError", "hostname: failed to query computer name", static_cast<int>(GetLastError()));
     return api->MakeVoid();
   }
   char buf[MAX_COMPUTERNAME_LENGTH * 4 + 1];
   int len = WideCharToMultiByte(CP_UTF8, 0, name, -1, buf, static_cast<int>(sizeof(buf)), nullptr, nullptr);
   if (len <= 0) {
-    api->ThrowTypedError(api, "OSError", "hostname: conversion failed");
+    ThrowOsErrnoError(api, "OSError", "hostname: conversion failed", static_cast<int>(GetLastError()));
     return api->MakeVoid();
   }
   return api->MakeString(buf);
 #else
   char buf[256];
   if (gethostname(buf, sizeof(buf)) != 0) {
-    api->ThrowTypedError(api, "OSError", "hostname: failed to query host name");
+    ThrowOsErrnoError(api, "OSError", "hostname: failed to query host name", errno);
     return api->MakeVoid();
   }
   return api->MakeString(buf);

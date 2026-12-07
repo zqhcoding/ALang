@@ -85,6 +85,7 @@ void VM::ForEachFrameStackSlot(std::vector<Frame> &stack, Sink &sink) {
         sink.Slot(sv);
       }
     }
+    sink.Slot(f.traceLocalHook);
     if (f.moduleObject != nullptr) {
       // Weak back-pointer: the namespace stays rooted by moduleCache_
       // (ReleaseChildSlot skips the unref for exactly this reason).

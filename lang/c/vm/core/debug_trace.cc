@@ -33,9 +33,29 @@ void VM::SetTraceHook(const Slot &func) {
 }
 
 void VM::CallTraceHook(const char *event, const Slot &arg) {
-  if (!traceActive_ || traceHook_.Type() != SlotFunction) {
-    return;
+  // Hook resolution. "call" events always run the global hook: a fresh call
+  // starts without a frame-local tracer (frame reuse must not leak the
+  // previous occupant's tracer into the event). Other events run the
+  // current frame's local tracer when one is installed, else the global
+  // hook. No hook at all is a no-op.
+  bool useLocal = false;
+  size_t hookFrameIndex = 0;
+  Slot hook;
+  if (E().frameDepth_ > 0 && std::strcmp(event, "call") != 0) {
+    hookFrameIndex = E().frameDepth_ - 1;
+    const Slot &localHook = E().frameStack_[hookFrameIndex].traceLocalHook;
+    if (localHook.Type() == SlotFunction) {
+      hook = localHook;
+      useLocal = true;
+    }
   }
+  if (!useLocal) {
+    if (!traceActive_ || traceHook_.Type() != SlotFunction) {
+      return;
+    }
+    hook = traceHook_;
+  }
+
   // Suppress re-entrancy: temporarily disable tracing while calling the hook
   bool wasActive = traceActive_;
   traceActive_ = false;
@@ -108,18 +128,46 @@ void VM::CallTraceHook(const char *event, const Slot &arg) {
   callArgs.emplace_back(std::move(eventSlot));
   callArgs.emplace_back(arg);
 
-  auto *moduleObj = static_cast<Object *>(traceHook_.GetCallable()->module);
-  auto *upvalues = traceHook_.GetCallable()->upvalues;
-  Slot result =
-    CallFunctionAndReturn(static_cast<size_t>(traceHook_.GetCallable()->codeIndex), moduleObj, upvalues, callArgs);
-
-  // If the hook returned a function, update the local trace hook (Python-style local trace)
-  if (result.Type() == SlotFunction) {
-    traceHook_ = std::move(result);
+  auto *moduleObj = static_cast<Object *>(hook.GetCallable()->module);
+  auto *upvalues = hook.GetCallable()->upvalues;
+  Slot result;
+  bool hookThrew = false;
+  try {
+    result = CallFunctionAndReturn(static_cast<size_t>(hook.GetCallable()->codeIndex), moduleObj, upvalues, callArgs);
+  } catch (...) {
+    hookThrew = true;
   }
 
   // Restore tracing state
   traceActive_ = wasActive;
+
+  // A hook exception auto-clears the throwing hook and is swallowed:
+  // tracing observes the program and must not alter its flow (the cleared
+  // hook keeps program behavior identical to an untraced run from here on).
+  // The frame may have unwound past its index during the throw, in which
+  // case its local tracer died with the frame and there is nothing to
+  // clear.
+  if (hookThrew) {
+    if (useLocal && hookFrameIndex < E().frameStack_.size() && hookFrameIndex + 1 <= E().frameDepth_) {
+      E().frameStack_[hookFrameIndex].traceLocalHook = Slot();
+    } else if (!useLocal) {
+      traceHook_ = Slot();
+      traceActive_ = false;
+    }
+    return;
+  }
+
+  // A function result becomes the LOCAL tracer of the frame the hook ran
+  // for (the documented per-frame tracer contract): the global hook keeps
+  // running for every other frame. The hook call may have pushed and popped
+  // deeper frames, so address the frame by index, never by a reference
+  // captured before the call (frameStack_ reallocates on growth).
+  if (result.Type() == SlotFunction && E().frameDepth_ > 0) {
+    size_t idx = useLocal ? hookFrameIndex : E().frameDepth_ - 1;
+    if (idx < E().frameStack_.size()) {
+      E().frameStack_[idx].traceLocalHook = std::move(result);
+    }
+  }
 }
 
 // ========== Debug Module API ==========
@@ -409,6 +457,22 @@ void VM::CheckDebugBreak() {
   const std::string &curFile = filename();
   int curLineno = GetCurrentLineno();
 
+  // Line-change gate, PER FRAME: one debug event per line transition within
+  // the current frame, mirroring the trace hook's "line" event timing. A
+  // global gate would re-arm every time a callee returns to the same source
+  // line (frame pushes reset the trace gate), re-firing a breakpoint that
+  // sits on a line containing a call; per-frame state also gives step/next
+  // their one-event-per-line contract. Frame entry resets to 0, so a
+  // breakpoint on the first line of a callee still fires.
+  if (E().frameDepth_ <= 0) {
+    return;
+  }
+  Frame &topFrame = E().frameStack_[E().frameDepth_ - 1];
+  if (curLineno <= 0 || curLineno == topFrame.lastDebugLineno) {
+    return;
+  }
+  topFrame.lastDebugLineno = curLineno;
+
   // Check breakpoints
   bool hitBreakPoint = false;
   for (const auto &bp : breakPoints_) {
@@ -460,7 +524,12 @@ void VM::CheckDebugBreak() {
   try {
     CallFunctionAndReturn(static_cast<size_t>(savedCallback.GetCallable()->codeIndex), moduleObj, upvalues, callArgs);
   } catch (...) {
-    // Exception-safety: always clear debugPaused_ even if callback throws
+    // Exception-safety: clear the paused state, then let the callback's
+    // exception propagate to the program at the breakpoint site - a hook
+    // failure must not silently swallow the error the callback raised.
+    debugPaused_ = false;
+    UpdateDebugActive();
+    throw;
   }
 
   debugPaused_ = false;

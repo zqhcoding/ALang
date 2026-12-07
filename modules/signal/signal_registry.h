@@ -89,13 +89,18 @@ bool StartBackend(LangModuleApi *api);
 // backend. Idempotent per signal. Returns false on OS failure.
 bool InstallHandler(int signum);
 
-// Entry point for backend threads when a raw signal event arrives. Drops
-// disabled signals, records the coalescing pending flag, notifies blocking
-// (non-coroutine) waiters and posts the coroutine delivery callback onto the
-// VM thread via the event loop. Async-signal-safe on POSIX: the actual
-// handler only writes to the self-pipe; this function runs on the watcher
-// thread instead.
-void OnSignalArrived(int signum);
+// Unblock one signal on the calling thread so kernel delivery can reach a
+// thread running the installed handler. Called per enabled signal at
+// enableSignals time; a blanket unblock at backend start would clobber the
+// signal mask an embedding host installed. Returns false on OS failure.
+bool UnblockSignalForDelivery(int signum);
+
+// Entry point for backend threads when a raw signal event arrives. Returns
+// true when the signal is enabled and the event was recorded for delivery,
+// false when the event was dropped (disabled signal). Async-signal-safe on
+// POSIX: the actual handler only writes to the self-pipe; this function runs
+// on the watcher thread instead.
+bool OnSignalArrived(int signum);
 
 // Resolve a signal name. Accepts "SIGWINCH" and the bare "WINCH" form.
 // Returns the signal number (> 0) or -1 when the name is unknown. *waitable

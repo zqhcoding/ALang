@@ -19,9 +19,9 @@
 // write of the signal number to a non-blocking pipe); the watcher thread
 // drains the pipe and forwards events through OnSignalArrived, which does
 // the cross-thread-safe work (atomic flags + event loop post). Signal masks
-// are left untouched on all threads so the kernel can always deliver to a
-// thread running our handler; the main thread additionally UNBLOCKS every
-// waitable signal so an embedding environment cannot swallow them.
+// are left untouched at backend start; enabling a signal unblocks exactly
+// that signal on the calling thread so kernel delivery reaches a thread
+// running the handler without overriding an embedding host's mask.
 
 #ifndef _WIN32
 
@@ -76,11 +76,13 @@ void *WatcherThreadMain(void *) {
 bool StartBackend(LangModuleApi *api) {
   (void)api;  // POSIX delivers SIGWINCH through the kernel; no resize hook.
   static std::once_flag once;
-  bool started = true;
-  std::call_once(once, [&started]() {
+  // File-scope so a retry after a failed first attempt returns the real
+  // verdict: a call-scope default-true value made every later call report
+  // success even when the pipe or the watcher thread never came up.
+  static bool started = false;
+  std::call_once(once, []() {
     int fds[2];
     if (pipe(fds) != 0) {
-      started = false;
       return;
     }
     // Exec'd children must not inherit either end.
@@ -92,26 +94,12 @@ bool StartBackend(LangModuleApi *api) {
     gPipeRead = fds[0];
     gPipeWrite = fds[1];
 
-    // Unblock every waitable signal on this thread so subsequently created
-    // threads inherit unblocked masks and delivery always reaches a thread
-    // running our handler (also repairs masks blocked by an embedding host).
-    sigset_t unblock;
-    sigemptyset(&unblock);
-    for (const std::string &name : WaitableSignalNames()) {
-      bool waitable = false;
-      int num = LookupSignalName(name, &waitable);
-      if (num > 0) {
-        sigaddset(&unblock, num);
-      }
-    }
-    pthread_sigmask(SIG_UNBLOCK, &unblock, nullptr);
-
     pthread_t thread;
     if (pthread_create(&thread, nullptr, WatcherThreadMain, nullptr) != 0) {
-      started = false;
       return;
     }
     pthread_detach(thread);
+    started = true;
   });
   return started;
 }
@@ -122,6 +110,18 @@ bool InstallHandler(int signum) {
   sigemptyset(&sa.sa_mask);
   sa.sa_flags = SA_RESTART;
   return sigaction(signum, &sa, nullptr) == 0;
+}
+
+bool UnblockSignalForDelivery(int signum) {
+  // Unblock exactly the enabled signal on this thread. Blanket-unblocking
+  // every waitable signal at backend start would override the mask an
+  // embedding host installed; threads created after this call inherit the
+  // unblocked state, so delivery always reaches a thread running the
+  // handler once the signal is enabled.
+  sigset_t unblock;
+  sigemptyset(&unblock);
+  sigaddset(&unblock, signum);
+  return pthread_sigmask(SIG_UNBLOCK, &unblock, nullptr) == 0;
 }
 
 }  // namespace alsignal

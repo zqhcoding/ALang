@@ -79,4 +79,17 @@ try {
 extra = sys.frame(0, 99)
 assert(type(extra).name == "dict")
 
+# --- 64-bit depth spellings must not truncate through int ---
+# 2^31 truncated to int wraps to a negative depth (void today); the
+# documented contract clamps any depth past the bottom to the bottom frame.
+deep2pow31 = sys.frame(2147483648)
+assert(type(deep2pow31).name == "dict", "2^31 depth clamps to the bottom frame, not void")
+assert(deep2pow31.contains("filename"))
+# 2^32 truncated to int wraps to 0 (the top frame); it must clamp to the
+# bottom frame like any other out-of-stack depth.
+deep2pow32 = sys.frame(4294967296)
+assert(type(deep2pow32).name == "dict", "2^32 depth clamps to the bottom frame")
+# A negative 64-bit spelling stays void (same contract as small negatives).
+assert(sys.frame(-2147483648) == void, "negative 64-bit depth returns void")
+
 print("test_sys_frame: PASS")

@@ -556,6 +556,12 @@ struct LangModuleApi {
   // the side effect so quota limits cover internally-computed writes too
   // (file-handle writes, copies). Unknown kinds return 0.
   int64_t (*GetQuota)(LangModuleApi *api, const char *kind);
+
+  // Return the canonical entry directory of the running script as a fresh
+  // string slot (the primary module search root, kept in sync with the
+  // import resolver's search order); an empty string when unavailable.
+  // sys.path() reports it as its first entry.
+  LangSlot (*GetEntryDirectory)(LangModuleApi *api);
 };
 
 // ---------- Module entry point ----------

@@ -11943,7 +11943,7 @@ n = time.now()
 | 异常 | 触发条件 |
 |---|---|
 | `TypeError` | 参数类型不匹配（非 int/float）或参数数量不匹配 |
-| `ValueError` | `delay < 0` |
+| `ValueError` | `delay < 0`，或 `delay` 为 NaN/±inf（非有限时长直达定时器原语是未定义行为，一律拒绝） |
 
 边界情形：
 - `time.sleep(0)` 与 `time.sleep(0.0)`：立即返回（不让出协程）
@@ -12071,7 +12071,7 @@ ts = time.time()
 | 异常 | 触发条件 |
 |---|---|
 | `TypeError` | 参数类型不匹配或参数数量不匹配 |
-| `ValueError` | `timestamp` 超出平台 `time_t`/`tm` 表示范围（转换失败时抛出，不返回垃圾值） |
+| `ValueError` | `timestamp` 超出平台 `time_t`/`tm` 表示范围，或为 NaN/±inf（转换失败时抛出，不返回垃圾值） |
 
 边界情形：
 - `time.gmTime(0.0)` 对应 `1970-01-01 00:00:00 UTC`（`wday=4` Thursday，`yday=0`）
@@ -13166,9 +13166,9 @@ import pty
 | 异常 | 触发条件 | 附加字段 |
 |---|---|---|
 | `TypeError` | 参数类型不匹配（`argv` 非 list、含非 str 元素、为空） | — |
-| `OSError` | `forkpty` 失败（POSIX） | — |
-| `OSError` | `CreatePseudoConsole` 失败（Windows，ConPTY 不可用） | — |
-| `OSError` | `CreatePipe`/`CreateProcess` 失败（Windows） | — |
+| `OSError` | `forkpty` 失败（POSIX） | `.errno`（系统调用 errno） |
+| `OSError` | `CreatePseudoConsole` 失败（Windows，ConPTY 不可用） | `.errno`（系统错误码） |
+| `OSError` | `CreatePipe`/`CreateProcess` 失败（Windows） | `.errno`（系统错误码） |
 
 Windows 限制：
 - `argv` 必须是真实存在的可执行程序（`cmd.exe`/`powershell.exe`/`python.exe` 等）
@@ -13244,7 +13244,7 @@ try {
 | 异常 | 触发条件 |
 |---|---|
 | `TypeError` | 参数类型不匹配（非 str/bytes）或数量不匹配 |
-| `OSError` | PTY 已关闭或写入失败 |
+| `OSError` | PTY 已关闭或写入失败（写入失败携带 `.errno`；已关闭为纯状态错误，无 `.errno`） |
 
 行为：
 - 返回写入字节数
@@ -13283,7 +13283,7 @@ try {
 | 异常 | 触发条件 |
 |---|---|
 | `TypeError` | 参数非 int |
-| `OSError` | PTY 已关闭、`poll` 失败、内存分配失败 |
+| `OSError` | PTY 已关闭、`poll` 失败、内存分配失败（poll/read 系统调用失败携带 `.errno`；已关闭与分配失败为纯状态错误，无 `.errno`） |
 
 边界情形：
 - 子进程退出后再 read：POSIX 上 `read` 返回 EOF（`""`）；Windows 上管道断裂同样返回 `""`（不抛异常）
@@ -13336,7 +13336,7 @@ try {
 |---|---|
 | `TypeError` | `setSize` 参数类型不匹配 |
 | `ValueError` | `rows`/`cols` 超出 `1..65535`（`spawn` 的行列参数同范围） |
-| `OSError` | PTY 已关闭；`setSize` 的 `ioctl`/`ResizePseudoConsole` 失败 |
+| `OSError` | PTY 已关闭；`setSize`/`getSize` 的 `ioctl` 失败（ioctl 失败携带 `.errno`；已关闭为纯状态错误，无 `.errno`） |
 
 边界情形：
 - POSIX `getSize`：通过 `ioctl(TIOCGWINSZ)` 实时查询内核
@@ -13360,7 +13360,7 @@ import sys
 | `sys.argv` | list | 命令行参数原始列表（详见 §16.14） |
 | `sys.opts` | dict | 命令行命名选项字典（详见 §16.14） |
 | `sys.executable` | str | 解释器可执行文件绝对路径 |
-| `sys.path` | list | 模块搜索路径列表（含 stdlib 路径） |
+| `sys.path` | list | 模块搜索路径列表，按导入解析器的真实搜索顺序排列：入口脚本目录、`AL_MODULE_PATH` 各项、解释器相对 lib 目录、POSIX 系统模块目录 `/usr/lib/alang` |
 
 ##### 模块级函数
 
@@ -13444,7 +13444,7 @@ sys.clearTrace()
 
 | 参数 | 类型 | 必填 | 默认值 | 说明 |
 |---|---|---|---|---|
-| `code` | int | 否 | `0` | 退出码；非 int 默认 `0` |
+| `code` | int | 否 | `0` | 退出码；非 int（含 float/str）抛 `TypeError`，`void` 视为 `0` |
 
 行为：
 - 抛 `SystemExit` 异常（而非调用 `std::exit`），允许 `try/finally` 清理资源
@@ -13936,13 +13936,13 @@ assert(hook != void)
 
 ### 16.16 signal 模块（信号事件）
 
-提供协程友好的异步信号等待。POSIX/macOS/Linux 通过 `sigaction(SA_RESTART)`、自管道（self-pipe）和一个守护观察线程实现；Windows 通过 `SetConsoleCtrlHandler` 实现（`SIGINT`→`CTRL_C_EVENT`，`SIGBREAK`→`CTRL_BREAK_EVENT`），并把 `SIGWINCH` 作为 Windows 合成信号：当有模块注册 resize 回调时，VM 事件循环为控制台输入源开启 `ENABLE_WINDOW_INPUT`，并在每轮轮询中截获 `WINDOW_BUFFER_SIZE_EVENT`（stdin 路径与事件循环轮询两条路径都会消费该记录并转发给注册回调），进入同一套 pending 与投递机制。信号到达时，观察线程只做两件事：把对应信号的 pending 原子标志置位，并把投递回调投递到 VM 事件循环线程执行；所有等待者列表操作与 `CoroUnblock` 都只在 VM 线程发生。
+提供协程友好的异步信号等待。POSIX/macOS/Linux 通过 `sigaction(SA_RESTART)`、自管道（self-pipe）和一个守护观察线程实现；启用某信号时，调用线程只解除该信号自身的阻塞（内核投递因此总能到达装了 handler 的线程，且不覆盖嵌入宿主设置的信号掩码）。Windows 通过 `SetConsoleCtrlHandler` 实现（`SIGINT`→`CTRL_C_EVENT`，`SIGBREAK`→`CTRL_BREAK_EVENT`）：handler 只在信号已启用时返回 TRUE（抑制默认终止）；未启用时返回 FALSE，Ctrl+C/Ctrl+Break 保持默认的进程终止语义——导入本模块不改变控制台行为。并把 `SIGWINCH` 作为 Windows 合成信号：当有模块注册 resize 回调时，VM 事件循环为控制台输入源开启 `ENABLE_WINDOW_INPUT`，并在每轮轮询中截获 `WINDOW_BUFFER_SIZE_EVENT`（stdin 路径与事件循环轮询两条路径都会消费该记录并转发给注册回调），进入同一套 pending 与投递机制。信号到达时，观察线程只做两件事：把对应信号的 pending 原子标志置位，并把投递回调投递到 VM 事件循环线程执行；所有等待者列表操作与 `CoroUnblock` 都只在 VM 线程发生。
 
 ##### 函数
 
 | 函数 | 签名 | 语义 |
 |---|---|---|
-| enableSignals | `enableSignals(names: list) -> void` | 按名启用一组信号（并集语义；重复启用无副作用）。首次启用某个信号时安装对应的 OS handler。 |
+| enableSignals | `enableSignals(names: list) -> void` | 按名启用一组信号（并集语义；重复启用无副作用）。首次启用某个信号时安装对应的 OS handler。调用是原子的：先统一校验全部名称与门控，再逐一安装——列表中途出现未知名称/非字符串时整个调用失败，不留下任何已启用的信号。 |
 | disableSignals | `disableSignals(names: list) -> void` | 停用信号：清空 pending，并使该信号上所有挂起等待中的 `waitSignal` 以 `false` 失败返回。已安装的 handler 不卸载（进程生命周期内有效）。 |
 | waitSignal | `waitSignal(name: str[, timeoutMs: int]) -> bool` | 等待一个已启用信号。`timeoutMs > 0` 限时等待；`timeoutMs == 0` 非阻塞探测 pending；`timeoutMs < 0`（缺省）无限等待。命中返回 `true`，超时返回 `false`。 |
 | number | `number(name: str) -> int` | 返回信号在当前平台的编号（POSIX 与 Windows 编号不同，不要硬编码）。未知名称抛 `ValueError`。 |
@@ -13958,6 +13958,7 @@ assert(hook != void)
   - 同步崩溃类 `SIGILL` / `SIGTRAP` / `SIGABRT`（含别名 `SIGIOT`）/ `SIGBUS` / `SIGFPE` / `SIGSEGV` / `SIGSYS`（含别名 `SIGUNUSED`）保持默认的进程终止/转储语义。
   - `SIGURG`（POSIX）为运行时保留信号：SysMon 异步抢占与 GC 安全点挂起都会向 VM 自有线程发送 `SIGURG`（§19.3.1），用户态始终会观察到这类"已到达"的干扰信号，而且启用它会替换 VM 已安装的 handler。`number()` 可解析编号，`enableSignals`/`waitSignal` 抛 `ValueError`，`names()` 不含它。
   - `SIGEMT`（macOS）同 `SIGURG` 处理：`number()` 可解析，`enableSignals`/`waitSignal` 抛 `ValueError`，`names()` 不含。
+  - `SIGUSR1` / `SIGUSR2`（POSIX）为运行时保留信号：`SIGUSR1` 驱动 VM 的逐线程原生栈捕获，`SIGUSR2` 是外部 dump 请求信号（每个 VM 都必须安装——`SIGUSR2` 默认动作是进程终止）。启用任一信号会替换 VM 自身的 handler 并静默破坏 watchdog dump 机制，因此 `number()` 可解析编号，`enableSignals`/`waitSignal` 抛 `ValueError`，`names()` 不含它们。
 - 其余标准信号（POSIX + BSD/SYSV 别名 `SIGCLD`/`SIGPOLL`）全部可等待；个别别名是否定义随平台而定，可用 `try` 检测。
 - Windows 平台：`SIGINT`/`SIGBREAK`/`SIGWINCH` 可等待；Windows 名称表中的其余信号（`SIGABRT`/`SIGFPE`/`SIGILL`/`SIGSEGV`/`SIGTERM`）`number()` 可解析编号，但 `enableSignals`/`waitSignal` 抛 `ValueError`；表中不存在的名称（如 `SIGUSR1`、`SIGKILL`）`number()` 同样抛 `ValueError`。窗口关闭/注销/关机事件不在本模块覆盖内。`SIGWINCH` 在 Windows 无内核信号对应，编号固定为 28（与 Linux 对齐）；事件源是终端窗口尺寸变化产生的 `WINDOW_BUFFER_SIZE_EVENT` 控制台记录（真实控制台与 ConPTY 下均经控制台输入缓冲到达），连续 resize 由 pending 标志合并。
 
@@ -14177,7 +14178,7 @@ rootLogger = logging.getLogger("")       # 根日志器
 行为：
 - 获取根日志器（`getLogger("")`）
 - 如 `level != void`，调用 `root.setLevel(level)`
-- 总是 `clearHandlers()` 后添加一个新处理器：
+- 关闭现有处理器集（FileHandler 释放文件句柄）后 `clearHandlers()`，再添加一个新处理器：
   - `filename != void` → `FileHandler`，用 `(filename, filemode)` 配置
   - 否则 → `StreamHandler(stream)`
 - 如 `fmt != void`，创建 `Formatter` 并 `.set(fmt, void, style)`，附加到 handler
@@ -14250,7 +14251,7 @@ logging.basicConfig(level=logging.INFO, fmt="%(levelname)s: %(message)s", stream
 
 | 方法 | 签名 | 说明 |
 |---|---|---|
-| `setLevel(level)` | `(int\|str) -> void` | 设置级别（str 接受 `"DEBUG"` 等） |
+| `setLevel(level)` | `(int\|str) -> void` | 设置级别（str 接受 `"DEBUG"` 等内置名与 `addLevelName` 注册名，大小写敏感）；未知名称字符串、非 int 类型抛 `TypeError`（无效级别存入后整条 logger 链会静默失效，必须在调用点报错） |
 | `getEffectiveLevel()` | `() -> int` | 沿父链找首个非 NOTSET 的级别；全部为 NOTSET 时返回 `WARNING` |
 | `isEnabledFor(level)` | `(int) -> bool` | `disabled` 为 true 时返回 false；否则按 `level >= getEffectiveLevel()` 判定 |
 | `addHandler(handler)` | `(Handler) -> void` | 添加处理器 |
@@ -14268,7 +14269,7 @@ logging.basicConfig(level=logging.INFO, fmt="%(levelname)s: %(message)s", stream
 
 | 方法 | 签名 | 说明 |
 |---|---|---|
-| `setLevel(level)` | `(int\|str) -> void` | 设置处理器级别 |
+| `setLevel(level)` | `(int\|str) -> void` | 设置处理器级别；无效级别抛 `TypeError`（同 logger 侧） |
 | `setFormatter(formatter)` | `(Formatter) -> void` | 设置格式化器 |
 | `format(record)` | `(dict) -> str` | 格式化记录；无 formatter 时用 `[name] LEVELNAME: message` |
 | `handle(record)` | `(dict) -> void` | 级别检查后调用 `emit()`；格式化抛错时每个 handler 只报告一次原因，并降级为内置默认格式（`[name] LEVELNAME: message`），不向调用方传播 |
@@ -15335,7 +15336,7 @@ solo 形态只在 `--no-eval` 是唯一的管控姿态选项时成立。与 `--p
 
 ### 20.5 信号保护表
 
-门控模式下，`SIGTERM`/`SIGINT`/`SIGQUIT`/`SIGUSR1`/`SIGUSR2` 为宿主的紧急终止手段与排查通道：`signal.enableSignals`/`signal.waitSignal` 对这些信号一律抛 `CapabilityError`（`--allow-signal` 也不豁免）。其余信号需 `--allow-signal` 授予。审计模式下信号拒绝降级为一条结构化 stderr 事件行并放行，与其余审计判定一致。非门控模式语义不变。
+门控模式下，`SIGTERM`/`SIGINT`/`SIGQUIT` 为宿主的紧急终止手段与排查通道：`signal.enableSignals`/`signal.waitSignal` 对这些信号一律抛 `CapabilityError`（`--allow-signal` 也不豁免）。`SIGUSR1`/`SIGUSR2` 为运行时保留信号，无论门控与否一律抛 `ValueError`（`names()` 不含）。其余信号需 `--allow-signal` 授予。审计模式下信号拒绝降级为一条结构化 stderr 事件行并放行，与其余审计判定一致。非门控模式语义不变。
 
 ### 20.6 原生模块装载门
 

@@ -1128,7 +1128,7 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
 | 410 | 中 | path 家族（relative 空串/format 接受容器/非整静默/尾反斜杠/commonPath/Windows 编码/NUL） |
 | 411 | 中 | array 语义（matmul 零跳过/inverse 阈值/full 形状/set 错位/linspace 类型/单参 reshape/NaN/T 环岛） |
 | 412 | 低 | fs SPEC 对齐家族（errno 缺失/FIFO 读/isLink tilde/isWritable/chmod/错误类型族/truncate 缓冲） |
-| 413 | 低 | os/pty/signal/sys/time/debug/logging 对齐家族（popen 模式表/断点每指令/hook 吞异常/logging 级别/isatty/部分应用/Ctrl+C 等） |
+| 413 | 低 | resolved：os/pty/signal/sys/time/debug/logging 对齐家族已修复（debug 断点每帧行变化门 + hook 异常重抛 + setTrace 帧局部 tracer 含 GC 登记/logging 级别校验 TypeError 与注册名反查 + basicConfig 关闭旧 handler/StartBackend 文件态标志修重试假成功/sys.frame int64 域与 exit 非 int TypeError 与 processMemory 32 位域与 sys.path 四项真实顺序含新 ABI 尾槽位 GetEntryDirectory/time 严格 arity 与 NaN-inf ValueError 与 waitSignal 32 位上界/os isatty 32 位域与 chDir-chmod-hostname 挂 .errno/signal SIGUSR1-2 运行时保留与 enableSignals 两遍原子化与按信号解锁与 Windows Ctrl+C 未启用不吞）；SPEC zh-en 九处同步含治理门控段（protected 断言由文件名虚过改为异常类断言）；守卫十一个新增或扩展转绿，聚焦回归八类四轮全绿（180/152/151/12） |
 | 414 | 低 | socket/http 对齐家族（端口/URL 边界/HEAD/重发/超时/头注入/静默丢参/资源上限） |
 | 415 | 低 | resolved：内置函数对齐家族已修复（eval/exec code 驻留复用终止无界增长/hex-oct-bin-format 一次性字符串/enumerate-zip-map 按 SPEC 懒化且 map 多列表/input 十进制与空行空串/readLine 字符串提示符/exit 非整 TypeError/format 先量长渲染/repr-str-fstr 统一最短往返浮点/fstr 渲染补齐类型/chr 拒代理区/sorted 与 sort 比较器统一 slot_order.h）；SPEC zh-en 五处同步；守卫九个转绿，聚焦回归四轮 271/275（唯一红为预先存在的取消窗口缺陷 #433） |
 | 416 | 低 | resolved：编译器/注解对齐家族已修复（返回注解复用参数同款校验/推断覆盖 Unary 与数值二元/kw 聚合与 void 默认值识别对齐 HasArgDefault/CallMethodImm 与 kw 打包位宽编译守卫/0b-0o 常量去重/dict 重复常量键与模块顶层 return 编译拒绝/注解信任面定案静态查推断可得表达式）；SPEC §3.3.5/§11.1/§13.1 zh-en 同步；守卫七个（type_annot×4、functions、module、dict）转绿，聚焦回归三轮全绿 |

@@ -19,9 +19,11 @@
 // SIGINT and CTRL_BREAK_EVENT maps to SIGBREAK. The handler runs on a thread
 // the OS spawns for console events, so it may freely flip the atomic pending
 // flags and post onto the VM event loop via OnSignalArrived. Returning TRUE
-// for handled events suppresses the default process termination; close /
-// logoff / shutdown events keep their default disposition (this module does
-// not cover them).
+// suppresses the default process termination, so it is reserved for events
+// the signal module actually consumed (the signal is enabled); a dropped
+// event returns FALSE so Ctrl+C keeps terminating an unconfigured run.
+// close / logoff / shutdown events keep their default disposition (this
+// module does not cover them).
 
 #ifdef _WIN32
 
@@ -47,7 +49,13 @@ BOOL WINAPI ConsoleCtrlHandler(DWORD ctrlType) {
     default:
       return FALSE;  // close/logoff/shutdown: default termination
   }
-  OnSignalArrived(signum);
+  // An enabled signal is recorded for delivery and the default termination
+  // stays suppressed; a disabled one is dropped here and FALSE hands the
+  // event to the next handler (the default terminate), so the behavior is
+  // tied to enableSignals instead of the module being imported.
+  if (!OnSignalArrived(signum)) {
+    return FALSE;
+  }
   return TRUE;
 }
 
@@ -77,6 +85,12 @@ bool StartBackend(LangModuleApi *api) {
 bool InstallHandler(int) {
   // A single console ctrl handler covers every waitable signal on Windows;
   // per-signal installation is a no-op here.
+  return true;
+}
+
+bool UnblockSignalForDelivery(int) {
+  // Console ctrl events are posted by the OS, not delivered through the
+  // signal mask; there is nothing to unblock on Windows.
   return true;
 }
 

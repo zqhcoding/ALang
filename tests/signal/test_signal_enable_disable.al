@@ -1,12 +1,12 @@
 # Test signal module: enableSignals / disableSignals + error cases
 # Enable/probe/disable mechanics run on both platforms; the signal names are
 # platform-conditional because Windows has no user signals - there the two
-# waitable console signals (SIGINT/SIGBREAK) stand in for SIGUSR1/SIGUSR2.
+# waitable console signals (SIGINT/SIGBREAK) stand in for SIGCONT/SIGALRM.
 import signal
 import sys
 
-a = "SIGUSR1"
-b = "SIGUSR2"
+a = "SIGCONT"
+b = "SIGALRM"
 bare = "HUP"
 canon = "SIGHUP"
 if sys.platform == "windows" {
@@ -122,7 +122,7 @@ try {
 
 # Non-list argument -> error
 try {
-    signal.enableSignals("SIGUSR1")
+    signal.enableSignals("SIGCONT")
     assert(false)
 } catch e {
     assert(true)

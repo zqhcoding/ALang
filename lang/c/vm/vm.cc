@@ -390,6 +390,7 @@ void VM::EmergencyReleaseAll() {
     f.initializerOverrides.reset();
     f.usedInitializerOverrides.reset();
     f.retainedCallable = Slot();
+    f.traceLocalHook = Slot();
   }
   moduleVarsMirror_.clear();
   moduleCache_.clear();
@@ -631,6 +632,7 @@ VM::~VM() {
     f.initializerOverrides.reset();
     f.usedInitializerOverrides.reset();
     f.retainedCallable = Slot();
+    f.traceLocalHook = Slot();
   }
   moduleVarsMirror_.clear();
   moduleCache_.clear();

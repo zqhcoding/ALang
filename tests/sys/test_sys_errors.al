@@ -81,9 +81,46 @@ f4 = sys.frame(0, 99, "extra")
 assert(type(f4).name == "dict")
 
 # --- exit error paths ---
-# exit() actually terminates the process, so we can't test it here directly.
-# Per impl: non-int arg defaults to code 0, missing arg defaults to 0.
-# These would terminate the test, so we skip direct testing.
+# sys.exit raises SystemExit (catchable), so the strict-type contract is
+# testable here: a float code (2.0) must not silently become exit code 0.
+try {
+    sys.exit(2.0)
+    assert(false, "float exit code should throw TypeError")
+} catch e : TypeError {
+} catch e {
+    assert(false, "expected TypeError, got: " + type(e).name)
+}
+try {
+    sys.exit("3")
+    assert(false, "string exit code should throw TypeError")
+} catch e : TypeError {
+} catch e {
+    assert(false, "expected TypeError, got: " + type(e).name)
+}
+# void keeps the default 0; the SystemExit is caught and inspected.
+try {
+    sys.exit(void)
+    assert(false, "sys.exit always throws SystemExit")
+} catch e : SystemExit {
+    assert(e.code == 0, "void code defaults to 0, got: " + str(e.code))
+}
+try {
+    sys.exit(7)
+    assert(false, "sys.exit always throws SystemExit")
+} catch e : SystemExit {
+    assert(e.code == 7, "int code carries through, got: " + str(e.code))
+}
+
+# --- processMemory pid range: the kernel takes a 32-bit pid ---
+# A 64-bit spelling truncated through int would query a DIFFERENT process.
+try {
+    sys.processMemory(4294967299)
+    assert(false, "pid above 32-bit range should throw TypeError")
+} catch e : TypeError {
+    assert(e.message.contains("range"))
+} catch e {
+    assert(false, "expected TypeError, got: " + type(e).name)
+}
 
 # --- module attributes are accessible but not callable ---
 # sys.version is a string, not a function

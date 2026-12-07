@@ -11858,7 +11858,7 @@ Exceptions:
 | Exception | Trigger |
 |---|---|
 | `TypeError` | argument type mismatch (not int/float) or count mismatch |
-| `ValueError` | `delay < 0` |
+| `ValueError` | `delay < 0`, or `delay` is NaN/±inf (a non-finite delay reaching the timer primitives is undefined behavior and is rejected outright) |
 
 Edge cases:
 - `time.sleep(0)` and `time.sleep(0.0)`: return immediately (no coroutine yield)
@@ -11986,7 +11986,7 @@ Exceptions:
 | Exception | Trigger |
 |---|---|
 | `TypeError` | argument type or count mismatch |
-| `ValueError` | the `timestamp` exceeds the platform's `time_t`/`tm` range (thrown when conversion fails, never returning garbage) |
+| `ValueError` | the `timestamp` exceeds the platform's `time_t`/`tm` range, or is NaN/±inf (thrown when conversion fails, never returning garbage) |
 
 Edge cases:
 - `time.gmTime(0.0)` corresponds to `1970-01-01 00:00:00 UTC` (`wday=4` Thursday, `yday=0`)
@@ -13034,9 +13034,9 @@ Exceptions:
 | Exception | Trigger | Extra fields |
 |---|---|---|
 | `TypeError` | argument type mismatch (`argv` not a list, containing non-str elements, or empty) | — |
-| `OSError` | `forkpty` failed (POSIX) | — |
-| `OSError` | `CreatePseudoConsole` failed (Windows; ConPTY unavailable) | — |
-| `OSError` | `CreatePipe`/`CreateProcess` failed (Windows) | — |
+| `OSError` | `forkpty` failed (POSIX) | `.errno` (syscall errno) |
+| `OSError` | `CreatePseudoConsole` failed (Windows; ConPTY unavailable) | `.errno` (system error code) |
+| `OSError` | `CreatePipe`/`CreateProcess` failed (Windows) | `.errno` (system error code) |
 
 Windows limitations:
 - `argv` must be a real executable (`cmd.exe`/`powershell.exe`/`python.exe` etc.)
@@ -13112,7 +13112,7 @@ Exceptions:
 | Exception | Trigger |
 |---|---|
 | `TypeError` | argument type mismatch (not str/bytes) or count mismatch |
-| `OSError` | the PTY is closed or the write failed |
+| `OSError` | the PTY is closed or the write failed (a write failure carries `.errno`; a closed PTY is a plain state error with no `.errno`) |
 
 Behavior:
 - Returns the written byte count
@@ -13151,7 +13151,7 @@ Exceptions:
 | Exception | Trigger |
 |---|---|
 | `TypeError` | the argument is not an int |
-| `OSError` | the PTY is closed, `poll` failed, or an allocation failed |
+| `OSError` | the PTY is closed, `poll` failed, or an allocation failed (syscall failures on the poll/read paths carry `.errno`; closed-PTY and allocation failures are plain state errors with no `.errno`) |
 
 Edge cases:
 - read after the child exits: on POSIX `read` returns EOF (`""`); on Windows a broken pipe also returns `""` (no throw)
@@ -13203,7 +13203,7 @@ Exceptions:
 | Exception | Trigger |
 |---|---|
 | `TypeError` | `setSize` argument type mismatch |
-| `OSError` | the PTY is closed; `setSize`'s `ioctl`/`ResizePseudoConsole` failed |
+| `OSError` | the PTY is closed; `setSize`/`getSize`'s `ioctl` failed (an ioctl failure carries `.errno`; a closed PTY is a plain state error with no `.errno`) |
 
 Edge cases:
 - POSIX `getSize`: queries the kernel live via `ioctl(TIOCGWINSZ)`
@@ -13227,7 +13227,7 @@ import sys
 | `sys.argv` | list | the raw command-line argument list (details in §16.14) |
 | `sys.opts` | dict | the named command-line options dict (details in §16.14) |
 | `sys.executable` | str | the interpreter executable's absolute path |
-| `sys.path` | list | the module search path list (stdlib paths included) |
+| `sys.path` | list | the module search path list, in the import resolver's real search order: the entry script directory, the `AL_MODULE_PATH` entries, the interpreter-relative lib directory, and the POSIX system module directory `/usr/lib/alang` |
 
 ##### Module-Level Functions
 
@@ -13311,7 +13311,7 @@ Parameters:
 
 | Parameter | Type | Required | Default | Description |
 |---|---|---|---|---|
-| `code` | int | no | `0` | the exit code; a non-int defaults to `0` |
+| `code` | int | no | `0` | the exit code; a non-int (float/str included) throws `TypeError`, `void` means `0` |
 
 Behavior:
 - Throws the `SystemExit` exception (rather than calling `std::exit`), allowing `try/finally` cleanup
@@ -13809,7 +13809,7 @@ The module provides coroutine-friendly asynchronous signal waiting. POSIX/macOS/
 
 | Function | Signature | Semantics |
 |---|---|---|
-| enableSignals | `enableSignals(names: list) -> void` | enables a set of signals by name (union semantics; repeated enabling has no effect). The OS handler is installed when a signal is first enabled. |
+| enableSignals | `enableSignals(names: list) -> void` | enables a set of signals by name (union semantics; repeated enabling has no effect). The OS handler is installed when a signal is first enabled. The call is atomic: every name and gate verdict is validated first, then installation proceeds - an unknown or non-string name mid-list fails the whole call and leaves nothing half-armed. |
 | disableSignals | `disableSignals(names: list) -> void` | disables signals: clears pending and fails all parked `waitSignal`s on that signal with `false`. Installed handlers are not uninstalled (they live for the process lifetime). |
 | waitSignal | `waitSignal(name: str[, timeoutMs: int]) -> bool` | waits for an enabled signal. `timeoutMs > 0` waits bounded; `timeoutMs == 0` probes pending non-blockingly; `timeoutMs < 0` (the default) waits forever. A hit returns `true`, a timeout returns `false`. |
 | number | `number(name: str) -> int` | the signal's number on the current platform (POSIX and Windows numbering differ, so never hardcode). An unknown name throws `ValueError`. |
@@ -13824,6 +13824,7 @@ The module provides coroutine-friendly asynchronous signal waiting. POSIX/macOS/
   - `SIGKILL` / `SIGSTOP` (uncatchable and unblockable in the kernel);
   - the synchronous crash classes `SIGILL` / `SIGTRAP` / `SIGABRT` (alias `SIGIOT`) / `SIGBUS` / `SIGFPE` / `SIGSEGV` / `SIGSYS` (alias `SIGUNUSED`) keep the default terminate/dump semantics.
   - `SIGURG` (POSIX) is a runtime-reserved signal: SysMon async preemption and GC safepoint suspension both send `SIGURG` to the VM's own threads (§19.3.1), so user space always sees spurious "arrival" events, and enabling it would replace the VM's installed handler. `number()` resolves it; `enableSignals`/`waitSignal` throw `ValueError`; `names()` omits it.
+  - `SIGUSR1` / `SIGUSR2` (POSIX) are runtime-reserved signals: `SIGUSR1` drives the VM's per-thread native stack capture and `SIGUSR2` is the external dump request signal (installed for every VM - the `SIGUSR2` default action is process termination). Enabling either one would replace the VM's own handlers and silently break the watchdog dump machinery, so `number()` resolves them, `enableSignals`/`waitSignal` throw `ValueError`, and `names()` omits both.
   - `SIGEMT` (macOS) is handled like `SIGURG`: `number()` resolves it, `enableSignals`/`waitSignal` throw `ValueError`, `names()` omits it.
 - All other standard signals (POSIX + the BSD/SYSV aliases `SIGCLD`/`SIGPOLL`) are waitable; whether a particular alias is defined varies by platform; probe with `try`.
 - Windows: `SIGINT`/`SIGBREAK`/`SIGWINCH` are waitable; the other signals in the Windows name table (`SIGABRT`/`SIGFPE`/`SIGILL`/`SIGSEGV`/`SIGTERM`) resolve numbers via `number()` but `enableSignals`/`waitSignal` throw `ValueError`; names absent from the table (e.g. `SIGUSR1`, `SIGKILL`) also throw `ValueError` from `number()`. Window-close/logoff/shutdown events are out of scope. `SIGWINCH` has no kernel signal on Windows and its number is fixed at 28 (aligned with Linux); the event source is the `WINDOW_BUFFER_SIZE_EVENT` console record produced by terminal resizes (arriving via the console input buffer on both real consoles and ConPTY), with consecutive resizes coalesced by the pending flag.
@@ -14044,6 +14045,7 @@ Parameters (positional or keyword; the order groups required → format → outp
 Behavior:
 - Gets the root logger (`getLogger("")`)
 - When `level != void`, calls `root.setLevel(level)`
+- Closes the outgoing handler set (file handlers release their handles) before `clearHandlers()`, then installs one new handler
 - Always `clearHandlers()` and then adds one new handler:
   - `filename != void` → a `FileHandler` configured with `(filename, filemode)`
   - otherwise → `StreamHandler(stream)`
@@ -14117,7 +14119,7 @@ Methods:
 
 | Method | Signature | Description |
 |---|---|---|
-| `setLevel(level)` | `(int\|str) -> void` | sets the level (str accepts `"DEBUG"` etc.) |
+| `setLevel(level)` | `(int\|str) -> void` | sets the level (str accepts `"DEBUG"` and names registered via `addLevelName`, case-sensitive); unknown name strings and non-int values throw `TypeError` (a silently stored invalid level breaks every comparison on the logger chain, so the error surfaces at the call) |
 | `getEffectiveLevel()` | `() -> int` | the first non-NOTSET up the parent chain; all-NOTSET returns `WARNING` |
 | `isEnabledFor(level)` | `(int) -> bool` | false when `disabled` is true; otherwise `level >= getEffectiveLevel()` |
 | `addHandler(handler)` | `(Handler) -> void` | adds a handler |
@@ -14135,7 +14137,7 @@ All handlers inherit from the `_Handler` base class:
 
 | Method | Signature | Description |
 |---|---|---|
-| `setLevel(level)` | `(int\|str) -> void` | sets the handler level |
+| `setLevel(level)` | `(int\|str) -> void` | sets the handler level; invalid levels throw `TypeError` (same contract as the logger side) |
 | `setFormatter(formatter)` | `(Formatter) -> void` | sets the formatter |
 | `format(record)` | `(dict) -> str` | formats a record; without a formatter, `[name] LEVELNAME: message` |
 | `handle(record)` | `(dict) -> void` | checks the level then calls `emit()`; a throwing formatter reports its cause once per handler and degrades to the built-in default format (`[name] LEVELNAME: message`) instead of propagating |
@@ -15195,7 +15197,7 @@ The solo form applies only when `--no-eval` is the sole posture flag. Combined w
 
 ### 20.5 The Protected Signal Table
 
-In gated mode `SIGTERM`/`SIGINT`/`SIGQUIT`/`SIGUSR1`/`SIGUSR2` are the host's kill switch and forensics channels: `signal.enableSignals`/`signal.waitSignal` raise `CapabilityError` for them unconditionally (`--allow-signal` does not exempt them). Other signals need `--allow-signal`. In audit mode a signal denial downgrades to the structured stderr event line and the operation proceeds, like every other audit verdict. Ungated runs keep the existing semantics.
+In gated mode `SIGTERM`/`SIGINT`/`SIGQUIT` are the host's kill switch and forensics channels: `signal.enableSignals`/`signal.waitSignal` raise `CapabilityError` for them unconditionally (`--allow-signal` does not exempt them). `SIGUSR1`/`SIGUSR2` are runtime-reserved signals and raise `ValueError` gated or not (`names()` omits them). Other signals need `--allow-signal`. In audit mode a signal denial downgrades to the structured stderr event line and the operation proceeds, like every other audit verdict. Ungated runs keep the existing semantics.
 
 ### 20.6 The Native-Module Load Gate
 

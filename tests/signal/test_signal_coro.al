@@ -1,6 +1,6 @@
 # Test signal module: waits from inside coroutines
 # Coroutine-context waits park via the event loop and resume on delivery.
-# The self-delivery scenarios use os.kill with SIGUSR1/SIGUSR2, which have no
+# The self-delivery scenarios use os.kill with SIGCONT/SIGALRM, which have no
 # Windows delivery path (no kernel signal, no os.kill) - there the coroutine
 # parking/timeout mechanics are exercised through the synthetic SIGWINCH
 # (event-driven delivery is covered by test_signal_winch.al).
@@ -21,15 +21,15 @@ if sys.platform == "windows" {
     exit(0)
 }
 
-signal.enableSignals(["SIGUSR1", "SIGUSR2"])
+signal.enableSignals(["SIGCONT", "SIGALRM"])
 
 # Basic parked wait woken by a killer coroutine
 function Waiter() {
-    return signal.waitSignal("SIGUSR1", 5000)
+    return signal.waitSignal("SIGCONT", 5000)
 }
 function Killer() {
     time.sleep(0.2)
-    os.kill(os.pid(), signal.number("SIGUSR1"))
+    os.kill(os.pid(), signal.number("SIGCONT"))
     return 1
 }
 w = co Waiter()
@@ -39,7 +39,7 @@ assert(k.result == 1)
 
 # Timeout path inside a coroutine
 function Timeouter() {
-    return signal.waitSignal("SIGUSR2", 150)
+    return signal.waitSignal("SIGALRM", 150)
 }
 t = co Timeouter()
 assert(t.result == false)
@@ -48,27 +48,27 @@ assert(t.result == false)
 function NamedWaiter(sigName) {
     return signal.waitSignal(sigName, 5000)
 }
-wa = co NamedWaiter("SIGUSR2")
-wb = co NamedWaiter("SIGUSR2")
+wa = co NamedWaiter("SIGALRM")
+wb = co NamedWaiter("SIGALRM")
 time.sleep(0.1)  # both parked before the kill
-os.kill(os.pid(), signal.number("SIGUSR2"))
+os.kill(os.pid(), signal.number("SIGALRM"))
 assert(wa.result == true)
 assert(wb.result == true)
-assert(signal.waitSignal("SIGUSR2", 0) == false)  # one delivery woke both
+assert(signal.waitSignal("SIGALRM", 0) == false)  # one delivery woke both
 
 # Concurrent waits on DIFFERENT signals wake independently
 function WaitUsr1() {
-    return signal.waitSignal("SIGUSR1", 5000)
+    return signal.waitSignal("SIGCONT", 5000)
 }
 function KillUsr2() {
     time.sleep(0.2)
-    os.kill(os.pid(), signal.number("SIGUSR2"))
+    os.kill(os.pid(), signal.number("SIGALRM"))
     return 1
 }
 a = co WaitUsr1()
 b = co KillUsr2()
 time.sleep(0.1)
-assert(signal.waitSignal("SIGUSR2", 3000) == true)  # b's kill arrives here
+assert(signal.waitSignal("SIGALRM", 3000) == true)  # b's kill arrives here
 assert(a.result == false)                            # a times out: no USR1 was sent
 
 print("test_signal_coro: PASS")

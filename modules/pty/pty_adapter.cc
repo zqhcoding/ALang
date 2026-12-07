@@ -31,6 +31,17 @@ static const int kPtyBufSize = 65536;
 static const int kDefaultRows = 24;
 static const int kDefaultCols = 80;
 
+// Throw a typed pty error carrying .errno for syscall failures - the fs and
+// os modules attach the same attribute, so consumers branch on it the same
+// way. Validation and closed-pty failures keep the plain ThrowTypedError
+// shape (no syscall set errno for them).
+static void ThrowPtyErrnoError(LangModuleApi *api, const char *msg, int err) {
+  LangSlot errnoVal = api->MakeInt(err);
+  const char *names[] = {"errno"};
+  LangSlot vals[] = {errnoVal};
+  api->ThrowTypedErrorEx(api, "OSError", msg, names, vals, 1);
+}
+
 // Monotonic clock in milliseconds for wait-window deadlines.
 static double PtyNowMs() {
   struct timespec ts;
@@ -382,7 +393,7 @@ LangSlot PtySpawn(LangModuleApi *api, LangSlot *args, int argc) {
   int masterFd;
   pid_t childPid = forkpty(&masterFd, nullptr, nullptr, &ws);
   if (childPid == -1) {
-    api->ThrowTypedError(api, "OSError", "pty.spawn: forkpty failed");
+    ThrowPtyErrnoError(api, "pty.spawn: forkpty failed", errno);
     return api->MakeVoid();
   }
 
@@ -451,7 +462,11 @@ LangSlot PtyWrite(LangModuleApi *api, LangSlot *args, int argc) {
         msg += strerror(writeErrno);
         msg += ")";
       }
-      api->ThrowTypedError(api, "OSError", msg.c_str());
+      if (writeErrno != 0) {
+        ThrowPtyErrnoError(api, msg.c_str(), writeErrno);
+      } else {
+        api->ThrowTypedError(api, "OSError", msg.c_str());
+      }
       return api->MakeInt(0);
     }
     if (writeErr == 2) {
@@ -615,8 +630,10 @@ LangSlot PtyWrite(LangModuleApi *api, LangSlot *args, int argc) {
       msg += ": ";
       msg += strerror(writeErrno);
       msg += ")";
+      ThrowPtyErrnoError(api, msg.c_str(), writeErrno);
+    } else {
+      api->ThrowTypedError(api, "OSError", msg.c_str());
     }
-    api->ThrowTypedError(api, "OSError", msg.c_str());
     return api->MakeInt(0);
   }
   if (writeErr == 2) {
@@ -641,8 +658,13 @@ LangSlot PtyRead(LangModuleApi *api, LangSlot *args, int argc) {
       // malloc'd message) before throwing -- copy into a std::string and
       // convert only at the throw boundary.
       std::string msg(ctx->errorMsg);
+      int readErrno = ctx->readErrno;
       PtyAsyncContextFree(ctx);
-      api->ThrowTypedError(api, "OSError", msg.c_str());
+      if (readErrno != 0) {
+        ThrowPtyErrnoError(api, msg.c_str(), readErrno);
+      } else {
+        api->ThrowTypedError(api, "OSError", msg.c_str());
+      }
       return api->MakeString("");
     }
     LangSlot result;
@@ -709,7 +731,7 @@ LangSlot PtyRead(LangModuleApi *api, LangSlot *args, int argc) {
     int ret = PtyPollFd(&pfd, timeoutMs);
     api->EndNativeWait(api);
     if (ret < 0) {
-      api->ThrowTypedError(api, "OSError", "pty.read: poll failed");
+      ThrowPtyErrnoError(api, "pty.read: poll failed", errno);
       return api->MakeString("");
     }
     if (ret > 0) {
@@ -721,7 +743,7 @@ LangSlot PtyRead(LangModuleApi *api, LangSlot *args, int argc) {
           // quiet one via poll(), so hand back an empty result.
           return api->MakeString("");
         }
-        api->ThrowTypedError(api, "OSError", "pty.read: read failed");
+        ThrowPtyErrnoError(api, "pty.read: read failed", errno);
         return api->MakeString("");
       }
       if (n > 0) {
@@ -778,6 +800,7 @@ LangSlot PtyRead(LangModuleApi *api, LangSlot *args, int argc) {
             }
           }
         } else if (ret < 0) {
+          pc->readErrno = errno;
           pc->errorMsg = strdup("pty.read: poll failed");
         }
       },
@@ -1183,7 +1206,7 @@ LangSlot PtySetSize(LangModuleApi *api, LangSlot *args, int argc) {
   ws.ws_ypixel = 0;
 
   if (ioctl(masterFd, TIOCSWINSZ, &ws) != 0) {
-    api->ThrowTypedError(api, "OSError", "pty.setSize: ioctl failed");
+    ThrowPtyErrnoError(api, "pty.setSize: ioctl failed", errno);
     return api->MakeVoid();
   }
   return api->MakeVoid();
@@ -1203,7 +1226,7 @@ LangSlot PtyGetSize(LangModuleApi *api, LangSlot *args, int argc) {
   if (ioctl(masterFd, TIOCGWINSZ, &ws) != 0) {
     // a failed size query is an error, never a fake
     // default size.
-    api->ThrowTypedError(api, "OSError", "pty.getSize: ioctl failed");
+    ThrowPtyErrnoError(api, "pty.getSize: ioctl failed", errno);
     return api->MakeDict(api);
   }
   LangSlot dict = api->MakeDict(api);
@@ -1229,8 +1252,13 @@ LangSlot PtyReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
       // malloc'd message) before throwing -- copy into a std::string and
       // convert only at the throw boundary.
       std::string msg(ctx->errorMsg);
+      int readErrno = ctx->readErrno;
       PtyAsyncContextFree(ctx);
-      api->ThrowTypedError(api, "OSError", msg.c_str());
+      if (readErrno != 0) {
+        ThrowPtyErrnoError(api, msg.c_str(), readErrno);
+      } else {
+        api->ThrowTypedError(api, "OSError", msg.c_str());
+      }
       return api->MakeBytes(api, "", 0);
     }
     LangSlot result;
@@ -1314,6 +1342,7 @@ LangSlot PtyReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
           pfd.events = POLLIN;
           int ret = PtyPollCancellable(&pfd, pc->timeoutMs, pc);
           if (ret < 0) {
+            pc->readErrno = errno;
             pc->errorMsg = strdup("pty.readBytes: poll failed");
             return;
           }
@@ -1325,6 +1354,7 @@ LangSlot PtyReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
                 // an error - an empty result lets the reader detect exit.
                 return;
               }
+              pc->readErrno = errno;
               pc->errorMsg = strdup("pty.readBytes: read failed");
               return;
             }
@@ -1360,7 +1390,7 @@ LangSlot PtyReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
   pfd.events = POLLIN;
   int ret = PtyPollFd(&pfd, timeoutMs);
   if (ret < 0) {
-    api->ThrowTypedError(api, "OSError", "pty.readBytes: poll failed");
+    ThrowPtyErrnoError(api, "pty.readBytes: poll failed", errno);
     return api->MakeBytes(api, "", 0);
   }
   if (ret > 0) {
@@ -1371,7 +1401,7 @@ LangSlot PtyReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
         // error - an empty result lets the reader detect exit.
         return api->MakeBytes(api, "", 0);
       }
-      api->ThrowTypedError(api, "OSError", "pty.readBytes: read failed");
+      ThrowPtyErrnoError(api, "pty.readBytes: read failed", errno);
       return api->MakeBytes(api, "", 0);
     }
     if (n > 0) {

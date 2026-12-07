@@ -288,6 +288,15 @@ struct Frame {
                                 // frame but before the callee runs; without this anchor,
                                 // a temporary closure (e.g. step1(5)(10)) would be freed
                                 // at that pop, leaving E().frame_->upvalues dangling.
+  Slot traceLocalHook;          // Frame-local tracer returned by the trace hook: replaces
+                                // the global hook for this frame's line/return/exception
+                                // events only (a fresh call starts without one; reset on
+                                // frame reuse). Traced as a root via ForEachFrameStackSlot.
+  int lastDebugLineno{0};       // Per-frame line-change gate for debug breakpoints/steps:
+                                // one debug event per line transition IN THIS FRAME. Global
+                                // gating would re-arm on every callee return to the same
+                                // source line (call sites reset the trace gate), so the
+                                // state lives here; 0 = no line seen yet.
   Object *moduleObject{nullptr};
   bool returnModuleToCaller{false};
   bool cacheModule{false};

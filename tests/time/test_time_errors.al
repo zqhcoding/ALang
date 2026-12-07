@@ -153,4 +153,80 @@ g42 = time.gmTime(42)
 assert(g42.len > 0)
 assert(g42["year"] == 1970)
 
+# --- NaN/inf timestamps and delays are ValueError, not platform garbage ---
+nan = 0.0
+inf = 1.0
+{
+    big = 1e300
+    inf = big * big      # float overflow saturates to +inf
+    nan = inf - inf      # inf - inf is the NaN producer
+}
+try {
+    time.gmTime(nan)
+    assert(false, "gmTime(NaN) should throw ValueError")
+} catch e : ValueError {
+    assert(e.message.contains("range"))
+} catch e {
+    assert(false, "expected ValueError, got: " + type(e).name)
+}
+try {
+    time.gmTime(inf)
+    assert(false, "gmTime(inf) should throw ValueError")
+} catch e : ValueError {
+} catch e {
+    assert(false, "expected ValueError, got: " + type(e).name)
+}
+try {
+    time.localTime(-inf)
+    assert(false, "localTime(-inf) should throw ValueError")
+} catch e : ValueError {
+} catch e {
+    assert(false, "expected ValueError, got: " + type(e).name)
+}
+try {
+    time.sleep(nan)
+    assert(false, "sleep(NaN) should throw ValueError")
+} catch e : ValueError {
+    assert(e.message.contains("finite"))
+} catch e {
+    assert(false, "expected ValueError, got: " + type(e).name)
+}
+try {
+    time.sleep(inf)
+    assert(false, "sleep(inf) should throw ValueError")
+} catch e : ValueError {
+} catch e {
+    assert(false, "expected ValueError, got: " + type(e).name)
+}
+
+# --- extra arguments are a TypeError, never silently ignored ---
+try {
+    time.gmTime(0, 99)
+    assert(false, "gmTime extra arg should throw TypeError")
+} catch e : TypeError {
+} catch e {
+    assert(false, "expected TypeError, got: " + type(e).name)
+}
+try {
+    time.localTime(0, 9)
+    assert(false, "localTime extra arg should throw TypeError")
+} catch e : TypeError {
+} catch e {
+    assert(false, "expected TypeError, got: " + type(e).name)
+}
+try {
+    time.strftime("%Y", 0, 1)
+    assert(false, "strftime extra arg should throw TypeError")
+} catch e : TypeError {
+} catch e {
+    assert(false, "expected TypeError, got: " + type(e).name)
+}
+try {
+    time.sleep(0.01, 2)
+    assert(false, "sleep extra arg should throw TypeError")
+} catch e : TypeError {
+} catch e {
+    assert(false, "expected TypeError, got: " + type(e).name)
+}
+
 print("test_time_errors: PASS")

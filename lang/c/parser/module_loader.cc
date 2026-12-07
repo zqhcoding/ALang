@@ -61,7 +61,9 @@ ModuleLoader::ModuleLoader() {
 
   // Add paths from environment variable if set. Multi-path value: separated
   // by ':' on POSIX and ';' on Windows (same convention as sys.path in
-  // modules/sys_adapter.cc - keep the two in sync). Empty entries are
+  // modules/sys_adapter.cc - keep the two in sync: sys.path lists the entry
+  // directory, these entries, the exe-relative lib directory and the POSIX
+  // system module directory, in this order). Empty entries are
   // skipped; order is preserved and the first matching entry wins.
   const char *langPath = std::getenv("AL_MODULE_PATH");
   if (langPath != nullptr) {

@@ -1,0 +1,3 @@
+// EXIT_CODE=1
+ValueError: hook boom
+throw ValueError("hook boom")

@@ -2145,6 +2145,18 @@ static int64_t ApiGetQuota(LangModuleApi *api, const char *kind) {
   return vm->RuntimeQuotaCeiling(quota);
 }
 
+static LangSlot ApiGetEntryDirectory(LangModuleApi *api) {
+  auto *vm = static_cast<VM *>(api->vm);
+  if (vm == nullptr) {
+    return api->MakeString("");
+  }
+  // Refreshed per call: the import resolver owns the authoritative value
+  // (set once at startup), and the fresh MakeString copy is handed to the
+  // VM as the return value, so no shared buffer or lifetime is exposed.
+  std::string entryDir = vm->EntryDirectory();
+  return api->MakeString(entryDir.c_str());
+}
+
 static LangSlot CapabilityShortenTimeoutFn(LangModuleApi *api, LangSlot *args, int argc) {
   auto *vm = static_cast<VM *>(api->vm);
   if (argc < 1 || args[0].type != LANG_SLOT_INT) {
@@ -2776,6 +2788,7 @@ void PopulateModuleApi(LangModuleApi *api, VM *vm, Object *namespaceObj) {
   api->CheckCapability = ApiCheckCapability;
   api->EnforceCapability = ApiEnforceCapability;
   api->GetQuota = ApiGetQuota;
+  api->GetEntryDirectory = ApiGetEntryDirectory;
   api->vm = vm;
   api->namespaceObj = namespaceObj;
   api->heapFrame = nullptr;

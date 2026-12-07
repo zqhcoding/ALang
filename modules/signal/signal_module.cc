@@ -87,9 +87,15 @@ const SignalNameEntry kSignalTable[] = {
   {"SIGBUS", SIGBUS, false},
   {"SIGFPE", SIGFPE, false},
   {"SIGKILL", SIGKILL, false},
-  {"SIGUSR1", SIGUSR1, true},
+  // Runtime-reserved: SIGUSR1 drives the VM's per-thread native stack
+  // capture and SIGUSR2 is the external dump request signal (installed for
+  // every VM - the SIGUSR2 default action is process termination, so the
+  // handler must always be in place). Enabling either one would replace the
+  // VM's own handlers and silently break the watchdog dump machinery, so
+  // both are refused for enable and wait. number() still resolves them.
+  {"SIGUSR1", SIGUSR1, false},
   {"SIGSEGV", SIGSEGV, false},
-  {"SIGUSR2", SIGUSR2, true},
+  {"SIGUSR2", SIGUSR2, false},
   {"SIGPIPE", SIGPIPE, true},
   {"SIGALRM", SIGALRM, true},
   {"SIGTERM", SIGTERM, true},
@@ -307,11 +313,16 @@ struct NameIterState {
   NameError err;
   std::string rawName;
   bool failed;
-  bool installFailed;      // OS handler installation failed (OSError, not ValueError)
-  const char *gateDenial;  // capability-gate denial reason (kNameGated)
+  bool installFailed;            // OS handler installation failed (OSError, not ValueError)
+  const char *gateDenial;        // capability-gate denial reason (kNameGated)
+  std::vector<int> appliedNums;  // enable path: signals enabled by this call (rollback on install failure)
 };
 
-int EnableElementCb(LangModuleApi *api, LangSlot *elem, void *userCtx) {
+// Pass 1 of enableSignals: resolve every name and check the capability gate
+// WITHOUT touching any registry state. A bad name in the middle of the list
+// must fail the whole call before any signal has been enabled, otherwise the
+// call half-applies (earlier entries armed, later ones rejected).
+int ValidateEnableElementCb(LangModuleApi *api, LangSlot *elem, void *userCtx) {
   auto *st = static_cast<NameIterState *>(userCtx);
   if (st->failed) {
     return 1;
@@ -338,6 +349,26 @@ int EnableElementCb(LangModuleApi *api, LangSlot *elem, void *userCtx) {
     st->rawName = canonical;
     return 1;
   }
+  return 0;
+}
+
+// Pass 2 of enableSignals: every name is already validated, so install and
+// enable. An OS installation failure records installFailed; the caller rolls
+// back the enables recorded in appliedNums so a failed call leaves nothing
+// half-armed.
+int ApplyEnableElementCb(LangModuleApi *api, LangSlot *elem, void *userCtx) {
+  auto *st = static_cast<NameIterState *>(userCtx);
+  if (st->failed) {
+    return 1;
+  }
+  st->rawName = elem->value.strVal;
+  int num = -1;
+  std::string canonical;
+  st->err = ResolveName(st->rawName, &num, &canonical);
+  if (st->err != kNameOk) {
+    st->failed = true;
+    return 1;
+  }
   SignalRegistry &r = Registry();
   if (!r.handlerInstalled[num].load()) {
     if (!InstallHandler(num)) {
@@ -346,9 +377,18 @@ int EnableElementCb(LangModuleApi *api, LangSlot *elem, void *userCtx) {
       st->rawName = canonical;
       return 1;
     }
+    if (!UnblockSignalForDelivery(num)) {
+      // The handler is installed but this thread cannot receive the signal;
+      // treat it like an installation failure so the caller rolls back.
+      st->failed = true;
+      st->installFailed = true;
+      st->rawName = canonical;
+      return 1;
+    }
     r.handlerInstalled[num].store(true);
   }
   r.enabled[num].store(true);
+  st->appliedNums.push_back(num);
   return 0;
 }
 
@@ -498,19 +538,25 @@ std::vector<std::string> WaitableSignalNames() {
   return names;
 }
 
-void OnSignalArrived(int signum) {
+// Entry point for backend threads when a raw signal event arrives. Returns
+// true when the signal is enabled and the event was recorded for delivery;
+// false when the signal is disabled and the event was dropped (the Windows
+// console ctrl handler uses the result to keep the default termination
+// disposition for events nothing is listening to). Drops keep pending clean.
+bool OnSignalArrived(int signum) {
   if (signum < 1 || signum > SIGNAL_MAX_NUM) {
-    return;
+    return false;
   }
   SignalRegistry &r = Registry();
   if (!r.enabled[signum].load()) {
-    return;  // dropped while disabled; pending stays clean
+    return false;  // dropped while disabled; pending stays clean
   }
   r.pending[signum].store(true);
   // Non-coroutine (condvar) waiters recheck pending under mu; coroutine
   // waiters are woken by the delivery callback posted to the VM thread.
   r.nonCoroCv.notify_all();
   Hub().PostCompletion([](void *ctx) { OnSignalDelivery(ctx); }, nullptr);
+  return true;
 }
 
 // ---------- module functions ----------
@@ -528,13 +574,28 @@ LangSlot SigEnableSignals(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeVoid();
   }
 
-  NameIterState st{kNameOk, "", false, false, nullptr};
-  api->ListIter(api, &args[0], EnableElementCb, &st);
+  // Pass 1: validate. Non-strings and unknown/gated names fail the whole
+  // call here, before any registry state moved.
+  NameIterState st{kNameOk, "", false, false, nullptr, {}};
+  api->ListIter(api, &args[0], ValidateEnableElementCb, &st);
   if (st.failed && st.err == kNameUnknown && st.rawName == "<non-string>") {
     api->ThrowTypedError(api, "TypeError", "signal.EnableSignals: signal names must be strings");
     return api->MakeVoid();
   }
   if (st.failed) {
+    ThrowNameIterError(api, st);
+    return api->MakeVoid();
+  }
+
+  // Pass 2: apply. An OS install failure rolls back the enables this call
+  // already made so nothing is left half-armed.
+  st = NameIterState{kNameOk, "", false, false, nullptr, {}};
+  api->ListIter(api, &args[0], ApplyEnableElementCb, &st);
+  if (st.installFailed) {
+    SignalRegistry &r = Registry();
+    for (int num : st.appliedNums) {
+      r.enabled[num].store(false);
+    }
     ThrowNameIterError(api, st);
     return api->MakeVoid();
   }
@@ -547,7 +608,7 @@ LangSlot SigDisableSignals(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeVoid();
   }
 
-  NameIterState st{kNameOk, "", false, false, nullptr};
+  NameIterState st{kNameOk, "", false, false, nullptr, {}};
   api->ListIter(api, &args[0], DisableElementCb, &st);
   if (st.failed && st.err == kNameUnknown && st.rawName == "<non-string>") {
     api->ThrowTypedError(api, "TypeError", "signal.DisableSignals: signal names must be strings");
@@ -583,6 +644,16 @@ LangSlot SigWaitSignal(LangModuleApi *api, LangSlot *args, int argc) {
       return api->MakeVoid();
     }
     timeoutMs = args[1].value.intVal;
+    // The coroutine timer is a 32-bit millisecond countdown; a 64-bit
+    // timeout spelling truncated through uint32_t wraps 2^32 into an
+    // immediate timeout (and 2^32+N into N), so out-of-range values are
+    // refused instead of silently waking early.
+    if (timeoutMs > 4294967295LL) {
+      api->ThrowTypedError(
+        api, "ValueError",
+        "signal.WaitSignal: timeoutMs out of range (the wait timer is a 32-bit millisecond countdown)");
+      return api->MakeVoid();
+    }
   }
 
   std::string raw = args[0].value.strVal;

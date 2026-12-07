@@ -1630,6 +1630,10 @@ class VM {
   void UpdateDebugActive();
   size_t LoadAlcBytecode(const std::string &alcPath, const std::string &moduleName, const std::string &sourcePath = "");
 
+  // Canonical entry directory of the running script (the module search
+  // root the import resolver installs). sys.path() reports it first.
+  std::string EntryDirectory() const { return nativeModuleLoader_.GetEntryDirectory(); }
+
   void GcMarkRoots();
   // Creation-site cycle check (AL_GC_STATS token "ins-check", dev): from a
   // value about to be stored into `host` (a container entry or an object
@@ -2375,6 +2379,8 @@ class VM {
     frame.returnStack.reset();
     frame.savedVars.reset();
     frame.retainedCallable = Slot();  // Release any closure held from a previous call
+    frame.traceLocalHook = Slot();    // A fresh call starts without a frame-local tracer
+    frame.lastDebugLineno = 0;        // The debug line gate fires on this frame's first line
     // Release the previous occupant's capture-cell index (cells referenced by
     // surviving closures keep their own retains). Must mirror the upvalues reset
     // below: both fields would otherwise leak the previous call's state into a

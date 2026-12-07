@@ -43,16 +43,30 @@ function _initLevelNames() {
     _levelToName[CRITICAL] = "CRITICAL"
 }
 
+# Resolve a level argument to its int value. Known names map to the
+# built-in constants, names registered through addLevelName map through a
+# reverse lookup, and anything else (unknown name strings, floats, void) is
+# a TypeError: an unresolved level stored on a logger or handler silently
+# kills the whole logger chain (every isEnabledFor comparison fails), so
+# the mistake must surface at the setLevel call instead.
 function _resolveLevel(level) {
-    if type(level).name != "str" {
-        return level
+    tname = type(level).name
+    if tname == "str" {
+        if level == "NOTSET" { return NOTSET }
+        if level == "DEBUG" { return DEBUG }
+        if level == "INFO" { return INFO }
+        if level == "WARNING" { return WARNING }
+        if level == "ERROR" { return ERROR }
+        if level == "CRITICAL" { return CRITICAL }
+        _initLevelNames()
+        for k : _levelToName.keys() {
+            if _levelToName[k] == level { return k }
+        }
+        throw TypeError(%"logging: unknown level '{level}'")
     }
-    if level == "NOTSET" { return NOTSET }
-    if level == "DEBUG" { return DEBUG }
-    if level == "INFO" { return INFO }
-    if level == "WARNING" { return WARNING }
-    if level == "ERROR" { return ERROR }
-    if level == "CRITICAL" { return CRITICAL }
+    if tname != "int" {
+        throw TypeError("logging: level must be an int or a level name string")
+    }
     return level
 }
 
@@ -848,6 +862,14 @@ function basicConfig(level, fmt = void, style = "%", filename = void, filemode =
     root = getLogger("")
     if level != void {
         root.setLevel(_resolveLevel(level))
+    }
+    # Close the outgoing handler set before dropping the references: a file
+    # handler replaced by a later basicConfig call must release its handle,
+    # otherwise the old sink stays open for the rest of the process.
+    for h : root.handlers() {
+        if h != void {
+            h.close()
+        }
     }
     root.clearHandlers()
     handler = void
