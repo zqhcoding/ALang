@@ -1155,3 +1155,4 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
 | 437 | 中 | **resolved（2026-12-07 审计方处置：骨架语义已被规范废除，两张守卫删除，拒绝面由既有 module return reject 守卫覆盖；module/control_flow 聚焦回归 78/78 三轮全绿）** | 两张模块级 return 守卫与 5256df633 引入的"顶层 return 编译拒绝"语义相悖；规范与实现一致拒绝，提交时漏改旧守卫；A/B 定界为预存在 |
 | 438 | 低-中 | **resolved（2026-12-07 审计方处置：fixture 断言改为规范组合——实测 sys.path[0] 入口目录、[1]/[2] 注入项、空条目跳过，运行时与规范一致；遮蔽序断言保留；守卫 PASS + 聚焦回归 78/78 三轮全绿）** | AL_MODULE_PATH 多路径守卫 fixture 断言旧序（首个注入项在 sys.path[0]），运行时与现行规范一致，fixture 预期相悖（60d8c5404 引入，2026-11-09）；A/B 定界为预存在 |
 
+| 439 | 低 | open：isinstance 第二参接受字符串类型名（`isinstance(1, "int")` 返回 true），偏离内置表 (any, TypeDesc) 签名；宽松形态掩盖类型名笔误，与 getattr 族严格性不一致；P6 覆盖矩阵盘点发现，契约方向=非 TypeDesc 一律 TypeError 或单独文档化按名形态二选一 |
