@@ -929,6 +929,8 @@ void TraceCompilerArm64::CompileLoadLocal(const IrNode &node, IrRef result) {
     emitter_.EmitLdrRegRegImm(dst, Arm64Emitter::X19, dataOff);
     emitter_.EmitMovRegImm64(Arm64Emitter::X17, lang::vm::Slot::kPtrMask);
     emitter_.EmitAndRegReg(dst, dst, Arm64Emitter::X17);
+  } else if (node.resultType == IR_STRING_SLOT) {
+    emitter_.EmitLdrRegRegImm(AllocGpReg(result), Arm64Emitter::X19, dataOff);
   } else if (node.resultType == IR_BOOL) {
     Arm64Emitter::Reg dst = AllocGpReg(result);
     // Load raw slot into X16, compare to Bool(true) tag, cset dst
@@ -977,7 +979,7 @@ void TraceCompilerArm64::CompileStoreLocal(const IrNode &node) {
     emitter_.EmitMovzRegImm16(Arm64Emitter::X17, 0xFFFC, 48);
     emitter_.EmitOrrRegReg(Arm64Emitter::X16, Arm64Emitter::X16, Arm64Emitter::X17);
     emitter_.EmitStrRegRegImm(Arm64Emitter::X16, Arm64Emitter::X19, dataOff);
-  } else if (node.operandA.type == IR_PTR) {
+  } else if (node.operandA.type == IR_PTR || node.operandA.type == IR_STRING_SLOT) {
     Arm64Emitter::Reg src = GetGpReg(node.operandA);
     // Borrowed intern-char provenance (this trace's own string subscript):
     // the pointer is a permanent intern-pool member - build the
@@ -1001,8 +1003,10 @@ void TraceCompilerArm64::CompileStoreLocal(const IrNode &node) {
     // raw = ptr | kTagObject (kTagObject = 0xFFF1000000000000 = movz x17,
     // #0xFFF1, lsl #48).
     EmitLoadArgFromRegOrSpill(Arm64Emitter::X6, src);
-    emitter_.EmitMovzRegImm16(Arm64Emitter::X17, 0xFFF1, 48);
-    emitter_.EmitOrrRegReg(Arm64Emitter::X6, Arm64Emitter::X6, Arm64Emitter::X17);
+    if (node.operandA.type == IR_PTR) {
+      emitter_.EmitMovzRegImm16(Arm64Emitter::X17, 0xFFF1, 48);
+      emitter_.EmitOrrRegReg(Arm64Emitter::X6, Arm64Emitter::X6, Arm64Emitter::X17);
+    }
     // LangJitStoreSlotRaw(dst = &vars[localIndex].data_, raw)
     emitter_.EmitAddRegRegImm(Arm64Emitter::X0, Arm64Emitter::X19, dataOff);
     emitter_.EmitMovRegReg(Arm64Emitter::X1, Arm64Emitter::X6);
@@ -1339,6 +1343,8 @@ void TraceCompilerArm64::CompileCallMethodRuntime(const IrNode &node, IrRef resu
         emitter_.EmitMovzRegImm16(Arm64Emitter::X17, 0xFFFC, 48);
         emitter_.EmitOrrRegReg(Arm64Emitter::X6, Arm64Emitter::X6, Arm64Emitter::X17);
         emitter_.EmitStrRegRegImm(Arm64Emitter::X6, Arm64Emitter::SP, off);
+      } else if (arg.type == IR_STRING_SLOT) {
+        emitter_.EmitStrRegRegImm(Arm64Emitter::X6, Arm64Emitter::SP, off);
       } else if (arg.type == IR_PTR) {
         emitter_.EmitMovzRegImm16(Arm64Emitter::X17, 0xFFF1, 48);
         emitter_.EmitOrrRegReg(Arm64Emitter::X6, Arm64Emitter::X6, Arm64Emitter::X17);
@@ -1585,6 +1591,8 @@ void TraceCompilerArm64::CompileNewObject(const IrNode &node, IrRef result) {
         emitter_.EmitLsrRegRegImm(Arm64Emitter::X6, Arm64Emitter::X6, 16);
         emitter_.EmitMovzRegImm16(Arm64Emitter::X17, 0xFFFC, 48);
         emitter_.EmitOrrRegReg(Arm64Emitter::X6, Arm64Emitter::X6, Arm64Emitter::X17);
+        emitter_.EmitStrRegRegImm(Arm64Emitter::X6, Arm64Emitter::SP, off);
+      } else if (arg.type == IR_STRING_SLOT) {
         emitter_.EmitStrRegRegImm(Arm64Emitter::X6, Arm64Emitter::SP, off);
       } else if (arg.type == IR_PTR) {
         emitter_.EmitMovzRegImm16(Arm64Emitter::X17, 0xFFF1, 48);

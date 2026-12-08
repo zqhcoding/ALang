@@ -20,6 +20,7 @@ enum IrType {
   IR_FLOAT,
   IR_PTR,
   IR_BOOL,
+  IR_STRING_SLOT,  // Full Slot bits, including the owned or interned string tag.
 };
 
 enum IrOpcode {

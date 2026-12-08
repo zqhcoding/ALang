@@ -118,6 +118,8 @@ const char *IrNode::TypeName() const {
       return "float";
     case IR_PTR:
       return "ptr";
+    case IR_STRING_SLOT:
+      return "string_slot";
     case IR_BOOL:
       return "bool";
     default:

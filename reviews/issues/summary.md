@@ -1158,3 +1158,4 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
 | 439 | 低 | open：isinstance 第二参接受字符串类型名（`isinstance(1, "int")` 返回 true），偏离内置表 (any, TypeDesc) 签名；宽松形态掩盖类型名笔误，与 getattr 族严格性不一致；P6 覆盖矩阵盘点发现，契约方向=非 TypeDesc 一律 TypeError 或单独文档化按名形态二选一 |
 
 | 440 | 中 | **resolved（2026-12-07 ABI 验证轮 ASan 构建发现：PopFrame 失败导入分支先 GcUnref 后读 className，帧持末引用时 rc 归零即释放，读落已释放 slab；修复=快照 className 后再入集，ASan 守卫完整通过 + module,codec 聚焦回归全绿；pre-existing 于 ad564010e，release 视角潜伏）** | VM 失败导入路径释放后读（use-after-poison），ASan 必现中止、release 潜伏 |
+| 441 | 高 | tofix | JIT 把局部字符串实参标记为对象，导致热循环中的递归查找返回 void。开发方已在 macOS arm64 验证，待审计方验收。 |

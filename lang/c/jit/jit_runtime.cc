@@ -175,7 +175,8 @@ double JitLoadSubscriptFloat(int64_t entityPtr, int64_t index, int64_t *status) 
 uint64_t LangJitSubscriptString(int64_t gsPtr, int64_t index) {
   using lang::vm::GcString;
   using lang::vm::VM;
-  GcString *gs = reinterpret_cast<GcString *>(gsPtr);
+  // Local loads carry the string tag. Nested subscripts supply a bare interned pointer.
+  GcString *gs = reinterpret_cast<GcString *>(static_cast<uint64_t>(gsPtr) & lang::vm::Slot::kPtrMask);
   if (gs == nullptr || gs->data.empty()) {
     return 0;
   }

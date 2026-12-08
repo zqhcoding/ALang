@@ -1082,6 +1082,8 @@ void TraceCompiler::CompileLoadLocal(const IrNode &node, IrRef result) {
     emitter_.EmitMovRegImm64(X86Emitter::R11, lang::vm::Slot::kPtrMask);
     emitter_.EmitAndRegReg(dst, X86Emitter::R11);
     emitter_.EmitPopReg(X86Emitter::R11);
+  } else if (node.resultType == IR_STRING_SLOT) {
+    emitter_.EmitMovRegMem(AllocGpReg(result), X86Emitter::RBX, dataOff);
   } else if (node.resultType == IR_BOOL) {
     X86Emitter::Reg dst = AllocGpReg(result);
     emitter_.EmitMovRegMem(dst, X86Emitter::RBX, dataOff);
@@ -1131,7 +1133,7 @@ void TraceCompiler::CompileStoreLocal(const IrNode &node) {
     emitter_.EmitShrRegImm8(X86Emitter::R11, 16);
     emitter_.EmitOrRegReg(X86Emitter::R11, X86Emitter::R15);
     emitter_.EmitMovMemReg(X86Emitter::RBX, dataOff, X86Emitter::R11);
-  } else if (node.operandA.type == IR_PTR) {
+  } else if (node.operandA.type == IR_PTR || node.operandA.type == IR_STRING_SLOT) {
     X86Emitter::Reg src = GetGpReg(node.operandA);
     // Borrowed intern-char provenance (this trace's own string subscript):
     // the pointer is a permanent intern-pool member - build the
@@ -1163,8 +1165,10 @@ void TraceCompiler::CompileStoreLocal(const IrNode &node) {
     emitter_.EmitPushReg(X86Emitter::R11);
     // Tag the raw pointer (kTagObject | ptr) - R10/R11 are scratch.
     emitter_.EmitMovRegReg(X86Emitter::R11, src);
-    emitter_.EmitMovRegImm64(X86Emitter::R10, lang::vm::Slot::kTagObject);
-    emitter_.EmitOrRegReg(X86Emitter::R11, X86Emitter::R10);
+    if (node.operandA.type == IR_PTR) {
+      emitter_.EmitMovRegImm64(X86Emitter::R10, lang::vm::Slot::kTagObject);
+      emitter_.EmitOrRegReg(X86Emitter::R11, X86Emitter::R10);
+    }
 #ifdef _WIN32
     // 9 pushes (72 B leaves rsp 8 mod 16) + shadow space (32 B) + 8 keeps the call
     // site 16-byte aligned; Win64 args: RCX = dst, RDX = raw.
@@ -1771,9 +1775,8 @@ void TraceCompiler::CompileCallMethodRuntime(const IrNode &node, IrRef result) {
       } else if (arg.type == IR_PTR) {
         emitter_.EmitMovRegImm64(X86Emitter::R10, lang::vm::Slot::kTagObject);
         emitter_.EmitOrRegReg(X86Emitter::R11, X86Emitter::R10);
-      } else {  // IR_BOOL: kTagMisc | (3 + (val != 0)) << 44. The (3<<44) base
-                // must be ADDED, not ORed: bit 44 is already set in 3<<44, so
-                // `orr` would keep it at 3<<44 (false) for a true value.
+      } else if (arg.type == IR_BOOL) {
+        // Add to the false encoding because its base already has bit 44 set.
         emitter_.EmitShlRegImm8(X86Emitter::R11, 44);
         emitter_.EmitMovRegImm64(X86Emitter::R10, 3ULL << 44);
         emitter_.EmitAddRegReg(X86Emitter::R11, X86Emitter::R10);
@@ -2135,9 +2138,8 @@ void TraceCompiler::CompileNewObject(const IrNode &node, IrRef result) {
       } else if (arg.type == IR_PTR) {
         emitter_.EmitMovRegImm64(X86Emitter::R10, lang::vm::Slot::kTagObject);
         emitter_.EmitOrRegReg(X86Emitter::R11, X86Emitter::R10);
-      } else {  // IR_BOOL: (3<<44) base must be ADDED, not ORed - bit 44 is
-                // already set in the base, so `or` would keep a true value at
-                // the false encoding.
+      } else if (arg.type == IR_BOOL) {
+        // Add to the false encoding because its base already has bit 44 set.
         emitter_.EmitShlRegImm8(X86Emitter::R11, 44);
         emitter_.EmitMovRegImm64(X86Emitter::R10, 3ULL << 44);
         emitter_.EmitAddRegReg(X86Emitter::R11, X86Emitter::R10);

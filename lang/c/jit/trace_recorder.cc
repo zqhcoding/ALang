@@ -342,10 +342,7 @@ IrRef TraceRecorder::GetOrCreateLocalRef(uint32_t varIndex, JitSlotType expected
   } else if (expectedType == JitSlotBool) {
     irType = IR_BOOL;
   } else if (expectedType == JitSlotString) {
-    // String locals load as IR_PTR (raw GcString*); consumers decide
-    // soundness - the string-subscript trace uses it as the ASCII fast-path
-    // base, and string equality guards verify intern provenance separately.
-    irType = IR_PTR;
+    irType = IR_STRING_SLOT;
   } else {
     irType = IR_VOID;
   }
@@ -2367,7 +2364,7 @@ bool TraceRecorder::RecordInstructionImpl(const InstCall &inst, ssize_t offset) 
         if (!recording_) {
           return false;
         }
-        if (entityRef.type != IR_PTR || idxRef.type != IR_INT) {
+        if ((entityRef.type != IR_STRING_SLOT && entityRef.type != IR_PTR) || idxRef.type != IR_INT) {
           Abort("load_subscript.3");
           return false;
         }
@@ -2960,7 +2957,8 @@ bool TraceRecorder::RecordInstructionImpl(const InstCall &inst, ssize_t offset) 
           Abort("new_object.2");
           return false;
         }
-        if (ref.type != IR_INT && ref.type != IR_FLOAT && ref.type != IR_PTR && ref.type != IR_BOOL) {
+        if (ref.type != IR_INT && ref.type != IR_FLOAT && ref.type != IR_PTR && ref.type != IR_BOOL &&
+            ref.type != IR_STRING_SLOT) {
           Abort("new_object.3");
           return false;
         }
