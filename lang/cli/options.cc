@@ -28,12 +28,6 @@ static const char *program_version = "\xce\x9b-Lang " LANG_VERSION;
 // Options whose value is REQUIRED inline or as the next argv token.
 static bool ShortOptionTakesArg(char c) { return c == 'o'; }
 
-// Toggle options documented as "--name[=disable]": the bare form means
-// "enabled" and must never swallow the following token (the script path),
-// while the attached forms -b=disable / --bytecode-cache=disable bind the
-// value. The same shape applies to --run and --jit.
-static bool ShortOptionIsToggle(char c) { return c == 'r' || c == 'b' || c == 'j'; }
-
 static bool LongOptionTakesArg(const char *name) {
   return strcmp(name, "output") == 0 || strcmp(name, "code") == 0 || strcmp(name, "bundle-output") == 0 ||
          strcmp(name, "pack-lib") == 0 || strcmp(name, "app-tag") == 0 || strcmp(name, "app-version") == 0 ||
@@ -441,6 +435,14 @@ static void ApplyEnvironmentOptions(struct arguments *arguments) {
 }
 
 #if defined(_WIN32) || defined(__APPLE__)
+
+// Toggle options documented as "--name[=disable]": the bare form means
+// "enabled" and must never swallow the following token (the script path),
+// while the attached forms -b=disable / --bytecode-cache=disable bind the
+// value. The same shape applies to --run and --jit. Only the hand parser
+// (Windows and Apple) needs this - the argp path encodes the optional value
+// in the option table.
+static bool ShortOptionIsToggle(char c) { return c == 'r' || c == 'b' || c == 'j'; }
 
 static void PrintUsage() {
   std::cerr << "Usage: al [OPTIONS] [*.al or 'code string'] [-- script-options...]" << std::endl;
