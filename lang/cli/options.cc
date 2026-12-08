@@ -124,6 +124,21 @@ static int FindArgBoundary(int argc, char **argv) {
     }
 
     if (argv[i][0] == '-' && argv[i][1] != '-' && argv[i][1] != '\0') {
+      // Toggle short clusters with an attached value (-b=disable) have no
+      // argp spelling: the optional-arg declaration only binds attached
+      // cluster text for some argp builds, and the cluster's '=' would
+      // otherwise parse as an unknown short option. Normalize to the long
+      // '=' form so both parsers agree. argv strings are writable for the
+      // process lifetime; the copy is deliberately never freed (same
+      // discipline as the capability-flag normalization below).
+      const char firstChar = argv[i][1];
+      const char *eqPos = strchr(argv[i], '=');
+      if (eqPos != nullptr && (firstChar == 'r' || firstChar == 'b' || firstChar == 'j')) {
+        const char *longName = firstChar == 'r' ? "run" : (firstChar == 'b' ? "bytecode-cache" : "jit");
+        std::string eqForm = std::string("--") + longName + eqPos;
+        argv[i] = strdup(eqForm.c_str());
+        continue;
+      }
       bool hasInlineArg = (argv[i][2] != '\0');
       if (!hasInlineArg) {
         bool anyTakesArg = false;
@@ -708,13 +723,14 @@ static struct argp_option options[] = {
   {"parse", 'p', 0, 0, "Print parser AST"},
   {"compile", 'c', 0, 0, "Print compiler bytecode"},
   {"timing", 't', 0, 0, "Print phase timing (lexer, parser, compiler, VM)"},
-  {"run", 'r', nullptr, OPTION_ARG_OPTIONAL, "Interpret code (default: enabled). Use --run=disable to disable"},
+  {"run", 'r', "ENABLED", OPTION_ARG_OPTIONAL, "Interpret code (default: enabled). Use --run=disable to disable"},
   {"interpret", 0, 0, OPTION_ALIAS},
   {"output", 'o', "<FILE>", 0, "Output bytecode to FILE [to-be-supported]"},
   {"code", 2, "<CODE>", 0, "Execute code string. Auto-detected if arg is not .al file"},
-  {"bytecode-cache", 'b', nullptr, OPTION_ARG_OPTIONAL,
+  {"bytecode-cache", 'b', "ENABLED", OPTION_ARG_OPTIONAL,
    "Enable module bytecode cache (default: enabled). Use --bytecode-cache=disable to disable"},
-  {"jit", 'j', nullptr, OPTION_ARG_OPTIONAL, "Enable JIT compilation (default: enabled). Use --jit=disable to disable"},
+  {"jit", 'j', "ENABLED", OPTION_ARG_OPTIONAL,
+   "Enable JIT compilation (default: enabled). Use --jit=disable to disable"},
   {"jit-dump", 4, 0, 0, "Dump JIT compiled machine code to stderr (hex bytes) for debugging"},
   {"from-cache", 'f', 0, 0, "Run from .alc bytecode cache without source files"},
   {"bundle", 'B', 0, 0, "Create .alb bundle directory from compiled program"},

@@ -63,15 +63,28 @@ if !p2.poll() {
         failures += "read after child exit must return the empty string; got len " + str(r2.len) + "; "
     }
     raised = false
+    writeOk = -1
     try {
-        p2.write("ping")
+        writeOk = p2.write("ping")
     } catch e : OSError {
+        # macOS/BSD masters reject a write once the slave is gone (EIO);
+        # Linux buffers the master-side input and reports success. Both are
+        # the platform's own hangup semantics - pin each one.
         raised = str(e).contains("errno 5")
+        if !raised {
+            failures += "write after child exit threw the wrong errno; "
+        }
     } catch e {
         failures += "write after child exit threw the wrong type; "
     }
-    if !raised {
-        failures += "write after child exit must raise the EIO OSError; "
+    if sys.platform == "darwin" {
+        if !raised {
+            failures += "write after child exit must raise the EIO OSError; "
+        }
+    } else {
+        if raised || writeOk != 4 {
+            failures += "the Linux master must accept the buffered write, got ok=" + str(writeOk) + "; "
+        }
     }
 } else {
     failures += "the child did not exit within the drain window; "
