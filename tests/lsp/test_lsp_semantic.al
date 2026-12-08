@@ -31,7 +31,7 @@ src = "function add(a, b): int {\n" +
       "function noop(): void {\n" +
       "    pass\n" +
       "}\n"
-uri = "file:///tmp/als_lsp_semantic_fixture.al"
+uri = lsp_client.fileUri(lsp_client.tmpBase + "/als_lsp_semantic_fixture.al")
 c.notify("textDocument/didOpen", {"textDocument": {"uri": uri, "languageId": "al", "version": 1, "text": src}})
 c.waitNotification("textDocument/publishDiagnostics", 5000)
 

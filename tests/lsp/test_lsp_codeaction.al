@@ -22,7 +22,7 @@ src = "total = 42\n" +
       "function f(p) {\n" +
       "    local = 12\n" +
       "}\n"
-uri = "file:///tmp/als_lsp_codeaction_fixture.al"
+uri = lsp_client.fileUri(lsp_client.tmpBase + "/als_lsp_codeaction_fixture.al")
 c.notify("textDocument/didOpen", {"textDocument": {"uri": uri, "languageId": "al", "version": 1, "text": src}})
 c.waitNotification("textDocument/publishDiagnostics", 5000)
 

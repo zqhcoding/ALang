@@ -11,7 +11,7 @@ import time
 alsPath = lsp_client.findAls()
 assert(alsPath != "", "als binary not found")
 
-badPath = "/tmp/als_check_bad.al"
+badPath = lsp_client.tmpBase + "/als_check_bad.al"
 fs.writeFile(badPath, "a = 1\nx = )\nb = 2\ny = }\nc = 3\n")
 p = os.spawn([alsPath, "--check", badPath])
 out = ""
@@ -32,7 +32,7 @@ assert(diags[0].get("line") >= 1, "line is 1-based")
 assert(diags[0].get("col") >= 1, "col is 1-based")
 assert(diags[0].get("message").len > 0, "message text present")
 
-okPath = "/tmp/als_check_ok.al"
+okPath = lsp_client.tmpBase + "/als_check_ok.al"
 fs.writeFile(okPath, "x = 1\n<: x\n")
 p2 = os.spawn([alsPath, "--check", okPath])
 out2 = ""
@@ -49,7 +49,7 @@ assert(code2 == 0, "--check exits 0 on clean files, got " + str(code2))
 assert(json.loads(out2).len == 0, "clean file yields no diagnostics")
 
 # The semantic pass surfaces compiler-level diagnostics on clean parses.
-semPath = "/tmp/als_check_semantic.al"
+semPath = lsp_client.tmpBase + "/als_check_semantic.al"
 fs.writeFile(semPath, "x : int = 5\nx = \"str\"\n")
 p3 = os.spawn([alsPath, "--check", semPath, "--semantic"])
 out3 = ""

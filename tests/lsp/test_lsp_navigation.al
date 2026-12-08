@@ -8,17 +8,17 @@ import os
 c = lsp_client.LspClient()
 c.init()
 
-root = "/tmp/als_nav_" + str(os.pid())
+root = lsp_client.tmpBase + "/als_nav_" + str(os.pid())
 fs.mkDir(root, true, false)
-libUri = "file://" + root + "/lib.al"
-appUri = "file://" + root + "/app.al"
+libUri = lsp_client.fileUri(root) + "/lib.al"
+appUri = lsp_client.fileUri(root) + "/app.al"
 libText = "function helper(a, b) {\n    return a + b\n}\n"
 appText = "function run() {\n    return helper(1, 2)\n}\n"
 fs.writeFile(root + "/lib.al", libText)
 fs.writeFile(root + "/app.al", appText)
 
 id = c.req("initialize", {"capabilities": {"general": {"positionEncodings": ["utf-8", "utf-16"]}},
-    "rootUri": "file://" + root})
+    "rootUri": lsp_client.fileUri(root)})
 c.waitResponse(id, 5000)
 c.notify("initialized", {})
 

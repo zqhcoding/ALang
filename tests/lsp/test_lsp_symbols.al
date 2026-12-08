@@ -8,7 +8,7 @@ import os
 
 # The workspace fixture: two files under one root so the workspace index
 # walk covers them; only the first is didOpen'd by the client.
-WS = "/tmp/als_lsp_ws_" + str(os.pid())
+WS = lsp_client.tmpBase + "/als_lsp_ws_" + str(os.pid())
 try {
     fs.removeTree(WS)
 } catch e {
@@ -34,12 +34,12 @@ fs.writeFile(WS + "/extra.al", EXTRA_TEXT)
 
 c = lsp_client.LspClient()
 c.init()
-id = c.req("initialize", {"capabilities": {}, "rootUri": "file://" + WS})
+id = c.req("initialize", {"capabilities": {}, "rootUri": lsp_client.fileUri(WS)})
 c.waitResponse(id, 5000)
 c.notify("initialized", {})
 
 src = FIXTURE_TEXT
-uri = "file://" + WS + "/fixture.al"
+uri = lsp_client.fileUri(WS) + "/fixture.al"
 c.notify("textDocument/didOpen", {"textDocument": {"uri": uri, "languageId": "al", "version": 1, "text": src}})
 c.waitNotification("textDocument/publishDiagnostics", 5000)
 
@@ -120,7 +120,7 @@ id5 = c.req("workspace/symbol", {"query": "ExtraOnlyHelper"})
 resp5 = c.waitResponse(id5, 5000)
 fileHits = resp5.get("result")
 assert(fileHits.len == 1, "workspace index finds the unopened file symbol")
-extraUri = "file://" + WS + "/extra.al"
+extraUri = lsp_client.fileUri(WS) + "/extra.al"
 assert(fileHits[0].get("location").get("uri") == extraUri,
     "the unopened file symbol anchors to its file")
 start = fileHits[0].get("location").get("range").get("start")

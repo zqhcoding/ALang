@@ -23,7 +23,7 @@ FIXTURE_TEXT = "x = 3\n" +
     "    local = p\n" +
     "    pair, rest = [1, \"x\"]\n" +
     "}\n"
-WS = "/tmp/als_inlay_ws_" + str(os.pid())
+WS = lsp_client.tmpBase + "/als_inlay_ws_" + str(os.pid())
 try {
     fs.removeTree(WS)
 } catch e {
@@ -33,11 +33,11 @@ fs.writeFile(WS + "/fixture.al", FIXTURE_TEXT)
 
 c = lsp_client.LspClient()
 c.init()
-id = c.req("initialize", {"capabilities": {}, "rootUri": "file://" + WS})
+id = c.req("initialize", {"capabilities": {}, "rootUri": lsp_client.fileUri(WS)})
 c.waitResponse(id, 5000)
 c.notify("initialized", {})
 
-uri = "file://" + WS + "/fixture.al"
+uri = lsp_client.fileUri(WS) + "/fixture.al"
 c.notify("textDocument/didOpen", {"textDocument": {"uri": uri, "languageId": "al", "version": 1, "text": FIXTURE_TEXT}})
 c.waitNotification("textDocument/publishDiagnostics", 5000)
 

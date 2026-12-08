@@ -13,7 +13,7 @@ c.notify("initialized", {})
 
 # Broken source: two independent statement errors on different lines.
 src = "a = 1\nx = )\nb = 2\ny = }\nc = 3\n"
-uri = "file:///tmp/als_lsp_diag_fixture.al"
+uri = lsp_client.fileUri(lsp_client.tmpBase + "/als_lsp_diag_fixture.al")
 c.notify("textDocument/didOpen", {"textDocument": {"uri": uri, "languageId": "al", "version": 1, "text": src}})
 note = c.waitNotification("textDocument/publishDiagnostics", 5000)
 params = note.get("params")

@@ -16,7 +16,7 @@ sync = resp.get("result").get("capabilities").get("textDocumentSync")
 assert(sync.get("change") == 2, "incremental sync advertised, got " + str(sync))
 c.notify("initialized", {})
 
-uri = "file:///tmp/als_lsp_incr_fixture.al"
+uri = lsp_client.fileUri(lsp_client.tmpBase + "/als_lsp_incr_fixture.al")
 c.notify("textDocument/didOpen", {"textDocument": {"uri": uri, "languageId": "al", "version": 1,
     "text": "x = 1\ny = \"s\"\nfunction alpha() {\n    return x\n}\n"}})
 c.waitNotification("textDocument/publishDiagnostics", 5000)

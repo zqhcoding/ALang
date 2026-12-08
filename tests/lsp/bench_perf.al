@@ -43,7 +43,7 @@ function MakeDoc(n) {
 for spec : [[1000, 50], [10000, 200]] {
     n = spec[0]
     gate = spec[1]
-    path = "/tmp/als_perf_" + str(n) + ".al"
+    path = lsp_client.tmpBase + "/als_perf_" + str(n) + ".al")
     fs.writeFile(path, MakeDoc(n))
     # one warmup (bytecode caches, page cache), then the best of three
     os.spawn([alsPath, "--check", path, "--semantic"]).wait()
@@ -62,14 +62,14 @@ for spec : [[1000, 50], [10000, 200]] {
 
 # ---- stdlib index: the stub manifest build ----
 t0 = time.monotonicMs()
-p = os.spawn([alsPath, "--gen-stubs", "--out", "/tmp/als_perf_stubs"])
+p = os.spawn([alsPath, "--gen-stubs", "--out", lsp_client.tmpBase + "/als_perf_stubs"])
 p.wait()
 indexMs = time.monotonicMs() - t0
 print("gen-stubs: " + str(indexMs) + "ms")
 assert(indexMs < 1000, "stdlib index gate: " + str(indexMs) + "ms >= 1000ms")
 
 # ---- resident memory while holding the 10k-line document ----
-uri = "file:///tmp/als_perf_doc.al"
+uri = lsp_client.fileUri(lsp_client.tmpBase + "/als_perf_doc.al")
 c = lsp_client.LspClient()
 c.init()
 id = c.req("initialize", {"capabilities": {}})

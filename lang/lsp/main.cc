@@ -32,6 +32,7 @@
 #include "lsp/server.h"
 
 #ifdef _WIN32
+#include <fcntl.h>
 #include <io.h>
 #define ALS_ISATTY(fd) _isatty(fd)
 #else
@@ -61,6 +62,16 @@ int main(int argc, char **argv) {
   std::string version = "dev";
 #ifdef LANG_VERSION
   version = LANG_VERSION;
+#endif
+
+#ifdef _WIN32
+  // LSP framing is byte-exact: both stdio streams must be binary. Windows
+  // opens inherited stdio in text mode, and the CRT then rewrites every
+  // \n the server emits into \r\n - the intended "\r\n\r\n" frame separator
+  // reaches the client as "\r\r\n\r\r\n" and no LSP client can parse it
+  // (text-mode input would collapse the client's requests the same way).
+  _setmode(_fileno(stdout), _O_BINARY);
+  _setmode(_fileno(stdin), _O_BINARY);
 #endif
 
   if (argc >= 2) {

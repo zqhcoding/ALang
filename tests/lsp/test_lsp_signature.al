@@ -14,7 +14,7 @@ import time
 alsPath = lsp_client.findAls()
 assert(alsPath != "", "als binary not found")
 
-stubDir = "/tmp/als_sig_stubs_" + str(os.pid())
+stubDir = lsp_client.tmpBase + "/als_sig_stubs_" + str(os.pid())
 if fs.exists(stubDir) {
     fs.removeTree(stubDir)
 }
@@ -53,7 +53,7 @@ FIXTURE_TEXT = "# Adds two numbers.\n" +
     "u = s.upper()\n" +
     "j = json.parse(\"{}\")\n" +
     "mystery(1, 2)\n"
-WS = "/tmp/als_sig_ws_" + str(os.pid())
+WS = lsp_client.tmpBase + "/als_sig_ws_" + str(os.pid())
 try {
     fs.removeTree(WS)
 } catch e {
@@ -63,12 +63,12 @@ fs.writeFile(WS + "/fixture.al", FIXTURE_TEXT)
 
 c = lsp_client.LspClient()
 c.init()
-id = c.req("initialize", {"capabilities": {}, "rootUri": "file://" + WS})
+id = c.req("initialize", {"capabilities": {}, "rootUri": lsp_client.fileUri(WS)})
 c.waitResponse(id, 5000)
 c.notify("initialized", {})
 
 src = FIXTURE_TEXT
-uri = "file://" + WS + "/fixture.al"
+uri = lsp_client.fileUri(WS) + "/fixture.al"
 c.notify("textDocument/didOpen", {"textDocument": {"uri": uri, "languageId": "al", "version": 1, "text": src}})
 c.waitNotification("textDocument/publishDiagnostics", 5000)
 

@@ -14,7 +14,7 @@ import time
 alsPath = lsp_client.findAls()
 assert(alsPath != "", "als binary not found")
 
-WS = "/tmp/als_watch_ws_" + str(os.pid())
+WS = lsp_client.tmpBase + "/als_watch_ws_" + str(os.pid())
 try {
     fs.removeTree(WS)
 } catch e {
@@ -24,7 +24,7 @@ fs.writeFile(WS + "/base.al", "function baseFinder() {\n    return 1\n}\n")
 
 c = lsp_client.LspClient()
 c.init()
-id = c.req("initialize", {"capabilities": {}, "rootUri": "file://" + WS})
+id = c.req("initialize", {"capabilities": {}, "rootUri": lsp_client.fileUri(WS)})
 c.waitResponse(id, 5000)
 c.notify("initialized", {})
 

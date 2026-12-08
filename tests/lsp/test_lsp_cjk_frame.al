@@ -10,7 +10,7 @@ id = c.req("initialize", {"capabilities": {}})
 c.waitResponse(id, 5000)
 c.notify("initialized", {})
 
-uri = "file:///tmp/als_lsp_cjk.al"
+uri = lsp_client.fileUri(lsp_client.tmpBase + "/als_lsp_cjk.al")
 text = "s = \"中文中文\"\nt = 1\n"
 c.notify("textDocument/didOpen",
          {"textDocument": {"uri": uri, "languageId": "al", "version": 1, "text": text}})

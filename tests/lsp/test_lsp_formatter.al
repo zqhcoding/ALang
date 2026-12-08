@@ -21,7 +21,7 @@ src = "function add(a,b) {\n" +
       "\n" +
       "return a+b # trailing note\n" +
       "}\n"
-uri = "file:///tmp/als_lsp_format_fixture.al"
+uri = lsp_client.fileUri(lsp_client.tmpBase + "/als_lsp_format_fixture.al")
 c.notify("textDocument/didOpen", {"textDocument": {"uri": uri, "languageId": "al", "version": 1, "text": src}})
 c.waitNotification("textDocument/publishDiagnostics", 5000)
 

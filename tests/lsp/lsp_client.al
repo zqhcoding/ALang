@@ -9,7 +9,23 @@
 import fs
 import json
 import os
+import sys
 import time
+
+# Scratch root for lsp fixtures and workspaces, and its file-URI form.
+# Windows needs the drive form "file:///C:/..." while POSIX uses
+# "file:///tmp/..."; both fall out of fileUri() with forward-slash paths.
+tmpBase = "/tmp"
+if sys.platform == "windows" {
+    tmpBase = os.getEnv("TEMP", ".").replace("\\", "/")
+}
+
+function fileUri(p) {
+    if sys.platform == "windows" {
+        return "file:///" + p.replace("\\", "/")
+    }
+    return "file://" + p
+}
 
 # Locate the als binary relative to the working directory (the suite may
 # run from the repo root, tests/, or tests/lsp/). The exe suffix is part of

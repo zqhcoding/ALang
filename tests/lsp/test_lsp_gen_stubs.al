@@ -12,7 +12,7 @@ import time
 alsPath = lsp_client.findAls()
 assert(alsPath != "", "als binary not found")
 
-outDir = "/tmp/als_gen_stubs_out"
+outDir = lsp_client.tmpBase + "/als_gen_stubs_out"
 if fs.exists(outDir) {
     fs.removeTree(outDir)
 }

@@ -9,15 +9,15 @@ import json
 c = lsp_client.LspClient()
 c.init()
 
-root = "/tmp/als_rename_" + str(os.pid())
+root = lsp_client.tmpBase + "/als_rename_" + str(os.pid())
 fs.mkDir(root, true, false)
-libUri = "file://" + root + "/lib.al"
-appUri = "file://" + root + "/app.al"
+libUri = lsp_client.fileUri(root) + "/lib.al"
+appUri = lsp_client.fileUri(root) + "/app.al"
 fs.writeFile(root + "/lib.al", "function helper(a, b) {\n    return a + b\n}\n")
 fs.writeFile(root + "/app.al", "function run() {\n    return helper(1, 2)\n}\n")
 
 id = c.req("initialize", {"capabilities": {"general": {"positionEncodings": ["utf-8", "utf-16"]}},
-    "rootUri": "file://" + root})
+    "rootUri": lsp_client.fileUri(root)})
 c.waitResponse(id, 5000)
 c.notify("initialized", {})
 c.notify("textDocument/didOpen", {"textDocument": {"uri": appUri, "languageId": "al", "version": 1, "text": "function run() {\n    return helper(1, 2)\n}\n"}})
