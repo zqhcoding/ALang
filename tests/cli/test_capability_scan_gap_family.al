@@ -11,6 +11,7 @@
 import os
 import fs
 import sys
+import sys
 
 if sys.platform == "windows" {
     ALBIN = os.getEnv("AL_BIN", "output\\bin\\al.exe")
@@ -18,7 +19,12 @@ if sys.platform == "windows" {
     ALBIN = os.getEnv("AL_BIN", "output/bin/al")
 }
 
+# Platform scratch root: mkDir creates one level, so the base itself must
+# exist - /tmp only does on POSIX.
 SCRATCH = "/tmp/alang_capscan_gap_guard"
+if sys.platform == "windows" {
+    SCRATCH = os.getEnv("TEMP", ".").replace("\\", "/") + "/alang_capscan_gap_guard"
+}
 if fs.exists(SCRATCH) {
     fs.removeTree(SCRATCH)
 }

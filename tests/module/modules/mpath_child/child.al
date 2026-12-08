@@ -13,12 +13,17 @@ dirB = sys.argv[2]
 # SPEC combination order: the entry script directory first, then the
 # AL_MODULE_PATH entries in order (empty entries skipped), then the
 # interpreter-relative lib directory and the system module directory.
-here = path.resolve(path.dirName(sys.argv[0]))
+# Separator-normalized compares: sys.path entries carry the native
+# separator form, path.resolve may spell the same directory differently.
+here = path.resolve(path.dirName(sys.argv[0])).replace("\\", "/")
 plist = sys.path
+norm = func(p) {
+    return p.replace("\\", "/")
+}
 assert(plist.len >= 3, "sys.path must carry entry dir + injected entries, got " + str(plist.len))
-assert(plist[0] == here, "sys.path[0] must be the entry script directory, got " + str(plist[0]))
-assert(plist[1] == dirA, "sys.path[1] must be the first injected entry, got " + str(plist[1]))
-assert(plist[2] == dirB, "sys.path[2] must be the second injected entry, got " + str(plist[2]))
+assert(norm(plist[0]) == here, "sys.path[0] must be the entry script directory, got " + str(plist[0]))
+assert(norm(plist[1]) == dirA.replace("\\", "/"), "sys.path[1] must be the first injected entry, got " + str(plist[1]))
+assert(norm(plist[2]) == dirB.replace("\\", "/"), "sys.path[2] must be the second injected entry, got " + str(plist[2]))
 
 # Imports resolve through both entries: modA lives only in dirA, modB
 # only in dirB; the same-name shadow exists in both and the first

@@ -3,6 +3,7 @@
 # Code-string runs have no entry directory, so the module caches used to
 # land in "." and drift with wherever the command happened to run.
 import os
+import sys
 import fs
 
 if os.getEnv("AL_TEST_ON_WINDOWS", "") != "" {
@@ -10,6 +11,9 @@ if os.getEnv("AL_TEST_ON_WINDOWS", "") != "" {
 }
 
 SCRATCH = "/tmp/alang_cli_code_nocache_guard"
+if sys.platform == "windows" {
+    SCRATCH = os.getEnv("TEMP", ".").replace("\\", "/") + "/alang_cli_code_nocache_guard"
+}
 CHILD = SCRATCH + "/codecache_child.al"
 
 if fs.exists(SCRATCH) {

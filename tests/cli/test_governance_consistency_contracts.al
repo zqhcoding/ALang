@@ -31,7 +31,7 @@ fs.writeFile(SCRATCH + "/exit_sys.al",
 fs.writeFile(SCRATCH + "/exit_plain.al",
     "try {\n    exit(3)\n} catch e {\n    <: \"CAUGHT\"\n}\n<: \"REACHED\"\n")
 fs.writeFile(SCRATCH + "/solo.al",
-    "import signal\nimport capability\nimport fs\ntry {\n    eval(\"1 + 1\")\n    <: \"EVAL-RAN\"\n} catch e {\n    <: \"EVAL-DENIED:\" + e.message\n}\nsignal.enableSignals([\"SIGTERM\"])\n<: \"SIGNAL-OK\"\nfs.writeFile(\"" + SCRATCH + "/solo_out.txt\", \"written\")\n<: \"FS-OK\"\n")
+    "import signal\nimport capability\nimport fs\ntry {\n    eval(\"1 + 1\")\n    <: \"EVAL-RAN\"\n} catch e {\n    <: \"EVAL-DENIED:\" + e.message\n}\nsignal.enableSignals([\"SIGTERM\"])\n<: \"SIGNAL-OK\"\n# Forward slashes in the embedded literal: a backslash Windows path would\n# parse as escape sequences inside the child's string literal.\nfs.writeFile(\"" + SCRATCH.replace("\\", "/") + "/solo_out.txt\", \"written\")\n<: \"FS-OK\"\n")
 fs.writeFile(SCRATCH + "/native_query.al",
     "import capability\nimport fs\n<: \"q-fs:\" + str(capability.query(\"native.load\", \"fs\"))\n<: \"q-json:\" + str(capability.query(\"native.load\", \"json\"))\n")
 fs.writeFile(SCRATCH + "/native_deny.al",

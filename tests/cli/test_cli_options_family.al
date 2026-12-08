@@ -20,6 +20,9 @@ if sys.platform == "windows" {
 }
 
 SCRATCH = "/tmp/alang_cli_options_family"
+if sys.platform == "windows" {
+    SCRATCH = os.getEnv("TEMP", ".").replace("\\", "/") + "/alang_cli_options_family"
+}
 if fs.exists(SCRATCH) {
     fs.removeTree(SCRATCH)
 }
