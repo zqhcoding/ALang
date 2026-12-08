@@ -15,6 +15,7 @@
 #include "http_hv.h"
 
 #include <cassert>
+#include <chrono>
 #include <cstdio>
 #include <thread>
 #include <vector>

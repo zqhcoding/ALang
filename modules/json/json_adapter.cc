@@ -8,6 +8,7 @@
 #include <cstring>
 #include <cstdlib>
 #include <cstdio>
+#include <exception>
 #include <string>
 #include <vector>
 #include <algorithm>

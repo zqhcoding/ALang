@@ -399,7 +399,7 @@ int SocketTcpAccept(int listenFd) {
   // Accept sockets must not leak into child processes: an inherited
   // connection fd keeps its peer's data readable inside a spawn child that
   // never closes it, and the parent's close then never reaches the wire.
-  SetHandleInformation(clientFd, HANDLE_FLAG_INHERIT, 0);
+  SetHandleInformation((HANDLE)(intptr_t)clientFd, HANDLE_FLAG_INHERIT, 0);
   u_long mode = 1;
   ioctlsocket(clientFd, FIONBIO, &mode);
 #else

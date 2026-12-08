@@ -6,13 +6,15 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #ifndef _WIN32
 #include <pwd.h>
 #include <sys/types.h>
-
-// NUL-terminated literal or buffer to a length-carried string slot.
-static LangSlot MkStr(LangModuleApi *api, const char *s) { return api->MakeString(s, strlen(s)); }
 #endif
+
+// NUL-terminated literal or buffer to a length-carried string slot. Lives
+// outside the platform branch so the Windows branch sees it too.
+static LangSlot MkStr(LangModuleApi *api, const char *s) { return api->MakeString(s, std::strlen(s)); }
 
 namespace fs = std::filesystem;
 

@@ -39,9 +39,11 @@ using lang::common::U8ToWide;
 #include <poll.h>
 #include <pwd.h>
 
-// NUL-terminated literal or buffer to a length-carried string slot.
-static LangSlot MkStr(LangModuleApi *api, const char *s) { return api->MakeString(s, strlen(s)); }
 #endif
+
+// NUL-terminated literal or buffer to a length-carried string slot. Lives
+// outside the platform branch so the Windows branch sees it too.
+static LangSlot MkStr(LangModuleApi *api, const char *s) { return api->MakeString(s, std::strlen(s)); }
 
 // Per-call cleanup passed to CoroBlockWithCleanup. VM shutdown invokes this
 // for HeapFrames abandoned in CORO_WAITING state, freeing the OsAsyncContext

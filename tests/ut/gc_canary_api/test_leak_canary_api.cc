@@ -38,10 +38,27 @@ a = 0
 b = 0
 )";
 
+// Portability helper: MSVC has no POSIX setenv/unsetenv.
+void SetEnvVar(const char *name, const char *value) {
+#ifdef _WIN32
+  (void)_putenv_s(name, value);
+#else
+  setenv(name, value, 1);
+#endif
+}
+
+void UnsetEnvVar(const char *name) {
+#ifdef _WIN32
+  (void)_putenv_s(name, "");
+#else
+  unsetenv(name);
+#endif
+}
+
 int RunScript(const char *source, const std::string &reportPath, bool enableCanary) {
   // The gate must come from the embedder API only.
-  unsetenv("AL_GC_LEAKCANARY");
-  setenv("AL_GC_MODE", "rc", 1);
+  UnsetEnvVar("AL_GC_LEAKCANARY");
+  SetEnvVar("AL_GC_MODE", "rc");
   auto *lexer = new Lexer(source);
   auto *parser = new Parser(lexer);
   parser->ParseCode();

@@ -22,8 +22,6 @@ typedef int socklen_t;
 #include <arpa/inet.h>
 #include <unistd.h>
 
-// NUL-terminated literal or buffer to a length-carried string slot.
-static LangSlot MkStr(LangModuleApi *api, const char *s) { return api->MakeString(s, strlen(s)); }
 #define SOCK_READ(fd, buf, len) read(fd, buf, len)
 // Linux has no SO_NOSIGPIPE; MSG_NOSIGNAL on each send is the per-call
 // equivalent (a write after an RST would otherwise raise SIGPIPE and kill
@@ -37,6 +35,10 @@ static LangSlot MkStr(LangModuleApi *api, const char *s) { return api->MakeStrin
 #define SOCK_RECVFROM(fd, buf, len, fl, addr, alen) recvfrom(fd, buf, len, fl, addr, alen)
 #define SOCK_GETSOCKOPT(fd, level, optname, optval, optlen) getsockopt(fd, level, optname, optval, optlen)
 #endif
+
+// NUL-terminated literal or buffer to a length-carried string slot. Lives
+// outside the platform branch so the Windows branch sees it too.
+static LangSlot MkStr(LangModuleApi *api, const char *s) { return api->MakeString(s, std::strlen(s)); }
 
 static const char kCtxKey[] = "__ctx__";
 static const char kClosedKey[] = "__closed__";
