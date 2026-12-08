@@ -990,8 +990,15 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
                 lhs = Slot::Bytes(GcNew<GcBytes>(std::move(result)));
               } else if (lhs.IsObject() && lhs.GetPtr() != nullptr &&
                          static_cast<Object *>(lhs.GetPtr())->listData != nullptr) {
-                CurrentStack().EmplaceBack(std::move(lhs));
-                CurrentStack().EmplaceBack(std::move(rhs));
+                // List + element/list: fall back to the stack BinaryAdd. The
+                // pushes must copy the local slots: when the augmented form
+                // aliases (a == b, or any second reference to the same slot),
+                // a move resets the source slot to invalid and the second
+                // push feeds BinaryAdd a dead rhs (corrupting the list with
+                // an invalid element) or strands the rhs local in the
+                // moved-from state.
+                CurrentStack().EmplaceBack(lhs);
+                CurrentStack().EmplaceBack(rhs);
                 InstBinaryAdd(0);
                 lhs = std::move(CurrentStack().Back());
                 CurrentStack().PopBack();

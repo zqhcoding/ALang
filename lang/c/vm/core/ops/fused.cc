@@ -1198,9 +1198,14 @@ void __attribute__((always_inline)) VM::InstArithAddLocal(ssize_t offset) {
                     GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   } else if (lhs.Type() == SlotObject && lhs.GetPtr() != nullptr &&
              static_cast<Object *>(lhs.GetPtr())->listData != nullptr) {
-    // List + element/list: fall back to stack-based approach
-    CurrentStack().EmplaceBack(std::move(lhs));
-    CurrentStack().EmplaceBack(std::move(rhs));
+    // List + element/list: fall back to stack-based approach. The pushes must
+    // copy the local slots: when the augmented form aliases (a == b, or any
+    // second reference to the same slot), a move resets the source slot to
+    // invalid and the second push feeds BinaryAdd a dead rhs (corrupting the
+    // list with an invalid element) or strands the rhs local in the
+    // moved-from state.
+    CurrentStack().EmplaceBack(lhs);
+    CurrentStack().EmplaceBack(rhs);
     InstBinaryAdd(0);
     lhs = std::move(CurrentStack().Back());
     CurrentStack().PopBack();
