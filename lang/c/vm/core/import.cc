@@ -68,8 +68,9 @@ void VM::InstImportModule(ssize_t offset) {
   // Imports mutate the registry, the path-dedup map and the shared code pool
   // while workers may execute imports concurrently: serialize the whole
   // instruction. The module body itself runs AFTER this function returns, so
-  // the lock never spans user code.
-  std::lock_guard<std::mutex> importLock(moduleImportMutex_);
+  // the lock never spans user code. Parking an in-flight waiter releases the
+  // lock first (CoroBlock must never run under it), hence the unique_lock.
+  std::unique_lock<std::mutex> importLock(moduleImportMutex_);
 
   // A previous initialization of this module threw: report the failure
   // instead of re-executing the module body (side effects would replay).
@@ -84,6 +85,56 @@ void VM::InstImportModule(ssize_t offset) {
   if (it != moduleRegistry_.end()) {
     moduleCodeIndex = it->second;
     LOG_D << "Module '" << moduleName << "' already loaded at index " << moduleCodeIndex;
+    // In-flight initialization wait: the registry lists the codes at load
+    // time (bootstrap preload included), but the namespace cache is written
+    // only when the body frame retires. Park ONLY while a body is actually
+    // executing (moduleInitPending_); a registry hit with no body in flight
+    // is the post-initializer-import shape, whose plain import runs its own
+    // body below. Parking unconditionally would deadlock the first import of
+    // every statically preloaded module: the pending count is zero, and no
+    // completion would ever wake the parker.
+    if (pairCount == 0) {
+      auto pendingIter = moduleInitPending_.find(moduleCodeIndex);
+      if (moduleCache_.find(moduleCodeIndex) == moduleCache_.end() && pendingIter != moduleInitPending_.end() &&
+          pendingIter->second > 0) {
+        HeapFrame *self = E().currentCoro_;
+        if (self == nullptr) {
+          // No coroutine to park: the embedder/main context cannot yield and
+          // would otherwise push a duplicate body. Fail loudly with the same
+          // contract as a blocking channel send from that context.
+          importLock.unlock();
+          throw RuntimeError("import of module '" + moduleName +
+                               "' would block the main coroutine: its body is still initializing on another coroutine",
+                             GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+        }
+        moduleInitWaiters_[moduleCodeIndex].push_back(self);
+        importLock.unlock();
+        if (CoroTraceEnabled()) {
+          std::fprintf(stderr, "[COROTRACE] mod-import-park mod=%s code=%zu hf=%p id=%llu\n", moduleName.c_str(),
+                       moduleCodeIndex, (void *)self, (unsigned long long)self->logCoroId);
+        }
+        try {
+          CoroBlock(self);
+        } catch (...) {
+          // The park refused (nested native callback): drop the waiter entry
+          // so the completion wake never touches this frame again.
+          std::lock_guard<std::mutex> relock(moduleImportMutex_);
+          auto &queue = moduleInitWaiters_[moduleCodeIndex];
+          queue.erase(std::remove(queue.begin(), queue.end(), self), queue.end());
+          throw;
+        }
+        // Rewind to this import instruction: the slice-end save captures the
+        // frame pc as-is, and the yielding-native-call layer that rewinds for
+        // intrinsics never runs for a plain instruction. Without the rewind
+        // the wake resumes PAST the import and the binding store pops an empty
+        // operand stack.
+        E().frame_->pc -= 1;
+        E().AnchorIP();
+        // Parked: coroYieldRequested_ ends this slice, and the wake
+        // re-dispatches into this import's cache-hit path.
+        return;
+      }
+    }
   } else {
     // Module not yet loaded - compile/load dynamically
     std::string currentSourcePath = codes_[E().frame_->code].name;
@@ -214,6 +265,34 @@ void VM::InstImportModule(ssize_t offset) {
   InitImportedModule(moduleCodeIndex, moduleName, pairCount, argsSize);
 }
 
+void VM::RetireModuleInit(size_t codeIndex) {
+  std::vector<HeapFrame *> waiters;
+  {
+    std::lock_guard<std::mutex> lock(moduleImportMutex_);
+    auto pendingIter = moduleInitPending_.find(codeIndex);
+    if (pendingIter != moduleInitPending_.end() && pendingIter->second > 0) {
+      --pendingIter->second;
+      if (pendingIter->second == 0) {
+        moduleInitPending_.erase(pendingIter);
+      }
+    }
+    auto waitIter = moduleInitWaiters_.find(codeIndex);
+    if (waitIter == moduleInitWaiters_.end()) {
+      return;
+    }
+    waiters = std::move(waitIter->second);
+    moduleInitWaiters_.erase(waitIter);
+  }
+  if (CoroTraceEnabled()) {
+    std::fprintf(stderr, "[COROTRACE] mod-import-retire code=%zu wake=%zu\n", codeIndex, waiters.size());
+  }
+  // Wake outside the mutex: CoroUnblock takes its own locks and the waiters
+  // re-dispatch into InstImportModule, which takes the mutex again.
+  for (HeapFrame *hf : waiters) {
+    CoroUnblock(hf, nullptr);
+  }
+}
+
 void VM::InitImportedModule(size_t moduleCodeIndex, const std::string &moduleName, size_t pairCount, size_t argsSize) {
   // Pop initializer pairs from stack
   std::vector<Slot> initArgs(argsSize);
@@ -254,6 +333,11 @@ void VM::InitImportedModule(size_t moduleCodeIndex, const std::string &moduleNam
   E().frame_->moduleObject = namespaceObj;
   E().frame_->returnModuleToCaller = true;
   E().frame_->cacheModule = (pairCount == 0);
+  // The body starts executing when this returns; count it as in-flight so
+  // concurrent plain imports park until the frame retires (any pairCount -
+  // an initializer import's body also blocks a plain import's view of the
+  // module, even though it will not write the namespace cache).
+  ++moduleInitPending_[moduleCodeIndex];
 
   for (size_t i = 0; i < pairCount; ++i) {
     const auto &nameSlot = initArgs[i * 2];

@@ -1550,6 +1550,10 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
               }
             }
           }
+          // One in-flight body retires (initializer imports included - the
+          // cache write above is conditional, but a parked plain import must
+          // re-run either way).
+          RetireModuleInit(e->frame_->code);
         }
         if (e->openUpvalues_ != nullptr) {
           CloseUpvaluesForFrame(e->frame_);

@@ -645,6 +645,12 @@ class VM {
   Slot CallNativeKw(NativeFuncExt *nativeFuncExt, const std::vector<Slot> &posArgs,
                     const std::vector<std::pair<std::string, Slot>> &kwPairs, size_t posCount, bool *yielded);
   void InitImportedModule(size_t moduleCodeIndex, const std::string &moduleName, size_t pairCount, size_t argsSize);
+  // Module-body lifetime accounting (guarded by moduleImportMutex_):
+  // RetireModuleInit drops one in-flight body for codeIndex and wakes the
+  // coroutines parked on its initialization (normal completion and the
+  // failure unwind both retire; the parked imports re-execute the import
+  // instruction and land on the cached namespace or the recorded failure).
+  void RetireModuleInit(size_t codeIndex);
   void InstUnaryTilde(ssize_t offset);
   void InstTryEnter(ssize_t offset);
   // True when the handler no longer belongs to the current call stack (its
@@ -2426,6 +2432,10 @@ class VM {
         // and the failed-set are keyed by (the module code's name is the
         // canonical file path, not the import name).
         failedModuleNames_.insert(std::move(failedName));
+        // One in-flight body retires through the failure unwind: parked
+        // plain imports re-run, land on the failed-set entry, and report
+        // the recorded failure instead of parking forever.
+        RetireModuleInit(dead.code);
       }
     }
   }
@@ -2541,6 +2551,15 @@ class VM {
   // Modules whose import-time body threw: InstImportModule reports the
   // failure on retry instead of re-executing the body (side effects replay).
   std::unordered_set<std::string> failedModuleNames_;
+  // In-flight module body executions keyed by code index, and the coroutines
+  // waiting for one to finish. Both are guarded by moduleImportMutex_. The
+  // registry lists a module's codes at load time, but the namespace cache is
+  // written only when the body frame retires; without the wait, a plain
+  // import landing in that window pushed a second body frame, replaying the
+  // top-level side effects and binding each coroutine to a different
+  // namespace object.
+  std::unordered_map<size_t, int> moduleInitPending_;
+  std::unordered_map<size_t, std::vector<HeapFrame *>> moduleInitWaiters_;
   // Serializes InstImportModule's registry/dedup/code-pool mutations across
   // workers (double first-import used to compile the module twice).
   std::mutex moduleImportMutex_;

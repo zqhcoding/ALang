@@ -1032,6 +1032,9 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
             }
           }
         }
+        // One in-flight module body retires here (initializer imports
+        // included - parked plain imports must re-run either way).
+        RetireModuleInit(E().frame_->code);
         if (E().openUpvalues_ != nullptr) {
           CloseUpvaluesForFrame(E().frame_);
         }
@@ -1110,6 +1113,7 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
             }
           }
         }
+        RetireModuleInit(E().frame_->code);
         if (E().openUpvalues_ != nullptr) {
           CloseUpvaluesForFrame(E().frame_);
         }
