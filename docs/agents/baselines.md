@@ -588,6 +588,23 @@ arming); it is accepted as the cost of the fair-share foundation.
 
 ## Test Baseline
 
+**Date:** 2026-12-09 | **Binary:** output/bin/al (macOS arm64 Release; Linux
+Deepin host gcc 12.3.0 Release with OPENSSL_ROOT_DIR at a conda OpenSSL)
+**Commit:** 64ce076b (the lsp stdio-binary fix). Fresh full suite on the Linux
+host: 1599/1603 across the main, single-worker, forced-parallel, stress and
+GC rounds. The four failures are the filed Linux defects: the pty
+write-park spin (issue_447), the mem_suite exception workloads (issue_444,
+Linux-only retention; the exit canary census reports leak=0, and the growth
+matches the runtime string pool's interning of 300k unique thrown strings),
+the socket close wake race (issue_448), and the stress-round
+generator-reentry flake (issue_445 family). Every fix from the 2026-12-08/09
+sessions is green on this run: the select deadline erase-order fix reopens
+the coroutine gate, the argp toggle-value forms, the in-flight import wait,
+the governance contract pins, the cache guards, and the UT openssl probe
+(ut/event_loop, ut/http_serve) with the -latomic link.
+
+---
+
 **Date:** 2026-12-08 | **Binary:** output/bin/al (Linux Deepin host, gcc 12.3.0
 Release LTO; Windows host MSVC Release; macOS arm64 Release)
 **Commit:** bf3a596fa for the Linux run; the Windows run and the focused passes
