@@ -68,7 +68,8 @@ if !out.contains("probe-ok") {
 
 # Arm 4: negative numbers stay plausible values.
 out = run("--max-heap -1 \"" + ARGVSCRIPT + "\"")
-if !out.contains(ARGVSCRIPT) {
+# The child echoes argv with the native separator spelling.
+if !out.replace("\\", "/").contains(ARGVSCRIPT) {
     failures += "negative number value broke the run; got: " + out + "; "
 }
 

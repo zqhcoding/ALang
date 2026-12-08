@@ -27,8 +27,11 @@ if !ALBIN.startsWith("/") {
     ALBIN = os.getCwd() + "/" + ALBIN
 }
 DEVNULL = sys.platform == "windows" ? "NUL" : "/dev/null"
+# cmd's cd needs /d to leave the current drive; without it the && chain
+# keeps running from the repo drive and the cwd-module import fails.
+cdCmd = sys.platform == "windows" ? "cd /d \"" + SCRATCH + "\"" : "cd \"" + SCRATCH + "\""
 
-rc = os.system("cd \"" + SCRATCH + "\" && \"" + ALBIN + "\" --code \"import codecache_child\" > " + DEVNULL + " 2>&1")
+rc = os.system(cdCmd + " && \"" + ALBIN + "\" --code \"import codecache_child\" > " + DEVNULL + " 2>&1")
 assert(rc == 0, %"the --code run must resolve the cwd module and succeed, rc={rc}")
 
 listing = fs.listDir(SCRATCH)
