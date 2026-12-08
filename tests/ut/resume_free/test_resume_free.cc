@@ -61,6 +61,7 @@ struct ResumeThrow : std::runtime_error {
 };
 
 std::vector<char *> g_stringCopies;
+std::vector<LangBytesBuffer *> g_bytesBuffers;
 
 LangSlot StubMakeString(const char *data, size_t len) {
   char *copy = static_cast<char *>(malloc(len + 1));
@@ -108,6 +109,10 @@ LangSlot StubMakeBytes(const char *data, size_t len) {
   if (len > 0) {
     std::memcpy(buf->data, data, len);
   }
+  // Track like StubMakeString does: values handed to the stub's attribute
+  // writer (a pending-bytes clear, for example) are swallowed without an
+  // owner, so the shutdown free is what keeps the stub leak-clean.
+  g_bytesBuffers.push_back(buf);
   LangSlot s;
   s.type = LANG_SLOT_BYTES;
   s.value.ptrVal = buf;
@@ -166,6 +171,10 @@ void FreeStubApi(LangModuleApi *api) {
     free(copy);
   }
   g_stringCopies.clear();
+  for (LangBytesBuffer *buf : g_bytesBuffers) {
+    free(buf);
+  }
+  g_bytesBuffers.clear();
 }
 
 using NativeFn = LangSlot (*)(LangModuleApi *, LangSlot *, int);
@@ -217,7 +226,8 @@ void PtyResumeResultCase(LangModuleApi *api, NativeFn fn, bool bytes, const char
       auto *b = static_cast<LangBytesBuffer *>(r.value.ptrVal);
       CHECK(b->len == static_cast<size_t>(len));
       CHECK(std::memcmp(b->data, payload, static_cast<size_t>(len)) == 0);
-      free(b);
+      // no free here: the stub tracks every MakeBytes buffer and frees them
+      // at shutdown (same ownership as the MakeString copies)
     }
   } else {
     CHECK(r.type == LANG_SLOT_STRING);
@@ -239,7 +249,7 @@ void PtyResumeEmptyCase(LangModuleApi *api, NativeFn fn, bool bytes) {
     if (r.type == LANG_SLOT_BYTES) {
       auto *b = static_cast<LangBytesBuffer *>(r.value.ptrVal);
       CHECK(b->len == 0);
-      free(b);
+      // no free here: the stub's shutdown loop owns the MakeBytes buffers
     }
   } else {
     CHECK(r.type == LANG_SLOT_STRING);
