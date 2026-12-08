@@ -8,8 +8,10 @@
 # the -o FILE option still binds its next token as a value.
 import os
 import fs
+import sys
 
-if os.getEnv("AL_TEST_ON_WINDOWS", "") != "" {
+isWin = sys.platform == "windows"
+if isWin {
     ALBIN = os.getEnv("AL_BIN", "output\\bin\\al.exe")
     NULDEV = " > NUL 2>&1"
 } else {

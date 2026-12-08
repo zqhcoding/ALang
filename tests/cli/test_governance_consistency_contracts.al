@@ -16,6 +16,11 @@ if sys.platform == "windows" {
 }
 
 SCRATCH = "/tmp/alang_governance_contracts"
+NULDEV = " > /dev/null 2>&1"
+if sys.platform == "windows" {
+    SCRATCH = os.getEnv("TEMP", ".") + "\\alang_governance_contracts"
+    NULDEV = " > NUL 2>&1"
+}
 if fs.exists(SCRATCH) {
     fs.removeTree(SCRATCH)
 }
@@ -39,7 +44,7 @@ run = func(flags, file) {
     return os.popen("\"" + ALBIN + "\" " + flags + " \"" + SCRATCH + "/" + file + "\" 2>&1")
 }
 runRc = func(flags, file) {
-    return os.system("\"" + ALBIN + "\" " + flags + " \"" + SCRATCH + "/" + file + "\" > /dev/null 2>&1")
+    return os.system("\"" + ALBIN + "\" " + flags + " \"" + SCRATCH + "/" + file + "\"" + NULDEV)
 }
 
 # 1. Terminating exits bypass user catch under the gate.
