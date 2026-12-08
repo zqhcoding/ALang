@@ -1167,3 +1167,5 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
 | 447 | 中 | open：Linux 宿主 pty 写停放路径自旋/挂起——`test_pty_backpressure_idle_cpu` 三轮失败（被背压子进程空闲 CPU 超阈，测试断言自身指向 orphan WRITE-filter spin 形态），`test_pty_write_no_reader` 套件超时且直跑 10 分钟不收敛；同负载 macOS arm64 全 PASS（约 2s 收敛）；判定 Linux epoll 写停放分支的过滤器重复唤醒/未注销缺陷，与 macOS kqueue 分支逐行对照；修复后两测试 Linux 转绿 |
 
 | 448 | 高 | open：socket close 与停放唤醒竞态偶发 SIGABRT——macOS 直跑 `test_co_socket_close_wake_race` 约 1/4 崩溃（direct abort/assert 无 AL 层输出，事件环末段连续 tag=2 夹 tag=3），Linux 套件 Single-Worker/Forced-Parallel 两轮标记失败（主轮未触发，跨轮不一致竞态特征）；与 #443 同属唤醒/注销竞态家族，为本轮加固未覆盖的兄弟路径；定位按 TSan 手册在 Linux 主机跑线程 sanitizers，检查 close 对停放 waiter 的唤醒/注销闭环；验收=macOS 连续 20 次直跑无崩溃且 Linux 各轮干净 |
+
+| 447 | 高 | open：manual 监听器连接churn 后间歇性 accept/数据投递饥饿——形状 A=accept 交付后 tcpRecv 8s 无数据（守卫上下文 3/3）、形状 B=先入队连接后 park 的 tcpAccept 永不交付（隔离 1/3）；隔离无 churn 三连通过，判定上下文相关间歇缺陷；默认 echo 模式不受影响；根因方向=adapter one-delivery-per-park 门与 drain-first 队列的读事件注册/门状态泄漏；守卫侧已按可确定形状收窄 |
