@@ -11,7 +11,9 @@ LangSlot JsonDumps(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot JsonLoads(LangModuleApi *api, LangSlot *args, int argc);
 
 // Escape a raw UTF-8 string into a quoted JSON string literal (quotes included).
-void JsonEscapeJsonString(const std::string &in, std::string &out);
+// The view may embed NUL bytes: control bytes escape as \u00xx instead of
+// truncating the payload at the first one.
+void JsonEscapeJsonString(std::string_view in, std::string &out);
 
 // Render a double as a JSON number literal: integral values carry an explicit
 // ".0" (sign preserved, -0.0 stays "-0.0") so the float/int type survives a

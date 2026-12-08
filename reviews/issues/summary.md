@@ -1161,3 +1161,5 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
 | 444 | 高 | open：Linux 宿主异常路径内存泄漏——mem_suite `exception_churn`/`exception_rethrow` 在 Linux GCC 主机 FAIL_LEAK（300k 次 throw/catch 约 28MB 不释放，样本斜率不收敛），同负载 macOS arm64 峰值 RSS 三次全平稳（波动 <0.1%），判定 Linux 独有持留；量级与 300k × ExceptionInfo 尺寸吻合，倾向真实对象持留而非分配器噪声；引入范围未知（拉入的 2326 提交跨度内 Linux 未跑过该套件版本）；守卫 `tests/gc/test_gc_exception_churn_leak.al` 以 gc.stats() 断言轮次间 exceptionInfo/live 桶零增长并打印快照（macOS 三连绿，泄漏宿主预期转红随修复转绿）；定位顺序按 memory-debugging 手册 rcAudit → canary/REFREC，注意 Linux 专属分支（std::exception_ptr、信号栈捕获、LTO 差异） |
 
 | 445 | 高 | open：M:N stress 下 RunCoroSlice 写入 GC-poisoned 槽内存——test_co_anonymous_forms 在 stress 环境 1/3～1/5 偶发 ASan use-after-poison（WRITE 8 到收集器 quarantine 毒化槽，故障落测试 PASS 后的 teardown/续跑段，MnWorkerLoop→RunCoroSlice）；A/B 两构建故障率同带判定 pre-existing；release 视角为静默内存破坏；与 #418 的 teardown 清理遗漏同环境族，票据含根因方向与复现命令 |
+
+| 446 | 中 | open：json `\\u0000` 转义解码在嵌入 NUL 处截断——cJSON valuestring 为 NUL 结尾 C 串无长度域，MkStr 按 strlen 重建丢载荷；输入/输出两侧已同批修复落库（parse 原始 NUL 按控制字节契约拒绝、stringify NUL 转义 `\\u0000` 不再截断），解码侧留本票；vendor 只读约束，修复方向=文本级预扫描映射或带长度自定义解码；修复后补 NUL 往返守卫 |

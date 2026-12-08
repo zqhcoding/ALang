@@ -16,6 +16,16 @@
 // NUL-terminated literal or buffer to a length-carried string slot.
 static LangSlot MkStr(LangModuleApi *api, const char *s) { return api->MakeString(s, strlen(s)); }
 
+// Byte length of a string slot's payload: strLen when set, strlen fallback.
+// VM-staged strings are length-carried and may embed NUL bytes, so every
+// hand-off works from the pair instead of a NUL-terminated guess.
+static inline size_t SlotStrLen(const LangSlot *s) {
+  if (s->strLen != 0) {
+    return s->strLen;
+  }
+  return s->value.strVal != nullptr ? strlen(s->value.strVal) : 0;
+}
+
 // ============================================================
 // Error helper: JSONDecodeError with .position/.line/.col/.doc
 // ============================================================
@@ -570,7 +580,7 @@ static void ThrowCircularRef(LangModuleApi *api) {
   api->ThrowTypedError(api, "ValueError", "stringify: circular reference detected");
 }
 
-void JsonEscapeJsonString(const std::string &in, std::string &out) {
+void JsonEscapeJsonString(std::string_view in, std::string &out) {
   out += '"';
   for (unsigned char c : in) {
     switch (c) {
@@ -667,7 +677,7 @@ static void DictEntryToString(LangModuleApi *api, LangSlot *key, LangSlot *val, 
   try {
     std::string keyStr;
     if (key->type == LANG_SLOT_STRING) {
-      keyStr = key->value.strVal;
+      keyStr.assign(key->value.strVal != nullptr ? key->value.strVal : "", SlotStrLen(key));
     } else if (key->type == LANG_SLOT_INT) {
       keyStr = std::to_string(key->value.intVal);
     } else if (key->type == LANG_SLOT_FLOAT) {
@@ -731,7 +741,8 @@ static void EncodeValue(LangModuleApi *api, LangSlot *slot, const std::string &u
       return;
     }
     case LANG_SLOT_STRING: {
-      JsonEscapeJsonString(slot->value.strVal ? slot->value.strVal : "", out);
+      JsonEscapeJsonString(std::string_view(slot->value.strVal != nullptr ? slot->value.strVal : "", SlotStrLen(slot)),
+                           out);
       return;
     }
     case LANG_SLOT_VOID:
@@ -835,7 +846,7 @@ LangSlot JsonParse(LangModuleApi *api, LangSlot *args, int argc) {
     api->ThrowTypedError(api, "TypeError", "parse requires a string argument");
     return api->MakeVoid();
   }
-  std::string text = args[0].value.strVal;
+  std::string text(args[0].value.strVal, SlotStrLen(&args[0]));
 
   bool jsonc = true;
   if (argc >= 2 && args[1].type != LANG_SLOT_VOID) {
