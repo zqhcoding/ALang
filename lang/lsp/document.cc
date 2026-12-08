@@ -61,7 +61,10 @@ std::string PercentEncode(const std::string &s) {
   out.reserve(s.size());
   for (size_t i = 0; i < s.size(); ++i) {
     const unsigned char c = static_cast<unsigned char>(s[i]);
-    if (std::isalnum(c) || c == '/' || c == '.' || c == '-' || c == '_') {
+    // The drive colon stays raw: file:///C:/... is the canonical Windows
+    // file-URI form (the client and the LSP spec both emit the raw colon,
+    // and an encoded %3A form compares unequal to everything else).
+    if (std::isalnum(c) || c == '/' || c == '.' || c == '-' || c == '_' || c == ':') {
       out.push_back(static_cast<char>(c));
     } else {
       out.push_back('%');
