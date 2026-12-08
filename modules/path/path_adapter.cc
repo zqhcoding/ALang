@@ -94,7 +94,7 @@ LangSlot PathNormalize(LangModuleApi *api, LangSlot *args, int argc) {
   if (PathArgsHaveNul(api, "normalize", args, argc)) {
     return api->MakeVoid();
   }
-  if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
+  if (argc != 1 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "normalize requires a string argument");
     return api->MakeVoid();
   }
@@ -189,7 +189,7 @@ LangSlot PathDirName(LangModuleApi *api, LangSlot *args, int argc) {
   if (PathArgsHaveNul(api, "dirName", args, argc)) {
     return api->MakeVoid();
   }
-  if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
+  if (argc != 1 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "dirname requires a string argument");
     return api->MakeVoid();
   }
@@ -232,7 +232,7 @@ LangSlot PathExtName(LangModuleApi *api, LangSlot *args, int argc) {
   if (PathArgsHaveNul(api, "extName", args, argc)) {
     return api->MakeVoid();
   }
-  if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
+  if (argc != 1 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "extname requires a string argument");
     return api->MakeVoid();
   }
@@ -245,7 +245,7 @@ LangSlot PathParse(LangModuleApi *api, LangSlot *args, int argc) {
   if (PathArgsHaveNul(api, "parse", args, argc)) {
     return api->MakeVoid();
   }
-  if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
+  if (argc != 1 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "parse requires a string argument");
     return api->MakeVoid();
   }
@@ -353,7 +353,7 @@ LangSlot PathIsAbsolute(LangModuleApi *api, LangSlot *args, int argc) {
   if (PathArgsHaveNul(api, "isAbsolute", args, argc)) {
     return api->MakeVoid();
   }
-  if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
+  if (argc != 1 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "isAbsolute requires a string argument");
     return api->MakeVoid();
   }
@@ -366,7 +366,7 @@ LangSlot PathToSlash(LangModuleApi *api, LangSlot *args, int argc) {
   if (PathArgsHaveNul(api, "toSlash", args, argc)) {
     return api->MakeVoid();
   }
-  if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
+  if (argc != 1 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "toSlash requires a string argument");
     return api->MakeVoid();
   }
@@ -378,7 +378,7 @@ LangSlot PathFromSlash(LangModuleApi *api, LangSlot *args, int argc) {
   if (PathArgsHaveNul(api, "fromSlash", args, argc)) {
     return api->MakeVoid();
   }
-  if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
+  if (argc != 1 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "fromSlash requires a string argument");
     return api->MakeVoid();
   }
@@ -390,7 +390,7 @@ LangSlot PathExpandUser(LangModuleApi *api, LangSlot *args, int argc) {
   if (PathArgsHaveNul(api, "expandUser", args, argc)) {
     return api->MakeVoid();
   }
-  if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
+  if (argc != 1 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "expandUser requires a string argument");
     return api->MakeVoid();
   }
@@ -556,7 +556,7 @@ LangSlot PathSameFile(LangModuleApi *api, LangSlot *args, int argc) {
   if (PathArgsHaveNul(api, "sameFile", args, argc)) {
     return api->MakeVoid();
   }
-  if (argc < 2 || args[0].type != LANG_SLOT_STRING || args[1].type != LANG_SLOT_STRING) {
+  if (argc != 2 || args[0].type != LANG_SLOT_STRING || args[1].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "sameFile requires two string paths");
     return api->MakeBool(0);
   }
@@ -576,7 +576,7 @@ LangSlot PathIsLink(LangModuleApi *api, LangSlot *args, int argc) {
   if (PathArgsHaveNul(api, "isLink", args, argc)) {
     return api->MakeVoid();
   }
-  if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
+  if (argc != 1 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "isLink requires a string path");
     return api->MakeBool(0);
   }

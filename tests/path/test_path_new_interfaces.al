@@ -20,11 +20,11 @@ assert(path.sameFile("/usr/local/bin", "/usr/local/bin/../bin") == true,
 assert(path.sameFile("/usr/local/bin", "/usr/local/lib") == false,
        "different paths should return false")
 
-# Test 5: path.isLink lexical check (POSIX always false, Windows checks .lnk)
-# On POSIX, isLink returns false for all paths (no lexical indicator)
-assert(path.isLink("/usr/local/bin") == false, "path.isLink should be false on POSIX")
+# Test 5: path.isLink is an lstat-based symlink check
+# A regular path has no link, so isLink returns false for it; real and
+# broken symlinks report true (covered by test_path_extra_args_semantics).
+assert(path.isLink("/usr/local/bin") == false, "path.isLink should be false for a regular path")
 assert(path.isLink("regular_file.txt") == false)
-# Windows: path.isLink("shortcut.lnk") would return true
 
 # Test 6: path.sep is a string of length 1
 assert(type(path.sep).name == "str")
