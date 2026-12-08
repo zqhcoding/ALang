@@ -347,14 +347,24 @@ void WorkspaceIndex::RebuildWorkspace(const std::string &root) {
       if (!name.empty() && name[0] == '.') {
         continue;
       }
+      // Forward-slash form: the open-document dedup compares against
+      // UriToPath output (always forward slashes); Windows directory
+      // entries carry backslashes and would never match, duplicating
+      // every open file's symbols in workspace queries.
+      std::string entryPath = entry.path().string();
+      for (auto &pc : entryPath) {
+        if (pc == '\\') {
+          pc = '/';
+        }
+      }
       if (entry.is_directory()) {
         if (files.size() + stack.size() < 500) {
-          stack.push_back(entry.path().string());
+          stack.push_back(entryPath);
         }
         continue;
       }
       if (name.size() > 3 && name.substr(name.size() - 3) == ".al") {
-        files.push_back(entry.path().string());
+        files.push_back(entryPath);
       }
     }
   }
