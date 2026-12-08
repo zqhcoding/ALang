@@ -449,11 +449,14 @@ void LspServer::HandleInitialize(int64_t id, const cJSON *params) {
   index_.LoadStubs(ProbeStubDir());
 
   // Workspace file index: the rootUri's path (a directory or the
-  // parent of a single-file root).
+  // parent of a single-file root). UriToPath, not a manual prefix
+  // strip: the Windows drive form (file:///C:/...) needs the slash
+  // handling, and a bare erase left "/C:/..." which no filesystem
+  // API accepts - the workspace index and the watcher both came up
+  // empty on Windows.
   const char *rootUri = GetStringField(params, "rootUri");
   if (rootUri != nullptr && std::string(rootUri).rfind("file://", 0) == 0) {
-    std::string rootPath = rootUri;
-    rootPath.erase(0, 7);
+    std::string rootPath = UriToPath(rootUri);
     index_.RebuildWorkspace(rootPath);
     watcher_.Start(rootPath);
     watcherRebuildPending_ = false;
