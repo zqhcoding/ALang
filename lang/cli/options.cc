@@ -25,20 +25,26 @@
 #endif
 static const char *program_version = "\xce\x9b-Lang " LANG_VERSION;
 
-static bool ShortOptionTakesArg(char c) { return c == 'r' || c == 'o' || c == 'O' || c == 'b' || c == 'j'; }
+// Options whose value is REQUIRED inline or as the next argv token.
+static bool ShortOptionTakesArg(char c) { return c == 'o'; }
+
+// Toggle options documented as "--name[=disable]": the bare form means
+// "enabled" and must never swallow the following token (the script path),
+// while the attached forms -b=disable / --bytecode-cache=disable bind the
+// value. The same shape applies to --run and --jit.
+static bool ShortOptionIsToggle(char c) { return c == 'r' || c == 'b' || c == 'j'; }
 
 static bool LongOptionTakesArg(const char *name) {
-  return strcmp(name, "run") == 0 || strcmp(name, "interpret") == 0 || strcmp(name, "output") == 0 ||
-         strcmp(name, "code") == 0 || strcmp(name, "bytecode-cache") == 0 || strcmp(name, "jit") == 0 ||
-         strcmp(name, "bundle-output") == 0 || strcmp(name, "pack-lib") == 0 || strcmp(name, "app-tag") == 0 ||
-         strcmp(name, "app-version") == 0 || strcmp(name, "allow-fs") == 0 || strcmp(name, "deny-fs") == 0 ||
-         strcmp(name, "allow-net") == 0 || strcmp(name, "allow-env") == 0 || strcmp(name, "allow-native") == 0 ||
-         strcmp(name, "timeout-ms") == 0 || strcmp(name, "max-heap") == 0 || strcmp(name, "max-output-bytes") == 0 ||
-         strcmp(name, "max-fs-bytes") == 0 || strcmp(name, "max-coroutines") == 0 ||
-         strcmp(name, "allow-fs-read") == 0 || strcmp(name, "allow-fs-write") == 0 ||
-         strcmp(name, "allow-net-connect") == 0 || strcmp(name, "allow-net-listen") == 0 ||
-         strcmp(name, "allow-env-read") == 0 || strcmp(name, "allow-env-write") == 0 || strcmp(name, "deny-net") == 0 ||
-         strcmp(name, "deny-env") == 0 || strcmp(name, "deny-native") == 0;
+  return strcmp(name, "output") == 0 || strcmp(name, "code") == 0 || strcmp(name, "bundle-output") == 0 ||
+         strcmp(name, "pack-lib") == 0 || strcmp(name, "app-tag") == 0 || strcmp(name, "app-version") == 0 ||
+         strcmp(name, "allow-fs") == 0 || strcmp(name, "deny-fs") == 0 || strcmp(name, "allow-net") == 0 ||
+         strcmp(name, "allow-env") == 0 || strcmp(name, "allow-native") == 0 || strcmp(name, "timeout-ms") == 0 ||
+         strcmp(name, "max-heap") == 0 || strcmp(name, "max-output-bytes") == 0 || strcmp(name, "max-fs-bytes") == 0 ||
+         strcmp(name, "max-coroutines") == 0 || strcmp(name, "allow-fs-read") == 0 ||
+         strcmp(name, "allow-fs-write") == 0 || strcmp(name, "allow-net-connect") == 0 ||
+         strcmp(name, "allow-net-listen") == 0 || strcmp(name, "allow-env-read") == 0 ||
+         strcmp(name, "allow-env-write") == 0 || strcmp(name, "deny-net") == 0 || strcmp(name, "deny-env") == 0 ||
+         strcmp(name, "deny-native") == 0;
 }
 
 // A value-taking option binds the next argv unconditionally (both this hand
@@ -656,18 +662,28 @@ static struct arguments GetOptionsWin(int argc, char **argv, bool noScriptOk) {
       for (size_t j = 1; arg[j] != '\0'; ++j) {
         char key[2] = {arg[j], '\0'};
         const char *shortArg = nullptr;
+        bool consumedValue = false;
         if (ShortOptionTakesArg(arg[j])) {
           if (arg[j + 1] != '\0') {
             shortArg = &arg[j + 1];
+            consumedValue = true;
           } else if (i + 1 < argCount) {
             shortArg = argv[++i];
+            consumedValue = true;
           }
+        } else if (ShortOptionIsToggle(arg[j]) && arg[j + 1] == '=') {
+          // Attached toggle value: -b=disable binds "=disable" (the leading
+          // '=' is stripped in ParseOptionWin) and ends the cluster.
+          shortArg = &arg[j + 1];
+          consumedValue = true;
         }
         if (!ParseOptionWin(&arguments, key, shortArg)) {
           PrintUsage();
           exit(1);
         }
-        if (ShortOptionTakesArg(arg[j]) && arg[j + 1] != '\0') break;
+        if (consumedValue) {
+          break;
+        }
       }
     }
   }
@@ -690,13 +706,13 @@ static struct argp_option options[] = {
   {"parse", 'p', 0, 0, "Print parser AST"},
   {"compile", 'c', 0, 0, "Print compiler bytecode"},
   {"timing", 't', 0, 0, "Print phase timing (lexer, parser, compiler, VM)"},
-  {"run", 'r', "<ENABLED>", 0, "Interpret code (default: enabled). Use --run=disable to disable"},
+  {"run", 'r', nullptr, OPTION_ARG_OPTIONAL, "Interpret code (default: enabled). Use --run=disable to disable"},
   {"interpret", 0, 0, OPTION_ALIAS},
   {"output", 'o', "<FILE>", 0, "Output bytecode to FILE [to-be-supported]"},
   {"code", 2, "<CODE>", 0, "Execute code string. Auto-detected if arg is not .al file"},
-  {"bytecode-cache", 'b', "<ENABLED>", 0,
+  {"bytecode-cache", 'b', nullptr, OPTION_ARG_OPTIONAL,
    "Enable module bytecode cache (default: enabled). Use --bytecode-cache=disable to disable"},
-  {"jit", 'j', "<ENABLED>", 0, "Enable JIT compilation (default: enabled). Use --jit=disable to disable"},
+  {"jit", 'j', nullptr, OPTION_ARG_OPTIONAL, "Enable JIT compilation (default: enabled). Use --jit=disable to disable"},
   {"jit-dump", 4, 0, 0, "Dump JIT compiled machine code to stderr (hex bytes) for debugging"},
   {"from-cache", 'f', 0, 0, "Run from .alc bytecode cache without source files"},
   {"bundle", 'B', 0, 0, "Create .alb bundle directory from compiled program"},
@@ -849,7 +865,7 @@ static error_t ParseOption(int key, char *arg, struct argp_state *state) {
       arguments->timing = true;
       break;
     case 'r':
-      arguments->interpret = strcmp(arg, "disable") == 0 || strcmp(arg, "0") == 0 ? false : true;
+      arguments->interpret = (arg && (strcmp(arg, "disable") == 0 || strcmp(arg, "0") == 0)) ? false : true;
       break;
     case 'o':
       arguments->output = arg;
@@ -860,11 +876,11 @@ static error_t ParseOption(int key, char *arg, struct argp_state *state) {
       break;
 
     case 'b':
-      arguments->bytecodeCache = strcmp(arg, "disable") == 0 || strcmp(arg, "0") == 0 ? false : true;
+      arguments->bytecodeCache = (arg && (strcmp(arg, "disable") == 0 || strcmp(arg, "0") == 0)) ? false : true;
       break;
 
     case 'j':
-      arguments->jitEnabled = strcmp(arg, "disable") == 0 || strcmp(arg, "0") == 0 ? false : true;
+      arguments->jitEnabled = (arg && (strcmp(arg, "disable") == 0 || strcmp(arg, "0") == 0)) ? false : true;
       break;
 
     case 4:
