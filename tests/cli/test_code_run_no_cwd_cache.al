@@ -26,7 +26,7 @@ ALBIN = os.getEnv("AL_BIN", "output/bin/al")
 if !ALBIN.startsWith("/") {
     ALBIN = os.getCwd() + "/" + ALBIN
 }
-DEVNULL = "/dev/null"
+DEVNULL = sys.platform == "windows" ? "NUL" : "/dev/null"
 
 rc = os.system("cd \"" + SCRATCH + "\" && \"" + ALBIN + "\" --code \"import codecache_child\" > " + DEVNULL + " 2>&1")
 assert(rc == 0, %"the --code run must resolve the cwd module and succeed, rc={rc}")

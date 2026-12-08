@@ -59,7 +59,10 @@ scan = func(name) {
 }
 
 scanRc = func(name) {
-    cmd = "\"" + ALBIN + "\" --capability-scan \"" + SCRATCH + "/" + name + "\" > /dev/null 2>&1"
+    # The null device differs by platform; a failed redirect would make
+    # every exit-code assertion read the shell's failure instead.
+    nullDev = sys.platform == "windows" ? " > NUL 2>&1" : " > /dev/null 2>&1"
+    cmd = "\"" + ALBIN + "\" --capability-scan \"" + SCRATCH + "/" + name + "\"" + nullDev
     return os.system(cmd)
 }
 
