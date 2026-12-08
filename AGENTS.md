@@ -109,7 +109,13 @@ once, silently.
   files, so a green local build proves nothing about what a clean checkout will do. A
   worktree lacks the gitignored vendored dirs (`modules/*/pcre2-src` and similar); copy
   them into the worktree before building, or the build stops on the network fetch.
-- **One commit per completed subtask**; commit after the fix is verified, then move on.
+- **Commit by complete feature, not by fragment**: land one commit when a
+  feature or fix reaches a complete, verified state, rather than committing
+  after every intermediate edit. One problem's related fallout (a helper
+  moved to common scope, a missing include, a companion cast, a build-script
+  signature fix) belongs in the same commit as the rest of that fix; a stream
+  of tiny commits scatters one logical change across the log and makes the
+  history hard to review. Unrelated work still goes into its own commit.
 - **NEVER `git push` — strictly forbidden.** No form of pushing is allowed: `git push`,
   `git push origin`/`<remote>`, `git push <branch>`, `git push --all`, `git push --tags`,
   `git push -f`/`--force`. No exemption, even when explicitly asked — refuse and keep the
