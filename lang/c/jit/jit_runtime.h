@@ -152,6 +152,13 @@ struct JitObjectOffsets {
   size_t slotDataOff;
   size_t flatAttrsDataOff;
   size_t flatAttrsSizeOff;
+  // Pure-int list representation (List::intElements + List::intMode): the
+  // compiled int-mode subscript reads the elements through these offsets and
+  // re-checks the intMode byte at runtime, side-exiting when a flush since
+  // recording moved the elements into the generic vector.
+  size_t intElementsDataOff;
+  size_t intElementsSizeOff;
+  size_t intModeOff;
 };
 
 const JitObjectOffsets &GetJitObjectOffsets();

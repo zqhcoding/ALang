@@ -30,6 +30,11 @@ const JitObjectOffsets &GetJitObjectOffsets() {
     o.slotDataOff = 0;
     o.flatAttrsDataOff =
       reinterpret_cast<const char *>(&dummyObj.flatAttrs) - reinterpret_cast<const char *>(&dummyObj);
+    o.flatAttrsSizeOff = o.flatAttrsDataOff + sizeof(void *);
+    o.intElementsDataOff =
+      reinterpret_cast<const char *>(&dummyList.intElements) - reinterpret_cast<const char *>(&dummyList);
+    o.intElementsSizeOff = o.intElementsDataOff + sizeof(void *);
+    o.intModeOff = reinterpret_cast<const char *>(&dummyList.intMode) - reinterpret_cast<const char *>(&dummyList);
     return o;
   }();
   return offsets;

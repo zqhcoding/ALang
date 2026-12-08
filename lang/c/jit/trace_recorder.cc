@@ -2421,6 +2421,45 @@ bool TraceRecorder::RecordInstructionImpl(const InstCall &inst, ssize_t offset) 
       }
       List *arr = listObj->listData;
       ssize_t idx = indexSlot.GetInt();
+      if (arr->intMode) {
+        // Pure-int list: the elements live in intElements with the generic
+        // vector empty, so the elements-based path below would always bail.
+        // Record a dedicated load that reads the int storage directly. The
+        // compiled sequence re-checks the listData shape, the intMode byte
+        // and the bounds at runtime and side-exits on any mismatch (a flush
+        // since recording - any non-int append - moved the elements into the
+        // generic vector; the interpreter re-runs the load there with its
+        // full semantics). The result is a raw int64: intElements hold
+        // unboxed values.
+        if (idx < 0 || static_cast<size_t>(idx) >= arr->intElements.size()) {
+          Abort("load_subscript.5");
+          return false;
+        }
+        IrRef idxRef = PopStack();
+        IrRef entityRef = PopStack();
+        if (!recording_) {
+          return false;
+        }
+        if (entityRef.type != IR_PTR || idxRef.type != IR_INT) {
+          Abort("load_subscript.7");
+          return false;
+        }
+        // Same operand-reuse restriction as the elements-based loads below:
+        // keep the recorded shape single-subscript per trace.
+        if (subscriptOperandRefs_.count(entityRef.id) != 0 || subscriptOperandRefs_.count(idxRef.id) != 0) {
+          Abort("load_subscript.shared_operand");
+          return false;
+        }
+        SideExit &exit = NewSideExit(startCodeIndex_, SafeResumePc());
+        IrRef resultRef = NewRef(IR_INT);
+        AddNode(IR_LOAD_SUBSCRIPT_INTMODE, IR_INT, entityRef, idxRef, 0, 0.0, 0, 0, 0, exit.exitId, 0, JitSlotInvalid,
+                currentPc_, startCodeIndex_);
+        PushStack(resultRef);
+        subscriptOperandRefs_.insert(entityRef.id);
+        subscriptOperandRefs_.insert(idxRef.id);
+        ++traceLength_;
+        return true;
+      }
       if (idx < 0 || static_cast<size_t>(idx) >= arr->elements.size()) {
         Abort("load_subscript.5");
         return false;

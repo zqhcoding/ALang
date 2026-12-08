@@ -1005,6 +1005,9 @@ void TraceCompiler::CompileNode(const IrNode &node, size_t nodeIndex) {
     case IR_LOAD_SUBSCRIPT_INT:
       CompileLoadSubscriptInt(node, result);
       break;
+    case IR_LOAD_SUBSCRIPT_INTMODE:
+      CompileLoadSubscriptIntMode(node, result);
+      break;
     case IR_LOAD_SUBSCRIPT_FLOAT:
       CompileLoadSubscriptFloat(node, result);
       break;
@@ -2393,6 +2396,62 @@ void TraceCompiler::CompileLoadSubscriptFloat(const IrNode &node, IrRef result) 
   // Load float value from NaN-boxed slot at computed address
   EmitMovsdXmmMem(resultXmm, X86Emitter::RAX, 0);
   emitter_.EmitPopReg(X86Emitter::RAX);
+}
+
+// Pure-int list subscript: reads List::intElements directly. Mirrors
+// CompileLoadSubscriptInt with three differences: an intMode-byte guard
+// (a flush since recording moved the elements into the generic vector and
+// the interpreter re-runs the load there), a smaller element stride (raw
+// int64 instead of the NaN-boxed Slot) and no tag decode (intElements hold
+// unboxed values). The operand registers are only ever read; R10/R11 are
+// emitter-reserved scratch.
+void TraceCompiler::CompileLoadSubscriptIntMode(const IrNode &node, IrRef result) {
+  X86Emitter::Reg entityReg = GetGpReg(node.operandA);
+  X86Emitter::Reg indexReg = GetGpReg(node.operandB);
+  X86Emitter::Reg resultReg = AllocGpReg(result);
+
+  auto &offs = GetJitObjectOffsets();
+
+  // Load obj->listData into R11 (emitter-reserved scratch, never an IR reg).
+  emitter_.EmitMovRegMem(X86Emitter::R11, entityReg, static_cast<int32_t>(offs.listDataOff));
+  // Guard: listData != null (side exit if null)
+  emitter_.EmitCmpRegImm32(X86Emitter::R11, 0);
+  size_t patchOffset = emitter_.CurrentOffset() + 2;
+  emitter_.EmitJcc(0x04, 0);
+  guardPatches_.push_back({patchOffset, node.exitId});
+  if (node.exitId >= sideExitOffsets_.size()) {
+    sideExitOffsets_.resize(node.exitId + 1, 0);
+  }
+  // Guard: intMode still true. The 4-byte compare stays inside the object:
+  // the bool is the last List member followed by struct padding.
+  EmitCmpDwordMemImm(X86Emitter::R11, static_cast<int32_t>(offs.intModeOff), 1);
+  size_t modePatch = emitter_.CurrentOffset() + 2;
+  emitter_.EmitJcc(0x05, 0);  // JNE -> side exit
+  guardPatches_.push_back({modePatch, node.exitId});
+
+  // R10 = intElements end, R11 = intElements data. Both read listData, so
+  // the second load overwrites the first scratch register.
+  emitter_.EmitMovRegMem(X86Emitter::R10, X86Emitter::R11, static_cast<int32_t>(offs.intElementsSizeOff));
+  emitter_.EmitMovRegMem(X86Emitter::R11, X86Emitter::R11, static_cast<int32_t>(offs.intElementsDataOff));
+
+  // Compute address: intElements.data() + index * sizeof(int64_t).
+  emitter_.EmitMovRegReg(resultReg, indexReg);
+  emitter_.EmitShlRegImm8(resultReg, 3);
+  emitter_.EmitAddRegReg(resultReg, X86Emitter::R11);
+  // Bounds guards (see CompileLoadSubscriptInt): the unsigned end compare
+  // also catches wrapped negative offsets; the lower bound guards a
+  // replay-time negative index reading before data().
+  emitter_.EmitCmpRegReg(resultReg, X86Emitter::R10);
+  size_t boundsPatch = emitter_.CurrentOffset() + 2;
+  emitter_.EmitJcc(0x03, 0);
+  guardPatches_.push_back({boundsPatch, node.exitId});
+  emitter_.EmitCmpRegReg(resultReg, X86Emitter::R11);
+  boundsPatch = emitter_.CurrentOffset() + 2;
+  emitter_.EmitJcc(0x02, 0);
+  guardPatches_.push_back({boundsPatch, node.exitId});
+
+  // Raw int64 load: no NaN-box tag decode.
+  emitter_.EmitMovRegMem(resultReg, resultReg, 0);
 }
 
 // String ASCII subscript via the runtime helper (mirrors the arm64 version):

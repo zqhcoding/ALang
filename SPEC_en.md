@@ -15914,7 +15914,7 @@ IR_JUMP,                  // the back-edge to the loop head
 IR_SIDE_EXIT,             // the guard-failure exit point
 // runtime helper calls
 IR_CALL_RUNTIME,          // calls a helper in jit_runtime.cc
-IR_LOAD_SUBSCRIPT_INT, IR_LOAD_SUBSCRIPT_FLOAT,  // list subscript reads (a runtime helper)
+IR_LOAD_SUBSCRIPT_INT, IR_LOAD_SUBSCRIPT_INTMODE, IR_LOAD_SUBSCRIPT_FLOAT,  // list subscript reads (int/float/intMode inline-compiled, string/dict via a helper)
 IR_LOAD_ATTR, IR_STORE_ATTR,                       // object attribute read/write (direct offsets)
 IR_CALL_METHOD_RUNTIME,   // the method-call runtime fallback
 IR_LOAD_GLOBAL,           // global loads (a runtime helper)

@@ -16042,7 +16042,7 @@ IR_JUMP,                  // 回跳到循环头
 IR_SIDE_EXIT,             // guard 失败退出点
 // 运行时辅助调用
 IR_CALL_RUNTIME,          // 调用 jit_runtime.cc 中的辅助函数
-IR_LOAD_SUBSCRIPT_INT, IR_LOAD_SUBSCRIPT_FLOAT,  // 列表下标读（运行时 helper）
+IR_LOAD_SUBSCRIPT_INT, IR_LOAD_SUBSCRIPT_INTMODE, IR_LOAD_SUBSCRIPT_FLOAT,  // 列表下标读（int/float/intMode 内联编译，string/dict 走 helper）
 IR_LOAD_ATTR, IR_STORE_ATTR,                       // 对象属性读写（直接偏移）
 IR_CALL_METHOD_RUNTIME,   // 方法调用运行时回退
 IR_LOAD_GLOBAL,           // 全局变量加载（运行时 helper）

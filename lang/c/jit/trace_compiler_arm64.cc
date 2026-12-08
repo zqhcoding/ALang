@@ -856,6 +856,9 @@ void TraceCompilerArm64::CompileNode(const IrNode &node, size_t nodeIndex) {
     case IR_LOAD_SUBSCRIPT_INT:
       CompileLoadSubscriptInt(node, result);
       break;
+    case IR_LOAD_SUBSCRIPT_INTMODE:
+      CompileLoadSubscriptIntMode(node, result);
+      break;
     case IR_LOAD_SUBSCRIPT_FLOAT:
       CompileLoadSubscriptFloat(node, result);
       break;
@@ -1690,6 +1693,68 @@ void TraceCompilerArm64::CompileLoadSubscriptInt(const IrNode &node, IrRef resul
   EmitIntTagGuard(resultReg, node.exitId);
   emitter_.EmitLslRegRegImm(resultReg, resultReg, 16);
   emitter_.EmitAsrRegRegImm(resultReg, resultReg, 16);
+}
+
+// Pure-int list subscript: reads List::intElements directly. Mirrors
+// CompileLoadSubscriptInt with three differences: an intMode-byte guard
+// (a flush since recording moved the elements into the generic vector and
+// the interpreter re-runs the load there), a smaller element stride (raw
+// int64 instead of the NaN-boxed Slot) and no tag decode (intElements hold
+// unboxed values). The operand registers are only ever read; X16/X17 are
+// emitter scratch, never IR registers.
+void TraceCompilerArm64::CompileLoadSubscriptIntMode(const IrNode &node, IrRef result) {
+  Arm64Emitter::Reg entityReg = GetGpReg(node.operandA);
+  Arm64Emitter::Reg indexReg = GetGpReg(node.operandB);
+  Arm64Emitter::Reg resultReg = AllocGpReg(result);
+
+  const auto &offs = GetJitObjectOffsets();
+
+  // Load obj->listData
+  emitter_.EmitLdrRegRegImm(entityReg, entityReg, static_cast<int32_t>(offs.listDataOff));
+  // Guard: listData != null -> side exit if null (cbz)
+  emitter_.EmitCmpRegImm(entityReg, 0);
+  size_t patchInsn = codeBuf_.size();
+  emitter_.EmitBcond(Arm64Emitter::COND_EQ, 0);
+  guardPatches_.push_back({patchInsn, node.exitId});
+  if (node.exitId >= sideExitOffsets_.size()) {
+    sideExitOffsets_.resize(node.exitId + 1, 0);
+  }
+  // Guard: intMode still true. The 4-byte load stays inside the object:
+  // the bool is the last List member followed by struct padding.
+  emitter_.EmitLdrWRegRegImm(Arm64Emitter::X16, entityReg, static_cast<int32_t>(offs.intModeOff));
+  emitter_.EmitCmpRegImm(Arm64Emitter::X16, 1);
+  patchInsn = codeBuf_.size();
+  emitter_.EmitBcond(Arm64Emitter::COND_NE, 0);
+  guardPatches_.push_back({patchInsn, node.exitId});
+
+  // Load the int vector's end pointer and then data() (both read listData,
+  // which the second load overwrites).
+  emitter_.EmitLdrRegRegImm(Arm64Emitter::X17, entityReg, static_cast<int32_t>(offs.intElementsSizeOff));
+  emitter_.EmitLdrRegRegImm(entityReg, entityReg, static_cast<int32_t>(offs.intElementsDataOff));
+
+  // Compute address: data() + index * sizeof(int64_t)
+  emitter_.EmitMovRegImm32(Arm64Emitter::X16, 8);
+  emitter_.EmitMulRegReg(Arm64Emitter::X16, Arm64Emitter::X16, indexReg);
+  emitter_.EmitAddRegReg(resultReg, Arm64Emitter::X16, entityReg);
+  // Bounds guard: the recorded index was in range, but the list may have
+  // shrunk (or been reassigned to a shorter list) between record time and
+  // any later replay - an element address at or past the vector's end
+  // pointer must side-exit instead of reading out of bounds. The unsigned
+  // compare (COND_CS) also catches wrapped negative offsets.
+  emitter_.EmitCmpRegReg(resultReg, Arm64Emitter::X17);
+  patchInsn = codeBuf_.size();
+  emitter_.EmitBcond(Arm64Emitter::COND_CS, 0);
+  guardPatches_.push_back({patchInsn, node.exitId});
+  // Lower bound: a replay-time negative index wraps below the vector's
+  // begin pointer; the interpreter's negative-index semantics run there.
+  // entityReg holds the vector's begin pointer here.
+  emitter_.EmitCmpRegReg(resultReg, entityReg);
+  patchInsn = codeBuf_.size();
+  emitter_.EmitBcond(Arm64Emitter::COND_CC, 0);
+  guardPatches_.push_back({patchInsn, node.exitId});
+
+  // Raw int64 load: no NaN-box tag decode.
+  emitter_.EmitLdrRegRegImm(resultReg, resultReg, 0);
 }
 
 void TraceCompilerArm64::CompileLoadSubscriptFloat(const IrNode &node, IrRef result) {

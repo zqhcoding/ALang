@@ -176,6 +176,7 @@ struct TraceCompilerArm64 {
   // the register still holding the (masked) object pointer.
   void EmitReleaseObjectRef(Arm64Emitter::Reg ptrReg);
   void CompileLoadSubscriptInt(const IrNode &node, IrRef result);
+  void CompileLoadSubscriptIntMode(const IrNode &node, IrRef result);
   void CompileLoadSubscriptFloat(const IrNode &node, IrRef result);
   void CompileLoadSubscriptString(const IrNode &node, IrRef result);
   void CompileLoadSubscriptDict(const IrNode &node, IrRef result);

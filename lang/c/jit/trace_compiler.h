@@ -191,6 +191,7 @@ struct TraceCompiler {
   // the runtime helpers dereference it as Object* directly.
   void StageObjectArg(X86Emitter::Reg dst, X86Emitter::Reg src, int32_t slotOff = -1);
   void CompileLoadSubscriptInt(const IrNode &node, IrRef result);
+  void CompileLoadSubscriptIntMode(const IrNode &node, IrRef result);
   void CompileLoadSubscriptFloat(const IrNode &node, IrRef result);
   void CompileLoadSubscriptString(const IrNode &node, IrRef result);
   void CompileLoadSubscriptDict(const IrNode &node, IrRef result);
