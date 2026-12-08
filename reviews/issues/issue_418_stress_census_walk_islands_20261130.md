@@ -53,3 +53,7 @@ rg "leak objects" <dump>/alang_gc_leakcanary.log   # 178 components（守卫 tes
 逐一裁决既有方向：方向 1（prune abandoned 判定）**证伪**——普查 abandonedNewborns=0、birthPinned=0，prune 从未把任何对象判 abandoned；方向 2（普查排除）不采纳——对象确有真实泄漏单元，排除会掩盖缺陷；handout/延迟数据释放管线均健康（nativeHeld=0、DRDBG ghost=0）。"newborn pending list (birth pin)" 的 holder 归因是噪声：MnShutdownWorkers join 后 worker 的 TLS NewbornBatch 析构 flush 晚于最后一次 prune，条目未分类即被普查按 NewbornRegistryContains 命中。
 
 **下一步**：追 SlotCopySlow/SlotAssignSlow 未配对点的归属——嫌疑集中在 M:N park/恢复的保存槽（savedVars/park 快照）与 EmergencyReleaseAll 的 frameStack_ Clear 是否对全部槽形态释放（`f.slots.Clear()` 是否走 GcUnref）；修复后 census 应在 stress 环境转零，方向 3 的守卫解除随之落地。`--jit=disable` 同样泄漏（5/5/4），JIT 排除。
+
+## 与 #445 交叉核对结论（2026-12-08）
+
+两票同属 M:N stress + teardown 窗口家族但签名不同（本票=未配对保留/泄漏，#445=已毒化槽失效写入/破坏），维持分立、协同定位：同一处槽位配对纪律缺失可同时表现为保留视角的未配对销毁缺失与本票形态、与已回收槽上的迟到写入（#445 形态）。修复任一侧后以同一 stress 环境复跑另一侧负载定界；#443 同日修复（select 超时路径 erase 后迭代器读，单点编码失误）提示本家族优先做全站点复核而非新机制。

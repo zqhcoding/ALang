@@ -58,3 +58,10 @@ cd <checkout>
 AL_CO_SCHED_STRESS=on AL_CO_MN=2 AL_MARK_VERIFY=1 output/bin/al tests/coroutine/test_co_anonymous_forms.al
 # 偶发（1/3～1/5）；ASan 构建（build.sh -A）下必现中止形态
 ```
+
+## 与 #418 交叉核对结论（2026-12-08）
+
+两票同属 M:N stress + teardown 窗口家族，但缺陷签名不同，维持分立：
+- #418 是**未配对保留**（SlotCopySlow/SlotAssignSlow 的销毁从不运行，对象 rc 停在 1，泄漏而非破坏）；
+- 本票是**失效写入**（RunCoroSlice 对已毒化槽 WRITE 8，破坏而非泄漏）。
+二者可共享同一根因面：M:N teardown/续跑窗口内槽位配对纪律缺失——同一处漏配对在保留视角即 #418 的未配对销毁缺失，在已回收槽上的迟到写入即本票。定位时先修任一侧，另一侧以同一环境复跑定界；#443（同日修复的 select 超时路径迭代器失效）证明本家族的故障点常在单一编码失误，全站点复核式排查优先于新机制设计。
