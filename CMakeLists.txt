@@ -78,6 +78,33 @@ endif()
 # it along with its Python build dependency and the check_api smoke.
 option(ENABLE_PY "Build the Python embedding module (_py) and its canaries" OFF)
 
+# 16-byte struct atomics (GcString::subAnchor) emit __atomic_load_16 /
+# __atomic_store_16 calls when the toolchain has no inline 16-byte atomic:
+# GCC and Clang on x86-64 route them through libatomic, which the link line
+# must then carry, or the final LTO link dies on undefined references. MSVC
+# uses its own runtime fallback and arm64 targets are native lock-free, so
+# both probe clean and keep the link line unchanged. The probe mirrors the
+# exact pattern the VM uses (relaxed load + store of a two-word struct).
+include(CheckCXXSourceCompiles)
+check_cxx_source_compiles("
+    #include <atomic>
+    #include <cstddef>
+    struct S16 { std::size_t a; std::size_t b; };
+    int main() {
+        std::atomic<S16> v{S16{1, 2}};
+        S16 x = v.load(std::memory_order_relaxed);
+        v.store(x, std::memory_order_relaxed);
+        return 0;
+    }" ALANG_HAVE_16B_ATOMIC_INLINE)
+set(ALANG_LIBATOMIC "")
+if(NOT MSVC AND NOT ALANG_HAVE_16B_ATOMIC_INLINE)
+    # Plain linker name: the gcc driver resolves -latomic through its private
+    # runtime directory even where the dev symlink is absent from the system
+    # lib dirs. A truly missing runtime fails loudly at link time.
+    set(ALANG_LIBATOMIC "atomic")
+    message("-- Linking libatomic for 16-byte struct atomics")
+endif()
+
 add_subdirectory(${PROJECT_SOURCE_DIR}/lang)
 if(ENABLE_PY)
     add_subdirectory(${PROJECT_SOURCE_DIR}/py)

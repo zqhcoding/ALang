@@ -76,6 +76,9 @@ endif()
 # Create al execution file
 add_executable(al cli/main.cc cli/options.cc cli/self_extract.cc cli/pack.cc cli/run_cmd.cc cli/capability_scan.cc)
 target_link_libraries(al ${ALANG_OBJ})
+if(ALANG_LIBATOMIC)
+  target_link_libraries(al ${ALANG_LIBATOMIC})
+endif()
 
 # Create als language server: links the same object
 # set as al plus the lang/lsp sources (frontend facade, position model,
@@ -85,6 +88,9 @@ target_link_libraries(al ${ALANG_OBJ})
 file(GLOB_RECURSE ALS_LSP_SRC_FILES RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} CONFIGURE_DEPENDS "lsp/*.cc")
 add_executable(als ${ALS_LSP_SRC_FILES} ${PROJECT_SOURCE_DIR}/modules/json/cjson-src/cJSON.c)
 target_link_libraries(als ${ALANG_OBJ})
+if(ALANG_LIBATOMIC)
+  target_link_libraries(als ${ALANG_LIBATOMIC})
+endif()
 if(APPLE)
   target_link_libraries(als "-framework CoreServices")
 endif()
@@ -120,4 +126,11 @@ else()
   # default (PUBLIC) on Linux/macOS so _py transitively inherits ALANG_OBJ and resolves symbols
   # that lang.so doesn't export (hidden visibility).
   target_link_libraries(lang ${ALANG_OBJ})
+  if(ALANG_LIBATOMIC)
+    # Plain signature (matches the line above; mixing plain and keyword
+    # signatures on one target is a CMake error). Plain items propagate to
+    # dependents, so _py embeds the same obj libs and inherits the atomic
+    # runtime through lang's link interface.
+    target_link_libraries(lang ${ALANG_LIBATOMIC})
+  endif()
 endif()
