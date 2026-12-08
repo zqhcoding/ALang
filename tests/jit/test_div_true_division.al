@@ -1,10 +1,13 @@
 #!al
-# JIT: '/' is true division everywhere - int/int hot loops (fused DivLocalInt,
-# stack BinaryDiv) must match the interpreter bit-for-bit.
+# JIT: '/' is true division everywhere - hot loops over divided locals
+# (fused DivLocalFloat since strict annotations, stack BinaryDiv) must match
+# the interpreter bit-for-bit. The divided locals carry float annotations:
+# strict annotation checking rejects an int-annotated local receiving the
+# float result of a true division.
 #
 # Regressions covered:
-# - The fused interpreter handler (InstDivLocalInt) stored the float result of
-#   the first division into the int-annotated local, then the second iteration
+# - The fused interpreter handler (InstDivLocalInt/Float) stored the float
+#   result of the first division into the local, then the second iteration
 #   called GetInt() on a float slot and compounded NaN-boxed raw-bit garbage
 #   (1000000/3 eight times printed -41313838269639).
 # - The recorder shaped fused divs as IR_DIV_INT with an IR_FLOAT result type;
@@ -15,7 +18,7 @@
 #   produces the true quotient (428.42857142857144).
 
 function DivLocal(iters) {
-    x : int = 1000000
+    x : float = 1000000.0
     i = 0
     while i < iters {
         x = x / 3
@@ -45,7 +48,7 @@ assert(StackDiv(3000) == 428.42857142857144)
 
 # Module-level fused shape (module frames are not traced, but the fused
 # interpreter handler must stay correct).
-mx : int = 1000000
+mx : float = 1000000.0
 j = 0
 while j < 8 {
     mx = mx / 3
