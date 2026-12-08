@@ -230,7 +230,7 @@ void LspServer::HandleDefinition(int64_t id, const cJSON *params) {
   for (const auto &decl : index_.FindDecls(name)) {
     bool dup = decl.path == doc->path;
     for (size_t i = 0; i < locUris.size() && !dup; ++i) {
-      if (locUris[i] == "file://" + decl.path && locSpans[i].line == decl.line && locSpans[i].col == decl.col) {
+      if (locUris[i] == PathToUri(decl.path) && locSpans[i].line == decl.line && locSpans[i].col == decl.col) {
         dup = true;
       }
     }
@@ -240,7 +240,7 @@ void LspServer::HandleDefinition(int64_t id, const cJSON *params) {
     std::string text;
     std::ifstream in(decl.path, std::ios::binary);
     text = std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    locUris.push_back("file://" + decl.path);
+    locUris.push_back(PathToUri(decl.path));
     locSpans.push_back(features::Span{decl.line, decl.col, decl.len});
   }
   cJSON *arr = NewArray();
@@ -294,13 +294,13 @@ void LspServer::HandleReferences(int64_t id, const cJSON *params) {
   for (const auto &occ : index_.FindOccurrences(name)) {
     bool dup = false;
     for (size_t i = 0; i < uris.size(); ++i) {
-      if (uris[i] == "file://" + occ.path && spans[i].line == occ.line && spans[i].col == occ.col) {
+      if (uris[i] == PathToUri(occ.path) && spans[i].line == occ.line && spans[i].col == occ.col) {
         dup = true;
         break;
       }
     }
     if (!dup) {
-      uris.push_back("file://" + occ.path);
+      uris.push_back(PathToUri(occ.path));
       spans.push_back(features::Span{occ.line, occ.col, occ.len});
     }
   }
@@ -402,13 +402,13 @@ void LspServer::HandleRename(int64_t id, const cJSON *params) {
   for (const auto &occ : index_.FindOccurrences(oldName)) {
     bool dup = false;
     for (size_t i = 0; i < uris.size(); ++i) {
-      if (uris[i] == "file://" + occ.path && spans[i].line == occ.line && spans[i].col == occ.col) {
+      if (uris[i] == PathToUri(occ.path) && spans[i].line == occ.line && spans[i].col == occ.col) {
         dup = true;
         break;
       }
     }
     if (!dup) {
-      uris.push_back("file://" + occ.path);
+      uris.push_back(PathToUri(occ.path));
       spans.push_back(features::Span{occ.line, occ.col, occ.len});
     }
   }
@@ -831,7 +831,7 @@ void LspServer::HandleWorkspaceSymbol(int64_t id, const cJSON *params) {
     // has no anchor and stays name-only for the client to filter.
     if (!hit.path.empty()) {
       std::string text;
-      DocumentStore::Doc *doc = docs_.Find("file://" + hit.path);
+      DocumentStore::Doc *doc = docs_.Find(PathToUri(hit.path));
       if (doc != nullptr) {
         text = doc->text;
       } else {
@@ -842,7 +842,7 @@ void LspServer::HandleWorkspaceSymbol(int64_t id, const cJSON *params) {
       }
       if (!text.empty()) {
         jsonrpc::AddToObject(item, "location",
-                             LocationJson("file://" + hit.path, text, features::Span{hit.line, hit.col, hit.nameLen}));
+                             LocationJson(PathToUri(hit.path), text, features::Span{hit.line, hit.col, hit.nameLen}));
       }
     }
     jsonrpc::AddToArray(out, item);
