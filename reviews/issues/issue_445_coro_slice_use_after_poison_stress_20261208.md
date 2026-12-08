@@ -1,0 +1,60 @@
+# 445 — M:N stress 下 RunCoroSlice 写入 GC-poisoned 槽内存（ASan use-after-poison）
+
+分类为 VM 并发/GC 边界（释放后写）。风险为高。2026-12-08 登记，状态为 tofix，待开发方定位修复、审计方验收。
+
+## 观测行为（实测）
+
+`tests/coroutine/test_co_anonymous_forms.al` 在 M:N stress 环境（`AL_CO_SCHED_STRESS=on AL_CO_MN=2 AL_MARK_VERIFY=1`）下偶发 ASan 中止（约 1/3～1/5 次），两次独立构建均复现：
+
+```text
+==82492==ERROR: AddressSanitizer: use-after-poison on address 0x00010d12a250 at pc 0x000102ef7e70
+WRITE of size 8 at 0x00010d12a250 thread T4
+    #0 0x000102ef7e6c in lang::vm::VM::RunCoroSlice(lang::vm::HeapFrame*, int)+0x1aed4 (al:arm64+0x10042fe6c)
+    #1 0x00010307ddb8 in lang::vm::VM::MnWorkerLoop()+0xf0c
+    #2 0x00010307c474 in lang::vm::VM::MnWorkerTrampoline(void*)+0x14
+
+Address 0x00010d12a250 is a wild pointer inside of access range of size 0x8.
+shadow: f7（Poisoned by user，GC slab 毒化标记） => f7 毒化 8 字节槽
+```
+
+测试主体已打印 `PASS co anonymous forms` 之后工作线程才触发写——故障落在测试完成后的
+teardown/续跑阶段，写目标为已被 GC 毒化的 8 字节槽（影子值 f7 为收集器 quarantine 毒化）。
+崩溃转储 `al_crash_20261208T072826Z_82492.log` / `al_crash_20261208T073352Z_87158.log`
+（原始文件不入库，关键行已内联如上）。
+
+## A/B 定界
+
+pre-fix 与 post-fix 两个二进制（差一提交：融合算术指令的列表回退分支 move→copy，见
+`fdac231d8`）各跑 5/3 次 stress：
+
+```text
+pre-fix:  anonymous_forms 1/5 中止（+0x1ac48，同一 RunCoroSlice 偏移带）；generator_reentry_cancel 1/3 超时
+post-fix: anonymous_forms 1/3 中止（+0x1aed4）；generator_reentry_cancel 3/3 超时
+```
+
+故障率同带，判定为 pre-existing 潜伏缺陷，与本提交无因果。pc 偏移在两构建间相差
+0x28c 属重编译偏移，故障形状（WRITE 8 到 GC-poisoned 槽）完全一致。
+
+## 影响面
+
+M:N 调度下工作线程在协程 teardown/续跑路径写已回收槽内存。ASan 构建必现中止；
+release 构建为静默内存破坏（写坏相邻存活对象），与 #418 的 stress 组合 teardown
+清理遗漏同环境族（M:N + stress + GC），不排除同一根因的两个面。
+
+## 根因方向
+
+1. 协程帧 LocalVars 槽内存的存活期与 GC quarantine 竞态：工作线程续跑一个其槽内存
+   已被判死（poisoned）的帧，帧存活期记账在 M:N teardown 路径缺一环。
+2. RunCoroSlice 的 do_hot 内联写回 `lhs = ...` 直写 LocalVars()[a]，而该帧可能已在
+   取消/异常路径被标记回收——需要核对 teardown 与 worker 续跑之间的所有权票据。
+3. 定位顺序：AL_MARK_VERIFY=1 下收集器毒化时间点 vs 帧回收时间点的时间线比对；
+   AL_REFNODE_TRACE 抓该帧对象的首轮回收轨迹；对 #418 的未配对 SlotCopySlow/SlotAssignSlow
+   保留集合交叉核对。
+
+## 复现命令
+
+```bash
+cd <checkout>
+AL_CO_SCHED_STRESS=on AL_CO_MN=2 AL_MARK_VERIFY=1 output/bin/al tests/coroutine/test_co_anonymous_forms.al
+# 偶发（1/3～1/5）；ASan 构建（build.sh -A）下必现中止形态
+```
