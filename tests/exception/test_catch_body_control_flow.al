@@ -112,17 +112,20 @@ function LeakyMany(n) {
 }
 assert(LeakyMany(5) == 5)
 
-hijacked = false
-try {
+function HijackGuard() {
+  hijacked = false
   try {
-    throw 99
-  } catch e : str {
-    hijacked = true  # must NOT run: 99 is an int
-    return
+    try {
+      throw 99
+    } catch e : str {
+      hijacked = true  # must NOT run: 99 is an int
+      return
+    }
+  } catch e {
+    assert(str(e) == "99")
   }
-} catch e {
-  assert(str(e) == "99")
+  assert(!hijacked)
 }
-assert(!hijacked)
+HijackGuard()
 
 <: "DONE"

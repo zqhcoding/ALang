@@ -39,23 +39,23 @@ assert(r.find("\"capability\":\"signal\"") >= 0 && r.find("\"resource\":\"SIGHUP
 
 # 3) Gated WITH audit: even a protected kill-switch signal proceeds and logs
 #    exactly one line.
-r = os.popen(%"{bin} --permission --permission-audit {child} SIGUSR2 2>&1")
+r = os.popen(%"{bin} --permission --permission-audit {child} SIGQUIT 2>&1")
 assert(r.find("ENABLED") >= 0, %"audit mode must not deny a protected signal, got: {r}")
 assert(CountAuditLines(r) == 1, %"one audit event per violation expected, got: {r}")
-assert(r.find("\"capability\":\"signal\"") >= 0 && r.find("\"resource\":\"SIGUSR2\"") >= 0,
+assert(r.find("\"capability\":\"signal\"") >= 0 && r.find("\"resource\":\"SIGQUIT\"") >= 0,
        %"protected signal audit line must name the resource, got: {r}")
 
 # 4) Gated WITHOUT audit: the protected signal is still refused, even with
 #    --allow-signal (the kill switch is structural, audit does not apply).
-r = os.popen(%"{bin} --permission --allow-signal {child} SIGUSR2 2>&1")
+r = os.popen(%"{bin} --permission --allow-signal {child} SIGQUIT 2>&1")
 assert(r.find("protected") >= 0, %"non-audit gated run must still refuse a protected signal, got: {r}")
 
 # 5) Gated WITH audit, two signals in one call: exactly two event lines, one
 #    per signal name (the per-name resource granularity).
-r = os.popen(%"{bin} --permission --permission-audit {child} SIGHUP,SIGUSR2 2>&1")
+r = os.popen(%"{bin} --permission --permission-audit {child} SIGHUP,SIGQUIT 2>&1")
 assert(r.find("ENABLED") >= 0, %"audit mode must not deny either signal, got: {r}")
 assert(CountAuditLines(r) == 2, %"one audit event per signal expected, got: {r}")
-assert(r.find("\"resource\":\"SIGHUP\"") >= 0 && r.find("\"resource\":\"SIGUSR2\"") >= 0,
+assert(r.find("\"resource\":\"SIGHUP\"") >= 0 && r.find("\"resource\":\"SIGQUIT\"") >= 0,
        %"each signal must get its own audit line, got: {r}")
 
 <: "PASS: signal gate honors audit mode"

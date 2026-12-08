@@ -10,10 +10,11 @@
 import array
 import signal
 
-# item: signal message names enableSignals
+# item: signal message names enableSignals (SIGHUP: waitable and not one of
+# the runtime-reserved dump signals, so the not-enabled diagnostic fires)
 ok = false
 try {
-    signal.waitSignal("USR1")
+    signal.waitSignal("SIGHUP")
 } catch e {
     ok = e.message.contains("call signal.enableSignals first") && !e.message.contains("EnableSignals")
 }
