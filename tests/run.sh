@@ -1045,8 +1045,20 @@ run_test_round() {
             ut_flags=""
             if [ -f "$ut_dir/extra_flags.txt" ]; then
                 if [ -z "$OPENSSL_INC_DIR" ]; then
-                    OPENSSL_INC_DIR="$(pkg-config --cflags-only-I openssl 2>/dev/null || true)"
-                    OPENSSL_LIB_DIR="$(pkg-config --libs-only-L openssl 2>/dev/null || true)"
+                    # The main build anchors on OPENSSL_ROOT_DIR (cmake's
+                    # find_package), so the UT probe honors it first - a host
+                    # without system libssl-dev points the build at a conda
+                    # or local OpenSSL and the UTs follow the same root.
+                    if [ -n "$OPENSSL_ROOT_DIR" ] && [ -f "$OPENSSL_ROOT_DIR/include/openssl/ssl.h" ]; then
+                        OPENSSL_INC_DIR="-I$OPENSSL_ROOT_DIR/include"
+                        if [ -d "$OPENSSL_ROOT_DIR/lib" ]; then
+                            OPENSSL_LIB_DIR="-L$OPENSSL_ROOT_DIR/lib"
+                        fi
+                    fi
+                    if [ -z "$OPENSSL_INC_DIR" ]; then
+                        OPENSSL_INC_DIR="$(pkg-config --cflags-only-I openssl 2>/dev/null || true)"
+                        OPENSSL_LIB_DIR="$(pkg-config --libs-only-L openssl 2>/dev/null || true)"
+                    fi
                     if [ -z "$OPENSSL_INC_DIR" ]; then
                         for cand in /opt/homebrew/opt/openssl@3 /usr/local/opt/openssl@3 /opt/homebrew /usr/local /usr; do
                             if [ -f "$cand/include/openssl/ssl.h" ]; then
