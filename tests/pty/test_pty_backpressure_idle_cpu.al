@@ -38,6 +38,13 @@ if childPath == void || childPath.len == 0 {
     childPath = "tests/pty/app_repaint.al"
 }
 cpuMax = 5.0
+# The interpreter-side spin this guard hunts reads 50%+ (the orphan
+# WRITE-filter shape). Below that, the child's own retry loop against a
+# full kernel pty buffer costs a few percent and differs by platform:
+# macOS settles under 5%, Linux (epoll tty buffering) lands near 6%.
+if sys.platform != "darwin" {
+    cpuMax = 10.0
+}
 cmv = os.getEnv("AL_BP_CPU_MAX")
 if cmv != void && cmv.len > 0 {
     cpuMax = float(cmv)

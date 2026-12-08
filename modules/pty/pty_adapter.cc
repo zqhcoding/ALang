@@ -14,6 +14,7 @@
 #include <sys/ioctl.h>
 #include <sys/poll.h>
 #include <sys/wait.h>
+#include <fcntl.h>
 #include <cerrno>
 #include <signal.h>
 #include <unistd.h>
@@ -548,25 +549,53 @@ LangSlot PtyWrite(LangModuleApi *api, LangSlot *args, int argc) {
       .func =
         [](void *c) {
           auto *pc = static_cast<PtyAsyncContext *>(c);
+          // Nonblocking slice loop. A blocking write() into a full pty with
+          // a never-reading or freshly-killed child is not woken by the
+          // slave hangup on every kernel (observed on Linux: the job sat in
+          // the syscall forever and cancelFlag could never run), so each
+          // iteration polls POLLOUT with a cancellation escape and writes
+          // only when the buffer accepts data.
+          int savedFlags = fcntl(pc->masterFd, F_GETFL, 0);
+          if (savedFlags >= 0) {
+            fcntl(pc->masterFd, F_SETFL, savedFlags | O_NONBLOCK);
+          }
           size_t total = 0;
           while (total < pc->writeLen) {
             // Stop on a concurrent close/kill/terminate: it closed (or is
             // about to close) the master fd, whose number a fresh spawn can
             // then recycle - writing past this point would inject this
-            // pty's payload into the replacement file. A write already
-            // inside the syscall is unaffected: the fd number was resolved
-            // to the original open file description at syscall entry, and
-            // the close's hangup wakes it with EIO.
+            // pty's payload into the replacement file.
             if (pc->cancelFlag.load(std::memory_order_relaxed) != 0) {
               pc->writeErr = 3;
               break;
+            }
+            struct pollfd pfd;
+            pfd.fd = pc->masterFd;
+            pfd.events = POLLOUT;
+            int pret = PtyPollCancellable(&pfd, 100, pc);
+            if (pc->cancelFlag.load(std::memory_order_relaxed) != 0) {
+              pc->writeErr = 3;
+              break;
+            }
+            if (pret < 0) {
+              if (errno == EINTR) {
+                continue;
+              }
+              pc->writeErr = 1;
+              pc->writeErrno = errno;
+              break;
+            }
+            if (pret == 0) {
+              continue;  // timed-out slice: re-check the cancel flag, poll again
             }
             ssize_t written = write(pc->masterFd, pc->writeData + total, pc->writeLen - total);
             if (written < 0) {
               // Retry an interrupted write: the host VM's signal activity
               // (SIGURG preemption ticks) interrupts long writes, and
               // classifying EINTR as a failure would drop data silently.
-              if (errno == EINTR) {
+              // EAGAIN/EWOULDBLOCK: the poll round raced a concurrent
+              // drain of the buffer - poll again instead of failing.
+              if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) {
                 continue;
               }
               pc->writeErr = 1;
@@ -578,6 +607,9 @@ LangSlot PtyWrite(LangModuleApi *api, LangSlot *args, int argc) {
               break;
             }
             total += static_cast<size_t>(written);
+          }
+          if (savedFlags >= 0) {
+            fcntl(pc->masterFd, F_SETFL, savedFlags & ~O_NONBLOCK);
           }
           pc->writeTotal = total;
         },
