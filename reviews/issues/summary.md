@@ -1159,3 +1159,7 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
 
 | 440 | 中 | **resolved（2026-12-07 ABI 验证轮 ASan 构建发现：PopFrame 失败导入分支先 GcUnref 后读 className，帧持末引用时 rc 归零即释放，读落已释放 slab；修复=快照 className 后再入集，ASan 守卫完整通过 + module,codec 聚焦回归全绿；pre-existing 于 ad564010e，release 视角潜伏）** | VM 失败导入路径释放后读（use-after-poison），ASan 必现中止、release 潜伏 |
 | 441 | 高 | tofix | JIT 把局部字符串实参标记为对象，导致热循环中的递归查找返回 void。开发方已在 macOS arm64 验证，待审计方验收。 |
+
+| 442 | 中 | open：方法形 `__finalize` 复活对象的二次死分发缺失——`RunMethodFinalizer` → `CallFunctionAndReturn`（合成 base frame 为 CodeModule 型，return 走 depth-1 module-return 分支）的调度结果容器滞留 rc=0 不销毁，elem 槽继续持有 self，对象 rc=1 存活至 teardown，二次销毁级联与分发都不会发生；首轮分发与 exactly-once 不受影响；SWEEPLIVE-SCAN 证据 + rc/jitoff/stress 三模式复现；P6 守卫 `tests/gc/test_gc_finalize_method_revive.al` 按存活契约收窄（首死复活 + exactly-once + 二死不 re-store），二次死完整断言随修复恢复；与 #418 的"rc=0 容器不级联"同型但免 stress 复现 |
+
+| 443 | 高 | open：channelSelect 的 waiter 条目陈旧解引用——M:N 并发下 entry 指针/迭代器跨线程 erase 后继续读（deque 构建 ASan container-overflow 3/3 确定性中止，list 试验同点变 heap-use-after-free，`detect_container_overflow=0` 功能全绿证伪其他内存错误）；锁纪律逐一核实无缺失，fault 定界 teardownState 内联 deregister 的 sendWaiters 迭代 `consumed` 读；两处已验证加固随票落库（ChannelSelectTeardown/re-register/teardownState 三点 mu 内 claim 协议封堵 kill-vs-re-register 双解除对 registrations 的竞态 + ChannelSelectDeregisterAll scan-break-rescan 重写）；pre-existing 于 5c21dbd79 前基线；修复方向=条目所有权票据/快照重验，修复后恢复 coroutine 回归门禁 |

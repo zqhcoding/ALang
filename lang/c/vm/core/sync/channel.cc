@@ -162,30 +162,46 @@ static void ChannelSelectDeregisterAll(VM *vm, ChannelSelectState *st) {
     ChannelData *data = reg.chanObj->chanData;
     {
       std::lock_guard<std::mutex> lock(data->mu);
-      for (auto it = data->sendWaiters.begin(); it != data->sendWaiters.end();) {
-        if (it->hf != st->hf) {
-          ++it;
-          continue;
+      // Both waiter queues drain with a scan-break-rescan loop instead of
+      // the erase-returned-iterator pattern: the iterator is never held
+      // across an erase, so no erase invalidation subtlety ( libc++ list
+      // node frees under ASan) can reach the next dereference. The lists
+      // hold at most a handful of entries per select, so the rescan cost
+      // is negligible.
+      bool removed = true;
+      while (removed) {
+        removed = false;
+        for (auto it = data->sendWaiters.begin(); it != data->sendWaiters.end(); ++it) {
+          if (it->hf != st->hf) {
+            continue;
+          }
+          if (!it->consumed || it->closedWake) {
+            ChannelUnpin(it->value);
+          }
+          data->sendWaiters.erase(it);
+          removed = true;
+          break;
         }
-        if (!it->consumed || it->closedWake) {
-          ChannelUnpin(it->value);
-        }
-        it = data->sendWaiters.erase(it);
       }
-      for (auto it = data->recvWaiters.begin(); it != data->recvWaiters.end();) {
-        if (it->hf != st->hf) {
-          ++it;
-          continue;
+      removed = true;
+      while (removed) {
+        removed = false;
+        for (auto it = data->recvWaiters.begin(); it != data->recvWaiters.end(); ++it) {
+          if (it->hf != st->hf) {
+            continue;
+          }
+          if (it->hasValue) {
+            Slot value = it->value;
+            it->value = Slot::Void();
+            it->hasValue = false;
+            data->recvWaiters.erase(it);
+            ChannelRequeueOrphanValue(vm, data, value);
+          } else {
+            data->recvWaiters.erase(it);
+          }
+          removed = true;
+          break;
         }
-        if (it->hasValue) {
-          Slot value = it->value;
-          it->value = Slot::Void();
-          it->hasValue = false;
-          it = data->recvWaiters.erase(it);
-          ChannelRequeueOrphanValue(vm, data, value);
-          continue;
-        }
-        it = data->recvWaiters.erase(it);
       }
     }
     GcUnref(reinterpret_cast<GcHeader *>(reg.chanObj));
@@ -206,13 +222,22 @@ void VM::ChannelSelectTeardown(HeapFrame *hf) {
                  (unsigned long long)hf->logCoroId, (void *)st, st->timer != nullptr ? 1 : 0);
   }
   // Clear the frame field first so no fresh resume interpretation can pick
-  // the state up, then run the delete handshake (a deadline timer may be
-  // firing on the event loop thread right now - same protocol as the
-  // in-intrinsic delete paths).
+  // the state up, then claim it through the delete handshake (a deadline
+  // timer may be firing on the event loop thread right now, and a resumed
+  // re-register may be moving the registrations out concurrently - the
+  // claim decides who owns the deregistration, the timer cancel and the
+  // delete). A concurrent disarmer that marked dead first owns everything:
+  // touching the state here would iterate its already-moved-out vector and
+  // drop the channel pins a second time.
   hf->selectState = nullptr;
+  bool claimed = false;
   {
     std::lock_guard<std::mutex> lock(st->mu);
+    claimed = !st->dead;
     st->dead = true;
+  }
+  if (!claimed) {
+    return;
   }
   // Remove the waiter entries before the state dies: a registered entry
   // whose hf points at this frame must not survive it (a later peer handoff
@@ -892,12 +917,13 @@ Slot VM::IntrinsicChannelSelect(const SlotArgsView &args) {
   // state) and frees the state.
   self = E().currentCoro_;
 
-  // Delete handshake (see ChannelSelectState::mu): mark dead under the lock
-  // so a concurrently firing timer callback stops touching the state, then
-  // deregister, then cancel the pending timer (a no-op if it is already in
-  // flight - the callback saw `dead` and will no-op too), then free. Must
-  // be called with NO channel lock held: ChannelSelectDeregisterAll takes
-  // each registered channel's mutex itself (std::mutex is not recursive).
+  // Delete handshake (see ChannelSelectState::mu): claim the state under the
+  // lock - a concurrent disarmer (the kill/abandonment teardown, or the
+  // resumed re-register's move-out) marks dead under the same mutex and owns
+  // the deregistration, the timer cancel and the delete. Two disarmers must
+  // never both walk the registrations: the second one iterates a vector the
+  // first one moved out (the container-overflow read) and drops the channel
+  // pins twice.
   auto teardownState = [&]() {
     if (self == nullptr || self->selectState == nullptr) {
       // Non-coroutine context (embedder RunFunction): no park state exists.
@@ -905,9 +931,15 @@ Slot VM::IntrinsicChannelSelect(const SlotArgsView &args) {
     }
     auto *oldState = static_cast<ChannelSelectState *>(self->selectState);
     self->selectState = nullptr;
+    bool claimed = false;
     {
       std::lock_guard<std::mutex> lock(oldState->mu);
+      claimed = !oldState->dead;
       oldState->dead = true;
+    }
+    if (!claimed) {
+      // The concurrent disarmer owns the deregistration and the delete.
+      return;
     }
     ChannelSelectDeregisterAll(this, oldState);
     if (oldState->timer != nullptr && eventLoop_ != nullptr) {
@@ -1271,21 +1303,30 @@ Slot VM::IntrinsicChannelSelect(const SlotArgsView &args) {
   // in any missing case entry - an entry of ours that already sits in a
   // channel queue is reused as-is (it is still the rendezvous point, and
   // its pinned send value predates the re-parse).
-  // Old-state deletion uses the same handshake as teardownState: the old
-  // timer's callback may be firing on the event loop thread right now.
+  // Old-state deletion uses the same handshake as teardownState, with the
+  // claim decided INSIDE the mutex: the registrations move out only when
+  // this path wins the claim, so a concurrently firing teardown (kill/
+  // abandonment) that marked dead first keeps the vector and runs the
+  // deregistration, the timer cancel and the delete itself.
   std::vector<ChannelSelectState::Registration> oldRegs;
+  bool oldClaimed = false;
   if (self->selectState != nullptr) {
     auto *old = static_cast<ChannelSelectState *>(self->selectState);
-    oldRegs = std::move(old->registrations);
-    self->selectState = nullptr;
     {
       std::lock_guard<std::mutex> lock(old->mu);
-      old->dead = true;
+      oldClaimed = !old->dead;
+      if (oldClaimed) {
+        oldRegs = std::move(old->registrations);
+        old->dead = true;
+      }
     }
-    if (old->timer != nullptr && eventLoop_ != nullptr) {
-      LangEventLoopDelTimer(eventLoop_, old->timer);
+    self->selectState = nullptr;
+    if (oldClaimed) {
+      if (old->timer != nullptr && eventLoop_ != nullptr) {
+        LangEventLoopDelTimer(eventLoop_, old->timer);
+      }
+      delete old;
     }
-    delete old;
   }
   auto *st = new ChannelSelectState();
   st->vm = this;
