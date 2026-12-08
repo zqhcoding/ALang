@@ -3,7 +3,7 @@
 - **分类**: GC（M:N 调度 + 阈值收集 + 新生代登记的交互）
 - **风险**: 中（仅 GC stress 轮环境出现；串行与常规模式全部干净；普查可见但 exit canary 的 leak 判定为 islands 而非 dangling 泄漏域外的真持有）
 - **日期**: 2026-11-30
-- **状态**: open（2026-12-07 审计方复探：当前树仍复现——同环境普查 leak=237 components=237 danglingRoots=128，形态一致（单成员 List island，rc=1 margin=1）；本次普查首次把 holder 归因到 **"newborn pending list (birth pin)"**，直接支持根因方向 1（跨线程消费后新生代登记判 abandoned、prune 以 birth pin 保留至 teardown）。2026-11-30，从原生持有引用生命周期修复（reviews/issues/issue_356_native_pin_leak_family_20261130.md）的验证中分离；该票的串行语义修复与功能守卫已落地）
+- **状态**: open（2026-12-08 审计方深查：根因面定界到 **M:N stress 下未配对的 Slot 拷贝/赋值保留 + teardown 清理遗漏**，引用操作级证据入内；三张既有修复方向逐一证伪/证实。2026-12-07 审计方复探：当前树仍复现——同环境普查 leak=237 components=237 danglingRoots=128，形态一致（单成员 List island，rc=1 margin=1）；普查首次把 holder 归因到 "newborn pending list (birth pin)"。2026-11-30，从原生持有引用生命周期修复（reviews/issues/issue_356_native_pin_leak_family_20261130.md）的验证中分离；该票的串行语义修复与功能守卫已落地）
 
 ## 现象
 
@@ -38,3 +38,18 @@ rg "leak objects" <dump>/alang_gc_leakcanary.log   # 178 components（守卫 tes
 1. 复核新生代登记在跨线程 GcUnref 后的 prune 行为（splice 时机、abandoned 判定）；
 2. 或普查侧把 "rc=1 + nativeHeld 无残留 + spawnable slab 复用" 的对象从 island 域排除；
 3. 修复后移除 test_gc_native_pinned_leaks.al census 臂的 stress env 跳过，让 GC Stress 轮直接钉住本场景。
+
+## 2026-12-08 引用操作级定界（AL_REFNODE_TRACE 证据）
+
+复现梯度（6 目录树、`AL_CO_SCHED_STRESS=on AL_CO_MN=2 AL_GC_THRESHOLD=64`、rc 与 full 模式同数）：单轮 0 泄漏；2 轮→5、3 轮→20、5 轮→50、10 轮→125（均为单成员 island，混合 List rc=1 margin=1 与 String rc=1 margin=0）。
+
+对泄漏 tuple 对象（className="list"）的逐引用操作序列（R/U 为 GcRef/GcUnref，ra 已符号化，slot 为持有 Slot 的地址）：
+
+1. 出生 rc=1（birth pin）→ 首引用转换（`Slot::MakeObject ← ConvertLangSlotToVmSlot` 的 R 1→2 + `GcHookNewbornFirstRef → ReleaseNewbornPin` 的 U 2→1，净 rc=1，flag 清）——handout pin 消费正常；
+2. 循环期内多次 `SlotCopySlow`（栈槽 0x16da…）与 `SlotAssignSlow`（堆槽 0x619…/0x10d…/0x61d…）保留，多数成对销毁；
+3. **存在未配对保留**：一个栈槽 SlotCopySlow（0x16da5fd90）与一个堆槽 SlotAssignSlow（0x10d19fdb8）的销毁从未运行——对象停在 rc=1，无任何被追踪的持有面（普查 margin=1 dangling）；
+4. "done" 输出之后（teardown 期）仍有 R/U 活动于该对象——EmergencyReleaseAll 的 frameStack_ 清理路径在跑，但漏掉上述两个槽的单元。
+
+逐一裁决既有方向：方向 1（prune abandoned 判定）**证伪**——普查 abandonedNewborns=0、birthPinned=0，prune 从未把任何对象判 abandoned；方向 2（普查排除）不采纳——对象确有真实泄漏单元，排除会掩盖缺陷；handout/延迟数据释放管线均健康（nativeHeld=0、DRDBG ghost=0）。"newborn pending list (birth pin)" 的 holder 归因是噪声：MnShutdownWorkers join 后 worker 的 TLS NewbornBatch 析构 flush 晚于最后一次 prune，条目未分类即被普查按 NewbornRegistryContains 命中。
+
+**下一步**：追 SlotCopySlow/SlotAssignSlow 未配对点的归属——嫌疑集中在 M:N park/恢复的保存槽（savedVars/park 快照）与 EmergencyReleaseAll 的 frameStack_ Clear 是否对全部槽形态释放（`f.slots.Clear()` 是否走 GcUnref）；修复后 census 应在 stress 环境转零，方向 3 的守卫解除随之落地。`--jit=disable` 同样泄漏（5/5/4），JIT 排除。
