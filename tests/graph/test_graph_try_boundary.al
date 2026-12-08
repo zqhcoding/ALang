@@ -27,7 +27,7 @@ try {
 } catch e {
   if str(e).contains("disabled in this build") {
     <: "SKIP: tensor graph runtime not enabled\n"
-    return
+    exit(0)
   }
   throw e
 }

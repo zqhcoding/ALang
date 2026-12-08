@@ -27,7 +27,7 @@ assert(r.find("CAUGHT") >= 0, %"ungated sys.exit must stay catchable, got: {r}")
 
 # ---- 2. doors-open mode and the signal door ---------------------------------
 r = os.popen(%"{bin} --no-eval {dir}/governance_child_signals.al 2>&1")
-assert(r.find("USR1-OK") >= 0, %"doors-open mode must allow protected signal enable, got: {r}")
+assert(r.find("USR1-REFUSED-RESERVED") >= 0, %"the runtime-reserved dump signals must refuse enable even in doors-open mode, got: {r}")
 assert(r.find("TERM-OK") >= 0, %"doors-open mode must allow protected termination signals, got: {r}")
 assert(r.find("EVAL-DENIED") >= 0, %"doors-open mode must keep eval gated, got: {r}")
 

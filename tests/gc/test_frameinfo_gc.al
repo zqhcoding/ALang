@@ -109,4 +109,7 @@ TestDeepFrameInfoUnderGC()
 TestBreakPointUnderGC()
 
 <: "PASSED: " + str(_PASS) + "  FAILED: " + str(_FAIL)
-exit(_FAIL > 0)
+if _FAIL > 0 {
+  exit(1)
+}
+exit(0)
