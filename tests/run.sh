@@ -11,6 +11,16 @@ case "$(uname -s)" in
     *)      echo "Unsupported OS: $(uname -s)"; exit 1 ;;
 esac
 
+# 16-byte struct atomics (GcString::subAnchor) compile to __atomic_load_16 /
+# __atomic_store_16 calls on GCC/Clang x86-64, so every C++ UT link that
+# embeds VM code needs libatomic there; the main CMake build probes and
+# links it the same way. macOS is native lock-free; Windows builds via
+# run.ps1.
+UT_ATOMIC_LIBS=""
+if [ "$OS_TYPE" = "linux" ]; then
+    UT_ATOMIC_LIBS="-latomic"
+fi
+
 # Shared library extension
 if [ "$OS_TYPE" = "macos" ]; then
     SHARED_LIB_EXT=".dylib"
@@ -1074,6 +1084,7 @@ run_test_round() {
                 if [ "$OS_TYPE" != "macos" ]; then
                     ut_link_libs="$ut_link_libs -ldl"
                 fi
+                ut_link_libs="$ut_link_libs $UT_ATOMIC_LIBS"
                 # -flto=auto: the archive objects are LTO IR (see the archive
                 # build above); the link stage resolves the cross-TU
                 # always_inline handlers here.
@@ -1084,7 +1095,7 @@ run_test_round() {
                     echo "VERDICT FAIL ut/$ut_name 0" >> "$VERDICT_LOG_FILE"
                     continue
                 fi
-            elif ! c++ -std=c++17 -O2 -o "$ut_bin" $test_srcs "$vm_dir"/event_loop.cc "$vm_dir"/crash_dump.cc "$vm_dir"/core/io/terminal.cc "$PROJECT_ROOT"/lang/common/logger.cc $ut_extra -I "$vm_dir" -I "$PROJECT_ROOT"/lang -I "$PROJECT_ROOT"/lang/c $ut_flags -lpthread 2>&1; then
+            elif ! c++ -std=c++17 -O2 -o "$ut_bin" $test_srcs "$vm_dir"/event_loop.cc "$vm_dir"/crash_dump.cc "$vm_dir"/core/io/terminal.cc "$PROJECT_ROOT"/lang/common/logger.cc $ut_extra -I "$vm_dir" -I "$PROJECT_ROOT"/lang -I "$PROJECT_ROOT"/lang/c $ut_flags -lpthread $UT_ATOMIC_LIBS 2>&1; then
                 echo "    ⚡ Build failed for $ut_name"
                 failed_tests+=("ut/$ut_name")
                 ut_total=$((ut_total + 1))
