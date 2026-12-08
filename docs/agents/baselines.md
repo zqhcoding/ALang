@@ -588,6 +588,42 @@ arming); it is accepted as the cost of the fair-share foundation.
 
 ## Test Baseline
 
+**Date:** 2026-12-08 | **Binary:** output/bin/al (Linux Deepin host, gcc 12.3.0
+Release LTO; Windows host MSVC Release; macOS arm64 Release)
+**Commit:** bf3a596fa for the Linux run; the Windows run and the focused passes
+ran on the same tree plus the docs-only ticket commits (8c9bc4b58). This is the
+cross-platform gate recorded while landing the libatomic link fix (the
+16-byte subAnchor atomic) and the per-platform compile-gap family.
+
+| Round | Total | Pass | Fail |
+|---|---|---|---|
+| 1 Main | 1574 | 1569 | 5 |
+| 2 Single-Worker | 1540 | 1538 | 2 |
+| 3 Forced-Parallel | 1539 | 1537 | 2 |
+| 4 Stress | 315 | 314 | 1 |
+| 5-7 GC rounds | 80 x3 | 80 x3 | 0 |
+
+Linux main-round failures are all filed tickets: the mem_suite exception
+workloads (issue_444, Linux-only exception-path retention), the two pty
+write-park guards (issue_447, idle-CPU spin plus a parked write that never
+settles on the epoll branch), and the stress-round generator-reentry flake.
+SPEC and the C++ UTs are green in every round; ut/resume_free is green after
+the stub's MakeBytes tracking fix. macOS arm64 passes the same guards; the
+wake-race guard (issue_448) aborts about one direct run in four there and is
+filed. A Linux full suite needs `OPENSSL_ROOT_DIR` pointed at a conda OpenSSL
+when the system libssl-dev is absent, and the C++ UT link now carries
+`-latomic` (tests/run.sh) alongside the cmake probe.
+
+Windows first full-suite record on this tree: 58 distinct failing tests
+across rounds -- the lsp family (19), fs symlink edges, os spawn/link edges,
+signal, safety, cli and jit guards -- all Windows console/symlink/platform
+gaps, none traceable to the compile fixes; the lsp family alone is a
+follow-up workstream. aui on the Linux host: 177/179 with the two NUL-parity
+guards red against the alang issue_446 family; on the Windows host: 170/179
+with seven pty/console e2e failures plus the same two NUL guards.
+
+---
+
 **Date:** 2026-11-25 | **Binary:** output/bin/al (macOS, Release)
 **Commit:** around aaa054e0, a transitional full-suite run that spans
 the finalizer-pipeline commit (fda88fc9) and the cache-fingerprint and tensor-constant
