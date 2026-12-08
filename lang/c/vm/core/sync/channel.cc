@@ -1232,13 +1232,17 @@ Slot VM::IntrinsicChannelSelect(const SlotArgsView &args) {
               continue;
             }
             const bool closedByClose = it->closedWake;
+            const bool wasConsumed = it->consumed;
             // A close wake still owns the value's pin; a receiver handoff
-            // moved it with the value (Void here).
+            // moved it with the value (Void here). Both entry fields are
+            // read before the erase: the erase invalidates the iterator,
+            // and a post-erase dereference lands in the deque's
+            // annotated tail (container-overflow under ASan).
             ChannelUnpin(it->value);
             data->sendWaiters.erase(it);
             if (closedByClose) {
               verdict = 2;
-            } else if (it->consumed) {
+            } else if (wasConsumed) {
               verdict = 1;
               commitIdx = static_cast<int64_t>(i);
               value = Slot::Void();
