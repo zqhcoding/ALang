@@ -1,0 +1,3 @@
+// EXIT_CODE=0
+PASS: jit attr load replays re-check the recorded receiver class
+Trace IR

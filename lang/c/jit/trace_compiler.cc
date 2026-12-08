@@ -2816,7 +2816,8 @@ void TraceCompiler::CompileLoadAttr(const IrNode &node, IrRef result) {
     // strip it at the load, on both ABIs.
     StageObjectArg(X86Emitter::RCX, objReg);
     emitter_.EmitMovRegImm64(X86Emitter::RDX, static_cast<uint64_t>(flatIdx));
-    emitter_.EmitLeaRegRegImm8(X86Emitter::R8, X86Emitter::RSP, kResultOff);
+    emitter_.EmitMovRegImm64(X86Emitter::R8, static_cast<uint64_t>(node.runtimeFuncId));
+    emitter_.EmitLeaRegRegImm8(X86Emitter::R9, X86Emitter::RSP, kResultOff);
     emitter_.EmitMovRegImm64(X86Emitter::RAX, reinterpret_cast<uint64_t>(JitLoadAttrFloat));
     emitter_.EmitSubRegImm32(X86Emitter::RSP, 32);
     emitter_.EmitCallReg(X86Emitter::RAX);
@@ -2824,7 +2825,8 @@ void TraceCompiler::CompileLoadAttr(const IrNode &node, IrRef result) {
 #else
     StageObjectArg(X86Emitter::RDI, objReg);
     emitter_.EmitMovRegImm64(X86Emitter::RSI, static_cast<uint64_t>(flatIdx));
-    emitter_.EmitLeaRegRegImm8(X86Emitter::RDX, X86Emitter::RSP, kResultOff);
+    emitter_.EmitMovRegImm64(X86Emitter::RDX, static_cast<uint64_t>(node.runtimeFuncId));
+    emitter_.EmitLeaRegRegImm8(X86Emitter::RCX, X86Emitter::RSP, kResultOff);
     emitter_.EmitMovRegImm64(X86Emitter::RAX, reinterpret_cast<uint64_t>(JitLoadAttrFloat));
     emitter_.EmitCallReg(X86Emitter::RAX);
 #endif
@@ -2890,7 +2892,8 @@ void TraceCompiler::CompileLoadAttr(const IrNode &node, IrRef result) {
     emitter_.EmitSubRegImm32(X86Emitter::RSP, 0x28);
     StageObjectArg(X86Emitter::RCX, objReg);
     emitter_.EmitMovRegImm64(X86Emitter::RDX, static_cast<uint64_t>(flatIdx));
-    emitter_.EmitLeaRegRegImm8(X86Emitter::R8, X86Emitter::RSP, 0x20);
+    emitter_.EmitMovRegImm64(X86Emitter::R8, static_cast<uint64_t>(node.runtimeFuncId));
+    emitter_.EmitLeaRegRegImm8(X86Emitter::R9, X86Emitter::RSP, 0x20);
     emitter_.EmitMovRegImm64(X86Emitter::RAX, reinterpret_cast<uint64_t>(JitLoadAttrInt));
     emitter_.EmitCallReg(X86Emitter::RAX);
     // Non-int attribute (slot became a double since recording) or bad flat
@@ -2919,7 +2922,8 @@ void TraceCompiler::CompileLoadAttr(const IrNode &node, IrRef result) {
     emitter_.EmitSubRegImm32(X86Emitter::RSP, 8);
     StageObjectArg(X86Emitter::RDI, objReg);
     emitter_.EmitMovRegImm64(X86Emitter::RSI, static_cast<uint64_t>(flatIdx));
-    emitter_.EmitLeaRegRegImm8(X86Emitter::RDX, X86Emitter::RSP, 0);
+    emitter_.EmitMovRegImm64(X86Emitter::RDX, static_cast<uint64_t>(node.runtimeFuncId));
+    emitter_.EmitLeaRegRegImm8(X86Emitter::RCX, X86Emitter::RSP, 0);
     emitter_.EmitMovRegImm64(X86Emitter::RAX, reinterpret_cast<uint64_t>(JitLoadAttrInt));
     emitter_.EmitCallReg(X86Emitter::RAX);
     // Same status check as the _WIN32 branch above (32-bit in-memory compare:

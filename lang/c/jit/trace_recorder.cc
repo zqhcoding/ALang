@@ -806,8 +806,9 @@ bool TraceRecorder::TryInlineMethod(const compiler::Code &calleeCode, size_t cal
         // helper validates the slot type (int/inline-int64-box vs double) and
         // the compiled check turns a non-zero status into a deopt.
         uint32_t attrExitId = NewSideExit(startCodeIndex_, SafeResumePc()).exitId;
-        AddNode(IR_LOAD_ATTR, resultType, obj, IrRef(), static_cast<ssize_t>(flatIdx), 0.0, 0, 0, 0, attrExitId, 0,
-                JitSlotInvalid, currentPc_, startCodeIndex_);
+        AddNode(IR_LOAD_ATTR, resultType, obj, IrRef(), static_cast<ssize_t>(flatIdx), 0.0, 0,
+                static_cast<ssize_t>(objPtr->classCodeIndex), 0, attrExitId, 0, JitSlotInvalid, currentPc_,
+                startCodeIndex_);
         if (inst.inst == Inst_LoadAttrReturn) {
           PushStack(resultRef);
           ++traceLength_;
@@ -852,8 +853,9 @@ bool TraceRecorder::TryInlineMethod(const compiler::Code &calleeCode, size_t cal
         // helper validates the slot type (int/inline-int64-box vs double) and
         // the compiled check turns a non-zero status into a deopt.
         uint32_t attrExitId = NewSideExit(startCodeIndex_, SafeResumePc()).exitId;
-        AddNode(IR_LOAD_ATTR, resultType, obj, IrRef(), static_cast<ssize_t>(flatIdx), 0.0, 0, 0, 0, attrExitId, 0,
-                JitSlotInvalid, currentPc_, startCodeIndex_);
+        AddNode(IR_LOAD_ATTR, resultType, obj, IrRef(), static_cast<ssize_t>(flatIdx), 0.0, 0,
+                static_cast<ssize_t>(objPtr->classCodeIndex), 0, attrExitId, 0, JitSlotInvalid, currentPc_,
+                startCodeIndex_);
         calleeStack.push_back(resultRef);
         ++traceLength_;
         break;
@@ -2571,8 +2573,12 @@ bool TraceRecorder::RecordInstructionImpl(const InstCall &inst, ssize_t offset) 
       // status (same rationale as the other Inst_LoadAttr sites above).
       // Int and float attr loads both carry a real side exit (see above).
       uint32_t attrExitId = NewSideExit(startCodeIndex_, SafeResumePc()).exitId;
-      AddNode(IR_LOAD_ATTR, resultType, objRef, IrRef(), static_cast<ssize_t>(flatIdx), 0.0, 0, 0, 0, attrExitId, 0,
-              JitSlotInvalid, currentPc_, startCodeIndex_);
+      // runtimeFuncId carries the recorded receiver's class (see
+      // RecordStoreAttrImm): the compiled helper re-checks it and side-exits
+      // when a replay's receiver class diverges, so a multiple-inheritance
+      // layout remap cannot redirect the read to a wrong attr slot.
+      AddNode(IR_LOAD_ATTR, resultType, objRef, IrRef(), static_cast<ssize_t>(flatIdx), 0.0, 0,
+              static_cast<ssize_t>(obj->classCodeIndex), 0, attrExitId, 0, JitSlotInvalid, currentPc_, startCodeIndex_);
       PushStack(resultRef);
       ++traceLength_;
       return true;
@@ -2622,8 +2628,11 @@ bool TraceRecorder::RecordInstructionImpl(const InstCall &inst, ssize_t offset) 
       // status (same rationale as the other Inst_LoadAttr sites above).
       // Int and float attr loads both carry a real side exit (see above).
       uint32_t attrExitId = NewSideExit(startCodeIndex_, SafeResumePc()).exitId;
-      AddNode(IR_LOAD_ATTR, resultType, objRef, IrRef(), static_cast<ssize_t>(flatIdx), 0.0, 0, 0, 0, attrExitId, 0,
-              JitSlotInvalid, currentPc_, startCodeIndex_);
+      // runtimeFuncId carries the recorded receiver's class (see
+      // RecordStoreAttrImm): the compiled helper re-checks it and side-exits
+      // when a replay's receiver class diverges.
+      AddNode(IR_LOAD_ATTR, resultType, objRef, IrRef(), static_cast<ssize_t>(flatIdx), 0.0, 0,
+              static_cast<ssize_t>(obj->classCodeIndex), 0, attrExitId, 0, JitSlotInvalid, currentPc_, startCodeIndex_);
       PushStack(resultRef);
       ++traceLength_;
       return true;
@@ -2682,8 +2691,11 @@ bool TraceRecorder::RecordInstructionImpl(const InstCall &inst, ssize_t offset) 
       // status (same rationale as the other Inst_LoadAttr sites above).
       // Int and float attr loads both carry a real side exit (see above).
       uint32_t attrExitId = NewSideExit(startCodeIndex_, SafeResumePc()).exitId;
-      AddNode(IR_LOAD_ATTR, resultType, objRef, IrRef(), static_cast<ssize_t>(flatIdx), 0.0, 0, 0, 0, attrExitId, 0,
-              JitSlotInvalid, currentPc_, startCodeIndex_);
+      // runtimeFuncId carries the recorded receiver's class (see
+      // RecordStoreAttrImm): the compiled helper re-checks it and side-exits
+      // when a replay's receiver class diverges.
+      AddNode(IR_LOAD_ATTR, resultType, objRef, IrRef(), static_cast<ssize_t>(flatIdx), 0.0, 0,
+              static_cast<ssize_t>(obj->classCodeIndex), 0, attrExitId, 0, JitSlotInvalid, currentPc_, startCodeIndex_);
       PushStack(resultRef);
       ++traceLength_;
       return true;

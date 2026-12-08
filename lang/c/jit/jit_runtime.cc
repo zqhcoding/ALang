@@ -243,11 +243,22 @@ void JitStoreSubscriptDict(int64_t objPtr, int64_t keyInt, int64_t valueInt, int
   *status = 0;
 }
 
-int64_t JitLoadAttrInt(int64_t objPtr, int64_t flatIdx, int32_t *status) {
+int64_t JitLoadAttrInt(int64_t objPtr, int64_t flatIdx, int64_t recordedClassCodeIndex, int32_t *status) {
   using lang::vm::Object;
   Object *obj = reinterpret_cast<Object *>(objPtr);
   if (obj == nullptr || flatIdx < 0 || static_cast<size_t>(flatIdx) >= obj->flatAttrs.size()) {
     *status = 1;
+    return 0;
+  }
+  // A receiver of a different class must not take the recorded flat index:
+  // a divergent (multiple-inheritance) layout would redirect the read to
+  // whatever attr sits at that index in the receiver's layout - a value-tag
+  // match would let the wrong slot's contents through unchallenged. The side
+  // exit resumes at a stack-neutral pc so the interpreter re-runs the load
+  // with its full layout-remap semantics (status=2, same classification as
+  // the store's class redo).
+  if (recordedClassCodeIndex > 0 && obj->classCodeIndex != static_cast<size_t>(recordedClassCodeIndex)) {
+    *status = 2;
     return 0;
   }
   const lang::vm::Slot &attr = obj->flatAttrs[static_cast<size_t>(flatIdx)];
@@ -263,12 +274,17 @@ int64_t JitLoadAttrInt(int64_t objPtr, int64_t flatIdx, int32_t *status) {
   return rv;
 }
 
-double JitLoadAttrFloat(int64_t objPtr, int64_t flatIdx, int64_t *status) {
+double JitLoadAttrFloat(int64_t objPtr, int64_t flatIdx, int64_t recordedClassCodeIndex, int64_t *status) {
   using lang::vm::Object;
   using lang::vm::Slot;
   Object *obj = reinterpret_cast<Object *>(objPtr);
   if (obj == nullptr || flatIdx < 0 || static_cast<size_t>(flatIdx) >= obj->flatAttrs.size()) {
     *status = 1;
+    return 0.0;
+  }
+  // Class flip guard, same rationale as the int variant above.
+  if (recordedClassCodeIndex > 0 && obj->classCodeIndex != static_cast<size_t>(recordedClassCodeIndex)) {
+    *status = 2;
     return 0.0;
   }
   const Slot &attr = obj->flatAttrs[static_cast<size_t>(flatIdx)];

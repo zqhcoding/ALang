@@ -1928,12 +1928,14 @@ void TraceCompilerArm64::CompileLoadAttr(const IrNode &node, IrRef result) {
   if (node.resultType == IR_FLOAT) {
     EmitSaveCallerSavedRegs();
 
-    // JitLoadAttrFloat(objPtr, flatIdx, status) -> double in D0
-    // X0 = objPtr, X1 = flatIdx, X2 = status ptr. The object ref can be a
-    // fallback call's raw result (tag still on) - strip it at the load.
+    // JitLoadAttrFloat(objPtr, flatIdx, recordedClassCodeIndex, status)
+    // -> double in D0. X0 = objPtr, X1 = flatIdx, X2 = recorded class,
+    // X3 = status ptr. The object ref can be a fallback call's raw result
+    // (tag still on) - strip it at the load.
     EmitLoadObjectArgFromRegOrSpill(Arm64Emitter::X0, objReg);
     emitter_.EmitMovRegImm64(Arm64Emitter::X1, static_cast<uint64_t>(flatIdx));
-    emitter_.EmitAddRegRegImm(Arm64Emitter::X2, Arm64Emitter::SP, kStatusOff);
+    emitter_.EmitMovRegImm64(Arm64Emitter::X2, static_cast<uint64_t>(node.runtimeFuncId));
+    emitter_.EmitAddRegRegImm(Arm64Emitter::X3, Arm64Emitter::SP, kStatusOff);
     emitter_.EmitMovRegImm64(Arm64Emitter::X9, reinterpret_cast<uint64_t>(JitLoadAttrFloat));
     emitter_.EmitBlrReg(Arm64Emitter::X9);
 
@@ -1964,12 +1966,13 @@ void TraceCompilerArm64::CompileLoadAttr(const IrNode &node, IrRef result) {
   } else {
     EmitSaveCallerSavedRegs();
 
-    // JitLoadAttrInt(objPtr, flatIdx, status) -> int64 in X0. The object ref
-    // can be a fallback call's raw result (tag still on) - strip it at the
-    // load, same as the float branch above.
+    // JitLoadAttrInt(objPtr, flatIdx, recordedClassCodeIndex, status)
+    // -> int64 in X0. The object ref can be a fallback call's raw result
+    // (tag still on) - strip it at the load, same as the float branch above.
     EmitLoadObjectArgFromRegOrSpill(Arm64Emitter::X0, objReg);
     emitter_.EmitMovRegImm64(Arm64Emitter::X1, static_cast<uint64_t>(flatIdx));
-    emitter_.EmitAddRegRegImm(Arm64Emitter::X2, Arm64Emitter::SP, kStatusOff);
+    emitter_.EmitMovRegImm64(Arm64Emitter::X2, static_cast<uint64_t>(node.runtimeFuncId));
+    emitter_.EmitAddRegRegImm(Arm64Emitter::X3, Arm64Emitter::SP, kStatusOff);
     emitter_.EmitMovRegImm64(Arm64Emitter::X9, reinterpret_cast<uint64_t>(JitLoadAttrInt));
     emitter_.EmitBlrReg(Arm64Emitter::X9);
 

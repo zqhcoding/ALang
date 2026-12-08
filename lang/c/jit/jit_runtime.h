@@ -133,8 +133,8 @@ void JitStoreSubscriptDict(int64_t objPtr, int64_t keyInt, int64_t valueInt, int
 // kTagInternedString slot WITHOUT any refcount adoption.
 uint64_t LangJitSubscriptString(int64_t gsPtr, int64_t index);
 
-int64_t JitLoadAttrInt(int64_t objPtr, int64_t flatIdx, int32_t *status);
-double JitLoadAttrFloat(int64_t objPtr, int64_t flatIdx, int64_t *status);
+int64_t JitLoadAttrInt(int64_t objPtr, int64_t flatIdx, int64_t recordedClassCodeIndex, int32_t *status);
+double JitLoadAttrFloat(int64_t objPtr, int64_t flatIdx, int64_t recordedClassCodeIndex, int64_t *status);
 
 void JitStoreAttrInt(int64_t objPtr, int64_t flatIdx, int64_t value, int64_t recordedClassCodeIndex, int32_t *status);
 void JitStoreAttrFloat(int64_t objPtr, int64_t flatIdx, double value, int64_t recordedClassCodeIndex, int32_t *status);
