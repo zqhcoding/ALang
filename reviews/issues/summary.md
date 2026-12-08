@@ -1104,7 +1104,7 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
 | 386 | 高 | 门控绕过家族（userinfo 冒号/大小写不敏感 FS/listen 解析失败回退 0.0.0.0） |
 | 387 | 高 | http 二进制 NUL 截断家族；Cookie 头丢失；req path 含 query |
 | 388 | 高 | socket 挂死/UAF 家族（recvBytes close 不唤醒/connect 陈旧帧/echo 掐断/端口包装/SIGPIPE） |
-| 389 | 中 | 治理一致性（sys.exit 可捕获/保护信号 doorsOpen 误拒/native.load 查询绕过白名单） |
+| 389 | 中 | tofix：三项治理一致性契约在当前 HEAD 全部成立——门控 sys.exit/exit() 退出码直传且旁路用户 catch（探针 rc=2/3 无 CAUGHT 输出）；--no-eval 独门下 eval 拒绝而保护信号 enable 与 fs 写全开；native.load 查询按白名单判定（fs 真/json 假）、--no-native 撤销胜过一切授权且 capability 模块自身同被拒；三项随 P4 capability-scan 重构顺带落定但当时未留守卫，补 tests/cli/test_governance_consistency_contracts.al 三族契约钉住，待审计方验收 |
 | 390 | 高 | 信号（disable UAF/回调内 waitSignal 孤儿忙旋/backtrace 非信号安全/SIGURG 假 EINTR） |
 | 391 | 中 | channelSelect 破坏挂起发送者 FIFO；截止与已提交交接竞态 |
 | 392 | 中 | 事件循环（AddTimer 回滚弹错项/WatchFd 重绑不一致/Windows timers 无锁/饱和跳过池探针） |
