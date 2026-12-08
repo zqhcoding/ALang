@@ -1033,27 +1033,29 @@ bool Compiler::CompileBreak(StmtConstPtr stmt) {
   const size_t loopEntryDepth = loopTryDepths_.back();
   // Path-scoped handled-set semantics: see CompileReturn. A break compiled
   // inside a finally copy skips the layers that path already left.
+  // Walk by index with a fresh access per use: a finally body may itself
+  // contain a try, whose compilation pushes onto enclosingTries_ and can
+  // reallocate the vector - a reference held across that call would dangle.
   const bool exitWalkFresh = exitHandledSeqs_.empty();
   for (size_t ti = enclosingTries_.size(); ti-- > loopEntryDepth;) {
-    EnclosingTry &layer = enclosingTries_[ti];
-    if (TryLayerHandled(layer.seq)) {
+    if (TryLayerHandled(enclosingTries_[ti].seq)) {
       continue;
     }
-    exitHandledSeqs_.push_back(layer.seq);
-    const size_t liveHandlers = layer.activeHandlers;
+    exitHandledSeqs_.push_back(enclosingTries_[ti].seq);
+    const size_t liveHandlers = enclosingTries_[ti].activeHandlers;
     for (size_t i = 0; i < liveHandlers; ++i) {
       AddInstruction(
         {.inst = Inst_TryExit, .offset = 0, .lineno = stmt->lineStart, .colStart = stmt->columnStart, .colLen = 0});
     }
-    if (layer.hasFinally && liveHandlers > 0) {
-      layer.activeHandlers = 0;
-      const auto &tryStmt = layer.tryStmt->stmt.Try;
+    if (enclosingTries_[ti].hasFinally && liveHandlers > 0) {
+      enclosingTries_[ti].activeHandlers = 0;
+      const auto &tryStmt = enclosingTries_[ti].tryStmt->stmt.Try;
       for (size_t i = 0; i < tryStmt.finallyLen; ++i) {
         ++finallyBodyDepth_;
         CallStmtHandler(tryStmt.finallyBody[i]);
         --finallyBodyDepth_;
       }
-      layer.activeHandlers = liveHandlers;
+      enclosingTries_[ti].activeHandlers = liveHandlers;
     }
   }
   if (exitWalkFresh) {
@@ -1100,25 +1102,24 @@ bool Compiler::CompileContinue(StmtConstPtr stmt) {
   // Path-scoped handled-set semantics: see CompileReturn.
   const bool exitWalkFresh = exitHandledSeqs_.empty();
   for (size_t ti = enclosingTries_.size(); ti-- > loopEntryDepth;) {
-    EnclosingTry &layer = enclosingTries_[ti];
-    if (TryLayerHandled(layer.seq)) {
+    if (TryLayerHandled(enclosingTries_[ti].seq)) {
       continue;
     }
-    exitHandledSeqs_.push_back(layer.seq);
-    const size_t liveHandlers = layer.activeHandlers;
+    exitHandledSeqs_.push_back(enclosingTries_[ti].seq);
+    const size_t liveHandlers = enclosingTries_[ti].activeHandlers;
     for (size_t i = 0; i < liveHandlers; ++i) {
       AddInstruction(
         {.inst = Inst_TryExit, .offset = 0, .lineno = stmt->lineStart, .colStart = stmt->columnStart, .colLen = 0});
     }
-    if (layer.hasFinally && liveHandlers > 0) {
-      layer.activeHandlers = 0;
-      const auto &tryStmt = layer.tryStmt->stmt.Try;
+    if (enclosingTries_[ti].hasFinally && liveHandlers > 0) {
+      enclosingTries_[ti].activeHandlers = 0;
+      const auto &tryStmt = enclosingTries_[ti].tryStmt->stmt.Try;
       for (size_t i = 0; i < tryStmt.finallyLen; ++i) {
         ++finallyBodyDepth_;
         CallStmtHandler(tryStmt.finallyBody[i]);
         --finallyBodyDepth_;
       }
-      layer.activeHandlers = liveHandlers;
+      enclosingTries_[ti].activeHandlers = liveHandlers;
     }
   }
   if (exitWalkFresh) {

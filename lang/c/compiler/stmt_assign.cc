@@ -1169,25 +1169,30 @@ bool Compiler::CompileReturn(StmtConstPtr stmt) {
   // finally ran before this statement's bytecode executes - re-processing
   // them would inline the body twice and emit handler pops for a segment of
   // the VM handler stack that no longer holds them.
-  for (auto it = enclosingTries_.rbegin(); it != enclosingTries_.rend(); ++it) {
-    if (TryLayerHandled(it->seq)) {
+  // Walk by index with a fresh access per use: compiling a finally body may
+  // itself compile a nested try, which pushes onto enclosingTries_ and can
+  // reallocate the vector. An iterator or reference held across that call
+  // would dangle (heap-use-after-free at compile time).
+  const size_t walkDepth = enclosingTries_.size();
+  for (size_t ti = walkDepth; ti-- > 0;) {
+    if (TryLayerHandled(enclosingTries_[ti].seq)) {
       continue;
     }
-    exitHandledSeqs_.push_back(it->seq);
-    const size_t liveHandlers = it->activeHandlers;
+    exitHandledSeqs_.push_back(enclosingTries_[ti].seq);
+    const size_t liveHandlers = enclosingTries_[ti].activeHandlers;
     for (size_t i = 0; i < liveHandlers; ++i) {
       AddInstruction(
         {.inst = Inst_TryExit, .offset = 0, .lineno = stmt->lineStart, .colStart = stmt->columnStart, .colLen = 0});
     }
-    if (it->hasFinally && liveHandlers > 0) {
-      it->activeHandlers = 0;
-      const auto &tryStmt = it->tryStmt->stmt.Try;
+    if (enclosingTries_[ti].hasFinally && liveHandlers > 0) {
+      enclosingTries_[ti].activeHandlers = 0;
+      const auto &tryStmt = enclosingTries_[ti].tryStmt->stmt.Try;
       for (size_t i = 0; i < tryStmt.finallyLen; ++i) {
         ++finallyBodyDepth_;
         CallStmtHandler(tryStmt.finallyBody[i]);
         --finallyBodyDepth_;
       }
-      it->activeHandlers = liveHandlers;
+      enclosingTries_[ti].activeHandlers = liveHandlers;
     }
   }
   if (exitWalkFresh) {
