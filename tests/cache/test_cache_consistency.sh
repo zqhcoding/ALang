@@ -609,9 +609,11 @@ OUT_CACHE14=$(run_alang "$TEST_DIR/t14/main.al")
 assert_output "After base slot gain (same-directory import)" "192" "$OUT_AFTER14"
 assert_output "Cache load after slot gain" "192" "$OUT_CACHE14"
 
-# Cross-platform file mtime (epoch seconds): macOS stat -f %m, GNU stat -c %Y.
+# Cross-platform file mtime (epoch seconds): GNU stat -c %Y (Linux), BSD/macOS
+# stat -f %m. GNU first: on GNU stat -f means filesystem status, where %m is
+# the free-block count - a valid (non-mtime) answer that must not be picked.
 mtime_of() {
-    stat -f %m "$1" 2>/dev/null || stat -c %Y "$1" 2>/dev/null || echo 0
+    stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null || echo 0
 }
 
 # Run the interpreter and also report the exit code (run_alang swallows it).
