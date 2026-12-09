@@ -9,13 +9,20 @@
 failures = ""
 
 # Arm 1: the toList() snapshot is frozen; set mutation during the walk is safe.
+# Set order is hash-internal and platform-seeded, so the asserts compare as a
+# set (same elements, no order or duplication claims).
 s = {1, 2, 3}
 snap = s.toList()
 for x : snap {
     s.add(x * 10)
 }
 assert(snap.len == 3, "the snapshot must stay frozen during the walk")
-assert(str(snap) == "[1, 2, 3]", "the snapshot must not observe the additions; got: " + str(snap))
+snapHas = {1: false, 2: false, 3: false}
+for x : snap {
+    snapHas[x] = true
+}
+assert(snapHas[1] && snapHas[2] && snapHas[3],
+    "the snapshot must not observe the additions; got: " + str(snap))
 after = s.toList()
 assert(after.len == 6, "the set must have taken all three additions; got len " + str(after.len))
 assert(after.contains(10) && after.contains(20) && after.contains(30), "the added members must be present")

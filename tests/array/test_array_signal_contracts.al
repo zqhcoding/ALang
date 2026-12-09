@@ -9,12 +9,17 @@
 #   - array.linspace count must be int (TypeError, not ValueError).
 import array
 import signal
+import sys
 
 # item: signal message names enableSignals (SIGHUP: waitable and not one of
-# the runtime-reserved dump signals, so the not-enabled diagnostic fires)
+# the runtime-reserved dump signals, so the not-enabled diagnostic fires).
+# Windows knows only the console subset - SIGBREAK plays the SIGHUP role
+# there (SIGINT goes through the console handler; SIGHUP/SIGALRM are
+# unknown names on that platform).
+probeName = sys.platform == "windows" ? "SIGBREAK" : "SIGHUP"
 ok = false
 try {
-    signal.waitSignal("SIGHUP")
+    signal.waitSignal(probeName)
 } catch e {
     ok = e.message.contains("call signal.enableSignals first") && !e.message.contains("EnableSignals")
 }

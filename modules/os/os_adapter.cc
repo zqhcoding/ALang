@@ -24,6 +24,7 @@ using lang::common::U8ToWide;
 #ifdef _WIN32
 #include <windows.h>
 #include <direct.h>
+#include <set>
 #include <tlhelp32.h>
 #include <io.h>
 #define getcwd _getcwd
@@ -60,6 +61,12 @@ void OsCoroContextCleanup(void *ctx) { OsAsyncContextFree(static_cast<OsAsyncCon
 // for the guard's whole lifetime: two overlapping children would otherwise
 // each save an already-clobbered mode and resurrect it on exit.
 static std::mutex g_spawnConsoleMutex;
+
+// Names whose in-process environment value is empty (Windows only): the
+// CRT erases a variable set to an empty string, so the registry is the
+// only place the "empty value is a valid value" contract can live.
+static std::mutex g_emptyEnvMutex;
+static std::set<std::string> g_emptyEnvNames;
 
 class ConsoleModeGuard {
  public:
@@ -156,6 +163,18 @@ LangSlot OsGetenv(LangModuleApi *api, LangSlot *args, int argc) {
     api->ThrowTypedError(api, "TypeError", "getEnv requires (name: str[, default: any])");
     return api->MakeVoid();
   }
+#ifdef _WIN32
+  // Win32/CRT treat an empty set as deletion, so the CRT answer cannot
+  // distinguish "empty value" from "absent". Names whose in-process value
+  // is empty answer from the registry first; child processes still observe
+  // the deletion (the Win32 block is unavoidable).
+  {
+    std::lock_guard<std::mutex> emptyLock(g_emptyEnvMutex);
+    if (g_emptyEnvNames.count(args[0].value.strVal) != 0) {
+      return MkStr(api, "");
+    }
+  }
+#endif
   const char *val = getenv(args[0].value.strVal);
   if (val == nullptr) {
     // return caller-provided default (void when omitted)
@@ -257,6 +276,17 @@ LangSlot OsSetenv(LangModuleApi *api, LangSlot *args, int argc) {
   }
 #ifdef _WIN32
   bool ok = _putenv_s(args[0].value.strVal, args[1].value.strVal) == 0;
+  if (ok) {
+    // Track the empty-value contract (see OsGetenv's registry note): an
+    // empty set erases the CRT entry and registers the name; a non-empty
+    // set or an unset drops the registration.
+    std::lock_guard<std::mutex> emptyLock(g_emptyEnvMutex);
+    if (args[1].value.strVal[0] == '\0') {
+      g_emptyEnvNames.insert(args[0].value.strVal);
+    } else {
+      g_emptyEnvNames.erase(args[0].value.strVal);
+    }
+  }
 #else
   bool ok = setenv(args[0].value.strVal, args[1].value.strVal, 1) == 0;
 #endif
@@ -283,6 +313,10 @@ LangSlot OsUnsetenv(LangModuleApi *api, LangSlot *args, int argc) {
   }
 #ifdef _WIN32
   bool ok = _putenv_s(args[0].value.strVal, "") == 0;
+  if (ok) {
+    std::lock_guard<std::mutex> emptyLock(g_emptyEnvMutex);
+    g_emptyEnvNames.erase(args[0].value.strVal);
+  }
 #else
   bool ok = unsetenv(args[0].value.strVal) == 0;
 #endif

@@ -6,6 +6,7 @@
 # its extension argument, extra positionals are rejected, and normalize()
 # keeps a literal trailing backslash on POSIX.
 import path
+import sys
 
 failures = ""
 
@@ -67,10 +68,17 @@ if !raised {
     failures += "relative ignored extra positionals; "
 }
 
-# Arm 6: POSIX keeps a literal trailing backslash.
+# Arm 6: POSIX keeps a literal trailing backslash (a legal filename byte
+# there); Windows treats backslash as the separator and collapses it.
 n = path.normalize("/a/b\\")
-if n != "/a/b\\" {
-    failures += "normalize ate a literal trailing backslash; got: " + n + "; "
+if sys.platform == "windows" {
+    if n != "/a/b" {
+        failures += "normalize collapsed the separator backslash; got: " + n + "; "
+    }
+} else {
+    if n != "/a/b\\" {
+        failures += "normalize ate a literal trailing backslash; got: " + n + "; "
+    }
 }
 
 assert(failures == "", failures)
