@@ -21,7 +21,7 @@ if expectedDir == "" {
 # weakly_canonical resolves symlinks: /tmp -> /private/tmp on macOS; compare
 # on the canonical form when the plain prefix does not match.
 first = searchPath[0]
-matches = first == expectedDir || scriptPath.beginsWith(first + "/") || scriptPath.beginsWith(first + "\\")
+matches = first == expectedDir || scriptPath.startsWith(first + "/") || scriptPath.startsWith(first + "\\")
 assert(matches, %"sys.path[0] must be the entry directory, got: {first}")
 
 # The interpreter-relative lib directory is present.

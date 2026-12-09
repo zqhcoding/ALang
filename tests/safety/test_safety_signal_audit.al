@@ -2,11 +2,19 @@
 # Audit mode downgrades signal-gate denials to the structured stderr event
 # line and lets the operation proceed -- including the protected
 # termination/forensics signals. Non-audit gated runs still refuse them.
+# POSIX-shaped contracts: Windows consoles know only the console subset
+# (SIGHUP/SIGQUIT are unknown names there).
 import os
+import sys
 import safety_test_util
 
 bin = safety_test_util.SysExec()
 dir = safety_test_util.EntryDir()
+
+if sys.platform == "windows" {
+  print("SKIP: the signal audit family is POSIX-signal shaped\n")
+  exit(0)
+}
 
 child = dir + "/signal_audit_child.al"
 

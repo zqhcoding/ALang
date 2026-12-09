@@ -17,8 +17,19 @@ try {
     }
 }
 <: usr1
-signal.enableSignals(["SIGTERM"])
-<: "TERM-OK"
+try {
+    signal.enableSignals(["SIGTERM"])
+    <: "TERM-OK"
+} catch e {
+    # Windows consoles cannot wait on SIGTERM; the doors-open enable itself
+    # is what the contract pins, and the unknown-name refusal on that
+    # platform is not a gate denial.
+    if str(e).contains("cannot be waited") {
+        <: "TERM-SKIP-WINDOWS"
+    } else {
+        <: "TERM-ERR"
+    }
+}
 if capability.query("eval") {
     <: "EVAL-ALLOWED"
 } else {

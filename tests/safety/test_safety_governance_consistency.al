@@ -31,9 +31,15 @@ r = os.popen(%"{bin} {dir}/governance_child_exit.al ungated 2>&1")
 assert(r.find("CAUGHT") >= 0, %"ungated sys.exit must stay catchable, got: {r}")
 
 # ---- 2. doors-open mode and the signal door ---------------------------------
+# The runtime-reserved dump signals (SIGUSR1/2) are POSIX names: Windows
+# knows only the console subset, so the reserved-refusal arm is POSIX.
 r = os.popen(%"{bin} --no-eval {dir}/governance_child_signals.al 2>&1")
-assert(r.find("USR1-REFUSED-RESERVED") >= 0, %"the runtime-reserved dump signals must refuse enable even in doors-open mode, got: {r}")
-assert(r.find("TERM-OK") >= 0, %"doors-open mode must allow protected termination signals, got: {r}")
+if sys.platform != "windows" {
+  assert(r.find("USR1-REFUSED-RESERVED") >= 0,
+         %"the runtime-reserved dump signals must refuse enable even in doors-open mode, got: {r}")
+}
+assert(r.find("TERM-OK") >= 0 || (sys.platform == "windows" && r.find("TERM-SKIP-WINDOWS") >= 0),
+       %"doors-open mode must allow protected termination signals, got: {r}")
 assert(r.find("EVAL-DENIED") >= 0, %"doors-open mode must keep eval gated, got: {r}")
 
 # ---- 3. native.load query agrees with the loader ----------------------------
