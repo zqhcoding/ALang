@@ -2,6 +2,7 @@
 # Updated: type/arg-count errors throw TypeError;
 # setEnv/unsetEnv/chDir return void; system decodes wait status.
 import os
+import sys
 
 mustTypeError = 0
 
@@ -112,14 +113,17 @@ try {
   assert(false, "should throw FileNotFoundError, got: " + type(e).name)
 }
 
-# chmod on a missing path carries .errno too
-try {
-  os.chmod("/nonexistent_dir_xyz_123/f", 420)
-  assert(false, "missing chmod target should throw FileNotFoundError")
-} catch e : FileNotFoundError {
-  assert(e.errno == 2, "chmod ENOENT carries errno 2, got: " + str(e.errno))
-} catch e {
-  assert(false, "should throw FileNotFoundError, got: " + type(e).name)
+# chmod on a missing path carries .errno too. POSIX-only: the Windows
+# adapter refuses chmod entirely (the CRT call has no faithful mapping).
+if sys.platform != "windows" {
+  try {
+    os.chmod("/nonexistent_dir_xyz_123/f", 420)
+    assert(false, "missing chmod target should throw FileNotFoundError")
+  } catch e : FileNotFoundError {
+    assert(e.errno == 2, "chmod ENOENT carries errno 2, got: " + str(e.errno))
+  } catch e {
+    assert(false, "should throw FileNotFoundError, got: " + type(e).name)
+  }
 }
 
 # uname ignores extra args (returns dict)

@@ -37,8 +37,10 @@ if not isWindows {
 
 # Runtime-reserved signals never appear in Names(): SIGUSR1 drives the VM's
 # per-thread stack capture and SIGUSR2 is the external dump request signal,
-# so enabling or waiting on them is refused on every platform.
-for nm : names {
+# so enabling or waiting on them is refused on every platform. The reserved
+# names resolve through number() only on POSIX (Windows has no SIGUSR*).
+if not isWindows {
+  for nm : names {
     assert(nm != "SIGKILL")
     assert(nm != "SIGSTOP")
     assert(nm != "SIGSEGV")
@@ -46,16 +48,17 @@ for nm : names {
     assert(nm != "SIGURG")   # runtime-reserved on POSIX; absent on Windows
     assert(nm != "SIGUSR1")  # runtime-reserved (stack capture)
     assert(nm != "SIGUSR2")  # runtime-reserved (external dump)
-}
+  }
 
-# number() still resolves the reserved names, but enable/wait refuse them
-assert(signal.number("SIGUSR1") >= 1)
-assert(signal.number("SIGUSR2") >= 1)
+  # number() still resolves the reserved names, but enable/wait refuse them
+  assert(signal.number("SIGUSR1") >= 1)
+  assert(signal.number("SIGUSR2") >= 1)
+}
 try {
-    signal.enableSignals(["SIGUSR1"])
-    assert(false)
+  signal.enableSignals(["SIGUSR1"])
+  assert(false)
 } catch e {
-    assert(true)
+  assert(true)
 }
 try {
     signal.waitSignal("SIGUSR2", 0)
