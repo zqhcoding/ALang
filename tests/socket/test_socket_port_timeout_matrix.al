@@ -4,6 +4,7 @@
 # (bind forms allow the ephemeral port 0 and reject 65536), and tcpRecvBytes
 # raises its own TimeoutError when no data arrives inside the window.
 import socket
+import sys
 import time
 import os
 
