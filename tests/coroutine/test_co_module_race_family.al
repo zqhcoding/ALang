@@ -169,8 +169,12 @@ assert(totalBad == 0, "concurrent subscripts returned the right characters, bad:
 
 # ---- 5. concurrent expandUser ----------------------------------------------
 # getpwnam's static buffer tore across workers; the reentrant lookup makes
-# every concurrent expansion agree.
+# every concurrent expansion agree. The compare normalizes separators: the
+# HOME variable may carry the native spelling while expandUser returns the
+# forward-slash form.
 home = os.getEnv("HOME", "")
+if home != "" {
+    home = home.replace("\\", "/")
 if home != "" {
     function expandWorker() {
         out = []

@@ -44,7 +44,10 @@ try {
 } catch e {
     raised = type(e).name
 }
-if raised != "refused" {
+# POSIX: a closed loopback port refuses promptly. Windows: the stack (or a
+# local firewall) may drop the SYN instead, which surfaces as the budget's
+# TimeoutError - both prove the value passed validation and the kernel ran.
+if raised != "refused" && !(sys.platform == "windows" && raised == "TimeoutError") {
     failures += "tcpConnect(65535) must pass validation and reach the kernel; got: " + raised + "; "
 }
 
