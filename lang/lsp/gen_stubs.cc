@@ -340,12 +340,17 @@ bool HasSharedLibExt(const fs::path &p) {
 // JSON. Using a subprocess keeps a broken module from killing generation.
 bool RunNativeSubprocess(const std::string &selfExe, const std::string &modulePath, std::string *jsonOut,
                          std::string *err) {
+  std::string cmd;
+#ifdef _WIN32
   // The whole command sits inside an extra quote pair: _popen hands the
   // line to "cmd /c <line>", and cmd strips the first and last quote
   // whenever the line starts with one - without the outer pair the exe
   // path's opening quote is eaten and the tail keeps a dangling one
   // ("filename syntax is incorrect" from every probe).
-  std::string cmd = "\"\"" + selfExe + "\" --gen-stubs-native \"" + modulePath + "\"\"";
+  cmd = "\"\"" + selfExe + "\" --gen-stubs-native \"" + modulePath + "\"\"";
+#else
+  cmd = "\"" + selfExe + "\" --gen-stubs-native \"" + modulePath + "\"";
+#endif
 #ifdef _WIN32
   std::FILE *pipe = _popen(cmd.c_str(), "rb");
 #else
