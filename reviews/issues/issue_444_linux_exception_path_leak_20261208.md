@@ -56,3 +56,10 @@ timeout 120 output/bin/al tests/gc/mem_suite/src/mem_gc_exception_rethrow.al
 mem_suite 在 Linux 主机上 `exception_churn` 与 `exception_rethrow` 判 PASS（增长斜率回落到
 监控阈值内），全量套件主轮的 `gc/mem_suite` 不再出现在失败清单；守卫
 `tests/gc/test_gc_exception_churn_leak.al` 在 Linux 上转绿，且 macOS 侧无回归。
+
+## 证据收窄（2026-12-09 会话，Linux 主机实测）
+
+- **GC 堆排除**：异常 churn 全程 `AL_GC_LEAKCANARY=1` 出口普查 `leak=0 components=0`（GC 可见对象零滞留）；mem_suite JSON 的 SLABTREND 显示每桶 alloc/free 全程平衡（b0: alloc=396633 free=396633；b1 差值 1254 = SLABLIVE 出口存活 1266，精确对账），且 **[GCPAGES] 各桶页数全程恒定**（b64=3 b96=2 b128=8 b384=15…）——GC slab 不增长，滞留不在 GC 堆也不在 slab 池。
+- **分配器排除**：`MALLOC_ARENA_MAX=1` 下整套 mem_suite 重跑，`exception_churn` 仍 FAIL_LEAK（10.657kB/sample，28186kB not released）——纯 glibc arena 保留假设不成立。
+- **形态**：增长**加速**（first_half_slope 4.06 → second_half_slope 10.66kB/sample）——指向按投掷次数累积的容器/表类结构或每次投掷的分配链在某处漏登回收，而非恒定斜率的 slab 保留。
+- **结论**：投掷路径上存在 ~90B/次量级的**非 GC malloc 泄漏**（~90B × 300k ≈ 28MB 与实测吻合）。rcAudit/canary 只追踪 GC 引用、无法命中；下一步定位工具 = Linux 主机 valgrind memcheck/massif 跑 churn 负载取泄漏分配栈（非 GC malloc 的调用点），候选面：异常对象链（ExceptionInfo 的非 GC 伴随分配）、诊断串、__cxa 异常池外伴随结构。
