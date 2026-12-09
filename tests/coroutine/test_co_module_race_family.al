@@ -175,7 +175,6 @@ assert(totalBad == 0, "concurrent subscripts returned the right characters, bad:
 home = os.getEnv("HOME", "")
 if home != "" {
     home = home.replace("\\", "/")
-if home != "" {
     function expandWorker() {
         out = []
         i = 0
