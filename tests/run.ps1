@@ -374,6 +374,79 @@ if ((Test-Path $cmakeCache) -and (Select-String -Path $cmakeCache -Pattern "ENAB
     $script:PerTestTimeoutMs = 120000
 }
 
+# Shared language-runtime archive for the heavy UTs (mirrors tests/run.sh's
+# ut_lang_archive): the runtime compiles once and every heavy UT links the
+# archive, instead of re-running cl over 40+ sources per harness.
+$script:UtLangObjDir = Join-Path $env:TEMP "alang_ut_langobj"
+$script:UtLangLib = Join-Path $env:TEMP "alang_ut_langobj.lib"
+
+function Test-UtLangArchiveFresh {
+    if (-not (Test-Path $script:UtLangLib)) {
+        return $false
+    }
+    $libTime = (Get-Item $script:UtLangLib).LastWriteTime
+    $newer = Get-ChildItem -Path (Join-Path $projectRoot "lang") -Recurse -Include "*.cc", "*.h", "*.list" |
+        Where-Object { $_.FullName -notmatch 'CMakeFiles|\\cli\\|\\api\\' } |
+        Where-Object { $_.LastWriteTime -gt $libTime } |
+        Select-Object -First 1
+    if ($newer) {
+        return $false
+    }
+    $cjson = Get-Item (Join-Path $projectRoot "modules\json\cjson-src\cJSON.c") -ErrorAction SilentlyContinue
+    if ($cjson -and $cjson.LastWriteTime -gt $libTime) {
+        return $false
+    }
+    return $true
+}
+
+function Build-UtLangArchive {
+    # modules/json/cjson-src/cJSON.c joins the archive: the lang/lsp JSON-RPC
+    # layer calls the cJSON API, and without its TU every heavy UT link fails
+    # on unresolved cJSON_* symbols.
+    $langSrcs = Get-ChildItem -Path (Join-Path $projectRoot "lang") -Recurse -Filter "*.cc" |
+        Where-Object { $_.FullName -notmatch 'CMakeFiles|\\cli\\|\\api\\|\\lsp\\main\.cc' }
+    $langSrcs += Get-Item (Join-Path $projectRoot "modules\json\cjson-src\cJSON.c")
+    Write-Host "  Building language-runtime archive for heavy UTs ..."
+    Remove-Item $script:UtLangObjDir -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item $script:UtLangLib -Force -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Path $script:UtLangObjDir -Force | Out-Null
+    $errLog = Join-Path $script:UtLangObjDir "build_err.txt"
+    # One object per source with a path-mangled name: two sources share a
+    # basename (c/compiler/pass/pass.cc vs ir/pass/pass.cc), so a batch
+    # /Fo-directory compile would silently overwrite one of them.
+    $ok = $true
+    foreach ($ls in $langSrcs) {
+        $objName = ($ls.FullName.Substring($projectRoot.Length + 1)) -replace '[\\/]', '__'
+        $objName = $objName -replace '\.(cc|c)$', '.obj'
+        $objPath = Join-Path $script:UtLangObjDir $objName
+        $clCmd = "cl.exe /nologo /std:c++20 /O2 /EHsc /Zc:preprocessor /DNOMINMAX /wd4819 /wd4996 /wd4146 /wd4101 /wd4267 /wd4244 /wd4018 /wd4068 /c `"$($ls.FullName)`" /Fo`"$objPath`" /I`"$projectRoot\lang`" /I`"$projectRoot\lang\c`" /I`"$projectRoot\lang\ir`" /I`"$projectRoot\lang\rt`" /I`"$projectRoot\modules\json\cjson-src`""
+        if ($script:vcvarsBatch) {
+            $clCmd = "call `"$($script:vcvarsBatch)`" >nul 2>&1 && $clCmd"
+        }
+        $null = cmd /c $clCmd 2>&1 | Add-Content -Path $errLog
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path $objPath)) {
+            Write-Host "    cl failed for: $($ls.FullName)"
+            $ok = $false
+            break
+        }
+    }
+    if (-not $ok) {
+        if (Test-Path $errLog) {
+            Get-Content $errLog -Tail 20 | Where-Object { $_ -match 'error|fatal' } | ForEach-Object { Write-Host "      $_" }
+        }
+        return
+    }
+    $libCmd = "lib.exe /nologo /OUT:`"$script:UtLangLib`" `"$script:UtLangObjDir\*.obj`""
+    if ($script:vcvarsBatch) {
+        $libCmd = "call `"$($script:vcvarsBatch)`" >nul 2>&1 && $libCmd"
+    }
+    $null = cmd /c $libCmd 2>&1 | Add-Content -Path $errLog
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path $script:UtLangLib)) {
+        Write-Host "    lib.exe archive step failed"
+        return
+    }
+}
+
 function Invoke-Alang {
     param([string]$Exe, [string[]]$Arguments, $InputBytes, [string[]]$EnvLines)
 
@@ -874,15 +947,21 @@ function RunTestRound {
 
             # "Heavy" UTs (marked by a needs_lang_obj file) link the language
             # runtime sources (vm/compiler/jit/lexer...) - liblang.dll does not
-            # export C++ internals, so the UT must compile them directly.
+            # export C++ internals, so the UT must compile them directly. The
+            # runtime compiles ONCE into a static archive shared by every heavy
+            # UT (mirrors tests/run.sh's ut_lang_archive): compiling 40+ sources
+            # per UT multiplied across the heavy set cost minutes per harness.
             $needsLangObj = Test-Path (Join-Path $utDir.FullName "needs_lang_obj")
 
-            # Heavy UTs compile 40+ sources: direct cl's .obj emission into a temp
-            # dir (cl requires the trailing backslash) so the repo working
-            # directory is not littered. Created up front: it also holds uniquely
-            # named copies of duplicate-basename sources (see below).
+            # The archive's object directory: path-mangled object names keep
+            # duplicate basenames (compiler/pass/pass.cc vs ir/pass/pass.cc)
+            # from overwriting each other, so no duplicate source copies are
+            # needed here. The archive paths are script-level (above).
+
+            # Heavy UTs compile their own TU into a temp dir (cl requires the
+            # trailing backslash) so the repo working directory is not littered.
             if ($needsLangObj) {
-                $objDir = Join-Path $env:TEMP "alang_ut_objs"
+                $objDir = Join-Path $env:TEMP ("alang_ut_objs_$utName")
                 New-Item -ItemType Directory -Path $objDir -Force | Out-Null
             }
 
@@ -893,30 +972,21 @@ function RunTestRound {
                 if ($clFound) {
                     $srcArgs = "`"$($srcFile.FullName)`""
                     if ($needsLangObj) {
-                        # Compile every language runtime .cc into this UT binary.
-                        # cJSON.c joins them: the lang/lsp JSON-RPC layer calls the
-                        # cJSON API, and without its TU every heavy UT link fails
-                        # on unresolved cJSON_* symbols.
-                        $langSrcs = Get-ChildItem -Path (Join-Path $projectRoot "lang") -Recurse -Filter "*.cc" |
-                            Where-Object { $_.FullName -notmatch 'CMakeFiles|\\cli\\|\\api\\|\\lsp\\main\.cc' }
-                        $langSrcs += Get-Item (Join-Path $projectRoot "modules\json\cjson-src\cJSON.c")
-                        # cl's /Fo dir mode names each .obj after the source
-                        # basename, so duplicate basenames (e.g. compiler/pass/
-                        # pass.cc vs ir/pass/pass.cc) silently overwrite each
-                        # other (LNK4042 -> unresolved symbols). Give every repeat
-                        # occurrence a uniquely named copy in $objDir.
-                        $seenNames = @{}
-                        foreach ($ls in $langSrcs) {
-                            $key = $ls.Name.ToLower()
-                            if ($seenNames.ContainsKey($key)) {
-                                $dupCopy = Join-Path $objDir ("$($ls.BaseName)_dup$($seenNames[$key]).cc")
-                                Copy-Item $ls.FullName $dupCopy -Force
-                                $seenNames[$key] = $seenNames[$key] + 1
-                                $srcArgs += " `"$dupCopy`""
-                            } else {
-                                $seenNames[$key] = 1
-                                $srcArgs += " `"$($ls.FullName)`""
-                            }
+                        # The language-runtime archive builds once and every heavy
+                        # UT links it. cJSON.c joins it: the lang/lsp JSON-RPC
+                        # layer calls the cJSON API, and without its TU every
+                        # heavy UT link fails on unresolved cJSON_* symbols.
+                        if (-not (Test-UtLangArchiveFresh)) {
+                            Build-UtLangArchive
+                        }
+                        if (-not (Test-Path $script:UtLangLib)) {
+                            $utBuilt = $false
+                            Write-Host "    language-runtime archive build failed; see $script:UtLangObjDir\build_err.txt"
+                            Record-Verdict "FAIL" "ut/$utName" "0"
+                            Add-Content -Path $script:VerdictFile -Value "VERDICT FAIL ut/$utName 0"
+                            $failedTests += "ut/$utName"
+                            $utTotal++
+                            continue
                         }
                     } else {
                         $srcArgs += " `"$vmDir\event_loop.cc`" `"$vmDir\crash_dump.cc`" `"$vmDir\core\io\terminal.cc`" `"$projectRoot\lang\common\logger.cc`""
@@ -992,7 +1062,13 @@ function RunTestRound {
                     # (lang/CMakeLists.txt): MSVC defaults the main thread to 1MB and
                     # the parse-depth UT's 1000-level recursive descent overflows
                     # before the AL_PARSE_DEPTH counter can report a clean error.
-                    $clCmd = "cl.exe /nologo /std:c++20 /O2 /EHsc /Zc:preprocessor /DNOMINMAX /wd4819 /wd4996 /wd4146 /wd4101 /wd4267 /wd4244 /wd4018 /wd4068 $objDirArg /Fe`"$outBin`" /I`"$vmDir`" /I`"$projectRoot\lang`" /I`"$projectRoot\lang\c`" /I`"$projectRoot\lang\c\compiler`" /I`"$projectRoot\lang\ir`" /I`"$projectRoot\lang\rt`" /I`"$projectRoot\modules\json\cjson-src`" $srcArgs /link ws2_32.lib /STACK:8388608"
+                    # The heavy UTs link the shared language-runtime archive
+                    # (a .lib passes through cl straight to the linker).
+                    $langLibArg = ""
+                    if ($needsLangObj) {
+                        $langLibArg = " `"$script:UtLangLib`""
+                    }
+                    $clCmd = "cl.exe /nologo /std:c++20 /O2 /EHsc /Zc:preprocessor /DNOMINMAX /wd4819 /wd4996 /wd4146 /wd4101 /wd4267 /wd4244 /wd4018 /wd4068 $objDirArg /Fe`"$outBin`" /I`"$vmDir`" /I`"$projectRoot\lang`" /I`"$projectRoot\lang\c`" /I`"$projectRoot\lang\c\compiler`" /I`"$projectRoot\lang\ir`" /I`"$projectRoot\lang\rt`" /I`"$projectRoot\modules\json\cjson-src`" $srcArgs /link ws2_32.lib /STACK:8388608$langLibArg"
                     if ($script:vcvarsBatch) {
                         $clCmd = "call `"$($script:vcvarsBatch)`" >nul 2>&1 && $clCmd"
                     }
