@@ -1173,6 +1173,14 @@ LangSlot OsGetTermSize(LangModuleApi *api, LangSlot *args, int argc) {
 // resolution (a redirected stdout must not flip the verdict -- getTermSize
 // probes stdout and would). Never throws: a closed or unrelated fd is
 // simply not a terminal.
+#ifdef _WIN32
+// The CRT raises the invalid-parameter handler for a descriptor outside
+// its table and the default handler terminates the process outright; a
+// probe of an unrelated fd must answer false instead of killing the run.
+static void __cdecl OsSilentInvalidParamHandler(const wchar_t *, const wchar_t *, const wchar_t *, unsigned int,
+                                                uintptr_t) {}
+#endif
+
 LangSlot OsIsatty(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc > 1) {
     api->ThrowTypedError(api, "TypeError", "isatty takes at most one argument (fd)");
@@ -1197,11 +1205,14 @@ LangSlot OsIsatty(LangModuleApi *api, LangSlot *args, int argc) {
     }
   }
 #ifdef _WIN32
+  _invalid_parameter_handler savedHandler = _set_thread_local_invalid_parameter_handler(OsSilentInvalidParamHandler);
   bool tty = _isatty(fd) != 0;
+  _set_thread_local_invalid_parameter_handler(savedHandler);
+  return api->MakeBool(tty ? 1 : 0);
 #else
   bool tty = ::isatty(fd) == 1;
-#endif
   return api->MakeBool(tty ? 1 : 0);
+#endif
 }
 
 // os.consoleOwned() -- Windows: whether the process's console was created

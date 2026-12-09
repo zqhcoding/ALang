@@ -8,7 +8,13 @@
 # sleeps delayed every other blocking task by their whole durations).
 
 import os
+import sys
 import time
+
+if sys.platform == "windows" {
+    <: "SKIP: the pipe-pool family drives POSIX sh shapes\n"
+    exit(0)
+}
 
 # ---- 1. second child must not break the first child's EOF ------------------
 # Spawn a long-lived reader FIRST, then a second child: without
