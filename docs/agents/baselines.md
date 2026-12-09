@@ -588,6 +588,22 @@ arming); it is accepted as the cost of the fair-share foundation.
 
 ## Test Baseline
 
+**Date:** 2026-12-09 (cross-platform close-out) | **Binary:** output/bin/al
+(macOS arm64 Release; Linux Deepin host gcc 12.3.0; Windows host MSVC Release)
+**Commit:** c3b420f5 plus the lsp popen-quoting follow-up (e88671dd). After
+the platform-gap sweep the twelve previously-failing Windows categories
+(os, array, set, path, signal, fs, sys, safety, cli, lsp, module, cache)
+run 232x3 green; the Linux 11-category focused set runs 223x3 green with
+the lsp popen regression closed. Remaining platform work is filed:
+the Windows http connect-phase deadline (issue_450), the Windows parallel
+socket flake family (issue_451), the Linux socket close race (issue_448),
+the Linux mem_suite exception workloads (issue_444), the stress-round
+generator-reentry flake (issue_445), and the Windows C++ UT builds (first
+MSVC compiles, minutes per harness; the earlier C1083 temp-dir collisions
+came from a concurrently running stray build).
+
+---
+
 **Date:** 2026-12-09 | **Binary:** output/bin/al (macOS arm64 Release; Linux
 Deepin host gcc 12.3.0 Release with OPENSSL_ROOT_DIR at a conda OpenSSL)
 **Commit:** 64ce076b (the lsp stdio-binary fix). Fresh full suite on the Linux
