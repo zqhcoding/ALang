@@ -419,7 +419,7 @@ function Build-UtLangArchive {
         $objName = ($ls.FullName.Substring($projectRoot.Length + 1)) -replace '[\\/]', '__'
         $objName = $objName -replace '\.(cc|c)$', '.obj'
         $objPath = Join-Path $script:UtLangObjDir $objName
-        $clCmd = "cl.exe /nologo /std:c++20 /O2 /EHsc /Zc:preprocessor /DNOMINMAX /wd4819 /wd4996 /wd4146 /wd4101 /wd4267 /wd4244 /wd4018 /wd4068 /c `"$($ls.FullName)`" /Fo`"$objPath`" /I`"$projectRoot\lang`" /I`"$projectRoot\lang\c`" /I`"$projectRoot\lang\ir`" /I`"$projectRoot\lang\rt`" /I`"$projectRoot\modules\json\cjson-src`""
+        $clCmd = "cl.exe /nologo /std:c++20 /O2 /EHsc /Zc:preprocessor /DNOMINMAX /wd4819 /wd4996 /wd4146 /wd4101 /wd4267 /wd4244 /wd4018 /wd4068 /c `"$($ls.FullName)`" /Fo`"$objPath`" /I`"$projectRoot\lang`" /I`"$projectRoot\lang\c`" /I`"$projectRoot\lang\c\compiler`" /I`"$projectRoot\lang\ir`" /I`"$projectRoot\lang\rt`" /I`"$projectRoot\modules\json\cjson-src`""
         if ($script:vcvarsBatch) {
             $clCmd = "call `"$($script:vcvarsBatch)`" >nul 2>&1 && $clCmd"
         }
