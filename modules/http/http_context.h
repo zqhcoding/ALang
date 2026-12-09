@@ -37,6 +37,17 @@ typedef struct HttpContext {
   // callback). HttpOnResponse frees such a context instead of resuming the
   // dead coroutine, so the abandoned wait neither leaks nor dereferences.
   int cancelled;
+  // Overall-deadline timer (the event-loop handle) and the resolution marker:
+  // the adapter arms a timer at the requested total timeout while the pool
+  // worker runs the libhv sync request, and on Windows the transport's own
+  // budgets do not preempt the connect phase (the stack's unreachable verdict
+  // lands first). Whoever resolves first wins. When the timer wins it resumes
+  // the coroutine with deferredFree=1 - the context stays alive for the
+  // worker's late delivery, which frees it (the resolved marker makes that
+  // delivery drop the result and reclaim the context).
+  void *timerHandle;
+  int resolved;
+  int deferredFree;
 } HttpContext;
 
 HttpContext *HttpContextNew(void);

@@ -16,6 +16,16 @@ void HttpContextFree(HttpContext *ctx) {
     return;
   }
   hlogd("[HttpContext] free %p (stream=%s)", ctx, ctx->streamShared ? "yes" : "no");
+  // Delete an armed overall-deadline timer: a free before the timer fired
+  // (the worker's completion won, or an abandoned wait) must not leave a
+  // callback pointing at freed memory on the event loop.
+  if (ctx->timerHandle != nullptr && ctx->langApi != nullptr) {
+    auto *api = static_cast<LangModuleApi *>(ctx->langApi);
+    if (api->DelEventLoopTimer != nullptr) {
+      api->DelEventLoopTimer(ctx->timerHandle);
+    }
+    ctx->timerHandle = nullptr;
+  }
   // Revoke staged early wakes carrying this context before the free: a
   // completion staged while the coroutine was RUNNING mid-native (the
   // arm-then-park race, e.g. a chunk wake hitting the streaming drain)

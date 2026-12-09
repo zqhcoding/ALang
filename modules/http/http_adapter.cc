@@ -165,10 +165,56 @@ static void HttpResumeCoro(void *api, void *hf, void *ioContext) {
   langApi->StopEventLoop();
 }
 
+// Overall-deadline timer callback (event-loop thread): the transport's own
+// budgets do not preempt the connect phase on every platform (on Windows the
+// stack's unreachable verdict lands inside the budget), so the adapter arms
+// a timer at the requested total timeout while the pool worker runs the
+// libhv sync request. Whoever resolves first wins; the late side sees
+// resolved and drops. Serialized with HttpOnResponse on the event loop.
+static void HttpOverallTimeoutTimerCb(void *ctxPtr, int fired, uint32_t timerId) {
+  (void)fired;
+  (void)timerId;
+  HttpContext *ctx = (HttpContext *)ctxPtr;
+  if (ctx == nullptr || ctx->resolved) {
+    return;
+  }
+  ctx->resolved = 1;
+  ctx->timerHandle = nullptr;
+  if (ctx->cancelled) {
+    // The wait was abandoned (a nested-native refusal threw past the park):
+    // the context is already scheduled for release; just drop the timer.
+    return;
+  }
+  ctx->cancelled = 1;
+  ctx->errcode = ETIMEDOUT;
+  ctx->errClass = kHttpErrTimeout;
+  // The resume must not free the context: the worker's sync call is still in
+  // flight and its late delivery owns the reclaim (resolved makes that
+  // delivery drop the result and free the context).
+  ctx->deferredFree = 1;
+  auto *api = (LangModuleApi *)ctx->langApi;
+  hlogw("[HttpAdapter] <<< overall deadline fired, resuming with TimeoutError");
+  HttpResumeCoro(api, ctx->langCoro, ctx);
+}
+
 static void HttpOnResponse(void *ctxPtr, HttpHvResult *result) {
   HttpContext *ctx = (HttpContext *)ctxPtr;
   if (ctx == nullptr) {
     return;
+  }
+  if (ctx->resolved) {
+    // The overall-deadline timer won this wait: the coroutine already
+    // resumed with the timeout error and deferred its free to this point
+    // (the worker's late delivery reclaims the context). The result itself
+    // stays with the marshal callback, which frees it after this returns.
+    ctx->cancelled = 1;
+    HttpContextFree(ctx);
+    return;
+  }
+  ctx->resolved = 1;
+  if (ctx->timerHandle != nullptr && ctx->langApi != nullptr) {
+    ((LangModuleApi *)ctx->langApi)->DelEventLoopTimer(ctx->timerHandle);
+    ctx->timerHandle = nullptr;
   }
   if (ctx->cancelled) {
     // The coroutine that owned this wait abandoned it (a nested-native park
@@ -284,7 +330,11 @@ static void ThrowHttpCtxError(LangModuleApi *api, HttpContext *ctx) {
   double secs = ctx->timeoutSec;
   std::string host = ctx->errHost != nullptr ? ctx->errHost : "";
   int port = ctx->errPort;
-  HttpContextFree(ctx);
+  // A deadline-timer resume defers the free: the worker's sync call is still
+  // in flight and its late delivery reclaims the context.
+  if (!ctx->deferredFree) {
+    HttpContextFree(ctx);
+  }
 
   ThrowHttpError(api, errClass, errcode, host, port, secs);
 }
@@ -533,6 +583,16 @@ LangSlot HttpGet(LangModuleApi *api, LangSlot *args, int argc) {
   ctx->timeoutSec = timeoutSec;
 
   HttpHvGetAsync(url, timeoutSec, connectTimeoutSec, verifyPeer, caBundle.c_str(), api, HttpOnResponse, ctx);
+
+  // Overall-deadline timer: the transport's own budgets do not preempt the
+  // connect phase on every platform (on Windows the stack's unreachable
+  // verdict lands inside the budget), so the adapter enforces the requested
+  // total timeout itself and resumes with TimeoutError when it fires. The
+  // worker's late delivery reclaims the context (see HttpOnResponse).
+  double overallMs = timeoutSec * 1000.0;
+  if (overallMs > 0.0 && overallMs <= 4294967295.0) {
+    ctx->timerHandle = api->AddEventLoopTimer((uint32_t)overallMs, HttpOverallTimeoutTimerCb, ctx);
+  }
 
   try {
     api->CoroBlockWithCleanup(api, ctx, HttpContextCleanup);
