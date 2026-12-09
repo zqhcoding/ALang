@@ -64,6 +64,7 @@ while time.monotonicMs() < packDeadline && !packer.exited() {
     }
     time.sleep(0.05)
 }
+packRc = packer.wait()
 assert(packRc == 0, %"al --pack must succeed; out: {packOut}")
 
 child = os.spawn([isWin ? artPath + ".exe" : artPath])

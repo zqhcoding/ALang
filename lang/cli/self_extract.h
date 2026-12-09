@@ -988,9 +988,11 @@ inline bool IsSfxCacheEntryName(const std::string &entryName, const std::string 
 inline bool SfxCacheDirOwnedByCurrentUser(const std::string &dir) {
 #ifdef _WIN32
   // Owner check via the file's security descriptor: the directory must be
-  // owned by the SID of the current process token's user. A planted entry
-  // (another account, or an elevated service) fails the comparison and the
-  // caller re-extracts into a fresh directory.
+  // owned by the SID of the current process token's user, or by one of the
+  // token's own enabled groups. An elevated session (an ssh terminal, an
+  // admin console) creates objects owned by its Administrators group
+  // rather than the user, and that is still our own creation; a planted
+  // entry from another account matches neither.
   PACL dacl = nullptr;
   PSECURITY_DESCRIPTOR sd = nullptr;
   PSID owner = nullptr;
@@ -1020,9 +1022,22 @@ inline bool SfxCacheDirOwnedByCurrentUser(const std::string &dir) {
     LocalFree(sd);
     return false;
   }
+  DWORD groupsLen = 0;
+  (void)GetTokenInformation(token, TokenGroups, nullptr, 0, &groupsLen);
+  std::vector<char> groupsBuf(groupsLen);
+  const bool groupsOk =
+    groupsLen != 0 && GetTokenInformation(token, TokenGroups, groupsBuf.data(), groupsLen, &groupsLen) != 0;
   CloseHandle(token);
   const PSID userSid = reinterpret_cast<TOKEN_USER *>(tokenBuf.data())->User.Sid;
-  const bool owned = userSid != nullptr && EqualSid(owner, userSid) != FALSE;
+  bool owned = userSid != nullptr && EqualSid(owner, userSid) != FALSE;
+  if (!owned && groupsOk) {
+    const TOKEN_GROUPS *groups = reinterpret_cast<TOKEN_GROUPS *>(groupsBuf.data());
+    for (DWORD i = 0; i < groups->GroupCount && !owned; ++i) {
+      if ((groups->Groups[i].Attributes & SE_GROUP_ENABLED) != 0 && EqualSid(owner, groups->Groups[i].Sid) != FALSE) {
+        owned = true;
+      }
+    }
+  }
   LocalFree(sd);
   return owned;
 #else
