@@ -6,6 +6,12 @@
 # wrapping into an early wake.
 import signal
 import os
+import sys
+
+if sys.platform == "windows" {
+    <: "SKIP: the signal-wait contracts are POSIX-signal shaped\n"
+    exit(0)
+}
 
 # --- a bad name mid-list fails the call without enabling earlier entries ---
 try {

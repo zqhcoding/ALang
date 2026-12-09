@@ -7,7 +7,10 @@ import fs
 import os
 import sys
 
-assert(sys.platform != "windows", "chDir link shapes are POSIX-only; run on a POSIX host")
+if sys.platform == "windows" {
+    <: "SKIP: chDir link shapes are POSIX-only; run on a POSIX host\n"
+    exit(0)
+}
 
 BASE = "/tmp/alang_cwdlink"
 try {

@@ -9,7 +9,10 @@ import fs
 import os
 import sys
 
-assert(sys.platform != "windows", "the NUL process-I/O fixture is POSIX-only")
+if sys.platform == "windows" {
+    <: "SKIP: the NUL process-I/O fixture is POSIX-only\n"
+    exit(0)
+}
 
 fs.writeBytes("/tmp/alang_os_nul.bin", b"a\x00b")
 

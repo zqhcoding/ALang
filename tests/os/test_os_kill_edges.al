@@ -6,7 +6,10 @@
 import os
 import sys
 
-assert(sys.platform != "windows", "os.kill edges are POSIX-only; run on a POSIX host")
+if sys.platform == "windows" {
+    <: "SKIP: os.kill edges are POSIX-only; run on a POSIX host\n"
+    exit(0)
+}
 
 # 1) Negative pid other than -1 is a ValueError (it would address a process
 #    group); -1 is accepted by the API surface (broadcast semantics belong

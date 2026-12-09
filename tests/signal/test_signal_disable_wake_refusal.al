@@ -8,7 +8,13 @@
 #      no orphan timer churns the event loop afterwards (subsequent waits
 #      stay fast and the process stays responsive).
 import signal
+import sys
 import time
+
+if sys.platform == "windows" {
+    <: "SKIP: the signal-wait contracts are POSIX-signal shaped\n"
+    exit(0)
+}
 
 # ---- 1. disable wakes the parked waiter -------------------------------------
 signal.enableSignals(["SIGCONT"])

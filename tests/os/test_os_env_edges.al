@@ -4,6 +4,7 @@
 # including the default-value form. The changes are process-local (children
 # spawned later inherit them, which the last case pins).
 import os
+import sys
 
 VAR = "ALANG_ENV_EDGES_XYZ"
 
@@ -45,8 +46,10 @@ os.unsetEnv(VAR)
 os.unsetEnv("ALANG_ENV_EDGES_ABSENT_XYZ")
 
 # 6) A later child inherits the mutation (the change is process-wide).
+# The expansion syntax is the shell's: %VAR% on the Windows console.
 os.setEnv("ALANG_ENV_EDGES_CHILD", "inherited")
-r = os.popen("echo V=$ALANG_ENV_EDGES_CHILD")
+inheritCmd = sys.platform == "windows" ? "echo V=%ALANG_ENV_EDGES_CHILD%" : "echo V=$ALANG_ENV_EDGES_CHILD"
+r = os.popen(inheritCmd)
 assert(r.find("V=inherited") >= 0, %"the spawned child must inherit the value, got: {r}")
 os.unsetEnv("ALANG_ENV_EDGES_CHILD")
 
