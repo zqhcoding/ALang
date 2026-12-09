@@ -46,10 +46,25 @@ fs.writeFile(tmp + "/main.al",
 artPath = tmp + "/myapp"
 packArgv = [alPath, "--pack", "--app-version", "v9.9.9", "-o", artPath, tmp + "/main.al"]
 if isWin {
-    packArgv[4] = artPath + ".exe"
+    # The exe suffix rides the -o value; find it by name (a fixed index
+    # overwrote "-o" itself on Windows and the pack lost its output flag).
+    for i : range(0, packArgv.len) {
+        if packArgv[i] == "-o" {
+            packArgv[i + 1] = artPath + ".exe"
+        }
+    }
 }
 packer = os.spawn(packArgv)
-assert(packer.wait() == 0, "al --pack must succeed")
+packOut = ""
+packDeadline = time.monotonicMs() + 60000
+while time.monotonicMs() < packDeadline && !packer.exited() {
+    s = packer.read()
+    if s != "" {
+        packOut += s
+    }
+    time.sleep(0.05)
+}
+assert(packRc == 0, %"al --pack must succeed; out: {packOut}")
 
 child = os.spawn([isWin ? artPath + ".exe" : artPath])
 out = ""
