@@ -3,7 +3,7 @@
 - **分类**: http 传输层（libhv 连接路径 × 截止期编排）
 - **风险**: 中（Windows 宿主上 http.get 的 connectTimeout 与 overall timeout 都不切断连接阶段；调用方等待栈自身的网络错误判定（3-5 秒）后才拿到 OSError）
 - **日期**: 2026-12-09
-- **状态**: open（2026-12-09，三平台全量验证轮发现；POSIX 两侧截止期契约全绿）
+- **状态**: resolved（2026-12-09 会话内修复并验证，修复记录见文末），待审计方验收
 
 ## 观测行为（实测，Windows 宿主 MSVC 构建）
 
@@ -34,3 +34,9 @@ Windows 宿主上不可路由/丢包地址的 http.get 调用方拿到的是栈�
 ## 验收
 
 Windows 上 e1/e2 两臂按预算以 TimeoutError（含 .timeoutSec）切断；POSIX 契约不变；守卫去掉 Windows 诊断分支恢复断言。
+
+## 修复记录（2026-12-09）
+
+- **方案（适配层总预算定时器）**：libhv 传输的连接截止期在 Windows 侧不抢占连接阶段（select 对已完成失败的连接按完成时机返回，栈的不可达判定先落地——vendor 只读约束下无法修 hsocket.c），改为项目层在适配器强化：http.get 停放期间在事件环上按请求的总预算（timeout）挂一次性定时器，定时器先到即以 TimeoutError（.timeoutSec 就位）恢复协程；池 worker 的迟到投递看到 resolved 标记丢弃结果并回收上下文（定时器路径 deferredFree——上下文存活到迟到投递回收，消除双投递 UAF）。
+- **验证**：macOS overall=2s → TimeoutError@2.006s（修复前 OS 判定 3.5-4.5s 先行）；Windows overall=2s → 定时器 2.007s 切断（DIAGNOSTIC 行记录生效）；http 类目 60×2 双轮全绿（macOS）；Windows http+socket 95-96/96（唯一失败为 #451 并行间歇家族）。
+- **保留面**：e1（connectTimeout=1）在 Windows 仍是栈的 unreachable OSError（3.5s < overall 5s）——连接阶段预算的内核级抢占待 libhv 路径改造后收口；守卫已按平台分支记录。

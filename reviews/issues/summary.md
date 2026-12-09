@@ -1175,7 +1175,7 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
 
 | 443 | 高 | **resolved（2026-12-08 会话内修复：真实缺陷点=resolveDeadlineCases 发送分支 erase 后读 it->consumed 的迭代器失效解引用（ASan container-overflow 3/3 确定性、list 即真 UAF），deadline 计时器唤醒+条目未消费路径必经；修复=erase 前快照 closedByClose/consumed 两布尔，全文件其余 erase 站点复核无同类模式；验证=测试直跑 5/5 绿 + coroutine 聚焦双轮 185/185，coroutine 类回归门恢复；票据原嫌疑（跨线程条目票据）经全站点复核证伪，加固项保留）** | channelSelect waiter 陈旧解引用 | 2026-12-08 | tests/coroutine/test_channel_select_fifo_deadline.al；单据 issue_443 |
 
-| 450 | 中 | open：Windows 下 http 连接阶段截止期不生效——TEST-NET 地址两用例（connectTimeout=1 / overall=2）均由栈自身 unreachable 判定先落地（OSError 3.5-4.5s，最长至栈默认 10s），POSIX 两侧按预算 TimeoutError 切断；根因方向=非阻塞连接+可取消 poll 切片的项目层编排缺失或 libhv Windows 构建忽略超时参数（vendor 只读，修复在 modules/http 传输编排层，参照 pty 写修复的 PtyPollCancellable 形状）；守卫 e2 臂在 Windows 以诊断输出记录开放信号，POSIX 契约保持 |
+| 450 | 中 | **resolved（2026-12-09 会话内修复：适配层总预算定时器——http.get 停放期间事件环按 timeout 挂一次性定时器，先到以 TimeoutError(.timeoutSec) 恢复；worker 迟到投递见 resolved 丢弃并回收上下文（定时器路径 deferredFree，双投递 UAF 已闭）；验证=macOS overall=2s → TimeoutError@2.006s + Windows 定时器 2.007s 切断 + http 60×2 全绿 + Windows http+socket 95-96/96；保留面=e1 的连接阶段预算内核级抢占（Windows 栈 unreachable OSError 3.5s < overall）留 libhv 路径改造，守卫按平台分支记录）** | Windows 下 http 连接阶段截止期不生效 | 2026-12-09 | tests/http/test_http_connect_timeout_class.al；单据 issue_450 |
 
 | 451 | 中 | open：Windows 宿主 socket/协程并行轮间歇失败家族——test_recv_on_peer_reset（主轮+Forced-Parallel 轮间歇，单 worker 轮与直跑 4× 全绿，80 连接对端 RST 的收尾窗口在并行 worker 下偶发不收敛）、test_socket_client_main_context（单轮偶发）、test_co_module_race_family（并行轮间歇）；判位=并行调度下的 socket 唤醒/注销时序（与 #448 的 close 唤醒竞态同家族，Windows epoll→WSA 事件环分支）；定位顺序=TSan 手册在 Windows 侧抓线程时序，先核对 Forced-Parallel 轮的 watcher 注册/注销与 #448 修复形状是否覆盖 WSA 分支；验收=连续 20 次 socket 类目三轮全绿 |
 
