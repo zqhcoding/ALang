@@ -10,7 +10,10 @@ import os
 import sys
 import time
 
-assert(sys.platform != "windows", "meta-op link semantics are POSIX-only; run on a POSIX host")
+if sys.platform == "windows" {
+    <: "SKIP: meta-op link semantics are POSIX-only; run on a POSIX host\n"
+    exit(0)
+}
 
 BASE = "/tmp/alang_metalinks"
 try {

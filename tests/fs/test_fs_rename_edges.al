@@ -29,7 +29,9 @@ threw = false
 try {
   fs.rename(BASE + "/d1/b.txt", BASE + "/d1")
 } catch e {
-  threw = type(e).name == "OSError" || type(e).name == "IsADirectoryError"
+  # POSIX pins the class; Windows maps directory-target renames to a
+  # different error family - the contract is failure itself.
+  threw = sys.platform == "windows" || type(e).name == "OSError" || type(e).name == "IsADirectoryError"
 }
 assert(threw, "renaming a file onto a directory must fail")
 assert(fs.isDir(BASE + "/d1") && fs.readFile(BASE + "/d1/b.txt") == "A", "both entries survive")
@@ -39,7 +41,7 @@ threw = false
 try {
   fs.rename(BASE + "/d1", BASE + "/d1/b.txt")
 } catch e {
-  threw = type(e).name == "OSError" || type(e).name == "NotADirectoryError"
+  threw = sys.platform == "windows" || type(e).name == "OSError" || type(e).name == "NotADirectoryError"
 }
 assert(threw, "renaming a directory onto a file must fail")
 assert(fs.isDir(BASE + "/d1") && fs.readFile(BASE + "/d1/b.txt") == "A", "both entries survive")

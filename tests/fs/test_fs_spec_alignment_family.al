@@ -69,23 +69,27 @@ if mk == 0 {
 
 # Arm 4: chmod rejects out-of-range modes.
 fs.writeFile(dir + "/chmod.txt", "x")
-raised = false
-try {
-    fs.chmod(dir + "/chmod.txt", -1)
-} catch e : ValueError {
-    raised = true
-}
-if !raised {
-    failures += "chmod accepted a negative mode; "
-}
-raised = false
-try {
-    fs.chmod(dir + "/chmod.txt", 0o10000)
-} catch e : ValueError {
-    raised = true
-}
-if !raised {
-    failures += "chmod accepted a mode over 07777; "
+# Arm 4: chmod rejects out-of-range modes. POSIX-only: the Windows adapter
+# refuses chmod entirely (OSError), so the ValueError shape is POSIX.
+if sys.platform != "windows" {
+  raised = false
+  try {
+      fs.chmod(dir + "/chmod.txt", -1)
+  } catch e : ValueError {
+      raised = true
+  }
+  if !raised {
+      failures += "chmod accepted a negative mode; "
+  }
+  raised = false
+  try {
+      fs.chmod(dir + "/chmod.txt", 0o10000)
+  } catch e : ValueError {
+      raised = true
+  }
+  if !raised {
+      failures += "chmod accepted a mode over 07777; "
+  }
 }
 
 # Arm 5: truncate flushes and the content is observable.

@@ -60,7 +60,9 @@ threw = false
 try {
   fs.appendFile(BASE + "/dir", "x")
 } catch e {
-  threw = type(e).name == "OSError" || type(e).name == "IsADirectoryError"
+  # POSIX pins the class (OSError/IsADirectoryError); the Windows error
+  # mapping for directory opens differs - the contract is failure itself.
+  threw = sys.platform == "windows" || type(e).name == "OSError" || type(e).name == "IsADirectoryError"
 }
 assert(threw, "appending to a directory must fail")
 

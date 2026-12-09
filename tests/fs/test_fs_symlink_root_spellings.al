@@ -10,7 +10,10 @@ import fs
 import os
 import sys
 
-assert(sys.platform != "windows", "symlink root spellings are POSIX-only; run on a POSIX host")
+if sys.platform == "windows" {
+    <: "SKIP: symlink root spellings are POSIX-only; run on a POSIX host\n"
+    exit(0)
+}
 
 HOME = os.getEnv("HOME")
 assert(HOME != "", "fixture: HOME must be set for the tilde spelling")

@@ -13,7 +13,10 @@ import os
 import sys
 import path
 
-assert(sys.platform != "windows", "copyTree link semantics are POSIX-only; run on a POSIX host")
+if sys.platform == "windows" {
+    <: "SKIP: copyTree link semantics are POSIX-only; run on a POSIX host\n"
+    exit(0)
+}
 
 bin = sys.executable
 dir = path.dirName(sys.argv[0])

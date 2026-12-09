@@ -7,7 +7,10 @@ import fs
 import os
 import sys
 
-assert(sys.platform != "windows", "removeDir symlink refusal is POSIX-only; run on a POSIX host")
+if sys.platform == "windows" {
+    <: "SKIP: removeDir symlink refusal is POSIX-only; run on a POSIX host\n"
+    exit(0)
+}
 
 BASE = "/tmp/alang_rmdir_link"
 EMPTY = BASE + "/empty"
