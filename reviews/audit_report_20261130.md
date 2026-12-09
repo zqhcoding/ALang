@@ -238,6 +238,7 @@ ABI 整备与 NUL 家族收口（2026-12-07）：`lang_module.h` 长度感知整
 - **P6 批次 10（治理）+ #389 复核（`234196b9`）**：#399/#400/#401 的十五项零覆盖已随修复提交守卫齐备（扫描器五族、CLI 九臂、打包同文件拒绝）；#389 三项一致性契约在当前 HEAD 全部成立（门控 sys.exit/exit() 旁路用户 catch、--no-eval 独门资源门全开、native.load 白名单查询+撤销胜授权），补守卫 `test_governance_consistency_contracts.al` 钉住，台账行转已验证。
 - **#443 resolved（`b6cc58c5f`）**：真实缺陷点为 resolveDeadlineCases 发送分支 erase 后读 `it->consumed` 的迭代器失效解引用（ASan container-overflow 3/3 确定性；deadline 唤醒+条目未消费路径必经），erase 前快照两布尔即修复；票据原嫌疑（跨线程条目票据）经全站点复核证伪，claim 协议与 scan-break-rescan 加固保留。测试 5/5 绿、coroutine 聚焦双轮 185/185，**coroutine 类回归门恢复**。
 - **#418/#445 交叉核对（票据内记录）**：两票同属 M:N stress + teardown 窗口家族但签名不同（未配对保留/泄漏 vs 已毒化槽失效写入/破坏），维持分立、协同定位；#443 单点编码失误修复先例提示全站点复核优先。#442/#445/#449 维持开放。
+- **三平台同步验证与 Windows 缺口收口（2026-12-09 会话）**：Linux 全量 --fresh 终判 1599/1603→修复后仅剩 #444 与 stress flake 两张在立票（**#447 resolved**：池写非阻塞切片+取消逃逸，`8e…`；#448 本轮未触发）；Windows 十二个既往失败类目全数转绿——lsp 族 19 张全闭（als 的 Windows stdio 文本模式毁帧 → 二进制模式 + PathToUri 驱动器冒号 + UriToPath 工作区根 + 索引路径归一 + _popen 双引号包裹）、CLI/治理守卫平台化、os 空值环境注册表（Win32 空集即删除）、isatty 越界描述符 CRT 静默处理器、SFX 所有权检查接受提升会话的组属主（ssh 会话创建的目录属主为 Administrators 组）、app-tag 打包 argv 索引错位修复；CLI 切换旗标的 Linux argp 侧修复（OPTION_ARG_OPTIONAL 需非空 arg 名 + 短簇归一）。新立 #450（Windows http 连接阶段截止期不生效）与 #451（Windows 并行 socket 间歇家族）。Windows C++ UT 首轮 MSVC 构建极慢（每 harness 分钟级）与偶发临时目录竞态留待专批。
 
 ## 测试覆盖缺口（P6 输入，摘录）
 
