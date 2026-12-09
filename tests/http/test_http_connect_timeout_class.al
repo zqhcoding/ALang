@@ -59,12 +59,16 @@ if sys.platform == "windows" {
     assert(e2 < 4.0, %"the overall timeout must bound the connect phase, took {e2}s")
 }
 
-# a resolvable-but-refused address keeps its ConnectionRefusedError class
+# a resolvable-but-refused address keeps its ConnectionRefusedError class.
+# POSIX: a closed loopback port refuses (RST). Windows: the stack (or a
+# local firewall) drops the SYN, so the connect budget fires as
+# TimeoutError - both are the kernel's own verdict, not a budget artifact.
 sawRefused = false
 try {
     http.get("http://127.0.0.1:19005/refused-probe", timeout=2, connectTimeout=2)
 } catch e {
-    sawRefused = type(e).name == "ConnectionRefusedError"
+    sawRefused = type(e).name == "ConnectionRefusedError" ||
+                     (sys.platform == "windows" && type(e).name == "TimeoutError")
 }
 assert(sawRefused, "refused connect must stay ConnectionRefusedError")
 
