@@ -32,6 +32,9 @@ function assert_output($label, $expected, $actual) {
 function run_alang($file) {
     $output = & $alangBin $file 2>&1 | Out-String
     $output = $output -replace "`r`n", "`n" -replace "`r", "`n"
+    # Strip trailing newlines: POSIX $( ) capture semantics (the sh suite
+    # compares the same shape), so expectations carry no trailing newline.
+    $output = $output.TrimEnd("`n")
     return $output
 }
 
@@ -40,6 +43,7 @@ function run_alang_code($file) {
     $output = & $alangBin $file 2>&1 | Out-String
     $script:lastCode = $LASTEXITCODE
     $output = $output -replace "`r`n", "`n" -replace "`r", "`n"
+    $output = $output.TrimEnd("`n")
     return $output
 }
 
@@ -80,7 +84,7 @@ val = 42
     $outCreate = run_alang (Join-Path $tmpDir "t1_main.al")
     $outLoad = run_alang (Join-Path $tmpDir "t1_main.al")
 
-    assert_output "Fresh run output" "hello42`n" $outFresh
+    assert_output "Fresh run output" "hello42" $outFresh
     assert_output "Cache create matches fresh" $outFresh $outCreate
     assert_output "Cache load matches fresh" $outFresh $outLoad
 
@@ -111,9 +115,9 @@ msg = "modified"
     $outAfter = run_alang (Join-Path $tmpDir "t2_main.al")
     $outNewCache = run_alang (Join-Path $tmpDir "t2_main.al")
 
-    assert_output "Before modification" "original`n" $outBefore
-    assert_output "After cache invalidation" "modified`n" $outAfter
-    assert_output "New cache load" "modified`n" $outNewCache
+    assert_output "Before modification" "original" $outBefore
+    assert_output "After cache invalidation" "modified" $outAfter
+    assert_output "New cache load" "modified" $outNewCache
 
     # =====================================================================
     # Test 3: Cache invalidation — modify module numeric constant
@@ -142,9 +146,9 @@ val = 200
     $outAfter = run_alang (Join-Path $tmpDir "t3_main.al")
     $outCache = run_alang (Join-Path $tmpDir "t3_main.al")
 
-    assert_output "Before modification" "100`n" $outBefore
-    assert_output "After invalidation" "200`n" $outAfter
-    assert_output "New cache load" "200`n" $outCache
+    assert_output "Before modification" "100" $outBefore
+    assert_output "After invalidation" "200" $outAfter
+    assert_output "New cache load" "200" $outCache
 
     # =====================================================================
     # Test 4: Cache invalidation — modify module function body
@@ -177,9 +181,9 @@ function compute(x) {
     $outAfter = run_alang (Join-Path $tmpDir "t4_main.al")
     $outCache = run_alang (Join-Path $tmpDir "t4_main.al")
 
-    assert_output "Before modification" "10`n" $outBefore
-    assert_output "After invalidation" "15`n" $outAfter
-    assert_output "New cache load" "15`n" $outCache
+    assert_output "Before modification" "10" $outBefore
+    assert_output "After invalidation" "15" $outAfter
+    assert_output "New cache load" "15" $outCache
 
     # =====================================================================
     # Test 5: Repeated invalidation cycles
@@ -200,7 +204,7 @@ import t5_helper
 label = "cycle$i"
 "@
         $out = run_alang (Join-Path $tmpDir "t5_main.al")
-        assert_output "Cycle $i" "cycle$i`n" $out
+        assert_output "Cycle $i" "cycle$i" $out
     }
 
     # =====================================================================
@@ -236,9 +240,9 @@ name = "beta"
     $outAfter = run_alang (Join-Path $tmpDir "t6_main.al")
     $outCache = run_alang (Join-Path $tmpDir "t6_main.al")
 
-    assert_output "Before modification" "alpha99`n" $outBefore
-    assert_output "After invalidation (mod_a only)" "beta99`n" $outAfter
-    assert_output "New cache load" "beta99`n" $outCache
+    assert_output "Before modification" "alpha99" $outBefore
+    assert_output "After invalidation (mod_a only)" "beta99" $outAfter
+    assert_output "New cache load" "beta99" $outCache
 
     # =====================================================================
     # Test 7: Module with chr() and string concatenation
@@ -306,9 +310,9 @@ body = "GreenText"
     $outAfter = run_alang (Join-Path $tmpDir "t8_main.al")
     $outCache = run_alang (Join-Path $tmpDir "t8_main.al")
 
-    assert_output "Before modification" "version1`n" $outBefore
-    assert_output "After invalidation" "version2`n" $outAfter
-    assert_output "New cache load" "version2`n" $outCache
+    assert_output "Before modification" "version1" $outBefore
+    assert_output "After invalidation" "version2" $outAfter
+    assert_output "New cache load" "version2" $outCache
 
     # =====================================================================
     # Test 9: Both main and imported module invalidated
@@ -346,9 +350,9 @@ tag = "mod_v2"
     $outAfter = run_alang (Join-Path $tmpDir "t9_main.al")
     $outCache = run_alang (Join-Path $tmpDir "t9_main.al")
 
-    assert_output "Before modification" "main_v1_mod_v1`n" $outBefore
-    assert_output "After both invalidated" "main_v2_mod_v2`n" $outAfter
-    assert_output "New cache load" "main_v2_mod_v2`n" $outCache
+    assert_output "Before modification" "main_v1_mod_v1" $outBefore
+    assert_output "After both invalidated" "main_v2_mod_v2" $outAfter
+    assert_output "New cache load" "main_v2_mod_v2" $outCache
 
     # =====================================================================
     # Test 10: Standalone .alc execution — simple module import
@@ -371,7 +375,7 @@ val = 123
     clear_cache
 
     $outAl = run_alang (Join-Path $tmpDir "t10_main.al")
-    assert_output "t10 .al run" "alc_works123`n" $outAl
+    assert_output "t10 .al run" "alc_works123" $outAl
 
     Move-Item (Join-Path $tmpDir "t10_main.al") (Join-Path $tmpDir "t10_main.al.bak") -Force
     Move-Item (Join-Path $tmpDir "t10_helper.al") (Join-Path $tmpDir "t10_helper.al.bak") -Force
@@ -381,7 +385,7 @@ val = 123
     Move-Item (Join-Path $tmpDir "t10_main.al.bak") (Join-Path $tmpDir "t10_main.al") -Force
     Move-Item (Join-Path $tmpDir "t10_helper.al.bak") (Join-Path $tmpDir "t10_helper.al") -Force
 
-    assert_output "t10 standalone .alc" "alc_works123`n" $outAlc
+    assert_output "t10 standalone .alc" "alc_works123" $outAlc
 
     # =====================================================================
     # Test 11: Standalone .alc execution — hierarchical module import
@@ -407,7 +411,7 @@ num = 456
     clear_cache
 
     $outAl = run_alang (Join-Path $tmpDir "t11_main.al")
-    assert_output "t11 .al run" "hi_from_sub456`n" $outAl
+    assert_output "t11 .al run" "hi_from_sub456" $outAl
 
     Move-Item (Join-Path $tmpDir "t11_main.al") (Join-Path $tmpDir "t11_main.al.bak") -Force
     Move-Item (Join-Path $subDir "t11_helper.al") (Join-Path $subDir "t11_helper.al.bak") -Force
@@ -418,7 +422,7 @@ num = 456
     Move-Item (Join-Path $subDir "t11_helper.al.bak") (Join-Path $subDir "t11_helper.al") -Force
     Remove-Item $subDir -Recurse -Force -ErrorAction SilentlyContinue
 
-    assert_output "t11 standalone .alc (hierarchical)" "hi_from_sub456`n" $outAlc
+    assert_output "t11 standalone .alc (hierarchical)" "hi_from_sub456" $outAlc
 
     # =====================================================================
     # Test 12: Standalone .alc execution — transitive dependencies
@@ -449,7 +453,7 @@ deepVal = 789
     clear_cache
 
     $outAl = run_alang (Join-Path $tmpDir "t12_main.al")
-    assert_output "t12 .al run" "789`n" $outAl
+    assert_output "t12 .al run" "789" $outAl
 
     Move-Item (Join-Path $tmpDir "t12_main.al") (Join-Path $tmpDir "t12_main.al.bak") -Force
     Move-Item (Join-Path $libDir "t12_mid.al") (Join-Path $libDir "t12_mid.al.bak") -Force
@@ -462,7 +466,7 @@ deepVal = 789
     Move-Item (Join-Path $libDir "t12_deep.al.bak") (Join-Path $libDir "t12_deep.al") -Force
     Remove-Item $libDir -Recurse -Force -ErrorAction SilentlyContinue
 
-    assert_output "t12 standalone .alc (transitive)" "789`n" $outAlc
+    assert_output "t12 standalone .alc (transitive)" "789" $outAlc
 
 
     # =====================================================================
