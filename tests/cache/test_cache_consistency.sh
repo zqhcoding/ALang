@@ -462,6 +462,154 @@ rmdir "$TEST_DIR/lib" 2>/dev/null || true
 assert_output "t12 standalone .alc (transitive)" "789" "$OUT_ALC"
 
 # =====================================================================
+# Test 13: base class slot gain cascades through module-path imports
+# =====================================================================
+# A base class that GAINS a slot changes every subclass's instance
+# layout, so the importer's cache dependency fingerprint must cover
+# module-path imports (AL_MODULE_PATH resolution) exactly like
+# entry-directory-relative ones. A stale subclass -- cached against the
+# old base layout -- turns the fresh base method's bare attribute read
+# into an AttributeError.
+
+echo "Test 13: base class slot gain cascades through module-path imports"
+
+mkdir -p "$TEST_DIR/t13_liba"
+
+cat > "$TEST_DIR/t13_liba/base.al" <<'EOF'
+class Base {
+    a = 1
+    function Describe() {
+        return a
+    }
+}
+EOF
+
+cat > "$TEST_DIR/t13_liba/child.al" <<'EOF'
+import base.Base as Base
+
+class Child(Base) {
+    own = 9
+    function OwnValue() {
+        return own
+    }
+}
+EOF
+
+cat > "$TEST_DIR/t13_main.al" <<'EOF'
+import child.Child as Child
+
+<: Child().Describe()
+<: Child().OwnValue()
+<: "\n"
+EOF
+
+rm -rf "$TEST_DIR/.alc"
+OUT_BEFORE=$(AL_MODULE_PATH="$TEST_DIR/t13_liba" $AL_TEST_BIN "$TEST_DIR/t13_main.al" 2>/dev/null || true)
+assert_output "Before base edit" "19" "$OUT_BEFORE"
+
+# The base gains a slot and a method reading it; the child module is
+# untouched. The child's cache must invalidate through the dependency
+# fingerprint (the entry is recompiled because it changes, but the
+# imported child rides its cache).
+cat > "$TEST_DIR/t13_liba/base.al" <<'EOF'
+class Base {
+    a = 1
+    b = 2
+    function Describe() {
+        return a
+    }
+    function Extra() {
+        return b
+    }
+}
+EOF
+
+cat > "$TEST_DIR/t13_main.al" <<'EOF'
+import child.Child as Child
+
+<: Child().Describe()
+<: Child().OwnValue()
+<: Child().Extra()
+<: "\n"
+EOF
+
+OUT_AFTER=$(AL_MODULE_PATH="$TEST_DIR/t13_liba" $AL_TEST_BIN "$TEST_DIR/t13_main.al" 2>/dev/null || true)
+OUT_CACHE=$(AL_MODULE_PATH="$TEST_DIR/t13_liba" $AL_TEST_BIN "$TEST_DIR/t13_main.al" 2>/dev/null || true)
+
+assert_output "After base slot gain (module-path import)" "192" "$OUT_AFTER"
+assert_output "Cache load after slot gain" "192" "$OUT_CACHE"
+
+# =====================================================================
+# Test 14: base class slot gain cascades for same-directory imports
+# =====================================================================
+# The control for Test 13: the identical edit cascades correctly when
+# the imports resolve entry-directory-relative, pinning the gap to the
+# module-path resolution shape.
+
+echo "Test 14: base class slot gain cascades for same-directory imports"
+
+mkdir -p "$TEST_DIR/t14"
+
+cat > "$TEST_DIR/t14/base.al" <<'EOF'
+class Base {
+    a = 1
+    function Describe() {
+        return a
+    }
+}
+EOF
+
+cat > "$TEST_DIR/t14/child.al" <<'EOF'
+import base.Base as Base
+
+class Child(Base) {
+    own = 9
+    function OwnValue() {
+        return own
+    }
+}
+EOF
+
+cat > "$TEST_DIR/t14/main.al" <<'EOF'
+import child.Child as Child
+
+<: Child().Describe()
+<: Child().OwnValue()
+<: "\n"
+EOF
+
+OUT_BEFORE14=$(run_alang "$TEST_DIR/t14/main.al")
+assert_output "Before base edit" "19" "$OUT_BEFORE14"
+
+cat > "$TEST_DIR/t14/base.al" <<'EOF'
+class Base {
+    a = 1
+    b = 2
+    function Describe() {
+        return a
+    }
+    function Extra() {
+        return b
+    }
+}
+EOF
+
+cat > "$TEST_DIR/t14/main.al" <<'EOF'
+import child.Child as Child
+
+<: Child().Describe()
+<: Child().OwnValue()
+<: Child().Extra()
+<: "\n"
+EOF
+
+OUT_AFTER14=$(run_alang "$TEST_DIR/t14/main.al")
+OUT_CACHE14=$(run_alang "$TEST_DIR/t14/main.al")
+
+assert_output "After base slot gain (same-directory import)" "192" "$OUT_AFTER14"
+assert_output "Cache load after slot gain" "192" "$OUT_CACHE14"
+
+# =====================================================================
 # Summary
 # =====================================================================
 echo ""
