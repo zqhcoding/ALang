@@ -9,7 +9,12 @@
 #      decision: a whitelist-allowed module queries true, and audit mode
 #      does not emit a violation event for an allowed query.
 import os
+import sys
 import safety_test_util
+
+# The console's null device differs; a failed redirect would make the
+# exit-code assertion read the shell's own failure.
+nullDev = sys.platform == "windows" ? "> NUL 2>&1" : ">/dev/null 2>&1"
 
 bin = safety_test_util.SysExec()
 dir = safety_test_util.EntryDir()
@@ -18,7 +23,7 @@ dir = safety_test_util.EntryDir()
 r = os.popen(%"{bin} --permission {dir}/governance_child_exit.al gated 2>&1")
 assert(r.find("CAUGHT") < 0, %"gated sys.exit must not be catchable, got: {r}")
 
-code = os.system(%"{bin} --permission {dir}/governance_child_exit.al gated >/dev/null 2>&1")
+code = os.system(%"{bin} --permission {dir}/governance_child_exit.al gated {nullDev}")
 assert(code == 3, %"gated sys.exit must terminate with its code, got {code}")
 
 # control: ungated sys.exit stays catchable

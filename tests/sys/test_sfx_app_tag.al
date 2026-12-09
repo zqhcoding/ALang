@@ -35,6 +35,9 @@ if tmp == "" {
     tmp = ".tmp_sfx_apptag"
 }
 tmp = tmp + "/al_test_apptag_" + str(os.pid())
+if fs.exists(tmp) {
+    fs.removeTree(tmp)
+}
 fs.mkDir(tmp, true, false)
 
 # The child prints both env values; os.getEnv returns "" when unset.

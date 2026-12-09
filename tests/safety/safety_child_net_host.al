@@ -7,8 +7,14 @@
 import socket
 import sys
 
-op = sys.argv[1]
+# The console does not treat single quotes as arg quotes on Windows: a
+# POSIX-style quoted host arrives with its quotes attached. Strip them so
+# the gate judges the intended host string on every platform.
 host = sys.argv[2]
+if host.startsWith("'") && host.endsWith("'") && host.len >= 2 {
+  host = host.slice(1, host.len - 1)
+}
+op = sys.argv[1]
 port = int(sys.argv[3])
 try {
   if op == "connect" {

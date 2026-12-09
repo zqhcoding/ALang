@@ -48,8 +48,13 @@ root = os.getEnv("TMPDIR")
 if root == void || root == "" {
     root = "/tmp"
 }
+if sys.platform == "windows" {
+    root = os.getEnv("TEMP", ".").replace("\\", "/")
+}
 dir = root + "/alang_f412_link"
-os.system("rm -rf " + dir)
+if fs.exists(dir) {
+    fs.removeTree(dir)
+}
 fs.mkDir(dir, true)
 fs.writeFile(dir + "/real.txt", "x")
 mk = os.system("ln -s " + dir + "/real.txt " + dir + "/link.txt")
