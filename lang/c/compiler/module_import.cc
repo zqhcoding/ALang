@@ -599,10 +599,32 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
 
   if (bytecodeCache_ != nullptr) {
     std::string cachePath = bytecodeCache_->GetCachePath(moduleName, moduleFile, rootEntryDirectory_);
-    if (bytecodeCache_->IsValid(cachePath, moduleFile)) {
+    if (bytecodeCache_->IsValid(cachePath, moduleFile, false, rootEntryDirectory_)) {
       std::vector<CachedDiagnostic> moduleDiagnostics;
       if (bytecodeCache_->Load(cachePath, cachedCodes, cachedHeader, &moduleDiagnostics)) {
         useCache = true;
+        // Adopt this module's closure from its loaded header: the self entry
+        // (recorded path + content hash) plus the dependency closure it was
+        // compiled against. Importers of this module assemble their own
+        // transitive fingerprints from these records. The stored hashes just
+        // passed validation, so adopting them verbatim is sound.
+        {
+          std::vector<compiler::DepFingerprintEntry> closure;
+          closure.reserve(1 + cachedHeader.headerDependencyNames.size());
+          compiler::DepFingerprintEntry self;
+          self.name = moduleName;
+          self.path = RecordedDepPath(moduleFile, rootEntryDirectory_);
+          self.hash = cachedHeader.contentHash;
+          closure.push_back(std::move(self));
+          for (size_t di = 0; di < cachedHeader.headerDependencyNames.size(); ++di) {
+            compiler::DepFingerprintEntry entry;
+            entry.name = cachedHeader.headerDependencyNames[di];
+            entry.path = cachedHeader.headerDependencyPaths[di];
+            entry.hash = cachedHeader.headerDependencyHashes[di];
+            closure.push_back(std::move(entry));
+          }
+          (*sharedModuleData_).moduleClosureEntries[moduleName] = std::move(closure);
+        }
         // Replay the module's stored compile diagnostics: a cache hit must
         // print the same warnings a fresh module compile would.
         if (std::filesystem::exists(moduleFile)) {
@@ -689,7 +711,17 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
     if (bytecodeCache_ != nullptr && !moduleCompiler.codes().empty()) {
       std::string cachePath = bytecodeCache_->GetCachePath(moduleName, moduleFile, rootEntryDirectory_);
       const std::vector<Code> codesSnapshot(moduleCompiler.codes().begin(), moduleCompiler.codes().end());
-      bytecodeCache_->Save(cachePath, codesSnapshot, moduleName, moduleFile, moduleCompiler.warnings());
+      CacheDepContext depContext;
+      depContext.entryDir = rootEntryDirectory_;
+      depContext.closureEntries = &moduleCompiler.moduleClosureEntries();
+      std::vector<compiler::DepFingerprintEntry> selfAndClosure;
+      bytecodeCache_->Save(cachePath, codesSnapshot, moduleName, moduleFile, moduleCompiler.warnings(), depContext,
+                           &selfAndClosure);
+      // Store this module's closure record: importers of this module
+      // assemble their transitive fingerprints from it.
+      if (!selfAndClosure.empty()) {
+        (*sharedModuleData_).moduleClosureEntries[moduleName] = std::move(selfAndClosure);
+      }
       LOG_D << "Saved module '" << moduleName << "' to bytecode cache: " << cachePath;
     }
 

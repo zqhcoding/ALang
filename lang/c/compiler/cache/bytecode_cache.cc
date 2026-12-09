@@ -26,6 +26,7 @@
 #include <filesystem>
 #include <iomanip>
 #include <iostream>
+#include <map>
 #ifndef _WIN32
 #include <dirent.h>
 #include <sys/stat.h>
@@ -85,6 +86,7 @@ size_t RemainingBytes(std::istream &in) {
   }
   return static_cast<size_t>(end - cur);
 }
+
 }  // namespace
 
 BytecodeCache::BytecodeCache() {}
@@ -162,7 +164,8 @@ static bool BuildIdMatches(const std::array<uint8_t, kBuildIdSize> &stored) {
   return std::equal(stored.begin(), stored.end(), CompilerBuildId().begin());
 }
 
-bool BytecodeCache::IsValid(const std::string &cachePath, const std::string &sourceFile, bool skipSourceValidation) {
+bool BytecodeCache::IsValid(const std::string &cachePath, const std::string &sourceFile, bool skipSourceValidation,
+                            const std::string &entryDir) {
   // Check cache file exists
   StatT cacheStat;
   if (StatFunc(cachePath.c_str(), &cacheStat) != 0) {
@@ -201,7 +204,7 @@ bool BytecodeCache::IsValid(const std::string &cachePath, const std::string &sou
     header.moduleName = ReadString(in);
     header.sourcePath = ReadString(in);
     header.timestamp = ReadU64(in);
-    header.fileSize = ReadU32(in);
+    header.fileSize = ReadU64(in);
     in.read(reinterpret_cast<char *>(header.contentHash.data()), kHashSize);
     if (!in) {
       return false;
@@ -211,9 +214,11 @@ bool BytecodeCache::IsValid(const std::string &cachePath, const std::string &sou
       return false;
     }
     header.headerDependencyNames.clear();
+    header.headerDependencyPaths.clear();
     header.headerDependencyHashes.clear();
     for (uint32_t di = 0; di < depCount; ++di) {
       header.headerDependencyNames.push_back(ReadString(in));
+      header.headerDependencyPaths.push_back(ReadString(in));
       std::array<uint8_t, kHashSize> depHash{};
       in.read(reinterpret_cast<char *>(depHash.data()), kHashSize);
       if (!in) {
@@ -221,11 +226,10 @@ bool BytecodeCache::IsValid(const std::string &cachePath, const std::string &sou
       }
       header.headerDependencyHashes.push_back(depHash);
     }
-    const uint64_t storedPayloadHash = ReadU64(in);
-    // IsValid does not verify the body checksum (Load does); the value is
-    // surfaced at debug level so header triage can compare it with Load's
-    // computed hash.
-    LOG_D << "cache header payload checksum: " << storedPayloadHash;
+    (void)ReadU64(in);  // payload checksum (integrity-verified by Load)
+    if (!in) {
+      return false;
+    }
   } catch (...) {
     return false;
   }
@@ -245,7 +249,7 @@ bool BytecodeCache::IsValid(const std::string &cachePath, const std::string &sou
   }
 
   // Compare file size first (fast check)
-  if (static_cast<uint32_t>(sourceStat.st_size) != header.fileSize) {
+  if (static_cast<uint64_t>(sourceStat.st_size) != header.fileSize) {
     return false;
   }
 
@@ -275,27 +279,30 @@ bool BytecodeCache::IsValid(const std::string &cachePath, const std::string &sou
     }
   }
 
-  // Dependency fingerprints: any resolved dependency whose content hash
-  // differs from the stored one invalidates the importer.
-  if (!header.headerDependencyNames.empty()) {
-    parser::ModuleLoader depLoader;
-    depLoader.SetEntryDirectory(std::filesystem::path(sourceFile).parent_path().string());
-    const size_t count = std::min(header.headerDependencyNames.size(), header.headerDependencyHashes.size());
-    for (size_t di = 0; di < count; ++di) {
-      const std::array<uint8_t, kHashSize> &stored = header.headerDependencyHashes[di];
-      const bool storedHashIsZero = std::all_of(stored.begin(), stored.end(), [](uint8_t b) { return b == 0; });
-      if (storedHashIsZero) {
-        continue;
-      }
-      std::string depFile = depLoader.FindAlModuleFile(header.headerDependencyNames[di], sourceFile);
-      if (depFile.empty()) {
-        // Unresolvable here: skip rather than invalidate (the same layout
-        // was unresolvable at save time too).
-        continue;
-      }
-      if (ComputeHash(depFile) != stored) {
-        return false;
-      }
+  // Dependency closure fingerprints: every module the compiled unit
+  // transitively depends on must still exist at its recorded path with the
+  // recorded content. Module ids are entry-relative and pin their file, so
+  // one path+hash check per closure entry covers direct and transitive
+  // changes alike, within the same run.
+  const size_t count = std::min(
+    {header.headerDependencyNames.size(), header.headerDependencyPaths.size(), header.headerDependencyHashes.size()});
+  for (size_t di = 0; di < count; ++di) {
+    const std::array<uint8_t, kHashSize> &stored = header.headerDependencyHashes[di];
+    const bool storedHashIsZero = std::all_of(stored.begin(), stored.end(), [](uint8_t b) { return b == 0; });
+    if (storedHashIsZero) {
+      continue;
+    }
+    const std::string &storedPath = header.headerDependencyPaths[di];
+    if (storedPath.empty()) {
+      continue;
+    }
+    fs::path p = Utf8ToPath(storedPath);
+    if (p.is_relative() && !entryDir.empty()) {
+      p = Utf8ToPath(entryDir) / p;
+    }
+    std::array<uint8_t, kHashSize> h = ComputeHash(PathToU8(p));
+    if (h != stored) {
+      return false;
     }
   }
 
@@ -303,7 +310,8 @@ bool BytecodeCache::IsValid(const std::string &cachePath, const std::string &sou
 }
 
 bool BytecodeCache::Save(const std::string &cachePath, const std::vector<Code> &codes, const std::string &moduleName,
-                         const std::string &sourceFile, const std::vector<CachedDiagnostic> &diagnostics) {
+                         const std::string &sourceFile, const std::vector<CachedDiagnostic> &diagnostics,
+                         const CacheDepContext &depContext, std::vector<DepFingerprintEntry> *outSelfAndClosure) {
   // Atomic write: stage into a temp file and rename over the target. The
   // old truncate-in-place write let two concurrent processes for the same
   // entry tear each other's caches and left a truncated cache on a full
@@ -340,33 +348,45 @@ bool BytecodeCache::Save(const std::string &cachePath, const std::vector<Code> &
   WriteString(out, moduleName);
   WriteString(out, sourceFile);
   WriteU64(out, static_cast<uint64_t>(sourceStat.st_mtime));
-  WriteU32(out, static_cast<uint32_t>(sourceStat.st_size));
+  WriteU64(out, static_cast<uint64_t>(sourceStat.st_size));
   out.write(reinterpret_cast<const char *>(contentHash.data()), kHashSize);
 
-  // Header dependency fingerprints. Names resolve through a loader anchored
-  // at the source's directory (the same anchor the compile's import
-  // resolution used for root-relative ids); an unresolvable dependency
-  // stores a zero hash and is skipped by the validation (no false
-  // invalidation for layouts the loader cannot see from here).
-  std::vector<std::string> headerDepNames;
-  std::vector<std::array<uint8_t, kHashSize>> headerDepHashes;
+  // Header dependency fingerprints: the unit's transitive dependency
+  // closure. Each direct dependency contributes its own self entry (path +
+  // content hash recorded when that module's cache was saved or its header
+  // was adopted) plus its whole dependency closure, so any content change
+  // anywhere in the chain is visible to this cache's validation. Absent
+  // records (native and pre-compiled dependencies resolve by name at
+  // runtime) contribute nothing. A source-shaped dependency without any
+  // record is worth a warning: that silence is exactly how the module-path
+  // cascade gap stayed invisible.
+  std::vector<DepFingerprintEntry> headerDeps;
   {
-    parser::ModuleLoader depLoader;
-    depLoader.SetEntryDirectory(std::filesystem::path(sourceFile).parent_path().string());
-    for (const auto &dep : dependencies) {
-      std::string depFile = depLoader.FindAlModuleFile(dep, sourceFile);
-      headerDepNames.push_back(dep);
-      if (depFile.empty()) {
-        headerDepHashes.emplace_back();
-      } else {
-        headerDepHashes.push_back(ComputeHash(depFile));
+    std::map<std::string, DepFingerprintEntry> merged;
+    if (depContext.closureEntries != nullptr) {
+      for (const auto &dep : dependencies) {
+        auto it = depContext.closureEntries->find(dep);
+        if (it == depContext.closureEntries->end()) {
+          if (dep.find('/') != std::string::npos || IsEntryEscapedModule(dep)) {
+            LOG_W << "dependency fingerprint skipped (no closure record for source-shaped import): " << dep;
+          }
+          continue;
+        }
+        for (const auto &entry : it->second) {
+          merged[entry.name] = entry;
+        }
       }
     }
+    headerDeps.reserve(merged.size());
+    for (auto &kv : merged) {
+      headerDeps.push_back(std::move(kv.second));
+    }
   }
-  WriteVarintU32(out, static_cast<uint32_t>(headerDepNames.size()));
-  for (size_t di = 0; di < headerDepNames.size(); ++di) {
-    WriteString(out, headerDepNames[di]);
-    out.write(reinterpret_cast<const char *>(headerDepHashes[di].data()), kHashSize);
+  WriteVarintU32(out, static_cast<uint32_t>(headerDeps.size()));
+  for (const auto &entry : headerDeps) {
+    WriteString(out, entry.name);
+    WriteString(out, entry.path);
+    out.write(reinterpret_cast<const char *>(entry.hash.data()), kHashSize);
   }
 
   // Build string pool
@@ -405,7 +425,8 @@ bool BytecodeCache::Save(const std::string &cachePath, const std::vector<Code> &
   }
 
   const std::string payloadBytes = payload.str();
-  WriteU64(out, HashPayload(payloadBytes));
+  const uint64_t payloadChecksum = HashPayload(payloadBytes);
+  WriteU64(out, payloadChecksum);
   out.write(payloadBytes.data(), static_cast<std::streamsize>(payloadBytes.size()));
 
   out.close();
@@ -423,6 +444,15 @@ bool BytecodeCache::Save(const std::string &cachePath, const std::vector<Code> &
     std::error_code rmEc;
     fs::remove(Utf8ToPath(tmpPath), rmEc);
     return false;
+  }
+  if (outSelfAndClosure != nullptr) {
+    DepFingerprintEntry self;
+    self.name = moduleName;
+    self.path = RecordedDepPath(sourceFile, depContext.entryDir);
+    self.hash = contentHash;
+    outSelfAndClosure->clear();
+    outSelfAndClosure->push_back(std::move(self));
+    outSelfAndClosure->insert(outSelfAndClosure->end(), headerDeps.begin(), headerDeps.end());
   }
   LOG_D << "Saved bytecode cache: " << cachePath << " (" << codes.size() << " codes, " << stringPool.size()
         << " strings)";
@@ -463,21 +493,23 @@ bool BytecodeCache::Load(const std::string &cachePath, std::vector<Code> &codes,
     header.moduleName = ReadString(in);
     header.sourcePath = ReadString(in);
     header.timestamp = ReadU64(in);
-    header.fileSize = ReadU32(in);
+    header.fileSize = ReadU64(in);
     in.read(reinterpret_cast<char *>(header.contentHash.data()), kHashSize);
     if (!in) {
       throw CacheCorruptionError{};
     }
-    // Header dependency fingerprints (v2): names + hashes, same section the
-    // validator reads.
+    // Header dependency fingerprints: transitive closure entries (name +
+    // recorded path + content hash), the same section the validator reads.
     const uint32_t loadDepCount = ReadVarintU32(in);
     if (!in) {
       throw CacheCorruptionError{};
     }
     header.headerDependencyNames.clear();
+    header.headerDependencyPaths.clear();
     header.headerDependencyHashes.clear();
     for (uint32_t di = 0; di < loadDepCount; ++di) {
       header.headerDependencyNames.push_back(ReadString(in));
+      header.headerDependencyPaths.push_back(ReadString(in));
       std::array<uint8_t, kHashSize> depHash{};
       in.read(reinterpret_cast<char *>(depHash.data()), kHashSize);
       if (!in) {
@@ -661,17 +693,19 @@ bool BytecodeCache::SaveStandalone(const std::string &cachePath, const std::vect
   WriteString(out, moduleName);
   WriteString(out, moduleName);  // sourcePath = moduleName for standalone
   WriteU64(out, 0);              // timestamp = 0
-  WriteU32(out, 0);              // fileSize = 0
+  WriteU64(out, 0);              // fileSize = 0
   std::array<uint8_t, kHashSize> zeroHash = {};
   out.write(reinterpret_cast<const char *>(zeroHash.data()), kHashSize);
 
-  // Header dependency fingerprints section (v2 readers parse it right after
-  // the content hash, before the payload checksum). Standalone caches have
-  // no source layout to fingerprint, so every dependency stores the zero
-  // hash the validator skips - the section shape stays identical to Save's.
+  // Header dependency fingerprints section (readers parse it right after the
+  // content hash, before the payload checksum). Standalone caches have no
+  // source layout to fingerprint, so every dependency stores the zero hash
+  // and empty path the validator skips - the section shape stays identical
+  // to Save's.
   WriteVarintU32(out, static_cast<uint32_t>(dependencies.size()));
   for (size_t di = 0; di < dependencies.size(); ++di) {
     WriteString(out, dependencies[di]);
+    WriteString(out, std::string());
     out.write(reinterpret_cast<const char *>(zeroHash.data()), kHashSize);
   }
 

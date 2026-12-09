@@ -1634,7 +1634,8 @@ class VM {
   Slot GetDebugCallback() const;
   void CheckDebugBreak();
   void UpdateDebugActive();
-  size_t LoadAlcBytecode(const std::string &alcPath, const std::string &moduleName, const std::string &sourcePath = "");
+  size_t LoadAlcBytecode(const std::string &alcPath, const std::string &moduleName, const std::string &sourcePath = "",
+                         const std::string &entryDir = "");
 
   // Canonical entry directory of the running script (the module search
   // root the import resolver installs). sys.path() reports it first.

@@ -1154,7 +1154,7 @@ int main(int argc, char **argv) {
       // Check cache BEFORE running lexer/parser/compiler
       std::string entryDir = fs::path(filename).parent_path().string();
       cachePath = mainCache.GetCachePath(mainModuleName, filename, entryDir);
-      if (mainCache.IsValid(cachePath, filename)) {
+      if (mainCache.IsValid(cachePath, filename, false, entryDir)) {
         tCacheStart = std::chrono::high_resolution_clock::now();
         if (mainCache.Load(cachePath, cachedCodes, cachedHeader, &cachedDiagnostics)) {
           useMainCache = true;
@@ -1221,7 +1221,10 @@ int main(int argc, char **argv) {
         std::string entryDir = fs::path(filename).parent_path().string();
         std::string saveCachePath = mainCache.GetCachePath(mainModuleName, filename, entryDir);
         const std::vector<compiler::Code> codesSnapshot(compiler->codes().begin(), compiler->codes().end());
-        mainCache.Save(saveCachePath, codesSnapshot, mainModuleName, filename, compiler->warnings());
+        compiler::CacheDepContext depContext;
+        depContext.entryDir = entryDir;
+        depContext.closureEntries = &compiler->moduleClosureEntries();
+        mainCache.Save(saveCachePath, codesSnapshot, mainModuleName, filename, compiler->warnings(), depContext);
         LOG_D << "Saved main program to cache: " << saveCachePath;
       }
     } else {
@@ -1259,7 +1262,9 @@ int main(int argc, char **argv) {
           }
           modCachePath =
             modCache.GetCachePath(modName, modAlPath, fs::path(cachedHeader.sourcePath).parent_path().string());
-          if (modCache.IsValid(modCachePath, modAlPath) && modCache.Load(modCachePath, modCodes, modHeader)) {
+          if (modCache.IsValid(modCachePath, modAlPath, false,
+                               fs::path(cachedHeader.sourcePath).parent_path().string()) &&
+              modCache.Load(modCachePath, modCodes, modHeader)) {
             compiler::BytecodeCache::Dump(modCodes, modName);
             // Add this module's dependencies to the queue
             for (const auto &dep : modHeader.dependencies) {

@@ -79,12 +79,15 @@ constexpr size_t kHashSize = 16;
  * |   Module name length + bytes        |
  * |   Source path length + bytes        |
  * |   Timestamp: uint64 (8 bytes)       |
- * |   File size: uint32 (4 bytes)       |
+ * |   File size: uint64 (8 bytes)       |
  * |   Content hash: 16 bytes            |
+ * |   Dependency count: varint_uint32   |
+ * |   Dependencies: [name, recorded     |
+ * |                  path, content hash |
+ * |                  16, cache payload  |
+ * |                  checksum 8]..      |
  * |   Payload checksum: uint64          |
  * |   (FNV-1a 64 over everything below) |
- * |   Dependency count: varint_uint32   |
- * |   Dependencies: [varint_len+bytes].. |
  * +-------------------------------------+
  * | String Pool (all strings pooled)    |
  * |   Count: uint32                     |
@@ -133,6 +136,13 @@ constexpr size_t kHashSize = 16;
  *   cache as invalid so the module is recompiled instead of executing
  *   corrupted bytecode
  * - Timestamp: source file modification time (cache invalidation)
+ * - Dependency fingerprints: per dependency the recorded resolution path and
+ *   content hash, plus the dependency cache's payload checksum. Validation
+ *   hashes the recorded file, re-resolves the name against the current
+ *   environment, and compares the dependency cache checksum, so any content
+ *   change or resolution drift anywhere in the import chain invalidates the
+ *   importer. Native and pre-compiled dependencies store zero hashes (they
+ *   resolve by name at runtime) and are skipped.
  * - Compile diagnostics: warnings captured during the fresh compile that
  *   produced this cache. Load exposes them so the run path can replay them
  * - a cache hit must stay observably identical to the
@@ -145,15 +155,24 @@ struct CachedHeader {
   std::string moduleName;
   std::string sourcePath;
   uint64_t timestamp;
-  uint32_t fileSize;
+  uint64_t fileSize;
   std::array<uint8_t, kHashSize> contentHash;
   std::array<uint8_t, kBuildIdSize> buildId;
   std::vector<std::string> dependencies;  // Imported module names for transitive discovery
-  // Per-dependency content fingerprints (parallel to headerDependencies).
-  // A changed dependency invalidates the importer's cache: a child class's
-  // bytecode bakes in the base class's literal defaults, so executing the
-  // cached child after an edit to the base silently ran old values.
+  // Transitive dependency closure fingerprints (deduplicated by module id).
+  // A changed dependency anywhere in the closure invalidates the importer:
+  // a child class's bytecode bakes in base class layouts and literal
+  // defaults transitively, so executing a cached importer after any edit in
+  // its dependency chain silently ran stale values. Native and
+  // pre-compiled dependencies resolve by name at runtime and carry no
+  // entry.
   std::vector<std::string> headerDependencyNames;
+  // The file path the compile-time resolution picked, entry-relative when
+  // the file sits under the entry directory, absolute otherwise. Module ids
+  // are entry-relative and pin their file, so validation only needs to hash
+  // this file; a missing file invalidates (a fresh run would fail to
+  // resolve the import too).
+  std::vector<std::string> headerDependencyPaths;
   std::vector<std::array<uint8_t, kHashSize>> headerDependencyHashes;
 };
 
@@ -168,6 +187,30 @@ struct CachedDiagnostic {
   std::string message;
 };
 
+// One dependency fingerprint entry: a module in the compiled unit's
+// transitive dependency closure, the file the compile-time resolution picked
+// (entry-relative when under the entry directory, absolute otherwise), and
+// that file's content hash at compile time.
+struct DepFingerprintEntry {
+  std::string name;
+  std::string path;
+  std::array<uint8_t, kHashSize> hash;
+};
+
+// Compile-time dependency context captured while the unit compiled. Save
+// assembles the transitive dependency closure from it and fingerprints the
+// exact files the import resolution picked (including dependencies resolved
+// through AL_MODULE_PATH, which a name-only re-resolution missed and thereby
+// dropped from the cascade).
+struct CacheDepContext {
+  // Entry directory the compile anchored its module resolution at.
+  std::string entryDir;
+  // Per completed module: its self entry plus its own dependency closure
+  // (self-inclusive, see SharedModuleData::moduleClosureEntries). May be
+  // null; absent modules (native, pre-compiled) simply contribute nothing.
+  const std::unordered_map<std::string, std::vector<DepFingerprintEntry>> *closureEntries = nullptr;
+};
+
 class BytecodeCache {
  public:
   BytecodeCache();
@@ -179,13 +222,22 @@ class BytecodeCache {
   std::string GetCachePath(const std::string &moduleName, const std::string &sourceFile,
                            const std::string &baseDir = "");
 
-  // Check if cache is valid (exists and matches source)
-  bool IsValid(const std::string &cachePath, const std::string &sourceFile, bool skipSourceValidation = false);
+  // Check if cache is valid (exists and matches source). entryDir is the
+  // entry directory the compiling unit anchored its module resolution at;
+  // dependency fingerprints use it to reconstruct recorded dependency paths
+  // and to re-resolve dependency names against the current environment.
+  bool IsValid(const std::string &cachePath, const std::string &sourceFile, bool skipSourceValidation = false,
+               const std::string &entryDir = "");
 
   // Save compiled codes to cache file, plus the compile-time diagnostics the
-  // fresh compile emitted (replayed when the cache is hit).
+  // fresh compile emitted (replayed when the cache is hit). depContext
+  // carries the per-module dependency closure records the fingerprint
+  // assembles from; when outSelfAndClosure is non-null it receives this
+  // unit's self entry followed by its dependency closure, for the caller to
+  // store as the module's closure record (SharedModuleData convention).
   bool Save(const std::string &cachePath, const std::vector<Code> &codes, const std::string &moduleName,
-            const std::string &sourceFile, const std::vector<CachedDiagnostic> &diagnostics = {});
+            const std::string &sourceFile, const std::vector<CachedDiagnostic> &diagnostics = {},
+            const CacheDepContext &depContext = {}, std::vector<DepFingerprintEntry> *outSelfAndClosure = nullptr);
 
   // Save standalone .alc (no source file dependency, for bundling)
   bool SaveStandalone(const std::string &cachePath, const std::vector<Code> &codes, const std::string &moduleName);

@@ -51,10 +51,18 @@ std::string DecodeModuleId(const std::string &moduleId);
 // Returns empty string when the file does not exist.
 std::string ResolveEntryModuleFile(const std::string &moduleId, const std::string &entryDir);
 
+// The path form stored in a dependency fingerprint: entry-relative when the
+// file sits under the entry directory, absolute otherwise (a dependency
+// outside the entry tree cannot be expressed relatively, and cross-volume
+// layouts yield the flat module-id fallback that only an absolute path can
+// pin down).
+std::string RecordedDepPath(const std::string &depFile, const std::string &entryDir);
+
 // .alc cache file path under "<entryDir>/.alc/<id>.alc", keeping marker
 // segments as subdirectories so the cache never escapes the entry's .alc/
-// directory. Creates parent directories on demand.
-std::string ModuleCacheFilePath(const std::string &moduleId, const std::string &entryDir);
+// directory. Creates parent directories on demand unless createDirs is false
+// (validation-time lookups must not create directories as a side effect).
+std::string ModuleCacheFilePath(const std::string &moduleId, const std::string &entryDir, bool createDirs = true);
 
 }  // namespace compiler
 }  // namespace lang

@@ -420,12 +420,13 @@ void VM::UpdateDebugActive() {
     !debugPaused_ && debugCallback_.Type() == SlotFunction && (!breakPoints_.empty() || debugStepMode_ != 0);
 }
 
-size_t VM::LoadAlcBytecode(const std::string &alcPath, const std::string &moduleName, const std::string &sourcePath) {
+size_t VM::LoadAlcBytecode(const std::string &alcPath, const std::string &moduleName, const std::string &sourcePath,
+                           const std::string &entryDir) {
   auto alcCache = std::make_unique<compiler::BytecodeCache>();
   std::vector<compiler::Code> alcModuleCodes;
   compiler::CachedHeader alcCachedHeader;
   std::vector<compiler::CachedDiagnostic> alcDiagnostics;
-  bool valid = alcCache->IsValid(alcPath, sourcePath, sourcePath.empty());
+  bool valid = alcCache->IsValid(alcPath, sourcePath, sourcePath.empty(), entryDir);
   if (!valid) {
     return 0;
   }

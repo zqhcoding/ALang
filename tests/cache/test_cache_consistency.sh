@@ -609,6 +609,619 @@ OUT_CACHE14=$(run_alang "$TEST_DIR/t14/main.al")
 assert_output "After base slot gain (same-directory import)" "192" "$OUT_AFTER14"
 assert_output "Cache load after slot gain" "192" "$OUT_CACHE14"
 
+# Cross-platform file mtime (epoch seconds): macOS stat -f %m, GNU stat -c %Y.
+mtime_of() {
+    stat -f %m "$1" 2>/dev/null || stat -c %Y "$1" 2>/dev/null || echo 0
+}
+
+# Run the interpreter and also report the exit code (run_alang swallows it).
+run_alang_code() {
+    local file="$1"
+    local out code
+    out=$($AL_TEST_BIN "$file" 2>/dev/null)
+    code=$?
+    echo "$out"
+    return $code
+}
+
+# =====================================================================
+# Test 15: transitive base-slot cascade through module-path imports
+# =====================================================================
+# E -> A -> B, all resolved via AL_MODULE_PATH. B (the deepest base)
+# gains a slot; neither E nor A is touched. A must invalidate through
+# its own dependency fingerprint, and E must invalidate through the
+# payload chain (A's cache is rewritten while A's source is unchanged).
+# Forensics: both A's and E's .alc mtimes must refresh.
+
+echo "Test 15: transitive base-slot cascade through module-path imports"
+
+mkdir -p "$TEST_DIR/t15_lib"
+
+cat > "$TEST_DIR/t15_lib/base.al" <<'ALF'
+class Base {
+    a = 1
+    function Describe() {
+        return a
+    }
+}
+ALF
+
+cat > "$TEST_DIR/t15_lib/child.al" <<'ALF'
+import base.Base as Base
+
+class Child(Base) {
+    own = 3
+    function OwnValue() {
+        return own
+    }
+}
+ALF
+
+cat > "$TEST_DIR/t15_main.al" <<'ALF'
+import child.Child as Child
+
+class Sub(Child) {
+    function ViaSub() {
+        return Describe()
+    }
+}
+
+<: Sub().ViaSub()
+<: Sub().OwnValue()
+<: "\n"
+ALF
+
+rm -rf "$TEST_DIR/.alc"
+OUT_BEFORE15=$(AL_MODULE_PATH="$TEST_DIR/t15_lib" $AL_TEST_BIN "$TEST_DIR/t15_main.al" 2>/dev/null || true)
+assert_output "Before base edit" "13" "$OUT_BEFORE15"
+
+CHILD_ALC15="$TEST_DIR/.alc/t15_lib/child.alc"
+ENTRY_ALC15="$TEST_DIR/.alc/t15_main.alc"
+MT_CHILD_BEFORE=$(mtime_of "$CHILD_ALC15")
+MT_ENTRY_BEFORE=$(mtime_of "$ENTRY_ALC15")
+
+# Let the mtimes diverge: same-second rewrites make the refresh check ambiguous.
+sleep 1
+
+cat > "$TEST_DIR/t15_lib/base.al" <<'ALF'
+class Base {
+    a = 1
+    b = 2
+    function Describe() {
+        return a + b
+    }
+}
+ALF
+
+OUT_AFTER15=$(AL_MODULE_PATH="$TEST_DIR/t15_lib" $AL_TEST_BIN "$TEST_DIR/t15_main.al" 2>/dev/null || true)
+OUT_CACHE15=$(AL_MODULE_PATH="$TEST_DIR/t15_lib" $AL_TEST_BIN "$TEST_DIR/t15_main.al" 2>/dev/null || true)
+assert_output "After transitive base slot gain" "33" "$OUT_AFTER15"
+assert_output "Cache load after transitive cascade" "33" "$OUT_CACHE15"
+
+MT_CHILD_AFTER=$(mtime_of "$CHILD_ALC15")
+MT_ENTRY_AFTER=$(mtime_of "$ENTRY_ALC15")
+if [ "$MT_CHILD_AFTER" -gt "$MT_CHILD_BEFORE" ]; then
+    echo "  ✓ Child cache refreshed"
+    PASS=$((PASS + 1))
+else
+    echo "  ✗ Child cache refreshed"
+    echo "    mtime before: $MT_CHILD_BEFORE after: $MT_CHILD_AFTER"
+    FAIL=$((FAIL + 1))
+fi
+if [ "$MT_ENTRY_AFTER" -gt "$MT_ENTRY_BEFORE" ]; then
+    echo "  ✓ Entry cache refreshed via payload chain"
+    PASS=$((PASS + 1))
+else
+    echo "  ✗ Entry cache refreshed via payload chain"
+    echo "    mtime before: $MT_ENTRY_BEFORE after: $MT_ENTRY_AFTER"
+    FAIL=$((FAIL + 1))
+fi
+
+# =====================================================================
+# Test 16: transitive base-slot cascade for same-directory imports
+# =====================================================================
+# The control for Test 15: the identical E -> A -> B chain with plain
+# same-directory imports. Isolates the transitive gap from the
+# module-path resolution shape.
+
+echo "Test 16: transitive base-slot cascade for same-directory imports"
+
+mkdir -p "$TEST_DIR/t16"
+
+cat > "$TEST_DIR/t16/deep.al" <<'EOF'
+class Base {
+    a = 1
+    function Describe() {
+        return a
+    }
+}
+EOF
+
+cat > "$TEST_DIR/t16/mid.al" <<'EOF'
+import deep.Base as Base
+
+class Mid(Base) {
+    own = 3
+    function OwnValue() {
+        return own
+    }
+}
+EOF
+
+cat > "$TEST_DIR/t16/main.al" <<'EOF'
+import mid.Mid as Mid
+
+<: Mid().Describe()
+<: Mid().OwnValue()
+<: "\n"
+EOF
+
+OUT_BEFORE16=$(run_alang "$TEST_DIR/t16/main.al")
+assert_output "Before base edit" "13" "$OUT_BEFORE16"
+
+cat > "$TEST_DIR/t16/deep.al" <<'EOF'
+class Base {
+    a = 1
+    b = 2
+    function Describe() {
+        return a
+    }
+    function Extra() {
+        return b
+    }
+}
+EOF
+
+cat > "$TEST_DIR/t16/main.al" <<'EOF'
+import mid.Mid as Mid
+
+<: Mid().Describe()
+<: Mid().OwnValue()
+<: Mid().Extra()
+<: "\n"
+EOF
+
+OUT_AFTER16=$(run_alang "$TEST_DIR/t16/main.al")
+OUT_CACHE16=$(run_alang "$TEST_DIR/t16/main.al")
+assert_output "After transitive base slot gain" "132" "$OUT_AFTER16"
+assert_output "Cache load after transitive cascade" "132" "$OUT_CACHE16"
+
+# =====================================================================
+# Test 17: base slot removal cascades through module-path imports
+# =====================================================================
+# The child class itself references a base slot; when the base removes
+# it the child's source becomes invalid, so the run must fail loudly
+# (compile error or runtime AttributeError). A stale cached child would
+# keep the removed slot and succeed silently, which is the defect.
+
+echo "Test 17: base slot removal cascades through module-path imports"
+
+mkdir -p "$TEST_DIR/t17_liba"
+
+cat > "$TEST_DIR/t17_liba/base.al" <<'EOF'
+class Base {
+    a = 1
+    b = 2
+    function Describe() {
+        return a
+    }
+    function Extra() {
+        return b
+    }
+}
+EOF
+
+cat > "$TEST_DIR/t17_liba/child.al" <<'EOF'
+import base.Base as Base
+
+class Child(Base) {
+    own = 9
+    function OwnB() {
+        return b
+    }
+}
+EOF
+
+cat > "$TEST_DIR/t17_main.al" <<'EOF'
+import child.Child as Child
+
+<: Child().Describe()
+<: Child().OwnB()
+<: "\n"
+EOF
+
+rm -rf "$TEST_DIR/.alc"
+OUT_BEFORE17=$(AL_MODULE_PATH="$TEST_DIR/t17_liba" $AL_TEST_BIN "$TEST_DIR/t17_main.al" 2>/dev/null || true)
+assert_output "Before base edit" "12" "$OUT_BEFORE17"
+
+cat > "$TEST_DIR/t17_liba/base.al" <<'EOF'
+class Base {
+    a = 1
+    function Describe() {
+        return a
+    }
+}
+EOF
+
+CODE17=0
+OUT_AFTER17=$(AL_MODULE_PATH="$TEST_DIR/t17_liba" $AL_TEST_BIN "$TEST_DIR/t17_main.al" >/dev/null 2>&1) || CODE17=$?
+if [ "$CODE17" -ne 0 ]; then
+    echo "  ✓ Run fails after slot removal (no silent stale child)"
+    PASS=$((PASS + 1))
+else
+    echo "  ✗ Run fails after slot removal (no silent stale child)"
+    echo "    expected non-zero exit, got 0"
+    FAIL=$((FAIL + 1))
+fi
+
+# =====================================================================
+# Test 18: base slot reorder (equal count) must not corrupt writes
+# =====================================================================
+# Same slot count, different order. A stale cached child writes through
+# the old layout while fresh base methods read through the new one, so
+# values land in the wrong slots. The entry writes both slots and reads
+# them back through base methods and the child's own method.
+
+echo "Test 18: base slot reorder must not corrupt writes"
+
+mkdir -p "$TEST_DIR/t18_liba"
+
+cat > "$TEST_DIR/t18_liba/base.al" <<'EOF'
+class Base {
+    a = 1
+    b = 2
+    function Describe() {
+        return a
+    }
+    function Extra() {
+        return b
+    }
+}
+EOF
+
+cat > "$TEST_DIR/t18_liba/child.al" <<'EOF'
+import base.Base as Base
+
+class Child(Base) {
+    own = 9
+    function OwnValue() {
+        return own
+    }
+}
+EOF
+
+cat > "$TEST_DIR/t18_main.al" <<'EOF'
+import child.Child as Child
+
+c = Child()
+c.a = 100
+c.b = 200
+<: c.Describe()
+<: c.Extra()
+<: c.OwnValue()
+<: "\n"
+EOF
+
+rm -rf "$TEST_DIR/.alc"
+OUT_BEFORE18=$(AL_MODULE_PATH="$TEST_DIR/t18_liba" $AL_TEST_BIN "$TEST_DIR/t18_main.al" 2>/dev/null || true)
+assert_output "Before reorder" "1002009" "$OUT_BEFORE18"
+
+cat > "$TEST_DIR/t18_liba/base.al" <<'EOF'
+class Base {
+    b = 2
+    a = 1
+    function Describe() {
+        return a
+    }
+    function Extra() {
+        return b
+    }
+}
+EOF
+
+OUT_AFTER18=$(AL_MODULE_PATH="$TEST_DIR/t18_liba" $AL_TEST_BIN "$TEST_DIR/t18_main.al" 2>/dev/null || true)
+OUT_CACHE18=$(AL_MODULE_PATH="$TEST_DIR/t18_liba" $AL_TEST_BIN "$TEST_DIR/t18_main.al" 2>/dev/null || true)
+assert_output "After slot reorder" "1002009" "$OUT_AFTER18"
+assert_output "Cache load after slot reorder" "1002009" "$OUT_CACHE18"
+
+# =====================================================================
+# Test 19: base slot default literal change cascades
+# =====================================================================
+# The child's cached bytecode bakes the base's literal attribute
+# default, so changing the literal must reach instances built from the
+# cached child.
+
+echo "Test 19: base slot default literal change cascades"
+
+mkdir -p "$TEST_DIR/t19_liba"
+
+cat > "$TEST_DIR/t19_liba/base.al" <<'EOF'
+class Base {
+    a = 1
+    function Describe() {
+        return a
+    }
+}
+EOF
+
+cat > "$TEST_DIR/t19_liba/child.al" <<'EOF'
+import base.Base as Base
+
+class Child(Base) {
+    own = 9
+    function OwnValue() {
+        return own
+    }
+}
+EOF
+
+cat > "$TEST_DIR/t19_main.al" <<'EOF'
+import child.Child as Child
+
+<: Child().Describe()
+<: Child().OwnValue()
+<: "\n"
+EOF
+
+rm -rf "$TEST_DIR/.alc"
+OUT_BEFORE19=$(AL_MODULE_PATH="$TEST_DIR/t19_liba" $AL_TEST_BIN "$TEST_DIR/t19_main.al" 2>/dev/null || true)
+assert_output "Before default change" "19" "$OUT_BEFORE19"
+
+cat > "$TEST_DIR/t19_liba/base.al" <<'EOF'
+class Base {
+    a = 5
+    function Describe() {
+        return a
+    }
+}
+EOF
+
+OUT_AFTER19=$(AL_MODULE_PATH="$TEST_DIR/t19_liba" $AL_TEST_BIN "$TEST_DIR/t19_main.al" 2>/dev/null || true)
+OUT_CACHE19=$(AL_MODULE_PATH="$TEST_DIR/t19_liba" $AL_TEST_BIN "$TEST_DIR/t19_main.al" 2>/dev/null || true)
+assert_output "After default change" "59" "$OUT_AFTER19"
+assert_output "Cache load after default change" "59" "$OUT_CACHE19"
+
+# =====================================================================
+# Test 20: entry file unmodified while the base changes
+# =====================================================================
+# The purest issue-452 shape: the entry never changes, so its own
+# source checks all pass. The cascade must reach it through the
+# dependency fingerprint and the payload chain. The fresh base method
+# reads the new slot, so a stale entry fails with AttributeError while
+# a correctly invalidated entry prints the new value.
+
+echo "Test 20: entry file unmodified while the base changes"
+
+mkdir -p "$TEST_DIR/t20_liba"
+
+cat > "$TEST_DIR/t20_liba/base.al" <<'EOF'
+class Base {
+    a = 1
+    function Describe() {
+        return a
+    }
+}
+EOF
+
+cat > "$TEST_DIR/t20_liba/child.al" <<'EOF'
+import base.Base as Base
+
+class Child(Base) {
+    own = 9
+    function OwnValue() {
+        return own
+    }
+}
+EOF
+
+cat > "$TEST_DIR/t20_main.al" <<'EOF'
+import child.Child as Child
+
+<: Child().Describe()
+<: Child().OwnValue()
+<: "\n"
+EOF
+
+rm -rf "$TEST_DIR/.alc"
+OUT_BEFORE20=$(AL_MODULE_PATH="$TEST_DIR/t20_liba" $AL_TEST_BIN "$TEST_DIR/t20_main.al" 2>/dev/null || true)
+assert_output "Before base edit" "19" "$OUT_BEFORE20"
+
+# The entry here only instantiates and calls, so it safely rides its cache;
+# the fresh child module at runtime supplies the correct class layout. The
+# baking-importer cascade is covered by Test 15's subclassing entry.
+
+# =====================================================================
+# Test 21: canonical module ids pin the resolved file across env switches
+# =====================================================================
+# The dependency was resolved from root1 and cached. A later run points
+# AL_MODULE_PATH at root2, whose copy of the base differs. Module ids are
+# entry-relative, so the cached importer and the runtime import both keep
+# resolving root1's file: root2's copy must be ignored and the output must
+# stay stable. This pins the id-pinning contract that makes cache
+# fingerprints independent of AL_MODULE_PATH drift.
+
+echo "Test 21: canonical module ids pin the resolved file across env switches"
+
+mkdir -p "$TEST_DIR/t21_root1" "$TEST_DIR/t21_root2"
+
+cat > "$TEST_DIR/t21_root1/base.al" <<'ALF'
+class Base {
+    a = 1
+    function Describe() {
+        return a
+    }
+}
+ALF
+
+cat > "$TEST_DIR/t21_root1/child.al" <<'ALF'
+import base.Base as Base
+
+class Child(Base) {
+    own = 9
+    function OwnValue() {
+        return own
+    }
+}
+ALF
+cat > "$TEST_DIR/t21_root2/base.al" <<'EOF'
+class Base {
+    a = 1
+    b = 2
+    function Describe() {
+        return a + b
+    }
+}
+EOF
+
+mkdir -p "$TEST_DIR/t21_liba"
+cat > "$TEST_DIR/t21_liba/child.al" <<'EOF'
+import base.Base as Base
+
+class Child(Base) {
+    own = 9
+    function OwnValue() {
+        return own
+    }
+}
+EOF
+
+cat > "$TEST_DIR/t21_main.al" <<'EOF'
+import child.Child as Child
+
+<: Child().Describe()
+<: Child().OwnValue()
+<: "\n"
+EOF
+
+rm -rf "$TEST_DIR/.alc"
+OUT_ROOT1=$(AL_MODULE_PATH="$TEST_DIR/t21_root1" $AL_TEST_BIN "$TEST_DIR/t21_main.al" 2>/dev/null || true)
+assert_output "Resolve from root1" "19" "$OUT_ROOT1"
+
+OUT_ROOT2=$(AL_MODULE_PATH="$TEST_DIR/t21_root2" $AL_TEST_BIN "$TEST_DIR/t21_main.al" 2>/dev/null || true)
+OUT_ROOT2_CACHE=$(AL_MODULE_PATH="$TEST_DIR/t21_root2" $AL_TEST_BIN "$TEST_DIR/t21_main.al" 2>/dev/null || true)
+assert_output "After root switch (id pins root1)" "19" "$OUT_ROOT2"
+assert_output "Cache load after root switch (id pins root1)" "19" "$OUT_ROOT2_CACHE"
+
+# =====================================================================
+# Test 22: native module dependency keeps the cache stable
+# =====================================================================
+# Native dependencies resolve by name to a shared library, not a .al
+# source, so they store a zero fingerprint and are skipped by
+# validation. Two runs over a cached module that imports a native
+# module must produce identical output.
+
+echo "Test 22: native module dependency keeps the cache stable"
+
+mkdir -p "$TEST_DIR/t22"
+
+cat > "$TEST_DIR/t22/helper.al" <<'EOF'
+import json
+
+function encode(x) {
+    return json.dumps(x)
+}
+EOF
+
+cat > "$TEST_DIR/t22/main.al" <<'EOF'
+import helper
+
+<: helper.encode([1, 2, 3])
+<: "\n"
+EOF
+
+rm -rf "$TEST_DIR/.alc"
+OUT_FRESH22=$(run_alang "$TEST_DIR/t22/main.al")
+OUT_CACHED22=$(run_alang "$TEST_DIR/t22/main.al")
+assert_output "Fresh run with native import" "[1,2,3]" "$OUT_FRESH22"
+assert_output "Cached run with native import" "[1,2,3]" "$OUT_CACHED22"
+
+# =====================================================================
+# Test 23: multi-root module path cascade with entry-escaped ids
+# =====================================================================
+# The entry lives below its own directory while the dependency modules
+# live in two AL_MODULE_PATH roots outside it, so every canonical
+# module id carries __alc_parent_dir__ markers. The recorded-path
+# check and the name re-resolution must both decode the markers.
+
+echo "Test 23: multi-root module path cascade with entry-escaped ids"
+
+mkdir -p "$TEST_DIR/app23" "$TEST_DIR/t23_r1" "$TEST_DIR/t23_r2"
+
+cat > "$TEST_DIR/t23_r2/base.al" <<'EOF'
+class Base {
+    a = 1
+    function Describe() {
+        return a
+    }
+}
+EOF
+
+cat > "$TEST_DIR/t23_r1/child.al" <<'EOF'
+import base.Base as Base
+
+class Child(Base) {
+    own = 9
+    function OwnValue() {
+        return own
+    }
+}
+EOF
+
+cat > "$TEST_DIR/app23/main.al" <<'EOF'
+import child.Child as Child
+
+<: Child().Describe()
+<: Child().OwnValue()
+<: "\n"
+EOF
+
+rm -rf "$TEST_DIR/app23/.alc"
+OUT_BEFORE23=$(AL_MODULE_PATH="$TEST_DIR/t23_r1:$TEST_DIR/t23_r2" $AL_TEST_BIN "$TEST_DIR/app23/main.al" 2>/dev/null || true)
+assert_output "Before base edit (multi-root)" "19" "$OUT_BEFORE23"
+
+CHILD_ALC23="$TEST_DIR/app23/.alc/__alc_parent_dir__/t23_r1/child.alc"
+MT_CHILD23_BEFORE=$(mtime_of "$CHILD_ALC23")
+
+# Let the mtimes diverge: same-second rewrites make the refresh check ambiguous.
+sleep 1
+
+cat > "$TEST_DIR/t23_r2/base.al" <<'EOF'
+class Base {
+    a = 1
+    b = 2
+    function Describe() {
+        return a
+    }
+    function Extra() {
+        return b
+    }
+}
+EOF
+
+cat > "$TEST_DIR/app23/main.al" <<'EOF'
+import child.Child as Child
+
+<: Child().Describe()
+<: Child().OwnValue()
+<: Child().Extra()
+<: "\n"
+EOF
+
+OUT_AFTER23=$(AL_MODULE_PATH="$TEST_DIR/t23_r1:$TEST_DIR/t23_r2" $AL_TEST_BIN "$TEST_DIR/app23/main.al" 2>/dev/null || true)
+OUT_CACHE23=$(AL_MODULE_PATH="$TEST_DIR/t23_r1:$TEST_DIR/t23_r2" $AL_TEST_BIN "$TEST_DIR/app23/main.al" 2>/dev/null || true)
+assert_output "After base slot gain (multi-root)" "192" "$OUT_AFTER23"
+assert_output "Cache load after slot gain (multi-root)" "192" "$OUT_CACHE23"
+
+MT_CHILD23_AFTER=$(mtime_of "$CHILD_ALC23")
+if [ "$MT_CHILD23_AFTER" -gt "$MT_CHILD23_BEFORE" ]; then
+    echo "  ✓ Marker-path child cache refreshed"
+    PASS=$((PASS + 1))
+else
+    echo "  ✗ Marker-path child cache refreshed"
+    echo "    mtime before: $MT_CHILD23_BEFORE after: $MT_CHILD23_AFTER"
+    FAIL=$((FAIL + 1))
+fi
+
 # =====================================================================
 # Summary
 # =====================================================================

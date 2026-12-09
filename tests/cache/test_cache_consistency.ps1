@@ -35,6 +35,21 @@ function run_alang($file) {
     return $output
 }
 
+
+function run_alang_code($file) {
+    $output = & $alangBin $file 2>&1 | Out-String
+    $script:lastCode = $LASTEXITCODE
+    $output = $output -replace "`r`n", "`n" -replace "`r", "`n"
+    return $output
+}
+
+function mtime_of($path) {
+    if (Test-Path $path) {
+        return (Get-Item -LiteralPath $path).LastWriteTimeUtc.Ticks
+    }
+    return 0
+}
+
 function clear_cache {
     $alcDir = Join-Path $projectRoot ".alc"
     if (Test-Path $alcDir) { Remove-Item $alcDir -Recurse -Force }
@@ -448,6 +463,726 @@ deepVal = 789
     Remove-Item $libDir -Recurse -Force -ErrorAction SilentlyContinue
 
     assert_output "t12 standalone .alc (transitive)" "789`n" $outAlc
+
+
+    # =====================================================================
+    # Test 13: base class slot gain cascades through module-path imports
+    # =====================================================================
+    Write-Host "Test 13: base class slot gain cascades through module-path imports"
+
+    $liba = Join-Path $tmpDir "t13_liba"
+    New-Item -ItemType Directory -Path $liba -Force | Out-Null
+
+    Set-Content -LiteralPath (Join-Path $liba "base.al") -NoNewline -Value @'
+class Base {
+    a = 1
+    function Describe() {
+        return a
+    }
+}
+'@
+
+    Set-Content -LiteralPath (Join-Path $liba "child.al") -NoNewline -Value @'
+import base.Base as Base
+
+class Child(Base) {
+    own = 9
+    function OwnValue() {
+        return own
+    }
+}
+'@
+
+    Set-Content -LiteralPath (Join-Path $tmpDir "t13_main.al") -NoNewline -Value @'
+import child.Child as Child
+
+<: Child().Describe()
+<: Child().OwnValue()
+<: "
+"
+'@
+
+    $env:AL_MODULE_PATH = $liba
+    $outBefore13 = run_alang (Join-Path $tmpDir "t13_main.al")
+    assert_output "Before base edit" "19" $outBefore13
+
+    Set-Content -LiteralPath (Join-Path $liba "base.al") -NoNewline -Value @'
+class Base {
+    a = 1
+    b = 2
+    function Describe() {
+        return a
+    }
+    function Extra() {
+        return b
+    }
+}
+'@
+
+    Set-Content -LiteralPath (Join-Path $tmpDir "t13_main.al") -NoNewline -Value @'
+import child.Child as Child
+
+<: Child().Describe()
+<: Child().OwnValue()
+<: Child().Extra()
+<: "
+"
+'@
+
+    $outAfter13 = run_alang (Join-Path $tmpDir "t13_main.al")
+    $outCache13 = run_alang (Join-Path $tmpDir "t13_main.al")
+    assert_output "After base slot gain (module-path import)" "192" $outAfter13
+    assert_output "Cache load after slot gain" "192" $outCache13
+    Remove-Item Env:AL_MODULE_PATH -ErrorAction SilentlyContinue
+
+    # =====================================================================
+    # Test 14: base class slot gain cascades for same-directory imports
+    # =====================================================================
+    Write-Host "Test 14: base class slot gain cascades for same-directory imports"
+
+    $t14 = Join-Path $tmpDir "t14"
+    New-Item -ItemType Directory -Path $t14 -Force | Out-Null
+
+    Set-Content -LiteralPath (Join-Path $t14 "base.al") -NoNewline -Value @'
+class Base {
+    a = 1
+    function Describe() {
+        return a
+    }
+}
+'@
+
+    Set-Content -LiteralPath (Join-Path $t14 "child.al") -NoNewline -Value @'
+import base.Base as Base
+
+class Child(Base) {
+    own = 9
+    function OwnValue() {
+        return own
+    }
+}
+'@
+
+    Set-Content -LiteralPath (Join-Path $t14 "main.al") -NoNewline -Value @'
+import child.Child as Child
+
+<: Child().Describe()
+<: Child().OwnValue()
+<: "
+"
+'@
+
+    $outBefore14 = run_alang (Join-Path $t14 "main.al")
+    assert_output "Before base edit" "19" $outBefore14
+
+    Set-Content -LiteralPath (Join-Path $t14 "base.al") -NoNewline -Value @'
+class Base {
+    a = 1
+    b = 2
+    function Describe() {
+        return a
+    }
+    function Extra() {
+        return b
+    }
+}
+'@
+
+    Set-Content -LiteralPath (Join-Path $t14 "main.al") -NoNewline -Value @'
+import child.Child as Child
+
+<: Child().Describe()
+<: Child().OwnValue()
+<: Child().Extra()
+<: "
+"
+'@
+
+    $outAfter14 = run_alang (Join-Path $t14 "main.al")
+    $outCache14 = run_alang (Join-Path $t14 "main.al")
+    assert_output "After base slot gain (same-directory import)" "192" $outAfter14
+    assert_output "Cache load after slot gain" "192" $outCache14
+
+    # =====================================================================
+    # Test 15: transitive base-slot cascade through module-path imports
+    # =====================================================================
+    Write-Host "Test 15: transitive base-slot cascade through module-path imports"
+
+    $t15lib = Join-Path $tmpDir "t15_lib"
+    New-Item -ItemType Directory -Path $t15lib -Force | Out-Null
+
+    Set-Content -LiteralPath (Join-Path $t15lib "base.al") -NoNewline -Value @'
+class Base {
+    a = 1
+    function Describe() {
+        return a
+    }
+}
+'@
+
+    Set-Content -LiteralPath (Join-Path $t15lib "child.al") -NoNewline -Value @'
+import base.Base as Base
+
+class Child(Base) {
+    own = 3
+    function OwnValue() {
+        return own
+    }
+}
+'@
+
+    Set-Content -LiteralPath (Join-Path $tmpDir "t15_main.al") -NoNewline -Value @'
+import child.Child as Child
+
+class Sub(Child) {
+    function ViaSub() {
+        return Describe()
+    }
+}
+
+<: Sub().ViaSub()
+<: Sub().OwnValue()
+<: "
+"
+'@
+
+    $env:AL_MODULE_PATH = $t15lib
+    $outBefore15 = run_alang (Join-Path $tmpDir "t15_main.al")
+    assert_output "Before base edit" "13" $outBefore15
+
+    $childAlc15 = Join-Path $tmpDir ".alc\t15_lib\child.alc"
+    $entryAlc15 = Join-Path $tmpDir ".alc\t15_main.alc"
+    $mtChildBefore = mtime_of $childAlc15
+    $mtEntryBefore = mtime_of $entryAlc15
+
+    Set-Content -LiteralPath (Join-Path $t15lib "base.al") -NoNewline -Value @'
+class Base {
+    a = 1
+    b = 2
+    function Describe() {
+        return a + b
+    }
+}
+'@
+
+    Start-Sleep -Seconds 1
+
+    $outAfter15 = run_alang (Join-Path $tmpDir "t15_main.al")
+    $outCache15 = run_alang (Join-Path $tmpDir "t15_main.al")
+    assert_output "After transitive base slot gain" "33" $outAfter15
+    assert_output "Cache load after transitive cascade" "33" $outCache15
+
+    $mtChildAfter = mtime_of $childAlc15
+    $mtEntryAfter = mtime_of $entryAlc15
+    if ($mtChildAfter -gt $mtChildBefore) {
+        Write-Host "  PASS Child cache refreshed"
+        $global:pass++
+    } else {
+        Write-Host "  FAIL Child cache refreshed"
+        Write-Host "    mtime before: $mtChildBefore after: $mtChildAfter"
+        $global:fail++
+    }
+    if ($mtEntryAfter -gt $mtEntryBefore) {
+        Write-Host "  PASS Entry cache refreshed via closure fingerprint"
+        $global:pass++
+    } else {
+        Write-Host "  FAIL Entry cache refreshed via closure fingerprint"
+        Write-Host "    mtime before: $mtEntryBefore after: $mtEntryAfter"
+        $global:fail++
+    }
+    Remove-Item Env:AL_MODULE_PATH -ErrorAction SilentlyContinue
+
+    # =====================================================================
+    # Test 16: transitive base-slot cascade for same-directory imports
+    # =====================================================================
+    Write-Host "Test 16: transitive base-slot cascade for same-directory imports"
+
+    $t16 = Join-Path $tmpDir "t16"
+    New-Item -ItemType Directory -Path $t16 -Force | Out-Null
+
+    Set-Content -LiteralPath (Join-Path $t16 "deep.al") -NoNewline -Value @'
+class Base {
+    a = 1
+    function Describe() {
+        return a
+    }
+}
+'@
+
+    Set-Content -LiteralPath (Join-Path $t16 "mid.al") -NoNewline -Value @'
+import deep.Base as Base
+
+class Mid(Base) {
+    own = 3
+    function OwnValue() {
+        return own
+    }
+}
+'@
+
+    Set-Content -LiteralPath (Join-Path $t16 "main.al") -NoNewline -Value @'
+import mid.Mid as Mid
+
+<: Mid().Describe()
+<: Mid().OwnValue()
+<: "
+"
+'@
+
+    $outBefore16 = run_alang (Join-Path $t16 "main.al")
+    assert_output "Before base edit" "13" $outBefore16
+
+    Set-Content -LiteralPath (Join-Path $t16 "deep.al") -NoNewline -Value @'
+class Base {
+    a = 1
+    b = 2
+    function Describe() {
+        return a
+    }
+    function Extra() {
+        return b
+    }
+}
+'@
+
+    Set-Content -LiteralPath (Join-Path $t16 "main.al") -NoNewline -Value @'
+import mid.Mid as Mid
+
+<: Mid().Describe()
+<: Mid().OwnValue()
+<: Mid().Extra()
+<: "
+"
+'@
+
+    $outAfter16 = run_alang (Join-Path $t16 "main.al")
+    $outCache16 = run_alang (Join-Path $t16 "main.al")
+    assert_output "After transitive base slot gain" "132" $outAfter16
+    assert_output "Cache load after transitive cascade" "132" $outCache16
+
+    # =====================================================================
+    # Test 17: base slot removal cascades through module-path imports
+    # =====================================================================
+    Write-Host "Test 17: base slot removal cascades through module-path imports"
+
+    $liba17 = Join-Path $tmpDir "t17_liba"
+    New-Item -ItemType Directory -Path $liba17 -Force | Out-Null
+
+    Set-Content -LiteralPath (Join-Path $liba17 "base.al") -NoNewline -Value @'
+class Base {
+    a = 1
+    b = 2
+    function Describe() {
+        return a
+    }
+    function Extra() {
+        return b
+    }
+}
+'@
+
+    Set-Content -LiteralPath (Join-Path $liba17 "child.al") -NoNewline -Value @'
+import base.Base as Base
+
+class Child(Base) {
+    own = 9
+    function OwnB() {
+        return b
+    }
+}
+'@
+
+    Set-Content -LiteralPath (Join-Path $tmpDir "t17_main.al") -NoNewline -Value @'
+import child.Child as Child
+
+<: Child().Describe()
+<: Child().OwnB()
+<: "
+"
+'@
+
+    $env:AL_MODULE_PATH = $liba17
+    $outBefore17 = run_alang (Join-Path $tmpDir "t17_main.al")
+    assert_output "Before base edit" "12" $outBefore17
+
+    Set-Content -LiteralPath (Join-Path $liba17 "base.al") -NoNewline -Value @'
+class Base {
+    a = 1
+    function Describe() {
+        return a
+    }
+}
+'@
+
+    $outAfter17 = run_alang_code (Join-Path $tmpDir "t17_main.al")
+    if ($script:lastCode -ne 0) {
+        Write-Host "  PASS Run fails after slot removal (no silent stale child)"
+        $global:pass++
+    } else {
+        Write-Host "  FAIL Run fails after slot removal (no silent stale child)"
+        Write-Host "    expected non-zero exit, got 0"
+        $global:fail++
+    }
+    Remove-Item Env:AL_MODULE_PATH -ErrorAction SilentlyContinue
+
+    # =====================================================================
+    # Test 18: base slot reorder (equal count) must not corrupt writes
+    # =====================================================================
+    Write-Host "Test 18: base slot reorder must not corrupt writes"
+
+    $liba18 = Join-Path $tmpDir "t18_liba"
+    New-Item -ItemType Directory -Path $liba18 -Force | Out-Null
+
+    Set-Content -LiteralPath (Join-Path $liba18 "base.al") -NoNewline -Value @'
+class Base {
+    a = 1
+    b = 2
+    function Describe() {
+        return a
+    }
+    function Extra() {
+        return b
+    }
+}
+'@
+
+    Set-Content -LiteralPath (Join-Path $liba18 "child.al") -NoNewline -Value @'
+import base.Base as Base
+
+class Child(Base) {
+    own = 9
+    function OwnValue() {
+        return own
+    }
+}
+'@
+
+    Set-Content -LiteralPath (Join-Path $tmpDir "t18_main.al") -NoNewline -Value @'
+import child.Child as Child
+
+c = Child()
+c.a = 100
+c.b = 200
+<: c.Describe()
+<: c.Extra()
+<: c.OwnValue()
+<: "
+"
+'@
+
+    $env:AL_MODULE_PATH = $liba18
+    $outBefore18 = run_alang (Join-Path $tmpDir "t18_main.al")
+    assert_output "Before reorder" "1002009" $outBefore18
+
+    Set-Content -LiteralPath (Join-Path $liba18 "base.al") -NoNewline -Value @'
+class Base {
+    b = 2
+    a = 1
+    function Describe() {
+        return a
+    }
+    function Extra() {
+        return b
+    }
+}
+'@
+
+    $outAfter18 = run_alang (Join-Path $tmpDir "t18_main.al")
+    $outCache18 = run_alang (Join-Path $tmpDir "t18_main.al")
+    assert_output "After slot reorder" "1002009" $outAfter18
+    assert_output "Cache load after slot reorder" "1002009" $outCache18
+    Remove-Item Env:AL_MODULE_PATH -ErrorAction SilentlyContinue
+
+    # =====================================================================
+    # Test 19: base slot default literal change cascades
+    # =====================================================================
+    Write-Host "Test 19: base slot default literal change cascades"
+
+    $liba19 = Join-Path $tmpDir "t19_liba"
+    New-Item -ItemType Directory -Path $liba19 -Force | Out-Null
+
+    Set-Content -LiteralPath (Join-Path $liba19 "base.al") -NoNewline -Value @'
+class Base {
+    a = 1
+    function Describe() {
+        return a
+    }
+}
+'@
+
+    Set-Content -LiteralPath (Join-Path $liba19 "child.al") -NoNewline -Value @'
+import base.Base as Base
+
+class Child(Base) {
+    own = 9
+    function OwnValue() {
+        return own
+    }
+}
+'@
+
+    Set-Content -LiteralPath (Join-Path $tmpDir "t19_main.al") -NoNewline -Value @'
+import child.Child as Child
+
+<: Child().Describe()
+<: Child().OwnValue()
+<: "
+"
+'@
+
+    $env:AL_MODULE_PATH = $liba19
+    $outBefore19 = run_alang (Join-Path $tmpDir "t19_main.al")
+    assert_output "Before default change" "19" $outBefore19
+
+    Set-Content -LiteralPath (Join-Path $liba19 "base.al") -NoNewline -Value @'
+class Base {
+    a = 5
+    function Describe() {
+        return a
+    }
+}
+'@
+
+    $outAfter19 = run_alang (Join-Path $tmpDir "t19_main.al")
+    $outCache19 = run_alang (Join-Path $tmpDir "t19_main.al")
+    assert_output "After default change" "59" $outAfter19
+    assert_output "Cache load after default change" "59" $outCache19
+    Remove-Item Env:AL_MODULE_PATH -ErrorAction SilentlyContinue
+
+    # =====================================================================
+    # Test 20: entry file unmodified while the base changes
+    # =====================================================================
+    Write-Host "Test 20: entry file unmodified while the base changes"
+
+    $liba20 = Join-Path $tmpDir "t20_liba"
+    New-Item -ItemType Directory -Path $liba20 -Force | Out-Null
+
+    Set-Content -LiteralPath (Join-Path $liba20 "base.al") -NoNewline -Value @'
+class Base {
+    a = 1
+    function Describe() {
+        return a
+    }
+}
+'@
+
+    Set-Content -LiteralPath (Join-Path $liba20 "child.al") -NoNewline -Value @'
+import base.Base as Base
+
+class Child(Base) {
+    own = 9
+    function OwnValue() {
+        return own
+    }
+}
+'@
+
+    Set-Content -LiteralPath (Join-Path $tmpDir "t20_main.al") -NoNewline -Value @'
+import child.Child as Child
+
+<: Child().Describe()
+<: Child().OwnValue()
+<: "
+"
+'@
+
+    $env:AL_MODULE_PATH = $liba20
+    $outBefore20 = run_alang (Join-Path $tmpDir "t20_main.al")
+    assert_output "Before base edit" "19" $outBefore20
+
+    Set-Content -LiteralPath (Join-Path $liba20 "base.al") -NoNewline -Value @'
+class Base {
+    a = 1
+    b = 2
+    function Describe() {
+        return a + b
+    }
+}
+'@
+
+    $outAfter20 = run_alang (Join-Path $tmpDir "t20_main.al")
+    $outCache20 = run_alang (Join-Path $tmpDir "t20_main.al")
+    assert_output "After base change (entry untouched)" "39" $outAfter20
+    assert_output "Cache load after base change" "39" $outCache20
+    Remove-Item Env:AL_MODULE_PATH -ErrorAction SilentlyContinue
+
+    # =====================================================================
+    # Test 21: canonical module ids pin the resolved file across env switches
+    # =====================================================================
+    Write-Host "Test 21: canonical module ids pin the resolved file across env switches"
+
+    $root21a = Join-Path $tmpDir "t21_root1"
+    $root21b = Join-Path $tmpDir "t21_root2"
+    New-Item -ItemType Directory -Path $root21a -Force | Out-Null
+    New-Item -ItemType Directory -Path $root21b -Force | Out-Null
+
+    Set-Content -LiteralPath (Join-Path $root21a "base.al") -NoNewline -Value @'
+class Base {
+    a = 1
+    function Describe() {
+        return a
+    }
+}
+'@
+
+    Set-Content -LiteralPath (Join-Path $root21a "child.al") -NoNewline -Value @'
+import base.Base as Base
+
+class Child(Base) {
+    own = 9
+    function OwnValue() {
+        return own
+    }
+}
+'@
+
+    Set-Content -LiteralPath (Join-Path $root21b "base.al") -NoNewline -Value @'
+class Base {
+    a = 1
+    b = 2
+    function Describe() {
+        return a + b
+    }
+}
+'@
+
+    Set-Content -LiteralPath (Join-Path $tmpDir "t21_main.al") -NoNewline -Value @'
+import child.Child as Child
+
+<: Child().Describe()
+<: Child().OwnValue()
+<: "
+"
+'@
+
+    $env:AL_MODULE_PATH = $root21a
+    $outRoot1 = run_alang (Join-Path $tmpDir "t21_main.al")
+    assert_output "Resolve from root1" "19" $outRoot1
+
+    $env:AL_MODULE_PATH = $root21b
+    $outRoot2 = run_alang (Join-Path $tmpDir "t21_main.al")
+    $outRoot2Cache = run_alang (Join-Path $tmpDir "t21_main.al")
+    assert_output "After root switch (id pins root1)" "19" $outRoot2
+    assert_output "Cache load after root switch (id pins root1)" "19" $outRoot2Cache
+    Remove-Item Env:AL_MODULE_PATH -ErrorAction SilentlyContinue
+
+    # =====================================================================
+    # Test 22: native module dependency keeps the cache stable
+    # =====================================================================
+    Write-Host "Test 22: native module dependency keeps the cache stable"
+
+    $t22 = Join-Path $tmpDir "t22"
+    New-Item -ItemType Directory -Path $t22 -Force | Out-Null
+
+    Set-Content -LiteralPath (Join-Path $t22 "helper.al") -NoNewline -Value @'
+import json
+
+function encode(x) {
+    return json.dumps(x)
+}
+'@
+
+    Set-Content -LiteralPath (Join-Path $t22 "main.al") -NoNewline -Value @'
+import helper
+
+<: helper.encode([1, 2, 3])
+<: "
+"
+'@
+
+    $outFresh22 = run_alang (Join-Path $t22 "main.al")
+    $outCached22 = run_alang (Join-Path $t22 "main.al")
+    assert_output "Fresh run with native import" "[1,2,3]" $outFresh22
+    assert_output "Cached run with native import" "[1,2,3]" $outCached22
+
+    # =====================================================================
+    # Test 23: multi-root module path cascade with entry-escaped ids
+    # =====================================================================
+    Write-Host "Test 23: multi-root module path cascade with entry-escaped ids"
+
+    $app23 = Join-Path $tmpDir "app23"
+    $r23a = Join-Path $tmpDir "t23_r1"
+    $r23b = Join-Path $tmpDir "t23_r2"
+    New-Item -ItemType Directory -Path $app23 -Force | Out-Null
+    New-Item -ItemType Directory -Path $r23a -Force | Out-Null
+    New-Item -ItemType Directory -Path $r23b -Force | Out-Null
+
+    Set-Content -LiteralPath (Join-Path $r23b "base.al") -NoNewline -Value @'
+class Base {
+    a = 1
+    function Describe() {
+        return a
+    }
+}
+'@
+
+    Set-Content -LiteralPath (Join-Path $r23a "child.al") -NoNewline -Value @'
+import base.Base as Base
+
+class Child(Base) {
+    own = 9
+    function OwnValue() {
+        return own
+    }
+}
+'@
+
+    Set-Content -LiteralPath (Join-Path $app23 "main.al") -NoNewline -Value @'
+import child.Child as Child
+
+<: Child().Describe()
+<: Child().OwnValue()
+<: "
+"
+'@
+
+    $env:AL_MODULE_PATH = "$r23a;$r23b"
+    $outBefore23 = run_alang (Join-Path $app23 "main.al")
+    assert_output "Before base edit (multi-root)" "19" $outBefore23
+
+    $childAlc23 = Join-Path $app23 ".alc\__alc_parent_dir__\t23_r1\child.alc"
+    $mtChild23Before = mtime_of $childAlc23
+
+    Set-Content -LiteralPath (Join-Path $r23b "base.al") -NoNewline -Value @'
+class Base {
+    a = 1
+    b = 2
+    function Describe() {
+        return a
+    }
+    function Extra() {
+        return b
+    }
+}
+'@
+
+    Set-Content -LiteralPath (Join-Path $app23 "main.al") -NoNewline -Value @'
+import child.Child as Child
+
+<: Child().Describe()
+<: Child().OwnValue()
+<: Child().Extra()
+<: "
+"
+'@
+
+    Start-Sleep -Seconds 1
+
+    $outAfter23 = run_alang (Join-Path $app23 "main.al")
+    $outCache23 = run_alang (Join-Path $app23 "main.al")
+    assert_output "After base slot gain (multi-root)" "192" $outAfter23
+    assert_output "Cache load after slot gain (multi-root)" "192" $outCache23
+
+    $mtChild23After = mtime_of $childAlc23
+    if ($mtChild23After -gt $mtChild23Before) {
+        Write-Host "  PASS Marker-path child cache refreshed"
+        $global:pass++
+    } else {
+        Write-Host "  FAIL Marker-path child cache refreshed"
+        Write-Host "    mtime before: $mtChild23Before after: $mtChild23After"
+        $global:fail++
+    }
+    Remove-Item Env:AL_MODULE_PATH -ErrorAction SilentlyContinue
 
     # =====================================================================
     # Summary

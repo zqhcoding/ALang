@@ -17,6 +17,7 @@
 #include "compiler/cache/module_path.h"
 
 #include "common/logger.h"
+#include "common/path_utf8.h"
 
 #include <cstdint>
 #include <cstdio>
@@ -182,7 +183,32 @@ std::string ResolveEntryModuleFile(const std::string &moduleId, const std::strin
   return "";
 }
 
-std::string ModuleCacheFilePath(const std::string &moduleId, const std::string &entryDir) {
+std::string RecordedDepPath(const std::string &depFile, const std::string &entryDir) {
+  std::error_code ec;
+  fs::path file = fs::weakly_canonical(Utf8ToPath(depFile), ec);
+  if (ec) {
+    file = Utf8ToPath(depFile);
+  }
+  if (entryDir.empty()) {
+    return PathToU8(file);
+  }
+  fs::path base = fs::weakly_canonical(Utf8ToPath(entryDir), ec);
+  if (ec) {
+    base = Utf8ToPath(entryDir);
+  }
+  fs::path rel = fs::relative(file, base, ec);
+  if (ec || rel.empty()) {
+    return PathToU8(file);
+  }
+  for (const auto &seg : rel) {
+    if (seg == "..") {
+      return PathToU8(file);
+    }
+  }
+  return PathToU8(rel);
+}
+
+std::string ModuleCacheFilePath(const std::string &moduleId, const std::string &entryDir, bool createDirs) {
   std::string cacheBase;
   if (entryDir.empty()) {
     cacheBase = ".";
@@ -216,6 +242,9 @@ std::string ModuleCacheFilePath(const std::string &moduleId, const std::string &
   }
 
   std::string cachePath = cacheBase + "/.alc/" + rel + ".alc";
+  if (!createDirs) {
+    return cachePath;
+  }
   try {
     fs::create_directories(fs::path(cachePath).parent_path());
   } catch (const std::exception &ex) {

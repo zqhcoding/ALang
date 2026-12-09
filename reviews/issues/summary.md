@@ -1179,4 +1179,4 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
 
 | 451 | 中 | open：Windows 宿主 socket/协程并行轮间歇失败家族——test_recv_on_peer_reset（主轮+Forced-Parallel 轮间歇，单 worker 轮与直跑 4× 全绿，80 连接对端 RST 的收尾窗口在并行 worker 下偶发不收敛）、test_socket_client_main_context（单轮偶发）、test_co_module_race_family（并行轮间歇）；判位=并行调度下的 socket 唤醒/注销时序（与 #448 的 close 唤醒竞态同家族，Windows epoll→WSA 事件环分支）；定位顺序=TSan 手册在 Windows 侧抓线程时序，先核对 Forced-Parallel 轮的 watcher 注册/注销与 #448 修复形状是否覆盖 WSA 分支；验收=连续 20 次 socket 类目三轮全绿 |
 
-| 452 | 高 | open：模块路径导入不参与字节码缓存依赖级联——基类增槽后子类缓存陈旧（新基类方法裸槽访问 AttributeError；缓存取证确证基类重编译而子类 .alc 时间戳不变）；隔离矩阵=入口目录相对导入级联正常（Test 14 对照绿），AL_MODULE_PATH 解析的平铺/层级/多根三形态全复现；根因方向=依赖指纹未记录模块路径解析的依赖，子类缓存烘焙旧基类槽集合，新基类方法裸槽读取无类链回退（既有 attr_imm_layout_fallback 只守写路径）；验收=Test 13 转绿 |
+| 452 | 高 | tofix：模块路径导入不参与字节码缓存依赖级联——开发方修复落树（2026-12-09，`tofix_issue_452.md`）：指纹重设计为传递依赖闭包（规范标识+记录路径+内容哈希，编译期闭包记录组装，校验期单一路径哈希比对），同 run 生效；Test 13 转绿，套件 68/68（新增 T15-T23 守卫：传递级联/删槽/重排/字面量默认值/入口不动/标识钉住/原生依赖/多根逃逸标识，全部镜像 .ps1）；聚焦回归 cache+module+class 三轮 157/157 + SPEC 438/438 + UT 全绿；待审计方验收 |

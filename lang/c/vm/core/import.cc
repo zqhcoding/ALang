@@ -220,8 +220,9 @@ void VM::InstImportModule(ssize_t offset) {
 
     // Try loading from .alc cache first
     compiler::BytecodeCache pathCache;
-    std::string cachePath = pathCache.GetCachePath(moduleName, moduleFile, nativeModuleLoader_.GetEntryDirectory());
-    moduleCodeIndex = LoadAlcBytecode(cachePath, moduleName, moduleFile);
+    std::string vmEntryDir = nativeModuleLoader_.GetEntryDirectory();
+    std::string cachePath = pathCache.GetCachePath(moduleName, moduleFile, vmEntryDir);
+    moduleCodeIndex = LoadAlcBytecode(cachePath, moduleName, moduleFile, vmEntryDir);
     if (moduleCodeIndex != 0) {
       LOG_D << "Loaded module '" << moduleName << "' from .alc cache: " << cachePath;
     }
@@ -234,7 +235,6 @@ void VM::InstImportModule(ssize_t offset) {
       parser::Parser moduleParser(&moduleLexer);
       moduleParser.ParseCode();
       compiler::Compiler moduleCompiler(&moduleParser, false, false, true, true);
-      std::string vmEntryDir = nativeModuleLoader_.GetEntryDirectory();
       if (!vmEntryDir.empty()) {
         // Anchor canonical module ids at the run's entry dir so the ids emitted
         // here match those produced by the top-level compile of the program.
@@ -247,8 +247,11 @@ void VM::InstImportModule(ssize_t offset) {
       const std::vector<Code> moduleCodesSnapshot(moduleCompiler.codes().begin(), moduleCompiler.codes().end());
       if (!moduleCodesSnapshot.empty()) {
         compiler::BytecodeCache saveCache;
-        std::string savePath = saveCache.GetCachePath(moduleName, moduleFile, nativeModuleLoader_.GetEntryDirectory());
-        saveCache.Save(savePath, moduleCodesSnapshot, moduleName, moduleFile, moduleCompiler.warnings());
+        std::string savePath = saveCache.GetCachePath(moduleName, moduleFile, vmEntryDir);
+        compiler::CacheDepContext depContext;
+        depContext.entryDir = vmEntryDir;
+        depContext.closureEntries = &moduleCompiler.moduleClosureEntries();
+        saveCache.Save(savePath, moduleCodesSnapshot, moduleName, moduleFile, moduleCompiler.warnings(), depContext);
         LOG_D << "Saved module '" << moduleName << "' to .alc cache: " << savePath;
       }
 

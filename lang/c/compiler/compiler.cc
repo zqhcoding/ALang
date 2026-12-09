@@ -438,7 +438,8 @@ std::unordered_map<std::string, std::vector<Code>> Compiler::CollectTransitiveMo
     std::string modCachePath = modCache.GetCachePath(modName, modAlPath, rootEntryDirectory_);
     std::vector<Code> modCodes;
     CachedHeader modHeader;
-    if (!modCache.IsValid(modCachePath, modAlPath) || !modCache.Load(modCachePath, modCodes, modHeader)) {
+    if (!modCache.IsValid(modCachePath, modAlPath, false, rootEntryDirectory_) ||
+        !modCache.Load(modCachePath, modCodes, modHeader)) {
       continue;
     }
     // Add dependencies to the queue for further traversal
@@ -456,7 +457,8 @@ std::unordered_map<std::string, std::vector<Code>> Compiler::CollectTransitiveMo
             std::string depCachePath = depCache.GetCachePath(dep, depAlPath, rootEntryDirectory_);
             std::vector<Code> depCodes;
             CachedHeader depHeader;
-            if (depCache.IsValid(depCachePath, depAlPath) && depCache.Load(depCachePath, depCodes, depHeader)) {
+            if (depCache.IsValid(depCachePath, depAlPath, false, rootEntryDirectory_) &&
+                depCache.Load(depCachePath, depCodes, depHeader)) {
               result[dep] = depCodes;
               StabilizeModuleCodes(result[dep]);
             }

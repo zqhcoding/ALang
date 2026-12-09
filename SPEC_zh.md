@@ -16250,8 +16250,10 @@ ALang 支持三种模块加载方式：
 │   Module name (varint len + bytes)  │
 │   Source path (varint len + bytes)  │
 │   Timestamp: uint64 (8 bytes)       │
-│   File size: uint32 (4 bytes)       │
+│   File size: uint64 (8 bytes)       │
 │   Content hash: 16 bytes            │
+│   Dependency Fingerprints (varint   │
+│     count + entries, see下文)       │
 │   Payload checksum: uint64 (8 bytes)│
 ├─────────────────────────────────────┤
 │ Dependency List                     │
@@ -16283,11 +16285,13 @@ ALang 支持三种模块加载方式：
 说明：
 - string_ref：指向字符串池的 varint 索引（避免重复存储）
 - 整数编码：头部定宽字段（Magic/Version/Build ID/Timestamp/FileSize/Content hash/Payload checksum）为小端格式；长度、计数与 string_ref 使用 varint（protobuf 风格）
-- 依赖列表：位于 Content hash 之后、String Pool 之前（模块导入依赖的规范标识列表）
+- 依赖列表（payload 内）：模块直接导入依赖的规范标识列表，供 `--from-cache` 与打包工具做传递遍历
+- 依赖指纹段（header 内）：位于 Content hash 之后、Payload checksum 之前。每条目为（规范标识, 记录路径, 内容哈希 16 字节）三元组，内容为该编译单元的传递依赖闭包：直接依赖的自条目与其全部下游闭包。记录路径 = 编译期导入解析实际选中的文件，位于入口目录下时存入口相对路径，否则存绝对路径。原生模块与预编译 `.alc` 依赖按名在运行期解析，不入闭包
 - 内容哈希：FNV-1a 双 64-bit 哈希（两条独立 64-bit FNV-1a 填充 16 字节哈希数组，用于内容验证；非加密哈希）
 - 时间戳：源文件修改时间用于缓存失效判断
 - Build ID：编译器构建指纹；解释器升级后旧缓存自动作废重建（见 §21.7.3）
 - Payload checksum：整个 payload 的 FNV-1a 校验和，反序列化前先验证完整性
+- 版本号规则：`Version` 恒为 1（项目未发布前的 Owner 规则）。缓存格式演进不抬版本号，靠 Build ID 中的编译器源指纹使旧缓存整体失效——格式相关源文件（`lang/c/compiler/cache/`）参与构建期源指纹计算，格式变更即指纹变更，旧缓存全部重编译
 
 #### 21.7.2 缓存位置与模块标识
 
@@ -16330,11 +16334,12 @@ ALang 支持三种模块加载方式：
 
 #### 21.7.3 缓存验证
 
-使用四个标准检查缓存有效性：
-1. Build ID：缓存头中的编译器构建指纹必须与当前解释器匹配（升级后旧缓存自动失效）。指纹由两部分构成：opcode 表（名称与声明顺序）和编译器语义版本常量。只改发射行为而不动 opcode 表的编译器变更必须随提交翻语义版本，否则旧缓存不会失效
+使用五个标准检查缓存有效性：
+1. Build ID：缓存头中的编译器构建指纹必须与当前解释器匹配（升级后旧缓存自动失效）。指纹由三部分构成：opcode 表（名称与声明顺序）、编译器语义版本常量和编译器源指纹（bytecode 产出源集的内容哈希，构建期生成）。只改发射行为而不动 opcode 表的编译器变更由源指纹兜底失效；缓存格式演进同样由其覆盖，无需抬版本号
 2. Timestamp：源文件不能比缓存更新
 3. File size：必须与原始大小匹配
 4. Content hash：必须与计算的哈希匹配
+5. 依赖闭包指纹：头部依赖指纹段的每一条目，按记录路径重建文件（入口相对路径拼接入口目录，绝对路径直用），重新计算内容哈希并比对。任何一条失配或文件缺失都使缓存失效。该闭包覆盖全部传递依赖（§21.7.1），因此依赖链任意深度的一处源码变更都会在同一 run 内使整条导入链的缓存失效并重编译；闭包条目在编译期从依赖完成时的闭包记录组装，模块路径（`AL_MODULE_PATH`）解析的依赖同样入闭包
 
 除源文件校验外，缓存载荷自身带完整性校验：头部记录整个载荷（依赖表 + 字符串池 + 代码段）的
 FNV-1a 64 校验和，加载时先校验再反序列化；反序列化全程 fail-fast（长度/计数受剩余字节上限

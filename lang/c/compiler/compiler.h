@@ -813,10 +813,26 @@ class Compiler {
   struct SharedModuleData {
     std::map<std::string, ModuleInfo> infos;
     std::unordered_map<std::string, std::vector<Code>> codes;
+    // Per completed module: its self entry (canonical id, recorded path,
+    // content hash) followed by its whole dependency closure, in the form
+    // the bytecode-cache fingerprint stores. Written when the module's
+    // cache is saved (fresh compile) or adopted from its loaded header
+    // (cache hit). Importers assemble their own transitive closure from
+    // these records, so any content change anywhere in the dependency
+    // chain shows up as a fingerprint mismatch - including through
+    // AL_MODULE_PATH resolutions, which a name-only re-resolution never
+    // covered.
+    std::unordered_map<std::string, std::vector<DepFingerprintEntry>> moduleClosureEntries;
   };
   std::shared_ptr<SharedModuleData> sharedModuleData_;
 
  public:
+  // Dependency closure records shared across this compiler tree; the
+  // bytecode-cache fingerprint layer consumes them (see CacheDepContext).
+  const std::unordered_map<std::string, std::vector<DepFingerprintEntry>> &moduleClosureEntries() const {
+    return sharedModuleData_->moduleClosureEntries;
+  }
+
   // Copies string constants into each Code's own stringPool for lifetime stability.
   // Called before storing module codes into sharedModuleData_->codes (outlives the child Compiler).
   static void StabilizeModuleCodes(std::vector<Code> &moduleCodes);
