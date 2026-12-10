@@ -1108,11 +1108,11 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
 | 390 | 高 | 信号（disable UAF/回调内 waitSignal 孤儿忙旋/backtrace 非信号安全/SIGURG 假 EINTR） |
 | 391 | 中 | channelSelect 破坏挂起发送者 FIFO；截止与已提交交接竞态 |
 | 392 | 中 | 事件循环（AddTimer 回滚弹错项/WatchFd 重绑不一致/Windows timers 无锁/饱和跳过池探针） |
-| 393 | 中 | 协程配额（失败 spawn 永久占用/SpawnFunctionCoro 绕过/co mod.func 接收者槽泄漏） |
-| 394 | 中 | 生成器并发 next() 重复产出；yield 档 cancel 延迟 2s |
-| 395 | 高 | time.sleep >49.7 天协程路径立即返回（longSecs 未赋值） |
-| 396 | 高 | 模块数据竞争家族（json marker/mt19937/NdArray/下标缓存/getpwnam） |
-| 397 | 高 | spawn fd 无 close-on-exec（closeStdin 永不 EOF）；read() 无界；os.sleep 占用阻塞 worker |
+| 393 | 中 | **resolved（2026-12-10，`a03f88f4c`）**：失败 spawn 配额回滚、handler spawn 纳入配额、无接收者路径释放编译器压入槽位；协程配额守卫通过 |
+| 394 | 中 | **resolved（2026-12-10，`31b981f4b`）**：生成器步进增加重入保护，取消路径绕过 yield 冻结阀；生成器并发与取消守卫通过 |
+| 395 | 高 | **resolved（2026-12-10，`aee13ac5e`）**：长时长协程睡眠回退正确传递 `longSecs`，`test_time_long_sleep_fallback.al` 通过 |
+| 396 | 高 | **resolved（2026-12-10，`563fe184d` 及同族修复）**：模块共享状态改为线程安全或调用方隔离，模块并发守卫通过 |
+| 397 | 高 | **resolved（2026-12-10，`498e001c`）**：spawn 管道设置 close-on-exec，读取路径有界，`os.sleep` 使用定时器；spawn 管道和线程池守卫通过 |
 | 398 | 中 | pty（超时截断/wait 弃管 HUP 忽略子进程/尺寸不校验/UTF-8 跨块拆断） |
 | 399 | 高 | tofix：扫描器缺口已修复（符号导入按解析目标登记真实能力、层级与 stdlib 源模块走完整搜索链传递、裸调用词表补 exit.handler/terminal、词法致命 incomplete 清单 + exit 1、文件 lexer 与运行时 NUL 同判）；守卫 test_capability_scan_gap_family.al 四轮绿；提交 c6d51cbb，待验收 |
 | 400 | 中 | tofix：打包家族五形态已修复（SFX 探针前移 + 保留字逐字转发、Windows owner SID 校验 + 提取后属主复检、缓存清理改 tag-hash 全名匹配、AlpaSource.executable + kAlpaAttrExecutable 写入、PackApp 同文件守卫前移）；ut/cli e2e + 守卫三轮绿；提交 b937cdde，待验收（Windows 实机待远端批次） |
