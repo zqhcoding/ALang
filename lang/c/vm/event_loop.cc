@@ -812,8 +812,18 @@ void RunEventLoop(EventLoop *loop) {
   }
   loop->running.store(true);
   loop->stopped.store(false);
-  LOG_D << "RunEventLoop: enter (stopped reset, watchers=" << (int)loop->watchers.size()
-        << " timers=" << (int)loop->timers.size() << " pending=" << ELDLoopedPostedCount(loop) << ")";
+  size_t initialWatchers = 0;
+  size_t initialTimers = 0;
+  {
+    std::lock_guard<std::mutex> wlock(loop->watchersMutex);
+    initialWatchers = loop->watchers.size();
+  }
+  {
+    std::lock_guard<std::mutex> tlock(loop->timersMutex);
+    initialTimers = loop->timers.size();
+  }
+  LOG_D << "RunEventLoop: enter (stopped reset, watchers=" << (int)initialWatchers << " timers=" << (int)initialTimers
+        << " pending=" << ELDLoopedPostedCount(loop) << ")";
 
 #ifdef __linux__
   uint64_t stale;
@@ -1090,8 +1100,13 @@ void RunEventLoop(EventLoop *loop) {
 
 #elif defined(_WIN32)
   while (!loop->stopped.load()) {
+    size_t watcherCount = 0;
+    {
+      std::lock_guard<std::mutex> wlock(loop->watchersMutex);
+      watcherCount = loop->watchers.size();
+    }
     LOG_D << "RunEventLoop: WSAPoll iteration (stopped=" << (int)loop->stopped.load()
-          << " pending=" << ELDLoopedPostedCount(loop) << " watchers=" << (int)loop->watchers.size() << ")";
+          << " pending=" << ELDLoopedPostedCount(loop) << " watchers=" << (int)watcherCount << ")";
     int timeoutMs = -1;
     uint64_t now = GetNowMs();
     // Worker threads push and erase timer entries concurrently with this
@@ -1121,14 +1136,15 @@ void RunEventLoop(EventLoop *loop) {
     }
 
     // Build WSAPoll array — skip STDIN_FILENO (WSAPoll can't poll console/pipe)
-    size_t pollCount = 1 + loop->watchers.size();
-    std::vector<WSAPOLLFD> pollfds(pollCount);
+    std::vector<WSAPOLLFD> pollfds;
+    pollfds.reserve(watcherCount + 1);
     int nfds = 0;
     bool watchingStdin = false;
     if (loop->wakeupFd != INVALID_SOCKET) {
-      pollfds[nfds].fd = loop->wakeupFd;
-      pollfds[nfds].events = POLLIN;
-      pollfds[nfds].revents = 0;
+      WSAPOLLFD wakePoll{};
+      wakePoll.fd = loop->wakeupFd;
+      wakePoll.events = POLLIN;
+      pollfds.push_back(wakePoll);
       ++nfds;
     }
     {
@@ -1138,15 +1154,15 @@ void RunEventLoop(EventLoop *loop) {
           watchingStdin = true;
           continue;
         }
-        pollfds[nfds].fd = (SOCKET)(intptr_t)w.fd;
-        pollfds[nfds].events = 0;
+        WSAPOLLFD pollfd{};
+        pollfd.fd = (SOCKET)(intptr_t)w.fd;
         if (w.events & kEventRead) {
-          pollfds[nfds].events |= POLLIN;
+          pollfd.events |= POLLIN;
         }
         if (w.events & kEventWrite) {
-          pollfds[nfds].events |= POLLOUT;
+          pollfd.events |= POLLOUT;
         }
-        pollfds[nfds].revents = 0;
+        pollfds.push_back(pollfd);
         ++nfds;
       }
     }
