@@ -1664,6 +1664,7 @@ void VM::InstCallMethod(ssize_t offset) {
           } else {
             obj->listData->elements.push_back(arg);
           }
+          NotifyContainerWrite(obj, "append", Slot::Int(obj->listData->Len() - 1), arg);
           for (size_t i = 0; i < argsSize + 2; ++i) {
             CurrentStack().PopBack();
           }
@@ -1679,6 +1680,7 @@ void VM::InstCallMethod(ssize_t offset) {
             }
             Slot result = Slot::Int(arr->intElements.back());
             arr->intElements.pop_back();
+            NotifyContainerWrite(obj, "pop", Slot::Int(arr->Len()), Slot::Void());
             for (size_t i = 0; i < argsSize + 2; ++i) {
               CurrentStack().PopBack();
             }
@@ -1692,6 +1694,7 @@ void VM::InstCallMethod(ssize_t offset) {
           }
           Slot result = std::move(elements.back());
           elements.pop_back();
+          NotifyContainerWrite(obj, "pop", Slot::Int(arr->Len()), Slot::Void());
           for (size_t i = 0; i < argsSize + 2; ++i) {
             CurrentStack().PopBack();
           }
@@ -1770,6 +1773,8 @@ void VM::InstCallMethod(ssize_t offset) {
               GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
           }
           obj->setData->members.Insert(CurrentStack()[CurrentStack().Size() - argsSize]);
+          NotifyContainerWrite(obj, "add", CurrentStack()[CurrentStack().Size() - argsSize],
+                               CurrentStack()[CurrentStack().Size() - argsSize]);
           for (size_t i = 0; i < argsSize + 2; ++i) {
             CurrentStack().PopBack();
           }
@@ -2575,6 +2580,7 @@ void VM::InstCallMethodImm(ssize_t offset) {
           } else {
             obj->listData->elements.push_back(arg);
           }
+          NotifyContainerWrite(obj, "append", Slot::Int(obj->listData->Len() - 1), arg);
           for (size_t i = 0; i < argsSize + 1; ++i) {
             CurrentStack().PopBack();
           }
@@ -2590,6 +2596,7 @@ void VM::InstCallMethodImm(ssize_t offset) {
             }
             int64_t val = arr->intElements.back();
             arr->intElements.pop_back();
+            NotifyContainerWrite(obj, "pop", Slot::Int(arr->Len()), Slot::Void());
             for (size_t i = 0; i < argsSize + 1; ++i) {
               CurrentStack().PopBack();
             }
@@ -2602,6 +2609,7 @@ void VM::InstCallMethodImm(ssize_t offset) {
           }
           Slot result = std::move(arr->elements.back());
           arr->elements.pop_back();
+          NotifyContainerWrite(obj, "pop", Slot::Int(arr->Len()), Slot::Void());
           for (size_t i = 0; i < argsSize + 1; ++i) {
             CurrentStack().PopBack();
           }
@@ -2690,6 +2698,7 @@ void VM::InstCallMethodImm(ssize_t offset) {
               GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
           }
           obj->setData->members.Insert(CurrentStack().Back());
+          NotifyContainerWrite(obj, "add", CurrentStack().Back(), CurrentStack().Back());
           for (size_t i = 0; i < argsSize + 1; ++i) {
             CurrentStack().PopBack();
           }
@@ -3080,6 +3089,7 @@ void VM::InstLoadLocalCallMethodImm(ssize_t offset) {
         } else {
           obj->listData->elements.push_back(arg);
         }
+        NotifyContainerWrite(obj, "append", Slot::Int(obj->listData->Len() - 1), arg);
         CurrentStack().PopBack();  // pop arg
         CurrentStack().EmplaceBack(Slot(objSlot));
         return;
@@ -3094,6 +3104,7 @@ void VM::InstLoadLocalCallMethodImm(ssize_t offset) {
           }
           int64_t val = arr->intElements.back();
           arr->intElements.pop_back();
+          NotifyContainerWrite(obj, "pop", Slot::Int(arr->Len()), Slot::Void());
           CurrentStack().EmplaceBack(Slot::Int(val));
           return;
         }
@@ -3103,6 +3114,7 @@ void VM::InstLoadLocalCallMethodImm(ssize_t offset) {
         }
         Slot result = std::move(arr->elements.back());
         arr->elements.pop_back();
+        NotifyContainerWrite(obj, "pop", Slot::Int(arr->Len()), Slot::Void());
         CurrentStack().EmplaceBack(std::move(result));
         return;
       }
@@ -3827,6 +3839,7 @@ void VM::InstCallBuiltinMethod(ssize_t offset) {
       }
       // Stack: [..., obj, key, val] with val on top
       obj->dictData->entries.Insert(*(CurrentStack().rbegin() + 1), CurrentStack().Back());
+      NotifyContainerWrite(obj, "put", *(CurrentStack().rbegin() + 2), CurrentStack().Back());
       for (size_t i = 0; i < argsSize + 1; ++i) {
         CurrentStack().PopBack();
       }
@@ -3851,6 +3864,7 @@ void VM::InstCallBuiltinMethod(ssize_t offset) {
           GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
       obj->setData->members.Insert(CurrentStack().Back());
+      NotifyContainerWrite(obj, "add", CurrentStack().Back(), CurrentStack().Back());
       for (size_t i = 0; i < argsSize + 1; ++i) {
         CurrentStack().PopBack();
       }

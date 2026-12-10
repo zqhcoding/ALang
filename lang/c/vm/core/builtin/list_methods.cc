@@ -52,6 +52,24 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
   ssize_t listLen = static_cast<ssize_t>(data.Len());
   Slot result;
 
+  if (method == "observeWrite") {
+    if (args.size() != 1) {
+      throw TypeError("observeWrite(fn) takes exactly one function (or void to clear)", GetCurrentFileName(),
+                      GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
+    AttachContainerObservers(arr, true, args[0]);
+    result = Slot::MakeObject(arr);
+    return result;
+  }
+  if (method == "observeRead") {
+    if (args.size() != 1) {
+      throw TypeError("observeRead(fn) takes exactly one function (or void to clear)", GetCurrentFileName(),
+                      GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
+    AttachContainerObservers(arr, false, args[0]);
+    result = Slot::MakeObject(arr);
+    return result;
+  }
   if (method == "append" || method == "push") {
     if (args.empty()) {
       throw TypeError("list.append() requires an argument", GetCurrentFileName(), GetCurrentLineno(),
@@ -72,6 +90,7 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
       data.elements.emplace_back(args[0]);
     }
     result = Slot::MakeObject(arr);
+    NotifyContainerWrite(arr, "append", Slot::Int(data.Len() - 1), args[0]);
     return result;
   } else if (method == "pop") {
     if (listLen == 0) {
@@ -117,6 +136,7 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
                         GetCurrentColStart(), GetCurrentColLen());
       }
     }
+    NotifyContainerWrite(arr, "pop", Slot::Int(listLen - 1), Slot::Void());
     return result;
   }
   // For all remaining methods, flush intElements and operate on elements.
@@ -141,6 +161,8 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
     CycleInsertionCheck(reinterpret_cast<GcHeader *>(arr), args[1]);
     elements.insert(elements.begin() + static_cast<ptrdiff_t>(index), args[1]);
     result = Slot::MakeObject(arr);
+    NotifyContainerWrite(arr, "insert", args.size() >= 1 ? args[0] : Slot::Void(),
+                         args.size() >= 2 ? args[1] : Slot::Void());
   } else if (method == "remove") {
     if (args.empty()) {
       throw TypeError("list.remove() requires an argument", GetCurrentFileName(), GetCurrentLineno(),
@@ -183,6 +205,7 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
                        GetCurrentColStart(), GetCurrentColLen());
     }
     result = Slot::MakeObject(arr);
+    NotifyContainerWrite(arr, "remove", args.size() >= 1 ? args[0] : Slot::Void(), Slot::Void());
   } else if (method == "contains") {
     if (args.empty()) {
       throw TypeError("list.contains() requires an argument", GetCurrentFileName(), GetCurrentLineno(),
@@ -301,12 +324,15 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
     }
     std::stable_sort(elements.begin(), elements.end(), SlotSortLess);
     result = Slot::MakeObject(arr);
+    NotifyContainerWrite(arr, "sort", Slot::Void(), Slot::Void());
   } else if (method == "reverse") {
     std::reverse(elements.begin(), elements.end());
     result = Slot::MakeObject(arr);
+    NotifyContainerWrite(arr, "reverse", Slot::Void(), Slot::Void());
   } else if (method == "clear") {
     elements.clear();
     result = Slot::MakeObject(arr);
+    NotifyContainerWrite(arr, "clear", Slot::Void(), Slot::Void());
   } else if (method == "first") {
     if (elements.empty()) {
       throw IndexError("list.first() on empty list", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),

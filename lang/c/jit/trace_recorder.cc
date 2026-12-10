@@ -2356,6 +2356,13 @@ bool TraceRecorder::RecordInstructionImpl(const InstCall &inst, ssize_t offset) 
       }
       const auto &indexSlot = vm_.CurrentStack().Back();
       const auto &entitySlot = *(vm_.CurrentStack().rbegin() + 1);
+      // Tracked containers stay interpreted: the observation callbacks are
+      // user code the trace cannot represent (mirror of the accessor rule).
+      if (entitySlot.Type() == lang::vm::SlotObject &&
+          vm_.ContainerTracked(reinterpret_cast<lang::vm::GcHeader *>(entitySlot.GetPtr()))) {
+        Abort("load_subscript.tracked");
+        return false;
+      }
       // String entity: the ASCII fast path (VM::InternChar via the hot
       // handler) produces a borrowed intern-pool member - a permanent,
       // RC-free pointer that is ideal for compiled traces. The compiled
@@ -2782,6 +2789,10 @@ bool TraceRecorder::RecordInstructionImpl(const InstCall &inst, ssize_t offset) 
         // List (or non-dict) subscript stores are not recordable - the
         // store path's list semantics (intMode, growth) stay interpreted.
         Abort("store_subscript.2");
+        return false;
+      }
+      if (vm_.ContainerTracked(reinterpret_cast<lang::vm::GcHeader *>(entitySlot.GetPtr()))) {
+        Abort("store_subscript.tracked");
         return false;
       }
       if (indexSlot.Type() != lang::vm::SlotInt) {

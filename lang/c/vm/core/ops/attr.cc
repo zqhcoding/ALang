@@ -45,6 +45,192 @@ constexpr size_t kInvalidAttrFlatIdx = static_cast<size_t>(-1);
 namespace lang {
 namespace vm {
 
+// RAII guard for the per-executor notify set: the container is marked while
+// its observer callback runs, and unmarked on every exit path (including a
+// callback that throws).
+struct ContainerNotifyGuard {
+  VMExec &exec;
+  const void *key;
+  ContainerNotifyGuard(VMExec &e, const void *k) : exec(e), key(k) { exec.notifyingContainers_.insert(key); }
+  ~ContainerNotifyGuard() { exec.notifyingContainers_.erase(key); }
+};
+
+bool VM::ContainerTracked(const GcHeader *h) const {
+  return h != nullptr && (h->sweepGrace.load(std::memory_order_relaxed) & kContainerTrackedFlag) != 0;
+}
+
+void VM::SetContainerTracked(GcHeader *h, bool on) {
+  if (on) {
+    h->sweepGrace.fetch_or(kContainerTrackedFlag, std::memory_order_relaxed);
+    // Compiled subscript traces bypass the observation layer (they read and
+    // write storage directly). A container becoming tracked invalidates
+    // every compiled trace; registration is rare, and eviction is
+    // conservative-but-correct.
+    EvictJitTracesForDebug();
+  } else {
+    h->sweepGrace.fetch_and(~kContainerTrackedFlag, std::memory_order_relaxed);
+  }
+}
+
+void VM::NotifyContainerWrite(Object *container, const char *op, const Slot &key, const Slot &newValue) {
+  if (container == nullptr || !ContainerTracked(reinterpret_cast<GcHeader *>(container))) {
+    return;
+  }
+  ContainerObservers *obs = nullptr;
+  if (container->listData != nullptr) {
+    obs = container->listData->observers;
+  } else if (container->dictData != nullptr) {
+    obs = container->dictData->observers;
+  } else if (container->setData != nullptr) {
+    obs = container->setData->observers;
+  }
+  if (obs == nullptr || obs->writeFn.Type() != SlotFunction) {
+    return;
+  }
+  // Reentrancy guard: a write of the same container inside its own write
+  // callback would recurse forever (the callback's write fires the same
+  // notify). Point the user at a different container or at deferring the
+  // mutation until after the callback returns.
+  if (E().notifyingContainers_.count(container) > 0) {
+    throw RuntimeError(
+      "cannot modify this container inside its own observeWrite callback; modify a different container or wait "
+      "until the callback returns",
+      GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+  // Deep state tracking: a container value written INTO a tracked parent
+  // joins the observation set (the parent's callbacks propagate).
+  if (newValue.Type() == SlotObject) {
+    auto *child = static_cast<Object *>(newValue.GetPtr());
+    if (child->listData != nullptr || child->dictData != nullptr || child->setData != nullptr) {
+      PropagateObserversToChild(container, child);
+    }
+  }
+  std::vector<Slot> args;
+  args.emplace_back(Slot::MakeObject(container));
+  args.emplace_back(Slot::String(InternString(op)));
+  args.emplace_back(key);
+  args.emplace_back(newValue);
+  ContainerNotifyGuard notifyGuard(E(), container);
+  CallSlotFunction(obs->writeFn, args);
+}
+
+void VM::NotifyContainerRead(Object *container, const Slot &key) {
+  if (container == nullptr || !ContainerTracked(reinterpret_cast<GcHeader *>(container))) {
+    return;
+  }
+  ContainerObservers *obs = nullptr;
+  if (container->listData != nullptr) {
+    obs = container->listData->observers;
+  } else if (container->dictData != nullptr) {
+    obs = container->dictData->observers;
+  } else if (container->setData != nullptr) {
+    obs = container->setData->observers;
+  }
+  if (obs == nullptr || obs->readFn.Type() != SlotFunction) {
+    return;
+  }
+  // Same reentrancy contract as the write path.
+  if (E().notifyingContainers_.count(container) > 0) {
+    throw RuntimeError(
+      "cannot read this container inside its own observeRead callback; read a different container or wait until "
+      "the callback returns",
+      GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+  std::vector<Slot> args;
+  args.emplace_back(Slot::MakeObject(container));
+  args.emplace_back(key);
+  ContainerNotifyGuard notifyGuard(E(), container);
+  CallSlotFunction(obs->readFn, args);
+}
+
+void VM::AttachContainerObservers(Object *container, bool isWrite, const Slot &fn) {
+  // Allocation, registration and the tracked-flag flip run under the
+  // container lock (recursive: dispatch callers already hold it).
+  ContainerGuard containerGuard(*this);
+  ContainerObservers *obs = nullptr;
+  if (container->listData != nullptr) {
+    if (container->listData->observers == nullptr) {
+      container->listData->observers = new ContainerObservers();
+    }
+    obs = container->listData->observers;
+    container->listData->FlushIntElements();
+  } else if (container->dictData != nullptr) {
+    if (container->dictData->observers == nullptr) {
+      container->dictData->observers = new ContainerObservers();
+    }
+    obs = container->dictData->observers;
+  } else if (container->setData != nullptr) {
+    if (container->setData->observers == nullptr) {
+      container->setData->observers = new ContainerObservers();
+    }
+    obs = container->setData->observers;
+  } else {
+    throw TypeError("observeWrite/observeRead require a list, dict or set receiver", GetCurrentFileName(),
+                    GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+  Slot &dst = isWrite ? obs->writeFn : obs->readFn;
+  dst = fn;
+  if (fn.Type() == SlotFunction) {
+    GcRef(reinterpret_cast<GcHeader *>(container));
+    SetContainerTracked(reinterpret_cast<GcHeader *>(container), true);
+    GcUnref(reinterpret_cast<GcHeader *>(container));
+  }
+}
+
+void VM::PropagateObserversToChild(Object *parent, Object *child) {
+  if (parent == nullptr || child == nullptr || !ContainerTracked(reinterpret_cast<GcHeader *>(parent))) {
+    return;
+  }
+  // Same lock discipline as AttachContainerObservers: the child's observer
+  // payload is allocated and registered here.
+  ContainerGuard containerGuard(*this);
+  ContainerObservers *pobs = nullptr;
+  if (parent->listData != nullptr) {
+    pobs = parent->listData->observers;
+  } else if (parent->dictData != nullptr) {
+    pobs = parent->dictData->observers;
+  } else if (parent->setData != nullptr) {
+    pobs = parent->setData->observers;
+  }
+  if (pobs == nullptr) {
+    return;
+  }
+  ContainerObservers **cobs = nullptr;
+  if (child->listData != nullptr) {
+    if (child->listData->observers == nullptr) {
+      child->listData->observers = new ContainerObservers();
+    }
+    cobs = &child->listData->observers;
+  } else if (child->dictData != nullptr) {
+    if (child->dictData->observers == nullptr) {
+      child->dictData->observers = new ContainerObservers();
+    }
+    cobs = &child->dictData->observers;
+  } else if (child->setData != nullptr) {
+    if (child->setData->observers == nullptr) {
+      child->setData->observers = new ContainerObservers();
+    }
+    cobs = &child->setData->observers;
+  } else {
+    return;
+  }
+  if ((*cobs) == nullptr) {
+    (*cobs) = new ContainerObservers();
+  }
+  if ((*cobs)->writeFn.Type() != SlotFunction && pobs->writeFn.Type() == SlotFunction) {
+    (*cobs)->writeFn = pobs->writeFn;
+    GcRef(reinterpret_cast<GcHeader *>(child));
+    SetContainerTracked(reinterpret_cast<GcHeader *>(child), true);
+    GcUnref(reinterpret_cast<GcHeader *>(child));
+  }
+  if ((*cobs)->readFn.Type() != SlotFunction && pobs->readFn.Type() == SlotFunction) {
+    (*cobs)->readFn = pobs->readFn;
+    GcRef(reinterpret_cast<GcHeader *>(child));
+    SetContainerTracked(reinterpret_cast<GcHeader *>(child), true);
+    GcUnref(reinterpret_cast<GcHeader *>(child));
+  }
+}
+
 Slot VM::CallPropertyAccessor(Object *obj, uint32_t accessorHandle, std::vector<Slot> &&args) {
   Slot funcSlot;
   if ((accessorHandle & kAccessorViaCodeFlag) != 0) {
@@ -85,9 +271,6 @@ Slot VM::CallPropertyAccessor(Object *obj, uint32_t accessorHandle, std::vector<
     }
   }
   return CallSlotFunction(funcSlot, args);
-}
-}
-return CallSlotFunction(funcSlot, args);
 }
 
 void VM::InstLoadAttr(ssize_t offset) {
@@ -542,10 +725,6 @@ void VM::InstLoadAttr(ssize_t offset) {
   if (attrSlot != nullptr && attrSlot->Type() != SlotInvalid) {
     if (attrSlot->Type() != SlotVoid) {
       Slot attrCopy = *attrSlot;  // own before the stack assign frees the receiver
-      if (std::getenv("AL_NM_DEBUG") != nullptr && attrName == "Compute" && attrCopy.Type() == SlotFunction) {
-        std::fprintf(stderr, "[ATTRLOAD] Compute codeIdx=%zd\n",
-                     static_cast<ssize_t>(attrCopy.GetCallable()->codeIndex));
-      }
       if (isWeakAttr) {
         attrCopy = WeakAttrUnwrap(std::move(attrCopy));
       }
@@ -655,8 +834,13 @@ void VM::InstLoadAttr(ssize_t offset) {
     Slot keySlot = Slot::InternedString(stringPool_.Intern(attrName));
     Slot *found = obj->dictData->entries.Find(keySlot);
     if (found != nullptr) {
+      // Root the receiver while the read event runs: the sugar read pops no
+      // operand slot (Back() is replaced in place), but the callback must
+      // not observe a container the caller may drop mid-callback.
       Slot foundCopy = *found;  // own before the stack assign frees the receiver
+      Slot containerRef = Slot::MakeObject(obj);
       CurrentStack().Back() = std::move(foundCopy);
+      NotifyContainerRead(containerRef.GetObject(), keySlot);
       return;
     }
   }
@@ -791,6 +975,7 @@ void VM::InstStoreAttr(ssize_t offset) {
       ContainerGuard containerGuard(*this);
       Slot keySlot = Slot::String(stringPool_.StoreUnique(GcStrData(attrName)));
       obj->dictData->entries[keySlot] = *storeVal;
+      NotifyContainerWrite(obj, "set", keySlot, *storeVal);
       obj->NoteAttrValue(*storeVal);
       CurrentStack().PopBack();  // pop object
       CurrentStack().PopBack();  // pop value
@@ -1142,10 +1327,30 @@ void VM::InstLoadSubscript(ssize_t offset) {
         throw KeyError("dict key not found: " + ToString(indexSlot), GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
       }
+      // Copy the value and root the container BEFORE popping the operand
+      // slots: for a temporary container the entity slot is the last
+      // reference, and popping it first would free the storage this read
+      // still copies from (and the observer callback would run against a
+      // freed container).
+      Slot valueCopy = *found;
+      Slot keyCopy = indexSlot;
+      Slot containerRef = Slot::MakeObject(obj);
       CurrentStack().PopBack();  // pop index
       CurrentStack().PopBack();  // pop entity
-      CurrentStack().EmplaceBack(*found);
-      LOG_D << "Loaded dict subscript: d[" << ToString(indexSlot) << "] = " << ToString(*found);
+      CurrentStack().EmplaceBack(std::move(valueCopy));
+      NotifyContainerRead(containerRef.GetObject(), keyCopy);
+      // Deep tracking: a container value read out of a tracked parent joins
+      // the observation set (lazy propagation on read).
+      {
+        Slot &outVal = CurrentStack().Back();
+        if (outVal.Type() == SlotObject) {
+          auto *childObj = static_cast<Object *>(outVal.GetPtr());
+          if (childObj->listData != nullptr || childObj->dictData != nullptr || childObj->setData != nullptr) {
+            PropagateObserversToChild(containerRef.GetObject(), childObj);
+          }
+        }
+      }
+      LOG_D << "Loaded dict subscript: d[" << ToString(keyCopy) << "]";
       return;
     }
   }
@@ -1180,12 +1385,25 @@ void VM::InstLoadSubscript(ssize_t offset) {
       throw IndexError("list index out of bounds: " + std::to_string(index), GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
     }
+    // Same copy-before-pop discipline as the dict arm above: a temporary
+    // list's entity slot is its last reference.
+    Slot valueCopy = arr->intMode ? Slot::Int(arr->intElements[static_cast<size_t>(index)])
+                                  : arr->elements[static_cast<size_t>(index)];
+    Slot containerRef = Slot::MakeObject(listObj);
     CurrentStack().PopBack();  // pop index
     CurrentStack().PopBack();  // pop entity
-    if (arr->intMode) {
-      CurrentStack().EmplaceBack(Slot::Int(arr->intElements[static_cast<size_t>(index)]));
-    } else {
-      CurrentStack().EmplaceBack(arr->elements[static_cast<size_t>(index)]);
+    CurrentStack().EmplaceBack(std::move(valueCopy));
+    NotifyContainerRead(containerRef.GetObject(), Slot::Int(index));
+    // Deep tracking: a container value read out of a tracked parent joins
+    // the observation set (lazy propagation on read).
+    {
+      Slot &outVal = CurrentStack().Back();
+      if (outVal.Type() == SlotObject) {
+        auto *childObj = static_cast<Object *>(outVal.GetPtr());
+        if (childObj->listData != nullptr || childObj->dictData != nullptr || childObj->setData != nullptr) {
+          PropagateObserversToChild(containerRef.GetObject(), childObj);
+        }
+      }
     }
     LOG_D << "Loaded subscript: arr[" << index << "]";
   } else {
@@ -1197,10 +1415,12 @@ void VM::InstLoadSubscript(ssize_t offset) {
       throw IndexError("list index out of bounds: " + indexStr, GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
     }
+    Slot valueCopy = *elemFound;
+    Slot containerRef = Slot::MakeObject(listObj);
     CurrentStack().PopBack();
     CurrentStack().PopBack();
-    CurrentStack().EmplaceBack(*elemFound);
-    LOG_D << "Loaded subscript: arr[" << index << "] = " << ToString(*elemFound);
+    CurrentStack().EmplaceBack(std::move(valueCopy));
+    LOG_D << "Loaded subscript: arr[" << index << "]";
   }
 }
 
@@ -1285,6 +1505,7 @@ void VM::InstForInAdvance(ssize_t jumpTarget) {
         E().AnchorIP();
         return;
       }
+      NotifyContainerRead(obj, Slot::Int(idx));
       CurrentStack().EmplaceBack(obj->listData->elements[static_cast<size_t>(idx)]);
       CurrentStack().EmplaceBack(Slot::Int(idx + 1));
       return;
@@ -1304,6 +1525,7 @@ void VM::InstForInAdvance(ssize_t jumpTarget) {
         return;
       }
       auto entry = dict->entries.OrdinalAt(static_cast<size_t>(cursor));
+      NotifyContainerRead(obj, entry.Key());
       CurrentStack().EmplaceBack(entry.Key());
       CurrentStack().EmplaceBack(Slot::Int(cursor + 1));
       return;
@@ -1594,6 +1816,7 @@ void VM::InstStoreSubscript(ssize_t offset) {
         GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
     dict->entries[indexSlot] = valueSlot;
+    NotifyContainerWrite(obj, "set", indexSlot, valueSlot);
     CurrentStack().PopBack();  // pop index/key
     CurrentStack().PopBack();  // pop list/dict entity
     CurrentStack().PopBack();  // pop value
@@ -1647,6 +1870,7 @@ void VM::InstStoreSubscript(ssize_t offset) {
       }
       arr->elements[static_cast<size_t>(index)] = valueSlot;
     }
+    NotifyContainerWrite(listObj, "set", Slot::Int(index), valueSlot);
   } else {
     // Legacy: use attrs hash table for non-list objects
     std::string indexStr = std::to_string(index);

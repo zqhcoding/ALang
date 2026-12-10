@@ -362,6 +362,10 @@ void VM::InstLoadIntrin(ssize_t offset) {
       intrinSlot = Slot::Intrinsic(intrinsic::IntrinsicType_WeakSet);
       break;
     }
+    case intrinsic::IntrinsicType_reactive: {
+      intrinSlot = Slot::Intrinsic(intrinsic::IntrinsicType_reactive);
+      break;
+    }
     default:
       break;
   }
@@ -516,6 +520,9 @@ void VM::InstCallIntrin(ssize_t offset) {
     case intrinsic::IntrinsicType_WeakDict:
     case intrinsic::IntrinsicType_WeakSet:
       resultSlot = IntrWeakContainer(argsSize, posCount, kwPairCount, intrinsicSlot);
+      break;
+    case intrinsic::IntrinsicType_reactive:
+      resultSlot = IntrReactive(argsSize, posCount, kwPairCount, intrinsicSlot);
       break;
     default: {
       std::string dump;
@@ -1323,6 +1330,33 @@ Slot VM::IntrPrint(size_t argsSize, size_t posCount, size_t kwPairCount, const S
       break;
   }
   return resultSlot;
+}
+
+Slot VM::IntrReactive(size_t argsSize, size_t posCount, size_t kwPairCount, const Slot &intrinsicSlot) {
+  (void)posCount;
+  (void)kwPairCount;
+  (void)intrinsicSlot;
+  if (argsSize != 1) {
+    TypeError ex("reactive(x) takes exactly one argument", GetCurrentFileName(), GetCurrentLineno(),
+                 GetCurrentColStart(), GetCurrentColLen());
+    throw ex;
+  }
+  const auto &x = CurrentStack()[CurrentStack().Size() - argsSize];
+  if (x.Type() == SlotObject) {
+    auto *o = static_cast<Object *>(x.GetPtr());
+    if (o->listData == nullptr && o->dictData == nullptr && o->setData == nullptr) {
+      TypeError ex("reactive(x) requires a list, dict or set", GetCurrentFileName(), GetCurrentLineno(),
+                   GetCurrentColStart(), GetCurrentColLen());
+      throw ex;
+    }
+  } else {
+    TypeError ex("reactive(x) requires a list, dict or set", GetCurrentFileName(), GetCurrentLineno(),
+                 GetCurrentColStart(), GetCurrentColLen());
+    throw ex;
+  }
+  // Identity-preserving: return x unchanged (no wrapper object). Observation
+  // attaches through observeWrite/observeRead on the container itself.
+  return x;
 }
 
 // IntrRead: readLine, input, feedInput, setRawMode, readRaw, open.

@@ -322,13 +322,22 @@ void GcCollector::UnrefChildSlots(GcHeader *obj) {
       break;
     }
     case GcType_List: {
-      for (auto &e : reinterpret_cast<List *>(obj)->elements) {
+      auto *list = reinterpret_cast<List *>(obj);
+      if (list->observers != nullptr) {
+        ReleaseChildSlot(list->observers->writeFn);
+        ReleaseChildSlot(list->observers->readFn);
+      }
+      for (auto &e : list->elements) {
         ReleaseChildSlot(e);
       }
       break;
     }
     case GcType_Dict: {
       auto *d = reinterpret_cast<Dict *>(obj);
+      if (d->observers != nullptr) {
+        ReleaseChildSlot(d->observers->writeFn);
+        ReleaseChildSlot(d->observers->readFn);
+      }
       d->entries.ForEach([&](const Slot &key, Slot &value) {
         ReleaseChildSlot(const_cast<Slot &>(key));
         ReleaseChildSlot(value);
@@ -336,8 +345,12 @@ void GcCollector::UnrefChildSlots(GcHeader *obj) {
       break;
     }
     case GcType_Set: {
-      auto *s = reinterpret_cast<Set *>(obj);
-      for (const Slot &m : s->members) {
+      auto *st = reinterpret_cast<Set *>(obj);
+      if (st->observers != nullptr) {
+        ReleaseChildSlot(st->observers->writeFn);
+        ReleaseChildSlot(st->observers->readFn);
+      }
+      for (const Slot &m : st->members) {
         ReleaseChildSlot(const_cast<Slot &>(m));
       }
       break;
@@ -543,13 +556,26 @@ void GcCollector::ClearChildSlots(GcHeader *obj) {
       break;
     }
     case GcType_List: {
-      for (auto &e : reinterpret_cast<List *>(obj)->elements) {
+      auto *list = reinterpret_cast<List *>(obj);
+      if (list->observers != nullptr) {
+        Slot::ReleaseAndClear(list->observers->writeFn);
+        Slot::ReleaseAndClear(list->observers->readFn);
+        delete list->observers;
+        list->observers = nullptr;
+      }
+      for (auto &e : list->elements) {
         Slot::ReleaseAndClear(e);
       }
       break;
     }
     case GcType_Dict: {
       auto *d = reinterpret_cast<Dict *>(obj);
+      if (d->observers != nullptr) {
+        Slot::ReleaseAndClear(d->observers->writeFn);
+        Slot::ReleaseAndClear(d->observers->readFn);
+        delete d->observers;
+        d->observers = nullptr;
+      }
       d->entries.ForEach([](const Slot &key, Slot &value) {
         Slot::ReleaseAndClear(const_cast<Slot &>(key));
         Slot::ReleaseAndClear(value);
@@ -557,8 +583,14 @@ void GcCollector::ClearChildSlots(GcHeader *obj) {
       break;
     }
     case GcType_Set: {
-      auto *s = reinterpret_cast<Set *>(obj);
-      for (const Slot &m : s->members) {
+      auto *st = reinterpret_cast<Set *>(obj);
+      if (st->observers != nullptr) {
+        Slot::ReleaseAndClear(st->observers->writeFn);
+        Slot::ReleaseAndClear(st->observers->readFn);
+        delete st->observers;
+        st->observers = nullptr;
+      }
+      for (const Slot &m : st->members) {
         Slot::ReleaseAndClear(const_cast<Slot &>(m));
       }
       break;

@@ -1958,6 +1958,28 @@ class VM {
 
   // Handle array/list method dispatch
   Slot HandleListMethod(Object *arr, const std::string &method, const SlotArgsView &args);
+  // Trackable containers (issue-family: container read/write observation).
+  // The tracked test is one header-flag mask (fast path); the callbacks live
+  // in the container data's lazily allocated ContainerObservers.
+  bool ContainerTracked(const GcHeader *h) const;
+  void SetContainerTracked(GcHeader *h, bool on);
+  // Fire the write observer (if registered): callback([container, op, key,
+  // newValue]). Reads the callbacks through the container's own observers
+  // (the temp root guards the container across the nested execution).
+  void NotifyContainerWrite(Object *container, const char *op, const Slot &key, const Slot &newValue);
+  // Fire the read observer: callback([container, key]).
+  void NotifyContainerRead(Object *container, const Slot &key);
+  // Registers observeWrite/observeRead callbacks on a container (or clears
+  // with a void fn). Also sets/clears the tracked header flag and forces the
+  // intMode flush (a tracked int list must be a cycle candidate).
+  void AttachContainerObservers(Object *container, bool isWrite, const Slot &fn);
+  // Lazily attaches THIS container's observer set to a child container read
+  // out of / written into a tracked parent (deep state tracking).
+  void PropagateObserversToChild(Object *parent, Object *child);
+  // Clears all compiled traces: called once on the first observe
+  // registration (compiled subscript traces bypass observation, and the
+  // record-time tracked check only guards future traces).
+  void InvalidateTracesForTracking();
 
   // Handle dict/map method dispatch
   Slot HandleDictMethod(Object *dict, const std::string &method, const SlotArgsView &args);
@@ -2110,6 +2132,10 @@ class VM {
   Slot IntrSync(size_t argsSize, size_t posCount, size_t kwPairCount, const Slot &intrinsicSlot);
   // WeakRef(target): capture without a unit (see gc_weak.h for the protocol).
   Slot IntrWeakRef(size_t argsSize, size_t posCount, size_t kwPairCount, const Slot &intrinsicSlot);
+  // reactive(x): identity-preserving entry for trackable containers -- validates x
+  // is a list/dict/set and returns it unchanged (Vue-style call shape, no wrapper
+  // object; observation happens through observeWrite/observeRead on the container).
+  Slot IntrReactive(size_t argsSize, size_t posCount, size_t kwPairCount, const Slot &intrinsicSlot);
   // WeakKeyDict/WeakValueDict/WeakDict/WeakSet: empty weak containers.
   Slot IntrWeakContainer(size_t argsSize, size_t posCount, size_t kwPairCount, const Slot &intrinsicSlot);
   Slot IntrAttr(size_t argsSize, size_t posCount, size_t kwPairCount, const Slot &intrinsicSlot);

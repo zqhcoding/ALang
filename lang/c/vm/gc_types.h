@@ -222,6 +222,11 @@ static constexpr uint32_t kPendingFinalizeFlag = 0x00000800u;
 // FreeObject with the other liveness flags so a recycled slot does not
 // inherit it.
 static constexpr uint32_t kFinalizeRanFlag = 0x00001000u;
+// sweepGrace bit 13: the container is TRACKED (has observer callbacks
+// registered). Read on every container read/write fast path: one relaxed
+// load-and-mask. The observer payloads themselves live on the container
+// data struct (see ObserverData in value_types.h).
+static constexpr uint32_t kContainerTrackedFlag = 0x00002000u;
 // Registered-object stamp: RegisterObject writes this into the GcHeader
 // padding byte at offset 9 (between `marked` and `sweepGrace` - the canary
 // remnants observed there prove nothing else touches it on live objects).

@@ -35,6 +35,24 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const SlotAr
 
   // === In-place mutations (return self) ===
 
+  if (method == "observeWrite") {
+    if (args.size() != 1) {
+      throw TypeError("observeWrite(fn) takes exactly one function (or void to clear)", GetCurrentFileName(),
+                      GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
+    AttachContainerObservers(setObj, true, args[0]);
+    result = Slot::MakeObject(setObj);
+    return result;
+  }
+  if (method == "observeRead") {
+    if (args.size() != 1) {
+      throw TypeError("observeRead(fn) takes exactly one function (or void to clear)", GetCurrentFileName(),
+                      GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
+    AttachContainerObservers(setObj, false, args[0]);
+    result = Slot::MakeObject(setObj);
+    return result;
+  }
   if (method == "add") {
     if (args.empty()) {
       throw TypeError("set.add() requires an element argument", GetCurrentFileName(), GetCurrentLineno(),
@@ -51,6 +69,7 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const SlotAr
     // child of this set.
     CycleInsertionCheck(reinterpret_cast<GcHeader *>(setObj), args[0]);
     members.Insert(args[0]);
+    NotifyContainerWrite(setObj, "add", args[0], args[0]);
     result = Slot::MakeObject(setObj);
   } else if (method == "remove") {
     if (args.empty()) {

@@ -81,11 +81,23 @@ struct ScopeData {
   std::vector<HeapFrame *> children;
 };
 
+// Per-container observer callbacks (trackable containers): both slots are
+// traced/unrefed/cleared wherever the container's elements are (the three
+// GC surfaces). Write observer receives [container, op, key, newValue];
+// read observer receives [container, key]. Void slot = no observer.
+struct ContainerObservers {
+  Slot writeFn;
+  Slot readFn;
+  bool HasAny() const { return writeFn.Type() != SlotInvalid || readFn.Type() != SlotInvalid; }
+};
+
 struct List {
   GcHeader header;  // GC header (MUST be first field)
   std::vector<Slot, SlabAlloc<Slot>> elements;
   std::vector<int64_t, SlabAlloc<int64_t>> intElements;
   bool intMode{true};
+  // Lazily allocated observer set (nullptr = untracked: zero-cost fast path).
+  ContainerObservers *observers{nullptr};
 
   void FlushIntElements() {
     if (!intMode) {
@@ -112,12 +124,14 @@ struct List {
 struct Dict {
   GcHeader header;  // GC header (MUST be first field)
   OrderedHashMap<Slot, Slot, SlotHash, SlotEqual, SlabAlloc> entries;
+  ContainerObservers *observers{nullptr};
 };
 
 // Set: hash set with heterogeneous Slot members (preserves type)
 struct Set {
   GcHeader header;  // GC header (MUST be first field)
   FlatHashSet<Slot, SlotHash, SlotEqual, SlabAlloc> members;
+  ContainerObservers *observers{nullptr};
 };
 
 // Channel waiters: parked coroutines (senders carry their pinned value).

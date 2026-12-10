@@ -66,6 +66,24 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
 
   // === In-place mutations (return self for chaining) ===
 
+  if (method == "observeWrite") {
+    if (args.size() != 1) {
+      throw TypeError("observeWrite(fn) takes exactly one function (or void to clear)", GetCurrentFileName(),
+                      GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
+    AttachContainerObservers(dictObj, true, args[0]);
+    result = Slot::MakeObject(dictObj);
+    return result;
+  }
+  if (method == "observeRead") {
+    if (args.size() != 1) {
+      throw TypeError("observeRead(fn) takes exactly one function (or void to clear)", GetCurrentFileName(),
+                      GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
+    AttachContainerObservers(dictObj, false, args[0]);
+    result = Slot::MakeObject(dictObj);
+    return result;
+  }
   if (method == "put" || method == "insert") {
     if (args.size() < 2) {
       throw TypeError("dict.put() requires key and value arguments", GetCurrentFileName(), GetCurrentLineno(),
@@ -84,6 +102,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
     CycleInsertionCheck(reinterpret_cast<GcHeader *>(dictObj), args[0]);
     CycleInsertionCheck(reinterpret_cast<GcHeader *>(dictObj), args[1]);
     entries[args[0]] = args[1];
+    NotifyContainerWrite(dictObj, "put", args[0], args[1]);
     result = Slot::MakeObject(dictObj);
   } else if (method == "pop") {
     if (args.empty()) {
