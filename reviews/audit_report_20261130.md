@@ -240,6 +240,7 @@ ABI 整备与 NUL 家族收口（2026-12-07）：`lang_module.h` 长度感知整
 - **#418/#445 交叉核对（票据内记录）**：两票同属 M:N stress + teardown 窗口家族但签名不同（未配对保留/泄漏 vs 已毒化槽失效写入/破坏），维持分立、协同定位；#443 单点编码失误修复先例提示全站点复核优先。#442/#445/#449 维持开放。
 - **三平台同步验证与 Windows 缺口收口（2026-12-09 会话）**：Linux 全量 --fresh 终判 1599/1603→修复后仅剩 #444 与 stress flake 两张在立票（**#447 resolved**：池写非阻塞切片+取消逃逸，`8e…`；#448 本轮未触发）；Windows 十二个既往失败类目全数转绿——lsp 族 19 张全闭（als 的 Windows stdio 文本模式毁帧 → 二进制模式 + PathToUri 驱动器冒号 + UriToPath 工作区根 + 索引路径归一 + _popen 双引号包裹）、CLI/治理守卫平台化、os 空值环境注册表（Win32 空集即删除）、isatty 越界描述符 CRT 静默处理器、SFX 所有权检查接受提升会话的组属主（ssh 会话创建的目录属主为 Administrators 组）、app-tag 打包 argv 索引错位修复；CLI 切换旗标的 Linux argp 侧修复（OPTION_ARG_OPTIONAL 需非空 arg 名 + 短簇归一）。新立 #450（Windows http 连接阶段截止期不生效）与 #451（Windows 并行 socket 间歇家族）。Windows C++ UT 首轮 MSVC 构建极慢（每 harness 分钟级）与偶发临时目录竞态留待专批。
 - **#444 收口（2026-12-10 会话）**：Valgrind 将 Linux 异常泄漏定位到 `Exception::Exception` 的 `message_` 拷贝。libstdc++ 快速传输移动赋值把旧缓冲区交换到被 `longjmp` 跳过析构的局部异常中。`00c657250` 在暂存前交换并析构旧传输记录，3 次投掷和约 140k 次投掷分别从 63B/2 blocks、4,138,603B/139,939 blocks 降为 0、40B/1 block；后者为一次性类元数据分配。Linux 两个 mem_suite 异常用例、Linux 守卫、macOS 守卫和 Windows 聚焦套件通过，#444 resolved。GC stress 下的预算边际失败在修复前后 A/B 一致，另行观察。
+- **#451 收口（2026-12-10 会话）**：Windows WSAPoll 快照构造在未持有 `watchersMutex` 时读取 watcher vector，跨 worker 扩容/删除造成 `0xC0000374` heap corruption。`4b6e37245` 补充 watcher 变更唤醒，`77aadf62f` 将 Windows poll 快照完整置于 watcher 锁保护内。三个代表用例连续 20 轮、共 60 次全部通过，#451 resolved。
 
 ## 测试覆盖缺口（P6 输入，摘录）
 
