@@ -16,6 +16,7 @@ function isWindows() {
 
 # Spawn a child that exits on its own after ~0.8s with a known code.
 # Windows has no sleep in cmd: ping -n 2 waits one interval (~1s) first.
+sh = void
 if isWindows() {
     sh = pty.spawn(["cmd.exe", "/c", "ping -n 2 127.0.0.1 > NUL & exit 7"], 30, 100)
 } else {
@@ -44,7 +45,8 @@ assert(elapsed < 5.0, "wait must not hang, elapsed " + str(elapsed))
 assert(ticks >= 8, "event loop stayed live during co wait(): ticks=" + str(ticks))
 
 # --- 2) one-shot semantics: a second wait() returns -1 ---
-code2 = sh.wait()
+sh2 = sh
+code2 = sh2.wait()
 assert(code2 == -1, "second wait() must return -1, got " + str(code2))
 
 # --- 3) synchronous path: an already-exited child returns its code ---

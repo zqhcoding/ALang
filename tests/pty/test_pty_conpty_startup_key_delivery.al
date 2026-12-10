@@ -61,6 +61,8 @@ if sv != void && sv == "full" {
 
 # Delays (ms) after the "ready" marker, spread across the startup burst
 # window (~1s) and beyond, to locate the drop distribution.
+DELAYS = void
+ROUNDS = void
 if sweepFull {
     DELAYS = [50, 300, 800, 1500]
     ROUNDS = 4

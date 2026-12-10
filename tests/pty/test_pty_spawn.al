@@ -1,3 +1,4 @@
+p4 = void
 # Test pty.spawn
 import pty
 import os
@@ -29,6 +30,7 @@ while time.timeMs() < deadline {
 assert(p1.wait() == 0)
 p1.close()
 
+p2 = void
 # --- spawn with default rows/cols (no optional args) ---
 
 if isWindows() {
@@ -49,6 +51,7 @@ p2.close()
 
 # --- spawn with only rows arg ---
 
+    p3 = void
 if isWindows() {
     p3 = pty.spawn(["cmd.exe", "/c", "echo", "rows_only"], 30)
 } else {
