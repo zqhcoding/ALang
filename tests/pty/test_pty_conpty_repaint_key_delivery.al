@@ -366,6 +366,8 @@ function RecordLoss(shape, label, res) {
     }
 }
 
+repaintDelays = void
+repaintPerDelay = void
 if mode == "repaint" || mode == "all" {
     if sweepFull || mode == "repaint" {
         repaintDelays = [50, 300, 800, 1500]
@@ -391,6 +393,10 @@ if mode == "repaint" || mode == "all" {
     <: "guard: repaint loss=" + str(lossAt) + "/" + str(rounds) + "\n"
 }
 
+burstRounds = void
+lossAt = void
+rounds = void
+r = void
 if mode == "burst" || mode == "all" {
     if sweepFull || mode == "burst" {
         burstRounds = 8

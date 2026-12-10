@@ -1427,6 +1427,10 @@ Slot VM::IntrRead(size_t argsSize, size_t posCount, size_t kwPairCount, const Sl
           if (fline.empty()) {
             resultSlot = Slot::Void();
           } else {
+            // Mainstream contract: strip the line terminator.
+            while (!fline.empty() && (fline.back() == '\n' || fline.back() == '\r')) {
+              fline.pop_back();
+            }
             resultSlot = Slot::String(MakeDataString(std::move(fline)));
           }
           break;
@@ -1493,6 +1497,10 @@ Slot VM::IntrRead(size_t argsSize, size_t posCount, size_t kwPairCount, const Sl
       if (fline.empty()) {
         resultSlot = Slot::Void();
       } else {
+        // Mainstream contract: strip the line terminator.
+        while (!fline.empty() && (fline.back() == '\n' || fline.back() == '\r')) {
+          fline.pop_back();
+        }
         resultSlot = Slot::String(MakeDataString(std::move(fline)));
       }
       break;

@@ -10,7 +10,8 @@ function isWindows() {
 }
 
 function spawnShell() {
-    if isWindows() {
+    p = void
+if isWindows() {
         return pty.spawn(["cmd.exe"], 30, 100)
     }
     return pty.spawn(["/bin/sh"], 30, 100)
@@ -55,6 +56,7 @@ function expect(cond, msg) {
 }
 
 # --- 1. spawn + pid + read + wait ---
+p = void
 if isWindows() {
     p = pty.spawn(["cmd.exe", "/c", "echo", "pty_ok"], 24, 80)
 } else {

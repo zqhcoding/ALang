@@ -18,8 +18,8 @@ l4 = readLine()
 <: "l3=" + l3 + "\n"
 <: "l4Void=" + str(l4 == void) + "\n"
 
-assert(l1 == "alpha\r", %"bare CR terminates the line and is kept, got {l1}")
-assert(l2 == "beta\n", %"LF-terminated line keeps its terminator, got {l2}")
+assert(l1 == "alpha", %"bare CR terminates the line and is stripped, got {l1}")
+assert(l2 == "beta", %"LF-terminated line strips its terminator, got {l2}")
 assert(l3 == "omega", %"terminator-less last fragment is bare, got {l3}")
 assert(l4 == void, %"readLine at EOF must return void, got {l4}")
 <: "OK\n"

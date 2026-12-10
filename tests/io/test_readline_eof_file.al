@@ -23,7 +23,7 @@ l2 = readLine()
 l3 = readLine()
 <: "l3Void=" + str(l3 == void) + "\n"
 
-assert(l1 == "first\n", %"line 1 must keep its terminator, got {l1}")
+assert(l1 == "first", %"line 1 strips its terminator, got {l1}")
 assert(l2 == "second", %"line 2 is a terminator-less fragment, got {l2}")
 assert(l3 == void, %"readLine at EOF must return void, got {l3}")
 <: "OK\n"

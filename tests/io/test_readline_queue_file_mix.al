@@ -18,7 +18,7 @@ l2 = readLine()
 l3 = readLine()
 <: "l3Void=" + str(l3 == void) + "\n"
 
-assert(l1 == "axyz\n", %"queued fragment must precede stream bytes (FIFO), got {l1}")
-assert(l2 == "rest\n", %"the stream remainder must follow in order, got {l2}")
+assert(l1 == "axyz", %"queued fragment must precede stream bytes (FIFO), got {l1}")
+assert(l2 == "rest", %"the stream remainder must follow in order, got {l2}")
 assert(l3 == void, %"readLine at EOF must return void, got {l3}")
 <: "OK\n"

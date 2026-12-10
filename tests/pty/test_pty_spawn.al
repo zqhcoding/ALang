@@ -10,6 +10,7 @@ function isWindows() {
 
 # --- Basic spawn with command + args ---
 
+p1 = void
 if isWindows() {
     p1 = pty.spawn(["cmd.exe", "/c", "echo", "spawn_test"], 24, 80)
 } else {

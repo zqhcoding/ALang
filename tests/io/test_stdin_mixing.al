@@ -31,7 +31,7 @@ b3 = readRaw(3)
 b4 = readRaw(1)
 <: "b4Void=" + str(b4 == void) + "\n"
 
-assert(l == "line1\n", %"readLine must keep its terminator, got {l}")
+assert(l == "line1", %"readLine strips its terminator, got {l}")
 assert(b1 == "A", %"readRaw after readLine must continue at the file remainder (cin buffer must not swallow bytes), got {b1}")
 assert(b3 == "BCD", %"the file remainder must arrive in order, got {b3}")
 assert(b4 == void, %"readRaw at file EOF must return void, got {b4}")
