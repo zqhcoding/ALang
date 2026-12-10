@@ -644,7 +644,7 @@ ExprPtr Parser::ParseCallArgs() {
           const auto &kwName = *expr->expr.Name.identifier;
           if (seenKeywordNames.count(kwName)) {
             std::stringstream ss;
-            ss << "error: duplicate keyword argument '" << kwName << "'";
+            ss << "duplicate keyword argument '" << kwName << "'";
             ReportError(ss.str());
           }
           seenKeywordNames.insert(kwName);
@@ -698,7 +698,7 @@ ExprPtr Parser::ParseCallArgs() {
               const auto &kwName = *expr->expr.Name.identifier;
               if (seenKeywordNames.count(kwName)) {
                 std::stringstream ss;
-                ss << "error: duplicate keyword argument '" << kwName << "'";
+                ss << "duplicate keyword argument '" << kwName << "'";
                 FatalError(ss.str());
               }
               seenKeywordNames.insert(kwName);
@@ -2337,15 +2337,43 @@ StmtPtr Parser::ParserCode() {
   // silent no-ops; `const` activates the read-only binding on the variable
   // declaration forms it precedes (Assign / MultiAssign / TypeDecl).
   bool sawConst = false;
+  TokenConstPtr modifierTok = nullptr;
   SkipCommentTokens();
   while (CurrentToken() != nullptr && CurrentToken()->type == TokenType_Keyword &&
          (CurrentToken()->data.kw == KwId_inline || CurrentToken()->data.kw == KwId_static ||
           CurrentToken()->data.kw == KwId_const)) {
     if (CurrentToken()->data.kw == KwId_const) {
       sawConst = true;
+    } else if (modifierTok == nullptr) {
+      // static/inline have no semantics anywhere in ALang (no static
+      // members, no inline hinting): a silent no-op makes the modifier look
+      // accepted while doing nothing. Guide instead of ignoring.
+      modifierTok = CurrentToken();
     }
     RemoveToken();
     SkipCommentTokens();
+  }
+  if (modifierTok != nullptr) {
+    FatalError(modifierTok,
+               "the 'static'/'inline' modifiers have no effect in ALang and are not accepted; remove them");
+  }
+  // `property` accessor declaration (class-body contextual form): the token
+  // lexes as an ordinary identifier, so the interception fires on the
+  // `property IDENT` shape only. Outside a class body the same shape is a
+  // positioned guiding error; a bare expression statement named `property`
+  // (no identifier follows) still parses as itself.
+  if (CurrentToken() != nullptr && CurrentToken()->type == TokenType_Identifier && CurrentToken()->name == "property") {
+    TokenConstPtr next = NextToken();
+    if (next != nullptr && next->type == TokenType_Identifier) {
+      TokenConstPtr propTok = CurrentToken();
+      if (classBodyDepth_ == 0) {
+        FatalError(propTok, "the property declaration is only valid inside a class body");
+      }
+      if (sawConst) {
+        FatalError(propTok, "the const modifier does not apply to property declarations");
+      }
+      return ParseProperty();
+    }
   }
   // `weak` attribute modifier (class-body contextual keyword): the token
   // lexes as an ordinary identifier, so the interception only fires inside a

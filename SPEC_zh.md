@@ -4244,7 +4244,7 @@ try {
 
 #### 8.3.5.5 TypeError
 
-参数或操作数的类型不匹配时抛出。所有原生模块函数与内置函数遇到类型错误都会抛出它；二元/一元运算的操作数类型不兼容（如 `1 - "x"`）、条件表达式的类型不可转换（`if 42 {}`）时，同样抛出 `TypeError`。例：
+参数或操作数的类型不匹配时抛出。所有原生模块函数与内置函数遇到类型错误都会抛出它；二元/一元运算的操作数类型不兼容（如 `1 - "x"`）、条件表达式的类型不可转换（容器/对象等运行时抛 `TypeError`，见 §4.5.3 的真值规则）时，同样抛出 `TypeError`。例：
 
 ```al
 fs.readFile(42)            # 抛 TypeError（path 必须是 str）
@@ -7394,7 +7394,7 @@ try {
 
 语义：
 
-- 每个钩子运行于独立子协程，故内部可以 `await` 协程/网络等（与主协程隔离）。
+- 每个钩子运行于独立子协程，故内部可以 `co` 启动协程、等待网络等（与主协程隔离）。
 - 钩子可读取主模块全局变量（运行于全局变量镜像上），文档/测试约定钩子不得再写全局。
 - 钩子返回值和抛出的异常均被丢弃（抛错时把 `exit handler '<name>' raised: <err>` 打印到 stderr，然后继续运行后续钩子）。
 - 注册多个钩子或重复注册同一函数时，它们会按注册顺序多次运行。
@@ -17214,7 +17214,7 @@ function Foo() {
 | 类型注解（后置） | 值后标注类型 | `x = 5 : int` |
 | 类型注解（声明） | 仅声明类型不赋值 | `x : int` |
 | 返回类型注解 | 函数返回类型（运行时检查） | `function foo() : int` |
-| 参数类型注解 | 函数参数类型（当前仅接受语法，解析后丢弃，不做任何检查） | `function foo(a : int)` |
+| 参数类型注解 | 函数参数类型（真实约束：运行时逐实参校验 + 编译期字面量检查，见 §3.3.4） | `function foo(a : int)` |
 | for-in | 迭代分隔 | `for x : arr { }` |
 | 切片 | 起始/结束/步长分隔 | `arr[1:5:2]` |
 | 字典 | 键值对分隔 | `{"key": "value"}` |
@@ -17278,7 +17278,7 @@ function Foo() {
 | 内置类型构造函数 | 小写 | `int()`、`float()`、`str()`、`bool()`、`list()`、`set()`、`dict()`、`tensor()`、`bytes()`、`void()`、`fstr()` |
 | 内置全局函数 | 小写 | `len()`、`range()`、`type()`、`print()`、`assert()`、`eval()`、`exec()`、`chr()`、`ord()`、`abs()`、`min()`、`max()`、`exit()`、`registerExitHandler()`、`input()`、`readLine()`、`readRaw()`、`setRawMode()`、`feedInput()`、`waitGroup()` |
 | 模块函数 | camelCase | `socket.tcpConnect`、`http.get`、`fs.readFile`、`time.timeNs`、`os.getEnv`、`signal.waitSignal` |
-| 模块常量 | 小写 camelCase | `math.pi`、`math.e`、`logging.DEBUG`、`logging.INFO` |
+| 模块常量 | 按模块实际形态（小写驼峰或大写蛇形） | `math.pi`、`math.e`、`logging.DEBUG`、`logging.INFO` |
 
 约束（新增原生/stdlib 模块时必须遵守）：通过 `LangModuleInit` 的 `RegisterFunction`（原生模块）或 stdlib 源码模块导出的函数与方法名一律使用 camelCase（多词时首个词小写，如 `waitSignal`、`getTermSize`）；单个单词则全小写（如 `names`、`kill`）。不得使用 PascalCase 或 snake_case 导出内置 API。
 

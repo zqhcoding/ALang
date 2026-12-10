@@ -91,7 +91,11 @@ class Lexer {
   bool eof_{false};
   bool skipWhiteSpace_{false};
   bool scanned_{false};
-  bool supportIndent_{true};
+  // The Python-style indent-block path is dormant by design: SPEC states
+  // whitespace has no syntax meaning (brace blocks only), so the flag is
+  // pinned off. The dead indent handling remains for the dedent-error
+  // diagnostics only.
+  bool supportIndent_{false};
   bool keepFStringRaw_{false};
   // Open-bracket depth ({ ( [ across lines, updated on every emitted real
   // separator token). Inside open brackets the layout is bracket-scoped:

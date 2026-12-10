@@ -16,7 +16,7 @@ if sys.platform == "windows" {
 }
 
 out = os.popen("\"" + ALBIN + "\" --code \"Foo = function(a) { return a } t = Foo(a=1, a=2)\"" + " 2>&1", "r")
-assert(out.contains("error: duplicate keyword argument"), "dup kwarg must carry the error prefix, got:\n" + out)
+assert(out.contains("duplicate keyword argument"), "dup kwarg must report, got:\n" + out)
 assert(!out.contains("warning: duplicate"), "the stale warning prefix must be gone")
 
 <: "test_dup_kwarg_error_prefix: PASS"

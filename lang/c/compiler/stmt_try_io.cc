@@ -50,7 +50,13 @@ bool Compiler::CompileStdCin(StmtConstPtr stmt) {
   // Handle stdin variable.
   const auto &in = stmt->stmt.StdCin.value;
   if (in->type != ExprType_Name) {
-    return false;
+    // `x = >:input` parses the `>:input` piece as a StdCin statement whose
+    // "value" is empty (the assignment prefix is dropped downstream): the
+    // read happens, the assignment target is silently lost, and x never
+    // gets a value. Guide instead of silently dropping the assignment.
+    frontend::RaiseFrontendFatal(parser_->filename(), stmt->lineStart, stmt->columnStart, 1,
+                                 "'>:' reads into the variable that follows it and is not a value; "
+                                 "write 'x = input()' instead of 'x = >:input'");
   }
   const auto &name = *in->expr.Name.identifier;
   const auto lineno = in->lineStart;

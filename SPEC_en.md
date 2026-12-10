@@ -4821,7 +4821,7 @@ arr = [1, 2, 2, 3, 3, 4]
 <: arr.unique().len  # 4
 ```
 
-> Known defect (current version): duplicate removal compares elements by their string form (`ToString`), so values of different types whose string forms are equal merge together: `[1, 2, "2"].unique()` returns `[1, 2]`, because `"2"` and `2` count as duplicates. For strict cross-type duplicate removal, use `set` first, or filter with a `(type(x).name, str(x))` composite key yourself.
+> Duplicate removal keeps different types independent: `[1, 2, "2"].unique()` returns `[1, 2, "2"]`, and `1` stays distinct from `1.0` (equality follows the `==` semantics of §4.2). Elements must be hashable value types; containers raise `TypeError`.
 
 #### 9.7.19 map
 
