@@ -838,6 +838,7 @@ function getLogger(name) {
         return root
     }
     dotPos = name.rfind(".")
+    parent = void
     if dotPos >= 0 {
         parentName = name.slice(0, dotPos)
         parent = getLogger(parentName)

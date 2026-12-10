@@ -5,6 +5,8 @@ import time
 import sys
 import os
 
+TMP = void
+
 if sys.platform == "windows" {
     TMP = os.getEnv("TEMP") + "/"
 } else {

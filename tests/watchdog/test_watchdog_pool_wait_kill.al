@@ -15,6 +15,8 @@ print("timer leg ok")
 # Platform-portable "sleep N seconds" child: POSIX has sleep(1); Windows has
 # no sleep command (ping -n N+1 against loopback is the canonical stand-in,
 # ~1 s between probes; output silenced so the assertion reads only the rc).
+rc = void
+
 if sys.platform == "windows" {
     rc = os.system("ping -n 4 127.0.0.1 > nul")
 } else {

@@ -4,6 +4,9 @@ import fs
 import sys
 
 # Platform-appropriate temp directory
+tmpDir = void
+tmpDir = void
+
 if sys.platform == "windows" {
   tmpDir = os.getEnv("TEMP")
   if tmpDir == "" {

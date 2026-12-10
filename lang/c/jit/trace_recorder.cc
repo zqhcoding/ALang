@@ -1243,6 +1243,15 @@ bool TraceRecorder::RecordInstructionImpl(const InstCall &inst, ssize_t offset) 
   const auto &code = vm_.codes_[vm_.E().frame_->code];
 
   switch (inst.inst) {
+    case Inst_ClearSlot: {
+      // Block-exit GC hint on a dead binding slot: no value flows, so the
+      // trace records an IR_NOP (the trace compiler emits nothing for it --
+      // a traced iteration may skip the clear; the slot is unreachable from
+      // user code either way).
+      AddNode(IR_NOP, IR_VOID, IrRef(), IrRef(), 0, 0.0, 0, 0, 0, 0, 0, JitSlotInvalid, currentPc_, startCodeIndex_);
+      ++traceLength_;
+      return true;
+    }
     case Inst_LoadConst: {
       ssize_t constIndex = offset;
       if (constIndex < 0 || static_cast<size_t>(constIndex) >= code.constants.size()) {

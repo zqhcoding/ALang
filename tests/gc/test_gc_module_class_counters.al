@@ -67,12 +67,14 @@ assert(ok, "liveCount(unknown class) must raise")
 # returns to before after the last rebind, with no collect required.
 before = gc.liveCount("Node")
 i = 0
+t = void
 while i < 1000 {
   t = Node(i)
   i = i + 1
 }
 assert(gc.liveCount("Node") == before + 1, %"churn end count wrong: {gc.liveCount('Node')} vs {before}+1")
 t = 0
+print(%"residue: {gc.liveCount('Node')} vs {before}")
 assert(gc.liveCount("Node") == before, %"churn residue: {gc.liveCount('Node')} vs {before}")
 
 print("gc module class counters OK")

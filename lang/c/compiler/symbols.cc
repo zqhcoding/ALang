@@ -93,15 +93,18 @@ ssize_t Compiler::FindRealLocalIndex(const std::string &name) {
 }
 
 ssize_t Compiler::FindGlobalSymbolIndex(const std::string &name) {
-  auto &globalSymbolPool = symbolPool(0);
-  auto iter = std::find(globalSymbolPool.cbegin(), globalSymbolPool.cend(), name);
-  if (iter == globalSymbolPool.cend()) {
+  // Authoritative source is the name map (name -> pool index). A pool-vector
+  // scan would return the FIRST same-name entry, which is stale once a
+  // force-new binding (for-in element shadowing) re-registers the name.
+  auto &indexMap = symbolIndexMap(0);
+  auto iter = indexMap.find(name);
+  if (iter == indexMap.end()) {
     return -1;
   }
-  ssize_t index = std::distance(globalSymbolPool.cbegin(), iter);
-  if (index < 0) {
-    LOG_E << "Not found symbol, index should not be negative " << index << ", name: " << name;
-    throw frontend::FrontendFatal("not found symbol, index should not be negative");
+  const ssize_t index = iter->second;
+  if (index < 0 || static_cast<size_t>(index) >= symbolPool(0).size()) {
+    LOG_E << "Not found symbol, index out of range " << index << ", name: " << name;
+    throw frontend::FrontendFatal("not found symbol, index out of range");
   }
   return index;
 }

@@ -8,6 +8,8 @@ import sys
 class MyClass {
     val = 0
     method Run() {
+        home = void
+
         if sys.platform == "windows" {
             home = os.getEnv("USERPROFILE")
         } else {

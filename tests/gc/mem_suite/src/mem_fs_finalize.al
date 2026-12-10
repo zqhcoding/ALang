@@ -9,6 +9,8 @@ import fs
 import sys
 import os
 
+FS_TMP = void
+
 if sys.platform == "windows" {
     FS_TMP = os.getEnv("TEMP") + "/"
 } else {

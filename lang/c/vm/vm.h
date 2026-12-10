@@ -592,6 +592,8 @@ class VM {
   size_t RemapAttrFlatIdx(size_t flatIdx, const Object *obj, size_t methodCodeIndex);
   void InstLoadSubscript(ssize_t offset);
   void InstForInAdvance(ssize_t offset);
+  void InstCloseSlotUpvalue(ssize_t offset);
+  void InstClearSlot(ssize_t offset);
   void InstForInBound(ssize_t offset);
   void InstStoreSubscript(ssize_t offset);
   void InstLoadSlice(ssize_t offset);
@@ -2177,6 +2179,9 @@ class VM {
   Upvalue *FindOrCreateCellUpvalue(uint32_t internId, const Slot &source);
   void InsertOpenUpvalue(Upvalue *uv);
   void CloseUpvaluesForFrame(Frame *frame);
+  // Closes the one open upvalue aliasing a single frame slot (per-round loop
+  // binding isolation; no-op when none is open).
+  void CloseUpvalueForSlot(Slot *stackPtr);
 
   // Per-thread interpreter execution context (see VMExec). Single-threaded
   // runs use the embedded default; the parallel scheduler swaps execCtx_ to a

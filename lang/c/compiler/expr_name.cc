@@ -373,8 +373,21 @@ bool Compiler::CompileName(ExprConstPtr expr) {
     }
   }
 
-  // Then try global symbol pool (module level)
+  // Then try global symbol pool (module level). A pool entry whose
+  // block-scoped binding died stays in the pool (earlier instructions carry
+  // its index) but the name is not visible here anymore: guide instead of
+  // silently loading the dead slot. Intrinsics recover -- block-scoped
+  // shadowing dies with the block, so the builtin becomes reachable again.
   auto globalIndex = FindGlobalSymbolIndex(name);
+  if (globalIndex != -1 && NameKilled(0, name)) {
+    if (globalIndex >= static_cast<ssize_t>(intrinsicSize_)) {
+      frontend::RaiseFrontendFatal(parser_->filename(), expr->lineStart, expr->columnStart, nameColLen,
+                                   "'" + name +
+                                     "' is not visible here: it was created inside a block and died at "
+                                     "block exit (block scoping)");
+    }
+    globalIndex = -1;
+  }
   if (globalIndex != -1) {
     // If this name is a known intrinsic, emit LoadIntrin so bare references
     // like isinstance(42, int) push the intrinsic type descriptor instead of
@@ -414,6 +427,22 @@ bool Compiler::CompileName(ExprConstPtr expr) {
     AddInstruction(load);
     MarkOuterNameRead(name);
     return true;
+  }
+
+  // Block-scoped dead name: the binding died at block exit. A deferred
+  // load would resolve the (still allocated) frame slot through the runtime
+  // global scan, silently leaking the block-local value; reject with a
+  // guiding error instead (intrinsic names recover, same as the global
+  // tier above).
+  {
+    auto deadGlobalIdx = FindGlobalSymbolIndex(name);
+    const bool deadIsIntrinsic = deadGlobalIdx != -1 && deadGlobalIdx < static_cast<ssize_t>(intrinsicSize_);
+    if (NameKilled(CurrentCodeIndex(), name) && !deadIsIntrinsic) {
+      frontend::RaiseFrontendFatal(parser_->filename(), expr->lineStart, expr->columnStart, nameColLen,
+                                   "'" + name +
+                                     "' is not visible here: it was created inside a block and died at "
+                                     "block exit (block scoping)");
+    }
   }
 
   // Not found anywhere - add to symbol pool for deferred resolution.

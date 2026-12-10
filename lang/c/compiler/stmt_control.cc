@@ -56,14 +56,19 @@ bool Compiler::CompileBlock(StmtConstPtr stmt) {
   codes_.emplace_back(std::move(code));
 #endif
 
-  // Block body.
+  // Block body. Model B: the block owns the names created inside it; they
+  // die at block exit (frame slots stay allocated for closures that
+  // captured them).
   const auto &blockStmt = stmt->stmt.Block;
   LOG_D << "block body len: " << blockStmt.len;
+  PushBlockScope();
+  const size_t blkSnap = SnapshotCapturedNames();
   for (size_t i = 0; i < blockStmt.len; ++i) {
     const auto &stmt = blockStmt.body[i];
     CallStmtHandler(stmt);
     LOG_D << "block body[" << i << "]: " << ToString(stmt);
   }
+  PopBlockScopeWithClear(blkSnap, stmt->lineStart, stmt->columnStart, false);
 
 #if 0
   // Make extra return if no explicit return.
@@ -107,12 +112,15 @@ bool Compiler::CompileIf(StmtConstPtr stmt) {
   AddInstruction(jumpFalseInst);
   pendingJumpFalseIndex = CurrentCode().insts.size() - 1;
 
-  // Handle if body.
+  // Handle if body. Each branch is its own Model B scope.
   const auto ifLen = stmt->stmt.If.ifLen;
   const auto &ifBody = stmt->stmt.If.ifBody;
+  PushBlockScope();
+  const size_t ifSnap = SnapshotCapturedNames();
   for (size_t i = 0; i < ifLen; ++i) {
     CallStmtHandler(ifBody[i]);
   }
+  PopBlockScopeWithClear(ifSnap, cond->lineStart, cond->columnStart, false);
   // Add jump instruction for true branch, skip false branch instructions.
   const auto elseLen = stmt->stmt.If.elseLen;
   bool hasLastStmtRetInIfBody = (ifLen != 0 && ifBody[ifLen - 1]->type == StmtType_Return);
@@ -132,11 +140,15 @@ bool Compiler::CompileIf(StmtConstPtr stmt) {
   }
   CurrentCode().insts[pendingJumpFalseIndex].offset = CurrentCode().insts.size();
 
-  // Handle else body.
+  // Handle else body (its own scope; the else-if chain recurses through
+  // CompileIf and gets the same treatment per link).
   const auto &elseBody = stmt->stmt.If.elseBody;
+  PushBlockScope();
+  const size_t elseSnap = SnapshotCapturedNames();
   for (size_t i = 0; i < elseLen; ++i) {
     CallStmtHandler(elseBody[i]);
   }
+  PopBlockScopeWithClear(elseSnap, cond->lineStart, cond->columnStart, false);
 
   // Set if ending offset to jump instruction offset.
   if (elseLen != 0 && !hasLastStmtRetInIfBody) {
@@ -178,12 +190,36 @@ bool Compiler::CompileWhile(StmtConstPtr stmt) {
   AddInstruction(jumpFalseInst);
   pendingJumpIndex = CurrentCode().insts.size() - 1;
 
-  // Handle while body.
+  // Handle while body. Model B: body-created names are per-iteration
+  // bindings (fresh each round via the back-edge closes) and die at loop
+  // exit.
   const auto len = stmt->stmt.While.len;
   const auto &body = stmt->stmt.While.body;
+  PushBlockScope();
+  const size_t capturedBeforeWhileBody = SnapshotCapturedNames();
+  const size_t whileCodesSnap = SnapshotCapturedNames();
   for (size_t i = 0; i < len; ++i) {
     CallStmtHandler(body[i]);
   }
+
+  // Back-edge per-round closes for captured body bindings (same mechanism as
+  // for-in; zero cost when the body created no captured bindings).
+  const auto capturedInWhileBody = CapturedNamesSince(capturedBeforeWhileBody);
+  std::vector<ssize_t> whileCloseSlots;
+  for (ssize_t ownedSym : blockOwnedScopes_.back().syms) {
+    const std::string &ownedName = symbolPool(CurrentCodeIndex())[static_cast<size_t>(ownedSym)];
+    if (capturedInWhileBody.count(ownedName) > 0) {
+      whileCloseSlots.emplace_back(ownedSym);
+    }
+  }
+  for (ssize_t slot : whileCloseSlots) {
+    AddInstruction({.inst = Inst_CloseSlotUpvalue,
+                    .offset = slot,
+                    .lineno = cond->lineStart,
+                    .colStart = cond->columnStart,
+                    .colLen = 1});
+  }
+  PopBlockScopeWithClear(whileCodesSnap, cond->lineStart, cond->columnStart, true);
 
   // Just jump back to while start position.
   condColLen = cond->columnEnd - cond->columnStart;
@@ -198,6 +234,7 @@ bool Compiler::CompileWhile(StmtConstPtr stmt) {
   AddInstruction(jumpInst);
 
   CurrentCode().insts[pendingJumpIndex].offset = CurrentCode().insts.size();
+  FlushLoopClears();
 
   // Patch all break jumps to exit the loop
   auto &breakJumps = pendingBreakJumps_.back();
@@ -250,81 +287,43 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
   // binding or creates a new local. Creating a local for an outer name that
   // was already read is the read-then-shadow hazard and is rejected (6.7).
   const bool elemExtern = CurrentCode().type == CodeFunction && externDeclaredNames_.count(elemName) > 0;
-  ssize_t elemIndex = FindSymbolIndex(elemName);
-  // Whether this loop introduced a NEW local symbol for the element (vs
-  // reusing an existing local/param binding).
-  bool elemSymbolIsNew = (elemIndex == -1);
+  // Block scoping: the element is ALWAYS a fresh binding scoped to the loop
+  // (industry for-of semantics). An existing same-name binding is shadowed
+  // for the loop's duration and restored afterwards; the loop never writes
+  // an outer slot, so the old reuse/const-reject/read-then-shadow rules no
+  // longer apply to the element position.
   bool elemRouteExtern = false;
-  if (elemSymbolIsNew && elemExtern) {
+  ssize_t elemShadowedIndex = -1;
+  ssize_t elemIndex = -1;
+  if (elemExtern) {
     // Hidden element slot: the element name itself gains no local binding, so
     // body reads/writes keep resolving to the outer binding via extern while
     // the loop head keeps its own temp.
     std::string elemVarName = "__for_elem_" + std::to_string(hiddenSeq) + "_" + elemName;
     elemIndex = AddSymbol(elemVarName);
-    elemSymbolIsNew = false;
     elemRouteExtern = true;
-  } else if (elemSymbolIsNew) {
-    if (CurrentCode().type == CodeFunction && OuterNameWasRead(elemName)) {
-      frontend::RaiseFrontendFatal(
-        parser_->filename(), lineno, element->columnStart,
-        element->columnEnd > element->columnStart ? element->columnEnd - element->columnStart : 1,
-        "for-in element '" + elemName + "' creates a local, but an outer '" + elemName +
-          "' was read earlier in this scope; declare 'extern " + elemName + "' to write the outer variable");
-    }
-    elemIndex = AddSymbol(elemName);
-    CurrentCode().localDeclNames.insert(elemName);
-    NoteModuleFuncRebind(elemName);
-  } else if (IsSymbolConst(CurrentCodeIndex(), elemIndex)) {
-    // The reused element slot is a const binding: every iteration stores into
-    // it, which a const binding forbids.
-    frontend::RaiseFrontendFatal(
-      parser_->filename(), lineno, element->columnStart,
-      element->columnEnd > element->columnStart ? element->columnEnd - element->columnStart : 1,
-      "cannot assign to constant '" + elemName + "'");
   } else {
-    // Reused non-const slot: the loop makes it a written local binding even
-    // when the pool entry itself was only an attribute name string.
+    elemShadowedIndex = FindSymbolIndex(elemName);
+    // Pool entry now, name binding deferred: the iterator expression (and
+    // the range-shadow checks) must resolve against the pre-loop bindings.
+    elemIndex = AddSymbolNoMap(elemName);
     CurrentCode().localDeclNames.insert(elemName);
     NoteModuleFuncRebind(elemName);
   }
+  auto bindElementName = [&]() {
+    if (!elemRouteExtern) {
+      BindSymbolName(elemName, elemIndex);
+    }
+  };
+  // A module namespace shadowed by the element name must stay reachable
+  // after the loop: the loop's fresh binding dies at loop exit and the
+  // import binding's original pool index is restored below. (The flag folds
+  // into elemShadowedIndex: any shadowed binding is restored, namespaces
+  // included.)
 
   int forColLen = element->columnEnd - element->columnStart;
   if (forColLen < 1) {
     forColLen = 1;
-  }
-
-  // An imported module namespace (e.g. 'path' from 'import path') must stay
-  // visible after the loop: the element binding is a temporary of the loop
-  // itself, so references following the loop must resolve to the module
-  // again. In-loop references still resolve to the element via the new local
-  // symbol (removed from the scope once the loop body is compiled).
-  const bool elemShadowsModuleNamespace =
-    elemSymbolIsNew && importedNamespaceToModule_.find(elemName) != importedNamespaceToModule_.end();
-
-  // When the element reuses the import's own symbol slot (module top level),
-  // the iteration stores would overwrite the namespace binding. Save the
-  // namespace into a hidden temp before the loop and store it back on exit;
-  // the VM module cache holds no strong reference, so a re-import restore
-  // would touch a freed namespace (the binding slot is its only owner).
-  const bool elemReusesImportSlot =
-    !elemSymbolIsNew && importedNamespaceToModule_.find(elemName) != importedNamespaceToModule_.end();
-  ssize_t nsSaveIndex = -1;
-  if (elemReusesImportSlot) {
-    std::string saveVarName = "__for_ns_" + std::to_string(hiddenSeq) + "_" + elemName;
-    nsSaveIndex = FindSymbolIndex(saveVarName);
-    if (nsSaveIndex == -1) {
-      nsSaveIndex = AddSymbol(saveVarName);
-    }
-    AddInstruction({.inst = Inst_LoadLocal,
-                    .offset = elemIndex,
-                    .lineno = lineno,
-                    .colStart = element->columnStart,
-                    .colLen = forColLen});
-    AddInstruction({.inst = Inst_StoreLocal,
-                    .offset = nsSaveIndex,
-                    .lineno = lineno,
-                    .colStart = element->columnStart,
-                    .colLen = forColLen});
   }
 
   // Detect reversed iteration sugar: for v : ~arr
@@ -350,28 +349,31 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
                                       moduleScopeShadowedIntrinsics_.count(rangeIntrinsicIndex) > 0);
   const bool rangeIsBuiltin = (rangeIntrinsicIndex != -1 && rangeIntrinsicIndex < intrinsicSize_ &&
                                !rangeShadowedByLocal && !rangeShadowedInModule);
+  const size_t rangeCodesSnap = SnapshotCapturedNames();
   if (!isReversed && rangeIsBuiltin && actualIterator->type == ExprType_Call &&
       actualIterator->expr.Call.function != nullptr && actualIterator->expr.Call.function->type == ExprType_Name &&
       *(actualIterator->expr.Call.function->expr.Name.identifier) == "range" &&
       actualIterator->expr.Call.list != nullptr && actualIterator->expr.Call.list->type == ExprType_List &&
       actualIterator->expr.Call.list->expr.List.len == 1) {
     bool rangeOk = CompileForRangeSingle(stmt, actualIterator->expr.Call.list->expr.List.values[0], elemName, elemIndex,
-                                         lineno, element, len, body, elemRouteExtern);
-    if (elemShadowsModuleNamespace) {
-      symbolIndexMap(CurrentCodeIndex()).erase(elemName);
-    } else if (elemReusesImportSlot && nsSaveIndex >= 0) {
-      // Range loops reuse the import slot as the counter: put the namespace
-      // back exactly as the generic path does.
-      AddInstruction({.inst = Inst_LoadLocal,
-                      .offset = nsSaveIndex,
-                      .lineno = lineno,
-                      .colStart = element->columnStart,
-                      .colLen = forColLen});
-      AddInstruction({.inst = Inst_StoreLocal,
-                      .offset = elemIndex,
-                      .lineno = lineno,
-                      .colStart = element->columnStart,
-                      .colLen = forColLen});
+                                         lineno, element, len, body, elemRouteExtern, bindElementName);
+    const bool rangeElementUncaptured = !elemRouteExtern && CapturedNamesSince(rangeCodesSnap).count(elemName) == 0;
+    if (!elemRouteExtern) {
+      if (elemShadowedIndex >= 0) {
+        symbolIndexMap(CurrentCodeIndex())[elemName] = elemShadowedIndex;
+      } else {
+        if (!UseDictAccess()) {
+          symbolIndexMap(CurrentCodeIndex()).erase(elemName);
+        }
+        KillName(CurrentCodeIndex(), elemName);
+        if (rangeElementUncaptured && CurrentCode().type != CodeModule) {
+          AddInstruction({.inst = Inst_ClearSlot,
+                          .offset = elemIndex,
+                          .lineno = lineno,
+                          .colStart = element->columnStart,
+                          .colLen = forColLen});
+        }
+      }
     }
     return rangeOk;
   }
@@ -531,6 +533,10 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
     AddInstruction(storeBound);
   }
 
+  // The iterator expression saw the pre-loop bindings; the element name
+  // binds now (before the loop head and body compile).
+  bindElementName();
+
   // Loop start position
   const auto loopStartIndex = CurrentCode().insts.size();
 
@@ -660,14 +666,47 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
   loopTryDepths_.push_back(enclosingTries_.size());
   pendingLoopCodeIndices_.emplace_back(CurrentCodeIndex());
 
+  // Loop body scope: names created inside the body are per-iteration
+  // bindings (fresh each round via the back-edge upvalue closes) and die at
+  // loop exit.
+  PushBlockScope();
+  const size_t capturedBeforeBody = SnapshotCapturedNames();
+
   for (size_t i = 0; i < len; ++i) {
     CallStmtHandler(body[i]);
   }
 
+  // Back-edge per-round upvalue closes: closing at the round boundary
+  // freezes this round's bindings into the closures' upvalues, so the next
+  // round's captures start fresh (per-iteration binding). Emitted only for
+  // slots that a body closure actually captured -- uncaptured loops keep
+  // their exact pre-block-scoping bytecode (and JIT traceability). The
+  // continue target is repointed to the close block so the `continue` path
+  // isolates rounds identically.
+  const auto capturedInBody = CapturedNamesSince(capturedBeforeBody);
+  std::vector<ssize_t> closeSlots;
+  if (capturedInBody.count(elemName) > 0 && !elemRouteExtern) {
+    closeSlots.emplace_back(elemIndex);
+  }
+  for (ssize_t ownedSym : blockOwnedScopes_.back().syms) {
+    const std::string &ownedName = symbolPool(CurrentCodeIndex())[static_cast<size_t>(ownedSym)];
+    if (capturedInBody.count(ownedName) > 0) {
+      closeSlots.emplace_back(ownedSym);
+    }
+  }
+  const size_t closeBlockIndex = CurrentCode().insts.size();
+  for (ssize_t slot : closeSlots) {
+    AddInstruction({.inst = Inst_CloseSlotUpvalue,
+                    .offset = slot,
+                    .lineno = lineno,
+                    .colStart = element->columnStart,
+                    .colLen = forColLen});
+  }
+
   // Update counter (this is where continue jumps to on the legacy paths).
   // The T10 unified path advances the cursor inside ForInAdvance, so continue
-  // lands directly on the loop head.
-  size_t continueTarget = loopStartIndex;
+  // lands on the close block ahead of the loop head.
+  size_t continueTarget = closeBlockIndex;
   if (isReversed) {
     const auto incrementIndex = CurrentCode().insts.size();
     continueTarget = incrementIndex;
@@ -712,6 +751,7 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
   AddInstruction(jumpBack);
 
   const auto loopExitIndex = CurrentCode().insts.size();
+  FlushLoopClears();
   if (pendingJumpFalseIndex >= 0) {
     CurrentCode().insts[pendingJumpFalseIndex].offset = loopExitIndex;
   }
@@ -732,24 +772,33 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
   loopTryDepths_.pop_back();
   pendingLoopCodeIndices_.pop_back();
 
-  // Restore an imported module namespace shadowed by the element name: drop
-  // the temporary element local so post-loop references resolve to the module
-  // again (the frame slot itself stays valid for in-loop upvalue captures).
-  if (elemShadowsModuleNamespace) {
-    symbolIndexMap(CurrentCodeIndex()).erase(elemName);
-  } else if (elemReusesImportSlot && nsSaveIndex >= 0) {
-    // The element reused the import's own symbol slot (module top level):
-    // store the saved namespace back over the last element value.
-    AddInstruction({.inst = Inst_LoadLocal,
-                    .offset = nsSaveIndex,
-                    .lineno = lineno,
-                    .colStart = element->columnStart,
-                    .colLen = forColLen});
-    AddInstruction({.inst = Inst_StoreLocal,
-                    .offset = elemIndex,
-                    .lineno = lineno,
-                    .colStart = element->columnStart,
-                    .colLen = forColLen});
+  // Loop exit: the element's fresh binding dies. A shadowed outer binding
+  // (including an imported module namespace) gets its original pool index
+  // restored so post-loop references resolve to it again; the dead slots are
+  // cleared so they do not pin their last heap values.
+  PopBlockScopeWithClear(capturedBeforeBody, lineno, element->columnStart, true);
+  if (!elemRouteExtern) {
+    if (elemShadowedIndex >= 0) {
+      symbolIndexMap(CurrentCodeIndex())[elemName] = elemShadowedIndex;
+    } else {
+      // Dict-based frames keep the entry (runtime name resolution); the
+      // killed-name gate handles post-loop read visibility.
+      if (!UseDictAccess()) {
+        symbolIndexMap(CurrentCodeIndex()).erase(elemName);
+      }
+      KillName(CurrentCodeIndex(), elemName);
+      // Module-level element slots are read by closures through the baked
+      // LoadGlobal offset (module globals are live views, not upvalues), so
+      // clearing here would hand every later closure read a void. The slot
+      // keeps the last element value until the module frame ends.
+      if (capturedInBody.count(elemName) == 0 && CurrentCode().type != CodeModule) {
+        AddInstruction({.inst = Inst_ClearSlot,
+                        .offset = elemIndex,
+                        .lineno = lineno,
+                        .colStart = element->columnStart,
+                        .colLen = forColLen});
+      }
+    }
   }
 
   return true;
@@ -771,7 +820,8 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
 // supported; other forms fall back to the generic CompileFor path.
 bool Compiler::CompileForRangeSingle(StmtConstPtr stmt, ExprConstPtr rangeArg, const std::string &elemName,
                                      ssize_t elemIndex, int lineno, ExprConstPtr element, size_t len,
-                                     const StmtConstPtr *body, bool elemRouteExtern) {
+                                     const StmtConstPtr *body, bool elemRouteExtern,
+                                     const std::function<void()> &bindElement) {
   CHECK_IF_NULL(stmt);
   const int forColLen = (element->columnEnd > element->columnStart) ? (element->columnEnd - element->columnStart) : 1;
   const int hiddenSeq = ++forHiddenSeq_;
@@ -786,6 +836,9 @@ bool Compiler::CompileForRangeSingle(StmtConstPtr stmt, ExprConstPtr rangeArg, c
     boundIndex = AddSymbol(boundVarName);
   }
   CallExprHandler(rangeArg);
+  // The range argument saw the pre-loop bindings; the element name binds now
+  // (before the loop head and body compile).
+  bindElement();
   {
     InstCall storeBound = {.inst = Inst_StoreLocal,
                            .offset = boundIndex,
@@ -942,17 +995,42 @@ bool Compiler::CompileForRangeSingle(StmtConstPtr stmt, ExprConstPtr rangeArg, c
     }
   }
 
-  // Loop body
+  // Loop body (Model B: body-created names are per-iteration bindings)
   pendingBreakJumps_.emplace_back(std::vector<size_t>());
   pendingContinueJumps_.emplace_back(std::vector<size_t>());
   loopTryDepths_.push_back(enclosingTries_.size());
   pendingLoopCodeIndices_.emplace_back(CurrentCodeIndex());
+  PushBlockScope();
+  const size_t capturedBeforeRangeBody = SnapshotCapturedNames();
   for (size_t i = 0; i < len; ++i) {
     CallStmtHandler(body[i]);
   }
+  // Back-edge per-round closes for captured body bindings + the element
+  // (the range counter doubles as the element slot). The continue target is
+  // repointed to the close block so the continue path isolates rounds.
+  const auto capturedInRangeBody = CapturedNamesSince(capturedBeforeRangeBody);
+  std::vector<ssize_t> rangeCloseSlots;
+  if (capturedInRangeBody.count(elemName) > 0 && !elemRouteExtern) {
+    rangeCloseSlots.emplace_back(elemIndex);
+  }
+  for (ssize_t ownedSym : blockOwnedScopes_.back().syms) {
+    const std::string &ownedName = symbolPool(CurrentCodeIndex())[static_cast<size_t>(ownedSym)];
+    if (capturedInRangeBody.count(ownedName) > 0) {
+      rangeCloseSlots.emplace_back(ownedSym);
+    }
+  }
+  const size_t rangeCloseBlockIndex = CurrentCode().insts.size();
+  for (ssize_t slot : rangeCloseSlots) {
+    AddInstruction({.inst = Inst_CloseSlotUpvalue,
+                    .offset = slot,
+                    .lineno = lineno,
+                    .colStart = element->columnStart,
+                    .colLen = forColLen});
+  }
+  PopBlockScopeWithClear(capturedBeforeRangeBody, lineno, element->columnStart, true);
 
-  // Increment (continue target): counter += 1
-  const auto incrementIndex = CurrentCode().insts.size();
+  // Increment block: counter += 1
+  (void)0;
   {
     InstCall loadIdx3 = {.inst = Inst_LoadLocal,
                          .offset = idxIndex,
@@ -995,10 +1073,11 @@ bool Compiler::CompileForRangeSingle(StmtConstPtr stmt, ExprConstPtr rangeArg, c
   for (size_t jumpIdx : breakJumps) {
     CurrentCode().insts[jumpIdx].offset = loopExitIndex;
   }
-  // Patch continue jumps to increment block
+  // Patch continue jumps to the close block (round isolation), which falls
+  // into the increment block below.
   auto &continueJumps = pendingContinueJumps_.back();
   for (size_t jumpIdx : continueJumps) {
-    CurrentCode().insts[jumpIdx].offset = incrementIndex;
+    CurrentCode().insts[jumpIdx].offset = rangeCloseBlockIndex;
   }
   pendingBreakJumps_.pop_back();
   pendingContinueJumps_.pop_back();

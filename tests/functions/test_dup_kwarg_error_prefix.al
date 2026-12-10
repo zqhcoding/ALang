@@ -6,6 +6,9 @@
 import os
 import sys
 
+ALBIN = void
+ALBIN = void
+
 if sys.platform == "windows" {
     ALBIN = os.getEnv("AL_BIN", "output\\bin\\al.exe")
 } else {

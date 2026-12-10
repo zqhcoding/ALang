@@ -24,6 +24,7 @@ function TestWhileForNested() {
 
   outerCount = 0
   iteration = 0
+  arr = void
   while iteration < 3 {
     arr = [1, 2, 3]
     for x : arr {

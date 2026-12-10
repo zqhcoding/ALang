@@ -11,6 +11,9 @@ import os
 import fs
 import sys
 
+ALBIN = void
+DEVNULL = void
+
 if sys.platform == "windows" {
     ALBIN = os.getEnv("AL_BIN", "output\\bin\\al.exe")
     DEVNULL = "NUL"

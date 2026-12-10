@@ -65,7 +65,7 @@ bool Compiler::CompileStdCin(StmtConstPtr stmt) {
                      .colStart = in->columnStart,
                      .colLen = cinColLen};
   if (index == -1) {  // Not used before.
-    AddSymbol(name);
+    RegisterBlockOwned(AddSymbol(name));
   }
   // StdCin stores the read line into this slot: a real local binding even
   // when the pool entry pre-existed as an attribute name string.
@@ -130,8 +130,8 @@ bool Compiler::CompileTry(StmtConstPtr stmt) {
       const auto &varName = *tryStmt.catchVars[i]->expr.Name.identifier;
       ssize_t symIdx = FindSymbolIndex(varName);
       if (symIdx == -1) {
-        AddSymbol(varName);
-        symIdx = FindSymbolIndex(varName);
+        symIdx = AddSymbol(varName);
+        RegisterBlockOwned(symIdx);
       }
       // The catch clause stores the exception into this slot: a real local,
       // even when the pool entry pre-existed as an attribute name string.

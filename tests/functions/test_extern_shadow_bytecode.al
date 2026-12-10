@@ -29,6 +29,9 @@ import fs
 import sys
 
 # cmd.exe rejects the bare extensionless "output/bin/al" name.
+ALBIN = void
+ALBIN = void
+
 if sys.platform == "windows" {
     ALBIN = os.getEnv("AL_BIN", "output\\bin\\al.exe")
 } else {

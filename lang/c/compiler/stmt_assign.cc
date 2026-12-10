@@ -146,7 +146,7 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
     bool rhsDirectRead = ExprDirectlyReadsName(stmt->stmt.Assign.value, preName);
     if (!isClassAttrTarget && !rhsDirectRead && (preChainIdx == -1 || preChainDepth == 0) &&
         FindSymbolIndex(preName) == -1 && !IsOuterScopeSymbol(preName) && !OuterNameWasRead(preName)) {
-      AddSymbol(preName);
+      RegisterBlockOwned(AddSymbol(preName));
       CurrentCode().localDeclNames.insert(preName);
       preBoundAssignTargets_[preName] += 1;
     }
@@ -360,6 +360,7 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
                                          targetName + "' to write the outer variable");
         }
         localIndex = AddSymbol(targetName);
+        RegisterBlockOwned(localIndex);
         if (stmt->stmt.Assign.isConst) {
           MarkSymbolConst(CurrentCodeIndex(), localIndex);
         }
@@ -552,7 +553,12 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
             }
           }
         }
-        MarkClassAttrRef(attrName);
+        // Only a this.attr store marks the name as a class-attr reference;
+        // marking attr names of arbitrary receivers (parent.child = ...) would
+        // demote same-named locals to deferred dynamic loads afterwards.
+        if (entity->type == ExprType_Name && *entity->expr.Name.identifier == "this") {
+          MarkClassAttrRef(attrName);
+        }
         InstCall storeAttr = {.inst = Inst_StoreAttr,
                               .offset = attrIndex,
                               .lineno = lineno,
@@ -706,6 +712,7 @@ bool Compiler::CompileMultiAssign(StmtConstPtr stmt) {
         symIdx = AddSymbol(name);
         CurrentCode().localDeclNames.insert(name);
         NoteModuleFuncRebind(name);
+        RegisterBlockOwned(symIdx);
         if (multi.isConst) {
           MarkSymbolConst(CurrentCodeIndex(), symIdx);
         }
@@ -980,6 +987,7 @@ bool Compiler::CompileAugAssign(StmtConstPtr stmt) {
             index = AddSymbol(name);
             CurrentCode().localDeclNames.insert(name);
             NoteModuleFuncRebind(name);
+            RegisterBlockOwned(index);
           }
           InstCall storeLocal = {.inst = UseDictAccess() ? Inst_StoreName : Inst_StoreLocal,
                                  .offset = index,
@@ -1002,6 +1010,7 @@ bool Compiler::CompileAugAssign(StmtConstPtr stmt) {
           index = AddSymbol(name);
           CurrentCode().localDeclNames.insert(name);
           NoteModuleFuncRebind(name);
+          RegisterBlockOwned(index);
           // If a prior CompileName read (for the augassign load path) marked
           // this name as an outer scope symbol via PropagateFreeVar, clear that
           // flag so subsequent reads find the newly-created local instead.
@@ -1620,6 +1629,7 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
         if (index == -1) {
           index = AddSymbol(nestedName);
           CurrentCode().localDeclNames.insert(nestedName);
+          RegisterBlockOwned(index);
           LOG_D << "Pre-declared nested function: " << nestedName << ", index: " << index;
         }
       }

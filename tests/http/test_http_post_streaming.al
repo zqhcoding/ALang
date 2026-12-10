@@ -46,6 +46,7 @@ received = []
 
 function HandleRequest(req) {
     path = req["path"]
+    st = void
     if path == "/stream" {
         st = req["stream"]
         co {

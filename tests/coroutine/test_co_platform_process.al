@@ -6,6 +6,9 @@ import os
 import sys
 import time
 
+trueCmd = void
+echoHello = void
+
 if sys.platform == "windows" {
     trueCmd = "cmd /c exit 0"
     echoHello = "cmd /c echo hello_coro"

@@ -343,6 +343,7 @@ bool Compiler::CompileTypeDecl(StmtConstPtr stmt) {
   const auto symIndex = AddSymbol(varName);
   CurrentCode().localDeclNames.insert(varName);
   NoteModuleFuncRebind(varName);
+  RegisterBlockOwned(symIndex);
   if (stmt->stmt.TypeDecl.isConst) {
     MarkSymbolConst(CurrentCodeIndex(), symIndex);
   }

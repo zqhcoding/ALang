@@ -24,6 +24,9 @@ import os
 import sys
 import fs
 
+runPrefix = void
+runPrefix = void
+
 if sys.platform == "windows" {
     <: "SKIP: the injection hook and the stall shape are platform-neutral, but\n"
        "the POSIX watchdog escalation path (SIGURG rounds) is what the\n"

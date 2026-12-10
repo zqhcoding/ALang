@@ -34,6 +34,9 @@ import os
 import sys
 import fs
 
+runPrefix = void
+runPrefix = void
+
 if sys.platform == "windows" {
     <: "SKIP: worker stack capture rides on POSIX signals (SIGUSR1)\n"
     exit(0)

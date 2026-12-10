@@ -8,6 +8,8 @@ import os
 import sys
 import time
 
+tmpDir = void
+
 if sys.platform == "windows" {
   tmpDir = os.getEnv("TEMP")
   if tmpDir == "" { tmpDir = "C:\\Windows\\Temp" }

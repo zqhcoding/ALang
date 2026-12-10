@@ -49,6 +49,7 @@ function __ServeBg(host, port, handler) {
 
 function HandleRequest(req) {
     path = req["path"]
+    st = void
     if path == "/streamA" {
         st = req["stream"]
         co {

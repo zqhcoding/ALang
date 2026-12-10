@@ -15,6 +15,9 @@ import fs
 import os
 import sys
 
+tmpBase = void
+tmpBase = void
+
 if sys.platform == "windows" {
     tmpBase = os.getEnv("TEMP")
     if tmpBase == "" {

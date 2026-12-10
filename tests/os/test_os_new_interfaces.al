@@ -3,6 +3,8 @@ import os
 import sys
 import fs
 
+tmpBase = void
+
 if sys.platform == "windows" {
   tmpBase = os.getEnv("TEMP")
   if tmpBase == "" { tmpBase = "C:\\Windows\\Temp" }

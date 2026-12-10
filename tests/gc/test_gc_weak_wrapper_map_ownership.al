@@ -91,6 +91,8 @@ d = WeakDict()
 keys = []
 vals = []
 i = 0
+k = void
+v = void
 while i < 20 {
     k = Node()
     k.tag = 100 + i

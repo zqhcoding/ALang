@@ -16,11 +16,14 @@ assert(seen[0] == 7 && seen[1] == 8, "in-loop element shadowing works")
 # Post-loop the import namespace is restored over the last element value.
 assert(type(bool).name != "intrinsic", %"post-loop 'bool' must not fall back to the intrinsic, got {type(bool).name}")
 
-# A second loop over the same name restores again.
+# A second loop over the same name restores again. Module-level loop
+# closures read the element through the live global slot (module globals
+# are live views, not upvalues), so a closure observes the last element.
+marker = void
 for bool : ["x"] {
     marker = bool
 }
-assert(marker == "x", "second loop binds elements")
+assert(marker == "x", "the pre-declared binding receives the last element")
 assert(type(bool).name != "intrinsic", "second loop also restores the namespace")
 
 # The import's own surface still dispatches after both loops.

@@ -16,6 +16,8 @@ import fs
 import sys
 import os
 
+TMPDIR = void
+
 if sys.platform == "windows" {
     TMPDIR = os.getEnv("TEMP")
 } else {

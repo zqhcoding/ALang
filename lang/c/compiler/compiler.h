@@ -511,7 +511,7 @@ class Compiler {
   // Skips list allocation; uses elem directly as the loop counter.
   bool CompileForRangeSingle(StmtConstPtr stmt, ExprConstPtr rangeArg, const std::string &elemName, ssize_t elemIndex,
                              int lineno, ExprConstPtr element, size_t len, const StmtConstPtr *body,
-                             bool elemRouteExtern);
+                             bool elemRouteExtern, const std::function<void()> &bindElement);
   // T8: Returns true if the loop body does not mutate the length of the
   // iterable named 'iterName' (no append/pop/clear/insert/remove/extend/erase
   // calls on it). Conservative: returns false if unsure.
@@ -630,6 +630,13 @@ class Compiler {
     CurrentCode().insts.emplace_back(inst);
     lastInst_ = inst;
   }
+  // Emits into a specific code (block-exit slot clears fire at the owning
+  // block's code, which may differ from the current top while nested
+  // functions compile).
+  void AddInstructionTo(size_t codeIndex, const InstCall &inst) {
+    codes_[codeIndex].insts.emplace_back(inst);
+    lastInst_ = inst;
+  }
   // Add symbol to both vector and hash map, return index (reuse existing if found)
   ssize_t AddSymbol(const std::string &name) {
     auto &indexMap = symbolIndexMap(CurrentCodeIndex());
@@ -646,6 +653,184 @@ class Compiler {
     CurrentCode().symbolConst.emplace_back(false);
     return index;
   }
+  // Force-creates a new symbol even when the name already exists: the old
+  // pool entry keeps its index (earlier instructions carry it verbatim) and
+  // the name map now points at the new slot. Used by for-in elements (a
+  // fresh binding per loop under block scoping) and by re-creation after a
+  // block exit erased the name.
+  ssize_t AddSymbolForceNew(const std::string &name) {
+    const ssize_t index = AddSymbolNoMap(name);
+    BindSymbolName(name, index);
+    return index;
+  }
+  // Pool entry + parallel arrays WITHOUT a name-map write: the caller binds
+  // the name later (for-in elements bind after the iterator expression so
+  // the iterator sees the pre-loop bindings).
+  ssize_t AddSymbolNoMap(const std::string &name) {
+    auto &symbols = symbolPool(CurrentCodeIndex());
+    const ssize_t index = symbols.size();
+    symbols.emplace_back(name);
+    CurrentCode().symbolPrivate.emplace_back(!name.empty() && name[0] == '_');
+    CurrentCode().symbolConst.emplace_back(false);
+    return index;
+  }
+  void BindSymbolName(const std::string &name, ssize_t index) { symbolIndexMap(CurrentCodeIndex())[name] = index; }
+  // Block scoping (Model B): open block scopes within the current function.
+  // Each entry lists the symbol indexes created inside that block; names die
+  // at block exit (the name map entry is erased; the frame slot stays
+  // allocated for closures that captured it while the block was alive). An
+  // empty stack means function-root level, where bindings persist.
+  struct BlockOwnedScope {
+    size_t codeIndex;
+    std::vector<ssize_t> syms;
+  };
+  std::vector<BlockOwnedScope> blockOwnedScopes_;
+
+  void PushBlockScope() { blockOwnedScopes_.push_back({CurrentCodeIndex(), {}}); }
+
+  // Registers a freshly created symbol index into the innermost block scope
+  // (a no-op at function root level: root bindings persist). Re-creating a
+  // name revives it (a dead name that comes back resolves normally again).
+  // A scope records its owning code index: a nested function compiling
+  // inside an open block must not register its own-frame slots there (the
+  // indexes belong to a different code's pool).
+  void RegisterBlockOwned(ssize_t symIdx) {
+    if (symIdx < 0 || blockOwnedScopes_.empty()) {
+      return;
+    }
+    auto &scope = blockOwnedScopes_.back();
+    if (scope.codeIndex != CurrentCodeIndex()) {
+      return;
+    }
+    scope.syms.emplace_back(symIdx);
+    auto &pool = symbolPool(CurrentCodeIndex());
+    if (static_cast<size_t>(symIdx) < pool.size()) {
+      killedNamesByCode_[CurrentCodeIndex()].erase(pool[static_cast<size_t>(symIdx)]);
+    }
+  }
+
+  // True when compiling inside an open block scope of the current code:
+  // names created now die at scope exit.
+  bool InsideBlockScope() {
+    return !blockOwnedScopes_.empty() && blockOwnedScopes_.back().codeIndex == CurrentCodeIndex();
+  }
+
+  // Pops the innermost block scope, erases its names, and CLEARS the frame
+  // slots of names no closure captured (a dead slot would otherwise pin its
+  // last heap value until frame exit). Captured slots keep their value: the
+  // capturing closure legitimately extends the binding's lifetime.
+  // PopBlockScopeWithClear pops a LOOP-BODY scope: the names die at the
+  // LOOP EXIT, so the slot-clear instructions are DEFERRED to
+  // FlushLoopClears (called at the exit patch point, after the back-edge --
+  // emitting them inside the loop would release per-iteration values while
+  // the loop still runs, e.g. a coroutine handle whose result the next
+  // iteration's scheduler state still consults).
+  std::vector<ssize_t> pendingLoopClears_;
+
+  // deferClear: loop-body scopes defer the slot clears to the loop exit
+  // (FlushLoopClears) -- emitting them at the back-edge would release
+  // per-iteration values while the loop still runs. If/bare-block scopes
+  // emit inline (the block exit IS the scope exit).
+  void PopBlockScopeWithClear(size_t codesSnapshot, int lineno, int colStart, bool deferClear) {
+    if (blockOwnedScopes_.empty()) {
+      return;
+    }
+    BlockOwnedScope scope = blockOwnedScopes_.back();
+    blockOwnedScopes_.pop_back();
+    auto captured = CapturedNamesSince(codesSnapshot);
+    auto &indexMap = symbolIndexMap(scope.codeIndex);
+    auto &pool = symbolPool(scope.codeIndex);
+    // Dict-based frames keep the name->index entries (runtime name
+    // resolution); see PopBlockScope.
+    const bool keepMapEntries = useDictAccess_ && codes_[scope.codeIndex].type == CodeModule;
+    for (ssize_t symIdx : scope.syms) {
+      if (symIdx < 0 || static_cast<size_t>(symIdx) >= pool.size()) {
+        continue;
+      }
+      const std::string &name = pool[static_cast<size_t>(symIdx)];
+      if (!keepMapEntries) {
+        indexMap.erase(name);
+      }
+      killedNamesByCode_[scope.codeIndex].insert(name);
+      if (captured.count(name) == 0) {
+        if (deferClear) {
+          pendingLoopClears_.emplace_back(symIdx);
+        } else {
+          AddInstructionTo(
+            scope.codeIndex,
+            {.inst = Inst_ClearSlot, .offset = symIdx, .lineno = lineno, .colStart = colStart, .colLen = 1});
+        }
+      }
+    }
+  }
+
+  // Emits the deferred loop-exit slot clears (into the current code).
+  void FlushLoopClears() {
+    for (ssize_t symIdx : pendingLoopClears_) {
+      AddInstruction({.inst = Inst_ClearSlot, .offset = symIdx, .lineno = 0, .colStart = 0, .colLen = 1});
+    }
+    pendingLoopClears_.clear();
+  }
+
+  // Pops the innermost block scope and erases its names from the code's name
+  // map.
+  void PopBlockScope() {
+    if (blockOwnedScopes_.empty()) {
+      return;
+    }
+    BlockOwnedScope scope = blockOwnedScopes_.back();
+    blockOwnedScopes_.pop_back();
+    auto &indexMap = symbolIndexMap(scope.codeIndex);
+    // Dict-based frames (eval/exec) resolve names through the code's
+    // symbolIndexFlat at runtime, so the name->index entries must persist
+    // there; visibility is gated at compile time by killedNamesByCode_.
+    const bool keepMapEntries = useDictAccess_ && codes_[scope.codeIndex].type == CodeModule;
+    for (ssize_t symIdx : scope.syms) {
+      if (symIdx >= 0 && static_cast<size_t>(symIdx) < symbolPool(scope.codeIndex).size()) {
+        const std::string &name = symbolPool(scope.codeIndex)[static_cast<size_t>(symIdx)];
+        if (!keepMapEntries) {
+          indexMap.erase(name);
+        }
+        killedNamesByCode_[scope.codeIndex].insert(name);
+      }
+    }
+  }
+
+  // Names whose block-scoped bindings died (per code): reads of these names
+  // must not fall through to the deferred runtime-global resolution (the
+  // name map entry is erased, but the deferred tier would re-add the name
+  // and the runtime global scan would still find the slot).
+  std::unordered_map<size_t, std::unordered_set<std::string>> killedNamesByCode_;
+
+  void KillName(size_t codeIndex, const std::string &name) { killedNamesByCode_[codeIndex].insert(name); }
+
+  bool NameKilled(size_t codeIndex, const std::string &name) const {
+    auto it = killedNamesByCode_.find(codeIndex);
+    return it != killedNamesByCode_.end() && it->second.count(name) > 0;
+  }
+
+  // Snapshot of codes_.size() before a loop body compiles: closures and
+  // nested functions created inside the body append new Code entries whose
+  // freeVarNames name exactly what they captured.
+  size_t SnapshotCapturedNames() const { return codes_.size(); }
+
+  // Names captured (as free vars) by any code object compiled since the
+  // snapshot, restricted to names that resolve to slots in the CURRENT code
+  // (transitive grandparent captures close nothing here). These are the
+  // per-round upvalue close targets.
+  std::unordered_set<std::string> CapturedNamesSince(size_t codesSnapshot) {
+    std::unordered_set<std::string> out;
+    const auto &indexMap = symbolIndexMap(CurrentCodeIndex());
+    for (size_t ci = codesSnapshot; ci < codes_.size(); ++ci) {
+      for (const auto &fv : codes_[ci].freeVarNames) {
+        if (indexMap.count(fv) > 0) {
+          out.insert(fv);
+        }
+      }
+    }
+    return out;
+  }
+
   // Add symbol to global (module) scope (reuse existing if found)
   ssize_t AddGlobalSymbol(const std::string &name) {
     auto &indexMap = symbolIndexMap(0);

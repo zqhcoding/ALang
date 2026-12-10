@@ -8,8 +8,8 @@
 	assert(x == 1)
                 if true {
                             y = 2
+	    assert(y == 2)
         }
-	assert(y == 2)
 
 	function DeeplyIndented(n) {
 				return n + 1

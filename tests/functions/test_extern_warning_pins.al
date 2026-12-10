@@ -14,6 +14,9 @@ import sys
 
 # cmd.exe rejects both the bare "output/bin/al" name and the "ENV=1 prefix"
 # env syntax; pick the platform exe name and use setEnv/unsetEnv instead.
+ALBIN = void
+ALBIN = void
+
 if sys.platform == "windows" {
     ALBIN = os.getEnv("AL_BIN", "output\\bin\\al.exe")
 } else {

@@ -3,6 +3,14 @@ import os
 import sys
 
 # Choose portable commands based on platform
+trueCmd = void
+falseCmd = void
+echoHello = void
+multiCmd = void
+echoUnicode = void
+printf377 = void
+nullDev = void
+
 if sys.platform == "windows" {
   trueCmd = "cmd /c exit 0"
   falseCmd = "cmd /c exit 1"

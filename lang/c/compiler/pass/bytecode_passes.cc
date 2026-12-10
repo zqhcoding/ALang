@@ -960,6 +960,10 @@ PassResult TypeSpecializeBinaryPass::RunOnCode(PassContext *context, size_t code
 //    then CallMethodImm(Y, N). Uses stack-effect backtracking to find LoadLocal.
 static int StackEffectOf(Inst inst) {
   switch (inst) {
+    case Inst_CloseSlotUpvalue:
+    case Inst_ClearSlot: {
+      return 0;
+    }
     case Inst_LoadLocal:
     case Inst_LoadConst:
     case Inst_LoadName:

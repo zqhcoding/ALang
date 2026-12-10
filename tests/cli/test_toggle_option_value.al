@@ -11,6 +11,8 @@ import fs
 import sys
 
 isWin = sys.platform == "windows"
+ALBIN = void
+NULDEV = void
 if isWin {
     ALBIN = os.getEnv("AL_BIN", "output\\bin\\al.exe")
     NULDEV = " > NUL 2>&1"

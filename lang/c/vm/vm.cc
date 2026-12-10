@@ -1434,6 +1434,32 @@ void VM::InsertOpenUpvalue(Upvalue *uv) {
   prev->next = uv;
 }
 
+// Closes the single open upvalue aliasing one frame slot (dedupe guarantees
+// at most one open upvalue per stack address). Used by the per-round loop
+// binding isolation: closing at the round boundary freezes the round's final
+// value into the upvalue's heap storage, so the next round's captures create
+// a fresh upvalue (per-iteration binding semantics).
+void VM::CloseUpvalueForSlot(Slot *stackPtr) {
+  Upvalue *uv = E().openUpvalues_;
+  Upvalue *prev = nullptr;
+  while (uv != nullptr) {
+    Upvalue *next = uv->next;
+    if (uv->stackPtr == stackPtr && uv->closeState.load(std::memory_order_relaxed) == kUvOpen) {
+      uv->CloseNow();
+      uv->next = nullptr;
+      if (prev == nullptr) {
+        E().openUpvalues_ = next;
+      } else {
+        prev->next = next;
+      }
+      uv->release();
+      break;
+    }
+    prev = uv;
+    uv = next;
+  }
+}
+
 void VM::CloseUpvaluesForFrame(Frame *frame) {
   Slot *varsStart = frame->vars.data();
   Slot *varsEnd = varsStart + frame->vars.size();

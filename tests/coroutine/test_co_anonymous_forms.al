@@ -175,9 +175,9 @@ wd = co function() {
 idx = waitAny([wc, wd])
 assert(idx == 1, "waitAny over bare anon idx: " + str(idx))
 
-# 15. per-iteration capture: the for-in element binding is REUSED across
-#    iterations (stage 5 A4 ruling, Go pre-1.22 style) - all launched
-#    coroutines share the final binding and observe the last element
+# 15. per-iteration capture: the for-in element binding is per-round (block
+#    scoping, Go 1.22 / JS let style) - each launched coroutine observes its
+#    own iteration's element
 items = [1, 2, 3]
 function Launch() {
   handles = []
@@ -192,8 +192,8 @@ function Launch() {
 }
 hs = Launch()
 got = waitAll(hs)
-assert(got[0] == 30 && got[1] == 30 && got[2] == 30,
-       "shared loop binding (A4 reuse): " + str(got))
+assert(got[0] == 10 && got[1] == 20 && got[2] == 30,
+       "per-round loop binding capture: " + str(got))
 
 # 15b. a fresh block-scoped binding inside the body gives true
 #     per-iteration capture for coroutines launched in the same iteration

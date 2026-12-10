@@ -51,6 +51,8 @@ assert(r10 == "." || r10 == "")
 
 # Absolute path returns itself (normalized). On Windows, /usr/local/bin is
 # drive-relative, so resolve prepends the current drive (e.g. D:/usr/local/bin).
+r11 = void
+
 if sys.platform == "windows" {
   r11 = path.resolve("/usr/local/bin")
   assert(r11.contains("usr/local/bin"))

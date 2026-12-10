@@ -6,6 +6,8 @@ import os
 import time
 
 # Platform-appropriate temp directory
+tmpDir = void
+
 if sys.platform == "windows" {
   tmpDir = os.getEnv("TEMP")
   if tmpDir == "" { tmpDir = "C:\\Windows\\Temp" }

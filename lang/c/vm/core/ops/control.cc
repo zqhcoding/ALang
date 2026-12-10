@@ -111,6 +111,7 @@ bool VM::IsJitTraceableLoop(size_t codeIndex, size_t loopPc) {
     return false;
   }
   static const std::unordered_set<Inst> traceableInsts = {Inst_LoadConst,
+                                                          Inst_ClearSlot,
                                                           Inst_LoadLocal,
                                                           Inst_StoreLocal,
                                                           Inst_StoreLocalFast,
@@ -189,6 +190,31 @@ bool VM::IsJitTraceableLoop(size_t codeIndex, size_t loopPc) {
     return false;
   }
   return true;
+}
+
+void VM::InstCloseSlotUpvalue(ssize_t offset) {
+  if (offset < 0) {
+    return;
+  }
+  const size_t slotIdx = static_cast<size_t>(offset);
+  if (slotIdx >= LocalVars().size()) {
+    throw IndexError("CloseSlotUpvalue local index out of bounds", GetCurrentFileName(), GetCurrentLineno(),
+                     GetCurrentColStart(), GetCurrentColLen());
+  }
+  CloseUpvalueForSlot(&LocalVars()[slotIdx]);
+}
+
+void VM::InstClearSlot(ssize_t offset) {
+  if (offset < 0) {
+    return;
+  }
+  const size_t slotIdx = static_cast<size_t>(offset);
+  // Resize like InstStoreLocal: a module frame's vars array grows lazily and
+  // a worker exec may see a shorter array than the compile-time pool.
+  if (slotIdx >= LocalVars().size()) {
+    LocalVars().resize(slotIdx + 1);
+  }
+  LocalVars()[slotIdx] = Slot::Void();
 }
 
 void VM::InstJump(ssize_t offset) {

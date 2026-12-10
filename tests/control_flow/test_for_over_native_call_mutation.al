@@ -27,6 +27,9 @@ import fs
 import os
 import sys
 
+TMP = void
+TMP = void
+
 if sys.platform == "windows" {
   TMP = os.getEnv("TEMP") + "/"
 } else {

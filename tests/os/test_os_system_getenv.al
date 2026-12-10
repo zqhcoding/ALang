@@ -2,6 +2,10 @@
 import os
 import sys
 
+trueCmd = void
+falseCmd = void
+echoHello = void
+
 if sys.platform == "windows" {
   trueCmd = "cmd /c exit 0"
   falseCmd = "cmd /c exit 1"

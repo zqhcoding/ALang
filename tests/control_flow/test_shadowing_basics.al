@@ -1,9 +1,11 @@
 #!al
-# Positive pins: shadowing rules under the function-scoped model.
+# Positive pins: shadowing rules under the block-scoped model (Model B).
 # - a plain assignment inside a function shadows a module global (read of the
 #   same name inside the function resolves to the local afterwards)
-# - a for-in element reuses an existing local/param binding of the same name
-#   (no per-loop scope) and keeps the last value
+# - a for-in element is always a fresh binding scoped to the loop: it shadows
+#   an existing local/param for the loop's duration and dies at loop exit
+#   (the outer binding keeps its value; post-loop reads of the element name
+#   are a compile error, pinned by test_for_in_element_shadow_error.al)
 # - a for-in element may shadow an imported module namespace inside the body
 #   (restore behavior is covered by test_for_elem_module_shadow.al)
 
@@ -15,29 +17,31 @@ function ShadowRead() {
 assert(ShadowRead() == "local", "assignment inside function shadows the global for later reads")
 assert(gv == "global", "the global itself is untouched by the shadowing write")
 
-# for-elem reuses an existing binding
+# for-elem shadows the existing binding for the loop and leaves it untouched
 x = 100
 for x : [1, 2] {
+    assert(x < 3, "element shadows the outer binding inside the loop")
 }
-assert(x == 2, "for-elem reuses the existing binding and keeps the last value, got " + str(x))
+assert(x == 100, "the outer binding keeps its value after the loop, got " + str(x))
 
-# for-elem can clobber a parameter of the enclosing function
+# for-elem shadows a parameter of the enclosing function
 function P(p) {
     for p : [7] {
+        assert(p == 7, "element shadows the parameter inside the loop")
     }
     return p
 }
-assert(P(3) == 7, "for-elem reuses a parameter binding (function-scoped model)")
+assert(P(3) == 3, "the parameter itself is untouched by the loop element")
 
-# nested same-name element loops share one binding (last writer wins)
+# nested same-name element loops: each loop owns a fresh binding; after the
+# inner loop the outer element binding is restored (round value intact)
 depth = 0
 for a : [1, 2] {
     for a : ["x", "y", "z"] {
         depth += 1
     }
-    assert(a == "z", "inner loop element shadows outer within the inner body")
+    assert(depth == 3 || depth == 6, "inner loop ran 3 times per outer iteration")
 }
-assert(a == "z", "shared binding keeps the last writer's value after both loops, got " + str(a))
 assert(depth == 6, "inner loop ran 3 times per outer iteration")
 
 <: "PASS: shadowing basics"
