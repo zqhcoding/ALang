@@ -1155,7 +1155,7 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
 | 437 | 中 | **resolved（2026-12-07 审计方处置：骨架语义已被规范废除，两张守卫删除，拒绝面由既有 module return reject 守卫覆盖；module/control_flow 聚焦回归 78/78 三轮全绿）** | 两张模块级 return 守卫与 5256df633 引入的"顶层 return 编译拒绝"语义相悖；规范与实现一致拒绝，提交时漏改旧守卫；A/B 定界为预存在 |
 | 438 | 低-中 | **resolved（2026-12-07 审计方处置：fixture 断言改为规范组合——实测 sys.path[0] 入口目录、[1]/[2] 注入项、空条目跳过，运行时与规范一致；遮蔽序断言保留；守卫 PASS + 聚焦回归 78/78 三轮全绿）** | AL_MODULE_PATH 多路径守卫 fixture 断言旧序（首个注入项在 sys.path[0]），运行时与现行规范一致，fixture 预期相悖（60d8c5404 引入，2026-11-09）；A/B 定界为预存在 |
 
-| 439 | 低 | open：isinstance 第二参接受字符串类型名（`isinstance(1, "int")` 返回 true），偏离内置表 (any, TypeDesc) 签名；宽松形态掩盖类型名笔误，与 getattr 族严格性不一致；P6 覆盖矩阵盘点发现，契约方向=非 TypeDesc 一律 TypeError 或单独文档化按名形态二选一 |
+| 439 | 低 | **resolved（2026-12-10，`869f525af`）**：`isinstance` 第二参数为字符串时抛出 `TypeError`，不再按名称查表；`tests/builtin/test_builtin_arity_matrix.al` 新增拒绝守卫，合法类型描述符形态保持通过 |
 
 | 440 | 中 | **resolved（2026-12-07 ABI 验证轮 ASan 构建发现：PopFrame 失败导入分支先 GcUnref 后读 className，帧持末引用时 rc 归零即释放，读落已释放 slab；修复=快照 className 后再入集，ASan 守卫完整通过 + module,codec 聚焦回归全绿；pre-existing 于 ad564010e，release 视角潜伏）** | VM 失败导入路径释放后读（use-after-poison），ASan 必现中止、release 潜伏 |
 | 442 | 中 | open：方法形 __finalize 复活对象的二次死分发缺失——首死分发正常、复活可用、exactly-once 成立，清空复活容器后二次死分发从不发生（WaitFinalize 50 轮计数停在 1）；teardown SWEEPLIVE-SCAN 显示 rc=0 的普通 List 经 elem[0] 持有该对象（EXTERNAL: no GC-object holder），对象 rc=1 存活到 teardown，销毁级联缺失；与 #418 的「rc=0 容器不级联」同型；根因方向=RunMethodFinalizer→CallFunctionAndReturn 合成 CodeModule base frame 的 return 协议上结果容器/自引用槽释放缺失，或 EnqueueFinalizeEntry 的 retained unit drain 后未落回；修复后 test_gc_finalize_method_revive.al 恢复「二次死分发再次发生且不 re-store」完整断言 |

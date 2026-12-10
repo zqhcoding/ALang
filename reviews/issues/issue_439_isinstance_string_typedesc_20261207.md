@@ -1,6 +1,6 @@
 # 439 — [builtin/低] isinstance 第二参接受字符串类型名，偏离 (any, TypeDesc) 签名
 
-分类：内置函数（类型面宽松分叉）。风险：低。日期：2026-12-07。状态：open（P6 覆盖矩阵批次盘点发现）。
+分类：内置函数（类型面宽松分叉）。风险：低。日期：2026-12-07。状态：resolved（2026-12-10，提交 `869f525af`）。
 
 ## 现象
 
@@ -27,5 +27,11 @@ output/bin/al -e '<: isinstance(1, "no-such-type")'   # false（字符串名查�
 ## 关联
 
 P6 首批守卫 `tests/builtin/test_builtin_arity_matrix.al`（arity 面）与
-`tests/builtin/test_builtin_type_matrix.al`（类型面）已覆盖其余矩阵面；本分叉未入守卫（开放缺陷不入
-恒红守卫，修复后随守卫转绿）。
+`tests/builtin/test_builtin_type_matrix.al`（类型面）已覆盖其余矩阵面。本分叉已加入
+`tests/builtin/test_builtin_arity_matrix.al`，字符串类型描述符现在抛出 `TypeError`，
+合法的 `TypeDesc` 形态保持通过。
+
+## 修复与验证
+
+`isinstance` 的第二参数为字符串时立即抛出 `TypeError`，不再按名称查表。builtin
+守卫通过，消息为 `isinstance() second argument must be a type descriptor`。
