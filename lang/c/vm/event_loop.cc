@@ -1623,7 +1623,10 @@ int WatchFd(EventLoop *loop, int fd, uint32_t events, EventCallback cb, void *ct
   (void)oldEvents;
   (void)oldCallback;
   (void)oldCtx;
-  // WSAPoll works directly on the fd; no registration needed
+  // WSAPoll rebuilds its fd array once per iteration. A watcher change from
+  // another worker must wake that poll, otherwise a newly parked socket can
+  // wait behind an old infinite poll snapshot.
+  WakeupEventLoop(loop);
 #endif
 
   return 0;
@@ -1668,6 +1671,11 @@ void UnwatchFd(EventLoop *loop, int fd) {
   // frees the context. The loop thread itself never waits (it may be the
   // one inside the callback calling UnwatchFd re-entrantly).
   WaitForDispatchIdle(loop);
+#ifdef _WIN32
+  // Rebuild the next WSAPoll snapshot after removing this watcher. This also
+  // wakes a poll that was built before the cross-thread unregister.
+  WakeupEventLoop(loop);
+#endif
 }
 
 // --- Timer ---
