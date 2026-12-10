@@ -328,7 +328,7 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
                       GetCurrentColLen());
     }
     if (elements.empty()) {
-      throw IndexError("list.min() on empty list", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+      throw ValueError("list.min() on empty list", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                        GetCurrentColLen());
     }
     // Same ranking as sort(): min/max agree with the sort order.
@@ -340,7 +340,7 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
                       GetCurrentColLen());
     }
     if (elements.empty()) {
-      throw IndexError("list.max() on empty list", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+      throw ValueError("list.max() on empty list", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                        GetCurrentColLen());
     }
     auto it = std::max_element(elements.begin(), elements.end(), SlotSortLess);

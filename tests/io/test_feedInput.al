@@ -23,22 +23,23 @@ function TestFeedInputWithReadLine() {
 }
 
 function TestFeedInputWithInputInt() {
-  <: "\nTest feedInput + input() - int:\n"
+  <: "\nTest feedInput + input() - str (explicit parse):\n"
 
   feedInput("99")
   r = input()
-  assert(type(r) == type(99))
-  assert(r == 99)
+  assert(type(r).name == "str")
+  assert(int(r) == 99)
 
-  <: "  PASS: feedInput + input() int\n"
+  <: "  PASS: feedInput + input() str\n"
 }
 
 function TestFeedInputWithInputFloat() {
-  <: "\nTest feedInput + input() - float:\n"
+  <: "\nTest feedInput + input() - str (explicit parse):\n"
 
   feedInput("3.14")
   r = input()
-  assert(type(r) == type(3.14))
+  assert(type(r).name == "str")
+  assert(float(r) == 3.14)
 
   <: "  PASS: feedInput + input() float\n"
 }
@@ -46,9 +47,9 @@ function TestFeedInputWithInputFloat() {
 function TestFeedInputWithInputString() {
   <: "\nTest feedInput + input() - string:\n"
 
-  feedInput("\"hello input\"")
+  feedInput("hello input")
   r = input()
-  assert(type(r) == type(""))
+  assert(type(r).name == "str")
   assert(r == "hello input")
 
   <: "  PASS: feedInput + input() string\n"
@@ -70,8 +71,8 @@ function TestMultipleFeedInputOrder() {
 function TestMixedConsumers() {
   <: "\nTest mixed consumers share same queue:\n"
 
-  feedInput("10")
-  feedInput("20")
+  feedInput("10\n")
+  feedInput("20\n")
   feedInput("\"thirty\"")
   a : int
   >: a
@@ -79,7 +80,7 @@ function TestMixedConsumers() {
   t = readLine()
   assert(t == "20")
   u = input()
-  assert(u == "thirty")
+  assert(u == "\"thirty\"")
 
   <: "  PASS: mixed consumers\n"
 }

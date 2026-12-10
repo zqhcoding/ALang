@@ -1401,6 +1401,10 @@ Slot VM::IntrRead(size_t argsSize, size_t posCount, size_t kwPairCount, const Sl
         if (E().currentCoro_ != nullptr) {
           E().currentCoro_->readLinePromptDone = false;
         }
+        // Mainstream contract: strip the line terminator.
+        while (!line.empty() && (line.back() == '\n' || line.back() == '\r')) {
+          line.pop_back();
+        }
         resultSlot = Slot::String(MakeDataString(std::move(line)));
         break;
       }
@@ -1466,6 +1470,10 @@ Slot VM::IntrRead(size_t argsSize, size_t posCount, size_t kwPairCount, const Sl
         }
         if (reResult == QueueLineResult::kLine) {
           E().currentCoro_->readLinePromptDone = false;
+          // Mainstream contract: strip the line terminator.
+          while (!reLine.empty() && (reLine.back() == '\n' || reLine.back() == '\r')) {
+            reLine.pop_back();
+          }
           resultSlot = Slot::String(MakeDataString(std::move(reLine)));
           break;
         }
@@ -1506,10 +1514,10 @@ Slot VM::IntrRead(size_t argsSize, size_t posCount, size_t kwPairCount, const Sl
       break;
     }
     case intrinsic::IntrinsicType_input: {
-      // input(prompt=void) -> int|float|str|void: reads a line and auto-infers
-      // type (per the input contract): Quoted -> str, has '.' -> float, else int;
-      // non-numeric unquoted text stays str. EOF returns void. Optional prompt
-      // must be a string; it is printed to stdout before reading.
+      // input(prompt=void) -> str|void: reads a line and returns it as a
+      // string (mainstream contract: Python 3 / JS / Java / C# / Go / Rust).
+      // EOF returns void. Optional prompt must be a string; it is printed to
+      // stdout before reading.
       if (argsSize > 1) {
         TypeError ex("input() takes at most 1 argument", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                      GetCurrentColLen());
@@ -1551,48 +1559,12 @@ Slot VM::IntrRead(size_t argsSize, size_t posCount, size_t kwPairCount, const Sl
           std::cout << promptSlot.GetString()->c_str() << std::flush;
         }
       }
-      // Auto-infer a Slot from a newline-stripped input line. Parsing helpers
-      // reuse the int()/float() semantics (base-0 via std::stoll/strtod), but
-      // a parse failure here degrades to a string, never throws.
-      auto inferInputType = [this](const std::string &line, Slot &out) -> bool {
+      // Newline-stripped input line to string (mainstream contract: no type
+      // inference -- input() always yields str; use int()/float() to parse).
+      auto lineToString = [this](const std::string &line, Slot &out) -> bool {
         // Empty line is a string value (""), NOT the EOF sentinel: the old
         // void return made a read-until-void loop stop on the first empty
         // line, indistinguishable from stream end.
-        if (line.empty()) {
-          out = Slot::String(MakeDataString(std::string()));
-          return true;
-        }
-        // Quoted -> string (strip the surrounding quotes), including empty "".
-        size_t n = line.size();
-        if (n >= 2 && ((line[0] == '"' && line[n - 1] == '"') || (line[0] == '\'' && line[n - 1] == '\''))) {
-          out = Slot::String(MakeDataString(line.substr(1, n - 2)));
-          return true;
-        }
-        // Integer (with sign, no leading/trailing junk) -> int. Parsed in
-        // base 10: std::strtoll(base 0) read a leading-zero line like
-        // "0644" as octal 420, contradicting int("0644") -> 644 (SPEC: no
-        // implicit octal anywhere).
-        if (!line.empty()) {
-          char *end = nullptr;
-          errno = 0;
-          long long intVal = std::strtoll(line.c_str(), &end, 10);
-          if (errno != ERANGE && end != nullptr && *end == '\0') {
-            out = Slot::Int(static_cast<ssize_t>(intVal));
-            return true;
-          }
-        }
-        // Float (has a fraction or exponent) -> float.
-        if (line.find('.') != std::string::npos || line.find('e') != std::string::npos ||
-            line.find('E') != std::string::npos) {
-          char *fend = nullptr;
-          errno = 0;
-          double fVal = std::strtod(line.c_str(), &fend);
-          if (errno != ERANGE && fend != nullptr && *fend == '\0') {
-            out = Slot::Float(fVal);
-            return true;
-          }
-        }
-        // Fallback: keep as a string.
         out = Slot::String(MakeDataString(std::string(line)));
         return true;
       };
@@ -1633,7 +1605,7 @@ Slot VM::IntrRead(size_t argsSize, size_t posCount, size_t kwPairCount, const Sl
           while (!str.empty() && (str.back() == '\n' || str.back() == '\r')) {
             str.pop_back();
           }
-          inferInputType(str, resultSlot);
+          lineToString(str, resultSlot);
           E().currentCoro_->inputPromptDone = false;
           break;
         }
@@ -1687,7 +1659,7 @@ Slot VM::IntrRead(size_t argsSize, size_t posCount, size_t kwPairCount, const Sl
       while (!str.empty() && (str.back() == '\n' || str.back() == '\r')) {
         str.pop_back();
       }
-      inferInputType(str, resultSlot);
+      lineToString(str, resultSlot);
       if (E().currentCoro_ != nullptr) {
         E().currentCoro_->inputPromptDone = false;
       }

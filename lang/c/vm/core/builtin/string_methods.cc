@@ -206,8 +206,18 @@ Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const SlotA
     const GcStrData &oldStr = args[0].GetString()->data;
     const GcStrData &newStr = args[1].GetString()->data;
     if (oldStr.empty()) {
-      // Empty search string: return original unchanged
-      return Slot::String(gs);
+      // Empty search string: insert the replacement between every character
+      // (and at both ends), matching Python/JS/Java/C#/Kotlin.
+      GcStrData replaced;
+      replaced.append(newStr);
+      for (size_t i = 0; i < strVal.size();) {
+        size_t clen = CharLen(strVal, i);
+        replaced.append(strVal, i, clen);
+        replaced.append(newStr);
+        i += clen;
+      }
+      result = Slot::String(stringPool_.StoreUnique(std::move(replaced)));
+      return result;
     }
     GcStrData replaced;
     size_t pos = 0;

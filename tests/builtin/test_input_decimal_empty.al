@@ -1,12 +1,13 @@
 #!al
-# input() parsed a leading-zero line as octal via base-0 strtoll ("0644"
-# -> 420, contradicting int("0644") -> 644) and returned void for an empty
-# line, indistinguishable from EOF. Base-10 parsing and "" for an empty
-# line now match the SPEC int() semantics and keep the EOF sentinel unique.
+# input() returns the line as a str (mainstream contract: no type
+# inference -- Python 3 / JS / Java / C# / Go / Rust all return str).
+# Parsing is explicit: int()/float() on the returned string. "" for an
+# empty line keeps the EOF sentinel unique. feedInput drives stdin.
 feedInput("0644\n")
 v = input()
-assert(type(v).name == "int")
-assert(v == 644)
+assert(type(v).name == "str", "input returns str, got " + type(v).name)
+assert(v == "0644", "the raw line text is preserved, got " + v)
+assert(int(v) == 644, "explicit int() parses base 10")
 
 feedInput("\n")
 e = input()
@@ -15,11 +16,10 @@ assert(e == "")
 
 feedInput("3.14\n")
 f = input()
-assert(type(f).name == "float")
-assert(f == 3.14)
+assert(type(f).name == "str", "numeric text stays str, got " + type(f).name)
+assert(float(f) == 3.14, "explicit float() parses it")
 
 feedInput("plain text\n")
 s = input()
-assert(type(s).name == "str")
-assert(s == "plain text")
+assert(s == "plain text", "unquoted text returns as-is, got " + s)
 <: "input matrix ok"
