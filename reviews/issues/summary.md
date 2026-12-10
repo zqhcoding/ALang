@@ -1162,7 +1162,7 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
 
 | 443 | 高 | **resolved（2026-12-08 会话内修复：真实缺陷点=resolveDeadlineCases 发送分支 erase 后读 it->consumed 的迭代器失效解引用（ASan container-overflow 3/3 确定性、list 即真 UAF），deadline 计时器唤醒+条目未消费路径必经；修复=erase 前快照 closedByClose/consumed 两布尔，全文件其余 erase 站点复核无同类模式；验证=测试直跑 5/5 绿 + coroutine 聚焦双轮 185/185，coroutine 类回归门恢复；票据原嫌疑（跨线程条目票据）经全站点复核证伪，加固项保留）** | channelSelect waiter 陈旧解引用 | 2026-12-08 | tests/coroutine/test_channel_select_fifo_deadline.al；单据 issue_443 |
 
-| 444 | 高 | open：Linux 宿主异常路径内存泄漏——mem_suite `exception_churn`/`exception_rethrow` 在 Linux GCC 主机 FAIL_LEAK（300k 次 throw/catch 约 28MB 不释放，样本斜率不收敛），同负载 macOS arm64 峰值 RSS 三次全平稳（波动 <0.1%），判定 Linux 独有持留；量级与 300k × ExceptionInfo 尺寸吻合，倾向真实对象持留而非分配器噪声；引入范围未知（拉入的 2326 提交跨度内 Linux 未跑过该套件版本）；守卫 `tests/gc/test_gc_exception_churn_leak.al` 以 gc.stats() 断言轮次间 exceptionInfo/live 桶零增长并打印快照（macOS 三连绿，泄漏宿主预期转红随修复转绿）；定位顺序按 memory-debugging 手册 rcAudit → canary/REFREC，注意 Linux 专属分支（std::exception_ptr、信号栈捕获、LTO 差异） |
+| 444 | 高 | **resolved（2026-12-10，`00c657250`）**：Linux libstdc++ 快速异常传输的 `std::string` 移动赋值交换旧缓冲区，`longjmp` 跳过局部 `Exception` 析构，导致每次投掷约 30B 的 message buffer 泄漏；修复为暂存前用作用域内空 Exception 交换并析构旧记录。Valgrind 3 次投掷 63B/2 blocks → 0；约 140k 次投掷 4,138,603B/139,939 blocks → 40B/1 block（剩余为 `InstDefineClass` 一次性元数据分配）；Linux `exception_churn`/`exception_rethrow` PASS，Linux 守卫转绿，macOS 异常守卫和 Windows gc/coroutine/functions 聚焦四轮全绿。GC stress 下的预算边际测试在修复前后 A/B 一致，不属于本单 |
 
 | 445 | 高 | open：M:N stress 下 RunCoroSlice 写入 GC-poisoned 槽内存——test_co_anonymous_forms 在 stress 环境 1/3～1/5 偶发 ASan use-after-poison（WRITE 8 到收集器 quarantine 毒化槽，故障落测试 PASS 后的 teardown/续跑段，MnWorkerLoop→RunCoroSlice）；A/B 两构建故障率同带判定 pre-existing；release 视角为静默内存破坏；与 #418 的 teardown 清理遗漏同环境族，票据含根因方向与复现命令 |
 

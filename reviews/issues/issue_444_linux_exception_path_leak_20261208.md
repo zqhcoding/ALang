@@ -1,6 +1,6 @@
 # 444 — Linux 宿主异常路径内存泄漏（mem_suite exception_churn/exception_rethrow FAIL_LEAK）
 
-分类为 VM 内存管理（泄漏）。风险为高。2026-12-08 登记，状态为 tofix，待开发方定位修复、审计方验收。
+分类为 VM 内存管理（泄漏）。风险为高。2026-12-08 登记，状态为 resolved（2026-12-10 修复并完成 Linux、macOS、Windows 验证）。
 
 ## 观测行为（实测）
 
@@ -63,3 +63,22 @@ mem_suite 在 Linux 主机上 `exception_churn` 与 `exception_rethrow` 判 PASS
 - **分配器排除**：`MALLOC_ARENA_MAX=1` 下整套 mem_suite 重跑，`exception_churn` 仍 FAIL_LEAK（10.657kB/sample，28186kB not released）——纯 glibc arena 保留假设不成立。
 - **形态**：增长**加速**（first_half_slope 4.06 → second_half_slope 10.66kB/sample）——指向按投掷次数累积的容器/表类结构或每次投掷的分配链在某处漏登回收，而非恒定斜率的 slab 保留。
 - **结论**：投掷路径上存在 ~90B/次量级的**非 GC malloc 泄漏**（~90B × 300k ≈ 28MB 与实测吻合）。rcAudit/canary 只追踪 GC 引用、无法命中；下一步定位工具 = Linux 主机 valgrind memcheck/massif 跑 churn 负载取泄漏分配栈（非 GC malloc 的调用点），候选面：异常对象链（ExceptionInfo 的非 GC 伴随分配）、诊断串、__cxa 异常池外伴随结构。
+
+## 根因与修复（2026-12-10）
+
+Linux Debug 构建的 Valgrind Memcheck 将泄漏栈精确定位到 `Exception::Exception` 在 `exceptions.h:96` 的 `message_` 字符串拷贝，调用点为 `VM::InstThrow` 的 `control.cc:690`。3 次长消息投掷产生 2 个 definitely lost 缓冲区，最后一个缓冲区由传输记录持有。
+
+快速传输路径使用 libstdc++ 的 `std::string` 移动赋值时，`always_equal` 分配器会交换目标和源的堆缓冲区。旧的传输记录缓冲区因此转移到局部 `Exception`，随后 `longjmp` 跳过局部析构，形成每次投掷约 30 字节的泄漏。C++ 异常传输路径没有该问题，macOS libc++ 路径也没有该行为。
+
+修复提交 `00c657250` 在暂存新异常前用作用域内的空 `Exception` 与传输记录交换。交换伙伴在跳转前析构并释放旧缓冲区，新的异常随后直接进入空的传输记录。该改动保留了异常值和元数据语义。
+
+## 修复验证
+
+- Linux Valgrind：3 次投掷从 63 bytes / 2 blocks definitely lost 降为 0 bytes / 0 blocks。
+- Linux Valgrind：约 140000 次投掷从 4,138,603 bytes / 139,939 blocks definitely lost 降为 40 bytes / 1 block。剩余 40 bytes 来自 `VM::InstDefineClass` 的一次性类元数据分配，不在异常投掷栈内。
+- Linux mem_suite：`exception_churn` 与 `exception_rethrow` 均为 PASS。
+- Linux 守卫：`tests/gc/test_gc_exception_churn_leak.al` 转绿。
+- macOS：异常 churn 守卫和 `mem_exception_churn.al` 通过。
+- Windows：修复后的构建完成 gc、coroutine、functions 聚焦套件四轮验证，330/330、330/330、330/330、185/185 全部通过。
+
+本单验收完成。GC stress 下个别测试的性能预算边际问题在修复前后 A/B 中均复现，与本单异常缓冲区泄漏无关。
