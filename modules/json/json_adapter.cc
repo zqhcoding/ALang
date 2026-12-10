@@ -16,6 +16,70 @@
 // NUL-terminated literal or buffer to a length-carried string slot.
 static LangSlot MkStr(LangModuleApi *api, const char *s) { return api->MakeString(s, strlen(s)); }
 
+static thread_local std::string g_nulMarkerUtf8;
+
+// cJSON exposes decoded strings as NUL-terminated buffers. Replace the JSON
+// escape for an embedded NUL with a private-use code point before parsing, then
+// restore that code point while copying the result into a length-carried slot.
+// The replacement keeps cJSON's string boundary intact without changing the
+// vendor parser.
+static bool RewriteNulEscapes(const std::string &in, std::string &out) {
+  out = in;
+  unsigned int marker = 0xE000;
+  while (marker <= 0xE0FF) {
+    char escape[8];
+    std::snprintf(escape, sizeof(escape), "\\u%04X", marker);
+    if (in.find(escape) == std::string::npos) {
+      break;
+    }
+    ++marker;
+  }
+  if (marker > 0xE0FF) {
+    return false;
+  }
+  char replacement[8];
+  std::snprintf(replacement, sizeof(replacement), "\\u%04X", marker);
+  bool inString = false;
+  bool changed = false;
+  for (size_t i = 0; i + 5 < out.size(); ++i) {
+    if (out[i] == '"' && (i == 0 || out[i - 1] != '\\')) {
+      inString = !inString;
+      continue;
+    }
+    if (inString && out.compare(i, 6, "\\u0000") == 0) {
+      out.replace(i, 6, replacement, 6);
+      changed = true;
+      i += 5;
+    }
+  }
+  if (changed) {
+    const unsigned char bytes[] = {static_cast<unsigned char>(0xEE),
+                                   static_cast<unsigned char>(0x80 + ((marker - 0xE000) >> 6)),
+                                   static_cast<unsigned char>(0x80 + (marker & 0x3F))};
+    g_nulMarkerUtf8.assign(reinterpret_cast<const char *>(bytes), sizeof(bytes));
+  } else {
+    g_nulMarkerUtf8.clear();
+  }
+  return true;
+}
+
+static LangSlot MkDecodedStr(LangModuleApi *api, const char *s) {
+  if (s == nullptr || g_nulMarkerUtf8.empty()) {
+    return MkStr(api, s != nullptr ? s : "");
+  }
+  std::string decoded;
+  const size_t markerLen = g_nulMarkerUtf8.size();
+  for (const char *p = s; *p != '\0';) {
+    if (std::strncmp(p, g_nulMarkerUtf8.data(), markerLen) == 0) {
+      decoded.push_back('\0');
+      p += markerLen;
+    } else {
+      decoded.push_back(*p++);
+    }
+  }
+  return api->MakeString(decoded.data(), decoded.size());
+}
+
 // Byte length of a string slot's payload: strLen when set, strlen fallback.
 // VM-staged strings are length-carried and may embed NUL bytes, so every
 // hand-off works from the pair instead of a NUL-terminated guess.
@@ -529,7 +593,7 @@ static LangSlot CjsonItemToSlot(LangModuleApi *api, cJSON *item) {
       // boundary, so degrade to float exactly like the >= 2^64 token path
       return api->MakeFloat(strtod(intLit, nullptr));
     }
-    return MkStr(api, item->valuestring);
+    return MkDecodedStr(api, item->valuestring);
   }
   if (cJSON_IsNumber(item)) {
     double d = item->valuedouble;
@@ -554,7 +618,7 @@ static LangSlot CjsonItemToSlot(LangModuleApi *api, cJSON *item) {
     LangSlot dict = api->MakeDict(api);
     cJSON *child = item->child;
     while (child) {
-      api->DictPut(api, &dict, MkStr(api, child->string), CjsonItemToSlot(api, child));
+      api->DictPut(api, &dict, MkDecodedStr(api, child->string), CjsonItemToSlot(api, child));
       child = child->next;
     }
     return dict;
@@ -866,6 +930,10 @@ LangSlot JsonParse(LangModuleApi *api, LangSlot *args, int argc) {
     }
   }
 
+  std::string nulRewritten;
+  RewriteNulEscapes(effective, nulRewritten);
+  effective.swap(nulRewritten);
+
   const char *tokenErr = nullptr;
   size_t tokenErrOffset = 0;
   if (!ValidateJsonTokens(effective, &tokenErr, &tokenErrOffset)) {
@@ -952,12 +1020,14 @@ LangSlot JsonParse(LangModuleApi *api, LangSlot *args, int argc) {
     }
     g_intMarker = nullptr;
     g_floatMarker = nullptr;
+    g_nulMarkerUtf8.clear();
     return ThrowJsonDecodeError(api, text, offset, "parse: invalid JSON");
   }
   (void)usedSubstituted;
   LangSlot result = CjsonItemToSlot(api, root);
   g_intMarker = nullptr;
   g_floatMarker = nullptr;
+  g_nulMarkerUtf8.clear();
   cJSON_Delete(root);
   return result;
 }
