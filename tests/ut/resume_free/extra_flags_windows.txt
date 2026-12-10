@@ -9,3 +9,6 @@
 /I$PROJECT_ROOT\modules\os
 /I$PROJECT_ROOT\modules\fs
 /I$PROJECT_ROOT\lang\api
+# The os adapter's openUrl calls ShellExecuteW: the os_adapter_win TU needs
+# the shell32 import lib at link time.
+shell32.lib

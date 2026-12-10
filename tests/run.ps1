@@ -374,6 +374,24 @@ if ((Test-Path $cmakeCache) -and (Select-String -Path $cmakeCache -Pattern "ENAB
     $script:PerTestTimeoutMs = 120000
 }
 
+# The OpenSSL root the main build used (recorded in the CMake cache) reaches
+# the UT builds that link TLS: the http_serve harness includes
+# <openssl/ssl.h> and links the import libs, and the extra-flags files
+# reference the same root through the $OPENSSL_INC / $OPENSSL_LIB
+# placeholders (mirrors tests/run.sh's probe).
+$script:OpensslInc = ""
+$script:OpensslLib = ""
+if (Test-Path $cmakeCache) {
+    $incLine = Select-String -Path $cmakeCache -Pattern "OPENSSL_INCLUDE_DIR:PATH=(.+)" | Select-Object -First 1
+    if ($incLine) {
+        $script:OpensslInc = $incLine.Matches[0].Groups[1].Value.Trim()
+    }
+    $libLine = Select-String -Path $cmakeCache -Pattern "LIB_EAY_RELEASE:FILEPATH=(.+)[\\/](libcrypto|libeay32)\.lib" | Select-Object -First 1
+    if ($libLine) {
+        $script:OpensslLib = Split-Path -Parent $libLine.Matches[0].Groups[1].Value
+    }
+}
+
 # Shared language-runtime archive for the heavy UTs (mirrors tests/run.sh's
 # ut_lang_archive): the runtime compiles once and every heavy UT links the
 # archive, instead of re-running cl over 40+ sources per harness.
@@ -1042,9 +1060,17 @@ function RunTestRound {
                                 if ($line -ne "" -and -not $line.StartsWith("#")) {
                                     $line = $line -replace '\$PROJECT_ROOT', $projectRoot
                                     $line = $line -replace '\$BUILD_LIB', $buildLib
+                                    $line = $line -replace '\$OPENSSL_INC', $script:OpensslInc
+                                    $line = $line -replace '\$OPENSSL_LIB', $script:OpensslLib
                                     $srcArgs += " `"$line`""
                                 }
                             }
+                        }
+                        # The OpenSSL include dir reaches every UT compile line:
+                        # an unused include dir is free, and the TLS-linking
+                        # harnesses (http_serve) need it without their own probe.
+                        if ($script:OpensslInc -ne "") {
+                            $srcArgs += " /I`"$script:OpensslInc`""
                         }
                     }
                     $objDirArg = ""

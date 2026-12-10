@@ -3,13 +3,17 @@
 # that cl.exe cannot use (the UT previously failed to build on Windows with
 # missing hv headers + unresolved libhv symbols).
 # Lines are appended verbatim (quoted) to the cl.exe command line;
-# $PROJECT_ROOT is substituted with the repo root and $BUILD_LIB with the
+# $PROJECT_ROOT is substituted with the repo root, $BUILD_LIB with the
 # import-lib dir of the current build tree (build\lib\Release, or
-# build\lib\Debug under an ASan build). At runtime the child needs hv.dll +
-# libssl/libcrypto-4-x64.dll — run.ps1 prepends output\lib to PATH for UTs
-# that carry this file.
+# build\lib\Debug under an ASan build), and $OPENSSL_INC / $OPENSSL_LIB
+# with the OpenSSL root the main build recorded in its CMake cache. At
+# runtime the child needs hv.dll + libssl/libcrypto-4-x64.dll — run.ps1
+# prepends output\lib to PATH for UTs that carry this file.
 /I$PROJECT_ROOT\modules\http
 /I$PROJECT_ROOT\modules\http\libhv-src\include
 /I$PROJECT_ROOT\lang\api
+/I$OPENSSL_INC
 /DENABLE_LIBHV_LOG
 $BUILD_LIB\hv.lib
+$OPENSSL_LIB\libcrypto.lib
+$OPENSSL_LIB\libssl.lib
