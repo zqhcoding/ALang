@@ -1566,6 +1566,9 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
           // re-run either way).
           RetireModuleInit(e->frame_->code);
         }
+        if (e->frame_->reloadPreserveState) {
+          FinishReloadBody(e->frame_);
+        }
         if (e->openUpvalues_ != nullptr) {
           CloseUpvaluesForFrame(e->frame_);
         }

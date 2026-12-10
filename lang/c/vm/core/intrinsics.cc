@@ -361,7 +361,17 @@ void VM::InstLoadIntrin(ssize_t offset) {
     case intrinsic::IntrinsicType_WeakSet: {
       intrinSlot = Slot::Intrinsic(intrinsic::IntrinsicType_WeakSet);
       break;
-    } break;
+    }
+    case intrinsic::IntrinsicType_reactive: {
+      intrinSlot = Slot::Intrinsic(intrinsic::IntrinsicType_reactive);
+      break;
+    }
+    case intrinsic::IntrinsicType_reload: {
+      intrinSlot = Slot::Intrinsic(intrinsic::IntrinsicType_reload);
+      break;
+    }
+    default:
+      break;
   }
   default:
     break;
@@ -518,6 +528,10 @@ void VM::InstCallIntrin(ssize_t offset) {
     case intrinsic::IntrinsicType_WeakSet:
       resultSlot = IntrWeakContainer(argsSize, posCount, kwPairCount, intrinsicSlot);
       break;
+      break;
+    case intrinsic::IntrinsicType_reload:
+      EnforceCapability(CheckToggle(CapabilityKind::Eval), CapabilityKind::Eval, "reload");
+      resultSlot = IntrReload(argsSize, posCount, kwPairCount, intrinsicSlot);
       break;
     default: {
       std::string dump;
@@ -1331,6 +1345,26 @@ Slot VM::IntrPrint(size_t argsSize, size_t posCount, size_t kwPairCount, const S
 (void)kwPairCount;
 (void)intrinsicSlot;
 if (argsSize != 1) {
+}
+
+Slot VM::IntrReload(size_t argsSize, size_t posCount, size_t kwPairCount, const Slot &intrinsicSlot) {
+  (void)posCount;
+  (void)kwPairCount;
+  (void)intrinsicSlot;
+  if (argsSize != 1) {
+    TypeError ex("reload(name) takes exactly one module-name argument", GetCurrentFileName(), GetCurrentLineno(),
+                 GetCurrentColStart(), GetCurrentColLen());
+    throw ex;
+  }
+  const auto &nameSlot = CurrentStack()[CurrentStack().Size() - argsSize];
+  if (nameSlot.Type() != SlotString) {
+    TypeError ex("reload(name) requires a module-name string", GetCurrentFileName(), GetCurrentLineno(),
+                 GetCurrentColStart(), GetCurrentColLen());
+    throw ex;
+  }
+  const std::string name(nameSlot.GetString()->c_str());
+  ReloadModule(name);
+  return Slot::Void();
 }
 
 // IntrRead: readLine, input, feedInput, setRawMode, readRaw, open.

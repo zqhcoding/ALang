@@ -2830,6 +2830,12 @@ callmethodimm_fallback:
         auto *foundAttr = obj->attrs.Find(methodId);
         if (foundAttr != nullptr) {
           callableSlot = *foundAttr;
+          if (std::getenv("AL_NM_DEBUG") != nullptr && methodStr != nullptr && std::string(methodStr) == "Compute") {
+            std::fprintf(
+              stderr, "[MODCALL] Compute resolved codeIdx=%zd nsCCI=%zu\n",
+              callableSlot.Type() == SlotFunction ? static_cast<ssize_t>(callableSlot.GetCallable()->codeIndex) : -1,
+              obj->classCodeIndex);
+          }
         }
       }
       if (callableSlot.Type() == SlotFunction) {

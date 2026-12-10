@@ -300,6 +300,9 @@ struct Frame {
   Object *moduleObject{nullptr};
   bool returnModuleToCaller{false};
   bool cacheModule{false};
+  // Hot-reload body re-run: module-attribute stores become fill-if-absent
+  // (existing state preserved; functions/classes re-bound after retirement).
+  bool reloadPreserveState{false};
   std::unique_ptr<std::unordered_map<std::string, Slot>> initializerOverrides;
   std::unique_ptr<std::unordered_set<std::string>> usedInitializerOverrides;
   const InstCall *instsBase{nullptr};  // Cached codes_[code].insts.data() for fast AnchorIP

@@ -90,6 +90,8 @@ enum IntrinsicType {
   IntrinsicType_WeakValueDict,
   IntrinsicType_WeakDict,
   IntrinsicType_WeakSet,
+  IntrinsicType_reactive,
+  IntrinsicType_reload,
 };
 #undef TYPE
 

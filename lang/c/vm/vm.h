@@ -2128,6 +2128,11 @@ class VM {
   Slot IntrSync(size_t argsSize, size_t posCount, size_t kwPairCount, const Slot &intrinsicSlot);
   // WeakRef(target): capture without a unit (see gc_weak.h for the protocol).
   Slot IntrWeakRef(size_t argsSize, size_t posCount, size_t kwPairCount, const Slot &intrinsicSlot);
+  // reactive(x): identity-preserving entry for trackable containers -- validates x
+  // is a list/dict/set and returns it unchanged (Vue-style call shape, no wrapper
+  // object; observation happens through observeWrite/observeRead on the container).
+  Slot IntrReactive(size_t argsSize, size_t posCount, size_t kwPairCount, const Slot &intrinsicSlot);
+  Slot IntrReload(size_t argsSize, size_t posCount, size_t kwPairCount, const Slot &intrinsicSlot);
   // WeakKeyDict/WeakValueDict/WeakDict/WeakSet: empty weak containers.
   Slot IntrWeakContainer(size_t argsSize, size_t posCount, size_t kwPairCount, const Slot &intrinsicSlot);
   Slot IntrAttr(size_t argsSize, size_t posCount, size_t kwPairCount, const Slot &intrinsicSlot);
@@ -2543,6 +2548,11 @@ class VM {
         // the recorded failure instead of parking forever.
         RetireModuleInit(dead.code);
       }
+      // Hot-reload rollback: an unwind crossing a reload body frame restores
+      // the previous revision's namespace state (reload atomicity).
+      if (dead.reloadPreserveState && dead.moduleObject != nullptr) {
+        RollbackReloadBody(&dead);
+      }
     }
   }
 
@@ -2680,6 +2690,29 @@ class VM {
   // Returns the absolute code index of the module's entry code in codes_.
   // This follows the same pattern as EvalOrExec: append + remap.
   size_t LoadModuleCodes(const std::vector<Code> &moduleCodes, const std::string &moduleName);
+  // Hot reload (issue-family: module hot reload): recompile + reinstall one
+  // module (and its importers, topologically) with state preservation.
+  // Flutter semantics: functions/classes re-bind to fresh code, module-level
+  // state survives; a class layout change refuses with a guiding error.
+  void ReloadModule(const std::string &moduleName);
+  // Compiles one .al source with the import compile path (scratch compiler,
+  // entry dir anchored). Throws RuntimeError on any compile failure.
+  std::vector<compiler::Code> CompileModuleSource(const std::string &moduleName, const std::string &sourcePath);
+  // Structural class gate: rejects attr-layout / method-set / weak-set /
+  // base-chain changes between the old and new revisions of one module.
+  void CheckModuleStructureCompatible(const std::vector<compiler::Code> &oldCodes,
+                                      const std::vector<compiler::Code> &newCodes, const std::string &moduleName);
+  // Re-runs one module body against its EXISTING namespace (state preserved:
+  // functions/classes re-bind, variables keep their pre-reload values).
+  // Failure snapshot for an in-flight reload body (namespace -> attr copy).
+  std::unordered_map<Object *, std::unordered_map<uint32_t, Slot>> reloadSnapshots_;
+  // The pre-reload base index per in-flight reload namespace (failure rollback).
+  std::unordered_map<Object *, size_t> reloadOldBaseByNs_;
+  // Called at the module-retire handler for a reloadPreserveState frame:
+  // re-binds callables from the retired frame's vars and drops the snapshot.
+  void FinishReloadBody(Frame *frame);
+  // Rolls an in-flight reload back (body fault unwind crosses the frame).
+  void RollbackReloadBody(Frame *frame);
 
   // Intern string constant pointers into VM's stringPool_ for lifetime stability.
   void StabilizeConstants(std::vector<Constant> &constants);

@@ -26,7 +26,7 @@ enum class CapabilityKind {
   EnvWrite,
   Spawn,        // os.system/popen/spawn, pty.spawn, os.kill
   NativeLoad,   // dlopen of a native module
-  Eval,         // eval/exec/debug.printExpr
+  Eval,         // eval/exec/reload/debug.printExpr
   Signal,       // signal.enableSignals/waitSignal
   ExitHandler,  // registerExitHandler
   Terminal,     // setRawMode/feedInput/readRaw
