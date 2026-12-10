@@ -78,7 +78,7 @@ while i < 4 {
 
 i = 0
 while i < 4 {
-    want = "line-" + str(i) + "\n"
+    want = "line-" + str(i)
     seen = 0
     j = 0
     while j < got.len {

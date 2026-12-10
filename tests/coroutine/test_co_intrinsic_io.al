@@ -40,9 +40,9 @@ assert(c1.result == "X")
 
 feedInput("hello line\n")
 c3 = co ReaderLine()
-assert(c3.result == "hello line\n")
+assert(c3.result == "hello line", "readLine strips the terminator, got " + str(c3.result))
 
-feedInput("\"hello input\"")
+feedInput("hello input")
 c5 = co ReaderInput()
 assert(c5.result == "hello input")
 
@@ -54,8 +54,8 @@ assert(c7.result == "hello op")
 feedInput("raw")
 assert(readRaw(3) == "raw")
 feedInput("a line\n")
-assert(readLine() == "a line\n")
-feedInput("\"input1\"")
+assert(readLine() == "a line", "readLine strips the terminator")
+feedInput("input1")
 assert(input() == "input1")
 feedInput("\"op1\"")
 >:opVal
