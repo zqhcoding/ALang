@@ -1,0 +1,22 @@
+# Issue 473: [标准库/低] stdlib 命名归一与自家 camelCase 强制的冲突族
+
+- **分类**: 标准库（命名合规）。A 类真离群 + 语言内不一致。
+- **风险**: 低。违反 §24.5 自家强制条款。
+- **日期**: 2026-12-10
+- **状态**: open
+
+## 现状
+
+1. `math.isinf/isnan/isfinite`、`os.isatty` snake_case（同模块 `isDir`/`consoleOwned` 是 camelCase）。
+2. `time` 模块策略混用：`gmTime/localTime` camelCase 化，`strftime` 保留全小写 C 名。
+3. 正典倒挂：§24.7 裁定 push 为正典，但全仓 append 446 处 vs push 70 处。
+4. `ops.*` 全 snake_case 违反 §24.5；`graph`/`ops` ML 关键字进核心语法。
+5. `fstr(...)` 第三种字符串构造途径；`sys.coroId/tid` 已注册但 SPEC 函数表未记载。
+
+## 修复方向
+
+逐模块归一到 camelCase（含别名过渡期）；append/push 正典裁定按实测反转或全仓引导迁移；ops.* 移入库或改名。
+
+## 验收建议
+
+`tests/` 全量调用点迁移 + §24.5 合规扫描脚本。SPEC §15/§16/§24 同步。
