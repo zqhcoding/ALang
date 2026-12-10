@@ -26,6 +26,7 @@
 #include "jit/jit_stats.h"
 
 #include <cstring>
+#include <utility>
 #include <vector>
 
 namespace lang {
@@ -537,6 +538,17 @@ void VM::TrThrow(Exception &&ex) {
   if (e.fastArmed_ && e.cppRegionDepth_ == 0 && FastTransportEnabled()) {
     // Stage the exception in the executor record (survives the longjmp; its
     // value slot is a traced GC root) and jump to the dispatch landing pad.
+    // Release the record's previous strings first: a direct move-assign
+    // performs a buffer swap on libstdc++, handing the record's old message
+    // buffer to ex, and the longjmp below then skips ex's destructor - one
+    // leaked buffer per throw under repeated throw/catch. The swap partner's
+    // destructor releases the retained buffer before the jump. The landing
+    // pad's own clear keeps the record's current buffer allocated by design;
+    // this swap is what retires it per throw.
+    {
+      Exception previous;
+      std::swap(e.transportedException_, previous);
+    }
     e.transportedException_ = std::move(ex);
     longjmp(e.fastJmp_, kFastThrowTag);
   }
