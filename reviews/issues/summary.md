@@ -1158,6 +1158,10 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
 | 439 | 低 | open：isinstance 第二参接受字符串类型名（`isinstance(1, "int")` 返回 true），偏离内置表 (any, TypeDesc) 签名；宽松形态掩盖类型名笔误，与 getattr 族严格性不一致；P6 覆盖矩阵盘点发现，契约方向=非 TypeDesc 一律 TypeError 或单独文档化按名形态二选一 |
 
 | 440 | 中 | **resolved（2026-12-07 ABI 验证轮 ASan 构建发现：PopFrame 失败导入分支先 GcUnref 后读 className，帧持末引用时 rc 归零即释放，读落已释放 slab；修复=快照 className 后再入集，ASan 守卫完整通过 + module,codec 聚焦回归全绿；pre-existing 于 ad564010e，release 视角潜伏）** | VM 失败导入路径释放后读（use-after-poison），ASan 必现中止、release 潜伏 |
+| 442 | 中 | open：方法形 __finalize 复活对象的二次死分发缺失——首死分发正常、复活可用、exactly-once 成立，清空复活容器后二次死分发从不发生（WaitFinalize 50 轮计数停在 1）；teardown SWEEPLIVE-SCAN 显示 rc=0 的普通 List 经 elem[0] 持有该对象（EXTERNAL: no GC-object holder），对象 rc=1 存活到 teardown，销毁级联缺失；与 #418 的「rc=0 容器不级联」同型；根因方向=RunMethodFinalizer→CallFunctionAndReturn 合成 CodeModule base frame 的 return 协议上结果容器/自引用槽释放缺失，或 EnqueueFinalizeEntry 的 retained unit drain 后未落回；修复后 test_gc_finalize_method_revive.al 恢复「二次死分发再次发生且不 re-store」完整断言 |
+
+| 443 | 高 | **resolved（2026-12-08 会话内修复：真实缺陷点=resolveDeadlineCases 发送分支 erase 后读 it->consumed 的迭代器失效解引用（ASan container-overflow 3/3 确定性、list 即真 UAF），deadline 计时器唤醒+条目未消费路径必经；修复=erase 前快照 closedByClose/consumed 两布尔，全文件其余 erase 站点复核无同类模式；验证=测试直跑 5/5 绿 + coroutine 聚焦双轮 185/185，coroutine 类回归门恢复；票据原嫌疑（跨线程条目票据）经全站点复核证伪，加固项保留）** | channelSelect waiter 陈旧解引用 | 2026-12-08 | tests/coroutine/test_channel_select_fifo_deadline.al；单据 issue_443 |
+
 | 444 | 高 | open：Linux 宿主异常路径内存泄漏——mem_suite `exception_churn`/`exception_rethrow` 在 Linux GCC 主机 FAIL_LEAK（300k 次 throw/catch 约 28MB 不释放，样本斜率不收敛），同负载 macOS arm64 峰值 RSS 三次全平稳（波动 <0.1%），判定 Linux 独有持留；量级与 300k × ExceptionInfo 尺寸吻合，倾向真实对象持留而非分配器噪声；引入范围未知（拉入的 2326 提交跨度内 Linux 未跑过该套件版本）；守卫 `tests/gc/test_gc_exception_churn_leak.al` 以 gc.stats() 断言轮次间 exceptionInfo/live 桶零增长并打印快照（macOS 三连绿，泄漏宿主预期转红随修复转绿）；定位顺序按 memory-debugging 手册 rcAudit → canary/REFREC，注意 Linux 专属分支（std::exception_ptr、信号栈捕获、LTO 差异） |
 
 | 445 | 高 | open：M:N stress 下 RunCoroSlice 写入 GC-poisoned 槽内存——test_co_anonymous_forms 在 stress 环境 1/3～1/5 偶发 ASan use-after-poison（WRITE 8 到收集器 quarantine 毒化槽，故障落测试 PASS 后的 teardown/续跑段，MnWorkerLoop→RunCoroSlice）；A/B 两构建故障率同带判定 pre-existing；release 视角为静默内存破坏；与 #418 的 teardown 清理遗漏同环境族，票据含根因方向与复现命令 |
@@ -1168,15 +1172,14 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
 
 | 448 | 高 | open：socket close 与停放唤醒竞态偶发 SIGABRT——macOS 直跑 `test_co_socket_close_wake_race` 约 1/4 崩溃（direct abort/assert 无 AL 层输出，事件环末段连续 tag=2 夹 tag=3），Linux 套件 Single-Worker/Forced-Parallel 两轮标记失败（主轮未触发，跨轮不一致竞态特征）；与 #443 同属唤醒/注销竞态家族，为本轮加固未覆盖的兄弟路径；定位按 TSan 手册在 Linux 主机跑线程 sanitizers，检查 close 对停放 waiter 的唤醒/注销闭环；验收=macOS 连续 20 次直跑无崩溃且 Linux 各轮干净 |
 
-| 447 | 高 | open：manual 监听器连接churn 后间歇性 accept/数据投递饥饿——形状 A=accept 交付后 tcpRecv 8s 无数据（守卫上下文 3/3）、形状 B=先入队连接后 park 的 tcpAccept 永不交付（隔离 1/3）；隔离无 churn 三连通过，判定上下文相关间歇缺陷；默认 echo 模式不受影响；根因方向=adapter one-delivery-per-park 门与 drain-first 队列的读事件注册/门状态泄漏；守卫侧已按可确定形状收窄 |
-
 | 449 | 高 | **resolved（2026-12-08 会话内修复：在途初始化追踪+等待者停车——InstImportModule 在 registry 命中、缓存未写且 pending>0 时登记 waiter 停车（必须含 pending 检查：静态导入引导期预注册，首个导入 pending=0 无条件停车即死锁），模块体帧退役三点+失败分支统一 RetireModuleInit 唤醒，等待者重执行导入落缓存或报错；停车前自行回卷 pc（retryPc 仅诊断，普通指令 yield 无人代回卷）；主上下文命中在途窗口抛 RuntimeError 同阻塞 send 契约；验证=identity 探针 5× 单实例 + 六形状语义不变 + 守卫 test_module_concurrent_import.al 5× 绿 + 六类目聚焦双轮 379/380（唯一失败为 stdin-cancel 预存在 flake 另案））** | 函数内 import 在两个协程执行同一导入点时重复初始化模块 | 2026-12-08 | tests/module/test_module_concurrent_import.al；单据 issue_449 |
-| 442 | 中 | open：方法形 __finalize 复活对象的二次死分发缺失——首死分发正常、复活可用、exactly-once 成立，清空复活容器后二次死分发从不发生（WaitFinalize 50 轮计数停在 1）；teardown SWEEPLIVE-SCAN 显示 rc=0 的普通 List 经 elem[0] 持有该对象（EXTERNAL: no GC-object holder），对象 rc=1 存活到 teardown，销毁级联缺失；与 #418 的「rc=0 容器不级联」同型；根因方向=RunMethodFinalizer→CallFunctionAndReturn 合成 CodeModule base frame 的 return 协议上结果容器/自引用槽释放缺失，或 EnqueueFinalizeEntry 的 retained unit drain 后未落回；修复后 test_gc_finalize_method_revive.al 恢复「二次死分发再次发生且不 re-store」完整断言 |
-
-| 443 | 高 | **resolved（2026-12-08 会话内修复：真实缺陷点=resolveDeadlineCases 发送分支 erase 后读 it->consumed 的迭代器失效解引用（ASan container-overflow 3/3 确定性、list 即真 UAF），deadline 计时器唤醒+条目未消费路径必经；修复=erase 前快照 closedByClose/consumed 两布尔，全文件其余 erase 站点复核无同类模式；验证=测试直跑 5/5 绿 + coroutine 聚焦双轮 185/185，coroutine 类回归门恢复；票据原嫌疑（跨线程条目票据）经全站点复核证伪，加固项保留）** | channelSelect waiter 陈旧解引用 | 2026-12-08 | tests/coroutine/test_channel_select_fifo_deadline.al；单据 issue_443 |
 
 | 450 | 中 | **resolved（2026-12-09 会话内修复：适配层总预算定时器——http.get 停放期间事件环按 timeout 挂一次性定时器，先到以 TimeoutError(.timeoutSec) 恢复；worker 迟到投递见 resolved 丢弃并回收上下文（定时器路径 deferredFree，双投递 UAF 已闭）；验证=macOS overall=2s → TimeoutError@2.006s + Windows 定时器 2.007s 切断 + http 60×2 全绿 + Windows http+socket 95-96/96；保留面=e1 的连接阶段预算内核级抢占（Windows 栈 unreachable OSError 3.5s < overall）留 libhv 路径改造，守卫按平台分支记录）** | Windows 下 http 连接阶段截止期不生效 | 2026-12-09 | tests/http/test_http_connect_timeout_class.al；单据 issue_450 |
 
 | 451 | 中 | open：Windows 宿主 socket/协程并行轮间歇失败家族——test_recv_on_peer_reset（主轮+Forced-Parallel 轮间歇，单 worker 轮与直跑 4× 全绿，80 连接对端 RST 的收尾窗口在并行 worker 下偶发不收敛）、test_socket_client_main_context（单轮偶发）、test_co_module_race_family（并行轮间歇）；判位=并行调度下的 socket 唤醒/注销时序（与 #448 的 close 唤醒竞态同家族，Windows epoll→WSA 事件环分支）；定位顺序=TSan 手册在 Windows 侧抓线程时序，先核对 Forced-Parallel 轮的 watcher 注册/注销与 #448 修复形状是否覆盖 WSA 分支；验收=连续 20 次 socket 类目三轮全绿 |
 
 | 452 | 高 | tofix：模块路径导入不参与字节码缓存依赖级联——开发方修复落树（2026-12-09，`tofix_issue_452.md`）：指纹重设计为传递依赖闭包（规范标识+记录路径+内容哈希，编译期闭包记录组装，校验期单一路径哈希比对），同 run 生效；Test 13 转绿，套件 68/68（新增 T15-T23 守卫：传递级联/删槽/重排/字面量默认值/入口不动/标识钉住/原生依赖/多根逃逸标识，全部镜像 .ps1）；聚焦回归 cache+module+class 三轮 157/157 + SPEC 438/438 + UT 全绿；待审计方验收 |
+
+| 453 | 高 | open：manual 监听器连接churn 后间歇性 accept/数据投递饥饿——形状 A=accept 交付后 tcpRecv 8s 无数据（守卫上下文 3/3）、形状 B=先入队连接后 park 的 tcpAccept 永不交付（隔离 1/3）；隔离无 churn 三连通过，判定上下文相关间歇缺陷；默认 echo 模式不受影响；根因方向=adapter one-delivery-per-park 门与 drain-first 队列的读事件注册/门状态泄漏；守卫侧已按可确定形状收窄 |
+
+- **编号迁移（2026-12-10，撞号修正）**：12-08 socket 守卫批立单与同日 pty 写停放单撞号（两会话独立取号）——`issue_453_manual_listener_event_starvation`（原 `issue_447_manual_listener_event_starvation`，tofix 在办）迁移为 **#453**；#447 归 pty 写停放单（resolved，待审计方验收）不变。取号纪律重申：立单前取两族文件名数字最大值加一，禁用字典序截取；pre-commit 钩子已加重号拦截。

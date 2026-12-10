@@ -374,7 +374,10 @@ VM/compiler/runtime problems found during internal work or reported by downstrea
    the next number is the numeric maximum over both families plus one. Never derive it
    from a lexicographic listing tail (`ls | sort | tail` ranks `issue_99` after
    `issue_100` and hands out an already-taken number); extract the numbers and take the
-   numeric maximum. The naming and status-flow protocol is specified in
+   numeric maximum. The pre-commit hook hard-blocks a commit that leaves two
+   non-resolved tickets sharing a number; the `tofix_issue_<n>_resolved` archive keeps
+   its pre-rule legacy numbering and is exempt. The naming and status-flow protocol is
+   specified in
    `reviews/README.md` §3.2 (file-name forms per lifecycle stage, status never in the
    file name, per-ticket purpose matrix and violation checklist in §3.2.5).
 2. Ticket body follows the existing template: title (`#N — [module/risk] summary`), category,

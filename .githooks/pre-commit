@@ -38,6 +38,26 @@ if [ -n "$staged" ]; then
     fi
 fi
 
+# Issue-filing number guard (AGENTS.md "Issue Intake"): active tickets must
+# never share a number (two sessions taking numbers concurrently produced a
+# real collision). The tofix_issue_<n>_resolved.md archive keeps the legacy
+# numbering that predates the shared-space rule and is grandfathered - only
+# non-resolved tickets participate. Only .md files count as tickets; sibling
+# attachments (repro drivers, raw logs) legitimately reuse the prefix. The
+# check reads the index, so a rename migration and fresh filings both behave
+# correctly.
+if printf '%s\n' "$staged" | grep -q '^reviews/issues/'; then
+    issue_collisions="$(git ls-files -- 'reviews/issues/*.md' \
+        | grep -E '/(tofix_)?issue_[0-9]+_.*\.md$' \
+        | grep -v '_resolved\.md$' \
+        | awk -F/ '{b=$NF; n=b; sub(/^(tofix_)?issue_/,"",n); sub(/_.*$/,"",n); print n "\t" $0}' \
+        | sort -k1,1n \
+        | awk -F'\t' '{c[$1]++; files[$1]=files[$1] "\n   " $2} END {for (k in c) if (c[k]>1) printf "#%s:%s\n", k, files[k]}')"
+    if [ -n "$issue_collisions" ]; then
+        record "duplicate issue numbers in reviews/issues (active tickets share one number space; next number = numeric max + 1, never a lexicographic listing tail; the _resolved archive is grandfathered):$issue_collisions"
+    fi
+fi
+
 # Privacy & machine-identity hygiene gate (AGENTS.md "Privacy & Machine-Identity
 # Hygiene"): scan the ADDED lines of the staged diff for machine-identifying
 # content. Two layers, fully generalized - no alias list is stored on disk,
