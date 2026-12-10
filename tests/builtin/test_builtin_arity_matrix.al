@@ -38,6 +38,7 @@ ExpectTypeError(function() { return vars() }, "vars() zero args")
 
 # exactly-2 arity
 ExpectTypeError(function() { return isinstance(1) }, "isinstance() one arg")
+ExpectTypeError(function() { return isinstance(1, "int") }, "isinstance() string type")
 ExpectTypeError(function() { return hasattr(1) }, "hasattr() one arg")
 
 # 2-or-3 arity

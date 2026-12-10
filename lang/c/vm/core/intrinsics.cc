@@ -3592,7 +3592,9 @@ Slot VM::IntrAttr(size_t argsSize, size_t posCount, size_t kwPairCount, const Sl
       bool match = false;
       std::string typeName;
       if (typeSlot.Type() == SlotString) {
-        typeName = typeSlot.GetString()->c_str();
+        TypeError ex("isinstance() second argument must be a type descriptor", GetCurrentFileName(), GetCurrentLineno(),
+                     GetCurrentColStart(), GetCurrentColLen());
+        throw ex;
       } else if (typeSlot.Type() == SlotTypeType) {
         typeName = std::string(typeSlot.GetString()->c_str());
       } else if (typeSlot.Type() == SlotClass) {
