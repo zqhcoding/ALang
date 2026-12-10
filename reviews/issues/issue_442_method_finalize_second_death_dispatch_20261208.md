@@ -3,7 +3,7 @@
 - **分类**: GC（方法形 finalizer 队列 + 嵌套调用返回协议交互）
 - **风险**: 中（复活对象的第二次销毁永远不完成——对象与调度容器泄漏到 teardown；首轮分发与 exactly-once 契约不受影响）
 - **日期**: 2026-12-08
-- **状态**: open（2026-12-08，P6 覆盖矩阵 GC 守卫（tests/gc/test_gc_finalize_method_revive.al）编写过程中发现）
+- **状态**: resolved（2026-12-10 验证）。
 
 ## 现象
 
@@ -36,3 +36,8 @@ rc 模式与 `--jit=disable` 均复现。
 ## 修复方向
 
 追 `InstReturnVal` module-return 分支与 `FinalizerBaseGuard` 的 frameStack_ clear 路径上结果容器/自引用槽的释放缺失；修复后守卫恢复"二次死分发再次发生且不 re-store"的完整断言。
+
+## 验证结果
+
+`tests/gc/test_gc_finalize_method_revive.al` 在 rc、cycle 和 full 三种收集模式下均通过。
+第二次清空复活容器后对象不再重新存储，后续新实例仍可完成一次复活。

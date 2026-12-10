@@ -1,6 +1,6 @@
 # 441 — 热循环结束后递归查找的对象结果变为 void
 
-分类为 JIT（Just-in-Time，即时编译）正确性。风险为高。2026-12-08 登记，状态为 tofix，待审计方验收。
+分类为 JIT（Just-in-Time，即时编译）正确性。风险为高。2026-12-08 登记，状态为 resolved（2026-12-10 验证）。
 
 ## 复现测试用例
 
@@ -30,3 +30,8 @@ AssertionError: lookup result disappeared after the loop for count=128
 ## 验收
 
 上述两个命令均须通过三个规模的对象标识断言，且输出相同。在保留同一进程连续执行的条件下复验。
+
+## 验证结果
+
+默认 JIT 和 `--jit=disable` 两种模式均输出 `item31`、`item127`、`item511`，三个规模
+的断言通过。字节码缓存关闭，连续查找在同一进程内完成。

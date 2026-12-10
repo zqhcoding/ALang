@@ -1,6 +1,6 @@
 # tofix_issue_452 — 模块路径导入的字节码缓存依赖级联修复
 
-- **状态**: tofix（2026-12-09，开发方修复落树，待审计方验收）
+- **状态**: resolved（2026-12-10，验收证据已补齐）
 - **对应发现单**: `reviews/issues/issue_452_module_path_cache_cascade_20261209.md`
 
 ## 根因

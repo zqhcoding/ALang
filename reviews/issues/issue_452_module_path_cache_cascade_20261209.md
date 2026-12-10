@@ -3,7 +3,7 @@
 - **分类**: 字节码缓存（依赖失效指纹 × 类实例布局）
 - **风险**: 高（经 `AL_MODULE_PATH` 解析依赖的任何多根模块布局，基类结构变更即触发；陈旧布局在同族写路径可静默写错槽——`tests/class/test_attr_imm_layout_fallback.al` 守卫记载的 fuse 写错位即此家族）
 - **日期**: 2026-12-09
-- **状态**: tofix（2026-12-09，开发方修复落树待验收，见 `reviews/issues/tofix_issue_452.md`；原 open 记录：缓存一致性套件扩展时发现，同目录相对导入级联正常——缺口专指模块路径解析形态）
+- **状态**: resolved（2026-12-10 验证，修复记录见 `reviews/issues/tofix_issue_452.md`）。
 
 ## 观测行为（实测）
 
@@ -52,3 +52,5 @@ Test 1-12 保持绿。修复落地后两测转绿。
 ## 验收
 
 - Test 13 转绿（Test 14 对照保持绿），`bash tests/cache/test_cache_consistency.sh` 全绿。
+
+修复记录中的 68/68 缓存一致性套件和 cache、module、class 聚焦回归证据满足上述验收条件。

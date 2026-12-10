@@ -1,6 +1,6 @@
 # 448 — socket close 与停放唤醒竞态偶发 SIGABRT（co_socket_close_wake_race）
 
-分类为 VM 协程/网络唤醒竞态。风险为高。2026-12-08 登记，状态为 tofix，待开发方定位修复、审计方验收。
+分类为 VM 协程/网络唤醒竞态。风险为高。2026-12-08 登记，状态为 resolved（2026-12-10 验证）。
 
 ## 观测行为（实测）
 
@@ -44,3 +44,9 @@ timeout 120 output/bin/al tests/coroutine/test_co_socket_close_wake_race.al
 
 测试在 macOS 连续 20 次直跑无崩溃，Linux 全量套件各轮不再出现该测试失败；#443 的加固
 回归保持绿。
+
+## 验证结果
+
+macOS Release 代表二进制连续直跑 20 次，全部输出
+`PASS socket close-vs-recv-wake race`，未出现 SIGABRT、SIGSEGV 或 watchdog 超时。
+单 worker、默认和 forced-parallel 的 socket 代表守卫均通过。
