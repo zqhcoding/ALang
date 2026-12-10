@@ -18,15 +18,16 @@ function LiveClient(port, payload) {
 # Exercise listeners that receive short connections before their pending
 # queues are discarded. The following listener must still deliver data after
 # those listeners have been closed.
+churnClients = []
 for round : range(3) {
     port = 19960 + round
     churn = socket.tcpListen("127.0.0.1", port, manual=true)
-    clients = []
+    churnClients = []
     for i : range(4) {
-        clients.append(co ChurnClient(port, "churn" + str(i)))
+        churnClients.append(co ChurnClient(port, "churn" + str(i)))
     }
     time.sleep(0.05)
-    for client : clients {
+    for client : churnClients {
         client.wait(2000)
     }
     socket.udpClose(churn)
@@ -34,9 +35,9 @@ for round : range(3) {
 
 livePort = 19970
 listener = socket.tcpListen("127.0.0.1", livePort, manual=true)
-clients = []
+liveClients = []
 for i : range(4) {
-    clients.append(co LiveClient(livePort, "live" + str(i)))
+    liveClients.append(co LiveClient(livePort, "live" + str(i)))
 }
 
 for i : range(4) {
@@ -46,7 +47,7 @@ for i : range(4) {
     socket.tcpSend(conn, got)
     socket.tcpClose(conn)
 }
-for client : clients {
+for client : liveClients {
     client.wait(2000)
 }
 socket.udpClose(listener)
