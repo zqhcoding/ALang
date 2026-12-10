@@ -40,3 +40,11 @@ output\bin\al.exe tests\socket\test_recv_on_peer_reset.al
 ## 验收
 
 socket 类目连续 20 次（三轮制）全绿；定位期间以轮次统计与 COROTRACE（AL_CO_TRACE）佐证，不放宽阈值。
+
+## 当前代码审计与复测（2026-12-10）
+
+Windows 事件环的 `WSAPoll` 每轮从 `watchers` 快照构造轮询数组。跨 worker 的 `WatchFd` 和 `UnwatchFd` 原先只修改表，不唤醒正在阻塞的 `WSAPoll`，因此新停放或注销的 socket 可能要等待无关的 poll 超时。提交 `4b6e37245` 在 Windows watcher 变更后唤醒事件环，使下一轮重新构造快照。
+
+该修复已在 Windows 11 构建完成，并对三个代表用例连续执行 20 轮。当前仍有 7 次 `0xC0000374` heap corruption，失败集中在 `test_recv_on_peer_reset`，另有一次 `test_socket_client_main_context` 失败。说明跨 worker poll 唤醒缺口已覆盖，但 peer reset 路径仍存在独立的内存所有权或重复释放问题。
+
+下一步审计 `OnTcpReadEvent` 的 `resultStr` 转移、`CoroUnblock` 后的 context 生命周期和 Windows peer-reset 错误路径，使用 Windows PageHeap 或 Application Verifier 取得第一释放栈后再收口本单。
