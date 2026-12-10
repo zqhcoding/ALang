@@ -310,6 +310,12 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
           }
         }
         if (thisLoadInst != Inst_End) {
+          // Accessor-body same-name bypass FIRST (before the branch's own
+          // receiver load): the property's own setter writes its backing
+          // slot directly; value is already on the stack.
+          if (CompileAccessorSelfAccess(foundCodeIndex, targetName, true, lineno, target->columnStart, targetColLen)) {
+            return true;
+          }
           // Value is already on stack from CallExprHandler above.
           // Stack: [..., value]
           // Load 'this' object
@@ -321,8 +327,9 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
           AddInstruction(loadThis);
           // Store attribute: this.attr = value
           ssize_t attrIndex = AddSymbol(targetName);
-          // Record flat attr index (foundCodeIndex is the class code index)
-          {
+          // Record flat attr index (foundCodeIndex is the class code index).
+          // Accessor names stay off the flat map outside their own body.
+          if (FlatAttrRegistrationAllowed(foundCodeIndex, targetName)) {
             auto _flatIter = codes_[foundCodeIndex].attrNameToFlatIndex.find(targetName);
             if (_flatIter != codes_[foundCodeIndex].attrNameToFlatIndex.end()) {
               codes_[CurrentCodeIndex()].symIdxToFlatAttrIndex.Insert(static_cast<uint32_t>(attrIndex),
@@ -558,15 +565,20 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
         if (entity->type == ExprType_Name && *entity->expr.Name.identifier == "this") {
           size_t _classIdx = CurrentCode().parentClassCodeIndex;
           if (_classIdx > 0 && _classIdx < codes_.size() && codes_[_classIdx].type == CodeClass) {
-            auto _flatIter = codes_[_classIdx].attrNameToFlatIndex.find(attrName);
-            if (_flatIter != codes_[_classIdx].attrNameToFlatIndex.end()) {
-              codes_[CurrentCodeIndex()].symIdxToFlatAttrIndex.Insert(static_cast<uint32_t>(attrIndex),
-                                                                      _flatIter->second);
-            } else {
-              ssize_t _flatPoolIdx = FindStringPoolIndex(symbolPool(_classIdx), attrName);
-              if (_flatPoolIdx != -1) {
+            if (CompileAccessorSelfAccess(_classIdx, attrName, true, lineno, target->columnStart, targetColLen)) {
+              return true;
+            }
+            if (FlatAttrRegistrationAllowed(_classIdx, attrName)) {
+              auto _flatIter = codes_[_classIdx].attrNameToFlatIndex.find(attrName);
+              if (_flatIter != codes_[_classIdx].attrNameToFlatIndex.end()) {
                 codes_[CurrentCodeIndex()].symIdxToFlatAttrIndex.Insert(static_cast<uint32_t>(attrIndex),
-                                                                        static_cast<size_t>(_flatPoolIdx));
+                                                                        _flatIter->second);
+              } else {
+                ssize_t _flatPoolIdx = FindStringPoolIndex(symbolPool(_classIdx), attrName);
+                if (_flatPoolIdx != -1) {
+                  codes_[CurrentCodeIndex()].symIdxToFlatAttrIndex.Insert(static_cast<uint32_t>(attrIndex),
+                                                                          static_cast<size_t>(_flatPoolIdx));
+                }
               }
             }
           }
@@ -598,7 +610,8 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
         if (entity->type == ExprType_Name && *entity->expr.Name.identifier == "this") {
           {
             size_t _classIdx = CurrentCode().parentClassCodeIndex;
-            if (_classIdx > 0 && _classIdx < codes_.size() && codes_[_classIdx].type == CodeClass) {
+            if (_classIdx > 0 && _classIdx < codes_.size() && codes_[_classIdx].type == CodeClass &&
+                FlatAttrRegistrationAllowed(_classIdx, attrName)) {
               auto _flatIter = codes_[_classIdx].attrNameToFlatIndex.find(attrName);
               if (_flatIter != codes_[_classIdx].attrNameToFlatIndex.end()) {
                 codes_[CurrentCodeIndex()].symIdxToFlatAttrIndex.Insert(static_cast<uint32_t>(attrIndex),
@@ -988,6 +1001,13 @@ bool Compiler::CompileAugAssign(StmtConstPtr stmt) {
         // scope chain -> LoadLocal(this) + LoadAttr(name). Write back via StoreAttr.
         ssize_t thisIndex = FindSymbolIndex("this");
         if (thisIndex != -1) {
+          size_t _accClassIdx = CurrentCode().parentClassCodeIndex;
+          // Accessor-body same-name bypass: write the computed result
+          // straight into the backing slot (binary result already on stack).
+          if (_accClassIdx > 0 && _accClassIdx < codes_.size() && codes_[_accClassIdx].type == CodeClass &&
+              CompileAccessorSelfAccess(_accClassIdx, name, true, lineno, target->columnStart, targetColLen)) {
+            return true;
+          }
           InstCall loadThis = {.inst = Inst_LoadLocal,
                                .offset = thisIndex,
                                .lineno = lineno,
@@ -995,14 +1015,12 @@ bool Compiler::CompileAugAssign(StmtConstPtr stmt) {
                                .colLen = targetColLen};
           AddInstruction(loadThis);
           ssize_t attrIndex = AddSymbol(name);
-          {
-            size_t _classIdx = CurrentCode().parentClassCodeIndex;
-            if (_classIdx > 0 && _classIdx < codes_.size() && codes_[_classIdx].type == CodeClass) {
-              auto _flatIter = codes_[_classIdx].attrNameToFlatIndex.find(name);
-              if (_flatIter != codes_[_classIdx].attrNameToFlatIndex.end()) {
-                codes_[CurrentCodeIndex()].symIdxToFlatAttrIndex.Insert(static_cast<uint32_t>(attrIndex),
-                                                                        _flatIter->second);
-              }
+          if (_accClassIdx > 0 && _accClassIdx < codes_.size() && codes_[_accClassIdx].type == CodeClass &&
+              FlatAttrRegistrationAllowed(_accClassIdx, name)) {
+            auto _flatIter = codes_[_accClassIdx].attrNameToFlatIndex.find(name);
+            if (_flatIter != codes_[_accClassIdx].attrNameToFlatIndex.end()) {
+              codes_[CurrentCodeIndex()].symIdxToFlatAttrIndex.Insert(static_cast<uint32_t>(attrIndex),
+                                                                      _flatIter->second);
             }
           }
           InstCall storeAttr = {.inst = Inst_StoreAttr,
@@ -1100,9 +1118,12 @@ bool Compiler::CompileAugAssign(StmtConstPtr stmt) {
       const auto &attrName = *attr->expr.Name.identifier;
       ssize_t attrIndex = AddSymbol(attrName);
       if (obj->type == ExprType_Name && *obj->expr.Name.identifier == "this") {
-        {
-          size_t _classIdx = CurrentCode().parentClassCodeIndex;
-          if (_classIdx > 0 && _classIdx < codes_.size() && codes_[_classIdx].type == CodeClass) {
+        size_t _classIdx = CurrentCode().parentClassCodeIndex;
+        if (_classIdx > 0 && _classIdx < codes_.size() && codes_[_classIdx].type == CodeClass) {
+          if (CompileAccessorSelfAccess(_classIdx, attrName, true, lineno, target->columnStart, targetColLen)) {
+            return true;
+          }
+          if (FlatAttrRegistrationAllowed(_classIdx, attrName)) {
             auto _flatIter = codes_[_classIdx].attrNameToFlatIndex.find(attrName);
             if (_flatIter != codes_[_classIdx].attrNameToFlatIndex.end()) {
               codes_[CurrentCodeIndex()].symIdxToFlatAttrIndex.Insert(static_cast<uint32_t>(attrIndex),

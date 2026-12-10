@@ -38,6 +38,7 @@ namespace protocol {
 constexpr int kSymbolKindModule = 2;
 constexpr int kSymbolKindClass = 5;
 constexpr int kSymbolKindMethod = 6;
+constexpr int kSymbolKindProperty = 7;
 constexpr int kSymbolKindField = 8;
 constexpr int kSymbolKindFunction = 12;
 constexpr int kSymbolKindVariable = 13;

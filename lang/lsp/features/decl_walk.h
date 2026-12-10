@@ -183,6 +183,23 @@ inline void WalkStatements(const parser::StmtConstPtr *body, size_t len, const s
         out->push_back(std::move(d));
         break;
       }
+      case parser::StmtType_Property: {
+        DeclInfo d;
+        d.kind = DeclInfo::Var;
+        const std::string *name = NameOf(stmt->stmt.Property.name);
+        if (name != nullptr) {
+          d.name = *name;
+          d.nameSpan = ExprSpan(stmt->stmt.Property.name);
+        }
+        d.declSpan = StmtSpan(stmt);
+        d.scope = scope;
+        d.container = container;
+        const RowRange propScope = StmtRows(stmt);
+        WalkStatements(stmt->stmt.Property.getBody, stmt->stmt.Property.getLen, d.name, propScope, lines, out);
+        WalkStatements(stmt->stmt.Property.setBody, stmt->stmt.Property.setLen, d.name, propScope, lines, out);
+        out->push_back(std::move(d));
+        break;
+      }
       case parser::StmtType_Class: {
         DeclInfo d;
         d.kind = DeclInfo::Class;

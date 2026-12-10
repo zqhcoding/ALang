@@ -118,6 +118,15 @@ typedef struct StmtNode {
       StmtConstPtr *body{nullptr};
     } Class;
     struct {
+      ExprConstPtr name{nullptr};         // property name identifier
+      ExprConstPtr initializer{nullptr};  // optional backing-slot default value (nullptr = none)
+      size_t getLen{0};
+      StmtConstPtr *getBody{nullptr};  // getter body statements (empty when absent)
+      size_t setLen{0};
+      StmtConstPtr *setBody{nullptr};     // setter body statements (empty when absent)
+      ExprConstPtr setterParam{nullptr};  // setter value parameter name (nullptr when no setter)
+    } Property;
+    struct {
       size_t len{0};
       StmtConstPtr *body{nullptr};
     } Block;

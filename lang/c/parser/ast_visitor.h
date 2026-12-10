@@ -80,6 +80,14 @@ class NodeVisitor {
         VisitList(stmt->stmt.Class.len, stmt->stmt.Class.body);
         break;
       }
+      case StmtType_Property: {
+        Visit(stmt->stmt.Property.name);
+        Visit(stmt->stmt.Property.initializer);
+        VisitList(stmt->stmt.Property.getLen, stmt->stmt.Property.getBody);
+        Visit(stmt->stmt.Property.setterParam);
+        VisitList(stmt->stmt.Property.setLen, stmt->stmt.Property.setBody);
+        break;
+      }
       case StmtType_Block: {
         VisitList(stmt->stmt.Block.len, stmt->stmt.Block.body);
         break;

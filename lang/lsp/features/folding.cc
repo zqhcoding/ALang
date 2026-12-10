@@ -50,6 +50,7 @@ void CollectFoldsFromBody(const parser::StmtConstPtr *body, size_t len, std::vec
       case parser::StmtType_Function:
       case parser::StmtType_Graph:
       case parser::StmtType_Class:
+      case parser::StmtType_Property:
       case parser::StmtType_If:
       case parser::StmtType_For:
       case parser::StmtType_While:
@@ -70,6 +71,10 @@ void CollectFoldsFromBody(const parser::StmtConstPtr *body, size_t len, std::vec
             break;
           case parser::StmtType_Class:
             CollectFoldsFromBody(stmt->stmt.Class.body, stmt->stmt.Class.len, out);
+            break;
+          case parser::StmtType_Property:
+            CollectFoldsFromBody(stmt->stmt.Property.getBody, stmt->stmt.Property.getLen, out);
+            CollectFoldsFromBody(stmt->stmt.Property.setBody, stmt->stmt.Property.setLen, out);
             break;
           case parser::StmtType_Block:
             CollectFoldsFromBody(stmt->stmt.Block.body, stmt->stmt.Block.len, out);

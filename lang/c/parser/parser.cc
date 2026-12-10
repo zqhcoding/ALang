@@ -1595,6 +1595,126 @@ StmtPtr Parser::ParseFunctionTail(ExprConstPtr id, size_t kwLineno, int kwColSta
                           braceEnd);
 }
 
+StmtPtr Parser::ParseProperty() {
+  // property NAME [= init] {
+  //   get { ... }
+  //   set(v) { ... }
+  // }
+  TokenConstPtr kwTok = CurrentToken();
+  RemoveToken();  // property
+  ExprConstPtr name = ParseIdentifier();
+  if (name == nullptr) {
+    std::stringstream ss;
+    ss << "invalid property declaration, expected property name after 'property': ";
+    ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
+    FatalError(ss.str());
+  }
+  ExprConstPtr initializer = nullptr;
+  if (CurrentToken() != nullptr && CurrentToken()->type == TokenType_Operator &&
+      CurrentToken()->data.op == OpId_Assign) {
+    RemoveToken();  // =
+    initializer = ParseExpr();
+    if (initializer == nullptr) {
+      std::stringstream ss;
+      ss << "invalid property declaration, expected an initializer expression after '=': ";
+      ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
+      FatalError(ss.str());
+    }
+  } else {
+    // No initializer: the backing slot defaults to void (readable through
+    // the getter before the first set; still constructor-bindable). The
+    // synthetic `void` name matches how `x = void` parses, so the default
+    // machinery treats the slot as void-valued rather than must-provide.
+    initializer = MakeNameExpr("void", name->lineStart, name->lineEnd);
+  }
+  if (!StmtPattern::BlockPattern::MatchBodyStart(CurrentToken())) {
+    std::stringstream ss;
+    ss << "invalid property declaration, expected '{' with 'get'/'set' accessor blocks: ";
+    ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
+    FatalError(ss.str());
+  }
+  RemoveToken();  // {
+  bool sawGet = false;
+  bool sawSet = false;
+  Stmts getBody;
+  Stmts setBody;
+  ExprConstPtr setterParam = nullptr;
+  for (EVER) {
+    SkipCommentTokens();
+    if (StmtPattern::BlockPattern::MatchBodyEnd(CurrentToken())) {
+      break;
+    }
+    if (CurrentToken() == nullptr || CurrentToken()->type != TokenType_Identifier) {
+      std::stringstream ss;
+      ss << "invalid property member, expected 'get' or 'set': ";
+      ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
+      FatalError(ss.str());
+    }
+    const std::string memberName = CurrentToken()->name;
+    if (memberName == "get") {
+      if (sawGet) {
+        FatalError(CurrentToken(), "duplicate 'get' accessor in property declaration");
+      }
+      RemoveToken();  // get
+      if (CurrentToken() != nullptr && CurrentToken()->type == TokenType_Separator &&
+          CurrentToken()->data.sp == SpId_LeftParenthesis) {
+        FatalError(CurrentToken(), "get takes no parameters; write 'get { ... }'");
+      }
+      if (!StmtPattern::BlockPattern::MatchBodyStart(CurrentToken())) {
+        FatalError(CurrentToken(), "expected '{' block after 'get'");
+      }
+      RemoveToken();  // {
+      (void)ParseStmts(&getBody);
+      if (!StmtPattern::BlockPattern::MatchBodyEnd(CurrentToken())) {
+        FatalError(CurrentToken(), "expected '}' to close the get accessor body");
+      }
+      RemoveToken();  // }
+      sawGet = true;
+    } else if (memberName == "set") {
+      if (sawSet) {
+        FatalError(CurrentToken(), "duplicate 'set' accessor in property declaration");
+      }
+      RemoveToken();  // set
+      if (CurrentToken() == nullptr || CurrentToken()->type != TokenType_Separator ||
+          CurrentToken()->data.sp != SpId_LeftParenthesis) {
+        FatalError(CurrentToken(), "set requires a value parameter: write 'set(v) { ... }'");
+      }
+      RemoveToken();  // (
+      setterParam = ParseIdentifier();
+      if (setterParam == nullptr) {
+        std::stringstream ss;
+        ss << "invalid property setter, expected a parameter name: ";
+        ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
+        FatalError(ss.str());
+      }
+      if (CurrentToken() == nullptr || CurrentToken()->type != TokenType_Separator ||
+          CurrentToken()->data.sp != SpId_RightParenthesis) {
+        FatalError(CurrentToken(), "expected ')' after the setter parameter name");
+      }
+      RemoveToken();  // )
+      if (!StmtPattern::BlockPattern::MatchBodyStart(CurrentToken())) {
+        FatalError(CurrentToken(), "expected '{' block after 'set(v)'");
+      }
+      RemoveToken();  // {
+      (void)ParseStmts(&setBody);
+      if (!StmtPattern::BlockPattern::MatchBodyEnd(CurrentToken())) {
+        FatalError(CurrentToken(), "expected '}' to close the set accessor body");
+      }
+      RemoveToken();  // }
+      sawSet = true;
+    } else {
+      std::stringstream ss;
+      ss << "invalid property member '" << memberName << "', expected 'get' or 'set'";
+      FatalError(ss.str());
+    }
+  }
+  RemoveToken();  // }
+  if (!sawGet && !sawSet) {
+    FatalError(kwTok, "property requires at least one accessor: declare 'get { ... }' and/or 'set(v) { ... }'");
+  }
+  return MakePropertyStmt(name, initializer, getBody, setterParam, setBody);
+}
+
 StmtPtr Parser::ParseClassDef() {
   // class
   if (StmtPattern::ClassPattern::Match(CurrentToken())) {

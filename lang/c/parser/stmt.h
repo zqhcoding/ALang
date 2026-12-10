@@ -810,6 +810,42 @@ static inline StmtPtr MakeClassStmt(ExprConstPtr id, ExprConstPtr bases, const S
   RETURN_AND_TRACE_STMT_NODE(stmt);
 }
 
+static inline StmtPtr MakePropertyStmt(ExprConstPtr name, ExprConstPtr initializer, const Stmts &getBody,
+                                       ExprConstPtr setterParam, const Stmts &setBody) {
+  StmtPtr stmt = NewStmt();
+  stmt->type = StmtType_Property;
+  stmt->stmt.Property.name = name;
+  stmt->stmt.Property.initializer = initializer;
+  stmt->stmt.Property.getLen = getBody.size();
+  stmt->stmt.Property.getBody =
+    getBody.size() > 0 ? (StmtConstPtr *)malloc(sizeof(StmtConstPtr) * getBody.size()) : nullptr;
+  for (size_t i = 0; i < getBody.size(); ++i) {
+    stmt->stmt.Property.getBody[i] = getBody[i];
+  }
+  stmt->stmt.Property.setLen = setBody.size();
+  stmt->stmt.Property.setBody =
+    setBody.size() > 0 ? (StmtConstPtr *)malloc(sizeof(StmtConstPtr) * setBody.size()) : nullptr;
+  for (size_t i = 0; i < setBody.size(); ++i) {
+    stmt->stmt.Property.setBody[i] = setBody[i];
+  }
+  stmt->stmt.Property.setterParam = setterParam;
+  stmt->lineStart = name->lineStart;
+  stmt->columnStart = name->columnStart;
+  int lineEnd = name->lineEnd;
+  int columnEnd = name->columnEnd;
+  for (const auto &part : {&getBody, &setBody}) {
+    if (!part->empty()) {
+      if (part->back()->lineEnd > lineEnd) {
+        lineEnd = part->back()->lineEnd;
+        columnEnd = part->back()->columnEnd;
+      }
+    }
+  }
+  stmt->lineEnd = lineEnd;
+  stmt->columnEnd = columnEnd;
+  RETURN_AND_TRACE_STMT_NODE(stmt);
+}
+
 static inline StmtPtr MakeBlockStmt(const Stmts &body) {
   StmtPtr stmt = NewStmt();
   stmt->type = StmtType_Block;

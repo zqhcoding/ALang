@@ -1989,6 +1989,33 @@ class VM {
     }
     return codes_[obj->classCodeIndex].weakAttrInternIds.Find(attrId) != nullptr;
   }
+  // Property accessor dispatch lookup: bit 0 (1) = getter available,
+  // bit 1 (2) = setter available; the out params hold the instance's flat
+  // index of the hidden accessor closures. 0 = no accessor for attrId.
+  int PropertyAccessorLookup(const Object *obj, uint32_t attrId, uint32_t &getSlotFlat, uint32_t &setSlotFlat) const {
+    if (obj->classCodeIndex == 0 || obj->classCodeIndex >= codes_.size()) {
+      return 0;
+    }
+    const Code &cc = codes_[obj->classCodeIndex];
+    if (cc.getterSlotFlat.Empty() && cc.setterSlotFlat.Empty()) {
+      return 0;
+    }
+    int flags = 0;
+    if (const uint32_t *g = cc.getterSlotFlat.Find(attrId)) {
+      getSlotFlat = *g;
+      flags |= 1;
+    }
+    if (const uint32_t *s = cc.setterSlotFlat.Find(attrId)) {
+      setSlotFlat = *s;
+      flags |= 2;
+    }
+    return flags;
+  }
+  // Runs the hidden accessor method closure stored on the instance's flat
+  // slot (bound at class init). The receiver is args[0] (`this`); setters
+  // pass the value as args[1]. Same nested-execution contract as the
+  // map/filter callback path (CallSlotFunction).
+  Slot CallPropertyAccessor(Object *obj, uint32_t slotFlat, std::vector<Slot> &&args);
   // Flat-index form for the fused/imm paths (no name on the stack - the
   // receiver's class symbol at that index decides).
   bool WeakAttrFlatOn(const Object *obj, size_t flatIdx) const {

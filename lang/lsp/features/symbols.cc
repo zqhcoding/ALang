@@ -115,6 +115,19 @@ void CollectStatements(const parser::StmtConstPtr *body, size_t len, const std::
         out->push_back(std::move(rec));
         break;
       }
+      case parser::StmtType_Property: {
+        SymbolRecord rec;
+        const std::string *name = NameOf(stmt->stmt.Property.name);
+        rec.name = name != nullptr ? *name : "<property>";
+        rec.kind = protocol::kSymbolKindProperty;
+        rec.span = StmtSpan(stmt);
+        const Span ns = ExprSpan(stmt->stmt.Property.name);
+        rec.nameSpan = name != nullptr ? ns : rec.span;
+        rec.containerName = container;
+        rec.node = stmt;
+        out->push_back(std::move(rec));
+        break;
+      }
       case parser::StmtType_Assign: {
         const std::string *name = NameOf(stmt->stmt.Assign.target);
         if (name == nullptr) {

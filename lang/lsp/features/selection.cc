@@ -161,6 +161,12 @@ void CollectNodeChain(StmtConstPtr stmt, int line, int col, std::vector<SelNode>
       CollectNodeChainExpr(stmt->stmt.Class.name, line, col, chain);
       CollectNodeChainFromBody(stmt->stmt.Class.body, stmt->stmt.Class.len, line, col, chain);
       break;
+    case parser::StmtType_Property:
+      CollectNodeChainExpr(stmt->stmt.Property.name, line, col, chain);
+      CollectNodeChainExpr(stmt->stmt.Property.initializer, line, col, chain);
+      CollectNodeChainFromBody(stmt->stmt.Property.getBody, stmt->stmt.Property.getLen, line, col, chain);
+      CollectNodeChainFromBody(stmt->stmt.Property.setBody, stmt->stmt.Property.setLen, line, col, chain);
+      break;
     case parser::StmtType_Block:
       CollectNodeChainFromBody(stmt->stmt.Block.body, stmt->stmt.Block.len, line, col, chain);
       break;

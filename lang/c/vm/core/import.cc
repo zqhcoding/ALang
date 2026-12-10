@@ -438,6 +438,8 @@ size_t VM::LoadModuleCodes(const std::vector<Code> &moduleCodes, const std::stri
     dst.classMethodNames = src.classMethodNames;
     dst.classAttrNames = src.classAttrNames;
     dst.classWeakAttrNames = src.classWeakAttrNames;
+    dst.classGetterNames = src.classGetterNames;
+    dst.classSetterNames = src.classSetterNames;
     dst.attrNameToFlatIndex = src.attrNameToFlatIndex;
     dst.symIdxToFlatAttrIndex = src.symIdxToFlatAttrIndex;
     dst.classInitCacheable = src.classInitCacheable;
@@ -598,6 +600,24 @@ void VM::InternCodeSymbols(size_t fromIdx) {
     code.weakAttrInternIds.Clear();
     for (const auto &wn : code.classWeakAttrNames) {
       code.weakAttrInternIds.Insert(nameIntern_.Intern(wn), 1);
+    }
+    // Property accessor dispatch mirrors: interned property name id -> flat
+    // slot index of the hidden accessor closure (obj->flatAttrs). Rebuilt
+    // per session like weakAttrInternIds; the read/write dispatch helpers
+    // probe these maps first.
+    code.getterSlotFlat.Clear();
+    for (const auto &gn : code.classGetterNames) {
+      auto flatIt = code.attrNameToFlatIndex.find("__get_" + gn);
+      if (flatIt != code.attrNameToFlatIndex.end()) {
+        code.getterSlotFlat.Insert(nameIntern_.Intern(gn), static_cast<uint32_t>(flatIt->second));
+      }
+    }
+    code.setterSlotFlat.Clear();
+    for (const auto &sn : code.classSetterNames) {
+      auto flatIt = code.attrNameToFlatIndex.find("__set_" + sn);
+      if (flatIt != code.attrNameToFlatIndex.end()) {
+        code.setterSlotFlat.Insert(nameIntern_.Intern(sn), static_cast<uint32_t>(flatIt->second));
+      }
     }
     code.attrRemapCache.Clear();
   }

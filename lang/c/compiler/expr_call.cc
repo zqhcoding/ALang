@@ -665,7 +665,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
               AddInstruction(loadThis);
 
               ssize_t attrIndex = AddSymbol(entityName);
-              {
+              if (FlatAttrRegistrationAllowed(foundClassIdx, entityName)) {
                 auto _flatIter = codes_[foundClassIdx].attrNameToFlatIndex.find(entityName);
                 if (_flatIter != codes_[foundClassIdx].attrNameToFlatIndex.end()) {
                   codes_[CurrentCodeIndex()].symIdxToFlatAttrIndex.Insert(static_cast<uint32_t>(attrIndex),

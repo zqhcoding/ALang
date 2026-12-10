@@ -410,7 +410,14 @@ bool Compiler::CompileAttribute(ExprConstPtr expr) {
         bool emittedImm = false;
         {
           size_t _classIdx = CurrentCode().parentClassCodeIndex;
-          if (_classIdx > 0 && _classIdx < codes_.size() && codes_[_classIdx].type == CodeClass) {
+          // Accessor-body same-name bypass first: the property's own
+          // getter/setter reads its backing slot directly.
+          if (_classIdx > 0 && _classIdx < codes_.size() && codes_[_classIdx].type == CodeClass &&
+              CompileAccessorSelfAccess(_classIdx, attrName, false, lineno, expr->columnStart, attrColLen)) {
+            return true;
+          }
+          if (_classIdx > 0 && _classIdx < codes_.size() && codes_[_classIdx].type == CodeClass &&
+              FlatAttrRegistrationAllowed(_classIdx, attrName)) {
             auto _flatIter = codes_[_classIdx].attrNameToFlatIndex.find(attrName);
             if (_flatIter != codes_[_classIdx].attrNameToFlatIndex.end()) {
               // Flat index known -- emit LoadAttrImm (direct access, no hash lookup)
@@ -431,7 +438,7 @@ bool Compiler::CompileAttribute(ExprConstPtr expr) {
           // symbol is already in the class code's symbol pool at this point
           // (added at line 2026). Use its pool index as the flat index so
           // AttrImmFusionPass and JIT trace recorder can find the mapping.
-          {
+          if (FlatAttrRegistrationAllowed(CurrentCode().parentClassCodeIndex, attrName)) {
             size_t _flatClassIdx = CurrentCode().parentClassCodeIndex;
             ssize_t _flatPoolIdx = FindStringPoolIndex(symbolPool(_flatClassIdx), attrName);
             if (_flatPoolIdx != -1) {

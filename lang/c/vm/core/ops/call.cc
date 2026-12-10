@@ -791,6 +791,27 @@ void VM::SetObjectAttr(Object *obj, const char *attrName, const Slot &val) {
   if (obj == nullptr) return;
   std::string name(attrName);
   uint32_t attrId = nameIntern_.Intern(name);
+  // Property accessor dispatch (setattr builtin + native SetAttr route):
+  // the setter intercepts before any storage path; a getter-only property
+  // rejects the write instead of silently creating a dynamic attribute.
+  {
+    uint32_t getSlotFlat = 0;
+    uint32_t setSlotFlat = 0;
+    const int accFlags = PropertyAccessorLookup(obj, attrId, getSlotFlat, setSlotFlat);
+    if ((accFlags & 2) != 0) {
+      std::vector<Slot> args;
+      args.emplace_back(Slot::MakeObject(obj));
+      args.emplace_back(val);
+      CallPropertyAccessor(obj, setSlotFlat, std::move(args));
+      return;
+    }
+    if ((accFlags & 1) != 0) {
+      throw AttributeError("property '" + name +
+                             "' is read-only: it declares a getter but no setter (assignment rejected, no dynamic "
+                             "attribute is created)",
+                           GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
+  }
   // Same wrap/probe discipline as the attribute store instruction: a
   // declared-weak attr wraps the value into a holder (no strong edge, no
   // insertion probe); every other store runs the cycle insertion probe
@@ -831,6 +852,16 @@ bool VM::DelObjectAttr(Object *obj, const char *attrName) {
   if (obj == nullptr) return false;
   std::string name(attrName);
   uint32_t attrId = nameIntern_.Intern(name);
+  // Accessor names cannot be deleted: the hidden method closures on the
+  // instance and the getter/setter contract stay intact.
+  {
+    uint32_t getSlotFlat = 0;
+    uint32_t setSlotFlat = 0;
+    if (PropertyAccessorLookup(obj, attrId, getSlotFlat, setSlotFlat) != 0) {
+      throw TypeError("cannot delete property accessor '" + name + "'", GetCurrentFileName(), GetCurrentLineno(),
+                      GetCurrentColStart(), GetCurrentColLen());
+    }
+  }
   // Same exclusion as SetObjectAttr: the Find-then-write below must not
   // interleave with a concurrent Insert's Rehash on the shared object.
   ContainerGuard containerGuard(*this);

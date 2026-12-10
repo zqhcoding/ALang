@@ -296,6 +296,19 @@ struct Code {
   // classWeakAttrNames; rebuilt per session in InternCodeSymbols, like
   // symInternIds / methodTableFlat).
   vm::Uint32FlatMap<uint8_t> weakAttrInternIds;
+  // Accessor (`property`) names of this class (including inherited): the
+  // getter and setter halves are tracked separately because a property may
+  // declare only one side. Serialized with the other member name sets; the
+  // VM re-interns them into the dispatch mirrors at symbol-intern time.
+  std::unordered_set<std::string> classGetterNames;
+  std::unordered_set<std::string> classSetterNames;
+  // Accessor dispatch mirrors (runtime, rebuilt per session in
+  // InternCodeSymbols): interned property name id -> flat slot index of the
+  // hidden accessor method closure stored on the instance (obj->flatAttrs).
+  // An absent entry means the class declares no accessor for that name, so
+  // the attr read/write fast paths only pay one flat-map probe.
+  vm::Uint32FlatMap<uint32_t> getterSlotFlat;
+  vm::Uint32FlatMap<uint32_t> setterSlotFlat;
   // Inline method call cache: (classCodeIndex << 32) | methodNameIdx -> methodCodeIndex
   // Populated at runtime by InstCallMethodImm cache miss; checked on subsequent calls.
   // Not serialized -- rebuilt per session.
@@ -543,6 +556,7 @@ class Compiler {
   bool CompileGraph(StmtConstPtr stmt);
   bool CompileFunction(StmtConstPtr stmt);
   bool CompileClass(StmtConstPtr stmt);
+  bool CompileProperty(StmtConstPtr stmt);
   bool CompileBlock(StmtConstPtr stmt);
   bool CompileIf(StmtConstPtr stmt);
   bool CompileWhile(StmtConstPtr stmt);
@@ -1261,6 +1275,59 @@ class Compiler {
   // Track class attribute references (this.attr in methods): separate from freeVarNames
   // These are "outer scope" for IsOuterScopeSymbol check but NOT added to freeVarNames
   std::vector<std::set<std::string>> classAttrRefs_;
+  // While an accessor (property getter/setter) body compiles, the accessor's
+  // own property name resolves to the backing slot directly (compile-time
+  // bypass): same-name reads/writes inside the body emit the direct flat-slot
+  // form, so the runtime accessor dispatch never re-enters the accessor
+  // itself. Empty outside accessor bodies.
+  std::string currentAccessorBypassName_;
+  // True when `name` may take the direct flat-slot access form in the class
+  // `classIdx`: plain names always may; accessor (property) names only inside
+  // their own accessor body. Accessor names must never reach the flat-slot
+  // path elsewhere -- the direct form would bypass the accessor dispatch.
+  bool FlatAttrRegistrationAllowed(size_t classIdx, const std::string &name) const {
+    if (classIdx >= codes_.size() || codes_[classIdx].type != CodeClass) {
+      return true;
+    }
+    const auto &cc = codes_[classIdx];
+    if (cc.classGetterNames.count(name) == 0 && cc.classSetterNames.count(name) == 0) {
+      return true;
+    }
+    return currentAccessorBypassName_ == name;
+  }
+  // Accessor-body same-name bypass: emits the receiver load plus the direct
+  // flat-slot access against the class's backing slot (Inst_LoadAttrImm /
+  // Inst_StoreAttrImm). For stores the value must already be on the stack
+  // (stack shape [value, object], like Inst_StoreAttr). Returns false when
+  // the context is not a bypass; the caller falls back to the generic form.
+  bool CompileAccessorSelfAccess(size_t classIdx, const std::string &name, bool isStore, int lineno, int colStart,
+                                 int colLen) {
+    if (currentAccessorBypassName_ != name || classIdx >= codes_.size() || codes_[classIdx].type != CodeClass) {
+      return false;
+    }
+    ssize_t thisIndex = FindSymbolIndex("this");
+    if (thisIndex == -1) {
+      return false;
+    }
+    auto flatIt = codes_[classIdx].symbolIndex.find(name);
+    if (flatIt == codes_[classIdx].symbolIndex.end()) {
+      return false;
+    }
+    ssize_t flatIdx = flatIt->second;
+    if (flatIdx < 0) {
+      return false;
+    }
+    InstCall loadThis = {
+      .inst = Inst_LoadLocal, .offset = thisIndex, .lineno = lineno, .colStart = colStart, .colLen = colLen};
+    AddInstruction(loadThis);
+    InstCall access = {.inst = isStore ? Inst_StoreAttrImm : Inst_LoadAttrImm,
+                       .offset = flatIdx,
+                       .lineno = lineno,
+                       .colStart = colStart,
+                       .colLen = colLen};
+    AddInstruction(access);
+    return true;
+  }
   // True when 'name' resolves as a member (attribute or method) of the class
   // enclosing the current method and no real local of this scope shadows it
   // Used to keep bare member reads/calls on the implicit-this

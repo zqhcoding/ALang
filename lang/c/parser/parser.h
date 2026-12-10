@@ -113,6 +113,7 @@ class Parser {
   ExprPtr ParseFunctionLiteralExpr();
   StmtPtr ParseFunctionTail(ExprConstPtr id, size_t kwLineno, int kwColStart, int kwColEnd);
   StmtPtr ParseClassDef();
+  StmtPtr ParseProperty();
   StmtPtr ParseStdCinCout();
   StmtPtr ParseIf(bool allowElif = false);
   StmtPtr ParseFor();

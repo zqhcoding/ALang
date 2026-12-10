@@ -45,6 +45,21 @@ constexpr size_t kInvalidAttrFlatIdx = static_cast<size_t>(-1);
 namespace lang {
 namespace vm {
 
+Slot VM::CallPropertyAccessor(Object *obj, uint32_t slotFlat, std::vector<Slot> &&args) {
+  if (slotFlat >= obj->flatAttrs.size()) {
+    throw RuntimeError("property accessor closure is missing on the instance (class init did not run?)",
+                       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+  // Borrow the closure: the args vector retains the receiver for the whole
+  // nested execution, and CallSlotFunction copies the callable slot.
+  const Slot funcSlot = obj->flatAttrs[slotFlat];
+  if (funcSlot.Type() != SlotFunction) {
+    throw RuntimeError("property accessor slot does not hold a function closure", GetCurrentFileName(),
+                       GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+  return CallSlotFunction(funcSlot, args);
+}
+
 void VM::InstLoadAttr(ssize_t offset) {
   CHECK_IF_FAIL(offset >= 0 && static_cast<size_t>(offset) < LocalSyms().size());
   uint32_t attrId = SymInternId(offset);
@@ -313,6 +328,28 @@ void VM::InstLoadAttr(ssize_t offset) {
   // Inline private access check: skip function call for public members
   if (!attrName.empty() && attrName[0] == '_') {
     CheckPrivateAccess(obj, attrName);
+  }
+
+  // Property accessor dispatch (checked before every storage path: the
+  // backing slot must stay reachable only through the getter, so the flat
+  // fast path / inline cache / symbol scan below must never see an accessor
+  // name -- the compiler keeps accessor names off the flat map for all
+  // scopes except the accessor's own body).
+  {
+    uint32_t getSlotFlat = 0;
+    uint32_t setSlotFlat = 0;
+    const int accFlags = PropertyAccessorLookup(obj, attrId, getSlotFlat, setSlotFlat);
+    if ((accFlags & 1) != 0) {
+      std::vector<Slot> args;
+      args.emplace_back(objSlot);
+      Slot result = CallPropertyAccessor(obj, getSlotFlat, std::move(args));
+      CurrentStack().Back() = std::move(result);
+      return;
+    }
+    if ((accFlags & 2) != 0) {
+      throw AttributeError("property '" + attrName + "' is write-only: it declares a setter but no getter",
+                           GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
   }
 
   // Handle list.len specially (list elements stored in listData)
@@ -627,10 +664,35 @@ void VM::InstStoreAttr(ssize_t offset) {
   }
 
   Object *obj = static_cast<Object *>(objSlot.GetPtr());
+  uint32_t attrId = SymInternId(offset);
 
   // Inline private access check: skip function call for public members
   if (!attrName.empty() && attrName[0] == '_') {
     CheckPrivateAccess(obj, attrName);
+  }
+
+  // Property accessor dispatch (before every storage path, same reasoning
+  // as the load side; the receiver slot keeps the object alive for the
+  // nested execution and the value rides as args[1]).
+  {
+    uint32_t getSlotFlat = 0;
+    uint32_t setSlotFlat = 0;
+    const int accFlags = PropertyAccessorLookup(obj, attrId, getSlotFlat, setSlotFlat);
+    if ((accFlags & 2) != 0) {
+      std::vector<Slot> args;
+      args.emplace_back(objSlot);
+      args.emplace_back(valueSlot);
+      CallPropertyAccessor(obj, setSlotFlat, std::move(args));
+      // Setter result is discarded; the stack keeps [value, object] for the
+      // caller's pop discipline.
+      return;
+    }
+    if ((accFlags & 1) != 0) {
+      throw AttributeError("property '" + attrName +
+                             "' is read-only: it declares a getter but no setter (assignment rejected, no dynamic "
+                             "attribute is created)",
+                           GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
   }
 
   // If the attribute has a compile-time-known flat index, store to flatAttrs only.
@@ -639,7 +701,6 @@ void VM::InstStoreAttr(ssize_t offset) {
   // store shape below (flatAttrs / IC / dict entries / attrs) - the host is
   // this object in all of them. A `weak` store forms no strong edge, so the
   // insertion probe does not apply to it.
-  uint32_t attrId = SymInternId(offset);
   const bool isWeakAttr = WeakAttrOn(obj, attrId);
   Slot weakWrap;
   const Slot *storeVal = &valueSlot;

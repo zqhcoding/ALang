@@ -31,6 +31,7 @@
 #include "native/exception.h"
 
 #include <cerrno>
+#include <functional>
 #include <cmath>
 #include <cstdlib>
 #include <memory>
@@ -198,6 +199,14 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
   // Collect class attributes (assignment statements like x = 0)
   std::vector<std::pair<std::string, ExprConstPtr>> classAttrs;
 
+  // Property (accessor) members: processed with the attribute pass (the
+  // backing slot registers as a declared attribute); accessor bodies compile
+  // as hidden methods after the regular method bodies.
+  std::vector<StmtConstPtr> propertyMembers;
+  // Names declared in this class body itself (attrs and properties), for the
+  // same-body duplicate rejection (inherited re-declarations are overrides).
+  std::unordered_set<std::string> bodyDeclaredAttrs;
+
   // Collect nested class names for later processing
   std::vector<std::string> nestedClassNames;
 
@@ -241,6 +250,16 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
             // base's weak slot stays weak in the derived layout.
             if (codes_[baseInfo.classCodeIndex].classWeakAttrNames.count(attrName) > 0) {
               codes_[classCodeIndex].classWeakAttrNames.insert(attrName);
+            }
+            // Accessor halves ride the attribute the same way: a base
+            // property stays an accessor in the derived layout (the hidden
+            // methods arrive through the method-table merge below; a derived
+            // re-declaration overrides).
+            if (codes_[baseInfo.classCodeIndex].classGetterNames.count(attrName) > 0) {
+              codes_[classCodeIndex].classGetterNames.insert(attrName);
+            }
+            if (codes_[baseInfo.classCodeIndex].classSetterNames.count(attrName) > 0) {
+              codes_[classCodeIndex].classSetterNames.insert(attrName);
             }
             // A nullptr default here means the parent itself inherited the
             // attribute cross-module: its non-literal initializer lives as an
@@ -287,6 +306,12 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
             }
             for (const auto &an : codes_[parentCodeIdx].classAttrNames) {
               codes_[classCodeIndex].classAttrNames.insert(an);
+            }
+            for (const auto &gn : codes_[parentCodeIdx].classGetterNames) {
+              codes_[classCodeIndex].classGetterNames.insert(gn);
+            }
+            for (const auto &sn : codes_[parentCodeIdx].classSetterNames) {
+              codes_[classCodeIndex].classSetterNames.insert(sn);
             }
           }
         }
@@ -365,6 +390,12 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
       if (parentCode.classWeakAttrNames.count(sym) > 0) {
         codes_[classCodeIndex].classWeakAttrNames.insert(sym);
       }
+      if (parentCode.classGetterNames.count(sym) > 0) {
+        codes_[classCodeIndex].classGetterNames.insert(sym);
+      }
+      if (parentCode.classSetterNames.count(sym) > 0) {
+        codes_[classCodeIndex].classSetterNames.insert(sym);
+      }
       crossModuleAttrSource[sym] = {cmbIdx, si};
       RecordInheritedAttrDefault(codes_[classCodeIndex], sym, parentCode, si);
       LOG_D << "Cross-module inherited attribute: " << sym << " from " << cmb.first << "." << parentClassName;
@@ -404,6 +435,7 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
       const auto &assignStmt = child->stmt.Assign;
       if (assignStmt.target->type == ExprType_Name) {
         const auto &attrName = *assignStmt.target->expr.Name.identifier;
+        (void)bodyDeclaredAttrs.insert(attrName);
 
         // Member annotation contract - the same compile-time validation
         // locals get: the declared type must accept the initializer's
@@ -440,6 +472,40 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
           LOG_D << "Class attribute: " << attrName << " (no default, assign stmt)";
         }
       }
+    } else if (child->type == StmtType_Property) {
+      const auto &propStmt = child->stmt.Property;
+      const auto &attrName = *propStmt.name->expr.Name.identifier;
+      // A property declares its backing slot through the normal attribute
+      // machinery (flat slot, constructor binding); the accessors compile as
+      // hidden methods. The property name itself must not be declared twice
+      // inside this class body (an inherited attribute may be re-declared as
+      // an accessor -- that is an override, handled by fillInfoAttrs).
+      // A weak slot with the same name declared earlier in this body is the
+      // mutual-exclusion clash (the post-pass below catches the reverse
+      // order); the duplicate rejection covers every other re-declaration.
+      if (codes_[classCodeIndex].classWeakAttrNames.count(attrName) > 0) {
+        frontend::RaiseFrontendFatal(parser_->filename(), propStmt.name->lineStart, propStmt.name->columnStart, 1,
+                                     "the weak modifier and the property accessor for '" + attrName +
+                                       "' are mutually exclusive in class '" + className + "'");
+      }
+      if (!bodyDeclaredAttrs.insert(attrName).second) {
+        frontend::RaiseFrontendFatal(
+          parser_->filename(), propStmt.name->lineStart, propStmt.name->columnStart, 1,
+          "duplicate attribute '" + attrName + "': the name is already declared in class '" + className + "'");
+      }
+      AddSymbolTo(classCodeIndex, attrName);
+      classAttrs.emplace_back(attrName, propStmt.initializer);
+      codes_[classCodeIndex].classAttrNames.insert(attrName);
+      if (propStmt.getLen > 0) {
+        codes_[classCodeIndex].classGetterNames.insert(attrName);
+      }
+      if (propStmt.setLen > 0) {
+        codes_[classCodeIndex].classSetterNames.insert(attrName);
+      }
+      (void)propertyMembers.emplace_back(child);
+      LOG_D << "Class property: " << attrName << (propStmt.getLen > 0 ? " get" : "")
+            << (propStmt.setLen > 0 ? " set" : "")
+            << (propStmt.initializer != nullptr ? " with default value" : " (no default)");
     } else if (child->type == StmtType_Expr) {
       // Attribute without default value: just a name (e.g., "email"), or a
       // `weak name` declaration (the parser wraps the name in a Weak unary
@@ -455,6 +521,7 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
                                         (isWeak && exprStmt.value->expr.Unary.operand->type == ExprType_Name))) {
         const auto &attrName =
           isWeak ? *exprStmt.value->expr.Unary.operand->expr.Name.identifier : *exprStmt.value->expr.Name.identifier;
+        (void)bodyDeclaredAttrs.insert(attrName);
 
         // Add attribute name to symbols (use classCodeIndex directly)
         AddSymbolTo(classCodeIndex, attrName);
@@ -470,6 +537,33 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
     }
 
     // (Methods are handled in separate passes below)
+  }
+
+  // Accessor post-validation: the weak modifier and property accessors are
+  // mutually exclusive (a weak slot has no user-code interception point, and
+  // an accessor slot must not silently drop the weak contract), and the
+  // reserved accessor implementation names must not double as declared
+  // attributes.
+  {
+    const auto &ownGetters = codes_[classCodeIndex].classGetterNames;
+    const auto &ownSetters = codes_[classCodeIndex].classSetterNames;
+    for (const auto &wn : codes_[classCodeIndex].classWeakAttrNames) {
+      if (ownGetters.count(wn) > 0 || ownSetters.count(wn) > 0) {
+        frontend::RaiseFrontendFatal(parser_->filename(), 0, 0, 1,
+                                     "the weak modifier and the property accessor for '" + wn +
+                                       "' are mutually exclusive in class '" + className + "'");
+      }
+    }
+    for (const auto &an : codes_[classCodeIndex].classAttrNames) {
+      bool isReservedGet = an.rfind("__get_", 0) == 0 && ownGetters.count(an.substr(6)) > 0;
+      bool isReservedSet = an.rfind("__set_", 0) == 0 && ownSetters.count(an.substr(6)) > 0;
+      if (isReservedGet || isReservedSet) {
+        frontend::RaiseFrontendFatal(parser_->filename(), 0, 0, 1,
+                                     "attribute '" + an + "' conflicts with the accessor implementation of property '" +
+                                       (isReservedGet ? an.substr(6) : an.substr(6)) + "' in class '" + className +
+                                       "'");
+      }
+    }
   }
 
   // Register a preliminary ClassInfo before nested classes and method bodies
@@ -571,6 +665,25 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
                                        "ALang has no constructors; use attribute initializers and '" + className +
                                          "(name=value)' initializer calls");
         }
+        // The accessor implementation prefixes are reserved for the hidden
+        // methods a property declaration synthesizes; a user method with the
+        // same shape would collide with (or shadow) the generated dispatch.
+        if (mName.rfind("__get_", 0) == 0 || mName.rfind("__set_", 0) == 0) {
+          frontend::RaiseFrontendFatal(parser_->filename(), methodName->lineStart, methodName->columnStart,
+                                       methodColLen,
+                                       "method name '" + mName +
+                                         "' is reserved for property accessor implementations; declare a "
+                                         "'property' member instead");
+        }
+        // Declared method vs property accessor with the same name: the
+        // priority chain (declared method > accessor > callable attribute)
+        // must stay unambiguous, so the coexistence is a compile error.
+        if (codes_[classCodeIndex].classGetterNames.count(mName) > 0 ||
+            codes_[classCodeIndex].classSetterNames.count(mName) > 0) {
+          frontend::RaiseFrontendFatal(
+            parser_->filename(), methodName->lineStart, methodName->columnStart, methodColLen,
+            "class member '" + mName + "' is both a declared method and a property accessor" + "; rename one of them");
+        }
 
         InstCall defineMethod = {.inst = Inst_DefineFunc,
                                  .offset = static_cast<ssize_t>(codes_.size()),
@@ -604,6 +717,62 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
         codes_[classCodeIndex].classMethodNames.insert(mName);
       }
     }
+  }
+
+  // Pre-create hidden accessor method code entries for property members.
+  // Same forward-reference rationale as the method pre-registration above:
+  // the Code entries must exist before any accessor body compiles. Each
+  // accessor is a real method (`__get_x` / `__set_x`) registered in the
+  // method table under its mangled name; the `_` prefix lands it in
+  // privateMethods, so the instance-stored closure stays inaccessible from
+  // outside the class while the VM dispatch reads it through the mirror.
+  struct AccessorCodes {
+    size_t getCodeIdx = 0;
+    size_t setCodeIdx = 0;
+    StmtConstPtr stmt = nullptr;
+  };
+  std::unordered_map<std::string, AccessorCodes> accessorCodeMap;
+  for (const auto &propStmtPtr : propertyMembers) {
+    const auto &propStmt = propStmtPtr->stmt.Property;
+    const auto &attrName = *propStmt.name->expr.Name.identifier;
+    AccessorCodes entry;
+    entry.stmt = propStmtPtr;
+    auto createAccessorCode = [&](const std::string &mangled) {
+      // Same shape as the method pre-registration: DefineFunc during class
+      // init creates the closure, StoreLocal parks it on the instance's flat
+      // slot (the accessor dispatch mirror reads exactly that slot).
+      int nameColLen = static_cast<int>(mangled.size());
+      InstCall defineAccessor = {.inst = Inst_DefineFunc,
+                                 .offset = static_cast<ssize_t>(codes_.size()),
+                                 .lineno = propStmt.name->lineStart,
+                                 .colStart = propStmt.name->columnStart,
+                                 .colLen = nameColLen};
+      AddInstruction(defineAccessor);
+      ssize_t accSymIndex = AddSymbolTo(classCodeIndex, mangled);
+      if (accSymIndex >= 0) {
+        InstCall storeAccessor = {.inst = Inst_StoreLocal,
+                                  .offset = accSymIndex,
+                                  .lineno = propStmt.name->lineStart,
+                                  .colStart = propStmt.name->columnStart,
+                                  .colLen = nameColLen};
+        AddInstruction(storeAccessor);
+      }
+      Code methodCode{.type = CodeFunction, .name = className + "::" + mangled};
+      methodCode.parentClassCodeIndex = classCodeIndex;
+      methodCode.sourceFile = filename_;
+      size_t methodCodeIdx = codes_.size();
+      codes_.emplace_back(std::move(methodCode));
+      methodCodeMap[mangled] = methodCodeIdx;
+      codes_[classCodeIndex].classMethodNames.insert(mangled);
+      return methodCodeIdx;
+    };
+    if (propStmt.getLen > 0) {
+      entry.getCodeIdx = createAccessorCode("__get_" + attrName);
+    }
+    if (propStmt.setLen > 0) {
+      entry.setCodeIdx = createAccessorCode("__set_" + attrName);
+    }
+    accessorCodeMap[attrName] = entry;
   }
 
   // Cross-module inherited methods are NOT cloned into this module anymore.
@@ -779,6 +948,139 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
         tryDepth_ = savedMethodTryDepth;
         enclosingTries_ = std::move(savedMethodEnclosingTries);
       }
+    }
+  }
+
+  // Compile accessor bodies (hidden `__get_x` / `__set_x` methods). Same
+  // frame shape as regular methods; during the body the accessor's own
+  // property name bypasses the accessor dispatch and reads/writes the
+  // backing slot directly (the recursion guard).
+  std::function<bool(const StmtConstPtr *, size_t)> listContainsReturn = [&](const StmtConstPtr *stmts,
+                                                                             size_t len) -> bool {
+    for (size_t j = 0; j < len; ++j) {
+      StmtConstPtr s = stmts[j];
+      if (s == nullptr) {
+        continue;
+      }
+      if (s->type == StmtType_Return) {
+        return true;
+      }
+      const StmtConstPtr *bodies[] = {nullptr, nullptr, nullptr};
+      size_t lens[] = {0, 0, 0};
+      if (s->type == StmtType_Block) {
+        bodies[0] = s->stmt.Block.body;
+        lens[0] = s->stmt.Block.len;
+      } else if (s->type == StmtType_If) {
+        bodies[0] = s->stmt.If.ifBody;
+        lens[0] = s->stmt.If.ifLen;
+        bodies[1] = s->stmt.If.elseBody;
+        lens[1] = s->stmt.If.elseLen;
+      } else if (s->type == StmtType_While) {
+        bodies[0] = s->stmt.While.body;
+        lens[0] = s->stmt.While.len;
+      } else if (s->type == StmtType_For) {
+        bodies[0] = s->stmt.For.body;
+        lens[0] = s->stmt.For.len;
+      } else if (s->type == StmtType_Try) {
+        bodies[0] = s->stmt.Try.tryBody;
+        lens[0] = s->stmt.Try.tryLen;
+        bodies[1] = s->stmt.Try.finallyBody;
+        lens[1] = s->stmt.Try.finallyLen;
+        for (size_t c = 0; c < s->stmt.Try.catchCount && s->stmt.Try.catchBodies != nullptr; ++c) {
+          if (listContainsReturn(s->stmt.Try.catchBodies[c], s->stmt.Try.catchBodyLens[c])) {
+            return true;
+          }
+        }
+      }
+      for (size_t k = 0; k < 3; ++k) {
+        if (listContainsReturn(bodies[k], lens[k])) {
+          return true;
+        }
+      }
+    }
+    return false;
+  };
+  for (const auto &propStmtPtr : propertyMembers) {
+    const auto &propStmt = propStmtPtr->stmt.Property;
+    const auto &attrName = *propStmt.name->expr.Name.identifier;
+    auto accessorIt = accessorCodeMap.find(attrName);
+    if (accessorIt == accessorCodeMap.end()) {
+      continue;
+    }
+    const AccessorCodes &codes = accessorIt->second;
+    auto compileAccessorBody = [&](size_t methodCodeIdx, size_t bodyLen, StmtConstPtr *body, bool isGetter,
+                                   ExprConstPtr valueParam) {
+      codeStack_.emplace(methodCodeIdx);
+      outerScopeSymbolVec_.emplace_back();
+      outerScopeSymbolIndex_.emplace_back();
+      outerNamesReadStack_.emplace_back();
+      classAttrRefs_.emplace_back();
+
+      std::unordered_set<std::string> savedAccExternDeclared = std::move(externDeclaredNames_);
+      externDeclaredNames_.clear();
+      size_t savedAccTryDepth = tryDepth_;
+      tryDepth_ = 0;
+      std::vector<EnclosingTry> savedAccEnclosingTries = std::move(enclosingTries_);
+      enclosingTries_.clear();
+
+      Code *mCode = &codes_[methodCodeIdx];
+      // 'this' is the first parameter (receiver), mirroring regular methods.
+      mCode->argNames.emplace_back("this");
+      mCode->argDefaults.emplace_back(Constant());
+      ssize_t thisIndex = AddSymbol("this");
+      mCode->argIndexes.emplace_back(thisIndex);
+      mCode->localDeclNames.insert("this");
+      if (!isGetter && valueParam != nullptr) {
+        const auto &valueName = *valueParam->expr.Name.identifier;
+        mCode->argNames.emplace_back(valueName);
+        mCode->argDefaults.emplace_back(Constant());
+        ssize_t valueIndex = AddSymbol(valueName);
+        mCode->argIndexes.emplace_back(valueIndex);
+        mCode->localDeclNames.insert(valueName);
+      }
+
+      if (isGetter && !listContainsReturn(body, bodyLen)) {
+        frontend::RaiseFrontendFatal(parser_->filename(), propStmt.name->lineStart, propStmt.name->columnStart, 1,
+                                     "getter for property '" + attrName + "' must return a value");
+      }
+
+      // The recursion guard: inside this body the accessor's own property
+      // name takes the direct flat-slot form.
+      currentAccessorBypassName_ = attrName;
+      lastInst_ = {.inst = Inst_End, .offset = 0, .lineno = 0, .colStart = 0, .colLen = 0};
+      PushForwardLocalNames(body, bodyLen);
+      bool endsWithReturn = false;
+      for (size_t j = 0; j < bodyLen; ++j) {
+        endsWithReturn = (body[j]->type == StmtType_Return);
+        CallStmtHandler(body[j]);
+      }
+      currentAccessorBypassName_.clear();
+
+      if (!endsWithReturn) {
+        InstCall ret = {.inst = Inst_ReturnVal,
+                        .offset = -1,
+                        .lineno = propStmt.name->lineStart,
+                        .colStart = propStmt.name->columnStart,
+                        .colLen = 1};
+        AddInstruction(ret);
+      }
+
+      codes_[methodCodeIdx].freeVarNames = std::move(CurrentOuterScopeSymbols());
+      outerScopeSymbolVec_.pop_back();
+      outerScopeSymbolIndex_.pop_back();
+      outerNamesReadStack_.pop_back();
+      classAttrRefs_.pop_back();
+
+      externDeclaredNames_ = std::move(savedAccExternDeclared);
+      tryDepth_ = savedAccTryDepth;
+      enclosingTries_ = std::move(savedAccEnclosingTries);
+      codeStack_.pop();
+    };
+    if (codes.getCodeIdx != 0) {
+      compileAccessorBody(codes.getCodeIdx, propStmt.getLen, propStmt.getBody, true, nullptr);
+    }
+    if (codes.setCodeIdx != 0) {
+      compileAccessorBody(codes.setCodeIdx, propStmt.setLen, propStmt.setBody, false, propStmt.setterParam);
     }
   }
 
@@ -1247,6 +1549,15 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
         for (const auto &an : codes_[j - 1].classAttrNames) {
           codes_[classCodeIndex].classAttrNames.insert(an);
         }
+        // Accessor halves propagate with the attribute set: the dispatch
+        // mirror is built per class from these names plus the (merged)
+        // method table, so an inherited property stays dispatchable here.
+        for (const auto &gn : codes_[j - 1].classGetterNames) {
+          codes_[classCodeIndex].classGetterNames.insert(gn);
+        }
+        for (const auto &sn : codes_[j - 1].classSetterNames) {
+          codes_[classCodeIndex].classSetterNames.insert(sn);
+        }
         break;
       }
     }
@@ -1316,6 +1627,19 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
   LOG_D << "Class " << className << " compiled: " << classAttrs.size() << " attributes";
 
   return true;
+}
+
+bool Compiler::CompileProperty(StmtConstPtr stmt) {
+  // Property members are classified inside CompileClass; a Property statement
+  // reaching the statement dispatch is outside any class body.
+  CHECK_IF_NULL(stmt);
+  const auto &propStmt = stmt->stmt.Property;
+  std::string name = propStmt.name != nullptr && propStmt.name->expr.Name.identifier != nullptr
+                       ? *propStmt.name->expr.Name.identifier
+                       : "?";
+  frontend::RaiseFrontendFatal(parser_->filename(), stmt->lineStart, stmt->columnStart, 1,
+                               "the property declaration is only valid inside a class body (property '" + name + "'");
+  return false;
 }
 
 }  // namespace compiler

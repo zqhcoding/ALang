@@ -259,6 +259,11 @@ bool Compiler::CompileName(ExprConstPtr expr) {
         (codes_[classIdx].classMethodNames.count(name) || codes_[classIdx].classAttrNames.count(name))) {
       ssize_t thisIndex = FindSymbolIndex("this");
       if (thisIndex != -1) {
+        // Accessor-body same-name bypass: the property's own getter/setter
+        // reads its backing slot directly (no dispatch re-entry).
+        if (CompileAccessorSelfAccess(classIdx, name, false, lineno, expr->columnStart, nameColLen)) {
+          return true;
+        }
         InstCall loadThis = {.inst = Inst_LoadLocal,
                              .offset = thisIndex,
                              .lineno = lineno,
@@ -266,8 +271,10 @@ bool Compiler::CompileName(ExprConstPtr expr) {
                              .colLen = nameColLen};
         AddInstruction(loadThis);
         ssize_t attrIndex = AddSymbol(name);
-        // Record flat attr index (classIdx already resolved above)
-        {
+        // Record flat attr index (classIdx already resolved above). Accessor
+        // names stay off the flat map outside their own body: the direct
+        // form would bypass the accessor dispatch entirely.
+        if (FlatAttrRegistrationAllowed(classIdx, name)) {
           auto _flatIter = codes_[classIdx].attrNameToFlatIndex.find(name);
           if (_flatIter != codes_[classIdx].attrNameToFlatIndex.end()) {
             codes_[CurrentCodeIndex()].symIdxToFlatAttrIndex.Insert(static_cast<uint32_t>(attrIndex),
@@ -324,7 +331,7 @@ bool Compiler::CompileName(ExprConstPtr expr) {
         AddInstruction(loadThis);
 
         ssize_t attrIndex = AddSymbol(name);
-        {
+        if (FlatAttrRegistrationAllowed(foundCodeIndex, name)) {
           auto _flatIter = codes_[foundCodeIndex].attrNameToFlatIndex.find(name);
           if (_flatIter != codes_[foundCodeIndex].attrNameToFlatIndex.end()) {
             codes_[CurrentCodeIndex()].symIdxToFlatAttrIndex.Insert(static_cast<uint32_t>(attrIndex),
@@ -371,7 +378,7 @@ bool Compiler::CompileName(ExprConstPtr expr) {
         AddInstruction(loadThis);
 
         ssize_t attrIndex = AddSymbol(name);
-        {
+        if (FlatAttrRegistrationAllowed(classIdx, name)) {
           auto _flatIter = codes_[classIdx].attrNameToFlatIndex.find(name);
           if (_flatIter != codes_[classIdx].attrNameToFlatIndex.end()) {
             codes_[CurrentCodeIndex()].symIdxToFlatAttrIndex.Insert(static_cast<uint32_t>(attrIndex),

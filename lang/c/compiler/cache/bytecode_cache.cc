@@ -598,12 +598,13 @@ bool BytecodeCache::Load(const std::string &cachePath, std::vector<Code> &codes,
 
     LOG_D << "Loaded bytecode cache: " << cachePath << " (" << codes.size() << " codes)";
     return true;
+
   } catch (const std::exception &e) {
     LOG_E << "Cache load failed (falling back to recompilation): " << e.what();
     codes.clear();
     return false;
   } catch (...) {
-    LOG_E << "Cache load failed (falling back to recompilation)";
+    LOG_E << "Cache load failed (falling back to recompilation) [unknown exception]";
     codes.clear();
     return false;
   }
@@ -1885,6 +1886,16 @@ void BytecodeCache::SerializeCode(std::ostream &out, const Code &code, const std
   for (const auto &wn : code.classWeakAttrNames) {
     WriteVarintU32(out, GetStringIndex(stringIndex, wn));
   }
+  // Property accessor name halves: the VM rebuilds the dispatch mirrors
+  // from these at symbol-intern time (same discipline as the weak set).
+  WriteVarintU32(out, static_cast<uint32_t>(code.classGetterNames.size()));
+  for (const auto &gn : code.classGetterNames) {
+    WriteVarintU32(out, GetStringIndex(stringIndex, gn));
+  }
+  WriteVarintU32(out, static_cast<uint32_t>(code.classSetterNames.size()));
+  for (const auto &sn : code.classSetterNames) {
+    WriteVarintU32(out, GetStringIndex(stringIndex, sn));
+  }
 }
 
 void BytecodeCache::SerializeConstant(std::ostream &out, const Constant &cons,
@@ -2171,6 +2182,16 @@ Code BytecodeCache::DeserializeCode(std::istream &in, std::deque<std::string> &s
   for (uint32_t i = 0; i < classWeakAttrNameCount; ++i) {
     uint32_t ref = ReadVarintU32(in);
     code.classWeakAttrNames.insert(poolString(ref));
+  }
+  uint32_t classGetterNameCount = boundedCount(ReadVarintU32(in));
+  for (uint32_t i = 0; i < classGetterNameCount; ++i) {
+    uint32_t ref = ReadVarintU32(in);
+    code.classGetterNames.insert(poolString(ref));
+  }
+  uint32_t classSetterNameCount = boundedCount(ReadVarintU32(in));
+  for (uint32_t i = 0; i < classSetterNameCount; ++i) {
+    uint32_t ref = ReadVarintU32(in);
+    code.classSetterNames.insert(poolString(ref));
   }
 
   return code;

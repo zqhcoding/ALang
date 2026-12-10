@@ -128,6 +128,21 @@ void ClearStmtClassBodyMemory(StmtPtr stmt) {
   }
 }
 
+void ClearStmtPropertyBodyMemory(StmtPtr stmt) {
+  if (stmt->type == StmtType_Property) {
+    if (stmt->stmt.Property.getLen != 0 && stmt->stmt.Property.getBody != nullptr) {
+      free(stmt->stmt.Property.getBody);
+      stmt->stmt.Property.getBody = nullptr;
+      stmt->stmt.Property.getLen = 0;
+    }
+    if (stmt->stmt.Property.setLen != 0 && stmt->stmt.Property.setBody != nullptr) {
+      free(stmt->stmt.Property.setBody);
+      stmt->stmt.Property.setBody = nullptr;
+      stmt->stmt.Property.setLen = 0;
+    }
+  }
+}
+
 void ClearStmtBlockBodyMemory(StmtPtr stmt) {
   if (stmt->type == StmtType_Block && stmt->stmt.Block.len != 0 && stmt->stmt.Block.body != nullptr) {
     free(stmt->stmt.Block.body);
@@ -250,6 +265,7 @@ void ClearStmtPool() {
     ClearStmtFunctionArgsMemory(stmt);
     ClearStmtFunctionBodyMemory(stmt);
     ClearStmtClassBodyMemory(stmt);
+    ClearStmtPropertyBodyMemory(stmt);
     ClearStmtBlockBodyMemory(stmt);
     ClearStmtIfMemory(stmt);
     ClearStmtForMemory(stmt);
@@ -287,6 +303,19 @@ const std::string ToString(StmtConstPtr stmt) {
     }
     case StmtType_Class: {
       return "Class";
+    }
+    case StmtType_Property: {
+      std::string result = "Property{";
+      if (stmt->stmt.Property.name != nullptr) {
+        result += *stmt->stmt.Property.name->expr.Name.identifier;
+      }
+      if (stmt->stmt.Property.getLen > 0) {
+        result += ", get";
+      }
+      if (stmt->stmt.Property.setLen > 0) {
+        result += ", set";
+      }
+      return result + "}";
     }
     case StmtType_Block: {
       return "Block";

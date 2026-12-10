@@ -739,9 +739,17 @@ PassResult StoreLocalFastPass::RunOnCode(PassContext *context, size_t codeIndex,
 // Must run BEFORE LoadLocalAttrImmFusionPass and LoadAttrReturnFusionPass,
 // which depend on LoadAttrImm being present to match their patterns.
 PassResult AttrImmFusionPass::RunOnCode(PassContext *context, size_t codeIndex, Code *code) {
-  (void)context;
   (void)codeIndex;
   bool changed = false;
+  // Property accessor names must stay on the generic handlers in every scope
+  // except the accessor's own body (the compiler emits the direct Imm form
+  // there itself). Belt-and-braces: even without the registration filter,
+  // the parent class accessor sets veto the rewrite here.
+  const Code *parentClass = nullptr;
+  if (code->parentClassCodeIndex > 0 && code->parentClassCodeIndex < context->codes->size() &&
+      (*context->codes)[code->parentClassCodeIndex].type == CodeClass) {
+    parentClass = &(*context->codes)[code->parentClassCodeIndex];
+  }
   auto &insts = code->insts;
   for (auto &inst : insts) {
     if (inst.inst == Inst_LoadAttr || inst.inst == Inst_StoreAttr) {
@@ -751,6 +759,11 @@ PassResult AttrImmFusionPass::RunOnCode(PassContext *context, size_t codeIndex, 
       if (static_cast<size_t>(inst.offset) < code->symbols.size() &&
           !code->symbols[static_cast<size_t>(inst.offset)].empty() &&
           code->symbols[static_cast<size_t>(inst.offset)][0] == '_') {
+        continue;
+      }
+      if (static_cast<size_t>(inst.offset) < code->symbols.size() && parentClass != nullptr &&
+          (parentClass->classGetterNames.count(code->symbols[static_cast<size_t>(inst.offset)]) > 0 ||
+           parentClass->classSetterNames.count(code->symbols[static_cast<size_t>(inst.offset)]) > 0)) {
         continue;
       }
       auto *flatVal = code->symIdxToFlatAttrIndex.Find(static_cast<uint32_t>(inst.offset));
