@@ -13,6 +13,6 @@ line = readLine()
 # readLine STRIPS the line terminator (mainstream contract, all platforms --
 # see tests/io/test_readline_strip_terminator.al): the redirected line is
 # the CJK sequence with the complete decoding in the middle.
-assert(line.len == 3 and line != void, %"readLine must decode the complete sequence and strip the terminator, got {line}")
+assert(line.len == 3 && line != void, %"readLine must decode the complete sequence and strip the terminator, got {line}")
 assert(line.len == 3, %"codepoint view must be 3 (A \u4f60 B), got {line.len}")
 <: "OK\n"

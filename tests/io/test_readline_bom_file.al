@@ -16,7 +16,7 @@ l3 = readLine()
 <: "l2=" + l2 + "\n"
 <: "l3Void=" + str(l3 == void) + "\n"
 
-assert(l1 == "bom-line\n", %"first line must not contain the UTF-8 BOM, got {l1}")
+assert(l1 == "bom-line", %"first line must not contain the BOM or terminator, got {l1}")
 assert(l2 == "tail", %"second line is a terminator-less fragment, got {l2}")
 assert(l3 == void, %"readLine at EOF must return void, got {l3}")
 <: "OK\n"
