@@ -1166,7 +1166,7 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
 
 | 445 | 高 | open：M:N stress 下 RunCoroSlice 写入 GC-poisoned 槽内存——test_co_anonymous_forms 在 stress 环境 1/3～1/5 偶发 ASan use-after-poison（WRITE 8 到收集器 quarantine 毒化槽，故障落测试 PASS 后的 teardown/续跑段，MnWorkerLoop→RunCoroSlice）；A/B 两构建故障率同带判定 pre-existing；release 视角为静默内存破坏；与 #418 的 teardown 清理遗漏同环境族，票据含根因方向与复现命令 |
 
-| 446 | 中 | open：json `\\u0000` 转义解码在嵌入 NUL 处截断——cJSON valuestring 为 NUL 结尾 C 串无长度域，MkStr 按 strlen 重建丢载荷；输入/输出两侧已同批修复落库（parse 原始 NUL 按控制字节契约拒绝、stringify NUL 转义 `\\u0000` 不再截断），解码侧留本票；vendor 只读约束，修复方向=文本级预扫描映射或带长度自定义解码；修复后补 NUL 往返守卫 |
+| 446 | 中 | **resolved（2026-12-10，`b72e22ca5`）**：解析前将字符串中的 `\\u0000` 转换为项目层私有区标记，cJSON 完成语法解析后恢复嵌入 NUL，并按长度创建字符串；对象键使用同一路径；vendor 保持只读。守卫 `tests/json/test_json_nul_roundtrip.al` 与 JSON 聚焦套件通过 |
 
 | 447 | 中 | **resolved（2026-12-09 会话内修复：写停放面孔=池线程阻塞 write() 跨 slave 挂起在 Linux 内核不返回、cancelFlag 无法运行——池写改非阻塞翻转 + PtyPollCancellable 100ms POLLOUT 切片（取消旗标切片间生效、EAGAIN 重轮询）+ 写完恢复阻塞模式；闲置 CPU 面孔=背压子进程对满缓冲的重试成本（平台相关数个百分点，真自旋读 50%+），守卫阈值按平台收紧保留 AL_BP_CPU_MAX 覆盖；验证=Linux test_pty_write_no_reader 2.0s 收敛 + pty+lsp 56×3 全绿 + Linux 全量终判 pty 零失败）** | Linux 宿主 pty 写停放路径自旋/挂起 | 2026-12-08 | tests/pty/test_pty_backpressure_idle_cpu.al、test_pty_write_no_reader.al；单据 issue_447 |
 

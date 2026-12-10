@@ -1,6 +1,6 @@
 # 446 — json `\u0000` 转义解码在嵌入 NUL 处截断（cJSON valuestring 无长度域）
 
-分类为原生模块数据保真（NUL 家族）。风险为中。2026-12-08 登记，状态为 tofix，待开发方定位修复、审计方验收。
+分类为原生模块数据保真（NUL 家族）。风险为中。2026-12-08 登记，状态为 resolved（2026-12-10，提交 `b72e22ca5`）。
 
 ## 观测行为（实测）
 
@@ -48,3 +48,13 @@ cd <checkout>
 printf 'import json\n<: str(json.parse(\x27"a\\u0000b"\x27).len)\n' > /tmp/repro_json_u0000.al
 output/bin/al /tmp/repro_json_u0000.al   # 现状 1，修复后 3（随后删除临时文件）
 ```
+
+## 修复与验证
+
+解析前在项目层把字符串中的 `\\u0000` 转义替换为未冲突的私有区码点，cJSON
+完成语法解析后再将该码点恢复为嵌入 NUL，并按长度创建 ALang 字符串。对象键使用同一
+恢复路径。vendor cJSON 保持不变。
+
+`tests/json/test_json_nul_roundtrip.al` 验证了转义解析、嵌入 NUL 的长度和字节位置，
+以及 stringify→parse 往返。JSON 聚焦套件通过，守卫输出为
+`test_json_nul_roundtrip: PASS`。
