@@ -302,6 +302,18 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
     std::string elemVarName = "__for_elem_" + std::to_string(hiddenSeq) + "_" + elemName;
     elemIndex = AddSymbol(elemVarName);
     elemRouteExtern = true;
+  } else if (CurrentCode().type == CodeModule) {
+    // Module-level loop: the element IS a module global (module frame locals
+    // are globals). Reuse the existing pool entry (an intrinsic preset slot
+    // shadows like a module-level assignment) and keep the binding alive
+    // after the loop -- the module-level binding rule (the module-level binding rule) persists.
+    elemShadowedIndex = FindSymbolIndex(elemName);
+    elemIndex = AddSymbol(elemName);
+    CurrentCode().localDeclNames.insert(elemName);
+    NoteModuleFuncRebind(elemName);
+    if (NameKilled(CurrentCodeIndex(), elemName)) {
+      killedNamesByCode_[CurrentCodeIndex()].erase(elemName);
+    }
   } else {
     elemShadowedIndex = FindSymbolIndex(elemName);
     // Pool entry now, name binding deferred: the iterator expression (and
@@ -309,6 +321,11 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
     elemIndex = AddSymbolNoMap(elemName);
     CurrentCode().localDeclNames.insert(elemName);
     NoteModuleFuncRebind(elemName);
+    // A killed name (a previous loop's element) revives: the new binding is
+    // authoritative.
+    if (NameKilled(CurrentCodeIndex(), elemName)) {
+      killedNamesByCode_[CurrentCodeIndex()].erase(elemName);
+    }
   }
   auto bindElementName = [&]() {
     if (!elemRouteExtern) {
@@ -362,10 +379,10 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
       if (elemShadowedIndex >= 0) {
         symbolIndexMap(CurrentCodeIndex())[elemName] = elemShadowedIndex;
       } else {
-        if (!UseDictAccess()) {
+        if (!UseDictAccess() && CurrentCode().type != CodeModule) {
           symbolIndexMap(CurrentCodeIndex()).erase(elemName);
+          KillName(CurrentCodeIndex(), elemName);
         }
-        KillName(CurrentCodeIndex(), elemName);
         if (rangeElementUncaptured && CurrentCode().type != CodeModule) {
           AddInstruction({.inst = Inst_ClearSlot,
                           .offset = elemIndex,
@@ -782,11 +799,12 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
       symbolIndexMap(CurrentCodeIndex())[elemName] = elemShadowedIndex;
     } else {
       // Dict-based frames keep the entry (runtime name resolution); the
-      // killed-name gate handles post-loop read visibility.
-      if (!UseDictAccess()) {
+      // killed-name gate handles post-loop read visibility. Module-level
+      // element bindings persist (the module-level binding rule).
+      if (!UseDictAccess() && CurrentCode().type != CodeModule) {
         symbolIndexMap(CurrentCodeIndex()).erase(elemName);
+        KillName(CurrentCodeIndex(), elemName);
       }
-      KillName(CurrentCodeIndex(), elemName);
       // Module-level element slots are read by closures through the baked
       // LoadGlobal offset (module globals are live views, not upvalues), so
       // clearing here would hand every later closure read a void. The slot

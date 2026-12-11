@@ -475,6 +475,10 @@ void VM::InstLoadAttr(ssize_t offset) {
   if (attrSlot != nullptr && attrSlot->Type() != SlotInvalid) {
     if (attrSlot->Type() != SlotVoid) {
       Slot attrCopy = *attrSlot;  // own before the stack assign frees the receiver
+      if (std::getenv("AL_NM_DEBUG") != nullptr && attrName == "Compute" && attrCopy.Type() == SlotFunction) {
+        std::fprintf(stderr, "[ATTRLOAD] Compute codeIdx=%zd\n",
+                     static_cast<ssize_t>(attrCopy.GetCallable()->codeIndex));
+      }
       if (isWeakAttr) {
         attrCopy = WeakAttrUnwrap(std::move(attrCopy));
       }
