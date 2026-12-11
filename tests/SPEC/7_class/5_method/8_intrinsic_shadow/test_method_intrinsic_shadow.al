@@ -48,7 +48,10 @@ for id : ["open", "save"] {
   idSeen.append(id)
 }
 assert(idSeen[0] == "open" && idSeen[1] == "save", "loop element shadows builtin intrinsic")
-assert(id == "save", "element binding keeps last iterated value")
+# Module-level element: the binding keeps the last iterated value (live
+# global view; the per-round close applies to function-level loops only)
+print(%"post-loop id: {id} type={type(id).name}")
+assert(id == "save", "module-level element keeps last iterated value")
 id = "rebound"
 assert(id == "rebound", "assignment rebinds the loop-bound name")
 

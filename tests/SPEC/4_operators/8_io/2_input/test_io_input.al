@@ -3,11 +3,11 @@ x : int
 >: x
 assert(x == 42)
 
-# input() auto-infers type per has . -> float
+# input() returns str (mainstream contract); parsing is explicit
 feedInput("3.14")
 y = input()
-assert(type(y).name == "float")
-assert(y == 3.14)
+assert(type(y).name == "str")
+assert(float(y) == 3.14)
 
 feedInput("hello world")
 s = input()

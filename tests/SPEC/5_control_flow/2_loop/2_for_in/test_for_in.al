@@ -10,21 +10,34 @@ for x : ~arr {
   rev.append(x)
 }
 assert(rev[0] == 3 && rev[2] == 1)
-# Element variable keeps its final value after the loop
-assert(x == 1, "element must keep last iterated value after reversed loop")
-for y : arr {
-}
-assert(y == 3, "element must keep final value after loop")
-# A closure defined inside the loop captures the element slot: calling it
-# later yields the last iterated value
-saved = void
-for n : [7, 8, 9] {
-  function GetN() {
-    return n
+# Per-round binding: closures created in a round capture that round's value
+# Per-round closure capture (function-level loops); module-level closures
+# read the live global view instead.
+function CaptureReversed() {
+  captured = []
+  for x : ~arr {
+    captured.append(function() { return x })
   }
-  saved = GetN
+  return captured
 }
-assert(saved() == 9, "in-loop closure must see last element value")
+_captured = CaptureReversed()
+assert(_captured[0]() == 3 && _captured[2]() == 1, "per-round closure capture")
+# The element name dies at loop exit; re-declaring works per round
+perRound = 0
+for y : arr {
+  perRound = y
+}
+assert(perRound == 3, "last round value visible inside the loop body")
+# A closure defined inside the loop captures that round's binding
+function CaptureForward() {
+  rounds = []
+  for n : [7, 8, 9] {
+    rounds.append(function() { return n })
+  }
+  return rounds
+}
+_rounds = CaptureForward()
+assert(_rounds[0]() == 7 && _rounds[1]() == 8 && _rounds[2]() == 9, "per-round closure values")
 # An element named like an imported module namespace shadows it only inside
 # the loop body; after the loop the namespace is restored
 import path
@@ -48,5 +61,4 @@ for sorted : sorted([3, 1, 2]) {
   sortedSeen.append(sorted)
 }
 assert(sortedSeen[0] == 1 && sortedSeen[1] == 2 && sortedSeen[2] == 3, "in-loop element must shadow the builtin")
-assert(sorted == 3, "element binding must keep last iterated value")
 <: "PASS: for-in loop\n"

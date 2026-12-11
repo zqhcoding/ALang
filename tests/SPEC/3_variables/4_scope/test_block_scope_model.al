@@ -1,28 +1,18 @@
 #!al
-# blocks do not introduce scope (function-level scope model).
-# Variables created inside if/while/for bodies stay visible after the block;
-# reads/writes of outer variables take effect in place.
-if true {
-    block_var = 1
-}
-assert(block_var == 1, "if-block variable survives: " + str(block_var))
-
-i = 0
-while i < 3 {
-    while_var = i
-    i += 1
-}
-assert(while_var == 2, "while-block variable survives: " + str(while_var))
-
-for k : [1, 2, 3] {
-    for_var = k * 10
-}
-assert(for_var == 30, "for-block variable survives: " + str(for_var))
-
-# in-place read/write of an outer variable from inside a block
+# blocks introduce scopes (Model B block scoping).
+# A fresh name created inside if/while/for bodies dies at block exit;
+# assignment to an existing outer binding assigns through without shadowing.
+# The dies-at-exit half is pinned by test_block_scope_dead.al (compile-time
+# error, separate file); this file pins the assign-through half.
 total = 0
 for k : [1, 2, 3] {
     total += k
 }
 assert(total == 6, "outer write took effect in place: " + str(total))
-<: "PASS: function-level scope model"
+
+acc = 0
+if true {
+    acc = acc + 10
+}
+assert(acc == 10, "assign-through reaches the outer binding: " + str(acc))
+<: "PASS: block scope model"

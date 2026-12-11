@@ -37,12 +37,13 @@ function Join() {
 }
 assert(Join() == "b!", "head overwrites outer each iteration; body write routes outward")
 
-# without extern the A4 reuse behavior is untouched
+# without extern the element shadows the local during the loop; the local
+# keeps its pre-loop value afterwards (per-round binding, Model B)
 function A4() {
     x = "pre"
     for x : [7, 8, 9] {}
     return x
 }
-assert(A4() == 9, "no-extern element still reuses the local binding")
+assert(A4() == "pre", "no-extern element shadows but does not clobber the local")
 
 <: "PASS: for-in extern element routing"
