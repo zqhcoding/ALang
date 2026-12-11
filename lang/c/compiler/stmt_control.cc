@@ -302,17 +302,16 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
     std::string elemVarName = "__for_elem_" + std::to_string(hiddenSeq) + "_" + elemName;
     elemIndex = AddSymbol(elemVarName);
     elemRouteExtern = true;
-  } else if (CurrentCode().type == CodeModule &&
-             (elemShadowedIndex < 0 ||
-              (elemShadowedIndex < intrinsicSize_ && importedNamespaceToModule_.count(elemName) == 0))) {
-    // Module-level loop over a fresh name or a builtin-function name: the
-    // element IS a module global (module frame locals are globals). Reuse the
-    // existing pool entry (a builtin preset slot shadows like a module-level
-    // assignment) and keep the binding alive after the loop, matching a
-    // module-level assignment of the same name. An import binding never
-    // takes this path even when it overwrote a builtin preset slot: the
-    // namespace object in that slot must survive the loop (the element gets
-    // its own slot and the import binding is restored at loop exit).
+  } else if (CurrentCode().type == CodeModule && importedNamespaceToModule_.count(elemName) == 0) {
+    // Module-level loop over a fresh name, a plain module global, or a
+    // builtin-function name: the element IS a module global (module frame
+    // locals are globals). Reuse the existing pool entry (a builtin preset
+    // slot shadows like a module-level assignment) and keep the binding
+    // alive after the loop, matching a module-level assignment of the same
+    // name. An import binding never takes this path even when it overwrote
+    // a builtin preset slot: the namespace object in that slot must survive
+    // the loop (the element gets its own slot and the import binding is
+    // restored at loop exit).
     elemIndex = AddSymbol(elemName);
     CurrentCode().localDeclNames.insert(elemName);
     NoteModuleFuncRebind(elemName);

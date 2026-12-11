@@ -680,13 +680,18 @@ class Compiler {
   // at block exit (the name map entry is erased; the frame slot stays
   // allocated for closures that captured it while the block was alive). An
   // empty stack means function-root level, where bindings persist.
+  // shadowedPreImages records the pre-block name-map entries a block binding
+  // replaced: a block-level assignment to a builtin-function name shadows the
+  // builtin with a fresh slot, and the pop restores the builtin binding (the
+  // preset slot's map entry) so the builtin recovers at block exit.
   struct BlockOwnedScope {
     size_t codeIndex;
     std::vector<ssize_t> syms;
+    std::unordered_map<std::string, ssize_t> shadowedPreImages;
   };
   std::vector<BlockOwnedScope> blockOwnedScopes_;
 
-  void PushBlockScope() { blockOwnedScopes_.push_back({CurrentCodeIndex(), {}}); }
+  void PushBlockScope() { blockOwnedScopes_.push_back({CurrentCodeIndex(), {}, {}}); }
 
   // Registers a freshly created symbol index into the innermost block scope
   // (a no-op at function root level: root bindings persist). Re-creating a
@@ -694,8 +699,21 @@ class Compiler {
   // A scope records its owning code index: a nested function compiling
   // inside an open block must not register its own-frame slots there (the
   // indexes belong to a different code's pool).
-  void RegisterBlockOwned(ssize_t symIdx) {
-    if (symIdx < 0 || blockOwnedScopes_.empty()) {
+  // shadowedPreImage is the name-map entry the new binding replaced (-1 when
+  // the name was unmapped); the pop restores it instead of leaving the name
+  // dead. Only builtin preset slots produce a non-negative pre-image today:
+  // a plain pre-existing binding is assigned through, never shadowed.
+  void RegisterBlockOwned(ssize_t symIdx, ssize_t shadowedPreImage = -1) {
+    if (symIdx < 0) {
+      return;
+    }
+    auto &pool = symbolPool(CurrentCodeIndex());
+    if (static_cast<size_t>(symIdx) < pool.size()) {
+      // A live binding (re-created after an earlier block killed the name,
+      // or a fresh one) is authoritative: a stale kill must not gate reads.
+      killedNamesByCode_[CurrentCodeIndex()].erase(pool[static_cast<size_t>(symIdx)]);
+    }
+    if (blockOwnedScopes_.empty()) {
       return;
     }
     auto &scope = blockOwnedScopes_.back();
@@ -703,9 +721,8 @@ class Compiler {
       return;
     }
     scope.syms.emplace_back(symIdx);
-    auto &pool = symbolPool(CurrentCodeIndex());
-    if (static_cast<size_t>(symIdx) < pool.size()) {
-      killedNamesByCode_[CurrentCodeIndex()].erase(pool[static_cast<size_t>(symIdx)]);
+    if (shadowedPreImage >= 0 && static_cast<size_t>(symIdx) < pool.size()) {
+      scope.shadowedPreImages[pool[static_cast<size_t>(symIdx)]] = shadowedPreImage;
     }
   }
 
@@ -748,6 +765,29 @@ class Compiler {
         continue;
       }
       const std::string &name = pool[static_cast<size_t>(symIdx)];
+      // A block-level builtin shadow restores the builtin binding: the map
+      // points back at the preset slot, the shadow registration unwinds, and
+      // only the shadow's own slot is released.
+      auto preIter = scope.shadowedPreImages.find(name);
+      if (preIter != scope.shadowedPreImages.end() && preIter->second >= 0) {
+        if (!keepMapEntries) {
+          indexMap[name] = preIter->second;
+        }
+        killedNamesByCode_[scope.codeIndex].erase(name);
+        if (preIter->second < intrinsicSize_) {
+          moduleScopeShadowedIntrinsics_.erase(preIter->second);
+        }
+        if (captured.count(name) == 0) {
+          if (deferClear) {
+            pendingLoopClears_.emplace_back(symIdx);
+          } else {
+            AddInstructionTo(
+              scope.codeIndex,
+              {.inst = Inst_ClearSlot, .offset = symIdx, .lineno = lineno, .colStart = colStart, .colLen = 1});
+          }
+        }
+        continue;
+      }
       if (!keepMapEntries) {
         indexMap.erase(name);
       }
@@ -788,6 +828,17 @@ class Compiler {
     for (ssize_t symIdx : scope.syms) {
       if (symIdx >= 0 && static_cast<size_t>(symIdx) < symbolPool(scope.codeIndex).size()) {
         const std::string &name = symbolPool(scope.codeIndex)[static_cast<size_t>(symIdx)];
+        auto preIter = scope.shadowedPreImages.find(name);
+        if (preIter != scope.shadowedPreImages.end() && preIter->second >= 0) {
+          if (!keepMapEntries) {
+            indexMap[name] = preIter->second;
+          }
+          killedNamesByCode_[scope.codeIndex].erase(name);
+          if (preIter->second < intrinsicSize_) {
+            moduleScopeShadowedIntrinsics_.erase(preIter->second);
+          }
+          continue;
+        }
         if (!keepMapEntries) {
           indexMap.erase(name);
         }

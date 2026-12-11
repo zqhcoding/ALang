@@ -67,8 +67,10 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
   // Pre-mark a module-scope intrinsic-named target as user-assigned BEFORE
   // compiling the RHS so a forward-referenced RHS lookup (e.g. 'sum = sum + n')
   // picks LoadLocal instead of LoadIntrin (which would push the builtin sum()
-  // intrinsic slot and break the binary op).
-  if (target->type == ExprType_Name && CurrentCode().type == CodeModule) {
+  // intrinsic slot and break the binary op). A block-level assignment does not
+  // pre-mark: its builtin shadow is block-scoped (a fresh slot, restored at
+  // block exit), not a module binding, and the pre-mark would defeat that.
+  if (target->type == ExprType_Name && CurrentCode().type == CodeModule && !InsideBlockScope()) {
     const auto &tname = *target->expr.Name.identifier;
     auto tindex = FindSymbolIndex(tname);
     if (tindex >= 0 && tindex < intrinsicSize_) {
@@ -181,6 +183,18 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
 
     // But exclude symbols from outer scopes that were added for closure access
     auto localIndex = FindSymbolIndex(targetName);
+    // A block-level assignment to a builtin-function name shadows the builtin
+    // with a fresh block-scoped slot instead of overwriting the builtin preset
+    // slot: the builtin must recover at block exit (block scoping). A name the
+    // module scope already rebound keeps its module binding: the block
+    // assignment assigns through (an existing binding is never shadowed).
+    if (localIndex >= 0 && localIndex < static_cast<ssize_t>(intrinsicSize_) && CurrentCode().type == CodeModule &&
+        InsideBlockScope() && moduleScopeShadowedIntrinsics_.count(localIndex) == 0) {
+      const ssize_t shadowIdx = AddSymbolForceNew(targetName);
+      RegisterBlockOwned(shadowIdx, localIndex);
+      CurrentCode().localDeclNames.insert(targetName);
+      localIndex = shadowIdx;
+    }
     // A class-attribute name interned by an earlier member READ (LoadAttr/
     // StoreAttr offsets share the pool but own no frame slot) is not a local:
     // the bare write must keep storing through the implicit this,
@@ -691,6 +705,17 @@ bool Compiler::CompileMultiAssign(StmtConstPtr stmt) {
     if (target->type == ExprType_Name) {
       const auto &name = *target->expr.Name.identifier;
       ssize_t symIdx = FindSymbolIndex(name);
+      // A block-level assignment to a builtin-function name shadows the
+      // builtin with a fresh block-scoped slot instead of overwriting the
+      // builtin preset slot: the builtin must recover at block exit. A name
+      // the module scope already rebound keeps its module binding.
+      if (symIdx >= 0 && symIdx < static_cast<ssize_t>(intrinsicSize_) && CurrentCode().type == CodeModule &&
+          InsideBlockScope() && moduleScopeShadowedIntrinsics_.count(symIdx) == 0) {
+        const ssize_t shadowIdx = AddSymbolForceNew(name);
+        RegisterBlockOwned(shadowIdx, symIdx);
+        CurrentCode().localDeclNames.insert(name);
+        symIdx = shadowIdx;
+      }
       bool hasAnn = false;
       if (symIdx == -1 && externDeclaredNames_.count(name) > 0 && CurrentCode().type == CodeFunction) {
         // extern-declared target with no local slot: route the store to the
@@ -999,6 +1024,20 @@ bool Compiler::CompileAugAssign(StmtConstPtr stmt) {
       } else {
         // Simple variable: StoreName (dict) or StoreLocal
         auto index = FindSymbolIndex(name);
+        // A block-level augmented assignment to a builtin-function name
+        // shadows the builtin with a fresh block-scoped slot instead of
+        // overwriting the builtin preset slot: the builtin must recover at
+        // block exit. The read half above already loaded the builtin; the
+        // write half lands in the shadow slot and later reads in the block
+        // see the shadowed value. A name the module scope already rebound
+        // keeps its module binding.
+        if (index >= 0 && index < static_cast<ssize_t>(intrinsicSize_) && CurrentCode().type == CodeModule &&
+            InsideBlockScope() && moduleScopeShadowedIntrinsics_.count(index) == 0) {
+          const ssize_t shadowIdx = AddSymbolForceNew(name);
+          RegisterBlockOwned(shadowIdx, index);
+          CurrentCode().localDeclNames.insert(name);
+          index = shadowIdx;
+        }
         if (index == -1) {
           // Create new local variable
           if (CurrentCode().type == CodeFunction && OuterNameWasRead(name)) {

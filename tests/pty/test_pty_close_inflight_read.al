@@ -36,6 +36,9 @@ function isWindows() {
 
 fs.writeFile("/tmp/al_pty_close_secret.txt", "SECRET-CONTENT-NOT-FROM-PTY")
 
+# conditional init: the handle is pre-declared so the branch assignments
+# assign through (block scoping -- a branch-created name dies at block exit)
+sh = void
 if isWindows() {
     sh = pty.spawn(["cmd.exe", "/c", "ping -n 30 127.0.0.1 >nul"], 30, 100)
 } else {
@@ -89,6 +92,7 @@ Check("readBytes after close errors cleanly", err.contains("PTY is not open"))
 
 # ---- 3) hot pump loop + close + reaper interleaving stays live ----------
 
+sh2 = void
 if isWindows() {
     sh2 = pty.spawn(["cmd.exe", "/c", "ping -n 8 127.0.0.1 >nul"], 30, 100)
 } else {

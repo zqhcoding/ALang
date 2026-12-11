@@ -514,6 +514,20 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
       // resolved at runtime -- the same path a bare read of the name takes.
       // An identifier that never binds raises NameError there.
       auto emitDeferredEntityLoad = [&]() {
+        // Block-scoped dead name: the binding died at block exit and the
+        // deferred load would resolve the dead frame slot at runtime (the
+        // same guiding error a bare read of the name raises). Intrinsic
+        // names recover -- block-scoped shadowing dies with the block.
+        {
+          const auto deadGlobalIdx = FindGlobalSymbolIndex(entityName);
+          const bool deadIsIntrinsic = deadGlobalIdx != -1 && deadGlobalIdx < static_cast<ssize_t>(intrinsicSize_);
+          if (NameKilled(CurrentCodeIndex(), entityName) && !deadIsIntrinsic) {
+            frontend::RaiseFrontendFatal(parser_->filename(), funcNameExpr->lineStart, funcNameExpr->columnStart, 1,
+                                         "'" + entityName +
+                                           "' is not visible here: it was created inside a block and died at "
+                                           "block exit (block scoping)");
+          }
+        }
         int entityColLen = funcNameExpr->columnEnd - funcNameExpr->columnStart;
         if (entityColLen < 1) {
           entityColLen = 1;
@@ -565,6 +579,15 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
       // branch below loads the member via this.attr.
       if (!fwdCapturedEntity && objIndex == -1 && !IsEnclosingClassMember(entityName)) {
         objIndex = FindGlobalSymbolIndex(entityName);
+        if (objIndex != -1 && NameKilled(0, entityName)) {
+          if (objIndex >= static_cast<ssize_t>(intrinsicSize_)) {
+            frontend::RaiseFrontendFatal(parser_->filename(), lineno, funcNameExpr->columnStart, 1,
+                                         "'" + entityName +
+                                           "' is not visible here: it was created inside a block and died at "
+                                           "block exit (block scoping)");
+          }
+          objIndex = -1;
+        }
       }
       if (fwdCapturedEntity) {
         // Entity already pushed via the forward-local upvalue.
@@ -937,6 +960,17 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
 
     const auto localIndex = FindSymbolIndex(funcName);
     const auto globalIndex = FindGlobalSymbolIndex(funcName);
+    // Block-scoped dead callee: the binding died at block exit. A mapped
+    // pool entry whose block binding died is not visible here (intrinsic
+    // names recover); the deferred fallback below carries the same gate for
+    // unmapped names.
+    if (localIndex == -1 && globalIndex != -1 && NameKilled(0, funcName) &&
+        globalIndex >= static_cast<ssize_t>(intrinsicSize_)) {
+      frontend::RaiseFrontendFatal(parser_->filename(), lineno, funcNameExpr->columnStart, 1,
+                                   "'" + funcName +
+                                     "' is not visible here: it was created inside a block and died at "
+                                     "block exit (block scoping)");
+    }
 
     // Also check scope chain for nested classes
     size_t foundCodeIndex;
@@ -2188,6 +2222,16 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                            .colStart = funcNameExpr->columnStart,
                            .colLen = callColLen};
       if (index == -1) {  // Not used before.
+        // Block-scoped dead callee: the deferred tier must not silently
+        // re-bind a name whose block binding died (intrinsic names recover).
+        const auto deadGlobalIdx = FindGlobalSymbolIndex(funcName);
+        const bool deadIsIntrinsic = deadGlobalIdx != -1 && deadGlobalIdx < static_cast<ssize_t>(intrinsicSize_);
+        if (NameKilled(CurrentCodeIndex(), funcName) && !deadIsIntrinsic) {
+          frontend::RaiseFrontendFatal(parser_->filename(), funcNameExpr->lineStart, funcNameExpr->columnStart, 1,
+                                       "'" + funcName +
+                                         "' is not visible here: it was created inside a block and died at "
+                                         "block exit (block scoping)");
+        }
         AddGlobalSymbol(funcName);
       }
       LOG_D << "function name: " << funcName << ", index: " << loadFunc.offset;
