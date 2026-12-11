@@ -41,13 +41,13 @@ static void SetGuardEnv(const char *k, const char *v) { setenv(k, v, 1); }
 
 namespace {
 
-const char *kSource = R"(def run_check(x, y):
+const char *kSource = R"(function run_check(x, y) {
     print('hello world.\n')
     z = x * y
     z = z + x - y
     z = z / y
     return z
-)";
+})";
 
 // The holder whose destructor runs during the child's __cxa_finalize pass -
 // the same window the pybind static shared_ptr<DALangPy> frees the VM in.

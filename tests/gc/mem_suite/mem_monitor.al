@@ -614,6 +614,7 @@ function ApplyAsanVerdict(result) {
                         s += 1
                     }
                     mid = int(slopes.len / 2)
+                    dipSlopeS = 0.0
                     if slopes.len % 2 == 1 {
                         dipSlopeS = slopes[mid] * 1000.0
                     } else {
@@ -1049,6 +1050,7 @@ function Monitor(cmd, label, intervalSec, verdictMode, budgetSec, maxEndLive) {
         # (OSError) and is skipped.
         pollCount += 1
         sampled = false
+        m = void
         if pollCount % rssEvery == 0 {
             try {
                 m = sys.processMemory(pid)
