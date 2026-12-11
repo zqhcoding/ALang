@@ -1,9 +1,10 @@
 #!al
 # readLine() over a piped line containing an invalid-truncated byte stream
 # ("A" + E4 BD A0 + "B" + newline): the line reader must not crash or lose
-# bytes; the complete valid sequence decodes to one codepoint. readLine KEEPS the line
-# terminator (pinned contract on every platform -- see
-# with a 4-codepoint view.
+# bytes; the complete valid sequence decodes to one codepoint. readLine
+# STRIPS the line terminator (mainstream contract on every platform -- see
+# tests/io/test_readline_strip_terminator.al), so the decoded line is a
+# 3-codepoint view.
 
 line = readLine()
 

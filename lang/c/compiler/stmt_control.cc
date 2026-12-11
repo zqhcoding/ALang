@@ -293,7 +293,7 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
   // an outer slot, so the old reuse/const-reject/read-then-shadow rules no
   // longer apply to the element position.
   bool elemRouteExtern = false;
-  ssize_t elemShadowedIndex = -1;
+  ssize_t elemShadowedIndex = FindSymbolIndex(elemName);
   ssize_t elemIndex = -1;
   if (elemExtern) {
     // Hidden element slot: the element name itself gains no local binding, so
@@ -302,12 +302,17 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
     std::string elemVarName = "__for_elem_" + std::to_string(hiddenSeq) + "_" + elemName;
     elemIndex = AddSymbol(elemVarName);
     elemRouteExtern = true;
-  } else if (CurrentCode().type == CodeModule) {
-    // Module-level loop: the element IS a module global (module frame locals
-    // are globals). Reuse the existing pool entry (an intrinsic preset slot
-    // shadows like a module-level assignment) and keep the binding alive
-    // after the loop -- the module-level binding rule (the module-level binding rule) persists.
-    elemShadowedIndex = FindSymbolIndex(elemName);
+  } else if (CurrentCode().type == CodeModule &&
+             (elemShadowedIndex < 0 ||
+              (elemShadowedIndex < intrinsicSize_ && importedNamespaceToModule_.count(elemName) == 0))) {
+    // Module-level loop over a fresh name or a builtin-function name: the
+    // element IS a module global (module frame locals are globals). Reuse the
+    // existing pool entry (a builtin preset slot shadows like a module-level
+    // assignment) and keep the binding alive after the loop, matching a
+    // module-level assignment of the same name. An import binding never
+    // takes this path even when it overwrote a builtin preset slot: the
+    // namespace object in that slot must survive the loop (the element gets
+    // its own slot and the import binding is restored at loop exit).
     elemIndex = AddSymbol(elemName);
     CurrentCode().localDeclNames.insert(elemName);
     NoteModuleFuncRebind(elemName);
@@ -315,7 +320,6 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
       killedNamesByCode_[CurrentCodeIndex()].erase(elemName);
     }
   } else {
-    elemShadowedIndex = FindSymbolIndex(elemName);
     // Pool entry now, name binding deferred: the iterator expression (and
     // the range-shadow checks) must resolve against the pre-loop bindings.
     elemIndex = AddSymbolNoMap(elemName);
