@@ -76,7 +76,7 @@ WAITING→READY 认领 + deferredWake/enqueue（Dekker 握手）之间仍有窗�
 的 release 阀门、#107/#114 的入队握手属于同一问题域。stress 微切片加上
 AL_GC_THRESHOLD=1 的高频屏障，把该窗口放大到必然触发的程度。
 
-**注意**：归因未定案。打 flag 之前的下游 2835061c 二进制曾同崩（8/8，热窗口），
+**注意**：归因未定论。打 flag 之前的下游 2835061c 二进制曾同崩（8/8，热窗口），
 但 35cb04cf（全部修复之前）与各中间提交在冷窗口采样均 0/6。发现路径的同期伴随
 当轮 native-retained flag 修复带来的多次重建与负载变化，无法排除热窗口偏置。
 修复方向不变，归因待同等负载下的 bisect。
@@ -89,7 +89,7 @@ AL_GC_THRESHOLD=1 的高频屏障，把该窗口放大到必然触发的程度�
 ## 2026-10-16 深挖补充（根因修正：不是 park 的竞争窗口，而是 coro 完成语义与守卫的交互）
 
 增强 FRAMESWAP 转储（bust 时打印失败帧的 code/type/instsBase/instsCount）后，
-触发帧的精确身份定案：协程根帧（`MakeCoroRootFrame`：type=CodeModule、
+触发帧的精确身份结论：协程根帧（`MakeCoroRootFrame`：type=CodeModule、
 code=0、instsCount=0，设计上永不执行、只供全局访问）。而同一场压力轮中，
 入口模块帧（instsCount=218，即满额）也合法在场，两种 CodeModule 帧并存。
 
@@ -105,10 +105,10 @@ bust，但放行了"根帧顶置被派发"这个状态本身，且 #189 的 bust
 继续出现，因此撤销。②instsCount==0 单项豁免：方向相反（入口帧的 218 被误判拒绝），
 因此撤销。严格检查已恢复（当前树等于已知基线行为）。
 
-**定案方向（待专项）**：spawn 协程的完成判定改为 `frameDepth_ <= 1`（函数帧
+**定论方向（待专项）**：spawn 协程的完成判定改为 `frameDepth_ <= 1`（函数帧
 返回即 DONE，根帧的 result 槽按 InstReturnVal 的 returnModuleToCaller 语义
 捕获），并审计 returnModuleToCaller 在根帧上的置位/消费链。这决定 DONE 传播
-是否已被根帧语义破坏。闭环判据：park_swap 守卫 + chaos 在 stress+GC1 下 20 轮
+是否已被根帧语义破坏。完成判据：park_swap 守卫 + chaos 在 stress+GC1 下 20 轮
 零 bust，全量三轮含 stress 全绿。
 
 ## 修复方向
@@ -118,7 +118,7 @@ bust，但放行了"根帧顶置被派发"这个状态本身，且 #189 的 bust
    到 swap 完成之后，或认领方在启动切片前等待 swap 完成）；
 2. 防御检查：slice 启动时校验 `hf->stack.size() >= hf->stackDepth`，空栈即受控
    bust，并留下 FRAMESWAP 现场记录；
-3. 闭环判据：守卫 ×20 轮零 bust + 全量三轮（含 stress 轮）。
+3. 完成判据：守卫 ×20 轮零 bust + 全量三轮（含 stress 轮）。
 
 ---
 

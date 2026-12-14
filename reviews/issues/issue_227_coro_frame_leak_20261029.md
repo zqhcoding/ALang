@@ -57,7 +57,7 @@ AL_CO_MN=1 AL_CO_MAXPROCS=1 AL_GC_THRESHOLD=5000 AL_GC_STATS=1 timeout 120 \
 沿 REFNODE 的未配对 R 站点逐个审计（每个泄漏单位一个 Slot 拷贝点）；
 AL_FRAME_LEAK_SCAN 已能定位活帧的全部 slab/堆持有者，可直接验证修复。
 
-## 定案与修复（2026-10-29）
+## 定论与修复（2026-10-29）
 
 REFNODE 轨迹收敛后逐站点审计定位：`SpawnCoroFromStack`（spawn 栈帧路径）
 先取调度器所有权的 `GcRef`、再入队，但**未置 `queuePinned`**——入队分支按

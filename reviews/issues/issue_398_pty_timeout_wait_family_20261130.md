@@ -14,7 +14,7 @@
 
 ## 修复方向
 
-超时先范围校验（>INT32_MAX 或非法类型 → TypeError/ValueError；负 = 无限按 SPEC 明文化）；wait 弃管前升级 SIGKILL 兜底并保留 pid 或显式弃管状态区分；rows/cols 范围校验（spawn 与 setSize 一致）；read 出口按字符串长度做 UTF-8 边界处理（残尾留缓冲）。守卫：超时三值、HUP 忽略子进程被收割、尺寸负向、跨块 UTF-8 完整性。
+超时先范围校验（>INT32_MAX 或非法类型 → TypeError/ValueError；负 = 无限按 SPEC 明文化）；wait 弃管前升级 SIGKILL 后备并保留 pid 或显式弃管状态区分；rows/cols 范围校验（spawn 与 setSize 一致）；read 出口按字符串长度做 UTF-8 边界处理（残尾留缓冲）。守卫：超时三值、HUP 忽略子进程被收割、尺寸负向、跨块 UTF-8 完整性。
 
 ## 修复记录（2026-12-03）
 

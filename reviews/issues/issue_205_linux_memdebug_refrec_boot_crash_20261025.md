@@ -3,7 +3,7 @@
 - **类别**：VM 诊断层（memdbg REFREC / 平台可移植性 × LTO）
 - **风险**：**高**（`AL_MEM_DEBUG=1` 显式开启诊断层后，在 Linux x86_64 release 构建上
   必然 SIGSEGV（rc=139，2ms 内，任何含最小 mem_control 的脚本都如此）；**整套 REFREC 诊断
-  工具链（#191 系列的引用核对方法）在 Linux release 不可用**，而 Linux 是权威泄漏门禁
+  工具链（#191 系列的引用核对方法）在 Linux release 不可用**，而 Linux 是权威泄漏验证
   平台；`AL_REF_REC=0` 可绕过（已验证），但该开关的存在意义（默认开启）被破坏）
 - **日期**：2026-10-25
 - **状态**: resolved（2026-10-27 审计方验收通过：纯净 Release 实机 AL_MEM_DEBUG=1 mem_control rc=0；状态行 2026-11-16 审计对齐）
@@ -73,7 +73,7 @@ AL_MEM_DEBUG=1 AL_REF_REC=0 output/bin/al tests/gc/mem_suite/src/mem_control.al 
 
 ## 关联
 
-- #191 系列的 REFREC 逐 ref 核对方法在 Linux（权威门禁平台）当前不可用，
+- #191 系列的 REFREC 逐 ref 核对方法在 Linux（权威验证平台）当前不可用，
   本工单的修复是该诊断能力在 Linux 可用的前提。
 - 与 #204/#206 同日发现（同为 2026-10-25 Linux 会话）；#204/#206 已在 Linux
   以 `AL_REF_REC=0` 绕过本工单的崩溃，完成跨平台复现确认。

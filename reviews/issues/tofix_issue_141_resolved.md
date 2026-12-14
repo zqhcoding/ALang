@@ -9,14 +9,14 @@
   四类可达的跨 worker 野写候选（见 `tofix_issue_137.md`），其中容器快路径与
   等待槽两类，与单据记录的"陈旧写落点漂移"这一暴露形态同族。
 
-## 写者审计闭环
+## 写者审计完成
 - **SPEC 引用**: `A_LANG_SPECIFICATION.md` §21.6（所有权三条消化路径）、§22.5（GC mark-sweep）。#164 与 TSan 批次共同闭合了 slab 野写问题。
 
 1. **#164 消除已定位写者（代码核验）**：`FindLoadedName`（call.cc:3569）带
    `fromFrameVars` 出参；非帧源（attrs 桶槽位/names 表项）统一改走
    `FindOrCreateCellUpvalue` 捕获即快照（isClosed cell，不进 openUpvalues_ 链），
    FlatHashMap 内部指针不再进入开放 upvalue。
-2. **TSan 追猎（本会话）**：Apple clang 21 的 arm64 TSan 运行时可用（门禁配置过时，
+2. **TSan 追猎（本会话）**：Apple clang 21 的 arm64 TSan 运行时可用（验证配置过时，
    方案见 `docs/agents/tsan.md`）。全量插桩下 FA 应用冷缓存 boot 由 7 warnings +
    SIGSEGV 修复至 0 warnings + rc=0；mn_chaos 等 churn（反复创建并丢弃对象）守卫
    全部通过。修复的四类

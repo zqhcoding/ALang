@@ -17,4 +17,4 @@
 
 ## 验收建议
 
-`tests/list/` 钉测：混合排序错误形态、unique 等价类与 == 一致性、min/max 联动。SPEC §9.7 同步。
+`tests/list/` 契约测试：混合排序错误形态、unique 等价类与 == 一致性、min/max 联动。SPEC §9.7 同步。

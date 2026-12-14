@@ -5,8 +5,8 @@
   dump 退化成只有裸地址的清单，离线符号化的完整流程依赖二进制文件在场；检测层没有损失，新守卫按设计拦截了退化）
 - **日期**: 2026-10-29（审计方验收会话发现）
 - **状态**: resolved（三方面全部完成：Linux 指纹段、suspend-capture 的 sym 行、单 worker no-fire 的
-  结构性结案，双平台守卫绿，见文末当日节）
-- **关联**: `5ce84806`（现场排查自足特性本体）/ `95f32259`（自守卫）/ #219（四份 dump 的行级定案依赖同一符号化通道）
+  结构性关闭，双平台守卫绿，见文末当日节）
+- **关联**: `5ce84806`（现场排查自足特性本体）/ `95f32259`（自守卫）/ #219（四份 dump 的行级定论依赖同一符号化通道）
 
 ## 观测行为（实测，macOS arm64，HEAD `5263a514`，Release 构建）
 
@@ -38,8 +38,8 @@ FAIL（1186 轮中的唯一失败）。守卫按设计拦住了退化。
 ## 影响
 
 - 单 worker 形态（嵌入式宿主、资源受限部署、显式设置 `AL_CO_MAXPROCS=1` 的用户）
-  的崩溃现场排查缺少帧符号化段：#219 那种行级定案流程在该形态不可用。
-- 间歇性成本：套件跨轮结果不一致判 FAIL，每次全量门禁都要额外做一次
+  的崩溃现场排查缺少帧符号化段：#219 那种行级定论流程在该形态不可用。
+- 间歇性成本：套件跨轮结果不一致判 FAIL，每次全量验证都要额外做一次
   triage（失败原因排查）。
 
 ## 根因方向
@@ -60,7 +60,7 @@ output/bin/al tests/gc/test_gc_forensics_dump_selfsufficiency.al
 
 ## 追加（2026-10-29 审计方验收第二轮）：Linux 平台上现场排查自足能力完整缺失（非单 worker 专属）
 
-Ubuntu 主机 Linux 门禁（2026-10-29，HEAD `06122eb8`）：
+Ubuntu 主机 Linux 验证（2026-10-29，HEAD `06122eb8`）：
 
 - `gc/test_gc_forensics_dump_selfsufficiency.al` 主轮、单 worker、GC stress 三轮全部 FAIL
   （macOS 仅单 worker 轮 FAIL，两个平台的失败原因不同根）。
@@ -77,7 +77,7 @@ Ubuntu 主机 Linux 门禁（2026-10-29，HEAD `06122eb8`）：
 
 ## 追加（2026-10-29 第三轮，macOS）：守卫跨轮 FAIL 存在第二条退化路径，即 watchdog 未触发
 
-同样命令复测（macOS arm64，HEAD `d8377dad`，Release，2026-10-29 全量门禁
+同样命令复测（macOS arm64，HEAD `d8377dad`，Release，2026-10-29 全量验证
 single-worker 轮唯一失败）：守卫行 90 断言依旧命中，但 dumpDir 内只有一个
 dump 段，由 selftest 段产出；`al_forensics_guard` 目录仅一份 `al_crash_*` 日志，
 守卫 stderr 中 `[CRASH]` 块全部指向同一份。也就是说该轮中 watchdog 子进程没有
@@ -119,10 +119,10 @@ SIGUSR1 握手不可达的 uninterruptible straggler）原先只产出裸 pc。�
 sysmon 线程侧经 `CrashDumpSymbolizePc`（dladdr）补 `sym ` 行；目标线程被挂起不影响
 主映像的符号解析。SIGUSR1 握手可达的栈（backtrace_symbols）原本就带符号。
 
-**第 3 项（单 worker 看门狗 no-fire）— 按结构性原因结案**：单 worker 形态没有 GC
+**第 3 项（单 worker 看门狗 no-fire）— 按结构性原因关闭**：单 worker 形态没有 GC
 barrier quorum，straggler 场景不成立（straggler 完成后正常退出，不会触发
 watchdog abort）。这是形态本身不存在，不是缺陷。守卫的 leg2 分支按此跳过
-（71ec1731，gc 门禁 3 轮绿）。
+（71ec1731，gc 验证 3 轮绿）。
 
 **单 worker 形态的现场排查自足性现状**：leg1（selftest dump，非看门狗路径）双模式
 全绿，symbolized frames / uuid / asan ingest / island replay 齐全；看门狗 dump 在

@@ -3,7 +3,7 @@
 - **分类**：SPEC 一致性（§18 其他特性）
 - **风险等级**：中（多处在文档内自相矛盾或与实现相反）
 - **日期**：2026-09-11
-- **状态**：resolved（2026-09-12 专项闭环；实现修复或 SPEC 刷新已完成，记录见 reviews/issues/summary.md）
+- **状态**：resolved（2026-09-12 专项完成；实现修复或 SPEC 刷新已完成，记录见 reviews/issues/summary.md）
 - **发现来源**：`reviews/spec_audit_20260911.md` §BC11
 
 ## 现象（均在基线 `78cdcb41` 验证）
@@ -23,7 +23,7 @@
 8. **any()/all()**：已注册实现（`lang/c/compiler/compiler.cc:7707`；实测 `any([1==2, 2==2])` → true，且仅接受恰好 1 个 list 参数），函数总览与全 SPEC 均未记载。
 9. §18.1.4 引用"详见 §18.3 `type()` 返回值表"，但 §18.3 只有 7 个示例，无任何返回值表。
 10. **yield**：§18.9（12657–12662 行区段）把 `yield` 列为"保留关键字，解析时产生错误"，实际上 `yield` 语句已实现（§13.9 整节、`keyword.list` 现役、`CompileYield`），实测 `function Generate() { yield value }` 正常编译；仅带值生产器 yield 未实现。
-11. **过程性措辞**：12179/12205 行区段出现"参数化校验范围（**阶段 4 定案**）/校验规则细则（**阶段 4 定案**）"。用户文档不应引用过程代号（对应校验规则已由上游 `53ed2afb`/`711a0423` 等实现，措辞应改为陈述现状）。
+11. **过程性措辞**：12179/12205 行区段出现"参数化校验范围（**阶段 4 定论**）/校验规则细则（**阶段 4 定论**）"。用户文档不应引用过程代号（对应校验规则已由上游 `53ed2afb`/`711a0423` 等实现，措辞应改为陈述现状）。
 12. **assert() 零参（2026-09-12 复核补充）**：签名表外的零参调用 `assert()` 静默 no-op：不抛 `TypeError`、不断言失败、返回 void（实测 rc=0 无输出）；与 §18.6 总述"类型/参数错误时抛 `TypeError`"不符，宜补 arity 校验或另立工单。
 
 ### §18.1.4 异常输出格式（与 #36 交叉）
@@ -42,7 +42,7 @@
 
 1. assert 统一为"falsy（truthiness）即抛 AssertionError，默认消息 `assertion failed, got <value>`"；input() 行改"自动推断类型（引号→str、数字→int/float、否则 str；EOF 返 void）"。
 2. print/println 签名改 `(...any) -> void`（或决定实现 sep/end 另立功能单）；dict 奇参三处改 TypeError；open 行补"需先 import fs"；eval 行改"字符串编译失败为致命诊断（不可捕获）；运行期错误按正常异常抛出"。
-3. 函数总览补 `any(list)`/`all(list)`（含单 list 参数约束）；e.className 改 (str)；§18.3 补 type() 返回值总表或改引用；yield 行改"`yield` 语句已实现（见 §13.9），带值生产器 yield 未实现"；删"阶段 4 定案"措辞。
+3. 函数总览补 `any(list)`/`all(list)`（含单 list 参数约束）；e.className 改 (str)；§18.3 补 type() 返回值总表或改引用；yield 行改"`yield` 语句已实现（见 §13.9），带值生产器 yield 未实现"；删"阶段 4 定论"措辞。
 4. §18.1.4 `<: e` 注释补 `<类名>:` 段；§18.1.6 拆分"Exception 根类实例（有前缀）vs 用户 throw 原始值（裸值）"。
 
 ## 关联

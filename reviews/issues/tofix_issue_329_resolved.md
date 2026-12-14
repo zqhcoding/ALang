@@ -14,6 +14,6 @@
     `test_gc_cycle_micro_shapes.al`、`test_gc_coro_cancel_frame_churn.al`、
     `test_gc_bigstring_container_churn.al` 全部 rc=0，零 AddressSanitizer 报告。
   - release `bash tests/run.sh --fresh --only gc`：六轮 73/73 全绿（与 #325
-    同一轮门禁）。
+    同一轮验证）。
 - **验收门槛**: ASan FULL 模式 stress 采样零 use-after-poison；非 ASan 构建的
   stale 跳过语义不变。

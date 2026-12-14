@@ -8,7 +8,7 @@
   写入支持目录（PyFloatStr 保真 + lifetimeSec 自终止），并入 SPEC 套件；
   `test_http_timeout.al` 四段断言全部通过，其中包括重叠窗口的真并发场景；
   SPEC 全量套件连续两轮全绿；见 `tofix_issue_120_resolved.md`）
-- **历史**: open（迁移方案已定案并完成首版实现。实施受阻于新立 #123：
+- **历史**: open（迁移方案已有结论并完成首版实现。实施受阻于新立 #123：
   ALang 版 fixture 的重叠延迟请求在单实例 http.server 内被串行化，
   test_http_timeout 步 4 超时。Python fixture 暂留，待 #123 修复后重启迁移）
 

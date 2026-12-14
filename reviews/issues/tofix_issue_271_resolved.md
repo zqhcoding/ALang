@@ -4,7 +4,7 @@
 - **登记日期**: 2026-11-02
 - **关联**: `issue_240_socket_listener_teardown_uaf_20261102.md`；守卫 `tests/socket/test_socket_listener_close_active.al`
 
-## 定案
+## 定论
 
 `OnTcpAcceptEvent` 为每个已接受 client fd 注册 watcher 时以**监听端的
 SocketContext** 作回调 user-data；`TearDownListenerCtx`（`udpClose(监听句柄)`

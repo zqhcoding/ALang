@@ -1,6 +1,6 @@
 # tofix_issue_242: 嵌套图调用 SIGSEGV
 
-- **状态**: tofix（2026-11-03 止血落树，待审计方验收）
+- **状态**: tofix（2026-11-03 止血合入，待审计方验收）
 - **登记日期**: 2026-11-02
 - **关联**: `issue_242_nested_graph_sigsegv_20261102.md`；守卫 `tests/graph/test_graph_nested_reject.al`
 - **范围说明**: 本单为止血（编译期拒绝 + 指导性错误）；图上下文传递的完整实现
@@ -8,7 +8,7 @@
   `68a92bbf`）已对图调用给出引导性 RuntimeError；本修复补齐 `-r` 构建下
   的崩溃问题。
 
-## 定案
+## 定论
 
 嵌套图两种形态在 `-r` 构建下直接 SIGSEGV（exit 139）：
 `GraphExecutor::RunGraph` 线程代理 lambda 内解引用未初始化的嵌套图上下文

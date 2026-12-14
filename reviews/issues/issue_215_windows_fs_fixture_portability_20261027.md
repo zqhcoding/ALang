@@ -1,7 +1,7 @@
 # 215: [测试可移植性] Windows/NTFS 挂载面上测试夹具前提不成立家族（fs.chmod 平台缺口 × scandir 权限可见性）
 
 - **类别**：测试夹具可移植性（#173 家族延续）
-- **风险**：低-中（不是解释器缺陷。Windows 全量门禁始终假红，使真回归无法被看到）
+- **风险**：低-中（不是解释器缺陷。Windows 全量验证始终假红，使真回归无法被看到）
 - **日期**：2026-10-27
 - **状态**: resolved（2026-10-29 审计方验收通过。macOS 正常臂和缓存清理双跑均绿；状态行在 2026-11-16 审计中与实际对齐）
 
@@ -10,7 +10,7 @@
 | 测试 | 现象 | 甄别 |
 |---|---|---|
 | `fs/test_fs_iswritable.al` | R1+R2 FAIL：`OSError: chmod is not supported on Windows`（test 自身第 12 行 `fs.chmod(TMP, 0o444)` 平台显式抛出） | **测试体调用了 Windows 不支持的 API**：需要加 Windows skip 分支（与 raw_mode 的 POSIX-only SKIP 对称） |
-| `fs/test_fs_scandir_iterate_denied.al` | R1+R2 FAIL（自防 "chmod 0 never became visible" 超时） | **NTFS 权限位前提不成立**：与 Linux 侧 fuseblk(NTFS) 数据盘同根因（探针：fuseblk 上 chmod 0 无效，ext4 上生效）。单据 #210 的三分法已定案为环境性问题 |
+| `fs/test_fs_scandir_iterate_denied.al` | R1+R2 FAIL（自防 "chmod 0 never became visible" 超时） | **NTFS 权限位前提不成立**：与 Linux 侧 fuseblk(NTFS) 数据盘同根因（探针：fuseblk 上 chmod 0 无效，ext4 上生效）。单据 #210 的三分法已有结论为环境性问题 |
 | `pty/test_pty_rawmode_off_on_cycle.al` | 仅 R1 FAIL（R2 单 worker 轮 PASS + 审计方 solo ×3 全绿，AL_TEST_BIN 置位后） | **调度相关的单次 flake（偶发失败）**：矩阵自报 "Inconsistent verdicts across rounds"。建议常态重跑确认后维持观察（#173 stress flake 同族） |
 
 ## 修复方向（测试维护，非解释器）

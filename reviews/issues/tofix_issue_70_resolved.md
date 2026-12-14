@@ -17,7 +17,7 @@ native-class/ptr 十类可用；str/bytes 按携带字节长判定，NUL 开头�
 仍为 truthy；容器在三种上下文一致拒绝），由 `InstJumpTrue`/`InstJumpFalse`/
 `InstUnaryNot` 三个站点共同驱动。`not x` 即「x 的条件真值」取反；容器
 `not` 保持 TypeError（与条件契约一致，见阶段 5 的锁定测试）；bool() 真值
-（空容器 falsy）不动——A5 容器真值统一性仍为 spec-ambiguous，待定案。
+（空容器 falsy）不动——A5 容器真值统一性仍为 spec-ambiguous，待决策。
 
 ## 验证记录（开发方）
 

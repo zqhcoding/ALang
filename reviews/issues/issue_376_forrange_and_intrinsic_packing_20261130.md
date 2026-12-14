@@ -7,7 +7,7 @@
 
 ## 现象
 
-1. 单参 `for i : range(n)` 特化为计数循环：边界未做 int 检查即进 `Compare LessThan`——float 边界数值比较通过（多循环）、str/bool/void 边界落入排序 false 兜底（零次循环、无诊断）；与调用形式（TypeError）不一致；阴影名 `range` 也不解析（特化按拼写匹配）。
+1. 单参 `for i : range(n)` 特化为计数循环：边界未做 int 检查即进 `Compare LessThan`——float 边界数值比较通过（多循环）、str/bool/void 边界落入排序 false 后备（零次循环、无诊断）；与调用形式（TypeError）不一致；阴影名 `range` 也不解析（特化按拼写匹配）。
 2. 内置调用 offset 打包：`(0 << 20) | 1` 与"位置 1 参"无法区分——`sorted(key=f)`/`sorted(reverse=true)` 被 VM 当位置 1 参调用，`crbegin()+1` 取到的槽是关键字名字符串，`GetIntrinsic()` 读其地址低字节（0/8/16…72 均是合法内置 id）→ 分发到 bool/dict/exit/… 随机内置（`exit` 直接退出进程）。
 3. 容器字面量以元素数为 offset 发 `Inst_CallIntrin`：≥2^20 时高位被解码为 posCount（`[百万元素]` → posCount=1 的错误分发）。
 

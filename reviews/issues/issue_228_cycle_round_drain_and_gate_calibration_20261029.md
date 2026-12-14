@@ -23,7 +23,7 @@ DeferFree）无限堆积不回收，槽位不回 freelist，分配器持续 carv
 
 ## 2. fs_finalize 残余页增长（已修复）
 
-补 drain 后 b96 桶页仍单调增长（live 始终为 33 对象，实测 65k 页）。定案：
+补 drain 后 b96 桶页仍单调增长（live 始终为 33 对象，实测 65k 页）。结论：
 ASan 构建下 `TrapOn()` 无条件为真——每次 Free 进隔离区（quarantine）而非
 thread cache，页只在 GC 轮的 `ReleaseTrappedPages()` 归还；`Collect`/
 `DrainOnlyRound` 每轮都调用，**`CycleRound` 同样漏调**——cycle 门 ASan 运行

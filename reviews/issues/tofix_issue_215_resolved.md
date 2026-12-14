@@ -1,6 +1,6 @@
 # tofix_issue_215: 夹具前提在 Windows/NTFS 挂载点上不成立的系列问题（fs.chmod 平台缺口 × scandir 权限可见性）
 
-- **状态**: tofix（测试维护移交项，开发方处置落树待验收）
+- **状态**: tofix（测试维护移交项，开发方处置合入待验收）
 - **登记日期**: 2026-10-27
 - **关联**: #173 家族延续；#210 三分法中的夹具项（本单收尾项 2）
 
@@ -9,7 +9,7 @@
 1. **`test_fs_iswritable.al`**：Windows 臂 SKIP（`sys.platform == "windows"` →
    `SKIP` + `exit(0)`，与 pty 家族同一约定）。测试体的 `fs.chmod` 在 Windows 是
    记录在案的平台缺口（显式抛），且断链臂依赖 `ln(1)`（Windows 不存在）；
-   isWritable 语义由 POSIX 平台门禁承载。
+   isWritable 语义由 POSIX 平台验证承载。
 2. **`test_fs_scandir_iterate_denied.al`**：按文件系统能力跳过——chmod 0 后 `WaitMode`
    回读不可见（fuseblk/NTFS 数据盘上 chmod 为 no-op）→ `SKIP` + 清理 + `exit(0)`
    替代原 `throw RuntimeError("chmod 0 never became visible")`；拒绝语义在

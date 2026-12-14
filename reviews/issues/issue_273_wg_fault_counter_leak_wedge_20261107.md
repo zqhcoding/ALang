@@ -3,7 +3,7 @@
 - 分类: 协程运行时（waitGroup 与故障语义）：契约缺口，表现为永久挂死
 - 风险: 中。`wg.add(1)` 加 `co { … }`（体内任何未捕获异常）再加 `wg.wait()`（无超时），就会确定性地进入全睡挂死（wedge），30s 后 watchdog abort 整个进程。这种自然写法很容易踩中。Go 里等价代码会被 panic 直接带崩进程，问题暴露得更快也更明确。
 - 日期: 2026-11-07。排查审计方弱引用竞态抖动探针时误伤发现。
-- 状态: resolved，2026-11-11 审计方验收通过。`bcb6c90f` 实现定案选项 1：SPEC §14.10 的故障与计数契约，SPEC 回归测试全部通过，见 tofix_issue_273_resolved.md
+- 状态: resolved，2026-11-11 审计方验收通过。`bcb6c90f` 实现选定方案 1：SPEC §14.10 的故障与计数契约，SPEC 回归测试全部通过，见 tofix_issue_273_resolved.md
 
 ## 观测行为（实测，macOS arm64 release）
 
@@ -54,7 +54,7 @@ EOF
 timeout 60 output/bin/al /tmp/wg_hang.al   # 30s watchdog abort, rc=134
 ```
 
-## 定案建议（供所有者裁决）
+## 决策建议（供所有者裁决）
 
 1. SPEC 补契约（最小处置）：§14.10 增补「故障协程不执行 done()；无超时
    wait() 在计数永不能归零时即 all-asleep 死锁（§14.12 watchdog 上报）；配对

@@ -8,7 +8,7 @@
 
 ParseCallAndAttribute 的后缀循环按「Call → Subscript → Attribute」顺序消费，
 并且属性后缀一旦未命中就立即返回：`arr[0]` 消费完下标后，同一轮属性未命中即
-退出循环，`(` 落到语句层的兜底分支，报 `can not handle token: [Separator: (]`。
+退出循环，`(` 落到语句层的后备分支，报 `can not handle token: [Separator: (]`。
 于是括号绕行 `(arr[0])()` 可用、直接调用却被拒绝，自相矛盾；函数一等值的
 链路在解析层断开（§6.3.3 链式调用、§6.2.1 函数值语义）。
 

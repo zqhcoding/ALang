@@ -1,19 +1,19 @@
 # Issue #231: [测试基建/低-中] string 下标线性扫描计时天花板在模式轮负载下欠稳（test_string_subscript_scan 跨轮抖动）
 
 - **分类**: 测试基建（计时天花板 × 模式轮负载）/ 上游 perf 批次的验收事项
-- **风险**: **低-中**（测试自身为计时判定：200k 码点混合 ASCII/UTF-8 扫描，ASan 下标称 ~7s，天花板须"clear every supported build multiplier"。在全量门禁的 mode 轮（单 worker/压力轮）负载窗口内两次先失败，重试后一次 PASS 一次 FAIL。判定对机器负载敏感，全量门禁被单点抖动阻断）
+- **风险**: **低-中**（测试自身为计时判定：200k 码点混合 ASCII/UTF-8 扫描，ASan 下标称 ~7s，天花板须"clear every supported build multiplier"。在全量验证的 mode 轮（单 worker/压力轮）负载窗口内两次先失败，重试后一次 PASS 一次 FAIL。判定对机器负载敏感，全量验证被单点抖动阻断）
 - **日期**: 2026-10-30
 - **状态**: resolved（2026-10-30 开发方按方向 (b) 完成实施：8 段等分扫描 + 段速率比值判定（max/min < 8）。负载尖峰对全部段等比放大，而二次方回归呈 ~15x 段增长，因此判定对负载免疫；60s 总长 backstop 拦住真正的 hang；正确性断言（检查点读值+码点计数）原样保留）
 
-## 观测行为（实测，全量门禁 4 轮）
+## 观测行为（实测，全量验证 4 轮）
 
 | 轮 | 判定 |
 |---|---|
 | 主轮（ALang Test Suite） | 先失败后重试 PASS（`Running: ... (retry after failure) ✓ PASS`） |
-| 单 worker 轮 | 先失败后重试 FAIL（跨轮不一致，门禁 exit 1 的两个来源之一） |
+| 单 worker 轮 | 先失败后重试 FAIL（跨轮不一致，验证 exit 1 的两个来源之一） |
 | 直跑 ×3（清 .alc） | 3/3 PASS（exit 0） |
 
-同门禁 stress 轮另有一例 `test_co_wait_chain_native_stack.al` 失败（stress
+同验证 stress 轮另有一例 `test_co_wait_chain_native_stack.al` 失败（stress
 env 直跑 PASS），属于 wait-chain native 栈既有 open 家族（issue_185 系），
 不在本单范围。
 
@@ -32,7 +32,7 @@ AL_MARK_VERIFY、单 worker 串行化）留足余量；ASan 载荷 ~7s 在天花
 # 直跑（清缓存）应稳定 PASS：
 rm -rf tests/string/.alc
 timeout 120 output/bin/al tests/string/test_string_subscript_scan.al
-# 门禁复现：全量 tests/run.sh --fresh，观察 string 类在主轮/单 worker 轮
+# 验证复现：全量 tests/run.sh --fresh，观察 string 类在主轮/单 worker 轮
 # 的 (retry after failure) 轨迹（本批次实测：主轮 retry PASS、单 worker retry FAIL）
 ```
 
@@ -47,4 +47,4 @@ timeout 120 output/bin/al tests/string/test_string_subscript_scan.al
 - 60s 总长 backstop 拦住真正的 hang（ASan 标称 ~7s，8x 余量）；
 - 值断言（s[i] 检查点 + sumLen 计数）原样保留，计时改动不影响正确性。
 
-验证：直跑 PASS（清缓存）、门禁 `--test string/test_string_subscript_scan.al` PASS。
+验证：直跑 PASS（清缓存）、验证 `--test string/test_string_subscript_scan.al` PASS。

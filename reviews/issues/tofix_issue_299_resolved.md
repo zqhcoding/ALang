@@ -5,7 +5,7 @@
 - **关联**: `issue_299_vm_teardown_stdout_state_invalid_free_20261119.md`；
   修复 `4e1e77691`；守卫 `tests/pty/test_stdout_cancel_wakeup.al`
 
-## 定案
+## 定论
 
 崩溃点已在二进制级确认：`~VM → CleanupCoroNativeContexts+0x54` 的
 `delete st`（UUID 一致的二进制反汇编，+0x50 处为 `bl __ZdlPv`，不是虚表路径），

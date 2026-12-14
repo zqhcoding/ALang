@@ -56,13 +56,13 @@ HEAD 完全等价之后仍然崩溃，因此专项的全部行为改动都被排
 
 三个新增字段全部放到 VMExec/VM/CoroScheduler 三个 struct 的末尾，越界写的
 落点回到无害区域。结果是：TSan 全量构建 0 race、0 崩溃，mini 套件 6/6 通过，
-普通构建和 ASan 构建的门禁全部通过。
+普通构建和 ASan 构建的验证全部通过。
 注释中已写明字段尾置（tail-placed）的原因，后续向这三个 struct 中部插入字段的改动
 需要警惕再次移动越界写的落点。
 
 ## 待办（独立调查）
 
-1. 在 Linux x86_64 的 TSan 构建（官方门禁平台）上复验，确认现象是否一致；
+1. 在 Linux x86_64 的 TSan 构建（官方验证平台）上复验，确认现象是否一致；
 2. 定位越界写的来源。候选手段：在 TSan 下对 `upvaluePool_.allUpvalues_` 设置硬件
    watchpoint（注意 lldb 在 TSan 二进制上的地址求值问题：表达式求值结果与
    实际监视地址可能不一致，需用 `watchpoint set -a` 校验）；或者对
@@ -117,7 +117,7 @@ observerDriveTarget_/coroSavedStack_/openUpvalues_ == nullptr`、
   插入字段的改动再次暴露同类症状，优先用本单的布局重建法（把尾置字段移回
   中部）、Run 后成员自检，再加普通构建下的 lldb watchpoint（普通构建下 watchpoint
   可靠，TSan 下不可靠）这三步复现抓捕。
-- Linux x86_64 的 TSan 复验项仍然开放。现象已消失，该项自然降级为常规门禁。
+- Linux x86_64 的 TSan 复验项仍然开放。现象已消失，该项自然降级为常规验证。
 
 ## 复现
 

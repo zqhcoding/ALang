@@ -3,11 +3,11 @@
 - **状态**: tofix（2026-11-02 修复已提交，待审计方验收）
 - **登记日期**: 2026-11-02
 - **关联**: `issue_249_popen_binary_mode_posix_20261102.md`；守卫 `tests/os/test_os_popen_modes.al`
-- **定案依据**: 用户决策，参考主流实现。POSIX `popen(3)` 规范只接受 `r`/`w`；
+- **定论依据**: 用户决策，参考主流实现。POSIX `popen(3)` 规范只接受 `r`/`w`；
   CPython `os.popen` 源码 `if mode not in ("r", "w"): raise ValueError`（全平台
   一致）；Go/Node 的进程管道没有模式串，底层传的就是字节。
 
-## 定案
+## 定论
 
 模式白名单放行了 `"rb"`/`"wb"`，但 POSIX `popen(3)` 拒绝 `b` 修饰符。
 `os.popenBytes("printf a", "rb")` 在校验层放行后，在底层 spawn 处失败，

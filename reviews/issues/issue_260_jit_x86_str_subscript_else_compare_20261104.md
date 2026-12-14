@@ -10,7 +10,7 @@
 
 ## 观测行为（实测，Ubuntu 主机 Linux x86-64，HEAD `cab9d112`）
 
-门禁双轮失败 + 直跑 3/3 确定性（`tests/jit/test_str_subscript_trace.al`，assert `one 'z' per window` 失败）：
+验证双轮失败 + 直跑 3/3 确定性（`tests/jit/test_str_subscript_trace.al`，assert `one 'z' per window` 失败）：
 
 ```bash
 output/bin/al -j=disable tests/jit/test_str_subscript_trace.al   # PASS（解释器值语义正确）
@@ -38,7 +38,7 @@ output/bin/al tests/jit/test_str_subscript_trace.al              # FAIL 3/3（rc
 ## 影响
 
 - 默认 JIT 配置下所有走热路径的字符串下标+相等比较的 else 嵌套形状静默错值；命中范围很广（解析器、过滤器、扫描器类代码）。
-- 门禁拦截有效（jit 类目守卫在场即红），但任何未跑守卫的下游应用直接得到错误结果。
+- 验证拦截有效（jit 类目守卫在场即红），但任何未跑守卫的下游应用直接得到错误结果。
 
 ## 复现命令
 

@@ -84,7 +84,7 @@
 ### 5.3 更差 / 需改进（按授权逐项修订建议）
 
 1. **无 all-asleep 死锁检测**（#91/#92/#94 关联）：Go 运行时对"全部 goroutine 睡眠"直接 fatal；ALang 同结构程序静默永久挂死且默认 watchdog 不覆盖。建议作为 M:N 运行时的 P0 补齐：当调度器空转、全部协程 WAITING、无 pending I/O、无定时器时直接报告 fatal。
-2. **双运行时行为分歧**（#95/#96）：Go 单一运行时无此问题。建议先定案权威形态，再让单 worker 对齐（方向：以并行形态为准）。
+2. **双运行时行为分歧**（#95/#96）：Go 单一运行时无此问题。建议先敲定权威形态，再让单 worker 对齐（方向：以并行形态为准）。
 3. **协程泄漏不可观测**（#99）：Go `runtime.NumGoroutine()` 全量计数；ALang 内省只看就绪队列。建议合并停车注册表。
 
 ## 6. 观察项 & SPEC 歧义（非缺陷）
@@ -98,7 +98,7 @@
 ## 7. Linux / Windows 手动验证清单（待远程环境）
 
 - Linux x64：TSan 全量（协程守卫测试 11 项重点：channel 停车协议、cancel 剥离、resultPinFor 链）；
-- Linux LSan 权威门禁复验新测试（park/卸载路径无泄漏）；
+- Linux LSan 权威验证复验新测试（park/卸载路径无泄漏）；
 - Windows：co_stdout_lock/starvation 既有差异项不受本批影响（未触碰 stdout 路径），建议随平台专项复验。
 
 ## 8. 结论
@@ -115,29 +115,29 @@
 | 92 | `91ac9d8c`（assist 循环 RUNNING 并入停车分支） | 审计期永久挂死的互查环探针现可捕获（双观察均 RuntimeError，rc=0）✓ | **resolved** |
 | 93 | `3d9d1c1c`（FlushIntElements） | `waitAll([1,2])`/`waitAny([1])` → TypeError ✓ | **resolved** |
 | 94 | `85478d26` | 空 cases/int 项/非法 kind 全 TypeError ✓ | **resolved** |
-| 95 | `88110ea0` + `6bc2317e`；`f10f8cb4` 附带放开内建异常类用户构造 | 双运行时四形态（coro-obs×2/waitAll/waitAny→索引）逐字一致（RuntimeError + 前缀包裹，原类名入消息）✓ | **resolved**（定案：并行形态为权威；27.5.1"类名保留"解释为消息中保留） |
+| 95 | `88110ea0` + `6bc2317e`；`f10f8cb4` 附带放开内建异常类用户构造 | 双运行时四形态（coro-obs×2/waitAll/waitAny→索引）逐字一致（RuntimeError + 前缀包裹，原类名入消息）✓ | **resolved**（结论：并行形态为权威；27.5.1"类名保留"解释为消息中保留） |
 | 96 | `88110ea0`（observerDriveTarget_ 泵包含）+ `c4897bb1` | 常规单 worker 下故障观察全部可捕获 ✓；**残留**：单 worker+stress 组合下 coro-obs 前置状态使 waitAll 双故障仍逃逸，另立 #108 跟踪 | **resolved**（残留 #108 跟踪） |
 | 97 | `85478d26` | `add(-1)` 跌破 0 → ValueError；跨零唤醒不受影响 ✓ | **resolved** |
 | 98 | `3edf231f` | `type(gen).name == "generator"`；重复 next() 类保留（ValueError×2）✓；同步原语六类型名齐备 ✓ | **resolved** |
 | 99 | `f0dd60c8` | 停车协程进入快照（sleep 期 len=2）；join 后排空 ✓ | **resolved** |
 | 100 | `18f696d9`（编译期拒绝） | finally 外 `recover()` → 编译错误引导（SPEC 13.6.1 边界句已同步）✓ | **resolved** |
 
-**验收期新发现**：#108（#96 残留，单 worker+stress 组合故障逃逸，macOS 0/3 致死、Windows 同型复现，属跨平台一致的运行时缺陷；开发方测试 `test_fault_class_dualmode.al` 该组合 3/3 致死复现）。默认门禁三轮（并行/单worker/stress）不覆盖该组合，由扩展矩阵发现。
+**验收期新发现**：#108（#96 残留，单 worker+stress 组合故障逃逸，macOS 0/3 致死、Windows 同型复现，属跨平台一致的运行时缺陷；开发方测试 `test_fault_class_dualmode.al` 该组合 3/3 致死复现）。默认验证三轮（并行/单worker/stress）不覆盖该组合，由扩展矩阵发现。
 
-**守卫转正**：11 个审计测试解除仅并行模式的门禁（#95/#96 统一后双运行时同契约），断言收紧（RuntimeError 精确类、裸 rethrow 精确消息、生成器 repeat-next 类保留、内省排空无条件）；4 个平台验收新测试（timers/process/fs_paths/console 序列化）。
+**守卫转正**：11 个审计测试解除仅并行模式的验证（#95/#96 统一后双运行时同契约），断言收紧（RuntimeError 精确类、裸 rethrow 精确消息、生成器 repeat-next 类保留、内省排空无条件）；4 个平台验收新测试（timers/process/fs_paths/console 序列化）。
 
 **Windows 实机验证（2026-09-29，Windows 11 / MSVC 2022 / 用户 build.ps1 构建）**：24 测试协程语料（11 审计守卫 + 9 修复守卫 + 4 平台测试）× 并行/单worker/stress 三模式全绿；typed-exception-constructors 过；单 worker+stress 仅 #108 同型逃逸（与 macOS 一致）。**平台可移植性**：全部新测试没有 POSIX 专属依赖，也不引用信号、pty、sysmon 的调参开关；Windows 无信号抢占差异已写入 SPEC（§13.3/§24.3.1/§13.11）。全量 run.ps1 套件验证因远程通道不稳定中止，待通道恢复后续跑（断点续跑基建就位后可分段执行）。
 
 **附带交付**：套件断点续跑基建（`f5da2fd0`，run.sh+run.ps1 逐判定状态文件 + 日志镜像 + 自动恢复，规则入 AGENTS.md）；`wg.wait(timeoutMs)` 定时器驱动超时形态（`740ad94c`）；内建异常类用户可构造（`f10f8cb4`）；`coro` 启动裸匿名函数字面量两处 parser 修复（`5287b044`/`fb209b56`）；Windows 合成 SIGWINCH（`6144857f`）。
 
-**文件层闭环**：`tofix_issue_91..100.md` → `_resolved` ×10；#91-#100 状态行与台账同步；#108 open。
+**文件层完成**：`tofix_issue_91..100.md` → `_resolved` ×10；#91-#100 状态行与台账同步；#108 open。
 
 ## 10. 第二批修复验收后记（2026-09-30，审计方验收）
 
 **批次范围**：#111 楔死（wedge，调度挂死无法推进）修复（`48228524` 所有权规则）、#112 自引用闭包（`ed495099`+`affa2c65`）、GC 堆损坏（`3dc4f44b`+`59036c70`，原编号 #108 改号 #113，tofix 由审计方依提交证据补录）、mem_suite 判定产物（`3ef57319`），以及测试改名归一（`5ef459a3`）。
 
 **#111 验收（楔死本体消除）**：
-- 门禁：全量套件连续 3 轮全绿（每轮主套件 1055 + 单 worker 1041 + stress 209，含 SPEC/ut/mem_suite/cache/bytecode-dump）；修复前同样连跑三轮会三次楔死，修复后零楔死。
+- 验证：全量套件连续 3 轮全绿（每轮主套件 1055 + 单 worker 1041 + stress 209，含 SPEC/ut/mem_suite/cache/bytecode-dump）；修复前同样连跑三轮会三次楔死，修复后零楔死。
 - victim（受楔死影响而被观察的用例）矩阵：8 个 victim/守卫测试 × 4 模式 × 3 轮 = 96/96；watchdog 复核，不再出现 readyQueue_ 中仍有任务而 worker 全部空闲的形态。
 
 **#112 验收**：三变体独立复验（A NameError→递归 3；B 同名模块符号→local-done；C 定时器重武装（rearm）链）；语义保持（spec 6.7 先读后写编译错、未定义名 NameError）；`test_class_barename_*`×6、`test_class_this_*`×2、`test_anonymous_func` 全过。
@@ -150,7 +150,7 @@
 
 **另核**：#107 现状行为未变（`test_co_park_registry_dedup.al` stress 下 rc=0，守卫触发并固定住进程状态，进程不亡；与其单子 3/3 SIGABRT 的差异源于 `5f85eda6` 预算适配，单子保持 open）；`test_co_fault_unobserved_fatal` standalone rc=1 为自致命契约（runner 特判），非缺陷。
 
-**文件层闭环**：`tofix_issue_108..112.md` → `_resolved` ×5（审计方验收记录随附）；`tofix_issue_113_resolved.md` 补录；#108/#109/#110/#111/#112/#113 状态行 resolved；#96 残留注记更新为已随 #108 闭环。
+**文件层完成**：`tofix_issue_108..112.md` → `_resolved` ×5（审计方验收记录随附）；`tofix_issue_113_resolved.md` 补录；#108/#109/#110/#111/#112/#113 状态行 resolved；#96 残留注记更新为已随 #108 完成。
 
 ## 11. FreeAccess 交接复核（2026-10-01，审计方调查）
 

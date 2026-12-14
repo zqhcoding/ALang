@@ -35,4 +35,4 @@
 
 1. JSONDecodeError 消息带 offset（`parse: invalid JSON at offset N`，cJSON 的 get_error_ptr 有 position 可取），并加 `.position` extAttr。
 2. parse 严格化：尾随非空白时报错（与 NaN/Infinity 严格拒绝同一策略）。
-3. stringify 顶层遇模块、函数或原生句柄抛 TypeError；嵌套形态可保持 null 或丢弃，但需 SPEC 定案。
+3. stringify 顶层遇模块、函数或原生句柄抛 TypeError；嵌套形态可保持 null 或丢弃，但需 SPEC 定论。

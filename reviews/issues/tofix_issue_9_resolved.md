@@ -23,7 +23,7 @@
 | `A_LANG_SPECIFICATION.md` | 概述「标识符命名规则」与 §28.1 精化为 XID 方案的语义（含不做规范化声明、Cf 拒绝、`ifπ` 的词法形态） |
 | `AGENTS.md` | 「TODO: Support Unicode」改为完成状态，并补充表再生成说明 |
 
-设计取舍（讨论后定案）：XID 全表与任意 UTF-8 之间，XID 能拒绝隐形字符与符号吸收、错误边界更清晰，所有者选定 XID；caret 在 Tier 2（终端宽度）与 Tier 1（码位）之间，所有者选定 Tier 2；表生成脚本按 dogfooding 规则（工具链本身用 ALang 编写）用 ALang 完成。期间发现并绕过两个语言语义点：`"""` 被当作三引号注释、`int/int→float`，未造成阻塞。
+设计取舍（讨论后定论）：XID 全表与任意 UTF-8 之间，XID 能拒绝隐形字符与符号吸收、错误边界更清晰，所有者选定 XID；caret 在 Tier 2（终端宽度）与 Tier 1（码位）之间，所有者选定 Tier 2；表生成脚本按 dogfooding 规则（工具链本身用 ALang 编写）用 ALang 完成。期间发现并绕过两个语言语义点：`"""` 被当作三引号注释、`int/int→float`，未造成阻塞。
 
 ## 验证记录（macOS arm64 / Apple M4，2026-09-10）
 

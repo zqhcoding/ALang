@@ -36,7 +36,7 @@ fs.mkDir(scratch)
 
 ## 根因方向
 
-scratch 生命周期缺少出口路径。修复方向（开发方已定案，随本单合入）：
+scratch 生命周期缺少出口路径。修复方向（开发方已有结论，随本单合入）：
 
 1. 测试体自 scratch 创建起包入 `try { ... } finally { fs.removeTree(scratch) }`
    （SPEC §18.1.5 规则 6：SKIP 早退 `return` 路径 finally 照常执行）；
@@ -46,7 +46,7 @@ scratch 生命周期缺少出口路径。修复方向（开发方已定案，随
 修订（2026-10-02，实施期发现编译器缺陷）：形态 1 的字面实施（保留
 `if ... { SKIP; return }` 早退守卫 + try/finally 包裹测试体）触发了新立
 issue_122：顶层守卫的假分支 JumpFalse 回填写错了位置，落到了守卫体的 return 上，
-模块静默退出，测试结果却显示通过（假绿）。定案改用等价形态，即把守卫条件取反：
+模块静默退出，测试结果却显示通过（假绿）。定论改用等价形态，即把守卫条件取反：
 `if !hasOpenssl { SKIP } else { try { ...体... } finally { removeTree } }`。
 早退 return 消除后编译正确（实测全部通过），清理契约不变；
 SKIP 早退路径本就没有创建 scratch，无需清理。

@@ -141,7 +141,7 @@ HEAD `86d2c21d` 时代,含 #124 修复与全部 #141 护栏):
   `tests/gc/test_gc_slab_cache_walk_select_cancel.al`(双 5ms 轮询 + 取消循环 +
   AL_GC_THRESHOLD=1/stress 下最大 cache-walk 覆盖,gc,coroutine 三轮全绿)。
 
-- 闭环标准:(a) 白盒审计定位写者并修复,soak + 全门禁验证;或 (b) 金丝雀在真实/soak 现场捕获指纹后按指纹修复。
+- 完成标准:(a) 白盒审计定位写者并修复,soak + 全验证验证;或 (b) 金丝雀在真实/soak 现场捕获指纹后按指纹修复。
 
 ## 2026-10-09 现场二:写者指纹首次捕获(cache-pop 野指针的原位现场排查)
 
@@ -196,7 +196,7 @@ header+className(std::string)+attrs+classCodeIndex+九个载荷指针+flatAttrs;
 - 修复:returnPair 全程 TempRoot 守护——新增 `SlotTempRoot`(按 SlotType 提取
   堆头,object/string/bytes/callable/coro/exception/int64-box 全覆盖),value 与
   pairObj 双守护,对齐 list 内建既有模式(vm.cc:11831 注释所述契约)。
-- 若写者即此窗口,本修复直接闭环;若另有写者,mprotect 页陷阱(见现场排查增强)
+- 若写者即此窗口,本修复直接完成;若另有写者,mprotect 页陷阱(见现场排查增强)
   将在下次现场给出其原生栈。
 - 同批修复 pop-guard 慢路径宽松缺陷:复核补 8 对齐(本次现场错位野值
   `0xad2b2990a` 曾溜过仅查页归属的复核,晚一拍引爆)。
@@ -257,7 +257,7 @@ VM::FindLoadedName (vm.cc:6844)
   引入稳定 cell 间接层；(c) FindLoadedName attrs 路径禁止返回给开放 upvalue，
   改为「先回填 module frame vars 再按 vars 捕获」（vars 定长稳定）。倾向 (c)。
 
-## 2026-10-09 写者定案：确定性复现 + ASan 原位捕获（见 #164）
+## 2026-10-09 写者结论：确定性复现 + ASan 原位捕获（见 #164）
 
 本单追踪的写者类已由审计方做成**确定性复现**并实锤（新单 `issue_164` 承载全部
 证据，#141 状态推进为「写者已定位」）：
@@ -273,10 +273,10 @@ VM::FindLoadedName (vm.cc:6844)
   `tests/gc/test_gc_upvalue_module_attrs_dangle.al`（RED）。
 - 本单既有护栏（金丝雀/整链走查/SLABPOP/mprotect 陷阱）对写者依然有效且互补：
   复现驱动可作 soak 语料放大验证修复后的腐蚀归零。
-- 闭环路径更新：修复 #164（attrs 源捕获关闭或 cell 化）后，本单以
+- 完成路径更新：修复 #164（attrs 源捕获关闭或 cell 化）后，本单以
   FA soak 驱动 + `AL_SLAB_TRAP=1` 复跑下游形态验证（驱动已随 agent/ 清理删除）。
 
-## 2026-10-10 闭环推进：写者已修复（capture-cell），soak 复跑通过
+## 2026-10-10 完成推进：写者已修复（capture-cell），soak 复跑通过
 
 - **写者修复**：#164 已按「非帧源捕获立即 cell 化」修复（attrs 桶指针
   不再进入任何开放 upvalue；同帧兄弟闭包共享 cell、跨实例各自快照），
@@ -291,7 +291,7 @@ VM::FindLoadedName (vm.cc:6844)
 - **TRAP 路径受阻（新单 #168）**：`AL_SLAB_TRAP=1` 下的 FA boot 崩溃与
   trap-churn 秒崩均定性为**陷阱页节点未剔除线程 cache**的现场排查工具自身
   缺陷（基线二进制同崩，非写者复活）——TRAP soak 验证待 #168 修复后
-  补跑。本单闭环标准 (a) 的「白盒审计定位写者并修复」已达成；最终关单
+  补跑。本单完成标准 (a) 的「白盒审计定位写者并修复」已达成；最终关单
   以 #168 修复后的 TRAP soak 复跑 + 下游 FreeAccess 实机观察为准。
 
 ## 2026-10-10 现场三：下游高频场景驱动 + 修复树复现——独立写者实锤（字节错位指针指纹）
@@ -307,7 +307,7 @@ TRAP 不启用——见 #168，trap 会把本场景转化为 boot SIGBUS 掩盖 
 
 4 轮 smoke（AL_SLAB_VERIFY=2 + 默认金丝雀/pop-guard）：2 轮子进程 SIGSEGV、
 1 轮无崩溃但 smoke 断言成批失败（导航/reveal 类,疑似隐性腐蚀轮,不作断言依据）、
-1 轮全绿。其中一轮金丝雀首次在真实现场引爆——**闭环标准 (b) 的指纹捕获**：
+1 轮全绿。其中一轮金丝雀首次在真实现场引爆——**完成标准 (b) 的指纹捕获**：
 
 ```
 [CRASH] slab ops (尾段):
@@ -348,7 +348,7 @@ cache 驻留槽的偏移 0。非 NaN-box Slot（top-16 非 0xFFFx）、非 #164 
 - 修复树仍复现 → #164 之外的**独立过早释放/错位写路径**确认,本单保持 open。
 - 驱动即「下游 FreeAccess 实机观察」的常驻工具：修复波后以场景驱动复跑
   （驱动已删除，如需重建按上文形态描述与 env 约定）,
-  静默（零崩溃零转储）即场景闭环。
+  静默（零崩溃零转储）即场景完成。
 - 附件处置：两份原始 crash dump（035227Z 修复前金丝雀指纹 / 042803Z 修复树字节错位
   指纹）按现场排查材料的处置规则提炼入上文矩阵后删除，不再随单入库。决定性行已全部在上引
   （free-push 毒值 / cache bust `<<8` 错位指针 / vm frame / gc rounds）。
@@ -382,10 +382,10 @@ cache 驻留槽的偏移 0。非 NaN-box Slot（top-16 非 0xFFFx）、非 #164 
   (SA_RESETHAND 默认动作)——已由 `39cca8b4` 单写者门 + 信号屏蔽修复。
 - **selftest `030947Z`** = 正常自检,非崩溃。
 
-交叉结论:#164 修复闭环了一个写者(Free 读金丝雀毒值作指针的重复释放);
+交叉结论:#164 修复完成了一个写者(Free 读金丝雀毒值作指针的重复释放);
 残余写者与 [SLABPOP] 指纹同型——向 cache 驻留节点链域写内部偏移指针
 (+1/+2/<<8 三种偏移形态,均指向已释放/隔离对象内部)。场景驱动
-(`fa_premature_free_scene.al`)在 FA e2e smoke 高频复现,作为闭环主路径。
+(`fa_premature_free_scene.al`)在 FA e2e smoke 高频复现,作为完成主路径。
 
 ## 2026-10-10 现场补充：FA pty smoke 一次性 SIGSEGV + 输出流字节损坏（macOS release，守卫静默）
 
@@ -476,7 +476,7 @@ invalid cp 2050180 at offset 4: 6f 05 a5 04 ff 74 22 44 60 fb 01 1b 5b 31
 - **机制审读通过**:快查 `CacheLinkSane` 为既有 deref-free 判定(null 放行 +
   8 字节对齐 + `pageMin/pageMax` relaxed 原子读),慢路径 `pageMutex_` 下权威页表
   复核;`BustNote(8)` 对应 `wild-free` 名册位。所有合法分配基址必 8 对齐且在页内
-  ——无误报形态;快查通过但非基址的槽内指针由既有 canary/linkage 探测器兜底,
+  ——无误报形态;快查通过但非基址的槽内指针由既有 canary/linkage 探测器后备,
   行为与守卫落地前一致。
 - **复跑零误爆**:`--only gc --fresh` 29/29 双轮(含 `AL_SLAB_TRAP=1` churn,
   守卫与陷阱模式并存的场景),全程 **[SLABWILD] 零输出**。
@@ -485,7 +485,7 @@ invalid cp 2050180 at offset 4: 6f 05 a5 04 ff 74 22 44 60 fb 01 1b 5b 31
   路径两条 relaxed 载入无可测代价;alloc 相关其余行(list_append_pop/set_member/
   char_at 等 +5~10%)处于 baselines 既有跨会话噪声带(char_at 1148-1247、
   set_member 423-590 历史记录),binop_int 离群 143 复跑回落 130,判噪声非回归。
-- **结论**:守卫作为 #141 写者捕获工具**验收通过**;本单维持 **open**——闭环仍待
+- **结论**:守卫作为 #141 写者捕获工具**验收通过**;本单维持 **open**——完成仍待
   `[SLABWILD]` 现场 dump 指认真实写者(Join/ScanDir 形态复现即捕获)。
 
 ## 2026-10-14 注记:ASan 现场排查通道修复(工具链阻塞排除)

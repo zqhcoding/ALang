@@ -5,7 +5,7 @@
 - 关联: #202（同一提交还改了 `CycleRound` 成员判定：O(n²) 线性扫描改哈希
   集合。该项是本单的附带观察项，也是 #202 的修复方向本体）
 
-## 根因（采纳审计方定案）
+## 根因（采纳审计方定论）
 
 `GcUnrefImpl`（lang/c/vm/gc.h）在轮内（`SweepInProgress()`）unref 的 fetch_sub
 之前投机置位 `kDestroyDeferredFlag`（设计意图：让 FULL 走查与环收集轮在 rc
@@ -60,10 +60,10 @@ epoch 校验，原 `entry.epoch == epoch` 条件恒真）。
 - 实测 O(n²) 消除效果：111k 节点单轮 mark 相位 85ms（修复前审计方实测 2.3s@128k）。
 - 聚焦回归：`tests/run.sh --only gc` 40/40 × 3 轮全部通过（main/single-worker/
   gc-stress）。
-- 全量门禁：4 轮 1195+1173+261+43，唯一失败 = gc/mem_suite 的
+- 全量验证：4 轮 1195+1173+261+43，唯一失败 = gc/mem_suite 的
   gc_cycle_key_member FAIL_LEAK。该失败属于 #204（FULL 排查模式裁定预算，
   mem_suite 固定使用 AL_GC_FULL=1），与本单（cycle 默认模式）机制不同，随 #204
-  修复闭环。
+  修复完成。
 - benchmark 同期 A/B（两版本对照；stash 对照，`--al-only --c-only`）：gc_pause 162→167、
   gc_throughput 816→822、dict_get_set 2276→2271、list_append_pop 2159→2200、
   set_member 949→965、closure_capture 295→306、type_call 234→240、

@@ -8,7 +8,7 @@
   运行时 MRO（方法解析顺序）校验与函数参数一致，随 `RecordParamAnnotation` 复用生效，
   没有其余遗留问题。
 
-## 定案
+## 定论
 
 parser 裸注解参数形态（`Assign{value=nullptr, typeName=非空}`）进入
 `CompileGraph` 参数循环后，带默认值分支直接解引用 `Assign.value->type`

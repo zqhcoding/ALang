@@ -3,7 +3,7 @@
 - **分类**: 运行时（GC × FULL mark-sweep × 跨线程 free 通道），缺陷类
 - **风险**: **中**（FORENSIC 模式专属：只有 AL_GC_FULL=1 / AL_GC_CYCLE=0 才走这条路径；生产 cycle 路径未复现。泄漏检测与内存排查会话中间歇性崩溃）
 - **日期**: 2026-10-29
-- **状态**: **resolved（2026-11-25 定案：方向 1 的 gen 失配 belt（带扣式防护，失配即跳过）落树，连续两个平台（macOS/Linux ASan）零复现，累计 0/62；详见文末定案一节）**
+- **状态**: **resolved（2026-11-25 结论：方向 1 的 gen 失配 belt（带扣式防护，失配即跳过）合入，连续两个平台（macOS/Linux ASan）零复现，累计 0/62；详见文末定论一节）**
 
 ## 观测行为（实测）
 
@@ -78,7 +78,7 @@ barrier 静默后执行）。缺口页就是没有记账可对应（或对应两
 
 **首扫覆盖三个形态，均为零缺口**（FULL 门 churn rc_grow_drop、stress_heavy、dead-ref
 throw-mode stress）：当天落地的 freelistCount 页记账在 churn 负载下保持守恒，#207
-遗留的"未入账"问题在所测形态下没有复现。该审计作为常驻检测器留在门禁工具箱，
+遗留的"未入账"问题在所测形态下没有复现。该审计作为常驻检测器留在验证工具箱，
 后续任何 premature-free 的排查会话先开 `AL_SLAB_VERIFY=2` 采样。
 
 ## 2026-10-30 开发方实验：实施 drain pin（方向 2）后崩点未移动，根因更新为上游链接腐蚀
@@ -86,7 +86,7 @@ throw-mode stress）：当天落地的 freelistCount 页记账在 churn 负载�
 按修复方向 2 实现了 drain pin：DeferFree 多抓一个引用单位，drain 释放后按
 prev==1 决策，逐条目自行配平，resurrect-then-drop 对撞窗口可证明已闭合；另有 DeferFree
 时代号登记（gen 比对 belt）。ASan 下 24 轮采样：崩点仍是 `EndSweep → FreeObject+0x6e0`
-（2/24），pin 没有消除它。实验改动整体回退：没有实证收益的改动不落树。
+（2/24），pin 没有消除它。实验改动整体回退：没有实证收益的改动不合入。
 
 **新证据（run9/18 崩前上下文）**：
 
@@ -118,16 +118,16 @@ AL_GC_THRESHOLD=1` 下对 `tests/gc/test_gc_container_clear.al` 独立采样 10/
 强烈支持该现象已消失或大幅收敛。按 2026-11-07 审计方审计判据先例（#134：
 单轮不复现则维持 open），flaky（间歇性复现）的 UAF 问题不能凭单个会话的统计证据转
 resolved：维持 open，若后续复现，按方向 1 的加固路线处理；连续两个平台
-会话零复现之后再定案。
+会话零复现之后再定论。
 
-## 2026-11-25 定案（方向 1 加固落树，双平台零复现，转 resolved）
+## 2026-11-25 定论（方向 1 加固合入，双平台零复现，转 resolved）
 
-1. **方向 1 加固落树**（即本单修复方向里的登记复核）：DeferFree 记录条目槽位的
+1. **方向 1 加固合入**（即本单修复方向里的登记复核）：DeferFree 记录条目槽位的
    generation（CandidateGenOf，FreeObject 每释放一次递增），EndSweep drain 逐条
    比对，失配即跳过：该槽已被其他路径释放或复用，内存不可再触碰。这与候选缓冲的
    generation ABA 防御是同款做法，开销 O(1)，且不依赖 MemDebug 开启（ASan shadow
    probe 在最前面执行，形成两层 belt）。[DRAINDBG] 增加 stale 桶，用于观测这一层防护的命中情况。
-2. **双平台零复现定案**：11-11 的判据"连续两个平台会话零复现"已达成——macOS ASan
+2. **双平台零复现定论**：11-11 的判据"连续两个平台会话零复现"已达成——macOS ASan
    `AL_GC_CYCLE=0 AL_GC_THRESHOLD=1` 采样 8/8 零崩溃（本会话，累计 0/62），加上
    Linux x86_64 ASan（http 模块裁剪工作树，gcc）同协议 8/8 零崩溃（第二个平台的首个会话）。
    连同 2026-10-30 以来开发方/审计方累计 0/62，按原先 ~15% 的崩溃率，P(0/62)≈1e-5，

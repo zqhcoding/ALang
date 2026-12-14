@@ -32,11 +32,11 @@ AL_OPTIONS=--max-heap=100000000 output/bin/al script.al
 
 - 判定链：`IsControlOptionName`（options.cc:107-…）⇒ true，
   `ApplyCapabilityFlag` ⇒ false ⇒ `:349-352` 报错 exit(1)。
-- 修复二选一（Owner 定案）：
+- 修复二选一（Owner 定论）：
   (a) 通道改为实际应用预算/扫描选项（与 CLI 形态对齐）。推荐此项，白名单本身体现了该意图；
   (b) 从 `kControlOptionNames` 与错误文案移除五名（同步 `--help`），
       报错信息改为逐名指认。
 - 无论取向：白名单、应用函数、错误文案三者必须一致；守卫补 `--max-output-bytes`
-  与 `--capability-scan` 臂由开发方定案后随修复扩展。
+  与 `--capability-scan` 臂由开发方定论后随修复扩展。
 
 **验收标准**：红守卫转绿；`test_al_options_env.al` 增臂覆盖被选方向。

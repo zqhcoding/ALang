@@ -2,9 +2,9 @@
 
 - **问题编号**: 179
 - **问题分类**: 原生模块资源生命周期（pty 恢复错误路径 × throw 豁口）
-- **风险等级**: 低-中（每次 poll/read 失败泄漏 ctx（约 100B 级）+ errorMsg（strdup ~30B）。仅协程上下文 pty I/O 错误路径触发，频度低，但与 AGENTS.md 泄漏门禁零豁免纪律相悖）
+- **风险等级**: 低-中（每次 poll/read 失败泄漏 ctx（约 100B 级）+ errorMsg（strdup ~30B）。仅协程上下文 pty I/O 错误路径触发，频度低，但与 AGENTS.md 泄漏验证零豁免纪律相悖）
 - **日期**: 2026-10-13
-- **状态**: resolved（2026-10-13 红军修复：单内三站点 + 同族扫查新增三站点（os.system / fs.writeFile / fs.copyFile）一并收口；守卫 `tests/ut/resume_free/` 红/绿双验；详见 tofix_issue_179_resolved.md。2026-10-13 审计方验收通过：守卫复跑绿 + 聚焦回归 210/210/210/154 与声明一致 + 独立全量扫查无残余豁口）
+- **状态**: resolved（2026-10-13 红军修复：单内三站点 + 同族扫查新增三站点（os.system / fs.writeFile / fs.copyFile）一并收尾；守卫 `tests/ut/resume_free/` 红/绿双验；详见 tofix_issue_179_resolved.md。2026-10-13 审计方验收通过：守卫复跑绿 + 聚焦回归 210/210/210/154 与声明一致 + 独立全量扫查无残余豁口）
 - **发现路径**: 审计方逐提交审计中核对 `e77e2731`（Windows readBytes 补齐）与 POSIX 臂的契约对齐时发现同族站点未同步
 
 ## 现象（静态证据，代码路径确定）
@@ -30,12 +30,12 @@ AGENTS.md「throw 路径绕过调用末扫除」纪律实现：消息拷入 `std
 
 - 每次协程上下文 pty 读失败（子进程异常退出导致 poll/read 返回错误等）固定泄漏
   两块堆内存。长驻宿主反复重试读失败时线性累积。
-- 泄漏量小、触发面窄，非功能性缺陷。属 `#63` 泄漏门禁纪律的残余豁口
+- 泄漏量小、触发面窄，非功能性缺陷。属 `#63` 泄漏验证纪律的残余豁口
   （MakeString 消息本体已由扫除覆盖，漏的是调用方自有 ctx 结构）。
 
 ## 根因方向
 
-三站点恢复错误分支按 `PtyReadBytes`（Windows）的既有修法收口：消息拷贝为
+三站点恢复错误分支按 `PtyReadBytes`（Windows）的既有修法收尾：消息拷贝为
 `std::string` → `PtyAsyncContextFree(ctx)` → 再 throw。尾部 return 保留为不可达
 防御即可。
 
@@ -47,7 +47,7 @@ AGENTS.md「throw 路径绕过调用末扫除」纪律实现：消息拷入 `std
 
 ## 修复记录（2026-10-13，红军）
 
-按单内根因方向收口三站点（消息拷入 `std::string` → `PtyAsyncContextFree(ctx)`
+按单内根因方向收尾三站点（消息拷入 `std::string` → `PtyAsyncContextFree(ctx)`
 先于 throw → 尾部 return 保留为不可达防御），修法与 `e77e2731` 的 Windows
 `PtyReadBytes` 正面样例一致：
 
@@ -55,7 +55,7 @@ AGENTS.md「throw 路径绕过调用末扫除」纪律实现：消息拷入 `std
 2. `modules/pty/pty_adapter.cc` `PtyReadBytes` 恢复错误分支。
 3. `modules/pty/pty_adapter_win.cc` `PtyRead` 恢复错误分支（ThrowError 版本）。
 
-### 同族扫查新增三站点（修复时全量 resumeContext 扫查发现，同提交收口）
+### 同族扫查新增三站点（修复时全量 resumeContext 扫查发现，同提交收尾）
 
 4. `modules/os/os_adapter.cc` `OsSystem`（原 :179-181）：worker 记录
    `"system: failed to run command"`（:243）后恢复分支直接

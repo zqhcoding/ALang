@@ -15,7 +15,7 @@
 | 设计评审 | 8 维度横向矩阵 + 逐模块对标（§3），判定：更优 4 / 持平 9 / 更差 4 |
 | 探针覆盖 | fs 9 态 / json 13 态 / socket+http 6 态 / re 4 态 / time 4 态 / os/sys 5 态 / math 5 态 / 内置函数 20+ 态 / http+array API 静态盘点 |
 
-**合规要点**：fs 全错误族类型化（FileNotFoundError.path / IsADirectoryError / ValueError 带 mode 回显）。socket/http 类型化错误族（ConnectionRefusedError/DnsError/OSError）。re RegexError 带位置，\w ASCII-only（#42 定案维持）。time.monotonic 三精度齐备，sleep 负值抛 ValueError。math DomainError/OverflowError 类型化。getEnv 返回 void（#45 定案维持）。min/max/sum/sorted/iter/next 错误类型全部与 §18.6/§27 一致。NaN/Infinity JSON 严格拒绝。转换错误消息带原值。
+**合规要点**：fs 全错误族类型化（FileNotFoundError.path / IsADirectoryError / ValueError 带 mode 回显）。socket/http 类型化错误族（ConnectionRefusedError/DnsError/OSError）。re RegexError 带位置，\w ASCII-only（#42 定论维持）。time.monotonic 三精度齐备，sleep 负值抛 ValueError。math DomainError/OverflowError 类型化。getEnv 返回 void（#45 定论维持）。min/max/sum/sorted/iter/next 错误类型全部与 §18.6/§27 一致。NaN/Infinity JSON 严格拒绝。转换错误消息带原值。
 
 ---
 
@@ -55,10 +55,10 @@
 | http（12 API：7 动词 + server/stream） | undici fetch / Go net/http / httpx | **持平偏优**（安全项除外） | 双模式让出（两者皆无）；7 动词全 REST 覆盖 + headers/chunkCb 流式响应/双超时 kwargs；#90 TLS 校验缺口；URL scheme 无前置校验（`http.get("notaurl")`→DnsError 而非 InvalidURL 类）；无默认超时 |
 | socket（14 API） | Python socket / Go net | 持平 | typed 异常族齐；超时显式；bind 错误消息无 errno 细节（Python 有 winerror/errno） |
 | time（12 API） | Go time / Python time | **持平偏优** | monotonic/monotonicMs/monotonicNs 单调钟三精度齐备（业界最佳实践）；now→dict{sec,nsec}；sleep 负值 ValueError |
-| re（24 API） | Python re / Go regexp / Rust regex | 持平 | RegexError 带位置（优于 Python 的 re.error 位置信息形态）；`\w` ASCII-only 为 #42 定案取舍，国际文本支持弱于 Python（Unicode 默认）与 Rust regex，SPEC 已如实记载，保持 |
+| re（24 API） | Python re / Go regexp / Rust regex | 持平 | RegexError 带位置（优于 Python 的 re.error 位置信息形态）；`\w` ASCII-only 为 #42 定论取舍，国际文本支持弱于 Python（Unicode 默认）与 Rust regex，SPEC 已如实记载，保持 |
 | json（8 API） | Python json / Go encoding-json | 持平 | NaN/Infinity 严格拒绝（与 Python 一致）；缺口：#85 三项诊断 + #87 int64 阈值；双套命名冗余 |
-| os/sys（25 API） | Python os+sys / Node os+process | 持平 | getEnv void 定案、argv[0]=脚本绝对路径定案、pid/uid/gid/uname/chdir 全齐；错误类型化（chdir→FileNotFoundError） |
-| math（54 API） | Python math / Go math | 持平 | DomainError/OverflowError 类型化（优于 C 的 EDOM 静默）；不一致点：log(0)→-Inf 静默 vs sqrt(-1)→DomainError，域策略应统一（随下次 math 触碰定案） |
+| os/sys（25 API） | Python os+sys / Node os+process | 持平 | getEnv void 定论、argv[0]=脚本绝对路径定论、pid/uid/gid/uname/chdir 全齐；错误类型化（chdir→FileNotFoundError） |
+| math（54 API） | Python math / Go math | 持平 | DomainError/OverflowError 类型化（优于 C 的 EDOM 静默）；不一致点：log(0)→-Inf 静默 vs sqrt(-1)→DomainError，域策略应统一（随下次 math 触碰定论） |
 | 内置函数（69） | Python builtins / JS globals / Go predeclared | 持平 | 转换错误 ValueError/TypeError 消息带原值（Python parity）；#84 eval / #86 int 宽松 / #88 open 归属；print/println 双函数（业界罕见但无害）；input() 自动类型推断为 ALang 独有魔法（隐式转换坑，已知取舍，建议 SPEC 警示已足）；range 物化非惰性（与 2/3 参语义一致、内存行为由阶段 8 fuzz 覆盖） |
 | logging.al | Python logging | 持平 | 层级/handler/formatter 齐备（阶段 1 #5 修复后）；单文件 stdlib 源码模块是 stdlib 形态的好样板 |
 | debug/pty/signal/common | 各业界等价物 | 持平 | 覆盖面小而专；本轮无缺陷发现 |
@@ -90,6 +90,6 @@
 
 7B 审计完成：2 实现缺陷 + 3 规格修订提案 + 1 张 7A 遗留设计单（跨边界异常通道，#89）已立单入库；设计评审矩阵显示 ALang 内置能力整体达到业界水准，错误模型与协程集成为显著优势，主要缺口集中在 json 保真/诊断与若干内建函数语义宽松点。
 
-**验收后记（2026-09-27）**：#84–#88、#90 全部修复/定案闭环（#90 TLS 默认校验经运行时三态实测并以永久守卫固定），守卫全数转正，双轮 1012/1012 全绿；#89 阶段 1（工具链约束文档化）闭环，status 形态与 ABI 冻结保持 open 跟踪。文件层以 `tofix_issue_N_resolved.md` 闭环（详见 `reviews/issues/summary.md` 阶段 7 验收节）。
+**验收后记（2026-09-27）**：#84–#88、#90 全部修复/定论完成（#90 TLS 默认校验经运行时三态实测并以永久守卫固定），守卫全数转正，双轮 1012/1012 全绿；#89 阶段 1（工具链约束文档化）完成，status 形态与 ABI 冻结保持 open 跟踪。文件层以 `tofix_issue_N_resolved.md` 完成（详见 `reviews/issues/summary.md` 阶段 7 验收节）。
 
 **遗留跟踪**：Linux/Windows 补验清单（stage7a_report.md §7 + 本轮 json/socket/TLS 测试随套件执行）待远程环境；#89 中长期演进项。

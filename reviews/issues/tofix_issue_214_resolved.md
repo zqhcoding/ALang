@@ -35,7 +35,7 @@ livelock（活锁，967s 单核满转，sysmon 反复广播无效）。
 
 1. **run.ps1 per-UT 超时**（对齐 run.sh 10s/60s 语义）：`Start-Process -Wait`
    改 `WaitForExit(budget)` + 超时后精准 Stop-Process 单个 PID，verdict 记 TIMEOUT
-   （Final Summary 已识别该形态）。原先命中一次即造成 16 分钟以上的门禁阻塞，
+   （Final Summary 已识别该形态）。原先命中一次即造成 16 分钟以上的验证阻塞，
    现在不再可能。
 2. **checkpoint 陈旧判定并入终榜**：Final Summary 聚合 stateDir 全部
    `summary_r*.txt`，上次中断运行（精准 kill 后矩阵续跑）的陈旧 FAIL/PASS
@@ -74,4 +74,4 @@ coordinator executor 标志位 → 限期内归零，说明 cadence check 真的
 审计方修复 `c6001437`：timed wait 后补阻塞 `$p.WaitForExit()`（进程已退出时
 立即返回，退出码转稳定），Windows 全量矩阵重跑验证中。
 
-判定保持 tofix：本项闭环后 #214 整单进入验收。
+判定保持 tofix：本项完成后 #214 整单进入验收。

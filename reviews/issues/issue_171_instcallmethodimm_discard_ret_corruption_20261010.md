@@ -209,7 +209,7 @@ tests/class/test_class_funclocal_method_freevar_call.al 保留常驻：
   （RegisterStdinWatcherOnLoop 以 watcher 向量为准，标志位失同步时自愈）、
   事件环纳入按需 dump。
 
-## 2026-10-13 关联缺陷（独立立案）：看门狗在模块编译窗口内心跳误判并杀死进程
+## 2026-10-13 关联缺陷（独立登记）：看门狗在模块编译窗口内心跳误判并杀死进程
 
 下游连续四次崩溃（110113T1101-1102Z，SysMon DumpAndAbort，现场无 gc、无
 watcher、纯编译期）。原因链：全新 .alc 状态下 FA 启动要重编译全部模块；编译运行在

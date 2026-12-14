@@ -22,7 +22,7 @@
   | mem_exception_churn rc 末态 live | ~957,552 | 1302 |
   | mem_exception_churn full 末态 live | ~961,302 | 1302 |
   | full 模式 [SWEEPKEEP]（77 轮不收敛） | 持续 | 0 行 |
-- **审计方复核（2026-11-16）**: mem_suite 在 rc 与 full 两种模式下的聚焦门禁复跑中，
+- **审计方复核（2026-11-16）**: mem_suite 在 rc 与 full 两种模式下的聚焦验证复跑中，
   mem_exception_churn 通过，结束时的 live 上限判据有记录。定位工具
   `gc.rcAudit()`（`c47df13c`）以及同族的 safepoint data-release 批 splice（`888daa4b`）
   代码审读通过。详见 `issue_281_exception_churn_thrown_value_retention_20261111.md`

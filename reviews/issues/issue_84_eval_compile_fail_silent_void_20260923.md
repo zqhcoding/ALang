@@ -35,4 +35,4 @@
 
 ## 修复建议
 
-编译失败按 SPEC 改为致命编译诊断（ReportError + exit），或者定案为可捕获的 CompileError/ParseError 异常并同步 SPEC，二选一；`exec` 同步。守卫按定案重写。
+编译失败按 SPEC 改为致命编译诊断（ReportError + exit），或者定论为可捕获的 CompileError/ParseError 异常并同步 SPEC，二选一；`exec` 同步。守卫按定论重写。

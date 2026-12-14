@@ -5,10 +5,10 @@
   Linux 构建必然失败（deepin/gcc 实机验证），master 在 Linux 无法产出二进制；
   macOS clang 走 `__APPLE__` 分支，Windows MSVC 走 `_WIN32` 分支，两个平台都不
   暴露这个问题。这是与 #74/#170/#209 同一类的平台宏切分断裂，而且正好发生在
-  安全治理批次合入当日，Linux 门禁从未跑过该批次。
-- **日期**: 2026-11-20（审计轮 P0 远程门禁抓获）
+  安全治理批次合入当日，Linux 验证从未跑过该批次。
+- **日期**: 2026-11-20（审计轮 P0 远程验证抓获）
 - **状态**: open（修复方案已附；审计方按 #170/#209 先例代为最小修复以解锁
-  Linux 门禁，验证记录见文末）
+  Linux 验证，验证记录见文末）
 
 ## 观测行为（实测，Linux x86-64 gcc，HEAD `4f6573c71`）
 
@@ -20,7 +20,7 @@ lang/cli/options.cc:601:12: error: 'ApplyCapabilityFlag' was not declared in thi
   601 |       if (!ApplyCapabilityFlag(arguments, entry.name, arg)) {
 ```
 
-**断裂 2**（`10f0178c7` 引入的 `al run` 子命令，同一轮门禁发现的第二处）：
+**断裂 2**（`10f0178c7` 引入的 `al run` 子命令，同一轮验证发现的第二处）：
 
 ```text
 lang/cli/run_cmd.cc:154:3: error: 'waitpid' was not declared in this scope
@@ -57,7 +57,7 @@ Linux argp）共同可见。不改动任何逻辑与选项表。
 
 ## 影响面
 
-- Linux 门禁（Linux 主机：聚焦套件/TSan/ASan/mem_suite）全部被阻塞；
+- Linux 验证（Linux 主机：聚焦套件/TSan/ASan/mem_suite）全部被阻塞；
 - 本周 capability/诊断/LSP/compiler 批次（11-16..11-20 约 55 提交）在
   Linux 上没有任何验证记录；
 - macOS/Windows 不受影响。

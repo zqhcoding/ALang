@@ -3,7 +3,7 @@
 - **分类**: VM 内置函数（input/readLine 原语族）
 - **风险**: 高（EOF 哨兵失效：管道/文件输入的 while-until-void 循环永不停，进程挂死；os.spawn 双向管道形状、stdbuf 类宿主均触发）
 - **日期**: 2026-12-07
-- **状态**: resolved（2026-12-07 修复落树，os/pty/signal/sys/time/debug/logging 批次验证中经 tests/os/test_os_spawn_pipes.al 形状 5 暴露）
+- **状态**: resolved（2026-12-07 修复合入，os/pty/signal/sys/time/debug/logging 批次验证中经 tests/os/test_os_spawn_pipes.al 形状 5 暴露）
 
 ## 现象（实测）
 

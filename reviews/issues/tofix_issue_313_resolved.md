@@ -1,14 +1,14 @@
 # tofix_issue_313: 跨模块继承属性初始化器在实例化单元错误解析父单元符号（已完成）
 
-- **状态**: resolved（2026-11-23 同会话修复落树 + 聚焦套件复验通过）
+- **状态**: resolved（2026-11-23 同会话修复合入 + 聚焦套件复验通过）
 - **登记日期**: 2026-11-23
 - **关联**: `issue_313_cross_module_attr_init_wrong_unit_20261123.md`（本档案与
-  该单同提交落树）；守卫 `tests/class/cross_module_import/` 四项
+  该单同提交合入）；守卫 `tests/class/cross_module_import/` 四项
   （`test_class_inherit_import_attr.al` 原始复现、`test_class_inherit_import_attr_oob.al`
   越界形状、`test_class_inherit_import_attr_chain.al` 同单元传递、
   `test_class_inherit_import_attr_midchain.al` 连续跨模块两跳）
 
-## 定案
+## 定论
 
 跨模块继承（父类在被导入模块）的**非字面量**属性初始化器（`pitch = K`，`K` 为
 导入符号）由编译器把父类 init 指令段拷贝进子类字节码，段内 `Inst_LoadGlobal`

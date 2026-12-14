@@ -44,5 +44,5 @@ SPEC 明文写出的用法不可用，用户只能改写成 `d.keys()`，跨实�
 ## 修复方案建议
 
 `InstForInAdvance` 对 dict/set 对象先走与 `iter()` 相同的迭代器适配路径，
-或者由编译器把 `for k : dict` 脱糖为 `for k : d.keys()`。如果所有者定案为不支持，
+或者由编译器把 `for k : dict` 脱糖为 `for k : d.keys()`。如果所有者定论为不支持，
 就要同步修订 SPEC §10.4，删掉 `for k : d` 的表述。按 spec-first 原则，两种做法只能选一种。

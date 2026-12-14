@@ -2,8 +2,8 @@
 
 - **分类**: 运行时（GC 试探删除 × 模块系统引用锚点），缺陷
 - **风险**: **高**（活模块图被整图回收：活协程随后的模块符号读取/属性走查为 use-after-free；ASan 构建必崩，release 构建随机属性丢失/内存腐坏）
-- **日期**: 2026-10-28（立案）/ 2026-10-29（修复落树）
-- **状态**: tofix → 已修复待全量门禁（两个独立防御已同树：`07784cfc` 结构性锚点 kModuleNsFlag + `7389d154` 回收路径全局重定位（#217 侧）；现场排查层 `5ce84806` 使后续 dump 自证；守卫 `95f32259` / `95f32259` / tests/module/ns_guard_*）
+- **日期**: 2026-10-28（登记）/ 2026-10-29（修复合入）
+- **状态**: tofix → 已修复待全量验证（两个独立防御已同树：`07784cfc` 结构性锚点 kModuleNsFlag + `7389d154` 回收路径全局重定位（#217 侧）；现场排查层 `5ce84806` 使后续 dump 自证；守卫 `95f32259` / `95f32259` / tests/module/ns_guard_*）
 
 ## 观测行为（实测，全部完成离线符号化定位）
 
@@ -14,7 +14,7 @@
 - 形态 B（无诊断构建 ×2）：abort 链
   `main → VM::Run → RunCoroUntilDone → RunCoroSlice → VM::InstLoadGlobal+1620
   → [ASan 运行时] → abort`（vm frame：`Widget::Bounds` / `CodeWidget::LineCount`
-  读模块全局）。行级定案以崩溃构建（git fbcb3b8e 同源）重建后 atos 复核。
+  读模块全局）。行级定论以崩溃构建（git fbcb3b8e 同源）重建后 atos 复核。
 - 形态 A（含 [ATTRMISS] 诊断的构建 ×2）：abort 链同形，`InstLoadAttr+51460`；
   下游 ASan stderr 报告：`heap-use-after-free` 读 `obj->className`，
   freed by: GcCollector::CycleRound()（M:N worker 线程试探删除轮），
@@ -23,12 +23,12 @@
 - slab 段：127-128 页 mprotect-read-only，trap 层防护仍在生效；`slab busts: none
   recorded`，因为 ASan 信号 handler 先于自家 bust handler 接管。
 
-定案过程的教训：形态 B 曾被错误符号化为 `InstDeclareVar+1940`。
+定论过程的教训：形态 B 曾被错误符号化为 `InstDeclareVar+1940`。
 对重建后二进制用旧 dump 裸 pc 做 atos 映射会产生幻影符号。该失效模式已被
 `5ce84806` 结构性消除（dump 内嵌 dladdr 行内符号化 + LC_UUID +
 `output/build_info.txt` 的 uuid→commit 对照记录）。
 
-## 根因方向（已定案）
+## 根因方向（已有结论）
 
 试探删除收集器没有根集概念，存活判定 = `rc - internalIn > 0`。模块命名空间的
 历史保底锚点写明为"moduleCache_ 与 GC tracing"，但：
@@ -61,7 +61,7 @@ internalIn` 被连带回收，并级联拖入整张 import 图（实测 748 对�
 ## 影响分析
 
 - 任何 import 密集的 M:N 长驻应用（TUI/agent 形态）在 GC 压力下可触发整图
-  误回收；ASan 门禁必然崩溃、release 随机 AttributeError/腐坏，且随无关代码布局
+  误回收；ASan 验证必然崩溃、release 随机 AttributeError/腐坏，且随无关代码布局
   翻转（不可稳定规避）。
 
 ## 复现与验收
@@ -71,7 +71,7 @@ internalIn` 被连带回收，并级联拖入整张 import 图（实测 748 对�
   stress 双绿）；现场排查守卫 `tests/gc/test_gc_forensics_dump_selfsufficiency.al`；
   #217 侧守卫 tests/module/ns_guard_*。
 - 验收：`bash tests/run.sh --only gc,coroutine --double` 426/426 全绿
-  （2026-10-29）；全量门禁随批次执行。
+  （2026-10-29）；全量验证随批次执行。
 - 下游形状（需外部 checkout，路径取环境变量）：
   `AL_MEM_DEBUG=0 AL_MODULE_PATH=<atui-native-lib> <al-bin>
   <downstream-checkout>/tests/ut/ut_findstrip.al`。修复后不再 ASan 崩溃

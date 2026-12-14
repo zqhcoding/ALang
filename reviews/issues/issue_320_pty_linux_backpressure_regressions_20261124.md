@@ -8,7 +8,7 @@
   (2) `test_pty_backpressure_idle_cpu.al` 背压子进程 12s 空闲平均 CPU
   6.09%~6.21%（阈值 5%），按孤儿 WRITE filter 空转（orphan WRITE-filter spin）
   形态判据成立，三次独立复现稳定超阈；macOS 同版 1.78%，远低于阈值。
-- **日期**: 2026-11-24（隐私清扫同步后的 Linux 主机聚焦门禁抓获）
+- **日期**: 2026-11-24（隐私清扫同步后的 Linux 主机聚焦验证抓获）
 - **状态**: closed（2026-11-24 定性：Linux 主机环境漂移，非代码回归）。bisect 全区间
   均红，且 git 把一个纯文档提交判为 first-bad，这在物理上不可能，因此定性为
   宿主环境漂移；证据与排除过程见文末 2026-11-24 bisect 记录节。守卫保留在树，
@@ -54,7 +54,7 @@ Linux 事件环上失活：空产出的表现说明早期 spawn/写阶段就不�
 注释所述「orphan WRITE-filter spin」形态的弱化版：事件环对满管道的
 WRITE filter 空转。bisect 定位主嫌疑提交后，按两个问题分别归并结论。
 
-## 2026-11-24 bisect 记录（开发方，环境漂移定案）
+## 2026-11-24 bisect 记录（开发方，环境漂移定论）
 
 可构建区间自动 bisect（Linux 主机，写无读者守卫为判据，挂死=bad）：
 
@@ -84,4 +84,4 @@ WRITE filter 空转。bisect 定位主嫌疑提交后，按两个问题分别归
 
 `tests/pty/test_pty_write_no_reader.al`、
 `tests/pty/test_pty_backpressure_idle_cpu.al`（保留在树内；Linux 上转绿即
-视为闭环）。
+视为完成）。

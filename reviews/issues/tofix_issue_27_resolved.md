@@ -35,7 +35,7 @@ a = "x"
 | 外层作用域守卫 | 已声明路径带 `!IsOuterScopeSymbol(name)` 守卫（与 CompileAssign 一致），避免用外层符号索引去查当前码对象的 `varAnnotations` 造成误报 |
 | 不可推断豁免 | 元素为调用、下标或未注解名时，`InferTypeFromExpr` 返回 Unknown，`ValidateTypeAnnotation` 提前返回。这与普通赋值的契约完全一致，没有运行时复查 |
 
-语义定案：multi-assign 的带注解目标与普通赋值适用同一条规则。编译期可推断（字面量元素、
+语义结论：multi-assign 的带注解目标与普通赋值适用同一条规则。编译期可推断（字面量元素、
 已注解变量名）就校验，不可推断则豁免，该规则写入 SPEC §3.2.1 和代码注释。
 
 ## 验证记录（macOS arm64 / Apple M4，2026-09-11）
@@ -82,5 +82,5 @@ inline/static/const 修饰符循环内部），所有语句都在真实 token �
 `test_multiassign_annot_reassign_mismatch.al` 恢复常规注释前置布局，它本身就是回归守卫。
 
 排查记录（不是 bug，留档）：嵌套函数内 multi-assign 对外层名的赋值会创建局部影子
-（`x, y = [5, 6]` 与普通 `x = 5` 行为一致）。SPEC §6.5 已明确 Python 式作用域定案：
+（`x, y = [5, 6]` 与普通 `x = 5` 行为一致）。SPEC §6.5 已明确 Python 式作用域结论：
 赋值默认局部，修改外层名需要 `extern`，因此这不是缺口。

@@ -1,6 +1,6 @@
 # tofix Issue #56: 故障协程 .result 幂等重抛 + 无人观察语义/状态表现写入 SPEC
 
-- 开发方修复：2026-09-14（按 issue 定案建议 1/2/3 实施完成）
+- 开发方修复：2026-09-14（按 issue 决策建议 1/2/3 实施完成）
 - 对应 issue：`issue_56_coro_fault_visibility_20260913.md`（中，协程异常传播契约 + spec-ambiguous A9）
 - 状态：tofix（待审计方验收）
 
@@ -18,11 +18,11 @@ RunCoroUntilDone（重抛可捕获错误）；已 DONE 则直接返回 `coroHf->
 |---|---|
 | `lang/c/vm/vm.h` | HeapFrame 新增 `faulted`（故障标记）、`faultMessage`（预格式化 `unhandled exception in coroutine: ...`，含嵌套前缀去重）、`faultClassName`（原始异常子类，如 ZeroDivisionError） |
 | `lang/c/vm/vm.cc` | ① RunCoroSlice catch 块记录故障三元组；② `.result` 属性路径：DONE 且 faulted → `ThrowCoroFault`（新增私有助手：RuntimeError + className 保留）；③ RunCoroUntilDone 早退路径同规则。原始异常值不再从任何路径作为返回值返回 |
-| `A_LANG_SPECIFICATION.md` | §13.2.1 增补「故障协程 .result 幂等可重抛」契约 + 示例；§13.2.3 增补「故障协程表现为 done（五态不变），异常值经 .result 传递」；§13.6 增补「无人观察的故障 = 进程终止（携带原始错误，Go panic 式）」。即定案建议 (b)(c) 的 SPEC 化 |
+| `A_LANG_SPECIFICATION.md` | §13.2.1 增补「故障协程 .result 幂等可重抛」契约 + 示例；§13.2.3 增补「故障协程表现为 done（五态不变），异常值经 .result 传递」；§13.6 增补「无人观察的故障 = 进程终止（携带原始错误，Go panic 式）」。即决策建议 (b)(c) 的 SPEC 化 |
 | `tests/SPEC/13_coroutine/2_handle/1_result/test_coro_result_fault_idempotent.al` | 新增 SPEC 看护：两次 `.result` 均可捕获、消息/类固定断言 |
 | `tests/SPEC/13_coroutine/2_handle/3_state/test_coro_fault_state.al` | 新增 SPEC 看护：故障协程 state=="done"/done==true，异常经 .result 观察 |
 
-定案建议 (a) 已实现为代码修复；(b) 维持「无人观察=进程终止」并写入 §13.6
+决策建议 (a) 已实现为代码修复；(b) 维持「无人观察=进程终止」并写入 §13.6
 （现状基线用例 `tests/coroutine/test_coro_fault_unobserved_fatal.al` 继续生效）；
 (c) 不新增 FAILED 状态值，§13.2.3 明文。注：`waitGroup.wait()` 对故障成员的
 行为（调度点浮出、进程终止）属 (b) 语义的一部分，实测修复前后一致（基线复测），

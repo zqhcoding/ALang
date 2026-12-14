@@ -3,7 +3,7 @@
 - **分类**: 协程（channel select 的 waiter 生命周期 + M:N 调度交互）
 - **风险**: 高（channelSelect 确定性 ASan 中止，coroutine 类回归门被阻塞；串行功能语义经 `detect_container_overflow=0` 验证无损）
 - **日期**: 2026-12-08
-- **状态**: resolved（2026-12-08 会话内修复并验证：真实缺陷点为 resolveDeadlineCases 发送分支的 erase 后读 `it->consumed`——迭代器失效解引用，非跨线程条目票据问题；修复后测试 5/5 绿、coroutine 聚焦双轮 185/185，门禁恢复。开放期落的两处加固（claim 协议 + scan-break-rescan）保留）
+- **状态**: resolved（2026-12-08 会话内修复并验证：真实缺陷点为 resolveDeadlineCases 发送分支的 erase 后读 `it->consumed`——迭代器失效解引用，非跨线程条目票据问题；修复后测试 5/5 绿、coroutine 聚焦双轮 185/185，验证恢复。开放期落的两处加固（claim 协议 + scan-break-rescan）保留）
 
 ## 现象
 
@@ -29,13 +29,13 @@ ASAN_OPTIONS=detect_container_overflow=0 <checkout>/output/bin/al tests/coroutin
 
 ## 影响
 
-coroutine 类回归门被本测试阻塞（ASan 构建必崩）；串行功能经禁用注解验证无损失。等待条目生命周期修复后恢复门禁。
+coroutine 类回归门被本测试阻塞（ASan 构建必崩）；串行功能经禁用注解验证无损失。等待条目生命周期修复后恢复验证。
 
 ## 修复方向
 
 1. 以「条目所有权票据」替换裸指针/迭代器跨窗口持有：waiter entry 增加 generation 票据，所有跨 park/CoroUnblock 的 entry 访问经票据重验；
 2. 或把 `takeSendEntry`/scan/handoff 的 entry 指针全部改为「索引 + 重验」或复制的 Slot 值，CoroUnblock 前快照全部待读字段（value/hf/consumed）；
-3. 修复后以本测试 + channel 聚焦回归（双轮含 stress）验证；`detect_container_overflow=0` 只作诊断，不作门禁豁免。
+3. 修复后以本测试 + channel 聚焦回归（双轮含 stress）验证；`detect_container_overflow=0` 只作诊断，不作验证豁免。
 
 ## 修复记录（2026-12-08）
 

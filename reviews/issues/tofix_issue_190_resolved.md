@@ -3,7 +3,7 @@
 - **对应 issue**: `issue_190_boot_module_import_intern_use_after_poison_20261016.md`
 - **状态**: resolved（2026-11-11 审计方本机 ASan 全矩阵验收通过）
 - **修复提交**: `aa1687f0`（AllocPage 整页 unpoison + carve 首槽显式 unpoison + SealSharedSlot/金丝雀读者补 MemDebugOn 门控对称化）
-- **日期**: 2026-10-16 修复落树 / 2026-11-11 审计方验收
+- **日期**: 2026-10-16 修复合入 / 2026-11-11 审计方验收
 
 ## 根因（双面）
 

@@ -4,7 +4,7 @@
 - **风险**：**高**——TUI/多协程写 stdout 的宿主应用在 cancel 竞争下可稳定复现 30s 静默楔死
   （watchdog `quiescent blocking pump` 击杀，SIGABRT）；本 session 以蒸馏用例 10/10 复现。
 - **日期**：2026-11-19（以 crash 目录的现场排查记录为引子的蒸馏扫描发现）
-- **状态**: resolved（2026-11-20 闭环：两个契约缺口已修 `4e1e77691`，守卫
+- **状态**: resolved（2026-11-20 完成：两个契约缺口已修 `4e1e77691`，守卫
   `tests/pty/test_stdout_cancel_wakeup.al` 双构建三轮绿；「StopEventLoop 闩锁
   残余问题」经复验为 harness 缺陷假象——驱动的 `pty.poll()` 按退出码语义误用
   （契约：true=运行中，false=已退出，见 `test_pty_lifecycle.al`），29.1s

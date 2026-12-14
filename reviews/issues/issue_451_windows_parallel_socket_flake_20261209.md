@@ -24,7 +24,7 @@ Windows socket 类目回归门在并行轮间歇失败——真缺陷与调度�
 ## 根因方向
 
 1. Windows WSA 事件环分支的 fd watcher 注册/注销与停放唤醒的时序——逐行对照 macOS kqueue 分支（#443 修复的 mu 内 claim 协议 + scan-break-rescan 形状是否覆盖 WSA 分支）；
-2. peer reset / close 后的 CoroUnblock 注销闭环在 WSA 分支的等价形状（#448 的 TSan 定位顺序在 Windows 以代码审计 + 压测替代）；
+2. peer reset / close 后的 CoroUnblock 注销完成在 WSA 分支的等价形状（#448 的 TSan 定位顺序在 Windows 以代码审计 + 压测替代）；
 3. test_co_module_race_family 的模块级并发面在并行轮的调度窗口（与 #449 在途导入等待交互面核对——该修复已落库后仍间歇）。
 
 ## 复现命令

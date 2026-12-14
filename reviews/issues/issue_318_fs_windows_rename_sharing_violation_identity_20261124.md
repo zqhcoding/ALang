@@ -5,8 +5,8 @@
   ERROR_SHARING_VIOLATION，但 fs 模块的错误映射把它泛化成了 "permission denied"；
   共享违规身份错误（包含冲突路径、操作的身份信息）在 Windows 上从不出现。
   依赖该错误身份做重试或诊断的宿主拿到的是无关错误。POSIX 侧语义正常。
-- **日期**: 2026-11-24（Windows 基线门禁复跑时发现，三个连续轮一致失败）
-- **状态**: closed（2026-11-24 判定为 #277 的重复立案）。同一缺陷已由
+- **日期**: 2026-11-24（Windows 基线验证复跑时发现，三个连续轮一致失败）
+- **状态**: closed（2026-11-24 判定为 #277 的重复登记）。同一缺陷已由
   `reviews/issues/issue_277_fs_windows_sharing_violation_mapping_20261108.md`
   承载；该单 2026-11-20 的 Windows 实机重开节记录了更深的根因排查：MoveFileExW 对
   「rename 覆写被占用目标」报 ERROR_ACCESS_DENIED 而非 SHARING_VIOLATION，
@@ -44,4 +44,4 @@ output\bin\al.exe tests\fs\test_fs_sharing_violation_identity.al
 ## 守卫
 
 `tests/fs/test_fs_sharing_violation_identity.al`（已在树内，Windows 转
-绿即闭环）。
+绿即完成）。

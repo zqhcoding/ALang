@@ -4,7 +4,7 @@
 - **风险**: 高（真实检测器命中：pending release 的子对象内存已释放，且 type 字段是复用后的无效数据（539，非合法 GcType）；如果没有检测器，这就是一次静默的 use-after-free。历史注记：#214 修复前该 UT 在 Windows 主机上每次都 livelock 967s，从未执行到排水路径；本次问题是抢占通道打通后暴露的下一层，不是本批改动引入的回归）
 - **日期**: 2026-10-28
 - **状态**: resolved（2026-10-30 开发方代际门落地：DataReleaseEntry{h,gen} + 排水前置代际
-  比对，POSIX 全门禁绿；2026-10-31 Windows 主机复验通过——safepoint_pool UT 全 5 探针 PASS、
+  比对，POSIX 全验证绿；2026-10-31 Windows 主机复验通过——safepoint_pool UT 全 5 探针 PASS、
   DRAIN-DEAD 未触发，见文末当日小节；台账行同步）
 
 ## 观测行为（实测，Windows 实机（i7-1260P，MSVC /O2 /Zi 手动构建，代码树含抢占标志位/完成语义/stdin 门控那批改动）
@@ -24,7 +24,7 @@ exit=-1073741819        （0xC0000005——DRAIN-DEAD 探针的受控 bust）
 
 - #214（本 UT 的 967s livelock）：抢占通道修复后 UT 推进到排水路径，暴露了这
   一层。这是同一 UT 的两层缺陷，livelock 那一层已修。
-- #207/#191（EndSweep 排水 UAP 家族 + 统一释放收口）：同一领域但不同的表现。
+- #207/#191（EndSweep 排水 UAP 家族 + 统一释放收尾）：同一领域但不同的表现。
   这里的问题是 pendingDataReleases_ 的延迟数据释放条目（kPendingPinFlag 邻域）
   在池线程 safepoint 形态下被过早释放。
 
@@ -47,7 +47,7 @@ powershell -File tests\run.ps1 -single -only fs -withSuites    # ut/safepoint_po
 ## 已落处置
 
 - run.ps1 对 safepoint_pool 增加 Windows SKIP（与 async_preempt 同款；POSIX
-  门禁承载 safepoint quorum/池线程契约——macOS/Linux 全部通过）。
+  验证承载 safepoint quorum/池线程契约——macOS/Linux 全部通过）。
 
 ## 2026-10-30 开发方排水加固（先试错代际门，后落地 canary 门，部分完成）
 

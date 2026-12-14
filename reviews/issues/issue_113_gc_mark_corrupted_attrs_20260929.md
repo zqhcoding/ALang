@@ -6,7 +6,7 @@
 - **风险**: **高**（进程 SIGSEGV 崩溃且没有任何诊断信息；"读循环协程超时取消"是事件驱动应用的标准模式）
 - **日期**: 2026-09-29
 - **状态**: resolved（2026-09-30 开发方修复 `3dc4f44b` + `59036c70`，审计方验收通过，见 `tofix_issue_113_resolved.md`；
-  同批 `3ef57319` 将 mem_suite 的判定改为对照分配器工件，结案了 macOS RSS 噪声的咨询项）
+  同批 `3ef57319` 将 mem_suite 的判定改为对照分配器工件，关闭了 macOS RSS 噪声的咨询项）
 
 ## 复现
 
@@ -80,4 +80,4 @@ channelSelect 超时定时器的正常 dispatch（tag=3，ctx 为堆帧指针）
   ReleaseAll 先清子槽再释放，对齐 SweepPhase 的次序，消除析构时 ~Slot GcUnref 的悬挂引用。
   `3dc4f44b` 让线程缓存达到高水位时把内存回吐给共享 freelist，消除 M:N 模式下主线程 GC 扫掠的囤积。
   这种囤积会使 RSS 随跨线程交接不断累积增长；`AL_SLAB_VERIFY` 诊断钉外来缓存指针。
-- 附带结案：macOS mem_suite 的 RSS 噪声咨询项（`3ef57319` 将判定改为对照分配器工件）。
+- 附带关闭：macOS mem_suite 的 RSS 噪声咨询项（`3ef57319` 将判定改为对照分配器工件）。

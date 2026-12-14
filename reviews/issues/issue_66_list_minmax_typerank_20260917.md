@@ -30,7 +30,7 @@ lst.max()         # "b"，期望 true（bool 最大）
 - §8.7（3544）：sort「排序规则：int < float < string < bool」；
 - §8.7 min()/max()（3594 区）未单独定义跨类型规则，按同章一致性预期应与
   sort 同序。min/max 跨类型语义标注 spec-ambiguous，但与 sort() 的内部矛盾
-  在任何定案下都应消除。
+  在任何定论下都应消除。
 
 ## 源码证据
 
@@ -47,5 +47,5 @@ lst.max()         # "b"，期望 true（bool 最大）
 ## 修复方案建议
 
 把 sort() 的 `typeRank` lambda 提为共享辅助函数，min/max 比较器改用同一
-rank（同类型内保持现有 int/float/string/bool 比较）。同时建议所有者定案并
+rank（同类型内保持现有 int/float/string/bool 比较）。同时建议所有者定论并
 在 §8.7 min/max 行补记跨类型规则。

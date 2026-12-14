@@ -3,7 +3,7 @@
 - **分类**: fs/内存安全（Windows 专属崩溃）
 - **风险**: 中高（mem_suite 判定 FAIL + 同名 UT FAIL_CRASH；Windows 的 churn 测试路径不可用）
 - **日期**: 2026-10-10
-- **状态**: open → 观察收敛（2026-10-28 Windows 主机复测：GC 批次（#204/#206/#191 统一释放/批量裁定系列）合入代码树后的全套 mem_suite 中 fs_finalize 未复现。该用例不在失败清单，套件仅余 #220 的 FAIL_LEAK 判据。0xC0000409 崩溃随释放侧工作完成而消失的可能性高，但缺少受控 A/B（pre/post 两棵树同跑），不能定案“已修”；本单降级为“待确认收敛”，A/B 与 #220 专项同会话执行）
+- **状态**: open → 观察收敛（2026-10-28 Windows 主机复测：GC 批次（#204/#206/#191 统一释放/批量裁定系列）合入代码树后的全套 mem_suite 中 fs_finalize 未复现。该用例不在失败清单，套件仅余 #220 的 FAIL_LEAK 判据。0xC0000409 崩溃随释放侧工作完成而消失的可能性高，但缺少受控 A/B（pre/post 两棵树同跑），不能定论“已修”；本单降级为“待确认收敛”，A/B 与 #220 专项同会话执行）
 
 ## 现象（win-host，Win11/MSVC release，HEAD 代码 = `1ff8d2f`，binary 2026-10-10 14:47）
 
@@ -30,9 +30,9 @@ tests\gc\mem_suite\run.ps1   # 或全量 tests\run.ps1，fs_finalize 单例 FAIL
   Windows 跑过 mem_suite（历史 Windows 轮均为聚焦类别，不含 mem_suite），本例是该路径
   首次暴露。
 - fail-fast 形态提示堆损坏被 /GS 或 fastfail 路径捕获；需要 WinDbg + fail-fast 断点
-  专项会话定位。macOS ASan/LSan 全绿，Linux 权威门禁 0 泄漏，属平台差异。
+  专项会话定位。macOS ASan/LSan 全绿，Linux 权威验证 0 泄漏，属平台差异。
 
 ## 影响范围
 
-- 阻断 Windows mem_suite 门禁判定（29 用例套件单例 crash）。
+- 阻断 Windows mem_suite 验证判定（29 用例套件单例 crash）。
 - macOS/Linux 无复现；#63（泄漏收尾）与 #127（晚到完成）的验收证据不受影响。

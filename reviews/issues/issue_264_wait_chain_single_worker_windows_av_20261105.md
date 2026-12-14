@@ -6,7 +6,7 @@
 - **日期**: 2026-11-05
 - **状态**: **resolved（2026-11-24 开发方确定根因并修复，Linux 主机实机验证）**
 
-## 2026-11-24 根因定案与修复（开发方）
+## 2026-11-24 根因结论与修复（开发方）
 
 1. **Linux 主机带符号复跑**：nm 符号化的 64 帧全部是
    `RunCoroSlice → RunCoroUntilDone → HandleCoroMethod → InstCallMethodImm
@@ -27,7 +27,7 @@
    PASS；macOS ASan 四形态（单 worker ×3 + 并行）rc=0；Linux 主机聚焦
    coroutine 四轮 177+177+176+176 全部通过（包括 #264 挂起的 single-worker
    轮转绿）。Windows 主机分支（同一栈底守卫的 GetCurrentThreadStackLimits
-   路径）随下一次 Windows 实机门禁复核。
+   路径）随下一次 Windows 实机验证复核。
 
 ## 观测行为（实测）
 
@@ -50,7 +50,7 @@
 （1d2e3708 裸树在 Windows 主机因 wingdi `GetObject` 符号缺失编译不过。该问题由
 ea8ad8c7 修复；探针构建仅叠加编译修复 hunk，无任何运行时语义差异。）
 
-结论：AV 早于本批（#256/#257/#258、上游 GC 三笔、LSP 九笔）。本批 Windows 主机门禁
+结论：AV 早于本批（#256/#257/#258、上游 GC 三笔、LSP 九笔）。本批 Windows 主机验证
 把该测试按预期失败记录，不在本批修复范围。
 
 ## 根因方向（供跟进）
@@ -85,5 +85,5 @@ AL_CO_MN=0 output/bin/al tests/coroutine/test_co_wait_chain_native_stack.al
 - macOS 同测试 rc=0（原观测不变）；
 - 影响范围从 Windows 主机专属扩展为 Windows 与 Linux 双平台、单 worker 模式专属。
   这不是 Windows 事件环独有的问题，#214 抢占通道与深链嵌套泵的单 worker 形态嫌疑上升；
-- 状态维持 open（归开发方 bisect 定位），Windows 与 Linux 两个门禁均把该测试按
+- 状态维持 open（归开发方 bisect 定位），Windows 与 Linux 两个验证均把该测试按
   预期失败记录。

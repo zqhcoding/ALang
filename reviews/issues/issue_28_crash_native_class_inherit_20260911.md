@@ -3,7 +3,7 @@
 - **分类**：编译器崩溃（类继承 × 原生类）
 - **风险等级**：高（进程段错误，无任何诊断信息）
 - **日期**：2026-09-11
-- **状态**：resolved（2026-09-12 专项闭环；实现修复或 SPEC 刷新已完成，记录见 reviews/issues/summary.md）
+- **状态**：resolved（2026-09-12 专项完成；实现修复或 SPEC 刷新已完成，记录见 reviews/issues/summary.md）
 - **发现来源**：`reviews/spec_audit_20260911.md` §A1
 
 ## 现象

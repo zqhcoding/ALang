@@ -1,9 +1,9 @@
 # 220: [gc mem_suite/Windows] rc_grow_drop 在 Windows 主机判 FAIL_LEAK：引用增长样本未在预算内稳定（疑似平台判定差异）
 
 - 类别: GC mem_suite / Windows（判定环境差异或回归，边界未定）
-- 风险: 中（Windows mem_suite 门禁阻断项；Linux/macOS 权威门禁全部通过）
+- 风险: 中（Windows mem_suite 验证阻断项；Linux/macOS 权威验证全部通过）
 - 日期: 2026-10-28
-- 状态: open（开发方立案。2026-10-28 续测补充：同日第二轮 mem_suite 中 rc_grow_drop 并未复现，转为 `exception_rethrow`/`deep_return_forest` 两用例 FAIL_LEAK，且其判定引文同样是下降样本（284.5→277.3、811.3→435.3 kB/sample）。失败用例轮间漂移，加上判定引文与文案矛盾，坐实了首要嫌疑：判据对 Windows 样本的适配问题（#143 判据域）。真泄漏可能性降级；边界 A/B（两个版本对照复跑）仍待专项首步）
+- 状态: open（开发方登记。2026-10-28 续测补充：同日第二轮 mem_suite 中 rc_grow_drop 并未复现，转为 `exception_rethrow`/`deep_return_forest` 两用例 FAIL_LEAK，且其判定引文同样是下降样本（284.5→277.3、811.3→435.3 kB/sample）。失败用例轮间漂移，加上判定引文与文案矛盾，坐实了首要嫌疑：判据对 Windows 样本的适配问题（#143 判据域）。真泄漏可能性降级；边界 A/B（两个版本对照复跑）仍待专项首步）
 
 ## 观测行为（实测，Windows 主机，树含 2026-10-27/28 GC 批次）
 
@@ -42,7 +42,7 @@ tests\gc\mem_suite\run.ps1     # rc_grow_drop FAIL_LEAK（其余用例含 fs_fin
   + `string_join`（120892→203964kB，samples=3992）双用例双轮。
 - Windows 主机两轮矩阵 mem_suite 均 FAIL（exit 713/716），详情见套件日志。
 
-#203 定案的 string_join 在其关闭时用的精确用例上间歇复归。开发方 GC 批次
+#203 定论的 string_join 在其关闭时用的精确用例上间歇复归。开发方 GC 批次
 （#206 幸存者标志位 / #204 批量反边闭包 / 根枚举重构）后嫌疑回升。建议开发方
 把"判据 A/B"升级为"真泄漏追猎"（churn（反复创建并丢弃对象）形状 × AL_GC_CYCLE
 双态 × ASan QUARANTINE（释放后隔离期）对照）。判定维持 open 且升真泄漏嫌疑。

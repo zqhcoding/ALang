@@ -1,10 +1,10 @@
 # tofix_issue_251: 首次派发前的 cancel 注入绕过协程体 catch
 
-- **状态**: tofix（2026-11-02 修复落树，2026-11-03 收尾提交，待审计方验收）
+- **状态**: tofix（2026-11-02 修复合入，2026-11-03 收尾提交，待审计方验收）
 - **登记日期**: 2026-11-02
 - **关联**: `issue_251_cancel_before_first_dispatch_20261102.md`；守卫 `tests/coroutine/test_co_cancel_before_first_dispatch.al`
 
-## 定案
+## 定论
 
 取消标志按切片捕获后，在指令 0 的边界注入。协程若从未派发，注入就发生在其体内
 try 帧安装之前，handler 搜索看不到 catch。两阶段形态（先跑 A，再创建 B 并立即取消）
@@ -28,4 +28,4 @@ try 帧安装之前，handler 搜索看不到 catch。两阶段形态（先跑 A
 - 守卫四形态：启动后取消（caughtA）、创建即取消（caughtB）、无 try 体
   （观察者捕获 CancelledError）、未取消对照；
 - 契约测试双模式（默认/单 worker）×3 全部通过；修复前单 worker 形态确定性失败；
-- `--only coroutine` 全类 4 轮：唯一失败项为已立案的 #256（另行追踪）。
+- `--only coroutine` 全类 4 轮：唯一失败项为已登记的 #256（另行追踪）。

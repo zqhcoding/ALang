@@ -45,7 +45,7 @@ channel/mutex/select 都有 self==nullptr 守卫，只有 wg 缺少；`CoroBlock
 
 ### 再验证与收尾（2026-10-05）
 
-  立案时依据的 nullptr 前提，在本机当前所有受支持的回调路径上已无法复现。
+  登记时依据的 nullptr 前提，在本机当前所有受支持的回调路径上已无法复现。
   上下文处理在本单提交之后经历了多轮修复（native 完成路径统一、
   streaming resume 在协程切片内驱动 chunkCb）。实测结果：
 

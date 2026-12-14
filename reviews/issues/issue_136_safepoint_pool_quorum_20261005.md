@@ -3,7 +3,7 @@
 - **分类**: 协程运行时(GC safepoint 屏障覆盖面)
 - **风险**: **高**(mark 期间容器被并发变异会造成 UAF（释放后使用）或崩溃；GC root 遭撕裂读；屏障计数被污染)
 - **日期**: 2026-10-05
-- **状态**: resolved（2026-10-10 审计方验收通过：safepoint_pool UT 五探针、http gc-churn 与全量套件三轮全部通过。原记录：修复 `12fa2734` 已合入，内容为动态 quorum、合成基帧与计数污染修正，TSan 0 race、全量门禁绿；见 `tofix_issue_136.md`，当时待审计方验收）
+- **状态**: resolved（2026-10-10 审计方验收通过：safepoint_pool UT 五探针、http gc-churn 与全量套件三轮全部通过。原记录：修复 `12fa2734` 已合入，内容为动态 quorum、合成基帧与计数污染修正，TSan 0 race、全量验证绿；见 `tofix_issue_136.md`，当时待审计方验收）
 
 ## 现象(实测)
 
@@ -122,8 +122,8 @@ registerMutex_）都只是时序上的压制，不是正确性保证。
      HEAD 仍崩）证明它与专项的行为改动无关；同日以 HEAD 对照确认基准无回退。
      详见 issue_137。
 - 套件：`tests/run.sh` 默认轮自动运行 ut/safepoint_pool（普通构建，守护
-  spin、回归与停摆）；**race 检测属于 TSan 轮**（Linux `build.sh -T` 已作为常态化门禁，
-  见 alang_sp.md 阶段 4；上述仅 TSan 可见的残留不阻塞普通门禁）。
+  spin、回归与停摆）；**race 检测属于 TSan 轮**（Linux `build.sh -T` 已作为常态化验证，
+  见 alang_sp.md 阶段 4；上述仅 TSan 可见的残留不阻塞普通验证）。
 
 ## 复现
 

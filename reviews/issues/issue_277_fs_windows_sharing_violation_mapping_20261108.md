@@ -63,7 +63,7 @@ EACCES → PermissionError 分支。三者语义不同：共享冲突是暂时�
 可以在 `tests/fs/` 写成一个用例；POSIX 上 open 期间 rename 直接成功，无需条件
 跳过（断言写为"成功或共享冲突类别"即可双平台稳定）。
 
-## 2026-11-20 重开节（Windows 实机门禁，审计方）
+## 2026-11-20 重开节（Windows 实机验证，审计方）
 
 实机断言（`output\bin\al tests\fs\test_fs_sharing_violation_identity.al`）：
 
@@ -83,5 +83,5 @@ open file raised an unrelated error: rename: permission denied
   即对目标 `CreateFileW` 独占打开（不含 share 位）：命中
   ERROR_SHARING_VIOLATION 说明目标确被持有，归入 FileInUseError；否则维持
   PermissionError（保真 ACL 拒绝语义）。或 MoveFileExW 前先探测目标占用。
-- 教训记录：平台受限单以"代码审阅"作验收，这种做法在实机门禁下不可靠。
+- 教训记录：平台受限单以"代码审阅"作验收，这种做法在实机验证下不可靠。
   Windows 错误身份一族问题（#261/#277/#283 的 pty 分支）应以实机断言为验收门槛。

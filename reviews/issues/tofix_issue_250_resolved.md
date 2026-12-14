@@ -4,7 +4,7 @@
 - **登记日期**: 2026-11-02
 - **关联**: `issue_250_json_int64_overflow_clamp_20261102.md`；守卫 `tests/json/test_int64_fidelity.al`（新加的边界用例组）
 
-## 定案
+## 定论
 
 超过 2^53 的整数会先经 `SubstituteBigints` 换成原始数字文本（放进 marker 载荷），
 还原时 `strtoll` 没有检查 `errno == ERANGE`。于是 19 位量级、幅度越过 int64 边界

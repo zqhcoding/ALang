@@ -58,13 +58,13 @@ print(drive(f))            # 延迟报 variable 'b' used before initialization�
   修复方向：kwargs 分支先做与 `CallExprHandler` 同源的作用域链解析，凡非「模块级
   函数符号」绑定（局部/参数/闭包捕获/重绑定）一律给引导性编译错误（与既有
   method/intrinsic 拒绝同族）；备选方案为运行时 kwarg 匹配（与普通调用 DoCallKw
-  对齐，改动面大，交所有者定案）。
+  对齐，改动面大，交所有者裁决）。
 - **F-2**：`lang/c/vm/vm.cc` `SpawnCoroFromStack` 非方法分支只查超出方向
   （`argsSize > paramsSize` → TypeError），缺参方向既不填默认值也不报错，缺参槽
   保持未初始化，故障延迟到被调函数体首次读参时以 `variable used before
   initialization` 呈现（观察点重抛）。修复方向：spawn 点补缺参检查，消息对齐
   普通调用的 `missing required argument 'N' for F`；有声明默认值时按普通调用
-  契约填充（交所有者定案）。
+  契约填充（交所有者裁决）。
 
 ## SPEC 引用
 

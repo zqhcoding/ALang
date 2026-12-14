@@ -22,7 +22,7 @@ d1 = {"k":
 can not handle token: [Separator: }]
 ```
 
-错误指向 dict 收口的 `}`，而非冒号后的换行现场；解析状态在冒号后已被
+错误指向 dict 收尾的 `}`，而非冒号后的换行现场；解析状态在冒号后已被
 破坏，直到下一个与当前表达式不兼容的 token 才暴露。
 
 对照情况（均实测正常）：
@@ -37,7 +37,7 @@ can not handle token: [Separator: }]
 真因在词法器缩进机制：`IsIndentBlockStart()`（token.h）把行尾 `:` 一律识别为
 Python 风格缩进块的起始（为 `function f():` 换行体设计，`supportIndent_` 常开），
 字典键值冒号被误捕获——冒号后换行进入缩进栈，后续 dedent 在语句层注入
-`}[PHONY]` 伪 token，解析器在 dict 值位置读到它之后状态错乱，直到收口 `}`
+`}[PHONY]` 伪 token，解析器在 dict 值位置读到它之后状态错乱，直到收尾 `}`
 才报出误导性错误。`[]`/`()` 与逗号后换行不经过缩进块判定，所以正常。
 
 修复：Lexer 增设 `bracketDepth_`（Tokens() 发射点对括号开合计数，排除

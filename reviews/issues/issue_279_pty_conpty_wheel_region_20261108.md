@@ -1,6 +1,6 @@
 # Issue #279: [modules/pty/Windows/中·待复核] conpty 下 wheel/scroll-region 类 pty e2e 间歇性失败
 
-- **分类**: modules/pty（Windows conpty 适配）。这是缺陷单；根因尚未定位，按观测级证据立案。
+- **分类**: modules/pty（Windows conpty 适配）。这是缺陷单；根因尚未定位，按观测级证据登记。
 - **风险**: 中。AUI 下游 L3 pty 场景在 Windows conpty 上间歇性失败：两次全量运行的失败集合
   不同，一次是 `e2e_list_wheel`，一次是 `e2e_code_editor_wheel`，另有 `e2e_region_stream`
   稳定失败。同一套件在 macOS/Linux 全绿。atui master 基线与 aui-dev 同样失败，说明这是平台

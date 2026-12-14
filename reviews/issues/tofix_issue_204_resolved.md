@@ -3,7 +3,7 @@
 - **状态**: tofix（已提交进树，待验收）
 - **处置日期**: 2026-10-26
 
-## 根因（采纳审计方定案，三层叠加）
+## 根因（采纳审计方定论，三层叠加）
 
 1. **宽限机制**：unmarked 且 rc>0 的对象要连续 2 轮宽限后才进裁定，真正的环
    也要等第 3 轮。
@@ -68,7 +68,7 @@ bounded/round。
   是「任意非空值启用」、未提 MEM_DEBUG 前置；旧实现使非排查模式的会话无法观测
   轮次，这是 monitor 计数为 0 的直接原因。
 
-## liveCount 棘轮复核（单内第三方向，定案：不改）
+## liveCount 棘轮复核（单内第三方向，结论：不改）
 
 宽限期内未回收的对象确实计入 liveCount_ 并喂给 `AdjustThreshold`。复核结论：
 棘轮真正致命的形态是「对象永不释放 → live 单调棘轮上移」，其根因是本单第 3 层
@@ -81,15 +81,15 @@ bounded/round。
 
 - 200k 迭代语料（门内固定 AL_GC_THRESHOLD=5000，AL_GC_FULL=1）：修复前 3 轮
   `graced=62775/188595、freedTotal=0`、终态 live=301767（50k 探针）/ FAIL_LEAK
-  627MB（门禁）；修复后每轮记录显示 `freedTotal=3642 → 267413`（第 3/4 轮批量释放，
+  627MB（验证）；修复后每轮记录显示 `freedTotal=3642 → 267413`（第 3/4 轮批量释放，
   ambig=0），live 斜率收敛。
 - 两类机器上的判定：
   - 快机（span 1.53s < 2s）：免判 PASS + 普查注记（`4 GC rounds observed`）；
   - 慢机模拟（AL_MEM_DEBUG=1 降速，span 9.7s，13 轮）：判斜率 →
     `growth settled before exit: tail mean drift 0.4MB <= limit 57.5MB` PASS。
     真实泄漏（修复前形态）斜率不收敛仍 FAIL_LEAK。
-- mem_suite 门禁 **29/29**（此前 key_member FAIL_LEAK 627MB）。
-- 全量门禁 4 轮 **1196+1173+261+43 全绿 0 失败**（本批修复后首次 mem_suite 回
+- mem_suite 验证 **29/29**（此前 key_member FAIL_LEAK 627MB）。
+- 全量验证 4 轮 **1196+1173+261+43 全绿 0 失败**（本批修复后首次 mem_suite 回
   归通过集）。
 - benchmark `--al-only --c-only`：53/53 正确性全过；gc_pause 167→154、
   gc_throughput 822→808、dict_get_set 2271→2259、list_append_pop 2200→2155、

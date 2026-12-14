@@ -32,4 +32,4 @@
 
 ## 修复建议
 
-未捕获报告层保留"原始抛出形态"信息（ExceptionInfo 或 raw slot 一直都在 thrownValue_ 中）：Exception 根实例 → 无类名段、位置一次；裸值 → 按表格行 3 或定案"类型化形式但类名取 type(e).name"。同一提交中收紧 `test_throw_error.expected`（可加入更长的完整匹配行），并重写本 issue 的现状固定用例。
+未捕获报告层保留"原始抛出形态"信息（ExceptionInfo 或 raw slot 一直都在 thrownValue_ 中）：Exception 根实例 → 无类名段、位置一次；裸值 → 按表格行 3 或定论"类型化形式但类名取 type(e).name"。同一提交中收紧 `test_throw_error.expected`（可加入更长的完整匹配行），并重写本 issue 的现状固定用例。

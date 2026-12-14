@@ -18,4 +18,4 @@
 
 ## 修复方向
 
-三处对齐"查询 freed 集再释放"的既有守卫；`CallModuleFunction` 语义定案（推荐：不消费调用者数组，复制进 VM 槽后按现行清理）并在头文件写明各入口所有权；`CallFunction` 参数消费行为写入头注释。守卫：api_probe 增加"同数组循环调用""SetAttr 后 FreeFunction"两探针 + ASan。
+三处对齐"查询 freed 集再释放"的既有守卫；`CallModuleFunction` 语义定论（推荐：不消费调用者数组，复制进 VM 槽后按现行清理）并在头文件写明各入口所有权；`CallFunction` 参数消费行为写入头注释。守卫：api_probe 增加"同数组循环调用""SetAttr 后 FreeFunction"两探针 + ASan。

@@ -1,4 +1,4 @@
-# tofix_issue_314: 类体成员访问初始化器末段泄漏进必填属性表（已结案）
+# tofix_issue_314: 类体成员访问初始化器末段泄漏进必填属性表（已关闭）
 
 - **状态**: resolved（2026-11-23 同一会话内完成修复并提交进树，聚焦套件复验通过）
 - **登记日期**: 2026-11-23
@@ -10,7 +10,7 @@
   `tests/class/cross_module_import/test_class_attr_init_member_access_import.al`、
   `test_class_bare_attr_must_provide.al`+`.expected`
 
-## 定案
+## 定论
 
 类体属性初始化器中的成员访问表达式（`cap = lib.CAP` 裸形态、
 `caps = [lib.CAP]` 列表形态）由 `CompileAttribute` 通用路径把末段注册进当前
@@ -47,7 +47,7 @@
 
 ## 遗留 / 下游收尾
 
-- 缓存指纹覆盖缺口（issue_315）的定案方向（纪元常量 vs 源内容哈希）未定，
+- 缓存指纹覆盖缺口（issue_315）的定论方向（纪元常量 vs 源内容哈希）未定，
   本单不触碰；
 - 下游（FA/AUI）：部署本修复后重跑 ut_caps_gate 即可收尾；生产代码
   SetRequiredCaps 动态槽不受影响；

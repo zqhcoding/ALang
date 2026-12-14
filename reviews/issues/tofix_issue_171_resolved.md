@@ -18,7 +18,7 @@ temp-root 跨线程不可见问题是同一个。
   关停时清除。迭代器 destroy 测试转为通过；FA 的长时间连续压测负载（stress + GC1 + 终端
   事件）在 ASan 下跑 3 轮、release 下跑 2 轮都没有问题，SWEEPLIVE 从 ~170 降到 4-16。
 
-闭环判据的当前状态：树内的放大器配方全部干净；下游 A/B（e2e_code_editor_wheel + 8 轮
+完成判据的当前状态：树内的放大器配方全部干净；下游 A/B（e2e_code_editor_wheel + 8 轮
 静默 + 四网零命中）还要等审计方或下游复核。#137/#141 的同族问题也由这个修复一起
 闭合（retainer 可见性 + TSan 批次）。
 
@@ -31,7 +31,7 @@ cd <freeaccess-checkout>
 AL_MODULE_PATH=<atui>/native/lib AL_PATH=<同> AL_MEM_DEBUG=1 \
 AL_CO_SCHED_STRESS=on AL_GC_THRESHOLD=1 ASAN_OPTIONS=abort_on_error=1:detect_leaks=0 \
 AL_BIN=<alang>/output/bin/al SOAK_TAG=t1 timeout 150 \
-  <alang>/output/bin/al <审计方 worktree 的 fa_soak137.al 探针，未落树>
+  <alang>/output/bin/al <审计方 worktree 的 fa_soak137.al 探针，未合入>
 # 驱动：pty 保活 60s + 每 90ms 鼠标移动/点击/方向键事件流，然后 'q' 退出；
 # 子进程异常退出即命中（exit 非零）。注意 macOS 信号号：SIGBUS=10、SIGSEGV=11。
 ```
@@ -56,7 +56,7 @@ chanData/generatorHf/scopeData，代码核验过）；懒缓存、等待槽、�
 （ad1d86bc 已修，TSan 报 0 race）；#188 常量池；TRAP 判据（trap-churn 负载干净）。
 
 下一步（复现配方已经能确定性命中）：先修 SIGBUS 的现场采集链，再用放大器抓到写者的调用栈。
-闭环判据 = 本配方 20 轮零异常 + 下游 A/B。
+完成判据 = 本配方 20 轮零异常 + 下游 A/B。
 
 ## 审计方验收补记（2026-10-26，缩小规模的验收受阻的定论 + 大量 OVERUNREF 的证据）
 
@@ -74,5 +74,5 @@ chanData/generatorHf/scopeData，代码核验过）；懒缓存、等待槽、�
   也可能是环回收模式释放路径上独立存在的问题。开发方把 atui 树切回 10-16 前后的版本
   （checkout）再跑一遍就能分辨。出问题那一处的 backtrace 没有符号化（release 构建），
   可以用仓库里已有的 REFREC 工具链取。
-- 终验路径不变：本单闭环仍以下游 A/B + 8 轮静默 + 四网零命中为准（缩小规模的验收受阻
+- 终验路径不变：本单完成仍以下游 A/B + 8 轮静默 + 四网零命中为准（缩小规模的验收受阻
   不改变判据）；代码层面（共享 retainer 注册表 8339c910）审计方的 diff 审读已经通过。

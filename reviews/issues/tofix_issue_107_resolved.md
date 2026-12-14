@@ -19,7 +19,7 @@
   按状态派发不再接受处于 teardown 窗口的 READY；④ worker pop 卫生检查对 parkTeardown 帧同样 drop，
   作为陈旧条目的保底处理，重入队由 flush 负责。
 - **验证**: 原 3/3 SIGABRT 复现（`AL_CO_SCHED_STRESS=on` park-registry ping-pong）修复后 5/5 PASS；
-  守卫 `test_co_park_registry_dedup.al` 恢复 stress 全模式（此前加的 SKIP 门禁已移除）——stress ×3 /
+  守卫 `test_co_park_registry_dedup.al` 恢复 stress 全模式（此前加的 SKIP 验证已移除）——stress ×3 /
   parallel ×2 / single ×1 全部通过；主套件三轮全部通过（1056/1056 + 单worker 1042/1042 + stress 210/210）；
   benchmark 53 项正确性全匹配。
 - **状态**: resolved

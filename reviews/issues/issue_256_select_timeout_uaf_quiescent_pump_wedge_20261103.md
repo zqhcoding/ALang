@@ -1,7 +1,7 @@
 # Issue #256: [coroutine/高] test_co_channel_select_timeout_uaf 在 HEAD 确定性 quiescent-pump 楔死（standalone 5/5，非概率性）
 
 - **类别**: M:N 调度（select 超时交付 / 阻塞泵 quiescent 判定）
-- **风险**: 高（standalone 确定性楔死，套件 5 轮中 3 轮红且判定跨轮不一致——HEAD 门禁被阻塞）
+- **风险**: 高（standalone 确定性楔死，套件 5 轮中 3 轮红且判定跨轮不一致——HEAD 验证被阻塞）
 - **日期**: 2026-11-03
 - **状态**: resolved（2026-11-07 审计方验收通过：守卫 test_co_channel_select_timeout_uaf.al 于 coroutine 聚焦 4 轮全绿；注册窗截止期纳秒化修复复核无回归）
 
@@ -50,7 +50,7 @@ GC Stress 轮未及——判定跨轮不一致。
 
 ## 影响
 
-- HEAD 全量套件 5 轮制门禁红（1226/1228 → 1227/1228 量级，本单为唯一残留红）；
+- HEAD 全量套件 5 轮制验证红（1226/1228 → 1227/1228 量级，本单为唯一残留红）；
 - standalone 直跑确定性失败，任何依赖该守卫的验收都被阻塞；
 - select 超时/湮灭与阻塞泵 quiescent 判定的交付链在热路径上存在真实性风险，
   与 #207 的概率性形态可能同根。

@@ -28,7 +28,7 @@ kevent() 中停车（四探针 rc=124）。同步读对 /dev/null 立即返回 0
 2. **常规文件不回归**：`< file` 重定向同步路径照常（`readLine` 返回行内容）。
 3. **新守卫**：`tests/io/test_stdin_devnull_eof.al`——自含式（os.popen 拉起 ALANG_BIN 子进程
    + `< /dev/null` shell 重定向，Windows 经 uname 自 SKIP），断言四读路径 EOF 三态
-   （A/B/C=true、D=throws）；修复前该子进程停车 → 套件 30s 超时兜底失败。
+   （A/B/C=true、D=throws）；修复前该子进程停车 → 套件 30s 超时后备失败。
 4. **全量**：主套件 774/774（0 失败，含全部 .input 重定向/FIFO 混合钉）、SPEC 全过。
 
 ## 边界澄清

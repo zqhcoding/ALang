@@ -2,7 +2,7 @@
 
 （单据 issue_236_burst_alloc_heap_ratchet_watchdog；原与 #194 同号，重号整理时另立新号）
 
-### 根因（定案，见 issue 单）
+### 根因（定论，见 issue 单）
 1. 自适应 GC 阈值按 `liveCount × growthFactor_(2.0)` 棘轮式增长。持续 burst（短时间内
    大量分配）下，每轮允许 ~6.8M 个未回收对象，堆因此可以棘轮到 GB 量级：
    57MB 的输入文件对应 6.2GB RSS。

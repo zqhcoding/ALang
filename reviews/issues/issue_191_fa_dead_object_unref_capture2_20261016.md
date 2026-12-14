@@ -7,10 +7,10 @@ VM / GC / 内存安全（模块 API 的引用所有权，结合下游 FA 长会�
 高 — 在 ASan（AddressSanitizer）插桩的排查构建下，交互数秒至 60 分钟即触发：轻则受控 abort（检测器拦截），重则静默的 use-after-free（释放后使用）或 freelist 悬空链。下游 FreeAccess 已压到"进入操作数秒即崩"。
 
 ## Date
-2026-10-16（首次捕获）/ 2026-10-17（二次、三次捕获定案）
+2026-10-16（首次捕获）/ 2026-10-17（二次、三次捕获定论）
 
 ## Status
-resolved（2026-10-27 审计方终验通过：mem_suite 29/29 双平台门禁 key_member 由 FAIL 转 PASS；tofix 档案 2026-10-28 已 rename 为 _resolved；本状态行与台账的状态头于 2026-11-11 由审计方审计对齐补录）。别名契约审计已完成并按结论实施：
+resolved（2026-10-27 审计方终验通过：mem_suite 29/29 双平台验证 key_member 由 FAIL 转 PASS；tofix 档案 2026-10-28 已 rename 为 _resolved；本状态行与台账的状态头于 2026-11-11 由审计方审计对齐补录）。别名契约审计已完成并按结论实施：
 `6b6d2638` 将 rc 销毁路径统一改为 GcUnref 全部 GC 子节点（callable 槽的定义模块弱边跳过，
 moduleCache_ 根基不受偷取）；`f2987f88` 让 CreateIterator 对全部容器种类做 pin（GC 暂存固定，
 防止回收），并在每个 iterator teardown（析构清理）时释放。所有权契约反转，非 owning back-ref
@@ -85,7 +85,7 @@ AL_SLAB_TRAP=1 AL_FRAME_REC=1 AL_SWEEPLIVE_ECHO=8 ../alang/output/bin/al main.al
 - 收支摆动：arm 时原生块 +1（5R/4U，第二次捕获恰在 builtin timer id=12105
   deadline 前 5ms）；致命块 -1 发生在 ~800ms 迟到的批量 teardown（定时器堆积
   12076-12097 一齐到期）。指向 builtin 定时器/coro 交接层的引用收支。
-- 机制已定案，站点未定名：REFREC 原生条目全部匿名（code=0），事件循环 teardown、
+- 机制已有结论，站点未定名：REFREC 原生条目全部匿名（code=0），事件循环 teardown、
   coro park-resume、channel pin、模块 API cleanup 相互无法区分，属于现场排查的盲区。
 - 新的排查手段（本次合入仓库）：REFREC 增加原生站点标签（`NativeRefSite`：iterator、sweep、
   module-api pin/release、channel、coro 生命周期、event-loop、ReleaseAll），frameless
@@ -97,7 +97,7 @@ AL_SLAB_TRAP=1 AL_FRAME_REC=1 AL_SWEEPLIVE_ECHO=8 ../alang/output/bin/al main.al
   （`AL_REF_REC=1 AL_SLAB_TRAP=1 AL_FRAME_REC=1 AL_SWEEPLIVE_ECHO=8 AL_MEM_DEBUG=1`），
   不再依赖手工交互会话。
 
-## 2026-10-19 自动化复现与杀手形态定案（REFREC caller 链）
+## 2026-10-19 自动化复现与杀手形态定论（REFREC caller 链）
 
 e2e smoke 循环（AL_VM_WATCHDOG=off）约 7-30 分钟/次稳定命中 SLABDEAD。REFREC 扩展
 三级调用者地址（RA0/RA1/RA2）加每节点 last-op 表后，出现决定性形态：

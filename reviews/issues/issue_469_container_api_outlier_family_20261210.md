@@ -19,4 +19,4 @@
 
 ## 验收建议
 
-`tests/dict/ tests/set/` 钉测。SPEC §11/§12 同步。
+`tests/dict/ tests/set/` 契约测试。SPEC §11/§12 同步。

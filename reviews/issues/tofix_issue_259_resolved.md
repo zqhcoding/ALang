@@ -1,6 +1,6 @@
 # tofix_issue_259: fs.listDir × re.search 递归交错腐坏 slab（单线程确定性）
 
-- **状态**: tofix（2026-11-04 修复落树，待审计方验收）
+- **状态**: tofix（2026-11-04 修复合入，待审计方验收）
 - **登记日期**: 2026-11-04
 - **关联**: `issue_259_listdir_search_slab_corruption_20261104.md`；RED 守卫
   `tests/gc/test_gc_listdir_search_interleave_churn.al`

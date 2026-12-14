@@ -21,4 +21,4 @@ Python 链式比较为真链式语义、跨类型排序抛 TypeError；Java/C#/G
 
 ## 验收建议
 
-`tests/operators/` 新增钉测：链式求值正确性、跨类型/void 排序错误形态、引导消息。SPEC §4.2/§4.4.7 同步。
+`tests/operators/` 新增契约测试：链式求值正确性、跨类型/void 排序错误形态、引导消息。SPEC §4.2/§4.4.7 同步。

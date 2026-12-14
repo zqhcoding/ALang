@@ -1,13 +1,13 @@
-# Issue #292: [gc/门禁] GC Full-Forensics 轮 8 项测试 480s 超时不返回（只在 full+stress 组合下不收敛）：SWEEPKEEP 成片报「holder island rooted outside the mark roots」，#281 的签名在大规模 churn 形态重现
+# Issue #292: [gc/验证] GC Full-Forensics 轮 8 项测试 480s 超时不返回（只在 full+stress 组合下不收敛）：SWEEPKEEP 成片报「holder island rooted outside the mark roots」，#281 的签名在大规模 churn 形态重现
 
-- **分类**: 运行时（FULL 门禁的收敛判定 × 大规模 churn（反复创建并丢弃对象）形态 × 门禁自身的能力）
-- **风险**: **中**。GC Full-Forensics 这一门禁轮里 8/72 项测试都是 ~480s 超时（整轮耗时 60m31s，
-  其中绝大部分是等待超时）。这一轮是 FULL 现场采集门禁的常驻检查项，目前在 ASan 构建上
+- **分类**: 运行时（FULL 验证的收敛判定 × 大规模 churn（反复创建并丢弃对象）形态 × 验证自身的能力）
+- **风险**: **中**。GC Full-Forensics 这一验证轮里 8/72 项测试都是 ~480s 超时（整轮耗时 60m31s，
+  其中绝大部分是等待超时）。这一轮是 FULL 现场采集验证的常驻检查项，目前在 ASan 构建上
   实际上没法用。其余五轮（主轮/单 worker/强制并行/GC stress/GC cycle）同一批全部通过，
   说明这个现象和模式高度相关，只有 full-forensics 会出。生产的 rc/cycle 路径不受这一轮影响，
   但 FULL 模式的收敛正确性在 ASan 这一维度上失去了验证能力；mem_suite 在慢构建上出现的
   同签名预算失败（见下）说明这不是轮内的随机干扰。
-- **日期**: 2026-11-17（审计方在 2026-11-16 审计轮的门禁检查中发现，fix `f57d8f28` 前后各测一遍）
+- **日期**: 2026-11-17（审计方在 2026-11-16 审计轮的验证检查中发现，fix `f57d8f28` 前后各测一遍）
 - **状态**: **resolved（2026-11-25 结束）**——扫描成本的修复 `f94f91ce2` 之后，gc 类目六种模式的
   轮次 72/72 全部通过（Full-Forensics 轮从 60m31s/8 项超时变成 6m43s 零超时，ASan 构建实测）。
   主要原因是现场采集扫描的预算按轮重置：在不收敛的 keep 形态下，同一个岛（VM 内的成环
@@ -30,7 +30,7 @@
    `[SWEEPKEEP] cls=list rc=1 kept: holder island rooted outside the mark roots`
    共 307.9 万个对象（#281 修复之后，同样签名的现象在 list-churn 形态以更大的规模重现）；
    `intern_key_escape` FAIL_BUDGET（600s / 92 轮 / 峰值 11.2GB）。这两项在
-   2026-11-11 的 ASan 门禁（mem_suite 18/19）里都是 PASS，所以是本窗口的回归。
+   2026-11-11 的 ASan 验证（mem_suite 18/19）里都是 PASS，所以是本窗口的回归。
 2. fix `f57d8f28` 之后（审计方聚焦复验 `--only gc` 六模式轮）：主轮/单 worker/
    强制并行/GC stress/GC cycle 五轮 71-72/72 全部通过（#289 修的那些问题都转为通过），
    Full-Forensics 轮 64/72，同族 8 项全都还在超时：
@@ -45,7 +45,7 @@
 
 ## 影响
 
-- FULL 现场采集门禁在 ASan 维度上失去验证能力（8 项常驻检查全部超时）；
+- FULL 现场采集验证在 ASan 维度上失去验证能力（8 项常驻检查全部超时）；
 - 裁定器对「holder island rooted outside the mark roots」一律 keep 的策略在
   大规模 churn 下不收敛（#281 的修复消除了异常路径上的同名现象，list-churn 形态下
   持有对象的边仍然在全堆根枚举之外）。这与 #268 的 slot 级 retain 缺口属于同一区域，
@@ -55,7 +55,7 @@
 
 ## 根因方向（审计方）
 
-FULL 门禁的 trial-deletion 在判定候选时，对「持有者本身不可达」的岛保守地一律 keep
+FULL 验证的 trial-deletion 在判定候选时，对「持有者本身不可达」的岛保守地一律 keep
 （#281 修复之前就有的语义）。在这个改动窗口里，每次分配的计数器和现场采集输出（B8-B13）
 在大规模 ASan 慢跑下明显拉长每轮耗时（92 轮/600s ≈ 6.5s/轮）。两个因素叠加，就形成
 「不收敛 → 持续 keep → 轮数暴涨 → 480s 超时」。可选的修复：① 裁定器允许把持有者不可达的
@@ -81,11 +81,11 @@ bash tests/gc/mem_suite/run.sh              # deep_return_forest / intern_key_es
 
 ## SPEC 引用
 
-SPEC §17 内存治理（FULL 门禁的裁定契约与现场采集轮）；§22（GC 模式语义）。
+SPEC §17 内存治理（FULL 验证的裁定契约与现场采集轮）；§22（GC 模式语义）。
 
 ## 源码证据
 
-- FULL 门禁里裁定 keep 始终为真的路径（gc_full.cc 对被判死的岛在 Ambiguous 时重新裁定的语义，
+- FULL 验证里裁定 keep 始终为真的路径（gc_full.cc 对被判死的岛在 Ambiguous 时重新裁定的语义，
   #204/#281 系列已有记录）；SWEEPKEEP 输出的就是裁定器 keep 决策的现场记录；
 - deep_return_forest 的 stderr：`[SWEEPKEEP] obj=… cls=list rc=1 kept:
   holder island rooted outside the mark roots` ×307.9 万（c381833c 实测摘录）。

@@ -51,7 +51,7 @@ time.sleep(0.2)        # 协程在此期间失败
 - `tests/coroutine/test_coro_fault_result_idempotency.al`（当前 FAIL：断言第二次 `.result`
   也会重抛。守卫用例固定的期望终态就是「重抛且幂等」）
 - `tests/coroutine/test_coro_fault_unobserved_fatal.al` + `.expected`（固定住 (b) 的现状：
-  「没有人观察就等于进程死亡，并携带原始错误」。守卫当前 PASS；如果定案改变语义，
+  「没有人观察就等于进程死亡，并携带原始错误」。守卫当前 PASS；如果定论改变语义，
   就随 tofix 一起更新）
 
 ## 风险等级与危害
@@ -60,7 +60,7 @@ time.sleep(0.2)        # 协程在此期间失败
 「fire-and-forget（发出后不等结果）、事后再统一处理」这种写法用不了；(c) 让监控和重试逻辑不读取
 .result 就识别不出故障。
 
-## 定案建议（供所有者裁决）
+## 决策建议（供所有者裁决）
 
 1. (a) 应该修：DONE 且携带异常值时，`.result` 要重抛（幂等）。这属于实现自身的自洽性
    修复，SPEC 不需要改动；

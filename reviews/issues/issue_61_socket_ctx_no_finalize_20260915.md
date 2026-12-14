@@ -4,7 +4,7 @@
 - **状态**: resolved（2026-09-16 审计方验收通过，见 `tofix_issue_61_resolved.md`。修复内容：统一到容器路径，扫描并清理命名空间注册表，保留 fire-and-forget 契约，重复关闭改为幂等，守卫用例已移出白名单）
 - **严重度**: 低-中（每个 128B，并且 fd 不关闭；只有用户不调用 close 时才触发；fd 最终由操作系统关闭）
 - **类别**: 原生模块资源生命周期（socket）
-- **发现途径**: 阶段 5.5 GC 收口专项 T3，针对「资源对象持有至进程退出」的定向探针，配合 Linux LSan
+- **发现途径**: 阶段 5.5 GC 收尾专项 T3，针对「资源对象持有至进程退出」的定向探针，配合 Linux LSan
 
 ## 现象（LSan 实测，Linux ASan 构建）
 
@@ -36,9 +36,9 @@ pty（`PtyFinalize`）、http（`HttpResponseFinalize`，`MakeObject` 容器）�
 ## 复现测试用例
 
 - `tests/socket/test_hold_listener_exit.al`（用例已在仓库中，常规套件 rc=0；
-  在泄漏门禁下就是守卫信号）
+  在泄漏验证下就是守卫信号）
 - `tests/socket/test_hold_udp_exit.al`（用例已在仓库中，同上）
-- 门禁无豁免：两个守卫在门禁下保持失败状态，直到本单修复完成（所有者裁决，不做白名单隐藏）。
+- 验证无豁免：两个守卫在验证下保持失败状态，直到本单修复完成（所有者裁决，不做白名单隐藏）。
 
 ## SPEC 引用
 
@@ -61,5 +61,5 @@ pty（`PtyFinalize`）、http（`HttpResponseFinalize`，`MakeObject` 容器）�
 
 - Linux（Deepin 8C，ASan+LSan）：tcpListen/udpBind 探针各复现 1×128B 的 `SocketContext`
   泄漏；tcpConnect/fs/array/pty/http 的对照探针全部干净。
-- 全量 LSan 门禁审计（698 项语料）0 泄漏。既有测试都显式 close，缺口只出现在
+- 全量 LSan 验证审计（698 项语料）0 泄漏。既有测试都显式 close，缺口只出现在
   「没有 close」这种情形，由本单的守卫用例固定住。

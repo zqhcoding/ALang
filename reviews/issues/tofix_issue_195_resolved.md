@@ -1,6 +1,6 @@
 # tofix_issue_195: TUI 空闲态 100% CPU：kqueue 孤儿过滤器 + stdout 零进展自旋 + 现场排查信息洪泛
 
-## 根因（定案，见 issue 单三层）
+## 根因（定论，见 issue 单三层）
 
 1. **kqueue 孤儿过滤器（主因）**：`UnwatchFd` 将 READ+WRITE 两个 `EV_DELETE`
    合并在一个 kevent 调用里。kqueue 顺序应用 change list，并在第一个失败处停止。
@@ -32,7 +32,7 @@
 - 修复后：同场景子进程总 CPU 0.29s/14s（ps -M 全线程 ≤0.6%），EVDBG 仅剩
   250ms 空闲轮询与 25ms 退避定时器。
 - 吞吐健全性：20 万行 stdout 至消费方 1.32s 完成（退避无误伤）。
-- 本会话全量门禁主轮 io/pty 类别全部通过（test_stdout_park_pty_slow_reader、
+- 本会话全量验证主轮 io/pty 类别全部通过（test_stdout_park_pty_slow_reader、
   test_stdout_backpressure_pty_reader 等），无新回归。
 
 ## 状态

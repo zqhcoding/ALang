@@ -5,8 +5,8 @@
   （`<unknown>`），含 NUL 的 str 载荷按 #283 修复本应长度保全写入。Windows
   宿主（TUI/协议载荷）的 pty.write 返回值契约被破坏；NUL 后载荷是否截断
   亦未验证（返回值异常使断言先行失败）。
-- **日期**: 2026-11-20（审计方 Windows 实机门禁，#283 修复 11-13 晚于 11-07 上一次
-  Windows 主机门禁，Windows 臂从未实机跑过）
+- **日期**: 2026-11-20（审计方 Windows 实机验证，#283 修复 11-13 晚于 11-07 上一次
+  Windows 主机验证，Windows 臂从未实机跑过）
 - **状态**: resolved（2026-11-25 并入 #319：Windows 实机 write 计数契约通过）
 
 ## 观测行为（实测，Windows 实机（Win11/MSVC release，HEAD `4f6573c71`）

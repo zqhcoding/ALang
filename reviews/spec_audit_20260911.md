@@ -123,7 +123,7 @@
 - `any()/all()` 已注册实现（`lang/c/compiler/compiler.cc:7707`），§18.6 函数总览与全 SPEC 均未记载。
 - §18.1.4：`type(e).name` 返回值"exception"（12031 区段）与同节 12015/12025 及 §27.1 的类名口径矛盾；除零示例注释 `# "RuntimeError"` 实为 `ZeroDivisionError`；`e.className` 标注"(int)"实为 str；`<: e` 是否带类名前缀与 §18.1.6 两说（实现带类名，`vm.h` `ExceptionStrIncludesClassName`）；"用户 throw 原值带位置前缀"（12116 区段）实为裸值输出。
 - §18.9 把 `yield` 说成"保留关键字，解析时产生错误"——`yield` 语句已实现（§13.9 整节、`keyword.list` 现役关键字），仅带值生产器 yield 未实现。
-- §18.4/§18.5 保留"阶段 4 定案"过程性措辞（用户文档不应引用过程代号）。
+- §18.4/§18.5 保留"阶段 4 定论"过程性措辞（用户文档不应引用过程代号）。
 
 ### BC12. §7 类章矛盾（issue #36）
 - `type(e).name`：§7.11 `# "exception"`（小写）vs §18.1.4/§27.1 `"Exception"`（大写）；实测构造/捕获均返回类名（`vm.cc:8143` 仅 className 为空才回退小写）；§27.7 的 `assert(type(e).name == "exception")` 按原文运行必失败。

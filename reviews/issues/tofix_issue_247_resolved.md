@@ -4,7 +4,7 @@
 - **登记日期**: 2026-11-02
 - **关联**: `issue_247_fs_exists_empty_path_20261102.md`；守卫 `tests/fs/test_fs_empty_path.al`
 
-## 定案
+## 定论
 
 `ResolvePath` 对空串执行 `weakly_canonical("")`，解析结果为当前目录。由此连锁失效：
 `exists("")` 与 `isDir("")` 返回 true，`open("", "r")` 把 cwd 当文件打开，

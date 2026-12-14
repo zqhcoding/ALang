@@ -7,7 +7,7 @@
   1. 小编译单元：`CompileName`/`CompileCall` 实体路径的 deferred 保底处理
      （`AddSymbol(name)` + `Inst_LoadName`），运行期 `FindLoadedName` 找不到任何
      绑定 → `NameError: not defined symbol: 'sc'`（load_store.cc LoadName）；
-  2. 大编译单元：同名模块符号存在（或 extern 兜底建全局）→ `LoadGlobal` 落到
+  2. 大编译单元：同名模块符号存在（或 extern 后备建全局）→ `LoadGlobal` 落到
      void 槽位 → 对该名字的方法调用抛 `TypeError: expected object slot for
      LoadAttr, got: void`。
   两条路径都违背 SPEC §6.7"读取自动解析到外层（父函数局部或模块全局）；赋值

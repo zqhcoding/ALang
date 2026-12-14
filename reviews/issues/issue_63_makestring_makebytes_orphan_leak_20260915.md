@@ -1,10 +1,10 @@
-# Issue #63: 泄漏门禁首轮全量失败类收尾——MakeString/MakeBytes 孤儿、异常路径跳过 pcre2_code free、http marshal 退出竞态
+# Issue #63: 泄漏验证首轮全量失败类收尾——MakeString/MakeBytes 孤儿、异常路径跳过 pcre2_code free、http marshal 退出竞态
 
 - **日期**: 2026-09-15
-- **状态**: resolved（2026-09-16 审计方验收通过，见 `tofix_issue_63_resolved.md`；九类泄漏在 GC 收口专项里全部完成）
+- **状态**: resolved（2026-09-16 审计方验收通过，见 `tofix_issue_63_resolved.md`；九类泄漏在 GC 收尾专项里全部完成）
 - **严重度**: 低-中（每次触发泄漏一次；不影响行为正确性）
 - **类别**: 原生资源生命周期（VM API 跟踪集合 / re 异常路径 / http 退出竞态）
-- **发现途径**: #61/#62 修复的 Linux LSan 验证 + 泄漏门禁首轮全量跑。对 #62 的「失败全集 = import sys」结论勘误：只有 import fs 的错误路径测试经 ThrowFsErrnoError 泄漏，与 sys 无关
+- **发现途径**: #61/#62 修复的 Linux LSan 验证 + 泄漏验证首轮全量跑。对 #62 的「失败全集 = import sys」结论勘误：只有 import fs 的错误路径测试经 ThrowFsErrnoError 泄漏，与 sys 无关
 
 ## 泄漏类清单（LSan 实测，Linux ASan 构建）
 
@@ -19,7 +19,7 @@ Direct leak of 39 byte(s):
 `ApiThrowTypedErrorEx` 的 STRING 属性走 `ExceptionAttrValue::FromStr(std::string)`
 按值拷贝，原来 strdup 出来的指针没有人释放。`tests/fs/test_fs_errors.al`（仅 import fs）实测命中。
 
-**类 2：ApiMakeBytes 缓冲孤儿（门禁首轮 16 次命中的主体）**
+**类 2：ApiMakeBytes 缓冲孤儿（验证首轮 16 次命中的主体）**
 
 ```
 Direct leak of 8/16/56 byte(s):
@@ -90,11 +90,11 @@ detached worker 的 task 和半成品 result 就无主了。它与类 4 同属 h
 
 - macOS：re + http 全部 0 失败（修复后）；全量回归结果记录在 tofix 单的终态里。
 - Linux（Deepin 8C，ASan+LSan）：MakeString 修复的先行探针组（fs errors、#62 复现、
-  socket 守卫×2、语义锚定探针）全部 0 泄漏；四类修复齐全后的门禁全量终态见
+  socket 守卫×2、语义锚定探针）全部 0 泄漏；四类修复齐全后的验证全量终态见
   `tofix_issue_63.md`。
 - Windows（WSA 路径）：socket/coroutine/sys 全部 0 失败。
 
 ## SPEC 引用
 
 - §21.6（MakeString/MakeBytes 调用作用域所有权契约，6b032f2f 已成文）+ §21.3。本单与 #62 同族（MakeString 孤儿），并和
-  #60/#61 一起属于 GC 收口专项的原生资源生命周期审计。
+  #60/#61 一起属于 GC 收尾专项的原生资源生命周期审计。

@@ -36,4 +36,4 @@ ThrowError/ThrowTypedError/ThrowTypedErrorEx 以 C++ 异常跨越 dlopen 模块�
 
 1. 短期：在 SPEC §21.1 明文「模块必须与 VM 同编译器/标准库构建」，并在 CI 留下双工具链验证记录；
 2. 中期：LangModuleApi 增补 status 形态，即 `LangSlot (*CallProtected)`，或者注册时带 `mayThrow=false` 标记，由 VM 侧 try/catch 包装把异常转成 pending-error，调用方经 `api->LastError` 读取。现有 throw 形态保留为 C++ 便利层，两种通道并存，由注册时声明用哪一种；
-3. 长期：定义稳定 ABI 窗口（布局冻结与 version 递增规则成文，与 7A §5.3-3 合并定案）。
+3. 长期：定义稳定 ABI 窗口（布局冻结与 version 递增规则成文，与 7A §5.3-3 合并定论）。

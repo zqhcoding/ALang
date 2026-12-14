@@ -29,7 +29,7 @@
 4. 注意：`timeoutMs` 单位是**毫秒**（:22 注释），此前会话中"5s/1s 停车"的推断有误，
    停车时长本身与死锁无关——任何正超时值都会踩同一条链。
 
-## 第二缺陷：watchdog 沉默（本应 30 秒兜底）
+## 第二缺陷：watchdog 沉默（本应 30 秒后备）
 
 sysmon.cc:260-267：基础 watchdog（默认开，`AL_VM_WATCHDOG=off` 才关）每 500ms 执行
 `HasStaleTimer(vm_->eventLoop_, timeoutMs_, ...)`，命中即 `DumpAndAbort("stale timer ...")`，
@@ -107,14 +107,14 @@ output\bin\al.exe tests\gc\test_gc_slab_refill_churn.al
    另立追踪）。
 4. **Stress Round 形态旁证**：AL_CO_SCHED_STRESS=on（100us 抢占风暴）下复现载体
    PASS（死锁形态不出现）——抢占迫使调度持续轮转，侧证该死锁依赖
-   "executor 空闲、无人泵模块侧 Hub"的静止窗口；静止窗口正由新检查兜底。
+   "executor 空闲、无人泵模块侧 Hub"的静止窗口；静止窗口正由新检查后备。
 
 **遗留（死锁本体）**：模块侧事件循环泵归属未改——无 UI 泵的 M:N 进程里
-CoroCompletionHub 的定时器仍无人泵，waitSignal 超时路径依旧不会自醒；当前兜底是
+CoroCompletionHub 的定时器仍无人泵，waitSignal 超时路径依旧不会自醒；当前后备是
 watchdog 30 秒可观测 abort。彻底修复需统一事件循环泵归属（专用 pump 线程或
 executor 空闲泵轮），单独立项。
 
-## 死锁本体重测闭环（Windows 11 实测，2026-10-08）
+## 死锁本体重测完成（Windows 11 实测，2026-10-08）
 
 **环境去污先行**：本单原始观察及此前所有复测均携带三个泄漏 env——`AL_CO_MN=0`
 （强制 legacy 单 worker 模式）、`AL_MODULE_PATH=<atui-checkout>\native\lib`（外来路径，
@@ -146,7 +146,7 @@ executor 空闲泵轮），单独立项。
 3. 全体协程 park 时 `RunCoroUntilDone` 必然处于 `VMBlockingPump` → `RunEventLoop`
    （多次 watchdog dump 均见 VM 线程停在 WSAPoll、kick 自馈定时器循环）——泵归属
    确定；协调器繁忙只造成定时器触发延迟（协作式调度语义），不构成全员 park 无人泵。
-4. quiescent blocking pump 检查（614986c1）保留为该形态的活性兜底。
+4. quiescent blocking pump 检查（614986c1）保留为该形态的活性后备。
 
 **归因说明**：原始"必现"死锁发生于共享 freelist walk / safepoint quorum 修复系
 （12fa2734、a2c9aaa9、5be3f621）之前的二进制；当前 master 在同 env 组合下不再复现，
@@ -156,4 +156,4 @@ executor 空闲泵轮），单独立项。
 threshold=1 + stress + MAXPROCS=4）。末轮改为排水轮（tick 0 → HandleChurner 关满
 8 个句柄）：parked 帧的保守根扫描会保留上一轮丢弃句柄的引用，finalizer 不跑导致 fixture
 清理失败。`tests/run.ps1 -test gc/test_gc_slab_refill_churn.al -fresh` 双轮
-（ALang Test Suite / Single-Worker）PASS。复现探针为临时产物，随本单闭环删除。
+（ALang Test Suite / Single-Worker）PASS。复现探针为临时产物，随本单完成删除。

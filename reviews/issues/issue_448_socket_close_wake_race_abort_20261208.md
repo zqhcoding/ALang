@@ -30,7 +30,7 @@ socket 在协程停放等待期间被关闭的时序窗口触发进程级中止�
 
 按 `docs/agents/tsan.md` 在 Linux 主机跑 ThreadSanitizer 复现（macOS arm64 无 TSan）；
 对照 crash dump 事件环的 tag 序列定界 close 与 wake 的交错点。检查 socket close 时对停放
-waiter 的唤醒/注销是否与 #443 相同的"注销后仍被投递"形态（`dead` 标记与投递闭环）。
+waiter 的唤醒/注销是否与 #443 相同的"注销后仍被投递"形态（`dead` 标记与投递完成）。
 
 ## 复现命令
 

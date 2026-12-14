@@ -24,7 +24,7 @@ A/B 定界：将 #435 修复树的工作区改动 stash 后重建复跑，两守
 
 ## 影响
 
-聚焦套件常红两张，门禁噪音。`test_if_return_try_body_execution.al` 还承载顶层早退
+聚焦套件常红两张，验证噪音。`test_if_return_try_body_execution.al` 还承载顶层早退
 守卫的历史叙事，其骨架（模块级 return）已不合法，守卫意图随之失效。
 
 ## 处置方向

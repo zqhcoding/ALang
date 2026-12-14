@@ -15,4 +15,4 @@ SPEC §4.2/§9.7：对象/容器 `==` 恒指针比较；无 `is` 运算符、无
 
 ## 验收建议
 
-`tests/class/` 钉测：自定义相等、hash 一致性、dict 键行为、unique/dict 键族联动。SPEC §4.2/§7/§9 同步。
+`tests/class/` 契约测试：自定义相等、hash 一致性、dict 键行为、unique/dict 键族联动。SPEC §4.2/§7/§9 同步。

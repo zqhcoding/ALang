@@ -45,7 +45,7 @@ bash tests/run.sh --double   # 随机楔死于协程类别某一测试（30s 测
 yieldParked 排除只应影响"main yield 后的轮转次序"（#109 的目标：不让 yield 停泊者
 抢在让出者之前），不得作用于：①观察者驱动的 assist/`MnWaitForResult` 唤醒路径；
 ②worker 的全局队列 pop；③`CoroUnblock` 直投。三条路径中至少其一当前被排除误伤。
-验收门禁：全量双轮连跑 3 次零挂死 + 24 语料 × 6 模式矩阵。
+验收验证：全量双轮连跑 3 次零挂死 + 24 语料 × 6 模式矩阵。
 
 ## 关联
 

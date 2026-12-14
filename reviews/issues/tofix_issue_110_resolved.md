@@ -20,10 +20,10 @@
     单 worker+stress）：修复前 rc=0（该泄漏地址未别名命中 main，属侥幸）；修复后语义由 guard
     结构性保证，rc=0 稳定。
   - 回归范围同 tofix_issue_108（全量套件 0 失败）。
-- **状态**: resolved（2026-09-30 审计方验收通过；#108 同根因一并闭环）
+- **状态**: resolved（2026-09-30 审计方验收通过；#108 同根因一并完成）
 
 ## 审计方验收（2026-09-29/30，macOS + Windows 实机）
 
 - 存在停车协程、主协程 `exit(0)` 时：rc=0 干净退出，default/单worker/stress/单worker+stress 四种模式全部通过。
-- Windows 实机 https SKIP exit(0) rc=0，重复运行稳定（2026-09-29）。与 #108 同根因，一并闭环。
+- Windows 实机 https SKIP exit(0) rc=0，重复运行稳定（2026-09-29）。与 #108 同根因，一并完成。
 - 状态：resolved

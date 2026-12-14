@@ -13,7 +13,7 @@
 
 ## 修复内容
 
-`lang/c/vm/vm.cc` `HandleArrayMethod()` 兜底分支前新增 `len` / `length` 专门分支：
+`lang/c/vm/vm.cc` `HandleArrayMethod()` 后备分支前新增 `len` / `length` 专门分支：
 
 ```cpp
 } else if (method == "len" || method == "length") {
@@ -36,7 +36,7 @@
 | 用例 | 结果 |
 |------|------|
 | `tests/error/test_array_method_len_call.al`（守卫测试） | exit=1，输出 `error: 'len' is a property, not a method -- use '.len' without parentheses`，与 `.expected` 匹配 |
-| `r.doesNotExist()`（真正未知方法） | 仍为 `error: unknown array method 'doesNotExist'`（兜底逻辑不受影响） |
+| `r.doesNotExist()`（真正未知方法） | 仍为 `error: unknown array method 'doesNotExist'`（后备逻辑不受影响） |
 | `.len` 属性访问（`r.len`、`[1,2,3].len`、`{"k":1}.len`） | 正常 |
 | 回归：array / list / dict / string 各类用例 | 无新增失败 |
 

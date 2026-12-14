@@ -38,7 +38,7 @@ tests/lexer/test_unicode_identifier.al:15:1: unrecognized character '▒'
 ## 源码证据
 
 1. `lang/c/lexer/identifier.h:23-43` — `MatchName()` 仅接受 `[a-zA-Z_]` 首字符与 `[a-zA-Z0-9_]` 后续字符；字节 ≥ 0x80 一律返回 0（不匹配）。
-2. `lang/c/lexer/lexer.cc:342-353` — `TokenInLine()` 末尾的兜底路径：未匹配任何 token 类别时报 `unrecognized character '<byte>'` 并 `exit(EXIT_FAILURE)`。
+2. `lang/c/lexer/lexer.cc:342-353` — `TokenInLine()` 末尾的后备路径：未匹配任何 token 类别时报 `unrecognized character '<byte>'` 并 `exit(EXIT_FAILURE)`。
 3. `lang/c/lexer/keyword.cc` — 关键字匹配先于标识符匹配（`lexer.cc:310`）。现有实现按完整词边界匹配（`tests/basic/test_keyword_prefix_identifiers.al` 证明 `ifx` 不误匹配 `if`），但其边界判断大概率只覆盖 ASCII 标识符字符集。修复时需一并覆盖 UTF-8 字节，否则 `ifπ` 这类形式可能被拆成关键字 `if` 加无效字节。
 4. 列号/caret 渲染为字节偏移（`lexer.cc:351` 直接输出原始字节），非 ASCII 报错时 caret 会错位，字节也以转义形式显示。这一项随本修复一并处理（列号按码位计算，或至少按完整 UTF-8 序列显示）。
 

@@ -1,9 +1,9 @@
 #206 — [vm/gc/致命] 环收集器轮次安全检查被持久化的 kDestroyDeferredFlag 投毒：首轮之后所有环岛永久泄漏
 
 - **类别**：VM 运行时（GC 环收集器默认路径 / safepoint 轮内引用计数语义）
-- **风险**：**致命**（生产默认收集器，即候选式环收集器，在第二次及以后的收集轮中识别出环岛但拒绝回收，引用环工作负载的 RSS 随分配量线性无限增长；mem_suite `gc_cycle_key_member` 在 2026-10-25 全量门禁主轮 FAIL_LEAK 627MB，即本缺陷在 FULL 模式下的同类表现，见 #204）
+- **风险**：**致命**（生产默认收集器，即候选式环收集器，在第二次及以后的收集轮中识别出环岛但拒绝回收，引用环工作负载的 RSS 随分配量线性无限增长；mem_suite `gc_cycle_key_member` 在 2026-10-25 全量验证主轮 FAIL_LEAK 627MB，即本缺陷在 FULL 模式下的同类表现，见 #204）
 - **日期**：2026-10-25
-- **状态**: resolved（2026-10-27 审计方验收通过：RED 守卫在门禁中连跑 3 次全部通过，lastLive 59；状态行于 2026-11-16 审计对齐）
+- **状态**: resolved（2026-10-27 审计方验收通过：RED 守卫在验证中连跑 3 次全部通过，lastLive 59；状态行于 2026-11-16 审计对齐）
 
 ## 观测行为（实测，HEAD 2bb77e7a 纯净构建）
 
@@ -26,7 +26,7 @@ rc 记账自洽（`nRc=1 rcNow=2 pinned=1`），唯一未满足的条件是 **`c
 [CLAIMSET]  obj=0x10b6eb410 type=0 prevRc=5 trackCandidate=0   ← 同一对象，轮内 NoCandidate unref
 ```
 
-## 根因（定案）
+## 根因（定论）
 
 1. `GcUnrefImpl`（lang/c/vm/gc.h:2085-2088）在 **任何** 轮内 unref（`SweepInProgress()`）
    的 fetch_sub **之前**投机置位 `kDestroyDeferredFlag`。设计意图是：让 FULL 走查在 rc

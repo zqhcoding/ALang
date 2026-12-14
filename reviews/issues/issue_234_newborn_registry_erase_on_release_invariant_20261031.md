@@ -22,7 +22,7 @@ class_instantiate 1057 -> 1050（~平）
 gc_throughput:    384 -> 378（~平）
 ```
 
-## 根因（定案）
+## 根因（定论）
 
 "释放即擦除、注册表始终为空"这条不变量是结构承重约束。释放不擦除后，条目累积到下一次 drain 轮
 （100ms 合并窗口），prune 对每条累积条目执行 `SafeReadQword`——macOS 上是

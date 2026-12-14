@@ -1,7 +1,7 @@
 # 266: [运行时 GC/高] FULL 模式 mark-sweep 在 key-member 环工作负载上确定性 SIGSEGV（RC 级联释放通道）
 
 - **分类**: 运行时（GC × FULL mark-sweep × RC 级联销毁通道）内的缺陷
-- **风险**: 高（限于诊断模式）：`AL_GC_MODE=full` 下该工作负载 5/5 确定性崩溃，不是 flaky（偶发失败）。生产 rc/cycle 路径不受影响（cycle 门 28+1 全绿；P1 模式翻转前 mem_suite 默认即 cycle 门，从未把 full 模式放进门禁，故该缺陷此前不可见）
+- **风险**: 高（限于诊断模式）：`AL_GC_MODE=full` 下该工作负载 5/5 确定性崩溃，不是 flaky（偶发失败）。生产 rc/cycle 路径不受影响（cycle 门 28+1 全绿；P1 模式翻转前 mem_suite 默认即 cycle 门，从未把 full 模式放进验证，故该缺陷此前不可见）
 - **日期**: 2026-11-05
 - **状态**: resolved（2026-11-06 根因定位并修复；mem_suite 门已迁回 full 模式 29/29）
 
@@ -42,7 +42,7 @@ AL_GC_MODE=full AL_GC_THRESHOLD=5000 AL_CO_MAXPROCS=1 AL_CO_MN=1 \
 
 ## 影响
 
-- mem_suite 泄漏判定无法迁往 full 门（28/29，key_member FAIL_CRASH）。泄漏门禁语义
+- mem_suite 泄漏判定无法迁往 full 门（28/29，key_member FAIL_CRASH）。泄漏验证语义
   维持 cycle 收集器；
 - full 诊断会话在此类 key-member 环 churn 上不可用：跑不完即崩，诊断价值失效；
 - 生产 rc/cycle 路径零影响（崩溃全链在 RC 级联 × 岛钉释放的交叠，cycle 门无
@@ -60,7 +60,7 @@ RC 级联（最后 pin 释放后的 `_Exit` 前普通 destroy）可能级联
 内对象状态跨轮演化（第二轮才判死的第一轮 graced 成员 vs 第一轮已释放的子图），
 宽限重判路径对已释放子槽的判定缺护栏。
 
-## 根因（2026-11-06 定案，ASan 现场排查）
+## 根因（2026-11-06 定论，ASan 现场排查）
 
 ASan 构建 3/3 复现，报告 `use-after-poison` 出现在 `SweepBatchIslandVerdicts`
 reverse-map 构建时对 `target->marked` 的读取上：存活对象的槽指向已释放对象。
@@ -77,7 +77,7 @@ rc 归零走析构 → 对已释放成员 `GcUnref`。release 构建经 RC 级�
 verdict 走查的 use-after-poison。与工单初判的两个方向均不同：既非钉释放顺序、
 亦非宽限重判护栏，而是判死岛的存活数据子与其 entry 槽之间的一致性缺口。
 
-## 修复（2026-11-06 落树）
+## 修复（2026-11-06 合入）
 
 `lang/c/vm/gc_full.cc`：
 1. `CollectDataChildrenNow` 对跳过的借用钉数据子记入 `survivingDataChildren`；

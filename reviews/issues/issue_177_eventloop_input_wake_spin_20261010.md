@@ -6,7 +6,7 @@
   触发条件单一，4/4 确定性复现。
 - **日期**: 2026-10-10
 - **状态**: open（2026-10-24 开发方复核更新，见文末第二节。原机制（kqueue 孤儿
-  WRITE 过滤器）已由 #195（`72b687e2`）修复并实测闭环；当前 HEAD 空转仍复现
+  WRITE 过滤器）已由 #195（`72b687e2`）修复并实测完成；当前 HEAD 空转仍复现
   （A/B 双臂对照确认，即触发组与对照组各跑一遍），但机制已变：ResizeLoop 协程的
   等待被立即重派发。证据链与指纹已固定，待专项追猎。2026-10-12 的"未复现"结论已过时）
 - **来源**: 下游 FreeAccess 会话移交
@@ -157,7 +157,7 @@ AL_MODULE_PATH=../atui/native/lib FA_START_DIR=$PWD \
 
 ### 当前定性（开发方）
 
-1. 原机制已修复收口：kqueue 孤儿 WRITE 过滤器（#195 `72b687e2`）+ stdout
+1. 原机制已修复收尾：kqueue 孤儿 WRITE 过滤器（#195 `72b687e2`）+ stdout
    零进展退避。建档时的烧核形态已修并实测。
 2. 新形态：鼠标事件后 `ResizeLoop` 的 `waitSignal` 等待被立即重派发
    （RUNNING+queued+原生等待位无 nativeCtx 指纹），每轮产生 waiter/timer/换栈

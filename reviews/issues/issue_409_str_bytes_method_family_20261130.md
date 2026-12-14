@@ -14,7 +14,7 @@
 
 ## 修复方向
 
-for-in 复用 anchor 缓存或预计算码位偏移表；find 负 start 回绕（对齐其它索引）；env 同步不做 intern 改写（保真引用）；错误指引闭环 + 方法表清理。守卫：大字符串遍历时延上限、find 负 start、eval env NUL 保真、`.length` 指引链。
+for-in 复用 anchor 缓存或预计算码位偏移表；find 负 start 回绕（对齐其它索引）；env 同步不做 intern 改写（保真引用）；错误指引完成 + 方法表清理。守卫：大字符串遍历时延上限、find 负 start、eval env NUL 保真、`.length` 指引链。
 
 ## 修复记录（2026-12-04）
 

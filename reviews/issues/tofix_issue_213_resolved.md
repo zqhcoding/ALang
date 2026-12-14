@@ -2,7 +2,7 @@
 
 - **状态**: tofix（开发方修复已提交进仓库，待验收）
 - **登记日期**: 2026-10-27
-- **关联**: #207（EndSweep 排水 UAP 一组缺陷，三个方面已全部闭环）；#208（本单登记前已验收，其涉及的现象在本单 TSan 矩阵中零出现）
+- **关联**: #207（EndSweep 排水 UAP 一组缺陷，三个方面已全部完成）；#208（本单登记前已验收，其涉及的现象在本单 TSan 矩阵中零出现）
 
 ## TSan 基线对照（单据要求的修复前置）
 
@@ -15,7 +15,7 @@ Linux x86_64 9800X3D，TSan 构建（gcc，`TSAN_OPTIONS=halt_on_error=0`），
 | test_co_park_registry_dedup.al | 10 | 9 |
 | test_co_wait_chain_native_stack.al | 2 | 3 |
 
-边界定案：整族都是既有缺陷。基线计数与审计方 HEAD 轮均值同量级、同一族，
+边界结论：整族都是既有缺陷。基线计数与审计方 HEAD 轮均值同量级、同一族，
 不是开发方 19 笔提交引入的。
 
 按栈帧聚类（基线日志全量 27 份报告归并）：
@@ -49,7 +49,7 @@ Linux x86_64 9800X3D，TSan 构建（gcc，`TSAN_OPTIONS=halt_on_error=0`），
 - 注记实现最初用 `__tsan_read_ignore`（gcc libtsan 未导出该符号，链接失败），
   改为 libtsan/compiler-rt 双端都导出的 `AnnotateIgnoreReadsBegin/End` 作用域
   抑制（tsan_annotate.h 语义不变）。
-- 本地全量套件门禁与 benchmark 结果见对应批次的门禁记录。
+- 本地全量套件验证与 benchmark 结果见对应批次的验证记录。
 
 ## 边界
 

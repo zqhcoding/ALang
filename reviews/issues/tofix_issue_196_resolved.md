@@ -1,6 +1,6 @@
 # tofix_issue_196: trim_count 挂起 / ut_event 收集器 wedge：DeferFree 双退役判定 O(n²)
 
-## 根因（定案）
+## 根因（定论）
 
 引入提交 `f13f2aee` 的双退役检测判定在 `SlabAllocator::DeferFree` 里对
 `deferredFrees_` 做逐次 push 的线性全扫描，且全程持有 `pageMutex_`。deferred 列表
@@ -11,7 +11,7 @@ dict 条目、vector<Slot> 载荷）可退役数十万缓冲，总成本 O(n²)�
 1. `benchmark/string/trim_count.al` 无限挂起（1M 次迭代）；
 2. atui `ut_event` 的分配 churn 中收集器看似「无进展」——VM 线程实际阻塞在本锁的扫描里，
    watchdog 先报 hold、后判定 wedge（卡死）并 abort（与 `747cefbb` 会合化无关，已按单内对照表排除）；
-3. 本会话 macOS 全量门禁 `ut/safepoint_pool` 超时红（UT 预算 10s，churn 探针被
+3. 本会话 macOS 全量验证 `ut/safepoint_pool` 超时红（UT 预算 10s，churn 探针被
    同一扫描拖到 7.7s/6.0s，累计 >20s）。
 
 ## 修复（`6c0fa15a`）
@@ -31,10 +31,10 @@ dict 条目、vector<Slot> 载荷）可退役数十万缓冲，总成本 O(n²)�
   0.345s 输出 32000000，rc=0（修复前挂起 >120s，exit 124）。
 - `ut/safepoint_pool`（当前源码重打包 lang archive）：churn 探针
   parallel 7744ms→552ms、single-worker 5997ms→637ms，整个 UT 2.27s（在 10s 预算内，
-  门禁红消除）。
+  验证红消除）。
 - `bash tests/run.sh --only gc --fresh` 全绿（含 burst_threshold_cap、
   slab_refill_churn、bigstring_container_churn）。
-- 全量门禁随批次统一执行。
+- 全量验证随批次统一执行。
 
 ## 状态
 

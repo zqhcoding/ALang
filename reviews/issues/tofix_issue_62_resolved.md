@@ -24,11 +24,11 @@ VM 侧机械修复覆盖整个孤儿类，含本单模式）。
 - **macOS**：sys 分类全过；`sys.executable`/`sys.path`/`sys.platform` 行为逐行核对。
 - **Linux**（ASan+LSan）：`tests/functions/test_keyword_args.al`（`import logging`
   → sys，修复前 1×39B）→ **0 泄漏 rc=0**。
-- 门禁全量终态见 `tofix_issue_63.md`。
+- 验证全量终态见 `tofix_issue_63.md`。
 
 ## 审计方验收（2026-09-16）
 
 1. **代码审核通过**：`SysExecutablePath()` 返回 `std::string`（纯 C++ 值，三平台分支原逻辑平移）；`SysPath` 不再经过 MakeString，`SysExecutable` 以 owned MakeString 包装返回——「不交给 VM 的值不过 MakeString」纪律的本单实例。
-2. **行为验证**：macOS release 全量 **845/845 + SPEC 357/357，0 失败**；`import sys` 直/间接（经 logging）触发场景在泄漏门禁下 0 泄漏（门禁终态数据见 `tofix_issue_63.md`）。
+2. **行为验证**：macOS release 全量 **845/845 + SPEC 357/357，0 失败**；`import sys` 直/间接（经 logging）触发场景在泄漏验证下 0 泄漏（验证终态数据见 `tofix_issue_63.md`）。
 3. **纪律契约化**：所有权规则写入 SPEC §21.6 与 AGENTS.md（`cf4f4ddc`），后续模块作者可循。
 4. 修复提交：`1b4c5dcb`（历史重写前为 `f82351a7`）。

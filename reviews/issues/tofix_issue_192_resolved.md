@@ -1,6 +1,6 @@
 # tofix_issue_192: 单 worker 嵌套泵深度守卫误报：栈顶叠加的合法观察者 + worker 栈不匹配
 
-## 根因（定案，推翻「计数泄漏」方向）
+## 根因（定论，推翻「计数泄漏」方向）
 
 深度核算 RAII 静态平衡、无泄漏——误报的深度是**真实叠加**的：单 worker 的
 round-robin 泵（`RunCoroUntilDone` 的 pump 分支）在等待目标阻塞时内联驱动

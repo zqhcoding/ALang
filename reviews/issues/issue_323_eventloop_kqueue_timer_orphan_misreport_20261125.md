@@ -9,7 +9,7 @@
   的诊断失去可信度。
 - **日期**: 2026-11-25（Tide 下游 `--web` 告警移交，本仓独立复现定性）
 - **状态**: resolved（2026-11-25 审计方回归验收通过：守卫直跑 3/3 rc=0，
-  coroutine+eventloop 聚焦门禁 179/179 × 4 轮零失败；expectedOrphans 分类记账
+  coroutine+eventloop 聚焦验证 179/179 × 4 轮零失败；expectedOrphans 分类记账
   与 debug 降级复核成立，`tofix_issue_323_resolved.md`）
 
 ## 现象（实测）
@@ -44,7 +44,7 @@ ERROR 的定性（"wakeup LOST (timer bookkeeping bug)"）与事实相反：这�
 ## 复现测试用例
 
 - `tests/coroutine/test_co_kqueue_timer_orphan.al` 是守卫（父进程，用 `os.popen`
-  启动子进程并合并 stderr），断言负载输出里 `has no TimerEntry` 为零。立案时
+  启动子进程并合并 stderr），断言负载输出里 `has no TimerEntry` 为零。登记时
   预期失败（rc=1，报 "EVFILT_TIMER orphan events misreported as lost wakeups: N lines"，
   N=1,054–1,762）。开发方修复进入主干后该守卫转为通过，审计方验收是正式判定。
 - `tests/coroutine/test_co_kqueue_timer_orphan_churn.al` 是子负载 fixture：
@@ -81,7 +81,7 @@ output/bin/al tests/coroutine/test_co_kqueue_timer_orphan_churn.al 2>&1 \
 - `lang/c/vm/core/sync/channel.cc:48-59`（select 停车状态与拆除握手的注释，其中
   "event loop thread vs worker thread" 的竞争描述是本单时序的上游设计依据），
   以及 :223/:893/:1197（worker 线程上的 `LangEventLoopDelTimer` 调用点）。
-- 观测佐证：立案前同形态的 20s 预演载荷，逐通道核对消息数量全部相等（例如 a 路
+- 观测佐证：登记前同形态的 20s 预演载荷，逐通道核对消息数量全部相等（例如 a 路
   recv 51,466 == send 25,738 + 25,728）；仓库里的 fixture 直接运行也是 58,532 == 58,532。
 
 ## SPEC 引用

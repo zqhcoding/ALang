@@ -5,7 +5,7 @@
 
 ## A. Slot 拷贝赋值「先释放后保留」UAF（issue_194_slot_copy_assign_loadattr_uaf）
 
-### 根因（定案，见 issue 单）
+### 根因（定论，见 issue 单）
 `Slot::operator=` 的慢路径原来的顺序是：先 `SlotDestroySlow()` 释放旧值，再
 `SlotCopySlow()` 保留新值。当新值的位型取自旧值对象内部（临时实例对象 →
 其 flatAttrs/attrs 里的容器槽）时，保留动作会在已经释放的内存上执行 GcRef，破坏堆；
@@ -23,7 +23,7 @@ int/double/interned string/裸指针）不需要引用操作，所以恰好正�
 ### 验证
 - 守卫 `tests/class/cross_module_import/test_class_inherit_matrix.al` rc=0
   （修复前是 line 48 AttributeError，或者偶发崩溃转储）。
-- 本次会话的全量门禁主轮中，class 类别 53/53 通过。
+- 本次会话的全量验证主轮中，class 类别 53/53 通过。
 
 ## 状态
 

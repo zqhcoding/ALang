@@ -53,7 +53,7 @@ freed by:
 
 `tests/gc/test_gc_upvalue_module_attrs_dangle.al`（RED 守卫，已提交入库）+
 fixture `tests/gc/upvalue_attrmod.al`。判据语义中立（不断言别名 vs 按值捕获
-的定案）：churn（反复创建并丢弃对象）前后 `p.get()` 必须稳定观察到捕获值（100→7），`p.set(9)` 后
+的定论）：churn（反复创建并丢弃对象）前后 `p.get()` 必须稳定观察到捕获值（100→7），`p.set(9)` 后
 `p.get() == 9`；当前 release 在 Rehash 后读到 `<invalid>` 断言失败（rc=1），
 ASan 构建读点 abort（heap-use-after-free）。确定性，无并发依赖。
 
@@ -89,7 +89,7 @@ ASan 构建读点 abort（heap-use-after-free）。确定性，无并发依赖�
    全量写 attrs，worker 侧为常态）；(d) 之后 attrs 发生 Rehash。四条全中才暴露。
    下游 FreeAccess（模块化 + 动态属性注入 + 高频属性写）恰好全部命中。
 
-## 与 #141 的关系（写者身份定案）
+## 与 #141 的关系（写者身份定论）
 
 #141（open）追踪的「slab 堆内陈旧写 → 延迟 Refill/cache-pop 野解引用」写者
 即本单捕获链：开放 upvalue 持 attrs 旧桶槽位 → Rehash 释放 → slab 桶位被复用
@@ -105,14 +105,14 @@ vm.cc:20856）+ 受控写值」。#141 单内的白盒审计（2026-10-08）预�
   崩溃（#141 两次下游现场形态）。崩溃点与写点完全解耦，极难归因。
 - 写值为语言级任意值（Slot 8 字节受控），内存安全边界被击穿。
 
-## 修复方向（建议，需语义定案）
+## 修复方向（建议，需语义定论）
 
 与 #141 审计方向一致，三选一：
 - (c)（倾向，与 #141 单内评估相同）：`FindLoadedName` 的 attrs 路径禁止返回给
   开放 upvalue 捕获，改为回填模块帧 vars 或按值立即闭合（闭包值语义）；
 - (b) 为模块动态属性引入稳定 cell 间接层（attrs 桶存 id → cell，upvalue 指 cell）；
 - (a) 捕获即按值拷贝（放弃别名语义。当前别名行为 `p.set(7) → mod.x == 7`
-  需同步定案文档化）。
+  需同步定论文档化）。
 - 无论选哪条，`ShiftBack` 的桶间搬移路径需一并覆盖（或 attrs 捕获路径整体消失后自然关闭）。
 - 若 #163 采用「方法闭包 upvalues 绑定到方法帧」修复，方法调用路径同样可达本
   写者（attrs 命中时方法闭包捕获 attrs 槽位），两单修复需协同回归。
@@ -139,7 +139,7 @@ cell 共享：`Frame` 新增 `captureCells`（interned name id → Upvalue*，
 当时的属性值。`PushFrame` 复位 `captureCells`（帧槽复用不泄漏上一次
 调用者的 cell 引用，存续闭包自有 retain，cell 生命周期独立于帧）。
 
-### 语义定案（同步文档化）
+### 语义定论（同步文档化）
 
 - 非帧源捕获为实例化时快照（值语义）：捕获后对源属性（`mod.x = ...`）
   的后续写不再影响已捕获绑定。此前（悬垂状态下）观测到的别名行为

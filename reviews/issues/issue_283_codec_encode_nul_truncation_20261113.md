@@ -26,7 +26,7 @@ NUL 之后的字节全部丢失且无报错。对比：字符串侧携带 NUL �
 
 - 命令：`al tests/codec/test_codec_encode_nul.al`（release 构建，macOS arm64）
 - 复现文件：`tests/codec/test_codec_encode_nul.al`（**当前为红**：按 SPEC 行为断言，
-  修复前保持红——本单闭环后转绿）
+  修复前保持红——本单完成后转绿）
 
 ## 根因
 

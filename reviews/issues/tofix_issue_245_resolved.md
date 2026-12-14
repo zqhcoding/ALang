@@ -1,10 +1,10 @@
 # tofix_issue_245: list.unique() 按字符串形式去重，跨类型误合并
 
-- **状态**: tofix（2026-11-02 修复落树，待审计方验收）
+- **状态**: tofix（2026-11-02 修复合入，待审计方验收）
 - **登记日期**: 2026-11-02
 - **关联**: `issue_245_list_unique_tostring_dedup_20261102.md`；守卫 `tests/SPEC/9_list/7_methods/18_unique/test_method_unique.al`（跨类型组新增）
 
-## 定案
+## 定论
 
 `unique()` 以 `ToString(elem)` 为去重键，违反 SPEC 自身原则（§10.1 字典键、
 §11.1 集合成员：不同类型相互独立）：`[1, 2, 2, "2", 1].unique()` 返回

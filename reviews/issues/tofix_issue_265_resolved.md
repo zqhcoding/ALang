@@ -1,6 +1,6 @@
 # tofix_issue_265: dict 字面量冒号后换行被缩进机制误捕获，dedent 注入伪 `}` 产生误导 token 错误
 
-- **状态**: tofix（2026-11-05 修复落树，待审计方验收）
+- **状态**: tofix（2026-11-05 修复合入，待审计方验收）
 - **登记日期**: 2026-11-05
 - **关联**: `issue_265_parser_dict_newline_after_colon_20261105.md`；守卫
   `tests/parser/test_dict_newline_after_colon.al`（原挂 .expected 预期红，

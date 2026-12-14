@@ -17,7 +17,7 @@
 | `lang/c/compiler/compiler.cc` | 从 `LegalAnnotationName` 里拆出 `IsCanonicalAnnotationName`，负责小写规范拼写加 `string` 别名，作为唯一的判定来源。没命中时把名字按 ASCII 转小写再查一次：命中就用 `guide` 出参返回规范拼写。5 个注解调用点（变量 3 个 + 返回 2 个）统一走 `AnnotationNameError` 产出带指引的错误：`'Int' is incorrect, use 'int'`。这个做法和 §18.6 里拒绝 snake_case 方法名的惯例一致。 |
 | `lang/c/vm/vm.h` | `GetSlotTypeFromName` 去掉全部大写别名（`Int`/`Float`/`Bool`/`String`/`Tensor`/`Void`），只保留小写规范名和 `string` 别名。编译期就会拦住，运行期不再可能走到这段代码，判定来源重新变成一个。 |
 
-定案的规则：合法拼写就是小写规范拼写加 `string`（它是 str 的合法别名）；其余大小写变体一律编译报错。
+定论的规则：合法拼写就是小写规范拼写加 `string`（它是 str 的合法别名）；其余大小写变体一律编译报错。
 
 ## 验证记录（macOS arm64 / Apple M4，2026-09-11）
 

@@ -3,7 +3,7 @@
 - **分类**：虚拟机运行时 bug（异常 × 模块帧）
 - **风险等级**：高（异常类型与退出码静默丢失，降级为空 RuntimeError）
 - **日期**：2026-09-11
-- **状态**：resolved（2026-09-12 专项闭环。实现修复或 SPEC 更新已完成，记录见 reviews/issues/summary.md）
+- **状态**：resolved（2026-09-12 专项完成。实现修复或 SPEC 更新已完成，记录见 reviews/issues/summary.md）
 - **发现来源**：`reviews/spec_audit_20260911.md` §A3
 
 ## 现象

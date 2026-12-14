@@ -22,6 +22,6 @@
     崩溃时序）rc=0；
   - 新压力守卫 `tests/gc/test_gc_weak_container_stress.al`（四种形态 churn ×
     显式 collect）rc=0；
-  - gc 类目聚焦门禁复跑（ASan 七模式轮，同日）见
+  - gc 类目聚焦验证复跑（ASan 七模式轮，同日）见
     `reviews/audit_report_20261116.md` §4/§5。
 - **日期**: 2026-11-16

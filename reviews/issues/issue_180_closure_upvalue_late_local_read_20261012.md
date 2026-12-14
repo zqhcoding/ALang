@@ -4,7 +4,7 @@
 - **问题分类**: 编译器缺陷（闭包上值解析：偏离了读取自动解析的 SPEC 规定，同时跨编译单元行为不一致）
 - **风险等级**: 中（"先定义回调、后初始化其捕获状态"的常见模式无法编译，报错为误导性的 NameError；同一形态在更大的编译单元中却编译通过，运行期捕获槽为 void，行为随编译上下文不同而漂移）
 - **日期**: 2026-10-12
-- **状态**: resolved（2026-10-13 审计方验收通过：三守卫 ×3 模式 9/9 + 七项边界探针（函数局部类方法交叉面/裸前向调用/深度2传递/use-before-init 可捕获 NameError/extern 豁免/for-in 豁免/方法作用域同名属性不捕获）+ 门禁 1141/1119/247 全绿；原记录 3b5f6131 全体扫描 + 编译顺序修正 ea87af3d：小单元 NameError 与大单元 void 上值同根（未构造 Code 元素上的预扫描过滤读），看护 tests/functions/test_closure_upvalue_late_parent_local_binding.al + test_closure_many_functions_compile_order.al）
+- **状态**: resolved（2026-10-13 审计方验收通过：三守卫 ×3 模式 9/9 + 七项边界探针（函数局部类方法交叉面/裸前向调用/深度2传递/use-before-init 可捕获 NameError/extern 豁免/for-in 豁免/方法作用域同名属性不捕获）+ 验证 1141/1119/247 全绿；原记录 3b5f6131 全体扫描 + 编译顺序修正 ea87af3d：小单元 NameError 与大单元 void 上值同根（未构造 Code 元素上的预扫描过滤读），看护 tests/functions/test_closure_upvalue_late_parent_local_binding.al + test_closure_many_functions_compile_order.al）
 
 ## SPEC 中预期行为引用
 

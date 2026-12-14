@@ -35,7 +35,7 @@ debug 观测为验收。
 
 ## 修复方向建议
 
-三选一定案：(a) Windows worker 改 `CreateThread` 显式 8MB 栈，兑现注释前提
+三选一结论：(a) Windows worker 改 `CreateThread` 显式 8MB 栈，兑现注释前提
 （POSIX 已有同型先例）；(b) Windows 分支按 `QueryThreadStackLimit`/TEB
 栈基真值推下限；(c) 明确判定「Windows worker 仅受 64 级封顶」，修正注释与
 提交叙事，并把 MSVC 帧尺寸实测结果记入文档（`sizeof(RunCoroSlice)`

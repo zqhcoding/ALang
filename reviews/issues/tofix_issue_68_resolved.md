@@ -38,7 +38,7 @@ float 与 print/fstr 完全一致，都用 max_digits10 的默认格式。例如
 
 - 验收指出：int 快路径跟着 float 分支被一并删除，`builtin/conv_int_str`
   （100 万次 str(int)）改为走 ToString，而 ToString 每次调用都要构造一个 stringstream。
-  耗时从 80ms 涨到 530ms（+555%），benchmark 门禁被阻塞。
+  耗时从 80ms 涨到 530ms（+555%），benchmark 验证被阻塞。
 - 开发方补充（提交 `21a100d8`）：恢复 int 分支
   `Slot::String(stringPool_.StoreUnique(std::to_string(arg.GetInt())))`，
   渲染结果与 ToString 的 int 分支逐字一致，守卫 str(42)=="42" 等复验通过。

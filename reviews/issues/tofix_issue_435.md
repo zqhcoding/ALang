@@ -37,7 +37,7 @@ AL_MEM_DEBUG=0 TMPDIR=/tmp timeout 120 "$AL_BIN" tests/control_flow/test_for_int
 不能要求调用方换名规避合法绑定。验收涵盖循环内读取、元素收集、循环后可见值、
 与普通模块级赋值的遮蔽一致性、首次编译和缓存加载行为。
 
-## 根因（开发方定案）
+## 根因（开发方定论）
 
 `InitIntrinsicSymbols` 把全部内置名（含 `id`）预登记在模块符号池最前部（槽位序号
 小于 intrinsicSize_）。模块级 `for id : [...]` 的元素名在池中已存在，`CompileFor`
@@ -87,7 +87,7 @@ AL_MEM_DEBUG=0 TMPDIR=/tmp timeout 120 "$AL_BIN" tests/control_flow/test_for_int
   200/203 ×2，两轮失败集一致（无跨轮不一致）。唯一失败为三张预存在红
   （`test_module_return_local.al`、`test_if_return_try_body_execution.al`、
   `test_module_path_multi.al`），stash 修复后重建复跑同样失败，与本修复无关，
-  已另立案（`reviews/issues/issue_437_module_return_stale_guards_20261207.md`、
+  已另登记（`reviews/issues/issue_437_module_return_stale_guards_20261207.md`、
   `reviews/issues/issue_438_module_path_syspath_entry_dir_20261207.md`）。
 - 缓存加载行为：双轮的第二轮从 .alc 加载，遮蔽集只影响编译期指令选择，缓存
   回放同一指令序列，两轮行为一致。

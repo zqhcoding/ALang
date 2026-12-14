@@ -16,7 +16,7 @@ eval 内模块化代码不可用；eval 写目标与读来源不一致。
 
 ## 修复方向
 
-eval 编译器继承宿主帧的 entryDir/canonical 基准（或运行期按宿主模块解析）；无 dict 写目标改为"读取命中的命名空间"（或 SPEC 明文定案为入口模块并实现读对称）。守卫：eval("import mod") 三布局（cwd/entry/AL_MODULE_PATH）；导入模块内 eval 读写对称探针。
+eval 编译器继承宿主帧的 entryDir/canonical 基准（或运行期按宿主模块解析）；无 dict 写目标改为"读取命中的命名空间"（或 SPEC 明文定论为入口模块并实现读对称）。守卫：eval("import mod") 三布局（cwd/entry/AL_MODULE_PATH）；导入模块内 eval 读写对称探针。
 
 ## 修复记录（2026-12-02）
 

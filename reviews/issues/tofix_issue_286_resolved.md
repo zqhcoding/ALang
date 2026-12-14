@@ -1,4 +1,4 @@
-# tofix_issue_286: recv/accept 单次交付闸门：tcpRecvBytes 对端竞态双释放闭环
+# tofix_issue_286: recv/accept 单次交付闸门：tcpRecvBytes 对端竞态双释放完成
 
 - **对应 issue**: `issue_286_tcp_recv_bytes_peer_reset_double_free_20261116.md`
 - **状态**: resolved（2026-11-16）。复现守卫 `test_recv_on_peer_reset.al`

@@ -2,7 +2,7 @@
 
 范围：2026-11-08 开发方修复批（#272/#273/#274/#275/#277）验收 + 台账待收尾单复核
 （#187/#190/#191/#221/#240）+ 11-08 后实现提交审计（#262/#280/AL_MODULE_PATH/
-lsp watcher/Windows 桩/re.subn/#278 验收记录核验）+ mem_suite 门禁复跑。
+lsp watcher/Windows 桩/re.subn/#278 验收记录核验）+ mem_suite 验证复跑。
 裁定沿用 2026-11-07 先例：平台受限单代码审阅验收、聚焦套件制；flaky（间歇性失败）的
 UAF（use-after-free，释放后访问）问题不以单会话统计转 resolved。
 
@@ -22,7 +22,7 @@ UAF（use-after-free，释放后访问）问题不以单会话统计转 resolved
 
 - **#221**（FULL 门 EndSweep deferred-destroy UAF）：审计方 ASan 独立采样 10/10 +
   SLAB_VERIFY 1 轮零缺口；与开发方 28 轮合计 0/38（P≈0.9%）。按 #134 先例维持
-  open，连续两个平台会话零复现后定案。
+  open，连续两个平台会话零复现后定论。
 - **#187**（IntrSeq UAP）：树内写者侧的覆盖由 gc 类目全绿承载；TSan 全量插桩与下游
   ut_model_tree 翻转协议待下游/平台会话，维持 tofix。
 - **#191**：行内 2026-10-27 终验通过、档案 2026-10-28 已更名。本次把状态头与单据
@@ -38,8 +38,8 @@ Ambiguous 的岛（成环结构）标注「下轮重裁」，77 轮零收敛（`
 workload 1.28s 跑完，判据对 span<2s 的短进程跳过 leak 判定，因此始终 PASS
 （11-08"独立复跑 29/29 PASS"实为盲区 PASS）。
 
-A/B（对照试验）定案：HEAD `29e9586e` 与 11-08 门禁树 `b85af814` 的 round_live/RSS/span
-逐点一致（±0.8%），因此**非近期批次引入**，引入边界 ≤ 11-08 门禁树；精确 bisect
+A/B（对照试验）结论：HEAD `29e9586e` 与 11-08 验证树 `b85af814` 的 round_live/RSS/span
+逐点一致（±0.8%），因此**非近期批次引入**，引入边界 ≤ 11-08 验证树；精确 bisect
 （二分定位）移交开发方。修复方向三条（持有链定位与 #268 汇合 / FULL 裁定对不可达持有者岛
 允许判死 / 判据增加末态 live 上限）已入单。
 
@@ -56,7 +56,7 @@ A/B（对照试验）定案：HEAD `29e9586e` 与 11-08 门禁树 `b85af814` 的
 | `1a1244c8` | #268 abandoned 计数观测项 | 仅 [GCROUND] 采样读取，无新写点，性能安全 |
 | `29e9586e` | re RegexObject.subn | 专属守卫 + SPEC 镜像测试，re 聚焦 17 项绿 |
 
-## 5. 门禁汇总
+## 5. 验证汇总
 
 - 聚焦回归：gc,class,parser,lexer,error,lsp,fs,coroutine,exception,functions,
   module,json,os,jit,operators,pty,re + SPEC，双轮（缓存创建/加载）

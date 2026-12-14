@@ -13,7 +13,7 @@
    ToString(target) + ": slice assignment is not supported (SPEC 9.7)")`，
    携带 target 行列与 caret。拒绝本身是正确的，这里只修正诊断通道。
 2. (b) 融合常量二元指令的文案分叉：`InstBinary{Add,Sub,Mul,Div}Const`
-   兜底分支原来报内部文案 "binary {add,sub,mul,div} const with unsupported
+   后备分支原来报内部文案 "binary {add,sub,mul,div} const with unsupported
    type"。统一为普通路径的引导式文案
    `only support ... binary operation[op], but got {lhs, rhs}.`
    （Add 与普通 InstBinaryAdd 逐字一致；rhs 由 `ConvertConstType` 还原后
@@ -21,7 +21,7 @@
 3. (c) 字符串下标写误报「list subscript」：`InstStoreSubscript` 前置
    检查对字符串实体增设分支，改报
    `string does not support subscript assignment (strings are immutable); build a new string instead`。目标指认由此准确；其余非对象实体维持原文案。
-4. (d) 字符串 `.len()` 缺少引导提示：`HandleStringMethod` 在未知方法兜底
+4. (d) 字符串 `.len()` 缺少引导提示：`HandleStringMethod` 在未知方法后备
    前，对 `len`/`length` 补上与数组一致的提示
    `'len' is a property, not a method -- use '.len' without parentheses`。
 

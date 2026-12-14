@@ -4,7 +4,7 @@
 - **登记日期**: 2026-11-02
 - **关联**: `issue_246_fs_removefile_symlink_20261102.md`；守卫 `tests/fs/test_fs_remove_symlink.al`
 
-## 定案
+## 定论
 
 `FsRemove` 先 `ResolvePath`（`weakly_canonical` 跟随符号链接解析）再删除
 解析后路径，违反 POSIX unlink 语义与 SPEC §12.3.6「删除链接本身」：

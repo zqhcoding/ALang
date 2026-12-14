@@ -4,7 +4,7 @@
 - **处置日期**: 2026-10-16
 - **处置摘要**: 本单验收的前置条件是「Linux x86_64 TSan 会话复跑最小复现 + safepoint_pool UT」。
   本会话已在 macOS arm64 上使 TSan 全量插桩构建可用（Apple clang 21 自带 arm64 TSan
-  运行时；原 CMake 门禁已过时，本地方案与注意事项记录于 `docs/agents/tsan.md`），并以
+  运行时；原 CMake 验证已过时，本地方案与注意事项记录于 `docs/agents/tsan.md`），并以
   当前树完成了单据要求的全部验证项，结果全部干净。追查期间 TSan 另行暴露并修复了
   四类真实的跨 worker 竞争（即「未定位野写」的候选写者群体），详见下文。
 

@@ -3,7 +3,7 @@
 - **分类**: VM 比较（语义分裂）
 - **风险**: 高（同一表达式三种写法三种结果：`s = "b"; if s < "aa"` true、表达式形式 false；`a=true;b=false; if a > b` false；`[1] > [2]` 与 `[1] < [2]` 均 true）
 - **日期**: 2026-11-30
-- **状态**: resolved（2026-12-02，提交 7ca37bf2：① CompareLocalConstJumpFalse 字符串分支（fused.cc 与 slice.cc 的 do_hot_ 内联副本两处）改全量字典序（公共前缀 memcmp + 长度决胜），`"b" < "aa"` 三形态一致 false；② CompareSlots 的 bool 分支补排序（false < true）、fallback 对全部六算符委托 Slot 算子（bytes memcmp 排序、非标量排序随之统一）；③ COMPARE_OP 宏同 tag 非标量分支排序定案 false（==/!= 仍按身份），表达式与融合形态互证一致。SPEC §4.2 类型规则表补 bytes 行。守卫 tests/operators/test_compare_semantics_unified.al（三形态字符串、bool 双形态、bytes、容器双向 + jump 形态断言；A/B 旧二进制容器排序 RED）。焦点回归 6 类全绿）
+- **状态**: resolved（2026-12-02，提交 7ca37bf2：① CompareLocalConstJumpFalse 字符串分支（fused.cc 与 slice.cc 的 do_hot_ 内联副本两处）改全量字典序（公共前缀 memcmp + 长度决胜），`"b" < "aa"` 三形态一致 false；② CompareSlots 的 bool 分支补排序（false < true）、fallback 对全部六算符委托 Slot 算子（bytes memcmp 排序、非标量排序随之统一）；③ COMPARE_OP 宏同 tag 非标量分支排序定论 false（==/!= 仍按身份），表达式与融合形态互证一致。SPEC §4.2 类型规则表补 bytes 行。守卫 tests/operators/test_compare_semantics_unified.al（三形态字符串、bool 双形态、bytes、容器双向 + jump 形态断言；A/B 旧二进制容器排序 RED）。焦点回归 6 类全绿）
 
 ## 现象
 
@@ -17,4 +17,4 @@
 
 ## 修复方向
 
-三处统一到单一比较函数：融合字符串删除长度优先（memcmp 全量）、LocalLocal 补 bool/bytes 排序、基础非标量排序定案为 false 并同步 SPEC。守卫：`"b" vs "aa"` 三形态、bool/bytes 局部对、`[1] vs [2]` 双向，三形态断言一致。
+三处统一到单一比较函数：融合字符串删除长度优先（memcmp 全量）、LocalLocal 补 bool/bytes 排序、基础非标量排序定论为 false 并同步 SPEC。守卫：`"b" vs "aa"` 三形态、bool/bytes 局部对、`[1] vs [2]` 双向，三形态断言一致。

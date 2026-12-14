@@ -3,7 +3,7 @@
 - **分类**：SPEC 一致性（原生模块 fs/path）
 - **风险等级**：高（多项规范性描述与实现相反，其中包含待所有者裁决的条目）
 - **日期**：2026-09-11
-- **状态**：resolved（2026-09-12 专项闭环；需要改实现的已改完，需要改 SPEC 的已更新，记录见 reviews/issues/summary.md）
+- **状态**：resolved（2026-09-12 专项完成；需要改实现的已改完，需要改 SPEC 的已更新，记录见 reviews/issues/summary.md）
 - **发现来源**：`reviews/spec_audit_20260911.md` §BC8/§E
 
 ## 现象（`modules/fs/`、`modules/path/` 自 2026-09-10 无变更，全部在基线 `78cdcb41` 成立）

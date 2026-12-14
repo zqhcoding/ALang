@@ -14,7 +14,7 @@
 
 ## 修复方向
 
-range 计数改为按剩余个数递减；repr 加深度界（复用 print 的截断渲染）；dict/set 迭代器钳 end 并对收缩语义定案（重启或 StopIteration，对齐 SPEC）；assert 零参 TypeError（对齐其余定参内置）。守卫：四形态（range 用快速回绕参数断言长度、自引用 repr 断言有界渲染、iter 收缩断言终止、`assert()` 断言 TypeError）。
+range 计数改为按剩余个数递减；repr 加深度界（复用 print 的截断渲染）；dict/set 迭代器钳 end 并对收缩语义定论（重启或 StopIteration，对齐 SPEC）；assert 零参 TypeError（对齐其余定参内置）。守卫：四形态（range 用快速回绕参数断言长度、自引用 repr 断言有界渲染、iter 收缩断言终止、`assert()` 断言 TypeError）。
 
 ## 修复记录（2026-12-04）
 

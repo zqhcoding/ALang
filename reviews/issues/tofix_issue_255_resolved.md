@@ -4,7 +4,7 @@
 - **登记日期**: 2026-11-02（原立为 #253，同日编号冲突，改为 #255）
 - **关联**: `issue_255_packed_version_exclusivity_20261102.md`；e2e 覆盖 `tests/ut/cli/test_self_extract.cc`
 
-## 定案
+## 定论
 
 SPEC §17.5（双语一致）声明 `--install`/`--uninstall`/`--version` 三个终结动作
 互斥。`GetOptionsSfx` 只强制了两类排斥：`--install`↔`--uninstall`、终结动作↔

@@ -4,7 +4,7 @@
 - **登记日期**: 2026-11-02
 - **关联**: `issue_248_spawn_exited_bool_20261102.md`；守卫 `tests/os/test_os_spawn_edges.al` shape 7
 
-## 定案
+## 定论
 
 SPEC §12.3.9 句柄方法表声明 `exited() -> bool`，实现却返回 `MakeInt(1/0)`。
 ALang 中 `1 == true` 为 false，所以 `p.exited() == true` 恒假，基于该判断的

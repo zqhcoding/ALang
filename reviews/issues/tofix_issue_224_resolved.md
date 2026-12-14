@@ -6,7 +6,7 @@
 
 ## 修复
 
-- `9f227e7d`/`66a2261b`/`cc64a0d0` 专项审计之后开发方定案：writeBytes(bytes) 重载在两侧都实现完成、resultStrLen 从 int 改为 size_t、NUL 文本契约改为用 write(text) 显式表达
+- `9f227e7d`/`66a2261b`/`cc64a0d0` 专项审计之后开发方结论：writeBytes(bytes) 重载在两侧都实现完成、resultStrLen 从 int 改为 size_t、NUL 文本契约改为用 write(text) 显式表达
 
 ## 验收
 

@@ -12,7 +12,7 @@
 - **修复**（`d508a146`，`lang/c/compiler/compiler.{h,cc}` + SPEC §7.5.8）:
   ① 新增 `IsEnclosingClassMember(name)`：当名字是外围类属性或方法、且无参数
   /真局部遮蔽时成立。调用与赋值的接收者解析跳过全局层，落到 scope-chain 的
-  class 分支、经隐式 this 加载。三条实体路径对齐为属主定案的「属性优先」语义。
+  class 分支、经隐式 this 加载。三条实体路径对齐为属主定论的「属性优先」语义。
   ② 调用形态的逃逸通道：`builtin.<intrinsic>(...)` 在 CompileCall 属性分支
   早期识别（`builtin` 不是用户绑定时），发射与裸内置调用一致的
   `LoadIntrin + args + CallIntrin` 序列，recover 守卫与 kw 拒绝同裸形态。
@@ -21,4 +21,4 @@
   RED → GREEN，并扩展了后备断言（属性 `str` 撞名：裸读得属性值、
   `builtin.str(42) == "42"`、`builtin.len("abcd") == 4`）；win-host 实机通过；
   聚焦回归 class/basic/functions/module/type_annot/control_flow 通过。
-- **状态**: resolved（2026-10-08，兼任红蓝，全量门禁见 README.md 7.7）
+- **状态**: resolved（2026-10-08，兼任红蓝，全量验证见 README.md 7.7）

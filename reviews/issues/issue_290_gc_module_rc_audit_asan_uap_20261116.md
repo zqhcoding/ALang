@@ -4,10 +4,10 @@
 - 风险: 中。ASan 构建上 rcAudit 游走确定性崩溃，审计能力在该构建不可用；
   rc 记账审计是 #281/#268 定位的核心手段，ASan 维度的审计通道被本缺陷封锁。
   生产 release/cycle 回收路径不受影响（工具仅在 gc.diag()/rcAudit 显式调用时运行）。
-  该工具 2026-11-14 合入仓库（`c47df13c`）+ 2026-11-15 收紧（`fc8fced7d`），两次门禁均为
+  该工具 2026-11-14 合入仓库（`c47df13c`）+ 2026-11-15 收紧（`fc8fced7d`），两次验证均为
   release 构建，从未在 ASan 构建上验证过，本缺陷是首次暴露。
-- 日期: 2026-11-16（审计轮聚焦门禁发现）
-- 状态: resolved（2026-12-07 审计方复核：残余 corrupt>0 信号清零——test_gc_module_rc_audit 与 SPEC test_rc_audit 在当前树上 3/3 rc=0，两个负载 corrupt 均为 0（freed-but-linked 节点与弱容器 pin 记账延迟由后续 GC 批次闭合）；工具卫生（游走先探针后读）此前已闭，本单全部问题收口。2026-11-16 开发方。游走已加固：DiagRound 的子边走查、
+- 日期: 2026-11-16（审计轮聚焦验证发现）
+- 状态: resolved（2026-12-07 审计方复核：残余 corrupt>0 信号清零——test_gc_module_rc_audit 与 SPEC test_rc_audit 在当前树上 3/3 rc=0，两个负载 corrupt 均为 0（freed-but-linked 节点与弱容器 pin 记账延迟由后续 GC 批次闭合）；工具卫生（游走先探针后读）此前已闭，本单全部问题收尾。2026-11-16 开发方。游走已加固：DiagRound 的子边走查、
   rc-diff 走查与三处 collector 登记表（newborn/candidate/pendingDataReleases）
   全部在读取前做 slab 封毒探测，命中则记 corrupt 样本并继续（审计的职责是报告
   损坏，不是自己因封毒崩溃），两个守卫（test_gc_module_rc_audit + SPEC test_rc_audit）从
@@ -67,7 +67,7 @@ output/bin/al tests/SPEC/17_memory_governance/9_rc_audit/test_rc_audit.al
 ## 复现测试用例
 
 - 现存守卫即复现：`tests/gc/test_gc_module_rc_audit.al`（2026-11-14/15 于 release
-  门禁全部通过）与 `tests/SPEC/17_memory_governance/9_rc_audit/test_rc_audit.al`；
+  验证全部通过）与 `tests/SPEC/17_memory_governance/9_rc_audit/test_rc_audit.al`；
 - 修复验收 = 两守卫 ASan 直跑通过 + rcAudit 结论在 release 复跑一致。
 
 ## SPEC 引用

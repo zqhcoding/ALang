@@ -3,7 +3,7 @@
 - **分类**: 原生模块（socket 监听器注册 × 模块 API 注册契约）
 - **风险**: 中（同进程第二个 `tcpListen` 即抛 RuntimeError，fire-and-forget 多监听场景不可用）
 - **日期**: 2026-12-01
-- **状态**: resolved（2026-12-01，注册收口到首次建 registry 时；守卫 tests/socket/test_handle_container_semantics.al 第 18 行）
+- **状态**: resolved（2026-12-01，注册收尾到首次建 registry 时；守卫 tests/socket/test_handle_container_semantics.al 第 18 行）
 
 ## 现象
 
@@ -20,7 +20,7 @@ RuntimeError: RegisterObjectMethodN: method already registered: __finalize
 
 ## 修复
 
-注册收口：仅在监听器 registry 属性（`__listeners__`）首次创建时注册命名空间 `__finalize`。后续监听只追加容器，不重复注册。`udpClose` 的 registry 重建保持属性为对象，不触发再注册；VM 关停 sweep 后不再有新注册路径。
+注册收尾：仅在监听器 registry 属性（`__listeners__`）首次创建时注册命名空间 `__finalize`。后续监听只追加容器，不重复注册。`udpClose` 的 registry 重建保持属性为对象，不触发再注册；VM 关停 sweep 后不再有新注册路径。
 
 ## 复现与守卫
 

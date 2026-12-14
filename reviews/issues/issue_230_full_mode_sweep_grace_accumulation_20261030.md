@@ -1,11 +1,11 @@
 # Issue #230: [运行时 GC/中] FULL 模式 sweep 的 grace 对象未回收驻留：graced 对象跨轮累积不释放，轮末 live 线性爬升
 
 - **分类**: 运行时（GC 的 FULL mark-sweep 模式，sweep grace/deferred-destroy 路径）。报告类型为缺陷
-- **风险**: **中**。FULL 模式专用路径：churn（反复创建并丢弃对象）负载下每轮 ~2400 个 graced 对象只标记不释放，轮末 live 以恒定速率线性上升直到进程退出。生产默认的 cycle 模式不受影响，cycle 门禁下 mem_suite 29/29 全绿。受影响的是 AL_GC_FULL=1 的用户与 FULL 的 A/B（对照测试）门禁
+- **风险**: **中**。FULL 模式专用路径：churn（反复创建并丢弃对象）负载下每轮 ~2400 个 graced 对象只标记不释放，轮末 live 以恒定速率线性上升直到进程退出。生产默认的 cycle 模式不受影响，cycle 验证下 mem_suite 29/29 全绿。受影响的是 AL_GC_FULL=1 的用户与 FULL 的 A/B（对照测试）验证
 - **日期**: 2026-10-30
 - **状态**: resolved（2026-10-30，`41acc497`）。根因已确认并完成修复：keep 印记与 pending-pin 标志位发生位碰撞
 
-## 根因（定案）
+## 根因（定论）
 
 FULL 扫描把 KeepAlive 的裁定结果缓存为 `sweepGrace = kSweepGraceKeep(100 = 0x64)`，而 0x64
 的位组合包含 kPendingPinFlag(0x20) 所在的位，同一个字段承载两种语义。被印记者（graced 容器
@@ -37,17 +37,17 @@ wrapper 的 listData 数据结构）随后在其 wrapper 死亡时走 `DeferData
 
 ## 验证
 
-- FULL 门禁下 mem_rc_grow_drop：monitor 判定由 FAIL_LEAK 转为 PASS。mb_nested 复现场景的
-  轮末 live 从 42,177（每轮 +2370）收敛到 ~7,300 的平台，与 cycle 门禁下的 7,291 一致；
+- FULL 验证下 mem_rc_grow_drop：monitor 判定由 FAIL_LEAK 转为 PASS。mb_nested 复现场景的
+  轮末 live 从 42,177（每轮 +2370）收敛到 ~7,300 的平台，与 cycle 验证下的 7,291 一致；
   graced 每轮 2×：wrapper 与数据结构都进入 grace 计数，即正常路径。
-- 立案时判为失败的其余两个场景复验：mem_rc_intrinsic_churn 为 PASS，
-  mem_gc_cycle_string_leaves 为 PASS（FULL 门禁 monitor，三个场景全部通过）。
-- mem_suite cycle 门禁 29/29；tests `--only gc` 44/44 × 3 轮，含
+- 登记时判为失败的其余两个场景复验：mem_rc_intrinsic_churn 为 PASS，
+  mem_gc_cycle_string_leaves 为 PASS（FULL 验证 monitor，三个场景全部通过）。
+- mem_suite cycle 验证 29/29；tests `--only gc` 44/44 × 3 轮，含
   test_gc_root_anchor_census 的先失败后通过看护。
 
 ## 观测行为（实测，ASan 构建，AL_GC_FULL=1）
 
-mem_rc_grow_drop（cycle 门禁下同场景 29/29 全绿，FULL 门禁下持续爬升）：
+mem_rc_grow_drop（cycle 验证下同场景 29/29 全绿，FULL 验证下持续爬升）：
 
 - 轮末 live（[GCSTATS]，每轮采样）尾段呈精确等差爬升：3493 → 6467 → 8828 →
   … → 42162（每轮 +2370±30，17 轮没有一次回落）；
@@ -81,8 +81,8 @@ AL_GC_FULL=1 ASAN_OPTIONS=quarantine_size_mb=32 AL_CO_MN=1 AL_CO_MAXPROCS=1 \
 
 ## 判据语义说明
 
-cycle 门禁的标定指标（轮末 live 包络，以及 running-max novelty，即相对历史最大值的
+cycle 验证的标定指标（轮末 live 包络，以及 running-max novelty，即相对历史最大值的
 增量）对这种形态给出 FAIL 是成立的判定：每一轮都创出轮末 live 的新高、从不回落，
 即"仅由进程退出释放的单调工作集增长"。旧判据看的是 ALLOC_TRACE 尾部 dip（回落段）
-的斜率，在"无 dip"的序列上会走 "too few sweep dips → PASS" 分支，对 FULL 门禁下的
+的斜率，在"无 dip"的序列上会走 "too few sweep dips → PASS" 分支，对 FULL 验证下的
 这种形态从来没有有效的判读。

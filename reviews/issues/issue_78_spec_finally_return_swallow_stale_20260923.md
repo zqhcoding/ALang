@@ -25,4 +25,4 @@
 
 ## 修复建议
 
-SPEC §18.1.5 规则 6 改写为定案语义：finally 内 return 会覆盖在途返回值，或者丢弃在途异常（这是当前缺省行为，需要显式写入文档）。同时清理 `test_exception_types.al:4` 的过期注释（随 tofix 流程）。
+SPEC §18.1.5 规则 6 改写为定论语义：finally 内 return 会覆盖在途返回值，或者丢弃在途异常（这是当前缺省行为，需要显式写入文档）。同时清理 `test_exception_types.al:4` 的过期注释（随 tofix 流程）。

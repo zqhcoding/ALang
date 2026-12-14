@@ -1,6 +1,6 @@
 #270 — [lsp/高] didChange 后旧 parse 仍存活：Analyze 的移动赋值触发 ~Parser 清空 AST 池，连带释放新建 AST，索引遍历读到已释放内存（Linux 下 SIGSEGV）
 
-> 编号注记：原立案时误用 #266（该号已属 FULL 门 key_member RC 级联工单），
+> 编号注记：原登记时误用 #266（该号已属 FULL 门 key_member RC 级联工单），
 > 2026-11-07 审计方记录统一重新编号为 #270；内容与证据不变。
 
 - **类别**: LSP 服务端 / 前端 AST 池生命周期（违反 frontend.h 同一时刻至多一个 ParseOutcome 存活的契约）

@@ -6,7 +6,7 @@
   与 SPEC 的强类型算术口径不一致）
 - **日期**: 2026-11-19
 - **状态**: **closed（invalid——误诊，2026-11-20 审计方裁定）**。裁定证据见文末
-  「定案（2026-11-20 审计方）」节：单内核心前提「当前实现静默拼接」在
+  「定论（2026-11-20 审计方）」节：单内核心前提「当前实现静默拼接」在
   立单 HEAD `4f6573c71` 的本机 release 与 ASan 双构建上均不成立，
   全形态探针均抛 TypeError；混合类型拒绝自 2026-09-11（#16 修复
   `037a59593`）持续至今，期间无行为翻转窗口。疑似立单方使用了陈旧
@@ -41,7 +41,7 @@ printf 'x = 1 + "s"\n<: x\n' > /tmp/mixed_add.al && al /tmp/mixed_add.al
 # 实际输出 "1s"；期望 TypeError
 ```
 
-## 定案（2026-11-20 审计方）
+## 定论（2026-11-20 审计方）
 
 **closed（invalid——误诊）**。单内核心前提不成立，实弹反证如下
 （HEAD `4f6573c71`，macOS arm64，release 与 ASan 双构建）：
@@ -63,7 +63,7 @@ printf 'x = 1 + "s"\n<: x\n' > /tmp/mixed_add.al && al /tmp/mixed_add.al
    持续在场；11-13 之后至立单日（11-19）无任何 binop-add 语义提交。
 2. **套件层契约未破**：守卫配套 `tests/type_annot/test_str_concat_error.expected`
    钉 `cannot be added` + `EXIT_CODE=1`——套件运行时该守卫持续断言
-   TypeError 存在；若实现真的静默拼接，该钉测在历次全量门禁中必然可见
+   TypeError 存在；若实现真的静默拼接，该契约测试在历次全量验证中必然可见
    （11-16 轮全量全绿）。
 3. **单内源码引用已过期**：`lang/c/vm/vm.cc:6265` 的行号引用失效——vm.cc
    已拆分，混合类型拒绝现位于 `lang/c/vm/core/ops/arith_compare.cc:173`、
@@ -74,7 +74,7 @@ printf 'x = 1 + "s"\n<: x\n' > /tmp/mixed_add.al && al /tmp/mixed_add.al
    （`85a9ab3dd` 引入的注释失实）；2026-11-20 按事实修正，`.expected`
    钉与脚本体未动，守卫契约不变。
 
-遗留：Windows/Linux 平台交叉探针待远程构建门禁窗口顺带执行（预期同样 TypeError；
+遗留：Windows/Linux 平台交叉探针待远程构建验证窗口顺带执行（预期同样 TypeError；
 若远端出现静默拼接则说明远端树/二进制陈旧，属环境问题而非语言缺陷）。
 
 疑似病因：立单方在 11-19 于某个陈旧二进制（早于 09-11 #16 修复的构建，

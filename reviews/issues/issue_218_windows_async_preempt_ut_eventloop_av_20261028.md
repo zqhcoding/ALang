@@ -3,7 +3,7 @@
 - **类别**: VM / 事件环（Windows）/ C++ UT
 - **风险**: 中（新 UT 首次在 Windows 驱动"codes-vector ctor + Run(args) 单函数模式 + 观测者线程"生命周期即确定性 AV；同域嫌疑 = #214 的 Windows 定时器/抢占脆弱面；阻塞该 UT 的 Windows 覆盖臂）
 - **日期**: 2026-10-28
-- **状态**: open（2026-10-31 在 Windows 主机现行 HEAD 复驱：仍确定性复现（同签名：现场排查头 + 无在途定时器 + 0xC0000005）。已恢复 skip 承载门禁；WinDbg 符号化专项待排期；见文末当日节）
+- **状态**: open（2026-10-31 在 Windows 主机现行 HEAD 复驱：仍确定性复现（同签名：现场排查头 + 无在途定时器 + 0xC0000005）。已恢复 skip 承载验证；WinDbg 符号化专项待排期；见文末当日节）
 
 ## 观测行为（实测于 Windows 真机：i7-1260P，MSVC /O2 /Zi，树内含抢占标志位/完成语义/stdin 门控批次）
 
@@ -35,7 +35,7 @@ powershell -File tests\run.ps1 -single -only fs -withSuites   # ut/async_preempt
 
 ## 已实施处置
 
-- run.ps1 对 async_preempt 增加 Windows SKIP（POSIX 门禁承载标志位通道契约）；
+- run.ps1 对 async_preempt 增加 Windows SKIP（POSIX 验证承载标志位通道契约）；
 - #214 的 Windows 验收由 Windows 主机套件矩阵（stress/chaos/pty 全绿）承载，UT 分支
   待本单专项后恢复。
 
@@ -43,6 +43,6 @@ powershell -File tests\run.ps1 -single -only fs -withSuites   # ut/async_preempt
 
 Windows 主机（MSVC Release）套件内重驱 `async_preempt` UT（skip 临时摘除）：**确定性复现**
 ——`[CRASH] dispatching timer: none since start` + exit 0xC0000005，同历史签名
-（事件环定时器派发域、无在途定时器）。skip 已恢复承载门禁；新的现场排查材料是套件
+（事件环定时器派发域、无在途定时器）。skip 已恢复承载验证；新的现场排查材料是套件
 输出的崩溃头 + 退出码（al_crash 文件未写入磁盘——Windows dump 走 WER 通道，采集需
 LocalDumps 配置，归符号化专项会话）。

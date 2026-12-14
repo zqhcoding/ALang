@@ -27,7 +27,7 @@
 3. **idle-main 场景（在 GC 批次会话中发现并解决，与本单同族）**：主协程 sleep timer
    的 CoroUnblock 被停车 teardown 的竞争窗口拒绝 → 主协程搁浅（quorum 9/10 永久）。
    由 `23eb029b` 守卫（tests/eventloop/test_eventloop_mn_idle_gc.al）复现、
-   issue_200 立案、`21b337e7` 解决（teardown-deferred wake）；屏障等待自身已
+   issue_200 登记、`21b337e7` 解决（teardown-deferred wake）；屏障等待自身已
    为有界 `wait_for(250ms)` + 重入队自愈（scheduler.cc）。
 
 ## 第一阶段修复（`0d01e24e`）
@@ -125,9 +125,9 @@ point。
   面：信号中断截断半行读取）。
 - [x] 验证：三守卫（straggler abort 形态 / wait_point 存活形态 / FIFO 端到端）
   三模式轮全绿；fs/http/os/time/coroutine/eventloop/pty/socket 聚焦套件多轮
-  全绿；**全量门禁 4 轮 1192+1169+261+41 全绿 0 失败**（含 mem_suite——此前
+  全绿；**全量验证 4 轮 1192+1169+261+41 全绿 0 失败**（含 mem_suite——此前
   单次 FAIL_LEAK 为并发负载下的 RSS 采样伪影，verdict 文本斜率在降仍判增长，
-  单跑与门禁复跑均 PASS）；benchmark `--al-only --c-only` 全部正确性 PASS，
+  单跑与验证复跑均 PASS）；benchmark `--al-only --c-only` 全部正确性 PASS，
   抽样对照最新基线持平或更优（conv_int_str 277/324、gc_pause 160/233、
   dict_get_set 2262/4000、class_instantiate 1127/1477）。
 

@@ -59,5 +59,5 @@ powershell -ExecutionPolicy Bypass -File tests\gc\mem_suite\run.ps1
 ## 影响
 
 Windows 全量套件持续存在固定的 4 项失败用例，后续回归（含本次 vm/core/ 拆分的
-后续阶段）在 Windows 上的判别被这 4 项遮蔽。建议按上述 4 项分别立案修复，或在
+后续阶段）在 Windows 上的判别被这 4 项遮蔽。建议按上述 4 项分别登记修复，或在
 run.ps1 中对平台不可用项做 SKIP 标注（参照 conpty/raw_mode 的先例）。

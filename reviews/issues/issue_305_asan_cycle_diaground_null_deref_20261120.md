@@ -5,9 +5,9 @@
   （deepin/gcc，HEAD+cli 修复补丁）5/5 确定性 SIGSEGV；macOS ASan 3/3
   确定性 SIGSEGV（套件主轮与 single-worker 轮 2/2 同签名）；macOS
   release 5/5 存活；full 模式三构建 0/3 全部通过。平台矩阵指向时序敏感的
-  null 解引用：macOS release 的时序恰好避开。Linux 门禁的 gc 类目被阻塞，
+  null 解引用：macOS release 的时序恰好避开。Linux 验证的 gc 类目被阻塞，
   Linux 生产 cycle 应用命中同一形态即崩溃。
-- **日期**: 2026-11-20。审计轮的 ASan gc 门禁抓获后，又在 Linux 主机实机扩面。
+- **日期**: 2026-11-20。审计轮的 ASan gc 验证抓获后，又在 Linux 主机实机扩面。
 - **状态**: resolved（2026-11-23 确定根因并修复 `ef05461c0`：诊断轮与
   explicit 收敛的轮次位移交互使 DiagRound 以陈旧 op 和 null target 重跑。
   修复内容：kDiag 分支加 DiagStaged 门控、消费时重置 op、无 target 上报时
@@ -73,7 +73,7 @@ budget tuning——heap quota 触碰 GC 分配与安全点的记账）、`1ae007
 （ALANG_NO_COLLECTORS 编译模式，影响收集器构造）、`7f3c9a7a1`（ASan
 打包单一化，与 GC 无关，低嫌疑）。候选开发方 bisect 起点为 a984bfe4a。
 
-## 根因（2026-11-23 定案，bisect 免除）
+## 根因（2026-11-23 定论，bisect 免除）
 
 不是候选提交的字段损坏，而是诊断轮与 explicit 收敛的调度交互：
 

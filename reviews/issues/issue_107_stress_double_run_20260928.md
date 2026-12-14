@@ -3,7 +3,7 @@
 - **分类**: 协程运行时（M:N 调度器 / 所有权 CAS）
 - **风险**: **高**（double-run 守卫命中 = 两个 runner 同时持有同一帧的栈，进程 SIGABRT；stress 下确定性复现）
 - **日期**: 2026-09-28
-- **状态**: resolved（2026-10-01 修复闭环，`tofix_issue_107_resolved.md`；根因=入队路径缺失 parkTeardown/deferredWake 握手，与 #114 同族）
+- **状态**: resolved（2026-10-01 修复完成，`tofix_issue_107_resolved.md`；根因=入队路径缺失 parkTeardown/deferredWake 握手，与 #114 同族）
 
 ## 复现
 

@@ -13,7 +13,7 @@
 | 文件 | 变更 |
 |---|---|
 | `lang/c/parser/parser.h` | `kDefaultMaxNestingDepth = 1000`；`exprDepth_`/`stmtDepth_` 计数器 + RAII `DepthGuard`（超限走 `ReportNestingTooDeep`）；`maxNestingDepth_` 成员 |
-| `lang/c/parser/parser.cc` | ① `ResolveMaxNestingDepth()`：`AL_PARSE_DEPTH` 环境变量，`strtol` 严格校验（整串消耗、≥1、≤1000000），非法值 stderr 警告 + 回退默认（不中断运行）；每个 Parser 实例读取（import/eval 一致）② `ReportNestingTooDeep()`：`expression or statement nesting too deep (limit N)` + 按 `exitOnParseError_` 策略 exit(1)/throw（eval/debug.printExpr 内嵌解析安全）③ 四个收口点挂 guard：`ParseExpr`（括号/数组/字典/二元全经此）、`ParseUnary`（仅在实际消费一元运算符时计数；ParseUnary 兼作普通操作数路径，函数级挂点会把每层括号双计、上限减半，已修正）、`ParseTypeExpr`（`list[list[...]]` 类型参数自递归）、`ParseStmts`（if/while/for/class/try 体） |
+| `lang/c/parser/parser.cc` | ① `ResolveMaxNestingDepth()`：`AL_PARSE_DEPTH` 环境变量，`strtol` 严格校验（整串消耗、≥1、≤1000000），非法值 stderr 警告 + 回退默认（不中断运行）；每个 Parser 实例读取（import/eval 一致）② `ReportNestingTooDeep()`：`expression or statement nesting too deep (limit N)` + 按 `exitOnParseError_` 策略 exit(1)/throw（eval/debug.printExpr 内嵌解析安全）③ 四个收尾点挂 guard：`ParseExpr`（括号/数组/字典/二元全经此）、`ParseUnary`（仅在实际消费一元运算符时计数；ParseUnary 兼作普通操作数路径，函数级挂点会把每层括号双计、上限减半，已修正）、`ParseTypeExpr`（`list[list[...]]` 类型参数自递归）、`ParseStmts`（if/while/for/class/try 体） |
 | `lang/CMakeLists.txt` | MSVC `/STACK:8388608`：Windows 主线程栈 1MB → 8MB，与 macOS/Linux 对齐；深度计数器仍是本质守卫 |
 | `A_LANG_SPECIFICATION.md` | §22 表新增「表达式/块嵌套深度」行；新增 §24.7 解析器调优（AL_PARSE_DEPTH 语义 + 非栈容量保证声明） |
 | `tests/parser/test_deep_nesting_{graceful,ok}.env`（新增） | 固定 `AL_PARSE_DEPTH=1000`，防用户环境变量污染守卫判定（run.sh/run.ps1 均支持 per-test .env） |

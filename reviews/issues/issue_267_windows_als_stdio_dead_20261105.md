@@ -43,7 +43,7 @@ powershell -File tests\run.ps1 -Only lsp
 ## 影响范围
 
 - tests/lsp 类目在 Windows 不可用（其余类目不受影响）。
-- 上游 LSP 批次的 Windows 门禁缺失：build.ps1 目标清单漏项已补，
+- 上游 LSP 批次的 Windows 验证缺失：build.ps1 目标清单漏项已补，
   stdio 响应路径需要一次专门的 Windows 调试轮。
 
 ## 复核（2026-12-07）

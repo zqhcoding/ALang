@@ -1,4 +1,4 @@
-# tofix_issue_305: cycle 模式 safepoint 诊断轮空指针 SIGSEGV（已结案）
+# tofix_issue_305: cycle 模式 safepoint 诊断轮空指针 SIGSEGV（已关闭）
 
 - **状态**: resolved（2026-11-23 根因确定，修复已提交进树，双模式复验通过）
 - **登记日期**: 2026-11-20
@@ -6,7 +6,7 @@
   `ef05461c0`；守卫 `tests/gc/test_gc_module_mode_matrix.al`（既有测试即可
   覆盖回归）
 
-## 定案
+## 定论
 
 崩溃不是候选提交造成的字段损坏，而是诊断轮与 explicit 收敛之间的调度交互：
 

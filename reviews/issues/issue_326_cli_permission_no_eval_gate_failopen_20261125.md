@@ -1,7 +1,7 @@
 # Issue #326: [cli/security·高] `--permission --no-eval` 组合静默解除整个能力门控（fail-open）
 
 - **分类**: CLI 能力门控 / flags 组合语义（`lang/cli/main.cc`、`lang/c/vm/capability.cc`）
-- **风险**: **高**。与已定案的"标志错位 fail-open"同危害：宿主叠加
+- **风险**: **高**。与已有结论的"标志错位 fail-open"同危害：宿主叠加
   `--no-eval`（形似更严格）后，`--permission` 的全部默认拒绝项（fs/net/env/spawn/
   native…）整体翻为放行。实测 `--permission --no-eval` 下被门控的 `fs.readFile`
   直接成功（rc=0），单用 `--permission` 时正确拒绝（CapabilityError rc=1）。

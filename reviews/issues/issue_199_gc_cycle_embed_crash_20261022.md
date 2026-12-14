@@ -99,7 +99,7 @@ TLS 崩溃修复后短暂将默认收集器翻正，全量套件暴露两处既�
 `AL_GC_CYCLE=1` 可用；转正前置 = 持有者审计逐项补真实引用（即"所有依赖
 MarkSweep 的数据走回 RC 路径"清单），审计完成前生产默认不切换。
 
-修复（已完成）：`SetEmbedTeardown` 门禁 + TLS 批次 teardown 旁路
+修复（已完成）：`SetEmbedTeardown` 验证 + TLS 批次 teardown 旁路
 （驱动 20/20、apy 20/20、fork 看护 0/8）。
 
 ## 持有者审计完成（2026-10-23 下午，registry v4）

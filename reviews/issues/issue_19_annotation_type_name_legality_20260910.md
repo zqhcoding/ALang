@@ -25,9 +25,9 @@ c : Circle = Circle()                       # exit 0，类名变量注解
 - `tests/type_annot/test_unknown_type_name.al`
 - `tests/type_annot/test_class_type_annot.al`（类名 var + return 两形态）
 
-## SPEC 引用与定案（阶段 4）
+## SPEC 引用与定论（阶段 4）
 
-- §3.3.5 函数返回类型注解：示例仅 int/str/void，未定义合法集合与未知名行为——**定案：SPEC 写明合法类型清单与规则**：
+- §3.3.5 函数返回类型注解：示例仅 int/str/void，未定义合法集合与未知名行为——**结论：SPEC 写明合法类型清单与规则**：
   - 合法注解类型名（小写规范拼写，`string` 为 `str` 的合法别名，见 #21）：`int` `float` `bool` `str` `string` `bytes` `list` `set` `dict` `tensor` `void`
   - **类名不支持作为注解类型**（当前版本）——应报编译错误；未来支持类类型注解另立特性
   - 不在清单内的名字一律编译报错（指导性错误，附清单）
@@ -52,5 +52,5 @@ c : Circle = Circle()                       # exit 0，类名变量注解
 
 ## 关联
 
-- 阶段 4 定案 E（SPEC 写明支持与规则 + 正常报错 + issue）
+- 阶段 4 定论 E（SPEC 写明支持与规则 + 正常报错 + issue）
 - #20（bytes 为后补类型，检查流程未补齐）、#21（大写变体拒绝）

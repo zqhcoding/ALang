@@ -3,7 +3,7 @@
 - **分类**: VM/GC 内存安全（Windows 专属）× 现场排查工具
 - **风险**: 高。金丝雀的输出证明确实存在越界写；trap 工具在 Windows 上不可用
 - **日期**: 2026-10-10
-- **状态**: open（待实机复核 Windows 行为：在 W2 门禁上直接运行现场排查捕获，复现命令已中立化；与 #141 野写追猎疑似同族）
+- **状态**: open（待实机复核 Windows 行为：在 W2 验证上直接运行现场排查捕获，复现命令已中立化；与 #141 野写追猎疑似同族）
 
 ## 现象（Windows 主机，TRAP=1 + AL_GC_THRESHOLD=1，tests/gc/test_gc_slab_trap_churn.al）
 

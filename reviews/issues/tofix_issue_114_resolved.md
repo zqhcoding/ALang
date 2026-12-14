@@ -10,6 +10,6 @@
 - **修复**: 同 #107：握手集中进 `VM::EnqueueRunnable`（WakeResultWaiters 等全部入队路径继承），
   泵派发与 pop 卫生同步收紧。
 - **验证**: `probe_double_run_hunt.al` 四模式（parallel/single/stress/single+stress）× 40 轮聚合
-  0 命中（立案时 default 约 12%）。wedge（协程挂死）复发用例与关键协程守卫（result_mutual_cycle/anonymous_forms/
+  0 命中（登记时 default 约 12%）。wedge（协程挂死）复发用例与关键协程守卫（result_mutual_cycle/anonymous_forms/
   wg_wait_timeout/shutdown_result_wedge）三模式全绿。主套件三轮全绿（1056 + 1042 + 210，0 失败）。
 - **状态**: resolved

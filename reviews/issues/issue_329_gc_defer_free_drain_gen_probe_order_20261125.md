@@ -1,7 +1,7 @@
 # Issue #329: [gc/ASan·中] deferred-destroy 代际腰带在 ASan 构建先读毒化区、后跑探针：本应退休却仍驻留的条目反而触发 use-after-poison
 
 - **分类**: GC / `146a16de9`（#221 方向 1 腰带）引入的判序缺陷
-- **风险**: **中**。腰带声称是"MemDebug 无关"的 O(1) 兜底，实际顺序恰好相反：
+- **风险**: **中**。腰带声称是"MemDebug 无关"的 O(1) 后备，实际顺序恰好相反：
   MemDebug/ASan 开启时，「已释放未复用」的驻留条目（腰带的设计保护对象）会在
   影子安全探针之前被 `CandidateGenOf` 直接 memcpy 读取 offset 10..11（落在
   free 时毒化的 `[8..size)` 窗）→ use-after-poison 硬故障。发布版无此问题

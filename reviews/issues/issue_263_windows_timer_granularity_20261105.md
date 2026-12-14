@@ -6,7 +6,7 @@
   select/sleep 负载把墙钟时间放大 5-16 倍，可能耗尽套件 30s 预算；语义层违反
   SPEC「timeoutMs 毫秒」的承诺）
 - **日期**: 2026-11-05
-- **状态**: open（开发方现场排查后立案；#256 修复在 Windows 主机门禁上暴露）
+- **状态**: open（开发方现场排查后登记；#256 修复在 Windows 主机验证上暴露）
 
 ## 观测行为（实测，Windows 主机 vs macOS arm64 对照）
 
@@ -23,7 +23,7 @@ select 与 sleep 的失真倍率相同，说明缺口在事件循环的定时器
 waitable timer 默认分辨率），事件循环的 1ms 定时器等待被向上取整到下一粒度
 边界。子毫秒与 1-15ms 的全部 deadline 晚触发最多 ~15ms。
 
-下游效应（Windows 主机门禁实测，#256 修复后 1ms 超时 select 从忙等轮询变为真正
+下游效应（Windows 主机验证实测，#256 修复后 1ms 超时 select 从忙等轮询变为真正
 park（挂起等待））：
 
 - `test_co_channel_select_timeout_uaf.al`：12000 次迭代（含约 10000 次空 park），每次

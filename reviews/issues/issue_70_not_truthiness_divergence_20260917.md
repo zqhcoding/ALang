@@ -54,4 +54,4 @@ bool("")             # false（正常）
 最小修复：InstUnaryNot 复用 InstJumpFalse 的真值判定（str/bytes 支持），
 使 `not x` ≡ 条件真值取反。容器在条件上下文被拒为既定契约（见上），
 `not` 对容器维持 TypeError 与条件一致；是否统一 `bool()`/条件/`not` 三者
-（空容器真值化）为 spec-ambiguous，提请所有者定案（见阶段 6 报告 A5）。
+（空容器真值化）为 spec-ambiguous，提请所有者定论（见阶段 6 报告 A5）。

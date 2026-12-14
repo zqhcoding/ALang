@@ -3,7 +3,7 @@
 对应 issue 单：`issue_191_fa_dead_object_unref_capture2_20261016.md`。三份下游现场
 排查日志 error/error1/error2.log 的要点内嵌在该单里。
 
-## 根因链（定案过程）
+## 根因链（定论过程）
 
 1. `SLABDEAD` 转储显示：free 态节点 +0 qword 是 freelist next 指针 `0x...6810`，
    其低位 dword 被 fetch_add +2。即对象 free 之后又发生了 2 次陈旧 GcRef 和
@@ -29,7 +29,7 @@
 | `c6bd0c7b` | 标记阶段对注册表条目探测 freed 毒影，dangle 限流打印 `[NATIVEHELD]`。这是 error1.log 中 MarkPush use-after-poison 的引爆点 | 同上 |
 | `6892faed` | `CleanupLangSlotArgs` 释放对象参数 pin 时同步摘除注册表条目 | 构建绿 |
 
-## 根因定案（2026-10-17 第二批次，`fb709a97`）
+## 根因结论（2026-10-17 第二批次，`fb709a97`）
 
 `GcCollector::UnrefChildSlots`（rc 销毁路径）只对手写特判的 string/bytes 子节点减引用，
 object/iterator/coro 类子节点（attrs/flatAttrs/容器元素/协程栈槽/result）一律泄漏 +1。
@@ -52,7 +52,7 @@ uniform release 破坏了 iter/`CreateIterator` 与 generator 路径的非 ownin
 ## 2026-10-19 匿名原生块定域：park/resume 无帧窗口 + for-in 边界（第八批次现场排查）
 
 e2e smoke 自动化复现（7-30 分钟/次，无需手工交互）+ REFREC 三级调用者地址
-（RA0/RA1/RA2）+ 每节点 last-op 表落树后：
+（RA0/RA1/RA2）+ 每节点 last-op 表合入后：
 
 - 匿名 native 块的真身：ref 全部出自 out-of-line `Slot::SlotCopySlow`（经 GcRef），
   unref 全部出自 out-of-line `Slot::SlotDestroySlow`（经 GcUnref），即 Slot 拷贝/
@@ -66,10 +66,10 @@ e2e smoke 自动化复现（7-30 分钟/次，无需手工交互）+ REFREC 三�
 - 已排除：resume module-var 全量同步逐变量核算平衡（destroy old + copy new 配对）；
   channel select 状态（chan 裸指针 + sendValue Unpin）；调度器队列 pin（全部指向
   HeapFrame）；迭代器（List 快路径不建迭代器）。
-- 剩余嫌疑（下一批捕获定案）：InstCallIntrin park 解卷时参数栈的析构路径、
+- 剩余嫌疑（下一批捕获定论）：InstCallIntrin park 解卷时参数栈的析构路径、
   park/resume 边界 exceptionHandlers/result 槽的转移。RA(2) 已就位，命中即得真实
   站点符号。
-- 现场排查工具（本次落树）：`NativeRefSite` 站点标签、REFREC caller 三级地址、
+- 现场排查工具（本次合入）：`NativeRefSite` 站点标签、REFREC caller 三级地址、
   node-op last-op 表（16384 槽）、crash dump 头 argv + image slide + ref recording
   状态行；ASan 死亡钩子与通用 SIGSEGV 路径均补 ref 环尾部。现场排查构建
   （AL_MEM_DEBUG on）下 ref 记录默认开（`AL_REF_REC=0` 显式关）。
@@ -79,7 +79,7 @@ e2e smoke 自动化复现（7-30 分钟/次，无需手工交互）+ REFREC 三�
 
 ## 2026-10-19 收官前状态：tide 现场全归因 + 修复落地情况
 
-tide 下游（16:36，第八批修复后二进制）再次 SLABDEAD。现场排查全链就位后的定案：
+tide 下游（16:36，第八批修复后二进制）再次 SLABDEAD。现场排查全链就位后的结论：
 
 - 受害者：`_timers` 形态 list（bucket 4），free 记录 `path=rc frame=native`；
   15ms 后 `After`(264) / `_NextDeadline`(267) 帧触碰死节点 bust（loadedCount=1）。
@@ -128,7 +128,7 @@ abort（use-after-poison，读到被 slab 毒化的 freed 槽）：
   交互至 q 退出：零 `[SLABDBL]`/`[SLABDEAD]`/`[NATIVEHELD]`。
 - 聚焦 coroutine,gc,module 三类别全绿（#192 两项基线红除外）+ 全量三轮含 stress。
 
-## 2026-10-17 第四批次：统一释放重落（补队列 pin 与帧槽引用后收口）
+## 2026-10-17 第四批次：统一释放重落（补队列 pin 与帧槽引用后收尾）
 
 gdb 硬件观察点对受害者（入口命名空间 Object）的 ref/unref 全历史回放：2→1→0 两次
 unref 均来自生成器 HeapFrame 销毁路径 `ReleaseChildSlot`（gc.cc:735），经
@@ -203,7 +203,7 @@ SEGV，T7 worker；崩溃前 4 轮 sweep 各回显 8 条 SWEEPLIVE（list/dict/A
 MouseEvent，rc=1）。岛屿扫描（本次 soak 实跑采集的证据）确认每轮形态一致：
 `victim(rc=1) ← elem[N] ← 僵尸 List/Dict(rc=0) ← EXTERNAL`。
 
-**根因定案：sweep 路径的孤儿 pin 泄漏**。SweepPhase 释放被清扫对象时走
+**根因结论：sweep 路径的孤儿 pin 泄漏**。SweepPhase 释放被清扫对象时走
 `ClearChildSlots`（引用中性，只清槽不 GcUnref），前提是"子对象要么同轮被清扫、
 要么由存活持有者独立拥有"。但宽限机制引入了第三态：子对象未标记且 rc>0，其唯一
 持有者是本轮被清扫的僵尸容器。僵尸被清扫后其 pin 永久泄漏，子对象成为不可达、
@@ -241,9 +241,9 @@ mem hit 按 maps 区段归因（0x50x anon = malloc 堆 C++ 容器）首跑即�
 ASAN，SWEEPKEEP=0。孤儿 pin 修复后僵尸根系子对象当轮经 rc 路径正常死亡，
 裁定保留路径零触发）。
 
-## 2026-10-19 终局定案：thread-cache freelist 污染（对 freed 槽的 Slot 写）
+## 2026-10-19 终局结论：thread-cache freelist 污染（对 freed 槽的 Slot 写）
 
-tide 下游两份新签名完成闭环：
+tide 下游两份新签名完成完成：
 
 1. [SLABPOP] 指纹：thread-cache freed 槽的 freelist next 被写成了一个 Slot 的
    data_（0x...f0f，tag=0x0001 + 指针位，未对齐尾数 f）。即存在对已 free 槽做
@@ -283,7 +283,7 @@ canary 位，探针必然误爆）。守卫 generator drain 改 channel 交接�
 churn 重量级），需调整轮次与预算。e2e_mouse 的 7 个功能断言失败源于独立运行环境
 缺 fixture 启动条件（app 未渲染），须用 tide 自己的 runner 复验。
 
-## 2026-10-20 退出时崩溃定案：~VM/ReleaseAll 不停止 M:N workers（已修）
+## 2026-10-20 退出时崩溃结论：~VM/ReleaseAll 不停止 M:N workers（已修）
 
 FA 下游退出时 SLABDEAD（kill backtrace：worker 7 仍在跑 coro=3 的
 `InstForInAdvance+0xb7c` pop 析构）。原因是正常退出路径 ~VM→ReleaseAll 从不调用
@@ -322,7 +322,7 @@ REJECT（trace 无 REJECT 行，计时器回调根本没执行到 CoroUnblock）
 lldb 断点 `SleepTimerCb`/`CoroUnblock`/`FireExpiredTimersInLoop`，在守卫卡死
 窗口内单步，确定丢失发生在哪一环即可定点修复。守卫本身即确定性复现入口。
 
-## 2026-10-20 mark-root 不可见定案 + 快照追踪落地 + 剩余 double-release 精确栈
+## 2026-10-20 mark-root 不可见定论 + 快照追踪落地 + 剩余 double-release 精确栈
 
 **修复（已提交）**：GcMarkRoots 新增 2a 节：遍历 `codes_` 追踪
 `Code::cachedClassInitVars` 快照（owning refs，此前对 mark 完全不可见）；
@@ -341,7 +341,7 @@ island 扫描同步增加快照持有者归因（`edge=cachedClassInitVars[i]`�
 - 修复方向：继承链重建时审计 attr 值的所有权（flatAttrs/attrs map/快照
   三方持有计数），参照 d8b268b7 struct-copy 方法论做 GDB 观察点专项。
 
-## 2026-10-20 mx3：poison history 完整链 + inline cache 失效窗口定案
+## 2026-10-20 mx3：poison history 完整链 + inline cache 失效窗口定论
 
 `test_class_inherit_matrix` 在 GcMarkRoots 快照追踪（2a）落地后仍复现
 use-after-poison，poison_history 首次给出完整双栈：
@@ -351,7 +351,7 @@ use-after-poison，poison_history 首次给出完整双栈：
   → FreeObject → 毒化`
 - read：同族 `InstLoadAttr+0x2448`（inline cache / Find 路径）读同一毒化槽
 
-**定案**：InstLoadAttr 家族的 inline cache / 惰性填充与 attrs map 结构变更
+**定论**：InstLoadAttr 家族的 inline cache / 惰性填充与 attrs map 结构变更
 （Insert 覆盖 / Rehash 扩容）之间存在指针失效窗口：assign 销毁 entry 旧值
 （rc−1 级联）后，缓存或别名路径仍持该槽的引用。DeferFree 把窗口从立即 UAF 推到
 quorum 后，但失效本体未除。**修复方向**：attrs map 结构变更时失效 inlineCache_
@@ -364,7 +364,7 @@ quorum 后，但失效本体未除。**修复方向**：attrs map 结构变更�
 
 ## 2026-10-21 mem_suite string_join/bigstring FAIL_LEAK 现场排查（开发方批次，同族引用核算）
 
-全量门禁（release，macOS）在修复 #193 残余/#196/#192 后仅余 mem_suite 两语料红：
+全量验证（release，macOS）在修复 #193 残余/#196/#192 后仅余 mem_suite 两语料红：
 `string_join`（197MB not released，slope 0.26→189kB/sample）与
 `bigstring_container_churn`（6.2GB not released，slope 136→179kB/sample）。本批定位：
 
@@ -430,7 +430,7 @@ park），事件循环无其他 armed 项，直击"pump 重入丢弃交付"窗�
 单 worker ×3 全部通过。结论：747cefbb（channelSelect rendezvous）与 a024375a
 之间的改动已覆盖该交付竞争；台账条目保留 lldb 方案为复现时的下一步。
 
-**回归门禁记录**：全量 2 轮 1159/1160，唯一红 = mem_suite 内
+**回归验证记录**：全量 2 轮 1159/1160，唯一红 = mem_suite 内
 stress_heavy / coro_lifecycle FAIL_LEAK（GC live floor 增长，grace 池同族）。
 `AL_SLAB_VERIFY=1` 对照（verify 遍历全关）数字一致（+23941/+7535 vs
 +23969/+7649），说明是预存在失败，与 70985e22 的 verify 预算化无关；台账旧红
@@ -441,7 +441,7 @@ string_join/bigstring 本轮已绿（判定随负载漂移）。
 建议以 release 二进制或 app 侧时序排查。native 边界 soak（ut_app 96/96 ×3 +
 ut_event ×3，AL_GC_THRESHOLD=1 + 现场排查层全开）零 SLABDEAD。
 
-## 2026-10-22 现场排查升级 + ref 侧防护：move-assign 别名消费定案方向
+## 2026-10-22 现场排查升级 + ref 侧防护：move-assign 别名消费定论方向
 
 **新增现场排查基建（已合入）**：ref 环记录每次操作的 `slot=`（驱动槽位地址）与
 `rc=`（操作后计数）；ledger（引用计数记账记录）无条件打印（refOps/unrefOps +
@@ -457,7 +457,7 @@ ut_event ×3，AL_GC_THRESHOLD=1 + 现场排查层全开）零 SLABDEAD。
 纯 ALang 形状镜像（send-park for-in / timer-heap / closure churn ×6+
 stress 轮）全绿，说明缺口在 tide 特有机制（module 边界交付的 chunk 等）。
 
-**定案方向（rc 轨迹证据）**：释放驱动是 `SlotMoveAssignSlow`（重赋值
+**定论方向（rc 轨迹证据）**：释放驱动是 `SlotMoveAssignSlow`（重赋值
 destroy-old），它把别的槽位所引用的对象减到 0。这就是别名消费：move-assign
 的 old-value destroy 消耗掉了 eval 栈槽位所依赖的引用，随后 for-in 的下一轮
 源拷贝撞死对象，现在被 ref 侧防护当场归因。下一步：审计全部
@@ -468,7 +468,7 @@ for-in 每轮重求值源表达式语义与中途重赋值持有者的交互。
 **本轮已修**（264f8c21 / 8537d91a / 0a34f7b7 / 30041e91）：channel
 recv/tryRecv GcNew 窗口 value 根保护 + select inbound commit 漏 unpin；
 槽位级现场排查全套；GC Stress 轮 + --no-stress/--stress-only；三个崩溃
-形状守卫用例 + soak 排水修复。门禁：GC Stress 40/40，
+形状守卫用例 + soak 排水修复。验证：GC Stress 40/40，
 coroutine+gc 双轮 201/201×2。
 
 ## 2026-10-22 补记：eval 栈引用失效进入嫌疑链首位
@@ -486,7 +486,7 @@ SIGBUS 现场（HandleChannelMethod 对垃圾指针 GcRef，地址非对齐）�
 HandleXxxMethod 的 park 重入路径），并以 AL_SLAB_TRAP + ref 环
 slot= 戳验证修复前后。
 
-## 2026-10-22 终版定案：裸拷贝进帧存储（use-after-move 类）
+## 2026-10-22 终版结论：裸拷贝进帧存储（use-after-move 类）
 
 ref 侧防护落地后首个 bust 给出完整槽位级链条（al_crash_...T075405Z）：
 `chunk = ReadRaw()` 重赋值经 SlotMoveAssignSlow 释放旧 chunk（rc 1→0，
@@ -584,7 +584,7 @@ move-assign 交互路径。
 
 ## 2026-10-24 修复批次：deferred data-child batch 丢失 = 不可达对象被出生钉固定（两红闭合）
 
-**根因定案（slot 级 ref 排查链）**：refbalance 守卫的 delta=366/channel 经
+**根因结论（slot 级 ref 排查链）**：refbalance 守卫的 delta=366/channel 经
 AL_REFNODE_TRACE + backtrace 逐站点核对，锁定 `DeferDataChildRelease` 的
 thread_local 批（128 阈值）：低于阈值的残留在线程退出时静默丢弃。被 detach 的
 容器结构体保留 rc=1 出生钉、不可达，island 裁定"无 GC 持有者 = C++ 持有"而
@@ -598,7 +598,7 @@ annotation 打印（原 buf 复用会丢弃行）、interned 豁免、delta≤3 
 NOTE 行；`PrepareRefcountLedgerReport`（停 workers + drain 循环到账平）后报告。
 
 **验证**：refbalance 三轮全绿（此前 366/channel + 6 热点行 + over-unref 行）；
-聚焦门禁 coroutine,gc,eventloop 四轮 205/205、205/205、167/167、38/38 全绿；
+聚焦验证 coroutine,gc,eventloop 四轮 205/205、205/205、167/167、38/38 全绿；
 tide soak 300 轮 ×6 连续零 SLABDEAD/SLABDBL/NATIVEHELD（关闭前的 Shutdown 窗口
 SLABDEAD 一例未再复现，dump 存档于 alang_crash/20261024T113319）。
 
@@ -659,7 +659,7 @@ exit 137，清模块目录 .alc（tide/atui/freeaccess 均有 .al 源）可恢�
 
 **Debug 构建预存在红（非本族）**：`tests/gc/test_gc_cycle_round_reclaim.al`
 在 Debug 构建三轮一致失败（live set 391695 未回落到 O(1) 断言），stash 至
-HEAD eab24605 同样失败。这是 grace 池驻留在 Debug 时序下的判定问题，release 门禁
+HEAD eab24605 同样失败。这是 grace 池驻留在 Debug 时序下的判定问题，release 验证
 绿；待以 mem_suite 方法复验后单独立单。
 
 **下一步**：tide 真机交互（ASan 版）复现至下一 bust。trap+canary 全默认在场，
@@ -667,7 +667,7 @@ bust 即带杀手完整原生栈与 slot= 戳，可直接定位无引用别名�
 `InstCallMethodImm` receiver 停靠与 `InstLoadLocalCallMethodImm` 融合清除的
 槽位生命周期。
 
-## 2026-10-26 根因定案与修复：atui 定时器堆跨协程数据竞争 + 语言层"命中变异常"
+## 2026-10-26 根因结论与修复：atui 定时器堆跨协程数据竞争 + 语言层"命中变异常"
 
 **字节码映射工具落地（7251a29）**：`AL_DUMP_CODE` 改到 Run 结束时转储（覆盖全部
 3072 个 code），victim free 历史回放带 `fn=<函数名>`（VM::CurrentForDump 解析
@@ -711,7 +711,7 @@ parked 旁路（pendingRegistrations_），对象 prev/next 未链接（slab 旧
 （module[i]: slide + name），dlopen 模块内的 backtrace 帧自此可归因（ut_app
 SIGABRT 与 atui native abort 两起现场曾因该缺口无法定位）。
 
-**验证闭环**：gc 聚焦套件 40/40 ×3 全绿，预存在的 `cycle_round_reclaim`
+**验证完成**：gc 聚焦套件 40/40 ×3 全绿，预存在的 `cycle_round_reclaim`
 Debug 红转为绿。它正是本漏洞在 live-count 统计上的表现：sweep 期对象计数与
 链表状态错乱导致 live set 不回落。e2e_mouse 11/11 ×2。**更正**：此前台账的
 "6.9h/7.7h 长会话"归因有误。`created` 行的 steady 是系统单调钟（开机起算），

@@ -1,11 +1,11 @@
-# tofix_issue_288: macOS ASan 双运行时实例（已闭环）
+# tofix_issue_288: macOS ASan 双运行时实例（已完成）
 
-- **状态**: resolved（2026-11-20 单一化落树并验收）
+- **状态**: resolved（2026-11-20 单一化合入并验收）
 - **登记日期**: 2026-11-16
 - **关联**: `issue_288_asan_dual_runtime_instance_20261116.md`；修复
   `7f3c9a7a1`
 
-## 定案
+## 定论
 
 打包步（fab392bd）把 sanitizer 运行时副本放进 lib/，并只对 libhttp/libhv
 做 `@loader_path` 改写；主二进制与其余模块的 `@rpath` 依赖经各自 rpath

@@ -1,7 +1,7 @@
 # 214: [vm/UT/Windows] ut/safepoint_pool 在 Windows 主机 livelock：GC safepoint 永不达成，sysmon preempt 广播无效
 
 - 类别：C++ UT / M:N 调度（safepoint 池）/ 平台（Windows）
-- 风险：高。UT 层出现确定性 livelock（所有线程都在运行但没有进展）：967s 无进展后被人工终止。同一个 UT 在 Linux/macOS 上秒级通过；Windows 全量门禁被这一个 UT 无限阻塞。
+- 风险：高。UT 层出现确定性 livelock（所有线程都在运行但没有进展）：967s 无进展后被人工终止。同一个 UT 在 Linux/macOS 上秒级通过；Windows 全量验证被这一个 UT 无限阻塞。
 - 日期：2026-10-27
 - 状态: resolved。2026-11-03 审计方验收通过并记录：per-executor 原子标志抢占通道，以及 livelock 的证据链。状态行 2026-11-16 审计对齐。
 
@@ -19,9 +19,9 @@ sysmon.cc:741 SysmonPoll 重复告警：
 ```
 
 - 最慢用例：`967s ut/safepoint_pool`。第二名 mem_suite 1056s，那是完整套件的正常时长。
-- 同一个 UT 在 Linux（9800X3D）单轮门禁 PASS，只需几秒；macOS 门禁同样 PASS。
+- 同一个 UT 在 Linux（9800X3D）单轮验证 PASS，只需几秒；macOS 验证同样 PASS。
 - 矩阵内没有单个 UT 的超时保底（run.ps1 的 UT 段未设 per-UT 预算）。一个 UT 进入
-  livelock 就会阻塞整个门禁流水线，16 分钟以上才被发现。
+  livelock 就会阻塞整个验证流水线，16 分钟以上才被发现。
 
 ## 根因方向
 
@@ -35,7 +35,7 @@ preempt 是否有等效实现，需要开发方逐项盘点。
 ## 连带流程缺陷
 
 - run.ps1 的 UT 段缺少 per-UT 超时（run.sh 有 `ut_timeout=10/60`）：Windows
-  门禁可以被单个 UT 无限期阻塞。修复方向是套用 run.sh 的预算语义。
+  验证可以被单个 UT 无限期阻塞。修复方向是套用 run.sh 的预算语义。
 
 ## 复现
 

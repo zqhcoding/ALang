@@ -14,7 +14,7 @@
 | 中缺陷 | 5（#66–#70） |
 | 低缺陷 | 3（#71–#73） |
 | spec-ambiguous | 8 项（A1–A8，见 §4） |
-| 新增测试 | 25 个（RED 守卫 9 + 绿色钉测 13 + JIT 等价 3） |
+| 新增测试 | 25 个（RED 守卫 9 + 绿色契约测试 13 + JIT 等价 3） |
 | 回归（macOS） | 主套件双轮 897/906（9 失败与 9 个 RED 守卫逐一对应，零意外失败）、SPEC 357/357 双轮 PASS |
 | 回归（Linux） | 主套件双轮 901/910（9 失败与 RED 守卫逐一对应）、SPEC 双轮 PASS |
 | 回归（Windows） | 主体 906：9 RED 两轮精确一致、SPEC 全过；余项见 §5（#74 阻断 master 构建，验于临时分支） |
@@ -53,7 +53,7 @@
 | tests/error/test_slice_assign_diagnostic.al + .expected | #71(a) |
 | tests/error/test_operator_msg_quality.al | #71(b)(c)(d) |
 
-### 绿色钉测（13，语义契约固化）
+### 绿色契约测试（13，语义契约固化）
 | 文件 | 覆盖 |
 |---|---|
 | tests/operators/test_coercion_matrix.al | §4.2 强制表全格 + 除/模零 + `~` 双义 + 比较类型规则 + 移位边界 + 标量+列表非对称 |
@@ -79,11 +79,11 @@
 
 ## 4. 遗留疑问 & SPEC 歧义点
 
-- **A1 `&&`/`||` 返回值**：短路路径产出常量 bool、命中路径产出 RHS 操作数值（`1&&2`→2、`0&&2`→false、`5||0`→true、`0||7`→7）。§4.5 仅定义 bool 操作数。已钉定于 test_chain_and_logic_pinned.al；提请定案（统一操作数语义 or 统一 bool）。
+- **A1 `&&`/`||` 返回值**：短路路径产出常量 bool、命中路径产出 RHS 操作数值（`1&&2`→2、`0&&2`→false、`5||0`→true、`0||7`→7）。§4.5 仅定义 bool 操作数。已钉定于 test_chain_and_logic_pinned.al；提请定论（统一操作数语义 or 统一 bool）。
 - **A2 int()/float() 宽松前缀解析**：`int("12abc")`→12、`float("1.5x")`→1.5、`int(" 12")`→12（容忍前导空白）。§18.6 只写「解析失败抛 ValueError」，部分解析是否算失败未定义（Python 为 ValueError）。已钉定现状。
 - **A3 空列表 min/max**：抛 IndexError（Python 为 ValueError）。§8.7 未定义。已钉定。
 - **A4 int 溢出环绕静默**：+ - * 环绕为既有实现契约（test_int64_boxing_boundary），建议 SPEC §22 补记（`<<` 的环绕 §4.3 已有）。
-- **A5 容器真值统一性**：bool()（空容器 falsy）vs 条件（TypeError，阶段 5 钉定契约）vs not。统一与否提请所有者定案（#70 内已附两案）。
+- **A5 容器真值统一性**：bool()（空容器 falsy）vs 条件（TypeError，阶段 5 钉定契约）vs not。统一与否提请所有者定论（#70 内已附两案）。
 - **A6 正下标自动扩容去留**：#65 修复方向二选一（拒绝 vs SPEC 化+定义填充值+上限）。
 - **A7 负数 hex/oct/bin**：64 位二补码渲染（`hex(-16)`="0xfffffffffffffff0"）。§18.6 仅正数示例。已钉定。
 - **A8 snake_case 别名不可达（观察）**：HandleStringMethod 注册的 `startswith`/`endswith` 小写别名因编译器 snake_case 拦截（§18.6 尾注惯例）永不可达——死代码，行为与 SPEC 一致，开发方可择机清理。
@@ -172,17 +172,17 @@
 
 ### 7.3 结论
 **保持 tofix，不予转正**。正确性面（守卫/套件/SPEC/歧义同步/#73 处置）全部通过；
-性能门禁（conv_int_str +555%）一票阻塞，微漂移待归因，#74 待 Windows 实机。
+性能验证（conv_int_str +555%）一票阻塞，微漂移待归因，#74 待 Windows 实机。
 三项补齐后审计方即刻复验（复验面 = 本节 7.1 全部 + benchmark 对照）。
 
-### 7.4 第二轮验收（2026-09-19）：**全部通过，#64–#74 闭环**
+### 7.4 第二轮验收（2026-09-19）：**全部通过，#64–#74 完成**
 
-**开发方补齐**（`21a100d8` + Windows 门禁 + 连带平台修复）：
+**开发方补齐**（`21a100d8` + Windows 验证 + 连带平台修复）：
 - `21a100d8`：恢复 str() int 快路径（std::to_string 与 ToString 对 int 渲染逐字
   一致，开发方 tofix_68 自证）+ 融合常量处理器诊断文本下沉 noinline
   `BuildBinopConstTypeMessage`——精确消除首轮 A/B 定位的"内联 ToString 膨胀
   分发器"布局漂移根因；baselines.md Machine-3 表同步刷新（代码与数据同提交）。
-- Windows 门禁执行（2026-09-19，x64/VS2022 实机）：全量构建 RC=0 + 套件
+- Windows 验证执行（2026-09-19，x64/VS2022 实机）：全量构建 RC=0 + 套件
   **909/909 全绿**；连带修复 `00035e88`（hex/oct/format 的 %lx→%llx LLP64
   拓宽 + watchdog/JIT 转储同批）、`55c54ba8`（pty.poll() 对已退出未 reap 子进程
   误报存活的 POSIX bug——waitid(WEXITED|WNOHANG|WNOWAIT)）、`512beb47`
@@ -207,7 +207,7 @@
   standalone 直跑、Process 管道捕获、functions 全类别扫描、fresh `.alc` 四种
   机制均 0 失败，开发方同机 909/909；**9 守卫全过**为验收关键内容。
 
-**闭环处置**：11 张 tofix 单 rename `_resolved`（#73 = non-issue 确认）；issue
+**完成处置**：11 张 tofix 单 rename `_resolved`（#73 = non-issue 确认）；issue
 状态行、summary.md、README.md 同步。阶段 6 全部判定达成，**可进入阶段 7**。
 
 ## 6. 进入下一阶段提示
@@ -221,9 +221,9 @@
 | # | 修复提交 | 修复要点 |
 |---|---|---|
 | 64 | `49d2b81f` | CompileAugAssign 补 ExprType_Subscript 分支：重载实体/下标 + Inst_StoreSubscript |
-| 65 | `ee50476e` | 写路径对齐读路径：负越界 IndexError；扩容保留、空隙统一填 int 0（消灭 `<invalid>`）；`kListMaxElements`=1M 上限防垃圾下标无界分配（A6 按守卫钉定的 SPEC 化方向闭环） |
+| 65 | `ee50476e` | 写路径对齐读路径：负越界 IndexError；扩容保留、空隙统一填 int 0（消灭 `<invalid>`）；`kListMaxElements`=1M 上限防垃圾下标无界分配（A6 按守卫钉定的 SPEC 化方向完成） |
 | 66 | `fc44d17f` | 提取 ListSortTypeRank/ListSortLess 共享比较器，sort/min/max 三站点统一 §8.7 排名 |
-| 67 | `605aee73` | InstForInAdvance 支持 dict：隐藏 idx 即游标、直入插入序稠密条目存储（无迭代器对象、live-view）；set 维持拒绝；SPEC §5.2.2 扩为五形态；阶段 5 拒绝钉测 dict 段按流程同步 |
+| 67 | `605aee73` | InstForInAdvance 支持 dict：隐藏 idx 即游标、直入插入序稠密条目存储（无迭代器对象、live-view）；set 维持拒绝；SPEC §5.2.2 扩为五形态；阶段 5 拒绝契约测试 dict 段按流程同步 |
 | 68 | `c1dba000` | str() 删除 int/float 特化，统一 ToString + MakeDataString（bytes 分支保留）；两个 %f 旧断言按 issue 授权同步 |
 | 69 | `2599f701` | IsLegalContainerKey 统一谓词（值类型内容 hash + 非容器类实例；bytes/type 键转正）覆盖 dict()/set()/下标写/put/add 五分发点——含 InstCallMethod/InstCallBuiltinMethod 两条 set.add 指针比较快路径（先期只改 HandleSetMethod 被探针实测漏网，印证全路径覆盖必要） |
 | 70 | `8fde977a` | vm.h 内联 SlotConditionTruth 真值表（str/bytes 按携带字节长、容器一致拒绝），JumpTrue/JumpFalse/UnaryNot 三站点共用；not x ≡ 条件真值取反；SPEC §4.5.3 同步 |
@@ -232,7 +232,7 @@
 | 73 | —（non-issue） | 归因勘误：`-c` 字节码核实两套 id 调用序列全部在场、无 CSE——`id([1])==id([1])` true 系第一临时对象引用计数释放后 Slab 同址重用（两次采样间对象从不共存），与 CPython 一致；命名变量/别名对照正常。处置见 `issues/tofix_issue_73.md` |
 | 74 | `21146039` | CompleteParkedStdoutWrites 的 drain 写平台分流（_WIN32: `_write(_fileno(stdout))`；POSIX 不变）；park 路径本就 POSIX 专属、Windows 走阻塞分支从不注册 watcher，语义两侧不变 |
 
-**歧义闭环更新**：A6（正下标扩容去留）按守卫钉定方向闭环——扩容保留 + 填 0 + 1M 上限 + SPEC §8.4 成文化（负越界 IndexError / 空隙填 0 / 上限）；A10 随 §8.4 边界语义一并成文化。A1–A5、A7–A9 维持原钉定/待定案状态。
+**歧义完成更新**：A6（正下标扩容去留）按守卫钉定方向完成——扩容保留 + 填 0 + 1M 上限 + SPEC §8.4 成文化（负越界 IndexError / 空隙填 0 / 上限）；A10 随 §8.4 边界语义一并成文化。A1–A5、A7–A9 维持原钉定/待决策状态。
 
 **开发方验证（macOS，Apple M4，release）**：主套件双轮 **909/910**（唯一失败 `gc/mem_suite` = 既有 macOS VmRSS 误判族 6 项，斜率递减假阳性，历史 ASan 已验 0 泄漏；两轮失败集合一致）；SPEC **371/371**；benchmark `--al-only --c-only` **53/53 正确性全匹配**、热点在族（cmp_jump 70ms / binop_int 120ms / str_truth 30ms / fibonacci 5ms / char_at 1144ms）——JumpTrue/False 共表重构与 store 下标边界检查无可测回归。**#74 验收门槛**：Windows x64 MSVC 实机全量构建 + 套件复跑（修复仅新增平台分流宏体，POSIX 侧逐字不变；静态枚举 STDOUT_FILENO/::write 仅余 POSIX 编译分支内 3 处）。
 

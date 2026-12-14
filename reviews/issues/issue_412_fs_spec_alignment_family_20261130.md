@@ -30,7 +30,7 @@
 4. isLink/stat.isLink：展开 ~ 前缀（ExpandTildePrefix）但不做符号解析（weakly_canonical 会跟随链接使 is_symlink 恒假）——`~/x` 拼写与 isFile 答案一致。
 5. isWritable：access(W_OK) 失败时回退 mode 位检查（0200 无执行位目录按写位作答）；chmod 拒绝负值与超 07777（ValueError）。
 6. ENOTDIR 错误族：实测 open/writeFile/readFile/touch 对父为文件全部抛 OSError——已一致，无需改动。
-7. 句柄 truncate：fflush 先于 ftruncate（缓冲字节不丢失），随后 stdio 位置钳到截断点——写后截断再 seek 读回得截断内容（原缓冲陈旧）；mkDir("") 递归/非递归均 FileNotFoundError/OSError 分叉维持现状（SPEC 未定案，不动）。
+7. 句柄 truncate：fflush 先于 ftruncate（缓冲字节不丢失），随后 stdio 位置钳到截断点——写后截断再 seek 读回得截断内容（原缓冲陈旧）；mkDir("") 递归/非递归均 FileNotFoundError/OSError 分叉维持现状（SPEC 未定论，不动）。
 8. SPEC f.write NUL 行：按实现（长度感知、嵌入 NUL 原样落盘、有守卫钉住）翻转 SPEC 文字。
 
 验证：守卫 `tests/fs/test_fs_spec_alignment_family.al` 五臂全绿（worker 错误属性矩阵、FIFO 读、tilde isLink、chmod 范围、truncate 后读回）；聚焦回归 fs+basic+SPEC 全绿。

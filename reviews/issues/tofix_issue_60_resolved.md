@@ -35,6 +35,6 @@
 2. **基线对照（确认既有性）**：3329d1f9 工作树 ASan 构建复跑同测试 → 逐字节同栈复现
    `Direct leak of 128 byte(s) in 4 object(s)`（InstCallIntrin → RunCoroSlice）——
    泄漏先于阶段 5 修复存在，本修复消除之。
-3. **扩展审计**：LSan 门禁下 698 项用例（含 JIT）0 泄漏。
+3. **扩展审计**：LSan 验证下 698 项用例（含 JIT）0 泄漏。
 4. **resolved**；另立 #61（socket 裸 PTR 句柄同类缺口，finalize 缺失型，与本单的
     析构器缺 delete 型互补）。

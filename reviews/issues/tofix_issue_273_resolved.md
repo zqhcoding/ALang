@@ -1,13 +1,13 @@
-# tofix_issue_273: waitGroup 故障与计数的契约定案（采用选项 1：在 SPEC 里补上契约）
+# tofix_issue_273: waitGroup 故障与计数的契约定论（采用选项 1：在 SPEC 里补上契约）
 
 - **对应 issue**: `issue_273_wg_fault_counter_leak_wedge_20261107.md`
 - **状态**: resolved（2026-11-11 审计方验收通过）
 - **修复提交**: `bcb6c90f` docs(spec): pin the waitGroup fault-counter contract
 - **日期**: 2026-11-08
 
-## 定案
+## 定论
 
-按单内「定案建议」采纳选项 1，也就是在 SPEC 里补充契约。定案内容：故障协程不会补发 done()，
+按单内「决策建议」采纳选项 1，也就是在 SPEC 里补充契约。定论内容：故障协程不会补发 done()，
 计数器保持非零；没有超时的 wait() 在计数永远无法归零时就是所有协程都在等待的死锁（由 §18.3
 quiescent watchdog 上报）；配对使用的 add/done 需要靠 try/finally，或者给 wait() 传超时；
 事后补一次 done() 可以把多出来的计数归还到零，等待组本身不会损坏。

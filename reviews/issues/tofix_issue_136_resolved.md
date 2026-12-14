@@ -27,5 +27,5 @@
   - `tests/ut/safepoint_pool/`(needs_lang_obj C++ UT):修复构建 TSan 全量插桩 0 data race
     (撤销 quorum 修复的对照构建 50 race);普通 `-O2` 8/8、全量 ASan 10/10;单 worker 与并行模式均覆盖;
   - 测试套件默认轮会自动运行 ut/safepoint_pool(守护 spin/回归/停摆三类问题);全量测试绿;
-    benchmark 无回归(`docs/agents/baselines.md` 2026-10-06 门禁记录)。
+    benchmark 无回归(`docs/agents/baselines.md` 2026-10-06 验证记录)。
 - **状态**: resolved(2026-10-09 审计方验收通过:UT 五探针复跑全绿 + 全量套件三轮 1113+1097+246 + benchmark 无回归)

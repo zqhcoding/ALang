@@ -69,4 +69,4 @@ GC 行为，进程退出终化不在清单里。
   → `Direct leak of 128 byte(s) in 4 object(s)`（唯一命中；其余 20 项闭包/协程/
   extern 专项 + 全部 #51-#59 守卫 0 报告）。
 - macOS `leaks -atExit` 因进程受限（not debuggable）无法给出可信结论（假阴性 0）。
-- 基线动态复证（3329d1f9 构建 + LSan）待 SSH 隧道恢复后补做；静态证据已闭环。
+- 基线动态复证（3329d1f9 构建 + LSan）待 SSH 隧道恢复后补做；静态证据已完成。

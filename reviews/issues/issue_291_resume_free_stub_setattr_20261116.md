@@ -34,9 +34,9 @@ pc=0 的空函数指针调用：`PtyResumeErrorCase(api, PtyRead, "pty.read: pol
 
 ## 影响
 
-- UT 段的 resume_free 失败，全量门禁 UT 段因此不绿。pty 恢复契约（close 与进行中的
+- UT 段的 resume_free 失败，全量验证 UT 段因此不绿。pty 恢复契约（close 与进行中的
   read 之间的竞态）在 UT 维度不再被执行到。这是 #287 修复批连带的测试覆盖缺口：
-  那一批的绿门禁范围
+  那一批的绿验证范围
   `--only pty,coroutine,socket` 不含 UT 子套件，所以没有覆盖到。
 
 ## 修复方向（审计方）

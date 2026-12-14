@@ -4,7 +4,7 @@
 - **登记日期**: 2026-11-02
 - **关联**: `issue_244_extern_multiassign_dead_store_20261102.md`；守卫 `tests/functions/test_extern_multiassign_store.al`
 
-## 定案
+## 定论
 
 `CompileMultiAssign` 的 target-Name 路径直接按找到的符号索引发
 `Inst_StoreLocal`/`Inst_StoreName`，未走 `CompileAssign` 的

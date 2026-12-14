@@ -1,4 +1,4 @@
-# tofix Issue #63 resolved: 泄漏门禁失败类的收尾（九类问题加一个 harness 缺口，开发方按调用栈逐一定位并全部修复）
+# tofix Issue #63 resolved: 泄漏验证失败类的收尾（九类问题加一个 harness 缺口，开发方按调用栈逐一定位并全部修复）
 
 - **修复**: 2026-09-15（分五个提交：MakeString 跟踪 / MakeBytes+re+http / fs+http 注册表与 join / 覆盖孤儿 / errorType 字面量；harness 预载缺口单列）
 - **对应 issue**: `issue_63_makestring_makebytes_orphan_leak_20260915.md`
@@ -17,7 +17,7 @@
 | 7 | fs RecordOpenFailure 覆盖孤儿 | dispatch 已 strdup 进 `ac->origPath`，失败记录又把同一个指针 strdup 一遍覆盖该字段，第一份成为孤儿（每次失败的打开产生 1 块） | 先做局部拷贝，再 free 字段，最后重新赋值 | `modules/fs/fs_adapter.cc` |
 | 8 | http errHost 拷贝孤儿 | worker strdup 进 `result->errHost`，adapter 的错误路径又 strdup 一份拷贝并把字段置空，原来那块成为孤儿 | 直接接管指针（`ctx->errHost = result->errHost`） | `modules/http/http_adapter.cc` |
 | 9 | fs errorType strdup 字面量 | readBytes worker 把静态字面量 strdup 进 `errorType`（其余站点都是字面量直接赋值，并且 free 不含该字段） | 改为字面量直接赋值 | `modules/fs/fs_adapter.cc` |
-| 10 | harness：ASan 链接的 UT 启动就退出 | UT 传递依赖 ASan 模块库（libhv.so）时，loader 把 libasan 排在 libstdc++ 之后，启动即 abort（rc=1），因此每轮 Linux ASan 门禁都会失败 | 每个 UT 先用 `ldd` 检测，链接了 ASan 的预载运行时；非 ASan 的 UT 不预载（避免误开泄漏判定） | `tests/run.sh` |
+| 10 | harness：ASan 链接的 UT 启动就退出 | UT 传递依赖 ASan 模块库（libhv.so）时，loader 把 libasan 排在 libstdc++ 之后，启动即 abort（rc=1），因此每轮 Linux ASan 验证都会失败 | 每个 UT 先用 `ldd` 检测，链接了 ASan 的预载运行时；非 ASan 的 UT 不预载（避免误开泄漏判定） | `tests/run.sh` |
 
 已经确认可以接受的泄漏（记录在案，不算缺口）：fs 阻塞队列的 worker（FIFO 可能永久等待，无法 join）与 http 中 join 之后才完成的 post，这两处的泄漏被保留，理由与 dlopen 句柄不释放相同。
 
@@ -25,7 +25,7 @@
 
 - macOS（Apple M4，release）：全量 `bash tests/run.sh` 结果 845/845，SPEC 357/357，0 失败；跑了多轮，包括每一步修复之后。fs、http、re、exception、error 分类单独复跑全部通过。
 - Windows（WSA 路径，MSVC release）：全量构建，re、http、socket、fs、exception、coroutine 六个分类 0 失败。
-- **Linux**（Deepin 8C，ASan+LSan 权威门禁，上游 `baeaafc9` 树 + 全修复）：
+- **Linux**（Deepin 8C，ASan+LSan 权威验证，上游 `baeaafc9` 树 + 全修复）：
   - 泄漏命中 0（修复前逐轮由 16 减到 14、13，最后递减至 0）；
   - 主套件 842/845，只剩 3 项：`http/test_http_post_streaming_large`（既有网络抖动）、`gc/test_gc_bigstring_container_churn`（既有负载敏感），这两项单独复跑都能通过；`ut/http_serve`（#10 的 harness 缺口，修复后直接运行 UT_RC=0）；
   - SPEC 357/357 PASS；
@@ -53,14 +53,14 @@
      三处都消除了孤儿对象，也没有引入双重释放。
    - harness（#10）：用 `ldd` 检测，nm 看不到传递依赖，这个历史缺陷已经修复；
      再按每个 UT 预载运行时。非 ASan 的 UT 不预载，行为完全不变。
-2. 远端 Linux 权威门禁独立复跑（s5v6 = `392fde81`，ASan Debug 构建，2026-09-16）：
-   泄漏门禁开启，全量日志的 Sanitizer ERROR 命中 0；主套件 843/845（只剩 2 项既有抖动，
+2. 远端 Linux 权威验证独立复跑（s5v6 = `392fde81`，ASan Debug 构建，2026-09-16）：
+   泄漏验证开启，全量日志的 Sanitizer ERROR 命中 0；主套件 843/845（只剩 2 项既有抖动，
    单独复跑都是 rc=0 且 0 泄漏）；SPEC 357/357 PASS；ut/http_serve 通过；
    mem_suite 按上游设计 SKIP。结果与开发方 gate11 的记录完全一致。
 3. 本地 macOS release：全量 845/845，SPEC 357/357，0 失败（与开发方记录一致）。
 4. 构建自检步（apy 安装）在 ASan 构建下报告的 7 处 14396B 泄漏，逐栈核实为
    conda CPython 3.11 解释器自身的分配（`_PyMem_RawMalloc`），不属于 ALang。
-   门禁不覆盖构建这一步，情况记录在案。
-5. 回归保护判定：#63 的回归保护就是泄漏门禁本身（Linux ASan 下默认开启判定、没有豁免）。
-   九类问题的触发路径都由既有的错误路径测试和竞态测试覆盖，每轮门禁自动检验。
+   验证不覆盖构建这一步，情况记录在案。
+5. 回归保护判定：#63 的回归保护就是泄漏验证本身（Linux ASan 下默认开启判定、没有豁免）。
+   九类问题的触发路径都由既有的错误路径测试和竞态测试覆盖，每轮验证自动检验。
 6. 修复提交：`1d72f0af`、`feb65c91`、`17486d4f`、`6e17c3e3`、`34d623a4` + harness `bcc1983b`、`d01d4a76`。

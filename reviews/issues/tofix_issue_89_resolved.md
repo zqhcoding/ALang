@@ -1,8 +1,8 @@
-# tofix_issue_89: 原生模块错误通道 status 形态 + ABI 稳定窗口（三阶段全部闭环）
+# tofix_issue_89: 原生模块错误通道 status 形态 + ABI 稳定窗口（三阶段全部完成）
 
 - **来源**: issue_89_design_native_error_channel_exceptions_20260923.md
 - **阶段 1（短期·已实施 2026-09-27）**: SPEC §21.1 模块工具链一致性约束文档化（eb6d7b6f、4c60939e）
-- **背景**: 三阶段修订提案（2026-09-23 立案）。本单关闭中/长期两项。
+- **背景**: 三阶段修订提案（2026-09-23 登记）。本单关闭中/长期两项。
 - **中期实施（status 形态错误通道）**: `LangModuleApi` 尾部追加 `SetPendingError(api, typeName, msg)`。
   原生函数以「存储 + 正常返回」报告失败（返回值被丢弃），VM 在调用边界（CallNative 与
   InstCallMethod 两条原生派发路径）消费槽位，并在自身栈帧内抛出等价类型化异常，
@@ -18,4 +18,4 @@
   守卫 `tests/native_module/test_api_probe_status_error.al`（五断言：类型化/普通/返回值丢弃/无泄漏/
   可捕获后继续）；native_module 类别全绿；SPEC §21.1（status 通道 + ABI 稳定窗口规则）与 §21.10
   （SetPendingError 用法与 ALang 侧行为）同步。
-- **状态**: resolved（三阶段全部闭环；status 形态为既有 throw 通道的并存扩展，不改变默认通道）
+- **状态**: resolved（三阶段全部完成；status 形态为既有 throw 通道的并存扩展，不改变默认通道）

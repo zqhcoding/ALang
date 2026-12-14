@@ -13,4 +13,4 @@
 
 ## 修复方向
 
-pipe 后 fd 全部 FD_CLOEXEC（fork 后 dup2 保持语义）；read 增加"已读字节 + 连续活动写者"判定上限或文档化为"读到 EOF"并推荐 chunk 读取（按 SPEC 定案）；os.sleep 协程路径改事件循环定时器（对齐 time.sleep），或扩池 + 文档化池预算。守卫：双 spawn + closeStdin 的 EOF 时延断言、灌压 read 超时保护探针、5 并发定时任务延迟断言。
+pipe 后 fd 全部 FD_CLOEXEC（fork 后 dup2 保持语义）；read 增加"已读字节 + 连续活动写者"判定上限或文档化为"读到 EOF"并推荐 chunk 读取（按 SPEC 定论）；os.sleep 协程路径改事件循环定时器（对齐 time.sleep），或扩池 + 文档化池预算。守卫：双 spawn + closeStdin 的 EOF 时延断言、灌压 read 超时保护探针、5 并发定时任务延迟断言。

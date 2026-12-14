@@ -1,7 +1,7 @@
 # Issue #115: [协程/中·既有] 单 worker + stress（调度压力切片）组合：共享 dict 的 RMW（读-改-写）丢更新 + worker 提前异常死亡（计数冻结）
 
 - **分类**: 协程运行时（单 worker 模块变量/共享容器同步 × stress 切片）
-- **风险**: 中（2026-10-01 复核升级：这不是单纯的测试下限未达标导致的活性问题，而是单线程语义下的正确性损坏。默认门禁三轮〔并行/单worker/stress〕不覆盖该组合，均全绿不受影响）
+- **风险**: 中（2026-10-01 复核升级：这不是单纯的测试下限未达标导致的活性问题，而是单线程语义下的正确性损坏。默认验证三轮〔并行/单worker/stress〕不覆盖该组合，均全绿不受影响）
 - **日期**: 2026-09-30
 - **状态**: resolved（2026-10-02 审计方验收通过。反转论证经严格复核成立：单 worker 单线程 ≠ 跨协程指令级顺序，stress 微切片下共享 RMW 丢更新属于 Go 式的合法语义，原先「顺序语义损坏」的定性作废。探针独立复跑 3 轮均为 0/5。`tofix_issue_115_resolved.md`）
 
@@ -41,8 +41,8 @@ AL_CO_MAXPROCS=1 AL_CO_SCHED_STRESS=on output/bin/al tests/coroutine/test_co_mn_
 - **驱动**（2026-10-05 整改时移除）：原探针
   `tests/coroutine/scheduler_probes/probe_chaos_single_stress.al` 在环境里固定设置
   `AL_CO_MAXPROCS=1 + AL_CO_SCHED_STRESS=on`，循环运行 mn_chaos 5 次，并捕获卡死时的
-  计数快照。2026-10-01 实测 4/5 复现（快照 {15,20,40} 与立案时一致）。单 worker 专项
-  修复后须 0/5。套件不收集该探针，且结案验证已经完整（见下），因此随测试卫生批次移除；
+  计数快照。2026-10-01 实测 4/5 复现（快照 {15,20,40} 与登记时一致）。单 worker 专项
+  修复后须 0/5。套件不收集该探针，且关闭验证已经完整（见下），因此随测试卫生批次移除；
   等价验证命令为
   `AL_CO_MAXPROCS=1 AL_CO_SCHED_STRESS=on output/bin/al tests/coroutine/test_co_mn_chaos.al`。
 - **单发**：`AL_CO_MAXPROCS=1 AL_CO_SCHED_STRESS=on output/bin/al tests/coroutine/test_co_mn_chaos.al`
@@ -66,7 +66,7 @@ AL_CO_MAXPROCS=1 AL_CO_SCHED_STRESS=on output/bin/al tests/coroutine/test_co_mn_
    只剩 20 次计数存储；`bus["faults"]` 同样丢增量（诊断轮 6 次 throw，终值 faults=1）。该 b<loglen
    背离在并行模式同样出现（b=52/loglen=55）。并行下属合法的竞态 RMW（Go 式共享态契约），但
    单 worker+stress 是单线程泵序执行，出现丢更新说明顺序语义被破坏。
-4. **默认门禁不受影响**：并行/单worker/stress 三轮（不含组合）本 issue 复核期间全绿
+4. **默认验证不受影响**：并行/单worker/stress 三轮（不含组合）本 issue 复核期间全绿
    （1056/1056 + 1042/1042 + 210/210）。
 5. **观察者效应极强**：任何 worker 代码改动（加一行局部赋值）、main 侧加 `.result` 观察、
    AL_CO_TRACE、甚至二进制内 throw 路径加记录，都会改变复现率（50%↔100%↔0%）。竞争窗口

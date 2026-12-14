@@ -1,4 +1,4 @@
-# tofix_issue_298: 协程 cancel × stdout 唤醒搁浅（已闭环）
+# tofix_issue_298: 协程 cancel × stdout 唤醒搁浅（已完成）
 
 - **状态**: resolved（2026-11-20 修复合入主干并通过验收）
 - **登记日期**: 2026-11-19
@@ -6,7 +6,7 @@
   守卫 `tests/pty/test_stdout_cancel_wakeup.al`（fixture
   `tests/pty/stdout_churn_app.al`）
 
-## 定案
+## 定论
 
 cancel × stdout 写竞争下的 quiescent 楔死（watchdog 30s 强制终止，蒸馏形态
 release 10/10 复现）由两个死亡清理契约缺口构成：

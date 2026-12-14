@@ -12,4 +12,4 @@
 
 ## 修复方向
 
-逐项立案排期；优先级建议：in 运算符 > switch/match > *args > 测试框架 > random 族 > 日期解析 > 其余。
+逐项登记排期；优先级建议：in 运算符 > switch/match > *args > 测试框架 > random 族 > 日期解析 > 其余。

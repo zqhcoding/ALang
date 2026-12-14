@@ -12,5 +12,5 @@
   正常。RunEventLoop 内部的 `stopped=true` 直写保持原语义（本就不经过此门控）。
 - **验证**: mem_exception_churn（AL_GC_THRESHOLD=5000）err.txt 实测
   StopEventLoop ERROR 为 0 行（修复前数万行）；聚焦回归
-  gc/coroutine/io/http 254/254 重复跑 2 轮 + 196/196；全量门禁三轮绿。
-- **状态**: resolved（2026-10-08，兼任红蓝，全量门禁见 README.md 7.7）
+  gc/coroutine/io/http 254/254 重复跑 2 轮 + 196/196；全量验证三轮绿。
+- **状态**: resolved（2026-10-08，兼任红蓝，全量验证见 README.md 7.7）

@@ -39,7 +39,7 @@ attribute 'x'`（诊断位置远离畸形源文本）；`type(a.x).name` 不可�
 
 ```
 output/bin/al tests/class/test_class_attr_empty_initializer_reject.al
-# 修复前：rc=0（静默）；期望：编译期拒绝 + 引导诊断指认空 RHS（含换行收口形）
+# 修复前：rc=0（静默）；期望：编译期拒绝 + 引导诊断指认空 RHS（含换行收尾形）
 ```
 
 ## 处置方向

@@ -20,7 +20,7 @@
 | `ResolveTypeAnnotation` 参数循环 | Name 参数与嵌套 TypeAnnotated 的 base 均过 `LegalAnnotationName`（`*` 通配合法）；未命中 → `baseLegal=false`，出参 `badName` 携带违规的名字（base 或参数），5 个调用点统一 `AnnotationNameError(badName, guide)` → `list[foo]` 报 not-supported、`list[Int]` 报 `'Int' is incorrect, use 'int'` |
 | `matches()` 位置形态溢出 | `kind != Dict && paramTypes.size() > 1 && params.size() > paramTypes.size()` → `return false`（位置形态必须覆盖每个元素；Dict 的 `[K,V]` 为键值列式、params 始终为 2 列，不受影响） |
 
-**语义定案**：位置形态（`list[int, str]`）元素数超出参数数即编译错误；元素数少于参数数与空字面量
+**语义定论**：位置形态（`list[int, str]`）元素数超出参数数即编译错误；元素数少于参数数与空字面量
 维持放行（注解过度指定无害）。参数名超出清单即编译错误（与 base 名同消息、同指引惯例）。
 
 ## 验证记录（macOS arm64 / Apple M4，2026-09-11）

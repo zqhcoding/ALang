@@ -3,7 +3,7 @@
 - **分类**: 平台模块（SPEC 对齐批量）
 - **风险**: 低（契约细节与 SPEC 不一致；两处影响可用性：logging 未知级别静默关链、debug 断点每指令触发）
 - **日期**: 2026-11-30
-- **状态**: resolved（2026-12-07 修复落树，P5 批次；#9 Windows 实机验证随远端批次）
+- **状态**: resolved（2026-12-07 修复合入，P5 批次；#9 Windows 实机验证随远端批次）
 
 ## 家族清单
 
@@ -31,7 +31,7 @@
 6. **time**：`sleep`/`localTime`/`gmTime`/`strftime` 严格 arity（额外参数 TypeError）；`sleep(NaN/inf)` 与时间戳 NaN/inf → ValueError（直达定时器原语是未定义行为）；`waitSignal` timeoutMs 超 2^32 上界 ValueError（32 位毫秒定时器回绕即提前唤醒）。
 7. **os**：`isatty` fd 超 32 位域 ValueError（2^32 回绕到 0 会误报 stdin 的 tty 判定）；`chDir`/`chmod`/`hostname` 错误挂 `.errno`（ThrowOsErrnoError，对齐 fs 同类）；kill 负 pid 守卫复核已闭合（前期批次，信息为 process-group forms not available）。
 8. **signal**：`SIGUSR1`/`SIGUSR2` 运行时保留（表 waitable=false，对齐 SIGURG 先例）——enable/wait 抛 ValueError、names() 不含、number() 仍解析；`enableSignals` 两遍原子化（先全表校验名称与门控再安装；安装失败回滚本次已启用项）；POSIX 改**按信号解锁**（`UnblockSignalForDelivery` 在安装点调用，移除 StartBackend 的全量 pthread_sigmask 解锁，不覆盖嵌入宿主掩码）；Windows `ConsoleCtrlHandler` 仅在信号已启用时返回 TRUE，未启用返回 FALSE——Ctrl+C/Ctrl+Break 保持默认终止语义（实机验证随远端批次）。
-9. **Windows Ctrl+C**：代码侧落树（见 8），SetConsoleCtrlHandler 返回值与 enable 状态挂钩；Windows 实机验证标注远端批次。
+9. **Windows Ctrl+C**：代码侧合入（见 8），SetConsoleCtrlHandler 返回值与 enable 状态挂钩；Windows 实机验证标注远端批次。
 
 SPEC 同步（zh+en）：sys.path/sys.exit 参数行、time sleep 与 localTime/gmTime 异常表（NaN/inf）、logging setLevel×2 与 basicConfig 行、signal 覆盖范围（保留信号）与 enableSignals 原子性、signal 前言（按信号解锁 + Windows 默认终止）、pty spawn/write/read/setSize 异常表 errno 列、治理门控段（SIGUSR1/2 移出 CapabilityError 名单）。门控 SPEC 测试同步：protected 断言原匹配到复现文件名（sig_child_protected.al）属虚过，改为断言 CapabilityError 类名；SIGUSR1/2 改断言 ValueError 保留语义。
 

@@ -1,7 +1,7 @@
 # 审计方报告: 2026-11-16
 
 范围：全部问题单修复情况审计（台账 × 票据文件 × 守卫三向核对）+ 2026-11-11 后
-实现提交审计（29e9586e..c381833c 共 71 提交）+ ASan 聚焦门禁（13 类目 + SPEC/UT/
+实现提交审计（29e9586e..c381833c 共 71 提交）+ ASan 聚焦验证（13 类目 + SPEC/UT/
 mem 子套件 × 七模式轮）。构建状态遵守会话约束：主仓 release、审计仓 ASan，
 均 `-i` 增量编译到 HEAD c381833c。
 
@@ -25,7 +25,7 @@ exception_rethrow 在 ASan 构建以新末态 live 上限判据 PASS：final 136
 - summary #190 表行 tofix→resolved（2026-11-11 已验收、表行漏刷）；
 - #25 行补「单据合并于 tofix 档案、无独立 issue 文件」协议偏差注记（#181 先例）；
 - `tofix_issue_281_resolved.md` 按协议补建（修复记录原仅存单内 2026-11-13 节）；
-- #282/#285 台账补行（#282 转 resolved 见上；#285 为 11-14 既有立案漏登）。
+- #282/#285 台账补行（#282 转 resolved 见上；#285 为 11-14 既有登记漏登）。
 
 ## 3. 11-11 后实现提交审计（71 提交）
 
@@ -58,13 +58,13 @@ exception_rethrow 在 ASan 构建以新末态 live 上限判据 PASS：final 136
   动态缓冲、pty wait 双模式、module-api GetAttr flatAttrs）均带 SPEC 同步与
   守卫/行为固定测试，套件对应类目本轮全绿。
 
-## 4. 新立案（4 张，全部 ASan 门禁暴露——gc 系列的 release 门禁盲区）
+## 4. 新建（4 张，全部 ASan 验证暴露——gc 系列的 release 验证盲区）
 
 | 单 | 风险 | 要点 |
 |---|---|---|
-| **#289 弱容器包装对象提前释放** | **高** | `test_gc_weak_containers.al` ASan 3/3 确定性 use-after-poison @ `WeakWrapperDead+0x40`。**立案当日开发方闭环 `f57d8f28`**：真根因=包装注册表 wrapperFor 裸借用 × prune 死键向量析构放掉最后单位（崩溃轮无任何 collect，rc 路径释放——审计方单内 collect 语义假设经开发方探针修正）。审计方复验：test_gc_weak_containers rc=0（原 3/3 UAP 消除）+ 新守卫 wrapper_map_ownership（修复前必红精确崩序）+ weak_container_stress 全 rc=0；档案 `tofix_issue_289_resolved.md` 补建 | **resolved**
+| **#289 弱容器包装对象提前释放** | **高** | `test_gc_weak_containers.al` ASan 3/3 确定性 use-after-poison @ `WeakWrapperDead+0x40`。**登记当日开发方完成 `f57d8f28`**：真根因=包装注册表 wrapperFor 裸借用 × prune 死键向量析构放掉最后单位（崩溃轮无任何 collect，rc 路径释放——审计方单内 collect 语义假设经开发方探针修正）。审计方复验：test_gc_weak_containers rc=0（原 3/3 UAP 消除）+ 新守卫 wrapper_map_ownership（修复前必红精确崩序）+ weak_container_stress 全 rc=0；档案 `tofix_issue_289_resolved.md` 补建 | **resolved**
 | **#290 rcAudit 审计游走读封毒内存** | 中 | 同上提交加固：DiagRound 子边/rc-diff 走查与三处 collector 登记表读取前封毒探测（命中记 corrupt 继续走：让审计报告损坏，而不是毒崩），两守卫 SIGABRT→断言红（expected-red TODO 头在案）。**工具卫生问题已处理；残余 = freed-but-linked 节点 + 弱容器 key referent 延迟释放造成的固定对象记账记录不一致（#268 家族）**，strict corrupt==0 断言待 consume 路径实现完成后转绿 | **partial（open 维持）**
-| **#288 双 sanitizer 运行时实例** | 中 | libhttp/libhv 经 fab392bd（11-03）把运行时依赖 @loader_path 化 + `output/lib` 打包副本，主二进制与其余模块 @rpath 解析 CLT 原件；stdlib logging 顶层 import http → logging(16)/http(~50)/socket(2) 类目在 ASan 无预载直跑整类 abort、build.sh 包装环境（verify_interceptors=0）下 logging 仍 BUS "nested bug"——**当前无环境能让这三类目在 ASan 通过**；ut/cli 4 项（打包件冷启动）同源。判别实验：暂移打包副本 + 预载 → ASan 问题消失。门禁盲区：ASan 聚焦类目集不含这三类、release 门禁无 ASan |
+| **#288 双 sanitizer 运行时实例** | 中 | libhttp/libhv 经 fab392bd（11-03）把运行时依赖 @loader_path 化 + `output/lib` 打包副本，主二进制与其余模块 @rpath 解析 CLT 原件；stdlib logging 顶层 import http → logging(16)/http(~50)/socket(2) 类目在 ASan 无预载直跑整类 abort、build.sh 包装环境（verify_interceptors=0）下 logging 仍 BUS "nested bug"——**当前无环境能让这三类目在 ASan 通过**；ut/cli 4 项（打包件冷启动）同源。判别实验：暂移打包副本 + 预载 → ASan 问题消失。验证盲区：ASan 聚焦类目集不含这三类、release 验证无 ASan |
 | **#291 resume_free UT 桩缺 SetAttr** | 低 | `68a33f5e` 在 PtyRead 恢复路径新增 `__readCtx` 注销写点（api->SetAttr），UT 桩未实现 → 空函数指针调用 SEGV（pc=0，帧链已符号化 PtyResumeErrorCase）；修复 = 桩补 no-op SetAttr |
 
 **关联观察（未单独立单，移交开发方并入 #289/#290 修复验证）**：
@@ -77,7 +77,7 @@ exception_rethrow 在 ASan 构建以新末态 live 上限判据 PASS：final 136
 - mem_suite 双 FAIL_BUDGET：deep_return_forest（602s / 84 轮 / 峰值 10.5GB /
   `[SWEEPKEEP] cls=list rc=1 kept: holder island rooted outside the mark roots`
   307.9 万对象——#281 签名在 scales 上重现）与 intern_key_escape（600s /
-  92 轮 / 峰值 11.2GB）；两者在 11-11 ASan 门禁（18/19，仅 exception_churn 红）
+  92 轮 / 峰值 11.2GB）；两者在 11-11 ASan 验证（18/19，仅 exception_churn 红）
   均 PASS → 窗口回归，与 #289 collect 语义嫌疑同域；
 - test_gc_slab_cache_walk_select_cancel 在 single-worker + full-forensics 两轮红、
   test_gc_module_mode_matrix 在 forced-parallel + gc-cycle 两轮红、
@@ -87,7 +87,7 @@ exception_rethrow 在 ASan 构建以新末态 live 上限判据 PASS：final 136
 - SPEC `17_memory_governance/2_lifecycle_finalize/test_finalize` 红为设计内
   （committed-RED，类方法 finalizer 未实现完成，baselines.md 在案）。
 
-## 5. 门禁数据（ASan 聚焦七模式轮，全量跑完）
+## 5. 验证数据（ASan 聚焦七模式轮，全量跑完）
 
 选择：`--only gc,coroutine,socket,pty,http,exception,codec,json,fs,os,time,module,logging
 --with-suites`（--fresh）。
@@ -110,7 +110,7 @@ FAIL_BUDGET / mode_matrix+anonymous_forms 零星轮。守卫直跑 rc=0：#281 �
 #287 pty 契约 ×2、与 #289 相邻的守卫（weak_container_operators/weakref）、与
 #290 相邻的守卫（gc_module_mode_matrix 主轮/stats_surface）。
 
-**fix `f57d8f28` 后聚焦复验（`--only gc` 六模式轮，ASan）**：主轮/单 worker/强制并行 71/72（唯一红 = test_gc_module_rc_audit 的 committed expected-red 严格记账断言）、GC stress 72/72、GC cycle 72/72、GC Full-Forensics 64/72（8 项 480s 超时族维持）。#289 的修复在所有模式下转绿；超时族立案 **#292**（开发方 f57d8f28 不覆盖该收敛问题）。
+**fix `f57d8f28` 后聚焦复验（`--only gc` 六模式轮，ASan）**：主轮/单 worker/强制并行 71/72（唯一红 = test_gc_module_rc_audit 的 committed expected-red 严格记账断言）、GC stress 72/72、GC cycle 72/72、GC Full-Forensics 64/72（8 项 480s 超时族维持）。#289 的修复在所有模式下转绿；超时族登记 **#292**（开发方 f57d8f28 不覆盖该收敛问题）。
 
 **构建状态注记**：两仓 `-i` 到 HEAD 完成（alang release、alang-tmp ASan，CMakeCache
 ENABLE_ASAN on/OFF 核验 + nm asan 符号计数 11202/0）；`output/bin/al` 由 build.sh
@@ -118,7 +118,7 @@ ENABLE_ASAN on/OFF 核验 + nm asan 符号计数 11202/0）；`output/bin/al` �
 
 ## 6. 移交与裁定
 
-- **开发方修复队列（按优先级）**：#292（Full-Forensics 收敛专项：8 项超时族 + mem_suite 双 FAIL_BUDGET 同签名）→ #291（单点小修）→ #288（打包/引用风格单一化 + 门禁类目补缺）；#290 残余并入 #268 的固定对象记账核对；
+- **开发方修复队列（按优先级）**：#292（Full-Forensics 收敛专项：8 项超时族 + mem_suite 双 FAIL_BUDGET 同签名）→ #291（单点小修）→ #288（打包/引用风格单一化 + 验证类目补缺）；#290 残余并入 #268 的固定对象记账核对；
 - 台账动作已执行：§2 清单 + §4 四张新票入 summary（2026-11-16 审计方审计轮节）；
   README.md 进度行同步；
 - open 台账终态：#134 #172 #177 #178 #187(tofix) #201 #218 #221 #241 #253 #268 #285 #288 #290(partial) #291 #292；

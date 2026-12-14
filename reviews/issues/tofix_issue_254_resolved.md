@@ -4,7 +4,7 @@
 - **登记日期**: 2026-11-02
 - **关联**: `issue_254_repl_stdin_contract_20261102.md`；回归守卫 `tests/repl/test_repl_stdin_contract.al`（审计方在 `6014fe98` 提交进仓库，本次修复让它转为通过）
 
-## 定案
+## 定论
 
 问题完全在 REPL 这一侧的消费代码，VM 的行为符合 SPEC §15.2。`repl/repl_core/core.al` 的
 ReplLoop 把 readLine() 的返回值当成不带行尾的一行来用，而契约规定 readLine 会

@@ -6,7 +6,7 @@
   PATH 值吸收掉，脚本永不执行（实测落入 REPL 形态，报 `<code-string>` token 错，
   rc=1）。用户按帮助文档书写的授权全部失效，且失效时没有任何提示。
 - **日期**: 2026-11-25（审计方审计 defb1138c capability 批）
-- **状态**: tofix（2026-11-27，待审计方验收；定案 b，帮助文案对齐 SPEC）
+- **状态**: tofix（2026-11-27，待审计方验收；定论 b，帮助文案对齐 SPEC）
 
 ## 现象（实测）
 
@@ -27,9 +27,9 @@ output/bin/al --permission --allow-fs-read child.al
 - `options.cc:40` `LongOptionTakesArg` 对键恒真；argp/getopt 表无
   `OPTION_ARG_OPTIONAL`（grep 零命中），因此裸形态不可达。
 - SPEC §19.8 已文档化 `=` 必填形态，与帮助文案分叉。
-- 修复二选一（Owner 定案）：(a) 实现 OPTION_ARG_OPTIONAL，加上下一个 token 的
+- 修复二选一（Owner 定论）：(a) 实现 OPTION_ARG_OPTIONAL，加上下一个 token 的
   前瞻判定（POSIX argp 与 Windows GetOptionsWin 双平台），兑现帮助承诺；
   (b) 帮助文案改为「值必填（=PATH），空授权用 `--allow-fs=`」，与 SPEC 对齐。
   审计方倾向 (b)（两个平台的解析器差异小），(a) 需要 Windows 实机补验。
 
-验收标准：守卫按定案方向转为通过；`--help`、SPEC 与实际行为三方一致。
+验收标准：守卫按定论方向转为通过；`--help`、SPEC 与实际行为三方一致。

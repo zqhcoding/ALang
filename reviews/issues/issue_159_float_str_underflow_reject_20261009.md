@@ -24,10 +24,10 @@ Go `strconv.ParseFloat("1e-400", 64)` → 0.0, ErrRange 可查但值仍为 0）�
 | `float("-1e-400")` | ValueError | ✓ -0.0（== 0.0） | -0.0 |
 | `float("1e-323")` | ✓ 正常次正规 | ✓ 不变 | 1e-323 |
 | `float("1e308")` | ✓ 1e308 | ✓ 不变 | 1e308 |
-| `float("1e309")` | ValueError | ✓ ValueError（定案保留） | inf/ERANGE |
+| `float("1e309")` | ValueError | ✓ ValueError（定论保留） | inf/ERANGE |
 | `float("inf")` | ✓ inf | ✓ 不变 | inf |
 
-上溢定案：与 §2.2 源码字面量（`1e309` 编译错误 `magnitude out of double range`）
+上溢结论：与 §2.2 源码字面量（`1e309` 编译错误 `magnitude out of double range`）
 对齐，`float()` 上溢保留 ValueError（不引入 inf 静默注入）；下溢/次正规与源码字面量
 行为（下溢到 0.0）对齐。
 
@@ -36,7 +36,7 @@ Go `strconv.ParseFloat("1e-400", 64)` → 0.0, ErrRange 可查但值仍为 0）�
 float(str) 转换把 ERANGE 一律映射为 ValueError，未区分**上溢**（HUGE_VAL，值域
 确实不可表示，报错或 inf 有讨论空间）与**下溢**（0.0，完全可表示，报错没有道理）。
 §22 数值限制章未记载 float 文本转换的边界语义。修复方向：下溢返回 0.0；上溢语义
-（inf vs ValueError）与 #158 int 环绕问题一并 SPEC 定案后统一实现。
+（inf vs ValueError）与 #158 int 环绕问题一并 SPEC 定论后统一实现。
 
 ## 复现测试用例
 
@@ -49,7 +49,7 @@ float(str) 转换把 ERANGE 一律映射为 ValueError，未区分**上溢**（H
 printf 'print(float("1e-400"))\n' > /tmp/fu.al && output/bin/al /tmp/fu.al
 # 修复后：0，rc=0
 printf 'print(float("1e309"))\n' > /tmp/fo.al && output/bin/al /tmp/fo.al
-# 修复后：ValueError: cannot convert string to float: '1e309'，rc=1（上溢定案保留）
+# 修复后：ValueError: cannot convert string to float: '1e309'，rc=1（上溢定论保留）
 ```
 
 ## 修复

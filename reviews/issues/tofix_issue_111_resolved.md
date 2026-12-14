@@ -23,11 +23,11 @@
   - `tests/gc/mem_suite` 29/29（coro_abandon 的回收契约经 refcount 规则成立）。
   - 固定旧行为的守卫：test_co_block（#109）、test_yieldpark_wedge_repro、state_matrix、waitgroup、
     timer 的三个用例 × 4 模式全绿。
-- **状态**: resolved（2026-09-30 审计方验收通过：门禁 3 连跑零楔死、victim 96/96；残留 #114 跟踪）
+- **状态**: resolved（2026-09-30 审计方验收通过：验证 3 连跑零楔死、victim 96/96；残留 #114 跟踪）
 
 ## 审计方验收（2026-09-30，macOS arm64 release，c25c3d10）
 
-- 门禁：全量套件 3 连跑（每轮主 1055、单 worker 1041、stress 209，含 SPEC/ut/mem_suite/cache/
+- 验证：全量套件 3 连跑（每轮主 1055、单 worker 1041、stress 209，含 SPEC/ut/mem_suite/cache/
   bytecode-dump）零楔死全绿；8 个 victim/守卫测试 × 4 模式 × 3 轮 = 96/96。
 - 楔死本体（所有协程都在睡、事件循环停在 kevent 上）消除，watchdog 不再出现 readyQueue_ 有积压而
   worker 全闲的形态。

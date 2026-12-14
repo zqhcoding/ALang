@@ -1,7 +1,7 @@
 # 148: [runtime/single-worker] 无驱动的 waitAll 完成后停在 ready 态、不再被驱动：单 worker 轮确定性失败
 
 - **分类**: VM 运行时（M:N 单 worker 调度 × waitAll DONE bookkeeping）
-- **风险**: 中（多 worker 与 stress 轮不受影响；single-worker 模式下回归门禁被阻塞）
+- **风险**: 中（多 worker 与 stress 轮不受影响；single-worker 模式下回归验证被阻塞）
 - **日期**: 2026-10-08
 - **状态**: resolved（2026-10-10 审计方验收通过：W3 单 worker 轮在 Windows 主机上随 W2 全量三轮全部通过。修复前在 Windows 主机实测 5/5 确定性失败；macOS 三模式 39/39）
 
@@ -23,7 +23,7 @@ tests/coroutine/test_co_waitall_worker_park_observer.al:43:8: AssertionError:
 
 ## 影响
 
-- single-worker 回归轮在该用例上始终 FAIL（跨轮结果不一致），测试门禁失真。
+- single-worker 回归轮在该用例上始终 FAIL（跨轮结果不一致），测试验证失真。
 - 单 worker 运行时下"READY 帧没有驱动者"这类唤醒丢失，可能波及同类 park 路径
   （waitAny、结果观察者）。需要排查是否存在同一根因的其他形态。
 

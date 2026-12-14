@@ -6,7 +6,7 @@
 
 ## 根因
 
-`Lexer::ReadLine()`（lang/c/lexer/lexer.cc:407-431）`std::getline` 直接读入首行，无 BOM 剥离；首字节 `0xEF` 落入 `TokenInLine()` 兜底路径报 `unrecognized character` 并 exit 1。语言内其余三条输入路径（VM stdin `StripStdinBom`、`fs.readFile`、stdlib 源码模块）均剥 BOM，唯独源文件加载路径不剥，是第四种自相矛盾行为。Windows 工具链（记事本、PowerShell 5.1 `Out-File`、部分 VS 配置）默认产出带 BOM 的 UTF-8。
+`Lexer::ReadLine()`（lang/c/lexer/lexer.cc:407-431）`std::getline` 直接读入首行，无 BOM 剥离；首字节 `0xEF` 落入 `TokenInLine()` 后备路径报 `unrecognized character` 并 exit 1。语言内其余三条输入路径（VM stdin `StripStdinBom`、`fs.readFile`、stdlib 源码模块）均剥 BOM，唯独源文件加载路径不剥，是第四种自相矛盾行为。Windows 工具链（记事本、PowerShell 5.1 `Out-File`、部分 VS 配置）默认产出带 BOM 的 UTF-8。
 
 ## 修复内容
 

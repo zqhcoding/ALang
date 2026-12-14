@@ -3,7 +3,7 @@
 - **分类**：SPEC 一致性（§12.1/§12.2/§17）
 - **风险等级**：中低
 - **日期**：2026-09-11
-- **状态**：resolved（2026-09-12 专项闭环；实现修复或 SPEC 更新已完成，记录见 reviews/issues/summary.md）
+- **状态**：resolved（2026-09-12 专项完成；实现修复或 SPEC 更新已完成，记录见 reviews/issues/summary.md）
 - **发现来源**：`reviews/spec_audit_20260911.md` §E
 
 ## 现象（均在基线 `78cdcb41` 源码核对/实测）

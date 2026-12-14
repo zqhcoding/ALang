@@ -24,7 +24,7 @@
 
 3. **误导性消息**：
    - `x = 1_000` → `NameError: not defined symbol: '_000'`。用户意图是数字分隔符，但消息毫无指向性：词法把 `1` 和标识符 `_000` 拆开，NameError 在运行期才爆发，且报的是「未定义变量」而非「数字里不能有 `_`」。SPEC §2.1/§16.11 明确 `_` 只是标识符字符、数字字面量无分隔符。建议词法/编译期给出指导性错误（参考既有先例：snake_case 方法名拒绝时给出「use 'toString'」式引导、`.len()` 给出「'len' is a property」提示，均为 resolved issue #4/#5 确立的消息质量标准）。
-   - `x = .5` → `can not handle token: [Separator: .]`（parser.cc:2173 兜底消息）——对「浮点不能以点开头」这一具体错误过于笼统，且带 `warning:` 前缀（见第 2 点）。
+   - `x = .5` → `can not handle token: [Separator: .]`（parser.cc:2173 后备消息）——对「浮点不能以点开头」这一具体错误过于笼统，且带 `warning:` 前缀（见第 2 点）。
 
 ## 复现测试用例
 

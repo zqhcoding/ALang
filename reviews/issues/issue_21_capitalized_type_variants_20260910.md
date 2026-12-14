@@ -17,7 +17,7 @@
 | `String` | `x : String = "s"` exit 0（放行） | 被当作 str 校验 |
 | `string` | exit 0（放行） | 被当作 str 校验 |
 
-## 定案（阶段 4，项目所有者确认）
+## 定论（阶段 4，项目所有者确认）
 
 - 合法拼写：`int` `float` `bool` `str` `bytes` `list` `set` `dict` `tensor` `void`，另外 `string` 作为 `str` 的合法别名，SPEC 写明。
 - 其余拼写（`Int`/`Float`/`Bool`/`String`/`Void`/`Tensor` 等大小写变体）一律编译报错，沿用项目既有的指引错误写法：`'Int' is incorrect, use 'int'`
@@ -52,4 +52,4 @@
 
 ## 关联
 
-- 阶段 4 定案 D；#19（合法清单机制，本单的别名和变体规则在 #19 之上完成）
+- 阶段 4 定论 D；#19（合法清单机制，本单的别名和变体规则在 #19 之上完成）

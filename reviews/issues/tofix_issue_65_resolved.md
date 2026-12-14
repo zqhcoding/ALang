@@ -1,4 +1,4 @@
-# tofix Issue #65: 列表下标写路径对齐读路径（负越界抛错 + 扩容填充定案 + 容量上限）
+# tofix Issue #65: 列表下标写路径对齐读路径（负越界抛错 + 扩容填充定论 + 容量上限）
 
 - **修复**: 2026-09-18（提交 `ee50476e`）
 - **对应 issue**: `issue_65_list_store_oob_invalid_fill_20260917.md`
@@ -14,7 +14,7 @@
 3. 对象模式扩容以默认构造 Slot（SlotInvalid）填充：`<invalid>` 槽进入用户
    数据（int 模式填 0，两模式不一致）。
 
-修复（按 issue 建议 A6 方案二「SPEC 化 + 填充值定案 + 上限」执行，与守卫固定的
+修复（按 issue 建议 A6 方案二「SPEC 化 + 填充值定论 + 上限」执行，与守卫固定的
 行为一致。守卫断言 `s[2]="c"` 扩容保留、空隙不得为 void/invalid）：
 
 - 负越界（归一化后 `index < 0`）抛 `IndexError("list index out of bounds: N")`，

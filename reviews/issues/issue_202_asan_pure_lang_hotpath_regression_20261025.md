@@ -43,7 +43,7 @@ AL_MODULE_PATH=<ATUI checkout>/native/lib timeout 310 <alang checkout>/output/bi
 # 微标本：64KB ~3.5s、1MB >120s（Feed 分片 64KB，纯 ASCII 文本）
 ```
 
-## 审计方审计定案（2026-10-25/26，三臂 A/B + 零构建甄别）
+## 审计方审计定论（2026-10-25/26，三臂 A/B + 零构建甄别）
 
 嫌疑方向 (a) **坐实**：VM 环收集器默认化（`8008807b`）为根因，与 #206 同域。
 

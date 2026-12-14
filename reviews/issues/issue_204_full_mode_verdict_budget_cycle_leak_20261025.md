@@ -3,10 +3,10 @@
 - **类别**：VM 运行时（GC 标记-清除诊断模式 `AL_GC_FULL=1` / mem_suite 泄漏判定）
 - **风险**：**高**。mem_suite 的泄漏判定在 AL_GC_FULL=1 强制的 FULL 模式下运行，单轮宽限
   到期的大批环内不可达对象（受害者数量远超 64）被整批 KeepAlive 缓存、永不回收：
-  `gc_cycle_key_member` 于 2026-10-25 门禁 FAIL_LEAK 627MB；同族 `gc_cycle_basic/self/mixed`
+  `gc_cycle_key_member` 于 2026-10-25 验证 FAIL_LEAK 627MB；同族 `gc_cycle_basic/self/mixed`
   同样泄漏，但靠 <2s 跳过判定的漏洞逃过检测，其历史 PASS 依赖机器负载，判定不可信
 - **日期**：2026-10-25
-- **状态**: resolved（2026-10-27 审计方验收通过：mem_suite 29/29 双平台门禁 key_member FAIL→PASS；状态行 2026-11-16 审计对齐）
+- **状态**: resolved（2026-10-27 审计方验收通过：mem_suite 29/29 双平台验证 key_member FAIL→PASS；状态行 2026-11-16 审计对齐）
 
 ## 观测行为（实测，HEAD 2bb77e7a，AL_GC_FULL=1）
 
@@ -21,7 +21,7 @@
 判定：FAIL_LEAK（627014kB not released，斜率 154.7kB/sample 不收敛）。50k 迭代
 探针：2 轮，`graced=62775 / 188595`，`freedTotal=0`，最终 live=301767。
 
-## 根因（三层复合，定案）
+## 根因（三层复合，定论）
 
 1. **宽限机制**（`e56d0132`）：unmarked 且 rc>0 的对象要连续宽限 2 轮才进入裁定
    （SweepPhase，gc_full.cc:296-318），真环也要等到第 3 轮。
@@ -38,10 +38,10 @@
 **mem_suite 的判定漏洞（掩盖机制）**：`mem_monitor.al` 对 span 小于 2s 的用例跳过斜率
 判定（"short process: warmup ramp dominates, RSS slope not judged"）。
 `gc_cycle_basic/self/mixed`（50k 迭代、跑得快）同样一轮回收都不触发（单跑实测
-0 轮）即整体泄漏，但因 <2s 跳过判定而 PASS。历史门禁中 key_member 的 PASS/FAIL 随
+0 轮）即整体泄漏，但因 <2s 跳过判定而 PASS。历史验证中 key_member 的 PASS/FAIL 随
 机器负载翻转：负载高 → 分配率低 → 100ms 间隔限流下轮次更密、cohort 更小 →
 在裁定预算内 → 全部回收；空载快机 → 阈值主导、cohort 巨大 → 预算耗尽 →
-全部漏掉。2026-10-24 门禁的"mem_suite 29/29"就是这种负载侥幸。
+全部漏掉。2026-10-24 验证的"mem_suite 29/29"就是这种负载侥幸。
 
 ## 修复方向（开发方参考）
 
@@ -76,7 +76,7 @@ AL_GC_FULL=1 AL_CO_MAXPROCS=1 AL_CO_MN=1 AL_MEM_DEBUG=1 AL_GC_STATS=1 \
 # 免判漏洞（basic 同样 0 回收轮但判 PASS）：
 AL_GC_FULL=1 AL_CO_MAXPROCS=1 AL_CO_MN=1 AL_MEM_DEBUG=1 AL_GC_STATS=1 \
   output/bin/al tests/gc/mem_suite/src/mem_gc_cycle_basic.al 2>&1 | grep -c GCSTATS   # = 0
-# 门禁面：bash tests/run.sh --fresh → gc/mem_suite FAIL（gc_cycle_key_member FAIL_LEAK）
+# 验证面：bash tests/run.sh --fresh → gc/mem_suite FAIL（gc_cycle_key_member FAIL_LEAK）
 ```
 
 ## 与 #206 的关系

@@ -17,7 +17,7 @@
   同一检查点同时覆盖 `--max-coroutines` 与 `capability.setQuota` 运行时
   调低两种入口。SPEC §20.7 配额表行与 §8.3.5.15 `.kind` 清单同步；SPEC
   守卫 test_resource_quotas.al 协程分支补异常族断言；safety/runtime-tuning
-  注释同步。聚焦门禁 safety + SPEC 20_governance 全部通过。
+  注释同步。聚焦验证 safety + SPEC 20_governance 全部通过。
 
 ## 观测行为（实测，HEAD `4f6573c71`，macOS arm64 release）
 

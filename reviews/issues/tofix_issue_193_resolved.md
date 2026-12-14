@@ -1,6 +1,6 @@
 # tofix_issue_193: 类字段初始化器调用 ALang 函数：初始化帧派发注册表未归还（两段修复）
 
-## 根因（最终定案，两层）
+## 根因（最终定论，两层）
 
 第一层（`621ecfc8` 已修）：`VM::RunClassInit()` 的嵌套解释循环只跟踪初始化帧。
 对 ALang 函数，`DoCall → CallCode` 只压入被调帧，函数体由外层主派发循环驱动；
@@ -32,7 +32,7 @@ drain 多出来的帧（就地执行被调帧直至返回），让 `InstReturnVa
 - 最小复现矩阵：模块别名/符号别名 × 有无拼接 × 临时接收者读容器属性，6/6 rc=0。
 - 聚焦回归：`bash tests/run.sh --only class,jit,functions,coroutine --fresh`
   双轮全绿（主轮 443/443，单 worker 443/443，stress 255/255）。
-- 全量门禁随批次统一执行。
+- 全量验证随批次统一执行。
 
 ## 状态
 

@@ -4,7 +4,7 @@
 - **登记日期**: 2026-11-02
 - **关联**: `issue_243_forin_module_shadow_restore_20261102.md`；守卫 `tests/control_flow/test_forin_module_shadow_restore.al`
 
-## 定案
+## 定论
 
 模块顶层 `for path : xs` 时，元素复用 import 的既有符号槽位
 （`FindSymbolIndex` 命中，`elemSymbolIsNew == false`）——既有的
@@ -17,7 +17,7 @@
 
 首个尝试（循环出口重发 `ImportModule` 恢复）在验证期撞上 RC 模型——
 VM 模块缓存不持强引用，import 槽位是命名空间对象的唯一持有者，元素
-store 已将其释放，re-import 引用已释放对象触发 SLABDEAD。定案方案：
+store 已将其释放，re-import 引用已释放对象触发 SLABDEAD。定论方案：
 
 - `lang/c/compiler/stmt_control.cc` 通用路径 + range 特化路径双站点：
   元素复用 import 槽位时，循环入口先把命名空间存入隐藏 temp

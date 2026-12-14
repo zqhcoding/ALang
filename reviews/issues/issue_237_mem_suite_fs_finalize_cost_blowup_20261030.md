@@ -1,7 +1,7 @@
 # Issue #235: [gc/mem_suite] fs_finalize 用例成本爆炸（macOS 39+ CPU 分钟不终止 vs 基线秒级；Windows 主机 6× 放大）
 
 - **分类**: 测试基建（mem_suite 判定形态 × GC 成本交互）/ 跨平台
-- **风险**: **中高**（套件 mem_suite 段被单用例阻塞——全量门禁从 ~2 分钟 mem_suite 变为 40 分钟+不终止，门禁时效性失效；不涉及内存正确性问题）
+- **风险**: **中高**（套件 mem_suite 段被单用例阻塞——全量验证从 ~2 分钟 mem_suite 变为 40 分钟+不终止，验证时效性失效；不涉及内存正确性问题）
 - **日期**: 2026-10-30（审计方本机复验发现）
 - **状态**: resolved（2026-10-30 开发方复核：原观察不可复现，判宿主态污染/stale 构建；耐久修复 = 用例级预算落地——monitor `--budget`，runner 接线；见文末当日节）
 - **关联**: `48db1f6c`（泄漏判定改产线循环收集器形态——本批）/ `3eb556fd`（round-end live envelope 判定）/ `67cc4b4d`（cycle round 补 drain）/ `f05b3fec`（trapped 页释放）/ #176（fs_finalize 语料本体）/ #220（判据域）

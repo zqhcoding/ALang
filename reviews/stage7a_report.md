@@ -90,7 +90,7 @@
 4. **模块生命周期无 deinit 回调**：CPython m_free / Erlang load-unload 存在；ALang 靠 GC finalizer + 退出扫除（#61/#63 已收尾）。**建议**：可选 `LangModuleDeinit` 入口，退出扫除前调用。
 5. **dlopen 句柄永不释放**：无模块卸载（业界同样普遍偏弱），RTLD_LAZY 合理，记录即可。
 
-> 以上 5.3-1 已具备立单条件，随 7B F2 统一编号（避免 7A/7B 编号交错）；5.3-2/3/4 建议在 7B 内置模块设计评审的横向维度（⑤资源生命周期、⑦协程集成）一并定案。
+> 以上 5.3-1 已具备立单条件，随 7B F2 统一编号（避免 7A/7B 编号交错）；5.3-2/3/4 建议在 7B 内置模块设计评审的横向维度（⑤资源生命周期、⑦协程集成）一并定论。
 
 ---
 
@@ -100,7 +100,7 @@
 2. **SPEC §20 未记载 `-f/--from-cache` standalone .alc 执行语义**（跳过源校验、陈旧字节码照常执行）。属刻意部署特性，建议 §20.4 增补。
 3. **`catch e : <自定义类名>` 为合法过滤形状**（MRO 匹配任意 className，探针实证），§18.1.5 类型清单未明示用户类名可作过滤器。建议 SPEC 补一句（与 #75 修复同提交）。
 4. `catch e : int` 对抛出的 bool 不匹配（GetSlotTypeStr 严格区分），与 §15 类型严格性一致，非缺陷。
-5. `not` 是关键字一元运算符而 `and`/`or` 不是（#83 的不对称根源），定案选项 (b) 时一并写入 §15。
+5. `not` 是关键字一元运算符而 `and`/`or` 不是（#83 的不对称根源），选定方案 (b) 时一并写入 §15。
 
 ---
 
@@ -108,7 +108,7 @@
 
 1. `bash build.sh`（或 `build.ps1`）+ `bash tests/run.sh --double`：全量双轮，核对 6 RED 与已知抖动项（Windows 上 stdout_park 族按 SKIP 约定）。
 2. `tests/native_module`：build.sh 的 .so 构建（g++/MSVC）、`api_probe_mod` 五测试、既有 11 测试零回归。
-3. **Linux ASan/LSan 权威泄漏门禁**：新 fixture 全部用例（尤其 `test_api_probe_ret_arg`/`makeUnconsumed`/retainer 族）。macOS 无 LSan，Linux 是唯一无豁免的判定平台。
+3. **Linux ASan/LSan 权威泄漏验证**：新 fixture 全部用例（尤其 `test_api_probe_ret_arg`/`makeUnconsumed`/retainer 族）。macOS 无 LSan，Linux 是唯一无豁免的判定平台。
 4. `test_alc_corruption_robustness.al`：截断/翻转形态的平台无关性（纯 ALang fs/bytes 操作，理论无平台差）；确认 SIGABRT 形态在 glibc 下以相同栈复现（为 #80 修复提供第二平台证据）。
 5. `test_tryenter_dump_decode.al`：dump 解码跨平台一致（应一致，纯常量渲染）。
 6. `catch e : function`（#77）编译拒绝消息在 MSVC 构建下的一致性。
@@ -120,4 +120,4 @@
 
 阶段 7A 审计完成：9 张 issue 单（1 高 / 3 中 / 2 低-中 / 3 低）+ 19 个已入库测试 + LangModuleApi 设计评审专章。
 
-**验收后记（2026-09-27）**：9 张单全部修复闭环（#75–#83 resolved，含 #84 真根因连带修复），守卫 15/15 转正，主套件双轮 1012/1012 全绿；文件层按 §3.2.1 以 `tofix_issue_N_resolved.md` 闭环（详见 `reviews/issues/summary.md` 阶段 7 验收节）。本报告"待开发方修复"表述至此全部兑现。
+**验收后记（2026-09-27）**：9 张单全部修复完成（#75–#83 resolved，含 #84 真根因连带修复），守卫 15/15 转正，主套件双轮 1012/1012 全绿；文件层按 §3.2.1 以 `tofix_issue_N_resolved.md` 完成（详见 `reviews/issues/summary.md` 阶段 7 验收节）。本报告"待开发方修复"表述至此全部兑现。

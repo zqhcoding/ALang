@@ -4,7 +4,7 @@
 - **风险**：**高**，进程在退出期 abort（异常终止）。触发方为宿主 TUI 应用（外部仓），当日有两份同签名
   dump，VM 侧代码在相关时间窗口内零改动，这是旧机制被新负载暴露出来的问题。
 - **日期**：2026-11-19
-- **状态**: **resolved（2026-11-24 审计证据确认后定案闭环）**。仪器在真实会话
+- **状态**: **resolved（2026-11-24 审计证据确认后定论完成）**。仪器在真实会话
   首次命中（两份 `al_stdout_audit_*.log`，`why: teardown-stale-resume`），
   事件环内 A/F 全平衡且无 teardown 释放事件，据此确认第四候选（Track 晚于
   唤醒的悬垂登记窗口，见下）。修复并加双报警后，全形态复验干净。历史：
@@ -12,7 +12,7 @@
   （11:04 freeaccess、14:52/14:54/14:56 freeaccess、16:04 aui inputs.al）
   全部命中当前全修复源码的 release 构建（UUID 35F8C25F 核对一致），
   `CleanupCoroNativeContexts+0x54` 同签名复发，说明前次「随 #298 修复消除」
-  的闭环结论不成立：当时用快照（aui@400f4a4）与蒸馏复现形态未覆盖真实触发
+  的完成结论不成立：当时用快照（aui@400f4a4）与蒸馏复现形态未覆盖真实触发
   时的线程交错，现已纠正。新增事实：会话显著更长（timer id ~1500 vs 258）、退出期
   timer 高频轮转（ev ring 1484-1534）、GC 页数 309→468 分配爬坡；
   aui 在干净快照后新增 12 提交（resize dispatch 拆腿 / 编辑器 wrap 批处理）。
@@ -70,7 +70,7 @@ writer 续跑 `TakeStdoutResumeState` Untrack 并在完成路径 delete。三个
 3. **drain 回调解包 UAF**：`entry->ctx` 读取时 entry 已被并行路径删除，
    垃圾指针入册，收尾 `delete st` 作用于无效指针（"not allocated" 的另一形态）。
 
-## 定案证据与根因（2026-11-24）
+## 定论证据与根因（2026-11-24）
 
 ### 仪器确认
 
@@ -134,7 +134,7 @@ ReportStale 而非释放路径、环内无 teardown F、A/F 全平衡。原三�
 - ASan 直跑宿主应用被 #288 双运行时实例阻断（"Interceptors are not
   working"）；单一化变通（暂移打包副本 + 符号链接 @loader_path 到 CLT 原件 +
   `DYLD_INSERT_LIBRARIES` 预载）已验证可通过启动与整轮干净退出，但需在此环境
-  下以宿主原生负载触发才能确认根因。#288 闭环后此路径成为常规 ASan 复现通道。
+  下以宿主原生负载触发才能确认根因。#288 完成后此路径成为常规 ASan 复现通道。
 
 ## 影响
 
@@ -142,7 +142,7 @@ ReportStale 而非释放路径、环内无 teardown F、A/F 全平衡。原三�
   cancel/drain 竞争下存在未闭合窗口；#298 的唤醒搁浅问题与本问题同族（同一批
   生命周期代码），修复时需一并审视。
 
-## 根因方向（闭环结论）
+## 根因方向（完成结论）
 
 触发链与 #298 同族：死 waiter 不剪除 + 唤醒被拒绝消费，使 cancel 竞争下的
 stdout state 所有权记账记录失衡，宿主退出时 ~VM 的 `CleanupCoroNativeContexts`

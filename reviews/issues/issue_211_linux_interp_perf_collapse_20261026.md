@@ -1,9 +1,9 @@
-#211 — [vm/perf] Linux x86_64 解释执行速度崩溃：裸整数循环 ~1.25μs/迭代（M4 macOS 同树 56ns，22× 差距）；benchmark 自身超时中止，权威泄漏门禁平台运行时长膨胀 ~20×
+#211 — [vm/perf] Linux x86_64 解释执行速度崩溃：裸整数循环 ~1.25μs/迭代（M4 macOS 同树 56ns，22× 差距）；benchmark 自身超时中止，权威泄漏验证平台运行时长膨胀 ~20×
 
 - **类别**：VM 执行性能（解释器分发热路径）/ 平台（Linux x86_64）
-- **风险**：**高**（Linux 是权威泄漏门禁（LSan）平台：全量语料运行时长膨胀 ~20×，benchmark 门禁因 harness 内部超时直接中止；本机为 baselines Machine 1（9800X3D），单核性能不应落后 M4，更不应落后 22×）
+- **风险**：**高**（Linux 是权威泄漏验证（LSan）平台：全量语料运行时长膨胀 ~20×，benchmark 验证因 harness 内部超时直接中止；本机为 baselines Machine 1（9800X3D），单核性能不应落后 M4，更不应落后 22×）
 - **日期**：2026-10-26
-- **状态**：**resolved**（2026-10-27 审计方定案：测量工件污染，被测二进制为 ASan 构建。见文末定案节）
+- **状态**：**resolved**（2026-10-27 审计方结论：测量工件污染，被测二进制为 ASan 构建。见文末定论节）
 
 ## 观测行为（实测，HEAD 82bbfc4d，Release -O3 构建）
 
@@ -29,7 +29,7 @@
 
 连带影响（实测）：`benchmark/run.sh --al-only --c-only` 在校验阶段
 datastruct/dict_get_set 的 ALang 运行超出单例超时（run.sh `set -e`，
-`timeout_run` 124 → 脚本中止 rc=124）。benchmark 门禁在 M1 不可用。
+`timeout_run` 124 → 脚本中止 rc=124）。benchmark 验证在 M1 不可用。
 `tests/gc/mem_suite/src/mem_control.al`（50M 空循环）需 ~62s。默认 60s 的人工
 超时会呈现出"挂起"的假象，实际是慢而不是死锁。
 
@@ -56,12 +56,12 @@ bash benchmark/run.sh --al-only --c-only  # 校验阶段 dict_get_set 超时中�
 
 ## 关联
 
-- 阻塞：M1 上的一切时长敏感验证（LSan 泄漏门禁、benchmark 回归、#202 的
+- 阻塞：M1 上的一切时长敏感验证（LSan 泄漏验证、benchmark 回归、#202 的
   ASan 线性判据复测）；不阻塞功能正确性验证（结论仍有效，仅时长膨胀）。
 - 与 #202（ASan 热路径）同属一个领域，但问题不同：#202 是 ASan 构建下的
   超线性退化，本单是 Release 构建下的常数级 ~22× 差距。
 
-## 审计方定案（2026-10-27）：测量工件污染，非解释器性能坍塌
+## 审计方定论（2026-10-27）：测量工件污染，非解释器性能坍塌
 
 根因是被测二进制是 ASan 构建。Release 判定来自构建树的 CMakeCache，
 未核验部署二进制 `output/bin/al` 的身份。实证链：
@@ -75,12 +75,12 @@ bash benchmark/run.sh --al-only --c-only  # 校验阶段 dict_get_set 超时中�
 3. 20.4× 差距与 #202 实测的 ASan 热路径放大（~20×）特征精确吻合。
 
 这些证据连带解释了全部症状：benchmark rc=124（ASan 慢 × harness 单例超时）、
-mem_control 50M ~63s、LSan 门禁时长膨胀 ~20×、watchdog straggler abort
+mem_control 50M ~63s、LSan 验证时长膨胀 ~20×、watchdog straggler abort
 （慢宿主 × 看门狗预算）。"gcc 15.2 代码生成质量异常"的嫌疑撤销。
 
 流程教训：收集件身份核验（`ldd | grep -icE "asan|tsan"` + `cmp` 构建/部署
 二进制）应成为 Linux 手工收集的固定步骤。树级 CMakeCache 不能替代二进制级
 证据；20× 级常数差异应首先怀疑测量工件，而不是代码生成。
 
-**状态改判**：open → resolved（测量工件）。M1 全量门禁/benchmark/LSan
+**状态改判**：open → resolved（测量工件）。M1 全量验证/benchmark/LSan
 判据随之解锁（本轮审计方会话续跑）。
