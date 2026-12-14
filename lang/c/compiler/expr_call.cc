@@ -518,19 +518,15 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
         // load would resolve the frame slot of the ended binding at runtime
         // (the same guiding error a bare read of the name raises). Intrinsic
         // names recover -- block-scoped shadowing ends with the block.
-        if (NameMaybeUnassigned(entityName)) {
-          RejectMaybeUnassignedRead(entityName, funcNameExpr->lineStart, funcNameExpr->columnStart, 1);
-        }
         {
           const auto expiredGlobalIdx = FindGlobalSymbolIndex(entityName);
           const bool expiredIsIntrinsic =
             expiredGlobalIdx != -1 && expiredGlobalIdx < static_cast<ssize_t>(intrinsicSize_);
           if (NameExpired(CurrentCodeIndex(), entityName) && !expiredIsIntrinsic) {
-            frontend::RaiseFrontendFatal(
-              parser_->filename(), funcNameExpr->lineStart, funcNameExpr->columnStart, 1,
-              "'" + entityName +
-                "' is not visible here: it was created inside a block and died at "
-                "block exit (block scoping); pre-declare it outside the block or use 'extern'");
+            frontend::RaiseFrontendFatal(parser_->filename(), funcNameExpr->lineStart, funcNameExpr->columnStart, 1,
+                                         "'" + entityName +
+                                           "' is not visible here: it was created inside a block and died at "
+                                           "block exit (block scoping)");
           }
         }
         int entityColLen = funcNameExpr->columnEnd - funcNameExpr->columnStart;
@@ -588,17 +584,13 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
       // a bogus LoadGlobal and NameError at runtime. The scope-chain class
       // branch below loads the member via this.attr.
       if (!fwdCapturedEntity && objIndex == -1 && !IsEnclosingClassMember(entityName)) {
-        if (NameMaybeUnassigned(entityName)) {
-          RejectMaybeUnassignedRead(entityName, lineno, funcNameExpr->columnStart, 1);
-        }
         objIndex = FindGlobalSymbolIndex(entityName);
         if (objIndex != -1 && NameExpired(0, entityName)) {
           if (objIndex >= static_cast<ssize_t>(intrinsicSize_)) {
-            frontend::RaiseFrontendFatal(
-              parser_->filename(), lineno, funcNameExpr->columnStart, 1,
-              "'" + entityName +
-                "' is not visible here: it was created inside a block and died at "
-                "block exit (block scoping); pre-declare it outside the block or use 'extern'");
+            frontend::RaiseFrontendFatal(parser_->filename(), lineno, funcNameExpr->columnStart, 1,
+                                         "'" + entityName +
+                                           "' is not visible here: it was created inside a block and died at "
+                                           "block exit (block scoping)");
           }
           objIndex = -1;
         }
@@ -999,11 +991,10 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
 
     const auto localIndex = FindSymbolIndex(funcName);
     const auto globalIndex = FindGlobalSymbolIndex(funcName);
-    // Calling a name that may be uninitialized is reading it: a bare-name
-    // declaration may not have been assigned yet, and a first binding inside
-    // a control-flow body may not have run.
-    if (NameMaybeUnassigned(funcName)) {
-      RejectMaybeUnassignedRead(funcName, lineno, funcNameExpr->columnStart, 1);
+    // Calling a bare-declared name is reading it: the declaration may not
+    // have been assigned yet.
+    if (localIndex != -1 && NameMaybeUnassignedIn(CurrentCodeIndex(), funcName)) {
+      RejectMaybeUnassignedRead(funcName, funcNameExpr->lineStart, funcNameExpr->columnStart, 1);
     }
     // Block-scoped callee whose binding ended at block exit. A mapped
     // pool entry whose block binding ended is not visible here (intrinsic
@@ -1014,7 +1005,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
       frontend::RaiseFrontendFatal(parser_->filename(), lineno, funcNameExpr->columnStart, 1,
                                    "'" + funcName +
                                      "' is not visible here: it was created inside a block and died at "
-                                     "block exit (block scoping); pre-declare it outside the block or use 'extern'");
+                                     "block exit (block scoping)");
     }
 
     // Also check scope chain for nested classes
@@ -2388,11 +2379,10 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
         const bool expiredIsIntrinsic =
           expiredGlobalIdx != -1 && expiredGlobalIdx < static_cast<ssize_t>(intrinsicSize_);
         if (NameExpired(CurrentCodeIndex(), funcName) && !expiredIsIntrinsic) {
-          frontend::RaiseFrontendFatal(
-            parser_->filename(), funcNameExpr->lineStart, funcNameExpr->columnStart, 1,
-            "'" + funcName +
-              "' is not visible here: it was created inside a block and died at "
-              "block exit (block scoping); pre-declare it outside the block or use 'extern'");
+          frontend::RaiseFrontendFatal(parser_->filename(), funcNameExpr->lineStart, funcNameExpr->columnStart, 1,
+                                       "'" + funcName +
+                                         "' is not visible here: it was created inside a block and died at "
+                                         "block exit (block scoping)");
         }
         AddGlobalSymbol(funcName);
       }

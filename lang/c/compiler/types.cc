@@ -344,10 +344,6 @@ bool Compiler::CompileTypeDecl(StmtConstPtr stmt) {
   CurrentCode().localDeclNames.insert(varName);
   NoteModuleFuncRebind(varName);
   RegisterBlockOwned(symIndex);
-  if (controlFlowBodyDepth_ <= markClearDepthLimit_) {
-    ClearNameMaybeUnassigned(varName);
-    assignedDuringCompileLog_.push_back(varName);
-  }
   if (stmt->stmt.TypeDecl.isConst) {
     MarkSymbolConst(CurrentCodeIndex(), symIndex);
   }

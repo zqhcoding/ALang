@@ -675,8 +675,6 @@ class Compiler {
     }
     return idx;
   }
-  // Const twin for read-only helpers (codeStack_.top() needs no mutation).
-  size_t CurrentCodeIndexConst() const { return codeStack_.top(); }
   Code &CurrentCode() {
     const size_t idx = codeStack_.top();
     if (idx >= codes_.size()) {
@@ -742,14 +740,11 @@ class Compiler {
     return index;
   }
   void BindSymbolName(const std::string &name, ssize_t index) { symbolIndexMap(CurrentCodeIndex())[name] = index; }
-  // Block scoping: bare {} blocks open block scopes within the current
-  // function. Control-flow bodies do NOT open a scope: their assignments
-  // bind in the enclosing function/module scope, tracked by the
-  // definite-assignment marks below. Each block-scope entry lists the symbol
-  // indexes created inside that block; names die at block exit (the name
-  // map entry is erased; the frame slot stays allocated for closures that
-  // captured it while the block was alive). An empty stack means
-  // function-root level, where bindings persist.
+  // Block scoping: open block scopes within the current function. Each entry
+  // lists the symbol indexes created inside that block; names die at block
+  // exit (the name map entry is erased; the frame slot stays allocated for
+  // closures that captured it while the block was alive). An empty stack
+  // means function-root level, where bindings persist.
   // replacedBindings records the name-map entries a block binding displaced:
   // a block-level assignment to a builtin-function name shadows the builtin
   // with a fresh slot, and the pop restores the builtin binding (the preset
@@ -819,28 +814,6 @@ class Compiler {
   // function must capture a module-level name as a frame slot (per-iteration
   // loop elements and block-owned names stay live per iteration) instead of
   // loading the module global.
-  // Slot of the element of each loop currently being compiled (innermost
-  // last). A module-level closure capturing the element reads it through an
-  // upvalue so the per-round close freezes each round's value; without this
-  // the capture degrades to a live global load and every closure sees the
-  // last element. Bare {} scopes register their bindings through
-  // blockOwnedScopes_ instead (see IsLiveBlockBinding).
-  std::vector<ssize_t> activeLoopElementStack_;
-  void PushActiveLoopElement(ssize_t slot) {
-    if (slot >= 0) {
-      activeLoopElementStack_.push_back(slot);
-    }
-  }
-  void PopActiveLoopElement() {
-    if (!activeLoopElementStack_.empty()) {
-      activeLoopElementStack_.pop_back();
-    }
-  }
-  bool IsActiveLoopElement(ssize_t slot) const {
-    return slot >= 0 && std::find(activeLoopElementStack_.begin(), activeLoopElementStack_.end(), slot) !=
-                          activeLoopElementStack_.end();
-  }
-
   bool IsLiveBlockBinding(size_t codeIndex, ssize_t symIdx) const {
     if (symIdx < 0) {
       return false;
@@ -988,103 +961,6 @@ class Compiler {
     return it != maybeUnassignedNames_.end() && it->second.count(name) > 0;
   }
 
-  // Depth of open control-flow bodies (if/while/for) in the current code.
-  // Bare {} blocks do not count: they are not control flow.
-  int controlFlowBodyDepth_ = 0;
-
-  // Assignments at a depth at or below this limit clear the maybe-unassigned
-  // mark: statement-level assignments are unconditional; while an if/else
-  // branch or a catch clause compiles, the limit lifts to that branch's own
-  // level so its direct assignments prove the name assigned ON THAT PATH
-  // (nested conditional bodies inside the branch stay above the limit and
-  // clear nothing). The log records every clearing assignment so a try
-  // statement can check whether EACH catch path assigned a name.
-  int markClearDepthLimit_ = 0;
-  std::vector<std::string> assignedDuringCompileLog_;
-
-  // Marks the genuine variable bindings whose FIRST slot was created in the
-  // pool range [from, to): a binding site registers the name in
-  // localDeclNames, so attribute-name strings interned for LoadAttr offsets
-  // (no frame slot, no binding site) are excluded. For-in element slots are
-  // excluded too: they carry their own lifecycle rules (per-round binding,
-  // exit restore/kill), and a for statement nested inside another
-  // control-flow body creates its element slot inside that body's pool
-  // window.
-  void MarkFirstBindingsInPoolRange(size_t from, size_t to) {
-    const auto &pool = symbolPool(CurrentCodeIndex());
-    const auto &decls = codes_[CurrentCodeIndex()].localDeclNames;
-    const auto &elemSyms = loopElementSymIndices_[CurrentCodeIndex()];
-    for (size_t si = from; si < to && si < pool.size(); ++si) {
-      const std::string &bound = pool[si];
-      if (decls.count(bound) > 0 && elemSyms.count(static_cast<ssize_t>(si)) == 0) {
-        MarkNameMaybeUnassigned(bound);
-      }
-    }
-  }
-
-  // Collects the same range without marking (the if/else alternative-path
-  // comparison needs the raw sets).
-  std::unordered_set<std::string> FirstBindingsInPoolRange(size_t from, size_t to) {
-    std::unordered_set<std::string> out;
-    const auto &pool = symbolPool(CurrentCodeIndex());
-    const auto &decls = codes_[CurrentCodeIndex()].localDeclNames;
-    const auto &elemSyms = loopElementSymIndices_[CurrentCodeIndex()];
-    for (size_t si = from; si < to && si < pool.size(); ++si) {
-      const std::string &bound = pool[si];
-      if (decls.count(bound) > 0 && elemSyms.count(static_cast<ssize_t>(si)) == 0) {
-        out.insert(bound);
-      }
-    }
-    return out;
-  }
-
-  // Registers a for-in element slot so the maybe-unassigned sweep skips it.
-  void RegisterLoopElementSlot(ssize_t symIdx) {
-    if (symIdx >= 0) {
-      loopElementSymIndices_[CurrentCodeIndex()].insert(symIdx);
-    }
-  }
-
-  // Per-code set of for-in element slot indexes (see the sweep above).
-  std::unordered_map<size_t, std::unordered_set<ssize_t>> loopElementSymIndices_;
-
-  bool NameMaybeUnassigned(const std::string &name) const {
-    auto it = maybeUnassignedNames_.find(CurrentCodeIndexConst());
-    return it != maybeUnassignedNames_.end() && it->second.count(name) > 0;
-  }
-
-  // Names bare-declared (a standalone name statement) in this code. A bare
-  // declaration IS the pre-declaration: any statement-flow assignment lifts
-  // its maybe-unassigned mark unconditionally, unlike a first binding inside
-  // a conditional body which needs the every-path proof.
-  std::unordered_map<size_t, std::unordered_set<std::string>> bareDeclaredNames_;
-
-  void MarkBareDeclared(const std::string &name) { bareDeclaredNames_[CurrentCodeIndex()].insert(name); }
-
-  bool NameBareDeclared(const std::string &name) const {
-    auto it = bareDeclaredNames_.find(CurrentCodeIndexConst());
-    return it != bareDeclaredNames_.end() && it->second.count(name) > 0;
-  }
-
-  // Snapshot of codes_.size() before a loop body compiles: closures and
-  // nested functions created inside the body append new Code entries whose
-  // freeVarNames name exactly what they captured.
-  size_t SnapshotCapturedNames() const { return codes_.size(); }
-
-  // Names captured by closures compiled since the snapshot. Module-level
-  // closures read their captures through baked LoadGlobal offsets rather
-  // than frame-slot captures, so the slot log alone misses them; the
-  // per-round element close needs both views.
-  std::unordered_set<std::string> CapturedNamesSince(size_t snapshot) const {
-    std::unordered_set<std::string> out;
-    for (size_t ci = snapshot; ci < codes_.size(); ++ci) {
-      for (const auto &n : codes_[ci].freeVarNames) {
-        out.insert(n);
-      }
-    }
-    return out;
-  }
-
   // Snapshot of the current code's maybe-unassigned flags: a control-flow
   // body lifts the clearing effect of its assignments while it compiles
   // (same-body assignments dominate later reads in the same body), and the
@@ -1098,17 +974,16 @@ class Compiler {
     maybeUnassignedNames_[CurrentCodeIndex()] = snapshot;
   }
 
-  // Guiding error for a read of a name that may be uninitialized: either a
-  // bare-name declaration not yet assigned on every path, or a first binding
-  // inside a control-flow body that not every path reaches. Both remedies
-  // the message names fix it: an initial value right at the declaration, or
-  // an assignment in every branch that reaches the read.
+  // Guiding error for a read of a bare-declared name that no path has
+  // assigned yet. Both remedies the message names fix it: an initial value
+  // right after the declaration, or an assignment in every branch that
+  // reaches the read.
   void RejectMaybeUnassignedRead(const std::string &name, int lineno, int colStart, int colLen) {
     frontend::RaiseFrontendFatal(parser_->filename(), lineno, colStart, colLen,
                                  "'" + name +
-                                   "' may be uninitialized here: the name is unassigned on some control-flow "
-                                   "paths; give it an initial value right where it is declared (e.g. '" +
-                                   name + " = void'), or assign it in every branch before reading it");
+                                   "' may be uninitialized here: its bare-name declaration has not been assigned "
+                                   "on every path before this read; assign it an initial value right after the "
+                                   "declaration, or assign it in every branch before reading it");
   }
 
   // True when the last compiled statement of the current body ended control

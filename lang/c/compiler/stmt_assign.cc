@@ -83,23 +83,6 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
       functionShadowedIntrinsics_.insert(tname);
     }
   }
-  // An unconditional assignment to a name proves it assigned from this
-  // statement on: the maybe-unassigned mark (set when the name's first
-  // binding happened inside a control-flow body that not every path
-  // assigns) clears here. Assignments inside open control-flow bodies are
-  // themselves conditional and clear only while the branch compiles at the
-  // branch's own level (markClearDepthLimit_).
-  if (target->type == ExprType_Name) {
-    const auto &assignTarget = *target->expr.Name.identifier;
-    // A bare-name declaration IS the pre-declaration: any statement-flow
-    // assignment lifts its mark, even inside a conditional body. A first
-    // binding inside a conditional body lifts only at or below the clear
-    // limit (the every-path proof).
-    if (NameBareDeclared(assignTarget) || controlFlowBodyDepth_ <= markClearDepthLimit_) {
-      ClearNameMaybeUnassigned(assignTarget);
-      assignedDuringCompileLog_.push_back(assignTarget);
-    }
-  }
 
   // Pre-bind the assignment target as a local BEFORE compiling the RHS when
   // this statement creates the local (assignment creates a local;
@@ -284,6 +267,9 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
       CurrentCode().localDeclNames.insert(targetName);
       NoteModuleFuncRebind(targetName);
       AddInstruction(call);
+      // A statement-level assignment assigns the binding for real: the
+      // maybe-unassigned flag from a bare-name declaration lifts here.
+      ClearNameMaybeUnassigned(targetName);
       auto preIt = preBoundAssignTargets_.find(targetName);
       if (preIt != preBoundAssignTargets_.end()) {
         preIt->second -= 1;
@@ -444,6 +430,7 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
       CurrentCode().localDeclNames.insert(targetName);
       NoteModuleFuncRebind(targetName);
       AddInstruction(call);
+      ClearNameMaybeUnassigned(targetName);
     }
     return true;
   } else if (target->type == ExprType_Subscript) {
@@ -734,10 +721,6 @@ bool Compiler::CompileMultiAssign(StmtConstPtr stmt) {
     ExprConstPtr target = multi.targets[i];
     if (target->type == ExprType_Name) {
       const auto &name = *target->expr.Name.identifier;
-      if (controlFlowBodyDepth_ <= markClearDepthLimit_) {
-        ClearNameMaybeUnassigned(name);
-        assignedDuringCompileLog_.push_back(name);
-      }
       ssize_t symIdx = FindSymbolIndex(name);
       // A block-level assignment to a builtin-function name shadows the
       // builtin with a fresh block-scoped slot instead of overwriting the
@@ -830,6 +813,9 @@ bool Compiler::CompileMultiAssign(StmtConstPtr stmt) {
         .inst = instType, .offset = symIdx, .lineno = lineno, .colStart = stmt->columnStart, .colLen = stmtColLen};
       NoteModuleFuncRebind(name);
       AddInstruction(store);
+      // A multi-assign target assigns the binding for real: the
+      // maybe-unassigned flag lifts here too.
+      ClearNameMaybeUnassigned(name);
       lastInst_ = store;
     } else if (target->type == ExprType_Subscript) {
       // arr[index] = list[i]
@@ -1063,10 +1049,6 @@ bool Compiler::CompileAugAssign(StmtConstPtr stmt) {
       } else {
         // Simple variable: StoreName (dict) or StoreLocal
         auto index = FindSymbolIndex(name);
-        if (controlFlowBodyDepth_ <= markClearDepthLimit_) {
-          ClearNameMaybeUnassigned(name);
-          assignedDuringCompileLog_.push_back(name);
-        }
         // A block-level augmented assignment to a builtin-function name
         // shadows the builtin with a fresh block-scoped slot instead of
         // overwriting the builtin preset slot: the builtin must recover at
@@ -1731,10 +1713,6 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
   // Function body -- save and reset extern-declared names for this function scope
   std::unordered_set<std::string> savedExternDeclared = std::move(externDeclaredNames_);
   externDeclaredNames_.clear();
-  // The control-flow body depth and the maybe-unassigned marks are per-code
-  // state: a nested function compiled inside a body starts clean.
-  const int savedControlFlowBodyDepth = controlFlowBodyDepth_;
-  controlFlowBodyDepth_ = 0;
   // Function boundary for exception-handler bookkeeping: tryDepth_ counts
   // handlers pushed by try blocks in the CURRENT frame. A nested/anonymous
   // function compiled inside a try body must not inherit that count, or its
@@ -1766,7 +1744,6 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
   }
   // Restore outer scope's extern declarations and try depth
   externDeclaredNames_ = std::move(savedExternDeclared);
-  controlFlowBodyDepth_ = savedControlFlowBodyDepth;
   tryDepth_ = savedTryDepth;
   enclosingTries_ = std::move(savedEnclosingTries);
   // Make extra return if no explicit return at the top level.

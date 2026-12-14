@@ -406,9 +406,8 @@ bool Compiler::CompileBlock(StmtConstPtr stmt) {
   codes_.emplace_back(std::move(code));
 #endif
 
-  // Block body. A bare {} block owns the names created inside it; they go
-  // out of scope at block exit (frame slots stay allocated for closures that
-  // captured them).
+  // Block body. The block owns the names created inside it; they go out
+  // of scope at block exit (frame slots stay allocated for closures that
   // captured them).
   const auto &blockStmt = stmt->stmt.Block;
   LOG_D << "block body len: " << blockStmt.len;
@@ -463,37 +462,24 @@ bool Compiler::CompileIf(StmtConstPtr stmt) {
   AddInstruction(jumpFalseInst);
   pendingJumpFalseIndex = CurrentCode().insts.size() - 1;
 
-  // Handle if body. Control-flow bodies do NOT introduce a scope: branch
-  // assignments bind in the enclosing function/module scope, so the
-  // conditional-init idiom works without pre-declaring. A name whose first
-  // binding happens here stays marked "maybe unassigned" unless the
-  // alternative path assigns it too: a later read of a name some path may
-  // leave unassigned is a compile error.
+  // Maybe-unassigned bookkeeping: a flag lifts inside a branch that assigns
+  // the name, and it stays lifted after the if only when EVERY path that
+  // reaches the join assigns it. Branches ending in return/throw/break/
+  // continue never reach the join and are exempt from the comparison.
+  const auto marksBeforeIf = SnapshotMaybeUnassigned();
+
+  // Handle if body. Each branch is its own block scope.
   const auto ifLen = stmt->stmt.If.ifLen;
   const auto &ifBody = stmt->stmt.If.ifBody;
-  const size_t poolSizeBeforeIfBody = symbolPool(CurrentCodeIndex()).size();
-  const auto marksBeforeIfBody = SnapshotMaybeUnassigned();
-  const size_t logIdxBeforeIfBody = assignedDuringCompileLog_.size();
-  const int savedMarkClearLimitIf = markClearDepthLimit_;
-  controlFlowBodyDepth_ += 1;
-  markClearDepthLimit_ = controlFlowBodyDepth_;
+  PushBlockScope();
+  const size_t ifSnap = SnapshotCapturedSlots();
   for (size_t i = 0; i < ifLen; ++i) {
     CallStmtHandler(ifBody[i]);
   }
-  markClearDepthLimit_ = savedMarkClearLimitIf;
-  controlFlowBodyDepth_ -= 1;
-  RestoreMaybeUnassigned(marksBeforeIfBody);
-  const bool condIsLiteralTrue = (cond->type == ExprType_Literal && cond->expr.Literal.kind == LiteralId_bool &&
-                                  *cond->expr.Literal.value == "true");
-  std::unordered_set<std::string> ifBoundNames =
-    FirstBindingsInPoolRange(poolSizeBeforeIfBody, symbolPool(CurrentCodeIndex()).size());
-  if (!condIsLiteralTrue) {
-    // Provisional: the else path may prove the assignment complete below. A
-    // literal-true condition skips the mark: the branch always runs.
-    for (const auto &bound : ifBoundNames) {
-      MarkNameMaybeUnassigned(bound);
-    }
-  }
+  PopBlockScopeWithClear(ifSnap, cond->lineStart, cond->columnStart, false);
+  const bool ifTerminated = lastStatementTerminated_;
+  const auto afterIf = SnapshotMaybeUnassigned();
+
   // Add jump instruction for true branch, skip false branch instructions.
   const auto elseLen = stmt->stmt.If.elseLen;
   bool hasLastStmtRetInIfBody = (ifLen != 0 && ifBody[ifLen - 1]->type == StmtType_Return);
@@ -513,54 +499,69 @@ bool Compiler::CompileIf(StmtConstPtr stmt) {
   }
   CurrentCode().insts[pendingJumpFalseIndex].offset = CurrentCode().insts.size();
 
-  // Handle else body (the else-if chain recurses through CompileIf). Reads of
-  // the if-side bindings inside the else branch are rejected: when the else
-  // path runs, those names were never assigned.
+  // Handle else body (its own scope; the else-if chain recurses through
+  // CompileIf and gets the same treatment per link). The branch compiles
+  // from the PRE-IF flag state: the if body's in-branch clears mutated the
+  // compiler-wide state, and an empty else body would otherwise inherit
+  // them (its end-state snapshot would report the same clears the if path
+  // made, and the join would accept them without the else path earning it).
+  for (const auto &name : marksBeforeIf) {
+    MarkNameMaybeUnassigned(name);
+  }
   const auto &elseBody = stmt->stmt.If.elseBody;
-  const size_t poolSizeBeforeElseBody = symbolPool(CurrentCodeIndex()).size();
-  const auto marksBeforeElseBody = SnapshotMaybeUnassigned();
-  const size_t logIdxBeforeElse = assignedDuringCompileLog_.size();
-  controlFlowBodyDepth_ += 1;
-  // The branch's DIRECT assignments prove the name assigned on this path:
-  // lift the clear limit to the branch level (a passthrough assignment
-  // creates no pool entry, so a pool comparison cannot see it). Nested
-  // conditional bodies inside the branch stay above the limit.
-  const int savedMarkClearLimit = markClearDepthLimit_;
-  markClearDepthLimit_ = controlFlowBodyDepth_;
+  PushBlockScope();
+  const size_t elseSnap = SnapshotCapturedSlots();
   for (size_t i = 0; i < elseLen; ++i) {
     CallStmtHandler(elseBody[i]);
   }
-  markClearDepthLimit_ = savedMarkClearLimit;
-  controlFlowBodyDepth_ -= 1;
-  RestoreMaybeUnassigned(marksBeforeElseBody);
-  // A name assigned by BOTH paths is definitely assigned from here on: the
-  // else's direct assignments clear the if-side marks. Names the if path
-  // never assigned keep their mark even when the else assigns them.
-  std::unordered_set<std::string> elseAssignedNames;
-  for (size_t li = logIdxBeforeElse; li < assignedDuringCompileLog_.size(); ++li) {
-    elseAssignedNames.insert(assignedDuringCompileLog_[li]);
-  }
-  for (const auto &bound : ifBoundNames) {
-    if (elseAssignedNames.count(bound) > 0) {
-      ClearNameMaybeUnassigned(bound);
+  PopBlockScopeWithClear(elseSnap, cond->lineStart, cond->columnStart, false);
+  const bool elseTerminated = lastStatementTerminated_;
+  const auto afterElse = SnapshotMaybeUnassigned();
+
+  // Paths reaching the join: the if-path (when it did not terminate) and the
+  // false path (the JumpFalse fall-through). The false path always reaches
+  // the join: a missing else behaves as an empty branch that clears nothing,
+  // and an else body ending in return/throw/break/continue never reaches it.
+  // The flag survives the if only when every live path cleared it; with no
+  // live path at all the join is unreachable and every flag is irrelevant.
+  auto branchCleared = [&marksBeforeIf](const std::unordered_set<std::string> &after) {
+    std::unordered_set<std::string> cleared;
+    for (const auto &name : marksBeforeIf) {
+      if (after.count(name) == 0) {
+        cleared.insert(name);
+      }
     }
-  }
-  // Names the IF path assigned (its clearing assignments are in the log): a
-  // bare-declared name assigned by both paths keeps its lifted mark, because
-  // the bare declaration is the pre-declaration both branches assign
-  // through. The restore after the if body re-applied the pre-if mark, so
-  // the join re-lifts it here on the two-path proof.
-  for (size_t li = logIdxBeforeIfBody; li < logIdxBeforeElse; ++li) {
-    const std::string &ifAssigned = assignedDuringCompileLog_[li];
-    if (elseAssignedNames.count(ifAssigned) > 0) {
-      ClearNameMaybeUnassigned(ifAssigned);
+    return cleared;
+  };
+  const auto ifCleared = branchCleared(afterIf);
+  const auto elseCleared = branchCleared(afterElse);
+  const bool ifPathLive = !ifTerminated;
+  const bool elsePathLive = elseLen == 0 || !elseTerminated;
+  std::unordered_set<std::string> joined;
+  if (ifPathLive && elsePathLive) {
+    for (const auto &name : ifCleared) {
+      if (elseCleared.count(name) > 0) {
+        joined.insert(name);
+      }
     }
+  } else if (ifPathLive) {
+    joined = ifCleared;
+  } else if (elsePathLive) {
+    joined = elseCleared;
+  } else {
+    joined = marksBeforeIf;
   }
-  // Names first-bound in the else branch are unassigned on the if path.
-  std::unordered_set<std::string> elseBoundNames =
-    FirstBindingsInPoolRange(poolSizeBeforeElseBody, symbolPool(CurrentCodeIndex()).size());
-  for (const auto &bound : elseBoundNames) {
-    MarkNameMaybeUnassigned(bound);
+  // The branch bodies compiled with the compiler-wide flag state mutated in
+  // place (an in-branch assignment clears the flag for the rest of that
+  // branch's compilation). The join re-establishes the correct post-if
+  // state: names every live path cleared stay clear, everything else goes
+  // back to maybe-unassigned.
+  for (const auto &name : marksBeforeIf) {
+    if (joined.count(name) > 0) {
+      ClearNameMaybeUnassigned(name);
+    } else {
+      MarkNameMaybeUnassigned(name);
+    }
   }
 
   // Set if ending offset to jump instruction offset.
@@ -603,27 +604,67 @@ bool Compiler::CompileWhile(StmtConstPtr stmt) {
   AddInstruction(jumpFalseInst);
   pendingJumpIndex = CurrentCode().insts.size() - 1;
 
-  // Handle while body. Control-flow bodies do NOT introduce a scope: body
-  // assignments bind in the enclosing function/module scope and share one
-  // slot across iterations, so a closure created in the body observes the
-  // live (final) value.
+  // Handle while body. Block scoping: body-created names are per-iteration
+  // bindings (fresh each iteration via the back-edge closes) and die at loop
+  // exit.
   const auto len = stmt->stmt.While.len;
   const auto &body = stmt->stmt.While.body;
-  const size_t poolSizeBeforeWhileBody = symbolPool(CurrentCodeIndex()).size();
-  const auto marksBeforeWhileBody = SnapshotMaybeUnassigned();
-  const int savedMarkClearLimitWhile = markClearDepthLimit_;
-  controlFlowBodyDepth_ += 1;
-  markClearDepthLimit_ = controlFlowBodyDepth_;
+  // The body may run zero times: assignments inside it lift the flags only
+  // while the body compiles, and the pre-loop flags return afterwards.
+  const auto marksBeforeWhile = SnapshotMaybeUnassigned();
+  PushBlockScope();
+  const size_t capturedBeforeBody = SnapshotCapturedSlots();
+  // Iteration-start resets for body bindings the body reads before their
+  // first top-level assignment: the read must raise NameError, not serve
+  // the previous iteration's stale value.
+  std::vector<std::pair<std::string, std::vector<size_t>>> whileResetPlaceholders;
+  {
+    std::vector<std::string> resetCandidates;
+    ScanLoopBodyResetCandidates(body, len, resetCandidates);
+    for (const auto &name : resetCandidates) {
+      AddInstruction(
+        {.inst = Inst_ResetSlot, .offset = -1, .lineno = cond->lineStart, .colStart = cond->columnStart, .colLen = 1});
+      whileResetPlaceholders.emplace_back(name, std::vector<size_t>{CurrentCode().insts.size() - 1});
+    }
+  }
   for (size_t i = 0; i < len; ++i) {
     CallStmtHandler(body[i]);
   }
-  markClearDepthLimit_ = savedMarkClearLimitWhile;
-  controlFlowBodyDepth_ -= 1;
-  RestoreMaybeUnassigned(marksBeforeWhileBody);
-  // The body may run zero times: a name whose first binding happens inside
-  // stays maybe-unassigned for reads after the loop (a pre-declared binding
-  // is a passthrough write and is never marked).
-  MarkFirstBindingsInPoolRange(poolSizeBeforeWhileBody, symbolPool(CurrentCodeIndex()).size());
+  // Bind each reset candidate's body-created slot into the body scope (a
+  // binding created by an earlier deferred read would otherwise leak past
+  // the loop) and patch the placeholder offsets.
+  for (const auto &placeholder : whileResetPlaceholders) {
+    const ssize_t slot = FindSymbolIndex(placeholder.first);
+    if (slot < 0) {
+      continue;
+    }
+    RegisterBlockOwned(slot);
+    for (size_t instIdx : placeholder.second) {
+      CurrentCode().insts[instIdx].offset = slot;
+    }
+  }
+
+  // Back-edge per-iteration closes for captured body bindings (same
+  // mechanism as for-in; zero cost when the body created no captured
+  // bindings). Only bindings the body OWNS close here: a closure capturing
+  // a pre-body binding keeps aliasing it (an assignment to an existing
+  // outer binding updates that binding).
+  const auto capturedInBody = CapturedSlotsSince(capturedBeforeBody);
+  std::unordered_set<ssize_t> captured(capturedInBody.cbegin(), capturedInBody.cend());
+  const auto &whileScopePool = symbolPool(CurrentCodeIndex());
+  for (ssize_t ownedSym : blockOwnedScopes_.back().syms) {
+    const bool nameCaptured = ownedSym >= 0 && static_cast<size_t>(ownedSym) < whileScopePool.size() &&
+                              NameForwardCaptured(CurrentCodeIndex(), whileScopePool[static_cast<size_t>(ownedSym)]);
+    if (captured.count(ownedSym) > 0 || nameCaptured) {
+      AddInstruction({.inst = Inst_CloseSlotUpvalue,
+                      .offset = ownedSym,
+                      .lineno = cond->lineStart,
+                      .colStart = cond->columnStart,
+                      .colLen = 1});
+    }
+  }
+  PopBlockScopeWithClear(capturedBeforeBody, cond->lineStart, cond->columnStart, true);
+  RestoreMaybeUnassigned(marksBeforeWhile);
 
   // Just jump back to while start position.
   condColLen = cond->columnEnd - cond->columnStart;
@@ -638,6 +679,7 @@ bool Compiler::CompileWhile(StmtConstPtr stmt) {
   AddInstruction(jumpInst);
 
   CurrentCode().insts[pendingJumpIndex].offset = CurrentCode().insts.size();
+  FlushLoopClears();
 
   // Patch all break jumps to exit the loop
   auto &breakJumps = pendingBreakJumps_.back();
@@ -708,13 +750,11 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
     // the loop head keeps its own temp.
     std::string elemVarName = "__for_elem_" + std::to_string(hiddenSeq) + "_" + elemName;
     elemIndex = AddSymbol(elemVarName);
-    RegisterLoopElementSlot(elemIndex);
     elemRouteExtern = true;
   } else {
     // Pool entry now, name binding deferred: the iterator expression (and
     // the range-shadow checks) must resolve against the pre-loop bindings.
     elemIndex = AddSymbolNoMap(elemName);
-    RegisterLoopElementSlot(elemIndex);
     CurrentCode().localDeclNames.insert(elemName);
     NoteModuleFuncRebind(elemName);
     // An expired name (a previous loop's element, or a block-owned binding
@@ -726,10 +766,6 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
   auto bindElementName = [&]() {
     if (!elemRouteExtern) {
       BindSymbolName(elemName, elemIndex);
-      // The element store is an unconditional per-round assignment: any
-      // earlier maybe-unassigned mark on the name (e.g. from a preceding
-      // try body binding the same name) no longer applies.
-      ClearNameMaybeUnassigned(elemName);
     }
   };
 
@@ -761,49 +797,17 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
                                       moduleScopeShadowedIntrinsics_.count(rangeIntrinsicIndex) > 0);
   const bool rangeIsBuiltin = (rangeIntrinsicIndex != -1 && rangeIntrinsicIndex < intrinsicSize_ &&
                                !rangeShadowedByLocal && !rangeShadowedInModule);
-  const size_t rangeCodesSnap = SnapshotCapturedSlots();
   if (!isReversed && rangeIsBuiltin && actualIterator->type == ExprType_Call &&
       actualIterator->expr.Call.function != nullptr && actualIterator->expr.Call.function->type == ExprType_Name &&
       *(actualIterator->expr.Call.function->expr.Name.identifier) == "range" &&
       actualIterator->expr.Call.list != nullptr && actualIterator->expr.Call.list->type == ExprType_List &&
       actualIterator->expr.Call.list->expr.List.len == 1) {
-    bool rangeOk =
-      CompileForRangeSingle(stmt, actualIterator->expr.Call.list->expr.List.values[0], elemName, elemIndex, lineno,
-                            element, len, body, elemRouteExtern, bindElementName, elemShadowedIndex);
-    // The element's fresh binding dies. A shadowed outer binding (including
-    // an imported module namespace) gets its original pool index restored so
-    // post-loop references resolve to it again; the dead slots are cleared
-    // so they do not pin their last heap values.
-    bool rangeElementUncaptured = true;
-    if (!elemRouteExtern) {
-      rangeElementUncaptured = CapturedNamesSince(rangeCodesSnap).count(elemName) == 0;
-      if (rangeElementUncaptured) {
-        for (ssize_t capturedSlot : CapturedSlotsSince(rangeCodesSnap)) {
-          if (capturedSlot == elemIndex) {
-            rangeElementUncaptured = false;
-            break;
-          }
-        }
-      }
-    }
-    if (!elemRouteExtern) {
-      if (elemShadowedIndex >= 0) {
-        symbolIndexMap(CurrentCodeIndex())[elemName] = elemShadowedIndex;
-      } else {
-        if (!UseDictAccess() && CurrentCode().type != CodeModule) {
-          symbolIndexMap(CurrentCodeIndex()).erase(elemName);
-          ExpireName(CurrentCodeIndex(), elemName);
-        }
-        if (rangeElementUncaptured && CurrentCode().type != CodeModule) {
-          AddInstruction({.inst = Inst_ClearSlot,
-                          .offset = elemIndex,
-                          .lineno = lineno,
-                          .colStart = element->columnStart,
-                          .colLen = forColLen});
-        }
-      }
-    }
-    return rangeOk;
+    // The element registers into the loop-body scope inside
+    // CompileForRangeSingle (with the binding it displaces), so the scope pop
+    // restores the shadowed name and releases the element slot exactly like
+    // the generic path does.
+    return CompileForRangeSingle(stmt, actualIterator->expr.Call.list->expr.List.values[0], elemName, elemIndex, lineno,
+                                 element, len, body, elemRouteExtern, bindElementName, elemShadowedIndex);
   }
 
   // Evaluate the iterator expression exactly once and keep it in a hidden
@@ -1094,56 +1098,71 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
   loopTryDepths_.push_back(enclosingTries_.size());
   pendingLoopCodeIndices_.emplace_back(CurrentCodeIndex());
 
-  // Loop body: control-flow bodies do NOT introduce a scope -- body
-  // assignments bind in the enclosing function/module scope and share one
-  // slot across iterations. Only the ELEMENT keeps its per-round fresh
-  // binding. The element's displaced binding is restored manually at loop
-  // exit (no block scope pops here).
+  // Loop body scope: names created inside the body are per-iteration
+  // bindings (fresh each iteration via the back-edge upvalue closes) and die
+  // at loop exit. The element registers here too (with the binding it
+  // displaces), so the scope pop at loop exit restores the shadowed name and
+  // releases the element slot.
+  // The body may run zero times: in-body assignments lift the flags only
+  // while the body compiles; the pre-loop flags return afterwards.
+  const auto marksBeforeFor = SnapshotMaybeUnassigned();
+  PushBlockScope();
   const size_t capturedBeforeBody = SnapshotCapturedSlots();
-  const size_t capturedNamesBeforeBody = SnapshotCapturedNames();
-  const size_t poolSizeBeforeForBody = symbolPool(CurrentCodeIndex()).size();
-  const auto marksBeforeForBody = SnapshotMaybeUnassigned();
-  const int savedMarkClearLimitFor = markClearDepthLimit_;
-  PushActiveLoopElement(elemRouteExtern ? -1 : elemIndex);
+  if (!elemRouteExtern) {
+    RegisterBlockOwned(elemIndex, elemShadowedIndex);
+  }
+  // Iteration-start resets for body bindings the body reads before their
+  // first top-level assignment (the element itself is re-stored by the loop
+  // head, so it never needs one).
+  std::vector<std::pair<std::string, std::vector<size_t>>> forResetPlaceholders;
+  {
+    std::vector<std::string> resetCandidates;
+    ScanLoopBodyResetCandidates(body, len, resetCandidates);
+    for (const auto &name : resetCandidates) {
+      AddInstruction({.inst = Inst_ResetSlot,
+                      .offset = -1,
+                      .lineno = lineno,
+                      .colStart = element->columnStart,
+                      .colLen = forColLen});
+      forResetPlaceholders.emplace_back(name, std::vector<size_t>{CurrentCode().insts.size() - 1});
+    }
+  }
 
-  controlFlowBodyDepth_ += 1;
-  markClearDepthLimit_ = controlFlowBodyDepth_;
   for (size_t i = 0; i < len; ++i) {
     CallStmtHandler(body[i]);
   }
-  markClearDepthLimit_ = savedMarkClearLimitFor;
-  controlFlowBodyDepth_ -= 1;
-  PopActiveLoopElement();
-  RestoreMaybeUnassigned(marksBeforeForBody);
-  // The iterator may be empty: first bindings inside the body stay
-  // maybe-unassigned for reads after the loop.
-  MarkFirstBindingsInPoolRange(poolSizeBeforeForBody, symbolPool(CurrentCodeIndex()).size());
+  // Bind each reset candidate's body-created slot into the body scope (a
+  // binding created by an earlier deferred read would otherwise leak past
+  // the loop) and patch the placeholder offsets, BEFORE the back-edge close
+  // scan so a captured candidate isolates per iteration like any other body
+  // binding.
+  for (const auto &placeholder : forResetPlaceholders) {
+    const ssize_t slot = FindSymbolIndex(placeholder.first);
+    if (slot < 0) {
+      continue;
+    }
+    RegisterBlockOwned(slot);
+    for (size_t instIdx : placeholder.second) {
+      CurrentCode().insts[instIdx].offset = slot;
+    }
+  }
 
-  // Back-edge per-round upvalue closes: closing at the round boundary
-  // freezes this round's ELEMENT binding into the closures' upvalues, so the
-  // next round's captures start fresh (per-iteration element binding).
-  // Emitted only when a body closure actually captured the element --
-  // uncaptured loops keep their exact pre-block-scoping bytecode (and JIT
-  // traceability). The continue target is repointed to the close block so
-  // the `continue` path isolates rounds identically.
+  // Back-edge per-iteration upvalue closes: closing at the iteration boundary
+  // freezes this iteration's bindings into the closures' upvalues, so the
+  // next iteration's captures start fresh (per-iteration binding). Emitted
+  // only for slots that a body closure actually captured -- uncaptured loops
+  // keep their exact pre-block-scoping bytecode (and JIT traceability). The
+  // continue target is repointed to the close block so the `continue` path
+  // isolates iterations identically.
   const auto capturedInBody = CapturedSlotsSince(capturedBeforeBody);
+  std::unordered_set<ssize_t> captured(capturedInBody.cbegin(), capturedInBody.cend());
   std::vector<ssize_t> closeSlots;
-  if (!elemRouteExtern) {
-    bool elemCaptured = false;
-    for (ssize_t capturedSlot : capturedInBody) {
-      if (capturedSlot == elemIndex) {
-        elemCaptured = true;
-        break;
-      }
-    }
-    // Module-level closures read their captures through baked LoadGlobal
-    // offsets rather than frame-slot captures: consult the codes-level view
-    // too, or the per-round element close never fires at module scope.
-    if (!elemCaptured && CapturedNamesSince(capturedNamesBeforeBody).count(elemName) > 0) {
-      elemCaptured = true;
-    }
-    if (elemCaptured) {
-      closeSlots.emplace_back(elemIndex);
+  const auto &forScopePool = symbolPool(CurrentCodeIndex());
+  for (ssize_t ownedSym : blockOwnedScopes_.back().syms) {
+    const bool nameCaptured = ownedSym >= 0 && static_cast<size_t>(ownedSym) < forScopePool.size() &&
+                              NameForwardCaptured(CurrentCodeIndex(), forScopePool[static_cast<size_t>(ownedSym)]);
+    if (captured.count(ownedSym) > 0 || nameCaptured) {
+      closeSlots.emplace_back(ownedSym);
     }
   }
   const size_t closeBlockIndex = CurrentCode().insts.size();
@@ -1223,34 +1242,14 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
   loopTryDepths_.pop_back();
   pendingLoopCodeIndices_.pop_back();
 
-  // Loop exit: the element's fresh binding dies. A shadowed outer binding
-  // (including an imported module namespace) gets its original pool index
-  // restored so post-loop references resolve to it again; the dead slots are
-  // cleared so they do not pin their last heap values.
-  if (!elemRouteExtern) {
-    if (elemShadowedIndex >= 0) {
-      symbolIndexMap(CurrentCodeIndex())[elemName] = elemShadowedIndex;
-    } else {
-      // Dict-based frames keep the entry (runtime name resolution); the
-      // killed-name gate handles post-loop read visibility. Module-level
-      // element bindings persist (the module-level binding rule).
-      if (!UseDictAccess() && CurrentCode().type != CodeModule) {
-        symbolIndexMap(CurrentCodeIndex()).erase(elemName);
-        ExpireName(CurrentCodeIndex(), elemName);
-      }
-      // Module-level element slots are read by closures through the baked
-      // LoadGlobal offset (module globals are live views, not upvalues), so
-      // clearing here would hand every later closure read a void. The slot
-      // keeps the last element value until the module frame ends.
-      if (closeSlots.empty() && CurrentCode().type != CodeModule) {
-        AddInstruction({.inst = Inst_ClearSlot,
-                        .offset = elemIndex,
-                        .lineno = lineno,
-                        .colStart = element->columnStart,
-                        .colLen = forColLen});
-      }
-    }
-  }
+  // Loop exit: the body scope pops first (names die, shadowed bindings are
+  // restored, captured slots keep their value), and the deferred slot clears
+  // flush AFTER the pop -- flushing before it would miss every clear the pop
+  // defers (they would sit in the pending list until some later loop's exit
+  // flushed them, under a different code's slot indexing).
+  PopBlockScopeWithClear(capturedBeforeBody, lineno, element->columnStart, true);
+  FlushLoopClears();
+  RestoreMaybeUnassigned(marksBeforeFor);
 
   return true;
 }
@@ -1446,48 +1445,60 @@ bool Compiler::CompileForRangeSingle(StmtConstPtr stmt, ExprConstPtr rangeArg, c
     }
   }
 
-  // Loop body (control-flow bodies do NOT introduce a scope; only the
-  // ELEMENT keeps its per-round fresh binding -- the range counter doubles
-  // as the element slot). The element's displaced binding is restored
-  // manually at loop exit (no block scope pops here).
+  // Loop body (block scoping: body-created names are per-iteration bindings).
+  // The element registers here with the binding it displaces, so the scope
+  // pop restores the shadowed name and releases the element slot.
   pendingBreakJumps_.emplace_back(std::vector<size_t>());
   pendingContinueJumps_.emplace_back(std::vector<size_t>());
   loopTryDepths_.push_back(enclosingTries_.size());
   pendingLoopCodeIndices_.emplace_back(CurrentCodeIndex());
+  // Same zero-iteration rule as the generic path: the pre-loop flags return
+  // after the body compiles.
+  const auto marksBeforeRange = SnapshotMaybeUnassigned();
+  PushBlockScope();
   const size_t capturedBeforeRangeBody = SnapshotCapturedSlots();
-  const size_t capturedNamesBeforeRangeBody = SnapshotCapturedNames();
-  const size_t poolSizeBeforeRangeBody = symbolPool(CurrentCodeIndex()).size();
-  PushActiveLoopElement(elemRouteExtern ? -1 : elemIndex);
-  const auto marksBeforeRangeBody = SnapshotMaybeUnassigned();
-  const int savedMarkClearLimitRange = markClearDepthLimit_;
-  controlFlowBodyDepth_ += 1;
-  markClearDepthLimit_ = controlFlowBodyDepth_;
+  if (!elemRouteExtern) {
+    RegisterBlockOwned(elemIndex, elemReplacedBinding);
+  }
+  // Iteration-start resets, same contract as the generic for-in path.
+  std::vector<std::pair<std::string, std::vector<size_t>>> rangeResetPlaceholders;
+  {
+    std::vector<std::string> resetCandidates;
+    ScanLoopBodyResetCandidates(body, len, resetCandidates);
+    for (const auto &name : resetCandidates) {
+      AddInstruction({.inst = Inst_ResetSlot,
+                      .offset = -1,
+                      .lineno = lineno,
+                      .colStart = element->columnStart,
+                      .colLen = forColLen});
+      rangeResetPlaceholders.emplace_back(name, std::vector<size_t>{CurrentCode().insts.size() - 1});
+    }
+  }
   for (size_t i = 0; i < len; ++i) {
     CallStmtHandler(body[i]);
   }
-  markClearDepthLimit_ = savedMarkClearLimitRange;
-  controlFlowBodyDepth_ -= 1;
-  PopActiveLoopElement();
-  RestoreMaybeUnassigned(marksBeforeRangeBody);
-  MarkFirstBindingsInPoolRange(poolSizeBeforeRangeBody, symbolPool(CurrentCodeIndex()).size());
-  // Back-edge per-round close for the element when a body closure captured
-  // it. The continue target is repointed to the close block so the continue
-  // path isolates rounds.
+  for (const auto &placeholder : rangeResetPlaceholders) {
+    const ssize_t slot = FindSymbolIndex(placeholder.first);
+    if (slot < 0) {
+      continue;
+    }
+    RegisterBlockOwned(slot);
+    for (size_t instIdx : placeholder.second) {
+      CurrentCode().insts[instIdx].offset = slot;
+    }
+  }
+  // Back-edge per-iteration closes for captured body bindings + the element.
+  // The continue target is repointed to the close block so the continue path
+  // isolates iterations.
   const auto capturedInRangeBody = CapturedSlotsSince(capturedBeforeRangeBody);
+  std::unordered_set<ssize_t> capturedRange(capturedInRangeBody.cbegin(), capturedInRangeBody.cend());
   std::vector<ssize_t> rangeCloseSlots;
-  if (!elemRouteExtern) {
-    bool elemCaptured = false;
-    for (ssize_t capturedSlot : capturedInRangeBody) {
-      if (capturedSlot == elemIndex) {
-        elemCaptured = true;
-        break;
-      }
-    }
-    if (!elemCaptured && CapturedNamesSince(capturedNamesBeforeRangeBody).count(elemName) > 0) {
-      elemCaptured = true;
-    }
-    if (elemCaptured) {
-      rangeCloseSlots.emplace_back(elemIndex);
+  const auto &rangeScopePool = symbolPool(CurrentCodeIndex());
+  for (ssize_t ownedSym : blockOwnedScopes_.back().syms) {
+    const bool nameCaptured = ownedSym >= 0 && static_cast<size_t>(ownedSym) < rangeScopePool.size() &&
+                              NameForwardCaptured(CurrentCodeIndex(), rangeScopePool[static_cast<size_t>(ownedSym)]);
+    if (capturedRange.count(ownedSym) > 0 || nameCaptured) {
+      rangeCloseSlots.emplace_back(ownedSym);
     }
   }
   const size_t rangeCloseBlockIndex = CurrentCode().insts.size();
@@ -1498,6 +1509,9 @@ bool Compiler::CompileForRangeSingle(StmtConstPtr stmt, ExprConstPtr rangeArg, c
                     .colStart = element->columnStart,
                     .colLen = forColLen});
   }
+  PopBlockScopeWithClear(capturedBeforeRangeBody, lineno, element->columnStart, true);
+  RestoreMaybeUnassigned(marksBeforeRange);
+
   // Increment block: counter += 1
   {
     InstCall loadIdx3 = {.inst = Inst_LoadLocal,
@@ -1534,9 +1548,14 @@ bool Compiler::CompileForRangeSingle(StmtConstPtr stmt, ExprConstPtr rangeArg, c
                        .colLen = forColLen};
   AddInstruction(jumpBack);
 
-  // Patch loop exit and break/continue jumps. The element's displaced
-  // binding is restored by the caller after this returns.
+  // Patch loop exit and break/continue jumps. The deferred slot clears flush
+  // here, at the exit every exit path (jump-false, break) falls into: the
+  // scope pop deferred them before the back-edge, so flushing anywhere
+  // inside the loop would release per-iteration values too early, and
+  // flushing at some later loop's exit would use this code's slot indexes on
+  // the wrong loop.
   const auto loopExitIndex = CurrentCode().insts.size();
+  FlushLoopClears();
   CurrentCode().insts[pendingJumpFalseIndex].offset = loopExitIndex;
   auto &breakJumps = pendingBreakJumps_.back();
   for (size_t jumpIdx : breakJumps) {

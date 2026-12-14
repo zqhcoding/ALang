@@ -52,7 +52,6 @@ okPath = "/tmp/spec_als_check_ok.al"
 fs.writeFile(okPath, "x = 1\n<: x\n")
 p2 = os.spawn([alsPath, "--check", okPath])
 out2 = ""
-s = void
 deadline = time.monotonicMs() + 5000
 while time.monotonicMs() < deadline && out2 == "" {
     s = p2.read()

@@ -49,7 +49,7 @@ fs.writeFile(CASE_WARN, caseWarn)
 
 # os.popen returns the child's stdout text; a non-zero child exit raises
 # ProcessError, so a plain call returning output already proves exit code 0.
-textWarn = ""
+textWarn = void
 try {
     textWarn = os.popen(ALBIN + " " + CASE_WARN + " 2>&1", "r")
 } catch e {
@@ -62,7 +62,7 @@ assert(textWarn.find(WARN_MSG) != -1, "case1: warning missing, got: " + textWarn
 # must be replayed so a cached run stays observably identical to the fresh
 # one. Without replay this case fails exactly like the suite's
 # single-worker round did (cache left by the main round).
-textWarnCached = ""
+textWarnCached = void
 try {
     textWarnCached = os.popen(ALBIN + " " + CASE_WARN + " 2>&1", "r")
 } catch e {
@@ -75,7 +75,7 @@ assert(textWarnCached.find(WARN_MSG) != -1, "case1b: replayed warning missing on
 fs.writeFile(CASE_SILENT, caseWarn)
 
 os.setEnv("AL_WARN_SUPPRESS", "1")
-textSilent = ""
+textSilent = void
 try {
     textSilent = os.popen(ALBIN + " " + CASE_SILENT + " 2>&1", "r")
 } catch e {
@@ -97,7 +97,7 @@ caseLater = caseLater + "SetG()\n"
 caseLater = caseLater + "assert(gLater == 5, \"later-declared global write works\")\n"
 fs.writeFile(CASE_LATER, caseLater)
 
-textLater = ""
+textLater = void
 try {
     textLater = os.popen(ALBIN + " " + CASE_LATER + " 2>&1", "r")
 } catch e {
@@ -122,7 +122,7 @@ fs.writeFile(CASE_LATE_DECL, caseLateDecl)
 
 LATE_DECL_MSG = "warning: extern 'x' declared after a local assignment"
 
-textLateDecl = ""
+textLateDecl = void
 try {
     textLateDecl = os.popen(ALBIN + " " + CASE_LATE_DECL + " 2>&1", "r")
 } catch e {
@@ -144,7 +144,7 @@ caseReadFirst = caseReadFirst + "assert(f() == 6, \"extern after a read rebinds\
 caseReadFirst = caseReadFirst + "assert(g == 1, \"outer updated through extern\")\n"
 fs.writeFile(CASE_READ_FIRST, caseReadFirst)
 
-textReadFirst = ""
+textReadFirst = void
 try {
     textReadFirst = os.popen(ALBIN + " " + CASE_READ_FIRST + " 2>&1", "r")
 } catch e {
