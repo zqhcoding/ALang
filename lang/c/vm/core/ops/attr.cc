@@ -45,19 +45,49 @@ constexpr size_t kInvalidAttrFlatIdx = static_cast<size_t>(-1);
 namespace lang {
 namespace vm {
 
-Slot VM::CallPropertyAccessor(Object *obj, uint32_t slotFlat, std::vector<Slot> &&args) {
-  if (slotFlat >= obj->flatAttrs.size()) {
-    throw RuntimeError("property accessor closure is missing on the instance (class init did not run?)",
-                       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-  }
-  // Borrow the closure: the args vector retains the receiver for the whole
-  // nested execution, and CallSlotFunction copies the callable slot.
-  const Slot funcSlot = obj->flatAttrs[slotFlat];
-  if (funcSlot.Type() != SlotFunction) {
-    throw RuntimeError("property accessor slot does not hold a function closure", GetCurrentFileName(),
-                       GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+Slot VM::CallPropertyAccessor(Object *obj, uint32_t accessorHandle, std::vector<Slot> &&args) {
+  Slot funcSlot;
+  if ((accessorHandle & kAccessorViaCodeFlag) != 0) {
+    // Free-variable-less accessor: resolve the shared per-class-code closure
+    // (built on first use with the class's defining module, mirroring the
+    // DefineFunc cache shape).
+    const size_t codeIdx = accessorHandle & ~kAccessorViaCodeFlag;
+    if (codeIdx == 0 || codeIdx >= codes_.size()) {
+      throw RuntimeError("property accessor code index is out of range", GetCurrentFileName(), GetCurrentLineno(),
+                         GetCurrentColStart(), GetCurrentColLen());
+    }
+    Code &accCode = const_cast<Code &>(codes_[codeIdx]);
+    auto *cached = static_cast<CallableExt *>(accCode.cachedPlainMethodClosure);
+    if (cached == nullptr) {
+      auto *callable = new CallableExt();
+      callable->codeIndex = codeIdx;
+      callable->module = accCode.definingModulePtr_ != 0 ? reinterpret_cast<Object *>(accCode.definingModulePtr_)
+                                                         : E().frame_->moduleObject;
+      callable->upvalues = nullptr;
+      accCode.cachedPlainMethodClosure = callable;
+      cached = callable;  // the constructor's initial refcount is the cache's ref
+    }
+    // Every handout owns its reference: the local slot's destructor releases
+    // it (Slot::Function does not retain; the slot inherits the handout).
+    cached->retain();
+    funcSlot = Slot::Function(cached);
+  } else {
+    if (accessorHandle >= obj->flatAttrs.size()) {
+      throw RuntimeError("property accessor closure is missing on the instance (class init did not run?)",
+                         GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
+    // Borrow the closure: the args vector retains the receiver for the whole
+    // nested execution, and CallSlotFunction copies the callable slot.
+    funcSlot = obj->flatAttrs[accessorHandle];
+    if (funcSlot.Type() != SlotFunction) {
+      throw RuntimeError("property accessor slot does not hold a function closure", GetCurrentFileName(),
+                         GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
   }
   return CallSlotFunction(funcSlot, args);
+}
+}
+return CallSlotFunction(funcSlot, args);
 }
 
 void VM::InstLoadAttr(ssize_t offset) {

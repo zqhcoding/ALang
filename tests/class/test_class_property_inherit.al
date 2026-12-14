@@ -1,7 +1,7 @@
 # Accessor inheritance: base accessors work on derived instances, derived
 # classes override accessors, and a declared method beats an accessor in the
 # dispatch chain (a method/accessor name clash is a compile error, so the
-# priority contract is pinned by the rejection below plus the override
+# priority rule is checked by the rejection below plus the override
 # behavior). (issue: class property accessors)
 
 class Base {

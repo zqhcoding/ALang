@@ -1989,9 +1989,17 @@ class VM {
     }
     return codes_[obj->classCodeIndex].weakAttrInternIds.Find(attrId) != nullptr;
   }
+  // High bit of the accessor dispatch handle: set = the value is the
+  // accessor's Code index (shared closure), clear = the instance's flat
+  // slot index. Flat slot indexes stay far below this bit (symbol pools
+  // are small).
+  static constexpr uint32_t kAccessorViaCodeFlag = 0x80000000u;
   // Property accessor dispatch lookup: bit 0 (1) = getter available,
-  // bit 1 (2) = setter available; the out params hold the instance's flat
-  // index of the hidden accessor closures. 0 = no accessor for attrId.
+  // bit 1 (2) = setter available; the out params hold either the instance's
+  // flat index of a hidden accessor closure stored per instance (free-var
+  // accessors) or the accessor's Code index with kAccessorViaCodeFlag set
+  // (free-var-less accessors: the VM resolves their shared closure from the
+  // class code). 0 = no accessor for attrId.
   int PropertyAccessorLookup(const Object *obj, uint32_t attrId, uint32_t &getSlotFlat, uint32_t &setSlotFlat) const {
     if (obj->classCodeIndex == 0 || obj->classCodeIndex >= codes_.size()) {
       return 0;
@@ -2011,11 +2019,15 @@ class VM {
     }
     return flags;
   }
-  // Runs the hidden accessor method closure stored on the instance's flat
-  // slot (bound at class init). The receiver is args[0] (`this`); setters
-  // pass the value as args[1]. Same nested-execution contract as the
-  // map/filter callback path (CallSlotFunction).
-  Slot CallPropertyAccessor(Object *obj, uint32_t slotFlat, std::vector<Slot> &&args);
+  // Runs the hidden accessor method closure. The handle is the value
+  // PropertyAccessorLookup produced: with kAccessorViaCodeFlag set it names
+  // the accessor's Code (the closure is the per-class-code shared one,
+  // built on first use with the class's defining module); otherwise it is
+  // the instance's flat slot of an instance-stored closure (free-var
+  // accessors, bound at class init). The receiver is args[0] (`this`);
+  // setters pass the value as args[1]. Same nested-execution contract as
+  // the map/filter callback path (CallSlotFunction).
+  Slot CallPropertyAccessor(Object *obj, uint32_t accessorHandle, std::vector<Slot> &&args);
   // Flat-index form for the fused/imm paths (no name on the stack - the
   // receiver's class symbol at that index decides).
   bool WeakAttrFlatOn(const Object *obj, size_t flatIdx) const {

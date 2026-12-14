@@ -482,7 +482,9 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
       // an accessor -- that is an override, handled by fillInfoAttrs).
       // A weak slot with the same name declared earlier in this body is the
       // mutual-exclusion clash (the post-pass below catches the reverse
-      // order); the duplicate rejection covers every other re-declaration.
+      // order; here the duplicate rejection would fire first and name the
+      // wrong rule). The duplicate rejection covers every other
+      // re-declaration.
       if (codes_[classCodeIndex].classWeakAttrNames.count(attrName) > 0) {
         frontend::RaiseFrontendFatal(parser_->filename(), propStmt.name->lineStart, propStmt.name->columnStart, 1,
                                      "the weak modifier and the property accessor for '" + attrName +
@@ -560,8 +562,7 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
       if (isReservedGet || isReservedSet) {
         frontend::RaiseFrontendFatal(parser_->filename(), 0, 0, 1,
                                      "attribute '" + an + "' conflicts with the accessor implementation of property '" +
-                                       (isReservedGet ? an.substr(6) : an.substr(6)) + "' in class '" + className +
-                                       "'");
+                                       an.substr(6) + "' in class '" + className + "'");
       }
     }
   }
@@ -724,8 +725,14 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
   // the Code entries must exist before any accessor body compiles. Each
   // accessor is a real method (`__get_x` / `__set_x`) registered in the
   // method table under its mangled name; the `_` prefix lands it in
-  // privateMethods, so the instance-stored closure stays inaccessible from
-  // outside the class while the VM dispatch reads it through the mirror.
+  // privateMethods, so the dispatch stays class-internal while the VM
+  // resolves the closure.
+  // Free-variable-less accessors occupy NO class symbol and NO instance
+  // slot, and the class init emits no DefineFunc for them: the VM calls
+  // them through the per-class-code cached closure (the same shape as
+  // cachedPlainMethodClosure). Accessors whose bodies capture free
+  // variables keep the DefineFunc + instance-slot form (their closures
+  // bind the class-init frame's scope, one per init run).
   struct AccessorCodes {
     size_t getCodeIdx = 0;
     size_t setCodeIdx = 0;
@@ -738,25 +745,6 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
     AccessorCodes entry;
     entry.stmt = propStmtPtr;
     auto createAccessorCode = [&](const std::string &mangled) {
-      // Same shape as the method pre-registration: DefineFunc during class
-      // init creates the closure, StoreLocal parks it on the instance's flat
-      // slot (the accessor dispatch mirror reads exactly that slot).
-      int nameColLen = static_cast<int>(mangled.size());
-      InstCall defineAccessor = {.inst = Inst_DefineFunc,
-                                 .offset = static_cast<ssize_t>(codes_.size()),
-                                 .lineno = propStmt.name->lineStart,
-                                 .colStart = propStmt.name->columnStart,
-                                 .colLen = nameColLen};
-      AddInstruction(defineAccessor);
-      ssize_t accSymIndex = AddSymbolTo(classCodeIndex, mangled);
-      if (accSymIndex >= 0) {
-        InstCall storeAccessor = {.inst = Inst_StoreLocal,
-                                  .offset = accSymIndex,
-                                  .lineno = propStmt.name->lineStart,
-                                  .colStart = propStmt.name->columnStart,
-                                  .colLen = nameColLen};
-        AddInstruction(storeAccessor);
-      }
       Code methodCode{.type = CodeFunction, .name = className + "::" + mangled};
       methodCode.parentClassCodeIndex = classCodeIndex;
       methodCode.sourceFile = filename_;
@@ -1082,6 +1070,47 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
     if (codes.setCodeIdx != 0) {
       compileAccessorBody(codes.setCodeIdx, propStmt.setLen, propStmt.setBody, false, propStmt.setterParam);
     }
+  }
+
+  // Free-variable accessors keep the instance-slot form: DefineFunc builds
+  // the closure (binding the class-init frame's scope) and StoreLocal parks
+  // it on the instance's flat slot. Free-variable-less accessors get no
+  // instruction here - the VM dispatch builds their shared closure from the
+  // Code on first use.
+  for (const auto &propStmtPtr : propertyMembers) {
+    const auto &propStmt = propStmtPtr->stmt.Property;
+    const auto &attrName = *propStmt.name->expr.Name.identifier;
+    auto accessorIt = accessorCodeMap.find(attrName);
+    if (accessorIt == accessorCodeMap.end()) {
+      continue;
+    }
+    const AccessorCodes &codes = accessorIt->second;
+    auto storeIfCapturing = [&](size_t methodCodeIdx, const std::string &mangled) {
+      if (methodCodeIdx == 0 || codes_[methodCodeIdx].freeVarNames.empty()) {
+        return;
+      }
+      int nameColLen = static_cast<int>(mangled.size());
+      InstCall defineAccessor = {.inst = Inst_DefineFunc,
+                                 .offset = static_cast<ssize_t>(methodCodeIdx),
+                                 .lineno = propStmt.name->lineStart,
+                                 .colStart = propStmt.name->columnStart,
+                                 .colLen = nameColLen};
+      AddInstruction(defineAccessor);
+      ssize_t accSymIndex = AddSymbolTo(classCodeIndex, mangled);
+      if (accSymIndex < 0) {
+        frontend::RaiseFrontendFatal(
+          parser_->filename(), propStmt.name->lineStart, propStmt.name->columnStart, 1,
+          "cannot allocate the accessor slot for property '" + attrName + "' in class '" + className + "'");
+      }
+      InstCall storeAccessor = {.inst = Inst_StoreLocal,
+                                .offset = accSymIndex,
+                                .lineno = propStmt.name->lineStart,
+                                .colStart = propStmt.name->columnStart,
+                                .colLen = nameColLen};
+      AddInstruction(storeAccessor);
+    };
+    storeIfCapturing(codes.getCodeIdx, "__get_" + attrName);
+    storeIfCapturing(codes.setCodeIdx, "__set_" + attrName);
   }
 
   codeStack_.pop();
@@ -1638,7 +1667,7 @@ bool Compiler::CompileProperty(StmtConstPtr stmt) {
                        ? *propStmt.name->expr.Name.identifier
                        : "?";
   frontend::RaiseFrontendFatal(parser_->filename(), stmt->lineStart, stmt->columnStart, 1,
-                               "the property declaration is only valid inside a class body (property '" + name + "'");
+                               "property '" + name + "' is only valid inside a class body");
   return false;
 }
 

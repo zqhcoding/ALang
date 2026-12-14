@@ -595,6 +595,33 @@ int64_t JitNewObject(int64_t classSlotData, int64_t argCount, int64_t argValuesP
       obj->flatAttrs[i] = std::move(vm->E().frame_->vars[i]);
     }
 
+    // Accessor properties take user-provided constructor arguments through
+    // the setter (same contract as InstNewObject; declared defaults land in
+    // the backing slot directly). The scan is skipped outright for classes
+    // without accessors - the overwhelmingly common shape.
+    if (!classCode.getterSlotFlat.Empty() || !classCode.setterSlotFlat.Empty()) {
+      for (size_t i = 0; i < argCount && i < classCode.symInternIds.size(); ++i) {
+        if (argValuesPtr == 0) {
+          break;
+        }
+        uint64_t *rawArgs = reinterpret_cast<uint64_t *>(argValuesPtr);
+        Slot argSlot = Slot::FromRawAdoptRef(rawArgs[i]);
+        if (argSlot.Type() == SlotVoid) {
+          continue;
+        }
+        uint32_t setHandle = 0;
+        uint32_t unusedGet = 0;
+        const int accFlags = vm->PropertyAccessorLookup(obj, classCode.symInternIds[i], unusedGet, setHandle);
+        if ((accFlags & 2) != 0) {
+          obj->flatAttrs[i] = Slot::Void();
+          std::vector<Slot> setterArgs;
+          setterArgs.emplace_back(Slot::MakeObject(obj));
+          setterArgs.emplace_back(std::move(argSlot));
+          vm->CallPropertyAccessor(obj, setHandle, std::move(setterArgs));
+        }
+      }
+    }
+
     // Pop init frame -- close any open upvalues before popping, matching
     // InstNewObject (vm.cc:7225-7229). Class init bytecode may open upvalues
     // (e.g., closures capturing enclosing scope); skipping the close would

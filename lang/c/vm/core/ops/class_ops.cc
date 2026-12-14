@@ -391,6 +391,17 @@ void VM::InstDefineClass(ssize_t offset) {
   classSlot = Slot::Class(new CallableExt());
   classSlot.GetCallable()->codeIndex = offset;
   classSlot.GetCallable()->module = E().frame_->moduleObject;
+  // Bind the class's captured variables from the compile-time records: the
+  // defining frame's slots (EnclosingLocal) or the defining frame's own
+  // upvalues (EnclosingUpvalue). Instance initialization shares this array
+  // with the init frame, so a method closure created during initialization
+  // binds the same slot its capture site resolved to. Runtime-lookup records
+  // (module-level classes) bind nothing here; method captures fall back to a
+  // name search as before.
+  classSlot.GetCallable()->upvalues = BindClosureUpvalues(codes_[offset]);
+  if (classSlot.GetCallable()->upvalues != nullptr) {
+    classSlot.GetCallable()->upvalueCount = static_cast<int>(codes_[offset].freeVarNames.size());
+  }
   // Classes can be defined inside functions, so parallel workers insert the
   // same class code index concurrently; the map rehash must not tear.
   {
@@ -876,12 +887,18 @@ void VM::InstNewObject(ssize_t offset) {
   E().frame_ = PushFrame(classCodeIndex);
   E().frame_->type = CodeClass;
   E().frame_->moduleObject = static_cast<Object *>(classSlot.GetCallable()->module);
+  // The init frame shares the class's captured variables: method closures
+  // created during initialization record EnclosingUpvalue against the
+  // class's capture list, and this array is what those records index.
+  E().frame_->upvalues = classSlot.GetCallable()->upvalues;
 
   // Initialize vars with initArgs (bind by attribute order)
-  // Use classCode.constants for default values if not provided
+  // Use classCode.constants for default values when the call site passed
+  // nothing (void slots - the class-call handler only forwards user-provided
+  // values; declared defaults bypass the accessor setter, see the pass below).
   for (size_t i = 0; i < classCode.symbols.size(); ++i) {
     Slot varSlot;
-    if (i < argsSize) {
+    if (i < argsSize && initArgs[i].Type() != SlotVoid) {
       varSlot = initArgs[i];
     } else if (i < classCode.constants.size() && classCode.constants[i].type != End) {
       // Use default value from constants (pre-converted). A tensor-declared
@@ -942,6 +959,41 @@ void VM::InstNewObject(ssize_t offset) {
     }
     obj->flatAttrs[i] = std::move(E().frame_->vars[i]);
     obj->NoteAttrValue(obj->flatAttrs[i]);
+  }
+
+  // Accessor properties take user-provided constructor arguments through the
+  // setter (C# object-initializer semantics): the declared default filled the
+  // backing slot directly during the default fill, but a caller-supplied
+  // value goes through the user code. Run after the flat array is complete so
+  // the hidden accessor closures are in place, and after PopFrame-equivalent
+  // bookkeeping is unnecessary - the nested call re-enters with its own
+  // frames (CallSlotFunction contract). Deferred to the temp-root guarded
+  // zone below via pendingSetterCalls.
+  {
+    std::vector<std::pair<uint32_t, Slot>> pendingSetterCalls;
+    for (size_t i = 0; i < argsSize && i < classCode.symInternIds.size(); ++i) {
+      if (initArgs[i].Type() == SlotVoid) {
+        continue;
+      }
+      uint32_t setSlotFlat = 0;
+      uint32_t unusedGet = 0;
+      const int accFlags = PropertyAccessorLookup(obj, classCode.symInternIds[i], unusedGet, setSlotFlat);
+      if ((accFlags & 2) != 0) {
+        pendingSetterCalls.emplace_back(setSlotFlat, initArgs[i]);
+        // The accessor property's own backing slot stays void: the setter
+        // owns where the value lands.
+        obj->flatAttrs[i] = Slot::Void();
+      }
+    }
+    if (!pendingSetterCalls.empty()) {
+      GcCollector::TempRootGuard objGuard(reinterpret_cast<GcHeader *>(obj));
+      for (auto &call : pendingSetterCalls) {
+        std::vector<Slot> setterArgs;
+        setterArgs.emplace_back(Slot::MakeObject(obj));
+        setterArgs.emplace_back(std::move(call.second));
+        CallPropertyAccessor(obj, call.first, std::move(setterArgs));
+      }
+    }
   }
 
   // Pop init frame

@@ -419,14 +419,11 @@ void VM::InstDoCallKw(ssize_t offset) {
       filled[paramIdx] = 1;
       filledNames[kw.first] = "keyword";
     }
-    // Fill unspecified attributes with their declared default values (mirrors
-    // InstNewObject's constants fallback), so `mod.Box(kw=..)` keeps the
-    // defaults of the attributes the caller omitted.
-    for (size_t i = 0; i < paramsSize; ++i) {
-      if (!filled[i] && i < classCode.constants.size() && classCode.constants[i].type != End) {
-        initArgs[i] = ConvertConstType(classCode.constants[i]);
-      }
-    }
+    // Unspecified attributes stay VOID here: InstNewObject's constants
+    // fallback fills their declared defaults, and the void slots tell its
+    // accessor-setter pass which values are user-provided (constructor
+    // arguments go through the setter; declared defaults write the backing
+    // slot directly).
     // Push class slot + reordered args, delegate to InstNewObject
     stack.EmplaceBack(funcSlot);
     for (auto &arg : initArgs) {

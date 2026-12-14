@@ -1345,8 +1345,25 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
             // User provided value - compile it
             CallExprHandler(userValIter->second);
           } else if (info.attrDefaults[i] != nullptr) {
-            // Has default value
-            if (info.attrDefaults[i]->type == ExprType_Literal) {
+            // Has default value. An accessor property's default bypasses the
+            // setter: push the placeholder, the runtime constants fallback
+            // writes the backing slot directly (constructor ARGUMENTS go
+            // through the setter; declared defaults do not).
+            const auto &defaultClassCode = codes_[info.classCodeIndex];
+            const bool isAccessorAttr = defaultClassCode.classGetterNames.count(attrName) > 0 ||
+                                        defaultClassCode.classSetterNames.count(attrName) > 0;
+            if (isAccessorAttr) {
+              int callColLen = expr->columnEnd - expr->columnStart;
+              if (callColLen < 1) {
+                callColLen = 1;
+              }
+              InstCall loadVoid = {.inst = Inst_LoadConst,
+                                   .offset = -1,
+                                   .lineno = lineno,
+                                   .colStart = funcNameExpr->columnStart,
+                                   .colLen = callColLen};
+              AddInstruction(loadVoid);
+            } else if (info.attrDefaults[i]->type == ExprType_Literal) {
               // Literal default: push constant directly
               CallExprHandler(info.attrDefaults[i]);
             } else {
@@ -1374,7 +1391,23 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
             const auto &namedClassCode = codes_[info.classCodeIndex];
             auto namedSymIt = namedClassCode.symbolIndex.find(attrName);
             bool hasValue = false;
-            if (namedSymIt != namedClassCode.symbolIndex.end()) {
+            const bool namedIsAccessor = namedClassCode.classGetterNames.count(attrName) > 0 ||
+                                         namedClassCode.classSetterNames.count(attrName) > 0;
+            if (namedIsAccessor) {
+              // Accessor property: the default bypasses the setter (see the
+              // literal-default branch above).
+              int callColLen = expr->columnEnd - expr->columnStart;
+              if (callColLen < 1) {
+                callColLen = 1;
+              }
+              InstCall loadVoid = {.inst = Inst_LoadConst,
+                                   .offset = -1,
+                                   .lineno = lineno,
+                                   .colStart = funcNameExpr->columnStart,
+                                   .colLen = callColLen};
+              AddInstruction(loadVoid);
+              hasValue = true;
+            } else if (namedSymIt != namedClassCode.symbolIndex.end()) {
               size_t namedSymIdx = static_cast<size_t>(namedSymIt->second);
               if (namedSymIdx < namedClassCode.constants.size() && namedClassCode.constants[namedSymIdx].type != End) {
                 // Constant default (own or patched from the parent): copy it
@@ -1664,7 +1697,23 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
           // Regular attribute
           auto iter = attrValueMap.find(sym);
           if (iter == attrValueMap.end()) {
-            // Symbol not in attrValueMap - could be an inherited attribute or nested class
+            // Symbol not in attrValueMap - could be an inherited attribute or nested class.
+            // An accessor property's default bypasses the setter: push the
+            // placeholder, the runtime constants fallback writes the backing
+            // slot directly (constructor ARGUMENTS go through the setter;
+            // declared defaults do not).
+            const bool seqIsAccessor =
+              classCode.classGetterNames.count(sym) > 0 || classCode.classSetterNames.count(sym) > 0;
+            if (seqIsAccessor) {
+              InstCall loadVoid = {.inst = Inst_LoadConst,
+                                   .offset = -1,
+                                   .lineno = lineno,
+                                   .colStart = funcNameExpr->columnStart,
+                                   .colLen = seqColLen};
+              AddInstruction(loadVoid);
+              ++argsPushed;
+              continue;
+            }
             // Check if this symbol has a constant at this position
             if (symIdx < classCode.constants.size() && classCode.constants[symIdx].type != End) {
               // Inherited attribute or attribute with default - load from constants
@@ -1738,7 +1787,20 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
             // User provided value - compile it
             CallExprHandler(iter->second.second);
           } else if (iter->second.second != nullptr) {
-            // Has default value
+            // Has default value. An accessor property's default bypasses the
+            // setter (see the attrValueMap-miss branch above).
+            const bool defIsAccessor =
+              classCode.classGetterNames.count(sym) > 0 || classCode.classSetterNames.count(sym) > 0;
+            if (defIsAccessor) {
+              InstCall loadVoid = {.inst = Inst_LoadConst,
+                                   .offset = -1,
+                                   .lineno = lineno,
+                                   .colStart = funcNameExpr->columnStart,
+                                   .colLen = seqColLen};
+              AddInstruction(loadVoid);
+              ++argsPushed;
+              continue;
+            }
             if (iter->second.second->type == ExprType_Literal) {
               // Literal default: load from class constants, add to current pool
               ssize_t attrSymIndex = static_cast<ssize_t>(symIdx);

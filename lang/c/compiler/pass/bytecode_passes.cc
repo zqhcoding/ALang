@@ -743,8 +743,8 @@ PassResult AttrImmFusionPass::RunOnCode(PassContext *context, size_t codeIndex, 
   bool changed = false;
   // Property accessor names must stay on the generic handlers in every scope
   // except the accessor's own body (the compiler emits the direct Imm form
-  // there itself). Belt-and-braces: even without the registration filter,
-  // the parent class accessor sets veto the rewrite here.
+  // there itself). The parent class accessor sets veto the rewrite here
+  // even without the registration filter.
   const Code *parentClass = nullptr;
   if (code->parentClassCodeIndex > 0 && code->parentClassCodeIndex < context->codes->size() &&
       (*context->codes)[code->parentClassCodeIndex].type == CodeClass) {
