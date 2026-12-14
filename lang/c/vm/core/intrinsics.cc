@@ -361,16 +361,13 @@ void VM::InstLoadIntrin(ssize_t offset) {
     case intrinsic::IntrinsicType_WeakSet: {
       intrinSlot = Slot::Intrinsic(intrinsic::IntrinsicType_WeakSet);
       break;
-    }
-    case intrinsic::IntrinsicType_reactive: {
-      intrinSlot = Slot::Intrinsic(intrinsic::IntrinsicType_reactive);
-      break;
-    }
-    default:
-      break;
+    } break;
   }
+  default:
+    break;
+}
 
-  CurrentStack().EmplaceBack(std::move(intrinSlot));
+CurrentStack().EmplaceBack(std::move(intrinSlot));
 }
 
 // Load an ops by offset.
@@ -521,8 +518,6 @@ void VM::InstCallIntrin(ssize_t offset) {
     case intrinsic::IntrinsicType_WeakSet:
       resultSlot = IntrWeakContainer(argsSize, posCount, kwPairCount, intrinsicSlot);
       break;
-    case intrinsic::IntrinsicType_reactive:
-      resultSlot = IntrReactive(argsSize, posCount, kwPairCount, intrinsicSlot);
       break;
     default: {
       std::string dump;
@@ -1332,31 +1327,10 @@ Slot VM::IntrPrint(size_t argsSize, size_t posCount, size_t kwPairCount, const S
   return resultSlot;
 }
 
-Slot VM::IntrReactive(size_t argsSize, size_t posCount, size_t kwPairCount, const Slot &intrinsicSlot) {
-  (void)posCount;
-  (void)kwPairCount;
-  (void)intrinsicSlot;
-  if (argsSize != 1) {
-    TypeError ex("reactive(x) takes exactly one argument", GetCurrentFileName(), GetCurrentLineno(),
-                 GetCurrentColStart(), GetCurrentColLen());
-    throw ex;
-  }
-  const auto &x = CurrentStack()[CurrentStack().Size() - argsSize];
-  if (x.Type() == SlotObject) {
-    auto *o = static_cast<Object *>(x.GetPtr());
-    if (o->listData == nullptr && o->dictData == nullptr && o->setData == nullptr) {
-      TypeError ex("reactive(x) requires a list, dict or set", GetCurrentFileName(), GetCurrentLineno(),
-                   GetCurrentColStart(), GetCurrentColLen());
-      throw ex;
-    }
-  } else {
-    TypeError ex("reactive(x) requires a list, dict or set", GetCurrentFileName(), GetCurrentLineno(),
-                 GetCurrentColStart(), GetCurrentColLen());
-    throw ex;
-  }
-  // Identity-preserving: return x unchanged (no wrapper object). Observation
-  // attaches through observeWrite/observeRead on the container itself.
-  return x;
+(void)posCount;
+(void)kwPairCount;
+(void)intrinsicSlot;
+if (argsSize != 1) {
 }
 
 // IntrRead: readLine, input, feedInput, setRawMode, readRaw, open.
@@ -1451,12 +1425,12 @@ Slot VM::IntrRead(size_t argsSize, size_t posCount, size_t kwPairCount, const Sl
         // waiting never delivers EOF for these on macOS (kqueue accepts
         // the registration but the EOF/state edge after the buffered data
         // is consumed never arrives; see StdinReadsSync). Synchronous
-        // line read with the readLine keep-terminator contract: a
-        // '\n'-terminated line keeps it, a terminator-less last fragment is
-        // returned bare, and EOF with no bytes maps to void.
+        // line read with the mainstream strip-terminator contract: the
+        // '\n'/'\r' terminator is stripped, a terminator-less last fragment
+        // is returned bare, and EOF with no bytes maps to void.
         if (StdinReadsSync()) {
-          // Keep-terminator contract on the redirected-file path: the line
-          // keeps its terminator, a terminator-less last fragment is
+          // Strip-terminator contract on the redirected-file path: the
+          // line loses its terminator, a terminator-less last fragment is
           // returned bare, and EOF with no bytes maps to void (empty result
           // here). Queued feedInput bytes are consumed first (FIFO) and the
           // stream-sourced bytes are BOM-stripped -- see the helper.
@@ -1529,9 +1503,10 @@ Slot VM::IntrRead(size_t argsSize, size_t posCount, size_t kwPairCount, const Sl
       // exactly that way once, and readLine then silently returned void
       // here -- indistinguishable from EOF and undebuggable. The fallback
       // must block on a real synchronous read with the SAME contract as the
-      // coroutine path (keep-terminator line, void at EOF), working for
-      // every stdin kind (console / pipe / regular file) on every platform
-      // -- SyncReadByte provides the platform split.
+      // coroutine path (the helper keeps the terminator and the caller
+      // strips it, void at EOF), working for every stdin kind
+      // (console / pipe / regular file) on every platform -- SyncReadByte
+      // provides the platform split.
       if (E().currentCoro_ != nullptr) {
         E().currentCoro_->readLinePromptDone = false;
       }

@@ -2128,10 +2128,6 @@ class VM {
   Slot IntrSync(size_t argsSize, size_t posCount, size_t kwPairCount, const Slot &intrinsicSlot);
   // WeakRef(target): capture without a unit (see gc_weak.h for the protocol).
   Slot IntrWeakRef(size_t argsSize, size_t posCount, size_t kwPairCount, const Slot &intrinsicSlot);
-  // reactive(x): identity-preserving entry for trackable containers -- validates x
-  // is a list/dict/set and returns it unchanged (Vue-style call shape, no wrapper
-  // object; observation happens through observeWrite/observeRead on the container).
-  Slot IntrReactive(size_t argsSize, size_t posCount, size_t kwPairCount, const Slot &intrinsicSlot);
   // WeakKeyDict/WeakValueDict/WeakDict/WeakSet: empty weak containers.
   Slot IntrWeakContainer(size_t argsSize, size_t posCount, size_t kwPairCount, const Slot &intrinsicSlot);
   Slot IntrAttr(size_t argsSize, size_t posCount, size_t kwPairCount, const Slot &intrinsicSlot);
