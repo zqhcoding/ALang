@@ -6,6 +6,25 @@ This is a log, not a ruleset. Current behavior is authoritative in
 
 ## Recent Implementation Updates
 
+### Block Scope, Bare-Name Declaration, and Stripped Input (breaking)
+
+**Files modified:**
+- `lang/c/compiler/stmt_control.cc`, `stmt_try_io.cc`, `stmt_assign.cc`, `expr_name.cc`, `symbols.cc` - every brace-delimited body is a block scope; a name on a line by itself is a declaration; the compiler rejects a read of a pre-declared name that is not assigned on every path
+- `lang/c/compiler/instruction.list`, `lang/c/vm/core/ops/control.cc`, `load_store.cc`, `lang/c/jit/jit_runtime.cc` - `Inst_ResetSlot` clears a block-scoped slot when its block ends; closure captures bind to slots at compile time
+- `SPEC_zh.md`, `SPEC_en.md` - sections 3.4, 3.4.1, 5.2.2, 15.2, 23.2
+- `tests/control_flow/`, `tests/functions/`, `tests/SPEC/3_variables/4_scope/` - guards for each rule below
+
+**Breaking changes and migration:**
+
+1. A name first assigned inside a block (an `if`/`while`/`for`/`try` body, or a bare `{}` block) is a new binding of that block and disappears when the block ends. When the value must outlive the block, declare the name in the enclosing scope first by writing the name on a line by itself.
+2. The `try` body, each `catch` body, and the `finally` body are separate scopes. The catch variable is a new binding for each catch clause.
+3. The `for-in` element variable is a new binding on every iteration and disappears when the loop ends. A closure created inside an iteration captures the binding of that iteration.
+4. A name on a line by itself is a declaration: it creates the binding in the innermost block when no binding is visible, and it does nothing when a binding already exists. Reading such a name before it is assigned on every path is a compile error. Replace an `x = void` line used to prepare a conditional assignment with a bare-name declaration.
+5. `input()` always returns `str` and no longer infers a type. Convert explicitly where a number is needed, for example `int(input())`.
+6. `readLine()` returns the line without its line terminator. Append `"\n"` where the terminator was relied upon.
+7. The `static` and `inline` modifiers are compile errors. Remove them.
+8. Indentation no longer defines a block. Add braces around bodies that relied on indentation.
+
 ### SysMon Scheduler Model (service thread, wall-clock slices)
 
 **Files modified:**

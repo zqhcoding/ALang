@@ -7,7 +7,7 @@
 
 ## 现状
 
-SPEC §9.4：正向下标越界写自动扩容、空位填 int 0、上限 100 万；负向越界抛 IndexError。issue_65 定案记录了 invalid 槽位泄漏修复。
+SPEC §9.4：正向下标越界写自动扩容、空位填 int 0、上限 100 万；负向越界抛 IndexError。issue_65 的记录给出了 invalid 槽位泄漏的修复。
 
 ## 修复方向
 

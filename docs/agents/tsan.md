@@ -56,6 +56,8 @@ working procedure and the findings. Read it together with
 | py-check rc=1 | The system Python reports "Sanitizer load violates platform policy". This is not a compile error. Set `PYTHON_BIN`, or accept the binary from the failed run after verifying its mtime. |
 | Speed | ~5-10x slowdown. Widen the `timeout` budgets. Suite categories take minutes instead of seconds. |
 | Report volume | A cold boot of a real app can emit several warnings. Use `TSAN_OPTIONS=halt_on_error=0` to enumerate them all in one run. |
+| No line information | The binary carries no debug map and the object files are LTO bitcode, so neither `atos` nor `llvm-objdump` maps a frame address to a source line. A build that keeps debug information in the binary is needed to identify a field. |
+| Failure output | The suite runner prints the output of a standard test only through the leak gate summary, so a report is visible only when the test is re-run alone. |
 
 ## Race-hunt recipes
 
@@ -98,6 +100,53 @@ working procedure and the findings. Read it together with
    batch. Treat TSan reports as real defects, not noise.
 4. The first boot produced 7 warnings, all pointing at one site (the type-name
    cache). After the fix, the same boot reports only the forensics-ring class.
+
+## Findings (2026-12-13 session)
+
+Build: `bash build.sh -T` with the gate patch applied. Selection:
+`bash tests/run.sh --only coroutine,module/hotreload,module,list,set,dict --fresh`.
+The run covered the default round, the single-worker round, the
+forced-parallel round and the stress-scheduling round.
+
+1. **No report in the reload and container categories.** The list, dict, set,
+   module and module/hotreload categories ran without a report in the default
+   round. `module/test_module_concurrent_import` reports only when workers
+   start eagerly (item 4 below).
+2. **Workers still run slices while the main thread finishes `VM::Run`**
+   (`test_co_exit_during_churn`, `test_co_mn_exit_with_busy_coro`,
+   `test_co_mn_gc_result_waiters`). The main thread writes executor state that
+   lives on its own stack while a worker reads it inside `RunCoroSlice` or
+   `SyncModuleRootFromAttrs`. The unchanged tree reports the same shapes.
+   Tracked as `reviews/issues/issue_477_exit_worker_state_race_20261213.md`.
+3. **Concurrent `json.parse` calls race on the global error state of cJSON**
+   (`test_co_module_race_family`). Tracked as
+   `reviews/issues/issue_478_json_parse_global_error_race_20261213.md`.
+4. **A diagnostic check reads the code table length without the import
+   mutex** (`test_module_concurrent_import`). `FrameCodeSane` runs only with
+   memory debugging on. Tracked as
+   `reviews/issues/issue_479_concurrent_import_code_table_race_20261213.md`.
+5. **Guard tests that are racy programs under SPEC §14.5.** A coroutine that
+   reads a captured loop binding after a park, while the main coroutine
+   advances that binding, is an unsynchronized access to shared state.
+   `test_co_park_swap_invariant` fell into this shape once module-level block
+   bindings became frame slots. It now passes the loop counters as coroutine
+   arguments and runs without a report. `test_co_generator_reentry_cancel`
+   shares a list between coroutines without synchronization and reports on
+   the unchanged tree as well. `test_co_shared_object_race` stores one
+   object attribute from two workers by design and reports the same way.
+7. **Races on the socket close and wake paths**
+   (`test_co_socket_close_dispatch_race`, `test_co_socket_close_wake_race`):
+   a wake reads a native park entry that another thread is still
+   constructing, the socket timeout callback and a receive call share a
+   context field, and close races with receive. The unchanged tree reports
+   the same shapes. Tracked as
+   `reviews/issues/issue_480_socket_close_wake_races_20261213.md`.
+6. **Timing artifacts, not reports.** Under the 5-10x slowdown the three
+   cancel window tests (`test_co_cancel_select_window_race`,
+   `test_co_cancel_send_window_race`, `test_co_cancel_sleep_window_race`)
+   miss their window and fail their assertions on the unchanged tree too.
+   The safepoint and churn soak tests exceed their per-test budget inside a
+   loaded suite.
 
 ## Open issue linkage
 

@@ -586,7 +586,102 @@ arming); it is accepted as the cost of the fair-share foundation.
 | type_annot/annot_check | 3 | 91 | 30.33x |
 | type_annot/parametric_type | 3 | 615 | 205.00x |
 
+### Machine 3: Apple M4 (macOS)
+
+**Environment:** Apple M4, 24Gi RAM, macOS (arm64), clang (Command Line Tools)
+**Date:** 2026-12-13 | **Binary:** output/bin/al
+**Context:** recorded after the fixes to block scoping, closure capture, bare-name
+declarations, container observation, module reload and class property accessors.
+The tree before these fixes was built and measured on the same machine within the
+same hour, with the same script. Every row stays within +-4% of that measurement
+except two: module/import_cache_hit went from 333 ms to 283 ms (-15%), because a
+module-level block binding no longer writes the module namespace, and
+micro/str_truth reads 39 ms against 35 ms, which an interleaved re-measurement did
+not reproduce (46.6 ms against 45.4 ms, and 46.1 ms against 46.5 ms with the two
+binaries swapped). Several rows differ from
+the 10-05 table above (for example builtin/conv_int_str 100 -> 246,
+slice/slice_copy 236 -> 512, func/recursive_local 605 -> 926, and in the other
+direction string/char_at 1215 -> 209 and datastruct/dict_get_set 1486 -> 368).
+The tree before the fixes measures the same values, so those differences come
+from changes made between the two dates.
+
+Measurement note: a row can come out about 25% slower in one measurement and not
+in another, with either binary, when the two binaries are interleaved run by run
+(exception/try_catch_hot measured 141 ms and 186 ms as the median of the same
+binary). The likely cause is which core the scheduler picks for a short process.
+Compare medians of 7 runs, and re-measure a row before treating a difference
+under 15% as real.
+
+| Benchmark | C(ms) | AL(ms) | AL/C |
+|-----------|-------|--------|------|
+| arithmetic/heavy | 3 | 6 | 2.00x |
+| arithmetic/loop | 3 | 7 | 2.33x |
+| builtin/conv_int_str | 34 | 246 | 7.23x |
+| builtin/len_attr | 3 | 94 | 31.33x |
+| builtin/range_iter | 3 | 8 | 2.66x |
+| builtin/type_call | 3 | 321 | 107.00x |
+| datastruct/dict_get_set | 122 | 368 | 3.01x |
+| datastruct/list_append_pop | 5 | 1422 | 284.40x |
+| datastruct/list_index | 3 | 60 | 20.00x |
+| datastruct/set_member | 4 | 728 | 182.00x |
+| exception/throw_propagate | 3 | 80 | 26.66x |
+| exception/try_catch_hot | 3 | 141 | 47.00x |
+| format/fstr_interpolate | 10 | 166 | 16.60x |
+| func/closure_capture | 3 | 255 | 85.00x |
+| func/default_args | 3 | 110 | 36.66x |
+| func/kw_args | 3 | 123 | 41.00x |
+| func/recursive_local | 6 | 926 | 154.33x |
+| gc/gc_pause | 3 | 125 | 41.66x |
+| gc/gc_throughput | 3 | 346 | 115.33x |
+| loop/for_array_sum | 3 | 148 | 49.33x |
+| loop/for_range_n | 3 | 5 | 1.66x |
+| loop/while_simple | 3 | 9 | 3.00x |
+| micro/binop_float | 4 | 7 | 1.75x |
+| micro/binop_int | 3 | 9 | 3.00x |
+| micro/cmp_jump | 3 | 26 | 8.66x |
+| micro/len_call | 3 | 85 | 28.33x |
+| micro/local_load_store | 3 | 8 | 2.66x |
+| micro/str_subscript | 3 | 17 | 5.66x |
+| micro/str_truth | 3 | 39 | 13.00x |
+| module/import_cache_hit | 3 | 283 | 94.33x |
+| oop/class_instantiate | 3 | 351 | 117.00x |
+| oop/inherit_call | 3 | 7 | 2.33x |
+| oop/method_dispatch | 3 | 18 | 6.00x |
+| oop/mro_call | 3 | 8 | 2.66x |
+| recursion/deep | 3 | 85 | 28.33x |
+| recursion/fibonacci | 4 | 6 | 1.50x |
+| recursion/mutual | 3 | 28 | 9.33x |
+| slice/multi_assign | 3 | 632 | 210.66x |
+| slice/slice_copy | 3 | 512 | 170.66x |
+| slice/slice_step | 14 | 294 | 21.00x |
+| string/char_at | 3 | 209 | 69.66x |
+| string/concat | 3 | 5 | 1.66x |
+| string/find | 3 | 5 | 1.66x |
+| string/repeat | 3 | 5 | 1.66x |
+| string/replace | 3 | 5 | 1.66x |
+| string/reverse | 3 | 5 | 1.66x |
+| string/slice | 3 | 5 | 1.66x |
+| string/split | 3 | 6 | 2.00x |
+| string/starts_ends | 3 | 178 | 59.33x |
+| string/trim_count | 17 | 380 | 22.35x |
+| string/upper | 3 | 5 | 1.66x |
+| type_annot/annot_check | 3 | 127 | 42.33x |
+| type_annot/parametric_type | 3 | 968 | 322.66x |
+
 ## Test Baseline
+
+**Date:** 2026-12-13 | **Binary:** output/bin/al (macOS arm64 Release)
+**Commit:** recorded on the working tree that carries the fixes to block scoping,
+closure capture, bare-name declarations, container observation, module reload and
+class property accessors, before those fixes were committed. Fresh full suite on
+an idle machine: all seven rounds green (1634, 1600, 1599, 320, 80, 80 and 80
+tests), and the SPEC, unit test, GC memory and cache sub-suites pass. An earlier
+run of the same tree, taken while other heavy processes were active, failed two
+timing-sensitive cases: the SPEC http timeout test (its delay fixture was not
+reachable under load) and the stress-round generator re-entry test. The tree
+before the fixes fails the latter in 25 of 25 runs under the same load.
+
+---
 
 **Date:** 2026-12-09 (cross-platform close-out) | **Binary:** output/bin/al
 (macOS arm64 Release; Linux Deepin host gcc 12.3.0; Windows host MSVC Release)

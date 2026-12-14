@@ -536,9 +536,63 @@ function Level1() {
 }
 ```
 
-A block does not introduce a scope, because the scope model is function-level:
+Blocks introduce block scope:
 
-A scope ends where a function ends. A variable created inside an `if`, `while`, or `for` body, or inside a bare `{}` block, is still visible and still alive after that block ends. Reading or writing an outer variable inside a block acts on that variable directly, and no copy is made for the block. Crossing a function boundary is the only case that needs `extern` (see §6.7) or a closure capture.
+A scope ends where a function ends, and a block (an `if`/`while`/`for` body, or a bare `{}` block) introduces a block scope inside its function. Two rules apply:
+
+1. **New names bind in the innermost block**: when an assignment target does not exist in any enclosing scope, the binding is created in the innermost block and dies when that block ends (reading or writing the name afterwards is a compile error with a "created inside a block and died at block exit" message). A block-scoped binding captured by a closure stays alive as long as the closure does.
+2. **Existing names are assigned through**: when an assignment target already exists in some enclosing scope, the assignment writes that binding directly and does not shadow it. The conditional-initialization pattern keeps working: declare with a bare name in the enclosing scope first (see §3.4.1), then assign inside the branches.
+
+Crossing a function boundary still needs `extern` (see §6.7): a block-level assignment only passes through within the same function. `const` keeps its "must create a new binding" semantics; a `const` inside a block shadows the outer variable.
+
+for-in element names always create a **fresh binding per iteration** (aligned with JavaScript `let` for-of, Swift, Kotlin, and Go 1.22): each iteration is an independent binding, closures created in the loop body capture the current iteration's binding (including later writes in the same iteration), and the previous binding freezes when the next iteration starts. After the loop, the element name dies with the block (reading it after the loop is a compile error; an `extern` element name still writes through to the outer binding, see §5.2.2). A `while` counter variable is a plain local and keeps the shared-slot semantics.
+
+#### 3.4.1 Pre-declaration
+
+A single identifier on its own line is a declaration statement:
+
+```al
+h
+```
+
+After the declaration and before the first assignment, reading this name is a compile error; an assignment lifts that state. The declaration itself emits no instructions.
+
+New and existing bindings:
+
+- When the name has no binding in any visible scope, the declaration creates one. The binding is created in the innermost block and dies when that block ends; at function or module top level it stays alive. Example of the compile error after the declaration:
+
+  ```al
+  h
+  if ready {
+      h = compute()
+  }
+  print(h)             # compile error: h may be unassigned after an if without else
+  ```
+
+- When the name already has a binding (including builtin function names, `const` names, and names imported by `import`), the statement does nothing: it neither clears the bound value nor creates a shadow.
+- When the binding has expired with its block, the declaration creates it again.
+
+An assignment lifts the "may be unassigned" state when **every path that reaches the read has assigned the name**:
+
+```al
+result
+if ok {
+    result = "yes"
+} else {
+    result = "no"
+}
+print(result)        # both branches assigned, the read is legal
+```
+
+Branches that end in `return`, `throw`, `break`, or `continue` do not take part in that check (control never reaches past them from such a branch). An assignment inside a loop body lifts the state only for the current iteration; the state comes back after the loop, because the body may run zero times. Closures created after the in-body assignment can read the name. for-in elements and `catch` variables are always already assigned and never take part in the check. A compound assignment (`h += 1`) or an assignment whose right side reads the name itself (`h = h || 3`) cannot be the first assignment, because the right side reads it first; when the value must be tested first, write `h = void` before it.
+
+Division of labor between the three spellings:
+
+- A bare name on its own line: the recommended form. It has no effect on an existing binding (clears nothing, shadows nothing).
+- `x : T` (a type-only declaration): use when a type annotation is needed.
+- `x = void`: use when the value must be tested against void. It clears an existing value and, at module level, shadows a builtin of the same name, so prefer a bare name for a plain pre-declaration.
+
+In interactive environments (REPL/eval), a lone name still displays its value and is not treated as a declaration.
 
 ### 3.5 const Read-Only Bindings
 
@@ -553,16 +607,6 @@ MAX += 1      # ✗ compile error: cannot assign to constant 'MAX'
 ```
 
 The write paths that are rejected are: reassignment and compound assignment in the same scope, a for-in loop element that reuses a const slot (§5.2.2), and a nested function writing an outer const through `extern` (§6.7). A const declaration always creates a new binding, so putting `const` on a name that already exists is a compile error. `const` is enforced at compile time, and reading a const variable costs nothing at runtime.
-
-```al
-if true {
-  block_var = 1      # created inside the if body
-}
-<: block_var          # 1 -- still visible after the block
-
-for i : [1, 2, 3] { }
-<: i                  # 3 -- the for element survives the loop (see §5.2.2)
-```
 
 ---
 
@@ -1167,7 +1211,7 @@ val = 123
 <: %"direct output: {val}\n"
 ```
 Note: `print()` is a built-in function equivalent to `<:`; both write to standard output.
-`input()` is a built-in function (expression form) that returns the value read and infers its type; the `>:` operator (statement form) reads into the variable name that follows it, as described in the next section.
+`input()` is a built-in function (expression form) that returns the line read as a str, always; the `>:` operator (statement form) reads into the variable name that follows it, as described in the next section.
 
 #### 4.8.2 Input Operator (>:)
 
@@ -1192,13 +1236,13 @@ Note: the form `x = >:input` is unavailable, because the read target of `>:` is 
 
 Using the input() built-in (expression form):
 ```al
-name = input()          # expression form, type auto-inferred
-<: type(name).name      # prints the type name
+name = input()          # expression form, returns a str
+<: type(name).name      # prints str
 ```
 
 Input validation pattern:
 ```al
-num = input()           # using input()
+num = int(input())      # input() returns a str; convert explicitly when a number is needed
 if num > 0 {
   <: "valid\n"
 } else {
@@ -1210,9 +1254,9 @@ Differences between `input()` and `>: x`:
 
 | Behavior | `input()` (expression) | `>: x` (statement) |
 |------|--------------------|----------------|
-| Type | auto-inferred (number → int/float, otherwise str) | inferred from line content (quoted → str, contains `.` → float, otherwise int); the declared type is ignored |
+| Type | always str; the content is not parsed | inferred from line content (quoted → str, contains `.` → float, otherwise int); the declared type is ignored |
 | EOF | returns void | raises `EOFError` |
-| Parse failure | falls back to str | raises `ValueError` |
+| Parse failure | not applicable; `input()` does not parse the content | raises `ValueError` |
 
 Note: in coroutine contexts (see §14), `>:input` uses a non-blocking check (see §14.3) and automatically yields the coroutine when no input is available; in the main coroutine (top-level code) it stays blocking. Before using `>:input` in a coroutine, pre-feed input with `feedInput()` or provide input from another coroutine.
 
@@ -1671,11 +1715,11 @@ Notes:
 - When the iterator is a plain variable name (`for x : arr`), the variable is read directly — behavior unchanged.
 - If the loop body mutates the list being iterated through an alias, `.len` is re-read each round, so mutations remain visible.
 - The `~` in `for x : ~expr` is pure compile-time sugar: the compiler strips `~` and iterates the original object with descending indices, building no reversed copy; the operand `expr` is likewise evaluated once. (`~arr` used as an ordinary expression returns a new reversed list — see below.)
-- The loop element variable retains the last iterated value after the loop (`x == 9` after `for x : [7, 8, 9] {}`). Closures defined in the loop body capture the element slot itself, so calling them later observes the last value.
-- The element variable reuses an existing same-name binding: if a local variable or parameter with the same name already exists in the function, the `for` element does not create a new binding but reuses the same slot — the loop body reads and writes that one variable through the name (no per-round scope), and after the loop the name holds the last value.
-- Element binding interacts with `extern` (§6.7): if the element name is already declared `extern` and no same-name local exists, each round writes the element into that outer binding (relayed through a hidden slot), and the loop body's reads/writes resolve to the outer variable; after the loop the outer variable holds the last value. If that outer name was already read earlier and not declared `extern`, creating a local element binding is a compile error ("read-then-write", see §6.7).
-- If the element name collides with an imported module namespace (e.g. `for path : arr` after `import path`), the loop body shadows the module name. For a module-level import the shadowing is restored after the loop — afterwards the name resolves back to the module namespace (module methods such as `path.toSlash(...)` work again). For an in-function import the element keeps the last iterated value after the loop (pre-existing exception, see the slot-reuse rule above). Closures defined in the loop body still capture the element slot (returning the last value when called).
-- If the element name collides with a language built-in (e.g. a module-level `for id : arr` where `id` is a built-in), a module-level loop shadows the built-in from there on: in-loop reads, post-loop reads and calls resolve to the element binding, and after the loop the name keeps the last iterated value — the same rule as a module-level assignment shadow (§7.5.8). The iterator expression is still evaluated against the pre-loop binding: `for sorted : sorted(xs)` calls the built-in `sorted` to build the iterator, and only inside the loop body does `sorted` refer to the element. A function-scope element binding is a function local and does not touch the module-level built-in.
+- The loop element binding dies with the loop block: reading the element name after the loop is a compile error (the binding has expired); an existing binding with the same name keeps its pre-loop value (see §3.4). Closures defined in the loop body capture the current iteration's element binding (including later writes in the same iteration), so calling them later observes the final value of the iteration that created the closure.
+- The element name shadows an existing same-name binding: if a local variable or parameter with the same name already exists in the function, the element shadows it during the loop (the loop body reads and writes the element binding), and after the loop the outer binding keeps its original value. The element never writes into the outer slot; an `extern` element name goes through the outer binding (see the next rule).
+- Element binding interacts with `extern` (§6.7): if the element name is already declared `extern` and no same-name local exists, each round writes the element into that outer binding (relayed through a hidden slot), and the loop body's reads/writes resolve to the outer variable; after the loop the outer variable holds the last value. Without `extern`, the element name creates a fresh binding per iteration and the "read-then-write" compile error does not apply (the element's binding is a new one, not an assignment to the outer binding).
+- If the element name collides with an imported module namespace (e.g. `for path : arr` after `import path`), the loop body shadows the module name. For a module-level import the shadowing is restored after the loop — afterwards the name resolves back to the module namespace (module methods such as `path.toSlash(...)` work again). For an in-function import the element shadowing also ends when the loop ends (the name resolves back to the module namespace after the loop). Closures in a module-level loop read the live global view (they observe the last iterated value when called); closures in an in-function loop capture the current iteration's binding.
+- If the element name collides with a language built-in (e.g. a module-level `for id : arr` where `id` is a built-in), a module-level loop shadows the built-in from there on: in-loop reads, post-loop reads and calls resolve to the element binding, and the shadow stays for the rest of the module code — the same rule as a module-level assignment shadow (§7.5.8). The iterator expression is still evaluated against the pre-loop binding: `for sorted : sorted(xs)` calls the built-in `sorted` to build the iterator, and only inside the loop body does `sorted` refer to the element. A function-scope element binding is a function local and does not touch the module-level built-in.
 
 Accumulation:
 ```al
@@ -2030,7 +2074,7 @@ function ReturnBool() {
 
 Naming rules: function names follow the general identifier rules (see "Identifier Naming Rules" in the Overview). The PascalCase style is recommended (`ComputeSum`, `ProcessData`), and the snake_case style (`calculate_average`) also works.
 
-Several definition keywords are supported: `function`, `func`, `def`, `method`. The parser also recognizes the `static` and `inline` modifiers, but it silently ignores them and they have no semantic effect (§23.2).
+Several definition keywords are supported: `function`, `func`, `def`, `method`. The `static` and `inline` modifiers are not accepted: using them is a compile error whose message asks for their removal (§23.2).
 
 #### 6.1.1 Functions Without Parameters
 
@@ -2792,7 +2836,54 @@ t = void          # the last strong reference dies, the target is reclaimed at o
 - Read semantics: a live target unwraps to the target itself, and a reclaimed target reads void. A weak slot never extends the lifetime of the value it holds
 - The modifier follows the attribute through inheritance, whether the base class is in the same module or in another module; slots in derived classes keep the weak semantics (see §21.5 for the weak-reference protocol)
 
-#### 7.1.3 Instance Independence
+#### 7.1.3 Class Property Accessors (property)
+
+Inside a class body, `property` declares the read and assignment behavior of a named attribute. The ordinary read and write syntax then runs user code:
+
+```al
+class Temperature {
+    property celsius {
+        get { return celsius }
+        set(v) {
+            if v < -273.15 {
+                throw "value below absolute zero"
+            }
+            celsius = v
+        }
+    }
+    property label { get { return "T" } }   # getter only
+    property quota { set(q) { quota = q } } # setter only
+}
+
+t = Temperature()
+t.celsius = 25.0        # runs the setter
+<: t.celsius            # runs the getter
+```
+
+Rules:
+
+1. **Backing slot and construction**: the property name is a declared attribute and occupies an instance slot (the slot model of §7.1.2 is unchanged). Without an initializer the backing slot defaults to void; with an initializer (`property x = 3 { ... }`) the initializer is the default value. The default value is written to the backing slot directly at construction and does not pass through the setter. A value passed at construction through a named or a positional argument passes through the setter, exactly like an assignment after construction. No setter runs for an attribute that was not passed. When the property has a getter only, a construction argument is written to the backing slot directly.
+
+```al
+class Scaled {
+    property v = 3 {
+        get { return v }
+        set(nv) { v = nv * 2 }
+    }
+}
+<: Scaled().v        # 3: the default value is written to the backing slot directly
+<: Scaled(v=4).v     # 8: the construction argument passes through the setter
+<: Scaled(5).v       # 10: a positional argument passes through the setter as well
+```
+
+2. **Read and write dispatch**: reading `obj.attr` runs the hidden method `__get_attr`; writing `obj.attr = v` runs `__set_attr` (`this` is bound to the receiver). The write path covers `this.attr = v`, a bare `attr = v` inside a method, compound assignment `obj.attr += 1`, the `setattr` built-in, and `SetAttr` of a native module. The read path covers dot reads and the `getattr` form.
+3. **Missing sides**: an attribute with a getter only cannot be written. The assignment raises `AttributeError` (read-only) and never falls back to a dynamic attribute. An attribute with a setter only cannot be read: reading it raises `AttributeError` (write-only). `delattr` on an accessor name raises an error.
+4. **Bypass inside the accessor body**: inside the accessor methods, a bare read or write of the attribute of the same name reaches the backing slot directly (rewritten at compile time) and does not trigger the accessor itself. Every other method of the class and all code outside the class goes through the accessor.
+5. **Inheritance**: accessors are merged together with attributes and the method table (like virtual methods). A derived class can override one as a whole by declaring the property again. When a derived class overrides both sides with one side, the missing-side rule follows the new declaration.
+6. **Precedence**: declared method > accessor > callable attribute value (§7.5.9). A declared method with the same name as an accessor is a compile error.
+7. **Exclusions and reserved names**: `weak` and an accessor are mutually exclusive and rejected at compile time (in either declaration order). The `__get_*` and `__set_*` prefixes are reserved: user methods with these names are rejected at compile time. Declaring two properties with the same name in one class body is a compile error.
+
+#### 7.1.4 Instance Independence
 
 ```al
 class Box {
@@ -4297,7 +4388,8 @@ Inheritance: `Exception -> ArithmeticError -> ZeroDivisionError`. `type(e).name`
 |---|---|---|
 | `list index out of bounds: <i>` | `IndexError` | list subscript out of range |
 | `list.pop() index out of bounds: <i>` | `IndexError` | `.pop(i)` index out of range |
-| `list.pop() on empty list` / `list.first()/.last()/.min()/.max() on empty list` | `IndexError` | positional access on an empty list |
+| `list.pop() on empty list` / `list.first()/.last() on empty list` | `IndexError` | positional access on an empty list |
+| `min()/max() argument is an empty sequence` | `ValueError` | `min()`, `max()`, `.min()`, or `.max()` on an empty list |
 | `set.pop() on empty set` | `IndexError` | pop on an empty set |
 | `string index out of bounds: <i>` / `bytes index out of bounds: <i>` | `IndexError` | string/bytes subscript out of range |
 | `str.char()/.byte() index out of bounds: <i>` | `IndexError` | char/byte access out of range |
@@ -6012,6 +6104,86 @@ s = {1, 2, 3}
 <: s.toString()  # "{1, 2, 3}" (order depends on hashing)
 ```
 
+### 12.4 Trackable Containers (observeWrite / observeRead)
+
+Lists, dicts, and sets can register observers. Once an observer is registered, every write to or read of an element of that container calls the observer function synchronously.
+
+```al
+d = {"count": 0}
+d.observeWrite(function(c, op, key, value) {
+    print(op + " " + str(key) + " = " + str(value))
+})
+d["count"] = 1   # prints set count = 1
+```
+
+#### Registering and Removing
+
+| Method | Description |
+| --- | --- |
+| `container.observeWrite(fn)` | Registers the write observer. The arguments of `fn` are the container, the operation name, the key, and the value |
+| `container.observeRead(fn)` | Registers the read observer. The arguments of `fn` are the container and the key |
+| `container.observeWrite(void)` | Removes the write observer |
+| `container.observeRead(void)` | Removes the read observer |
+
+A container holds at most one write observer and one read observer. Registering again replaces the previously registered function.
+
+#### Write Events
+
+The arguments of a write observer are `(container, op, key, value)`. `container` is the container written to, and `op` is the operation name.
+
+| Operation | `op` | `key` | `value` |
+| --- | --- | --- | --- |
+| Subscript assignment `c[i] = v`, `c[k] = v`; dot assignment on a dict `c.k = v` | `set` | the index or key | the new value |
+| `append` on a list; `push` behaves the same | `append` | the index of the new element | the new element |
+| `insert` on a list | `insert` | the index argument as passed | the new element |
+| `put`, `merge` on a dict | `put`, `merge` | the key | the new value |
+| `add` on a set | `add` | the new element | the new element |
+| `pop`, `remove` | `pop`, `remove` | the index, key, or value of the removed element | the removed element |
+| `sort`, `reverse` on a list | `sort`, `reverse` | void | void |
+| `clear` | `clear` | void | void |
+| A native module interface writes an element into a container passed by the caller | the same as the corresponding operation above | | |
+
+An operation that removes several elements raises one event, with void as both `key` and `value`. `merge` raises one event for each key-value pair it writes.
+
+#### Read Events
+
+Every element read raises one read event. The arguments of a read observer are `(container, key)`, where `key` is the index or key of that element.
+
+| Operation | Events |
+| --- | --- |
+| Subscript read `c[i]`, `c[k]`; dot read on a dict `c.k` | one event, `key` is the index or key |
+| `get`, `contains`, `has` on a dict; `contains`, `has` on a set | one event, `key` is the key looked up. The event is also raised when the key does not exist |
+| `contains`, `index` on a list | reads element by element from index 0 up to the matching element |
+| `count` on a list | one event per element |
+| `first`, `last` on a list | one event, `key` is the index of that element |
+| `keys`, `values`, `items` on a dict | one event per key |
+| `for-in` iteration | one event per element; for a dict, `key` is the key |
+| `map`, `filter`, `reduce`, `flatten`, `unique`, `join`, `toString` on a list | one event per element |
+| `slice` on a list | one event per element of the result |
+| `len`; `toString` on a dict | no event |
+
+#### Child Containers
+
+- Reading a child container out of a container that has a registered observer gives the child the same observers.
+- Writing a container into a container that has a registered observer gives the written container the same observers.
+- When a child container raises an event, the `container` argument is the child container itself.
+- The observers a child container received do not depend on the parent. After the parent's observer is removed, the child's observers stay in effect.
+- An operation that produces a new container, such as a slice, gives the new container no observers.
+
+#### Callback Rules
+
+- A callback runs synchronously inside the operation that raised the event. For a write raised through a native module interface, the callback runs inside that native call, so a callback must not block.
+- While a callback runs, an event that the callback raises again for the same container raises `RuntimeError`. The operation that raised this event has already taken effect; the error is raised when the event is raised.
+- A callback may read and write other containers, and observers registered on those containers fire as usual.
+
+```al
+d = {"n": 0}
+d.observeWrite(function(c, op, key, value) {
+    d["n"] = 5        # raises the write event of the same container again: RuntimeError
+})
+d["n"] = 1
+```
+
 ---
 
 ## 13. Modules and Packages
@@ -7079,8 +7251,8 @@ Built-ins (intrinsics) are available globally without `import`. All built-ins th
 | I/O | `print(...)` | `(...any) -> void` | variadic output to stdout (space-separated, no trailing newline) |
 | I/O | `println(...)` | `(...any) -> void` | like `print` with a trailing newline |
 | I/O | `eprint(...)` | `(...any) -> void` | variadic output to stderr |
-| I/O | `readLine(prompt)` | `([str]) -> str\|void` | reads a line (optional prompt); the result **keeps the line terminator** (`\n` or `\r\n`; a final fragment without one returns as-is); EOF returns void |
-| I/O | `input(prompt)` | `([str]) -> any` | reads a line and **auto-infers the type** (quoted → str, number → int/float (decimal, no implicit octal), otherwise str); an empty line returns the empty string (distinct from EOF's void); EOF returns void |
+| I/O | `readLine(prompt)` | `([str]) -> str\|void` | reads a line (optional prompt); the result **does not include the line terminator** (`\n` and `\r\n` are both stripped; a final fragment without one returns as-is); EOF returns void |
+| I/O | `input(prompt)` | `([str]) -> str\|void` | reads a line and returns its text, always as a str; the content is not parsed; an empty line returns the empty string (distinct from EOF's void); EOF returns void |
 | I/O | `readRaw(n)` | `(int) -> str\|void` | reads n bytes from stdin; EOF returns void. Each call returns exactly the bytes already available; a single-byte read never returns an empty string and never loses consumed bytes; the result may carry raw bytes (semantics in §10.1's raw-byte rules) |
 | I/O | `setRawMode(b)` | `(bool) -> void` | enables/disables terminal raw mode; enabling clears the line-discipline input translation bits (the cfmakeraw input set: ICRNL/INLCR/IGNCR/IXON etc.) and `ICANON`/`ECHO`/`ISIG`, so key bytes arrive verbatim (Enter=CR `0x0d` is not rewritten to LF); a no-op on non-tty stdin |
 | I/O | `feedInput(s)` | `(str\|void) -> void` | pre-feeds the input queue; `void` **closes the input stream** (EOF: `readRaw`/`readLine`/`input` return void, the typed slot `>:x` raises `EOFError`); `""` is an empty data item (invisible to the reader, not EOF) |
@@ -7090,6 +7262,7 @@ Built-ins (intrinsics) are available globally without `import`. All built-ins th
 | Control flow | `assert(cond, msg)` | `(any[, str]) -> void` | assertion (truthy check: falsy values fail, a real bool is not required); failure throws `AssertionError` (default message `assertion failed, got <value>`) |
 | Control flow | `eval(code, globals, locals)` | `(str[, dict[, dict]]) -> any` | evaluates an expression dynamically (globals/locals are isolated sandboxes and do not touch the calling scope; compile failures throw a catchable `RuntimeError`, see the eval details below) |
 | Control flow | `exec(code, globals, locals)` | `(str[, dict[, dict]]) -> void` | executes code dynamically (same sandbox semantics as `eval`) |
+| Control flow | `reload(name)` | `(str) -> module` | recompiles and re-executes an imported module and returns its namespace; the structure check and the failure rollback are described under "Module Hot Reload" in this section |
 | Control flow | `waitGroup()` | `() -> waitGroup` | creates a WaitGroup primitive (see §14.10) |
 | Characters | `chr(n)` | `(int) -> str` | Unicode codepoint → UTF-8 string (0-0x10FFFF; out of range and the UTF-16 surrogate range 0xD800-0xDFFF raise `ValueError` - surrogates have no UTF-8 encoding) |
 | Characters | `ord(s)` | `(str) -> int` | first character → Unicode codepoint |
@@ -7246,8 +7419,8 @@ evens = list(filter(function(x) { return x % 2 == 0 }, [1,2,3,4]))
 | `print(...)` | `(...any) -> void` | variadic output to stdout; space-separated, no trailing newline |
 | `println(...)` | `(...any) -> void` | print + newline |
 | `eprint(...)` | `(...any) -> void` | output to stderr |
-| `readLine(prompt)` | `([str]) -> str\|void` | optional prompt; **keeps the line terminator** (`\n`/`\r\n`); EOF returns void |
-| `input(prompt)` | `([str]) -> any` | **auto-infers the type** (quoted → str, number → int/float (decimal, no implicit octal), otherwise str); an empty line returns the empty string; EOF returns void; optional prompt |
+| `readLine(prompt)` | `([str]) -> str\|void` | optional prompt; **does not include the line terminator** (`\n` and `\r\n` are both stripped); EOF returns void |
+| `input(prompt)` | `([str]) -> str\|void` | returns the text of the line read, always as a str; the content is not parsed; an empty line returns the empty string; EOF returns void; optional prompt |
 | `readRaw(n)` | `(int) -> str\|void` | reads n bytes; EOF returns void; a single-byte read never returns an empty string nor loses bytes, and the result may carry raw bytes (§10.1) |
 | `setRawMode(b)` | `(bool) -> void` | enables/disables terminal raw mode; enabling clears the line-discipline input translation bits (the cfmakeraw input set: ICRNL/INLCR/IGNCR/IXON etc.) and `ICANON`/`ECHO`/`ISIG`, so key bytes arrive verbatim (Enter=CR `0x0d` not rewritten to LF); a no-op on non-tty stdin |
 | `feedInput(s)` | `(str\|void) -> void` | pre-feeds the queue; `void` closes the input stream (EOF); `""` is an invisible empty data item |
@@ -7255,7 +7428,7 @@ evens = list(filter(function(x) { return x % 2 == 0 }, [1,2,3,4]))
 
 Behavior:
 - `print` is variadic, space-separated; keyword arguments unsupported
-- `input` auto-infers the type (quoted → str, number → int/float, otherwise str; EOF returns void)
+- `input` returns a str and does not parse the content; EOF returns void
 - `readLine` supports a prompt (prints it, then reads)
 
 Examples:
@@ -7264,8 +7437,8 @@ print("hello", "world")       # "hello world"
 println("line")                # "line\n"
 eprint("error msg")           # to stderr
 
-name = input("Enter name: ")  # non-numeric input returns str
-age = input("Enter age: ")    # numeric input auto-infers to int
+name = input("Enter name: ")  # returns str
+age = int(input("Enter age: "))    # convert explicitly when a number is needed
 
 <: format(3.14159, ".2f")    # "3.14"
 ```
@@ -7281,6 +7454,7 @@ age = input("Enter age: ")    # numeric input auto-infers to int
 | `assert(cond, msg)` | `(any[, str]) -> void` | truthy check: accepts any value (a real bool not required); falsy values fail; failure throws `AssertionError` (default message `assertion failed, got <value>`, with the source `^~~~` span, catchable via `try/catch`) |
 | `eval(code, globals, locals)` | `(str[, dict[, dict]]) -> any` | dynamic evaluation; `globals`/`locals` are isolated sandboxes and never touch the calling scope; **a compile failure throws a catchable `RuntimeError`** (message prefix `eval: syntax error:`, positioned at the call site; the compiler also prints a caret diagnostic), runtime errors throw as normal exceptions |
 | `exec(code, globals, locals)` | `(str[, dict[, dict]]) -> void` | dynamic execution; same sandbox semantics and compile-failure behavior as `eval` |
+| `reload(name)` | `(str) -> module` | recompiles and re-executes an imported module; returns the module namespace, and keeps the previous revision when the reload fails (see "Module Hot Reload" below) |
 | `waitGroup()` | `() -> waitGroup` | the WaitGroup primitive (see §14.10) |
 
 Exceptions:
@@ -7312,6 +7486,59 @@ try {
   throw  # propagate the exit code
 }
 ```
+
+##### Module Hot Reload (reload)
+
+`reload(name)` recompiles and re-executes a module that has already been imported. `name` is the module name used by the `import` statement.
+
+The overall flow matches Python's `importlib.reload`: the module is recompiled, its body runs again against the existing module namespace, and the namespace object stays the same. The two differ in how assignments to existing names behave: a Python module body overwrites the existing value, while ALang keeps the existing value.
+
+A reload proceeds in the following order. When one of the first two steps fails, nothing that already exists is changed:
+
+1. The module is recompiled from its source file.
+2. Every class is compared between the old and the new revision. A change in the names or the order of attributes, in the set of methods, in the set of accessors, in the set of `weak` attributes, or in the list of base classes counts as a structural change.
+3. The new revision's code is installed, and the module body runs again against the existing module namespace.
+
+While the body runs again:
+
+- Definitions of functions, classes, and graphs take effect: the corresponding names in the namespace refer to the definitions of the new revision.
+- An assignment to a name that already exists in the namespace leaves the namespace at the previous value. The assignment takes effect only within the current run of the module body: later reads in the body see the new value, and the value is not written back to the namespace.
+- An assignment to a name that does not exist in the namespace makes the namespace create the name and store the value.
+- A name that the module body does not assign reads the existing value from the namespace. A change to the object such a name refers to is kept, for example appending an element to an existing list.
+- Side effects that do not go through a name run again, for example output, file writes, and function calls.
+
+```al
+# module lib.al, whose body has already run once at the first import
+loads = 0          # the namespace already holds loads, so it keeps the previous value
+fresh = []         # the namespace has no fresh, so it creates the name
+```
+
+`reload` returns the module namespace object. It is the same object that the `import` binding holds.
+
+After a reload:
+
+- A function called through the module namespace uses the new code, for example `m.f()`.
+- A module that bound the function value directly at import time (`import m.f`) still holds the function object of the previous revision.
+- An instance created before the reload belongs to the class of the previous revision and keeps using the methods of the previous revision.
+- Functions that are executing, and closures that hold an old function object, keep running the old code.
+
+When the module body throws during the re-execution, the exception propagates to the call site of `reload`. The namespace is restored to its contents from before the reload, the previous revision stays in effect, and the module can still be imported.
+
+The following conditions raise `RuntimeError` without changing anything:
+
+| Condition | Text contained in the message |
+| --- | --- |
+| The module has not been imported, `name` is the entry script, or `name` is a native module | `module '<name>' is not loaded` |
+| The module has no source file and exists only in pre-compiled form | `no source file recorded` |
+| The module was imported through an `import` with initializer arguments | `has no live namespace` |
+| The module body is executing, including a reload of the module from inside its own body | `cannot reload itself` or `is still initializing` |
+| The source file has a syntax error | `reload: syntax error` |
+| The source file fails to compile | `reload: compile error` |
+| The structure of a class changed | `changed structurally` |
+
+`reload` uses the same capability gate as `eval` and `exec`: gated mode requires `--allow-eval`, and under `--no-eval` a call raises `CapabilityError`.
+
+Limitation: the code table only grows. Each reload appends a new copy of the code, and old code is not reclaimed before the process exits. A long-running process that reloads repeatedly uses more memory with each reload.
 
 ##### Exit Hooks (registerExitHandler)
 
@@ -16802,8 +17029,8 @@ The keywords below are defined in `keyword.list` and cannot serve as identifiers
 
 | Keyword | Description | Parsing behavior |
 |--------|------|---------|
-| `inline` | an inline modifier | silently ignored (no semantic effect) |
-| `static` | a static modifier | silently ignored (no semantic effect) |
+| `inline` | an inline modifier | compile error; the message asks for the modifier to be removed |
+| `static` | a static modifier | compile error; the message asks for the modifier to be removed |
 | `const` | a constant modifier | a read-only binding (effective on variable declarations, see §3.5; class attributes and other forms silently ignored) |
 | `weak` | a weak-attribute modifier | contextual keyword: only effective on a bare `weak name` attribute declaration inside a class body (see §7.1.2); anywhere else an ordinary identifier |
 | `do` | a do-while loop | reserved; using it is a parse error |
@@ -17030,6 +17257,8 @@ Note: spaces and tabs only separate tokens; they never delimit blocks (blocks ar
 | for-in | the iteration separator | `for x : arr { }` |
 | Slices | separating start/end/step | `arr[1:5:2]` |
 | Dicts | the key-value separator | `{"key": "value"}` |
+
+Declaring a name without a type annotation and without a value does not use `:`: a name on a line by itself is the declaration (see §3.4.1).
 
 ### 23.7 Source-File Encoding
 

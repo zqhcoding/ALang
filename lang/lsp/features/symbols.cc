@@ -20,6 +20,7 @@
 #include <string>
 #include <vector>
 
+#include "common/corpus_hints.h"
 #include "lsp/features.h"
 #include "lsp/features/feature_utils.h"
 #include "lsp/jsonrpc.h"
@@ -168,6 +169,39 @@ void CollectStatements(const parser::StmtConstPtr *body, size_t len, const std::
         rec.kind = protocol::kSymbolKindModule;
         rec.span = StmtSpan(stmt);
         rec.nameSpan = ExprSpan(stmt->stmt.Import.moduleName);
+        rec.containerName = container;
+        rec.node = nullptr;
+        out->push_back(std::move(rec));
+        break;
+      }
+      case parser::StmtType_Expr: {
+        // A lone identifier on its own line is a bare-name declaration (the
+        // statement the compiler treats as a declaration): report it as a
+        // variable with no initializer. Cross-language trap names stay
+        // reads (the compiler compiles them as reads so the runtime guiding
+        // errors fire), and `void` is not a name declaration.
+        if (stmt->stmt.Expr.value == nullptr || stmt->stmt.Expr.value->type != parser::ExprType_Name) {
+          break;
+        }
+        const std::string *name = NameOf(stmt->stmt.Expr.value);
+        if (name == nullptr || *name == "void") {
+          break;
+        }
+        bool corpusTrap = false;
+        for (const auto &hint : common::kCorpusHints) {
+          if (*name == hint.name) {
+            corpusTrap = true;
+            break;
+          }
+        }
+        if (corpusTrap) {
+          break;
+        }
+        SymbolRecord rec;
+        rec.name = *name;
+        rec.kind = protocol::kSymbolKindVariable;
+        rec.span = StmtSpan(stmt);
+        rec.nameSpan = ExprSpan(stmt->stmt.Expr.value);
         rec.containerName = container;
         rec.node = nullptr;
         out->push_back(std::move(rec));

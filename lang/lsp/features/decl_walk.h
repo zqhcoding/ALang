@@ -29,6 +29,7 @@
 #include <string>
 #include <vector>
 
+#include "common/corpus_hints.h"
 #include "lsp/features/expr_text.h"
 #include "lsp/features/feature_utils.h"
 #include "lsp/position.h"
@@ -293,6 +294,39 @@ inline void WalkStatements(const parser::StmtConstPtr *body, size_t len, const s
       }
       case parser::StmtType_Block: {
         WalkStatements(stmt->stmt.Block.body, stmt->stmt.Block.len, container, scope, lines, out);
+        break;
+      }
+      case parser::StmtType_Expr: {
+        // A lone identifier on its own line is a bare-name declaration (the
+        // statement the compiler treats as a declaration): report it as a
+        // variable with no initializer. Cross-language trap names stay
+        // reads (the compiler compiles them as reads so the runtime guiding
+        // errors fire), and `void` is not a name declaration.
+        if (stmt->stmt.Expr.value == nullptr || stmt->stmt.Expr.value->type != parser::ExprType_Name) {
+          break;
+        }
+        const std::string *name = NameOf(stmt->stmt.Expr.value);
+        if (name == nullptr || *name == "void") {
+          break;
+        }
+        bool corpusTrap = false;
+        for (const auto &hint : common::kCorpusHints) {
+          if (*name == hint.name) {
+            corpusTrap = true;
+            break;
+          }
+        }
+        if (corpusTrap) {
+          break;
+        }
+        DeclInfo d;
+        d.kind = DeclInfo::Var;
+        d.name = *name;
+        d.nameSpan = ExprSpan(stmt->stmt.Expr.value);
+        d.declSpan = StmtSpan(stmt);
+        d.scope = scope;
+        d.container = container;
+        out->push_back(std::move(d));
         break;
       }
       default:

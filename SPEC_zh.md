@@ -537,16 +537,63 @@ function Level1() {
 }
 ```
 
-代码块引入块级作用域（Model B）：
+代码块引入块级作用域：
 
 作用域以函数为边界，块（`if`/`while`/`for` 语句体与裸 `{}` 块）在函数内引入块级作用域。规则有两条：
 
 1. **新名字块内建**：赋值目标在任何外层作用域都不存在时，绑定建在最内层块，块结束即死亡（之后读写该名字是编译错误，提示"created inside a block and died at block exit"）。被闭包捕获的块级绑定随闭包存活（值生命周期延长到闭包消亡）。
-2. **旧名穿透赋值**：赋值目标在任一外层作用域已存在时，直接对那个绑定赋值，不隐式遮蔽。条件初始化模式照常工作：先在外层写 `x = void`，分支内 `x = ...` 穿透赋值。
+2. **旧名穿透赋值**：赋值目标在任一外层作用域已存在时，直接对那个绑定赋值，不隐式遮蔽。条件初始化模式照常工作：先在外层用单独成行的名字声明（见 §3.4.1），分支内 `x = ...` 穿透赋值。
 
 跨函数边界仍由 `extern` 把关（见 6.7）：块级赋值只在同一函数内穿透，父函数的变量写入必须 `extern`。`const` 保留"必须新建绑定"的语义，块内 `const` 遮蔽外层同名变量。
 
 for-in 的元素名永远创建**逐轮新绑定**（对齐 JavaScript `let` for-of / Swift / Kotlin / Go 1.22）：每轮迭代是独立绑定，循环体内创建的闭包捕获当轮的绑定（含同轮后续写入），下一轮开始时上一轮绑定冻结；循环结束后元素名随块死亡（循环后读取是编译错误；`extern` 元名仍写回外层，见 §5.2.2）。`while` 计数变量是普通局部，维持共享槽位语义。
+
+#### 3.4.1 预先声明
+
+单独成行的一个名字是一条声明语句：
+
+```al
+h
+```
+
+声明之后、赋值之前，读取这个名字是编译错误；赋值会解除这个状态。声明本身不生成指令。
+
+新建与已有绑定：
+
+- 名字在所有可见作用域都没有绑定时，声明新建绑定。绑定建在最内层块，块结束时失效；在函数或模块的最外层时一直有效。声明之后读取报错的示例：
+
+  ```al
+  h
+  if ready {
+      h = compute()
+  }
+  print(h)             # 编译错误：h 在没有 else 的分支之后可能未赋值
+  ```
+
+- 名字已经有绑定时（包括内置函数名、`const` 名字、`import` 导入的名字），这条语句不做任何事：不清除已有的值，也不新建绑定。
+- 绑定已随块结束而失效时，声明重新创建绑定。
+
+赋值解除"可能未赋值"状态，条件是**每条到达读取点的路径都赋过值**：
+
+```al
+result
+if ok {
+    result = "yes"
+} else {
+    result = "no"
+}
+print(result)        # 两个分支都赋值，读取合法
+```
+
+分支以 `return`、`throw`、`break`、`continue` 结束时不参与上面的判断（控制流不会从该分支到达后面的语句）。循环体内的赋值只在本次迭代内解除状态，循环结束后恢复，因为循环体可能一次也不执行；循环体内赋值之后创建的闭包可以读取这个名字。`for-in` 的元素和 `catch` 变量总是已赋值，不参与检查。复合赋值（`h += 1`）和右侧读取自身的赋值（`h = h || 3`）不能作为第一次赋值，右侧会先读取它；需要先判断再赋值的写法先写 `h = void`。
+
+三种写法的分工：
+
+- 单独成行的名字：推荐。对已有的绑定没有影响（不清值、不遮蔽）。
+- `x : T`（仅类型声明）：需要类型注解时使用。
+- `x = void`：需要判断是否为 void 时使用。它会清除已有的值，在模块级还会遮蔽同名的内置函数，所以作为预先声明时优先用单独成行的名字。
+
+交互式环境（REPL/eval）里单独输入一个名字仍然显示它的值，不作为声明。
 
 ### 3.5 const 只读绑定
 
@@ -1184,7 +1231,7 @@ val = 123
 <: %"direct output: {val}\n"
 ```
 注：`print()` 是内置函数，效果与 `<:` 相同，都写到标准输出。
-`input()` 是内置函数（表达式形式），返回读取到的值并自动推断类型；`>:` 运算符（语句形式）把读取结果存入其后的变量名，详见下节。
+`input()` 是内置函数（表达式形式），返回读取到的一行文本，类型恒为 str；`>:` 运算符（语句形式）把读取结果存入其后的变量名，详见下节。
 
 #### 4.8.2 输入运算符 (>:)
 
@@ -1209,13 +1256,13 @@ EOF 时抛 `EOFError`；数字解析失败抛 `ValueError`。目标变量无需�
 
 使用 input() 内置函数（表达式形式）：
 ```al
-name = input()          # 表达式形式，自动推断类型
-<: type(name).name      # 输出类型名
+name = input()          # 表达式形式，返回 str
+<: type(name).name      # 输出 str
 ```
 
 输入验证模式：
 ```al
-num = input()           # 使用 input() 函数
+num = int(input())      # input() 返回 str，需要数值时显式转换
 if num > 0 {
   <: "valid\n"
 } else {
@@ -1227,9 +1274,9 @@ if num > 0 {
 
 | 行为 | `input()`（表达式） | `>: x`（语句） |
 |------|--------------------|----------------|
-| 类型 | 自动推断（数字→int/float，否则 str） | 按行内容推断（引号→str、含 `.`→float、否则 int），忽略声明类型 |
+| 类型 | 恒为 str，不解析内容 | 按行内容推断（引号→str、含 `.`→float、否则 int），忽略声明类型 |
 | EOF | 返回 void | 抛出 `EOFError` |
-| 解析失败 | 降级为 str | 抛出 `ValueError` |
+| 解析失败 | 不适用，`input()` 不解析内容 | 抛出 `ValueError` |
 
 注意：`>:input` 在协程上下文（见 §14）中使用非阻塞检查（见 §14.3），没有输入时自动让出协程；在主协程（顶层代码）中仍然保持阻塞。在协程中使用 `>:input` 之前，可以先用 `feedInput()` 预置输入，或者由其他协程提供输入。
 
@@ -1689,11 +1736,11 @@ for x : Make() {         # Make() 只被调用 1 次，而非每轮重复调用
 - 对 list / dict 的遍历规模在循环进入时定格：循环头把当时的存活条目数记录为访问上限，循环体内追加或插入的条目不会被本轮遍历（`for x : l { l.append(x) }` 会终止而不是无限增长）。循环体内的删除仍按每轮存活长度生效：排在已删条目之后的访问提前结束；被删除的条目不再被访问，游标保持前进（同一键不会被访问两次）。
 - `map` / `filter` / `reduce` 的回调遍历遵循同一定案：三个方法在首次回调前对源容器做内容快照，回调内对源容器的 append / clear / pop / put 不影响本轮遍历覆盖的元素或条目，回调新增的条目也不会被跟随。
 - `for x : ~expr` 的 `~` 是纯编译期语法糖：编译器剥离 `~`，按递减下标直接遍历原对象本身，不构造逆序副本；操作数 `expr` 同样只求值一次。（作为普通表达式使用的 `~arr` 才会返回新的逆序列表，见下文。）
-- 循环元素变量在循环结束后保留最后一次迭代的值（`for x : [7, 8, 9] {}` 之后 `x == 9`）。在循环体内定义的闭包捕获的是元素槽位本身，之后调用时看到的是最后一次迭代的值。
+- 循环元素绑定随循环块死亡：循环结束后读取元素名是编译错误（名字的绑定已失效）；与元素同名的既有绑定保持进入循环前的值不动（见 §3.4）。在循环体内定义的闭包捕获当轮迭代的元素绑定（含同轮后续写入），之后调用时看到的是创建闭包那一轮的最终值。
 - 元素名遮蔽同名既有绑定：若函数内已存在与元素同名的局部变量或参数，元素在循环期间遮蔽它（循环体读写的是元素绑定），循环结束后外层绑定保持原值不动。元素永不写入外层槽位；`extern` 元名走外层绑定（见下条）。
-- 元素绑定受 `extern` 影响（§6.7）：若元素名已用 `extern` 声明且当前无同名局部，每轮迭代将元素写入该外层绑定（经隐藏槽位中转），循环体对该名字的读写也解析到外层；循环结束后外层变量保持最后一次迭代的值。若该外层名字此前已被读取且未声明 `extern`，元素创建局部绑定是编译错误（"先读后写"，见 §6.7）。
+- 元素绑定受 `extern` 影响（§6.7）：若元素名已用 `extern` 声明且当前无同名局部，每轮迭代将元素写入该外层绑定（经隐藏槽位中转），循环体对该名字的读写也解析到外层；循环结束后外层变量保持最后一次迭代的值。元素名不写 `extern` 时创建逐轮新绑定，不涉及"先读后写"编译错误（元素的绑定是新建的，不是对外层绑定赋值）。
 - 若元素名与 `import` 导入的模块命名空间同名（如 `import path` 之后 `for path : arr`），循环体会遮蔽该模块名。模块级 import 的遮蔽在循环结束后恢复，循环之后该名字重新解析回模块命名空间（`path.toSlash(...)` 等模块方法可用）。函数内 import 的元素遮蔽在循环结束后恢复（循环之后该名字重新解析回模块命名空间）。模块级循环的闭包读取实时全局视图（调用时看到最后一次迭代的值）；函数内循环的闭包捕获当轮绑定。
-- 若元素名与语言内置函数同名（如模块级 `for id : arr`，`id` 是内置函数），模块级循环从该处起按模块级绑定遮蔽内置函数：循环体读取、循环后读取与调用解析都指向元素绑定，循环后保留最后一次迭代的值，与模块级赋值遮蔽同一规则（§7.5.8）。迭代器表达式仍按循环前绑定求值：`for sorted : sorted(xs)` 先调用内置 `sorted` 求得迭代器，循环体中的 `sorted` 才是元素。函数内的元素绑定是函数局部变量，不影响模块级的内置名。
+- 若元素名与语言内置函数同名（如模块级 `for id : arr`，`id` 是内置函数），模块级循环在循环期间遮蔽内置函数：循环体读取与调用解析指向元素绑定；循环结束后元素绑定随循环块死亡，内置函数重新可用（循环后读取与调用解析回内置函数）。迭代器表达式仍按循环前绑定求值：`for sorted : sorted(xs)` 先调用内置 `sorted` 求得迭代器，循环体中的 `sorted` 才是元素。函数内的元素绑定是函数局部变量，不影响模块级的内置名。
 
 累加：
 ```al
@@ -2049,7 +2096,7 @@ function ReturnBool() {
 
 命名规则：函数名遵循标识符通用规则（见概述「标识符命名规则」）。推荐使用 PascalCase 命名风格（如 `ComputeSum`、`ProcessData`），也支持下划线风格（如 `calculate_average`）。
 
-支持多种函数定义关键字：`function`、`func`、`def`、`method`。`static` 和 `inline` 修饰符同样能被解析器识别，但会被静默忽略，不产生任何语义效果（§23.2）。
+支持多种函数定义关键字：`function`、`func`、`def`、`method`。`static` 和 `inline` 修饰符不被接受：使用它们是编译错误，错误信息提示删除它们（§23.2）。
 
 #### 6.1.1 无参数函数
 
@@ -2837,7 +2884,20 @@ t.celsius = 25.0        # 走 setter
 
 语义要点：
 
-1. **背衬槽位**：property 名即一个声明属性，占实例槽位（§7.1.2 的槽位模型不变）；无初始化器时背衬槽默认 void，带初始化器（`property x = 3 { ... }`）时初始化器为默认值。构造期的命名/位置初始化**直写背衬槽位**，不走 setter（ALang 构造是纯初始化，setter 面向构造后的读写路径）。
+1. **背衬槽位与构造**：property 名即一个声明属性，占实例槽位（§7.1.2 的槽位模型不变）；无初始化器时背衬槽默认 void，带初始化器（`property x = 3 { ... }`）时初始化器为默认值。默认值在构造时直写背衬槽位，不经过 setter。构造时通过命名参数或位置参数传入的值经过 setter，与构造之后的赋值相同；没有传入的属性不调用 setter。属性只有 getter 时，构造参数直写背衬槽位。
+
+```al
+class Scaled {
+    property v = 3 {
+        get { return v }
+        set(nv) { v = nv * 2 }
+    }
+}
+<: Scaled().v        # 3：默认值直写背衬槽位
+<: Scaled(v=4).v     # 8：构造参数经过 setter
+<: Scaled(5).v       # 10：位置参数同样经过 setter
+```
+
 2. **读写分派**：读 `obj.attr` 走隐藏方法 `__get_attr`，写 `obj.attr = v` 走 `__set_attr`（`this` 绑定接收者）。写路径覆盖 `this.attr = v`、方法内裸 `attr = v`、复合赋值 `obj.attr += 1`、`setattr` 内置、原生模块 `SetAttr`；读路径覆盖点号读与 `getattr` 形态。
 3. **缺省方向**：只有 getter 的属性不可写——赋值抛 `AttributeError`（read-only），不会静默落成动态属性；只有 setter 的属性不可读——读取抛 `AttributeError`（write-only）。`delattr` 删除访问器名报错。
 4. **访问器体内旁路**：访问器方法体内对同名属性的裸读写直通背衬槽位（编译期改写），不会递归触发自身；类内其它方法与类外代码一律走访问器。
@@ -4355,7 +4415,8 @@ int("abc")                   # 抛 ValueError（无法转换为整数）
 |---|---|---|
 | `list index out of bounds: <i>` | `IndexError` | 列表下标越界 |
 | `list.pop() index out of bounds: <i>` | `IndexError` | `.pop(i)` 下标越界 |
-| `list.pop() on empty list` / `list.first()/.last()/.min()/.max() on empty list` | `IndexError` | 对空列表做位置取值 |
+| `list.pop() on empty list` / `list.first()/.last() on empty list` | `IndexError` | 对空列表做位置取值 |
+| `min()/max() argument is an empty sequence` | `ValueError` | 对空列表调用 `min()`、`max()` 或 `.min()`、`.max()` |
 | `set.pop() on empty set` | `IndexError` | 对空集合 pop |
 | `string index out of bounds: <i>` / `bytes index out of bounds: <i>` | `IndexError` | 字符串/字节序列下标越界 |
 | `str.char()/.byte() index out of bounds: <i>` | `IndexError` | 字符/字节访问越界 |
@@ -6078,6 +6139,86 @@ s = {1, 2, 3}
 <: s.toString()  # "{1, 2, 3}" (order depends on hash)
 ```
 
+### 12.4 可追踪容器（observeWrite / observeRead）
+
+列表、字典和集合可以登记观察器。登记之后，每次写入或读取这个容器的一个元素，都会同步调用观察器函数。
+
+```al
+d = {"count": 0}
+d.observeWrite(function(c, op, key, value) {
+    print(op + " " + str(key) + " = " + str(value))
+})
+d["count"] = 1   # 输出 set count = 1
+```
+
+#### 登记与移除
+
+| 方法 | 说明 |
+| --- | --- |
+| `container.observeWrite(fn)` | 登记写入观察器。`fn` 的参数依次是容器、操作名、键、值 |
+| `container.observeRead(fn)` | 登记读取观察器。`fn` 的参数依次是容器、键 |
+| `container.observeWrite(void)` | 移除写入观察器 |
+| `container.observeRead(void)` | 移除读取观察器 |
+
+每个容器最多有一个写入观察器和一个读取观察器。再次登记会替换之前登记的函数。
+
+#### 写入事件
+
+写入观察器的参数是 `(container, op, key, value)`。`container` 是被写入的容器，`op` 是操作名。
+
+| 操作 | `op` | `key` | `value` |
+| --- | --- | --- | --- |
+| 下标赋值 `c[i] = v`、`c[k] = v`，字典的点号赋值 `c.k = v` | `set` | 下标或键 | 新值 |
+| 列表的 `append`，`push` 与它相同 | `append` | 新元素的下标 | 新元素 |
+| 列表的 `insert` | `insert` | 传入的下标参数 | 新元素 |
+| 字典的 `put`、`merge` | `put`、`merge` | 键 | 新值 |
+| 集合的 `add` | `add` | 新元素 | 新元素 |
+| `pop`、`remove` | `pop`、`remove` | 被删除元素的下标、键或值 | 被删除的元素 |
+| 列表的 `sort`、`reverse` | `sort`、`reverse` | void | void |
+| `clear` | `clear` | void | void |
+| 原生模块接口向调用方传入的容器写入元素 | 与上表中对应的操作相同 | | |
+
+一次删除多个元素的操作只触发一个事件，`key` 和 `value` 都是 void。`merge` 对写入的每个键值对各触发一个事件。
+
+#### 读取事件
+
+每读取一个元素触发一次读取事件。读取观察器的参数是 `(container, key)`，`key` 是该元素的下标或键。
+
+| 操作 | 事件 |
+| --- | --- |
+| 下标读取 `c[i]`、`c[k]`，字典的点号读取 `c.k` | 一个事件，`key` 为该下标或键 |
+| 字典的 `get`、`contains`、`has`，集合的 `contains`、`has` | 一个事件，`key` 为查询的键。键不存在时同样触发 |
+| 列表的 `contains`、`index` | 从下标 0 起逐个读取，到匹配的元素为止 |
+| 列表的 `count` | 每个元素一个事件 |
+| 列表的 `first`、`last` | 一个事件，`key` 为该元素的下标 |
+| 字典的 `keys`、`values`、`items` | 每个键一个事件 |
+| `for-in` 迭代 | 每个元素一个事件，字典的 `key` 为键 |
+| 列表的 `map`、`filter`、`reduce`、`flatten`、`unique`、`join`、`toString` | 每个元素一个事件 |
+| 列表的 `slice` | 结果中的每个元素一个事件 |
+| `len`，字典的 `toString` | 不触发事件 |
+
+#### 子容器
+
+- 从已登记观察器的容器中读出一个子容器时，子容器获得同样的观察器。
+- 把一个容器写入已登记观察器的容器时，被写入的容器同样获得观察器。
+- 子容器触发事件时，`container` 参数是子容器本身。
+- 子容器获得的观察器不随父容器移除。移除父容器的观察器之后，子容器的观察器继续生效。
+- 切片等产生新容器的操作，新容器不带观察器。
+
+#### 回调规则
+
+- 回调在引发事件的操作内部同步执行。原生模块接口引发的写入，回调在该原生调用的内部执行，因此回调不得阻塞。
+- 回调执行期间，回调对同一个容器再次触发事件时抛出 `RuntimeError`。引发这次事件的操作已经生效，错误在触发事件时抛出。
+- 回调可以读写其他容器，其他容器上登记的观察器照常触发。
+
+```al
+d = {"n": 0}
+d.observeWrite(function(c, op, key, value) {
+    d["n"] = 5        # 对同一个容器再次触发写入事件，抛出 RuntimeError
+})
+d["n"] = 1
+```
+
 ---
 
 ## 13. 模块与包
@@ -7186,8 +7327,8 @@ if type(x) == type(42) {
 | I/O | `print(...)` | `(...any) -> void` | 变参输出到 stdout（参数间以空格分隔，不换行） |
 | I/O | `println(...)` | `(...any) -> void` | 同 `print` 但末尾换行 |
 | I/O | `eprint(...)` | `(...any) -> void` | 变参输出到 stderr |
-| I/O | `readLine(prompt)` | `([str]) -> str\|void` | 读取一行输入（支持提示符）；结果**保留行尾终止符**（`\n` 或 `\r\n`；无终止符的末尾片段原样返回）；EOF 返回 void |
-| I/O | `input(prompt)` | `([str]) -> any` | 读取一行输入并**自动推断类型**（带引号→str、数字→int/float（十进制，无隐式八进制）、否则 str）；空行返回空字符串（与 EOF 的 void 区分）；EOF 返回 void |
+| I/O | `readLine(prompt)` | `([str]) -> str\|void` | 读取一行输入（支持提示符）；结果**不包含行尾终止符**（`\n` 和 `\r\n` 都被剥离；无终止符的末尾片段原样返回）；EOF 返回 void |
+| I/O | `input(prompt)` | `([str]) -> str\|void` | 读取一行输入并返回这一行的文本，类型恒为 str，不解析内容；空行返回空字符串（与 EOF 的 void 区分）；EOF 返回 void |
 | I/O | `readRaw(n)` | `(int) -> str\|void` | 从 stdin 读取 n 字节；EOF 返回 void。每次调用恰好返回已达字节数，单字节读取永不返回空串，也不丢失已消费字节；结果串可含原始字节（语义见 §10.1 原始字节规则） |
 | I/O | `setRawMode(b)` | `(bool) -> void` | 启用/禁用终端 raw 模式；启用时清除行规程输入翻译位（cfmakeraw 输入集：ICRNL/INLCR/IGNCR/IXON 等）与 `ICANON`/`ECHO`/`ISIG`，按键字节原样可达（Enter=CR `0x0d` 不被改写为 LF）；非 tty stdin 为 no-op |
 | I/O | `feedInput(s)` | `(str\|void) -> void` | 把输入预置到输入队列；传 `void` **关闭输入流**（EOF：`readRaw`/`readLine`/`input` 返回 void，类型槽 `>:x` 抛 `EOFError`）；传 `""` 为空数据项（读取器不可见，非 EOF） |
@@ -7197,6 +7338,7 @@ if type(x) == type(42) {
 | 控制流 | `assert(cond, msg)` | `(any[, str]) -> void` | 断言（truthy 检查：falsy 值失败，不要求真布尔值）；失败抛 `AssertionError`（默认消息 `assertion failed, got <value>`） |
 | 控制流 | `eval(code, globals, locals)` | `(str[, dict[, dict]]) -> any` | 动态求值表达式（globals/locals 为独立沙箱，不影响调用作用域；代码编译失败抛可捕获 `RuntimeError`，见 §15.2 eval 详述） |
 | 控制流 | `exec(code, globals, locals)` | `(str[, dict[, dict]]) -> void` | 动态执行代码（沙箱语义同 `eval`） |
+| 控制流 | `reload(name)` | `(str) -> module` | 重新编译并重新执行一个已导入的模块，返回它的命名空间；结构检查和失败回滚见本节“模块热重载” |
 | 控制流 | `waitGroup()` | `() -> waitGroup` | 创建 WaitGroup 同步原语（见 §14.10） |
 | 字符 | `chr(n)` | `(int) -> str` | Unicode 码点 → UTF-8 字符串（0–0x10FFFF；越界与 UTF-16 代理区 0xD800–0xDFFF 抛 `ValueError`——代理码点无 UTF-8 编码） |
 | 字符 | `ord(s)` | `(str) -> int` | 首字符 → Unicode 码点 |
@@ -7353,8 +7495,8 @@ evens = list(filter(function(x) { return x % 2 == 0 }, [1,2,3,4]))
 | `print(...)` | `(...any) -> void` | 变参输出到 stdout；参数间以空格分隔，不换行 |
 | `println(...)` | `(...any) -> void` | print + 换行 |
 | `eprint(...)` | `(...any) -> void` | 输出到 stderr |
-| `readLine(prompt)` | `([str]) -> str\|void` | 支持 prompt 参数；**保留行尾终止符**（`\n`/`\r\n`）；EOF 返回 void |
-| `input(prompt)` | `([str]) -> any` | **自动推断类型**（带引号→str、数字→int/float 十进制、否则 str）；空行返回空字符串；EOF 返回 void；支持 prompt 参数 |
+| `readLine(prompt)` | `([str]) -> str\|void` | 支持 prompt 参数；**不包含行尾终止符**（`\n` 和 `\r\n` 都被剥离）；EOF 返回 void |
+| `input(prompt)` | `([str]) -> str\|void` | 返回这一行输入的文本，类型恒为 str，不解析内容；空行返回空字符串；EOF 返回 void；支持 prompt 参数 |
 | `readRaw(n)` | `(int) -> str\|void` | 读取 n 字节；EOF 返回 void；单字节读取永不返回空串、不丢字节，结果可含原始字节（§10.1） |
 | `setRawMode(b)` | `(bool) -> void` | 启用/禁用终端 raw 模式；启用时清除行规程输入翻译位（cfmakeraw 输入集：ICRNL/INLCR/IGNCR/IXON 等）与 `ICANON`/`ECHO`/`ISIG`，按键字节原样可达（Enter=CR `0x0d` 不被改写为 LF）；非 tty stdin 为 no-op |
 | `feedInput(s)` | `(str\|void) -> void` | 把输入预置到队列；`void` 关闭输入流（EOF），`""` 为不可见的空数据项 |
@@ -7362,7 +7504,7 @@ evens = list(filter(function(x) { return x % 2 == 0 }, [1,2,3,4]))
 
 行为：
 - `print` 接受变参，参数间以空格分隔；不支持关键字参数
-- `input` 自动推断类型（带引号→str、数字→int/float 十进制、否则 str）；空行返回空字符串；EOF 返回 void
+- `input` 返回 str，不解析内容；空行返回空字符串；EOF 返回 void
 - `readLine` 支持 prompt 参数（打印提示符再读取）
 
 用例：
@@ -7371,8 +7513,8 @@ print("hello", "world")       # "hello world"
 println("line")                # "line\n"
 eprint("error msg")           # to stderr
 
-name = input("Enter name: ")  # 非数字输入返 str
-age = input("Enter age: ")    # 数字输入自动推断为 int
+name = input("Enter name: ")  # 返回 str
+age = int(input("Enter age: "))    # 需要数值时显式转换
 
 <: format(3.14159, ".2f")    # "3.14"
 ```
@@ -7388,6 +7530,7 @@ age = input("Enter age: ")    # 数字输入自动推断为 int
 | `assert(cond, msg)` | `(any[, str]) -> void` | truthy 检查：接受任意值（不要求真布尔值），falsy 值失败；失败抛 `AssertionError`（默认消息 `assertion failed, got <value>`，含源位置 `^~~~` 跨度，可被 `try/catch` 捕获） |
 | `eval(code, globals, locals)` | `(str[, dict[, dict]]) -> any` | 动态求值；`globals`/`locals` 是独立沙箱，修改不影响调用作用域；代码编译失败抛可捕获的 `RuntimeError`（消息前缀 `eval: syntax error:`，位置指向调用点；编译器同时输出带 caret 的定位诊断），运行期错误按正常异常抛出 |
 | `exec(code, globals, locals)` | `(str[, dict[, dict]]) -> void` | 动态执行；同 `eval` 沙箱语义与编译失败行为 |
+| `reload(name)` | `(str) -> module` | 重新编译并重新执行一个已导入的模块；返回模块的命名空间，失败时保留重载前的版本（见下文“模块热重载”） |
 | `waitGroup()` | `() -> waitGroup` | WaitGroup 同步原语（见 §14.10） |
 
 异常：
@@ -7419,6 +7562,59 @@ try {
   throw  # 传播退出码
 }
 ```
+
+##### 模块热重载（reload）
+
+`reload(name)` 重新编译并重新执行一个已经导入的模块。`name` 是 `import` 语句使用的模块名。
+
+整体流程与 Python 的 `importlib.reload` 相同：重新编译模块，对已有的模块命名空间重新执行模块体，命名空间对象保持不变。两者的差别在于对已有名字的赋值：Python 的模块体会覆盖已有的值，ALang 保留已有的值。
+
+重载按以下顺序进行，前两步失败时不改动任何已有状态：
+
+1. 从模块的源文件重新编译模块。
+2. 逐个比较新旧版本中的类。属性的名字或顺序、方法集合、访问器集合、`weak` 属性集合、基类列表有任何增删或改序，都算结构变化。
+3. 安装新版本的代码，对已有的模块命名空间重新执行模块体。
+
+重新执行模块体时：
+
+- 函数、类和图的定义生效，命名空间中对应的名字指向新版本的定义。
+- 对命名空间中已经存在的名字赋值时，命名空间保留原来的值。赋值只在模块体的本次执行中生效：模块体随后读取这个名字得到新的值，这个值不写回命名空间。
+- 对命名空间中不存在的名字赋值时，命名空间创建这个名字并保存它的值。
+- 模块体中没有赋值的名字读取命名空间中已有的值。对这类名字指向的对象的修改会保留，例如向已有的列表追加元素。
+- 不经过名字的副作用会再次执行，例如输出、写文件、调用函数。
+
+```al
+# 模块 lib.al，首次导入后已经执行过一次模块体
+loads = 0          # 重新执行时命名空间已有 loads，命名空间保留原来的值
+fresh = []         # 重新执行时命名空间没有 fresh，命名空间创建它
+```
+
+`reload` 返回模块的命名空间对象，它与 `import` 绑定持有的是同一个对象。
+
+重载之后：
+
+- 通过模块命名空间调用的函数使用新代码，例如 `m.f()`。
+- 导入时直接绑定函数值的模块（`import m.f`）仍然持有重载前的函数对象。
+- 重载之前创建的实例属于重载前的类，继续使用重载前的方法。
+- 正在执行的函数和持有旧函数对象的闭包继续运行旧代码。
+
+模块体在重新执行时抛出异常，该异常传播到 `reload` 的调用处。此时命名空间恢复为重载前的内容，重载前的版本继续生效，模块仍然可以被导入。
+
+以下情况抛 `RuntimeError`，并且不改动任何状态：
+
+| 条件 | 消息中包含的文字 |
+| --- | --- |
+| 模块尚未导入，`name` 是入口脚本，或者 `name` 是原生模块 | `module '<name>' is not loaded` |
+| 模块没有源文件，只有预编译形式 | `no source file recorded` |
+| 模块是通过带初始化参数的 `import` 导入的 | `has no live namespace` |
+| 模块体正在执行，包括在模块体内部重载它自己 | `cannot reload itself` 或 `is still initializing` |
+| 源文件有语法错误 | `reload: syntax error` |
+| 源文件编译失败 | `reload: compile error` |
+| 类的结构发生变化 | `changed structurally` |
+
+`reload` 与 `eval`、`exec` 使用同一个能力门：门控模式下需要 `--allow-eval`，`--no-eval` 下调用抛 `CapabilityError`。
+
+限制：代码表只增不减，每次重载都追加一份新的代码，旧代码在进程结束前不会回收。长时间运行并且反复重载的进程，内存占用随重载次数增长。
 
 ##### 退出钩子（registerExitHandler）
 
@@ -17026,8 +17222,8 @@ assert(p.score == 100)
 
 | 关键字 | 说明 | 解析行为 |
 |--------|------|---------|
-| `inline` | 内联修饰符 | 静默忽略（无语义效果） |
-| `static` | 静态修饰符 | 静默忽略（无语义效果） |
+| `inline` | 内联修饰符 | 编译错误，提示删除该修饰符 |
+| `static` | 静态修饰符 | 编译错误，提示删除该修饰符 |
 | `const` | 常量修饰符 | 只读绑定（变量声明形式生效，见 §3.5；类属性与其余形式静默忽略） |
 | `weak` | 弱引用属性修饰符 | 上下文关键字：仅类体内 `weak name` 裸属性声明生效（见 §7.1.2）；其余位置为普通标识符 |
 | `do` | do-while 循环 | 保留；使用会导致解析错误 |
@@ -17255,6 +17451,8 @@ function Foo() {
 | 切片 | 起始/结束/步长分隔 | `arr[1:5:2]` |
 | 字典 | 键值对分隔 | `{"key": "value"}` |
 
+声明一个名字但既不标注类型也不赋值时，不使用 `:`：单独写一个名字就是声明（见 §3.4.1）。
+
 ### 23.7 源文件编码
 
 - 源文件编码为 UTF-8。字符串字面量、f-string 与注释内容按原样透传 UTF-8 字节；标识符中的 Unicode 字母规则见「标识符命名规则」。
@@ -17338,6 +17536,7 @@ function Foo() {
 | 注释 | `#` | `//`、`/* */`、`''' '''`、`""" """` |
 | 字符串引号 | `""` | `''` |
 | 类型注解位置 | 前置 `x : int = 5` | 值后 `x = 5 : int`、仅声明 `x : int` |
+| 预先声明 | 单独成行的名字（§3.4.1） | 无等价写法；`x = void`（清值）与 `x : T`（注解）用途不同，见 §3.4.1 |
 | dict 插入 | `put` | `insert` |
 | dict 查键 | `contains` | `has` |
 | list 追加 | `push` | `append` |

@@ -1,57 +1,72 @@
 # tofix_issue_457 — 可追踪容器（读写观察）落地
 
-- **状态**: tofix（2026-12-10，开发方实现落树，待审计方验收）
+- **状态**: tofix（2026-12-10 开发方实现；2026-12-12 按审计意见修订，待审计方验收）
 - **对应需求单**: `reviews/issues/issue_457_trackable_containers_20261210.md`
 
-## 设计定案（票面方案二 + reactive 身份保持入口，经需求方确认）
+## 设计（需求单中的方案二）
 
 机制：容器自带观察钩子（数据结构级懒分配 `ContainerObservers` 载荷：writeFn/readFn 两个
 Slot）+ `GcHeader::sweepGrace` 空闲位 13（`kContainerTrackedFlag`）作零成本 tracked 判位。
-`reactive(x)` 内建校验 x 为 list/dict/set 后**原样返回**（身份保持，Vue 调用形态，无包装
-对象语义负担）。观察状态放在容器自身：任何别名、任何访问形态天然全部经过。
+观察状态放在容器自身：任何别名、任何访问形态天然全部经过。
 
 API：容器方法 `observeWrite(fn)` / `observeRead(fn)`（传 void 清除，返回容器自身支持链
 式）。未启用观察 = 一个 header 位判断（可预测分支）。
 
 ## 覆盖面（写入观察）
 
-下标写（含扩容填 0 路径）、点号糖写（InstStoreAttr dictData 分支）、三个方法分发点的
-append/pop 快路径（InstCallMethod / InstCallMethodImm / InstLoadLocalCallMethodImm）、
-HandleListMethod（append/push/pop/insert/remove/clear/sort/reverse）、HandleDictMethod
-（put/pop）、HandleSetMethod（add）、CallBuiltinMethod（BUILTIN_PUT/BUILTIN_ADD）、模块
-API 待后续（worker 线程回调需编组，本实现先覆盖解释器路径并在 SPEC 注明）。
+下标写、点号糖写（InstStoreAttr 的 dictData 分支）、三个方法分发点的 append/pop 快路径
+（InstCallMethod / InstCallMethodImm / InstLoadLocalCallMethodImm）、HandleListMethod
+（append/push/pop/insert/remove/clear/sort/reverse）、HandleDictMethod（put/pop/remove/clear/merge）、
+HandleSetMethod（add/remove/pop/clear）、CallBuiltinMethod 的 put/add 入口，以及模块 API 的
+ListAppend、DictPut、SetAdd。模块 API 引发的写入在原生调用内部同步执行回调，SPEC 写明回调不得阻塞。
+删除类操作的事件值参数传被删除的元素；一次删除多个元素的操作只触发一个事件，键和值都是 void。
 
-读观察：下标读（list/dict）、点号糖读（经 InstLoadAttr 的 dict 分支）、其余读路径
-（get/contains/迭代）为后续扩展，SPEC 注明覆盖契约。
+## 覆盖面（读取观察）
 
-## 嵌套惰性追踪
+每读取一个元素触发一次读取事件，事件的键是该元素的下标或键。覆盖范围：下标读（list/dict）、点号糖读
+（InstLoadAttr 的 dict 分支）、get/contains/has/first/last/index/count、for-in 迭代（InstForInAdvance）、
+map/filter/reduce/slice/flatten/unique/join/toString/keys/values/items 取快照时，以及 call.cc 中 dict 与
+set 的 get/contains 快路径。len 不触发事件。
 
-被追踪容器读出/写入子容器时自动把父观察器集挂到子容器（PropagateObserversToChild，
-读路径与写路径双向触发）：`state["items"].append(1)` 深状态全覆盖。
+## 重入
+
+每个执行上下文维护“正在通知的容器”集合。回调执行期间，同一个容器再次触发事件时抛出 RuntimeError，
+错误在触发事件时抛出，引发这次事件的操作已经生效。回调可以读写其他容器。
+
+## 嵌套追踪
+
+从已登记观察器的容器中读出子容器，或者把一个容器写入这样的容器时，父容器的观察器挂到子容器上
+（PropagateObserversToChild，读路径与写路径都触发）。子容器的观察器不随父容器移除。切片等产生新容器的
+操作不共享 observers 指针。
 
 ## GC
 
-观察器闭包 Slot 入三个 GC 面：ForEachGcChild（标记）、UnrefChildSlots（RC 销毁）、
-ClearChildSlots（sweep 清空 + delete observers）。注册 observeWrite/observeRead 时强制
-`FlushIntElements`（tracked intMode 列表必须入环收集候选）。
+观察器闭包 Slot 入两个 GC 面：ForEachGcChild（标记）和 SweepLiveScanChildren（手工维护的同步版本）。
+List、Dict、Set 的析构函数负责释放观察器对象；ClearChildSlots 保留原有的槽位释放。注册
+observeWrite/observeRead 时强制 `FlushIntElements`（tracked intMode 列表必须入环收集候选）。
+mem_suite 的 mem_container_observe 用例验证观察器闭包和引用环可以被回收。
 
 ## JIT
 
-录制器遇 tracked 接收者 Abort（load_subscript.tracked / store_subscript.tracked）；首次
-observe 注册时 EvictJitTracesForDebug 全量驱逐已编译 trace（防"trace 编译后才开启观察"
-的静默绕过）。未启用观察的容器零额外开销（一个 header 位判断）。
+录制器遇 tracked 接收者 Abort（load_subscript.tracked / store_subscript.tracked）。容器从未追踪变为
+追踪时，SetContainerTracked 调用 EvictJitTracesForDebug 驱逐已编译的 trace（Attach 与 Propagate 都经过
+它），防止“trace 编译后才开启观察”的绕过。未启用观察的容器只有一个 header 位判断的开销。
 
 ## 变更面
 
 `value_types.h`（ContainerObservers + 三容器 observers 字段）、`gc_types.h`（tracked
 位）、`gc_children.h`/`gc_destroy.cc`（GC 三面）、`attr.cc`（Notify/Attach/Propagate +
 下标读写 + 点号糖钩子）、`call.cc`（三快路径 + BUILTIN_PUT/ADD 钩子）、
-`list/dict/set_methods.cc`（observe 方法 + 变异臂 notify）、`intrinsics.cc`+
-`intrinsic.h`+`compiler.cc`（reactive 内建注册）、`trace_recorder.cc`（tracked Abort）。
+`list/dict/set_methods.cc`（observe 方法 + 变异臂 notify）、`trace_recorder.cc`（tracked Abort）。
 
 ## 验证记录（macOS arm64，2026-12-10）
 
 - `tests/list/test_container_observe.al`：写观察（下标/点号糖/put/set add）、读观察、
-  reactive 身份、深追踪（子容器变异可见）、list 四变异臂、清除语义——全绿。
-- 聚焦回归：`--only list,dict,set,jit` 129/129×3 轮全绿（未启用观察的容器行为与编译
-  trace 覆盖不变）。
+  深追踪（子容器变异可见）、list 变异臂、清除之后事件数为 0。
+- `tests/list/test_container_observe_coverage.al`：全部写入和读取入口的事件序列。
+- `tests/list/test_container_observe_reentrancy.al`：重入规则。
+- `tests/list/test_container_observe_temporary.al`：临时容器在读取事件期间保持有效。
+- `tests/native_module/test_api_probe_container_observe.al`：模块 API 的三个写入口。
+- `tests/gc/mem_suite/src/mem_container_observe.al`：观察器闭包和引用环的回收。
+- `tests/jit/test_container_observe_trace.al`：追踪之前编译的 trace 被驱逐。
+- SPEC_zh 与 SPEC_en 的 §12.4 写明登记与移除、写入事件、读取事件、子容器和回调规则。
