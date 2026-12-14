@@ -142,6 +142,14 @@ struct VMExec {
   // panic()/recover(): recover() inside a finally consumed the in-flight
   // panic; the landing pad's bare re-throw becomes a no-op (InstThrow).
   bool panicRecovered_{false};
+  // Set by an intrinsic whose own epilogue consumed the call's operands
+  // (arguments + the intrinsic self slot) before pushing the result:
+  // reload() clears them first so the module frame it pushes hands the
+  // caller exactly one result slot (the namespace). The shared intrinsic
+  // epilogue reads this flag instead of erasing/pushing again; InstCallIntrin
+  // resets it at entry, so a fault between the early pops and the skipped
+  // epilogue can never leak the skip into a later intrinsic call.
+  bool intrinsicStackPreCleared_{false};
   // Set by MnWorkerLoop around its TOP-LEVEL slice calls: a fault in such a
   // slice has no observer on this thread (the observer reads it via .result),
   // so the slice-end rethrow is suppressed. Nested slices (generator drives,

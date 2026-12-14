@@ -1519,60 +1519,17 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
 
         // Frame exhausted (root frame with instsCount=0) - recycle it
         if (e->frame_->returnModuleToCaller && e->frame_->moduleObject != nullptr) {
-          Slot namespaceSlot = Slot::MakeObject(e->frame_->moduleObject);
-          GcUnref(reinterpret_cast<GcHeader *>(e->frame_->moduleObject));
-          // Cache module namespace to avoid re-execution on subsequent imports
-          if (e->frame_->cacheModule) {
-            GcRef(reinterpret_cast<GcHeader *>(e->frame_->moduleObject));
-            moduleCache_[e->frame_->code] = namespaceSlot;
+          // The shared retire handler (import and reload bodies alike):
+          // pushes the namespace to the caller, re-homes the body's globals
+          // into the namespace attrs, releases the in-flight bookkeeping,
+          // finalizes a reload body, closes upvalues, and pops the frame.
+          RetireModuleFrame();
+        } else {
+          if (e->openUpvalues_ != nullptr) {
+            CloseUpvaluesForFrame(e->frame_);
           }
-          if (e->frameDepth_ >= 2) {
-            e->frameStack_[e->frameDepth_ - 2].slots.EmplaceBack(std::move(namespaceSlot));
-          }
-          // Re-home the module frame's globals into the namespace object's
-          // attrs. The module body runs with its globals (import bindings
-          // included) in frame-local storage, but the module's methods and
-          // closures outlive the frame and resolve those globals through the
-          // namespace attrs - without this sync the bindings die with the
-          // frame's reuse and every later reader either fails or captures
-          // stale state. Same keying as InstStoreGlobal's attrs store.
-          // Fill-if-absent: a function frame's StoreGlobal during the body
-          // wrote the attrs only (the store deliberately skips the caller's
-          // vars), so the frame slot for that symbol still holds the body's
-          // initial value. Every module-body store mirrors into the attrs
-          // (InstStoreLocal's SyncModuleAttr), which makes the attrs entry
-          // the newer of the two whenever both exist - an unconditional
-          // Insert here would resurrect the stale frame value over a live
-          // function-frame write (an import-time registry built through
-          // extern-writing helpers read back empty cross-module).
-          {
-            const auto &modCode = codes_[e->frame_->code];
-            auto *nsObj = e->frame_->moduleObject;
-            const size_t symCount = modCode.symbols.size();
-            auto &vars = e->frame_->vars;
-            for (size_t vi = 0; vi < vars.size() && vi < symCount; ++vi) {
-              const Slot &v = vars[vi];
-              if (v.Type() == SlotInvalid || v.Type() == SlotVoid) {
-                continue;
-              }
-              const uint32_t nameId = SymInternId(e->frame_->code, static_cast<ssize_t>(vi));
-              if (nsObj->attrs.Find(nameId) == nullptr) {
-                nsObj->attrs.Insert(nameId, v);
-              }
-            }
-          }
-          // One in-flight body retires (initializer imports included - the
-          // cache write above is conditional, but a parked plain import must
-          // re-run either way).
-          RetireModuleInit(e->frame_->code);
+          PopFrame();
         }
-        if (e->frame_->reloadPreserveState) {
-          FinishReloadBody(e->frame_);
-        }
-        if (e->openUpvalues_ != nullptr) {
-          CloseUpvaluesForFrame(e->frame_);
-        }
-        PopFrame();
       }
       break;  // normal slice end - leave the landing loop
     }

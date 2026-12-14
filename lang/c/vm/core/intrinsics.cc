@@ -382,6 +382,11 @@ CurrentStack().EmplaceBack(std::move(intrinSlot));
 
 // Load an ops by offset.
 void VM::InstCallIntrin(ssize_t offset) {
+  // Per-call flag: an intrinsic that consumed its own operands (reload)
+  // skips the shared epilogue below. Reset at entry so a fault between the
+  // early pops and the skipped epilogue cannot leak the skip into a later
+  // intrinsic call.
+  E().intrinsicStackPreCleared_ = false;
   if (std::getenv("AL_INTR_TRACE") != nullptr && E().currentCoro_ != nullptr) {
     std::fprintf(stderr, "[INTR-TRACE] call coroId=%llu pc=%lld stack=%zu offset=%zd\n",
                  static_cast<unsigned long long>(E().currentCoro_->logCoroId), static_cast<long long>(E().frame_->pc),
@@ -569,16 +574,18 @@ void VM::InstCallIntrin(ssize_t offset) {
     return;
   }
 
-  if (argsSize > 0) {  // Has arguments.
-    // Erase all arguments.
-    auto argStartIndex = CurrentStack().Size() - argsSize;
-    CurrentStack().Erase(CurrentStack().begin() + argStartIndex, CurrentStack().end());
-  }
-  // Erase the intrinsic self.
-  CurrentStack().PopBack();
+  if (!E().intrinsicStackPreCleared_) {
+    if (argsSize > 0) {  // Has arguments.
+      // Erase all arguments.
+      auto argStartIndex = CurrentStack().Size() - argsSize;
+      CurrentStack().Erase(CurrentStack().begin() + argStartIndex, CurrentStack().end());
+    }
+    // Erase the intrinsic self.
+    CurrentStack().PopBack();
 
-  // Push intrinsic result as new slot.
-  CurrentStack().EmplaceBack(std::move(resultSlot));
+    // Push intrinsic result as new slot.
+    CurrentStack().EmplaceBack(std::move(resultSlot));
+  }
 }
 
 // IntrWeakRef: weakref. Captures the argument without a refcount unit (see
@@ -1363,6 +1370,17 @@ Slot VM::IntrReload(size_t argsSize, size_t posCount, size_t kwPairCount, const 
     throw ex;
   }
   const std::string name(nameSlot.GetString()->c_str());
+  // The reload's module frame returns the namespace to the caller as the
+  // call's ONE result slot (same shape as an import instruction). Consume the
+  // intrinsic call's operands here - arguments, then the intrinsic self - and
+  // mark the stack pre-cleared so the shared epilogue neither erases nor
+  // pushes. Popping before the frame is pushed also leaves the caller's
+  // operand stack balanced if ReloadModule throws: the call had consumed its
+  // operands and produced no result.
+  const size_t argStartIndex = CurrentStack().Size() - argsSize;
+  CurrentStack().Erase(CurrentStack().begin() + argStartIndex, CurrentStack().end());
+  CurrentStack().PopBack();
+  E().intrinsicStackPreCleared_ = true;
   ReloadModule(name);
   return Slot::Void();
 }

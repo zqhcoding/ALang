@@ -71,7 +71,7 @@ Get-ChildItem $env:TEMP -Filter "alang_*" -ErrorAction SilentlyContinue |
 # directory resolve to tests\coroutine\<name>.
 $categories = @(
     "basic", "lexer", "parser", "operators", "type_annot", "control_flow", "functions", "list", "array", "dict", "set",
-    "string", "class", "class/cross_module_import", "logging", "module",
+    "string", "class", "class/cross_module_import", "logging", "module", "module/hotreload",
     "fs", "time", "os", "json", "math", "sys", "signal", "debug", "path",
     "io", "exception", "graph", "error", "integration", "cache", "void", "builtin", "repl", "safety",
     "coroutine", "socket", "http", "pty", "gc", "re", "lsp", "error_lineno", "jit", "native", "cli",

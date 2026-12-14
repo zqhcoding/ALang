@@ -1313,8 +1313,9 @@ void VM::SyncModuleAttr(const std::string &name, const Slot &slot) {
   }
   auto globalLock = LockGlobalVars();
   uint32_t nameId = InternName(name);
-  // Hot-reload body re-run: preserve existing state (fill-if-absent); the
-  // reload driver re-binds callables after the body retires.
+  // Hot-reload body re-run: a store to a name the namespace already holds
+  // keeps the existing value; the reload driver re-binds callables after the
+  // body retires.
   if (E().frame_->reloadPreserveState && E().frame_->moduleObject->attrs.Find(nameId) != nullptr) {
     return;
   }

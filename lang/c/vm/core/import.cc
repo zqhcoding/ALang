@@ -228,34 +228,23 @@ void VM::InstImportModule(ssize_t offset) {
     }
 
     if (moduleCodeIndex == 0) {
-      // Cache miss - compile from source
-      // The Compiler must stay alive until LoadModuleCodes completes, because
-      // StabilizeConstants reads const char* pointers from the Compiler's importedStringPool_.
-      lexer::Lexer moduleLexer(moduleFile);
-      parser::Parser moduleParser(&moduleLexer);
-      moduleParser.ParseCode();
-      compiler::Compiler moduleCompiler(&moduleParser, false, false, true, true);
-      if (!vmEntryDir.empty()) {
-        // Anchor canonical module ids at the run's entry dir so the ids emitted
-        // here match those produced by the top-level compile of the program.
-        moduleCompiler.SetEntryDirectory(vmEntryDir);
-        moduleCompiler.AddModuleImportPath(vmEntryDir);
-      }
-      moduleCompiler.Compile();
+      // Cache miss - compile from source via the shared single-file compile.
+      // The returned codes are self-contained (compiler-owned string pools
+      // stabilized into per-Code storage), so the compiler may die on return.
+      CompiledModuleSource compiled = CompileModuleSourceFile(moduleName, moduleFile, "");
 
-      // Save to cache before loading (uses Compiler's codes directly, still valid)
-      const std::vector<Code> moduleCodesSnapshot(moduleCompiler.codes().begin(), moduleCompiler.codes().end());
-      if (!moduleCodesSnapshot.empty()) {
+      // Save to cache before loading (uses the stabilized codes directly).
+      if (!compiled.codes.empty()) {
         compiler::BytecodeCache saveCache;
         std::string savePath = saveCache.GetCachePath(moduleName, moduleFile, vmEntryDir);
         compiler::CacheDepContext depContext;
         depContext.entryDir = vmEntryDir;
-        depContext.closureEntries = &moduleCompiler.moduleClosureEntries();
-        saveCache.Save(savePath, moduleCodesSnapshot, moduleName, moduleFile, moduleCompiler.warnings(), depContext);
+        depContext.closureEntries = &compiled.closureEntries;
+        saveCache.Save(savePath, compiled.codes, moduleName, moduleFile, compiled.warnings, depContext);
         LOG_D << "Saved module '" << moduleName << "' to .alc cache: " << savePath;
       }
 
-      moduleCodeIndex = LoadModuleCodes(moduleCodesSnapshot, moduleName);
+      moduleCodeIndex = LoadModuleCodes(compiled.codes, moduleName);
       LOG_D << "Module '" << moduleName << "' compiled from source at index " << moduleCodeIndex;
     }
 
@@ -601,15 +590,21 @@ void VM::InternCodeSymbols(size_t fromIdx) {
     for (const auto &wn : code.classWeakAttrNames) {
       code.weakAttrInternIds.Insert(nameIntern_.Intern(wn), 1);
     }
-    // Property accessor dispatch mirrors: interned property name id -> flat
-    // slot index of the hidden accessor closure (obj->flatAttrs). Rebuilt
-    // per session like weakAttrInternIds; the read/write dispatch helpers
-    // probe these maps first.
+    // Property accessor dispatch mirrors: interned property name id -> the
+    // dispatch handle. An accessor whose body captures free variables keeps
+    // its per-instance closure: the handle is the hidden symbol's flat slot
+    // index (obj->flatAttrs). A free-variable-less accessor has no symbol:
+    // the handle is its Code index with kAccessorViaCodeFlag set, and the
+    // dispatch resolves the shared per-class-code closure. Rebuilt per
+    // session like weakAttrInternIds; the read/write dispatch helpers probe
+    // these maps first.
     code.getterSlotFlat.Clear();
     for (const auto &gn : code.classGetterNames) {
       auto flatIt = code.attrNameToFlatIndex.find("__get_" + gn);
       if (flatIt != code.attrNameToFlatIndex.end()) {
         code.getterSlotFlat.Insert(nameIntern_.Intern(gn), static_cast<uint32_t>(flatIt->second));
+      } else if (const auto *mt = code.methodTableFlat.Find(nameIntern_.Intern("__get_" + gn))) {
+        code.getterSlotFlat.Insert(nameIntern_.Intern(gn), *mt | 0x80000000u);
       }
     }
     code.setterSlotFlat.Clear();
@@ -617,6 +612,8 @@ void VM::InternCodeSymbols(size_t fromIdx) {
       auto flatIt = code.attrNameToFlatIndex.find("__set_" + sn);
       if (flatIt != code.attrNameToFlatIndex.end()) {
         code.setterSlotFlat.Insert(nameIntern_.Intern(sn), static_cast<uint32_t>(flatIt->second));
+      } else if (const auto *mt = code.methodTableFlat.Find(nameIntern_.Intern("__set_" + sn))) {
+        code.setterSlotFlat.Insert(nameIntern_.Intern(sn), *mt | 0x80000000u);
       }
     }
     code.attrRemapCache.Clear();
@@ -638,45 +635,60 @@ void VM::PreLoadModules(const std::unordered_map<std::string, std::vector<Code>>
 }
 
 // ---------------------------------------------------------------------------
-// Module hot reload (issue-family): recompile + reinstall with state
-// preservation. See the tofix record for the full design.
+// Module hot reload: recompile one module and run its body again against
+// the existing namespace. See reviews/issues/issue_458_module_hot_reload_20261210.md.
 // ---------------------------------------------------------------------------
-std::vector<compiler::Code> VM::CompileModuleSource(const std::string &moduleName, const std::string &sourcePath) {
-  auto *evalLexer = new lexer::Lexer(sourcePath);
-  auto *evalParser = new parser::Parser(evalLexer);
+VM::CompiledModuleSource VM::CompileModuleSourceFile(const std::string &moduleName, const std::string &sourcePath,
+                                                     const std::string &errorPrefix) {
+  const std::string entryDir = nativeModuleLoader_.GetEntryDirectory();
+  std::unique_ptr<lexer::Lexer> moduleLexer = std::make_unique<lexer::Lexer>(sourcePath);
+  std::unique_ptr<parser::Parser> moduleParser = std::make_unique<parser::Parser>(moduleLexer.get());
   try {
-    evalParser->ParseCode();
+    moduleParser->ParseCode();
   } catch (std::exception &ex) {
-    delete evalParser;
-    delete evalLexer;
-    throw RuntimeError("reload: syntax error in '" + moduleName + "': " + ex.what(), GetCurrentFileName(),
+    if (errorPrefix.empty()) {
+      throw;
+    }
+    throw RuntimeError(errorPrefix + "syntax error in '" + moduleName + "': " + ex.what(), GetCurrentFileName(),
                        GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
-  auto *reloadCompiler = new compiler::Compiler(evalParser);
-  std::string evalEntryDir = nativeModuleLoader_.GetEntryDirectory();
-  if (!evalEntryDir.empty()) {
-    reloadCompiler->SetEntryDirectory(evalEntryDir);
-    reloadCompiler->AddModuleImportPath(evalEntryDir);
+  std::unique_ptr<compiler::Compiler> moduleCompiler =
+    std::make_unique<compiler::Compiler>(moduleParser.get(), false, false, true, true);
+  if (!entryDir.empty()) {
+    // Anchor canonical module ids at the run's entry dir so the ids emitted
+    // here match those produced by the top-level compile of the program.
+    moduleCompiler->SetEntryDirectory(entryDir);
+    moduleCompiler->AddModuleImportPath(entryDir);
   }
-  reloadCompiler->ImportSymbols(codes_[0].symbols);
+  // Resolve the module's own imports against its directory too: a module
+  // importing a sibling resolves the same way a compile-from-source does,
+  // and the entry dir alone cannot see the module's own directory.
+  std::string moduleDir = std::filesystem::path(sourcePath).parent_path().string();
+  if (!moduleDir.empty()) {
+    moduleCompiler->AddModuleImportPath(moduleDir);
+  }
   try {
-    reloadCompiler->Compile();
+    moduleCompiler->Compile();
   } catch (std::exception &ex) {
-    delete reloadCompiler;
-    delete evalParser;
-    delete evalLexer;
-    throw RuntimeError("reload: compile error in '" + moduleName + "': " + ex.what(), GetCurrentFileName(),
+    if (errorPrefix.empty()) {
+      throw;
+    }
+    throw RuntimeError(errorPrefix + "compile error in '" + moduleName + "': " + ex.what(), GetCurrentFileName(),
                        GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
-  std::vector<compiler::Code> outCodes;
-  for (const auto &c : reloadCompiler->codes()) {
-    outCodes.push_back(c);
+  CompiledModuleSource out;
+  out.codes.reserve(moduleCompiler->codes().size());
+  for (const auto &c : moduleCompiler->codes()) {
+    out.codes.push_back(c);
   }
-  compiler::Compiler::StabilizeModuleCodes(outCodes);
-  delete reloadCompiler;
-  delete evalParser;
-  delete evalLexer;
-  return outCodes;
+  // Stabilize compiler-owned string pointers into per-Code storage: the
+  // codes stay valid after the compiler dies (the caller hands them to the
+  // bytecode-cache save and to LoadModuleCodes, whose VM-side stabilization
+  // re-points them into the VM pool idempotently).
+  compiler::Compiler::StabilizeModuleCodes(out.codes);
+  out.warnings = moduleCompiler->warnings();
+  out.closureEntries = moduleCompiler->moduleClosureEntries();
+  return out;
 }
 
 void VM::CheckModuleStructureCompatible(const std::vector<compiler::Code> &oldCodes,
@@ -697,7 +709,10 @@ void VM::CheckModuleStructureCompatible(const std::vector<compiler::Code> &oldCo
     }
     // Attr layout: the name sequence defines flatAttrs indexes consumed by
     // every existing instance -- a reordered/inserted attr misinterprets
-    // old instances' slots. Method sets and weak halves ride the same gate.
+    // old instances' slots. Method sets compare in BOTH directions (a
+    // removed method is as incompatible as an added one), and the accessor
+    // name sets ride the same gate: an added/removed getter or setter
+    // changes how reads/writes of that property dispatch.
     bool layoutSame = old->classAttrNames == nc.classAttrNames;
     if (layoutSame) {
       std::vector<std::string> oldAttrs;
@@ -714,17 +729,12 @@ void VM::CheckModuleStructureCompatible(const std::vector<compiler::Code> &oldCo
       }
       layoutSame = oldAttrs == newAttrs;
     }
-    bool methodsSame = true;
-    for (const auto &mn : nc.classMethodNames) {
-      if (nc.name == old->name && old->classMethodNames.count(mn) == 0 && mn.rfind("__get_", 0) != 0 &&
-          mn.rfind("__set_", 0) != 0) {
-        methodsSame = false;
-      }
-    }
-    if (!layoutSame || !methodsSame || old->classWeakAttrNames != nc.classWeakAttrNames ||
+    bool methodsSame = old->classMethodNames == nc.classMethodNames;
+    bool accessorsSame = old->classGetterNames == nc.classGetterNames && old->classSetterNames == nc.classSetterNames;
+    if (!layoutSame || !methodsSame || !accessorsSame || old->classWeakAttrNames != nc.classWeakAttrNames ||
         old->baseClassNames != nc.baseClassNames) {
       throw RuntimeError("reload: class '" + nc.name + "' in module '" + moduleName +
-                           "' changed structurally (attribute layout/method set/inheritance); "
+                           "' changed structurally (attribute layout/method set/accessor set/inheritance); "
                            "hot reload requires a restart to apply structural changes",
                          GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
@@ -732,6 +742,11 @@ void VM::CheckModuleStructureCompatible(const std::vector<compiler::Code> &oldCo
 }
 
 void VM::ReloadModule(const std::string &moduleName) {
+  // Serialize the registry/cache/path-map/pending mutations with the import
+  // path (workers may reload while other coroutines import). Like an import,
+  // the lock spans the compile and the frame push; the module body itself
+  // runs after this function returns, so the lock never spans user code.
+  std::lock_guard<std::mutex> importLock(moduleImportMutex_);
   if (moduleRegistry_.find(moduleName) == moduleRegistry_.end()) {
     throw RuntimeError("reload: module '" + moduleName + "' is not loaded", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
@@ -744,6 +759,23 @@ void VM::ReloadModule(const std::string &moduleName) {
   if (codes_[oldBaseIdx].type != CodeModule) {
     throw RuntimeError("reload: '" + moduleName + "' is not a bytecode module", GetCurrentFileName(),
                        GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+  // A module body cannot reload itself: the body frame is still on the
+  // stack, and re-running it from inside its own execution would replay the
+  // body's side effects while the outer run is mid-flight. The pending
+  // check extends the guard across coroutines: a body still initializing on
+  // another worker (plain or reload) rejects the reload the same way.
+  for (size_t d = E().frameDepth_; d > 0; --d) {
+    const Frame &f = E().frameStack_[d - 1];
+    if (f.type == CodeModule && f.moduleObject != nullptr && f.moduleObject->className == moduleName) {
+      throw RuntimeError("reload: module '" + moduleName + "' cannot reload itself while its body is still running",
+                         GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
+  }
+  auto pendingIter = moduleInitPending_.find(oldBaseIdx);
+  if (pendingIter != moduleInitPending_.end() && pendingIter->second > 0) {
+    throw RuntimeError("reload: module '" + moduleName + "' is still initializing; retry after its body retires",
+                       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
   // Source resolution (same shape as the import path's source branch).
   std::string sourcePath;
@@ -775,8 +807,10 @@ void VM::ReloadModule(const std::string &moduleName) {
     oldCodes.push_back(codes_[i]);
   }
 
-  auto newCodes = CompileModuleSource(moduleName, sourcePath);
-  CheckModuleStructureCompatible(oldCodes, newCodes, moduleName);
+  CompiledModuleSource compiled = CompileModuleSourceFile(moduleName, sourcePath, "reload: ");
+  // The structural gate runs once, on the compiled codes, BEFORE anything is
+  // installed (the installed copy is a remap of the same structure).
+  CheckModuleStructureCompatible(oldCodes, compiled.codes, moduleName);
 
   // Namespace object (single instance keyed by the OLD base index).
   auto cacheIter = moduleCache_.find(oldBaseIdx);
@@ -797,29 +831,31 @@ void VM::ReloadModule(const std::string &moduleName) {
   }
 
   // Append fresh codes (registry re-pointed inside).
-  const size_t newBaseIdx = LoadModuleCodes(newCodes, moduleName);
-  CheckModuleStructureCompatible(
-    oldCodes, std::vector<compiler::Code>(codes_.begin() + newBaseIdx, codes_.begin() + newBaseIdx + newCodes.size()),
-    moduleName);
+  const size_t newBaseIdx = LoadModuleCodes(compiled.codes, moduleName);
 
-  // Re-bind the module plumbing to the new revision.
+  // Re-bind the module plumbing to the new revision. Record every path key
+  // moved off the old base so a rollback restores exactly these entries:
+  // modules loaded later carry their own mappings and must keep them.
+  std::vector<std::string> movedPathKeys;
   for (auto &kv : moduleSourcePathToIndex_) {
     if (kv.second == oldBaseIdx) {
+      movedPathKeys.push_back(kv.first);
       kv.second = newBaseIdx;
     }
   }
   moduleCache_.erase(oldBaseIdx);
   moduleCache_[newBaseIdx] = namespaceSlot;
   namespaceObj->classCodeIndex = newBaseIdx;
-  classDefiningModule_[newBaseIdx] = namespaceObj;
-  moduleInitPending_.erase(newBaseIdx);
   failedModuleNames_.erase(moduleName);
 
   // Body re-run against the existing namespace (state preserved): the frame
   // pushes here and the DISPATCH LOOP runs it (the same module-retire path
   // every import body uses). The reloadPreserveState flag makes the body's
-  // stores fill-if-absent; the retire handler re-binds callables and pops
-  // the failure snapshot.
+  // stores keep the values of names the namespace already holds; the retire
+  // handler re-binds callables and pops the failure snapshot. The frame holds the namespace reference the exit
+  // path releases (same ownership as an import body frame; the cache entry
+  // moved above keeps its own).
+  GcRef(reinterpret_cast<GcHeader *>(namespaceObj));
   E().frame_ = PushFrame(newBaseIdx);
   E().frame_->type = CodeModule;
   E().frame_->moduleObject = namespaceObj;
@@ -828,12 +864,16 @@ void VM::ReloadModule(const std::string &moduleName) {
   E().frame_->reloadPreserveState = true;
   reloadSnapshots_[namespaceObj] = std::move(stateSnapshot);
   reloadOldBaseByNs_[namespaceObj] = oldBaseIdx;
+  reloadMovedPathKeys_[namespaceObj] = std::move(movedPathKeys);
   ++moduleInitPending_[newBaseIdx];
   E().AnchorIP();
 }
 
 void VM::FinishReloadBody(Frame *frame) {
   Object *nsObj = frame->moduleObject;
+  // The reload bookkeeping maps are shared VM state (concurrent reloads from
+  // other coroutines mutate them under the import mutex).
+  std::lock_guard<std::mutex> importLock(moduleImportMutex_);
   // Re-bind callables from the retired body frame: functions/classes/graphs
   // replace the namespace entries; every other attr keeps the preserved value.
   {
@@ -842,9 +882,6 @@ void VM::FinishReloadBody(Frame *frame) {
     auto &vars = frame->vars;
     for (size_t vi = 0; vi < vars.size() && vi < modCode.symbols.size(); ++vi) {
       const Slot &v = vars[vi];
-      if (std::getenv("AL_NM_DEBUG") != nullptr) {
-        std::fprintf(stderr, "[REBIND] %s type=%d\n", modCode.symbols[vi].c_str(), static_cast<int>(v.Type()));
-      }
       if (v.Type() == SlotFunction || v.Type() == SlotClass || v.Type() == SlotGraph) {
         const uint32_t nameId = SymInternId(frame->code, static_cast<ssize_t>(vi));
         nsObj->attrs.Insert(nameId, v);
@@ -853,24 +890,21 @@ void VM::FinishReloadBody(Frame *frame) {
   }
   reloadSnapshots_.erase(nsObj);
   reloadOldBaseByNs_.erase(nsObj);
-  if (std::getenv("AL_NM_DEBUG") != nullptr) {
-    uint32_t computeId = InternName("Compute");
-    auto *found = nsObj->attrs.Find(computeId);
-    std::fprintf(
-      stderr, "[REBINDCHK] Compute in attrs=%d codeIdx=%zd (frameCode=%zu)\n", found != nullptr ? 1 : 0,
-      found != nullptr && found->Type() == SlotFunction ? static_cast<ssize_t>(found->GetCallable()->codeIndex) : -1,
-      frame->code);
-  }
+  reloadMovedPathKeys_.erase(nsObj);
   LOG_D << "reload: module body re-run retired for code=" << frame->code;
 }
 
 void VM::RollbackReloadBody(Frame *frame) {
   Object *nsObj = frame->moduleObject;
+  std::lock_guard<std::mutex> importLock(moduleImportMutex_);
   auto snapIter = reloadSnapshots_.find(nsObj);
   auto oldIter = reloadOldBaseByNs_.find(nsObj);
   if (snapIter == reloadSnapshots_.end() || oldIter == reloadOldBaseByNs_.end()) {
     return;
   }
+  const size_t newBaseIdx = frame->code;
+  const size_t oldBaseIdx = oldIter->second;
+  const std::string moduleName = nsObj->className;
   {
     auto globalLock = LockGlobalVars();
     nsObj->attrs.Clear();
@@ -878,25 +912,107 @@ void VM::RollbackReloadBody(Frame *frame) {
       nsObj->attrs.Insert(kv.first, kv.second);
     }
   }
-  const size_t oldBaseIdx = oldIter->second;
-  const std::string moduleName = nsObj->className;
   nsObj->classCodeIndex = oldBaseIdx;
   moduleRegistry_[moduleName] = oldBaseIdx;
-  for (auto &kv : moduleSourcePathToIndex_) {
-    if (kv.second > oldBaseIdx) {
-      kv.second = oldBaseIdx;
+  // Restore only the path keys THIS reload moved off the old base: modules
+  // loaded after the reload keep their own mappings.
+  auto movedIter = reloadMovedPathKeys_.find(nsObj);
+  if (movedIter != reloadMovedPathKeys_.end()) {
+    for (const auto &key : movedIter->second) {
+      auto pathIter = moduleSourcePathToIndex_.find(key);
+      if (pathIter != moduleSourcePathToIndex_.end() && pathIter->second == newBaseIdx) {
+        pathIter->second = oldBaseIdx;
+      }
     }
   }
-  // The rollback driver re-keyed the cache to the failed base; restore the
-  // namespace entry under the pre-reload base.
-  auto cacheIter = moduleCache_.find(nsObj->classCodeIndex);
-  Slot nsSlot = cacheIter != moduleCache_.end() ? cacheIter->second : Slot::MakeObject(nsObj);
-  moduleCache_.erase(oldBaseIdx);
+  // Move the cache entry back under the pre-reload base (the reload driver
+  // re-keyed it to the failed base). The entry carries the namespace's
+  // cache-owned reference; the frame's own reference is released by the
+  // unwinding pop right after this rollback returns.
+  auto cacheIter = moduleCache_.find(newBaseIdx);
+  Slot nsSlot;
+  if (cacheIter != moduleCache_.end()) {
+    nsSlot = cacheIter->second;
+  } else {
+    nsSlot = Slot::MakeObject(nsObj);
+    GcRef(reinterpret_cast<GcHeader *>(nsObj));
+  }
+  moduleCache_.erase(newBaseIdx);
   moduleCache_[oldBaseIdx] = nsSlot;
   reloadSnapshots_.erase(nsObj);
   reloadOldBaseByNs_.erase(nsObj);
-  failedModuleNames_.insert(moduleName);
+  if (movedIter != reloadMovedPathKeys_.end()) {
+    reloadMovedPathKeys_.erase(nsObj);
+  }
   LOG_D << "reload: rolled back module '" << moduleName << "' to the previous revision";
+}
+
+// Retire one module body frame (import or reload): hand the namespace to the
+// caller as the frame's single result slot, re-home body globals into the
+// namespace attrs, release the bookkeeping, and pop the frame. The three
+// former copies of this logic (slice executor, both eval loops) are merged
+// here so the reload finalize step and the block-scoped-slot skip cannot
+// drift apart again.
+void VM::RetireModuleFrame() {
+  Frame *frame = E().frame_;
+  Slot namespaceSlot = Slot::MakeObject(frame->moduleObject);
+  GcUnref(reinterpret_cast<GcHeader *>(frame->moduleObject));
+  // Cache module namespace to avoid re-execution on subsequent imports
+  if (frame->cacheModule) {
+    GcRef(reinterpret_cast<GcHeader *>(frame->moduleObject));
+    moduleCache_[frame->code] = namespaceSlot;
+  }
+  if (E().frameDepth_ >= 2) {
+    E().frameStack_[E().frameDepth_ - 2].slots.EmplaceBack(std::move(namespaceSlot));
+  }
+  // Re-home the module frame's globals into the namespace object's attrs.
+  // The module body runs with its globals (import bindings included) in
+  // frame-local storage, but the module's methods and closures outlive the
+  // frame and resolve those globals through the namespace attrs - without
+  // this sync the bindings die with the frame's reuse and every later
+  // reader either fails or captures stale state. Same keying as
+  // InstStoreGlobal's attrs store. Fill-if-absent: a function frame's
+  // StoreGlobal during the body wrote the attrs only (the store deliberately
+  // skips the caller's vars), so the frame slot for that symbol still holds
+  // the body's initial value. Every module-body store mirrors into the attrs
+  // (InstStoreLocal's SyncModuleAttr), which makes the attrs entry the newer
+  // of the two whenever both exist - an unconditional Insert here would
+  // resurrect the stale frame value over a live function-frame write (an
+  // import-time registry built through extern-writing helpers read back
+  // empty cross-module).
+  {
+    const auto &modCode = codes_[frame->code];
+    auto *nsObj = frame->moduleObject;
+    const size_t symCount = modCode.symbols.size();
+    auto &vars = frame->vars;
+    for (size_t vi = 0; vi < vars.size() && vi < symCount; ++vi) {
+      // Block-scoped slots (loop elements, block-owned bindings) stay
+      // frame-local: their binding died at block exit, and back-filling the
+      // namespace would expose the last block value through dynamic lookup.
+      if (modCode.blockScopedSyms.count(static_cast<ssize_t>(vi)) > 0) {
+        continue;
+      }
+      const Slot &v = vars[vi];
+      if (v.Type() == SlotInvalid || v.Type() == SlotVoid) {
+        continue;
+      }
+      const uint32_t nameId = SymInternId(frame->code, static_cast<ssize_t>(vi));
+      if (nsObj->attrs.Find(nameId) == nullptr) {
+        nsObj->attrs.Insert(nameId, v);
+      }
+    }
+  }
+  // One in-flight body retires (initializer imports included - the cache
+  // write above is conditional, but a parked plain import must re-run either
+  // way).
+  RetireModuleInit(frame->code);
+  if (frame->reloadPreserveState) {
+    FinishReloadBody(frame);
+  }
+  if (E().openUpvalues_ != nullptr) {
+    CloseUpvaluesForFrame(frame);
+  }
+  PopFrame();
 }
 
 }  // namespace vm

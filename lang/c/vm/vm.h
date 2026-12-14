@@ -2486,6 +2486,11 @@ class VM {
     frame.moduleObject = nullptr;
     frame.returnModuleToCaller = false;
     frame.cacheModule = false;
+    // A reused stack slot must not inherit the previous occupant's reload
+    // flag: an import frame landing on it would keep existing namespace
+    // values instead of storing, and re-bind callables through the reload
+    // retire path.
+    frame.reloadPreserveState = false;
     frame.initializerOverrides.reset();
     frame.usedInitializerOverrides.reset();
     frame.instsBase = callCode.insts.data();
@@ -2533,25 +2538,35 @@ class VM {
       // (side effects would run twice and the anchor would leak per retry).
       Frame &dead = E().frameStack_[E().frameDepth_];
       if (dead.returnModuleToCaller && dead.moduleObject != nullptr) {
-        // Copy the import name BEFORE the unref: on the failure path the
-        // frame holds the namespace's last reference (rc 1 -> 0 frees the
-        // object immediately), and the failed-set is keyed by the import
-        // name the className carries.
-        std::string failedName = dead.moduleObject->className;
-        GcUnref(reinterpret_cast<GcHeader *>(dead.moduleObject));
-        // The namespace object's className is the import name the registry
-        // and the failed-set are keyed by (the module code's name is the
-        // canonical file path, not the import name).
-        failedModuleNames_.insert(std::move(failedName));
-        // One in-flight body retires through the failure unwind: parked
-        // plain imports re-run, land on the failed-set entry, and report
-        // the recorded failure instead of parking forever.
-        RetireModuleInit(dead.code);
-      }
-      // Hot-reload rollback: an unwind crossing a reload body frame restores
-      // the previous revision's namespace state (reload atomicity).
-      if (dead.reloadPreserveState && dead.moduleObject != nullptr) {
-        RollbackReloadBody(&dead);
+        if (dead.reloadPreserveState) {
+          // Hot-reload rollback: an unwind crossing a reload body frame
+          // restores the previous revision's namespace state (reload
+          // atomicity). The rollback runs first because it relies on the
+          // frame's own namespace reference keeping the object alive; the
+          // cache entry moves back under the pre-reload base inside the
+          // rollback. The module stays importable - no failed-set entry
+          // (the rolled-back revision still works).
+          RollbackReloadBody(&dead);
+          GcUnref(reinterpret_cast<GcHeader *>(dead.moduleObject));
+          // One in-flight reload body retires through the failure unwind:
+          // parked plain imports re-run against the restored revision.
+          RetireModuleInit(dead.code);
+        } else {
+          // Copy the import name BEFORE the unref: on the failure path the
+          // frame holds the namespace's last reference (rc 1 -> 0 frees the
+          // object immediately), and the failed-set is keyed by the import
+          // name the className carries.
+          std::string failedName = dead.moduleObject->className;
+          GcUnref(reinterpret_cast<GcHeader *>(dead.moduleObject));
+          // The namespace object's className is the import name the registry
+          // and the failed-set are keyed by (the module code's name is the
+          // canonical file path, not the import name).
+          failedModuleNames_.insert(std::move(failedName));
+          // One in-flight body retires through the failure unwind: parked
+          // plain imports re-run, land on the failed-set entry, and report
+          // the recorded failure instead of parking forever.
+          RetireModuleInit(dead.code);
+        }
       }
     }
   }
@@ -2574,6 +2589,7 @@ class VM {
     frame.moduleObject = nullptr;
     frame.returnModuleToCaller = false;
     frame.cacheModule = false;
+    frame.reloadPreserveState = false;
     frame.initializerOverrides.reset();
     frame.usedInitializerOverrides.reset();
     frame.returnStack.reset();
@@ -2690,16 +2706,32 @@ class VM {
   // Returns the absolute code index of the module's entry code in codes_.
   // This follows the same pattern as EvalOrExec: append + remap.
   size_t LoadModuleCodes(const std::vector<Code> &moduleCodes, const std::string &moduleName);
-  // Hot reload (issue-family: module hot reload): recompile + reinstall one
-  // module (and its importers, topologically) with state preservation.
-  // Flutter semantics: functions/classes re-bind to fresh code, module-level
-  // state survives; a class layout change refuses with a guiding error.
+  // Hot reload (module hot reload): recompile one module and
+  // re-run its body against the existing namespace. The module's state
+  // (namespace attrs, live instances) is preserved; the body's side effects
+  // run again, like Python's importlib.reload. Functions/classes re-bind to
+  // the fresh code after the body retires; a class structure change refuses
+  // with a guiding error before anything is installed.
   void ReloadModule(const std::string &moduleName);
-  // Compiles one .al source with the import compile path (scratch compiler,
-  // entry dir anchored). Throws RuntimeError on any compile failure.
-  std::vector<compiler::Code> CompileModuleSource(const std::string &moduleName, const std::string &sourcePath);
-  // Structural class gate: rejects attr-layout / method-set / weak-set /
-  // base-chain changes between the old and new revisions of one module.
+  // One module source file compiled for lazy loading / hot reload: codes
+  // with compiler-owned string pointers stabilized into per-Code storage
+  // (self-contained after the compiler dies), plus the diagnostics and the
+  // dependency-closure fingerprints the bytecode-cache save path consumes.
+  struct CompiledModuleSource {
+    std::vector<Code> codes;
+    std::vector<compiler::CachedDiagnostic> warnings;
+    std::unordered_map<std::string, std::vector<compiler::DepFingerprintEntry>> closureEntries;
+  };
+  // Compile one .al source with the import compile path (scratch compiler,
+  // entry dir anchored, the module's own directory added as an import path).
+  // errorPrefix empty rethrows the original frontend error (lazy import
+  // path); non-empty wraps it as "<prefix>syntax/compile error in '<mod>'"
+  // (hot reload). Throws RuntimeError on any compile failure.
+  CompiledModuleSource CompileModuleSourceFile(const std::string &moduleName, const std::string &sourcePath,
+                                               const std::string &errorPrefix);
+  // Structural class gate: rejects attr-layout / method-set / accessor-set /
+  // weak-set / base-chain changes between the old and new revisions of one
+  // module.
   void CheckModuleStructureCompatible(const std::vector<compiler::Code> &oldCodes,
                                       const std::vector<compiler::Code> &newCodes, const std::string &moduleName);
   // Re-runs one module body against its EXISTING namespace (state preserved:
@@ -2708,6 +2740,12 @@ class VM {
   std::unordered_map<Object *, std::unordered_map<uint32_t, Slot>> reloadSnapshots_;
   // The pre-reload base index per in-flight reload namespace (failure rollback).
   std::unordered_map<Object *, size_t> reloadOldBaseByNs_;
+  // The source-path keys each in-flight reload moved off the old base
+  // (rollback restores exactly these; modules loaded later keep their own).
+  std::unordered_map<Object *, std::vector<std::string>> reloadMovedPathKeys_;
+  // Retire one module body frame (import or reload): push the namespace to
+  // the caller, re-home body globals, release the bookkeeping, pop the frame.
+  void RetireModuleFrame();
   // Called at the module-retire handler for a reloadPreserveState frame:
   // re-binds callables from the retired frame's vars and drops the snapshot.
   void FinishReloadBody(Frame *frame);
