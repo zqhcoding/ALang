@@ -19,8 +19,8 @@ function LiveClient(port, payload) {
 # queues are discarded. The following listener must still deliver data after
 # those listeners have been closed.
 churnClients = []
-for round : range(3) {
-    port = 19960 + round
+for attempt : range(3) {
+    port = 19960 + attempt
     churn = socket.tcpListen("127.0.0.1", port, manual=true)
     churnClients = []
     for i : range(4) {
