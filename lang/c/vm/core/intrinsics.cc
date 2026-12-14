@@ -362,10 +362,6 @@ void VM::InstLoadIntrin(ssize_t offset) {
       intrinSlot = Slot::Intrinsic(intrinsic::IntrinsicType_WeakSet);
       break;
     }
-    case intrinsic::IntrinsicType_reactive: {
-      intrinSlot = Slot::Intrinsic(intrinsic::IntrinsicType_reactive);
-      break;
-    }
     case intrinsic::IntrinsicType_reload: {
       intrinSlot = Slot::Intrinsic(intrinsic::IntrinsicType_reload);
       break;
@@ -373,11 +369,8 @@ void VM::InstLoadIntrin(ssize_t offset) {
     default:
       break;
   }
-  default:
-    break;
-}
 
-CurrentStack().EmplaceBack(std::move(intrinSlot));
+  CurrentStack().EmplaceBack(std::move(intrinSlot));
 }
 
 // Load an ops by offset.
@@ -532,7 +525,6 @@ void VM::InstCallIntrin(ssize_t offset) {
     case intrinsic::IntrinsicType_WeakDict:
     case intrinsic::IntrinsicType_WeakSet:
       resultSlot = IntrWeakContainer(argsSize, posCount, kwPairCount, intrinsicSlot);
-      break;
       break;
     case intrinsic::IntrinsicType_reload:
       EnforceCapability(CheckToggle(CapabilityKind::Eval), CapabilityKind::Eval, "reload");
@@ -1346,12 +1338,6 @@ Slot VM::IntrPrint(size_t argsSize, size_t posCount, size_t kwPairCount, const S
       break;
   }
   return resultSlot;
-}
-
-(void)posCount;
-(void)kwPairCount;
-(void)intrinsicSlot;
-if (argsSize != 1) {
 }
 
 Slot VM::IntrReload(size_t argsSize, size_t posCount, size_t kwPairCount, const Slot &intrinsicSlot) {

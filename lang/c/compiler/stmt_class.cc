@@ -186,7 +186,6 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
   outerScopeSymbolVec_.emplace_back();
   outerScopeSymbolIndex_.emplace_back();
   outerScopeSourceVec_.emplace_back();
-  outerScopeSourceVec_.emplace_back();
   outerNamesReadStack_.emplace_back();
   forwardLocalNamesStack_.emplace_back();  // Class scope: assignments are attrs, not locals.
   classAttrRefs_.emplace_back();
@@ -824,7 +823,6 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
         outerScopeSymbolVec_.emplace_back();
         outerScopeSymbolIndex_.emplace_back();
         outerScopeSourceVec_.emplace_back();
-        outerScopeSourceVec_.emplace_back();
         outerNamesReadStack_.emplace_back();
         classAttrRefs_.emplace_back();
         std::vector<ssize_t> savedLoopClears = std::move(pendingLoopClears_);
@@ -1001,8 +999,11 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
       codeStack_.emplace(methodCodeIdx);
       outerScopeSymbolVec_.emplace_back();
       outerScopeSymbolIndex_.emplace_back();
+      outerScopeSourceVec_.emplace_back();
       outerNamesReadStack_.emplace_back();
       classAttrRefs_.emplace_back();
+      std::vector<ssize_t> savedLoopClears = std::move(pendingLoopClears_);
+      pendingLoopClears_.clear();
 
       std::unordered_set<std::string> savedAccExternDeclared = std::move(externDeclaredNames_);
       externDeclaredNames_.clear();
@@ -1054,10 +1055,19 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
       }
 
       codes_[methodCodeIdx].freeVarNames = std::move(CurrentOuterScopeSymbols());
+      codes_[methodCodeIdx].freeVarSources = std::move(CurrentOuterScopeSources());
       outerScopeSymbolVec_.pop_back();
       outerScopeSymbolIndex_.pop_back();
+      outerScopeSourceVec_.pop_back();
       outerNamesReadStack_.pop_back();
       classAttrRefs_.pop_back();
+      // Restore the enclosing scope's deferred slot-clear list (same rule as
+      // the method-entry save above).
+      if (!pendingLoopClears_.empty()) {
+        LOG_E << "pending loop slot clears leaked out of a nested code compile: " << pendingLoopClears_.size();
+        throw frontend::FrontendFatal("pending loop slot clears leaked out of a nested code compile");
+      }
+      pendingLoopClears_ = std::move(savedLoopClears);
 
       externDeclaredNames_ = std::move(savedAccExternDeclared);
       tryDepth_ = savedAccTryDepth;
