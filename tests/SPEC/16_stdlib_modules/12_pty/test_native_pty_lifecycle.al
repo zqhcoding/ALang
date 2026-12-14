@@ -8,9 +8,10 @@ function isWindows() {
     return os.uname()["sysname"] == "Windows"
 }
 
-# Spawn a simple command ('p' is pre-declared with a bare name: both branches
-# assign it, and the reads after the if need the binding to live at this scope)
-p
+# Spawn a simple command
+# conditional init: p is pre-declared so the branch assignments assign
+# through (block scoping -- a branch-created name dies at block exit)
+p = void
 if isWindows() {
     p = pty.spawn(["cmd.exe", "/c", "echo", "pty_spec_test"], 24, 80)
 } else {

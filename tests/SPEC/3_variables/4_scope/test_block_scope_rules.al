@@ -1,5 +1,6 @@
 #!al
-# Blocks introduce scopes. A fresh name created inside an if/while/for body
+# Bare {} blocks introduce scopes; control-flow statement bodies bind
+# through to the enclosing scope. A fresh name created inside a bare block
 # goes out of scope at block exit; an assignment to an existing outer
 # binding updates that binding instead of shadowing it.
 # The out-of-scope half is tested by

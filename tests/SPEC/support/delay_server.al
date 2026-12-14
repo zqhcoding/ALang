@@ -21,7 +21,7 @@ function DelaySeconds(p) {
     }
     rest = p.slice(i + 7)
     j = rest.find("/")
-    seg
+    seg = ""
     if j == -1 {
         seg = rest
     } else {

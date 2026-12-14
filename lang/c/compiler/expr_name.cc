@@ -80,6 +80,7 @@ bool Compiler::CompileBareNameDeclaration(const std::string &name, ExprConstPtr 
   CurrentCode().localDeclNames.insert(name);
   NoteModuleFuncRebind(name);
   MarkNameMaybeUnassigned(name);
+  MarkBareDeclared(name);
   LOG_D << "bare-name declaration: " << name << ", index: " << symIdx;
   return true;
 }
@@ -95,6 +96,13 @@ bool Compiler::CompileName(ExprConstPtr expr) {
   int nameColLen = expr->columnEnd - expr->columnStart;
   if (nameColLen < 1) {
     nameColLen = 1;
+  }
+
+  // A name some control-flow path may leave unassigned cannot be read: the
+  // branch that binds it may not have run. An assignment later in the
+  // statement flow clears the mark (a conditional assignment does not).
+  if (NameMaybeUnassigned(name)) {
+    RejectMaybeUnassignedRead(name, lineno, expr->columnStart, nameColLen);
   }
 
   // void keyword: emit LoadConst with ConstType_void
@@ -304,7 +312,8 @@ bool Compiler::CompileName(ExprConstPtr expr) {
   // binding is scoped to the block or to the iteration, and a global load
   // would read the namespace copy instead of the current iteration's value.
   const bool captureModuleLocal = scopeIndex != -1 && depth == 0 && foundCodeIndex == 0 &&
-                                  CurrentCode().type == CodeFunction && IsLiveBlockBinding(0, scopeIndex);
+                                  CurrentCode().type == CodeFunction &&
+                                  (IsLiveBlockBinding(0, scopeIndex) || IsActiveLoopElement(scopeIndex));
   if ((scopeIndex != -1 && depth > 0) || captureModuleLocal) {
     // A read captured from the defining scope is a read of that scope's
     // binding: a bare-declared name there may still be unassigned.
@@ -467,7 +476,7 @@ bool Compiler::CompileName(ExprConstPtr expr) {
       frontend::RaiseFrontendFatal(parser_->filename(), expr->lineStart, expr->columnStart, nameColLen,
                                    "'" + name +
                                      "' is not visible here: it was created inside a block and died at "
-                                     "block exit (block scoping)");
+                                     "block exit (block scoping); pre-declare it outside the block or use 'extern'");
     }
     globalIndex = -1;
   }
@@ -530,7 +539,7 @@ bool Compiler::CompileName(ExprConstPtr expr) {
       frontend::RaiseFrontendFatal(parser_->filename(), expr->lineStart, expr->columnStart, nameColLen,
                                    "'" + name +
                                      "' is not visible here: it was created inside a block and died at "
-                                     "block exit (block scoping)");
+                                     "block exit (block scoping); pre-declare it outside the block or use 'extern'");
     }
   }
 

@@ -1,5 +1,6 @@
 #!al
-# Positive tests: shadowing rules under block scoping.
+# Positive pins: shadowing rules (which assignment creates a new binding
+# and which one assigns through).
 # - a plain assignment inside a function shadows a module global (read of the
 #   same name inside the function resolves to the local afterwards)
 # - a for-in element is always a fresh binding scoped to the loop, at function

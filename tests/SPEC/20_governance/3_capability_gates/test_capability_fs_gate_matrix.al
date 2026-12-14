@@ -49,6 +49,8 @@ function Run(flags, op) {
   return os.popen(%"{bin} {flags} {child} {op} 2>&1")
 }
 
+# the per-op loops assign through to one pre-declared result variable
+r = void
 for op : FSOPS {
   # 1) Gated, no grant: denied as fs.write.
   r = Run("--permission", op)

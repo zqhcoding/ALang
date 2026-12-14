@@ -4,7 +4,9 @@ import os
 
 assert(type(pty).name == "object")
 
-argv
+# conditional init: argv is pre-declared so the branch assignments assign
+# through (block scoping -- a branch-created name dies at block exit)
+argv = void
 if os.uname()["sysname"] == "Windows" {
     argv = ["cmd.exe", "/c", "echo", "hello"]
 } else {

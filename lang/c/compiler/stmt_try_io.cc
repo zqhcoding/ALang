@@ -129,6 +129,12 @@ bool Compiler::CompileTry(StmtConstPtr stmt) {
                                          .hasFinally = hasFinally,
                                          .seq = trySeqCounter_++});
 
+  // Definite-assignment tracking: names first-bound in the try body stay
+  // maybe-unassigned unless every catch path assigns them too.
+  std::unordered_set<std::string> tryBoundNames;
+  std::vector<std::unordered_set<std::string>> catchBoundNames(catchCount);
+  std::vector<std::unordered_set<std::string>> catchAssignedNames(catchCount);
+
   // Compute catch variable symbol indices upfront: the TryEnter encoding
   // stores the caught exception straight into the slot, so the index must
   // exist before any handler is armed. Each clause owns a FRESH binding
@@ -149,6 +155,12 @@ bool Compiler::CompileTry(StmtConstPtr stmt) {
       // even when the pool entry pre-existed as an attribute name string.
       CurrentCode().localDeclNames.insert(varName);
       NoteModuleFuncRebind(varName);
+      // The runtime assigns the variable before the clause body runs: an
+      // unconditional assignment on the clause's path. Exclude the slot from
+      // the maybe-unassigned sweep (a try nested inside a loop body creates
+      // the slot inside that body's pool window) and clear any stale mark.
+      RegisterLoopElementSlot(symIdx);
+      ClearNameMaybeUnassigned(varName);
       catchVarIndices[i] = symIdx;
       catchVarReplaced[i] = replacedIdx;
     }
@@ -180,26 +192,31 @@ bool Compiler::CompileTry(StmtConstPtr stmt) {
   // Save/restore style instead of +/-: a return inside the body consumes the
   // live-handler count (via the enclosingTries_ exit loop), and the restore
   // must not depend on the body leaving tryDepth_ untouched.
-  // The try body is a block scope: names it creates die when the body ends
-  // normally (clears inline on the normal path only - an exception path
-  // skips them, and the frame exit releases the slots).
-  // Maybe-unassigned bookkeeping: each path through the try statement (the
-  // try body completing, each catch body completing) has its own view of
-  // which bare-declared names got assigned. Every catch compiles from the
-  // pre-try baseline, so the diffs are independent; the flags that survive
-  // the statement are the intersection over the paths that reach the join.
-  const auto marksBeforeTry = SnapshotMaybeUnassigned();
-  const size_t savedTryDepthAtBody = tryDepth_;
+  // The try body does NOT introduce a scope: its assignments bind in the
+  // enclosing function/module scope, tracked by the definite-assignment
+  // marks below.
+  const auto savedTryDepthAtBody = tryDepth_;
   tryDepth_ = savedTryDepthAtBody + handlerCount;
-  PushBlockScope();
-  const size_t capturedBeforeTryBody = SnapshotCapturedSlots();
+  const size_t poolSizeBeforeTryBody = symbolPool(CurrentCodeIndex()).size();
+  const auto marksBeforeTryBody = SnapshotMaybeUnassigned();
+  const int savedMarkClearLimitTry = markClearDepthLimit_;
+  controlFlowBodyDepth_ += 1;
+  markClearDepthLimit_ = controlFlowBodyDepth_;
   for (size_t i = 0; i < tryStmt.tryLen; ++i) {
     CallStmtHandler(tryStmt.tryBody[i]);
   }
-  PopBlockScopeWithClear(capturedBeforeTryBody, tryLineno, stmt->columnStart, false);
-  tryDepth_ = savedTryDepthAtBody;
-  const bool tryBodyTerminated = lastStatementTerminated_;
-  const auto afterTryBody = SnapshotMaybeUnassigned();
+  markClearDepthLimit_ = savedMarkClearLimitTry;
+  controlFlowBodyDepth_ -= 1;
+  RestoreMaybeUnassigned(marksBeforeTryBody);
+  // A throw may skip the rest of the try body: first bindings inside stay
+  // maybe-unassigned unless every catch path assigns them too (a try with no
+  // catch clause either completes the body or propagates out, so nothing to
+  // prove). The finally body assigns unconditionally on every completion
+  // path, so its assignments clear marks through the normal assignment hook.
+  tryBoundNames = FirstBindingsInPoolRange(poolSizeBeforeTryBody, symbolPool(CurrentCodeIndex()).size());
+  for (const auto &bound : tryBoundNames) {
+    MarkNameMaybeUnassigned(bound);
+  }
 
   // --- Normal path: pop all catch handlers + finally handler, inline finally, jump past ---
   for (size_t i = 0; i < handlerCount; ++i) {
@@ -226,13 +243,6 @@ bool Compiler::CompileTry(StmtConstPtr stmt) {
 
   // --- Catch landing pads (innermost first) ---
   std::vector<size_t> catchEndJumps;
-  std::vector<bool> catchTerminated(catchCount, false);
-  std::vector<std::unordered_set<std::string>> afterCatch(catchCount);
-
-  // Every catch compiles from the pre-try baseline: a name the try body
-  // assigned may have thrown BEFORE that assignment, so a catch body cannot
-  // rely on it (conservative).
-  RestoreMaybeUnassigned(marksBeforeTry);
 
   for (size_t ci = 0; ci < catchCount; ++ci) {
     size_t catchPc = CurrentCode().insts.size();
@@ -272,14 +282,14 @@ bool Compiler::CompileTry(StmtConstPtr stmt) {
                       .colLen = tryColLen});
     }
 
-    // The catch body is a block scope owning the catch variable: the name
-    // binds here (it was withheld during the try body) and dies when the
-    // clause ends, restoring the binding it displaced.
-    PushBlockScope();
+    // The catch body does NOT introduce a scope: its assignments bind in
+    // the enclosing function/module scope, tracked by the definite-assignment
+    // marks below. The catch variable binds here (its name-map entry was
+    // withheld during the try body) and its displaced binding is restored
+    // manually after the body compiles.
     if (hasVar) {
       const auto &clauseVarName = *tryStmt.catchVars[ci]->expr.Name.identifier;
       BindSymbolName(clauseVarName, catchVarIndices[ci]);
-      RegisterBlockOwned(catchVarIndices[ci], catchVarReplaced[ci]);
     }
     const size_t capturedBeforeCatchBody = SnapshotCapturedSlots();
 
@@ -300,14 +310,56 @@ bool Compiler::CompileTry(StmtConstPtr stmt) {
     enclosingTries_.back().activeHandlers = hasFinally ? 1 : 0;
     const size_t savedTryDepthAtCatch = tryDepth_;
     tryDepth_ = savedTryDepthAtCatch + (hasFinally ? 1 : 0);
+    const size_t poolSizeBeforeCatchBody = symbolPool(CurrentCodeIndex()).size();
+    controlFlowBodyDepth_ += 1;
+    // The clause's DIRECT assignments prove the name assigned on this catch
+    // path (a passthrough assignment creates no pool entry). The marks are
+    // restored afterwards: this clause assigning does not prove the OTHER
+    // catch paths assign.
+    const size_t logIdxBeforeCatch = assignedDuringCompileLog_.size();
+    const int savedMarkClearLimitCatch = markClearDepthLimit_;
+    markClearDepthLimit_ = controlFlowBodyDepth_;
     for (size_t i = 0; i < tryStmt.catchBodyLens[ci]; ++i) {
       CallStmtHandler(tryStmt.catchBodies[ci][i]);
     }
-    PopBlockScopeWithClear(capturedBeforeCatchBody, tryLineno, stmt->columnStart, false);
-    catchTerminated[ci] = lastStatementTerminated_;
-    afterCatch[ci] = SnapshotMaybeUnassigned();
-    // The next catch compiles from the same baseline again.
-    RestoreMaybeUnassigned(marksBeforeTry);
+    markClearDepthLimit_ = savedMarkClearLimitCatch;
+    controlFlowBodyDepth_ -= 1;
+    std::unordered_set<std::string> clauseAssigned;
+    for (size_t li = logIdxBeforeCatch; li < assignedDuringCompileLog_.size(); ++li) {
+      clauseAssigned.insert(assignedDuringCompileLog_[li]);
+    }
+    catchAssignedNames[ci] = clauseAssigned;
+    catchBoundNames[ci] = FirstBindingsInPoolRange(poolSizeBeforeCatchBody, symbolPool(CurrentCodeIndex()).size());
+    for (const auto &bound : tryBoundNames) {
+      MarkNameMaybeUnassigned(bound);
+    }
+    // Clause exit: the catch variable's displaced binding is restored so
+    // post-clause references resolve to it again; the dead slot is cleared
+    // so it does not pin the caught exception.
+    if (hasVar) {
+      const auto &clauseVarName = *tryStmt.catchVars[ci]->expr.Name.identifier;
+      const auto capturedInClause = CapturedSlotsSince(capturedBeforeCatchBody);
+      bool clauseVarCaptured = false;
+      for (ssize_t capturedSlot : capturedInClause) {
+        if (capturedSlot == catchVarIndices[ci]) {
+          clauseVarCaptured = true;
+          break;
+        }
+      }
+      if (catchVarReplaced[ci] >= 0) {
+        symbolIndexMap(CurrentCodeIndex())[clauseVarName] = catchVarReplaced[ci];
+      } else if (!UseDictAccess() && CurrentCode().type != CodeModule) {
+        symbolIndexMap(CurrentCodeIndex()).erase(clauseVarName);
+        ExpireName(CurrentCodeIndex(), clauseVarName);
+        if (!clauseVarCaptured) {
+          AddInstruction({.inst = Inst_ClearSlot,
+                          .offset = catchVarIndices[ci],
+                          .lineno = tryLineno,
+                          .colStart = stmt->columnStart,
+                          .colLen = tryColLen});
+        }
+      }
+    }
 
     // Inline finally (catch path, normal completion of the catch body): the
     // finally handler is the only one of this try still armed - pop it before
@@ -344,40 +396,28 @@ bool Compiler::CompileTry(StmtConstPtr stmt) {
     }
   }
 
-  // Flags surviving the try statement: the intersection of the mark sets
-  // over the paths that reach the join (the try body completing, each
-  // non-terminating catch completing). A body that ends in return/throw/
-  // break/continue never reaches the join and is exempt. With no live path
-  // the join is unreachable and nothing stays marked.
-  {
-    std::vector<const std::unordered_set<std::string> *> liveAfter;
-    if (!tryBodyTerminated) {
-      liveAfter.push_back(&afterTryBody);
-    }
+  // Names the try body bound AND that every catch path also assigns are
+  // definitely assigned from here on; anything else stays maybe-unassigned
+  // for reads after the statement. Names first-bound inside a catch clause
+  // are unassigned on the no-throw path (and on the other clauses' paths).
+  for (const auto &bound : tryBoundNames) {
+    bool allCatchPathsAssign = true;
     for (size_t ci = 0; ci < catchCount; ++ci) {
-      if (!catchTerminated[ci]) {
-        liveAfter.push_back(&afterCatch[ci]);
+      if (catchAssignedNames[ci].count(bound) == 0) {
+        allCatchPathsAssign = false;
+        break;
       }
     }
-    if (liveAfter.empty()) {
-      RestoreMaybeUnassigned({});
-    } else {
-      // A name stays maybe-unassigned after the try when ANY live path left
-      // it unassigned (the unassigned path may reach the join): the union of
-      // the paths' still-flagged sets, restricted to the pre-try marks.
-      // Names every live path assigned drop out of the flag set entirely.
-      auto join = std::unordered_set<std::string>{};
-      for (const auto &name : marksBeforeTry) {
-        for (const auto *after : liveAfter) {
-          if (after->count(name) > 0) {
-            join.insert(name);
-            break;
-          }
-        }
-      }
-      RestoreMaybeUnassigned(join);
+    if (allCatchPathsAssign) {
+      ClearNameMaybeUnassigned(bound);
     }
   }
+  for (size_t ci = 0; ci < catchCount; ++ci) {
+    for (const auto &bound : catchBoundNames[ci]) {
+      MarkNameMaybeUnassigned(bound);
+    }
+  }
+  assignedDuringCompileLog_.clear();
 
   // --- Finally handler (for uncaught/re-thrown exceptions) ---
   if (hasFinally) {
@@ -406,6 +446,29 @@ bool Compiler::CompileTry(StmtConstPtr stmt) {
   // Patch all jumps (normal path + catch body ends) to after the try/catch construct
   ssize_t afterTarget = CurrentCode().insts.size();
   CurrentCode().insts[jumpPastAllIdx].offset = afterTarget;
+  // Names the try body bound AND that every catch path also assigns are
+  // definitely assigned from here on; anything else stays maybe-unassigned
+  // for reads after the statement. Names first-bound inside a catch clause
+  // are unassigned on the no-throw path (and on the other clauses' paths).
+  for (const auto &bound : tryBoundNames) {
+    bool allCatchPathsAssign = true;
+    for (size_t ci = 0; ci < catchCount; ++ci) {
+      if (catchAssignedNames[ci].count(bound) == 0) {
+        allCatchPathsAssign = false;
+        break;
+      }
+    }
+    if (allCatchPathsAssign) {
+      ClearNameMaybeUnassigned(bound);
+    }
+  }
+  for (size_t ci = 0; ci < catchCount; ++ci) {
+    for (const auto &bound : catchBoundNames[ci]) {
+      MarkNameMaybeUnassigned(bound);
+    }
+  }
+  assignedDuringCompileLog_.clear();
+
   for (size_t i = 0; i < catchEndJumps.size(); ++i) {
     CurrentCode().insts[catchEndJumps[i]].offset = afterTarget;
   }
