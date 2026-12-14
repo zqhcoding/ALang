@@ -21,11 +21,13 @@ function DelaySeconds(p) {
     }
     rest = p.slice(i + 7)
     j = rest.find("/")
+    seg
     if j == -1 {
         seg = rest
     } else {
         seg = rest.slice(0, j)
     }
+    f
     f = 0.0
     try {
         f = float(seg)
@@ -51,11 +53,13 @@ function Handler(req) {
     return "ok-sleep-" + PyFloatStr(delay)
 }
 
+port
 port = 19199
 if sys.argv.len >= 2 {
     port = int(sys.argv[1])
 }
 
+lifetime
 lifetime = 0
 if sys.argv.len >= 3 {
     try {

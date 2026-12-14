@@ -138,7 +138,6 @@ static std::string BuildOpcodeTableSeed() {
 #define INSTRUCTION(I) seed += #I ";";
 #include "../instruction_opt.list"
 #undef INSTRUCTION
-  seed += "semantics:" + std::to_string(kCompilerSemanticsVersion) + ";";
   return seed;
 }
 
@@ -901,6 +900,9 @@ void BytecodeCache::Dump(const std::vector<Code> &codes, const std::string &modu
         case Inst_LoadLocalAttrImm:            // offset = (localOffset << 24) | flatAttrIndex
         case Inst_LoadLocalStoreAttrImm:       // offset = (localOffset << 24) | flatAttrIndex
         case Inst_LoadAttrReturn:              // offset = attrNameIdx / flat attr index
+        case Inst_CloseSlotUpvalue:            // offset = local slot index
+        case Inst_ClearSlot:                   // offset = local slot index
+        case Inst_ResetSlot:                   // offset = local slot index
           hasParam = true;
           break;
         // --- Instructions without parameters (hasParam = false) ---
@@ -991,6 +993,16 @@ void BytecodeCache::Dump(const std::vector<Code> &codes, const std::string &modu
           break;
         }
         case Inst_DeclareVar: {
+          if (inst.offset >= 0 && static_cast<size_t>(inst.offset) < code.symbols.size()) {
+            std::cout << inst.offset << " (" << code.symbols[inst.offset] << ')';
+          } else {
+            std::cout << inst.offset;
+          }
+          break;
+        }
+        case Inst_CloseSlotUpvalue:
+        case Inst_ClearSlot:
+        case Inst_ResetSlot: {
           if (inst.offset >= 0 && static_cast<size_t>(inst.offset) < code.symbols.size()) {
             std::cout << inst.offset << " (" << code.symbols[inst.offset] << ')';
           } else {
@@ -1823,6 +1835,15 @@ void BytecodeCache::SerializeCode(std::ostream &out, const Code &code, const std
     WriteVarintU32(out, GetStringIndex(stringIndex, freeVar));
   }
 
+  // Capture sources, parallel to the free variable names: one varint per
+  // entry, packed as (slot-or-upvalue index * 4 | source kind). The kinds
+  // are the compiler's CaptureSourceKind values (0 = enclosing local slot,
+  // 1 = enclosing upvalue index, 2 = runtime name lookup).
+  WriteVarintU32(out, static_cast<uint32_t>(code.freeVarSources.size()));
+  for (const auto &src : code.freeVarSources) {
+    WriteVarintU32(out, src.index * 4 + static_cast<uint32_t>(src.kind));
+  }
+
   // Symbol private flags - use varint for size and bit-packed values
   WriteVarintU32(out, static_cast<uint32_t>(code.symbolPrivate.size()));
   for (const auto &priv : code.symbolPrivate) {
@@ -1833,6 +1854,13 @@ void BytecodeCache::SerializeCode(std::ostream &out, const Code &code, const std
   WriteVarintU32(out, static_cast<uint32_t>(code.symbolConst.size()));
   for (const auto &isConst : code.symbolConst) {
     WriteVarintU32(out, isConst ? 1u : 0u);
+  }
+
+  // Block-scoped slot indexes (module codes): ordered set, serialized in
+  // sorted order for deterministic cache bytes.
+  WriteVarintU32(out, static_cast<uint32_t>(code.blockScopedSyms.size()));
+  for (const auto &symIdx : code.blockScopedSyms) {
+    WriteVarintS64(out, symIdx);
   }
 
   // Private method names - use varint for size and refs
@@ -2092,6 +2120,15 @@ Code BytecodeCache::DeserializeCode(std::istream &in, std::deque<std::string> &s
     code.freeVarNames[i] = poolString(ref);
   }
 
+  // Capture sources (see SerializeCode for the packing).
+  uint32_t freeVarSourceCount = boundedCount(ReadVarintU32(in));
+  code.freeVarSources.resize(freeVarSourceCount);
+  for (uint32_t i = 0; i < freeVarSourceCount; ++i) {
+    uint32_t packed = ReadVarintU32(in);
+    code.freeVarSources[i].kind = static_cast<compiler::CaptureSourceKind>(packed & 3u);
+    code.freeVarSources[i].index = packed >> 2;
+  }
+
   // Symbol private flags - use varint
   uint32_t privCount = boundedCount(ReadVarintU32(in));
   code.symbolPrivate.resize(privCount);
@@ -2104,6 +2141,12 @@ Code BytecodeCache::DeserializeCode(std::istream &in, std::deque<std::string> &s
   code.symbolConst.resize(constCount);
   for (uint32_t i = 0; i < constCount; ++i) {
     code.symbolConst[i] = ReadVarintU32(in) != 0;
+  }
+
+  // Block-scoped slot indexes (module codes)
+  uint32_t blockScopedCount = boundedCount(ReadVarintU32(in));
+  for (uint32_t i = 0; i < blockScopedCount; ++i) {
+    code.blockScopedSyms.insert(static_cast<ssize_t>(ReadVarintS64(in)));
   }
 
   // Private method names - use varint

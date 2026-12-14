@@ -24,6 +24,7 @@
 #include "compiler/pass/bytecode_passes.h"
 
 #include "common/common.h"
+#include "common/corpus_hints.h"
 #include "common/diagnostic.h"
 #include "common/env_limits.h"
 #include "ops/ops_name.h"
@@ -41,6 +42,47 @@
 
 namespace lang {
 namespace compiler {
+
+bool Compiler::CompileBareNameDeclaration(const std::string &name, ExprConstPtr nameExpr) {
+  // Known cross-language trap names never become declarations: a bare `go`
+  // (or None/async/lambda/...) on its own line is a carried-over construct,
+  // and the guiding-error surface (the runtime LoadGlobal miss that names
+  // the ALang spelling) is the whole point of recognizing it. Compile the
+  // statement as a plain read instead.
+  for (const auto &hint : common::kCorpusHints) {
+    if (name == hint.name) {
+      return false;
+    }
+  }
+  // An existing binding anywhere visible makes the statement a no-op: the
+  // bare name neither clears the bound value nor creates a shadow. This
+  // covers locals/params of the current code, anything on the enclosing
+  // scope chain (module globals included), and builtin-function names.
+  if (FindSymbolIndex(name) != -1) {
+    return true;
+  }
+  size_t chainCodeIndex = 0;
+  int chainDepth = 0;
+  if (FindSymbolInScopeChain(name, chainCodeIndex, chainDepth) != -1) {
+    return true;
+  }
+  const auto globalIdx = FindGlobalSymbolIndex(name);
+  if (globalIdx != -1 && globalIdx < static_cast<ssize_t>(intrinsicSize_)) {
+    return true;
+  }
+  // An expired name (its block-scoped binding died) re-creates the binding.
+  // The fresh binding lives in the innermost open block (it dies at block
+  // exit) or at function/module root level (it persists); AddSymbol binds
+  // the name and RegisterBlockOwned handles the block ownership, the
+  // expiry bookkeeping and the module-frame namespace skip.
+  const ssize_t symIdx = AddSymbol(name);
+  RegisterBlockOwned(symIdx);
+  CurrentCode().localDeclNames.insert(name);
+  NoteModuleFuncRebind(name);
+  MarkNameMaybeUnassigned(name);
+  LOG_D << "bare-name declaration: " << name << ", index: " << symIdx;
+  return true;
+}
 
 bool Compiler::CompileName(ExprConstPtr expr) {
   CHECK_IF_NULL(expr);
@@ -81,7 +123,7 @@ bool Compiler::CompileName(ExprConstPtr expr) {
     if (symIndex != -1 && depth > 0) {
       // Found in a parent function scope -> use upvalue
       ssize_t upvalIndex = UpvalueIndexForName(name);
-      PropagateFreeVar(name, depth);
+      PropagateFreeVar(name, depth, symIndex, foundCodeIndex, false);
       MarkOuterNameRead(name);
 
       InstCall load = {.inst = Inst_LoadUpvalue,
@@ -187,6 +229,12 @@ bool Compiler::CompileName(ExprConstPtr expr) {
         AddInstruction(load);
         return true;
       }
+      // A bare-declared name no path has assigned yet cannot be read: the
+      // declaration itself assigns nothing, so this read may see an
+      // unassigned binding.
+      if (NameMaybeUnassignedIn(CurrentCodeIndex(), name)) {
+        RejectMaybeUnassignedRead(name, expr->lineStart, expr->columnStart, nameColLen);
+      }
       // Use Inst_LoadLocal for normal local variables (fast direct vars access).
       // Forward-referenced variables added by CompileName's fallback also hit
       // this path on subsequent uses -- Inst_LoadLocal falls through to
@@ -244,7 +292,18 @@ bool Compiler::CompileName(ExprConstPtr expr) {
   int depth;
   auto scopeIndex = FindSymbolInScopeChain(name, foundCodeIndex, depth);
 
-  if (scopeIndex != -1 && depth > 0) {
+  // A module-level binding that a still-open block owns (a per-iteration
+  // loop element, a block-owned name) is captured like a function-local: the
+  // binding is scoped to the block or to the iteration, and a global load
+  // would read the namespace copy instead of the current iteration's value.
+  const bool captureModuleLocal = scopeIndex != -1 && depth == 0 && foundCodeIndex == 0 &&
+                                  CurrentCode().type == CodeFunction && IsLiveBlockBinding(0, scopeIndex);
+  if ((scopeIndex != -1 && depth > 0) || captureModuleLocal) {
+    // A read captured from the defining scope is a read of that scope's
+    // binding: a bare-declared name there may still be unassigned.
+    if (NameMaybeUnassignedIn(foundCodeIndex, name)) {
+      RejectMaybeUnassignedRead(name, expr->lineStart, expr->columnStart, nameColLen);
+    }
     // Class attributes live on the object instance (flatAttrs), not in a call
     // frame slot. A nested function cannot capture them as upvalues from the
     // temporary class init frame; instead it must capture 'this' and load the
@@ -255,7 +314,7 @@ bool Compiler::CompileName(ExprConstPtr expr) {
       auto thisScopeIndex = FindSymbolInScopeChain("this", thisCodeIndex, thisDepth);
       if (thisScopeIndex != -1) {
         ssize_t thisUpvalIndex = UpvalueIndexForName("this");
-        PropagateFreeVar("this", thisDepth);
+        PropagateFreeVar("this", thisDepth, thisScopeIndex, thisCodeIndex, false);
 
         InstCall loadThis = {.inst = Inst_LoadUpvalue,
                              .offset = thisUpvalIndex,
@@ -302,7 +361,7 @@ bool Compiler::CompileName(ExprConstPtr expr) {
                              codes_[classIdx].classAttrNames.count(name) > 0;
       if (thisScopeIndex != -1 && thisDepth > 0 && nameIsClassAttr) {
         ssize_t thisUpvalIndex = UpvalueIndexForName("this");
-        PropagateFreeVar("this", thisDepth);
+        PropagateFreeVar("this", thisDepth, thisScopeIndex, thisCodeIndex, false);
 
         InstCall loadThis = {.inst = Inst_LoadUpvalue,
                              .offset = thisUpvalIndex,
@@ -335,7 +394,7 @@ bool Compiler::CompileName(ExprConstPtr expr) {
     } else {
       // Found in parent function scope - use Inst_LoadUpvalue
       ssize_t upvalIndex = UpvalueIndexForName(name);
-      PropagateFreeVar(name, depth);
+      PropagateFreeVar(name, depth, scopeIndex, foundCodeIndex, captureModuleLocal);
       MarkOuterNameRead(name);
 
       InstCall load = {.inst = Inst_LoadUpvalue,
@@ -359,8 +418,24 @@ bool Compiler::CompileName(ExprConstPtr expr) {
   if (CurrentCode().type == CodeFunction) {
     int fwdDepth = FindForwardLocalDepth(name);
     if (fwdDepth > 0) {
+      // A forward-captured read still reaches the defining scope's binding:
+      // if that binding is a bare declaration no path has assigned yet, the
+      // read is rejected. The defining scope's code sits on the compile-time
+      // chain at the same mapping FindForwardLocalDepth consumes as depth.
+      {
+        std::vector<size_t> scopeChain;
+        std::stack<size_t> tempStack = codeStack_;
+        while (!tempStack.empty()) {
+          scopeChain.push_back(tempStack.top());
+          tempStack.pop();
+        }
+        const size_t chainPos = scopeChain.size() - 1 - static_cast<size_t>(fwdDepth);
+        if (chainPos < scopeChain.size() && NameMaybeUnassignedIn(scopeChain[chainPos], name)) {
+          RejectMaybeUnassignedRead(name, expr->lineStart, expr->columnStart, nameColLen);
+        }
+      }
       ssize_t upvalIndex = UpvalueIndexForName(name);
-      PropagateFreeVar(name, fwdDepth);
+      PropagateFreeVar(name, fwdDepth, -1, 0, false);
       MarkOuterNameRead(name);
       InstCall load = {.inst = Inst_LoadUpvalue,
                        .offset = upvalIndex,
@@ -374,12 +449,13 @@ bool Compiler::CompileName(ExprConstPtr expr) {
   }
 
   // Then try global symbol pool (module level). A pool entry whose
-  // block-scoped binding died stays in the pool (earlier instructions carry
-  // its index) but the name is not visible here anymore: guide instead of
-  // silently loading the dead slot. Intrinsics recover -- block-scoped
-  // shadowing dies with the block, so the builtin becomes reachable again.
+  // block-scoped binding ended stays in the pool (earlier instructions
+  // carry its index) but the name is not visible here anymore: guide
+  // instead of silently loading the slot of the ended binding. Intrinsics
+  // recover -- block-scoped shadowing ends with the block, so the builtin
+  // becomes reachable again.
   auto globalIndex = FindGlobalSymbolIndex(name);
-  if (globalIndex != -1 && NameKilled(0, name)) {
+  if (globalIndex != -1 && NameExpired(0, name)) {
     if (globalIndex >= static_cast<ssize_t>(intrinsicSize_)) {
       frontend::RaiseFrontendFatal(parser_->filename(), expr->lineStart, expr->columnStart, nameColLen,
                                    "'" + name +
@@ -420,6 +496,12 @@ bool Compiler::CompileName(ExprConstPtr expr) {
     // custom namespace dict support.  The name is present in the eval
     // frame's symbol pool (via ImportSymbols) at the same index, so
     // Inst_LoadName resolves the name string correctly.
+    // A LoadGlobal read still reaches the module-level binding: a
+    // bare-declared name whose flag is still up is a compile error here
+    // too (the read may run from a nested function before any assignment).
+    if (NameMaybeUnassignedIn(0, name)) {
+      RejectMaybeUnassignedRead(name, expr->lineStart, expr->columnStart, nameColLen);
+    }
     Inst loadInst = UseDictAccess() ? Inst_LoadName : Inst_LoadGlobal;
     InstCall load = {
       .inst = loadInst, .offset = globalIndex, .lineno = lineno, .colStart = expr->columnStart, .colLen = nameColLen};
@@ -429,15 +511,15 @@ bool Compiler::CompileName(ExprConstPtr expr) {
     return true;
   }
 
-  // Block-scoped dead name: the binding died at block exit. A deferred
+  // Block-scoped name whose binding ended at block exit. A deferred
   // load would resolve the (still allocated) frame slot through the runtime
   // global scan, silently leaking the block-local value; reject with a
   // guiding error instead (intrinsic names recover, same as the global
   // tier above).
   {
-    auto deadGlobalIdx = FindGlobalSymbolIndex(name);
-    const bool deadIsIntrinsic = deadGlobalIdx != -1 && deadGlobalIdx < static_cast<ssize_t>(intrinsicSize_);
-    if (NameKilled(CurrentCodeIndex(), name) && !deadIsIntrinsic) {
+    auto expiredGlobalIdx = FindGlobalSymbolIndex(name);
+    const bool expiredIsIntrinsic = expiredGlobalIdx != -1 && expiredGlobalIdx < static_cast<ssize_t>(intrinsicSize_);
+    if (NameExpired(CurrentCodeIndex(), name) && !expiredIsIntrinsic) {
       frontend::RaiseFrontendFatal(parser_->filename(), expr->lineStart, expr->columnStart, nameColLen,
                                    "'" + name +
                                      "' is not visible here: it was created inside a block and died at "

@@ -1280,6 +1280,15 @@ void VM::SyncModuleRootFromAttrs(HeapFrame *hf, const char *site, bool liveInExe
   const auto &moduleCode = codes_[static_cast<size_t>(root->code)];
   const size_t symCount = std::min(root->vars.size(), moduleCode.symInternIds.size());
   for (size_t i = 0; i < symCount; ++i) {
+    // Block-scoped slots stay frame-local in BOTH directions: their binding
+    // never syncs into the namespace (see InstStoreLocal), so an attrs entry
+    // under the same name belongs to a DIFFERENT (root-level) binding -
+    // back-filling it here would clobber the block-owned slot mid-flight
+    // (a catch variable replacing its exception with a same-name module
+    // global, a loop element losing its iteration value).
+    if (moduleCode.blockScopedSyms.count(static_cast<ssize_t>(i)) > 0) {
+      continue;
+    }
     auto *found = root->moduleObject->attrs.Find(moduleCode.symInternIds[i]);
     if (found != nullptr && found->Type() != SlotInvalid && found->Type() != SlotEnd) {
       root->vars[i] = *found;
@@ -1435,10 +1444,11 @@ void VM::InsertOpenUpvalue(Upvalue *uv) {
 }
 
 // Closes the single open upvalue aliasing one frame slot (dedupe guarantees
-// at most one open upvalue per stack address). Used by the per-round loop
-// binding isolation: closing at the round boundary freezes the round's final
-// value into the upvalue's heap storage, so the next round's captures create
-// a fresh upvalue (per-iteration binding semantics).
+// at most one open upvalue per stack address). Used by the per-iteration
+// loop binding isolation: closing at the iteration boundary freezes the
+// iteration's final value into the upvalue's heap storage, so the next
+// iteration's captures create a fresh upvalue (per-iteration binding
+// semantics).
 void VM::CloseUpvalueForSlot(Slot *stackPtr) {
   Upvalue *uv = E().openUpvalues_;
   Upvalue *prev = nullptr;

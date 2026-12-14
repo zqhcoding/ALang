@@ -4,12 +4,14 @@ import os
 
 assert(type(pty).name == "object")
 
+argv
 if os.uname()["sysname"] == "Windows" {
     argv = ["cmd.exe", "/c", "echo", "hello"]
 } else {
     argv = ["/bin/sh", "-c", "echo hello"]
 }
 
+p
 p = pty.spawn(argv, 24, 80)
 assert(p != void)
 assert(p.pid() > 0)

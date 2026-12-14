@@ -594,6 +594,7 @@ class VM {
   void InstForInAdvance(ssize_t offset);
   void InstCloseSlotUpvalue(ssize_t offset);
   void InstClearSlot(ssize_t offset);
+  void InstResetSlot(ssize_t offset);
   void InstForInBound(ssize_t offset);
   void InstStoreSubscript(ssize_t offset);
   void InstLoadSlice(ssize_t offset);
@@ -1377,6 +1378,23 @@ class VM {
   Slot *FindLoadedName(const std::string &str, bool *fromFrameVars = nullptr);
   bool SetLoadedName(const std::string &str, Slot &&slot);
 
+  // Loop-body binding reset support: a slot the loop body creates whose body
+  // also reads it before the first top-level assignment gets a ResetSlot
+  // instruction at each iteration start. Reading such a slot before the
+  // assignment is a NameError ("not defined symbol"), never a fall-through
+  // to an outer frame's same-name binding (the body binding shadows it) and
+  // never a stale value from the previous iteration.
+  bool IsResetSlot(ssize_t offset);
+  [[noreturn]] void ThrowResetSlotReadError(ssize_t offset);
+
+  // True when the slot's binding is owned by a block of the current MODULE
+  // code: the namespace sync paths (store-time attrs sync, main-module
+  // mirror, the module-body exit back-fill) must skip it. The binding ends
+  // at block or loop exit; the namespace would otherwise keep the last value
+  // of an ended binding readable through dynamic lookup, and a later
+  // block's same-name binding would look like a namespace write.
+  bool IsBlockScopedSym(ssize_t offset);
+
   const std::string &filename() const;
 
  public:
@@ -2157,6 +2175,13 @@ class VM {
 
   std::string filename_;
 
+  // Slots a code resets at each loop iteration (loop-body bindings read
+  // before their first top-level assignment). Derived lazily from the code's
+  // Inst_ResetSlot instructions; guarded because parallel workers can derive
+  // the same code's set concurrently.
+  std::mutex resetSlotsMutex_;
+  std::unordered_map<size_t, std::unordered_set<ssize_t>> resetSlotsByCode_;
+
   // Native class registration.
   struct NativeClassEntry {
     std::string name;
@@ -2179,9 +2204,27 @@ class VM {
   Upvalue *FindOrCreateCellUpvalue(uint32_t internId, const Slot &source);
   void InsertOpenUpvalue(Upvalue *uv);
   void CloseUpvaluesForFrame(Frame *frame);
-  // Closes the one open upvalue aliasing a single frame slot (per-round loop
-  // binding isolation; no-op when none is open).
+  // Closes the one open upvalue aliasing a single frame slot (per-iteration
+  // loop binding isolation; no-op when none is open).
   void CloseUpvalueForSlot(Slot *stackPtr);
+  // Grows the current frame's vars array to cover slotIdx, closing the
+  // frame's open upvalues first (a realloc would leave them pointing at the
+  // old storage). Only eval/exec paths hit the growth branch.
+  void GrowFrameVars(size_t slotIdx);
+  // Binds one closure upvalue from its compile-time record (slot-accurate
+  // capture): EnclosingLocal aliases the executing frame's slot, EnclosingUpvalue
+  // shares the executing frame's own upvalue. Returns nullptr when the record
+  // cannot be honored; the caller falls back to BindUpvalueByName.
+  Upvalue *BindUpvalueFromSource(const compiler::CaptureSource &src);
+  // Name-based binding fallback: current frame slot, the frame's own
+  // upvalues, then a parent-frame search. Returns nullptr when unresolvable.
+  Upvalue *BindUpvalueByName(const std::string &freeVarName);
+  // Binds the full upvalue array for a closure over `func` (a function or
+  // class code) from its compile-time records, falling back to a name search
+  // per record. Returns nullptr when the code needs no bound array (no free
+  // variables, or a module frame with only runtime-lookup records). Throws
+  // NameError when a variable cannot be resolved.
+  Upvalue **BindClosureUpvalues(const compiler::Code &func);
 
   // Per-thread interpreter execution context (see VMExec). Single-threaded
   // runs use the embedded default; the parallel scheduler swaps execCtx_ to a

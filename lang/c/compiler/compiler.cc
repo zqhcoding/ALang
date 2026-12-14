@@ -228,6 +228,19 @@ bool Compiler::CompileExpr(StmtConstPtr stmt) {
   CHECK_IF_NULL(stmt);
   CHECK_IF_NULL(stmt->stmt.Expr.value);
   LOG_D << ToString(stmt) << "/" << ToString(stmt->stmt.Expr.value);
+  // A lone identifier on its own line is a DECLARATION: it creates the
+  // binding when none exists (flagged maybe-unassigned until a real
+  // assignment clears the flag) and does nothing when the name already
+  // binds. No instructions are emitted either way - the statement has no
+  // value. Interactive environments keep the legacy value-display behavior:
+  // eval/exec frames resolve names through the runtime dict and skip this
+  // treatment entirely.
+  if (stmt->stmt.Expr.value->type == ExprType_Name) {
+    const auto &bareName = *stmt->stmt.Expr.value->expr.Name.identifier;
+    if (bareName != "void" && !UseDictAccess() && CompileBareNameDeclaration(bareName, stmt->stmt.Expr.value)) {
+      return true;
+    }
+  }
   CallExprHandler(stmt->stmt.Expr.value);
   const auto lineno = stmt->lineStart;
   int popColLen = stmt->stmt.Expr.value->columnEnd - stmt->stmt.Expr.value->columnStart;
@@ -252,6 +265,7 @@ void Compiler::Init() {
   codeStack_.emplace(codes_.size());
   outerScopeSymbolVec_.emplace_back();
   outerScopeSymbolIndex_.emplace_back();
+  outerScopeSourceVec_.emplace_back();
   outerNamesReadStack_.emplace_back();
   forwardLocalNamesStack_.emplace_back();  // Module scope: no forward locals.
   classAttrRefs_.emplace_back();

@@ -90,6 +90,7 @@ try {
   got9 = type(e).name
 }
 assert(got9 == "Exception", "bare anon fault class: " + got9)
+got9b = void
 try {
   r9b = h9.result
 } catch e {
@@ -175,8 +176,8 @@ wd = co function() {
 idx = waitAny([wc, wd])
 assert(idx == 1, "waitAny over bare anon idx: " + str(idx))
 
-# 15. per-iteration capture: the for-in element binding is per-round (block
-#    scoping, Go 1.22 / JS let style) - each launched coroutine observes its
+# 15. per-iteration capture: the for-in element binding is new on every
+#    iteration (block scoping, Go 1.22 / JS let style) - each launched coroutine observes its
 #    own iteration's element
 items = [1, 2, 3]
 function Launch() {
@@ -193,7 +194,7 @@ function Launch() {
 hs = Launch()
 got = waitAll(hs)
 assert(got[0] == 10 && got[1] == 20 && got[2] == 30,
-       "per-round loop binding capture: " + str(got))
+       "per-iteration loop binding capture: " + str(got))
 
 # 15b. a fresh block-scoped binding inside the body gives true
 #     per-iteration capture for coroutines launched in the same iteration

@@ -1,13 +1,12 @@
 #!al
-# Positive pins: shadowing rules under the block-scoped model (Model B).
+# Positive tests: shadowing rules under block scoping.
 # - a plain assignment inside a function shadows a module global (read of the
 #   same name inside the function resolves to the local afterwards)
-# - a for-in element is always a fresh binding scoped to the loop: it shadows
-#   an existing local/param for the loop's duration and dies at loop exit
-#   (the outer binding keeps its value; post-loop reads of the element name
-#   are a compile error, pinned by test_for_in_element_shadow_error.al)
-# - at module level the element binding IS the module binding: it persists
-#   after the loop (the module-level binding rule)
+# - a for-in element is always a fresh binding scoped to the loop, at function
+#   level and at module level alike: it shadows an existing local/param for
+#   the loop's duration and dies at loop exit (the outer binding keeps its
+#   value; post-loop reads of the element name are a compile error, tested by
+#   test_for_in_element_shadow_error.al)
 # - a for-in element may shadow an imported module namespace inside the body
 #   (restore behavior is covered by test_for_elem_module_shadow.al)
 
@@ -19,9 +18,9 @@ function ShadowRead() {
 assert(ShadowRead() == "local", "assignment inside function shadows the global for later reads")
 assert(gv == "global", "the global itself is untouched by the shadowing write")
 
-# for-elem shadows the existing binding for the loop and leaves it untouched
-# (function scope). At MODULE level the element IS the module binding (the
-# module-level binding rule): the loop leaves the last iterated value.
+# for-elem shadows the existing binding for the loop and leaves it untouched,
+# at function level and at module level alike: the loop element is a fresh
+# binding that dies at loop exit.
 x = 100
 function ShadowByLoop() {
     for x : [1, 2] {
@@ -33,7 +32,7 @@ assert(ShadowByLoop() == 100, "the function-level outer binding keeps its value,
 for x : [1, 2] {
     assert(x < 3, "module-level element drives the loop")
 }
-assert(x == 2, "module-level element keeps the last iterated value, got " + str(x))
+assert(x == 100, "module-level outer binding keeps its value after the loop, got " + str(x))
 
 # for-elem shadows a parameter of the enclosing function
 function P(p) {
@@ -45,7 +44,7 @@ function P(p) {
 assert(P(3) == 3, "the parameter itself is untouched by the loop element")
 
 # nested same-name element loops: each loop owns a fresh binding; after the
-# inner loop the outer element binding is restored (round value intact)
+# inner loop the outer element binding is restored (iteration value intact)
 depth = 0
 for a : [1, 2] {
     for a : ["x", "y", "z"] {

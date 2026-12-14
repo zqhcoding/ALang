@@ -218,28 +218,78 @@ ssize_t Compiler::FindNearestEnclosingSymbol(const std::string &name, size_t &fo
   return -1;
 }
 
-// Propagate a free variable name to all intermediate enclosing scopes.
-// When an inner function references a variable from an outer scope at foundDepth > 0,
-// all intermediate scopes (between the defining scope and the current scope) must also
-// capture that variable so it can be passed down through the closure chain.
-// outerScopeSymbolVec_ is indexed like scope depth: [0]=module, [1]=first function, etc.
-void Compiler::PropagateFreeVar(const std::string &name, int foundDepth) {
-  // foundDepth: the scope depth where the variable was actually defined
-  //   depth 0 = module scope (outermost) -- no propagation needed for module vars (LoadGlobal)
-  //   depth 1 = first enclosing function/class scope
-  // We add this name only to scopes DEEPER than foundDepth (foundDepth+1 to current),
-  // NOT to the scope where the variable is defined (it's a local there, not a free var).
-  if (foundDepth <= 0) {
+// Propagate a captured name to all intermediate enclosing scopes, recording
+// where each scope's capture comes from.
+// foundDepth: the defining scope's outerScopeSymbolVec_ index.
+//   depth 0 = module scope. Module globals load through the namespace at
+//   runtime and are not captured -- unless captureModuleLocal is set: a
+//   block-scoped module binding (per-iteration loop element, block-owned
+//   name) is captured as a module frame slot instead.
+//   depth 1 = first enclosing function/class scope.
+// symIndex: the name's slot in the defining scope's pool (-1 = unknown: a
+//   forward-local capture; every scope keeps the runtime lookup source).
+// definingCodeIndex: the defining scope's code index (the capture log target).
+void Compiler::PropagateFreeVar(const std::string &name, int foundDepth, ssize_t symIndex, size_t definingCodeIndex,
+                                bool captureModuleLocal) {
+  if (foundDepth < 0) {
+    return;
+  }
+  if (foundDepth == 0 && !captureModuleLocal) {
     return;  // Module-level variable, accessed via LoadGlobal -- no closure propagation needed
   }
   for (size_t d = static_cast<size_t>(foundDepth) + 1; d < outerScopeSymbolVec_.size(); ++d) {
     auto &scope = outerScopeSymbolVec_[d];
     auto &indexMap = outerScopeSymbolIndex_[d];
+    auto &sources = outerScopeSourceVec_[d];
     if (indexMap.count(name) == 0) {
       ssize_t index = static_cast<ssize_t>(scope.size());
       scope.emplace_back(name);
       indexMap[name] = index;
     }
+    const ssize_t index = indexMap[name];
+    if (static_cast<size_t>(index) >= sources.size()) {
+      sources.resize(static_cast<size_t>(index) + 1);
+    }
+    if (symIndex < 0) {
+      // Forward-local capture: the defining scope creates the binding later,
+      // so no slot is known yet. The closure binds by name at creation time.
+      sources[static_cast<size_t>(index)] = CaptureSource{};
+      // Record the capture by NAME for the defining scope's code: the slot
+      // is unknown here, so the slot-based capture log cannot see this
+      // capture. Loop-exit keeps and back-edge closes consult the name set
+      // so a forward-captured binding stays live per iteration exactly like
+      // a slot-logged one.
+      std::vector<size_t> scopeChain;
+      std::stack<size_t> tempStack = codeStack_;
+      while (!tempStack.empty()) {
+        scopeChain.push_back(tempStack.top());
+        tempStack.pop();
+      }
+      // scopeChain[0] is the current (innermost) code; the scope at
+      // foundDepth sits at scopeChain[scopeChain.size() - 1 - foundDepth]
+      // (the same mapping FindForwardLocalDepth consumes as depth; depth 0
+      // is the module code).
+      const size_t chainPos = scopeChain.size() - 1 - static_cast<size_t>(foundDepth);
+      if (chainPos < scopeChain.size()) {
+        captureNamesByCode_[scopeChain[chainPos]].insert(name);
+      }
+      continue;
+    }
+    CaptureSource src;
+    if (d == static_cast<size_t>(foundDepth) + 1) {
+      // The defining scope holds the local slot: this scope's closure binds
+      // an open upvalue on that frame slot.
+      src.kind = CaptureSourceKind::EnclosingLocal;
+      src.index = static_cast<uint32_t>(symIndex);
+      captureLogByCode_[definingCodeIndex].push_back(symIndex);
+    } else {
+      // Deeper scopes share the upvalue of the adjacent inner scope.
+      const auto &innerMap = outerScopeSymbolIndex_[d - 1];
+      auto innerIter = innerMap.find(name);
+      src.kind = CaptureSourceKind::EnclosingUpvalue;
+      src.index = innerIter != innerMap.end() ? static_cast<uint32_t>(innerIter->second) : 0;
+    }
+    sources[static_cast<size_t>(index)] = src;
   }
 }
 

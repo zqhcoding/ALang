@@ -149,7 +149,7 @@ assert(_cl[1] == "/g1", "first loop does not restore module namespace")
 assert(_cl[2] == "/g2", "second loop does not restore module namespace")
 
 # ---- Guard (control): the loop element dies at loop exit; a closure built
-# inside the loop still sees its round's binding ----
+# inside the loop still sees the binding of its iteration ----
 function NormalVarRetained() {
     fns = []
     for x : [7, 8, 9] {
@@ -163,7 +163,7 @@ function NormalVarRetained() {
 }
 rv = NormalVarRetained()
 assert(rv.len == 3 && rv[0] == 7 && rv[1] == 8 && rv[2] == 9,
-       "per-round closure capture must hold, got " + str(rv))
+       "per-iteration closure capture must hold, got " + str(rv))
 
 # Known limitation: function-scope `import path` followed by `for path : ...`
 # still shadows

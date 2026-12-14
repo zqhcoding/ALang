@@ -1,12 +1,12 @@
 #!al
-# Loop variable capture semantics under per-round element bindings
-# (block scoping): each for-in round owns a fresh binding, closures created
-# in a round share that round's binding, and the element name dies at loop
+# Loop variable capture semantics under per-iteration element bindings
+# (block scoping): each for-in iteration owns a fresh binding, closures created
+# in an iteration share that iteration's binding, and the element name dies at loop
 # exit. The while counter keeps the classic shared-slot behavior (plain
 # function local).
 
-function TestClosurePerRound() {
-  <: "Test closure per-round capture:\n"
+function TestClosurePerIteration() {
+  <: "Test closure per-iteration capture:\n"
 
   fns = []
   for i : [0, 1, 2, 3, 4] {
@@ -20,8 +20,8 @@ function TestClosurePerRound() {
   }
   <: %"  deferred calls: {out}\n"
   assert(out.len == 5 && out[0] == 0 && out[1] == 1 && out[2] == 2 && out[3] == 3 && out[4] == 4,
-        "closures created in each round see that round's value, got " + str(out))
-  <: "  PASS: per-round closure capture\n"
+        "closures created in each iteration see that iteration's value, got " + str(out))
+  <: "  PASS: per-iteration closure capture\n"
 }
 
 function TestNestedLoopClosure() {
@@ -39,8 +39,8 @@ function TestNestedLoopClosure() {
     out.append(fn())
   }
   assert(out.len == 6 && out[0] == 0 && out[1] == 1 && out[2] == 2 && out[3] == 10 && out[4] == 11 && out[5] == 12,
-        "nested closures capture their own round pair, got " + str(out))
-  <: "  PASS: nested per-round capture\n"
+        "nested closures capture their own iteration pair, got " + str(out))
+  <: "  PASS: nested per-iteration capture\n"
 }
 
 function TestWhileSharedCounter() {
@@ -61,8 +61,8 @@ function TestWhileSharedCounter() {
   <: "  PASS: while counter shared capture\n"
 }
 
-function TestSameRoundMutationVisible() {
-  <: "\nTest same-round mutation visibility:\n"
+function TestSameIterationMutationVisible() {
+  <: "\nTest same-iteration mutation visibility:\n"
 
   fns = []
   for x : [1, 2, 3] {
@@ -74,13 +74,13 @@ function TestSameRoundMutationVisible() {
     out.append(fn())
   }
   assert(out.len == 3 && out[0] == 6 && out[1] == 7 && out[2] == 8,
-        "closures share their round's binding (later writes in the same round are visible), got " + str(out))
-  <: "  PASS: same-round mutation visible\n"
+        "closures share their iteration's binding (later writes in the same iteration are visible), got " + str(out))
+  <: "  PASS: same-iteration mutation visible\n"
 }
 
 <: "=== Loop Variable Capture Tests ===\n"
-TestClosurePerRound()
+TestClosurePerIteration()
 TestNestedLoopClosure()
 TestWhileSharedCounter()
-TestSameRoundMutationVisible()
+TestSameIterationMutationVisible()
 <: "\n=== All Tests Completed ===\n"

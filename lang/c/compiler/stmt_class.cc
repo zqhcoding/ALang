@@ -184,9 +184,13 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
   codes_.emplace_back(std::move(classCode));
   outerScopeSymbolVec_.emplace_back();
   outerScopeSymbolIndex_.emplace_back();
+  outerScopeSourceVec_.emplace_back();
+  outerScopeSourceVec_.emplace_back();
   outerNamesReadStack_.emplace_back();
   forwardLocalNamesStack_.emplace_back();  // Class scope: assignments are attrs, not locals.
   classAttrRefs_.emplace_back();
+  std::vector<ssize_t> savedLoopClears = std::move(pendingLoopClears_);
+  pendingLoopClears_.clear();
 
   // Process class body - methods and attributes
   LOG_D << "class body len: " << classStmt.len;
@@ -662,8 +666,12 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
         codeStack_.emplace(methodCodeIdx);
         outerScopeSymbolVec_.emplace_back();
         outerScopeSymbolIndex_.emplace_back();
+        outerScopeSourceVec_.emplace_back();
+        outerScopeSourceVec_.emplace_back();
         outerNamesReadStack_.emplace_back();
         classAttrRefs_.emplace_back();
+        std::vector<ssize_t> savedLoopClears = std::move(pendingLoopClears_);
+        pendingLoopClears_.clear();
 
         // Per-function state boundaries (same as CompileFunction): a method
         // body must not inherit the enclosing frame's in-flight try depth or
@@ -748,12 +756,22 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
 
         // Snapshot free variables for this method
         codes_[methodCodeIdx].freeVarNames = std::move(CurrentOuterScopeSymbols());
+        codes_[methodCodeIdx].freeVarSources = std::move(CurrentOuterScopeSources());
         outerScopeSymbolVec_.pop_back();
         outerScopeSymbolIndex_.pop_back();
+        outerScopeSourceVec_.pop_back();
         outerNamesReadStack_.pop_back();
         forwardLocalNamesStack_.pop_back();
         classAttrRefs_.pop_back();
         codeStack_.pop();
+        // Restore the enclosing scope's deferred slot-clear list: the nested
+        // compile must not leave entries behind, its deferred clears belong
+        // to its own frame's slot indexing.
+        if (!pendingLoopClears_.empty()) {
+          LOG_E << "pending loop slot clears leaked out of a nested code compile: " << pendingLoopClears_.size();
+          throw frontend::FrontendFatal("pending loop slot clears leaked out of a nested code compile");
+        }
+        pendingLoopClears_ = std::move(savedLoopClears);
 
         // Restore the enclosing frame's per-function state (mirrors the
         // method-entry save above).
@@ -1274,11 +1292,21 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
 
   // Snapshot free variables for this class
   codes_[classCodeIndex].freeVarNames = std::move(CurrentOuterScopeSymbols());
+  codes_[classCodeIndex].freeVarSources = std::move(CurrentOuterScopeSources());
   outerScopeSymbolVec_.pop_back();
   outerScopeSymbolIndex_.pop_back();
+  outerScopeSourceVec_.pop_back();
   outerNamesReadStack_.pop_back();
   forwardLocalNamesStack_.pop_back();
   classAttrRefs_.pop_back();
+
+  // Restore the enclosing scope's deferred slot-clear list (same rule as the
+  // class-entry save above).
+  if (!pendingLoopClears_.empty()) {
+    LOG_E << "pending loop slot clears leaked out of a nested code compile: " << pendingLoopClears_.size();
+    throw frontend::FrontendFatal("pending loop slot clears leaked out of a nested code compile");
+  }
+  pendingLoopClears_ = std::move(savedLoopClears);
 
   // Populate class attrNameToFlatIndex from symbol pool
   for (size_t _i = 0; _i < codes_[classCodeIndex].symbols.size(); ++_i) {

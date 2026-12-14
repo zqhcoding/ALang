@@ -1060,6 +1060,11 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
               }
               auto &slot = LocalVars()[offset];
               if (slot.IsInvalid()) {
+                // Reset-slot reads raise before the outer-frame fall-through:
+                // the loop-body binding shadows same-name outer bindings.
+                if (IsResetSlot(offset)) {
+                  ThrowResetSlotReadError(offset);
+                }
                 const auto &name = LocalSyms()[offset];
                 Slot *found = FindLoadedName(name);
                 if (found != nullptr) {
@@ -1096,16 +1101,22 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
                                      GetCurrentColStart(), GetCurrentColLen()));
               }
               if (e->frame_->moduleObject != nullptr && e->frame_->type == CodeModule) {
+                // Block-scoped slots stay in frame storage (see InstStoreLocal):
+                // no initializer override, no attrs sync, no mirror.
                 const auto &name = LocalSyms()[offset];
                 auto slot = CurrentStack().Back();
-                slot = ApplyModuleInitializerOverride(name, slot);
-                LocalVars()[offset] = slot;
-                SyncModuleAttr(name, slot);
-                // The computed-goto dispatch bypasses InstStoreLocal (which mirrors
-                // in its module branch), so mirror here to keep moduleVarsMirror_
-                // fresh for exit handlers. MirrorMainModuleVar self-guards to the
-                // main module frame, so imported modules are skipped cheaply.
-                MirrorMainModuleVar(offset, slot);
+                if (!IsBlockScopedSym(offset)) {
+                  slot = ApplyModuleInitializerOverride(name, slot);
+                  LocalVars()[offset] = slot;
+                  SyncModuleAttr(name, slot);
+                  // The computed-goto dispatch bypasses InstStoreLocal (which mirrors
+                  // in its module branch), so mirror here to keep moduleVarsMirror_
+                  // fresh for exit handlers. MirrorMainModuleVar self-guards to the
+                  // main module frame, so imported modules are skipped cheaply.
+                  MirrorMainModuleVar(offset, slot);
+                } else {
+                  LocalVars()[offset] = slot;
+                }
                 CurrentStack().PopBack();
               } else {
                 LocalVars()[offset] = std::move(CurrentStack().Back());

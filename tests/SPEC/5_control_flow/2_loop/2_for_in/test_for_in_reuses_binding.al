@@ -1,9 +1,9 @@
 #!al
 # The for-in element shadows an existing same-name binding during the loop
-# (per-round fresh bindings); the outer binding keeps its original value.
-# At module level the element binding is a module global: it persists after
-# the loop (the module-level binding rule), so the module-level
-# shadowing case keeps the last iterated value.
+# (a fresh binding on every iteration); the outer binding keeps its original
+# value. This holds at function level and at module level alike: the element
+# dies at loop exit, so the module-level shadowing case also keeps the
+# pre-loop value.
 function SumScaled(values, scale) {
     # 'scale' is a parameter shadowed by the element during the loop
     s = 0
@@ -24,8 +24,9 @@ function ShadowLocal() {
 }
 assert(ShadowLocal() == "before", "the function-level outer binding keeps its value")
 
-# Module-level: the element binding persists after the loop (module global)
+# Module-level: same as function level, the element dies at loop exit and
+# the pre-loop binding keeps its value
 existing2 = "before"
 for existing2 : [7, 8, 9] { }
-assert(existing2 == 9, "module-level element keeps the last iterated value")
+assert(existing2 == "before", "module-level outer binding keeps its value after the loop")
 <: "PASS: for-in element shadowing"

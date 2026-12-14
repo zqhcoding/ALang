@@ -8,7 +8,9 @@ function isWindows() {
     return os.uname()["sysname"] == "Windows"
 }
 
-# Spawn a simple command
+# Spawn a simple command ('p' is pre-declared with a bare name: both branches
+# assign it, and the reads after the if need the binding to live at this scope)
+p
 if isWindows() {
     p = pty.spawn(["cmd.exe", "/c", "echo", "pty_spec_test"], 24, 80)
 } else {

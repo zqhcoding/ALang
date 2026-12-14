@@ -425,7 +425,9 @@ size_t VM::LoadModuleCodes(const std::vector<Code> &moduleCodes, const std::stri
     dst.sourceFile = CanonicalPathKey(src.sourceFile);
     dst.returnType = src.returnType;
     dst.freeVarNames = src.freeVarNames;
+    dst.freeVarSources = src.freeVarSources;
     dst.symbolPrivate = src.symbolPrivate;
+    dst.blockScopedSyms = src.blockScopedSyms;
     dst.privateMethods = src.privateMethods;
     // Generator flag: without it, generator methods in imported modules are
     // called as plain functions and return void at the first yield.

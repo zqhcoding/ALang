@@ -184,6 +184,11 @@ bool VM::IsJitTraceableLoop(size_t codeIndex, size_t loopPc) {
       // from the marker the LoadIntrin recording pushed).
       continue;
     }
+    // Iteration-start resets mark body bindings as unassigned; a compiled
+    // trace must never serve the previous iteration's value across a reset.
+    if (instType == Inst_ResetSlot) {
+      return false;
+    }
     if (traceableInsts.count(instType) > 0) {
       continue;
     }
@@ -209,12 +214,72 @@ void VM::InstClearSlot(ssize_t offset) {
     return;
   }
   const size_t slotIdx = static_cast<size_t>(offset);
-  // Resize like InstStoreLocal: a module frame's vars array grows lazily and
-  // a worker exec may see a shorter array than the compile-time pool.
-  if (slotIdx >= LocalVars().size()) {
-    LocalVars().resize(slotIdx + 1);
-  }
+  // Grow like InstStoreLocal: a module frame's vars array can be shorter
+  // than the compile-time pool (eval-appended globals); growing closes the
+  // frame's open upvalues first so they never point at freed storage.
+  GrowFrameVars(slotIdx);
   LocalVars()[slotIdx] = Slot::Void();
+}
+
+void VM::InstResetSlot(ssize_t offset) {
+  if (offset < 0) {
+    return;
+  }
+  const size_t slotIdx = static_cast<size_t>(offset);
+  // Same growth discipline as InstClearSlot: the frame vars array can be
+  // shorter than the compile-time pool.
+  GrowFrameVars(slotIdx);
+  // SlotInvalid marks the binding as not-yet-assigned in this iteration. The
+  // load paths (LoadLocal / LoadName / the coroutine interpreter's hot forms)
+  // consult IsResetSlot and raise NameError instead of falling through to an
+  // outer frame's same-name binding or serving the previous iteration's
+  // stale value.
+  LocalVars()[slotIdx] = Slot();
+}
+
+bool VM::IsResetSlot(ssize_t offset) {
+  if (offset < 0 || E().frame_ == nullptr) {
+    return false;
+  }
+  const size_t codeIndex = E().frame_->code;
+  {
+    std::lock_guard<std::mutex> lock(resetSlotsMutex_);
+    auto it = resetSlotsByCode_.find(codeIndex);
+    if (it != resetSlotsByCode_.end()) {
+      return it->second.count(offset) > 0;
+    }
+  }
+  std::unordered_set<ssize_t> slots;
+  if (codeIndex < codes_.size()) {
+    for (const auto &inst : codes_[codeIndex].insts) {
+      if (inst.inst == Inst_ResetSlot && inst.offset >= 0) {
+        slots.insert(inst.offset);
+      }
+    }
+  }
+  std::lock_guard<std::mutex> lock(resetSlotsMutex_);
+  auto [it, inserted] = resetSlotsByCode_.emplace(codeIndex, std::move(slots));
+  return it->second.count(offset) > 0;
+}
+
+void VM::ThrowResetSlotReadError(ssize_t offset) {
+  const auto &syms = LocalSyms();
+  const std::string name =
+    (offset >= 0 && static_cast<size_t>(offset) < syms.size()) ? syms[static_cast<size_t>(offset)] : "?";
+  throw NameError("not defined symbol: '" + name + "'.", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                  GetCurrentColLen());
+}
+
+bool VM::IsBlockScopedSym(ssize_t offset) {
+  if (offset < 0 || E().frame_ == nullptr) {
+    return false;
+  }
+  const size_t codeIndex = E().frame_->code;
+  if (codeIndex >= codes_.size()) {
+    return false;
+  }
+  const auto &blockScoped = codes_[codeIndex].blockScopedSyms;
+  return blockScoped.count(offset) > 0;
 }
 
 void VM::InstJump(ssize_t offset) {

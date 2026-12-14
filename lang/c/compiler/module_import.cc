@@ -911,7 +911,7 @@ void Compiler::EmitExternStore(const std::string &name, int lineno, int colStart
                                    "cannot assign to constant '" + name + "'");
     }
     ssize_t upvalIndex = UpvalueIndexForName(name);
-    PropagateFreeVar(name, depth);
+    PropagateFreeVar(name, depth, symIndex, foundCodeIndex, false);
     InstCall store = {
       .inst = Inst_StoreUpvalue, .offset = upvalIndex, .lineno = lineno, .colStart = colStart, .colLen = colLen};
     LOG_D << "extern store (parent scope): " << name << ", depth: " << depth << ", upval index: " << store.offset;

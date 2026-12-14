@@ -1,9 +1,9 @@
 #!al
 # Guard: caches carrying a foreign compiler fingerprint are rejected and
 # recompiled instead of executed. The .alc header binds a compiler build
-# fingerprint (opcode table + compiler semantics version); bytecode written
-# by an older compiler must never run, because its instruction shapes may
-# not match what the current compiler emits. This guard corrupts the
+# fingerprint (opcode table + a content hash of the bytecode-producing
+# sources); bytecode written by an older compiler must never run, because
+# its instruction shapes may not match what the current compiler emits. This guard corrupts the
 # fingerprint bytes of a live cache and asserts the program still runs
 # correctly from a clean recompile, and that the cache gets rewritten with
 # the current fingerprint.

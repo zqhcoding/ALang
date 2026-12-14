@@ -20,6 +20,7 @@ srv = socket.tcpListen("127.0.0.1", PORT, manual=true)
 
 function RstCounter() {
     extern accepted
+    c = void
     while true {
         try {
             c = socket.tcpAccept(srv, 5)

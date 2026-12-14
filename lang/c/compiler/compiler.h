@@ -195,6 +195,23 @@ struct TypeAnnotation {
   bool wildcard{false};  // true if list[*]
 };
 
+// Where a closure finds the value of one free variable when the closure is
+// created. Recorded per Code, parallel to freeVarNames. The compiler resolves
+// every capture to a concrete location while the nested body compiles; the
+// runtime binds from these records instead of re-searching by name, because
+// several same-name bindings can be alive in one frame under block scoping
+// and a name search would bind whichever one the final name map holds.
+enum class CaptureSourceKind : uint8_t {
+  EnclosingLocal = 0,    // index = frame slot in the code that executes DefineFunc
+  EnclosingUpvalue = 1,  // index = position in that frame's own upvalue array
+  RuntimeLookup = 2,     // resolve by name at creation time (eval/exec code, forward-local captures)
+};
+
+struct CaptureSource {
+  CaptureSourceKind kind{CaptureSourceKind::RuntimeLookup};
+  uint32_t index{0};
+};
+
 struct Code {
   CodeType type;                                         // Type of block/function/graph/module.
   std::string name;                                      // Function, graph or module name.
@@ -246,6 +263,10 @@ struct Code {
   ssize_t finalizeMethodIndex_{-1};
   vm::StableVector<std::string> stringPool;  // Stable string storage for Constant::value.str
   std::vector<std::string> freeVarNames;     // Free variables captured from enclosing scopes
+  // Where each free variable comes from, parallel to freeVarNames. Empty when
+  // the code was compiled without records (eval/exec); the runtime then falls
+  // back to a name search at closure creation.
+  std::vector<CaptureSource> freeVarSources;
   // Names bound as real locals in this code: parameters and bindings created
   // by assignment, for-in, catch, import, type declaration or nested function
   // declaration. Symbol pools additionally hold non-local entries (attribute
@@ -253,8 +274,16 @@ struct Code {
   // compilation); a closure must never capture those as upvalues -- they map
   // to frame slots nothing ever wrote.
   std::unordered_set<std::string> localDeclNames;
-  std::vector<bool> symbolPrivate;       // Parallel to symbols[], true if symbol is _-prefix (private)
-  std::vector<bool> symbolConst;         // Parallel to symbols[], true if declared 'const' (read-only)
+  std::vector<bool> symbolPrivate;  // Parallel to symbols[], true if symbol is _-prefix (private)
+  std::vector<bool> symbolConst;    // Parallel to symbols[], true if declared 'const' (read-only)
+  // Slot indexes whose binding is owned by a block of this code (module
+  // codes only): the binding dies at block or loop-exit, so the frame slot
+  // must never sync into the module namespace attrs - the namespace would
+  // keep the last value of a binding that is no longer in scope readable
+  // after the block ended, and a later block's same-name binding would look
+  // like a namespace write.
+  // Ordered set: deterministic serialization into the bytecode cache.
+  std::set<ssize_t> blockScopedSyms;
   std::set<std::string> privateMethods;  // Method names starting with _ (private access restricted)
   // Member name sets for O(1) implicit this detection (populated during CompileClass)
   std::unordered_set<std::string> classMethodNames;  // Method names of this class (including inherited)
@@ -425,6 +454,11 @@ class Compiler {
       returnSplitPair_ = true;
     }
     prevStmtNullReturn_ = false;
+    // The terminator flag reflects the statement being compiled: every
+    // statement starts clear, and only return/throw/break/continue set it.
+    // After a body's statement loop the flag therefore reports whether the
+    // LAST statement of that body ended control flow.
+    lastStatementTerminated_ = false;
     const bool handled = (this->*stmtHandlers_[stmt->type])(stmt);
     if (stmt->type == StmtType_Function) {
       returnSplitPair_ = false;  // consumed by CompileFunction, or invalid here
@@ -495,6 +529,12 @@ class Compiler {
   // Compile statement.
   bool CompileModule(StmtConstPtr stmt);
   bool CompileExpr(StmtConstPtr stmt);
+  // Bare-name declaration: creates the binding when the name resolves to no
+  // existing binding anywhere visible (flagged maybe-unassigned until a real
+  // assignment clears the flag), and does nothing when the name already
+  // binds (builtins, consts, imports, any enclosing binding). Returns true
+  // when the statement was handled as a declaration (no instructions).
+  bool CompileBareNameDeclaration(const std::string &name, ExprConstPtr nameExpr);
   bool CompileTypeDecl(StmtConstPtr stmt);
   bool CompileAssign(StmtConstPtr stmt);
   bool CompileMultiAssign(StmtConstPtr stmt);
@@ -511,10 +551,21 @@ class Compiler {
   // Skips list allocation; uses elem directly as the loop counter.
   bool CompileForRangeSingle(StmtConstPtr stmt, ExprConstPtr rangeArg, const std::string &elemName, ssize_t elemIndex,
                              int lineno, ExprConstPtr element, size_t len, const StmtConstPtr *body,
-                             bool elemRouteExtern, const std::function<void()> &bindElement);
+                             bool elemRouteExtern, const std::function<void()> &bindElement,
+                             ssize_t elemReplacedBinding);
   // T8: Returns true if the loop body does not mutate the length of the
   // iterable named 'iterName' (no append/pop/clear/insert/remove/extend/erase
   // calls on it). Conservative: returns false if unsure.
+  // Loop-body binding reset pre-scan: names the loop body creates at its top
+  // level and that some body read (any depth, including nested function
+  // bodies) reaches textually before the creating assignment get a
+  // ResetSlot instruction at each iteration start, so reading them before
+  // the assignment raises NameError instead of serving the previous
+  // iteration's stale value.
+  void ScanLoopBodyResetCandidates(const StmtConstPtr *body, size_t len, std::vector<std::string> &candidates);
+  void CollectNameReadsInExpr(ExprConstPtr expr, std::unordered_set<std::string> &reads);
+  void CollectNameReadsInStmt(StmtConstPtr stmt, std::unordered_set<std::string> &reads);
+  bool AssignWouldCreateLocalBinding(const std::string &name, const std::unordered_set<std::string> &simulatedCreated);
   bool CompileBreak(StmtConstPtr stmt);
   bool CompileContinue(StmtConstPtr stmt);
   bool CompilePass(StmtConstPtr stmt);
@@ -675,19 +726,19 @@ class Compiler {
     return index;
   }
   void BindSymbolName(const std::string &name, ssize_t index) { symbolIndexMap(CurrentCodeIndex())[name] = index; }
-  // Block scoping (Model B): open block scopes within the current function.
-  // Each entry lists the symbol indexes created inside that block; names die
-  // at block exit (the name map entry is erased; the frame slot stays
-  // allocated for closures that captured it while the block was alive). An
-  // empty stack means function-root level, where bindings persist.
-  // shadowedPreImages records the pre-block name-map entries a block binding
-  // replaced: a block-level assignment to a builtin-function name shadows the
-  // builtin with a fresh slot, and the pop restores the builtin binding (the
-  // preset slot's map entry) so the builtin recovers at block exit.
+  // Block scoping: open block scopes within the current function. Each entry
+  // lists the symbol indexes created inside that block; names die at block
+  // exit (the name map entry is erased; the frame slot stays allocated for
+  // closures that captured it while the block was alive). An empty stack
+  // means function-root level, where bindings persist.
+  // replacedBindings records the name-map entries a block binding displaced:
+  // a block-level assignment to a builtin-function name shadows the builtin
+  // with a fresh slot, and the pop restores the builtin binding (the preset
+  // slot's map entry) so the builtin recovers at block exit.
   struct BlockOwnedScope {
     size_t codeIndex;
     std::vector<ssize_t> syms;
-    std::unordered_map<std::string, ssize_t> shadowedPreImages;
+    std::unordered_map<std::string, ssize_t> replacedBindings;
   };
   std::vector<BlockOwnedScope> blockOwnedScopes_;
 
@@ -695,23 +746,27 @@ class Compiler {
 
   // Registers a freshly created symbol index into the innermost block scope
   // (a no-op at function root level: root bindings persist). Re-creating a
-  // name revives it (a dead name that comes back resolves normally again).
-  // A scope records its owning code index: a nested function compiling
-  // inside an open block must not register its own-frame slots there (the
-  // indexes belong to a different code's pool).
-  // shadowedPreImage is the name-map entry the new binding replaced (-1 when
+  // name in a later block creates a new binding: a name whose binding ended
+  // resolves normally again once it is re-created. A scope records its
+  // owning code index: a nested function
+  // compiling inside an open block must not register its own-frame slots
+  // there (the indexes belong to a different code's pool).
+  // replacedBinding is the name-map entry the new binding displaced (-1 when
   // the name was unmapped); the pop restores it instead of leaving the name
-  // dead. Only builtin preset slots produce a non-negative pre-image today:
-  // a plain pre-existing binding is assigned through, never shadowed.
-  void RegisterBlockOwned(ssize_t symIdx, ssize_t shadowedPreImage = -1) {
+  // without a binding. Only builtin preset slots produce a non-negative
+  // entry today: an assignment to a plain pre-existing binding updates that
+  // binding, which is never shadowed. A for-in element also passes the
+  // binding it shadows (a parameter, a local, an import namespace or a
+  // builtin), restored at loop exit.
+  void RegisterBlockOwned(ssize_t symIdx, ssize_t replacedBinding = -1) {
     if (symIdx < 0) {
       return;
     }
     auto &pool = symbolPool(CurrentCodeIndex());
     if (static_cast<size_t>(symIdx) < pool.size()) {
-      // A live binding (re-created after an earlier block killed the name,
-      // or a fresh one) is authoritative: a stale kill must not gate reads.
-      killedNamesByCode_[CurrentCodeIndex()].erase(pool[static_cast<size_t>(symIdx)]);
+      // A live binding (re-created after an earlier block expired the name,
+      // or a fresh one) is authoritative: a stale expiry must not gate reads.
+      expiredNamesByCode_[CurrentCodeIndex()].erase(pool[static_cast<size_t>(symIdx)]);
     }
     if (blockOwnedScopes_.empty()) {
       return;
@@ -720,9 +775,17 @@ class Compiler {
     if (scope.codeIndex != CurrentCodeIndex()) {
       return;
     }
+    // Module-frame bookkeeping: the slot's binding is owned by an open block
+    // of this module code, so the namespace sync paths must skip it (the
+    // binding dies at block exit; the namespace never sees its value). Root
+    // bindings (no open block) keep syncing - the module namespace is their
+    // storage face.
+    if (codes_[CurrentCodeIndex()].type == CodeModule) {
+      codes_[CurrentCodeIndex()].blockScopedSyms.insert(symIdx);
+    }
     scope.syms.emplace_back(symIdx);
-    if (shadowedPreImage >= 0 && static_cast<size_t>(symIdx) < pool.size()) {
-      scope.shadowedPreImages[pool[static_cast<size_t>(symIdx)]] = shadowedPreImage;
+    if (replacedBinding >= 0 && static_cast<size_t>(symIdx) < pool.size()) {
+      scope.replacedBindings[pool[static_cast<size_t>(symIdx)]] = replacedBinding;
     }
   }
 
@@ -732,10 +795,35 @@ class Compiler {
     return !blockOwnedScopes_.empty() && blockOwnedScopes_.back().codeIndex == CurrentCodeIndex();
   }
 
+  // True when symIdx is a binding that a still-open block of codeIndex owns:
+  // the binding dies when that block exits. Used to decide whether a nested
+  // function must capture a module-level name as a frame slot (per-iteration
+  // loop elements and block-owned names stay live per iteration) instead of
+  // loading the module global.
+  bool IsLiveBlockBinding(size_t codeIndex, ssize_t symIdx) const {
+    if (symIdx < 0) {
+      return false;
+    }
+    for (const auto &scope : blockOwnedScopes_) {
+      if (scope.codeIndex != codeIndex) {
+        continue;
+      }
+      for (ssize_t owned : scope.syms) {
+        if (owned == symIdx) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
   // Pops the innermost block scope, erases its names, and CLEARS the frame
-  // slots of names no closure captured (a dead slot would otherwise pin its
-  // last heap value until frame exit). Captured slots keep their value: the
+  // slots of names no closure captured (an unused slot would otherwise keep
+  // its last heap value alive until frame exit). Captured slots keep their value: the
   // capturing closure legitimately extends the binding's lifetime.
+  // The captureSnapshot is the value SnapshotCapturedSlots() returned before
+  // the block compiled: slots logged as captured during the block keep their
+  // value, everything else is cleared.
   // PopBlockScopeWithClear pops a LOOP-BODY scope: the names die at the
   // LOOP EXIT, so the slot-clear instructions are DEFERRED to
   // FlushLoopClears (called at the exit patch point, after the back-edge --
@@ -748,36 +836,46 @@ class Compiler {
   // (FlushLoopClears) -- emitting them at the back-edge would release
   // per-iteration values while the loop still runs. If/bare-block scopes
   // emit inline (the block exit IS the scope exit).
-  void PopBlockScopeWithClear(size_t codesSnapshot, int lineno, int colStart, bool deferClear) {
+  void PopBlockScopeWithClear(size_t captureSnapshot, int lineno, int colStart, bool deferClear) {
     if (blockOwnedScopes_.empty()) {
       return;
     }
     BlockOwnedScope scope = blockOwnedScopes_.back();
     blockOwnedScopes_.pop_back();
-    auto captured = CapturedNamesSince(codesSnapshot);
+    std::vector<ssize_t> capturedSlice = CapturedSlotsSince(captureSnapshot);
+    std::unordered_set<ssize_t> captured(capturedSlice.cbegin(), capturedSlice.cend());
     auto &indexMap = symbolIndexMap(scope.codeIndex);
     auto &pool = symbolPool(scope.codeIndex);
-    // Dict-based frames keep the name->index entries (runtime name
-    // resolution); see PopBlockScope.
+    // Dict-based frames (eval/exec) resolve names through the code's
+    // symbolIndexFlat at runtime, so the name->index entries must persist
+    // there; visibility is gated at compile time by expiredNamesByCode_.
     const bool keepMapEntries = useDictAccess_ && codes_[scope.codeIndex].type == CodeModule;
     for (ssize_t symIdx : scope.syms) {
       if (symIdx < 0 || static_cast<size_t>(symIdx) >= pool.size()) {
         continue;
       }
       const std::string &name = pool[static_cast<size_t>(symIdx)];
-      // A block-level builtin shadow restores the builtin binding: the map
-      // points back at the preset slot, the shadow registration unwinds, and
-      // only the shadow's own slot is released.
-      auto preIter = scope.shadowedPreImages.find(name);
-      if (preIter != scope.shadowedPreImages.end() && preIter->second >= 0) {
+      // The block-owned binding dies here: its maybe-unassigned flag dies
+      // with it (a bare declaration inside the block cannot outlive the
+      // binding it describes).
+      ClearNameMaybeUnassignedIn(scope.codeIndex, name);
+      // Forward-local captures log only the NAME (the slot did not exist at
+      // capture time); they keep and close the slot like slot-logged ones.
+      const bool symCaptured = captured.count(symIdx) > 0 || NameForwardCaptured(scope.codeIndex, name);
+      // A displaced binding (a builtin preset slot, or the outer binding a
+      // loop element shadowed) is restored: the map points back at it and
+      // the expiry registration unwinds, and only the block binding's own
+      // slot is released. The restored binding's own intrinsic-shadow
+      // registration (an import or a module-level rebind occupying a preset
+      // slot) stays: it still shadows the builtin after the block, and reads
+      // must keep resolving to it instead of falling back to LoadIntrin.
+      auto replacedIter = scope.replacedBindings.find(name);
+      if (replacedIter != scope.replacedBindings.end() && replacedIter->second >= 0) {
         if (!keepMapEntries) {
-          indexMap[name] = preIter->second;
+          indexMap[name] = replacedIter->second;
         }
-        killedNamesByCode_[scope.codeIndex].erase(name);
-        if (preIter->second < intrinsicSize_) {
-          moduleScopeShadowedIntrinsics_.erase(preIter->second);
-        }
-        if (captured.count(name) == 0) {
+        expiredNamesByCode_[scope.codeIndex].erase(name);
+        if (!symCaptured) {
           if (deferClear) {
             pendingLoopClears_.emplace_back(symIdx);
           } else {
@@ -791,8 +889,8 @@ class Compiler {
       if (!keepMapEntries) {
         indexMap.erase(name);
       }
-      killedNamesByCode_[scope.codeIndex].insert(name);
-      if (captured.count(name) == 0) {
+      expiredNamesByCode_[scope.codeIndex].insert(name);
+      if (!symCaptured) {
         if (deferClear) {
           pendingLoopClears_.emplace_back(symIdx);
         } else {
@@ -812,74 +910,110 @@ class Compiler {
     pendingLoopClears_.clear();
   }
 
-  // Pops the innermost block scope and erases its names from the code's name
-  // map.
-  void PopBlockScope() {
-    if (blockOwnedScopes_.empty()) {
-      return;
-    }
-    BlockOwnedScope scope = blockOwnedScopes_.back();
-    blockOwnedScopes_.pop_back();
-    auto &indexMap = symbolIndexMap(scope.codeIndex);
-    // Dict-based frames (eval/exec) resolve names through the code's
-    // symbolIndexFlat at runtime, so the name->index entries must persist
-    // there; visibility is gated at compile time by killedNamesByCode_.
-    const bool keepMapEntries = useDictAccess_ && codes_[scope.codeIndex].type == CodeModule;
-    for (ssize_t symIdx : scope.syms) {
-      if (symIdx >= 0 && static_cast<size_t>(symIdx) < symbolPool(scope.codeIndex).size()) {
-        const std::string &name = symbolPool(scope.codeIndex)[static_cast<size_t>(symIdx)];
-        auto preIter = scope.shadowedPreImages.find(name);
-        if (preIter != scope.shadowedPreImages.end() && preIter->second >= 0) {
-          if (!keepMapEntries) {
-            indexMap[name] = preIter->second;
-          }
-          killedNamesByCode_[scope.codeIndex].erase(name);
-          if (preIter->second < intrinsicSize_) {
-            moduleScopeShadowedIntrinsics_.erase(preIter->second);
-          }
-          continue;
-        }
-        if (!keepMapEntries) {
-          indexMap.erase(name);
-        }
-        killedNamesByCode_[scope.codeIndex].insert(name);
-      }
-    }
-  }
-
   // Names whose block-scoped bindings died (per code): reads of these names
   // must not fall through to the deferred runtime-global resolution (the
   // name map entry is erased, but the deferred tier would re-add the name
   // and the runtime global scan would still find the slot).
-  std::unordered_map<size_t, std::unordered_set<std::string>> killedNamesByCode_;
+  std::unordered_map<size_t, std::unordered_set<std::string>> expiredNamesByCode_;
 
-  void KillName(size_t codeIndex, const std::string &name) { killedNamesByCode_[codeIndex].insert(name); }
+  // Bare-name declarations ("a lone identifier on its own line") create a
+  // binding flagged MAYBE-UNASSIGNED: until a real assignment clears the
+  // flag, every read of the name is a compile error, because the declaration
+  // itself assigns nothing and control flow may reach the read through a
+  // path that never assigned it. The flag lives on the DECLARING code; the
+  // per-resolution read checks consult the code that owns the binding.
+  // Clears: a statement-level assignment to the name. Branches that end in
+  // return/throw/break/continue are exempt from the every-branch clearing
+  // rule (control never reaches past them). A loop body's clears lift while
+  // the body compiles and the pre-body flags return afterwards, because the
+  // body may run zero times; closures created after the in-body assignment
+  // read the assigned binding. The flags die with their bindings at block
+  // exit.
+  std::unordered_map<size_t, std::unordered_set<std::string>> maybeUnassignedNames_;
 
-  bool NameKilled(size_t codeIndex, const std::string &name) const {
-    auto it = killedNamesByCode_.find(codeIndex);
-    return it != killedNamesByCode_.end() && it->second.count(name) > 0;
+  void MarkNameMaybeUnassigned(const std::string &name) { maybeUnassignedNames_[CurrentCodeIndex()].insert(name); }
+
+  void ClearNameMaybeUnassigned(const std::string &name) { maybeUnassignedNames_[CurrentCodeIndex()].erase(name); }
+
+  void ClearNameMaybeUnassignedIn(size_t codeIndex, const std::string &name) {
+    auto it = maybeUnassignedNames_.find(codeIndex);
+    if (it != maybeUnassignedNames_.end()) {
+      it->second.erase(name);
+    }
   }
 
-  // Snapshot of codes_.size() before a loop body compiles: closures and
-  // nested functions created inside the body append new Code entries whose
-  // freeVarNames name exactly what they captured.
-  size_t SnapshotCapturedNames() const { return codes_.size(); }
+  bool NameMaybeUnassignedIn(size_t codeIndex, const std::string &name) const {
+    auto it = maybeUnassignedNames_.find(codeIndex);
+    return it != maybeUnassignedNames_.end() && it->second.count(name) > 0;
+  }
 
-  // Names captured (as free vars) by any code object compiled since the
-  // snapshot, restricted to names that resolve to slots in the CURRENT code
-  // (transitive grandparent captures close nothing here). These are the
-  // per-round upvalue close targets.
-  std::unordered_set<std::string> CapturedNamesSince(size_t codesSnapshot) {
-    std::unordered_set<std::string> out;
-    const auto &indexMap = symbolIndexMap(CurrentCodeIndex());
-    for (size_t ci = codesSnapshot; ci < codes_.size(); ++ci) {
-      for (const auto &fv : codes_[ci].freeVarNames) {
-        if (indexMap.count(fv) > 0) {
-          out.insert(fv);
-        }
-      }
+  // Snapshot of the current code's maybe-unassigned flags: a control-flow
+  // body lifts the clearing effect of its assignments while it compiles
+  // (same-body assignments dominate later reads in the same body), and the
+  // pre-body flags return afterwards, because the body may run zero times.
+  std::unordered_set<std::string> SnapshotMaybeUnassigned() {
+    auto it = maybeUnassignedNames_.find(CurrentCodeIndex());
+    return it != maybeUnassignedNames_.end() ? it->second : std::unordered_set<std::string>{};
+  }
+
+  void RestoreMaybeUnassigned(const std::unordered_set<std::string> &snapshot) {
+    maybeUnassignedNames_[CurrentCodeIndex()] = snapshot;
+  }
+
+  // Guiding error for a read of a bare-declared name that no path has
+  // assigned yet. Both remedies the message names fix it: an initial value
+  // right after the declaration, or an assignment in every branch that
+  // reaches the read.
+  void RejectMaybeUnassignedRead(const std::string &name, int lineno, int colStart, int colLen) {
+    frontend::RaiseFrontendFatal(parser_->filename(), lineno, colStart, colLen,
+                                 "'" + name +
+                                   "' may be uninitialized here: its bare-name declaration has not been assigned "
+                                   "on every path before this read; assign it an initial value right after the "
+                                   "declaration, or assign it in every branch before reading it");
+  }
+
+  // True when the last compiled statement of the current body ended control
+  // flow (return/throw/break/continue): such a branch is exempt from the
+  // every-branch clearing rule, since nothing after it executes.
+  bool lastStatementTerminated_{false};
+
+  void ExpireName(size_t codeIndex, const std::string &name) { expiredNamesByCode_[codeIndex].insert(name); }
+
+  bool NameExpired(size_t codeIndex, const std::string &name) const {
+    auto it = expiredNamesByCode_.find(codeIndex);
+    return it != expiredNamesByCode_.end() && it->second.count(name) > 0;
+  }
+
+  // Frame slots of a code captured by nested closures, in discovery order.
+  // A capture is logged when the compiler records an EnclosingLocal source:
+  // the slot lives in the defining scope's frame, and the logging code index
+  // is that scope's code. Loop-exit close and clear decisions read the slice
+  // since a snapshot taken before the loop body compiled.
+  std::unordered_map<size_t, std::vector<ssize_t>> captureLogByCode_;
+
+  // Names nested closures captured FORWARD-LOCALLY (the binding did not
+  // exist when the closure compiled, so no slot could be logged). Loop-exit
+  // keep and back-edge close decisions consult this set in addition to the
+  // slot log: a forward-captured binding stays live and isolates per
+  // iteration exactly like a slot-logged capture.
+  std::unordered_map<size_t, std::unordered_set<std::string>> captureNamesByCode_;
+
+  bool NameForwardCaptured(size_t codeIndex, const std::string &name) const {
+    auto it = captureNamesByCode_.find(codeIndex);
+    return it != captureNamesByCode_.end() && it->second.count(name) > 0;
+  }
+
+  size_t SnapshotCapturedSlots() {
+    auto iter = captureLogByCode_.find(CurrentCodeIndex());
+    return iter == captureLogByCode_.end() ? 0 : iter->second.size();
+  }
+
+  std::vector<ssize_t> CapturedSlotsSince(size_t snapshot) {
+    auto iter = captureLogByCode_.find(CurrentCodeIndex());
+    if (iter == captureLogByCode_.end() || snapshot >= iter->second.size()) {
+      return {};
     }
-    return out;
+    return std::vector<ssize_t>(iter->second.begin() + static_cast<ptrdiff_t>(snapshot), iter->second.end());
   }
 
   // Add symbol to global (module) scope (reuse existing if found)
@@ -1103,6 +1237,11 @@ class Compiler {
   // Per-scope vector: each nested scope has its own vector, indexed like codeStack_
   // These should use Inst_LoadUpvalue instead of Inst_LoadLocal
   std::vector<std::vector<std::string>> outerScopeSymbolVec_;
+  // Capture source per entry of outerScopeSymbolVec_ (same indexing, same
+  // push/pop sites). Every name appended to a scope's capture list gets a
+  // source here; the entry stays RuntimeLookup when the capture has no
+  // compile-time slot (forward-local captures, bookkeeping registrations).
+  std::vector<std::vector<CaptureSource>> outerScopeSourceVec_;
   // Hash maps parallel to outerScopeSymbolVec_ for O(1) lookup (name -> index)
   std::vector<std::unordered_map<std::string, ssize_t>> outerScopeSymbolIndex_;
   // Names whose value was READ from an enclosing scope (parent local via
@@ -1147,6 +1286,7 @@ class Compiler {
     return cur.localDeclNames.count(name) == 0;
   }
   std::vector<std::string> &CurrentOuterScopeSymbols() { return outerScopeSymbolVec_.back(); }
+  std::vector<CaptureSource> &CurrentOuterScopeSources() { return outerScopeSourceVec_.back(); }
   ssize_t UpvalueIndexForName(const std::string &name) {
     auto &indexMap = outerScopeSymbolIndex_.back();
     auto iter = indexMap.find(name);
@@ -1157,6 +1297,7 @@ class Compiler {
     ssize_t index = static_cast<ssize_t>(scope.size());
     scope.emplace_back(name);
     indexMap[name] = index;
+    outerScopeSourceVec_.back().emplace_back(CaptureSource{});  // RuntimeLookup until a source is recorded
     return index;
   }
   bool IsOuterScopeSymbol(const std::string &name) {
@@ -1216,7 +1357,20 @@ class Compiler {
   bool OuterNameWasRead(const std::string &name) const {
     return !outerNamesReadStack_.empty() && outerNamesReadStack_.back().count(name) > 0;
   }
-  void PropagateFreeVar(const std::string &name, int foundDepth);
+  // Propagates a captured name through the enclosing scopes (every scope
+  // between the defining scope and the current one must capture it so the
+  // closure chain can pass it down), recording where each scope's capture
+  // comes from. foundDepth is the defining scope's outerScopeSymbolVec_
+  // index (0 = module scope); symIndex is the name's slot in the defining
+  // scope's pool; definingCodeIndex is that scope's code index.
+  // symIndex < 0 means the slot is not known at this point (a forward-local
+  // capture: the defining scope creates the binding later) - every scope
+  // keeps the runtime name-lookup source for it.
+  // captureModuleLocal extends the propagation to a module-level binding:
+  // block-scoped module bindings (per-iteration loop elements, block-owned
+  // names) are captured as frame slots instead of loaded as globals.
+  void PropagateFreeVar(const std::string &name, int foundDepth, ssize_t symIndex, size_t definingCodeIndex,
+                        bool captureModuleLocal);
 
   // Forward-local pre-scan: collect the names a function body
   // assigns without 'extern' (plain/augmented/multi assign, typed decl) so

@@ -267,6 +267,9 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
       CurrentCode().localDeclNames.insert(targetName);
       NoteModuleFuncRebind(targetName);
       AddInstruction(call);
+      // A statement-level assignment assigns the binding for real: the
+      // maybe-unassigned flag from a bare-name declaration lifts here.
+      ClearNameMaybeUnassigned(targetName);
       auto preIt = preBoundAssignTargets_.find(targetName);
       if (preIt != preBoundAssignTargets_.end()) {
         preIt->second -= 1;
@@ -300,7 +303,7 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
           if (thisScopeIndex != -1) {
             thisLoadInst = Inst_LoadUpvalue;
             thisLoadOffset = UpvalueIndexForName("this");
-            PropagateFreeVar("this", thisDepth);
+            PropagateFreeVar("this", thisDepth, thisScopeIndex, thisCodeIndex, false);
           } else {
             thisLoadInst = Inst_End;
             thisLoadOffset = -1;
@@ -420,6 +423,7 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
       CurrentCode().localDeclNames.insert(targetName);
       NoteModuleFuncRebind(targetName);
       AddInstruction(call);
+      ClearNameMaybeUnassigned(targetName);
     }
     return true;
   } else if (target->type == ExprType_Subscript) {
@@ -528,7 +532,7 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
           }
           if (!entityLoaded) {
             ssize_t upvalIndex = UpvalueIndexForName(entityName);
-            PropagateFreeVar(entityName, depth);
+            PropagateFreeVar(entityName, depth, scopeChainIndex, foundCodeIndex, false);
             InstCall loadEntity = {.inst = Inst_LoadUpvalue,
                                    .offset = upvalIndex,
                                    .lineno = lineno,
@@ -796,6 +800,9 @@ bool Compiler::CompileMultiAssign(StmtConstPtr stmt) {
         .inst = instType, .offset = symIdx, .lineno = lineno, .colStart = stmt->columnStart, .colLen = stmtColLen};
       NoteModuleFuncRebind(name);
       AddInstruction(store);
+      // A multi-assign target assigns the binding for real: the
+      // maybe-unassigned flag lifts here too.
+      ClearNameMaybeUnassigned(name);
       lastInst_ = store;
     } else if (target->type == ExprType_Subscript) {
       // arr[index] = list[i]
@@ -1147,6 +1154,7 @@ bool Compiler::CompileAugAssign(StmtConstPtr stmt) {
 }
 
 bool Compiler::CompileReturn(StmtConstPtr stmt) {
+  lastStatementTerminated_ = true;
   CHECK_IF_NULL(stmt);
   LOG_D << ToString(stmt);
   if (stmt->type != StmtType_Return) {
@@ -1235,11 +1243,16 @@ bool Compiler::CompileReturn(StmtConstPtr stmt) {
     if (enclosingTries_[ti].hasFinally && liveHandlers > 0) {
       enclosingTries_[ti].activeHandlers = 0;
       const auto &tryStmt = enclosingTries_[ti].tryStmt->stmt.Try;
+      // The inlined copy runs in its own block scope, same as the copies
+      // CompileTry emits: names the finally body creates die when it ends.
+      PushBlockScope();
+      const size_t capturedBeforeInlineFinally = SnapshotCapturedSlots();
       for (size_t i = 0; i < tryStmt.finallyLen; ++i) {
         ++finallyBodyDepth_;
         CallStmtHandler(tryStmt.finallyBody[i]);
         --finallyBodyDepth_;
       }
+      PopBlockScopeWithClear(capturedBeforeInlineFinally, stmt->lineStart, stmt->columnStart, false);
       enclosingTries_[ti].activeHandlers = liveHandlers;
     }
   }
@@ -1521,6 +1534,7 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
     codes_.emplace_back(std::move(code));
     outerScopeSymbolVec_.emplace_back();
     outerScopeSymbolIndex_.emplace_back();
+    outerScopeSourceVec_.emplace_back();
     outerNamesReadStack_.emplace_back();
     // Forward-local pre-scan: register the names this body assigns
     // without 'extern' before the body compiles, so nested functions reading
@@ -1726,14 +1740,27 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
   }
 
   if (!singleFunctionMode_) {
+    // The nested body must not inherit the enclosing scope's deferred
+    // slot-clear list (same rule as the class/method saves).
+    std::vector<ssize_t> savedLoopClears = std::move(pendingLoopClears_);
+    pendingLoopClears_.clear();
     // Snapshot free variables for this function
     codes_[codeStack_.top()].freeVarNames = std::move(CurrentOuterScopeSymbols());
+    codes_[codeStack_.top()].freeVarSources = std::move(CurrentOuterScopeSources());
     outerScopeSymbolVec_.pop_back();
     outerScopeSymbolIndex_.pop_back();
+    outerScopeSourceVec_.pop_back();
     outerNamesReadStack_.pop_back();
     forwardLocalNamesStack_.pop_back();
     classAttrRefs_.pop_back();
     codeStack_.pop();
+    // Restore the enclosing scope's deferred slot-clear list (same rule as
+    // the function-entry save above).
+    if (!pendingLoopClears_.empty()) {
+      LOG_E << "pending loop slot clears leaked out of a nested code compile: " << pendingLoopClears_.size();
+      throw frontend::FrontendFatal("pending loop slot clears leaked out of a nested code compile");
+    }
+    pendingLoopClears_ = std::move(savedLoopClears);
 
     // Pattern: "return function Name(){}" -- the parser splits it into
     // Return(null) + Function(Name) siblings; CallStmtHandler authorizes the

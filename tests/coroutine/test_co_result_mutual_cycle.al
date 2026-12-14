@@ -46,6 +46,7 @@ h = co function() {
   return 1
 }
 got = ""
+hr = void
 try {
   hr = h.result
 } catch e {

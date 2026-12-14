@@ -21,6 +21,7 @@ co Producer()
 
 received = 0
 last = ""
+v = void
 while true {
     # A closed channel THROWS ChannelClosedError on recv: drain
     # via try/catch, not a void sentinel.

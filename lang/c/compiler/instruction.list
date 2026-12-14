@@ -83,5 +83,7 @@ INSTRUCTION(InheritAttrInit)  // Evaluate an inherited attribute initializer und
                               // context; offset = attribute symbol index in the current class code
 INSTRUCTION(ForInBound)  // for-in loop-entry bound: pop source, push its live entry count (list/dict/weak) or INT64_MAX
                          // (self-terminating kinds)
-INSTRUCTION(CloseSlotUpvalue)  // Close the open upvalue aliasing LocalVars[offset] (per-round binding isolation)
-INSTRUCTION(ClearSlot)     // Block-exit GC hint: LocalVars[offset] = void (dead binding slot)
+INSTRUCTION(CloseSlotUpvalue)  // Close the open upvalue aliasing LocalVars[offset] (per-iteration binding isolation)
+INSTRUCTION(ClearSlot)     // Block-exit GC hint: LocalVars[offset] = void (slot of an ended binding)
+INSTRUCTION(ResetSlot)     // Iteration-start reset: LocalVars[offset] = uninitialized (a body-created binding read
+                           // before its first assignment this iteration raises NameError)

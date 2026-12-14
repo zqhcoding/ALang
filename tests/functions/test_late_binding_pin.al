@@ -1,10 +1,9 @@
 #!al
-# Positive pins: loop-variable capture semantics (closures in a
-# loop body capture the element slot -- late binding; all closures observe
-# the final value) and closed-upvalue liveness after the defining frame
-# returns.
+# Positive tests: loop-variable capture semantics (closures in a loop body
+# capture that iteration's element binding -- per-iteration binding) and
+# closed-upvalue liveness after the defining frame returns.
 
-# 1. late binding: every closure sees the final element value
+# 1. per-iteration capture: each closure sees its own iteration's value
 fns = []
 for i : range(3) {
     fns.append(function() {
@@ -14,12 +13,12 @@ for i : range(3) {
 f0 = fns[0]
 f1 = fns[1]
 f2 = fns[2]
-# range(3) materializes [0, 1, 2]; the shared element slot keeps
-# the last-iterated value 2 after the loop (last-value rule).
-assert(f0() == 2 && f1() == 2 && f2() == 2,
-       "loop-element captures are late-binding: all see the final value")
+# range(3) materializes [0, 1, 2]; each iteration's binding freezes at the
+# iteration boundary (per-iteration rule, module level included).
+assert(f0() == 0 && f1() == 1 && f2() == 2,
+       "loop-element captures are per-iteration: each sees its own value")
 
-# 2. closures over the loop element after the loop ends
+# 2. closures over the loop element keep their iteration's value after the loop
 saved = []
 for x : ["a", "b", "c"] {
     saved.append(function() {
@@ -27,7 +26,7 @@ for x : ["a", "b", "c"] {
     })
 }
 s0 = saved[0]
-assert(s0() == "c", "closure created in the loop reads the slot after the loop")
+assert(s0() == "a", "closure created in the loop keeps its iteration's value")
 
 # 3. closed upvalue survives the parent frame and stays shared (write path)
 function MakePair() {

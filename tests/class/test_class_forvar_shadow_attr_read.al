@@ -30,7 +30,7 @@ assert(r[0][0] == 1, "loop body first read should be 1, got " + str(r[0][0]))
 assert(r[0][1] == 2, "loop body second read should be 2, got " + str(r[0][1]))
 assert(r[0][2] == 3, "loop body third read should be 3, got " + str(r[0][2]))
 assert(r[1].len == 3 && r[1][0] == 1 && r[1][1] == 2 && r[1][2] == 3,
-       "closures capture their round's element value, got " + str(r[1]))
+       "closures capture the element value of their iteration, got " + str(r[1]))
 assert(t.x == "attr", "attribute must not be modified by the loop, got " + str(t.x))
 
 <: "PASS: for-var shadowing attribute reads"

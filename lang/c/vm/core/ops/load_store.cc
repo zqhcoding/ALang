@@ -184,6 +184,14 @@ void VM::InstLoadName(ssize_t offset) {
     }
   }
 
+  // A reset slot read (loop-body binding before its first assignment of the
+  // iteration) raises here: the deferred load must not walk outer frames,
+  // whose same-name bindings the body binding shadows.
+  if (IsResetSlot(offset) && offset < static_cast<ssize_t>(LocalVars().size()) &&
+      LocalVars()[static_cast<size_t>(offset)].Type() == SlotInvalid) {
+    ThrowResetSlotReadError(offset);
+  }
+
   // Cache miss or complex type - use full resolution
   auto *slot = FindLoadedName(name);
   if (slot == nullptr) {
@@ -283,6 +291,14 @@ void __attribute__((always_inline)) VM::InstLoadLocal(ssize_t offset) {
   CHECK_IF_FAIL(offset >= 0 && static_cast<size_t>(offset) < LocalVars().size());
   auto &slot = LocalVars()[offset];
   if (slot.Type() == SlotInvalid) {
+    // A reset slot is a loop-body binding whose body reads it before the
+    // first top-level assignment of the iteration: the reset at iteration
+    // start makes the read a NameError. The fall-through below must not
+    // answer it from an outer frame - the body binding shadows that binding
+    // for the whole loop.
+    if (IsResetSlot(offset)) {
+      ThrowResetSlotReadError(offset);
+    }
     // SlotInvalid means the variable was never assigned in this scope.
     // This can happen with forward-referenced variables added by the
     // compiler's fallback path (e.g., variables referenced before their
@@ -334,9 +350,14 @@ void VM::MirrorMainModuleVar(ssize_t offset, const Slot &slot) {
 // StoreLocal module branch does; otherwise function-frame LoadGlobal readers
 // resolve through the attrs and see a stale value
 // (test_http_post_streaming_large.al: the http handler read the pre-loop
-// bigBody). Self-guarded: function/class frames return immediately.
+// bigBody). Block-scoped slots are skipped: their binding dies at block or
+// loop exit and the namespace never sees its value. Self-guarded:
+// function/class frames return immediately.
 void VM::SyncMutatedModuleLocal(size_t localIndex, const Slot &slot) {
   if (E().frame_ != nullptr && E().frame_->type == CodeModule && E().frame_->moduleObject != nullptr) {
+    if (IsBlockScopedSym(static_cast<ssize_t>(localIndex))) {
+      return;
+    }
     SyncModuleAttr(LocalSyms()[localIndex], slot);
     MirrorMainModuleVar(static_cast<ssize_t>(localIndex), slot);
   }
@@ -353,25 +374,30 @@ void VM::InstStoreLocal(ssize_t offset) {
   auto slot = CurrentStack().Back();
   CHECK_IF_FAIL(offset >= 0 && static_cast<size_t>(offset) < LocalSyms().size());
   if (E().frame_->moduleObject != nullptr && E().frame_->type == CodeModule) {
-    // Module frame: needs name lookup, initializer override, module attr sync
+    // Module frame: needs name lookup, initializer override, module attr sync.
+    // A block-scoped slot (a loop element, a block-owned binding) stays in
+    // frame storage only: its binding dies at block exit, so the namespace
+    // must never see its value - the initializer override is a module-global
+    // mechanism and is skipped with the sync and the mirror.
     const auto &name = LocalSyms()[offset];
-    slot = ApplyModuleInitializerOverride(name, slot);
-    if (offset >= static_cast<ssize_t>(LocalVars().size())) {
-      LocalVars().resize(offset + 1);
+    const bool blockScoped = IsBlockScopedSym(offset);
+    if (!blockScoped) {
+      slot = ApplyModuleInitializerOverride(name, slot);
     }
+    GrowFrameVars(static_cast<size_t>(offset));
     LocalVars()[offset] = slot;
-    if (E().frameDepth_ == 1 && E().frame_ == &E().frameStack_[0]) {
-      E().syncedVarWrites_.push_back(offset);
+    if (!blockScoped) {
+      if (E().frameDepth_ == 1 && E().frame_ == &E().frameStack_[0]) {
+        E().syncedVarWrites_.push_back(offset);
+      }
+      SyncModuleAttr(name, slot);
+      MirrorMainModuleVar(offset, slot);
     }
-    SyncModuleAttr(name, slot);
-    MirrorMainModuleVar(offset, slot);
     if (sTraceLocals) {
       LOG_V << "offset: " << offset << ", name: " << name << ", store: " << ToString(slot);
     }
   } else if (!LocalVars().empty() && LocalVars()[0].Type() == SlotObject) {
-    if (offset >= static_cast<ssize_t>(LocalVars().size())) {
-      LocalVars().resize(offset + 1);
-    }
+    GrowFrameVars(static_cast<size_t>(offset));
     Object *obj = static_cast<Object *>(LocalVars()[0].GetPtr());
     uint32_t nameId = SymInternId(offset);
     // ins-check (AL_GC_STATS token, no-op unless set): the synced local
@@ -412,9 +438,7 @@ void VM::InstDeclareVar(ssize_t offset) {
     LOG_V << "offset: " << offset << ", name: " << LocalSyms()[offset];
   }
   // Ensure the slot exists and mark as declared but uninitialized.
-  if (offset >= static_cast<ssize_t>(LocalVars().size())) {
-    LocalVars().resize(offset + 1);
-  }
+  GrowFrameVars(static_cast<size_t>(offset));
   // SlotInvalid marks the variable as declared but uninitialized.
   LocalVars()[offset] = Slot();
 }

@@ -5,6 +5,7 @@
 # suspended state is observed with the deterministic main-yield dance.
 
 function W() {
+    resumed = void
     try {
         yield
         resumed = true

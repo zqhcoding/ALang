@@ -7,9 +7,11 @@
 # starts the slice on an empty hf->stack (frame invariant bust,
 # [FRAMESWAP] hf->stack.size()==0 with stackDepth==1).
 #
-# Status: RED (expected failure) until the park/claim handshake fix lands.
-# The bust aborts the process under the frame invariant guard - a clean
-# "PASS" line on stdout is the green signal.
+# The loop counters reach each coroutine as arguments. A coroutine that
+# reads a captured loop binding after its park, while the main coroutine
+# advances that binding, is an unsynchronized access to shared state, and
+# ThreadSanitizer reports it as a data race. Each coroutine therefore reads
+# the values from its own parameters.
 
 import time
 
@@ -19,7 +21,7 @@ while i < 40 {
     wg.add(6)
     j = 0
     while j < 6 {
-        co function() {
+        co function(round, slot) {
             time.sleep(0)
             k = 0
             while k < 12 {
@@ -27,16 +29,16 @@ while i < 40 {
                     try {
                         throw Exception("drill")
                     } catch e {
-                        junk = %"caught-{k}-{j}"
+                        junk = %"caught-{k}-{slot}"
                     }
                 } else {
-                    junk = %"pad-{i}-{j}-{k}"
+                    junk = %"pad-{round}-{slot}-{k}"
                 }
                 k += 1
             }
             time.sleep(0)
             wg.done()
-        }
+        }(i, j)
         j += 1
     }
     wg.wait()

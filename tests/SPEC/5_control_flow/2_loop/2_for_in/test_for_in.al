@@ -10,8 +10,8 @@ for x : ~arr {
   rev.append(x)
 }
 assert(rev[0] == 3 && rev[2] == 1)
-# Per-round binding: closures created in a round capture that round's value
-# Per-round closure capture (function-level loops); module-level closures
+# Per-iteration binding: closures created in an iteration capture that iteration's value
+# Per-iteration closure capture (function-level loops); module-level closures
 # read the live global view instead.
 function CaptureReversed() {
   captured = []
@@ -21,23 +21,23 @@ function CaptureReversed() {
   return captured
 }
 _captured = CaptureReversed()
-assert(_captured[0]() == 3 && _captured[2]() == 1, "per-round closure capture")
-# The element name dies at loop exit; re-declaring works per round
-perRound = 0
+assert(_captured[0]() == 3 && _captured[2]() == 1, "per-iteration closure capture")
+# The element name goes out of scope at loop exit
+perIteration = 0
 for y : arr {
-  perRound = y
+  perIteration = y
 }
-assert(perRound == 3, "last round value visible inside the loop body")
-# A closure defined inside the loop captures that round's binding
+assert(perIteration == 3, "last iteration value visible inside the loop body")
+# A closure defined inside the loop captures the binding of its iteration
 function CaptureForward() {
-  rounds = []
+  iterations = []
   for n : [7, 8, 9] {
-    rounds.append(function() { return n })
+    iterations.append(function() { return n })
   }
-  return rounds
+  return iterations
 }
-_rounds = CaptureForward()
-assert(_rounds[0]() == 7 && _rounds[1]() == 8 && _rounds[2]() == 9, "per-round closure values")
+_iterations = CaptureForward()
+assert(_iterations[0]() == 7 && _iterations[1]() == 8 && _iterations[2]() == 9, "per-iteration closure values")
 # An element named like an imported module namespace shadows it only inside
 # the loop body; after the loop the namespace is restored
 import path

@@ -40,18 +40,17 @@ function GetFmt() {
 assert(GetFmt() == "user-string", "module var shadows intrinsic in fn scope")
 
 # A module-level for-in element named like a built-in shadows the intrinsic
-# the same way an assignment does: in-loop reads see the element, the binding
-# keeps the last iterated value after the loop, and a later assignment
-# rebinds the same name.
+# inside the loop: in-loop reads see the element, the builtin is restored
+# when the loop ends, and a later assignment rebinds the name the same way a
+# module-level assignment does.
 idSeen = []
 for id : ["open", "save"] {
   idSeen.append(id)
 }
 assert(idSeen[0] == "open" && idSeen[1] == "save", "loop element shadows builtin intrinsic")
-# Module-level element: the binding keeps the last iterated value (live
-# global view; the per-round close applies to function-level loops only)
-print(%"post-loop id: {id} type={type(id).name}")
-assert(id == "save", "module-level element keeps last iterated value")
+# The element binding dies with the loop: the builtin becomes reachable
+# again (a loop element is a loop-scoped binding, module level included).
+assert(type(id).name == "intrinsic", "the builtin recovers when the loop ends")
 id = "rebound"
 assert(id == "rebound", "assignment rebinds the loop-bound name")
 

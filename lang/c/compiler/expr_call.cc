@@ -514,14 +514,15 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
       // resolved at runtime -- the same path a bare read of the name takes.
       // An identifier that never binds raises NameError there.
       auto emitDeferredEntityLoad = [&]() {
-        // Block-scoped dead name: the binding died at block exit and the
-        // deferred load would resolve the dead frame slot at runtime (the
-        // same guiding error a bare read of the name raises). Intrinsic
-        // names recover -- block-scoped shadowing dies with the block.
+        // Block-scoped name whose binding ended at block exit: the deferred
+        // load would resolve the frame slot of the ended binding at runtime
+        // (the same guiding error a bare read of the name raises). Intrinsic
+        // names recover -- block-scoped shadowing ends with the block.
         {
-          const auto deadGlobalIdx = FindGlobalSymbolIndex(entityName);
-          const bool deadIsIntrinsic = deadGlobalIdx != -1 && deadGlobalIdx < static_cast<ssize_t>(intrinsicSize_);
-          if (NameKilled(CurrentCodeIndex(), entityName) && !deadIsIntrinsic) {
+          const auto expiredGlobalIdx = FindGlobalSymbolIndex(entityName);
+          const bool expiredIsIntrinsic =
+            expiredGlobalIdx != -1 && expiredGlobalIdx < static_cast<ssize_t>(intrinsicSize_);
+          if (NameExpired(CurrentCodeIndex(), entityName) && !expiredIsIntrinsic) {
             frontend::RaiseFrontendFatal(parser_->filename(), funcNameExpr->lineStart, funcNameExpr->columnStart, 1,
                                          "'" + entityName +
                                            "' is not visible here: it was created inside a block and died at "
@@ -544,6 +545,11 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
       ssize_t objIndex = FindRealLocalIndex(entityName);
       if (objIndex != -1) {
         entityIsRealLocal = true;
+        // Reading the receiver reads the binding: a bare-declared name no
+        // path has assigned yet cannot be called through.
+        if (NameMaybeUnassignedIn(CurrentCodeIndex(), entityName)) {
+          RejectMaybeUnassignedRead(entityName, funcNameExpr->lineStart, funcNameExpr->columnStart, 1);
+        }
       }
       // Forward-local capture: an entity an enclosing function
       // assigns later in its body is a parent local regardless of statement
@@ -560,7 +566,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
             callColLen = 1;
           }
           ssize_t upvalIndex = UpvalueIndexForName(entityName);
-          PropagateFreeVar(entityName, fwdDepth);
+          PropagateFreeVar(entityName, fwdDepth, -1, 0, false);
           MarkOuterNameRead(entityName);
           InstCall loadObj = {.inst = Inst_LoadUpvalue,
                               .offset = upvalIndex,
@@ -579,7 +585,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
       // branch below loads the member via this.attr.
       if (!fwdCapturedEntity && objIndex == -1 && !IsEnclosingClassMember(entityName)) {
         objIndex = FindGlobalSymbolIndex(entityName);
-        if (objIndex != -1 && NameKilled(0, entityName)) {
+        if (objIndex != -1 && NameExpired(0, entityName)) {
           if (objIndex >= static_cast<ssize_t>(intrinsicSize_)) {
             frontend::RaiseFrontendFatal(parser_->filename(), lineno, funcNameExpr->columnStart, 1,
                                          "'" + entityName +
@@ -649,7 +655,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
             }
             if (!foundIsRealLocal && nameIsClassAttr && thisScopeIndex != -1 && thisDepth > 0) {
               ssize_t thisUpvalIndex = UpvalueIndexForName("this");
-              PropagateFreeVar("this", thisDepth);
+              PropagateFreeVar("this", thisDepth, thisScopeIndex, thisCodeIndex, false);
 
               InstCall loadThis = {.inst = Inst_LoadUpvalue,
                                    .offset = thisUpvalIndex,
@@ -674,8 +680,11 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
               AddInstruction(loadEntity);
               LOG_D << "Load class attr for method call via captured this." << entityName;
             } else if (foundIsRealLocal) {
+              if (NameMaybeUnassignedIn(foundCodeIndex, entityName)) {
+                RejectMaybeUnassignedRead(entityName, funcNameExpr->lineStart, funcNameExpr->columnStart, 1);
+              }
               ssize_t upvalIndex = UpvalueIndexForName(entityName);
-              PropagateFreeVar(entityName, depth);
+              PropagateFreeVar(entityName, depth, scopeChainIndex, foundCodeIndex, false);
               InstCall loadObj = {.inst = Inst_LoadUpvalue,
                                   .offset = upvalIndex,
                                   .lineno = lineno,
@@ -697,6 +706,28 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
         }
         InstCall loadObj = {.inst = (UseDictAccess() && entityName != "this") ? Inst_LoadName : Inst_LoadLocal,
                             .offset = objIndex,
+                            .lineno = lineno,
+                            .colStart = funcNameExpr->columnStart,
+                            .colLen = callColLen};
+        AddInstruction(loadObj);
+      } else if (CurrentCode().type == CodeFunction && objIndex >= 0 && IsLiveBlockBinding(0, objIndex)) {
+        // Module-level block binding (a per-iteration loop element, a
+        // block-owned name): capture it like an enclosing local (the same
+        // rule CompileName's read path applies). The binding is scoped to
+        // the block or to the iteration - a global load would read the
+        // namespace, which never sees block-owned values.
+        if (NameMaybeUnassignedIn(0, entityName)) {
+          RejectMaybeUnassignedRead(entityName, funcNameExpr->lineStart, funcNameExpr->columnStart, 1);
+        }
+        int callColLen = expr->columnEnd - expr->columnStart;
+        if (callColLen < 1) {
+          callColLen = 1;
+        }
+        ssize_t upvalIndex = UpvalueIndexForName(entityName);
+        PropagateFreeVar(entityName, 0, objIndex, 0, true);
+        MarkOuterNameRead(entityName);
+        InstCall loadObj = {.inst = Inst_LoadUpvalue,
+                            .offset = upvalIndex,
                             .lineno = lineno,
                             .colStart = funcNameExpr->columnStart,
                             .colLen = callColLen};
@@ -960,11 +991,16 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
 
     const auto localIndex = FindSymbolIndex(funcName);
     const auto globalIndex = FindGlobalSymbolIndex(funcName);
-    // Block-scoped dead callee: the binding died at block exit. A mapped
-    // pool entry whose block binding died is not visible here (intrinsic
+    // Calling a bare-declared name is reading it: the declaration may not
+    // have been assigned yet.
+    if (localIndex != -1 && NameMaybeUnassignedIn(CurrentCodeIndex(), funcName)) {
+      RejectMaybeUnassignedRead(funcName, funcNameExpr->lineStart, funcNameExpr->columnStart, 1);
+    }
+    // Block-scoped callee whose binding ended at block exit. A mapped
+    // pool entry whose block binding ended is not visible here (intrinsic
     // names recover); the deferred fallback below carries the same gate for
     // unmapped names.
-    if (localIndex == -1 && globalIndex != -1 && NameKilled(0, funcName) &&
+    if (localIndex == -1 && globalIndex != -1 && NameExpired(0, funcName) &&
         globalIndex >= static_cast<ssize_t>(intrinsicSize_)) {
       frontend::RaiseFrontendFatal(parser_->filename(), lineno, funcNameExpr->columnStart, 1,
                                    "'" + funcName +
@@ -1050,13 +1086,13 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
             loadFromScopeChain = true;
             classSymbolIndex = scopeChainIndex;
             scopeChainUpvalIndex = UpvalueIndexForName(funcName);
-            PropagateFreeVar(funcName, depth);
+            PropagateFreeVar(funcName, depth, scopeChainIndex, foundCodeIndex, false);
           }
         } else {
           loadFromScopeChain = true;
           classSymbolIndex = scopeChainIndex;
           scopeChainUpvalIndex = UpvalueIndexForName(funcName);
-          PropagateFreeVar(funcName, depth);
+          PropagateFreeVar(funcName, depth, scopeChainIndex, foundCodeIndex, false);
         }
       }
 
@@ -1976,7 +2012,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
       int fwdDepth = FindForwardLocalDepth(funcName);
       if (fwdDepth > 0) {
         ssize_t upvalIndex = UpvalueIndexForName(funcName);
-        PropagateFreeVar(funcName, fwdDepth);
+        PropagateFreeVar(funcName, fwdDepth, -1, 0, false);
         MarkOuterNameRead(funcName);
         int callColLen = expr->columnEnd - expr->columnStart;
         if (callColLen < 1) {
@@ -2026,8 +2062,11 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
     // compilation) fall through to the module lookup: capturing one would
     // read an unwritten frame slot (same guard as CompileName's capture).
     if (scopeChainIndex != -1 && depth > 0 && codes_[foundCodeIndex].localDeclNames.count(funcName) > 0) {
+      if (NameMaybeUnassignedIn(foundCodeIndex, funcName)) {
+        RejectMaybeUnassignedRead(funcName, funcNameExpr->lineStart, funcNameExpr->columnStart, 1);
+      }
       ssize_t upvalIndex = UpvalueIndexForName(funcName);
-      PropagateFreeVar(funcName, depth);
+      PropagateFreeVar(funcName, depth, scopeChainIndex, foundCodeIndex, false);
       int callColLen = expr->columnEnd - expr->columnStart;
       if (callColLen < 1) {
         callColLen = 1;
@@ -2065,6 +2104,56 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
         AddInstruction(call);
         LOG_D << "Call function from outer scope (kw): " << funcName << " with " << positionalArgs.size()
               << " pos args, " << keywordPairs.size() << " kw args (depth " << depth << ")";
+      }
+      return true;
+    }
+
+    // Module-level block binding callee (a per-iteration loop element, a
+    // block-owned name): a call from a nested function captures it like an
+    // enclosing local (the same rule CompileName's read path applies). The
+    // binding is scoped to the block or to the iteration - a global load
+    // would read the namespace, which never sees block-owned values.
+    if (CurrentCode().type == CodeFunction && index != -1 && localIndex == -1 && IsLiveBlockBinding(0, index)) {
+      if (NameMaybeUnassignedIn(0, funcName)) {
+        RejectMaybeUnassignedRead(funcName, funcNameExpr->lineStart, funcNameExpr->columnStart, 1);
+      }
+      ssize_t upvalIndex = UpvalueIndexForName(funcName);
+      PropagateFreeVar(funcName, 0, index, 0, true);
+      MarkOuterNameRead(funcName);
+      int callColLen = expr->columnEnd - expr->columnStart;
+      if (callColLen < 1) {
+        callColLen = 1;
+      }
+      InstCall loadFunc = {.inst = Inst_LoadUpvalue,
+                           .offset = upvalIndex,
+                           .lineno = lineno,
+                           .colStart = funcNameExpr->columnStart,
+                           .colLen = callColLen};
+      AddInstruction(loadFunc);
+      if (!hasKeywordArgs) {
+        const auto &argsList = expr->expr.Call.list->expr.List;
+        for (size_t i = 0; i < argsList.len; ++i) {
+          CallExprHandler(argsList.values[i]);
+        }
+        InstCall call = {.inst = Inst_DoCall,
+                         .offset = static_cast<ssize_t>(argsList.len),
+                         .lineno = expr->lineStart,
+                         .colStart = expr->columnStart,
+                         .colLen = callColLen};
+        AddInstruction(call);
+        LOG_D << "Call module-block binding from enclosing function: " << funcName;
+      } else {
+        EmitKeywordArgs(positionalArgs, keywordPairs, lineno, funcNameExpr->columnStart, callColLen);
+        GuardKwCallFieldWidth(positionalArgs.size(), keywordPairs.size(), expr->lineStart, expr->columnStart, 1);
+        ssize_t packedOffset =
+          (static_cast<ssize_t>(positionalArgs.size()) << 20) | static_cast<ssize_t>(keywordPairs.size());
+        InstCall call = {.inst = Inst_DoCallKw,
+                         .offset = packedOffset,
+                         .lineno = expr->lineStart,
+                         .colStart = expr->columnStart,
+                         .colLen = callColLen};
+        AddInstruction(call);
+        LOG_D << "Call module-block binding from enclosing function (kw): " << funcName;
       }
       return true;
     }
@@ -2222,11 +2311,12 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                            .colStart = funcNameExpr->columnStart,
                            .colLen = callColLen};
       if (index == -1) {  // Not used before.
-        // Block-scoped dead callee: the deferred tier must not silently
-        // re-bind a name whose block binding died (intrinsic names recover).
-        const auto deadGlobalIdx = FindGlobalSymbolIndex(funcName);
-        const bool deadIsIntrinsic = deadGlobalIdx != -1 && deadGlobalIdx < static_cast<ssize_t>(intrinsicSize_);
-        if (NameKilled(CurrentCodeIndex(), funcName) && !deadIsIntrinsic) {
+        // Block-scoped callee: the deferred tier must not silently re-bind
+        // a name whose block binding ended (intrinsic names recover).
+        const auto expiredGlobalIdx = FindGlobalSymbolIndex(funcName);
+        const bool expiredIsIntrinsic =
+          expiredGlobalIdx != -1 && expiredGlobalIdx < static_cast<ssize_t>(intrinsicSize_);
+        if (NameExpired(CurrentCodeIndex(), funcName) && !expiredIsIntrinsic) {
           frontend::RaiseFrontendFatal(parser_->filename(), funcNameExpr->lineStart, funcNameExpr->columnStart, 1,
                                        "'" + funcName +
                                          "' is not visible here: it was created inside a block and died at "

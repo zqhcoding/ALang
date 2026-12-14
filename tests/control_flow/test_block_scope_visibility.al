@@ -1,11 +1,11 @@
 #!al
-# Positive pins: block scoping (Model B) -- a name created inside an
-# if/while/for body (or a bare block) is scoped to that block and dies at
-# block exit; assignment to a name that exists in an enclosing scope
-# assigns through to it (no implicit shadowing); the element of a for-in
+# Positive tests: block scoping -- a name created inside an if/while/for
+# body (or a bare block) is scoped to that block and goes out of scope at
+# block exit; an assignment to a name that exists in an enclosing scope
+# updates that binding (no implicit shadowing); the element of a for-in
 # loop is always a fresh binding scoped to the loop.
 
-# assign-through: blocks mutate the enclosing variable in place
+# Assignment to an existing outer binding: blocks update the enclosing variable in place
 outerAcc = 1
 {
     outerAcc += 10
@@ -20,9 +20,9 @@ x = void
 if true {
     x = 42
 }
-assert(x == 42, "assign-through reaches a pre-declared binding, got " + str(x))
+assert(x == 42, "the assignment updates a pre-declared binding, got " + str(x))
 
-# assign-through a while body
+# Assignment to an existing outer binding from a while body
 i = 0
 lastInner = void
 while i < 3 {
@@ -31,5 +31,5 @@ while i < 3 {
 }
 assert(lastInner == "created-2", "pre-declared binding receives the last write, got " + str(lastInner))
 
-# block-local names die at block exit (compile error, pinned by the
-# .expected file in this directory)
+# block-local names go out of scope at block exit (compile error, tested by
+# test_block_scope_read_after_block.al in this directory)

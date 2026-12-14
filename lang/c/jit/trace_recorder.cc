@@ -1244,7 +1244,7 @@ bool TraceRecorder::RecordInstructionImpl(const InstCall &inst, ssize_t offset) 
 
   switch (inst.inst) {
     case Inst_ClearSlot: {
-      // Block-exit GC hint on a dead binding slot: no value flows, so the
+      // Block-exit GC hint on the slot of an ended binding: no value flows, so the
       // trace records an IR_NOP (the trace compiler emits nothing for it --
       // a traced iteration may skip the clear; the slot is unreachable from
       // user code either way).

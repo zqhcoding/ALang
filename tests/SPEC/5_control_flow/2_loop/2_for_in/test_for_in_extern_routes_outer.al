@@ -38,7 +38,7 @@ function Join() {
 assert(Join() == "b!", "head overwrites outer each iteration; body write routes outward")
 
 # without extern the element shadows the local during the loop; the local
-# keeps its pre-loop value afterwards (per-round binding, Model B)
+# keeps its pre-loop value afterwards (the element binding is new on every iteration)
 function A4() {
     x = "pre"
     for x : [7, 8, 9] {}

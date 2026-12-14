@@ -1029,6 +1029,155 @@ void VM::InstReturnVal(ssize_t offset) {
   E().AnchorIP();
 }
 
+// Grow the current frame's vars array to cover slotIdx. Growing reallocates
+// the storage, which would leave open upvalues pointing at the old slots:
+// close them first (they freeze their values; closures created afterwards
+// bind fresh open upvalues). Compiled frames are pre-sized to their symbol
+// pool, so only eval/exec paths hit the growth branch.
+void VM::GrowFrameVars(size_t slotIdx) {
+  auto &vars = LocalVars();
+  if (slotIdx < vars.size()) {
+    return;
+  }
+  if (E().openUpvalues_ != nullptr) {
+    CloseUpvaluesForFrame(E().frame_);
+  }
+  vars.resize(slotIdx + 1);
+}
+
+// Binds one closure upvalue from its compile-time record. Returns the
+// retained Upvalue, or nullptr when the record cannot be honored and the
+// caller falls back to a name search (records are absent for eval/exec
+// code; an EnclosingUpvalue record needs the executing frame's own upvalue
+// array, which class-init frames without bound class upvalues lack).
+Upvalue *VM::BindUpvalueFromSource(const compiler::CaptureSource &src) {
+  if (src.kind == compiler::CaptureSourceKind::EnclosingLocal) {
+    const size_t slotIdx = static_cast<size_t>(src.index);
+    GrowFrameVars(slotIdx);
+    Upvalue *uv = FindOrCreateOpenUpvalue(&LocalVars()[slotIdx]);
+    uv->retain();
+    return uv;
+  }
+  if (src.kind == compiler::CaptureSourceKind::EnclosingUpvalue) {
+    Frame *frame = E().frame_;
+    if (frame->upvalues == nullptr) {
+      return nullptr;
+    }
+    const auto &frameFreeVars = codes_[frame->code].freeVarNames;
+    if (static_cast<size_t>(src.index) >= frameFreeVars.size()) {
+      return nullptr;
+    }
+    Upvalue *uv = frame->upvalues[src.index];
+    uv->retain();
+    return uv;
+  }
+  return nullptr;
+}
+
+// Name-based binding (the fallback for records that cannot be honored):
+// the current frame's slot by name, then the frame's own upvalues, then a
+// parent-frame search. Returns the retained Upvalue or nullptr.
+Upvalue *VM::BindUpvalueByName(const std::string &freeVarName) {
+  // 1. Try current frame's vars (allow SlotInvalid for forward-referenced sibling symbols)
+  ssize_t localSlotIdx = -1;
+  auto symIdxIter = codes_[E().frame_->code].symbolIndex.find(freeVarName);
+  if (symIdxIter != codes_[E().frame_->code].symbolIndex.end()) {
+    localSlotIdx = symIdxIter->second;
+  } else {
+    // A block-scoped binding whose block ended is erased from symbolIndex
+    // after the block, but its slot stays alive in `symbols`. A closure
+    // created while the block was open must still capture that slot, so
+    // scan the pool for names missing from the map.
+    const auto &poolSymbols = codes_[E().frame_->code].symbols;
+    for (size_t si = 0; si < poolSymbols.size(); ++si) {
+      if (poolSymbols[si] == freeVarName) {
+        localSlotIdx = static_cast<ssize_t>(si);
+        break;
+      }
+    }
+  }
+  if (localSlotIdx >= 0 && static_cast<size_t>(localSlotIdx) < LocalVars().size()) {
+    Upvalue *uv = FindOrCreateOpenUpvalue(&LocalVars()[static_cast<size_t>(localSlotIdx)]);
+    uv->retain();
+    return uv;
+  }
+
+  // 2. Check current frame's own upvalues (transitive free var - share parent's Upvalue)
+  if (E().frame_->upvalues != nullptr) {
+    const auto &frameFreeVars = codes_[E().frame_->code].freeVarNames;
+    for (size_t j = 0; j < frameFreeVars.size(); ++j) {
+      if (frameFreeVars[j] == freeVarName) {
+        E().frame_->upvalues[j]->retain();
+        return E().frame_->upvalues[j];
+      }
+    }
+  }
+
+  // 3. Search parent frames via FindLoadedName
+  bool foundInFrameVars = false;
+  Slot *foundSlot = FindLoadedName(freeVarName, &foundInFrameVars);
+  if (foundSlot != nullptr) {
+    if (foundInFrameVars) {
+      // Frame var slot: stable while the frame is alive, closed on pop
+      // by CloseUpvaluesForFrame - the live-alias open upvalue path.
+      Upvalue *uv = FindOrCreateOpenUpvalue(foundSlot);
+      uv->retain();
+      return uv;
+    }
+    // Non-frame storage (module/object attrs bucket slot, names-map
+    // entry): Rehash/Erase/frame-pop invalidates the pointer, so the
+    // capture snapshots into a shared cell upvalue instead of holding
+    // a bucket-internal pointer (use-after-free on later access).
+    Upvalue *uv = FindOrCreateCellUpvalue(FindNameId(freeVarName), *foundSlot);
+    uv->retain();
+    return uv;
+  }
+  return nullptr;
+}
+
+// Binds the full upvalue array for a closure over `func` from its
+// compile-time records. See vm.h for the contract.
+Upvalue **VM::BindClosureUpvalues(const compiler::Code &func) {
+  if (func.freeVarNames.empty()) {
+    return nullptr;
+  }
+  bool hasStaticSource = false;
+  for (const auto &src : func.freeVarSources) {
+    if (src.kind != compiler::CaptureSourceKind::RuntimeLookup) {
+      hasStaticSource = true;
+      break;
+    }
+  }
+  if (!hasStaticSource && E().frame_->type == CodeModule) {
+    return nullptr;
+  }
+  size_t numUpvalues = func.freeVarNames.size();
+  Upvalue **upvaluePtrs = upvaluePool_.NewUpvaluePtrArray(numUpvalues);
+  for (size_t i = 0; i < numUpvalues; ++i) {
+    Upvalue *bound = nullptr;
+    if (i < func.freeVarSources.size()) {
+      bound = BindUpvalueFromSource(func.freeVarSources[i]);
+    }
+    if (bound == nullptr) {
+      bound = BindUpvalueByName(func.freeVarNames[i]);
+    }
+    if (bound == nullptr) {
+      // Free the partially-filled array and release upvalues already
+      // retained to avoid a leak on the error path.
+      for (size_t k = 0; k < i; ++k) {
+        if (upvaluePtrs[k] != nullptr) {
+          upvaluePtrs[k]->release();
+        }
+      }
+      delete[] upvaluePtrs;
+      throw NameError("free variable '" + func.freeVarNames[i] + "' not found", GetCurrentFileName(),
+                      GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
+    upvaluePtrs[i] = bound;
+  }
+  return upvaluePtrs;
+}
+
 // Make a function object slot and push into the stack.
 // Usually, a StoreName instruction is followed, to bind a function name.
 void VM::InstDefineFunc(ssize_t offset) {
@@ -1073,94 +1222,17 @@ void VM::InstDefineFunc(ssize_t offset) {
   funcSlot.GetCallable()->module = E().frame_->moduleObject;
   funcSlot.GetCallable()->upvalues = nullptr;
 
-  if (!func.freeVarNames.empty() && E().frame_->type != CodeModule) {
-    size_t numUpvalues = func.freeVarNames.size();
-    Upvalue **upvaluePtrs = upvaluePool_.NewUpvaluePtrArray(numUpvalues);
-
-    for (size_t i = 0; i < numUpvalues; ++i) {
-      const auto &freeVarName = func.freeVarNames[i];
-      bool resolved = false;
-
-      // 1. Try current frame's vars (allow SlotInvalid for forward-referenced sibling symbols)
-      ssize_t localSlotIdx = -1;
-      auto symIdxIter = codes_[E().frame_->code].symbolIndex.find(freeVarName);
-      if (symIdxIter != codes_[E().frame_->code].symbolIndex.end()) {
-        localSlotIdx = symIdxIter->second;
-      } else {
-        // A for-loop element that shadows an imported module namespace is
-        // erased from symbolIndex after the loop (compile-time restore of the
-        // module binding), but its slot stays alive in `symbols`. A closure
-        // created inside that loop must still capture the element slot, so
-        // scan the pool for names missing from the map.
-        const auto &poolSymbols = codes_[E().frame_->code].symbols;
-        for (size_t si = 0; si < poolSymbols.size(); ++si) {
-          if (poolSymbols[si] == freeVarName) {
-            localSlotIdx = static_cast<ssize_t>(si);
-            break;
-          }
-        }
-      }
-      if (localSlotIdx >= 0 && static_cast<size_t>(localSlotIdx) < LocalVars().size()) {
-        Upvalue *uv = FindOrCreateOpenUpvalue(&LocalVars()[localSlotIdx]);
-        upvaluePtrs[i] = uv;
-        // Closure retains its own reference on the (possibly shared) upvalue.
-        // Balanced by ~CallableExt's release() when the closure is freed.
-        uv->retain();
-        resolved = true;
-      }
-
-      // 2. Check current frame's own upvalues (transitive free var - share parent's Upvalue)
-      if (!resolved && E().frame_->upvalues != nullptr) {
-        const auto &frameFreeVars = codes_[E().frame_->code].freeVarNames;
-        for (size_t j = 0; j < frameFreeVars.size(); ++j) {
-          if (frameFreeVars[j] == freeVarName) {
-            upvaluePtrs[i] = E().frame_->upvalues[j];
-            // Shared with parent closure - retain for this closure too.
-            E().frame_->upvalues[j]->retain();
-            resolved = true;
-            break;
-          }
-        }
-      }
-
-      // 3. Search parent frames via FindLoadedName
-      if (!resolved) {
-        bool foundInFrameVars = false;
-        Slot *foundSlot = FindLoadedName(freeVarName, &foundInFrameVars);
-        if (foundSlot != nullptr) {
-          Upvalue *uv = nullptr;
-          if (foundInFrameVars) {
-            // Frame var slot: stable while the frame is alive, closed on pop
-            // by CloseUpvaluesForFrame - the live-alias open upvalue path.
-            uv = FindOrCreateOpenUpvalue(foundSlot);
-          } else {
-            // Non-frame storage (module/object attrs bucket slot, names-map
-            // entry): Rehash/Erase/frame-pop invalidates the pointer, so the
-            // capture snapshots into a shared cell upvalue instead of holding
-            // a bucket-internal pointer (use-after-free on later access).
-            uv = FindOrCreateCellUpvalue(FindNameId(freeVarName), *foundSlot);
-          }
-          upvaluePtrs[i] = uv;
-          uv->retain();
-          resolved = true;
-        }
-      }
-
-      if (!resolved) {
-        // Free the partially-filled array and release upvalues already
-        // retained to avoid a leak on the error path.
-        for (size_t k = 0; k < i; ++k) {
-          if (upvaluePtrs[k] != nullptr) {
-            upvaluePtrs[k]->release();
-          }
-        }
-        delete[] upvaluePtrs;
-        throw NameError("free variable '" + freeVarName + "' not found", GetCurrentFileName(), GetCurrentLineno(),
-                        GetCurrentColStart(), GetCurrentColLen());
-      }
+  if (!func.freeVarNames.empty()) {
+    // A module frame binds no upvalues for runtime-lookup names: module
+    // globals resolve through the namespace at runtime. Block-scoped module
+    // bindings (per-iteration loop elements, block-owned names) carry
+    // EnclosingLocal records and DO bind: the closure aliases the module
+    // frame slot, which the loop's back-edge closes per iteration.
+    Upvalue **upvaluePtrs = BindClosureUpvalues(func);
+    if (upvaluePtrs != nullptr) {
+      funcSlot.GetCallable()->upvalues = upvaluePtrs;
+      funcSlot.GetCallable()->upvalueCount = static_cast<int>(func.freeVarNames.size());
     }
-    funcSlot.GetCallable()->upvalues = upvaluePtrs;
-    funcSlot.GetCallable()->upvalueCount = static_cast<int>(numUpvalues);
   }
   CurrentStack().EmplaceBack(std::move(funcSlot));
 }

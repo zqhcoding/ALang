@@ -40,7 +40,7 @@ assert(c == "sub = 34")
 # A runtime error thrown inside an interpolation reports the exact source
 # line (and a column inside the interpolation region), not line 1.
 catchTarget = 1
-got = ""
+msg = ""
 try {
     got = %"boom = {1 / (catchTarget - 1)}"
 } catch e {

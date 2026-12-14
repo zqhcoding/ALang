@@ -1044,6 +1044,26 @@ depthCapResolved:
       }
       DrainPendingWakes();
       DrainExternalSubmits();
+      // Loop-top DONE cleanup: frames completed by a previous pass's
+      // round-robin get their unified bookkeeping here, outside any slice.
+      // The completion accounting (the live-coroutine ceiling) and the
+      // waiter wake settle before the next target slice runs, so a spawn
+      // right after a wait observes accurate quota state, and wait's DONE
+      // fast path meets a frame whose bookkeeping is already done. The
+      // FinishCoro and the entry removal stay paired (FinishCoro consumes
+      // the entry's backing pin), and running them between slices keeps
+      // the safety window of the exit sweep below: no nested drive is
+      // polling the queue, and no waiter can register mid-drain.
+      for (size_t ri = 0; ri < readyQueue_.size();) {
+        auto *remaining = readyQueue_[ri];
+        if (remaining->state == CORO_DONE) {
+          FinishCoro(remaining);
+          readyQueue_[ri] = readyQueue_.back();
+          readyQueue_.pop_back();
+        } else {
+          ++ri;
+        }
+      }
       int totalInsts = 0;
       LOG_V << "RunCoroUntilDone: loop top hf=" << (void *)hf << " state=" << CoroStateStr(hf->state)
             << " readyQueue=" << (int)readyQueue_.size();
