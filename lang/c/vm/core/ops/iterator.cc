@@ -37,11 +37,12 @@ namespace vm {
 // lifetime is not refcount-managed and the release paths skip them the same
 // way. The caller must immediately GcRef the returned iterator (matching the
 // listObj pattern in the list()/set()/dict() intrinsics).
-Iterator *CreateIterator(IteratorKind kind, GcHeader *container) {
+Iterator *CreateIterator(IteratorKind kind, GcHeader *container, Object *ownerObj) {
   memdbg::NativeRefSiteGuard siteGuard(memdbg::NativeRefSite::IteratorCreate);
   auto *it = GcNew<Iterator>();
   it->kind = kind;
   it->container = container;
+  it->ownerObj = ownerObj;
   it->index = 0;
   // Snapshot the source's live entry count as the yield cap: loop-body
   // mutations that grow the source (append / put) must not extend the walk.
@@ -73,6 +74,9 @@ Iterator *CreateIterator(IteratorKind kind, GcHeader *container) {
   }
   if (container != nullptr && !IsInterned(container)) {
     GcRef(container);
+  }
+  if (ownerObj != nullptr) {
+    GcRef(reinterpret_cast<GcHeader *>(ownerObj));
   }
   return it;
 }
@@ -106,6 +110,9 @@ void VM::AdvanceIterator(Iterator *it, Slot &valueSlot, LangSlot *producedHandou
       // body-driven appends grow `len` but cannot extend the loop; body
       // removals shrink `len` and end it early.
       if (it->index >= 0 && it->index < it->bound && static_cast<size_t>(it->index) < len) {
+        if (it->ownerObj != nullptr && ContainerTracked(reinterpret_cast<GcHeader *>(it->ownerObj))) {
+          NotifyContainerRead(it->ownerObj, Slot::Int(static_cast<ssize_t>(it->index)));
+        }
         valueSlot = lst->elements[static_cast<size_t>(it->index)];
         ++it->index;
         hasValue = true;
@@ -120,6 +127,9 @@ void VM::AdvanceIterator(Iterator *it, Slot &valueSlot, LangSlot *producedHandou
       lst->FlushIntElements();
       size_t len = lst->Len();
       if (it->index >= 0 && it->index < it->bound && static_cast<size_t>(it->index) < len) {
+        if (it->ownerObj != nullptr && ContainerTracked(reinterpret_cast<GcHeader *>(it->ownerObj))) {
+          NotifyContainerRead(it->ownerObj, Slot::Int(static_cast<ssize_t>(len - 1 - static_cast<size_t>(it->index))));
+        }
         valueSlot = lst->elements[len - 1 - static_cast<size_t>(it->index)];
         ++it->index;
         hasValue = true;
@@ -137,6 +147,9 @@ void VM::AdvanceIterator(Iterator *it, Slot &valueSlot, LangSlot *producedHandou
       // entries but cannot extend the walk; removals end it early.
       auto iter = dict->entries.OrdinalAt(static_cast<size_t>(it->index));
       if (it->index < it->bound && iter != dict->entries.end()) {
+        if (it->ownerObj != nullptr && ContainerTracked(reinterpret_cast<GcHeader *>(it->ownerObj))) {
+          NotifyContainerRead(it->ownerObj, iter.Key());
+        }
         valueSlot = iter.Key();
         ++it->index;
         hasValue = true;
@@ -150,6 +163,9 @@ void VM::AdvanceIterator(Iterator *it, Slot &valueSlot, LangSlot *producedHandou
       }
       auto iter = set->members.OrdinalAt(static_cast<size_t>(it->index));
       if (it->index < it->bound && iter != set->members.end()) {
+        if (it->ownerObj != nullptr && ContainerTracked(reinterpret_cast<GcHeader *>(it->ownerObj))) {
+          NotifyContainerRead(it->ownerObj, *iter);
+        }
         valueSlot = *iter;
         ++it->index;
         hasValue = true;
@@ -418,7 +434,7 @@ Iterator *SourceIteratorFromSlot(const Slot &slot) {
   if (slot.Type() == SlotObject && slot.GetObject() != nullptr && slot.GetObject()->listData != nullptr) {
     List *src = slot.GetObject()->listData;
     src->FlushIntElements();
-    Iterator *srcIt = CreateIterator(IteratorList, reinterpret_cast<GcHeader *>(src));
+    Iterator *srcIt = CreateIterator(IteratorList, reinterpret_cast<GcHeader *>(src), slot.GetObject());
     GcRef(reinterpret_cast<GcHeader *>(srcIt));
     return srcIt;
   }

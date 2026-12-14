@@ -1,6 +1,6 @@
 # tofix_issue_457 — 可追踪容器（读写观察）落地
 
-- **状态**: open（2026-12-10 开发方实现；2026-12-12 按审计意见修订；2026-12-14 需求方验收退回：原生实现的读取不触发读取事件，见需求单"验收意见"一节）
+- **状态**: open（2026-12-10 开发方实现；2026-12-12 按审计意见修订；2026-12-14 需求方验收退回：原生实现的读取不触发读取事件，见需求单"验收意见"一节；2026-12-14 开发方补齐原生读取路径，待需求方复验）
 - **对应需求单**: `reviews/issues/issue_457_trackable_containers_20261210.md`
 
 ## 设计（需求单中的方案二）
@@ -20,6 +20,30 @@ API：容器方法 `observeWrite(fn)` / `observeRead(fn)`（传 void 清除，�
 HandleSetMethod（add/remove/pop/clear）、CallBuiltinMethod 的 put/add 入口，以及模块 API 的
 ListAppend、DictPut、SetAdd。模块 API 引发的写入在原生调用内部同步执行回调，SPEC 写明回调不得阻塞。
 删除类操作的事件值参数传被删除的元素；一次删除多个元素的操作只触发一个事件，键和值都是 void。
+
+## 覆盖面（读取观察，2026-12-14 补齐原生路径）
+
+原生实现的内容/长度读取现在也触发读取事件（此前绕过了通知辅助，实测事件数为 0）：
+
+- `len` 与 `len` 属性（list/dict/set 三个分支与快慢两条属性路径）：一个事件，键为 `"#len"`（`NotifyContainerLen`），
+  让下游能表达"结果依赖容器长度"。
+- `min`、`max`、`sum`：元素循环内逐个触发（下标为键）。`any`、`all`：按判定顺序逐个触发，短路后停止，
+  事件覆盖实际读取的元素。
+- `sorted`：复制前对整个容器触发逐元素事件（`NotifyContainerContentRead`）。
+- 列表拼接 `c + [x]` 与 `c1 + c2`（`InstBinaryAdd` 列表分支）：两侧容器各触发逐元素事件。
+- `repr`：渲染的每个容器逐层触发（`ReprValue` 的 list/dict/set 三分支）。`str`：最外层容器触发
+  （渲染走非成员格式化器，无法逐层；SPEC 写明与 repr 的差异）。字典方法的 `toString` 与集合方法的
+  `toString`：渲染前逐元素触发（列表方法此前已覆盖）。
+- 内建 `iter`/`next`/`reversed`/`enumerate`/`zip`/`map`/`filter` 的消费：`AdvanceIterator` 在
+  容器类迭代器每次产出元素时，对源容器触发事件。为此 `Iterator` 增加 `ownerObj` 字段（容器对象层，
+  与 container 数据层配对的 GC 引用，三处 GC 面同步），通知需要对象层拿 tracked 标志与观察器载荷，
+  回调的容器参数也来自它。弱容器快照没有对象包装，不触发。
+- `list(c)`：容器作为单元素包装（不展开），对该容器触发一个事件，键为 `0`。
+- `json.dumps`：经模块 API 的 `ListIter`/`DictIter`/`SetIter` 遍历，三处在迭代时触发逐元素事件。
+
+`tests/list/test_container_observe_native_reads.al` 按需求单验收表逐项断言事件数与键值；
+`test_container_observe_coverage.al` 的 len 守卫与 `test_container_observe_temporary.al` 的回调内
+自读断言按新契约改写（len 现在触发 `#len` 事件，回调内读自己触发重入错误）。
 
 ## 覆盖面（读取观察）
 

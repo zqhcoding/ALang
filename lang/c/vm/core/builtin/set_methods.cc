@@ -307,6 +307,8 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const SlotAr
     }
     result = Slot::String(stringPool_.StoreUnique(std::move(joined)));
   } else if (method == "toString") {
+    // The formatter reads every member; fire the read events for them.
+    NotifyContainerContentRead(setObj);
     std::string setStr = ToString(Slot::MakeObject(setObj));
     result = Slot::String(MakeDataString(std::move(setStr)));
   } else if (method == "to_string") {

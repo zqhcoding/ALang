@@ -640,6 +640,9 @@ std::string VM::ReprValue(const Slot &val, int depth) {
         std::string s = "[";
         List *arr = o->listData;
         arr->FlushIntElements();
+        // repr renders every element: tracked containers fire per-element
+        // read events (the string result depends on the whole content).
+        NotifyContainerContentRead(o);
         for (size_t i = 0; i < arr->elements.size(); ++i) {
           if (i > 0) s += ", ";
           s += ReprValue(arr->elements[i], depth + 1);
@@ -650,6 +653,7 @@ std::string VM::ReprValue(const Slot &val, int depth) {
       if (o->dictData != nullptr) {
         std::string s = "{";
         Dict *d = o->dictData;
+        NotifyContainerContentRead(o);
         size_t i = 0;
         d->entries.ForEach([&](const Slot &key, Slot &val) {
           if (i > 0) s += ", ";
@@ -662,6 +666,7 @@ std::string VM::ReprValue(const Slot &val, int depth) {
       if (o->setData != nullptr) {
         std::string s = "{";
         Set *set = o->setData;
+        NotifyContainerContentRead(o);
         size_t i = 0;
         set->members.ForEach([&](const Slot &elem) {
           if (i > 0) s += ", ";

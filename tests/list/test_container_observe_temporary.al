@@ -14,7 +14,7 @@ function MakeDict() {
         for i : range(200) {
             junk.append({"i": i})
         }
-        seen.append(str(key) + "=" + str(len(c)))
+        seen.append(str(key) + "=" + type(c).name)
     })
     return d
 }
@@ -26,7 +26,7 @@ function MakeList() {
         for i : range(200) {
             junk.append([i])
         }
-        seen.append(str(key) + "=" + str(len(c)))
+        seen.append(str(key) + "=" + type(c).name)
     })
     return l
 }
@@ -35,14 +35,14 @@ function MakeList() {
 # event fires.
 value = MakeDict()["k"]
 assert(value == 41, "the subscript read of a temporary dict returns the element, got " + str(value))
-assert(len(seen) == 1 && seen[0] == "k=1", "the callback saw the live temporary dict, got " + str(seen))
+assert(len(seen) == 1 && seen[0] == "k=dict", "the callback saw the live temporary dict, got " + str(seen))
 
 seen.clear()
 value = MakeDict().k
 assert(value == 41, "the dot read of a temporary dict returns the element, got " + str(value))
-assert(len(seen) == 1 && seen[0] == "k=1", "the callback saw the live temporary dict, got " + str(seen))
+assert(len(seen) == 1 && seen[0] == "k=dict", "the callback saw the live temporary dict, got " + str(seen))
 
 seen.clear()
 value = MakeList()[0]
 assert(value == 7, "the subscript read of a temporary list returns the element, got " + str(value))
-assert(len(seen) == 1 && seen[0] == "0=1", "the callback saw the live temporary list, got " + str(seen))
+assert(len(seen) == 1 && seen[0] == "0=list", "the callback saw the live temporary list, got " + str(seen))

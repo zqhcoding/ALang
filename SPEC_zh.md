@@ -6193,9 +6193,14 @@ d["count"] = 1   # 输出 set count = 1
 | 列表的 `first`、`last` | 一个事件，`key` 为该元素的下标 |
 | 字典的 `keys`、`values`、`items` | 每个键一个事件 |
 | `for-in` 迭代 | 每个元素一个事件，字典的 `key` 为键 |
-| 列表的 `map`、`filter`、`reduce`、`flatten`、`unique`、`join`、`toString` | 每个元素一个事件 |
+| 列表的 `map`、`filter`、`reduce`、`flatten`、`unique`、`join`、`toString`，字典的 `toString` | 每个元素一个事件 |
 | 列表的 `slice` | 结果中的每个元素一个事件 |
-| `len`，字典的 `toString` | 不触发事件 |
+| `len` 与 `len` 属性 | 一个事件，`key` 为字符串 `"#len"`，表示结果依赖容器长度 |
+| `min`、`max`、`sum`、`any`、`all` | 每个实际读取的元素一个事件。`any` 与 `all` 按判定顺序读取，短路后不再读取，事件也随之停止 |
+| `sorted`，列表的拼接 `c + [x]` 与 `c1 + c2` | 每个实际读取的元素一个事件；拼接读取两侧的全部元素 |
+| `iter`、`next`、`reversed`、`enumerate`、`zip`、内建 `map`、内建 `filter` | 创建迭代器不触发事件；每次消费到源容器的元素时，源容器触发一个事件，`key` 为该元素的下标或键。`zip` 对两侧源容器分别触发 |
+| `repr`、`str`、`list(c)`（容器作为单元素包装，不展开，`key` 为 `0`） | 每个实际渲染或包装的元素一个事件。`repr` 递归渲染时，子容器（已登记观察器的）也逐层触发；`str` 只对最外层容器触发；`list(c)` 对该容器触发一个事件 |
+| `json.dumps` | 每个实际编码的元素或条目一个事件 |
 
 #### 子容器
 

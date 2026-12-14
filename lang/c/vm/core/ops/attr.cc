@@ -55,10 +55,6 @@ struct ContainerNotifyGuard {
   ~ContainerNotifyGuard() { exec.notifyingContainers_.erase(key); }
 };
 
-bool VM::ContainerTracked(const GcHeader *h) const {
-  return h != nullptr && (h->sweepGrace.load(std::memory_order_relaxed) & kContainerTrackedFlag) != 0;
-}
-
 void VM::SetContainerTracked(GcHeader *h, bool on) {
   if (on) {
     h->sweepGrace.fetch_or(kContainerTrackedFlag, std::memory_order_relaxed);
@@ -141,6 +137,34 @@ void VM::NotifyContainerRead(Object *container, const Slot &key) {
   args.emplace_back(key);
   ContainerNotifyGuard notifyGuard(E(), container);
   CallSlotFunction(obs->readFn, args);
+}
+
+void VM::NotifyContainerLen(Object *container) {
+  // A length read depends on the container as a whole: the "#len" key
+  // (SPEC 12.4) lets a dependency tracker express "depends on the size".
+  NotifyContainerRead(container, Slot::String(InternString("#len")));
+}
+
+void VM::NotifyContainerContentRead(Object *container) {
+  if (container == nullptr || !ContainerTracked(reinterpret_cast<GcHeader *>(container))) {
+    return;
+  }
+  ContainerGuard containerGuard(*this);
+  if (container->listData != nullptr) {
+    container->listData->FlushIntElements();
+    const size_t len = container->listData->Len();
+    for (size_t i = 0; i < len; ++i) {
+      NotifyContainerRead(container, Slot::Int(static_cast<ssize_t>(i)));
+    }
+  } else if (container->dictData != nullptr) {
+    for (auto entry = container->dictData->entries.begin(); entry != container->dictData->entries.end(); ++entry) {
+      NotifyContainerRead(container, entry.Key());
+    }
+  } else if (container->setData != nullptr) {
+    for (auto member = container->setData->members.begin(); member != container->setData->members.end(); ++member) {
+      NotifyContainerRead(container, *member);
+    }
+  }
 }
 
 void VM::AttachContainerObservers(Object *container, bool isWrite, const Slot &fn) {
@@ -308,12 +332,18 @@ void VM::InstLoadAttr(ssize_t offset) {
       // when the storage moves). Strings/bytes are immutable - no guard.
       if (obj->listData != nullptr) {
         ContainerGuard containerGuard(*this);
+        if (ContainerTracked(reinterpret_cast<GcHeader *>(obj))) {
+          NotifyContainerLen(obj);
+        }
         Slot lenSlot = Slot::Int(static_cast<ssize_t>(obj->listData->Len()));
         CurrentStack().Back() = lenSlot;
         return;
       }
       if (obj->dictData != nullptr) {
         ContainerGuard containerGuard(*this);
+        if (ContainerTracked(reinterpret_cast<GcHeader *>(obj))) {
+          NotifyContainerLen(obj);
+        }
         Slot lenSlot = Slot::Int(static_cast<ssize_t>(obj->dictData->entries.Size()));
         CurrentStack().Back() = lenSlot;
         return;
@@ -568,6 +598,9 @@ void VM::InstLoadAttr(ssize_t offset) {
   // Handle list.len specially (list elements stored in listData)
   if (attrId == lenNameId_ && obj->listData != nullptr) {
     ContainerGuard containerGuard(*this);
+    if (ContainerTracked(reinterpret_cast<GcHeader *>(obj))) {
+      NotifyContainerLen(obj);
+    }
     Slot lenSlot = Slot::Int(static_cast<ssize_t>(obj->listData->Len()));
     CurrentStack().Back() = lenSlot;
     LOG_D << "Loaded list len: " << lenSlot.GetInt();
@@ -577,6 +610,9 @@ void VM::InstLoadAttr(ssize_t offset) {
   // Handle dict.len specially (dict entries stored in dictData)
   if (attrId == lenNameId_ && obj->dictData != nullptr) {
     ContainerGuard containerGuard(*this);
+    if (ContainerTracked(reinterpret_cast<GcHeader *>(obj))) {
+      NotifyContainerLen(obj);
+    }
     Slot lenSlot = Slot::Int(static_cast<ssize_t>(obj->dictData->entries.Size()));
     CurrentStack().Back() = lenSlot;
     LOG_D << "Loaded dict len: " << lenSlot.GetInt();
@@ -586,6 +622,9 @@ void VM::InstLoadAttr(ssize_t offset) {
   // Handle set.len specially (set members stored in setData)
   if (attrId == lenNameId_ && obj->setData != nullptr) {
     ContainerGuard containerGuard(*this);
+    if (ContainerTracked(reinterpret_cast<GcHeader *>(obj))) {
+      NotifyContainerLen(obj);
+    }
     Slot lenSlot = Slot::Int(static_cast<ssize_t>(obj->setData->members.Size()));
     CurrentStack().Back() = lenSlot;
     LOG_D << "Loaded set len: " << lenSlot.GetInt();

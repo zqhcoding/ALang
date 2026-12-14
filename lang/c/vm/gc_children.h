@@ -211,6 +211,11 @@ inline void ForEachGcChild(VM *vm, GcHeader *obj, SlotFn &&visitSlot, HeaderFn &
         // CreateIterator pins the container for every kind (real ref).
         visitHeader(it->container, true);
       }
+      if (it->ownerObj != nullptr) {
+        // Same real ref: the owner object keeps the observers payload alive
+        // for as long as the iterator can still fire read events.
+        visitHeader(reinterpret_cast<GcHeader *>(it->ownerObj), true);
+      }
       for (auto &s : it->slots) {
         visitSlot(s);
       }

@@ -83,6 +83,15 @@ void VM::InstBinaryAdd(ssize_t offset) {
     bool rhsIsList =
       rhs.IsObject() && rhs.GetPtr() != nullptr && static_cast<Object *>(rhs.GetPtr())->listData != nullptr;
     List *rhsData = rhsIsList ? static_cast<Object *>(rhs.GetPtr())->listData : nullptr;
+    // The concatenation reads every element of BOTH sides to build the new
+    // list: tracked containers fire per-element read events before the copy.
+    srcData->FlushIntElements();
+    if (ContainerTracked(reinterpret_cast<GcHeader *>(srcObj))) {
+      NotifyContainerContentRead(srcObj);
+    }
+    if (rhsIsList && ContainerTracked(reinterpret_cast<GcHeader *>(rhs.GetPtr()))) {
+      NotifyContainerContentRead(static_cast<Object *>(rhs.GetPtr()));
+    }
     bool intModeResult = srcData->intMode && (!rhsIsList ? rhs.IsInt() : rhsData->intMode);
     if (intModeResult) {
       size_t total = srcData->intElements.size() + (rhsIsList ? rhsData->intElements.size() : 1);

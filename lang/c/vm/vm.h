@@ -1401,7 +1401,12 @@ class VM {
   // Trackable containers (container read/write observation).
   // The tracked test is one header-flag mask (fast path); the callbacks live
   // in the container data's lazily allocated ContainerObservers.
-  bool ContainerTracked(const GcHeader *h) const;
+  // One relaxed header-flag test; inline so hot paths (.len, native element
+  // loops, iterator consumption) pay a load+and instead of a call when the
+  // container is not tracked.
+  bool ContainerTracked(const GcHeader *h) const {
+    return h != nullptr && (h->sweepGrace.load(std::memory_order_relaxed) & kContainerTrackedFlag) != 0;
+  }
   void SetContainerTracked(GcHeader *h, bool on);
   // Fire the write observer (if registered): callback([container, op, key,
   // newValue]). Reads the callbacks through the container's own observers
@@ -1409,6 +1414,16 @@ class VM {
   void NotifyContainerWrite(Object *container, const char *op, const Slot &key, const Slot &newValue);
   // Fire the read observer: callback([container, key]).
   void NotifyContainerRead(Object *container, const Slot &key);
+  // One read event for a length/size dependency, keyed "#len": len(c) and
+  // c.len depend on the container's size without reading any element, and a
+  // dependent must still observe that dependency (SPEC 12.4).
+  void NotifyContainerLen(Object *container);
+  // Per-element read events for every element the container currently holds
+  // (list indexes, dict keys, set members). Callers that consume the whole
+  // content natively (min/max/sum/sorted/repr/json encoding, concatenation)
+  // fire these so a content dependency stays observable; zero cost when the
+  // container is not tracked (one header-flag test in the helper).
+  void NotifyContainerContentRead(Object *container);
   // Registers observeWrite/observeRead callbacks on a container (or clears
   // with a void fn). Also sets/clears the tracked header flag and forces the
   // intMode flush (a tracked int list must be a cycle candidate).

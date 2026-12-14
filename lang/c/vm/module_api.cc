@@ -1146,6 +1146,9 @@ static void ApiDictIter(LangModuleApi *api, LangSlot *dict,
     if (stop) {
       return;
     }
+    if (vm->ContainerTracked(reinterpret_cast<GcHeader *>(obj))) {
+      vm->NotifyContainerRead(obj, key);
+    }
     LangSlot langKey = ConvertVmSlotToLangSlot(vm, key);
     LangSlot langVal = ConvertVmSlotToLangSlot(vm, val);
     int cbRet;
@@ -1186,9 +1189,14 @@ static void ApiListIter(LangModuleApi *api, LangSlot *list,
   // container re-enters safely - the VM refuses blocking at nested depth, so
   // no park can deadlock under the lock).
   VM::ContainerGuard containerGuard(*vm);
+  ssize_t listIdx = 0;
   if (obj->listData->intMode) {
     for (auto &elemVal : obj->listData->intElements) {
       Slot elem = Slot::Int(elemVal);
+      if (vm->ContainerTracked(reinterpret_cast<GcHeader *>(obj))) {
+        vm->NotifyContainerRead(obj, Slot::Int(listIdx));
+      }
+      ++listIdx;
       LangSlot langElem = ConvertVmSlotToLangSlot(vm, elem);
       int cbRet;
       try {
@@ -1204,6 +1212,10 @@ static void ApiListIter(LangModuleApi *api, LangSlot *list,
     }
   } else {
     for (auto &elem : obj->listData->elements) {
+      if (vm->ContainerTracked(reinterpret_cast<GcHeader *>(obj))) {
+        vm->NotifyContainerRead(obj, Slot::Int(listIdx));
+      }
+      ++listIdx;
       LangSlot langElem = ConvertVmSlotToLangSlot(vm, elem);
       int cbRet;
       try {
@@ -1234,6 +1246,9 @@ static void ApiSetIter(LangModuleApi *api, LangSlot *set,
   // cross-worker rehash/add without it (parallel mode reads freed buckets).
   VM::ContainerGuard containerGuard(*vm);
   for (auto &elem : obj->setData->members) {
+    if (vm->ContainerTracked(reinterpret_cast<GcHeader *>(obj))) {
+      vm->NotifyContainerRead(obj, elem);
+    }
     LangSlot langElem = ConvertVmSlotToLangSlot(vm, elem);
     int cbRet;
     try {

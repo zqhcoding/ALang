@@ -395,7 +395,14 @@ struct Iterator {
   GcHeader header;  // GC header (MUST be first field)
   IteratorKind kind{IteratorInvalid};
   GcHeader *container{nullptr};  // GC object being iterated (GcRef'd)
-  int64_t index{0};              // current position
+  // The container OBJECT backing a container-backed iterator (its header is
+  // GcRef'd alongside `container`). Read-observer notifications need the
+  // object layer: the tracked flag and the observers payload live there, and
+  // the callback receives the container object as its first argument.
+  // Null for non-container kinds and for containers without an object
+  // wrapper (weak-container snapshots).
+  Object *ownerObj{nullptr};
+  int64_t index{0};  // current position
   // Yield cap captured at creation: the live entry count the source held
   // when the iterator was made. Container-backed advances stop once the
   // consumed ordinal reaches it, so loop-body mutations (append / put) that
@@ -432,7 +439,13 @@ struct Iterator {
       // it); releasing the iterator's state must drop that hold.
       GcUnref(container);
     }
+    if (ownerObj != nullptr) {
+      // Same ownership contract for the object-level hold (read-observer
+      // notifications keep the observers payload reachable through it).
+      GcUnref(reinterpret_cast<GcHeader *>(ownerObj));
+    }
     container = nullptr;
+    ownerObj = nullptr;
     kind = IteratorInvalid;
   }
 };

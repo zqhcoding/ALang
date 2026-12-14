@@ -254,7 +254,7 @@ Slot VM::HandleGeneratorMethod(Object *gen, const std::string &method, const Slo
 }
 
 Slot VM::MakeGeneratorIteratorSlot(Object *genObj) {
-  Iterator *it = CreateIterator(IteratorGenerator, reinterpret_cast<GcHeader *>(genObj->generatorHf));
+  Iterator *it = CreateIterator(IteratorGenerator, reinterpret_cast<GcHeader *>(genObj->generatorHf), nullptr);
   GcRef(reinterpret_cast<GcHeader *>(it));
   Slot result = Slot::MakeIterator(it);
   GcUnref(reinterpret_cast<GcHeader *>(it));

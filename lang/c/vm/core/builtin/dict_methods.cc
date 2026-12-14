@@ -431,6 +431,10 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
     });
     result = Slot::String(stringPool_.StoreUnique(std::move(joined)));
   } else if (method == "toString") {
+    // The rendered string depends on every entry: tracked containers fire
+    // per-entry read events before the render (the ToString formatter itself
+    // is a non-member and cannot notify).
+    NotifyContainerContentRead(dictObj);
     std::string dictStr = ToString(Slot::MakeObject(dictObj));
     result = Slot::String(MakeDataString(std::move(dictStr)));
   } else if (method == "to_string") {

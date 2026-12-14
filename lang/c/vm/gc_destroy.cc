@@ -365,10 +365,18 @@ void GcCollector::UnrefChildSlots(GcHeader *obj) {
           GcUnref(h);
         }
       }
+      if (it->ownerObj != nullptr) {
+        // Same ownership contract for the object-level hold.
+        GcHeader *oh = reinterpret_cast<GcHeader *>(it->ownerObj);
+        if (!IsInterned(oh)) {
+          GcUnref(oh);
+        }
+      }
       for (auto &s : it->slots) {
         ReleaseChildSlot(s);
       }
       it->container = nullptr;
+      it->ownerObj = nullptr;
       break;
     }
     case GcType_String: {
@@ -608,7 +616,12 @@ void GcCollector::ClearChildSlots(GcHeader *obj) {
         // cascade into a recursive free mid-sweep.
         GcUnref(it->container);
       }
+      if (it->ownerObj != nullptr && !IsInterned(reinterpret_cast<GcHeader *>(it->ownerObj))) {
+        // Sweep-side release of the object-level hold (same reason as above).
+        GcUnref(reinterpret_cast<GcHeader *>(it->ownerObj));
+      }
       it->container = nullptr;
+      it->ownerObj = nullptr;
       break;
     }
     case GcType_String: {

@@ -981,6 +981,14 @@ Slot VM::IntrConv(size_t argsSize, size_t posCount, size_t kwPairCount, const Sl
         // formatter as print/fstr/interpolation. The old float branch used
         // std::to_string (fixed 6 decimals), so str(4.0) was "4.000000" while
         // print/fstr said "4" and str(1e20) exploded to a 26-char fixed string.
+        // The string result depends on the container's whole content: a
+        // tracked top-level container fires per-element read events here.
+        // (Nested rendering goes through a non-member formatter, so only the
+        // top level notifies - SPEC 12.4 documents the difference to repr,
+        // which notifies every tracked container it renders.)
+        if (arg.Type() == SlotObject) {
+          NotifyContainerContentRead(static_cast<Object *>(arg.GetPtr()));
+        }
         std::string strVal = ToString(arg);
         resultSlot = Slot::String(MakeDataString(std::move(strVal)));
       }
@@ -1071,6 +1079,18 @@ Slot VM::IntrConv(size_t argsSize, size_t posCount, size_t kwPairCount, const Sl
       }
       if (listData->intMode) {
         // Not an iterator-expansion path: build the list from the args.
+        // A single container argument becomes the result's element 0: the
+        // wrapper read touches the container (identity), so a tracked
+        // container fires one read event keyed 0 (SPEC 12.4).
+        if (argsSize == 1) {
+          const auto &wrapArg = CurrentStack()[CurrentStack().Size() - 1];
+          if (wrapArg.Type() == SlotObject) {
+            Object *wrapObj = static_cast<Object *>(wrapArg.GetPtr());
+            if (wrapObj->listData != nullptr || wrapObj->dictData != nullptr || wrapObj->setData != nullptr) {
+              NotifyContainerRead(wrapObj, Slot::Int(0));
+            }
+          }
+        }
         if (argsSize > 0) {
           auto argStartIndex = CurrentStack().Size() - argsSize;
           bool allInt = true;
@@ -2133,11 +2153,21 @@ Slot VM::IntrObj(size_t argsSize, size_t posCount, size_t kwPairCount, const Slo
         case SlotObject: {
           ContainerGuard containerGuard(*this);
           Object *obj = static_cast<Object *>(arg.GetPtr());
+          const bool tracked = ContainerTracked(reinterpret_cast<GcHeader *>(obj));
           if (obj->listData) {
+            if (tracked) {
+              NotifyContainerLen(obj);
+            }
             resultSlot = Slot::Int(static_cast<ssize_t>(obj->listData->Len()));
           } else if (obj->dictData) {
+            if (tracked) {
+              NotifyContainerLen(obj);
+            }
             resultSlot = Slot::Int(static_cast<ssize_t>(obj->dictData->entries.Size()));
           } else if (obj->setData) {
+            if (tracked) {
+              NotifyContainerLen(obj);
+            }
             resultSlot = Slot::Int(static_cast<ssize_t>(obj->setData->members.Size()));
           } else if (obj->weakContainerData != nullptr) {
             WeakPruneContainer(obj);
@@ -2454,8 +2484,13 @@ Slot VM::IntrObj(size_t argsSize, size_t posCount, size_t kwPairCount, const Slo
           throw ex;
         }
         arr->FlushIntElements();
-        for (const auto &elem : arr->elements) {
-          consider(elem);
+        Object *arrObj = firstArg.GetObject();
+        const bool mmTracked = ContainerTracked(reinterpret_cast<GcHeader *>(arrObj));
+        for (size_t i = 0; i < arr->elements.size(); ++i) {
+          if (mmTracked) {
+            NotifyContainerRead(arrObj, Slot::Int(static_cast<ssize_t>(i)));
+          }
+          consider(arr->elements[i]);
         }
       } else {
         for (size_t i = 0; i < argsSize; ++i) {
@@ -2726,6 +2761,9 @@ Slot VM::IntrSeq(size_t argsSize, size_t posCount, size_t kwPairCount, const Slo
       }
       List *src = val.GetObject()->listData;
       src->FlushIntElements();
+      // sorted() reads every element to order them: fire per-element read
+      // events before the copy so content dependencies stay observable.
+      NotifyContainerContentRead(val.GetObject());
       Object *sortedObj = GcNew<Object>();
       GcRef(reinterpret_cast<GcHeader *>(sortedObj));
       GcCollector::TempRootGuard sortedGuard(reinterpret_cast<GcHeader *>(sortedObj));
@@ -2827,7 +2865,7 @@ Slot VM::IntrSeq(size_t argsSize, size_t posCount, size_t kwPairCount, const Slo
       // refcount hold is needed - matching the iter() intrinsic.
       List *src = val.GetObject()->listData;
       src->FlushIntElements();
-      Iterator *it = CreateIterator(IteratorReversed, reinterpret_cast<GcHeader *>(src));
+      Iterator *it = CreateIterator(IteratorReversed, reinterpret_cast<GcHeader *>(src), val.GetObject());
       GcRef(reinterpret_cast<GcHeader *>(it));
       resultSlot = Slot::MakeIterator(it);
       GcUnref(reinterpret_cast<GcHeader *>(it));
@@ -3034,8 +3072,13 @@ Slot VM::IntrSeq(size_t argsSize, size_t posCount, size_t kwPairCount, const Slo
         }
       };
       if (arr != nullptr) {
-        for (const auto &elem : arr->elements) {
-          accumulate(elem);
+        Object *arrObj = val.GetObject();
+        const bool sumTracked = ContainerTracked(reinterpret_cast<GcHeader *>(arrObj));
+        for (size_t i = 0; i < arr->elements.size(); ++i) {
+          if (sumTracked) {
+            NotifyContainerRead(arrObj, Slot::Int(static_cast<ssize_t>(i)));
+          }
+          accumulate(arr->elements[i]);
         }
       } else {
         try {
@@ -3070,8 +3113,13 @@ Slot VM::IntrSeq(size_t argsSize, size_t posCount, size_t kwPairCount, const Slo
       if (val.Type() == SlotObject && val.GetObject()->listData != nullptr) {
         List *arr = val.GetObject()->listData;
         arr->FlushIntElements();
-        for (const auto &elem : arr->elements) {
-          if (IsTruthy(elem)) {
+        Object *arrObj = val.GetObject();
+        const bool anyTracked = ContainerTracked(reinterpret_cast<GcHeader *>(arrObj));
+        for (size_t i = 0; i < arr->elements.size(); ++i) {
+          if (anyTracked) {
+            NotifyContainerRead(arrObj, Slot::Int(static_cast<ssize_t>(i)));
+          }
+          if (IsTruthy(arr->elements[i])) {
             resultSlot = Slot::Bool(true);
             break;
           }
@@ -3094,9 +3142,14 @@ Slot VM::IntrSeq(size_t argsSize, size_t posCount, size_t kwPairCount, const Slo
       if (val.Type() == SlotObject && val.GetObject()->listData != nullptr) {
         List *arr = val.GetObject()->listData;
         arr->FlushIntElements();
+        Object *arrObj = val.GetObject();
+        const bool allTracked = ContainerTracked(reinterpret_cast<GcHeader *>(arrObj));
         bool allTrue = true;
-        for (const auto &elem : arr->elements) {
-          if (!IsTruthy(elem)) {
+        for (size_t i = 0; i < arr->elements.size(); ++i) {
+          if (allTracked) {
+            NotifyContainerRead(arrObj, Slot::Int(static_cast<ssize_t>(i)));
+          }
+          if (!IsTruthy(arr->elements[i])) {
             allTrue = false;
             break;
           }
@@ -3163,7 +3216,11 @@ Slot VM::IntrSeq(size_t argsSize, size_t posCount, size_t kwPairCount, const Slo
           GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
         throw ex;
       }
-      Iterator *it = CreateIterator(kind, container);
+      Object *iterOwner = nullptr;
+      if (val.Type() == SlotObject) {
+        iterOwner = val.GetObject();
+      }
+      Iterator *it = CreateIterator(kind, container, iterOwner);
       if (snapshotRelease != nullptr) {
         // The snapshot's construction bracket transfers to nothing: the
         // iterator took its own hold on the list above.

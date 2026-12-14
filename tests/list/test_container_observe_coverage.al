@@ -184,11 +184,13 @@ rs.observeRead(function(c, key) {
 _ = rs.contains(1)
 assert(len(rsEvents) == 1 && rsEvents[0] == "1", "set contains, got " + str(rsEvents))
 
-# ---- len reads no element
+# ---- len reads no element but fires the "#len" length event
 rdEvents.clear()
 rlEvents.clear()
 rsEvents.clear()
 _ = len(rd)
 _ = len(rl)
 _ = len(rs)
-assert(len(rdEvents) == 0 && len(rlEvents) == 0 && len(rsEvents) == 0, "len fires no read event")
+assert(len(rdEvents) == 1 && rdEvents[0] == "#len", "dict len fires the #len event, got " + str(rdEvents))
+assert(len(rlEvents) == 1 && rlEvents[0] == "#len", "list len fires the #len event, got " + str(rlEvents))
+assert(len(rsEvents) == 1 && rsEvents[0] == "#len", "set len fires the #len event, got " + str(rsEvents))
