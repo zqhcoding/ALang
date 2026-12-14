@@ -15,4 +15,4 @@ SPEC §14.9/§14.9.1。主流：Python yield 恒为生成器语义；让出惯�
 
 ## 验收建议
 
-`tests/coroutine/` 生成器与让出两族钉测翻写。SPEC §14.9 同步。
+`tests/coroutine/` 生成器与让出两族守护用例翻写。SPEC §14.9 同步。

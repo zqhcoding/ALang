@@ -15,4 +15,4 @@ m.unlock() 显式化 + 帧 unwind 与正常返回都自动释放（RAII 化）�
 
 ## 验收建议
 
-`tests/coroutine/` 钉测两路释放对称性。SPEC §14.13.1 同步。
+`tests/coroutine/` 用守护用例验证两路释放对称性。SPEC §14.13.1 同步。

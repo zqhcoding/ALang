@@ -1734,7 +1734,7 @@ for x : Make() {         # Make() 只被调用 1 次，而非每轮重复调用
 注意：
 - 迭代器为简单变量名（`for x : arr`）时直接读取该变量，行为不变。
 - 对 list / dict 的遍历规模在循环进入时定格：循环头把当时的存活条目数记录为访问上限，循环体内追加或插入的条目不会被本轮遍历（`for x : l { l.append(x) }` 会终止而不是无限增长）。循环体内的删除仍按每轮存活长度生效：排在已删条目之后的访问提前结束；被删除的条目不再被访问，游标保持前进（同一键不会被访问两次）。
-- `map` / `filter` / `reduce` 的回调遍历遵循同一定案：三个方法在首次回调前对源容器做内容快照，回调内对源容器的 append / clear / pop / put 不影响本轮遍历覆盖的元素或条目，回调新增的条目也不会被跟随。
+- `map` / `filter` / `reduce` 的回调遍历遵循同一规则：三个方法在首次回调前对源容器做内容快照，回调内对源容器的 append / clear / pop / put 不影响本轮遍历覆盖的元素或条目，回调新增的条目也不会被跟随。
 - `for x : ~expr` 的 `~` 是纯编译期语法糖：编译器剥离 `~`，按递减下标直接遍历原对象本身，不构造逆序副本；操作数 `expr` 同样只求值一次。（作为普通表达式使用的 `~arr` 才会返回新的逆序列表，见下文。）
 - 循环元素绑定随循环块死亡：循环结束后读取元素名是编译错误（名字的绑定已失效）；与元素同名的既有绑定保持进入循环前的值不动（见 §3.4）。在循环体内定义的闭包捕获当轮迭代的元素绑定（含同轮后续写入），之后调用时看到的是创建闭包那一轮的最终值。
 - 元素名遮蔽同名既有绑定：若函数内已存在与元素同名的局部变量或参数，元素在循环期间遮蔽它（循环体读写的是元素绑定），循环结束后外层绑定保持原值不动。元素永不写入外层槽位；`extern` 元名走外层绑定（见下条）。
@@ -4024,7 +4024,7 @@ try {
 } catch e : PermissionError {
   <: "权限不足"
 } catch e : OSError {
-  # 兜底所有其他 OSError（IsADirectoryError/NotADirectoryError 等）
+  # 捕获其余 OSError（IsADirectoryError/NotADirectoryError 等）
   <: "IO 错误: " + e.message + " (errno=" + str(e.errno) + ")"
 }
 
@@ -4046,10 +4046,10 @@ try {
   # 必须在 FileNotFoundError 之后，因为 FileNotFoundError 是 OSError 子类
   handleOtherIO(e)
 } catch e : Error {
-  # 兜底所有模块错误（非 VM 错误）
+  # 捕获其余模块错误（非 VM 错误）
   handleModuleError(e)
 } catch e {
-  # 兜底一切（含用户 throw 字符串/整数等）
+  # 捕获其余所有错误（含用户 throw 字符串/整数等）
   handleAny(e)
 }
 
@@ -7851,7 +7851,7 @@ try {
   # 仅捕获 PermissionError（OSError 子类）
   <: "权限不足: " + e.message
 } catch e : OSError {
-  # 兜底所有 OSError（FileNotFoundError/PermissionError 已被上面捕获）
+  # 捕获其余 OSError（FileNotFoundError/PermissionError 已被上面捕获）
   <: "其他 IO 错误: " + e.message
 }
 ```
@@ -16580,7 +16580,7 @@ ALang 支持三种模块加载方式：
 #### 21.7.3 缓存验证
 
 使用五个标准检查缓存有效性：
-1. Build ID：缓存头中的编译器构建指纹必须与当前解释器匹配（升级后旧缓存自动失效）。指纹由三部分构成：opcode 表（名称与声明顺序）、编译器语义版本常量和编译器源指纹（bytecode 产出源集的内容哈希，构建期生成）。只改发射行为而不动 opcode 表的编译器变更由源指纹兜底失效；缓存格式演进同样由其覆盖，无需抬版本号
+1. Build ID：缓存头中的编译器构建指纹必须与当前解释器匹配（升级后旧缓存自动失效）。指纹由三部分构成：opcode 表（名称与声明顺序）、编译器语义版本常量和编译器源指纹（bytecode 产出源集的内容哈希，构建期生成）。只改发射行为而不动 opcode 表的编译器变更由源指纹触发失效；缓存格式演进同样由其覆盖，无需抬版本号
 2. Timestamp：源文件不能比缓存更新
 3. File size：必须与原始大小匹配
 4. Content hash：必须与计算的哈希匹配

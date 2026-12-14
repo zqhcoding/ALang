@@ -15,4 +15,4 @@ SPEC §14.5/§14.14：跨协程无同步读写共享容器/属性是未定义行
 
 ## 验收建议
 
-`tests/coroutine/` 竞态家族钉测 + race detector 自检；压力套件（mem_suite/churn 家族）不回退。SPEC §14.5/§14.14 同步。
+`tests/coroutine/` 竞态家族守护用例 + race detector 自检；压力套件（mem_suite/churn 家族）不回退。SPEC §14.5/§14.14 同步。
