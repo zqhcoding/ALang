@@ -838,8 +838,11 @@ LangSlot ReCompile(LangModuleApi *api, LangSlot *args, int argc) {
   // Public attributes (r.pattern / r.flags)
   api->SetAttr(api, obj.value.objVal, "pattern", api->MakeString(pattern.ptr, pattern.len));
   api->SetAttr(api, obj.value.objVal, "flags", MakeIntResult((long)flags));
-  // Self-reference so matches built by this object can expose .re
-  api->SetAttr(api, obj.value.objVal, "re", obj);
+  // No self-reference here: matches carry their own "re" back-reference
+  // (BuildMatchObject stores the producing regex per match), so a strong
+  // self-attr would make every compiled regex a one-member reference cycle -
+  // unreachable but rc>0 once the user's binding dies (the exit census
+  // reports it as a leak island).
 
   // Register methods on the compiled regex object
   api->RegisterObjectMethod(api, obj.value.objVal, "search", ReRegexSearch, 1, nullptr);
