@@ -2724,6 +2724,10 @@ class VM {
   // the fresh code after the body retires; a class structure change refuses
   // with a guiding error before anything is installed.
   void ReloadModule(const std::string &moduleName);
+  // Canonical dedup key for a source path (weakly_canonical; case-folded on
+  // case-insensitive filesystems). Shared by the import dedup map and the
+  // reload path-form lookup.
+  static std::string CanonicalPathKey(const std::string &pathStr);
   // One module source file compiled for lazy loading / hot reload: codes
   // with compiler-owned string pointers stabilized into per-Code storage
   // (self-contained after the compiler dies), plus the diagnostics and the

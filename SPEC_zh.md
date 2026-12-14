@@ -10257,6 +10257,9 @@ import fs
 | `fs.stat(path)` | `(str) -> dict` | 同步 | 返回文件元数据的 dict（含 size/mode/mtime/ctime/atime 等字段；跟随符号链接） |
 | `fs.realpath(path)` | `(str) -> str` | 同步 | 把路径解析成绝对路径（归一化 `.`/`..`，解析已存在组件的符号链接；不展开 `~`） |
 | `fs.chmod(path, mode)` | `(str, int) -> void` | 同步 | 修改权限位（POSIX 调用 `chmod(2)`；Windows 不支持，调用会抛 `OSError`） |
+| `fs.watch(path)` | `(str) -> int` | 异步 | 在 `path` 上登记递归的文件变更监视（OS 通知机制：Linux inotify、macOS kqueue、Windows ReadDirectoryChangesW，不用轮询），返回监视 id。能力门：登记时探测路径元数据，需要该路径的 fs.read 能力（未授权抛 `CapabilityError`）；`waitChange`/`unwatch` 不再单独门控。同一进程同时只能有一个活动监视，第二次 `watch` 抛 `OSError` 并提示先 `unwatch`。见 §16.7.1 |
+| `fs.waitChange(id, timeoutMs)` | `(int[, int]) -> str\|void` | 异步 | 挂起调用协程，等待监视 `id` 上的下一次变更，返回变更路径；超时或监视被 `unwatch` 时返回 `void`。无等待者时到达的路径会在下一次 `waitChange` 立即返回。见 §16.7.1 |
+| `fs.unwatch(id)` | `(int) -> bool` | 异步 | 停止监视并释放资源；`true` 表示成功，`false` 表示 id 不存在。停止时唤醒所有挂起的 `waitChange`（返回 `void`） |
 | `fs.isWritable(path)` | `(str) -> bool` | 同步 | 当前进程是否可以写该路径（POSIX 用 `access(W_OK)`；Windows 看只读属性位；路径不存在时返回 `false` 且不抛异常） |
 | `fs.touch(path)` | `(str) -> void` | 同步 | 路径不存在时创建空文件，已存在时更新 mtime/atime |
 
@@ -11540,6 +11543,32 @@ fd = f.fileno()
 <: fd  # 整数文件描述符（供底层系统接口使用；注意 os.kill 接收的是 pid 而非 fd）
 f.close()
 ```
+
+#### 16.7.1 文件变更监视（fs.watch）
+
+`fs.watch(path)` 在 `path` 的目录树上登记递归的变更监视，由操作系统通知机制驱动
+（Linux inotify、macOS kqueue `EVFILT_VNODE`、Windows `ReadDirectoryChangesW`），不用定时轮询。
+`fs.waitChange(id, timeoutMs)` 挂起调用协程，变更发生时在虚拟机事件循环上恢复该协程并返回变更路径。
+
+行为约定：
+
+- **递归监视**：目录树的每个子目录（macOS 上还包括每个普通文件）都被注册；树内新建的子目录自动纳入监视。
+- **路径粒度**：Linux 与 Windows 上事件直接命名变更的文件；macOS 的目录结构变化（创建、删除、重命名）
+  报告目录路径，同一批次内会附带枚举出的直接子项路径；文件内容写入报告文件自身路径。依赖追踪方应以
+  目录前缀匹配处理目录形式的事件。
+- **批次合并**：一次保存产生的多个系统事件在同一个处理批次内按变更路径去重，每个不同路径回调一次。
+  挂起中的等待者每个事件只取一条路径；同一批次的其余路径由后续的 `waitChange` 调用逐条返回。
+- **无等待者时的积累**：变更发生时没有挂起的 `waitChange`，路径保留在监视上，下一次 `waitChange`
+  立即返回。
+- **能力门**：`fs.watch` 登记监视时探测目标路径的元数据，需要该路径的 fs.read 能力；未授权抛
+  `CapabilityError`。`waitChange`/`unwatch` 不接触路径元数据，不再单独门控（监视登记时已授权）。
+- **空闲豁免**：存在活动监视时，进程被事件循环视为拥有已注册唤醒——只等待文件变更的空闲进程不会被
+  空闲泵检测（§19.3.1）判为卡死。
+- **监视目录被删除**：报告该目录路径（`waitChange` 返回它），之后该目录不再产生事件；监视 id 仍然
+  有效，`unwatch` 返回 `true`。
+- **单监视限制**：同一进程同时只能有一个活动监视（`watch` 返回的 id 在 `unwatch` 之前占用名额）；
+  第二次 `watch` 抛 `OSError`，提示先 `unwatch`。
+- **与字节码缓存无关**：监视是运行期能力，不写缓存、不影响构建指纹。
 
 ### 16.8 path 模块（路径操作）
 

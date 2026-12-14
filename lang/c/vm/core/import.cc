@@ -34,7 +34,7 @@ namespace vm {
 // Canonicalize a module file path for dedup/registration keys. Non-throwing:
 // on any filesystem error fall back to the input string (the key stays
 // stable per input value, which is all the dedup map needs).
-static std::string CanonicalPathKey(const std::string &pathStr) {
+std::string VM::CanonicalPathKey(const std::string &pathStr) {
   std::error_code ec;
   std::filesystem::path canon = std::filesystem::weakly_canonical(Utf8ToPath(pathStr), ec);
   if (ec) {

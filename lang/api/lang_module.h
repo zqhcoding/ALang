@@ -318,6 +318,14 @@ struct LangModuleApi {
   // Post a callback into the event loop (thread-safe). Fires inside RunEventLoop.
   void (*PostEventLoopCallback)(void (*callback)(void *ctx), void *ctx);
 
+  // Register/unregister a non-fd activity source on the VM-default event
+  // loop (a native watcher thread, e.g. the fs file notification): while
+  // registered, the idle-process pump treats the process as having a
+  // registered wakeup and does not declare it wedged. Null in builds without
+  // the event loop.
+  void (*AddActivitySource)(void);
+  void (*RemoveActivitySource)(void);
+
   // Add a one-shot timer (returns handle for DelEventLoopTimer)
   void *(*AddEventLoopTimer)(uint32_t delayMs, void (*cb)(void *ctx, int, uint32_t), void *ctx);
 

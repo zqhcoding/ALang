@@ -1,3 +1,4 @@
+#include "fs_watch.h"
 #include "fs_adapter.h"
 #include "fs_context.h"
 #include "blocking_queue.h"
@@ -3958,4 +3959,168 @@ LangSlot FsFileFileno(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeInt(-1);
   }
   return api->MakeInt(fileno(ctx->fileHandle));
+}
+
+// ---- fs.watch / fs.waitChange / fs.unwatch (in-process file-change
+// notification, coroutine form: fs.waitChange parks the calling coroutine
+// and is resumed on the VM thread with the change path) ----
+
+// fs.watch(path) -> watch id (int). Registers a recursive watch on the
+// path's directory tree. Authorization is the fs.read capability on the
+// path, enforced at native dispatch by the VM's (module, function) gate
+// list (denied: CapabilityError). One watch per process: a second watch
+// while one is active raises OSError with a guiding message.
+LangSlot FsWatch(LangModuleApi *api, LangSlot *args, int argc) {
+  if (FsPathArgsHaveNul(api, "watch", args, argc, 1)) {
+    return api->MakeVoid();
+  }
+  if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
+    api->ThrowTypedError(api, "TypeError", "watch requires a string path");
+    return api->MakeVoid();
+  }
+  const char *rawPath = args[0].value.strVal;
+  struct stat st;
+  if (PlatformStat(rawPath, &st) != 0) {
+    api->ThrowTypedError(api, "FileNotFoundError", "watch: path does not exist");
+    return api->MakeVoid();
+  }
+
+  std::string errText;
+  // The registry constructs and owns the entry; BackendStart's backend state
+  // lands on the SAME object fs.unwatch's Take returns.
+  fswatch::WatchEntry *entry = fswatch::WatchRegistry::Instance().Add(rawPath, api);
+  const int rc = fswatch::BackendStart(entry, errText);
+  if (rc != 0) {
+    fswatch::WatchRegistry::Instance().Take(entry->id);
+    api->ThrowTypedError(api, "OSError", ("watch failed: " + errText).c_str());
+    return api->MakeVoid();
+  }
+  return api->MakeInt(entry->id);
+}
+
+namespace {
+
+// fs.waitChange park context lifecycle (see fswatch::FsWaitCtx): allocated
+// on the first native call (refs=1, the park's own hold); the waiter queue
+// borrows that hold, an arrival hands the borrow to the wake post (which
+// adds its own in-flight hold), and the resumed call releases the park
+// hold. Timeout and abandon remove the queue borrow themselves.
+// fs.waitChange is NOT re-entrant for one coroutine (a nested park would
+// overwrite the resume context chain) - park only from a coroutine, one
+// wait at a time.
+using FsWaitChangeCtx = fswatch::FsWaitCtx;
+
+void FsWaitChangeCtxRelease(FsWaitChangeCtx *ctx) { fswatch::WaitCtxRelease(ctx); }
+
+// Timeout timer (event loop thread): stage the marker and wake. The resumed
+// FsWaitChange releases the park hold after reading the marker.
+void FsWaitChangeTimeout(void *rawCtx, int, uint32_t) {
+  auto *ctx = static_cast<FsWaitChangeCtx *>(rawCtx);
+  ctx->timedOut = true;
+  // The wake needs the in-flight hold; the park hold is released by the
+  // resumed call. The marker is staged before the unblock (wake discipline).
+  ctx->api->PostEventLoopCallback(
+    [](void *raw) {
+      auto *c = static_cast<FsWaitChangeCtx *>(raw);
+      c->api->CoroUnblockByContext(c->api, c);
+    },
+    rawCtx);
+}
+
+void FsWaitChangeCleanup(void *rawCtx) {
+  auto *ctx = static_cast<FsWaitChangeCtx *>(rawCtx);
+  // Shutdown cleanup: the wait will never resume. Detach the timer and drop
+  // the park hold. The watcher side cannot deliver to this context anymore
+  // once dead is set (the arrival path stages under the registry mutex and
+  // skips dead contexts); the queue borrow ends here too.
+  ctx->dead.store(true, std::memory_order_release);
+  if (ctx->timerHandle != nullptr && ctx->api->DelEventLoopTimer != nullptr) {
+    ctx->api->DelEventLoopTimer(ctx->timerHandle);
+    ctx->timerHandle = nullptr;
+  }
+  fswatch::WaiterRemove(ctx->watchId, ctx);
+  FsWaitChangeCtxRelease(ctx);
+}
+
+void FsWaitChangeAbandon(void *rawCtx) { FsWaitChangeCleanup(rawCtx); }
+
+}  // namespace
+
+// fs.waitChange(id, timeoutMs=void) -> changePath | void. Parks the calling
+// coroutine until a change arrives on the watch (returns the change path) or
+// the timeout elapses / the watch is unwatched (returns void). Paths that
+// arrived while nothing was parked are returned immediately.
+LangSlot FsWaitChange(LangModuleApi *api, LangSlot *args, int argc) {
+  if (argc < 1 || args[0].type != LANG_SLOT_INT) {
+    api->ThrowTypedError(api, "TypeError", "waitChange requires the watch id returned by watch");
+    return api->MakeVoid();
+  }
+  const int id = static_cast<int>(args[0].value.intVal);
+  bool hasTimeout = false;
+  int64_t timeoutMs = 0;
+  if (argc >= 2 && args[1].type == LANG_SLOT_INT) {
+    hasTimeout = true;
+    timeoutMs = args[1].value.intVal;
+  }
+
+  auto *ctx = static_cast<FsWaitChangeCtx *>(api->resumeContext);
+  if (ctx == nullptr) {
+    // First call: drain the accumulated paths without parking.
+    fswatch::WatchEntry *entry = fswatch::WatchRegistry::Instance().Get(id);
+    if (entry == nullptr) {
+      api->ThrowTypedError(api, "OSError", "waitChange: unknown watch id");
+      return api->MakeVoid();
+    }
+    {
+      std::lock_guard<std::mutex> lock(fswatch::WatchRegistry::Instance().mu);
+      if (!entry->pendingPaths.empty()) {
+        std::string path = entry->pendingPaths.front();
+        entry->pendingPaths.erase(entry->pendingPaths.begin());
+        return api->MakeString(path.c_str(), path.size());
+      }
+    }
+    // Park: register the waiter, arm the timeout, yield. On resume the VM
+    // re-calls this native function with resumeContext set.
+    ctx = new FsWaitChangeCtx();
+    ctx->watchId = id;
+    ctx->api = api;
+    if (hasTimeout) {
+      ctx->timerHandle = api->AddEventLoopTimer(static_cast<uint32_t>(timeoutMs), FsWaitChangeTimeout, ctx);
+    }
+    if (!fswatch::WaiterRegister(id, ctx)) {
+      // The watch was unwatched between the lookup and the registration:
+      // wake with void immediately.
+      FsWaitChangeCtxRelease(ctx);
+      return api->MakeVoid();
+    }
+    api->CoroBlockWithAbandon(api, ctx, FsWaitChangeCleanup, FsWaitChangeAbandon);
+    return api->MakeVoid();
+  }
+
+  // Resume: read the staged result, release the park hold.
+  bool timedOut = ctx->timedOut;
+  bool watchGone = ctx->watchGone;
+  std::string path = std::move(ctx->path);
+  fswatch::WaiterRemove(ctx->watchId, ctx);
+  FsWaitChangeCtxRelease(ctx);
+  if (timedOut || watchGone || path.empty()) {
+    return api->MakeVoid();
+  }
+  return api->MakeString(path.c_str(), path.size());
+}
+
+// fs.unwatch(id) -> bool. Stops the watch, releases its state and wakes
+// parked waiters with void. Returns false for an unknown id.
+LangSlot FsUnwatch(LangModuleApi *api, LangSlot *args, int argc) {
+  if (argc < 1 || args[0].type != LANG_SLOT_INT) {
+    api->ThrowTypedError(api, "TypeError", "unwatch requires the watch id returned by watch");
+    return api->MakeBool(0);
+  }
+  const int id = static_cast<int>(args[0].value.intVal);
+  auto entry = fswatch::WatchRegistry::Instance().Take(id);
+  if (entry == nullptr) {
+    return api->MakeBool(0);
+  }
+  fswatch::BackendStop(entry.get());
+  return api->MakeBool(1);
 }

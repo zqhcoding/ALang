@@ -701,9 +701,11 @@ void VM::GateNativeCallStr(const NativeFuncExt *ext, const std::vector<std::stri
       }
       return;
     }
+    // watch probes path metadata when registering a change monitor, so it
+    // gates with the metadata readers; waitChange/unwatch touch no paths.
     static const char *const kReadFns[] = {"readFile", "readBytes",  "exists", "isDir", "isFile",
                                            "isLink",   "isWritable", "size",   "stat",  "realpath",
-                                           "listDir",  "scanDir",    "walk"};
+                                           "listDir",  "scanDir",    "walk",   "watch"};
     static const char *const kWriteFns[] = {"writeFile",  "writeBytes", "appendFile", "removeFile",
                                             "removeTree", "rename",     "copyFile",   "copyTree",
                                             "mkDir",      "removeDir",  "chmod",      "touch"};

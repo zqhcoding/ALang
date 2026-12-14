@@ -54,6 +54,11 @@ static int g_wsaRefCount = 0;
 static std::mutex g_wsaMutex;
 #endif
 
+// Atomic count of non-fd activity sources registered on the loop (native
+// watcher threads, e.g. the fs file notification). File-scope so the
+// extern "C" API below and lang::HasWatchers share one counter.
+static std::atomic<int> gActivitySources{0};
+
 namespace lang {
 
 // Window-resize poll bridge (Windows), set via SetWindowResizePollBridge when
@@ -1939,6 +1944,12 @@ bool HasWatchers(EventLoop *loop) {
   if (!result) {
     result = loop->hasPendingPosts.load();
   }
+  if (!result) {
+    // Non-fd activity sources (a native watcher thread, e.g. the fs file
+    // notification) count as registered wakeups: a program only waiting for
+    // file changes is idle by design, not wedged.
+    result = gActivitySources.load(std::memory_order_relaxed) > 0;
+  }
   LOG_D << "HasWatchers -> " << (int)result;
   return result;
 }
@@ -2038,6 +2049,10 @@ lang::EventLoop *LangEventLoopNew(void) { return lang::NewEventLoop(); }
 void LangEventLoopFree(lang::EventLoop *loop) { lang::FreeEventLoop(loop); }
 
 bool LangEventLoopHasWatchers(lang::EventLoop *loop) { return lang::HasWatchers(loop); }
+
+void LangEventLoopAddActivitySource(void) { gActivitySources.fetch_add(1, std::memory_order_relaxed); }
+
+void LangEventLoopRemoveActivitySource(void) { gActivitySources.fetch_sub(1, std::memory_order_relaxed); }
 
 bool LangEventLoopHasWatcherFd(lang::EventLoop *loop, int fd) { return lang::HasWatcherFd(loop, fd); }
 

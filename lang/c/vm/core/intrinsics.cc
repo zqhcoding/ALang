@@ -1375,7 +1375,36 @@ Slot VM::IntrReload(size_t argsSize, size_t posCount, size_t kwPairCount, const 
                  GetCurrentColStart(), GetCurrentColLen());
     throw ex;
   }
-  const std::string name(nameSlot.GetString()->c_str());
+  std::string name(nameSlot.GetString()->c_str());
+  // A source-file path form is accepted: a path containing a separator or
+  // ending in ".al" is canonicalized and looked up among the loaded module
+  // sources; the hit's module name drives the rest of the flow. This spares
+  // downstream callers the module-name encoding rules (the ".." segment
+  // encoding) when they hold the file path.
+  if (name.find('/') != std::string::npos || (name.size() > 3 && name.compare(name.size() - 3, 3, ".al") == 0)) {
+    const std::string canonicalKey = CanonicalPathKey(name);
+    size_t baseIdx = SIZE_MAX;
+    for (const auto &kv : moduleSourcePathToIndex_) {
+      if (kv.first == canonicalKey) {
+        baseIdx = kv.second;
+        break;
+      }
+    }
+    std::string resolved;
+    if (baseIdx != SIZE_MAX) {
+      for (const auto &kv : moduleRegistry_) {
+        if (kv.second == baseIdx) {
+          resolved = kv.first;
+          break;
+        }
+      }
+    }
+    if (resolved.empty()) {
+      throw RuntimeError("reload: no loaded module matches source path '" + name + "'", GetCurrentFileName(),
+                         GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
+    name = resolved;
+  }
   // The reload's module frame returns the namespace to the caller as the
   // call's ONE result slot (same shape as an import instruction). Consume the
   // intrinsic call's operands here - arguments, then the intrinsic self - and

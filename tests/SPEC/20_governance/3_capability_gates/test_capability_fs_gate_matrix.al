@@ -1,10 +1,11 @@
 #!al
-# Gate matrix for every fs WRITE interface: ungated the op runs, gated
-# without a grant it is denied as fs.write, the matching --allow-fs grants
-# it, deny wins over allow, and a foreign-only grant refuses. Both paths of
-# the two-path operations (rename/copyFile/copyTree) are judged: a grant
-# that covers only the destination still refuses when the source is outside
-# it. POSIX only (the fixture layout uses /tmp).
+# Gate matrix for every fs WRITE interface plus the fs.watch metadata-read
+# gate: ungated the op runs, gated without a grant it is denied as fs.write
+# (fs.read for watch), the matching --allow-fs grants it, deny wins over
+# allow, and a foreign-only grant refuses. Both paths of the two-path
+# operations (rename/copyFile/copyTree) are judged: a grant that covers only
+# the destination still refuses when the source is outside it. POSIX only
+# (the fixture layout uses /tmp).
 import fs
 import os
 import sys
@@ -86,6 +87,19 @@ for op : ["fs.renameCross", "fs.copyFileCross", "fs.copyTreeCross"] {
 #    but admits open(r).
 r = Run("--permission --allow-fs-read=" + FX, "fs.openWrite")
 assert(r.find("DENIED fs.write") >= 0, %"open(w) with a read-only grant must deny, got: {r}")
+
+# 6) fs.watch gates as fs.read: registering the change monitor probes path
+#    metadata, so gated without a grant it denies as fs.read, the read-only
+#    grant (--allow-fs-read) admits it, deny wins over allow, and a
+#    foreign-only grant refuses.
+r = Run("--permission", "fs.watch")
+assert(r.find("DENIED fs.read") >= 0, %"watch without a grant must deny fs.read, got: {r}")
+r = Run("--permission --allow-fs-read=" + FX, "fs.watch")
+assert(r.find("OK") >= 0, %"watch with a read-only grant must proceed, got: {r}")
+r = Run(%"--permission --allow-fs=/ --deny-fs={FX}", "fs.watch")
+assert(r.find("DENIED fs.read") >= 0, %"watch must honor deny-fs over allow, got: {r}")
+r = Run("--permission --allow-fs=" + OTHER, "fs.watch")
+assert(r.find("DENIED fs.read") >= 0, %"watch with only a foreign grant must deny, got: {r}")
 
 fs.removeTree(FX)
 fs.removeTree(OTHER)

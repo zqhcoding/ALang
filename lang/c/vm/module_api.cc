@@ -2077,7 +2077,9 @@ static bool IsProtectedSignalName(const char *name) {
 
 // Shared verdict engine: 0 = proceed (audit already logged when the policy
 // says audit), 1 = denied, 2 = protected kill-switch resource (signal only).
-// Unknown capability names are ungated and proceed.
+// Unknown capability names are ungated and proceed on the query side
+// (CheckCapability allows allow/deny-list probing); the enforce side
+// (EnforceCapability) rejects them with a TypeError before this engine runs.
 static int CheckCapabilityVerdict(VM *vm, const char *capability, const char *resource) {
   if (vm == nullptr || capability == nullptr) {
     return 0;
@@ -2150,13 +2152,21 @@ static int ApiCheckCapability(LangModuleApi *api, const char *capability, const 
 
 static void ApiEnforceCapability(LangModuleApi *api, const char *capability, const char *resource) {
   auto *vm = static_cast<VM *>(api->vm);
+  CapabilityKind kind;
+  if (capability == nullptr || !CapabilityKindFromName(capability, kind)) {
+    // The enforce side must never silently proceed: an unregistered
+    // capability name means the module asks for a gate that does not exist
+    // (a typo or a stale name), so the intended denial would never fire.
+    // Fail loudly instead. The query side (CheckCapability) stays lenient
+    // for allow/deny-list probing.
+    const std::string name = capability != nullptr ? capability : "(null)";
+    api->ThrowTypedError(api, "TypeError", ("EnforceCapability: unknown capability name '" + name + "'").c_str());
+    return;
+  }
   if (CheckCapabilityVerdict(vm, capability, resource) == 0) {
     return;
   }
-  CapabilityKind kind;
-  if (capability != nullptr && CapabilityKindFromName(capability, kind)) {
-    vm->EnforceCapability(CapabilityDecision::Deny, kind, resource != nullptr ? resource : "");
-  }
+  vm->EnforceCapability(CapabilityDecision::Deny, kind, resource != nullptr ? resource : "");
 }
 
 static int64_t ApiGetQuota(LangModuleApi *api, const char *kind) {
@@ -2792,6 +2802,8 @@ void PopulateModuleApi(LangModuleApi *api, VM *vm, Object *namespaceObj) {
   api->GetThreadId = []() -> uint64_t {
     return static_cast<uint64_t>(std::hash<std::thread::id>{}(std::this_thread::get_id()));
   };
+  api->AddActivitySource = &LangEventLoopAddActivitySource;
+  api->RemoveActivitySource = &LangEventLoopRemoveActivitySource;
   api->PostEventLoopCallback = ApiPostEventLoopCallback;
   api->AddEventLoopTimer = ApiAddEventLoopTimer;
   api->DelEventLoopTimer = ApiDelEventLoopTimer;

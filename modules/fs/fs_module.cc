@@ -57,6 +57,9 @@ AL_API int LangModuleInit(LangModuleApi *api) {
   api->RegisterFunction(api, "isWritable", FsIsWritable, 1, nullptr);
   api->RegisterFunction(api, "size", FsSize, 1, nullptr);
   api->RegisterFunction(api, "stat", FsStat, 1, nullptr);
+  api->RegisterFunction(api, "watch", FsWatch, 1, nullptr);
+  api->RegisterFunction(api, "waitChange", FsWaitChange, 2, nullptr);
+  api->RegisterFunction(api, "unwatch", FsUnwatch, 1, nullptr);
   api->RegisterFunction(api, "realpath", FsRealpath, 1, nullptr);
   api->RegisterFunction(api, "chmod", FsChmod, 2, nullptr);
   api->RegisterFunction(api, "touch", FsTouch, 1, nullptr);

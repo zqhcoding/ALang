@@ -131,6 +131,11 @@ LANG_EV_API lang::EventLoop *LangEventLoopNew(void);
 LANG_EV_API void LangEventLoopFree(lang::EventLoop *loop);
 
 LANG_EV_API bool LangEventLoopHasWatchers(lang::EventLoop *loop);
+// Activity sources without an fd (a native watcher thread, e.g. the fs file
+// notification): they keep the idle-process pump from declaring the process
+// wedged while they are registered.
+LANG_EV_API void LangEventLoopAddActivitySource(void);
+LANG_EV_API void LangEventLoopRemoveActivitySource(void);
 // True when `fd` is present in the loop's watcher vector. The stdin
 // registration self-heal reads this (via RegisterStdinWatcherOnLoop) instead
 // of trusting the stdinWatching_ flag alone: a native-call discard path

@@ -1,7 +1,55 @@
 # tofix_issue_458 — 模块热重载落地
 
-- **状态**: open（2026-12-10 开发方实现；2026-12-12 按审计意见修订；2026-12-14 需求方验收退回：进程内的文件变更通知没有交付，见需求单"验收意见"一节）
+- **状态**: open（2026-12-10 开发方实现；2026-12-12 按审计意见修订；2026-12-14 需求方验收退回：进程内的文件变更通知没有交付，见需求单"验收意见"一节；2026-12-14 开发方交付进程内文件变更通知 fs.watch/fs.waitChange/fs.unwatch；2026-12-15 需求方复验退回：fs.watch 的能力门是空操作，见下"复验退回与修复"一节；2026-12-15 开发方修复门控，待需求方复验）
 - **对应需求单**: `reviews/issues/issue_458_module_hot_reload_20261210.md`
+
+## 设计（进程内文件变更通知，2026-12-14 补齐）
+
+需求单验收意见要求进程内的变更事件源（命令行 --watch 满足不了长期运行的交互进程）。交付形态采用验收
+意见允许的"恢复正在等待的协程"形态：
+
+- `fs.watch(path)`：在路径的目录树上登记递归监视，返回监视 id。OS 通知机制驱动（Linux inotify、
+  macOS kqueue EVFILT_VNODE、Windows ReadDirectoryChangesW），不用轮询。能力门：登记时探测路径
+  元数据，按 fs.read 判决（VM 分发层的 (module, function) 名单，未授权抛 `CapabilityError`）。
+  同一进程同时一个活动监视。
+- `fs.waitChange(id, timeoutMs=void)`：挂起调用协程（`CoroBlockWithAbandon` 的原生 park，超时用
+  事件循环定时器），变更发生时在 VM 线程恢复（`CoroUnblockByContext`，后台线程经
+  `PostEventLoopCallback` 投递）并返回变更路径；超时或 unwatch 返回 void。无等待者时到达的路径
+  积累在监视上，下一次 waitChange 立即返回。
+- `fs.unwatch(id)`：停止监视并释放资源，唤醒所有挂起的等待者（返回 void）。
+- **回调不能从事件循环 drain 直接调用**：drain 执行时协程可能阻塞在无帧上下文（实测 SIGSEGV），
+  ALang 回调只能在有协程帧的上下文运行——因此原生层交付"恢复等待者"形态，回调形态由调用方
+  （协程循环里 waitChange 后调用自己的回调）组装。
+- **空闲豁免**：事件循环新增 activity-source 计数（`LangEventLoopAddActivitySource`/
+  `RemoveActivitySource`，lang_module.h 的功能性 ABI 增补，提交内说明）；存在活动监视时
+  `HasWatchers` 为真，空闲泵检测（SPEC §19.3.1）不判卡死。
+- **批次合并**：同一批次内按变更路径去重（先写临时文件再改名一类的多事件合并为一条回调）。
+- **目录删除**：报告该目录路径后该目录不再产生事件，监视 id 有效，unwatch 返回 true。
+- Windows 的 WSAPoll 不能等待非 socket 句柄：后端线程阻塞在 per-directory 的 overlapped
+  RDCW 上（WaitForMultipleObjects，200ms 轮转保证停止延迟），变更经投递到 VM 线程。
+
+端到端守卫：`tests/fs/test_fs_watch_wait.al`（创建、内容修改、无等待者积累、超时、unwatch 唤醒、
+未知 id、二次 watch 拒绝）。三平台验收用例同形态（另一进程改文件，等待方在超时前收到路径）。
+
+## 复验退回与修复（门控缺陷，2026-12-15）
+
+需求方复验结论：fs.watch 的能力门是空操作。实现传入的能力名 "fs" 不在已登记能力名表
+（fs.read/fs.write/net.connect/net.listen/env.*/run.spawn/native.load/eval/signal/exit.handler/
+terminal/gc.collect）中，判决引擎对未登记名按既有契约放行，检查没有产生任何拒绝。
+
+修复（对齐 fs 模块其余函数的单一门控层架构）：
+
+- VM 分发层的 (module, function) 名单把 "watch" 归入 fs.read 元数据读取族（与 exists/stat 同层），
+  在原生函数体之前判决：未授权抛 `CapabilityError`，`--allow-fs-read` 放行，`--deny-fs` 优先，
+  范围外的授予拒绝。
+- 删除 FsWatch 里的显式 EnforceCapability 调用（能力名错误，且与名单层重复）。
+- 模块侧 EnforceCapability API 对未登记能力名响亮抛 TypeError；查询侧 CheckCapability 保持宽容
+  （allow/deny 探测语义）。传错能力名当场暴露，不再静默空操作。
+- fs.waitChange/fs.unwatch 不接触路径元数据，不加门。
+
+守卫：`tests/SPEC/20_governance/3_capability_gates/gate_sidefx_child.al` 增加 fs.watch 分支
+（child 内 unwatch 清理），门控矩阵 `test_capability_fs_gate_matrix.al` 新增四行：无授权拒绝
+fs.read、`--allow-fs-read` 放行、deny 优先、外部授予拒绝。
 
 ## 设计（需求单中的方案三：语言级 reload 入口；--watch 工具链留待后续）
 

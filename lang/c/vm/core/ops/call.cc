@@ -4576,8 +4576,18 @@ Result VM::Run(const std::vector<Argument> &args) {
                        GetCurrentColLen());
   }
   currentForDump_ = this;
-  // Set entry script directory as primary module search path (replaces cwd)
+  // Set entry script directory as primary module search path (replaces cwd).
+  // A --code entry has no script directory: modules resolve against the
+  // current working directory (matching a script run from it), which also
+  // lets reload find the source file of a search-path module.
   std::string entryDir = std::filesystem::path(filename_).parent_path().string();
+  if (entryDir.empty()) {
+    std::error_code ec;
+    entryDir = std::filesystem::current_path(ec).string();
+    if (ec) {
+      entryDir = ".";
+    }
+  }
   nativeModuleLoader_.SetEntryDirectory(entryDir);
 
   constexpr size_t codeIndex = 0;

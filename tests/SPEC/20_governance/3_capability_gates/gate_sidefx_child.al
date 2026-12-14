@@ -97,6 +97,9 @@ try {
     s.stop()
   } else if op == "http.staticFile" {
     http.staticFile({"path": "/w.txt"}, FX)
+  } else if op == "fs.watch" {
+    id = fs.watch(FX)
+    fs.unwatch(id)
   } else {
     print("UNKNOWN-OP")
     sys.exit(2)
