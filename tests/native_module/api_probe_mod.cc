@@ -9,6 +9,8 @@
 //   make_unconsumed  -> Make* several values, returns void (call-end sweep probe)
 //   obj_roundtrip    -> MakeObject + SetAttr(name/age)      (object creation route)
 //   list_consume     -> ListAppend(args[0], MakeString)     (container consumption route)
+//   dict_put_into    -> DictPut(args[0], MakeString, MakeInt) (dict write event route)
+//   set_add_into     -> SetAdd(args[0], MakeInt)              (set write event route)
 //   throw_plain      -> ThrowError                          (plain RuntimeError)
 //   throw_typed      -> ThrowTypedError "ProbeError"        (typed, MRO matching)
 //   throw_ex         -> ThrowTypedErrorEx + INT/FLOAT/STR extAttrs
@@ -126,6 +128,26 @@ static LangSlot ProbeListConsume(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeVoid();
   }
   api->ListAppend(api, &args[0], MkStr(api, "pushed-by-native"));
+  return api->MakeVoid();
+}
+
+// Dict write-event route: the dict is created by the caller, the key and
+// the value are fresh Make* handouts (DictPut consumes the value's pin).
+static LangSlot ProbeDictPutInto(LangModuleApi *api, LangSlot *args, int argc) {
+  if (argc < 1 || args[0].type != LANG_SLOT_OBJECT) {
+    return api->MakeVoid();
+  }
+  api->DictPut(api, &args[0], MkStr(api, "put-by-native"), api->MakeInt(77));
+  return api->MakeVoid();
+}
+
+// Set write-event route: the set is created by the caller, the element is a
+// fresh Make* handout (SetAdd consumes its pin).
+static LangSlot ProbeSetAddInto(LangModuleApi *api, LangSlot *args, int argc) {
+  if (argc < 1 || args[0].type != LANG_SLOT_OBJECT) {
+    return api->MakeVoid();
+  }
+  api->SetAdd(api, &args[0], api->MakeInt(78));
   return api->MakeVoid();
 }
 
@@ -530,6 +552,8 @@ extern "C" AL_API int LangModuleInit(LangModuleApi *api) {
   api->RegisterFunction(api, "makeUnconsumed", ProbeMakeUnconsumed, 0, nullptr);
   api->RegisterFunction(api, "objRoundtrip", ProbeObjRoundtrip, 0, nullptr);
   api->RegisterFunction(api, "listConsume", ProbeListConsume, 1, nullptr);
+  api->RegisterFunction(api, "dictPutInto", ProbeDictPutInto, 1, nullptr);
+  api->RegisterFunction(api, "setAddInto", ProbeSetAddInto, 1, nullptr);
   api->RegisterFunction(api, "sumArgs", ProbeSumArgs, -1, nullptr);
   api->RegisterFunction(api, "weightedSumArgs", ProbeWeightedSumArgs, -1, nullptr);
   api->RegisterFunction(api, "throwPlain", ProbeThrowPlain, 0, nullptr);

@@ -1680,7 +1680,8 @@ void VM::InstCallMethod(ssize_t offset) {
             }
             Slot result = Slot::Int(arr->intElements.back());
             arr->intElements.pop_back();
-            NotifyContainerWrite(obj, "pop", Slot::Int(arr->Len()), Slot::Void());
+            // A removal write carries the removed element as its value.
+            NotifyContainerWrite(obj, "pop", Slot::Int(arr->Len()), result);
             for (size_t i = 0; i < argsSize + 2; ++i) {
               CurrentStack().PopBack();
             }
@@ -1694,7 +1695,8 @@ void VM::InstCallMethod(ssize_t offset) {
           }
           Slot result = std::move(elements.back());
           elements.pop_back();
-          NotifyContainerWrite(obj, "pop", Slot::Int(arr->Len()), Slot::Void());
+          // A removal write carries the removed element as its value.
+          NotifyContainerWrite(obj, "pop", Slot::Int(arr->Len()), result);
           for (size_t i = 0; i < argsSize + 2; ++i) {
             CurrentStack().PopBack();
           }
@@ -1719,6 +1721,7 @@ void VM::InstCallMethod(ssize_t offset) {
       if (methodStr) {
         if (argsSize >= 1 && methodStr == CachedMethodName(3)) {
           bool found = obj->dictData->entries.Contains(CurrentStack()[CurrentStack().Size() - argsSize]);
+          NotifyContainerRead(obj, CurrentStack()[CurrentStack().Size() - argsSize]);
           for (size_t i = 0; i < argsSize + 2; ++i) {
             CurrentStack().PopBack();
           }
@@ -1736,16 +1739,19 @@ void VM::InstCallMethod(ssize_t offset) {
             } else {
               result = Slot::Void();
             }
+            NotifyContainerRead(obj, CurrentStack()[CurrentStack().Size() - argsSize]);
             for (size_t i = 0; i < argsSize + 2; ++i) {
               CurrentStack().PopBack();
             }
             CurrentStack().EmplaceBack(std::move(result));
             return;
           }
+          Slot valueCopy = *found;  // copy before the pops (temp-container refs)
+          NotifyContainerRead(obj, CurrentStack()[CurrentStack().Size() - argsSize]);
           for (size_t i = 0; i < argsSize + 2; ++i) {
             CurrentStack().PopBack();
           }
-          CurrentStack().EmplaceBack(*found);
+          CurrentStack().EmplaceBack(std::move(valueCopy));
           return;
         }
       }
@@ -1783,6 +1789,7 @@ void VM::InstCallMethod(ssize_t offset) {
         }
         if (argsSize >= 1 && methodStr == CachedMethodName(3)) {
           bool found = obj->setData->members.Contains(CurrentStack()[CurrentStack().Size() - argsSize]);
+          NotifyContainerRead(obj, CurrentStack()[CurrentStack().Size() - argsSize]);
           for (size_t i = 0; i < argsSize + 2; ++i) {
             CurrentStack().PopBack();
           }
@@ -2596,7 +2603,8 @@ void VM::InstCallMethodImm(ssize_t offset) {
             }
             int64_t val = arr->intElements.back();
             arr->intElements.pop_back();
-            NotifyContainerWrite(obj, "pop", Slot::Int(arr->Len()), Slot::Void());
+            // A removal write carries the removed element as its value.
+            NotifyContainerWrite(obj, "pop", Slot::Int(arr->Len()), Slot::Int(val));
             for (size_t i = 0; i < argsSize + 1; ++i) {
               CurrentStack().PopBack();
             }
@@ -2609,7 +2617,8 @@ void VM::InstCallMethodImm(ssize_t offset) {
           }
           Slot result = std::move(arr->elements.back());
           arr->elements.pop_back();
-          NotifyContainerWrite(obj, "pop", Slot::Int(arr->Len()), Slot::Void());
+          // A removal write carries the removed element as its value.
+          NotifyContainerWrite(obj, "pop", Slot::Int(arr->Len()), result);
           for (size_t i = 0; i < argsSize + 1; ++i) {
             CurrentStack().PopBack();
           }
@@ -2633,6 +2642,7 @@ void VM::InstCallMethodImm(ssize_t offset) {
       if (methodStr) {
         if (argsSize >= 1 && methodStr == CachedMethodName(3)) {
           bool found = obj->dictData->entries.Contains(CurrentStack()[CurrentStack().Size() - argsSize]);
+          NotifyContainerRead(obj, CurrentStack()[CurrentStack().Size() - argsSize]);
           for (size_t i = 0; i < argsSize + 1; ++i) {
             CurrentStack().PopBack();
           }
@@ -2650,16 +2660,19 @@ void VM::InstCallMethodImm(ssize_t offset) {
             } else {
               result = Slot::Void();
             }
+            NotifyContainerRead(obj, CurrentStack()[CurrentStack().Size() - argsSize]);
             for (size_t i = 0; i < argsSize + 1; ++i) {
               CurrentStack().PopBack();
             }
             CurrentStack().EmplaceBack(std::move(result));
             return;
           }
+          Slot valueCopy2 = *found;  // copy before the pops (temp-container refs)
+          NotifyContainerRead(obj, CurrentStack()[CurrentStack().Size() - argsSize]);
           for (size_t i = 0; i < argsSize + 1; ++i) {
             CurrentStack().PopBack();
           }
-          CurrentStack().EmplaceBack(*found);
+          CurrentStack().EmplaceBack(std::move(valueCopy2));
           return;
         }
       }
@@ -2707,6 +2720,7 @@ void VM::InstCallMethodImm(ssize_t offset) {
         }
         if (argsSize >= 1 && methodStr == CachedMethodName(3)) {
           bool found = obj->setData->members.Contains(CurrentStack()[CurrentStack().Size() - argsSize]);
+          NotifyContainerRead(obj, CurrentStack()[CurrentStack().Size() - argsSize]);
           for (size_t i = 0; i < argsSize + 1; ++i) {
             CurrentStack().PopBack();
           }
@@ -3104,7 +3118,8 @@ void VM::InstLoadLocalCallMethodImm(ssize_t offset) {
           }
           int64_t val = arr->intElements.back();
           arr->intElements.pop_back();
-          NotifyContainerWrite(obj, "pop", Slot::Int(arr->Len()), Slot::Void());
+          // A removal write carries the removed element as its value.
+          NotifyContainerWrite(obj, "pop", Slot::Int(arr->Len()), Slot::Int(val));
           CurrentStack().EmplaceBack(Slot::Int(val));
           return;
         }
@@ -3114,7 +3129,8 @@ void VM::InstLoadLocalCallMethodImm(ssize_t offset) {
         }
         Slot result = std::move(arr->elements.back());
         arr->elements.pop_back();
-        NotifyContainerWrite(obj, "pop", Slot::Int(arr->Len()), Slot::Void());
+        // A removal write carries the removed element as its value.
+        NotifyContainerWrite(obj, "pop", Slot::Int(arr->Len()), result);
         CurrentStack().EmplaceBack(std::move(result));
         return;
       }
@@ -3797,6 +3813,7 @@ void VM::InstCallBuiltinMethod(ssize_t offset) {
         throw TypeError("contains() called on non-dict/non-set object", GetCurrentFileName(), GetCurrentLineno(),
                         GetCurrentColStart(), GetCurrentColLen());
       }
+      NotifyContainerRead(obj, CurrentStack()[CurrentStack().Size() - argsSize]);
       for (size_t i = 0; i < argsSize + 1; ++i) {
         CurrentStack().PopBack();
       }

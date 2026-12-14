@@ -1,5 +1,5 @@
 # alang gc leak canary v1
-heap live=85 interned=58 moduleNs=5 nativeHeld=0 nativeHeldReachable=20
+heap live=78 interned=58 moduleNs=5 nativeHeld=0 nativeHeldReachable=13
 leak objects=2 components=1 islandMembers=2 danglingRoots=0 candidatePinned=0 birthPinned=0 abandonedNewborns(note)=0
 island rank=1 members=2 dangling=0
   hist type=Object class=Node count=2

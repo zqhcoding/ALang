@@ -95,6 +95,7 @@ TESTS=(
   "bigstring_container_churn:mem_gc_bigstring_container_churn.al:AL_GC_THRESHOLD=5000"
   "edge:mem_edge.al:"
   "coro_lifecycle:mem_coro_lifecycle.al:AL_GC_THRESHOLD=5000"
+  "container_observe:mem_container_observe.al:AL_GC_THRESHOLD=5000"
   "coro_abandon:mem_coro_abandon.al:AL_GC_THRESHOLD=5000"
   "exception_churn:mem_exception_churn.al:AL_GC_THRESHOLD=5000:5000"
   "closure_capture:mem_closure_capture.al:AL_GC_THRESHOLD=5000"

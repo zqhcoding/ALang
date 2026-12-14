@@ -32,6 +32,7 @@
 #include <condition_variable>
 #include <csetjmp>
 #include <deque>
+#include <unordered_set>
 #include <mutex>
 #include <string>
 #include <tuple>
@@ -154,6 +155,12 @@ struct VMExec {
   // (pump round-robin) is contained on the handle and delivered when an
   // observer actually arrives - the parallel deferred-fatal contract.
   HeapFrame *observerDriveTarget_{nullptr};
+  // Trackable-container reentrancy guard (per execution context): the
+  // containers whose observer callbacks are currently running on this
+  // executor. A write or read of a container that is already on this set
+  // inside its own callback is rejected with a RuntimeError (the callback
+  // mutating the same container re-enters the notify path).
+  std::unordered_set<const void *> notifyingContainers_;
   // Coroutine GC safety - points to the saved main stack during RunCoroSlice
   // execution so GcMarkRoots can trace it. nullptr when no coroutine runs.
   std::vector<Frame> *coroSavedStack_{nullptr};

@@ -120,16 +120,27 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
     } else {
       result = std::move(*found);
       entries.Erase(args[0]);
+      // A removal write carries the removed element as its value.
+      NotifyContainerWrite(dictObj, "pop", args[0], result);
     }
   } else if (method == "remove") {
     if (args.empty()) {
       throw TypeError("dict.remove() requires a key argument", GetCurrentFileName(), GetCurrentLineno(),
                       GetCurrentColStart(), GetCurrentColLen());
     }
-    entries.Erase(args[0]);
+    Slot *found = entries.Find(args[0]);
+    if (found != nullptr) {
+      Slot removed = *found;
+      entries.Erase(args[0]);
+      // A removal write carries the removed element as its value.
+      NotifyContainerWrite(dictObj, "remove", args[0], removed);
+    }
     result = Slot::MakeObject(dictObj);
   } else if (method == "clear") {
     entries.Clear();
+    // The cleared keys are unknown in bulk; a single void-key event marks
+    // the clear.
+    NotifyContainerWrite(dictObj, "clear", Slot::Void(), Slot::Void());
     result = Slot::MakeObject(dictObj);
   } else if (method == "merge") {
     if (args.empty() || args[0].Type() != SlotObject) {
@@ -141,7 +152,10 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
       throw TypeError("dict.merge() argument must be a dict", GetCurrentFileName(), GetCurrentLineno(),
                       GetCurrentColStart(), GetCurrentColLen());
     }
-    otherObj->dictData->entries.ForEach([&](const Slot &key, Slot &val) { entries[key] = val; });
+    otherObj->dictData->entries.ForEach([&](const Slot &key, Slot &val) {
+      entries[key] = val;
+      NotifyContainerWrite(dictObj, "merge", key, val);
+    });
     result = Slot::MakeObject(dictObj);
 
     // === Query (return value) ===
@@ -152,6 +166,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
                       GetCurrentColStart(), GetCurrentColLen());
     }
     result = Slot::Bool(entries.Contains(args[0]));
+    NotifyContainerRead(dictObj, args[0]);
   } else if (method == "get") {
     if (args.empty()) {
       throw TypeError("dict.get() requires a key argument", GetCurrentFileName(), GetCurrentLineno(),
@@ -165,6 +180,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
     } else {
       result = Slot::Void();
     }
+    NotifyContainerRead(dictObj, args[0]);
   } else if (method == "keys") {
     Object *listObj = GcNew<Object>();
     GcRef(reinterpret_cast<GcHeader *>(listObj));
@@ -176,7 +192,10 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
     listObj->SetListData(listData);
     listData->intMode = false;
     listData->elements.reserve(entries.Size());
-    entries.ForEach([&](const Slot &key, Slot &val) { listData->elements.emplace_back(key); });
+    entries.ForEach([&](const Slot &key, Slot &val) {
+      listData->elements.emplace_back(key);
+      NotifyContainerRead(dictObj, key);
+    });
     result = Slot::MakeObject(listObj);
     GcUnref(reinterpret_cast<GcHeader *>(listObj));
   } else if (method == "values") {
@@ -190,7 +209,10 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
     listObj->SetListData(listData);
     listData->intMode = false;
     listData->elements.reserve(entries.Size());
-    entries.ForEach([&](const Slot &key, Slot &val) { listData->elements.emplace_back(val); });
+    entries.ForEach([&](const Slot &key, Slot &val) {
+      listData->elements.emplace_back(val);
+      NotifyContainerRead(dictObj, key);
+    });
     result = Slot::MakeObject(listObj);
     GcUnref(reinterpret_cast<GcHeader *>(listObj));
   } else if (method == "items") {
@@ -218,6 +240,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
       Slot pairSlot = Slot::MakeObject(pairObj);
       GcUnref(reinterpret_cast<GcHeader *>(pairObj));
       listData->elements.emplace_back(std::move(pairSlot));
+      NotifyContainerRead(dictObj, key);
     });
     result = Slot::MakeObject(listObj);
     GcUnref(reinterpret_cast<GcHeader *>(listObj));

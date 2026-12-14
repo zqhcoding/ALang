@@ -97,6 +97,9 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
       throw IndexError("list.pop() on empty list", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                        GetCurrentColLen());
     }
+    // The removal write names the index the element occupied and carries the
+    // removed element as its value.
+    ssize_t popIndex = listLen - 1;
     if (data.intMode) {
       if (args.empty()) {
         result = Slot::Int(data.intElements.back());
@@ -110,6 +113,7 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
           throw IndexError("list.pop() index out of bounds: " + std::to_string(index), GetCurrentFileName(),
                            GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
         }
+        popIndex = index;
         result = Slot::Int(data.intElements[static_cast<size_t>(index)]);
         data.intElements.erase(data.intElements.begin() + static_cast<ptrdiff_t>(index));
       } else {
@@ -129,6 +133,7 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
           throw IndexError("list.pop() index out of bounds: " + std::to_string(index), GetCurrentFileName(),
                            GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
         }
+        popIndex = index;
         result = std::move(data.elements[static_cast<size_t>(index)]);
         data.elements.erase(data.elements.begin() + static_cast<ptrdiff_t>(index));
       } else {
@@ -136,7 +141,7 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
                         GetCurrentColStart(), GetCurrentColLen());
       }
     }
-    NotifyContainerWrite(arr, "pop", Slot::Int(listLen - 1), Slot::Void());
+    NotifyContainerWrite(arr, "pop", Slot::Int(popIndex), result);
     return result;
   }
   // For all remaining methods, flush intElements and operate on elements.
@@ -169,6 +174,7 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
                       GetCurrentColStart(), GetCurrentColLen());
     }
     bool found = false;
+    Slot removed;
     for (size_t i = 0; i < elements.size(); ++i) {
       if (elements[i].Type() == args[0].Type()) {
         bool match = false;
@@ -194,6 +200,7 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
             break;
         }
         if (match) {
+          removed = elements[i];
           elements.erase(elements.begin() + static_cast<ptrdiff_t>(i));
           found = true;
           break;
@@ -205,14 +212,17 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
                        GetCurrentColStart(), GetCurrentColLen());
     }
     result = Slot::MakeObject(arr);
-    NotifyContainerWrite(arr, "remove", args.size() >= 1 ? args[0] : Slot::Void(), Slot::Void());
+    // The removal write carries the removed element as its value.
+    NotifyContainerWrite(arr, "remove", args[0], removed);
   } else if (method == "contains") {
     if (args.empty()) {
       throw TypeError("list.contains() requires an argument", GetCurrentFileName(), GetCurrentLineno(),
                       GetCurrentColStart(), GetCurrentColLen());
     }
     bool found = false;
-    for (auto &elem : elements) {
+    for (size_t scanIdx = 0; scanIdx < elements.size(); ++scanIdx) {
+      const Slot &elem = elements[scanIdx];
+      NotifyContainerRead(arr, Slot::Int(static_cast<ssize_t>(scanIdx)));
       if (elem.Type() == args[0].Type()) {
         switch (elem.Type()) {
           case SlotInt:
@@ -249,6 +259,7 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
     }
     ssize_t foundIndex = -1;
     for (size_t i = 0; i < elements.size(); ++i) {
+      NotifyContainerRead(arr, Slot::Int(static_cast<ssize_t>(i)));
       if (elements[i].Type() == args[0].Type()) {
         bool match = false;
         switch (elements[i].Type()) {
@@ -286,7 +297,9 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
                       GetCurrentColStart(), GetCurrentColLen());
     }
     ssize_t cnt = 0;
-    for (auto &elem : elements) {
+    for (size_t scanIdx = 0; scanIdx < elements.size(); ++scanIdx) {
+      const Slot &elem = elements[scanIdx];
+      NotifyContainerRead(arr, Slot::Int(static_cast<ssize_t>(scanIdx)));
       if (elem.Type() == args[0].Type()) {
         bool match = false;
         switch (elem.Type()) {
@@ -339,12 +352,14 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
                        GetCurrentColLen());
     }
     result = elements.front();
+    NotifyContainerRead(arr, Slot::Int(0));
   } else if (method == "last") {
     if (elements.empty()) {
       throw IndexError("list.last() on empty list", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                        GetCurrentColLen());
     }
     result = elements.back();
+    NotifyContainerRead(arr, Slot::Int(static_cast<ssize_t>(elements.size()) - 1));
   } else if (method == "empty") {
     result = Slot::Bool(elements.empty());
     result = Slot::Bool(elements.empty());
@@ -405,6 +420,7 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
     const std::string sep(sepData.data(), sepData.size());
     std::string joined;
     for (size_t i = 0; i < elements.size(); ++i) {
+      NotifyContainerRead(arr, Slot::Int(static_cast<ssize_t>(i)));
       if (i > 0) {
         joined += sep;
       }
@@ -510,10 +526,12 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
 
     if (step > 0 && start < end) {
       for (ssize_t i = start; i < end; i += step) {
+        NotifyContainerRead(arr, Slot::Int(i));
         newData->elements.emplace_back(elements[static_cast<size_t>(i)]);
       }
     } else if (step < 0 && start > end) {
       for (ssize_t i = start; i > end; i += step) {
+        NotifyContainerRead(arr, Slot::Int(i));
         newData->elements.emplace_back(elements[static_cast<size_t>(i)]);
       }
     }
@@ -535,7 +553,9 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
     newObj->SetListData(newData);
     newData->intMode = false;
 
-    for (auto &elem : elements) {
+    for (size_t flatIdx = 0; flatIdx < elements.size(); ++flatIdx) {
+      NotifyContainerRead(arr, Slot::Int(static_cast<ssize_t>(flatIdx)));
+      auto &elem = elements[flatIdx];
       if (elem.Type() == SlotObject) {
         Object *subObj = static_cast<Object *>(elem.GetPtr());
         if (subObj->listData != nullptr) {
@@ -579,7 +599,9 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
     newObj->SetListData(newData);
     newData->intMode = false;
 
-    for (auto &elem : elements) {
+    for (size_t uniqIdx = 0; uniqIdx < elements.size(); ++uniqIdx) {
+      NotifyContainerRead(arr, Slot::Int(static_cast<ssize_t>(uniqIdx)));
+      auto &elem = elements[uniqIdx];
       if (!IsLegalContainerKey(elem)) {
         throw TypeError(
           "list.unique() element must be a hashable value type (int, float, bool, str, bytes) or a class "
@@ -635,7 +657,9 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
     // caller's SlotArgsView points into, and a callback exception would skip
     // the paired PopBack and desync the stack.
 
-    for (auto &elem : snapList->elements) {
+    for (size_t mapIdx = 0; mapIdx < snapList->elements.size(); ++mapIdx) {
+      NotifyContainerRead(arr, Slot::Int(static_cast<ssize_t>(mapIdx)));
+      auto &elem = snapList->elements[mapIdx];
       std::vector<Slot> callArgs = {elem};
       Slot mapped = CallFunctionAndReturn(funcCodeIndex, funcModule, funcUpvalues, callArgs);
       newData->elements.emplace_back(std::move(mapped));
@@ -675,7 +699,9 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
     newObj->SetListData(newData);
     newData->intMode = false;
 
-    for (auto &elem : snapList->elements) {
+    for (size_t filterIdx = 0; filterIdx < snapList->elements.size(); ++filterIdx) {
+      NotifyContainerRead(arr, Slot::Int(static_cast<ssize_t>(filterIdx)));
+      auto &elem = snapList->elements[filterIdx];
       std::vector<Slot> callArgs = {elem};
       Slot filtered = CallFunctionAndReturn(funcCodeIndex, funcModule, funcUpvalues, callArgs);
       if (IsTruthy(filtered)) {
@@ -725,15 +751,19 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
       if (args.size() >= 2) {
         accumulator = args[1];
         accRoot.Set(accumulator);
-        for (auto &elem : snapList->elements) {
+        for (size_t redIdx = 0; redIdx < snapList->elements.size(); ++redIdx) {
+          NotifyContainerRead(arr, Slot::Int(static_cast<ssize_t>(redIdx)));
+          auto &elem = snapList->elements[redIdx];
           std::vector<Slot> callArgs = {accumulator, elem};
           accumulator = CallFunctionAndReturn(funcCodeIndex, funcModule, funcUpvalues, callArgs);
           accRoot.Set(accumulator);
         }
       } else {
+        NotifyContainerRead(arr, Slot::Int(0));
         accumulator = snapList->elements[0];
         accRoot.Set(accumulator);
         for (size_t i = 1; i < snapList->elements.size(); ++i) {
+          NotifyContainerRead(arr, Slot::Int(static_cast<ssize_t>(i)));
           std::vector<Slot> callArgs = {accumulator, snapList->elements[i]};
           accumulator = CallFunctionAndReturn(funcCodeIndex, funcModule, funcUpvalues, callArgs);
           accRoot.Set(accumulator);
@@ -743,6 +773,10 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
       GcUnref(reinterpret_cast<GcHeader *>(snapList));
     }
   } else if (method == "toString") {
+    // The formatter reads every element; fire the read events for them.
+    for (size_t tsIdx = 0; tsIdx < elements.size(); ++tsIdx) {
+      NotifyContainerRead(arr, Slot::Int(static_cast<ssize_t>(tsIdx)));
+    }
     std::string arrStr = ToString(Slot::MakeObject(arr));
     result = Slot::String(MakeDataString(std::move(arrStr)));
   } else if (method == "to_string") {

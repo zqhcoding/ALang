@@ -100,23 +100,40 @@ inline void ForEachGcChild(VM *vm, GcHeader *obj, SlotFn &&visitSlot, HeaderFn &
     }
     case GcType_List: {
       auto guard = walkGuard();
-      for (auto &e : reinterpret_cast<List *>(obj)->elements) {
+      auto *l = reinterpret_cast<List *>(obj);
+      for (auto &e : l->elements) {
         visitSlot(e);
+      }
+      // Observer callbacks are GC children: the container keeps them alive
+      // while it does.
+      if (l->observers != nullptr) {
+        visitSlot(l->observers->writeFn);
+        visitSlot(l->observers->readFn);
       }
       break;
     }
     case GcType_Dict: {
       auto guard = walkGuard();
-      reinterpret_cast<Dict *>(obj)->entries.ForEach([&visitSlot](const Slot &key, Slot &value) {
+      auto *d = reinterpret_cast<Dict *>(obj);
+      d->entries.ForEach([&visitSlot](const Slot &key, Slot &value) {
         visitSlot(key);
         visitSlot(value);
       });
+      if (d->observers != nullptr) {
+        visitSlot(d->observers->writeFn);
+        visitSlot(d->observers->readFn);
+      }
       break;
     }
     case GcType_Set: {
       auto guard = walkGuard();
-      for (const Slot &m : reinterpret_cast<Set *>(obj)->members) {
+      auto *s = reinterpret_cast<Set *>(obj);
+      for (const Slot &m : s->members) {
         visitSlot(m);
+      }
+      if (s->observers != nullptr) {
+        visitSlot(s->observers->writeFn);
+        visitSlot(s->observers->readFn);
       }
       break;
     }

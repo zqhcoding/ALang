@@ -76,7 +76,12 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const SlotAr
       throw TypeError("set.remove() requires an element argument", GetCurrentFileName(), GetCurrentLineno(),
                       GetCurrentColStart(), GetCurrentColLen());
     }
+    bool existed = members.Contains(args[0]);
     members.Erase(args[0]);
+    if (existed) {
+      // A removal write carries the removed element as its value.
+      NotifyContainerWrite(setObj, "remove", args[0], args[0]);
+    }
     result = Slot::MakeObject(setObj);
   } else if (method == "pop") {
     if (members.Empty()) {
@@ -90,8 +95,11 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const SlotAr
     }
     result = popped;
     members.Erase(popped);
+    // A removal write carries the removed element as its value.
+    NotifyContainerWrite(setObj, "pop", popped, popped);
   } else if (method == "clear") {
     members.Clear();
+    NotifyContainerWrite(setObj, "clear", Slot::Void(), Slot::Void());
     result = Slot::MakeObject(setObj);
 
     // === Query (return value) ===
@@ -102,7 +110,7 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const SlotAr
                       GetCurrentColStart(), GetCurrentColLen());
     }
     result = Slot::Bool(members.Contains(args[0]));
-    result = Slot::Bool(members.Contains(args[0]));
+    NotifyContainerRead(setObj, args[0]);
   } else if (method == "empty") {
     result = Slot::Bool(members.Empty());
     result = Slot::Bool(members.Empty());

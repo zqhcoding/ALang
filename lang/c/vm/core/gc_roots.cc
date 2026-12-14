@@ -161,9 +161,15 @@ bool SweepLiveScanChildren(GcHeader *holder, GcHeader *victim, std::string &edge
       break;
     }
     case GcType_List: {
-      auto &elements = reinterpret_cast<List *>(holder)->elements;
+      auto *l = reinterpret_cast<List *>(holder);
+      auto &elements = l->elements;
       for (size_t i = 0; i < elements.size(); ++i) {
         if (hit(elements[i], "elem[" + std::to_string(i) + "]")) {
+          return true;
+        }
+      }
+      if (l->observers != nullptr) {
+        if (hit(l->observers->writeFn, "observers.writeFn") || hit(l->observers->readFn, "observers.readFn")) {
           return true;
         }
       }
@@ -172,7 +178,8 @@ bool SweepLiveScanChildren(GcHeader *holder, GcHeader *victim, std::string &edge
     case GcType_Dict: {
       size_t idx = 0;
       bool found = false;
-      reinterpret_cast<Dict *>(holder)->entries.ForEach([&](const Slot &key, Slot &value) {
+      auto *d = reinterpret_cast<Dict *>(holder);
+      d->entries.ForEach([&](const Slot &key, Slot &value) {
         if (found) {
           return;
         }
@@ -185,19 +192,34 @@ bool SweepLiveScanChildren(GcHeader *holder, GcHeader *victim, std::string &edge
         }
         ++idx;
       });
+      if (!found && d->observers != nullptr) {
+        if (d->observers->writeFn.GcPtr() == victim) {
+          edgeOut = "observers.writeFn";
+          found = true;
+        } else if (d->observers->readFn.GcPtr() == victim) {
+          edgeOut = "observers.readFn";
+          found = true;
+        }
+      }
       if (found) {
         return true;
       }
       break;
     }
     case GcType_Set: {
-      auto &members = reinterpret_cast<Set *>(holder)->members;
+      auto *s = reinterpret_cast<Set *>(holder);
+      auto &members = s->members;
       size_t idx = 0;
       for (const Slot &m : members) {
         if (hit(m, "member[" + std::to_string(idx) + "]")) {
           return true;
         }
         ++idx;
+      }
+      if (s->observers != nullptr) {
+        if (hit(s->observers->writeFn, "observers.writeFn") || hit(s->observers->readFn, "observers.readFn")) {
+          return true;
+        }
       }
       break;
     }

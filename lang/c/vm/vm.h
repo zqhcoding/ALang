@@ -1398,6 +1398,25 @@ class VM {
   const std::string &filename() const;
 
  public:
+  // Trackable containers (container read/write observation).
+  // The tracked test is one header-flag mask (fast path); the callbacks live
+  // in the container data's lazily allocated ContainerObservers.
+  bool ContainerTracked(const GcHeader *h) const;
+  void SetContainerTracked(GcHeader *h, bool on);
+  // Fire the write observer (if registered): callback([container, op, key,
+  // newValue]). Reads the callbacks through the container's own observers
+  // (the temp root guards the container across the nested execution).
+  void NotifyContainerWrite(Object *container, const char *op, const Slot &key, const Slot &newValue);
+  // Fire the read observer: callback([container, key]).
+  void NotifyContainerRead(Object *container, const Slot &key);
+  // Registers observeWrite/observeRead callbacks on a container (or clears
+  // with a void fn). Also sets/clears the tracked header flag and forces the
+  // intMode flush (a tracked int list must be a cycle candidate).
+  void AttachContainerObservers(Object *container, bool isWrite, const Slot &fn);
+  // Lazily attaches THIS container's observer set to a child container read
+  // out of / written into a tracked parent (deep state tracking).
+  void PropagateObserversToChild(Object *parent, Object *child);
+
   friend int64_t lang::jit::JitCallMethodRuntime(int64_t, int64_t, int64_t, int64_t, int32_t *);
   friend int64_t lang::jit::JitLoadGlobal(int64_t, int32_t *);
   friend int64_t lang::jit::JitNewObject(int64_t, int64_t, int64_t, int32_t *);
@@ -1958,29 +1977,6 @@ class VM {
 
   // Handle array/list method dispatch
   Slot HandleListMethod(Object *arr, const std::string &method, const SlotArgsView &args);
-  // Trackable containers (issue-family: container read/write observation).
-  // The tracked test is one header-flag mask (fast path); the callbacks live
-  // in the container data's lazily allocated ContainerObservers.
-  bool ContainerTracked(const GcHeader *h) const;
-  void SetContainerTracked(GcHeader *h, bool on);
-  // Fire the write observer (if registered): callback([container, op, key,
-  // newValue]). Reads the callbacks through the container's own observers
-  // (the temp root guards the container across the nested execution).
-  void NotifyContainerWrite(Object *container, const char *op, const Slot &key, const Slot &newValue);
-  // Fire the read observer: callback([container, key]).
-  void NotifyContainerRead(Object *container, const Slot &key);
-  // Registers observeWrite/observeRead callbacks on a container (or clears
-  // with a void fn). Also sets/clears the tracked header flag and forces the
-  // intMode flush (a tracked int list must be a cycle candidate).
-  void AttachContainerObservers(Object *container, bool isWrite, const Slot &fn);
-  // Lazily attaches THIS container's observer set to a child container read
-  // out of / written into a tracked parent (deep state tracking).
-  void PropagateObserversToChild(Object *parent, Object *child);
-  // Clears all compiled traces: called once on the first observe
-  // registration (compiled subscript traces bypass observation, and the
-  // record-time tracked check only guards future traces).
-  void InvalidateTracesForTracking();
-
   // Handle dict/map method dispatch
   Slot HandleDictMethod(Object *dict, const std::string &method, const SlotArgsView &args);
 

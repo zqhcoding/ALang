@@ -113,6 +113,14 @@ struct List {
   }
 
   size_t Len() const { return intMode ? intElements.size() : elements.size(); }
+
+  // The observer payload is a plain new/delete allocation: every free path
+  // (rc zero, sweep) runs this destructor, so the callbacks' slots release
+  // exactly once with the container.
+  ~List() {
+    delete observers;
+    observers = nullptr;
+  }
 };
 
 // Dict: insertion-ordered hash map with heterogeneous Slot keys (preserves type).
@@ -125,6 +133,11 @@ struct Dict {
   GcHeader header;  // GC header (MUST be first field)
   OrderedHashMap<Slot, Slot, SlotHash, SlotEqual, SlabAlloc> entries;
   ContainerObservers *observers{nullptr};
+
+  ~Dict() {
+    delete observers;
+    observers = nullptr;
+  }
 };
 
 // Set: hash set with heterogeneous Slot members (preserves type)
@@ -132,6 +145,11 @@ struct Set {
   GcHeader header;  // GC header (MUST be first field)
   FlatHashSet<Slot, SlotHash, SlotEqual, SlabAlloc> members;
   ContainerObservers *observers{nullptr};
+
+  ~Set() {
+    delete observers;
+    observers = nullptr;
+  }
 };
 
 // Channel waiters: parked coroutines (senders carry their pinned value).

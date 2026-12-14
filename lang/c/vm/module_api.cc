@@ -784,13 +784,14 @@ static void ApiListAppend(LangModuleApi *api, LangSlot *list, LangSlot elem) {
   if (obj == nullptr || obj->listData == nullptr) {
     return;
   }
-  // Native mutations run on worker threads outside the interpreter's guarded
-  // ops: an unguarded emplace_back reallocs the elements vector and frees the
-  // old buffer through the slab while a concurrent guarded for-in advance is
-  // still reading elements[idx] out of it. Take the same container lock the
+  // Same container-lock discipline as ApiListAppend: an unguarded
+  // emplace_back reallocs the elements vector and frees the old buffer
+  // through the slab while a concurrent guarded for-in advance is still
+  // reading elements[idx] out of it. Take the same container lock the
   // guarded interpreter ops hold (recursive; no-op when not parallel).
   VM::ContainerGuard containerGuard(*vm);
   Slot vmElem = ConvertLangSlotToVmSlot(vm, elem);
+  Slot notifyElem = vmElem;
   if (obj->listData->intMode) {
     if (vmElem.IsInt()) {
       obj->listData->intElements.push_back(vmElem.GetInt());
@@ -805,6 +806,10 @@ static void ApiListAppend(LangModuleApi *api, LangSlot *list, LangSlot elem) {
   // the Make*-handout pin must be released or native-built lists leak every
   // appended object's pin and sweep-visibility entry.
   ConsumeLangSlotGCRef(elem, nullptr, 0);
+  // Native-module writes are observable too: the same event the interpreter's
+  // append path fires. The callback executes synchronously inside this
+  // native call (SPEC: callbacks must not block).
+  vm->NotifyContainerWrite(obj, "append", Slot::Int(static_cast<ssize_t>(obj->listData->Len() - 1)), notifyElem);
 }
 
 static void ApiDictPut(LangModuleApi *api, LangSlot *dict, LangSlot key, LangSlot val) {
@@ -818,6 +823,7 @@ static void ApiDictPut(LangModuleApi *api, LangSlot *dict, LangSlot key, LangSlo
   VM::ContainerGuard containerGuard(*vm);
   Slot vmKey = ConvertLangSlotToVmSlot(vm, key);
   Slot vmVal = ConvertLangSlotToVmSlot(vm, val);
+  Slot notifyVal = vmVal;
   obj->dictData->entries.Insert(vmKey, std::move(vmVal));
   // The container element is a consuming sink (ownership contract):
   // the stored VM slot took its own reference in ConvertLangSlotToVmSlot, so
@@ -828,6 +834,9 @@ static void ApiDictPut(LangModuleApi *api, LangSlot *dict, LangSlot key, LangSlo
   // freed-guard set keeps this idempotent for arg-converted values (their
   // CleanupLangSlotArgs release must not double-fire).
   ConsumeLangSlotGCRef(val, nullptr, 0);
+  // Native-module writes are observable too (synchronous callback; SPEC:
+  // callbacks must not block).
+  vm->NotifyContainerWrite(obj, "put", vmKey, notifyVal);
 }
 
 static void ApiSetAdd(LangModuleApi *api, LangSlot *set, LangSlot elem) {
@@ -840,10 +849,14 @@ static void ApiSetAdd(LangModuleApi *api, LangSlot *set, LangSlot elem) {
   // the member storage while a guarded reader walks it.
   VM::ContainerGuard containerGuard(*vm);
   Slot vmElem = ConvertLangSlotToVmSlot(vm, elem);
+  Slot notifyElem = vmElem;
   obj->setData->members.Insert(std::move(vmElem));
   // Consuming sink (see ApiDictPut): release the Make*-handout pin, the
   // stored slot owns its own reference.
   ConsumeLangSlotGCRef(elem, nullptr, 0);
+  // Native-module writes are observable too (synchronous callback; SPEC:
+  // callbacks must not block).
+  vm->NotifyContainerWrite(obj, "add", notifyElem, notifyElem);
 }
 
 static int ApiCoroBlockWithCleanup(LangModuleApi *api, void *ioContext, void (*cleanup)(void *ctx)) {
