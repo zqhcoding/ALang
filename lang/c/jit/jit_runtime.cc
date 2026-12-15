@@ -600,7 +600,7 @@ int64_t JitNewObject(int64_t classSlotData, int64_t argCount, int64_t argValuesP
     // the backing slot directly). The scan is skipped outright for classes
     // without accessors - the overwhelmingly common shape.
     if (!classCode.getterSlotFlat.Empty() || !classCode.setterSlotFlat.Empty()) {
-      for (size_t i = 0; i < argCount && i < classCode.symInternIds.size(); ++i) {
+      for (size_t i = 0; i < static_cast<size_t>(argCount) && i < classCode.symInternIds.size(); ++i) {
         if (argValuesPtr == 0) {
           break;
         }
