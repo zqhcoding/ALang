@@ -44,7 +44,12 @@
   `tests/SPEC/16_stdlib_modules/7_fs/test_fs_watch_spec.al` 与门控矩阵覆盖列表形式。
 - 验证：macOS 上 fs/module/hotreload/exception 等类别聚焦四轮全绿（含 SPEC、UT、mem、cache 子套件）；
   ASan 构建复跑全绿；TSan 构建（本地门补丁，按 `docs/agents/tsan.md`）fs+hotreload+exception 三轮
-  无竞争报告。Linux 与 Windows 后端为重写，待远端平台验证（bundle 方式），结果回填本工单。
+  无竞争报告。Linux 主机：七个分类四轮全绿（247x4），SPEC、单元测试与缓存子套件通过；mem_suite 的
+  `bigstring_container_churn` 超出 240 秒用例预算为该主机的既有形态（改动前的基线树同机单独运行
+  264 秒，同样超出预算；本次树单独运行 263 秒，用例本身通过无泄漏）；此前立单的 Linux 异常内存用例
+  （exception_churn、exception_rethrow）本轮为 PASS。Windows 主机：fs、module、module/hotreload、
+  exception、error、native_module 六个分类四轮全绿（239x3 加 stress 25），门控矩阵为 POSIX 专测
+  不适用。三平台的验证均以 bundle 方式在各自检出上应用提交、构建并恢复原分支。
 
 ## 设计（进程内文件变更通知，2026-12-14 补齐）
 
