@@ -31,12 +31,23 @@
 namespace lang {
 namespace vm {
 
-// Canonicalize a module file path for dedup/registration keys. Non-throwing:
-// on any filesystem error fall back to the input string (the key stays
-// stable per input value, which is all the dedup map needs).
+// Canonicalize a module file path for dedup/registration keys. Relative
+// inputs anchor on the working directory first (fs.* semantics): libstdc++'s
+// weakly_canonical keeps a relative input relative, so without the anchor a
+// relative path would produce different keys on different standard
+// libraries. Non-throwing: on any filesystem error fall back to the input
+// string (the key stays stable per input value, which is all the dedup map
+// needs).
 std::string VM::CanonicalPathKey(const std::string &pathStr) {
   std::error_code ec;
-  std::filesystem::path canon = std::filesystem::weakly_canonical(Utf8ToPath(pathStr), ec);
+  std::filesystem::path input = Utf8ToPath(pathStr);
+  if (input.is_relative()) {
+    std::filesystem::path cwd = std::filesystem::current_path(ec);
+    if (!ec) {
+      input = cwd / input;
+    }
+  }
+  std::filesystem::path canon = std::filesystem::weakly_canonical(input, ec);
   if (ec) {
     return pathStr;
   }
@@ -626,10 +637,18 @@ void VM::PreLoadModules(const std::unordered_map<std::string, std::vector<Code>>
       continue;  // Already loaded
     }
     size_t baseIdx = LoadModuleCodes(moduleCodes, moduleName);
-    // Try to resolve file path and register for dedup checks
-    std::string modFilePath = nativeModuleLoader_.FindAlModuleFile(moduleName, filename_);
-    if (!modFilePath.empty()) {
-      moduleSourcePathToIndex_[CanonicalPathKey(modFilePath)] = baseIdx;
+    // Record the module's source path so the reload path form and file-based
+    // dedup resolve. The compiler names a module code after its canonical
+    // source file and LoadModuleCodes re-keys that name through
+    // CanonicalPathKey, so the loaded module code's own name is the source
+    // of truth - re-deriving the file from the module id (the previous
+    // FindAlModuleFile probe) fails for entry-escaped ids and for modules
+    // found on the module search path.
+    if (baseIdx < codes_.size() && codes_[baseIdx].type == CodeModule) {
+      const std::string &codeName = codes_[baseIdx].name;
+      if (!codeName.empty() && codeName != moduleName) {
+        moduleSourcePathToIndex_[codeName] = baseIdx;
+      }
     }
   }
 }
@@ -741,24 +760,93 @@ void VM::CheckModuleStructureCompatible(const std::vector<compiler::Code> &oldCo
   }
 }
 
+std::string VM::ResolveLoadedModuleByPath(const std::string &arg) {
+  auto resolveBaseToName = [this](size_t baseIdx) -> std::string {
+    for (const auto &kv : moduleRegistry_) {
+      if (kv.second == baseIdx) {
+        return kv.first;
+      }
+    }
+    return std::string();
+  };
+  auto it = moduleSourcePathToIndex_.find(CanonicalPathKey(arg));
+  if (it != moduleSourcePathToIndex_.end()) {
+    return resolveBaseToName(it->second);
+  }
+  if (arg.size() <= 3 || arg.compare(arg.size() - 3, 3, ".al") != 0) {
+    it = moduleSourcePathToIndex_.find(CanonicalPathKey(arg + ".al"));
+    if (it != moduleSourcePathToIndex_.end()) {
+      return resolveBaseToName(it->second);
+    }
+  }
+  // Literal ".." segments name an entry-relative module the way an import
+  // statement writes it; the registry stores the encoded form.
+  if (arg.find("..") != std::string::npos) {
+    std::string encoded;
+    size_t start = 0;
+    while (start <= arg.size()) {
+      size_t slash = arg.find('/', start);
+      std::string seg = slash == std::string::npos ? arg.substr(start) : arg.substr(start, slash - start);
+      if (seg == "..") {
+        seg = compiler::kAlcParentMarker;
+      } else if (seg == ".") {
+        seg.clear();
+      }
+      if (!seg.empty()) {
+        if (!encoded.empty()) {
+          encoded += '/';
+        }
+        encoded += seg;
+      }
+      if (slash == std::string::npos) {
+        break;
+      }
+      start = slash + 1;
+    }
+    auto nameIt = moduleRegistry_.find(encoded);
+    if (nameIt != moduleRegistry_.end()) {
+      return nameIt->first;
+    }
+  }
+  return std::string();
+}
+
 void VM::ReloadModule(const std::string &moduleName) {
   // Serialize the registry/cache/path-map/pending mutations with the import
   // path (workers may reload while other coroutines import). Like an import,
   // the lock spans the compile and the frame push; the module body itself
   // runs after this function returns, so the lock never spans user code.
   std::lock_guard<std::mutex> importLock(moduleImportMutex_);
-  if (moduleRegistry_.find(moduleName) == moduleRegistry_.end()) {
-    throw RuntimeError("reload: module '" + moduleName + "' is not loaded", GetCurrentFileName(), GetCurrentLineno(),
+  // The argument is a canonical module name or a .al source file path. The
+  // name form resolves directly; only when the name is unknown and the
+  // argument looks like a path (a separator or a .al suffix) is it
+  // canonicalized - relative paths anchor on the working directory, the same
+  // rule fs.* uses - and matched against the loaded modules' recorded source
+  // paths. Trying the name first keeps canonical ids with '/' separators
+  // (sub/lib, __alc_parent_dir__/lib) working as names.
+  std::string resolvedName = moduleName;
+  if (moduleRegistry_.find(moduleName) == moduleRegistry_.end() &&
+      (moduleName.find('/') != std::string::npos ||
+       (moduleName.size() > 3 && moduleName.compare(moduleName.size() - 3, 3, ".al") == 0))) {
+    resolvedName = ResolveLoadedModuleByPath(moduleName);
+    if (resolvedName.empty()) {
+      throw RuntimeError("reload: no loaded module matches source path '" + moduleName + "'", GetCurrentFileName(),
+                         GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
+  }
+  const std::string &name = resolvedName;
+  if (moduleRegistry_.find(name) == moduleRegistry_.end()) {
+    throw RuntimeError("reload: module '" + name + "' is not loaded", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
-  const size_t oldBaseIdx = moduleRegistry_[moduleName];
+  const size_t oldBaseIdx = moduleRegistry_[name];
   if (oldBaseIdx == 0) {
     throw RuntimeError("reload: the entry module cannot be hot-reloaded; restart instead", GetCurrentFileName(),
                        GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
   if (codes_[oldBaseIdx].type != CodeModule) {
-    throw RuntimeError("reload: '" + moduleName + "' is not a bytecode module", GetCurrentFileName(),
-                       GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    throw RuntimeError("reload: '" + name + "' is not a bytecode module", GetCurrentFileName(), GetCurrentLineno(),
+                       GetCurrentColStart(), GetCurrentColLen());
   }
   // A module body cannot reload itself: the body frame is still on the
   // stack, and re-running it from inside its own execution would replay the
@@ -767,17 +855,19 @@ void VM::ReloadModule(const std::string &moduleName) {
   // another worker (plain or reload) rejects the reload the same way.
   for (size_t d = E().frameDepth_; d > 0; --d) {
     const Frame &f = E().frameStack_[d - 1];
-    if (f.type == CodeModule && f.moduleObject != nullptr && f.moduleObject->className == moduleName) {
-      throw RuntimeError("reload: module '" + moduleName + "' cannot reload itself while its body is still running",
+    if (f.type == CodeModule && f.moduleObject != nullptr && f.moduleObject->className == name) {
+      throw RuntimeError("reload: module '" + name + "' cannot reload itself while its body is still running",
                          GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
   }
   auto pendingIter = moduleInitPending_.find(oldBaseIdx);
   if (pendingIter != moduleInitPending_.end() && pendingIter->second > 0) {
-    throw RuntimeError("reload: module '" + moduleName + "' is still initializing; retry after its body retires",
+    throw RuntimeError("reload: module '" + name + "' is still initializing; retry after its body retires",
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
-  // Source resolution (same shape as the import path's source branch).
+  // Source resolution: the path map is the primary record (written by
+  // PreLoadModules and the import path); a module code's own name is the
+  // fallback (it is the canonical source file for every source module).
   std::string sourcePath;
   for (const auto &kv : moduleSourcePathToIndex_) {
     if (kv.second == oldBaseIdx) {
@@ -785,10 +875,16 @@ void VM::ReloadModule(const std::string &moduleName) {
       break;
     }
   }
+  if (sourcePath.empty() && codes_[oldBaseIdx].type == CodeModule) {
+    const std::string &codeName = codes_[oldBaseIdx].name;
+    if (!codeName.empty() && codeName != name) {
+      sourcePath = codeName;
+    }
+  }
   if (sourcePath.empty()) {
-    throw RuntimeError("reload: no source file recorded for module '" + moduleName +
-                         "' (native or pre-compiled modules cannot be reloaded)",
-                       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    throw RuntimeError(
+      "reload: no source file recorded for module '" + name + "' (native or pre-compiled modules cannot be reloaded)",
+      GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
   const size_t oldSize = [&]() {
@@ -807,16 +903,16 @@ void VM::ReloadModule(const std::string &moduleName) {
     oldCodes.push_back(codes_[i]);
   }
 
-  CompiledModuleSource compiled = CompileModuleSourceFile(moduleName, sourcePath, "reload: ");
+  CompiledModuleSource compiled = CompileModuleSourceFile(name, sourcePath, "reload: ");
   // The structural gate runs once, on the compiled codes, BEFORE anything is
   // installed (the installed copy is a remap of the same structure).
-  CheckModuleStructureCompatible(oldCodes, compiled.codes, moduleName);
+  CheckModuleStructureCompatible(oldCodes, compiled.codes, name);
 
   // Namespace object (single instance keyed by the OLD base index).
   auto cacheIter = moduleCache_.find(oldBaseIdx);
   if (cacheIter == moduleCache_.end()) {
-    throw RuntimeError("reload: module '" + moduleName + "' has no live namespace", GetCurrentFileName(),
-                       GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    throw RuntimeError("reload: module '" + name + "' has no live namespace", GetCurrentFileName(), GetCurrentLineno(),
+                       GetCurrentColStart(), GetCurrentColLen());
   }
   // Copy the namespace slot out BEFORE LoadModuleCodes (the insert below may
   // rehash moduleCache_ and invalidate the iterator).
@@ -831,7 +927,7 @@ void VM::ReloadModule(const std::string &moduleName) {
   }
 
   // Append fresh codes (registry re-pointed inside).
-  const size_t newBaseIdx = LoadModuleCodes(compiled.codes, moduleName);
+  const size_t newBaseIdx = LoadModuleCodes(compiled.codes, name);
 
   // Re-bind the module plumbing to the new revision. Record every path key
   // moved off the old base so a rollback restores exactly these entries:
@@ -846,7 +942,7 @@ void VM::ReloadModule(const std::string &moduleName) {
   moduleCache_.erase(oldBaseIdx);
   moduleCache_[newBaseIdx] = namespaceSlot;
   namespaceObj->classCodeIndex = newBaseIdx;
-  failedModuleNames_.erase(moduleName);
+  failedModuleNames_.erase(name);
 
   // Body re-run against the existing namespace (state preserved): the frame
   // pushes here and the DISPATCH LOOP runs it (the same module-retire path

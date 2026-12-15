@@ -399,6 +399,7 @@ void VM::EmergencyReleaseAll() {
   E().thrownValue_ = Slot();
   E().transportedException_ = Exception();
   E().coroExceptionValue_ = Slot();
+  E().rawExceptionValue_ = Slot();
   traceHook_ = Slot();
   stringPool_.Clear();
   CleanupCoroNativeContexts();
@@ -641,6 +642,7 @@ VM::~VM() {
   E().thrownValue_ = Slot();
   E().transportedException_ = Exception();
   E().coroExceptionValue_ = Slot();
+  E().rawExceptionValue_ = Slot();
   traceHook_ = Slot();  // May hold a CallableExt; clear before final sweep
   stringPool_.Clear();
   CleanupCoroNativeContexts();

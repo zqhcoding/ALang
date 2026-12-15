@@ -72,6 +72,57 @@ struct ExceptionAttrValue {
   }
 };
 
+// One ALang call-stack frame recorded when an exception's call chain is
+// captured. The frame stores the code-table index and the instruction
+// position; the function name, file and line resolve from the code table on
+// read (the code table only grows, so an index stays valid for the process
+// lifetime).
+struct ExceptionFrame {
+  size_t codeIndex{0};
+  size_t pc{0};
+};
+
+// The ALang call chain of one exception: innermost frame first, at most
+// kMaxExceptionStackFrames frames kept, plus the frame depth at capture time
+// so a renderer can report how many outer frames were dropped. Fixed-size
+// storage keeps the throw path allocation-free: every throw pays one plain
+// struct copy instead of heap allocations. Plain data - no GC slots, so
+// ExceptionInfo and HeapFrame need no extra child tracing.
+constexpr size_t kMaxExceptionStackFrames = 32;
+struct ExceptionCallStack {
+  ExceptionFrame frames[kMaxExceptionStackFrames];
+  size_t frameCount{0};
+  size_t totalDepth{0};
+};
+
+// Identity match for the raw-exception chain buffer: a heap-backed value
+// matches by object identity, an immediate by type and value. Used to decide
+// whether traceback(e) inside a catch body refers to the recorded raw
+// exception.
+inline bool RawExceptionValueMatches(const Slot &recorded, const Slot &current) {
+  if (recorded.Type() != current.Type()) {
+    return false;
+  }
+  switch (recorded.Type()) {
+    case SlotObject:
+    case SlotException:
+    case SlotString:
+    case SlotBytes:
+    case SlotFunction:
+    case SlotNativeFunc:
+    case SlotIterator:
+      return recorded.GetPtr() != nullptr && recorded.GetPtr() == current.GetPtr();
+    case SlotInt:
+      return recorded.GetInt() == current.GetInt();
+    case SlotFloat:
+      return recorded.GetFloat() == current.GetFloat();
+    case SlotBool:
+      return recorded.GetBool() == current.GetBool();
+    default:
+      return false;
+  }
+}
+
 // Exception base class - used for user-thrown values (throw expr)
 class Exception : public std::exception {
   std::string message_;
@@ -125,6 +176,18 @@ class Exception : public std::exception {
   bool isCoroFaultRedelivery() const noexcept { return coroFaultRedelivery_; }
   void setCoroFaultRedelivery(bool v) noexcept { coroFaultRedelivery_ = v; }
   bool coroFaultRedelivery_{false};
+  // The ALang call chain this exception carries. Throw sites start empty;
+  // the first handler search captures the live frames and stamps them here
+  // so a rethrow (which rebuilds the C++ exception) keeps the original
+  // chain. Coroutine-fault redelivery stamps the faulting coroutine's chain.
+  const ExceptionCallStack &capturedFrames() const noexcept { return capturedFrames_; }
+  void setCapturedFrames(const ExceptionCallStack &frames) {
+    capturedFrames_ = frames;
+    hasCapturedFrames_ = true;
+  }
+  bool hasCapturedFrames() const noexcept { return hasCapturedFrames_; }
+  ExceptionCallStack capturedFrames_;
+  bool hasCapturedFrames_{false};
 };
 
 // RuntimeError - VM runtime errors (type mismatch, div by zero, etc.)
@@ -405,6 +468,9 @@ struct ExceptionInfo {
   // panic()/recover(): panic marker + the original panic payload (GC-traced).
   bool panic{false};
   Slot payload;
+  // The ALang call chain captured when this exception first reached a
+  // handler search (before the frames were popped). Empty until captured.
+  ExceptionCallStack stack;
 };
 
 template <>

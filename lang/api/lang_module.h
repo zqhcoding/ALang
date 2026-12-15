@@ -208,6 +208,15 @@ struct LangModuleApi {
   void (*DictPut)(LangModuleApi *api, LangSlot *dict, LangSlot key, LangSlot val);
   void (*SetAdd)(LangModuleApi *api, LangSlot *set, LangSlot elem);
 
+  // Container reads: element count and one element of a LANG_SLOT_OBJECT
+  // list. ListLen returns 0 for a non-list object. ListGet returns a Void
+  // slot for an out-of-range index or a non-list object; the returned slot
+  // follows the CallFunction result ownership contract (a caller-owned
+  // reference: string payloads are call-scope staged, objects are retained
+  // and must be released with ReleaseObject when kept past the call).
+  int (*ListLen)(LangModuleApi *api, LangSlot list);
+  LangSlot (*ListGet)(LangModuleApi *api, LangSlot list, int index);
+
   // === Iteration ===
 
   // Create a lazy, callback-driven iterator consumable by for-in (the

@@ -90,7 +90,7 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
       data.elements.emplace_back(args[0]);
     }
     result = Slot::MakeObject(arr);
-    NotifyContainerWrite(arr, "append", Slot::Int(data.Len() - 1), args[0]);
+    NotifyContainerWrite(arr, "append", Slot::Int(data.Len() - 1), args[0], Slot::Void());
     return result;
   } else if (method == "pop") {
     if (listLen == 0) {
@@ -141,7 +141,7 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
                         GetCurrentColStart(), GetCurrentColLen());
       }
     }
-    NotifyContainerWrite(arr, "pop", Slot::Int(popIndex), result);
+    NotifyContainerWrite(arr, "pop", Slot::Int(popIndex), result, Slot::Void());
     return result;
   }
   // For all remaining methods, flush intElements and operate on elements.
@@ -167,7 +167,7 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
     elements.insert(elements.begin() + static_cast<ptrdiff_t>(index), args[1]);
     result = Slot::MakeObject(arr);
     NotifyContainerWrite(arr, "insert", args.size() >= 1 ? args[0] : Slot::Void(),
-                         args.size() >= 2 ? args[1] : Slot::Void());
+                         args.size() >= 2 ? args[1] : Slot::Void(), Slot::Void());
   } else if (method == "remove") {
     if (args.empty()) {
       throw TypeError("list.remove() requires an argument", GetCurrentFileName(), GetCurrentLineno(),
@@ -213,7 +213,7 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
     }
     result = Slot::MakeObject(arr);
     // The removal write carries the removed element as its value.
-    NotifyContainerWrite(arr, "remove", args[0], removed);
+    NotifyContainerWrite(arr, "remove", args[0], removed, Slot::Void());
   } else if (method == "contains") {
     if (args.empty()) {
       throw TypeError("list.contains() requires an argument", GetCurrentFileName(), GetCurrentLineno(),
@@ -337,15 +337,15 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
     }
     std::stable_sort(elements.begin(), elements.end(), SlotSortLess);
     result = Slot::MakeObject(arr);
-    NotifyContainerWrite(arr, "sort", Slot::Void(), Slot::Void());
+    NotifyContainerWrite(arr, "sort", Slot::Void(), Slot::Void(), Slot::Void());
   } else if (method == "reverse") {
     std::reverse(elements.begin(), elements.end());
     result = Slot::MakeObject(arr);
-    NotifyContainerWrite(arr, "reverse", Slot::Void(), Slot::Void());
+    NotifyContainerWrite(arr, "reverse", Slot::Void(), Slot::Void(), Slot::Void());
   } else if (method == "clear") {
     elements.clear();
     result = Slot::MakeObject(arr);
-    NotifyContainerWrite(arr, "clear", Slot::Void(), Slot::Void());
+    NotifyContainerWrite(arr, "clear", Slot::Void(), Slot::Void(), Slot::Void());
   } else if (method == "first") {
     if (elements.empty()) {
       throw IndexError("list.first() on empty list", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),

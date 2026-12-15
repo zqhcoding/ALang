@@ -4057,6 +4057,35 @@ An uncaught exception propagating to the top level is printed by the VM in typed
 
 The method form `e.toString()` shares the same stringification path as `str(e)`/`<: e`: VM-internal exceptions (bare exception slots) and user `Exception` instances both produce the full table form (with the position prefix), so calling `e.toString()` on any exception inside a catch handler is safe.
 
+#### 8.1.7 The Call Stack of a Caught Exception
+
+A caught exception carries its own ALang call stack. The stack is recorded when the exception first reaches a handler search, before any frame is popped, so the `e` bound by `catch e` already holds the complete chain from the throw point.
+
+`e.stack` returns the frame list, innermost frame first. Each frame is a dict with three keys:
+
+| Key | Type | Description |
+|---|---|---|
+| `codeName` | `str` | the frame's function name; module-level frames render as `"<main>"` |
+| `filename` | `str` | the frame's source file path |
+| `lineno` | `int` | the line the frame is executing |
+
+At most 32 frames are recorded; anything beyond is not kept, and the `e.traceback()` rendering notes the dropped remainder at the end.
+
+`e.traceback()` returns the call stack as a string in the same format as the call-chain part of the uncaught-exception report (`  at <function> (<file>:<line>)`, innermost first). An empty string means no chain was recorded. The builtin `traceback(e)` returns the same string as `e.traceback()`.
+
+Recording rules:
+
+- Errors raised by the VM (division by zero, type mismatches, ...) and errors raised by native modules both record the call stack.
+- An exception instance thrown with `throw Exception(...)` records the call stack as it propagates out of the throw point; the frames are the throw site's.
+- A bare `throw` rethrow keeps the stack recorded the first time; the rethrow site's frames are not appended.
+- When a coroutine or generator body ends with an uncaught exception, the fault is re-raised at the observation point (`.result`, `.wait()`, `next()`); `e.stack` then records the frames of the failed body, not the observation site.
+- A raw thrown value (`throw "str"`) passes through unchanged per §8.1.4 and carries no attributes; `traceback(e)` on such a value returns the chain recorded when that exception was caught, and an empty string when the value does not match the exception currently being handled.
+- An exception raised inside a compiled JIT trace records the same frames as the interpreter: the trace exits and the throw happens on the interpreter path.
+
+`AL_STACKTRACE=0` (§8.2.1) only turns off the call-chain part of the uncaught report; it does not affect `e.stack` or `traceback(e)`.
+
+`dir(e)` returns the exception's available attribute names (the base attributes of §8.3.3, `stack`, plus the typed extension attribute names the exception carries); `hasattr(e, name)` and `getattr(e, name[, default])` read the same surface.
+
 ### 8.2 Error Message Format
 
 ### 8.2.1 Error Output Format
@@ -4221,6 +4250,7 @@ All exceptions inherit from `Exception` and carry these base attributes:
 | `.lineno` | `int` | line number |
 | `.colStart` | `int` | column start offset |
 | `.colLen` | `int` | column length |
+| `.stack` | `list[dict]` | the ALang call chain recorded when the exception was caught, one dict per frame with `codeName`, `filename`, `lineno` (see §8.1.7); an empty list when none was recorded |
 
 Extended attributes per subclass:
 
@@ -6110,40 +6140,47 @@ Lists, dicts, and sets can register observers. Once an observer is registered, e
 
 ```al
 d = {"count": 0}
-d.observeWrite(function(c, op, key, value) {
-    print(op + " " + str(key) + " = " + str(value))
+d.observeWrite(function(c, op, key, value, oldValue) {
+    print(op + " " + str(key) + " = " + str(value) + " (was " + str(oldValue) + ")")
 })
-d["count"] = 1   # prints set count = 1
+d["count"] = 1   # prints set count = 1 (was 0)
 ```
 
 #### Registering and Removing
 
 | Method | Description |
 | --- | --- |
-| `container.observeWrite(fn)` | Registers the write observer. The arguments of `fn` are the container, the operation name, the key, and the value |
+| `container.observeWrite(fn)` | Registers the write observer. The arguments of `fn` are the container, the operation name, the key, the value, and the replaced value |
 | `container.observeRead(fn)` | Registers the read observer. The arguments of `fn` are the container and the key |
 | `container.observeWrite(void)` | Removes the write observer |
 | `container.observeRead(void)` | Removes the read observer |
 
-A container holds at most one write observer and one read observer. Registering again replaces the previously registered function.
+A container holds at most one write observer and one read observer. Registering again replaces the previously registered function. A callback may declare fewer parameters than the event carries; the trailing arguments are not delivered to such a callback.
 
 #### Write Events
 
-The arguments of a write observer are `(container, op, key, value)`. `container` is the container written to, and `op` is the operation name.
+The arguments of a write observer are `(container, op, key, value, oldValue)`. `container` is the container written to, `op` is the operation name, `value` is the written value, and `oldValue` is the value this write replaced.
 
-| Operation | `op` | `key` | `value` |
-| --- | --- | --- | --- |
-| Subscript assignment `c[i] = v`, `c[k] = v`; dot assignment on a dict `c.k = v` | `set` | the index or key | the new value |
-| `append` on a list; `push` behaves the same | `append` | the index of the new element | the new element |
-| `insert` on a list | `insert` | the index argument as passed | the new element |
-| `put`, `merge` on a dict | `put`, `merge` | the key | the new value |
-| `add` on a set | `add` | the new element | the new element |
-| `pop`, `remove` | `pop`, `remove` | the index, key, or value of the removed element | the removed element |
-| `sort`, `reverse` on a list | `sort`, `reverse` | void | void |
-| `clear` | `clear` | void | void |
-| A native module interface writes an element into a container passed by the caller | the same as the corresponding operation above | | |
+A dict write does not depend on the syntactic form: subscript assignment, dot assignment, `put`, `merge`, and a native module interface write all report `add` when the key is new (`oldValue` is void) or `set` when the key already exists (`oldValue` is the previous value). A write that stores the same value again still raises `set`, with `oldValue` equal to `value`.
 
-An operation that removes several elements raises one event, with void as both `key` and `value`. `merge` raises one event for each key-value pair it writes.
+| Operation | `op` | `key` | `value` | `oldValue` |
+| --- | --- | --- | --- | --- |
+| Dict writes: subscript assignment `d[k] = v`, dot assignment `d.k = v`, `put`, a single key-value pair of `merge`, native `DictPut` | `set` when the key exists, `add` when it does not | the key | the new value | the replaced value; void for a new key |
+| List subscript assignment `l[i] = v` | `set` | the index | the new value | the previous element; void for a gap fill past the end |
+| `append` on a list; `push` behaves the same | `append` | the index of the new element | the new element | void |
+| `insert` on a list | `insert` | the index argument as passed | the new element | void |
+| `add` on a set | `add` | the new element | the new element | void |
+| `pop`, `remove` | `pop`, `remove` | the index, key, or value of the removed element | the removed element | void |
+| `sort`, `reverse` on a list | `sort`, `reverse` | void | void | void |
+| `clear` | `clear` | void | void | void |
+| A native module interface writes an element into a container passed by the caller | the same as the corresponding operation above | | | |
+
+An operation that removes several elements raises one event, with void as `key`, `value`, and `oldValue`. `merge` raises one event for each key-value pair it writes.
+
+Two additional rules:
+
+- `oldValue` holds a reference to the replaced object. The callback can use it like any value while it runs; the reference is released when the callback returns.
+- When a compiled JIT trace performs a dict subscript read or write on an observed container, the trace exits to the interpreter and the write events fire as usual.
 
 #### Read Events
 
@@ -6158,9 +6195,14 @@ Every element read raises one read event. The arguments of a read observer are `
 | `first`, `last` on a list | one event, `key` is the index of that element |
 | `keys`, `values`, `items` on a dict | one event per key |
 | `for-in` iteration | one event per element; for a dict, `key` is the key |
-| `map`, `filter`, `reduce`, `flatten`, `unique`, `join`, `toString` on a list | one event per element |
+| `map`, `filter`, `reduce`, `flatten`, `unique`, `join`, `toString` on a list; `toString` on a dict | one event per element |
 | `slice` on a list | one event per element of the result |
-| `len`; `toString` on a dict | no event |
+| `len` and the `len` attribute | one event with the string `"#len"` as `key`, expressing that the result depends on the container length |
+| `min`, `max`, `sum`, `any`, `all` | one event per element actually read. `any` and `all` read in evaluation order and stop after a short-circuit; the events stop with them |
+| `sorted`, and list concatenation `c + [x]` and `c1 + c2` | one event per element actually read; concatenation reads every element of both sides |
+| `iter`, `next`, `reversed`, `enumerate`, `zip`, builtin `map`, builtin `filter` | creating an iterator raises no event; each time the iterator produces an element of the source container, the source raises one event with that element's index or key. `zip` raises for both source containers separately |
+| `repr`, `str`, `list(c)` (the container wrapped as a single element, not expanded, `key` is `0`) | one event per element actually rendered or wrapped. `repr` renders recursively and child containers with registered observers raise per level; `str` raises for the outermost container only; `list(c)` raises one event for the container |
+| `json.dumps` | one event per element or entry actually encoded |
 
 #### Child Containers
 
@@ -7225,8 +7267,9 @@ Built-ins (intrinsics) are available globally without `import`. All built-ins th
 | Types and attributes | `setattr(obj, name, val)` | `(any, str, any) -> void` | sets an attribute; external writes to `_`-private members raise `AttributeError` |
 | Types and attributes | `delattr(obj, name)` | `(any, str) -> void` | deletes an attribute; external deletes of `_`-private members raise `AttributeError` |
 | Types and attributes | `callable(x)` | `(any) -> bool` | whether callable (function/class) |
-| Types and attributes | `dir(obj)` | `(any) -> list[str]` | lists all attribute names; external enumeration excludes `_`-private names |
+| Types and attributes | `dir(obj)` | `(any) -> list[str]` | lists all attribute names; external enumeration excludes `_`-private names; exception objects list the attribute names of §8.3.3 plus the typed extension attributes they carry |
 | Types and attributes | `vars(obj)` | `(any) -> dict` | the object's attribute dict; external enumeration excludes `_`-private names |
+| Types and attributes | `traceback(e)` | `(any) -> str` | the caught exception's call chain as a string, in the uncaught-report format (see §8.1.7); an exception value renders its recorded chain, a raw thrown value renders the chain recorded when its exception was caught, and an empty string when none applies |
 | Numeric | `abs(x)` | `(int\|float) -> int\|float` | absolute value (type preserved) |
 | Numeric | `min(*args)` / `min(arr)` | `(...num) -> num` or `(list) -> num` | minimum (variadic or a single list; int+int→int, mixed→float) |
 | Numeric | `max(*args)` / `max(arr)` | `(...num) -> num` or `(list) -> num` | maximum (same parameter forms and type rules as `min`) |
@@ -7330,8 +7373,9 @@ Exceptions:
 | `setattr(obj, name, val)` | `(any, str, any) -> void` | sets an attribute (external writes to `_`-private members raise `AttributeError`) |
 | `delattr(obj, name)` | `(any, str) -> void` | deletes an attribute (external deletes of `_`-private members raise `AttributeError`) |
 | `callable(x)` | `(any) -> bool` | whether callable (function/class) |
-| `dir(obj)` | `(any) -> list[str]` | lists attribute names (external enumeration strips `_`-private names) |
+| `dir(obj)` | `(any) -> list[str]` | lists attribute names (external enumeration strips `_`-private names); exception objects list the attribute names of §8.3.3 plus the typed extension attributes they carry |
 | `vars(obj)` | `(any) -> dict` | the attribute dict (external enumeration strips `_`-private names) |
+| `traceback(e)` | `(any) -> str` | the caught exception's call chain as a string (see §8.1.7); an empty string when none was recorded |
 
 Examples:
 ```al
@@ -7454,7 +7498,7 @@ age = int(input("Enter age: "))    # convert explicitly when a number is needed
 | `assert(cond, msg)` | `(any[, str]) -> void` | truthy check: accepts any value (a real bool not required); falsy values fail; failure throws `AssertionError` (default message `assertion failed, got <value>`, with the source `^~~~` span, catchable via `try/catch`) |
 | `eval(code, globals, locals)` | `(str[, dict[, dict]]) -> any` | dynamic evaluation; `globals`/`locals` are isolated sandboxes and never touch the calling scope; **a compile failure throws a catchable `RuntimeError`** (message prefix `eval: syntax error:`, positioned at the call site; the compiler also prints a caret diagnostic), runtime errors throw as normal exceptions |
 | `exec(code, globals, locals)` | `(str[, dict[, dict]]) -> void` | dynamic execution; same sandbox semantics and compile-failure behavior as `eval` |
-| `reload(name)` | `(str) -> module` | recompiles and re-executes an imported module; returns the module namespace, and keeps the previous revision when the reload fails (see "Module Hot Reload" below) |
+| `reload(name)` | `(str) -> module` | recompiles and re-executes an imported module; `name` is the module name or the source file path (see "Module Hot Reload" below); returns the module namespace, and keeps the previous revision when the reload fails |
 | `waitGroup()` | `() -> waitGroup` | the WaitGroup primitive (see §14.10) |
 
 Exceptions:
@@ -7489,7 +7533,22 @@ try {
 
 ##### Module Hot Reload (reload)
 
-`reload(name)` recompiles and re-executes a module that has already been imported. `name` is the module name used by the `import` statement.
+`reload(name)` recompiles and re-executes a module that has already been imported. `name` is the module name used by the `import` statement, or the module's `.al` source file path.
+
+The argument resolves in two forms, both under the import lock:
+
+1. The exact module name is tried first. A module name is the canonical name the `import` statement uses: a path relative to the entry directory, `/` as the separator, `..` segments encoded as `__alc_parent_dir__` (see §13.1, §21.7.2).
+2. When the name does not match and the argument looks like a path (it contains `/` or ends with `.al`), it is treated as a source file path: absolute paths canonicalize directly; relative paths resolve against the process working directory, the same rule the `fs` module uses; the canonicalized path is matched against the recorded source files of the loaded modules. A path without the `.al` suffix is tried as-is and then with the suffix appended.
+3. An argument with literal `..` segments written the way an import statement writes them (such as `../ext/plug`) resolves as an entry-relative module name - the same module `import ../ext/plug` names.
+
+The path form spares the caller the module-name encoding rules, for example passing a source-change path reported by `fs.waitChange` straight to `reload`:
+
+```al
+p = fs.waitChange(watchId)
+if str(p).endsWith(".al") {
+    reload(p)
+}
+```
 
 The overall flow matches Python's `importlib.reload`: the module is recompiled, its body runs again against the existing module namespace, and the namespace object stays the same. The two differ in how assignments to existing names behave: a Python module body overwrites the existing value, while ALang keeps the existing value.
 
@@ -7529,12 +7588,15 @@ The following conditions raise `RuntimeError` without changing anything:
 | Condition | Text contained in the message |
 | --- | --- |
 | The module has not been imported, `name` is the entry script, or `name` is a native module | `module '<name>' is not loaded` |
+| A path-form argument matches no loaded module's source file | `no loaded module matches source path` |
 | The module has no source file and exists only in pre-compiled form | `no source file recorded` |
 | The module was imported through an `import` with initializer arguments | `has no live namespace` |
 | The module body is executing, including a reload of the module from inside its own body | `cannot reload itself` or `is still initializing` |
 | The source file has a syntax error | `reload: syntax error` |
 | The source file fails to compile | `reload: compile error` |
 | The structure of a class changed | `changed structurally` |
+
+Two restrictions: when the entry is a `--code` string, no entry directory exists, a source module's canonical id is a hash form, and a bare module name cannot match it (`reload('lib')` raises `is not loaded`) - reload by source file path. The paths `fs.waitChange` returns include the directory itself (macOS directory-form events) and non-module files; the caller filters by the `.al` suffix, and passing a non-matching path to `reload` raises `RuntimeError` for the caller to catch.
 
 `reload` uses the same capability gate as `eval` and `exec`: gated mode requires `--allow-eval`, and under `--no-eval` a call raises `CapabilityError`.
 
@@ -10153,6 +10215,9 @@ Module-level function overview:
 | `fs.scanDir(path)` | `(str) -> list[dict]` | sync | lists directory entries as dicts (fields name/isDir/isFile/isLink/hidden/size; a single traversal, efficient) |
 | `fs.stat(path)` | `(str) -> dict` | sync | returns a file metadata dict (size/mode/mtime/ctime/atime and other fields, following symlinks) |
 | `fs.realpath(path)` | `(str) -> str` | sync | resolves the path to an absolute path (normalizes `.`/`..`, resolves symlinks of components that exist; does not expand `~`) |
+| `fs.watch(path)` / `fs.watch([path, ...])` | `(str \| list[str]) -> int` | async | registers a recursive file-change watch (OS notification: Linux inotify, macOS kqueue, Windows ReadDirectoryChangesW, never polling) and returns the watch id. The list form registers several trees with one call; any number of watches may be active at the same time. Capability gate: every registered path needs the fs.read capability (denied: `CapabilityError`); `waitChange`/`unwatch` are not gated separately. See §16.7.1 |
+| `fs.waitChange(id \| [id, ...], timeoutMs)` | `(int \| list[int][, int]) -> str\|void` | async | parks the calling coroutine until a change arrives on any of the watches and returns the change path; a timeout or the `unwatch` of one of the ids returns `void`. Paths that arrived with no waiter parked are returned by the next `waitChange` immediately. See §16.7.1 |
+| `fs.unwatch(id)` | `(int) -> bool` | async | stops the watch and releases its resources; `true` on success, `false` for an unknown id. Parked `waitChange` calls wake with `void` |
 | `fs.chmod(path, mode)` | `(str, int) -> void` | sync | changes permission bits (POSIX `chmod(2)`; unsupported on Windows, the call throws `OSError`) |
 | `fs.isWritable(path)` | `(str) -> bool` | sync | whether the current process can write the path (POSIX `access(W_OK)`; Windows uses the read-only attribute bit; a missing path returns `false` without throwing) |
 | `fs.touch(path)` | `(str) -> void` | sync | creates an empty file when the path is missing, otherwise updates mtime/atime |
@@ -11434,6 +11499,25 @@ fd = f.fileno()
 <: fd  # the integer file descriptor (for low-level system interfaces; note os.kill takes a pid, not an fd)
 f.close()
 ```
+
+#### 16.7.1 File Change Notification (fs.watch)
+
+`fs.watch(path)` registers a recursive change watch on `path`'s directory tree, driven by the operating system's notification mechanism (Linux inotify, macOS kqueue `EVFILT_VNODE`, Windows `ReadDirectoryChangesW`), never polling. `fs.waitChange(id, timeoutMs)` parks the calling coroutine; when a change arrives the coroutine resumes on the VM event loop and receives the change path. `fs.watch([path, ...])` registers several trees with one call and returns one watch id covering all of them; `fs.waitChange([id, ...], timeoutMs)` waits on several watches and returns the path of whichever watch fires.
+
+Behavior:
+
+- **Concurrent watches**: a process may register any number of watches at the same time, each with its own id, independent of one another. When `fs.waitChange` takes a list of ids, the path is the one the arriving change belongs to; the `unwatch` of one id wakes the waiter with `void`, and the remaining ids keep working.
+- **List-of-paths form**: every path in the list must exist; one missing path raises `FileNotFoundError` and leaves no watch registered. Nested and duplicate paths deduplicate: a path contained in another path of the same call is not registered separately, and repeated paths keep their first occurrence.
+- **Recursive watch**: every subdirectory of the tree (on macOS also every regular file) is registered; subdirectories and regular files created inside the tree join the watch automatically.
+- **Path granularity**: on Linux and Windows the event names the changed file directly; on macOS a structural directory change is resolved against the snapshot taken at registration, and only the children that actually appeared, disappeared or changed are reported (a content write to a newly saved file reports the file itself); when the snapshot comparison finds no difference, the directory path itself is reported. Dependency trackers should handle directory-form events by directory-prefix matching.
+- **Batch coalescing**: several OS events from one save are deduplicated per change path within one processing batch; each distinct path is delivered once. A parked waiter takes one path per event; the rest of the batch is returned by subsequent `waitChange` calls.
+- **Accumulation with no waiter**: paths that arrive while nothing is parked are kept on the watch and returned by the next `waitChange` immediately; the same path arriving repeatedly keeps one entry.
+- **Capability gate**: `fs.watch` probes every path's metadata at registration and needs the fs.read capability for every path; denied: `CapabilityError`, and the call registers no watch at all. `waitChange`/`unwatch` touch no path metadata and are not gated separately (authorization happened at registration).
+- **Idle exemption**: while a watch is active, the process counts as having a registered wakeup for the event loop - a program that only waits for file changes is not declared wedged by the idle-pump check (§19.3.1).
+- **Watched directory removed**: the directory path is reported (`waitChange` returns it), and the directory produces no further events; the watch id stays valid and `unwatch` returns `true`.
+- **Windows path cap**: one watch covers at most 62 paths (the Windows wait-handle limit); beyond that the call raises `OSError`. The other platforms have no such cap.
+- **Process exit**: exiting stops every watch and wakes parked waiters; the watcher threads release their resources afterwards, without requiring an explicit `unwatch`.
+- **Unrelated to the bytecode cache**: watching is a runtime capability; it writes no cache and does not affect the build fingerprint.
 
 ### 16.8 The path Module (Path Operations)
 

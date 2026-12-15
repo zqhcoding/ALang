@@ -83,8 +83,11 @@ struct ScopeData {
 
 // Per-container observer callbacks (trackable containers): both slots are
 // traced/unrefed/cleared wherever the container's elements are (the three
-// GC surfaces). Write observer receives [container, op, key, newValue];
-// read observer receives [container, key]. Void slot = no observer.
+// GC surfaces). Write observer receives [container, op, key, newValue,
+// oldValue]; a dict write names the op "add" when the key is new and "set"
+// when it replaces an entry, and oldValue is the replaced value (void when
+// the write inserted or the operation has no single previous element). Read
+// observer receives [container, key]. Void slot = no observer.
 struct ContainerObservers {
   Slot writeFn;
   Slot readFn;

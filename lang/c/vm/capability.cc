@@ -701,11 +701,23 @@ void VM::GateNativeCallStr(const NativeFuncExt *ext, const std::vector<std::stri
       }
       return;
     }
-    // watch probes path metadata when registering a change monitor, so it
-    // gates with the metadata readers; waitChange/unwatch touch no paths.
+    // watch authorizes every root it registers (a string argument is one
+    // path, a list argument expands into its elements - the expansion
+    // happens in GateNativeCall before this dispatcher sees the args), so
+    // every rendered argument is one root path. waitChange/unwatch touch no
+    // paths.
+    if (fn == "watch") {
+      for (const std::string &path : args) {
+        if (path.empty()) {
+          continue;
+        }
+        EnforceCapability(CheckFsPath(path, false), CapabilityKind::FsRead, path);
+      }
+      return;
+    }
     static const char *const kReadFns[] = {"readFile", "readBytes",  "exists", "isDir", "isFile",
                                            "isLink",   "isWritable", "size",   "stat",  "realpath",
-                                           "listDir",  "scanDir",    "walk",   "watch"};
+                                           "listDir",  "scanDir",    "walk"};
     static const char *const kWriteFns[] = {"writeFile",  "writeBytes", "appendFile", "removeFile",
                                             "removeTree", "rename",     "copyFile",   "copyTree",
                                             "mkDir",      "removeDir",  "chmod",      "touch"};
@@ -846,14 +858,37 @@ void VM::GateNativeCallStr(const NativeFuncExt *ext, const std::vector<std::stri
 
 // Slot-flavored entry: render each VM slot through ToString (full fidelity
 // for URLs, paths, and numbers alike).
+void VM::AppendWatchGateArgs(const Slot &arg, std::vector<std::string> &out) {
+  if (arg.IsObject()) {
+    auto *obj = static_cast<Object *>(arg.GetPtr());
+    if (obj->listData != nullptr) {
+      // A list argument registers every element as its own root: expand so
+      // the gate authorizes each path. Same lock discipline as the
+      // interpreter's element reads.
+      ContainerGuard containerGuard(*this);
+      obj->listData->FlushIntElements();
+      for (const Slot &elem : obj->listData->elements) {
+        out.push_back(ToString(elem));
+      }
+      return;
+    }
+  }
+  out.push_back(ToString(arg));
+}
+
 void VM::GateNativeCall(const NativeFuncExt *ext, const Slot *args, size_t argc) {
   if (ext == nullptr || args == nullptr) {
     return;
   }
   std::vector<std::string> strs;
   strs.reserve(argc);
+  const bool isWatch = ext->capModule == "fs" && ext->capFunc == "watch";
   for (size_t i = 0; i < argc; ++i) {
-    strs.push_back(ToString(args[i]));
+    if (isWatch) {
+      AppendWatchGateArgs(args[i], strs);
+    } else {
+      strs.push_back(ToString(args[i]));
+    }
   }
   GateNativeCallStr(ext, strs);
 }
@@ -865,8 +900,20 @@ void VM::GateNativeCall(const NativeFuncExt *ext, const LangSlot *langArgs, int 
   }
   std::vector<std::string> strs;
   strs.reserve(static_cast<size_t>(argc));
+  const bool isWatch = ext->capModule == "fs" && ext->capFunc == "watch";
   for (int i = 0; i < argc; ++i) {
     const LangSlot &s = langArgs[i];
+    if (isWatch && s.type == LANG_SLOT_OBJECT && s.value.objVal != nullptr) {
+      auto *obj = static_cast<Object *>(s.value.objVal);
+      if (obj->listData != nullptr) {
+        ContainerGuard containerGuard(*this);
+        obj->listData->FlushIntElements();
+        for (const Slot &elem : obj->listData->elements) {
+          strs.push_back(ToString(elem));
+        }
+        continue;
+      }
+    }
     switch (s.type) {
       case LANG_SLOT_STRING:
         strs.push_back(std::string(s.value.strVal, s.strLen));

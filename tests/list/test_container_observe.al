@@ -24,7 +24,7 @@ state.put("extra", 9)
 state["items"].append(1)
 Check("subscript store observed", writes.len >= 1 && writes[0] == "set:count")
 Check("dot sugar observed", writes.len >= 2 && writes[1] == "set:count")
-Check("put observed", writes.len >= 3 && writes[2] == "put:extra")
+Check("put observed", writes.len >= 3 && writes[2] == "add:extra")
 
 # read observation
 reads = []
@@ -94,8 +94,8 @@ rm.put("d", 4)
 rm.merge({"e": 5})
 Check("dict pop observed", rmEvents[0] == "pop:a")
 Check("dict remove observed", rmEvents[1] == "remove:b")
-Check("dict put observed", rmEvents[2] == "put:d")
-Check("dict merge observed", rmEvents[3] == "merge:e")
+Check("dict put observed", rmEvents[2] == "add:d")
+Check("dict merge observed", rmEvents[3] == "add:e")
 
 setRmEvents = []
 sr = set(1)

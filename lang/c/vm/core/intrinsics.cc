@@ -366,6 +366,10 @@ void VM::InstLoadIntrin(ssize_t offset) {
       intrinSlot = Slot::Intrinsic(intrinsic::IntrinsicType_reload);
       break;
     }
+    case intrinsic::IntrinsicType_traceback: {
+      intrinSlot = Slot::Intrinsic(intrinsic::IntrinsicType_traceback);
+      break;
+    }
     default:
       break;
   }
@@ -529,6 +533,9 @@ void VM::InstCallIntrin(ssize_t offset) {
     case intrinsic::IntrinsicType_reload:
       EnforceCapability(CheckToggle(CapabilityKind::Eval), CapabilityKind::Eval, "reload");
       resultSlot = IntrReload(argsSize, posCount, kwPairCount, intrinsicSlot);
+      break;
+    case intrinsic::IntrinsicType_traceback:
+      resultSlot = IntrTraceback(argsSize, posCount, kwPairCount, intrinsicSlot);
       break;
     default: {
       std::string dump;
@@ -1376,35 +1383,12 @@ Slot VM::IntrReload(size_t argsSize, size_t posCount, size_t kwPairCount, const 
     throw ex;
   }
   std::string name(nameSlot.GetString()->c_str());
-  // A source-file path form is accepted: a path containing a separator or
-  // ending in ".al" is canonicalized and looked up among the loaded module
-  // sources; the hit's module name drives the rest of the flow. This spares
-  // downstream callers the module-name encoding rules (the ".." segment
-  // encoding) when they hold the file path.
-  if (name.find('/') != std::string::npos || (name.size() > 3 && name.compare(name.size() - 3, 3, ".al") == 0)) {
-    const std::string canonicalKey = CanonicalPathKey(name);
-    size_t baseIdx = SIZE_MAX;
-    for (const auto &kv : moduleSourcePathToIndex_) {
-      if (kv.first == canonicalKey) {
-        baseIdx = kv.second;
-        break;
-      }
-    }
-    std::string resolved;
-    if (baseIdx != SIZE_MAX) {
-      for (const auto &kv : moduleRegistry_) {
-        if (kv.second == baseIdx) {
-          resolved = kv.first;
-          break;
-        }
-      }
-    }
-    if (resolved.empty()) {
-      throw RuntimeError("reload: no loaded module matches source path '" + name + "'", GetCurrentFileName(),
-                         GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-    }
-    name = resolved;
-  }
+  // The argument may be a canonical module name or a .al source file path;
+  // ReloadModule resolves the two forms (a name first, then a canonicalized
+  // path against the loaded modules' recorded sources) under the import
+  // lock. This spares downstream callers the module-name encoding rules (the
+  // ".." segment encoding) when they hold the file path, e.g. the path a
+  // file-change watch reports.
   // The reload's module frame returns the namespace to the caller as the
   // call's ONE result slot (same shape as an import instruction). Consume the
   // intrinsic call's operands here - arguments, then the intrinsic self - and
@@ -1418,6 +1402,39 @@ Slot VM::IntrReload(size_t argsSize, size_t posCount, size_t kwPairCount, const 
   E().intrinsicStackPreCleared_ = true;
   ReloadModule(name);
   return Slot::Void();
+}
+
+// traceback(e): render the caught exception's ALang call chain in the
+// uncaught-report format. An exception value renders the chain captured when
+// it first reached a handler search; a raw thrown value (throw "str" / 42 /
+// container) renders the chain recorded for its exception, matched by
+// identity. An empty string means no chain applies (nothing captured, or the
+// value was not the exception being handled).
+Slot VM::IntrTraceback(size_t argsSize, size_t posCount, size_t kwPairCount, const Slot &intrinsicSlot) {
+  (void)posCount;
+  (void)kwPairCount;
+  (void)intrinsicSlot;
+  if (argsSize != 1) {
+    TypeError ex("traceback(e) takes exactly one caught-exception argument", GetCurrentFileName(), GetCurrentLineno(),
+                 GetCurrentColStart(), GetCurrentColLen());
+    throw ex;
+  }
+  const auto &arg = CurrentStack()[CurrentStack().Size() - argsSize];
+  if (arg.Type() == SlotVoid || arg.Type() == SlotInvalid) {
+    TypeError ex("traceback(e) requires the caught exception value", GetCurrentFileName(), GetCurrentLineno(),
+                 GetCurrentColStart(), GetCurrentColLen());
+    throw ex;
+  }
+  std::string rendered;
+  if (arg.Type() == SlotException) {
+    auto *info = arg.GetException();
+    if (info != nullptr) {
+      rendered = RenderAlangStackFrames(info->stack);
+    }
+  } else if (E().rawExceptionStackValid_ && RawExceptionValueMatches(E().rawExceptionValue_, arg)) {
+    rendered = RenderAlangStackFrames(E().rawExceptionStack_);
+  }
+  return Slot::InternedString(stringPool_.Intern(rendered));
 }
 
 // IntrRead: readLine, input, feedInput, setRawMode, readRaw, open.
@@ -3310,7 +3327,21 @@ Slot VM::IntrSeq(size_t argsSize, size_t posCount, size_t kwPairCount, const Slo
       List *namesData = GcNew<List>();
       namesObj->SetListData(namesData);
       namesData->intMode = false;
-      if (val.Type() == SlotObject) {
+      if (val.Type() == SlotException) {
+        // Exception objects expose their metadata attributes plus the typed
+        // extension attributes (the same surface e.<name> reads).
+        auto *ex = val.GetException();
+        if (ex != nullptr) {
+          static const char *const kExceptionAttrs[] = {"message", "filename",  "lineno", "colStart",
+                                                        "colLen",  "className", "stack"};
+          for (const char *name : kExceptionAttrs) {
+            namesData->elements.push_back(Slot::InternedString(stringPool_.Intern(name)));
+          }
+          for (const auto &attr : ex->extAttrs) {
+            namesData->elements.push_back(Slot::InternedString(stringPool_.Intern(attr.first)));
+          }
+        }
+      } else if (val.Type() == SlotObject) {
         Object *o = val.GetObject();
         if (o->classCodeIndex > 0 && o->classCodeIndex < codes_.size()) {
           LazyPopulateAttrs(o, codes_[o->classCodeIndex]);
@@ -3813,7 +3844,24 @@ Slot VM::IntrAttr(size_t argsSize, size_t posCount, size_t kwPairCount, const Sl
       }
       const char *attrName = nameSlot.GetString()->c_str();
       bool found = false;
-      if (obj.Type() == SlotObject) {
+      if (obj.Type() == SlotException) {
+        // Exception objects expose their metadata attributes plus the typed
+        // extension attributes (the same surface e.<name> reads).
+        auto *ex = obj.GetException();
+        if (ex != nullptr) {
+          static const char *const kExceptionAttrs[] = {"message", "filename",  "lineno", "colStart",
+                                                        "colLen",  "className", "stack"};
+          for (const char *name : kExceptionAttrs) {
+            if (std::strcmp(attrName, name) == 0) {
+              found = true;
+              break;
+            }
+          }
+          if (!found) {
+            found = ex->extAttrs.count(attrName) > 0;
+          }
+        }
+      } else if (obj.Type() == SlotObject) {
         Object *o = obj.GetObject();
         // private members are outside the reflection
         // surface for external callers. The boolean probe reports them as
@@ -3841,7 +3889,62 @@ Slot VM::IntrAttr(size_t argsSize, size_t posCount, size_t kwPairCount, const Sl
         throw ex;
       }
       const char *attrName = nameSlot.GetString()->c_str();
-      if (obj.Type() == SlotObject) {
+      if (obj.Type() == SlotException) {
+        // Exception objects: the metadata attributes and the typed extension
+        // attributes; an unknown name follows the two/three-arg contract.
+        auto *ex = obj.GetException();
+        std::string missing;
+        bool have = true;
+        if (ex != nullptr) {
+          if (attrName == std::string("message")) {
+            resultSlot = Slot::InternedString(stringPool_.Intern(ex->message));
+          } else if (attrName == std::string("filename")) {
+            resultSlot = Slot::InternedString(stringPool_.Intern(ex->filename));
+          } else if (attrName == std::string("lineno")) {
+            resultSlot = Slot::Int(ex->lineno);
+          } else if (attrName == std::string("colStart")) {
+            resultSlot = Slot::Int(ex->colStart);
+          } else if (attrName == std::string("colLen")) {
+            resultSlot = Slot::Int(ex->colLen);
+          } else if (attrName == std::string("className")) {
+            resultSlot = Slot::InternedString(
+              stringPool_.Intern(ex->className.empty() ? std::string("exception") : ex->className));
+          } else if (attrName == std::string("stack")) {
+            resultSlot = ExceptionStackToSlots(ex->stack);
+          } else {
+            auto it = ex->extAttrs.find(attrName);
+            if (it != ex->extAttrs.end()) {
+              const ExceptionAttrValue &v = it->second;
+              switch (v.kind) {
+                case ExceptionAttrValue::INT:
+                  resultSlot = Slot::Int(v.intVal);
+                  break;
+                case ExceptionAttrValue::FLOAT:
+                  resultSlot = Slot::Float(v.floatVal);
+                  break;
+                case ExceptionAttrValue::STR:
+                  resultSlot = Slot::InternedString(stringPool_.Intern(v.strVal));
+                  break;
+              }
+            } else {
+              have = false;
+              missing = std::string("exception has no attribute '") + attrName + "'";
+            }
+          }
+        } else {
+          have = false;
+          missing = std::string("exception has no attribute '") + attrName + "'";
+        }
+        if (!have) {
+          if (argsSize == 3) {
+            resultSlot = CurrentStack()[CurrentStack().Size() - argsSize + 2];
+          } else {
+            AttributeError ex(missing, GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                              GetCurrentColLen());
+            throw ex;
+          }
+        }
+      } else if (obj.Type() == SlotObject) {
         Object *o = obj.GetObject();
         Slot val;
         // private members are invisible to external

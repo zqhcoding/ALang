@@ -174,6 +174,12 @@ void VM::ThrowCoroFault(HeapFrame *hf) {
   // Chain marker: only exempt (wait-cycle) faults carry the exemption
   // through the observation chain; normal faults keep their accounting.
   rethrow.setCoroFaultRedelivery(hf->faultExemptUnobserved.load(std::memory_order_acquire));
+  // The observer's handler search must report the FAULTING coroutine's call
+  // chain, not the observation site's: stamp the frames captured at the
+  // fault record so the search reuses them instead of capturing fresh ones.
+  if (hf->faultStack.frameCount != 0) {
+    rethrow.setCapturedFrames(hf->faultStack);
+  }
   throw rethrow;
 }
 

@@ -101,8 +101,10 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
     // dict (the key-member shape) cycles exactly like a value one.
     CycleInsertionCheck(reinterpret_cast<GcHeader *>(dictObj), args[0]);
     CycleInsertionCheck(reinterpret_cast<GcHeader *>(dictObj), args[1]);
+    Slot *oldEntry = ContainerTracked(reinterpret_cast<GcHeader *>(dictObj)) ? entries.Find(args[0]) : nullptr;
+    Slot oldValue = oldEntry != nullptr ? *oldEntry : Slot::Void();
     entries[args[0]] = args[1];
-    NotifyContainerWrite(dictObj, "put", args[0], args[1]);
+    NotifyContainerWrite(dictObj, oldEntry != nullptr ? "set" : "add", args[0], args[1], oldValue);
     result = Slot::MakeObject(dictObj);
   } else if (method == "pop") {
     if (args.empty()) {
@@ -121,7 +123,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
       result = std::move(*found);
       entries.Erase(args[0]);
       // A removal write carries the removed element as its value.
-      NotifyContainerWrite(dictObj, "pop", args[0], result);
+      NotifyContainerWrite(dictObj, "pop", args[0], result, Slot::Void());
     }
   } else if (method == "remove") {
     if (args.empty()) {
@@ -133,14 +135,14 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
       Slot removed = *found;
       entries.Erase(args[0]);
       // A removal write carries the removed element as its value.
-      NotifyContainerWrite(dictObj, "remove", args[0], removed);
+      NotifyContainerWrite(dictObj, "remove", args[0], removed, Slot::Void());
     }
     result = Slot::MakeObject(dictObj);
   } else if (method == "clear") {
     entries.Clear();
     // The cleared keys are unknown in bulk; a single void-key event marks
     // the clear.
-    NotifyContainerWrite(dictObj, "clear", Slot::Void(), Slot::Void());
+    NotifyContainerWrite(dictObj, "clear", Slot::Void(), Slot::Void(), Slot::Void());
     result = Slot::MakeObject(dictObj);
   } else if (method == "merge") {
     if (args.empty() || args[0].Type() != SlotObject) {
@@ -153,8 +155,10 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
                       GetCurrentColStart(), GetCurrentColLen());
     }
     otherObj->dictData->entries.ForEach([&](const Slot &key, Slot &val) {
+      Slot *oldEntry = ContainerTracked(reinterpret_cast<GcHeader *>(dictObj)) ? entries.Find(key) : nullptr;
+      Slot oldValue = oldEntry != nullptr ? *oldEntry : Slot::Void();
       entries[key] = val;
-      NotifyContainerWrite(dictObj, "merge", key, val);
+      NotifyContainerWrite(dictObj, oldEntry != nullptr ? "set" : "add", key, val, oldValue);
     });
     result = Slot::MakeObject(dictObj);
 

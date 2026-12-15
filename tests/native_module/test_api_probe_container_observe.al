@@ -22,9 +22,13 @@ d.observeWrite(function(c, op, key, nv) {
     dEvents.append(op + ":" + str(key) + "=" + str(nv))
 })
 probe.dictPutInto(d)
-assert(len(dEvents) == 1 && dEvents[0] == "put:put-by-native=77",
-       "DictPut raises the put event, got " + str(dEvents))
+assert(len(dEvents) == 1 && dEvents[0] == "add:put-by-native=77",
+       "DictPut on a new key raises the add event, got " + str(dEvents))
 assert(d["put-by-native"] == 77, "DictPut stored the entry, got " + str(d["put-by-native"]))
+dEvents.clear()
+probe.dictPutInto(d)
+assert(len(dEvents) == 1 && dEvents[0] == "set:put-by-native=77",
+       "DictPut on an existing key raises the set event, got " + str(dEvents))
 
 s = set()
 sEvents = []
@@ -34,3 +38,6 @@ s.observeWrite(function(c, op, key, nv) {
 probe.setAddInto(s)
 assert(len(sEvents) == 1 && sEvents[0] == "add:78=78", "SetAdd raises the add event, got " + str(sEvents))
 assert(s.contains(78), "SetAdd stored the element")
+sEvents.clear()
+probe.setAddInto(s)
+assert(len(sEvents) == 0, "a repeated native add of the same element raises no event, got " + str(sEvents))

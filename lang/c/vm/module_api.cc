@@ -809,7 +809,8 @@ static void ApiListAppend(LangModuleApi *api, LangSlot *list, LangSlot elem) {
   // Native-module writes are observable too: the same event the interpreter's
   // append path fires. The callback executes synchronously inside this
   // native call (SPEC: callbacks must not block).
-  vm->NotifyContainerWrite(obj, "append", Slot::Int(static_cast<ssize_t>(obj->listData->Len() - 1)), notifyElem);
+  vm->NotifyContainerWrite(obj, "append", Slot::Int(static_cast<ssize_t>(obj->listData->Len() - 1)), notifyElem,
+                           Slot::Void());
 }
 
 static void ApiDictPut(LangModuleApi *api, LangSlot *dict, LangSlot key, LangSlot val) {
@@ -824,6 +825,12 @@ static void ApiDictPut(LangModuleApi *api, LangSlot *dict, LangSlot key, LangSlo
   Slot vmKey = ConvertLangSlotToVmSlot(vm, key);
   Slot vmVal = ConvertLangSlotToVmSlot(vm, val);
   Slot notifyVal = vmVal;
+  // The write event distinguishes a new key (add) from an overwrite (set)
+  // and carries the previous value; the lookup is gated on the tracked flag
+  // so untracked puts pay nothing.
+  Slot *oldEntry =
+    vm->ContainerTracked(reinterpret_cast<GcHeader *>(obj)) ? obj->dictData->entries.Find(vmKey) : nullptr;
+  Slot oldValue = oldEntry != nullptr ? *oldEntry : Slot::Void();
   obj->dictData->entries.Insert(vmKey, std::move(vmVal));
   // The container element is a consuming sink (ownership contract):
   // the stored VM slot took its own reference in ConvertLangSlotToVmSlot, so
@@ -836,7 +843,7 @@ static void ApiDictPut(LangModuleApi *api, LangSlot *dict, LangSlot key, LangSlo
   ConsumeLangSlotGCRef(val, nullptr, 0);
   // Native-module writes are observable too (synchronous callback; SPEC:
   // callbacks must not block).
-  vm->NotifyContainerWrite(obj, "put", vmKey, notifyVal);
+  vm->NotifyContainerWrite(obj, oldEntry != nullptr ? "set" : "add", vmKey, notifyVal, oldValue);
 }
 
 static void ApiSetAdd(LangModuleApi *api, LangSlot *set, LangSlot elem) {
@@ -850,13 +857,47 @@ static void ApiSetAdd(LangModuleApi *api, LangSlot *set, LangSlot elem) {
   VM::ContainerGuard containerGuard(*vm);
   Slot vmElem = ConvertLangSlotToVmSlot(vm, elem);
   Slot notifyElem = vmElem;
-  obj->setData->members.Insert(std::move(vmElem));
+  // Insert reports whether the element was new: a repeated native add
+  // changes nothing and raises no event (same rule as the interpreter).
+  bool inserted = obj->setData->members.Insert(std::move(vmElem));
   // Consuming sink (see ApiDictPut): release the Make*-handout pin, the
   // stored slot owns its own reference.
   ConsumeLangSlotGCRef(elem, nullptr, 0);
   // Native-module writes are observable too (synchronous callback; SPEC:
   // callbacks must not block).
-  vm->NotifyContainerWrite(obj, "add", notifyElem, notifyElem);
+  if (inserted) {
+    vm->NotifyContainerWrite(obj, "add", notifyElem, notifyElem, Slot::Void());
+  }
+}
+
+static int ApiListLen(LangModuleApi *api, LangSlot list) {
+  (void)api;
+  if (list.type != LANG_SLOT_OBJECT || list.value.objVal == nullptr) {
+    return 0;
+  }
+  auto *obj = static_cast<Object *>(list.value.objVal);
+  if (obj->listData == nullptr) {
+    return 0;
+  }
+  return static_cast<int>(obj->listData->Len());
+}
+
+static LangSlot ApiListGet(LangModuleApi *api, LangSlot list, int index) {
+  auto *vm = static_cast<VM *>(api->vm);
+  if (list.type != LANG_SLOT_OBJECT || list.value.objVal == nullptr || index < 0) {
+    return ApiMakeVoid();
+  }
+  auto *obj = static_cast<Object *>(list.value.objVal);
+  if (obj->listData == nullptr || static_cast<size_t>(index) >= obj->listData->Len()) {
+    return ApiMakeVoid();
+  }
+  // Same lock discipline as the interpreter's subscript read: copy the
+  // element out under the container lock (a concurrent append may realloc).
+  VM::ContainerGuard containerGuard(*vm);
+  if (obj->listData->intMode) {
+    return ApiMakeInt(obj->listData->intElements[static_cast<size_t>(index)]);
+  }
+  return ConvertVmSlotToLangSlot(vm, obj->listData->elements[static_cast<size_t>(index)]);
 }
 
 static int ApiCoroBlockWithCleanup(LangModuleApi *api, void *ioContext, void (*cleanup)(void *ctx)) {
@@ -2705,6 +2746,8 @@ void PopulateModuleApi(LangModuleApi *api, VM *vm, Object *namespaceObj) {
   api->ListAppend = ApiListAppend;
   api->DictPut = ApiDictPut;
   api->SetAdd = ApiSetAdd;
+  api->ListLen = ApiListLen;
+  api->ListGet = ApiListGet;
   api->CoroBlockWithCleanup = ApiCoroBlockWithCleanup;
   api->CoroBlockWithAbandon = ApiCoroBlockWithAbandon;
   api->IsVmShuttingDown = ApiIsVmShuttingDown;

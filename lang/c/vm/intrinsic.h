@@ -91,6 +91,7 @@ enum IntrinsicType {
   IntrinsicType_WeakDict,
   IntrinsicType_WeakSet,
   IntrinsicType_reload,
+  IntrinsicType_traceback,
 };
 #undef TYPE
 

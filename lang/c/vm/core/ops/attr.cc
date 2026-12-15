@@ -68,7 +68,8 @@ void VM::SetContainerTracked(GcHeader *h, bool on) {
   }
 }
 
-void VM::NotifyContainerWrite(Object *container, const char *op, const Slot &key, const Slot &newValue) {
+void VM::NotifyContainerWrite(Object *container, const char *op, const Slot &key, const Slot &newValue,
+                              const Slot &oldValue) {
   if (container == nullptr || !ContainerTracked(reinterpret_cast<GcHeader *>(container))) {
     return;
   }
@@ -106,6 +107,7 @@ void VM::NotifyContainerWrite(Object *container, const char *op, const Slot &key
   args.emplace_back(Slot::String(InternString(op)));
   args.emplace_back(key);
   args.emplace_back(newValue);
+  args.emplace_back(oldValue);
   ContainerNotifyGuard notifyGuard(E(), container);
   CallSlotFunction(obs->writeFn, args);
 }
@@ -350,6 +352,9 @@ void VM::InstLoadAttr(ssize_t offset) {
       }
       if (obj->setData != nullptr) {
         ContainerGuard containerGuard(*this);
+        if (ContainerTracked(reinterpret_cast<GcHeader *>(obj))) {
+          NotifyContainerLen(obj);
+        }
         Slot lenSlot = Slot::Int(static_cast<ssize_t>(obj->setData->members.Size()));
         CurrentStack().Back() = lenSlot;
         return;
@@ -398,6 +403,9 @@ void VM::InstLoadAttr(ssize_t offset) {
     } else if (attrId == ClassNameAttrId()) {
       std::string cn = ex->className.empty() ? std::string("exception") : ex->className;
       result = Slot::InternedString(stringPool_.Intern(cn));
+    } else if (attrId == StackAttrId()) {
+      // e.stack: the captured ALang call chain as a list of per-frame dicts.
+      result = ExceptionStackToSlots(ex->stack);
     } else {
       // Extension attributes set by typed throws (.path, .errno, .position, ...)
       auto it = ex->extAttrs.find(attrName);
@@ -1013,8 +1021,11 @@ void VM::InstStoreAttr(ssize_t offset) {
     if (obj->dictData != nullptr) {
       ContainerGuard containerGuard(*this);
       Slot keySlot = Slot::String(stringPool_.StoreUnique(GcStrData(attrName)));
+      Slot *oldEntry =
+        ContainerTracked(reinterpret_cast<GcHeader *>(obj)) ? obj->dictData->entries.Find(keySlot) : nullptr;
+      Slot oldValue = oldEntry != nullptr ? *oldEntry : Slot::Void();
       obj->dictData->entries[keySlot] = *storeVal;
-      NotifyContainerWrite(obj, "set", keySlot, *storeVal);
+      NotifyContainerWrite(obj, oldEntry != nullptr ? "set" : "add", keySlot, *storeVal, oldValue);
       obj->NoteAttrValue(*storeVal);
       CurrentStack().PopBack();  // pop object
       CurrentStack().PopBack();  // pop value
@@ -1854,8 +1865,10 @@ void VM::InstStoreSubscript(ssize_t offset) {
           std::string(GetSlotTypeStr(indexSlot)),
         GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
+    Slot *oldEntry = ContainerTracked(reinterpret_cast<GcHeader *>(obj)) ? dict->entries.Find(indexSlot) : nullptr;
+    Slot oldValue = oldEntry != nullptr ? *oldEntry : Slot::Void();
     dict->entries[indexSlot] = valueSlot;
-    NotifyContainerWrite(obj, "set", indexSlot, valueSlot);
+    NotifyContainerWrite(obj, oldEntry != nullptr ? "set" : "add", indexSlot, valueSlot, oldValue);
     CurrentStack().PopBack();  // pop index/key
     CurrentStack().PopBack();  // pop list/dict entity
     CurrentStack().PopBack();  // pop value
@@ -1886,6 +1899,15 @@ void VM::InstStoreSubscript(ssize_t offset) {
       throw IndexError("list index out of bounds: " + std::to_string(index), GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
     }
+    // The write event's oldValue is the element this store replaces; a gap
+    // fill has no previous element (oldValue void). Copy before the resize
+    // below, which can reallocate the element vector. index is non-negative
+    // here, so the signed comparison is exact.
+    Slot oldValue = Slot::Void();
+    if (index < listLen) {
+      oldValue = arr->intMode ? Slot::Int(arr->intElements[static_cast<size_t>(index)])
+                              : arr->elements[static_cast<size_t>(index)];
+    }
     if (static_cast<size_t>(index) >= arr->Len()) {
       // Gap-fill auto-extend: gaps become int 0 so no
       // <invalid>/void slot can leak into user data (int-mode resize
@@ -1909,7 +1931,7 @@ void VM::InstStoreSubscript(ssize_t offset) {
       }
       arr->elements[static_cast<size_t>(index)] = valueSlot;
     }
-    NotifyContainerWrite(listObj, "set", Slot::Int(index), valueSlot);
+    NotifyContainerWrite(listObj, "set", Slot::Int(index), valueSlot, oldValue);
   } else {
     // Legacy: use attrs hash table for non-list objects
     std::string indexStr = std::to_string(index);

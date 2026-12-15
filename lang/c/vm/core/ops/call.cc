@@ -1506,23 +1506,29 @@ void VM::InstCallMethod(ssize_t offset) {
       // workers dying before their waitGroup.done() and a silent join hang.
       auto *ex = objSlot.GetException();
       const std::string &methodName = methodNameSlot.GetString() != nullptr ? methodNameSlot.GetString()->c_str() : "";
-      if (methodName != "toString") {
+      if (methodName != "toString" && methodName != "traceback") {
         throw TypeError("exception has no method '" + methodName + "' (use .message/.toString())", GetCurrentFileName(),
                         GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
       std::string s;
       if (ex != nullptr) {
-        s += ex->filename;
-        s += ':';
-        s += std::to_string(ex->lineno);
-        s += ':';
-        s += std::to_string(ex->colStart);
-        s += ": ";
-        if (ExceptionStrIncludesClassName(ex)) {
-          s += ex->className;
+        if (methodName == "traceback") {
+          // e.traceback(): the captured ALang call chain in the uncaught-
+          // report format; empty when no chain was recorded.
+          s = RenderAlangStackFrames(ex->stack);
+        } else {
+          s += ex->filename;
+          s += ':';
+          s += std::to_string(ex->lineno);
+          s += ':';
+          s += std::to_string(ex->colStart);
           s += ": ";
+          if (ExceptionStrIncludesClassName(ex)) {
+            s += ex->className;
+            s += ": ";
+          }
+          s += ex->message;
         }
-        s += ex->message;
       } else {
         s = "<null exception>";
       }
@@ -1669,7 +1675,7 @@ void VM::InstCallMethod(ssize_t offset) {
           } else {
             obj->listData->elements.push_back(arg);
           }
-          NotifyContainerWrite(obj, "append", Slot::Int(obj->listData->Len() - 1), arg);
+          NotifyContainerWrite(obj, "append", Slot::Int(obj->listData->Len() - 1), arg, Slot::Void());
           for (size_t i = 0; i < argsSize + 2; ++i) {
             CurrentStack().PopBack();
           }
@@ -1686,7 +1692,7 @@ void VM::InstCallMethod(ssize_t offset) {
             Slot result = Slot::Int(arr->intElements.back());
             arr->intElements.pop_back();
             // A removal write carries the removed element as its value.
-            NotifyContainerWrite(obj, "pop", Slot::Int(arr->Len()), result);
+            NotifyContainerWrite(obj, "pop", Slot::Int(arr->Len()), result, Slot::Void());
             for (size_t i = 0; i < argsSize + 2; ++i) {
               CurrentStack().PopBack();
             }
@@ -1701,7 +1707,7 @@ void VM::InstCallMethod(ssize_t offset) {
           Slot result = std::move(elements.back());
           elements.pop_back();
           // A removal write carries the removed element as its value.
-          NotifyContainerWrite(obj, "pop", Slot::Int(arr->Len()), result);
+          NotifyContainerWrite(obj, "pop", Slot::Int(arr->Len()), result, Slot::Void());
           for (size_t i = 0; i < argsSize + 2; ++i) {
             CurrentStack().PopBack();
           }
@@ -1783,9 +1789,13 @@ void VM::InstCallMethod(ssize_t offset) {
                 std::string(GetSlotTypeStr(CurrentStack()[CurrentStack().Size() - argsSize])),
               GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
           }
-          obj->setData->members.Insert(CurrentStack()[CurrentStack().Size() - argsSize]);
-          NotifyContainerWrite(obj, "add", CurrentStack()[CurrentStack().Size() - argsSize],
-                               CurrentStack()[CurrentStack().Size() - argsSize]);
+          // A set holds each element once: an add of an element that is
+          // already a member changes nothing and raises no event.
+          bool inserted = obj->setData->members.Insert(CurrentStack()[CurrentStack().Size() - argsSize]);
+          if (inserted) {
+            NotifyContainerWrite(obj, "add", CurrentStack()[CurrentStack().Size() - argsSize],
+                                 CurrentStack()[CurrentStack().Size() - argsSize], Slot::Void());
+          }
           for (size_t i = 0; i < argsSize + 2; ++i) {
             CurrentStack().PopBack();
           }
@@ -1925,12 +1935,19 @@ void VM::InstCallMethod(ssize_t offset) {
       // Capability gate + quotas before arg conversion (module-method native
       // path). The gate runs when the policy is on; the fs write-size quota
       // also applies to ungated runs, so the args render whenever either is
-      // active.
+      // active. fs.watch expands a list argument so every root authorizes.
       if (CapabilityGateActive()) {
+        const bool isFsWatch = foundAttr.GetNativeFunc()->capModule == std::string("fs") &&
+                               foundAttr.GetNativeFunc()->capFunc == std::string("watch");
         std::vector<std::string> gateArgs;
         gateArgs.reserve(argsSize);
         for (size_t i = 0; i < argsSize; ++i) {
-          gateArgs.push_back(ToString(*(callerStack.rbegin() + argsSize - 1 - i)));
+          Slot argSlot = *(callerStack.rbegin() + argsSize - 1 - i);
+          if (isFsWatch) {
+            AppendWatchGateArgs(argSlot, gateArgs);
+          } else {
+            gateArgs.push_back(ToString(argSlot));
+          }
         }
         GateNativeCallStr(foundAttr.GetNativeFunc(), gateArgs);
       }
@@ -2592,7 +2609,7 @@ void VM::InstCallMethodImm(ssize_t offset) {
           } else {
             obj->listData->elements.push_back(arg);
           }
-          NotifyContainerWrite(obj, "append", Slot::Int(obj->listData->Len() - 1), arg);
+          NotifyContainerWrite(obj, "append", Slot::Int(obj->listData->Len() - 1), arg, Slot::Void());
           for (size_t i = 0; i < argsSize + 1; ++i) {
             CurrentStack().PopBack();
           }
@@ -2609,7 +2626,7 @@ void VM::InstCallMethodImm(ssize_t offset) {
             int64_t val = arr->intElements.back();
             arr->intElements.pop_back();
             // A removal write carries the removed element as its value.
-            NotifyContainerWrite(obj, "pop", Slot::Int(arr->Len()), Slot::Int(val));
+            NotifyContainerWrite(obj, "pop", Slot::Int(arr->Len()), Slot::Int(val), Slot::Void());
             for (size_t i = 0; i < argsSize + 1; ++i) {
               CurrentStack().PopBack();
             }
@@ -2623,7 +2640,7 @@ void VM::InstCallMethodImm(ssize_t offset) {
           Slot result = std::move(arr->elements.back());
           arr->elements.pop_back();
           // A removal write carries the removed element as its value.
-          NotifyContainerWrite(obj, "pop", Slot::Int(arr->Len()), result);
+          NotifyContainerWrite(obj, "pop", Slot::Int(arr->Len()), result, Slot::Void());
           for (size_t i = 0; i < argsSize + 1; ++i) {
             CurrentStack().PopBack();
           }
@@ -2715,8 +2732,12 @@ void VM::InstCallMethodImm(ssize_t offset) {
                 std::string(GetSlotTypeStr(CurrentStack().Back())),
               GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
           }
-          obj->setData->members.Insert(CurrentStack().Back());
-          NotifyContainerWrite(obj, "add", CurrentStack().Back(), CurrentStack().Back());
+          // A set holds each element once: an add of an element that is
+          // already a member changes nothing and raises no event.
+          bool inserted = obj->setData->members.Insert(CurrentStack().Back());
+          if (inserted) {
+            NotifyContainerWrite(obj, "add", CurrentStack().Back(), CurrentStack().Back(), Slot::Void());
+          }
           for (size_t i = 0; i < argsSize + 1; ++i) {
             CurrentStack().PopBack();
           }
@@ -3108,7 +3129,7 @@ void VM::InstLoadLocalCallMethodImm(ssize_t offset) {
         } else {
           obj->listData->elements.push_back(arg);
         }
-        NotifyContainerWrite(obj, "append", Slot::Int(obj->listData->Len() - 1), arg);
+        NotifyContainerWrite(obj, "append", Slot::Int(obj->listData->Len() - 1), arg, Slot::Void());
         CurrentStack().PopBack();  // pop arg
         CurrentStack().EmplaceBack(Slot(objSlot));
         return;
@@ -3124,7 +3145,7 @@ void VM::InstLoadLocalCallMethodImm(ssize_t offset) {
           int64_t val = arr->intElements.back();
           arr->intElements.pop_back();
           // A removal write carries the removed element as its value.
-          NotifyContainerWrite(obj, "pop", Slot::Int(arr->Len()), Slot::Int(val));
+          NotifyContainerWrite(obj, "pop", Slot::Int(arr->Len()), Slot::Int(val), Slot::Void());
           CurrentStack().EmplaceBack(Slot::Int(val));
           return;
         }
@@ -3135,7 +3156,7 @@ void VM::InstLoadLocalCallMethodImm(ssize_t offset) {
         Slot result = std::move(arr->elements.back());
         arr->elements.pop_back();
         // A removal write carries the removed element as its value.
-        NotifyContainerWrite(obj, "pop", Slot::Int(arr->Len()), result);
+        NotifyContainerWrite(obj, "pop", Slot::Int(arr->Len()), result, Slot::Void());
         CurrentStack().EmplaceBack(std::move(result));
         return;
       }
@@ -3860,8 +3881,13 @@ void VM::InstCallBuiltinMethod(ssize_t offset) {
                         GetCurrentColStart(), GetCurrentColLen());
       }
       // Stack: [..., obj, key, val] with val on top
+      Slot *oldEntry = ContainerTracked(reinterpret_cast<GcHeader *>(obj))
+                         ? obj->dictData->entries.Find(*(CurrentStack().rbegin() + 1))
+                         : nullptr;
+      Slot oldValue = oldEntry != nullptr ? *oldEntry : Slot::Void();
       obj->dictData->entries.Insert(*(CurrentStack().rbegin() + 1), CurrentStack().Back());
-      NotifyContainerWrite(obj, "put", *(CurrentStack().rbegin() + 2), CurrentStack().Back());
+      NotifyContainerWrite(obj, oldEntry != nullptr ? "set" : "add", *(CurrentStack().rbegin() + 1),
+                           CurrentStack().Back(), oldValue);
       for (size_t i = 0; i < argsSize + 1; ++i) {
         CurrentStack().PopBack();
       }
@@ -3885,8 +3911,12 @@ void VM::InstCallBuiltinMethod(ssize_t offset) {
             std::string(GetSlotTypeStr(CurrentStack().Back())),
           GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
-      obj->setData->members.Insert(CurrentStack().Back());
-      NotifyContainerWrite(obj, "add", CurrentStack().Back(), CurrentStack().Back());
+      // A set holds each element once: an add of an element that is already
+      // a member changes nothing and raises no event.
+      bool inserted = obj->setData->members.Insert(CurrentStack().Back());
+      if (inserted) {
+        NotifyContainerWrite(obj, "add", CurrentStack().Back(), CurrentStack().Back(), Slot::Void());
+      }
       for (size_t i = 0; i < argsSize + 1; ++i) {
         CurrentStack().PopBack();
       }
@@ -4179,12 +4209,72 @@ std::string VM::SuggestAttrName(Object *obj, const std::string &name) {
   return al::SuggestName(name, candidates);
 }
 
+// Captures the active executor frames innermost-first as plain
+// (code-table index, pc) pairs. At most maxFrames entries are kept;
+// totalDepth records the frame depth at capture time so a renderer can
+// report the dropped tail. Frames resolve through the code table on read -
+// the table only grows, so an index stays valid for the process lifetime.
+void VM::CaptureAlangStackFrames(ExceptionCallStack &out, size_t maxFrames) {
+  out.frameCount = 0;
+  out.totalDepth = E().frameDepth_;
+  for (ssize_t depth = static_cast<ssize_t>(E().frameDepth_) - 1; depth >= 0; --depth) {
+    if (out.frameCount >= maxFrames) {
+      break;
+    }
+    const Frame &frame = E().frameStack_[depth];
+    out.frames[out.frameCount++] = ExceptionFrame{frame.code, frame.pc};
+  }
+}
+
+// Renders a captured call stack in the uncaught-report format. The
+// throw-point frame intentionally repeats the ReportException header line --
+// it anchors the innermost position in the chain.
+std::string VM::RenderAlangStackFrames(const ExceptionCallStack &stack) {
+  if (stack.frameCount == 0) {
+    return "";
+  }
+  std::string out = "Stack trace (most recent call first):\n";
+  for (size_t i = 0; i < stack.frameCount; ++i) {
+    const ExceptionFrame &frame = stack.frames[i];
+    if (frame.codeIndex >= codes_.size()) {
+      continue;
+    }
+    const Code &code = codes_[frame.codeIndex];
+    std::string fnName = (code.type == CodeModule || code.name.empty()) ? std::string("<main>") : code.name;
+    int lineno = 0;
+    if (frame.pc > 0 && frame.pc <= code.insts.size()) {
+      lineno = static_cast<int>(code.insts[frame.pc - 1].lineno);
+    }
+    out += "  at " + fnName + " (" + code.sourceFile + ":" + std::to_string(lineno) + ")\n";
+  }
+  if (stack.totalDepth > stack.frameCount) {
+    out += "  ... (" + std::to_string(stack.totalDepth - stack.frameCount) + " more frames)\n";
+  }
+  return out;
+}
+
+void VM::TakeExceptionCallStack(Exception &ex, ExceptionCallStack &out) {
+  if (ex.hasCapturedFrames()) {
+    out = ex.capturedFrames();
+    return;
+  }
+  if (E().frameDepth_ > 0) {
+    CaptureAlangStackFrames(out);
+    ex.setCapturedFrames(out);
+  }
+}
+
+void VM::AttachExceptionCallStack(ExceptionInfo *info) {
+  if (info == nullptr || info->stack.frameCount != 0 || E().frameDepth_ <= 0) {
+    return;
+  }
+  CaptureAlangStackFrames(info->stack);
+}
+
 // Top-level uncaught-exception call stack: walk the active executor frames
 // innermost-first and render "at <function> (<file>:<line>)" per frame, same
-// frame->code/pc source mapping as the watchdog's coroutine stack dump. The
-// throw-point frame intentionally repeats the ReportException header line --
-// it anchors the innermost position in the chain. AL_STACKTRACE=0/off/false
-// opts out (default on).
+// frame->code/pc source mapping as the watchdog's coroutine stack dump.
+// AL_STACKTRACE=0/off/false opts out (default on).
 std::string VM::FormatAlangStackTrace(size_t maxFrames) {
   const char *env = std::getenv("AL_STACKTRACE");
   if (env != nullptr) {
@@ -4199,27 +4289,9 @@ std::string VM::FormatAlangStackTrace(size_t maxFrames) {
   if (E().frameDepth_ <= 0) {
     return "";
   }
-  std::string out = "Stack trace (most recent call first):\n";
-  size_t printed = 0;
-  for (ssize_t depth = static_cast<ssize_t>(E().frameDepth_) - 1; depth >= 0; --depth) {
-    if (printed >= maxFrames) {
-      out += "  ... (" + std::to_string(E().frameDepth_ - maxFrames) + " more frames)\n";
-      break;
-    }
-    const Frame &frame = E().frameStack_[depth];
-    if (frame.code >= codes_.size()) {
-      continue;
-    }
-    const Code &code = codes_[frame.code];
-    int lineno = 0;
-    if (frame.pc > 0 && frame.pc <= code.insts.size()) {
-      lineno = static_cast<int>(code.insts[frame.pc - 1].lineno);
-    }
-    const std::string &fnName = (code.type == CodeModule || code.name.empty()) ? std::string("<main>") : code.name;
-    out += "  at " + fnName + " (" + code.sourceFile + ":" + std::to_string(lineno) + ")\n";
-    ++printed;
-  }
-  return out;
+  ExceptionCallStack stack;
+  CaptureAlangStackFrames(stack, maxFrames);
+  return RenderAlangStackFrames(stack);
 }
 
 // Parameter-annotation validation. providedArgs counts the

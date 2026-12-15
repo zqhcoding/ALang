@@ -1,9 +1,11 @@
 #!al
 # Section 12.4: observeWrite and observeRead register one observer each per
 # container. A write event carries the container, the operation name, the
-# key, and the value; a removal carries the removed element. Every element
-# read raises one read event; len raises none. A callback that raises an
-# event for the same container again raises RuntimeError.
+# key, the value, and the replaced value; a removal carries the removed
+# element. Every element read raises one read event; len raises one "#len"
+# event. A callback that raises an event for the same container again raises
+# RuntimeError. A callback may declare fewer parameters than the event
+# carries; the trailing arguments are not delivered to it.
 
 d = {"a": 1, "b": 2}
 events = []
@@ -28,7 +30,7 @@ _ = d["k"]
 assert(len(keys) == 1 && keys[0] == "k", "a read raises one event with the key, got " + str(keys))
 keys.clear()
 _ = len(d)
-assert(len(keys) == 0, "len raises no read event")
+assert(len(keys) == 1 && keys[0] == "#len", "len raises one #len read event, got " + str(keys))
 
 s = set(1, 2)
 setEvents = []

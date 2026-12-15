@@ -103,6 +103,7 @@ void VM::ForEachExecStateSlot(VMExec *we, Sink &sink) {
     ForEachFrameStackSlot(*we->coroSavedStack_, sink);
   }
   sink.Slot(we->thrownValue_);
+  sink.Slot(we->rawExceptionValue_);
   // Fast-transport staging slot (VM::TrThrow -> longjmp landing): the staged
   // exception's value is a live GC reference between the throw and the
   // landing's handler search.
@@ -216,6 +217,7 @@ void VM::ForEachRootSlot(Sink &&sink) {
 
   // Thrown/coroutine exception values of the calling executor.
   sink.Slot(E().thrownValue_);
+  sink.Slot(E().rawExceptionValue_);
   sink.Slot(E().coroExceptionValue_);
 
   // Coroutine queues. The pending-wake drain first: wake entries name frames
@@ -398,6 +400,7 @@ inline void VM::CountCoordinatorExecUnits(std::unordered_map<GcHeader *, int64_t
     ForEachFrameStackSlot(*E().coroSavedStack_, sink);
   }
   sink.Slot(E().thrownValue_);
+  sink.Slot(E().rawExceptionValue_);
   sink.Slot(E().coroExceptionValue_);
 }
 

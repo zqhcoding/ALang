@@ -495,6 +495,11 @@ struct HeapFrame : public GcHeader {
   // frame's result slot does not carry them for raw typed throws (no value
   // slot), so the attrs must be persisted on the frame itself.
   std::unordered_map<std::string, ExceptionAttrValue> faultExtAttrs;
+  // The faulting coroutine's ALang call chain, captured at the slice-boundary
+  // fault record while the executor frames were still live. ThrowCoroFault
+  // and ThrowGeneratorFault stamp it on the rethrown exception so the
+  // observer's catch sees the faulting frames, not its own.
+  ExceptionCallStack faultStack;
   // Saved native function context for I/O resume. Native functions always
   // park through CoroBlockWithCleanup/CoroBlockWithAbandon, so the void*
   // is wrapped in a heap-allocated CoroNativeContextEntry (ctx + cleanup)

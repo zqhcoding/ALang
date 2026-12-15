@@ -209,6 +209,12 @@ int64_t JitLoadSubscriptDict(int64_t objPtr, int64_t keyInt, int32_t *status) {
     *status = 1;
     return 0;
   }
+  // An observed container must go through the interpreter's notify layer:
+  // side exit so the subscript re-executes with the read event.
+  if ((reinterpret_cast<GcHeader *>(obj)->sweepGrace.load(std::memory_order_relaxed) & kContainerTrackedFlag) != 0) {
+    *status = 4;
+    return 0;
+  }
   const Slot *found = obj->dictData->entries.Find(Slot::Int(keyInt));
   if (found == nullptr) {
     *status = 2;
@@ -236,6 +242,13 @@ void JitStoreSubscriptDict(int64_t objPtr, int64_t keyInt, int64_t valueInt, int
   Object *obj = reinterpret_cast<Object *>(objPtr);
   if (obj == nullptr || obj->dictData == nullptr) {
     *status = 1;
+    return;
+  }
+  // An observed container must go through the interpreter's notify layer:
+  // side exit so the store re-executes with the write event (op, key, value,
+  // oldValue).
+  if ((reinterpret_cast<GcHeader *>(obj)->sweepGrace.load(std::memory_order_relaxed) & kContainerTrackedFlag) != 0) {
+    *status = 4;
     return;
   }
   // int keys are always legal container keys (the generic IsLegalContainerKey

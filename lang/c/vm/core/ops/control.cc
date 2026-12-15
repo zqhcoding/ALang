@@ -667,6 +667,13 @@ void VM::TrThrow(Exception &&ex) {
 
 bool VM::ExceptionHandlerSearch(Exception *ex, HeapFrame *hf) {
   VMExec &e = E();
+  // Capture the ALang call chain before any frame is popped: the frames are
+  // intact here and gone by the time the catch body runs. An exception that
+  // already carries a chain (a rethrow, a redelivered coroutine fault) keeps
+  // it; the first search stamps the live chain on the exception so later
+  // searches reuse it.
+  ExceptionCallStack frames;
+  TakeExceptionCallStack(*ex, frames);
   // Trace hook: "exception" event (fires for both transport paths).
   if (traceActive_) {
     Slot exValue = ex->value();
@@ -725,7 +732,23 @@ bool VM::ExceptionHandlerSearch(Exception *ex, HeapFrame *hf) {
       info->extAttrs = ex->extAttrs();
       info->panic = ex->isPanic();
       info->payload = ex->value();
+      info->stack = frames;
       e.thrownValue_ = Slot::Exception(info);
+    } else if (e.thrownValue_.Type() == SlotException) {
+      // A user-constructed exception instance (throw Exception("...")) keeps
+      // its shape; record the chain on it once so a rethrow keeps the
+      // original frames.
+      auto *passInfo = static_cast<ExceptionInfo *>(e.thrownValue_.GetPtr());
+      if (passInfo != nullptr && passInfo->stack.frameCount == 0 && frames.frameCount != 0) {
+        passInfo->stack = frames;
+      }
+    } else if (frames.frameCount != 0) {
+      // A raw thrown value (throw "str" / 42 / container) has no exception
+      // object to carry the chain: keep it on the executor, matched by
+      // value identity, for traceback(e) inside the catch body.
+      e.rawExceptionValue_ = e.thrownValue_;
+      e.rawExceptionStack_ = frames;
+      e.rawExceptionStackValid_ = true;
     }
     if (handler.catchPc != 0 && e.frameDepth_ > 0) {
       if (!handler.isFinally && handler.catchVarIndex != -1) {
@@ -773,6 +796,12 @@ void VM::InstThrow(ssize_t offset) {
         // and unwinding has already popped the original throwing frame.
         rethrow.setFilename(info->filename);
         rethrow.setPanic(info->panic);
+        // Preserve the captured call chain: the rethrown exception's next
+        // handler search must keep the original frames instead of recording
+        // the rethrow site.
+        if (info->stack.frameCount != 0) {
+          rethrow.setCapturedFrames(info->stack);
+        }
         for (const auto &attr : info->extAttrs) {
           rethrow.setExtAttr(attr.first, attr.second);
         }
@@ -792,9 +821,17 @@ void VM::InstThrow(ssize_t offset) {
                            GetCurrentColStart(), GetCurrentColLen()));
     }
     // Raw user-thrown value (e.g. a caught `throw "str"`): rethrow with the
-    // same message shape a direct throw of that value would produce.
-    TrThrow(Exception(ToString(E().thrownValue_), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen(),
-                      E().thrownValue_));
+    // same message shape a direct throw of that value would produce. The
+    // captured call chain rides along so the next handler search keeps the
+    // original frames instead of recording the rethrow site.
+    {
+      Exception rethrow(ToString(E().thrownValue_), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen(),
+                        E().thrownValue_);
+      if (E().rawExceptionStackValid_ && RawExceptionValueMatches(E().rawExceptionValue_, E().thrownValue_)) {
+        rethrow.setCapturedFrames(E().rawExceptionStack_);
+      }
+      TrThrow(std::move(rethrow));
+    }
   }
   // Throw value from stack
   if (CurrentStack().Empty()) {

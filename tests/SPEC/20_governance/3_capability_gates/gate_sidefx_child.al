@@ -100,6 +100,9 @@ try {
   } else if op == "fs.watch" {
     id = fs.watch(FX)
     fs.unwatch(id)
+  } else if op == "fs.watchList" {
+    id = fs.watch([FX, FX])
+    fs.unwatch(id)
   } else {
     print("UNKNOWN-OP")
     sys.exit(2)

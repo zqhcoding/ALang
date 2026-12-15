@@ -4082,6 +4082,35 @@ try {
 
 方法调用形式 `e.toString()` 与 `str(e)`/`<: e` 使用同一条字符串化路径：无论是 VM 内部抛出的异常（裸 exception 槽位）还是用户的 `Exception` 实例，都返回上表的完整形式（含位置前缀），因此在 catch 处理器内对任何来源的异常调用 `e.toString()` 都是安全的。
 
+#### 8.1.7 异常的调用栈
+
+被捕获的异常携带它自己的 ALang 调用栈。调用栈在异常第一次进入 catch 处理器查找时记录，早于任何栈帧弹出，因此 `catch e` 中的 `e` 已经带着抛出点的完整调用链。
+
+`e.stack` 返回帧列表，最内层在前。每一帧是一个含三个键的 dict：
+
+| 键 | 类型 | 说明 |
+|---|---|---|
+| `codeName` | `str` | 帧的函数名；模块层帧为 `"<main>"` |
+| `filename` | `str` | 帧的源文件路径 |
+| `lineno` | `int` | 帧正在执行的行号 |
+
+最多记录 32 帧；超出部分不记录，`e.traceback()` 的渲染会在末尾注明剩余帧数。
+
+`e.traceback()` 返回调用栈的字符串形式，格式与未捕获异常报告的调用链部分相同（`  at <函数名> (<文件>:<行>)`，最内层在前）。没有记录到调用栈时返回空字符串。内建函数 `traceback(e)` 返回与 `e.traceback()` 相同的字符串。
+
+记录规则：
+
+- 虚拟机抛出的错误（除零、类型不匹配等）和原生模块抛出的错误都记录调用栈。
+- `throw Exception(...)` 抛出的异常实例在传播出抛出点时记录调用栈，记录的是抛出位置的帧。
+- 裸 `throw` 重抛保留第一次记录的调用栈，不追加重抛位置的帧。
+- 协程或生成器的函数体因未捕获异常结束时，故障经 `.result`、`.wait()` 或 `next()` 重新抛出，此时 `e.stack` 记录的是故障函数体的帧，不是观察点的帧。
+- `throw "str"` 这类原始值按 §8.1.4 原样传递，值本身没有属性；`traceback(e)` 对这样的值返回该异常被捕获时记录的调用栈，传入的值与当前正在处理的异常不一致时返回空字符串。
+- 已编译的 JIT trace 内抛出的异常与解释器记录相同的帧：trace 退出后由解释器路径抛出。
+
+`AL_STACKTRACE=0`（§8.2.1）只关闭未捕获报告里的调用链打印，不影响 `e.stack` 和 `traceback(e)`。
+
+`dir(e)` 返回异常对象的可用属性名（§8.3.3 的基础属性、`stack`、以及该异常携带的扩展属性名）；`hasattr(e, name)` 与 `getattr(e, name[, default])` 读取同一属性面。
+
 ### 8.2 错误消息格式
 
 ### 8.2.1 错误输出格式
@@ -4252,6 +4281,7 @@ try {
 | `.lineno` | `int` | 行号 |
 | `.colStart` | `int` | 列起始偏移 |
 | `.colLen` | `int` | 列长度 |
+| `.stack` | `list[dict]` | 异常被捕获时记录的 ALang 调用链，每帧含 `codeName`、`filename`、`lineno`（见 §8.1.7）；未记录时为空列表 |
 
 各子类扩展属性：
 
@@ -6145,40 +6175,47 @@ s = {1, 2, 3}
 
 ```al
 d = {"count": 0}
-d.observeWrite(function(c, op, key, value) {
-    print(op + " " + str(key) + " = " + str(value))
+d.observeWrite(function(c, op, key, value, oldValue) {
+    print(op + " " + str(key) + " = " + str(value) + " (was " + str(oldValue) + ")")
 })
-d["count"] = 1   # 输出 set count = 1
+d["count"] = 1   # 输出 set count = 1 (was 0)
 ```
 
 #### 登记与移除
 
 | 方法 | 说明 |
 | --- | --- |
-| `container.observeWrite(fn)` | 登记写入观察器。`fn` 的参数依次是容器、操作名、键、值 |
+| `container.observeWrite(fn)` | 登记写入观察器。`fn` 的参数依次是容器、操作名、键、值、被替换的旧值 |
 | `container.observeRead(fn)` | 登记读取观察器。`fn` 的参数依次是容器、键 |
 | `container.observeWrite(void)` | 移除写入观察器 |
 | `container.observeRead(void)` | 移除读取观察器 |
 
-每个容器最多有一个写入观察器和一个读取观察器。再次登记会替换之前登记的函数。
+每个容器最多有一个写入观察器和一个读取观察器。再次登记会替换之前登记的函数。回调声明的参数可以少于事件携带的参数，排在末尾的参数不传给这样的回调。
 
 #### 写入事件
 
-写入观察器的参数是 `(container, op, key, value)`。`container` 是被写入的容器，`op` 是操作名。
+写入观察器的参数是 `(container, op, key, value, oldValue)`。`container` 是被写入的容器，`op` 是操作名，`value` 是写入的值，`oldValue` 是这次写入替换掉的值。
 
-| 操作 | `op` | `key` | `value` |
-| --- | --- | --- | --- |
-| 下标赋值 `c[i] = v`、`c[k] = v`，字典的点号赋值 `c.k = v` | `set` | 下标或键 | 新值 |
-| 列表的 `append`，`push` 与它相同 | `append` | 新元素的下标 | 新元素 |
-| 列表的 `insert` | `insert` | 传入的下标参数 | 新元素 |
-| 字典的 `put`、`merge` | `put`、`merge` | 键 | 新值 |
-| 集合的 `add` | `add` | 新元素 | 新元素 |
-| `pop`、`remove` | `pop`、`remove` | 被删除元素的下标、键或值 | 被删除的元素 |
-| 列表的 `sort`、`reverse` | `sort`、`reverse` | void | void |
-| `clear` | `clear` | void | void |
-| 原生模块接口向调用方传入的容器写入元素 | 与上表中对应的操作相同 | | |
+字典的写入不区分语法形式：下标赋值、点号赋值、`put`、`merge` 和原生模块接口写入都按键是否存在报 `add`（键不存在，`oldValue` 为 void）或 `set`（键已存在，`oldValue` 为原来的值）。同值覆写同样触发 `set` 事件，`oldValue` 与 `value` 相等。
 
-一次删除多个元素的操作只触发一个事件，`key` 和 `value` 都是 void。`merge` 对写入的每个键值对各触发一个事件。
+| 操作 | `op` | `key` | `value` | `oldValue` |
+| --- | --- | --- | --- | --- |
+| 字典写入：下标赋值 `d[k] = v`、点号赋值 `d.k = v`、`put`、`merge` 的单个键值对，原生模块接口的 `DictPut` | 键已存在时 `set`，键不存在时 `add` | 键 | 新值 | 被替换的值；新键为 void |
+| 列表下标赋值 `l[i] = v` | `set` | 下标 | 新值 | 原来的元素；下标超出长度时的补位写为 void |
+| 列表的 `append`，`push` 与它相同 | `append` | 新元素的下标 | 新元素 | void |
+| 列表的 `insert` | `insert` | 传入的下标参数 | 新元素 | void |
+| 集合的 `add` | `add` | 新元素 | 新元素 | void |
+| `pop`、`remove` | `pop`、`remove` | 被删除元素的下标、键或值 | 被删除的元素 | void |
+| 列表的 `sort`、`reverse` | `sort`、`reverse` | void | void | void |
+| `clear` | `clear` | void | void | void |
+| 原生模块接口向调用方传入的容器写入元素 | 与上表中对应的操作相同 | | | |
+
+一次删除多个元素的操作只触发一个事件，`key`、`value` 和 `oldValue` 都是 void。`merge` 对写入的每个键值对各触发一个事件。
+
+两条补充规则：
+
+- `oldValue` 持有被替换对象的引用，回调执行期间它可以像普通值一样使用，回调结束后释放。
+- 已编译的 JIT trace 对被观察容器执行字典下标读写时退出到解释器执行，写入事件照常触发。
 
 #### 读取事件
 
@@ -7301,13 +7338,14 @@ if type(x) == type(42) {
 | 弱引用 | `WeakKeyDict()` / `WeakValueDict()` / `WeakDict()` / `WeakSet()` | `() -> 容器` | 弱容器（键/值/双端/成员弱持有，见 §15.5）；不收参数 |
 | 类型与属性 | `type(x)` | `(any) -> TypeDesc` | 返回类型描述符；`.name` 取类型名 |
 | 类型与属性 | `isinstance(x, t)` | `(any, TypeDesc) -> bool` | 判断 `x` 是否为 `t` 或其子类的实例 |
-| 类型与属性 | `hasattr(obj, name)` | `(any, str) -> bool` | 判断对象是否具有指定属性（声明属性在被 `delattr` 前始终存在，值为 `void` 也算存在） |
-| 类型与属性 | `getattr(obj, name, default)` | `(any, str[, any]) -> any` | 取属性值（属性值为 `void` 时返回 `void`）；两参形态属性不存在时抛 `AttributeError`，三参形态返回 `default`；外部访问 `_` 私有成员抛 `AttributeError`（带 default 形态返 `default`，不泄露） |
+| 类型与属性 | `hasattr(obj, name)` | `(any, str) -> bool` | 判断对象是否具有指定属性（声明属性在被 `delattr` 前始终存在，值为 `void` 也算存在）；异常对象按 §8.3.3 的属性名判断 |
+| 类型与属性 | `getattr(obj, name, default)` | `(any, str[, any]) -> any` | 取属性值（属性值为 `void` 时返回 `void`）；两参形态属性不存在时抛 `AttributeError`，三参形态返回 `default`；外部访问 `_` 私有成员抛 `AttributeError`（带 default 形态返 `default`，不泄露）；异常对象按 §8.3.3 的属性面读取 |
 | 类型与属性 | `setattr(obj, name, val)` | `(any, str, any) -> void` | 设置对象属性；外部写 `_` 私有成员抛 `AttributeError` |
 | 类型与属性 | `delattr(obj, name)` | `(any, str) -> void` | 删除对象属性；外部删 `_` 私有成员抛 `AttributeError` |
 | 类型与属性 | `callable(x)` | `(any) -> bool` | 判断是否可调用（function/class） |
-| 类型与属性 | `dir(obj)` | `(any) -> list[str]` | 列出对象的所有属性名；外部枚举不含 `_` 私有名 |
+| 类型与属性 | `dir(obj)` | `(any) -> list[str]` | 列出对象的所有属性名；外部枚举不含 `_` 私有名；异常对象列出 §8.3.3 的属性名和它携带的扩展属性名 |
 | 类型与属性 | `vars(obj)` | `(any) -> dict` | 返回对象属性字典；外部枚举不含 `_` 私有名 |
+| 类型与属性 | `traceback(e)` | `(any) -> str` | 返回被捕获异常的调用栈字符串，格式与未捕获报告相同（见 §8.1.7）；异常对象渲染它记录的调用链，`throw` 原始值渲染该异常被捕获时记录的调用链，无记录时返回空字符串 |
 | 数值 | `abs(x)` | `(int\|float) -> int\|float` | 绝对值（类型保持） |
 | 数值 | `min(*args)` / `min(arr)` | `(...num) -> num` 或 `(list) -> num` | 取最小值（变参或单 list 参数；int+int→int，混合→float；空 list 抛 `ValueError`；NaN 参与比较时按双精度语义保持粘滞） |
 | 数值 | `max(*args)` / `max(arr)` | `(...num) -> num` 或 `(list) -> num` | 取最大值（参数形式与类型规则同 `min`） |
@@ -7411,8 +7449,9 @@ array ↔ list 互转（`array` 为 `array` 模块的 ndarray，完整 API 见 �
 | `setattr(obj, name, val)` | `(any, str, any) -> void` | 设置属性（外部写 `_` 私有成员抛 `AttributeError`） |
 | `delattr(obj, name)` | `(any, str) -> void` | 删除属性（外部删 `_` 私有成员抛 `AttributeError`） |
 | `callable(x)` | `(any) -> bool` | 是否可调用（function/class） |
-| `dir(obj)` | `(any) -> list[str]` | 列出对象属性名（外部枚举剔除 `_` 私有名） |
+| `dir(obj)` | `(any) -> list[str]` | 列出对象属性名（外部枚举剔除 `_` 私有名）；异常对象列出 §8.3.3 的属性名和它携带的扩展属性名 |
 | `vars(obj)` | `(any) -> dict` | 返回对象属性 dict（外部枚举剔除 `_` 私有名） |
+| `traceback(e)` | `(any) -> str` | 返回被捕获异常的调用栈字符串（见 §8.1.7）；无记录时返回空字符串 |
 
 用例：
 ```al
@@ -7535,7 +7574,7 @@ age = int(input("Enter age: "))    # 需要数值时显式转换
 | `assert(cond, msg)` | `(any[, str]) -> void` | truthy 检查：接受任意值（不要求真布尔值），falsy 值失败；失败抛 `AssertionError`（默认消息 `assertion failed, got <value>`，含源位置 `^~~~` 跨度，可被 `try/catch` 捕获） |
 | `eval(code, globals, locals)` | `(str[, dict[, dict]]) -> any` | 动态求值；`globals`/`locals` 是独立沙箱，修改不影响调用作用域；代码编译失败抛可捕获的 `RuntimeError`（消息前缀 `eval: syntax error:`，位置指向调用点；编译器同时输出带 caret 的定位诊断），运行期错误按正常异常抛出 |
 | `exec(code, globals, locals)` | `(str[, dict[, dict]]) -> void` | 动态执行；同 `eval` 沙箱语义与编译失败行为 |
-| `reload(name)` | `(str) -> module` | 重新编译并重新执行一个已导入的模块；返回模块的命名空间，失败时保留重载前的版本（见下文“模块热重载”） |
+| `reload(name)` | `(str) -> module` | 重新编译并重新执行一个已导入的模块；`name` 是模块名或源文件路径（见下文“模块热重载”）；返回模块的命名空间，失败时保留重载前的版本 |
 | `waitGroup()` | `() -> waitGroup` | WaitGroup 同步原语（见 §14.10） |
 
 异常：
@@ -7570,7 +7609,22 @@ try {
 
 ##### 模块热重载（reload）
 
-`reload(name)` 重新编译并重新执行一个已经导入的模块。`name` 是 `import` 语句使用的模块名。
+`reload(name)` 重新编译并重新执行一个已经导入的模块。`name` 是 `import` 语句使用的模块名，或者模块的 `.al` 源文件路径。
+
+参数按两种形式解析，都在导入锁下进行：
+
+1. 先按模块名精确匹配已加载的模块。模块名是 `import` 语句使用的规范名：相对入口目录的路径，`/` 作分隔符，`..` 段编码为 `__alc_parent_dir__`（见 §13.1、§21.7.2）。
+2. 名字未命中且参数像路径（含 `/` 或以 `.al` 结尾）时，按源文件路径处理：绝对路径直接规范化；相对路径按进程工作目录解析，与 `fs` 模块的路径规则一致；规范化后与已加载模块记录的源文件匹配。不带 `.al` 后缀的路径会先按原样、再按补上 `.al` 后缀各尝试一次。
+3. 参数是导入语句写法的字面 `..` 段（如 `../ext/plug`）时，按入口相对的模块名解析（与 `import ../ext/plug` 命中的是同一个模块）。
+
+路径形式让调用方不必复算模块名的编码规则，例如把 `fs.waitChange` 返回的源文件变更路径直接传给 `reload`：
+
+```al
+p = fs.waitChange(watchId)
+if str(p).endsWith(".al") {
+    reload(p)
+}
+```
 
 整体流程与 Python 的 `importlib.reload` 相同：重新编译模块，对已有的模块命名空间重新执行模块体，命名空间对象保持不变。两者的差别在于对已有名字的赋值：Python 的模块体会覆盖已有的值，ALang 保留已有的值。
 
@@ -7610,12 +7664,15 @@ fresh = []         # 重新执行时命名空间没有 fresh，命名空间创�
 | 条件 | 消息中包含的文字 |
 | --- | --- |
 | 模块尚未导入，`name` 是入口脚本，或者 `name` 是原生模块 | `module '<name>' is not loaded` |
+| 路径形式的参数不对应任何已加载模块的源文件 | `no loaded module matches source path` |
 | 模块没有源文件，只有预编译形式 | `no source file recorded` |
 | 模块是通过带初始化参数的 `import` 导入的 | `has no live namespace` |
 | 模块体正在执行，包括在模块体内部重载它自己 | `cannot reload itself` 或 `is still initializing` |
 | 源文件有语法错误 | `reload: syntax error` |
 | 源文件编译失败 | `reload: compile error` |
 | 类的结构发生变化 | `changed structurally` |
+
+两种限制：以 `--code` 字符串作为入口运行时，入口目录不存在，源模块的规范名是哈希形式，裸模块名无法命中（`reload('lib')` 报 `is not loaded`），用源文件路径重载；`fs.waitChange` 返回的路径包含目录路径本身（macOS 的目录形式事件）和非模块文件，调用方按 `.al` 后缀过滤，不匹配的路径传给 `reload` 会抛 `RuntimeError`，调用方自行捕获。
 
 `reload` 与 `eval`、`exec` 使用同一个能力门：门控模式下需要 `--allow-eval`，`--no-eval` 下调用抛 `CapabilityError`。
 
@@ -10257,8 +10314,8 @@ import fs
 | `fs.stat(path)` | `(str) -> dict` | 同步 | 返回文件元数据的 dict（含 size/mode/mtime/ctime/atime 等字段；跟随符号链接） |
 | `fs.realpath(path)` | `(str) -> str` | 同步 | 把路径解析成绝对路径（归一化 `.`/`..`，解析已存在组件的符号链接；不展开 `~`） |
 | `fs.chmod(path, mode)` | `(str, int) -> void` | 同步 | 修改权限位（POSIX 调用 `chmod(2)`；Windows 不支持，调用会抛 `OSError`） |
-| `fs.watch(path)` | `(str) -> int` | 异步 | 在 `path` 上登记递归的文件变更监视（OS 通知机制：Linux inotify、macOS kqueue、Windows ReadDirectoryChangesW，不用轮询），返回监视 id。能力门：登记时探测路径元数据，需要该路径的 fs.read 能力（未授权抛 `CapabilityError`）；`waitChange`/`unwatch` 不再单独门控。同一进程同时只能有一个活动监视，第二次 `watch` 抛 `OSError` 并提示先 `unwatch`。见 §16.7.1 |
-| `fs.waitChange(id, timeoutMs)` | `(int[, int]) -> str\|void` | 异步 | 挂起调用协程，等待监视 `id` 上的下一次变更，返回变更路径；超时或监视被 `unwatch` 时返回 `void`。无等待者时到达的路径会在下一次 `waitChange` 立即返回。见 §16.7.1 |
+| `fs.watch(path)` / `fs.watch([path, ...])` | `(str \| list[str]) -> int` | 异步 | 登记递归的文件变更监视（OS 通知机制：Linux inotify、macOS kqueue、Windows ReadDirectoryChangesW，不用轮询），返回监视 id。列表形式一次登记多棵树，多个监视可并存。能力门：对每个登记的路径检查 fs.read 能力（未授权抛 `CapabilityError`）；`waitChange`/`unwatch` 不再单独门控。见 §16.7.1 |
+| `fs.waitChange(id \| [id, ...], timeoutMs)` | `(int \| list[int][, int]) -> str\|void` | 异步 | 挂起调用协程，等待任一监视上的下一次变更，返回变更路径；超时或其中一个 id 被 `unwatch` 时返回 `void`。无等待者时到达的路径会在下一次 `waitChange` 立即返回。见 §16.7.1 |
 | `fs.unwatch(id)` | `(int) -> bool` | 异步 | 停止监视并释放资源；`true` 表示成功，`false` 表示 id 不存在。停止时唤醒所有挂起的 `waitChange`（返回 `void`） |
 | `fs.isWritable(path)` | `(str) -> bool` | 同步 | 当前进程是否可以写该路径（POSIX 用 `access(W_OK)`；Windows 看只读属性位；路径不存在时返回 `false` 且不抛异常） |
 | `fs.touch(path)` | `(str) -> void` | 同步 | 路径不存在时创建空文件，已存在时更新 mtime/atime |
@@ -11549,25 +11606,35 @@ f.close()
 `fs.watch(path)` 在 `path` 的目录树上登记递归的变更监视，由操作系统通知机制驱动
 （Linux inotify、macOS kqueue `EVFILT_VNODE`、Windows `ReadDirectoryChangesW`），不用定时轮询。
 `fs.waitChange(id, timeoutMs)` 挂起调用协程，变更发生时在虚拟机事件循环上恢复该协程并返回变更路径。
+`fs.watch([path, ...])` 用一次调用登记多棵树，返回覆盖全部路径的一个监视 id；`fs.waitChange([id, ...], timeoutMs)`
+在多个监视上等待，任一监视有变更就返回其路径。
 
 行为约定：
 
-- **递归监视**：目录树的每个子目录（macOS 上还包括每个普通文件）都被注册；树内新建的子目录自动纳入监视。
-- **路径粒度**：Linux 与 Windows 上事件直接命名变更的文件；macOS 的目录结构变化（创建、删除、重命名）
-  报告目录路径，同一批次内会附带枚举出的直接子项路径；文件内容写入报告文件自身路径。依赖追踪方应以
-  目录前缀匹配处理目录形式的事件。
+- **多监视并存**：同一进程可以同时登记任意多个监视，每个监视有独立的 id，互不影响。
+  `fs.waitChange` 接受 id 列表时，变更从哪个监视到达就返回哪个监视的路径；其中一个 id 被 `unwatch`
+  时等待者以 `void` 被唤醒，其余 id 继续有效。
+- **路径列表形式**：列表中的每个路径都要存在，任一路径不存在时整个调用抛 `FileNotFoundError`，不登记任何
+  监视。嵌套与重复的路径自动去重：同一调用里被另一路径包含的路径不单独登记，重复路径以第一次出现为准。
+- **递归监视**：目录树的每个子目录（macOS 上还包括每个普通文件）都被注册；树内新建的子目录和普通文件自动
+  纳入监视。
+- **路径粒度**：Linux 与 Windows 上事件直接命名变更的文件；macOS 的目录结构变化按登记时的目录快照解析，
+  只报告实际新增、删除或修改的子项（新保存的文件内容写入会报告文件自身）；快照对比无差异时报告目录路径本身。
+  依赖追踪方应以目录前缀匹配处理目录形式的事件。
 - **批次合并**：一次保存产生的多个系统事件在同一个处理批次内按变更路径去重，每个不同路径回调一次。
   挂起中的等待者每个事件只取一条路径；同一批次的其余路径由后续的 `waitChange` 调用逐条返回。
 - **无等待者时的积累**：变更发生时没有挂起的 `waitChange`，路径保留在监视上，下一次 `waitChange`
-  立即返回。
-- **能力门**：`fs.watch` 登记监视时探测目标路径的元数据，需要该路径的 fs.read 能力；未授权抛
-  `CapabilityError`。`waitChange`/`unwatch` 不接触路径元数据，不再单独门控（监视登记时已授权）。
+  立即返回；连续到达的相同路径只保留一条。
+- **能力门**：`fs.watch` 登记监视时探测每个路径的元数据，需要每个路径的 fs.read 能力；未授权抛
+  `CapabilityError`，整个调用不登记任何监视。`waitChange`/`unwatch` 不接触路径元数据，不再单独门控
+  （监视登记时已授权）。
 - **空闲豁免**：存在活动监视时，进程被事件循环视为拥有已注册唤醒——只等待文件变更的空闲进程不会被
   空闲泵检测（§19.3.1）判为卡死。
 - **监视目录被删除**：报告该目录路径（`waitChange` 返回它），之后该目录不再产生事件；监视 id 仍然
   有效，`unwatch` 返回 `true`。
-- **单监视限制**：同一进程同时只能有一个活动监视（`watch` 返回的 id 在 `unwatch` 之前占用名额）；
-  第二次 `watch` 抛 `OSError`，提示先 `unwatch`。
+- **Windows 路径数上限**：单个监视最多 62 个路径（Windows 的等待句柄上限），超出抛 `OSError`；
+  其他平台没有这个上限。
+- **进程退出**：退出时停止全部监视并唤醒挂起的等待者；监视线程随后自行释放资源，不需要先 `unwatch`。
 - **与字节码缓存无关**：监视是运行期能力，不写缓存、不影响构建指纹。
 
 ### 16.8 path 模块（路径操作）

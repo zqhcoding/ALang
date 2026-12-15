@@ -234,6 +234,46 @@ Slot VM::GetBreakPointAt(int index) {
 
 int VM::GetFrameDepth() { return static_cast<int>(E().frameDepth_); }
 
+Slot VM::ExceptionStackToSlots(const ExceptionCallStack &stack) {
+  GcGuard _g;
+  // e.stack: a list of per-frame dicts (codeName, filename, lineno),
+  // innermost first. An empty captured chain yields an empty list.
+  auto *listObj = GcNew<Object>();
+  GcCollector::TempRootGuard listGuard(reinterpret_cast<GcHeader *>(listObj));
+  listObj->className = "list";
+  listObj->classCodeIndex = 0;
+  List *listData = GcNew<List>();
+  listObj->SetListData(listData);
+  listData->intMode = false;
+
+  for (size_t fi = 0; fi < stack.frameCount; ++fi) {
+    const ExceptionFrame &frame = stack.frames[fi];
+    auto *dict = GcNew<Dict>();
+    GcCollector::TempRootGuard dictGuard(reinterpret_cast<GcHeader *>(dict));
+    auto *obj = GcNew<Object>();
+    obj->className = "dict";
+    obj->classCodeIndex = 0;
+    obj->SetDictData(dict);
+
+    std::string fnName;
+    std::string file;
+    ssize_t lineno = 0;
+    if (frame.codeIndex < codes_.size()) {
+      const Code &code = codes_[frame.codeIndex];
+      fnName = (code.type == CodeModule || code.name.empty()) ? std::string("<main>") : code.name;
+      file = code.sourceFile;
+      if (frame.pc > 0 && frame.pc <= code.insts.size()) {
+        lineno = code.insts[frame.pc - 1].lineno;
+      }
+    }
+    dict->entries[Slot::String(InternString("codeName"))] = Slot::String(InternString(fnName.c_str()));
+    dict->entries[Slot::String(InternString("filename"))] = Slot::String(InternString(file.c_str()));
+    dict->entries[Slot::String(InternString("lineno"))] = Slot::Int(lineno);
+    listData->elements.push_back(Slot::MakeObject(obj));
+  }
+  return Slot::MakeObject(listObj);
+}
+
 Slot VM::GetFrameInfo(int depth) {
   GcGuard _g;
   if (depth < 0 || static_cast<size_t>(depth) >= E().frameDepth_) {

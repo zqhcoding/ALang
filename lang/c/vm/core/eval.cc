@@ -335,6 +335,12 @@ Slot VM::CallFunctionAndReturn(size_t codeIndex, Object *moduleObject, Upvalue *
       if (traceActive_) {
         CallTraceHook("exception", ex.value());
       }
+      // Capture the ALang call chain before any frame is popped (the same
+      // contract as the dispatch landing's search). Stamping the chain on
+      // the exception keeps it across the rethrow below when no handler in
+      // this callee region matches.
+      ExceptionCallStack frames;
+      TakeExceptionCallStack(ex, frames);
       // Search handlers pushed by frames of THIS callee region only
       // (frameDepth > savedFrameDepth). Handlers at or below savedFrameDepth
       // belong to the caller context and must stay on the handler stack for
@@ -382,7 +388,17 @@ Slot VM::CallFunctionAndReturn(size_t codeIndex, Object *moduleObject, Upvalue *
           info->extAttrs = ex.extAttrs();
           info->panic = ex.isPanic();
           info->payload = ex.value();
+          info->stack = frames;
           E().thrownValue_ = Slot::Exception(info);
+        } else if (E().thrownValue_.Type() == SlotException) {
+          auto *passInfo = static_cast<ExceptionInfo *>(E().thrownValue_.GetPtr());
+          if (passInfo != nullptr && passInfo->stack.frameCount == 0 && frames.frameCount != 0) {
+            passInfo->stack = frames;
+          }
+        } else if (frames.frameCount != 0) {
+          E().rawExceptionValue_ = E().thrownValue_;
+          E().rawExceptionStack_ = frames;
+          E().rawExceptionStackValid_ = true;
         }
         if (handler.catchPc != 0) {
           if (!handler.isFinally && handler.catchVarIndex != -1) {
@@ -866,6 +882,11 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
   // Returns true if handler found (dispatch should continue at catchPc).
   // If no handler found, syncs names to GlobalVars and returns false (caller re-throws).
   auto routeEvalException = [&](Exception &ex) -> bool {
+    // Capture the ALang call chain before any frame is popped (the same
+    // contract as the dispatch landing's search); stamping keeps it across
+    // the caller's rethrow when no eval-local handler matches.
+    ExceptionCallStack frames;
+    TakeExceptionCallStack(ex, frames);
     while (!E().exceptionHandlers_.empty()) {
       auto handler = E().exceptionHandlers_.back();
       E().exceptionHandlers_.pop_back();
@@ -917,9 +938,17 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
         info->extAttrs = ex.extAttrs();
         info->panic = ex.isPanic();
         info->payload = ex.value();
-        info->panic = ex.isPanic();
-        info->payload = ex.value();
+        info->stack = frames;
         E().thrownValue_ = Slot::Exception(info);
+      } else if (E().thrownValue_.Type() == SlotException) {
+        auto *passInfo = static_cast<ExceptionInfo *>(E().thrownValue_.GetPtr());
+        if (passInfo != nullptr && passInfo->stack.frameCount == 0 && frames.frameCount != 0) {
+          passInfo->stack = frames;
+        }
+      } else if (frames.frameCount != 0) {
+        E().rawExceptionValue_ = E().thrownValue_;
+        E().rawExceptionStack_ = frames;
+        E().rawExceptionStackValid_ = true;
       }
       if (handler.catchPc != 0 && E().frameDepth_ > 0) {
         if (!handler.isFinally && handler.catchVarIndex != -1) {

@@ -101,6 +101,13 @@ assert(r.find("DENIED fs.read") >= 0, %"watch must honor deny-fs over allow, got
 r = Run("--permission --allow-fs=" + OTHER, "fs.watch")
 assert(r.find("DENIED fs.read") >= 0, %"watch with only a foreign grant must deny, got: {r}")
 
+# 6b) the list form of fs.watch authorizes every root it registers: the
+#     whole list admits, a deny on one root refuses the whole call.
+r = Run("--permission --allow-fs-read=" + FX, "fs.watchList")
+assert(r.find("OK") >= 0, %"the watch list form with a read-only grant must proceed, got: {r}")
+r = Run(%"--permission --allow-fs-read={OTHER} --deny-fs={FX}", "fs.watchList")
+assert(r.find("DENIED fs.read") >= 0, %"the watch list form must honor deny-fs over a foreign grant, got: {r}")
+
 fs.removeTree(FX)
 fs.removeTree(OTHER)
 

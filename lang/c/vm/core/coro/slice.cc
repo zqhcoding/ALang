@@ -1572,7 +1572,16 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
     e.setFilename(caughtFilename);
     // Capture the ALang call chain while the executor frames are still live
     // (they are unwound by the time VM::Run's top-level catch renders the
-    // uncaught report). Overwritten per fault; empty until one fires.
+    // uncaught report). Overwritten per fault; empty until one fires. The
+    // structured frames persist on the coroutine handle so a later fault
+    // redelivery (ThrowCoroFault) hands the observer the faulting frames;
+    // the rendered string keeps the AL_STACKTRACE opt-out for the report.
+    if (E().frameDepth_ > 0) {
+      CaptureAlangStackFrames(hf->faultStack);
+    } else {
+      hf->faultStack.frameCount = 0;
+      hf->faultStack.totalDepth = 0;
+    }
     E().coroExceptionStackTrace_ = FormatAlangStackTrace();
     E().coroExceptionMsg_ = e.what();
     E().coroExceptionClassName_ = e.className();
@@ -2013,6 +2022,13 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
     // can exit with the requested code instead of defaulting to 0.
     for (const auto &kv : E().coroExceptionExtAttrs_) {
       rethrowed.setExtAttr(kv.first, kv.second);
+    }
+    // Stamp the faulting coroutine's call chain: the rethrow unwinds into the
+    // driver's dispatch (the frames were restored there), so without the
+    // stamp the observer's handler search would record the observation site
+    // instead of the faulting frames.
+    if (hf->faultStack.frameCount != 0) {
+      rethrowed.setCapturedFrames(hf->faultStack);
     }
     // Worker top-level slices have no observer on this thread: the fault is
     // already recorded on the coroutine (faulted/faultMessage) and reaches

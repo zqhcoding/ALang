@@ -38,6 +38,11 @@ void VM::ThrowGeneratorFault(HeapFrame *hf) {
     Exception rethrow(info->message, info->lineno, info->colStart, info->colLen, hf->result);
     rethrow.setClassName(info->className);
     rethrow.setPanic(info->panic);
+    // The embedded ExceptionInfo already carries the faulting frames; stamp
+    // them so the observer's handler search keeps the original chain.
+    if (info->stack.frameCount != 0) {
+      rethrow.setCapturedFrames(info->stack);
+    }
     for (const auto &attr : info->extAttrs) {
       rethrow.setExtAttr(attr.first, attr.second);
     }
@@ -49,6 +54,9 @@ void VM::ThrowGeneratorFault(HeapFrame *hf) {
                        hf->faultColStart != 0 ? hf->faultColStart : GetCurrentColStart(), hf->faultColLen);
   if (!hf->faultClassName.empty()) {
     rethrow.setClassName(hf->faultClassName);
+  }
+  if (hf->faultStack.frameCount != 0) {
+    rethrow.setCapturedFrames(hf->faultStack);
   }
   throw rethrow;
 }

@@ -474,6 +474,12 @@ class VM {
     }
     return classNameAttrId_;
   }
+  uint32_t StackAttrId() {
+    if (stackAttrId_ == 0) {
+      stackAttrId_ = nameIntern_.Intern("stack");
+    }
+    return stackAttrId_;
+  }
   uint32_t SymInternId(ssize_t offset) const { return SymInternId(E().frame_->code, offset); }
 
   // Fast path for single-char string - uses pre-interned ASCII cache
@@ -1409,9 +1415,15 @@ class VM {
   }
   void SetContainerTracked(GcHeader *h, bool on);
   // Fire the write observer (if registered): callback([container, op, key,
-  // newValue]). Reads the callbacks through the container's own observers
-  // (the temp root guards the container across the nested execution).
-  void NotifyContainerWrite(Object *container, const char *op, const Slot &key, const Slot &newValue);
+  // newValue, oldValue]). Reads the callbacks through the container's own
+  // observers (the temp root guards the container across the nested
+  // execution). oldValue is the value the write replaced; void when the
+  // write inserted (a new dict key, a list gap fill) or when the operation
+  // has no single previous element (append, insert, clear, sort, reverse,
+  // pop, remove). Callbacks that declare fewer parameters simply do not
+  // receive the trailing arguments.
+  void NotifyContainerWrite(Object *container, const char *op, const Slot &key, const Slot &newValue,
+                            const Slot &oldValue);
   // Fire the read observer: callback([container, key]).
   void NotifyContainerRead(Object *container, const Slot &key);
   // One read event for a length/size dependency, keyed "#len": len(c) and
@@ -1559,6 +1571,26 @@ class VM {
   // AL_STACKTRACE env opt-out is set ("0"/"off"/"false").
   std::string FormatAlangStackTrace(size_t maxFrames = 32);
 
+  // Captured-form call stack used by the exception surfaces (e.stack,
+  // e.traceback(), traceback(e)) and by the uncaught report. Frames are
+  // plain (code-table index, pc) pairs resolved on read; at most
+  // kMaxExceptionStackFrames are kept, totalDepth records the depth at
+  // capture time.
+  void CaptureAlangStackFrames(ExceptionCallStack &out, size_t maxFrames = kMaxExceptionStackFrames);
+  // Renders a captured call stack in the uncaught-report format.
+  std::string RenderAlangStackFrames(const ExceptionCallStack &stack);
+  // Fills info->stack from the live frames when the exception does not
+  // carry one yet (a rethrow or a redelivered coroutine fault keeps its
+  // original chain).
+  void AttachExceptionCallStack(ExceptionInfo *info);
+  // e.stack as ALang values: a list of dicts with the keys codeName,
+  // filename and lineno, innermost first (empty list when nothing captured).
+  Slot ExceptionStackToSlots(const ExceptionCallStack &stack);
+  // Captures the live frames for an exception that reaches a handler search
+  // (unless the exception already carries a chain) and stamps them on it, so
+  // a rethrow through further searches keeps the original chain.
+  void TakeExceptionCallStack(Exception &ex, ExceptionCallStack &out);
+
   // === Capability gate (execution governance, design/ai_safety_plan.md) ===
   // The allow-side policy is injected before Run(). Script code may narrow
   // it at runtime through the capability module; SetCapabilityPolicy and
@@ -1645,6 +1677,10 @@ class VM {
   void GateNativeCall(const NativeFuncExt *ext, const Slot *args, size_t argc);
   void GateNativeCall(const NativeFuncExt *ext, const LangSlot *langArgs, int argc);
   void GateNativeCallStr(const NativeFuncExt *ext, const std::vector<std::string> &args);
+  // fs.watch's gate arguments: a string renders as itself, a list argument
+  // expands into its string elements so every registered root is
+  // authorized.
+  void AppendWatchGateArgs(const Slot &arg, std::vector<std::string> &out);
   // "https://api.example.com:443/v1" -> "api.example.com"; bare host:port ok.
   std::string HostFromEndpoint(const std::string &endpoint);
 
@@ -2144,6 +2180,11 @@ class VM {
   // WeakRef(target): capture without a unit (see gc_weak.h for the protocol).
   Slot IntrWeakRef(size_t argsSize, size_t posCount, size_t kwPairCount, const Slot &intrinsicSlot);
   Slot IntrReload(size_t argsSize, size_t posCount, size_t kwPairCount, const Slot &intrinsicSlot);
+  // traceback(e): the caught exception's ALang call chain rendered in the
+  // uncaught-report format. Exception values render their captured chain;
+  // raw thrown values (throw "str") render the chain recorded when the
+  // value's exception was caught, empty when none applies.
+  Slot IntrTraceback(size_t argsSize, size_t posCount, size_t kwPairCount, const Slot &intrinsicSlot);
   // WeakKeyDict/WeakValueDict/WeakDict/WeakSet: empty weak containers.
   Slot IntrWeakContainer(size_t argsSize, size_t posCount, size_t kwPairCount, const Slot &intrinsicSlot);
   Slot IntrAttr(size_t argsSize, size_t posCount, size_t kwPairCount, const Slot &intrinsicSlot);
@@ -2661,6 +2702,7 @@ class VM {
   uint32_t colStartAttrId_{0};
   uint32_t colLenAttrId_{0};
   uint32_t classNameAttrId_{0};
+  uint32_t stackAttrId_{0};
   const char *CachedMethodName(int id) {
     std::lock_guard<std::recursive_mutex> lock(lazyCacheMutex_);
     if (methodNameCache_[id] == nullptr) {
@@ -2728,6 +2770,12 @@ class VM {
   // case-insensitive filesystems). Shared by the import dedup map and the
   // reload path-form lookup.
   static std::string CanonicalPathKey(const std::string &pathStr);
+  // Resolves a reload path argument to the registry name of the loaded
+  // module whose recorded source matches. Tries the argument as a file path
+  // (relative paths anchor on the working directory), then with a .al suffix
+  // appended, then as an entry-relative id with literal ".." segments (the
+  // form an import statement writes; the registry stores the encoded form).
+  std::string ResolveLoadedModuleByPath(const std::string &arg);
   // One module source file compiled for lazy loading / hot reload: codes
   // with compiler-owned string pointers stabilized into per-Code storage
   // (self-contained after the compiler dies), plus the diagnostics and the

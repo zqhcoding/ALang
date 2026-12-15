@@ -68,8 +68,12 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const SlotAr
     // ins-check (AL_GC_STATS token, no-op unless set): the member becomes a
     // child of this set.
     CycleInsertionCheck(reinterpret_cast<GcHeader *>(setObj), args[0]);
-    members.Insert(args[0]);
-    NotifyContainerWrite(setObj, "add", args[0], args[0]);
+    // A set holds each element once: an add of an element that is already a
+    // member changes nothing and raises no event.
+    bool inserted = members.Insert(args[0]);
+    if (inserted) {
+      NotifyContainerWrite(setObj, "add", args[0], args[0], Slot::Void());
+    }
     result = Slot::MakeObject(setObj);
   } else if (method == "remove") {
     if (args.empty()) {
@@ -80,7 +84,7 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const SlotAr
     members.Erase(args[0]);
     if (existed) {
       // A removal write carries the removed element as its value.
-      NotifyContainerWrite(setObj, "remove", args[0], args[0]);
+      NotifyContainerWrite(setObj, "remove", args[0], args[0], Slot::Void());
     }
     result = Slot::MakeObject(setObj);
   } else if (method == "pop") {
@@ -96,10 +100,10 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const SlotAr
     result = popped;
     members.Erase(popped);
     // A removal write carries the removed element as its value.
-    NotifyContainerWrite(setObj, "pop", popped, popped);
+    NotifyContainerWrite(setObj, "pop", popped, popped, Slot::Void());
   } else if (method == "clear") {
     members.Clear();
-    NotifyContainerWrite(setObj, "clear", Slot::Void(), Slot::Void());
+    NotifyContainerWrite(setObj, "clear", Slot::Void(), Slot::Void(), Slot::Void());
     result = Slot::MakeObject(setObj);
 
     // === Query (return value) ===

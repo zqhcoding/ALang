@@ -35,4 +35,21 @@ while j < 500 {
     j = j + 1
 }
 
+# Phase 3: the write event's oldValue holds the replaced value across the
+# callback; churn overwrites that keep the old object alive only for the
+# callback's duration must not leak it afterwards.
+k = 0
+while k < 2000 {
+    scratch = []
+    holder = {"payload": {"n": k}}
+    holder.observeWrite(function(c, op, key, nv, old) {
+        scratch.append(old["n"])
+    })
+    holder["payload"] = {"n": k + 1}
+    holder["payload"] = {"n": k + 2}
+    holder = void
+    scratch = void
+    k = k + 1
+}
+
 <: "done\n"
