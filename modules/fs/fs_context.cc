@@ -1,4 +1,5 @@
 #include "fs_context.h"
+#include "fs_watch.h"
 #include "lang_module.h"
 #include <cstdlib>
 #include <cstring>
@@ -129,6 +130,10 @@ void FsAsyncContextReleaseCoroRef(FsAsyncContext *ctx) {
 LangSlot FsAsyncShutdownSweep(LangModuleApi *api, LangSlot *args, int argc) {
   (void)args;
   (void)argc;
+  // Stop every active file watch and wake its parked waiters: the watcher
+  // threads are detached and observe the stop within their wait timeout,
+  // closing their OS resources without touching VM state afterwards.
+  fswatch::StopAllWatches();
   std::vector<FsAsyncContext *> leftovers;
   {
     std::lock_guard<std::mutex> lock(g_fsAsyncMutex);

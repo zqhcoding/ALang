@@ -1,13 +1,22 @@
 // Windows backend for the fs file-change notification: ReadDirectoryChangesW
-// driven by one detached watcher thread. WSAPoll cannot wait on non-socket
-// handles, so the thread blocks in the OS wait (per-directory pending RDCW
-// requests) and forwards change paths through BackendArrived onto the VM
-// thread.
+// driven by one watcher thread per watch. WSAPoll cannot wait on non-socket
+// handles, so the thread blocks in the OS wait (per-root pending RDCW
+// requests plus a stop event, bounded by a 200 ms timeout for stop latency)
+// and forwards change paths through BackendArrived onto the VM thread.
 //
 // ReadDirectoryChangesW with FILE_NOTIFY_CHANGE_DIR_NAME reports
 // directory-tree changes natively when the watch root is the tree root, so
-// one handle per fs.watch covers the whole subtree; a directory created
-// inside the tree is reported by the same notification stream.
+// one handle per root covers the whole subtree; a directory created inside
+// the tree is reported by the same notification stream. A watch may cover
+// multiple roots (one fs.watch call with several paths); the wait bundles
+// all roots' completion events plus the stop event, so one watch holds at
+// most 63 roots (the WaitForMultipleObjects limit).
+//
+// Lifecycle: BackendStart registers the backend state and starts the
+// watch's thread; BackendStop signals the stop and clears the entry's
+// backend state, and the thread cancels the pending requests, closes its
+// handles and frees the state on exit - the thread never touches VM-owned
+// state after the stop flag is observed.
 
 #ifdef _WIN32
 
@@ -25,13 +34,6 @@ namespace fswatch {
 
 namespace {
 
-std::mutex gThreadMutex;
-std::thread gWatcherThread;
-
-std::mutex gBackendMutex;
-WatchEntry *gActiveEntry = nullptr;
-std::atomic<bool> gStopRequested{false};
-
 // One watched root: the directory handle with a pending overlapped RDCW
 // request plus the event object the completion signals.
 struct WatchedRoot {
@@ -42,7 +44,15 @@ struct WatchedRoot {
   std::string rootPath;
 };
 
-std::vector<WatchedRoot *> gRoots;
+// Per-watch backend state, owned by the watch's thread. The thread only
+// reads the id and the stop flag - every other contact goes through
+// BackendArrived's registry lookup.
+struct WinWatchState {
+  int watchId{0};
+  std::atomic<bool> stop{false};
+  HANDLE stopEvent{nullptr};  // owned by the thread, never signaled from outside
+  std::vector<WatchedRoot *> roots;
+};
 
 std::string AbsolutePath(const std::string &path) {
   char full[MAX_PATH];
@@ -89,7 +99,7 @@ bool ArmRoot(WatchedRoot *root) {
 }
 
 // Drains one completed notification buffer.
-void HandleBuffer(WatchEntry *entry, WatchedRoot *root, DWORD bytes) {
+void HandleBuffer(WinWatchState *state, WatchedRoot *root, DWORD bytes) {
   if (bytes == 0) {
     return;
   }
@@ -100,7 +110,7 @@ void HandleBuffer(WatchEntry *entry, WatchedRoot *root, DWORD bytes) {
     if (info->Action == FILE_ACTION_ADDED || info->Action == FILE_ACTION_REMOVED ||
         info->Action == FILE_ACTION_MODIFIED || info->Action == FILE_ACTION_RENAMED_OLD_NAME ||
         info->Action == FILE_ACTION_RENAMED_NEW_NAME) {
-      internal::BackendArrived(entry->id, ChangePathOf(root->rootPath, info));
+      internal::BackendArrived(state->watchId, ChangePathOf(root->rootPath, info));
     }
     if (info->NextEntryOffset == 0) {
       break;
@@ -109,44 +119,30 @@ void HandleBuffer(WatchEntry *entry, WatchedRoot *root, DWORD bytes) {
   }
 }
 
-void BackendThreadMain() {
-  for (;;) {
-    if (gStopRequested.load(std::memory_order_relaxed)) {
-      break;
-    }
-    WatchEntry *entry = nullptr;
-    std::vector<WatchedRoot *> roots;
-    {
-      std::lock_guard<std::mutex> lock(gBackendMutex);
-      entry = gActiveEntry;
-      roots = gRoots;
-    }
-    if (entry == nullptr || roots.empty()) {
-      break;
-    }
+void StateThreadMain(WinWatchState *state) {
+  while (!state->stop.load(std::memory_order_relaxed)) {
     std::vector<HANDLE> handles;
-    for (auto *root : roots) {
+    handles.reserve(state->roots.size() + 1);
+    for (auto *root : state->roots) {
       handles.push_back(root->eventHandle);
     }
-    DWORD timeout = 200;  // bounded stop latency
-    DWORD wait = WaitForMultipleObjects(static_cast<DWORD>(handles.size()), handles.data(), FALSE, timeout);
-    if (gStopRequested.load(std::memory_order_relaxed)) {
+    handles.push_back(state->stopEvent);
+    DWORD wait = WaitForMultipleObjects(static_cast<DWORD>(handles.size()), handles.data(), FALSE, 200);
+    if (state->stop.load(std::memory_order_relaxed)) {
       break;
     }
-    if (wait >= WAIT_OBJECT_0 && wait < WAIT_OBJECT_0 + handles.size()) {
-      WatchedRoot *root = roots[wait - WAIT_OBJECT_0];
+    if (wait >= WAIT_OBJECT_0 && wait < WAIT_OBJECT_0 + static_cast<DWORD>(state->roots.size())) {
+      WatchedRoot *root = state->roots[wait - WAIT_OBJECT_0];
       DWORD bytes = 0;
       if (GetOverlappedResult(root->dirHandle, &root->overlapped, &bytes, FALSE)) {
-        HandleBuffer(entry, root, bytes);
+        HandleBuffer(state, root, bytes);
       }
       ArmRoot(root);
     }
   }
-}
-
-void TeardownLocked() {
-  gStopRequested.store(true, std::memory_order_relaxed);
-  for (auto *root : gRoots) {
+  // The thread owns the state: cancel the pending requests, close the
+  // handles and free it.
+  for (auto *root : state->roots) {
     if (root->dirHandle != nullptr) {
       CancelIo(root->dirHandle);
       CloseHandle(root->dirHandle);
@@ -156,53 +152,82 @@ void TeardownLocked() {
     }
     delete root;
   }
-  gRoots.clear();
+  state->roots.clear();
+  if (state->stopEvent != nullptr) {
+    CloseHandle(state->stopEvent);
+    state->stopEvent = nullptr;
+  }
+  delete state;
 }
 
 }  // namespace
 
 int BackendStart(WatchEntry *entry, std::string &errText) {
-  std::lock_guard<std::mutex> threadLock(gThreadMutex);
-  std::lock_guard<std::mutex> backendLock(gBackendMutex);
-  if (gActiveEntry != nullptr) {
-    errText = "a file watch is already active; call fs.unwatch before watching another path";
+  if (entry->rootPaths.size() > 62) {
+    errText = "watch supports up to 62 paths per watch";
     return 1;
   }
-
-  auto *root = new WatchedRoot();
-  root->rootPath = AbsolutePath(entry->rootPath);
-  root->dirHandle =
-    CreateFileA(root->rootPath.c_str(), FILE_LIST_DIRECTORY, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED, nullptr);
-  if (root->dirHandle == INVALID_HANDLE_VALUE || root->dirHandle == nullptr) {
-    errText = "cannot open '" + entry->rootPath + "' for watching";
-    delete root;
-    return 1;
-  }
-  root->eventHandle = CreateEventA(nullptr, TRUE, FALSE, nullptr);
-  if (root->eventHandle == nullptr) {
+  auto *state = new WinWatchState();
+  state->watchId = entry->id;
+  state->stopEvent = CreateEventA(nullptr, TRUE, FALSE, nullptr);
+  if (state->stopEvent == nullptr) {
     errText = "CreateEvent failed";
-    CloseHandle(root->dirHandle);
-    delete root;
+    delete state;
     return 1;
   }
-  root->buffer.resize(64 * 1024);
-  memset(&root->overlapped, 0, sizeof(root->overlapped));
-  root->overlapped.hEvent = root->eventHandle;
-  if (!ArmRoot(root)) {
-    errText = "ReadDirectoryChangesW failed for '" + entry->rootPath + "'";
-    CloseHandle(root->dirHandle);
-    CloseHandle(root->eventHandle);
-    delete root;
+  bool ok = true;
+  for (const auto &rootPath : entry->rootPaths) {
+    auto *root = new WatchedRoot();
+    root->rootPath = AbsolutePath(rootPath);
+    root->dirHandle =
+      CreateFileA(root->rootPath.c_str(), FILE_LIST_DIRECTORY, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                  nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED, nullptr);
+    if (root->dirHandle == INVALID_HANDLE_VALUE || root->dirHandle == nullptr) {
+      errText = "cannot open '" + rootPath + "' for watching";
+      delete root;
+      ok = false;
+      break;
+    }
+    root->eventHandle = CreateEventA(nullptr, TRUE, FALSE, nullptr);
+    if (root->eventHandle == nullptr) {
+      errText = "CreateEvent failed";
+      CloseHandle(root->dirHandle);
+      delete root;
+      ok = false;
+      break;
+    }
+    root->buffer.resize(64 * 1024);
+    memset(&root->overlapped, 0, sizeof(root->overlapped));
+    root->overlapped.hEvent = root->eventHandle;
+    if (!ArmRoot(root)) {
+      errText = "ReadDirectoryChangesW failed for '" + rootPath + "'";
+      CloseHandle(root->dirHandle);
+      CloseHandle(root->eventHandle);
+      delete root;
+      ok = false;
+      break;
+    }
+    state->roots.push_back(root);
+  }
+  if (!ok) {
+    for (auto *root : state->roots) {
+      if (root->dirHandle != nullptr) {
+        CancelIo(root->dirHandle);
+        CloseHandle(root->dirHandle);
+      }
+      if (root->eventHandle != nullptr) {
+        CloseHandle(root->eventHandle);
+      }
+      delete root;
+    }
+    state->roots.clear();
+    CloseHandle(state->stopEvent);
+    delete state;
     return 1;
   }
-  gRoots.push_back(root);
 
-  gActiveEntry = entry;
-  entry->backendState = reinterpret_cast<void *>(1);
-  gStopRequested.store(false, std::memory_order_relaxed);
-  gWatcherThread = std::thread(BackendThreadMain);
-  gWatcherThread.detach();
+  entry->backendState = state;
+  std::thread(StateThreadMain, state).detach();
   internal::ActiveWatchesAdd();
   if (entry->api->AddActivitySource != nullptr) {
     entry->api->AddActivitySource();
@@ -214,14 +239,13 @@ void BackendStop(WatchEntry *entry) {
   if (entry == nullptr || entry->backendState == nullptr) {
     return;
   }
-  {
-    std::lock_guard<std::mutex> threadLock(gThreadMutex);
-    std::lock_guard<std::mutex> backendLock(gBackendMutex);
-    if (gActiveEntry == entry) {
-      TeardownLocked();
-      gActiveEntry = nullptr;
-    }
-  }
+  auto *state = static_cast<WinWatchState *>(entry->backendState);
+  // The thread observes the flag within the wait timeout, closes its
+  // handles and frees the state; it never touches VM state afterwards
+  // (BackendArrived checks the shutdown probe before staging a path). The
+  // stop event is never signaled from outside: the thread may already have
+  // closed it, and a signal racing a close could land on a reused handle.
+  state->stop.store(true, std::memory_order_relaxed);
   entry->backendState = nullptr;
   internal::ActiveWatchesRemove();
   if (entry->api->RemoveActivitySource != nullptr) {

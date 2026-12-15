@@ -1,7 +1,50 @@
 # tofix_issue_458 — 模块热重载落地
 
-- **状态**: open（2026-12-10 开发方实现；2026-12-12 按审计意见修订；2026-12-14 需求方验收退回：进程内的文件变更通知没有交付，见需求单"验收意见"一节；2026-12-14 开发方交付进程内文件变更通知 fs.watch/fs.waitChange/fs.unwatch；2026-12-15 需求方复验退回：fs.watch 的能力门是空操作，见下"复验退回与修复"一节；2026-12-15 开发方修复门控，待需求方复验）
+- **状态**: open（2026-12-10 开发方实现；2026-12-12 按审计意见修订；2026-12-14 需求方验收退回：进程内的文件变更通知没有交付，见需求单"验收意见"一节；2026-12-14 开发方交付进程内文件变更通知 fs.watch/fs.waitChange/fs.unwatch；2026-12-15 需求方复验退回：fs.watch 的能力门是空操作，见下"复验退回与修复"一节；2026-12-15 开发方修复门控并交付多监视与 reload 路径形式，见下"多监视与 reload 路径（2026-12-15）"，待需求方复验）
 - **对应需求单**: `reviews/issues/issue_458_module_hot_reload_20261210.md`
+
+## 多监视与 reload 路径（2026-12-15）
+
+按需求单"补充说明（不阻塞验收）"与本轮验收实测发现交付，语义经需求方逐项确认。
+
+- **多监视并存**：取消"同一进程同时一个活动监视"的限制。每个监视一个后端状态对象和一个 detached
+  监视线程（线程退出时自行释放状态，只持有 id 与函数指针，不接触 VM 对象）；POSIX 每监视一个
+  kqueue/inotify fd，Windows 每监视一个线程等待各根目录的 overlapped RDCW 完成事件加停止事件
+  （单监视最多 62 个路径，超过抛 `OSError`）。`fs.watch([path, ...])` 用一次调用登记多棵树返回一个
+  id：任一路径不存在整体不登记（`FileNotFoundError`），嵌套与重复路径去重；`fs.waitChange([id, ...])`
+  在多个监视上等待，任一到达即返回路径，其中一个 id 被 unwatch 时等待者以 void 被唤醒、其余 id
+  继续有效。
+- **进程退出清理**：fs 模块的 shutdown sweep（命名空间 `__finalize`）停止全部监视并唤醒挂起的等待者；
+  监视线程在后端 stop 标志置位后不再触碰 VM 状态（`BackendArrived` 先查 `IsVmShuttingDown` 探针，
+  函数指针与 api 在模块 init 时捕获）。`tests/fs/test_fs_watch_shutdown.al` 守卫带活动监视与挂起
+  等待者的退出。
+- **macOS 目录快照**：目录结构变化不再报告目录加全部直接子项，而是对比登记时与事件时的目录快照，
+  只报告实际新增、删除、修改的子项；对比无差异（一个批次内消失的瞬态变更）时报告目录路径本身。
+  树内新建的普通文件自动纳入 vnode 监视（此前新建文件的内容写入不可见，旧实现靠目录事件的噪音
+  掩盖）。`tests/fs/test_fs_watch_dir_snapshot.al` 守卫三个场景。
+- **reload 路径形式**：`reload` 接受 `.al` 源文件路径（绝对路径，或相对进程工作目录的路径），解析在
+  导入锁内进行：先按模块名精确命中；未命中且参数像路径时按记录的源文件匹配；字面 `..` 段的导入名
+  （`../ext/plug`）按入口相对名解析。修复了两处既有缺陷：规范名含 `/` 的模块（`sub/lib`、
+  `__alc_parent_dir__/lib`）此前被误读为路径而无法重载；`PreLoadModules` 此前对入口目录之外与
+  `--code` 入口下的模块不记录源路径，这些模块现在按模块代码对象自带的规范文件路径记录，路径形式
+  与规范名形式均可重载。`tests/module/hotreload/test_hot_reload_by_path.al` 与
+  `test_hot_reload_code_entry.al` 覆盖各形式。
+- **批次合并**：连续到达的相同变更路径在待取队列中合并为一条（上一版实现没有去重，SPEC 已声明去重）。
+- **等待生命周期修复**：到达唤醒的恢复路径此前不删除超时定时器，定时器随后在已释放的等待上下文上
+  触发（大目录下的事件数量变化使既有潜伏缺陷暴露为 SIGSEGV）；恢复与注册失败两条路径均先删除定时器。
+- **ABI 增补**：`lang_module.h` 新增 `ListLen`/`ListGet`（fs.watch 列表形式读取参数所需，提交内说明）；
+  fs.watch 的能力门对列表形式展开每个路径逐一按 fs.read 判决，门控矩阵新增列表形式两行
+  （整列表授权通过、deny 一个根整体拒绝）。
+- **fs.listDir 顺带修复**：`readdir` 在大目录上遇到 EINTR 直接报错（opendir 路径已有 EINTR 重试），
+  补上同样的重试；TSan 轮的强制并行轮由此前的瞬态失败转为稳定。
+- SPEC_zh §16.7 表行与 §16.7.1 重写（多监视、列表形式、快照粒度、退出清理、Windows 上限）；
+  SPEC_en 补上此前缺失的 fs.watch 表行与 §16.7.1。SPEC §15.2 写明 reload 的两种参数形式与解析顺序，
+  错误表新增"路径不对应任何已加载模块"一行。`tests/fs/test_fs_watch_wait.al` 的"二次 watch 拒绝"
+  一节改写为"多监视并存"（原断言的契约按需求方向更新），新增 `test_fs_watch_multi.al`；
+  `tests/SPEC/16_stdlib_modules/7_fs/test_fs_watch_spec.al` 与门控矩阵覆盖列表形式。
+- 验证：macOS 上 fs/module/hotreload/exception 等类别聚焦四轮全绿（含 SPEC、UT、mem、cache 子套件）；
+  ASan 构建复跑全绿；TSan 构建（本地门补丁，按 `docs/agents/tsan.md`）fs+hotreload+exception 三轮
+  无竞争报告。Linux 与 Windows 后端为重写，待远端平台验证（bundle 方式），结果回填本工单。
 
 ## 设计（进程内文件变更通知，2026-12-14 补齐）
 

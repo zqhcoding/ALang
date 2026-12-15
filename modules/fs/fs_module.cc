@@ -1,5 +1,6 @@
 #include "fs_adapter.h"
 #include "fs_context.h"
+#include "fs_watch.h"
 #include "lang_module.h"
 #include "blocking_queue.h"
 
@@ -7,6 +8,11 @@ AL_API int LangModuleInit(LangModuleApi *api) {
   if (api->version != LANG_MODULE_API_VERSION) {
     return -1;
   }
+
+  // The file-change watcher threads check shutdown through this probe (the
+  // module API's IsVmShuttingDown with this api captured) before touching VM
+  // state during teardown.
+  fswatch::SetShutdownProbe(api->IsVmShuttingDown, api);
 
   // Register the native wait-point hooks on this module copy of the work
   // queue: the saturation fallback runs work items inline on the

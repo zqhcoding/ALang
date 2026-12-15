@@ -1,7 +1,34 @@
 # tofix_issue_457 — 可追踪容器（读写观察）落地
 
-- **状态**: open（2026-12-10 开发方实现；2026-12-12 按审计意见修订；2026-12-14 需求方验收退回：原生实现的读取不触发读取事件，见需求单"验收意见"一节；2026-12-14 开发方补齐原生读取路径，待需求方复验）
+- **状态**: open（2026-12-10 开发方实现；2026-12-12 按审计意见修订；2026-12-14 需求方验收退回：原生实现的读取不触发读取事件，见需求单"验收意见"一节；2026-12-14 开发方补齐原生读取路径，待需求方复验；2026-12-15 按需求单"补充说明"交付写事件旧值与插入/更新区分，见下文"写事件旧值（2026-12-15）"）
 - **对应需求单**: `reviews/issues/issue_457_trackable_containers_20261210.md`
+
+## 写事件旧值（2026-12-15）
+
+按需求单"补充说明（不阻塞验收）"交付，经需求方确认的两点语义：字典写入按"键是否存在"
+统一报 `add` / `set`（不再出现 `put`、`merge` 这两个操作名），集合对已存在元素 `add`
+不触发事件。
+
+- 回调签名：`fn(container, op, key, value, oldValue)`。`oldValue` 是被替换的值：字典已有键
+  与列表已有下标传旧值；新键插入、列表补位写、`append`/`insert`/`pop`/`remove`/`clear`/`sort`/
+  `reverse` 传 void。声明少于五个参数的回调照常工作（`CallSlotFunction` 路径不检查参数个数）。
+- 覆盖全部写入口：下标写、点号糖写、`put`、`merge`（逐键值对）、集合 `add`、方法分发快路径
+  （InstCallMethod / InstCallMethodImm / InstLoadLocalCallMethodImm / InstCallBuiltinMethod），
+  以及模块 API 的 ListAppend / DictPut / SetAdd。字典各写入口在写入前以 `ContainerTracked`
+  为条件做一次 `entries.Find` 取旧值，未观察的容器不增加开销。
+- 集合 `add`：`FlatHashSet::Insert` 的返回值为准，仅在元素实际插入时触发事件。
+- JIT：`JitLoadSubscriptDict` / `JitStoreSubscriptDict` 增加被观察判断（读 `kContainerTrackedFlag`），
+  命中时置 side exit，由解释器带事件重执行；"trace 编译后才开启观察"之外的最后一个绕过通道关闭。
+- 集合 `.len` 属性补上 `#len` 读取事件（与列表、字典一致）。
+- SPEC_zh 与 SPEC_en 的 §12.4 写明回调参数、操作表与规则；`tests/SPEC/12_set/4_trackable/`
+  两个用例覆盖事件表每一行（`test_observe_spec.al` 的 len 断言按 SPEC 修正为 `#len` 事件）。
+- 新增 `tests/list/test_container_observe_write_events.al`（全部字典写形式的新键/已有键、旧值
+  生命周期、整数存储子列表、集合重复 `add`、少参数回调）、`tests/jit/test_container_observe_jit_dict_store.al`
+  （编译后的 trace 对被观察字典写入仍触发事件且带旧值）；`test_api_probe_container_observe.al`
+  覆盖原生 `DictPut` 的两种键状态与原生 `SetAdd` 的重复元素；mem_suite 的 `mem_container_observe.al`
+  增加旧值引用的阶段。
+- 基准影响：A/B 对比改动前同机同小时的测量，`exception/try_catch_hot`、容器类基准均在噪声带内
+  （见 `docs/agents/baselines.md` 2026-12-15 一节）。
 
 ## 设计（需求单中的方案二）
 

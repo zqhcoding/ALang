@@ -85,16 +85,12 @@ try {
 }
 assert(errored, "waitChange of an unknown id raises OSError")
 
-# ---- 7. A second watch while one is active raises OSError.
+# ---- 7. Watches coexist: a second watch registers alongside the first.
 wid = fs.watch(watchDir)
-errored = false
-try {
-    w2 = fs.watch(watchDir)
-} catch e {
-    errored = true
-}
-assert(errored, "a second watch while one is active raises OSError")
+wid2 = fs.watch(watchDir)
+assert(wid2 != wid, "each watch carries its own id")
 fs.unwatch(wid)
+fs.unwatch(wid2)
 
 fs.removeTree(watchDir)
 <: "PASS fs watch wait"

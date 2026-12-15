@@ -6,6 +6,31 @@ This is a log, not a ruleset. Current behavior is authoritative in
 
 ## Recent Implementation Updates
 
+### Write-Event Old Value, reload by Path, Concurrent fs.watch, Caught-Exception Call Stacks (breaking)
+
+**Files modified:**
+- `lang/c/vm/vm.h`, `core/ops/attr.cc`, `core/builtin/{list,dict,set}_methods.cc`, `core/ops/call.cc`, `module_api.cc` - the write observer's callback is `(container, op, key, value, oldValue)`; dict writes report `add` for a new key and `set` for an existing key regardless of the write form, a set `add` of an existing member raises no event, and the JIT dict-subscript helpers side-exit on an observed container so compiled traces cannot bypass the events
+- `lang/c/vm/{exceptions.h,vm_exec.h,vm.cc}`, `core/ops/{control,attr,call}.cc`, `core/eval.cc`, `core/debug_trace.cc`, `core/coro/{slice.cc,drive.cc,generator.cc}`, `core/intrinsics.cc`, `lang/c/compiler/compiler.cc`, `lang/c/vm/intrinsic.h` - every caught exception carries its ALang call chain (`e.stack`, `e.traceback()`, the `traceback(e)` builtin); `dir`/`hasattr`/`getattr` read the exception attribute surface; coroutine and generator fault redelivery carries the faulting body's frames; the chain stores (code index, pc) pairs resolved on read
+- `lang/c/vm/core/import.cc`, `core/intrinsics.cc` - `reload` accepts a `.al` source file path (absolute, or relative to the working directory) next to the canonical module name; canonical ids with `/` separators resolve as names again; `PreLoadModules` records every source module's path so search-path and `--code` modules reload by path
+- `modules/fs/fs_watch.h`, `fs_watch.cc`, `fs_watch_posix.cc`, `fs_watch_win.cc`, `fs_adapter.cc`, `fs_module.cc`, `fs_context.cc` - any number of watches may be active at once, one watcher thread per watch that owns its state; `fs.watch` accepts a list of roots (nested roots deduplicate, one missing path registers nothing), `fs.waitChange` accepts a list of ids; macOS directory events resolve against a snapshot and report only the changed children; the fs shutdown sweep stops every watch
+- `lang/api/lang_module.h` (functional ABI addition, see below), `lang/c/vm/capability.cc` - `ListLen`/`ListGet` let native modules read list arguments; the fs.watch gate authorizes every root of the list form
+- `modules/fs/fs_adapter.cc` - `fs.listDir` retries `readdir` on `EINTR` like the adjacent `opendir` loop
+- `SPEC_zh.md`, `SPEC_en.md` - sections 8.1.7, 8.3.3, 12.4, 15.2, 16.7, new 16.7.1 in SPEC_en
+- `tests/list/`, `tests/jit/`, `tests/exception/`, `tests/fs/`, `tests/module/hotreload/`, `tests/SPEC/{8_exceptions,12_set,15_builtin_functions,16_stdlib_modules/7_fs,20_governance}/`, `tests/gc/mem_suite/`, `tests/ut/resume_free/` - guards per rule below
+
+**ABI note:** `lang/api/lang_module.h` gained `ListLen` and `ListGet` (function pointers in the module API struct). This is a functional ABI change the fs.watch list form requires; downstream consumers that hard-copy the header re-copy or byte-compare after picking this up. `LANG_MODULE_API_VERSION` stays at 1.
+
+**Behavior changes and migration:**
+
+1. The write observer's callback receives a fifth argument, the replaced value (void for inserts and structural operations). Callbacks that declare fewer parameters keep working; the trailing arguments are not delivered.
+2. A dict write event no longer reports `put` or `merge` as the operation name: every dict write form reports `add` when the key is new and `set` when it replaces an entry. Code that matched `put`/`merge` op names matches `add`/`set` (or checks `oldValue == void`) instead.
+3. A set `add` of an element that is already a member raises no event (the set does not change).
+4. `reload` accepts a `.al` source file path next to the module name; relative paths resolve against the working directory. Canonical module names that contain `/` resolve as names again (an intermediate commit misread every name with a separator as a path).
+5. The one-watch-per-process limit is gone: `fs.watch` registers any number of watches, and a second `fs.watch` no longer raises `OSError`. `fs.watch` accepts a list of roots; `fs.waitChange` accepts a list of ids.
+6. On macOS a directory structural change no longer reports the directory plus every direct child; only the changed children are reported (the directory path itself when the snapshot comparison finds no difference). A naive reload loop no longer reloads every sibling module for one save.
+7. A caught exception exposes `e.stack` (a list of `{codeName, filename, lineno}` dicts, innermost first, at most 32 frames) and `e.traceback()`; the `traceback(e)` builtin renders the same chain for raw thrown values through the catch-time record. `dir(e)`/`hasattr(e, name)`/`getattr(e, name[, default])` read the exception attributes instead of returning nothing.
+8. `fs.listDir` no longer fails with `OSError` when a signal interrupts a large directory read; the read is retried.
+
 ### Block Scope, Bare-Name Declaration, and Stripped Input (breaking)
 
 **Files modified:**

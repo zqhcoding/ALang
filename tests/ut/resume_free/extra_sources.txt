@@ -5,5 +5,8 @@ modules/os/os_adapter.cc
 modules/os/os_context.cc
 modules/fs/fs_adapter.cc
 modules/fs/fs_context.cc
+modules/fs/fs_watch.cc
+modules/fs/fs_watch_posix.cc
+modules/fs/fs_watch_win.cc
 modules/common/blocking_queue.cc
 modules/common/coro_completion.cc

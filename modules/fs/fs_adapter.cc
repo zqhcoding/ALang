@@ -2759,16 +2759,31 @@ LangSlot FsListdir(LangModuleApi *api, LangSlot *args, int argc) {
     return list;
   }
   struct dirent *entry;
-  errno = 0;
-  while ((entry = readdir(dir)) != nullptr) {
-    if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) {
+  // readdir returning nullptr with errno != 0 signals an I/O error, not EOF
+  // -- fail loudly instead of silently returning a partial listing. EINTR is
+  // transient and retryable (same handling as the opendir loop above): a
+  // signal landing mid-read of a large directory must not fail the call.
+  int readErr = 0;
+  int eintrRetries = 0;
+  while (true) {
+    errno = 0;
+    entry = readdir(dir);
+    if (entry != nullptr) {
+      eintrRetries = 0;
+      const char *name = entry->d_name;
+      if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0) {
+        continue;
+      }
+      api->ListAppend(api, &list, MkStr(api, name));
       continue;
     }
-    api->ListAppend(api, &list, MkStr(api, entry->d_name));
+    readErr = errno;
+    if (readErr == EINTR && eintrRetries < 16) {
+      eintrRetries += 1;
+      continue;  // retry the interrupted read
+    }
+    break;  // EOF or a non-retryable error
   }
-  // readdir returning nullptr with errno != 0 signals an I/O error, not EOF  --
-  // fail loudly instead of silently returning a partial listing.
-  int readErr = errno;
   closedir(dir);
   if (readErr != 0) {
     ThrowFsErrnoError(api, "OSError", "listDir: directory read failed", origPath, readErr);
@@ -3965,30 +3980,120 @@ LangSlot FsFileFileno(LangModuleApi *api, LangSlot *args, int argc) {
 // notification, coroutine form: fs.waitChange parks the calling coroutine
 // and is resumed on the VM thread with the change path) ----
 
-// fs.watch(path) -> watch id (int). Registers a recursive watch on the
-// path's directory tree. Authorization is the fs.read capability on the
-// path, enforced at native dispatch by the VM's (module, function) gate
-// list (denied: CapabilityError). One watch per process: a second watch
-// while one is active raises OSError with a guiding message.
+// Canonical key for the watch-root dedup: lexical normalization plus symlink
+// resolution, lowercased on case-insensitive filesystems so a root nested in
+// another root is recognized regardless of spelling.
+static std::string FsWatchCanonicalKey(const std::string &input) {
+  std::error_code ec;
+#ifdef _WIN32
+  fs::path abs(U8ToWide(input.c_str()));
+#else
+  fs::path abs(input);
+#endif
+  if (!abs.is_absolute()) {
+    abs = fs::current_path(ec) / abs;
+    if (ec) {
+      abs = fs::path(input);
+    }
+  }
+  abs = fs::weakly_canonical(abs, ec);
+#ifdef _WIN32
+  std::string key = (ec ? abs.lexically_normal() : abs).string();
+  for (auto &ch : key) {
+    ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+  }
+  return key;
+#else
+  return (ec ? abs.lexically_normal() : abs).string();
+#endif
+}
+
+// True when `key` denotes a path strictly inside `rootKey` (equality is
+// handled by the duplicate check at the call site).
+static bool FsWatchKeyInside(const std::string &key, const std::string &rootKey) {
+  return key.size() > rootKey.size() && key.compare(0, rootKey.size(), rootKey) == 0 &&
+         (rootKey.back() == '/' || key[rootKey.size()] == '/');
+}
+
+// fs.watch(path) -> watch id (int). fs.watch([path, ...]) -> one watch id
+// covering every root; a root nested inside another root of the same call is
+// skipped, and one missing path leaves no watch registered. Authorization is
+// the fs.read capability on every registered path, enforced at native
+// dispatch by the VM's (module, function) gate list (denied:
+// CapabilityError). Any number of watches may be active at the same time.
 LangSlot FsWatch(LangModuleApi *api, LangSlot *args, int argc) {
-  if (FsPathArgsHaveNul(api, "watch", args, argc, 1)) {
+  if (argc < 1) {
+    api->ThrowTypedError(api, "TypeError", "watch requires a string path or a list of paths");
     return api->MakeVoid();
   }
-  if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
-    api->ThrowTypedError(api, "TypeError", "watch requires a string path");
+  std::vector<std::string> roots;
+  if (args[0].type == LANG_SLOT_STRING) {
+    if (FsPathArgsHaveNul(api, "watch", args, 1, 1)) {
+      return api->MakeVoid();
+    }
+    roots.emplace_back(args[0].value.strVal, args[0].strLen != 0 ? args[0].strLen : strlen(args[0].value.strVal));
+  } else if (args[0].type == LANG_SLOT_OBJECT) {
+    const int count = api->ListLen(api, args[0]);
+    if (count <= 0) {
+      api->ThrowTypedError(api, "TypeError", "watch requires a non-empty list of paths");
+      return api->MakeVoid();
+    }
+    for (int i = 0; i < count; ++i) {
+      LangSlot elem = api->ListGet(api, args[0], i);
+      if (elem.type != LANG_SLOT_STRING || elem.value.strVal == nullptr) {
+        api->ThrowTypedError(api, "TypeError",
+                             ("watch: every path must be a string, got " + std::to_string(elem.type)).c_str());
+        return api->MakeVoid();
+      }
+      const size_t len = elem.strLen != 0 ? elem.strLen : strlen(elem.value.strVal);
+      if (memchr(elem.value.strVal, '\0', len) != nullptr) {
+        api->ThrowTypedError(api, "ValueError", "watch: path must not contain NUL bytes");
+        return api->MakeVoid();
+      }
+      roots.emplace_back(elem.value.strVal, len);
+    }
+  } else {
+    api->ThrowTypedError(api, "TypeError", "watch requires a string path or a list of paths");
     return api->MakeVoid();
   }
-  const char *rawPath = args[0].value.strVal;
-  struct stat st;
-  if (PlatformStat(rawPath, &st) != 0) {
-    api->ThrowTypedError(api, "FileNotFoundError", "watch: path does not exist");
-    return api->MakeVoid();
+
+  // Every root must exist; one missing path leaves no watch registered.
+  for (const auto &root : roots) {
+    struct stat st;
+    if (PlatformStat(root.c_str(), &st) != 0) {
+      api->ThrowTypedError(api, "FileNotFoundError", ("watch: path does not exist: " + root).c_str());
+      return api->MakeVoid();
+    }
+  }
+  // Dedup: keep the outermost root of every overlapping group (a root
+  // nested inside another root adds no coverage of its own, and repeated
+  // roots keep the first occurrence).
+  std::vector<std::string> keys;
+  keys.reserve(roots.size());
+  for (const auto &root : roots) {
+    keys.push_back(FsWatchCanonicalKey(root));
+  }
+  std::vector<std::string> kept;
+  for (size_t i = 0; i < roots.size(); ++i) {
+    bool redundant = false;
+    for (size_t j = 0; j < roots.size(); ++j) {
+      if (i == j) {
+        continue;
+      }
+      if (keys[i] == keys[j] ? j < i : FsWatchKeyInside(keys[i], keys[j])) {
+        redundant = true;
+        break;
+      }
+    }
+    if (!redundant) {
+      kept.push_back(roots[i]);
+    }
   }
 
   std::string errText;
   // The registry constructs and owns the entry; BackendStart's backend state
   // lands on the SAME object fs.unwatch's Take returns.
-  fswatch::WatchEntry *entry = fswatch::WatchRegistry::Instance().Add(rawPath, api);
+  fswatch::WatchEntry *entry = fswatch::WatchRegistry::Instance().Add(kept, api);
   const int rc = fswatch::BackendStart(entry, errText);
   if (rc != 0) {
     fswatch::WatchRegistry::Instance().Take(entry->id);
@@ -4032,13 +4137,13 @@ void FsWaitChangeCleanup(void *rawCtx) {
   // Shutdown cleanup: the wait will never resume. Detach the timer and drop
   // the park hold. The watcher side cannot deliver to this context anymore
   // once dead is set (the arrival path stages under the registry mutex and
-  // skips dead contexts); the queue borrow ends here too.
+  // skips dead contexts); the queue borrows end here too.
   ctx->dead.store(true, std::memory_order_release);
   if (ctx->timerHandle != nullptr && ctx->api->DelEventLoopTimer != nullptr) {
     ctx->api->DelEventLoopTimer(ctx->timerHandle);
     ctx->timerHandle = nullptr;
   }
-  fswatch::WaiterRemove(ctx->watchId, ctx);
+  fswatch::WaiterRemove(ctx);
   FsWaitChangeCtxRelease(ctx);
 }
 
@@ -4046,16 +4151,38 @@ void FsWaitChangeAbandon(void *rawCtx) { FsWaitChangeCleanup(rawCtx); }
 
 }  // namespace
 
-// fs.waitChange(id, timeoutMs=void) -> changePath | void. Parks the calling
-// coroutine until a change arrives on the watch (returns the change path) or
-// the timeout elapses / the watch is unwatched (returns void). Paths that
-// arrived while nothing was parked are returned immediately.
+// fs.waitChange(id | [id, ...], timeoutMs=void) -> changePath | void. Parks
+// the calling coroutine until a change arrives on ANY of the watches
+// (returns the change path) or the timeout elapses / one of the watches is
+// unwatched (returns void). Paths that arrived while nothing was parked are
+// returned immediately.
 LangSlot FsWaitChange(LangModuleApi *api, LangSlot *args, int argc) {
-  if (argc < 1 || args[0].type != LANG_SLOT_INT) {
-    api->ThrowTypedError(api, "TypeError", "waitChange requires the watch id returned by watch");
+  if (argc < 1 || (args[0].type != LANG_SLOT_INT && args[0].type != LANG_SLOT_OBJECT)) {
+    api->ThrowTypedError(api, "TypeError", "waitChange requires the watch id (or id list) returned by watch");
     return api->MakeVoid();
   }
-  const int id = static_cast<int>(args[0].value.intVal);
+  std::vector<int> ids;
+  if (args[0].type == LANG_SLOT_INT) {
+    ids.push_back(static_cast<int>(args[0].value.intVal));
+  } else {
+    const int count = api->ListLen(api, args[0]);
+    for (int i = 0; i < count; ++i) {
+      LangSlot elem = api->ListGet(api, args[0], i);
+      if (elem.type != LANG_SLOT_INT) {
+        api->ThrowTypedError(api, "TypeError",
+                             ("waitChange: every watch id must be an int, got " + std::to_string(elem.type)).c_str());
+        return api->MakeVoid();
+      }
+      const int id = static_cast<int>(elem.value.intVal);
+      if (std::find(ids.begin(), ids.end(), id) == ids.end()) {
+        ids.push_back(id);
+      }
+    }
+    if (ids.empty()) {
+      api->ThrowTypedError(api, "TypeError", "waitChange requires at least one watch id");
+      return api->MakeVoid();
+    }
+  }
   bool hasTimeout = false;
   int64_t timeoutMs = 0;
   if (argc >= 2 && args[1].type == LANG_SLOT_INT) {
@@ -4065,31 +4192,40 @@ LangSlot FsWaitChange(LangModuleApi *api, LangSlot *args, int argc) {
 
   auto *ctx = static_cast<FsWaitChangeCtx *>(api->resumeContext);
   if (ctx == nullptr) {
-    // First call: drain the accumulated paths without parking.
-    fswatch::WatchEntry *entry = fswatch::WatchRegistry::Instance().Get(id);
-    if (entry == nullptr) {
-      api->ThrowTypedError(api, "OSError", "waitChange: unknown watch id");
-      return api->MakeVoid();
-    }
-    {
-      std::lock_guard<std::mutex> lock(fswatch::WatchRegistry::Instance().mu);
-      if (!entry->pendingPaths.empty()) {
-        std::string path = entry->pendingPaths.front();
-        entry->pendingPaths.erase(entry->pendingPaths.begin());
-        return api->MakeString(path.c_str(), path.size());
+    // First call: drain the accumulated paths without parking (the first
+    // watch that holds a queued path hands it over).
+    for (int id : ids) {
+      fswatch::WatchEntry *entry = fswatch::WatchRegistry::Instance().Get(id);
+      if (entry == nullptr) {
+        api->ThrowTypedError(api, "OSError", "waitChange: unknown watch id");
+        return api->MakeVoid();
+      }
+      {
+        std::lock_guard<std::mutex> lock(fswatch::WatchRegistry::Instance().mu);
+        if (!entry->pendingPaths.empty()) {
+          std::string path = entry->pendingPaths.front();
+          entry->pendingPaths.erase(entry->pendingPaths.begin());
+          return api->MakeString(path.c_str(), path.size());
+        }
       }
     }
-    // Park: register the waiter, arm the timeout, yield. On resume the VM
-    // re-calls this native function with resumeContext set.
+    // Park: register the waiter on every watch, arm the timeout, yield. On
+    // resume the VM re-calls this native function with resumeContext set.
     ctx = new FsWaitChangeCtx();
-    ctx->watchId = id;
+    ctx->watchIds = ids;
     ctx->api = api;
     if (hasTimeout) {
       ctx->timerHandle = api->AddEventLoopTimer(static_cast<uint32_t>(timeoutMs), FsWaitChangeTimeout, ctx);
     }
-    if (!fswatch::WaiterRegister(id, ctx)) {
-      // The watch was unwatched between the lookup and the registration:
-      // wake with void immediately.
+    if (!fswatch::WaiterRegister(ctx)) {
+      // One of the watches was unwatched between the lookup and the
+      // registration: wake with void immediately. The timeout timer must
+      // not outlive the park - a later firing would dereference the freed
+      // context.
+      if (ctx->timerHandle != nullptr && api->DelEventLoopTimer != nullptr) {
+        api->DelEventLoopTimer(ctx->timerHandle);
+        ctx->timerHandle = nullptr;
+      }
       FsWaitChangeCtxRelease(ctx);
       return api->MakeVoid();
     }
@@ -4097,11 +4233,18 @@ LangSlot FsWaitChange(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeVoid();
   }
 
-  // Resume: read the staged result, release the park hold.
+  // Resume: read the staged result, detach the timeout timer (the wait is
+  // over whichever path resumed it - an arrival resume must not leave the
+  // timer armed; it would later fire on the freed context), release the
+  // park hold.
+  if (ctx->timerHandle != nullptr && ctx->api->DelEventLoopTimer != nullptr) {
+    ctx->api->DelEventLoopTimer(ctx->timerHandle);
+    ctx->timerHandle = nullptr;
+  }
   bool timedOut = ctx->timedOut;
   bool watchGone = ctx->watchGone;
   std::string path = std::move(ctx->path);
-  fswatch::WaiterRemove(ctx->watchId, ctx);
+  fswatch::WaiterRemove(ctx);
   FsWaitChangeCtxRelease(ctx);
   if (timedOut || watchGone || path.empty()) {
     return api->MakeVoid();

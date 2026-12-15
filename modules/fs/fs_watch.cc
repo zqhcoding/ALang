@@ -19,6 +19,11 @@ std::atomic<int> gActiveWatches{0};
 // paths all touch it).
 std::map<int, std::deque<FsWaitCtx *>> gWaitersByWatch;
 
+// The module API's shutdown probe, captured at module init so the backend
+// threads can check teardown without dereferencing a VM-owned api struct.
+bool (*gShutdownProbe)(LangModuleApi *) = nullptr;
+LangModuleApi *gShutdownProbeApi = nullptr;
+
 // ---- Cross-thread context reference discipline (signal waiter pattern) ----
 
 void CtxRetain(FsWaitCtx *ctx) { ctx->refs.fetch_add(1, std::memory_order_acq_rel); }
@@ -49,6 +54,28 @@ void PostWake(FsWaitCtx *ctx) {
   ctx->api->PostEventLoopCallback(WakePosted, ctx);
 }
 
+// Removes the context from every per-watch queue it sits in. Caller holds
+// the registry mutex. Returns true when at least one queue held it.
+bool WaiterRemoveAllLocked(FsWaitCtx *ctx) {
+  bool removed = false;
+  for (auto it = gWaitersByWatch.begin(); it != gWaitersByWatch.end();) {
+    auto &queue = it->second;
+    for (auto qit = queue.begin(); qit != queue.end(); ++qit) {
+      if (*qit == ctx) {
+        queue.erase(qit);
+        removed = true;
+        break;
+      }
+    }
+    if (queue.empty()) {
+      it = gWaitersByWatch.erase(it);
+    } else {
+      ++it;
+    }
+  }
+  return removed;
+}
+
 }  // namespace
 
 WatchRegistry &WatchRegistry::Instance() {
@@ -56,17 +83,27 @@ WatchRegistry &WatchRegistry::Instance() {
   return registry;
 }
 
-WatchEntry *WatchRegistry::Add(const std::string &rootPath, LangModuleApi *api) {
+WatchEntry *WatchRegistry::Add(const std::vector<std::string> &rootPaths, LangModuleApi *api) {
   std::lock_guard<std::mutex> lock(mu);
   const int id = nextId_;
   auto entry = std::make_unique<WatchEntry>();
   entry->id = id;
-  entry->rootPath = rootPath;
+  entry->rootPaths = rootPaths;
   entry->api = api;
   WatchEntry *raw = entry.get();
   watches_.emplace(id, std::move(entry));
   nextId_ += 1;
   return raw;
+}
+
+std::vector<WatchEntry *> WatchRegistry::All() {
+  std::lock_guard<std::mutex> lock(mu);
+  std::vector<WatchEntry *> out;
+  out.reserve(watches_.size());
+  for (auto &kv : watches_) {
+    out.push_back(kv.second.get());
+  }
+  return out;
 }
 
 std::unique_ptr<WatchEntry> WatchRegistry::Take(int id) {
@@ -79,16 +116,21 @@ std::unique_ptr<WatchEntry> WatchRegistry::Take(int id) {
   watches_.erase(found);
   // Waiters parked on this watch wake with an empty result (void): the
   // watch went away, so a further wait on it cannot be satisfied. Staged
-  // here under the same mutex the timeout path uses.
+  // here under the same mutex the timeout path uses. A waiter parked on
+  // several watches ends its wait on the first stop; its other queue
+  // entries are dropped here so no later arrival stages onto a dead park.
   auto queueIt = gWaitersByWatch.find(id);
   if (queueIt != gWaitersByWatch.end()) {
-    for (FsWaitCtx *ctx : queueIt->second) {
-      // The queue borrows the park reference: stage the marker, wake; the
-      // resumed FsWaitChange releases the park reference.
+    std::vector<FsWaitCtx *> toWake(queueIt->second.begin(), queueIt->second.end());
+    gWaitersByWatch.erase(queueIt);
+    for (FsWaitCtx *ctx : toWake) {
+      // The queue borrows the park reference: stage the marker, drop the
+      // other queue entries, wake; the resumed FsWaitChange releases the
+      // park reference.
       ctx->watchGone = true;
+      WaiterRemoveAllLocked(ctx);
       PostWake(ctx);
     }
-    gWaitersByWatch.erase(queueIt);
   }
   return entry;
 }
@@ -103,39 +145,55 @@ WatchEntry *WatchRegistry::GetLocked(int id) {
   return found == watches_.end() ? nullptr : found->second.get();
 }
 
-bool WaiterRegister(int watchId, FsWaitCtx *ctx) {
+bool WaiterRegister(FsWaitCtx *ctx) {
   WatchRegistry &reg = WatchRegistry::Instance();
   std::lock_guard<std::mutex> lock(reg.mu);
-  if (reg.GetLocked(watchId) == nullptr) {
-    return false;
+  for (int id : ctx->watchIds) {
+    if (reg.GetLocked(id) == nullptr) {
+      return false;
+    }
   }
-  gWaitersByWatch[watchId].push_back(ctx);
+  for (int id : ctx->watchIds) {
+    gWaitersByWatch[id].push_back(ctx);
+  }
   return true;
 }
 
-bool WaiterRemove(int watchId, FsWaitCtx *ctx) {
+bool WaiterRemove(FsWaitCtx *ctx) {
   WatchRegistry &reg = WatchRegistry::Instance();
   std::lock_guard<std::mutex> lock(reg.mu);
-  auto queueIt = gWaitersByWatch.find(watchId);
-  if (queueIt == gWaitersByWatch.end()) {
-    return false;
-  }
-  auto &queue = queueIt->second;
-  for (auto it = queue.begin(); it != queue.end(); ++it) {
-    if (*it == ctx) {
-      queue.erase(it);
-      if (queue.empty()) {
-        gWaitersByWatch.erase(queueIt);
-      }
-      return true;
-    }
-  }
-  return false;
+  return WaiterRemoveAllLocked(ctx);
 }
 
 void WaitCtxRelease(FsWaitCtx *ctx) {
   if (ctx->refs.fetch_sub(1, std::memory_order_acq_rel) == 1) {
     delete ctx;
+  }
+}
+
+void SetShutdownProbe(bool (*fn)(LangModuleApi *), LangModuleApi *api) {
+  gShutdownProbe = fn;
+  gShutdownProbeApi = api;
+}
+
+bool VmShuttingDown() { return gShutdownProbe != nullptr && gShutdownProbe(gShutdownProbeApi); }
+
+void StopAllWatches() {
+  WatchRegistry &reg = WatchRegistry::Instance();
+  // Take every entry, wake its waiters and stop its backend. The registry
+  // mutex guards the waiter staging; BackendStop signals the watcher
+  // threads, which close their OS resources and free their states on exit.
+  for (;;) {
+    std::vector<WatchEntry *> entries = reg.All();
+    if (entries.empty()) {
+      break;
+    }
+    for (WatchEntry *entry : entries) {
+      auto taken = reg.Take(entry->id);
+      if (taken != nullptr) {
+        BackendStop(taken.get());
+      }
+    }
   }
 }
 
@@ -146,6 +204,9 @@ void ActiveWatchesAdd() { gActiveWatches.fetch_add(1, std::memory_order_relaxed)
 void ActiveWatchesRemove() { gActiveWatches.fetch_sub(1, std::memory_order_relaxed); }
 
 void BackendArrived(int watchId, const std::string &changePath) {
+  if (VmShuttingDown()) {
+    return;
+  }
   WatchRegistry &reg = WatchRegistry::Instance();
   FsWaitCtx *wakeCtx = nullptr;
   {
@@ -178,8 +239,12 @@ void BackendArrived(int watchId, const std::string &changePath) {
       }
     }
     if (!handed) {
-      // No parked waiter: accumulate for the next fs.waitChange.
-      entry->pendingPaths.push_back(changePath);
+      // No parked waiter: accumulate for the next fs.waitChange. A burst of
+      // notifications for the same path (one save can produce several OS
+      // events) coalesces: the queue keeps one entry per distinct path.
+      if (entry->pendingPaths.empty() || entry->pendingPaths.back() != changePath) {
+        entry->pendingPaths.push_back(changePath);
+      }
     }
   }
   if (wakeCtx != nullptr) {

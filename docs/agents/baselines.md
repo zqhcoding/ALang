@@ -668,6 +668,79 @@ under 15% as real.
 | type_annot/annot_check | 3 | 127 | 42.33x |
 | type_annot/parametric_type | 3 | 968 | 322.66x |
 
+### Machine 3: Apple M4 (macOS)
+
+**Environment:** Apple M4, 24Gi RAM, macOS (arm64), clang (Command Line Tools)
+**Date:** 2026-12-15 | **Binary:** output/bin/al
+**Context:** recorded on the working tree that carries the four downstream-requested
+features (write-event oldValue with the add/set split, reload by source path,
+concurrent fs.watch, caught-exception call stacks). The same-session A/B against
+the pre-change tree (built in a worktree at the session start commit, measured
+within the same hour) moves one row beyond the noise band:
+exception/throw_propagate reads 84 ms on the pre-change tree and 89 ms here, the
+per-throw cost of recording the call stack every exception now carries. The rows
+that differ from the 12-13 table beyond a few percent (builtin/type_call,
+oop/method_dispatch) measure the same in the A/B (378 and 19 ms on the
+pre-change tree against 367 and 19 here), so those are measurement-day variance,
+not regressions. fs.watch-related rows are unchanged; the fs.watch backend now
+runs one watcher thread per watch with the same idle cost.
+
+| Benchmark | C(ms) | AL(ms) | AL/C |
+|-----------|-------|--------|------|
+arithmetic/heavy               | 3          | 6          | 2.00x     
+arithmetic/loop                | 3          | 7          | 2.33x     
+builtin/conv_int_str           | 35         | 266        | 7.60x     
+builtin/len_attr               | 3          | 96         | 32.00x    
+builtin/range_iter             | 3          | 8          | 2.66x     
+builtin/type_call              | 3          | 367        | 122.33x   
+datastruct/dict_get_set        | 121        | 383        | 3.16x     
+datastruct/list_append_pop     | 5          | 1456       | 291.20x   
+datastruct/list_index          | 3          | 61         | 20.33x    
+datastruct/set_member          | 4          | 721        | 180.25x   
+exception/throw_propagate      | 3          | 89         | 29.66x    
+exception/try_catch_hot        | 3          | 144        | 48.00x    
+format/fstr_interpolate        | 11         | 177        | 16.09x    
+func/closure_capture           | 3          | 252        | 84.00x    
+func/default_args              | 3          | 111        | 37.00x    
+func/kw_args                   | 3          | 128        | 42.66x    
+func/recursive_local           | 6          | 974        | 162.33x   
+gc/gc_pause                    | 3          | 135        | 45.00x    
+gc/gc_throughput               | 3          | 359        | 119.66x   
+loop/for_array_sum             | 3          | 150        | 50.00x    
+loop/for_range_n               | 3          | 5          | 1.66x     
+loop/while_simple              | 3          | 9          | 3.00x     
+micro/binop_float              | 4          | 7          | 1.75x     
+micro/binop_int                | 3          | 9          | 3.00x     
+micro/cmp_jump                 | 3          | 27         | 9.00x     
+micro/len_call                 | 3          | 90         | 30.00x    
+micro/local_load_store         | 3          | 8          | 2.66x     
+micro/str_subscript            | 3          | 18         | 6.00x     
+micro/str_truth                | 3          | 39         | 13.00x    
+module/import_cache_hit        | 3          | 286        | 95.33x    
+oop/class_instantiate          | 3          | 375        | 125.00x   
+oop/inherit_call               | 3          | 8          | 2.66x     
+oop/method_dispatch            | 3          | 19         | 6.33x     
+oop/mro_call                   | 3          | 8          | 2.66x     
+recursion/deep                 | 3          | 83         | 27.66x    
+recursion/fibonacci            | 4          | 7          | 1.75x     
+recursion/mutual               | 3          | 28         | 9.33x     
+slice/multi_assign             | 3          | 655        | 218.33x   
+slice/slice_copy               | 3          | 541        | 180.33x   
+slice/slice_step               | 14         | 301        | 21.50x    
+string/char_at                 | 3          | 202        | 67.33x    
+string/concat                  | 3          | 6          | 2.00x     
+string/find                    | 3          | 6          | 2.00x     
+string/repeat                  | 3          | 5          | 1.66x     
+string/replace                 | 3          | 6          | 2.00x     
+string/reverse                 | 3          | 5          | 1.66x     
+string/slice                   | 3          | 5          | 1.66x     
+string/split                   | 3          | 7          | 2.33x     
+string/starts_ends             | 3          | 179        | 59.66x    
+string/trim_count              | 18         | 391        | 21.72x    
+string/upper                   | 3          | 6          | 2.00x     
+type_annot/annot_check         | 3          | 124        | 41.33x    
+type_annot/parametric_type     | 3          | 974        | 324.66x
+
 ## Test Baseline
 
 **Date:** 2026-12-13 | **Binary:** output/bin/al (macOS arm64 Release)
