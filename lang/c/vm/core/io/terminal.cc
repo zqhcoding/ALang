@@ -59,10 +59,16 @@ class SigTtouBlock {
 
 // atexit restore so a crash or explicit exit() between setRawMode(true) and
 // setRawMode(false) does not leave the terminal permanently in raw mode.
+// TCSANOW, never TCSAFLUSH: the flush variants wait for the tty's output to
+// drain before applying the change, and a stalled reader on the master side
+// (a pty harness that stopped reading, a full terminal scrollback) never
+// drains it - the restore would block forever and the process would hang in
+// its teardown or crash handler. The same reasoning drives DisableRaw and
+// EnableRaw below.
 void AtExitRestoreTerm() {
   if (g_rawMode && g_oldTioValid) {
     SigTtouBlock block;
-    tcsetattr(STDIN_FILENO, TCSAFLUSH, &g_oldTio);
+    tcsetattr(STDIN_FILENO, TCSANOW, &g_oldTio);
     g_rawMode = false;
   }
 }
@@ -171,9 +177,14 @@ void EnableRaw() {
     raw.c_lflag &= ~(ICANON | ECHO | ISIG | IEXTEN);
     raw.c_cc[VMIN] = 1;
     raw.c_cc[VTIME] = 0;
-    if (tcsetattr(STDIN_FILENO, TCSAFLUSH, &raw) != 0) {
+    // TCSANOW: apply immediately (see AtExitRestoreTerm - the drain-waiting
+    // variants block forever under a stalled master-side reader). The
+    // flush-on-entry of the old TCSAFLUSH is kept as an explicit
+    // non-blocking input discard afterwards.
+    if (tcsetattr(STDIN_FILENO, TCSANOW, &raw) != 0) {
       return;
     }
+    tcflush(STDIN_FILENO, TCIFLUSH);
   } else {
     return;
   }
@@ -186,7 +197,10 @@ void DisableRaw() {
   }
   if (g_oldTioValid) {
     SigTtouBlock sigBlock;
-    tcsetattr(STDIN_FILENO, TCSAFLUSH, &g_oldTio);
+    // TCSANOW: the drain-waiting variants block the restore (and therefore
+    // the whole exit path) while the master-side reader stalls (see
+    // AtExitRestoreTerm).
+    tcsetattr(STDIN_FILENO, TCSANOW, &g_oldTio);
   }
   g_rawMode = false;
 }
