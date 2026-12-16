@@ -182,12 +182,15 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
     Slot *found = entries.Find(args[0]);
     if (found != nullptr) {
       result = *found;
+      NotifyContainerElementRead(dictObj, args[0], result);
     } else if (args.size() >= 2) {
+      // The default value is not an element of the dict: it gets no observers.
       result = args[1];
+      NotifyContainerRead(dictObj, args[0]);
     } else {
       result = Slot::Void();
+      NotifyContainerRead(dictObj, args[0]);
     }
-    NotifyContainerRead(dictObj, args[0]);
   } else if (method == "keys") {
     Object *listObj = GcNew<Object>();
     GcRef(reinterpret_cast<GcHeader *>(listObj));
@@ -218,7 +221,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
     listData->elements.reserve(entries.Size());
     entries.ForEach([&](const Slot &key, Slot &val) {
       listData->elements.emplace_back(val);
-      NotifyContainerRead(dictObj, key);
+      NotifyContainerElementRead(dictObj, key, val);
     });
     result = Slot::MakeObject(listObj);
     GcUnref(reinterpret_cast<GcHeader *>(listObj));
@@ -247,7 +250,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
       Slot pairSlot = Slot::MakeObject(pairObj);
       GcUnref(reinterpret_cast<GcHeader *>(pairObj));
       listData->elements.emplace_back(std::move(pairSlot));
-      NotifyContainerRead(dictObj, key);
+      NotifyContainerElementRead(dictObj, key, val);
     });
     result = Slot::MakeObject(listObj);
     GcUnref(reinterpret_cast<GcHeader *>(listObj));
@@ -302,7 +305,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
     newObj->SetDictData(newDict);
 
     snapDict->entries.ForEach([&](const Slot &key, Slot &val) {
-      NotifyContainerRead(dictObj, key);
+      NotifyContainerElementRead(dictObj, key, val);
       std::vector<Slot> callArgs = {key, val};
       Slot mapped = CallFunctionAndReturn(funcCodeIndex, funcModule, funcUpvalues, callArgs);
       newDict->entries[key] = std::move(mapped);
@@ -336,7 +339,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
     newObj->SetDictData(newDict);
 
     snapDict->entries.ForEach([&](const Slot &key, Slot &val) {
-      NotifyContainerRead(dictObj, key);
+      NotifyContainerElementRead(dictObj, key, val);
       std::vector<Slot> callArgs = {key, val};
       Slot filtered = CallFunctionAndReturn(funcCodeIndex, funcModule, funcUpvalues, callArgs);
       if (IsTruthy(filtered)) {
@@ -384,10 +387,12 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
 
     OrderedHashMap<Slot, Slot, SlotHash, SlotEqual, SlabAlloc>::Iterator iter = snapDict->entries.begin();
     if (skipFirst) {
+      // The first entry becomes the accumulator: it is read like the others.
+      NotifyContainerElementRead(dictObj, iter.Key(), iter.Value());
       ++iter;
     }
     for (; iter != snapDict->entries.end(); ++iter) {
-      NotifyContainerRead(dictObj, iter.Key());
+      NotifyContainerElementRead(dictObj, iter.Key(), iter.Value());
       std::vector<Slot> callArgs = {accumulator, iter.Key(), iter.Value()};
       accumulator = CallFunctionAndReturn(funcCodeIndex, funcModule, funcUpvalues, callArgs);
       accRoot.Set(accumulator);

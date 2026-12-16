@@ -110,10 +110,14 @@ void VM::AdvanceIterator(Iterator *it, Slot &valueSlot, LangSlot *producedHandou
       // body-driven appends grow `len` but cannot extend the loop; body
       // removals shrink `len` and end it early.
       if (it->index >= 0 && it->index < it->bound && static_cast<size_t>(it->index) < len) {
+        // The element is copied before the read event: the observer callback
+        // is user code, and the yielded value is the one that receives the
+        // observers.
+        Slot elem = lst->elements[static_cast<size_t>(it->index)];
         if (it->ownerObj != nullptr && ContainerTracked(reinterpret_cast<GcHeader *>(it->ownerObj))) {
-          NotifyContainerRead(it->ownerObj, Slot::Int(static_cast<ssize_t>(it->index)));
+          NotifyContainerElementRead(it->ownerObj, Slot::Int(static_cast<ssize_t>(it->index)), elem);
         }
-        valueSlot = lst->elements[static_cast<size_t>(it->index)];
+        valueSlot = std::move(elem);
         ++it->index;
         hasValue = true;
       }
@@ -127,10 +131,12 @@ void VM::AdvanceIterator(Iterator *it, Slot &valueSlot, LangSlot *producedHandou
       lst->FlushIntElements();
       size_t len = lst->Len();
       if (it->index >= 0 && it->index < it->bound && static_cast<size_t>(it->index) < len) {
+        Slot elem = lst->elements[len - 1 - static_cast<size_t>(it->index)];
         if (it->ownerObj != nullptr && ContainerTracked(reinterpret_cast<GcHeader *>(it->ownerObj))) {
-          NotifyContainerRead(it->ownerObj, Slot::Int(static_cast<ssize_t>(len - 1 - static_cast<size_t>(it->index))));
+          NotifyContainerElementRead(it->ownerObj,
+                                     Slot::Int(static_cast<ssize_t>(len - 1 - static_cast<size_t>(it->index))), elem);
         }
-        valueSlot = lst->elements[len - 1 - static_cast<size_t>(it->index)];
+        valueSlot = std::move(elem);
         ++it->index;
         hasValue = true;
       }

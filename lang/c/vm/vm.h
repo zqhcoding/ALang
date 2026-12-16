@@ -1446,6 +1446,16 @@ class VM {
   // Lazily attaches THIS container's observer set to a child container read
   // out of / written into a tracked parent (deep state tracking).
   void PropagateObserversToChild(Object *parent, Object *child);
+  // Same propagation keyed by the written value: a value that is not a list,
+  // dict or set is not a child container and is left alone.
+  void PropagateObserversToChild(Object *parent, const Slot &value);
+  // Read event for one element the container hands to the program: a method
+  // result, a callback argument, a loop variable or an iterator yield. After
+  // the event it registers the container's observers on the element when that
+  // is a list, dict or set. A read path that only consumes an element
+  // internally (a scan, a render, a bulk copy) keeps calling
+  // NotifyContainerRead, which raises the event alone.
+  void NotifyContainerElementRead(Object *container, const Slot &key, const Slot &element);
 
   friend int64_t lang::jit::JitCallMethodRuntime(int64_t, int64_t, int64_t, int64_t, int32_t *);
   friend int64_t lang::jit::JitLoadGlobal(int64_t, int32_t *);

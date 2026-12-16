@@ -352,14 +352,14 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
                        GetCurrentColLen());
     }
     result = elements.front();
-    NotifyContainerRead(arr, Slot::Int(0));
+    NotifyContainerElementRead(arr, Slot::Int(0), result);
   } else if (method == "last") {
     if (elements.empty()) {
       throw IndexError("list.last() on empty list", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                        GetCurrentColLen());
     }
     result = elements.back();
-    NotifyContainerRead(arr, Slot::Int(static_cast<ssize_t>(elements.size()) - 1));
+    NotifyContainerElementRead(arr, Slot::Int(static_cast<ssize_t>(elements.size()) - 1), result);
   } else if (method == "empty") {
     result = Slot::Bool(elements.empty());
     NotifyContainerLen(arr);
@@ -671,8 +671,8 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
     // the paired PopBack and desync the stack.
 
     for (size_t mapIdx = 0; mapIdx < snapList->elements.size(); ++mapIdx) {
-      NotifyContainerRead(arr, Slot::Int(static_cast<ssize_t>(mapIdx)));
       auto &elem = snapList->elements[mapIdx];
+      NotifyContainerElementRead(arr, Slot::Int(static_cast<ssize_t>(mapIdx)), elem);
       std::vector<Slot> callArgs = {elem};
       Slot mapped = CallFunctionAndReturn(funcCodeIndex, funcModule, funcUpvalues, callArgs);
       newData->elements.emplace_back(std::move(mapped));
@@ -713,8 +713,8 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
     newData->intMode = false;
 
     for (size_t filterIdx = 0; filterIdx < snapList->elements.size(); ++filterIdx) {
-      NotifyContainerRead(arr, Slot::Int(static_cast<ssize_t>(filterIdx)));
       auto &elem = snapList->elements[filterIdx];
+      NotifyContainerElementRead(arr, Slot::Int(static_cast<ssize_t>(filterIdx)), elem);
       std::vector<Slot> callArgs = {elem};
       Slot filtered = CallFunctionAndReturn(funcCodeIndex, funcModule, funcUpvalues, callArgs);
       if (IsTruthy(filtered)) {
@@ -765,18 +765,18 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
         accumulator = args[1];
         accRoot.Set(accumulator);
         for (size_t redIdx = 0; redIdx < snapList->elements.size(); ++redIdx) {
-          NotifyContainerRead(arr, Slot::Int(static_cast<ssize_t>(redIdx)));
           auto &elem = snapList->elements[redIdx];
+          NotifyContainerElementRead(arr, Slot::Int(static_cast<ssize_t>(redIdx)), elem);
           std::vector<Slot> callArgs = {accumulator, elem};
           accumulator = CallFunctionAndReturn(funcCodeIndex, funcModule, funcUpvalues, callArgs);
           accRoot.Set(accumulator);
         }
       } else {
-        NotifyContainerRead(arr, Slot::Int(0));
+        NotifyContainerElementRead(arr, Slot::Int(0), snapList->elements[0]);
         accumulator = snapList->elements[0];
         accRoot.Set(accumulator);
         for (size_t i = 1; i < snapList->elements.size(); ++i) {
-          NotifyContainerRead(arr, Slot::Int(static_cast<ssize_t>(i)));
+          NotifyContainerElementRead(arr, Slot::Int(static_cast<ssize_t>(i)), snapList->elements[i]);
           std::vector<Slot> callArgs = {accumulator, snapList->elements[i]};
           accumulator = CallFunctionAndReturn(funcCodeIndex, funcModule, funcUpvalues, callArgs);
           accRoot.Set(accumulator);

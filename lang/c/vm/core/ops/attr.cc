@@ -96,12 +96,7 @@ void VM::NotifyContainerWrite(Object *container, const char *op, const Slot &key
   }
   // Deep state tracking: a container value written INTO a tracked parent
   // joins the observation set (the parent's callbacks propagate).
-  if (newValue.Type() == SlotObject) {
-    auto *child = static_cast<Object *>(newValue.GetPtr());
-    if (child->listData != nullptr || child->dictData != nullptr || child->setData != nullptr) {
-      PropagateObserversToChild(container, child);
-    }
-  }
+  PropagateObserversToChild(container, newValue);
   std::vector<Slot> args;
   args.emplace_back(Slot::MakeObject(container));
   args.emplace_back(Slot::String(InternString(op)));
@@ -139,6 +134,15 @@ void VM::NotifyContainerRead(Object *container, const Slot &key) {
   args.emplace_back(key);
   ContainerNotifyGuard notifyGuard(E(), container);
   CallSlotFunction(obs->readFn, args);
+}
+
+void VM::NotifyContainerElementRead(Object *container, const Slot &key, const Slot &element) {
+  // The child is taken from the element before the callback runs: the
+  // callback is user code, and the element slot may live in storage that the
+  // callback changes. The slot's own reference keeps the child alive.
+  Object *child = element.Type() == SlotObject ? static_cast<Object *>(element.GetPtr()) : nullptr;
+  NotifyContainerRead(container, key);
+  PropagateObserversToChild(container, child);
 }
 
 void VM::NotifyContainerLen(Object *container) {
@@ -201,6 +205,11 @@ void VM::AttachContainerObservers(Object *container, bool isWrite, const Slot &f
     SetContainerTracked(reinterpret_cast<GcHeader *>(container), true);
     GcUnref(reinterpret_cast<GcHeader *>(container));
   }
+}
+
+void VM::PropagateObserversToChild(Object *parent, const Slot &value) {
+  Object *child = value.Type() == SlotObject ? static_cast<Object *>(value.GetPtr()) : nullptr;
+  PropagateObserversToChild(parent, child);
 }
 
 void VM::PropagateObserversToChild(Object *parent, Object *child) {
@@ -887,7 +896,7 @@ void VM::InstLoadAttr(ssize_t offset) {
       Slot foundCopy = *found;  // own before the stack assign frees the receiver
       Slot containerRef = Slot::MakeObject(obj);
       CurrentStack().Back() = std::move(foundCopy);
-      NotifyContainerRead(containerRef.GetObject(), keySlot);
+      NotifyContainerElementRead(containerRef.GetObject(), keySlot, CurrentStack().Back());
       return;
     }
   }
@@ -1388,18 +1397,7 @@ void VM::InstLoadSubscript(ssize_t offset) {
       CurrentStack().PopBack();  // pop index
       CurrentStack().PopBack();  // pop entity
       CurrentStack().EmplaceBack(std::move(valueCopy));
-      NotifyContainerRead(containerRef.GetObject(), keyCopy);
-      // Deep tracking: a container value read out of a tracked parent joins
-      // the observation set (lazy propagation on read).
-      {
-        Slot &outVal = CurrentStack().Back();
-        if (outVal.Type() == SlotObject) {
-          auto *childObj = static_cast<Object *>(outVal.GetPtr());
-          if (childObj->listData != nullptr || childObj->dictData != nullptr || childObj->setData != nullptr) {
-            PropagateObserversToChild(containerRef.GetObject(), childObj);
-          }
-        }
-      }
+      NotifyContainerElementRead(containerRef.GetObject(), keyCopy, CurrentStack().Back());
       LOG_D << "Loaded dict subscript: d[" << ToString(keyCopy) << "]";
       return;
     }
@@ -1443,18 +1441,7 @@ void VM::InstLoadSubscript(ssize_t offset) {
     CurrentStack().PopBack();  // pop index
     CurrentStack().PopBack();  // pop entity
     CurrentStack().EmplaceBack(std::move(valueCopy));
-    NotifyContainerRead(containerRef.GetObject(), Slot::Int(index));
-    // Deep tracking: a container value read out of a tracked parent joins
-    // the observation set (lazy propagation on read).
-    {
-      Slot &outVal = CurrentStack().Back();
-      if (outVal.Type() == SlotObject) {
-        auto *childObj = static_cast<Object *>(outVal.GetPtr());
-        if (childObj->listData != nullptr || childObj->dictData != nullptr || childObj->setData != nullptr) {
-          PropagateObserversToChild(containerRef.GetObject(), childObj);
-        }
-      }
-    }
+    NotifyContainerElementRead(containerRef.GetObject(), Slot::Int(index), CurrentStack().Back());
     LOG_D << "Loaded subscript: arr[" << index << "]";
   } else {
     // Legacy: use attrs hash table for non-list objects
@@ -1555,8 +1542,12 @@ void VM::InstForInAdvance(ssize_t jumpTarget) {
         E().AnchorIP();
         return;
       }
-      NotifyContainerRead(obj, Slot::Int(idx));
-      CurrentStack().EmplaceBack(obj->listData->elements[static_cast<size_t>(idx)]);
+      // The element is copied before the read event: the observer callback is
+      // user code, and the value handed to the loop is the one that receives
+      // the observers.
+      Slot elem = obj->listData->elements[static_cast<size_t>(idx)];
+      NotifyContainerElementRead(obj, Slot::Int(idx), elem);
+      CurrentStack().EmplaceBack(std::move(elem));
       CurrentStack().EmplaceBack(Slot::Int(idx + 1));
       return;
     }

@@ -1758,7 +1758,7 @@ void VM::InstCallMethod(ssize_t offset) {
             return;
           }
           Slot valueCopy = *found;  // copy before the pops (temp-container refs)
-          NotifyContainerRead(obj, CurrentStack()[CurrentStack().Size() - argsSize]);
+          NotifyContainerElementRead(obj, CurrentStack()[CurrentStack().Size() - argsSize], valueCopy);
           for (size_t i = 0; i < argsSize + 2; ++i) {
             CurrentStack().PopBack();
           }
@@ -2690,7 +2690,7 @@ void VM::InstCallMethodImm(ssize_t offset) {
             return;
           }
           Slot valueCopy2 = *found;  // copy before the pops (temp-container refs)
-          NotifyContainerRead(obj, CurrentStack()[CurrentStack().Size() - argsSize]);
+          NotifyContainerElementRead(obj, CurrentStack()[CurrentStack().Size() - argsSize], valueCopy2);
           for (size_t i = 0; i < argsSize + 1; ++i) {
             CurrentStack().PopBack();
           }
