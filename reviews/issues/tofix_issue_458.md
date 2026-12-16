@@ -27,7 +27,9 @@
   （`../ext/plug`）按入口相对名解析。修复了两处既有缺陷：规范名含 `/` 的模块（`sub/lib`、
   `__alc_parent_dir__/lib`）此前被误读为路径而无法重载；`PreLoadModules` 此前对入口目录之外与
   `--code` 入口下的模块不记录源路径，这些模块现在按模块代码对象自带的规范文件路径记录，路径形式
-  与规范名形式均可重载。`tests/module/hotreload/test_hot_reload_by_path.al` 与
+  与规范名形式均可重载。裸模块名未命中时再按 `import` 的同一规则解析（入口文件所在目录，再模块
+  搜索路径）：经 `AL_MODULE_PATH` 导入的模块可以直接 `reload("plug")`，`--code` 入口下的源模块
+  可以按裸名重载。`tests/module/hotreload/test_hot_reload_by_path.al` 与
   `test_hot_reload_code_entry.al` 覆盖各形式。
 - **批次合并**：连续到达的相同变更路径在待取队列中合并为一条（上一版实现没有去重，SPEC 已声明去重）。
 - **等待生命周期修复**：到达唤醒的恢复路径此前不删除超时定时器，定时器随后在已释放的等待上下文上
