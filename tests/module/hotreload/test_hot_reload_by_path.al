@@ -98,6 +98,10 @@ assert(m.kind == "plug-v1", "the .. module reloads by absolute path")
 # --- the module found on the module search path
 m = reload(os.getEnv("AL_PLUG_PATH"))
 assert(m.kind == "plug-v1", "an AL_MODULE_PATH module reloads by path")
+# the import spelling resolves the same way an import of that name would:
+# entry file directory first, then the module search path
+m = reload("plug")
+assert(m.kind == "plug-v1", "an AL_MODULE_PATH module reloads by its import spelling")
 
 # --- new code in the subdirectory module
 fs.copyFile(path.join(here, "versions", "deep_v2.al"), path.join(here, "sub", "deep.al"))

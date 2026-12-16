@@ -834,6 +834,22 @@ void VM::ReloadModule(const std::string &moduleName) {
                          GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
   }
+  // A bare name that no loaded module carries resolves the way an import of
+  // that spelling would: first the entry file's directory, then the module
+  // search path. Modules imported from outside the entry tree (a search-path
+  // module's canonical id is the entry-relative encoded form, e.g.
+  // __alc_parent_dir__/ext/plug) are therefore reloadable by the spelling
+  // their import statement used.
+  if (moduleRegistry_.find(resolvedName) == moduleRegistry_.end() && resolvedName.find('/') == std::string::npos &&
+      !(resolvedName.size() > 3 && resolvedName.compare(resolvedName.size() - 3, 3, ".al") == 0)) {
+    std::string importFile = nativeModuleLoader_.FindAlModuleFile(resolvedName, filename_);
+    if (!importFile.empty()) {
+      std::string byImport = ResolveLoadedModuleByPath(importFile);
+      if (!byImport.empty()) {
+        resolvedName = byImport;
+      }
+    }
+  }
   const std::string &name = resolvedName;
   if (moduleRegistry_.find(name) == moduleRegistry_.end()) {
     throw RuntimeError("reload: module '" + name + "' is not loaded", GetCurrentFileName(), GetCurrentLineno(),

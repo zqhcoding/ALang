@@ -29,5 +29,6 @@ function TryReload(name) {
 }
 
 assert(TryReload("no_such_module").contains("is not loaded"), "a module that was not imported is rejected")
-assert(TryReload("json").contains("is not loaded"), "a native module is rejected")
+import fs
+assert(TryReload("fs").contains("is not loaded"), "a native module is rejected, got: " + TryReload("fs"))
 assert(TryReload("test_reload_spec").contains("is not loaded"), "the entry script is rejected")
