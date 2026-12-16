@@ -743,6 +743,48 @@ type_annot/parametric_type     | 3          | 974        | 324.66x
 
 ## Test Baseline
 
+**Date:** 2026-12-16 | **Binary:** output/bin/al (macOS arm64 Release; Linux
+Deepin host gcc 12.3.0 Release with OPENSSL_ROOT_DIR at a conda OpenSSL;
+Windows host MSVC Release) | **Commit:** 357eb2b6f on macOS (the eval
+flat-table rebuild and per-thread parser pools), fef0fbec1 on the two remote
+hosts (the fix had not been pushed when their suites ran).
+
+macOS, fresh full suite on the final tree: all seven rounds plus the SPEC and
+unit-test sub-suites green (1655, 1621, 1620, 322, 80, 80, 80 and 449/449 SPEC,
+203 UT), zero failures. Focused re-verification of basic/module/jit with
+sub-suites ran 449+203 twice green. Under ThreadSanitizer the eval-only and
+reload-only workers, concurrent_import (10/10), race_family (5/5) and the eval
+guards are clean; the combined eval-reload guard crashes about half the time
+with an impossible DefineFunc operand — filed and tracked separately, it
+blocks only that guard's sanitizer round. One gc/mem_suite string_join
+FAIL_LEAK appeared in a cache-load round while another suite ran concurrently
+and did not reproduce on an immediate clean rerun; the same member is a known
+Windows baseline failure.
+
+Linux at fef0fbec1: 1650/1655, 1619/1621, 1618/1620 and 321/322 across the
+main, single-worker, forced-parallel and stress rounds, SPEC 449/449. The
+failures triage as: test_eval_complex (the macOS regression, fixed by the
+unpushed commit), ut/http_serve (the UT harness compiles http_hv.cc without
+the conda OpenSSL include path the main build uses; environmental), and the
+filed Linux defects — gc/mem_suite (issue_444), the socket close wake race
+(issue_448), and the stress-round generator re-entry flake (issue_445 family).
+fs/test_fs_watch_multi fails identically on the pre-session baseline tree, so
+it is pre-existing on Linux, not introduced by this batch.
+
+Windows at fef0fbec1: 1646/1652 (main) and 1618/1620 (single-worker). The
+failures triage as: test_eval_complex (same unpushed-fix situation),
+fs/test_fs_watch_multi, pty/test_pty_rawmode_off_on_cycle, ut/event_loop and
+gc/mem_suite (all five pre-existing on this host), plus one
+coroutine/test_co_state_matrix that passed on a direct rerun (flake). The
+forced-parallel round hung for over two hours in the os category right after
+test_os_sleep_validation with the test process alive and the runner waiting;
+the scheduled rerun was disabled rather than letting it clobber the recorded
+rounds. The hung test's name is not in the log because the runner's output
+buffer never flushed it; the Windows forced-parallel os hang needs its own
+reproduction before it can be filed.
+
+---
+
 **Date:** 2026-12-13 | **Binary:** output/bin/al (macOS arm64 Release)
 **Commit:** recorded on the working tree that carries the fixes to block scoping,
 closure capture, bare-name declarations, container observation, module reload and
