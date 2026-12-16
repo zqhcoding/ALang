@@ -2299,12 +2299,22 @@ class VM {
   void InternDeep(Object *obj);
 
   StableVector<Code> codes_;
-  // Serializes every mutation of codes_ (module import under
-  // moduleImportMutex_, eval/exec under lazyCacheMutex_, CLI preload with
-  // neither). Leaf lock: never taken while holding it, and nothing is
-  // acquired while holding it. Readers rely on the code table's atomic
-  // published length instead of this mutex.
-  std::mutex codesAppendMutex_;
+  // Serializes every mutation of codes_ and every InternCodeSymbols pass
+  // (module import under moduleImportMutex_, eval/exec under
+  // lazyCacheMutex_, CLI preload with neither). Recursive because
+  // InternCodeSymbols takes it itself and runs under callers that already
+  // hold it. LOCK ORDER: codesAppendMutex_ first, lazyCacheMutex_ may be
+  // taken while holding it (Intern inside the intern pass) - never the
+  // reverse. Readers rely on the code table's atomic published length
+  // instead of this mutex.
+  std::recursive_mutex codesAppendMutex_;
+  // Per-code intern stamp: the symbol count the last InternCodeSymbols pass
+  // built flat tables for. A code whose symbol table has not grown since is
+  // skipped entirely - its flat tables stay untouched while workers read
+  // them on every name resolution (the rebuild clears and rewrites the
+  // tables, and a reachable code's tables must never be torn down at
+  // runtime). Grown alongside codes_ under codesAppendMutex_.
+  std::vector<size_t> codeInternStamp_;
 
   std::string filename_;
 

@@ -787,24 +787,23 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
     // Publish under the cache lock. A concurrent eval of the same source
     // may have appended its own copy between our miss and our compile:
     // the winner's base index stands and our codes are discarded (memory
-    // only, no correctness impact).
+    // only, no correctness impact). The append mutex comes FIRST here and
+    // the cache lock nests inside it - InternCodeSymbols (which Interns
+    // into the lazy caches) re-enters the append mutex recursively, and
+    // keeping one global order (append -> cache) is what keeps the import
+    // writer from deadlocking against this one.
     {
+      std::lock_guard<std::recursive_mutex> appendLock(codesAppendMutex_);
       std::lock_guard<std::recursive_mutex> cacheLock(lazyCacheMutex_);
       auto iter = evalCache_.find(cacheKey);
       if (iter != evalCache_.end()) {
         baseIdx = iter->second.baseIdx;
         fromCache = true;
       } else {
-        // Step 2: Append compiled codes to VM codes_ (resident, once). The
-        // append mutex is a leaf lock serializing against the import writer;
-        // it is taken inside the cache lock and released before the symbol
-        // interning below.
-        {
-          std::lock_guard<std::mutex> appendLock(codesAppendMutex_);
-          baseIdx = codes_.size();
-          for (auto &c : evalCodes) {
-            codes_.push_back(std::move(c));
-          }
+        // Step 2: Append compiled codes to VM codes_ (resident, once).
+        baseIdx = codes_.size();
+        for (auto &c : evalCodes) {
+          codes_.push_back(std::move(c));
         }
         InternCodeSymbols(baseIdx);
         evalCache_[cacheKey] = {baseIdx};
@@ -835,7 +834,12 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
       if (mainSyms.size() > GlobalVars().size()) {
         GlobalVars().resize(mainSyms.size());
       }
-      InternCodeSymbols(0);
+      // No InternCodeSymbols(0) here: code 0's flat tables serve the
+      // already-compiled entry module and must not be torn down at runtime
+      // while other workers read them on every name resolution. The merge
+      // above keeps the compiler-side seed pool (symbols + symbolIndex)
+      // growing; a parked-regime sync path rebuilds code 0's flat tables
+      // single-threaded when its symbol pool grows.
     }
 
     // Step 4: Adjust code index offsets for DefineFunc/DefineGraph/DefineClass/CallDirect

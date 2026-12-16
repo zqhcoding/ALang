@@ -364,13 +364,13 @@ size_t VM::LoadModuleCodes(const std::vector<Code> &moduleCodes, const std::stri
   }
 
   // Serialize the base-index read and the appends against the other code
-  // table writer (eval/exec, which holds no import lock). The guard covers
-  // only the appends: it is a leaf lock, and the symbol interning below
-  // takes the lazy-cache lock, so it must run outside this guard.
+  // table writer (eval/exec, which holds no import lock). The InternCodeSymbols
+  // call below takes this mutex itself (recursive), and the lazy-cache lock
+  // nests inside it - the append mutex always comes first.
   size_t baseIdx = 0;
   const size_t moduleSize = moduleCodes.size();
   {
-    std::lock_guard<std::mutex> appendLock(codesAppendMutex_);
+    std::lock_guard<std::recursive_mutex> appendLock(codesAppendMutex_);
     baseIdx = codes_.size();
 
     // Append module codes to codes_ (deep copy with index remapping)
@@ -574,8 +574,26 @@ void VM::InitNameInternIds() {
 }
 
 void VM::InternCodeSymbols(size_t fromIdx) {
+  // The intern pass builds the per-code flat tables and the shared intern
+  // pool; two code-table writers (import vs eval) previously ran it under
+  // different mutexes and raced. It takes the append mutex itself so every
+  // caller is covered (recursive: LoadModuleCodes holds it across its own
+  // appends).
+  std::lock_guard<std::recursive_mutex> internLock(codesAppendMutex_);
+  if (codeInternStamp_.size() < codes_.size()) {
+    codeInternStamp_.resize(codes_.size(), 0);
+  }
   for (size_t ci = fromIdx; ci < codes_.size(); ci++) {
     auto &code = codes_[ci];
+    // Skip codes whose symbol table has not grown since their tables were
+    // built: the rebuild clears and rewrites tables that name-resolution
+    // reads on every lookup, and a reachable code's tables must stay intact
+    // at runtime. New codes (fresh stamp 0) and codes whose symbol pool
+    // grew (the entry module seeding future evals) rebuild here; codes that
+    // only ever append rebuild through the same path on their next pass.
+    if (codeInternStamp_[ci] == code.symbols.size()) {
+      continue;
+    }
     code.symInternIds.clear();
     code.symInternIds.reserve(code.symbols.size());
     for (const auto &sym : code.symbols) {
@@ -636,6 +654,7 @@ void VM::InternCodeSymbols(size_t fromIdx) {
       }
     }
     code.attrRemapCache.Clear();
+    codeInternStamp_[ci] = code.symbols.size();
   }
 }
 
