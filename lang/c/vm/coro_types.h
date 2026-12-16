@@ -175,6 +175,13 @@ class UpvaluePool {
 
   Upvalue *NewUpvalue() {
     auto *uv = new Upvalue();
+    // Count toward the GC trigger: an upvalue allocation is a heap
+    // allocation like any other, and closure-heavy programs must drive
+    // rounds (a dead upvalue's captured value is only released by the
+    // round's reap pass - a program that allocates closures but no slab
+    // objects never fired a round before, so dropped closures pinned their
+    // captures indefinitely).
+    GcCollector::instance().OnAlloc();
     std::lock_guard<std::mutex> lock(listMutex_);
     // Link into allUpvalues_ head
     uv->nextAll = allUpvalues_;
@@ -186,6 +193,7 @@ class UpvaluePool {
   }
 
   Upvalue **NewUpvaluePtrArray(size_t count) {
+    GcCollector::instance().OnAlloc();
     // Owned by the caller (CallableExt); deleted in ~CallableExt. Safe because
     // the call mechanism retains the closure in the callee frame's
     // retainedCallable field (see InstDoCall), so ~CallableExt cannot run while
