@@ -568,7 +568,17 @@ struct HeapFrame : public GcHeader {
   // driver claims the flag for the whole step and releases it on every exit.
   std::atomic<bool> generatorExecuting{false};
   std::vector<ExceptionHandler> exceptionHandlers;  // Persisted across coroutine slices
-  Slot thrownValue;                // Exception value persisted across coroutine slices (for bare rethrow)
+  Slot thrownValue;  // Exception value persisted across coroutine slices (for bare rethrow)
+  // The raw thrown value (throw "str" / 42 / container) most recently caught
+  // by THIS coroutine, with the call chain recorded when its exception
+  // reached a handler search. traceback(e) matches the value by identity on
+  // this frame, so the chain survives the coroutine's migration between
+  // executors; the next raw-value catch in this coroutine replaces it.
+  // Plain data except the value slot - traced like thrownValue in the GC
+  // surfaces.
+  Slot rawExceptionValue;
+  ExceptionCallStack rawExceptionStack;
+  bool rawExceptionStackValid{false};
   Upvalue *openUpvalues{nullptr};  // Open upvalue chain persisted across coroutine slices
   // Monotonic id for log-line C<id> tagging; lazily assigned on the first
   // RunCoroSlice entry. Stable per coroutine instance (unlike the object

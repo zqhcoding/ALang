@@ -396,9 +396,15 @@ Slot VM::CallFunctionAndReturn(size_t codeIndex, Object *moduleObject, Upvalue *
             passInfo->stack = frames;
           }
         } else if (frames.frameCount != 0) {
-          E().rawExceptionValue_ = E().thrownValue_;
-          E().rawExceptionStack_ = frames;
-          E().rawExceptionStackValid_ = true;
+          // Raw thrown value: the chain is recorded on the catching
+          // coroutine (matched by value identity for traceback(e)); skip
+          // when no coroutine frame drives this call.
+          HeapFrame *owner = E().currentCoro_;
+          if (owner != nullptr) {
+            owner->rawExceptionValue = E().thrownValue_;
+            owner->rawExceptionStack = frames;
+            owner->rawExceptionStackValid = true;
+          }
         }
         if (handler.catchPc != 0) {
           if (!handler.isFinally && handler.catchVarIndex != -1) {
@@ -946,9 +952,15 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
           passInfo->stack = frames;
         }
       } else if (frames.frameCount != 0) {
-        E().rawExceptionValue_ = E().thrownValue_;
-        E().rawExceptionStack_ = frames;
-        E().rawExceptionStackValid_ = true;
+        // Raw thrown value: the chain is recorded on the catching coroutine
+        // (matched by value identity for traceback(e)); skip when no
+        // coroutine frame drives this call.
+        HeapFrame *owner = E().currentCoro_;
+        if (owner != nullptr) {
+          owner->rawExceptionValue = E().thrownValue_;
+          owner->rawExceptionStack = frames;
+          owner->rawExceptionStackValid = true;
+        }
       }
       if (handler.catchPc != 0 && E().frameDepth_ > 0) {
         if (!handler.isFinally && handler.catchVarIndex != -1) {

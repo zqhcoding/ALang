@@ -4079,7 +4079,7 @@ Recording rules:
 - An exception instance thrown with `throw Exception(...)` records the call stack as it propagates out of the throw point; the frames are the throw site's.
 - A bare `throw` rethrow keeps the stack recorded the first time; the rethrow site's frames are not appended.
 - When a coroutine or generator body ends with an uncaught exception, the fault is re-raised at the observation point (`.result`, `.wait()`, `next()`); `e.stack` then records the frames of the failed body, not the observation site.
-- A raw thrown value (`throw "str"`) passes through unchanged per §8.1.4 and carries no attributes; `traceback(e)` on such a value returns the chain recorded when that exception was caught, and an empty string when the value does not match the exception currently being handled.
+- A raw thrown value (`throw "str"`) passes through unchanged per §8.1.4 and carries no attributes. The coroutine that caught it keeps a call chain for the raw-value exception it caught most recently; inside that coroutine, `traceback(e)` returns the chain when `e` equals that exception's value, and an empty string otherwise. The chain is kept until the coroutine catches the next raw-value exception, so a call at any later point works: an error boundary can record the exception value first and log it later. Strings, objects, and containers compare by object identity (the same literal text is one object); `int`, `float`, and `bool` compare by value. The chain lives on the coroutine, so it still resolves after the coroutine is scheduled onto a different thread.
 - An exception raised inside a compiled JIT trace records the same frames as the interpreter: the trace exits and the throw happens on the interpreter path.
 
 `AL_STACKTRACE=0` (§8.2.1) only turns off the call-chain part of the uncaught report; it does not affect `e.stack` or `traceback(e)`.
@@ -7540,6 +7540,7 @@ The argument resolves in two forms, both under the import lock:
 1. The exact module name is tried first. A module name is the canonical name the `import` statement uses: a path relative to the entry directory, `/` as the separator, `..` segments encoded as `__alc_parent_dir__` (see §13.1, §21.7.2).
 2. When the name does not match and the argument looks like a path (it contains `/` or ends with `.al`), it is treated as a source file path: absolute paths canonicalize directly; relative paths resolve against the process working directory, the same rule the `fs` module uses; the canonicalized path is matched against the recorded source files of the loaded modules. A path without the `.al` suffix is tried as-is and then with the suffix appended.
 3. An argument with literal `..` segments written the way an import statement writes them (such as `../ext/plug`) resolves as an entry-relative module name - the same module `import ../ext/plug` names.
+4. A bare module name that no loaded module carries resolves the way an import of that spelling would: the entry file's directory first, then the module search path (§13.1.13). When the source file it finds belongs to a loaded module, that module is reloaded. Modules imported from outside the entry tree are therefore reloadable by the spelling their import statement used: `import plug` through `AL_MODULE_PATH` reloads with `reload("plug")`, and a source module under a `--code` entry reloads by its bare name. Native modules have no `.al` source, so this step finds nothing and they keep raising `is not loaded`.
 
 The path form spares the caller the module-name encoding rules, for example passing a source-change path reported by `fs.waitChange` straight to `reload`:
 
@@ -7596,7 +7597,7 @@ The following conditions raise `RuntimeError` without changing anything:
 | The source file fails to compile | `reload: compile error` |
 | The structure of a class changed | `changed structurally` |
 
-Two restrictions: when the entry is a `--code` string, no entry directory exists, a source module's canonical id is a hash form, and a bare module name cannot match it (`reload('lib')` raises `is not loaded`) - reload by source file path. The paths `fs.waitChange` returns include the directory itself (macOS directory-form events) and non-module files; the caller filters by the `.al` suffix, and passing a non-matching path to `reload` raises `RuntimeError` for the caller to catch.
+One restriction: the paths `fs.waitChange` returns include the directory itself (macOS directory-form events) and non-module files; the caller filters by the `.al` suffix, and passing a non-matching path to `reload` raises `RuntimeError` for the caller to catch.
 
 `reload` uses the same capability gate as `eval` and `exec`: gated mode requires `--allow-eval`, and under `--no-eval` a call raises `CapabilityError`.
 
@@ -11506,7 +11507,7 @@ f.close()
 
 Behavior:
 
-- **Concurrent watches**: a process may register any number of watches at the same time, each with its own id, independent of one another. When `fs.waitChange` takes a list of ids, the path is the one the arriving change belongs to; the `unwatch` of one id wakes the waiter with `void`, and the remaining ids keep working.
+- **Concurrent watches**: a process may register any number of watches at the same time, each with its own id, independent of one another. When `fs.waitChange` takes a list of ids, the path is the one the arriving change belongs to; changes that arrive on the other watches before the wait ends stay on their own watches and are returned by a later `waitChange`. The `unwatch` of one id wakes the waiter with `void`, and the remaining ids keep working.
 - **List-of-paths form**: every path in the list must exist; one missing path raises `FileNotFoundError` and leaves no watch registered. Nested and duplicate paths deduplicate: a path contained in another path of the same call is not registered separately, and repeated paths keep their first occurrence.
 - **Recursive watch**: every subdirectory of the tree (on macOS also every regular file) is registered; subdirectories and regular files created inside the tree join the watch automatically.
 - **Path granularity**: on Linux and Windows the event names the changed file directly; on macOS a structural directory change is resolved against the snapshot taken at registration, and only the children that actually appeared, disappeared or changed are reported (a content write to a newly saved file reports the file itself); when the snapshot comparison finds no difference, the directory path itself is reported. Dependency trackers should handle directory-form events by directory-prefix matching.

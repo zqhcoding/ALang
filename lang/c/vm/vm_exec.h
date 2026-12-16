@@ -264,14 +264,6 @@ struct VMExec {
   // Exception handling state
   std::vector<ExceptionHandler> exceptionHandlers_;
   Slot thrownValue_;
-  // The call chain of the raw value (throw "str" / 42 / container) currently
-  // being handled, recorded when its exception reached a handler search.
-  // traceback(e) matches the value by identity and renders this chain.
-  // The value slot is a GC reference held while the catch body runs - traced
-  // via ForEachExecStateSlot (gc_root_walk.h) like thrownValue_.
-  Slot rawExceptionValue_;
-  ExceptionCallStack rawExceptionStack_;
-  bool rawExceptionStackValid_{false};
 
   // ==== Fast exception transport (setjmp/longjmp) ====
   // TrThrow short-circuits the Itanium unwind machine when the throw site is

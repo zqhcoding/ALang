@@ -234,6 +234,9 @@ bool SweepLiveScanChildren(GcHeader *holder, GcHeader *victim, std::string &edge
       if (hit(hf->thrownValue, "thrownValue")) {
         return true;
       }
+      if (hit(hf->rawExceptionValue, "rawExceptionValue")) {
+        return true;
+      }
       for (size_t fi = 0; fi < hf->stack.size(); ++fi) {
         auto &f = hf->stack[fi];
         for (size_t i = 0; i < f.vars.size(); ++i) {

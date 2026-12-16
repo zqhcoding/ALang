@@ -1,4 +1,6 @@
 #!al
+import time
+
 # Section 8.1.7: a caught exception carries its own ALang call stack.
 # e.stack is a list of per-frame dicts (codeName, filename, lineno),
 # innermost first; e.traceback() renders the chain in the uncaught-report
@@ -78,5 +80,38 @@ try {
            "dir(e) lists the metadata attributes, got " + str(names))
     assert(!names.contains("errno"), "dir(e) omits extension attributes the exception does not carry")
 }
+
+# A raw thrown value's chain is recorded on the catching coroutine and
+# resolves there at any later point; the same literal is one object, a
+# different literal has no chain, ints match by value.
+try {
+    throw "spec raw failure"
+} catch e6 {
+    assert(traceback(e6).contains("Stack trace (most recent call first):"),
+           "a raw throw records the catch-time chain")
+}
+assert(traceback("spec raw failure").contains("Stack trace (most recent call first):"),
+       "the raw value's chain persists after the catch block")
+assert(traceback("spec other text") == "", "a different literal has no chain")
+try {
+    throw 410
+} catch e7 {
+    assert(traceback(410).contains("Stack trace"), "an int matches by value")
+}
+assert(traceback(411) == "", "a different int has no chain")
+
+h = co (function() {
+    tb = void
+    try {
+        throw "co spec failure"
+    } catch e8 {
+        void
+    }
+    time.sleep(0.05)
+    tb = traceback("co spec failure").contains("Stack trace")
+    other = traceback("spec raw failure") == ""
+    return tb && other
+})()
+assert(h.wait(5000) == true, "a coroutine resolves its own raw chain and not another coroutine's")
 
 <: "PASS 8.1.7 exception stack"

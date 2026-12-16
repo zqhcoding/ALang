@@ -408,6 +408,7 @@ void GcCollector::UnrefChildSlots(GcHeader *obj) {
       }
       ReleaseChildSlot(hf->result);
       ReleaseChildSlot(hf->thrownValue);
+      ReleaseChildSlot(hf->rawExceptionValue);
       break;
     }
     case GcType_ExceptionInfo: {
@@ -495,6 +496,7 @@ void GcCollector::DecRefChildStrings(GcHeader *obj) {
       }
       decRef(hf->result);
       decRef(hf->thrownValue);
+      decRef(hf->rawExceptionValue);
       break;
     }
     default: {
@@ -653,6 +655,7 @@ void GcCollector::ClearChildSlots(GcHeader *obj) {
       }
       Slot::ReleaseAndClear(hf->result);
       Slot::ReleaseAndClear(hf->thrownValue);
+      Slot::ReleaseAndClear(hf->rawExceptionValue);
       break;
     }
     case GcType_ExceptionInfo: {

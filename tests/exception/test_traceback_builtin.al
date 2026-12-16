@@ -38,7 +38,35 @@ try {
           tb2.contains("Stack trace (most recent call first):") && tb2.contains("at <main> ("))
 }
 
-# ---- traceback(e) for a value that was never an exception
+# ---- the raw-value chain persists after the catch block: the same literal
+#      (one interned object) still matches, a different literal does not
+Check("the caught raw value keeps its chain after the catch block",
+      traceback("plain failure").contains("Stack trace (most recent call first):"))
+Check("a different literal has no chain", traceback("other text") == "")
+
+# ---- int/float/bool match by value
+try {
+    throw 404
+} catch codeErr {
+    Check("an int throw records the chain", traceback(404).contains("Stack trace"))
+}
+Check("an int matches by value after the catch block", traceback(404).contains("Stack trace"))
+Check("a different int has no chain", traceback(405) == "")
+
+# ---- the next raw-value catch replaces the record
+try {
+    throw "first failure"
+} catch firstE {
+    Check("the first raw throw has a chain", traceback("first failure").contains("Stack trace"))
+}
+try {
+    throw "second failure"
+} catch secondE {
+    Check("the second raw throw has a chain", traceback("second failure").contains("Stack trace"))
+}
+Check("the replaced raw value has no chain", traceback("first failure") == "")
+
+# ---- a raw value that was never thrown has no chain
 Check("an unrelated value renders an empty chain", traceback(42) == "")
 Check("an unrelated string renders an empty chain", traceback("never thrown") == "")
 

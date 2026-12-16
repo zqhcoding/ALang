@@ -69,4 +69,25 @@ while i < 100000 {
 }
 assert(nested == 100000)
 
+# Phase: coroutines catch raw thrown values (the catching coroutine keeps
+# the value slot plus the recorded call chain on its frame). Churn over
+# short-lived coroutines must reclaim both when the frame dies; a leak
+# would keep every caught string and chain alive through the frame.
+coCaught = 0
+k = 0
+while k < 20000 {
+    h = co (function(n) {
+        try {
+            throw "co_raw_" + str(n)
+        } catch e {
+            _ = traceback(e)
+        }
+    })(k)
+    _ = h.wait(5000)
+    coCaught = coCaught + 1
+    h = void
+    k = k + 1
+}
+assert(coCaught == 20000)
+
 <: "done\n"

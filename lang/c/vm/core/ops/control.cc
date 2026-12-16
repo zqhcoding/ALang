@@ -744,11 +744,15 @@ bool VM::ExceptionHandlerSearch(Exception *ex, HeapFrame *hf) {
       }
     } else if (frames.frameCount != 0) {
       // A raw thrown value (throw "str" / 42 / container) has no exception
-      // object to carry the chain: keep it on the executor, matched by
-      // value identity, for traceback(e) inside the catch body.
-      e.rawExceptionValue_ = e.thrownValue_;
-      e.rawExceptionStack_ = frames;
-      e.rawExceptionStackValid_ = true;
+      // object to carry the chain: keep it on the catching coroutine,
+      // matched by value identity, for traceback(e) inside the catch body.
+      // The record lives on the frame, so it survives the coroutine's
+      // migration between executors.
+      if (hf != nullptr) {
+        hf->rawExceptionValue = e.thrownValue_;
+        hf->rawExceptionStack = frames;
+        hf->rawExceptionStackValid = true;
+      }
     }
     if (handler.catchPc != 0 && e.frameDepth_ > 0) {
       if (!handler.isFinally && handler.catchVarIndex != -1) {
@@ -827,8 +831,10 @@ void VM::InstThrow(ssize_t offset) {
     {
       Exception rethrow(ToString(E().thrownValue_), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen(),
                         E().thrownValue_);
-      if (E().rawExceptionStackValid_ && RawExceptionValueMatches(E().rawExceptionValue_, E().thrownValue_)) {
-        rethrow.setCapturedFrames(E().rawExceptionStack_);
+      HeapFrame *owner = E().currentCoro_;
+      if (owner != nullptr && owner->rawExceptionStackValid &&
+          RawExceptionValueMatches(owner->rawExceptionValue, E().thrownValue_)) {
+        rethrow.setCapturedFrames(owner->rawExceptionStack);
       }
       TrThrow(std::move(rethrow));
     }

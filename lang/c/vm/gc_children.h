@@ -171,6 +171,7 @@ inline void ForEachGcChild(VM *vm, GcHeader *obj, SlotFn &&visitSlot, HeaderFn &
       }
       visitSlot(hf->result);
       visitSlot(hf->thrownValue);
+      visitSlot(hf->rawExceptionValue);
       // Parked result observers are reachable only through this frame's
       // waiter list (MnParkForResult registers them in no scheduler queue
       // and no park registry); without this edge the sweep frees them

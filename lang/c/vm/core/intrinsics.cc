@@ -1431,8 +1431,14 @@ Slot VM::IntrTraceback(size_t argsSize, size_t posCount, size_t kwPairCount, con
     if (info != nullptr) {
       rendered = RenderAlangStackFrames(info->stack);
     }
-  } else if (E().rawExceptionStackValid_ && RawExceptionValueMatches(E().rawExceptionValue_, arg)) {
-    rendered = RenderAlangStackFrames(E().rawExceptionStack_);
+  } else {
+    // A raw thrown value: the chain is recorded on the catching coroutine,
+    // matched by value identity, and survives the coroutine's migration
+    // between executors.
+    HeapFrame *owner = E().currentCoro_;
+    if (owner != nullptr && owner->rawExceptionStackValid && RawExceptionValueMatches(owner->rawExceptionValue, arg)) {
+      rendered = RenderAlangStackFrames(owner->rawExceptionStack);
+    }
   }
   return Slot::InternedString(stringPool_.Intern(rendered));
 }
