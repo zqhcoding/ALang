@@ -170,6 +170,13 @@ void TestForEachRootSlotCoverage() {
         seen->insert(h);
       }
     }
+    // The closure-root-rule hooks: this coverage sink mirrors the census's
+    // semantics (captured values are not roots by themselves; native-held
+    // closures and root-frame capture cells would need their own handling if
+    // a test ever asserts on them).
+    void Upvalue(struct Upvalue *uv) {}
+    void Cell(struct Upvalue *uv) {}
+    void Callable(CallableExt *ext) {}
   } sink{&seen};
   vm.ForEachRootSlot(sink);
 

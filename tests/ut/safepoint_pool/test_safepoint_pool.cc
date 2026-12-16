@@ -93,7 +93,9 @@ struct SafepointPoolTestAccess {
   }
 
   static Slot CallPool(VM &vm, size_t codeIndex, Object *moduleObject, const std::vector<Slot> &args) {
-    return vm.CallFunctionAndReturn(codeIndex, moduleObject, nullptr, args);
+    // No closure anchor: the pooled programs are plain module functions with
+    // no own-name reads, and there is no callable slot at this seam.
+    return vm.CallFunctionAndReturn(codeIndex, moduleObject, nullptr, args, Slot());
   }
 
   // Promotion introspection: the executor count the barrier arithmetic uses
