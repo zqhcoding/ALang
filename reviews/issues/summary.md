@@ -1194,6 +1194,7 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
 | 453 | 高 | open：manual 监听器连接churn 后间歇性 accept/数据投递饥饿——形状 A=accept 交付后 tcpRecv 8s 无数据（守卫上下文 3/3）、形状 B=先入队连接后 park 的 tcpAccept 永不交付（隔离 1/3）；隔离无 churn 三连通过，判定上下文相关间歇缺陷；默认 echo 模式不受影响；根因方向=adapter one-delivery-per-park 门与 drain-first 队列的读事件注册/门状态泄漏；守卫侧已按可确定形状收窄 |
 
 - **编号迁移（2026-12-10，撞号修正）**：12-08 socket 守卫批立单与同日 pty 写停放单撞号（两会话独立取号）——`issue_453_manual_listener_event_starvation`（原 `issue_447_manual_listener_event_starvation`，tofix 在办）迁移为 **#453**；#447 归 pty 写停放单（resolved，待审计方验收）不变。取号纪律重申：立单前取两族文件名数字最大值加一，禁用字典序截取；pre-commit 钩子已加重号拦截。
+- **编号迁移（2026-12-17，撞号修正）**：full 模式自引用单与同日 eval+reload TSan 单撞号（两条开发线独立取号）——`issue_492_full_mode_self_edge_not_reclaimed`（原 `issue_486_full_mode_self_edge_not_reclaimed`）迁移为 **#492**，其修复记录落盘为 `tofix_issue_492.md`；#486 归 eval+reload TSan 单不变。
 - **编号空洞（2026-12-16 盘点）**：#174、#175、#307 三个号从未发放（历史号段残留空洞，无对应发现单与修复单）；台账与文件两侧编号其余完全对齐（每张单一行，469 张对 469 行）。取号一律按数字最大值加一，空洞不回填。
 - **主流偏离审计批次（2026-12-10 全量审计）**：306 项偏离清单定稿入库（A 类真离群 66 / B 类阵营 153 / C 类文档已有明确规定的刻意设计 87），分组登记为 #459–#474（2026-12-16 由单行拆为逐号行）；整体方法论、逐项细节与设计决定见 `reviews/mainstream_deviation_audit_20261210.md`；#454/#455/#457/#458 已实现并各有 tofix 记录。
 
@@ -1226,3 +1227,6 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
 | 484 | 低 | tofix：模块 API 的 ListLen 与 ListGet 对已登记观察器的列表不触发读取事件（fs.watch 与 fs.waitChange 这类原生入口读取调用方列表时，依赖追踪看不到），对照的三个迭代入口早已逐元素触发；修复后 ListLen 发一个 #len 事件，ListGet 对范围内下标各发一个事件并向读出的子容器传播观察器；native_module 与 fs 类目聚焦回归通过，待审计方验收 |
 | 485 | 高 | tofix：可追踪容器只有下标读取向交出的子容器传播观察器，字典的点号读取、get、values、items 与列表的 for-in、map、filter、reduce、iter/next、reversed、first 交出的子容器不带观察器，之后的读写都不触发事件；修复后所有把元素交给用户代码的读取路径统一经 NotifyContainerElementRead 发读取事件并传播观察器，切片、copy、扫描与渲染的行为不变；字典 reduce 不带初值时第一个条目的读取事件一并补上；macOS arm64 上 list、dict、jit 类目与 SPEC 套件的聚焦回归通过，待审计方验收 |
 | 486 | 高 | tofix：TSan 构建下 eval+reload 组合守卫约半数 SIGSEGV——fixture 首代 module 代码的 DefineFunc 指令槽操作数被改写为任何代码路径都不产生的值（应为 5 实测 8），执行方越过已发布长度（size=6）读 `codes_[8]` 的未构造槽位；二分确认仅 eval、仅 reload、concurrent_import、race_family 全部 10/10 通过，仅组合形态崩溃；Release 全量门与聚焦回归未复现；伴随修复（parser AST 池 thread_local、eval 合并后入口代码扁平表重建）不属于本票根因；证据与二分记录见票内，待根因定位（首要嫌疑内存破坏，与 #445/#418 同族） |
+| 487 | 高 | open：嵌套函数在块内按值引用自己、两个嵌套函数互相递归，都会形成闭包强引用环，rc/cycle/full 全部泄漏（rc 实测每个约 126/250 字节），对照的嵌套函数自调用走直接调用快速路径无增长；weakref 不支持函数，开发方没有弱引用出口；修复方案已定：按值自引用改为压入当前帧持有的闭包（新增指令）不捕获外层绑定，互递归编译期拒绝并给出替代写法，规范 §6.5 同步更新；复现命令见问题单 |
+| 488 | 低 | open：upvalue 创建不计入 GC 触发量，已丢弃闭包的捕获值要等下一次回收轮次才释放，而回收轮次只由容器分片分配推动，闭包密集而容器分配稀少的程序捕获值滞留时长不可预期；属延迟保留非泄漏；修复方向为 upvalue 创建计入触发记账；复现命令见问题单 |
+| 492 | 中 | open：full 模式对实例属性指回自身的对象不回收，2000 个全部残留，对照形状"列表把自身作为元素"能回收；根因定位到 full 模式孤岛判定构建反向边时丢弃自环边，自引用对象在孤岛内没有内部持有者，被当作外部可达保留；复现命令见问题单 |
