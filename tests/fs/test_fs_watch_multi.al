@@ -119,6 +119,24 @@ try {
     }
     Check("an unknown id in the list is rejected", errored)
 
+    # ---- two trees change back to back during one list wait: both paths
+    #      arrive (the second on a later waitChange, not lost)
+    wA4 = fs.watch(dirA)
+    wB4 = fs.watch(dirB)
+    h = co (function() { return fs.waitChange([wA4, wB4], 3000) })()
+    time.sleep(0.15)
+    fs.writeFile(dirA + "/a4.txt", "a4")
+    fs.writeFile(dirB + "/b5.txt", "b5")
+    r1 = h.wait(3000)
+    Check("a back-to-back pair delivers the first path",
+          InWatchRoot(r1, dirA) || InWatchRoot(r1, dirB))
+    r2 = fs.waitChange([wA4, wB4], 3000)
+    Check("a back-to-back pair delivers the second path",
+          r2 != void && ((InWatchRoot(r1, dirA) && InWatchRoot(r2, dirB)) ||
+                         (InWatchRoot(r1, dirB) && InWatchRoot(r2, dirA))))
+    fs.unwatch(wA4)
+    fs.unwatch(wB4)
+
     # ---- a second watch on the same tree registers alongside the first
     w1 = fs.watch(dirA)
     w2 = fs.watch(dirA)
