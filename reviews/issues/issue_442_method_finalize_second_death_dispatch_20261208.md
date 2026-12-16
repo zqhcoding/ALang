@@ -3,7 +3,7 @@
 - **分类**: GC（方法形 finalizer 队列 + 嵌套调用返回协议交互）
 - **风险**: 中（复活对象的第二次销毁永远不完成——对象与调度容器泄漏到 teardown；首轮分发与 exactly-once 契约不受影响）
 - **日期**: 2026-12-08
-- **状态**: resolved（2026-12-10 验证）。
+- **状态**: open（2026-12-16 开发方复验推翻 2026-12-10 的 resolved：方法形 `__finalize` 内把 `self` 存入模块容器复活、随后清空容器触发二次死，`WaitFinalize` 式计数在 rc/cycle/full 三种模式下都停在 1，二次分发不发生；守卫 `tests/gc/test_gc_finalize_method_revive.al` 第 75 行的放宽断言（`WaitFinalize(...) || holderBox[0] == void`）掩盖了该缺陷，修复时须恢复完整断言。当时验证记录中"三种模式均通过"描述的是放宽断言的通过，二次死分发从未被该断言检查）
 
 ## 现象
 
