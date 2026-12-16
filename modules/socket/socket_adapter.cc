@@ -66,11 +66,11 @@ static void SocketCoroContextCleanup(void *ctx) {
     return;
   }
   sc->cancelled = 1;
-  LangModuleApi *api = static_cast<LangModuleApi *>(sc->langApi);
+  LangModuleApi *api = static_cast<LangModuleApi *>(static_cast<void *>(sc->langApi));
   if (api != nullptr) {
     CancelSocketTimer(api, sc);
     if (sc->handle != nullptr) {
-      int fd = static_cast<int>(reinterpret_cast<intptr_t>(sc->handle));
+      int fd = SocketCtxFd(sc);
       sc->handle = nullptr;
       api->UnwatchFd(fd);
       SOCK_CLOSE(fd);
@@ -94,13 +94,13 @@ static void SocketRecvParkCleanup(void *ctx) {
   }
   sc->cancelled = 1;
   sc->recvArmed = 0;
-  LangModuleApi *api = static_cast<LangModuleApi *>(sc->langApi);
+  LangModuleApi *api = static_cast<LangModuleApi *>(static_cast<void *>(sc->langApi));
   if (api != nullptr) {
     CancelSocketTimer(api, sc);
     if (sc->handle != nullptr) {
       // Unwatch only: the fd belongs to the conn container and stays open -
       // the next recv re-watches it (same semantics as a recv timeout).
-      int fd = static_cast<int>(reinterpret_cast<intptr_t>(sc->handle));
+      int fd = SocketCtxFd(sc);
       api->UnwatchFd(fd);
     }
   }
@@ -130,7 +130,7 @@ static LangSlot SocketTcpFinalize(LangModuleApi *api, LangSlot *args, int argc) 
     // the freed ctx (same contract as SocketTcpClose).
     CancelSocketTimer(api, ctx);
     if (ctx->handle != nullptr) {
-      int fd = static_cast<int>(reinterpret_cast<intptr_t>(ctx->handle));
+      int fd = SocketCtxFd(ctx);
       api->UnwatchFd(fd);
       SOCK_CLOSE(fd);
       ctx->handle = nullptr;
@@ -157,7 +157,7 @@ static LangSlot SocketUdpFinalize(LangModuleApi *api, LangSlot *args, int argc) 
     // before freeing (same contract as udpClose).
     CancelSocketTimer(api, ctx);
     if (ctx->handle != nullptr) {
-      int fd = static_cast<int>(reinterpret_cast<intptr_t>(ctx->handle));
+      int fd = SocketCtxFd(ctx);
       api->UnwatchFd(fd);
       RawUdpClose(fd);
       ctx->handle = nullptr;
@@ -194,7 +194,7 @@ static void TearDownListenerCtx(LangModuleApi *api, void *containerObj) {
   SocketContext *ctx = static_cast<SocketContext *>(ctxSlot.value.ptrVal);
   if (ctx != nullptr) {
     if (ctx->handle != nullptr) {
-      int fd = static_cast<int>(reinterpret_cast<intptr_t>(ctx->handle));
+      int fd = SocketCtxFd(ctx);
       api->UnwatchFd(fd);
       SOCK_CLOSE(fd);
       ctx->handle = nullptr;
@@ -386,7 +386,7 @@ static void OnSocketTimeout(void *ctxVoid, int, uint32_t) {
   if (ctx == nullptr) {
     return;
   }
-  auto *api = static_cast<LangModuleApi *>(ctx->langApi);
+  auto *api = static_cast<LangModuleApi *>(static_cast<void *>(ctx->langApi));
   void *langCoro = ctx->langCoro;
   ctx->connectError = SOCK_CONNECT_ERR_START;  // non-DNS marker; firstErrcode=ETIMEDOUT below
 #ifdef _WIN32
@@ -401,7 +401,7 @@ static void OnSocketTimeout(void *ctxVoid, int, uint32_t) {
     // resume path -- the bg thread may still post its callback after ctx is
     // resumed, and freeing here would be a use-after-free.
     ctx->cancelled = 1;
-    int fd = static_cast<int>(reinterpret_cast<intptr_t>(ctx->handle));
+    int fd = SocketCtxFd(ctx);
     ctx->handle = nullptr;
     api->UnwatchFd(fd);
     SOCK_CLOSE(fd);
@@ -416,7 +416,7 @@ static void OnSocketTimeout(void *ctxVoid, int, uint32_t) {
     // stale event already in the epoll/kqueue batch is ignored by OnTcpReadEvent.
     ctx->cancelled = 1;
     ctx->recvArmed = 0;
-    int fd = static_cast<int>(reinterpret_cast<intptr_t>(ctx->handle));
+    int fd = SocketCtxFd(ctx);
     api->UnwatchFd(fd);
   } else if (ctx->op == 3 && ctx->handle != nullptr) {
     // UDP recvfrom timeout: same pattern as the tcp recv timeout -- unwatch so
@@ -425,7 +425,7 @@ static void OnSocketTimeout(void *ctxVoid, int, uint32_t) {
     // next udpRecvFrom re-watches.
     ctx->cancelled = 1;
     ctx->recvArmed = 0;
-    int fd = static_cast<int>(reinterpret_cast<intptr_t>(ctx->handle));
+    int fd = SocketCtxFd(ctx);
     api->UnwatchFd(fd);
   } else if (ctx->op == 4) {
     // Accept timeout: the listener stays open and keeps queueing; only this
@@ -582,7 +582,7 @@ static void OnTcpConnectEvent(void *ctxVoid, int fd, uint32_t events) {
     return;
   }
 
-  auto *api = static_cast<LangModuleApi *>(ctx->langApi);
+  auto *api = static_cast<LangModuleApi *>(static_cast<void *>(ctx->langApi));
   void *langCoro = ctx->langCoro;
 
   // Check if connect succeeded
@@ -630,7 +630,7 @@ static void OnTcpReadEvent(void *ctxVoid, int fd, uint32_t events) {
     return;
   }
 
-  auto *api = static_cast<LangModuleApi *>(ctx->langApi);
+  auto *api = static_cast<LangModuleApi *>(static_cast<void *>(ctx->langApi));
   void *langCoro = ctx->langCoro;
 
   // If the recv was cancelled by timeout, ignore stale events that were
@@ -669,7 +669,7 @@ static void OnTcpReadEvent(void *ctxVoid, int fd, uint32_t events) {
   // op==5 (tcpRecvBytes) reads up to the caller's byte cap in one event;
   // the string recv reads its fixed 4096 chunk. Stack buffer for the common
   // small read, heap for a larger cap.
-  int readCap = (ctx->op == 5) ? ctx->recvMax : 4096;
+  int readCap = (ctx->op == 5) ? ctx->recvMax.load() : 4096;
   char stackBuf[4096];
   char *heapBuf = nullptr;
   char *readBuf = stackBuf;
@@ -678,7 +678,7 @@ static void OnTcpReadEvent(void *ctxVoid, int fd, uint32_t events) {
     if (heapBuf == nullptr) {
       ctx->recvArmed = 0;
       if (ctx->resultStr != nullptr) {
-        free((void *)ctx->resultStr);
+        free((void *)static_cast<const char *>(ctx->resultStr));
         ctx->resultStr = nullptr;
       }
       ctx->firstErrcode = ENOMEM;
@@ -699,7 +699,7 @@ static void OnTcpReadEvent(void *ctxVoid, int fd, uint32_t events) {
         free(heapBuf);
       }
       if (ctx->resultStr != nullptr) {
-        free((void *)ctx->resultStr);
+        free((void *)static_cast<const char *>(ctx->resultStr));
         ctx->resultStr = nullptr;
       }
       ctx->firstErrcode = ENOMEM;
@@ -716,7 +716,7 @@ static void OnTcpReadEvent(void *ctxVoid, int fd, uint32_t events) {
     }
 
     if (ctx->resultStr != nullptr) {
-      free((void *)ctx->resultStr);
+      free((void *)static_cast<const char *>(ctx->resultStr));
     }
     ctx->resultStr = data;
     ctx->resultInt = n;
@@ -732,7 +732,7 @@ static void OnTcpReadEvent(void *ctxVoid, int fd, uint32_t events) {
       free(heapBuf);
     }
     if (ctx->resultStr != nullptr) {
-      free((void *)ctx->resultStr);
+      free((void *)static_cast<const char *>(ctx->resultStr));
     }
     ctx->resultStr = strdup("");
     ctx->resultInt = 0;
@@ -781,7 +781,7 @@ static void OnTcpReadEvent(void *ctxVoid, int fd, uint32_t events) {
 // Called on event loop thread after async DNS + connect completes
 static void OnTcpConnectReady(void *ctxVoid, int fd, int err) {
   SocketContext *ctx = static_cast<SocketContext *>(ctxVoid);
-  auto *api = static_cast<LangModuleApi *>(ctx->langApi);
+  auto *api = static_cast<LangModuleApi *>(static_cast<void *>(ctx->langApi));
 
   if (ctx->cancelled) {
     // Connect was cancelled by timeout/error on resume; ctx was not freed by
@@ -880,7 +880,7 @@ LangSlot SocketTcpSend(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeInt(0);
   }
 
-  int fd = static_cast<int>(reinterpret_cast<intptr_t>(ctx->handle));
+  int fd = SocketCtxFd(ctx);
   int sent = SocketTcpWrite(fd, data, len);
   if (sent < 0) {
 #ifdef _WIN32
@@ -1031,7 +1031,7 @@ LangSlot SocketTcpRecv(LangModuleApi *api, LangSlot *args, int argc) {
   // racing-data-event drop only frees what it copied). Free it here instead
   // of orphaning the buffer by re-nulling the field.
   if (ctx->resultStr != nullptr) {
-    free((void *)ctx->resultStr);
+    free((void *)static_cast<const char *>(ctx->resultStr));
   }
   ctx->resultStr = nullptr;
   ctx->resultInt = 0;
@@ -1057,7 +1057,7 @@ LangSlot SocketTcpRecv(LangModuleApi *api, LangSlot *args, int argc) {
   // later events on the fd are inert until the next recv re-arms.
   ctx->recvArmed = 1;
   if (ctx->handle != nullptr) {
-    int fd = static_cast<int>(reinterpret_cast<intptr_t>(ctx->handle));
+    int fd = SocketCtxFd(ctx);
     api->WatchFd(fd, LANG_EVENT_READ, OnTcpReadEvent, ctx);
   }
 
@@ -1213,7 +1213,7 @@ LangSlot SocketTcpRecvBytes(LangModuleApi *api, LangSlot *args, int argc) {
   ctx->langCoro = api->heapFrame;
   ctx->langApi = api;
   if (ctx->resultStr != nullptr) {
-    free((void *)ctx->resultStr);
+    free((void *)static_cast<const char *>(ctx->resultStr));
   }
   ctx->resultStr = nullptr;
   ctx->resultInt = 0;
@@ -1232,7 +1232,7 @@ LangSlot SocketTcpRecvBytes(LangModuleApi *api, LangSlot *args, int argc) {
   // park, later events inert until the next recv re-arms.
   ctx->recvArmed = 1;
   if (ctx->handle != nullptr) {
-    int fd = static_cast<int>(reinterpret_cast<intptr_t>(ctx->handle));
+    int fd = SocketCtxFd(ctx);
     api->WatchFd(fd, LANG_EVENT_READ, OnTcpReadEvent, ctx);
   }
 
@@ -1292,7 +1292,7 @@ LangSlot SocketTcpClose(LangModuleApi *api, LangSlot *args, int argc) {
     CancelSocketTimer(api, ctx);
     ctx->recvArmed = 0;
     if (ctx->handle != nullptr) {
-      int fd = static_cast<int>(reinterpret_cast<intptr_t>(ctx->handle));
+      int fd = SocketCtxFd(ctx);
       api->UnwatchFd(fd);
       RawTcpClose(fd);
       ctx->handle = nullptr;
@@ -1452,7 +1452,7 @@ static void OnTcpAcceptEvent(void *ctxVoid, int listenFd, uint32_t events) {
   if (ctx == nullptr) {
     return;
   }
-  auto *api = static_cast<LangModuleApi *>(ctx->langApi);
+  auto *api = static_cast<LangModuleApi *>(static_cast<void *>(ctx->langApi));
   int clientFd = SocketTcpAccept(listenFd);
   if (clientFd < 0) {
     return;
@@ -1697,7 +1697,7 @@ LangSlot SocketTcpAccept(LangModuleApi *api, LangSlot *args, int argc) {
   // Re-arm the accept watcher for this park (same replace semantics tcpRecv
   // relies on; the timeout path leaves the watcher armed, so this only
   // refreshes the callback binding).
-  int listenFd = static_cast<int>(reinterpret_cast<intptr_t>(ctx->handle));
+  int listenFd = SocketCtxFd(ctx);
   api->WatchFd(listenFd, LANG_EVENT_READ, OnTcpAcceptEvent, ctx);
 
   if (timeoutSec > 0.0) {
@@ -1747,7 +1747,7 @@ static void OnUdpReadEvent(void *ctxVoid, int fd, uint32_t events) {
     return;
   }
 
-  auto *api = static_cast<LangModuleApi *>(ctx->langApi);
+  auto *api = static_cast<LangModuleApi *>(static_cast<void *>(ctx->langApi));
   void *langCoro = ctx->langCoro;
 
   // Ignore stale events queued before a timeout unwatched this fd (the ctx
@@ -1813,7 +1813,7 @@ static void OnUdpReadEvent(void *ctxVoid, int fd, uint32_t events) {
   dataCopy[n] = '\0';
 
   if (ctx->resultStr != nullptr) {
-    free((void *)ctx->resultStr);
+    free((void *)static_cast<const char *>(ctx->resultStr));
   }
   if (ctx->peerHost != nullptr) {
     free((void *)ctx->peerHost);
@@ -1919,7 +1919,7 @@ LangSlot SocketUdpSendto(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeVoid();
   }
 
-  int fd = static_cast<int>(reinterpret_cast<intptr_t>(ctx->handle));
+  int fd = SocketCtxFd(ctx);
   // A hostname target resolves inline (getaddrinfo can block for seconds on
   // a slow resolver) - hold a native wait point across resolve+send; the
   // send itself is non-blocking on the udp handle. The error classification
@@ -2033,7 +2033,7 @@ LangSlot SocketUdpRecvfrom(LangModuleApi *api, LangSlot *args, int argc) {
   // Same stale-result free as tcpRecv: a queued data event from a previous
   // wait may have staged a buffer after that wait's resume ran.
   if (ctx->resultStr != nullptr) {
-    free((void *)ctx->resultStr);
+    free((void *)static_cast<const char *>(ctx->resultStr));
   }
   ctx->resultStr = nullptr;
   ctx->resultInt = 0;
@@ -2054,7 +2054,7 @@ LangSlot SocketUdpRecvfrom(LangModuleApi *api, LangSlot *args, int argc) {
   // with the watch: one outcome per park, later events inert until the next
   // udpRecvFrom re-arms.
   ctx->recvArmed = 1;
-  int fd = static_cast<int>(reinterpret_cast<intptr_t>(ctx->handle));
+  int fd = SocketCtxFd(ctx);
   api->WatchFd(fd, LANG_EVENT_READ, OnUdpReadEvent, ctx);
 
   if (timeoutSec > 0.0) {
@@ -2113,7 +2113,7 @@ LangSlot SocketUdpClose(LangModuleApi *api, LangSlot *args, int argc) {
   // otherwise fire on freed ctx memory.
   CancelSocketTimer(api, ctx);
   if (ctx->handle != nullptr) {
-    int fd = static_cast<int>(reinterpret_cast<intptr_t>(ctx->handle));
+    int fd = SocketCtxFd(ctx);
     api->UnwatchFd(fd);
     RawUdpClose(fd);
     ctx->handle = nullptr;
@@ -2155,13 +2155,13 @@ static void OnDnsResolved(void *ctxPtr, const char *result) {
     return;
   }
 
-  auto *api = static_cast<LangModuleApi *>(ctx->langApi);
+  auto *api = static_cast<LangModuleApi *>(static_cast<void *>(ctx->langApi));
 
   if (result != nullptr) {
     // Defensive: a re-delivered completion on a reused ctx must not orphan
     // a previously staged result string.
     if (ctx->resultStr != nullptr) {
-      free((void *)ctx->resultStr);
+      free((void *)static_cast<const char *>(ctx->resultStr));
     }
     ctx->resultStr = strdup(result);
   } else {
@@ -2180,7 +2180,7 @@ LangSlot SocketDnsResolve(LangModuleApi *api, LangSlot *args, int argc) {
   if (ctx != nullptr) {
     if (ctx->resultStr != nullptr) {
       LangSlot result = MkStr(api, ctx->resultStr);
-      free((void *)ctx->resultStr);
+      free((void *)static_cast<const char *>(ctx->resultStr));
       ctx->resultStr = nullptr;
       SocketContextRelease(ctx);
       return result;

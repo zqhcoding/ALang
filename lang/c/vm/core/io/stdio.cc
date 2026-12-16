@@ -582,7 +582,9 @@ static void StdoutWritableCallback(void *vmCtx, int fd, uint32_t events) {
   size_t drainedBytes = 0;
   vm->CompleteParkedStdoutWrites(&drained, &drainedBytes);
   for (auto *hf : drained) {
-    void *ctx = hf->coroNativeContext.load(std::memory_order_relaxed);
+    // Acquire pairs with the release publish of the stdout park (and the
+    // module API parks): the entry fields are dereferenced below.
+    void *ctx = hf->coroNativeContext.load(std::memory_order_acquire);
     if (hf->coroNativeContextWrapped.load(std::memory_order_relaxed) && ctx != nullptr) {
       // Unwrap like CoroUnblock does: the entry is deleted there and the
       // raw StdoutWriteState moves back to the coroutine.
@@ -1383,7 +1385,10 @@ bool VM::WriteStdoutCooperative(StdoutWriteState *st) {
         StdoutStateAuditFree(ctx, "park-cleanup");
         delete static_cast<StdoutWriteState *>(ctx);
       };
-      E().currentCoro_->coroNativeContext.store(entry, std::memory_order_relaxed);
+      // Release publish (same contract as the module API parks): a wake or
+      // teardown reader that observes the entry pointer must also observe
+      // the field writes above.
+      E().currentCoro_->coroNativeContext.store(entry, std::memory_order_release);
       E().currentCoro_->coroNativeContextWrapped.store(true, std::memory_order_relaxed);
       LOG_D << "stdout park hf=" << (void *)E().currentCoro_ << " off=" << st->off << " size=" << st->data.size();
       // Register + watch-need decision must be atomic against the drain
@@ -1452,7 +1457,9 @@ void VM::CompleteParkedStdoutWrites(std::vector<HeapFrame *> *drained, size_t *b
   size_t written = 0;
   LOG_D << "stdout drain begin snapshot=" << blockedSnapshot.size();
   for (auto *hf : blockedSnapshot) {
-    void *ctx = hf->coroNativeContext.load(std::memory_order_relaxed);
+    // Acquire pairs with the release publish of the stdout park: entry fields
+    // are dereferenced below.
+    void *ctx = hf->coroNativeContext.load(std::memory_order_acquire);
     if (hf->coroNativeContextWrapped.load(std::memory_order_relaxed) && ctx != nullptr) {
       ctx = static_cast<CoroNativeContextEntry *>(ctx)->ctx;
     }
@@ -1530,7 +1537,9 @@ void VM::RestoreStdoutAtExit() {
     stdoutNonblocking_ = false;
   }
   for (auto *hf : blocked) {
-    void *ctx = hf->coroNativeContext.load(std::memory_order_relaxed);
+    // Acquire pairs with the release publish of the stdout park: entry fields
+    // are dereferenced below.
+    void *ctx = hf->coroNativeContext.load(std::memory_order_acquire);
     if (hf->coroNativeContextWrapped.load(std::memory_order_relaxed) && ctx != nullptr) {
       ctx = static_cast<CoroNativeContextEntry *>(ctx)->ctx;
     }
@@ -1577,7 +1586,9 @@ void VM::WakeNextStdoutWaiter() {
     // before the re-executed instruction could consume the context. A
     // nullptr wake would be rejected as a foreign wait (pending != nullptr)
     // and strand the coroutine in WAITING forever.
-    void *pending = waiter->coroNativeContext.load(std::memory_order_relaxed);
+    // Acquire pairs with the release publish of the stdout park (and the
+    // module API parks): the entry fields are dereferenced below.
+    void *pending = waiter->coroNativeContext.load(std::memory_order_acquire);
     if (pending != nullptr && waiter->coroNativeContextWrapped.load(std::memory_order_relaxed)) {
       pending = static_cast<CoroNativeContextEntry *>(pending)->ctx;
     }

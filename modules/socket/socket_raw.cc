@@ -215,7 +215,7 @@ int SocketTcpConnect(const char *host, int port) {
   return SocketTcpConnectEx(host, port, &err, nullptr);
 }
 
-int SocketTcpConnectEx(const char *host, int port, int *err, const volatile int *cancelFlag) {
+int SocketTcpConnectEx(const char *host, int port, int *err, const std::atomic<int> *cancelFlag) {
   struct sockaddr_in addr;
   if (!ResolveHost(host, port, &addr)) {
     if (err) {
@@ -268,7 +268,7 @@ int SocketTcpConnectEx(const char *host, int port, int *err, const volatile int 
   }
   for (;;) {
     DWORD w = WSAWaitForMultipleEvents(1, &ev, FALSE, 50, FALSE);
-    if (cancelFlag != nullptr && *cancelFlag != 0) {
+    if (cancelFlag != nullptr && cancelFlag->load() != 0) {
       // The timeout timer closed the fd; it owns cleanup. Just drop our
       // event object without touching the socket.
       WSACloseEvent(ev);
@@ -586,7 +586,7 @@ struct TcpConnectTask {
   void *userCtx;
   char *host;
   int port;
-  const volatile int *cancelFlag;
+  const std::atomic<int> *cancelFlag;
   // Teardown latch captured at submit time: this detached thread outlives
   // the VM and must not touch the api or the event loop once set.
   bool (*isShuttingDown)(LangModuleApi *);
@@ -644,7 +644,7 @@ static void RunTcpConnectTask(TcpConnectTask *task) {
 }
 
 void SocketTcpConnectAsync(const char *host, int port, LangModuleApi *api, void (*cb)(void *ctx, int fd, int err),
-                           void *userCtx, const volatile int *cancelFlag) {
+                           void *userCtx, const std::atomic<int> *cancelFlag) {
   auto *task = (TcpConnectTask *)calloc(1, sizeof(TcpConnectTask));
   task->api = api;
   task->cb = cb;

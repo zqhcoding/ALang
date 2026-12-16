@@ -52,7 +52,10 @@ void *VM::SnapshotNativeWaitContext(HeapFrame *hf) {
     return nullptr;
   }
   std::lock_guard<std::mutex> parkLock(parkedCorosMutex_);
-  void *pending = hf->coroNativeContext.load(std::memory_order_relaxed);
+  // Acquire load pairs with the release publish in ApiCoroBlockWithCleanup /
+  // ApiCoroBlockWithAbandon: the entry's fields are written before that
+  // store and no lock edge orders this read against the publishing park.
+  void *pending = hf->coroNativeContext.load(std::memory_order_acquire);
   if (pending != nullptr && hf->coroNativeContextWrapped.load(std::memory_order_relaxed)) {
     pending = static_cast<CoroNativeContextEntry *>(pending)->ctx;
   }
@@ -423,7 +426,10 @@ void VM::WakeCorosParkedOn(void *ioContext) {
   {
     std::lock_guard<std::mutex> lock(parkedCorosMutex_);
     for (auto *hf : nativeParkedCoros_) {
-      void *pending = hf->coroNativeContext.load(std::memory_order_relaxed);
+      // Acquire pairs with the release publish in the blocking-with-cleanup
+      // module API: no lock edge orders this read against the park that
+      // installed the entry.
+      void *pending = hf->coroNativeContext.load(std::memory_order_acquire);
       if (pending != nullptr && hf->coroNativeContextWrapped.load(std::memory_order_relaxed)) {
         pending = static_cast<CoroNativeContextEntry *>(pending)->ctx;
       }
@@ -456,8 +462,10 @@ void VM::ConsumeAbandonedNativePark(HeapFrame *hf) {
   {
     std::lock_guard<std::mutex> lock(parkedCorosMutex_);
     if (hf->coroNativeContextWrapped.load(std::memory_order_relaxed) &&
-        hf->coroNativeContext.load(std::memory_order_relaxed) != nullptr) {
-      entry = static_cast<CoroNativeContextEntry *>(hf->coroNativeContext.load(std::memory_order_relaxed));
+        hf->coroNativeContext.load(std::memory_order_acquire) != nullptr) {
+      // Acquire pairs with the release publish: the entry's function pointers
+      // are read after this block, outside the registry lock.
+      entry = static_cast<CoroNativeContextEntry *>(hf->coroNativeContext.load(std::memory_order_acquire));
       hf->coroNativeContext.store(nullptr, std::memory_order_relaxed);
       hf->coroNativeContextWrapped.store(false, std::memory_order_relaxed);
     } else if (hf->coroNativeContext.load(std::memory_order_relaxed) != nullptr) {

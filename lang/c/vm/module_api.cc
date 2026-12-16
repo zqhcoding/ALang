@@ -949,7 +949,11 @@ static int ApiCoroBlockWithCleanup(LangModuleApi *api, void *ioContext, void (*c
   auto *entry = new CoroNativeContextEntry();
   entry->ctx = ioContext;
   entry->cleanup = cleanup;
-  hf->coroNativeContext.store(entry, std::memory_order_relaxed);
+  // Release store: a wake scanner that observes the entry pointer pairs with
+  // this publish and therefore also observes the field writes above (the
+  // frame can already be listed in nativeParkedCoros_ from a previous park,
+  // so the scanner is not ordered by the registration below).
+  hf->coroNativeContext.store(entry, std::memory_order_release);
   hf->coroNativeContextWrapped.store(true, std::memory_order_relaxed);
   // Wait-slot install revocation: drop staged module wakes keyed to an older
   // context before the WAITING publish.
@@ -986,7 +990,9 @@ static int ApiCoroBlockWithAbandon(LangModuleApi *api, void *ioContext, void (*c
   entry->ctx = ioContext;
   entry->cleanup = cleanup;
   entry->abandon = abandon;
-  hf->coroNativeContext.store(entry, std::memory_order_relaxed);
+  // Release store: see ApiCoroBlockWithCleanup - the wake scanner may read
+  // this frame's entry without any lock edge from this park.
+  hf->coroNativeContext.store(entry, std::memory_order_release);
   hf->coroNativeContextWrapped.store(true, std::memory_order_relaxed);
   // Wait-slot install revocation: drop staged module wakes keyed to an older
   // context before the WAITING publish.

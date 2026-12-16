@@ -3,12 +3,9 @@
 #include <new>
 
 SocketContext *SocketContextNew(void) {
-  auto *ctx = (SocketContext *)calloc(1, sizeof(SocketContext));
-  if (ctx != nullptr) {
-    // calloc bypasses constructors - start the refcount explicitly (1 = owner).
-    new (&ctx->refs) std::atomic<int>(1);
-  }
-  return ctx;
+  // All members carry default initializers, so a plain new zeroes every
+  // field including the atomics (refs starts at 1 = owner).
+  return new SocketContext();
 }
 
 void SocketContextRetain(SocketContext *ctx) {
@@ -34,11 +31,11 @@ void SocketContextFree(SocketContext *ctx) {
   if (ctx == nullptr) {
     return;
   }
-  if (ctx->resultStr != nullptr) {
-    free((void *)ctx->resultStr);
+  if (ctx->resultStr.load() != nullptr) {
+    free((void *)ctx->resultStr.load());
   }
   if (ctx->peerHost != nullptr) {
     free((void *)ctx->peerHost);
   }
-  free(ctx);
+  delete ctx;
 }
