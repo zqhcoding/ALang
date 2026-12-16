@@ -171,6 +171,10 @@ struct ChannelRecvWaiter {
   bool hasValue;
   Slot value;
   bool consumed;
+  // Delivery order of a landed handoff (ChannelData::deliverSeq). Kept so a
+  // teardown can re-queue an unconsumed delivered value in FIFO position
+  // relative to other re-queued values and later buffered ones.
+  uint64_t deliverSeq{0};
 };
 struct ChannelData {
   size_t cap;
@@ -180,6 +184,16 @@ struct ChannelData {
   // op returns to the scheduler, releasing the lock; resume re-enters).
   mutable std::mutex mu;
   std::deque<Slot> buffer;
+  // Values a landed handoff left behind when the receiving select was torn
+  // down (cancelled/committed elsewhere) before its coroutine resumed. Each
+  // entry keeps the delivery sequence it was handed out with; recv drains
+  // this queue BEFORE the buffer - a re-queued value is older than every
+  // buffered value (receivers park only on an empty buffer) and older than
+  // every parked sender. Not bounded by cap: the value already passed the
+  // capacity check when it was originally delivered.
+  std::deque<std::pair<uint64_t, Slot>> orphanQueue;
+  // Monotonic delivery counter under mu; stamped on every direct handoff.
+  uint64_t deliverSeq{0};
   std::deque<ChannelSendWaiter> sendWaiters;
   std::deque<ChannelRecvWaiter> recvWaiters;
 };

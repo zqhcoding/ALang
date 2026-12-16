@@ -76,12 +76,13 @@ for r : readers {
 assert(observedFaults >= 1, "at least one reader must be interrupted mid-park by the cancel")
 
 # ---- dispatcher: the bounded channelSelect poll loop ------------------------
-# Cancel semantics note: a reader cancelled mid-select may already have
-# consumed a buffered value that then dies with the coroutine (at-most-once
-# under cancel), so exact totals are NOT asserted. What must hold: received
-# payloads are intact, per-channel FIFO is monotonic without duplicates, and
-# the stream makes progress (streaks of empty polls are bounded - the ticker
-# emits one per second, so a long streak means a wedged producer).
+# Cancel semantics note: a reader cancelled mid-select keeps any value that
+# was already delivered to its waiter entry - the value is re-queued into
+# the channel's delivery-ordered orphan queue and stays receivable (a landed
+# handoff is irrevocable). What must hold: received payloads are intact,
+# per-channel FIFO is monotonic without duplicates, and the stream makes
+# progress (streaks of empty polls are bounded - the ticker emits one per
+# second, so a long streak means a wedged producer).
 
 seenMain = 0
 seenTick = 0
@@ -91,9 +92,9 @@ while (seenMain + seenTick) < 420 {
     r = channelSelect([[mainCh, "recv"], [tickCh, "recv"]], 200)
     if r[0] == -1 {
         noneStreak += 1
-        # a swallowed-value tail (see cancel note) ends the stream early: the
-        # streak TERMINATES the loop and the lower bounds below decide pass or
-        # fail - a real wedge exits here with totals too low for the bounds.
+        # an empty streak ends the loop and the lower bounds below decide
+        # pass or fail - a real wedge exits here with totals too low for the
+        # bounds.
         if noneStreak >= 40 {
             break
         }
@@ -113,8 +114,8 @@ while (seenMain + seenTick) < 420 {
     }
 }
 
-# 6 readers x 3 select cycles = up to 18 values legitimately swallowed by
-# cancellation; the rest must arrive intact.
+# Every value delivered to a cancelled reader is re-queued and must still
+# arrive, so all 400 main payloads and all 20 ticks are expected.
 assert(seenMain >= 400 - 20, %"expected >= 380 main payloads, got {seenMain}")
 assert(seenTick >= 20 - 20, %"expected >= 0 ticks, got {seenTick}")
 

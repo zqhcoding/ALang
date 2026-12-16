@@ -14,13 +14,23 @@
 //      copied while either side is parked except through the pinned slots.
 //
 // Invariants:
-//   - buffered Slots and waiter Slots are always pinned (GcRef on entry,
-//     GcUnref on removal).
-//   - recvWaiters non-empty implies buffer is empty (receivers park only when
-//     they cannot consume; senders hand off directly to waiting receivers).
+//   - buffered Slots, orphan-queue Slots and waiter Slots are always pinned
+//     (GcRef on entry, GcUnref on removal).
+//   - recvWaiters non-empty implies buffer and orphanQueue are empty
+//     (receivers park only when they cannot consume; senders hand off
+//     directly to waiting receivers, and orphan dispatch hands the oldest
+//     orphan to an unconsumed parked receiver at requeue time).
+//   - orphanQueue is ordered by delivery sequence: a torn-down select's
+//     landed handoff is older than everything buffered after it, so recv
+//     drains the orphan queue before the buffer. The queue is not bounded
+//     by cap (each value passed the capacity check when it was delivered);
+//     len() counts it, so a torn-down select can push len above cap until
+//     its value is consumed.
 //   - close() wakes every waiter with a consumed+closed marker; the
 //     re-dispatched send throws ChannelClosedError, the re-dispatched recv
-//     drains the remaining buffer first and then throws ChannelClosedError.
+//     drains the orphan queue and the remaining buffer first and then
+//     throws ChannelClosedError. Orphan-queued values stay receivable
+//     after close (same contract as buffered values).
 //
 // channelSelect (rendezvous registration):
 //   - A parked select registers one waiter entry per case channel (hf =
@@ -31,9 +41,11 @@
 //     first consumed entry - a landed handoff is irrevocable. Outbound
 //     completions (the select's send entry consumed by a receiver) commit
 //     before inbound ones, preserving the polling model's send-case
-//     precedence; a remaining inbound recv value is re-queued (oldest
-//     parked receiver -> buffer -> synthetic hf-free sender entry, whose
-//     value close() drops).
+//     precedence; a remaining inbound recv value is re-queued into the
+//     channel's delivery-ordered orphan queue (the oldest unconsumed parked
+//     receiver takes the oldest value immediately; otherwise recv drains the
+//     queue before the buffer, and close() leaves it receivable like the
+//     buffer).
 //   - Unconsumed entries are erased on every exit path (commit, timeout,
 //     cancel, kill) with the same pin contract as ChannelDetachParked;
 //     each registration GcRef-pins its channel object for the park.

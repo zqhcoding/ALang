@@ -306,6 +306,9 @@ void VM::ForEachRootSlot(Sink &&sink) {
         for (auto &v : o->chanData->buffer) {
           sink.Slot(v);
         }
+        for (auto &oq : o->chanData->orphanQueue) {
+          sink.Slot(oq.second);
+        }
         for (auto &w : o->chanData->sendWaiters) {
           if (w.hf != nullptr) {
             sink.Header(reinterpret_cast<GcHeader *>(w.hf));

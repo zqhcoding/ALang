@@ -120,32 +120,49 @@ static void ChannelSelectTimerCb(void *ctx, int, uint32_t) {
   }
 }
 
-// Re-queue a rendezvous value whose receiving select committed another case
-// (or was torn down): the sending peer's operation already completed, so
-// the value must stay receivable. Delivery order: the oldest parked
-// receiver (direct handoff), else the buffer (recvWaiters is empty at that
-// point - receivers park only when the buffer is dry), else a synthetic
-// hf-free sender entry (a later recv consumes it like any parked sender;
-// close() drops its value). The value's pin moves to the new owner.
-// Caller holds data->mu.
-static void ChannelRequeueOrphanValue(VM *vm, ChannelData *data, const Slot &value) {
-  for (auto &w : data->recvWaiters) {
-    if (!w.consumed) {
-      w.value = value;
-      w.hasValue = true;
-      w.consumed = true;
-      if (w.hf != nullptr && vm != nullptr) {
-        vm->CoroUnblock(w.hf, nullptr);
+// Hand the oldest orphan-queued value to an unconsumed parked receiver,
+// repeating while both exist (a parked receiver predates every orphan: it
+// parked only when the buffer and the orphan queue were dry, so the queue's
+// front is exactly what it must receive next). The value's pin moves with
+// the Slot copy into the waiter entry. Caller holds data->mu.
+static void ChannelDispatchOrphans(VM *vm, ChannelData *data) {
+  while (!data->orphanQueue.empty()) {
+    ChannelRecvWaiter *target = nullptr;
+    for (auto &w : data->recvWaiters) {
+      if (!w.consumed) {
+        target = &w;
+        break;
       }
+    }
+    if (target == nullptr) {
       return;
     }
+    target->value = data->orphanQueue.front().second;
+    target->hasValue = true;
+    target->consumed = true;
+    target->deliverSeq = data->orphanQueue.front().first;
+    data->orphanQueue.pop_front();
+    if (target->hf != nullptr && vm != nullptr) {
+      vm->CoroUnblock(target->hf, nullptr);
+    }
   }
-  if (data->buffer.size() < data->cap) {
-    data->buffer.push_back(value);
-    return;
+}
+
+// Re-queue a rendezvous value whose receiving select was torn down (or
+// committed another case) before its coroutine resumed: the sending peer's
+// operation already completed, so the value must stay receivable. The value
+// joins the delivery-ordered orphan queue (`seq` is the delivery sequence it
+// was handed out with), which recv drains before the buffer - a re-queued
+// value is older than everything buffered after it. An unconsumed parked
+// receiver (it predates the orphan) takes the oldest value immediately.
+// The value's pin moves to the new owner. Caller holds data->mu.
+static void ChannelRequeueOrphanValue(VM *vm, ChannelData *data, const Slot &value, uint64_t seq) {
+  auto it = data->orphanQueue.begin();
+  while (it != data->orphanQueue.end() && it->first < seq) {
+    ++it;
   }
-  ChannelSendWaiter w{nullptr, value, false, false};
-  data->sendWaiters.push_back(w);
+  data->orphanQueue.insert(it, std::make_pair(seq, value));
+  ChannelDispatchOrphans(vm, data);
 }
 
 // Remove every waiter entry the parked select registered and drop the
@@ -192,10 +209,11 @@ static void ChannelSelectDeregisterAll(VM *vm, ChannelSelectState *st) {
           }
           if (it->hasValue) {
             Slot value = it->value;
+            uint64_t seq = it->deliverSeq;
             it->value = Slot::Void();
             it->hasValue = false;
             data->recvWaiters.erase(it);
-            ChannelRequeueOrphanValue(vm, data, value);
+            ChannelRequeueOrphanValue(vm, data, value, seq);
           } else {
             data->recvWaiters.erase(it);
           }
@@ -433,6 +451,7 @@ Slot VM::HandleChannelMethod(Object *chan, const std::string &method, const Slot
       ChannelPin(target->value);
       target->hasValue = true;
       target->consumed = true;
+      target->deliverSeq = ++data->deliverSeq;
       if (target->hf != nullptr) {
         if (CoroTraceEnabled()) {
           std::fprintf(stderr, "[COROTRACE] ch-send-handoff sender=%p id=%llu -> receiver=%p id=%llu\n", (void *)self,
@@ -533,6 +552,35 @@ Slot VM::HandleChannelMethod(Object *chan, const std::string &method, const Slot
           return Slot::Void();
         }
       }
+    }
+    if (!data->orphanQueue.empty()) {
+      // Values re-queued by torn-down selects precede the buffer: each one
+      // was delivered before anything currently buffered was sent. Popping
+      // the queue frees no buffer capacity, so there is no FIFO refill on
+      // this branch.
+      Slot value = data->orphanQueue.front().second;
+      data->orphanQueue.pop_front();
+      ChannelUnpin(value);
+      // Root across the GcNew windows of the try-pair below - same
+      // fresh-payload hazard as the buffer drain (the pin just dropped; the
+      // refcount may be 0).
+      SlotTempRoot valueRoot(value);
+      if (tryForm) {
+        List *pair = GcNew<List>();
+        GcCollector::TempRootGuard pairGuard5(reinterpret_cast<GcHeader *>(pair));
+        pair->intMode = false;
+        Object *pairObj = GcNew<Object>();
+        GcRef(reinterpret_cast<GcHeader *>(pairObj));
+        pairObj->className = "list";
+        pairObj->classCodeIndex = 0;
+        pairObj->SetListData(pair);
+        pair->elements.push_back(value);
+        pair->elements.push_back(Slot::Bool(true));
+        Slot r = Slot::MakeObject(pairObj);
+        GcUnref(reinterpret_cast<GcHeader *>(pairObj));
+        return r;
+      }
+      return value;
     }
     if (!data->buffer.empty()) {
       Slot value = data->buffer.front();
@@ -683,10 +731,9 @@ Slot VM::HandleChannelMethod(Object *chan, const std::string &method, const Slot
       // Senders: their operation can never complete - mark consumed with
       // the closedWake marker so the re-dispatched send throws
       // ChannelClosedError (the value is dropped, not delivered). Entries
-      // already consumed by a receiver keep their handoff state. A
-      // hf-free synthetic entry (an abandoned select handoff's re-queued
-      // value) has no coroutine to wake and no re-dispatch to unpin it:
-      // drop the value's pin here.
+      // already consumed by a receiver keep their handoff state. Orphan
+      // queue values stay receivable like the buffer: the recv path drains
+      // both before throwing.
       for (auto &w : data->sendWaiters) {
         if (w.consumed) {
           continue;
@@ -719,7 +766,10 @@ Slot VM::HandleChannelMethod(Object *chan, const std::string &method, const Slot
   }
 
   if (method == "len") {
-    return Slot::Int(static_cast<int64_t>(data->buffer.size()));
+    // Orphan-queued values are immediately receivable and count like
+    // buffered ones; a torn-down select can push the total above cap until
+    // its value is consumed.
+    return Slot::Int(static_cast<int64_t>(data->buffer.size() + data->orphanQueue.size()));
   }
 
   if (method == "closed") {
@@ -857,6 +907,14 @@ Slot VM::IntrinsicChannelSelect(const SlotArgsView &args) {
   }
 
   auto performRecv = [&](ChannelData *data) -> Slot {
+    if (!data->orphanQueue.empty()) {
+      // Orphans precede the buffer (see the recv main path); popping the
+      // queue frees no buffer capacity, so there is no FIFO refill here.
+      Slot value = data->orphanQueue.front().second;
+      data->orphanQueue.pop_front();
+      ChannelUnpin(value);
+      return value;
+    }
     if (!data->buffer.empty()) {
       Slot value = data->buffer.front();
       data->buffer.pop_front();
@@ -1081,7 +1139,7 @@ Slot VM::IntrinsicChannelSelect(const SlotArgsView &args) {
         bool closedNow = data->closed;
         bool ready = false;
         if (!c.isSend) {
-          ready = closedNow || !data->buffer.empty();
+          ready = closedNow || !data->buffer.empty() || !data->orphanQueue.empty();
           if (!ready) {
             for (auto &w : data->sendWaiters) {
               if (!w.consumed && w.hf != self) {
@@ -1112,7 +1170,7 @@ Slot VM::IntrinsicChannelSelect(const SlotArgsView &args) {
           continue;
         }
         if (!c.isSend) {
-          bool haveValue = !data->buffer.empty();
+          bool haveValue = !data->buffer.empty() || !data->orphanQueue.empty();
           if (!haveValue) {
             for (auto &w : data->sendWaiters) {
               if (!w.consumed && w.hf != self) {
@@ -1142,6 +1200,7 @@ Slot VM::IntrinsicChannelSelect(const SlotArgsView &args) {
               ChannelPin(w.value);
               w.hasValue = true;
               w.consumed = true;
+              w.deliverSeq = ++data->deliverSeq;
               if (w.hf != nullptr) {
                 CoroUnblock(w.hf, nullptr);
               }

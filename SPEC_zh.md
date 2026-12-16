@@ -7202,9 +7202,10 @@ value 为 void）；超时返回 `[-1, void]`。就绪判定按 cases 登记序�
 定时器、无 I/O、无运行协程）即 §14.3 的 all-asleep 死锁，由 quiescent-pump watchdog
 上报。会合完成不可撤销：已落入 select 条目的交接必然提交：出站完成（send case 被
 接收方取走）优先于入站交接（保持轮询模型下 send case 先提交的可观测量），其余按
-cases 登记序；未提交的入站值回填通道（最老挂起接收者 → 缓冲 → 合成发送者条目），
-不会丢失任何值。select 不与自身的 case 会合（同通道 recv+send 双 case 需要第三方或缓冲
-空间）。
+cases 登记序；未提交的入站值按其送达先后回填通道的孤儿队列，`recv`、`tryRecv` 与
+`channelSelect` 在缓冲区之前先取孤儿队列，`len` 计入孤儿队列（接收协程在恢复前被
+取消时，先送达的值不会排到后发送的值之后），不会丢失任何值。select 不与自身的 case
+会合（同通道 recv+send 双 case 需要第三方或缓冲空间）。
 
 ```al
 ch = channel(2)

@@ -544,7 +544,7 @@ void VM::InstLoadAttr(ssize_t offset) {
         size_t len = 0;
         {
           std::lock_guard<std::mutex> lock(attrObj->chanData->mu);
-          len = attrObj->chanData->buffer.size();
+          len = attrObj->chanData->buffer.size() + attrObj->chanData->orphanQueue.size();
         }
         CurrentStack().Back() = Slot::Int(static_cast<int64_t>(len));
         return;
