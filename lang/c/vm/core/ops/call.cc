@@ -118,7 +118,7 @@ void VM::InstDoCall(ssize_t offset) {
     }
   }
 
-  if (CallCode(codeIndex, argsSize, moduleObject, upvalues)) {
+  if (CallCode(codeIndex, argsSize, moduleObject, upvalues, nullptr)) {
     // Re-bind the caller's stack before touching it: CallCode pushed the
     // callee frame, which may have reallocated the executor's frame array -
     // a reference captured before the call would point into the freed array.
@@ -528,7 +528,10 @@ void VM::InstDoCallKw(ssize_t offset) {
   for (auto &arg : reorderedArgs) {
     stack.EmplaceBack(std::move(arg));
   }
-  if (CallCode(codeIndex, paramsSize, moduleObject, upvalues)) {
+  // The func slot was popped above; pass it as the anchor so a generator
+  // target pops only the args and keeps the closure alive.
+  Slot closureAnchor = funcSlot;
+  if (CallCode(codeIndex, paramsSize, moduleObject, upvalues, &closureAnchor)) {
     // CallCode consumed the args; no func slot to pop (we already popped it)
   }
 }
@@ -920,7 +923,7 @@ Slot VM::CallSlotFunction(const Slot &funcSlot, const std::vector<Slot> &args) {
                          GetCurrentColLen());
     }
     return CallFunctionAndReturn(static_cast<size_t>(callable->codeIndex), static_cast<Object *>(callable->module),
-                                 callable->upvalues, args);
+                                 callable->upvalues, args, funcSlot);
   }
   throw TypeError("map/filter callback must be a function", GetCurrentFileName(), GetCurrentLineno(),
                   GetCurrentColStart(), GetCurrentColLen());
@@ -1291,7 +1294,8 @@ void VM::InstCallDirect(ssize_t offset) {
   const auto codeIndex = static_cast<size_t>(static_cast<uint64_t>(offset) >> 32);
   const auto argsSize = static_cast<size_t>(static_cast<uint64_t>(offset) & 0xFFFFFFFFULL);
   const auto &callCode = codes_[codeIndex];
-  if (callCode.type == CodeFunction && argsSize == callCode.argNames.size() && callCode.returnType.empty()) {
+  if (callCode.type == CodeFunction && argsSize == callCode.argNames.size() && callCode.returnType.empty() &&
+      !callCode.isGenerator) {
     auto &callerStack = CurrentStack();
     // Capture the caller's stack size as a VALUE: the reference below goes
     // stale once PushFrame reallocates the executor's frame array.
@@ -1383,7 +1387,14 @@ void VM::InstCallDirect(ssize_t offset) {
     E().AnchorIP();
     return;
   }
-  CallCode(codeIndex, argsSize, E().frame_->moduleObject, nullptr);
+  // Direct self-call: the callee code is the caller's own code, so the
+  // running frame carries the callee's closure identity. Hand both the
+  // upvalue array and a retained copy of the callable to CallCode - a frame
+  // pushed without them cannot read captured variables (LoadUpvalue busts)
+  // and a generator target would lose its closure anchor.
+  Upvalue **callerUpvalues = E().frame_->upvalues;
+  Slot callerCallable = E().frame_->retainedCallable;
+  CallCode(codeIndex, argsSize, E().frame_->moduleObject, callerUpvalues, &callerCallable);
 }
 
 void VM::InstCallDirectLocalConstSub(ssize_t offset) {
@@ -1411,6 +1422,18 @@ void VM::InstCallDirectLocalConstSub(ssize_t offset) {
     throw TypeError("only support int or float direct call subtraction argument, but got {" +
                       std::string(GetSlotTypeStr(local)) + ", " + lexer::ToStr(static_cast<LtId>(cons.type)) + "}.",
                     GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+
+  // Generator self-call: a generator call must build a fresh generator
+  // object, never run the body inline on the reused frame. Route through
+  // CallCode's generator branch with the caller's closure identity.
+  if (codes_[codeIndex].isGenerator) {
+    Upvalue **callerUpvalues = E().frame_->upvalues;
+    Slot callerCallable = E().frame_->retainedCallable;
+    Object *callerModuleObject = E().frame_->moduleObject;
+    CurrentStack().EmplaceBack(std::move(arg));
+    CallCode(codeIndex, 1, callerModuleObject, callerUpvalues, &callerCallable);
+    return;
   }
 
   // Self-recursive fast path: reuse frame, save/restore vars
@@ -1448,8 +1471,12 @@ void VM::InstCallDirectLocalConstSub(ssize_t offset) {
   }
 
   Object *callerModuleObject = E().frame_->moduleObject;
+  Upvalue **callerUpvalues = E().frame_->upvalues;
+  Slot callerCallable = E().frame_->retainedCallable;
   E().frame_ = PushFrame(codeIndex);
   E().frame_->moduleObject = callerModuleObject;
+  E().frame_->upvalues = callerUpvalues;
+  E().frame_->retainedCallable = std::move(callerCallable);
   E().frame_->vars[0] = arg;
   E().AnchorIP();
 }
@@ -2139,9 +2166,11 @@ void VM::InstCallMethod(ssize_t offset) {
             callArgs[i] = *(callerStack.rbegin() + static_cast<ptrdiff_t>(argsSize - 1 - i));
           }
           callerStack.Resize(callerStack.Size() - argsSize - 2);  // pop args + name + obj
-          Slot genSlot = MakeGeneratorFromCall(
-            callableCodeIdx, static_cast<Object *>(callableSlot.GetCallable()->module),
-            callableSlot.GetCallable()->upvalues, injectThis ? obj : nullptr, std::move(callArgs));
+          auto *genCallable = callableSlot.GetCallable();
+          Upvalue **genUpvalues = genCallable->upvalues;
+          Object *genModule = static_cast<Object *>(genCallable->module);
+          Slot genSlot = MakeGeneratorFromCall(callableCodeIdx, genModule, genUpvalues, injectThis ? obj : nullptr,
+                                               std::move(callArgs), std::move(callableSlot));
           callerStack.EmplaceBack(std::move(genSlot));
           return;
         }
@@ -2251,7 +2280,20 @@ void VM::InstCallMethod(ssize_t offset) {
       }
       genMethodUpvalues = methodClosure->upvalues;
     }
-    Slot genSlot = MakeGeneratorFromCall(methodCodeIndex, defModule, genMethodUpvalues, obj, std::move(callArgs));
+    // Anchor the method closure for the generator frame's lifetime: the frame
+    // borrows the closure's upvalue array and the dispatch pops the operand
+    // stack right after, so a temporary generator method would lose the
+    // closure. Generators without free variables have no closure to anchor.
+    Slot genMethodAnchor;
+    if (genMethodUpvalues != nullptr) {
+      CallableExt *anchorClosure = FindMethodClosureWithUpvalues(obj, methodId);
+      if (anchorClosure != nullptr) {
+        anchorClosure->retain();
+        genMethodAnchor = Slot::Function(anchorClosure);
+      }
+    }
+    Slot genSlot = MakeGeneratorFromCall(methodCodeIndex, defModule, genMethodUpvalues, obj, std::move(callArgs),
+                                         std::move(genMethodAnchor));
     for (size_t i = 0; i < argsSize + 2; ++i) {
       callerStack.PopBack();
     }
@@ -3735,7 +3777,10 @@ void VM::InstCallMethodKw(ssize_t offset) {
     }
     auto *moduleObject = static_cast<Object *>(callable.GetCallable()->module);
     auto *upvalues = callable.GetCallable()->upvalues;
-    CallCode(funcCodeIndex, funcArgNames.size(), moduleObject, upvalues);
+    // The func slot is not on the operand stack here (dispatch by name);
+    // pass the callable copy as the anchor for a generator target.
+    Slot closureAnchor = callable;
+    CallCode(funcCodeIndex, funcArgNames.size(), moduleObject, upvalues, &closureAnchor);
     return;
   }
 

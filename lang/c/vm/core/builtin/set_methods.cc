@@ -264,7 +264,7 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const SlotAr
     for (const Slot &m : snapSet->members) {
       NotifyContainerRead(setObj, m);
       std::vector<Slot> callArgs = {m};
-      Slot mapped = CallFunctionAndReturn(funcCodeIndex, funcModule, funcUpvalues, callArgs);
+      Slot mapped = CallFunctionAndReturn(funcCodeIndex, funcModule, funcUpvalues, callArgs, args[0]);
       newSet->members.Insert(mapped);
     }
 
@@ -298,7 +298,7 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const SlotAr
     for (const Slot &m : snapSet->members) {
       NotifyContainerRead(setObj, m);
       std::vector<Slot> callArgs = {m};
-      Slot filtered = CallFunctionAndReturn(funcCodeIndex, funcModule, funcUpvalues, callArgs);
+      Slot filtered = CallFunctionAndReturn(funcCodeIndex, funcModule, funcUpvalues, callArgs, args[0]);
       if (IsTruthy(filtered)) {
         newSet->members.Insert(m);
       }

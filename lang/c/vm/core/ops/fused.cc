@@ -1585,6 +1585,14 @@ void __attribute__((always_inline)) VM::InstCompareLocalLocalJumpFalse(ssize_t o
 
 void VM::InstTailCallSelf(ssize_t offset) {
   const size_t argc = static_cast<size_t>(offset);
+  // Generator codes never receive this instruction (the pass skips them: a
+  // generator self-call must build a fresh generator object, not run the
+  // body inline). Bust on one anyway - it can only come from a bytecode
+  // cache compiled before that rule.
+  if (codes_[E().frame_->code].isGenerator) {
+    throw RuntimeError("tail self-call in a generator code (stale bytecode cache); rebuild the module",
+                       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
   if (argc > E().frame_->numVars) {
     throw RuntimeError("tail call with more arguments than local variables.", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());

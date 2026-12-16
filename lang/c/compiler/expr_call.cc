@@ -2002,7 +2002,11 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
     // function calls itself by name (e.g., fibonacci(n-1)).
     // For class methods, recursive calls are already handled by (4) above.
     // Skip this optimization if keyword args are present (de-kwargs needed).
-    if (CurrentCode().type == CodeFunction && funcName == CurrentCode().name && localIndex == -1 && !hasKeywordArgs) {
+    // Generator codes are excluded too: a generator call must build a fresh
+    // generator object, and the direct-call fast paths run the body inline on
+    // the reused/pushed frame instead.
+    if (CurrentCode().type == CodeFunction && funcName == CurrentCode().name && localIndex == -1 && !hasKeywordArgs &&
+        !CurrentCode().isGenerator) {
       const auto &argsList = expr->expr.Call.list->expr.List;
       if (argsList.len == 1 && argsList.values[0]->type == ExprType_Binary &&
           argsList.values[0]->expr.Binary.op == OpId_Sub &&

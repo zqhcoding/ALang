@@ -423,9 +423,12 @@ int64_t JitCallMethodRuntime(int64_t objPtr, int64_t methodNameId, int64_t argCo
   }
 
   // Execute the method via CallFunctionAndReturn (handles frame push/pop internally)
+  // No closure anchor: this dispatch passes null upvalues (captured methods
+  // resolve through the interpreter's closure search), so there is no
+  // closure identity to hand to a generator target here.
   Slot result;
   try {
-    result = vm->CallFunctionAndReturn(*methodCodeIdx, moduleObject, nullptr, callArgs);
+    result = vm->CallFunctionAndReturn(*methodCodeIdx, moduleObject, nullptr, callArgs, Slot());
   } catch (...) {
     *status = 1;
     return 0;

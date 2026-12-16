@@ -662,6 +662,12 @@ PassResult CompareLocalLocalFusionPass::RunOnCode(PassContext *context, size_t c
 // re-invoke the self call.
 PassResult TailCallOptimizationPass::RunOnCode(PassContext *context, size_t codeIndex, Code *code) {
   (void)context;
+  // Generator codes are excluded: TailCallSelf runs the body inline on the
+  // reused frame, but a generator self-call must build a fresh generator
+  // object and return it as the generator's return value.
+  if (code->isGenerator) {
+    return {.changed = false, .preservedAnalyses = PreservedAnalyses::All()};
+  }
   bool changed = false;
   auto &insts = code->insts;
   const auto branchTargets = CollectBranchTargets(insts);

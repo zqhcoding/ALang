@@ -1903,8 +1903,11 @@ class VM {
 
   // Call a function and collect its return value (local execution loop)
   // Made public for native module API (CallFunction).
+  // closureAnchor is the called closure's slot; a generator target anchors it
+  // into the suspended frame (the frame borrows the closure's upvalue array),
+  // other targets just hold the extra reference for the call's duration.
   Slot CallFunctionAndReturn(size_t codeIndex, Object *moduleObject, Upvalue **upvalues,
-                             const std::vector<Slot> &callArgs);
+                             const std::vector<Slot> &callArgs, Slot closureAnchor);
 
   // Run one deferred method-form __finalize (the deferred-finalize drain's
   // execution leg). A class-declared method code (parentClassCodeIndex
@@ -2162,8 +2165,12 @@ class VM {
   // Builds the suspended generator HeapFrame + generator object for a call
   // to a Code.isGenerator function. callArgs are bound positionally (after
   // an optional self binding); missing parameters fall back to defaults.
+  // closureAnchor moves the called closure's slot into the generator frame:
+  // the frame borrows the closure's upvalue array, so the closure must stay
+  // alive for the generator's whole life even when the call popped the last
+  // operand-stack reference (a temporary generator closure).
   Slot MakeGeneratorFromCall(size_t codeIndex, Object *moduleObject, Upvalue **upvalues, Object *selfObj,
-                             std::vector<Slot> &&callArgs);
+                             std::vector<Slot> &&callArgs, Slot closureAnchor);
   // Wraps a generator HeapFrame in an Iterator (IteratorGenerator) so for-in,
   // map/filter/zip/enumerate can consume it through the iterator protocol.
   Slot MakeGeneratorIteratorSlot(Object *genObj);
@@ -2286,7 +2293,14 @@ class VM {
   bool StartGraph(const Code &code);
   void FinishGraph(const Frame &frame);
   void AddGraphParameter(const Code &code, const Slot &arg);
-  bool CallCode(size_t codeIndex, size_t argsSize, Object *moduleObject, Upvalue **upvalues);
+  // Runs a code in a new frame. upvalues is the callee closure's upvalue
+  // array (borrowed); closureAnchor carries the called closure's slot from
+  // call sites that popped the func slot before this call (keyword calls,
+  // direct self-calls): non-null means the operand stack holds ONLY the args,
+  // and the generator branch anchors the closure from *closureAnchor; null
+  // means the func slot still sits below the args and the generator branch
+  // pops and anchors it from there. Non-generator calls ignore it.
+  bool CallCode(size_t codeIndex, size_t argsSize, Object *moduleObject, Upvalue **upvalues, Slot *closureAnchor);
   bool TryRunRecursiveAddSub(size_t codeIndex, const Slot &arg, Slot &result);
 
   // Sync eval frame's names dict entries to GlobalVars. Called on frame

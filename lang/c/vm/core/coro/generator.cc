@@ -69,7 +69,7 @@ bool VM::IsGeneratorObject(const Slot &slot) {
 }
 
 Slot VM::MakeGeneratorFromCall(size_t codeIndex, Object *moduleObject, Upvalue **upvalues, Object *selfObj,
-                               std::vector<Slot> &&callArgs) {
+                               std::vector<Slot> &&callArgs, Slot closureAnchor) {
   const auto &callCode = codes()[codeIndex];
   HeapFrame *hf = GcNew<HeapFrame>();
   GcRef(reinterpret_cast<GcHeader *>(hf));
@@ -86,6 +86,12 @@ Slot VM::MakeGeneratorFromCall(size_t codeIndex, Object *moduleObject, Upvalue *
   funcFrame.numArgs = callCode.argNames.size();
   funcFrame.moduleObject = moduleObject;
   funcFrame.upvalues = upvalues;
+  // Anchor the called closure: the frame above borrows the closure's upvalue
+  // array, and the call sites that reach here popped the last operand-stack
+  // reference (temporary generator closures). Without the anchor, ~CallableExt
+  // deletes the array under the suspended generator and the resume reads freed
+  // memory (InstLoadUpvalue heap-use-after-free).
+  funcFrame.retainedCallable = std::move(closureAnchor);
   funcFrame.vars.assign(callCode.symbols.size(), Slot());
 
   const size_t paramsSize = callCode.argNames.size();

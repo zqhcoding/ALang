@@ -282,7 +282,7 @@ bool VM::HasArgDefault(const Constant &cons) {
          ((cons.type == ConstType_str || cons.type == ConstType_fstr) && cons.value.str != nullptr);
 }
 
-bool VM::CallCode(size_t codeIndex, size_t argsSize, Object *moduleObject, Upvalue **upvalues) {
+bool VM::CallCode(size_t codeIndex, size_t argsSize, Object *moduleObject, Upvalue **upvalues, Slot *closureAnchor) {
   const auto &callCode = codes()[codeIndex];
   if (StartGraph(callCode)) {
     return false;
@@ -296,8 +296,21 @@ bool VM::CallCode(size_t codeIndex, size_t argsSize, Object *moduleObject, Upval
     for (size_t i = 0; i < argsSize; ++i) {
       callArgs[i] = *(stack.rbegin() + static_cast<ptrdiff_t>(argsSize - 1 - i));
     }
-    stack.Resize(stack.Size() - argsSize - 1);  // pop args + func slot
-    Slot genSlot = MakeGeneratorFromCall(codeIndex, moduleObject, upvalues, nullptr, std::move(callArgs));
+    // Anchor the called closure. The generator frame borrows the closure's
+    // upvalue array; a call site that popped the func slot first (keyword
+    // calls, direct self-calls) may have dropped the last reference, and the
+    // array would be deleted under the suspended generator (the resume reads
+    // freed memory in InstLoadUpvalue).
+    Slot closure;
+    if (closureAnchor != nullptr) {
+      closure = std::move(*closureAnchor);
+      stack.Resize(stack.Size() - argsSize);  // pop args only (func slot already popped)
+    } else {
+      closure = *(stack.rbegin() + static_cast<ptrdiff_t>(argsSize));
+      stack.Resize(stack.Size() - argsSize - 1);  // pop args + func slot
+    }
+    Slot genSlot =
+      MakeGeneratorFromCall(codeIndex, moduleObject, upvalues, nullptr, std::move(callArgs), std::move(closure));
     stack.EmplaceBack(std::move(genSlot));
     return false;
   }

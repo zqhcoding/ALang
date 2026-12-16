@@ -307,7 +307,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
     snapDict->entries.ForEach([&](const Slot &key, Slot &val) {
       NotifyContainerElementRead(dictObj, key, val);
       std::vector<Slot> callArgs = {key, val};
-      Slot mapped = CallFunctionAndReturn(funcCodeIndex, funcModule, funcUpvalues, callArgs);
+      Slot mapped = CallFunctionAndReturn(funcCodeIndex, funcModule, funcUpvalues, callArgs, args[0]);
       newDict->entries[key] = std::move(mapped);
     });
 
@@ -341,7 +341,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
     snapDict->entries.ForEach([&](const Slot &key, Slot &val) {
       NotifyContainerElementRead(dictObj, key, val);
       std::vector<Slot> callArgs = {key, val};
-      Slot filtered = CallFunctionAndReturn(funcCodeIndex, funcModule, funcUpvalues, callArgs);
+      Slot filtered = CallFunctionAndReturn(funcCodeIndex, funcModule, funcUpvalues, callArgs, args[0]);
       if (IsTruthy(filtered)) {
         newDict->entries[key] = val;
       }
@@ -394,7 +394,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
     for (; iter != snapDict->entries.end(); ++iter) {
       NotifyContainerElementRead(dictObj, iter.Key(), iter.Value());
       std::vector<Slot> callArgs = {accumulator, iter.Key(), iter.Value()};
-      accumulator = CallFunctionAndReturn(funcCodeIndex, funcModule, funcUpvalues, callArgs);
+      accumulator = CallFunctionAndReturn(funcCodeIndex, funcModule, funcUpvalues, callArgs, args[0]);
       accRoot.Set(accumulator);
     }
     result = std::move(accumulator);

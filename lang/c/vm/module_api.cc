@@ -1401,7 +1401,15 @@ static LangSlot ApiCallFunction(LangModuleApi *api, LangSlot func, LangSlot *arg
   // Call the function through the VM
   auto *moduleObj = static_cast<Object *>(ref->moduleObj);
   auto *upvalues = static_cast<Upvalue **>(ref->upvalues);
-  Slot result = vm->CallFunctionAndReturn(ref->codeIndex, moduleObj, upvalues, vmArgs);
+  // The ref owns a reference on the callable; the anchor copy retains its own
+  // so a generator target keeps the closure (and its borrowed upvalue array)
+  // alive for the suspended frame's lifetime.
+  auto *anchorCallable = static_cast<CallableExt *>(ref->callable);
+  if (anchorCallable != nullptr) {
+    anchorCallable->retain();
+  }
+  Slot closureAnchor = Slot::Function(anchorCallable);
+  Slot result = vm->CallFunctionAndReturn(ref->codeIndex, moduleObj, upvalues, vmArgs, std::move(closureAnchor));
 
   // Convert result back to LangSlot
   LangSlot langResult = ConvertVmSlotToLangSlot(vm, result);

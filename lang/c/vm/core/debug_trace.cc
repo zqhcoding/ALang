@@ -133,7 +133,8 @@ void VM::CallTraceHook(const char *event, const Slot &arg) {
   Slot result;
   bool hookThrew = false;
   try {
-    result = CallFunctionAndReturn(static_cast<size_t>(hook.GetCallable()->codeIndex), moduleObj, upvalues, callArgs);
+    result =
+      CallFunctionAndReturn(static_cast<size_t>(hook.GetCallable()->codeIndex), moduleObj, upvalues, callArgs, hook);
   } catch (...) {
     hookThrew = true;
   }
@@ -563,7 +564,8 @@ void VM::CheckDebugBreak() {
   auto *moduleObj = static_cast<Object *>(savedCallback.GetCallable()->module);
   auto *upvalues = savedCallback.GetCallable()->upvalues;
   try {
-    CallFunctionAndReturn(static_cast<size_t>(savedCallback.GetCallable()->codeIndex), moduleObj, upvalues, callArgs);
+    CallFunctionAndReturn(static_cast<size_t>(savedCallback.GetCallable()->codeIndex), moduleObj, upvalues, callArgs,
+                          savedCallback);
   } catch (...) {
     // Exception-safety: clear the paused state, then let the callback's
     // exception propagate to the program at the breakpoint site - a hook

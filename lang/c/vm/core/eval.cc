@@ -162,13 +162,14 @@ void VM::EnsureExecBound() {
 }
 
 Slot VM::CallFunctionAndReturn(size_t codeIndex, Object *moduleObject, Upvalue **upvalues,
-                               const std::vector<Slot> &callArgs) {
+                               const std::vector<Slot> &callArgs, Slot closureAnchor) {
   // Generator function call: build the suspended generator frame (self, when
   // present, is callArgs[0] exactly like the inline path binds it) and return
   // the generator object without executing the body.
   if (codeIndex < codes_.size() && codes_[codeIndex].isGenerator) {
     std::vector<Slot> argsCopy = callArgs;
-    return MakeGeneratorFromCall(codeIndex, moduleObject, upvalues, nullptr, std::move(argsCopy));
+    return MakeGeneratorFromCall(codeIndex, moduleObject, upvalues, nullptr, std::move(argsCopy),
+                                 std::move(closureAnchor));
   }
   // Pool threads running ALang callbacks need their own exec before any
   // E() access below (see EnsureExecBound).
@@ -512,7 +513,11 @@ void VM::RunMethodFinalizer(Object *obj, ssize_t codeIndex, Object *module, Upva
   if (codes_[static_cast<size_t>(codeIndex)].parentClassCodeIndex != 0) {
     callArgs.push_back(Slot::MakeObject(obj));
   }
-  CallFunctionAndReturn(static_cast<size_t>(codeIndex), module, upvalues, callArgs);
+  // No closure anchor here: a closure-form __finalize stays alive through the
+  // object's attr slot for the duration of the call, and a generator-form
+  // finalizer is inert by contract (the call returns an unconsumed generator
+  // object and the body never runs - a finalizer must run to completion).
+  CallFunctionAndReturn(static_cast<size_t>(codeIndex), module, upvalues, callArgs, Slot());
 }
 
 // Run a function to completion as a fresh child coroutine. Mirrors the

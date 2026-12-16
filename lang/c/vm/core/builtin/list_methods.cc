@@ -674,7 +674,7 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
       auto &elem = snapList->elements[mapIdx];
       NotifyContainerElementRead(arr, Slot::Int(static_cast<ssize_t>(mapIdx)), elem);
       std::vector<Slot> callArgs = {elem};
-      Slot mapped = CallFunctionAndReturn(funcCodeIndex, funcModule, funcUpvalues, callArgs);
+      Slot mapped = CallFunctionAndReturn(funcCodeIndex, funcModule, funcUpvalues, callArgs, args[0]);
       newData->elements.emplace_back(std::move(mapped));
     }
 
@@ -716,7 +716,7 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
       auto &elem = snapList->elements[filterIdx];
       NotifyContainerElementRead(arr, Slot::Int(static_cast<ssize_t>(filterIdx)), elem);
       std::vector<Slot> callArgs = {elem};
-      Slot filtered = CallFunctionAndReturn(funcCodeIndex, funcModule, funcUpvalues, callArgs);
+      Slot filtered = CallFunctionAndReturn(funcCodeIndex, funcModule, funcUpvalues, callArgs, args[0]);
       if (IsTruthy(filtered)) {
         newData->elements.emplace_back(elem);
       }
@@ -768,7 +768,7 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
           auto &elem = snapList->elements[redIdx];
           NotifyContainerElementRead(arr, Slot::Int(static_cast<ssize_t>(redIdx)), elem);
           std::vector<Slot> callArgs = {accumulator, elem};
-          accumulator = CallFunctionAndReturn(funcCodeIndex, funcModule, funcUpvalues, callArgs);
+          accumulator = CallFunctionAndReturn(funcCodeIndex, funcModule, funcUpvalues, callArgs, args[0]);
           accRoot.Set(accumulator);
         }
       } else {
@@ -778,7 +778,7 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
         for (size_t i = 1; i < snapList->elements.size(); ++i) {
           NotifyContainerElementRead(arr, Slot::Int(static_cast<ssize_t>(i)), snapList->elements[i]);
           std::vector<Slot> callArgs = {accumulator, snapList->elements[i]};
-          accumulator = CallFunctionAndReturn(funcCodeIndex, funcModule, funcUpvalues, callArgs);
+          accumulator = CallFunctionAndReturn(funcCodeIndex, funcModule, funcUpvalues, callArgs, args[0]);
           accRoot.Set(accumulator);
         }
       }
