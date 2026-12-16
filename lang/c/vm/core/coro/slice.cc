@@ -372,9 +372,14 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   if (!mnParallel_ && hf != mainCoro_) {  // main IS the sync authority; never sync with itself
     if (!savedStack.empty() && savedStack[0].type == CodeModule) {
       syncPartner = &savedStack[0];
-    } else if (mainCoro_ != nullptr && mainCoro_->state != CORO_RUNNING && !mainCoro_->stack.empty() &&
-               mainCoro_->stack[0].type == CodeModule) {
-      syncPartner = &mainCoro_->stack[0];
+    } else {
+      // Atomic load once: member access cannot go through the atomic
+      // wrapper, and the null-check-then-deref must observe one value.
+      HeapFrame *mainCoro = mainCoro_.load(std::memory_order_acquire);
+      if (mainCoro != nullptr && mainCoro->state != CORO_RUNNING && !mainCoro->stack.empty() &&
+          mainCoro->stack[0].type == CodeModule) {
+        syncPartner = &mainCoro->stack[0];
+      }
     }
   }
   // NOTE: module globals shared with coroutines through upvalue cells point

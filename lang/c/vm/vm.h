@@ -1029,7 +1029,10 @@ class VM {
   // sync partner so parked-regime coroutine writes reach main (and sibling
   // coroutines relay through it). Null outside Run(); mainCoro_ is never
   // E().currentCoro_'s sync partner (main is the sync authority).
-  HeapFrame *mainCoro_ = nullptr;
+  // Atomic: Run()'s tail clears it (after the entry coroutine is freed, so
+  // the sync-partner path cannot see a dangling frame) while drain-mode
+  // workers still read it at slice start and inside SyncModuleRootFromAttrs.
+  std::atomic<HeapFrame *> mainCoro_{nullptr};
   // Monotonic generator for HeapFrame::logCoroId (log C<id> tag); atomic so
   // ids stay unique once coroutine slices run on multiple scheduler threads.
   std::atomic<uint64_t> coroLogIdSeq_{0};
@@ -1234,11 +1237,11 @@ class VM {
   // hang-abort checks (AL_VM_WATCHDOG). Heartbeat() is called at the top of
   // every RunCoroUntilDone iteration; if the heartbeat goes stale (full
   // mode), the sysmon thread dumps full state and aborts after escalating
-  // through its preempt rounds. sysmonActive_ is set once at Run() start and
-  // never changes, so the Heartbeat() call site is a single
-  // branch-prediction hit.
+  // through its preempt rounds. Workers read it at slice start to decide
+  // whether to note progress, and Run()'s exit paths clear it before the
+  // worker join - hence atomic.
   SysMon sysmon_;
-  bool sysmonActive_{false};
+  std::atomic<bool> sysmonActive_{false};
 
   // Capability gate policy (host-injected at startup). Script code may only
   // NARROW the effective policy at runtime (capability.revoke and the
