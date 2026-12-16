@@ -1158,6 +1158,7 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
 | 439 | 低 | **resolved（2026-12-10，`869f525af`）**：`isinstance` 第二参数为字符串时抛出 `TypeError`，不再按名称查表；`tests/builtin/test_builtin_arity_matrix.al` 新增拒绝守卫，合法类型描述符形态保持通过 |
 
 | 440 | 中 | **resolved（2026-12-07 ABI 验证轮 ASan 构建发现：PopFrame 失败导入分支先 GcUnref 后读 className，帧持末引用时 rc 归零即释放，读落已释放 slab；修复=快照 className 后再入集，ASan 守卫完整通过 + module,codec 聚焦回归全绿；pre-existing 于 ad564010e，release 视角潜伏）** | VM 失败导入路径释放后读（use-after-poison），ASan 必现中止、release 潜伏 |
+| 441 | 高 | **resolved（2026-12-10 审计方验收；此前台账缺行，2026-12-16 补齐）：JIT 方法调用保留局部字符串实参的标签——记录器把局部字符串 target 读成裸指针，CALL_METHOD_RUNTIME 机器码给裸指针加对象标签，Find 收到的参数无法与节点字符串标识匹配，热循环结束后递归查找的对象结果变 void；守卫 tests/jit/test_jit_recursive_lookup_loop_result.al** |
 | 442 | 中 | open（2026-12-16 开发方复验确认缺陷仍在，三模式探针计数停在 1，发现单状态行已由 resolved 改回 open）：方法形 __finalize 复活对象的二次死分发缺失——首死分发正常、复活可用、exactly-once 成立，清空复活容器后二次死分发从不发生（WaitFinalize 50 轮计数停在 1）；teardown SWEEPLIVE-SCAN 显示 rc=0 的普通 List 经 elem[0] 持有该对象（EXTERNAL: no GC-object holder），对象 rc=1 存活到 teardown，销毁级联缺失；与 #418 的「rc=0 容器不级联」同型；根因方向=RunMethodFinalizer→CallFunctionAndReturn 合成 CodeModule base frame 的 return 协议上结果容器/自引用槽释放缺失，或 EnqueueFinalizeEntry 的 retained unit drain 后未落回；守卫第 75 行的放宽断言掩盖缺陷，修复时恢复完整断言 |
 
 | 443 | 高 | **resolved（2026-12-08 会话内修复：真实缺陷点=resolveDeadlineCases 发送分支 erase 后读 it->consumed 的迭代器失效解引用（ASan container-overflow 3/3 确定性、list 即真 UAF），deadline 计时器唤醒+条目未消费路径必经；修复=erase 前快照 closedByClose/consumed 两布尔，全文件其余 erase 站点复核无同类模式；验证=测试直跑 5/5 绿 + coroutine 聚焦双轮 185/185，coroutine 类回归门恢复；票据原嫌疑（跨线程条目票据）经全站点复核证伪，加固项保留）** | channelSelect waiter 陈旧解引用 | 2026-12-08 | tests/coroutine/test_channel_select_fifo_deadline.al；单据 issue_443 |
@@ -1190,13 +1191,28 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
 
 | 458 | 高 | open（2026-12-14 需求方验收退回）：模块热重载——开发方已实现 `reload(name)`（`tofix_issue_458.md`），退回原因：进程内的文件变更通知没有交付（`fs` 无监听函数），见需求单"验收意见"一节；已核对通过的部分见同节 |
 
-| 459 | 高 | open：比较运算静默错值族——链式比较按 (0<x)<10 求值结果不可靠、跨类型/void 排序静默 false；主流（Python 抛 TypeError、静态语言编译期拒绝）无静默形态；修复方向=真链式或编译期拒绝 + 跨类型排序 TypeError |
-
 | 453 | 高 | open：manual 监听器连接churn 后间歇性 accept/数据投递饥饿——形状 A=accept 交付后 tcpRecv 8s 无数据（守卫上下文 3/3）、形状 B=先入队连接后 park 的 tcpAccept 永不交付（隔离 1/3）；隔离无 churn 三连通过，判定上下文相关间歇缺陷；默认 echo 模式不受影响；根因方向=adapter one-delivery-per-park 门与 drain-first 队列的读事件注册/门状态泄漏；守卫侧已按可确定形状收窄 |
 
 - **编号迁移（2026-12-10，撞号修正）**：12-08 socket 守卫批立单与同日 pty 写停放单撞号（两会话独立取号）——`issue_453_manual_listener_event_starvation`（原 `issue_447_manual_listener_event_starvation`，tofix 在办）迁移为 **#453**；#447 归 pty 写停放单（resolved，待审计方验收）不变。取号纪律重申：立单前取两族文件名数字最大值加一，禁用字典序截取；pre-commit 钩子已加重号拦截。
+- **编号空洞（2026-12-16 盘点）**：#174、#175、#307 三个号从未发放（历史号段残留空洞，无对应发现单与修复单）；台账与文件两侧编号其余完全对齐（每张单一行，469 张对 469 行）。取号一律按数字最大值加一，空洞不回填。
+- **主流偏离审计批次（2026-12-10 全量审计）**：306 项偏离清单定稿入库（A 类真离群 66 / B 类阵营 153 / C 类文档已有明确规定的刻意设计 87），分组登记为 #459–#474（2026-12-16 由单行拆为逐号行）；整体方法论、逐项细节与设计决定见 `reviews/mainstream_deviation_audit_20261210.md`；#454/#455/#457/#458 已实现并各有 tofix 记录。
 
-| 459-474 | 高/中/低 | open：主流偏离审计登记的一组问题（2026-12-10 全量审计，A 类真离群 66/B 类阵营 153/C 类文档已有明确规定的刻意设计 87）——比较静默错值(#459)、const 死绑定(#460)、>:语义(#461)、数字字面量(#462)、整数除法(#463)、结构相等(#464)、排序一致性(#465)、列表扩容(#466)、OOP 解析族(#467)、私有可见性(#468)、容器 API 族(#469)、并发内存安全(#470)、yield 双语义(#471)、mutex 对称(#472)、stdlib 命名(#473)、缺失特性族(#474)；细节见 `reviews/mainstream_deviation_audit_20261210.md` |
+| 459 | 高 | open：比较运算静默错值族——链式比较按 (0<x)<10 求值结果不可靠、跨类型/void 排序静默 false；主流（Python 抛 TypeError、静态语言编译期拒绝）无静默形态；修复方向=真链式或编译期拒绝 + 跨类型排序 TypeError（§4.4.7、§4.2） |
+| 460 | 高 | open：`const x : T` 死绑定——const 声明绑定后不可更新，赋值静默无效；修复方向=按主流语义重定义或编译期拒绝（§3.5）；细节见 `reviews/mainstream_deviation_audit_20261210.md` |
+| 461 | 中 | open：`>:` 语义族——`x = >:input` 静默丢赋值已改为编译拒绝（已落），`>:` 无视类型注解仍静默；细节见 `reviews/mainstream_deviation_audit_20261210.md`（§4.8.2） |
+| 462 | 中 | open：数字字面量族——无数字下划线分隔符、`5.`/`.5` 拒绝、uint64 内字面量静默环绕；细节见 `reviews/mainstream_deviation_audit_20261210.md` |
+| 463 | 中 | open：无整数除法运算符——整除需显式转换；修复方向=新增整除运算符或文档定界；细节见 `reviews/mainstream_deviation_audit_20261210.md` |
+| 464 | 高 | open：结构相等缺失——对象 `==` 恒指针同一性且无结构相等通道；修复方向=结构相等协议（主流 Python/Java 语义）；细节见 `reviews/mainstream_deviation_audit_20261210.md` |
+| 465 | 中 | open：排序一致性——typeRank 混合排序、unique 跨类型独立，跨类型容器排序/去重行为与主流偏离；细节见 `reviews/mainstream_deviation_audit_20261210.md`（§4.2） |
+| 466 | 中 | open：列表下标越界自动扩容填 0（上限 1M）——静默改容器长度，主流为 IndexError；细节见 `reviews/mainstream_deviation_audit_20261210.md` |
+| 467 | 中 | open：OOP 解析族——方法内裸名内置压方法、DFS MRO 非 C3、首参名 this 注入协议、无构造方法模型；细节见 `reviews/mainstream_deviation_audit_20261210.md` |
+| 468 | 中 | open：私有可见性——`_` 硬隔离仅限 this 接收者；细节见 `reviews/mainstream_deviation_audit_20261210.md` |
+| 469 | 中 | open：容器/模块 API 族——容器禁作键/成员、d.join/d.slice/同构 map、import 路径+点符号形态、index 返 -1 与 remove 抛错混搭、re.sub 参数序颠倒、http.get 无 headers；细节见 `reviews/mainstream_deviation_audit_20261210.md` |
+| 470 | 高 | open：并发/内存安全族——无同步数据竞争可破坏引用计数致崩溃（§14.5）、未观察故障退出码 1 延迟补报、co 裸 spawn 无结构化默认、取消先于派发 catch 不可达；细节见 `reviews/mainstream_deviation_audit_20261210.md` |
+| 471 | 中 | open：yield 一键双义（生成器产出与协程让出共用关键字）；细节见 `reviews/mainstream_deviation_audit_20261210.md` |
+| 472 | 中 | open：mutex 释放不对称——异常路径释放、正常路径保持持有权；细节见 `reviews/mainstream_deviation_audit_20261210.md` |
+| 473 | 低 | open：内建/stdlib 命名族——graph/ops 关键字 + ops.* snake_case 违反自家 camelCase 强制、time 模块命名策略混用、math.isinf/isnan/isfinite 与 os.isatty snake_case、正典 push 与主导用法 append 倒挂、fstr 第三构造途径、sys.coroId/tid 未载 SPEC、rfind/rstrip 例外；细节见 `reviews/mainstream_deviation_audit_20261210.md` |
+| 474 | 低 | open：缺失特性族（主流有而 ALang 缺）——switch/match、in 成员运算符、`?.`/`??`、`**`、*args/kwargs、推导式、元组、运算符重载（明文不做）、泛型、f-string 格式说明符、raw string、标签 break/continue、random 完整族、日期解析、base64/hash/uuid/csv/压缩/sqlite/测试框架；细节见 `reviews/mainstream_deviation_audit_20261210.md` |
 | 475 | 中 | open：reload 每次都把新代码追加到代码表，旧代码在进程结束前不回收，内存随重载次数线性增长（每次约 200 KB）；限制已写入 SPEC 15.2 模块热重载一节；回收需要先确定旧代码不再被栈帧、闭包、类和方法表引用的时机，以及空闲下标的复用方式 |
 | 476 | 中 | tofix（2026-12-16 开发方修复，待审计方验收）：通道改为按送达序号维护孤儿队列，`recv`/`tryRecv`/`channelSelect`/`len` 在缓冲区之前先取孤儿队列，close 后仍可接收；守卫 `tests/coroutine/test_co_channel_select_orphan_order.al` 含确定性孤儿工厂与统计多读者两段，三种调度模式通过；发现单的 ASan 单 worker 压力复验待审计方执行 |
 | 477 | 中 | tofix（2026-12-16 开发方修复，待审计方验收）：`sysmonActive_` 与 `mainCoro_` 改为原子成员（VM 对象在 main 栈上，故 TSan 报"stack of main thread"），切片路径一次原子读出 mainCoro_；TSan 下发现单三张用例各 10 次与 `--only coroutine` 的验收待审计方执行 |
