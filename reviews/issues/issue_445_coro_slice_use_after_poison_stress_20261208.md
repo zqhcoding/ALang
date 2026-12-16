@@ -65,3 +65,14 @@ AL_CO_SCHED_STRESS=on AL_CO_MN=2 AL_MARK_VERIFY=1 output/bin/al tests/coroutine/
 - #418 是**未配对保留**（SlotCopySlow/SlotAssignSlow 的销毁从不运行，对象 rc 停在 1，泄漏而非破坏）；
 - 本票是**失效写入**（RunCoroSlice 对已毒化槽 WRITE 8，破坏而非泄漏）。
 二者可共享同一根因面：M:N teardown/续跑窗口内槽位配对纪律缺失——同一处漏配对在保留视角即 #418 的未配对销毁缺失，在已回收槽上的迟到写入即本票。定位时先修任一侧，另一侧以同一环境复跑定界；#443（同日修复的 select 超时路径迭代器失效）证明本家族的故障点常在单一编码失误，全站点复核式排查优先于新机制设计。
+
+## 2026-12-16 复验与假设修正（ASan Debug 构建，当前树）
+
+当前树（含 #477/#479/#480/#476 修复）下 `test_co_anonymous_forms.al` 压力环境仍复现：fast 通道 1/3、
+`AL_EXC_TRANSPORT=legacy` 1/4 中止——**与 #418 一致，快速异常通道假设同样证伪**（longjmp 跳析构不解释
+本票）。写入目标的地址落在 GC slab 区（shadow f7，毒化 8 字节）：帧存储从不被 poison（唯一的
+poison 调用是 slab 侧），所以写入目标是**已释放的 GC 对象或容器缓冲**（List::elements/flatAttrs/
+Iterator::slots/attrs store 一类），不是发现单猜测的"帧 LocalVars 槽内存"——假设修正为：某个协程
+切片经 handler 直写（如 `lhs = ...` 到容器缓冲）时持有一个引用计数已归零的容器裸指针。写入帧
+`RunCoroSlice+0x1b05c` 的行级符号化被 LTO 阻断（atos 无 inline 映射），需一次关 LTO 的 ASan 构建
+重抓转储后定位到具体 handler 与失效容器。
