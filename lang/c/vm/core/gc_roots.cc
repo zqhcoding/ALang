@@ -1241,15 +1241,26 @@ void VM::SweepBatchIslandVerdicts(const std::vector<GcHeader *> &victims, std::v
         if (t == nullptr) {
           return;
         }
-        // Callable slots resolve to their defining module - a
-        // weak back-pointer, not a real reference (the same rule
-        // the forensic scanner applies: its GcPtr comparison
-        // names the module too). ClosureExt upvalue targets are
-        // C++ memory on both walks - a target held ONLY through
-        // an upvalue stays holder-less (KeepAlive): the safe
-        // direction.
+        // Callable slots carry the closure's captured values: record the
+        // closed-upvalue targets as edges from this object. An unmarked
+        // source makes the hold island-internal (the closure is held by the
+        // island member, so its upvalue unit dies with the island); a marked
+        // source is the keep signal the reverse walk already handles. Without
+        // this edge a target held ONLY through an unmarked island member's
+        // closure stayed holder-less (KeepAlive) - the closure-capture cycle
+        // residual (a container holding a closure that captures it back is
+        // held solely by that closure's upvalue).
         const SlotType st = s.Type();
         if (st == SlotFunction || st == SlotGraph || st == SlotClass) {
+          CallableExt *ext = s.GetCallable();
+          if (ext != nullptr && ext->upvalues != nullptr) {
+            for (int i = 0; i < ext->upvalueCount; ++i) {
+              struct Upvalue *uv = ext->upvalues[i];
+              if (uv != nullptr && uv->closeState.load(std::memory_order_acquire) == kUvClosed) {
+                recordEdge(obj, uv->heapValue.GcPtr());
+              }
+            }
+          }
           return;
         }
         recordEdge(obj, t);

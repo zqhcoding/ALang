@@ -684,6 +684,17 @@ void GcCollector::SweepPhase() {
   for (auto *obj : toFree) {
     UnrefChildSlots(obj);
   }
+  // Reap upvalues whose refcount reached 0 during the slot-clearing cascade
+  // ABOVE (a condemned member's slots released closures; ~CallableExt
+  // released their upvalues). A dead upvalue's heapValue still holds a real
+  // unit on an island member about to be freed - releasing it here, while
+  // every member carries its sweep pin, absorbs the unref and empties the
+  // slot BEFORE FreeObject; left to a later reap it would GcUnref freed
+  // memory. No new dead upvalues can appear mid-loop: the barrier parks all
+  // mutators and the release cascades defer destroys to EndSweep.
+  if (vm_ != nullptr) {
+    vm_->ReapDeadUpvalues();
+  }
   // Now safely free all objects (destructors won't call GcUnref on already-freed objects).
   // The free-path tag attributes these frees to the sweep in the memdbg
   // recent-frees ring, so a dead-object bust can tell a sweep-driven free
