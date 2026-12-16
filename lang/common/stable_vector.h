@@ -3,6 +3,7 @@
 
 #include <cstddef>
 #include <new>
+#include <atomic>
 #include <iterator>
 #include <utility>
 
@@ -11,6 +12,17 @@
 namespace lang {
 namespace vm {
 
+// Chunked array whose element and chunk addresses are stable across growth.
+// Concurrency contract: mutators (push_back / emplace_back / clear / reserve,
+// copy and move assignment) are NOT internally serialized - callers that can
+// mutate from several threads must serialize externally. The published length
+// is an atomic with release stores on append, so a reader may call size() /
+// empty() and index elements without a lock: a reader that observes a size
+// also observes every element and chunk pointer published before it.
+// Retired pointer arrays are intentionally never freed: a reader may have
+// loaded the array before a grow and index it after; every array version
+// keeps valid chunk pointers for all elements that existed in its era, and
+// the leaked arrays are bounded by the geometric growth of the container.
 template <typename T, size_t ChunkShift = 5>
 class StableVector {
  public:
@@ -28,7 +40,7 @@ class StableVector {
 
  private:
   T **ptrs_{inlinePtrs_};
-  size_t size_{0};
+  std::atomic<size_t> size_{0};
   size_t numChunks_{0};
   size_t ptrsCap_{kInlineChunkPtrs};
   T *inlinePtrs_[kInlineChunkPtrs] = {};
@@ -43,9 +55,8 @@ class StableVector {
     for (size_t i = 0; i < numChunks_; ++i) {
       newPtrs[i] = ptrs_[i];
     }
-    if (ptrs_ != inlinePtrs_) {
-      ::operator delete(ptrs_);
-    }
+    // The retired array is deliberately kept (see the class contract): a
+    // concurrent reader may still be indexing through it.
     ptrs_ = newPtrs;
     ptrsCap_ = newCap;
   }
@@ -64,7 +75,8 @@ class StableVector {
   }
 
   StableVector(const StableVector &o) : ptrs_(inlinePtrs_) {
-    for (size_t i = 0; i < o.size_; ++i) {
+    const size_t oSize = o.size_.load(std::memory_order_acquire);
+    for (size_t i = 0; i < oSize; ++i) {
       push_back(o[i]);
     }
   }
@@ -76,8 +88,9 @@ class StableVector {
         FreeChunk(ptrs_[i]);
       }
       numChunks_ = 0;
-      size_ = 0;
-      for (size_t i = 0; i < o.size_; ++i) {
+      size_.store(0, std::memory_order_release);
+      const size_t oSize = o.size_.load(std::memory_order_acquire);
+      for (size_t i = 0; i < oSize; ++i) {
         push_back(o[i]);
       }
     }
@@ -91,18 +104,18 @@ class StableVector {
         o.inlinePtrs_[i] = nullptr;
       }
       numChunks_ = o.numChunks_;
-      size_ = o.size_;
+      size_.store(o.size_.load(std::memory_order_relaxed), std::memory_order_relaxed);
       o.numChunks_ = 0;
-      o.size_ = 0;
+      o.size_.store(0, std::memory_order_relaxed);
     } else {
       ptrs_ = o.ptrs_;
       ptrsCap_ = o.ptrsCap_;
       numChunks_ = o.numChunks_;
-      size_ = o.size_;
+      size_.store(o.size_.load(std::memory_order_relaxed), std::memory_order_relaxed);
       o.ptrs_ = o.inlinePtrs_;
       o.ptrsCap_ = kInlineChunkPtrs;
       o.numChunks_ = 0;
-      o.size_ = 0;
+      o.size_.store(0, std::memory_order_relaxed);
     }
   }
 
@@ -118,25 +131,25 @@ class StableVector {
       ptrs_ = inlinePtrs_;
       ptrsCap_ = kInlineChunkPtrs;
       numChunks_ = 0;
-      size_ = 0;
+      size_.store(0, std::memory_order_release);
       if (o.ptrs_ == o.inlinePtrs_) {
         for (size_t i = 0; i < o.numChunks_; ++i) {
           inlinePtrs_[i] = o.inlinePtrs_[i];
           o.inlinePtrs_[i] = nullptr;
         }
         numChunks_ = o.numChunks_;
-        size_ = o.size_;
+        size_.store(o.size_.load(std::memory_order_relaxed), std::memory_order_relaxed);
         o.numChunks_ = 0;
-        o.size_ = 0;
+        o.size_.store(0, std::memory_order_relaxed);
       } else {
         ptrs_ = o.ptrs_;
         ptrsCap_ = o.ptrsCap_;
         numChunks_ = o.numChunks_;
-        size_ = o.size_;
+        size_.store(o.size_.load(std::memory_order_relaxed), std::memory_order_relaxed);
         o.ptrs_ = o.inlinePtrs_;
         o.ptrsCap_ = kInlineChunkPtrs;
         o.numChunks_ = 0;
-        o.size_ = 0;
+        o.size_.store(0, std::memory_order_relaxed);
       }
     }
     return *this;
@@ -146,9 +159,9 @@ class StableVector {
 
   __attribute__((always_inline)) const T &operator[](size_t i) const { return ptrs_[i >> ChunkShift][i & kMask]; }
 
-  __attribute__((always_inline)) size_t size() const { return size_; }
+  __attribute__((always_inline)) size_t size() const { return size_.load(std::memory_order_acquire); }
 
-  __attribute__((always_inline)) bool empty() const { return size_ == 0; }
+  __attribute__((always_inline)) bool empty() const { return size_.load(std::memory_order_acquire) == 0; }
 
   // Pre-allocates the chunks needed for `n` elements (elements are default-
   // constructed lazily per chunk on push/emplace, matching the chunked
@@ -164,13 +177,14 @@ class StableVector {
     }
   }
 
-  __attribute__((always_inline)) T &back() { return (*this)[size_ - 1]; }
+  __attribute__((always_inline)) T &back() { return (*this)[size() - 1]; }
 
-  __attribute__((always_inline)) const T &back() const { return (*this)[size_ - 1]; }
+  __attribute__((always_inline)) const T &back() const { return (*this)[size() - 1]; }
 
   void push_back(const T &val) {
-    size_t chunkIdx = size_ >> ChunkShift;
-    size_t offset = size_ & kMask;
+    const size_t curSize = size_.load(std::memory_order_relaxed);
+    size_t chunkIdx = curSize >> ChunkShift;
+    size_t offset = curSize & kMask;
     if (chunkIdx >= numChunks_) {
       if (chunkIdx >= ptrsCap_) {
         GrowPtrs();
@@ -179,12 +193,13 @@ class StableVector {
       ++numChunks_;
     }
     new (ptrs_[chunkIdx] + offset) T(val);
-    ++size_;
+    size_.store(curSize + 1, std::memory_order_release);
   }
 
   void push_back(T &&val) {
-    size_t chunkIdx = size_ >> ChunkShift;
-    size_t offset = size_ & kMask;
+    const size_t curSize = size_.load(std::memory_order_relaxed);
+    size_t chunkIdx = curSize >> ChunkShift;
+    size_t offset = curSize & kMask;
     if (chunkIdx >= numChunks_) {
       if (chunkIdx >= ptrsCap_) {
         GrowPtrs();
@@ -193,13 +208,14 @@ class StableVector {
       ++numChunks_;
     }
     new (ptrs_[chunkIdx] + offset) T(std::move(val));
-    ++size_;
+    size_.store(curSize + 1, std::memory_order_release);
   }
 
   template <class... Args>
   T &emplace_back(Args &&...args) {
-    size_t chunkIdx = size_ >> ChunkShift;
-    size_t offset = size_ & kMask;
+    const size_t curSize = size_.load(std::memory_order_relaxed);
+    size_t chunkIdx = curSize >> ChunkShift;
+    size_t offset = curSize & kMask;
     if (chunkIdx >= numChunks_) {
       if (chunkIdx >= ptrsCap_) {
         GrowPtrs();
@@ -209,15 +225,16 @@ class StableVector {
     }
     T *ptr = ptrs_[chunkIdx] + offset;
     new (ptr) T(std::forward<Args>(args)...);
-    ++size_;
+    size_.store(curSize + 1, std::memory_order_release);
     return *ptr;
   }
 
   void clear() {
-    for (size_t i = 0; i < size_; ++i) {
+    const size_t curSize = size_.load(std::memory_order_acquire);
+    for (size_t i = 0; i < curSize; ++i) {
       (*this)[i].~T();
     }
-    size_ = 0;
+    size_.store(0, std::memory_order_release);
   }
 
   template <bool IsConst>
@@ -292,9 +309,9 @@ class StableVector {
   using const_iterator = StableVectorIterator<true>;
 
   iterator begin() { return iterator(this, 0); }
-  iterator end() { return iterator(this, size_); }
+  iterator end() { return iterator(this, size()); }
   const_iterator begin() const { return const_iterator(this, 0); }
-  const_iterator end() const { return const_iterator(this, size_); }
+  const_iterator end() const { return const_iterator(this, size()); }
 };
 
 }  // namespace vm

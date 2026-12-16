@@ -795,10 +795,16 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
         baseIdx = iter->second.baseIdx;
         fromCache = true;
       } else {
-        // Step 2: Append compiled codes to VM codes_ (resident, once).
-        baseIdx = codes_.size();
-        for (auto &c : evalCodes) {
-          codes_.push_back(std::move(c));
+        // Step 2: Append compiled codes to VM codes_ (resident, once). The
+        // append mutex is a leaf lock serializing against the import writer;
+        // it is taken inside the cache lock and released before the symbol
+        // interning below.
+        {
+          std::lock_guard<std::mutex> appendLock(codesAppendMutex_);
+          baseIdx = codes_.size();
+          for (auto &c : evalCodes) {
+            codes_.push_back(std::move(c));
+          }
         }
         InternCodeSymbols(baseIdx);
         evalCache_[cacheKey] = {baseIdx};

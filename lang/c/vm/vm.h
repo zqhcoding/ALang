@@ -2289,6 +2289,12 @@ class VM {
   void InternDeep(Object *obj);
 
   StableVector<Code> codes_;
+  // Serializes every mutation of codes_ (module import under
+  // moduleImportMutex_, eval/exec under lazyCacheMutex_, CLI preload with
+  // neither). Leaf lock: never taken while holding it, and nothing is
+  // acquired while holding it. Readers rely on the code table's atomic
+  // published length instead of this mutex.
+  std::mutex codesAppendMutex_;
 
   std::string filename_;
 

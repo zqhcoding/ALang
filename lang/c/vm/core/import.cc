@@ -363,88 +363,96 @@ size_t VM::LoadModuleCodes(const std::vector<Code> &moduleCodes, const std::stri
                       GetCurrentColStart(), GetCurrentColLen());
   }
 
-  size_t baseIdx = codes_.size();
+  // Serialize the base-index read and the appends against the other code
+  // table writer (eval/exec, which holds no import lock). The guard covers
+  // only the appends: it is a leaf lock, and the symbol interning below
+  // takes the lazy-cache lock, so it must run outside this guard.
+  size_t baseIdx = 0;
+  const size_t moduleSize = moduleCodes.size();
+  {
+    std::lock_guard<std::mutex> appendLock(codesAppendMutex_);
+    baseIdx = codes_.size();
 
-  // Append module codes to codes_ (deep copy with index remapping)
-  size_t moduleSize = moduleCodes.size();
-  for (size_t i = 0; i < moduleSize; ++i) {
-    const auto &src = moduleCodes[i];
-    Code dst;
-    dst.type = src.type;
-    // Normalize path fields to resolve ../ segments - ensures consistent
-    // filename() across all VM consumers (error messages, breakpoint matching,
-    // module resolution) regardless of how the path entered the system.
-    // Only module codes carry a path in name; class/function codes have plain
-    // names ("P", "P::Get") that must not be turned into cwd-relative paths.
-    dst.name = src.type == CodeModule ? CanonicalPathKey(src.name) : src.name;
-    dst.symbols = src.symbols;
-    dst.symbolIndex = src.symbolIndex;
-    dst.baseClassNames = src.baseClassNames;
+    // Append module codes to codes_ (deep copy with index remapping)
+    for (size_t i = 0; i < moduleSize; ++i) {
+      const auto &src = moduleCodes[i];
+      Code dst;
+      dst.type = src.type;
+      // Normalize path fields to resolve ../ segments - ensures consistent
+      // filename() across all VM consumers (error messages, breakpoint matching,
+      // module resolution) regardless of how the path entered the system.
+      // Only module codes carry a path in name; class/function codes have plain
+      // names ("P", "P::Get") that must not be turned into cwd-relative paths.
+      dst.name = src.type == CodeModule ? CanonicalPathKey(src.name) : src.name;
+      dst.symbols = src.symbols;
+      dst.symbolIndex = src.symbolIndex;
+      dst.baseClassNames = src.baseClassNames;
 
-    // Remap methodTable (values are code indices, module-local to absolute)
-    for (const auto &kv : src.methodTable) {
-      dst.methodTable[kv.first] = kv.second + baseIdx;
-    }
-
-    // Remap parentClassCodeIndex
-    dst.parentClassCodeIndex = src.parentClassCodeIndex + baseIdx;
-
-    // Copy constants, stabilizing string pointers into VM's stringPool_
-    dst.constants = src.constants;
-    StabilizeConstants(dst.constants);
-
-    // Copy instructions with remapping
-    dst.insts = src.insts;
-    for (auto &inst : dst.insts) {
-      if (inst.inst == Inst_DefineFunc || inst.inst == Inst_DefineGraph || inst.inst == Inst_DefineClass ||
-          inst.inst == Inst_EnterBlock) {
-        inst.offset += baseIdx;
-      } else if (inst.inst == Inst_CallDirect) {
-        uint64_t packed = static_cast<uint64_t>(inst.offset);
-        size_t codeIdx = static_cast<size_t>(packed >> 32);
-        size_t argsSize = static_cast<size_t>(packed & 0xFFFFFFFFULL);
-        inst.offset =
-          static_cast<ssize_t>((static_cast<uint64_t>(codeIdx + baseIdx) << 32) | static_cast<uint64_t>(argsSize));
-      } else if (inst.inst == Inst_CallDirectLocalConstSub) {
-        uint64_t packed = static_cast<uint64_t>(inst.offset);
-        size_t codeIdx = static_cast<size_t>(packed >> 32);
-        size_t localIdx = static_cast<size_t>((packed >> 16) & 0xFFFFULL);
-        size_t constIdx = static_cast<size_t>(packed & 0xFFFFULL);
-        inst.offset = static_cast<ssize_t>((static_cast<uint64_t>(codeIdx + baseIdx) << 32) |
-                                           (static_cast<uint64_t>(localIdx) << 16) | static_cast<uint64_t>(constIdx));
+      // Remap methodTable (values are code indices, module-local to absolute)
+      for (const auto &kv : src.methodTable) {
+        dst.methodTable[kv.first] = kv.second + baseIdx;
       }
+
+      // Remap parentClassCodeIndex
+      dst.parentClassCodeIndex = src.parentClassCodeIndex + baseIdx;
+
+      // Copy constants, stabilizing string pointers into VM's stringPool_
+      dst.constants = src.constants;
+      StabilizeConstants(dst.constants);
+
+      // Copy instructions with remapping
+      dst.insts = src.insts;
+      for (auto &inst : dst.insts) {
+        if (inst.inst == Inst_DefineFunc || inst.inst == Inst_DefineGraph || inst.inst == Inst_DefineClass ||
+            inst.inst == Inst_EnterBlock) {
+          inst.offset += baseIdx;
+        } else if (inst.inst == Inst_CallDirect) {
+          uint64_t packed = static_cast<uint64_t>(inst.offset);
+          size_t codeIdx = static_cast<size_t>(packed >> 32);
+          size_t argsSize = static_cast<size_t>(packed & 0xFFFFFFFFULL);
+          inst.offset =
+            static_cast<ssize_t>((static_cast<uint64_t>(codeIdx + baseIdx) << 32) | static_cast<uint64_t>(argsSize));
+        } else if (inst.inst == Inst_CallDirectLocalConstSub) {
+          uint64_t packed = static_cast<uint64_t>(inst.offset);
+          size_t codeIdx = static_cast<size_t>(packed >> 32);
+          size_t localIdx = static_cast<size_t>((packed >> 16) & 0xFFFFULL);
+          size_t constIdx = static_cast<size_t>(packed & 0xFFFFULL);
+          inst.offset = static_cast<ssize_t>((static_cast<uint64_t>(codeIdx + baseIdx) << 32) |
+                                             (static_cast<uint64_t>(localIdx) << 16) | static_cast<uint64_t>(constIdx));
+        }
+      }
+
+      dst.argNames = src.argNames;
+      dst.argIndexes = src.argIndexes;
+      dst.argTypes = src.argTypes;
+      dst.varTypes = src.varTypes;
+      dst.varAnnotations = src.varAnnotations;
+      dst.argDefaults = src.argDefaults;
+      StabilizeConstants(dst.argDefaults);
+      dst.sourceFile = CanonicalPathKey(src.sourceFile);
+      dst.returnType = src.returnType;
+      dst.freeVarNames = src.freeVarNames;
+      dst.freeVarSources = src.freeVarSources;
+      dst.symbolPrivate = src.symbolPrivate;
+      dst.blockScopedSyms = src.blockScopedSyms;
+      dst.privateMethods = src.privateMethods;
+      // Generator flag: without it, generator methods in imported modules are
+      // called as plain functions and return void at the first yield.
+      dst.isGenerator = src.isGenerator;
+      // Class member name sets and flat-attribute mappings: keep imported class
+      // codes behaviorally identical to in-memory ones (method/attr
+      // classification, LoadAttrImm flat-index resolution).
+      dst.classMethodNames = src.classMethodNames;
+      dst.classAttrNames = src.classAttrNames;
+      dst.classWeakAttrNames = src.classWeakAttrNames;
+      dst.classGetterNames = src.classGetterNames;
+      dst.classSetterNames = src.classSetterNames;
+      dst.attrNameToFlatIndex = src.attrNameToFlatIndex;
+      dst.symIdxToFlatAttrIndex = src.symIdxToFlatAttrIndex;
+      dst.classInitCacheable = src.classInitCacheable;
+
+      codes_.push_back(std::move(dst));
     }
-
-    dst.argNames = src.argNames;
-    dst.argIndexes = src.argIndexes;
-    dst.argTypes = src.argTypes;
-    dst.varTypes = src.varTypes;
-    dst.varAnnotations = src.varAnnotations;
-    dst.argDefaults = src.argDefaults;
-    StabilizeConstants(dst.argDefaults);
-    dst.sourceFile = CanonicalPathKey(src.sourceFile);
-    dst.returnType = src.returnType;
-    dst.freeVarNames = src.freeVarNames;
-    dst.freeVarSources = src.freeVarSources;
-    dst.symbolPrivate = src.symbolPrivate;
-    dst.blockScopedSyms = src.blockScopedSyms;
-    dst.privateMethods = src.privateMethods;
-    // Generator flag: without it, generator methods in imported modules are
-    // called as plain functions and return void at the first yield.
-    dst.isGenerator = src.isGenerator;
-    // Class member name sets and flat-attribute mappings: keep imported class
-    // codes behaviorally identical to in-memory ones (method/attr
-    // classification, LoadAttrImm flat-index resolution).
-    dst.classMethodNames = src.classMethodNames;
-    dst.classAttrNames = src.classAttrNames;
-    dst.classWeakAttrNames = src.classWeakAttrNames;
-    dst.classGetterNames = src.classGetterNames;
-    dst.classSetterNames = src.classSetterNames;
-    dst.attrNameToFlatIndex = src.attrNameToFlatIndex;
-    dst.symIdxToFlatAttrIndex = src.symIdxToFlatAttrIndex;
-    dst.classInitCacheable = src.classInitCacheable;
-
-    codes_.push_back(std::move(dst));
   }
 
   // Register module in registry
