@@ -1144,12 +1144,14 @@ void VM::SweepBatchIslandVerdicts(const std::vector<GcHeader *> &victims, std::v
   //
   // The reverse map records every heap edge whose TARGET is an unmarked,
   // non-interned object (keyed by target, values are the referencing heap
-  // objects). Closure nodes are exactly the objects the old per-victim walk
-  // could reach: victims (unmarked by construction), unmarked holders, and
-  // their unmarked holders transitively. Edges into MARKED targets are not
-  // recorded because the closure never continues through a marked node - a
-  // marked source appearing in a holder list IS the keep signal, read
-  // directly off the source header at walk time.
+  // objects), including self-edges (an object referencing itself is an
+  // island-internal hold, not an external one). Closure nodes are exactly
+  // the objects the old per-victim walk could reach: victims (unmarked by
+  // construction), unmarked holders, and their unmarked holders
+  // transitively. Edges into MARKED targets are not recorded because the
+  // closure never continues through a marked node - a marked source
+  // appearing in a holder list IS the keep signal, read directly off the
+  // source header at walk time.
   //
   // Edge coverage: ForEachGcChild is the shared traversal (the forensic mark
   // and the cycle collector walk the same edges). The old walk used
@@ -1185,7 +1187,11 @@ void VM::SweepBatchIslandVerdicts(const std::vector<GcHeader *> &victims, std::v
   bool overflow = false;
   size_t edgeCount = 0;
   auto recordEdge = [&](GcHeader *src, GcHeader *target) {
-    if (target == nullptr || target == src) {
+    // Self-edges are recorded: a node whose only holder is itself (o.attr = o)
+    // closes its own component - the self-reference is an island-internal edge,
+    // not an external hold. Dropping it made every single-node self-reference
+    // look holder-less (KeepAlive) and unreclaimable.
+    if (target == nullptr) {
       return;
     }
     // Stale-slot probe: a target whose slot carries the free poison was
