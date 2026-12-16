@@ -225,6 +225,11 @@ HeapFrame *VM::SpawnCoroFromStackImpl(size_t offset) {
   funcFrame.numArgs = callCode->argNames.size();
   funcFrame.moduleObject = moduleObject;
   funcFrame.upvalues = upvalues;
+  // The frame carries the spawned closure's identity (an independent
+  // reference alongside the HeapFrame's retainedClosure anchor): an
+  // own-name read inside the body compiles to LoadSelf, which reads the
+  // running closure off this field.
+  funcFrame.retainedCallable = closureAnchor;
   funcFrame.vars.assign(callCode->symbols.size(), Slot());
   for (auto &v : funcFrame.vars) {
     v = Slot();
@@ -356,7 +361,8 @@ HeapFrame *VM::SpawnCoroFromStackImpl(size_t offset) {
 // Used by native modules that need ALang callbacks executed as full
 // coroutines (http.serve handler mode).
 Slot VM::SpawnFunctionCoro(size_t codeIndex, Object *moduleObject, Upvalue **upvalues,
-                           const std::vector<Slot> &callArgs, std::function<void(Slot &, bool)> onComplete) {
+                           const std::vector<Slot> &callArgs, std::function<void(Slot &, bool)> onComplete,
+                           Slot closureAnchor) {
   // Lazy-form promotion trigger: this is a coroutine-creation funnel just
   // like SpawnCoroFromStack (the native-module path - module API
   // SpawnFunctionCoro, http.serve handler mode), so the FIRST spawn through
@@ -395,6 +401,10 @@ Slot VM::SpawnFunctionCoro(size_t codeIndex, Object *moduleObject, Upvalue **upv
   funcFrame.numArgs = callCode.argNames.size();
   funcFrame.moduleObject = moduleObject;
   funcFrame.upvalues = upvalues;
+  // The frame carries the spawned closure's identity (the caller's anchor
+  // copy): an own-name read inside the body compiles to LoadSelf, which
+  // reads the running closure off this field.
+  funcFrame.retainedCallable = std::move(closureAnchor);
   funcFrame.vars.assign(callCode.symbols.size(), Slot());
 
   const size_t argCount = std::min(callArgs.size(), funcFrame.vars.size());

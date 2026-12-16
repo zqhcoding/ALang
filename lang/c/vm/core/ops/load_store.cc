@@ -720,6 +720,27 @@ void VM::InstLoadUpvalue(ssize_t offset) {
   CurrentStack().EmplaceBack(value);
 }
 
+// Push the running closure: the compiler emits LoadSelf for a named nested
+// function reading its own name in value position. The frame anchors the
+// closure in retainedCallable for its whole lifetime (DoCall's move, the
+// generator anchor, the direct-call fallbacks), and the stack copy takes its
+// own reference, so the own-name read never captures the enclosing binding -
+// the closure holding itself through an upvalue would be an unbreakable
+// reference cycle. A nested function's frame always enters through one of
+// the anchoring call paths; an empty anchor here means a call path dropped
+// the closure identity.
+void VM::InstLoadSelf(ssize_t offset) {
+  (void)offset;
+  const Slot &self = E().frame_->retainedCallable;
+  const SlotType st = self.Type();
+  if (st != SlotFunction && st != SlotGraph && st != SlotClass) {
+    throw RuntimeError(
+      "self reference in a frame without a running closure (closure identity missing on the call path)",
+      GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+  CurrentStack().EmplaceBack(self);
+}
+
 void VM::InstStoreUpvalue(ssize_t offset) {
   auto slot = std::move(CurrentStack().Back());
   CurrentStack().PopBack();

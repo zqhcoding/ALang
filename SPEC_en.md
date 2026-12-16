@@ -2479,6 +2479,38 @@ r = Outer(5)  # 20
 
 > Syntax restriction: a function literal used directly as a call argument must be anonymous. `fns.append(function(m) { return m })` is legal, while a named `function _(m) {...}` written inside an argument list produces an "unterminated call" compile error. Define a named nested function first and reference it afterwards.
 
+Reading its own name inside the body: when a named nested function reads its own name in value position inside its own body, the read resolves to the running function itself, not to the enclosing variable that holds the function. Reassigning that variable afterwards does not affect the read inside the body. The rule keeps the own-name read from forming a capture, so the closure never holds itself through a captured variable and no unbreakable reference cycle is created:
+
+```al
+function MakeSelfFn() {
+  function R(n) {
+    if n > 0 { return R }   # R is the running function itself
+    return 0
+  }
+  return R
+}
+
+f = MakeSelfFn()(1)   # f is the R closure itself
+```
+
+Recursive self-calls are unaffected: a plain self-call goes through the compiler's direct-call path and never touches the enclosing binding; a self-call with keyword arguments also resolves to the running closure.
+
+Two nested functions that reference each other's names (including a deeper nesting chain that closes back, or a function reading or writing its own name through `extern`) form a reference cycle where the closures hold each other. Functions cannot be weakly referenced and the cycle can never be freed, so the compiler rejects it outright and names the functions on the ring:
+
+```al
+function Bad() {
+  function A(n) {
+    return B(n)      # compile error: A and B capture each other
+  }
+  function B(n) {
+    return A(n)
+  }
+  return A
+}
+```
+
+Alternatives: define the functions at module scope (top-level functions reference each other without capture), or pass one function to the other as a parameter. A self-recursive function (A calling A) forms no capture cycle and is not affected.
+
 Accessing and modifying outer variables (requires `extern`):
 
 Under the scoping rules (see §3.4, §6.7), assigning to a name inside a nested function creates a local variable by default; modifying an outer variable requires declaring it with `extern` first:

@@ -1029,6 +1029,11 @@ void VM::RunExitHandlers() {
       funcFrame.numArgs = callCode.argNames.size();
       funcFrame.moduleObject = moduleObject;
       funcFrame.upvalues = callable->upvalues;
+      // The frame carries the running closure's identity (an independent
+      // reference): an own-name read inside the body compiles to LoadSelf,
+      // which reads the running closure off this field.
+      callable->retain();
+      funcFrame.retainedCallable = Slot::Function(callable);
       funcFrame.vars.assign(callCode.symbols.size(), Slot());
 
       hf->ForceState(CORO_READY);

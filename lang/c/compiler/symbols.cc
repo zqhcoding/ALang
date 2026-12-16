@@ -502,5 +502,106 @@ bool Compiler::IsCompiling() { return !compilingModules_.empty(); }
 
 bool CompilerIsCompiling() { return Compiler::IsCompiling(); }
 
+// Reject nested function definitions whose closures capture each other in a
+// cycle (two siblings referencing each other's names, a deeper chain closing
+// back, or a function capturing its own binding through extern): each member
+// holds the next through a closed upvalue, so the whole ring can never be
+// freed - functions cannot be weakly referenced, and rc-mode reclamation has
+// no cycle collector. The check resolves a captured name to the code that
+// defines its binding by walking the compile-time scope chain (the same
+// nearest-binding rule the runtime applies), builds the capture edges over
+// the just-finished code's subtree plus itself, and raises on the first
+// back edge with the ring spelled out.
+void Compiler::RejectNestedCaptureCycles(size_t selfCodeIndex, int lineno, int colStart) {
+  std::vector<size_t> chain;
+  std::stack<size_t> temp = codeStack_;
+  while (!temp.empty()) {
+    chain.push_back(temp.top());
+    temp.pop();
+  }
+  auto resolve = [&](const std::string &name) -> ssize_t {
+    for (size_t c : chain) {
+      for (const auto &def : codes_[c].nestedFuncDefs) {
+        if (def.first == name) {
+          return static_cast<ssize_t>(def.second);
+        }
+      }
+    }
+    return -1;
+  };
+  // Subtree nodes: selfCodeIndex plus every function code compiled inside it
+  // (their nestedFuncDefs are complete by the time this runs - the body loop
+  // finished).
+  std::vector<size_t> nodes;
+  std::unordered_set<size_t> seen;
+  std::function<void(size_t)> collect = [&](size_t c) {
+    if (!seen.insert(c).second) {
+      return;
+    }
+    nodes.push_back(c);
+    for (const auto &def : codes_[c].nestedFuncDefs) {
+      collect(def.second);
+    }
+  };
+  collect(selfCodeIndex);
+  std::unordered_map<size_t, std::vector<size_t>> edges;
+  for (size_t x : nodes) {
+    for (const auto &name : codes_[x].freeVarNames) {
+      ssize_t y = resolve(name);
+      if (y != -1) {
+        edges[x].push_back(static_cast<size_t>(y));
+      }
+    }
+  }
+  // Depth-first cycle search with the ring path for the error text. The
+  // subtree depth is bounded by the compile nesting limit.
+  std::unordered_map<size_t, int> color;  // 1 = in progress, 2 = done
+  std::function<bool(size_t, std::vector<std::string> &)> dfs = [&](size_t u, std::vector<std::string> &ring) -> bool {
+    color[u] = 1;
+    ring.push_back(codes_[u].name);
+    for (size_t v : edges[u]) {
+      auto cit = color.find(v);
+      if (cit != color.end() && cit->second == 1) {
+        // Ring: the DFS stack holds the gray path v -> ... -> u; emit it
+        // closed. Scanning from the end finds v's current stack position
+        // (the deepest occurrence, exact even when names repeat).
+        size_t pos = ring.size();
+        while (pos > 0 && ring[pos - 1] != codes_[v].name) {
+          --pos;
+        }
+        std::vector<std::string> cycle(ring.begin() + static_cast<ptrdiff_t>(pos - 1), ring.end());
+        cycle.push_back(codes_[v].name);
+        std::string path;
+        for (size_t i = 0; i < cycle.size(); ++i) {
+          path += cycle[i];
+          if (i + 1 < cycle.size()) {
+            path += " -> ";
+          }
+        }
+        frontend::RaiseFrontendFatal(parser_->filename(), lineno, colStart, 1,
+                                     "nested function closures capture each other (" + path +
+                                       "); the closures can never be freed. Define them at module scope, or pass "
+                                       "one to the other as a parameter.");
+      }
+      if (cit == color.end()) {
+        if (dfs(v, ring)) {
+          return true;
+        }
+      }
+    }
+    ring.pop_back();
+    color[u] = 2;
+    return false;
+  };
+  std::vector<std::string> ring;
+  for (size_t n : nodes) {
+    if (color.find(n) == color.end()) {
+      if (dfs(n, ring)) {
+        return;
+      }
+    }
+  }
+}
+
 }  // namespace compiler
 }  // namespace lang

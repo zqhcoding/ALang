@@ -2131,14 +2131,28 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
       if (NameMaybeUnassignedIn(foundCodeIndex, funcName)) {
         RejectMaybeUnassignedRead(funcName, funcNameExpr->lineStart, funcNameExpr->columnStart, 1);
       }
-      ssize_t upvalIndex = UpvalueIndexForName(funcName);
-      PropagateFreeVar(funcName, depth, scopeChainIndex, foundCodeIndex, false);
+      // The function's own name in call position denotes the running closure
+      // (the same rule the direct-call fast path implements for plain
+      // self-calls, which never reach this tier): loading the enclosing
+      // binding would capture the closure through its own upvalue. Keyword
+      // self-calls skip the fast path, so the load switches to the running
+      // closure here.
+      const bool isSelfName =
+        CurrentCode().type == CodeFunction && CurrentCode().parentClassCodeIndex == 0 && funcName == CurrentCode().name;
+      // The self-name load is not a capture: no upvalue index is allocated
+      // and the enclosing scope's capture logs stay untouched, so the
+      // sibling-cycle detector does not see a self-edge here.
+      ssize_t upvalIndex = -1;
+      if (!isSelfName) {
+        upvalIndex = UpvalueIndexForName(funcName);
+        PropagateFreeVar(funcName, depth, scopeChainIndex, foundCodeIndex, false);
+      }
       int callColLen = expr->columnEnd - expr->columnStart;
       if (callColLen < 1) {
         callColLen = 1;
       }
-      InstCall loadFunc = {.inst = Inst_LoadUpvalue,
-                           .offset = upvalIndex,
+      InstCall loadFunc = {.inst = isSelfName ? Inst_LoadSelf : Inst_LoadUpvalue,
+                           .offset = isSelfName ? 0 : upvalIndex,
                            .lineno = lineno,
                            .colStart = funcNameExpr->columnStart,
                            .colLen = callColLen};

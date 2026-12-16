@@ -935,6 +935,7 @@ void BytecodeCache::Dump(const std::vector<Code> &codes, const std::string &modu
         case Inst_StdCout:           // no offset (value on stack)
         case Inst_TryExit:           // no offset (pop handler)
         case Inst_DupTop:            // no offset (dup stack top)
+        case Inst_LoadSelf:          // no offset (running closure)
         case Inst_LoadSubscript:     // no offset (args on stack)
         case Inst_StoreSubscript:    // no offset (args on stack)
         case Inst_LoadSlice:         // no offset (args on stack)

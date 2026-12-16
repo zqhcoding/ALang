@@ -251,6 +251,22 @@ bool Compiler::CompileName(ExprConstPtr expr) {
     // Fall through to class member check below for class attributes
   }
 
+  // The function's own name inside its own body denotes the running closure
+  // (the named-function-expression rule): a plain scope-chain read would
+  // capture the enclosing binding that holds this closure, and the closure
+  // holding itself through its upvalue is a reference cycle nothing can
+  // break. Local/parameter shadows and method bodies resolve earlier (a
+  // method's own name goes through the class member path below); plain
+  // self-calls never reach here (the direct-call fast path already targets
+  // the running code without a load).
+  if (CurrentCode().type == CodeFunction && CurrentCode().parentClassCodeIndex == 0 && name == CurrentCode().name) {
+    InstCall load = {
+      .inst = Inst_LoadSelf, .offset = 0, .lineno = lineno, .colStart = expr->columnStart, .colLen = nameColLen};
+    LOG_D << "name: " << name << ", self reference (running closure)";
+    AddInstruction(load);
+    return true;
+  }
+
   // Check if name is a class member (implicit this.xxx) via O(1) set lookup.
   // Priority: local vars (above) > class members > scope chain > globals.
   if (CurrentCode().type == CodeFunction) {

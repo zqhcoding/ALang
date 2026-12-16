@@ -378,7 +378,7 @@ class VM {
   // fires exactly once at CORO_DONE with the result slot ('faulted' true on
   // an uncaught exception).
   Slot SpawnFunctionCoro(size_t codeIndex, Object *moduleObject, Upvalue **upvalues, const std::vector<Slot> &callArgs,
-                         std::function<void(Slot &, bool)> onComplete);
+                         std::function<void(Slot &, bool)> onComplete, Slot closureAnchor);
 
   // Intern a C string into the VM's string pool (for native module API)
   GcString *InternString(const char *str) { return stringPool_.Intern(str); }
@@ -704,6 +704,11 @@ class VM {
   void InstTypeCheck(ssize_t offset);
   void InstLoadUpvalue(ssize_t offset);
   void InstStoreUpvalue(ssize_t offset);
+  // Push the running closure (the frame's retainedCallable): the compiler
+  // emits LoadSelf for a named nested function reading its own name in value
+  // position, so the own-name read never captures the enclosing binding
+  // (which would make the closure hold itself through its upvalue).
+  void InstLoadSelf(ssize_t offset);
   void InstCo(ssize_t offset);
   void InstYield(ssize_t offset);
   void InstImportNativeModule(ssize_t offset);

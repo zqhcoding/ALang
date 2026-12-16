@@ -1514,7 +1514,15 @@ static LangSlot ApiSpawnFunctionCoro(LangModuleApi *api, LangSlot func, LangSlot
 
   auto *moduleObj = static_cast<Object *>(ref->moduleObj);
   auto *upvalues = static_cast<Upvalue **>(ref->upvalues);
-  Slot handle = vm->SpawnFunctionCoro(ref->codeIndex, moduleObj, upvalues, vmArgs, doneFn);
+  // The ref owns a reference on the callable; the frame anchor copy retains
+  // its own so an own-name read inside the handler (LoadSelf) sees the
+  // running closure.
+  auto *anchorCallable = static_cast<CallableExt *>(ref->callable);
+  if (anchorCallable != nullptr) {
+    anchorCallable->retain();
+  }
+  Slot closureAnchor = Slot::Function(anchorCallable);
+  Slot handle = vm->SpawnFunctionCoro(ref->codeIndex, moduleObj, upvalues, vmArgs, doneFn, std::move(closureAnchor));
   return ConvertVmSlotToLangSlot(vm, handle);
 }
 

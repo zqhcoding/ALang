@@ -79,22 +79,26 @@ function TestRecursiveGcd() {
   }
 }
 
+# Mutual recursion: mutually recursive functions must be defined at module
+# scope (or pass each other as parameters) - two nested functions capturing
+# each other's bindings form a closure ring that rc reclamation can never
+# free, and the compiler rejects that shape.
+function IsEven(n) {
+  if n == 0 {
+    return true
+  }
+  return IsOdd(n - 1)
+}
+
+function IsOdd(n) {
+  if n == 0 {
+    return false
+  }
+  return IsEven(n - 1)
+}
+
 function TestMutualRecursion() {
   <: "\nTest mutual recursion:\n"
-
-  function IsEven(n) {
-    if n == 0 {
-      return true
-    }
-    return IsOdd(n - 1)
-  }
-
-  function IsOdd(n) {
-    if n == 0 {
-      return false
-    }
-    return IsEven(n - 1)
-  }
 
   <: %"  is_even(0) = {IsEven(0)}\n"
   <: %"  is_even(4) = {IsEven(4)}\n"

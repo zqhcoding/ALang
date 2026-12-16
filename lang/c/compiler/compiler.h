@@ -263,6 +263,12 @@ struct Code {
   ssize_t finalizeMethodIndex_{-1};
   vm::StableVector<std::string> stringPool;  // Stable string storage for Constant::value.str
   std::vector<std::string> freeVarNames;     // Free variables captured from enclosing scopes
+  // Directly nested named function definitions of this code (name -> the
+  // child code's index), recorded when the child Code is created. Compile-time
+  // only (not serialized): the recursive-capture check walks these to resolve
+  // a captured function name to its defining code, mirroring the runtime
+  // scope chain.
+  std::vector<std::pair<std::string, size_t>> nestedFuncDefs;
   // Where each free variable comes from, parallel to freeVarNames. Empty when
   // the code was compiled without records (eval/exec); the runtime then falls
   // back to a name search at closure creation.
@@ -1075,6 +1081,12 @@ class Compiler {
   ssize_t FindSymbolInScopeChain(const std::string &name, size_t &foundCodeIndex, int &depth);
   ssize_t FindNearestEnclosingSymbol(const std::string &name, size_t &foundCodeIndex, int &depth);
   ssize_t FindConstantIndex(const std::string &str, int kind);
+  // Reject nested function definitions whose closures capture each other in
+  // a cycle (including a self-capture through extern): the closures hold
+  // each other through closed upvalues and can never be freed. Resolves
+  // captured names against the compile-time scope chain and raises a
+  // frontend fatal naming the cycle ring.
+  void RejectNestedCaptureCycles(size_t selfCodeIndex, int lineno, int colStart);
 
  private:
   Parser *parser_;

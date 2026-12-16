@@ -1545,6 +1545,9 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
 
     Code code{.type = CodeFunction, .name = funcName};
     code.sourceFile = filename_;
+    // The parent code index before the stack push: the nested-function
+    // definition is recorded there for the recursive-capture check.
+    const size_t parentCodeIndex = codeStack_.top();
     // Push the function.
     codeStack_.emplace(codes_.size());
     // The function's Code MUST be emplaced before the scope pushes run: the
@@ -1553,6 +1556,9 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
     // reserved-but-unconstructed surfaced as the downstream 17-function
     // compile SIGSEGV and the container-overflow.
     codes_.emplace_back(std::move(code));
+    if (isNestedFunction && !isAnonymous) {
+      codes_[parentCodeIndex].nestedFuncDefs.emplace_back(funcName, codes_.size() - 1);
+    }
     outerScopeSymbolVec_.emplace_back();
     outerScopeSymbolIndex_.emplace_back();
     outerScopeSourceVec_.emplace_back();
@@ -1742,6 +1748,10 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
     CallStmtHandler(stmt);
     LOG_D << "func body[" << i << "]: " << ToString(stmt);
   }
+  // Every nested function compiled inside this body has finished, so its
+  // free-variable set is final: reject capture cycles among this code's
+  // nested function subtree before the outer scopes restore.
+  RejectNestedCaptureCycles(CurrentCodeIndex(), lineno, funcColStart);
   // Restore outer scope's extern declarations and try depth
   externDeclaredNames_ = std::move(savedExternDeclared);
   tryDepth_ = savedTryDepth;

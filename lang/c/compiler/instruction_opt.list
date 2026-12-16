@@ -17,41 +17,50 @@
  * sequences of base instructions with faster fused equivalents.
  */
 
-INSTRUCTION(BinaryAddConst)  // Binary add with const: stack[-1] + consts[offset]
-INSTRUCTION(BinarySubConst)  // Binary sub with const: stack[-1] - consts[offset]
-INSTRUCTION(BinaryMulConst)  // Binary mul with const: stack[-1] * consts[offset]
-INSTRUCTION(BinaryDivConst)  // Binary div with const: stack[-1] / consts[offset]
-INSTRUCTION(CompareJumpTrue)   // Combined Compare + JumpTrue — skips intermediate bool Slot push/pop.
-INSTRUCTION(CompareJumpFalse)  // Combined Compare + JumpFalse — skips intermediate bool Slot push/pop.
-INSTRUCTION(CompareLocalConstJumpFalse) // Compare local and const, jump false.
-INSTRUCTION(LoadLocalReturn) // Return local variable directly from current function.
-INSTRUCTION(BinaryAddReturn) // Binary add top two values and return directly.
-INSTRUCTION(IncLocal)       // Increment local by constant: vars[local] += consts[constIndex]
-INSTRUCTION(IncLocalInt)    // Type-specialized: increment int local by int constant (no type check)
-INSTRUCTION(IncLocalFloat)  // Type-specialized: increment float local by float constant (no type check)
-INSTRUCTION(ArithAddLocal)  // vars[a] += vars[b]; offset=(a<<16)|b
-INSTRUCTION(ArithSubLocal)  // vars[a] -= vars[b]; offset=(a<<16)|b
-INSTRUCTION(ArithMulLocal)  // vars[a] *= vars[b]; offset=(a<<16)|b
-INSTRUCTION(ArithDivLocal)  // vars[a] /= vars[b]; offset=(a<<16)|b
-INSTRUCTION(DecLocalInt)    // vars[a] -= const[c] (both int); offset=(a<<16)|c
-INSTRUCTION(DecLocalFloat)  // vars[a] -= const[c] (float/mixed); offset=(a<<16)|c
-INSTRUCTION(MulLocalInt)    // vars[a] *= const[c] (both int); offset=(a<<16)|c
-INSTRUCTION(MulLocalFloat)  // vars[a] *= const[c] (float/mixed); offset=(a<<16)|c
-INSTRUCTION(DivLocalInt)    // vars[a] /= const[c] (both int); offset=(a<<16)|c
-INSTRUCTION(DivLocalFloat)  // vars[a] /= const[c] (float/mixed); offset=(a<<16)|c
-INSTRUCTION(CompareLocalLocalJumpFalse) // Compare vars[a] OP vars[b], jump false; offset=(compareOp<<56)|(a<<40)|(b<<24)|jumpTarget
-INSTRUCTION(TailCallSelf)      // Self-recursive tail call: reuse current frame; offset=argc
-INSTRUCTION(StoreLocalFast)    // Store to local var (fast, skips moduleObject check); offset=localIndex
-INSTRUCTION(CallMethodImm)     // Call method with method name from const pool. offset = (argCount << 24) | constIdx. Stack: [obj, args...]
-INSTRUCTION(LoadAttrImm)       // Load attribute from object using flat index directly (no hash lookup); offset = flatAttrIndex
-INSTRUCTION(StoreAttrImm)      // Store attribute to object using flat index directly (no hash lookup); offset = flatAttrIndex
-INSTRUCTION(BinaryAddInt)      // Type-specialized int+int add. Type guard, fallback to BinaryAdd on mismatch.
-INSTRUCTION(BinarySubInt)      // Type-specialized int-int sub. Type guard, fallback to BinarySub on mismatch.
-INSTRUCTION(BinaryMulInt)      // Type-specialized int*int mul. Type guard, fallback to BinaryMul on mismatch.
-INSTRUCTION(BinaryModInt)      // Type-specialized int%int mod. Type guard, fallback to BinaryMod on mismatch.
-INSTRUCTION(BinaryMulConstInt) // Type-specialized int*const-int mul. Fallback to BinaryMulConst on mismatch.
-INSTRUCTION(BinaryDivConstInt) // Type-specialized int/const-int div. Fallback to BinaryDivConst on mismatch.
-INSTRUCTION(LoadLocalCallMethodImm) // LoadLocal + CallMethodImm fused. offset = (argCount << 40) | (localOffset << 24) | constIdx. Reads `this` from LocalVars directly, no stack push/pop.
-INSTRUCTION(LoadLocalAttrImm)       // LoadLocal + LoadAttrImm fused. offset = (localOffset << 24) | flatAttrIndex. Reads object from LocalVars directly, loads flat attr.
-INSTRUCTION(LoadLocalStoreAttrImm)  // LoadLocal + StoreAttrImm fused. offset = (localOffset << 24) | flatAttrIndex. Reads object from LocalVars directly, stores flat attr from stack top.
-INSTRUCTION(LoadAttrReturn)         // LoadAttrImm + ReturnVal fused. offset = flatAttrIndex. Loads flat attr from top-of-stack object and returns it directly.
+INSTRUCTION(BinaryAddConst)              // Binary add with const: stack[-1] + consts[offset]
+INSTRUCTION(BinarySubConst)              // Binary sub with const: stack[-1] - consts[offset]
+INSTRUCTION(BinaryMulConst)              // Binary mul with const: stack[-1] * consts[offset]
+INSTRUCTION(BinaryDivConst)              // Binary div with const: stack[-1] / consts[offset]
+INSTRUCTION(CompareJumpTrue)             // Combined Compare + JumpTrue — skips intermediate bool Slot push/pop.
+INSTRUCTION(CompareJumpFalse)            // Combined Compare + JumpFalse — skips intermediate bool Slot push/pop.
+INSTRUCTION(CompareLocalConstJumpFalse)  // Compare local and const, jump false.
+INSTRUCTION(LoadLocalReturn)             // Return local variable directly from current function.
+INSTRUCTION(BinaryAddReturn)             // Binary add top two values and return directly.
+INSTRUCTION(IncLocal)                    // Increment local by constant: vars[local] += consts[constIndex]
+INSTRUCTION(IncLocalInt)                 // Type-specialized: increment int local by int constant (no type check)
+INSTRUCTION(IncLocalFloat)               // Type-specialized: increment float local by float constant (no type check)
+INSTRUCTION(ArithAddLocal)               // vars[a] += vars[b]; offset=(a<<16)|b
+INSTRUCTION(ArithSubLocal)               // vars[a] -= vars[b]; offset=(a<<16)|b
+INSTRUCTION(ArithMulLocal)               // vars[a] *= vars[b]; offset=(a<<16)|b
+INSTRUCTION(ArithDivLocal)               // vars[a] /= vars[b]; offset=(a<<16)|b
+INSTRUCTION(DecLocalInt)                 // vars[a] -= const[c] (both int); offset=(a<<16)|c
+INSTRUCTION(DecLocalFloat)               // vars[a] -= const[c] (float/mixed); offset=(a<<16)|c
+INSTRUCTION(MulLocalInt)                 // vars[a] *= const[c] (both int); offset=(a<<16)|c
+INSTRUCTION(MulLocalFloat)               // vars[a] *= const[c] (float/mixed); offset=(a<<16)|c
+INSTRUCTION(DivLocalInt)                 // vars[a] /= const[c] (both int); offset=(a<<16)|c
+INSTRUCTION(DivLocalFloat)               // vars[a] /= const[c] (float/mixed); offset=(a<<16)|c
+INSTRUCTION(CompareLocalLocalJumpFalse)  // Compare vars[a] OP vars[b], jump false;
+                                         // offset=(compareOp<<56)|(a<<40)|(b<<24)|jumpTarget
+INSTRUCTION(TailCallSelf)                // Self-recursive tail call: reuse current frame; offset=argc
+INSTRUCTION(StoreLocalFast)              // Store to local var (fast, skips moduleObject check); offset=localIndex
+INSTRUCTION(CallMethodImm)  // Call method with method name from const pool. offset = (argCount << 24) | constIdx.
+                            // Stack: [obj, args...]
+INSTRUCTION(
+  LoadAttrImm)  // Load attribute from object using flat index directly (no hash lookup); offset = flatAttrIndex
+INSTRUCTION(
+  StoreAttrImm)  // Store attribute to object using flat index directly (no hash lookup); offset = flatAttrIndex
+INSTRUCTION(BinaryAddInt)            // Type-specialized int+int add. Type guard, fallback to BinaryAdd on mismatch.
+INSTRUCTION(BinarySubInt)            // Type-specialized int-int sub. Type guard, fallback to BinarySub on mismatch.
+INSTRUCTION(BinaryMulInt)            // Type-specialized int*int mul. Type guard, fallback to BinaryMul on mismatch.
+INSTRUCTION(BinaryModInt)            // Type-specialized int%int mod. Type guard, fallback to BinaryMod on mismatch.
+INSTRUCTION(BinaryMulConstInt)       // Type-specialized int*const-int mul. Fallback to BinaryMulConst on mismatch.
+INSTRUCTION(BinaryDivConstInt)       // Type-specialized int/const-int div. Fallback to BinaryDivConst on mismatch.
+INSTRUCTION(LoadLocalCallMethodImm)  // LoadLocal + CallMethodImm fused. offset = (argCount << 40) | (localOffset << 24)
+                                     // | constIdx. Reads `this` from LocalVars directly, no stack push/pop.
+INSTRUCTION(LoadLocalAttrImm)  // LoadLocal + LoadAttrImm fused. offset = (localOffset << 24) | flatAttrIndex. Reads
+                               // object from LocalVars directly, loads flat attr.
+INSTRUCTION(LoadLocalStoreAttrImm)  // LoadLocal + StoreAttrImm fused. offset = (localOffset << 24) | flatAttrIndex.
+                                    // Reads object from LocalVars directly, stores flat attr from stack top.
+INSTRUCTION(LoadAttrReturn)  // LoadAttrImm + ReturnVal fused. offset = flatAttrIndex. Loads flat attr from top-of-stack
+                             // object and returns it directly.
+INSTRUCTION(LoadSelf)        // Push the running closure (the frame retained callable). No offset.
