@@ -1404,7 +1404,8 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
                 CurrentStack().Back() = Slot::InternedString(InternChar(gs->data.c_str()[static_cast<size_t>(index)]));
               } else if (entitySlot.IsObject() && entitySlot.GetPtr() != nullptr) {
                 Object *obj = static_cast<Object *>(entitySlot.GetPtr());
-                if (obj->listData != nullptr && obj->listData->intMode && indexSlot.IsInt()) {
+                if (obj->listData != nullptr && obj->listData->intMode && indexSlot.IsInt() &&
+                    !ContainerTracked(reinterpret_cast<GcHeader *>(obj))) {
                   List *arr = obj->listData;
                   ssize_t idx = indexSlot.GetInt();
                   ssize_t listLen = static_cast<ssize_t>(arr->intElements.size());
