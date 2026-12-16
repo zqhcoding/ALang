@@ -117,11 +117,13 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const SlotAr
     NotifyContainerRead(setObj, args[0]);
   } else if (method == "empty") {
     result = Slot::Bool(members.Empty());
-    result = Slot::Bool(members.Empty());
+    NotifyContainerLen(setObj);
 
     // === Copy/transform (return new set or list) ===
 
   } else if (method == "copy") {
+    // The copy reads every member: each fires a read event.
+    members.ForEach([&](const Slot &m) { NotifyContainerRead(setObj, m); });
     Object *newObj = GcNew<Object>();
     GcRef(reinterpret_cast<GcHeader *>(newObj));
     GcCollector::TempRootGuard newObjGuard8(reinterpret_cast<GcHeader *>(newObj));
@@ -149,8 +151,13 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const SlotAr
     newObj->classCodeIndex = 0;
     Set *newSet = GcNew<Set>();
     newObj->SetSetData(newSet);
+    // The union reads both sides: this set's members are copied bulk, so
+    // fire their read events before the copy; the argument's members are
+    // read per element below.
+    members.ForEach([&](const Slot &m) { NotifyContainerRead(setObj, m); });
     newSet->members = members;
     for (const Slot &m : otherObj->setData->members) {
+      NotifyContainerRead(otherObj, m);
       newSet->members.Insert(m);
     }
     result = Slot::MakeObject(newObj);
@@ -173,6 +180,8 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const SlotAr
     Set *newSet = GcNew<Set>();
     newObj->SetSetData(newSet);
     for (const Slot &m : members) {
+      NotifyContainerRead(setObj, m);
+      NotifyContainerRead(otherObj, m);
       if (otherObj->setData->members.Contains(m)) {
         newSet->members.Insert(m);
       }
@@ -198,6 +207,8 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const SlotAr
     GcCollector::TempRootGuard newSetGuard(reinterpret_cast<GcHeader *>(newSet));
     newObj->SetSetData(newSet);
     for (const Slot &m : members) {
+      NotifyContainerRead(setObj, m);
+      NotifyContainerRead(otherObj, m);
       if (!otherObj->setData->members.Contains(m)) {
         newSet->members.Insert(m);
       }
@@ -215,6 +226,7 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const SlotAr
     listData->intMode = false;
     listData->elements.reserve(members.Size());
     for (const Slot &m : members) {
+      NotifyContainerRead(setObj, m);
       listData->elements.emplace_back(m);
     }
     result = Slot::MakeObject(listObj);
@@ -250,6 +262,7 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const SlotAr
     newObj->SetSetData(newSet);
 
     for (const Slot &m : snapSet->members) {
+      NotifyContainerRead(setObj, m);
       std::vector<Slot> callArgs = {m};
       Slot mapped = CallFunctionAndReturn(funcCodeIndex, funcModule, funcUpvalues, callArgs);
       newSet->members.Insert(mapped);
@@ -283,6 +296,7 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const SlotAr
     newObj->SetSetData(newSet);
 
     for (const Slot &m : snapSet->members) {
+      NotifyContainerRead(setObj, m);
       std::vector<Slot> callArgs = {m};
       Slot filtered = CallFunctionAndReturn(funcCodeIndex, funcModule, funcUpvalues, callArgs);
       if (IsTruthy(filtered)) {
@@ -303,6 +317,7 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const SlotAr
     std::string joined;
     size_t i = 0;
     for (const Slot &m : members) {
+      NotifyContainerRead(setObj, m);
       if (i > 0) {
         joined += sep;
       }

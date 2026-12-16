@@ -6196,14 +6196,19 @@ Every element read raises one read event. The arguments of a read observer are `
 | `keys`, `values`, `items` on a dict | one event per key |
 | `for-in` iteration | one event per element; for a dict, `key` is the key |
 | `map`, `filter`, `reduce`, `flatten`, `unique`, `join`, `toString` on a list; `toString` on a dict | one event per element |
-| `slice` on a list | one event per element of the result |
-| `len` and the `len` attribute | one event with the string `"#len"` as `key`, expressing that the result depends on the container length |
-| `min`, `max`, `sum`, `any`, `all` | one event per element actually read. `any` and `all` read in evaluation order and stop after a short-circuit; the events stop with them |
-| `sorted`, and list concatenation `c + [x]` and `c1 + c2` | one event per element actually read; concatenation reads every element of both sides |
+| `slice` method and the slice syntax `c[a:b:step]` on a list | one event per element of the result, `key` is the source index |
+| `len` and the `len` attribute; the `empty` method on containers; `bool(container)` | one event with the string `"#len"` as `key`, expressing that the result depends on the container length |
+| `min`, `max`, `sum` (builtin functions and the list method forms), `any`, `all` | one event per element actually read. `any` and `all` read in evaluation order and stop after a short-circuit; the events stop with them |
+| `sorted`, and list concatenation `c + [x]` and `c1 + c2`; `~c` (reversed list copy) | one event per element actually read; concatenation reads every element of both sides |
+| `copy`, `map`, `filter`, `reduce`, `join` on a dict; `copy`, `map`, `filter`, `join` on a set | one event per key or member actually read |
+| `slice(keys)` on a dict | one event per requested key, also for keys that do not exist |
+| `merge(other)` on a dict | one event per entry of the source dict `other`; the target raises the write events |
+| `union`, `intersection`, `difference` on a set | one event per member of both sides; `toList` raises one event per member |
 | `iter`, `next`, `reversed`, `enumerate`, `zip`, builtin `map`, builtin `filter` | creating an iterator raises no event; each time the iterator produces an element of the source container, the source raises one event with that element's index or key. `zip` raises for both source containers separately |
-| `repr`, `str`, `list(c)` (the container wrapped as a single element, not expanded, `key` is `0`) | one event per element actually rendered or wrapped. `repr` renders recursively and child containers with registered observers raise per level; `str` raises for the outermost container only; `list(c)` raises one event for the container |
+| `repr`, `str`, `list(c)` (the container wrapped as a single element, not expanded, `key` is `0`) | one event per element actually rendered or wrapped. `repr` renders recursively and child containers with registered observers raise per level; `str` raises for the outermost container only; `list(c)` raises one event for the container. `print` and f-string interpolation render through a non-member path and raise no event |
 | `json.dumps` | one event per element or entry actually encoded |
 | native module API reads of a list: the length (`ListLen`) and one element by index (`ListGet`) | `ListLen` behaves like `len`: one `#len` event. `ListGet` raises one event for an in-range index with that index as `key`, and a child container it returns receives the observers like a subscript read. An out-of-range index returns void and raises no event |
+| `flatten` on a list | one event per element of the outer list; element reads of nested child lists raise no child events |
 
 #### Child Containers
 

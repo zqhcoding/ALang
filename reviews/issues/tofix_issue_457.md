@@ -77,7 +77,7 @@ ListAppend、DictPut、SetAdd。模块 API 引发的写入在原生调用内部�
 每读取一个元素触发一次读取事件，事件的键是该元素的下标或键。覆盖范围：下标读（list/dict）、点号糖读
 （InstLoadAttr 的 dict 分支）、get/contains/has/first/last/index/count、for-in 迭代（InstForInAdvance）、
 map/filter/reduce/slice/flatten/unique/join/toString/keys/values/items 取快照时，以及 call.cc 中 dict 与
-set 的 get/contains 快路径。len 不触发事件。
+set 的 get/contains 快路径。（最初的 len 行为后来按需求单意见改为触发一个 `#len` 事件，见上一节。）
 
 ## 重入
 
@@ -121,3 +121,30 @@ mem_suite 的 mem_container_observe 用例验证观察器闭包和引用环可�
 - `tests/gc/mem_suite/src/mem_container_observe.al`：观察器闭包和引用环的回收。
 - `tests/jit/test_container_observe_trace.al`：追踪之前编译的 trace 被驱逐。
 - SPEC_zh 与 SPEC_en 的 §12.4 写明登记与移除、写入事件、读取事件、子容器和回调规则。
+
+## 覆盖面（读取观察，2026-12-16 补齐验收表之外的原生路径）
+
+需求方验收标准是"任何结果依赖容器内容或长度的读取都触发读取事件"。除上表已交付的路径外，以下
+读取此前也不触发，现已补齐：
+
+- 切片语法 `c[a:b:step]`（`InstLoadSlice`）：先 flush 整数存储，再按产出的每个元素触发（key 为源下标），
+  通知完成后才复制（观察回调在自身容器上被重入门挡住，无法改变存储）。
+- `~c` 反转拷贝（`InstUnaryTilde`）：复制前逐元素触发。
+- 列表方法形式的 `min()`/`max()`/`sum()`（内建函数形式此前已覆盖）。
+- 容器方法 `empty()` 与 `bool(容器)`：长度依赖读取，触发一个 `#len` 事件。
+- 字典的 `copy`/`map`/`filter`/`reduce`/`slice(keys)`/`join`：逐键或逐条目触发（`slice` 对不存在的键同样
+  触发，与 get/contains 契约一致）；`merge(other)` 对源字典逐条目触发读取事件（目标字典的写入事件已有）。
+- 集合的 `copy`/`union`/`intersection`/`difference`/`toList`/`map`/`filter`/`join`：逐成员触发；
+  `union`/`intersection`/`difference` 两侧都触发。
+
+刻意保留的两个残余（SPEC §12.4 写明）：`print` 与 f-string 插值走非成员渲染路径，无法拿到 VM 句柄，
+不触发事件；列表 `flatten` 的嵌套子列表逐元素读取不触发子容器事件——在活迭代中触发子容器事件会让
+子容器的观察回调改写外层列表的存储，需要快照协议，暂不引入。
+
+同日其他会话并行交付了互补路径：子容器整数存储的下标读取传播（tofix_issue_482）与模块 API 的
+ListLen/ListGet 读取事件（tofix_issue_484）。
+
+验证（macOS arm64 Release）：`tests/list/test_container_observe_native_reads.al` 扩展后全部断言通过
+（切片语法、`~c`、方法形式 min/max/sum、empty、bool、字典与集合的全部批读取、merge 的源侧事件），
+`test_container_observe_child_int_read.al`、`test_api_probe_container_observe.al`（重建 api_probe_mod.dylib
+后）、`test_container_observe_coverage.al` 通过。

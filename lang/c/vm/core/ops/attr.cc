@@ -2329,6 +2329,25 @@ void VM::InstLoadSlice(ssize_t offset) {
       step = end - start;
     }
 
+    // The slice reads every element it copies: tracked containers fire one
+    // read event per produced element, keyed by its source index (the
+    // notify callbacks run before the copy, so a mutating observer cannot
+    // reshape the storage under the copy loop).
+    if (listObj->listData != nullptr) {
+      if (listObj->listData->intMode) {
+        listObj->listData->FlushIntElements();
+      }
+      if (step > 0 && start < end) {
+        for (ssize_t i = start; i < end; i += step) {
+          NotifyContainerRead(listObj, Slot::Int(i));
+        }
+      } else if (step < 0 && start > end) {
+        for (ssize_t i = start; i > end; i += step) {
+          NotifyContainerRead(listObj, Slot::Int(i));
+        }
+      }
+    }
+
     // Create new list object for slice result
     Object *sliceObj = GcNew<Object>();
     GcRef(reinterpret_cast<GcHeader *>(sliceObj));

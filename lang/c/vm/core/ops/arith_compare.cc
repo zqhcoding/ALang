@@ -389,6 +389,14 @@ void VM::InstUnaryTilde(ssize_t offset) {
     Object *srcObj = static_cast<Object *>(val.GetPtr());
     if (srcObj->listData != nullptr) {
       List *srcData = srcObj->listData;
+      if (srcData->intMode) {
+        srcData->FlushIntElements();
+      }
+      // The reversed copy reads every element of the source: tracked
+      // containers fire per-element read events.
+      for (size_t revIdx = 0; revIdx < srcData->elements.size(); ++revIdx) {
+        NotifyContainerRead(srcObj, Slot::Int(static_cast<ssize_t>(revIdx)));
+      }
       Object *newObj = GcNew<Object>();
       GcRef(reinterpret_cast<GcHeader *>(newObj));
       auto &gc = GcCollector::instance();

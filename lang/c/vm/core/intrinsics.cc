@@ -719,17 +719,21 @@ Slot VM::IntrConv(size_t argsSize, size_t posCount, size_t kwPairCount, const Sl
           resultSlot = Slot::Bool(false);
           break;
         case SlotObject: {
-          // empty containers are falsy; non-empty are truthy.
+          // empty containers are falsy; non-empty are truthy. The truthiness
+          // read depends on the length, so it fires the "#len" read event.
           ContainerGuard containerGuard(*this);
           Object *o = arg.GetObject();
           if (o == nullptr) {
             resultSlot = Slot::Bool(false);
           } else if (o->listData != nullptr) {
             resultSlot = Slot::Bool(o->listData->Len() > 0);
+            NotifyContainerLen(o);
           } else if (o->dictData != nullptr) {
             resultSlot = Slot::Bool(!o->dictData->entries.Empty());
+            NotifyContainerLen(o);
           } else if (o->setData != nullptr) {
             resultSlot = Slot::Bool(!o->setData->members.Empty());
+            NotifyContainerLen(o);
           } else {
             resultSlot = Slot::Bool(true);
           }

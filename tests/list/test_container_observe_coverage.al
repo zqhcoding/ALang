@@ -1,8 +1,8 @@
 #!al
 # Trackable containers: every write and read entry point fires one event per
 # element it touches. A removal write carries the removed element as its
-# value; a write that removes several elements carries void. len() reads no
-# element and fires nothing.
+# value; a write that removes several elements carries void. len() fires one
+# "#len" event expressing the length dependency (no per-element events).
 
 function Recorder() {
     events = []

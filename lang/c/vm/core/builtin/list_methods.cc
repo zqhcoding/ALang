@@ -362,7 +362,7 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
     NotifyContainerRead(arr, Slot::Int(static_cast<ssize_t>(elements.size()) - 1));
   } else if (method == "empty") {
     result = Slot::Bool(elements.empty());
-    result = Slot::Bool(elements.empty());
+    NotifyContainerLen(arr);
   } else if (method == "min") {
     if (!args.empty()) {
       throw TypeError("list.min() takes no arguments", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
@@ -372,7 +372,11 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
       throw ValueError("list.min() on empty list", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                        GetCurrentColLen());
     }
-    // Same ranking as sort(): min/max agree with the sort order.
+    // Same ranking as sort(): min/max agree with the sort order. The scan
+    // reads every element, so each one fires a read event.
+    for (size_t scanIdx = 0; scanIdx < elements.size(); ++scanIdx) {
+      NotifyContainerRead(arr, Slot::Int(static_cast<ssize_t>(scanIdx)));
+    }
     auto it = std::min_element(elements.begin(), elements.end(), SlotSortLess);
     result = *it;
   } else if (method == "max") {
@@ -383,6 +387,9 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
     if (elements.empty()) {
       throw ValueError("list.max() on empty list", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                        GetCurrentColLen());
+    }
+    for (size_t scanIdx = 0; scanIdx < elements.size(); ++scanIdx) {
+      NotifyContainerRead(arr, Slot::Int(static_cast<ssize_t>(scanIdx)));
     }
     auto it = std::max_element(elements.begin(), elements.end(), SlotSortLess);
     result = *it;
@@ -395,7 +402,9 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
     bool hasFloat = false;
     int64_t intSum = 0;
     double floatSum = 0.0;
-    for (auto &elem : elements) {
+    for (size_t sumIdx = 0; sumIdx < elements.size(); ++sumIdx) {
+      const Slot &elem = elements[sumIdx];
+      NotifyContainerRead(arr, Slot::Int(static_cast<ssize_t>(sumIdx)));
       if (elem.Type() == SlotInt) {
         intSum = AddWrap64(intSum, elem.GetInt());
       } else if (elem.Type() == SlotFloat) {
@@ -560,6 +569,10 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
         Object *subObj = static_cast<Object *>(elem.GetPtr());
         if (subObj->listData != nullptr) {
           List *subList = subObj->listData;
+          // The child list's elements are read directly here; firing the
+          // child's read events mid-walk would let a child observer mutate
+          // the parent list under the live index iteration, so nested
+          // child reads stay unnotified (documented residual).
           if (subList->intMode) {
             for (auto &subVal : subList->intElements) {
               newData->elements.emplace_back(Slot::Int(subVal));
