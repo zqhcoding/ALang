@@ -163,6 +163,22 @@ inline void ForEachGcChild(VM *vm, GcHeader *obj, SlotFn &&visitSlot, HeaderFn &
             visitSlot(sv);
           }
         }
+        // The frame's own closure identity (same surface as
+        // ForEachFrameStackSlot): a suspended frame borrows the closure's
+        // upvalue array, so the closure - and through it everything it
+        // captured - stays reachable for as long as the frame lives. The
+        // frame-local tracer slot is the same shape (a closure reachable
+        // only from this frame).
+        visitSlot(f.retainedCallable);
+        visitSlot(f.traceLocalHook);
+        if (f.captureCells != nullptr) {
+          for (auto &entry : f.captureCells->cells) {
+            Upvalue *uv = entry.second;
+            if (uv != nullptr && uv->closeState.load(std::memory_order_acquire) == kUvClosed) {
+              visitSlot(uv->heapValue);
+            }
+          }
+        }
         if (f.moduleObject != nullptr) {
           // Weak back-pointer: the namespace stays rooted by moduleCache_
           // (ReleaseChildSlot skips the unref for exactly this reason).

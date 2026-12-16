@@ -1009,8 +1009,10 @@ void VM::SweepLiveScanIsland(GcHeader *victim) {
   visited.push_back(victim);
   int scans = 0;
 
-  // Executor frame stacks: the same surfaces GcMarkRoots traces PLUS fields
-  // it does not (retainedCallable) - a hit there names the missing trace.
+  // Executor frame stacks: the same surfaces GcMarkRoots traces (including
+  // retainedCallable since the closure root rule traces the frame's closure
+  // identity) - a hit here now names the closure-holder edge, not a missing
+  // trace.
   auto scanExecFrames = [&](std::vector<Frame> &stack, const std::string &label) {
     for (size_t fi = 0; fi < stack.size(); ++fi) {
       auto &f = stack[fi];
@@ -1026,11 +1028,7 @@ void VM::SweepLiveScanIsland(GcHeader *victim) {
         check(f.slots[i], "slots[" + std::to_string(i) + "]");
       }
       check(f.traceLocalHook, "traceLocalHook");
-      if (f.retainedCallable.GcPtr() == victim) {
-        std::fprintf(stderr,
-                     "[SWEEPLIVE-SCAN] C++ HOLDER %s frame=%zu edge=retainedCallable (NOT traced by GcMarkRoots)\n",
-                     label.c_str(), fi);
-      }
+      check(f.retainedCallable, "retainedCallable");
     }
   };
 

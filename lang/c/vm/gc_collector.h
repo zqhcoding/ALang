@@ -581,6 +581,10 @@ class GcCollector {
   // levels deep - recursive marking overflowed the main-thread stack).
   void TraceSlot(const Slot &slot);
   void TraceObject(GcHeader *obj);
+  // Queue a closure for deferred upvalue tracing without a wrapping Slot
+  // (native-held closures from the root registry - the closure is C++ memory
+  // and there is no slot to trace).
+  void TraceCallableExt(CallableExt *ext);
   void MarkPush(GcHeader *obj);
   void MarkPushSlot(const Slot &slot);
   void DrainMarkStack();

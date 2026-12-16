@@ -150,6 +150,19 @@ struct CanaryRootMatchSink {
       matched = true;
     }
   }
+  void Upvalue(struct Upvalue *uv) { Slot(uv->heapValue); }
+  void Cell(struct Upvalue *uv) { Slot(uv->heapValue); }
+  void Callable(CallableExt *ext) {
+    if (ext == nullptr || ext->upvalues == nullptr) {
+      return;
+    }
+    for (int i = 0; i < ext->upvalueCount; ++i) {
+      struct Upvalue *uv = ext->upvalues[i];
+      if (uv != nullptr && uv->closeState.load(std::memory_order_acquire) == kUvClosed) {
+        Slot(uv->heapValue);
+      }
+    }
+  }
 };
 
 void NameDanglingHolders(GcCollector &gc, VM *vm, GcHeader *target,
@@ -173,7 +186,7 @@ void NameDanglingHolders(GcCollector &gc, VM *vm, GcHeader *target,
             return;
           }
           for (int i = 0; i < ext->upvalueCount; ++i) {
-            Upvalue *uv = ext->upvalues[i];
+            struct Upvalue *uv = ext->upvalues[i];
             if (uv != nullptr && uv->closeState.load(std::memory_order_acquire) == kUvClosed &&
                 uv->heapValue.GcPtr() == target) {
               out.push_back("heap-edge upvalue from");

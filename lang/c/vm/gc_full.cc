@@ -412,8 +412,8 @@ void GcCollector::SweepPhase() {
     } else {
       // Marks stay set after this walk: the grace-expired verdict pass below
       // needs the round's mark state to distinguish a mark-edge holder from a
-      // cycle partner, and ReapDeadUpvalues (Collect) wants survivors marked.
-      // The next mark round clears them first thing (ClearAllMarks).
+      // cycle partner. The next mark round clears them first thing
+      // (ClearAllMarks).
       // Flag-preserving reset: clear the grace counter and the keep stamp
       // only. The old store(0) also wiped kPendingPinFlag /
       // kPendingRegFlag / kModuleNsFlag - a marked object carrying a pending

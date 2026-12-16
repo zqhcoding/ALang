@@ -54,10 +54,28 @@ namespace vm {
 
 // The FULL mark-sweep's sink: mark + push onto the deferred mark worklist
 // (TraceSlot/TraceObject; the drain runs after the enumeration).
+//
+// The closure root rule: a closure's captured values are roots only through
+// REACHABLE closures. The walk therefore never emits captured values as
+// standalone slots - reachability surfaces (Upvalue/Cell/Callable below)
+// decide per hook what a hold means for them. Upvalue fires for every closed
+// upvalue in the pool (accounting surfaces count the unit; the mark ignores
+// it - an unreachable closure's captures are not roots). Cell fires for a
+// capture cell owned by a walked (root) frame - root C++ memory holds the
+// unit, so the mark traces the target. Callable fires for native-held
+// closures (the LangFuncRef registry) - the mark queues the closure so the
+// drain traces its captured values.
 struct MarkRootSink {
   GcCollector &gc;
   void Slot(const Slot &s) { gc.TraceSlot(s); }
   void Header(GcHeader *h) { gc.TraceObject(h); }
+  void Upvalue(struct Upvalue *uv) {}
+  void Cell(struct Upvalue *uv) {
+    if (uv != nullptr && uv->closeState.load(std::memory_order_acquire) == kUvClosed) {
+      gc.MarkPushSlot(uv->heapValue);
+    }
+  }
+  void Callable(CallableExt *ext) { gc.TraceCallableExt(ext); }
 };
 
 // Walk one C++ frame stack's slots/vars (shared by the main executor, the
@@ -83,6 +101,24 @@ void VM::ForEachFrameStackSlot(std::vector<Frame> &stack, Sink &sink) {
     if (f.savedVars != nullptr) {
       for (auto &sv : *f.savedVars) {
         sink.Slot(sv);
+      }
+    }
+    // The frame's own closure identity: the callee frame anchors the running
+    // closure (InstDoCall's move, the generator anchor, direct-call fallbacks).
+    // The frame borrows the closure's upvalue array, so the closure must be
+    // traced for as long as the frame lives - under the closure root rule this
+    // frame slot is the reachable-closure source for everything the callee
+    // captures. Traced as a plain slot: TraceSlot queues callables for the
+    // drain, accounting sinks skip callable slots, match sinks gain coverage.
+    sink.Slot(f.retainedCallable);
+    // Capture cells the frame owns: cells captured from non-frame storage
+    // (attrs maps) are C++ memory the frame retains beyond the closures that
+    // reference them. Root-held cells are roots themselves - the mark traces
+    // their targets, accounting sinks see the unit via the pool walk (cells
+    // live in the all-upvalues list).
+    if (f.captureCells != nullptr) {
+      for (auto &entry : f.captureCells->cells) {
+        sink.Cell(entry.second);
       }
     }
     sink.Slot(f.traceLocalHook);
@@ -204,13 +240,17 @@ void VM::ForEachRootSlot(Sink &&sink) {
     }
   }
 
-  // Closed upvalues' captured values. Open upvalues point to live frame vars
-  // already walked above; closed upvalues are unlinked from the open chain
-  // but their heapValue Slots still hold references (a closure freed before
-  // the upvalue's reap would otherwise strand the captured object).
+  // Closed upvalues: NOT roots by themselves (the closure root rule). The
+  // accounting surfaces (rc audit ledger) count the unit each closed upvalue
+  // holds - it exists in real refcounts until the reaper releases it - while
+  // the reachability surfaces ignore the hook: an unreachable closure's
+  // captured object must be condemn-able, and a reachable closure's captures
+  // are traced through the closure itself (frame slots, native-held
+  // registry, capture cells, the mark drain's closure recursion). Open
+  // upvalues point to live frame vars already walked above.
   upvaluePool_.ForEachUpvalue([&sink](Upvalue *uv) {
     if (uv->closeState.load(std::memory_order_acquire) == kUvClosed) {
-      sink.Slot(uv->heapValue);
+      sink.Upvalue(uv);
     }
   });
 
@@ -363,6 +403,17 @@ void VM::ForEachRootSlot(Sink &&sink) {
   for (GcHeader *h : nativeHeld) {
     sink.Header(h);
   }
+  // Native-held closures (LangFuncRef handouts): the handout's retain lives
+  // in C++ memory the walk cannot otherwise see, and the closure root rule
+  // makes the closure itself the root that carries its captures. The mark
+  // sink queues the closure for the drain (its captured values, and closures
+  // reachable through them, get traced there); accounting and match sinks
+  // consume the hook per their own semantics.
+  std::vector<CallableExt *> nativeCallables;
+  SnapshotNativeHeldCallables(nativeCallables);
+  for (CallableExt *ext : nativeCallables) {
+    sink.Callable(ext);
+  }
 }
 
 // Root-unit ledger sink (the rc audit's expected_in accounting): every
@@ -370,6 +421,11 @@ void VM::ForEachRootSlot(Sink &&sink) {
 // the callable is C++ memory and its closed-upvalue targets are counted
 // exactly once by the upvalue-pool walk inside ForEachRootSlot. Interned
 // and module-namespace targets skip - both are excluded from the audit.
+// Upvalue hook: every closed upvalue's heapValue carries one real unit
+// until the reaper releases it, regardless of the owning closure's
+// reachability - the audit compares against actual refcounts. Cell and
+// Callable hooks skip: cells are pool upvalues (counted by the pool walk),
+// callables are C++ memory.
 struct LedgerUnitSink {
   std::unordered_map<GcHeader *, int64_t> &expected;
   void Bump(GcHeader *h) {
@@ -386,6 +442,16 @@ struct LedgerUnitSink {
     Bump(s.GcPtr());
   }
   void Header(GcHeader *h) { Bump(h); }
+  void Upvalue(struct Upvalue *uv) {
+    const struct Slot &hv = uv->heapValue;
+    const SlotType st = hv.Type();
+    if (st == SlotFunction || st == SlotGraph || st == SlotClass) {
+      return;
+    }
+    Bump(hv.GcPtr());
+  }
+  void Cell(struct Upvalue *uv) {}
+  void Callable(CallableExt *ext) {}
 };
 
 // The coordinator exec's root surfaces, counted for the rc audit's ledger.

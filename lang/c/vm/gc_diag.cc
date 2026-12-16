@@ -145,6 +145,19 @@ struct RootMatchSink {
       *edges += 1;
     }
   }
+  void Upvalue(struct Upvalue *uv) { Slot(uv->heapValue); }
+  void Cell(struct Upvalue *uv) { Slot(uv->heapValue); }
+  void Callable(CallableExt *ext) {
+    if (ext == nullptr || ext->upvalues == nullptr) {
+      return;
+    }
+    for (int i = 0; i < ext->upvalueCount; ++i) {
+      struct Upvalue *uv = ext->upvalues[i];
+      if (uv != nullptr && uv->closeState.load(std::memory_order_acquire) == kUvClosed) {
+        Slot(uv->heapValue);
+      }
+    }
+  }
 };
 
 // The root-named set (the audit's sanity surface: every unmarked report entry
@@ -160,6 +173,19 @@ struct RootNameSink {
   void Header(GcHeader *h) {
     if (h != nullptr) {
       roots->insert(h);
+    }
+  }
+  void Upvalue(struct Upvalue *uv) { Slot(uv->heapValue); }
+  void Cell(struct Upvalue *uv) { Slot(uv->heapValue); }
+  void Callable(CallableExt *ext) {
+    if (ext == nullptr || ext->upvalues == nullptr) {
+      return;
+    }
+    for (int i = 0; i < ext->upvalueCount; ++i) {
+      struct Upvalue *uv = ext->upvalues[i];
+      if (uv != nullptr && uv->closeState.load(std::memory_order_acquire) == kUvClosed) {
+        Slot(uv->heapValue);
+      }
     }
   }
 };
@@ -254,6 +280,19 @@ struct RcAuditRootMatchSink {
       matched = true;
     }
   }
+  void Upvalue(struct Upvalue *uv) { Slot(uv->heapValue); }
+  void Cell(struct Upvalue *uv) { Slot(uv->heapValue); }
+  void Callable(CallableExt *ext) {
+    if (ext == nullptr || ext->upvalues == nullptr) {
+      return;
+    }
+    for (int i = 0; i < ext->upvalueCount; ++i) {
+      struct Upvalue *uv = ext->upvalues[i];
+      if (uv != nullptr && uv->closeState.load(std::memory_order_acquire) == kUvClosed) {
+        Slot(uv->heapValue);
+      }
+    }
+  }
 };
 
 constexpr size_t kRcAuditHolderLines = 4;
@@ -296,7 +335,7 @@ void NameUnaccountedHolders(VM *vm, GcHeader *target, std::vector<std::string> &
             return;
           }
           for (int i = 0; i < ext->upvalueCount; ++i) {
-            Upvalue *uv = ext->upvalues[i];
+            struct Upvalue *uv = ext->upvalues[i];
             if (uv != nullptr && uv->closeState.load(std::memory_order_acquire) == kUvClosed &&
                 uv->heapValue.GcPtr() == target) {
               out.push_back("upvalue of " + holderName);
@@ -733,7 +772,7 @@ void GcCollector::DiagRound() {
                 return;
               }
               for (int i = 0; i < ext->upvalueCount; ++i) {
-                Upvalue *uv = ext->upvalues[i];
+                struct Upvalue *uv = ext->upvalues[i];
                 if (uv == nullptr || uv->closeState.load(std::memory_order_acquire) != kUvClosed) {
                   continue;
                 }

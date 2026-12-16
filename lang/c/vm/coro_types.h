@@ -203,10 +203,12 @@ class UpvaluePool {
     }
   }
 
-  // Reap upvalues with refcount == 0. Called from GcCollector::Collect after
-  // SweepPhase so the heapValue Slot's GcUnref happens on a captured object
-  // that was marked alive (traced via this list in GcMarkRoots), not on
-  // already-swept memory.
+  // Reap upvalues with refcount == 0. Called BEFORE the mark in the full
+  // round body (scheduler's kFull branch): the closure root rule means a dead
+  // upvalue's captured object is not a root and may be swept this round, so
+  // the release must happen before the sweep frees anything. Also called from
+  // the cycle round after its reclamation (no mark/sweep there - captured
+  // objects stay rc-alive) and from the drain-only round at the barrier.
   void ReapDeadUpvalues() {
     std::vector<Upvalue *> dead;
     {

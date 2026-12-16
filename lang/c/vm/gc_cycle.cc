@@ -131,6 +131,17 @@ struct CensusRootSink {
       ForEachGcChild(vm, h, [this](const RootSlot &s) { Slot(s); }, [this](GcHeader *ch, bool) { Name(ch); });
     }
   }
+  // Closure root rule: captured values are not roots by themselves. An
+  // upvalue's unit shows up in the target's rc as external margin while the
+  // owning structure lives, so the arithmetic cannot kill it while the
+  // holder exists; when the holder dies (closure released, upvalue reaped)
+  // the unit disappears with it. The census therefore ignores all three
+  // closure hooks - naming captured values here would pin unreachable
+  // closures' captures forever and hide the closure-cycle residuals the
+  // island verdict must see.
+  void Upvalue(struct Upvalue *uv) {}
+  void Cell(struct Upvalue *uv) {}
+  void Callable(CallableExt *ext) {}
 };
 
 }  // namespace
@@ -428,7 +439,7 @@ void GcCollector::RunTrialDeletion(const std::vector<CandidateEntry> &snapshot, 
           }
           const bool extSole = ext->refcount.load(std::memory_order_relaxed) == 1;
           for (int i = 0; i < ext->upvalueCount; ++i) {
-            Upvalue *uv = ext->upvalues[i];
+            struct Upvalue *uv = ext->upvalues[i];
             if (uv == nullptr) {
               continue;
             }

@@ -275,17 +275,11 @@ void GcCollector::Collect() {
   const int64_t adjustStart = SteadyNowMs2();
   AdjustThreshold();
   roundAcc_.adjustMs = SteadyNowMs2() - adjustStart;
-  // Reap upvalues whose refcount reached 0 (no closures and no openUpvalues_
-  // chain reference them). This must run AFTER SweepPhase so that captured
-  // GC objects held in the upvalue's heapValue Slot - which were marked
-  // alive via the all-upvalues trace in GcMarkRoots - are not already freed.
-  // The upvalue's heapValue Slot destructor GcUnref's the captured object;
-  // if that reaches 0, FreeObject runs on a still-marked object (safe).
-  if (vm_ != nullptr) {
-    const int64_t reapStart = SteadyNowMs2();
-    vm_->ReapDeadUpvalues();
-    roundAcc_.reapMs = SteadyNowMs2() - reapStart;
-  }
+  // Dead upvalues are reaped BEFORE the mark (the full round body reaps, then
+  // marks): under the closure root rule a dead upvalue's captured value is
+  // not a root and may be swept this round, so the release must happen while
+  // every captured object is still alive. No new dead upvalues can appear
+  // mid-round (every ALang thread is parked at the barrier).
   // AL_SLAB_VERIFY=2: validate the shared freelists right after the sweep,
   // when they hold the largest population. Env-gated inside; see gc.h. The
   // page-ledger audit rides the same gate (trap mode only): every slot must

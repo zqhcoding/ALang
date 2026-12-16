@@ -1536,6 +1536,13 @@ void VM::MnEnterSafepointIfRequested() {
         // all-objects sweep with grace/verdict. Explicitly requestable in any
         // process mode (the gc module's collect("full")).
         if constexpr (kGcCollectorsBuilt) {
+          // Dead upvalues release their captured values BEFORE the mark: the
+          // closure root rule traces captured values only through reachable
+          // closures, so a dead upvalue's target may be unmarked, and the
+          // sweep would free it before a post-sweep reap could release the
+          // unit (GcUnref on freed memory). At the barrier no mutator can
+          // create new dead upvalues mid-round.
+          ReapDeadUpvalues();
           const int64_t rootsStart =
             std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
               .count();

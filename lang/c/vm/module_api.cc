@@ -50,11 +50,57 @@ struct LangFuncRef {
   void *callable;
 };
 
+// Native-held closures: every LangFuncRef handout retains the CallableExt
+// from C++ memory no root walk can see. The closure root rule traces a
+// closure's captured values only through REACHABLE closures, so each
+// native-held closure is itself a root and must be enumerable. The registry
+// mirrors the handout refcounts: each LangFuncRef creation adds one unit
+// (ConvertVmSlotToLangSlot's function arm, the arg-copy duplicate,
+// ApiMakeFunction), LangFreeFunctionRef drops it. Snapshotted under the
+// mutex by the root walk: native threads register and release without
+// parking at the safepoint barrier.
+static std::mutex gNativeCallableMutex;
+static std::unordered_map<CallableExt *, size_t> gNativeHeldCallables;
+
+static void NativeHeldCallablesAdd(CallableExt *c) {
+  if (c == nullptr) {
+    return;
+  }
+  std::lock_guard<std::mutex> lock(gNativeCallableMutex);
+  gNativeHeldCallables[c] += 1;
+}
+
+static void NativeHeldCallablesRemove(CallableExt *c) {
+  if (c == nullptr) {
+    return;
+  }
+  std::lock_guard<std::mutex> lock(gNativeCallableMutex);
+  auto it = gNativeHeldCallables.find(c);
+  if (it != gNativeHeldCallables.end() && --it->second == 0) {
+    gNativeHeldCallables.erase(it);
+  }
+}
+
+void SnapshotNativeHeldCallables(std::vector<CallableExt *> &out) {
+  out.clear();
+  std::lock_guard<std::mutex> lock(gNativeCallableMutex);
+  out.reserve(gNativeHeldCallables.size());
+  for (const auto &entry : gNativeHeldCallables) {
+    out.push_back(entry.first);
+  }
+}
+
+void ClearNativeHeldCallables() {
+  std::lock_guard<std::mutex> lock(gNativeCallableMutex);
+  gNativeHeldCallables.clear();
+}
+
 static void LangFreeFunctionRef(LangFuncRef *ref) {
   if (ref == nullptr) {
     return;
   }
   if (ref->callable != nullptr) {
+    NativeHeldCallablesRemove(static_cast<CallableExt *>(ref->callable));
     static_cast<CallableExt *>(ref->callable)->release();
   }
   delete ref;
@@ -304,6 +350,7 @@ static LangSlot CloneLangSlotArg(const LangSlot &src) {
         auto *dup = new LangFuncRef(*ref);
         if (ref->callable != nullptr) {
           static_cast<CallableExt *>(ref->callable)->retain();
+          NativeHeldCallablesAdd(static_cast<CallableExt *>(ref->callable));
         }
         copy.value.ptrVal = dup;
       }
@@ -459,6 +506,7 @@ LangSlot ConvertVmSlotToLangSlot(VM *vm, const Slot &slot) {
       ref->vm = vm;
       ref->callable = c;
       c->retain();
+      NativeHeldCallablesAdd(c);
       result.type = LANG_SLOT_FUNCTION;
       result.value.ptrVal = ref;
       break;
@@ -1347,6 +1395,7 @@ static LangSlot ApiMakeFunction(LangModuleApi *api, LangSlot funcSlot) {
   newRef->callable = srcRef->callable;
   if (newRef->callable != nullptr) {
     static_cast<CallableExt *>(newRef->callable)->retain();
+    NativeHeldCallablesAdd(static_cast<CallableExt *>(newRef->callable));
   }
 
   LangSlot result = {};

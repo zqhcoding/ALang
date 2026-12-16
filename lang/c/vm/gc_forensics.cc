@@ -436,6 +436,12 @@ void GcCollector::TraceSlot(const Slot &slot) {
 
 void GcCollector::TraceObject(GcHeader *obj) { MarkPush(obj); }
 
+void GcCollector::TraceCallableExt(CallableExt *ext) {
+  if (ext != nullptr && ext->upvalues != nullptr) {
+    markCallableStack_.push_back(ext);
+  }
+}
+
 // Process one object off the mark worklist: mark it and push its children.
 // Deferred marking (explicit worklist instead of recursion) keeps the mark
 // phase safe for arbitrarily deep object graphs - the parallel runtime can

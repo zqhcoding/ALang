@@ -3290,6 +3290,11 @@ void FreeLangSlotFunction(LangSlot &slot);
 void SnapshotCallResultRetainers(std::vector<Object *> &out);
 void ClearCallResultRetainers();
 void SnapshotNativeHeldRefs(std::vector<GcHeader *> &out);
+// Native-held closures (LangFuncRef handouts): the root walk's Callable
+// surface. Native threads mutate without parking, so it snapshots under its
+// own mutex.
+void SnapshotNativeHeldCallables(std::vector<CallableExt *> &out);
+void ClearNativeHeldCallables();
 // Leak-canary capture (see gc_canary.cc): (header, site) pairs, stamped
 // entries only - taken in ~VM before the registry clears.
 void SnapshotNativeHeldSites(std::vector<std::pair<GcHeader *, const char *>> &out);
