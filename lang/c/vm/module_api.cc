@@ -871,13 +871,17 @@ static void ApiSetAdd(LangModuleApi *api, LangSlot *set, LangSlot elem) {
 }
 
 static int ApiListLen(LangModuleApi *api, LangSlot list) {
-  (void)api;
   if (list.type != LANG_SLOT_OBJECT || list.value.objVal == nullptr) {
     return 0;
   }
   auto *obj = static_cast<Object *>(list.value.objVal);
   if (obj->listData == nullptr) {
     return 0;
+  }
+  auto *vm = static_cast<VM *>(api->vm);
+  if (vm->ContainerTracked(reinterpret_cast<GcHeader *>(obj))) {
+    VM::ContainerGuard containerGuard(*vm);
+    vm->NotifyContainerLen(obj);
   }
   return static_cast<int>(obj->listData->Len());
 }
@@ -894,6 +898,19 @@ static LangSlot ApiListGet(LangModuleApi *api, LangSlot list, int index) {
   // Same lock discipline as the interpreter's subscript read: copy the
   // element out under the container lock (a concurrent append may realloc).
   VM::ContainerGuard containerGuard(*vm);
+  if (vm->ContainerTracked(reinterpret_cast<GcHeader *>(obj))) {
+    vm->NotifyContainerRead(obj, Slot::Int(static_cast<ssize_t>(index)));
+    // The read callback runs user code, which may have shrunk the list.
+    if (static_cast<size_t>(index) >= obj->listData->Len()) {
+      return ApiMakeVoid();
+    }
+    if (!obj->listData->intMode) {
+      const Slot &elem = obj->listData->elements[static_cast<size_t>(index)];
+      if (elem.Type() == SlotObject) {
+        vm->PropagateObserversToChild(obj, elem.GetObject());
+      }
+    }
+  }
   if (obj->listData->intMode) {
     return ApiMakeInt(obj->listData->intElements[static_cast<size_t>(index)]);
   }

@@ -295,6 +295,34 @@ static LangSlot ProbeEnsureModule(LangModuleApi *api, LangSlot *args, int argc) 
   return api->MakeVoid();
 }
 
+// listReadSum(l) -- walks the caller's list the way a native module does,
+// with the module API's ListLen and ListGet, and returns the sum of the
+// integer elements. listGetAt(l, i) -- returns one element of the caller's
+// list through ListGet.
+static LangSlot ProbeListReadSum(LangModuleApi *api, LangSlot *args, int argc) {
+  if (argc < 1 || args[0].type != LANG_SLOT_OBJECT) {
+    api->ThrowTypedError(api, "TypeError", "listReadSum requires a list");
+    return api->MakeVoid();
+  }
+  const int count = api->ListLen(api, args[0]);
+  int64_t sum = 0;
+  for (int i = 0; i < count; ++i) {
+    LangSlot elem = api->ListGet(api, args[0], i);
+    if (elem.type == LANG_SLOT_INT) {
+      sum += elem.value.intVal;
+    }
+  }
+  return api->MakeInt(sum);
+}
+
+static LangSlot ProbeListGetAt(LangModuleApi *api, LangSlot *args, int argc) {
+  if (argc < 2 || args[1].type != LANG_SLOT_INT) {
+    api->ThrowTypedError(api, "TypeError", "listGetAt requires a list and an index");
+    return api->MakeVoid();
+  }
+  return api->ListGet(api, args[0], static_cast<int>(args[1].value.intVal));
+}
+
 // dictIterStop: fills a dict, walks it with DictIter and stops after the
 // first callback hit. Returns the number of visited entries - the walk must
 // terminate at 1, not run through every bucket (the ForEach lambda's
@@ -554,6 +582,8 @@ extern "C" AL_API int LangModuleInit(LangModuleApi *api) {
   api->RegisterFunction(api, "listConsume", ProbeListConsume, 1, nullptr);
   api->RegisterFunction(api, "dictPutInto", ProbeDictPutInto, 1, nullptr);
   api->RegisterFunction(api, "setAddInto", ProbeSetAddInto, 1, nullptr);
+  api->RegisterFunction(api, "listReadSum", ProbeListReadSum, 1, nullptr);
+  api->RegisterFunction(api, "listGetAt", ProbeListGetAt, 2, nullptr);
   api->RegisterFunction(api, "sumArgs", ProbeSumArgs, -1, nullptr);
   api->RegisterFunction(api, "weightedSumArgs", ProbeWeightedSumArgs, -1, nullptr);
   api->RegisterFunction(api, "throwPlain", ProbeThrowPlain, 0, nullptr);

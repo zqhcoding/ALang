@@ -6203,6 +6203,7 @@ Every element read raises one read event. The arguments of a read observer are `
 | `iter`, `next`, `reversed`, `enumerate`, `zip`, builtin `map`, builtin `filter` | creating an iterator raises no event; each time the iterator produces an element of the source container, the source raises one event with that element's index or key. `zip` raises for both source containers separately |
 | `repr`, `str`, `list(c)` (the container wrapped as a single element, not expanded, `key` is `0`) | one event per element actually rendered or wrapped. `repr` renders recursively and child containers with registered observers raise per level; `str` raises for the outermost container only; `list(c)` raises one event for the container |
 | `json.dumps` | one event per element or entry actually encoded |
+| native module API reads of a list: the length (`ListLen`) and one element by index (`ListGet`) | `ListLen` behaves like `len`: one `#len` event. `ListGet` raises one event for an in-range index with that index as `key`, and a child container it returns receives the observers like a subscript read. An out-of-range index returns void and raises no event |
 
 #### Child Containers
 
