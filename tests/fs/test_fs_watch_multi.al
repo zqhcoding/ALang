@@ -9,7 +9,8 @@
 # working.
 
 import fs
-import os
+import path
+import sys
 import time
 
 failCount = {"n": 0}
@@ -20,12 +21,11 @@ function Check(name, cond) {
     }
 }
 
-# On Windows the delivered event path carries the drive prefix (the backend
-# canonicalizes the root with GetFullPathName), so the base must be absolute
-# in the same spelling the events use; /tmp/... would strip it.
-isWin = os.uname()["sysname"] == "Windows"
-stamp = str(time.timeNs())
-base = isWin ? str(os.getEnv("TEMP")) + "\\al_fs_watch_multi_" + stamp : "/tmp/al_fs_watch_multi_" + stamp
+function InWatchRoot(event, root) {
+    return event != void && path.toSlash(str(event)).startsWith(path.toSlash(root) + "/")
+}
+
+base = path.join(path.dirName(fs.realpath(sys.argv[0])), "watch_multi_" + str(time.timeNs()))
 dirA = base + "_a"
 dirB = base + "_b"
 dirC = base + "_c"
@@ -41,10 +41,10 @@ try {
     time.sleep(0.15)
     fs.writeFile(dirB + "/b.txt", "b")
     rB = hB.wait(3000)
-    Check("the B watch sees the B change", rB != void && str(rB).startsWith(dirB))
+    Check("the B watch sees the B change", InWatchRoot(rB, dirB))
     fs.writeFile(dirA + "/a.txt", "a")
     rA = hA.wait(3000)
-    Check("the A watch sees the A change", rA != void && str(rA).startsWith(dirA))
+    Check("the A watch sees the A change", InWatchRoot(rA, dirA))
     fs.unwatch(wA)
     fs.unwatch(wB)
 
@@ -56,7 +56,7 @@ try {
     time.sleep(0.15)
     fs.writeFile(dirB + "/b2.txt", "b2")
     r = h.wait(3000)
-    Check("a list watch reports the changed root", r != void && str(r).startsWith(dirB))
+    Check("a list watch reports the changed root", InWatchRoot(r, dirB))
     fs.unwatch(wAB)
 
     # ---- nested roots dedup: watching [dirC, dirC] registers once
@@ -64,7 +64,7 @@ try {
     Check("duplicate roots keep one watch id", wDup != void)
     fs.writeFile(dirC + "/c.txt", "c")
     r = fs.waitChange(wDup, 2000)
-    Check("the deduplicated watch still reports changes", r != void && str(r).startsWith(dirC))
+    Check("the deduplicated watch still reports changes", InWatchRoot(r, dirC))
     fs.unwatch(wDup)
 
     # ---- one missing path leaves no watch registered
@@ -83,13 +83,13 @@ try {
     time.sleep(0.15)
     fs.writeFile(dirA + "/a2.txt", "a2")
     r = h.wait(3000)
-    Check("a multi-id wait returns the firing watch's path", r != void && str(r).startsWith(dirA))
+    Check("a multi-id wait returns the firing watch's path", InWatchRoot(r, dirA))
     # the other watch keeps working
     h = co (function() { return fs.waitChange(wB2, 3000) })()
     time.sleep(0.15)
     fs.writeFile(dirB + "/b3.txt", "b3")
     r = h.wait(3000)
-    Check("a watch not involved in the multi-id wait keeps working", r != void && str(r).startsWith(dirB))
+    Check("a watch not involved in the multi-id wait keeps working", InWatchRoot(r, dirB))
     fs.unwatch(wA2)
     fs.unwatch(wB2)
 
@@ -107,7 +107,7 @@ try {
     time.sleep(0.15)
     fs.writeFile(dirB + "/b4.txt", "b4")
     r = h.wait(3000)
-    Check("the surviving watch delivers after the other was unwatched", r != void && str(r).startsWith(dirB))
+    Check("the surviving watch delivers after the other was unwatched", InWatchRoot(r, dirB))
     fs.unwatch(wB3)
 
     # ---- unknown ids in a list are rejected
@@ -127,7 +127,7 @@ try {
     time.sleep(0.15)
     fs.writeFile(dirA + "/a3.txt", "a3")
     r2 = h.wait(2000)
-    Check("the second watch of the same tree delivers", r2 != void && str(r2).startsWith(dirA))
+    Check("the second watch of the same tree delivers", InWatchRoot(r2, dirA))
     fs.unwatch(w1)
     fs.unwatch(w2)
 } finally {

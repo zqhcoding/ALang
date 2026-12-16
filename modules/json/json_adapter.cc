@@ -2,13 +2,13 @@
 #include "cJSON.h"
 
 #include <cerrno>
-#include <cerrno>
 #include <charconv>
 #include <cmath>
 #include <cstring>
 #include <cstdlib>
 #include <cstdio>
 #include <exception>
+#include <mutex>
 #include <string>
 #include <vector>
 #include <algorithm>
@@ -17,6 +17,12 @@
 static LangSlot MkStr(LangModuleApi *api, const char *s) { return api->MakeString(s, strlen(s)); }
 
 static thread_local std::string g_nulMarkerUtf8;
+
+cJSON *JsonParseDocument(const char *text, size_t length, const char **parseEnd) {
+  static std::mutex parseMutex;
+  std::lock_guard<std::mutex> lock(parseMutex);
+  return cJSON_ParseWithLengthOpts(text, length, parseEnd, /*require_null_terminated=*/0);
+}
 
 // cJSON exposes decoded strings as NUL-terminated buffers. Replace the JSON
 // escape for an embedded NUL with a private-use code point before parsing, then
@@ -968,7 +974,7 @@ LangSlot JsonParse(LangModuleApi *api, LangSlot *args, int argc) {
   g_floatMarker = hasSubs ? &floatMarker : nullptr;
 
   const char *parseEnd = nullptr;
-  cJSON *root = cJSON_ParseWithLengthOpts(parseSrc.c_str(), parseSrc.size(), &parseEnd, /*require_null_terminated=*/0);
+  cJSON *root = JsonParseDocument(parseSrc.c_str(), parseSrc.size(), &parseEnd);
   bool usedSubstituted = hasSubs;
   if (!root && hasSubs) {
     // Report errors against the unsubstituted document so offsets/positions
@@ -976,7 +982,7 @@ LangSlot JsonParse(LangModuleApi *api, LangSlot *args, int argc) {
     usedSubstituted = false;
     g_intMarker = nullptr;
     g_floatMarker = nullptr;
-    root = cJSON_ParseWithLengthOpts(effective.c_str(), effective.size(), &parseEnd, /*require_null_terminated=*/0);
+    root = JsonParseDocument(effective.c_str(), effective.size(), &parseEnd);
   }
 
   // Strict mode (jsonc=false) rejects trailing non-whitespace data after a
@@ -1002,8 +1008,7 @@ LangSlot JsonParse(LangModuleApi *api, LangSlot *args, int argc) {
     if (!jsonc && trailingOffset != 0) {
       offset = trailingOffset;
     } else {
-      const char *errPtr = cJSON_GetErrorPtr();
-      offset = errPtr != nullptr ? static_cast<size_t>(errPtr - effective.c_str()) : 0;
+      offset = parseEnd != nullptr ? static_cast<size_t>(parseEnd - effective.c_str()) : 0;
       if (!jsonc) {
         // Strict mode: effective == text, so the offset maps directly to the
         // original text. Point it at the offending comma rather than cJSON's

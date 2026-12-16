@@ -21,18 +21,13 @@
 # pair, configure a file handler, emit records through module functions
 # and a logger object, then verify the file contents.
 
-import os
 import time
 import fs
 import logging
+import path
+import sys
 
-LOG = "/tmp/alang_asan_interceptor_repro.log"
-
-# Start clean; the append-mode handler must create the file.
-try {
-    fs.removeFile(LOG)
-} catch e {
-}
+LOG = path.dirName(fs.realpath(sys.argv[0])) + "/asan_interceptor_" + str(time.timeNs()) + ".log"
 
 logging.basicConfig(logging.DEBUG, "%(levelname)s %(message)s", void, LOG, "a")
 
@@ -57,5 +52,6 @@ time.sleep(0.01)
 logging.error("repro error line")
 assert(fs.readFile(LOG).contains("repro error line"))
 
+logging.shutdown()
 fs.removeFile(LOG)
 <: "asan late-interceptor repro: logging path OK"

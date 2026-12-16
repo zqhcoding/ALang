@@ -66,6 +66,7 @@ struct FsWaitCtx {
   void *timerHandle{nullptr};  // null when no timeout was requested
   bool timedOut{false};        // set by the timeout timer before waking
   bool watchGone{false};       // set by unwatch before waking: wake with void
+  bool published{false};       // guarded by the registry mutex
   std::atomic<int> refs{1};
   std::atomic<bool> dead{false};
   std::string path;  // staged change path (posted before unblock)
@@ -124,10 +125,13 @@ struct ParkedWaiter {
   FsWaitCtx *ctx;
 };
 
-// Registers a parked waiter on every id in ctx->watchIds (the caller holds
-// the first reference; each queue borrows it). Returns false when any watch
-// is already gone.
-bool WaiterRegister(FsWaitCtx *ctx);
+enum class WaitStart { UnknownWatch, Ready, Registered };
+
+// Consumes a queued path or registers the waiter under the same lock.
+// Each waiter queue borrows the reference held by the caller.
+WaitStart WaiterStart(FsWaitCtx *ctx);
+void WaiterPublish(FsWaitCtx *ctx);
+void WaiterTimeout(FsWaitCtx *ctx);
 // Removes a parked waiter from every queue it is registered under (timeout
 // cleanup, abandon, and the wake path's post-handoff bookkeeping). Returns
 // false when it was already consumed by an arrival.

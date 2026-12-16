@@ -16,6 +16,8 @@
 
 #ifndef _WIN32
 #include <sys/wait.h>
+#else
+#include <thread>
 #endif
 
 namespace lang {
@@ -161,14 +163,25 @@ int CaptureChild(const std::string &exePath, const std::vector<std::string> &arg
   SECURITY_ATTRIBUTES sa{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
   HANDLE outRead = nullptr;
   HANDLE outWrite = nullptr;
-  if (!CreatePipe(&outRead, &outWrite, &sa, 0) || !SetHandleInformation(outRead, HANDLE_FLAG_INHERIT, 0)) {
+  HANDLE errRead = nullptr;
+  HANDLE errWrite = nullptr;
+  auto closePipes = [&] {
+    for (HANDLE handle : {outRead, outWrite, errRead, errWrite}) {
+      if (handle != nullptr) {
+        CloseHandle(handle);
+      }
+    }
+  };
+  if (!CreatePipe(&outRead, &outWrite, &sa, 0) || !SetHandleInformation(outRead, HANDLE_FLAG_INHERIT, 0) ||
+      !CreatePipe(&errRead, &errWrite, &sa, 0) || !SetHandleInformation(errRead, HANDLE_FLAG_INHERIT, 0)) {
+    closePipes();
     return -1;
   }
   STARTUPINFOA si{};
   si.cb = sizeof(si);
   si.dwFlags = STARTF_USESTDHANDLES;
   si.hStdOutput = outWrite;
-  si.hStdError = outWrite;
+  si.hStdError = errWrite;
   si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
   std::string cmdline = "\"" + exePath + "\"";
   for (const auto &a : args) {
@@ -176,17 +189,22 @@ int CaptureChild(const std::string &exePath, const std::vector<std::string> &arg
   }
   PROCESS_INFORMATION pi{};
   if (!CreateProcessA(nullptr, cmdline.data(), nullptr, nullptr, TRUE, 0, nullptr, nullptr, &si, &pi)) {
-    CloseHandle(outRead);
-    CloseHandle(outWrite);
+    closePipes();
     return -1;
   }
   CloseHandle(outWrite);
-  char buf[4096];
-  DWORD n = 0;
-  while (ReadFile(outRead, buf, sizeof(buf), &n, nullptr) && n > 0) {
-    outText->append(buf, n);
-  }
-  CloseHandle(outRead);
+  CloseHandle(errWrite);
+  auto drain = [](HANDLE pipe, std::string *text) {
+    char buf[4096];
+    DWORD n = 0;
+    while (ReadFile(pipe, buf, sizeof(buf), &n, nullptr) && n > 0) {
+      text->append(buf, n);
+    }
+    CloseHandle(pipe);
+  };
+  std::thread errReader(drain, errRead, errText);
+  drain(outRead, outText);
+  errReader.join();
   WaitForSingleObject(pi.hProcess, INFINITE);
   DWORD code = 0;
   GetExitCodeProcess(pi.hProcess, &code);

@@ -2836,14 +2836,9 @@ void TraceCompiler::CompileLoadAttr(const IrNode &node, IrRef result) {
     // recording): the helper flags *status (full 64-bit write) - side exit
     // instead of using the meaningless 0.0 return. Check BEFORE staging
     // XMM0 over kResultOff.
-    // The Jcc fires with the 9 pushes + the XMM save frame still on the
-    // stack - the side-exit stub must discard them before its pops. Win64
-    // adds 32 bytes of shadow space around the call.
-#ifdef _WIN32
-    exitStackFixup_[node.exitId] = 9 * 8 + 56 + 32;
-#else
-    exitStackFixup_[node.exitId] = 9 * 8 + 56;
-#endif
+    // The status guard runs after Win64 shadow space has been released.
+    // Only the saved GP registers and the XMM save frame remain.
+    exitStackFixup_[node.exitId] = 9 * 8 + kTotalSub;
     emitter_.EmitMovRegMem(X86Emitter::R11, X86Emitter::RSP, kResultOff);
     emitter_.EmitCmpRegImm32(X86Emitter::R11, 0);
     size_t statusPatch = emitter_.CurrentOffset() + 2;

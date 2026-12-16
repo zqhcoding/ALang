@@ -290,7 +290,7 @@ class Scanner {
 
   // Decodes a quoted JSON string slice (both quotes included) via cJSON.
   std::string DecodeJsonString(size_t start, size_t end) const {
-    cJSON *item = cJSON_ParseWithLengthOpts(text_.c_str() + start, end - start, nullptr, 0);
+    cJSON *item = JsonParseDocument(text_.c_str() + start, end - start, nullptr);
     if (item == nullptr || !cJSON_IsString(item)) {
       if (item != nullptr) {
         cJSON_Delete(item);

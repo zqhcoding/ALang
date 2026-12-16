@@ -8,7 +8,9 @@
 import codec
 import fs
 import os
+import path
 import sys
+import time
 
 failures = ""
 
@@ -28,19 +30,16 @@ if d != "abc" {
 
 # Arms 2-3 run a child that feeds raw invalid bytes to the encoders; the
 # child writes each encoded form to a file and the parent checks the bytes.
-SCRATCH = "/tmp/alang_codec_raw_guard"
-if fs.exists(SCRATCH) {
-    fs.removeTree(SCRATCH)
-}
+SCRATCH = path.dirName(fs.realpath(sys.argv[0])) + "/codec_raw_" + str(time.timeNs())
 fs.mkDir(SCRATCH)
-RAW = SCRATCH + "/raw.bin"
 CHILD = SCRATCH + "/child.al"
-# f5 80 80 80 = one invalid F5 head + three stray continuation bytes.
-fs.writeBytes(RAW, b"\xf5\x80\x80\x80")
-fs.writeFile(CHILD, "import codec\nimport fs\ns = readRaw(4)\nu16 = codec.encode(s, \"utf-16le\")\nfs.writeBytes(\"" + SCRATCH + "/u16.bin\", u16)\ngb = codec.encode(s, \"gb18030\")\nfs.writeBytes(\"" + SCRATCH + "/gb.bin\", gb)\nl1 = codec.encode(s, \"latin-1\")\nfs.writeBytes(\"" + SCRATCH + "/l1.bin\", l1)\n<: \"child-ok\"\n")
+fs.writeFile(CHILD, "import codec\nimport fs\nimport path\nimport sys\ndir = path.dirName(sys.argv[0])\ns = readRaw(4)\nfs.writeBytes(dir + \"/u16.bin\", codec.encode(s, \"utf-16le\"))\nfs.writeBytes(dir + \"/gb.bin\", codec.encode(s, \"gb18030\"))\nfs.writeBytes(dir + \"/l1.bin\", codec.encode(s, \"latin-1\"))\n")
 
-DEVNULL = sys.platform == "windows" ? "NUL" : "/dev/null"
-rc = os.system("\"" + os.getEnv("AL_BIN", "output/bin/al") + "\" \"" + CHILD + "\" < \"" + RAW + "\" > " + DEVNULL + " 2>&1")
+# One invalid F5 head and three stray continuation bytes.
+encoder = os.spawn([sys.executable, CHILD])
+encoder.writeBytes(b"\xf5\x80\x80\x80")
+encoder.closeStdin()
+rc = encoder.wait()
 if rc != 0 {
     failures += "encoder child failed rc=" + str(rc) + "; "
 } else {

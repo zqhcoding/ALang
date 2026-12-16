@@ -75,7 +75,7 @@ $categories = @(
     "fs", "time", "os", "json", "math", "sys", "signal", "debug", "path",
     "io", "exception", "graph", "error", "integration", "cache", "void", "builtin", "repl", "safety",
     "coroutine", "socket", "http", "pty", "gc", "re", "lsp", "error_lineno", "jit", "native", "cli",
-    "native_module", "module_dedup", "watchdog", "fuzz"
+    "native_module", "module_dedup", "watchdog", "codec", "eventloop", "fuzz"
 )
 
 # Checkpointed runs (mirror tests/run.sh): every verdict is appended to a
@@ -388,7 +388,7 @@ if (Test-Path $cmakeCache) {
     }
     $libLine = Select-String -Path $cmakeCache -Pattern "LIB_EAY_RELEASE:FILEPATH=(.+)[\\/](libcrypto|libeay32)\.lib" | Select-Object -First 1
     if ($libLine) {
-        $script:OpensslLib = Split-Path -Parent $libLine.Matches[0].Groups[1].Value
+        $script:OpensslLib = $libLine.Matches[0].Groups[1].Value.Trim()
     }
 }
 
@@ -617,7 +617,7 @@ function Invoke-SingleTest {
             $inputBytes = [System.IO.File]::ReadAllBytes($inputFile)
         }
         $combinedOut = ""
-        $exitCode = 0
+        $exitCodes = @()
         foreach ($modeArgs in $testModes) {
             $alArgs = @($modeArgs)
             $alArgs += ,$TestFile
@@ -627,9 +627,7 @@ function Invoke-SingleTest {
             # unrecovered panic emits the bare "panic: ..." line there on
             # every platform), so .expected patterns must see stderr.
             $combinedOut = "$combinedOut$($result.Output)`n$($result.StdErr)`n"
-            if ($result.ExitCode -ne 0 -and $exitCode -eq 0) {
-                $exitCode = $result.ExitCode
-            }
+            $exitCodes += $result.ExitCode
         }
         $output = $combinedOut
 
@@ -663,7 +661,7 @@ function Invoke-SingleTest {
         }
 
         $ok = $true
-        if ($expExitCode -ne "any" -and $exitCode -ne $expExitCode) {
+        if ($expExitCode -ne "any" -and @($exitCodes | Where-Object { $_ -ne $expExitCode }).Count -gt 0) {
             $ok = $false
         }
         foreach ($p in $patterns) {
@@ -708,6 +706,9 @@ function Invoke-SingleTest {
         } else {
             Write-Host "FAIL"
             Book-Verdict "FAIL" $key
+            Write-Host "Exit code: $($result.ExitCode)"
+            if ($result.Output) { Write-Host $result.Output }
+            if ($result.StdErr) { Write-Host $result.StdErr }
             $script:OnePassed = 0
         }
     }
@@ -1622,7 +1623,7 @@ try {
         # intersect with the selection and skip it when nothing remains. The
         # eager form pins the full pool: the hand-off amplifier needs workers
         # even for spawn-less tests.
-        $stressCats = @("coroutine", "socket", "http", "time", "native_module")
+        $stressCats = @("coroutine", "eventloop", "socket", "http", "time", "native_module")
         $stressEffective = if ($filteredCats.Count -gt 0) {
             @($stressCats | Where-Object { $filteredCats -contains $_ })
         } else {

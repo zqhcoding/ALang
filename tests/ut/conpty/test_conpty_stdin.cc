@@ -9,7 +9,7 @@
 // Scenarios:
 //   miniread.al   record/pipe byte ordering: 'h','i' (records) then '\r' (pipe)
 //   read3.al      per-key records across three readRaw(1) calls
-//   readline.al   review #1: readLine blocks on unterminated keystrokes, then "hi\r"
+//   readline.al   readLine blocks on unterminated keystrokes, then returns "hi"
 //   readraw3.al   review #2: readRaw(3) accumulates across keystroke entries
 //
 // The al.exe path comes from $env:AL_TEST_BIN (set by tests/run.ps1); the repo
@@ -256,6 +256,7 @@ static bool RunScenario(const std::string &alBin, const std::string &scriptPath,
 
   // Feed the keystroke script. '@' + number = sleep, '\' escapes; everything
   // else is a literal byte written to the console input.
+  bool exitedBeforeEnter = false;
   size_t i = 0;
   while (i < script.size()) {
     char c = script[i];
@@ -312,6 +313,9 @@ static bool RunScenario(const std::string &alBin, const std::string &scriptPath,
         }
       }
       char one[2] = {byte, 0};
+      if (byte == '\r' && expected == "READLINE_OK") {
+        exitedBeforeEnter = WaitForSingleObject(pty.hProcess, 0) != WAIT_TIMEOUT;
+      }
       PtyWrite(&pty, one);
       i += adv;
       continue;
@@ -329,6 +333,10 @@ static bool RunScenario(const std::string &alBin, const std::string &scriptPath,
   DWORD exitCode = PtyWait(&pty, timeoutMs);
   std::string output = PtyOutput(&pty);
 
+  if (exitedBeforeEnter) {
+    fprintf(stderr, "  [FAIL] %s: readLine exited before Enter\n", scriptPath.c_str());
+    return false;
+  }
   if (output.find(expected) != std::string::npos) {
     printf("  [PASS] %s (exit=%lu)\n", scriptPath.c_str(), exitCode);
     return true;

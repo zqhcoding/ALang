@@ -6,7 +6,8 @@ import sys
 # resolve edge cases
 cwd = os.getCwd()
 cwdSlash = path.toSlash(cwd)
-assert(path.resolve("relative/path") == cwdSlash + "/relative/path")
+prefix = cwdSlash.endsWith("/") ? cwdSlash : cwdSlash + "/"
+assert(path.resolve("relative/path") == prefix + "relative/path")
 assert(path.resolve() == cwdSlash)
 if sys.platform == "windows" {
   # On Windows, /absolute is drive-relative, not truly absolute

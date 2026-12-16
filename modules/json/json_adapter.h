@@ -10,6 +10,10 @@ LangSlot JsonStringify(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot JsonDumps(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot JsonLoads(LangModuleApi *api, LangSlot *args, int argc);
 
+struct cJSON;
+// cJSON writes a shared error record even when the caller supplies parseEnd.
+cJSON *JsonParseDocument(const char *text, size_t length, const char **parseEnd);
+
 // Escape a raw UTF-8 string into a quoted JSON string literal (quotes included).
 // The view may embed NUL bytes: control bytes escape as \u00xx instead of
 // truncating the payload at the first one.

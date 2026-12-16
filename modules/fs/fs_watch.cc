@@ -129,7 +129,9 @@ std::unique_ptr<WatchEntry> WatchRegistry::Take(int id) {
       // park reference.
       ctx->watchGone = true;
       WaiterRemoveAllLocked(ctx);
-      PostWake(ctx);
+      if (ctx->published) {
+        PostWake(ctx);
+      }
     }
   }
   return entry;
@@ -145,18 +147,44 @@ WatchEntry *WatchRegistry::GetLocked(int id) {
   return found == watches_.end() ? nullptr : found->second.get();
 }
 
-bool WaiterRegister(FsWaitCtx *ctx) {
+WaitStart WaiterStart(FsWaitCtx *ctx) {
   WatchRegistry &reg = WatchRegistry::Instance();
   std::lock_guard<std::mutex> lock(reg.mu);
   for (int id : ctx->watchIds) {
     if (reg.GetLocked(id) == nullptr) {
-      return false;
+      return WaitStart::UnknownWatch;
+    }
+  }
+  for (int id : ctx->watchIds) {
+    auto &paths = reg.GetLocked(id)->pendingPaths;
+    if (!paths.empty()) {
+      ctx->path = std::move(paths.front());
+      paths.erase(paths.begin());
+      return WaitStart::Ready;
     }
   }
   for (int id : ctx->watchIds) {
     gWaitersByWatch[id].push_back(ctx);
   }
-  return true;
+  return WaitStart::Registered;
+}
+
+void WaiterPublish(FsWaitCtx *ctx) {
+  std::lock_guard<std::mutex> lock(WatchRegistry::Instance().mu);
+  ctx->published = true;
+  if (ctx->timedOut || ctx->watchGone || !ctx->path.empty()) {
+    PostWake(ctx);
+  }
+}
+
+void WaiterTimeout(FsWaitCtx *ctx) {
+  std::lock_guard<std::mutex> lock(WatchRegistry::Instance().mu);
+  if (WaiterRemoveAllLocked(ctx) && !ctx->dead.load(std::memory_order_acquire)) {
+    ctx->timedOut = true;
+    if (ctx->published) {
+      PostWake(ctx);
+    }
+  }
 }
 
 bool WaiterRemove(FsWaitCtx *ctx) {
@@ -222,9 +250,9 @@ void BackendArrived(int watchId, const std::string &changePath) {
       while (!queue.empty()) {
         FsWaitCtx *ctx = queue.front();
         queue.pop_front();
-        // The queue borrows the park reference (no own hold): timeout and
-        // abandon remove themselves from the queue, so an entry here is a
-        // live park. Hand the borrow to the wake path.
+        if (ctx->dead.load(std::memory_order_acquire)) {
+          continue;
+        }
         ctx->path = changePath;
         wakeCtx = ctx;
         handed = true;
@@ -234,8 +262,10 @@ void BackendArrived(int watchId, const std::string &changePath) {
         gWaitersByWatch.erase(queueIt);
       }
       if (handed) {
-        // The queue's borrow transferred to the wake path: the post carries
-        // the release.
+        WaiterRemoveAllLocked(wakeCtx);
+        if (wakeCtx->published) {
+          PostWake(wakeCtx);
+        }
       }
     }
     if (!handed) {
@@ -246,9 +276,6 @@ void BackendArrived(int watchId, const std::string &changePath) {
         entry->pendingPaths.push_back(changePath);
       }
     }
-  }
-  if (wakeCtx != nullptr) {
-    PostWake(wakeCtx);
   }
 }
 

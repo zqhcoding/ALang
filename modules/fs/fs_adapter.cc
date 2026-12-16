@@ -4120,16 +4120,7 @@ void FsWaitChangeCtxRelease(FsWaitChangeCtx *ctx) { fswatch::WaitCtxRelease(ctx)
 // Timeout timer (event loop thread): stage the marker and wake. The resumed
 // FsWaitChange releases the park hold after reading the marker.
 void FsWaitChangeTimeout(void *rawCtx, int, uint32_t) {
-  auto *ctx = static_cast<FsWaitChangeCtx *>(rawCtx);
-  ctx->timedOut = true;
-  // The wake needs the in-flight hold; the park hold is released by the
-  // resumed call. The marker is staged before the unblock (wake discipline).
-  ctx->api->PostEventLoopCallback(
-    [](void *raw) {
-      auto *c = static_cast<FsWaitChangeCtx *>(raw);
-      c->api->CoroUnblockByContext(c->api, c);
-    },
-    rawCtx);
+  fswatch::WaiterTimeout(static_cast<FsWaitChangeCtx *>(rawCtx));
 }
 
 void FsWaitChangeCleanup(void *rawCtx) {
@@ -4192,44 +4183,33 @@ LangSlot FsWaitChange(LangModuleApi *api, LangSlot *args, int argc) {
 
   auto *ctx = static_cast<FsWaitChangeCtx *>(api->resumeContext);
   if (ctx == nullptr) {
-    // First call: drain the accumulated paths without parking (the first
-    // watch that holds a queued path hands it over).
-    for (int id : ids) {
-      fswatch::WatchEntry *entry = fswatch::WatchRegistry::Instance().Get(id);
-      if (entry == nullptr) {
-        api->ThrowTypedError(api, "OSError", "waitChange: unknown watch id");
-        return api->MakeVoid();
-      }
-      {
-        std::lock_guard<std::mutex> lock(fswatch::WatchRegistry::Instance().mu);
-        if (!entry->pendingPaths.empty()) {
-          std::string path = entry->pendingPaths.front();
-          entry->pendingPaths.erase(entry->pendingPaths.begin());
-          return api->MakeString(path.c_str(), path.size());
-        }
-      }
-    }
-    // Park: register the waiter on every watch, arm the timeout, yield. On
-    // resume the VM re-calls this native function with resumeContext set.
     ctx = new FsWaitChangeCtx();
-    ctx->watchIds = ids;
+    ctx->watchIds = std::move(ids);
     ctx->api = api;
+    const auto start = fswatch::WaiterStart(ctx);
+    if (start == fswatch::WaitStart::UnknownWatch) {
+      FsWaitChangeCtxRelease(ctx);
+      api->ThrowTypedError(api, "OSError", "waitChange: unknown watch id");
+      return api->MakeVoid();
+    }
+    if (start == fswatch::WaitStart::Ready) {
+      std::string path = std::move(ctx->path);
+      FsWaitChangeCtxRelease(ctx);
+      return api->MakeString(path.c_str(), path.size());
+    }
     if (hasTimeout) {
       ctx->timerHandle = api->AddEventLoopTimer(static_cast<uint32_t>(timeoutMs), FsWaitChangeTimeout, ctx);
     }
-    if (!fswatch::WaiterRegister(ctx)) {
-      // One of the watches was unwatched between the lookup and the
-      // registration: wake with void immediately. The timeout timer must
-      // not outlive the park - a later firing would dereference the freed
-      // context.
-      if (ctx->timerHandle != nullptr && api->DelEventLoopTimer != nullptr) {
-        api->DelEventLoopTimer(ctx->timerHandle);
-        ctx->timerHandle = nullptr;
+    try {
+      if (api->CoroBlockWithAbandon(api, ctx, FsWaitChangeCleanup, FsWaitChangeAbandon) != 0) {
+        FsWaitChangeCleanup(ctx);
+        return api->MakeVoid();
       }
-      FsWaitChangeCtxRelease(ctx);
-      return api->MakeVoid();
+    } catch (...) {
+      FsWaitChangeCleanup(ctx);
+      throw;
     }
-    api->CoroBlockWithAbandon(api, ctx, FsWaitChangeCleanup, FsWaitChangeAbandon);
+    fswatch::WaiterPublish(ctx);
     return api->MakeVoid();
   }
 

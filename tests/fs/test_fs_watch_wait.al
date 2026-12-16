@@ -9,15 +9,16 @@
 
 import fs
 import os
+import path
+import sys
 import time
 
-isWin = os.uname()["sysname"] == "Windows"
-watchDir = void
-if isWin {
-    watchDir = str(os.getEnv("TEMP")) + "\\al_fs_watch_guard_" + str(time.timeNs())
-} else {
-    watchDir = "/tmp/al_fs_watch_guard_" + str(time.timeNs())
+if sys.argv.len == 3 && sys.argv[1] == "write-fixture" {
+    fs.writeFile(sys.argv[2], "one")
+    exit(0)
 }
+scriptPath = fs.realpath(sys.argv[0])
+watchDir = path.dirName(scriptPath) + "/watch_guard_" + str(time.timeNs())
 fs.mkDir(watchDir)
 
 # ---- 1. A change arriving while a waiter is parked wakes it with the path.
@@ -27,18 +28,12 @@ function Waiter(id, ms) {
 }
 h = co Waiter(wid, 5000)
 time.sleep(0.15)
-fs.writeFile(watchDir + "/created.txt", "one")
+writer = os.spawn([sys.executable, scriptPath, "write-fixture", watchDir + "/created.txt"])
 r = h.wait(5000)
-assert(r != void, "a created file wakes the parked waiter")
-assert(str(r).startsWith(watchDir), "the event carries the changed path, got " + str(r))
-# macOS kqueue reports a structural change as the directory path (with the
-# direct children enumerated in the same batch); Linux inotify and Windows
-# RDCW name the changed file directly. The path is inside the watched tree
-# on every platform.
-if str(r).endsWith("created.txt") {
-    <: "event names the file (Linux/Windows form)"
-} else {
-    <: "event names the directory (macOS kqueue form)"
+assert(writer.wait() == 0, "the writer process exits successfully")
+assert(r != void, "a file created by another process wakes the parked waiter")
+assert(fs.realpath(r) == fs.realpath(watchDir + "/created.txt"), "the event carries the changed file path, got " + str(r))
+while fs.waitChange(wid, 100) != void {
 }
 
 # ---- 2. A content write to an existing file fires a change event.
@@ -48,17 +43,25 @@ fs.writeFile(watchDir + "/created.txt", "two")
 r = h.wait(5000)
 assert(r != void, "a content write to an existing file fires a change event")
 assert(str(r).endsWith("created.txt"), "the content event names the file, got " + str(r))
+while fs.waitChange(wid, 100) != void {
+}
 
 # ---- 3. Paths arriving with no waiter parked are handed to the next
 #         waitChange immediately.
 fs.writeFile(watchDir + "/early.txt", "early")
-r = fs.waitChange(wid, 2000)
-assert(r != void, "a path that arrived before the wait is returned immediately")
-assert(str(r).startsWith(watchDir), "the queued path is inside the watch tree, got " + str(r))
+earlyPath = fs.realpath(watchDir + "/early.txt")
+deadline = time.monotonicMs() + 2000
+r = void
+while time.monotonicMs() < deadline {
+    r = fs.waitChange(wid, 100)
+    if r != void && fs.realpath(r) == earlyPath {
+        break
+    }
+}
+assert(r != void && fs.realpath(r) == earlyPath, "the queue delivers the early file, got " + str(r))
 
 # ---- 4. A timeout wakes the parked waiter with void. First drain the rest
-#         of the batch: a structural change reports the directory and its
-#         children as separate events.
+#         of the batch: one write can produce multiple OS notifications.
 r = fs.waitChange(wid, 100)
 while r != void {
     r = fs.waitChange(wid, 100)

@@ -6,15 +6,13 @@
 # change path; fs.unwatch stops a watch and wakes its waiters with void.
 
 import fs
-import os
+import path
+import sys
 import time
 
-# On Windows the delivered event path carries the drive prefix, so the base
-# must be absolute in the same spelling the events use.
-isWin = os.uname()["sysname"] == "Windows"
-stamp = str(time.timeNs())
-dirA = isWin ? str(os.getEnv("TEMP")) + "\\al_fs_watch_spec_a_" + stamp : "/tmp/al_fs_watch_spec_a_" + stamp
-dirB = isWin ? str(os.getEnv("TEMP")) + "\\al_fs_watch_spec_b_" + stamp : "/tmp/al_fs_watch_spec_b_" + stamp
+base = path.join(path.dirName(fs.realpath(sys.argv[0])), "watch_spec_" + str(time.timeNs()))
+dirA = base + "_a"
+dirB = base + "_b"
 fs.mkDir(dirA)
 fs.mkDir(dirB)
 try {
@@ -37,7 +35,7 @@ try {
 
     fs.writeFile(dirB + "/x.txt", "x")
     r = fs.waitChange([widA, widAB, widDup], 3000)
-    assert(r != void && str(r).startsWith(dirB), "a multi-id wait returns the change path, got " + str(r))
+    assert(r != void && fs.realpath(r) == fs.realpath(dirB + "/x.txt"), "a multi-id wait returns the change path, got " + str(r))
 
     r = fs.waitChange(widA, 150)
     assert(r == void, "an idle watch times out with void")

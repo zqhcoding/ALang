@@ -71,8 +71,8 @@ if !out.contains("probe-ok") {
 
 # Arm 4: negative numbers stay plausible values.
 out = run("--max-heap -1 \"" + ARGVSCRIPT + "\"")
-# The child echoes argv with the native separator spelling.
-if !out.replace("\\", "/").contains(ARGVSCRIPT) {
+# The interpreter can canonicalize the entry path to a different drive alias.
+if !out.replace("\\", "/").trim().endsWith("/alang_cli_options_family/argv.al]") {
     failures += "negative number value broke the run; got: " + out + "; "
 }
 

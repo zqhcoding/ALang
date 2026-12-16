@@ -14,7 +14,8 @@
 # reloaded the whole directory.
 
 import fs
-import os
+import path
+import sys
 import time
 
 failCount = {"n": 0}
@@ -25,8 +26,7 @@ function Check(name, cond) {
     }
 }
 
-isMac = os.uname()["sysname"] == "Darwin"
-dirD = "/tmp/al_fs_watch_snap_" + str(time.timeNs())
+dirD = path.dirName(fs.realpath(sys.argv[0])) + "/watch_snap_" + str(time.timeNs())
 fs.mkDir(dirD)
 fs.writeFile(dirD + "/one.txt", "one")
 fs.writeFile(dirD + "/two.txt", "two")
@@ -77,14 +77,5 @@ try {
     fs.removeTree(dirD)
 }
 
-if !isMac {
-    # The snapshot contract is macOS-specific (Linux inotify and Windows
-    # RDCW name the changed file natively); on those platforms this file
-    # still runs the fixture end-to-end as a cross-platform guard.
-    print("PASS fs watch dir snapshot (non-macOS: native granularity)")
-} else if failCount["n"] == 0 {
-    print("PASS fs watch dir snapshot")
-} else {
-    print("fs watch dir snapshot: " + str(failCount["n"]) + " failures")
-    assert(false)
-}
+assert(failCount["n"] == 0, "directory watch reported incorrect change paths")
+print("PASS fs watch dir snapshot")

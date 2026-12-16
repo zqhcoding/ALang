@@ -9,16 +9,14 @@
 import fs
 import json
 import os
+import path
 import sys
 import time
 
 # Scratch root for lsp fixtures and workspaces, and its file-URI form.
-# Windows needs the drive form "file:///C:/..." while POSIX uses
-# "file:///tmp/..."; both fall out of fileUri() with forward-slash paths.
-tmpBase = "/tmp"
-if sys.platform == "windows" {
-    tmpBase = os.getEnv("TEMP", ".").replace("\\", "/")
-}
+# Windows needs a drive in the file URI. Keep the fixtures beside the tests.
+tmpBase = path.toSlash(path.dirName(fs.realpath(sys.argv[0]))) + "/.lsp-fixtures"
+fs.mkDir(tmpBase, existOk=true)
 
 function fileUri(p) {
     if sys.platform == "windows" {

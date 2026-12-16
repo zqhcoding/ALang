@@ -6,6 +6,7 @@
 # truncate flushes buffered bytes so the on-disk content is observable.
 import fs
 import os
+import path
 import sys
 
 failures = ""
@@ -62,7 +63,7 @@ if mk == 0 {
     if !fs.isLink(dir + "/link.txt") {
         failures += "isLink missed a plain symlink; "
     }
-    tildeSpelled = "~/../../" + dir + "/link.txt"
+    tildeSpelled = "~/" + path.relative(fs.realpath(os.getEnv("HOME")), fs.realpath(dir)) + "/link.txt"
     if !fs.isLink(tildeSpelled) {
         failures += "isLink did not expand the tilde prefix; "
     }

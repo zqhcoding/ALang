@@ -3,7 +3,7 @@
 - **分类**: 原生模块（json / 线程安全）
 - **风险**: 低。竞争的是 cJSON 用来记录最近一次解析错误位置的全局变量。并发的 `json.parse` 之间互相覆盖这个位置，出错时适配层读到的可能是另一次调用的错误位置。解析结果本身不受影响。
 - **日期**: 2026-12-13
-- **状态**: open
+- **状态**: tofix（实现已修改，待 TSan 复验）
 
 ## 现象（实测）
 
@@ -46,3 +46,9 @@ cJSON 把最近一次解析的错误位置保存在进程级的全局变量 `glo
 ```
 
 退出码为 139，标准错误里有两条 `WARNING: ThreadSanitizer: data race`，位置是 `cJSON_ParseWithLengthOpts`，全局变量名是 `global_error`。
+
+## 修复与验证（2026-12-15）
+
+JSON 解码与 JSONC 编辑共用一个解析入口。该入口用同一把互斥锁保护所有 cJSON 解析调用。解码错误位置直接取自该次解析的 `parseEnd`，适配层不再读取全局错误位置。锁的范围只包含第三方解析调用。
+
+macOS arm64、Linux x86_64 和 Windows x64 的 Release 构建中，JSON 类目均通过默认、单 worker 和强制并行轮。`test_co_module_race_family.al` 在 macOS 上通过上述三轮和调度压力轮。还需在 TSan 构建中确认 `global_error` 报告消失。

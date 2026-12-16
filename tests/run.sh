@@ -44,29 +44,33 @@ else
     TIMEOUT_CMD=""
 fi
 # Execute a test once across its mode list. Sets RUN_OUTPUT (combined
-# stdout+stderr) and RUN_EXIT_CODE (the last mode's exit code; 124 breaks
-# the loop early - a hang is not worth retrying inside one attempt).
+# stdout+stderr), RUN_EXIT_CODES, and RUN_EXIT_CODE (the first nonzero exit
+# code, except that a timeout ends the attempt and takes precedence).
 exec_test_runs() {
     local tf="$1" inf="$2" budget="$3" renv="$4" nenv="$5"
     shift 5
-    local run_opts rc
+    local run_opts rc temp_out="$SUITE_TMP_DIR/test_output"
     RUN_OUTPUT=""
     RUN_EXIT_CODE=0
+    RUN_EXIT_CODES=()
     for run_opts in "$@"; do
         rc=0
         # `|| rc=$?` keeps the capture set-e-safe: a plain failing statement
         # here would abort the whole suite before the exit code lands in rc
         # (the standard pass/fail path runs outside any set +e region).
         if [ -f "$inf" ]; then
-            timeout_run $budget env $renv $nenv $AL_TEST_BIN $run_opts "$tf" < "$inf" > /tmp/al_test_out.$$ 2>&1 || rc=$?
+            timeout_run $budget env $renv $nenv $AL_TEST_BIN $run_opts "$tf" < "$inf" > "$temp_out" 2>&1 || rc=$?
         else
-            timeout_run $budget env $renv $nenv $AL_TEST_BIN $run_opts "$tf" > /tmp/al_test_out.$$ 2>&1 || rc=$?
+            timeout_run $budget env $renv $nenv $AL_TEST_BIN $run_opts "$tf" > "$temp_out" 2>&1 || rc=$?
         fi
-        RUN_OUTPUT="$RUN_OUTPUT$(cat /tmp/al_test_out.$$)"$'\n'
-        rm -f /tmp/al_test_out.$$
-        RUN_EXIT_CODE=$rc
+        RUN_OUTPUT="$RUN_OUTPUT$(cat "$temp_out")"$'\n'
+        RUN_EXIT_CODES+=("$rc")
         if [ $rc -eq 124 ]; then
+            RUN_EXIT_CODE=$rc
             break
+        fi
+        if [ "$RUN_EXIT_CODE" -eq 0 ]; then
+            RUN_EXIT_CODE=$rc
         fi
     done
 }
@@ -615,7 +619,7 @@ run_one_test() {
         # flake once per round; a failing verdict gets exactly one re-run
         # before the FAIL bookkeeping. Timeouts do not retry (a hang doubles
         # the cost for a likely-genuine verdict).
-        local p
+        local p mode_exit
         while :; do
             exec_test_runs "$test_file" "$input_file" $test_budget "$ROUND_ENV" "$NATIVE_ENV$extra_env" "${test_modes[@]}"
             combined_out="$combined_out$RUN_OUTPUT"
@@ -646,8 +650,12 @@ run_one_test() {
 
             ok=true
             # Check exit code
-            if [ "$exp_exit_code" != "any" ] && [ "$exit_code" -ne "$exp_exit_code" 2>/dev/null ]; then
-                ok=false
+            if [ "$exp_exit_code" != "any" ]; then
+                for mode_exit in "${RUN_EXIT_CODES[@]}"; do
+                    if [ "$mode_exit" -ne "$exp_exit_code" ]; then
+                        ok=false
+                    fi
+                done
             fi
             # Check all patterns appear in output
             for p in "${patterns[@]}"; do
@@ -732,6 +740,9 @@ run_one_test() {
         else
             echo "✗ FAIL"
             verdict "FAIL" "$category/$test_name"
+            if [ -n "$leak_report" ]; then
+                printf '%s\n' "$leak_report" >&2
+            fi
             ONE_PASSED=0
         fi
     fi
@@ -1111,6 +1122,7 @@ run_test_round() {
                 echo "    ⚡ Build failed for $ut_name"
                 failed_tests+=("ut/$ut_name")
                 ut_total=$((ut_total + 1))
+                echo "VERDICT FAIL ut/$ut_name 0" >> "$VERDICT_LOG_FILE"
                 continue
             fi
             echo "  Running $ut_name ..."
@@ -1433,13 +1445,13 @@ print_final_summary() {
 
 # Per-run scratch dir for UT artifacts (archive, object dir, test binaries).
 # Never share them across concurrent runs, even across trees.
-SUITE_TMP_DIR="$(mktemp -d /tmp/alang_suite_XXXXXX)"
+SUITE_TMP_DIR="$(mktemp -d "$STATE_DIR/suite_XXXXXX")"
 
 # Per-tree suite lock: two concurrent runs in the same tree corrupt each
 # other (shared .alc cache clears, fixed test ports, shared UT artifacts in
-# /tmp) and produce confusing false failures. The lock is mkdir-based with a
+# the run state directory) and produce confusing false failures. The lock is mkdir-based with a
 # stale-pid takeover so a crashed run cannot wedge the tree permanently.
-SUITE_LOCK_DIR="/tmp/alang_suite_lock_$(echo "$PROJECT_ROOT" | LC_ALL=C md5 -q 2>/dev/null || echo "$PROJECT_ROOT" | LC_ALL=C sed 's|/|_|g')"
+SUITE_LOCK_DIR="$STATE_DIR/suite.lock"
 if ! mkdir "$SUITE_LOCK_DIR" 2>/dev/null; then
     lock_pid="$(cat "$SUITE_LOCK_DIR/pid" 2>/dev/null || true)"
     if [ -n "$lock_pid" ] && ! kill -0 "$lock_pid" 2>/dev/null; then

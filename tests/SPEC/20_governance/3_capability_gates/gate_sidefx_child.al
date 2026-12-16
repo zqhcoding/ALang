@@ -14,7 +14,8 @@ import socket
 import sys
 
 op = sys.argv[1]
-FX = "/tmp/alang_gate_fx"
+FX = sys.argv.len >= 4 ? sys.argv[2] : "/tmp/alang_gate_fx"
+OTHER = sys.argv.len >= 4 ? sys.argv[3] : "/tmp/alang_gate_fx_other"
 
 try {
   if op == "fs.writeFile" {
@@ -34,11 +35,11 @@ try {
   } else if op == "fs.copyTree" {
     fs.copyTree(FX + "/ctree", FX + "/ctree_copy")
   } else if op == "fs.renameCross" {
-    fs.rename("/tmp/alang_gate_fx_other/ren_src.txt", FX + "/ren_cross.txt")
+    fs.rename(OTHER + "/ren_src.txt", FX + "/ren_cross.txt")
   } else if op == "fs.copyFileCross" {
-    fs.copyFile("/tmp/alang_gate_fx_other/cp_src.txt", FX + "/cp_dst.txt")
+    fs.copyFile(OTHER + "/cp_src.txt", FX + "/cp_dst.txt")
   } else if op == "fs.copyTreeCross" {
-    fs.copyTree("/tmp/alang_gate_fx_other/ctree", FX + "/ctree_cross")
+    fs.copyTree(OTHER + "/ctree", FX + "/ctree_cross")
   } else if op == "fs.mkDir" {
     fs.mkDir(FX + "/newdir")
   } else if op == "fs.removeDir" {

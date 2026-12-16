@@ -24,18 +24,11 @@
 # Found via LamA's response cache Clear() (agent/response_cache.al).
 
 import fs
-import os
+import path
 import sys
+import time
 
-TMP = void
-TMP = void
-
-if sys.platform == "windows" {
-  TMP = os.getEnv("TEMP") + "/"
-} else {
-  TMP = "/tmp/"
-}
-DIR = TMP + "alang_for_iter_repro"
+DIR = path.dirName(fs.realpath(sys.argv[0])) + "/for_iter_" + str(time.timeNs())
 
 function Setup(n) {
   try { fs.removeTree(DIR) } catch e { }

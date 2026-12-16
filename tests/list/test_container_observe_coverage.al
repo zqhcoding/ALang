@@ -48,11 +48,12 @@ sEvents.clear()
 s.remove(1)
 assert(len(sEvents) == 1 && sEvents[0] == "remove:1=1", "set remove carries the removed element, got " + str(sEvents))
 sEvents.clear()
-s.pop()
-assert(len(sEvents) == 1 && sEvents[0] == "pop:2=2", "set pop carries the removed element, got " + str(sEvents))
+popped = s.pop()
+assert((popped == 2 || popped == 3) && !s.contains(popped))
+assert(len(sEvents) == 1 && sEvents[0] == %"pop:{popped}={popped}", "set pop carries the removed element, got " + str(sEvents))
 sEvents.clear()
 s.clear()
-assert(len(sEvents) == 1 && sEvents[0] == "clear:void=void", "set clear removes several elements, got " + str(sEvents))
+assert(len(sEvents) == 1 && sEvents[0] == "clear:void=void", "set clear event, got " + str(sEvents))
 
 # ---- list writes
 l = [1, 2, 3]

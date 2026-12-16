@@ -149,10 +149,11 @@ LangSlot PathResolve(LangModuleApi *api, LangSlot *args, int argc) {
     }
     result = cwd / result;
   }
-  std::string resultStr = ToSlash(result.lexically_normal().string());
+  result = result.lexically_normal();
+  std::string resultStr = ToSlash(result.string());
   // Strip trailing separator (lexically_normal adds one on some paths); on
   // POSIX a trailing backslash is a filename character, not a separator.
-  if (resultStr.size() > 1 && resultStr.back() == '/') {
+  if (result.has_relative_path() && !resultStr.empty() && resultStr.back() == '/') {
     resultStr.pop_back();
   }
 #ifdef _WIN32
