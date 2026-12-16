@@ -57,3 +57,28 @@ rg "leak objects" <dump>/alang_gc_leakcanary.log   # 178 components（守卫 tes
 ## 与 #445 交叉核对结论（2026-12-08）
 
 两票同属 M:N stress + teardown 窗口家族但签名不同（本票=未配对保留/泄漏，#445=已毒化槽失效写入/破坏），维持分立、协同定位：同一处槽位配对纪律缺失可同时表现为保留视角的未配对销毁缺失与本票形态、与已回收槽上的迟到写入（#445 形态）。修复任一侧后以同一 stress 环境复跑另一侧负载定界；#443 同日修复（select 超时路径 erase 后迭代器读，单点编码失误）提示本家族优先做全站点复核而非新机制。
+
+## 2026-12-16 复验与快速异常通道假设证伪
+
+当前树（含 #477/#479/#480/#476 修复）ASan Debug 构建、6 目录树 × 4 文件、10 轮 for-in over fs.walk、
+`AL_CO_SCHED_STRESS=on AL_CO_MN=2 AL_GC_THRESHOLD=64 AL_GC_MODE=full AL_GC_LEAKCANARY=1`：
+`leak objects=440 components=440 islandMembers=440 danglingRoots=140`，两次运行同数（形状与 12-08 一致，
+规模随树放大）。曾怀疑 VM 的 setjmp/longjmp 快速异常通道跳过被跨越栈帧的 Slot 局部析构（落点只结算
+锁账本与 JIT 深度）——A/B 证伪：`AL_EXC_TRANSPORT=legacy`（全部 throw 走 C++ 展开、RAII 完整）与默认
+fast 通道的普查结果逐字段相同，泄漏与异常通道无关。
+
+## 2026-12-16 引用轨迹与延迟释放管线对账（ASan Debug 构建）
+
+`AL_REFNODE_TRACE=List` 下取普查 danglingRoots 样本（`h=0x10d98e590`，List rc=1 margin=1）的完整
+引用历史：**全生命周期只有一次 op=R（rc 0→1，符号化为 `GcRef ← Object::SetDataChild ← Object::SetListData`，
+slot=0x0），此后无任何 U**。即泄漏单元就是父元组 Object 挂载子 List 的那根 pin，父对象死亡时没有
+为它走任何释放路径。`AL_GC_STATS=sweep`（DRDBG 排水管线观测）同负载两种 GC 模式一致：
+`totals queued=70 ... pendingNow=70`，skipPinned=0、skipPending=0、ghost=0、stale=0——排水本身
+无丢弃、无 ghost 票、无 pinned 跳过，但**全负载只有 70 个条目进过队列**（walk 每轮产出 ~31 个元组、
+10 轮 ~310 个父 Object 死亡，远多于 70），且最后一次 workload 期排水时 70 个条目仍在待排（release
+发生在最终 flush/census 前的收尾排水）。结论收敛为：**多数元组 Object 的死亡路径既没走
+SetDataChild detach 排队、也没走 UnrefChildSlots 排队，其子 List 的挂载 pin 被直接丢弃**——
+与 #442 的"死容器不释放子引用"同族。下一步：定位元组 Object（fs.walk 迭代器产出、for-in 消费）
+的实际死亡路径（rc 路径 UnrefChildSlots / sweep toFree ClearChildSlots / 其他绕行 free），在缺失
+的路径上补子释放或孤儿入队；修复后普查应在压力环境转零，`tests/gc/test_gc_native_pinned_leaks.al`
+census 臂的 stress env 跳过随之解除。
