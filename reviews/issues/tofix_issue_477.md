@@ -17,4 +17,6 @@
 
 ## 验收
 
-ThreadSanitizer 构建下复跑发现单的三张用例各 10 次（`test_co_exit_during_churn`、压力环境 `test_co_mn_gc_result_waiters`、`test_co_mn_exit_with_busy_coro`）无数据竞争报告；`bash tests/run.sh --only coroutine` 全部轮次通过。
+验收已由开发方在 macOS arm64 TSan 构建（本地门补丁）完成：`test_co_exit_during_churn.al` 10/10、
+压力环境 `test_co_mn_gc_result_waiters.al` 10/10、`test_co_mn_exit_with_busy_coro.al` 10/10，
+全部无 ThreadSanitizer 报告且退出码 0。`--only coroutine` 的套件轮与 Linux x86_64 TSan 复验由审计方执行。

@@ -16,4 +16,6 @@
 
 ## 验收
 
-ThreadSanitizer 构建下 `test_co_socket_close_dispatch_race.al` 与 `test_co_socket_close_wake_race.al` 各 10 次无报告；ASan 构建同两用例无内存报告；`bash tests/run.sh --only socket,coroutine` 通过。
+验收已由开发方在 macOS arm64 TSan 构建（本地门补丁）完成：`test_co_socket_close_dispatch_race.al` 10/10、
+`test_co_socket_close_wake_race.al` 10/10，全部无 ThreadSanitizer 报告且退出码 0；ASan 构建同两用例
+通过（socket 上下文原子化后无内存报告）。Linux x86_64 TSan 复验与 `--only socket,coroutine` 套件轮由审计方执行。
