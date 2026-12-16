@@ -548,7 +548,7 @@
 | 239 | gc/保留（list-literal discard churn 保留 ~35% 已分配对象：live 爬至 175k 不回 O(1)，pre.append 引用模式） | 中 | **resolved（2026-11-07 审计方验收：3606bbbe 主泵 safepoint 到达 mnParallel_ 门控修复；int-leaf 触发形态消亡）**（原 open 记录：open**（P0-2 提交位二进制已对照排除 Batch M；与 #233 同族不同触发形态——int-leaf 容器 + 滚动缓冲窗口）） | GcGuard 出生 pin 窗口 / O6 叶子豁免交互 / deferred 批次配速，三方向待查 | 2026-10-31 | promotion-churn 守护即复现（live 断言已按 #233 域剥离） |
 | 240 | vm/看护（straggler-watchdog 守护不再触发 dump：子进程 CHILD-DONE，watchdog 未升级；静机单跑复现，会话起点基线 `0fc01199` 同现） | 中 | **resolved（2026-11-11 审计方复核通过）**（开发方 2026-11-08 复验证据经审计方 2026-11-11 独立确认：守卫 3/3 PASS ×2 会话 + 开发方子进程 rc=134 quorum dump 在案——诊断契约恢复，11-01 观察被 11-01..11-08 批次消除（嫌疑面 #214 per-executor 抢占通道 / watchdog 升级判定批次）；先于 2026-11-01 性能批次；同日批次后仍复现。嫌疑面：子进程 churn 的 barrier 请求/到达路径使主线程不再驻留 barrier wait，或预占轮次被反复重置。2026-11-07 审计方审计补建档内单 `issue_240_straggler_watchdog_no_dump_20261101.md`——原登记仅台账行无文件；编号撞车说明：11-02 写入仓库的 socket 监听 teardown UAF 单误用本号，已重编 #271） | watchdog 诊断面失效（非用户代码正确性） | 2026-11-01 | tests/coroutine/test_co_safepoint_straggler_watchdog.al；dump 缺失即复现 |
 | 231 | 测试基建/计时（string 下标线性扫描天花板在模式轮负载下欠稳：test_string_subscript_scan 主轮 retry PASS、单 worker 轮 retry FAIL，跨轮不一致阻断验证） | 低-中 | **resolved（2026-11-07 审计方验收：8 段等分扫描 + 段速率比值判定落地；string_scan 天花板形态本轮聚焦直跑 PASS）**（原 open 记录：open（2026-10-30 全量验证实测：直跑 3/3 PASS、主轮 PASS——非确定性红；天花板按构建倍率设定未给模式轮负载留余量（ASan 载荷 ~7s 占比过高），6fa9fd5c/195cae5b 上游 perf 批次验收面；方向=提余量/分段速率断言/模式轮跳过计时；同验证 stress 轮 test_co_wait_chain_native_stack 失败属 issue_185 既有家族，不在本单）） | 全量验证被单点计时抖动阻断（跨轮不一致段 exit 1） | 2026-10-30 | tests/string/test_string_subscript_scan.al；复现配方 inline 于 issue_231 |
-| 201 | VM 退出路径（teardown 阶段挂起或段错误：重负载 tty 输入消化后） | 中 | **open（登记补录：重负载 tty flood 消化后 quit，形态 A=REFREC unref 序列中途 SIGSEGV(139)/形态 B=teardown 挂起被 pty hangup fallback 转 129；sample 主线程栈=RunCoroUntilDone→RunEventLoop→kevent + MnEnterSafepointIfRequested 等待；下游 e2e 场景 2/3 复现、短会话不复现。根因方向=teardown 对残留 readRaw 协程取消时序 × native Finalize 与 heap slot unref 先后。复现在下游应用仓，树内不可直接驱动）** | 下游高吞吐 tty 输入会话退出时宿主观测非零信号退出 | 2026-10-25 | 单内复现命令（下游 e2e image_preview_freeze.al，路径经环境变量注入） |
+| 201 | VM 退出路径（teardown 阶段挂起或段错误：重负载 tty 输入消化后） | 中 | **tofix（2026-12-16 挂起形态已定位并修复，待审计方验收）：树内守卫 `tests/pty/test_pty_input_flood_quit.al` 5/5 复现形态 B——子进程消化 44000 字节 SGR 洪泛后停在 `setRawMode(false)` 不退出，watchdog 栈=tcsetattr（IntrRead 内）；根因=`TCSAFLUSH` 的输出排空等待在 pty 主端停读时永不返回；修复=三处 termios 切换改 `TCSANOW`（进入 raw 的 flush 语义用非阻塞 `tcflush(TCIFLUSH)` 保留），守卫转绿 5/5，pty+io 聚焦 70×3 全绿。形态 A（REFREC unref 序列中途 SIGSEGV(139)）未在树内复现，待 ASan 阶段以同一守卫复核** | 下游高吞吐 tty 输入会话退出时宿主观测非零信号退出 | 2026-10-25 | tests/pty/test_pty_input_flood_quit.al（树内复现）；下游 e2e image_preview_freeze.al 命令仍内嵌于发现单 |
 
 ## 阶段 8 审计方审计与验收（2026-10-10）
 > 背景：阶段 8 及以后全部单据此前未经审计方真实验收（部分"验收"措辞系开发方自记）。本轮按用户指令对 #124–#169 全量补审 + 前期批次抽查，并补齐流程遗留项（台账缺行、状态对齐、tofix 档案补建、stage8_report.md）。
@@ -1186,7 +1186,7 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
 
 | 456 | 低 | rejected（2026-12-10 需求方确认：现有块形匿名函数已满足下游需要，不实施） |
 
-| 457 | 中 | open（2026-12-14 需求方验收退回）：可追踪容器（读写观察）——开发方已实现（`tofix_issue_457.md`），退回原因：原生实现的读取（len/min/max/sum/sorted/迭代器内建/repr/json 编码/list 复制与拼接/字典 str）不触发读取事件，见需求单"验收意见"一节；已核对通过的部分见同节 |
+| 457 | 中 | tofix（2026-12-16 补齐验收表之外的原生读取路径，待需求方复验）：可追踪容器（读写观察）——除 2026-12-14 已交付的验收表路径外，切片语法、`~c`、列表方法 min/max/sum、`empty`、`bool(容器)`、字典 copy/map/filter/reduce/slice/join/merge 源侧、集合 union/intersection/difference/toList/copy/map/filter/join 现已逐元素/逐键触发读取事件；print 与 f-string 渲染、flatten 嵌套子读取按 SPEC §12.4 写明不触发；同日并行会话交付 tofix_issue_482（子容器整数存储下标读取传播）与 tofix_issue_484（模块 API ListLen/ListGet） |
 
 | 458 | 高 | open（2026-12-14 需求方验收退回）：模块热重载——开发方已实现 `reload(name)`（`tofix_issue_458.md`），退回原因：进程内的文件变更通知没有交付（`fs` 无监听函数），见需求单"验收意见"一节；已核对通过的部分见同节 |
 
@@ -1198,11 +1198,11 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
 
 | 459-474 | 高/中/低 | open：主流偏离审计登记的一组问题（2026-12-10 全量审计，A 类真离群 66/B 类阵营 153/C 类文档已有明确规定的刻意设计 87）——比较静默错值(#459)、const 死绑定(#460)、>:语义(#461)、数字字面量(#462)、整数除法(#463)、结构相等(#464)、排序一致性(#465)、列表扩容(#466)、OOP 解析族(#467)、私有可见性(#468)、容器 API 族(#469)、并发内存安全(#470)、yield 双语义(#471)、mutex 对称(#472)、stdlib 命名(#473)、缺失特性族(#474)；细节见 `reviews/mainstream_deviation_audit_20261210.md` |
 | 475 | 中 | open：reload 每次都把新代码追加到代码表，旧代码在进程结束前不回收，内存随重载次数线性增长（每次约 200 KB）；限制已写入 SPEC 15.2 模块热重载一节；回收需要先确定旧代码不再被栈帧、闭包、类和方法表引用的时机，以及空闲下标的复用方式 |
-| 476 | 中 | open：channelSelect 的接收协程在值送达之后、恢复之前被取消时，已送达的值被追加到缓冲区末尾，后发送的值先被收到（先进先出被破坏）；值不丢失；ASan 构建的单 worker 轮几乎每次出现，release 构建偶尔出现；修复方向是让通道按送达先后保存被放回的值，并在缓冲区之前交付 |
-| 477 | 中 | open：进程退出时主线程在 VM::Run 的收尾代码中改写主线程栈上的一个状态字节，worker 线程同时还在协程切片里读取它；ThreadSanitizer 构建下 test_co_exit_during_churn 稳定报告，早于当前工作树的改动；修复前需要先用带调试信息的构建定位这个字段 |
+| 476 | 中 | tofix（2026-12-16 开发方修复，待审计方验收）：通道改为按送达序号维护孤儿队列，`recv`/`tryRecv`/`channelSelect`/`len` 在缓冲区之前先取孤儿队列，close 后仍可接收；守卫 `tests/coroutine/test_co_channel_select_orphan_order.al` 含确定性孤儿工厂与统计多读者两段，三种调度模式通过；发现单的 ASan 单 worker 压力复验待审计方执行 |
+| 477 | 中 | tofix（2026-12-16 开发方修复，待审计方验收）：`sysmonActive_` 与 `mainCoro_` 改为原子成员（VM 对象在 main 栈上，故 TSan 报"stack of main thread"），切片路径一次原子读出 mainCoro_；TSan 下发现单三张用例各 10 次与 `--only coroutine` 的验收待审计方执行 |
 | 478 | 低 | tofix：JSON 解码与 JSONC 编辑共用互斥解析入口，错误偏移取自该次解析的返回位置。macOS Release 的 JSON 类目和协程模块竞争用例已通过，待 TSan 复验。 |
-| 479 | 低 | open：并发导入模块时，一个 worker 在模块导入互斥锁下向代码表追加代码，另一个 worker 上的诊断检查 FrameCodeSane 不加锁读取代码表长度（只在内存调试打开的构建中执行，release 构建不受影响）；ThreadSanitizer 构建下 test_module_concurrent_import 稳定报告，早于当前工作树的改动；修复方向是读取时取导入互斥锁，或把长度发布改成原子操作 |
-| 480 | 中 | open：套接字关闭、超时与协程唤醒路径上的三处数据竞争，修复之前的代码已有：唤醒方读取尚未构造完成的协程原生停靠登记项；超时回调与接收调用读写同一个套接字上下文字段；关闭与接收并发访问同一个套接字；ThreadSanitizer 构建下 test_co_socket_close_dispatch_race 与 test_co_socket_close_wake_race 报告；修复方向是登记项构造完成后再挂入链表，以及把适配层的状态字段改为原子变量或加锁 |
+| 479 | 低 | tofix（2026-12-16 开发方修复，待审计方验收）：`StableVector` 长度改为原子发布（release 存储发布/acquire 读取，退役指针数组不回收以保证进行中的读取），import 与 eval 两个写入方由新的叶追加锁串行化；新增 `tests/module/test_module_eval_reload_code_append.al` 并发 churn 守卫；TSan 验收待审计方执行 |
+| 480 | 中 | tofix（2026-12-16 开发方修复，待审计方验收）：原生停靠登记项改为 release 发布、全部解引用扫描点 acquire 读取（含协程 stdout 停靠同形点）；socket 上下文跨线程字段全部原子化（handle/langCoro/langApi/resultInt/resultStr/connectError/firstErrcode/resultStatus/op/timerHandle/cancelled/recvArmed/pendingCount/recvMax），分配改 `new`/`delete`；pendingFds 数组随监听器路径工单处理；TSan 与 ASan 验收待审计方执行 |
 | 481 | 低 | open：http 客户端连接失败后释放请求上下文时进程中止（malloc 报告释放了未分配的指针，回溯在 HttpContextFree），只见到一次，之后约 1800 次同类调用没有复现；修复方向是核对上下文的分配与初始化顺序，在连接失败的分支上只释放已被赋予有效值的字段 |
 | 482 | 高 | tofix：已追踪容器经传播获得观察器的子列表在元素全部为整数时，下标读取不触发读取事件，深层依赖追踪漏记读取；原因是解释器下标读取的快速路径对整数存储的列表不检查已追踪标志，直接登记的列表会被转出整数存储，经传播的子列表不会；修复后已追踪的列表走通用读取路径；macOS arm64 上 list、jit 类目与 SPEC 套件的聚焦回归通过，待审计方验收 |
 | 483 | 中 | open：容器持有一个闭包、闭包又捕获这个容器时，这个引用环在 cycle 与 full 模式下都不回收，列表、字典和类实例均如此（full 模式稳定全部残留，cycle 模式大部分残留），对照形状"列表把自身作为元素"能回收；生产默认的 rc 模式按设计不回收环，不受影响；根因未定位，属于设计限制还是缺陷待定性；复现命令见问题单 |

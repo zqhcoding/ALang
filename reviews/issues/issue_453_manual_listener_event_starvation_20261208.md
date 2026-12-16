@@ -34,8 +34,11 @@ churn 后（无 churn 隔离）三模式全绿。双守卫拆分（validation �
 manual 模式监听器的协程 acceptor 在有前序连接开合（拒绝连接、收发后关闭）的进程里
 会间歇性丢事件：accept 饿死或 accept 后数据通道静默。默认（echo）模式监听器由适配器
 自驱循环服务，未观察到该形状。该缺陷使并发 accept 与 server-close 竞态场景不可靠，
-守卫侧已按可确定形状收窄（`tests/socket/test_socket_edges_matrix.al` 用主上下文 accept
-绕开），饥饿本身留本票。
+守卫侧已按可确定形状收窄（churn 形态落在 `tests/socket/test_socket_port_timeout_matrix.al`，
+无前序 churn 的传输形状落在 `tests/socket/test_socket_transfer_edges.al`，本票登记时引用的
+`tests/socket/test_socket_edges_matrix.al` 文件名已不存在；2026-12-16 补充
+`tests/socket/test_socket_manual_listener_after_churn.al` 把同一进程内的前序 churn 与两个
+饥饿形状固化为回归守卫），饥饿本身留本票。
 
 ## 根因方向
 
@@ -51,9 +54,9 @@ manual 模式监听器的协程 acceptor 在有前序连接开合（拒绝连接
 
 ```bash
 cd <checkout>
-# 形状 A（守卫上下文：先跑 tests/socket/test_socket_edges_matrix.al 的 arm1-3 churn
-# 再到 arm4，或直接跑本探针）
-output/bin/al <tmp>/probe_close.al          # 隔离：三连通过
-# 形状 B（间歇）
-output/bin/al <tmp>/probe_close2.al         # 连接先于 acceptor park；1/3 accept 超时
+# 树内守卫（2026-12-16 起）：同一进程内先做拒绝连接/监听器开合/短连接 churn，
+# 再覆盖形状 A（acceptor 先 park）与形状 B（连接先于 acceptor park）
+output/bin/al tests/socket/test_socket_manual_listener_after_churn.al
+# 单 worker 轮是确定性放大器（bash tests/run.sh --only socket 的对应轮）
+# 形状 A 的守卫上下文：tests/socket/test_socket_port_timeout_matrix.al 的 arm1-3 churn
 ```
