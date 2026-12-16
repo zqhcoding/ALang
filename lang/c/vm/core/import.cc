@@ -594,18 +594,34 @@ void VM::InternCodeSymbols(size_t fromIdx) {
     if (codeInternStamp_[ci] == code.symbols.size()) {
       continue;
     }
-    code.symInternIds.clear();
-    code.symInternIds.reserve(code.symbols.size());
-    for (const auto &sym : code.symbols) {
-      uint32_t id = nameIntern_.Intern(sym);
-      code.symInternIds.push_back(id);
+    // Append-only table update: the symbol pools are append-only (indices of
+    // existing symbols never change), so a pass that only extends a pool
+    // keeps the previous entries and adds the new tail. Clearing here would
+    // tear tables that workers read on every name resolution; a full rebuild
+    // happens only for fresh codes (stamp 0), whose tables nobody reads yet.
+    if (code.symInternIds.size() < code.symbols.size()) {
+      code.symInternIds.reserve(code.symbols.size());
+      for (size_t si = code.symInternIds.size(); si < code.symbols.size(); si++) {
+        code.symInternIds.push_back(nameIntern_.Intern(code.symbols[si]));
+      }
+    } else {
+      code.symInternIds.clear();
+      code.symInternIds.reserve(code.symbols.size());
+      for (const auto &sym : code.symbols) {
+        uint32_t id = nameIntern_.Intern(sym);
+        code.symInternIds.push_back(id);
+      }
     }
-    code.symbolIndexFlat.Clear();
+    // Reserve before inserting: DoInsert rehashes only when the bucket array
+    // is completely full, and a rehash would tear the table for workers
+    // resolving names concurrently. With capacity for the whole map the
+    // inserts below only touch empty slots and existing values.
+    code.symbolIndexFlat.Reserve(code.symbolIndex.size());
     for (const auto &kv : code.symbolIndex) {
       uint32_t id = nameIntern_.Intern(kv.first);
       code.symbolIndexFlat.Insert(id, kv.second);
     }
-    code.methodTableFlat.Clear();
+    code.methodTableFlat.Reserve(code.methodTable.size());
     for (const auto &kv : code.methodTable) {
       uint32_t id = nameIntern_.Intern(kv.first);
       code.methodTableFlat.Insert(id, kv.second);

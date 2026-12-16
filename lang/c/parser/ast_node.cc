@@ -22,8 +22,12 @@
 
 namespace lang {
 namespace parser {
-// Expr pool.
-static Exprs gExprPool;
+// Expr pool. Per-thread: two compile paths (module import/reload and eval)
+// can run on different workers concurrently, and a shared pool would race on
+// the node vector and the ClearExprPool sweep. Compilation is a per-thread
+// activity, so each thread owns its pool; the Clear calls after a parse
+// release only that thread's nodes.
+static thread_local Exprs gExprPool;
 
 ExprPtr NewExpr() {
   // calloc, not malloc: nodes come from a reused pool, and the struct field
@@ -79,7 +83,8 @@ void ClearExprPool() {
 ExprsConstPtr ExprList() { return &gExprPool; }
 
 // Stmt pool.
-static Stmts gStmtPool;
+// Stmt pool: per-thread for the same reason as the expr pool above.
+static thread_local Stmts gStmtPool;
 
 StmtPtr NewStmt() {
   // calloc for the same reason as NewExpr: reused pool memory must start

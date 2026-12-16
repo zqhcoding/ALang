@@ -834,12 +834,13 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
       if (mainSyms.size() > GlobalVars().size()) {
         GlobalVars().resize(mainSyms.size());
       }
-      // No InternCodeSymbols(0) here: code 0's flat tables serve the
-      // already-compiled entry module and must not be torn down at runtime
-      // while other workers read them on every name resolution. The merge
-      // above keeps the compiler-side seed pool (symbols + symbolIndex)
-      // growing; a parked-regime sync path rebuilds code 0's flat tables
-      // single-threaded when its symbol pool grows.
+      // The merge grew code 0's compiler-side pool; rebuild its flat tables so
+      // name resolution finds the new symbols. InternCodeSymbols skips codes
+      // whose pool has not grown, so an eval that defines no new globals
+      // leaves code 0's tables untouched (workers read them on every name
+      // resolution). It takes the append mutex itself, so the rebuild stays
+      // serialized against the import writer.
+      InternCodeSymbols(0);
     }
 
     // Step 4: Adjust code index offsets for DefineFunc/DefineGraph/DefineClass/CallDirect
