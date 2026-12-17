@@ -3,7 +3,7 @@
 - 类别：VM / 代码表并发 / JIT-MN 调度
 - 风险：高（崩溃；Release 未复现，TSan 构建下守卫约 50% 崩溃）
 - 日期：2026-12-16
-- 状态：open（开发方已完成证据收集与二分定位，根因未定）
+- 状态：tofix（2026-12-17 开发方定位根因并修复，TSan 验证 20/20 通过，待审计方验收）
 
 ## 现象（实测）
 
@@ -62,24 +62,65 @@ fault addr = 0x32B0
 
 ## 影响
 
-- 守卫在 TSan 构建下无法稳定通过，#479 的验收矩阵中 eval+reload 组合项被阻塞。
-- 存储在指令槽内的操作数被改写为任何代码路径都不产生的值，指向内存破坏
-  （与本仓库在查的 #445 毒槽写入、#418 walk 岛泄漏同族嫌疑：GC 堆/元数据越界写）。
-  指令缓冲区位于 VM 侧普通堆（非 GC slab），破坏源待定位。
-- Release 构建未复现，现阶段不影响生产路径，但时序窗口存在。
+- 守卫在 TSan 构建下无法稳定通过，#479 的验收矩阵中 eval+reload 组合项被阻塞
+  （修复后解除）。
+- 操作数被二次重映射改写后，执行方读到未发布代码槽位并 SIGSEGV；同一竞争在
+  release 构建同样存在（时序窗口内同样会改写操作数），只是从未在测试时序中命中，
+  属真实缺陷而非仅诊断噪声。
+- 崩溃处理器的 slab 诊断读（EmitCrashTrace）不加锁，属独立的低危问题（崩溃路径
+  本身已进入终止流程），不随本票闭环。
 
-## 根因方向
+## 根因（2026-12-17 定位，开发方）
 
-1. 首要嫌疑：某处对 `codes_[4].insts[9].offset` 的越界/悬挂写（内存破坏族）。
-   候选验证路径：Release-ASan 构建复现（若可复现）、对指令缓冲区设数据观察点、
-   LTO 关闭构建以获得符号化栈。
-2. 次要嫌疑：eval 追加路径与 reload 追加路径在 `codesAppendMutex_` 之外的某处
-   共享了中间状态（追加基址或重映射表），使一次重映射使用了另一个写入方的基址。
-   诊断显示 registry 仍为首代 base=4、size=6（首代完整、次代未开始追加），
-   若为重映射错位，操作数应来自"尚未存在的第 7 号基址"——与任何单一写入方的
-   baseIdx 序列都对不上，故列为次要。
-3. 崩溃处理器的 slab 诊断读（EmitCrashTrace）不加锁，属独立的低危问题，
-   可在崩溃根因闭环后一并处理（崩溃路径本身已进入终止流程）。
+不是内存破坏，是 eval 追加路径的**重映射范围竞争**，与本仓库在查的 #445/#418 无关。
+
+`EvalOrExec` 的发布块（持有 `codesAppendMutex_`）在追加自身代码、发布缓存后**释放锁**，
+第 3 步符号合并与第 4 步操作数重映射（DefineFunc/DefineGraph/DefineClass/EnterBlock
+加 baseIdx、CallDirect 系列换算）在锁外执行，且第 4 步的循环上界在锁外**重新读取**
+`codes_.size()`。当并发写入方（fixture 首次 import、reload 次代追加、另一条 eval）
+恰好在这个窗口追加代码时，循环范围被拉长到别人的新鲜代码段上，把这些代码**已经
+按其自身 baseIdx 重映射过的操作数再加一次本条 eval 的 baseIdx**。
+
+与诊断的精确对账（所有数字吻合）：
+
+- 入口模块 3 个代码（body=0、EvalWorker=1、ReloadWorker=2，诊断 frame[1] code=2 pc=1
+  即 ReloadWorker 停在 import 语句上）。
+- eval 首轮（单表达式，1 个代码）先追加，baseIdx=3（代码 3）。
+- fixture 首次 import 并发追加 2 个代码：module=4、Visit=5（registry fixture→base 4，
+  已发布长度 6，全部与诊断一致）。
+- eval 第 4 步在锁外重读 `codes_.size()`=6，循环范围 [3,6)：把 fixture 两个代码的
+  操作数再加 baseIdx=3。fixture body（code 4）的 DefineFunc 操作数 5（=base 4+本地 1）
+  被二次重映射为 **8**——正是诊断测到的"任何代码路径都不应产生的值"。
+- 首代 body 随后执行 pc=9 的 DefineFunc，读 `codes_[8]` 越过已发布长度 6，
+  `sizeof(Code)=1536`、`offsetof(Code,freeVarNames)=688`：8×1536+688 = 0x32B0，
+  与 fault addr 精确吻合。
+
+窗口解释了全部二分结果：仅 eval、仅 reload、concurrent_import、race_family 都没有
+"另一写入方恰好落进窗口"的配对，全部通过；组合形态在 TSan 慢放下窗口宽度足以
+约半数命中；Release 时序从未命中。撤除 eval 第 3 步 flat 表重建调用不影响该窗口，
+与当时的观察一致。
+
+次要嫌疑 2（共享中间状态导致重映射错位）的方向正确，当时的算术前提有误：
+"操作数应来自尚未存在的第 7 号基址"不成立——二次重映射加的是本条 eval 自己的
+baseIdx=3（它真实存在），叠加在 fixture 自身正确的 +4 之上得到 8。
+
+## 修复（2026-12-17，开发方）
+
+第 3 步符号合并与第 4 步操作数重映射整体移入发布块的 `codesAppendMutex_` 持有期内
+（与第 2 步追加、缓存发布同一临界区）。锁内 `codes_.size()-baseIdx` 恰为本条 eval
+的追加数量，循环范围不再可能覆盖其他写入方的代码；第 3 步对入口符号池的解锁增长
+也不再与并发 `InternCodeSymbols` 读者竞争同一 vector 的重分配。锁序不变
+（append → lazyCache，InternCodeSymbols 递归重入）；临界区只含内存操作，无用户代码。
+缓存的 eval 代码不受影响（命中路径本就跳过第 3/4 步， resident 代码携带最终偏移）。
+
+## TSan 验证（2026-12-17，开发方自验）
+
+修复后 TSan 构建（macOS arm64，本地门补丁）：
+组合守卫 `tests/module/test_module_eval_reload_code_append.al` 连续 20 轮全部通过
+（修复前约 50% SIGSEGV）；`test_module_concurrent_import.al`、
+`tests/basic/test_eval_complex.al`、`tests/basic/test_eval.al`、
+`test_co_module_race_family.al` 各 5 轮全部通过，无数据竞争报告。
+Release 构建同一守卫通过。
 
 ## 复现命令
 

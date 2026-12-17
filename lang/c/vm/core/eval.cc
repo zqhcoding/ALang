@@ -812,62 +812,66 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
         }
         InternCodeSymbols(baseIdx);
         evalCache_[cacheKey] = {baseIdx};
-      }
-    }
-  }
 
-  // Steps 3-4 run only when the codes were just appended: the resident
-  // codes from a cache hit already carry the merged symbols and adjusted
-  // offsets, and the module symbol pool only ever grows (append-only), so
-  // their baked indices stay valid.
-  if (!fromCache) {
-    // Step 3: Merge all eval symbols into main module's symbol table.
-    // Use name-based merging (not index-based) so cached codes work correctly
-    // even when the module's symbol pool has grown since the cache was created.
-    {
-      auto &mainSyms = codes_[0].symbols;
-      auto &mainSymIdx = codes_[0].symbolIndex;
-      const auto &evalSyms = codes_[baseIdx].symbols;
-      for (const auto &sym : evalSyms) {
-        if (mainSymIdx.find(sym) == mainSymIdx.end()) {
-          ssize_t idx = static_cast<ssize_t>(mainSyms.size());
-          mainSyms.push_back(sym);
-          mainSymIdx[sym] = idx;
-          E().frameStack_[0].SymbolIndex()[sym] = idx;
+        // Step 3: Merge all eval symbols into main module's symbol table.
+        // Use name-based merging (not index-based) so cached codes work
+        // correctly even when the module's symbol pool has grown since the
+        // cache was created.
+        {
+          auto &mainSyms = codes_[0].symbols;
+          auto &mainSymIdx = codes_[0].symbolIndex;
+          const auto &evalSyms = codes_[baseIdx].symbols;
+          for (const auto &sym : evalSyms) {
+            if (mainSymIdx.find(sym) == mainSymIdx.end()) {
+              ssize_t idx = static_cast<ssize_t>(mainSyms.size());
+              mainSyms.push_back(sym);
+              mainSymIdx[sym] = idx;
+              E().frameStack_[0].SymbolIndex()[sym] = idx;
+            }
+          }
+          if (mainSyms.size() > GlobalVars().size()) {
+            GlobalVars().resize(mainSyms.size());
+          }
+          // The merge grew code 0's compiler-side pool; rebuild its flat
+          // tables so name resolution finds the new symbols. InternCodeSymbols
+          // skips codes whose pool has not grown, so an eval that defines no
+          // new globals leaves code 0's tables untouched (workers read them on
+          // every name resolution). It re-enters the append mutex held here.
+          InternCodeSymbols(0);
         }
-      }
-      if (mainSyms.size() > GlobalVars().size()) {
-        GlobalVars().resize(mainSyms.size());
-      }
-      // The merge grew code 0's compiler-side pool; rebuild its flat tables so
-      // name resolution finds the new symbols. InternCodeSymbols skips codes
-      // whose pool has not grown, so an eval that defines no new globals
-      // leaves code 0's tables untouched (workers read them on every name
-      // resolution). It takes the append mutex itself, so the rebuild stays
-      // serialized against the import writer.
-      InternCodeSymbols(0);
-    }
 
-    // Step 4: Adjust code index offsets for DefineFunc/DefineGraph/DefineClass/CallDirect
-    size_t numEval = codes_.size() - baseIdx;
-    for (size_t i = 0; i < numEval; ++i) {
-      for (auto &inst : codes_[baseIdx + i].insts) {
-        if (inst.inst == Inst_DefineFunc || inst.inst == Inst_DefineGraph || inst.inst == Inst_DefineClass ||
-            inst.inst == Inst_EnterBlock) {
-          inst.offset += baseIdx;
-        } else if (inst.inst == Inst_CallDirect) {
-          uint64_t packed = static_cast<uint64_t>(inst.offset);
-          size_t codeIdx = static_cast<size_t>(packed >> 32);
-          int argc = static_cast<int>(packed & 0xFFFFFFFFULL);
-          inst.offset =
-            static_cast<ssize_t>((static_cast<uint64_t>(codeIdx + baseIdx) << 32) | static_cast<uint64_t>(argc));
-        } else if (inst.inst == Inst_CallDirectLocalConstSub) {
-          uint64_t packed = static_cast<uint64_t>(inst.offset);
-          size_t codeIdx = static_cast<size_t>(packed >> 32);
-          size_t localIdx = static_cast<size_t>((packed >> 16) & 0xFFFFULL);
-          size_t constIdx = static_cast<size_t>(packed & 0xFFFFULL);
-          inst.offset = static_cast<ssize_t>((static_cast<uint64_t>(codeIdx + baseIdx) << 32) |
-                                             (static_cast<uint64_t>(localIdx) << 16) | static_cast<uint64_t>(constIdx));
+        // Step 4: Adjust code index offsets for
+        // DefineFunc/DefineGraph/DefineClass/CallDirect. The whole merge and
+        // adjustment run under the append mutex: the loop's range re-reads
+        // codes_.size(), so a concurrent import or reload appending between
+        // the publish above and this loop would extend the range past this
+        // eval's own codes and add this eval's base a second time to the
+        // importer's already remapped operands (the DefineFunc operand
+        // corruption behind the eval+reload crash). The unlocked growth of
+        // code 0's pool above would equally race a concurrent
+        // InternCodeSymbols reader that reallocates the same vector.
+        size_t numEval = codes_.size() - baseIdx;
+        for (size_t i = 0; i < numEval; ++i) {
+          for (auto &inst : codes_[baseIdx + i].insts) {
+            if (inst.inst == Inst_DefineFunc || inst.inst == Inst_DefineGraph || inst.inst == Inst_DefineClass ||
+                inst.inst == Inst_EnterBlock) {
+              inst.offset += baseIdx;
+            } else if (inst.inst == Inst_CallDirect) {
+              uint64_t packed = static_cast<uint64_t>(inst.offset);
+              size_t codeIdx = static_cast<size_t>(packed >> 32);
+              int argc = static_cast<int>(packed & 0xFFFFFFFFULL);
+              inst.offset =
+                static_cast<ssize_t>((static_cast<uint64_t>(codeIdx + baseIdx) << 32) | static_cast<uint64_t>(argc));
+            } else if (inst.inst == Inst_CallDirectLocalConstSub) {
+              uint64_t packed = static_cast<uint64_t>(inst.offset);
+              size_t codeIdx = static_cast<size_t>(packed >> 32);
+              size_t localIdx = static_cast<size_t>((packed >> 16) & 0xFFFFULL);
+              size_t constIdx = static_cast<size_t>(packed & 0xFFFFULL);
+              inst.offset =
+                static_cast<ssize_t>((static_cast<uint64_t>(codeIdx + baseIdx) << 32) |
+                                     (static_cast<uint64_t>(localIdx) << 16) | static_cast<uint64_t>(constIdx));
+            }
+          }
         }
       }
     }
