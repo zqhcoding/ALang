@@ -1,11 +1,12 @@
 # Issue #489: [语言运行时/高] ASan：InstCallMethod 越界读取导入模块的槽帧（container-overflow）
 
 - **分类**: 语言运行时（VM / 方法调用与导入模块槽帧）。ASan 插桩构建检出的内存错误。
-- **风险**: 高。读越界发生在方法调用主路径（`VM::InstCallMethod`），读取的是导入模块
-  槽帧 `std::vector<Slot>` 的 size 之外的槽位。ASan 构建下稳定命中并中止；非插桩构建
-  上同样的读取是否落在外部之后的内存取决于布局，属未定义行为。
+- **风险**: 高。读越界发生在方法调用主路径（`VM::InstCallMethod`），读取的是被调方法帧
+  `std::vector<Slot>` 的 size 之外的槽位。ASan 构建下稳定命中并中止；非插桩构建
+  上同样的读取是否落在外部之后的内存取决于布局，属未定义行为（实参写越界在
+  release 构建是静默的陈旧槽位写入，等价的溢出形状仍是缺陷）。
 - **日期**: 2026-12-16
-- **状态**: open
+- **状态**: tofix（2026-12-17 开发方修复，待审计方验收）
 
 ## 症状
 
@@ -28,25 +29,52 @@ READ of size 8 at 0x61d000055ad0 thread T0
 完整 ASan 报告（含分配栈）已随运行保存：
 `/tmp/alang_crash/al_crash_20261216T102145Z_15641.log`；复跑的 stderr 报告同型。
 
-## 环境上下文
+## 根因（2026-12-17 定位，开发方）
 
-- 复现命令（在 AUI 仓库根目录）：
-  `AL_MODULE_PATH=$PWD:$PWD/native/lib al -s bench/canvas_bench.al`
-  退出码 134（SIGABRT），画布栅格化阶段触发；多次复跑稳定复现。
-- 二进制：`output/bin/al`，2026-12-16 18:08 构建，ASan 插桩版
-  （`otool -L` 可见 `libclang_rt.asan_osx_dynamic.dylib`）。
-- 该工作负载涉及 `import aui/...` 模块树与原生模块（aui_gfx 等），最小化的纯标准库
-  复现需要先定位是哪一类方法调用触发了对槽帧的越界读，本单先附完整可运行的复现
-  命令与转储。
+崩溃点不是读，而是**实参绑定写入的前置读**：`Slot` 赋值先读目标槽的旧 tag
+（8 字节）再覆盖，ASan 在这个 8 字节读上报 container-overflow。现场解码（lldb
+在报告点读寄存器与内存）：
 
-## 初步根因分析
+- 被写的帧 vars：capacity 276 槽（2208 字节，`InitImportedModule`→`PushFrame`
+  的模块帧复用），当前 size 10；越界访问在槽位 10（`[x19+0x890]=9`，绑定循环
+  正写 `vars[i+1]`）。
+- 被调方法名 "DrawFrame"（调用方操作栈解码）；实参 11 个：buf、ops、1、8、10、
+  1、两个颜色 int、false、12（`theme.Metric("scroll.thickness")`）。
+- 调用点（栅格化的鸭子类型分发）按 12 形参的真实字体引擎签名传 11 个实参；
+  基准的 `NativeBenchSink.DrawFrame` 兼容垫片只声明了 8 个形参（签名漂移），
+  被调帧按其符号表只有 10 个槽位。
+- 位置式方法调用指令（`InstCallMethod` 两条绑定分支、`InstCallMethodImm` 两条
+  快路径、`InstLoadLocalCallMethodImm`、`InstCallMethodExplicit`）的绑定循环
+  按 `argsSize` 全量写入 `vars[i]`/`vars[i+1]`，**不与 argNames 校验**；普通函数
+  调用（`CallCode`）、协程派生、生成器构造与 kw-arg 方法路径此前已有同形检查，
+  位置式方法路径漏了。
 
-槽帧由 `InitImportedModule` 一次 `resize` 分配。若方法调用路径按某种索引（例如
-寄存器槽号或方法表槽位）直接取 `frame->slots[i]` 而未对照 vector 的当前 size 校验，
-当调用落在该导入模块的槽帧上且索引超出 size（但在 capacity 内）时就构成
-container-overflow。候选：调用约定里对导入模块方法的槽位换算与 resize 的 size
-不一致（例如按 capacity 或按声明的槽位数取用）。需要开发方结合
-`InstCallMethod` 的槽位寻址与 `InitImportedModule` 的 resize 大小对照定位。
+## 复现归属（2026-12-17 bisect）
+
+竞态修复批的基线提交（该批首个提交的父提交，2026-12-16 上午的工作基线）在同一
+ASan 构建方式下同样崩溃（同族 container-overflow，`InstCallMethod+0x1db78`）：
+缺陷先于竞态修复批存在，非该批引入。修复批之后的当前 HEAD 同样崩溃（上游
+2026-12-17 的合入未触及此路径）。
+
+## 修复（2026-12-17，开发方）
+
+上述六处绑定分支在写 vars 之前按被调 `argNames.size()`（方法形如 this+用户形参）
+拒绝超员调用，报错与 `CallCode` 的既有措辞同族：
+`method 'X' arguments size(n) should not exceed parameters size(m).`。
+合法调用（实参不超形参）不受影响，默认值填充与参数类型校验次序不变。
+
+## 复现命令
+
+树内守卫（独立、可断言）：`output/bin/al tests/class/test_class_method_extra_args_reject.al`
+——鸭子类型调用点对 8 形参方法传 9/10/11 个实参，断言引导性 TypeError 且合法
+调用不受影响；覆盖立即名分发、局部变量融合分发与显式父类调用三条位置式路径。
+ASan 构建下守卫全绿、无 container-overflow。
+
+外部原始复现（AUI 仓库，命令保持原样供审计方参考；需先修复 AUI 侧垫片签名，
+修复后基准不再抛错）：
+在 AUI 仓库根目录 `AL_MODULE_PATH=$PWD:$PWD/native/lib al -s bench/canvas_bench.al`。
+VM 修复后该基准在 `NativeBenchSink.DrawFrame` 的调用点收到引导性 TypeError
+（签名漂移由静默内存越界变为显式报错），不再 SIGABRT。
 
 ## 附带说明
 

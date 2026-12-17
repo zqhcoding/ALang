@@ -2195,6 +2195,13 @@ void VM::InstCallMethod(ssize_t offset) {
         }
 
         const size_t argBase = injectThis ? 1u : 0u;
+        if (callableCodeIdx >= 0 && argsSize + argBase > codes_[static_cast<size_t>(callableCodeIdx)].argNames.size()) {
+          const auto &attrCallableCode = codes_[static_cast<size_t>(callableCodeIdx)];
+          throw TypeError("method '" + methodName + "' arguments size(" + std::to_string(argsSize) +
+                            ") should not exceed parameters size(" +
+                            std::to_string(attrCallableCode.argNames.size() - argBase) + ").",
+                          GetCurrentFileName(), callerLineno, callerColStart, callerColLen);
+        }
         if (injectThis) {
           E().frame_->vars[0] = objSlot;
         }
@@ -2375,6 +2382,11 @@ void VM::InstCallMethod(ssize_t offset) {
   }
 
   // Push 'this' (the object) as first argument
+  if (argsSize + 1 > methodCode.argNames.size()) {
+    throw TypeError("method '" + methodName + "' arguments size(" + std::to_string(argsSize) +
+                      ") should not exceed parameters size(" + std::to_string(methodCode.argNames.size() - 1) + ").",
+                    GetCurrentFileName(), callerLineno, callerColStart, callerColLen);
+  }
   E().frame_->vars[0] = objSlot;
 
   // Copy other arguments (in order from bottom)
@@ -2902,6 +2914,13 @@ callmethodimm_fallback:
       }
       if (callableSlot.Type() == SlotFunction) {
         const Slot callable = callableSlot;
+        const auto &moduleFnCode = codes_[static_cast<size_t>(callable.GetCallable()->codeIndex)];
+        if (argsSize > moduleFnCode.argNames.size()) {
+          throw TypeError("function '" + std::string(methodStr != nullptr ? methodStr : "") + "' arguments size(" +
+                            std::to_string(argsSize) + ") should not exceed parameters size(" +
+                            std::to_string(moduleFnCode.argNames.size()) + ").",
+                          GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+        }
         Slot argSlotsBuf[8];
         Slot *argSlots = argSlotsBuf;
         if (argsSize > 8) {
@@ -3041,6 +3060,12 @@ callmethodimm_fallback:
           if (ownerIdx < codes_.size() && codes_[ownerIdx].definingModulePtr_ != 0) {
             E().frame_->moduleObject = reinterpret_cast<Object *>(codes_[ownerIdx].definingModulePtr_);
           }
+        }
+        if (argsSize + 1 > methodCode.argNames.size()) {
+          throw TypeError("method '" + std::string(methodStr != nullptr ? methodStr : "") + "' arguments size(" +
+                            std::to_string(argsSize) + ") should not exceed parameters size(" +
+                            std::to_string(methodCode.argNames.size() - 1) + ").",
+                          GetCurrentFileName(), callerLineno, callerColStart, callerColLen);
         }
         E().frame_->vars[0] = std::move(thisSlot);
         for (size_t i = 0; i < argsSize; ++i) {
@@ -3313,6 +3338,12 @@ void VM::InstLoadLocalCallMethodImm(ssize_t offset) {
           if (ownerIdx < codes_.size() && codes_[ownerIdx].definingModulePtr_ != 0) {
             E().frame_->moduleObject = reinterpret_cast<Object *>(codes_[ownerIdx].definingModulePtr_);
           }
+        }
+        if (argsSize + 1 > methodCode.argNames.size()) {
+          throw TypeError("method '" + std::string(fusedMethodStr != nullptr ? fusedMethodStr : "") +
+                            "' arguments size(" + std::to_string(argsSize) + ") should not exceed parameters size(" +
+                            std::to_string(methodCode.argNames.size() - 1) + ").",
+                          GetCurrentFileName(), callerLineno, callerColStart, callerColLen);
         }
         E().frame_->vars[0] = objSlot;  // Copy from LocalVars (holds a reference)
         for (size_t i = 0; i < argsSize; ++i) {
@@ -4169,6 +4200,11 @@ void VM::InstCallMethodExplicit(ssize_t offset) {
   }
 
   // Push 'this' (the object) as first argument
+  if (argsSize + 1 > methodCode.argNames.size()) {
+    throw TypeError("method '" + methodName + "' arguments size(" + std::to_string(argsSize) +
+                      ") should not exceed parameters size(" + std::to_string(methodCode.argNames.size() - 1) + ").",
+                    GetCurrentFileName(), callerLineno, callerColStart, callerColLen);
+  }
   E().frame_->vars[0] = objSlot;
 
   // Copy positional arguments from callerStack (same rbegin pattern as InstCallMethod)

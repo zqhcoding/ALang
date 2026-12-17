@@ -20,7 +20,7 @@ class Base {
 
 storeThrew = ""
 try {
-  Base.F(Base)
+  Base.F()
 } catch e : AttributeError {
   storeThrew = "AttributeError"
 } catch e {
@@ -30,7 +30,7 @@ assert(storeThrew == "AttributeError", %"fused store on class receiver threw " +
 
 loadThrew = ""
 try {
-  Base.G(Base)
+  Base.G()
 } catch e : AttributeError {
   loadThrew = "AttributeError"
 } catch e {
