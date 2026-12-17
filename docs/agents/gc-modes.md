@@ -5,11 +5,34 @@ start. An unknown value aborts at startup and names the variable. The spec
 contract is SPEC §17; the debugging procedure is
 `docs/agents/memory-debugging.md`.
 
+## The closure root rule (every mode)
+
+A closure is C++ refcounted memory (`CallableExt`), not a slab object, and
+its captured values live in C++ upvalue objects. The root rule: a captured
+value is a GC root only through a REACHABLE closure. The surfaces that make
+a closure reachable are the frame slots that hold callable slots, each
+frame's own closure identity (`Frame::retainedCallable`, set by the call
+paths and by coroutine/generator construction), root-frame capture cells
+(`FrameCaptureCells`), and the native-held closure registry (`LangFuncRef`
+handouts register their callable; `LangFreeFunctionRef` drops the entry).
+The blanket per-upvalue rooting that predated this rule is gone; the rc
+audit ledger still counts every closed upvalue's unit because that unit
+exists in real refcounts until the reaper releases it.
+
+Consequences to keep in mind when touching call paths: every frame that can
+run a code with an own-name read (`LoadSelf`) must carry
+`retainedCallable`, and every holder of a borrowed upvalue array (frames,
+generators, native refs) must anchor the owning closure for the array's
+whole lifetime. A missing anchor is a use-after-free on resume, not a leak.
+
 ## rc — the production default
 
 - Pure reference counting is the only reclamation path. Rounds fall back to
-  drain-only work (newborn prune plus allocator drains). There are no
-  candidates, no sweeping, and no cycle reclamation.
+  drain-only work (newborn prune plus allocator drains, plus the dead-upvalue
+  reap). There are no candidates, no sweeping, and no cycle reclamation.
+- Upvalue allocations count toward the round trigger like every other heap
+  allocation, so closure-only churn drives rounds (a dead upvalue's captured
+  value is released by the drain round's reap pass).
 - Invariant: rc equals the sum of the enumerable strong edges. This is the
   `corrupt == 0` hard invariant checked by `gc.rcAudit()`.
 - Refcount-positive islands (cycles that refcounting cannot break) are kept
@@ -41,6 +64,16 @@ contract is SPEC §17; the debugging procedure is
 - Global mark-sweep with a grace ladder (0→1→2 rounds before a verdict)
   and the holder-island verdict. The mem_suite's leak verdicts key on this
   mode.
+- The island verdict builds a reverse-edge map over the whole heap, including
+  self-edges (an instance whose attribute holds itself closes its own
+  component) and closure-through edges (an unmarked member's callable slot
+  makes the closure's captured values island-internal). A holder-less verdict
+  therefore means C++ memory outside the traced roots really holds the
+  object; that is the KeepAlive direction and it is cached.
+- The full round reaps dead upvalues BEFORE the mark (a dead upvalue's target
+  is not a root under the closure rule and could be swept before a post-sweep
+  reap released its unit), and once more between the slot-clearing cascade
+  and the free loop, where the sweep pin absorbs the released units.
 - Invariants: reachable state survives every round body, and unreachable
   reclaimables converge within the explicit cap. A permanent Ambiguous
   verdict names a leak: an object is still held alive by a GC root. It
