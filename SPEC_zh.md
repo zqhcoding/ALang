@@ -14180,7 +14180,8 @@ import debug
 | `debug.next()` | `() -> void` | 单步跳过：仅同帧深度或更浅处暂停（一次性触发） |
 | `debug.continueExec()` | `() -> void` | 继续执行直到下一断点 |
 | `debug.printExpr(expr)` | `(str) -> any` | 在暂停帧上下文中求值表达式并返回结果（复杂表达式动态编译执行） |
-| `debug.setHook(func)` | `(function) -> void` | 设置调试回调（eventType 为 `"breakPoint"`/`"step"`） |
+| `debug.setHook(func)` | `(function) -> void` | 设置调试回调（eventType 为 `"breakPoint"`/`"step"`）；`debug.setHook(void)` 清除回调 |
+| `debug.clearHook()` | `() -> void` | 清除调试回调（`setHook` 的对称注销接口） |
 | `debug.getHook()` | `() -> function\|void` | 获取当前调试回调；未设置时返回 `void` |
 | `debug.locals(frameDepth)` | `(int=0) -> dict` | 返回指定帧深度的局部变量 dict（0 为当前帧） |
 | `debug.runUntilBreak()` | `() -> void` | 继续执行直到下一断点或步进触发（同 `continueExec`） |
@@ -14319,11 +14320,14 @@ function OnDebug(eventType, filename, lineno) {
 }
 ```
 
-##### `debug.setHook(func)` / `debug.getHook()`
+##### `debug.setHook(func)` / `debug.getHook()` / `debug.clearHook()`
 
 签名：
-- `debug.setHook(func: function) -> void` — 设置调试回调
+- `debug.setHook(func: function) -> void` — 设置调试回调；`setHook(void)` 清除回调
 - `debug.getHook() -> function | void` — 获取当前回调
+- `debug.clearHook() -> void` — 清除回调（与 `setHook(void)` 等效）
+
+回调被清除时释放其引用，清除后到再次安装前钩子保持不激活。
 
 Hook 回调签名：`function hook(eventType: str, filename: str, lineno: int) -> void`
 

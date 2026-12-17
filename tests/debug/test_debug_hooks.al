@@ -31,20 +31,14 @@ h3 = debug.getHook()
 assert(h3 == AnotherHook)
 assert(h3 != DummyHook)
 
-# Setting hook to void would clear it, but per impl setHook throws on non-function.
-# So setHook(void) throws and the existing hook remains.
-try {
-    debug.setHook(void)
-    assert(false, "setHook should throw on non-function (void) arg")
-} catch e {
-    assert(true)
-}
-
-# Hook is still set (since setHook(void) threw)
+# setHook(void) clears the hook (the symmetric release for the registration;
+# clearHook() is the dedicated form). The stored function is released and
+# getHook reads void until something is installed again.
+debug.setHook(void)
 h4 = debug.getHook()
-assert(h4 == AnotherHook)
+assert(h4 == void)
 
-# Type mismatch: setHook throws on non-function arg
+# Type mismatch: setHook throws on non-function arg (other than void)
 try {
     debug.setHook(42)
     assert(false, "setHook should throw on non-function arg")
@@ -81,6 +75,9 @@ try {
     assert(true)
 }
 
+# Re-install a hook for the extra-args checks.
+debug.setHook(AnotherHook)
+
 # getHook ignores extra args (returns current hook)
 r2 = debug.getHook(42)
 assert(r2 == AnotherHook)
@@ -88,5 +85,14 @@ r3 = debug.getHook("hello")
 assert(r3 == AnotherHook)
 r4 = debug.getHook(void)
 assert(r4 == AnotherHook)
+
+# clearHook() is the dedicated release: it clears like setHook(void), and a
+# later setHook installs a fresh hook that getHook reports.
+debug.clearHook()
+assert(debug.getHook() == void)
+debug.setHook(AnotherHook)
+assert(debug.getHook() == AnotherHook)
+debug.clearHook()
+assert(debug.getHook() == void)
 
 print("test_debug_hooks: PASS")

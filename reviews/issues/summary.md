@@ -1238,6 +1238,6 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
 | 500 | 高 | open（需求）：rc 不回收环的前提下，每一种可参与引用环的值都必须有弱引用方式；盘点确认函数与闭包（CallableExt）完全没有弱引用形式，协程句柄与迭代器同样被 weakref 拒绝，弱容器弱侧对字符串与 bytes 强持有；函数支持弱引用后所有闭包环都有出路（闭包捕获对方的 weakref 句柄）；盘点表、验收标准与实现方向见问题单 |
 | 501 | 低 | tofix：getattr、vars 与原生 GetAttr 读 weak 属性返回内部 weakref 持有者而非目标值（实测返回 `<object:weakref>`），点号读取正确，读写不对称；修复后三条反射路径统一过 WeakAttrUnwrap，目标已死返回 void，快照条目按普通容器副本语义延长存活；原生 ABI 表与守卫同步更新；gc、native_module、debug 聚焦回归通过，待审计方验收 |
 | 502 | 中 | tofix：JIT 构造路径不包装 weak 属性（JitNewObject 把帧变量直接移入属性槽），解释路径包装；实测确认可达性——跟踪内容器与属性存储会中止记录，编译构造的对象经函数返回值逃逸，修复前 30/30 个返回 holder 强持有 payload，修复后 0/30；JitNewObject 镜像解释路径包装；gc、jit 聚焦回归通过，待审计方验收 |
-| 503 | 低 | open：debug.setHook 持强引用注册回调但没有注销接口，setHook(void) 抛错，违反回调注册对称规则（对照 sys.setTrace/clearTrace）；修复方向为提供 debug.clearHook |
+| 503 | 低 | tofix：debug.setHook 持强引用注册回调但没有注销接口，setHook(void) 抛错；修复后提供 debug.clearHook() 并允许 setHook(void) 清除，旧回调引用随槽赋值释放，清除后钩子不激活；原生 ABI 表头无需改动；debug 类目聚焦回归与 SPEC 契约测试通过，待审计方验收 |
 | 504 | 中 | open：模块顶层 coScope.run 后作用域对象与已完成子帧疑似被未识别持有者保留到进程结束（开发方探针，显式 collect 释放为零；最小化尝试未稳定复现）；处置为先固化复现再定位持有者，不能复现则记录后关闭 |
 | 505 | 低 | open：弱引用机制两处行为待实测——原生对象被终结器复活后弱引用仍失效（dying 标志在终结器前置位、复活不清除）；用户自建 weakref 作为弱容器值时被当作容器包装处理；实测属实各拆缺陷单 |

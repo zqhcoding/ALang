@@ -14010,7 +14010,8 @@ import debug
 | `debug.next()` | `() -> void` | step over: pause only at the same or shallower frame depth (one-shot) |
 | `debug.continueExec()` | `() -> void` | run until the next breakpoint |
 | `debug.printExpr(expr)` | `(str) -> any` | evaluates an expression in the paused frame's context and returns the result (complex expressions compile and run dynamically) |
-| `debug.setHook(func)` | `(function) -> void` | sets the debug callback (eventType `"breakPoint"`/`"step"`) |
+| `debug.setHook(func)` | `(function) -> void` | sets the debug callback (eventType `"breakPoint"`/`"step"`); `debug.setHook(void)` clears it |
+| `debug.clearHook()` | `() -> void` | clears the debug callback (the symmetric release for `setHook`) |
 | `debug.getHook()` | `() -> function\|void` | the current debug callback; `void` when unset |
 | `debug.locals(frameDepth)` | `(int=0) -> dict` | the locals dict for a frame depth (0 = the current frame) |
 | `debug.runUntilBreak()` | `() -> void` | runs until the next breakpoint or step trigger (same as `continueExec`) |
@@ -14149,11 +14150,14 @@ function OnDebug(eventType, filename, lineno) {
 }
 ```
 
-##### `debug.setHook(func)` / `debug.getHook()`
+##### `debug.setHook(func)` / `debug.getHook()` / `debug.clearHook()`
 
 Signatures:
-- `debug.setHook(func: function) -> void` — sets the debug callback
+- `debug.setHook(func: function) -> void` — sets the debug callback; `setHook(void)` clears it
 - `debug.getHook() -> function | void` — gets the current callback
+- `debug.clearHook() -> void` — clears the callback (same effect as `setHook(void)`)
+
+The callback's reference is released when the hook is cleared, and the hook stays inactive until something is installed again.
 
 Hook callback signature: `function hook(eventType: str, filename: str, lineno: int) -> void`
 

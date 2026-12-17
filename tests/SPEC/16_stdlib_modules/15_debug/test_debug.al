@@ -56,6 +56,16 @@ debug.setHook(DummyHook)
 hook2 = debug.getHook()
 assert(hook2 != void, "hook should be set after setHook")
 
+# Spec: debug.clearHook() clears the callback and releases its reference;
+# setHook(void) is the equivalent inline form. After the clear the hook
+# reads void until something is installed again.
+debug.clearHook()
+assert(debug.getHook() == void, "hook should be void after clearHook")
+debug.setHook(DummyHook)
+debug.setHook(void)
+assert(debug.getHook() == void, "hook should be void after setHook(void)")
+debug.setHook(DummyHook)
+
 # Spec: debug.printExpr(expr) evaluates expression in paused frame context
 x = 42
 resultX = debug.printExpr("x")

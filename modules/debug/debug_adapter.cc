@@ -81,11 +81,26 @@ LangSlot DebugPrintExpr(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 LangSlot DebugSetHook(LangModuleApi *api, LangSlot *args, int argc) {
+  // debug.setHook(fn) installs the callback; debug.setHook(void) clears it -
+  // the symmetric release the registration contract requires. The VM-side
+  // SetDebugCallback stores any slot, so a void drops the stored function
+  // (and its reference) and deactivates the hook.
+  if (argc >= 1 && args[0].type == LANG_SLOT_VOID) {
+    api->SetDebugCallback(api, api->MakeVoid());
+    return api->MakeVoid();
+  }
   if (argc < 1 || args[0].type != LANG_SLOT_FUNCTION) {
-    api->ThrowTypedError(api, "TypeError", "setHook requires a function argument");
+    api->ThrowTypedError(api, "TypeError", "setHook requires a function argument (or void to clear)");
     return api->MakeVoid();
   }
   api->SetDebugCallback(api, args[0]);
+  return api->MakeVoid();
+}
+
+LangSlot DebugClearHook(LangModuleApi *api, LangSlot *args, int argc) {
+  (void)args;
+  (void)argc;
+  api->SetDebugCallback(api, api->MakeVoid());
   return api->MakeVoid();
 }
 
