@@ -743,6 +743,29 @@ type_annot/parametric_type     | 3          | 974        | 324.66x
 
 ## Test Baseline
 
+**Date:** 2026-12-17 | **Binary:** output/bin/al (macOS arm64 Release)
+**Commit:** 4b34c15c2 (the closure-cycle fix chain rebased onto the upstream
+eval flat-table rebuild and per-thread parser pools).
+
+The seven-round full suite ran once on the pre-rebase tree, the same fix
+chain before it picked up the upstream eval/import/parser changes: 1661/1662,
+1627/1628, 1622/1623 and 322/322, 80/80, 80/80, 80/80 across the main,
+single-worker, forced-parallel, stress and three gc rounds. The only failure
+was test_eval_complex, the pre-existing NameError that the upstream flat-table
+rebuild fixes; the rebased tree verifies it green.
+
+The rebased tree is verified by focused rounds instead of a second full run
+to keep the cost down: 786 tests across basic, module, class, functions,
+error, gc, coroutine, native_module, jit and the container and cache
+categories ran green in the main, single-worker and forced-parallel rounds
+plus the stress and three gc rounds (213/213, 80/80 x3). Spot-checked green
+on the rebased tree: test_eval_complex, the nested-recursion rejection
+guards, the SPEC 6.5 own-name guard, the self-edge reclaim guard and the
+full-mode closure-cycle reclaim guard. A fresh full suite on this tree stays
+reserved for the periodic clean check.
+
+---
+
 **Date:** 2026-12-16 | **Binary:** output/bin/al (macOS arm64 Release; Linux
 Deepin host gcc 12.3.0 Release with OPENSSL_ROOT_DIR at a conda OpenSSL;
 Windows host MSVC Release) | **Commit:** 357eb2b6f on macOS (the eval
