@@ -4,7 +4,7 @@
 - **风险**: 中。生产默认的 rc 模式按设计不回收环，不受影响。受影响的是 cycle 与 full 两个诊断模式
   对这类环的回收，以及依据这两个模式得出的泄漏判断。
 - **日期**: 2026-12-16
-- **状态**: open（开发方在修复另一张缺陷单时发现。根因尚未定位，属于设计限制还是缺陷需要定性）
+- **状态**: tofix（2026-12-16 开发方修复，待审计方验收。修复面为 full 模式；cycle 模式另行定性，见 `reviews/issues/issue_493_cycle_mode_closure_cycle_uncharacterized_20261217.md`。修复记录见 `reviews/issues/tofix_issue_483.md`）
 
 ## 现象（实测）
 
@@ -100,3 +100,7 @@ Measure("closure capture cycle", MakeClosureCycle)
 - 在 cycle 或 full 模式下用内存套件判断泄漏时，这类环会被报成残留。
 - 依赖诊断模式回收环的程序，在这类形状上持续占用内存。
 - 守卫用例随修复提交，本单的复现命令内联在上文。
+
+## 修复处置（2026-12-17）
+
+根因已在修复中定位：full 模式孤岛判定跳过 callable 槽，经闭包 upvalue 的引用单位不可见；修复后反向图记录经闭包的边，清扫在清槽级联与释放之间补一次失效 upvalue 重收。修复面限定为 full 模式，cycle 模式的残留维持既有行为，另行定性见 `reviews/issues/issue_493_cycle_mode_closure_cycle_uncharacterized_20261217.md`。完整根因与验证记录见 `reviews/issues/tofix_issue_483.md`。

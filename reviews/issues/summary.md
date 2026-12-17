@@ -1232,3 +1232,4 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
 | 490 | 高 | tofix：生成器调用族三处缺陷——临时闭包生成器的 upvalue 数组在闭包死后被释放，恢复时读已释放内存（ASan 实证，静默破坏形态）；关键字参数调用的生成器使操作数栈下溢进程中止；生成器自调用在复用帧上内联执行函数体而非返回新生成器对象；修复后生成器帧经 retainedCallable 持有闭包槽、三个调用入口统一走生成器分支、编译器与运行时排除生成器代码的内联形态；守卫 tests/coroutine/test_co_generator_temp_closure.al；ASan 构建复验通过，待审计方验收 |
 | 491 | 中 | open：ASan 构建下 exit handler 驱动的 HeapFrame 在驱动窗口内被 rc 路径提前释放（rc 3→2→1→0），随后 RunCoroSlice 读取已释放帧的 state 原子量崩溃（use-after-poison）；release 构建未观察到崩溃；修复前的工作基线在同一 ASan 构建同样崩溃，非本会话引入；复现命令见问题单 |
 | 492 | 中 | tofix：full 模式对实例属性指回自身的对象不回收，2000 个全部残留，对照形状"列表把自身作为元素"能回收；根因定位到 full 模式孤岛判定构建反向边时丢弃自环边，自引用对象在孤岛内没有内部持有者，被当作外部可达保留；修复后 recordEdge 保留自环边，自引用分量按无外部持有者闭合回收；守卫 tests/gc/test_gc_full_self_edge_reclaim.al；gc 与 native_module 聚焦套件通过，待审计方验收 |
+| 493 | 低 | open：cycle 模式对容器持有闭包、闭包捕获容器的引用环大部分残留且比例随回收轮次时序波动（#483 的修复面限定为 full 模式）；需要定性为设计限制还是缺陷，定性结果与 SPEC 17.2.3 的"显式 collect 任意模式可回收环"对齐；测量数据与复现命令见问题单 |
