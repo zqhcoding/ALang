@@ -269,6 +269,14 @@ struct Code {
   // a captured function name to its defining code, mirroring the runtime
   // scope chain.
   std::vector<std::pair<std::string, size_t>> nestedFuncDefs;
+  // True when this named function was defined inside another function or
+  // class, false for a module-scope definition. Compile-time only (not
+  // serialized): the own-name read in the body consults it. A nested
+  // function's own name denotes the running closure, so the read compiles to
+  // LoadSelf and never captures the enclosing binding; a module-scope
+  // function's own name is its module binding, which every call path serves
+  // without a frame closure identity.
+  bool isNestedFunction{false};
   // Where each free variable comes from, parallel to freeVarNames. Empty when
   // the code was compiled without records (eval/exec); the runtime then falls
   // back to a name search at closure creation.

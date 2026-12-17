@@ -217,6 +217,11 @@ Slot VM::CallFunctionAndReturn(size_t codeIndex, Object *moduleObject, Upvalue *
   E().frame_->type = CodeFunction;
   E().frame_->moduleObject = moduleObject;
   E().frame_->upvalues = upvalues;
+  // The frame carries the callee's closure identity (an independent
+  // reference): an own-name read inside the body compiles to LoadSelf, which
+  // reads it off this field. The generator branch above consumed the anchor
+  // into the suspended frame instead.
+  E().frame_->retainedCallable = std::move(closureAnchor);
 
   // Copy arguments into the new frame's vars
   for (size_t i = 0; i < callArgs.size() && i < E().frame_->numVars; ++i) {

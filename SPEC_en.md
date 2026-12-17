@@ -2495,6 +2495,8 @@ f = MakeSelfFn()(1)   # f is the R closure itself
 
 Recursive self-calls are unaffected: a plain self-call goes through the compiler's direct-call path and never touches the enclosing binding; a self-call with keyword arguments also resolves to the running closure.
 
+When a function defined at module scope reads its own name in value position inside its own body, the read resolves to the module binding of that name - the same value another function reads of it - and forms no capture. The read behaves the same on every call path: a direct call issued from inside another function, a keyword-argument call, and a native callback all resolve identically.
+
 Two nested functions that reference each other's names (including a deeper nesting chain that closes back, or a function reading or writing its own name through `extern`) form a reference cycle where the closures hold each other. Implicit captures are always strong and the cycle is unreclaimable under the default rc mode, so the compiler rejects it outright and names the functions on the ring:
 
 ```al

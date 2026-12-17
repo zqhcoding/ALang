@@ -334,6 +334,14 @@ bool VM::CallCode(size_t codeIndex, size_t argsSize, Object *moduleObject, Upval
   auto &callerStack = E().frameStack_[callerDepth - 1].slots;
   E().frame_->moduleObject = moduleObject;
   E().frame_->upvalues = upvalues;
+  // A caller that hands an anchor keeps the callee's closure identity on the
+  // frame (keyword-argument calls, name-dispatched callables, direct
+  // self-calls): an own-name read inside the body loads it. InstDoCall passes
+  // no anchor and moves its stack slot in after this push; the generator
+  // branch above consumes the anchor instead.
+  if (closureAnchor != nullptr) {
+    E().frame_->retainedCallable = *closureAnchor;
+  }
   // Trace hook: "call" event for function call via CallCode
   if (traceActive_) {
     E().lastTraceLineno_ = 0;  // Reset so first line in callee triggers "line" event

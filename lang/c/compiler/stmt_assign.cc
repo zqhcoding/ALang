@@ -1545,6 +1545,7 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
 
     Code code{.type = CodeFunction, .name = funcName};
     code.sourceFile = filename_;
+    code.isNestedFunction = isNestedFunction;
     // The parent code index before the stack push: the nested-function
     // definition is recorded there for the recursive-capture check.
     const size_t parentCodeIndex = codeStack_.top();

@@ -251,15 +251,23 @@ bool Compiler::CompileName(ExprConstPtr expr) {
     // Fall through to class member check below for class attributes
   }
 
-  // The function's own name inside its own body denotes the running closure
-  // (the named-function-expression rule): a plain scope-chain read would
-  // capture the enclosing binding that holds this closure, and the closure
-  // holding itself through its upvalue is a reference cycle nothing can
-  // break. Local/parameter shadows and method bodies resolve earlier (a
-  // method's own name goes through the class member path below); plain
-  // self-calls never reach here (the direct-call fast path already targets
-  // the running code without a load).
-  if (CurrentCode().type == CodeFunction && CurrentCode().parentClassCodeIndex == 0 && name == CurrentCode().name) {
+  // A named NESTED function's own name inside its own body denotes the
+  // running closure (the named-function-expression rule): a plain scope-chain
+  // read would capture the enclosing binding that holds this closure, and the
+  // closure holding itself through its upvalue is a reference cycle nothing
+  // can break. The read needs the running frame's closure identity
+  // (retainedCallable), which every entry path that can run a nested
+  // function's code anchors. Local/parameter shadows and method bodies
+  // resolve earlier (a method's own name goes through the class member path
+  // below); plain self-calls never reach here (the direct-call fast path
+  // already targets the running code without a load).
+  //
+  // A module-scope function's own name is its module binding instead: it
+  // reads through the global tier like any other module-level name, which
+  // every call path serves (a direct call to a module-scope function pushes
+  // the callee frame without any closure identity to anchor).
+  if (CurrentCode().type == CodeFunction && CurrentCode().parentClassCodeIndex == 0 && CurrentCode().isNestedFunction &&
+      name == CurrentCode().name) {
     InstCall load = {
       .inst = Inst_LoadSelf, .offset = 0, .lineno = lineno, .colStart = expr->columnStart, .colLen = nameColLen};
     LOG_D << "name: " << name << ", self reference (running closure)";

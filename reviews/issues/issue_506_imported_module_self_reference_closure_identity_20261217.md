@@ -6,7 +6,7 @@
   无法启动。下游 FreeExchange 的 `fe/random.al`（`id(_Entropy)`）经
   `profile → uuid → random` 导入链命中，FE 全部用例在加载期失败。
 - **日期**: 2026-12-17
-- **状态**: open（待开发方定位修复）
+- **状态**: tofix（2026-12-17 开发方修复，待审计方验收，见 `reviews/issues/tofix_issue_506.md`）
 
 ## 症状
 

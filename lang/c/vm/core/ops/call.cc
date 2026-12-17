@@ -1391,10 +1391,22 @@ void VM::InstCallDirect(ssize_t offset) {
   // running frame carries the callee's closure identity. Hand both the
   // upvalue array and a retained copy of the callable to CallCode - a frame
   // pushed without them cannot read captured variables (LoadUpvalue busts)
-  // and a generator target would lose its closure anchor.
+  // and a generator target would lose its closure anchor. CallCode anchors
+  // whatever identity it is handed onto the callee frame, so any other
+  // callee reaching this fallback (defaults, a return-type annotation) takes
+  // none: the caller's closure belongs to the caller's code. A generator
+  // target still receives the anchor below - the generator branch consumes
+  // it as the suspended frame's closure, and a null anchor there would pop a
+  // phantom func slot from below the args, which the direct-call stack
+  // layout never carries.
+  const bool isSelfCall = codeIndex == E().frame_->code;
   Upvalue **callerUpvalues = E().frame_->upvalues;
-  Slot callerCallable = E().frame_->retainedCallable;
-  CallCode(codeIndex, argsSize, E().frame_->moduleObject, callerUpvalues, &callerCallable);
+  Slot callerCallable;
+  if (isSelfCall || callCode.isGenerator) {
+    callerCallable = E().frame_->retainedCallable;
+  }
+  CallCode(codeIndex, argsSize, E().frame_->moduleObject, callerUpvalues,
+           callerCallable.Type() != SlotInvalid ? &callerCallable : nullptr);
 }
 
 void VM::InstCallDirectLocalConstSub(ssize_t offset) {
@@ -2190,6 +2202,12 @@ void VM::InstCallMethod(ssize_t offset) {
         auto &callerStackAfterPush = E().frameStack_[E().frameDepth_ - 2].slots;
         E().frame_->moduleObject = static_cast<Object *>(callable.GetCallable()->module);
         E().frame_->upvalues = callable.GetCallable()->upvalues;
+        // The frame carries the called closure's identity: an own-name read
+        // inside the body compiles to LoadSelf, which reads it off this
+        // field. `callable` is an owning copy, so the frame takes over the
+        // reference (the weak-attr unwrap above may have produced the only
+        // strong copy here).
+        E().frame_->retainedCallable = callable;
 
         if (traceActive_) {
           E().lastTraceLineno_ = 0;
@@ -2945,6 +2963,11 @@ callmethodimm_fallback:
         E().frame_ = PushFrame(callable.GetCallable()->codeIndex);
         E().frame_->moduleObject = static_cast<Object *>(callable.GetCallable()->module);
         E().frame_->upvalues = callable.GetCallable()->upvalues;
+        // The frame carries the called closure's identity (an owning copy):
+        // an own-name read inside the body compiles to LoadSelf, which reads
+        // it off this field. The namespace attr may hold a nested closure, so
+        // identity cannot be derived from the code alone.
+        E().frame_->retainedCallable = callable;
         for (size_t i = 0; i < argsSize; ++i) {
           E().frame_->vars[i] = std::move(argSlots[i]);
         }
