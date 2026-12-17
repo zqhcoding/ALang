@@ -1,11 +1,15 @@
 #!al
 # Guard (weak-form slot-kind admission): coroutine handles and iterators are
 # GcHeader-managed heap values, so all three weak forms accept them, and heap
-# strings work on the weak sides of the weak containers. Death clearing stays
-# synchronous with the referent's destroy path, like every other weak target.
-# Functions stay rejected: their storage is not GcHeader-managed, and they are
-# the one remaining cycle-capable kind without a weak form (tracked on its
-# own ticket).
+# strings work on the weak sides of the weak containers. Death clearing is
+# synchronous with the referent's destroy path, like every other weak
+# target; a finished coroutine's frame releases at the scheduler's next
+# drain, so the coro death assertions settle with a park plus churn first.
+# Functions stay rejected: their storage is not GcHeader-managed, and they
+# are the one remaining cycle-capable kind without a weak form (tracked on
+# its own ticket).
+
+import time
 
 function Seven() {
     return 7
@@ -17,6 +21,12 @@ assert(c.result == 7, "completed coroutine reports its result")
 wc = weakref(c)
 assert(wc.get().result == 7, "weakref to a coroutine handle resolves the handle")
 c = void
+time.sleep(0.05)
+k = 0
+while k < 20000 {
+    t = {"a": k}
+    k += 1
+}
 assert(wc.get() == void, "coroutine handle weakref clears when the frame dies")
 
 # 2. A weak attribute holding a coroutine handle reads back the live handle.
@@ -28,6 +38,12 @@ c2 = co Seven()
 h.task = c2
 assert(h.task.result == 7, "weak attribute read upgrades the coroutine handle")
 c2 = void
+time.sleep(0.05)
+k = 0
+while k < 20000 {
+    t = {"a": k}
+    k += 1
+}
 assert(h.task == void, "weak attribute clears when the coroutine frame dies")
 
 # 3. An iterator is a weak-ref target and stays consumable after the upgrade.
@@ -50,6 +66,12 @@ wv = WeakValueDict()
 wv.put("co", c3)
 assert(wv.get("co").result == 7, "weak value dict resolves a live coroutine handle")
 c3 = void
+time.sleep(0.05)
+k = 0
+while k < 20000 {
+    t = {"a": k}
+    k += 1
+}
 assert(wv.get("co") == void, "weak value dict entry clears with the coroutine")
 
 it2 = iter([4, 5])
