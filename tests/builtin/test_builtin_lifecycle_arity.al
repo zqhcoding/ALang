@@ -83,7 +83,7 @@ for bad : [42, 1.5] {
     try {
         weakref(bad)
     } catch e : TypeError {
-        raised = str(e).contains("object, string or bytes")
+        raised = str(e).contains("object, string, bytes, coroutine or iterator")
     }
     if !raised {
         failures += "weakref(" + str(bad) + ") must reject the target type; "
