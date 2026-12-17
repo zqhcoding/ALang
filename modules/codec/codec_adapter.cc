@@ -490,10 +490,10 @@ LangSlot CodecNames(LangModuleApi *api, LangSlot *args, int argc) {
     api->ThrowTypedError(api, "TypeError", "codec.names requires no arguments");
     return api->MakeVoid();
   }
-  LangSlot list = api->MakeList(api);
+  LangSlot list = api->NewContainer(api, LANG_CONTAINER_LIST);
   const char *names[] = {"utf-8", "utf-16le", "utf-16be", "latin-1", "gb18030"};
   for (const char *n : names) {
-    api->ListAppend(api, &list, MkStr(api, n));
+    api->Set(api, list, api->MakeVoid(), MkStr(api, n), LANG_SET_APPEND);
   }
   return list;
 }

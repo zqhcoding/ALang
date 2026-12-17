@@ -1009,9 +1009,9 @@ LangSlot OsMkTmpFile(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 LangSlot OsUname(LangModuleApi *api, LangSlot *args, int argc) {
-  LangSlot dict = api->MakeDict(api);
+  LangSlot dict = api->NewContainer(api, LANG_CONTAINER_DICT);
 #ifdef _WIN32
-  api->DictPut(api, &dict, MkStr(api, "sysname"), MkStr(api, "Windows"));
+  api->Set(api, dict, MkStr(api, "sysname"), MkStr(api, "Windows"), LANG_SET_PUT);
   wchar_t computerName[MAX_COMPUTERNAME_LENGTH + 1];
   DWORD size = MAX_COMPUTERNAME_LENGTH + 1;
   if (GetComputerNameW(computerName, &size)) {
@@ -1023,19 +1023,19 @@ LangSlot OsUname(LangModuleApi *api, LangSlot *args, int argc) {
     char buf[MAX_COMPUTERNAME_LENGTH * 4 + 1];
     int len = WideCharToMultiByte(CP_UTF8, 0, computerName, -1, buf, static_cast<int>(sizeof(buf)), nullptr, nullptr);
     if (len > 0 && len < static_cast<int>(sizeof(buf))) {
-      api->DictPut(api, &dict, MkStr(api, "nodename"), MkStr(api, buf));
+      api->Set(api, dict, MkStr(api, "nodename"), MkStr(api, buf), LANG_SET_PUT);
     } else {
       // Raw fprintf, not lang::log: native modules deliberately do not link
       // against liblang (LangApi pointer only), so the logger core is not
       // reachable here. Win32-only degradation path.
       fprintf(stderr, "[OsUname] WideCharToMultiByte failed or truncated: len=%d bufSize=%d err=%lu\n", len,
               static_cast<int>(sizeof(buf)), static_cast<unsigned long>(GetLastError()));
-      api->DictPut(api, &dict, MkStr(api, "nodename"), api->MakeString("", 0));
+      api->Set(api, dict, MkStr(api, "nodename"), api->MakeString("", 0), LANG_SET_PUT);
     }
   } else {
     // Raw fprintf, see the module-linkage note above.
     fprintf(stderr, "[OsUname] GetComputerNameW failed: err=%lu\n", static_cast<unsigned long>(GetLastError()));
-    api->DictPut(api, &dict, MkStr(api, "nodename"), api->MakeString("", 0));
+    api->Set(api, dict, MkStr(api, "nodename"), api->MakeString("", 0), LANG_SET_PUT);
   }
   OSVERSIONINFOW osvi;
   ZeroMemory(&osvi, sizeof(osvi));
@@ -1048,12 +1048,12 @@ LangSlot OsUname(LangModuleApi *api, LangSlot *args, int argc) {
     // null terminator snprintf writes, so 32 bytes is sufficient.
     char buf[32];
     snprintf(buf, sizeof(buf), "%lu.%lu", osvi.dwMajorVersion, osvi.dwMinorVersion);
-    api->DictPut(api, &dict, MkStr(api, "release"), MkStr(api, buf));
+    api->Set(api, dict, MkStr(api, "release"), MkStr(api, buf), LANG_SET_PUT);
     snprintf(buf, sizeof(buf), "%lu", osvi.dwBuildNumber);
-    api->DictPut(api, &dict, MkStr(api, "version"), MkStr(api, buf));
+    api->Set(api, dict, MkStr(api, "version"), MkStr(api, buf), LANG_SET_PUT);
   } else {
-    api->DictPut(api, &dict, MkStr(api, "release"), api->MakeString("", 0));
-    api->DictPut(api, &dict, MkStr(api, "version"), api->MakeString("", 0));
+    api->Set(api, dict, MkStr(api, "release"), api->MakeString("", 0), LANG_SET_PUT);
+    api->Set(api, dict, MkStr(api, "version"), api->MakeString("", 0), LANG_SET_PUT);
   }
   SYSTEM_INFO si;
   GetSystemInfo(&si);
@@ -1072,17 +1072,17 @@ LangSlot OsUname(LangModuleApi *api, LangSlot *args, int argc) {
       arch = "arm";
       break;
   }
-  api->DictPut(api, &dict, MkStr(api, "machine"), MkStr(api, arch));
+  api->Set(api, dict, MkStr(api, "machine"), MkStr(api, arch), LANG_SET_PUT);
 #else
   struct utsname info;
   if (uname(&info) != 0) {
     return dict;
   }
-  api->DictPut(api, &dict, MkStr(api, "sysname"), MkStr(api, info.sysname));
-  api->DictPut(api, &dict, MkStr(api, "nodename"), MkStr(api, info.nodename));
-  api->DictPut(api, &dict, MkStr(api, "release"), MkStr(api, info.release));
-  api->DictPut(api, &dict, MkStr(api, "version"), MkStr(api, info.version));
-  api->DictPut(api, &dict, MkStr(api, "machine"), MkStr(api, info.machine));
+  api->Set(api, dict, MkStr(api, "sysname"), MkStr(api, info.sysname), LANG_SET_PUT);
+  api->Set(api, dict, MkStr(api, "nodename"), MkStr(api, info.nodename), LANG_SET_PUT);
+  api->Set(api, dict, MkStr(api, "release"), MkStr(api, info.release), LANG_SET_PUT);
+  api->Set(api, dict, MkStr(api, "version"), MkStr(api, info.version), LANG_SET_PUT);
+  api->Set(api, dict, MkStr(api, "machine"), MkStr(api, info.machine), LANG_SET_PUT);
 #endif
   return dict;
 }
@@ -1142,9 +1142,9 @@ LangSlot OsGetTermSize(LangModuleApi *api, LangSlot *args, int argc) {
   // default size (80x24 would silently corrupt any layout logic).
   if (argc > 0) {
     api->ThrowTypedError(api, "TypeError", "getTermSize takes no arguments");
-    return api->MakeDict(api);
+    return api->NewContainer(api, LANG_CONTAINER_DICT);
   }
-  LangSlot dict = api->MakeDict(api);
+  LangSlot dict = api->NewContainer(api, LANG_CONTAINER_DICT);
 #ifdef _WIN32
   CONSOLE_SCREEN_BUFFER_INFO csbi;
   HANDLE hConsole = GetStdHandle(STD_OUTPUT_HANDLE);
@@ -1152,18 +1152,18 @@ LangSlot OsGetTermSize(LangModuleApi *api, LangSlot *args, int argc) {
     api->ThrowTypedError(api, "OSError", "getTermSize: cannot determine terminal size");
     return dict;
   }
-  api->DictPut(api, &dict, MkStr(api, "cols"),
-               api->MakeInt(static_cast<long>(csbi.srWindow.Right - csbi.srWindow.Left + 1)));
-  api->DictPut(api, &dict, MkStr(api, "rows"),
-               api->MakeInt(static_cast<long>(csbi.srWindow.Bottom - csbi.srWindow.Top + 1)));
+  api->Set(api, dict, MkStr(api, "cols"), api->MakeInt(static_cast<long>(csbi.srWindow.Right - csbi.srWindow.Left + 1)),
+           LANG_SET_PUT);
+  api->Set(api, dict, MkStr(api, "rows"), api->MakeInt(static_cast<long>(csbi.srWindow.Bottom - csbi.srWindow.Top + 1)),
+           LANG_SET_PUT);
 #else
   struct winsize ws;
   if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) == -1) {
     ThrowOsErrnoError(api, "OSError", "getTermSize: cannot determine terminal size", errno);
     return dict;
   }
-  api->DictPut(api, &dict, MkStr(api, "cols"), api->MakeInt(static_cast<long>(ws.ws_col)));
-  api->DictPut(api, &dict, MkStr(api, "rows"), api->MakeInt(static_cast<long>(ws.ws_row)));
+  api->Set(api, dict, MkStr(api, "cols"), api->MakeInt(static_cast<long>(ws.ws_col)), LANG_SET_PUT);
+  api->Set(api, dict, MkStr(api, "rows"), api->MakeInt(static_cast<long>(ws.ws_row)), LANG_SET_PUT);
 #endif
   return dict;
 }
@@ -1978,26 +1978,32 @@ bool BuildSpawnArgv(LangModuleApi *api, LangSlot *args, int argc, std::vector<st
   actx.argv = &argv;
   actx.hasError = false;
   actx.hasNul = false;
-  api->ListIter(
-    api, &args[0],
-    [](LangModuleApi *apiCb, LangSlot *elem, void *userCtx) -> int {
-      auto *c = static_cast<ArgvCtx *>(userCtx);
-      if (elem->type != LANG_SLOT_STRING) {
-        c->hasError = true;
-        return 1;
-      }
-      size_t len = elem->strLen != 0 ? elem->strLen : strlen(elem->value.strVal);
-      if (elem->value.strVal != nullptr && memchr(elem->value.strVal, '\0', len) != nullptr) {
-        // execve argv elements are C strings: an embedded NUL would truncate
-        // the argument to its prefix and hand the child a different command
-        // shape than the caller spelled.
-        c->hasNul = true;
-        return 1;
-      }
-      c->argv->push_back(std::string(elem->value.strVal));
-      return 0;
-    },
-    &actx);
+  LangSlot iterSlot2 = api->Iter(api, args[0], LANG_READ_HAND_OUT);
+  LangSlot iterKey2{};
+  iterKey2.type = LANG_SLOT_VOID;
+  LangSlot iterVal2{};
+  iterVal2.type = LANG_SLOT_VOID;
+  while (api->Next(api, iterSlot2, &iterKey2, &iterVal2)) {
+    if ([](LangModuleApi *apiCb, LangSlot *elem, void *userCtx) -> int {
+          auto *c = static_cast<ArgvCtx *>(userCtx);
+          if (elem->type != LANG_SLOT_STRING) {
+            c->hasError = true;
+            return 1;
+          }
+          size_t len = elem->strLen != 0 ? elem->strLen : strlen(elem->value.strVal);
+          if (elem->value.strVal != nullptr && memchr(elem->value.strVal, '\0', len) != nullptr) {
+            // execve argv elements are C strings: an embedded NUL would truncate
+            // the argument to its prefix and hand the child a different command
+            // shape than the caller spelled.
+            c->hasNul = true;
+            return 1;
+          }
+          c->argv->push_back(std::string(elem->value.strVal));
+          return 0;
+        }(api, &iterVal2, &actx) != 0) {
+      break;
+    }
+  };
   if (actx.hasNul) {
     OsRejectNul(api, "spawn: argv element");
     return false;

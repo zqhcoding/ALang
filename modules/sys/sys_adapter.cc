@@ -198,10 +198,10 @@ LangSlot SysProcessMemory(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeVoid();
   }
 
-  LangSlot dict = api->MakeDict(api);
-  api->DictPut(api, &dict, MkStr(api, "rssKb"), api->MakeInt(rssKb));
-  api->DictPut(api, &dict, MkStr(api, "dataKb"), api->MakeInt(dataKb));
-  api->DictPut(api, &dict, MkStr(api, "sizeKb"), api->MakeInt(sizeKb));
+  LangSlot dict = api->NewContainer(api, LANG_CONTAINER_DICT);
+  api->Set(api, dict, MkStr(api, "rssKb"), api->MakeInt(rssKb), LANG_SET_PUT);
+  api->Set(api, dict, MkStr(api, "dataKb"), api->MakeInt(dataKb), LANG_SET_PUT);
+  api->Set(api, dict, MkStr(api, "sizeKb"), api->MakeInt(sizeKb), LANG_SET_PUT);
   return dict;
 }
 
@@ -209,7 +209,7 @@ LangSlot SysModules(LangModuleApi *api, LangSlot *args, int argc) {
   if (api->Vm(api)->GetLoadedModules != nullptr) {
     return api->Vm(api)->GetLoadedModules(api);
   }
-  return api->MakeList(api);
+  return api->NewContainer(api, LANG_CONTAINER_LIST);
 }
 
 // Interpreter binary path as a plain C++ string. Shared by SysExecutable
@@ -253,12 +253,12 @@ LangSlot SysExecutable(LangModuleApi *api, LangSlot *args, int argc) {
 // system module directory. The loader owns the authoritative order; keep
 // this listing in sync with it.
 LangSlot SysPath(LangModuleApi *api, LangSlot *args, int argc) {
-  LangSlot list = api->MakeList(api);
+  LangSlot list = api->NewContainer(api, LANG_CONTAINER_LIST);
   // Entry directory: the primary search root (replaces cwd so import
   // resolution does not depend on where the program is launched from).
   LangSlot entryDir = api->Vm(api)->GetEntryDirectory(api);
   if (entryDir.type == LANG_SLOT_STRING && entryDir.strLen > 0) {
-    api->ListAppend(api, &list, entryDir);
+    api->Set(api, list, api->MakeVoid(), entryDir, LANG_SET_APPEND);
   }
   // AL_MODULE_PATH entries
   const char *alangPath = std::getenv("AL_MODULE_PATH");
@@ -276,7 +276,7 @@ LangSlot SysPath(LangModuleApi *api, LangSlot *args, int argc) {
         start);
       std::string entry = (end == std::string::npos) ? paths.substr(start) : paths.substr(start, end - start);
       if (!entry.empty()) {
-        api->ListAppend(api, &list, api->MakeString(entry.data(), entry.size()));
+        api->Set(api, list, api->MakeVoid(), api->MakeString(entry.data(), entry.size()), LANG_SET_APPEND);
       }
       if (end == std::string::npos) {
         break;
@@ -291,10 +291,10 @@ LangSlot SysPath(LangModuleApi *api, LangSlot *args, int argc) {
     size_t slash = exeDir.find_last_of("/\\");
     if (slash != std::string::npos) {
       exeDir = exeDir.substr(0, slash) + "/../lib";
-      api->ListAppend(api, &list, api->MakeString(exeDir.data(), exeDir.size()));
+      api->Set(api, list, api->MakeVoid(), api->MakeString(exeDir.data(), exeDir.size()), LANG_SET_APPEND);
     }
   }
   // POSIX system module directory (the loader appends it unconditionally)
-  api->ListAppend(api, &list, MkStr(api, "/usr/lib/alang"));
+  api->Set(api, list, api->MakeVoid(), MkStr(api, "/usr/lib/alang"), LANG_SET_APPEND);
   return list;
 }

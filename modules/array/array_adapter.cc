@@ -131,10 +131,10 @@ static LangSlot MakeNdArrayObjectWithT(LangModuleApi *api, NdArray *arr, LangSlo
   ctxSlot.value.ptrVal = arr;
   api->SetAttr(api, obj.value.objVal, "__ctx", ctxSlot);
 
-  LangSlot shapeSlot = api->MakeList(api);
-  api->ListAppend(api, &shapeSlot, api->MakeInt(static_cast<int64_t>(arr->rows)));
+  LangSlot shapeSlot = api->NewContainer(api, LANG_CONTAINER_LIST);
+  api->Set(api, shapeSlot, api->MakeVoid(), api->MakeInt(static_cast<int64_t>(arr->rows)), LANG_SET_APPEND);
   if (arr->ndim == 2) {
-    api->ListAppend(api, &shapeSlot, api->MakeInt(static_cast<int64_t>(arr->cols)));
+    api->Set(api, shapeSlot, api->MakeVoid(), api->MakeInt(static_cast<int64_t>(arr->cols)), LANG_SET_APPEND);
   }
   api->SetAttr(api, obj.value.objVal, "shape", shapeSlot);
   api->SetAttr(api, obj.value.objVal, "ndim", api->MakeInt(arr->ndim));
@@ -235,7 +235,16 @@ static int ScanOuterElem(LangModuleApi *api, LangSlot *elem, void *userCtx) {
     }
     ctx->mode = 2;
     size_t len = 0;
-    api->ListIter(api, elem, CountListElem, &len);
+    LangSlot iterSlot1 = api->Iter(api, *elem, LANG_READ_HAND_OUT);
+    LangSlot iterKey1{};
+    iterKey1.type = LANG_SLOT_VOID;
+    LangSlot iterVal1{};
+    iterVal1.type = LANG_SLOT_VOID;
+    while (api->Next(api, iterSlot1, &iterKey1, &iterVal1)) {
+      if (CountListElem(api, &iterVal1, &len) != 0) {
+        break;
+      }
+    };
     if (ctx->first) {
       ctx->first = false;
       ctx->cols = len;
@@ -244,7 +253,16 @@ static int ScanOuterElem(LangModuleApi *api, LangSlot *elem, void *userCtx) {
       return 1;
     }
     ScanInnerCtx inner;
-    api->ListIter(api, elem, ScanInnerElem, &inner);
+    LangSlot iterSlot2 = api->Iter(api, *elem, LANG_READ_HAND_OUT);
+    LangSlot iterKey2{};
+    iterKey2.type = LANG_SLOT_VOID;
+    LangSlot iterVal2{};
+    iterVal2.type = LANG_SLOT_VOID;
+    while (api->Next(api, iterSlot2, &iterKey2, &iterVal2)) {
+      if (ScanInnerElem(api, &iterVal2, &inner) != 0) {
+        break;
+      }
+    };
     if (inner.bad) {
       ctx->elemError = true;
       return 1;
@@ -296,7 +314,16 @@ static int Fill2DOuter(LangModuleApi *api, LangSlot *elem, void *userCtx) {
   rc.out = ctx->out;
   rc.base = ctx->row * ctx->cols;
   rc.pos = 0;
-  api->ListIter(api, elem, FillNumber, &rc);
+  LangSlot iterSlot3 = api->Iter(api, *elem, LANG_READ_HAND_OUT);
+  LangSlot iterKey3{};
+  iterKey3.type = LANG_SLOT_VOID;
+  LangSlot iterVal3{};
+  iterVal3.type = LANG_SLOT_VOID;
+  while (api->Next(api, iterSlot3, &iterKey3, &iterVal3)) {
+    if (FillNumber(api, &iterVal3, &rc) != 0) {
+      break;
+    }
+  };
   ctx->row++;
   return 0;
 }
@@ -308,7 +335,16 @@ static NdArray *FromList(LangModuleApi *api, LangSlot *listSlot, std::string &er
     return nullptr;
   }
   ScanOuterCtx scan;
-  api->ListIter(api, listSlot, ScanOuterElem, &scan);
+  LangSlot iterSlot4 = api->Iter(api, *listSlot, LANG_READ_HAND_OUT);
+  LangSlot iterKey4{};
+  iterKey4.type = LANG_SLOT_VOID;
+  LangSlot iterVal4{};
+  iterVal4.type = LANG_SLOT_VOID;
+  while (api->Next(api, iterSlot4, &iterKey4, &iterVal4)) {
+    if (ScanOuterElem(api, &iterVal4, &scan) != 0) {
+      break;
+    }
+  };
   if (scan.mode == -1) {
     err = "array.ndarray: mixed 1D/2D input";
     return nullptr;
@@ -338,7 +374,16 @@ static NdArray *FromList(LangModuleApi *api, LangSlot *listSlot, std::string &er
     fc.out = out;
     fc.cols = scan.cols;
     fc.row = 0;
-    api->ListIter(api, listSlot, Fill2DOuter, &fc);
+    LangSlot iterSlot5 = api->Iter(api, *listSlot, LANG_READ_HAND_OUT);
+    LangSlot iterKey5{};
+    iterKey5.type = LANG_SLOT_VOID;
+    LangSlot iterVal5{};
+    iterVal5.type = LANG_SLOT_VOID;
+    while (api->Next(api, iterSlot5, &iterKey5, &iterVal5)) {
+      if (Fill2DOuter(api, &iterVal5, &fc) != 0) {
+        break;
+      }
+    };
   } else {
     out->ndim = 1;
     out->rows = scan.rows;
@@ -348,7 +393,16 @@ static NdArray *FromList(LangModuleApi *api, LangSlot *listSlot, std::string &er
     rc.out = out;
     rc.base = 0;
     rc.pos = 0;
-    api->ListIter(api, listSlot, FillNumber, &rc);
+    LangSlot iterSlot6 = api->Iter(api, *listSlot, LANG_READ_HAND_OUT);
+    LangSlot iterKey6{};
+    iterKey6.type = LANG_SLOT_VOID;
+    LangSlot iterVal6{};
+    iterVal6.type = LANG_SLOT_VOID;
+    while (api->Next(api, iterSlot6, &iterKey6, &iterVal6)) {
+      if (FillNumber(api, &iterVal6, &rc) != 0) {
+        break;
+      }
+    };
   }
   return out;
 }
@@ -387,7 +441,7 @@ LangSlot ArrayNdarray(LangModuleApi *api, LangSlot *args, int argc) {
   // Dicts and sets iterated zero elements through the list iterator and
   // surfaced as "empty list" ValueErrors; require a real list (SPEC: the
   // argument type itself is a TypeError).
-  if (api->GetContainerKind != nullptr && api->GetContainerKind(api, args[0].value.objVal) != 1) {
+  if (api->ContainerKind(api, args[0].value.objVal) != LANG_CONTAINER_LIST) {
     return FailType(api, "array.ndarray expects a list argument");
   }
   std::string err;
@@ -640,26 +694,50 @@ LangSlot ArrayDiag(LangModuleApi *api, LangSlot *args, int argc) {
   }
   if (!filled) {
     bool allNum = true;
-    api->ListIter(
-      api, &args[0],
-      [](LangModuleApi *api2, LangSlot *elem, void *userCtx) {
-        (void)api2;
-        auto *ok = static_cast<bool *>(userCtx);
-        if (elem->type != LANG_SLOT_INT && elem->type != LANG_SLOT_FLOAT) {
-          *ok = false;
-          return 1;
-        }
-        return 0;
-      },
-      &allNum);
+    LangSlot iterSlot7 = api->Iter(api, args[0], LANG_READ_HAND_OUT);
+    LangSlot iterKey7{};
+    iterKey7.type = LANG_SLOT_VOID;
+    LangSlot iterVal7{};
+    iterVal7.type = LANG_SLOT_VOID;
+    while (api->Next(api, iterSlot7, &iterKey7, &iterVal7)) {
+      if ([](LangModuleApi *api2, LangSlot *elem, void *userCtx) {
+            (void)api2;
+            auto *ok = static_cast<bool *>(userCtx);
+            if (elem->type != LANG_SLOT_INT && elem->type != LANG_SLOT_FLOAT) {
+              *ok = false;
+              return 1;
+            }
+            return 0;
+          }(api, &iterVal7, &allNum) != 0) {
+        break;
+      }
+    };
     if (!allNum) {
       return FailValue(api, "diag expects a 1D numeric list or ndarray");
     }
     size_t n = 0;
-    api->ListIter(api, &args[0], CountListElem, &n);
+    LangSlot iterSlot8 = api->Iter(api, args[0], LANG_READ_HAND_OUT);
+    LangSlot iterKey8{};
+    iterKey8.type = LANG_SLOT_VOID;
+    LangSlot iterVal8{};
+    iterVal8.type = LANG_SLOT_VOID;
+    while (api->Next(api, iterSlot8, &iterKey8, &iterVal8)) {
+      if (CountListElem(api, &iterVal8, &n) != 0) {
+        break;
+      }
+    };
     vals.resize(n);
     DiagFillCtx ctx{&vals, 0};
-    api->ListIter(api, &args[0], DiagFillElem, &ctx);
+    LangSlot iterSlot9 = api->Iter(api, args[0], LANG_READ_HAND_OUT);
+    LangSlot iterKey9{};
+    iterKey9.type = LANG_SLOT_VOID;
+    LangSlot iterVal9{};
+    iterVal9.type = LANG_SLOT_VOID;
+    while (api->Next(api, iterSlot9, &iterKey9, &iterVal9)) {
+      if (DiagFillElem(api, &iterVal9, &ctx) != 0) {
+        break;
+      }
+    };
   }
   size_t n = vals.size();
   NdArray *out = new NdArray();
@@ -695,7 +773,7 @@ LangSlot ArrayFull(LangModuleApi *api, LangSlot *args, int argc) {
     delete out;
     return FailType(api, "full: shape must be int or list");
   }
-  if (api->GetContainerKind != nullptr && api->GetContainerKind(api, args[0].value.objVal) != 1) {
+  if (api->ContainerKind(api, args[0].value.objVal) != LANG_CONTAINER_LIST) {
     // Dicts and sets iterated zero elements and silently degraded to 1D.
     delete out;
     return FailType(api, "full: shape must be int or list");
@@ -706,19 +784,25 @@ LangSlot ArrayFull(LangModuleApi *api, LangSlot *args, int argc) {
     std::vector<int64_t> dims;
     bool bad;
   } sc{{}, false};
-  api->ListIter(
-    api, &args[0],
-    [](LangModuleApi *api2, LangSlot *elem, void *userCtx) {
-      (void)api2;
-      auto *c = static_cast<ShapeCtx *>(userCtx);
-      if (elem->type == LANG_SLOT_INT) {
-        c->dims.push_back(elem->value.intVal);
-      } else {
-        c->bad = true;
-      }
-      return 0;
-    },
-    &sc);
+  LangSlot iterSlot10 = api->Iter(api, args[0], LANG_READ_HAND_OUT);
+  LangSlot iterKey10{};
+  iterKey10.type = LANG_SLOT_VOID;
+  LangSlot iterVal10{};
+  iterVal10.type = LANG_SLOT_VOID;
+  while (api->Next(api, iterSlot10, &iterKey10, &iterVal10)) {
+    if ([](LangModuleApi *api2, LangSlot *elem, void *userCtx) {
+          (void)api2;
+          auto *c = static_cast<ShapeCtx *>(userCtx);
+          if (elem->type == LANG_SLOT_INT) {
+            c->dims.push_back(elem->value.intVal);
+          } else {
+            c->bad = true;
+          }
+          return 0;
+        }(api, &iterVal10, &sc) != 0) {
+      break;
+    }
+  };
   if (sc.bad) {
     delete out;
     return FailType(api, "full: shape elements must be ints");
@@ -782,10 +866,10 @@ LangSlot ArrayFromBytes(LangModuleApi *api, LangSlot *args, int argc) {
 // Object methods
 // ============================================================
 static LangSlot MakeRowList(LangModuleApi *api, const NdArray *arr, size_t row) {
-  LangSlot list = api->MakeList(api);
+  LangSlot list = api->NewContainer(api, LANG_CONTAINER_LIST);
   size_t base = row * arr->cols;
   for (size_t j = 0; j < arr->cols; j++) {
-    api->ListAppend(api, &list, api->MakeFloat(arr->data[base + j]));
+    api->Set(api, list, api->MakeVoid(), api->MakeFloat(arr->data[base + j]), LANG_SET_APPEND);
   }
   return list;
 }
@@ -797,15 +881,15 @@ LangSlot NdArrayToList(LangModuleApi *api, LangSlot *args, int argc) {
   if (self == nullptr) {
     return FailType(api, "toList called on invalid ndarray");
   }
-  LangSlot list = api->MakeList(api);
+  LangSlot list = api->NewContainer(api, LANG_CONTAINER_LIST);
   if (self->ndim == 2) {
     for (size_t i = 0; i < self->rows; i++) {
       LangSlot row = MakeRowList(api, self, i);
-      api->ListAppend(api, &list, row);
+      api->Set(api, list, api->MakeVoid(), row, LANG_SET_APPEND);
     }
   } else {
     for (size_t i = 0; i < self->rows; i++) {
-      api->ListAppend(api, &list, api->MakeFloat(self->data[i]));
+      api->Set(api, list, api->MakeVoid(), api->MakeFloat(self->data[i]), LANG_SET_APPEND);
     }
   }
   return list;

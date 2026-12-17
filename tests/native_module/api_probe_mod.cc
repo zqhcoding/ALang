@@ -8,9 +8,9 @@
 //   ret_arg_function -> returns args[0] directly (21.4 violation probe, FUNCTION)
 //   make_unconsumed  -> Make* several values, returns void (call-end sweep probe)
 //   obj_roundtrip    -> MakeObject + SetAttr(name/age)      (object creation route)
-//   list_consume     -> ListAppend(args[0], MakeString)     (container consumption route)
-//   dict_put_into    -> DictPut(args[0], MakeString, MakeInt) (dict write event route)
-//   set_add_into     -> SetAdd(args[0], MakeInt)              (set write event route)
+//   list_consume     -> Set(args[0], value, append flag)   (container consumption route)
+//   dict_put_into    -> Set(args[0], key, value)            (dict write event route)
+//   set_add_into     -> Set(args[0], value)                 (set write event route)
 //   throw_plain      -> ThrowError                          (plain RuntimeError)
 //   throw_typed      -> ThrowTypedError "ProbeError"        (typed, MRO matching)
 //   throw_ex         -> ThrowTypedErrorEx + INT/FLOAT/STR extAttrs
@@ -22,7 +22,7 @@
 //   yield_probe      -> CoroBlock + posted-callback resume, returns MakeInt(777)
 //   call_yielder     -> CallFunction(args[0]); the callback calls yield_probe
 //                       nested inside a native call -> VM must reject (RuntimeError)
-//   make_iter        -> MakeNativeIterator with a destroy-once counter
+//   make_iter        -> NewIterator with a destroy-once counter
 //   iter_destroyed   -> MakeInt(destroy count)
 
 #include <cstring>
@@ -40,7 +40,7 @@ struct IterCtx {
   int last;
 };
 
-static bool IterNext(void *ctx, LangSlot *out) {
+static bool IterNext(LangModuleApi *api, void *ctx, LangSlot *out) {
   auto *it = static_cast<IterCtx *>(ctx);
   if (it->next > it->last) {
     return false;
@@ -52,7 +52,7 @@ static bool IterNext(void *ctx, LangSlot *out) {
   return true;
 }
 
-static void IterDestroy(void *ctx) {
+static void IterDestroy(LangModuleApi *, void *ctx) {
   delete static_cast<IterCtx *>(ctx);
   g_iterDestroys += 1;
 }
@@ -131,32 +131,32 @@ static LangSlot ProbeObjRoundtrip(LangModuleApi *api, LangSlot *, int) {
 }
 
 // Container consumption route (documented exception): the element
-// is consumed by ListAppend, the list itself was created by the caller.
+// is consumed by the append-flag Set, the list itself was created by the caller.
 static LangSlot ProbeListConsume(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_OBJECT) {
     return api->MakeVoid();
   }
-  api->ListAppend(api, &args[0], MkStr(api, "pushed-by-native"));
+  api->Set(api, args[0], api->MakeVoid(), MkStr(api, "pushed-by-native"), LANG_SET_APPEND);
   return api->MakeVoid();
 }
 
 // Dict write-event route: the dict is created by the caller, the key and
-// the value are fresh Make* handouts (DictPut consumes the value's pin).
+// the value are fresh Make* handouts (the dict Set consumes the value's pin).
 static LangSlot ProbeDictPutInto(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_OBJECT) {
     return api->MakeVoid();
   }
-  api->DictPut(api, &args[0], MkStr(api, "put-by-native"), api->MakeInt(77));
+  api->Set(api, args[0], MkStr(api, "put-by-native"), api->MakeInt(77), LANG_SET_PUT);
   return api->MakeVoid();
 }
 
 // Set write-event route: the set is created by the caller, the element is a
-// fresh Make* handout (SetAdd consumes its pin).
+// fresh Make* handout (the set write consumes its pin).
 static LangSlot ProbeSetAddInto(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_OBJECT) {
     return api->MakeVoid();
   }
-  api->SetAdd(api, &args[0], api->MakeInt(78));
+  api->Set(api, args[0], api->MakeInt(78), api->MakeInt(78), LANG_SET_PUT);
   return api->MakeVoid();
 }
 
@@ -170,9 +170,9 @@ static LangSlot ProbeSumArgs(LangModuleApi *api, LangSlot *args, int argc) {
       sum += args[i].value.intVal;
     }
   }
-  LangSlot out = api->MakeDict(api);
-  api->DictPut(api, &out, MkStr(api, "argc"), api->MakeInt(argc));
-  api->DictPut(api, &out, MkStr(api, "sum"), api->MakeInt(sum));
+  LangSlot out = api->NewContainer(api, LANG_CONTAINER_DICT);
+  api->Set(api, out, MkStr(api, "argc"), api->MakeInt(argc), LANG_SET_PUT);
+  api->Set(api, out, MkStr(api, "sum"), api->MakeInt(sum), LANG_SET_PUT);
   return out;
 }
 
@@ -190,9 +190,9 @@ static LangSlot ProbeWeightedSumArgs(LangModuleApi *api, LangSlot *args, int arg
       wsum += static_cast<int64_t>(i + 1) * args[i].value.intVal;
     }
   }
-  LangSlot out = api->MakeDict(api);
-  api->DictPut(api, &out, MkStr(api, "argc"), api->MakeInt(argc));
-  api->DictPut(api, &out, MkStr(api, "wsum"), api->MakeInt(wsum));
+  LangSlot out = api->NewContainer(api, LANG_CONTAINER_DICT);
+  api->Set(api, out, MkStr(api, "argc"), api->MakeInt(argc), LANG_SET_PUT);
+  api->Set(api, out, MkStr(api, "wsum"), api->MakeInt(wsum), LANG_SET_PUT);
   return out;
 }
 
@@ -305,18 +305,18 @@ static LangSlot ProbeEnsureModule(LangModuleApi *api, LangSlot *args, int argc) 
 }
 
 // listReadSum(l) -- walks the caller's list the way a native module does,
-// with the module API's ListLen and ListGet, and returns the sum of the
+// with the module API's Len and Get, and returns the sum of the
 // integer elements. listGetAt(l, i) -- returns one element of the caller's
-// list through ListGet.
+// list through Get.
 static LangSlot ProbeListReadSum(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_OBJECT) {
     api->ThrowTypedError(api, "TypeError", "listReadSum requires a list");
     return api->MakeVoid();
   }
-  const int count = api->ListLen(api, args[0]);
+  const int count = api->Len(api, args[0]);
   int64_t sum = 0;
   for (int i = 0; i < count; ++i) {
-    LangSlot elem = api->ListGet(api, args[0], i);
+    LangSlot elem = api->Get(api, args[0], api->MakeInt(i), LANG_READ_HAND_OUT);
     if (elem.type == LANG_SLOT_INT) {
       sum += elem.value.intVal;
     }
@@ -329,10 +329,10 @@ static LangSlot ProbeListGetAt(LangModuleApi *api, LangSlot *args, int argc) {
     api->ThrowTypedError(api, "TypeError", "listGetAt requires a list and an index");
     return api->MakeVoid();
   }
-  return api->ListGet(api, args[0], static_cast<int>(args[1].value.intVal));
+  return api->Get(api, args[0], api->MakeInt(static_cast<int>(args[1].value.intVal)), LANG_READ_HAND_OUT);
 }
 
-// listIterChild(l) -- walks the caller's list with ListIter and returns the
+// listIterChild(l) -- walks the caller's list with Iter/Next and returns the
 // first element that is a container. The element leaves through the native
 // function's result, the way a module hands a stored value back to ALang.
 static LangSlot ProbeListIterChild(LangModuleApi *api, LangSlot *args, int argc) {
@@ -341,22 +341,28 @@ static LangSlot ProbeListIterChild(LangModuleApi *api, LangSlot *args, int argc)
     return api->MakeVoid();
   }
   LangSlot found = api->MakeVoid();
-  api->ListIter(
-    api, &args[0],
-    [](LangModuleApi *cbApi, LangSlot *elem, void *ctx) {
-      if (elem->type != LANG_SLOT_OBJECT) {
-        return 0;
-      }
-      LangSlot *out = static_cast<LangSlot *>(ctx);
-      cbApi->RetainObject(cbApi, elem->value.objVal);
-      *out = *elem;
-      return 1;
-    },
-    &found);
+  LangSlot iterSlot9 = api->Iter(api, args[0], LANG_READ_HAND_OUT);
+  LangSlot iterKey9{};
+  iterKey9.type = LANG_SLOT_VOID;
+  LangSlot iterVal9{};
+  iterVal9.type = LANG_SLOT_VOID;
+  while (api->Next(api, iterSlot9, &iterKey9, &iterVal9)) {
+    if ([](LangModuleApi *cbApi, LangSlot *elem, void *ctx) {
+          if (elem->type != LANG_SLOT_OBJECT) {
+            return 0;
+          }
+          LangSlot *out = static_cast<LangSlot *>(ctx);
+          cbApi->RetainObject(cbApi, elem->value.objVal);
+          *out = *elem;
+          return 1;
+        }(api, &iterVal9, &found) != 0) {
+      break;
+    }
+  };
   return found;
 }
 
-// dictIterChild(d, key) -- walks the caller's dict with DictIter and returns
+// dictIterChild(d, key) -- walks the caller's dict with Iter/Next and returns
 // the value stored under key when that value is a container.
 struct DictChildSearch {
   const char *wanted;
@@ -371,19 +377,25 @@ static LangSlot ProbeDictIterChild(LangModuleApi *api, LangSlot *args, int argc)
   DictChildSearch search;
   search.wanted = args[1].value.strVal;
   search.found = api->MakeVoid();
-  api->DictIter(
-    api, &args[0],
-    [](LangModuleApi *cbApi, LangSlot *key, LangSlot *val, void *ctx) {
-      auto *search = static_cast<DictChildSearch *>(ctx);
-      if (search->found.type != LANG_SLOT_VOID || val->type != LANG_SLOT_OBJECT || key->type != LANG_SLOT_STRING ||
-          strcmp(key->value.strVal, search->wanted) != 0) {
-        return 0;
-      }
-      cbApi->RetainObject(cbApi, val->value.objVal);
-      search->found = *val;
-      return 1;
-    },
-    &search);
+  LangSlot iterSlot10 = api->Iter(api, args[0], LANG_READ_HAND_OUT);
+  LangSlot iterKey10{};
+  iterKey10.type = LANG_SLOT_VOID;
+  LangSlot iterVal10{};
+  iterVal10.type = LANG_SLOT_VOID;
+  while (api->Next(api, iterSlot10, &iterKey10, &iterVal10)) {
+    if ([](LangModuleApi *cbApi, LangSlot *key, LangSlot *val, void *ctx) {
+          auto *search = static_cast<DictChildSearch *>(ctx);
+          if (search->found.type != LANG_SLOT_VOID || val->type != LANG_SLOT_OBJECT || key->type != LANG_SLOT_STRING ||
+              strcmp(key->value.strVal, search->wanted) != 0) {
+            return 0;
+          }
+          cbApi->RetainObject(cbApi, val->value.objVal);
+          search->found = *val;
+          return 1;
+        }(api, &iterKey10, &iterVal10, &search) != 0) {
+      break;
+    }
+  };
   return search.found;
 }
 
@@ -397,92 +409,122 @@ static LangSlot ProbeDictGetAttr(LangModuleApi *api, LangSlot *args, int argc) {
   return api->GetAttr(api, args[0].value.objVal, args[1].value.strVal);
 }
 
-// dictIterStop: fills a dict, walks it with DictIter and stops after the
+// dictIterStop: fills a dict, walks it with Iter/Next and stops after the
 // first callback hit. Returns the number of visited entries - the walk must
 // terminate at 1, not run through every bucket (the ForEach lambda's
 // nonzero return only exited the lambda, not the traversal).
 static LangSlot ProbeDictIterStop(LangModuleApi *api, LangSlot *, int) {
-  LangSlot dict = api->MakeDict(api);
+  LangSlot dict = api->NewContainer(api, LANG_CONTAINER_DICT);
   for (int i = 0; i < 8; ++i) {
-    api->DictPut(api, &dict, api->MakeInt(i), api->MakeInt(i * 10));
+    api->Set(api, dict, api->MakeInt(i), api->MakeInt(i * 10), LANG_SET_PUT);
   }
   int visited = 0;
-  api->DictIter(
-    api, &dict,
-    [](LangModuleApi *, LangSlot *key, LangSlot *, void *ctx) {
-      int *count = static_cast<int *>(ctx);
-      ++*count;
-      (void)key;
-      return 1;  // stop after the first entry
-    },
-    &visited);
+  LangSlot iterSlot11 = api->Iter(api, dict, LANG_READ_HAND_OUT);
+  LangSlot iterKey11{};
+  iterKey11.type = LANG_SLOT_VOID;
+  LangSlot iterVal11{};
+  iterVal11.type = LANG_SLOT_VOID;
+  while (api->Next(api, iterSlot11, &iterKey11, &iterVal11)) {
+    if ([](LangModuleApi *, LangSlot *key, LangSlot *, void *ctx) {
+          int *count = static_cast<int *>(ctx);
+          ++*count;
+          (void)key;
+          return 1;  // stop after the first entry
+        }(api, &iterKey11, &iterVal11, &visited) != 0) {
+      break;
+    }
+  };
   return api->MakeInt(visited);
 }
 
 // listIterStop: same stop contract for the List arm (already correct, kept
 // as the comparison leg of the guard).
 static LangSlot ProbeListIterStop(LangModuleApi *api, LangSlot *, int) {
-  LangSlot list = api->MakeList(api);
+  LangSlot list = api->NewContainer(api, LANG_CONTAINER_LIST);
   for (int i = 0; i < 8; ++i) {
-    api->ListAppend(api, &list, api->MakeInt(i));
+    api->Set(api, list, api->MakeVoid(), api->MakeInt(i), LANG_SET_APPEND);
   }
   int visited = 0;
-  api->ListIter(
-    api, &list,
-    [](LangModuleApi *, LangSlot *, void *ctx) {
-      int *count = static_cast<int *>(ctx);
-      ++*count;
-      return 1;
-    },
-    &visited);
+  LangSlot iterSlot12 = api->Iter(api, list, LANG_READ_HAND_OUT);
+  LangSlot iterKey12{};
+  iterKey12.type = LANG_SLOT_VOID;
+  LangSlot iterVal12{};
+  iterVal12.type = LANG_SLOT_VOID;
+  while (api->Next(api, iterSlot12, &iterKey12, &iterVal12)) {
+    if ([](LangModuleApi *, LangSlot *, void *ctx) {
+          int *count = static_cast<int *>(ctx);
+          ++*count;
+          return 1;
+        }(api, &iterVal12, &visited) != 0) {
+      break;
+    }
+  };
   return api->MakeInt(visited);
 }
 
 // setIterStop: same stop contract for the Set arm.
 static LangSlot ProbeSetIterStop(LangModuleApi *api, LangSlot *, int) {
-  LangSlot set = api->MakeSet(api);
+  LangSlot set = api->NewContainer(api, LANG_CONTAINER_SET);
   for (int i = 0; i < 8; ++i) {
-    api->SetAdd(api, &set, api->MakeInt(i));
+    api->Set(api, set, api->MakeInt(i), api->MakeInt(i), LANG_SET_PUT);
   }
   int visited = 0;
-  api->SetIter(
-    api, &set,
-    [](LangModuleApi *, LangSlot *, void *ctx) {
-      int *count = static_cast<int *>(ctx);
-      ++*count;
-      return 1;
-    },
-    &visited);
+  LangSlot iterSlot13 = api->Iter(api, set, LANG_READ_HAND_OUT);
+  LangSlot iterKey13{};
+  iterKey13.type = LANG_SLOT_VOID;
+  LangSlot iterVal13{};
+  iterVal13.type = LANG_SLOT_VOID;
+  while (api->Next(api, iterSlot13, &iterKey13, &iterVal13)) {
+    if ([](LangModuleApi *, LangSlot *, void *ctx) {
+          int *count = static_cast<int *>(ctx);
+          ++*count;
+          return 1;
+        }(api, &iterVal13, &visited) != 0) {
+      break;
+    }
+  };
   return api->MakeInt(visited);
 }
 
 // iterVisitsAll: the zero-return callback must still visit every entry
 // (stop-contract plumbing must not invert the walk).
 static LangSlot ProbeIterVisitsAll(LangModuleApi *api, LangSlot *, int) {
-  LangSlot dict = api->MakeDict(api);
+  LangSlot dict = api->NewContainer(api, LANG_CONTAINER_DICT);
   for (int i = 0; i < 8; ++i) {
-    api->DictPut(api, &dict, api->MakeInt(i), api->MakeInt(i * 10));
+    api->Set(api, dict, api->MakeInt(i), api->MakeInt(i * 10), LANG_SET_PUT);
   }
   int visited = 0;
-  api->DictIter(
-    api, &dict,
-    [](LangModuleApi *, LangSlot *, LangSlot *, void *ctx) {
-      ++*static_cast<int *>(ctx);
-      return 0;
-    },
-    &visited);
-  LangSlot list = api->MakeList(api);
+  LangSlot iterSlot14 = api->Iter(api, dict, LANG_READ_HAND_OUT);
+  LangSlot iterKey14{};
+  iterKey14.type = LANG_SLOT_VOID;
+  LangSlot iterVal14{};
+  iterVal14.type = LANG_SLOT_VOID;
+  while (api->Next(api, iterSlot14, &iterKey14, &iterVal14)) {
+    if ([](LangModuleApi *, LangSlot *, LangSlot *, void *ctx) {
+          ++*static_cast<int *>(ctx);
+          return 0;
+        }(api, &iterKey14, &iterVal14, &visited) != 0) {
+      break;
+    }
+  };
+  LangSlot list = api->NewContainer(api, LANG_CONTAINER_LIST);
   for (int i = 0; i < 8; ++i) {
-    api->ListAppend(api, &list, api->MakeInt(i));
+    api->Set(api, list, api->MakeVoid(), api->MakeInt(i), LANG_SET_APPEND);
   }
   int listVisited = 0;
-  api->ListIter(
-    api, &list,
-    [](LangModuleApi *, LangSlot *, void *ctx) {
-      ++*static_cast<int *>(ctx);
-      return 0;
-    },
-    &listVisited);
+  LangSlot iterSlot15 = api->Iter(api, list, LANG_READ_HAND_OUT);
+  LangSlot iterKey15{};
+  iterKey15.type = LANG_SLOT_VOID;
+  LangSlot iterVal15{};
+  iterVal15.type = LANG_SLOT_VOID;
+  while (api->Next(api, iterSlot15, &iterKey15, &iterVal15)) {
+    if ([](LangModuleApi *, LangSlot *, void *ctx) {
+          ++*static_cast<int *>(ctx);
+          return 0;
+        }(api, &iterVal15, &listVisited) != 0) {
+      break;
+    }
+  };
   return api->MakeInt(visited == 8 && listVisited == 8 ? 1 : 0);
 }
 
@@ -551,11 +593,11 @@ static LangSlot ProbeReadFields(LangModuleApi *api, LangSlot *args, int argc) {
   }
   void *obj = args[0].value.objVal;
   const char *names[] = {"r", "g", "b", "kind", "label", "missing", "dyn"};
-  LangSlot d = api->MakeDict(api);
+  LangSlot d = api->NewContainer(api, LANG_CONTAINER_DICT);
   for (const char *name : names) {
     LangSlot v = api->GetAttr(api, obj, name);
     LangSlot k = MkStr(api, name);
-    api->DictPut(api, &d, k, v);
+    api->Set(api, d, k, v, LANG_SET_PUT);
   }
   return d;
 }
@@ -627,7 +669,7 @@ static LangSlot ProbeMakeIter(LangModuleApi *api, LangSlot *args, int argc) {
     last = static_cast<int>(args[0].value.intVal);
   }
   auto *ctx = new IterCtx{0, last};
-  return api->MakeNativeIterator(api, ctx, IterNext, IterDestroy);
+  return api->NewIterator(api, ctx, IterNext, IterDestroy);
 }
 
 static LangSlot ProbeIterDestroyed(LangModuleApi *api, LangSlot *, int) { return api->MakeInt(g_iterDestroys); }

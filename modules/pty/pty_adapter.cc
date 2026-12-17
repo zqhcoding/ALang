@@ -1254,7 +1254,7 @@ LangSlot PtyGetSize(LangModuleApi *api, LangSlot *args, int argc) {
   int masterFd = GetMasterFd(api, obj);
   if (masterFd < 0) {
     api->ThrowTypedError(api, "OSError", "pty.getSize: PTY is not open");
-    return api->MakeDict(api);
+    return api->NewContainer(api, LANG_CONTAINER_DICT);
   }
 
   struct winsize ws;
@@ -1262,11 +1262,11 @@ LangSlot PtyGetSize(LangModuleApi *api, LangSlot *args, int argc) {
     // a failed size query is an error, never a fake
     // default size.
     ThrowPtyErrnoError(api, "pty.getSize: ioctl failed", errno);
-    return api->MakeDict(api);
+    return api->NewContainer(api, LANG_CONTAINER_DICT);
   }
-  LangSlot dict = api->MakeDict(api);
-  api->DictPut(api, &dict, MkStr(api, "cols"), api->MakeInt(static_cast<long>(ws.ws_col)));
-  api->DictPut(api, &dict, MkStr(api, "rows"), api->MakeInt(static_cast<long>(ws.ws_row)));
+  LangSlot dict = api->NewContainer(api, LANG_CONTAINER_DICT);
+  api->Set(api, dict, MkStr(api, "cols"), api->MakeInt(static_cast<long>(ws.ws_col)), LANG_SET_PUT);
+  api->Set(api, dict, MkStr(api, "rows"), api->MakeInt(static_cast<long>(ws.ws_row)), LANG_SET_PUT);
   return dict;
 }
 

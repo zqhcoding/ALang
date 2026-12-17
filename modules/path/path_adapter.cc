@@ -252,12 +252,12 @@ LangSlot PathParse(LangModuleApi *api, LangSlot *args, int argc) {
   }
   fs::path p(args[0].value.strVal);
 
-  LangSlot dict = api->MakeDict(api);
-  api->DictPut(api, &dict, MkStr(api, "root"), MkStr(api, ToSlash(p.root_path().string()).c_str()));
-  api->DictPut(api, &dict, MkStr(api, "dir"), MkStr(api, ToSlash(p.parent_path().string()).c_str()));
-  api->DictPut(api, &dict, MkStr(api, "base"), MkStr(api, p.filename().string().c_str()));
-  api->DictPut(api, &dict, MkStr(api, "name"), MkStr(api, p.stem().string().c_str()));
-  api->DictPut(api, &dict, MkStr(api, "ext"), MkStr(api, p.extension().string().c_str()));
+  LangSlot dict = api->NewContainer(api, LANG_CONTAINER_DICT);
+  api->Set(api, dict, MkStr(api, "root"), MkStr(api, ToSlash(p.root_path().string()).c_str()), LANG_SET_PUT);
+  api->Set(api, dict, MkStr(api, "dir"), MkStr(api, ToSlash(p.parent_path().string()).c_str()), LANG_SET_PUT);
+  api->Set(api, dict, MkStr(api, "base"), MkStr(api, p.filename().string().c_str()), LANG_SET_PUT);
+  api->Set(api, dict, MkStr(api, "name"), MkStr(api, p.stem().string().c_str()), LANG_SET_PUT);
+  api->Set(api, dict, MkStr(api, "ext"), MkStr(api, p.extension().string().c_str()), LANG_SET_PUT);
   return dict;
 }
 
@@ -294,7 +294,7 @@ LangSlot PathFormat(LangModuleApi *api, LangSlot *args, int argc) {
   }
   // Lists and sets are objects too but not dicts: their fields all read void
   // and the result silently degraded to "".
-  if (api->GetContainerKind != nullptr && api->GetContainerKind(api, args[0].value.objVal) != 2) {
+  if (api->ContainerKind(api, args[0].value.objVal) != LANG_CONTAINER_DICT) {
     api->ThrowTypedError(api, "TypeError", "format requires exactly one dict argument");
     return api->MakeVoid();
   }

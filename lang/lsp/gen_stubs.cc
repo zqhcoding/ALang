@@ -104,20 +104,27 @@ LangSlot StubMakeVoid() {
   s.type = LANG_SLOT_VOID;
   return s;
 }
-LangSlot StubMakeList(LangModuleApi *) {
+LangSlot StubNewContainer(LangModuleApi *, int) {
   LangSlot s{};
   s.type = LANG_SLOT_OBJECT;
   return s;
 }
-LangSlot StubMakeDict(LangModuleApi *) {
+LangSlot StubContainerVoidSlot(LangModuleApi *) {
   LangSlot s{};
-  s.type = LANG_SLOT_OBJECT;
+  s.type = LANG_SLOT_VOID;
   return s;
 }
-LangSlot StubMakeSet(LangModuleApi *) {
-  LangSlot s{};
-  s.type = LANG_SLOT_OBJECT;
-  return s;
+int StubContainerKind(LangModuleApi *, void *) { return 0; }
+int StubContainerLen(LangModuleApi *, LangSlot) { return 0; }
+LangSlot StubContainerGet(LangModuleApi *api, LangSlot, LangSlot, uint32_t) { return StubContainerVoidSlot(api); }
+void StubContainerSet(LangModuleApi *, LangSlot, LangSlot, LangSlot, uint32_t) {}
+bool StubContainerHas(LangModuleApi *, LangSlot, LangSlot) { return false; }
+void StubContainerDelete(LangModuleApi *, LangSlot, LangSlot) {}
+LangSlot StubContainerIter(LangModuleApi *api, LangSlot, uint32_t) { return StubContainerVoidSlot(api); }
+bool StubContainerNext(LangModuleApi *, LangSlot, LangSlot *, LangSlot *) { return false; }
+LangSlot StubNewIteratorStub(LangModuleApi *api, void *, bool (*)(LangModuleApi *, void *, LangSlot *),
+                             void (*)(LangModuleApi *, void *)) {
+  return StubContainerVoidSlot(api);
 }
 LangSlot StubMakeObject(LangModuleApi *) {
   LangSlot s{};
@@ -205,9 +212,16 @@ void PopulateRecordingApi(LangModuleApi *api) {
   api->MakeBool = StubMakeBool;
   api->MakeString = StubMakeString;
   api->MakeVoid = StubMakeVoid;
-  api->MakeList = StubMakeList;
-  api->MakeDict = StubMakeDict;
-  api->MakeSet = StubMakeSet;
+  api->NewContainer = StubNewContainer;
+  api->ContainerKind = StubContainerKind;
+  api->Len = StubContainerLen;
+  api->Get = StubContainerGet;
+  api->Set = StubContainerSet;
+  api->Has = StubContainerHas;
+  api->Delete = StubContainerDelete;
+  api->Iter = StubContainerIter;
+  api->Next = StubContainerNext;
+  api->NewIterator = StubNewIteratorStub;
   api->MakeObject = StubMakeObject;
   api->MakePtr = StubMakePtr;
   api->MakeBytes = nullptr;  // never needed at registration time

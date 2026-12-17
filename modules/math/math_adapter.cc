@@ -645,15 +645,18 @@ static std::vector<double> GetNumList(LangModuleApi *api, LangSlot *args, int ar
   // Dicts and sets iterate zero elements through the list iterator, which
   // used to read as an empty list (sum 0, mean "empty list" error); require
   // a real list.
-  if (api->GetContainerKind != nullptr && api->GetContainerKind(api, args[0].value.objVal) != 1) {
+  if (api->ContainerKind(api, args[0].value.objVal) != LANG_CONTAINER_LIST) {
     api->ThrowTypedError(api, "TypeError", funcName);
     return {};
   }
   NumListCtx ctx{{}, {}, false, true};
-  api->ListIter(
-    api, &args[0],
+  LangSlot iterSlot1 = api->Iter(api, args[0], LANG_READ_HAND_OUT);
+  LangSlot iterKey1{};
+  iterKey1.type = LANG_SLOT_VOID;
+  LangSlot iterVal1{};
+  iterVal1.type = LANG_SLOT_VOID;
+  while (api->Next(api, iterSlot1, &iterKey1, &iterVal1)) {
     [](LangModuleApi *api2, LangSlot *elem, void *userCtx) {
-      (void)api2;
       auto *c = static_cast<NumListCtx *>(userCtx);
       if (elem->type == LANG_SLOT_FLOAT) {
         c->values.push_back(elem->value.floatVal);
@@ -664,9 +667,8 @@ static std::vector<double> GetNumList(LangModuleApi *api, LangSlot *args, int ar
       } else {
         c->bad = true;
       }
-      return 0;
-    },
-    &ctx);
+    }(api, &iterVal1, &ctx);
+  }
   if (ctx.bad) {
     api->ThrowTypedError(api, "TypeError", funcName);
     return {};
@@ -815,9 +817,9 @@ LangSlot MathFrexp(LangModuleApi *api, LangSlot *args, int argc) {
   double x = GetNumArg(api, args, argc, 0, "frexp requires a numeric argument");
   int expVal = 0;
   double mantissa = frexp(x, &expVal);
-  LangSlot list = api->MakeList(api);
-  api->ListAppend(api, &list, api->MakeFloat(mantissa));
-  api->ListAppend(api, &list, api->MakeInt(expVal));
+  LangSlot list = api->NewContainer(api, LANG_CONTAINER_LIST);
+  api->Set(api, list, api->MakeVoid(), api->MakeFloat(mantissa), LANG_SET_APPEND);
+  api->Set(api, list, api->MakeVoid(), api->MakeInt(expVal), LANG_SET_APPEND);
   return list;
 }
 
@@ -829,9 +831,9 @@ LangSlot MathModf(LangModuleApi *api, LangSlot *args, int argc) {
   double x = GetNumArg(api, args, argc, 0, "modf requires a numeric argument");
   double intPart = 0.0;
   double fracPart = modf(x, &intPart);
-  LangSlot list = api->MakeList(api);
-  api->ListAppend(api, &list, api->MakeFloat(fracPart));  // [frac, int] list
-  api->ListAppend(api, &list, api->MakeFloat(intPart));
+  LangSlot list = api->NewContainer(api, LANG_CONTAINER_LIST);
+  api->Set(api, list, api->MakeVoid(), api->MakeFloat(fracPart), LANG_SET_APPEND);  // [frac, int] list
+  api->Set(api, list, api->MakeVoid(), api->MakeFloat(intPart), LANG_SET_APPEND);
   return list;
 }
 

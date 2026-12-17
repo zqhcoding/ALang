@@ -71,3 +71,30 @@
   既有压力时延抖动，非本次引入。
 - `test_recv_on_peer_reset`（80 连接快速重置风暴）与 `test_co_socket_close_wake_race` 在修复
   死锁与双关闭后连续多轮通过；两测试即本次发现问题的复现用例。
+
+## 修复记录（macOS arm64，2026-12-17，容器协议段）
+
+- 核心表容器入口从 13 个按种类专用的函数（`MakeList`/`MakeDict`/`MakeSet`/`ListAppend`/
+  `DictPut`/`SetAdd`/`ListLen`/`ListGet`/`MakeNativeIterator`/`ListIter`/`DictIter`/`SetIter`/
+  `GetContainerKind`）收敛为一套通用容器协议 10 个入口：`NewContainer`（按种类码建空容器）、
+  `ContainerKind`、`Len`、`Get`、`Set`、`Has`、`Delete`、`Iter`、`Next`、`NewIterator`。核心表
+  从 47 个入口降至 44 个。种类码 `LANG_CONTAINER_NONE/LIST/DICT/SET` 与读写标志
+  `LANG_READ_HAND_OUT/CONSUME`、`LANG_SET_PUT/APPEND/BORROW` 以头文件顶部宏定义；list 的
+  key 是下标、dict 的 key 是键名、set 的 key 与 value 都是成员、plain object 的 key 是属性名。
+- 读取语义：`Get`/`Iter`/`Next` 按读标志触发观察事件——交出（hand-out，默认）复制值并传播
+  观察器，消费（consume）只记事件并把条目留给回调写回；写路径 `Set` 默认消费调用方 pin
+  （容器内存独立引用），`LANG_SET_BORROW` 保留引用供 `Receiver` 裸借用，`LANG_SET_APPEND`
+  走列表追加（key 忽略，惯用 `MakeVoid()` 占位）。
+- 原生迭代器改为 api 首参回调对（next/destroy）：`NewIterator(api, ctx, next, destroy)`
+  包装为惰性迭代器，for-in 与 `Next` 都可消费；fs.walk、re.findIter、file 迭代、探测模块的
+  12 个回调全部重签。VM 侧迭代器结构新增 `consumeReads` 标志承载消费语义。
+- 迁移量：18 个内置模块适配与注册文件约 327 处调用改写；38 处迭代回调改为 `Iter`/`Next`
+  循环；LSP 录制桩补容器入口；`tests/native_module` 两个测试模块同步。SPEC 中英文同步改写
+  （入口表容器协议行、22.4/22.5 示例、观察事件表、迭代器槽位说明、核心表计数 44）。
+- 验证中发现并修掉一个泄漏：Next 初版把交接键值定为调用方持有，迁移代码按旧回调习惯从不
+  释放，嵌套容器对象 pin 全部滞留（mem 套件 bigstring_container_churn 报 2.2GB 未释放）；
+  本地持有的 Iter() 句柄同样无人释放。改为回调作用域纪律：Iterator 持 pending 键值，Next
+  推进时释放上一次交接，调用结束清扫释放未消费迭代器及其 pending，析构兜底；被返回给 VM
+  的迭代器经既有消费路径跳过。修复后该测试 PASS，聚焦套件 21 类目四轮加套件全绿
+  （主轮 680/680 含 mem 套件；单 worker 646/646；并行 645/645；压力 323/324，唯一失败为
+  既有 stress 时延抖动 test_co_generator_reentry_cancel，基线提交同样复现；GC 三轮 87/87）。

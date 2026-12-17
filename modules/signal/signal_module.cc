@@ -303,11 +303,10 @@ void OnSignalDelivery(void *) {
 }
 
 bool IsListArg(LangModuleApi *api, LangSlot *slot) {
-  return slot->type == LANG_SLOT_OBJECT && api->GetContainerKind != nullptr &&
-         api->GetContainerKind(api, slot->value.objVal) == 1;
+  return slot->type == LANG_SLOT_OBJECT && api->ContainerKind(api, slot->value.objVal) == LANG_CONTAINER_LIST;
 }
 
-// Per-element error slot for ListIter passes; errors are thrown by the
+// Per-element error slot for Iter/Next passes; errors are thrown by the
 // caller after the iteration completes (never inside the VM callback).
 struct NameIterState {
   NameError err;
@@ -576,7 +575,16 @@ LangSlot SigEnableSignals(LangModuleApi *api, LangSlot *args, int argc) {
   // Pass 1: validate. Non-strings and unknown/gated names fail the whole
   // call here, before any registry state moved.
   NameIterState st{kNameOk, "", false, false, nullptr, {}};
-  api->ListIter(api, &args[0], ValidateEnableElementCb, &st);
+  LangSlot iterSlot4 = api->Iter(api, args[0], LANG_READ_HAND_OUT);
+  LangSlot iterKey4{};
+  iterKey4.type = LANG_SLOT_VOID;
+  LangSlot iterVal4{};
+  iterVal4.type = LANG_SLOT_VOID;
+  while (api->Next(api, iterSlot4, &iterKey4, &iterVal4)) {
+    if (ValidateEnableElementCb(api, &iterVal4, &st) != 0) {
+      break;
+    }
+  };
   if (st.failed && st.err == kNameUnknown && st.rawName == "<non-string>") {
     api->ThrowTypedError(api, "TypeError", "signal.EnableSignals: signal names must be strings");
     return api->MakeVoid();
@@ -589,7 +597,16 @@ LangSlot SigEnableSignals(LangModuleApi *api, LangSlot *args, int argc) {
   // Pass 2: apply. An OS install failure rolls back the enables this call
   // already made so nothing is left half-armed.
   st = NameIterState{kNameOk, "", false, false, nullptr, {}};
-  api->ListIter(api, &args[0], ApplyEnableElementCb, &st);
+  LangSlot iterSlot5 = api->Iter(api, args[0], LANG_READ_HAND_OUT);
+  LangSlot iterKey5{};
+  iterKey5.type = LANG_SLOT_VOID;
+  LangSlot iterVal5{};
+  iterVal5.type = LANG_SLOT_VOID;
+  while (api->Next(api, iterSlot5, &iterKey5, &iterVal5)) {
+    if (ApplyEnableElementCb(api, &iterVal5, &st) != 0) {
+      break;
+    }
+  };
   if (st.installFailed) {
     SignalRegistry &r = Registry();
     for (int num : st.appliedNums) {
@@ -608,7 +625,16 @@ LangSlot SigDisableSignals(LangModuleApi *api, LangSlot *args, int argc) {
   }
 
   NameIterState st{kNameOk, "", false, false, nullptr, {}};
-  api->ListIter(api, &args[0], DisableElementCb, &st);
+  LangSlot iterSlot6 = api->Iter(api, args[0], LANG_READ_HAND_OUT);
+  LangSlot iterKey6{};
+  iterKey6.type = LANG_SLOT_VOID;
+  LangSlot iterVal6{};
+  iterVal6.type = LANG_SLOT_VOID;
+  while (api->Next(api, iterSlot6, &iterKey6, &iterVal6)) {
+    if (DisableElementCb(api, &iterVal6, &st) != 0) {
+      break;
+    }
+  };
   if (st.failed && st.err == kNameUnknown && st.rawName == "<non-string>") {
     api->ThrowTypedError(api, "TypeError", "signal.DisableSignals: signal names must be strings");
     return api->MakeVoid();
@@ -777,10 +803,10 @@ LangSlot SigNumber(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 LangSlot SigNames(LangModuleApi *api, LangSlot *args, int argc) {
-  LangSlot list = api->MakeList(api);
+  LangSlot list = api->NewContainer(api, LANG_CONTAINER_LIST);
   for (const std::string &name : WaitableSignalNames()) {
     LangSlot elem = api->MakeString(name.data(), name.size());
-    api->ListAppend(api, &list, elem);
+    api->Set(api, list, api->MakeVoid(), elem, LANG_SET_APPEND);
   }
   return list;
 }

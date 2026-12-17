@@ -240,7 +240,7 @@ void VM::AdvanceIterator(Iterator *it, Slot &valueSlot, LangSlot *producedHandou
       break;
     }
     case IteratorNative: {
-      // Callback-driven generator (module_api MakeNativeIterator). The next
+      // Callback-driven generator (module_api NewIterator). The next
       // callback fills a LangSlot; convert it to a VM slot. Returning false
       // means exhausted.
       if (it->nativeNext != nullptr) {

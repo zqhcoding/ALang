@@ -415,6 +415,12 @@ enum IteratorKind {
 // `container` holds the underlying GC object (List/Dict/Set/GcString/GcBytes
 // or a source Iterator for Enumerate/Zip/Map/Filter). `slots` holds extra
 // GC slots (e.g. map/filter callables, zip sources) that must be traced.
+
+// Releases the handout pins a LangSlot carries: staged string buffers and
+// object handout pins. Defined in module_api.cc; shared by the Iterator
+// destructor and the module-api Next entry.
+void ReleaseLangSlotHandout(const LangSlot &s);
+
 struct Iterator {
   GcHeader header;  // GC header (MUST be first field)
   IteratorKind kind{IteratorInvalid};
@@ -434,11 +440,15 @@ struct Iterator {
   // end the loop early through the live-length checks. Set by CreateIterator
   // for the list/dict/set kinds only.
   int64_t bound{INT64_MAX};
+  // Native-protocol read mode captured by the module-api Iter entry:
+  // false (default) fires element-read events and propagates observers at
+  // each advance, true fires the plain read event only.
+  bool consumeReads{false};
   // Extra slots referenced by the iterator (callables for map/filter, source
   // iterators for enumerate/zip). GcRef'd/GcUnref'd manually.
   std::vector<Slot, SlabAlloc<Slot>> slots;
   // Native generator source (IteratorNative only), created via the module_api
-  // MakeNativeIterator entry. The module owns nativeCtx; the VM invokes next
+  // NewIterator entry. The module owns nativeCtx; the VM invokes next
   // on each advance and destroy exactly once when the iterator is collected.
   // Contract: slots produced by next must be freshly created GC objects or
   // value slots - the nativeCtx must NOT hold GC references (the VM does not
@@ -447,7 +457,19 @@ struct Iterator {
   bool (*nativeNext)(void *nativeCtx, LangSlot *out){nullptr};
   void (*nativeDestroy)(void *nativeCtx){nullptr};
 
+  // Last key/value pair handed out through the module-api Next entry, kept
+  // so the handout pins stay valid until the next Next call, the call-end
+  // sweep, or iterator destruction - the same callback-scope discipline the
+  // per-kind module-api iteration entries used before the container
+  // protocol. A module that keeps a value longer must copy it or RetainObject
+  // it. Zeroed by the call-end sweep, so the destructor only ever sees pins
+  // from the scope that still owns them.
+  LangSlot pendingKey{};
+  LangSlot pendingVal{};
+
   ~Iterator() {
+    ReleaseLangSlotHandout(pendingKey);
+    ReleaseLangSlotHandout(pendingVal);
     if (kind == IteratorNative && nativeDestroy != nullptr) {
       void *ctx = nativeCtx;
       nativeCtx = nullptr;

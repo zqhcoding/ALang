@@ -249,16 +249,22 @@ static void TearDownListenerCtx(LangModuleApi *api, void *containerObj) {
 static LangSlot SocketListenersFinalize(LangModuleApi *api, LangSlot *args, int argc) {
   LangSlot reg = api->GetAttr(api, api->Receiver(api), kListenerRegistryKey);
   if (reg.type == LANG_SLOT_OBJECT) {
-    api->ListIter(
-      api, &reg,
-      [](LangModuleApi *apiCb, LangSlot *elem, void *userCtx) -> int {
-        (void)userCtx;
-        if (elem->type == LANG_SLOT_OBJECT && elem->value.objVal != nullptr) {
-          TearDownListenerCtx(apiCb, elem->value.objVal);
-        }
-        return 0;
-      },
-      nullptr);
+    LangSlot iterSlot7 = api->Iter(api, reg, LANG_READ_HAND_OUT);
+    LangSlot iterKey7{};
+    iterKey7.type = LANG_SLOT_VOID;
+    LangSlot iterVal7{};
+    iterVal7.type = LANG_SLOT_VOID;
+    while (api->Next(api, iterSlot7, &iterKey7, &iterVal7)) {
+      if ([](LangModuleApi *apiCb, LangSlot *elem, void *userCtx) -> int {
+            (void)userCtx;
+            if (elem->type == LANG_SLOT_OBJECT && elem->value.objVal != nullptr) {
+              TearDownListenerCtx(apiCb, elem->value.objVal);
+            }
+            return 0;
+          }(api, &iterVal7, nullptr) != 0) {
+        break;
+      }
+    };
   }
   api->SetAttr(api, api->Receiver(api), kListenerRegistryKey, api->MakeVoid());
   return api->MakeVoid();
@@ -272,11 +278,11 @@ static LangSlot SocketListenersFinalize(LangModuleApi *api, LangSlot *args, int 
 static void RegisterListenerContainer(LangModuleApi *api, LangSlot container) {
   LangSlot reg = api->GetAttr(api, api->Receiver(api), kListenerRegistryKey);
   if (reg.type != LANG_SLOT_OBJECT) {
-    reg = api->MakeList(api);
+    reg = api->NewContainer(api, LANG_CONTAINER_LIST);
     api->SetAttr(api, api->Receiver(api), kListenerRegistryKey, reg);
     api->RegisterObjectMethod(api, api->Receiver(api), "__finalize", SocketListenersFinalize, 0, nullptr);
   }
-  api->ListAppend(api, &reg, container);
+  api->Set(api, reg, api->MakeVoid(), container, LANG_SET_APPEND);
 }
 
 // Listener filter state for registry rebuild on close.
@@ -294,17 +300,17 @@ static void UnregisterListenerContainer(LangModuleApi *api, void *containerObj) 
   }
   ListenerFilterCtx filter;
   filter.target = containerObj;
-  filter.kept = api->MakeList(api);
-  api->ListIter(
-    api, &reg,
-    [](LangModuleApi *apiCb, LangSlot *elem, void *userCtx) -> int {
-      auto *filterCtx = static_cast<ListenerFilterCtx *>(userCtx);
-      if (elem->type == LANG_SLOT_OBJECT && elem->value.objVal != filterCtx->target) {
-        apiCb->ListAppend(apiCb, &filterCtx->kept, *elem);
-      }
-      return 0;
-    },
-    &filter);
+  filter.kept = api->NewContainer(api, LANG_CONTAINER_LIST);
+  LangSlot iterSlot8 = api->Iter(api, reg, LANG_READ_HAND_OUT);
+  LangSlot iterKey8{};
+  iterKey8.type = LANG_SLOT_VOID;
+  LangSlot iterVal8{};
+  iterVal8.type = LANG_SLOT_VOID;
+  while (api->Next(api, iterSlot8, &iterKey8, &iterVal8)) {
+    if (iterVal8.type == LANG_SLOT_OBJECT && iterVal8.value.objVal != filter.target) {
+      api->Set(api, filter.kept, api->MakeVoid(), iterVal8, LANG_SET_APPEND);
+    }
+  }
   api->SetAttr(api, api->Receiver(api), kListenerRegistryKey, filter.kept);
 }
 
@@ -548,7 +554,7 @@ LangSlot SocketTcpConnect(LangModuleApi *api, LangSlot *args, int argc) {
       return api->MakeVoid();
     }
     // Success: return connection dict
-    LangSlot connObj = api->MakeDict(api);
+    LangSlot connObj = api->NewContainer(api, LANG_CONTAINER_DICT);
     api->SetAttr(api, connObj.value.objVal, kCtxKey, api->MakePtr(ctx));
     api->RegisterObjectMethod(api, connObj.value.objVal, "__finalize", SocketTcpFinalize, 0, nullptr);
     return connObj;
@@ -1601,7 +1607,7 @@ LangSlot SocketTcpListen(LangModuleApi *api, LangSlot *args, int argc) {
   // namespace's listener registry (RegisterListenerContainer) and torn down
   // either by an explicit udpClose or by the namespace __finalize sweep at VM
   // shutdown - a listener held to exit no longer leaks its ctx and fd.
-  LangSlot handleObj = api->MakeDict(api);
+  LangSlot handleObj = api->NewContainer(api, LANG_CONTAINER_DICT);
   api->SetAttr(api, handleObj.value.objVal, kCtxKey, api->MakePtr(ctx));
   RegisterListenerContainer(api, handleObj);
   return handleObj;
@@ -1619,7 +1625,7 @@ static LangSlot MakeConnObject(LangModuleApi *api, int fd) {
   conn->peerHost = nullptr;
   conn->handle = reinterpret_cast<void *>(static_cast<intptr_t>(fd));
   conn->kind = 0;
-  LangSlot connObj = api->MakeDict(api);
+  LangSlot connObj = api->NewContainer(api, LANG_CONTAINER_DICT);
   api->SetAttr(api, connObj.value.objVal, kCtxKey, api->MakePtr(conn));
   api->RegisterObjectMethod(api, connObj.value.objVal, "__finalize", SocketTcpFinalize, 0, nullptr);
   return connObj;
@@ -1916,7 +1922,7 @@ LangSlot SocketUdpBind(LangModuleApi *api, LangSlot *args, int argc) {
   // handle is still alive at VM shutdown or is collected after its last
   // reference is dropped, so a handle held to exit without udpClose no longer
   // leaks. udpSendTo/udpRecvFrom/udpClose dereference the same __ctx__ attr.
-  LangSlot handleObj = api->MakeDict(api);
+  LangSlot handleObj = api->NewContainer(api, LANG_CONTAINER_DICT);
   api->SetAttr(api, handleObj.value.objVal, kCtxKey, api->MakePtr(ctx));
   api->RegisterObjectMethod(api, handleObj.value.objVal, "__finalize", SocketUdpFinalize, 0, nullptr);
   return handleObj;
@@ -2021,10 +2027,10 @@ LangSlot SocketUdpRecvfrom(LangModuleApi *api, LangSlot *args, int argc) {
     }
     if (resultStr != nullptr) {
       // dict {data, host, port}.
-      LangSlot dict = api->MakeDict(api);
-      api->DictPut(api, &dict, MkStr(api, "data"), MkStr(api, resultStr));
-      api->DictPut(api, &dict, MkStr(api, "host"), MkStr(api, peerHost != nullptr ? peerHost : ""));
-      api->DictPut(api, &dict, MkStr(api, "port"), api->MakeInt(resultPort));
+      LangSlot dict = api->NewContainer(api, LANG_CONTAINER_DICT);
+      api->Set(api, dict, MkStr(api, "data"), MkStr(api, resultStr), LANG_SET_PUT);
+      api->Set(api, dict, MkStr(api, "host"), MkStr(api, peerHost != nullptr ? peerHost : ""), LANG_SET_PUT);
+      api->Set(api, dict, MkStr(api, "port"), api->MakeInt(resultPort), LANG_SET_PUT);
       free((void *)resultStr);
       if (peerHost != nullptr) {
         free((void *)peerHost);

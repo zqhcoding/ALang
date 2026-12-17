@@ -1358,17 +1358,17 @@ LangSlot FsFileReadlines(LangModuleApi *api, LangSlot *args, int argc) {
   FsContext *ctx = GetFileCtx(api);
   if (ctx == nullptr || !ctx->isOpen) {
     api->ThrowTypedError(api, "OSError", "file.readLines: file is not open");
-    return api->MakeList(api);
+    return api->NewContainer(api, LANG_CONTAINER_LIST);
   }
   bool keepNewline = true;
   if (argc >= 1 && args[0].type != LANG_SLOT_VOID && args[0].type != LANG_SLOT_BOOL) {
     api->ThrowTypedError(api, "TypeError", "file.readLines: keepNewline must be a bool");
-    return api->MakeList(api);
+    return api->NewContainer(api, LANG_CONTAINER_LIST);
   }
   if (argc >= 1 && args[0].type == LANG_SLOT_BOOL) {
     keepNewline = args[0].value.boolVal != 0;
   }
-  LangSlot list = api->MakeList(api);
+  LangSlot list = api->NewContainer(api, LANG_CONTAINER_LIST);
   char buf[4096];
   std::string line;
   while (true) {
@@ -1392,9 +1392,9 @@ LangSlot FsFileReadlines(LangModuleApi *api, LangSlot *args, int argc) {
         }
         if (!lang::common::IsValidUtf8(line.data(), line.size())) {
           api->ThrowTypedError(api, "ValueError", "file.readLines: line contains invalid UTF-8 bytes");
-          return api->MakeList(api);
+          return api->NewContainer(api, LANG_CONTAINER_LIST);
         }
-        api->ListAppend(api, &list, api->MakeString(line.data(), line.size()));
+        api->Set(api, list, api->MakeVoid(), api->MakeString(line.data(), line.size()), LANG_SET_APPEND);
       }
       break;
     }
@@ -1414,9 +1414,9 @@ LangSlot FsFileReadlines(LangModuleApi *api, LangSlot *args, int argc) {
       }
       if (!lang::common::IsValidUtf8(line.data(), line.size())) {
         api->ThrowTypedError(api, "ValueError", "file.readLines: line contains invalid UTF-8 bytes");
-        return api->MakeList(api);
+        return api->NewContainer(api, LANG_CONTAINER_LIST);
       }
-      api->ListAppend(api, &list, api->MakeString(line.data(), line.size()));
+      api->Set(api, list, api->MakeVoid(), api->MakeString(line.data(), line.size()), LANG_SET_APPEND);
       line.clear();
     }
   }
@@ -2682,7 +2682,7 @@ LangSlot FsListdir(LangModuleApi *api, LangSlot *args, int argc) {
 
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "listDir requires a string path");
-    return api->MakeList(api);
+    return api->NewContainer(api, LANG_CONTAINER_LIST);
   }
   std::string resolvedPath = ResolvePath(args[0].value.strVal);
 
@@ -2697,14 +2697,14 @@ LangSlot FsListdir(LangModuleApi *api, LangSlot *args, int argc) {
     } else {
       ThrowFsErrnoError(api, "OSError", "listDir: cannot stat path", origPath, errno);
     }
-    return api->MakeList(api);
+    return api->NewContainer(api, LANG_CONTAINER_LIST);
   }
   if (!S_ISDIR(st.st_mode)) {
     ThrowFsErrnoError(api, "NotADirectoryError", "listDir: path is not a directory", origPath, ENOTDIR);
-    return api->MakeList(api);
+    return api->NewContainer(api, LANG_CONTAINER_LIST);
   }
 
-  LangSlot list = api->MakeList(api);
+  LangSlot list = api->NewContainer(api, LANG_CONTAINER_LIST);
 #ifdef _WIN32
   // Build the search pattern from the UTF-8 path via the wide API. Constructing
   // std::filesystem::path from a const char* would interpret it as ANSI codepage
@@ -2730,7 +2730,7 @@ LangSlot FsListdir(LangModuleApi *api, LangSlot *args, int argc) {
       std::string name(static_cast<size_t>(bufLen) - 1, '\0');
       int len = WideCharToMultiByte(CP_UTF8, 0, findData.cFileName, -1, &name[0], bufLen, nullptr, nullptr);
       if (len > 0) {
-        api->ListAppend(api, &list, api->MakeString(name.data(), name.size()));
+        api->Set(api, list, api->MakeVoid(), api->MakeString(name.data(), name.size()), LANG_SET_APPEND);
       }
     }
   } while (FindNextFileW(hFind, &findData));
@@ -2774,7 +2774,7 @@ LangSlot FsListdir(LangModuleApi *api, LangSlot *args, int argc) {
       if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0) {
         continue;
       }
-      api->ListAppend(api, &list, MkStr(api, name));
+      api->Set(api, list, api->MakeVoid(), MkStr(api, name), LANG_SET_APPEND);
       continue;
     }
     readErr = errno;
@@ -3409,18 +3409,18 @@ LangSlot FsStat(LangModuleApi *api, LangSlot *args, int argc) {
   ctime = UnixSecondsOf(ctimeSec, ctimeNsec);
   atime = UnixSecondsOf(atimeSec, atimeNsec);
 #endif
-  LangSlot result = api->MakeDict(api);
-  api->DictPut(api, &result, MkStr(api, "size"),
-               api->MakeInt(S_ISDIR(st.st_mode) ? -1 : static_cast<long>(st.st_size)));
-  api->DictPut(api, &result, MkStr(api, "isDir"), api->MakeBool(S_ISDIR(st.st_mode) ? 1 : 0));
-  api->DictPut(api, &result, MkStr(api, "isFile"), api->MakeBool(S_ISREG(st.st_mode) ? 1 : 0));
-  api->DictPut(api, &result, MkStr(api, "isLink"), api->MakeBool(isLink ? 1 : 0));
-  api->DictPut(api, &result, MkStr(api, "hidden"), api->MakeBool(fileInfo.hidden ? 1 : 0));
-  api->DictPut(api, &result, MkStr(api, "system"), api->MakeBool(fileInfo.system ? 1 : 0));
-  api->DictPut(api, &result, MkStr(api, "mode"), api->MakeInt(static_cast<long>(st.st_mode)));
-  api->DictPut(api, &result, MkStr(api, "mtime"), api->MakeFloat(mtime));
-  api->DictPut(api, &result, MkStr(api, "ctime"), api->MakeFloat(ctime));
-  api->DictPut(api, &result, MkStr(api, "atime"), api->MakeFloat(atime));
+  LangSlot result = api->NewContainer(api, LANG_CONTAINER_DICT);
+  api->Set(api, result, MkStr(api, "size"), api->MakeInt(S_ISDIR(st.st_mode) ? -1 : static_cast<long>(st.st_size)),
+           LANG_SET_PUT);
+  api->Set(api, result, MkStr(api, "isDir"), api->MakeBool(S_ISDIR(st.st_mode) ? 1 : 0), LANG_SET_PUT);
+  api->Set(api, result, MkStr(api, "isFile"), api->MakeBool(S_ISREG(st.st_mode) ? 1 : 0), LANG_SET_PUT);
+  api->Set(api, result, MkStr(api, "isLink"), api->MakeBool(isLink ? 1 : 0), LANG_SET_PUT);
+  api->Set(api, result, MkStr(api, "hidden"), api->MakeBool(fileInfo.hidden ? 1 : 0), LANG_SET_PUT);
+  api->Set(api, result, MkStr(api, "system"), api->MakeBool(fileInfo.system ? 1 : 0), LANG_SET_PUT);
+  api->Set(api, result, MkStr(api, "mode"), api->MakeInt(static_cast<long>(st.st_mode)), LANG_SET_PUT);
+  api->Set(api, result, MkStr(api, "mtime"), api->MakeFloat(mtime), LANG_SET_PUT);
+  api->Set(api, result, MkStr(api, "ctime"), api->MakeFloat(ctime), LANG_SET_PUT);
+  api->Set(api, result, MkStr(api, "atime"), api->MakeFloat(atime), LANG_SET_PUT);
   return result;
 }
 
@@ -3538,11 +3538,11 @@ LangSlot FsScanDir(LangModuleApi *api, LangSlot *args, int argc) {
       } else {
         ThrowFsErrnoError(api, "OSError", "scanDir: cannot inspect path", origPath, err);
       }
-      return api->MakeList(api);
+      return api->NewContainer(api, LANG_CONTAINER_LIST);
     }
     if (!S_ISDIR(st.st_mode)) {
       ThrowFsErrnoError(api, "NotADirectoryError", "scanDir: path is not a directory", origPath, ENOTDIR);
-      return api->MakeList(api);
+      return api->NewContainer(api, LANG_CONTAINER_LIST);
     }
   }
   std::error_code ec;
@@ -3592,9 +3592,9 @@ LangSlot FsScanDir(LangModuleApi *api, LangSlot *args, int argc) {
     } else {
       ThrowFsErrnoError(api, "OSError", "scanDir: cannot list path", origPath, err);
     }
-    return api->MakeList(api);
+    return api->NewContainer(api, LANG_CONTAINER_LIST);
   }
-  LangSlot result = api->MakeList(api);
+  LangSlot result = api->NewContainer(api, LANG_CONTAINER_LIST);
   // Explicit advance loop: operator++ throws on failure (including EINTR),
   // while increment(ec) lets a transient interruption retry the same
   // advance (the stream position is unchanged on EINTR).
@@ -3603,16 +3603,16 @@ LangSlot FsScanDir(LangModuleApi *api, LangSlot *args, int argc) {
   int incEintr = 0;
   while (it != end) {
     const std::filesystem::directory_entry &entry = *it;
-    LangSlot item = api->MakeDict(api);
+    LangSlot item = api->NewContainer(api, LANG_CONTAINER_DICT);
     std::string name = PathToU8(entry.path().filename());
-    api->DictPut(api, &item, MkStr(api, "name"), api->MakeString(name.data(), name.size()));
-    api->DictPut(api, &item, MkStr(api, "isDir"), api->MakeBool(entry.is_directory(ec) ? 1 : 0));
-    api->DictPut(api, &item, MkStr(api, "isFile"), api->MakeBool(entry.is_regular_file(ec) ? 1 : 0));
-    api->DictPut(api, &item, MkStr(api, "isLink"), api->MakeBool(entry.is_symlink(ec) ? 1 : 0));
+    api->Set(api, item, MkStr(api, "name"), api->MakeString(name.data(), name.size()), LANG_SET_PUT);
+    api->Set(api, item, MkStr(api, "isDir"), api->MakeBool(entry.is_directory(ec) ? 1 : 0), LANG_SET_PUT);
+    api->Set(api, item, MkStr(api, "isFile"), api->MakeBool(entry.is_regular_file(ec) ? 1 : 0), LANG_SET_PUT);
+    api->Set(api, item, MkStr(api, "isLink"), api->MakeBool(entry.is_symlink(ec) ? 1 : 0), LANG_SET_PUT);
     // Per-entry hidden attribute (Windows: GetFileAttributesW; POSIX: false,
     // mirroring fs.stat so downstreams do not need per-entry stat calls).
     PlatformFileInfo entryInfo = PlatformFileInfoOf(PathToU8(entry.path()).c_str());
-    api->DictPut(api, &item, MkStr(api, "hidden"), api->MakeBool(entryInfo.hidden ? 1 : 0));
+    api->Set(api, item, MkStr(api, "hidden"), api->MakeBool(entryInfo.hidden ? 1 : 0), LANG_SET_PUT);
     auto fsize = entry.file_size(ec);
     // directories report size -1.
     long sizeVal;
@@ -3621,8 +3621,8 @@ LangSlot FsScanDir(LangModuleApi *api, LangSlot *args, int argc) {
     } else {
       sizeVal = fsize != static_cast<uintmax_t>(-1) ? static_cast<long>(fsize) : -1;
     }
-    api->DictPut(api, &item, MkStr(api, "size"), api->MakeInt(sizeVal));
-    api->ListAppend(api, &result, item);
+    api->Set(api, item, MkStr(api, "size"), api->MakeInt(sizeVal), LANG_SET_PUT);
+    api->Set(api, result, api->MakeVoid(), item, LANG_SET_APPEND);
     ec.clear();
     it.increment(ec);
     if (ec) {
@@ -3658,23 +3658,23 @@ struct FsWalkCtx {
 // Build [dirPath, dirs[], files[]] for one directory. The intermediate
 // dirs/files lists are pinned with RetainObject until the parent list takes
 // ownership (released right after the appends); the produced tuple itself
-// keeps only its MakeList creation reference, which transfers to the VM
+// keeps only its NewContainer creation reference, which transfers to the VM
 // value through the iterator next-result conversion (same handoff as
-// MakeDict results through CallNative).
+// NewContainer results through CallNative).
 static void FsWalkBuildEntry(LangModuleApi *api, LangSlot *out, const std::filesystem::path &dir) {
-  LangSlot item = api->MakeList(api);
-  LangSlot dirs = api->MakeList(api);
+  LangSlot item = api->NewContainer(api, LANG_CONTAINER_LIST);
+  LangSlot dirs = api->NewContainer(api, LANG_CONTAINER_LIST);
   api->RetainObject(api, dirs.value.objVal);
-  LangSlot files = api->MakeList(api);
+  LangSlot files = api->NewContainer(api, LANG_CONTAINER_LIST);
   api->RetainObject(api, files.value.objVal);
 
   std::error_code childEc;
   for (auto &child : std::filesystem::directory_iterator(dir, childEc)) {
     std::string childName = PathToU8(child.path().filename());
     if (child.is_directory(childEc)) {
-      api->ListAppend(api, &dirs, api->MakeString(childName.data(), childName.size()));
+      api->Set(api, dirs, api->MakeVoid(), api->MakeString(childName.data(), childName.size()), LANG_SET_APPEND);
     } else {
-      api->ListAppend(api, &files, api->MakeString(childName.data(), childName.size()));
+      api->Set(api, files, api->MakeVoid(), api->MakeString(childName.data(), childName.size()), LANG_SET_APPEND);
     }
   }
 
@@ -3684,24 +3684,23 @@ static void FsWalkBuildEntry(LangModuleApi *api, LangSlot *out, const std::files
 #ifdef _WIN32
   std::replace(dirStr.begin(), dirStr.end(), '\\', '/');
 #endif
-  api->ListAppend(api, &item, api->MakeString(dirStr.data(), dirStr.size()));
-  api->ListAppend(api, &item, dirs);
-  api->ListAppend(api, &item, files);
+  api->Set(api, item, api->MakeVoid(), api->MakeString(dirStr.data(), dirStr.size()), LANG_SET_APPEND);
+  api->Set(api, item, api->MakeVoid(), dirs, LANG_SET_APPEND);
+  api->Set(api, item, api->MakeVoid(), files, LANG_SET_APPEND);
   // dirs/files are now owned by item's element list.
   api->ReleaseObject(api, dirs.value.objVal);
   api->ReleaseObject(api, files.value.objVal);
   *out = item;  // item keeps its creation reference; the VM value owns it
                 // (non-string objects are sweep-managed, matching how
-                // MakeDict results flow through CallNative).
+                // NewContainer results flow through CallNative).
 }
 
 // Advance to the next directory. The root is produced first, then the
 // recursive iterator descends depth-first. Non-directory entries are skipped.
 // Unreadable subtrees are skipped (matching os.walk's onerror=None
 // convention; the fs module documents this).
-static bool FsWalkNext(void *userCtx, LangSlot *out) {
+static bool FsWalkNext(LangModuleApi *api, void *userCtx, LangSlot *out) {
   auto *w = static_cast<FsWalkCtx *>(userCtx);
-  LangModuleApi *api = w->api;
   std::error_code ec;
   if (w->rootPending) {
     w->rootPending = false;
@@ -3728,7 +3727,7 @@ static bool FsWalkNext(void *userCtx, LangSlot *out) {
   return false;
 }
 
-static void FsWalkDestroy(void *userCtx) { delete static_cast<FsWalkCtx *>(userCtx); }
+static void FsWalkDestroy(LangModuleApi *, void *userCtx) { delete static_cast<FsWalkCtx *>(userCtx); }
 
 LangSlot FsWalk(LangModuleApi *api, LangSlot *args, int argc) {
   if (FsPathArgsHaveNul(api, "walk", args, argc, 1)) {
@@ -3821,7 +3820,7 @@ LangSlot FsWalk(LangModuleApi *api, LangSlot *args, int argc) {
   ctx->atEnd = false;
   // An empty directory is valid: the iterator equals end and FsWalkNext
   // yields the root entry ([root, [], []]) once before finishing.
-  return api->MakeNativeIterator(api, ctx, FsWalkNext, FsWalkDestroy);
+  return api->NewIterator(api, ctx, FsWalkNext, FsWalkDestroy);
 }
 
 // ========== File object new methods ==========
@@ -3917,17 +3916,17 @@ struct FsFileIterCtx {
   size_t pos{0};
 };
 
-static bool FsFileIterNext(void *userCtx, LangSlot *out) {
+static bool FsFileIterNext(LangModuleApi *api, void *userCtx, LangSlot *out) {
   auto *c = static_cast<FsFileIterCtx *>(userCtx);
   if (c->pos >= c->lines.size()) {
     return false;
   }
-  *out = MkStr(c->api, c->lines[c->pos].c_str());
+  *out = MkStr(api, c->lines[c->pos].c_str());
   ++c->pos;
   return true;
 }
 
-static void FsFileIterDestroy(void *userCtx) { delete static_cast<FsFileIterCtx *>(userCtx); }
+static void FsFileIterDestroy(LangModuleApi *, void *userCtx) { delete static_cast<FsFileIterCtx *>(userCtx); }
 
 LangSlot FsFileIter(LangModuleApi *api, LangSlot *args, int argc) {
   (void)args;
@@ -3968,7 +3967,7 @@ LangSlot FsFileIter(LangModuleApi *api, LangSlot *args, int argc) {
       current.clear();
     }
   }
-  return api->MakeNativeIterator(api, itCtx, FsFileIterNext, FsFileIterDestroy);
+  return api->NewIterator(api, itCtx, FsFileIterNext, FsFileIterDestroy);
 }
 
 LangSlot FsFileFileno(LangModuleApi *api, LangSlot *args, int argc) {
@@ -4037,13 +4036,13 @@ LangSlot FsWatch(LangModuleApi *api, LangSlot *args, int argc) {
     }
     roots.emplace_back(args[0].value.strVal, args[0].strLen != 0 ? args[0].strLen : strlen(args[0].value.strVal));
   } else if (args[0].type == LANG_SLOT_OBJECT) {
-    const int count = api->ListLen(api, args[0]);
+    const int count = api->Len(api, args[0]);
     if (count <= 0) {
       api->ThrowTypedError(api, "TypeError", "watch requires a non-empty list of paths");
       return api->MakeVoid();
     }
     for (int i = 0; i < count; ++i) {
-      LangSlot elem = api->ListGet(api, args[0], i);
+      LangSlot elem = api->Get(api, args[0], api->MakeInt(i), LANG_READ_HAND_OUT);
       if (elem.type != LANG_SLOT_STRING || elem.value.strVal == nullptr) {
         api->ThrowTypedError(api, "TypeError",
                              ("watch: every path must be a string, got " + std::to_string(elem.type)).c_str());
@@ -4159,9 +4158,9 @@ LangSlot FsWaitChange(LangModuleApi *api, LangSlot *args, int argc) {
   if (args[0].type == LANG_SLOT_INT) {
     ids.push_back(static_cast<int>(args[0].value.intVal));
   } else {
-    const int count = api->ListLen(api, args[0]);
+    const int count = api->Len(api, args[0]);
     for (int i = 0; i < count; ++i) {
-      LangSlot elem = api->ListGet(api, args[0], i);
+      LangSlot elem = api->Get(api, args[0], api->MakeInt(i), LANG_READ_HAND_OUT);
       if (elem.type != LANG_SLOT_INT) {
         api->ThrowTypedError(api, "TypeError",
                              ("waitChange: every watch id must be an int, got " + std::to_string(elem.type)).c_str());

@@ -612,19 +612,19 @@ static LangSlot CjsonItemToSlot(LangModuleApi *api, cJSON *item) {
     return api->MakeFloat(d);
   }
   if (cJSON_IsArray(item)) {
-    LangSlot list = api->MakeList(api);
+    LangSlot list = api->NewContainer(api, LANG_CONTAINER_LIST);
     cJSON *child = item->child;
     while (child) {
-      api->ListAppend(api, &list, CjsonItemToSlot(api, child));
+      api->Set(api, list, api->MakeVoid(), CjsonItemToSlot(api, child), LANG_SET_APPEND);
       child = child->next;
     }
     return list;
   }
   if (cJSON_IsObject(item)) {
-    LangSlot dict = api->MakeDict(api);
+    LangSlot dict = api->NewContainer(api, LANG_CONTAINER_DICT);
     cJSON *child = item->child;
     while (child) {
-      api->DictPut(api, &dict, MkDecodedStr(api, child->string), CjsonItemToSlot(api, child));
+      api->Set(api, dict, MkDecodedStr(api, child->string), CjsonItemToSlot(api, child), LANG_SET_PUT);
       child = child->next;
     }
     return dict;
@@ -819,19 +819,25 @@ static void EncodeValue(LangModuleApi *api, LangSlot *slot, const std::string &u
       out += "null";
       return;
     case LANG_SLOT_OBJECT: {
-      int kind = api->GetContainerKind ? api->GetContainerKind(api, slot->value.objVal) : 0;
+      int kind = api->ContainerKind(api, slot->value.objVal);
       if (kind == 2) {
         // dict
         seen.push_back(slot->value.objVal);
         SortCtx ctx{api, unit, depth, sortKeys, seen, {}};
-        api->DictIter(
-          api, slot,
-          [](LangModuleApi *a, LangSlot *k, LangSlot *v, void *u) -> int {
-            auto *c = static_cast<SortCtx *>(u);
-            DictEntryToString(a, k, v, u);
-            return c->error != nullptr ? 1 : 0;
-          },
-          &ctx);
+        LangSlot iterSlot13 = api->Iter(api, *slot, LANG_READ_HAND_OUT);
+        LangSlot iterKey13{};
+        iterKey13.type = LANG_SLOT_VOID;
+        LangSlot iterVal13{};
+        iterVal13.type = LANG_SLOT_VOID;
+        while (api->Next(api, iterSlot13, &iterKey13, &iterVal13)) {
+          if ([](LangModuleApi *a, LangSlot *k, LangSlot *v, void *u) -> int {
+                auto *c = static_cast<SortCtx *>(u);
+                DictEntryToString(a, k, v, u);
+                return c->error != nullptr ? 1 : 0;
+              }(api, &iterKey13, &iterVal13, &ctx) != 0) {
+            break;
+          }
+        };
         if (ctx.error != nullptr) {
           seen.pop_back();
           std::rethrow_exception(ctx.error);
@@ -871,9 +877,27 @@ static void EncodeValue(LangModuleApi *api, LangSlot *slot, const std::string &u
           return c->error != nullptr ? 1 : 0;
         };
         if (kind == 1) {
-          api->ListIter(api, slot, elemCallback, &ctx);
+          LangSlot iterSlot14 = api->Iter(api, *slot, LANG_READ_HAND_OUT);
+          LangSlot iterKey14{};
+          iterKey14.type = LANG_SLOT_VOID;
+          LangSlot iterVal14{};
+          iterVal14.type = LANG_SLOT_VOID;
+          while (api->Next(api, iterSlot14, &iterKey14, &iterVal14)) {
+            if (elemCallback(api, &iterVal14, &ctx) != 0) {
+              break;
+            }
+          };
         } else {
-          api->SetIter(api, slot, elemCallback, &ctx);
+          LangSlot iterSlot15 = api->Iter(api, *slot, LANG_READ_HAND_OUT);
+          LangSlot iterKey15{};
+          iterKey15.type = LANG_SLOT_VOID;
+          LangSlot iterVal15{};
+          iterVal15.type = LANG_SLOT_VOID;
+          while (api->Next(api, iterSlot15, &iterKey15, &iterVal15)) {
+            if (elemCallback(api, &iterVal15, &ctx) != 0) {
+              break;
+            }
+          };
         }
         if (ctx.error != nullptr) {
           seen.pop_back();
@@ -1066,7 +1090,7 @@ LangSlot JsonStringify(LangModuleApi *api, LangSlot *args, int argc) {
   const LangSlot &top = args[0];
   if (top.type == LANG_SLOT_FUNCTION || top.type == LANG_SLOT_ITERATOR ||
       (top.type == LANG_SLOT_OBJECT && top.value.objVal != nullptr &&
-       (api->GetContainerKind ? api->GetContainerKind(api, top.value.objVal) : 0) == 0)) {
+       api->ContainerKind(api, top.value.objVal) == LANG_CONTAINER_NONE)) {
     api->ThrowTypedError(api, "TypeError", "stringify: value is not JSON serializable");
     return api->MakeString("", 0);
   }

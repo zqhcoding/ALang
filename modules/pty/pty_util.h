@@ -19,18 +19,24 @@ static inline int BuildArgvFromList(LangModuleApi *api, LangSlot *listSlot, std:
   ctx.argv = &argv;
   ctx.hasError = false;
 
-  api->ListIter(
-    api, listSlot,
-    [](LangModuleApi *api, LangSlot *elem, void *userCtx) -> int {
-      auto *ctx = static_cast<Ctx *>(userCtx);
-      if (elem->type != LANG_SLOT_STRING) {
-        ctx->hasError = true;
-        return 1;
-      }
-      ctx->argv->push_back(std::string(elem->value.strVal));
-      return 0;
-    },
-    &ctx);
+  LangSlot iterSlot3 = api->Iter(api, *listSlot, LANG_READ_HAND_OUT);
+  LangSlot iterKey3{};
+  iterKey3.type = LANG_SLOT_VOID;
+  LangSlot iterVal3{};
+  iterVal3.type = LANG_SLOT_VOID;
+  while (api->Next(api, iterSlot3, &iterKey3, &iterVal3)) {
+    if ([](LangModuleApi *api, LangSlot *elem, void *userCtx) -> int {
+          auto *ctx = static_cast<Ctx *>(userCtx);
+          if (elem->type != LANG_SLOT_STRING) {
+            ctx->hasError = true;
+            return 1;
+          }
+          ctx->argv->push_back(std::string(elem->value.strVal));
+          return 0;
+        }(api, &iterVal3, &ctx) != 0) {
+      break;
+    }
+  };
 
   if (ctx.hasError) {
     return -1;

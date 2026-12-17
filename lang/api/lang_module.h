@@ -43,6 +43,27 @@
 #define LANG_EVENT_READ 0x001
 #define LANG_EVENT_WRITE 0x004
 
+// Container kind codes shared by NewContainer and ContainerKind.
+#define LANG_CONTAINER_NONE 0
+#define LANG_CONTAINER_LIST 1
+#define LANG_CONTAINER_DICT 2
+#define LANG_CONTAINER_SET 3
+
+// Read flags for Get and Iter. LANG_READ_HAND_OUT (0) treats the produced
+// value as handed to ALang code: the read event fires and the container's
+// observers propagate to a child container value. LANG_READ_CONSUME fires
+// the read event only (no observer propagation) - for a value consumed
+// internally instead of surfaced.
+#define LANG_READ_HAND_OUT 0
+#define LANG_READ_CONSUME 0x1
+
+// Write flags for Set. LANG_SET_APPEND gives list append semantics (the
+// key is ignored); LANG_SET_BORROW keeps the caller's reference instead of
+// the default consuming store (transitional until the borrow model).
+#define LANG_SET_PUT 0
+#define LANG_SET_APPEND 0x1
+#define LANG_SET_BORROW 0x2
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -451,54 +472,72 @@ struct LangModuleApi {
   // Create an opaque pointer slot - stores a raw void* without GC management.
   LangSlot (*MakePtr)(void *ptr);
 
-  // === Containers ===
+  // === Containers (generic protocol) ===
 
-  // Create container objects (list/dict/set)
-  LangSlot (*MakeList)(LangModuleApi *api);
-  LangSlot (*MakeDict)(LangModuleApi *api);
-  LangSlot (*MakeSet)(LangModuleApi *api);
+  // One protocol covers list/dict/set: a list's key is the int index, a
+  // dict's key is the key name, a set's key and value are both the member,
+  // a plain object's key is the attribute name. All keys and values are
+  // LangSlots. Kind codes and read/write flags are the LANG_CONTAINER_*,
+  // LANG_READ_* and LANG_SET_* defines above the struct.
 
-  // Container manipulation
-  void (*ListAppend)(LangModuleApi *api, LangSlot *list, LangSlot elem);
-  void (*DictPut)(LangModuleApi *api, LangSlot *dict, LangSlot key, LangSlot val);
-  void (*SetAdd)(LangModuleApi *api, LangSlot *set, LangSlot elem);
+  // Create an empty container of the given kind.
+  LangSlot (*NewContainer)(LangModuleApi *api, int kind);
 
-  // Container reads: element count and one element of a LANG_SLOT_OBJECT
-  // list. ListLen returns 0 for a non-list object. ListGet returns a Void
-  // slot for an out-of-range index or a non-list object; the returned slot
-  // follows the CallFunction result ownership contract (a caller-owned
-  // reference: string payloads are call-scope staged, objects are retained
-  // and must be released with ReleaseObject when kept past the call).
-  int (*ListLen)(LangModuleApi *api, LangSlot list);
-  LangSlot (*ListGet)(LangModuleApi *api, LangSlot list, int index);
+  // 0 = plain object, 1 = list, 2 = dict, 3 = set (LANG_CONTAINER_*).
+  int (*ContainerKind)(LangModuleApi *api, void *obj);
 
-  // === Iteration ===
+  // Element count: list length, dict entry count, set member count; 0 for a
+  // plain object or a non-container slot.
+  int (*Len)(LangModuleApi *api, LangSlot container);
 
-  // Create a lazy, callback-driven iterator consumable by for-in (the
-  // iterator contract behind fs.walk / re.findIter / file f.iter). The module
-  // owns nativeCtx; the VM invokes next once per element (out filled with the
-  // produced value; return false when exhausted) and invokes destroy exactly
-  // once when the iterator object is garbage collected. Contract: values
-  // produced by next must be freshly created GC objects or value slots -
-  // nativeCtx must NOT hold GC references (the VM does not trace through it).
-  LangSlot (*MakeNativeIterator)(LangModuleApi *api, void *nativeCtx, bool (*next)(void *nativeCtx, LangSlot *out),
-                                 void (*destroy)(void *nativeCtx));
+  // Read one element. A missing key yields a Void slot. flags: LANG_READ_*.
+  LangSlot (*Get)(LangModuleApi *api, LangSlot container, LangSlot key, uint32_t flags);
 
-  // Container iteration - calls callback for each element / key-value pair.
-  // Callback receives (api, elem|key, val, userCtx); return 0 to continue,
-  // non-zero to stop. Throwing across the callback boundary is forbidden;
-  // record the failure in userCtx and throw after the iteration returns.
-  void (*ListIter)(LangModuleApi *api, LangSlot *list,
-                   int (*callback)(LangModuleApi *api, LangSlot *elem, void *userCtx), void *userCtx);
-  void (*DictIter)(LangModuleApi *api, LangSlot *dict,
-                   int (*callback)(LangModuleApi *api, LangSlot *key, LangSlot *val, void *userCtx), void *userCtx);
-  void (*SetIter)(LangModuleApi *api, LangSlot *set, int (*callback)(LangModuleApi *api, LangSlot *elem, void *userCtx),
-                  void *userCtx);
+  // Store one element. The default is a consuming store: the stored slot
+  // takes its own reference and the caller's handout pin is released (pass
+  // LANG_SET_BORROW to keep it). For a set, key and value are both the
+  // member. flags: LANG_SET_*.
+  void (*Set)(LangModuleApi *api, LangSlot container, LangSlot key, LangSlot val, uint32_t flags);
 
-  // Introspect a plain object's container kind so native modules can tell an
-  // EMPTY list from an EMPTY dict/set (iteration callbacks report zero for all).
-  // Returns: 0 = plain object, 1 = array/list, 2 = dict, 3 = set.
-  int (*GetContainerKind)(LangModuleApi *api, void *obj);
+  // Membership: dict key or set member exists, list index in range, object
+  // attribute present (a declared-void attribute reads as absent).
+  bool (*Has)(LangModuleApi *api, LangSlot container, LangSlot key);
+
+  // Remove one element (dict key, set member, list index). Removing a
+  // missing key is a no-op.
+  void (*Delete)(LangModuleApi *api, LangSlot container, LangSlot key);
+
+  // Iterate a container: returns an iterator whose Next produces key-value
+  // pairs. A non-container yields a Void slot. flags: LANG_READ_*.
+  //
+  // The iterator slot stays alive until the end of the current native call
+  // unless the function returns it or RetainObject keeps it; a walk must
+  // finish inside the call that created the iterator.
+  LangSlot (*Iter)(LangModuleApi *api, LangSlot container, uint32_t flags);
+
+  // Advance an iterator: fills key and value and returns true, or returns
+  // false when exhausted. Read events fire here: hand-out semantics fire
+  // element-read events and propagate observers (the value is copied before
+  // the event, the same as a subscript read).
+  //
+  // Each Next releases the pair the previous call handed out, so the pins
+  // stay valid until the next Next call, the end of the current native call,
+  // or iterator destruction (callback-scope discipline). A module that keeps
+  // a value longer must copy it or RetainObject it. String payloads are
+  // call-scope staged and freed with the call.
+  bool (*Next)(LangModuleApi *api, LangSlot iter, LangSlot *key, LangSlot *val);
+
+  // Create a lazy, callback-driven iterator consumable by for-in and by
+  // Next (the iterator contract behind fs.walk / re.findIter / file f.iter).
+  // The module owns nativeCtx; the VM invokes next once per element (out
+  // filled with the produced value; return false when exhausted) and
+  // invokes destroy exactly once when the iterator object is garbage
+  // collected. Contract: values produced by next must be freshly created GC
+  // objects or value slots - nativeCtx must NOT hold GC references (the VM
+  // does not trace through it).
+  LangSlot (*NewIterator)(LangModuleApi *api, void *nativeCtx,
+                          bool (*next)(LangModuleApi *api, void *nativeCtx, LangSlot *out),
+                          void (*destroy)(LangModuleApi *api, void *nativeCtx));
 
   // === Calls from native code ===
 

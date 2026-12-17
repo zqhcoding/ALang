@@ -29,22 +29,22 @@ LangSlot DebugClearAllBreakPoints(LangModuleApi *api, LangSlot *args, int argc) 
 
 LangSlot DebugBreakPoints(LangModuleApi *api, LangSlot *args, int argc) {
   // Return a list of [filename, lineno] pairs
-  LangSlot list = api->MakeList(api);
+  LangSlot list = api->NewContainer(api, LANG_CONTAINER_LIST);
   int bpCount = api->Debug(api)->GetBreakPointCount(api);
   for (int i = 0; i < bpCount; ++i) {
     LangSlot bp = api->Debug(api)->GetBreakPointAt(api, i);
-    api->ListAppend(api, &list, bp);
+    api->Set(api, list, api->MakeVoid(), bp, LANG_SET_APPEND);
   }
   return list;
 }
 
 LangSlot DebugWhere(LangModuleApi *api, LangSlot *args, int argc) {
   // Return stack trace as a list of dicts
-  LangSlot list = api->MakeList(api);
+  LangSlot list = api->NewContainer(api, LANG_CONTAINER_LIST);
   int depth = api->Debug(api)->GetFrameDepth(api);
   for (int i = depth - 1; i >= 0; --i) {
     LangSlot frameDict = api->Debug(api)->GetFrameInfo(api, i);
-    api->ListAppend(api, &list, frameDict);
+    api->Set(api, list, api->MakeVoid(), frameDict, LANG_SET_APPEND);
   }
   return list;
 }
@@ -113,14 +113,14 @@ LangSlot DebugLocals(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc >= 1) {
     if (args[0].type != LANG_SLOT_INT) {
       api->ThrowTypedError(api, "TypeError", "locals: frameDepth must be an int");
-      return api->MakeDict(api);
+      return api->NewContainer(api, LANG_CONTAINER_DICT);
     }
     depth = static_cast<int>(args[0].value.intVal);
   }
   // Use GetFrameInfo which returns a dict with a "locals" sub-dict
   int totalDepth = api->Debug(api)->GetFrameDepth(api);
   if (totalDepth <= 0) {
-    return api->MakeDict(api);
+    return api->NewContainer(api, LANG_CONTAINER_DICT);
   }
   int frameIndex = totalDepth - 1 - depth;
   if (frameIndex < 0) {
@@ -134,7 +134,7 @@ LangSlot DebugLocals(LangModuleApi *api, LangSlot *args, int argc) {
       return locals;
     }
   }
-  return api->MakeDict(api);
+  return api->NewContainer(api, LANG_CONTAINER_DICT);
 }
 
 // debug.runUntilBreak() — continue execution until next breakpoint/step

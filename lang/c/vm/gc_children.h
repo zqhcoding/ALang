@@ -44,7 +44,7 @@
 //
 // Concurrency: identical to the mark drain's contract. A worker inside a
 // NATIVE call (GcGuard-active) cannot park at the barrier and may be mutating
-// containers through the module API (ApiListAppend/ApiDictPut rehash/realloc,
+// containers through the module API (ApiSet rehash/realloc,
 // all under VM::ContainerGuard). The container-walking cases take the same
 // scoped ContainerGuard so in-flight native calls interleave between objects
 // (lock ordering matches every mutation path: container lock first, then

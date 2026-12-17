@@ -32,10 +32,10 @@ static LangSlot NativeGreet(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 static LangSlot NativeMakeList(LangModuleApi *api, LangSlot *args, int argc) {
-  LangSlot list = api->MakeList(api);
-  api->ListAppend(api, &list, api->MakeInt(1));
-  api->ListAppend(api, &list, api->MakeInt(2));
-  api->ListAppend(api, &list, api->MakeInt(3));
+  LangSlot list = api->NewContainer(api, LANG_CONTAINER_LIST);
+  api->Set(api, list, api->MakeVoid(), api->MakeInt(1), LANG_SET_APPEND);
+  api->Set(api, list, api->MakeVoid(), api->MakeInt(2), LANG_SET_APPEND);
+  api->Set(api, list, api->MakeVoid(), api->MakeInt(3), LANG_SET_APPEND);
   return list;
 }
 
@@ -49,19 +49,19 @@ static LangSlot NativeMakeObject(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 // make_iter(n) -- returns a lazy iterator yielding 0..n-1 via the
-// MakeNativeIterator module_api entry (callback-driven generator).
+// NewIterator module_api entry (callback-driven generator).
 struct NativeIterCtx {
   int64_t cur;
   int64_t end;
 };
 
 // Global counter of NativeIterCtx constructions and destroys: the .al test
-// asserts destroyed == created after GC churn, proving MakeNativeIterator's
+// asserts destroyed == created after GC churn, proving NewIterator's
 // destroy callback fires exactly once per iterator (no leak, no double-free).
 static int64_t g_iterCreated = 0;
 static int64_t g_iterDestroyed = 0;
 
-static bool NativeIterNext(void *userCtx, LangSlot *out) {
+static bool NativeIterNext(LangModuleApi *api, void *userCtx, LangSlot *out) {
   auto *c = static_cast<NativeIterCtx *>(userCtx);
   if (c->cur >= c->end) {
     return false;
@@ -72,7 +72,7 @@ static bool NativeIterNext(void *userCtx, LangSlot *out) {
   return true;
 }
 
-static void NativeIterDestroy(void *userCtx) {
+static void NativeIterDestroy(LangModuleApi *, void *userCtx) {
   free(static_cast<NativeIterCtx *>(userCtx));
   ++g_iterDestroyed;
 }
@@ -85,7 +85,7 @@ static LangSlot NativeMakeIter(LangModuleApi *api, LangSlot *args, int argc) {
   c->cur = 0;
   c->end = args[0].value.intVal;
   ++g_iterCreated;
-  return api->MakeNativeIterator(api, c, NativeIterNext, NativeIterDestroy);
+  return api->NewIterator(api, c, NativeIterNext, NativeIterDestroy);
 }
 
 // iter_created() / iter_destroyed() -- expose the counters above so the .al
@@ -107,9 +107,9 @@ static LangSlot NativeIterDestroyed(LangModuleApi *api, LangSlot *args, int argc
 // make_big_list(n) -- creates a list with n elements (GC/memory test)
 static LangSlot NativeMakeBigList(LangModuleApi *api, LangSlot *args, int argc) {
   int64_t n = (argc > 0 && args[0].type == LANG_SLOT_INT) ? args[0].value.intVal : 10;
-  LangSlot list = api->MakeList(api);
+  LangSlot list = api->NewContainer(api, LANG_CONTAINER_LIST);
   for (int64_t i = 0; i < n; ++i) {
-    api->ListAppend(api, &list, api->MakeInt(i));
+    api->Set(api, list, api->MakeVoid(), api->MakeInt(i), LANG_SET_APPEND);
   }
   return list;
 }
@@ -131,11 +131,11 @@ static LangSlot NativeMakeBigString(LangModuleApi *api, LangSlot *args, int argc
 // make_dict_n(n) -- creates a dict with n entries (dict RC test)
 static LangSlot NativeMakeDict(LangModuleApi *api, LangSlot *args, int argc) {
   int64_t n = (argc > 0 && args[0].type == LANG_SLOT_INT) ? args[0].value.intVal : 5;
-  LangSlot dict = api->MakeDict(api);
+  LangSlot dict = api->NewContainer(api, LANG_CONTAINER_DICT);
   for (int64_t i = 0; i < n; ++i) {
     char key[32];
     snprintf(key, sizeof(key), "k%lld", (long long)i);
-    api->DictPut(api, &dict, MkStr(api, key), api->MakeInt(i * 10));
+    api->Set(api, dict, MkStr(api, key), api->MakeInt(i * 10), LANG_SET_PUT);
   }
   return dict;
 }
@@ -143,9 +143,9 @@ static LangSlot NativeMakeDict(LangModuleApi *api, LangSlot *args, int argc) {
 // make_set_n(n) -- creates a set with n members (set RC test)
 static LangSlot NativeMakeSet(LangModuleApi *api, LangSlot *args, int argc) {
   int64_t n = (argc > 0 && args[0].type == LANG_SLOT_INT) ? args[0].value.intVal : 5;
-  LangSlot set = api->MakeSet(api);
+  LangSlot set = api->NewContainer(api, LANG_CONTAINER_SET);
   for (int64_t i = 0; i < n; ++i) {
-    api->SetAdd(api, &set, api->MakeInt(i));
+    api->Set(api, set, api->MakeInt(i), api->MakeInt(i), LANG_SET_PUT);
   }
   return set;
 }
@@ -388,9 +388,9 @@ static LangSlot NativeMakeFinalizingPair(LangModuleApi *api, LangSlot *args, int
     return api->MakeVoid();
   };
   api->RegisterObjectMethod(api, aSlot.value.objVal, "__finalize", (LangNativeFunc)finalizeFunc, 0, nullptr);
-  LangSlot result = api->MakeList(api);
-  api->ListAppend(api, &result, aSlot);
-  api->ListAppend(api, &result, bSlot);
+  LangSlot result = api->NewContainer(api, LANG_CONTAINER_LIST);
+  api->Set(api, result, api->MakeVoid(), aSlot, LANG_SET_APPEND);
+  api->Set(api, result, api->MakeVoid(), bSlot, LANG_SET_APPEND);
   return result;
 }
 

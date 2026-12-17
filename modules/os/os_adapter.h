@@ -13,7 +13,7 @@ LangSlot OsSystem(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot OsPopen(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot OsSpawn(LangModuleApi *api, LangSlot *args, int argc);
 
-// Shared spawn argv walk (ListIter contract): returns false after throwing
+// Shared spawn argv walk: returns false after throwing
 // TypeError for a non-list, empty, or non-string-element argv.
 bool BuildSpawnArgv(LangModuleApi *api, LangSlot *args, int argc, std::vector<std::string> &argv);
 

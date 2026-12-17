@@ -949,9 +949,9 @@ LangSlot PtyGetSize(LangModuleApi *api, LangSlot *args, int argc) {
   int rows = (rowsSlot.type == LANG_SLOT_INT) ? static_cast<int>(rowsSlot.value.intVal) : kDefaultRows;
   int cols = (colsSlot.type == LANG_SLOT_INT) ? static_cast<int>(colsSlot.value.intVal) : kDefaultCols;
 
-  LangSlot dict = api->MakeDict(api);
-  api->DictPut(api, &dict, MkStr(api, "cols"), api->MakeInt(cols));
-  api->DictPut(api, &dict, MkStr(api, "rows"), api->MakeInt(rows));
+  LangSlot dict = api->NewContainer(api, LANG_CONTAINER_DICT);
+  api->Set(api, dict, MkStr(api, "cols"), api->MakeInt(cols), LANG_SET_PUT);
+  api->Set(api, dict, MkStr(api, "rows"), api->MakeInt(rows), LANG_SET_PUT);
   return dict;
 }
 

@@ -1,7 +1,7 @@
 #!al
 # Guard: module-api iteration contract, registration guards and call
 # argument validation.
-# 1. DictIter/ListIter/SetIter stop contract: a callback returning nonzero
+# 1. The iteration stop contract: a callback returning nonzero
 #    terminates the traversal after the first visited entry (the Dict arm
 #    walked every bucket before the fix - its ForEach lambda's nonzero
 #    return only exited the lambda).
@@ -14,11 +14,11 @@ import api_probe_mod
 
 # 1: early stop visits exactly one entry per container kind.
 d = api_probe_mod.dictIterStop()
-assert(d == 1, %"DictIter stop contract: expected 1 visited entry, got: {d}")
+assert(d == 1, %"dict walk stop contract: expected 1 visited entry, got: {d}")
 l = api_probe_mod.listIterStop()
-assert(l == 1, %"ListIter stop contract: expected 1 visited entry, got: {l}")
+assert(l == 1, %"list walk stop contract: expected 1 visited entry, got: {l}")
 s = api_probe_mod.setIterStop()
-assert(s == 1, %"SetIter stop contract: expected 1 visited entry, got: {s}")
+assert(s == 1, %"set walk stop contract: expected 1 visited entry, got: {s}")
 
 # 2: zero-return callbacks visit everything.
 all = api_probe_mod.iterVisitsAll()

@@ -325,30 +325,30 @@ LangSlot TimeStrftime(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 static LangSlot MakeTimeDict(LangModuleApi *api, tm *lt) {
-  LangSlot dict = api->MakeDict(api);
-  api->DictPut(api, &dict, MkStr(api, "year"), api->MakeInt(static_cast<long>(lt->tm_year + 1900)));
-  api->DictPut(api, &dict, MkStr(api, "month"), api->MakeInt(static_cast<long>(lt->tm_mon + 1)));
-  api->DictPut(api, &dict, MkStr(api, "day"), api->MakeInt(static_cast<long>(lt->tm_mday)));
-  api->DictPut(api, &dict, MkStr(api, "hour"), api->MakeInt(static_cast<long>(lt->tm_hour)));
-  api->DictPut(api, &dict, MkStr(api, "min"), api->MakeInt(static_cast<long>(lt->tm_min)));
-  api->DictPut(api, &dict, MkStr(api, "sec"), api->MakeInt(static_cast<long>(lt->tm_sec)));
-  api->DictPut(api, &dict, MkStr(api, "wday"), api->MakeInt(static_cast<long>(lt->tm_wday)));
-  api->DictPut(api, &dict, MkStr(api, "yday"), api->MakeInt(static_cast<long>(lt->tm_yday)));
-  api->DictPut(api, &dict, MkStr(api, "isdst"), api->MakeInt(static_cast<long>(lt->tm_isdst)));
+  LangSlot dict = api->NewContainer(api, LANG_CONTAINER_DICT);
+  api->Set(api, dict, MkStr(api, "year"), api->MakeInt(static_cast<long>(lt->tm_year + 1900)), LANG_SET_PUT);
+  api->Set(api, dict, MkStr(api, "month"), api->MakeInt(static_cast<long>(lt->tm_mon + 1)), LANG_SET_PUT);
+  api->Set(api, dict, MkStr(api, "day"), api->MakeInt(static_cast<long>(lt->tm_mday)), LANG_SET_PUT);
+  api->Set(api, dict, MkStr(api, "hour"), api->MakeInt(static_cast<long>(lt->tm_hour)), LANG_SET_PUT);
+  api->Set(api, dict, MkStr(api, "min"), api->MakeInt(static_cast<long>(lt->tm_min)), LANG_SET_PUT);
+  api->Set(api, dict, MkStr(api, "sec"), api->MakeInt(static_cast<long>(lt->tm_sec)), LANG_SET_PUT);
+  api->Set(api, dict, MkStr(api, "wday"), api->MakeInt(static_cast<long>(lt->tm_wday)), LANG_SET_PUT);
+  api->Set(api, dict, MkStr(api, "yday"), api->MakeInt(static_cast<long>(lt->tm_yday)), LANG_SET_PUT);
+  api->Set(api, dict, MkStr(api, "isdst"), api->MakeInt(static_cast<long>(lt->tm_isdst)), LANG_SET_PUT);
   return dict;
 }
 
 LangSlot TimeLocaltime(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc > 1) {
     api->ThrowTypedError(api, "TypeError", "localTime takes exactly one argument");
-    return api->MakeDict(api);
+    return api->NewContainer(api, LANG_CONTAINER_DICT);
   }
   double tsd = GetTimestampArg(api, args, argc, 0, "localTime requires a numeric timestamp");
   time_t ts = static_cast<time_t>(tsd);
   tm lt;
   if (!ConvertLocaltime(ts, &lt)) {
     ThrowTimestampRange(api, "localTime");
-    return api->MakeDict(api);
+    return api->NewContainer(api, LANG_CONTAINER_DICT);
   }
   return MakeTimeDict(api, &lt);
 }
@@ -356,14 +356,14 @@ LangSlot TimeLocaltime(LangModuleApi *api, LangSlot *args, int argc) {
 LangSlot TimeGmtime(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc > 1) {
     api->ThrowTypedError(api, "TypeError", "gmTime takes exactly one argument");
-    return api->MakeDict(api);
+    return api->NewContainer(api, LANG_CONTAINER_DICT);
   }
   double tsd = GetTimestampArg(api, args, argc, 0, "gmTime requires a numeric timestamp");
   time_t ts = static_cast<time_t>(tsd);
   tm gt;
   if (!ConvertGmtime(ts, &gt)) {
     ThrowTimestampRange(api, "gmTime");
-    return api->MakeDict(api);
+    return api->NewContainer(api, LANG_CONTAINER_DICT);
   }
   return MakeTimeDict(api, &gt);
 }
@@ -410,14 +410,14 @@ LangSlot TimeMonotonicNs(LangModuleApi *api, LangSlot *args, int argc) {
 // now() — wall-clock split into {sec: int, nsec: int}
 LangSlot TimeNow(LangModuleApi *api, LangSlot *args, int argc) {
   if (!CheckNoArgs(api, args, argc, "time.now")) {
-    return api->MakeDict(api);
+    return api->NewContainer(api, LANG_CONTAINER_DICT);
   }
   auto now = std::chrono::system_clock::now().time_since_epoch();
   auto total = std::chrono::duration_cast<std::chrono::nanoseconds>(now).count();
   int64_t sec = total / 1000000000LL;
   int64_t nsec = total % 1000000000LL;
-  LangSlot dict = api->MakeDict(api);
-  api->DictPut(api, &dict, MkStr(api, "sec"), api->MakeInt(sec));
-  api->DictPut(api, &dict, MkStr(api, "nsec"), api->MakeInt(nsec));
+  LangSlot dict = api->NewContainer(api, LANG_CONTAINER_DICT);
+  api->Set(api, dict, MkStr(api, "sec"), api->MakeInt(sec), LANG_SET_PUT);
+  api->Set(api, dict, MkStr(api, "nsec"), api->MakeInt(nsec), LANG_SET_PUT);
   return dict;
 }

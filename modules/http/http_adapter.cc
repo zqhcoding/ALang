@@ -499,7 +499,7 @@ static LangSlot HttpMakeResponseObject(LangModuleApi *api, HttpContext *ctx) {
   api->SetAttr(api, obj.value.objVal, "contentType", MkStr(api, contentType));
 
   // headers dict: copy each header (skip __ctx which we add below).
-  LangSlot headersDict = api->MakeDict(api);
+  LangSlot headersDict = api->NewContainer(api, LANG_CONTAINER_DICT);
   if (ctx != nullptr && ctx->resultHeaderNames != nullptr) {
     for (int i = 0; i < ctx->resultNumHeaders; ++i) {
       const char *hn = ctx->resultHeaderNames[i];
@@ -507,7 +507,7 @@ static LangSlot HttpMakeResponseObject(LangModuleApi *api, HttpContext *ctx) {
       if (hn == nullptr || hv == nullptr) {
         continue;
       }
-      api->DictPut(api, &headersDict, MkStr(api, hn), MkStr(api, hv));
+      api->Set(api, headersDict, MkStr(api, hn), MkStr(api, hv), LANG_SET_PUT);
     }
   }
   api->SetAttr(api, obj.value.objVal, "headers", headersDict);
@@ -767,10 +767,10 @@ LangSlot HttpPost(LangModuleApi *api, LangSlot *args, int argc) {
           }
         }
         api->SetAttr(api, streamObj.value.objVal, "contentType", MkStr(api, contentType));
-        LangSlot headersDict = api->MakeDict(api);
+        LangSlot headersDict = api->NewContainer(api, LANG_CONTAINER_DICT);
         for (const auto &kv : streamHeaders) {
-          api->DictPut(api, &headersDict, api->MakeString(kv.first.data(), kv.first.size()),
-                       api->MakeString(kv.second.data(), kv.second.size()));
+          api->Set(api, headersDict, api->MakeString(kv.first.data(), kv.first.size()),
+                   api->MakeString(kv.second.data(), kv.second.size()), LANG_SET_PUT);
         }
         api->SetAttr(api, streamObj.value.objVal, "headers", headersDict);
         auto *rc = static_cast<HttpResponseCtx *>(calloc(1, sizeof(HttpResponseCtx)));
@@ -839,17 +839,23 @@ LangSlot HttpPost(LangModuleApi *api, LangSlot *args, int argc) {
 
   std::vector<HttpHvHeader> headers;
   if (argc >= 3 && args[2].type == LANG_SLOT_OBJECT) {
-    api->DictIter(
-      api, &args[2],
-      [](LangModuleApi *api, LangSlot *key, LangSlot *val, void *userCtx) -> int {
-        (void)api;
-        if (key->type == LANG_SLOT_STRING && val->type == LANG_SLOT_STRING) {
-          auto *headers = static_cast<std::vector<HttpHvHeader> *>(userCtx);
-          headers->push_back({strdup(key->value.strVal), strdup(val->value.strVal)});
-        }
-        return 0;
-      },
-      &headers);
+    LangSlot iterSlot11 = api->Iter(api, args[2], LANG_READ_HAND_OUT);
+    LangSlot iterKey11{};
+    iterKey11.type = LANG_SLOT_VOID;
+    LangSlot iterVal11{};
+    iterVal11.type = LANG_SLOT_VOID;
+    while (api->Next(api, iterSlot11, &iterKey11, &iterVal11)) {
+      if ([](LangModuleApi *api, LangSlot *key, LangSlot *val, void *userCtx) -> int {
+            (void)api;
+            if (key->type == LANG_SLOT_STRING && val->type == LANG_SLOT_STRING) {
+              auto *headers = static_cast<std::vector<HttpHvHeader> *>(userCtx);
+              headers->push_back({strdup(key->value.strVal), strdup(val->value.strVal)});
+            }
+            return 0;
+          }(api, &iterKey11, &iterVal11, &headers) != 0) {
+        break;
+      }
+    };
   }
   // CR/LF injection check; a violation frees the pairs and throws.
   HttpValidateHeaders(api, headers, "http.post");
@@ -1227,13 +1233,13 @@ LangSlot HttpStreamObjFinalize(LangModuleApi *api, LangSlot *args, int argc) {
 
 // Build a request dict from an HttpQueueRequest
 static LangSlot BuildRequestDict(LangModuleApi *api, const HttpQueueRequestPtr &req) {
-  LangSlot dict = api->MakeDict(api);
+  LangSlot dict = api->NewContainer(api, LANG_CONTAINER_DICT);
 
   // method
   {
     LangSlot key = MkStr(api, "method");
     LangSlot val = MkStr(api, HttpHvRequestMethod(req));
-    api->DictPut(api, &dict, key, val);
+    api->Set(api, dict, key, val, LANG_SET_PUT);
   }
 
   // path (query string split off: route matching keys on the bare path) and
@@ -1246,10 +1252,10 @@ static LangSlot BuildRequestDict(LangModuleApi *api, const HttpQueueRequestPtr &
     std::string query = qpos != nullptr ? std::string(qpos + 1) : std::string();
     LangSlot key = MkStr(api, "path");
     LangSlot val = api->MakeString(barePath.data(), barePath.size());
-    api->DictPut(api, &dict, key, val);
+    api->Set(api, dict, key, val, LANG_SET_PUT);
     LangSlot qkey = MkStr(api, "query");
     LangSlot qval = api->MakeString(query.data(), query.size());
-    api->DictPut(api, &dict, qkey, qval);
+    api->Set(api, dict, qkey, qval, LANG_SET_PUT);
   }
 
   // body
@@ -1258,13 +1264,13 @@ static LangSlot BuildRequestDict(LangModuleApi *api, const HttpQueueRequestPtr &
     const int bodyLen = HttpHvRequestBodyLen(req);
     LangSlot key = MkStr(api, "body");
     LangSlot val = api->MakeString(body != nullptr ? body : "", body != nullptr ? bodyLen : 0);
-    api->DictPut(api, &dict, key, val);
+    api->Set(api, dict, key, val, LANG_SET_PUT);
   }
 
   // headers (as sub-dict)
   {
     LangSlot key = MkStr(api, "headers");
-    LangSlot headersDict = api->MakeDict(api);
+    LangSlot headersDict = api->NewContainer(api, LANG_CONTAINER_DICT);
     int numHeaders = HttpHvRequestNumHeaders(req);
     for (int i = 0; i < numHeaders; ++i) {
       const char *hdrName = HttpHvRequestHeaderName(req, i);
@@ -1272,10 +1278,10 @@ static LangSlot BuildRequestDict(LangModuleApi *api, const HttpQueueRequestPtr &
       if (hdrName != nullptr && hdrVal != nullptr) {
         LangSlot hk = MkStr(api, hdrName);
         LangSlot hv = MkStr(api, hdrVal);
-        api->DictPut(api, &headersDict, hk, hv);
+        api->Set(api, headersDict, hk, hv, LANG_SET_PUT);
       }
     }
-    api->DictPut(api, &dict, key, headersDict);
+    api->Set(api, dict, key, headersDict, LANG_SET_PUT);
   }
 
   // Per-request stream handle (SSE): a native object with
@@ -1291,7 +1297,7 @@ static LangSlot BuildRequestDict(LangModuleApi *api, const HttpQueueRequestPtr &
     api->RegisterObjectMethod(api, streamObj.value.objVal, "end", (LangNativeFunc)HttpStreamObjEnd, 0, nullptr);
     api->RegisterObjectMethod(api, streamObj.value.objVal, "__finalize", (LangNativeFunc)HttpStreamObjFinalize, 0,
                               nullptr);
-    api->DictPut(api, &dict, MkStr(api, "stream"), streamObj);
+    api->Set(api, dict, MkStr(api, "stream"), streamObj, LANG_SET_PUT);
   }
 
   return dict;
@@ -1859,11 +1865,11 @@ LangSlot HttpStaticFile(LangModuleApi *api, LangSlot *args, int argc) {
     }
   }
 
-  LangSlot resp = api->MakeDict(api);
+  LangSlot resp = api->NewContainer(api, LANG_CONTAINER_DICT);
   {
     LangSlot k = MkStr(api, "status");
     LangSlot v = api->MakeInt(ok ? 200 : 404);
-    api->DictPut(api, &resp, k, v);
+    api->Set(api, resp, k, v, LANG_SET_PUT);
   }
   {
     LangSlot k = MkStr(api, "body");
@@ -1872,12 +1878,12 @@ LangSlot HttpStaticFile(LangModuleApi *api, LangSlot *args, int argc) {
     // directly, so images and other binary assets are not cut at the first
     // NUL of a string conversion.
     LangSlot v = ok ? api->MakeBytes(body.data(), (int)body.size()) : MkStr(api, "Not Found");
-    api->DictPut(api, &resp, k, v);
+    api->Set(api, resp, k, v, LANG_SET_PUT);
   }
   {
     LangSlot k = MkStr(api, "contentType");
     LangSlot v = MkStr(api, ok ? HttpStaticMimeType(fsPath) : "text/plain");
-    api->DictPut(api, &resp, k, v);
+    api->Set(api, resp, k, v, LANG_SET_PUT);
   }
   return resp;
 }
@@ -1927,17 +1933,23 @@ static bool ParseMethodArgs(LangModuleApi *api, LangSlot *args, int argc, HttpMe
   HttpValidateUrl(api, call.url, "http.request");
 
   if (argc > hdrIdx && args[hdrIdx].type == LANG_SLOT_OBJECT) {
-    api->DictIter(
-      api, &args[hdrIdx],
-      [](LangModuleApi *api, LangSlot *key, LangSlot *val, void *userCtx) -> int {
-        (void)api;
-        if (key->type == LANG_SLOT_STRING && val->type == LANG_SLOT_STRING) {
-          auto *headers = static_cast<std::vector<HttpHvHeader> *>(userCtx);
-          headers->push_back({strdup(key->value.strVal), strdup(val->value.strVal)});
-        }
-        return 0;
-      },
-      &call.headers);
+    LangSlot iterSlot12 = api->Iter(api, args[hdrIdx], LANG_READ_HAND_OUT);
+    LangSlot iterKey12{};
+    iterKey12.type = LANG_SLOT_VOID;
+    LangSlot iterVal12{};
+    iterVal12.type = LANG_SLOT_VOID;
+    while (api->Next(api, iterSlot12, &iterKey12, &iterVal12)) {
+      if ([](LangModuleApi *api, LangSlot *key, LangSlot *val, void *userCtx) -> int {
+            (void)api;
+            if (key->type == LANG_SLOT_STRING && val->type == LANG_SLOT_STRING) {
+              auto *headers = static_cast<std::vector<HttpHvHeader> *>(userCtx);
+              headers->push_back({strdup(key->value.strVal), strdup(val->value.strVal)});
+            }
+            return 0;
+          }(api, &iterKey12, &iterVal12, &call.headers) != 0) {
+        break;
+      }
+    };
   }
   // CR/LF injection check; a violation frees the pairs and throws.
   HttpValidateHeaders(api, call.headers, "http.request");

@@ -3,13 +3,13 @@
 #   - ABI version is visible to the module (handshake probe), and the struct
 #     sizes of the core table and the domain tables match the module's header
 #   - MakeObject + SetAttr round-trips attributes into ALang
-#   - container consumption route: ListAppend inside a native call mutates the
-#     caller's list (documented 21.4 exception)
+#   - container consumption route: the append-flag Set inside a native call
+#     mutates the caller's list (the documented hand-off exception)
 #   - MakeFunction + CallFunction invoke ALang callbacks; results are valid
 #     across GC churn (retainer set, 21.8)
 #   - RetainObject parks an object across heavy GC churn; ReleaseObject hands
 #     it back alive (21.8)
-#   - MakeNativeIterator drives for-in
+#   - NewIterator drives for-in
 #   - Make* values that never reach the VM are reclaimed by the call-end sweep
 #     (no crash; leak behavior is verified by the ASan/LSan gate, not here)
 
@@ -31,7 +31,7 @@ assert(obj.age == 33, %"object attr .age must round-trip, got {obj.age}")
 # -- 3. container consumption route ---------------------------------------------
 lst = [1]
 probe.listConsume(lst)
-assert(str(lst) == "[1, pushed-by-native]", %"ListAppend consumption route, got {lst}")
+assert(str(lst) == "[1, pushed-by-native]", %"append consumption route, got {lst}")
 
 # -- 4. CallFunction retainer set ------------------------------------------------
 sum = probe.callCb(function(x) {
@@ -64,7 +64,7 @@ got = []
 for x : probe.makeIter(3) {
   got.append(x)
 }
-assert(str(got) == "[0, 1, 2, 3]", %"MakeNativeIterator must drive for-in, got {got}")
+assert(str(got) == "[0, 1, 2, 3]", %"NewIterator must drive for-in, got {got}")
 
 # -- 8. unconsumed Make* values: sweep reclaims them (no crash) --------------------
 probe.makeUnconsumed()

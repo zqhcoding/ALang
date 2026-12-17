@@ -6245,7 +6245,7 @@ d["count"] = 1   # 输出 set count = 1 (was 0)
 
 | 操作 | `op` | `key` | `value` | `oldValue` |
 | --- | --- | --- | --- | --- |
-| 字典写入：下标赋值 `d[k] = v`、点号赋值 `d.k = v`、`put`、`merge` 的单个键值对，原生模块接口的 `DictPut` | 键已存在时 `set`，键不存在时 `add` | 键 | 新值 | 被替换的值；新键为 void |
+| 字典写入：下标赋值 `d[k] = v`、点号赋值 `d.k = v`、`put`、`merge` 的单个键值对，原生模块接口的 `Set` | 键已存在时 `set`，键不存在时 `add` | 键 | 新值 | 被替换的值；新键为 void |
 | 列表下标赋值 `l[i] = v` | `set` | 下标 | 新值 | 原来的元素；下标超出长度时的补位写为 void |
 | 列表的 `append`，`push` 与它相同 | `append` | 新元素的下标 | 新元素 | void |
 | 列表的 `insert` | `insert` | 传入的下标参数 | 新元素 | void |
@@ -6287,7 +6287,7 @@ d["count"] = 1   # 输出 set count = 1 (was 0)
 | `iter`、`next`、`reversed`、`enumerate`、`zip`、内建 `map`、内建 `filter` | 创建迭代器不触发事件；每次消费到源容器的元素时，源容器触发一个事件，`key` 为该元素的下标或键。`zip` 对两侧源容器分别触发 |
 | `repr`、`str`、`list(c)`（容器作为单元素包装，不展开，`key` 为 `0`） | 每个实际渲染或包装的元素一个事件。`repr` 递归渲染时，子容器（已登记观察器的）也逐层触发；`str` 只对最外层容器触发；`list(c)` 对该容器触发一个事件。`print` 与 f-string 插值走非成员渲染路径，不触发事件 |
 | `json.dumps` | 每个实际编码的元素或条目一个事件 |
-| 原生模块接口读取容器：取长度（`ListLen`）、按下标取元素（`ListGet`）、迭代（`ListIter`、`DictIter`、`SetIter`）、按键读取条目（`GetAttr`） | `ListLen` 与 `len` 相同，触发一个 `#len` 事件。`ListGet` 对范围内的下标触发一个事件，`key` 为该下标。三个迭代入口每交给回调一个元素或条目触发一个事件，`key` 为该元素的下标或键。`GetAttr` 读到字典条目时触发一个事件，`key` 为该键。读出或交出的值是子容器时，子容器同样获得观察器。下标超出范围或键不存在时不触发事件 |
+| 原生模块接口读取容器：取长度（`Len`）、按下标或键取元素（`Get`）、迭代（`Iter` 加 `Next` 逐条推进）、按键读取条目（`GetAttr`） | `Len` 与 `len` 相同，触发一个 `#len` 事件。`Get` 对范围内的下标或存在的键触发一个事件，`key` 为该下标或键。`Iter` 创建迭代器不触发事件，`Next` 每产出一条键值对触发一个事件，`key` 为该元素的下标或键（读取标志决定交出或消费语义）。`GetAttr` 读到字典条目时触发一个事件，`key` 为该键。读出或交出的值是子容器时，子容器同样获得观察器。下标超出范围或键不存在时不触发事件 |
 | 列表的 `flatten` | 外层列表每个元素一个事件；嵌套子列表的元素读取不触发子容器事件 |
 
 #### 子容器
@@ -16847,15 +16847,13 @@ ALang VM 主线程是单线程的，字节码解释执行、JIT 编译、GC 收�
 
 原生模块是用 C/C++ 编写的动态链接库（`.so`），通过 `import` 语法加载到 ALang 中。原生模块可以提供高性能计算、系统调用、网络操作等能力。
 
-原生模块通过 C API 与 VM 交互，API 版本 `LANG_MODULE_API_VERSION = 1`（`lang/api/lang_module.h`）。模块入口为 `AL_API int LangModuleInit(LangModuleApi *api)`，在 `dlopen` 后由 VM 调用。完整 API 的函数指针按功能分组列出如下。核心表 `LangModuleApi` 有 47 个函数指针；协程、调试、脚本环境和事件循环这四类入口放在各自的领域表里，经核心表的取表函数取得，见下文“领域表”。该分组只是功能概览，各函数的细节见本章后续小节：
+原生模块通过 C API 与 VM 交互，API 版本 `LANG_MODULE_API_VERSION = 1`（`lang/api/lang_module.h`）。模块入口为 `AL_API int LangModuleInit(LangModuleApi *api)`，在 `dlopen` 后由 VM 调用。完整 API 的函数指针按功能分组列出如下。核心表 `LangModuleApi` 有 44 个函数指针；协程、调试、脚本环境和事件循环这四类入口放在各自的领域表里，经核心表的取表函数取得，见下文“领域表”。该分组只是功能概览，各函数的细节见本章后续小节：
 
 | 分组 | 函数 | 用途 |
 |------|------|------|
-| **值创建** | `MakeInt` / `MakeFloat` / `MakeBool` / `MakeString` / `MakeVoid` / `MakePtr` / `MakeBytes` | 创建基本类型 Slot（返回值必须由这些函数创建，不能直接以别名方式返回 args[i]，见 §22.4） |
-| **容器创建** | `MakeList` / `MakeDict` / `MakeSet` / `MakeObject` | 创建空容器，返回 Slot |
-| **容器操作** | `ListAppend` / `DictPut` / `SetAdd` | 向容器追加元素 |
-| **容器迭代** | `ListIter` / `DictIter` / `SetIter` | 通过 callback 遍历容器元素，callback 返回非零值时停止 |
-| **原生迭代器** | `MakeNativeIterator` | 将 C 回调（next 函数）包装为 ALang 惰性迭代器（`LANG_SLOT_ITERATOR`） |
+| **值创建** | `MakeInt` / `MakeFloat` / `MakeBool` / `MakeString` / `MakeVoid` / `MakePtr` / `MakeBytes` / `MakeObject` | 创建基本类型 Slot（返回值必须由这些函数创建，不能直接以别名方式返回 args[i]，见 §22.4）；`MakeObject` 创建 plain object |
+| **容器协议** | `NewContainer` / `ContainerKind` / `Len` / `Get` / `Set` / `Has` / `Delete` / `Iter` / `Next` | 一套协议覆盖 list/dict/set/plain object：list 的 key 是下标，dict 的 key 是键名，set 的 key 与 value 都是成员，plain object 的 key 是属性名；全部键值都是 LangSlot。`NewContainer` 按种类码创建空容器；`Set` 默认消费调用方 pin，`LANG_SET_BORROW` 保留引用、`LANG_SET_APPEND` 走列表追加；`Iter` 返回迭代器、`Next` 逐条产出键值对并触发读事件。`Next` 每次推进释放上一次交接的键值引用（回调作用域纪律，要保留更久需复制或 `RetainObject`）；迭代器槽在创建它的原生调用结束前有效（返回给 VM 或被 `RetainObject` 除外） |
+| **原生迭代器** | `NewIterator` | 将 C 回调（next/destroy 函数对）包装为 ALang 惰性迭代器（`LANG_SLOT_ITERATOR`），for-in 与 `Next` 均可消费 |
 | **对象属性** | `GetAttr` / `SetAttr` | 读写对象属性（`GetAttr` 先查类声明字段——flat 槽是声明属性的权威存储，声明属性直到被 `delattr` 前都存在，`void` 字段返回 `void`，`weak` 声明字段不在这里解包；再依次查动态属性与 dict 键。`SetAttr` 对声明字段写入 flat 槽，动态属性写入 attrs） |
 | **函数注册** | `RegisterFunctions` | 按表在模块命名空间注册函数。表的每一行是一个 `LangFunctionReg`（函数名、C 函数、参数个数、参数名数组），以函数名为空的行结尾。`argNames` 为 C 字符串数组，仅位置参数的函数传 `nullptr`；函数名重复或为空时抛出 `RuntimeError` |
 | **对象方法注册** | `RegisterObjectMethod` | 在对象上注册方法（`argNames` 含义同 `LangFunctionReg`） |
@@ -16998,7 +16996,7 @@ C-string 指针无法表达长度）。VM 在分期原生调用参数（`Convert
 - `LANG_SLOT_VOID` — 空值
 - `LANG_SLOT_FUNCTION` — ALang 函数引用（`value.ptrVal`，`LangFuncRef*`）
 - `LANG_SLOT_BYTES` — 字节串（`value.ptrVal` 指向 `LangBytesBuffer`；`MakeBytes` 创建，VM 在消费返回值时释放）
-- `LANG_SLOT_ITERATOR` — 原生迭代器（`value.ptrVal`；`MakeNativeIterator` 创建）
+- `LANG_SLOT_ITERATOR` — 原生迭代器（`value.ptrVal`；`NewIterator` 创建）
 
 ### 22.4 创建返回值：必须使用 Make* 函数
 
@@ -17015,9 +17013,9 @@ static LangSlot MyFunc(LangModuleApi *api, LangSlot *args, int argc) {
   return api->MakeBool(true);                       // 布尔
   return api->MakeVoid();                           // 空
   return api->MakeObject(api);                      // 新对象
-  return api->MakeList(api);                        // 新列表
-  return api->MakeDict(api);                        // 新字典
-  return api->MakeSet(api);                         // 新集合
+  return api->NewContainer(api, LANG_CONTAINER_LIST);  // 新列表
+  return api->NewContainer(api, LANG_CONTAINER_DICT);  // 新字典
+  return api->NewContainer(api, LANG_CONTAINER_SET);   // 新集合
   return api->MakePtr(ptr);                         // 不透明指针
 }
 ```
@@ -17056,14 +17054,14 @@ static LangSlot BadReturn(LangModuleApi *api, LangSlot *args, int argc) {
 // ✓ 安全：SetAttr 内部调用 ConvertLangSlotToVmSlot（为对象 +1 GcRef，为字符串 strdup）
 api->SetAttr(api, obj.value.objVal, "ref", args[0]);
 
-// ✓ 安全：ListAppend 内部同样处理
-api->ListAppend(api, &list, args[1]);
+// ✓ 安全：Set 的存储路径内部同样处理（默认消费调用方 pin）
+api->Set(api, list, api->MakeVoid(), args[1], LANG_SET_APPEND);
 
-// ✓ 安全：DictPut 内部同样处理
-api->DictPut(api, &dict, api->MakeString("key"), args[2]);
+// ✓ 安全：Set 写 dict 条目内部同样处理
+api->Set(api, dict, api->MakeString("key"), args[2], LANG_SET_PUT);
 
-// ✓ 安全：SetAdd 内部同样处理
-api->SetAdd(api, &set, args[3]);
+// ✓ 安全：Set 写 set 成员内部同样处理（key 与 value 都传成员）
+api->Set(api, set, args[3], args[3], LANG_SET_PUT);
 ```
 
 这些函数是例外，因为它们不返回 `LangSlot`，而是将参数值存入容器。容器中存储的 `Slot` 拥有独立的 `GcRef`，而原始 `args[i]` 的引用由 `CleanupLangSlotArgs` 正常释放。
@@ -17120,9 +17118,9 @@ static LangSlot MakePerson(LangModuleApi *api, LangSlot *args, int argc) {
 ```cpp
 static LangSlot MakeNumberList(LangModuleApi *api, LangSlot *args, int argc) {
   long n = (argc > 0 && args[0].type == LANG_SLOT_INT) ? args[0].value.intVal : 10;
-  LangSlot list = api->MakeList(api);
+  LangSlot list = api->NewContainer(api, LANG_CONTAINER_LIST);
   for (long i = 0; i < n; ++i) {
-    api->ListAppend(api, &list, api->MakeInt(i));
+    api->Set(api, list, api->MakeVoid(), api->MakeInt(i), LANG_SET_APPEND);
   }
   return list;
 }
@@ -17132,9 +17130,9 @@ static LangSlot MakeNumberList(LangModuleApi *api, LangSlot *args, int argc) {
 
 ```cpp
 static LangSlot MakeConfig(LangModuleApi *api, LangSlot *args, int argc) {
-  LangSlot dict = api->MakeDict(api);
-  api->DictPut(api, &dict, api->MakeString("host"), api->MakeString("localhost"));
-  api->DictPut(api, &dict, api->MakeString("port"), api->MakeInt(8080));
+  LangSlot dict = api->NewContainer(api, LANG_CONTAINER_DICT);
+  api->Set(api, dict, api->MakeString("host"), api->MakeString("localhost"), LANG_SET_PUT);
+  api->Set(api, dict, api->MakeString("port"), api->MakeInt(8080), LANG_SET_PUT);
   return dict;
 }
 ```
@@ -17143,10 +17141,11 @@ static LangSlot MakeConfig(LangModuleApi *api, LangSlot *args, int argc) {
 
 ```cpp
 static LangSlot MakeIdSet(LangModuleApi *api, LangSlot *args, int argc) {
-  LangSlot set = api->MakeSet(api);
-  api->SetAdd(api, &set, api->MakeInt(1));
-  api->SetAdd(api, &set, api->MakeInt(2));
-  api->SetAdd(api, &set, api->MakeInt(3));
+  LangSlot set = api->NewContainer(api, LANG_CONTAINER_SET);
+  for (long i = 1; i <= 3; ++i) {
+    LangSlot member = api->MakeInt(i);
+    api->Set(api, set, member, member, LANG_SET_PUT);
+  }
   return set;
 }
 ```
@@ -17195,7 +17194,7 @@ fs/json 错误辅助函数）。后台线程/任务对象中的原生缓冲区�
 1. `api->MakeObject(api)`：创建新对象并增加一次 GC 引用（`GcRef`）。返回的 LangSlot 拥有此引用
 2. 参数中的对象：`args[i].value.objVal` 已由 VM 的 `ConvertVmSlotToLangSlot` 增加了 `GcRef`，模块可以安全使用
 3. 模块内部临时对象：通过 `MakeObject` 创建的临时对象如果不返回给调用方，其 GC 引用不会被显式释放。这些对象会在下次 GC 扫描时被回收
-4. GC 安全性：`MakeObject` 创建的对象在返回调用方之前保持活跃。如果在 `MakeObject` 和 `return` 之间触发了 GC（例如通过大量 ListAppend 分配），新对象可能被回收。但 `MakeObject` 在创建时设置 `marked = true`，GC 扫描不会回收标记为 true 的对象。重要：如果模块在 `MakeObject` 之后长时间持有对象引用而不返回，且期间触发了 GC 扫描，对象可能被取消标记，并在下次扫描时被回收。对于这种情况，应使用 `api->RetainObject`/`api->ReleaseObject`（见 20.8 节）
+4. GC 安全性：`MakeObject` 创建的对象在返回调用方之前保持活跃。如果在 `MakeObject` 和 `return` 之间触发了 GC（例如通过大量容器 `Set` 追加分配），新对象可能被回收。但 `MakeObject` 在创建时设置 `marked = true`，GC 扫描不会回收标记为 true 的对象。重要：如果模块在 `MakeObject` 之后长时间持有对象引用而不返回，且期间触发了 GC 扫描，对象可能被取消标记，并在下次扫描时被回收。对于这种情况，应使用 `api->RetainObject`/`api->ReleaseObject`（见 20.8 节）
 5. 不要直接使用 `GcRef`/`GcUnref`：这些是内部 API，模块不应直接调用。所有引用管理通过 `Make*` 和 `CleanupLangSlotArgs` 自动完成
 
 ### 22.8 CallFunction 和 RetainObject/ReleaseObject

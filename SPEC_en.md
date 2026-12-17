@@ -6207,7 +6207,7 @@ A dict write does not depend on the syntactic form: subscript assignment, dot as
 
 | Operation | `op` | `key` | `value` | `oldValue` |
 | --- | --- | --- | --- | --- |
-| Dict writes: subscript assignment `d[k] = v`, dot assignment `d.k = v`, `put`, a single key-value pair of `merge`, native `DictPut` | `set` when the key exists, `add` when it does not | the key | the new value | the replaced value; void for a new key |
+| Dict writes: subscript assignment `d[k] = v`, dot assignment `d.k = v`, `put`, a single key-value pair of `merge`, native `Set` | `set` when the key exists, `add` when it does not | the key | the new value | the replaced value; void for a new key |
 | List subscript assignment `l[i] = v` | `set` | the index | the new value | the previous element; void for a gap fill past the end |
 | `append` on a list; `push` behaves the same | `append` | the index of the new element | the new element | void |
 | `insert` on a list | `insert` | the index argument as passed | the new element | void |
@@ -6249,7 +6249,7 @@ Every element read raises one read event. The arguments of a read observer are `
 | `iter`, `next`, `reversed`, `enumerate`, `zip`, builtin `map`, builtin `filter` | creating an iterator raises no event; each time the iterator produces an element of the source container, the source raises one event with that element's index or key. `zip` raises for both source containers separately |
 | `repr`, `str`, `list(c)` (the container wrapped as a single element, not expanded, `key` is `0`) | one event per element actually rendered or wrapped. `repr` renders recursively and child containers with registered observers raise per level; `str` raises for the outermost container only; `list(c)` raises one event for the container. `print` and f-string interpolation render through a non-member path and raise no event |
 | `json.dumps` | one event per element or entry actually encoded |
-| native module API reads of a container: the length (`ListLen`), one element by index (`ListGet`), iteration (`ListIter`, `DictIter`, `SetIter`), and one entry by key (`GetAttr`) | `ListLen` behaves like `len`: one `#len` event. `ListGet` raises one event for an in-range index with that index as `key`. The three iteration entries raise one event for each element or entry they hand to the callback, with the element's index or key as `key`. `GetAttr` raises one event when it reads a dict entry, with the key as `key`. A child container that is read or handed out receives the observers. An out-of-range index or a missing key raises no event |
+| native module API reads of a container: the length (`Len`), one element by index or key (`Get`), iteration (`Iter` advanced by `Next`), and one entry by key (`GetAttr`) | `Len` behaves like `len`: one `#len` event. `Get` raises one event for an in-range index or an existing key, with that index or key as `key`. `Iter` raises no event when created; each pair `Next` produces raises one event, with the element's index or key as `key` (the read flag picks hand-out or consume semantics). `GetAttr` raises one event when it reads a dict entry, with the key as `key`. A child container that is read or handed out receives the observers. An out-of-range index or a missing key raises no event |
 | `flatten` on a list | one event per element of the outer list; element reads of nested child lists raise no child events |
 
 #### Child Containers
@@ -16668,15 +16668,14 @@ Data races:
 
 A native module is a dynamic library (`.so`) written in C/C++, loaded into ALang via `import`. Native modules can provide high-performance computation, system calls, networking, and similar capabilities.
 
-Native modules talk to the VM through the C API, version `LANG_MODULE_API_VERSION = 1` (`lang/api/lang_module.h`). The module entry is `AL_API int LangModuleInit(LangModuleApi *api)`, called by the VM after `dlopen`. The API's function pointers are grouped by purpose below. The core table `LangModuleApi` has 47 function pointers; the coroutine, debug, script-environment and event-loop entries live in their own domain tables, reached through table getters in the core table (see "Domain tables" below). The grouping is only an overview; per-function details appear in this chapter's later sections:
+Native modules talk to the VM through the C API, version `LANG_MODULE_API_VERSION = 1` (`lang/api/lang_module.h`). The module entry is `AL_API int LangModuleInit(LangModuleApi *api)`, called by the VM after `dlopen`. The API's function pointers are grouped by purpose below. The core table `LangModuleApi` has 44 function pointers; the coroutine, debug, script-environment and event-loop entries live in their own domain tables, reached through table getters in the core table (see "Domain tables" below). The grouping is only an overview; per-function details appear in this chapter's later sections:
 
 | Group | Functions | Purpose |
 |------|------|------|
 | **Value creation** | `MakeInt` / `MakeFloat` / `MakeBool` / `MakeString` / `MakeVoid` / `MakePtr` / `MakeBytes` | create basic-type Slots (always use these to return values; never alias args[i] directly, see §22.4) |
-| **Container creation** | `MakeList` / `MakeDict` / `MakeSet` / `MakeObject` | create empty containers, returning Slots |
-| **Container operations** | `ListAppend` / `DictPut` / `SetAdd` | append elements to containers |
-| **Container iteration** | `ListIter` / `DictIter` / `SetIter` | walk container elements via a callback; a non-zero return stops the walk |
-| **Native iterators** | `MakeNativeIterator` | wraps a C callback (a next function) into an ALang lazy iterator (`LANG_SLOT_ITERATOR`) |
+| **Value creation** | `MakeInt` / `MakeFloat` / `MakeBool` / `MakeString` / `MakeVoid` / `MakePtr` / `MakeBytes` / `MakeObject` | create basic-type Slots (always use these to return values; never alias args[i] directly, see §22.4); `MakeObject` creates a plain object |
+| **Container protocol** | `NewContainer` / `ContainerKind` / `Len` / `Get` / `Set` / `Has` / `Delete` / `Iter` / `Next` | one protocol covers list/dict/set/plain object: a list's key is the index, a dict's key is the key name, a set's key and value are both the member, and a plain object's key is the attribute name; keys and values are all LangSlots. `NewContainer` creates an empty container of a kind; `Set` consumes the caller's pin by default, `LANG_SET_BORROW` keeps the reference and `LANG_SET_APPEND` appends to a list; `Iter` returns an iterator and `Next` produces key-value pairs with read events. Each `Next` releases the pair the previous call handed out (callback-scope discipline; copy or `RetainObject` anything kept longer); an iterator slot stays alive until the native call that created it ends, unless returned to the VM or `RetainObject`'d |
+| **Native iterators** | `NewIterator` | wraps a C callback pair (next/destroy functions) into an ALang lazy iterator (`LANG_SLOT_ITERATOR`), consumable by for-in and by `Next` |
 | **Object attributes** | `GetAttr` / `SetAttr` | read/write object attributes |
 | **Function registration** | `RegisterFunctions` | register functions in the module namespace from a table. Each row is a `LangFunctionReg` (function name, C function, argument count, argument-name array) and the table ends with a row whose name is empty. `argNames` is a C-string array or `nullptr` for positional-only functions; an empty or duplicate name raises `RuntimeError` |
 | **Object method registration** | `RegisterObjectMethod` | register methods on objects (`argNames` follows `LangFunctionReg`) |
@@ -16802,7 +16801,7 @@ The available type constants:
 - `LANG_SLOT_VOID` — no value
 - `LANG_SLOT_FUNCTION` — an ALang function reference (`value.ptrVal`, a `LangFuncRef*`)
 - `LANG_SLOT_BYTES` — a byte string (`value.ptrVal` pointing at a `LangBytesBuffer`; created by `MakeBytes`, freed by the VM when consuming the return value)
-- `LANG_SLOT_ITERATOR` — a native iterator (`value.ptrVal`; created by `MakeNativeIterator`)
+- `LANG_SLOT_ITERATOR` — a native iterator (`value.ptrVal`; created by `NewIterator`)
 
 ### 22.4 Creating Return Values: Always Use the Make* Functions
 
@@ -16819,9 +16818,9 @@ static LangSlot MyFunc(LangModuleApi *api, LangSlot *args, int argc) {
   return api->MakeBool(true);                       // a bool
   return api->MakeVoid();                           // void
   return api->MakeObject(api);                      // a new object
-  return api->MakeList(api);                        // a new list
-  return api->MakeDict(api);                        // a new dict
-  return api->MakeSet(api);                         // a new set
+  return api->NewContainer(api, LANG_CONTAINER_LIST);  // a new list
+  return api->NewContainer(api, LANG_CONTAINER_DICT);  // a new dict
+  return api->NewContainer(api, LANG_CONTAINER_SET);   // a new set
   return api->MakePtr(ptr);                         // an opaque pointer
 }
 ```
@@ -16860,14 +16859,14 @@ The following `LangModuleApi` functions safely accept `args[i]`, because interna
 // safe: SetAttr calls ConvertLangSlotToVmSlot internally (+1 GcRef for objects, strdup for strings)
 api->SetAttr(api, obj.value.objVal, "ref", args[0]);
 
-// safe: ListAppend handles it the same way
-api->ListAppend(api, &list, args[1]);
+// safe: the Set store path handles it the same way (consumes the caller's pin by default)
+api->Set(api, list, api->MakeVoid(), args[1], LANG_SET_APPEND);
 
-// safe: DictPut likewise
-api->DictPut(api, &dict, api->MakeString("key", strlen("key")), args[2]);
+// safe: a Set store of a dict entry likewise
+api->Set(api, dict, api->MakeString("key", strlen("key")), args[2], LANG_SET_PUT);
 
-// safe: SetAdd likewise
-api->SetAdd(api, &set, args[3]);
+// safe: a Set store of a set member likewise (pass the member as both key and value)
+api->Set(api, set, args[3], args[3], LANG_SET_PUT);
 ```
 
 These are exceptions because they do not return a `LangSlot` — they store the argument's value into a container. The `Slot` stored in the container owns an independent `GcRef`, while the original `args[i]`'s reference releases normally via `CleanupLangSlotArgs`.
@@ -16925,9 +16924,9 @@ static LangSlot MakePerson(LangModuleApi *api, LangSlot *args, int argc) {
 ```cpp
 static LangSlot MakeNumberList(LangModuleApi *api, LangSlot *args, int argc) {
   long n = (argc > 0 && args[0].type == LANG_SLOT_INT) ? args[0].value.intVal : 10;
-  LangSlot list = api->MakeList(api);
+  LangSlot list = api->NewContainer(api, LANG_CONTAINER_LIST);
   for (long i = 0; i < n; ++i) {
-    api->ListAppend(api, &list, api->MakeInt(i));
+    api->Set(api, list, api->MakeVoid(), api->MakeInt(i), LANG_SET_APPEND);
   }
   return list;
 }
@@ -16937,9 +16936,9 @@ static LangSlot MakeNumberList(LangModuleApi *api, LangSlot *args, int argc) {
 
 ```cpp
 static LangSlot MakeConfig(LangModuleApi *api, LangSlot *args, int argc) {
-  LangSlot dict = api->MakeDict(api);
-  api->DictPut(api, &dict, api->MakeString("host", strlen("host")), api->MakeString("localhost", strlen("localhost")));
-  api->DictPut(api, &dict, api->MakeString("port", strlen("port")), api->MakeInt(8080));
+  LangSlot dict = api->NewContainer(api, LANG_CONTAINER_DICT);
+  api->Set(api, dict, api->MakeString("host", strlen("host")), api->MakeString("localhost", strlen("localhost")), LANG_SET_PUT);
+  api->Set(api, dict, api->MakeString("port", strlen("port")), api->MakeInt(8080), LANG_SET_PUT);
   return dict;
 }
 ```
@@ -16948,10 +16947,11 @@ static LangSlot MakeConfig(LangModuleApi *api, LangSlot *args, int argc) {
 
 ```cpp
 static LangSlot MakeIdSet(LangModuleApi *api, LangSlot *args, int argc) {
-  LangSlot set = api->MakeSet(api);
-  api->SetAdd(api, &set, api->MakeInt(1));
-  api->SetAdd(api, &set, api->MakeInt(2));
-  api->SetAdd(api, &set, api->MakeInt(3));
+  LangSlot set = api->NewContainer(api, LANG_CONTAINER_SET);
+  for (long i = 1; i <= 3; ++i) {
+    LangSlot member = api->MakeInt(i);
+    api->Set(api, set, member, member, LANG_SET_PUT);
+  }
   return set;
 }
 ```
@@ -16983,7 +16983,7 @@ The ownership discipline (mandatory): values never handed to the VM do not go th
 1. `api->MakeObject(api)`: creates a new object and adds one GC reference (`GcRef`). The returned LangSlot owns that reference
 2. Objects in arguments: `args[i].value.objVal` already carries a `GcRef` added by the VM's `ConvertVmSlotToLangSlot`; the module may use it safely
 3. Temporary objects inside the module: a temporary from `MakeObject` that is not returned to the caller has its GC reference released only implicitly; such objects are reclaimed at the next GC scan
-4. GC safety: an object from `MakeObject` stays alive until returned to the caller. If a GC fires between `MakeObject` and `return` (e.g. via many ListAppend allocations), the new object could be collected — but `MakeObject` sets `marked = true` at creation, and GC scans do not collect marked objects. Important: if the module holds an object reference long after `MakeObject` without returning, and a GC scan fires meanwhile, the object may be unmarked and collected at the next scan. For that case use `api->RetainObject`/`api->ReleaseObject` (see §22.8)
+4. GC safety: an object from `MakeObject` stays alive until returned to the caller. If a GC fires between `MakeObject` and `return` (e.g. via many container `Set` append allocations), the new object could be collected — but `MakeObject` sets `marked = true` at creation, and GC scans do not collect marked objects. Important: if the module holds an object reference long after `MakeObject` without returning, and a GC scan fires meanwhile, the object may be unmarked and collected at the next scan. For that case use `api->RetainObject`/`api->ReleaseObject` (see §22.8)
 5. Never call `GcRef`/`GcUnref` directly: they are internal APIs; modules should not call them. All reference management completes automatically through `Make*` and `CleanupLangSlotArgs`
 
 ### 22.8 CallFunction and RetainObject/ReleaseObject

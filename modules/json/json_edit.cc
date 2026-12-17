@@ -464,13 +464,13 @@ JsoncTree ScanText(const std::string &text) {
 // ============================================================
 void PutInt(LangModuleApi *api, LangSlot *d, const char *k, size_t v) {
   LangSlot key = MkStr(api, k);
-  api->DictPut(api, d, key, api->MakeInt(static_cast<int64_t>(v)));
+  api->Set(api, *d, key, api->MakeInt(static_cast<int64_t>(v)), LANG_SET_PUT);
 }
 
 LangSlot NodeToSlot(LangModuleApi *api, const JsoncTree &tree, const EditNode *n) {
-  LangSlot d = api->MakeDict(api);
+  LangSlot d = api->NewContainer(api, LANG_CONTAINER_DICT);
   LangSlot kindKey = MkStr(api, "kind");
-  api->DictPut(api, &d, kindKey, api->MakeString(n->kind.data(), n->kind.size()));
+  api->Set(api, d, kindKey, api->MakeString(n->kind.data(), n->kind.size()), LANG_SET_PUT);
   PutInt(api, &d, "triviaStart", tree.CpOfByte(n->triviaStart));
   if (n->kind == "value") {
     PutInt(api, &d, "start", tree.CpOfByte(n->start));
@@ -481,38 +481,38 @@ LangSlot NodeToSlot(LangModuleApi *api, const JsoncTree &tree, const EditNode *n
   PutInt(api, &d, "close", tree.CpOfByte(n->close));
   if (n->unsafe) {
     LangSlot unsafeKey = MkStr(api, "unsafe");
-    api->DictPut(api, &d, unsafeKey, api->MakeBool(1));
+    api->Set(api, d, unsafeKey, api->MakeBool(1), LANG_SET_PUT);
   }
-  LangSlot arr = api->MakeList(api);
+  LangSlot arr = api->NewContainer(api, LANG_CONTAINER_LIST);
   if (n->kind == "object") {
     for (const EditMember &m : n->entries) {
-      LangSlot e = api->MakeDict(api);
+      LangSlot e = api->NewContainer(api, LANG_CONTAINER_DICT);
       LangSlot k1 = MkStr(api, "key");
-      api->DictPut(api, &e, k1, api->MakeString(m.key.data(), m.key.size()));
+      api->Set(api, e, k1, api->MakeString(m.key.data(), m.key.size()), LANG_SET_PUT);
       PutInt(api, &e, "keyStart", tree.CpOfByte(m.keyStart));
       PutInt(api, &e, "triviaStart", tree.CpOfByte(m.triviaStart));
       LangSlot k4 = MkStr(api, "val");
-      api->DictPut(api, &e, k4, NodeToSlot(api, tree, m.val.get()));
+      api->Set(api, e, k4, NodeToSlot(api, tree, m.val.get()), LANG_SET_PUT);
       long long comma = m.comma < 0 ? -1 : static_cast<long long>(tree.CpOfByte(static_cast<size_t>(m.comma)));
       LangSlot k5 = MkStr(api, "comma");
-      api->DictPut(api, &e, k5, api->MakeInt(comma));
-      api->ListAppend(api, &arr, e);
+      api->Set(api, e, k5, api->MakeInt(comma), LANG_SET_PUT);
+      api->Set(api, arr, api->MakeVoid(), e, LANG_SET_APPEND);
     }
     LangSlot ek = MkStr(api, "entries");
-    api->DictPut(api, &d, ek, arr);
+    api->Set(api, d, ek, arr, LANG_SET_PUT);
   } else {
     for (const EditItem &it : n->items) {
-      LangSlot e = api->MakeDict(api);
+      LangSlot e = api->NewContainer(api, LANG_CONTAINER_DICT);
       PutInt(api, &e, "triviaStart", tree.CpOfByte(it.triviaStart));
       LangSlot k2 = MkStr(api, "val");
-      api->DictPut(api, &e, k2, NodeToSlot(api, tree, it.val.get()));
+      api->Set(api, e, k2, NodeToSlot(api, tree, it.val.get()), LANG_SET_PUT);
       long long comma = it.comma < 0 ? -1 : static_cast<long long>(tree.CpOfByte(static_cast<size_t>(it.comma)));
       LangSlot k3 = MkStr(api, "comma");
-      api->DictPut(api, &e, k3, api->MakeInt(comma));
-      api->ListAppend(api, &arr, e);
+      api->Set(api, e, k3, api->MakeInt(comma), LANG_SET_PUT);
+      api->Set(api, arr, api->MakeVoid(), e, LANG_SET_APPEND);
     }
     LangSlot ek = MkStr(api, "items");
-    api->DictPut(api, &d, ek, arr);
+    api->Set(api, d, ek, arr, LANG_SET_PUT);
   }
   return d;
 }
@@ -605,7 +605,7 @@ std::string ApplyByteEdits(const std::string &text, const std::vector<ByteEdit> 
 // ============================================================
 // modify: semantic operations
 // ============================================================
-// The VM's DictIter/ListIter free converted strings and drop container
+// The VM's iteration entries free converted strings and drop container
 // references as soon as each callback returns, so a LangSlot held across
 // callbacks dangles. Snapshot the op value into an owned C++ tree inside
 // the callback, and render JSON from that tree when applying the op.
@@ -630,7 +630,7 @@ void JBuildDictCb(LangModuleApi *api, LangSlot *key, LangSlot *val, void *userCt
 void JBuildListCb(LangModuleApi *api, LangSlot *elem, void *userCtx);
 
 // Must be called while the source slots are still valid (inside the
-// DictIter/ListIter callback that produced them).
+// iteration callback that produced them).
 JVal BuildJVal(LangModuleApi *api, LangSlot *slot, size_t depth) {
   JVal v;
   if (depth > kMaxDepth) {
@@ -654,36 +654,39 @@ JVal BuildJVal(LangModuleApi *api, LangSlot *slot, size_t depth) {
       v.s = slot->value.strVal != nullptr ? slot->value.strVal : "";
       return v;
     case LANG_SLOT_OBJECT: {
-      int kind = api->GetContainerKind != nullptr ? api->GetContainerKind(api, slot->value.objVal) : 0;
+      int kind = api->ContainerKind(api, slot->value.objVal);
       if (kind == 2) {
         v.kind = JVal::Obj;
         JBuildCtx ctx{api, &v, depth + 1};
-        api->DictIter(
-          api, slot,
-          [](LangModuleApi *a, LangSlot *k, LangSlot *val, void *u) -> int {
-            JBuildDictCb(a, k, val, u);
-            return 0;
-          },
-          &ctx);
+        LangSlot iterSlot1 = api->Iter(api, *slot, LANG_READ_HAND_OUT);
+        LangSlot iterKey1{};
+        iterKey1.type = LANG_SLOT_VOID;
+        LangSlot iterVal1{};
+        iterVal1.type = LANG_SLOT_VOID;
+        while (api->Next(api, iterSlot1, &iterKey1, &iterVal1)) {
+          JBuildDictCb(api, &iterKey1, &iterVal1, &ctx);
+        }
       } else if (kind == 1 || kind == 3) {
         v.kind = JVal::Arr;
         JBuildCtx ctx{api, &v, depth + 1};
         if (kind == 1) {
-          api->ListIter(
-            api, slot,
-            [](LangModuleApi *a, LangSlot *e, void *u) -> int {
-              JBuildListCb(a, e, u);
-              return 0;
-            },
-            &ctx);
+          LangSlot iterSlot2 = api->Iter(api, *slot, LANG_READ_HAND_OUT);
+          LangSlot iterKey2{};
+          iterKey2.type = LANG_SLOT_VOID;
+          LangSlot iterVal2{};
+          iterVal2.type = LANG_SLOT_VOID;
+          while (api->Next(api, iterSlot2, &iterKey2, &iterVal2)) {
+            JBuildListCb(api, &iterVal2, &ctx);
+          }
         } else {
-          api->SetIter(
-            api, slot,
-            [](LangModuleApi *a, LangSlot *e, void *u) -> int {
-              JBuildListCb(a, e, u);
-              return 0;
-            },
-            &ctx);
+          LangSlot iterSlot3 = api->Iter(api, *slot, LANG_READ_HAND_OUT);
+          LangSlot iterKey3{};
+          iterKey3.type = LANG_SLOT_VOID;
+          LangSlot iterVal3{};
+          iterVal3.type = LANG_SLOT_VOID;
+          while (api->Next(api, iterSlot3, &iterKey3, &iterVal3)) {
+            JBuildListCb(api, &iterVal3, &ctx);
+          }
         }
       } else {
         v.kind = JVal::Obj;  // plain object serializes as "{}" (same as stringify)
@@ -871,20 +874,21 @@ std::vector<PathSeg> ParsePathSlot(LangModuleApi *api, LangSlot *slot, bool *fai
     *errMsg = "path must be a list";
     return segs;
   }
-  int kind = api->GetContainerKind != nullptr ? api->GetContainerKind(api, slot->value.objVal) : 0;
+  int kind = api->ContainerKind(api, slot->value.objVal);
   if (kind != 1) {
     *failed = true;
     *errMsg = "path must be a list";
     return segs;
   }
   PathCollectCtx pc{api, {}, false, ""};
-  api->ListIter(
-    api, slot,
-    [](LangModuleApi *a, LangSlot *elem, void *userCtx) -> int {
-      PathElemCb(a, elem, userCtx);
-      return 0;
-    },
-    &pc);
+  LangSlot iterSlot4 = api->Iter(api, *slot, LANG_READ_HAND_OUT);
+  LangSlot iterKey4{};
+  iterKey4.type = LANG_SLOT_VOID;
+  LangSlot iterVal4{};
+  iterVal4.type = LANG_SLOT_VOID;
+  while (api->Next(api, iterSlot4, &iterKey4, &iterVal4)) {
+    PathElemCb(api, &iterVal4, &pc);
+  }
   if (pc.failed) {
     *failed = true;
     *errMsg = pc.errMsg;
@@ -1142,7 +1146,7 @@ bool CheckListArg(LangModuleApi *api, LangSlot *args, int argc, int index, const
     api->ThrowTypedError(api, "TypeError", (std::string(fn) + ": " + name + " must be a list").c_str());
     return false;
   }
-  int kind = api->GetContainerKind != nullptr ? api->GetContainerKind(api, args[index].value.objVal) : 0;
+  int kind = api->ContainerKind(api, args[index].value.objVal);
   if (kind != 1) {
     api->ThrowTypedError(api, "TypeError", (std::string(fn) + ": " + name + " must be a list").c_str());
     return false;
@@ -1161,7 +1165,7 @@ LangSlot JsonScan(LangModuleApi *api, LangSlot *args, int argc) {
     JsoncTree tree = ScanText(text);
     LangSlot d = NodeToSlot(api, tree, tree.root.get());
     LangSlot k = MkStr(api, "indentUnit");
-    api->DictPut(api, &d, k, api->MakeString(tree.indentUnit.data(), tree.indentUnit.size()));
+    api->Set(api, d, k, api->MakeString(tree.indentUnit.data(), tree.indentUnit.size()), LANG_SET_PUT);
     return d;
   } catch (const ScanError &err) {
     api->ThrowTypedError(api, "JsonEditError", ("scan: " + err.msg).c_str());
@@ -1192,9 +1196,9 @@ LangSlot JsonLocate(LangModuleApi *api, LangSlot *args, int argc) {
       triviaStart =
         w.parent->kind == "object" ? w.parent->entries[w.index].triviaStart : w.parent->items[w.index].triviaStart;
     }
-    LangSlot d = api->MakeDict(api);
+    LangSlot d = api->NewContainer(api, LANG_CONTAINER_DICT);
     LangSlot kindKey = MkStr(api, "kind");
-    api->DictPut(api, &d, kindKey, api->MakeString(n->kind.data(), n->kind.size()));
+    api->Set(api, d, kindKey, api->MakeString(n->kind.data(), n->kind.size()), LANG_SET_PUT);
     PutInt(api, &d, "triviaStart", tree.CpOfByte(triviaStart));
     if (n->kind == "value") {
       PutInt(api, &d, "start", tree.CpOfByte(n->start));
@@ -1269,20 +1273,20 @@ void EditElemCb(LangModuleApi *api, LangSlot *elem, void *userCtx) {
   if (c->failed) {
     return;
   }
-  if (elem->type != LANG_SLOT_OBJECT ||
-      (c->api->GetContainerKind != nullptr ? c->api->GetContainerKind(c->api, elem->value.objVal) : 0) != 2) {
+  if (elem->type != LANG_SLOT_OBJECT || c->api->ContainerKind(c->api, elem->value.objVal) != LANG_CONTAINER_DICT) {
     c->failed = true;
     c->errMsg = "each edit must be a dict with start/end/text";
     return;
   }
   c->edits.push_back(EditSpec{});
-  c->api->DictIter(
-    c->api, elem,
-    [](LangModuleApi *a, LangSlot *k, LangSlot *v, void *u) -> int {
-      EditFieldCb(a, k, v, u);
-      return 0;
-    },
-    c);
+  LangSlot iterSlot5 = c->api->Iter(c->api, *elem, LANG_READ_HAND_OUT);
+  LangSlot iterKey5{};
+  iterKey5.type = LANG_SLOT_VOID;
+  LangSlot iterVal5{};
+  iterVal5.type = LANG_SLOT_VOID;
+  while (c->api->Next(c->api, iterSlot5, &iterKey5, &iterVal5)) {
+    EditFieldCb(c->api, &iterKey5, &iterVal5, c);
+  }
   if (!c->failed && (!c->edits.back().hasStart || !c->edits.back().hasEnd || !c->edits.back().hasText)) {
     c->failed = true;
     c->errMsg = "each edit requires start, end and text fields";
@@ -1297,13 +1301,14 @@ LangSlot JsonEdit(LangModuleApi *api, LangSlot *args, int argc) {
   }
   std::string text = args[0].value.strVal;
   EditCollectCtx ec{api, {}, false, ""};
-  api->ListIter(
-    api, &args[1],
-    [](LangModuleApi *a, LangSlot *elem, void *userCtx) -> int {
-      EditElemCb(a, elem, userCtx);
-      return 0;
-    },
-    &ec);
+  LangSlot iterSlot6 = api->Iter(api, args[1], LANG_READ_HAND_OUT);
+  LangSlot iterKey6{};
+  iterKey6.type = LANG_SLOT_VOID;
+  LangSlot iterVal6{};
+  iterVal6.type = LANG_SLOT_VOID;
+  while (api->Next(api, iterSlot6, &iterKey6, &iterVal6)) {
+    EditElemCb(api, &iterVal6, &ec);
+  }
   if (ec.failed) {
     api->ThrowTypedError(api, "TypeError", ("edit: " + ec.errMsg).c_str());
     return api->MakeVoid();
@@ -1348,42 +1353,44 @@ LangSlot JsonModify(LangModuleApi *api, LangSlot *args, int argc) {
     bool failed = false;
     std::string errMsg;
   } oc{api, &ops, false, ""};
-  api->ListIter(
-    api, &args[1],
-    [](LangModuleApi *a, LangSlot *elem, void *userCtx) -> int {
-      auto *c = static_cast<OpsCtx *>(userCtx);
-      if (c->failed) {
-        return 1;
-      }
-      if (elem->type != LANG_SLOT_OBJECT ||
-          (c->api->GetContainerKind != nullptr ? c->api->GetContainerKind(c->api, elem->value.objVal) : 0) != 2) {
-        c->failed = true;
-        c->errMsg = "each op must be a dict";
-        return 1;
-      }
-      c->ops->push_back(ModifyOp{});
-      OpCollectCtx fieldCtx{a, {}, false, ""};
-      c->api->DictIter(
-        a, elem,
-        [](LangModuleApi *a2, LangSlot *k, LangSlot *v, void *u) -> int {
-          OpFieldCb(a2, k, v, u);
-          return 0;
-        },
-        &fieldCtx);
-      if (fieldCtx.failed) {
-        c->failed = true;
-        c->errMsg = fieldCtx.errMsg;
-        return 1;
-      }
-      if (fieldCtx.op.op.empty()) {
-        c->failed = true;
-        c->errMsg = "each op requires an 'op' field (set/add/remove)";
-        return 1;
-      }
-      c->ops->back() = std::move(fieldCtx.op);
-      return 0;
-    },
-    &oc);
+  LangSlot iterSlot7 = api->Iter(api, args[1], LANG_READ_HAND_OUT);
+  LangSlot iterKey7{};
+  iterKey7.type = LANG_SLOT_VOID;
+  LangSlot iterVal7{};
+  iterVal7.type = LANG_SLOT_VOID;
+  while (api->Next(api, iterSlot7, &iterKey7, &iterVal7)) {
+    LangSlot *elem = &iterVal7;
+    auto *c = static_cast<OpsCtx *>(&oc);
+    if (c->failed) {
+      break;
+    }
+    if (elem->type != LANG_SLOT_OBJECT || (c->api->ContainerKind(c->api, elem->value.objVal) != LANG_CONTAINER_DICT)) {
+      c->failed = true;
+      c->errMsg = "each op must be a dict";
+      break;
+    }
+    c->ops->push_back(ModifyOp{});
+    OpCollectCtx fieldCtx{api, {}, false, ""};
+    LangSlot iterSlot8 = api->Iter(api, *elem, LANG_READ_HAND_OUT);
+    LangSlot iterKey8{};
+    iterKey8.type = LANG_SLOT_VOID;
+    LangSlot iterVal8{};
+    iterVal8.type = LANG_SLOT_VOID;
+    while (api->Next(api, iterSlot8, &iterKey8, &iterVal8)) {
+      OpFieldCb(api, &iterKey8, &iterVal8, &fieldCtx);
+    }
+    if (fieldCtx.failed) {
+      c->failed = true;
+      c->errMsg = fieldCtx.errMsg;
+      break;
+    }
+    if (fieldCtx.op.op.empty()) {
+      c->failed = true;
+      c->errMsg = "each op requires an 'op' field (set/add/remove)";
+      break;
+    }
+    c->ops->back() = std::move(fieldCtx.op);
+  }
   if (oc.failed) {
     api->ThrowTypedError(api, "TypeError", ("modify: " + oc.errMsg).c_str());
     return api->MakeVoid();

@@ -1531,7 +1531,7 @@ void VM::InstLoadSubscript(ssize_t offset) {
 // Stack order: [iter, idx] with idx on top. Produces [elem, newIdx] when a
 // value is available, or jumps to offset (the loop exit) when exhausted.
 // - SlotIterator: AdvanceIterator drives the iterator (native generators via
-//   MakeNativeIterator, map/filter/enumerate/zip chains, range iterators);
+//   NewIterator, map/filter/enumerate/zip chains, range iterators);
 //   the cursor lives inside the Iterator object, so idx is passed through.
 // - List / String / Bytes: index-based element access identical to
 //   LoadSubscript semantics, with the cursor read from idx.
