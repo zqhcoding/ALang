@@ -1,6 +1,7 @@
 #!al
 # Positive pins for the native-module value/call contract (handshake through call contract):
-#   - ABI version is visible to the module (handshake probe)
+#   - ABI version is visible to the module (handshake probe), and the struct
+#     sizes of the core table and the domain tables match the module's header
 #   - MakeObject + SetAttr round-trips attributes into ALang
 #   - container consumption route: ListAppend inside a native call mutates the
 #     caller's list (documented 21.4 exception)
@@ -16,6 +17,11 @@ import api_probe_mod as probe
 
 # -- 1. ABI handshake ----------------------------------------------------------
 assert(probe.version() == 1, %"module must see LANG_MODULE_API_VERSION, got {probe.version()}")
+
+# -- 1b. struct sizes ------------------------------------------------------------
+# The core table and every domain table carry the structSize the VM filled
+# in. A module built from the same header sees its own sizeof for each.
+assert(probe.structSizesMatch(), "structSize of the core table and the domain tables must match the module's header")
 
 # -- 2. object round-trip -------------------------------------------------------
 obj = probe.objRoundtrip()

@@ -175,14 +175,18 @@ once, silently.
   helpers must free their message buffers before throwing, or assemble the
   message as `std::string` and convert only at the throw boundary.
 - Contract details and the three consumption routes are in SPEC §22.6.
-- **`lang/api/lang_module.h` is a vendored ABI header — never edit it casually
-  (enforced)**: downstream consumers include it directly or hard-copy it and
-  run a byte-identity consistency check against their copy, so ANY in-tree
-  modification (comment, formatting, whitespace changes included) breaks
-  downstream builds. Only touch it as part of a functional ABI change that
-  requires the edit, and say so in the commit body. Document contracts and
-  behavior notes in the VM-side implementation comments
-  (`lang/c/vm/module_api.cc`) and in `reviews/issues/` tickets instead.
+- **`lang/api/lang_module.h` is the native module ABI header — its core table
+  is frozen (enforced)**: `LangModuleApi` holds ABI data (`structSize`,
+  `version`) and function pointers only; call state stays VM-private and is
+  reached through `Receiver`, `Module` and the domain tables. Express new
+  capability with flags and length-prefixed option structs first, then by
+  appending an entry to a domain table (`LangCoroApi`, `LangVmApi`,
+  `LangDebugApi`); never add an entry to the core table and never change an
+  existing entry's signature or semantics. Every edit to the header is a
+  functional ABI change: say so in the commit body, update SPEC §22 in both
+  languages in the same commit, and migrate every in-tree module, the test
+  native modules and `lang/lsp/gen_stubs.cc` together with the header.
+  Document an entry's contract in the header next to the entry.
 
 ## Naming Conventions
 
@@ -201,7 +205,7 @@ once, silently.
   (`socket.tcpConnect`, `http.get`). Exception: `str.rfind` / `str.rstrip` are all-lowercase,
   as is the C-standard-library name `time.strftime`.
 - **camelCase (enforced)**: every function/method exported by a builtin module — native
-  modules via `RegisterFunction`/`RegisterFunctionN` in `LangModuleInit`, and stdlib source
+  modules via the `RegisterFunctions` table in `LangModuleInit`, and stdlib source
   modules — MUST be camelCase (multi-word: `waitSignal`, `getTermSize`; single word:
   `names`, `kill`). NEVER export PascalCase or snake_case builtin APIs.
 - **PascalCase**: intrinsic/global functions (`readLine`, `type`, `range`).

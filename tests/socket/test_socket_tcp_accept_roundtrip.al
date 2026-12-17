@@ -32,7 +32,7 @@ socket.tcpClose(conn)
 # Idempotent close on the accepted connection (same contract as tcpConnect).
 socket.tcpClose(conn)
 
-# --- named-argument spelling (RegisterFunctionN) ---
+# --- named-argument spelling (registration argNames) ---
 
 function Client2() {
     c = socket.tcpConnect(host="127.0.0.1", port=PORT)

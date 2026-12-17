@@ -36,8 +36,8 @@ void HttpContextFree(HttpContext *ctx) {
   // intentionally dropped (the request is over).
   if (ctx->langCoro != nullptr && ctx->langApi != nullptr) {
     auto *api = static_cast<LangModuleApi *>(ctx->langApi);
-    if (api->CancelStagedNativeWake != nullptr) {
-      api->CancelStagedNativeWake(api, ctx->langCoro, ctx);
+    if (api->Coro(api)->CancelStagedNativeWake != nullptr) {
+      api->Coro(api)->CancelStagedNativeWake(api, ctx->langCoro, ctx);
     }
   }
   ctx->langCoro = nullptr;

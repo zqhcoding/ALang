@@ -38,6 +38,21 @@ static void HttpInitSslDefaults() {
   hssl_ctx_init(&opt);
 }
 
+static const char *const kHttpServerNewArgNames[] = {"host", "port", "handler", "cert", "key"};
+static const LangFunctionReg kHttpFunctions[] = {
+  {"get", (LangNativeFunc)HttpGet, 5, kHttpGetArgNames},
+  {"post", (LangNativeFunc)HttpPost, 8, kHttpPostArgNames},
+  {"put", (LangNativeFunc)HttpPut, 7, kHttpBodyArgNames},
+  {"delete", (LangNativeFunc)HttpDelete, 6, kHttpNoBodyArgNames},
+  {"patch", (LangNativeFunc)HttpPatch, 7, kHttpBodyArgNames},
+  {"head", (LangNativeFunc)HttpHead, 6, kHttpNoBodyArgNames},
+  {"options", (LangNativeFunc)HttpOptions, 6, kHttpNoBodyArgNames},
+  {"request", (LangNativeFunc)HttpRequest, 8, kHttpRequestArgNames},
+  {"server", (LangNativeFunc)HttpServerNew, 5, kHttpServerNewArgNames},
+  {"staticFile", (LangNativeFunc)HttpStaticFile, 2, nullptr},
+  {nullptr, nullptr, 0, nullptr},
+};
+
 AL_API int LangModuleInit(LangModuleApi *api) {
 #ifdef ENABLE_LIBHV_LOG
   hlog_set_file("libhttp");
@@ -63,27 +78,24 @@ AL_API int LangModuleInit(LangModuleApi *api) {
   // queue: the saturation fallback runs work items inline on the submitting
   // executor, and those blocking syscalls must be registered quiescent for
   // the GC safepoint quorum (no-op on pool worker threads).
-  if (api->BeginNativeWait != nullptr && api->EndNativeWait != nullptr) {
+  if (api->Vm(api)->BeginNativeWait != nullptr && api->Vm(api)->EndNativeWait != nullptr) {
     BlockingWorkQueue::Instance().SetWaitPointHooks(
-      [](void *a) { static_cast<LangModuleApi *>(a)->BeginNativeWait(static_cast<LangModuleApi *>(a)); },
-      [](void *a) { static_cast<LangModuleApi *>(a)->EndNativeWait(static_cast<LangModuleApi *>(a)); }, api);
+      [](void *a) {
+        auto *api = static_cast<LangModuleApi *>(a);
+        api->Vm(api)->BeginNativeWait(api);
+      },
+      [](void *a) {
+        auto *api = static_cast<LangModuleApi *>(a);
+        api->Vm(api)->EndNativeWait(api);
+      },
+      api);
   }
 
   // Sweep unconsumed worker-result marshals AND close live servers at VM
   // shutdown (ReleaseAll). The chained finalizer lives in the adapter.
-  api->RegisterObjectMethod(api, api->namespaceObj, "__finalize", (LangNativeFunc)HttpModuleFinalize, 0, nullptr);
+  api->RegisterObjectMethod(api, api->Module(api), "__finalize", (LangNativeFunc)HttpModuleFinalize, 0, nullptr);
 
-  api->RegisterFunction(api, "get", (LangNativeFunc)HttpGet, 5, kHttpGetArgNames);
-  api->RegisterFunction(api, "post", (LangNativeFunc)HttpPost, 8, kHttpPostArgNames);
-  api->RegisterFunction(api, "put", (LangNativeFunc)HttpPut, 7, kHttpBodyArgNames);
-  api->RegisterFunction(api, "delete", (LangNativeFunc)HttpDelete, 6, kHttpNoBodyArgNames);
-  api->RegisterFunction(api, "patch", (LangNativeFunc)HttpPatch, 7, kHttpBodyArgNames);
-  api->RegisterFunction(api, "head", (LangNativeFunc)HttpHead, 6, kHttpNoBodyArgNames);
-  api->RegisterFunction(api, "options", (LangNativeFunc)HttpOptions, 6, kHttpNoBodyArgNames);
-  api->RegisterFunction(api, "request", (LangNativeFunc)HttpRequest, 8, kHttpRequestArgNames);
-  static const char *const kHttpServerArgNames[] = {"host", "port", "handler", "cert", "key"};
-  api->RegisterFunction(api, "server", (LangNativeFunc)HttpServerNew, 5, kHttpServerArgNames);
-  api->RegisterFunction(api, "staticFile", (LangNativeFunc)HttpStaticFile, 2, nullptr);
+  api->RegisterFunctions(api, kHttpFunctions);
 
   hlogi("[HttpModule] init");
   hlogd("[HttpModule] registered 10 functions");

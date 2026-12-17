@@ -1,5 +1,5 @@
 # keyword arguments -- native module functions
-# native functions registered via RegisterFunctionN carry parameter names and accept keyword args.
+# native functions carry parameter names through the registration table and accept keyword args.
 import testNativeMod
 
 # arguments reorder by name, independent of declaration order

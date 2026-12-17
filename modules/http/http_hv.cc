@@ -131,7 +131,7 @@ LangSlot HttpHvPendingMarshalSweep(LangModuleApi *api, LangSlot *args, int argc)
 // Register the namespace __finalize that sweeps unconsumed marshal ctxs at VM
 // shutdown. Called once from module init.
 void HttpHvRegisterShutdownSweep(LangModuleApi *api) {
-  api->RegisterObjectMethod(api, api->namespaceObj, "__finalize", HttpHvPendingMarshalSweep, 0, nullptr);
+  api->RegisterObjectMethod(api, api->Receiver(api), "__finalize", HttpHvPendingMarshalSweep, 0, nullptr);
 }
 
 void HttpHvResultFree(HttpHvResult *result) {
@@ -711,7 +711,7 @@ static void HttpStreamResumeCallback(void *ctx) {
     // callback). Re-post so the chunk is not lost; the coroutine returns to
     // its stream wait once the foreign wait resolves (or active flips false
     // on completion/abort, which stops the retries).
-    if (state->api->CoroUnblock(state->api, state->langCoro, state->httpCtx) != 0) {
+    if (state->api->Coro(state->api)->CoroUnblock(state->api, state->langCoro, state->httpCtx) != 0) {
       auto *retry = new HttpStreamWakeup{w->state};
       state->api->PostEventLoopCallback(HttpStreamResumeCallback, retry);
       // The posted callback owns its ctx (ProcessPostedCallbacks never

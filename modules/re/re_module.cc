@@ -13,27 +13,32 @@ static void RegisterFlag(LangModuleApi *api, const char *name, long value) {
   LangSlot slot;
   slot.type = LANG_SLOT_INT;
   slot.value.intVal = value;
-  api->SetAttr(api, api->namespaceObj, name, slot);
+  api->SetAttr(api, api->Module(api), name, slot);
 }
+
+static const LangFunctionReg kReFunctions[] = {
+  // Register module-level functions
+  {"match", ReMatch, 2, nullptr},
+  {"fullMatch", ReFullMatch, 2, nullptr},
+  {"search", ReSearch, 2, nullptr},
+  {"findAll", ReFindAll, 2, nullptr},
+  {"findIter", ReFindIter, 2, nullptr},
+  // sub/subn take an optional 4th flags argument
+  {"sub", ReSub, -1, nullptr},
+  {"subn", ReSubN, -1, nullptr},
+  {"split", ReSplit, -1, nullptr},
+  {"compile", ReCompile, -1, nullptr},
+  {"escape", ReEscape, 1, nullptr},
+  {"purge", RePurge, 0, nullptr},
+  {nullptr, nullptr, 0, nullptr},
+};
 
 AL_API int LangModuleInit(LangModuleApi *api) {
   if (api->version != LANG_MODULE_API_VERSION) {
     return -1;
   }
 
-  // Register module-level functions
-  api->RegisterFunction(api, "match", ReMatch, 2, nullptr);
-  api->RegisterFunction(api, "fullMatch", ReFullMatch, 2, nullptr);
-  api->RegisterFunction(api, "search", ReSearch, 2, nullptr);
-  api->RegisterFunction(api, "findAll", ReFindAll, 2, nullptr);
-  api->RegisterFunction(api, "findIter", ReFindIter, 2, nullptr);
-  // sub/subn take an optional 4th flags argument
-  api->RegisterFunction(api, "sub", ReSub, -1, nullptr);
-  api->RegisterFunction(api, "subn", ReSubN, -1, nullptr);
-  api->RegisterFunction(api, "split", ReSplit, -1, nullptr);
-  api->RegisterFunction(api, "compile", ReCompile, -1, nullptr);
-  api->RegisterFunction(api, "escape", ReEscape, 1, nullptr);
-  api->RegisterFunction(api, "purge", RePurge, 0, nullptr);
+  api->RegisterFunctions(api, kReFunctions);
 
   // Register flag constants
   RegisterFlag(api, "I", RE_I);

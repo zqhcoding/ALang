@@ -14,6 +14,22 @@ static const char *const kSocketTcpRecvArgNames[] = {"conn", "timeout"};
 static const char *const kSocketTcpRecvBytesArgNames[] = {"conn", "maxBytes", "timeout"};
 static const char *const kSocketUdpRecvFromArgNames[] = {"handle", "timeout"};
 
+static const LangFunctionReg kSocketFunctions[] = {
+  {"dnsResolve", (LangNativeFunc)SocketDnsResolve, 1, nullptr},
+  {"tcpListen", (LangNativeFunc)SocketTcpListen, 3, kSocketTcpListenArgNames},
+  {"tcpAccept", (LangNativeFunc)SocketTcpAccept, 2, kSocketTcpAcceptArgNames},
+  {"tcpConnect", (LangNativeFunc)SocketTcpConnect, 3, kSocketTcpConnectArgNames},
+  {"tcpSend", (LangNativeFunc)SocketTcpSend, 2, nullptr},
+  {"tcpRecv", (LangNativeFunc)SocketTcpRecv, 2, kSocketTcpRecvArgNames},
+  {"tcpRecvBytes", (LangNativeFunc)SocketTcpRecvBytes, 3, kSocketTcpRecvBytesArgNames},
+  {"tcpClose", (LangNativeFunc)SocketTcpClose, 1, nullptr},
+  {"udpBind", (LangNativeFunc)SocketUdpBind, 2, nullptr},
+  {"udpSendTo", (LangNativeFunc)SocketUdpSendto, 4, nullptr},
+  {"udpRecvFrom", (LangNativeFunc)SocketUdpRecvfrom, 2, kSocketUdpRecvFromArgNames},
+  {"udpClose", (LangNativeFunc)SocketUdpClose, 1, nullptr},
+  {nullptr, nullptr, 0, nullptr},
+};
+
 AL_API int LangModuleInit(LangModuleApi *api) {
 #ifdef _WIN32
   WSADATA wsaData;
@@ -24,18 +40,7 @@ AL_API int LangModuleInit(LangModuleApi *api) {
     return -1;
   }
 
-  api->RegisterFunction(api, "dnsResolve", (LangNativeFunc)SocketDnsResolve, 1, nullptr);
-  api->RegisterFunction(api, "tcpListen", (LangNativeFunc)SocketTcpListen, 3, kSocketTcpListenArgNames);
-  api->RegisterFunction(api, "tcpAccept", (LangNativeFunc)SocketTcpAccept, 2, kSocketTcpAcceptArgNames);
-  api->RegisterFunction(api, "tcpConnect", (LangNativeFunc)SocketTcpConnect, 3, kSocketTcpConnectArgNames);
-  api->RegisterFunction(api, "tcpSend", (LangNativeFunc)SocketTcpSend, 2, nullptr);
-  api->RegisterFunction(api, "tcpRecv", (LangNativeFunc)SocketTcpRecv, 2, kSocketTcpRecvArgNames);
-  api->RegisterFunction(api, "tcpRecvBytes", (LangNativeFunc)SocketTcpRecvBytes, 3, kSocketTcpRecvBytesArgNames);
-  api->RegisterFunction(api, "tcpClose", (LangNativeFunc)SocketTcpClose, 1, nullptr);
-  api->RegisterFunction(api, "udpBind", (LangNativeFunc)SocketUdpBind, 2, nullptr);
-  api->RegisterFunction(api, "udpSendTo", (LangNativeFunc)SocketUdpSendto, 4, nullptr);
-  api->RegisterFunction(api, "udpRecvFrom", (LangNativeFunc)SocketUdpRecvfrom, 2, kSocketUdpRecvFromArgNames);
-  api->RegisterFunction(api, "udpClose", (LangNativeFunc)SocketUdpClose, 1, nullptr);
+  api->RegisterFunctions(api, kSocketFunctions);
 
   return 0;
 }

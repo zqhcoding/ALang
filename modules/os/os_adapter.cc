@@ -329,8 +329,8 @@ LangSlot OsUnsetenv(LangModuleApi *api, LangSlot *args, int argc) {
 
 LangSlot OsSystem(LangModuleApi *api, LangSlot *args, int argc) {
   // Resume: extract result and return
-  if (api->resumeContext != nullptr) {
-    OsAsyncContext *ctx = (OsAsyncContext *)api->resumeContext;
+  if (api->Coro(api)->ResumeContext(api) != nullptr) {
+    OsAsyncContext *ctx = (OsAsyncContext *)api->Coro(api)->ResumeContext(api);
     int resultInt = static_cast<int>(ctx->resultInt);
     if (ctx->errorMsg != nullptr) {
       // Throw paths bypass the call-end sweep: copy the message out, free the
@@ -360,9 +360,9 @@ LangSlot OsSystem(LangModuleApi *api, LangSlot *args, int argc) {
   // lifetime. Hold a native wait point; the primitives no-op inside a running
   // collect (the finalizer case) and off executors, so this is a pure
   // defensive bracket for executor contexts.
-  if (api->heapFrame == nullptr) {
+  if (api->Coro(api)->Frame(api) == nullptr) {
     int result;
-    api->BeginNativeWait(api);
+    api->Vm(api)->BeginNativeWait(api);
 #ifdef _WIN32
     ConsoleModeGuard consoleModeGuard;
     // system() routes through `cmd /c` - apply the same leading-quote
@@ -383,18 +383,18 @@ LangSlot OsSystem(LangModuleApi *api, LangSlot *args, int argc) {
     } else {
       // system() itself failed (e.g. fork failure, shell unavailable):
       // Failures throw OSError, never a -1 return.
-      api->EndNativeWait(api);
+      api->Vm(api)->EndNativeWait(api);
       ThrowOsErrnoError(api, "OSError", "system: failed to run command", errno);
       return api->MakeInt(-1);
     }
 #endif
-    api->EndNativeWait(api);
+    api->Vm(api)->EndNativeWait(api);
     return api->MakeInt(static_cast<long>(result));
   }
 
   // First call: create context, dispatch to background thread, yield
   OsAsyncContext *ctx = OsAsyncContextNew();
-  ctx->langCoro = api->heapFrame;
+  ctx->langCoro = api->Coro(api)->Frame(api);
   ctx->langApi = api;
   ctx->cmd = strdup(args[0].value.strVal);
   ctx->resultInt = -1;
@@ -431,20 +431,20 @@ LangSlot OsSystem(LangModuleApi *api, LangSlot *args, int argc) {
           [](void *c2) {
             auto *oc = (OsAsyncContext *)c2;
             auto *api = (LangModuleApi *)oc->langApi;
-            api->CoroUnblock(api, oc->langCoro, oc);
+            api->Coro(api)->CoroUnblock(api, oc->langCoro, oc);
           },
           c);
       },
   });
 
-  api->CoroBlockWithCleanup(api, ctx, OsCoroContextCleanup);
+  api->Coro(api)->CoroBlockWithCleanup(api, ctx, OsCoroContextCleanup);
   return api->MakeInt(-1);
 }
 
 LangSlot OsPopen(LangModuleApi *api, LangSlot *args, int argc) {
   // Resume: extract result string and return (strict UTF-8 validated)
-  if (api->resumeContext != nullptr) {
-    OsAsyncContext *ctx = (OsAsyncContext *)api->resumeContext;
+  if (api->Coro(api)->ResumeContext(api) != nullptr) {
+    OsAsyncContext *ctx = (OsAsyncContext *)api->Coro(api)->ResumeContext(api);
     if (ctx->errorMsg != nullptr) {
       // Typed resume error: ProcessError with .exitCode/.cmd (SPEC
       // sec.12.3.9), or ValueError(.position) for invalid UTF-8 output.
@@ -515,8 +515,8 @@ LangSlot OsPopen(LangModuleApi *api, LangSlot *args, int argc) {
   // thread): popen+drain+pclose blocks the calling thread for the command's
   // full lifetime - native wait point across the syscall span, no module-API
   // calls inside (the throw paths End first).
-  if (api->heapFrame == nullptr) {
-    api->BeginNativeWait(api);
+  if (api->Coro(api)->Frame(api) == nullptr) {
+    api->Vm(api)->BeginNativeWait(api);
 #ifdef _WIN32
     ConsoleModeGuard consoleModeGuard;
     // Convert UTF-8 command to system ANSI code page (CP_ACP). cmd.exe
@@ -531,7 +531,7 @@ LangSlot OsPopen(LangModuleApi *api, LangSlot *args, int argc) {
     FILE *fp = popen(args[0].value.strVal, modeStr);
 #endif
     if (fp == nullptr) {
-      api->EndNativeWait(api);
+      api->Vm(api)->EndNativeWait(api);
       ThrowOsErrnoError(api, "ProcessError", "popen: failed to spawn command", errno);
       return api->MakeString("", 0);
     }
@@ -560,7 +560,7 @@ LangSlot OsPopen(LangModuleApi *api, LangSlot *args, int argc) {
 #else
     pclose(fp);
 #endif
-    api->EndNativeWait(api);
+    api->Vm(api)->EndNativeWait(api);
     if (output.find('\0') != std::string::npos) {
       api->ThrowTypedError(api, "ValueError", "popen: command output contains NUL bytes (use popenBytes)");
       return api->MakeString("", 0);
@@ -574,7 +574,7 @@ LangSlot OsPopen(LangModuleApi *api, LangSlot *args, int argc) {
 
   // First call: create context, dispatch to background thread, yield
   OsAsyncContext *ctx = OsAsyncContextNew();
-  ctx->langCoro = api->heapFrame;
+  ctx->langCoro = api->Coro(api)->Frame(api);
   ctx->langApi = api;
   ctx->cmd = strdup(args[0].value.strVal);
   ctx->mode = strdup(modeStr);
@@ -638,20 +638,20 @@ LangSlot OsPopen(LangModuleApi *api, LangSlot *args, int argc) {
           [](void *c2) {
             auto *oc = (OsAsyncContext *)c2;
             auto *api = (LangModuleApi *)oc->langApi;
-            api->CoroUnblock(api, oc->langCoro, oc);
+            api->Coro(api)->CoroUnblock(api, oc->langCoro, oc);
           },
           c);
       },
   });
 
-  api->CoroBlockWithCleanup(api, ctx, OsCoroContextCleanup);
+  api->Coro(api)->CoroBlockWithCleanup(api, ctx, OsCoroContextCleanup);
   return api->MakeString("", 0);
 }
 
 LangSlot OsPopenBytes(LangModuleApi *api, LangSlot *args, int argc) {
   // Resume: extract raw bytes and return (no decode)
-  if (api->resumeContext != nullptr) {
-    OsAsyncContext *ctx = (OsAsyncContext *)api->resumeContext;
+  if (api->Coro(api)->ResumeContext(api) != nullptr) {
+    OsAsyncContext *ctx = (OsAsyncContext *)api->Coro(api)->ResumeContext(api);
     if (ctx->errorMsg != nullptr) {
       // Typed resume error: ProcessError with .exitCode/.cmd (SPEC
       // sec.12.3.9). Mirrors OsPopen's resume path.
@@ -703,8 +703,8 @@ LangSlot OsPopenBytes(LangModuleApi *api, LangSlot *args, int argc) {
   // Not in coroutine context - synchronous fallback (native wait point
   // across the popen+drain+pclose span, no module-API calls inside; the
   // throw path Ends first).
-  if (api->heapFrame == nullptr) {
-    api->BeginNativeWait(api);
+  if (api->Coro(api)->Frame(api) == nullptr) {
+    api->Vm(api)->BeginNativeWait(api);
 #ifdef _WIN32
     ConsoleModeGuard consoleModeGuard;
     // Convert UTF-8 command to UTF-16 so cmd.exe receives the non-ASCII
@@ -717,7 +717,7 @@ LangSlot OsPopenBytes(LangModuleApi *api, LangSlot *args, int argc) {
     FILE *fp = popen(args[0].value.strVal, modeStr);
 #endif
     if (fp == nullptr) {
-      api->EndNativeWait(api);
+      api->Vm(api)->EndNativeWait(api);
       // popen failure is a ProcessError, never a silent
       // empty-bytes return.
       ThrowOsErrnoError(api, "ProcessError", "popenBytes: failed to spawn command", errno);
@@ -734,13 +734,13 @@ LangSlot OsPopenBytes(LangModuleApi *api, LangSlot *args, int argc) {
 #else
     pclose(fp);
 #endif
-    api->EndNativeWait(api);
+    api->Vm(api)->EndNativeWait(api);
     return api->MakeBytes(output.data(), output.size());
   }
 
   // First call: create context, dispatch to background thread, yield
   OsAsyncContext *ctx = OsAsyncContextNew();
-  ctx->langCoro = api->heapFrame;
+  ctx->langCoro = api->Coro(api)->Frame(api);
   ctx->langApi = api;
   ctx->cmd = strdup(args[0].value.strVal);
   ctx->mode = strdup(modeStr);
@@ -792,13 +792,13 @@ LangSlot OsPopenBytes(LangModuleApi *api, LangSlot *args, int argc) {
           [](void *c2) {
             auto *oc = (OsAsyncContext *)c2;
             auto *api = (LangModuleApi *)oc->langApi;
-            api->CoroUnblock(api, oc->langCoro, oc);
+            api->Coro(api)->CoroUnblock(api, oc->langCoro, oc);
           },
           c);
       },
   });
 
-  api->CoroBlockWithCleanup(api, ctx, OsCoroContextCleanup);
+  api->Coro(api)->CoroBlockWithCleanup(api, ctx, OsCoroContextCleanup);
   return api->MakeString("", 0);
 }
 
@@ -1361,7 +1361,7 @@ static void OnOsSleepExpired(void *ctx) {
   auto *oc = (OsAsyncContext *)ctx;
   auto *api = (LangModuleApi *)oc->langApi;
   oc->timerHandle = nullptr;
-  api->CoroUnblock(api, oc->langCoro, oc);
+  api->Coro(api)->CoroUnblock(api, oc->langCoro, oc);
   // Stop lang::EventLoop so the blocking pump returns to RunCoroUntilDone.
   if (api->StopEventLoop != nullptr) {
     api->StopEventLoop();
@@ -1398,8 +1398,8 @@ static void OsSleepParkAbandon(void *ctx) {
 }
 
 LangSlot OsSleep(LangModuleApi *api, LangSlot *args, int argc) {
-  if (api->resumeContext != nullptr) {
-    OsAsyncContext *ctx = (OsAsyncContext *)api->resumeContext;
+  if (api->Coro(api)->ResumeContext(api) != nullptr) {
+    OsAsyncContext *ctx = (OsAsyncContext *)api->Coro(api)->ResumeContext(api);
     // Same armed-wake-source rule as time.sleep's resume path: a cancel
     // force-wake beats the timer, so cancel it before freeing.
     if (ctx->timerHandle != nullptr) {
@@ -1419,18 +1419,18 @@ LangSlot OsSleep(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeVoid();
   }
 
-  if (api->heapFrame == nullptr) {
+  if (api->Coro(api)->Frame(api) == nullptr) {
     // Finalizer/embedder sleep: a wait-point bracket for executor contexts
     // (no-op inside a running collect and off executors).
-    api->BeginNativeWait(api);
+    api->Vm(api)->BeginNativeWait(api);
     std::this_thread::sleep_for(std::chrono::duration<double>(secs));
-    api->EndNativeWait(api);
+    api->Vm(api)->EndNativeWait(api);
     return api->MakeVoid();
   }
 
   uint32_t delayMs = (uint32_t)(secs * 1000.0);
   OsAsyncContext *ctx = OsAsyncContextNew();
-  ctx->langCoro = api->heapFrame;
+  ctx->langCoro = api->Coro(api)->Frame(api);
   ctx->langApi = api;
 
   CoroCompletionHub::Instance().Initialize(api);
@@ -1438,7 +1438,7 @@ LangSlot OsSleep(LangModuleApi *api, LangSlot *args, int argc) {
   if (CoroCompletionHub::Instance().IsEventLoopMode()) {
     // Event-loop mode: a zero-worker timer, exactly like time.sleep.
     ctx->timerHandle = CoroCompletionHub::Instance().AddTimer(delayMs, OnOsSleepExpired, ctx);
-    api->CoroBlockWithAbandon(api, ctx, OsSleepCoroContextCleanup, OsSleepParkAbandon);
+    api->Coro(api)->CoroBlockWithAbandon(api, ctx, OsSleepCoroContextCleanup, OsSleepParkAbandon);
     return api->MakeVoid();
   }
 
@@ -1458,12 +1458,12 @@ LangSlot OsSleep(LangModuleApi *api, LangSlot *args, int argc) {
           [](void *c2) {
             auto *oc = (OsAsyncContext *)c2;
             auto *api = (LangModuleApi *)oc->langApi;
-            api->CoroUnblock(api, oc->langCoro, oc);
+            api->Coro(api)->CoroUnblock(api, oc->langCoro, oc);
           },
           c);
       },
   });
-  api->CoroBlockWithCleanup(api, ctx, OsCoroContextCleanup);
+  api->Coro(api)->CoroBlockWithCleanup(api, ctx, OsCoroContextCleanup);
   return api->MakeVoid();
 }
 
@@ -1577,8 +1577,8 @@ static LangSlot SpawnWritePayload(LangModuleApi *api, void *self, const char *da
 LangSlot OsSpawnWrite(LangModuleApi *api, LangSlot *args, int argc) {
   // The resume branch stays FIRST (the dual-mode contract the resume_free
   // UT pins): arg validation may only run in a fresh call.
-  if (api->resumeContext != nullptr) {
-    return SpawnWritePayload(api, api->namespaceObj, "", 0);
+  if (api->Coro(api)->ResumeContext(api) != nullptr) {
+    return SpawnWritePayload(api, api->Receiver(api), "", 0);
   }
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "spawn.write requires a string");
@@ -1587,24 +1587,24 @@ LangSlot OsSpawnWrite(LangModuleApi *api, LangSlot *args, int argc) {
   // write() is the TEXT contract: the native slot boundary flattens strings
   // to C strings, so an embedded NUL truncates the payload (pinned by the
   // spawn-edges test). Binary payloads take writeBytes.
-  return SpawnWritePayload(api, api->namespaceObj, args[0].value.strVal, strlen(args[0].value.strVal));
+  return SpawnWritePayload(api, api->Receiver(api), args[0].value.strVal, strlen(args[0].value.strVal));
 }
 
 LangSlot OsSpawnWriteBytes(LangModuleApi *api, LangSlot *args, int argc) {
-  if (api->resumeContext != nullptr) {
-    return SpawnWritePayload(api, api->namespaceObj, "", 0);
+  if (api->Coro(api)->ResumeContext(api) != nullptr) {
+    return SpawnWritePayload(api, api->Receiver(api), "", 0);
   }
   if (argc < 1 || args[0].type != LANG_SLOT_BYTES) {
     api->ThrowTypedError(api, "TypeError", "spawn.writeBytes requires bytes");
     return api->MakeVoid();
   }
   const auto *buf = static_cast<const LangBytesBuffer *>(args[0].value.ptrVal);
-  return SpawnWritePayload(api, api->namespaceObj, buf->data, buf->len);
+  return SpawnWritePayload(api, api->Receiver(api), buf->data, buf->len);
 }
 
 static LangSlot SpawnWritePayload(LangModuleApi *api, void *self, const char *data, size_t total) {
-  if (api->resumeContext != nullptr) {
-    OsAsyncContext *ctx = (OsAsyncContext *)api->resumeContext;
+  if (api->Coro(api)->ResumeContext(api) != nullptr) {
+    OsAsyncContext *ctx = (OsAsyncContext *)api->Coro(api)->ResumeContext(api);
     std::string msgCopy;
     if (ctx->errorMsg != nullptr) {
       msgCopy = ctx->errorMsg;
@@ -1624,8 +1624,8 @@ static LangSlot SpawnWritePayload(LangModuleApi *api, void *self, const char *da
   if (total == 0) {
     return api->MakeVoid();
   }
-  if (api->heapFrame == nullptr) {
-    api->BeginNativeWait(api);
+  if (api->Coro(api)->Frame(api) == nullptr) {
+    api->Vm(api)->BeginNativeWait(api);
     size_t off = 0;
     int writeErr = 0;
     while (off < total) {
@@ -1640,7 +1640,7 @@ static LangSlot SpawnWritePayload(LangModuleApi *api, void *self, const char *da
       writeErr = (n < 0 && errno == EPIPE) ? 1 : 2;
       break;
     }
-    api->EndNativeWait(api);
+    api->Vm(api)->EndNativeWait(api);
     if (writeErr == 1) {
       api->ThrowTypedError(api, "OSError", "spawn.write: broken pipe (child exited)");
     } else if (writeErr == 2) {
@@ -1651,7 +1651,7 @@ static LangSlot SpawnWritePayload(LangModuleApi *api, void *self, const char *da
   // Coroutine context: blocking write on a worker, then resume. malloc+copy
   // (not strdup): the payload may carry NULs (the writeBytes contract).
   OsAsyncContext *ctx = OsAsyncContextNew();
-  ctx->langCoro = api->heapFrame;
+  ctx->langCoro = api->Coro(api)->Frame(api);
   ctx->langApi = api;
   ctx->fd = inFd;
   ctx->resultStr = static_cast<char *>(malloc(total));
@@ -1684,25 +1684,25 @@ static LangSlot SpawnWritePayload(LangModuleApi *api, void *self, const char *da
           [](void *c2) {
             auto *oc = (OsAsyncContext *)c2;
             auto *api = (LangModuleApi *)oc->langApi;
-            api->CoroUnblock(api, oc->langCoro, oc);
+            api->Coro(api)->CoroUnblock(api, oc->langCoro, oc);
           },
           c);
       },
   });
-  api->CoroBlockWithCleanup(api, ctx, OsCoroContextCleanup);
+  api->Coro(api)->CoroBlockWithCleanup(api, ctx, OsCoroContextCleanup);
   return api->MakeVoid();
 }
 
 // The reaper: blocking waitpid with the dual-mode bracket.
 LangSlot OsSpawnWait(LangModuleApi *api, LangSlot *args, int argc) {
-  void *self = api->namespaceObj;
+  void *self = api->Receiver(api);
   if (argc != 0) {
     api->ThrowTypedError(api, "TypeError", "spawn.wait takes no arguments");
     return api->MakeVoid();
   }
   // Resume: the worker reaped the child; commit the verdict to the object.
-  if (api->resumeContext != nullptr) {
-    OsAsyncContext *ctx = (OsAsyncContext *)api->resumeContext;
+  if (api->Coro(api)->ResumeContext(api) != nullptr) {
+    OsAsyncContext *ctx = (OsAsyncContext *)api->Coro(api)->ResumeContext(api);
     if (ctx->errorMsg != nullptr) {
       std::string msg(ctx->errorMsg);
       OsAsyncContextFree(ctx);
@@ -1728,14 +1728,14 @@ LangSlot OsSpawnWait(LangModuleApi *api, LangSlot *args, int argc) {
     api->ThrowTypedError(api, "OSError", "spawn.wait: no running child");
     return api->MakeInt(-1);
   }
-  if (api->heapFrame == nullptr) {
-    api->BeginNativeWait(api);
+  if (api->Coro(api)->Frame(api) == nullptr) {
+    api->Vm(api)->BeginNativeWait(api);
     int status = 0;
     pid_t r = 0;
     do {
       r = waitpid(childPid, &status, 0);
     } while (r == -1 && errno == EINTR);
-    api->EndNativeWait(api);
+    api->Vm(api)->EndNativeWait(api);
     if (r != childPid) {
       api->ThrowTypedError(api, "OSError", "spawn.wait: waitpid failed");
       return api->MakeInt(-1);
@@ -1749,7 +1749,7 @@ LangSlot OsSpawnWait(LangModuleApi *api, LangSlot *args, int argc) {
   }
   // Coroutine context: blocking waitpid on a worker, then resume.
   OsAsyncContext *ctx = OsAsyncContextNew();
-  ctx->langCoro = api->heapFrame;
+  ctx->langCoro = api->Coro(api)->Frame(api);
   ctx->langApi = api;
   ctx->fd = childPid;
   CoroCompletionHub::Instance().Initialize(api);
@@ -1775,14 +1775,14 @@ LangSlot OsSpawnWait(LangModuleApi *api, LangSlot *args, int argc) {
           [](void *c2) {
             auto *oc = (OsAsyncContext *)c2;
             auto *api = (LangModuleApi *)oc->langApi;
-            api->CoroUnblock(api, oc->langCoro, oc);
+            api->Coro(api)->CoroUnblock(api, oc->langCoro, oc);
           },
           c);
       },
   });
   // Suspension point: the resume re-enters at the top with resumeContext
   // and everything below never runs on the normal path.
-  api->CoroBlockWithCleanup(api, ctx, OsCoroContextCleanup);
+  api->Coro(api)->CoroBlockWithCleanup(api, ctx, OsCoroContextCleanup);
   return api->MakeVoid();
 }
 
@@ -1879,14 +1879,14 @@ static LangSlot SpawnDrain(LangModuleApi *api, void *obj, bool decode) {
   return api->MakeBytes(out.data(), out.size());
 }
 
-LangSlot OsSpawnRead(LangModuleApi *api, LangSlot *args, int argc) { return SpawnDrain(api, api->namespaceObj, true); }
+LangSlot OsSpawnRead(LangModuleApi *api, LangSlot *args, int argc) { return SpawnDrain(api, api->Receiver(api), true); }
 
 LangSlot OsSpawnReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
-  return SpawnDrain(api, api->namespaceObj, false);
+  return SpawnDrain(api, api->Receiver(api), false);
 }
 
 LangSlot OsSpawnCloseStdin(LangModuleApi *api, LangSlot *args, int argc) {
-  void *obj = api->namespaceObj;
+  void *obj = api->Receiver(api);
   int inFd = SpawnFd(api, obj, "__stdinFd");
   if (inFd >= 0) {
     close(inFd);
@@ -1896,22 +1896,22 @@ LangSlot OsSpawnCloseStdin(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 LangSlot OsSpawnExited(LangModuleApi *api, LangSlot *args, int argc) {
-  SpawnProbeExit(api, api->namespaceObj);
+  SpawnProbeExit(api, api->Receiver(api));
   // Report the reaped verdict from the attribute, not from the probed code:
   // the code's sign is not an "observed" marker (Windows fail-fast deaths
   // carry a negative status; POSIX signal deaths map to 128+sig, but the
   // attribute is the contract on every platform).
-  LangSlot exited = api->GetAttr(api, api->namespaceObj, "__exited");
+  LangSlot exited = api->GetAttr(api, api->Receiver(api), "__exited");
   return api->MakeBool(exited.type == LANG_SLOT_INT && exited.value.intVal != 0 ? 1 : 0);
 }
 
 LangSlot OsSpawnExitCode(LangModuleApi *api, LangSlot *args, int argc) {
-  SpawnProbeExit(api, api->namespaceObj);
-  LangSlot exited = api->GetAttr(api, api->namespaceObj, "__exited");
+  SpawnProbeExit(api, api->Receiver(api));
+  LangSlot exited = api->GetAttr(api, api->Receiver(api), "__exited");
   if (!(exited.type == LANG_SLOT_INT && exited.value.intVal != 0)) {
     return api->MakeVoid();
   }
-  LangSlot code = api->GetAttr(api, api->namespaceObj, "__exitCode");
+  LangSlot code = api->GetAttr(api, api->Receiver(api), "__exitCode");
   if (code.type != LANG_SLOT_INT) {
     return api->MakeVoid();
   }
@@ -1919,7 +1919,7 @@ LangSlot OsSpawnExitCode(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 LangSlot OsSpawnPid(LangModuleApi *api, LangSlot *args, int argc) {
-  pid_t childPid = SpawnPid(api, api->namespaceObj);
+  pid_t childPid = SpawnPid(api, api->Receiver(api));
   return api->MakeInt(static_cast<long>(childPid));
 }
 
@@ -1927,7 +1927,7 @@ LangSlot OsSpawnPid(LangModuleApi *api, LangSlot *args, int argc) {
 // A still-running child at collection time gets SIGTERM and a short
 // WNOHANG grace, then SIGKILL -- the same contract as pty's finalize.
 LangSlot OsSpawnFinalize(LangModuleApi *api, LangSlot *args, int argc) {
-  void *obj = api->namespaceObj;
+  void *obj = api->Receiver(api);
   pid_t childPid = SpawnPid(api, obj);
   if (childPid > 0) {
     int probed = SpawnProbeExit(api, obj);

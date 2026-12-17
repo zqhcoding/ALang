@@ -85,7 +85,7 @@ LangSlot TimeTimeNs(LangModuleApi *api, LangSlot *args, int argc) {
 static void OnTimeSleepExpired(void *ctx) {
   auto *tc = (TimeAsyncContext *)ctx;
   auto *api = (LangModuleApi *)tc->langApi;
-  api->CoroUnblock(api, tc->langCoro, tc);
+  api->Coro(api)->CoroUnblock(api, tc->langCoro, tc);
   // Stop lang::EventLoop so blocking pump returns to RunCoroUntilDone
   if (api->StopEventLoop != nullptr) {
     api->StopEventLoop();
@@ -97,8 +97,8 @@ LangSlot TimeSleep(LangModuleApi *api, LangSlot *args, int argc) {
   // parked coroutine before the timer fires, so the resume path may own an
   // ARMED wake source - cancel it or the late fire dereferences freed
   // memory.
-  if (api->resumeContext != nullptr) {
-    TimeAsyncContext *ctx = (TimeAsyncContext *)api->resumeContext;
+  if (api->Coro(api)->ResumeContext(api) != nullptr) {
+    TimeAsyncContext *ctx = (TimeAsyncContext *)api->Coro(api)->ResumeContext(api);
     if (ctx->handle != nullptr) {
       CoroCompletionHub::Instance().DelTimer(ctx->handle);
       ctx->handle = nullptr;
@@ -139,7 +139,7 @@ LangSlot TimeSleep(LangModuleApi *api, LangSlot *args, int argc) {
   }
 
   // Not in coroutine context — synchronous fallback
-  if (api->heapFrame == nullptr) {
+  if (api->Coro(api)->Frame(api) == nullptr) {
     std::this_thread::sleep_for(std::chrono::duration<double>(secs));
     return api->MakeVoid();
   }
@@ -151,7 +151,7 @@ LangSlot TimeSleep(LangModuleApi *api, LangSlot *args, int argc) {
   double secsMs = secs * 1000.0;
   if (secsMs > static_cast<double>(UINT32_MAX)) {
     TimeAsyncContext *ctxLong = TimeAsyncContextNew();
-    ctxLong->langCoro = api->heapFrame;
+    ctxLong->langCoro = api->Coro(api)->Frame(api);
     ctxLong->langApi = api;
     // The fallback closure sleeps on THIS field: it was never assigned (a
     // calloc zero), so the documented full-precision long sleep actually
@@ -171,12 +171,12 @@ LangSlot TimeSleep(LangModuleApi *api, LangSlot *args, int argc) {
             [](void *c2) {
               auto *tc = (TimeAsyncContext *)c2;
               auto *api2 = (LangModuleApi *)tc->langApi;
-              api2->CoroUnblock(api2, tc->langCoro, tc);
+              api2->Coro(api2)->CoroUnblock(api2, tc->langCoro, tc);
             },
             c);
         },
     });
-    api->CoroBlockWithCleanup(api, ctxLong, TimeCoroContextCleanup);
+    api->Coro(api)->CoroBlockWithCleanup(api, ctxLong, TimeCoroContextCleanup);
     return api->MakeVoid();
   }
   // Preserve sub-millisecond sleeps: round instead of truncating so e.g.
@@ -187,7 +187,7 @@ LangSlot TimeSleep(LangModuleApi *api, LangSlot *args, int argc) {
   }
 
   TimeAsyncContext *ctx = TimeAsyncContextNew();
-  ctx->langCoro = api->heapFrame;
+  ctx->langCoro = api->Coro(api)->Frame(api);
   ctx->langApi = api;
   ctx->delayMs = delayMs;
 
@@ -196,7 +196,7 @@ LangSlot TimeSleep(LangModuleApi *api, LangSlot *args, int argc) {
   if (CoroCompletionHub::Instance().IsEventLoopMode()) {
     // lang::EventLoop mode: use AddTimer for zero-thread overhead
     ctx->handle = CoroCompletionHub::Instance().AddTimer(delayMs, OnTimeSleepExpired, ctx);
-    api->CoroBlockWithAbandon(api, ctx, TimeCoroContextCleanup, TimeParkAbandon);
+    api->Coro(api)->CoroBlockWithAbandon(api, ctx, TimeCoroContextCleanup, TimeParkAbandon);
     return api->MakeVoid();
   }
 
@@ -214,13 +214,13 @@ LangSlot TimeSleep(LangModuleApi *api, LangSlot *args, int argc) {
           [](void *c2) {
             auto *tc = (TimeAsyncContext *)c2;
             auto *api = (LangModuleApi *)tc->langApi;
-            api->CoroUnblock(api, tc->langCoro, tc);
+            api->Coro(api)->CoroUnblock(api, tc->langCoro, tc);
           },
           c);
       },
   });
 
-  api->CoroBlockWithCleanup(api, ctx, TimeCoroContextCleanup);
+  api->Coro(api)->CoroBlockWithCleanup(api, ctx, TimeCoroContextCleanup);
   return api->MakeVoid();
 }
 

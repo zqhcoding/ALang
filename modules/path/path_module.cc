@@ -4,6 +4,27 @@
 // NUL-terminated literal or buffer to a length-carried string slot.
 static LangSlot MkStr(LangModuleApi *api, const char *s) { return api->MakeString(s, strlen(s)); }
 
+static const LangFunctionReg kPathFunctions[] = {
+  // Register functions (all variadic where needed)
+  {"join", PathJoin, -1, nullptr},
+  {"normalize", PathNormalize, 1, nullptr},
+  {"resolve", PathResolve, -1, nullptr},
+  {"relative", PathRelative, 2, nullptr},
+  {"dirName", PathDirName, 1, nullptr},
+  {"baseName", PathBaseName, -1, nullptr},
+  {"extName", PathExtName, 1, nullptr},
+  {"parse", PathParse, 1, nullptr},
+  {"format", PathFormat, 1, nullptr},
+  {"isAbsolute", PathIsAbsolute, 1, nullptr},
+  {"toSlash", PathToSlash, 1, nullptr},
+  {"fromSlash", PathFromSlash, 1, nullptr},
+  {"expandUser", PathExpandUser, -1, nullptr},
+  {"commonPath", PathCommonPath, -1, nullptr},
+  {"sameFile", PathSameFile, 2, nullptr},
+  {"isLink", PathIsLink, 1, nullptr},
+  {nullptr, nullptr, 0, nullptr},
+};
+
 AL_API int LangModuleInit(LangModuleApi *api) {
   if (api->version != LANG_MODULE_API_VERSION) {
     return -1;
@@ -20,26 +41,10 @@ AL_API int LangModuleInit(LangModuleApi *api) {
 #else
   LangSlot delimSlot = MkStr(api, ":");
 #endif
-  api->SetAttr(api, api->namespaceObj, "sep", sepSlot);
-  api->SetAttr(api, api->namespaceObj, "delimiter", delimSlot);
+  api->SetAttr(api, api->Module(api), "sep", sepSlot);
+  api->SetAttr(api, api->Module(api), "delimiter", delimSlot);
 
-  // Register functions (all variadic where needed)
-  api->RegisterFunction(api, "join", PathJoin, -1, nullptr);
-  api->RegisterFunction(api, "normalize", PathNormalize, 1, nullptr);
-  api->RegisterFunction(api, "resolve", PathResolve, -1, nullptr);
-  api->RegisterFunction(api, "relative", PathRelative, 2, nullptr);
-  api->RegisterFunction(api, "dirName", PathDirName, 1, nullptr);
-  api->RegisterFunction(api, "baseName", PathBaseName, -1, nullptr);
-  api->RegisterFunction(api, "extName", PathExtName, 1, nullptr);
-  api->RegisterFunction(api, "parse", PathParse, 1, nullptr);
-  api->RegisterFunction(api, "format", PathFormat, 1, nullptr);
-  api->RegisterFunction(api, "isAbsolute", PathIsAbsolute, 1, nullptr);
-  api->RegisterFunction(api, "toSlash", PathToSlash, 1, nullptr);
-  api->RegisterFunction(api, "fromSlash", PathFromSlash, 1, nullptr);
-  api->RegisterFunction(api, "expandUser", PathExpandUser, -1, nullptr);
-  api->RegisterFunction(api, "commonPath", PathCommonPath, -1, nullptr);
-  api->RegisterFunction(api, "sameFile", PathSameFile, 2, nullptr);
-  api->RegisterFunction(api, "isLink", PathIsLink, 1, nullptr);
+  api->RegisterFunctions(api, kPathFunctions);
 
   return 0;
 }

@@ -216,7 +216,7 @@ void PumpWaiter(SignalWaiter *w) {
     SignalWaiterRelease(w);
     return;
   }
-  int rc = w->api->CoroUnblock(w->api, w->heapFrame, w);
+  int rc = w->api->Coro(w->api)->CoroUnblock(w->api, w->heapFrame, w);
   if (rc == 0) {
     {
       SignalRegistry &r = Registry();
@@ -624,8 +624,8 @@ LangSlot SigDisableSignals(LangModuleApi *api, LangSlot *args, int argc) {
 
 LangSlot SigWaitSignal(LangModuleApi *api, LangSlot *args, int argc) {
   // Resume path: the VM re-entered this native function after CoroUnblock.
-  if (api->resumeContext != nullptr) {
-    auto *w = static_cast<SignalWaiter *>(api->resumeContext);
+  if (api->Coro(api)->ResumeContext(api) != nullptr) {
+    auto *w = static_cast<SignalWaiter *>(api->Coro(api)->ResumeContext(api));
     bool timedOut = w->timedOut;
     // Ownership transfers from the parked call: mark dead (an in-flight
     // pump stops re-posting) and drop its reference.
@@ -703,7 +703,7 @@ LangSlot SigWaitSignal(LangModuleApi *api, LangSlot *args, int argc) {
 
   Hub().Initialize(api);
 
-  if (api->heapFrame == nullptr) {
+  if (api->Coro(api)->Frame(api) == nullptr) {
     // Non-coroutine context (top-level script): block this thread on the
     // registry condvar. Nothing else on the VM can progress meanwhile, the
     // same semantics as a blocking time.sleep at top level.
@@ -731,7 +731,7 @@ LangSlot SigWaitSignal(LangModuleApi *api, LangSlot *args, int argc) {
   // callback (signal) or the event loop timer (timeout), both on VM thread.
   auto *w = new SignalWaiter();
   w->api = api;
-  w->heapFrame = api->heapFrame;
+  w->heapFrame = api->Coro(api)->Frame(api);
   w->signum = signum;
   w->timedOut = false;
   w->completed = false;
@@ -755,7 +755,7 @@ LangSlot SigWaitSignal(LangModuleApi *api, LangSlot *args, int argc) {
   // repost churn burning a core). Tear the registration down and let the
   // refusal propagate.
   try {
-    api->CoroBlockWithAbandon(api, w, WaiterCleanup, WaiterCleanup);
+    api->Coro(api)->CoroBlockWithAbandon(api, w, WaiterCleanup, WaiterCleanup);
   } catch (...) {
     RemoveAndFreeWaiter(w);
     throw;
@@ -791,16 +791,21 @@ LangSlot SigNames(LangModuleApi *api, LangSlot *args, int argc) {
 
 }  // namespace alsignal
 
+static const LangFunctionReg kSignalFunctions[] = {
+  {"enableSignals", alsignal::SigEnableSignals, -1, nullptr},
+  {"disableSignals", alsignal::SigDisableSignals, -1, nullptr},
+  {"waitSignal", alsignal::SigWaitSignal, -1, nullptr},
+  {"number", alsignal::SigNumber, -1, nullptr},
+  {"names", alsignal::SigNames, 0, nullptr},
+  {nullptr, nullptr, 0, nullptr},
+};
+
 AL_API int LangModuleInit(LangModuleApi *api) {
   if (api->version != LANG_MODULE_API_VERSION) {
     return -1;
   }
 
-  api->RegisterFunction(api, "enableSignals", alsignal::SigEnableSignals, -1, nullptr);
-  api->RegisterFunction(api, "disableSignals", alsignal::SigDisableSignals, -1, nullptr);
-  api->RegisterFunction(api, "waitSignal", alsignal::SigWaitSignal, -1, nullptr);
-  api->RegisterFunction(api, "number", alsignal::SigNumber, -1, nullptr);
-  api->RegisterFunction(api, "names", alsignal::SigNames, 0, nullptr);
+  api->RegisterFunctions(api, kSignalFunctions);
 
   return 0;
 }

@@ -2,6 +2,11 @@
 #include "lang_module.h"
 #include "blocking_queue.h"
 
+static const LangFunctionReg kPtyFunctions[] = {
+  {"spawn", PtySpawn, -1, nullptr},
+  {nullptr, nullptr, 0, nullptr},
+};
+
 AL_API int LangModuleInit(LangModuleApi *api) {
   if (api->version != LANG_MODULE_API_VERSION) {
     return -1;
@@ -11,13 +16,20 @@ AL_API int LangModuleInit(LangModuleApi *api) {
   // queue: the saturation fallback runs work items inline on the
   // submitting executor, and those blocking syscalls must be registered
   // quiescent for the GC safepoint quorum (no-op on pool worker threads).
-  if (api->BeginNativeWait != nullptr && api->EndNativeWait != nullptr) {
+  if (api->Vm(api)->BeginNativeWait != nullptr && api->Vm(api)->EndNativeWait != nullptr) {
     BlockingWorkQueue::Instance().SetWaitPointHooks(
-      [](void *a) { static_cast<LangModuleApi *>(a)->BeginNativeWait(static_cast<LangModuleApi *>(a)); },
-      [](void *a) { static_cast<LangModuleApi *>(a)->EndNativeWait(static_cast<LangModuleApi *>(a)); }, api);
+      [](void *a) {
+        auto *api = static_cast<LangModuleApi *>(a);
+        api->Vm(api)->BeginNativeWait(api);
+      },
+      [](void *a) {
+        auto *api = static_cast<LangModuleApi *>(a);
+        api->Vm(api)->EndNativeWait(api);
+      },
+      api);
   }
 
-  api->RegisterFunction(api, "spawn", PtySpawn, -1, nullptr);
+  api->RegisterFunctions(api, kPtyFunctions);
 
   return 0;
 }

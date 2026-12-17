@@ -1232,13 +1232,14 @@ std::unique_lock<std::mutex> VM::LockGlobalVars() {
   return lock;
 }
 
-// Per-thread shallow clone of a shared LangModuleApi struct. The struct is a
-// flat set of function pointers plus per-call mutable context fields
-// (namespaceObj/heapFrame/resumeContext); the clone shares the pointers with
-// the original so module behavior is unchanged, while each worker mutates its
-// own per-call fields. Clones are intentionally never freed: module cleanup
-// callbacks may outlive the creating thread, and a freed clone would dangle;
-// the bounded (thread x module) count is reclaimed by the OS at exit.
+// Per-thread shallow clone of a shared module api struct. The public table
+// is a set of function pointers; the per-call mutable context fields
+// (receiver/heapFrame/resumeContext) live in the VM-private ModuleApiState
+// behind it. The clone shares the pointers with the original so module
+// behavior is unchanged, while each worker mutates its own per-call fields.
+// Clones are intentionally never freed: module cleanup callbacks may outlive
+// the creating thread, and a freed clone would dangle; the bounded
+// (thread x module) count is reclaimed by the OS at exit.
 LangModuleApi *VM::CloneApiForThread(LangModuleApi *orig) {
   if (!mnParallel_ || orig == nullptr) {
     return orig;
@@ -1255,7 +1256,7 @@ LangModuleApi *VM::CloneApiForThread(LangModuleApi *orig) {
       return it->second;
     }
   }
-  auto *copy = new LangModuleApi(*orig);
+  auto *copy = new ModuleApiState(*ModuleApiState::From(orig));
 #if defined(AL_LSAN_ANNOTATE)
   // The clone is intentionally retained for the whole process lifetime (see
   // the ownership note above): module cleanup callbacks may outlive the
@@ -1264,7 +1265,7 @@ LangModuleApi *VM::CloneApiForThread(LangModuleApi *orig) {
   __lsan_ignore_object(copy);
 #endif
   std::lock_guard<std::mutex> lock(clones.mu);
-  auto res = clones.map.emplace(orig, copy);
+  auto res = clones.map.emplace(orig, copy->Public());
   return res.first->second;
 }
 

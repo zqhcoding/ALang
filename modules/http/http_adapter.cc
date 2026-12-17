@@ -161,7 +161,7 @@ static void HttpValidateHeaders(LangModuleApi *api, std::vector<HttpHvHeader> &h
 
 static void HttpResumeCoro(void *api, void *hf, void *ioContext) {
   auto *langApi = static_cast<LangModuleApi *>(api);
-  langApi->CoroUnblock(langApi, hf, ioContext);
+  langApi->Coro(langApi)->CoroUnblock(langApi, hf, ioContext);
   langApi->StopEventLoop();
 }
 
@@ -420,7 +420,7 @@ static void HttpResponseCtxFree(HttpResponseCtx *rc) {
 
 // Response.bytes() -> bytes
 static LangSlot HttpResponseBytes(LangModuleApi *api, LangSlot *args, int argc) {
-  LangSlot ctxSlot = api->GetAttr(api, api->namespaceObj, "__ctx");
+  LangSlot ctxSlot = api->GetAttr(api, api->Receiver(api), "__ctx");
   if (ctxSlot.type != LANG_SLOT_PTR || ctxSlot.value.ptrVal == nullptr) {
     return api->MakeBytes("", 0);
   }
@@ -430,7 +430,7 @@ static LangSlot HttpResponseBytes(LangModuleApi *api, LangSlot *args, int argc) 
 
 // Response.json() -> any (parses body via the json module; throws on failure)
 static LangSlot HttpResponseJson(LangModuleApi *api, LangSlot *args, int argc) {
-  LangSlot ctxSlot = api->GetAttr(api, api->namespaceObj, "__ctx");
+  LangSlot ctxSlot = api->GetAttr(api, api->Receiver(api), "__ctx");
   if (ctxSlot.type != LANG_SLOT_PTR || ctxSlot.value.ptrVal == nullptr) {
     return api->MakeVoid();
   }
@@ -447,13 +447,13 @@ static LangSlot HttpResponseJson(LangModuleApi *api, LangSlot *args, int argc) {
 
 // Finalizer -- free the HttpResponseCtx when the object is GC'd.
 static LangSlot HttpResponseFinalize(LangModuleApi *api, LangSlot *args, int argc) {
-  LangSlot ctxSlot = api->GetAttr(api, api->namespaceObj, "__ctx");
+  LangSlot ctxSlot = api->GetAttr(api, api->Receiver(api), "__ctx");
   if (ctxSlot.type == LANG_SLOT_PTR && ctxSlot.value.ptrVal != nullptr) {
     HttpResponseCtxFree(static_cast<HttpResponseCtx *>(ctxSlot.value.ptrVal));
     LangSlot nullSlot = api->MakeVoid();
     nullSlot.type = LANG_SLOT_PTR;
     nullSlot.value.ptrVal = nullptr;
-    api->SetAttr(api, api->namespaceObj, "__ctx", nullSlot);
+    api->SetAttr(api, api->Receiver(api), "__ctx", nullSlot);
   }
   return api->MakeVoid();
 }
@@ -538,7 +538,7 @@ static LangSlot HttpMakeResponseObject(LangModuleApi *api, HttpContext *ctx) {
 }
 
 LangSlot HttpGet(LangModuleApi *api, LangSlot *args, int argc) {
-  HttpContext *ctx = (HttpContext *)api->resumeContext;
+  HttpContext *ctx = (HttpContext *)api->Coro(api)->ResumeContext(api);
   if (ctx != nullptr) {
     // Request failed before any HTTP response: throw the typed exception
     // The transport failure throws its typed exception instead of returning a null response.
@@ -578,7 +578,7 @@ LangSlot HttpGet(LangModuleApi *api, LangSlot *args, int argc) {
         (int)verifyPeer);
 
   ctx = HttpContextNew();
-  ctx->langCoro = api->heapFrame;
+  ctx->langCoro = api->Coro(api)->Frame(api);
   ctx->langApi = api;
   ctx->timeoutSec = timeoutSec;
 
@@ -595,7 +595,7 @@ LangSlot HttpGet(LangModuleApi *api, LangSlot *args, int argc) {
   }
 
   try {
-    api->CoroBlockWithCleanup(api, ctx, HttpContextCleanup);
+    api->Coro(api)->CoroBlockWithCleanup(api, ctx, HttpContextCleanup);
   } catch (...) {
     // A nested-native park refusal throws past the block: no resume will
     // ever come. Mark abandoned so the worker's completion callback releases
@@ -607,11 +607,11 @@ LangSlot HttpGet(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 LangSlot HttpPost(LangModuleApi *api, LangSlot *args, int argc) {
-  HttpContext *ctx = (HttpContext *)api->resumeContext;
+  HttpContext *ctx = (HttpContext *)api->Coro(api)->ResumeContext(api);
   // Clear resumeContext so CoroBlockWithCleanup calls made later in this
   // native invocation (e.g. the streaming resume path re-blocking between
   // chunks) actually yield instead of returning 1 (resume-no-op).
-  api->resumeContext = nullptr;
+  api->Coro(api)->SetResumeContext(api, nullptr);
   if (ctx != nullptr) {
     // Request failed before any HTTP response: throw the typed exception
     // The transport failure throws its typed exception instead of returning a null response. This
@@ -790,7 +790,7 @@ LangSlot HttpPost(LangModuleApi *api, LangSlot *args, int argc) {
       }
 
       // Not finished yet -- block again until the next chunk or completion.
-      api->CoroBlockWithCleanup(api, ctx, HttpContextCleanup);
+      api->Coro(api)->CoroBlockWithCleanup(api, ctx, HttpContextCleanup);
       return api->MakeVoid();
     }
 
@@ -854,7 +854,7 @@ LangSlot HttpPost(LangModuleApi *api, LangSlot *args, int argc) {
   HttpValidateHeaders(api, headers, "http.post");
 
   ctx = HttpContextNew();
-  ctx->langCoro = api->heapFrame;
+  ctx->langCoro = api->Coro(api)->Frame(api);
   ctx->langApi = api;
   ctx->timeoutSec = timeoutSec;
 
@@ -864,7 +864,7 @@ LangSlot HttpPost(LangModuleApi *api, LangSlot *args, int argc) {
     auto *ssp = new std::shared_ptr<HttpStreamState>(std::make_shared<HttpStreamState>());
     HttpStreamState *s = ssp->get();
     s->api = api;
-    s->langCoro = api->heapFrame;
+    s->langCoro = api->Coro(api)->Frame(api);
     s->httpCtx = ctx;
     s->active = true;
     s->isShuttingDown = api->IsVmShuttingDown;
@@ -889,7 +889,7 @@ LangSlot HttpPost(LangModuleApi *api, LangSlot *args, int argc) {
     }
 
     try {
-      api->CoroBlockWithCleanup(api, ctx, HttpContextCleanup);
+      api->Coro(api)->CoroBlockWithCleanup(api, ctx, HttpContextCleanup);
     } catch (...) {
       // Nested-native park refusal: no resume will ever come. The stream
       // state survives through the worker's shared_ptr; freeing the context
@@ -912,7 +912,7 @@ LangSlot HttpPost(LangModuleApi *api, LangSlot *args, int argc) {
   }
 
   try {
-    api->CoroBlockWithCleanup(api, ctx, HttpContextCleanup);
+    api->Coro(api)->CoroBlockWithCleanup(api, ctx, HttpContextCleanup);
   } catch (...) {
     // Nested-native park refusal (see the GET path): the worker's completion
     // callback releases the abandoned context.
@@ -1171,7 +1171,7 @@ struct HttpStreamCtx {
 // Locate the stream state of the receiver object (namespaceObj is set to the
 // receiver when a method is called as obj.method(...)).
 static HttpStreamCtx *HttpStreamCtxOf(LangModuleApi *api) {
-  LangSlot slot = api->GetAttr(api, api->namespaceObj, "__ctx");
+  LangSlot slot = api->GetAttr(api, api->Receiver(api), "__ctx");
   if (slot.type != LANG_SLOT_PTR || slot.value.ptrVal == nullptr) {
     return nullptr;
   }
@@ -1216,10 +1216,10 @@ LangSlot HttpStreamObjEnd(LangModuleApi *api, LangSlot *args, int argc) {
 LangSlot HttpStreamObjFinalize(LangModuleApi *api, LangSlot *args, int argc) {
   (void)args;
   (void)argc;
-  LangSlot slot = api->GetAttr(api, api->namespaceObj, "__ctx");
+  LangSlot slot = api->GetAttr(api, api->Receiver(api), "__ctx");
   if (slot.type == LANG_SLOT_PTR && slot.value.ptrVal != nullptr) {
     delete static_cast<HttpStreamCtx *>(slot.value.ptrVal);
-    api->SetAttr(api, api->namespaceObj, "__ctx", api->MakePtr(nullptr));
+    api->SetAttr(api, api->Receiver(api), "__ctx", api->MakePtr(nullptr));
   }
   return api->MakeVoid();
 }
@@ -1374,7 +1374,7 @@ static void HttpServerBeginStop(HttpServerData *data) {
     data->queueServer = nullptr;
     if (data->serveCtx != nullptr && data->serveCoro != nullptr) {
       // Data stays alive until the resumed serve() tears it down.
-      data->langApi->CoroUnblock(data->langApi, data->serveCoro, data->serveCtx);
+      data->langApi->Coro(data->langApi)->CoroUnblock(data->langApi, data->serveCoro, data->serveCtx);
     } else {
       HttpServerDataTeardown(data);
     }
@@ -1394,7 +1394,7 @@ static void HttpServerFinishStop(void *rawCtx) {
   }
   if (data->serveCtx != nullptr && data->serveCoro != nullptr) {
     // Data stays alive until the resumed serve() tears it down.
-    data->langApi->CoroUnblock(data->langApi, data->serveCoro, data->serveCtx);
+    data->langApi->Coro(data->langApi)->CoroUnblock(data->langApi, data->serveCoro, data->serveCtx);
   } else {
     // Nobody parked in serve(): tear down here (un-served stop).
     HttpServerDataTeardown(data);
@@ -1538,7 +1538,7 @@ LangSlot HttpServerNew(LangModuleApi *api, LangSlot *args, int argc) {
 static LangSlot HttpServerServe(LangModuleApi *api, LangSlot *args, int argc) {
   (void)args;
   (void)argc;
-  auto *data = HttpServerDataFor(api, api->namespaceObj);
+  auto *data = HttpServerDataFor(api, api->Receiver(api));
   if (data == nullptr) {
     api->ThrowTypedError(api, "TypeError", "Server.serve: unknown server object");
     return api->MakeVoid();
@@ -1548,7 +1548,7 @@ static LangSlot HttpServerServe(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeVoid();
   }
 
-  if (api->heapFrame == nullptr) {
+  if (api->Coro(api)->Frame(api) == nullptr) {
     // Embedded run without coroutines: synchronous blocking-dequeue loop on
     // the calling thread until the server is closed. Each request is handled
     // synchronously (handler native calls run inline).
@@ -1577,7 +1577,7 @@ static LangSlot HttpServerServe(LangModuleApi *api, LangSlot *args, int argc) {
 
   if (data->serveCtx != nullptr) {
     // Re-entry after resume (resumeContext set) OR a second serve() call.
-    if (api->resumeContext == data->serveCtx) {
+    if (api->Coro(api)->ResumeContext(api) == data->serveCtx) {
       // Normal resume after graceful stop: finalize and return void.
       HttpServerDataTeardown(data);
       return api->MakeVoid();
@@ -1588,9 +1588,9 @@ static LangSlot HttpServerServe(LangModuleApi *api, LangSlot *args, int argc) {
 
   auto *ctx = new HttpServerCtx{data};
   data->serveCtx = ctx;
-  data->serveCoro = api->heapFrame;
+  data->serveCoro = api->Coro(api)->Frame(api);
   try {
-    api->CoroBlockWithAbandon(api, ctx, HttpServerServeCtxCleanup, HttpServerServeCtxAbandon);
+    api->Coro(api)->CoroBlockWithAbandon(api, ctx, HttpServerServeCtxCleanup, HttpServerServeCtxAbandon);
   } catch (...) {
     // Nested-native park refusal: the serve coroutine never parks, so the
     // serving marker must be released here exactly as the cancel-time
@@ -1606,7 +1606,7 @@ static LangSlot HttpServerServe(LangModuleApi *api, LangSlot *args, int argc) {
 static LangSlot HttpServerStop(LangModuleApi *api, LangSlot *args, int argc) {
   (void)args;
   (void)argc;
-  auto *data = HttpServerDataFor(api, api->namespaceObj);
+  auto *data = HttpServerDataFor(api, api->Receiver(api));
   if (data == nullptr) {
     api->ThrowTypedError(api, "TypeError", "Server.stop: unknown server object");
     return api->MakeVoid();
@@ -1847,7 +1847,7 @@ LangSlot HttpStaticFile(LangModuleApi *api, LangSlot *args, int argc) {
       // thread - a large file or a slow/stale NFS handle would stall the
       // executor outside any safepoint accounting. The stream work is pure
       // C++ I/O (no GC-heap access), so it holds a native wait point.
-      api->BeginNativeWait(api);
+      api->Vm(api)->BeginNativeWait(api);
       std::ifstream f(fsPath, std::ios::binary);
       if (f) {
         std::ostringstream ss;
@@ -1855,7 +1855,7 @@ LangSlot HttpStaticFile(LangModuleApi *api, LangSlot *args, int argc) {
         body = ss.str();
         ok = true;
       }
-      api->EndNativeWait(api);
+      api->Vm(api)->EndNativeWait(api);
     }
   }
 
@@ -1957,7 +1957,7 @@ static bool ParseMethodArgs(LangModuleApi *api, LangSlot *args, int argc, HttpMe
 }
 
 static LangSlot HttpDoMethod(LangModuleApi *api, LangSlot *args, int argc, const char *method, bool hasBody) {
-  HttpContext *ctx = (HttpContext *)api->resumeContext;
+  HttpContext *ctx = (HttpContext *)api->Coro(api)->ResumeContext(api);
   if (ctx != nullptr) {
     // Request failed before any HTTP response: throw the typed exception
     // The transport failure throws its typed exception instead of returning a null response.
@@ -1981,7 +1981,7 @@ static LangSlot HttpDoMethod(LangModuleApi *api, LangSlot *args, int argc, const
   hlogd("[HttpAdapter] %s %s timeout=%.1fs headers=%d", method, call.url, call.timeoutSec, (int)call.headers.size());
 
   ctx = HttpContextNew();
-  ctx->langCoro = api->heapFrame;
+  ctx->langCoro = api->Coro(api)->Frame(api);
   ctx->langApi = api;
   ctx->timeoutSec = call.timeoutSec;
 
@@ -1995,7 +1995,7 @@ static LangSlot HttpDoMethod(LangModuleApi *api, LangSlot *args, int argc, const
   }
 
   try {
-    api->CoroBlockWithCleanup(api, ctx, HttpContextCleanup);
+    api->Coro(api)->CoroBlockWithCleanup(api, ctx, HttpContextCleanup);
   } catch (...) {
     // Nested-native park refusal (see the GET path): the worker's completion
     // callback releases the abandoned context.
@@ -2042,7 +2042,7 @@ static bool IsHttpToken(const char *s) {
 }
 
 LangSlot HttpRequest(LangModuleApi *api, LangSlot *args, int argc) {
-  HttpContext *ctx = (HttpContext *)api->resumeContext;
+  HttpContext *ctx = (HttpContext *)api->Coro(api)->ResumeContext(api);
   if (ctx != nullptr) {
     // Resume after the transport answered: the method name only labels the
     // log line, so the original argument array is not needed.

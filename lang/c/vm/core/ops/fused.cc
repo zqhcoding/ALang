@@ -65,8 +65,9 @@ Object *VM::EnsureNativeModuleLoaded(const std::string &moduleName) {
     namespaceObj->header.sweepGrace.fetch_or(kModuleNsFlag, std::memory_order_relaxed);
     namespaceObj->className = moduleName;
     namespaceObj->classCodeIndex = 0;
-    auto *api = new LangModuleApi();
-    PopulateModuleApi(api, this, namespaceObj);
+    auto *builtinState = new ModuleApiState();
+    PopulateModuleApi(builtinState, this, namespaceObj);
+    auto *api = builtinState->Public();
     InitBuiltinNativeModule(moduleName, api);
     GcRef(reinterpret_cast<GcHeader *>(namespaceObj));
     NativeModuleEntry entry;
@@ -132,12 +133,13 @@ Object *VM::EnsureNativeModuleLoaded(const std::string &moduleName) {
   namespaceObj->classCodeIndex = 0;
 
   // Populate API and call init (heap-allocated for persistence)
-  auto *api = new LangModuleApi();
-  PopulateModuleApi(api, this, namespaceObj);
+  auto *moduleState = new ModuleApiState();
+  PopulateModuleApi(moduleState, this, namespaceObj);
+  auto *api = moduleState->Public();
 
   int initResult = initFunc(api);
   if (initResult != 0) {
-    delete api;
+    delete moduleState;
 #ifdef _WIN32
     FreeLibrary(static_cast<HMODULE>(handle));
 #else

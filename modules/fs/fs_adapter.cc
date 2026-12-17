@@ -59,7 +59,7 @@ static void FsWorkerComplete(void *c) {
       [](void *c2) {
         auto *ac2 = (FsAsyncContext *)c2;
         auto *api = (LangModuleApi *)ac2->langApi;
-        api->CoroUnblock(api, ac2->langCoro, ac2);
+        api->Coro(api)->CoroUnblock(api, ac2->langCoro, ac2);
       },
       c);
   }
@@ -468,7 +468,7 @@ static char *ReadWholeStreamUntilEof(FILE *fp, size_t *outLen) {
 }
 
 static FsContext *GetFileCtx(LangModuleApi *api) {
-  LangSlot ctxSlot = api->GetAttr(api, api->namespaceObj, "__ctx");
+  LangSlot ctxSlot = api->GetAttr(api, api->Receiver(api), "__ctx");
   if (ctxSlot.type != LANG_SLOT_PTR) {
     return nullptr;
   }
@@ -596,7 +596,7 @@ static void RecordOpenFailure(FsAsyncContext *ac, const char *funcName, const ch
 }
 
 static LangSlot FsFileFinalize(LangModuleApi *api, LangSlot *args, int argc) {
-  LangSlot ctxSlot = api->GetAttr(api, api->namespaceObj, "__ctx");
+  LangSlot ctxSlot = api->GetAttr(api, api->Receiver(api), "__ctx");
   if (ctxSlot.type != LANG_SLOT_PTR) {
     return api->MakeVoid();
   }
@@ -908,15 +908,15 @@ LangSlot FsOpen(LangModuleApi *api, LangSlot *args, int argc) {
     if (!IsBinaryMode(mode)) {
       binMode += 'b';
     }
-    api->BeginNativeWait(api);
+    api->Vm(api)->BeginNativeWait(api);
     fp = PlatformFopen(resolvedPath.c_str(), binMode.c_str());
-    api->EndNativeWait(api);
+    api->Vm(api)->EndNativeWait(api);
 #else
     // fopen(2) on a FIFO blocks until a writer opens the other end - a wait
     // point keeps the executor quiesced for the safepoint quorum meanwhile.
-    api->BeginNativeWait(api);
+    api->Vm(api)->BeginNativeWait(api);
     fp = PlatformFopen(resolvedPath.c_str(), mode);
-    api->EndNativeWait(api);
+    api->Vm(api)->EndNativeWait(api);
 #endif
   }
   if (fp == nullptr) {
@@ -950,7 +950,7 @@ LangSlot FsOpen(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 LangSlot FsFileClose(LangModuleApi *api, LangSlot *args, int argc) {
-  LangSlot ctxSlot = api->GetAttr(api, api->namespaceObj, "__ctx");
+  LangSlot ctxSlot = api->GetAttr(api, api->Receiver(api), "__ctx");
   if (ctxSlot.type != LANG_SLOT_PTR) {
     return api->MakeVoid();
   }
@@ -959,7 +959,7 @@ LangSlot FsFileClose(LangModuleApi *api, LangSlot *args, int argc) {
     FsContextFree(ctx);
     LangSlot nullSlot;
     nullSlot.type = LANG_SLOT_VOID;
-    api->SetAttr(api, api->namespaceObj, "__ctx", nullSlot);
+    api->SetAttr(api, api->Receiver(api), "__ctx", nullSlot);
   }
   return api->MakeVoid();
 }
@@ -989,9 +989,9 @@ LangSlot FsFileReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
     }
     // A blocking handle (FIFO/pipe/tty) makes fread wait for data - hold a
     // native wait point across the syscall; errors are classified after End.
-    api->BeginNativeWait(api);
+    api->Vm(api)->BeginNativeWait(api);
     size_t nRead = fread(buf, 1, static_cast<size_t>(count), ctx->fileHandle);
-    api->EndNativeWait(api);
+    api->Vm(api)->EndNativeWait(api);
     if (nRead < static_cast<size_t>(count) && ferror(ctx->fileHandle)) {
       clearerr(ctx->fileHandle);
       free(buf);
@@ -1034,9 +1034,9 @@ LangSlot FsFileReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
     api->ThrowTypedError(api, "OSError", "file.readBytes: out of memory");
     return api->MakeBytes("", 0);
   }
-  api->BeginNativeWait(api);
+  api->Vm(api)->BeginNativeWait(api);
   size_t nRead = fread(buf, 1, static_cast<size_t>(remaining), ctx->fileHandle);
-  api->EndNativeWait(api);
+  api->Vm(api)->EndNativeWait(api);
   if (nRead < static_cast<size_t>(remaining) && ferror(ctx->fileHandle)) {
     clearerr(ctx->fileHandle);
     free(buf);
@@ -1092,9 +1092,9 @@ LangSlot FsFileRead(LangModuleApi *api, LangSlot *args, int argc) {
       api->ThrowTypedError(api, "OSError", "file.read: out of memory");
       return api->MakeString("", 0);
     }
-    api->BeginNativeWait(api);
+    api->Vm(api)->BeginNativeWait(api);
     size_t nRead = fread(buf, 1, static_cast<size_t>(count), ctx->fileHandle);
-    api->EndNativeWait(api);
+    api->Vm(api)->EndNativeWait(api);
     if (nRead < static_cast<size_t>(count) && ferror(ctx->fileHandle)) {
       clearerr(ctx->fileHandle);
       free(buf);
@@ -1135,9 +1135,9 @@ LangSlot FsFileRead(LangModuleApi *api, LangSlot *args, int argc) {
     api->ThrowTypedError(api, "OSError", "file.read: out of memory");
     return api->MakeString("", 0);
   }
-  api->BeginNativeWait(api);
+  api->Vm(api)->BeginNativeWait(api);
   size_t nRead = fread(buf, 1, static_cast<size_t>(remaining), ctx->fileHandle);
-  api->EndNativeWait(api);
+  api->Vm(api)->EndNativeWait(api);
   if (nRead < static_cast<size_t>(remaining) && ferror(ctx->fileHandle)) {
     clearerr(ctx->fileHandle);
     free(buf);
@@ -1176,10 +1176,10 @@ LangSlot FsFileWriteBytes(LangModuleApi *api, LangSlot *args, int argc) {
   // A full pipe buffer blocks fwrite/fflush for an unbounded time - hold a
   // native wait point across the syscalls; errors are classified after End.
   int flushFailed = 0;
-  api->BeginNativeWait(api);
+  api->Vm(api)->BeginNativeWait(api);
   written = fwrite(data, 1, dataLen, ctx->fileHandle);
   flushFailed = fflush(ctx->fileHandle) != 0 ? 1 : 0;
-  api->EndNativeWait(api);
+  api->Vm(api)->EndNativeWait(api);
   if ((written < dataLen && ferror(ctx->fileHandle)) || flushFailed) {
     clearerr(ctx->fileHandle);
     api->ThrowTypedError(api, "OSError", "file.writeBytes: write failed");
@@ -1222,10 +1222,10 @@ LangSlot FsFileWrite(LangModuleApi *api, LangSlot *args, int argc) {
   FsCheckWriteBudget(api, "file.write", dataLen);
   size_t written = 0;
   int flushFailed = 0;
-  api->BeginNativeWait(api);
+  api->Vm(api)->BeginNativeWait(api);
   written = fwrite(data, 1, dataLen, ctx->fileHandle);
   flushFailed = fflush(ctx->fileHandle) != 0 ? 1 : 0;
-  api->EndNativeWait(api);
+  api->Vm(api)->EndNativeWait(api);
   if ((written < dataLen && ferror(ctx->fileHandle)) || flushFailed) {
     clearerr(ctx->fileHandle);
     api->ThrowTypedError(api, "OSError", "file.write: write failed");
@@ -1304,9 +1304,9 @@ LangSlot FsFileReadline(LangModuleApi *api, LangSlot *args, int argc) {
   while (!gotNewline) {
     // Each fgets can wait indefinitely on a pipe/FIFO handle - hold a native
     // wait point per call; error classification stays outside the region.
-    api->BeginNativeWait(api);
+    api->Vm(api)->BeginNativeWait(api);
     char *got = fgets(buf, sizeof(buf), ctx->fileHandle);
-    api->EndNativeWait(api);
+    api->Vm(api)->EndNativeWait(api);
     if (got == nullptr) {
       // EOF or error
       if (ferror(ctx->fileHandle)) {
@@ -1374,9 +1374,9 @@ LangSlot FsFileReadlines(LangModuleApi *api, LangSlot *args, int argc) {
   while (true) {
     // Per-call wait point: fgets blocks on pipe/FIFO handles until data or
     // EOF arrives; the api calls between iterations stay outside the region.
-    api->BeginNativeWait(api);
+    api->Vm(api)->BeginNativeWait(api);
     char *got = fgets(buf, sizeof(buf), ctx->fileHandle);
-    api->EndNativeWait(api);
+    api->Vm(api)->EndNativeWait(api);
     if (got == nullptr) {
       // Flush any remaining partial line (no trailing newline)
       if (!line.empty()) {
@@ -1429,8 +1429,8 @@ LangSlot FsReadFile(LangModuleApi *api, LangSlot *args, int argc) {
   }
 
   // Resume: fread completed, return string (strict UTF-8 validated)
-  if (api->resumeContext != nullptr) {
-    FsAsyncContext *ctx = (FsAsyncContext *)api->resumeContext;
+  if (api->Coro(api)->ResumeContext(api) != nullptr) {
+    FsAsyncContext *ctx = (FsAsyncContext *)api->Coro(api)->ResumeContext(api);
     if (ctx->errorMsg != nullptr) {
       RethrowAsyncError(api, ctx);  // frees ctx, then throws
       return api->MakeString("", 0);
@@ -1459,7 +1459,7 @@ LangSlot FsReadFile(LangModuleApi *api, LangSlot *args, int argc) {
   std::string resolvedPath = ResolvePath(args[0].value.strVal);
 
   // Not in coroutine context - synchronous fallback
-  if (api->heapFrame == nullptr) {
+  if (api->Coro(api)->Frame(api) == nullptr) {
     // Explicit directory check -- POSIX fopen("dir","rb") succeeds but reads fail
     std::string origPath = args[0].value.strVal;
     {
@@ -1542,7 +1542,7 @@ LangSlot FsReadFile(LangModuleApi *api, LangSlot *args, int argc) {
 
   // First call: dispatch readFile to background thread, yield
   FsAsyncContext *actx = FsAsyncContextNew();
-  actx->langCoro = api->heapFrame;
+  actx->langCoro = api->Coro(api)->Frame(api);
   actx->langApi = api;
   actx->path = strdup(resolvedPath.c_str());
   actx->origPath = strdup(args[0].value.strVal);
@@ -1616,7 +1616,7 @@ LangSlot FsReadFile(LangModuleApi *api, LangSlot *args, int argc) {
     .onComplete = FsWorkerComplete,
   });
 
-  api->CoroBlockWithCleanup(api, actx, FsCoroContextCleanup);
+  api->Coro(api)->CoroBlockWithCleanup(api, actx, FsCoroContextCleanup);
   return api->MakeString("", 0);
 }
 
@@ -1626,8 +1626,8 @@ LangSlot FsReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
   }
 
   // Resume: fread completed, return raw bytes (no decode)
-  if (api->resumeContext != nullptr) {
-    FsAsyncContext *ctx = (FsAsyncContext *)api->resumeContext;
+  if (api->Coro(api)->ResumeContext(api) != nullptr) {
+    FsAsyncContext *ctx = (FsAsyncContext *)api->Coro(api)->ResumeContext(api);
     if (ctx->errorMsg != nullptr) {
       RethrowAsyncError(api, ctx);  // frees ctx, then throws
       return api->MakeBytes("", 0);
@@ -1650,7 +1650,7 @@ LangSlot FsReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
   std::string resolvedPath = ResolvePath(args[0].value.strVal);
 
   // Not in coroutine context - synchronous fallback
-  if (api->heapFrame == nullptr) {
+  if (api->Coro(api)->Frame(api) == nullptr) {
     // reading a directory is IsADirectoryError -- on POSIX
     // fopen(dir) SUCCEEDS, so an explicit S_ISDIR pre-check is required
     // (fread on a directory silently returns 0 bytes).
@@ -1719,7 +1719,7 @@ LangSlot FsReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
 
   // First call: dispatch readBytes to background thread, yield
   FsAsyncContext *actx = FsAsyncContextNew();
-  actx->langCoro = api->heapFrame;
+  actx->langCoro = api->Coro(api)->Frame(api);
   actx->langApi = api;
   actx->path = strdup(resolvedPath.c_str());
   actx->origPath = strdup(args[0].value.strVal);
@@ -1795,7 +1795,7 @@ LangSlot FsReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
     .onComplete = FsWorkerComplete,
   });
 
-  api->CoroBlockWithCleanup(api, actx, FsCoroContextCleanup);
+  api->Coro(api)->CoroBlockWithCleanup(api, actx, FsCoroContextCleanup);
   return api->MakeBytes("", 0);
 }
 
@@ -1805,8 +1805,8 @@ LangSlot FsWriteFile(LangModuleApi *api, LangSlot *args, int argc) {
   }
 
   // Resume: fwrite completed
-  if (api->resumeContext != nullptr) {
-    FsAsyncContext *ctx = (FsAsyncContext *)api->resumeContext;
+  if (api->Coro(api)->ResumeContext(api) != nullptr) {
+    FsAsyncContext *ctx = (FsAsyncContext *)api->Coro(api)->ResumeContext(api);
     if (ctx->errorMsg != nullptr) {
       RethrowAsyncError(api, ctx);  // frees ctx, then throws
       return api->MakeVoid();
@@ -1844,7 +1844,7 @@ LangSlot FsWriteFile(LangModuleApi *api, LangSlot *args, int argc) {
   FsCheckWriteBudget(api, "writeFile", dataLen);
 
   // Not in coroutine context - synchronous fallback
-  if (api->heapFrame == nullptr) {
+  if (api->Coro(api)->Frame(api) == nullptr) {
     std::string origPath = args[0].value.strVal;
     FILE *fp = PlatformFopen(resolvedPath.c_str(), "wb");
     if (fp == nullptr) {
@@ -1871,7 +1871,7 @@ LangSlot FsWriteFile(LangModuleApi *api, LangSlot *args, int argc) {
 
   // First call: dispatch writeFile to background thread, yield
   FsAsyncContext *actx = FsAsyncContextNew();
-  actx->langCoro = api->heapFrame;
+  actx->langCoro = api->Coro(api)->Frame(api);
   actx->langApi = api;
   actx->path = strdup(resolvedPath.c_str());
   actx->origPath = strdup(args[0].value.strVal);
@@ -1911,7 +1911,7 @@ LangSlot FsWriteFile(LangModuleApi *api, LangSlot *args, int argc) {
     .onComplete = FsWorkerComplete,
   });
 
-  api->CoroBlockWithCleanup(api, actx, FsCoroContextCleanup);
+  api->Coro(api)->CoroBlockWithCleanup(api, actx, FsCoroContextCleanup);
   return api->MakeVoid();
 }
 
@@ -2151,8 +2151,8 @@ LangSlot FsCopy(LangModuleApi *api, LangSlot *args, int argc) {
   }
 
   // Resume: copy completed
-  if (api->resumeContext != nullptr) {
-    FsAsyncContext *ctx = (FsAsyncContext *)api->resumeContext;
+  if (api->Coro(api)->ResumeContext(api) != nullptr) {
+    FsAsyncContext *ctx = (FsAsyncContext *)api->Coro(api)->ResumeContext(api);
     if (ctx->errorMsg != nullptr) {
       RethrowAsyncError(api, ctx);  // frees ctx, then throws
       return api->MakeVoid();
@@ -2231,7 +2231,7 @@ LangSlot FsCopy(LangModuleApi *api, LangSlot *args, int argc) {
   FsCheckWriteBudget(api, "copyFile", static_cast<size_t>(srcStat.st_size));
 
   // Not in coroutine context - synchronous fallback
-  if (api->heapFrame == nullptr) {
+  if (api->Coro(api)->Frame(api) == nullptr) {
     FILE *src = PlatformFopen(resolvedSrc.c_str(), "rb");
     if (src == nullptr) {
       ThrowFsErrnoError(api, "OSError", "copyFile: cannot open source file", origSrc, errno);
@@ -2299,7 +2299,7 @@ LangSlot FsCopy(LangModuleApi *api, LangSlot *args, int argc) {
 
   // First call: dispatch copy to background thread, yield
   FsAsyncContext *actx = FsAsyncContextNew();
-  actx->langCoro = api->heapFrame;
+  actx->langCoro = api->Coro(api)->Frame(api);
   actx->langApi = api;
   actx->path = strdup(resolvedSrc.c_str());
   actx->destPath = strdup(resolvedDst.c_str());
@@ -2381,7 +2381,7 @@ LangSlot FsCopy(LangModuleApi *api, LangSlot *args, int argc) {
     .onComplete = FsWorkerComplete,
   });
 
-  api->CoroBlockWithCleanup(api, actx, FsCoroContextCleanup);
+  api->Coro(api)->CoroBlockWithCleanup(api, actx, FsCoroContextCleanup);
   return api->MakeVoid();
 }
 
@@ -3835,9 +3835,9 @@ LangSlot FsFileFlush(LangModuleApi *api, LangSlot *args, int argc) {
   // fflush can block on a full pipe or slow handle - hold a native wait
   // point across it; the failure throw stays outside the region.
   int flushFailed = 0;
-  api->BeginNativeWait(api);
+  api->Vm(api)->BeginNativeWait(api);
   flushFailed = fflush(ctx->fileHandle) != 0 ? 1 : 0;
-  api->EndNativeWait(api);
+  api->Vm(api)->EndNativeWait(api);
   if (flushFailed) {
     // flush failure (disk full) throws OSError.
     api->ThrowTypedError(api, "OSError", "file.flush: flush failed");
@@ -3947,9 +3947,9 @@ LangSlot FsFileIter(LangModuleApi *api, LangSlot *args, int argc) {
   for (;;) {
     // Per-call wait point: the snapshot loop reads to EOF, which waits
     // indefinitely on pipe/FIFO handles; the error throw stays outside.
-    api->BeginNativeWait(api);
+    api->Vm(api)->BeginNativeWait(api);
     char *got = fgets(chunk, sizeof(chunk), ctx->fileHandle);
-    api->EndNativeWait(api);
+    api->Vm(api)->EndNativeWait(api);
     if (got == nullptr) {
       if (ferror(ctx->fileHandle)) {
         clearerr(ctx->fileHandle);
@@ -4185,7 +4185,7 @@ LangSlot FsWaitChange(LangModuleApi *api, LangSlot *args, int argc) {
     timeoutMs = args[1].value.intVal;
   }
 
-  auto *ctx = static_cast<FsWaitChangeCtx *>(api->resumeContext);
+  auto *ctx = static_cast<FsWaitChangeCtx *>(api->Coro(api)->ResumeContext(api));
   if (ctx == nullptr) {
     ctx = new FsWaitChangeCtx();
     ctx->watchIds = std::move(ids);
@@ -4205,7 +4205,7 @@ LangSlot FsWaitChange(LangModuleApi *api, LangSlot *args, int argc) {
       ctx->timerHandle = api->AddEventLoopTimer(static_cast<uint32_t>(timeoutMs), FsWaitChangeTimeout, ctx);
     }
     try {
-      if (api->CoroBlockWithAbandon(api, ctx, FsWaitChangeCleanup, FsWaitChangeAbandon) != 0) {
+      if (api->Coro(api)->CoroBlockWithAbandon(api, ctx, FsWaitChangeCleanup, FsWaitChangeAbandon) != 0) {
         FsWaitChangeCleanup(ctx);
         return api->MakeVoid();
       }

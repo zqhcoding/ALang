@@ -135,42 +135,43 @@ void VM::InstDoCall(ssize_t offset) {
 
 Slot VM::CallNative(LangNativeFunc nativeFunc, LangModuleApi *apiStruct, LangSlot *langArgs, int argc, bool *yielded) {
   *yielded = false;
-  // Namespace-obj discipline: the caller's api struct carries the
-  // per-invocation receiver (kw method calls) or the module namespace
-  // (namespace-level calls). Propagate that value into this thread's clone
-  // for the call and restore the clone's stable value on every exit - the
-  // clone is cached for the thread's lifetime, so a temporary receiver left
-  // behind would make the next namespace-level call on this thread read a
-  // freed receiver or hang registry state on the wrong object (the same
-  // save/restore contract RunNativeFinalizer applies to this field).
-  void *incomingNamespaceObj = apiStruct != nullptr ? apiStruct->namespaceObj : nullptr;
-  // Parallel runtime: the shared LangModuleApi struct's per-call fields would
-  // race across workers - use this thread's shallow clone instead (function
+  // Receiver discipline: the caller's api struct carries the per-invocation
+  // receiver (kw method calls) or the module namespace (namespace-level
+  // calls). Propagate that value into this thread's clone for the call and
+  // restore the clone's stable value on every exit - the clone is cached for
+  // the thread's lifetime, so a temporary receiver left behind would make
+  // the next namespace-level call on this thread read a freed receiver or
+  // hang registry state on the wrong object (the same save/restore contract
+  // RunNativeFinalizer applies to this field).
+  void *incomingNamespaceObj = apiStruct != nullptr ? ModuleApiState::From(apiStruct)->receiver : nullptr;
+  // Parallel runtime: the shared api struct's per-call fields would race
+  // across workers - use this thread's shallow clone instead (function
   // pointers and stable context pointers are shared with the original).
   apiStruct = CloneApiForThread(apiStruct);
-  void *stableNamespaceObj = apiStruct->namespaceObj;
+  auto *apiState = ModuleApiState::From(apiStruct);
+  void *stableNamespaceObj = apiState->receiver;
   struct NamespaceObjRestoreNative {
-    LangModuleApi *api;
+    ModuleApiState *state;
     void *stable;
-    ~NamespaceObjRestoreNative() { api->namespaceObj = stable; }
-  } namespaceObjRestoreNative{apiStruct, stableNamespaceObj};
-  apiStruct->namespaceObj = incomingNamespaceObj;
+    ~NamespaceObjRestoreNative() { state->receiver = stable; }
+  } namespaceObjRestoreNative{apiState, stableNamespaceObj};
+  apiState->receiver = incomingNamespaceObj;
 
   // Set heap_frame to current coroutine (nullptr if not in coroutine context)
-  apiStruct->heapFrame = E().currentCoro_;
+  apiState->heapFrame = E().currentCoro_;
   // Set resume_context only when re-dispatching a yielded native instruction
   // coroResumingNative is set by RunCoroSlice when resuming from CORO_WAITING
   if (E().currentCoro_ != nullptr && E().currentCoro_->coroResumingNative) {
-    apiStruct->resumeContext = E().currentCoro_->coroNativeContext.load(std::memory_order_relaxed);
+    apiState->resumeContext = E().currentCoro_->coroNativeContext.load(std::memory_order_relaxed);
     E().currentCoro_->coroResumingNative = false;
     E().currentCoro_->coroNativeContext.store(nullptr, std::memory_order_relaxed);
   } else {
-    apiStruct->resumeContext = nullptr;
+    apiState->resumeContext = nullptr;
   }
   // Status-form error slot: per invocation (the thread's api clone is reused
   // across calls, so a stale pending error must never leak into this one).
-  apiStruct->pendingErrorTypeName = nullptr;
-  apiStruct->pendingErrorMsg = nullptr;
+  apiState->pendingErrorTypeName = nullptr;
+  apiState->pendingErrorMsg = nullptr;
 
   // Call native function. GcGuard protects GC objects referenced only by C++
   // locals inside the native function (and the returned resultSlot while it is
@@ -242,11 +243,11 @@ Slot VM::CallNative(LangNativeFunc nativeFunc, LangModuleApi *apiStruct, LangSlo
   // crossed the module boundary (the whole point of the status form; pure-C
   // or foreign-toolchain modules can report errors this way). Discard the
   // returned value and clean up the call scope exactly like the throw path.
-  if (apiStruct->pendingErrorMsg != nullptr || apiStruct->pendingErrorTypeName != nullptr) {
-    const char *pendingTypeName = apiStruct->pendingErrorTypeName;
-    const char *pendingMsg = apiStruct->pendingErrorMsg;
-    apiStruct->pendingErrorTypeName = nullptr;
-    apiStruct->pendingErrorMsg = nullptr;
+  if (apiState->pendingErrorMsg != nullptr || apiState->pendingErrorTypeName != nullptr) {
+    const char *pendingTypeName = apiState->pendingErrorTypeName;
+    const char *pendingMsg = apiState->pendingErrorMsg;
+    apiState->pendingErrorTypeName = nullptr;
+    apiState->pendingErrorMsg = nullptr;
     if (resultSlot.type == LANG_SLOT_STRING) {
       FreeLangSlotString(resultSlot.value.strVal);
     }
@@ -1993,37 +1994,37 @@ void VM::InstCallMethod(ssize_t offset) {
       // Parallel runtime: per-thread clone of the shared api struct (same
       // rationale as CallNative).
       apiStruct = CloneApiForThread(apiStruct);
+      auto *apiState = ModuleApiState::From(apiStruct);
 
-      // Namespace-obj restore scope: the receiver is a per-invocation borrow
-      // (the temporary receiver of a chained call can die right after), so
-      // leaving it in the thread's api clone would make the NEXT
-      // namespace-level call read a freed receiver or hang its registry
-      // state on the wrong object. Restore the previous value on every exit
-      // path - the same save/restore discipline RunNativeFinalizer applies
-      // to this field.
-      void *savedNamespaceObj = apiStruct->namespaceObj;
+      // Receiver restore scope: the receiver is a per-invocation borrow (the
+      // temporary receiver of a chained call can die right after), so leaving
+      // it in the thread's api clone would make the NEXT namespace-level call
+      // read a freed receiver or hang its registry state on the wrong object.
+      // Restore the previous value on every exit path - the same
+      // save/restore discipline RunNativeFinalizer applies to this field.
+      void *savedNamespaceObj = apiState->receiver;
       struct NamespaceObjRestore {
-        LangModuleApi *api;
+        ModuleApiState *state;
         void *saved;
-        ~NamespaceObjRestore() { api->namespaceObj = saved; }
-      } namespaceObjRestore{apiStruct, savedNamespaceObj};
+        ~NamespaceObjRestore() { state->receiver = saved; }
+      } namespaceObjRestore{apiState, savedNamespaceObj};
 
-      // Set namespaceObj to the receiver object so native methods can access it
-      apiStruct->namespaceObj = obj;
+      // Set the receiver so native methods reach it through api->Receiver
+      apiState->receiver = obj;
       // Set heap_frame to current coroutine (nullptr if not in coroutine context)
-      apiStruct->heapFrame = E().currentCoro_;
+      apiState->heapFrame = E().currentCoro_;
       // Set resume_context only when re-dispatching a yielded native instruction
       if (E().currentCoro_ != nullptr && E().currentCoro_->coroResumingNative) {
-        apiStruct->resumeContext = E().currentCoro_->coroNativeContext.load(std::memory_order_relaxed);
+        apiState->resumeContext = E().currentCoro_->coroNativeContext.load(std::memory_order_relaxed);
         E().currentCoro_->coroResumingNative = false;
         E().currentCoro_->coroNativeContext.store(nullptr, std::memory_order_relaxed);
       } else {
-        apiStruct->resumeContext = nullptr;
+        apiState->resumeContext = nullptr;
       }
       // Status-form error slot: per invocation (the thread's api clone is
       // reused across calls, so a stale pending error must never leak).
-      apiStruct->pendingErrorTypeName = nullptr;
-      apiStruct->pendingErrorMsg = nullptr;
+      apiState->pendingErrorTypeName = nullptr;
+      apiState->pendingErrorMsg = nullptr;
 
       // Convert args to LangSlot array
       LangSlotScopeGuard lsg;
@@ -2090,11 +2091,11 @@ void VM::InstCallMethod(ssize_t offset) {
       // equivalent typed exception here, inside the VM's own frames (no C++
       // exception crossed the module boundary). Same cleanup as the throw
       // path, and the returned value is discarded.
-      if (apiStruct->pendingErrorMsg != nullptr || apiStruct->pendingErrorTypeName != nullptr) {
-        const char *pendingTypeName = apiStruct->pendingErrorTypeName;
-        const char *pendingMsg = apiStruct->pendingErrorMsg;
-        apiStruct->pendingErrorTypeName = nullptr;
-        apiStruct->pendingErrorMsg = nullptr;
+      if (apiState->pendingErrorMsg != nullptr || apiState->pendingErrorTypeName != nullptr) {
+        const char *pendingTypeName = apiState->pendingErrorTypeName;
+        const char *pendingMsg = apiState->pendingErrorMsg;
+        apiState->pendingErrorTypeName = nullptr;
+        apiState->pendingErrorMsg = nullptr;
         if (resultSlot.type == LANG_SLOT_STRING) {
           FreeLangSlotString(resultSlot.value.strVal);
         }
@@ -3734,13 +3735,14 @@ void VM::InstCallMethodKw(ssize_t offset) {
     auto *apiStructKw = static_cast<LangModuleApi *>(nativeFuncExt->api);
     // Namespace-obj restore scope (same receiver-borrow contract as the
     // non-kw method branch): restore the previous value on every exit.
-    void *savedNamespaceObjKw = apiStructKw->namespaceObj;
+    auto *apiStateKw = ModuleApiState::From(apiStructKw);
+    void *savedNamespaceObjKw = apiStateKw->receiver;
     struct NamespaceObjRestoreKw {
-      LangModuleApi *api;
+      ModuleApiState *state;
       void *saved;
-      ~NamespaceObjRestoreKw() { api->namespaceObj = saved; }
-    } namespaceObjRestoreKw{apiStructKw, savedNamespaceObjKw};
-    apiStructKw->namespaceObj = obj;
+      ~NamespaceObjRestoreKw() { state->receiver = saved; }
+    } namespaceObjRestoreKw{apiStateKw, savedNamespaceObjKw};
+    apiStateKw->receiver = obj;
     GateNativeCall(nativeFuncExt, posArgs.data(), posArgs.size());
     Slot vmResult = CallNativeKw(nativeFuncExt, posArgs, kwPairs, posCount, &yielded);
     if (yielded) {

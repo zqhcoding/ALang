@@ -81,7 +81,7 @@ static double GetNum(LangSlot *args, int argc, int idx, double def) {
 }
 
 static NdArray *GetSelf(LangModuleApi *api) {
-  LangSlot ctxSlot = api->GetAttr(api, api->namespaceObj, "__ctx");
+  LangSlot ctxSlot = api->GetAttr(api, api->Receiver(api), "__ctx");
   if (ctxSlot.type != LANG_SLOT_PTR) {
     return nullptr;
   }
@@ -1585,7 +1585,7 @@ LangSlot NdArrayApply(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 LangSlot NdArrayFinalize(LangModuleApi *api, LangSlot *args, int argc) {
-  LangSlot ctxSlot = api->GetAttr(api, api->namespaceObj, "__ctx");
+  LangSlot ctxSlot = api->GetAttr(api, api->Receiver(api), "__ctx");
   if (ctxSlot.type == LANG_SLOT_PTR) {
     NdArray *ctx = (NdArray *)ctxSlot.value.ptrVal;
     if (ctx != nullptr) {
@@ -1593,7 +1593,7 @@ LangSlot NdArrayFinalize(LangModuleApi *api, LangSlot *args, int argc) {
     }
     LangSlot nullSlot;
     nullSlot.type = LANG_SLOT_VOID;
-    api->SetAttr(api, api->namespaceObj, "__ctx", nullSlot);
+    api->SetAttr(api, api->Receiver(api), "__ctx", nullSlot);
   }
   return api->MakeVoid();
 }

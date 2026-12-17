@@ -27,13 +27,13 @@ LangSlot SysSetTrace(LangModuleApi *api, LangSlot *args, int argc) {
     api->ThrowTypedError(api, "TypeError", "sys.setTrace expects a function argument");
     return api->MakeVoid();
   }
-  api->SetTraceHook(api, args[0]);
+  api->Debug(api)->SetTraceHook(api, args[0]);
   return api->MakeVoid();
 }
 
 LangSlot SysClearTrace(LangModuleApi *api, LangSlot *args, int argc) {
   LangSlot voidSlot = api->MakeVoid();
-  api->SetTraceHook(api, voidSlot);
+  api->Debug(api)->SetTraceHook(api, voidSlot);
   return api->MakeVoid();
 }
 
@@ -61,7 +61,7 @@ LangSlot SysFrame(LangModuleApi *api, LangSlot *args, int argc) {
     }
     skip = static_cast<int>(depth);
   }
-  int totalDepth = api->GetFrameDepth(api);
+  int totalDepth = api->Debug(api)->GetFrameDepth(api);
   if (totalDepth <= 0) {
     return api->MakeVoid();
   }
@@ -69,7 +69,7 @@ LangSlot SysFrame(LangModuleApi *api, LangSlot *args, int argc) {
   if (frameIndex < 0) {
     frameIndex = 0;
   }
-  return api->GetFrameInfo(api, frameIndex);
+  return api->Debug(api)->GetFrameInfo(api, frameIndex);
 }
 
 LangSlot SysExit(LangModuleApi *api, LangSlot *args, int argc) {
@@ -95,20 +95,20 @@ LangSlot SysExit(LangModuleApi *api, LangSlot *args, int argc) {
 LangSlot SysCoroId(LangModuleApi *api, LangSlot *args, int argc) {
   (void)args;
   (void)argc;
-  if (api->GetCoroutineId == nullptr) {
+  if (api->Vm(api)->GetCoroutineId == nullptr) {
     return api->MakeInt(0);
   }
-  return api->MakeInt(static_cast<long long>(api->GetCoroutineId()));
+  return api->MakeInt(static_cast<long long>(api->Vm(api)->GetCoroutineId()));
 }
 
 // sys.tid() - per-process-stable thread id for log correlation.
 LangSlot SysTid(LangModuleApi *api, LangSlot *args, int argc) {
   (void)args;
   (void)argc;
-  if (api->GetThreadId == nullptr) {
+  if (api->Vm(api)->GetThreadId == nullptr) {
     return api->MakeInt(0);
   }
-  return api->MakeInt(static_cast<long long>(api->GetThreadId()));
+  return api->MakeInt(static_cast<long long>(api->Vm(api)->GetThreadId()));
 }
 
 // sys.modules() — list of loaded module names
@@ -206,8 +206,8 @@ LangSlot SysProcessMemory(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 LangSlot SysModules(LangModuleApi *api, LangSlot *args, int argc) {
-  if (api->GetLoadedModules != nullptr) {
-    return api->GetLoadedModules(api);
+  if (api->Vm(api)->GetLoadedModules != nullptr) {
+    return api->Vm(api)->GetLoadedModules(api);
   }
   return api->MakeList(api);
 }
@@ -256,7 +256,7 @@ LangSlot SysPath(LangModuleApi *api, LangSlot *args, int argc) {
   LangSlot list = api->MakeList(api);
   // Entry directory: the primary search root (replaces cwd so import
   // resolution does not depend on where the program is launched from).
-  LangSlot entryDir = api->GetEntryDirectory(api);
+  LangSlot entryDir = api->Vm(api)->GetEntryDirectory(api);
   if (entryDir.type == LANG_SLOT_STRING && entryDir.strLen > 0) {
     api->ListAppend(api, &list, entryDir);
   }

@@ -67,13 +67,24 @@ struct YieldCtx {
 
 static void OnProbeYieldUnblock(void *ctx) {
   auto *data = static_cast<YieldCtx *>(ctx);
-  data->api->CoroUnblock(data->api, data->coro, data);
+  data->api->Coro(data->api)->CoroUnblock(data->api, data->coro, data);
   if (data->api->StopEventLoop != nullptr) {
     data->api->StopEventLoop();
   }
 }
 
 static LangSlot ProbeVersion(LangModuleApi *api, LangSlot *, int) { return api->MakeInt(api->version); }
+
+// structSizesMatch() -- 1 when the structSize the VM reported for the core
+// table and for every domain table equals the size of the same type in this
+// module's copy of the header (the module and the VM come from one checkout).
+static LangSlot ProbeStructSizesMatch(LangModuleApi *api, LangSlot *, int) {
+  const bool coreOk = api->structSize == sizeof(LangModuleApi);
+  const bool coroOk = api->Coro(api)->structSize == sizeof(LangCoroApi);
+  const bool debugOk = api->Debug(api)->structSize == sizeof(LangDebugApi);
+  const bool vmOk = api->Vm(api)->structSize == sizeof(LangVmApi);
+  return api->MakeBool(coreOk && coroOk && debugOk && vmOk ? 1 : 0);
+}
 
 // Returning args[i] directly is forbidden by the module contract. The VM documents a
 // pointer-identity defense for objects returned verbatim; these probes check
@@ -498,17 +509,27 @@ static LangSlot ProbeStatusPlain(LangModuleApi *api, LangSlot *, int);
 // duplicate registration of an existing name must raise too (no silent
 // overwrite). The duplicate leg targets the probe module's own namespace
 // (registerProbeName is registered above), driven from the script.
+static const LangFunctionReg kProbeEmptyNameReg[] = {
+  {"", ProbeStatusPlain, 0, nullptr},
+  {nullptr, nullptr, 0, nullptr},
+};
+
+static const LangFunctionReg kProbeDupNameReg[] = {
+  {"registerProbeName", ProbeStatusPlain, 0, nullptr},
+  {nullptr, nullptr, 0, nullptr},
+};
+
 static LangSlot ProbeRegisterEmptyName(LangModuleApi *api, LangSlot *args, int argc) {
   (void)args;
   (void)argc;
-  api->RegisterFunction(api, "", ProbeStatusPlain, 0, nullptr);
+  api->RegisterFunctions(api, kProbeEmptyNameReg);
   return api->MakeVoid();
 }
 
 static LangSlot ProbeRegisterDupName(LangModuleApi *api, LangSlot *args, int argc) {
   (void)args;
   (void)argc;
-  api->RegisterFunction(api, "registerProbeName", ProbeStatusPlain, 0, nullptr);
+  api->RegisterFunctions(api, kProbeDupNameReg);
   return api->MakeVoid();
 }
 
@@ -562,18 +583,18 @@ static LangSlot ProbeReleaseHeld(LangModuleApi *api, LangSlot *, int) {
 }
 
 static LangSlot ProbeYieldProbe(LangModuleApi *api, LangSlot *, int) {
-  if (api->resumeContext != nullptr) {
-    auto *ctx = static_cast<YieldCtx *>(api->resumeContext);
+  if (api->Coro(api)->ResumeContext(api) != nullptr) {
+    auto *ctx = static_cast<YieldCtx *>(api->Coro(api)->ResumeContext(api));
     delete ctx;
     return api->MakeInt(777);
   }
-  auto *ctx = new YieldCtx{api, api->heapFrame};
+  auto *ctx = new YieldCtx{api, api->Coro(api)->Frame(api)};
   api->PostEventLoopCallback(OnProbeYieldUnblock, ctx);
   // A nested-block rejection unwinds out of CoroBlock before the resume ever
   // delivered ctx back (the posted callback's CoroUnblock is then rejected),
   // so the ctx would leak without cleanup on the throw path.
   try {
-    api->CoroBlockWithCleanup(api, ctx, nullptr);
+    api->Coro(api)->CoroBlockWithCleanup(api, ctx, nullptr);
   } catch (...) {
     delete ctx;
     throw;
@@ -631,52 +652,60 @@ static LangSlot ProbeStatusTyped(LangModuleApi *api, LangSlot *, int) {
 // leaking across calls on the same thread's api struct).
 static LangSlot ProbeStatusClean(LangModuleApi *api, LangSlot *, int) { return api->MakeInt(7); }
 
+static const LangFunctionReg kApiProbeModFunctions[] = {
+  {"statusPlain", ProbeStatusPlain, 0, nullptr},
+  {"statusTyped", ProbeStatusTyped, 0, nullptr},
+  {"statusClean", ProbeStatusClean, 0, nullptr},
+  {"version", ProbeVersion, 0, nullptr},
+  {"structSizesMatch", ProbeStructSizesMatch, 0, nullptr},
+  {"retArgString", ProbeRetArgString, 1, nullptr},
+  {"retArgBytes", ProbeRetArgBytes, 1, nullptr},
+  {"retArgFunction", ProbeRetArgFunction, 1, nullptr},
+  {"makeUnconsumed", ProbeMakeUnconsumed, 0, nullptr},
+  {"objRoundtrip", ProbeObjRoundtrip, 0, nullptr},
+  {"listConsume", ProbeListConsume, 1, nullptr},
+  {"dictPutInto", ProbeDictPutInto, 1, nullptr},
+  {"setAddInto", ProbeSetAddInto, 1, nullptr},
+  {"listReadSum", ProbeListReadSum, 1, nullptr},
+  {"listGetAt", ProbeListGetAt, 2, nullptr},
+  {"listIterChild", ProbeListIterChild, 1, nullptr},
+  {"dictIterChild", ProbeDictIterChild, 2, nullptr},
+  {"dictGetAttr", ProbeDictGetAttr, 2, nullptr},
+  {"sumArgs", ProbeSumArgs, -1, nullptr},
+  {"weightedSumArgs", ProbeWeightedSumArgs, -1, nullptr},
+  {"throwPlain", ProbeThrowPlain, 0, nullptr},
+  {"throwTyped", ProbeThrowTyped, 0, nullptr},
+  {"throwEx", ProbeThrowEx, 0, nullptr},
+  {"callCb", ProbeCallCb, 1, nullptr},
+  {"cbIntoGcChurn", ProbeCbIntoGcChurn, 1, nullptr},
+  {"holdObject", ProbeHoldObject, 0, nullptr},
+  {"ensureModule", ProbeEnsureModule, 1, nullptr},
+  {"dictIterStop", ProbeDictIterStop, 0, nullptr},
+  {"listIterStop", ProbeListIterStop, 0, nullptr},
+  {"setIterStop", ProbeSetIterStop, 0, nullptr},
+  {"iterVisitsAll", ProbeIterVisitsAll, 0, nullptr},
+  {"callFnNegativeArgc", ProbeCallFnNegativeArgc, 1, nullptr},
+  {"registerProbeName", ProbeRegisterProbeName, 0, nullptr},
+  {"registerEmptyName", ProbeRegisterEmptyName, 0, nullptr},
+  {"registerDupName", ProbeRegisterDupName, 0, nullptr},
+  {"callModuleSameArray", ProbeCallModuleSameArray, 0, nullptr},
+  {"freeFunctionAfterSetAttr", ProbeFreeFunctionAfterSetAttr, 1, nullptr},
+  {"heldAttr", ProbeHeldAttr, 0, nullptr},
+  {"releaseHeld", ProbeReleaseHeld, 0, nullptr},
+  {"readFields", ProbeReadFields, 1, nullptr},
+  {"yieldProbe", ProbeYieldProbe, 0, nullptr},
+  {"callYielder", ProbeCallYielder, 1, nullptr},
+  {"makeIter", ProbeMakeIter, 1, nullptr},
+  {"iterDestroyed", ProbeIterDestroyed, 0, nullptr},
+  {nullptr, nullptr, 0, nullptr},
+};
+
 extern "C" AL_API int LangModuleInit(LangModuleApi *api) {
   if (api->version != LANG_MODULE_API_VERSION) {
     return 1;
   }
-  api->RegisterFunction(api, "statusPlain", ProbeStatusPlain, 0, nullptr);
-  api->RegisterFunction(api, "statusTyped", ProbeStatusTyped, 0, nullptr);
-  api->RegisterFunction(api, "statusClean", ProbeStatusClean, 0, nullptr);
-  api->RegisterFunction(api, "version", ProbeVersion, 0, nullptr);
-  api->RegisterFunction(api, "retArgString", ProbeRetArgString, 1, nullptr);
-  api->RegisterFunction(api, "retArgBytes", ProbeRetArgBytes, 1, nullptr);
-  api->RegisterFunction(api, "retArgFunction", ProbeRetArgFunction, 1, nullptr);
-  api->RegisterFunction(api, "makeUnconsumed", ProbeMakeUnconsumed, 0, nullptr);
-  api->RegisterFunction(api, "objRoundtrip", ProbeObjRoundtrip, 0, nullptr);
-  api->RegisterFunction(api, "listConsume", ProbeListConsume, 1, nullptr);
-  api->RegisterFunction(api, "dictPutInto", ProbeDictPutInto, 1, nullptr);
-  api->RegisterFunction(api, "setAddInto", ProbeSetAddInto, 1, nullptr);
-  api->RegisterFunction(api, "listReadSum", ProbeListReadSum, 1, nullptr);
-  api->RegisterFunction(api, "listGetAt", ProbeListGetAt, 2, nullptr);
-  api->RegisterFunction(api, "listIterChild", ProbeListIterChild, 1, nullptr);
-  api->RegisterFunction(api, "dictIterChild", ProbeDictIterChild, 2, nullptr);
-  api->RegisterFunction(api, "dictGetAttr", ProbeDictGetAttr, 2, nullptr);
-  api->RegisterFunction(api, "sumArgs", ProbeSumArgs, -1, nullptr);
-  api->RegisterFunction(api, "weightedSumArgs", ProbeWeightedSumArgs, -1, nullptr);
-  api->RegisterFunction(api, "throwPlain", ProbeThrowPlain, 0, nullptr);
-  api->RegisterFunction(api, "throwTyped", ProbeThrowTyped, 0, nullptr);
-  api->RegisterFunction(api, "throwEx", ProbeThrowEx, 0, nullptr);
-  api->RegisterFunction(api, "callCb", ProbeCallCb, 1, nullptr);
-  api->RegisterFunction(api, "cbIntoGcChurn", ProbeCbIntoGcChurn, 1, nullptr);
-  api->RegisterFunction(api, "holdObject", ProbeHoldObject, 0, nullptr);
-  api->RegisterFunction(api, "ensureModule", ProbeEnsureModule, 1, nullptr);
-  api->RegisterFunction(api, "dictIterStop", ProbeDictIterStop, 0, nullptr);
-  api->RegisterFunction(api, "listIterStop", ProbeListIterStop, 0, nullptr);
-  api->RegisterFunction(api, "setIterStop", ProbeSetIterStop, 0, nullptr);
-  api->RegisterFunction(api, "iterVisitsAll", ProbeIterVisitsAll, 0, nullptr);
-  api->RegisterFunction(api, "callFnNegativeArgc", ProbeCallFnNegativeArgc, 1, nullptr);
-  api->RegisterFunction(api, "registerProbeName", ProbeRegisterProbeName, 0, nullptr);
-  api->RegisterFunction(api, "registerEmptyName", ProbeRegisterEmptyName, 0, nullptr);
-  api->RegisterFunction(api, "registerDupName", ProbeRegisterDupName, 0, nullptr);
-  api->RegisterFunction(api, "callModuleSameArray", ProbeCallModuleSameArray, 0, nullptr);
-  api->RegisterFunction(api, "freeFunctionAfterSetAttr", ProbeFreeFunctionAfterSetAttr, 1, nullptr);
-  api->RegisterFunction(api, "heldAttr", ProbeHeldAttr, 0, nullptr);
-  api->RegisterFunction(api, "releaseHeld", ProbeReleaseHeld, 0, nullptr);
-  api->RegisterFunction(api, "readFields", ProbeReadFields, 1, nullptr);
-  api->RegisterFunction(api, "yieldProbe", ProbeYieldProbe, 0, nullptr);
-  api->RegisterFunction(api, "callYielder", ProbeCallYielder, 1, nullptr);
-  api->RegisterFunction(api, "makeIter", ProbeMakeIter, 1, nullptr);
-  api->RegisterFunction(api, "iterDestroyed", ProbeIterDestroyed, 0, nullptr);
+
+  api->RegisterFunctions(api, kApiProbeModFunctions);
+
   return 0;
 }

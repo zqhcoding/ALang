@@ -6,7 +6,7 @@
 #    walked every bucket before the fix - its ForEach lambda's nonzero
 #    return only exited the lambda).
 # 2. A zero-return callback still visits every entry.
-# 3. RegisterFunctionN rejects an empty name and a duplicate name with a
+# 3. Function registration rejects an empty name and a duplicate name with a
 #    RuntimeError instead of silently overwriting.
 # 4. CallFunction with a negative argc raises a TypeError instead of
 #    building a huge argument vector.
@@ -32,7 +32,7 @@ try {
   ok = true
   assert(%"{e}".contains("empty function name"), %"empty-name error text, got: {e}")
 }
-assert(ok, "RegisterFunctionN with an empty name must raise")
+assert(ok, "registering an empty function name must raise")
 
 # 3b: duplicate name rejected (registerProbeName already exists).
 ok = false
@@ -42,7 +42,7 @@ try {
   ok = true
   assert(%"{e}".contains("already registered"), %"duplicate-name error text, got: {e}")
 }
-assert(ok, "duplicate RegisterFunctionN name must raise")
+assert(ok, "a duplicate function name must raise")
 
 # 3c: the pre-registered function still returns its own result (no overwrite
 # slipped through).

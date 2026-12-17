@@ -118,8 +118,42 @@ struct AsyncPreemptTestAccess;
 // completion paths no .al program can reach). No production use.
 struct UnobservedFaultTestAccess;
 
+// VM-private state carried behind the public module API table. The public
+// LangModuleApi holds ABI data and function pointers only. Everything that
+// changes per native call (the receiver, the coroutine frame, the resume
+// context, the pending error) and the VM back pointer live here. The public
+// part is the first member, so a LangModuleApi pointer handed to a module
+// converts back with From. Instances are created by PopulateModuleApi and
+// never freed: module cleanup callbacks may outlive the creating thread.
+// Parallel workers call through a per-thread shallow clone
+// (VM::CloneApiForThread) so that each thread mutates its own call fields.
+struct ModuleApiState {
+  LangModuleApi api;
+  VM *vm = nullptr;
+  // Namespace Object of the module this api struct belongs to. Set once by
+  // PopulateModuleApi and never changed.
+  Object *moduleNamespace = nullptr;
+  // Object the current native call is invoked on: the receiver of a method
+  // call, the object a finalizer runs for, or moduleNamespace outside a
+  // method call. Saved and restored around every native call.
+  void *receiver = nullptr;
+  void *heapFrame = nullptr;
+  void *resumeContext = nullptr;
+  // Status-form error of the current native call, consumed by the VM at the
+  // call boundary.
+  const char *pendingErrorTypeName = nullptr;
+  const char *pendingErrorMsg = nullptr;
+
+  static ModuleApiState *From(LangModuleApi *api) { return reinterpret_cast<ModuleApiState *>(api); }
+  static const ModuleApiState *From(const LangModuleApi *api) { return reinterpret_cast<const ModuleApiState *>(api); }
+  LangModuleApi *Public() { return &api; }
+};
+
+// The VM behind an api struct, for the VM-side API implementations.
+inline VM *ApiVm(LangModuleApi *api) { return ModuleApiState::From(api)->vm; }
+
 // Module API population (defined in module_api.cc)
-void PopulateModuleApi(LangModuleApi *api, VM *vm, Object *namespaceObj);
+void PopulateModuleApi(ModuleApiState *state, VM *vm, Object *namespaceObj);
 // Binds a VM-internal built-in module's functions through the standard
 // module-api machinery (no shared library; see
 // VM::EnsureNativeModuleLoaded's built-in branch). Defined in module_api.cc

@@ -4,6 +4,45 @@
 #include "lang_module.h"
 #include "blocking_queue.h"
 
+static const char *const kFsCopyArgNames[] = {"src", "dst", "preserveMeta"};
+static const char *const kFsCopyTreeArgNames[] = {"src", "dst", "followLinks"};
+static const char *const kFsMkdirArgNames[] = {"path", "recursive", "existOk", "mode"};
+static const LangFunctionReg kFsFunctions[] = {
+  {"open", FsOpen, 2, nullptr},
+  {"readFile", FsReadFile, 1, nullptr},
+  {"readBytes", FsReadBytes, 1, nullptr},
+  {"writeFile", FsWriteFile, 2, nullptr},
+  {"writeBytes", FsWriteBytes, 2, nullptr},
+  {"appendFile", FsAppendFile, 2, nullptr},
+  {"exists", FsExists, 1, nullptr},
+  {"removeFile", FsRemove, 1, nullptr},
+  {"removeTree", FsRemoveTree, 1, nullptr},
+  {"rename", FsRename, 2, nullptr},
+  // copyFile(src, dst, preserveMeta=false) -- keyword-arg enabled
+  {"copyFile", FsCopy, 3, kFsCopyArgNames},
+  // copyTree(src, dst, followLinks=false) -- keyword-arg enabled
+  {"copyTree", FsCopyTree, 3, kFsCopyTreeArgNames},
+  // mkDir(path, recursive=false, existOk=false, mode=0o755) -- keyword-arg enabled
+  {"mkDir", FsMkdir, 4, kFsMkdirArgNames},
+  {"removeDir", FsRmdir, 1, nullptr},
+  {"listDir", FsListdir, 1, nullptr},
+  {"scanDir", FsScanDir, 1, nullptr},
+  {"walk", FsWalk, 1, nullptr},
+  {"isDir", FsIsdir, 1, nullptr},
+  {"isFile", FsIsfile, 1, nullptr},
+  {"isLink", FsIslink, 1, nullptr},
+  {"isWritable", FsIsWritable, 1, nullptr},
+  {"size", FsSize, 1, nullptr},
+  {"stat", FsStat, 1, nullptr},
+  {"watch", FsWatch, 1, nullptr},
+  {"waitChange", FsWaitChange, 2, nullptr},
+  {"unwatch", FsUnwatch, 1, nullptr},
+  {"realpath", FsRealpath, 1, nullptr},
+  {"chmod", FsChmod, 2, nullptr},
+  {"touch", FsTouch, 1, nullptr},
+  {nullptr, nullptr, 0, nullptr},
+};
+
 AL_API int LangModuleInit(LangModuleApi *api) {
   if (api->version != LANG_MODULE_API_VERSION) {
     return -1;
@@ -18,57 +57,24 @@ AL_API int LangModuleInit(LangModuleApi *api) {
   // queue: the saturation fallback runs work items inline on the
   // submitting executor, and those blocking syscalls must be registered
   // quiescent for the GC safepoint quorum (no-op on pool worker threads).
-  if (api->BeginNativeWait != nullptr && api->EndNativeWait != nullptr) {
+  if (api->Vm(api)->BeginNativeWait != nullptr && api->Vm(api)->EndNativeWait != nullptr) {
     BlockingWorkQueue::Instance().SetWaitPointHooks(
-      [](void *a) { static_cast<LangModuleApi *>(a)->BeginNativeWait(static_cast<LangModuleApi *>(a)); },
-      [](void *a) { static_cast<LangModuleApi *>(a)->EndNativeWait(static_cast<LangModuleApi *>(a)); }, api);
+      [](void *a) {
+        auto *api = static_cast<LangModuleApi *>(a);
+        api->Vm(api)->BeginNativeWait(api);
+      },
+      [](void *a) {
+        auto *api = static_cast<LangModuleApi *>(a);
+        api->Vm(api)->EndNativeWait(api);
+      },
+      api);
   }
 
   // Sweep async-dispatch contexts orphaned by the completion-vs-exit race at
   // VM shutdown (ReleaseAll).
-  api->RegisterObjectMethod(api, api->namespaceObj, "__finalize", FsAsyncShutdownSweep, 0, nullptr);
+  api->RegisterObjectMethod(api, api->Module(api), "__finalize", FsAsyncShutdownSweep, 0, nullptr);
 
-  api->RegisterFunction(api, "open", FsOpen, 2, nullptr);
-  api->RegisterFunction(api, "readFile", FsReadFile, 1, nullptr);
-  api->RegisterFunction(api, "readBytes", FsReadBytes, 1, nullptr);
-  api->RegisterFunction(api, "writeFile", FsWriteFile, 2, nullptr);
-  api->RegisterFunction(api, "writeBytes", FsWriteBytes, 2, nullptr);
-  api->RegisterFunction(api, "appendFile", FsAppendFile, 2, nullptr);
-  api->RegisterFunction(api, "exists", FsExists, 1, nullptr);
-  api->RegisterFunction(api, "removeFile", FsRemove, 1, nullptr);
-  api->RegisterFunction(api, "removeTree", FsRemoveTree, 1, nullptr);
-  api->RegisterFunction(api, "rename", FsRename, 2, nullptr);
-  // copyFile(src, dst, preserveMeta=false) -- keyword-arg enabled
-  {
-    static const char *copyNames[] = {"src", "dst", "preserveMeta"};
-    api->RegisterFunction(api, "copyFile", FsCopy, 3, copyNames);
-  }
-  // copyTree(src, dst, followLinks=false) -- keyword-arg enabled
-  {
-    static const char *treeNames[] = {"src", "dst", "followLinks"};
-    api->RegisterFunction(api, "copyTree", FsCopyTree, 3, treeNames);
-  }
-  // mkDir(path, recursive=false, existOk=false, mode=0o755) -- keyword-arg enabled
-  {
-    static const char *names[] = {"path", "recursive", "existOk", "mode"};
-    api->RegisterFunction(api, "mkDir", FsMkdir, 4, names);
-  }
-  api->RegisterFunction(api, "removeDir", FsRmdir, 1, nullptr);
-  api->RegisterFunction(api, "listDir", FsListdir, 1, nullptr);
-  api->RegisterFunction(api, "scanDir", FsScanDir, 1, nullptr);
-  api->RegisterFunction(api, "walk", FsWalk, 1, nullptr);
-  api->RegisterFunction(api, "isDir", FsIsdir, 1, nullptr);
-  api->RegisterFunction(api, "isFile", FsIsfile, 1, nullptr);
-  api->RegisterFunction(api, "isLink", FsIslink, 1, nullptr);
-  api->RegisterFunction(api, "isWritable", FsIsWritable, 1, nullptr);
-  api->RegisterFunction(api, "size", FsSize, 1, nullptr);
-  api->RegisterFunction(api, "stat", FsStat, 1, nullptr);
-  api->RegisterFunction(api, "watch", FsWatch, 1, nullptr);
-  api->RegisterFunction(api, "waitChange", FsWaitChange, 2, nullptr);
-  api->RegisterFunction(api, "unwatch", FsUnwatch, 1, nullptr);
-  api->RegisterFunction(api, "realpath", FsRealpath, 1, nullptr);
-  api->RegisterFunction(api, "chmod", FsChmod, 2, nullptr);
-  api->RegisterFunction(api, "touch", FsTouch, 1, nullptr);
+  api->RegisterFunctions(api, kFsFunctions);
 
   return 0;
 }

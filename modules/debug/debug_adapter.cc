@@ -9,7 +9,7 @@ LangSlot DebugBreakPoint(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeVoid();
   }
   // Store breakpoint via SetBreakPoint API
-  api->SetBreakPoint(api, args[0].value.strVal, static_cast<int>(args[1].value.intVal));
+  api->Debug(api)->SetBreakPoint(api, args[0].value.strVal, static_cast<int>(args[1].value.intVal));
   return api->MakeVoid();
 }
 
@@ -18,21 +18,21 @@ LangSlot DebugClearBreakPoint(LangModuleApi *api, LangSlot *args, int argc) {
     api->ThrowTypedError(api, "TypeError", "clearBreakPoint requires (filename: str, lineno: int)");
     return api->MakeVoid();
   }
-  api->ClearBreakPoint(api, args[0].value.strVal, static_cast<int>(args[1].value.intVal));
+  api->Debug(api)->ClearBreakPoint(api, args[0].value.strVal, static_cast<int>(args[1].value.intVal));
   return api->MakeVoid();
 }
 
 LangSlot DebugClearAllBreakPoints(LangModuleApi *api, LangSlot *args, int argc) {
-  api->ClearAllBreakPoints(api);
+  api->Debug(api)->ClearAllBreakPoints(api);
   return api->MakeVoid();
 }
 
 LangSlot DebugBreakPoints(LangModuleApi *api, LangSlot *args, int argc) {
   // Return a list of [filename, lineno] pairs
   LangSlot list = api->MakeList(api);
-  int bpCount = api->GetBreakPointCount(api);
+  int bpCount = api->Debug(api)->GetBreakPointCount(api);
   for (int i = 0; i < bpCount; ++i) {
-    LangSlot bp = api->GetBreakPointAt(api, i);
+    LangSlot bp = api->Debug(api)->GetBreakPointAt(api, i);
     api->ListAppend(api, &list, bp);
   }
   return list;
@@ -41,26 +41,26 @@ LangSlot DebugBreakPoints(LangModuleApi *api, LangSlot *args, int argc) {
 LangSlot DebugWhere(LangModuleApi *api, LangSlot *args, int argc) {
   // Return stack trace as a list of dicts
   LangSlot list = api->MakeList(api);
-  int depth = api->GetFrameDepth(api);
+  int depth = api->Debug(api)->GetFrameDepth(api);
   for (int i = depth - 1; i >= 0; --i) {
-    LangSlot frameDict = api->GetFrameInfo(api, i);
+    LangSlot frameDict = api->Debug(api)->GetFrameInfo(api, i);
     api->ListAppend(api, &list, frameDict);
   }
   return list;
 }
 
 LangSlot DebugStep(LangModuleApi *api, LangSlot *args, int argc) {
-  api->SetDebugStepMode(api, 1);  // Step into: stop at every line
+  api->Debug(api)->SetDebugStepMode(api, 1);  // Step into: stop at every line
   return api->MakeVoid();
 }
 
 LangSlot DebugNext(LangModuleApi *api, LangSlot *args, int argc) {
-  api->SetDebugStepMode(api, 2);  // Step over: stop at next line in same frame
+  api->Debug(api)->SetDebugStepMode(api, 2);  // Step over: stop at next line in same frame
   return api->MakeVoid();
 }
 
 LangSlot DebugContinueExec(LangModuleApi *api, LangSlot *args, int argc) {
-  api->SetDebugStepMode(api, 0);  // Continue: run until next breakpoint
+  api->Debug(api)->SetDebugStepMode(api, 0);  // Continue: run until next breakpoint
   return api->MakeVoid();
 }
 
@@ -75,9 +75,9 @@ LangSlot DebugPrintExpr(LangModuleApi *api, LangSlot *args, int argc) {
   }
   // When paused in a debug callback, evaluate at the paused frame (excluding callback frames).
   // When not paused, evaluate at the topmost frame.
-  int pausedDepth = api->GetPausedFrameDepth(api);
-  int evalDepth = (pausedDepth > 0) ? (pausedDepth - 1) : (api->GetFrameDepth(api) - 1);
-  return api->EvalInFrame(api, evalDepth, args[0].value.strVal);
+  int pausedDepth = api->Debug(api)->GetPausedFrameDepth(api);
+  int evalDepth = (pausedDepth > 0) ? (pausedDepth - 1) : (api->Debug(api)->GetFrameDepth(api) - 1);
+  return api->Debug(api)->EvalInFrame(api, evalDepth, args[0].value.strVal);
 }
 
 LangSlot DebugSetHook(LangModuleApi *api, LangSlot *args, int argc) {
@@ -86,25 +86,25 @@ LangSlot DebugSetHook(LangModuleApi *api, LangSlot *args, int argc) {
   // SetDebugCallback stores any slot, so a void drops the stored function
   // (and its reference) and deactivates the hook.
   if (argc >= 1 && args[0].type == LANG_SLOT_VOID) {
-    api->SetDebugCallback(api, api->MakeVoid());
+    api->Debug(api)->SetDebugCallback(api, api->MakeVoid());
     return api->MakeVoid();
   }
   if (argc < 1 || args[0].type != LANG_SLOT_FUNCTION) {
     api->ThrowTypedError(api, "TypeError", "setHook requires a function argument (or void to clear)");
     return api->MakeVoid();
   }
-  api->SetDebugCallback(api, args[0]);
+  api->Debug(api)->SetDebugCallback(api, args[0]);
   return api->MakeVoid();
 }
 
 LangSlot DebugClearHook(LangModuleApi *api, LangSlot *args, int argc) {
   (void)args;
   (void)argc;
-  api->SetDebugCallback(api, api->MakeVoid());
+  api->Debug(api)->SetDebugCallback(api, api->MakeVoid());
   return api->MakeVoid();
 }
 
-LangSlot DebugGetHook(LangModuleApi *api, LangSlot *args, int argc) { return api->GetDebugCallback(api); }
+LangSlot DebugGetHook(LangModuleApi *api, LangSlot *args, int argc) { return api->Debug(api)->GetDebugCallback(api); }
 
 // debug.locals(frameDepth=0) — returns dict of local variables at the
 // specified call frame depth (0 = innermost user frame).
@@ -118,7 +118,7 @@ LangSlot DebugLocals(LangModuleApi *api, LangSlot *args, int argc) {
     depth = static_cast<int>(args[0].value.intVal);
   }
   // Use GetFrameInfo which returns a dict with a "locals" sub-dict
-  int totalDepth = api->GetFrameDepth(api);
+  int totalDepth = api->Debug(api)->GetFrameDepth(api);
   if (totalDepth <= 0) {
     return api->MakeDict(api);
   }
@@ -126,7 +126,7 @@ LangSlot DebugLocals(LangModuleApi *api, LangSlot *args, int argc) {
   if (frameIndex < 0) {
     frameIndex = 0;
   }
-  LangSlot frameInfo = api->GetFrameInfo(api, frameIndex);
+  LangSlot frameInfo = api->Debug(api)->GetFrameInfo(api, frameIndex);
   // GetFrameInfo returns a dict with "locals" key
   if (frameInfo.type == LANG_SLOT_OBJECT) {
     LangSlot locals = api->GetAttr(api, frameInfo.value.objVal, "locals");
@@ -139,6 +139,6 @@ LangSlot DebugLocals(LangModuleApi *api, LangSlot *args, int argc) {
 
 // debug.runUntilBreak() — continue execution until next breakpoint/step
 LangSlot DebugRunUntilBreak(LangModuleApi *api, LangSlot *args, int argc) {
-  api->SetDebugStepMode(api, 0);  // Continue: run until next breakpoint
+  api->Debug(api)->SetDebugStepMode(api, 0);  // Continue: run until next breakpoint
   return api->MakeVoid();
 }

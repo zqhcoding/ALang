@@ -153,7 +153,32 @@ void StubRegisterObjectMethod(LangModuleApi *, void *, const char *name, LangNat
   StubRegisterFunction(nullptr, name, nullptr, argCount, argNames);
 }
 
+void StubRegisterFunctions(LangModuleApi *api, const LangFunctionReg *regs) {
+  if (regs == nullptr) {
+    return;
+  }
+  for (const LangFunctionReg *reg = regs; reg->name != nullptr; ++reg) {
+    StubRegisterFunction(api, reg->name, reg->func, reg->argCount, reg->argNames);
+  }
+}
+
+// Inert domain table: every entry is null, so a module that checks an entry
+// for nullptr before using it at registration time skips the hook.
+template <typename T>
+const T *StubTable(LangModuleApi *) {
+  static const T kTable = [] {
+    T table{};
+    table.structSize = sizeof(T);
+    return table;
+  }();
+  return &kTable;
+}
+
 bool StubFalse(LangModuleApi *) { return false; }
+
+// No object model behind the recording api: the receiver and the module
+// namespace do not exist while signatures are recorded.
+void *StubNullContext(LangModuleApi *) { return nullptr; }
 
 LangSlot StubGetAttr(LangModuleApi *, void *, const char *) {
   LangSlot s{};
@@ -168,8 +193,12 @@ LangSlot StubGetAttr(LangModuleApi *, void *, const char *) {
 void PopulateRecordingApi(LangModuleApi *api) {
   std::memset(api, 0, sizeof(*api));
   api->version = LANG_MODULE_API_VERSION;
-  api->RegisterFunction = StubRegisterFunction;
+  api->structSize = sizeof(LangModuleApi);
+  api->RegisterFunctions = StubRegisterFunctions;
   api->RegisterObjectMethod = StubRegisterObjectMethod;
+  api->Coro = StubTable<LangCoroApi>;
+  api->Debug = StubTable<LangDebugApi>;
+  api->Vm = StubTable<LangVmApi>;
   api->MakeInt = StubMakeInt;
   api->MakeFloat = StubMakeFloat;
   api->MakeBool = StubMakeBool;
@@ -183,6 +212,8 @@ void PopulateRecordingApi(LangModuleApi *api) {
   api->MakeBytes = nullptr;  // never needed at registration time
   api->GetAttr = StubGetAttr;
   api->IsVmShuttingDown = StubFalse;
+  api->Receiver = StubNullContext;
+  api->Module = StubNullContext;
 }
 
 cJSON *RegistryToJson(const std::string &moduleName, const NativeRegistry &reg) {

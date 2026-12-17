@@ -1,4 +1,4 @@
-# Test: native function keyword arguments (RegisterFunctionN)
+# Test: native function keyword arguments (registration argNames)
 # Functions registered WITHOUT parameter names must keep rejecting kwargs.
 import testNativeMod
 

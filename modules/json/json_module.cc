@@ -2,33 +2,33 @@
 #include "json_edit.h"
 #include "lang_module.h"
 
+static const char *const kJsonParseArgNames[] = {"text", "jsonc"};
+static const char *const kJsonStringifyArgNames[] = {"value", "indent", "sortKeys"};
+static const char *const kJsonScanArgNames[] = {"text"};
+static const char *const kJsonLocateArgNames[] = {"text", "path"};
+static const char *const kJsonEditArgNames[] = {"text", "edits"};
+static const char *const kJsonModifyArgNames[] = {"text", "ops"};
+static const LangFunctionReg kJsonFunctions[] = {
+  // Keyword-arg enabled registrations (signatures accept keyword args):
+  //   parse(text, jsonc=true), stringify(value, indent=void, sortKeys=false)
+  {"parse", JsonParse, 2, kJsonParseArgNames},
+  {"stringify", JsonStringify, 3, kJsonStringifyArgNames},
+  {"dumps", JsonDumps, 3, kJsonStringifyArgNames},
+  {"loads", JsonLoads, 2, kJsonParseArgNames},
+  // Text-level JSONC edit API (comment/format preserving saves).
+  {"scan", JsonScan, 1, kJsonScanArgNames},
+  {"locate", JsonLocate, 2, kJsonLocateArgNames},
+  {"edit", JsonEdit, 2, kJsonEditArgNames},
+  {"modify", JsonModify, 2, kJsonModifyArgNames},
+  {nullptr, nullptr, 0, nullptr},
+};
+
 AL_API int LangModuleInit(LangModuleApi *api) {
   if (api->version != LANG_MODULE_API_VERSION) {
     return -1;
   }
 
-  // Keyword-arg enabled registrations (signatures accept keyword args):
-  //   parse(text, jsonc=true), stringify(value, indent=void, sortKeys=false)
-  {
-    static const char *parseNames[] = {"text", "jsonc"};
-    api->RegisterFunction(api, "parse", JsonParse, 2, parseNames);
-    static const char *stringifyNames[] = {"value", "indent", "sortKeys"};
-    api->RegisterFunction(api, "stringify", JsonStringify, 3, stringifyNames);
-    api->RegisterFunction(api, "dumps", JsonDumps, 3, stringifyNames);
-    api->RegisterFunction(api, "loads", JsonLoads, 2, parseNames);
-  }
-
-  // Text-level JSONC edit API (comment/format preserving saves).
-  {
-    static const char *scanNames[] = {"text"};
-    api->RegisterFunction(api, "scan", JsonScan, 1, scanNames);
-    static const char *locateNames[] = {"text", "path"};
-    api->RegisterFunction(api, "locate", JsonLocate, 2, locateNames);
-    static const char *editNames[] = {"text", "edits"};
-    api->RegisterFunction(api, "edit", JsonEdit, 2, editNames);
-    static const char *modifyNames[] = {"text", "ops"};
-    api->RegisterFunction(api, "modify", JsonModify, 2, modifyNames);
-  }
+  api->RegisterFunctions(api, kJsonFunctions);
 
   return 0;
 }

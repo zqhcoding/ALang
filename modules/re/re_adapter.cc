@@ -254,7 +254,7 @@ static LangSlot BuildMatchObject(LangModuleApi *api, StrView text, pcre2_match_d
   api->SetAttr(api, obj.value.objVal, "__text", api->MakeString(text.ptr, text.len));
   api->SetAttr(api, obj.value.objVal, "string", api->MakeString(text.ptr, text.len));
   // Source compiled RegexObject (.re); void when built by module-level functions.
-  // The slot is a raw borrow of the receiver (api->namespaceObj) - the module
+  // The slot is a raw borrow of the receiver (api->Receiver(api)) - the module
   // holds no pin for it - so the back-reference must go through the
   // non-consuming sink; SetAttr would release a handout pin nobody took and
   // drift the regex refcount toward a premature free.
@@ -870,10 +870,10 @@ LangSlot ReCompile(LangModuleApi *api, LangSlot *args, int argc) {
 // ========== Match object method implementations ==========
 
 // These are called from match_object.method() context.
-// api->namespaceObj is the match object.
+// api->Receiver(api) is the match object.
 
 LangSlot ReMatchGroup(LangModuleApi *api, LangSlot *args, int argc) {
-  void *matchObj = api->namespaceObj;
+  void *matchObj = api->Receiver(api);
   if (matchObj == nullptr) {
     return MakeVoidResult();
   }
@@ -911,7 +911,7 @@ LangSlot ReMatchGroup(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 LangSlot ReMatchGroups(LangModuleApi *api, LangSlot *args, int argc) {
-  void *matchObj = api->namespaceObj;
+  void *matchObj = api->Receiver(api);
   if (matchObj == nullptr) {
     return MakeVoidResult();
   }
@@ -946,7 +946,7 @@ LangSlot ReMatchGroups(LangModuleApi *api, LangSlot *args, int argc) {
 // groupDict() — dict of capture groups keyed by index (1-based ints).
 // Named-group support is pending; keys are numeric.
 LangSlot ReMatchGroupDict(LangModuleApi *api, LangSlot *args, int argc) {
-  void *matchObj = api->namespaceObj;
+  void *matchObj = api->Receiver(api);
   if (matchObj == nullptr) {
     return MakeVoidResult();
   }
@@ -964,7 +964,7 @@ LangSlot ReMatchGroupDict(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 LangSlot ReMatchStart(LangModuleApi *api, LangSlot *args, int argc) {
-  void *matchObj = api->namespaceObj;
+  void *matchObj = api->Receiver(api);
   if (matchObj == nullptr) {
     return MakeVoidResult();
   }
@@ -1001,7 +1001,7 @@ LangSlot ReMatchStart(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 LangSlot ReMatchEnd(LangModuleApi *api, LangSlot *args, int argc) {
-  void *matchObj = api->namespaceObj;
+  void *matchObj = api->Receiver(api);
   if (matchObj == nullptr) {
     return MakeVoidResult();
   }
@@ -1038,7 +1038,7 @@ LangSlot ReMatchEnd(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 LangSlot ReMatchSpan(LangModuleApi *api, LangSlot *args, int argc) {
-  void *matchObj = api->namespaceObj;
+  void *matchObj = api->Receiver(api);
   if (matchObj == nullptr) {
     return MakeVoidResult();
   }
@@ -1101,13 +1101,13 @@ static bool GetRegexPatternAndFlags(LangModuleApi *api, void *regexObj, StrView 
 
 // ========== Compiled regex object method implementations ==========
 // These are called from regex_object.method() context.
-// api->namespaceObj is the compiled regex object.
+// api->Receiver(api) is the compiled regex object.
 // args[0] is the string argument.
 
 static bool GetRegexTextArg(LangSlot *args, int argc, StrView *text) { return GetStrArg(args, argc, 0, text); }
 
 LangSlot ReRegexSearch(LangModuleApi *api, LangSlot *args, int argc) {
-  void *regexObj = api->namespaceObj;
+  void *regexObj = api->Receiver(api);
   if (regexObj == nullptr) {
     return MakeVoidResult();
   }
@@ -1130,7 +1130,7 @@ LangSlot ReRegexSearch(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 LangSlot ReRegexMatch(LangModuleApi *api, LangSlot *args, int argc) {
-  void *regexObj = api->namespaceObj;
+  void *regexObj = api->Receiver(api);
   if (regexObj == nullptr) {
     return MakeVoidResult();
   }
@@ -1153,7 +1153,7 @@ LangSlot ReRegexMatch(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 LangSlot ReRegexFullMatch(LangModuleApi *api, LangSlot *args, int argc) {
-  void *regexObj = api->namespaceObj;
+  void *regexObj = api->Receiver(api);
   if (regexObj == nullptr) {
     return MakeVoidResult();
   }
@@ -1176,7 +1176,7 @@ LangSlot ReRegexFullMatch(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 LangSlot ReRegexFindAll(LangModuleApi *api, LangSlot *args, int argc) {
-  void *regexObj = api->namespaceObj;
+  void *regexObj = api->Receiver(api);
   if (regexObj == nullptr) {
     return MakeVoidResult();
   }
@@ -1308,7 +1308,7 @@ static void ReRegexFindIterDestroy(void *userCtx) {
 }
 
 LangSlot ReRegexFindIter(LangModuleApi *api, LangSlot *args, int argc) {
-  void *regexObj = api->namespaceObj;
+  void *regexObj = api->Receiver(api);
   if (regexObj == nullptr) {
     return MakeVoidResult();
   }
@@ -1354,7 +1354,7 @@ LangSlot ReRegexFindIter(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 LangSlot ReRegexSub(LangModuleApi *api, LangSlot *args, int argc) {
-  void *regexObj = api->namespaceObj;
+  void *regexObj = api->Receiver(api);
   if (regexObj == nullptr) {
     return MakeVoidResult();
   }
@@ -1391,7 +1391,7 @@ LangSlot ReRegexSub(LangModuleApi *api, LangSlot *args, int argc) {
 // RegexObject.subn(replacement, text) -> [resultString, count]: the object
 // form of re.subn. Same substitution engine; SPEC lists it beside .sub.
 LangSlot ReRegexSubN(LangModuleApi *api, LangSlot *args, int argc) {
-  void *regexObj = api->namespaceObj;
+  void *regexObj = api->Receiver(api);
   if (regexObj == nullptr) {
     return MakeVoidResult();
   }
@@ -1428,7 +1428,7 @@ LangSlot ReRegexSubN(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 LangSlot ReRegexSplit(LangModuleApi *api, LangSlot *args, int argc) {
-  void *regexObj = api->namespaceObj;
+  void *regexObj = api->Receiver(api);
   if (regexObj == nullptr) {
     return MakeVoidResult();
   }

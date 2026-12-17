@@ -81,7 +81,7 @@ void CtxRelease(FsWaitCtx *ctx) {
 void WakePosted(void *rawCtx) {
   auto *ctx = static_cast<FsWaitCtx *>(rawCtx);
   LangModuleApi *api = ctx->api;
-  api->CoroUnblockByContext(api, ctx);
+  api->Coro(api)->CoroUnblockByContext(api, ctx);
   CtxRelease(ctx);
 }
 

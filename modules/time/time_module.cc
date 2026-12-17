@@ -2,6 +2,22 @@
 #include "lang_module.h"
 #include "blocking_queue.h"
 
+static const LangFunctionReg kTimeFunctions[] = {
+  {"time", TimeTime, 0, nullptr},
+  {"timeMs", TimeTimeMs, 0, nullptr},
+  {"timeNs", TimeTimeNs, 0, nullptr},
+  {"sleep", TimeSleep, 1, nullptr},
+  {"strftime", TimeStrftime, 2, nullptr},
+  {"localTime", TimeLocaltime, 1, nullptr},
+  {"gmTime", TimeGmtime, 1, nullptr},
+  {"clock", TimeClock, 0, nullptr},
+  {"monotonic", TimeMonotonic, 0, nullptr},
+  {"monotonicMs", TimeMonotonicMs, 0, nullptr},
+  {"monotonicNs", TimeMonotonicNs, 0, nullptr},
+  {"now", TimeNow, 0, nullptr},
+  {nullptr, nullptr, 0, nullptr},
+};
+
 AL_API int LangModuleInit(LangModuleApi *api) {
   if (api->version != LANG_MODULE_API_VERSION) {
     return -1;
@@ -11,24 +27,20 @@ AL_API int LangModuleInit(LangModuleApi *api) {
   // queue: the saturation fallback runs work items inline on the
   // submitting executor, and those blocking syscalls must be registered
   // quiescent for the GC safepoint quorum (no-op on pool worker threads).
-  if (api->BeginNativeWait != nullptr && api->EndNativeWait != nullptr) {
+  if (api->Vm(api)->BeginNativeWait != nullptr && api->Vm(api)->EndNativeWait != nullptr) {
     BlockingWorkQueue::Instance().SetWaitPointHooks(
-      [](void *a) { static_cast<LangModuleApi *>(a)->BeginNativeWait(static_cast<LangModuleApi *>(a)); },
-      [](void *a) { static_cast<LangModuleApi *>(a)->EndNativeWait(static_cast<LangModuleApi *>(a)); }, api);
+      [](void *a) {
+        auto *api = static_cast<LangModuleApi *>(a);
+        api->Vm(api)->BeginNativeWait(api);
+      },
+      [](void *a) {
+        auto *api = static_cast<LangModuleApi *>(a);
+        api->Vm(api)->EndNativeWait(api);
+      },
+      api);
   }
 
-  api->RegisterFunction(api, "time", TimeTime, 0, nullptr);
-  api->RegisterFunction(api, "timeMs", TimeTimeMs, 0, nullptr);
-  api->RegisterFunction(api, "timeNs", TimeTimeNs, 0, nullptr);
-  api->RegisterFunction(api, "sleep", TimeSleep, 1, nullptr);
-  api->RegisterFunction(api, "strftime", TimeStrftime, 2, nullptr);
-  api->RegisterFunction(api, "localTime", TimeLocaltime, 1, nullptr);
-  api->RegisterFunction(api, "gmTime", TimeGmtime, 1, nullptr);
-  api->RegisterFunction(api, "clock", TimeClock, 0, nullptr);
-  api->RegisterFunction(api, "monotonic", TimeMonotonic, 0, nullptr);
-  api->RegisterFunction(api, "monotonicMs", TimeMonotonicMs, 0, nullptr);
-  api->RegisterFunction(api, "monotonicNs", TimeMonotonicNs, 0, nullptr);
-  api->RegisterFunction(api, "now", TimeNow, 0, nullptr);
+  api->RegisterFunctions(api, kTimeFunctions);
 
   return 0;
 }

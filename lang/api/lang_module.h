@@ -121,53 +121,231 @@ typedef struct LangFuncRef LangFuncRef;
 // Returns a LangSlot value.
 typedef LangSlot (*LangNativeFunc)(struct LangModuleApi *api, LangSlot *args, int argc);
 
+// ---------- Function registration table ----------
+// One row per module-level function. A table ends with a row whose name is
+// nullptr. argNames is an array of argCount C-strings in declaration order
+// and enables keyword arguments at call sites; pass nullptr when the
+// function takes no named parameters. The name and argument-name strings
+// are copied while RegisterFunctions runs, so they only need to stay valid
+// for that call (string literals and static arrays always qualify).
+typedef struct LangFunctionReg {
+  const char *name;
+  LangNativeFunc func;
+  int argCount;
+  const char *const *argNames;
+} LangFunctionReg;
+
+// ---------- Domain tables ----------
+// The core table (LangModuleApi) is frozen. New capability is expressed with
+// flags and option structs first, then by appending entries to a domain
+// table. Every domain table starts with structSize, the number of bytes the
+// VM that built the table filled in. A module built against a newer header
+// than the VM compares structSize with the size of its own table type and
+// refuses to load when the VM's table is shorter, instead of reading
+// entries the VM never set.
+
+// Coroutine state of the native call in progress, and the park/wake entries
+// for native functions that wait on I/O.
+typedef struct LangCoroApi {
+  size_t structSize;
+
+  // HeapFrame of the coroutine running the current native call, or nullptr
+  // outside a coroutine context.
+  void *(*Frame)(struct LangModuleApi *api);
+
+  // Context pointer the parked call saved with the block entry. It is set
+  // only when the native call is re-dispatched after its wait completed
+  // (nullptr on the first dispatch): a native function checks it to tell
+  // the resume branch from the first branch.
+  void *(*ResumeContext)(struct LangModuleApi *api);
+
+  // Replace the resume context of the current native call. A function that
+  // handles a resume and then parks again in the same invocation clears it
+  // first (pass nullptr): the block entries treat a set resume context as
+  // the resume of the earlier wait and return without parking.
+  void (*SetResumeContext)(struct LangModuleApi *api, void *ioContext);
+
+  // Park the calling coroutine until an I/O completion resumes it
+  // (Go-style automatic yield). Call from a native function when it needs to
+  // wait for I/O. ioContext: opaque pointer saved for resume - native func
+  // can store state here. Returns: 0 on first call (yield happened), 1 on
+  // resume (I/O ready). On first call: native func should save state in
+  // ioContext and return MakeVoid(). On resume: the native func is re-called,
+  // and ResumeContext returns the previously saved ioContext.
+  // cleanup pairs the park with a per-call cleanup function: the VM invokes
+  // cleanup(ctx) on shutdown if the coroutine is abandoned in CORO_WAITING
+  // state. Use it whenever ioContext is heap-allocated and owned by the
+  // module (otherwise it leaks at process exit); pass nullptr when the
+  // context is only borrowed.
+  int (*CoroBlockWithCleanup)(struct LangModuleApi *api, void *ioContext, void (*cleanup)(void *ctx));
+
+  // Like CoroBlockWithCleanup, plus a cancel-time hook: abandon runs when
+  // the parked coroutine is cancelled (the resume will never come), letting
+  // the module cancel its wake sources (timers / fd watchers) and drop its
+  // park reference immediately. Runs on any thread; must not throw. Pass
+  // nullptr when the module cannot safely release mid-run (the shutdown
+  // cleanup then applies, and the context stays alive until then). The
+  // entry is consumed either way - it is never reinterpreted as a resume
+  // context by a later native call.
+  int (*CoroBlockWithAbandon)(struct LangModuleApi *api, void *ioContext, void (*cleanup)(void *ctx),
+                              void (*abandon)(void *ctx));
+
+  // Unblock(Resume) a coroutine from I/O-waiting state.
+  // Called inside an event-loop callback when an I/O event completes.
+  // Sets hf->state = CORO_READY, adds hf back to readyQueue_.
+  // Returns 0 when the wakeup was delivered, 1 when it was REJECTED as a
+  // foreign/stale wakeup: the coroutine is not in CORO_WAITING, or its
+  // pending native wait (coroNativeContext) does not match ioContext (it is
+  // parked on a different wait, e.g. an inner cooperative-stdout park inside
+  // a callback invoked by an earlier resume). A rejected wakeup MUST be
+  // re-posted by the module (or dropped when the operation is known
+  // finished) - otherwise the chunk/event it announces is lost.
+  int (*CoroUnblock)(struct LangModuleApi *api, void *hf, void *ioContext);
+
+  // Frame-pointer-free wake: unblock every coroutine whose registered native
+  // park (CoroBlockWithCleanup) holds ioContext. Use this instead of caching
+  // a frame pointer in module memory when the wake fires long after the park
+  // (close vs parked recv): a cached frame pointer has no lifetime guarantee
+  // once the parked coroutine resumed and completed. The close path stages
+  // its completion marker on the context FIRST, then calls this - a park
+  // that is not yet registered observes the marker via its own post-park
+  // check. Requires the park to have used CoroBlockWithCleanup.
+  int (*CoroUnblockByContext)(struct LangModuleApi *api, void *ioContext);
+
+  // Drop every staged early wake matching (heapFrame, ioContext) - the
+  // revocation hook for freeing a coroutine wait context. A completion that
+  // arrived while the coroutine was RUNNING mid-native is staged in the VM
+  // with the raw context pointer; once the module frees that context, a
+  // replay against a future wait whose context reuses the address would
+  // deliver freed memory as the resume context. Call this BEFORE freeing the
+  // context (the coroutine frame pointer the module parked with, plus the
+  // context pointer itself). Unclaimed completions re-arm by module protocol
+  // (re-post on rejection) or are intentionally dropped (the wait is over).
+  void (*CancelStagedNativeWake)(struct LangModuleApi *api, void *heapFrame, void *ioContext);
+} LangCoroApi;
+
+// Breakpoints, stepping, frame inspection and the trace hook.
+typedef struct LangDebugApi {
+  size_t structSize;
+
+  // Install or clear the trace hook function (sys.setTrace). When active,
+  // the VM calls the hook at call/line/return/exception events.
+  // Pass a LANG_SLOT_FUNCTION to install, or LANG_SLOT_VOID to clear.
+  void (*SetTraceHook)(struct LangModuleApi *api, LangSlot func);
+
+  // Set breakpoint at file:line (adds to VM breakpoint table)
+  void (*SetBreakPoint)(struct LangModuleApi *api, const char *filename, int lineno);
+  // Remove breakpoint at file:line
+  void (*ClearBreakPoint)(struct LangModuleApi *api, const char *filename, int lineno);
+  // Remove all breakpoints
+  void (*ClearAllBreakPoints)(struct LangModuleApi *api);
+  // Get number of active breakpoints
+  int (*GetBreakPointCount)(struct LangModuleApi *api);
+  // Get breakpoint at index (returns LANG_SLOT_OBJECT dict with "file" and "lineno" keys)
+  LangSlot (*GetBreakPointAt)(struct LangModuleApi *api, int index);
+  // Get current frame depth (call stack size)
+  int (*GetFrameDepth)(struct LangModuleApi *api);
+  // Get paused frame depth (frame depth at breakpoint/step trigger, excluding callback frames)
+  int (*GetPausedFrameDepth)(struct LangModuleApi *api);
+  // Get frame info dict at depth (contains filename, lineno, codeName, codeType, locals dict)
+  LangSlot (*GetFrameInfo)(struct LangModuleApi *api, int depth);
+  // Evaluate expression string in context of frame at depth
+  LangSlot (*EvalInFrame)(struct LangModuleApi *api, int depth, const char *expr);
+  // Set debug stepping mode: 0=continue, 1=step into, 2=step over
+  void (*SetDebugStepMode)(struct LangModuleApi *api, int mode);
+  // Set the debug callback function (called when breakpoint/step triggers)
+  // Pass LANG_SLOT_FUNCTION to install, LANG_SLOT_VOID to clear.
+  void (*SetDebugCallback)(struct LangModuleApi *api, LangSlot func);
+  // Get the currently installed debug callback
+  LangSlot (*GetDebugCallback)(struct LangModuleApi *api);
+} LangDebugApi;
+
+// Script environment, thread identity and the native-wait bracket of the
+// running VM.
+typedef struct LangVmApi {
+  size_t structSize;
+
+  // Get script argv as a list (argv[0] = script filename, argv[1..] = script options)
+  LangSlot (*GetScriptArgv)(struct LangModuleApi *api);
+  // Get script named opts as a dict (--key value / --key=value pairs)
+  LangSlot (*GetScriptOpts)(struct LangModuleApi *api);
+
+  // Return the canonical entry directory of the running script as a fresh
+  // string slot (the primary module search root, kept in sync with the
+  // import resolver's search order); an empty string when unavailable.
+  // sys.path() reports it as its first entry.
+  LangSlot (*GetEntryDirectory)(struct LangModuleApi *api);
+
+  // Return a list of loaded module names (for sys.modules()).
+  LangSlot (*GetLoadedModules)(struct LangModuleApi *api);
+
+  // Return the current coroutine id (0 when not running inside a coroutine).
+  uint64_t (*GetCoroutineId)(void);
+
+  // Return a per-process-stable thread id for log correlation.
+  uint64_t (*GetThreadId)(void);
+
+  // Wrap a long BLOCKING syscall executed inline on an executor thread (no
+  // coroutine park available): BeginNativeWait registers the calling executor
+  // as quiescent - it counts toward the GC safepoint quorum while blocked, so
+  // a barrier round requested during the wait proceeds without it - and
+  // EndNativeWait releases the registration, first draining any GC round that
+  // ran or was requested while the thread was blocked. CONTRACT: the wrapped
+  // region must not touch the GC heap (pure syscall wait only - the blocking
+  // call itself and non-GC buffer shuffling; build results after End).
+  // Calls from non-executor threads (work queues, module unit tests,
+  // embedders without a scheduler) and from the collecting thread itself are
+  // transparent no-ops.
+  void (*BeginNativeWait)(struct LangModuleApi *api);
+  void (*EndNativeWait)(struct LangModuleApi *api);
+
+  // Console window resize hook (Windows SIGWINCH equivalent). The VM drains
+  // console input records on its stdin paths and would discard a
+  // WINDOW_BUFFER_SIZE_EVENT there as a non-character record. Modules that
+  // surface resize events register a callback so the drained record reaches
+  // them instead of being lost: the VM invokes cb(ctx) on the VM thread when
+  // such a record is consumed. Coalescing is the receiver's job (a resize
+  // storm must collapse into one wake). Pass cb == nullptr to unregister.
+  // Never fires on POSIX (SIGWINCH arrives through the kernel); the entry is
+  // populated there too but stays inert.
+  void (*SetWindowResizeHook)(struct LangModuleApi *api, void (*cb)(void *ctx), void *ctx);
+} LangVmApi;
+
 // ---------- Module API struct ----------
 // Passed to LangModuleInit. Contains function pointers for registering
 // functions, creating values, driving coroutines, and querying execution
-// governance. The struct is grouped by topic; downstream native-module
-// builds vendor this header byte-identical and rebuild against it, so the
-// member layout is agreed by the copied header, not by the version macro.
-// Parameter convention: slots whose VM-side implementation needs VM or heap
-// access take the api pointer as their first parameter; pure value packing
-// (MakeInt/MakeFloat/MakeBool/MakeString/MakeVoid/MakeBytes/MakePtr), the
-// default event-loop transport entries, and the thread-id queries do not.
+// governance, plus getters for the domain tables. Parameter convention: slots
+// whose VM-side implementation needs VM or heap access take the api pointer
+// as their first parameter; pure value packing (MakeInt/MakeFloat/MakeBool/
+// MakeString/MakeVoid/MakeBytes/MakePtr), the default event-loop transport
+// entries, and the thread-id queries do not.
 typedef struct LangModuleApi LangModuleApi;
 
 struct LangModuleApi {
   // === ABI data ===
 
+  // Number of bytes of this struct the VM filled in (sizeof(LangModuleApi)
+  // for the VM's build). A module built against a newer header compares it
+  // with sizeof(LangModuleApi) and refuses to load when the VM's struct is
+  // shorter. The domain tables carry the same field for the same check.
+  size_t structSize;
+
   // API version, validated on module load
   int version;
 
-  // INTERNAL - VM back pointer. Module code must not dereference it; it
-  // exists so the VM-side API implementations can reach their VM.
-  void *vm;
-
-  // Module namespace Object being populated
-  void *namespaceObj;
-
-  // Current coroutine HeapFrame (nullptr if not in coroutine context)
-  void *heapFrame;
-
-  // Resume context: set by VM on coroutine resume (nullptr on first call)
-  void *resumeContext;
-
   // === Registration ===
 
-  // Register a native function into the current module namespace, with
-  // parameter names (enables keyword arguments at call sites, e.g.
-  // foo(x=1)). argNames is an array of argCount C-strings in declaration
-  // order, or nullptr when the function takes no named parameters. On
-  // keyword calls, absent optional parameters are delivered as MakeVoid()
-  // slots so the native can detect them by type/argc. Throws a RuntimeError
-  // when name is null/empty or already registered (no silent overwrite).
-  void (*RegisterFunction)(LangModuleApi *api, const char *name, LangNativeFunc func, int argCount,
-                           const char *const *argNames);
+  // Register every function of a null-terminated table into the current
+  // module namespace. The duplicate-name and empty-name rules are the same
+  // as for a single registration: an empty name or a name that is already
+  // registered throws a RuntimeError and stops the registration, so the
+  // functions before the offending row stay registered.
+  void (*RegisterFunctions)(LangModuleApi *api, const LangFunctionReg *regs);
 
   // Register a native function as a method on an arbitrary object, WITH
-  // parameter names. Similar to RegisterFunction but for any object, not
+  // parameter names. Similar to RegisterFunctions but for any object, not
   // just the module namespace. When called as obj.method(args...),
-  // api->namespaceObj is set to obj. argNames follows RegisterFunction.
+  // api->Receiver(api) returns obj. argNames follows LangFunctionReg.
   void (*RegisterObjectMethod)(LangModuleApi *api, void *obj, const char *name, LangNativeFunc func, int argCount,
                                const char *const *argNames);
 
@@ -245,54 +423,7 @@ struct LangModuleApi {
   // Returns: 0 = plain object, 1 = array/list, 2 = dict, 3 = set.
   int (*GetContainerKind)(LangModuleApi *api, void *obj);
 
-  // === Coroutines ===
-
-  // Park the calling coroutine until an I/O completion resumes it
-  // (Go-style automatic yield). Call from a native function when it needs to
-  // wait for I/O. ioContext: opaque pointer saved for resume - native func
-  // can store state here. Returns: 0 on first call (yield happened), 1 on
-  // resume (I/O ready). On first call: native func should save state in
-  // ioContext and return MakeVoid(). On resume: the native func is re-called,
-  // and api->resumeContext contains the previously saved ioContext.
-  // cleanup pairs the park with a per-call cleanup function: the VM invokes
-  // cleanup(ctx) on shutdown if the coroutine is abandoned in CORO_WAITING
-  // state. Use it whenever ioContext is heap-allocated and owned by the
-  // module (otherwise it leaks at process exit); pass nullptr when the
-  // context is only borrowed.
-  int (*CoroBlockWithCleanup)(LangModuleApi *api, void *ioContext, void (*cleanup)(void *ctx));
-
-  // Like CoroBlockWithCleanup, plus a cancel-time hook: abandon runs when
-  // the parked coroutine is cancelled (the resume will never come), letting
-  // the module cancel its wake sources (timers / fd watchers) and drop its
-  // park reference immediately. Runs on any thread; must not throw. Pass
-  // nullptr when the module cannot safely release mid-run (the shutdown
-  // cleanup then applies, and the context stays alive until then). The
-  // entry is consumed either way - it is never reinterpreted as a resume
-  // context by a later native call.
-  int (*CoroBlockWithAbandon)(LangModuleApi *api, void *ioContext, void (*cleanup)(void *ctx),
-                              void (*abandon)(void *ctx));
-
-  // Unblock(Resume) a coroutine from I/O-waiting state.
-  // Called inside an event-loop callback when an I/O event completes.
-  // Sets hf->state = CORO_READY, adds hf back to readyQueue_.
-  // Returns 0 when the wakeup was delivered, 1 when it was REJECTED as a
-  // foreign/stale wakeup: the coroutine is not in CORO_WAITING, or its
-  // pending native wait (coroNativeContext) does not match ioContext (it is
-  // parked on a different wait, e.g. an inner cooperative-stdout park inside
-  // a callback invoked by an earlier resume). A rejected wakeup MUST be
-  // re-posted by the module (or dropped when the operation is known
-  // finished) - otherwise the chunk/event it announces is lost.
-  int (*CoroUnblock)(LangModuleApi *api, void *hf, void *ioContext);
-
-  // Frame-pointer-free wake: unblock every coroutine whose registered native
-  // park (CoroBlockWithCleanup) holds ioContext. Use this instead of caching
-  // a frame pointer in module memory when the wake fires long after the park
-  // (close vs parked recv): a cached frame pointer has no lifetime guarantee
-  // once the parked coroutine resumed and completed. The close path stages
-  // its completion marker on the context FIRST, then calls this - a park
-  // that is not yet registered observes the marker via its own post-park
-  // check. Requires the park to have used CoroBlockWithCleanup.
-  int (*CoroUnblockByContext)(LangModuleApi *api, void *ioContext);
+  // === Calls from native code ===
 
   // Spawn a child coroutine on the parallel scheduler. The completion
   // callback fires exactly once at CORO_DONE with the result slot; 'faulted'
@@ -302,17 +433,6 @@ struct LangModuleApi {
   // argument vector.
   LangSlot (*SpawnFunctionCoro)(LangModuleApi *api, LangSlot func, LangSlot *args, int argc, void *onCompleteCtx,
                                 void (*onComplete)(void *ctx, LangSlot *result, bool faulted));
-
-  // Drop every staged early wake matching (heapFrame, ioContext) - the
-  // revocation hook for freeing a coroutine wait context. A completion that
-  // arrived while the coroutine was RUNNING mid-native is staged in the VM
-  // with the raw context pointer; once the module frees that context, a
-  // replay against a future wait whose context reuses the address would
-  // deliver freed memory as resumeContext. Call this BEFORE freeing the
-  // context (the coroutine frame pointer the module parked with, plus the
-  // context pointer itself). Unclaimed completions re-arm by module protocol
-  // (re-post on rejection) or are intentionally dropped (the wait is over).
-  void (*CancelStagedNativeWake)(LangModuleApi *api, void *heapFrame, void *ioContext);
 
   // Process-wide VM teardown latch for detached background threads: a
   // module's bg thread (async connect, DNS, work-queue completion) outlives
@@ -450,60 +570,7 @@ struct LangModuleApi {
   // call discards the slot; the re-dispatched invocation reports again).
   void (*SetPendingError)(LangModuleApi *api, const char *typeName, const char *msg);
 
-  // INTERNAL bookkeeping for SetPendingError: the per-invocation pending
-  // error, consumed by the VM at the native-call boundary. Never read or
-  // write these from module code.
-  const char *pendingErrorTypeName;
-  const char *pendingErrorMsg;
-
-  // === Trace / debug ===
-
-  // Install or clear the trace hook function (sys.setTrace). When active,
-  // the VM calls the hook at call/line/return/exception events.
-  // Pass a LANG_SLOT_FUNCTION to install, or LANG_SLOT_VOID to clear.
-  void (*SetTraceHook)(struct LangModuleApi *api, LangSlot func);
-
-  // Set breakpoint at file:line (adds to VM breakpoint table)
-  void (*SetBreakPoint)(struct LangModuleApi *api, const char *filename, int lineno);
-  // Remove breakpoint at file:line
-  void (*ClearBreakPoint)(struct LangModuleApi *api, const char *filename, int lineno);
-  // Remove all breakpoints
-  void (*ClearAllBreakPoints)(struct LangModuleApi *api);
-  // Get number of active breakpoints
-  int (*GetBreakPointCount)(struct LangModuleApi *api);
-  // Get breakpoint at index (returns LANG_SLOT_OBJECT dict with "file" and "lineno" keys)
-  LangSlot (*GetBreakPointAt)(struct LangModuleApi *api, int index);
-  // Get current frame depth (call stack size)
-  int (*GetFrameDepth)(struct LangModuleApi *api);
-  // Get paused frame depth (frame depth at breakpoint/step trigger, excluding callback frames)
-  int (*GetPausedFrameDepth)(struct LangModuleApi *api);
-  // Get frame info dict at depth (contains filename, lineno, codeName, codeType, locals dict)
-  LangSlot (*GetFrameInfo)(struct LangModuleApi *api, int depth);
-  // Evaluate expression string in context of frame at depth
-  LangSlot (*EvalInFrame)(struct LangModuleApi *api, int depth, const char *expr);
-  // Set debug stepping mode: 0=continue, 1=step into, 2=step over
-  void (*SetDebugStepMode)(struct LangModuleApi *api, int mode);
-  // Set the debug callback function (called when breakpoint/step triggers)
-  // Pass LANG_SLOT_FUNCTION to install, LANG_SLOT_VOID to clear.
-  void (*SetDebugCallback)(struct LangModuleApi *api, LangSlot func);
-  // Get the currently installed debug callback
-  LangSlot (*GetDebugCallback)(struct LangModuleApi *api);
-
-  // === Script environment ===
-
-  // Get script argv as a list (argv[0] = script filename, argv[1..] = script options)
-  LangSlot (*GetScriptArgv)(LangModuleApi *api);
-  // Get script named opts as a dict (--key value / --key=value pairs)
-  LangSlot (*GetScriptOpts)(LangModuleApi *api);
-
-  // Return the canonical entry directory of the running script as a fresh
-  // string slot (the primary module search root, kept in sync with the
-  // import resolver's search order); an empty string when unavailable.
-  // sys.path() reports it as its first entry.
-  LangSlot (*GetEntryDirectory)(LangModuleApi *api);
-
-  // Return a list of loaded module names (for sys.modules()).
-  LangSlot (*GetLoadedModules)(LangModuleApi *api);
+  // === Calls into other modules ===
 
   // Load a native module by name if it is not cached yet (no-op on a cache
   // hit), so a module can depend on another module without the user
@@ -520,41 +587,6 @@ struct LangModuleApi {
   // intact for reuse across calls; CallFunction is the consuming variant.
   LangSlot (*CallModuleFunction)(LangModuleApi *api, const char *moduleName, const char *funcName, LangSlot *args,
                                  int argc);
-
-  // === Log correlation ===
-
-  // Return the current coroutine id (0 when not running inside a coroutine).
-  uint64_t (*GetCoroutineId)(void);
-
-  // Return a per-process-stable thread id for log correlation.
-  uint64_t (*GetThreadId)(void);
-
-  // Console window resize hook (Windows SIGWINCH equivalent). The VM drains
-  // console input records on its stdin paths and would discard a
-  // WINDOW_BUFFER_SIZE_EVENT there as a non-character record. Modules that
-  // surface resize events register a callback so the drained record reaches
-  // them instead of being lost: the VM invokes cb(ctx) on the VM thread when
-  // such a record is consumed. Coalescing is the receiver's job (a resize
-  // storm must collapse into one wake). Pass cb == nullptr to unregister.
-  // Never fires on POSIX (SIGWINCH arrives through the kernel); the entry is
-  // populated there too but stays inert.
-  void (*SetWindowResizeHook)(LangModuleApi *api, void (*cb)(void *ctx), void *ctx);
-
-  // === GC safepoint native-wait protocol ===
-
-  // Wrap a long BLOCKING syscall executed inline on an executor thread (no
-  // coroutine park available): BeginNativeWait registers the calling executor
-  // as quiescent - it counts toward the GC safepoint quorum while blocked, so
-  // a barrier round requested during the wait proceeds without it - and
-  // EndNativeWait releases the registration, first draining any GC round that
-  // ran or was requested while the thread was blocked. CONTRACT: the wrapped
-  // region must not touch the GC heap (pure syscall wait only - the blocking
-  // call itself and non-GC buffer shuffling; build results after End).
-  // Calls from non-executor threads (work queues, module unit tests,
-  // embedders without a scheduler) and from the collecting thread itself are
-  // transparent no-ops.
-  void (*BeginNativeWait)(struct LangModuleApi *api);
-  void (*EndNativeWait)(struct LangModuleApi *api);
 
   // === Execution governance (capability gate + quotas) ===
 
@@ -586,20 +618,42 @@ struct LangModuleApi {
   // the side effect so quota limits cover internally-computed writes too
   // (file-handle writes, copies). Unknown kinds return 0.
   int64_t (*GetQuota)(LangModuleApi *api, const char *kind);
+
+  // === Call context ===
+
+  // The object the current native call is invoked on: the receiver of a
+  // method call, the object a finalizer runs for, or the module namespace
+  // while LangModuleInit runs and for a module-level function call.
+  void *(*Receiver)(LangModuleApi *api);
+
+  // The namespace Object of the module that registered the running native
+  // function (the same value Receiver returns for a module-level call).
+  void *(*Module)(LangModuleApi *api);
+
+  // === Domain tables ===
+
+  // Each getter returns the table for this VM. The tables are shared by all
+  // api structs of a VM and never change after LangModuleInit; the entries
+  // read per-call state (the coroutine frame, the resume context) through
+  // the api pointer they are given.
+  const LangCoroApi *(*Coro)(LangModuleApi *api);
+  const LangDebugApi *(*Debug)(LangModuleApi *api);
+  const LangVmApi *(*Vm)(LangModuleApi *api);
 };
 
 // ---------- Module entry point ----------
 // Each .so must export this symbol. Called once on dlopen.
-// The module should call api->RegisterFunction() for each function it provides.
+// The module registers the functions it provides with api->RegisterFunctions.
 // Return 0 on success, non-zero on failure.
 AL_API int LangModuleInit(LangModuleApi *api);
 
 // ---------- API version ----------
 // The VM copies this value into api->version at module load and native
-// modules validate it there. The layout guard for the module ABI is the
-// byte-identical vendored copy of this header that downstream native-module
-// builds compile against (their build scripts compare bytes with this file);
-// the macro stays at 1 while the header is extended in place.
+// modules validate it there. The layout of LangModuleApi and of the domain
+// tables is tied to the header a module is built against: the VM reports the
+// size it filled in through structSize, so a module built against a newer
+// header than the VM can detect the mismatch in LangModuleInit. The version
+// changes only together with a rewrite of the core table.
 #define LANG_MODULE_API_VERSION 1
 
 #ifdef __cplusplus

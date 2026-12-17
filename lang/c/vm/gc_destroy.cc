@@ -737,12 +737,13 @@ void GcCollector::RunNativeFinalizer(Object *o, const Slot &fnSlot) {
   // it). Run the finalizer on this thread's own clone and restore its
   // per-call fields afterwards so sequential finalizers stay isolated.
   auto *api = vm_->CloneApiForThread(apiStruct);
-  void *savedHeapFrame = api->heapFrame;
-  void *savedResumeContext = api->resumeContext;
-  void *savedNamespaceObj = api->namespaceObj;
-  api->heapFrame = nullptr;
-  api->resumeContext = nullptr;
-  api->namespaceObj = o;
+  auto *apiState = ModuleApiState::From(api);
+  void *savedHeapFrame = apiState->heapFrame;
+  void *savedResumeContext = apiState->resumeContext;
+  void *savedNamespaceObj = apiState->receiver;
+  apiState->heapFrame = nullptr;
+  apiState->resumeContext = nullptr;
+  apiState->receiver = o;
   LangSlot args[1];
   // GcGuard prevents a re-entrant sweep if the finalizer allocates GC
   // objects (OnAlloc fires Collect when gcDisableCount_ == 0), which
@@ -751,9 +752,9 @@ void GcCollector::RunNativeFinalizer(Object *o, const Slot &fnSlot) {
   try {
     nativeFunc(api, args, 0);
   } catch (const Exception &ex) {
-    api->heapFrame = savedHeapFrame;
-    api->resumeContext = savedResumeContext;
-    api->namespaceObj = savedNamespaceObj;
+    apiState->heapFrame = savedHeapFrame;
+    apiState->resumeContext = savedResumeContext;
+    apiState->receiver = savedNamespaceObj;
     // SPEC: a finalizer's exception never escapes; destruction completes
     // and the script continues. Swallow with a diagnostic line, same as the
     // method-form drain - an escaping exception would skip the destroy
@@ -762,23 +763,23 @@ void GcCollector::RunNativeFinalizer(Object *o, const Slot &fnSlot) {
     // drained).
     std::fprintf(stderr, "[FATAL] native finalizer failed: %s\n", ex.what());
   } catch (const std::exception &e) {
-    api->heapFrame = savedHeapFrame;
-    api->resumeContext = savedResumeContext;
-    api->namespaceObj = savedNamespaceObj;
+    apiState->heapFrame = savedHeapFrame;
+    apiState->resumeContext = savedResumeContext;
+    apiState->receiver = savedNamespaceObj;
     // A native finalizer can fire mid-sweep or during teardown, where no
     // ALang frame exists to receive an error and an escaping exception
     // would terminate the process. Report loudly and let the destroy
     // cascade continue: a failing destructor must not block reclamation.
     std::fprintf(stderr, "[FATAL] native finalizer failed: %s\n", e.what());
   } catch (...) {
-    api->heapFrame = savedHeapFrame;
-    api->resumeContext = savedResumeContext;
-    api->namespaceObj = savedNamespaceObj;
+    apiState->heapFrame = savedHeapFrame;
+    apiState->resumeContext = savedResumeContext;
+    apiState->receiver = savedNamespaceObj;
     std::fprintf(stderr, "[FATAL] native finalizer failed: unknown error\n");
   }
-  api->heapFrame = savedHeapFrame;
-  api->resumeContext = savedResumeContext;
-  api->namespaceObj = savedNamespaceObj;
+  apiState->heapFrame = savedHeapFrame;
+  apiState->resumeContext = savedResumeContext;
+  apiState->receiver = savedNamespaceObj;
 }
 
 void GcCollector::CallFinalizer(GcHeader *obj) {

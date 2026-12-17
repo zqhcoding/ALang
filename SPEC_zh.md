@@ -2451,7 +2451,7 @@ g4 = Greet("Bob", greeting="Hey")  # "Hey, Bob!"
 
 原生模块函数：
 
-原生模块函数（`module.func(...)`）默认不支持关键字参数。若模块注册时通过 `RegisterFunction` 提供了参数名，则支持关键字参数调用，规则与 ALang 函数一致：
+原生模块函数（`module.func(...)`）默认不支持关键字参数。若模块在 `LangFunctionReg` 表的对应行提供了参数名，则支持关键字参数调用，规则与 ALang 函数一致：
 
 - 参数按名称重排，与声明顺序无关；可与位置参数混合（位置参数在前）
 - 调用时未提供的参数，其参数槽会传入 `void`，原生函数通过 `LANG_SLOT_VOID` 检测参数是否缺失
@@ -16847,7 +16847,7 @@ ALang VM 主线程是单线程的，字节码解释执行、JIT 编译、GC 收�
 
 原生模块是用 C/C++ 编写的动态链接库（`.so`），通过 `import` 语法加载到 ALang 中。原生模块可以提供高性能计算、系统调用、网络操作等能力。
 
-原生模块通过 C API 与 VM 交互，API 版本 `LANG_MODULE_API_VERSION = 1`（`lang/api/lang_module.h`）。模块入口为 `AL_API int LangModuleInit(LangModuleApi *api)`，在 `dlopen` 后由 VM 调用。完整 API 的函数指针（73 个）按功能分组列出如下。该分组只是功能概览，各函数的细节见本章后续小节：
+原生模块通过 C API 与 VM 交互，API 版本 `LANG_MODULE_API_VERSION = 1`（`lang/api/lang_module.h`）。模块入口为 `AL_API int LangModuleInit(LangModuleApi *api)`，在 `dlopen` 后由 VM 调用。完整 API 的函数指针按功能分组列出如下。核心表 `LangModuleApi` 有 55 个函数指针；协程、调试和脚本环境这三类入口放在各自的领域表里，经核心表的取表函数取得，见下文“领域表”。该分组只是功能概览，各函数的细节见本章后续小节：
 
 | 分组 | 函数 | 用途 |
 |------|------|------|
@@ -16856,27 +16856,38 @@ ALang VM 主线程是单线程的，字节码解释执行、JIT 编译、GC 收�
 | **容器操作** | `ListAppend` / `DictPut` / `SetAdd` | 向容器追加元素 |
 | **容器迭代** | `ListIter` / `DictIter` / `SetIter` | 通过 callback 遍历容器元素，callback 返回非零值时停止 |
 | **原生迭代器** | `MakeNativeIterator` | 将 C 回调（next 函数）包装为 ALang 惰性迭代器（`LANG_SLOT_ITERATOR`） |
-| **对象属性** | `GetAttr` / `SetAttr` | 读写对象属性（`GetAttr` 先查类声明字段——flat 槽是声明属性的权威存储，声明属性直到被 `delattr` 前都存在，`void` 字段返回 `void`，`weak` 声明字段解包为目标值、目标已死返回 `void`；再依次查动态属性与 dict 键。`SetAttr` 对声明字段写入 flat 槽，动态属性写入 attrs） |
-| **函数注册** | `RegisterFunction` | 在模块命名空间注册函数（`argNames` 为 C 字符串数组，仅位置参数的函数传 `nullptr`） |
-| **对象方法注册** | `RegisterObjectMethod` | 在对象上注册方法（`argNames` 含义同 `RegisterFunction`） |
+| **对象属性** | `GetAttr` / `SetAttr` | 读写对象属性（`GetAttr` 先查类声明字段——flat 槽是声明属性的权威存储，声明属性直到被 `delattr` 前都存在，`void` 字段返回 `void`，`weak` 声明字段不在这里解包；再依次查动态属性与 dict 键。`SetAttr` 对声明字段写入 flat 槽，动态属性写入 attrs） |
+| **函数注册** | `RegisterFunctions` | 按表在模块命名空间注册函数。表的每一行是一个 `LangFunctionReg`（函数名、C 函数、参数个数、参数名数组），以函数名为空的行结尾。`argNames` 为 C 字符串数组，仅位置参数的函数传 `nullptr`；函数名重复或为空时抛出 `RuntimeError` |
+| **对象方法注册** | `RegisterObjectMethod` | 在对象上注册方法（`argNames` 含义同 `LangFunctionReg`） |
+| **调用上下文** | `Receiver` / `Module` | 当前原生调用的接收对象（方法调用时是接收者，终结器运行时是被终结的对象，模块级函数和 `LangModuleInit` 期间是模块命名空间）/ 注册当前函数的模块的命名空间 |
 | **函数调用** | `CallFunction` | 调用 ALang 函数（同步，阻塞当前协程） |
 | **函数释放** | `FreeFunction` | 释放函数引用 |
 | **GC 引用计数** | `RetainObject` / `ReleaseObject` | 防止 GC 回收 / 释放保留对象 |
-| **协程** | `CoroBlockWithCleanup(api, ctx, cleanup)` / `CoroBlockWithAbandon(api, ctx, cleanup, abandon)` / `CoroUnblock(api, hf, ctx)` / `CoroUnblockByContext(api, ctx)` | 停泊协程等待 I/O（cleanup 可传 `nullptr` 表示借用上下文）/ 带清理与弃置回调的停泊（取消时安全放弃原生等待）/ I/O 完成后恢复协程 / 按等待上下文唤醒（不持有帧指针） |
+| **协程** | `api->Coro(api)` | 取协程表（见下文“领域表”）。停泊协程等待 I/O、I/O 完成后恢复协程、按等待上下文唤醒（不持有帧指针）、读取当前协程帧与恢复上下文的入口都在表内 |
 | **关机闩锁** | `IsVmShuttingDown(api)` | VM 销毁开始后置位的进程级标志；后台线程在投递前检查该标志，防止在 VM 销毁之后触碰 api 与事件循环 |
 | **事件循环** | `PostEventLoopCallback` / `AddEventLoopTimer` / `DelEventLoopTimer` / `StopEventLoop` / `ProcessPosts` / `WatchFd` / `UnwatchFd` | 自托管事件循环（epoll/kqueue/WSAPoll）集成；所有入口都驱动 VM 默认事件循环，不在接口间传递 loop 句柄 |
-| **Trace 钩子** | `SetTraceHook` | 安装/清除 `sys.setTrace` 回调（`frame`/`event`/`arg` 三参数） |
 | **执行治理** | `CheckCapability` / `EnforceCapability` / `GetQuota` | 对模块内部算出的资源查询/强制能力判定（审计模式记录事件行后放行；保护信号向调用方返回受保护判定），并读取当前配额上限（fs 写量核算） |
-| **调试 API** | `SetBreakPoint` / `ClearBreakPoint` / `ClearAllBreakPoints` / `GetBreakPointCount` / `GetBreakPointAt` / `GetFrameDepth` / `GetPausedFrameDepth` / `GetFrameInfo` / `EvalInFrame` / `SetDebugStepMode` / `SetDebugCallback` / `GetDebugCallback` | 断点、单步、帧信息、表达式求值（详见 §16.15 debug 模块） |
-| **脚本参数** | `GetScriptArgv` / `GetScriptOpts` | 返回 `sys.argv` 列表 / `sys.opts` 字典（详见 §16.14） |
+| **调试** | `api->Debug(api)` | 取调试表（见下文“领域表”）。trace 钩子的安装与清除、断点、单步、帧信息、表达式求值的入口都在表内（详见 §16.15 debug 模块） |
+| **脚本环境** | `api->Vm(api)` | 取虚拟机环境表（见下文“领域表”）。`sys.argv` 列表与 `sys.opts` 字典（详见 §16.14）、入口目录、已加载模块、协程 id 与线程 id、阻塞系统调用前后的原生等待登记、控制台窗口大小变化钩子都在表内 |
 | **错误** | `ThrowTypedError(api, cls, msg)` | 抛出可被 `try/catch` 捕获的指定异常类错误（`cls` 传 `"RuntimeError"` 即普通运行时错误） |
 | **函数引用** | `MakeFunction` | 用现有 Slot 创建可调用函数引用 |
 
-上下文字段（`LangModuleApi` 结构体内的状态）：
-- `vm` — 不透明 VM 指针
-- `namespaceObj` — 当前模块命名空间 Object（被 `RegisterFunction` 等使用）
-- `heapFrame` — 当前协程 HeapFrame（非协程上下文中为 nullptr）
-- `resumeContext` — VM 在协程恢复时设置的上下文指针（native 函数第二次调用时检查）
+调用上下文：结构体里没有公开的数据字段。原生调用运行期间模块通过函数取得上下文：`Receiver(api)` 是当前调用的接收对象，`Module(api)` 是模块命名空间，协程表里的 `Frame(api)` 是当前协程的 HeapFrame（非协程上下文中为 `nullptr`），`ResumeContext(api)` 是 VM 在协程恢复时交给本次调用的上下文指针（首次调用为 `nullptr`）。这些值随每次原生调用变化；并行运行时每个线程使用自己的一份接口结构体。
+
+领域表：核心表之外有三张领域表，`LangCoroApi`（8 个入口）、`LangDebugApi`（13 个入口）和 `LangVmApi`（9 个入口）。每张表以 `structSize` 开头，是 VM 填写的那部分表的字节数。模块用 `api->Coro(api)`、`api->Debug(api)`、`api->Vm(api)` 取表，表内入口的第一个参数仍是 `api`：
+
+| 领域表 | 入口 | 用途 |
+|---|---|---|
+| `LangCoroApi` | `Frame` / `ResumeContext` / `SetResumeContext` | 当前协程的 HeapFrame；本次调用携带的恢复上下文；替换它。原生函数处理完一次恢复后要在同一次调用里再次停泊时，先把它清为 `nullptr`，否则停泊入口把这次调用当作上一次等待的恢复 |
+| `LangCoroApi` | `CoroBlockWithCleanup` / `CoroBlockWithAbandon` | 停泊协程等待 I/O（`cleanup` 可传 `nullptr` 表示借用上下文）；带清理与弃置回调的停泊（取消时安全放弃原生等待） |
+| `LangCoroApi` | `CoroUnblock` / `CoroUnblockByContext` | I/O 完成后恢复协程；按等待上下文唤醒，不持有帧指针 |
+| `LangCoroApi` | `CancelStagedNativeWake` | 释放等待上下文之前，撤销与（协程帧，上下文）匹配的暂存唤醒 |
+| `LangDebugApi` | `SetTraceHook` | 安装或清除 `sys.setTrace` 回调（`frame`/`event`/`arg` 三参数） |
+| `LangDebugApi` | `SetBreakPoint` / `ClearBreakPoint` / `ClearAllBreakPoints` / `GetBreakPointCount` / `GetBreakPointAt` / `GetFrameDepth` / `GetPausedFrameDepth` / `GetFrameInfo` / `EvalInFrame` / `SetDebugStepMode` / `SetDebugCallback` / `GetDebugCallback` | 断点、单步、帧信息、表达式求值（详见 §16.15 debug 模块） |
+| `LangVmApi` | `GetScriptArgv` / `GetScriptOpts` / `GetEntryDirectory` / `GetLoadedModules` | 返回 `sys.argv` 列表、`sys.opts` 字典、脚本的入口目录和已加载模块的名字列表 |
+| `LangVmApi` | `GetCoroutineId` / `GetThreadId` | 当前的协程 id（不在协程里时为 0）和进程内稳定的线程 id，用于日志关联 |
+| `LangVmApi` | `BeginNativeWait` / `EndNativeWait` | 包住执行线程上内联执行的长阻塞系统调用：阻塞期间该线程计入 GC 安全点的静默配额，结束后先处理这段时间里触发或请求的回收轮次 |
+| `LangVmApi` | `SetWindowResizeHook` | 登记控制台窗口大小变化的回调（Windows 上由 VM 的控制台输入读取路径触发；POSIX 上不触发） |
 
 事件循环集成：所有事件循环入口都驱动 VM 默认事件循环。`WatchFd(fd, events, cb, ctx)` 监听文件描述符（`LANG_EVENT_READ` / `LANG_EVENT_WRITE`），`AddEventLoopTimer(delayMs, cb, ctx)` 注册定时器。`PostEventLoopCallback` 是线程安全的，可从后台线程提交回调到事件循环线程。
 
@@ -16887,13 +16898,25 @@ ALang VM 主线程是单线程的，字节码解释执行、JIT 编译、GC 收�
 ```cpp
 #include "lang_module.h"
 
+static LangSlot MyFunc(LangModuleApi *api, LangSlot *args, int argc) {
+  return api->MakeInt(args[0].value.intVal + args[1].value.intVal);
+}
+
+static const LangFunctionReg kMyModuleFunctions[] = {
+    {"my_func", MyFunc, 2, nullptr},
+    {nullptr, nullptr, 0, nullptr},
+};
+
 AL_API int LangModuleInit(LangModuleApi *api) {
-  api->RegisterFunction(api, "my_func", (LangNativeFunc)MyFunc, 2, nullptr);
+  if (api->structSize < sizeof(LangModuleApi)) {
+    return -1;  // the VM was built against an older header
+  }
+  api->RegisterFunctions(api, kMyModuleFunctions);
   return 0;  // 0 = success
 }
 ```
 
-`LangModuleInit` 在模块被 `import` 时调用一次。模块通过 `RegisterFunction` 注册所有对外暴露的函数。
+`LangModuleInit` 在模块被 `import` 时调用一次。模块把对外暴露的函数写进一张以空名字结尾的 `LangFunctionReg` 表，用 `RegisterFunctions` 一次注册。
 
 > 工具链一致性要求：原生模块与 VM 之间通过 C++ 异常传递错误
 > （ThrowTypedError 以 C++ 异常跨越 dlopen 模块边界，
@@ -16910,14 +16933,14 @@ AL_API int LangModuleInit(LangModuleApi *api) {
 > 以一次调用为周期：每次原生调用开始前先清除，调用完成时消费；与协程停泊（`CoroBlockWithCleanup`）
 > 不可并用（已停车的调用会丢弃 pending 槽，重新派发的调用再次报告）。
 >
-> 模块 ABI 布局契约：`LangModuleApi` 的布局以下游模块构建时编译的
-> `lang/api/lang_module.h` 字节一致 vendored 副本为准，下游构建脚本
-> 将其与本仓该文件逐字节比对，不一致即构建失败。`LANG_MODULE_API_VERSION`
-> 保持为 1，头文件在原位扩展：尾部追加新成员时旧模块继续可加载
-> （VM 只读取其已知前缀，新字段由 VM 初始化）。既有成员的偏移/签名
-> 随 vendored 副本的字节比对一并冻结；`LangSlot` 布局包含在同一头内，
-> 同受字节比对保护。模块侧只应依赖 `api->version` 与 vendored 头的
-> 成员声明，不做结构体大小假设。
+> 模块 ABI 布局契约：`LangModuleApi` 和各领域表都以 `structSize` 开头
+> （`LangModuleApi` 里是前两个成员 `structSize` 与 `version`），值是 VM
+> 填写的那部分结构的字节数。按较新头文件编译的模块在 `LangModuleInit`
+> 里比较 `api->structSize` 与 `sizeof(LangModuleApi)`，领域表同理；VM 的
+> 结构较短时模块拒绝加载，不去读 VM 没有填写的成员。`LangModuleApi`
+> 的核心表保持冻结：新能力优先用标志位和带长度前缀的选项结构体表达，
+> 其次在领域表末尾追加入口，不向核心表加入口。`LangSlot` 的布局在
+> 同一个头文件里定义，模块按该头文件编译。
 
 ### 22.2 函数签名
 
@@ -17043,11 +17066,11 @@ api->SetAdd(api, &set, args[3]);
 
 这些函数是例外，因为它们不返回 `LangSlot`，而是将参数值存入容器。容器中存储的 `Slot` 拥有独立的 `GcRef`，而原始 `args[i]` 的引用由 `CleanupLangSlotArgs` 正常释放。
 
-注意上述容器写入函数是消费型的：除在容器内存下独立引用外，它们还会释放 `val` 所携带的 pin（Make* 发放的 pin 或参数 pin，见 `ConsumeLangSlotGCRef`）。向这类函数传入裸借用槽（模块不持有其 pin 的对象，例如方法回调里经 `api->namespaceObj` 拿到的接收者）会多释放一次引用，使对象的引用计数漂移并提前释放（use-after-free）。裸借用必须改用非消费型的写入函数：
+注意上述容器写入函数是消费型的：除在容器内存下独立引用外，它们还会释放 `val` 所携带的 pin（Make* 发放的 pin 或参数 pin，见 `ConsumeLangSlotGCRef`）。向这类函数传入裸借用槽（模块不持有其 pin 的对象，例如方法回调里经 `api->Receiver(api)` 拿到的接收者）会多释放一次引用，使对象的引用计数漂移并提前释放（use-after-free）。裸借用必须改用非消费型的写入函数：
 
 ```cpp
 // SetAttrBorrow：存储语义与 SetAttr 相同（容器内槽位持有独立 GcRef），
-// 但不释放 val 的任何 pin，专用于 api->namespaceObj 等裸借用。
+// 但不释放 val 的任何 pin，专用于 api->Receiver(api) 等裸借用。
 api->SetAttrBorrow(api, matchObj, "re", selfSlot);
 ```
 
@@ -17232,14 +17255,14 @@ return result;  // 正常返回 result，VM 会处理引用
 // 异步上下文结构体
 struct MyAsyncCtx {
   LangModuleApi *api;
-  void *coro;       // api->heapFrame
+  void *coro;       // api->Coro(api)->Frame(api)
   int someData;
 };
 
 // 回调函数：操作完成时恢复协程
 static void OnComplete(void *ctx) {
   auto *mc = (MyAsyncCtx *)ctx;
-  mc->api->CoroUnblock(mc->api, mc->coro, mc);
+  mc->api->Coro(mc->api)->CoroUnblock(mc->api, mc->coro, mc);
   if (mc->api->StopEventLoop != nullptr) {
     mc->api->StopEventLoop();
   }
@@ -17248,17 +17271,17 @@ static void OnComplete(void *ctx) {
 // 原生函数
 static LangSlot MyAsyncFunc(LangModuleApi *api, LangSlot *args, int argc) {
   // 恢复路径：返回结果
-  if (api->resumeContext != nullptr) {
-    auto *ctx = (MyAsyncCtx *)api->resumeContext;
+  if (api->Coro(api)->ResumeContext(api) != nullptr) {
+    auto *ctx = (MyAsyncCtx *)api->Coro(api)->ResumeContext(api);
     LangSlot result = ctx->someData ? api->MakeString("done", strlen("done")) : api->MakeString("", 0);
     delete ctx;
     return result;
   }
 
   // 首次调用：启动异步操作并 yield
-  auto *ctx = new MyAsyncCtx{api, api->heapFrame, 42};
+  auto *ctx = new MyAsyncCtx{api, api->Coro(api)->Frame(api), 42};
   StartAsyncOperation(ctx);            // 启动异步
-  api->CoroBlockWithCleanup(api, ctx, nullptr);  // yield
+  api->Coro(api)->CoroBlockWithCleanup(api, ctx, nullptr);  // yield
   return api->MakeVoid();              // yield 路径的返回值（会被丢弃）
 }
 ```
@@ -17266,7 +17289,7 @@ static LangSlot MyAsyncFunc(LangModuleApi *api, LangSlot *args, int argc) {
 yield 路径说明：
 - `CoroBlockWithCleanup` 设置协程状态为 `CORO_WAITING`，暂停当前协程
 - 之后返回的 `LangSlot`（通常是 `MakeVoid()` 或 `MakeString("", 0)`）会被 VM 丢弃（即 yield 路径）。协程恢复后，指令重新派发，函数被再次调用
-- 第二次调用时 `api->resumeContext != nullptr`，函数进入恢复路径，返回真正的结果
+- 第二次调用时 `api->Coro(api)->ResumeContext(api) != nullptr`，函数进入恢复路径，返回真正的结果
 
 ### 22.10 错误处理
 
@@ -17332,9 +17355,14 @@ static LangSlot MakePerson(LangModuleApi *api, LangSlot *args, int argc) {
   return obj;
 }
 
+static const LangFunctionReg kExampleFunctions[] = {
+    {"hello", Hello, 1, nullptr},
+    {"makePerson", MakePerson, 1, nullptr},
+    {nullptr, nullptr, 0, nullptr},
+};
+
 AL_API int LangModuleInit(LangModuleApi *api) {
-  api->RegisterFunction(api, "hello", (LangNativeFunc)Hello, 1, nullptr);
-  api->RegisterFunction(api, "makePerson", (LangNativeFunc)MakePerson, 1, nullptr);
+  api->RegisterFunctions(api, kExampleFunctions);
   return 0;
 }
 ```
@@ -17695,7 +17723,7 @@ function Foo() {
 | 模块函数 | camelCase | `socket.tcpConnect`、`http.get`、`fs.readFile`、`time.timeNs`、`os.getEnv`、`signal.waitSignal` |
 | 模块常量 | 按模块实际形态（小写驼峰或大写蛇形） | `math.pi`、`math.e`、`logging.DEBUG`、`logging.INFO` |
 
-约束（新增原生/stdlib 模块时必须遵守）：通过 `LangModuleInit` 的 `RegisterFunction`（原生模块）或 stdlib 源码模块导出的函数与方法名一律使用 camelCase（多词时首个词小写，如 `waitSignal`、`getTermSize`）；单个单词则全小写（如 `names`、`kill`）。不得使用 PascalCase 或 snake_case 导出内置 API。全小写例外：沿用 C 标准库名的 `time.strftime`，以及字符串方法 `str.rfind`、`str.rstrip`。
+约束（新增原生/stdlib 模块时必须遵守）：通过 `LangModuleInit` 的 `RegisterFunctions` 表（原生模块）或 stdlib 源码模块导出的函数与方法名一律使用 camelCase（多词时首个词小写，如 `waitSignal`、`getTermSize`）；单个单词则全小写（如 `names`、`kill`）。不得使用 PascalCase 或 snake_case 导出内置 API。全小写例外：沿用 C 标准库名的 `time.strftime`，以及字符串方法 `str.rfind`、`str.rstrip`。
 
 ### 24.6 保留字
 

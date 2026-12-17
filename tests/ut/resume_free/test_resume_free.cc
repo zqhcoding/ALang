@@ -2,7 +2,7 @@
 // (pty / os / fs async contexts).
 //
 // Background: a native function parked via CoroBlock re-enters at its resume
-// branch with api->resumeContext holding an async context. When the outcome
+// branch with the coroutine table's resume context holding an async context. When the outcome
 // is an error, the branch must copy the message out, free the context, and
 // only then throw -- the Throw* family unwinds as a C++ exception and bypasses
 // the call-end sweep, so a throw that relies on the tail free leaks the
@@ -139,6 +139,45 @@ void StubBeginNativeWait(LangModuleApi *api) { (void)api; }
 
 void StubEndNativeWait(LangModuleApi *api) { (void)api; }
 
+// The real VM keeps the resume context behind the api struct and hands it
+// out through the coroutine table; the stub stores it in a plain global.
+void *g_resumeContext = nullptr;
+
+void *StubResumeContext(LangModuleApi *api) {
+  (void)api;
+  return g_resumeContext;
+}
+
+void *StubFrame(LangModuleApi *api) {
+  (void)api;
+  return nullptr;
+}
+
+const LangCoroApi *StubCoro(LangModuleApi *api) {
+  (void)api;
+  static const LangCoroApi kCoroApi = {
+    sizeof(LangCoroApi), StubFrame, StubResumeContext, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+  };
+  return &kCoroApi;
+}
+
+// The stub has no object model, so there is no receiver either: the resume
+// branches deregister their context attributes through it, and the stub's
+// attribute writer tolerates a null object.
+void *StubReceiver(LangModuleApi *api) {
+  (void)api;
+  return nullptr;
+}
+
+const LangVmApi *StubVm(LangModuleApi *api) {
+  (void)api;
+  static const LangVmApi kVmApi = {
+    sizeof(LangVmApi),   nullptr,           nullptr, nullptr, nullptr, nullptr, nullptr,
+    StubBeginNativeWait, StubEndNativeWait, nullptr,
+  };
+  return &kVmApi;
+}
+
 // The stub has no object model: every attribute read misses, so the pty
 // read reassembly treats the pending UTF-8 carry-over as empty.
 LangSlot StubGetAttr(LangModuleApi *api, void *obj, const char *attrName) {
@@ -160,8 +199,9 @@ LangModuleApi *MakeStubApi() {
   api->GetAttr = StubGetAttr;
   api->ThrowTypedError = StubThrowTypedError;
   api->ThrowTypedErrorEx = StubThrowTypedErrorEx;
-  api->BeginNativeWait = StubBeginNativeWait;
-  api->EndNativeWait = StubEndNativeWait;
+  api->Coro = StubCoro;
+  api->Vm = StubVm;
+  api->Receiver = StubReceiver;
   return api;
 }
 
@@ -197,7 +237,7 @@ bool CtxReleased(const void *p) {
 void PtyResumeErrorCase(LangModuleApi *api, NativeFn fn, const char *tag) {
   auto *ctx = static_cast<PtyAsyncContext *>(calloc(1, sizeof(PtyAsyncContext)));
   ctx->errorMsg = strdup(tag);
-  api->resumeContext = ctx;
+  g_resumeContext = ctx;
   bool threw = false;
   std::string what;
   try {
@@ -210,7 +250,7 @@ void PtyResumeErrorCase(LangModuleApi *api, NativeFn fn, const char *tag) {
   CHECK(threw);
   CHECK(what == std::string("OSError|") + tag);
   CHECK(CtxReleased(ctx));
-  api->resumeContext = nullptr;
+  g_resumeContext = nullptr;
 }
 
 // Resume result branch: the payload must come back as string or bytes.
@@ -218,7 +258,7 @@ void PtyResumeResultCase(LangModuleApi *api, NativeFn fn, bool bytes, const char
   auto *ctx = static_cast<PtyAsyncContext *>(calloc(1, sizeof(PtyAsyncContext)));
   ctx->resultStr = strdup(payload);
   ctx->resultStrLen = len;
-  api->resumeContext = ctx;
+  g_resumeContext = ctx;
   LangSlot r = fn(api, nullptr, 0);
   if (bytes) {
     CHECK(r.type == LANG_SLOT_BYTES);
@@ -236,13 +276,13 @@ void PtyResumeResultCase(LangModuleApi *api, NativeFn fn, bool bytes, const char
     }
   }
   CHECK(CtxReleased(ctx));
-  api->resumeContext = nullptr;
+  g_resumeContext = nullptr;
 }
 
 // Resume empty branch (neither error nor payload): empty string / bytes.
 void PtyResumeEmptyCase(LangModuleApi *api, NativeFn fn, bool bytes) {
   auto *ctx = static_cast<PtyAsyncContext *>(calloc(1, sizeof(PtyAsyncContext)));
-  api->resumeContext = ctx;
+  g_resumeContext = ctx;
   LangSlot r = fn(api, nullptr, 0);
   if (bytes) {
     CHECK(r.type == LANG_SLOT_BYTES);
@@ -258,13 +298,13 @@ void PtyResumeEmptyCase(LangModuleApi *api, NativeFn fn, bool bytes) {
     }
   }
   CHECK(CtxReleased(ctx));
-  api->resumeContext = nullptr;
+  g_resumeContext = nullptr;
 }
 
 void OsResumeErrorCase(LangModuleApi *api) {
   auto *ctx = static_cast<OsAsyncContext *>(calloc(1, sizeof(OsAsyncContext)));
   ctx->errorMsg = strdup("system: failed to run command");
-  api->resumeContext = ctx;
+  g_resumeContext = ctx;
   bool threw = false;
   std::string what;
   try {
@@ -277,20 +317,20 @@ void OsResumeErrorCase(LangModuleApi *api) {
   CHECK(threw);
   CHECK(what == "RuntimeError|system: failed to run command");
   CHECK(CtxReleased(ctx));
-  api->resumeContext = nullptr;
+  g_resumeContext = nullptr;
 }
 
 void OsResumeResultCase(LangModuleApi *api) {
   auto *ctx = static_cast<OsAsyncContext *>(calloc(1, sizeof(OsAsyncContext)));
   ctx->resultInt = 7;
-  api->resumeContext = ctx;
+  g_resumeContext = ctx;
   LangSlot r = OsSystem(api, nullptr, 0);
   CHECK(r.type == LANG_SLOT_INT);
   if (r.type == LANG_SLOT_INT) {
     CHECK(r.value.intVal == 7);
   }
   CHECK(CtxReleased(ctx));
-  api->resumeContext = nullptr;
+  g_resumeContext = nullptr;
 }
 
 // Recorded worker error rethrown through RethrowAsyncError (typed class when
@@ -299,7 +339,7 @@ void FsWriteRecordedErrorCase(LangModuleApi *api, const char *errorType, const s
   auto *ctx = static_cast<FsAsyncContext *>(calloc(1, sizeof(FsAsyncContext)));
   ctx->errorMsg = strdup("writeFile: device full");
   ctx->errorType = errorType;
-  api->resumeContext = ctx;
+  g_resumeContext = ctx;
   bool threw = false;
   std::string what;
   try {
@@ -312,14 +352,14 @@ void FsWriteRecordedErrorCase(LangModuleApi *api, const char *errorType, const s
   CHECK(threw);
   CHECK(what == expected);
   CHECK(CtxReleased(ctx));
-  api->resumeContext = nullptr;
+  g_resumeContext = nullptr;
 }
 
 // Partial write with no recorded error: throw after the context release.
 void FsWritePartialWriteCase(LangModuleApi *api) {
   auto *ctx = static_cast<FsAsyncContext *>(calloc(1, sizeof(FsAsyncContext)));
   ctx->resultBool = 0;
-  api->resumeContext = ctx;
+  g_resumeContext = ctx;
   bool threw = false;
   std::string what;
   try {
@@ -332,13 +372,13 @@ void FsWritePartialWriteCase(LangModuleApi *api) {
   CHECK(threw);
   CHECK(what == "OSError|writeFile: partial write");
   CHECK(CtxReleased(ctx));
-  api->resumeContext = nullptr;
+  g_resumeContext = nullptr;
 }
 
 void FsWriteSuccessCase(LangModuleApi *api) {
   auto *ctx = static_cast<FsAsyncContext *>(calloc(1, sizeof(FsAsyncContext)));
   ctx->resultBool = 1;
-  api->resumeContext = ctx;
+  g_resumeContext = ctx;
   bool threw = false;
   try {
     FsWriteFile(api, nullptr, 0);
@@ -347,13 +387,13 @@ void FsWriteSuccessCase(LangModuleApi *api) {
   }
   CHECK(!threw);
   CHECK(CtxReleased(ctx));
-  api->resumeContext = nullptr;
+  g_resumeContext = nullptr;
 }
 
 void FsCopyIoErrorCase(LangModuleApi *api) {
   auto *ctx = static_cast<FsAsyncContext *>(calloc(1, sizeof(FsAsyncContext)));
   ctx->resultBool = 0;
-  api->resumeContext = ctx;
+  g_resumeContext = ctx;
   bool threw = false;
   std::string what;
   try {
@@ -366,13 +406,13 @@ void FsCopyIoErrorCase(LangModuleApi *api) {
   CHECK(threw);
   CHECK(what == "OSError|copyFile: I/O error during copy");
   CHECK(CtxReleased(ctx));
-  api->resumeContext = nullptr;
+  g_resumeContext = nullptr;
 }
 
 void FsCopySuccessCase(LangModuleApi *api) {
   auto *ctx = static_cast<FsAsyncContext *>(calloc(1, sizeof(FsAsyncContext)));
   ctx->resultBool = 1;
-  api->resumeContext = ctx;
+  g_resumeContext = ctx;
   bool threw = false;
   try {
     FsCopy(api, nullptr, 0);
@@ -381,7 +421,7 @@ void FsCopySuccessCase(LangModuleApi *api) {
   }
   CHECK(!threw);
   CHECK(CtxReleased(ctx));
-  api->resumeContext = nullptr;
+  g_resumeContext = nullptr;
 }
 
 // os.spawn write resume branches: the identical copy-out-then-free contract
@@ -392,7 +432,7 @@ void FsCopySuccessCase(LangModuleApi *api) {
 void OsSpawnWriteErrorCase(LangModuleApi *api) {
   auto *ctx = static_cast<OsAsyncContext *>(calloc(1, sizeof(OsAsyncContext)));
   ctx->errorMsg = strdup("spawn.write: broken pipe (child exited)");
-  api->resumeContext = ctx;
+  g_resumeContext = ctx;
   bool threw = false;
   try {
     OsSpawnWrite(api, nullptr, 0);
@@ -401,12 +441,12 @@ void OsSpawnWriteErrorCase(LangModuleApi *api) {
   }
   CHECK(threw);
   CHECK(CtxReleased(ctx));
-  api->resumeContext = nullptr;
+  g_resumeContext = nullptr;
 }
 
 void OsSpawnWriteSuccessCase(LangModuleApi *api) {
   auto *ctx = static_cast<OsAsyncContext *>(calloc(1, sizeof(OsAsyncContext)));
-  api->resumeContext = ctx;
+  g_resumeContext = ctx;
   bool threw = false;
   try {
     OsSpawnWrite(api, nullptr, 0);
@@ -415,7 +455,7 @@ void OsSpawnWriteSuccessCase(LangModuleApi *api) {
   }
   CHECK(!threw);
   CHECK(CtxReleased(ctx));
-  api->resumeContext = nullptr;
+  g_resumeContext = nullptr;
 }
 
 }  // namespace
