@@ -27,15 +27,40 @@ namespace parser {
 // the node vector and the ClearExprPool sweep. Compilation is a per-thread
 // activity, so each thread owns its pool; the Clear calls after a parse
 // release only that thread's nodes.
-static thread_local Exprs gExprPool;
+//
+// The pool OBJECT owns the node release: its destructor frees every node
+// while the node vector is still alive, and the vector frees its own buffer
+// afterwards. A plain thread_local vector plus a static-storage cleaner
+// cannot express this order - at process exit glibc runs the vector's
+// destructor before the cleaner, so the cleaner iterated a freed buffer
+// (heap-use-after-free on Linux whenever a fatal error left nodes pooled).
+namespace {
+struct ExprNodePool {
+  std::vector<ExprPtr> nodes;
+  ~ExprNodePool() { FreeAll(); }
+  void FreeAll() {
+    for (ExprPtr expr : nodes) {
+      if (expr->type == ExprType_Name && expr->expr.Name.identifier != nullptr) {
+        delete expr->expr.Name.identifier;
+        expr->expr.Name.identifier = nullptr;
+      }
+      ClearExprListMemory(expr);
+      free(expr);
+    }
+    nodes.clear();
+  }
+};
+}  // namespace
+
+static thread_local ExprNodePool gExprPool;
 
 ExprPtr NewExpr() {
   // calloc, not malloc: nodes come from a reused pool, and the struct field
   // defaults ({nullptr}/{false}) do NOT apply to reused memory - stale pool
   // bytes have produced garbage flags (e.g. a plain assignment reading
   // isConst as true) with layout-sensitive build configurations.
-  (void)gExprPool.emplace_back((ExprPtr)calloc(1, sizeof(Expr)));
-  return gExprPool.back();
+  (void)gExprPool.nodes.emplace_back((ExprPtr)calloc(1, sizeof(Expr)));
+  return gExprPool.nodes.back();
 }
 
 void ClearExprListMemory(ExprPtr expr) {
@@ -68,29 +93,62 @@ void ClearExprListMemory(ExprPtr expr) {
   }
 }
 
-void ClearExprPool() {
-  for (ExprPtr expr : gExprPool) {
-    if (expr->type == ExprType_Name && expr->expr.Name.identifier != nullptr) {
-      delete expr->expr.Name.identifier;
-      expr->expr.Name.identifier = nullptr;
+void ClearExprPool() { gExprPool.FreeAll(); }
+
+ExprsConstPtr ExprList() { return &gExprPool.nodes; }
+
+// Stmt pool: per-thread for the same reason as the expr pool above, with the
+// same ownership shape (the pool object releases the nodes in its destructor
+// before the vector frees its buffer).
+void ClearStmtGraphArgsMemory(StmtPtr stmt);
+void ClearStmtGraphBodyMemory(StmtPtr stmt);
+void ClearStmtFunctionArgsMemory(StmtPtr stmt);
+void ClearStmtFunctionBodyMemory(StmtPtr stmt);
+void ClearStmtClassBodyMemory(StmtPtr stmt);
+void ClearStmtPropertyBodyMemory(StmtPtr stmt);
+void ClearStmtBlockBodyMemory(StmtPtr stmt);
+void ClearStmtIfMemory(StmtPtr stmt);
+void ClearStmtForMemory(StmtPtr stmt);
+void ClearStmtWhileMemory(StmtPtr stmt);
+void ClearStmtTryMemory(StmtPtr stmt);
+void ClearStmtMultiAssignMemory(StmtPtr stmt);
+void ClearStmtExternMemory(StmtPtr stmt);
+void ClearStmtModuleMemory(StmtPtr stmt);
+
+namespace {
+struct StmtNodePool {
+  std::vector<StmtPtr> nodes;
+  ~StmtNodePool() { FreeAll(); }
+  void FreeAll() {
+    for (StmtPtr stmt : nodes) {
+      ClearStmtGraphArgsMemory(stmt);
+      ClearStmtGraphBodyMemory(stmt);
+      ClearStmtFunctionArgsMemory(stmt);
+      ClearStmtFunctionBodyMemory(stmt);
+      ClearStmtClassBodyMemory(stmt);
+      ClearStmtPropertyBodyMemory(stmt);
+      ClearStmtBlockBodyMemory(stmt);
+      ClearStmtIfMemory(stmt);
+      ClearStmtForMemory(stmt);
+      ClearStmtWhileMemory(stmt);
+      ClearStmtTryMemory(stmt);
+      ClearStmtMultiAssignMemory(stmt);
+      ClearStmtExternMemory(stmt);
+      ClearStmtModuleMemory(stmt);
+      free(stmt);
     }
-    ClearExprListMemory(expr);
-    free(expr);
+    nodes.clear();
   }
-  gExprPool.clear();
-}
+};
+}  // namespace
 
-ExprsConstPtr ExprList() { return &gExprPool; }
-
-// Stmt pool.
-// Stmt pool: per-thread for the same reason as the expr pool above.
-static thread_local Stmts gStmtPool;
+static thread_local StmtNodePool gStmtPool;
 
 StmtPtr NewStmt() {
   // calloc for the same reason as NewExpr: reused pool memory must start
   // zeroed or stale bytes surface as bogus AST flags.
-  (void)gStmtPool.emplace_back((StmtPtr)calloc(1, sizeof(Stmt)));
-  return gStmtPool.back();
+  (void)gStmtPool.nodes.emplace_back((StmtPtr)calloc(1, sizeof(Stmt)));
+  return gStmtPool.nodes.back();
 }
 
 void ClearStmtGraphArgsMemory(StmtPtr stmt) {
@@ -263,28 +321,9 @@ void ClearStmtExternMemory(StmtPtr stmt) {
   }
 }
 
-void ClearStmtPool() {
-  for (StmtPtr stmt : gStmtPool) {
-    ClearStmtGraphArgsMemory(stmt);
-    ClearStmtGraphBodyMemory(stmt);
-    ClearStmtFunctionArgsMemory(stmt);
-    ClearStmtFunctionBodyMemory(stmt);
-    ClearStmtClassBodyMemory(stmt);
-    ClearStmtPropertyBodyMemory(stmt);
-    ClearStmtBlockBodyMemory(stmt);
-    ClearStmtIfMemory(stmt);
-    ClearStmtForMemory(stmt);
-    ClearStmtWhileMemory(stmt);
-    ClearStmtTryMemory(stmt);
-    ClearStmtMultiAssignMemory(stmt);
-    ClearStmtExternMemory(stmt);
-    ClearStmtModuleMemory(stmt);
-    free(stmt);
-  }
-  gStmtPool.clear();
-}
+void ClearStmtPool() { gStmtPool.FreeAll(); }
 
-StmtsConstPtr StmtList() { return &gStmtPool; }
+StmtsConstPtr StmtList() { return &gStmtPool.nodes; }
 
 const std::string ToString(StmtConstPtr stmt) {
   switch (stmt->type) {
@@ -398,19 +437,6 @@ const std::string ToString(StmtConstPtr stmt) {
       return "...";
   }
 }
-
-namespace {
-
-struct AstPoolCleaner {
-  ~AstPoolCleaner() {
-    ClearExprPool();
-    ClearStmtPool();
-  }
-};
-
-static AstPoolCleaner poolCleaner;
-
-}  // namespace
 
 const std::string ToString(ExprConstPtr expr) {
   if (expr == nullptr) {
