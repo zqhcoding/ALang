@@ -37,6 +37,7 @@
 #include "ops/ops_name.h"
 #include "vm/intrinsic.h"
 #include "vm/gc.h"
+#include "vm/gc_weak.h"
 
 #include <cstring>
 #include <iterator>
@@ -117,12 +118,21 @@ struct CallableExt {
   Upvalue **upvalues;           // Closure upvalues (was ext.funcExt_.upvalues_)
   int upvalueCount{0};          // Number of live entries in upvalues
   bool traceInProgress{false};  // Guards GC marking against closure upvalue cycles
+  // Weak-reference flag word, mirroring the GcHeader weak bits: kWeakReferedBit
+  // goes up on the first attach and lets the hot release path skip the
+  // registry for callables nobody weak-referenced; kWeakDyingFlag goes up
+  // under the shard lock before the clear, so concurrent upgrades decline
+  // before the delete.
+  std::atomic<uint32_t> weakFlags{0};
 
   void retain() { refcount.fetch_add(1, std::memory_order_relaxed); }
   void release() {
     // fetch_sub is the ownership transfer; acq_rel orders the delete below
     // against concurrent observers of the object.
     if (refcount.fetch_sub(1, std::memory_order_acq_rel) == 1) {
+      if ((weakFlags.load(std::memory_order_acquire) & kWeakReferedBit) != 0) {
+        WeakRegistry::ClearCallable(this);
+      }
       delete this;
     }
   }

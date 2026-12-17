@@ -1,11 +1,11 @@
 #!al
 # weakref() target kinds
-# weakref() accepts GcHeader-managed heap values: objects, strings, bytes,
-# coroutine handles and iterators. Functions are rejected: their storage is
-# not GcHeader-managed (a separate requirement ticket tracks their weak
-# form). Weak-container weak sides accept the same five heap kinds. A
-# finished coroutine's frame releases at the scheduler's next drain, so the
-# coro death assertion settles with a park plus churn first.
+# weakref() accepts registry-attachable values: objects, strings, bytes,
+# coroutine handles, iterators and callable values (functions, graphs, class
+# values). Scalars and other slots without attachable storage are rejected.
+# Weak-container weak sides accept the same kinds. A finished coroutine's
+# frame releases at the scheduler's next drain, so the coro death assertion
+# settles with a park plus churn first.
 
 import time
 
@@ -35,12 +35,15 @@ wv = WeakValueDict()
 wv.put("k", "heap-value-1")
 assert(wv.get("k") == "heap-value-1", "weak value dict accepts a heap string")
 
+wf = weakref(TargetFn)
+assert(wf.get()() == 1, "weakref accepts a function and the upgrade stays callable")
+
 thrown = false
 try {
-    wf = weakref(TargetFn)
+    wbad = weakref(42)
 } catch e {
     thrown = true
 }
-assert(thrown, "function targets raise TypeError")
+assert(thrown, "scalar targets raise TypeError")
 
 print("PASS SPEC 15.5 weakref target kinds\n")

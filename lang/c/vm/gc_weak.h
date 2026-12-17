@@ -18,12 +18,14 @@
 #define __VM_GC_WEAK_H__
 
 #include <cstddef>
+#include <cstdint>
 
 namespace lang {
 namespace vm {
 
 struct GcHeader;
 struct WeakRefData;
+struct CallableExt;
 
 // Weak-reference registry: maps a referent header to the intrusive list of
 // WeakRefData nodes pointing at it. All structure mutations (attach / detach
@@ -48,6 +50,10 @@ class WeakRegistry {
   // Interned targets are skipped: they are immortal, and get() hands them
   // out without an upgrade.
   static void Attach(GcHeader *target, WeakRefData *wr);
+  // The callable twin: function/graph/class values are refcounted outside
+  // the GC header world, so their death path (CallableExt::release) clears
+  // through this entry point instead of GcUnref.
+  static void AttachCallable(CallableExt *target, WeakRefData *wr, uint8_t slotKind);
   // Unlink wr from whatever target list it sits on (the WeakRef object is
   // dying). No-op for interned targets (never attached).
   static void Detach(WeakRefData *wr);
@@ -55,10 +61,18 @@ class WeakRegistry {
   // is dying; kWeakDyingFlag must already be set on it). After the clear,
   // every get() on those nodes yields void.
   static void ClearTarget(GcHeader *target);
+  // The callable twin of ClearTarget; runs from CallableExt::release when
+  // the refered bit says somebody ever attached.
+  static void ClearCallable(CallableExt *target);
   // The upgrade: returns the target with ONE refcount unit added, or null
   // when the target is dead, dying, or was never attached. The caller owns
   // the returned unit and must release it through a Slot or GcUnref.
+  // Header-managed targets only; callable nodes go through UpgradeCallable.
   static GcHeader *Upgrade(WeakRefData *wr);
+  // The callable upgrade: same contract, with the sub/add window closed by
+  // construction (the fetch_add's previous value re-validated under the
+  // shard lock).
+  static CallableExt *UpgradeCallable(WeakRefData *wr);
 };
 
 }  // namespace vm

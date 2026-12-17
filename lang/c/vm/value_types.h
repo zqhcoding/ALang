@@ -218,6 +218,12 @@ struct WeakRefData {
   std::atomic<GcHeader *> referent{nullptr};
   WeakRefData *prev{nullptr};
   WeakRefData *next{nullptr};
+  // The registry serves two target kinds: GcHeader-managed heap values and
+  // CallableExt (function/graph/class values, manual refcounting). The
+  // referent stays a raw pointer either way; these fields route the
+  // registry operations and reconstruct the callable slot form on upgrade.
+  bool callableTarget{false};
+  uint8_t callableSlotKind{0};
 };
 
 // Weak-container modes (WeakKeyDict/WeakValueDict/WeakDict/WeakSet).
@@ -250,8 +256,9 @@ struct WeakContainerData {
   // freed (and slab-poisoned) before the map's own cleanup runs - the raw
   // borrow would make the stale-entry dead-check dereference freed memory.
   // The owned unit keeps every wrapper alive until the map erases it (or
-  // the container dies, which releases the whole map below).
-  std::unordered_map<GcHeader *, Object *> wrapperFor;
+  // the container dies, which releases the whole map below). The key is the
+  // target's raw address, covering header-managed and callable targets.
+  std::unordered_map<void *, Object *> wrapperFor;
 
   ~WeakContainerData() {
     for (auto &kv : wrapperFor) {

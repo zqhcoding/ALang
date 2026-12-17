@@ -2130,13 +2130,6 @@ class VM {
     }
     return cc.weakAttrInternIds.Find(cc.symInternIds[flatIdx]) != nullptr;
   }
-  // Materialize an upgraded referent as a slot (the weakref.get() body):
-  // interned strings hand back without a unit; heap values take the
-  // upgrade's unit into the returned slot. Null yields void.
-  static Slot WeakUpgradeToSlot(GcHeader *target);
-  // Build the weak holder: a WeakRef-shaped wrapper object capturing the
-  // target with no refcount unit (the weakref() intrinsic shares this).
-  static Slot MakeWeakRefHolder(GcHeader *target);
 
  public:
   // True when module-global state is shared across threads that may execute
@@ -2153,11 +2146,30 @@ class VM {
   // interpreter's attribute paths.
   static Slot WeakAttrUnwrap(Slot s);
 
-  // Store-side wrap for a `weak` attr: heap values (object/string/bytes)
-  // get a holder; scalars and void store as-is (no heap lifetime involved,
-  // and the read must round-trip them). Public because the JIT's compiled
-  // constructor path wraps positional arguments like the interpreter does.
+  // Store-side wrap for a `weak` attr: heap values (object/string/bytes/
+  // coroutine/iterator get a header holder; callable values get the
+  // callable holder), scalars and void store as-is (no heap lifetime
+  // involved, and the read must round-trip them). Public because the JIT's
+  // compiled constructor path wraps positional arguments like the
+  // interpreter does.
   static Slot WeakAttrWrap(const Slot &value);
+
+  // The upgrade entry every weak reader uses: routes by node kind (header
+  // targets vs callable values) and reconstructs the slot form; a dead or
+  // dying target yields void.
+  static Slot UpgradeWeakToSlot(WeakRefData *wr);
+
+  // Build the weak holder over a GcHeader-managed target (the weakref()
+  // intrinsic and the weak-attribute wrap share this).
+  static Slot MakeWeakRefHolder(GcHeader *target);
+  // The callable twin: function/graph/class values are refcounted outside
+  // the GC header world; slotKind reconstructs the callable slot form on
+  // upgrade.
+  static Slot MakeWeakCallableHolder(CallableExt *target, uint8_t slotKind);
+
+  // The header-target upgrade behind UpgradeWeakToSlot (interned-string
+  // exemption and per-GcType slot reconstruction).
+  static Slot WeakUpgradeToSlot(GcHeader *target);
 
  private:
   // Weak-container internals (weak_container.cc): the prune walks the inner

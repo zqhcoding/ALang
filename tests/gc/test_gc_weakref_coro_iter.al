@@ -104,17 +104,19 @@ assert(wk.get(sk2) == "payload", "weak key dict with a heap-string key resolves"
 sk2 = void
 assert(wk.empty(), "weak key dict entry with a dead string key prunes on access")
 
-# 6. The boundary holds: functions are not GcHeader-managed and stay
-# rejected until their own weak form exists.
-function Reject() {
+# 6. Callable values are weak targets now (the callable side of the
+# registry); slots without attachable storage stay rejected.
+function TargetFn() {
     return 1
 }
+wf = weakref(TargetFn)
+assert(wf.get() != void, "function targets resolve through the callable registry")
 thrown = false
 try {
-    wf = weakref(Reject)
+    wi2 = weakref(42)
 } catch e {
     thrown = true
 }
-assert(thrown, "function targets stay rejected until their weak form exists")
+assert(thrown, "scalar targets stay rejected (nothing to attach to)")
 
 print("PASS gc/weakref-coro-iter\n")

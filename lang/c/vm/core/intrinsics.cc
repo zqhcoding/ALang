@@ -601,24 +601,31 @@ Slot VM::IntrWeakRef(size_t argsSize, size_t posCount, size_t kwPairCount, const
                         GetCurrentColStart(), GetCurrentColLen());
       }
       const Slot &arg = CurrentStack()[CurrentStack().Size() - argsSize];
-      GcHeader *target = nullptr;
       switch (arg.Type()) {
         case SlotObject:
         case SlotString:
         case SlotBytes:
         case SlotCoro:
         case SlotIterator:
-          // All five are GcHeader-managed heap values, which is what the
-          // registry needs; GcPtr() yields the header for each of them.
-          target = reinterpret_cast<GcHeader *>(arg.GcPtr());
+          // GcHeader-managed heap values: the registry attaches to the
+          // header; GcPtr() yields it for each of these kinds.
+          resultSlot = MakeWeakRefHolder(reinterpret_cast<GcHeader *>(arg.GcPtr()));
+          break;
+        case SlotFunction:
+        case SlotGraph:
+        case SlotClass:
+          // Callable values: manually refcounted, weakly held through the
+          // callable side of the registry.
+          resultSlot = MakeWeakCallableHolder(arg.GetCallable(), static_cast<uint8_t>(arg.Type()));
           break;
         default:
-          // Functions and other slots either are not GcHeader-managed or
-          // cannot take part in a reference cycle, so they stay rejected.
-          throw TypeError("weakref() target must be an object, string, bytes, coroutine or iterator value",
+          // Slots without GC-managed storage or without user-value
+          // references (native functions, intrinsics, tensors, raw
+          // pointers) stay rejected: they either cannot take part in a
+          // reference cycle or have nothing for the registry to attach to.
+          throw TypeError("weakref() target must be an object, string, bytes, coroutine, iterator or function value",
                           GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
-      resultSlot = MakeWeakRefHolder(target);
       break;
     }
     default:

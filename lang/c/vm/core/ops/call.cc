@@ -2139,13 +2139,15 @@ void VM::InstCallMethod(ssize_t offset) {
     if (obj != nullptr) {
       // Copy the entry out under the container lock: the bucket pointer
       // FindAttrForCall returns dangles once a concurrent dynamic-attr
-      // Insert on the shared receiver rehashes the map.
+      // Insert on the shared receiver rehashes the map. A weak-declared
+      // attr unwraps to its target like the value-read paths do; a dead
+      // target leaves void, which the callable check below rejects.
       Slot callableSlot;
       {
         ContainerGuard containerGuard(*this);
         auto *foundAttr = FindAttrForCall(obj, methodId);
         if (foundAttr != nullptr) {
-          callableSlot = *foundAttr;
+          callableSlot = WeakAttrUnwrap(*foundAttr);
         }
       }
       if (callableSlot.Type() == SlotFunction || callableSlot.Type() == SlotGraph) {
@@ -3684,13 +3686,15 @@ void VM::InstCallMethodKw(ssize_t offset) {
   // functions, attribute-held callables, etc.): look up the name in the
   // object's attributes, de-kwargs against the callable's parameter names.
   // Copy the entry out under the container lock - the bucket pointer does
-  // not survive a concurrent Rehash on the shared receiver.
+  // not survive a concurrent Rehash on the shared receiver. A weak-declared
+  // attr unwraps to its target like the value-read paths do; a dead target
+  // leaves void, which the callable checks below reject.
   Slot callableSlot;
   {
     ContainerGuard containerGuard(*this);
     auto *foundAttr = FindAttrForCall(obj, methodId);
     if (foundAttr != nullptr) {
-      callableSlot = *foundAttr;
+      callableSlot = WeakAttrUnwrap(*foundAttr);
     }
   }
   if (callableSlot.Type() == SlotNativeFunc) {

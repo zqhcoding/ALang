@@ -76,6 +76,45 @@ Slot VM::MakeWeakRefHolder(GcHeader *target) {
   return s;
 }
 
+Slot VM::MakeWeakCallableHolder(CallableExt *target, uint8_t slotKind) {
+  GcGuard _g;
+  Object *wrObj = GcNew<Object>();
+  GcRef(reinterpret_cast<GcHeader *>(wrObj));
+  wrObj->className = "weakref";
+  wrObj->classCodeIndex = 0;
+  wrObj->weakData = new WeakRefData();
+  wrObj->weakData->referent.store(reinterpret_cast<GcHeader *>(target), std::memory_order_release);
+  wrObj->weakData->callableTarget = true;
+  wrObj->weakData->callableSlotKind = slotKind;
+  WeakRegistry::AttachCallable(target, wrObj->weakData, slotKind);
+  Slot s = Slot::MakeObject(wrObj);
+  GcUnref(reinterpret_cast<GcHeader *>(wrObj));
+  return s;
+}
+
+// The upgrade entry every weak reader uses: routes by node kind and
+// reconstructs the slot form (header-managed kinds by GcType, callables by
+// the recorded slot kind). A dead or dying target yields void.
+Slot VM::UpgradeWeakToSlot(WeakRefData *wr) {
+  if (wr != nullptr && wr->callableTarget) {
+    CallableExt *c = WeakRegistry::UpgradeCallable(wr);
+    if (c == nullptr) {
+      return Slot::Void();
+    }
+    // The upgrade's unit IS the slot's own: the callable slot constructors
+    // transfer ownership without adding a unit.
+    switch (static_cast<SlotType>(wr->callableSlotKind)) {
+      case SlotGraph:
+        return Slot::Graph(c);
+      case SlotClass:
+        return Slot::Class(c);
+      default:
+        return Slot::Function(c);
+    }
+  }
+  return WeakUpgradeToSlot(WeakRegistry::Upgrade(wr));
+}
+
 Slot VM::WeakAttrWrap(const Slot &value) {
   switch (value.Type()) {
     case SlotObject:
@@ -91,6 +130,13 @@ Slot VM::WeakAttrWrap(const Slot &value) {
       }
       return MakeWeakRefHolder(target);
     }
+    case SlotFunction:
+    case SlotGraph:
+    case SlotClass: {
+      // Callable values: manually refcounted, weakly held through the
+      // callable side of the registry.
+      return MakeWeakCallableHolder(value.GetCallable(), static_cast<uint8_t>(value.Type()));
+    }
     default:
       // Scalars and void carry no heap lifetime: storing them as-is keeps
       // the read side a faithful round trip.
@@ -103,7 +149,10 @@ Slot VM::WeakAttrUnwrap(Slot s) {
     auto *o = static_cast<Object *>(s.GetPtr());
     if (o != nullptr && o->weakData != nullptr) {
       GcGuard _g;
-      return WeakUpgradeToSlot(WeakRegistry::Upgrade(o->weakData));
+      // Routes by node kind: header-managed targets reconstruct per GcType,
+      // callable values through the callable upgrade (the old header-only
+      // path declines callable nodes by design).
+      return UpgradeWeakToSlot(o->weakData);
     }
   }
   return s;
@@ -116,7 +165,7 @@ Slot VM::HandleWeakRefMethod(Object *wrObj, const std::string &method, const Slo
       throw TypeError("weakref.get() takes no arguments", GetCurrentFileName(), GetCurrentLineno(),
                       GetCurrentColStart(), GetCurrentColLen());
     }
-    return WeakUpgradeToSlot(WeakRegistry::Upgrade(wrObj->weakData));
+    return UpgradeWeakToSlot(wrObj->weakData);
   }
   throw RuntimeError("unknown weakref method '" + method + "'", GetCurrentFileName(), GetCurrentLineno(),
                      GetCurrentColStart(), GetCurrentColLen());

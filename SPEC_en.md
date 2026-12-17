@@ -2495,7 +2495,7 @@ f = MakeSelfFn()(1)   # f is the R closure itself
 
 Recursive self-calls are unaffected: a plain self-call goes through the compiler's direct-call path and never touches the enclosing binding; a self-call with keyword arguments also resolves to the running closure.
 
-Two nested functions that reference each other's names (including a deeper nesting chain that closes back, or a function reading or writing its own name through `extern`) form a reference cycle where the closures hold each other. Functions cannot be weakly referenced and the cycle can never be freed, so the compiler rejects it outright and names the functions on the ring:
+Two nested functions that reference each other's names (including a deeper nesting chain that closes back, or a function reading or writing its own name through `extern`) form a reference cycle where the closures hold each other. Implicit captures are always strong and the cycle is unreclaimable under the default rc mode, so the compiler rejects it outright and names the functions on the ring:
 
 ```al
 function Bad() {
@@ -2509,9 +2509,9 @@ function Bad() {
 }
 ```
 
-Alternatives: define the functions at module scope (top-level functions reference each other without capture), or pass one function to the other as a parameter. A self-recursive function (A calling A) forms no capture cycle and is not affected.
+Alternatives: define the functions at module scope (top-level functions reference each other without capture), or pass one function to the other as a parameter. To keep the mutual-call shape, capture a `weakref()` handle as the stand-in for the weakly referenced side (see §15.5): one function calls the other's name directly (one-directional strong capture) and the other calls back through the handle, breaking the ring with a weak edge. A self-recursive function (A calling A) forms no capture cycle and is not affected.
 
-An anonymous function has no name of its own, so the own-name read above does not apply. When an anonymous function is assigned to an outer variable and reads that name in its body, it captures the variable itself: the closure holds itself through its own upvalue, forming a refcount cycle that no collection mode reclaims. Anonymous logic that needs to self-call should take the function as a parameter or use a named nested function with the own-name read.
+An anonymous function has no name of its own, so the own-name read above does not apply. When an anonymous function is assigned to an outer variable and reads that name in its body, it captures the variable itself: the closure holds itself through its own upvalue, forming a refcount cycle that no collection mode reclaims. Anonymous logic that needs to self-call can capture a `weakref()` handle and call through it (the ring is broken and the structure becomes reclaimable), take the function as a parameter, or use a named nested function with the own-name read.
 
 Accessing and modifying outer variables (requires `extern`):
 
@@ -7298,7 +7298,7 @@ Built-ins (intrinsics) are available globally without `import`. All built-ins th
 | Collection construction | `list(...)` | `(...any) -> list` | builds a list from the arguments |
 | Collection construction | `dict(k, v, ...)` | `(any, any...) -> dict` | builds a dict from key-value pairs (an odd argument count raises `TypeError`) |
 | Collection construction | `set(...)` | `(...any) -> set` | builds a set from the arguments (auto-dedup) |
-| Weak reference | `weakref(x)` | `(obj\|str\|bytes\|coro\|iter) -> weakref` | weak reference (holds no refcount unit, see §15.5); the target must be an object/string/bytes/coroutine/iterator, otherwise `TypeError` |
+| Weak reference | `weakref(x)` | `(obj\|str\|bytes\|coro\|iter\|fn) -> weakref` | weak reference (holds no refcount unit, see §15.5); the target must be an object/string/bytes/coroutine/iterator/function (graphs and class values included), otherwise `TypeError` |
 | Weak reference | `WeakKeyDict()` / `WeakValueDict()` / `WeakDict()` / `WeakSet()` | `() -> container` | weak containers (keys / values / both / members held weakly, see §15.5); take no arguments |
 | Types and attributes | `type(x)` | `(any) -> TypeDesc` | type descriptor; `.name` gives the type name |
 | Types and attributes | `isinstance(x, t)` | `(any, TypeDesc) -> bool` | whether `x` is an instance of `t` or a subclass |
@@ -7823,7 +7823,7 @@ graph outer(x) {
 
 Weak references let a program observe a value without keeping it alive. ALang provides three forms: the `weakref()` builtin, four weak container types, and class-body `weak` attributes (see §7.1.2). All three share one registry protocol (see §21.5): when the target's last strong reference is released, every weak side is cleared synchronously, and all weak reads yield void from then on. Interned strings are immortal, so their weak sides never expire.
 
-weakref(x): builds a weak reference to an object/string/bytes/coroutine handle/iterator; `wr.get()` returns the target itself (with ordinary reference semantics) while it lives, and void once it is gone.
+weakref(x): builds a weak reference to an object/string/bytes/coroutine handle/iterator/function (graphs and class values included); `wr.get()` returns the target itself (with ordinary reference semantics) while it lives, and void once it is gone. A function value's lifetime is decided by refcounting and the weak reference does not extend it; functions defined by module-level statements are retained until process exit by the module namespace, so their weak references never expire.
 
 ```al
 wr = weakref(obj)
@@ -7848,7 +7848,7 @@ big = void           # the key "cache" is still strongly held by the container
 # once the value dies the entry expires with it: pruned on len() and access
 ```
 
-Weak-side constraint: keys of `WeakKeyDict` and `WeakDict` must be GC-managed heap values (objects, strings, bytes, coroutine handles, iterators; weak sides are matched by object identity, and a scalar raises `TypeError`); values of `WeakValueDict` and members of `WeakSet` accept the same five heap kinds as weak sides, and every other scalar is treated as permanently strong. Weak containers never keep their weak-side values alive, which fits caches/observer tables whose lifetimes follow strong references held elsewhere; a value's lifetime is still decided by the strong references outside the container.
+Weak-side constraint: keys of `WeakKeyDict` and `WeakDict` must be registry-attachable values (objects, strings, bytes, coroutine handles, iterators, functions; weak sides are matched by object identity, and a scalar raises `TypeError`); values of `WeakValueDict` and members of `WeakSet` accept the same kinds as weak sides, and every other scalar is treated as permanently strong. Weak containers never keep their weak-side values alive, which fits caches/observer tables whose lifetimes follow strong references held elsewhere; a value's lifetime is still decided by the strong references outside the container.
 
 ## 16. Standard Library Modules
 
