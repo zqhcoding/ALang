@@ -608,6 +608,15 @@ int64_t JitNewObject(int64_t classSlotData, int64_t argCount, int64_t argValuesP
 
     obj->flatAttrs.resize(classCode.symbols.size());
     for (size_t i = 0; i < vm->E().frame_->vars.size() && i < classCode.symbols.size(); ++i) {
+      // A positional constructor argument can land on a `weak` attribute
+      // slot: wrap it like the interpreter's InstNewObject does (void stays
+      // void - unwritten weak slots hold no holder). Without the wrap a
+      // compiled construction keeps the argument alive through its weak
+      // attribute, silently defeating the escape hatch.
+      if (vm->E().frame_->vars[i].Type() != SlotVoid && i < classCode.symInternIds.size() &&
+          classCode.weakAttrInternIds.Find(classCode.symInternIds[i]) != nullptr) {
+        vm->E().frame_->vars[i] = VM::WeakAttrWrap(vm->E().frame_->vars[i]);
+      }
       obj->flatAttrs[i] = std::move(vm->E().frame_->vars[i]);
     }
 
