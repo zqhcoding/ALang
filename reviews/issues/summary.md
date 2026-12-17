@@ -1195,6 +1195,7 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
 
 - **编号迁移（2026-12-10，撞号修正）**：12-08 socket 守卫批立单与同日 pty 写停放单撞号（两会话独立取号）——`issue_453_manual_listener_event_starvation`（原 `issue_447_manual_listener_event_starvation`，tofix 在办）迁移为 **#453**；#447 归 pty 写停放单（resolved，待审计方验收）不变。取号纪律重申：立单前取两族文件名数字最大值加一，禁用字典序截取；pre-commit 钩子已加重号拦截。
 - **编号迁移（2026-12-17，撞号修正）**：full 模式自引用单与同日 eval+reload TSan 单撞号（两条开发线独立取号）——`issue_492_full_mode_self_edge_not_reclaimed`（原 `issue_486_full_mode_self_edge_not_reclaimed`）迁移为 **#492**，其修复记录落盘为 `tofix_issue_492.md`；#486 归 eval+reload TSan 单不变。
+- **编号迁移（2026-12-17，撞号修正二）**：被导入模块闭包标识单与同日解析器 AST 池单撞号（上游基线与本会话并行取号）——`issue_506_imported_module_self_reference_closure_identity`（原 `issue_494_imported_module_self_reference_closure_identity`，单内标题当时留作 #n）迁移为 **#506**；#494 归解析器 AST 池单不变。
 - **编号空洞（2026-12-16 盘点）**：#174、#175、#307 三个号从未发放（历史号段残留空洞，无对应发现单与修复单）；台账与文件两侧编号其余完全对齐（每张单一行，469 张对 469 行）。取号一律按数字最大值加一，空洞不回填。
 - **主流偏离审计批次（2026-12-10 全量审计）**：306 项偏离清单定稿入库（A 类真离群 66 / B 类阵营 153 / C 类文档已有明确规定的刻意设计 87），分组登记为 #459–#474（2026-12-16 由单行拆为逐号行）；整体方法论、逐项细节与设计决定见 `reviews/mainstream_deviation_audit_20261210.md`；#454/#455/#457/#458 已实现并各有 tofix 记录。
 
