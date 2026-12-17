@@ -606,11 +606,17 @@ Slot VM::IntrWeakRef(size_t argsSize, size_t posCount, size_t kwPairCount, const
         case SlotObject:
         case SlotString:
         case SlotBytes:
+        case SlotCoro:
+        case SlotIterator:
+          // All five are GcHeader-managed heap values, which is what the
+          // registry needs; GcPtr() yields the header for each of them.
           target = reinterpret_cast<GcHeader *>(arg.GcPtr());
           break;
         default:
-          throw TypeError("weakref() target must be an object, string or bytes value", GetCurrentFileName(),
-                          GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+          // Functions and other slots either are not GcHeader-managed or
+          // cannot take part in a reference cycle, so they stay rejected.
+          throw TypeError("weakref() target must be an object, string, bytes, coroutine or iterator value",
+                          GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
       resultSlot = MakeWeakRefHolder(target);
       break;

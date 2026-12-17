@@ -7375,7 +7375,7 @@ if type(x) == type(42) {
 | 集合构造 | `list(...)` | `(...any) -> list` | 从参数构造 list |
 | 集合构造 | `dict(k, v, ...)` | `(any, any...) -> dict` | 键值对构造 dict（参数数量必须为偶数，否则 `TypeError`） |
 | 集合构造 | `set(...)` | `(...any) -> set` | 从参数构造 set（自动去重） |
-| 弱引用 | `weakref(x)` | `(obj\|str\|bytes) -> weakref` | 弱引用（不持有引用计数，见 §15.5）；目标必须为对象/字符串/bytes，否则 `TypeError` |
+| 弱引用 | `weakref(x)` | `(obj\|str\|bytes\|coro\|iter) -> weakref` | 弱引用（不持有引用计数，见 §15.5）；目标必须为对象/字符串/bytes/协程句柄/迭代器，否则 `TypeError` |
 | 弱引用 | `WeakKeyDict()` / `WeakValueDict()` / `WeakDict()` / `WeakSet()` | `() -> 容器` | 弱容器（键/值/双端/成员弱持有，见 §15.5）；不收参数 |
 | 类型与属性 | `type(x)` | `(any) -> TypeDesc` | 返回类型描述符；`.name` 取类型名 |
 | 类型与属性 | `isinstance(x, t)` | `(any, TypeDesc) -> bool` | 判断 `x` 是否为 `t` 或其子类的实例 |
@@ -7898,7 +7898,7 @@ graph outer(x) {
 
 弱引用让程序观察一个值而不阻止其回收。ALang 提供三种形态：`weakref()` 内置、四类弱容器、类体 `weak` 属性（见 §7.1.2）。三者共用同一注册表协议（见 §21.5）：目标被最后一个强引用释放时同步清除全部弱侧，此后所有弱侧读取都返回 void；驻留（interned）字符串永生，弱侧永不失效。
 
-weakref(x)：对对象/字符串/bytes 建立弱引用；`wr.get()` 在目标存活时返回目标本身（带正常引用语义），目标已死时返回 void。
+weakref(x)：对对象/字符串/bytes/协程句柄/迭代器建立弱引用；`wr.get()` 在目标存活时返回目标本身（带正常引用语义），目标已死时返回 void。
 
 ```al
 wr = weakref(obj)
@@ -7923,7 +7923,7 @@ big = void           # 键 "cache" 仍被容器强持有
 # 值死亡后条目随之失效：len() 与访问时清除
 ```
 
-弱侧约束：`WeakKeyDict` 与 `WeakDict` 的键必须为对象（弱侧按对象身份匹配，传入标量抛 `TypeError`）；`WeakValueDict` 的值与 `WeakSet` 的成员接受标量，标量条目按永久强持有处理。弱容器不阻止其弱侧值的回收，因此适合缓存/观察者表等生命周期跟随外部强引用的结构；值的生命周期仍由容器外的强引用决定。
+弱侧约束：`WeakKeyDict` 与 `WeakDict` 的键必须为 GC 管理的堆值（对象/字符串/bytes/协程句柄/迭代器；弱侧按对象身份匹配，传入标量抛 `TypeError`）；`WeakValueDict` 的值与 `WeakSet` 的成员同样接受这五类堆值作为弱侧，其余标量按永久强持有处理。弱容器不阻止其弱侧值的回收，因此适合缓存/观察者表等生命周期跟随外部强引用的结构；值的生命周期仍由容器外的强引用决定。
 
 ## 16. 标准库模块
 

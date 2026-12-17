@@ -45,6 +45,18 @@ Slot VM::WeakUpgradeToSlot(GcHeader *target) {
     GcUnref(target);
     return s;
   }
+  if (target->type == GcType_HeapFrame) {
+    // A coroutine handle: the frame header is the referent the registry
+    // attached to, and the slot constructor takes its own unit.
+    Slot s = Slot::Coro(reinterpret_cast<HeapFrame *>(target));
+    GcUnref(target);
+    return s;
+  }
+  if (target->type == GcType_Iterator) {
+    Slot s = Slot::MakeIterator(reinterpret_cast<Iterator *>(target));
+    GcUnref(target);
+    return s;
+  }
   Slot s = Slot::MakeObject(reinterpret_cast<Object *>(target));
   GcUnref(target);
   return s;
@@ -68,7 +80,11 @@ Slot VM::WeakAttrWrap(const Slot &value) {
   switch (value.Type()) {
     case SlotObject:
     case SlotString:
-    case SlotBytes: {
+    case SlotBytes:
+    case SlotCoro:
+    case SlotIterator: {
+      // GcHeader-managed heap values: the registry can attach to their
+      // headers, so a weak attribute holds them weakly.
       auto *target = reinterpret_cast<GcHeader *>(value.GcPtr());
       if (target == nullptr) {
         return value;  // null object slot - nothing to hold

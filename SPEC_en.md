@@ -7298,7 +7298,7 @@ Built-ins (intrinsics) are available globally without `import`. All built-ins th
 | Collection construction | `list(...)` | `(...any) -> list` | builds a list from the arguments |
 | Collection construction | `dict(k, v, ...)` | `(any, any...) -> dict` | builds a dict from key-value pairs (an odd argument count raises `TypeError`) |
 | Collection construction | `set(...)` | `(...any) -> set` | builds a set from the arguments (auto-dedup) |
-| Weak reference | `weakref(x)` | `(obj\|str\|bytes) -> weakref` | weak reference (holds no refcount unit, see §15.5); the target must be an object/string/bytes, otherwise `TypeError` |
+| Weak reference | `weakref(x)` | `(obj\|str\|bytes\|coro\|iter) -> weakref` | weak reference (holds no refcount unit, see §15.5); the target must be an object/string/bytes/coroutine/iterator, otherwise `TypeError` |
 | Weak reference | `WeakKeyDict()` / `WeakValueDict()` / `WeakDict()` / `WeakSet()` | `() -> container` | weak containers (keys / values / both / members held weakly, see §15.5); take no arguments |
 | Types and attributes | `type(x)` | `(any) -> TypeDesc` | type descriptor; `.name` gives the type name |
 | Types and attributes | `isinstance(x, t)` | `(any, TypeDesc) -> bool` | whether `x` is an instance of `t` or a subclass |
@@ -7823,7 +7823,7 @@ graph outer(x) {
 
 Weak references let a program observe a value without keeping it alive. ALang provides three forms: the `weakref()` builtin, four weak container types, and class-body `weak` attributes (see §7.1.2). All three share one registry protocol (see §21.5): when the target's last strong reference is released, every weak side is cleared synchronously, and all weak reads yield void from then on. Interned strings are immortal, so their weak sides never expire.
 
-weakref(x): builds a weak reference to an object/string/bytes; `wr.get()` returns the target itself (with ordinary reference semantics) while it lives, and void once it is gone.
+weakref(x): builds a weak reference to an object/string/bytes/coroutine handle/iterator; `wr.get()` returns the target itself (with ordinary reference semantics) while it lives, and void once it is gone.
 
 ```al
 wr = weakref(obj)
@@ -7848,7 +7848,7 @@ big = void           # the key "cache" is still strongly held by the container
 # once the value dies the entry expires with it: pruned on len() and access
 ```
 
-Weak-side constraint: keys of `WeakKeyDict` and `WeakDict` must be objects (weak sides are matched by object identity; a scalar raises `TypeError`); values of `WeakValueDict` and members of `WeakSet` accept scalars, and scalar entries are treated as permanently strong. Weak containers never keep their weak-side values alive, which fits caches/observer tables whose lifetimes follow strong references held elsewhere; a value's lifetime is still decided by the strong references outside the container.
+Weak-side constraint: keys of `WeakKeyDict` and `WeakDict` must be GC-managed heap values (objects, strings, bytes, coroutine handles, iterators; weak sides are matched by object identity, and a scalar raises `TypeError`); values of `WeakValueDict` and members of `WeakSet` accept the same five heap kinds as weak sides, and every other scalar is treated as permanently strong. Weak containers never keep their weak-side values alive, which fits caches/observer tables whose lifetimes follow strong references held elsewhere; a value's lifetime is still decided by the strong references outside the container.
 
 ## 16. Standard Library Modules
 

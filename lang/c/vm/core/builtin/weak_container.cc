@@ -32,11 +32,24 @@ namespace vm {
 
 namespace {
 
-// A weak-side value must be a GC object: scalars have no header to attach
-// the registry node to. WeakSet/WeakDict keys and WeakKeyDict keys are
-// identity-matched, so anything else is a TypeError; WeakValueDict values
-// and WeakSet members accept scalars as permanently-strong entries.
-bool WeakSideIsObject(const Slot &s) { return s.Type() == SlotObject && s.GetPtr() != nullptr; }
+// A weak-side value must be a GcHeader-managed heap value: the registry
+// attaches its node to the value's header, so scalars and raw-pointer slots
+// have nothing to attach to. WeakSet/WeakDict keys and WeakKeyDict keys are
+// identity-matched, so anything outside the list is a TypeError;
+// WeakValueDict values and WeakSet members accept the remaining slots as
+// permanently-strong entries.
+bool WeakSideIsHeapValue(const Slot &s) {
+  switch (s.Type()) {
+    case SlotObject:
+    case SlotString:
+    case SlotBytes:
+    case SlotCoro:
+    case SlotIterator:
+      return s.GetPtr() != nullptr;
+    default:
+      return false;
+  }
+}
 
 // Fresh WeakRef-style wrapper over target (the caller holds a real
 // reference on target, so it cannot die mid-construction).
@@ -167,6 +180,10 @@ Slot VM::WeakContainerInnerGet(VM *vm, Object *self, const Slot &key) {
     // storage of a WeakKeyDict's strong value is NOT a wrapper - only
     // wrapped values land here). Resolve through the upgrade protocol;
     // a dead referent prunes the entry lazily.
+    // Resolve through the upgrade protocol; a dead referent prunes the
+    // entry lazily. WeakUpgradeToSlot reconstructs the right slot kind for
+    // every GcHeader-managed referent (object, string, bytes, coroutine,
+    // iterator) and consumes the upgrade's unit.
     Object *w = stored.GetObject();
     if (WeakWrapperDead(w)) {
       Slot rm[1];
@@ -183,22 +200,7 @@ Slot VM::WeakContainerInnerGet(VM *vm, Object *self, const Slot &key) {
       }
       return Slot::Void();
     }
-    GcHeader *t = WeakRegistry::Upgrade(w->weakData);
-    if (t == nullptr) {
-      return Slot::Void();
-    }
-    if (t->type == GcType_String) {
-      auto *gs = reinterpret_cast<GcString *>(t);
-      if (IsInterned(t)) {
-        return Slot::InternedString(gs);
-      }
-      Slot s = Slot::String(gs);
-      GcUnref(t);
-      return s;
-    }
-    Slot s = Slot::MakeObject(reinterpret_cast<Object *>(t));
-    GcUnref(t);
-    return s;
+    return WeakUpgradeToSlot(WeakRegistry::Upgrade(w->weakData));
   }
   return stored;
 }
@@ -222,7 +224,7 @@ Slot VM::HandleWeakContainerMethod(Object *self, const std::string &method, cons
       }
       const Slot &v = args[0];
       Slot member;
-      if (WeakSideIsObject(v)) {
+      if (WeakSideIsHeapValue(v)) {
         Object *w = WeakWrapperFor(data, reinterpret_cast<GcHeader *>(v.GetPtr()));
         member = Slot::MakeObject(reinterpret_cast<Object *>(w));
         GcUnref(reinterpret_cast<GcHeader *>(w));
@@ -242,7 +244,7 @@ Slot VM::HandleWeakContainerMethod(Object *self, const std::string &method, cons
       }
       const Slot &v = args[0];
       Slot member;
-      if (WeakSideIsObject(v)) {
+      if (WeakSideIsHeapValue(v)) {
         Object *w = WeakWrapperFor(data, reinterpret_cast<GcHeader *>(v.GetPtr()));
         member = Slot::MakeObject(w);
         GcUnref(reinterpret_cast<GcHeader *>(w));
@@ -262,7 +264,7 @@ Slot VM::HandleWeakContainerMethod(Object *self, const std::string &method, cons
       }
       const Slot &v = args[0];
       Slot member;
-      if (WeakSideIsObject(v)) {
+      if (WeakSideIsHeapValue(v)) {
         auto it = data->wrapperFor.find(reinterpret_cast<GcHeader *>(v.GetPtr()));
         if (it == data->wrapperFor.end() || WeakWrapperDead(it->second)) {
           return Slot::Void();  // nothing live under this identity
@@ -301,7 +303,7 @@ Slot VM::HandleWeakContainerMethod(Object *self, const std::string &method, cons
     Slot valSlot;
     if (data->mode == WeakContainer_WeakValue) {
       keySlot = k;  // strong key: the inner dict's own key rules apply
-      if (WeakSideIsObject(v)) {
+      if (WeakSideIsHeapValue(v)) {
         Object *w = WeakMakeWrapper(reinterpret_cast<GcHeader *>(v.GetPtr()));
         valSlot = Slot::MakeObject(w);
         GcUnref(reinterpret_cast<GcHeader *>(w));  // the slot owns the bracket's unit
@@ -311,15 +313,15 @@ Slot VM::HandleWeakContainerMethod(Object *self, const std::string &method, cons
     } else {
       // WeakKeyDict / WeakDict: the key side is identity-matched, so it
       // must be an object.
-      if (!WeakSideIsObject(k)) {
-        throw TypeError("weak container keys must be objects (weak keys match by identity)", GetCurrentFileName(),
-                        GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+      if (!WeakSideIsHeapValue(k)) {
+        throw TypeError("weak container keys must be GC-managed values (weak keys match by identity)",
+                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
       Object *kw = WeakWrapperFor(data, reinterpret_cast<GcHeader *>(k.GetPtr()));
       keySlot = Slot::MakeObject(kw);
       GcUnref(reinterpret_cast<GcHeader *>(kw));
       if (data->mode == WeakContainer_WeakBoth) {
-        if (WeakSideIsObject(v)) {
+        if (WeakSideIsHeapValue(v)) {
           Object *w = WeakMakeWrapper(reinterpret_cast<GcHeader *>(v.GetPtr()));
           valSlot = Slot::MakeObject(w);
           GcUnref(reinterpret_cast<GcHeader *>(w));
@@ -347,7 +349,7 @@ Slot VM::HandleWeakContainerMethod(Object *self, const std::string &method, cons
     if (data->mode == WeakContainer_WeakValue) {
       keySlot = k;
     } else {
-      if (!WeakSideIsObject(k)) {
+      if (!WeakSideIsHeapValue(k)) {
         if (method == "get") {
           return Slot::Void();
         }
@@ -383,7 +385,7 @@ Slot VM::HandleWeakContainerMethod(Object *self, const std::string &method, cons
     if (data->mode == WeakContainer_WeakValue) {
       keySlot = k;
     } else {
-      if (!WeakSideIsObject(k)) {
+      if (!WeakSideIsHeapValue(k)) {
         return Slot::Void();
       }
       auto it = data->wrapperFor.find(reinterpret_cast<GcHeader *>(k.GetPtr()));
@@ -434,15 +436,11 @@ List *VM::WeakContainerSnapshot(Object *self) {
       (void)value;
       if (data->mode != WeakContainer_WeakValue && key.Type() == SlotObject && key.GetObject()->weakData != nullptr) {
         // A wrapper key: yield the LIVE referent (the whole point of
-        // iterating a weak-keyed container).
+        // iterating a weak-keyed container). WeakUpgradeToSlot handles the
+        // interned-string exemption and the slot-kind reconstruction.
         GcHeader *t = WeakRegistry::Upgrade(key.GetObject()->weakData);
         if (t != nullptr) {
-          if (t->type == GcType_String) {
-            out->elements.push_back(Slot::String(reinterpret_cast<GcString *>(t)));
-          } else {
-            out->elements.push_back(Slot::MakeObject(reinterpret_cast<Object *>(t)));
-          }
-          GcUnref(t);
+          out->elements.push_back(WeakUpgradeToSlot(t));
         }
       } else {
         out->elements.push_back(key);
@@ -454,8 +452,7 @@ List *VM::WeakContainerSnapshot(Object *self) {
       if (m.Type() == SlotObject && m.GetObject()->weakData != nullptr) {
         GcHeader *t = WeakRegistry::Upgrade(m.GetObject()->weakData);
         if (t != nullptr) {
-          out->elements.push_back(Slot::MakeObject(reinterpret_cast<Object *>(t)));
-          GcUnref(t);
+          out->elements.push_back(WeakUpgradeToSlot(t));
         }
       } else {
         out->elements.push_back(m);
