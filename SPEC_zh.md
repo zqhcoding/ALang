@@ -8430,7 +8430,7 @@ m = r.search("USER@EXAMPLE")
 
 ### 16.3 socket 模块（TCP/UDP/DNS）
 
-`socket` 模块提供跨平台的协程异步 I/O 功能（Linux/macOS/Windows），底层使用 `lang::EventLoop`（epoll/kqueue/WSAPoll）。所有阻塞型 I/O 操作通过 `WatchFd` 加协程停泊（`CoroBlockWithCleanup`）实现非阻塞。客户端函数（`dnsResolve`/`tcpConnect`/`tcpRecv`/`tcpRecvBytes`/`tcpAccept`/`udpRecvFrom`）为双模式：主协程（顶层代码）直接调用时协作式阻塞至完成（或超时抛错），`co` 中调用时挂起该协程、完成后自动恢复；`tcpListen`/`tcpSend`/`tcpClose`/`udpBind`/`udpSendTo`/`udpClose` 为同步函数，可在任意上下文调用。
+`socket` 模块提供跨平台的协程异步 I/O 功能（Linux/macOS/Windows），底层使用 `lang::EventLoop`（epoll/kqueue/WSAPoll）。所有阻塞型 I/O 操作通过事件循环表的 `LANG_LOOP_FD` 监听句柄加协程停泊（`CoroBlockWithCleanup`）实现非阻塞。客户端函数（`dnsResolve`/`tcpConnect`/`tcpRecv`/`tcpRecvBytes`/`tcpAccept`/`udpRecvFrom`）为双模式：主协程（顶层代码）直接调用时协作式阻塞至完成（或超时抛错），`co` 中调用时挂起该协程、完成后自动恢复；`tcpListen`/`tcpSend`/`tcpClose`/`udpBind`/`udpSendTo`/`udpClose` 为同步函数，可在任意上下文调用。
 
 导入方式：
 ```al
@@ -8458,7 +8458,7 @@ import socket
 
 `tcpListen`/`udpBind` 返回的句柄是 GC 可追踪的容器对象（`type(h).name == "dict"`），内部以 `__ctx__` 属性持有原生 `SocketContext`（不可直接访问），与 `tcpConnect` 返回的连接对象结构相同。句柄不是裸 `ptr`，原生资源始终挂在 GC 对象上，由以下三条路径保证释放：
 
-1. 显式关闭：`udpClose(handle)` 立即调用 `UnwatchFd`，关闭 fd，释放原生上下文，并清除容器内部的 `__ctx__`、置 `__closed__` 标记。重复关闭为幂等空操作（不抛错）。
+1. 显式关闭：`udpClose(handle)` 立即关闭该 fd 的监听句柄，关闭 fd，释放原生上下文，并清除容器内部的 `__ctx__`、置 `__closed__` 标记。重复关闭为幂等空操作（不抛错）。
 2. UDP 句柄的 GC 回收：`udpBind` 句柄注册了 `__finalize`，句柄对象失去最后引用并被 GC 回收时，经 `__finalize` 自动关闭 fd 并释放资源（句柄是操作套接字的唯一入口，句柄不可达即资源可释放）。
 3. 退出清理：进程/VM 关停（含 `exit()` 异常退出路径）时，仍存活（或已丢弃但未关闭）的句柄在这一阶段统一释放：UDP 句柄经 `__finalize`，`tcpListen` 监听句柄经模块级注册表清理。持有句柄至退出不泄漏（fd 关闭、原生内存释放）。
 
@@ -16833,7 +16833,7 @@ ALang VM 主线程是单线程的，字节码解释执行、JIT 编译、GC 收�
 
 原生模块与线程：
 - 原生模块可通过 `BlockingWorkQueue`（4 个后台工作线程）在后台执行阻塞 I/O（如 `socket.tcpRecv`、`fs.readFile`、`pty.read`）
-- `CoroCompletionHub::PostCompletion` 通过 `PostEventLoopCallback` 将完成回调投递回 VM 线程执行，该函数是线程安全的，可从任意线程调用
+- `CoroCompletionHub::PostCompletion` 通过事件循环表的 `Post` 入口将完成回调投递回 VM 线程执行，该入口是线程安全的，可从任意线程调用
 - `CoroUnblock` 按线程安全实现（状态 CAS + 锁保护的字段发布），可从任意线程调用；但模块侧不应缓存协程帧指针跨 park 生命周期使用，帧在协程完成并被清扫后可能释放。close 类路径（如 `socket.tcpClose` 唤醒同一连接上挂起的 recv）使用 `CoroUnblockByContext(api, ctx)`：它按挂起注册表（`CoroBlockWithCleanup` 挂起时登记并用 GcRef 固定帧）扫描匹配 `ctx` 的挂起协程并唤醒，不接触模块内存中的帧指针
 - 原生模块的其他 API（`MakeInt`/`MakeString`/`SetAttr` 等）不可从非 VM 线程调用
 
@@ -16847,7 +16847,7 @@ ALang VM 主线程是单线程的，字节码解释执行、JIT 编译、GC 收�
 
 原生模块是用 C/C++ 编写的动态链接库（`.so`），通过 `import` 语法加载到 ALang 中。原生模块可以提供高性能计算、系统调用、网络操作等能力。
 
-原生模块通过 C API 与 VM 交互，API 版本 `LANG_MODULE_API_VERSION = 1`（`lang/api/lang_module.h`）。模块入口为 `AL_API int LangModuleInit(LangModuleApi *api)`，在 `dlopen` 后由 VM 调用。完整 API 的函数指针按功能分组列出如下。核心表 `LangModuleApi` 有 55 个函数指针；协程、调试和脚本环境这三类入口放在各自的领域表里，经核心表的取表函数取得，见下文“领域表”。该分组只是功能概览，各函数的细节见本章后续小节：
+原生模块通过 C API 与 VM 交互，API 版本 `LANG_MODULE_API_VERSION = 1`（`lang/api/lang_module.h`）。模块入口为 `AL_API int LangModuleInit(LangModuleApi *api)`，在 `dlopen` 后由 VM 调用。完整 API 的函数指针按功能分组列出如下。核心表 `LangModuleApi` 有 47 个函数指针；协程、调试、脚本环境和事件循环这四类入口放在各自的领域表里，经核心表的取表函数取得，见下文“领域表”。该分组只是功能概览，各函数的细节见本章后续小节：
 
 | 分组 | 函数 | 用途 |
 |------|------|------|
@@ -16865,7 +16865,7 @@ ALang VM 主线程是单线程的，字节码解释执行、JIT 编译、GC 收�
 | **GC 引用计数** | `RetainObject` / `ReleaseObject` | 防止 GC 回收 / 释放保留对象 |
 | **协程** | `api->Coro(api)` | 取协程表（见下文“领域表”）。停泊协程等待 I/O、I/O 完成后恢复协程、按等待上下文唤醒（不持有帧指针）、读取当前协程帧与恢复上下文的入口都在表内 |
 | **关机闩锁** | `IsVmShuttingDown(api)` | VM 销毁开始后置位的进程级标志；后台线程在投递前检查该标志，防止在 VM 销毁之后触碰 api 与事件循环 |
-| **事件循环** | `PostEventLoopCallback` / `AddEventLoopTimer` / `DelEventLoopTimer` / `StopEventLoop` / `ProcessPosts` / `WatchFd` / `UnwatchFd` | 自托管事件循环（epoll/kqueue/WSAPoll）集成；所有入口都驱动 VM 默认事件循环，不在接口间传递 loop 句柄 |
+| **事件循环** | `api->Loop(api)` | 取事件循环表（见下文“领域表”）。定时器、文件描述符监听、活动源、回调投递、非阻塞处理与停止的入口都在表内 |
 | **执行治理** | `CheckCapability` / `EnforceCapability` / `GetQuota` | 对模块内部算出的资源查询/强制能力判定（审计模式记录事件行后放行；保护信号向调用方返回受保护判定），并读取当前配额上限（fs 写量核算） |
 | **调试** | `api->Debug(api)` | 取调试表（见下文“领域表”）。trace 钩子的安装与清除、断点、单步、帧信息、表达式求值的入口都在表内（详见 §16.15 debug 模块） |
 | **脚本环境** | `api->Vm(api)` | 取虚拟机环境表（见下文“领域表”）。`sys.argv` 列表与 `sys.opts` 字典（详见 §16.14）、入口目录、已加载模块、协程 id 与线程 id、阻塞系统调用前后的原生等待登记、控制台窗口大小变化钩子都在表内 |
@@ -16874,7 +16874,7 @@ ALang VM 主线程是单线程的，字节码解释执行、JIT 编译、GC 收�
 
 调用上下文：结构体里没有公开的数据字段。原生调用运行期间模块通过函数取得上下文：`Receiver(api)` 是当前调用的接收对象，`Module(api)` 是模块命名空间，协程表里的 `Frame(api)` 是当前协程的 HeapFrame（非协程上下文中为 `nullptr`），`ResumeContext(api)` 是 VM 在协程恢复时交给本次调用的上下文指针（首次调用为 `nullptr`）。这些值随每次原生调用变化；并行运行时每个线程使用自己的一份接口结构体。
 
-领域表：核心表之外有三张领域表，`LangCoroApi`（8 个入口）、`LangDebugApi`（13 个入口）和 `LangVmApi`（9 个入口）。每张表以 `structSize` 开头，是 VM 填写的那部分表的字节数。模块用 `api->Coro(api)`、`api->Debug(api)`、`api->Vm(api)` 取表，表内入口的第一个参数仍是 `api`：
+领域表：核心表之外有四张领域表，`LangCoroApi`（8 个入口）、`LangDebugApi`（13 个入口）、`LangVmApi`（9 个入口）和 `LangLoopApi`（5 个入口）。每张表以 `structSize` 开头，是 VM 填写的那部分表的字节数。模块用 `api->Coro(api)`、`api->Debug(api)`、`api->Vm(api)`、`api->Loop(api)` 取表，表内入口的第一个参数仍是 `api`：
 
 | 领域表 | 入口 | 用途 |
 |---|---|---|
@@ -16888,8 +16888,10 @@ ALang VM 主线程是单线程的，字节码解释执行、JIT 编译、GC 收�
 | `LangVmApi` | `GetCoroutineId` / `GetThreadId` | 当前的协程 id（不在协程里时为 0）和进程内稳定的线程 id，用于日志关联 |
 | `LangVmApi` | `BeginNativeWait` / `EndNativeWait` | 包住执行线程上内联执行的长阻塞系统调用：阻塞期间该线程计入 GC 安全点的静默配额，结束后先处理这段时间里触发或请求的回收轮次 |
 | `LangVmApi` | `SetWindowResizeHook` | 登记控制台窗口大小变化的回调（Windows 上由 VM 的控制台输入读取路径触发；POSIX 上不触发） |
+| `LangLoopApi` | `Open` / `Close` | 按种类打开一个句柄并释放它：`LANG_LOOP_TIMER`（一次性定时器，选项 `LangLoopTimerOpts`）、`LANG_LOOP_FD`（非阻塞 fd 监听，选项 `LangLoopFdOpts`，同一 fd 可叠多个句柄，回调收到的是登记兴趣的并集）、`LANG_LOOP_ACTIVITY`（无 fd 活动源，选项 `LangLoopActivityOpts`）。选项结构体以 `structSize` 开头；打开失败返回空。关闭已触发的一次性定时器只释放句柄 |
+| `LangLoopApi` | `Post` / `RunOnce` / `Stop` | 把回调投递进事件循环（线程安全，回调收到投递时捕获的 `api`）；不带阻塞地处理已投递的回调；停止事件循环让阻塞等待返回驱动循环。所有回调运行在事件循环线程上，收到 `Open`/`Post` 时捕获的 `api` |
 
-事件循环集成：所有事件循环入口都驱动 VM 默认事件循环。`WatchFd(fd, events, cb, ctx)` 监听文件描述符（`LANG_EVENT_READ` / `LANG_EVENT_WRITE`），`AddEventLoopTimer(delayMs, cb, ctx)` 注册定时器。`PostEventLoopCallback` 是线程安全的，可从后台线程提交回调到事件循环线程。
+事件循环集成：`LangLoopApi` 的所有入口都驱动 VM 默认事件循环。`Open` 按 `LANG_LOOP_TIMER` / `LANG_LOOP_FD` / `LANG_LOOP_ACTIVITY` 三种句柄打开定时器、fd 监听（`LANG_EVENT_READ` / `LANG_EVENT_WRITE`）或活动源，`Close` 释放句柄（最后一个 fd 句柄关闭时该 fd 从循环注销）；`Post` 是线程安全的，可从后台线程提交回调到事件循环线程。
 
 ### 22.1 模块结构
 
@@ -17252,20 +17254,17 @@ return result;  // 正常返回 result，VM 会处理引用
 原生模块可以支持协程 yield，用于异步操作。基本模式：
 
 ```cpp
-// 异步上下文结构体
+// 异步上下文结构体（回调第一个参数是投递时捕获的 api，无需再存一份）
 struct MyAsyncCtx {
-  LangModuleApi *api;
   void *coro;       // api->Coro(api)->Frame(api)
   int someData;
 };
 
 // 回调函数：操作完成时恢复协程
-static void OnComplete(void *ctx) {
+static void OnComplete(LangModuleApi *api, void *ctx) {
   auto *mc = (MyAsyncCtx *)ctx;
-  mc->api->Coro(mc->api)->CoroUnblock(mc->api, mc->coro, mc);
-  if (mc->api->StopEventLoop != nullptr) {
-    mc->api->StopEventLoop();
-  }
+  api->Coro(api)->CoroUnblock(api, mc->coro, mc);
+  api->Loop(api)->Stop(api);
 }
 
 // 原生函数
@@ -17279,7 +17278,7 @@ static LangSlot MyAsyncFunc(LangModuleApi *api, LangSlot *args, int argc) {
   }
 
   // 首次调用：启动异步操作并 yield
-  auto *ctx = new MyAsyncCtx{api, api->Coro(api)->Frame(api), 42};
+  auto *ctx = new MyAsyncCtx{api->Coro(api)->Frame(api), 42};
   StartAsyncOperation(ctx);            // 启动异步
   api->Coro(api)->CoroBlockWithCleanup(api, ctx, nullptr);  // yield
   return api->MakeVoid();              // yield 路径的返回值（会被丢弃）

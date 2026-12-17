@@ -515,7 +515,7 @@ struct DnsPostData {
   char *ipStr;
 };
 
-static void DnsResolveCallback(void *ptr) {
+static void DnsResolveCallback(LangModuleApi *, void *ptr) {
   auto *pd = (DnsPostData *)ptr;
   if (pd->cb) {
     pd->cb(pd->userCtx, pd->ipStr);
@@ -564,7 +564,7 @@ static void RunDnsResolve(DnsResolveCtx *dnsCtx, const char *hostnameCopy) {
   pd->ipStr = ipStr;
   free(dnsCtx);
 
-  api->PostEventLoopCallback(DnsResolveCallback, pd);
+  api->Loop(api)->Post(api, DnsResolveCallback, pd);
 }
 
 void SocketDnsResolve(const char *hostname, LangModuleApi *api, void (*cb)(void *ctx, const char *result), void *ctx) {
@@ -599,7 +599,7 @@ struct TcpConnectPostData {
   int err;
 };
 
-static void TcpConnectPostedCallback(void *ptr) {
+static void TcpConnectPostedCallback(LangModuleApi *, void *ptr) {
   auto *pd = (TcpConnectPostData *)ptr;
   if (pd->cb) {
     pd->cb(pd->userCtx, pd->fd, pd->err);
@@ -640,7 +640,7 @@ static void RunTcpConnectTask(TcpConnectTask *task) {
   LangModuleApi *api = task->api;
   free(task);
 
-  api->PostEventLoopCallback(TcpConnectPostedCallback, pd);
+  api->Loop(api)->Post(api, TcpConnectPostedCallback, pd);
 }
 
 void SocketTcpConnectAsync(const char *host, int port, LangModuleApi *api, void (*cb)(void *ctx, int fd, int err),

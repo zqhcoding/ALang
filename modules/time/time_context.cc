@@ -1,15 +1,10 @@
 #include "time_context.h"
 
-#include <cstdlib>
-
-TimeAsyncContext *TimeAsyncContextNew(void) {
-  TimeAsyncContext *ctx = (TimeAsyncContext *)calloc(1, sizeof(TimeAsyncContext));
-  return ctx;
-}
+TimeAsyncContext *TimeAsyncContextNew(void) { return new TimeAsyncContext(); }
 
 void TimeAsyncContextFree(TimeAsyncContext *ctx) {
   if (ctx == nullptr) {
     return;
   }
-  free(ctx);
+  delete ctx;
 }

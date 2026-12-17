@@ -26,6 +26,7 @@
 #include <mutex>
 
 struct LangModuleApi;
+struct LangLoopApi;
 
 enum CoroCompletionMode { kModeUninitialized, kModeEventLoop };
 
@@ -34,7 +35,8 @@ class CoroCompletionHub {
   static CoroCompletionHub &Instance();
 
   // Initialize with the LangModuleApi struct from the VM.
-  // Sets the event-loop function pointers directly from the api struct (no dlsym needed).
+  // Captures the event loop table (and the api pointer value) once; the
+  // table is shared by all api structs of the VM and never changes.
   void Initialize(void *api = nullptr);
 
   CoroCompletionMode Mode() const { return mode_.load(std::memory_order_acquire); }
@@ -44,9 +46,12 @@ class CoroCompletionHub {
   void PostCompletion(void (*cb)(void *ctx), void *ctx);
 
   // Add a one-shot timer via the VM event loop. Returns timer handle (void*).
+  // The handle stays valid until DelTimer; a fired timer still owns its
+  // handle, so a context that keeps a handle DelTimers it on every terminal
+  // path (closing a fired timer is allowed).
   void *AddTimer(uint32_t delayMs, void (*cb)(void *ctx), void *ctx);
 
-  // Delete a previously added timer.
+  // Delete a previously added timer (pending or fired) and free the handle.
   void DelTimer(void *handle);
 
   // Blocking-pool completion probe (quiescent-pump exemption).
@@ -62,21 +67,22 @@ class CoroCompletionHub {
   CoroCompletionHub();
   ~CoroCompletionHub();
 
+  void *AddTimerInternal(uint32_t delayMs, void (*cb)(void *ctx), void *ctx, bool freeAfterFire);
   void ArmPoolProbeLocked();
-  static void PoolProbeFired(void *ctx, int, uint32_t);
+  static void PoolProbeFired(void *ctx);
 
   // Lazy-init state. Readers use acquire loads; Initialize publishes the
-  // function pointers with a release store of kModeEventLoop, so no reader
+  // event-loop state with a release store of kModeEventLoop, so no reader
   // can observe the event-loop mode through half-written pointers.
   std::atomic<CoroCompletionMode> mode_{kModeUninitialized};
   std::mutex initMutex_;
 
-  // Event loop function pointers (set from LangModuleApi during Initialize;
-  // the loop itself is the VM default, so no loop handle is passed around)
-  void (*postCallbackFn_)(void (*callback)(void *), void *ctx) = nullptr;
-  void *(*addTimerFn_)(uint32_t delayMs, void (*cb)(void *ctx, int, uint32_t), void *ctx) = nullptr;
-  void (*delTimerFn_)(void *handle) = nullptr;
-  void (*stopLoopFn_)(void) = nullptr;
+  // Captured at Initialize: the api pointer value is only passed through to
+  // loop entries (never dereferenced here), the loop table pointer is the
+  // VM's shared static table, and the shutdown latch keeps the captured
+  // IsVmShuttingDown entry (it ignores its argument).
+  LangModuleApi *api_ = nullptr;
+  const LangLoopApi *loopApi_ = nullptr;
   bool (*isShuttingDownFn_)(LangModuleApi *api) = nullptr;
 
   // Pool completion probe state (see NotePoolWorkSubmitted).

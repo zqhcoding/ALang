@@ -1,11 +1,6 @@
 #include "os_context.h"
 
-#include <cstdlib>
-
-OsAsyncContext *OsAsyncContextNew(void) {
-  OsAsyncContext *ctx = (OsAsyncContext *)calloc(1, sizeof(OsAsyncContext));
-  return ctx;
-}
+OsAsyncContext *OsAsyncContextNew(void) { return new OsAsyncContext(); }
 
 void OsAsyncContextFree(OsAsyncContext *ctx) {
   if (ctx == nullptr) {
@@ -16,5 +11,5 @@ void OsAsyncContextFree(OsAsyncContext *ctx) {
   free(ctx->resultStr);
   free(ctx->errorMsg);
   free(ctx->errorType);
-  free(ctx);
+  delete ctx;
 }

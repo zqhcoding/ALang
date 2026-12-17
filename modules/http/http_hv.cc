@@ -74,7 +74,7 @@ static std::vector<HttpMarshalCtx *> g_pendingMarshals;
 static std::mutex g_workerMutex;
 static std::vector<std::thread *> g_httpWorkers;
 
-static void HttpMarshalCallback(void *ctx) {
+static void HttpMarshalCallback(LangModuleApi *, void *ctx) {
   auto *m = (HttpMarshalCtx *)ctx;
   {
     // Unregister before consuming: the shutdown sweep must never free a ctx
@@ -430,7 +430,7 @@ static void HttpDeliverResult(HttpRequestTask *task, HttpHvResult *result) {
   }
   if (task->isShuttingDown == nullptr || !task->isShuttingDown(task->api)) {
     hlogd("[HttpHv] worker: posting result to event loop");
-    task->api->PostEventLoopCallback(HttpMarshalCallback, marshal);
+    task->api->Loop(task->api)->Post(task->api, HttpMarshalCallback, marshal);
   }
 }
 
@@ -696,7 +696,7 @@ struct HttpStreamWakeup {
   std::shared_ptr<HttpStreamState> state;
 };
 
-static void HttpStreamResumeCallback(void *ctx) {
+static void HttpStreamResumeCallback(LangModuleApi *, void *ctx) {
   auto *w = static_cast<HttpStreamWakeup *>(ctx);
   auto *state = w->state.get();
   bool active = false;
@@ -713,14 +713,14 @@ static void HttpStreamResumeCallback(void *ctx) {
     // on completion/abort, which stops the retries).
     if (state->api->Coro(state->api)->CoroUnblock(state->api, state->langCoro, state->httpCtx) != 0) {
       auto *retry = new HttpStreamWakeup{w->state};
-      state->api->PostEventLoopCallback(HttpStreamResumeCallback, retry);
+      state->api->Loop(state->api)->Post(state->api, HttpStreamResumeCallback, retry);
       // The posted callback owns its ctx (ProcessPostedCallbacks never
       // frees it), so the rejected wrapper must be released here: the retry
       // carries its own shared_ptr copy, and this w has no other owner.
       delete w;
       return;
     }
-    state->api->StopEventLoop();
+    state->api->Loop(state->api)->Stop(state->api);
   }
   delete w;
 }
@@ -728,7 +728,7 @@ static void HttpStreamResumeCallback(void *ctx) {
 static void NotifyStreamWakeup(const std::shared_ptr<HttpStreamState> &state) {
   // Skip posting once the coroutine has aborted/abandoned the stream: after
   // abort the event loop may be torn down (process exit / coroutine teardown)
-  // and PostEventLoopCallback would dereference freed memory. The worker
+  // and the loop Post entry would dereference freed memory. The worker
   // keeps draining the socket into state->chunks (safe - state is kept alive
   // by the worker's shared_ptr) but no longer touches the VM/event loop.
   bool active = false;
@@ -746,7 +746,7 @@ static void NotifyStreamWakeup(const std::shared_ptr<HttpStreamState> &state) {
     return;
   }
   auto *w = new HttpStreamWakeup{state};
-  state->api->PostEventLoopCallback(HttpStreamResumeCallback, w);
+  state->api->Loop(state->api)->Post(state->api, HttpStreamResumeCallback, w);
 }
 
 static void HttpDoPostStreamSync(HttpStreamTask *task) {

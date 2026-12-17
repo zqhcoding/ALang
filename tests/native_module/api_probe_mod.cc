@@ -61,16 +61,13 @@ static void IterDestroy(void *ctx) {
 static void *g_heldObject = nullptr;
 
 struct YieldCtx {
-  LangModuleApi *api;
   void *coro;
 };
 
-static void OnProbeYieldUnblock(void *ctx) {
+static void OnProbeYieldUnblock(LangModuleApi *api, void *ctx) {
   auto *data = static_cast<YieldCtx *>(ctx);
-  data->api->Coro(data->api)->CoroUnblock(data->api, data->coro, data);
-  if (data->api->StopEventLoop != nullptr) {
-    data->api->StopEventLoop();
-  }
+  api->Coro(api)->CoroUnblock(api, data->coro, data);
+  api->Loop(api)->Stop(api);
 }
 
 static LangSlot ProbeVersion(LangModuleApi *api, LangSlot *, int) { return api->MakeInt(api->version); }
@@ -83,7 +80,8 @@ static LangSlot ProbeStructSizesMatch(LangModuleApi *api, LangSlot *, int) {
   const bool coroOk = api->Coro(api)->structSize == sizeof(LangCoroApi);
   const bool debugOk = api->Debug(api)->structSize == sizeof(LangDebugApi);
   const bool vmOk = api->Vm(api)->structSize == sizeof(LangVmApi);
-  return api->MakeBool(coreOk && coroOk && debugOk && vmOk ? 1 : 0);
+  const bool loopOk = api->Loop(api)->structSize == sizeof(LangLoopApi);
+  return api->MakeBool(coreOk && coroOk && debugOk && vmOk && loopOk ? 1 : 0);
 }
 
 // Returning args[i] directly is forbidden by the module contract. The VM documents a
@@ -588,8 +586,8 @@ static LangSlot ProbeYieldProbe(LangModuleApi *api, LangSlot *, int) {
     delete ctx;
     return api->MakeInt(777);
   }
-  auto *ctx = new YieldCtx{api, api->Coro(api)->Frame(api)};
-  api->PostEventLoopCallback(OnProbeYieldUnblock, ctx);
+  auto *ctx = new YieldCtx{api->Coro(api)->Frame(api)};
+  api->Loop(api)->Post(api, OnProbeYieldUnblock, ctx);
   // A nested-block rejection unwinds out of CoroBlock before the resume ever
   // delivered ctx back (the posted callback's CoroUnblock is then rejected),
   // so the ctx would leak without cleanup on the throw path.

@@ -162,7 +162,7 @@ static void HttpValidateHeaders(LangModuleApi *api, std::vector<HttpHvHeader> &h
 static void HttpResumeCoro(void *api, void *hf, void *ioContext) {
   auto *langApi = static_cast<LangModuleApi *>(api);
   langApi->Coro(langApi)->CoroUnblock(langApi, hf, ioContext);
-  langApi->StopEventLoop();
+  langApi->Loop(langApi)->Stop(langApi);
 }
 
 // Overall-deadline timer callback (event-loop thread): the transport's own
@@ -171,15 +171,12 @@ static void HttpResumeCoro(void *api, void *hf, void *ioContext) {
 // a timer at the requested total timeout while the pool worker runs the
 // libhv sync request. Whoever resolves first wins; the late side sees
 // resolved and drops. Serialized with HttpOnResponse on the event loop.
-static void HttpOverallTimeoutTimerCb(void *ctxPtr, int fired, uint32_t timerId) {
-  (void)fired;
-  (void)timerId;
+static void HttpOverallTimeoutTimerCb(LangModuleApi *api, void *ctxPtr) {
   HttpContext *ctx = (HttpContext *)ctxPtr;
   if (ctx == nullptr || ctx->resolved) {
     return;
   }
   ctx->resolved = 1;
-  ctx->timerHandle = nullptr;
   if (ctx->cancelled) {
     // The wait was abandoned (a nested-native refusal threw past the park):
     // the context is already scheduled for release; just drop the timer.
@@ -192,7 +189,6 @@ static void HttpOverallTimeoutTimerCb(void *ctxPtr, int fired, uint32_t timerId)
   // flight and its late delivery owns the reclaim (resolved makes that
   // delivery drop the result and free the context).
   ctx->deferredFree = 1;
-  auto *api = (LangModuleApi *)ctx->langApi;
   hlogw("[HttpAdapter] <<< overall deadline fired, resuming with TimeoutError");
   HttpResumeCoro(api, ctx->langCoro, ctx);
 }
@@ -213,8 +209,8 @@ static void HttpOnResponse(void *ctxPtr, HttpHvResult *result) {
   }
   ctx->resolved = 1;
   if (ctx->timerHandle != nullptr && ctx->langApi != nullptr) {
-    ((LangModuleApi *)ctx->langApi)->DelEventLoopTimer(ctx->timerHandle);
-    ctx->timerHandle = nullptr;
+    auto *la = (LangModuleApi *)ctx->langApi;
+    la->Loop(la)->Close(la, ctx->timerHandle.exchange(nullptr));
   }
   if (ctx->cancelled) {
     // The coroutine that owned this wait abandoned it (a nested-native park
@@ -591,7 +587,12 @@ LangSlot HttpGet(LangModuleApi *api, LangSlot *args, int argc) {
   // worker's late delivery reclaims the context (see HttpOnResponse).
   double overallMs = timeoutSec * 1000.0;
   if (overallMs > 0.0 && overallMs <= 4294967295.0) {
-    ctx->timerHandle = api->AddEventLoopTimer((uint32_t)overallMs, HttpOverallTimeoutTimerCb, ctx);
+    LangLoopTimerOpts to;
+    to.structSize = sizeof(LangLoopTimerOpts);
+    to.delayMs = (uint32_t)overallMs;
+    to.cb = HttpOverallTimeoutTimerCb;
+    to.ctx = ctx;
+    ctx->timerHandle = api->Loop(api)->Open(api, LANG_LOOP_TIMER, &to);
   }
 
   try {
@@ -681,7 +682,7 @@ LangSlot HttpPost(LangModuleApi *api, LangSlot *args, int argc) {
         // retry) while this resume was executing the throwing chunkCb. With
         // active already false the drained wakeups release themselves and
         // the shared state instead of lingering in the posted queue.
-        api->ProcessPosts();
+        api->Loop(api)->RunOnce(api);
         throw;
       }
 
@@ -730,7 +731,7 @@ LangSlot HttpPost(LangModuleApi *api, LangSlot *args, int argc) {
         // chunk wakeup) completed the stream and stopped the loop, it would be
         // orphaned in the posted queue, keeping the stream state alive via its
         // shared_ptr. Drain pending callbacks so it is collected immediately.
-        api->ProcessPosts();
+        api->Loop(api)->RunOnce(api);
         if (!errorMsg.empty()) {
           // Request failed before any response head was received: nothing to
           // return a Response from. Throw the typed exception SPEC
@@ -1300,9 +1301,8 @@ static LangSlot BuildRequestDict(LangModuleApi *api, const HttpQueueRequestPtr &
 // dequeues every pending request and spawns a handler coroutine per request.
 // During a graceful stop the remaining queued requests are still processed
 // (that IS the drain); new requests are already rejected by HttpHvStopAccept.
-static void HttpProcessQueuedRequests(void *rawCtx) {
+static void HttpProcessQueuedRequests(LangModuleApi *api, void *rawCtx) {
   auto *data = static_cast<HttpServerData *>(rawCtx);
-  auto *api = data->langApi;  // session-stable original api (vtable only)
 
   while (true) {
     HttpQueueRequestPtr req = HttpHvDequeueRequest(data->queueServer);
@@ -1346,7 +1346,7 @@ static void HttpServerDoWakeup(void *ctx) {
   auto *api = data->langApi;
   // Post the request processing to the VM event loop (main thread): the
   // callback builds request dicts and spawns handler coros.
-  api->PostEventLoopCallback(HttpProcessQueuedRequests, data);
+  api->Loop(api)->Post(api, HttpProcessQueuedRequests, data);
 }
 
 // Graceful stop step 1 (called from any ALang context): reject new requests,
@@ -1385,8 +1385,8 @@ static void HttpServerBeginStop(HttpServerData *data) {
 
 // Graceful stop step 2: once nothing is in flight and nothing is queued,
 // close the libhv server (frees the port) and wake the parked serve().
-// Runs on the VM event loop thread via PostEventLoopCallback.
-static void HttpServerFinishStop(void *rawCtx) {
+// Runs on the VM event loop thread via the loop Post entry.
+static void HttpServerFinishStop(LangModuleApi *api, void *rawCtx) {
   auto *data = static_cast<HttpServerData *>(rawCtx);
   if (data->queueServer != nullptr) {
     HttpHvClose(data->queueServer);
@@ -1394,7 +1394,7 @@ static void HttpServerFinishStop(void *rawCtx) {
   }
   if (data->serveCtx != nullptr && data->serveCoro != nullptr) {
     // Data stays alive until the resumed serve() tears it down.
-    data->langApi->Coro(data->langApi)->CoroUnblock(data->langApi, data->serveCoro, data->serveCtx);
+    api->Coro(api)->CoroUnblock(api, data->serveCoro, data->serveCtx);
   } else {
     // Nobody parked in serve(): tear down here (un-served stop).
     HttpServerDataTeardown(data);
@@ -1412,7 +1412,7 @@ static void HttpServerMaybeFinishStop(HttpServerData *data) {
     return;  // queued-but-unprocessed requests still draining
   }
   auto *api = data->langApi;
-  api->PostEventLoopCallback(HttpServerFinishStop, data);
+  api->Loop(api)->Post(api, HttpServerFinishStop, data);
 }
 
 // serve() ctx cleanup (VM shutdown while parked): the sweep already closed

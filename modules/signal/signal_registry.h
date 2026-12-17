@@ -49,7 +49,7 @@ struct SignalWaiter {
   int signum;
   bool timedOut;   // set by the timeout timer before waking
   bool completed;  // exactly-one-wake guard (signal delivery vs timer race)
-  void *timerHandle;
+  std::atomic<void *> timerHandle{nullptr};
   std::atomic<int> refs{1};       // parked-call ownership + in-flight pumps
   std::atomic<bool> dead{false};  // resume/abandon consumed the waiter
 };

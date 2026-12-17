@@ -39,7 +39,7 @@
 #define pclose _pclose
 #endif
 
-// Event loop event flags (for WatchFd)
+// Event loop event flags (for LangLoopFdOpts events)
 #define LANG_EVENT_READ 0x001
 #define LANG_EVENT_WRITE 0x004
 
@@ -311,14 +311,91 @@ typedef struct LangVmApi {
   void (*SetWindowResizeHook)(struct LangModuleApi *api, void (*cb)(void *ctx), void *ctx);
 } LangVmApi;
 
+// Handle kinds for LangLoopApi::Open. kind selects which option struct opts
+// points at; every option struct starts with structSize so the VM can reject
+// a struct shorter than what it knows.
+#define LANG_LOOP_TIMER 1
+#define LANG_LOOP_FD 2
+#define LANG_LOOP_ACTIVITY 3
+
+// One-shot timer options (LANG_LOOP_TIMER). cb fires once after delayMs on
+// the event loop thread with the api pointer captured at Open time. The
+// returned handle stays owned by the module until Close: closing a fired
+// timer is allowed and just frees the handle, so a module context that
+// stores a handle closes it when the context is destroyed (or earlier, to
+// cancel a pending fire).
+typedef struct LangLoopTimerOpts {
+  size_t structSize;
+  uint32_t delayMs;
+  void (*cb)(struct LangModuleApi *api, void *ctx);
+  void *ctx;
+} LangLoopTimerOpts;
+
+// File-descriptor watch options (LANG_LOOP_FD). The fd must be non-blocking.
+// events is a bitmask of LANG_EVENT_READ/LANG_EVENT_WRITE. Several handles
+// may watch the same fd; each callback receives the event mask the kernel
+// reported (the union of the registered interests), so a handle that asked
+// for one direction filters by its own flag when it needs to. cb runs on the
+// event loop thread with the api pointer captured at Open time.
+typedef struct LangLoopFdOpts {
+  size_t structSize;
+  int fd;
+  uint32_t events;
+  void (*cb)(struct LangModuleApi *api, void *ctx, int fd, uint32_t events);
+  void *ctx;
+} LangLoopFdOpts;
+
+// Activity-source options (LANG_LOOP_ACTIVITY): registers a non-fd wakeup
+// interest (a native watcher thread) so the idle-process pump does not
+// declare the process wedged while the handle is open.
+typedef struct LangLoopActivityOpts {
+  size_t structSize;
+} LangLoopActivityOpts;
+
+// Event loop handles: timers, fd watches, activity sources, posted callbacks
+// and the stop switch, all against the VM-default loop. Modules never hold a
+// loop object; the entries read per-call state through the api pointer they
+// are given. All callbacks run with the api pointer captured at Open/Post
+// time; a callback may run after the VM began shutting down, so check
+// IsVmShuttingDown first when it touches VM-owned state.
+typedef struct LangLoopApi {
+  size_t structSize;
+
+  // Open a handle of the given kind (LANG_LOOP_TIMER, LANG_LOOP_FD or
+  // LANG_LOOP_ACTIVITY) configured through the matching option struct.
+  // Returns nullptr when kind is unknown, opts is shorter than the VM knows,
+  // or the fd registration was refused.
+  void *(*Open)(struct LangModuleApi *api, int kind, const void *opts);
+
+  // Close a handle returned by Open and release it. For a pending timer this
+  // cancels the fire; for an fd watch this removes the interest and
+  // unregisters the fd from the loop when it was the last handle on it; for
+  // an activity source this removes the wakeup interest. Closing a fired
+  // one-shot timer is allowed and just frees the handle. Close(nullptr) is a
+  // no-op.
+  void (*Close)(struct LangModuleApi *api, void *handle);
+
+  // Post a callback into the event loop (thread-safe). It fires inside the
+  // loop run with the api pointer captured at Post time.
+  void (*Post)(struct LangModuleApi *api, void (*cb)(struct LangModuleApi *api, void *ctx), void *ctx);
+
+  // Process currently-posted callbacks without blocking. Modules use this
+  // to collect orphaned wakeups after completing an async operation (e.g. a
+  // stream whose final wakeup was posted around the same time the
+  // completion resumed and stopped the loop).
+  void (*RunOnce)(struct LangModuleApi *api);
+
+  // Stop the event loop so blocking waits return to their drive loop.
+  void (*Stop)(struct LangModuleApi *api);
+} LangLoopApi;
+
 // ---------- Module API struct ----------
 // Passed to LangModuleInit. Contains function pointers for registering
 // functions, creating values, driving coroutines, and querying execution
 // governance, plus getters for the domain tables. Parameter convention: slots
 // whose VM-side implementation needs VM or heap access take the api pointer
 // as their first parameter; pure value packing (MakeInt/MakeFloat/MakeBool/
-// MakeString/MakeVoid/MakeBytes/MakePtr), the default event-loop transport
-// entries, and the thread-id queries do not.
+// MakeString/MakeVoid/MakeBytes/MakePtr) and the thread-id queries do not.
 typedef struct LangModuleApi LangModuleApi;
 
 struct LangModuleApi {
@@ -441,41 +518,6 @@ struct LangModuleApi {
   // submit time (the function itself is always safe to call - it ignores
   // its argument); a true return means "do not touch anything VM-owned".
   bool (*IsVmShuttingDown)(LangModuleApi *api);
-
-  // === Event loop (VM-default loop; no loop handle is passed around) ===
-
-  // Post a callback into the event loop (thread-safe). Fires inside RunEventLoop.
-  void (*PostEventLoopCallback)(void (*callback)(void *ctx), void *ctx);
-
-  // Register/unregister a non-fd activity source on the VM-default event
-  // loop (a native watcher thread, e.g. the fs file notification): while
-  // registered, the idle-process pump treats the process as having a
-  // registered wakeup and does not declare it wedged. Null in builds without
-  // the event loop.
-  void (*AddActivitySource)(void);
-  void (*RemoveActivitySource)(void);
-
-  // Add a one-shot timer (returns handle for DelEventLoopTimer)
-  void *(*AddEventLoopTimer)(uint32_t delayMs, void (*cb)(void *ctx, int, uint32_t), void *ctx);
-
-  // Delete a previously added timer
-  void (*DelEventLoopTimer)(void *handle);
-
-  // Stop the event loop so blocking waits return to their drive loop
-  void (*StopEventLoop)(void);
-
-  // Process currently-posted event loop callbacks without blocking.
-  // Modules use this to collect orphaned wakeups after completing an async
-  // operation (e.g. a stream whose final wakeup was posted around the same
-  // time the completion resumed and stopped the loop).
-  void (*ProcessPosts)(void);
-
-  // Watch a file descriptor on the event loop (must be non-blocking)
-  // events: bitmask of LANG_EVENT_READ/LANG_EVENT_WRITE
-  int (*WatchFd)(int fd, uint32_t events, void (*cb)(void *ctx, int fd, uint32_t events), void *ctx);
-
-  // Unwatch a previously watched file descriptor
-  void (*UnwatchFd)(int fd);
 
   // === Object attributes ===
 
@@ -639,6 +681,7 @@ struct LangModuleApi {
   const LangCoroApi *(*Coro)(LangModuleApi *api);
   const LangDebugApi *(*Debug)(LangModuleApi *api);
   const LangVmApi *(*Vm)(LangModuleApi *api);
+  const LangLoopApi *(*Loop)(LangModuleApi *api);
 };
 
 // ---------- Module entry point ----------

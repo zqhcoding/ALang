@@ -8353,7 +8353,7 @@ m = r.search("USER@EXAMPLE")
 
 ### 16.3 The socket Module (TCP/UDP/DNS)
 
-The `socket` module provides cross-platform coroutine-asynchronous I/O (Linux/macOS/Windows) built on `lang::EventLoop` (epoll/kqueue/WSAPoll). All blocking I/O is non-blocking via `WatchFd` plus coroutine parks (`CoroBlockWithCleanup`). The client functions (`dnsResolve`/`tcpConnect`/`tcpRecv`/`tcpRecvBytes`/`tcpAccept`/`udpRecvFrom`) are dual-mode: called from the main coroutine (top-level code) they block cooperatively to completion (or throw on timeout); inside `co` they suspend the coroutine and resume automatically on completion. `tcpListen`/`tcpSend`/`tcpClose`/`udpBind`/`udpSendTo`/`udpClose` are synchronous, callable from any context.
+The `socket` module provides cross-platform coroutine-asynchronous I/O (Linux/macOS/Windows) built on `lang::EventLoop` (epoll/kqueue/WSAPoll). All blocking I/O is non-blocking via `LANG_LOOP_FD` watch handles plus coroutine parks (`CoroBlockWithCleanup`). The client functions (`dnsResolve`/`tcpConnect`/`tcpRecv`/`tcpRecvBytes`/`tcpAccept`/`udpRecvFrom`) are dual-mode: called from the main coroutine (top-level code) they block cooperatively to completion (or throw on timeout); inside `co` they suspend the coroutine and resume automatically on completion. `tcpListen`/`tcpSend`/`tcpClose`/`udpBind`/`udpSendTo`/`udpClose` are synchronous, callable from any context.
 
 Import:
 ```al
@@ -8381,7 +8381,7 @@ import socket
 
 Handles from `tcpListen`/`udpBind` are GC-traceable container objects (`type(h).name == "dict"`) holding the native `SocketContext` in an internal `__ctx__` attribute (not directly accessible), with the same structure as the connection object returned by `tcpConnect`. Handles are not bare `ptr`s: the native resource always hangs off a GC object and is released through three paths:
 
-1. Explicit close: `udpClose(handle)` calls `UnwatchFd` immediately, closes the fd, frees the native context, clears the container's internal `__ctx__`, and sets `__closed__`. Re-closing is an idempotent no-op (no throw).
+1. Explicit close: `udpClose(handle)` closes the fd's watch handle immediately, closes the fd, frees the native context, clears the container's internal `__ctx__`, and sets `__closed__`. Re-closing is an idempotent no-op (no throw).
 2. GC collection of UDP handles: `udpBind` handles register a `__finalize`: when the handle object loses its last reference and is collected, `__finalize` closes the fd and frees the resource automatically (the handle is the only way to touch the socket; once the handle is unreachable, the resource can be released).
 3. Exit cleanup: at process/VM shutdown (including the `exit()` abnormal path), handles still alive (or dropped but not closed) are released in that cleanup pass: UDP handles via `__finalize`, `tcpListen` handles via the module-level registry. Holding a handle until exit does not leak (fds close, native memory frees).
 
@@ -16654,7 +16654,7 @@ The ALang VM's main thread is single-threaded: bytecode interpretation, JIT comp
 
 Native modules and threads:
 - Native modules may run blocking I/O in the background via the `BlockingWorkQueue` (4 background worker threads) (e.g. `socket.tcpRecv`, `fs.readFile`, `pty.read`)
-- `CoroCompletionHub::PostCompletion` posts completion callbacks back to the VM thread via `PostEventLoopCallback` — that function is thread-safe and callable from any thread
+- `CoroCompletionHub::PostCompletion` posts completion callbacks back to the VM thread through the loop table's `Post` entry — that entry is thread-safe and callable from any thread
 - `CoroUnblock` is thread-safe by implementation (a state CAS + lock-protected field publication), callable from any thread; but modules must not cache coroutine frame pointers across park lifetimes — the frame may free after the coroutine completes and sweeps. Close-style paths (e.g. `socket.tcpClose` waking a recv parked on the same connection) use `CoroUnblockByContext(api, ctx)`: it scans the parked registry (`CoroBlockWithCleanup` registers and GcRef-pins the frame at park time) for parked coroutines matching `ctx` and wakes them, never touching the module's in-memory frame pointer
 - The native module's other APIs (`MakeInt`/`MakeString`/`SetAttr` etc.) are not callable from non-VM threads
 
@@ -16668,7 +16668,7 @@ Data races:
 
 A native module is a dynamic library (`.so`) written in C/C++, loaded into ALang via `import`. Native modules can provide high-performance computation, system calls, networking, and similar capabilities.
 
-Native modules talk to the VM through the C API, version `LANG_MODULE_API_VERSION = 1` (`lang/api/lang_module.h`). The module entry is `AL_API int LangModuleInit(LangModuleApi *api)`, called by the VM after `dlopen`. The API's function pointers are grouped by purpose below. The core table `LangModuleApi` has 55 function pointers; the coroutine, debug and script-environment entries live in their own domain tables, reached through table getters in the core table (see "Domain tables" below). The grouping is only an overview; per-function details appear in this chapter's later sections:
+Native modules talk to the VM through the C API, version `LANG_MODULE_API_VERSION = 1` (`lang/api/lang_module.h`). The module entry is `AL_API int LangModuleInit(LangModuleApi *api)`, called by the VM after `dlopen`. The API's function pointers are grouped by purpose below. The core table `LangModuleApi` has 47 function pointers; the coroutine, debug, script-environment and event-loop entries live in their own domain tables, reached through table getters in the core table (see "Domain tables" below). The grouping is only an overview; per-function details appear in this chapter's later sections:
 
 | Group | Functions | Purpose |
 |------|------|------|
@@ -16686,7 +16686,7 @@ Native modules talk to the VM through the C API, version `LANG_MODULE_API_VERSIO
 | **GC reference counting** | `RetainObject` / `ReleaseObject` | keep an object from GC / release a retained one |
 | **Coroutines** | `api->Coro(api)` | returns the coroutine table (see "Domain tables"). Parking a coroutine to wait for I/O, resuming it when the I/O completes, waking by wait context without a frame pointer, and reading the current coroutine frame and resume context are all entries of that table |
 | **The shutdown latch** | `IsVmShuttingDown(api)` | the process-level flag set once VM destruction begins; background threads check it before posting, preventing post-destruction touches of the api/event loop |
-| **The event loop** | `PostEventLoopCallback` / `AddEventLoopTimer` / `DelEventLoopTimer` / `StopEventLoop` / `ProcessPosts` / `WatchFd` / `UnwatchFd` | self-hosted event-loop (epoll/kqueue/WSAPoll) integration; every entry drives the VM-default loop, so no loop handle is passed around |
+| **The event loop** | `api->Loop(api)` | returns the event-loop table (see "Domain tables"). Timer, fd watch, activity source, callback posting, non-blocking processing and stop entries live in the table |
 | **Execution governance** | `CheckCapability` / `EnforceCapability` / `GetQuota` | query or enforce a capability verdict for a resource the module computed itself (audit mode logs the event line and proceeds; protected signals return the protected verdict to the caller), and read the current quota ceiling for fs write accounting |
 | **Debugging** | `api->Debug(api)` | returns the debug table (see "Domain tables"): installing and clearing the trace hook, breakpoints, stepping, frame info and expression evaluation (details in §16.15's debug module) |
 | **Script environment** | `api->Vm(api)` | returns the VM environment table (see "Domain tables"): the `sys.argv` list and the `sys.opts` dict (details in §16.14), the entry directory, the loaded module names, the coroutine id and thread id, the native-wait bracket around blocking system calls, and the console window-resize hook |
@@ -16695,7 +16695,7 @@ Native modules talk to the VM through the C API, version `LANG_MODULE_API_VERSIO
 
 Call context: the struct has no public data fields. A module reaches the context of the running native call through functions: `Receiver(api)` is the object the call is invoked on, `Module(api)` is the module namespace, `Frame(api)` in the coroutine table is the HeapFrame of the current coroutine (`nullptr` outside a coroutine context), and `ResumeContext(api)` is the context pointer the VM hands to the call when it resumes a parked native function (`nullptr` on the first call). These values change with every native call; under the parallel runtime each thread works with its own copy of the API struct.
 
-Domain tables: besides the core table there are three domain tables, `LangCoroApi` (8 entries), `LangDebugApi` (13 entries) and `LangVmApi` (9 entries). Each table starts with `structSize`, the number of bytes of the table the VM filled in. A module gets a table with `api->Coro(api)`, `api->Debug(api)` or `api->Vm(api)`, and the entries of a table still take `api` as their first parameter:
+Domain tables: besides the core table there are four domain tables, `LangCoroApi` (8 entries), `LangDebugApi` (13 entries), `LangVmApi` (9 entries) and `LangLoopApi` (5 entries). Each table starts with `structSize`, the number of bytes of the table the VM filled in. A module gets a table with `api->Coro(api)`, `api->Debug(api)`, `api->Vm(api)` or `api->Loop(api)`, and the entries of a table still take `api` as their first parameter:
 
 | Table | Entries | Purpose |
 |---|---|---|
@@ -16709,8 +16709,10 @@ Domain tables: besides the core table there are three domain tables, `LangCoroAp
 | `LangVmApi` | `GetCoroutineId` / `GetThreadId` | the current coroutine id (0 outside a coroutine) and a per-process-stable thread id, for log correlation |
 | `LangVmApi` | `BeginNativeWait` / `EndNativeWait` | bracket a long blocking system call that runs inline on an executor thread: while blocked the thread counts toward the GC safepoint quorum, and afterwards a collection round requested or started during the wait is drained first |
 | `LangVmApi` | `SetWindowResizeHook` | register the console window-resize callback (fired by the VM's console input drain on Windows; never fires on POSIX) |
+| `LangLoopApi` | `Open` / `Close` | open a handle of one kind and release it: `LANG_LOOP_TIMER` (one-shot timer, `LangLoopTimerOpts`), `LANG_LOOP_FD` (non-blocking fd watch, `LangLoopFdOpts`; several handles may stack on one fd, each callback receives the union of the registered interests), `LANG_LOOP_ACTIVITY` (fd-less activity source, `LangLoopActivityOpts`). Option structs start with `structSize`; a failed open returns null. Closing a fired one-shot timer only frees the handle |
+| `LangLoopApi` | `Post` / `RunOnce` / `Stop` | post a callback into the event loop (thread-safe; the callback receives the `api` captured at post time); process posted callbacks without blocking; stop the loop so blocking waits return to their drive loop. All callbacks run on the event-loop thread and receive the `api` captured at `Open`/`Post` time |
 
-Event-loop integration: every event-loop entry point drives the VM-default loop. `WatchFd(fd, events, cb, ctx)` watches file descriptors (`LANG_EVENT_READ` / `LANG_EVENT_WRITE`) and `AddEventLoopTimer(delayMs, cb, ctx)` registers timers. `PostEventLoopCallback` is thread-safe and may post callbacks from background threads to the event-loop thread.
+Event-loop integration: every `LangLoopApi` entry drives the VM-default loop. `Open` handles the `LANG_LOOP_TIMER` / `LANG_LOOP_FD` / `LANG_LOOP_ACTIVITY` kinds (timers, fd watches for `LANG_EVENT_READ` / `LANG_EVENT_WRITE`, activity sources); `Close` releases a handle (when the last fd handle on an fd closes, the fd is unregistered from the loop); `Post` is thread-safe and may post callbacks from background threads to the event-loop thread.
 
 ### 22.1 Module Structure
 
@@ -17040,20 +17042,18 @@ return result;  // return result normally; the VM handles the references
 Native modules can support coroutine yield for asynchronous operations. The basic pattern:
 
 ```cpp
-// the async context struct
+// the async context struct (the callback's first parameter is the api
+// captured at post time, so no copy is stored here)
 struct MyAsyncCtx {
-  LangModuleApi *api;
   void *coro;       // api->Coro(api)->Frame(api)
   int someData;
 };
 
 // the callback: resumes the coroutine when the operation completes
-static void OnComplete(void *ctx) {
+static void OnComplete(LangModuleApi *api, void *ctx) {
   auto *mc = (MyAsyncCtx *)ctx;
-  mc->api->Coro(mc->api)->CoroUnblock(mc->api, mc->coro, mc);
-  if (mc->api->StopEventLoop != nullptr) {
-    mc->api->StopEventLoop();
-  }
+  api->Coro(api)->CoroUnblock(api, mc->coro, mc);
+  api->Loop(api)->Stop(api);
 }
 
 // the native function
@@ -17067,7 +17067,7 @@ static LangSlot MyAsyncFunc(LangModuleApi *api, LangSlot *args, int argc) {
   }
 
   // the first call: start the async operation and yield
-  auto *ctx = new MyAsyncCtx{api, api->Coro(api)->Frame(api), 42};
+  auto *ctx = new MyAsyncCtx{api->Coro(api)->Frame(api), 42};
   StartAsyncOperation(ctx);            // start async
   api->Coro(api)->CoroBlockWithCleanup(api, ctx, nullptr);  // yield
   return api->MakeVoid();              // the yield path's return value (discarded)

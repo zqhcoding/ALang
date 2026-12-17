@@ -17,6 +17,9 @@
 #include <thread>
 #include <functional>
 #include <limits>
+#include <atomic>
+#include <mutex>
+#include <unordered_map>
 #include "common/logger.h"
 #include <unordered_set>
 #include <vector>
@@ -1797,30 +1800,342 @@ static void ApiThrowTypedErrorEx(LangModuleApi *api, const char *typeName, const
   throw err;
 }
 
-// ========== lang::EventLoop API wrappers ==========
+// ========== Event loop handle layer (LangLoopApi) ==========
 
-// All event-loop entry points drive the VM-default loop; modules never pass
-// a loop handle around.
+// All loop entries drive the VM-default loop; modules never pass a loop
+// object around. The handle layer lives here, above lang::WatchFd and
+// lang::AddTimer: each watched fd carries a list of listener handles while
+// the loop sees a single registration per fd whose callback fans out to the
+// listeners, and timer, activity and posted-callback handles wrap the
+// loop-side objects so every module callback receives the api pointer
+// captured at Open/Post time.
 
-static void ApiPostEventLoopCallback(void (*callback)(void *ctx), void *ctx) {
-  lang::PostCallback(lang::GetDefaultEventLoop(), reinterpret_cast<lang::PostedCallback>(callback), ctx);
+// Every handle starts with its kind so Close can route it; the kinds never
+// mix because a module only closes what its own Open returned.
+struct LoopPostedWrap {
+  LangModuleApi *api;
+  void (*cb)(LangModuleApi *api, void *ctx);
+  void *ctx;
+};
+
+struct LoopTimerHandle {
+  int kind;
+  LangModuleApi *api;
+  void (*cb)(LangModuleApi *api, void *ctx);
+  void *ctx;
+  void *inner;
+};
+
+struct LoopActivityHandle {
+  int kind;
+};
+
+// Runs on the loop thread inside the posted-callback drain. The queue owns
+// the wrapper; nothing after the user callback touches it (the callback may
+// post again or close handles, but never reaches this wrapper).
+void LoopPostedAdapter(void *wctx) {
+  auto *w = static_cast<LoopPostedWrap *>(wctx);
+  w->cb(w->api, w->ctx);
+  delete w;
 }
 
-static void *ApiAddEventLoopTimer(uint32_t delayMs, void (*cb)(void *ctx, int, uint32_t), void *ctx) {
-  return lang::AddTimer(lang::GetDefaultEventLoop(), delayMs, reinterpret_cast<lang::EventCallback>(cb), ctx);
+// Runs on the loop thread when the timer fires. One-shot timers are consumed
+// by the loop; the wrapper stays owned by the module until Close, so a
+// module context closes the handle when the context dies or earlier to
+// cancel a pending fire. Nothing after the user callback touches the
+// wrapper: the callback may Close it (the cancel-own-timeout pattern) and
+// the wrapper is freed under its feet.
+void LoopTimerAdapter(void *hctx, int, uint32_t) {
+  auto *h = static_cast<LoopTimerHandle *>(hctx);
+  h->cb(h->api, h->ctx);
 }
 
-static void ApiDelEventLoopTimer(void *handle) { lang::DelTimer(lang::GetDefaultEventLoop(), handle); }
+// fd listener handle. claim counts references on top of the
+// linked-in-the-list ownership: Close unlinks and drops the list claim, a
+// dispatch snapshots the listeners under the data lock with an extra claim
+// each and releases after invoking, and the listener is deleted by whichever
+// path drops the last claim. This makes Close safe against an in-flight
+// dispatch of the same fd without waiting for it. All claim bookkeeping and
+// every delete run under the data lock, which serializes them.
+struct LoopFdListener {
+  int kind;
+  std::atomic<int> claim;
+  LangModuleApi *api;
+  void (*cb)(LangModuleApi *api, void *ctx, int fd, uint32_t events);
+  void *ctx;
+  int fd;
+  uint32_t events;
+  LoopFdListener *next;
+};
 
-static void ApiStopEventLoop(void) { lang::StopEventLoop(lang::GetDefaultEventLoop()); }
+// Per-fd state: the listener list plus the event mask currently registered
+// with the loop (the union of the listener interests).
+struct LoopFdWatch {
+  int fd;
+  LoopFdListener *head;
+  uint32_t mask;
+};
 
-static void ApiProcessPosts(void) { ::LangEventLoopProcessPosts(lang::GetDefaultEventLoop()); }
+// Guards the fd map and the listener lists. Never held across kernel calls
+// (lang::WatchFd/UnwatchFd) or callbacks: an UnwatchFd issued by a plain
+// thread waits for an in-flight dispatch to finish, and that dispatch needs
+// this lock to snapshot its listeners - holding it across the wait would
+// deadlock the loop thread. There is deliberately no second lock: the mask
+// advance inside the data lock already serializes same-fd registration
+// bookkeeping, and a kernel call that a dispatched callback issues (a
+// re-arm inside its own dispatch) must not find any mutex held by a
+// canceller that is itself waiting for that dispatch to finish.
+static std::mutex g_loopFdDataMutex;
+static std::unordered_map<int, LoopFdWatch *> g_loopFdWatches;
 
-static int ApiWatchFd(int fd, uint32_t events, void (*cb)(void *ctx, int fd, uint32_t events), void *ctx) {
-  return lang::WatchFd(lang::GetDefaultEventLoop(), fd, events, reinterpret_cast<lang::EventCallback>(cb), ctx);
+// Union of the registered event interests of a watch's listeners.
+static uint32_t LoopFdUnionMask(LoopFdWatch *watch) {
+  uint32_t mask = 0;
+  for (LoopFdListener *l = watch->head; l != nullptr; l = l->next) {
+    mask |= l->events;
+  }
+  return mask;
 }
 
-static void ApiUnwatchFd(int fd) { lang::UnwatchFd(lang::GetDefaultEventLoop(), fd); }
+// Unlink a listener from its watch's list. Returns the watch when it still
+// exists (the caller re-checks the mask), nullptr when the watch was erased
+// because the list emptied. Callers hold g_loopFdDataMutex.
+static LoopFdWatch *LoopFdUnlink(LoopFdListener *listener) {
+  auto it = g_loopFdWatches.find(listener->fd);
+  if (it == g_loopFdWatches.end()) {
+    return nullptr;
+  }
+  LoopFdWatch *watch = it->second;
+  LoopFdListener **pp = &watch->head;
+  while (*pp != nullptr && *pp != listener) {
+    pp = &(*pp)->next;
+  }
+  if (*pp != nullptr) {
+    *pp = listener->next;
+  }
+  if (watch->head == nullptr) {
+    g_loopFdWatches.erase(it);
+    return watch;  // caller unregisters the fd and frees the watch
+  }
+  return watch;
+}
+
+// Dispatch callback registered with the loop, one per watched fd. Phase 1
+// snapshots the listeners under the data lock with a claim each; phase 2
+// invokes them outside every lock (a listener callback may Close handles on
+// this fd, including the one being dispatched); phase 3 releases the claims
+// and deletes listeners whose last reference went away. The loop's dispatch
+// machinery guards the invocation itself.
+static void LoopFdDispatch(void *wctx, int fd, uint32_t events) {
+  auto *watch = static_cast<LoopFdWatch *>(wctx);
+  std::vector<LoopFdListener *> snapshot;
+  {
+    std::lock_guard<std::mutex> lock(g_loopFdDataMutex);
+    for (LoopFdListener *l = watch->head; l != nullptr; l = l->next) {
+      l->claim.fetch_add(1);
+      snapshot.push_back(l);
+    }
+  }
+  for (LoopFdListener *l : snapshot) {
+    l->cb(l->api, l->ctx, fd, events);
+  }
+  {
+    std::lock_guard<std::mutex> lock(g_loopFdDataMutex);
+    for (LoopFdListener *l : snapshot) {
+      if (l->claim.fetch_sub(1) == 1) {
+        delete l;
+      }
+    }
+  }
+}
+
+static void *ApiLoopOpen(LangModuleApi *api, int kind, const void *opts) {
+  auto *loop = lang::GetDefaultEventLoop();
+  if (kind == LANG_LOOP_TIMER) {
+    auto *to = static_cast<const LangLoopTimerOpts *>(opts);
+    if (to == nullptr || to->structSize < sizeof(LangLoopTimerOpts) || to->cb == nullptr) {
+      return nullptr;
+    }
+    auto *h = new LoopTimerHandle();
+    h->kind = LANG_LOOP_TIMER;
+    h->api = api;
+    h->cb = to->cb;
+    h->ctx = to->ctx;
+    h->inner = lang::AddTimer(loop, to->delayMs, LoopTimerAdapter, h);
+    if (h->inner == nullptr) {
+      delete h;
+      return nullptr;
+    }
+    return h;
+  }
+  if (kind == LANG_LOOP_ACTIVITY) {
+    auto *ao = static_cast<const LangLoopActivityOpts *>(opts);
+    if (ao == nullptr || ao->structSize < sizeof(LangLoopActivityOpts)) {
+      return nullptr;
+    }
+    LangEventLoopAddActivitySource();
+    auto *h = new LoopActivityHandle();
+    h->kind = LANG_LOOP_ACTIVITY;
+    return h;
+  }
+  if (kind == LANG_LOOP_FD) {
+    auto *fo = static_cast<const LangLoopFdOpts *>(opts);
+    if (fo == nullptr || fo->structSize < sizeof(LangLoopFdOpts) || fo->cb == nullptr || fo->fd < 0 ||
+        (fo->events & (LANG_EVENT_READ | LANG_EVENT_WRITE)) == 0) {
+      return nullptr;
+    }
+    auto *listener = new LoopFdListener();
+    listener->kind = LANG_LOOP_FD;
+    listener->claim.store(1);
+    listener->api = api;
+    listener->cb = fo->cb;
+    listener->ctx = fo->ctx;
+    listener->fd = fo->fd;
+    listener->events = fo->events;
+    listener->next = nullptr;
+    uint32_t prevMask = 0;
+    bool registered = false;
+    {
+      LoopFdWatch *watch = nullptr;
+      {
+        std::lock_guard<std::mutex> dataLock(g_loopFdDataMutex);
+        auto it = g_loopFdWatches.find(fo->fd);
+        if (it != g_loopFdWatches.end()) {
+          watch = it->second;
+        } else {
+          watch = new LoopFdWatch();
+          watch->fd = fo->fd;
+          watch->head = nullptr;
+          watch->mask = 0;
+          g_loopFdWatches.emplace(fo->fd, watch);
+        }
+        listener->next = watch->head;
+        watch->head = listener;
+        prevMask = watch->mask;
+        watch->mask = prevMask | fo->events;
+      }
+      // Kernel registration runs outside the data lock (see the data-lock
+      // comment). The watch->mask was already advanced so a concurrent Open
+      // sees the union; it is reverted below when the registration is
+      // refused. A re-registration of a watched fd rebinds it (the kernel
+      // path swaps the event set and restores the previous one itself when
+      // the swap is refused).
+      if (prevMask == 0 || watch->mask != prevMask) {
+        registered = lang::WatchFd(loop, fo->fd, watch->mask, LoopFdDispatch, watch) == 0;
+      } else {
+        registered = true;
+      }
+      {
+        std::lock_guard<std::mutex> dataLock(g_loopFdDataMutex);
+        if (registered) {
+          // watch->mask already holds the union.
+        } else if (prevMask == 0) {
+          // First registration refused: the fd rejects watches outright.
+          // Nothing to restore; drop the watch (the listener sits at the
+          // head, the list was empty before).
+          watch->mask = 0;
+          watch->head = listener->next;
+          if (watch->head == nullptr) {
+            g_loopFdWatches.erase(fo->fd);
+            delete watch;
+            watch = nullptr;
+          }
+        } else {
+          // Rebind refused: the kernel restored the previous registration,
+          // so only the mask field and the new listener are reverted.
+          watch->mask = prevMask;
+          watch->head = listener->next;
+        }
+        if (!registered && listener->claim.fetch_sub(1) == 1) {
+          delete listener;
+          listener = nullptr;
+        }
+      }
+    }
+    return registered ? static_cast<void *>(listener) : nullptr;
+  }
+  return nullptr;
+}
+
+static void ApiLoopCloseFd(LoopFdListener *listener) {
+  if (listener == nullptr) {
+    return;
+  }
+  // No lock is held across the kernel calls below: a dispatched callback
+  // may be closing another handle on this thread's behalf while a canceller
+  // elsewhere waits for this very dispatch, and holding a mutex across the
+  // wait would deadlock the two.
+  LoopFdWatch *doomed = nullptr;
+  LoopFdWatch *shrunk = nullptr;
+  {
+    std::lock_guard<std::mutex> dataLock(g_loopFdDataMutex);
+    LoopFdWatch *watch = LoopFdUnlink(listener);
+    if (watch != nullptr && watch->head == nullptr) {
+      doomed = watch;
+    } else if (watch != nullptr) {
+      shrunk = watch;
+    }
+    if (listener->claim.fetch_sub(1) == 1) {
+      delete listener;
+    }
+  }
+  if (doomed != nullptr) {
+    // The listener list emptied: unregister the fd. UnwatchFd waits for an
+    // in-flight dispatch on a plain thread and returns immediately for a
+    // dispatch on the calling thread (the cancel-own-watch pattern); either
+    // way the dispatch no longer touches the watch, so freeing it here is
+    // safe.
+    lang::UnwatchFd(lang::GetDefaultEventLoop(), doomed->fd);
+    delete doomed;
+  } else if (shrunk != nullptr) {
+    // Shrink the registration to the union of the remaining listeners. A
+    // re-registration rebinds the watched fd; the kernel path restores the
+    // previous event set itself when the rebind is refused.
+    uint32_t want = 0;
+    {
+      std::lock_guard<std::mutex> dataLock(g_loopFdDataMutex);
+      want = LoopFdUnionMask(shrunk);
+    }
+    if (want != shrunk->mask) {
+      if (lang::WatchFd(lang::GetDefaultEventLoop(), shrunk->fd, want, LoopFdDispatch, shrunk) == 0) {
+        std::lock_guard<std::mutex> dataLock(g_loopFdDataMutex);
+        shrunk->mask = want;
+      }
+    }
+  }
+}
+
+static void ApiLoopClose(LangModuleApi *, void *handle) {
+  if (handle == nullptr) {
+    return;
+  }
+  int kind = *static_cast<int *>(handle);
+  if (kind == LANG_LOOP_TIMER) {
+    auto *h = static_cast<LoopTimerHandle *>(handle);
+    // DelTimer waits out an in-flight fire issued by another thread; called
+    // from inside the fire itself it returns immediately, and the adapter
+    // touches nothing after the user callback, so freeing here is safe.
+    lang::DelTimer(lang::GetDefaultEventLoop(), h->inner);
+    delete h;
+  } else if (kind == LANG_LOOP_FD) {
+    ApiLoopCloseFd(static_cast<LoopFdListener *>(handle));
+  } else if (kind == LANG_LOOP_ACTIVITY) {
+    LangEventLoopRemoveActivitySource();
+    delete static_cast<LoopActivityHandle *>(handle);
+  }
+}
+
+static void ApiLoopPost(LangModuleApi *api, void (*cb)(LangModuleApi *api, void *ctx), void *ctx) {
+  auto *w = new LoopPostedWrap();
+  w->api = api;
+  w->cb = cb;
+  w->ctx = ctx;
+  lang::PostCallback(lang::GetDefaultEventLoop(), LoopPostedAdapter, w);
+}
+
+static void ApiLoopRunOnce(LangModuleApi *) { ::LangEventLoopProcessPosts(lang::GetDefaultEventLoop()); }
+
+static void ApiLoopStop(LangModuleApi *) { lang::StopEventLoop(lang::GetDefaultEventLoop()); }
 
 // ========== Trace Hook API ==========
 
@@ -2886,9 +3201,14 @@ static const LangVmApi kVmApi = {
   ApiGetCoroutineId, ApiGetThreadId,   ApiBeginNativeWait, ApiEndNativeWait,     ApiSetWindowResizeHook,
 };
 
+static const LangLoopApi kLoopApi = {
+  sizeof(LangLoopApi), ApiLoopOpen, ApiLoopClose, ApiLoopPost, ApiLoopRunOnce, ApiLoopStop,
+};
+
 static const LangCoroApi *ApiGetCoro(LangModuleApi *) { return &kCoroApi; }
 static const LangDebugApi *ApiGetDebug(LangModuleApi *) { return &kDebugApi; }
 static const LangVmApi *ApiGetVm(LangModuleApi *) { return &kVmApi; }
+static const LangLoopApi *ApiGetLoop(LangModuleApi *) { return &kLoopApi; }
 
 // ========== PopulateModuleApi ==========
 
@@ -2983,15 +3303,6 @@ void PopulateModuleApi(ModuleApiState *state, VM *vm, Object *namespaceObj) {
     (void)ns;
     GcUnref(reinterpret_cast<GcHeader *>(ns));
   };
-  api->AddActivitySource = &LangEventLoopAddActivitySource;
-  api->RemoveActivitySource = &LangEventLoopRemoveActivitySource;
-  api->PostEventLoopCallback = ApiPostEventLoopCallback;
-  api->AddEventLoopTimer = ApiAddEventLoopTimer;
-  api->DelEventLoopTimer = ApiDelEventLoopTimer;
-  api->StopEventLoop = ApiStopEventLoop;
-  api->ProcessPosts = ApiProcessPosts;
-  api->WatchFd = ApiWatchFd;
-  api->UnwatchFd = ApiUnwatchFd;
   api->CheckCapability = ApiCheckCapability;
   api->EnforceCapability = ApiEnforceCapability;
   api->GetQuota = ApiGetQuota;
@@ -3000,6 +3311,7 @@ void PopulateModuleApi(ModuleApiState *state, VM *vm, Object *namespaceObj) {
   api->Coro = ApiGetCoro;
   api->Debug = ApiGetDebug;
   api->Vm = ApiGetVm;
+  api->Loop = ApiGetLoop;
   state->vm = vm;
   state->moduleNamespace = namespaceObj;
   state->receiver = namespaceObj;

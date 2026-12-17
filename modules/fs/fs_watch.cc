@@ -78,9 +78,8 @@ void CtxRelease(FsWaitCtx *ctx) {
 
 // The VM-thread post: unblocks the parked coroutine. The poster has already
 // staged the path or the timeout marker on the context.
-void WakePosted(void *rawCtx) {
+void WakePosted(LangModuleApi *api, void *rawCtx) {
   auto *ctx = static_cast<FsWaitCtx *>(rawCtx);
-  LangModuleApi *api = ctx->api;
   api->Coro(api)->CoroUnblockByContext(api, ctx);
   CtxRelease(ctx);
 }
@@ -93,7 +92,7 @@ void PostWake(FsWaitCtx *ctx) {
     CtxRelease(ctx);
     return;
   }
-  ctx->api->PostEventLoopCallback(WakePosted, ctx);
+  ctx->api->Loop(ctx->api)->Post(ctx->api, WakePosted, ctx);
 }
 
 // Removes the context from every per-watch queue it sits in. Caller holds
@@ -125,13 +124,12 @@ WatchRegistry &WatchRegistry::Instance() {
   return registry;
 }
 
-WatchEntry *WatchRegistry::Add(const std::vector<std::string> &rootPaths, LangModuleApi *api) {
+WatchEntry *WatchRegistry::Add(const std::vector<std::string> &rootPaths) {
   std::lock_guard<std::mutex> lock(mu);
   const int id = nextId_;
   auto entry = std::make_unique<WatchEntry>();
   entry->id = id;
   entry->rootPaths = rootPaths;
-  entry->api = api;
   WatchEntry *raw = entry.get();
   watches_.emplace(id, std::move(entry));
   nextId_ += 1;

@@ -251,8 +251,7 @@ void PumpWaiter(SignalWaiter *w) {
 // Cancel the timeout timer of a completed waiter (VM thread only).
 void CancelWaiterTimer(SignalWaiter *w) {
   if (w->timerHandle != nullptr) {
-    Hub().DelTimer(w->timerHandle);
-    w->timerHandle = nullptr;
+    Hub().DelTimer(w->timerHandle.exchange(nullptr));
   }
 }
 
@@ -483,8 +482,7 @@ void WaiterCleanup(void *ctx) {
     }
   }
   if (dead->timerHandle != nullptr) {
-    Hub().DelTimer(dead->timerHandle);
-    dead->timerHandle = nullptr;
+    Hub().DelTimer(dead->timerHandle.exchange(nullptr));
   }
   dead->dead.store(true, std::memory_order_release);
   SignalWaiterRelease(dead);

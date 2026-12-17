@@ -3,40 +3,42 @@
 
 #include <stddef.h>
 
+#include <atomic>
+
 typedef struct HttpContext {
-  void *handle;
-  void *langCoro;
-  void *langApi;
-  int resultType;
-  long resultInt;
-  const char *resultStr;
+  void *handle{nullptr};
+  void *langCoro{nullptr};
+  void *langApi{nullptr};
+  int resultType{0};
+  long resultInt{0};
+  const char *resultStr{nullptr};
   // Response status code (0 if request failed before any HTTP response).
-  int resultStatus;
+  int resultStatus{0};
   // Response headers as parallel arrays of NUL-terminated strings; owned by
   // the context and freed in HttpContextFree.
-  char **resultHeaderNames;
-  char **resultHeaderValues;
-  int resultNumHeaders;
+  char **resultHeaderNames{nullptr};
+  char **resultHeaderValues{nullptr};
+  int resultNumHeaders{0};
   // Request failure info (all zero/null on success). errClass is a
   // HttpErrClass value (see http_hv.h); errcode the raw hv return value;
   // errHost/errPort the URL host/port for the .peerHost/.peerPort attrs.
   // errHost is heap-allocated (strdup) and freed in HttpContextFree.
-  int errcode;
-  int errClass;
-  char *errHost;
-  int errPort;
+  int errcode{0};
+  int errClass{0};
+  char *errHost{nullptr};
+  int errPort{0};
   // Requested total timeout in seconds (for the TimeoutError .timeoutSec attr).
-  double timeoutSec;
+  double timeoutSec{0.0};
   // Streaming POST state. Points to a heap-allocated
   // std::shared_ptr<HttpStreamState> (see http_hv.h). Non-null only while an
   // http.post(url, body, headers, chunkCb) streaming call is in flight.
-  void *streamShared;
+  void *streamShared{nullptr};
   // Set when the calling coroutine abandoned this context without parking on
   // it (a nested-native park refusal throws past CoroBlockWithCleanup, and
   // the worker thread still holds the raw pointer for the completion
   // callback). HttpOnResponse frees such a context instead of resuming the
   // dead coroutine, so the abandoned wait neither leaks nor dereferences.
-  int cancelled;
+  int cancelled{0};
   // Overall-deadline timer (the event-loop handle) and the resolution marker:
   // the adapter arms a timer at the requested total timeout while the pool
   // worker runs the libhv sync request, and on Windows the transport's own
@@ -45,9 +47,9 @@ typedef struct HttpContext {
   // the coroutine with deferredFree=1 - the context stays alive for the
   // worker's late delivery, which frees it (the resolved marker makes that
   // delivery drop the result and reclaim the context).
-  void *timerHandle;
-  int resolved;
-  int deferredFree;
+  std::atomic<void *> timerHandle{nullptr};  // exchanged on release so a racing closer frees the handle exactly once
+  int resolved{0};
+  int deferredFree{0};
 } HttpContext;
 
 HttpContext *HttpContextNew(void);

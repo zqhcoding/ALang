@@ -6,7 +6,7 @@
 #include <memory>
 
 HttpContext *HttpContextNew(void) {
-  HttpContext *ctx = (HttpContext *)calloc(1, sizeof(HttpContext));
+  HttpContext *ctx = new HttpContext();
   hlogd("[HttpContext] new %p", ctx);
   return ctx;
 }
@@ -21,10 +21,7 @@ void HttpContextFree(HttpContext *ctx) {
   // callback pointing at freed memory on the event loop.
   if (ctx->timerHandle != nullptr && ctx->langApi != nullptr) {
     auto *api = static_cast<LangModuleApi *>(ctx->langApi);
-    if (api->DelEventLoopTimer != nullptr) {
-      api->DelEventLoopTimer(ctx->timerHandle);
-    }
-    ctx->timerHandle = nullptr;
+    api->Loop(api)->Close(api, ctx->timerHandle.exchange(nullptr));
   }
   // Revoke staged early wakes carrying this context before the free: a
   // completion staged while the coroutine was RUNNING mid-native (the
@@ -83,5 +80,5 @@ void HttpContextFree(HttpContext *ctx) {
     }
     free(ctx->resultHeaderValues);
   }
-  free(ctx);
+  delete ctx;
 }

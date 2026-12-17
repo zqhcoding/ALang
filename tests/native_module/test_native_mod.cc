@@ -237,16 +237,13 @@ static LangSlot NativeMakeTempObjects(LangModuleApi *api, LangSlot *args, int ar
 // on resume. Tests the coroutine yield path in InstDoCall for object-returning
 // native functions. Uses a zero-delay timer to unblock.
 struct YieldObjCtx {
-  LangModuleApi *api;
   void *coro;
 };
 
-static void OnYieldPostUnblock(void *ctx) {
+static void OnYieldPostUnblock(LangModuleApi *api, void *ctx) {
   auto *data = static_cast<YieldObjCtx *>(ctx);
-  data->api->Coro(data->api)->CoroUnblock(data->api, data->coro, data);
-  if (data->api->StopEventLoop != nullptr) {
-    data->api->StopEventLoop();
-  }
+  api->Coro(api)->CoroUnblock(api, data->coro, data);
+  api->Loop(api)->Stop(api);
 }
 
 static LangSlot NativeYieldMakeObject(LangModuleApi *api, LangSlot *args, int argc) {
@@ -261,9 +258,9 @@ static LangSlot NativeYieldMakeObject(LangModuleApi *api, LangSlot *args, int ar
     return obj;
   }
   // First call: schedule unblock via posted callback (processed by
-  // LangEventLoopProcessPosts, no timer needed) and yield.
-  auto *ctx = new YieldObjCtx{api, api->Coro(api)->Frame(api)};
-  api->PostEventLoopCallback(OnYieldPostUnblock, ctx);
+  // the loop's non-blocking RunOnce, no timer needed) and yield.
+  auto *ctx = new YieldObjCtx{api->Coro(api)->Frame(api)};
+  api->Loop(api)->Post(api, OnYieldPostUnblock, ctx);
   api->Coro(api)->CoroBlockWithCleanup(api, ctx, nullptr);
   return api->MakeVoid();
 }
@@ -285,17 +282,14 @@ static LangSlot NativeKw(LangModuleApi *api, LangSlot *args, int argc) {
 // Tests the keyword-arg coroutine yield path (InstDoCallKw + CoroBlock), which
 // must restore the operand stack for re-dispatch after yielding.
 struct KwYieldCtx {
-  LangModuleApi *api;
   void *coro;
   char x[64];
 };
 
-static void OnKwYieldUnblock(void *ctx) {
+static void OnKwYieldUnblock(LangModuleApi *api, void *ctx) {
   auto *data = static_cast<KwYieldCtx *>(ctx);
-  data->api->Coro(data->api)->CoroUnblock(data->api, data->coro, data);
-  if (data->api->StopEventLoop != nullptr) {
-    data->api->StopEventLoop();
-  }
+  api->Coro(api)->CoroUnblock(api, data->coro, data);
+  api->Loop(api)->Stop(api);
 }
 
 static LangSlot NativeKwYield(LangModuleApi *api, LangSlot *args, int argc) {
@@ -308,11 +302,11 @@ static LangSlot NativeKwYield(LangModuleApi *api, LangSlot *args, int argc) {
     delete ctx;
     return result;
   }
-  auto *ctx = new KwYieldCtx{api, api->Coro(api)->Frame(api), ""};
+  auto *ctx = new KwYieldCtx{api->Coro(api)->Frame(api), ""};
   if (argc > 0 && args[0].type == LANG_SLOT_STRING) {
     snprintf(ctx->x, sizeof(ctx->x), "%s", args[0].value.strVal);
   }
-  api->PostEventLoopCallback(OnKwYieldUnblock, ctx);
+  api->Loop(api)->Post(api, OnKwYieldUnblock, ctx);
   api->Coro(api)->CoroBlockWithCleanup(api, ctx, nullptr);
   return api->MakeVoid();
 }

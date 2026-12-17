@@ -1,22 +1,24 @@
 #include <stddef.h>
 
+#include <atomic>
+
 #ifndef __OS_CONTEXT_H__
 #define __OS_CONTEXT_H__
 
 typedef struct OsAsyncContext {
-  void *langCoro;       // HeapFrame* — coroutine to resume
-  void *langApi;        // LangModuleApi* — for CoroUnblock call
-  char *cmd;            // strdup'd command string
-  char *mode;           // popen mode ("r"/"w")
-  long resultInt;       // system() exit code / pclose() status
-  char *resultStr;      // popen output (malloc'd, freed on resume)
-  size_t resultStrLen;  // length of resultStr (bytes; payloads may carry NULs)
-  char *errorMsg;       // error message (nullptr if no error)
-  char *errorType;      // exception class name for typed resume errors (nullptr = RuntimeError)
-  int errnoVal;         // errno carried for .errno extension attrs
-  int fd;               // spawn handle fd (stdin fd for write, child pid for wait)
-  void *handleVal;      // spawn handle value (Windows: stdin write / process HANDLE)
-  void *timerHandle;    // coroutine sleep: the event-loop timer wake source (else null)
+  void *langCoro{nullptr};                   // HeapFrame* — coroutine to resume
+  void *langApi{nullptr};                    // LangModuleApi* — for CoroUnblock call
+  char *cmd{nullptr};                        // strdup'd command string
+  char *mode{nullptr};                       // popen mode ("r"/"w")
+  long resultInt{0};                         // system() exit code / pclose() status
+  char *resultStr{nullptr};                  // popen output (malloc'd, freed on resume)
+  size_t resultStrLen{0};                    // length of resultStr (bytes; payloads may carry NULs)
+  char *errorMsg{nullptr};                   // error message (nullptr if no error)
+  char *errorType{nullptr};                  // exception class name for typed resume errors (nullptr = RuntimeError)
+  int errnoVal{0};                           // errno carried for .errno extension attrs
+  int fd{-1};                                // spawn handle fd (stdin fd for write, child pid for wait)
+  void *handleVal{nullptr};                  // spawn handle value (Windows: stdin write / process HANDLE)
+  std::atomic<void *> timerHandle{nullptr};  // coroutine sleep: the event-loop timer wake source; exchanged on release
 } OsAsyncContext;
 
 OsAsyncContext *OsAsyncContextNew(void);

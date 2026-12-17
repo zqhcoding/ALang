@@ -1360,12 +1360,12 @@ LangSlot OsKill(LangModuleApi *api, LangSlot *args, int argc) {
 static void OnOsSleepExpired(void *ctx) {
   auto *oc = (OsAsyncContext *)ctx;
   auto *api = (LangModuleApi *)oc->langApi;
-  oc->timerHandle = nullptr;
   api->Coro(api)->CoroUnblock(api, oc->langCoro, oc);
-  // Stop lang::EventLoop so the blocking pump returns to RunCoroUntilDone.
-  if (api->StopEventLoop != nullptr) {
-    api->StopEventLoop();
-  }
+  // Stop the event loop so the blocking pump returns to RunCoroUntilDone.
+  // The timer handle stays in oc->timerHandle: a fired one-shot still owns
+  // its handle, and the resume/cleanup paths below DelTimer it (which frees
+  // it) before the context is released.
+  api->Loop(api)->Stop(api);
 }
 
 // Normal-exit cleanup (frame died while parked): cancel the armed wake
@@ -1376,8 +1376,7 @@ static void OsSleepCoroContextCleanup(void *ctx) {
     return;
   }
   if (oc->timerHandle != nullptr) {
-    CoroCompletionHub::Instance().DelTimer(oc->timerHandle);
-    oc->timerHandle = nullptr;
+    CoroCompletionHub::Instance().DelTimer(oc->timerHandle.exchange(nullptr));
   }
   OsAsyncContextFree(oc);
 }
@@ -1391,8 +1390,7 @@ static void OsSleepParkAbandon(void *ctx) {
   }
   oc->langCoro = nullptr;
   if (oc->timerHandle != nullptr) {
-    CoroCompletionHub::Instance().DelTimer(oc->timerHandle);
-    oc->timerHandle = nullptr;
+    CoroCompletionHub::Instance().DelTimer(oc->timerHandle.exchange(nullptr));
     OsAsyncContextFree(oc);
   }
 }
@@ -1403,8 +1401,7 @@ LangSlot OsSleep(LangModuleApi *api, LangSlot *args, int argc) {
     // Same armed-wake-source rule as time.sleep's resume path: a cancel
     // force-wake beats the timer, so cancel it before freeing.
     if (ctx->timerHandle != nullptr) {
-      CoroCompletionHub::Instance().DelTimer(ctx->timerHandle);
-      ctx->timerHandle = nullptr;
+      CoroCompletionHub::Instance().DelTimer(ctx->timerHandle.exchange(nullptr));
     }
     OsAsyncContextFree(ctx);
     return api->MakeVoid();

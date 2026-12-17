@@ -181,12 +181,12 @@ once, silently.
   reached through `Receiver`, `Module` and the domain tables. Express new
   capability with flags and length-prefixed option structs first, then by
   appending an entry to a domain table (`LangCoroApi`, `LangVmApi`,
-  `LangDebugApi`); never add an entry to the core table and never change an
-  existing entry's signature or semantics. Every edit to the header is a
-  functional ABI change: say so in the commit body, update SPEC §22 in both
-  languages in the same commit, and migrate every in-tree module, the test
-  native modules and `lang/lsp/gen_stubs.cc` together with the header.
-  Document an entry's contract in the header next to the entry.
+  `LangDebugApi`, `LangLoopApi`); never add an entry to the core table and
+  never change an existing entry's signature or semantics. Every edit to the
+  header is a functional ABI change: say so in the commit body, update SPEC
+  §22 in both languages in the same commit, and migrate every in-tree module,
+  the test native modules and `lang/lsp/gen_stubs.cc` together with the
+  header. Document an entry's contract in the header next to the entry.
 
 ## Naming Conventions
 

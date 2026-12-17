@@ -4097,8 +4097,8 @@ LangSlot FsWatch(LangModuleApi *api, LangSlot *args, int argc) {
   std::string errText;
   // The registry constructs and owns the entry; BackendStart's backend state
   // lands on the SAME object fs.unwatch's Take returns.
-  fswatch::WatchEntry *entry = fswatch::WatchRegistry::Instance().Add(kept, api);
-  const int rc = fswatch::BackendStart(entry, errText);
+  fswatch::WatchEntry *entry = fswatch::WatchRegistry::Instance().Add(kept);
+  const int rc = fswatch::BackendStart(entry, api, errText);
   if (rc != 0) {
     fswatch::WatchRegistry::Instance().Take(entry->id);
     api->ThrowTypedError(api, "OSError", ("watch failed: " + errText).c_str());
@@ -4123,7 +4123,7 @@ void FsWaitChangeCtxRelease(FsWaitChangeCtx *ctx) { fswatch::WaitCtxRelease(ctx)
 
 // Timeout timer (event loop thread): stage the marker and wake. The resumed
 // FsWaitChange releases the park hold after reading the marker.
-void FsWaitChangeTimeout(void *rawCtx, int, uint32_t) {
+void FsWaitChangeTimeout(LangModuleApi *, void *rawCtx) {
   fswatch::WaiterTimeout(static_cast<FsWaitChangeCtx *>(rawCtx));
 }
 
@@ -4134,9 +4134,8 @@ void FsWaitChangeCleanup(void *rawCtx) {
   // once dead is set (the arrival path stages under the registry mutex and
   // skips dead contexts); the queue borrows end here too.
   ctx->dead.store(true, std::memory_order_release);
-  if (ctx->timerHandle != nullptr && ctx->api->DelEventLoopTimer != nullptr) {
-    ctx->api->DelEventLoopTimer(ctx->timerHandle);
-    ctx->timerHandle = nullptr;
+  if (ctx->timerHandle != nullptr) {
+    ctx->api->Loop(ctx->api)->Close(ctx->api, ctx->timerHandle.exchange(nullptr));
   }
   fswatch::WaiterRemove(ctx);
   FsWaitChangeCtxRelease(ctx);
@@ -4202,7 +4201,12 @@ LangSlot FsWaitChange(LangModuleApi *api, LangSlot *args, int argc) {
       return api->MakeString(path.c_str(), path.size());
     }
     if (hasTimeout) {
-      ctx->timerHandle = api->AddEventLoopTimer(static_cast<uint32_t>(timeoutMs), FsWaitChangeTimeout, ctx);
+      LangLoopTimerOpts to;
+      to.structSize = sizeof(LangLoopTimerOpts);
+      to.delayMs = static_cast<uint32_t>(timeoutMs);
+      to.cb = FsWaitChangeTimeout;
+      to.ctx = ctx;
+      ctx->timerHandle = api->Loop(api)->Open(api, LANG_LOOP_TIMER, &to);
     }
     try {
       if (api->Coro(api)->CoroBlockWithAbandon(api, ctx, FsWaitChangeCleanup, FsWaitChangeAbandon) != 0) {
@@ -4221,9 +4225,8 @@ LangSlot FsWaitChange(LangModuleApi *api, LangSlot *args, int argc) {
   // over whichever path resumed it - an arrival resume must not leave the
   // timer armed; it would later fire on the freed context), release the
   // park hold.
-  if (ctx->timerHandle != nullptr && ctx->api->DelEventLoopTimer != nullptr) {
-    ctx->api->DelEventLoopTimer(ctx->timerHandle);
-    ctx->timerHandle = nullptr;
+  if (ctx->timerHandle != nullptr) {
+    ctx->api->Loop(ctx->api)->Close(ctx->api, ctx->timerHandle.exchange(nullptr));
   }
   bool timedOut = ctx->timedOut;
   bool watchGone = ctx->watchGone;

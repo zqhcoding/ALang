@@ -162,7 +162,7 @@ void StateThreadMain(WinWatchState *state) {
 
 }  // namespace
 
-int BackendStart(WatchEntry *entry, std::string &errText) {
+int BackendStart(WatchEntry *entry, LangModuleApi *api, std::string &errText) {
   if (entry->rootPaths.size() > 62) {
     errText = "watch supports up to 62 paths per watch";
     return 1;
@@ -229,8 +229,16 @@ int BackendStart(WatchEntry *entry, std::string &errText) {
   entry->backendState = state;
   std::thread(StateThreadMain, state).detach();
   internal::ActiveWatchesAdd();
-  if (entry->api->AddActivitySource != nullptr) {
-    entry->api->AddActivitySource();
+  // The watcher thread is a non-fd activity source: it keeps the idle pump
+  // from declaring a program that only waits for file changes wedged. The
+  // handle is opened through the loop table captured here (a static shared
+  // table) and closed by BackendStop; the per-call api pointer is not kept.
+  const LangLoopApi *loopApi = api->Loop(api);
+  if (loopApi != nullptr) {
+    LangLoopActivityOpts ao;
+    ao.structSize = sizeof(LangLoopActivityOpts);
+    entry->loopApi = loopApi;
+    entry->activityHandle = loopApi->Open(api, LANG_LOOP_ACTIVITY, &ao);
   }
   return 0;
 }
@@ -248,8 +256,9 @@ void BackendStop(WatchEntry *entry) {
   state->stop.store(true, std::memory_order_relaxed);
   entry->backendState = nullptr;
   internal::ActiveWatchesRemove();
-  if (entry->api->RemoveActivitySource != nullptr) {
-    entry->api->RemoveActivitySource();
+  if (entry->activityHandle != nullptr && entry->loopApi != nullptr) {
+    entry->loopApi->Close(nullptr, entry->activityHandle);
+    entry->activityHandle = nullptr;
   }
 }
 

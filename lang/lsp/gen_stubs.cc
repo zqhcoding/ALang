@@ -199,6 +199,7 @@ void PopulateRecordingApi(LangModuleApi *api) {
   api->Coro = StubTable<LangCoroApi>;
   api->Debug = StubTable<LangDebugApi>;
   api->Vm = StubTable<LangVmApi>;
+  api->Loop = StubTable<LangLoopApi>;
   api->MakeInt = StubMakeInt;
   api->MakeFloat = StubMakeFloat;
   api->MakeBool = StubMakeBool;

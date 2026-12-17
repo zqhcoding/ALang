@@ -33,8 +33,12 @@ static void TimeParkAbandon(void *ctx) {
     return;
   }
   tc->langCoro = nullptr;
-  if (tc->handle != nullptr) {
-    CoroCompletionHub::Instance().DelTimer(tc->handle);
+  // Claim the handle with an exchange first: a racing resume path may be
+  // DelTimer-ing the same fired handle, and a hub timer handle frees its
+  // wrapper exactly once.
+  void *h = tc->handle.exchange(nullptr);
+  if (h != nullptr) {
+    CoroCompletionHub::Instance().DelTimer(h);
     TimeAsyncContextFree(tc);
   }
 }
@@ -86,10 +90,10 @@ static void OnTimeSleepExpired(void *ctx) {
   auto *tc = (TimeAsyncContext *)ctx;
   auto *api = (LangModuleApi *)tc->langApi;
   api->Coro(api)->CoroUnblock(api, tc->langCoro, tc);
-  // Stop lang::EventLoop so blocking pump returns to RunCoroUntilDone
-  if (api->StopEventLoop != nullptr) {
-    api->StopEventLoop();
-  }
+  // Stop the event loop so the blocking pump returns to RunCoroUntilDone.
+  // The fired one-shot still owns tc->handle; the resume/cleanup paths
+  // DelTimer it (which frees it) before the context is released.
+  api->Loop(api)->Stop(api);
 }
 
 LangSlot TimeSleep(LangModuleApi *api, LangSlot *args, int argc) {
@@ -100,8 +104,7 @@ LangSlot TimeSleep(LangModuleApi *api, LangSlot *args, int argc) {
   if (api->Coro(api)->ResumeContext(api) != nullptr) {
     TimeAsyncContext *ctx = (TimeAsyncContext *)api->Coro(api)->ResumeContext(api);
     if (ctx->handle != nullptr) {
-      CoroCompletionHub::Instance().DelTimer(ctx->handle);
-      ctx->handle = nullptr;
+      CoroCompletionHub::Instance().DelTimer(ctx->handle.exchange(nullptr));
     }
     TimeAsyncContextFree(ctx);
     return api->MakeVoid();

@@ -22,8 +22,8 @@
 // time; each carries its own id.
 //
 // The thread owns its backend state and never dereferences the registry's
-// WatchEntry: it copies the watch id and the two API function pointers it
-// needs at start, and the registry lookup (under the registry mutex) is the
+// WatchEntry: it copies the watch id and the api pointer value it needs at
+// start, and the registry lookup (under the registry mutex) is the
 // only contact with the entry afterwards. A stopped thread closes its OS
 // resources and frees the state on exit.
 //
@@ -43,6 +43,8 @@
 
 #include "lang_module.h"
 
+struct LangLoopApi;
+
 namespace fswatch {
 
 // One registered watch. `id` is the handle fs.watch returned; the roots are
@@ -50,7 +52,12 @@ namespace fswatch {
 struct WatchEntry {
   int id{0};
   std::vector<std::string> rootPaths;
-  LangModuleApi *api{nullptr};
+  // The loop table captured at BackendStart (the VM's shared static table,
+  // valid for the whole process) and the activity-source handle it opened
+  // for the watcher thread; the per-call api pointer is deliberately not
+  // stored. BackendStop closes the handle through the captured table.
+  const LangLoopApi *loopApi{nullptr};
+  void *activityHandle{nullptr};
   // Backend bookkeeping (platform-defined). Points at the watcher thread's
   // state; BackendStop signals the stop and clears the field, the thread
   // frees the state itself on exit.
@@ -79,10 +86,10 @@ struct WatchEntry {
 struct FsWaitCtx {
   std::vector<int> watchIds;
   LangModuleApi *api{nullptr};
-  void *timerHandle{nullptr};  // null when no timeout was requested
-  bool timedOut{false};        // set by the timeout timer before waking
-  bool watchGone{false};       // set by unwatch before waking: wake with void
-  bool published{false};       // guarded by the registry mutex
+  std::atomic<void *> timerHandle{nullptr};  // null when no timeout was requested; exchanged on release
+  bool timedOut{false};                      // set by the timeout timer before waking
+  bool watchGone{false};                     // set by unwatch before waking: wake with void
+  bool published{false};                     // guarded by the registry mutex
   std::atomic<int> refs{1};
   std::atomic<bool> dead{false};
   std::string path;  // staged change path (posted before unblock)
@@ -97,7 +104,7 @@ class WatchRegistry {
   // registry owns the entry; the caller passes its pointer to BackendStart
   // and reads id/rootPaths from it). The backend state lands on THIS entry,
   // so fs.unwatch's Take returns the same object BackendStop cleared.
-  WatchEntry *Add(const std::vector<std::string> &rootPaths, LangModuleApi *api);
+  WatchEntry *Add(const std::vector<std::string> &rootPaths);
   // Removes and returns the entry; nullptr when unknown.
   std::unique_ptr<WatchEntry> Take(int id);
   // Looks up the entry (caller does not hold mu).
@@ -121,7 +128,7 @@ class WatchRegistry {
 // Starts the watch for the entry (one watcher thread per watch). Returns 0
 // on success; on failure returns non-zero and fills `errText` with a
 // user-facing message.
-int BackendStart(WatchEntry *entry, std::string &errText);
+int BackendStart(WatchEntry *entry, LangModuleApi *api, std::string &errText);
 
 // Signals the watch's thread to stop and clears the entry's backend state.
 // The thread closes its OS resources and frees its state on exit. Safe for

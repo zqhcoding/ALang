@@ -30,6 +30,7 @@ typedef struct SocketContext {
   std::atomic<int> op{0};                    // 0 = none, 1 = connect, 2 = tcp recv, 3 = udp recvfrom,
                                              // 4 = tcp accept (parked on the listener ctx)
   std::atomic<void *> timerHandle{nullptr};  // active event-loop timer, or NULL; deleted on completion
+  std::atomic<void *> fdHandle{nullptr};     // active loop fd watch, or NULL; closed on completion
   std::atomic<int> cancelled{0};             // 1 = operation cancelled (timeout/error on resume);
                                              // bg connect callback must check and free ctx itself
   std::atomic<int> recvArmed{0};             // 1 = a recv/recvfrom wait owns this ctx's read events
