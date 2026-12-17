@@ -743,6 +743,45 @@ type_annot/parametric_type     | 3          | 974        | 324.66x
 
 ## Test Baseline
 
+**Date:** 2026-12-17 | **Binary:** output/bin/al (macOS arm64 Release; Linux
+x86_64 host gcc Release with OPENSSL_ROOT_DIR at a conda OpenSSL; Windows host
+MSVC Release) | **Commit:** a3ddd1599 on all three hosts (the eval mutex
+critical-section fix, the method-arity guards and the parser pool ownership fix
+on top of the upstream closure-cycle chain). The weakref message-sync test
+commit lands on top of this state.
+
+macOS verification focused on the three fixes of this batch: the eval+reload
+combined guard runs 20/20 under the TSan build (it aborted in roughly half the
+runs before the eval mutex fix), with concurrent_import, eval, eval_complex and
+the module race-family guard at 5/5 each; the AUI canvas bench under ASan no
+longer aborts and reports the guiding TypeError for the method-arity mismatch;
+the six expected-rejection tests stay exit-1 with no use-after-free after the
+parser pool fix; focused categories (basic, module, class, functions, error,
+parser, lexer, jit, gc, coroutine, native_module) ran green in the double
+rounds with suites.
+
+Linux full suite (7 rounds): 1659/1664, 1627/1630, 1627/1629, 324/324, 84/84,
+84/84, 84/84 across the main, single-worker, forced-parallel, stress and three
+gc rounds. Failures: test_builtin_lifecycle_arity (the weakref message-drift,
+fixed by the test-sync commit), ut/http_serve (environmental: the UT harness
+needs CPLUS_INCLUDE_PATH/LIBRARY_PATH at the conda OpenSSL), the SPEC
+imported-module self-reference guard (open ticket, expected red), gc/mem_suite
+(bigstring budget, open ticket) and fs/test_fs_watch_multi (pre-existing on
+this host).
+
+Windows full suite (4 rounds): 1654/1661, 1626/1629, 1627/1629, 323/323 across
+the main, single-worker, forced-parallel and stress rounds. Failures:
+test_builtin_lifecycle_arity (same message-drift), fs/test_fs_watch_multi,
+pty/test_pty_rawmode_off_on_cycle, ut/event_loop and gc/mem_suite
+(pre-existing on this host), plus test_readraw_raw_byte_semantics and
+pty/test_pty_popen_console_mode failing only in the main round and passing in
+the mode rounds (io/pty stdin artifacts of that round's harness, not code
+failures). The GC stress, cycle and full-forensics rounds ran clean on Linux
+at this commit; the intermittent stress-corruption family (open ticket)
+did not surface in this pass.
+
+---
+
 **Date:** 2026-12-17 | **Binary:** output/bin/al (macOS arm64 Release)
 **Commit:** 4b34c15c2 (the closure-cycle fix chain rebased onto the upstream
 eval flat-table rebuild and per-thread parser pools).
