@@ -1236,7 +1236,7 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
 | 493 | 低 | open：cycle 模式对容器持有闭包、闭包捕获容器的引用环大部分残留且比例随回收轮次时序波动（#483 的修复面限定为 full 模式）；需要定性为设计限制还是缺陷，定性结果与 SPEC 17.2.3 的"显式 collect 任意模式可回收环"对齐；测量数据与复现命令见问题单 |
 | 494 | 中 | tofix（2026-12-17 开发方修复，待审计方验收）：Linux 下前端致命路径退出时解析器 AST 池读已释放缓冲（heap-use-after-free，SIGSEGV 破坏拒绝用例的退出码语义，macOS 因退出清理顺序相反未复现）——池改 thread_local 后，主线程 thread_local 向量的析构先于静态清理器跑，清理器遍历已释放缓冲；修复后节点释放收归池对象自身析构（先节点后缓冲，顺序由类型保证），静态清理器删除，worker 线程退出时的池节点泄漏一并解决；Linux ASan 下六个拒绝用例恢复预期退出码 1 且无 UAF，parser/lexer/error/basic/module 聚焦双轮通过 |
 | 500 | 高 | open（需求）：rc 不回收环的前提下，每一种可参与引用环的值都必须有弱引用方式；盘点确认函数与闭包（CallableExt）完全没有弱引用形式，协程句柄与迭代器同样被 weakref 拒绝，弱容器弱侧对字符串与 bytes 强持有；函数支持弱引用后所有闭包环都有出路（闭包捕获对方的 weakref 句柄）；盘点表、验收标准与实现方向见问题单 |
-| 501 | 低 | open：getattr、vars 与原生 GetAttr 读 weak 属性返回内部 weakref 持有者而非目标值（实测返回 `<object:weakref>`），点号读取正确，读写不对称；修复方向为取值点统一过 WeakAttrUnwrap；复现脚本见问题单 |
+| 501 | 低 | tofix：getattr、vars 与原生 GetAttr 读 weak 属性返回内部 weakref 持有者而非目标值（实测返回 `<object:weakref>`），点号读取正确，读写不对称；修复后三条反射路径统一过 WeakAttrUnwrap，目标已死返回 void，快照条目按普通容器副本语义延长存活；原生 ABI 表与守卫同步更新；gc、native_module、debug 聚焦回归通过，待审计方验收 |
 | 502 | 中 | open：JIT 构造路径不包装 weak 属性（JitNewObject 把帧变量直接移入属性槽），解释路径包装，弱引用在热点代码下静默失效；尚未实测触发，处置为先写循环内构造守卫确认再修 |
 | 503 | 低 | open：debug.setHook 持强引用注册回调但没有注销接口，setHook(void) 抛错，违反回调注册对称规则（对照 sys.setTrace/clearTrace）；修复方向为提供 debug.clearHook |
 | 504 | 中 | open：模块顶层 coScope.run 后作用域对象与已完成子帧疑似被未识别持有者保留到进程结束（开发方探针，显式 collect 释放为零；最小化尝试未稳定复现）；处置为先固化复现再定位持有者，不能复现则记录后关闭 |

@@ -16819,7 +16819,7 @@ ALang VM 主线程是单线程的，字节码解释执行、JIT 编译、GC 收�
 | **容器操作** | `ListAppend` / `DictPut` / `SetAdd` | 向容器追加元素 |
 | **容器迭代** | `ListIter` / `DictIter` / `SetIter` | 通过 callback 遍历容器元素，callback 返回非零值时停止 |
 | **原生迭代器** | `MakeNativeIterator` | 将 C 回调（next 函数）包装为 ALang 惰性迭代器（`LANG_SLOT_ITERATOR`） |
-| **对象属性** | `GetAttr` / `SetAttr` | 读写对象属性（`GetAttr` 先查类声明字段——flat 槽是声明属性的权威存储，声明属性直到被 `delattr` 前都存在，`void` 字段返回 `void`，`weak` 声明字段不在这里解包；再依次查动态属性与 dict 键。`SetAttr` 对声明字段写入 flat 槽，动态属性写入 attrs） |
+| **对象属性** | `GetAttr` / `SetAttr` | 读写对象属性（`GetAttr` 先查类声明字段——flat 槽是声明属性的权威存储，声明属性直到被 `delattr` 前都存在，`void` 字段返回 `void`，`weak` 声明字段解包为目标值、目标已死返回 `void`；再依次查动态属性与 dict 键。`SetAttr` 对声明字段写入 flat 槽，动态属性写入 attrs） |
 | **函数注册** | `RegisterFunction` | 在模块命名空间注册函数（`argNames` 为 C 字符串数组，仅位置参数的函数传 `nullptr`） |
 | **对象方法注册** | `RegisterObjectMethod` | 在对象上注册方法（`argNames` 含义同 `RegisterFunction`） |
 | **函数调用** | `CallFunction` | 调用 ALang 函数（同步，阻塞当前协程） |

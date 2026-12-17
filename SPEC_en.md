@@ -16646,7 +16646,7 @@ Native modules talk to the VM through the C API, version `LANG_MODULE_API_VERSIO
 | **Container operations** | `ListAppend` / `DictPut` / `SetAdd` | append elements to containers |
 | **Container iteration** | `ListIter` / `DictIter` / `SetIter` | walk container elements via a callback; a non-zero return stops the walk |
 | **Native iterators** | `MakeNativeIterator` | wraps a C callback (a next function) into an ALang lazy iterator (`LANG_SLOT_ITERATOR`) |
-| **Object attributes** | `GetAttr` / `SetAttr` | read/write object attributes |
+| **Object attributes** | `GetAttr` / `SetAttr` | read/write object attributes (`GetAttr` resolves declared flat fields first — the flat slot is the authoritative store, a `void` field reads back `void`, a `weak`-declared field is unwrapped to its target and reads `void` once the target is gone; then dynamic attributes and dict keys) |
 | **Function registration** | `RegisterFunction` | register functions in the module namespace (`argNames` is a C-string array or `nullptr` for positional-only functions) |
 | **Object method registration** | `RegisterObjectMethod` | register methods on objects (`argNames` follows `RegisterFunction`) |
 | **Function calls** | `CallFunction` | call an ALang function (synchronously, blocking the current coroutine) |

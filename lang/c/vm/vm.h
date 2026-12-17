@@ -2141,9 +2141,6 @@ class VM {
   // get a holder; scalars and void store as-is (no heap lifetime involved,
   // and the read must round-trip them).
   static Slot WeakAttrWrap(const Slot &value);
-  // Read-side unwrap for a `weak` attr: a holder upgrades back to its
-  // target (void when dead); non-holder slots read back exactly as stored.
-  static Slot WeakAttrUnwrap(Slot s);
 
  public:
   // True when module-global state is shared across threads that may execute
@@ -2152,6 +2149,12 @@ class VM {
   // uses to engage the lock; native finalizers consult it to decide between
   // inline dispatch and the deferred finalize drain.
   bool ModuleAttrLocksEngaged() const;
+
+  // Read-side unwrap for a `weak` attr: a holder upgrades back to its
+  // target (void when dead); non-holder slots read back exactly as stored.
+  // Public because the native module API's GetAttr resolves weak-declared
+  // fields to their targets, same as the interpreter's reflection readers.
+  static Slot WeakAttrUnwrap(Slot s);
 
  private:
   // Weak-container internals (weak_container.cc): the prune walks the inner

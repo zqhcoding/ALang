@@ -1091,13 +1091,15 @@ static LangSlot ApiGetAttr(LangModuleApi *api, void *objPtr, const char *attrNam
   // slot holds - a void field is a legitimate value the caller interprets as
   // absent. FlatFieldOn resolves through the class's interned symbol ids
   // (the same resolution the interpreter's attr inline cache uses on a
-  // miss); weak-declared fields are not unwrapped here (native readers see
-  // raw storage). The attrs hash only mirrors declared names as of the last
+  // miss); weak-declared fields unwrap to their target here, matching the
+  // interpreter's reflection readers, and read void once the target is
+  // gone. The attrs hash only mirrors declared names as of the last
   // populate, so consulting it first could surface a snapshot captured
   // before a later store.
   Slot flatSlot;
   if (vm->FlatFieldOn(obj, attrName, flatSlot)) {
-    return ConvertVmSlotToLangSlot(vm, flatSlot);
+    Slot upgraded = vm->WeakAttrUnwrap(flatSlot);
+    return ConvertVmSlotToLangSlot(vm, upgraded);
   }
 
   // Dynamic attributes (declared names never land here - every store path
@@ -1111,7 +1113,8 @@ static LangSlot ApiGetAttr(LangModuleApi *api, void *objPtr, const char *attrNam
     VM::ContainerGuard containerGuard(*vm);
     auto *found = obj->attrs.Find(vm->InternName(attrName));
     if (found != nullptr) {
-      attrResult = ConvertVmSlotToLangSlot(vm, *found);
+      Slot upgraded = vm->WeakAttrUnwrap(*found);
+      attrResult = ConvertVmSlotToLangSlot(vm, upgraded);
       haveAttr = true;
     }
   }

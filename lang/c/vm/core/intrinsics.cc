@@ -3414,7 +3414,11 @@ Slot VM::IntrSeq(size_t argsSize, size_t posCount, size_t kwPairCount, const Slo
           if (hidePrivate && !name.empty() && name[0] == '_') {
             continue;
           }
-          dictData->entries.Insert(Slot::InternedString(stringPool_.Intern(name)), it.Value());
+          // Snapshot values resolve weak-declared fields to their targets
+          // like getattr does; the entry copy owns its own reference and
+          // the upgraded slot's unit releases with this local.
+          Slot entryVal = WeakAttrUnwrap(it.Value());
+          dictData->entries.Insert(Slot::InternedString(stringPool_.Intern(name)), entryVal);
         }
       }
       resultSlot = Slot::MakeObject(dictObj);
@@ -3973,7 +3977,9 @@ Slot VM::IntrAttr(size_t argsSize, size_t posCount, size_t kwPairCount, const Sl
             CheckPrivateAccess(o, attrName);
           }
         } else if (FindObjectAttr(o, attrName, val)) {
-          resultSlot = val;
+          // Reflection reads resolve weak-declared fields to their target,
+          // matching the dot-read path; a dead target reads void.
+          resultSlot = WeakAttrUnwrap(val);
         } else if (argsSize == 3) {
           resultSlot = CurrentStack()[CurrentStack().Size() - argsSize + 2];
         } else {
