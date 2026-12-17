@@ -1135,7 +1135,12 @@ static LangSlot ApiGetAttr(LangModuleApi *api, void *objPtr, const char *attrNam
     Slot keySlot = Slot::String(gs);
     Slot *found = obj->dictData->entries.Find(keySlot);
     if (found != nullptr) {
-      return ConvertVmSlotToLangSlot(vm, *found);
+      // The entry is copied before its read event: the callback is user code
+      // that may change the dict and move the entry storage. A missing key
+      // reads nothing and raises no event.
+      Slot valueCopy = *found;
+      vm->NotifyContainerElementRead(obj, keySlot, valueCopy);
+      return ConvertVmSlotToLangSlot(vm, valueCopy);
     }
   }
 
@@ -1265,11 +1270,15 @@ static void ApiDictIter(LangModuleApi *api, LangSlot *dict,
     if (stop) {
       return;
     }
-    if (vm->ContainerTracked(reinterpret_cast<GcHeader *>(obj))) {
-      vm->NotifyContainerRead(obj, key);
-    }
-    LangSlot langKey = ConvertVmSlotToLangSlot(vm, key);
-    LangSlot langVal = ConvertVmSlotToLangSlot(vm, val);
+    // The entry is copied before its read event: the callback is user code
+    // that may change the dict and move the entry storage. The copied value
+    // is the one handed to the callback, and a child container stored as the
+    // value receives the dict's observers, the same as a subscript read.
+    Slot keyCopy = key;
+    Slot valCopy = val;
+    vm->NotifyContainerElementRead(obj, keyCopy, valCopy);
+    LangSlot langKey = ConvertVmSlotToLangSlot(vm, keyCopy);
+    LangSlot langVal = ConvertVmSlotToLangSlot(vm, valCopy);
     int cbRet;
     try {
       cbRet = callback(api, &langKey, &langVal, userCtx);
@@ -1308,45 +1317,26 @@ static void ApiListIter(LangModuleApi *api, LangSlot *list,
   // container re-enters safely - the VM refuses blocking at nested depth, so
   // no park can deadlock under the lock).
   VM::ContainerGuard containerGuard(*vm);
-  ssize_t listIdx = 0;
-  if (obj->listData->intMode) {
-    for (auto &elemVal : obj->listData->intElements) {
-      Slot elem = Slot::Int(elemVal);
-      if (vm->ContainerTracked(reinterpret_cast<GcHeader *>(obj))) {
-        vm->NotifyContainerRead(obj, Slot::Int(listIdx));
-      }
-      ++listIdx;
-      LangSlot langElem = ConvertVmSlotToLangSlot(vm, elem);
-      int cbRet;
-      try {
-        cbRet = callback(api, &langElem, userCtx);
-      } catch (...) {
-        ReleaseIterElemLangSlot(langElem);
-        throw;
-      }
+  // Index walk with the element copied before its read event: the callback is
+  // user code that may append to or shrink the list, which moves or frees the
+  // storage a range iterator still points into. The copied element is the one
+  // handed to the callback, and a child container receives the list's
+  // observers, the same as a subscript read.
+  for (ssize_t listIdx = 0; listIdx < static_cast<ssize_t>(obj->listData->Len()); ++listIdx) {
+    Slot elem = obj->listData->intMode ? Slot::Int(obj->listData->intElements[static_cast<size_t>(listIdx)])
+                                       : obj->listData->elements[static_cast<size_t>(listIdx)];
+    vm->NotifyContainerElementRead(obj, Slot::Int(listIdx), elem);
+    LangSlot langElem = ConvertVmSlotToLangSlot(vm, elem);
+    int cbRet;
+    try {
+      cbRet = callback(api, &langElem, userCtx);
+    } catch (...) {
       ReleaseIterElemLangSlot(langElem);
-      if (cbRet != 0) {
-        break;
-      }
+      throw;
     }
-  } else {
-    for (auto &elem : obj->listData->elements) {
-      if (vm->ContainerTracked(reinterpret_cast<GcHeader *>(obj))) {
-        vm->NotifyContainerRead(obj, Slot::Int(listIdx));
-      }
-      ++listIdx;
-      LangSlot langElem = ConvertVmSlotToLangSlot(vm, elem);
-      int cbRet;
-      try {
-        cbRet = callback(api, &langElem, userCtx);
-      } catch (...) {
-        ReleaseIterElemLangSlot(langElem);
-        throw;
-      }
-      ReleaseIterElemLangSlot(langElem);
-      if (cbRet != 0) {
-        break;
-      }
+    ReleaseIterElemLangSlot(langElem);
+    if (cbRet != 0) {
+      break;
     }
   }
 }
@@ -1365,10 +1355,9 @@ static void ApiSetIter(LangModuleApi *api, LangSlot *set,
   // cross-worker rehash/add without it (parallel mode reads freed buckets).
   VM::ContainerGuard containerGuard(*vm);
   for (auto &elem : obj->setData->members) {
-    if (vm->ContainerTracked(reinterpret_cast<GcHeader *>(obj))) {
-      vm->NotifyContainerRead(obj, elem);
-    }
-    LangSlot langElem = ConvertVmSlotToLangSlot(vm, elem);
+    Slot elemCopy = elem;
+    vm->NotifyContainerElementRead(obj, elemCopy, elemCopy);
+    LangSlot langElem = ConvertVmSlotToLangSlot(vm, elemCopy);
     int cbRet;
     try {
       cbRet = callback(api, &langElem, userCtx);

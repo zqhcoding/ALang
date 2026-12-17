@@ -30,8 +30,8 @@
   之前失败，事件列表为空。
 - 行为不变的部分：切片、`copy`、`merge` 的源侧、`min`/`max`、`contains`/`index`/`count` 扫描、
   `join`/`toString`/`flatten` 仍然只发读取事件，不向子容器传播；切片等操作产生的新容器不带观察器。
-- 没有处理的部分：模块 API 的 `ApiListIter` 和 `ApiDictIter` 交给原生回调的元素没有传播观察器，原生
-  侧目前只有 `ApiListGet` 传播。
+- 当时没有处理的部分：模块 API 的 `ApiListIter` 和 `ApiDictIter` 交给原生回调的元素不传播观察器。这部分另记为
+  `reviews/issues/issue_496_module_api_iter_handout_unobserved_20261217.md`，已随该单修复。
 - SPEC 不需要修改，实现向"子容器"一节的现行条文对齐。
 
 ## 守卫

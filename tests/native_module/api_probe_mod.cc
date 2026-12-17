@@ -323,6 +323,71 @@ static LangSlot ProbeListGetAt(LangModuleApi *api, LangSlot *args, int argc) {
   return api->ListGet(api, args[0], static_cast<int>(args[1].value.intVal));
 }
 
+// listIterChild(l) -- walks the caller's list with ListIter and returns the
+// first element that is a container. The element leaves through the native
+// function's result, the way a module hands a stored value back to ALang.
+static LangSlot ProbeListIterChild(LangModuleApi *api, LangSlot *args, int argc) {
+  if (argc < 1 || args[0].type != LANG_SLOT_OBJECT) {
+    api->ThrowTypedError(api, "TypeError", "listIterChild requires a list");
+    return api->MakeVoid();
+  }
+  LangSlot found = api->MakeVoid();
+  api->ListIter(
+    api, &args[0],
+    [](LangModuleApi *cbApi, LangSlot *elem, void *ctx) {
+      if (elem->type != LANG_SLOT_OBJECT) {
+        return 0;
+      }
+      LangSlot *out = static_cast<LangSlot *>(ctx);
+      cbApi->RetainObject(cbApi, elem->value.objVal);
+      *out = *elem;
+      return 1;
+    },
+    &found);
+  return found;
+}
+
+// dictIterChild(d, key) -- walks the caller's dict with DictIter and returns
+// the value stored under key when that value is a container.
+struct DictChildSearch {
+  const char *wanted;
+  LangSlot found;
+};
+
+static LangSlot ProbeDictIterChild(LangModuleApi *api, LangSlot *args, int argc) {
+  if (argc < 2 || args[0].type != LANG_SLOT_OBJECT || args[1].type != LANG_SLOT_STRING) {
+    api->ThrowTypedError(api, "TypeError", "dictIterChild requires a dict and a key");
+    return api->MakeVoid();
+  }
+  DictChildSearch search;
+  search.wanted = args[1].value.strVal;
+  search.found = api->MakeVoid();
+  api->DictIter(
+    api, &args[0],
+    [](LangModuleApi *cbApi, LangSlot *key, LangSlot *val, void *ctx) {
+      auto *search = static_cast<DictChildSearch *>(ctx);
+      if (search->found.type != LANG_SLOT_VOID || val->type != LANG_SLOT_OBJECT || key->type != LANG_SLOT_STRING ||
+          strcmp(key->value.strVal, search->wanted) != 0) {
+        return 0;
+      }
+      cbApi->RetainObject(cbApi, val->value.objVal);
+      search->found = *val;
+      return 1;
+    },
+    &search);
+  return search.found;
+}
+
+// dictGetAttr(d, name) -- reads one entry of the caller's dict through
+// GetAttr, the attribute read entry.
+static LangSlot ProbeDictGetAttr(LangModuleApi *api, LangSlot *args, int argc) {
+  if (argc < 2 || args[0].type != LANG_SLOT_OBJECT || args[1].type != LANG_SLOT_STRING) {
+    api->ThrowTypedError(api, "TypeError", "dictGetAttr requires a dict and a key");
+    return api->MakeVoid();
+  }
+  return api->GetAttr(api, args[0].value.objVal, args[1].value.strVal);
+}
+
 // dictIterStop: fills a dict, walks it with DictIter and stops after the
 // first callback hit. Returns the number of visited entries - the walk must
 // terminate at 1, not run through every bucket (the ForEach lambda's
@@ -584,6 +649,9 @@ extern "C" AL_API int LangModuleInit(LangModuleApi *api) {
   api->RegisterFunction(api, "setAddInto", ProbeSetAddInto, 1, nullptr);
   api->RegisterFunction(api, "listReadSum", ProbeListReadSum, 1, nullptr);
   api->RegisterFunction(api, "listGetAt", ProbeListGetAt, 2, nullptr);
+  api->RegisterFunction(api, "listIterChild", ProbeListIterChild, 1, nullptr);
+  api->RegisterFunction(api, "dictIterChild", ProbeDictIterChild, 2, nullptr);
+  api->RegisterFunction(api, "dictGetAttr", ProbeDictGetAttr, 2, nullptr);
   api->RegisterFunction(api, "sumArgs", ProbeSumArgs, -1, nullptr);
   api->RegisterFunction(api, "weightedSumArgs", ProbeWeightedSumArgs, -1, nullptr);
   api->RegisterFunction(api, "throwPlain", ProbeThrowPlain, 0, nullptr);

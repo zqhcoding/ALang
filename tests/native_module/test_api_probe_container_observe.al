@@ -2,9 +2,9 @@
 # Guard: the module API write entry points ListAppend, DictPut and SetAdd
 # raise the same write events as the interpreter paths when the container
 # comes from the caller and carries an observer. The callbacks run inside
-# the native call. The read entry points ListLen and ListGet raise the same
-# read events as len and a subscript read, and a child container they hand
-# out receives the observers.
+# the native call. The read entry points ListLen, ListGet, ListIter, DictIter
+# and GetAttr on a dict entry raise the same read events as len and a
+# subscript read, and a child container they hand out receives the observers.
 
 import api_probe_mod as probe
 
@@ -82,3 +82,46 @@ childSum = probe.listReadSum(pChild)
 assert(childSum == 3, "ListGet read the child elements, got sum " + str(childSum))
 assert(len(pEvents) == 3 && pEvents[0] == "#len" && pEvents[1] == "0" && pEvents[2] == "1",
        "a native read of a child that received observers by propagation raises events, got " + str(pEvents))
+
+# ListIter hands each element to the native callback. The element read
+# raises the event, and a child container handed out this way receives the
+# observers of its parent.
+li = [[1, 2]]
+liEvents = []
+li.observeRead(function(c, key) {
+    liEvents.append(str(key))
+})
+liChild = probe.listIterChild(li)
+assert(len(liEvents) == 1 && liEvents[0] == "0", "ListIter raises the element event, got " + str(liEvents))
+liEvents.clear()
+v = liChild[0]
+n = len(liChild)
+assert(len(liEvents) == 2 && liEvents[0] == "0" && liEvents[1] == "#len",
+       "a child handed out by ListIter carries the observers, got " + str(liEvents))
+
+# DictIter does the same for the entries it hands out.
+di = {"items": [1, 2]}
+diEvents = []
+di.observeRead(function(c, key) {
+    diEvents.append(str(key))
+})
+diChild = probe.dictIterChild(di, "items")
+assert(len(diEvents) == 1 && diEvents[0] == "items", "DictIter raises the entry event, got " + str(diEvents))
+diEvents.clear()
+x = diChild[1]
+assert(len(diEvents) == 1 && diEvents[0] == "1", "a child handed out by DictIter carries the observers, got " + str(diEvents))
+
+# GetAttr reading a dict entry is a container read as well.
+ga = {"items": [1, 2]}
+gaEvents = []
+ga.observeRead(function(c, key) {
+    gaEvents.append(str(key))
+})
+gaChild = probe.dictGetAttr(ga, "items")
+assert(len(gaEvents) == 1 && gaEvents[0] == "items", "GetAttr raises the entry event, got " + str(gaEvents))
+gaEvents.clear()
+y = gaChild[0]
+assert(len(gaEvents) == 1 && gaEvents[0] == "0", "a child handed out by GetAttr carries the observers, got " + str(gaEvents))
+gaEvents.clear()
+assert(probe.dictGetAttr(ga, "missing") == void, "GetAttr on a missing key returns void")
+assert(len(gaEvents) == 0, "GetAttr on a missing key raises no event, got " + str(gaEvents))
