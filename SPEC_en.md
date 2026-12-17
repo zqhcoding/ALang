@@ -2511,6 +2511,8 @@ function Bad() {
 
 Alternatives: define the functions at module scope (top-level functions reference each other without capture), or pass one function to the other as a parameter. A self-recursive function (A calling A) forms no capture cycle and is not affected.
 
+An anonymous function has no name of its own, so the own-name read above does not apply. When an anonymous function is assigned to an outer variable and reads that name in its body, it captures the variable itself: the closure holds itself through its own upvalue, forming a refcount cycle that no collection mode reclaims. Anonymous logic that needs to self-call should take the function as a parameter or use a named nested function with the own-name read.
+
 Accessing and modifying outer variables (requires `extern`):
 
 Under the scoping rules (see §3.4, §6.7), assigning to a name inside a nested function creates a local variable by default; modifying an outer variable requires declaring it with `extern` first:

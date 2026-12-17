@@ -58,4 +58,19 @@ f2 = MakeReassign()
 v2 = f2(5)
 assert(v2(-1) == 1, "own-name read ignores the enclosing reassignment, got " + str(v2(-1)))
 
+# An anonymous function has no name of its own, so the own-name rewrite does
+# not apply: assigning it to an enclosing binding and reading that binding in
+# the body captures the variable itself. The form compiles and self-calls; the
+# capture cycle it forms is the developer's responsibility to avoid.
+function MakeAnonymous() {
+  mk = function(n) {
+    if n > 0 {
+      return mk(n - 1)
+    }
+    return "anon-end"
+  }
+  return mk
+}
+assert(MakeAnonymous()(3) == "anon-end", "anonymous self-capture form compiles and self-calls")
+
 <: "PASS: nested self-name\n"
