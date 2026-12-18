@@ -50,7 +50,7 @@ static void PtyAsyncContextFree(PtyAsyncContext *ctx) {
 static void PtyCoroContextCleanup(void *ctx) { PtyAsyncContextFree(static_cast<PtyAsyncContext *>(ctx)); }
 
 static HANDLE GetHandleAttr(LangModuleApi *api, void *obj, const char *name) {
-  LangSlot s = api->GetAttr(api, obj, name);
+  LangSlot s = api->Get(api, ObjSlot(obj), api->MakeString(name, strlen(name)), LANG_READ_HAND_OUT);
   if (s.type != LANG_SLOT_PTR) {
     return nullptr;
   }
@@ -58,11 +58,12 @@ static HANDLE GetHandleAttr(LangModuleApi *api, void *obj, const char *name) {
 }
 
 static void SetHandleAttr(LangModuleApi *api, void *obj, const char *name, HANDLE h) {
-  api->SetAttr(api, obj, name, api->MakePtr(h));
+  api->Set(api, ObjSlot(obj), api->MakeString(name, strlen(name)), api->MakePtr(h), LANG_SET_PUT);
 }
 
 static long GetChildPid(LangModuleApi *api, void *obj) {
-  LangSlot pidSlot = api->GetAttr(api, obj, "__childPid");
+  LangSlot pidSlot =
+    api->Get(api, ObjSlot(obj), api->MakeString("__childPid", strlen("__childPid")), LANG_READ_HAND_OUT);
   if (pidSlot.type != LANG_SLOT_INT) {
     return -1;
   }
@@ -119,7 +120,7 @@ static void TerminateChild(LangModuleApi *api, void *obj) {
   }
   HANDLE hProcess = GetHandleAttr(api, obj, "__hProcess");
   if (hProcess == nullptr) {
-    api->SetAttr(api, obj, "__childPid", api->MakeInt(-1));
+    api->Set(api, ObjSlot(obj), api->MakeString("__childPid", strlen("__childPid")), api->MakeInt(-1), LANG_SET_PUT);
     return;
   }
 
@@ -135,7 +136,7 @@ static void TerminateChild(LangModuleApi *api, void *obj) {
     TerminateProcess(hProcess, 1);
     WaitForSingleObject(hProcess, 1000);
   }
-  api->SetAttr(api, obj, "__childPid", api->MakeInt(-1));
+  api->Set(api, ObjSlot(obj), api->MakeString("__childPid", strlen("__childPid")), api->MakeInt(-1), LANG_SET_PUT);
 }
 
 // ========== PtySpawn ==========
@@ -292,7 +293,7 @@ LangSlot PtySpawn(LangModuleApi *api, LangSlot *args, int argc) {
     }
   }
 
-  LangSlot obj = api->MakeObject(api);
+  LangSlot obj = api->NewContainer(api, LANG_CONTAINER_NONE);
   if (obj.type != LANG_SLOT_OBJECT) {
     TerminateProcess(pi.hProcess, 1);
     CloseHandle(pi.hProcess);
@@ -306,9 +307,12 @@ LangSlot PtySpawn(LangModuleApi *api, LangSlot *args, int argc) {
   SetHandleAttr(api, obj.value.objVal, "__inWrite", inWrite);
   SetHandleAttr(api, obj.value.objVal, "__outRead", outRead);
   SetHandleAttr(api, obj.value.objVal, "__hProcess", pi.hProcess);
-  api->SetAttr(api, obj.value.objVal, "__childPid", api->MakeInt(static_cast<long>(pi.dwProcessId)));
-  api->SetAttr(api, obj.value.objVal, "__rows", api->MakeInt(rows));
-  api->SetAttr(api, obj.value.objVal, "__cols", api->MakeInt(cols));
+  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString("__childPid", strlen("__childPid")),
+           api->MakeInt(static_cast<long>(pi.dwProcessId)), LANG_SET_PUT);
+  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString("__rows", strlen("__rows")), api->MakeInt(rows),
+           LANG_SET_PUT);
+  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString("__cols", strlen("__cols")), api->MakeInt(cols),
+           LANG_SET_PUT);
 
   api->RegisterObjectMethod(api, obj.value.objVal, "write", PtyWrite, 1, nullptr);
   api->RegisterObjectMethod(api, obj.value.objVal, "read", PtyRead, 0, nullptr);
@@ -776,17 +780,18 @@ LangSlot PtyWait(LangModuleApi *api, LangSlot *args, int argc) {
     if (ctx->drainedOutput != nullptr) {
       if (ctx->drainedOutputLen > 0 &&
           memchr(ctx->drainedOutput, '\0', static_cast<size_t>(ctx->drainedOutputLen)) != nullptr) {
-        api->SetAttr(api, obj, "__drainedOutput",
-                     api->MakeBytes(ctx->drainedOutput, static_cast<size_t>(ctx->drainedOutputLen)));
+        api->Set(api, ObjSlot(obj), api->MakeString("__drainedOutput", strlen("__drainedOutput")),
+                 api->MakeBytes(ctx->drainedOutput, static_cast<size_t>(ctx->drainedOutputLen)), LANG_SET_PUT);
       } else {
-        api->SetAttr(api, obj, "__drainedOutput", MkStr(api, ctx->drainedOutput));
+        api->Set(api, ObjSlot(obj), api->MakeString("__drainedOutput", strlen("__drainedOutput")),
+                 MkStr(api, ctx->drainedOutput), LANG_SET_PUT);
       }
     }
     int code = -1;
     const bool reaped = ctx->waitState == 1;
     if (reaped) {
       code = ctx->waitStatus;
-      api->SetAttr(api, obj, "__childPid", api->MakeInt(-1));
+      api->Set(api, ObjSlot(obj), api->MakeString("__childPid", strlen("__childPid")), api->MakeInt(-1), LANG_SET_PUT);
     }
     PtyAsyncContextFree(ctx);
     return api->MakeInt(code);
@@ -839,16 +844,17 @@ LangSlot PtyWait(LangModuleApi *api, LangSlot *args, int argc) {
   if (ctx->drainedOutput != nullptr) {
     if (ctx->drainedOutputLen > 0 &&
         memchr(ctx->drainedOutput, '\0', static_cast<size_t>(ctx->drainedOutputLen)) != nullptr) {
-      api->SetAttr(api, obj, "__drainedOutput",
-                   api->MakeBytes(ctx->drainedOutput, static_cast<size_t>(ctx->drainedOutputLen)));
+      api->Set(api, ObjSlot(obj), api->MakeString("__drainedOutput", strlen("__drainedOutput")),
+               api->MakeBytes(ctx->drainedOutput, static_cast<size_t>(ctx->drainedOutputLen)), LANG_SET_PUT);
     } else {
-      api->SetAttr(api, obj, "__drainedOutput", MkStr(api, ctx->drainedOutput));
+      api->Set(api, ObjSlot(obj), api->MakeString("__drainedOutput", strlen("__drainedOutput")),
+               MkStr(api, ctx->drainedOutput), LANG_SET_PUT);
     }
   }
   int code = -1;
   if (ctx->waitState == 1) {
     code = ctx->waitStatus;
-    api->SetAttr(api, obj, "__childPid", api->MakeInt(-1));
+    api->Set(api, ObjSlot(obj), api->MakeString("__childPid", strlen("__childPid")), api->MakeInt(-1), LANG_SET_PUT);
   }
   PtyAsyncContextFree(ctx);
   return api->MakeInt(code);
@@ -930,8 +936,8 @@ LangSlot PtySetSize(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeVoid();
   }
 
-  api->SetAttr(api, obj, "__rows", api->MakeInt(rows));
-  api->SetAttr(api, obj, "__cols", api->MakeInt(cols));
+  api->Set(api, ObjSlot(obj), api->MakeString("__rows", strlen("__rows")), api->MakeInt(rows), LANG_SET_PUT);
+  api->Set(api, ObjSlot(obj), api->MakeString("__cols", strlen("__cols")), api->MakeInt(cols), LANG_SET_PUT);
   return api->MakeVoid();
 }
 
@@ -944,8 +950,8 @@ LangSlot PtyGetSize(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeVoid();
   }
 
-  LangSlot rowsSlot = api->GetAttr(api, obj, "__rows");
-  LangSlot colsSlot = api->GetAttr(api, obj, "__cols");
+  LangSlot rowsSlot = api->Get(api, ObjSlot(obj), api->MakeString("__rows", strlen("__rows")), LANG_READ_HAND_OUT);
+  LangSlot colsSlot = api->Get(api, ObjSlot(obj), api->MakeString("__cols", strlen("__cols")), LANG_READ_HAND_OUT);
   int rows = (rowsSlot.type == LANG_SLOT_INT) ? static_cast<int>(rowsSlot.value.intVal) : kDefaultRows;
   int cols = (colsSlot.type == LANG_SLOT_INT) ? static_cast<int>(colsSlot.value.intVal) : kDefaultCols;
 

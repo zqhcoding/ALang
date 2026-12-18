@@ -10,6 +10,15 @@
 #ifndef _WIN32
 #include <pwd.h>
 #include <sys/types.h>
+
+// Borrows a raw Object pointer as a container slot for the Get/Set protocol
+// entries. The container argument is never consumed, so no pin is taken.
+static LangSlot ObjSlot(void *obj) {
+  LangSlot s{};
+  s.type = LANG_SLOT_OBJECT;
+  s.value.objVal = obj;
+  return s;
+}
 #endif
 
 // NUL-terminated literal or buffer to a length-carried string slot. Lives
@@ -262,11 +271,11 @@ LangSlot PathParse(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 // path.format(parts) — inverse of parse, reconstruct path from dict
-// Note: ALang dict literals arrive as LANG_SLOT_OBJECT; GetAttr reads keys.
+// Note: ALang dict literals arrive as LANG_SLOT_OBJECT; the Get entry reads keys.
 // Fetch a dict field as a string. Missing key -> absent (present=false);
 // present but non-string -> ValueError
 static bool GetFormatField(LangModuleApi *api, void *parts, const char *name, std::string &out, bool &present) {
-  LangSlot slot = api->GetAttr(api, parts, name);
+  LangSlot slot = api->Get(api, ObjSlot(parts), api->MakeString(name, strlen(name)), LANG_READ_HAND_OUT);
   if (slot.type == LANG_SLOT_VOID) {
     present = false;
     out.clear();

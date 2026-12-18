@@ -2,7 +2,7 @@
 # Positive pins for the native-module value/call contract (handshake through call contract):
 #   - ABI version is visible to the module (handshake probe), and the struct
 #     sizes of the core table and the domain tables match the module's header
-#   - MakeObject + SetAttr round-trips attributes into ALang
+#   - NewContainer + Set round-trips attributes into ALang
 #   - container consumption route: the append-flag Set inside a native call
 #     mutates the caller's list (the documented hand-off exception)
 #   - MakeFunction + CallFunction invoke ALang callbacks; results are valid

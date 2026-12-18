@@ -22,6 +22,15 @@ typedef int socklen_t;
 #include <arpa/inet.h>
 #include <unistd.h>
 
+// Borrows a raw Object pointer as a container slot for the Get/Set protocol
+// entries. The container argument is never consumed, so no pin is taken.
+static LangSlot ObjSlot(void *obj) {
+  LangSlot s{};
+  s.type = LANG_SLOT_OBJECT;
+  s.value.objVal = obj;
+  return s;
+}
+
 #define SOCK_READ(fd, buf, len) read(fd, buf, len)
 // Linux has no SO_NOSIGPIPE; MSG_NOSIGNAL on each send is the per-call
 // equivalent (a write after an RST would otherwise raise SIGPIPE and kill
@@ -156,7 +165,8 @@ static void *SocketArmTimer(LangModuleApi *api, SocketContext *ctx, uint32_t del
 static void OnDnsResolved(void *ctx, const char *result);
 
 static LangSlot SocketTcpFinalize(LangModuleApi *api, LangSlot *args, int argc) {
-  LangSlot ctxSlot = api->GetAttr(api, api->Receiver(api), kCtxKey);
+  LangSlot ctxSlot =
+    api->Get(api, ObjSlot(api->Receiver(api)), api->MakeString(kCtxKey, strlen(kCtxKey)), LANG_READ_HAND_OUT);
   if (ctxSlot.type != LANG_SLOT_PTR) {
     return api->MakeVoid();
   }
@@ -172,7 +182,8 @@ static LangSlot SocketTcpFinalize(LangModuleApi *api, LangSlot *args, int argc) 
       ctx->handle = nullptr;
     }
     SocketContextRelease(ctx);
-    api->SetAttr(api, api->Receiver(api), kCtxKey, api->MakeVoid());
+    api->Set(api, ObjSlot(api->Receiver(api)), api->MakeString(kCtxKey, strlen(kCtxKey)), api->MakeVoid(),
+             LANG_SET_PUT);
   }
   return api->MakeVoid();
 }
@@ -183,7 +194,8 @@ static LangSlot SocketTcpFinalize(LangModuleApi *api, LangSlot *args, int argc) 
 // its fd unwatched, closed and its SocketContext freed. Closes through
 // RawUdpClose so the WSA-aware teardown path matches udpClose exactly.
 static LangSlot SocketUdpFinalize(LangModuleApi *api, LangSlot *args, int argc) {
-  LangSlot ctxSlot = api->GetAttr(api, api->Receiver(api), kCtxKey);
+  LangSlot ctxSlot =
+    api->Get(api, ObjSlot(api->Receiver(api)), api->MakeString(kCtxKey, strlen(kCtxKey)), LANG_READ_HAND_OUT);
   if (ctxSlot.type != LANG_SLOT_PTR) {
     return api->MakeVoid();
   }
@@ -199,7 +211,8 @@ static LangSlot SocketUdpFinalize(LangModuleApi *api, LangSlot *args, int argc) 
       ctx->handle = nullptr;
     }
     SocketContextRelease(ctx);
-    api->SetAttr(api, api->Receiver(api), kCtxKey, api->MakeVoid());
+    api->Set(api, ObjSlot(api->Receiver(api)), api->MakeString(kCtxKey, strlen(kCtxKey)), api->MakeVoid(),
+             LANG_SET_PUT);
   }
   return api->MakeVoid();
 }
@@ -223,7 +236,8 @@ static LangSlot SocketUdpFinalize(LangModuleApi *api, LangSlot *args, int argc) 
 // Manual listeners also drop their queued connections (nothing can consume
 // them after teardown).
 static void TearDownListenerCtx(LangModuleApi *api, void *containerObj) {
-  LangSlot ctxSlot = api->GetAttr(api, containerObj, kCtxKey);
+  LangSlot ctxSlot =
+    api->Get(api, ObjSlot(containerObj), api->MakeString(kCtxKey, strlen(kCtxKey)), LANG_READ_HAND_OUT);
   if (ctxSlot.type != LANG_SLOT_PTR) {
     return;
   }
@@ -241,13 +255,14 @@ static void TearDownListenerCtx(LangModuleApi *api, void *containerObj) {
     }
     SocketContextRelease(ctx);
   }
-  api->SetAttr(api, containerObj, kCtxKey, api->MakeVoid());
+  api->Set(api, ObjSlot(containerObj), api->MakeString(kCtxKey, strlen(kCtxKey)), api->MakeVoid(), LANG_SET_PUT);
 }
 
 // Namespace __finalize: VM shutdown sweep for listeners still held (or
 // dropped without close) at exit. Runs during ReleaseAll's finalizer pass.
 static LangSlot SocketListenersFinalize(LangModuleApi *api, LangSlot *args, int argc) {
-  LangSlot reg = api->GetAttr(api, api->Receiver(api), kListenerRegistryKey);
+  LangSlot reg = api->Get(api, ObjSlot(api->Receiver(api)),
+                          api->MakeString(kListenerRegistryKey, strlen(kListenerRegistryKey)), LANG_READ_HAND_OUT);
   if (reg.type == LANG_SLOT_OBJECT) {
     LangSlot iterSlot7 = api->Iter(api, reg, LANG_READ_HAND_OUT);
     LangSlot iterKey7{};
@@ -266,7 +281,8 @@ static LangSlot SocketListenersFinalize(LangModuleApi *api, LangSlot *args, int 
       }
     };
   }
-  api->SetAttr(api, api->Receiver(api), kListenerRegistryKey, api->MakeVoid());
+  api->Set(api, ObjSlot(api->Receiver(api)), api->MakeString(kListenerRegistryKey, strlen(kListenerRegistryKey)),
+           api->MakeVoid(), LANG_SET_PUT);
   return api->MakeVoid();
 }
 
@@ -276,10 +292,12 @@ static LangSlot SocketListenersFinalize(LangModuleApi *api, LangSlot *args, int 
 // of upserting, so the first listener's registry creation is the one chance
 // to register the sweep.
 static void RegisterListenerContainer(LangModuleApi *api, LangSlot container) {
-  LangSlot reg = api->GetAttr(api, api->Receiver(api), kListenerRegistryKey);
+  LangSlot reg = api->Get(api, ObjSlot(api->Receiver(api)),
+                          api->MakeString(kListenerRegistryKey, strlen(kListenerRegistryKey)), LANG_READ_HAND_OUT);
   if (reg.type != LANG_SLOT_OBJECT) {
     reg = api->NewContainer(api, LANG_CONTAINER_LIST);
-    api->SetAttr(api, api->Receiver(api), kListenerRegistryKey, reg);
+    api->Set(api, ObjSlot(api->Receiver(api)), api->MakeString(kListenerRegistryKey, strlen(kListenerRegistryKey)), reg,
+             LANG_SET_PUT);
     api->RegisterObjectMethod(api, api->Receiver(api), "__finalize", SocketListenersFinalize, 0, nullptr);
   }
   api->Set(api, reg, api->MakeVoid(), container, LANG_SET_APPEND);
@@ -294,7 +312,8 @@ struct ListenerFilterCtx {
 // Drop a container from the registry (udpClose path): rebuild the list
 // without the closed container and store it back.
 static void UnregisterListenerContainer(LangModuleApi *api, void *containerObj) {
-  LangSlot reg = api->GetAttr(api, api->Receiver(api), kListenerRegistryKey);
+  LangSlot reg = api->Get(api, ObjSlot(api->Receiver(api)),
+                          api->MakeString(kListenerRegistryKey, strlen(kListenerRegistryKey)), LANG_READ_HAND_OUT);
   if (reg.type != LANG_SLOT_OBJECT) {
     return;
   }
@@ -311,7 +330,8 @@ static void UnregisterListenerContainer(LangModuleApi *api, void *containerObj) 
       api->Set(api, filter.kept, api->MakeVoid(), iterVal8, LANG_SET_APPEND);
     }
   }
-  api->SetAttr(api, api->Receiver(api), kListenerRegistryKey, filter.kept);
+  api->Set(api, ObjSlot(api->Receiver(api)), api->MakeString(kListenerRegistryKey, strlen(kListenerRegistryKey)),
+           filter.kept, LANG_SET_PUT);
 }
 
 // ========== TCP Connect ==========
@@ -502,9 +522,11 @@ static SocketContext *LiveUdpHandleCtx(LangModuleApi *api, const LangSlot &slot,
   if (slot.type != LANG_SLOT_OBJECT) {
     return nullptr;
   }
-  LangSlot ctxSlot = api->GetAttr(api, slot.value.objVal, kCtxKey);
+  LangSlot ctxSlot =
+    api->Get(api, ObjSlot(slot.value.objVal), api->MakeString(kCtxKey, strlen(kCtxKey)), LANG_READ_HAND_OUT);
   if (ctxSlot.type != LANG_SLOT_PTR) {
-    LangSlot closedSlot = api->GetAttr(api, slot.value.objVal, kClosedKey);
+    LangSlot closedSlot =
+      api->Get(api, ObjSlot(slot.value.objVal), api->MakeString(kClosedKey, strlen(kClosedKey)), LANG_READ_HAND_OUT);
     if (closedSlot.type == LANG_SLOT_BOOL && closedSlot.value.boolVal != 0) {
       *closed = 1;
     }
@@ -555,7 +577,8 @@ LangSlot SocketTcpConnect(LangModuleApi *api, LangSlot *args, int argc) {
     }
     // Success: return connection dict
     LangSlot connObj = api->NewContainer(api, LANG_CONTAINER_DICT);
-    api->SetAttr(api, connObj.value.objVal, kCtxKey, api->MakePtr(ctx));
+    api->Set(api, ObjSlot(connObj.value.objVal), api->MakeString(kCtxKey, strlen(kCtxKey)), api->MakePtr(ctx),
+             LANG_SET_PUT);
     api->RegisterObjectMethod(api, connObj.value.objVal, "__finalize", SocketTcpFinalize, 0, nullptr);
     return connObj;
   }
@@ -883,11 +906,13 @@ LangSlot SocketTcpSend(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeVoid();
   }
 
-  LangSlot ctxSlot = api->GetAttr(api, args[0].value.objVal, kCtxKey);
+  LangSlot ctxSlot =
+    api->Get(api, ObjSlot(args[0].value.objVal), api->MakeString(kCtxKey, strlen(kCtxKey)), LANG_READ_HAND_OUT);
   if (ctxSlot.type != LANG_SLOT_PTR) {
     // Distinguish an already-closed connection (BrokenPipeError per the
     // typed-error mapping) from an object that never was a connection (TypeError).
-    LangSlot closed = api->GetAttr(api, args[0].value.objVal, kClosedKey);
+    LangSlot closed =
+      api->Get(api, ObjSlot(args[0].value.objVal), api->MakeString(kClosedKey, strlen(kClosedKey)), LANG_READ_HAND_OUT);
     if (closed.type == LANG_SLOT_BOOL && closed.value.boolVal != 0) {
       api->ThrowTypedError(api, "BrokenPipeError", "tcpSend: connection is closed");
       return api->MakeVoid();
@@ -1029,13 +1054,15 @@ LangSlot SocketTcpRecv(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeVoid();
   }
 
-  LangSlot ctxSlot = api->GetAttr(api, args[0].value.objVal, kCtxKey);
+  LangSlot ctxSlot =
+    api->Get(api, ObjSlot(args[0].value.objVal), api->MakeString(kCtxKey, strlen(kCtxKey)), LANG_READ_HAND_OUT);
   if (ctxSlot.type != LANG_SLOT_PTR) {
     // Either a previously closed connection (tcpClose cleared __ctx__ and
     // marked __closed__: idempotent no-op) or an object that never was a
     // connection (plain dict, listener handle, numbers): the closed mark
     // separates the two shapes.
-    LangSlot closed = api->GetAttr(api, args[0].value.objVal, kClosedKey);
+    LangSlot closed =
+      api->Get(api, ObjSlot(args[0].value.objVal), api->MakeString(kClosedKey, strlen(kClosedKey)), LANG_READ_HAND_OUT);
     if (closed.type == LANG_SLOT_BOOL && closed.value.boolVal != 0) {
       return api->MakeVoid();
     }
@@ -1204,11 +1231,13 @@ LangSlot SocketTcpRecvBytes(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeVoid();
   }
 
-  LangSlot ctxSlot = api->GetAttr(api, args[0].value.objVal, kCtxKey);
+  LangSlot ctxSlot =
+    api->Get(api, ObjSlot(args[0].value.objVal), api->MakeString(kCtxKey, strlen(kCtxKey)), LANG_READ_HAND_OUT);
   if (ctxSlot.type != LANG_SLOT_PTR) {
     // Closed connection (idempotent no-op) or never-a-connection object
     // (TypeError), same shape distinction as tcpRecv.
-    LangSlot closed = api->GetAttr(api, args[0].value.objVal, kClosedKey);
+    LangSlot closed =
+      api->Get(api, ObjSlot(args[0].value.objVal), api->MakeString(kClosedKey, strlen(kClosedKey)), LANG_READ_HAND_OUT);
     if (closed.type == LANG_SLOT_BOOL && closed.value.boolVal != 0) {
       return api->MakeVoid();
     }
@@ -1310,12 +1339,14 @@ LangSlot SocketTcpClose(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeVoid();
   }
 
-  LangSlot ctxSlot = api->GetAttr(api, args[0].value.objVal, kCtxKey);
+  LangSlot ctxSlot =
+    api->Get(api, ObjSlot(args[0].value.objVal), api->MakeString(kCtxKey, strlen(kCtxKey)), LANG_READ_HAND_OUT);
   if (ctxSlot.type != LANG_SLOT_PTR) {
     // No live context: either an already-closed connection (tcpClose clears
     // __ctx__ and sets __closed__ -- idempotent no-op) or an object
     // that never was a connection (TypeError).
-    LangSlot closed = api->GetAttr(api, args[0].value.objVal, kClosedKey);
+    LangSlot closed =
+      api->Get(api, ObjSlot(args[0].value.objVal), api->MakeString(kClosedKey, strlen(kClosedKey)), LANG_READ_HAND_OUT);
     if (closed.type == LANG_SLOT_BOOL && closed.value.boolVal != 0) {
       return api->MakeVoid();
     }
@@ -1354,8 +1385,10 @@ LangSlot SocketTcpClose(LangModuleApi *api, LangSlot *args, int argc) {
     }
     SocketContextRelease(ctx);
   }
-  api->SetAttr(api, args[0].value.objVal, kCtxKey, api->MakeVoid());
-  api->SetAttr(api, args[0].value.objVal, kClosedKey, api->MakeBool(1));
+  api->Set(api, ObjSlot(args[0].value.objVal), api->MakeString(kCtxKey, strlen(kCtxKey)), api->MakeVoid(),
+           LANG_SET_PUT);
+  api->Set(api, ObjSlot(args[0].value.objVal), api->MakeString(kClosedKey, strlen(kClosedKey)), api->MakeBool(1),
+           LANG_SET_PUT);
 
   return api->MakeVoid();
 }
@@ -1608,7 +1641,8 @@ LangSlot SocketTcpListen(LangModuleApi *api, LangSlot *args, int argc) {
   // either by an explicit udpClose or by the namespace __finalize sweep at VM
   // shutdown - a listener held to exit no longer leaks its ctx and fd.
   LangSlot handleObj = api->NewContainer(api, LANG_CONTAINER_DICT);
-  api->SetAttr(api, handleObj.value.objVal, kCtxKey, api->MakePtr(ctx));
+  api->Set(api, ObjSlot(handleObj.value.objVal), api->MakeString(kCtxKey, strlen(kCtxKey)), api->MakePtr(ctx),
+           LANG_SET_PUT);
   RegisterListenerContainer(api, handleObj);
   return handleObj;
 }
@@ -1626,7 +1660,8 @@ static LangSlot MakeConnObject(LangModuleApi *api, int fd) {
   conn->handle = reinterpret_cast<void *>(static_cast<intptr_t>(fd));
   conn->kind = 0;
   LangSlot connObj = api->NewContainer(api, LANG_CONTAINER_DICT);
-  api->SetAttr(api, connObj.value.objVal, kCtxKey, api->MakePtr(conn));
+  api->Set(api, ObjSlot(connObj.value.objVal), api->MakeString(kCtxKey, strlen(kCtxKey)), api->MakePtr(conn),
+           LANG_SET_PUT);
   api->RegisterObjectMethod(api, connObj.value.objVal, "__finalize", SocketTcpFinalize, 0, nullptr);
   return connObj;
 }
@@ -1923,7 +1958,8 @@ LangSlot SocketUdpBind(LangModuleApi *api, LangSlot *args, int argc) {
   // reference is dropped, so a handle held to exit without udpClose no longer
   // leaks. udpSendTo/udpRecvFrom/udpClose dereference the same __ctx__ attr.
   LangSlot handleObj = api->NewContainer(api, LANG_CONTAINER_DICT);
-  api->SetAttr(api, handleObj.value.objVal, kCtxKey, api->MakePtr(ctx));
+  api->Set(api, ObjSlot(handleObj.value.objVal), api->MakeString(kCtxKey, strlen(kCtxKey)), api->MakePtr(ctx),
+           LANG_SET_PUT);
   api->RegisterObjectMethod(api, handleObj.value.objVal, "__finalize", SocketUdpFinalize, 0, nullptr);
   return handleObj;
 }
@@ -2181,8 +2217,10 @@ LangSlot SocketUdpClose(LangModuleApi *api, LangSlot *args, int argc) {
   }
 
   SocketContextRelease(ctx);
-  api->SetAttr(api, args[0].value.objVal, kCtxKey, api->MakeVoid());
-  api->SetAttr(api, args[0].value.objVal, kClosedKey, api->MakeBool(1));
+  api->Set(api, ObjSlot(args[0].value.objVal), api->MakeString(kCtxKey, strlen(kCtxKey)), api->MakeVoid(),
+           LANG_SET_PUT);
+  api->Set(api, ObjSlot(args[0].value.objVal), api->MakeString(kClosedKey, strlen(kClosedKey)), api->MakeBool(1),
+           LANG_SET_PUT);
   // Listeners are additionally rooted in the namespace registry; drop them
   // from it (no-op for udp handles, which are not registered).
   UnregisterListenerContainer(api, args[0].value.objVal);

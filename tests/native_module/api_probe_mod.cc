@@ -7,7 +7,7 @@
 //   ret_arg_bytes    -> returns args[0] directly (21.4 violation probe, BYTES)
 //   ret_arg_function -> returns args[0] directly (21.4 violation probe, FUNCTION)
 //   make_unconsumed  -> Make* several values, returns void (call-end sweep probe)
-//   obj_roundtrip    -> MakeObject + SetAttr(name/age)      (object creation route)
+//   obj_roundtrip    -> NewContainer + Set(name/age)       (object creation route)
 //   list_consume     -> Set(args[0], value, append flag)   (container consumption route)
 //   dict_put_into    -> Set(args[0], key, value)            (dict write event route)
 //   set_add_into     -> Set(args[0], value)                 (set write event route)
@@ -29,6 +29,15 @@
 #include <string>
 
 #include "lang_module.h"
+
+// Borrows a raw Object pointer as a container slot for the Get/Set protocol
+// entries. The container argument is never consumed, so no pin is taken.
+static LangSlot ObjSlot(void *obj) {
+  LangSlot s{};
+  s.type = LANG_SLOT_OBJECT;
+  s.value.objVal = obj;
+  return s;
+}
 
 // NUL-terminated literal or buffer to a length-carried string slot.
 static LangSlot MkStr(LangModuleApi *api, const char *s) { return api->MakeString(s, strlen(s)); }
@@ -119,14 +128,14 @@ static LangSlot ProbeMakeUnconsumed(LangModuleApi *api, LangSlot *, int) {
     api->MakeString(label.data(), label.size());
   }
   api->MakeBytes("unconsumed-bytes-payload", 23);
-  api->MakeObject(api);
+  api->NewContainer(api, LANG_CONTAINER_NONE);
   return api->MakeVoid();
 }
 
 static LangSlot ProbeObjRoundtrip(LangModuleApi *api, LangSlot *, int) {
-  LangSlot obj = api->MakeObject(api);
-  api->SetAttr(api, obj.value.objVal, "name", MkStr(api, "probe"));
-  api->SetAttr(api, obj.value.objVal, "age", api->MakeInt(33));
+  LangSlot obj = api->NewContainer(api, LANG_CONTAINER_NONE);
+  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString("name", strlen("name")), MkStr(api, "probe"), LANG_SET_PUT);
+  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString("age", strlen("age")), api->MakeInt(33), LANG_SET_PUT);
   return obj;
 }
 
@@ -288,8 +297,8 @@ static LangSlot ProbeFreeFunctionAfterSetAttr(LangModuleApi *api, LangSlot *args
     api->ThrowTypedError(api, "TypeError", "freeFunctionAfterSetAttr requires a function");
     return api->MakeVoid();
   }
-  LangSlot obj = api->MakeObject(api);
-  api->SetAttr(api, obj.value.objVal, "cb", args[0]);
+  LangSlot obj = api->NewContainer(api, LANG_CONTAINER_NONE);
+  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString("cb", strlen("cb")), args[0], LANG_SET_PUT);
   api->FreeFunction(api, args[0]);
   api->FreeFunction(api, args[0]);
   return api->MakeVoid();
@@ -400,13 +409,14 @@ static LangSlot ProbeDictIterChild(LangModuleApi *api, LangSlot *args, int argc)
 }
 
 // dictGetAttr(d, name) -- reads one entry of the caller's dict through
-// GetAttr, the attribute read entry.
+// the attribute read entry (Get on a plain object).
 static LangSlot ProbeDictGetAttr(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 2 || args[0].type != LANG_SLOT_OBJECT || args[1].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "dictGetAttr requires a dict and a key");
     return api->MakeVoid();
   }
-  return api->GetAttr(api, args[0].value.objVal, args[1].value.strVal);
+  return api->Get(api, ObjSlot(args[0].value.objVal),
+                  api->MakeString(args[1].value.strVal, strlen(args[1].value.strVal)), LANG_READ_HAND_OUT);
 }
 
 // dictIterStop: fills a dict, walks it with Iter/Next and stops after the
@@ -576,14 +586,14 @@ static LangSlot ProbeRegisterDupName(LangModuleApi *api, LangSlot *args, int arg
 static LangSlot ProbeRegisterProbeName(LangModuleApi *api, LangSlot *, int) { return api->MakeInt(7); }
 
 static LangSlot ProbeHoldObject(LangModuleApi *api, LangSlot *, int) {
-  LangSlot obj = api->MakeObject(api);
-  api->SetAttr(api, obj.value.objVal, "tag", MkStr(api, "held"));
+  LangSlot obj = api->NewContainer(api, LANG_CONTAINER_NONE);
+  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString("tag", strlen("tag")), MkStr(api, "held"), LANG_SET_PUT);
   g_heldObject = obj.value.objVal;
   api->RetainObject(api, g_heldObject);
   return api->MakeVoid();
 }
 
-// GetAttr against an ALang-created class instance: declared fields (flat
+// Get against an ALang-created class instance: declared fields (flat
 // storage), dynamic attrs (attrs hash) and dict keys must all resolve.
 // Returns a dict of the reads; void fields stay void in the dict.
 static LangSlot ProbeReadFields(LangModuleApi *api, LangSlot *args, int argc) {
@@ -595,7 +605,7 @@ static LangSlot ProbeReadFields(LangModuleApi *api, LangSlot *args, int argc) {
   const char *names[] = {"r", "g", "b", "kind", "label", "missing", "dyn"};
   LangSlot d = api->NewContainer(api, LANG_CONTAINER_DICT);
   for (const char *name : names) {
-    LangSlot v = api->GetAttr(api, obj, name);
+    LangSlot v = api->Get(api, ObjSlot(obj), api->MakeString(name, strlen(name)), LANG_READ_HAND_OUT);
     LangSlot k = MkStr(api, name);
     api->Set(api, d, k, v, LANG_SET_PUT);
   }
@@ -606,7 +616,7 @@ static LangSlot ProbeHeldAttr(LangModuleApi *api, LangSlot *, int) {
   if (g_heldObject == nullptr) {
     return api->MakeVoid();
   }
-  return api->GetAttr(api, g_heldObject, "tag");
+  return api->Get(api, ObjSlot(g_heldObject), api->MakeString("tag", strlen("tag")), LANG_READ_HAND_OUT);
 }
 
 static LangSlot ProbeReleaseHeld(LangModuleApi *api, LangSlot *, int) {

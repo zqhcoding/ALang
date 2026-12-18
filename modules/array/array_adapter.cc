@@ -11,6 +11,15 @@
 #include <utility>
 #include <vector>
 
+// Borrows a raw Object pointer as a container slot for the Get/Set protocol
+// entries. The container argument is never consumed, so no pin is taken.
+static LangSlot ObjSlot(void *obj) {
+  LangSlot s{};
+  s.type = LANG_SLOT_OBJECT;
+  s.value.objVal = obj;
+  return s;
+}
+
 // NUL-terminated literal or buffer to a length-carried string slot.
 static LangSlot MkStr(LangModuleApi *api, const char *s) { return api->MakeString(s, strlen(s)); }
 
@@ -81,7 +90,8 @@ static double GetNum(LangSlot *args, int argc, int idx, double def) {
 }
 
 static NdArray *GetSelf(LangModuleApi *api) {
-  LangSlot ctxSlot = api->GetAttr(api, api->Receiver(api), "__ctx");
+  LangSlot ctxSlot =
+    api->Get(api, ObjSlot(api->Receiver(api)), api->MakeString("__ctx", strlen("__ctx")), LANG_READ_HAND_OUT);
   if (ctxSlot.type != LANG_SLOT_PTR) {
     return nullptr;
   }
@@ -92,7 +102,8 @@ static NdArray *GetArrayArg(LangModuleApi *api, LangSlot slot) {
   if (slot.type != LANG_SLOT_OBJECT) {
     return nullptr;
   }
-  LangSlot ctxSlot = api->GetAttr(api, slot.value.objVal, "__ctx");
+  LangSlot ctxSlot =
+    api->Get(api, ObjSlot(slot.value.objVal), api->MakeString("__ctx", strlen("__ctx")), LANG_READ_HAND_OUT);
   if (ctxSlot.type != LANG_SLOT_PTR) {
     return nullptr;
   }
@@ -120,7 +131,7 @@ static LangSlot MakeNdArrayObject(LangModuleApi *api, NdArray *arr) {
 }
 
 static LangSlot MakeNdArrayObjectWithT(LangModuleApi *api, NdArray *arr, LangSlot backRef) {
-  LangSlot obj = api->MakeObject(api);
+  LangSlot obj = api->NewContainer(api, LANG_CONTAINER_NONE);
   if (obj.type != LANG_SLOT_OBJECT) {
     delete arr;
     return api->MakeVoid();
@@ -129,17 +140,20 @@ static LangSlot MakeNdArrayObjectWithT(LangModuleApi *api, NdArray *arr, LangSlo
   LangSlot ctxSlot;
   ctxSlot.type = LANG_SLOT_PTR;
   ctxSlot.value.ptrVal = arr;
-  api->SetAttr(api, obj.value.objVal, "__ctx", ctxSlot);
+  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString("__ctx", strlen("__ctx")), ctxSlot, LANG_SET_PUT);
 
   LangSlot shapeSlot = api->NewContainer(api, LANG_CONTAINER_LIST);
   api->Set(api, shapeSlot, api->MakeVoid(), api->MakeInt(static_cast<int64_t>(arr->rows)), LANG_SET_APPEND);
   if (arr->ndim == 2) {
     api->Set(api, shapeSlot, api->MakeVoid(), api->MakeInt(static_cast<int64_t>(arr->cols)), LANG_SET_APPEND);
   }
-  api->SetAttr(api, obj.value.objVal, "shape", shapeSlot);
-  api->SetAttr(api, obj.value.objVal, "ndim", api->MakeInt(arr->ndim));
-  api->SetAttr(api, obj.value.objVal, "size", api->MakeInt(static_cast<int64_t>(arr->data.size())));
-  api->SetAttr(api, obj.value.objVal, "dtype", MkStr(api, "float64"));
+  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString("shape", strlen("shape")), shapeSlot, LANG_SET_PUT);
+  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString("ndim", strlen("ndim")), api->MakeInt(arr->ndim),
+           LANG_SET_PUT);
+  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString("size", strlen("size")),
+           api->MakeInt(static_cast<int64_t>(arr->data.size())), LANG_SET_PUT);
+  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString("dtype", strlen("dtype")), MkStr(api, "float64"),
+           LANG_SET_PUT);
 
   api->RegisterObjectMethod(api, obj.value.objVal, "toList", NdArrayToList, 0, nullptr);
   api->RegisterObjectMethod(api, obj.value.objVal, "matmul", NdArrayMatmul, 1, nullptr);
@@ -173,7 +187,7 @@ static LangSlot MakeNdArrayObjectWithT(LangModuleApi *api, NdArray *arr, LangSlo
 
   // .T attribute: eager transpose with involution back-reference
   if (backRef.type == LANG_SLOT_OBJECT) {
-    api->SetAttr(api, obj.value.objVal, "T", backRef);
+    api->Set(api, ObjSlot(obj.value.objVal), api->MakeString("T", strlen("T")), backRef, LANG_SET_PUT);
   } else {
     NdArray *t = new NdArray();
     if (arr->ndim == 2) {
@@ -194,7 +208,7 @@ static LangSlot MakeNdArrayObjectWithT(LangModuleApi *api, NdArray *arr, LangSlo
       t->data = arr->data;
     }
     LangSlot tObj = MakeNdArrayObjectWithT(api, t, obj);
-    api->SetAttr(api, obj.value.objVal, "T", tObj);
+    api->Set(api, ObjSlot(obj.value.objVal), api->MakeString("T", strlen("T")), tObj, LANG_SET_PUT);
   }
 
   return obj;
@@ -1669,7 +1683,8 @@ LangSlot NdArrayApply(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 LangSlot NdArrayFinalize(LangModuleApi *api, LangSlot *args, int argc) {
-  LangSlot ctxSlot = api->GetAttr(api, api->Receiver(api), "__ctx");
+  LangSlot ctxSlot =
+    api->Get(api, ObjSlot(api->Receiver(api)), api->MakeString("__ctx", strlen("__ctx")), LANG_READ_HAND_OUT);
   if (ctxSlot.type == LANG_SLOT_PTR) {
     NdArray *ctx = (NdArray *)ctxSlot.value.ptrVal;
     if (ctx != nullptr) {
@@ -1677,7 +1692,7 @@ LangSlot NdArrayFinalize(LangModuleApi *api, LangSlot *args, int argc) {
     }
     LangSlot nullSlot;
     nullSlot.type = LANG_SLOT_VOID;
-    api->SetAttr(api, api->Receiver(api), "__ctx", nullSlot);
+    api->Set(api, ObjSlot(api->Receiver(api)), api->MakeString("__ctx", strlen("__ctx")), nullSlot, LANG_SET_PUT);
   }
   return api->MakeVoid();
 }

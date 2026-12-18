@@ -1,4 +1,4 @@
-# Test the lazy native iterator (MakeNativeIterator module_api) - for-in
+# Test the lazy native iterator (NewIterator module_api) - for-in
 # consumption, break/continue semantics, nesting, GC churn, and the destroy
 # callback firing exactly once per iterator.
 import testNativeMod

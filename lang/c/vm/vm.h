@@ -2214,11 +2214,11 @@ class VM {
   // Read-side unwrap for a `weak` attr: a holder upgrades back to its
   // target (void when dead); non-holder slots read back exactly as stored.
   // Public because the reflection readers and the native module API's
-  // GetAttr resolve weak-declared fields to their targets, same as the
+  // attribute read resolves weak-declared fields to their targets, same as the
   // interpreter's attribute paths.
   // Whether the receiver's class declares this attr weak (attr-id form,
   // used by the name-keyed load/store paths). Public because the native
-  // module API's GetAttr and the module-API consumers share the same
+  // module API's attribute read and the module-API consumers share the same
   // weak-declaration gate as the interpreter's read paths.
   bool WeakAttrOn(const Object *obj, uint32_t attrId) const {
     if (obj->classCodeIndex == 0 || obj->classCodeIndex >= codes_.size()) {

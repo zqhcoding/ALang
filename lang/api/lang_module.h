@@ -465,10 +465,6 @@ struct LangModuleApi {
   // data is copied into a LangBytesBuffer; the VM frees it when converting.
   LangSlot (*MakeBytes)(const char *data, size_t len);
 
-  // Create a plain object (no array/dict/set data).
-  // The returned object has an empty attrs map. Use SetAttr to add attributes.
-  LangSlot (*MakeObject)(LangModuleApi *api);
-
   // Create an opaque pointer slot - stores a raw void* without GC management.
   LangSlot (*MakePtr)(void *ptr);
 
@@ -480,7 +476,10 @@ struct LangModuleApi {
   // LangSlots. Kind codes and read/write flags are the LANG_CONTAINER_*,
   // LANG_READ_* and LANG_SET_* defines above the struct.
 
-  // Create an empty container of the given kind.
+  // Create an empty container of the given kind. LANG_CONTAINER_NONE
+  // creates a plain object (no array/dict/set data, empty attrs map); a
+  // plain object's attributes are accessed with Get/Set using the
+  // attribute name as the key.
   LangSlot (*NewContainer)(LangModuleApi *api, int kind);
 
   // 0 = plain object, 1 = list, 2 = dict, 3 = set (LANG_CONTAINER_*).
@@ -496,7 +495,12 @@ struct LangModuleApi {
   // Store one element. The default is a consuming store: the stored slot
   // takes its own reference and the caller's handout pin is released (pass
   // LANG_SET_BORROW to keep it). For a set, key and value are both the
-  // member. flags: LANG_SET_*.
+  // member. For a plain object, the key is the attribute name and the
+  // store resolves declared flat fields first, then dynamic attributes.
+  // LANG_SET_BORROW is mandatory for raw borrows the module does not own -
+  // e.g. a receiver handed back through Receiver() - feeding one to the
+  // consuming default would steal a reference from the object's legitimate
+  // owners. flags: LANG_SET_*.
   void (*Set)(LangModuleApi *api, LangSlot container, LangSlot key, LangSlot val, uint32_t flags);
 
   // Membership: dict key or set member exists, list index in range, object
@@ -558,23 +562,6 @@ struct LangModuleApi {
   // its argument); a true return means "do not touch anything VM-owned".
   bool (*IsVmShuttingDown)(LangModuleApi *api);
 
-  // === Object attributes ===
-
-  // Object attribute access (for creating connection objects with methods)
-  LangSlot (*GetAttr)(LangModuleApi *api, void *obj, const char *attrName);
-  void (*SetAttr)(LangModuleApi *api, void *obj, const char *attrName, LangSlot val);
-
-  // Store an object attribute WITHOUT consuming a Make*/argument handout
-  // pin. The stored attribute slot takes its own GC reference (identical
-  // storage semantics to SetAttr); the difference is on the value side:
-  // SetAttr treats `val` as a pin-carrying slot (Make* handout or argument)
-  // and releases that pin, so feeding it a raw borrow steals a reference
-  // from the object's legitimate owners. Use this function when `val` is a
-  // raw borrow the module does not own - e.g. a receiver handed back through
-  // api->namespaceObj - and the attribute must keep it alive (m.re back-
-  // reference). Appending a LANG_SLOT_VOID slot is a no-op.
-  void (*SetAttrBorrow)(LangModuleApi *api, void *objPtr, const char *attrName, LangSlot val);
-
   // === ALang function calls from native code ===
 
   // Create a function reference from a LangSlot obtained from arguments.
@@ -604,7 +591,7 @@ struct LangModuleApi {
   // safe to use immediately without calling RetainObject.
   //
   // RetainObject/ReleaseObject provide balanced reference management:
-  //   - For an object that is NOT from CallFunction (e.g., MakeObject held
+  //   - For an object that is NOT from CallFunction (e.g., NewContainer held
   //     across GC sweeps): RetainObject adds a ref via GcRef, ReleaseObject
   //     removes it via GcUnref. Standard add/remove pattern.
   //   - For a CallFunction result: the object is already in the retainer

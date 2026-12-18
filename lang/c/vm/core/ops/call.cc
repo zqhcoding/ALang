@@ -797,7 +797,7 @@ void VM::SetObjectAttr(Object *obj, const char *attrName, const Slot &val) {
   if (obj == nullptr) return;
   std::string name(attrName);
   uint32_t attrId = nameIntern_.Intern(name);
-  // Property accessor dispatch (setattr builtin + native SetAttr route):
+  // Property accessor dispatch (setattr builtin + the native Set route):
   // the setter intercepts before any storage path; a getter-only property
   // rejects the write instead of silently creating a dynamic attribute.
   {

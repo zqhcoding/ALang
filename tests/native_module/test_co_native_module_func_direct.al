@@ -31,7 +31,7 @@ assert(d.done)
 
 # Test 4: zero-arg native function in co
 e = co testNativeMod.MakeList()
-assert(e.result[0] == 1 && e.result[1] == 2 && e.result[2] == 3, "co native MakeList result")
+assert(e.result[0] == 1 && e.result[1] == 2 && e.result[2] == 3, "co native list result")
 assert(e.done)
 <: "PASS: co testNativeMod.fn() no args"
 

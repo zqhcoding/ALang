@@ -1,6 +1,15 @@
 #include "path_adapter.h"
 #include "lang_module.h"
 
+// Borrows a raw Object pointer as a container slot for the Get/Set protocol
+// entries. The container argument is never consumed, so no pin is taken.
+static LangSlot ObjSlot(void *obj) {
+  LangSlot s{};
+  s.type = LANG_SLOT_OBJECT;
+  s.value.objVal = obj;
+  return s;
+}
+
 // NUL-terminated literal or buffer to a length-carried string slot.
 static LangSlot MkStr(LangModuleApi *api, const char *s) { return api->MakeString(s, strlen(s)); }
 
@@ -41,8 +50,8 @@ AL_API int LangModuleInit(LangModuleApi *api) {
 #else
   LangSlot delimSlot = MkStr(api, ":");
 #endif
-  api->SetAttr(api, api->Module(api), "sep", sepSlot);
-  api->SetAttr(api, api->Module(api), "delimiter", delimSlot);
+  api->Set(api, ObjSlot(api->Module(api)), api->MakeString("sep", strlen("sep")), sepSlot, LANG_SET_PUT);
+  api->Set(api, ObjSlot(api->Module(api)), api->MakeString("delimiter", strlen("delimiter")), delimSlot, LANG_SET_PUT);
 
   api->RegisterFunctions(api, kPathFunctions);
 

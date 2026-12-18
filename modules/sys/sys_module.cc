@@ -1,6 +1,15 @@
 #include "sys_adapter.h"
 #include "lang_module.h"
 
+// Borrows a raw Object pointer as a container slot for the Get/Set protocol
+// entries. The container argument is never consumed, so no pin is taken.
+static LangSlot ObjSlot(void *obj) {
+  LangSlot s{};
+  s.type = LANG_SLOT_OBJECT;
+  s.value.objVal = obj;
+  return s;
+}
+
 // NUL-terminated literal or buffer to a length-carried string slot.
 static LangSlot MkStr(LangModuleApi *api, const char *s) { return api->MakeString(s, strlen(s)); }
 
@@ -28,19 +37,27 @@ AL_API int LangModuleInit(LangModuleApi *api) {
   api->RegisterFunctions(api, kSysFunctions);
 
   // Attributes: sys.version and sys.platform are read as attributes (not function calls)
-  api->SetAttr(api, api->Module(api), "version", MkStr(api, "v0.1"));
+  api->Set(api, ObjSlot(api->Module(api)), api->MakeString("version", strlen("version")), MkStr(api, "v0.1"),
+           LANG_SET_PUT);
 #ifdef _WIN32
-  api->SetAttr(api, api->Module(api), "platform", MkStr(api, "windows"));
+  api->Set(api, ObjSlot(api->Module(api)), api->MakeString("platform", strlen("platform")), MkStr(api, "windows"),
+           LANG_SET_PUT);
 #elif defined(__APPLE__)
-  api->SetAttr(api, api->Module(api), "platform", MkStr(api, "darwin"));
+  api->Set(api, ObjSlot(api->Module(api)), api->MakeString("platform", strlen("platform")), MkStr(api, "darwin"),
+           LANG_SET_PUT);
 #else
-  api->SetAttr(api, api->Module(api), "platform", MkStr(api, "linux"));
+  api->Set(api, ObjSlot(api->Module(api)), api->MakeString("platform", strlen("platform")), MkStr(api, "linux"),
+           LANG_SET_PUT);
 #endif
-  api->SetAttr(api, api->Module(api), "argv", api->Vm(api)->GetScriptArgv(api));
-  api->SetAttr(api, api->Module(api), "opts", api->Vm(api)->GetScriptOpts(api));
+  api->Set(api, ObjSlot(api->Module(api)), api->MakeString("argv", strlen("argv")), api->Vm(api)->GetScriptArgv(api),
+           LANG_SET_PUT);
+  api->Set(api, ObjSlot(api->Module(api)), api->MakeString("opts", strlen("opts")), api->Vm(api)->GetScriptOpts(api),
+           LANG_SET_PUT);
   // New SPEC attrs: executable path and module search path list
-  api->SetAttr(api, api->Module(api), "executable", SysExecutable(api, nullptr, 0));
-  api->SetAttr(api, api->Module(api), "path", SysPath(api, nullptr, 0));
+  api->Set(api, ObjSlot(api->Module(api)), api->MakeString("executable", strlen("executable")),
+           SysExecutable(api, nullptr, 0), LANG_SET_PUT);
+  api->Set(api, ObjSlot(api->Module(api)), api->MakeString("path", strlen("path")), SysPath(api, nullptr, 0),
+           LANG_SET_PUT);
 
   return 0;
 }

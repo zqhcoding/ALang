@@ -32,7 +32,7 @@ res = void
 gc.collect("full")
 gc.collect("full")
 
-# Form 2: SetAttrBorrow self-store. The stored attribute slots own real
+# Form 2: Set self-store. The stored attribute slots own real
 # references, so the object resurrects the same way and stays callable
 # through the holder; the self-referencing attribute makes it a one-node
 # cycle (uncollectable in pure rc mode, like any user-made cycle) until the

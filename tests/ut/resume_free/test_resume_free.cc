@@ -90,13 +90,15 @@ LangSlot StubMakeVoid(void) {
   return s;
 }
 
-// No-op attribute writer: the pty read/write resume paths deregister their
-// in-flight context attributes (SetAttr with MakeVoid) before resuming - the
-// stub has no object model, so the write is swallowed. Tolerates a null obj.
-void StubSetAttr(LangModuleApi *api, void *obj, const char *attrName, LangSlot val) {
+// No-op container writer: the pty read/write resume paths deregister their
+// in-flight context attributes (Set with a void key) before resuming - the
+// stub has no object model, so the write is swallowed. Tolerates a null
+// container.
+void StubSet(LangModuleApi *api, LangSlot container, LangSlot key, LangSlot val, uint32_t flags) {
   (void)api;
-  (void)obj;
-  (void)attrName;
+  (void)container;
+  (void)key;
+  (void)flags;
   if (val.type == LANG_SLOT_STRING && val.value.strVal != nullptr) {
     // nothing to own: the stub's MakeString copies already live in
     // g_stringCopies and are freed at shutdown
@@ -178,12 +180,13 @@ const LangVmApi *StubVm(LangModuleApi *api) {
   return &kVmApi;
 }
 
-// The stub has no object model: every attribute read misses, so the pty
+// The stub has no object model: every container read misses, so the pty
 // read reassembly treats the pending UTF-8 carry-over as empty.
-LangSlot StubGetAttr(LangModuleApi *api, void *obj, const char *attrName) {
+LangSlot StubGet(LangModuleApi *api, LangSlot container, LangSlot key, uint32_t flags) {
   (void)api;
-  (void)obj;
-  (void)attrName;
+  (void)container;
+  (void)key;
+  (void)flags;
   LangSlot s;
   s.type = LANG_SLOT_VOID;
   return s;
@@ -195,8 +198,8 @@ LangModuleApi *MakeStubApi() {
   api->MakeInt = StubMakeInt;
   api->MakeVoid = StubMakeVoid;
   api->MakeBytes = StubMakeBytes;
-  api->SetAttr = StubSetAttr;
-  api->GetAttr = StubGetAttr;
+  api->Set = StubSet;
+  api->Get = StubGet;
   api->ThrowTypedError = StubThrowTypedError;
   api->ThrowTypedErrorEx = StubThrowTypedErrorEx;
   api->Coro = StubCoro;
@@ -427,7 +430,7 @@ void FsCopySuccessCase(LangModuleApi *api) {
 // os.spawn write resume branches: the identical copy-out-then-free contract
 // (error carries a copy of the message past the context release; success
 // surfaces nothing and still releases). The wait resume branch commits
-// through SetAttr and needs a fuller api stub, so only write is driven here;
+// through a Set store and needs a fuller api stub, so only write is driven here;
 // the wait arm shares the same free-before-throw shape by inspection.
 void OsSpawnWriteErrorCase(LangModuleApi *api) {
   auto *ctx = static_cast<OsAsyncContext *>(calloc(1, sizeof(OsAsyncContext)));

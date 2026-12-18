@@ -1,6 +1,15 @@
 #include "lang_module.h"
 #include "re_adapter.h"
 
+// Borrows a raw Object pointer as a container slot for the Get/Set protocol
+// entries. The container argument is never consumed, so no pin is taken.
+static LangSlot ObjSlot(void *obj) {
+  LangSlot s{};
+  s.type = LANG_SLOT_OBJECT;
+  s.value.objVal = obj;
+  return s;
+}
+
 // Flag constants matching Python re module flags.
 // Internally mapped to PCRE2 flags in re_adapter.cc.
 #define RE_I 1   // IGNORECASE  -> PCRE2_CASELESS
@@ -13,7 +22,7 @@ static void RegisterFlag(LangModuleApi *api, const char *name, long value) {
   LangSlot slot;
   slot.type = LANG_SLOT_INT;
   slot.value.intVal = value;
-  api->SetAttr(api, api->Module(api), name, slot);
+  api->Set(api, ObjSlot(api->Module(api)), api->MakeString(name, strlen(name)), slot, LANG_SET_PUT);
 }
 
 static const LangFunctionReg kReFunctions[] = {

@@ -6,6 +6,15 @@
 #include <string>
 #include <vector>
 
+// Borrows a raw Object pointer as a container slot for the Get/Set protocol
+// entries. The container argument is never consumed, so no pin is taken.
+inline LangSlot ObjSlot(void *obj) {
+  LangSlot s{};
+  s.type = LANG_SLOT_OBJECT;
+  s.value.objVal = obj;
+  return s;
+}
+
 // Collect argv from an ALang list slot into a std::vector<std::string>.
 // Each string is copied because ApiListIter frees the underlying strings
 // after each callback. Returns 0 on success, -1 on failure (non-string
@@ -118,7 +127,8 @@ static inline std::string PtyLenientUtf8Decode(const std::string &buf, std::stri
 // multi-byte sequence from a previous read() waits here so the next read
 // completes it instead of emitting a corrupted character.
 static inline std::string PtyGetPendingBytes(LangModuleApi *api, void *obj) {
-  LangSlot s = api->GetAttr(api, obj, "__pendingBytes");
+  LangSlot s =
+    api->Get(api, ObjSlot(obj), api->MakeString("__pendingBytes", strlen("__pendingBytes")), LANG_READ_HAND_OUT);
   if (s.type == LANG_SLOT_BYTES && s.value.ptrVal != nullptr) {
     auto *buf = static_cast<LangBytesBuffer *>(s.value.ptrVal);
     return std::string(buf->data, buf->len);
@@ -127,7 +137,8 @@ static inline std::string PtyGetPendingBytes(LangModuleApi *api, void *obj) {
 }
 
 static inline void PtySetPendingBytes(LangModuleApi *api, void *obj, const std::string &data) {
-  api->SetAttr(api, obj, "__pendingBytes", api->MakeBytes(data.data(), data.size()));
+  api->Set(api, ObjSlot(obj), api->MakeString("__pendingBytes", strlen("__pendingBytes")),
+           api->MakeBytes(data.data(), data.size()), LANG_SET_PUT);
 }
 
 // String-form read result: prepend the pending carry-over, enforce the

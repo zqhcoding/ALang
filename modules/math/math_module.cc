@@ -3,11 +3,20 @@
 #include <cmath>
 #include <limits>
 
+// Borrows a raw Object pointer as a container slot for the Get/Set protocol
+// entries. The container argument is never consumed, so no pin is taken.
+static LangSlot ObjSlot(void *obj) {
+  LangSlot s{};
+  s.type = LANG_SLOT_OBJECT;
+  s.value.objVal = obj;
+  return s;
+}
+
 static void RegisterConst(LangModuleApi *api, const char *name, double value) {
   LangSlot slot;
   slot.type = LANG_SLOT_FLOAT;
   slot.value.floatVal = value;
-  api->SetAttr(api, api->Module(api), name, slot);
+  api->Set(api, ObjSlot(api->Module(api)), api->MakeString(name, strlen(name)), slot, LANG_SET_PUT);
 }
 
 static const LangFunctionReg kMathFunctions[] = {
@@ -94,7 +103,7 @@ AL_API int LangModuleInit(LangModuleApi *api) {
     LangSlot nanSlot;
     nanSlot.type = LANG_SLOT_FLOAT;
     nanSlot.value.floatVal = std::numeric_limits<double>::quiet_NaN();
-    api->SetAttr(api, api->Module(api), "nan", nanSlot);
+    api->Set(api, ObjSlot(api->Module(api)), api->MakeString("nan", strlen("nan")), nanSlot, LANG_SET_PUT);
   }
 
   return 0;

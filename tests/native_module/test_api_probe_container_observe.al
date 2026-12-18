@@ -3,7 +3,7 @@
 # raise the same write events as the interpreter paths when the container
 # comes from the caller and carries an observer. The callbacks run inside
 # the native call. The read entry points Len, Get, the Iter/Next walk and
-# GetAttr on a dict entry raise the same read events as len and a
+# the attribute read of a dict entry raise the same read events as len and a
 # subscript read, and a child container they hand out receives the observers.
 
 import api_probe_mod as probe
@@ -111,17 +111,17 @@ diEvents.clear()
 x = diChild[1]
 assert(len(diEvents) == 1 && diEvents[0] == "1", "a child handed out by the dict walk carries the observers, got " + str(diEvents))
 
-# GetAttr reading a dict entry is a container read as well.
+# The attribute read of a dict entry is a container read as well.
 ga = {"items": [1, 2]}
 gaEvents = []
 ga.observeRead(function(c, key) {
     gaEvents.append(str(key))
 })
 gaChild = probe.dictGetAttr(ga, "items")
-assert(len(gaEvents) == 1 && gaEvents[0] == "items", "GetAttr raises the entry event, got " + str(gaEvents))
+assert(len(gaEvents) == 1 && gaEvents[0] == "items", "the attribute read raises the entry event, got " + str(gaEvents))
 gaEvents.clear()
 y = gaChild[0]
-assert(len(gaEvents) == 1 && gaEvents[0] == "0", "a child handed out by GetAttr carries the observers, got " + str(gaEvents))
+assert(len(gaEvents) == 1 && gaEvents[0] == "0", "a child handed out by the attribute read carries the observers, got " + str(gaEvents))
 gaEvents.clear()
-assert(probe.dictGetAttr(ga, "missing") == void, "GetAttr on a missing key returns void")
-assert(len(gaEvents) == 0, "GetAttr on a missing key raises no event, got " + str(gaEvents))
+assert(probe.dictGetAttr(ga, "missing") == void, "the attribute read on a missing key returns void")
+assert(len(gaEvents) == 0, "the attribute read on a missing key raises no event, got " + str(gaEvents))

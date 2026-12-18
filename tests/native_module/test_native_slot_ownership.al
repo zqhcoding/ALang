@@ -4,7 +4,7 @@
 #    passed twice must both land (the call path consumes its argument slots,
 #    so the callee hands deep copies - the pre-fix shape freed the caller's
 #    Make* buffers on the first call and the reuse read freed memory).
-# 2. FreeFunction after SetAttr consumed the ref must be skipped, not
+# 2. FreeFunction after the Set store consumed the ref must be skipped, not
 #    double-released.
 import api_probe_mod
 import json
@@ -18,7 +18,7 @@ assert(ok == 1, %"CallModuleFunction with a reused argument array must succeed, 
 r = json.parse("41")
 assert(r == 41, %"json must stay usable, got: {r}")
 
-# 2: SetAttr consumes the function ref; FreeFunction afterwards is skipped
+# 2: the Set store consumes the function ref; FreeFunction afterwards is skipped
 # (both releases inside the probe go through the freed-set guard).
 api_probe_mod.freeFunctionAfterSetAttr(function(x) {
   return x + 1

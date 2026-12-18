@@ -629,7 +629,7 @@ Slot ConvertLangSlotToVmSlot(VM *vm, const LangSlot &aslot) {
     case LANG_SLOT_OBJECT: {
       auto *obj = static_cast<Object *>(aslot.value.objVal);
       // Borrow semantics: the native caller may hold and REUSE the same
-      // LangSlot across calls (SetAttr stores, CallFunction arguments), so
+      // LangSlot across calls (Set stores, CallFunction arguments), so
       // the native-retained flag MUST survive this conversion - clearing it
       // here would strip the sweep keep-alive from an object the native
       // still references (observed as the TerminalBackend stale-receiver
@@ -813,19 +813,6 @@ static LangSlot ApiMakeVoid(void) {
   return result;
 }
 
-static LangSlot ApiMakeObject(LangModuleApi *api) {
-  auto *obj = GcNew<Object>();
-  obj->className = "object";
-  obj->classCodeIndex = 0;
-
-  LangSlot result = {};
-  result.type = LANG_SLOT_OBJECT;
-  result.value.objVal = obj;
-  GcRef(reinterpret_cast<GcHeader *>(obj));
-  NativeHeldRefsAdd(reinterpret_cast<GcHeader *>(obj), "make");
-  return result;
-}
-
 static LangSlot ApiMakePtr(void *ptr) {
   LangSlot result = {};
   result.type = LANG_SLOT_PTR;
@@ -834,6 +821,19 @@ static LangSlot ApiMakePtr(void *ptr) {
 }
 
 static LangSlot ApiNewContainer(LangModuleApi *api, int kind) {
+  if (kind == LANG_CONTAINER_NONE) {
+    // Plain object: no array/dict/set data, empty attrs map. Attributes are
+    // read and written through Get/Set with the attribute name as the key.
+    auto *obj = GcNew<Object>();
+    obj->className = "object";
+    obj->classCodeIndex = 0;
+    LangSlot result = {};
+    result.type = LANG_SLOT_OBJECT;
+    result.value.objVal = obj;
+    GcRef(reinterpret_cast<GcHeader *>(obj));
+    NativeHeldRefsAdd(reinterpret_cast<GcHeader *>(obj), "make");
+    return result;
+  }
   auto *obj = GcNew<Object>();
   obj->classCodeIndex = 0;
   if (kind == LANG_CONTAINER_LIST) {
@@ -910,6 +910,13 @@ static LangSlot ApiNewIterator(LangModuleApi *api, void *nativeCtx,
   s_callScopeIterators.push_back(result);
   return result;
 }
+
+// The plain-object arms of the container protocol delegate to the attribute
+// store below; the entry points themselves left the public table when
+// attribute access folded into Get/Set.
+static LangSlot ApiGetAttr(LangModuleApi *api, void *objPtr, const char *attrName);
+static void ApiSetAttr(LangModuleApi *api, void *objPtr, const char *attrName, LangSlot val);
+static void ApiSetAttrBorrow(LangModuleApi *api, void *objPtr, const char *attrName, LangSlot val);
 
 static void ApiSet(LangModuleApi *api, LangSlot container, LangSlot key, LangSlot val, uint32_t flags) {
   auto *vm = ApiVm(api);
@@ -996,6 +1003,16 @@ static void ApiSet(LangModuleApi *api, LangSlot container, LangSlot key, LangSlo
     }
     return;
   }
+  // Plain object: attribute store (declared flat fields are authoritative,
+  // dynamic attributes otherwise), the same path the removed attribute
+  // entries took. Attr writes fire no observation events.
+  if (key.type == LANG_SLOT_STRING && key.value.strVal != nullptr) {
+    if (borrow) {
+      ApiSetAttrBorrow(api, obj, key.value.strVal, val);
+    } else {
+      ApiSetAttr(api, obj, key.value.strVal, val);
+    }
+  }
 }
 
 static int ApiLen(LangModuleApi *api, LangSlot container) {
@@ -1027,8 +1044,6 @@ static int ApiLen(LangModuleApi *api, LangSlot container) {
   }
   return 0;
 }
-
-static LangSlot ApiGetAttr(LangModuleApi *api, void *objPtr, const char *attrName);
 
 static LangSlot ApiGet(LangModuleApi *api, LangSlot container, LangSlot key, uint32_t flags) {
   auto *vm = ApiVm(api);
@@ -1105,7 +1120,7 @@ static LangSlot ApiGet(LangModuleApi *api, LangSlot container, LangSlot key, uin
     }
   }
   // Plain object: attribute read (declared flat fields, dynamic attrs and
-  // dict-shaped storage all resolve here, the same as GetAttr).
+  // dict-shaped storage all resolve here, the same as ApiGetAttr).
   if (key.type == LANG_SLOT_STRING && key.value.strVal != nullptr) {
     return ApiGetAttr(api, obj, key.value.strVal);
   }
@@ -1396,7 +1411,7 @@ static bool ApiHas(LangModuleApi *api, LangSlot container, LangSlot key) {
     }
     return obj->setData->members.Contains(vmKey);
   }
-  // Plain object: an attribute is present when GetAttr resolves it
+  // Plain object: an attribute is present when ApiGetAttr resolves it
   // (declared-void fields read as absent, matching the flat-slot comment).
   if (key.type == LANG_SLOT_STRING && key.value.strVal != nullptr) {
     LangSlot v = ApiGetAttr(api, obj, key.value.strVal);
@@ -3446,7 +3461,6 @@ void PopulateModuleApi(ModuleApiState *state, VM *vm, Object *namespaceObj) {
   api->MakeString = ApiMakeString;
   api->MakeVoid = ApiMakeVoid;
   api->MakeBytes = ApiMakeBytes;
-  api->MakeObject = ApiMakeObject;
   api->MakePtr = ApiMakePtr;
   api->NewContainer = ApiNewContainer;
   api->NewIterator = ApiNewIterator;
@@ -3454,9 +3468,6 @@ void PopulateModuleApi(ModuleApiState *state, VM *vm, Object *namespaceObj) {
   api->Len = ApiLen;
   api->Get = ApiGet;
   api->IsVmShuttingDown = ApiIsVmShuttingDown;
-  api->GetAttr = ApiGetAttr;
-  api->SetAttr = ApiSetAttr;
-  api->SetAttrBorrow = ApiSetAttrBorrow;
   api->RegisterObjectMethod = ApiRegisterObjectMethod;
   api->Iter = ApiIter;
   api->Next = ApiNext;

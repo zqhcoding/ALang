@@ -1,5 +1,5 @@
 #!al
-# GetAttr against ALang-created class instances must resolve all three
+# The Get entry against ALang-created class instances must resolve all three
 # attribute storages: declared fields (flatAttrs, positional), dynamic
 # attrs (attrs hash) and dict keys. Declared fields carry plain data
 # (int/string/void); a void declared field reads back as void, and an
@@ -35,7 +35,7 @@ assert(d["label"] == "paper", %"declared string field must read back, got {d["la
 assert(d["missing"] == void, %"declared void field must read back void, got {d["missing"]}")
 assert(d["dyn"] == 7, %"dynamic attr must read back, got {d["dyn"]}")
 
-# Dict keys ride the same GetAttr entry.
+# Dict keys ride the same Get entry.
 dd = {"r": 2, "kind": "k"}
 d2 = probe.readFields(dd)
 assert(d2["r"] == 2, %"dict key must read back, got {d2["r"]}")

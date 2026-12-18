@@ -37,6 +37,15 @@ using lang::common::U8ToWide;
 #include <utime.h>
 #include <pwd.h>
 
+// Borrows a raw Object pointer as a container slot for the Get/Set protocol
+// entries. The container argument is never consumed, so no pin is taken.
+static LangSlot ObjSlot(void *obj) {
+  LangSlot s{};
+  s.type = LANG_SLOT_OBJECT;
+  s.value.objVal = obj;
+  return s;
+}
+
 #endif
 
 // NUL-terminated literal or buffer to a length-carried string slot. Lives
@@ -468,7 +477,8 @@ static char *ReadWholeStreamUntilEof(FILE *fp, size_t *outLen) {
 }
 
 static FsContext *GetFileCtx(LangModuleApi *api) {
-  LangSlot ctxSlot = api->GetAttr(api, api->Receiver(api), "__ctx");
+  LangSlot ctxSlot =
+    api->Get(api, ObjSlot(api->Receiver(api)), api->MakeString("__ctx", strlen("__ctx")), LANG_READ_HAND_OUT);
   if (ctxSlot.type != LANG_SLOT_PTR) {
     return nullptr;
   }
@@ -596,7 +606,8 @@ static void RecordOpenFailure(FsAsyncContext *ac, const char *funcName, const ch
 }
 
 static LangSlot FsFileFinalize(LangModuleApi *api, LangSlot *args, int argc) {
-  LangSlot ctxSlot = api->GetAttr(api, api->Receiver(api), "__ctx");
+  LangSlot ctxSlot =
+    api->Get(api, ObjSlot(api->Receiver(api)), api->MakeString("__ctx", strlen("__ctx")), LANG_READ_HAND_OUT);
   if (ctxSlot.type != LANG_SLOT_PTR) {
     return api->MakeVoid();
   }
@@ -745,7 +756,7 @@ static std::string RootProbePath(const std::string &rawPath) {
 }
 
 static LangSlot MakeFileObject(LangModuleApi *api, FsContext *ctx) {
-  LangSlot obj = api->MakeObject(api);
+  LangSlot obj = api->NewContainer(api, LANG_CONTAINER_NONE);
   if (obj.type != LANG_SLOT_OBJECT) {
     // never silently return void -- surface the failure.
     api->ThrowTypedError(api, "OSError", "fs.open: failed to create file object");
@@ -755,7 +766,7 @@ static LangSlot MakeFileObject(LangModuleApi *api, FsContext *ctx) {
   LangSlot ctxSlot;
   ctxSlot.type = LANG_SLOT_PTR;
   ctxSlot.value.ptrVal = ctx;
-  api->SetAttr(api, obj.value.objVal, "__ctx", ctxSlot);
+  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString("__ctx", strlen("__ctx")), ctxSlot, LANG_SET_PUT);
 
   // read: (size: int = void) -> str|bytes -- variadic with optional size
   {
@@ -950,7 +961,8 @@ LangSlot FsOpen(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 LangSlot FsFileClose(LangModuleApi *api, LangSlot *args, int argc) {
-  LangSlot ctxSlot = api->GetAttr(api, api->Receiver(api), "__ctx");
+  LangSlot ctxSlot =
+    api->Get(api, ObjSlot(api->Receiver(api)), api->MakeString("__ctx", strlen("__ctx")), LANG_READ_HAND_OUT);
   if (ctxSlot.type != LANG_SLOT_PTR) {
     return api->MakeVoid();
   }
@@ -959,7 +971,7 @@ LangSlot FsFileClose(LangModuleApi *api, LangSlot *args, int argc) {
     FsContextFree(ctx);
     LangSlot nullSlot;
     nullSlot.type = LANG_SLOT_VOID;
-    api->SetAttr(api, api->Receiver(api), "__ctx", nullSlot);
+    api->Set(api, ObjSlot(api->Receiver(api)), api->MakeString("__ctx", strlen("__ctx")), nullSlot, LANG_SET_PUT);
   }
   return api->MakeVoid();
 }

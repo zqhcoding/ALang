@@ -2917,7 +2917,7 @@ class Scaled {
 <: Scaled(5).v       # 10: a positional argument passes through the setter as well
 ```
 
-2. **Read and write dispatch**: reading `obj.attr` runs the hidden method `__get_attr`; writing `obj.attr = v` runs `__set_attr` (`this` is bound to the receiver). The write path covers `this.attr = v`, a bare `attr = v` inside a method, compound assignment `obj.attr += 1`, the `setattr` built-in, and `SetAttr` of a native module. The read path covers dot reads and the `getattr` form.
+2. **Read and write dispatch**: reading `obj.attr` runs the hidden method `__get_attr`; writing `obj.attr = v` runs `__set_attr` (`this` is bound to the receiver). The write path covers `this.attr = v`, a bare `attr = v` inside a method, compound assignment `obj.attr += 1`, the `setattr` built-in, and the native protocol `Set`. The read path covers dot reads and the `getattr` form.
 3. **Missing sides**: an attribute with a getter only cannot be written. The assignment raises `AttributeError` (read-only) and never falls back to a dynamic attribute. An attribute with a setter only cannot be read: reading it raises `AttributeError` (write-only). `delattr` on an accessor name raises an error.
 4. **Bypass inside the accessor body**: inside the accessor methods, a bare read or write of the attribute of the same name reaches the backing slot directly (rewritten at compile time) and does not trigger the accessor itself. Every other method of the class and all code outside the class goes through the accessor.
 5. **Inheritance**: accessors are merged together with attributes and the method table (like virtual methods). A derived class can override one as a whole by declaring the property again. When a derived class overrides both sides with one side, the missing-side rule follows the new declaration.
@@ -6249,7 +6249,7 @@ Every element read raises one read event. The arguments of a read observer are `
 | `iter`, `next`, `reversed`, `enumerate`, `zip`, builtin `map`, builtin `filter` | creating an iterator raises no event; each time the iterator produces an element of the source container, the source raises one event with that element's index or key. `zip` raises for both source containers separately |
 | `repr`, `str`, `list(c)` (the container wrapped as a single element, not expanded, `key` is `0`) | one event per element actually rendered or wrapped. `repr` renders recursively and child containers with registered observers raise per level; `str` raises for the outermost container only; `list(c)` raises one event for the container. `print` and f-string interpolation render through a non-member path and raise no event |
 | `json.dumps` | one event per element or entry actually encoded |
-| native module API reads of a container: the length (`Len`), one element by index or key (`Get`), iteration (`Iter` advanced by `Next`), and one entry by key (`GetAttr`) | `Len` behaves like `len`: one `#len` event. `Get` raises one event for an in-range index or an existing key, with that index or key as `key`. `Iter` raises no event when created; each pair `Next` produces raises one event, with the element's index or key as `key` (the read flag picks hand-out or consume semantics). `GetAttr` raises one event when it reads a dict entry, with the key as `key`. A child container that is read or handed out receives the observers. An out-of-range index or a missing key raises no event |
+| native module API reads of a container: the length (`Len`), one element by index or key (`Get`), iteration (`Iter` advanced by `Next`), and one entry by key (`Get` on a plain object) | `Len` behaves like `len`: one `#len` event. `Get` raises one event for an in-range index or an existing key, with that index or key as `key`. `Iter` raises no event when created; each pair `Next` produces raises one event, with the element's index or key as `key` (the read flag picks hand-out or consume semantics). `Get` raises one event when it reads a dict entry, with the key as `key`. A child container that is read or handed out receives the observers. An out-of-range index or a missing key raises no event |
 | `flatten` on a list | one event per element of the outer list; element reads of nested child lists raise no child events |
 
 #### Child Containers
@@ -16656,7 +16656,7 @@ Native modules and threads:
 - Native modules may run blocking I/O in the background via the `BlockingWorkQueue` (4 background worker threads) (e.g. `socket.tcpRecv`, `fs.readFile`, `pty.read`)
 - `CoroCompletionHub::PostCompletion` posts completion callbacks back to the VM thread through the loop table's `Post` entry — that entry is thread-safe and callable from any thread
 - `CoroUnblock` is thread-safe by implementation (a state CAS + lock-protected field publication), callable from any thread; but modules must not cache coroutine frame pointers across park lifetimes — the frame may free after the coroutine completes and sweeps. Close-style paths (e.g. `socket.tcpClose` waking a recv parked on the same connection) use `CoroUnblockByContext(api, ctx)`: it scans the parked registry (`CoroBlockWithCleanup` registers and GcRef-pins the frame at park time) for parked coroutines matching `ctx` and wakes them, never touching the module's in-memory frame pointer
-- The native module's other APIs (`MakeInt`/`MakeString`/`SetAttr` etc.) are not callable from non-VM threads
+- The native module's other APIs (`MakeInt`/`MakeString`/`Set` etc.) are not callable from non-VM threads
 
 Data races:
 - When coroutines share module-level variables, read-modify-write operations (e.g. `counter = counter + 1`) are not atomic and concurrent writes may lose increments (see §14.5)
@@ -16668,15 +16668,14 @@ Data races:
 
 A native module is a dynamic library (`.so`) written in C/C++, loaded into ALang via `import`. Native modules can provide high-performance computation, system calls, networking, and similar capabilities.
 
-Native modules talk to the VM through the C API, version `LANG_MODULE_API_VERSION = 1` (`lang/api/lang_module.h`). The module entry is `AL_API int LangModuleInit(LangModuleApi *api)`, called by the VM after `dlopen`. The API's function pointers are grouped by purpose below. The core table `LangModuleApi` has 44 function pointers; the coroutine, debug, script-environment and event-loop entries live in their own domain tables, reached through table getters in the core table (see "Domain tables" below). The grouping is only an overview; per-function details appear in this chapter's later sections:
+Native modules talk to the VM through the C API, version `LANG_MODULE_API_VERSION = 1` (`lang/api/lang_module.h`). The module entry is `AL_API int LangModuleInit(LangModuleApi *api)`, called by the VM after `dlopen`. The API's function pointers are grouped by purpose below. The core table `LangModuleApi` has 40 function pointers; the coroutine, debug, script-environment and event-loop entries live in their own domain tables, reached through table getters in the core table (see "Domain tables" below). The grouping is only an overview; per-function details appear in this chapter's later sections:
 
 | Group | Functions | Purpose |
 |------|------|------|
 | **Value creation** | `MakeInt` / `MakeFloat` / `MakeBool` / `MakeString` / `MakeVoid` / `MakePtr` / `MakeBytes` | create basic-type Slots (always use these to return values; never alias args[i] directly, see §22.4) |
-| **Value creation** | `MakeInt` / `MakeFloat` / `MakeBool` / `MakeString` / `MakeVoid` / `MakePtr` / `MakeBytes` / `MakeObject` | create basic-type Slots (always use these to return values; never alias args[i] directly, see §22.4); `MakeObject` creates a plain object |
-| **Container protocol** | `NewContainer` / `ContainerKind` / `Len` / `Get` / `Set` / `Has` / `Delete` / `Iter` / `Next` | one protocol covers list/dict/set/plain object: a list's key is the index, a dict's key is the key name, a set's key and value are both the member, and a plain object's key is the attribute name; keys and values are all LangSlots. `NewContainer` creates an empty container of a kind; `Set` consumes the caller's pin by default, `LANG_SET_BORROW` keeps the reference and `LANG_SET_APPEND` appends to a list; `Iter` returns an iterator and `Next` produces key-value pairs with read events. Each `Next` releases the pair the previous call handed out (callback-scope discipline; copy or `RetainObject` anything kept longer); an iterator slot stays alive until the native call that created it ends, unless returned to the VM or `RetainObject`'d |
+| **Value creation** | `MakeInt` / `MakeFloat` / `MakeBool` / `MakeString` / `MakeVoid` / `MakePtr` / `MakeBytes` | create basic-type Slots (always use these to return values; never alias args[i] directly, see §22.4) |
+| **Container protocol** | `NewContainer` / `ContainerKind` / `Len` / `Get` / `Set` / `Has` / `Delete` / `Iter` / `Next` | one protocol covers list/dict/set/plain object: a list's key is the index, a dict's key is the key name, a set's key and value are both the member, and a plain object's key is the attribute name; keys and values are all LangSlots. `NewContainer` creates an empty container of a kind (`LANG_CONTAINER_NONE` creates a plain object whose attributes are read and written through `Get`/`Set` with the attribute name as the key); `Set` consumes the caller's pin by default, `LANG_SET_BORROW` keeps the reference and `LANG_SET_APPEND` appends to a list; `Iter` returns an iterator and `Next` produces key-value pairs with read events. Each `Next` releases the pair the previous call handed out (callback-scope discipline; copy or `RetainObject` anything kept longer); an iterator slot stays alive until the native call that created it ends, unless returned to the VM or `RetainObject`'d |
 | **Native iterators** | `NewIterator` | wraps a C callback pair (next/destroy functions) into an ALang lazy iterator (`LANG_SLOT_ITERATOR`), consumable by for-in and by `Next` |
-| **Object attributes** | `GetAttr` / `SetAttr` | read/write object attributes |
 | **Function registration** | `RegisterFunctions` | register functions in the module namespace from a table. Each row is a `LangFunctionReg` (function name, C function, argument count, argument-name array) and the table ends with a row whose name is empty. `argNames` is a C-string array or `nullptr` for positional-only functions; an empty or duplicate name raises `RuntimeError` |
 | **Object method registration** | `RegisterObjectMethod` | register methods on objects (`argNames` follows `LangFunctionReg`) |
 | **Call context** | `Receiver` / `Module` | the object the current native call is invoked on (the receiver of a method call, the object a finalizer runs for, the module namespace for a module-level call and while `LangModuleInit` runs) / the namespace of the module that registered the running function |
@@ -16817,7 +16816,6 @@ static LangSlot MyFunc(LangModuleApi *api, LangSlot *args, int argc) {
   return api->MakeString("hello", strlen("hello"));                  // a string
   return api->MakeBool(true);                       // a bool
   return api->MakeVoid();                           // void
-  return api->MakeObject(api);                      // a new object
   return api->NewContainer(api, LANG_CONTAINER_LIST);  // a new list
   return api->NewContainer(api, LANG_CONTAINER_DICT);  // a new dict
   return api->NewContainer(api, LANG_CONTAINER_SET);   // a new set
@@ -16856,8 +16854,8 @@ The root cause: `LangSlot` is a pure C struct with no ownership semantics. The `
 The following `LangModuleApi` functions safely accept `args[i]`, because internally they route through `ConvertLangSlotToVmSlot`, which handles reference counts and string ownership correctly:
 
 ```cpp
-// safe: SetAttr calls ConvertLangSlotToVmSlot internally (+1 GcRef for objects, strdup for strings)
-api->SetAttr(api, obj.value.objVal, "ref", args[0]);
+// safe: Set calls ConvertLangSlotToVmSlot internally (+1 GcRef for objects, strdup for strings)
+api->Set(api, ObjSlot(obj.value.objVal), api->MakeString("ref", strlen("ref")), args[0], LANG_SET_PUT);
 
 // safe: the Set store path handles it the same way (consumes the caller's pin by default)
 api->Set(api, list, api->MakeVoid(), args[1], LANG_SET_APPEND);
@@ -16871,13 +16869,13 @@ api->Set(api, set, args[3], args[3], LANG_SET_PUT);
 
 These are exceptions because they do not return a `LangSlot` — they store the argument's value into a container. The `Slot` stored in the container owns an independent `GcRef`, while the original `args[i]`'s reference releases normally via `CleanupLangSlotArgs`.
 
-The sink functions above consume their input: besides storing an independent reference in the container, they also release the pin carried by `val` (a Make* handout pin or an argument pin, via `ConsumeLangSlotGCRef`). Feeding them a raw borrow slot (an object the module holds no pin for, such as a receiver obtained through `api->Receiver(api)` in a method callback) releases one reference too many, drifting the object's refcount toward a premature free (use-after-free). Raw borrows must go through the non-consuming sink:
+The sink functions above consume their input: besides storing an independent reference in the container, they also release the pin carried by `val` (a Make* handout pin or an argument pin, via `ConsumeLangSlotGCRef`). Feeding them a raw borrow slot (an object the module holds no pin for, such as a receiver obtained through `api->Receiver(api)` in a method callback) releases one reference too many, drifting the object's refcount toward a premature free (use-after-free). Raw borrows must pass LANG_SET_BORROW, which releases no pin from val:
 
 ```cpp
-// SetAttrBorrow: identical storage semantics to SetAttr (the stored slot
-// owns an independent GcRef), but releases no pin from val - intended for
-// raw borrows such as api->Receiver(api).
-api->SetAttrBorrow(api, matchObj, "re", selfSlot);
+// LANG_SET_BORROW: identical storage semantics to the consuming default
+// (the stored slot owns an independent GcRef), but releases no pin from
+// val - intended for raw borrows such as api->Receiver(api).
+api->Set(api, ObjSlot(matchObj), api->MakeString("re", strlen("re")), selfSlot, LANG_SET_BORROW);
 ```
 
 #### The correct way to return an argument's value
@@ -16912,9 +16910,9 @@ static LangSlot ReturnArgSafely(LangModuleApi *api, LangSlot *args, int argc) {
 
 ```cpp
 static LangSlot MakePerson(LangModuleApi *api, LangSlot *args, int argc) {
-  LangSlot obj = api->MakeObject(api);
-  api->SetAttr(api, obj.value.objVal, "name", api->MakeString("Alice", strlen("Alice")));
-  api->SetAttr(api, obj.value.objVal, "age", api->MakeInt(30));
+  LangSlot obj = api->NewContainer(api, LANG_CONTAINER_NONE);
+  api->Set(api, obj, api->MakeString("name", strlen("name")), api->MakeString("Alice", strlen("Alice")), LANG_SET_PUT);
+  api->Set(api, obj, api->MakeString("age", strlen("age")), api->MakeInt(30), LANG_SET_PUT);
   return obj;
 }
 ```
@@ -16970,7 +16968,7 @@ ownership rules:
 
 Call-scope ownership tracking: on entering each native call the VM empties and archives the thread-local "slot holding set" (`PushLangSlotScope`); buffers created by `MakeString`/`MakeBytes` register into it automatically. At call end `CleanupUnconsumedArgs` frees buffers in the holding set that were not consumed — giving MakeString buffers three consumption paths:
 
-5. Returned to the VM (a function return value, `SetAttr`, a container element): conversion hands ownership over to the VM's string-free mechanism, releasing the holding-set registration
+5. Returned to the VM (a function return value, a `Set` store, a container element): conversion hands ownership over to the VM's string-free mechanism, releasing the holding-set registration
 6. Unconsumed at call end: the end-of-call sweep frees them as a backstop (no leak, but poor design; see discipline 7)
 7. An exception throw: the VM's native-call dispatch runs the same end-of-call sweep inside `catch (...)`, so the throw path releases unconsumed holding-set buffers exactly like the return path (historically throw bypassed the sweep and error helpers had to free manually — that defect class is closed). Assembling messages as `std::string` and converting only at the throw boundary remains the recommended discipline: intermediate buffers should not lean on the sweep as a backstop
 
@@ -16980,10 +16978,10 @@ The ownership discipline (mandatory): values never handed to the VM do not go th
 
 `LANG_SLOT_OBJECT` objects are GC-managed. The reference-counting rules:
 
-1. `api->MakeObject(api)`: creates a new object and adds one GC reference (`GcRef`). The returned LangSlot owns that reference
+1. `api->NewContainer(api, LANG_CONTAINER_NONE)` (or any container kind): creates a new object and adds one GC reference (`GcRef`). The returned LangSlot owns that reference
 2. Objects in arguments: `args[i].value.objVal` already carries a `GcRef` added by the VM's `ConvertVmSlotToLangSlot`; the module may use it safely
-3. Temporary objects inside the module: a temporary from `MakeObject` that is not returned to the caller has its GC reference released only implicitly; such objects are reclaimed at the next GC scan
-4. GC safety: an object from `MakeObject` stays alive until returned to the caller. If a GC fires between `MakeObject` and `return` (e.g. via many container `Set` append allocations), the new object could be collected — but `MakeObject` sets `marked = true` at creation, and GC scans do not collect marked objects. Important: if the module holds an object reference long after `MakeObject` without returning, and a GC scan fires meanwhile, the object may be unmarked and collected at the next scan. For that case use `api->RetainObject`/`api->ReleaseObject` (see §22.8)
+3. Temporary objects inside the module: a temporary from `NewContainer` that is not returned to the caller has its GC reference released only implicitly; such objects are reclaimed at the next GC scan
+4. GC safety: an object from `NewContainer` stays alive until returned to the caller. If a GC fires between `NewContainer` and `return` (e.g. via many container `Set` append allocations), the new object could be collected — but `NewContainer` sets `marked = true` at creation, and GC scans do not collect marked objects. Important: if the module holds an object reference long after `NewContainer` without returning, and a GC scan fires meanwhile, the object may be unmarked and collected at the next scan. For that case use `api->RetainObject`/`api->ReleaseObject` (see §22.8)
 5. Never call `GcRef`/`GcUnref` directly: they are internal APIs; modules should not call them. All reference management completes automatically through `Make*` and `CleanupLangSlotArgs`
 
 ### 22.8 CallFunction and RetainObject/ReleaseObject
@@ -17012,7 +17010,7 @@ The thread and GC-safepoint contract (cross-thread calls): `CallFunction` may be
 
 `RetainObject`/`ReleaseObject`'s two semantics:
 
-1. For objects that do not come from `CallFunction` (e.g. a `MakeObject` result held long-term):
+1. For objects that do not come from `CallFunction` (e.g. a `NewContainer` result held long-term):
    - `RetainObject` adds one reference via `GcRef`
    - `ReleaseObject` removes one via `GcUnref`
    - the standard add/remove pairing
@@ -17029,7 +17027,7 @@ LangSlot result = api->CallFunction(api, func, callArgs, 2);
 if (result.type == LANG_SLOT_OBJECT) {
   // result already carries 1 ref + GC trace protection; usable immediately, no RetainObject needed
   // ... access result.value.objVal's attributes ...
-  LangSlot name = api->GetAttr(api, result.value.objVal, "name");
+  LangSlot name = api->Get(api, result, api->MakeString("name", strlen("name")), LANG_READ_HAND_OUT);
   // ... use name ...
   api->ReleaseObject(api, result.value.objVal);    // release the caller-owned ref
   // result.value.objVal is unusable from here on
@@ -17131,10 +17129,10 @@ static LangSlot Hello(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 static LangSlot MakePerson(LangModuleApi *api, LangSlot *args, int argc) {
-  LangSlot obj = api->MakeObject(api);
-  api->SetAttr(api, obj.value.objVal, "name",
-               (argc > 0) ? args[0] : api->MakeString("unknown", strlen("unknown")));
-  api->SetAttr(api, obj.value.objVal, "score", api->MakeInt(100));
+  LangSlot obj = api->NewContainer(api, LANG_CONTAINER_NONE);
+  api->Set(api, obj, api->MakeString("name", strlen("name")),
+           (argc > 0) ? args[0] : api->MakeString("unknown", strlen("unknown")), LANG_SET_PUT);
+  api->Set(api, obj, api->MakeString("score", strlen("score")), api->MakeInt(100), LANG_SET_PUT);
   return obj;
 }
 

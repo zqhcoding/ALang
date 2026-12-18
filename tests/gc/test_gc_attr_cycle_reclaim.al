@@ -5,7 +5,7 @@
 # site). A MISSED write site would silently leave a bit clear on instances
 # that DO form cycles through late attr writes - the classic shape is
 # `a = Node(); b = Node(); a.next = b; b.next = a` where the cycle edges
-# are written AFTER construction via the SetAttr paths (flat-attr store,
+# are written AFTER construction via the attribute-store paths (flat-attr store,
 # IC store, StoreAttrImm). This guard churns that exact shape: if any
 # attr-write site misses NoteAttrValue, the island members stay
 # uncandidated, the rounds reclaim nothing, and the child's live count

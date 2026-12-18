@@ -13,6 +13,15 @@
 #include <cstdio>
 #include <cstdlib>
 
+// Borrows a raw Object pointer as a container slot for the Get/Set protocol
+// entries. The container argument is never consumed, so no pin is taken.
+static LangSlot ObjSlot(void *obj) {
+  LangSlot s{};
+  s.type = LANG_SLOT_OBJECT;
+  s.value.objVal = obj;
+  return s;
+}
+
 // NUL-terminated literal or buffer to a length-carried string slot.
 static LangSlot MkStr(LangModuleApi *api, const char *s) { return api->MakeString(s, strlen(s)); }
 
@@ -244,35 +253,40 @@ static LangSlot BuildMatchObject(LangModuleApi *api, StrView text, pcre2_match_d
   PCRE2_SIZE *ovector = pcre2_get_ovector_pointer(md);
   uint32_t ovectorCount = pcre2_get_ovector_count(md);
 
-  LangSlot obj = api->MakeObject(api);
+  LangSlot obj = api->NewContainer(api, LANG_CONTAINER_NONE);
   if (obj.type != LANG_SLOT_OBJECT) {
     return MakeVoidResult();
   }
 
   // Store original text; expose it publicly as .string (m.string). Length-
   // carried so a subject with embedded NULs round-trips intact.
-  api->SetAttr(api, obj.value.objVal, "__text", api->MakeString(text.ptr, text.len));
-  api->SetAttr(api, obj.value.objVal, "string", api->MakeString(text.ptr, text.len));
+  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString("__text", strlen("__text")),
+           api->MakeString(text.ptr, text.len), LANG_SET_PUT);
+  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString("string", strlen("string")),
+           api->MakeString(text.ptr, text.len), LANG_SET_PUT);
   // Source compiled RegexObject (.re); void when built by module-level functions.
   // The slot is a raw borrow of the receiver (api->Receiver(api)) - the module
   // holds no pin for it - so the back-reference must go through the
-  // non-consuming sink; SetAttr would release a handout pin nobody took and
+  // non-consuming sink; a consuming Set store would release a handout pin nobody took and
   // drift the regex refcount toward a premature free.
   if (srcRegex.type == LANG_SLOT_OBJECT) {
-    api->SetAttrBorrow(api, obj.value.objVal, "re", srcRegex);
+    api->Set(api, ObjSlot(obj.value.objVal), api->MakeString("re", strlen("re")), srcRegex, LANG_SET_BORROW);
   }
 
   // Store group count
-  api->SetAttr(api, obj.value.objVal, "__gcount", MakeIntResult((long)ovectorCount));
+  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString("__gcount", strlen("__gcount")),
+           MakeIntResult((long)ovectorCount), LANG_SET_PUT);
 
   // Store start/end for each group
   for (uint32_t i = 0; i < ovectorCount; ++i) {
     char keyBuf[32];
     snprintf(keyBuf, sizeof(keyBuf), "__g%u_start", i);
-    api->SetAttr(api, obj.value.objVal, keyBuf, MakeIntResult((long)ovector[2 * i]));
+    api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(keyBuf, strlen(keyBuf)),
+             MakeIntResult((long)ovector[2 * i]), LANG_SET_PUT);
 
     snprintf(keyBuf, sizeof(keyBuf), "__g%u_end", i);
-    api->SetAttr(api, obj.value.objVal, keyBuf, MakeIntResult((long)ovector[2 * i + 1]));
+    api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(keyBuf, strlen(keyBuf)),
+             MakeIntResult((long)ovector[2 * i + 1]), LANG_SET_PUT);
   }
 
   // Register match object methods
@@ -296,12 +310,12 @@ struct GroupResult {
 // is valid and returns matched=true with ""; only PCRE2_UNSET offsets mean
 // the optional group did not participate in the match.
 static GroupResult GetGroupEx(LangModuleApi *api, void *matchObj, int groupIdx) {
-  LangSlot textSlot = api->GetAttr(api, matchObj, "__text");
+  LangSlot textSlot = api->Get(api, ObjSlot(matchObj), api->MakeString("__text", strlen("__text")), LANG_READ_HAND_OUT);
   char keyBuf[32];
   snprintf(keyBuf, sizeof(keyBuf), "__g%d_start", groupIdx);
-  LangSlot startSlot = api->GetAttr(api, matchObj, keyBuf);
+  LangSlot startSlot = api->Get(api, ObjSlot(matchObj), api->MakeString(keyBuf, strlen(keyBuf)), LANG_READ_HAND_OUT);
   snprintf(keyBuf, sizeof(keyBuf), "__g%d_end", groupIdx);
-  LangSlot endSlot = api->GetAttr(api, matchObj, keyBuf);
+  LangSlot endSlot = api->Get(api, ObjSlot(matchObj), api->MakeString(keyBuf, strlen(keyBuf)), LANG_READ_HAND_OUT);
 
   if (startSlot.type != LANG_SLOT_INT || endSlot.type != LANG_SLOT_INT || textSlot.type != LANG_SLOT_STRING) {
     return {false, ""};
@@ -838,16 +852,20 @@ LangSlot ReCompile(LangModuleApi *api, LangSlot *args, int argc) {
   pcre2_code_free(test);
 
   // Create compiled regex object
-  LangSlot obj = api->MakeObject(api);
+  LangSlot obj = api->NewContainer(api, LANG_CONTAINER_NONE);
   if (obj.type != LANG_SLOT_OBJECT) {
     return MakeVoidResult();
   }
 
-  api->SetAttr(api, obj.value.objVal, "__pattern", api->MakeString(pattern.ptr, pattern.len));
-  api->SetAttr(api, obj.value.objVal, "__flags", MakeIntResult((long)flags));
+  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString("__pattern", strlen("__pattern")),
+           api->MakeString(pattern.ptr, pattern.len), LANG_SET_PUT);
+  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString("__flags", strlen("__flags")), MakeIntResult((long)flags),
+           LANG_SET_PUT);
   // Public attributes (r.pattern / r.flags)
-  api->SetAttr(api, obj.value.objVal, "pattern", api->MakeString(pattern.ptr, pattern.len));
-  api->SetAttr(api, obj.value.objVal, "flags", MakeIntResult((long)flags));
+  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString("pattern", strlen("pattern")),
+           api->MakeString(pattern.ptr, pattern.len), LANG_SET_PUT);
+  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString("flags", strlen("flags")), MakeIntResult((long)flags),
+           LANG_SET_PUT);
   // No self-reference here: matches carry their own "re" back-reference
   // (BuildMatchObject stores the producing regex per match), so a strong
   // self-attr would make every compiled regex a one-member reference cycle -
@@ -895,7 +913,8 @@ LangSlot ReMatchGroup(LangModuleApi *api, LangSlot *args, int argc) {
   }
 
   // Out-of-range group index returns void
-  LangSlot countSlot = api->GetAttr(api, matchObj, "__gcount");
+  LangSlot countSlot =
+    api->Get(api, ObjSlot(matchObj), api->MakeString("__gcount", strlen("__gcount")), LANG_READ_HAND_OUT);
   int64_t gcount = (countSlot.type == LANG_SLOT_INT) ? countSlot.value.intVal : 0;
   if (groupIdx < 0 || groupIdx >= gcount) {
     return MakeVoidResult();
@@ -916,7 +935,8 @@ LangSlot ReMatchGroups(LangModuleApi *api, LangSlot *args, int argc) {
     return MakeVoidResult();
   }
 
-  LangSlot countSlot = api->GetAttr(api, matchObj, "__gcount");
+  LangSlot countSlot =
+    api->Get(api, ObjSlot(matchObj), api->MakeString("__gcount", strlen("__gcount")), LANG_READ_HAND_OUT);
   int64_t gcount = (countSlot.type == LANG_SLOT_INT) ? countSlot.value.intVal : 0;
 
   // Optional default for unmatched groups (groups(default=void))
@@ -950,7 +970,8 @@ LangSlot ReMatchGroupDict(LangModuleApi *api, LangSlot *args, int argc) {
   if (matchObj == nullptr) {
     return MakeVoidResult();
   }
-  LangSlot countSlot = api->GetAttr(api, matchObj, "__gcount");
+  LangSlot countSlot =
+    api->Get(api, ObjSlot(matchObj), api->MakeString("__gcount", strlen("__gcount")), LANG_READ_HAND_OUT);
   int64_t gcount = (countSlot.type == LANG_SLOT_INT) ? countSlot.value.intVal : 0;
 
   LangSlot dict = api->NewContainer(api, LANG_CONTAINER_DICT);
@@ -983,13 +1004,14 @@ LangSlot ReMatchStart(LangModuleApi *api, LangSlot *args, int argc) {
 
   char keyBuf[32];
   snprintf(keyBuf, sizeof(keyBuf), "__g%d_start", groupIdx);
-  LangSlot startSlot = api->GetAttr(api, matchObj, keyBuf);
+  LangSlot startSlot = api->Get(api, ObjSlot(matchObj), api->MakeString(keyBuf, strlen(keyBuf)), LANG_READ_HAND_OUT);
 
   if (startSlot.type == LANG_SLOT_INT) {
     if (startSlot.value.intVal < 0) {
       return startSlot;  // PCRE2_UNSET - return as-is
     }
-    LangSlot textSlot = api->GetAttr(api, matchObj, "__text");
+    LangSlot textSlot =
+      api->Get(api, ObjSlot(matchObj), api->MakeString("__text", strlen("__text")), LANG_READ_HAND_OUT);
     if (textSlot.type == LANG_SLOT_STRING && textSlot.value.strVal != nullptr) {
       int64_t cp =
         ByteOffsetToCodepoint(textSlot.value.strVal, LangSlotStrLen(&textSlot), (PCRE2_SIZE)startSlot.value.intVal);
@@ -1020,13 +1042,14 @@ LangSlot ReMatchEnd(LangModuleApi *api, LangSlot *args, int argc) {
 
   char keyBuf[32];
   snprintf(keyBuf, sizeof(keyBuf), "__g%d_end", groupIdx);
-  LangSlot endSlot = api->GetAttr(api, matchObj, keyBuf);
+  LangSlot endSlot = api->Get(api, ObjSlot(matchObj), api->MakeString(keyBuf, strlen(keyBuf)), LANG_READ_HAND_OUT);
 
   if (endSlot.type == LANG_SLOT_INT) {
     if (endSlot.value.intVal < 0) {
       return endSlot;  // PCRE2_UNSET - return as-is
     }
-    LangSlot textSlot = api->GetAttr(api, matchObj, "__text");
+    LangSlot textSlot =
+      api->Get(api, ObjSlot(matchObj), api->MakeString("__text", strlen("__text")), LANG_READ_HAND_OUT);
     if (textSlot.type == LANG_SLOT_STRING && textSlot.value.strVal != nullptr) {
       int64_t cp =
         ByteOffsetToCodepoint(textSlot.value.strVal, LangSlotStrLen(&textSlot), (PCRE2_SIZE)endSlot.value.intVal);
@@ -1057,11 +1080,11 @@ LangSlot ReMatchSpan(LangModuleApi *api, LangSlot *args, int argc) {
 
   char keyBuf[32];
   snprintf(keyBuf, sizeof(keyBuf), "__g%d_start", groupIdx);
-  LangSlot startSlot = api->GetAttr(api, matchObj, keyBuf);
+  LangSlot startSlot = api->Get(api, ObjSlot(matchObj), api->MakeString(keyBuf, strlen(keyBuf)), LANG_READ_HAND_OUT);
   snprintf(keyBuf, sizeof(keyBuf), "__g%d_end", groupIdx);
-  LangSlot endSlot = api->GetAttr(api, matchObj, keyBuf);
+  LangSlot endSlot = api->Get(api, ObjSlot(matchObj), api->MakeString(keyBuf, strlen(keyBuf)), LANG_READ_HAND_OUT);
 
-  LangSlot textSlot = api->GetAttr(api, matchObj, "__text");
+  LangSlot textSlot = api->Get(api, ObjSlot(matchObj), api->MakeString("__text", strlen("__text")), LANG_READ_HAND_OUT);
   size_t textLen =
     (textSlot.type == LANG_SLOT_STRING && textSlot.value.strVal != nullptr) ? LangSlotStrLen(&textSlot) : 0;
 
@@ -1086,14 +1109,16 @@ LangSlot ReMatchSpan(LangModuleApi *api, LangSlot *args, int argc) {
 // ========== Compiled regex helper: extract pattern/flags from regex object ==========
 
 static bool GetRegexPatternAndFlags(LangModuleApi *api, void *regexObj, StrView *pattern, uint32_t *flags) {
-  LangSlot patternSlot = api->GetAttr(api, regexObj, "__pattern");
+  LangSlot patternSlot =
+    api->Get(api, ObjSlot(regexObj), api->MakeString("__pattern", strlen("__pattern")), LANG_READ_HAND_OUT);
   if (patternSlot.type != LANG_SLOT_STRING) {
     return false;
   }
   pattern->ptr = patternSlot.value.strVal;
   pattern->len = LangSlotStrLen(&patternSlot);
 
-  LangSlot flagsSlot = api->GetAttr(api, regexObj, "__flags");
+  LangSlot flagsSlot =
+    api->Get(api, ObjSlot(regexObj), api->MakeString("__flags", strlen("__flags")), LANG_READ_HAND_OUT);
   *flags = (flagsSlot.type == LANG_SLOT_INT) ? (uint32_t)flagsSlot.value.intVal : 0;
 
   return true;

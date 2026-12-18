@@ -126,11 +126,6 @@ LangSlot StubNewIteratorStub(LangModuleApi *api, void *, bool (*)(LangModuleApi 
                              void (*)(LangModuleApi *, void *)) {
   return StubContainerVoidSlot(api);
 }
-LangSlot StubMakeObject(LangModuleApi *) {
-  LangSlot s{};
-  s.type = LANG_SLOT_OBJECT;
-  return s;
-}
 LangSlot StubMakePtr(void *) {
   LangSlot s{};
   s.type = LANG_SLOT_PTR;
@@ -187,12 +182,6 @@ bool StubFalse(LangModuleApi *) { return false; }
 // namespace do not exist while signatures are recorded.
 void *StubNullContext(LangModuleApi *) { return nullptr; }
 
-LangSlot StubGetAttr(LangModuleApi *, void *, const char *) {
-  LangSlot s{};
-  s.type = LANG_SLOT_VOID;
-  return s;
-}
-
 // Populate a module API whose registration calls are recorded and whose
 // remaining entry points are inert stubs. Modules only touch these during
 // LangModuleInit registration; inert values keep any unexpected call from
@@ -222,10 +211,8 @@ void PopulateRecordingApi(LangModuleApi *api) {
   api->Iter = StubContainerIter;
   api->Next = StubContainerNext;
   api->NewIterator = StubNewIteratorStub;
-  api->MakeObject = StubMakeObject;
   api->MakePtr = StubMakePtr;
   api->MakeBytes = nullptr;  // never needed at registration time
-  api->GetAttr = StubGetAttr;
   api->IsVmShuttingDown = StubFalse;
   api->Receiver = StubNullContext;
   api->Module = StubNullContext;

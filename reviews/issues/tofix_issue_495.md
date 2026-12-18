@@ -98,3 +98,19 @@
   的迭代器经既有消费路径跳过。修复后该测试 PASS，聚焦套件 21 类目四轮加套件全绿
   （主轮 680/680 含 mem 套件；单 worker 646/646；并行 645/645；压力 323/324，唯一失败为
   既有 stress 时延抖动 test_co_generator_reentry_cancel，基线提交同样复现；GC 三轮 87/87）。
+
+## 修复记录（macOS arm64，2026-12-17，属性并入协议段）
+
+- 对照新旧入口表补齐容器协议的收尾：删除 `GetAttr`/`SetAttr`/`SetAttrBorrow`/`MakeObject`
+  四个入口，核心表 44→40。plain object 经 `NewContainer(api, LANG_CONTAINER_NONE)` 创建，
+  属性以属性名作 key 经 `Get`/`Set` 读写（`Get`/`Has`/`Delete` 已有属性臂，`Set` 补齐；属性
+  写不发观察事件，与既有 `SetAttr` 行为一致；借用写语义并入 `LANG_SET_BORROW`）。
+- 迁移 269 处调用（19 个模块与测试文件，cm.al 的 generic 命令扩展四个分支），旧入口的
+  容器参数是裸 `void*`，协议入口需要 LangSlot，各文件加 `ObjSlot` 借用包装（容器参数从不
+  被消费，不取 pin）；pty 经 `pty_util.h` 共享 inline 版。`tests/ut/resume_free` 的桩改用
+  `Get`/`Set` 形态；LSP 录制桩清 4 个旧桩。
+- SPEC 中英双语清理全部旧入口引用（入口表、22.4/22.5/22.7/22.8 示例、观察事件表、线程
+  安全清单、核心表计数 40）。
+- 验证：聚焦套件 21 类目四轮加套件，主轮除 `ut/resume_free`（本轮漏迁移的桩，已修复）外
+  全绿，mem 套件 PASS；修复后续跑 7 轮全绿（1668/1668、1634/1634、1633/1633、324/324、
+  GC 三轮 87/87），守卫与合同测试 exit=0。

@@ -3,6 +3,15 @@
 #include <cstring>
 #include <string>
 
+// Borrows a raw Object pointer as a container slot for the Get/Set protocol
+// entries. The container argument is never consumed, so no pin is taken.
+static LangSlot ObjSlot(void *obj) {
+  LangSlot s{};
+  s.type = LANG_SLOT_OBJECT;
+  s.value.objVal = obj;
+  return s;
+}
+
 LangSlot DebugBreakPoint(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 2 || args[0].type != LANG_SLOT_STRING || args[1].type != LANG_SLOT_INT) {
     api->ThrowTypedError(api, "TypeError", "breakPoint requires (filename: str, lineno: int)");
@@ -129,7 +138,8 @@ LangSlot DebugLocals(LangModuleApi *api, LangSlot *args, int argc) {
   LangSlot frameInfo = api->Debug(api)->GetFrameInfo(api, frameIndex);
   // GetFrameInfo returns a dict with "locals" key
   if (frameInfo.type == LANG_SLOT_OBJECT) {
-    LangSlot locals = api->GetAttr(api, frameInfo.value.objVal, "locals");
+    LangSlot locals =
+      api->Get(api, ObjSlot(frameInfo.value.objVal), api->MakeString("locals", strlen("locals")), LANG_READ_HAND_OUT);
     if (locals.type == LANG_SLOT_OBJECT) {
       return locals;
     }

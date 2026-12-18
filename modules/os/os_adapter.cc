@@ -40,6 +40,15 @@ using lang::common::U8ToWide;
 #include <poll.h>
 #include <pwd.h>
 
+// Borrows a raw Object pointer as a container slot for the Get/Set protocol
+// entries. The container argument is never consumed, so no pin is taken.
+static LangSlot ObjSlot(void *obj) {
+  LangSlot s{};
+  s.type = LANG_SLOT_OBJECT;
+  s.value.objVal = obj;
+  return s;
+}
+
 #endif
 
 // NUL-terminated literal or buffer to a length-carried string slot. Lives
@@ -1508,7 +1517,7 @@ static double OsSpawnNowMs(void) {
 #ifndef _WIN32
 
 static int SpawnFd(LangModuleApi *api, void *obj, const char *name) {
-  LangSlot fdSlot = api->GetAttr(api, obj, name);
+  LangSlot fdSlot = api->Get(api, ObjSlot(obj), api->MakeString(name, strlen(name)), LANG_READ_HAND_OUT);
   if (fdSlot.type != LANG_SLOT_INT) {
     return -1;
   }
@@ -1516,7 +1525,8 @@ static int SpawnFd(LangModuleApi *api, void *obj, const char *name) {
 }
 
 static pid_t SpawnPid(LangModuleApi *api, void *obj) {
-  LangSlot pidSlot = api->GetAttr(api, obj, "__childPid");
+  LangSlot pidSlot =
+    api->Get(api, ObjSlot(obj), api->MakeString("__childPid", strlen("__childPid")), LANG_READ_HAND_OUT);
   if (pidSlot.type != LANG_SLOT_INT) {
     return -1;
   }
@@ -1529,7 +1539,8 @@ static int SpawnProbeExit(LangModuleApi *api, void *obj) {
   pid_t childPid = SpawnPid(api, obj);
   if (childPid <= 0) {
     // Already reaped: the cached code is the answer.
-    LangSlot codeSlot = api->GetAttr(api, obj, "__exitCode");
+    LangSlot codeSlot =
+      api->Get(api, ObjSlot(obj), api->MakeString("__exitCode", strlen("__exitCode")), LANG_READ_HAND_OUT);
     if (codeSlot.type == LANG_SLOT_INT) {
       return static_cast<int>(codeSlot.value.intVal);
     }
@@ -1546,9 +1557,9 @@ static int SpawnProbeExit(LangModuleApi *api, void *obj) {
   } else if (WIFSIGNALED(status)) {
     code = 128 + WTERMSIG(status);
   }
-  api->SetAttr(api, obj, "__childPid", api->MakeInt(-1));
-  api->SetAttr(api, obj, "__exited", api->MakeInt(1));
-  api->SetAttr(api, obj, "__exitCode", api->MakeInt(code));
+  api->Set(api, ObjSlot(obj), api->MakeString("__childPid", strlen("__childPid")), api->MakeInt(-1), LANG_SET_PUT);
+  api->Set(api, ObjSlot(obj), api->MakeString("__exited", strlen("__exited")), api->MakeInt(1), LANG_SET_PUT);
+  api->Set(api, ObjSlot(obj), api->MakeString("__exitCode", strlen("__exitCode")), api->MakeInt(code), LANG_SET_PUT);
   return code;
 }
 
@@ -1557,12 +1568,12 @@ static void SpawnCloseFds(LangModuleApi *api, void *obj) {
   int inFd = SpawnFd(api, obj, "__stdinFd");
   if (inFd >= 0) {
     close(inFd);
-    api->SetAttr(api, obj, "__stdinFd", api->MakeInt(-1));
+    api->Set(api, ObjSlot(obj), api->MakeString("__stdinFd", strlen("__stdinFd")), api->MakeInt(-1), LANG_SET_PUT);
   }
   int outFd = SpawnFd(api, obj, "__stdoutFd");
   if (outFd >= 0) {
     close(outFd);
-    api->SetAttr(api, obj, "__stdoutFd", api->MakeInt(-1));
+    api->Set(api, ObjSlot(obj), api->MakeString("__stdoutFd", strlen("__stdoutFd")), api->MakeInt(-1), LANG_SET_PUT);
   }
 }
 
@@ -1708,9 +1719,9 @@ LangSlot OsSpawnWait(LangModuleApi *api, LangSlot *args, int argc) {
     }
     int code = static_cast<int>(ctx->resultInt);
     OsAsyncContextFree(ctx);
-    api->SetAttr(api, self, "__childPid", api->MakeInt(-1));
-    api->SetAttr(api, self, "__exited", api->MakeInt(1));
-    api->SetAttr(api, self, "__exitCode", api->MakeInt(code));
+    api->Set(api, ObjSlot(self), api->MakeString("__childPid", strlen("__childPid")), api->MakeInt(-1), LANG_SET_PUT);
+    api->Set(api, ObjSlot(self), api->MakeString("__exited", strlen("__exited")), api->MakeInt(1), LANG_SET_PUT);
+    api->Set(api, ObjSlot(self), api->MakeString("__exitCode", strlen("__exitCode")), api->MakeInt(code), LANG_SET_PUT);
     SpawnCloseFds(api, self);
     return api->MakeInt(code);
   }
@@ -1738,9 +1749,9 @@ LangSlot OsSpawnWait(LangModuleApi *api, LangSlot *args, int argc) {
       return api->MakeInt(-1);
     }
     int code = WIFEXITED(status) ? WEXITSTATUS(status) : (WIFSIGNALED(status) ? 128 + WTERMSIG(status) : -1);
-    api->SetAttr(api, self, "__childPid", api->MakeInt(-1));
-    api->SetAttr(api, self, "__exited", api->MakeInt(1));
-    api->SetAttr(api, self, "__exitCode", api->MakeInt(code));
+    api->Set(api, ObjSlot(self), api->MakeString("__childPid", strlen("__childPid")), api->MakeInt(-1), LANG_SET_PUT);
+    api->Set(api, ObjSlot(self), api->MakeString("__exited", strlen("__exited")), api->MakeInt(1), LANG_SET_PUT);
+    api->Set(api, ObjSlot(self), api->MakeString("__exitCode", strlen("__exitCode")), api->MakeInt(code), LANG_SET_PUT);
     SpawnCloseFds(api, self);
     return api->MakeInt(code);
   }
@@ -1818,7 +1829,7 @@ static LangSlot SpawnDrain(LangModuleApi *api, void *obj, bool decode) {
     if (n == 0) {
       // EOF: the child closed stdout (usually exiting).
       close(outFd);
-      api->SetAttr(api, obj, "__stdoutFd", api->MakeInt(-1));
+      api->Set(api, ObjSlot(obj), api->MakeString("__stdoutFd", strlen("__stdoutFd")), api->MakeInt(-1), LANG_SET_PUT);
       break;
     }
     if (errno == EINTR) {
@@ -1887,7 +1898,7 @@ LangSlot OsSpawnCloseStdin(LangModuleApi *api, LangSlot *args, int argc) {
   int inFd = SpawnFd(api, obj, "__stdinFd");
   if (inFd >= 0) {
     close(inFd);
-    api->SetAttr(api, obj, "__stdinFd", api->MakeInt(-1));
+    api->Set(api, ObjSlot(obj), api->MakeString("__stdinFd", strlen("__stdinFd")), api->MakeInt(-1), LANG_SET_PUT);
   }
   return api->MakeVoid();
 }
@@ -1898,17 +1909,20 @@ LangSlot OsSpawnExited(LangModuleApi *api, LangSlot *args, int argc) {
   // the code's sign is not an "observed" marker (Windows fail-fast deaths
   // carry a negative status; POSIX signal deaths map to 128+sig, but the
   // attribute is the contract on every platform).
-  LangSlot exited = api->GetAttr(api, api->Receiver(api), "__exited");
+  LangSlot exited =
+    api->Get(api, ObjSlot(api->Receiver(api)), api->MakeString("__exited", strlen("__exited")), LANG_READ_HAND_OUT);
   return api->MakeBool(exited.type == LANG_SLOT_INT && exited.value.intVal != 0 ? 1 : 0);
 }
 
 LangSlot OsSpawnExitCode(LangModuleApi *api, LangSlot *args, int argc) {
   SpawnProbeExit(api, api->Receiver(api));
-  LangSlot exited = api->GetAttr(api, api->Receiver(api), "__exited");
+  LangSlot exited =
+    api->Get(api, ObjSlot(api->Receiver(api)), api->MakeString("__exited", strlen("__exited")), LANG_READ_HAND_OUT);
   if (!(exited.type == LANG_SLOT_INT && exited.value.intVal != 0)) {
     return api->MakeVoid();
   }
-  LangSlot code = api->GetAttr(api, api->Receiver(api), "__exitCode");
+  LangSlot code =
+    api->Get(api, ObjSlot(api->Receiver(api)), api->MakeString("__exitCode", strlen("__exitCode")), LANG_READ_HAND_OUT);
   if (code.type != LANG_SLOT_INT) {
     return api->MakeVoid();
   }
@@ -1955,9 +1969,10 @@ LangSlot OsSpawnFinalize(LangModuleApi *api, LangSlot *args, int argc) {
           break;
         } while (true);
       }
-      api->SetAttr(api, obj, "__childPid", api->MakeInt(-1));
-      api->SetAttr(api, obj, "__exited", api->MakeInt(1));
-      api->SetAttr(api, obj, "__exitCode", api->MakeInt(reaped && WIFEXITED(status) ? WEXITSTATUS(status) : -1));
+      api->Set(api, ObjSlot(obj), api->MakeString("__childPid", strlen("__childPid")), api->MakeInt(-1), LANG_SET_PUT);
+      api->Set(api, ObjSlot(obj), api->MakeString("__exited", strlen("__exited")), api->MakeInt(1), LANG_SET_PUT);
+      api->Set(api, ObjSlot(obj), api->MakeString("__exitCode", strlen("__exitCode")),
+               api->MakeInt(reaped && WIFEXITED(status) ? WEXITSTATUS(status) : -1), LANG_SET_PUT);
     }
   }
   SpawnCloseFds(api, obj);
@@ -2080,18 +2095,23 @@ LangSlot OsSpawn(LangModuleApi *api, LangSlot *args, int argc) {
     fcntl(outFd, F_SETFL, flags | O_NONBLOCK);
   }
 
-  LangSlot obj = api->MakeObject(api);
+  LangSlot obj = api->NewContainer(api, LANG_CONTAINER_NONE);
   if (obj.type != LANG_SLOT_OBJECT) {
     close(inPipe[1]);
     close(outFd);
     kill(childPid, SIGTERM);
     return api->MakeVoid();
   }
-  api->SetAttr(api, obj.value.objVal, "__stdinFd", api->MakeInt(static_cast<long>(inPipe[1])));
-  api->SetAttr(api, obj.value.objVal, "__stdoutFd", api->MakeInt(static_cast<long>(outFd)));
-  api->SetAttr(api, obj.value.objVal, "__childPid", api->MakeInt(static_cast<long>(childPid)));
-  api->SetAttr(api, obj.value.objVal, "__exited", api->MakeInt(0));
-  api->SetAttr(api, obj.value.objVal, "__exitCode", api->MakeInt(-1));
+  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString("__stdinFd", strlen("__stdinFd")),
+           api->MakeInt(static_cast<long>(inPipe[1])), LANG_SET_PUT);
+  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString("__stdoutFd", strlen("__stdoutFd")),
+           api->MakeInt(static_cast<long>(outFd)), LANG_SET_PUT);
+  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString("__childPid", strlen("__childPid")),
+           api->MakeInt(static_cast<long>(childPid)), LANG_SET_PUT);
+  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString("__exited", strlen("__exited")), api->MakeInt(0),
+           LANG_SET_PUT);
+  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString("__exitCode", strlen("__exitCode")), api->MakeInt(-1),
+           LANG_SET_PUT);
 
   api->RegisterObjectMethod(api, obj.value.objVal, "write", OsSpawnWrite, 1, nullptr);
   api->RegisterObjectMethod(api, obj.value.objVal, "writeBytes", OsSpawnWriteBytes, 1, nullptr);
