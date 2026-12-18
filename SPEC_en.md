@@ -7825,7 +7825,7 @@ graph outer(x) {
 
 Weak references let a program observe a value without keeping it alive. ALang provides three forms: the `weakref()` builtin, four weak container types, and class-body `weak` attributes (see §7.1.2). All three share one registry protocol (see §21.5): when the target's last strong reference is released, every weak side is cleared synchronously, and all weak reads yield void from then on. Interned strings are immortal, so their weak sides never expire.
 
-weakref(x): builds a weak reference to an object/string/bytes/coroutine handle/iterator/function (graphs and class values included); `wr.get()` returns the target itself (with ordinary reference semantics) while it lives, and void once it is gone. A function value's lifetime is decided by refcounting and the weak reference does not extend it; functions defined by module-level statements are retained until process exit by the module namespace, so their weak references never expire.
+weakref(x): builds a weak reference to an object/string/bytes/coroutine handle/iterator/function (graphs and class values included); `wr.get()` returns the target itself (with ordinary reference semantics) while it lives, and void once it is gone. A function value's lifetime is decided by refcounting and the weak reference does not extend it; functions defined by module-level statements are retained until process exit by the module namespace, so their weak references never expire. After an object is resurrected by its finalizer (see §17.1.2), weak references taken before the death stay cleared; new weak references created after the resurrection work normally.
 
 ```al
 wr = weakref(obj)

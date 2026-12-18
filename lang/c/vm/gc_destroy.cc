@@ -832,7 +832,11 @@ bool GcCollector::FinalizeOrDefer(GcHeader *obj) {
       // reference past zero): cancel the destroy - the next real drop owns
       // the full cascade, and the ran flag above keeps that drop from
       // re-running the finalizer. Same resurrection contract as the
-      // method-form queue.
+      // method-form queue. The weak-dying flag was raised before the
+      // finalizer ran; with the object alive again, drop it so NEW weak
+      // references upgrade normally (the old ones stay cleared, matching
+      // the mainstream resurrection semantics).
+      obj->sweepGrace.fetch_and(~kWeakDyingFlag, std::memory_order_acq_rel);
       return false;
     }
     return true;
@@ -1057,6 +1061,15 @@ void GcCollector::DrainPendingFinalizes() {
     // and the caller unrefs children and frees). NoCandidate - the drop is
     // collector bookkeeping, not a mutator decrement.
     GcUnrefNoCandidate(h);
+    // A finalizer that resurrected the object leaves it alive past the
+    // queue-unit drop: drop the weak-dying flag raised before the finalizer
+    // ran, so NEW weak references upgrade again (the old ones stay cleared,
+    // matching the mainstream resurrection semantics). A plain fetch_and is
+    // enough: a concurrent upgrade that read the flag just before the clear
+    // declines once - the object is alive, so every later upgrade lands.
+    if (h->refcount.load(std::memory_order_relaxed) > 0) {
+      h->sweepGrace.fetch_and(~kWeakDyingFlag, std::memory_order_acq_rel);
+    }
   }
 }
 
