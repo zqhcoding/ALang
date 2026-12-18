@@ -743,6 +743,39 @@ type_annot/parametric_type     | 3          | 974        | 324.66x
 
 ## Test Baseline
 
+**Date:** 2026-12-18 | **Binary:** output/bin/al (macOS arm64 Release; Linux
+x86_64 host gcc Release at a conda OpenSSL; Windows host MSVC Release)
+**Commits:** 7304950de (fs watch burst coalescing), 25ec233ae (Windows
+event-loop wakeup stop condition), 5bb722b6c (pty DA1 burst removal),
+dee625c3e (UT OpenSSL probe + Linux mem-suite budget), 9cdb1d6a3 (tickets).
+
+Fixes under verification, per host. macOS: fs watch multi 3x PASS plus the fs
+category 51/51, the event-loop UT 12/12, SPEC 453/453 and the fs+io+builtin
+focused double rounds with suites (183/183 categories, UT, cache, mem-suite)
+all green. Linux: the previously failing fs/test_fs_watch_multi 3x PASS with
+the fs category 51/51 per round, gc/mem_suite 63/63 both rounds (the bigstring
+budget fix), ut/http_serve building and passing with the CMakeCache OpenSSL
+probe (probe branch verified standalone with no env), the http focused suite
+with suites green except the SPEC imported-module self-reference guard - the
+Linux checkout sits at a3ddd1599, which predates the upstream module-scope
+own-name fix (3313de7c0); the guard passes locally on the tree that has it,
+so the remaining red there is the pull gap, not a defect. Windows: the two
+previously failing pty guards pass (rawmode off/on cycle was failing every
+round, popen console mode main-round only), five pty cases individually green,
+the pty category 38/38 x 3 rounds, and the event-loop UT 12/12 (fd watch,
+stdin watch and post+timers all delivered in one pass).
+
+Expected red remaining: Windows gc/mem_suite rc_intrinsic_churn FAIL_LEAK
+(open ticket: the FULL-mode sweep-grace pool compounds under the adaptive
+threshold; the round census shows the pool drains at exit, so the verdict is
+technically right about RSS growth while the pool exists), and the one-off
+Windows main-round readRaw 30s hang (open ticket, unreproduced across 52
+targeted attempts; watch the next full main round). The Linux SPEC gap above
+closes when the user pushes this batch and the Linux host pulls the upstream
+module-scope fix.
+
+---
+
 **Date:** 2026-12-17 | **Binary:** output/bin/al (macOS arm64 Release; Linux
 x86_64 host gcc Release with OPENSSL_ROOT_DIR at a conda OpenSSL; Windows host
 MSVC Release) | **Commit:** a3ddd1599 on all three hosts (the eval mutex
