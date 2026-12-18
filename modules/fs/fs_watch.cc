@@ -14,6 +14,44 @@ namespace {
 
 std::atomic<int> gActiveWatches{0};
 
+// Window during which a repeat notification for the same change path is
+// treated as the trailing fan-out of one OS-visible write and dropped. One
+// fs.writeFile emits CREATE, MODIFY and CLOSE_WRITE on Linux (ADDED plus
+// MODIFIED on Windows) within milliseconds; without the window the trailing
+// duplicates land in pendingPaths and a later fs.waitChange consumes the
+// stale path instead of a different watch tree's fresh event. The anchor
+// refreshes only on actual reports: a path is reported at most once per
+// window, and any write after the window since the last report is reported
+// again.
+constexpr int kSamePathMergeMs = 150;
+
+// Caller holds the registry mutex. Returns true when this path was already
+// reported inside the merge window (the caller drops the notification);
+// otherwise records the report anchor and returns false.
+bool RecentlyReportedLocked(WatchEntry *entry, const std::string &changePath) {
+  auto now = std::chrono::steady_clock::now();
+  auto found = entry->recentReports.find(changePath);
+  if (found != entry->recentReports.end()) {
+    auto ageMs = std::chrono::duration_cast<std::chrono::milliseconds>(now - found->second).count();
+    if (ageMs < kSamePathMergeMs) {
+      return true;
+    }
+  }
+  // Opportunistic prune: the map only needs anchors newer than the window;
+  // cap growth for long-lived watches over churning trees.
+  if (entry->recentReports.size() > 256) {
+    for (auto it = entry->recentReports.begin(); it != entry->recentReports.end();) {
+      if (std::chrono::duration_cast<std::chrono::milliseconds>(now - it->second).count() >= kSamePathMergeMs) {
+        it = entry->recentReports.erase(it);
+      } else {
+        ++it;
+      }
+    }
+  }
+  entry->recentReports[changePath] = now;
+  return false;
+}
+
 // Per-watch FIFO of parked fs.waitChange contexts. Guarded by the registry
 // mutex (the backend arrival, the park registration and the timeout/cleanup
 // paths all touch it).
@@ -243,6 +281,12 @@ void BackendArrived(int watchId, const std::string &changePath) {
     if (entry == nullptr) {
       return;
     }
+    // Same-path burst coalescing: the trailing notifications of one
+    // OS-visible write are dropped before they can shadow a different
+    // path's event on the next fs.waitChange (see WatchEntry::recentReports).
+    if (RecentlyReportedLocked(entry, changePath)) {
+      return;
+    }
     auto queueIt = gWaitersByWatch.find(watchId);
     bool handed = false;
     if (queueIt != gWaitersByWatch.end()) {
@@ -269,9 +313,9 @@ void BackendArrived(int watchId, const std::string &changePath) {
       }
     }
     if (!handed) {
-      // No parked waiter: accumulate for the next fs.waitChange. A burst of
-      // notifications for the same path (one save can produce several OS
-      // events) coalesces: the queue keeps one entry per distinct path.
+      // No parked waiter: accumulate for the next fs.waitChange. Same-path
+      // burst fan-out was already dropped above; the back() guard keeps the
+      // queue at one entry per distinct path for anything else.
       if (entry->pendingPaths.empty() || entry->pendingPaths.back() != changePath) {
         entry->pendingPaths.push_back(changePath);
       }
