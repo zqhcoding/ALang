@@ -322,7 +322,10 @@ bool SweepLiveScanChildren(GcHeader *holder, GcHeader *victim, std::string &edge
 // an RSS growth guard so unpopulated anon pages cannot balloon RSS.
 // Forensic scanner: walks slab pages and every readable mapping looking for
 // raw pointer copies of a sweep-live victim - freed/poisoned memory is read
-// DELIBERATELY, so the ASan shadow must not abort on the walk.
+// DELIBERATELY, so the ASan shadow must not abort on the walk, and the walk
+// reads regions concurrently with threads outside the safepoint barrier (the
+// sysmon thread flips its global flags while the scan word-reads the data
+// segment), so the TSan instrumentation must not report the deliberate reads.
 // Lines go through the `emit` sink so the dead-object bust census can write
 // them into the crash dump file (plain fprintf lands on stderr only).
 // slabHitsOut (optional) collects the absolute address of every slab hit so
@@ -332,9 +335,9 @@ bool SweepLiveScanChildren(GcHeader *holder, GcHeader *victim, std::string &edge
 // runs at process death with unknown locks held and uses the no-lock
 // safe-read variant (false).
 template <typename Emit>
-__attribute__((no_sanitize("address"))) void SweepLiveRawScanEmit(GcHeader *victim, Emit emit,
-                                                                  std::vector<uintptr_t> *slabHitsOut,
-                                                                  bool lockedSlabScan) {
+__attribute__((no_sanitize("address", "thread"))) void SweepLiveRawScanEmit(GcHeader *victim, Emit emit,
+                                                                            std::vector<uintptr_t> *slabHitsOut,
+                                                                            bool lockedSlabScan) {
   // Masked needle: VM slots store objects as NaN-boxed (kTagObject | ptr),
   // so a full-qword compare never matches a real slot holder. Compare the
   // payload bits only - raw C++ pointers and tagged slots both match.

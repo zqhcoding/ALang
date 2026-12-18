@@ -361,6 +361,15 @@ Slot VM::HandleScopeMethod(Object *sc, const std::string &method, const SlotArgs
     // [fn] on the stack in the co layout.
     CurrentStack().EmplaceBack(fn);
     HeapFrame *hf = SpawnCoroFromStack(0);
+    // SpawnCoroFromStack pushes the coroutine handle slot (the `co`
+    // instruction's expression value) onto the caller's operand stack. The
+    // method-call contract consumes [obj, args...] and pushes the method's
+    // own result, so the spawn's slot must come off here: leaving it
+    // strands one operand-stack slot per run(), and the shifted pop
+    // accounting keeps the receiver copy pinned at the operand-stack bottom
+    // for the rest of the frame's life (module top-level frames live to
+    // process exit, so the scope object never becomes collectable).
+    CurrentStack().PopBack();
     {
       // Lock covers ONLY the registration: a concurrent wait() joins with
       // no lock held, so a child registering into the scope during the join

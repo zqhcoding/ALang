@@ -56,6 +56,8 @@ working procedure and the findings. Read it together with
 | py-check rc=1 | The system Python reports "Sanitizer load violates platform policy". This is not a compile error. Set `PYTHON_BIN`, or accept the binary from the failed run after verifying its mtime. |
 | Speed | ~5-10x slowdown. Widen the `timeout` budgets. Suite categories take minutes instead of seconds. |
 | Report volume | A cold boot of a real app can emit several warnings. Use `TSAN_OPTIONS=halt_on_error=0` to enumerate them all in one run. |
+| Runtime kills the process after reporting | On macOS the TSan runtime terminates the process once it has reported (abort; the VM's crash dump then prints). A suite entry that dies this way shows up as `FAIL_CRASH` with a stderr tail ending in `ThreadSanitizer: reported N warnings` - that tail IS the signal: reproduce the case standalone with the suite's exact env to read the report body, which the harness does not capture. |
+| Standalone repro needs the suite env | A workload that crashes in the suite may run clean standalone if you drop the suite env: without `AL_CO_MN=1` there is no sysmon thread, so sysmon-vs-main races vanish. Always copy `AL_GC_MODE=full AL_CO_MN=1 AL_CO_MAXPROCS=1 AL_GC_STATS=1` plus the per-case env from `tests/gc/mem_suite/run.sh`. |
 | No line information | The binary carries no debug map and the object files are LTO bitcode, so neither `atos` nor `llvm-objdump` maps a frame address to a source line. A build that keeps debug information in the binary is needed to identify a field. |
 | Failure output | The suite runner prints the output of a standard test only through the leak gate summary, so a report is visible only when the test is re-run alone. |
 
@@ -147,6 +149,30 @@ forced-parallel round and the stress-scheduling round.
    miss their window and fail their assertions on the unchanged tree too.
    The safepoint and churn soak tests exceed their per-test budget inside a
    loaded suite.
+
+## Findings (2026-12-18 session)
+
+Build: gate patch + `PYTHON_BIN=/opt/homebrew/bin/python3 bash build.sh -T`, then
+`bash tests/gc/mem_suite/run.sh` selection.
+
+1. **FIXED: forensic raw-region scan raced with sysmon's global flags**
+   (`lang/c/vm/core/gc_roots.cc`, `SweepLiveRawScanEmit`). The full-mode sweep's
+   forensics word-reads every readable mapping (thread stacks, module .data,
+   malloc heap) while the main thread holds the safepoint barrier. Sysmon is
+   NOT part of the barrier and keeps flipping its global atomic bool
+   (`g_dumpRequested.exchange` in `SysmonLoop`); the scan's plain 8-byte loads
+   overlapped that global and TSan reported one data race - then terminated the
+   process, which made 8 mem_suite workloads record `FAIL_CRASH` (rc=139,
+   stderr tail `ThreadSanitizer: reported 1 warnings`). The scan only
+   pattern-matches words for pointer shapes and never writes, so the reads are
+   deliberate; the function already opted out of ASan instrumentation for that
+   reason, and the opt-out now covers TSan too
+   (`no_sanitize("address", "thread")`). All 8 workloads re-run clean after the
+   fix (exit 0, zero reports). Tracked as
+   `reviews/issues/issue_516_tsan_mem_suite_sigsegv_20261218.md`.
+2. **The harness stderr gap stands**: mem_suite's monitor does not capture the
+   child's stderr, so a TSan report body is lost in suite runs; the
+   standalone-repro recipe (with the suite env) is the way to read it.
 
 ## Open issue linkage
 

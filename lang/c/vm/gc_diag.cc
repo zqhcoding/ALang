@@ -91,6 +91,118 @@ std::string HeapDetailOf(GcHeader *h) {
   return name + buf;
 }
 
+// Frame-level attribution for a heap-frame holder: lifecycle state, coroutine
+// id, stack depth, and the exact storage (frame index + slot kind + key or
+// index) that references the target. A bare address cannot tell the module
+// frame from a parked coroutine root. Mirrors the heap-frame visit surface of
+// the child walk (closure slot, result slots, result pin, operand stack, vars,
+// names, saved vars, callables, capture cells) so nothing the walk traverses
+// is missing from the report. Reachability-only edges (resultWaiters,
+// moduleObject back-pointer) are deliberately not holders and stay out.
+std::string HeapFrameHolderDetail(GcHeader *h, GcHeader *target) {
+  auto *hf = reinterpret_cast<HeapFrame *>(h);
+  // Dump the module frame's operand stack contents (types only) whenever the
+  // target is found on a frame's operand stack: a stale entry is only
+  // identifiable when the whole stack shape is visible (which statement left
+  // it, whether the stack is balanced).
+  bool hitNeedsStackDump = false;
+  for (size_t fi = 0; fi < hf->stack.size() && !hitNeedsStackDump; ++fi) {
+    const Frame &f = hf->stack[fi];
+    for (size_t si = 0; si < f.slots.Size(); ++si) {
+      if (f.slots[si].GcPtr() == target) {
+        hitNeedsStackDump = true;
+      }
+    }
+  }
+  std::string detail = " id=" + std::to_string(hf->logCoroId) + " state=" + std::string(CoroStateStr(hf->state));
+  size_t depth = hf->stackDepth;
+  if (depth > hf->stack.size()) {
+    depth = hf->stack.size();
+  }
+  detail += " frames=" + std::to_string(depth);
+  std::string where;
+  auto note = [&where](std::string w) {
+    if (where.empty()) {
+      where = std::move(w);
+    }
+  };
+  auto isTarget = [target](const Slot &s) { return s.GcPtr() == target; };
+  if (isTarget(hf->retainedClosure)) {
+    note("retainedClosure");
+  }
+  if (isTarget(hf->result)) {
+    note("result");
+  }
+  if (isTarget(hf->thrownValue)) {
+    note("thrownValue");
+  }
+  if (isTarget(hf->rawExceptionValue)) {
+    note("rawExceptionValue");
+  }
+  if (hf->resultPinFor == target) {
+    note("resultPinFor");
+  }
+  Upvalue *ou = hf->openUpvalues;
+  while (ou != nullptr) {
+    if (ou->closeState.load(std::memory_order_acquire) == kUvClosed && ou->heapValue.GcPtr() == target) {
+      note("openUpvalues");
+    }
+    ou = ou->next;
+  }
+  for (size_t fi = 0; fi < hf->stack.size(); ++fi) {
+    const Frame &f = hf->stack[fi];
+    const std::string fr = "frame[" + std::to_string(fi) + "]";
+    for (size_t si = 0; si < f.slots.Size(); ++si) {
+      if (isTarget(f.slots[si])) {
+        note(fr + ".stack[" + std::to_string(si) + "]");
+      }
+    }
+    if (hitNeedsStackDump && fi == 0) {
+      detail += " stackSize=" + std::to_string(f.slots.Size());
+      for (size_t si = 0; si < f.slots.Size(); ++si) {
+        detail += " [" + std::to_string(si) + "]=" + GetSlotTypeStr(f.slots[si]);
+      }
+    }
+    for (size_t vi = 0; vi < f.vars.size(); ++vi) {
+      if (isTarget(f.vars[vi])) {
+        note(fr + ".vars[" + std::to_string(vi) + "]");
+      }
+    }
+    if (f.names != nullptr) {
+      for (const auto &[n, s] : *f.names) {
+        if (isTarget(s)) {
+          note(fr + ".names[" + n + "]");
+        }
+      }
+    }
+    if (f.savedVars != nullptr) {
+      for (size_t si = 0; si < f.savedVars->size(); ++si) {
+        if (isTarget((*f.savedVars)[si])) {
+          note(fr + ".savedVars[" + std::to_string(si) + "]");
+        }
+      }
+    }
+    if (isTarget(f.retainedCallable)) {
+      note(fr + ".retainedCallable");
+    }
+    if (isTarget(f.traceLocalHook)) {
+      note(fr + ".traceLocalHook");
+    }
+    if (f.captureCells != nullptr) {
+      for (const auto &[cellId, uv] : f.captureCells->cells) {
+        if (uv != nullptr && uv->closeState.load(std::memory_order_acquire) == kUvClosed &&
+            uv->heapValue.GcPtr() == target) {
+          note(fr + ".captureCell[" + std::to_string(cellId) + "]");
+        }
+      }
+    }
+  }
+  if (!where.empty()) {
+    detail += " holds " + where;
+  }
+  return detail;
+}
+
 // One root-structure holder hit (the generic root walk carries no per-frame
 // context; the category is the detail - the frame-level attribution lives in
 // the forensic echo, ScanExecFramesForPtr).
@@ -105,8 +217,20 @@ void RecordRootHolder(std::vector<GcDiagHolder> &holders) {
                                  "module cache / temp root)"});
 }
 
-void RecordHeapHolder(std::vector<GcDiagHolder> &holders, GcHeader *h) {
-  const std::string detail = HeapDetailOf(h);
+void RecordHeapHolder(std::vector<GcDiagHolder> &holders, GcHeader *h, const std::string &attribution = "") {
+  std::string detail = HeapDetailOf(h) + attribution;
+  // Container holders carry their element count: a list holder's length
+  // tells a leaking batch's bookkeeping list (thousands of members) apart
+  // from a user container at a glance.
+  if (h->type == GcType_Object) {
+    auto *o = reinterpret_cast<Object *>(h);
+    if (o->listData != nullptr) {
+      detail += " len=" + std::to_string(o->listData->Len());
+    }
+  } else if (h->type == GcType_List) {
+    auto *l = reinterpret_cast<List *>(h);
+    detail += " len=" + std::to_string(l->elements.size());
+  }
   for (auto &hd : holders) {
     if (hd.kind == "heap" && hd.detail == detail) {
       return;
@@ -785,7 +909,8 @@ void GcCollector::DiagRound() {
             }
             if (s.GcPtr() == target) {
               edges += 1;
-              RecordHeapHolder(out.holders, h);
+              RecordHeapHolder(out.holders, h,
+                               h->type == GcType_HeapFrame ? HeapFrameHolderDetail(h, target) : std::string());
             }
           },
           [&](GcHeader *ch, bool refHeld) {
@@ -793,7 +918,8 @@ void GcCollector::DiagRound() {
               if (refHeld) {
                 edges += 1;
               }
-              RecordHeapHolder(out.holders, h);
+              RecordHeapHolder(out.holders, h,
+                               h->type == GcType_HeapFrame ? HeapFrameHolderDetail(h, target) : std::string());
             }
           });
       });

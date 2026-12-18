@@ -1038,6 +1038,14 @@ class VM {
   // the sync-partner path cannot see a dangling frame) while drain-mode
   // workers still read it at slice start and inside SyncModuleRootFromAttrs.
   std::atomic<HeapFrame *> mainCoro_{nullptr};
+  // The exit-handler window anchor on main's frame: FinishCoro installs one
+  // extra refcount unit when main completes (before the ownership unref that
+  // would otherwise free the frame), and Run() releases it after
+  // RunExitHandlers on every exit path. The flag makes the release a no-op
+  // when main never reached completion (an OOM unwind skips FinishCoro, so
+  // there is no anchored unit to drop). Set and cleared on the thread whose
+  // stack unwinds through main's completion, so a plain bool is enough.
+  bool exitHandlerAnchorHeld_{false};
   // Monotonic generator for HeapFrame::logCoroId (log C<id> tag); atomic so
   // ids stay unique once coroutine slices run on multiple scheduler threads.
   std::atomic<uint64_t> coroLogIdSeq_{0};
@@ -1165,6 +1173,10 @@ class VM {
   bool MnIsDone(HeapFrame *hf);
   void EnqueueRunnable(HeapFrame *hf);
   void FinishCoro(HeapFrame *hf);  // DONE bookkeeping: wake result waiters, release queue ref
+  // Release the exit-handler window anchor FinishCoro installed on main's
+  // frame (no-op when main never reached completion). Called after
+  // RunExitHandlers on every VM::Run exit path.
+  void ReleaseExitHandlerAnchor(HeapFrame *mainCoro);
   // Primitive-state teardown without the ownership bookkeeping (the
   // classify-rethrow path; the queue sweep's FinishCoro completes the rest).
   void FinishCoroTeardownOnly(HeapFrame *hf);

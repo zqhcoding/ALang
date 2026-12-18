@@ -1078,6 +1078,16 @@ void VM::FinishCoro(HeapFrame *hf) {
   // hf->logCoroId / hf->refcount afterwards is a free-then-read (ASan
   // use-after-poison, observed on the M:N pty churn probe).
   const unsigned long long finishCoroId = hf->logCoroId;
+  // Exit-handler window anchor: when the finishing frame is main, the exit
+  // handlers run after the ownership unref below would free it, and the
+  // handler slices' module-var sync resolves its partner through mainCoro_.
+  // Hold one extra unit from here until Run() releases it after
+  // RunExitHandlers; the held flag makes the release a no-op when main never
+  // reached completion (an OOM unwind skips FinishCoro, so no unit to drop).
+  if (hf == mainCoro_) {
+    exitHandlerAnchorHeld_ = true;
+    GcRef(reinterpret_cast<GcHeader *>(hf));
+  }
   const int rcAfter = hf->refcount.load(std::memory_order_relaxed) & ~kInternedFlag;
   hf->queuePinned.store(false, std::memory_order_relaxed);
   GcUnref(reinterpret_cast<GcHeader *>(hf));

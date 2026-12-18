@@ -1,10 +1,12 @@
 # Issue #504: [语言运行时/中] 模块顶层 coScope.run 后作用域对象疑似保留到进程结束
 
-- **分类**: 语言运行时（GC / 未识别的持有者）。
-- **风险**: 中。若属实，作用域对象与其已完成的子帧不可回收，任何模式的显式 collect 都释放不了；
-  在函数内调用则无此现象。
+- **分类**: 语言运行时（GC / 操作数栈残留）。
+- **风险**: 中。模块顶层 `scope.run(...)` 每调用一次在模块帧操作数栈底部滞留一个槽位，把作用域对象
+  钉到进程结束；作用域对象连带其 scopeData 强持有的全部子帧都不可回收，任何模式的显式 collect 都
+  释放不了。函数帧内调用不受影响（帧随函数返回销毁，残留随帧消亡）。
 - **日期**: 2026-12-17
-- **状态**: open（现象来自开发方探针，最小复现尚未固化；持有者未定位）
+- **状态**: tofix（2026-12-18 开发方定位并修复，待审计方验收。修复记录见
+  `reviews/issues/tofix_issue_504.md`）
 
 ## 现象
 
@@ -55,3 +57,28 @@
    命名空间的持有边。
 2. 结合"模块顶层 vs 函数帧内"的唯一差异（子协程根帧的模块全局拷贝发生在两个入口），核对
    RunCoroUntilDone 驱动路径与 slice 驱动路径在完成清理上的差异。
+
+## 定位记录（2026-12-18，帧身份反查 + 操作数栈插桩）
+
+反查工具补帧身份输出后（`gc_diag.cc` 的 `HeapFrameHolderDetail`：生命周期状态、协程 id、栈深、
+具体持有槽位），干净探针（模块顶层 `scope.run(fn)` + `scope = void` + 搅动，目标只在检查函数帧内
+经弱引用升级取得）给出决定性持有者：`heapFrame id=1 state=WAITING frames=2 stackSize=1 [0]=object
+holds frame[0].stack[0]`——持有者是主协程帧，作用域对象位于**模块帧操作数栈位置 0**。此前的"模块
+命名空间持有"与"根结构持有"两类均为探针自身强引用（`s = wp.get()` 的模块变量镜像与审计调用实参）
+造成的假象；refcount=2 与反查边数一致。
+
+操作数栈插桩（临时 stderr 追踪，已移除）逐步锁定：
+
+- `scope.run` 经 `InstCallMethodImm` 的 scopeData 分派进入 `HandleScopeMethod`，入口栈
+  `[scope, fn]`（2 槽）。
+- `HandleScopeMethod("run")` 追加 fn 后调用 `SpawnCoroFromStack(0)`；spawn 消费追加的 fn 后按 `co`
+  指令契约**再压入一个协程句柄槽**（spawn.cc 的 `stack.EmplaceBack(coroSlot)`，是 `co F()` 表达式
+  值的载体）。返回时栈 3 槽。
+- 方法调用完成路径只弹 `argsSize+1`（2 槽）再压入方法自身结果——spawn 的句柄槽成为游离槽，弹出
+  记账整体错位，接收者副本永久留在栈底。净栈效应 +1 与分派器假定的 0 不符。
+
+## 根因与修复方向
+
+`HandleScopeMethod("run")` 复用 `SpawnCoroFromStack` 时未消费 spawn 压入的句柄槽。修复：spawn
+成功返回后立即弹出该槽（异常路径 spawn 不压槽，弹出只走成功路径）；`co` 指令路径按契约消费表达式
+值，不受影响。详见 `reviews/issues/tofix_issue_504.md`。

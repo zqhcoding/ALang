@@ -32,6 +32,8 @@ This file is loaded into every agent session. Detailed reference material lives 
 | **No private machine/dev info in-tree** (see Machine and Developer Privacy) | manual: scrub before commit; `git diff --cached` review |
 | **Repro/probe cases only under `tests/`** (see Repro Case Placement); the `agent/` directory is removed and stays removed | `.githooks/pre-commit` blocks any `agent/**` staging; placement/standalone rules reviewed per commit |
 | **NEVER leave `TODO`/`FIXME`/`XXX` or any pending-work marker in code or comments** (see Code Style); every session closes its work — open defects are tracked in `reviews/issues/` tickets, never in comments | manual: strict, no exemption |
+| **NEVER file an unanalyzed ticket or write unconfirmed ticket info** (see Issue Intake); every ticket states only what was actually run and fully read, and an unfinished investigation is reported to the operator instead of committed as an open ticket | manual: strict, no exemption |
+| **Consult industry best practice before choosing a design or fix** when unsure of the route — look up how established systems solved the same problem, decide the design and implementation from that reference, and avoid asking the user for direction the literature answers | manual: strict, no exemption |
 
 Git hooks are active on any machine after its first `build.sh`/`build.ps1` run (sets
 `core.hooksPath` to `.githooks/`). In a repo that has never been built the hooks are skipped
@@ -391,6 +393,17 @@ VM/compiler/runtime problems found during internal work or reported by downstrea
    when the problem only reproduces inside a host application (e.g. the downstream
    event loop), keep the reproduction commands inline in the ticket instead — never
    commit a driver that needs a sibling checkout or companion app to run.
+5. **Analysis before filing (enforced)**: a ticket is written only after the investigation
+   reached a conclusion the evidence supports — every factual claim in the ticket (counts,
+   states, holders, flag values, reproduction behavior) must come from output the filing
+   session actually ran and fully read, never from an earlier session's summary or an
+   extrapolation. A ticket that states a cause not proven by the listed evidence is
+   wrong information in the ledger, and a defect handed to the operator as "open, cause
+   unknown" after a session that COULD have run the next probe is a mess dump: run the
+   decisive probe first (instrumentation, targeted logging, one more build) and file the
+   measured conclusion, or report to the operator in chat instead of filing. Tickets
+   already committed get corrected in the same session that discovers the error — never
+   left for the reader to discover.
 
 ## Performance Work
 

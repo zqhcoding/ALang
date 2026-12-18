@@ -48,7 +48,10 @@
 
 ## 待审计方
 
-- TSan 构建下跑 callable 弱引用守卫与 gc 聚焦套件（升级与销毁路径的并发协议）。
+- TSan 构建下跑 callable 弱引用守卫与 gc 聚焦套件（升级与销毁路径的并发协议）。现状：callable 在
+  内的弱引用家族七守卫已在 TSan 二进制下通过、零竞争报告（见
+  `reviews/issues/issue_516_tsan_mem_suite_sigsegv_20261218.md` 的记录）；gc 聚焦套件维度随 #516
+  的法证扫描修复恢复可用，待审计方按 `docs/agents/tsan.md` 的流程复核。
 - ASan 构建复跑内存套件。
 
 ## 盘点表收窄（2026-12-18 探针）

@@ -4750,6 +4750,13 @@ void VM::PrepareArguments(Frame &topFrame, const std::vector<Argument> &args) {
   }
 }
 
+void VM::ReleaseExitHandlerAnchor(HeapFrame *mainCoro) {
+  if (exitHandlerAnchorHeld_) {
+    exitHandlerAnchorHeld_ = false;
+    GcUnref(reinterpret_cast<GcHeader *>(mainCoro));
+  }
+}
+
 Result VM::Run(const std::vector<Argument> &args) {
   if (codes().empty()) {
     throw RuntimeError("no executable code", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
@@ -4873,6 +4880,12 @@ Result VM::Run(const std::vector<Argument> &args) {
   mainCoro->queuePinned.store(true, std::memory_order_relaxed);
   readyQueue_.push_back(mainCoro);
   mainCoro_ = mainCoro;
+  // The exit-handler window anchor is installed by FinishCoro when main
+  // completes (see exitHandlerAnchorHeld_): that is the point where the
+  // ownership unref below-in-FinishCoro would otherwise free main's frame,
+  // while the handler slices' module-var sync still resolves its partner
+  // through mainCoro_ after Run() unwinds into the catch paths. The anchor
+  // is released after RunExitHandlers on every exit path below.
   E().frameStack_.clear();
   E().frameDepth_ = 0;
   // Module-API host handshake: a host thread waiting to drive ALang on its
@@ -4895,6 +4908,7 @@ Result VM::Run(const std::vector<Argument> &args) {
     EmergencyReleaseAll();
     ::ReportException(fn, line, 0, 1, "MemoryError", "out of memory");
     RunExitHandlers();
+    ReleaseExitHandlerAnchor(mainCoro);
     exit(EXIT_FAILURE);
   } catch (Exception &ex) {
     if (CoroTraceEnabled()) {
@@ -4918,6 +4932,7 @@ Result VM::Run(const std::vector<Argument> &args) {
       // requeueing themselves on the workers (drain would never finish).
       MnShutdownWorkers(false);
       RunExitHandlers();
+      ReleaseExitHandlerAnchor(mainCoro);
       EmergencyReleaseAll();
       exit(code);
     }
@@ -4968,6 +4983,7 @@ Result VM::Run(const std::vector<Argument> &args) {
     // GC objects and manually-refcounted extensions would leak (ASAN reports).
     MnShutdownWorkers(false);
     RunExitHandlers();
+    ReleaseExitHandlerAnchor(mainCoro);
     EmergencyReleaseAll();
     exit(EXIT_FAILURE);
   } catch (const std::exception &e) {
@@ -4980,14 +4996,19 @@ Result VM::Run(const std::vector<Argument> &args) {
                       "InternalError", e.what());
     MnShutdownWorkers(false);
     RunExitHandlers();
+    ReleaseExitHandlerAnchor(mainCoro);
     EmergencyReleaseAll();
     exit(EXIT_FAILURE);
   }
 
-  // NOTE: RunCoroUntilDone's cleanup GcUnref's (and frees) mainCoro when it
-  // finishes, so its result must come from the return value, never from
-  // reading mainCoro->result after the call (use-after-free).
+  // NOTE: RunCoroUntilDone's cleanup GcUnref's mainCoro when it finishes;
+  // with the exit-handler window anchor FinishCoro installed, that unref
+  // leaves the frame alive (rc 1) until the anchor release below. The result
+  // must still come from the return value, never from reading
+  // mainCoro->result after the call (the frame's slots are torn down at
+  // completion regardless).
   mainCoro_ = nullptr;  // mainCoro was freed above; the sync-partner path must not see a dangling frame
+  ReleaseExitHandlerAnchor(mainCoro);
   // Quiescent pipeline flush (before the scheduler dismantles): the
   // round-deferred data-child pin releases stay pinned until a barrier
   // round, so a script that ends mid-pipeline would carry its last
