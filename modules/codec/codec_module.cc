@@ -2,10 +2,10 @@
 #include "lang_module.h"
 
 static const LangFunctionReg kCodecFunctions[] = {
-  {"decode", CodecDecode, 2, nullptr},
-  {"encode", CodecEncode, 2, nullptr},
-  {"names", CodecNames, 0, nullptr},
-  {nullptr, nullptr, 0, nullptr},
+  {"decode", CodecDecode, nullptr, 2, nullptr},
+  {"encode", CodecEncode, nullptr, 2, nullptr},
+  {"names", CodecNames, nullptr, 0, nullptr},
+  {nullptr, nullptr, nullptr, 0, nullptr},
 };
 
 AL_API int LangModuleInit(LangModuleApi *api) {

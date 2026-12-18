@@ -8,6 +8,21 @@
 #include <cstdlib>
 #include <cstring>
 
+static LangSlot ObjSlot(void *obj) {
+  LangSlot s{};
+  s.type = LANG_SLOT_OBJECT;
+  s.value.objVal = obj;
+  return s;
+}
+
+static LangSlot NewFn(LangModuleApi *api, LangNativeFunc func, void *data, int argCount, const char *const *argNames) {
+  LangSlot out = api->MakeVoid(api);
+  if (api->NewFunction(api, func, data, argCount, argNames, &out) != LANG_OK) {
+    return api->MakeVoid(api);
+  }
+  return out;
+}
+
 // Named parameters for HTTP client functions. Registered via RegisterFunction
 // so callers can use keyword arguments (e.g. http.get(url, timeout=20)).
 static const char *const kHttpGetArgNames[] = {"url", "timeout", "connectTimeout", "verify", "caBundle"};
@@ -40,17 +55,17 @@ static void HttpInitSslDefaults() {
 
 static const char *const kHttpServerNewArgNames[] = {"host", "port", "handler", "cert", "key"};
 static const LangFunctionReg kHttpFunctions[] = {
-  {"get", (LangNativeFunc)HttpGet, 5, kHttpGetArgNames},
-  {"post", (LangNativeFunc)HttpPost, 8, kHttpPostArgNames},
-  {"put", (LangNativeFunc)HttpPut, 7, kHttpBodyArgNames},
-  {"delete", (LangNativeFunc)HttpDelete, 6, kHttpNoBodyArgNames},
-  {"patch", (LangNativeFunc)HttpPatch, 7, kHttpBodyArgNames},
-  {"head", (LangNativeFunc)HttpHead, 6, kHttpNoBodyArgNames},
-  {"options", (LangNativeFunc)HttpOptions, 6, kHttpNoBodyArgNames},
-  {"request", (LangNativeFunc)HttpRequest, 8, kHttpRequestArgNames},
-  {"server", (LangNativeFunc)HttpServerNew, 5, kHttpServerNewArgNames},
-  {"staticFile", (LangNativeFunc)HttpStaticFile, 2, nullptr},
-  {nullptr, nullptr, 0, nullptr},
+  {"get", (LangNativeFunc)HttpGet, nullptr, 5, kHttpGetArgNames},
+  {"post", (LangNativeFunc)HttpPost, nullptr, 8, kHttpPostArgNames},
+  {"put", (LangNativeFunc)HttpPut, nullptr, 7, kHttpBodyArgNames},
+  {"delete", (LangNativeFunc)HttpDelete, nullptr, 6, kHttpNoBodyArgNames},
+  {"patch", (LangNativeFunc)HttpPatch, nullptr, 7, kHttpBodyArgNames},
+  {"head", (LangNativeFunc)HttpHead, nullptr, 6, kHttpNoBodyArgNames},
+  {"options", (LangNativeFunc)HttpOptions, nullptr, 6, kHttpNoBodyArgNames},
+  {"request", (LangNativeFunc)HttpRequest, nullptr, 8, kHttpRequestArgNames},
+  {"server", (LangNativeFunc)HttpServerNew, nullptr, 5, kHttpServerNewArgNames},
+  {"staticFile", (LangNativeFunc)HttpStaticFile, nullptr, 2, nullptr},
+  {nullptr, nullptr, nullptr, 0, nullptr},
 };
 
 AL_API int LangModuleInit(LangModuleApi *api) {
@@ -93,7 +108,8 @@ AL_API int LangModuleInit(LangModuleApi *api) {
 
   // Sweep unconsumed worker-result marshals AND close live servers at VM
   // shutdown (ReleaseAll). The chained finalizer lives in the adapter.
-  api->RegisterObjectMethod(api, api->Module(api), "__finalize", (LangNativeFunc)HttpModuleFinalize, 0, nullptr);
+  api->Set(api, ObjSlot(api->Module(api)), api->MakeString(api, "__finalize", strlen("__finalize")),
+           NewFn(api, (LangNativeFunc)HttpModuleFinalize, nullptr, 0, nullptr), LANG_SET_PUT);
 
   api->RegisterFunctions(api, kHttpFunctions);
 

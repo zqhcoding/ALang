@@ -16854,8 +16854,8 @@ ALang VM 主线程是单线程的，字节码解释执行、JIT 编译、GC 收�
 | **值创建** | `MakeInt` / `MakeFloat` / `MakeBool` / `MakeString` / `MakeVoid` / `MakePtr` / `MakeBytes` | 创建基本类型 Slot（返回值必须由这些函数创建，不能直接以别名方式返回 args[i]，见 §22.4） |
 | **容器协议** | `NewContainer` / `ContainerKind` / `Len` / `Get` / `Set` / `Has` / `Delete` / `Iter` / `Next` | 一套协议覆盖 list/dict/set/plain object：list 的 key 是下标，dict 的 key 是键名，set 的 key 与 value 都是成员，plain object 的 key 是属性名；全部键值都是 LangSlot。`NewContainer` 按种类码创建空容器（`LANG_CONTAINER_NONE` 创建 plain object，属性用属性名作 key 经 `Get`/`Set` 读写）；`Set` 默认消费调用方 pin，`LANG_SET_BORROW` 保留引用、`LANG_SET_APPEND` 走列表追加；`Iter` 返回迭代器、`Next` 逐条产出键值对并触发读事件。`Next` 每次推进释放上一次交接的键值引用（回调作用域纪律，要保留更久需复制或 `RetainObject`）；迭代器槽在创建它的原生调用结束前有效（返回给 VM 或被 `RetainObject` 除外） |
 | **原生迭代器** | `NewIterator` | 将 C 回调（next/destroy 函数对）包装为 ALang 惰性迭代器（`LANG_SLOT_ITERATOR`），for-in 与 `Next` 均可消费 |
-| **函数注册** | `RegisterFunctions` | 按表在模块命名空间注册函数。表的每一行是一个 `LangFunctionReg`（函数名、C 函数、参数个数、参数名数组），以函数名为空的行结尾。`argNames` 为 C 字符串数组，仅位置参数的函数传 `nullptr`；函数名重复或为空时抛出 `RuntimeError` |
-| **对象方法注册** | `RegisterObjectMethod` | 在对象上注册方法（`argNames` 含义同 `LangFunctionReg`） |
+| **函数注册** | `RegisterFunctions` | 按表在模块命名空间注册函数。表的每一行是一个 `LangFunctionReg`（函数名、C 函数、绑定上下文指针、参数个数、参数名数组），以函数名为空的行结尾。行上的 `data` 指针在每次调用时作为原生函数的 `data` 实参传入（模块级状态经它到达函数，不再依赖全局变量）；`argNames` 为 C 字符串数组，仅位置参数的函数传 `nullptr`；函数名重复或为空时抛出 `RuntimeError` |
+| **函数值** | `NewFunction` | 用 C 回调创建函数值（`LANG_SLOT_FUNCTION`）：`NewFunction(api, 回调, data, argCount, argNames, &out)`，`data` 绑定进值并在每次调用时作为 `data` 实参交给回调。典型用法是用 `Set` 把函数值存为对象属性，使其成为方法（调用时 `api->Receiver(api)` 返回该对象）；`argCount`/`argNames` 携带与 `LangFunctionReg` 相同的关键字实参元数据（无命名参数传 `0`/`nullptr`）。回调签名为 `(api, data, args, argc)`，`args` 只读，返回 `LangSlot` |
 | **调用上下文** | `Receiver` / `Module` | 当前原生调用的接收对象（方法调用时是接收者，终结器运行时是被终结的对象，模块级函数和 `LangModuleInit` 期间是模块命名空间）/ 注册当前函数的模块的命名空间 |
 | **函数调用** | `CallFunction` | 调用 ALang 函数（同步，阻塞当前协程） |
 | **函数释放** | `FreeFunction` | 释放函数引用 |
@@ -16897,13 +16897,13 @@ ALang VM 主线程是单线程的，字节码解释执行、JIT 编译、GC 收�
 ```cpp
 #include "lang_module.h"
 
-static LangSlot MyFunc(LangModuleApi *api, LangSlot *args, int argc) {
+static LangSlot MyFunc(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   return api->MakeInt(api, args[0].value.intVal + args[1].value.intVal);
 }
 
 static const LangFunctionReg kMyModuleFunctions[] = {
-    {"my_func", MyFunc, 2, nullptr},
-    {nullptr, nullptr, 0, nullptr},
+    {"my_func", MyFunc, nullptr, 2, nullptr},
+    {nullptr, nullptr, nullptr, 0, nullptr},
 };
 
 AL_API int LangModuleInit(LangModuleApi *api) {
@@ -16946,12 +16946,14 @@ AL_API int LangModuleInit(LangModuleApi *api) {
 每个原生函数的签名必须为：
 
 ```cpp
-LangSlot MyFunction(LangModuleApi *api, LangSlot *args, int argc);
+LangSlot MyFunction(LangModuleApi *api, void *data, const LangSlot *args, int argc);
 ```
 
 参数：
 - `api` — 模块 API 接口指针，用于创建值、操作容器、访问运行时功能
-- `args` — 参数数组，顺序与 ALang 调用侧一致
+- `data` — 注册时绑定的上下文指针（`LangFunctionReg` 行或 `NewFunction` 传入的 `data`），每次调用原样交给函数；不需要上下文时为 `nullptr`
+- `data` — 注册时绑定的上下文指针（`LangFunctionReg` 行或 `NewFunction` 传入的 `data`），每次调用原样交给函数；不需要上下文时为 `nullptr`
+- `args` — 只读参数数组，顺序与 ALang 调用侧一致
 - `argc` — 参数个数
 
 返回值：`LangSlot` 结构体，表示函数返回的值。
@@ -17005,7 +17007,7 @@ C-string 指针无法表达长度）。VM 在分期原生调用参数（`Convert
 
 ```cpp
 // ✓ 正确：通过 Make* 工厂函数创建返回值
-static LangSlot MyFunc(LangModuleApi *api, LangSlot *args, int argc) {
+static LangSlot MyFunc(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   return api->MakeInt(api, 42);                          // 整数
   return api->MakeFloat(api, 3.14);                      // 浮点
   return api->MakeString(api, "hello");                  // 字符串
@@ -17022,7 +17024,7 @@ static LangSlot MyFunc(LangModuleApi *api, LangSlot *args, int argc) {
 
 ```cpp
 // ✗ 错误：直接返回 args[i]
-static LangSlot BadReturn(LangModuleApi *api, LangSlot *args, int argc) {
+static LangSlot BadReturn(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc > 0 && args[0].type == LANG_SLOT_OBJECT) {
     return args[0];  // 直接复制 LangSlot，绕过了引用计数管理！
   }
@@ -17077,7 +17079,7 @@ api->Set(api, ObjSlot(matchObj), api->MakeString(api, "re", strlen("re")), selfS
 如果需要返回参数值，必须通过 `Make*` 创建新值：
 
 ```cpp
-static LangSlot ReturnArgSafely(LangModuleApi *api, LangSlot *args, int argc) {
+static LangSlot ReturnArgSafely(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 1) return api->MakeVoid(api);
 
   switch (args[0].type) {
@@ -17103,7 +17105,7 @@ static LangSlot ReturnArgSafely(LangModuleApi *api, LangSlot *args, int argc) {
 #### 创建对象并设置属性
 
 ```cpp
-static LangSlot MakePerson(LangModuleApi *api, LangSlot *args, int argc) {
+static LangSlot MakePerson(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   LangSlot obj = api->NewContainer(api, LANG_CONTAINER_NONE);
   api->Set(api, obj, api->MakeString(api, "name", strlen("name")), api->MakeString(api, "Alice", strlen("Alice")), LANG_SET_PUT);
   api->Set(api, obj, api->MakeString(api, "age", strlen("age")), api->MakeInt(api, 30), LANG_SET_PUT);
@@ -17114,7 +17116,7 @@ static LangSlot MakePerson(LangModuleApi *api, LangSlot *args, int argc) {
 #### 创建列表
 
 ```cpp
-static LangSlot MakeNumberList(LangModuleApi *api, LangSlot *args, int argc) {
+static LangSlot MakeNumberList(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   long n = (argc > 0 && args[0].type == LANG_SLOT_INT) ? args[0].value.intVal : 10;
   LangSlot list = api->NewContainer(api, LANG_CONTAINER_LIST);
   for (long i = 0; i < n; ++i) {
@@ -17127,7 +17129,7 @@ static LangSlot MakeNumberList(LangModuleApi *api, LangSlot *args, int argc) {
 #### 创建字典
 
 ```cpp
-static LangSlot MakeConfig(LangModuleApi *api, LangSlot *args, int argc) {
+static LangSlot MakeConfig(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   LangSlot dict = api->NewContainer(api, LANG_CONTAINER_DICT);
   api->Set(api, dict, api->MakeString(api, "host"), api->MakeString(api, "localhost"), LANG_SET_PUT);
   api->Set(api, dict, api->MakeString(api, "port"), api->MakeInt(api, 8080), LANG_SET_PUT);
@@ -17138,7 +17140,7 @@ static LangSlot MakeConfig(LangModuleApi *api, LangSlot *args, int argc) {
 #### 创建集合
 
 ```cpp
-static LangSlot MakeIdSet(LangModuleApi *api, LangSlot *args, int argc) {
+static LangSlot MakeIdSet(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   LangSlot set = api->NewContainer(api, LANG_CONTAINER_SET);
   for (long i = 1; i <= 3; ++i) {
     LangSlot member = api->MakeInt(api, i);
@@ -17200,7 +17202,7 @@ fs/json 错误辅助函数）。后台线程/任务对象中的原生缓冲区�
 模块可以通过 `api->CallFunction` 调用 ALang 函数：
 
 ```cpp
-static LangSlot CallLangFunc(LangModuleApi *api, LangSlot *args, int argc) {
+static LangSlot CallLangFunc(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   // args[0] 是一个 ALang 函数
   LangSlot func = LangSlot fnResult{};
   api->MakeFunction(api, args[0], &fnResult);
@@ -17336,7 +17338,7 @@ static LangSlot SafeDivide(LangModuleApi *api, LangSlot *args, int argc) {
 #include "lang_module.h"
 #include <cstring>
 
-static LangSlot Hello(LangModuleApi *api, LangSlot *args, int argc) {
+static LangSlot Hello(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   const char *name = (argc > 0 && args[0].type == LANG_SLOT_STRING)
                      ? args[0].value.strVal : "world";
   char buf[256];
@@ -17344,7 +17346,7 @@ static LangSlot Hello(LangModuleApi *api, LangSlot *args, int argc) {
   return api->MakeString(api, buf, strlen(buf));
 }
 
-static LangSlot MakePerson(LangModuleApi *api, LangSlot *args, int argc) {
+static LangSlot MakePerson(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   LangSlot obj = api->NewContainer(api, LANG_CONTAINER_NONE);
   api->Set(api, obj, api->MakeString(api, "name", strlen("name")),
            (argc > 0) ? args[0] : api->MakeString(api, "unknown", strlen("unknown")), LANG_SET_PUT);
@@ -17353,9 +17355,9 @@ static LangSlot MakePerson(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 static const LangFunctionReg kExampleFunctions[] = {
-    {"hello", Hello, 1, nullptr},
-    {"makePerson", MakePerson, 1, nullptr},
-    {nullptr, nullptr, 0, nullptr},
+    {"hello", Hello, nullptr, 1, nullptr},
+    {"makePerson", MakePerson, nullptr, 1, nullptr},
+    {nullptr, nullptr, nullptr, 0, nullptr},
 };
 
 AL_API int LangModuleInit(LangModuleApi *api) {

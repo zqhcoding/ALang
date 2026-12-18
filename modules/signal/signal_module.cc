@@ -302,7 +302,7 @@ void OnSignalDelivery(void *) {
   }
 }
 
-bool IsListArg(LangModuleApi *api, LangSlot *slot) {
+bool IsListArg(LangModuleApi *api, const LangSlot *slot) {
   return slot->type == LANG_SLOT_OBJECT && api->ContainerKind(api, slot->value.objVal) == LANG_CONTAINER_LIST;
 }
 
@@ -561,7 +561,7 @@ bool OnSignalArrived(int signum) {
 
 namespace {
 
-LangSlot SigEnableSignals(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot SigEnableSignals(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 1 || !IsListArg(api, &args[0])) {
     api->ThrowTypedError(api, "TypeError", "signal.EnableSignals requires a list of signal names");
     return api->MakeVoid(api);
@@ -618,7 +618,7 @@ LangSlot SigEnableSignals(LangModuleApi *api, LangSlot *args, int argc) {
   return api->MakeVoid(api);
 }
 
-LangSlot SigDisableSignals(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot SigDisableSignals(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 1 || !IsListArg(api, &args[0])) {
     api->ThrowTypedError(api, "TypeError", "signal.DisableSignals requires a list of signal names");
     return api->MakeVoid(api);
@@ -646,7 +646,7 @@ LangSlot SigDisableSignals(LangModuleApi *api, LangSlot *args, int argc) {
   return api->MakeVoid(api);
 }
 
-LangSlot SigWaitSignal(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot SigWaitSignal(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   // Resume path: the VM re-entered this native function after CoroUnblock.
   if (api->Coro(api)->ResumeContext(api) != nullptr) {
     auto *w = static_cast<SignalWaiter *>(api->Coro(api)->ResumeContext(api));
@@ -787,7 +787,7 @@ LangSlot SigWaitSignal(LangModuleApi *api, LangSlot *args, int argc) {
   return api->MakeVoid(api);
 }
 
-LangSlot SigNumber(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot SigNumber(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_STRING || args[0].value.strVal == nullptr) {
     api->ThrowTypedError(api, "TypeError", "signal.Number requires a signal name string");
     return api->MakeInt(api, 0);
@@ -802,7 +802,7 @@ LangSlot SigNumber(LangModuleApi *api, LangSlot *args, int argc) {
   return api->MakeInt(api, num);
 }
 
-LangSlot SigNames(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot SigNames(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   LangSlot list = api->NewContainer(api, LANG_CONTAINER_LIST);
   for (const std::string &name : WaitableSignalNames()) {
     LangSlot elem = api->MakeString(api, name.data(), name.size());
@@ -816,12 +816,12 @@ LangSlot SigNames(LangModuleApi *api, LangSlot *args, int argc) {
 }  // namespace alsignal
 
 static const LangFunctionReg kSignalFunctions[] = {
-  {"enableSignals", alsignal::SigEnableSignals, -1, nullptr},
-  {"disableSignals", alsignal::SigDisableSignals, -1, nullptr},
-  {"waitSignal", alsignal::SigWaitSignal, -1, nullptr},
-  {"number", alsignal::SigNumber, -1, nullptr},
-  {"names", alsignal::SigNames, 0, nullptr},
-  {nullptr, nullptr, 0, nullptr},
+  {"enableSignals", alsignal::SigEnableSignals, nullptr, -1, nullptr},
+  {"disableSignals", alsignal::SigDisableSignals, nullptr, -1, nullptr},
+  {"waitSignal", alsignal::SigWaitSignal, nullptr, -1, nullptr},
+  {"number", alsignal::SigNumber, nullptr, -1, nullptr},
+  {"names", alsignal::SigNames, nullptr, 0, nullptr},
+  {nullptr, nullptr, nullptr, 0, nullptr},
 };
 
 AL_API int LangModuleInit(LangModuleApi *api) {

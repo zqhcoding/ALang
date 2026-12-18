@@ -642,7 +642,7 @@ struct KVPair {
   std::string value;
 };
 
-static void EncodeValue(LangModuleApi *api, LangSlot *slot, const std::string &unit, int depth, bool sortKeys,
+static void EncodeValue(LangModuleApi *api, const LangSlot *slot, const std::string &unit, int depth, bool sortKeys,
                         std::vector<const void *> &seen, std::string &out);
 
 // Throw ValueError when a container re-entered itself during encoding.
@@ -785,7 +785,7 @@ static void ListElemToString(LangModuleApi *api, LangSlot *elem, void *userCtx) 
   }
 }
 
-static void EncodeValue(LangModuleApi *api, LangSlot *slot, const std::string &unit, int depth, bool sortKeys,
+static void EncodeValue(LangModuleApi *api, const LangSlot *slot, const std::string &unit, int depth, bool sortKeys,
                         std::vector<const void *> &seen, std::string &out) {
   if (depth >= kMaxEncodeDepth) {
     api->ThrowTypedError(api, "ValueError", "stringify: nesting deeper than 1000 levels");
@@ -935,7 +935,7 @@ static void EncodeValue(LangModuleApi *api, LangSlot *slot, const std::string &u
 // Module functions
 // ============================================================
 
-LangSlot JsonParse(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot JsonParse(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "parse requires a string argument");
     return api->MakeVoid(api);
@@ -1061,7 +1061,7 @@ LangSlot JsonParse(LangModuleApi *api, LangSlot *args, int argc) {
   return result;
 }
 
-LangSlot JsonStringify(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot JsonStringify(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 1) {
     api->ThrowTypedError(api, "TypeError", "stringify requires a value argument");
     return api->MakeString(api, "", 0);
@@ -1105,9 +1105,13 @@ LangSlot JsonStringify(LangModuleApi *api, LangSlot *args, int argc) {
   return api->MakeString(api, out.data(), out.size());
 }
 
-LangSlot JsonDumps(LangModuleApi *api, LangSlot *args, int argc) { return JsonStringify(api, args, argc); }
+LangSlot JsonDumps(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
+  return JsonStringify(api, data, args, argc);
+}
 
-LangSlot JsonLoads(LangModuleApi *api, LangSlot *args, int argc) { return JsonParse(api, args, argc); }
+LangSlot JsonLoads(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
+  return JsonParse(api, data, args, argc);
+}
 
 void JsonEncodeValueWithUnit(LangModuleApi *api, LangSlot *slot, const std::string &unit, int depth, std::string &out) {
   std::vector<const void *> seen;

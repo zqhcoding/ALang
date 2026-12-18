@@ -15,19 +15,19 @@ static const char *const kSocketTcpRecvBytesArgNames[] = {"conn", "maxBytes", "t
 static const char *const kSocketUdpRecvFromArgNames[] = {"handle", "timeout"};
 
 static const LangFunctionReg kSocketFunctions[] = {
-  {"dnsResolve", (LangNativeFunc)SocketDnsResolve, 1, nullptr},
-  {"tcpListen", (LangNativeFunc)SocketTcpListen, 3, kSocketTcpListenArgNames},
-  {"tcpAccept", (LangNativeFunc)SocketTcpAccept, 2, kSocketTcpAcceptArgNames},
-  {"tcpConnect", (LangNativeFunc)SocketTcpConnect, 3, kSocketTcpConnectArgNames},
-  {"tcpSend", (LangNativeFunc)SocketTcpSend, 2, nullptr},
-  {"tcpRecv", (LangNativeFunc)SocketTcpRecv, 2, kSocketTcpRecvArgNames},
-  {"tcpRecvBytes", (LangNativeFunc)SocketTcpRecvBytes, 3, kSocketTcpRecvBytesArgNames},
-  {"tcpClose", (LangNativeFunc)SocketTcpClose, 1, nullptr},
-  {"udpBind", (LangNativeFunc)SocketUdpBind, 2, nullptr},
-  {"udpSendTo", (LangNativeFunc)SocketUdpSendto, 4, nullptr},
-  {"udpRecvFrom", (LangNativeFunc)SocketUdpRecvfrom, 2, kSocketUdpRecvFromArgNames},
-  {"udpClose", (LangNativeFunc)SocketUdpClose, 1, nullptr},
-  {nullptr, nullptr, 0, nullptr},
+  {"dnsResolve", (LangNativeFunc)SocketDnsResolve, nullptr, 1, nullptr},
+  {"tcpListen", (LangNativeFunc)SocketTcpListen, nullptr, 3, kSocketTcpListenArgNames},
+  {"tcpAccept", (LangNativeFunc)SocketTcpAccept, nullptr, 2, kSocketTcpAcceptArgNames},
+  {"tcpConnect", (LangNativeFunc)SocketTcpConnect, nullptr, 3, kSocketTcpConnectArgNames},
+  {"tcpSend", (LangNativeFunc)SocketTcpSend, nullptr, 2, nullptr},
+  {"tcpRecv", (LangNativeFunc)SocketTcpRecv, nullptr, 2, kSocketTcpRecvArgNames},
+  {"tcpRecvBytes", (LangNativeFunc)SocketTcpRecvBytes, nullptr, 3, kSocketTcpRecvBytesArgNames},
+  {"tcpClose", (LangNativeFunc)SocketTcpClose, nullptr, 1, nullptr},
+  {"udpBind", (LangNativeFunc)SocketUdpBind, nullptr, 2, nullptr},
+  {"udpSendTo", (LangNativeFunc)SocketUdpSendto, nullptr, 4, nullptr},
+  {"udpRecvFrom", (LangNativeFunc)SocketUdpRecvfrom, nullptr, 2, kSocketUdpRecvFromArgNames},
+  {"udpClose", (LangNativeFunc)SocketUdpClose, nullptr, 1, nullptr},
+  {nullptr, nullptr, nullptr, 0, nullptr},
 };
 
 AL_API int LangModuleInit(LangModuleApi *api) {

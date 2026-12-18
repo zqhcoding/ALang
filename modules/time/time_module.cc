@@ -3,19 +3,19 @@
 #include "blocking_queue.h"
 
 static const LangFunctionReg kTimeFunctions[] = {
-  {"time", TimeTime, 0, nullptr},
-  {"timeMs", TimeTimeMs, 0, nullptr},
-  {"timeNs", TimeTimeNs, 0, nullptr},
-  {"sleep", TimeSleep, 1, nullptr},
-  {"strftime", TimeStrftime, 2, nullptr},
-  {"localTime", TimeLocaltime, 1, nullptr},
-  {"gmTime", TimeGmtime, 1, nullptr},
-  {"clock", TimeClock, 0, nullptr},
-  {"monotonic", TimeMonotonic, 0, nullptr},
-  {"monotonicMs", TimeMonotonicMs, 0, nullptr},
-  {"monotonicNs", TimeMonotonicNs, 0, nullptr},
-  {"now", TimeNow, 0, nullptr},
-  {nullptr, nullptr, 0, nullptr},
+  {"time", TimeTime, nullptr, 0, nullptr},
+  {"timeMs", TimeTimeMs, nullptr, 0, nullptr},
+  {"timeNs", TimeTimeNs, nullptr, 0, nullptr},
+  {"sleep", TimeSleep, nullptr, 1, nullptr},
+  {"strftime", TimeStrftime, nullptr, 2, nullptr},
+  {"localTime", TimeLocaltime, nullptr, 1, nullptr},
+  {"gmTime", TimeGmtime, nullptr, 1, nullptr},
+  {"clock", TimeClock, nullptr, 0, nullptr},
+  {"monotonic", TimeMonotonic, nullptr, 0, nullptr},
+  {"monotonicMs", TimeMonotonicMs, nullptr, 0, nullptr},
+  {"monotonicNs", TimeMonotonicNs, nullptr, 0, nullptr},
+  {"now", TimeNow, nullptr, 0, nullptr},
+  {nullptr, nullptr, nullptr, 0, nullptr},
 };
 
 AL_API int LangModuleInit(LangModuleApi *api) {

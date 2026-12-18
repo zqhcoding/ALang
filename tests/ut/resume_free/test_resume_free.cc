@@ -224,7 +224,7 @@ void FreeStubApi(LangModuleApi *api) {
   g_bytesBuffers.clear();
 }
 
-using NativeFn = LangSlot (*)(LangModuleApi *, LangSlot *, int);
+using NativeFn = LangSlot (*)(LangModuleApi *, void *, const LangSlot *, int);
 
 // Leak gate: a context the resume branch was responsible for must be released
 // by the time the call surfaces (throw or return). Under ASan a freed chunk
@@ -248,7 +248,7 @@ void PtyResumeErrorCase(LangModuleApi *api, NativeFn fn, const char *tag) {
   bool threw = false;
   std::string what;
   try {
-    fn(api, nullptr, 0);
+    fn(api, nullptr, nullptr, 0);
   } catch (const ResumeThrow &e) {
     threw = true;
     what = e.what();
@@ -266,7 +266,7 @@ void PtyResumeResultCase(LangModuleApi *api, NativeFn fn, bool bytes, const char
   ctx->resultStr = strdup(payload);
   ctx->resultStrLen = len;
   g_resumeContext = ctx;
-  LangSlot r = fn(api, nullptr, 0);
+  LangSlot r = fn(api, nullptr, nullptr, 0);
   if (bytes) {
     CHECK(r.type == LANG_SLOT_BYTES);
     if (r.type == LANG_SLOT_BYTES) {
@@ -290,7 +290,7 @@ void PtyResumeResultCase(LangModuleApi *api, NativeFn fn, bool bytes, const char
 void PtyResumeEmptyCase(LangModuleApi *api, NativeFn fn, bool bytes) {
   auto *ctx = static_cast<PtyAsyncContext *>(calloc(1, sizeof(PtyAsyncContext)));
   g_resumeContext = ctx;
-  LangSlot r = fn(api, nullptr, 0);
+  LangSlot r = fn(api, nullptr, nullptr, 0);
   if (bytes) {
     CHECK(r.type == LANG_SLOT_BYTES);
     if (r.type == LANG_SLOT_BYTES) {
@@ -315,7 +315,7 @@ void OsResumeErrorCase(LangModuleApi *api) {
   bool threw = false;
   std::string what;
   try {
-    OsSystem(api, nullptr, 0);
+    OsSystem(api, nullptr, nullptr, 0);
   } catch (const ResumeThrow &e) {
     threw = true;
     what = e.what();
@@ -331,7 +331,7 @@ void OsResumeResultCase(LangModuleApi *api) {
   auto *ctx = static_cast<OsAsyncContext *>(calloc(1, sizeof(OsAsyncContext)));
   ctx->resultInt = 7;
   g_resumeContext = ctx;
-  LangSlot r = OsSystem(api, nullptr, 0);
+  LangSlot r = OsSystem(api, nullptr, nullptr, 0);
   CHECK(r.type == LANG_SLOT_INT);
   if (r.type == LANG_SLOT_INT) {
     CHECK(r.value.intVal == 7);
@@ -350,7 +350,7 @@ void FsWriteRecordedErrorCase(LangModuleApi *api, const char *errorType, const s
   bool threw = false;
   std::string what;
   try {
-    FsWriteFile(api, nullptr, 0);
+    FsWriteFile(api, nullptr, nullptr, 0);
   } catch (const ResumeThrow &e) {
     threw = true;
     what = e.what();
@@ -370,7 +370,7 @@ void FsWritePartialWriteCase(LangModuleApi *api) {
   bool threw = false;
   std::string what;
   try {
-    FsWriteFile(api, nullptr, 0);
+    FsWriteFile(api, nullptr, nullptr, 0);
   } catch (const ResumeThrow &e) {
     threw = true;
     what = e.what();
@@ -388,7 +388,7 @@ void FsWriteSuccessCase(LangModuleApi *api) {
   g_resumeContext = ctx;
   bool threw = false;
   try {
-    FsWriteFile(api, nullptr, 0);
+    FsWriteFile(api, nullptr, nullptr, 0);
   } catch (...) {
     threw = true;
   }
@@ -404,7 +404,7 @@ void FsCopyIoErrorCase(LangModuleApi *api) {
   bool threw = false;
   std::string what;
   try {
-    FsCopy(api, nullptr, 0);
+    FsCopy(api, nullptr, nullptr, 0);
   } catch (const ResumeThrow &e) {
     threw = true;
     what = e.what();
@@ -422,7 +422,7 @@ void FsCopySuccessCase(LangModuleApi *api) {
   g_resumeContext = ctx;
   bool threw = false;
   try {
-    FsCopy(api, nullptr, 0);
+    FsCopy(api, nullptr, nullptr, 0);
   } catch (...) {
     threw = true;
   }
@@ -442,7 +442,7 @@ void OsSpawnWriteErrorCase(LangModuleApi *api) {
   g_resumeContext = ctx;
   bool threw = false;
   try {
-    OsSpawnWrite(api, nullptr, 0);
+    OsSpawnWrite(api, nullptr, nullptr, 0);
   } catch (...) {
     threw = true;
   }
@@ -456,7 +456,7 @@ void OsSpawnWriteSuccessCase(LangModuleApi *api) {
   g_resumeContext = ctx;
   bool threw = false;
   try {
-    OsSpawnWrite(api, nullptr, 0);
+    OsSpawnWrite(api, nullptr, nullptr, 0);
   } catch (...) {
     threw = true;
   }

@@ -47,6 +47,21 @@
 #include <chrono>
 #include <thread>
 
+static LangSlot ObjSlot(void *obj) {
+  LangSlot s{};
+  s.type = LANG_SLOT_OBJECT;
+  s.value.objVal = obj;
+  return s;
+}
+
+static LangSlot NewFn(LangModuleApi *api, LangNativeFunc func, void *data, int argCount, const char *const *argNames) {
+  LangSlot out = api->MakeVoid(api);
+  if (api->NewFunction(api, func, data, argCount, argNames, &out) != LANG_OK) {
+    return api->MakeVoid(api);
+  }
+  return out;
+}
+
 struct HttpMarshalCtx {
   LangModuleApi *api;
   HttpHvCallback userCb;
@@ -96,7 +111,7 @@ static void HttpMarshalCallback(LangModuleApi *, void *ctx) {
   delete m;
 }
 
-LangSlot HttpHvPendingMarshalSweep(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot HttpHvPendingMarshalSweep(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   (void)args;
   (void)argc;
   // Join one-shot request workers first: unlike the blocking fs queue, an
@@ -131,7 +146,8 @@ LangSlot HttpHvPendingMarshalSweep(LangModuleApi *api, LangSlot *args, int argc)
 // Register the namespace __finalize that sweeps unconsumed marshal ctxs at VM
 // shutdown. Called once from module init.
 void HttpHvRegisterShutdownSweep(LangModuleApi *api) {
-  api->RegisterObjectMethod(api, api->Receiver(api), "__finalize", HttpHvPendingMarshalSweep, 0, nullptr);
+  api->Set(api, ObjSlot(api->Receiver(api)), api->MakeString(api, "__finalize", strlen("__finalize")),
+           NewFn(api, HttpHvPendingMarshalSweep, nullptr, 0, nullptr), LANG_SET_PUT);
 }
 
 void HttpHvResultFree(HttpHvResult *result) {

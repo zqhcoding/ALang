@@ -44,6 +44,7 @@ void VM::InstDoCall(ssize_t offset) {
   if (funcNameSlot.Type() == SlotNativeFunc) {
     auto nativeFunc = reinterpret_cast<LangNativeFunc>(funcNameSlot.GetNativeFunc()->func);
     auto *apiStruct = static_cast<LangModuleApi *>(funcNameSlot.GetNativeFunc()->api);
+    void *nativeData = funcNameSlot.GetNativeFunc()->data;
 
     // Convert stack Slots to LangSlot array
     LangSlotScopeGuard lsg;
@@ -55,7 +56,8 @@ void VM::InstDoCall(ssize_t offset) {
 
     bool yielded = false;
     GateNativeCall(funcNameSlot.GetNativeFunc(), langArgs.data(), static_cast<int>(argsSize));
-    Slot vmResult = CallNative(nativeFunc, apiStruct, langArgs.data(), static_cast<int>(argsSize), &yielded);
+    Slot vmResult =
+      CallNative(nativeFunc, apiStruct, nativeData, langArgs.data(), static_cast<int>(argsSize), &yielded);
     if (yielded) {
       // CallNative rewound PC; func + args stay on the stack for re-dispatch.
       return;
@@ -133,7 +135,8 @@ void VM::InstDoCall(ssize_t offset) {
   }
 }
 
-Slot VM::CallNative(LangNativeFunc nativeFunc, LangModuleApi *apiStruct, LangSlot *langArgs, int argc, bool *yielded) {
+Slot VM::CallNative(LangNativeFunc nativeFunc, LangModuleApi *apiStruct, void *data, LangSlot *langArgs, int argc,
+                    bool *yielded) {
   *yielded = false;
   // Receiver discipline: the caller's api struct carries the per-invocation
   // receiver (kw method calls) or the module namespace (namespace-level
@@ -183,7 +186,7 @@ Slot VM::CallNative(LangNativeFunc nativeFunc, LangModuleApi *apiStruct, LangSlo
   LangSlot resultSlot;
   LOG_D << "NATIVE-CALL> CallNative native=" << (void *)nativeFunc << " argc=" << argc << CoroTag();
   try {
-    resultSlot = nativeFunc(apiStruct, langArgs, argc);
+    resultSlot = nativeFunc(apiStruct, data, langArgs, argc);
   } catch (const Exception &) {
     LOG_D << "NATIVE-CALL< CallNative THREW native=" << (void *)nativeFunc << CoroTag();
     // Designed ALang error flow (api->ThrowTypedError & friends): rethrow as-is.
@@ -341,7 +344,7 @@ Slot VM::CallNativeKw(NativeFuncExt *nativeFuncExt, const std::vector<Slot> &pos
     langArgs[i] = ConvertVmSlotToLangSlot(this, initArgs[i]);
   }
 
-  return CallNative(nativeFunc, apiStruct, langArgs.data(), static_cast<int>(paramsSize), yielded);
+  return CallNative(nativeFunc, apiStruct, nativeFuncExt->data, langArgs.data(), static_cast<int>(paramsSize), yielded);
 }
 
 // Call function with keyword args. offset = (posCount << 20) | kwPairCount
@@ -915,7 +918,7 @@ Slot VM::CallSlotFunction(const Slot &funcSlot, const std::vector<Slot> &args) {
     GateNativeCall(nf, args.data(), args.size());
     LangModuleApi *api = reinterpret_cast<LangModuleApi *>(nf->api);
     LangNativeFunc nativeFunc = reinterpret_cast<LangNativeFunc>(nf->func);
-    Slot result = CallNative(nativeFunc, api, langArgs.data(), static_cast<int>(langArgs.size()), &yielded);
+    Slot result = CallNative(nativeFunc, api, nf->data, langArgs.data(), static_cast<int>(langArgs.size()), &yielded);
     return result;
   } else if (funcSlot.Type() == SlotFunction) {
     CallableExt *callable = funcSlot.GetCallable();
@@ -1972,6 +1975,7 @@ void VM::InstCallMethod(ssize_t offset) {
     if (foundAttr.Type() == SlotNativeFunc) {
       auto nativeFunc = reinterpret_cast<LangNativeFunc>(foundAttr.GetNativeFunc()->func);
       auto *apiStruct = static_cast<LangModuleApi *>(foundAttr.GetNativeFunc()->api);
+      void *nativeData = foundAttr.GetNativeFunc()->data;
       // Capability gate + quotas before arg conversion (module-method native
       // path). The gate runs when the policy is on; the fs write-size quota
       // also applies to ungated runs, so the args render whenever either is
@@ -2041,7 +2045,7 @@ void VM::InstCallMethod(ssize_t offset) {
       LOG_D << "NATIVE-CALL> CallMethod name=" << methodName << " native=" << (void *)nativeFunc << " argc=" << argsSize
             << CoroTag();
       try {
-        resultSlot = nativeFunc(apiStruct, langArgs.data(), static_cast<int>(argsSize));
+        resultSlot = nativeFunc(apiStruct, nativeData, langArgs.data(), static_cast<int>(argsSize));
       } catch (const Exception &) {
         LOG_D << "NATIVE-CALL< CallMethod THREW name=" << methodName << CoroTag();
         // Designed ALang error flow: rethrow as-is.

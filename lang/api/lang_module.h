@@ -152,13 +152,17 @@ typedef struct LangBytesBuffer {
 typedef struct LangFuncRef LangFuncRef;
 
 // ---------- Native function signature ----------
-// Receives: api pointer, argument array, argument count.
+// Receives: api pointer, the data pointer bound at registration (NewFunction
+// or the LangFunctionReg row), the read-only argument array, argument count.
 // Returns a LangSlot value.
-typedef LangSlot (*LangNativeFunc)(struct LangModuleApi *api, LangSlot *args, int argc);
+typedef LangSlot (*LangNativeFunc)(struct LangModuleApi *api, void *data, const LangSlot *args, int argc);
 
 // ---------- Function registration table ----------
 // One row per module-level function. A table ends with a row whose name is
-// nullptr. argNames is an array of argCount C-strings in declaration order
+// nullptr. data is the context pointer handed to the function as its data
+// argument on every call (module-local state reaches the function through
+// this pointer instead of globals); pass nullptr when the function needs no
+// context. argNames is an array of argCount C-strings in declaration order
 // and enables keyword arguments at call sites; pass nullptr when the
 // function takes no named parameters. The name and argument-name strings
 // are copied while RegisterFunctions runs, so they only need to stay valid
@@ -166,6 +170,7 @@ typedef LangSlot (*LangNativeFunc)(struct LangModuleApi *api, LangSlot *args, in
 typedef struct LangFunctionReg {
   const char *name;
   LangNativeFunc func;
+  void *data;
   int argCount;
   const char *const *argNames;
 } LangFunctionReg;
@@ -454,13 +459,6 @@ struct LangModuleApi {
   // functions before the offending row stay registered.
   void (*RegisterFunctions)(LangModuleApi *api, const LangFunctionReg *regs);
 
-  // Register a native function as a method on an arbitrary object, WITH
-  // parameter names. Similar to RegisterFunctions but for any object, not
-  // just the module namespace. When called as obj.method(args...),
-  // api->Receiver(api) returns obj. argNames follows LangFunctionReg.
-  void (*RegisterObjectMethod)(LangModuleApi *api, void *obj, const char *name, LangNativeFunc func, int argCount,
-                               const char *const *argNames);
-
   // === Value construction ===
 
   // Create LangSlot values from primitive types
@@ -565,7 +563,7 @@ struct LangModuleApi {
   // slot is then meaningless and must not be used as a value). A negative
   // argc throws a TypeError instead of asking the allocator for a huge
   // argument vector.
-  LangSlot (*SpawnFunctionCoro)(LangModuleApi *api, LangSlot func, LangSlot *args, int argc, void *onCompleteCtx,
+  LangSlot (*SpawnFunctionCoro)(LangModuleApi *api, LangSlot func, const LangSlot *args, int argc, void *onCompleteCtx,
                                 void (*onComplete)(void *ctx, LangSlot *result, bool faulted));
 
   // Process-wide VM teardown latch for detached background threads: a
@@ -577,6 +575,20 @@ struct LangModuleApi {
   bool (*IsVmShuttingDown)(LangModuleApi *api);
 
   // === ALang function calls from native code ===
+
+  // Create a native function value: the value is a LANG_SLOT_FUNCTION slot
+  // that ALang code calls like any function (typically stored on an object
+  // with Set, making it a method - api->Receiver(api) then returns the
+  // object during the call). data is bound into the value and handed to
+  // func as its data argument on every call. argCount/argNames carry the
+  // same keyword-argument metadata as LangFunctionReg (pass 0/nullptr when
+  // the function takes no named parameters; the strings are copied). On
+  // success LANG_OK is returned and the new slot is delivered through out;
+  // a null func yields LANG_INVALID_ARG and a void out slot. The value
+  // stays alive while the stored attribute or holder keeps it, and is
+  // released with FreeFunction when handed out unconsumed.
+  LangStatus (*NewFunction)(LangModuleApi *api, LangNativeFunc func, void *data, int argCount,
+                            const char *const *argNames, LangSlot *out);
 
   // Create a function reference from a LangSlot obtained from arguments.
   // The new LangSlot (type LANG_SLOT_FUNCTION) is delivered through out and
@@ -593,7 +605,7 @@ struct LangModuleApi {
   // slots' handout pins drop. Build fresh slots per call; CallModuleFunction
   // is the borrow-safe variant.
   // Must be called on the main VM thread (not from libhv worker threads).
-  LangSlot (*CallFunction)(LangModuleApi *api, LangSlot func, LangSlot *args, int argc);
+  LangSlot (*CallFunction)(LangModuleApi *api, LangSlot func, const LangSlot *args, int argc);
 
   // Free a function reference created by MakeFunction. Idempotent-safe: a
   // reference another release path already consumed is skipped.
@@ -668,7 +680,7 @@ struct LangModuleApi {
   // OWNERSHIP: 'args' is a BORROW - the callee receives deep copies (fresh
   // string/bytes/function/object resources) and the caller's array stays
   // intact for reuse across calls; CallFunction is the consuming variant.
-  LangSlot (*CallModuleFunction)(LangModuleApi *api, const char *moduleName, const char *funcName, LangSlot *args,
+  LangSlot (*CallModuleFunction)(LangModuleApi *api, const char *moduleName, const char *funcName, const LangSlot *args,
                                  int argc);
 
   // === Execution governance (capability gate + quotas) ===

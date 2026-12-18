@@ -27,19 +27,19 @@ static void RegisterFlag(LangModuleApi *api, const char *name, long value) {
 
 static const LangFunctionReg kReFunctions[] = {
   // Register module-level functions
-  {"match", ReMatch, 2, nullptr},
-  {"fullMatch", ReFullMatch, 2, nullptr},
-  {"search", ReSearch, 2, nullptr},
-  {"findAll", ReFindAll, 2, nullptr},
-  {"findIter", ReFindIter, 2, nullptr},
+  {"match", ReMatch, nullptr, 2, nullptr},
+  {"fullMatch", ReFullMatch, nullptr, 2, nullptr},
+  {"search", ReSearch, nullptr, 2, nullptr},
+  {"findAll", ReFindAll, nullptr, 2, nullptr},
+  {"findIter", ReFindIter, nullptr, 2, nullptr},
   // sub/subn take an optional 4th flags argument
-  {"sub", ReSub, -1, nullptr},
-  {"subn", ReSubN, -1, nullptr},
-  {"split", ReSplit, -1, nullptr},
-  {"compile", ReCompile, -1, nullptr},
-  {"escape", ReEscape, 1, nullptr},
-  {"purge", RePurge, 0, nullptr},
-  {nullptr, nullptr, 0, nullptr},
+  {"sub", ReSub, nullptr, -1, nullptr},
+  {"subn", ReSubN, nullptr, -1, nullptr},
+  {"split", ReSplit, nullptr, -1, nullptr},
+  {"compile", ReCompile, nullptr, -1, nullptr},
+  {"escape", ReEscape, nullptr, 1, nullptr},
+  {"purge", RePurge, nullptr, 0, nullptr},
+  {nullptr, nullptr, nullptr, 0, nullptr},
 };
 
 AL_API int LangModuleInit(LangModuleApi *api) {

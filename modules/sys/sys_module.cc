@@ -15,18 +15,18 @@ static LangSlot MkStr(LangModuleApi *api, const char *s) { return api->MakeStrin
 
 static const LangFunctionReg kSysFunctions[] = {
   // Trace hook functions
-  {"setTrace", SysSetTrace, 1, nullptr},
-  {"clearTrace", SysClearTrace, 0, nullptr},
+  {"setTrace", SysSetTrace, nullptr, 1, nullptr},
+  {"clearTrace", SysClearTrace, nullptr, 0, nullptr},
   // System info and control
-  {"exit", SysExit, 1, nullptr},
-  {"coroId", SysCoroId, 0, nullptr},
-  {"tid", SysTid, 0, nullptr},
+  {"exit", SysExit, nullptr, 1, nullptr},
+  {"coroId", SysCoroId, nullptr, 0, nullptr},
+  {"tid", SysTid, nullptr, 0, nullptr},
   // Stack frame introspection
-  {"frame", SysFrame, 1, nullptr},
-  {"modules", SysModules, 0, nullptr},
+  {"frame", SysFrame, nullptr, 1, nullptr},
+  {"modules", SysModules, nullptr, 0, nullptr},
   // Process memory footprint (rssKb/dataKb/sizeKb dict)
-  {"processMemory", SysProcessMemory, 1, nullptr},
-  {nullptr, nullptr, 0, nullptr},
+  {"processMemory", SysProcessMemory, nullptr, 1, nullptr},
+  {nullptr, nullptr, nullptr, 0, nullptr},
 };
 
 AL_API int LangModuleInit(LangModuleApi *api) {
@@ -55,9 +55,9 @@ AL_API int LangModuleInit(LangModuleApi *api) {
            api->Vm(api)->GetScriptOpts(api), LANG_SET_PUT);
   // New SPEC attrs: executable path and module search path list
   api->Set(api, ObjSlot(api->Module(api)), api->MakeString(api, "executable", strlen("executable")),
-           SysExecutable(api, nullptr, 0), LANG_SET_PUT);
-  api->Set(api, ObjSlot(api->Module(api)), api->MakeString(api, "path", strlen("path")), SysPath(api, nullptr, 0),
-           LANG_SET_PUT);
+           SysExecutable(api, nullptr, nullptr, 0), LANG_SET_PUT);
+  api->Set(api, ObjSlot(api->Module(api)), api->MakeString(api, "path", strlen("path")),
+           SysPath(api, nullptr, nullptr, 0), LANG_SET_PUT);
 
   return 0;
 }

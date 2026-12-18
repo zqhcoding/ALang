@@ -16676,8 +16676,8 @@ Native modules talk to the VM through the C API, version `LANG_MODULE_API_VERSIO
 | **Value creation** | `MakeInt` / `MakeFloat` / `MakeBool` / `MakeString` / `MakeVoid` / `MakePtr` / `MakeBytes` | create basic-type Slots (always use these to return values; never alias args[i] directly, see §22.4) |
 | **Container protocol** | `NewContainer` / `ContainerKind` / `Len` / `Get` / `Set` / `Has` / `Delete` / `Iter` / `Next` | one protocol covers list/dict/set/plain object: a list's key is the index, a dict's key is the key name, a set's key and value are both the member, and a plain object's key is the attribute name; keys and values are all LangSlots. `NewContainer` creates an empty container of a kind (`LANG_CONTAINER_NONE` creates a plain object whose attributes are read and written through `Get`/`Set` with the attribute name as the key); `Set` consumes the caller's pin by default, `LANG_SET_BORROW` keeps the reference and `LANG_SET_APPEND` appends to a list; `Iter` returns an iterator and `Next` produces key-value pairs with read events. Each `Next` releases the pair the previous call handed out (callback-scope discipline; copy or `RetainObject` anything kept longer); an iterator slot stays alive until the native call that created it ends, unless returned to the VM or `RetainObject`'d |
 | **Native iterators** | `NewIterator` | wraps a C callback pair (next/destroy functions) into an ALang lazy iterator (`LANG_SLOT_ITERATOR`), consumable by for-in and by `Next` |
-| **Function registration** | `RegisterFunctions` | register functions in the module namespace from a table. Each row is a `LangFunctionReg` (function name, C function, argument count, argument-name array) and the table ends with a row whose name is empty. `argNames` is a C-string array or `nullptr` for positional-only functions; an empty or duplicate name raises `RuntimeError` |
-| **Object method registration** | `RegisterObjectMethod` | register methods on objects (`argNames` follows `LangFunctionReg`) |
+| **Function registration** | `RegisterFunctions` | register functions in the module namespace from a table. Each row is a `LangFunctionReg` (function name, C function, bound context pointer, argument count, argument-name array) and the table ends with a row whose name is empty. The row's `data` pointer reaches the function as its `data` argument on every call (module-level state arrives through it instead of globals). `argNames` is a C-string array or `nullptr` for positional-only functions; an empty or duplicate name raises `RuntimeError` |
+| **Function values** | `NewFunction` | create a function value (`LANG_SLOT_FUNCTION`) from a C callback: `NewFunction(api, callback, data, argCount, argNames, &out)`; `data` is bound into the value and handed to the callback as its `data` argument on every call. The typical use stores the value on an object with `Set`, making it a method (`api->Receiver(api)` then returns the object during the call); `argCount`/`argNames` carry the same keyword-argument metadata as `LangFunctionReg` (pass `0`/`nullptr` when the function takes no named parameters). The callback signature is `(api, data, args, argc)` with read-only `args` and a `LangSlot` return |
 | **Call context** | `Receiver` / `Module` | the object the current native call is invoked on (the receiver of a method call, the object a finalizer runs for, the module namespace for a module-level call and while `LangModuleInit` runs) / the namespace of the module that registered the running function |
 | **Function calls** | `CallFunction` | call an ALang function (synchronously, blocking the current coroutine) |
 | **Function release** | `FreeFunction` | release a function reference |
@@ -16719,13 +16719,13 @@ Each native module is a dynamic library exporting `LangModuleInit` as its entry 
 ```cpp
 #include "lang_module.h"
 
-static LangSlot MyFunc(LangModuleApi *api, LangSlot *args, int argc) {
+static LangSlot MyFunc(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   return api->MakeInt(api, args[0].value.intVal + args[1].value.intVal);
 }
 
 static const LangFunctionReg kMyModuleFunctions[] = {
-    {"my_func", MyFunc, 2, nullptr},
-    {nullptr, nullptr, 0, nullptr},
+    {"my_func", MyFunc, nullptr, 2, nullptr},
+    {nullptr, nullptr, nullptr, 0, nullptr},
 };
 
 AL_API int LangModuleInit(LangModuleApi *api) {
@@ -16750,12 +16750,13 @@ The VM calls `LangModuleInit` once when the module is imported. The module lists
 Every native function's signature must be:
 
 ```cpp
-LangSlot MyFunction(LangModuleApi *api, LangSlot *args, int argc);
+LangSlot MyFunction(LangModuleApi *api, void *data, const LangSlot *args, int argc);
 ```
 
 Parameters:
 - `api` — the module API interface pointer, for creating values, operating containers, and accessing runtime facilities
-- `args` — the argument array, ordered as the ALang call site
+- `data` — the context pointer bound at registration (the `LangFunctionReg` row's or `NewFunction`'s `data`), handed to the function unchanged on every call; `nullptr` when the function needs no context
+- `args` — the read-only argument array, ordered as the ALang call site
 - `argc` — the argument count
 
 Return value: a `LangSlot` struct representing the function's return value.
@@ -16810,7 +16811,7 @@ A native function's return value must be created through the `api->Make*` factor
 
 ```cpp
 // correct: create return values through the Make* factories
-static LangSlot MyFunc(LangModuleApi *api, LangSlot *args, int argc) {
+static LangSlot MyFunc(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   return api->MakeInt(api, 42);                          // an integer
   return api->MakeFloat(api, 3.14);                      // a float
   return api->MakeString(api, "hello", strlen("hello"));                  // a string
@@ -16827,7 +16828,7 @@ static LangSlot MyFunc(LangModuleApi *api, LangSlot *args, int argc) {
 
 ```cpp
 // wrong: returning args[i] directly
-static LangSlot BadReturn(LangModuleApi *api, LangSlot *args, int argc) {
+static LangSlot BadReturn(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc > 0 && args[0].type == LANG_SLOT_OBJECT) {
     return args[0];  // copies the LangSlot directly, bypassing reference-count management!
   }
@@ -16883,7 +16884,7 @@ api->Set(api, ObjSlot(matchObj), api->MakeString(api, "re", strlen("re")), selfS
 To return an argument's value, create a new one through `Make*`:
 
 ```cpp
-static LangSlot ReturnArgSafely(LangModuleApi *api, LangSlot *args, int argc) {
+static LangSlot ReturnArgSafely(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 1) return api->MakeVoid(api);
 
   switch (args[0].type) {
@@ -16909,7 +16910,7 @@ static LangSlot ReturnArgSafely(LangModuleApi *api, LangSlot *args, int argc) {
 #### Creating an object and setting attributes
 
 ```cpp
-static LangSlot MakePerson(LangModuleApi *api, LangSlot *args, int argc) {
+static LangSlot MakePerson(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   LangSlot obj = api->NewContainer(api, LANG_CONTAINER_NONE);
   api->Set(api, obj, api->MakeString(api, "name", strlen("name")), api->MakeString(api, "Alice", strlen("Alice")), LANG_SET_PUT);
   api->Set(api, obj, api->MakeString(api, "age", strlen("age")), api->MakeInt(api, 30), LANG_SET_PUT);
@@ -16920,7 +16921,7 @@ static LangSlot MakePerson(LangModuleApi *api, LangSlot *args, int argc) {
 #### Creating a list
 
 ```cpp
-static LangSlot MakeNumberList(LangModuleApi *api, LangSlot *args, int argc) {
+static LangSlot MakeNumberList(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   long n = (argc > 0 && args[0].type == LANG_SLOT_INT) ? args[0].value.intVal : 10;
   LangSlot list = api->NewContainer(api, LANG_CONTAINER_LIST);
   for (long i = 0; i < n; ++i) {
@@ -16933,7 +16934,7 @@ static LangSlot MakeNumberList(LangModuleApi *api, LangSlot *args, int argc) {
 #### Creating a dict
 
 ```cpp
-static LangSlot MakeConfig(LangModuleApi *api, LangSlot *args, int argc) {
+static LangSlot MakeConfig(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   LangSlot dict = api->NewContainer(api, LANG_CONTAINER_DICT);
   api->Set(api, dict, api->MakeString(api, "host", strlen("host")), api->MakeString(api, "localhost", strlen("localhost")), LANG_SET_PUT);
   api->Set(api, dict, api->MakeString(api, "port", strlen("port")), api->MakeInt(api, 8080), LANG_SET_PUT);
@@ -16944,7 +16945,7 @@ static LangSlot MakeConfig(LangModuleApi *api, LangSlot *args, int argc) {
 #### Creating a set
 
 ```cpp
-static LangSlot MakeIdSet(LangModuleApi *api, LangSlot *args, int argc) {
+static LangSlot MakeIdSet(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   LangSlot set = api->NewContainer(api, LANG_CONTAINER_SET);
   for (long i = 1; i <= 3; ++i) {
     LangSlot member = api->MakeInt(api, i);
@@ -16989,7 +16990,7 @@ The ownership discipline (mandatory): values never handed to the VM do not go th
 Modules can call ALang functions via `api->CallFunction`:
 
 ```cpp
-static LangSlot CallLangFunc(LangModuleApi *api, LangSlot *args, int argc) {
+static LangSlot CallLangFunc(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   // args[0] is an ALang function
   LangSlot func = LangSlot fnResult{};
   api->MakeFunction(api, args[0], &fnResult);
@@ -17129,7 +17130,7 @@ static LangSlot Hello(LangModuleApi *api, LangSlot *args, int argc) {
   return api->MakeString(api, buf, strlen(buf));
 }
 
-static LangSlot MakePerson(LangModuleApi *api, LangSlot *args, int argc) {
+static LangSlot MakePerson(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   LangSlot obj = api->NewContainer(api, LANG_CONTAINER_NONE);
   api->Set(api, obj, api->MakeString(api, "name", strlen("name")),
            (argc > 0) ? args[0] : api->MakeString(api, "unknown", strlen("unknown")), LANG_SET_PUT);
@@ -17138,8 +17139,8 @@ static LangSlot MakePerson(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 static const LangFunctionReg kExampleFunctions[] = {
-    {"hello", Hello, 1, nullptr},
-    {"makePerson", MakePerson, 1, nullptr},
+    {"hello", Hello, nullptr, 1, nullptr},
+    {"makePerson", MakePerson, nullptr, 1, nullptr},
     {nullptr, nullptr, 0, nullptr},
 };
 

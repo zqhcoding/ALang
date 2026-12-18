@@ -3,8 +3,8 @@
 #include "blocking_queue.h"
 
 static const LangFunctionReg kPtyFunctions[] = {
-  {"spawn", PtySpawn, -1, nullptr},
-  {nullptr, nullptr, 0, nullptr},
+  {"spawn", PtySpawn, nullptr, -1, nullptr},
+  {nullptr, nullptr, nullptr, 0, nullptr},
 };
 
 AL_API int LangModuleInit(LangModuleApi *api) {

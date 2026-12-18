@@ -45,7 +45,7 @@ static void TimeParkAbandon(void *ctx) {
 
 // The time module signatures take no parameters; extra arguments are a
 // TypeError so mistakes are not silently ignored.
-static bool CheckNoArgs(LangModuleApi *api, LangSlot *args, int argc, const char *fn) {
+static bool CheckNoArgs(LangModuleApi *api, const LangSlot *args, int argc, const char *fn) {
   if (argc > 0) {
     std::string msg = std::string(fn) + " takes no arguments";
     api->ThrowTypedError(api, "TypeError", msg.c_str());
@@ -54,7 +54,7 @@ static bool CheckNoArgs(LangModuleApi *api, LangSlot *args, int argc, const char
   return true;
 }
 
-LangSlot TimeTime(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot TimeTime(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (!CheckNoArgs(api, args, argc, "time.time")) {
     return api->MakeFloat(api, 0);
   }
@@ -63,7 +63,7 @@ LangSlot TimeTime(LangModuleApi *api, LangSlot *args, int argc) {
   return api->MakeFloat(api, secs);
 }
 
-LangSlot TimeTimeMs(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot TimeTimeMs(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (!CheckNoArgs(api, args, argc, "time.timeMs")) {
     return api->MakeInt(api, 0);
   }
@@ -75,7 +75,7 @@ LangSlot TimeTimeMs(LangModuleApi *api, LangSlot *args, int argc) {
 // Epoch nanoseconds (~1.7e18) fit comfortably in a full int64. The VM now
 // represents out-of-Int47-range integers as heap-boxed int64 (kTagInt64Box),
 // so timeNs can return the exact integer count instead of a lossy float.
-LangSlot TimeTimeNs(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot TimeTimeNs(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (!CheckNoArgs(api, args, argc, "time.timeNs")) {
     return api->MakeInt(api, 0);
   }
@@ -96,7 +96,7 @@ static void OnTimeSleepExpired(void *ctx) {
   api->Loop(api)->Stop(api);
 }
 
-LangSlot TimeSleep(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot TimeSleep(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   // Resume: free context and return void. A cancellation force-wakes the
   // parked coroutine before the timer fires, so the resume path may own an
   // ARMED wake source - cancel it or the late fire dereferences freed
@@ -236,7 +236,7 @@ static void ThrowTimestampRange(LangModuleApi *api, const char *fn);
 // timestamp-out-of-range ValueError a bounded-but-unconvertible value gets:
 // casting NaN through time_t is unspecified and yields platform-dependent
 // garbage dictionaries on the successful-looking path.
-static double GetTimestampArg(LangModuleApi *api, LangSlot *args, int argc, int idx, const char *fn) {
+static double GetTimestampArg(LangModuleApi *api, const LangSlot *args, int argc, int idx, const char *fn) {
   if (argc <= idx || (args[idx].type != LANG_SLOT_INT && args[idx].type != LANG_SLOT_FLOAT)) {
     api->ThrowTypedError(api, "TypeError", fn);
     return 0;
@@ -304,7 +304,7 @@ static std::string StrftimeDynamic(const char *format, const tm &lt) {
   }
 }
 
-LangSlot TimeStrftime(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot TimeStrftime(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 2 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "strftime requires (format: str, timestamp: num)");
     return api->MakeString(api, "", 0);
@@ -338,7 +338,7 @@ static LangSlot MakeTimeDict(LangModuleApi *api, tm *lt) {
   return dict;
 }
 
-LangSlot TimeLocaltime(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot TimeLocaltime(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc > 1) {
     api->ThrowTypedError(api, "TypeError", "localTime takes exactly one argument");
     return api->NewContainer(api, LANG_CONTAINER_DICT);
@@ -353,7 +353,7 @@ LangSlot TimeLocaltime(LangModuleApi *api, LangSlot *args, int argc) {
   return MakeTimeDict(api, &lt);
 }
 
-LangSlot TimeGmtime(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot TimeGmtime(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc > 1) {
     api->ThrowTypedError(api, "TypeError", "gmTime takes exactly one argument");
     return api->NewContainer(api, LANG_CONTAINER_DICT);
@@ -368,7 +368,7 @@ LangSlot TimeGmtime(LangModuleApi *api, LangSlot *args, int argc) {
   return MakeTimeDict(api, &gt);
 }
 
-LangSlot TimeClock(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot TimeClock(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (!CheckNoArgs(api, args, argc, "time.clock")) {
     return api->MakeFloat(api, 0);
   }
@@ -382,10 +382,12 @@ LangSlot TimeClock(LangModuleApi *api, LangSlot *args, int argc) {
 // ============================================================
 
 // monotonic() — alias of clock(): steady (monotonic) clock seconds
-LangSlot TimeMonotonic(LangModuleApi *api, LangSlot *args, int argc) { return TimeClock(api, args, argc); }
+LangSlot TimeMonotonic(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
+  return TimeClock(api, data, args, argc);
+}
 
 // monotonicMs() — steady clock milliseconds as int
-LangSlot TimeMonotonicMs(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot TimeMonotonicMs(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (!CheckNoArgs(api, args, argc, "time.monotonicMs")) {
     return api->MakeInt(api, 0);
   }
@@ -397,7 +399,7 @@ LangSlot TimeMonotonicMs(LangModuleApi *api, LangSlot *args, int argc) {
 // monotonicNs() — steady clock nanoseconds as int64. Uptime nanoseconds
 // exceed the inline Int47 range after ~38 hours, but the VM now heap-boxes
 // wider int64 values, so the exact integer count is safe to return.
-LangSlot TimeMonotonicNs(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot TimeMonotonicNs(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (!CheckNoArgs(api, args, argc, "time.monotonicNs")) {
     return api->MakeInt(api, 0);
   }
@@ -408,7 +410,7 @@ LangSlot TimeMonotonicNs(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 // now() — wall-clock split into {sec: int, nsec: int}
-LangSlot TimeNow(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot TimeNow(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (!CheckNoArgs(api, args, argc, "time.now")) {
     return api->NewContainer(api, LANG_CONTAINER_DICT);
   }

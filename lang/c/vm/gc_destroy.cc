@@ -750,7 +750,7 @@ void GcCollector::RunNativeFinalizer(Object *o, const Slot &fnSlot) {
   // would corrupt the sweep iteration we are currently inside.
   GcGuard _g;
   try {
-    nativeFunc(api, args, 0);
+    nativeFunc(api, nf->data, args, 0);
   } catch (const Exception &ex) {
     apiState->heapFrame = savedHeapFrame;
     apiState->resumeContext = savedResumeContext;

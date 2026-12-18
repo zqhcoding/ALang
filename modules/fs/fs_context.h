@@ -70,6 +70,6 @@ void FsAsyncContextReleaseCoroRef(FsAsyncContext *ctx);
 
 // Module-namespace __finalize: free async contexts orphaned by the
 // completion-vs-exit race (registered by fs module init).
-LangSlot FsAsyncShutdownSweep(LangModuleApi *api, LangSlot *args, int argc);
+LangSlot FsAsyncShutdownSweep(LangModuleApi *api, void *data, const LangSlot *args, int argc);
 
 #endif  // __FS_CONTEXT_H__

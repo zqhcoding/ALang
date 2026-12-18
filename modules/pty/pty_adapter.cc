@@ -26,10 +26,18 @@
 #include <string>
 #include <vector>
 
+static LangSlot NewFn(LangModuleApi *api, LangNativeFunc func, void *data, int argCount, const char *const *argNames) {
+  LangSlot out = api->MakeVoid(api);
+  if (api->NewFunction(api, func, data, argCount, argNames, &out) != LANG_OK) {
+    return api->MakeVoid(api);
+  }
+  return out;
+}
+
 // NUL-terminated literal or buffer to a length-carried string slot.
 static LangSlot MkStr(LangModuleApi *api, const char *s) { return api->MakeString(api, s, strlen(s)); }
 
-static LangSlot PtyFinalize(LangModuleApi *api, LangSlot *args, int argc);
+static LangSlot PtyFinalize(LangModuleApi *api, void *data, const LangSlot *args, int argc);
 
 static const int kPtyBufSize = 65536;
 static const int kDefaultRows = 24;
@@ -356,7 +364,7 @@ static void TerminateChild(LangModuleApi *api, void *obj) {
 
 // ========== PtySpawn ==========
 
-LangSlot PtySpawn(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot PtySpawn(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_OBJECT) {
     api->ThrowTypedError(api, "TypeError", "pty.spawn: first argument must be an array of strings");
     return api->MakeVoid(api);
@@ -433,25 +441,37 @@ LangSlot PtySpawn(LangModuleApi *api, LangSlot *args, int argc) {
   api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "__childPid", strlen("__childPid")),
            api->MakeInt(api, static_cast<long>(childPid)), LANG_SET_PUT);
 
-  api->RegisterObjectMethod(api, obj.value.objVal, "write", PtyWrite, 1, nullptr);
-  api->RegisterObjectMethod(api, obj.value.objVal, "read", PtyRead, 0, nullptr);
-  api->RegisterObjectMethod(api, obj.value.objVal, "poll", PtyPoll, 0, nullptr);
-  api->RegisterObjectMethod(api, obj.value.objVal, "pid", PtyPid, 0, nullptr);
-  api->RegisterObjectMethod(api, obj.value.objVal, "wait", PtyWait, 0, nullptr);
-  api->RegisterObjectMethod(api, obj.value.objVal, "kill", PtyKill, 0, nullptr);
-  api->RegisterObjectMethod(api, obj.value.objVal, "close", PtyClose, 0, nullptr);
-  api->RegisterObjectMethod(api, obj.value.objVal, "setSize", PtySetSize, 2, nullptr);
-  api->RegisterObjectMethod(api, obj.value.objVal, "getSize", PtyGetSize, 0, nullptr);
-  api->RegisterObjectMethod(api, obj.value.objVal, "readBytes", PtyReadBytes, -1, nullptr);
-  api->RegisterObjectMethod(api, obj.value.objVal, "fileno", PtyFileno, 0, nullptr);
-  api->RegisterObjectMethod(api, obj.value.objVal, "__finalize", PtyFinalize, 0, nullptr);
+  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "write", strlen("write")),
+           NewFn(api, PtyWrite, nullptr, 1, nullptr), LANG_SET_PUT);
+  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "read", strlen("read")),
+           NewFn(api, PtyRead, nullptr, 0, nullptr), LANG_SET_PUT);
+  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "poll", strlen("poll")),
+           NewFn(api, PtyPoll, nullptr, 0, nullptr), LANG_SET_PUT);
+  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "pid", strlen("pid")),
+           NewFn(api, PtyPid, nullptr, 0, nullptr), LANG_SET_PUT);
+  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "wait", strlen("wait")),
+           NewFn(api, PtyWait, nullptr, 0, nullptr), LANG_SET_PUT);
+  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "kill", strlen("kill")),
+           NewFn(api, PtyKill, nullptr, 0, nullptr), LANG_SET_PUT);
+  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "close", strlen("close")),
+           NewFn(api, PtyClose, nullptr, 0, nullptr), LANG_SET_PUT);
+  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "setSize", strlen("setSize")),
+           NewFn(api, PtySetSize, nullptr, 2, nullptr), LANG_SET_PUT);
+  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "getSize", strlen("getSize")),
+           NewFn(api, PtyGetSize, nullptr, 0, nullptr), LANG_SET_PUT);
+  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "readBytes", strlen("readBytes")),
+           NewFn(api, PtyReadBytes, nullptr, -1, nullptr), LANG_SET_PUT);
+  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "fileno", strlen("fileno")),
+           NewFn(api, PtyFileno, nullptr, 0, nullptr), LANG_SET_PUT);
+  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "__finalize", strlen("__finalize")),
+           NewFn(api, PtyFinalize, nullptr, 0, nullptr), LANG_SET_PUT);
 
   return obj;
 }
 
 // ========== PtyWrite ==========
 
-LangSlot PtyWrite(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot PtyWrite(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   // Resume path: the parking call's return value is discarded by the VM
   // while the coroutine sits in CORO_WAITING; the wake re-enters here with
   // resumeContext set, and this call's return becomes the real result.
@@ -505,13 +525,13 @@ LangSlot PtyWrite(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeVoid(api);
   }
 
-  const char *data = nullptr;
+  const char *payload = nullptr;
   size_t len = 0;
   if (args[0].type == LANG_SLOT_STRING) {
-    data = args[0].value.strVal;
+    payload = args[0].value.strVal;
     len = LangSlotStrLen(&args[0]);
   } else {
-    data = ((LangBytesBuffer *)args[0].value.ptrVal)->data;
+    payload = ((LangBytesBuffer *)args[0].value.ptrVal)->data;
     len = ((LangBytesBuffer *)args[0].value.ptrVal)->len;
   }
   if (len == 0) {
@@ -546,7 +566,7 @@ LangSlot PtyWrite(LangModuleApi *api, LangSlot *args, int argc) {
       api->ThrowTypedError(api, "OSError", "pty.write: allocation failed");
       return api->MakeInt(api, 0);
     }
-    memcpy(ctx->writeData, data, len);
+    memcpy(ctx->writeData, payload, len);
     ctx->writeLen = len;
 
     // Register the in-flight write on the object so the close/kill/terminate
@@ -650,7 +670,7 @@ LangSlot PtyWrite(LangModuleApi *api, LangSlot *args, int argc) {
   int writeErrno = 0;
   api->Vm(api)->BeginNativeWait(api);
   while (total < len) {
-    ssize_t written = write(masterFd, data + total, len - total);
+    ssize_t written = write(masterFd, payload + total, len - total);
     if (written < 0) {
       // Retry an interrupted write (see the pool path above).
       if (errno == EINTR) {
@@ -691,7 +711,7 @@ LangSlot PtyWrite(LangModuleApi *api, LangSlot *args, int argc) {
 
 // ========== PtyRead ==========
 
-LangSlot PtyRead(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot PtyRead(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (api->Coro(api)->ResumeContext(api) != nullptr) {
     PtyAsyncContext *ctx = static_cast<PtyAsyncContext *>(api->Coro(api)->ResumeContext(api));
     // Drop the in-flight-read registration BEFORE freeing the context: the
@@ -874,7 +894,7 @@ LangSlot PtyRead(LangModuleApi *api, LangSlot *args, int argc) {
 // Returns true when the child process is still alive, false when it has
 // exited or has already been reaped by wait().
 
-LangSlot PtyPoll(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot PtyPoll(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   void *obj = api->Receiver(api);
   pid_t childPid = GetChildPid(api, obj);
   if (childPid < 0) {
@@ -901,7 +921,7 @@ LangSlot PtyPoll(LangModuleApi *api, LangSlot *args, int argc) {
 
 // ========== PtyPid ==========
 
-LangSlot PtyPid(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot PtyPid(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   void *obj = api->Receiver(api);
   pid_t childPid = GetChildPid(api, obj);
   return api->MakeInt(api, static_cast<long>(childPid));
@@ -1130,7 +1150,7 @@ static int PtyWaitApplyResult(LangModuleApi *api, void *obj, PtyAsyncContext *ct
   return -1;
 }
 
-LangSlot PtyWait(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot PtyWait(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   (void)args;
   (void)argc;
   void *obj = api->Receiver(api);
@@ -1198,7 +1218,7 @@ LangSlot PtyWait(LangModuleApi *api, LangSlot *args, int argc) {
 
 // ========== PtyKill ==========
 
-LangSlot PtyKill(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot PtyKill(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   void *obj = api->Receiver(api);
   TerminateChild(api, obj);
   return api->MakeVoid(api);
@@ -1206,7 +1226,7 @@ LangSlot PtyKill(LangModuleApi *api, LangSlot *args, int argc) {
 
 // ========== PtyClose / PtyFinalize ==========
 
-static LangSlot PtyFinalize(LangModuleApi *api, LangSlot *args, int argc) {
+static LangSlot PtyFinalize(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   void *obj = api->Receiver(api);
   PtyCancelInFlightWrite(api, obj);
   TerminateChild(api, obj);
@@ -1221,7 +1241,7 @@ static LangSlot PtyFinalize(LangModuleApi *api, LangSlot *args, int argc) {
   return api->MakeVoid(api);
 }
 
-LangSlot PtyClose(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot PtyClose(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   void *obj = api->Receiver(api);
   PtyCancelInFlightWrite(api, obj);
   TerminateChild(api, obj);
@@ -1240,7 +1260,7 @@ LangSlot PtyClose(LangModuleApi *api, LangSlot *args, int argc) {
 
 // ========== PtySetSize ==========
 
-LangSlot PtySetSize(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot PtySetSize(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   void *obj = api->Receiver(api);
   int masterFd = GetMasterFd(api, obj);
   if (masterFd < 0) {
@@ -1271,7 +1291,7 @@ LangSlot PtySetSize(LangModuleApi *api, LangSlot *args, int argc) {
 
 // ========== PtyGetSize ==========
 
-LangSlot PtyGetSize(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot PtyGetSize(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   void *obj = api->Receiver(api);
   int masterFd = GetMasterFd(api, obj);
   if (masterFd < 0) {
@@ -1296,7 +1316,7 @@ LangSlot PtyGetSize(LangModuleApi *api, LangSlot *args, int argc) {
 
 // ========== PtyReadBytes (new: always returns bytes) ==========
 
-LangSlot PtyReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot PtyReadBytes(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   // Resume: extract result bytes and return (no decode)
   if (api->Coro(api)->ResumeContext(api) != nullptr) {
     PtyAsyncContext *ctx = static_cast<PtyAsyncContext *>(api->Coro(api)->ResumeContext(api));
@@ -1475,7 +1495,7 @@ LangSlot PtyReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
 
 // ========== PtyFileno (new: return master fd) ==========
 
-LangSlot PtyFileno(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot PtyFileno(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   void *obj = api->Receiver(api);
   int masterFd = GetMasterFd(api, obj);
   if (masterFd < 0) {

@@ -864,7 +864,7 @@ void PathElemCb(LangModuleApi *api, LangSlot *elem, void *userCtx) {
   c->segs.push_back(std::move(s));
 }
 
-std::vector<PathSeg> ParsePathSlot(LangModuleApi *api, LangSlot *slot, bool *failed, std::string *errMsg) {
+std::vector<PathSeg> ParsePathSlot(LangModuleApi *api, const LangSlot *slot, bool *failed, std::string *errMsg) {
   std::vector<PathSeg> segs;
   if (slot->type == LANG_SLOT_VOID) {
     return segs;  // absent path -> root
@@ -1132,7 +1132,7 @@ LangSlot ApplyModifyOp(LangModuleApi *api, const std::string &text, const Modify
 
 // Validates args[0] as the text argument; throws TypeError on mismatch and
 // returns false so the caller can bail out.
-bool CheckTextArg(LangModuleApi *api, LangSlot *args, int argc, const char *fn) {
+bool CheckTextArg(LangModuleApi *api, const LangSlot *args, int argc, const char *fn) {
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", (std::string(fn) + " requires a string text argument").c_str());
     return false;
@@ -1141,7 +1141,7 @@ bool CheckTextArg(LangModuleApi *api, LangSlot *args, int argc, const char *fn) 
 }
 
 // Validates args[index] as a list argument; throws TypeError on mismatch.
-bool CheckListArg(LangModuleApi *api, LangSlot *args, int argc, int index, const char *fn, const char *name) {
+bool CheckListArg(LangModuleApi *api, const LangSlot *args, int argc, int index, const char *fn, const char *name) {
   if (argc <= index || args[index].type != LANG_SLOT_OBJECT) {
     api->ThrowTypedError(api, "TypeError", (std::string(fn) + ": " + name + " must be a list").c_str());
     return false;
@@ -1156,7 +1156,7 @@ bool CheckListArg(LangModuleApi *api, LangSlot *args, int argc, int index, const
 
 }  // namespace
 
-LangSlot JsonScan(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot JsonScan(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (!CheckTextArg(api, args, argc, "scan")) {
     return api->MakeVoid(api);
   }
@@ -1173,7 +1173,7 @@ LangSlot JsonScan(LangModuleApi *api, LangSlot *args, int argc) {
   }
 }
 
-LangSlot JsonLocate(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot JsonLocate(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (!CheckTextArg(api, args, argc, "locate") || !CheckListArg(api, args, argc, 1, "locate", "path")) {
     return api->MakeVoid(api);
   }
@@ -1295,7 +1295,7 @@ void EditElemCb(LangModuleApi *api, LangSlot *elem, void *userCtx) {
 
 }  // namespace
 
-LangSlot JsonEdit(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot JsonEdit(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (!CheckTextArg(api, args, argc, "edit") || !CheckListArg(api, args, argc, 1, "edit", "edits")) {
     return api->MakeVoid(api);
   }
@@ -1339,7 +1339,7 @@ LangSlot JsonEdit(LangModuleApi *api, LangSlot *args, int argc) {
   }
 }
 
-LangSlot JsonModify(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot JsonModify(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (!CheckTextArg(api, args, argc, "modify") || !CheckListArg(api, args, argc, 1, "modify", "ops")) {
     return api->MakeVoid(api);
   }

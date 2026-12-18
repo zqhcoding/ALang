@@ -79,12 +79,14 @@ static void OnProbeYieldUnblock(LangModuleApi *api, void *ctx) {
   api->Loop(api)->Stop(api);
 }
 
-static LangSlot ProbeVersion(LangModuleApi *api, LangSlot *, int) { return api->MakeInt(api, api->version); }
+static LangSlot ProbeVersion(LangModuleApi *api, void *, const LangSlot *, int) {
+  return api->MakeInt(api, api->version);
+}
 
 // structSizesMatch() -- 1 when the structSize the VM reported for the core
 // table and for every domain table equals the size of the same type in this
 // module's copy of the header (the module and the VM come from one checkout).
-static LangSlot ProbeStructSizesMatch(LangModuleApi *api, LangSlot *, int) {
+static LangSlot ProbeStructSizesMatch(LangModuleApi *api, void *, const LangSlot *, int) {
   const bool coreOk = api->structSize == sizeof(LangModuleApi);
   const bool coroOk = api->Coro(api)->structSize == sizeof(LangCoroApi);
   const bool debugOk = api->Debug(api)->structSize == sizeof(LangDebugApi);
@@ -96,7 +98,7 @@ static LangSlot ProbeStructSizesMatch(LangModuleApi *api, LangSlot *, int) {
 // Returning args[i] directly is forbidden by the module contract. The VM documents a
 // pointer-identity defense for objects returned verbatim; these probes check
 // whether string/bytes/function arg slots survive the same round trip.
-static LangSlot ProbeRetArgString(LangModuleApi *api, LangSlot *args, int argc) {
+static LangSlot ProbeRetArgString(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   (void)api;
   if (argc < 1) {
     return api->MakeVoid(api);
@@ -104,7 +106,7 @@ static LangSlot ProbeRetArgString(LangModuleApi *api, LangSlot *args, int argc) 
   return args[0];
 }
 
-static LangSlot ProbeRetArgBytes(LangModuleApi *api, LangSlot *args, int argc) {
+static LangSlot ProbeRetArgBytes(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   (void)api;
   if (argc < 1) {
     return api->MakeVoid(api);
@@ -112,7 +114,7 @@ static LangSlot ProbeRetArgBytes(LangModuleApi *api, LangSlot *args, int argc) {
   return args[0];
 }
 
-static LangSlot ProbeRetArgFunction(LangModuleApi *api, LangSlot *args, int argc) {
+static LangSlot ProbeRetArgFunction(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   (void)api;
   if (argc < 1) {
     return api->MakeVoid(api);
@@ -122,7 +124,7 @@ static LangSlot ProbeRetArgFunction(LangModuleApi *api, LangSlot *args, int argc
 
 // Several Make* values are created and deliberately NOT handed to the VM.
 // The call-end sweep must reclaim every one of them (leak gate).
-static LangSlot ProbeMakeUnconsumed(LangModuleApi *api, LangSlot *, int) {
+static LangSlot ProbeMakeUnconsumed(LangModuleApi *api, void *, const LangSlot *, int) {
   for (int i = 0; i < 8; ++i) {
     std::string label = "unconsumed-string-" + std::to_string(i);
     api->MakeString(api, label.data(), label.size());
@@ -132,7 +134,7 @@ static LangSlot ProbeMakeUnconsumed(LangModuleApi *api, LangSlot *, int) {
   return api->MakeVoid(api);
 }
 
-static LangSlot ProbeObjRoundtrip(LangModuleApi *api, LangSlot *, int) {
+static LangSlot ProbeObjRoundtrip(LangModuleApi *api, void *, const LangSlot *, int) {
   LangSlot obj = api->NewContainer(api, LANG_CONTAINER_NONE);
   api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "name", strlen("name")), MkStr(api, "probe"),
            LANG_SET_PUT);
@@ -143,7 +145,7 @@ static LangSlot ProbeObjRoundtrip(LangModuleApi *api, LangSlot *, int) {
 
 // Container consumption route (documented exception): the element
 // is consumed by the append-flag Set, the list itself was created by the caller.
-static LangSlot ProbeListConsume(LangModuleApi *api, LangSlot *args, int argc) {
+static LangSlot ProbeListConsume(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_OBJECT) {
     return api->MakeVoid(api);
   }
@@ -153,7 +155,7 @@ static LangSlot ProbeListConsume(LangModuleApi *api, LangSlot *args, int argc) {
 
 // Dict write-event route: the dict is created by the caller, the key and
 // the value are fresh Make* handouts (the dict Set consumes the value's pin).
-static LangSlot ProbeDictPutInto(LangModuleApi *api, LangSlot *args, int argc) {
+static LangSlot ProbeDictPutInto(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_OBJECT) {
     return api->MakeVoid(api);
   }
@@ -163,7 +165,7 @@ static LangSlot ProbeDictPutInto(LangModuleApi *api, LangSlot *args, int argc) {
 
 // Set write-event route: the set is created by the caller, the element is a
 // fresh Make* handout (the set write consumes its pin).
-static LangSlot ProbeSetAddInto(LangModuleApi *api, LangSlot *args, int argc) {
+static LangSlot ProbeSetAddInto(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_OBJECT) {
     return api->MakeVoid(api);
   }
@@ -174,7 +176,7 @@ static LangSlot ProbeSetAddInto(LangModuleApi *api, LangSlot *args, int argc) {
 // Variadic int probe: reports the delivered arg count and the sum of the
 // int args. The method-frame arg-delivery repro (test_native_method_
 // frame_args.al) drives it with 15 positional ints from a class method.
-static LangSlot ProbeSumArgs(LangModuleApi *api, LangSlot *args, int argc) {
+static LangSlot ProbeSumArgs(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   int64_t sum = 0;
   for (int i = 0; i < argc; ++i) {
     if (args[i].type == LANG_SLOT_INT) {
@@ -194,7 +196,7 @@ static LangSlot ProbeSumArgs(LangModuleApi *api, LangSlot *args, int argc) {
 // order changes the weighted sum while leaving the plain sum untouched. Bool
 // and non-int args contribute 0, so a trailing false attribute arg shifts the
 // weighting of nothing and is reported only through argc.
-static LangSlot ProbeWeightedSumArgs(LangModuleApi *api, LangSlot *args, int argc) {
+static LangSlot ProbeWeightedSumArgs(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   int64_t wsum = 0;
   for (int i = 0; i < argc; ++i) {
     if (args[i].type == LANG_SLOT_INT) {
@@ -207,17 +209,17 @@ static LangSlot ProbeWeightedSumArgs(LangModuleApi *api, LangSlot *args, int arg
   return out;
 }
 
-static LangSlot ProbeThrowPlain(LangModuleApi *api, LangSlot *, int) {
+static LangSlot ProbeThrowPlain(LangModuleApi *api, void *, const LangSlot *, int) {
   api->ThrowTypedError(api, "RuntimeError", "probe-plain-error");
   return api->MakeVoid(api);
 }
 
-static LangSlot ProbeThrowTyped(LangModuleApi *api, LangSlot *, int) {
+static LangSlot ProbeThrowTyped(LangModuleApi *api, void *, const LangSlot *, int) {
   api->ThrowTypedError(api, "ProbeError", "probe-typed-msg");
   return api->MakeVoid(api);
 }
 
-static LangSlot ProbeThrowEx(LangModuleApi *api, LangSlot *, int) {
+static LangSlot ProbeThrowEx(LangModuleApi *api, void *, const LangSlot *, int) {
   static const char *kNames[] = {"code", "ratio", "tag"};
   LangSlot vals[3];
   vals[0].type = LANG_SLOT_INT;
@@ -230,7 +232,7 @@ static LangSlot ProbeThrowEx(LangModuleApi *api, LangSlot *, int) {
   return api->MakeVoid(api);
 }
 
-static LangSlot ProbeCallCb(LangModuleApi *api, LangSlot *args, int argc) {
+static LangSlot ProbeCallCb(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_FUNCTION) {
     return api->MakeVoid(api);
   }
@@ -252,7 +254,7 @@ static LangSlot ProbeCallCb(LangModuleApi *api, LangSlot *args, int argc) {
 
 // Calls the ALang callback; the callback allocates a large string so the
 // CallFunction result (auto-retained) crosses GC churn before transfer.
-static LangSlot ProbeCbIntoGcChurn(LangModuleApi *api, LangSlot *args, int argc) {
+static LangSlot ProbeCbIntoGcChurn(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_FUNCTION) {
     return api->MakeVoid(api);
   }
@@ -276,7 +278,7 @@ static LangSlot ProbeCbIntoGcChurn(LangModuleApi *api, LangSlot *args, int argc)
 // consumes its argument slots at call end, so CallModuleFunction must hand
 // deep copies: the caller's array (built from Make* slots) stays intact
 // and reusable. Returns 1 when both calls produced the expected result.
-static LangSlot ProbeCallModuleSameArray(LangModuleApi *api, LangSlot *args, int argc) {
+static LangSlot ProbeCallModuleSameArray(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   (void)args;
   (void)argc;
   LangSlot strArg;
@@ -294,7 +296,7 @@ static LangSlot ProbeCallModuleSameArray(LangModuleApi *api, LangSlot *args, int
 // object (the storing conversion consumes the ref), then FreeFunctions the
 // same ref slot. The second release must be skipped (freed-set guard), not
 // a double delete.
-static LangSlot ProbeFreeFunctionAfterSetAttr(LangModuleApi *api, LangSlot *args, int argc) {
+static LangSlot ProbeFreeFunctionAfterSetAttr(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   (void)args;
   (void)argc;
   if (argc < 1 || args[0].type != LANG_SLOT_FUNCTION) {
@@ -308,7 +310,7 @@ static LangSlot ProbeFreeFunctionAfterSetAttr(LangModuleApi *api, LangSlot *args
   return api->MakeVoid(api);
 }
 
-static LangSlot ProbeEnsureModule(LangModuleApi *api, LangSlot *args, int argc) {
+static LangSlot ProbeEnsureModule(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "ensureModule requires a module name string");
     return api->MakeVoid(api);
@@ -321,7 +323,7 @@ static LangSlot ProbeEnsureModule(LangModuleApi *api, LangSlot *args, int argc) 
 // with the module API's Len and Get, and returns the sum of the
 // integer elements. listGetAt(l, i) -- returns one element of the caller's
 // list through Get.
-static LangSlot ProbeListReadSum(LangModuleApi *api, LangSlot *args, int argc) {
+static LangSlot ProbeListReadSum(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_OBJECT) {
     api->ThrowTypedError(api, "TypeError", "listReadSum requires a list");
     return api->MakeVoid(api);
@@ -337,7 +339,7 @@ static LangSlot ProbeListReadSum(LangModuleApi *api, LangSlot *args, int argc) {
   return api->MakeInt(api, sum);
 }
 
-static LangSlot ProbeListGetAt(LangModuleApi *api, LangSlot *args, int argc) {
+static LangSlot ProbeListGetAt(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 2 || args[1].type != LANG_SLOT_INT) {
     api->ThrowTypedError(api, "TypeError", "listGetAt requires a list and an index");
     return api->MakeVoid(api);
@@ -348,7 +350,7 @@ static LangSlot ProbeListGetAt(LangModuleApi *api, LangSlot *args, int argc) {
 // listIterChild(l) -- walks the caller's list with Iter/Next and returns the
 // first element that is a container. The element leaves through the native
 // function's result, the way a module hands a stored value back to ALang.
-static LangSlot ProbeListIterChild(LangModuleApi *api, LangSlot *args, int argc) {
+static LangSlot ProbeListIterChild(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_OBJECT) {
     api->ThrowTypedError(api, "TypeError", "listIterChild requires a list");
     return api->MakeVoid(api);
@@ -382,7 +384,7 @@ struct DictChildSearch {
   LangSlot found;
 };
 
-static LangSlot ProbeDictIterChild(LangModuleApi *api, LangSlot *args, int argc) {
+static LangSlot ProbeDictIterChild(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 2 || args[0].type != LANG_SLOT_OBJECT || args[1].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "dictIterChild requires a dict and a key");
     return api->MakeVoid(api);
@@ -414,7 +416,7 @@ static LangSlot ProbeDictIterChild(LangModuleApi *api, LangSlot *args, int argc)
 
 // dictGetAttr(d, name) -- reads one entry of the caller's dict through
 // the attribute read entry (Get on a plain object).
-static LangSlot ProbeDictGetAttr(LangModuleApi *api, LangSlot *args, int argc) {
+static LangSlot ProbeDictGetAttr(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 2 || args[0].type != LANG_SLOT_OBJECT || args[1].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "dictGetAttr requires a dict and a key");
     return api->MakeVoid(api);
@@ -427,7 +429,7 @@ static LangSlot ProbeDictGetAttr(LangModuleApi *api, LangSlot *args, int argc) {
 // first callback hit. Returns the number of visited entries - the walk must
 // terminate at 1, not run through every bucket (the ForEach lambda's
 // nonzero return only exited the lambda, not the traversal).
-static LangSlot ProbeDictIterStop(LangModuleApi *api, LangSlot *, int) {
+static LangSlot ProbeDictIterStop(LangModuleApi *api, void *, const LangSlot *, int) {
   LangSlot dict = api->NewContainer(api, LANG_CONTAINER_DICT);
   for (int i = 0; i < 8; ++i) {
     api->Set(api, dict, api->MakeInt(api, i), api->MakeInt(api, i * 10), LANG_SET_PUT);
@@ -453,7 +455,7 @@ static LangSlot ProbeDictIterStop(LangModuleApi *api, LangSlot *, int) {
 
 // listIterStop: same stop contract for the List arm (already correct, kept
 // as the comparison leg of the guard).
-static LangSlot ProbeListIterStop(LangModuleApi *api, LangSlot *, int) {
+static LangSlot ProbeListIterStop(LangModuleApi *api, void *, const LangSlot *, int) {
   LangSlot list = api->NewContainer(api, LANG_CONTAINER_LIST);
   for (int i = 0; i < 8; ++i) {
     api->Set(api, list, api->MakeVoid(api), api->MakeInt(api, i), LANG_SET_APPEND);
@@ -477,7 +479,7 @@ static LangSlot ProbeListIterStop(LangModuleApi *api, LangSlot *, int) {
 }
 
 // setIterStop: same stop contract for the Set arm.
-static LangSlot ProbeSetIterStop(LangModuleApi *api, LangSlot *, int) {
+static LangSlot ProbeSetIterStop(LangModuleApi *api, void *, const LangSlot *, int) {
   LangSlot set = api->NewContainer(api, LANG_CONTAINER_SET);
   for (int i = 0; i < 8; ++i) {
     api->Set(api, set, api->MakeInt(api, i), api->MakeInt(api, i), LANG_SET_PUT);
@@ -502,7 +504,7 @@ static LangSlot ProbeSetIterStop(LangModuleApi *api, LangSlot *, int) {
 
 // iterVisitsAll: the zero-return callback must still visit every entry
 // (stop-contract plumbing must not invert the walk).
-static LangSlot ProbeIterVisitsAll(LangModuleApi *api, LangSlot *, int) {
+static LangSlot ProbeIterVisitsAll(LangModuleApi *api, void *, const LangSlot *, int) {
   LangSlot dict = api->NewContainer(api, LANG_CONTAINER_DICT);
   for (int i = 0; i < 8; ++i) {
     api->Set(api, dict, api->MakeInt(api, i), api->MakeInt(api, i * 10), LANG_SET_PUT);
@@ -545,7 +547,7 @@ static LangSlot ProbeIterVisitsAll(LangModuleApi *api, LangSlot *, int) {
 // callFnNegativeArgc: CallFunction with a negative argc must raise a
 // script-catchable TypeError, not a huge allocation (std::length_error
 // escaped as a crash-shaped failure before the guard).
-static LangSlot ProbeCallFnNegativeArgc(LangModuleApi *api, LangSlot *args, int argc) {
+static LangSlot ProbeCallFnNegativeArgc(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   (void)argc;
   if (argc < 1 || args[0].type != LANG_SLOT_FUNCTION) {
     api->ThrowTypedError(api, "TypeError", "callFnNegativeArgc requires a function");
@@ -558,39 +560,41 @@ static LangSlot ProbeCallFnNegativeArgc(LangModuleApi *api, LangSlot *args, int 
   return api->MakeVoid(api);
 }
 
-static LangSlot ProbeStatusPlain(LangModuleApi *api, LangSlot *, int);
+static LangSlot ProbeStatusPlain(LangModuleApi *api, void *, const LangSlot *, int);
 
 // callFnBadName: registering an empty function name must raise, and a
 // duplicate registration of an existing name must raise too (no silent
 // overwrite). The duplicate leg targets the probe module's own namespace
 // (registerProbeName is registered above), driven from the script.
 static const LangFunctionReg kProbeEmptyNameReg[] = {
-  {"", ProbeStatusPlain, 0, nullptr},
-  {nullptr, nullptr, 0, nullptr},
+  {"", ProbeStatusPlain, nullptr, 0, nullptr},
+  {nullptr, nullptr, nullptr, 0, nullptr},
 };
 
 static const LangFunctionReg kProbeDupNameReg[] = {
-  {"registerProbeName", ProbeStatusPlain, 0, nullptr},
-  {nullptr, nullptr, 0, nullptr},
+  {"registerProbeName", ProbeStatusPlain, nullptr, 0, nullptr},
+  {nullptr, nullptr, nullptr, 0, nullptr},
 };
 
-static LangSlot ProbeRegisterEmptyName(LangModuleApi *api, LangSlot *args, int argc) {
+static LangSlot ProbeRegisterEmptyName(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   (void)args;
   (void)argc;
   api->RegisterFunctions(api, kProbeEmptyNameReg);
   return api->MakeVoid(api);
 }
 
-static LangSlot ProbeRegisterDupName(LangModuleApi *api, LangSlot *args, int argc) {
+static LangSlot ProbeRegisterDupName(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   (void)args;
   (void)argc;
   api->RegisterFunctions(api, kProbeDupNameReg);
   return api->MakeVoid(api);
 }
 
-static LangSlot ProbeRegisterProbeName(LangModuleApi *api, LangSlot *, int) { return api->MakeInt(api, 7); }
+static LangSlot ProbeRegisterProbeName(LangModuleApi *api, void *, const LangSlot *, int) {
+  return api->MakeInt(api, 7);
+}
 
-static LangSlot ProbeHoldObject(LangModuleApi *api, LangSlot *, int) {
+static LangSlot ProbeHoldObject(LangModuleApi *api, void *, const LangSlot *, int) {
   LangSlot obj = api->NewContainer(api, LANG_CONTAINER_NONE);
   api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "tag", strlen("tag")), MkStr(api, "held"),
            LANG_SET_PUT);
@@ -602,7 +606,7 @@ static LangSlot ProbeHoldObject(LangModuleApi *api, LangSlot *, int) {
 // Get against an ALang-created class instance: declared fields (flat
 // storage), dynamic attrs (attrs hash) and dict keys must all resolve.
 // Returns a dict of the reads; void fields stay void in the dict.
-static LangSlot ProbeReadFields(LangModuleApi *api, LangSlot *args, int argc) {
+static LangSlot ProbeReadFields(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_OBJECT) {
     api->ThrowTypedError(api, "TypeError", "readFields requires an object");
     return api->MakeVoid(api);
@@ -618,14 +622,14 @@ static LangSlot ProbeReadFields(LangModuleApi *api, LangSlot *args, int argc) {
   return d;
 }
 
-static LangSlot ProbeHeldAttr(LangModuleApi *api, LangSlot *, int) {
+static LangSlot ProbeHeldAttr(LangModuleApi *api, void *, const LangSlot *, int) {
   if (g_heldObject == nullptr) {
     return api->MakeVoid(api);
   }
   return api->Get(api, ObjSlot(g_heldObject), api->MakeString(api, "tag", strlen("tag")), LANG_READ_HAND_OUT);
 }
 
-static LangSlot ProbeReleaseHeld(LangModuleApi *api, LangSlot *, int) {
+static LangSlot ProbeReleaseHeld(LangModuleApi *api, void *, const LangSlot *, int) {
   if (g_heldObject == nullptr) {
     return api->MakeVoid(api);
   }
@@ -638,7 +642,7 @@ static LangSlot ProbeReleaseHeld(LangModuleApi *api, LangSlot *, int) {
   return obj;
 }
 
-static LangSlot ProbeYieldProbe(LangModuleApi *api, LangSlot *, int) {
+static LangSlot ProbeYieldProbe(LangModuleApi *api, void *, const LangSlot *, int) {
   if (api->Coro(api)->ResumeContext(api) != nullptr) {
     auto *ctx = static_cast<YieldCtx *>(api->Coro(api)->ResumeContext(api));
     delete ctx;
@@ -660,7 +664,7 @@ static LangSlot ProbeYieldProbe(LangModuleApi *api, LangSlot *, int) {
 
 // Calls an ALang callback that itself calls yield_probe(): a nested CoroBlock
 // inside a native call must be rejected by the VM with a RuntimeError.
-static LangSlot ProbeCallYielder(LangModuleApi *api, LangSlot *args, int argc) {
+static LangSlot ProbeCallYielder(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_FUNCTION) {
     return api->MakeVoid(api);
   }
@@ -680,7 +684,7 @@ static LangSlot ProbeCallYielder(LangModuleApi *api, LangSlot *args, int argc) {
   return r;
 }
 
-static LangSlot ProbeMakeIter(LangModuleApi *api, LangSlot *args, int argc) {
+static LangSlot ProbeMakeIter(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   int last = 2;
   if (argc >= 1 && args[0].type == LANG_SLOT_INT) {
     last = static_cast<int>(args[0].value.intVal);
@@ -689,17 +693,19 @@ static LangSlot ProbeMakeIter(LangModuleApi *api, LangSlot *args, int argc) {
   return api->NewIterator(api, ctx, IterNext, IterDestroy);
 }
 
-static LangSlot ProbeIterDestroyed(LangModuleApi *api, LangSlot *, int) { return api->MakeInt(api, g_iterDestroys); }
+static LangSlot ProbeIterDestroyed(LangModuleApi *api, void *, const LangSlot *, int) {
+  return api->MakeInt(api, g_iterDestroys);
+}
 
 // Status-form error reporting: report via SetPendingError and
 // return normally - the VM raises the equivalent typed exception at the call
 // boundary. No C++ exception leaves this translation unit.
-static LangSlot ProbeStatusPlain(LangModuleApi *api, LangSlot *, int) {
+static LangSlot ProbeStatusPlain(LangModuleApi *api, void *, const LangSlot *, int) {
   api->SetPendingError(api, nullptr, "status plain failure");
   return api->MakeVoid(api);
 }
 
-static LangSlot ProbeStatusTyped(LangModuleApi *api, LangSlot *, int) {
+static LangSlot ProbeStatusTyped(LangModuleApi *api, void *, const LangSlot *, int) {
   api->SetPendingError(api, "ProbeStatusError", "status typed failure");
   return api->MakeInt(api, -1);  // return value is discarded by the boundary
 }
@@ -707,54 +713,54 @@ static LangSlot ProbeStatusTyped(LangModuleApi *api, LangSlot *, int) {
 // The pending slot is per invocation: a function that reports nothing after
 // an earlier invocation reported must run cleanly (no stale pending error
 // leaking across calls on the same thread's api struct).
-static LangSlot ProbeStatusClean(LangModuleApi *api, LangSlot *, int) { return api->MakeInt(api, 7); }
+static LangSlot ProbeStatusClean(LangModuleApi *api, void *, const LangSlot *, int) { return api->MakeInt(api, 7); }
 
 static const LangFunctionReg kApiProbeModFunctions[] = {
-  {"statusPlain", ProbeStatusPlain, 0, nullptr},
-  {"statusTyped", ProbeStatusTyped, 0, nullptr},
-  {"statusClean", ProbeStatusClean, 0, nullptr},
-  {"version", ProbeVersion, 0, nullptr},
-  {"structSizesMatch", ProbeStructSizesMatch, 0, nullptr},
-  {"retArgString", ProbeRetArgString, 1, nullptr},
-  {"retArgBytes", ProbeRetArgBytes, 1, nullptr},
-  {"retArgFunction", ProbeRetArgFunction, 1, nullptr},
-  {"makeUnconsumed", ProbeMakeUnconsumed, 0, nullptr},
-  {"objRoundtrip", ProbeObjRoundtrip, 0, nullptr},
-  {"listConsume", ProbeListConsume, 1, nullptr},
-  {"dictPutInto", ProbeDictPutInto, 1, nullptr},
-  {"setAddInto", ProbeSetAddInto, 1, nullptr},
-  {"listReadSum", ProbeListReadSum, 1, nullptr},
-  {"listGetAt", ProbeListGetAt, 2, nullptr},
-  {"listIterChild", ProbeListIterChild, 1, nullptr},
-  {"dictIterChild", ProbeDictIterChild, 2, nullptr},
-  {"dictGetAttr", ProbeDictGetAttr, 2, nullptr},
-  {"sumArgs", ProbeSumArgs, -1, nullptr},
-  {"weightedSumArgs", ProbeWeightedSumArgs, -1, nullptr},
-  {"throwPlain", ProbeThrowPlain, 0, nullptr},
-  {"throwTyped", ProbeThrowTyped, 0, nullptr},
-  {"throwEx", ProbeThrowEx, 0, nullptr},
-  {"callCb", ProbeCallCb, 1, nullptr},
-  {"cbIntoGcChurn", ProbeCbIntoGcChurn, 1, nullptr},
-  {"holdObject", ProbeHoldObject, 0, nullptr},
-  {"ensureModule", ProbeEnsureModule, 1, nullptr},
-  {"dictIterStop", ProbeDictIterStop, 0, nullptr},
-  {"listIterStop", ProbeListIterStop, 0, nullptr},
-  {"setIterStop", ProbeSetIterStop, 0, nullptr},
-  {"iterVisitsAll", ProbeIterVisitsAll, 0, nullptr},
-  {"callFnNegativeArgc", ProbeCallFnNegativeArgc, 1, nullptr},
-  {"registerProbeName", ProbeRegisterProbeName, 0, nullptr},
-  {"registerEmptyName", ProbeRegisterEmptyName, 0, nullptr},
-  {"registerDupName", ProbeRegisterDupName, 0, nullptr},
-  {"callModuleSameArray", ProbeCallModuleSameArray, 0, nullptr},
-  {"freeFunctionAfterSetAttr", ProbeFreeFunctionAfterSetAttr, 1, nullptr},
-  {"heldAttr", ProbeHeldAttr, 0, nullptr},
-  {"releaseHeld", ProbeReleaseHeld, 0, nullptr},
-  {"readFields", ProbeReadFields, 1, nullptr},
-  {"yieldProbe", ProbeYieldProbe, 0, nullptr},
-  {"callYielder", ProbeCallYielder, 1, nullptr},
-  {"makeIter", ProbeMakeIter, 1, nullptr},
-  {"iterDestroyed", ProbeIterDestroyed, 0, nullptr},
-  {nullptr, nullptr, 0, nullptr},
+  {"statusPlain", ProbeStatusPlain, nullptr, 0, nullptr},
+  {"statusTyped", ProbeStatusTyped, nullptr, 0, nullptr},
+  {"statusClean", ProbeStatusClean, nullptr, 0, nullptr},
+  {"version", ProbeVersion, nullptr, 0, nullptr},
+  {"structSizesMatch", ProbeStructSizesMatch, nullptr, 0, nullptr},
+  {"retArgString", ProbeRetArgString, nullptr, 1, nullptr},
+  {"retArgBytes", ProbeRetArgBytes, nullptr, 1, nullptr},
+  {"retArgFunction", ProbeRetArgFunction, nullptr, 1, nullptr},
+  {"makeUnconsumed", ProbeMakeUnconsumed, nullptr, 0, nullptr},
+  {"objRoundtrip", ProbeObjRoundtrip, nullptr, 0, nullptr},
+  {"listConsume", ProbeListConsume, nullptr, 1, nullptr},
+  {"dictPutInto", ProbeDictPutInto, nullptr, 1, nullptr},
+  {"setAddInto", ProbeSetAddInto, nullptr, 1, nullptr},
+  {"listReadSum", ProbeListReadSum, nullptr, 1, nullptr},
+  {"listGetAt", ProbeListGetAt, nullptr, 2, nullptr},
+  {"listIterChild", ProbeListIterChild, nullptr, 1, nullptr},
+  {"dictIterChild", ProbeDictIterChild, nullptr, 2, nullptr},
+  {"dictGetAttr", ProbeDictGetAttr, nullptr, 2, nullptr},
+  {"sumArgs", ProbeSumArgs, nullptr, -1, nullptr},
+  {"weightedSumArgs", ProbeWeightedSumArgs, nullptr, -1, nullptr},
+  {"throwPlain", ProbeThrowPlain, nullptr, 0, nullptr},
+  {"throwTyped", ProbeThrowTyped, nullptr, 0, nullptr},
+  {"throwEx", ProbeThrowEx, nullptr, 0, nullptr},
+  {"callCb", ProbeCallCb, nullptr, 1, nullptr},
+  {"cbIntoGcChurn", ProbeCbIntoGcChurn, nullptr, 1, nullptr},
+  {"holdObject", ProbeHoldObject, nullptr, 0, nullptr},
+  {"ensureModule", ProbeEnsureModule, nullptr, 1, nullptr},
+  {"dictIterStop", ProbeDictIterStop, nullptr, 0, nullptr},
+  {"listIterStop", ProbeListIterStop, nullptr, 0, nullptr},
+  {"setIterStop", ProbeSetIterStop, nullptr, 0, nullptr},
+  {"iterVisitsAll", ProbeIterVisitsAll, nullptr, 0, nullptr},
+  {"callFnNegativeArgc", ProbeCallFnNegativeArgc, nullptr, 1, nullptr},
+  {"registerProbeName", ProbeRegisterProbeName, nullptr, 0, nullptr},
+  {"registerEmptyName", ProbeRegisterEmptyName, nullptr, 0, nullptr},
+  {"registerDupName", ProbeRegisterDupName, nullptr, 0, nullptr},
+  {"callModuleSameArray", ProbeCallModuleSameArray, nullptr, 0, nullptr},
+  {"freeFunctionAfterSetAttr", ProbeFreeFunctionAfterSetAttr, nullptr, 1, nullptr},
+  {"heldAttr", ProbeHeldAttr, nullptr, 0, nullptr},
+  {"releaseHeld", ProbeReleaseHeld, nullptr, 0, nullptr},
+  {"readFields", ProbeReadFields, nullptr, 1, nullptr},
+  {"yieldProbe", ProbeYieldProbe, nullptr, 0, nullptr},
+  {"callYielder", ProbeCallYielder, nullptr, 1, nullptr},
+  {"makeIter", ProbeMakeIter, nullptr, 1, nullptr},
+  {"iterDestroyed", ProbeIterDestroyed, nullptr, 0, nullptr},
+  {nullptr, nullptr, nullptr, 0, nullptr},
 };
 
 extern "C" AL_API int LangModuleInit(LangModuleApi *api) {

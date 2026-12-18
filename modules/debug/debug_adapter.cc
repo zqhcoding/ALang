@@ -12,7 +12,7 @@ static LangSlot ObjSlot(void *obj) {
   return s;
 }
 
-LangSlot DebugBreakPoint(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot DebugBreakPoint(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 2 || args[0].type != LANG_SLOT_STRING || args[1].type != LANG_SLOT_INT) {
     api->ThrowTypedError(api, "TypeError", "breakPoint requires (filename: str, lineno: int)");
     return api->MakeVoid(api);
@@ -22,7 +22,7 @@ LangSlot DebugBreakPoint(LangModuleApi *api, LangSlot *args, int argc) {
   return api->MakeVoid(api);
 }
 
-LangSlot DebugClearBreakPoint(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot DebugClearBreakPoint(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 2 || args[0].type != LANG_SLOT_STRING || args[1].type != LANG_SLOT_INT) {
     api->ThrowTypedError(api, "TypeError", "clearBreakPoint requires (filename: str, lineno: int)");
     return api->MakeVoid(api);
@@ -31,12 +31,12 @@ LangSlot DebugClearBreakPoint(LangModuleApi *api, LangSlot *args, int argc) {
   return api->MakeVoid(api);
 }
 
-LangSlot DebugClearAllBreakPoints(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot DebugClearAllBreakPoints(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   api->Debug(api)->ClearAllBreakPoints(api);
   return api->MakeVoid(api);
 }
 
-LangSlot DebugBreakPoints(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot DebugBreakPoints(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   // Return a list of [filename, lineno] pairs
   LangSlot list = api->NewContainer(api, LANG_CONTAINER_LIST);
   int bpCount = api->Debug(api)->GetBreakPointCount(api);
@@ -47,7 +47,7 @@ LangSlot DebugBreakPoints(LangModuleApi *api, LangSlot *args, int argc) {
   return list;
 }
 
-LangSlot DebugWhere(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot DebugWhere(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   // Return stack trace as a list of dicts
   LangSlot list = api->NewContainer(api, LANG_CONTAINER_LIST);
   int depth = api->Debug(api)->GetFrameDepth(api);
@@ -58,22 +58,22 @@ LangSlot DebugWhere(LangModuleApi *api, LangSlot *args, int argc) {
   return list;
 }
 
-LangSlot DebugStep(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot DebugStep(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   api->Debug(api)->SetDebugStepMode(api, 1);  // Step into: stop at every line
   return api->MakeVoid(api);
 }
 
-LangSlot DebugNext(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot DebugNext(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   api->Debug(api)->SetDebugStepMode(api, 2);  // Step over: stop at next line in same frame
   return api->MakeVoid(api);
 }
 
-LangSlot DebugContinueExec(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot DebugContinueExec(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   api->Debug(api)->SetDebugStepMode(api, 0);  // Continue: run until next breakpoint
   return api->MakeVoid(api);
 }
 
-LangSlot DebugPrintExpr(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot DebugPrintExpr(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "printExpr requires an expression string");
     return api->MakeVoid(api);
@@ -89,7 +89,7 @@ LangSlot DebugPrintExpr(LangModuleApi *api, LangSlot *args, int argc) {
   return api->Debug(api)->EvalInFrame(api, evalDepth, args[0].value.strVal);
 }
 
-LangSlot DebugSetHook(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot DebugSetHook(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   // debug.setHook(fn) installs the callback; debug.setHook(void) clears it -
   // the symmetric release the registration contract requires. The VM-side
   // SetDebugCallback stores any slot, so a void drops the stored function
@@ -106,18 +106,20 @@ LangSlot DebugSetHook(LangModuleApi *api, LangSlot *args, int argc) {
   return api->MakeVoid(api);
 }
 
-LangSlot DebugClearHook(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot DebugClearHook(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   (void)args;
   (void)argc;
   api->Debug(api)->SetDebugCallback(api, api->MakeVoid(api));
   return api->MakeVoid(api);
 }
 
-LangSlot DebugGetHook(LangModuleApi *api, LangSlot *args, int argc) { return api->Debug(api)->GetDebugCallback(api); }
+LangSlot DebugGetHook(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
+  return api->Debug(api)->GetDebugCallback(api);
+}
 
 // debug.locals(frameDepth=0) — returns dict of local variables at the
 // specified call frame depth (0 = innermost user frame).
-LangSlot DebugLocals(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot DebugLocals(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   int depth = 0;
   if (argc >= 1) {
     if (args[0].type != LANG_SLOT_INT) {
@@ -148,7 +150,7 @@ LangSlot DebugLocals(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 // debug.runUntilBreak() — continue execution until next breakpoint/step
-LangSlot DebugRunUntilBreak(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot DebugRunUntilBreak(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   api->Debug(api)->SetDebugStepMode(api, 0);  // Continue: run until next breakpoint
   return api->MakeVoid(api);
 }

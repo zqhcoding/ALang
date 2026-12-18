@@ -19,7 +19,7 @@ inline LangSlot ObjSlot(void *obj) {
 // Each string is copied because ApiListIter frees the underlying strings
 // after each callback. Returns 0 on success, -1 on failure (non-string
 // element or empty list).
-static inline int BuildArgvFromList(LangModuleApi *api, LangSlot *listSlot, std::vector<std::string> &argv) {
+static inline int BuildArgvFromList(LangModuleApi *api, const LangSlot *listSlot, std::vector<std::string> &argv) {
   struct Ctx {
     std::vector<std::string> *argv;
     bool hasError;

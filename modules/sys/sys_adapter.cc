@@ -20,7 +20,7 @@
 // NUL-terminated literal or buffer to a length-carried string slot.
 static LangSlot MkStr(LangModuleApi *api, const char *s) { return api->MakeString(api, s, strlen(s)); }
 
-LangSlot SysSetTrace(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot SysSetTrace(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_FUNCTION) {
     // TypeError when the argument is not a function (a
     // generic RuntimeError is not catchable as `catch e : TypeError`).
@@ -31,13 +31,13 @@ LangSlot SysSetTrace(LangModuleApi *api, LangSlot *args, int argc) {
   return api->MakeVoid(api);
 }
 
-LangSlot SysClearTrace(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot SysClearTrace(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   LangSlot voidSlot = api->MakeVoid(api);
   api->Debug(api)->SetTraceHook(api, voidSlot);
   return api->MakeVoid(api);
 }
 
-LangSlot SysFrame(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot SysFrame(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   // depth must be an int when provided (TypeError), a
   // depth past the bottom clamps to the bottom frame, and depth < 0 returns
   // void.
@@ -72,7 +72,7 @@ LangSlot SysFrame(LangModuleApi *api, LangSlot *args, int argc) {
   return api->Debug(api)->GetFrameInfo(api, frameIndex);
 }
 
-LangSlot SysExit(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot SysExit(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   // throws SystemExit carrying .code; uncaught -> process exits with code.
   // Strict int like the exit() builtin: a float code (2.0) silently
   // becoming 0 turns a deliberate failure exit into a success.
@@ -92,7 +92,7 @@ LangSlot SysExit(LangModuleApi *api, LangSlot *args, int argc) {
 
 // sys.coroId() - current coroutine id for log correlation (0 outside a
 // coroutine). Backed by the VM via the module API tail (GetCoroutineId).
-LangSlot SysCoroId(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot SysCoroId(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   (void)args;
   (void)argc;
   if (api->Vm(api)->GetCoroutineId == nullptr) {
@@ -102,7 +102,7 @@ LangSlot SysCoroId(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 // sys.tid() - per-process-stable thread id for log correlation.
-LangSlot SysTid(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot SysTid(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   (void)args;
   (void)argc;
   if (api->Vm(api)->GetThreadId == nullptr) {
@@ -118,7 +118,7 @@ LangSlot SysTid(LangModuleApi *api, LangSlot *args, int argc) {
 // (working set only). Returns {rssKb, dataKb, sizeKb}; dataKb/sizeKb are 0
 // where the platform does not expose them. Throws OSError when the process
 // cannot be queried (missing pid, permission).
-LangSlot SysProcessMemory(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot SysProcessMemory(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_INT) {
     api->ThrowTypedError(api, "TypeError", "processMemory expects an integer pid");
     return api->MakeVoid(api);
@@ -205,7 +205,7 @@ LangSlot SysProcessMemory(LangModuleApi *api, LangSlot *args, int argc) {
   return dict;
 }
 
-LangSlot SysModules(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot SysModules(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (api->Vm(api)->GetLoadedModules != nullptr) {
     return api->Vm(api)->GetLoadedModules(api);
   }
@@ -240,7 +240,7 @@ static std::string SysExecutablePath() {
 }
 
 // sys.executable - interpreter binary path
-LangSlot SysExecutable(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot SysExecutable(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   (void)args;
   (void)argc;
   return MkStr(api, SysExecutablePath().c_str());
@@ -252,7 +252,7 @@ LangSlot SysExecutable(LangModuleApi *api, LangSlot *args, int argc) {
 // Windows), then the interpreter-relative lib directory, then the POSIX
 // system module directory. The loader owns the authoritative order; keep
 // this listing in sync with it.
-LangSlot SysPath(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot SysPath(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   LangSlot list = api->NewContainer(api, LANG_CONTAINER_LIST);
   // Entry directory: the primary search root (replaces cwd so import
   // resolution does not depend on where the program is launched from).

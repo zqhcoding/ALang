@@ -683,7 +683,8 @@ class VM {
   // CoroBlock yield (sets E().coroYieldRequested_ + rewinds PC; caller must keep the
   // operand stack intact for re-dispatch). On yield *yielded is set true and the
   // returned Slot is invalid; otherwise the result Slot is returned.
-  Slot CallNative(LangNativeFunc nativeFunc, LangModuleApi *apiStruct, LangSlot *langArgs, int argc, bool *yielded);
+  Slot CallNative(LangNativeFunc nativeFunc, LangModuleApi *apiStruct, void *data, LangSlot *langArgs, int argc,
+                  bool *yielded);
   // Handle a native function call with keyword args: reorders posArgs/kwPairs
   // against the native's registered parameter names, invokes it and returns the
   // result. On CoroBlock yield, *yielded is set and the caller must restore the
@@ -1557,9 +1558,9 @@ class VM {
   Object *EnsureNativeModuleLoaded(const std::string &moduleName);
   // Public wrapper around the private CallNative for module-api helpers
   // (e.g. CallModuleFunction bridges into another native module's function).
-  Slot CallNativePublic(LangNativeFunc nativeFunc, LangModuleApi *apiStruct, LangSlot *langArgs, int argc,
+  Slot CallNativePublic(LangNativeFunc nativeFunc, LangModuleApi *apiStruct, void *data, LangSlot *langArgs, int argc,
                         bool *yielded) {
-    return CallNative(nativeFunc, apiStruct, langArgs, argc, yielded);
+    return CallNative(nativeFunc, apiStruct, data, langArgs, argc, yielded);
   }
   const std::string &GetScriptFilename() const { return scriptFilename_; }
   void SetScriptOpts(const std::vector<std::string> &opts) { scriptOpts_ = opts; }

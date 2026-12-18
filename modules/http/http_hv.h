@@ -132,7 +132,7 @@ void HttpHvPostStreamAsync(const char *url, const char *body, int bodyLen, HttpH
 // VM-shutdown sweep for pending worker-result marshals (registered as the
 // module __finalize hook). Exported so the module layer can chain the
 // server-registry sweep into the same finalizer.
-LangSlot HttpHvPendingMarshalSweep(LangModuleApi *api, LangSlot *args, int argc);
+LangSlot HttpHvPendingMarshalSweep(LangModuleApi *api, void *data, const LangSlot *args, int argc);
 
 // Queue-mode request handle (opaque). Shared ownership: the queue, the
 // in-flight handler, and any per-request stream object the handler handed

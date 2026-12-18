@@ -19,6 +19,14 @@
 #include <string>
 #include <vector>
 
+static LangSlot NewFn(LangModuleApi *api, LangNativeFunc func, void *data, int argCount, const char *const *argNames) {
+  LangSlot out = api->MakeVoid(api);
+  if (api->NewFunction(api, func, data, argCount, argNames, &out) != LANG_OK) {
+    return api->MakeVoid(api);
+  }
+  return out;
+}
+
 // Borrows a raw Object pointer as a container slot for the Get/Set protocol
 // entries. The container argument is never consumed, so no pin is taken.
 static LangSlot ObjSlot(void *obj) {
@@ -148,7 +156,7 @@ static LangSlot SpawnWinWritePayload(LangModuleApi *api, void *self, const char 
 // write() is the TEXT contract: the native slot boundary flattens strings to
 // C strings, so an embedded NUL truncates the payload (pinned by the
 // spawn-edges test). Binary payloads take writeBytes.
-LangSlot OsSpawnWinWrite(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot OsSpawnWinWrite(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   // The resume branch stays FIRST (the dual-mode contract the resume_free
   // UT pins): arg validation may only run in a fresh call.
   if (api->Coro(api)->ResumeContext(api) != nullptr) {
@@ -161,7 +169,7 @@ LangSlot OsSpawnWinWrite(LangModuleApi *api, LangSlot *args, int argc) {
   return SpawnWinWritePayload(api, api->Receiver(api), args[0].value.strVal, strlen(args[0].value.strVal));
 }
 
-LangSlot OsSpawnWinWriteBytes(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot OsSpawnWinWriteBytes(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (api->Coro(api)->ResumeContext(api) != nullptr) {
     return SpawnWinWritePayload(api, api->Receiver(api), "", 0);
   }
@@ -265,7 +273,7 @@ static LangSlot SpawnWinWritePayload(LangModuleApi *api, void *self, const char 
 }
 
 // The reaper: blocking WaitForSingleObject + exit code, dual-mode.
-LangSlot OsSpawnWinWait(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot OsSpawnWinWait(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   void *self = api->Receiver(api);
   if (argc != 0) {
     api->ThrowTypedError(api, "TypeError", "spawn.wait takes no arguments");
@@ -438,15 +446,15 @@ static LangSlot SpawnWinDrain(LangModuleApi *api, void *obj, bool decode) {
   return api->MakeBytes(api, out.data(), out.size());
 }
 
-static LangSlot OsSpawnWinRead(LangModuleApi *api, LangSlot *args, int argc) {
+static LangSlot OsSpawnWinRead(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   return SpawnWinDrain(api, api->Receiver(api), true);
 }
 
-static LangSlot OsSpawnWinReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
+static LangSlot OsSpawnWinReadBytes(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   return SpawnWinDrain(api, api->Receiver(api), false);
 }
 
-static LangSlot OsSpawnWinCloseStdin(LangModuleApi *api, LangSlot *args, int argc) {
+static LangSlot OsSpawnWinCloseStdin(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   void *obj = api->Receiver(api);
   HANDLE inWr = SpawnHandle(api, obj, "__stdinWr");
   if (inWr != nullptr) {
@@ -456,7 +464,7 @@ static LangSlot OsSpawnWinCloseStdin(LangModuleApi *api, LangSlot *args, int arg
   return api->MakeVoid(api);
 }
 
-static LangSlot OsSpawnWinExited(LangModuleApi *api, LangSlot *args, int argc) {
+static LangSlot OsSpawnWinExited(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   SpawnProbeExit(api, api->Receiver(api));
   // Report the reaped verdict from the attribute, not from the probed code:
   // a fail-fast death on Windows carries the 0xC0000409 status, which is
@@ -466,7 +474,7 @@ static LangSlot OsSpawnWinExited(LangModuleApi *api, LangSlot *args, int argc) {
   return api->MakeBool(api, exited.type == LANG_SLOT_INT && exited.value.intVal != 0 ? 1 : 0);
 }
 
-static LangSlot OsSpawnWinExitCode(LangModuleApi *api, LangSlot *args, int argc) {
+static LangSlot OsSpawnWinExitCode(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   SpawnProbeExit(api, api->Receiver(api));
   LangSlot exited = api->Get(api, ObjSlot(api->Receiver(api)), api->MakeString(api, "__exited", strlen("__exited")),
                              LANG_READ_HAND_OUT);
@@ -481,14 +489,14 @@ static LangSlot OsSpawnWinExitCode(LangModuleApi *api, LangSlot *args, int argc)
   return api->MakeInt(api, code.value.intVal);
 }
 
-static LangSlot OsSpawnWinPid(LangModuleApi *api, LangSlot *args, int argc) {
+static LangSlot OsSpawnWinPid(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   return api->MakeInt(api, SpawnChildPid(api, api->Receiver(api)));
 }
 
 // Finalize: close pipe handles and make sure no zombie survives a collected
 // handle. A still-running child at collection time gets TerminateProcess --
 // the same contract as the pty win finalize.
-static LangSlot OsSpawnWinFinalize(LangModuleApi *api, LangSlot *args, int argc) {
+static LangSlot OsSpawnWinFinalize(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   void *obj = api->Receiver(api);
   HANDLE hProc = SpawnHandle(api, obj, "__proc");
   if (hProc != nullptr) {
@@ -512,7 +520,7 @@ static LangSlot OsSpawnWinFinalize(LangModuleApi *api, LangSlot *args, int argc)
   return api->MakeVoid(api);
 }
 
-LangSlot OsSpawnWin(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot OsSpawnWin(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   std::vector<std::string> argv;
   if (!BuildSpawnArgv(api, args, argc, argv)) {
     return api->MakeVoid(api);
@@ -573,23 +581,33 @@ LangSlot OsSpawnWin(LangModuleApi *api, LangSlot *args, int argc) {
            api->MakeInt(api, -1), LANG_SET_PUT);
   CloseHandle(pi.hThread);
 
-  api->RegisterObjectMethod(api, obj.value.objVal, "write", OsSpawnWinWrite, 1, nullptr);
-  api->RegisterObjectMethod(api, obj.value.objVal, "writeBytes", OsSpawnWinWriteBytes, 1, nullptr);
-  api->RegisterObjectMethod(api, obj.value.objVal, "read", OsSpawnWinRead, 0, nullptr);
-  api->RegisterObjectMethod(api, obj.value.objVal, "readBytes", OsSpawnWinReadBytes, 0, nullptr);
-  api->RegisterObjectMethod(api, obj.value.objVal, "closeStdin", OsSpawnWinCloseStdin, 0, nullptr);
-  api->RegisterObjectMethod(api, obj.value.objVal, "exited", OsSpawnWinExited, 0, nullptr);
-  api->RegisterObjectMethod(api, obj.value.objVal, "exitCode", OsSpawnWinExitCode, 0, nullptr);
-  api->RegisterObjectMethod(api, obj.value.objVal, "wait", OsSpawnWinWait, 0, nullptr);
-  api->RegisterObjectMethod(api, obj.value.objVal, "pid", OsSpawnWinPid, 0, nullptr);
-  api->RegisterObjectMethod(api, obj.value.objVal, "__finalize", OsSpawnWinFinalize, 0, nullptr);
+  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "write", strlen("write")),
+           NewFn(api, OsSpawnWinWrite, nullptr, 1, nullptr), LANG_SET_PUT);
+  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "writeBytes", strlen("writeBytes")),
+           NewFn(api, OsSpawnWinWriteBytes, nullptr, 1, nullptr), LANG_SET_PUT);
+  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "read", strlen("read")),
+           NewFn(api, OsSpawnWinRead, nullptr, 0, nullptr), LANG_SET_PUT);
+  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "readBytes", strlen("readBytes")),
+           NewFn(api, OsSpawnWinReadBytes, nullptr, 0, nullptr), LANG_SET_PUT);
+  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "closeStdin", strlen("closeStdin")),
+           NewFn(api, OsSpawnWinCloseStdin, nullptr, 0, nullptr), LANG_SET_PUT);
+  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "exited", strlen("exited")),
+           NewFn(api, OsSpawnWinExited, nullptr, 0, nullptr), LANG_SET_PUT);
+  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "exitCode", strlen("exitCode")),
+           NewFn(api, OsSpawnWinExitCode, nullptr, 0, nullptr), LANG_SET_PUT);
+  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "wait", strlen("wait")),
+           NewFn(api, OsSpawnWinWait, nullptr, 0, nullptr), LANG_SET_PUT);
+  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "pid", strlen("pid")),
+           NewFn(api, OsSpawnWinPid, nullptr, 0, nullptr), LANG_SET_PUT);
+  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "__finalize", strlen("__finalize")),
+           NewFn(api, OsSpawnWinFinalize, nullptr, 0, nullptr), LANG_SET_PUT);
   return obj;
 }
 
 // Windows arm of os.openUrl. The shared entry point (os_adapter.cc) already
 // validated the URL; ShellExecuteW with the "open" verb hands it to the
 // default handler. Values <= 32 are documented failure codes.
-LangSlot OsOpenUrlWin(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot OsOpenUrlWin(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "openUrl requires (url: str)");
     return api->MakeVoid(api);

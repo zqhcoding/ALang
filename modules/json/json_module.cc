@@ -11,16 +11,16 @@ static const char *const kJsonModifyArgNames[] = {"text", "ops"};
 static const LangFunctionReg kJsonFunctions[] = {
   // Keyword-arg enabled registrations (signatures accept keyword args):
   //   parse(text, jsonc=true), stringify(value, indent=void, sortKeys=false)
-  {"parse", JsonParse, 2, kJsonParseArgNames},
-  {"stringify", JsonStringify, 3, kJsonStringifyArgNames},
-  {"dumps", JsonDumps, 3, kJsonStringifyArgNames},
-  {"loads", JsonLoads, 2, kJsonParseArgNames},
+  {"parse", JsonParse, nullptr, 2, kJsonParseArgNames},
+  {"stringify", JsonStringify, nullptr, 3, kJsonStringifyArgNames},
+  {"dumps", JsonDumps, nullptr, 3, kJsonStringifyArgNames},
+  {"loads", JsonLoads, nullptr, 2, kJsonParseArgNames},
   // Text-level JSONC edit API (comment/format preserving saves).
-  {"scan", JsonScan, 1, kJsonScanArgNames},
-  {"locate", JsonLocate, 2, kJsonLocateArgNames},
-  {"edit", JsonEdit, 2, kJsonEditArgNames},
-  {"modify", JsonModify, 2, kJsonModifyArgNames},
-  {nullptr, nullptr, 0, nullptr},
+  {"scan", JsonScan, nullptr, 1, kJsonScanArgNames},
+  {"locate", JsonLocate, nullptr, 2, kJsonLocateArgNames},
+  {"edit", JsonEdit, nullptr, 2, kJsonEditArgNames},
+  {"modify", JsonModify, nullptr, 2, kJsonModifyArgNames},
+  {nullptr, nullptr, nullptr, 0, nullptr},
 };
 
 AL_API int LangModuleInit(LangModuleApi *api) {

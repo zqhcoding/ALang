@@ -147,6 +147,7 @@ struct NativeFuncExt {
   std::atomic<int> refcount{1};
   void *func;    // Native C function pointer (was value.addr)
   void *api;     // LangModuleApi* (was ext.nativeExt_.api_)
+  void *data;    // Context pointer bound at registration, handed to the function
   int argCount;  // (was ext.nativeExt_.argCount_)
   // Parameter names in declaration order, set via RegisterFunction. Empty when
   // the native was registered without names - keyword-arg calls then fail.
@@ -744,15 +745,15 @@ struct Slot {
   static Slot Graph(CallableExt *c) { return MakeCallable(c, kTagGraph); }
   static Slot Class(CallableExt *c) { return MakeCallable(c, kTagClass); }
 
-  static Slot NativeFunc(void *func, void *api, int argCount) {
+  static Slot NativeFunc(void *func, void *api, void *data, int argCount) {
     Slot s;
-    auto *nf = new NativeFuncExt{1, func, api, argCount};
+    auto *nf = new NativeFuncExt{1, func, api, data, argCount};
     s.data_ = kTagNativeFunc | (reinterpret_cast<uint64_t>(nf) & kPtrMask);
     return s;
   }
-  static Slot NativeFunc(void *func, void *api, int argCount, std::vector<std::string> argNames) {
+  static Slot NativeFunc(void *func, void *api, void *data, int argCount, std::vector<std::string> argNames) {
     Slot s;
-    auto *nf = new NativeFuncExt{1, func, api, argCount};
+    auto *nf = new NativeFuncExt{1, func, api, data, argCount};
     nf->argNames = std::move(argNames);
     s.data_ = kTagNativeFunc | (reinterpret_cast<uint64_t>(nf) & kPtrMask);
     return s;

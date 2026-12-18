@@ -22,6 +22,14 @@ typedef int socklen_t;
 #include <arpa/inet.h>
 #include <unistd.h>
 
+static LangSlot NewFn(LangModuleApi *api, LangNativeFunc func, void *data, int argCount, const char *const *argNames) {
+  LangSlot out = api->MakeVoid(api);
+  if (api->NewFunction(api, func, data, argCount, argNames, &out) != LANG_OK) {
+    return api->MakeVoid(api);
+  }
+  return out;
+}
+
 // Borrows a raw Object pointer as a container slot for the Get/Set protocol
 // entries. The container argument is never consumed, so no pin is taken.
 static LangSlot ObjSlot(void *obj) {
@@ -164,13 +172,11 @@ static void *SocketArmTimer(LangModuleApi *api, SocketContext *ctx, uint32_t del
 }
 static void OnDnsResolved(void *ctx, const char *result);
 
-static LangSlot SocketTcpFinalize(LangModuleApi *api, LangSlot *args, int argc) {
-  LangSlot ctxSlot =
-    api->Get(api, ObjSlot(api->Receiver(api)), api->MakeString(api, kCtxKey, strlen(kCtxKey)), LANG_READ_HAND_OUT);
-  if (ctxSlot.type != LANG_SLOT_PTR) {
-    return api->MakeVoid(api);
-  }
-  SocketContext *ctx = static_cast<SocketContext *>(ctxSlot.value.ptrVal);
+// The finalize is registered with the SocketContext bound as its data
+// pointer (NewFunction) and runs once per object through the collector's
+// finalizer pass.
+static LangSlot SocketTcpFinalize(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
+  SocketContext *ctx = static_cast<SocketContext *>(data);
   if (ctx != nullptr) {
     // GC sweep / shutdown: a still-armed recv timeout timer would fire on
     // the freed ctx (same contract as SocketTcpClose).
@@ -182,8 +188,6 @@ static LangSlot SocketTcpFinalize(LangModuleApi *api, LangSlot *args, int argc) 
       ctx->handle = nullptr;
     }
     SocketContextRelease(ctx);
-    api->Set(api, ObjSlot(api->Receiver(api)), api->MakeString(api, kCtxKey, strlen(kCtxKey)), api->MakeVoid(api),
-             LANG_SET_PUT);
   }
   return api->MakeVoid(api);
 }
@@ -193,13 +197,8 @@ static LangSlot SocketTcpFinalize(LangModuleApi *api, LangSlot *args, int argc) 
 // shutdown (or collected by the GC after its last reference is dropped) has
 // its fd unwatched, closed and its SocketContext freed. Closes through
 // RawUdpClose so the WSA-aware teardown path matches udpClose exactly.
-static LangSlot SocketUdpFinalize(LangModuleApi *api, LangSlot *args, int argc) {
-  LangSlot ctxSlot =
-    api->Get(api, ObjSlot(api->Receiver(api)), api->MakeString(api, kCtxKey, strlen(kCtxKey)), LANG_READ_HAND_OUT);
-  if (ctxSlot.type != LANG_SLOT_PTR) {
-    return api->MakeVoid(api);
-  }
-  SocketContext *ctx = static_cast<SocketContext *>(ctxSlot.value.ptrVal);
+static LangSlot SocketUdpFinalize(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
+  SocketContext *ctx = static_cast<SocketContext *>(data);
   if (ctx != nullptr) {
     // GC sweep / shutdown: cancel a pending udpRecvFrom timeout timer
     // before freeing (same contract as udpClose).
@@ -211,8 +210,6 @@ static LangSlot SocketUdpFinalize(LangModuleApi *api, LangSlot *args, int argc) 
       ctx->handle = nullptr;
     }
     SocketContextRelease(ctx);
-    api->Set(api, ObjSlot(api->Receiver(api)), api->MakeString(api, kCtxKey, strlen(kCtxKey)), api->MakeVoid(api),
-             LANG_SET_PUT);
   }
   return api->MakeVoid(api);
 }
@@ -261,7 +258,7 @@ static void TearDownListenerCtx(LangModuleApi *api, void *containerObj) {
 
 // Namespace __finalize: VM shutdown sweep for listeners still held (or
 // dropped without close) at exit. Runs during ReleaseAll's finalizer pass.
-static LangSlot SocketListenersFinalize(LangModuleApi *api, LangSlot *args, int argc) {
+static LangSlot SocketListenersFinalize(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   LangSlot reg = api->Get(api, ObjSlot(api->Receiver(api)),
                           api->MakeString(api, kListenerRegistryKey, strlen(kListenerRegistryKey)), LANG_READ_HAND_OUT);
   if (reg.type == LANG_SLOT_OBJECT) {
@@ -288,10 +285,10 @@ static LangSlot SocketListenersFinalize(LangModuleApi *api, LangSlot *args, int 
 }
 
 // Root a listener container in the module namespace and register the shutdown
-// sweep finalizer on the namespace object. The sweep attr's presence gates the
-// registration: RegisterObjectMethod rejects a duplicate __finalize instead
-// of upserting, so the first listener's registry creation is the one chance
-// to register the sweep.
+// sweep finalizer on the namespace object. The sweep attr's presence gates
+// the registration: writing the __finalize attribute again would replace the
+// existing method rather than fail, so the first listener's registry
+// creation is the one chance to register the sweep.
 static void RegisterListenerContainer(LangModuleApi *api, LangSlot container) {
   LangSlot reg = api->Get(api, ObjSlot(api->Receiver(api)),
                           api->MakeString(api, kListenerRegistryKey, strlen(kListenerRegistryKey)), LANG_READ_HAND_OUT);
@@ -299,7 +296,8 @@ static void RegisterListenerContainer(LangModuleApi *api, LangSlot container) {
     reg = api->NewContainer(api, LANG_CONTAINER_LIST);
     api->Set(api, ObjSlot(api->Receiver(api)), api->MakeString(api, kListenerRegistryKey, strlen(kListenerRegistryKey)),
              reg, LANG_SET_PUT);
-    api->RegisterObjectMethod(api, api->Receiver(api), "__finalize", SocketListenersFinalize, 0, nullptr);
+    api->Set(api, ObjSlot(api->Receiver(api)), api->MakeString(api, "__finalize", strlen("__finalize")),
+             NewFn(api, SocketListenersFinalize, nullptr, 0, nullptr), LANG_SET_PUT);
   }
   api->Set(api, reg, api->MakeVoid(api), container, LANG_SET_APPEND);
 }
@@ -551,7 +549,7 @@ static bool SocketPortValid(int port) { return port >= 1 && port <= 65535; }
 
 static bool SocketBindPortValid(int port) { return port >= 0 && port <= 65535; }
 
-LangSlot SocketTcpConnect(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot SocketTcpConnect(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   SocketContext *ctx = static_cast<SocketContext *>(api->Coro(api)->ResumeContext(api));
   if (ctx != nullptr) {
     // Defensive timer cancel (same pre-arm race as the tcpRecv resume path):
@@ -580,7 +578,8 @@ LangSlot SocketTcpConnect(LangModuleApi *api, LangSlot *args, int argc) {
     LangSlot connObj = api->NewContainer(api, LANG_CONTAINER_DICT);
     api->Set(api, ObjSlot(connObj.value.objVal), api->MakeString(api, kCtxKey, strlen(kCtxKey)), api->MakePtr(api, ctx),
              LANG_SET_PUT);
-    api->RegisterObjectMethod(api, connObj.value.objVal, "__finalize", SocketTcpFinalize, 0, nullptr);
+    api->Set(api, ObjSlot(connObj.value.objVal), api->MakeString(api, "__finalize", strlen("__finalize")),
+             NewFn(api, SocketTcpFinalize, ctx, 0, nullptr), LANG_SET_PUT);
     return connObj;
   }
 
@@ -900,10 +899,10 @@ static void OnTcpConnectReady(void *ctxVoid, int fd, int err) {
 
 // ========== TCP Send ==========
 
-LangSlot SocketTcpSend(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot SocketTcpSend(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 2 || args[0].type != LANG_SLOT_OBJECT ||
       (args[1].type != LANG_SLOT_STRING && args[1].type != LANG_SLOT_BYTES)) {
-    api->ThrowTypedError(api, "TypeError", "tcpSend requires (conn: obj, data: str|bytes)");
+    api->ThrowTypedError(api, "TypeError", "tcpSend requires (conn: obj, payload: str|bytes)");
     return api->MakeVoid(api);
   }
 
@@ -932,14 +931,14 @@ LangSlot SocketTcpSend(LangModuleApi *api, LangSlot *args, int argc) {
   // Both payload kinds stage length-aware: str args carry their byte length
   // in the slot's strLen tail field (embedded NULs preserved, same as bytes),
   // so binary payloads survive over either type.
-  const char *data = nullptr;
+  const char *payload = nullptr;
   int len = 0;
   if (args[1].type == LANG_SLOT_BYTES) {
     const auto *buf = static_cast<const LangBytesBuffer *>(args[1].value.ptrVal);
-    data = buf->data;
+    payload = buf->data;
     len = (int)buf->len;
   } else {
-    data = args[1].value.strVal;
+    payload = args[1].value.strVal;
     len = (int)LangSlotStrLen(&args[1]);
   }
   if (len == 0) {
@@ -947,7 +946,7 @@ LangSlot SocketTcpSend(LangModuleApi *api, LangSlot *args, int argc) {
   }
 
   int fd = SocketCtxFd(ctx);
-  int sent = SocketTcpWrite(fd, data, len);
+  int sent = SocketTcpWrite(fd, payload, len);
   if (sent < 0) {
 #ifdef _WIN32
     int err = WSAGetLastError();
@@ -980,7 +979,7 @@ LangSlot SocketTcpSend(LangModuleApi *api, LangSlot *args, int argc) {
 
 // ========== TCP Recv ==========
 
-LangSlot SocketTcpRecv(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot SocketTcpRecv(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   SocketContext *ctx = static_cast<SocketContext *>(api->Coro(api)->ResumeContext(api));
   if (ctx != nullptr) {
     // Defensive timer cancel: the wake raced the park-side arming (the
@@ -1174,7 +1173,7 @@ LangSlot SocketTcpRecv(LangModuleApi *api, LangSlot *args, int argc) {
 // object; binary payloads with NUL bytes (e.g. wire framing) survive.
 // One call reads up to maxBytes of whatever is currently available (POSIX
 // recv semantics); callers loop for larger transfers.
-LangSlot SocketTcpRecvBytes(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot SocketTcpRecvBytes(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   SocketContext *ctx = static_cast<SocketContext *>(api->Coro(api)->ResumeContext(api));
   if (ctx != nullptr) {
     // Resume from CoroBlock: timed out, read a result, or woken by a
@@ -1334,7 +1333,7 @@ LangSlot SocketTcpRecvBytes(LangModuleApi *api, LangSlot *args, int argc) {
 
 // ========== TCP Close ==========
 
-LangSlot SocketTcpClose(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot SocketTcpClose(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_OBJECT) {
     api->ThrowTypedError(api, "TypeError", "tcpClose requires (conn: obj)");
     return api->MakeVoid(api);
@@ -1577,7 +1576,7 @@ static void OnTcpAcceptEvent(LangModuleApi *api, void *ctxVoid, int listenFd, ui
   }
 }
 
-LangSlot SocketTcpListen(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot SocketTcpListen(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 2 || args[0].type != LANG_SLOT_STRING || args[1].type != LANG_SLOT_INT) {
     api->ThrowTypedError(api, "TypeError", "tcpListen requires (host: str, port: int[, manual: bool])");
     return api->MakeVoid(api);
@@ -1663,11 +1662,12 @@ static LangSlot MakeConnObject(LangModuleApi *api, int fd) {
   LangSlot connObj = api->NewContainer(api, LANG_CONTAINER_DICT);
   api->Set(api, ObjSlot(connObj.value.objVal), api->MakeString(api, kCtxKey, strlen(kCtxKey)), api->MakePtr(api, conn),
            LANG_SET_PUT);
-  api->RegisterObjectMethod(api, connObj.value.objVal, "__finalize", SocketTcpFinalize, 0, nullptr);
+  api->Set(api, ObjSlot(connObj.value.objVal), api->MakeString(api, "__finalize", strlen("__finalize")),
+           NewFn(api, SocketTcpFinalize, conn, 0, nullptr), LANG_SET_PUT);
   return connObj;
 }
 
-LangSlot SocketTcpAccept(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot SocketTcpAccept(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   SocketContext *ctx = static_cast<SocketContext *>(api->Coro(api)->ResumeContext(api));
   if (ctx != nullptr) {
     // Resume from CoroBlock: a connection arrived, the listener closed, or
@@ -1912,7 +1912,7 @@ static void OnUdpReadEvent(LangModuleApi *api, void *ctxVoid, int fd, uint32_t e
   api->Loop(api)->Stop(api);
 }
 
-LangSlot SocketUdpBind(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot SocketUdpBind(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 2 || args[0].type != LANG_SLOT_STRING || args[1].type != LANG_SLOT_INT) {
     api->ThrowTypedError(api, "TypeError", "udpBind requires (host: str, port: int)");
     return api->MakeVoid(api);
@@ -1961,14 +1961,15 @@ LangSlot SocketUdpBind(LangModuleApi *api, LangSlot *args, int argc) {
   LangSlot handleObj = api->NewContainer(api, LANG_CONTAINER_DICT);
   api->Set(api, ObjSlot(handleObj.value.objVal), api->MakeString(api, kCtxKey, strlen(kCtxKey)), api->MakePtr(api, ctx),
            LANG_SET_PUT);
-  api->RegisterObjectMethod(api, handleObj.value.objVal, "__finalize", SocketUdpFinalize, 0, nullptr);
+  api->Set(api, ObjSlot(handleObj.value.objVal), api->MakeString(api, "__finalize", strlen("__finalize")),
+           NewFn(api, SocketUdpFinalize, ctx, 0, nullptr), LANG_SET_PUT);
   return handleObj;
 }
 
-LangSlot SocketUdpSendto(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot SocketUdpSendto(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 4 || args[0].type != LANG_SLOT_OBJECT || args[1].type != LANG_SLOT_STRING ||
       args[2].type != LANG_SLOT_STRING || args[3].type != LANG_SLOT_INT) {
-    api->ThrowTypedError(api, "TypeError", "udpSendTo requires (handle: obj, data: str, host: str, port: int)");
+    api->ThrowTypedError(api, "TypeError", "udpSendTo requires (handle: obj, payload: str, host: str, port: int)");
     return api->MakeVoid(api);
   }
 
@@ -1989,8 +1990,8 @@ LangSlot SocketUdpSendto(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeVoid(api);
   }
 
-  const char *data = args[1].value.strVal;
-  int len = (int)strlen(data);
+  const char *payload = args[1].value.strVal;
+  int len = (int)strlen(payload);
   const char *host = args[2].value.strVal;
   int port = (int)args[3].value.intVal;
   if (!SocketPortValid(port)) {
@@ -2004,7 +2005,7 @@ LangSlot SocketUdpSendto(LangModuleApi *api, LangSlot *args, int argc) {
   // send itself is non-blocking on the udp handle. The error classification
   // below stays outside the region.
   api->Vm(api)->BeginNativeWait(api);
-  int sent = SocketUdpSendto(fd, data, len, host, port);
+  int sent = SocketUdpSendto(fd, payload, len, host, port);
   api->Vm(api)->EndNativeWait(api);
   if (sent == -2) {
     // Name resolution failure, distinguished from a send() error by the raw
@@ -2023,7 +2024,7 @@ LangSlot SocketUdpSendto(LangModuleApi *api, LangSlot *args, int argc) {
   return api->MakeInt(api, sent);
 }
 
-LangSlot SocketUdpRecvfrom(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot SocketUdpRecvfrom(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   SocketContext *ctx = static_cast<SocketContext *>(api->Coro(api)->ResumeContext(api));
   if (ctx != nullptr) {
     // Defensive timer cancel (same pre-arm race as the tcpRecv resume path).
@@ -2170,7 +2171,7 @@ LangSlot SocketUdpRecvfrom(LangModuleApi *api, LangSlot *args, int argc) {
   return api->MakeVoid(api);
 }
 
-LangSlot SocketUdpClose(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot SocketUdpClose(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_OBJECT) {
     api->ThrowTypedError(api, "TypeError", "udpClose requires (handle: obj)");
     return api->MakeVoid(api);
@@ -2256,7 +2257,7 @@ static void OnDnsResolved(void *ctxPtr, const char *result) {
   SocketContextRelease(ctx);
 }
 
-LangSlot SocketDnsResolve(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot SocketDnsResolve(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   SocketContext *ctx = static_cast<SocketContext *>(api->Coro(api)->ResumeContext(api));
   if (ctx != nullptr) {
     if (ctx->resultStr != nullptr) {

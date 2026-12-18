@@ -127,7 +127,7 @@ void FsAsyncContextReleaseCoroRef(FsAsyncContext *ctx) {
   }
 }
 
-LangSlot FsAsyncShutdownSweep(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot FsAsyncShutdownSweep(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   (void)args;
   (void)argc;
   // Stop every active file watch and wake its parked waiters: the watcher

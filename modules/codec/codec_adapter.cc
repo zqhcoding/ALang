@@ -389,7 +389,7 @@ bool KnownName(const std::string &name) {
 
 }  // namespace
 
-LangSlot CodecDecode(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot CodecDecode(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 2 || args[0].type != LANG_SLOT_BYTES || args[1].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "codec.decode requires (bytes, str)");
     return api->MakeVoid(api);
@@ -421,7 +421,7 @@ LangSlot CodecDecode(LangModuleApi *api, LangSlot *args, int argc) {
   return api->MakeString(api, out.data(), out.size());
 }
 
-LangSlot CodecEncode(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot CodecEncode(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 2 || args[0].type != LANG_SLOT_STRING || args[1].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "codec.encode requires (str, str)");
     return api->MakeVoid(api);
@@ -485,7 +485,7 @@ LangSlot CodecEncode(LangModuleApi *api, LangSlot *args, int argc) {
   return api->MakeBytes(api, out.data(), out.size());
 }
 
-LangSlot CodecNames(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot CodecNames(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc != 0) {
     api->ThrowTypedError(api, "TypeError", "codec.names requires no arguments");
     return api->MakeVoid(api);

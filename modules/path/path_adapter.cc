@@ -75,7 +75,7 @@ static bool PathArgsHaveNul(LangModuleApi *api, const char *fn, const LangSlot *
   return false;
 }
 
-LangSlot PathJoin(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot PathJoin(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (PathArgsHaveNul(api, "join", args, argc)) {
     return api->MakeVoid(api);
   }
@@ -99,7 +99,7 @@ LangSlot PathJoin(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 // path.normalize(p) — collapse . and .., normalize separators
-LangSlot PathNormalize(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot PathNormalize(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (PathArgsHaveNul(api, "normalize", args, argc)) {
     return api->MakeVoid(api);
   }
@@ -128,7 +128,7 @@ LangSlot PathNormalize(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 // path.resolve(...) — resolve to absolute path (lexical, prepends cwd if relative)
-LangSlot PathResolve(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot PathResolve(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (PathArgsHaveNul(api, "resolve", args, argc)) {
     return api->MakeVoid(api);
   }
@@ -174,7 +174,7 @@ LangSlot PathResolve(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 // path.relative(from, to) — compute relative path
-LangSlot PathRelative(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot PathRelative(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (PathArgsHaveNul(api, "relative", args, argc)) {
     return api->MakeVoid(api);
   }
@@ -195,7 +195,7 @@ LangSlot PathRelative(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 // path.dirname(p) — parent directory
-LangSlot PathDirName(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot PathDirName(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (PathArgsHaveNul(api, "dirName", args, argc)) {
     return api->MakeVoid(api);
   }
@@ -214,7 +214,7 @@ LangSlot PathDirName(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 // path.basename(p[, ext]) — filename, optionally strip ext
-LangSlot PathBaseName(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot PathBaseName(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (PathArgsHaveNul(api, "baseName", args, argc)) {
     return api->MakeVoid(api);
   }
@@ -238,7 +238,7 @@ LangSlot PathBaseName(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 // path.extname(p) — extension (with leading dot)
-LangSlot PathExtName(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot PathExtName(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (PathArgsHaveNul(api, "extName", args, argc)) {
     return api->MakeVoid(api);
   }
@@ -251,7 +251,7 @@ LangSlot PathExtName(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 // path.parse(p) — return dict with {root, dir, base, name, ext}
-LangSlot PathParse(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot PathParse(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (PathArgsHaveNul(api, "parse", args, argc)) {
     return api->MakeVoid(api);
   }
@@ -296,7 +296,7 @@ static bool GetFormatField(LangModuleApi *api, void *parts, const char *name, st
 // path.format(parts) — inverse of parse, reconstruct path from dict.
 // Field values that are present but not strings raise ValueError; absent
 // fields are simply omitted from the reconstruction.
-LangSlot PathFormat(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot PathFormat(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc != 1 || args[0].type != LANG_SLOT_OBJECT) {
     api->ThrowTypedError(api, "TypeError", "format requires exactly one dict argument");
     return api->MakeVoid(api);
@@ -359,7 +359,7 @@ LangSlot PathFormat(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 // path.isAbsolute(p) — check if path is absolute
-LangSlot PathIsAbsolute(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot PathIsAbsolute(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (PathArgsHaveNul(api, "isAbsolute", args, argc)) {
     return api->MakeVoid(api);
   }
@@ -372,7 +372,7 @@ LangSlot PathIsAbsolute(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 // path.toSlash(p) — convert OS-native to forward slash
-LangSlot PathToSlash(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot PathToSlash(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (PathArgsHaveNul(api, "toSlash", args, argc)) {
     return api->MakeVoid(api);
   }
@@ -384,7 +384,7 @@ LangSlot PathToSlash(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 // path.fromSlash(p) — convert forward slash to OS-native
-LangSlot PathFromSlash(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot PathFromSlash(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (PathArgsHaveNul(api, "fromSlash", args, argc)) {
     return api->MakeVoid(api);
   }
@@ -396,7 +396,7 @@ LangSlot PathFromSlash(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 // path.expanduser(p) — expand ~ to home directory (pure getenv, no fs access)
-LangSlot PathExpandUser(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot PathExpandUser(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (PathArgsHaveNul(api, "expandUser", args, argc)) {
     return api->MakeVoid(api);
   }
@@ -489,7 +489,7 @@ static std::vector<std::string> SplitSegments(const std::string &p) {
 // commonPath(...paths) — longest common directory prefix of all arguments.
 // Empty result when no segment sequence is shared. Trailing separator is
 // omitted so the value composes with path.join.
-LangSlot PathCommonPath(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot PathCommonPath(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (PathArgsHaveNul(api, "commonPath", args, argc)) {
     return api->MakeVoid(api);
   }
@@ -562,7 +562,7 @@ LangSlot PathCommonPath(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 // sameFile(a, b) — canonical comparison (resolves symlinks/relative paths)
-LangSlot PathSameFile(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot PathSameFile(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (PathArgsHaveNul(api, "sameFile", args, argc)) {
     return api->MakeVoid(api);
   }
@@ -582,7 +582,7 @@ LangSlot PathSameFile(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 // isLink(p) — checks whether the path is a symbolic link (lstat-based).
-LangSlot PathIsLink(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot PathIsLink(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (PathArgsHaveNul(api, "isLink", args, argc)) {
     return api->MakeVoid(api);
   }

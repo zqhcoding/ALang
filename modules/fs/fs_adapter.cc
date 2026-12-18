@@ -37,6 +37,14 @@ using lang::common::U8ToWide;
 #include <utime.h>
 #include <pwd.h>
 
+static LangSlot NewFn(LangModuleApi *api, LangNativeFunc func, void *data, int argCount, const char *const *argNames) {
+  LangSlot out = api->MakeVoid(api);
+  if (api->NewFunction(api, func, data, argCount, argNames, &out) != LANG_OK) {
+    return api->MakeVoid(api);
+  }
+  return out;
+}
+
 // Borrows a raw Object pointer as a container slot for the Get/Set protocol
 // entries. The container argument is never consumed, so no pin is taken.
 static LangSlot ObjSlot(void *obj) {
@@ -476,14 +484,9 @@ static char *ReadWholeStreamUntilEof(FILE *fp, size_t *outLen) {
   return buf;
 }
 
-static FsContext *GetFileCtx(LangModuleApi *api) {
-  LangSlot ctxSlot =
-    api->Get(api, ObjSlot(api->Receiver(api)), api->MakeString(api, "__ctx", strlen("__ctx")), LANG_READ_HAND_OUT);
-  if (ctxSlot.type != LANG_SLOT_PTR) {
-    return nullptr;
-  }
-  return (FsContext *)ctxSlot.value.ptrVal;
-}
+// The file object's methods are registered with the FsContext bound as
+// their data pointer (NewFunction), so the context arrives per call.
+static FsContext *GetFileCtx(void *data) { return static_cast<FsContext *>(data); }
 
 // Throw a typed filesystem error carrying .path (and optionally .errno)
 // extension attributes
@@ -605,13 +608,11 @@ static void RecordOpenFailure(FsAsyncContext *ac, const char *funcName, const ch
   ac->errorType = type;
 }
 
-static LangSlot FsFileFinalize(LangModuleApi *api, LangSlot *args, int argc) {
-  LangSlot ctxSlot =
-    api->Get(api, ObjSlot(api->Receiver(api)), api->MakeString(api, "__ctx", strlen("__ctx")), LANG_READ_HAND_OUT);
-  if (ctxSlot.type != LANG_SLOT_PTR) {
-    return api->MakeVoid(api);
-  }
-  FsContext *ctx = (FsContext *)ctxSlot.value.ptrVal;
+static LangSlot FsFileFinalize(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
+  (void)api;
+  (void)args;
+  (void)argc;
+  FsContext *ctx = GetFileCtx(data);
   if (ctx != nullptr) {
     FsContextFree(ctx);
   }
@@ -766,47 +767,59 @@ static LangSlot MakeFileObject(LangModuleApi *api, FsContext *ctx) {
   LangSlot ctxSlot;
   ctxSlot.type = LANG_SLOT_PTR;
   ctxSlot.value.ptrVal = ctx;
-  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "__ctx", strlen("__ctx")), ctxSlot, LANG_SET_PUT);
-
   // read: (size: int = void) -> str|bytes -- variadic with optional size
   {
     static const char *names[] = {"size"};
-    api->RegisterObjectMethod(api, obj.value.objVal, "read", FsFileRead, 1, names);
+    api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "read", strlen("read")),
+             NewFn(api, FsFileRead, ctx, 1, names), LANG_SET_PUT);
   }
   // readBytes: (size: int = void) -> bytes -- variadic with optional size
   {
     static const char *names[] = {"size"};
-    api->RegisterObjectMethod(api, obj.value.objVal, "readBytes", FsFileReadBytes, 1, names);
+    api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "readBytes", strlen("readBytes")),
+             NewFn(api, FsFileReadBytes, ctx, 1, names), LANG_SET_PUT);
   }
-  api->RegisterObjectMethod(api, obj.value.objVal, "write", FsFileWrite, 1, nullptr);
-  api->RegisterObjectMethod(api, obj.value.objVal, "writeBytes", FsFileWriteBytes, 1, nullptr);
-  api->RegisterObjectMethod(api, obj.value.objVal, "close", FsFileClose, 0, nullptr);
+  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "write", strlen("write")),
+           NewFn(api, FsFileWrite, ctx, 1, nullptr), LANG_SET_PUT);
+  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "writeBytes", strlen("writeBytes")),
+           NewFn(api, FsFileWriteBytes, ctx, 1, nullptr), LANG_SET_PUT);
+  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "close", strlen("close")),
+           NewFn(api, FsFileClose, ctx, 0, nullptr), LANG_SET_PUT);
   // seek: (offset: int, whence: int = 0) -> int -- variadic
   {
     static const char *names[] = {"offset", "whence"};
-    api->RegisterObjectMethod(api, obj.value.objVal, "seek", FsFileSeek, 2, names);
+    api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "seek", strlen("seek")),
+             NewFn(api, FsFileSeek, ctx, 2, names), LANG_SET_PUT);
   }
-  api->RegisterObjectMethod(api, obj.value.objVal, "tell", FsFileTell, 0, nullptr);
+  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "tell", strlen("tell")),
+           NewFn(api, FsFileTell, ctx, 0, nullptr), LANG_SET_PUT);
   // readLine: (keepNewline: bool = true) -> str|void -- variadic
   {
     static const char *names[] = {"keepNewline"};
-    api->RegisterObjectMethod(api, obj.value.objVal, "readLine", FsFileReadline, 1, names);
+    api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "readLine", strlen("readLine")),
+             NewFn(api, FsFileReadline, ctx, 1, names), LANG_SET_PUT);
   }
   // readLines: (keepNewline: bool = true) -> list[str] -- variadic
   {
     static const char *names[] = {"keepNewline"};
-    api->RegisterObjectMethod(api, obj.value.objVal, "readLines", FsFileReadlines, 1, names);
+    api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "readLines", strlen("readLines")),
+             NewFn(api, FsFileReadlines, ctx, 1, names), LANG_SET_PUT);
   }
-  api->RegisterObjectMethod(api, obj.value.objVal, "flush", FsFileFlush, 0, nullptr);
+  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "flush", strlen("flush")),
+           NewFn(api, FsFileFlush, ctx, 0, nullptr), LANG_SET_PUT);
   // truncate: (size: int = void) -> void -- variadic
   {
     static const char *names[] = {"size"};
-    api->RegisterObjectMethod(api, obj.value.objVal, "truncate", FsFileTruncate, 1, names);
+    api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "truncate", strlen("truncate")),
+             NewFn(api, FsFileTruncate, ctx, 1, names), LANG_SET_PUT);
   }
-  api->RegisterObjectMethod(api, obj.value.objVal, "fileno", FsFileFileno, 0, nullptr);
+  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "fileno", strlen("fileno")),
+           NewFn(api, FsFileFileno, ctx, 0, nullptr), LANG_SET_PUT);
   // iter: () -> iterator -- lazy line iterator (file object).
-  api->RegisterObjectMethod(api, obj.value.objVal, "iter", FsFileIter, 0, nullptr);
-  api->RegisterObjectMethod(api, obj.value.objVal, "__finalize", FsFileFinalize, 0, nullptr);
+  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "iter", strlen("iter")),
+           NewFn(api, FsFileIter, ctx, 0, nullptr), LANG_SET_PUT);
+  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "__finalize", strlen("__finalize")),
+           NewFn(api, FsFileFinalize, ctx, 0, nullptr), LANG_SET_PUT);
 
   return obj;
 }
@@ -849,7 +862,7 @@ static bool IsValidOpenMode(const char *mode) {
   return true;
 }
 
-LangSlot FsOpen(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot FsOpen(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (FsPathArgsHaveNul(api, "open", args, argc, 1)) {
     return api->MakeVoid(api);
   }
@@ -960,24 +973,25 @@ LangSlot FsOpen(LangModuleApi *api, LangSlot *args, int argc) {
   return obj;
 }
 
-LangSlot FsFileClose(LangModuleApi *api, LangSlot *args, int argc) {
-  LangSlot ctxSlot =
-    api->Get(api, ObjSlot(api->Receiver(api)), api->MakeString(api, "__ctx", strlen("__ctx")), LANG_READ_HAND_OUT);
-  if (ctxSlot.type != LANG_SLOT_PTR) {
-    return api->MakeVoid(api);
-  }
-  FsContext *ctx = (FsContext *)ctxSlot.value.ptrVal;
-  if (ctx != nullptr) {
-    FsContextFree(ctx);
-    LangSlot nullSlot;
-    nullSlot.type = LANG_SLOT_VOID;
-    api->Set(api, ObjSlot(api->Receiver(api)), api->MakeString(api, "__ctx", strlen("__ctx")), nullSlot, LANG_SET_PUT);
+LangSlot FsFileClose(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
+  (void)api;
+  (void)args;
+  (void)argc;
+  FsContext *ctx = GetFileCtx(data);
+  if (ctx != nullptr && ctx->isOpen) {
+    // Close the handle now; the context block itself stays owned by the
+    // __finalize method (its bound data), which frees it exactly once.
+    // Methods on a closed file keep reading the live struct and report
+    // "file is not open" through the isOpen flag.
+    ctx->isOpen = 0;
+    fclose(ctx->fileHandle);
+    ctx->fileHandle = nullptr;
   }
   return api->MakeVoid(api);
 }
 
-LangSlot FsFileReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
-  FsContext *ctx = GetFileCtx(api);
+LangSlot FsFileReadBytes(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
+  FsContext *ctx = GetFileCtx(data);
   if (ctx == nullptr || !ctx->isOpen) {
     api->ThrowTypedError(api, "OSError", "file.readBytes: file is not open");
     return api->MakeBytes(api, "", 0);
@@ -1060,9 +1074,9 @@ LangSlot FsFileReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
   return result;
 }
 
-LangSlot FsFileRead(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot FsFileRead(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   // NOTE: Synchronous - FILE* is thread-local (glibc validates internal state).
-  FsContext *ctx = GetFileCtx(api);
+  FsContext *ctx = GetFileCtx(data);
   if (ctx == nullptr || !ctx->isOpen) {
     api->ThrowTypedError(api, "OSError", "file.read: file is not open");
     return api->MakeString(api, "", 0);
@@ -1159,8 +1173,8 @@ LangSlot FsFileRead(LangModuleApi *api, LangSlot *args, int argc) {
   return makeResult(buf, nRead);
 }
 
-LangSlot FsFileWriteBytes(LangModuleApi *api, LangSlot *args, int argc) {
-  FsContext *ctx = GetFileCtx(api);
+LangSlot FsFileWriteBytes(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
+  FsContext *ctx = GetFileCtx(data);
   if (ctx == nullptr || !ctx->isOpen) {
     api->ThrowTypedError(api, "OSError", "file.writeBytes: file is not open");
     return api->MakeInt(api, 0);
@@ -1169,16 +1183,16 @@ LangSlot FsFileWriteBytes(LangModuleApi *api, LangSlot *args, int argc) {
     api->ThrowTypedError(api, "TypeError", "file.writeBytes requires (data: bytes)");
     return api->MakeInt(api, 0);
   }
-  const char *data = nullptr;
+  const char *payload = nullptr;
   size_t dataLen = 0;
   if (args[0].type == LANG_SLOT_BYTES) {
-    data = ((LangBytesBuffer *)args[0].value.ptrVal)->data;
+    payload = ((LangBytesBuffer *)args[0].value.ptrVal)->data;
     dataLen = ((LangBytesBuffer *)args[0].value.ptrVal)->len;
   } else if (args[0].type == LANG_SLOT_STRING) {
-    data = args[0].value.strVal;
+    payload = args[0].value.strVal;
     dataLen = LangSlotStrLen(&args[0]);
   } else {
-    api->ThrowTypedError(api, "TypeError", "file.writeBytes: data must be bytes or str");
+    api->ThrowTypedError(api, "TypeError", "file.writeBytes: payload must be bytes or str");
     return api->MakeInt(api, 0);
   }
   // Handle writes carry no capability metadata of their own (authorization
@@ -1189,7 +1203,7 @@ LangSlot FsFileWriteBytes(LangModuleApi *api, LangSlot *args, int argc) {
   // native wait point across the syscalls; errors are classified after End.
   int flushFailed = 0;
   api->Vm(api)->BeginNativeWait(api);
-  written = fwrite(data, 1, dataLen, ctx->fileHandle);
+  written = fwrite(payload, 1, dataLen, ctx->fileHandle);
   flushFailed = fflush(ctx->fileHandle) != 0 ? 1 : 0;
   api->Vm(api)->EndNativeWait(api);
   if ((written < dataLen && ferror(ctx->fileHandle)) || flushFailed) {
@@ -1200,22 +1214,22 @@ LangSlot FsFileWriteBytes(LangModuleApi *api, LangSlot *args, int argc) {
   return api->MakeInt(api, static_cast<long>(written));
 }
 
-LangSlot FsFileWrite(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot FsFileWrite(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   // NOTE: Synchronous - FILE* is thread-local, fwrite is buffered and fast.
-  FsContext *ctx = GetFileCtx(api);
+  FsContext *ctx = GetFileCtx(data);
   if (ctx == nullptr || !ctx->isOpen) {
     api->ThrowTypedError(api, "OSError", "file.write: file is not open");
     return api->MakeInt(api, 0);
   }
   if (argc < 1) {
-    api->ThrowTypedError(api, "TypeError", "file.write requires (data: str|bytes)");
+    api->ThrowTypedError(api, "TypeError", "file.write requires (payload: str|bytes)");
     return api->MakeInt(api, 0);
   }
   bool binary = IsBinaryMode(ctx->mode);
-  const char *data = nullptr;
+  const char *payload = nullptr;
   size_t dataLen = 0;
   if (args[0].type == LANG_SLOT_STRING) {
-    data = args[0].value.strVal;
+    payload = args[0].value.strVal;
     dataLen = LangSlotStrLen(&args[0]);
   } else if (args[0].type == LANG_SLOT_BYTES) {
     if (!binary) {
@@ -1223,10 +1237,10 @@ LangSlot FsFileWrite(LangModuleApi *api, LangSlot *args, int argc) {
       api->ThrowTypedError(api, "TypeError", "file.write: text mode does not accept bytes, use writeBytes");
       return api->MakeInt(api, 0);
     }
-    data = ((LangBytesBuffer *)args[0].value.ptrVal)->data;
+    payload = ((LangBytesBuffer *)args[0].value.ptrVal)->data;
     dataLen = ((LangBytesBuffer *)args[0].value.ptrVal)->len;
   } else {
-    api->ThrowTypedError(api, "TypeError", "file.write: data must be str or bytes");
+    api->ThrowTypedError(api, "TypeError", "file.write: payload must be str or bytes");
     return api->MakeInt(api, 0);
   }
   // Handle writes carry no capability metadata of their own (authorization
@@ -1235,7 +1249,7 @@ LangSlot FsFileWrite(LangModuleApi *api, LangSlot *args, int argc) {
   size_t written = 0;
   int flushFailed = 0;
   api->Vm(api)->BeginNativeWait(api);
-  written = fwrite(data, 1, dataLen, ctx->fileHandle);
+  written = fwrite(payload, 1, dataLen, ctx->fileHandle);
   flushFailed = fflush(ctx->fileHandle) != 0 ? 1 : 0;
   api->Vm(api)->EndNativeWait(api);
   if ((written < dataLen && ferror(ctx->fileHandle)) || flushFailed) {
@@ -1246,9 +1260,9 @@ LangSlot FsFileWrite(LangModuleApi *api, LangSlot *args, int argc) {
   return api->MakeInt(api, static_cast<long>(written));
 }
 
-LangSlot FsFileSeek(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot FsFileSeek(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   // NOTE: Synchronous - seek is fast (kernel metadata op). No async needed.
-  FsContext *ctx = GetFileCtx(api);
+  FsContext *ctx = GetFileCtx(data);
   if (ctx == nullptr || !ctx->isOpen) {
     api->ThrowTypedError(api, "OSError", "file.seek: file is not open");
     return api->MakeInt(api, -1);
@@ -1283,9 +1297,9 @@ LangSlot FsFileSeek(LangModuleApi *api, LangSlot *args, int argc) {
   return api->MakeInt(api, PlatformFileSize(ctx->fileHandle));
 }
 
-LangSlot FsFileTell(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot FsFileTell(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   // NOTE: Synchronous - tell is fast. No async needed.
-  FsContext *ctx = GetFileCtx(api);
+  FsContext *ctx = GetFileCtx(data);
   if (ctx == nullptr || !ctx->isOpen) {
     api->ThrowTypedError(api, "OSError", "file.tell: file is not open");
     return api->MakeInt(api, -1);
@@ -1293,9 +1307,9 @@ LangSlot FsFileTell(LangModuleApi *api, LangSlot *args, int argc) {
   return api->MakeInt(api, PlatformFileSize(ctx->fileHandle));
 }
 
-LangSlot FsFileReadline(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot FsFileReadline(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   // NOTE: Synchronous - FILE* is thread-local, fgets is buffered.
-  FsContext *ctx = GetFileCtx(api);
+  FsContext *ctx = GetFileCtx(data);
   if (ctx == nullptr || !ctx->isOpen) {
     api->ThrowTypedError(api, "OSError", "file.readLine: file is not open");
     return api->MakeVoid(api);
@@ -1365,9 +1379,9 @@ LangSlot FsFileReadline(LangModuleApi *api, LangSlot *args, int argc) {
   return api->MakeString(api, line.data(), line.size());
 }
 
-LangSlot FsFileReadlines(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot FsFileReadlines(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   // NOTE: Synchronous - FILE* is thread-local, fgets is buffered.
-  FsContext *ctx = GetFileCtx(api);
+  FsContext *ctx = GetFileCtx(data);
   if (ctx == nullptr || !ctx->isOpen) {
     api->ThrowTypedError(api, "OSError", "file.readLines: file is not open");
     return api->NewContainer(api, LANG_CONTAINER_LIST);
@@ -1435,7 +1449,7 @@ LangSlot FsFileReadlines(LangModuleApi *api, LangSlot *args, int argc) {
   return list;
 }
 
-LangSlot FsReadFile(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot FsReadFile(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (FsPathArgsHaveNul(api, "readFile", args, argc, 1)) {
     return api->MakeVoid(api);
   }
@@ -1632,7 +1646,7 @@ LangSlot FsReadFile(LangModuleApi *api, LangSlot *args, int argc) {
   return api->MakeString(api, "", 0);
 }
 
-LangSlot FsReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot FsReadBytes(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (FsPathArgsHaveNul(api, "readBytes", args, argc, 1)) {
     return api->MakeVoid(api);
   }
@@ -1811,7 +1825,7 @@ LangSlot FsReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
   return api->MakeBytes(api, "", 0);
 }
 
-LangSlot FsWriteFile(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot FsWriteFile(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (FsPathArgsHaveNul(api, "writeFile", args, argc, 1)) {
     return api->MakeVoid(api);
   }
@@ -1841,13 +1855,13 @@ LangSlot FsWriteFile(LangModuleApi *api, LangSlot *args, int argc) {
   std::string resolvedPath = ResolvePath(args[0].value.strVal);
 
   // Extract data from str or bytes
-  const char *data = nullptr;
+  const char *payload = nullptr;
   size_t dataLen = 0;
   if (args[1].type == LANG_SLOT_STRING) {
-    data = args[1].value.strVal;
+    payload = args[1].value.strVal;
     dataLen = LangSlotStrLen(&args[1]);
   } else if (args[1].type == LANG_SLOT_BYTES) {
-    data = ((LangBytesBuffer *)args[1].value.ptrVal)->data;
+    payload = ((LangBytesBuffer *)args[1].value.ptrVal)->data;
     dataLen = ((LangBytesBuffer *)args[1].value.ptrVal)->len;
   } else {
     api->ThrowTypedError(api, "TypeError", "writeFile: content must be str or bytes");
@@ -1871,7 +1885,7 @@ LangSlot FsWriteFile(LangModuleApi *api, LangSlot *args, int argc) {
       }
       return api->MakeVoid(api);
     }
-    size_t written = fwrite(data, 1, dataLen, fp);
+    size_t written = fwrite(payload, 1, dataLen, fp);
     bool closeFailed = (std::fflush(fp) != 0) || (fclose(fp) != 0);
     if (written != dataLen || closeFailed) {
       // disk-full at flush/close time is an OSError.
@@ -1893,7 +1907,7 @@ LangSlot FsWriteFile(LangModuleApi *api, LangSlot *args, int argc) {
     api->ThrowTypedError(api, "OSError", "writeFile: out of memory");
     return api->MakeVoid(api);
   }
-  memcpy(actx->content, data, dataLen);
+  memcpy(actx->content, payload, dataLen);
   actx->contentLen = static_cast<long>(dataLen);
   actx->resultBool = 0;
 
@@ -1928,7 +1942,7 @@ LangSlot FsWriteFile(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 // NOTE: Synchronous - metadata ops are fast (< 1ms). Convert to async if profiling shows stalls.
-LangSlot FsExists(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot FsExists(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (FsPathArgsHaveNul(api, "exists", args, argc, 1)) {
     return api->MakeVoid(api);
   }
@@ -1942,7 +1956,7 @@ LangSlot FsExists(LangModuleApi *api, LangSlot *args, int argc) {
   return api->MakeBool(api, PlatformStat(resolvedPath.c_str(), &st) == 0);
 }
 
-LangSlot FsRemove(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot FsRemove(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (FsPathArgsHaveNul(api, "removeFile", args, argc, 1)) {
     return api->MakeVoid(api);
   }
@@ -2000,7 +2014,7 @@ LangSlot FsRemove(LangModuleApi *api, LangSlot *args, int argc) {
   return api->MakeVoid(api);
 }
 
-LangSlot FsRename(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot FsRename(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (FsPathArgsHaveNul(api, "rename", args, argc, 2)) {
     return api->MakeVoid(api);
   }
@@ -2157,7 +2171,7 @@ static void CopyXattrsBestEffort(const std::string &srcPath, const std::string &
 }
 #endif
 
-LangSlot FsCopy(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot FsCopy(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (FsPathArgsHaveNul(api, "copyFile", args, argc, 2)) {
     return api->MakeVoid(api);
   }
@@ -2503,7 +2517,7 @@ static void MkdirAllPosix(LangModuleApi *api, const std::string &resolvedPath, c
 }
 #endif  // !_WIN32
 
-LangSlot FsMkdir(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot FsMkdir(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (FsPathArgsHaveNul(api, "mkDir", args, argc, 1)) {
     return api->MakeVoid(api);
   }
@@ -2631,7 +2645,7 @@ LangSlot FsMkdir(LangModuleApi *api, LangSlot *args, int argc) {
 #endif
 }
 
-LangSlot FsRmdir(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot FsRmdir(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (FsPathArgsHaveNul(api, "removeDir", args, argc, 1)) {
     return api->MakeVoid(api);
   }
@@ -2687,7 +2701,7 @@ LangSlot FsRmdir(LangModuleApi *api, LangSlot *args, int argc) {
   return api->MakeVoid(api);
 }
 
-LangSlot FsListdir(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot FsListdir(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (FsPathArgsHaveNul(api, "listDir", args, argc, 1)) {
     return api->MakeVoid(api);
   }
@@ -2805,7 +2819,7 @@ LangSlot FsListdir(LangModuleApi *api, LangSlot *args, int argc) {
   return list;
 }
 
-LangSlot FsIsdir(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot FsIsdir(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (FsPathArgsHaveNul(api, "isDir", args, argc, 1)) {
     return api->MakeVoid(api);
   }
@@ -2822,7 +2836,7 @@ LangSlot FsIsdir(LangModuleApi *api, LangSlot *args, int argc) {
   return api->MakeBool(api, S_ISDIR(st.st_mode));
 }
 
-LangSlot FsIsfile(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot FsIsfile(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (FsPathArgsHaveNul(api, "isFile", args, argc, 1)) {
     return api->MakeVoid(api);
   }
@@ -2839,7 +2853,7 @@ LangSlot FsIsfile(LangModuleApi *api, LangSlot *args, int argc) {
   return api->MakeBool(api, S_ISREG(st.st_mode));
 }
 
-LangSlot FsSize(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot FsSize(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (FsPathArgsHaveNul(api, "size", args, argc, 1)) {
     return api->MakeVoid(api);
   }
@@ -2868,7 +2882,7 @@ LangSlot FsSize(LangModuleApi *api, LangSlot *args, int argc) {
   return api->MakeInt(api, static_cast<long>(st.st_size));
 }
 
-LangSlot FsRealpath(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot FsRealpath(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (FsPathArgsHaveNul(api, "realpath", args, argc, 1)) {
     return api->MakeVoid(api);
   }
@@ -2915,7 +2929,7 @@ LangSlot FsRealpath(LangModuleApi *api, LangSlot *args, int argc) {
 
 // ========== New function implementations ==========
 
-LangSlot FsWriteBytes(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot FsWriteBytes(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (FsPathArgsHaveNul(api, "writeBytes", args, argc, 1)) {
     return api->MakeVoid(api);
   }
@@ -2928,7 +2942,7 @@ LangSlot FsWriteBytes(LangModuleApi *api, LangSlot *args, int argc) {
   std::string resolvedPath = ResolvePath(args[0].value.strVal);
   // Validate BEFORE opening (a failed call must not truncate/create the
   // target file). data is bytes-only.
-  const char *data = ((LangBytesBuffer *)args[1].value.ptrVal)->data;
+  const char *payload = ((LangBytesBuffer *)args[1].value.ptrVal)->data;
   size_t dataLen = ((LangBytesBuffer *)args[1].value.ptrVal)->len;
   FsCheckWriteBudget(api, "writeBytes", dataLen);
   FILE *fp = PlatformFopen(resolvedPath.c_str(), "wb");
@@ -2949,7 +2963,7 @@ LangSlot FsWriteBytes(LangModuleApi *api, LangSlot *args, int argc) {
     ThrowFsErrnoError(api, typeName, msg, origPath, err);
     return api->MakeVoid(api);
   }
-  size_t written = fwrite(data, 1, dataLen, fp);
+  size_t written = fwrite(payload, 1, dataLen, fp);
   bool closeFailed = (std::fflush(fp) != 0) || (fclose(fp) != 0);
   if (written != dataLen || closeFailed) {
     ThrowFsErrnoError(api, "OSError", "writeBytes: write failed", origPath, written != dataLen ? EIO : errno);
@@ -2958,7 +2972,7 @@ LangSlot FsWriteBytes(LangModuleApi *api, LangSlot *args, int argc) {
   return api->MakeVoid(api);
 }
 
-LangSlot FsAppendFile(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot FsAppendFile(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (FsPathArgsHaveNul(api, "appendFile", args, argc, 1)) {
     return api->MakeVoid(api);
   }
@@ -2970,13 +2984,13 @@ LangSlot FsAppendFile(LangModuleApi *api, LangSlot *args, int argc) {
   std::string origPath = args[0].value.strVal;
   std::string resolvedPath = ResolvePath(args[0].value.strVal);
   // Validate content type BEFORE opening (no side effects on type errors).
-  const char *data = nullptr;
+  const char *payload = nullptr;
   size_t dataLen = 0;
   if (args[1].type == LANG_SLOT_STRING) {
-    data = args[1].value.strVal;
+    payload = args[1].value.strVal;
     dataLen = LangSlotStrLen(&args[1]);
   } else if (args[1].type == LANG_SLOT_BYTES) {
-    data = ((LangBytesBuffer *)args[1].value.ptrVal)->data;
+    payload = ((LangBytesBuffer *)args[1].value.ptrVal)->data;
     dataLen = ((LangBytesBuffer *)args[1].value.ptrVal)->len;
   } else {
     api->ThrowTypedError(api, "TypeError", "appendFile: content must be str or bytes");
@@ -3001,7 +3015,7 @@ LangSlot FsAppendFile(LangModuleApi *api, LangSlot *args, int argc) {
     ThrowFsErrnoError(api, typeName, msg, origPath, err);
     return api->MakeVoid(api);
   }
-  size_t written = fwrite(data, 1, dataLen, fp);
+  size_t written = fwrite(payload, 1, dataLen, fp);
   bool closeFailed = (std::fflush(fp) != 0) || (fclose(fp) != 0);
   if (written != dataLen || closeFailed) {
     ThrowFsErrnoError(api, "OSError", "appendFile: write failed", origPath, written != dataLen ? EIO : errno);
@@ -3010,7 +3024,7 @@ LangSlot FsAppendFile(LangModuleApi *api, LangSlot *args, int argc) {
   return api->MakeVoid(api);
 }
 
-LangSlot FsRemoveTree(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot FsRemoveTree(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (FsPathArgsHaveNul(api, "removeTree", args, argc, 1)) {
     return api->MakeVoid(api);
   }
@@ -3246,7 +3260,7 @@ static long long CopyTreeMeasure(CopyTreeState &st, const std::filesystem::path 
   return total;
 }
 
-LangSlot FsCopyTree(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot FsCopyTree(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (FsPathArgsHaveNul(api, "copyTree", args, argc, 2)) {
     return api->MakeVoid(api);
   }
@@ -3347,7 +3361,7 @@ LangSlot FsCopyTree(LangModuleApi *api, LangSlot *args, int argc) {
   return api->MakeVoid(api);
 }
 
-LangSlot FsIslink(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot FsIslink(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (FsPathArgsHaveNul(api, "isLink", args, argc, 1)) {
     return api->MakeVoid(api);
   }
@@ -3365,7 +3379,7 @@ LangSlot FsIslink(LangModuleApi *api, LangSlot *args, int argc) {
   return api->MakeBool(api, std::filesystem::is_symlink(origPath, ec) ? 1 : 0);
 }
 
-LangSlot FsStat(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot FsStat(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (FsPathArgsHaveNul(api, "stat", args, argc, 1)) {
     return api->MakeVoid(api);
   }
@@ -3436,7 +3450,7 @@ LangSlot FsStat(LangModuleApi *api, LangSlot *args, int argc) {
   return result;
 }
 
-LangSlot FsChmod(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot FsChmod(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (FsPathArgsHaveNul(api, "chmod", args, argc, 1)) {
     return api->MakeVoid(api);
   }
@@ -3474,7 +3488,7 @@ LangSlot FsChmod(LangModuleApi *api, LangSlot *args, int argc) {
 #endif
 }
 
-LangSlot FsTouch(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot FsTouch(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (FsPathArgsHaveNul(api, "touch", args, argc, 1)) {
     return api->MakeVoid(api);
   }
@@ -3509,7 +3523,7 @@ LangSlot FsTouch(LangModuleApi *api, LangSlot *args, int argc) {
   return api->MakeVoid(api);
 }
 
-LangSlot FsIsWritable(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot FsIsWritable(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (FsPathArgsHaveNul(api, "isWritable", args, argc, 1)) {
     return api->MakeVoid(api);
   }
@@ -3522,7 +3536,7 @@ LangSlot FsIsWritable(LangModuleApi *api, LangSlot *args, int argc) {
   return api->MakeBool(api, PlatformIsWritable(resolvedPath.c_str()) ? 1 : 0);
 }
 
-LangSlot FsScanDir(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot FsScanDir(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (FsPathArgsHaveNul(api, "scanDir", args, argc, 1)) {
     return api->MakeVoid(api);
   }
@@ -3743,7 +3757,7 @@ static bool FsWalkNext(LangModuleApi *api, void *userCtx, LangSlot *out) {
 
 static void FsWalkDestroy(LangModuleApi *, void *userCtx) { delete static_cast<FsWalkCtx *>(userCtx); }
 
-LangSlot FsWalk(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot FsWalk(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (FsPathArgsHaveNul(api, "walk", args, argc, 1)) {
     return api->MakeVoid(api);
   }
@@ -3839,8 +3853,8 @@ LangSlot FsWalk(LangModuleApi *api, LangSlot *args, int argc) {
 
 // ========== File object new methods ==========
 
-LangSlot FsFileFlush(LangModuleApi *api, LangSlot *args, int argc) {
-  FsContext *ctx = GetFileCtx(api);
+LangSlot FsFileFlush(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
+  FsContext *ctx = GetFileCtx(data);
   if (ctx == nullptr || !ctx->isOpen) {
     api->ThrowTypedError(api, "OSError", "file.flush: file is not open");
     return api->MakeVoid(api);
@@ -3859,8 +3873,8 @@ LangSlot FsFileFlush(LangModuleApi *api, LangSlot *args, int argc) {
   return api->MakeVoid(api);
 }
 
-LangSlot FsFileTruncate(LangModuleApi *api, LangSlot *args, int argc) {
-  FsContext *ctx = GetFileCtx(api);
+LangSlot FsFileTruncate(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
+  FsContext *ctx = GetFileCtx(data);
   if (ctx == nullptr || !ctx->isOpen) {
     api->ThrowTypedError(api, "OSError", "file.truncate: file is not open");
     return api->MakeVoid(api);
@@ -3942,10 +3956,10 @@ static bool FsFileIterNext(LangModuleApi *api, void *userCtx, LangSlot *out) {
 
 static void FsFileIterDestroy(LangModuleApi *, void *userCtx) { delete static_cast<FsFileIterCtx *>(userCtx); }
 
-LangSlot FsFileIter(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot FsFileIter(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   (void)args;
   (void)argc;
-  FsContext *ctx = GetFileCtx(api);
+  FsContext *ctx = GetFileCtx(data);
   if (ctx == nullptr || !ctx->isOpen) {
     api->ThrowTypedError(api, "OSError", "file.iter: file is not open");
     return api->MakeVoid(api);
@@ -3984,8 +3998,8 @@ LangSlot FsFileIter(LangModuleApi *api, LangSlot *args, int argc) {
   return api->NewIterator(api, itCtx, FsFileIterNext, FsFileIterDestroy);
 }
 
-LangSlot FsFileFileno(LangModuleApi *api, LangSlot *args, int argc) {
-  FsContext *ctx = GetFileCtx(api);
+LangSlot FsFileFileno(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
+  FsContext *ctx = GetFileCtx(data);
   if (ctx == nullptr || !ctx->isOpen) {
     api->ThrowTypedError(api, "OSError", "file.fileno: file is not open");
     return api->MakeInt(api, -1);
@@ -4038,7 +4052,7 @@ static bool FsWatchKeyInside(const std::string &key, const std::string &rootKey)
 // the fs.read capability on every registered path, enforced at native
 // dispatch by the VM's (module, function) gate list (denied:
 // CapabilityError). Any number of watches may be active at the same time.
-LangSlot FsWatch(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot FsWatch(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 1) {
     api->ThrowTypedError(api, "TypeError", "watch requires a string path or a list of paths");
     return api->MakeVoid(api);
@@ -4163,7 +4177,7 @@ void FsWaitChangeAbandon(void *rawCtx) { FsWaitChangeCleanup(rawCtx); }
 // (returns the change path) or the timeout elapses / one of the watches is
 // unwatched (returns void). Paths that arrived while nothing was parked are
 // returned immediately.
-LangSlot FsWaitChange(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot FsWaitChange(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 1 || (args[0].type != LANG_SLOT_INT && args[0].type != LANG_SLOT_OBJECT)) {
     api->ThrowTypedError(api, "TypeError", "waitChange requires the watch id (or id list) returned by watch");
     return api->MakeVoid(api);
@@ -4254,7 +4268,7 @@ LangSlot FsWaitChange(LangModuleApi *api, LangSlot *args, int argc) {
 
 // fs.unwatch(id) -> bool. Stops the watch, releases its state and wakes
 // parked waiters with void. Returns false for an unknown id.
-LangSlot FsUnwatch(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot FsUnwatch(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_INT) {
     api->ThrowTypedError(api, "TypeError", "unwatch requires the watch id returned by watch");
     return api->MakeBool(api, 0);

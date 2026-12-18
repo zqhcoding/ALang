@@ -150,9 +150,13 @@ void StubRegisterFunction(LangModuleApi *, const char *name, LangNativeFunc, int
   }
 }
 
-void StubRegisterObjectMethod(LangModuleApi *, void *, const char *name, LangNativeFunc, int argCount,
-                              const char *const *argNames) {
-  StubRegisterFunction(nullptr, name, nullptr, argCount, argNames);
+LangStatus StubNewFunction(LangModuleApi *, LangNativeFunc, void *, int argCount, const char *const *argNames,
+                           LangSlot *out) {
+  StubRegisterFunction(nullptr, nullptr, nullptr, argCount, argNames);
+  if (out != nullptr) {
+    out->type = LANG_SLOT_VOID;
+  }
+  return LANG_OK;
 }
 
 void StubRegisterFunctions(LangModuleApi *api, const LangFunctionReg *regs) {
@@ -191,7 +195,7 @@ void PopulateRecordingApi(LangModuleApi *api) {
   api->version = LANG_MODULE_API_VERSION;
   api->structSize = sizeof(LangModuleApi);
   api->RegisterFunctions = StubRegisterFunctions;
-  api->RegisterObjectMethod = StubRegisterObjectMethod;
+  api->NewFunction = StubNewFunction;
   api->Coro = StubTable<LangCoroApi>;
   api->Debug = StubTable<LangDebugApi>;
   api->Vm = StubTable<LangVmApi>;

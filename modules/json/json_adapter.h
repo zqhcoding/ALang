@@ -5,10 +5,10 @@
 
 #include "lang_module.h"
 
-LangSlot JsonParse(LangModuleApi *api, LangSlot *args, int argc);
-LangSlot JsonStringify(LangModuleApi *api, LangSlot *args, int argc);
-LangSlot JsonDumps(LangModuleApi *api, LangSlot *args, int argc);
-LangSlot JsonLoads(LangModuleApi *api, LangSlot *args, int argc);
+LangSlot JsonParse(LangModuleApi *api, void *data, const LangSlot *args, int argc);
+LangSlot JsonStringify(LangModuleApi *api, void *data, const LangSlot *args, int argc);
+LangSlot JsonDumps(LangModuleApi *api, void *data, const LangSlot *args, int argc);
+LangSlot JsonLoads(LangModuleApi *api, void *data, const LangSlot *args, int argc);
 
 struct cJSON;
 // cJSON writes a shared error record even when the caller supplies parseEnd.
