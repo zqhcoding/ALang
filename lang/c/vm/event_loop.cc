@@ -417,7 +417,20 @@ static void DispatchFiringTimers(EventLoop *loop) {
   }
 }
 
-static void ProcessPostedCallbacks(EventLoop *loop) {
+// Drains the posted-callback queue after consuming the wake token (platform
+// channel above). Returns the number of callbacks invoked: on Windows the
+// poll-loop caller must distinguish a wakeup that actually delivered posted
+// callbacks (hand control back to the scheduler) from an empty-queue
+// registration wake (WatchFd/UnwatchFd send their datagram with nothing
+// posted; stopping there would end the single pass before the newly
+// registered fd's own event ever arrives). The stale token from a pre-entry
+// registration wake is harmless with this distinction: the first poll
+// returns on it, the empty drain does not stop the pass, and the next
+// iteration's rebuilt poll array carries the new watcher. The token must
+// NOT be drained at loop entry instead - the wake socket carries post tokens
+// too (PostCallback sends one), and a pre-entry post must survive to the
+// first poll so the pass delivers it together with the due timers.
+static size_t ProcessPostedCallbacks(EventLoop *loop) {
 #ifdef __linux__
   uint64_t val;
   ssize_t n = read(loop->postFd, &val, sizeof(val));
@@ -457,6 +470,7 @@ static void ProcessPostedCallbacks(EventLoop *loop) {
       entry.callback(entry.ctx);
     }
   }
+  return localQueue.size();
 }
 
 #ifdef _WIN32
@@ -1230,11 +1244,20 @@ void RunEventLoop(EventLoop *loop) {
         if (pollfds[i].fd == loop->wakeupFd) {
           LOG_D << "RunEventLoop: wakeupFd fired -> ProcessPostedCallbacks (pending=" << ELDLoopedPostedCount(loop)
                 << ")";
-          ProcessPostedCallbacks(loop);
-          // Delivered wakeups may have made coroutines READY elsewhere;
-          // hand control back to the scheduler (parity with epoll/kqueue).
-          loop->stopped.store(true);
-          break;
+          size_t drained = ProcessPostedCallbacks(loop);
+          // Hand control back to the scheduler only when this wakeup actually
+          // delivered posted callbacks (parity with epoll/kqueue). A
+          // registration wake (WatchFd/UnwatchFd send their datagram with
+          // nothing posted) must not end the single pass: the poll snapshot
+          // below the wakeup entry in this batch may hold fds whose events
+          // have not arrived yet, and the rebuilt next-iteration array picks
+          // up the watcher change. Stopping on an empty drain exited the pass
+          // before a newly watched fd's data ever arrived.
+          if (drained > 0) {
+            loop->stopped.store(true);
+            break;
+          }
+          continue;
         }
 
         int fd = (int)(intptr_t)pollfds[i].fd;
