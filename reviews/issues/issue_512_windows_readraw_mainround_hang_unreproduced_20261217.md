@@ -1,0 +1,54 @@
+# 512 — [VM io/中] Windows 主轮单次出现的 piped-stdin 用例 30s 挂死（空输出、超时击杀），定向复现 52 次未再现
+
+- **类别**: 运行时 stdin 送达（Windows 管道 stdin）
+- **风险**: 中（主轮一次性失败；机制未定位，无法排除再次出现）
+- **日期**: 2026-12-17
+- **状态**: open（2026-12-17 开发方取证立案；未修复，单次现象）
+
+## 实测行为
+
+Windows 全量套件 2026-12-17 基线轮（win_suite3.log）中 `io/test_readraw_raw_byte_semantics.al`
+仅主轮失败：verdict 状态文件记录 `FAIL io/test_readraw_raw_byte_semantics.al 30`（恰为 30s 类目
+超时），套件日志的输出段为空（`--- output ---` 后无任何字节，无 [CRASH] 标记）——子进程 30 秒
+内没有产生任何输出，被 `Invoke-Alang` 超时击杀。同一轮的 Single-Worker/Forced-Parallel 两轮同
+用例 PASS（0s）。该用例从 `.al.input`（4 字节：e4 bd a0 68）读 4 次 `readRaw(1)` 后打印；
+空输出意味着子进程在第一次打印之前就停住。
+
+## 已排除与复现尝试（全部未再现）
+
+- 定向复现 52 次（Windows 主机）：
+  - 12 次 stdin 从文件重定向、每轮删除 tests/io/.alc（模拟主轮新鲜编译）；
+  - 20 次 `Invoke-Alang` 完全同形的管道 stdin/stdout/stderr（ProcessStartInfo + 4 字节写 + 关闭）；
+  - 20 次同形 + 8 个 CPU 饱和 job 负载 + AL_LOG debug 文件落盘。
+  全部 hang=0。
+- 已排除脚手架字节问题：`Invoke-Alang` 用 `ReadAllBytes` 原样写字节（GBK 文本解码的坑已有
+  注释防回归），`readRaw` 的单字节契约有独立用例覆盖。
+- 子进程侧 `readRaw` 停泊路径的锁序（`stdinMutex_` 内先回灌部分进度再登记等待者）静态检查
+  未发现丢失唤醒窗口；管道字节由专用 reader 线程阻塞 ReadFile 送进 `inputQueue_` 并
+  PostCallback 唤醒，两条唤醒路径（推入前/后）在锁序下都有覆盖。
+
+## 根因方向
+
+未定位。单次现象 + 主轮专属（负载/长时间运行的 PowerShell 父进程/特定内存压力）提示低概率
+调度窗口。两个候选方向：
+
+1. Windows 管道 stdin 的 reader 线程与 `readRaw` 停泊登记之间在极端调度下仍有未覆盖的交错
+   （需要复现时的 AL_LOG 全量踪迹才能判定）。
+2. 事件循环 Windows 后端的唤醒/单次泵语义（与 #508 修的面相邻）：#508 修复改变了空队列唤醒
+   不再终止单次泵的行为，主轮重跑可观察该失败是否随 #508 一并消失。
+
+## 下一步
+
+1. 随下一轮 Windows 全量套件观察是否复现（#508 修复已合入待验证的工作树）。
+2. 若再现：立即保留 `AL_LOG_FILE` 踪迹（进程被击杀后文件落盘），按踪迹定位停泊点。
+3. 若不再现：保持 open 两轮后降级为低风险观察项。
+
+## 复现命令
+
+无法定向复现（见上）。观察入口：
+
+```
+# Windows 主机全量套件主轮
+powershell -File tests\run.ps1
+# 关注 io/test_readraw_raw_byte_semantics.al 的主轮 verdict 与输出段
+```
