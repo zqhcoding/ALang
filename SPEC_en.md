@@ -16688,7 +16688,7 @@ Native modules talk to the VM through the C API, version `LANG_MODULE_API_VERSIO
 | **Execution governance** | `CheckCapability` / `EnforceCapability` / `GetQuota` | query or enforce a capability verdict for a resource the module computed itself (audit mode logs the event line and proceeds; protected signals return the protected verdict to the caller), and read the current quota ceiling for fs write accounting |
 | **Debugging** | `api->Debug(api)` | returns the debug table (see "Domain tables"): installing and clearing the trace hook, breakpoints, stepping, frame info and expression evaluation (details in §16.15's debug module) |
 | **Script environment** | `api->Vm(api)` | returns the VM environment table (see "Domain tables"): the `sys.argv` list and the `sys.opts` dict (details in §16.14), the entry directory, the loaded module names, the coroutine id and thread id, the native-wait bracket around blocking system calls, and the console window-resize hook |
-| **Errors** | `ThrowTypedError(api, cls, msg)` | throw a named-exception-class error catchable via `try/catch` (pass `"RuntimeError"` as `cls` for the plain runtime error) |
+| **Errors** | `RaiseError(api, info)` / `PendingError(api, out)` | report a failure via "store + return" (no C++ exception crosses the boundary): `info` is the length-prefixed `LangErrorInfo` (a `nullptr` type name gives the plain RuntimeError shape; extension attributes ride the struct's arrays), and the VM raises the equivalent typed exception within its own frames at the call boundary; `PendingError` queries and consumes the current call's pending report — an ALang exception escaping a nested `CallFunction`/`CallModuleFunction` also lands there, and the module reads it out (type name, message, extension attributes) or lets the outer boundary raise it as usual |
 | **Function references** | `MakeFunction` | create a callable function reference from an existing Slot |
 
 Call context: the struct has no public data fields. A module reaches the context of the running native call through functions: `Receiver(api)` is the object the call is invoked on, `Module(api)` is the module namespace, `Frame(api)` in the coroutine table is the HeapFrame of the current coroutine (`nullptr` outside a coroutine context), and `ResumeContext(api)` is the context pointer the VM hands to the call when it resumes a parked native function (`nullptr` on the first call). These values change with every native call; under the parallel runtime each thread works with its own copy of the API struct.
@@ -16739,9 +16739,7 @@ AL_API int LangModuleInit(LangModuleApi *api) {
 
 The VM calls `LangModuleInit` once when the module is imported. The module lists its exposed functions in a `LangFunctionReg` table that ends with an empty name and registers them with one `RegisterFunctions` call.
 
-> The toolchain-consistency requirement: native modules and the VM pass errors via C++ exceptions (ThrowTypedError throws C++ exceptions across the dlopen module boundary, §22.10), and exception unwinding requires compatible C++ toolchains and standard-library ABIs on both ends. A module must build with the same compiler family and major version as the VM (clang↔clang, MSVC↔MSVC, the same libstdc++ version); loading a clang-built module into an MSVC-built VM, or mixing libstdc++ versions, is undefined behavior. Ship native modules with their build-toolchain notes.
->
-> The status-form error channel (no exceptions crossing the boundary): `SetPendingError(api, typeName, msg)` reports failures via "store + return", and the VM throws the equivalent typed exception within its own frame at the call boundary — pure-C modules, or modules whose exception ABI differs from the VM, can report errors through this channel and escape the toolchain-consistency constraint (which binds only the throw-form channel). The pending slot is per-call: cleared before each native call and consumed at call completion; it cannot combine with a coroutine park (`CoroBlockWithCleanup`: a parked call discards the pending slot, and the re-dispatched call reports again).
+> Error-channel contract: modules report failures with `RaiseError` and return normally, and the VM raises the equivalent typed exception at the native-call boundary within its own frames — no C++ exception crosses the module boundary, so a module may build with a compiler family and standard-library ABI different from the VM's. The pending slot is per-call: cleared before each native call and consumed at call completion; it cannot combine with a coroutine park (`CoroBlockWithCleanup`: a parked call discards the pending slot, and the re-dispatched call reports again).
 >
 > The module ABI layout contract: `LangModuleApi` and every domain table start with `structSize` (in `LangModuleApi` it is the first member, followed by `version`), holding the number of bytes of the structure the VM filled in. A module built against a newer header compares `api->structSize` with `sizeof(LangModuleApi)` in `LangModuleInit`, and likewise for a domain table; when the VM's structure is shorter the module refuses to load instead of reading members the VM never set. The core table stays frozen: new capability is expressed with flags and length-prefixed option structs first, then by appending entries at the end of a domain table, never by adding an entry to the core table. The `LangSlot` layout is defined in the same header and a module compiles against that header.
 
@@ -17081,37 +17079,32 @@ How the yield path works:
 
 ### 22.10 Error Handling
 
-Use `api->ThrowTypedError` to throw a catchable error; pass `"RuntimeError"` as the type name for the plain runtime error:
+Modules report errors with `RaiseError(api, info)` and return normally; `info` is the length-prefixed `LangErrorInfo` (`structSize` + type name + message + extension-attribute arrays, a `nullptr` type name giving the plain RuntimeError shape). The VM consumes the report at that native call's completion boundary and throws the equivalent typed exception within its own frame; ALang-side catching behaves exactly as before (typed catch, exception attributes, position info).
 
 ```cpp
-static LangSlot SafeDivide(LangModuleApi *api, LangSlot *args, int argc) {
+static LangSlot SafeDivide(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 2 || args[0].type != LANG_SLOT_INT || args[1].type != LANG_SLOT_INT) {
-    api->ThrowTypedError(api, "RuntimeError", "divide requires two integers");
-    return api->MakeVoid(api);  // ThrowTypedError does not return; this line never runs
+    LangErrorInfo info{};
+    info.structSize = sizeof(LangErrorInfo);
+    info.msg = "divide requires two integers";
+    api->RaiseError(api, &info);  // the VM raises the equivalent exception at the call boundary
+    return api->MakeVoid(api);
   }
   if (args[1].value.intVal == 0) {
-    api->ThrowTypedError(api, "RuntimeError", "division by zero");
+    LangErrorInfo info{};
+    info.structSize = sizeof(LangErrorInfo);
+    info.typeName = "ZeroDivisionError";
+    info.msg = "division by zero";
+    api->RaiseError(api, &info);
     return api->MakeVoid(api);
   }
   return api->MakeInt(api, args[0].value.intVal / args[1].value.intVal);
 }
 ```
 
-`ThrowTypedError` throws an exception catchable on the ALang side via `try`/`catch`.
+Errors with extension attributes (OSError `.path`/`.errno`, JSONDecodeError `.position`) fill the struct's `attrNames`/`attrValues`/`attrCount`; each value's LangSlot type determines the exposed attribute type (INT/FLOAT/STRING).
 
-The status form (no exceptions crossing the boundary): modules that cannot or will not throw C++ exceptions across the module boundary (pure-C modules, toolchains whose exception ABI differs from the VM's) use `SetPendingError` instead:
-
-```cpp
-static LangSlot SafeDivide(LangModuleApi *api, LangSlot *args, int argc) {
-  if (argc < 2 || args[1].value.intVal == 0) {
-    api->SetPendingError(api, "ZeroDivisionError", "division by zero");
-    return api->MakeVoid(api);  // the return value is discarded: the VM throws the equivalent exception at the call boundary
-  }
-  return api->MakeInt(api, args[0].value.intVal / args[1].value.intVal);
-}
-```
-
-`SetPendingError(api, typeName, msg)` stores the pending error and returns normally; the VM consumes the slot at that native call's completion boundary and throws the equivalent typed exception within its own frame (`typeName` as `nullptr` gives the plain RuntimeError form, the `ThrowTypedError` `"RuntimeError"` shape). ALang-side catching behaves exactly as with the throw form (typed catch, exception attributes, position info). The pending slot is per-call and cannot combine with a coroutine park (`CoroBlockWithCleanup`).
+`PendingError(api, out)` queries and consumes the current call's pending report and returns whether one was reported. Two uses: a module may check after a call and handle the failure itself (handling consumes the report, so the outer boundary does not raise), and an ALang exception escaping a nested `CallFunction`/`CallModuleFunction` no longer crosses the boundary as a C++ exception — it lands in the pending slot, where the module reads it out through `PendingError` (the type name, message and extension attributes borrow the call state and stay valid until the next VM call entry on the same thread) or lets the outer call boundary raise it as usual.
 
 ### 22.11 A Complete Example
 

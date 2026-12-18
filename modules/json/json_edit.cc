@@ -12,6 +12,17 @@
 #include <string>
 #include <vector>
 
+// RaiseError wrappers: assemble the length-prefixed report on the stack and
+// hand it to the VM's error channel (the report fires as a typed exception
+// at the call boundary; the caller returns right after).
+static void RaiseErr(LangModuleApi *api, const char *typeName, const char *msg) {
+  LangErrorInfo info{};
+  info.structSize = sizeof(LangErrorInfo);
+  info.typeName = typeName;
+  info.msg = msg;
+  api->RaiseError(api, &info);
+}
+
 // NUL-terminated literal or buffer to a length-carried string slot.
 static LangSlot MkStr(LangModuleApi *api, const char *s) { return api->MakeString(api, s, strlen(s)); }
 
@@ -24,7 +35,7 @@ static LangSlot MkStr(LangModuleApi *api, const char *s) { return api->MakeStrin
 // applies them back-to-front, so comments and formatting outside of the
 // edited spans survive byte-for-byte.
 //
-// All failures throw JsonEditError (catchable like JSONDecodeError).
+// All failures surface as JsonEditError (catchable like JSONDecodeError).
 // ============================================================
 
 namespace {
@@ -1121,7 +1132,7 @@ LangSlot ApplyModifyOp(LangModuleApi *api, const std::string &text, const Modify
     std::string out = ApplyModifyOpInner(api, text, op);
     return api->MakeString(api, out.data(), out.size());
   } catch (const ScanError &err) {
-    api->ThrowTypedError(api, "JsonEditError", (prefix + err.msg).c_str());
+    RaiseErr(api, "JsonEditError", (prefix + err.msg).c_str());
     return api->MakeVoid(api);
   }
 }
@@ -1130,25 +1141,25 @@ LangSlot ApplyModifyOp(LangModuleApi *api, const std::string &text, const Modify
 // Module function bodies
 // ============================================================
 
-// Validates args[0] as the text argument; throws TypeError on mismatch and
+// Validates args[0] as the text argument; reports TypeError on mismatch and
 // returns false so the caller can bail out.
 bool CheckTextArg(LangModuleApi *api, const LangSlot *args, int argc, const char *fn) {
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
-    api->ThrowTypedError(api, "TypeError", (std::string(fn) + " requires a string text argument").c_str());
+    RaiseErr(api, "TypeError", (std::string(fn) + " requires a string text argument").c_str());
     return false;
   }
   return true;
 }
 
-// Validates args[index] as a list argument; throws TypeError on mismatch.
+// Validates args[index] as a list argument; reports TypeError on mismatch.
 bool CheckListArg(LangModuleApi *api, const LangSlot *args, int argc, int index, const char *fn, const char *name) {
   if (argc <= index || args[index].type != LANG_SLOT_OBJECT) {
-    api->ThrowTypedError(api, "TypeError", (std::string(fn) + ": " + name + " must be a list").c_str());
+    RaiseErr(api, "TypeError", (std::string(fn) + ": " + name + " must be a list").c_str());
     return false;
   }
   int kind = api->ContainerKind(api, args[index].value.objVal);
   if (kind != 1) {
-    api->ThrowTypedError(api, "TypeError", (std::string(fn) + ": " + name + " must be a list").c_str());
+    RaiseErr(api, "TypeError", (std::string(fn) + ": " + name + " must be a list").c_str());
     return false;
   }
   return true;
@@ -1168,7 +1179,7 @@ LangSlot JsonScan(LangModuleApi *api, void *data, const LangSlot *args, int argc
     api->Set(api, d, k, api->MakeString(api, tree.indentUnit.data(), tree.indentUnit.size()), LANG_SET_PUT);
     return d;
   } catch (const ScanError &err) {
-    api->ThrowTypedError(api, "JsonEditError", ("scan: " + err.msg).c_str());
+    RaiseErr(api, "JsonEditError", ("scan: " + err.msg).c_str());
     return api->MakeVoid(api);
   }
 }
@@ -1182,7 +1193,7 @@ LangSlot JsonLocate(LangModuleApi *api, void *data, const LangSlot *args, int ar
   std::string errMsg;
   std::vector<PathSeg> path = ParsePathSlot(api, &args[1], &failed, &errMsg);
   if (failed) {
-    api->ThrowTypedError(api, "TypeError", ("locate: " + errMsg).c_str());
+    RaiseErr(api, "TypeError", ("locate: " + errMsg).c_str());
     return api->MakeVoid(api);
   }
   try {
@@ -1211,7 +1222,7 @@ LangSlot JsonLocate(LangModuleApi *api, void *data, const LangSlot *args, int ar
     }
     return d;
   } catch (const ScanError &err) {
-    api->ThrowTypedError(api, "JsonEditError", ("locate: " + err.msg).c_str());
+    RaiseErr(api, "JsonEditError", ("locate: " + err.msg).c_str());
     return api->MakeVoid(api);
   }
 }
@@ -1310,7 +1321,7 @@ LangSlot JsonEdit(LangModuleApi *api, void *data, const LangSlot *args, int argc
     EditElemCb(api, &iterVal6, &ec);
   }
   if (ec.failed) {
-    api->ThrowTypedError(api, "TypeError", ("edit: " + ec.errMsg).c_str());
+    RaiseErr(api, "TypeError", ("edit: " + ec.errMsg).c_str());
     return api->MakeVoid(api);
   }
   try {
@@ -1334,7 +1345,7 @@ LangSlot JsonEdit(LangModuleApi *api, void *data, const LangSlot *args, int argc
     std::string out = ApplyByteEdits(text, bedits);
     return api->MakeString(api, out.data(), out.size());
   } catch (const ScanError &err) {
-    api->ThrowTypedError(api, "JsonEditError", ("edit: " + err.msg).c_str());
+    RaiseErr(api, "JsonEditError", ("edit: " + err.msg).c_str());
     return api->MakeVoid(api);
   }
 }
@@ -1392,14 +1403,14 @@ LangSlot JsonModify(LangModuleApi *api, void *data, const LangSlot *args, int ar
     c->ops->back() = std::move(fieldCtx.op);
   }
   if (oc.failed) {
-    api->ThrowTypedError(api, "TypeError", ("modify: " + oc.errMsg).c_str());
+    RaiseErr(api, "TypeError", ("modify: " + oc.errMsg).c_str());
     return api->MakeVoid(api);
   }
 
   std::string cur = text;
   for (size_t i = 0; i < ops.size(); ++i) {
     LangSlot r = ApplyModifyOp(api, cur, ops[i], i + 1);
-    // ApplyModifyOp either throws or returns a string slot.
+    // ApplyModifyOp reports and returns a void slot, or returns a string slot.
     if (r.type != LANG_SLOT_STRING) {
       return api->MakeVoid(api);
     }

@@ -3,6 +3,17 @@
 #include <cstring>
 #include <string>
 
+// RaiseError wrappers: assemble the length-prefixed report on the stack and
+// hand it to the VM's error channel (the report fires as a typed exception
+// at the call boundary; the caller returns right after).
+static void RaiseErr(LangModuleApi *api, const char *typeName, const char *msg) {
+  LangErrorInfo info{};
+  info.structSize = sizeof(LangErrorInfo);
+  info.typeName = typeName;
+  info.msg = msg;
+  api->RaiseError(api, &info);
+}
+
 // Borrows a raw Object pointer as a container slot for the Get/Set protocol
 // entries. The container argument is never consumed, so no pin is taken.
 static LangSlot ObjSlot(void *obj) {
@@ -14,7 +25,7 @@ static LangSlot ObjSlot(void *obj) {
 
 LangSlot DebugBreakPoint(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 2 || args[0].type != LANG_SLOT_STRING || args[1].type != LANG_SLOT_INT) {
-    api->ThrowTypedError(api, "TypeError", "breakPoint requires (filename: str, lineno: int)");
+    RaiseErr(api, "TypeError", "breakPoint requires (filename: str, lineno: int)");
     return api->MakeVoid(api);
   }
   // Store breakpoint via SetBreakPoint API
@@ -24,7 +35,7 @@ LangSlot DebugBreakPoint(LangModuleApi *api, void *data, const LangSlot *args, i
 
 LangSlot DebugClearBreakPoint(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 2 || args[0].type != LANG_SLOT_STRING || args[1].type != LANG_SLOT_INT) {
-    api->ThrowTypedError(api, "TypeError", "clearBreakPoint requires (filename: str, lineno: int)");
+    RaiseErr(api, "TypeError", "clearBreakPoint requires (filename: str, lineno: int)");
     return api->MakeVoid(api);
   }
   api->Debug(api)->ClearBreakPoint(api, args[0].value.strVal, static_cast<int>(args[1].value.intVal));
@@ -75,7 +86,7 @@ LangSlot DebugContinueExec(LangModuleApi *api, void *data, const LangSlot *args,
 
 LangSlot DebugPrintExpr(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
-    api->ThrowTypedError(api, "TypeError", "printExpr requires an expression string");
+    RaiseErr(api, "TypeError", "printExpr requires an expression string");
     return api->MakeVoid(api);
   }
   // Empty expression returns void
@@ -99,7 +110,7 @@ LangSlot DebugSetHook(LangModuleApi *api, void *data, const LangSlot *args, int 
     return api->MakeVoid(api);
   }
   if (argc < 1 || args[0].type != LANG_SLOT_FUNCTION) {
-    api->ThrowTypedError(api, "TypeError", "setHook requires a function argument (or void to clear)");
+    RaiseErr(api, "TypeError", "setHook requires a function argument (or void to clear)");
     return api->MakeVoid(api);
   }
   api->Debug(api)->SetDebugCallback(api, args[0]);
@@ -123,7 +134,7 @@ LangSlot DebugLocals(LangModuleApi *api, void *data, const LangSlot *args, int a
   int depth = 0;
   if (argc >= 1) {
     if (args[0].type != LANG_SLOT_INT) {
-      api->ThrowTypedError(api, "TypeError", "locals: frameDepth must be an int");
+      RaiseErr(api, "TypeError", "locals: frameDepth must be an int");
       return api->NewContainer(api, LANG_CONTAINER_DICT);
     }
     depth = static_cast<int>(args[0].value.intVal);

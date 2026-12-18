@@ -13,6 +13,29 @@
 #include <cstdio>
 #include <cstdlib>
 
+// RaiseError wrappers: assemble the length-prefixed report on the stack and
+// hand it to the VM's error channel (the report fires as a typed exception
+// at the call boundary; the caller returns right after).
+static void RaiseErr(LangModuleApi *api, const char *typeName, const char *msg) {
+  LangErrorInfo info{};
+  info.structSize = sizeof(LangErrorInfo);
+  info.typeName = typeName;
+  info.msg = msg;
+  api->RaiseError(api, &info);
+}
+
+static void RaiseErrEx(LangModuleApi *api, const char *typeName, const char *msg, const char *const *attrNames,
+                       const LangSlot *attrValues, int attrCount) {
+  LangErrorInfo info{};
+  info.structSize = sizeof(LangErrorInfo);
+  info.typeName = typeName;
+  info.msg = msg;
+  info.attrNames = attrNames;
+  info.attrValues = attrValues;
+  info.attrCount = attrCount;
+  api->RaiseError(api, &info);
+}
+
 static LangSlot NewFn(LangModuleApi *api, LangNativeFunc func, void *data, int argCount, const char *const *argNames) {
   LangSlot out = api->MakeVoid(api);
   if (api->NewFunction(api, func, data, argCount, argNames, &out) != LANG_OK) {
@@ -134,12 +157,12 @@ static uint32_t GetFlagsChecked(LangModuleApi *api, const LangSlot *args, int ar
     return 0;
   }
   if (args[index].type != LANG_SLOT_INT || args[index].value.intVal < 0) {
-    api->ThrowTypedError(api, "TypeError", (std::string(fn) + ": flags must be a non-negative int").c_str());
+    RaiseErr(api, "TypeError", (std::string(fn) + ": flags must be a non-negative int").c_str());
     return 0;
   }
   uint32_t f = static_cast<uint32_t>(args[index].value.intVal);
   if ((f & ~kKnownFlagBits) != 0) {
-    api->ThrowTypedError(api, "TypeError", (std::string(fn) + ": flags contain unknown bits").c_str());
+    RaiseErr(api, "TypeError", (std::string(fn) + ": flags contain unknown bits").c_str());
     return 0;
   }
   return f;
@@ -192,7 +215,7 @@ static LangSlot MakeIntResult(int64_t val) {
 // Throw RegexError carrying .pattern/.position/.errorCode
 // .position is a codepoint index (B8) — erroffset from PCRE2 is a byte offset
 // into the pattern, so convert it. Pass -1 when no offset applies.
-static void ThrowRegexError(LangModuleApi *api, const char *pattern, int errcode, PCRE2_SIZE erroffset) {
+static void RaiseRegexError(LangModuleApi *api, const char *pattern, int errcode, PCRE2_SIZE erroffset) {
   PCRE2_UCHAR buffer[256];
   pcre2_get_error_message(errcode, buffer, sizeof(buffer));
   int64_t cp = (erroffset == PCRE2_UNSET) ? -1 : ByteOffsetToCodepoint(pattern, strlen(pattern), erroffset);
@@ -202,11 +225,12 @@ static void ThrowRegexError(LangModuleApi *api, const char *pattern, int errcode
   std::string msg = std::string("re: pattern error at position ") + std::to_string(cp) + ": " + (const char *)buffer;
   const char *names[] = {"pattern", "position", "errorCode"};
   LangSlot vals[] = {patternSlot, posSlot, codeSlot};
-  api->ThrowTypedErrorEx(api, "RegexError", msg.c_str(), names, vals, 3);
+  RaiseErrEx(api, "RegexError", msg.c_str(), names, vals, 3);
 }
 
-// Throw RegexError for match/substitute-time failures (no meaningful offset).
-static void ThrowRegexRuntimeError(LangModuleApi *api, const char *pattern, int errcode, const char *fn) {
+// Report RegexError for match/substitute-time failures (no meaningful
+// offset).
+static void RaiseRegexRuntimeError(LangModuleApi *api, const char *pattern, int errcode, const char *fn) {
   PCRE2_UCHAR buffer[256];
   pcre2_get_error_message(errcode, buffer, sizeof(buffer));
   LangSlot patternSlot = MkStr(api, pattern);
@@ -215,7 +239,7 @@ static void ThrowRegexRuntimeError(LangModuleApi *api, const char *pattern, int 
   std::string msg = std::string("re.") + fn + ": " + (const char *)buffer;
   const char *names[] = {"pattern", "position", "errorCode"};
   LangSlot vals[] = {patternSlot, posSlot, codeSlot};
-  api->ThrowTypedErrorEx(api, "RegexError", msg.c_str(), names, vals, 3);
+  RaiseErrEx(api, "RegexError", msg.c_str(), names, vals, 3);
 }
 
 // Compiled-pattern cache: match/search/fullMatch/split/sub compile through
@@ -233,7 +257,7 @@ static pcre2_code *CompilePattern(LangModuleApi *api, StrView pattern, uint32_t 
   uint32_t pcre2Flags = MapToPcre2Flags(userFlags) | PCRE2_UTF;
   pcre2_code *re = pcre2_compile((PCRE2_SPTR)pattern.ptr, pattern.len, pcre2Flags, &errcode, &erroffset, NULL);
   if (re == nullptr) {
-    ThrowRegexError(api, pattern.ptr, errcode, erroffset);
+    RaiseRegexError(api, pattern.ptr, errcode, erroffset);
     return nullptr;
   }
   return re;
@@ -360,7 +384,7 @@ static LangSlot ExecMatch(LangModuleApi *api, pcre2_code *re, StrView text, uint
     // Only "no match" is a normal result: match/recursion limits and UTF
     // validity errors are failures, not empty answers (sub already throws).
     if (rc != PCRE2_ERROR_NOMATCH) {
-      ThrowRegexRuntimeError(api, "", rc, "match");
+      RaiseRegexRuntimeError(api, "", rc, "match");
     }
     return MakeVoidResult();
   }
@@ -432,7 +456,7 @@ static LangSlot DoFullMatch(LangModuleApi *api, StrView pattern, StrView text, u
   if (rc < 0) {
     pcre2_match_data_free(md);
     if (rc != PCRE2_ERROR_NOMATCH) {
-      ThrowRegexRuntimeError(api, pattern.ptr, rc, "fullMatch");
+      RaiseRegexRuntimeError(api, pattern.ptr, rc, "fullMatch");
     }
     return MakeVoidResult();
   }
@@ -455,7 +479,7 @@ LangSlot ReMatch(LangModuleApi *api, void *data, const LangSlot *args, int argc)
   StrView pattern;
   StrView text;
   if (!GetStrArg(args, argc, 0, &pattern) || !GetStrArg(args, argc, 1, &text)) {
-    api->ThrowTypedError(api, "TypeError", "match requires (pattern: str, text: str[, flags: int])");
+    RaiseErr(api, "TypeError", "match requires (pattern: str, text: str[, flags: int])");
     return MakeVoidResult();
   }
   uint32_t flags = GetFlags(api, args, argc);
@@ -468,7 +492,7 @@ LangSlot ReFullMatch(LangModuleApi *api, void *data, const LangSlot *args, int a
   StrView pattern;
   StrView text;
   if (!GetStrArg(args, argc, 0, &pattern) || !GetStrArg(args, argc, 1, &text)) {
-    api->ThrowTypedError(api, "TypeError", "fullMatch requires (pattern: str, text: str[, flags: int])");
+    RaiseErr(api, "TypeError", "fullMatch requires (pattern: str, text: str[, flags: int])");
     return MakeVoidResult();
   }
   uint32_t flags = GetFlags(api, args, argc);
@@ -481,7 +505,7 @@ LangSlot ReSearch(LangModuleApi *api, void *data, const LangSlot *args, int argc
   StrView pattern;
   StrView text;
   if (!GetStrArg(args, argc, 0, &pattern) || !GetStrArg(args, argc, 1, &text)) {
-    api->ThrowTypedError(api, "TypeError", "search requires (pattern: str, text: str[, flags: int])");
+    RaiseErr(api, "TypeError", "search requires (pattern: str, text: str[, flags: int])");
     return MakeVoidResult();
   }
   uint32_t flags = GetFlags(api, args, argc);
@@ -494,7 +518,7 @@ LangSlot ReFindAll(LangModuleApi *api, void *data, const LangSlot *args, int arg
   StrView pattern;
   StrView text;
   if (!GetStrArg(args, argc, 0, &pattern) || !GetStrArg(args, argc, 1, &text)) {
-    api->ThrowTypedError(api, "TypeError", "findAll requires (pattern: str, text: str[, flags: int])");
+    RaiseErr(api, "TypeError", "findAll requires (pattern: str, text: str[, flags: int])");
     return MakeVoidResult();
   }
   uint32_t flags = GetFlags(api, args, argc);
@@ -528,7 +552,7 @@ LangSlot ReFindAll(LangModuleApi *api, void *data, const LangSlot *args, int arg
     if (rc < 0) {
       pcre2_match_data_free(md);
       if (rc != PCRE2_ERROR_NOMATCH) {
-        ThrowRegexRuntimeError(api, pattern.ptr, rc, "findAll");
+        RaiseRegexRuntimeError(api, pattern.ptr, rc, "findAll");
       }
       break;
     }
@@ -600,7 +624,7 @@ static bool ReFindIterNext(LangModuleApi *api, void *userCtx, LangSlot *out) {
     c->done = true;
     // Match/recursion limits and UTF errors are failures, not end-of-stream.
     if (rc != PCRE2_ERROR_NOMATCH) {
-      ThrowRegexRuntimeError(api, "", rc, "findIter");
+      RaiseRegexRuntimeError(api, "", rc, "findIter");
     }
     return false;
   }
@@ -630,7 +654,7 @@ LangSlot ReFindIter(LangModuleApi *api, void *data, const LangSlot *args, int ar
   StrView pattern;
   StrView text;
   if (!GetStrArg(args, argc, 0, &pattern) || !GetStrArg(args, argc, 1, &text)) {
-    api->ThrowTypedError(api, "TypeError", "findIter requires (pattern: str, text: str[, flags: int])");
+    RaiseErr(api, "TypeError", "findIter requires (pattern: str, text: str[, flags: int])");
     return MakeVoidResult();
   }
   uint32_t flags = GetFlags(api, args, argc);
@@ -676,7 +700,7 @@ static bool DoSubstitute(LangModuleApi *api, pcre2_code *re, StrView pattern, St
                          const char *fn, SubResult *result) {
   pcre2_match_data *md = pcre2_match_data_create_from_pattern(re, NULL);
   if (md == nullptr) {
-    ThrowRegexRuntimeError(api, pattern.ptr, PCRE2_ERROR_NOMEMORY, fn);
+    RaiseRegexRuntimeError(api, pattern.ptr, PCRE2_ERROR_NOMEMORY, fn);
     return false;
   }
   uint32_t subFlags = PCRE2_SUBSTITUTE_GLOBAL | PCRE2_SUBSTITUTE_EXTENDED | PCRE2_SUBSTITUTE_OVERFLOW_LENGTH;
@@ -688,7 +712,7 @@ static bool DoSubstitute(LangModuleApi *api, pcre2_code *re, StrView pattern, St
                             replacement.len, NULL, &outLen);
   if (rc < 0 && rc != PCRE2_ERROR_NOMEMORY) {
     pcre2_match_data_free(md);
-    ThrowRegexRuntimeError(api, pattern.ptr, rc, fn);
+    RaiseRegexRuntimeError(api, pattern.ptr, rc, fn);
     return false;
   }
 
@@ -699,7 +723,7 @@ static bool DoSubstitute(LangModuleApi *api, pcre2_code *re, StrView pattern, St
   int subCount = rc;
   pcre2_match_data_free(md);
   if (rc < 0) {
-    ThrowRegexRuntimeError(api, pattern.ptr, rc, fn);
+    RaiseRegexRuntimeError(api, pattern.ptr, rc, fn);
     return false;
   }
 
@@ -710,7 +734,7 @@ static bool DoSubstitute(LangModuleApi *api, pcre2_code *re, StrView pattern, St
 
 LangSlot ReSub(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 3) {
-    api->ThrowTypedError(api, "TypeError", "sub requires (pattern: str, replacement: str, text: str[, flags: int])");
+    RaiseErr(api, "TypeError", "sub requires (pattern: str, replacement: str, text: str[, flags: int])");
     return MakeVoidResult();
   }
   StrView pattern;
@@ -718,7 +742,7 @@ LangSlot ReSub(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   StrView text;
   if (!GetStrArg(args, argc, 0, &pattern) || !GetStrArg(args, argc, 1, &replacement) ||
       !GetStrArg(args, argc, 2, &text)) {
-    api->ThrowTypedError(api, "TypeError", "sub requires (pattern: str, replacement: str, text: str[, flags: int])");
+    RaiseErr(api, "TypeError", "sub requires (pattern: str, replacement: str, text: str[, flags: int])");
     return MakeVoidResult();
   }
   uint32_t flags = GetSubFlags(api, args, argc);
@@ -739,7 +763,7 @@ LangSlot ReSub(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
 
 LangSlot ReSubN(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 3) {
-    api->ThrowTypedError(api, "TypeError", "subn requires (pattern: str, replacement: str, text: str[, flags: int])");
+    RaiseErr(api, "TypeError", "subn requires (pattern: str, replacement: str, text: str[, flags: int])");
     return MakeVoidResult();
   }
   StrView pattern;
@@ -747,7 +771,7 @@ LangSlot ReSubN(LangModuleApi *api, void *data, const LangSlot *args, int argc) 
   StrView text;
   if (!GetStrArg(args, argc, 0, &pattern) || !GetStrArg(args, argc, 1, &replacement) ||
       !GetStrArg(args, argc, 2, &text)) {
-    api->ThrowTypedError(api, "TypeError", "subn requires (pattern: str, replacement: str, text: str[, flags: int])");
+    RaiseErr(api, "TypeError", "subn requires (pattern: str, replacement: str, text: str[, flags: int])");
     return MakeVoidResult();
   }
   uint32_t flags = GetSubFlags(api, args, argc);
@@ -776,7 +800,7 @@ LangSlot ReSplit(LangModuleApi *api, void *data, const LangSlot *args, int argc)
   StrView pattern;
   StrView text;
   if (!GetStrArg(args, argc, 0, &pattern) || !GetStrArg(args, argc, 1, &text)) {
-    api->ThrowTypedError(api, "TypeError", "split requires (pattern: str, text: str[, flags: int])");
+    RaiseErr(api, "TypeError", "split requires (pattern: str, text: str[, flags: int])");
     return MakeVoidResult();
   }
   uint32_t flags = GetFlags(api, args, argc);
@@ -812,7 +836,7 @@ LangSlot ReSplit(LangModuleApi *api, void *data, const LangSlot *args, int argc)
       // element while findAll/search/fullMatch/sub raised RegexError.
       if (rc != PCRE2_ERROR_NOMATCH) {
         pcre2_match_data_free(md);
-        ThrowRegexRuntimeError(api, std::string(pattern.ptr, pattern.len).c_str(), rc, "split");
+        RaiseRegexRuntimeError(api, std::string(pattern.ptr, pattern.len).c_str(), rc, "split");
         return MakeVoidResult();
       }
       pcre2_match_data_free(md);
@@ -861,7 +885,7 @@ LangSlot ReSplit(LangModuleApi *api, void *data, const LangSlot *args, int argc)
 LangSlot ReCompile(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   StrView pattern;
   if (!GetStrArg(args, argc, 0, &pattern)) {
-    api->ThrowTypedError(api, "TypeError", "compile requires (pattern: str[, flags: int])");
+    RaiseErr(api, "TypeError", "compile requires (pattern: str[, flags: int])");
     return MakeVoidResult();
   }
   uint32_t flags = GetCompileFlags(api, nullptr, args, argc);
@@ -929,14 +953,14 @@ LangSlot ReMatchGroup(LangModuleApi *api, void *data, const LangSlot *args, int 
   int groupIdx = 0;
   if (argc >= 1 && args[0].type != LANG_SLOT_VOID) {
     if (args[0].type != LANG_SLOT_INT || args[0].value.intVal < 0) {
-      api->ThrowTypedError(api, "TypeError", "match.group() requires a non-negative int group index");
+      RaiseErr(api, "TypeError", "match.group() requires a non-negative int group index");
       return MakeVoidResult();
     }
     // Range-check in int64 BEFORE the narrowing cast: a group index of 2^32
     // silently truncated to 0 and returned the whole match.
     if (args[0].value.intVal > static_cast<int64_t>(INT32_MAX)) {
-      api->ThrowTypedError(api, "IndexError",
-                           ("match.group() index out of range: " + std::to_string(args[0].value.intVal)).c_str());
+      RaiseErr(api, "IndexError",
+               ("match.group() index out of range: " + std::to_string(args[0].value.intVal)).c_str());
       return MakeVoidResult();
     }
     groupIdx = (int)args[0].value.intVal;
@@ -1026,8 +1050,8 @@ LangSlot ReMatchStart(LangModuleApi *api, void *data, const LangSlot *args, int 
     // Range-check in int64 BEFORE the narrowing cast: a group index of 2^32
     // silently truncated to 0 and returned the whole match.
     if (args[0].value.intVal > static_cast<int64_t>(INT32_MAX)) {
-      api->ThrowTypedError(api, "IndexError",
-                           ("match.group() index out of range: " + std::to_string(args[0].value.intVal)).c_str());
+      RaiseErr(api, "IndexError",
+               ("match.group() index out of range: " + std::to_string(args[0].value.intVal)).c_str());
       return MakeVoidResult();
     }
     groupIdx = (int)args[0].value.intVal;
@@ -1065,8 +1089,8 @@ LangSlot ReMatchEnd(LangModuleApi *api, void *data, const LangSlot *args, int ar
     // Range-check in int64 BEFORE the narrowing cast: a group index of 2^32
     // silently truncated to 0 and returned the whole match.
     if (args[0].value.intVal > static_cast<int64_t>(INT32_MAX)) {
-      api->ThrowTypedError(api, "IndexError",
-                           ("match.group() index out of range: " + std::to_string(args[0].value.intVal)).c_str());
+      RaiseErr(api, "IndexError",
+               ("match.group() index out of range: " + std::to_string(args[0].value.intVal)).c_str());
       return MakeVoidResult();
     }
     groupIdx = (int)args[0].value.intVal;
@@ -1103,8 +1127,8 @@ LangSlot ReMatchSpan(LangModuleApi *api, void *data, const LangSlot *args, int a
     // Range-check in int64 BEFORE the narrowing cast: a group index of 2^32
     // silently truncated to 0 and returned the whole match.
     if (args[0].value.intVal > static_cast<int64_t>(INT32_MAX)) {
-      api->ThrowTypedError(api, "IndexError",
-                           ("match.group() index out of range: " + std::to_string(args[0].value.intVal)).c_str());
+      RaiseErr(api, "IndexError",
+               ("match.group() index out of range: " + std::to_string(args[0].value.intVal)).c_str());
       return MakeVoidResult();
     }
     groupIdx = (int)args[0].value.intVal;
@@ -1178,7 +1202,7 @@ LangSlot ReRegexSearch(LangModuleApi *api, void *data, const LangSlot *args, int
     return MakeVoidResult();
   }
   if (!GetRegexTextArg(args, argc, &text)) {
-    api->ThrowTypedError(api, "TypeError", "search requires a string argument");
+    RaiseErr(api, "TypeError", "search requires a string argument");
     return MakeVoidResult();
   }
 
@@ -1201,7 +1225,7 @@ LangSlot ReRegexMatch(LangModuleApi *api, void *data, const LangSlot *args, int 
     return MakeVoidResult();
   }
   if (!GetRegexTextArg(args, argc, &text)) {
-    api->ThrowTypedError(api, "TypeError", "match requires a string argument");
+    RaiseErr(api, "TypeError", "match requires a string argument");
     return MakeVoidResult();
   }
 
@@ -1224,7 +1248,7 @@ LangSlot ReRegexFullMatch(LangModuleApi *api, void *data, const LangSlot *args, 
     return MakeVoidResult();
   }
   if (!GetRegexTextArg(args, argc, &text)) {
-    api->ThrowTypedError(api, "TypeError", "fullMatch requires a string argument");
+    RaiseErr(api, "TypeError", "fullMatch requires a string argument");
     return MakeVoidResult();
   }
 
@@ -1247,7 +1271,7 @@ LangSlot ReRegexFindAll(LangModuleApi *api, void *data, const LangSlot *args, in
     return MakeVoidResult();
   }
   if (!GetRegexTextArg(args, argc, &text)) {
-    api->ThrowTypedError(api, "TypeError", "findAll requires a string argument");
+    RaiseErr(api, "TypeError", "findAll requires a string argument");
     return MakeVoidResult();
   }
 
@@ -1381,7 +1405,7 @@ LangSlot ReRegexFindIter(LangModuleApi *api, void *data, const LangSlot *args, i
     return MakeVoidResult();
   }
   if (!GetRegexTextArg(args, argc, &text)) {
-    api->ThrowTypedError(api, "TypeError", "findIter requires a string argument");
+    RaiseErr(api, "TypeError", "findIter requires a string argument");
     return MakeVoidResult();
   }
 
@@ -1426,13 +1450,13 @@ LangSlot ReRegexSub(LangModuleApi *api, void *data, const LangSlot *args, int ar
     return MakeVoidResult();
   }
   if (argc < 2) {
-    api->ThrowTypedError(api, "TypeError", "sub requires (replacement: str, text: str)");
+    RaiseErr(api, "TypeError", "sub requires (replacement: str, text: str)");
     return MakeVoidResult();
   }
   StrView replacement;
   StrView text;
   if (!GetStrArg(args, argc, 0, &replacement) || !GetStrArg(args, argc, 1, &text)) {
-    api->ThrowTypedError(api, "TypeError", "sub requires (replacement: str, text: str)");
+    RaiseErr(api, "TypeError", "sub requires (replacement: str, text: str)");
     return MakeVoidResult();
   }
 
@@ -1462,13 +1486,13 @@ LangSlot ReRegexSubN(LangModuleApi *api, void *data, const LangSlot *args, int a
     return MakeVoidResult();
   }
   if (argc < 2) {
-    api->ThrowTypedError(api, "TypeError", "subn requires (replacement: str, text: str)");
+    RaiseErr(api, "TypeError", "subn requires (replacement: str, text: str)");
     return MakeVoidResult();
   }
   StrView replacement;
   StrView text;
   if (!GetStrArg(args, argc, 0, &replacement) || !GetStrArg(args, argc, 1, &text)) {
-    api->ThrowTypedError(api, "TypeError", "subn requires (replacement: str, text: str)");
+    RaiseErr(api, "TypeError", "subn requires (replacement: str, text: str)");
     return MakeVoidResult();
   }
 
@@ -1502,7 +1526,7 @@ LangSlot ReRegexSplit(LangModuleApi *api, void *data, const LangSlot *args, int 
   }
   StrView text;
   if (!GetStrArg(args, argc, 0, &text)) {
-    api->ThrowTypedError(api, "TypeError", "split requires a string argument");
+    RaiseErr(api, "TypeError", "split requires a string argument");
     return MakeVoidResult();
   }
 
@@ -1575,7 +1599,7 @@ LangSlot ReRegexSplit(LangModuleApi *api, void *data, const LangSlot *args, int 
 LangSlot ReEscape(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   const char *str = GetStringArg(args, argc, 0);
   if (str == nullptr) {
-    api->ThrowTypedError(api, "TypeError", "escape requires a string argument");
+    RaiseErr(api, "TypeError", "escape requires a string argument");
     return MakeVoidResult();
   }
   std::string out;

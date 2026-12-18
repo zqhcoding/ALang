@@ -6,6 +6,29 @@
 #include <string>
 #include <vector>
 
+// RaiseError wrapper: assemble the length-prefixed report on the stack and
+// hand it to the VM's error channel (the report fires as a typed exception
+// at the call boundary; the caller returns right after).
+static void RaiseErr(LangModuleApi *api, const char *typeName, const char *msg) {
+  LangErrorInfo info{};
+  info.structSize = sizeof(LangErrorInfo);
+  info.typeName = typeName;
+  info.msg = msg;
+  api->RaiseError(api, &info);
+}
+
+static void RaiseErrEx(LangModuleApi *api, const char *typeName, const char *msg, const char *const *attrNames,
+                       const LangSlot *attrValues, int attrCount) {
+  LangErrorInfo info{};
+  info.structSize = sizeof(LangErrorInfo);
+  info.typeName = typeName;
+  info.msg = msg;
+  info.attrNames = attrNames;
+  info.attrValues = attrValues;
+  info.attrCount = attrCount;
+  api->RaiseError(api, &info);
+}
+
 // Borrows a raw Object pointer as a container slot for the Get/Set protocol
 // entries. The container argument is never consumed, so no pin is taken.
 inline LangSlot ObjSlot(void *obj) {
@@ -63,7 +86,7 @@ static inline int BuildArgvFromList(LangModuleApi *api, const LangSlot *listSlot
 // when valid; throws the range ValueError otherwise.
 static inline int PtyValidateSizeRange(LangModuleApi *api, long long r, long long c) {
   if (r < 1 || r > 65535 || c < 1 || c > 65535) {
-    api->ThrowTypedError(api, "ValueError", "pty: rows and cols must be within 1..65535");
+    RaiseErr(api, "ValueError", "pty: rows and cols must be within 1..65535");
     return -1;
   }
   return 0;
@@ -151,7 +174,7 @@ static inline LangSlot PtyMakeReadString(LangModuleApi *api, void *obj, const ch
   std::string buf = PtyGetPendingBytes(api, obj);
   buf.append(data != nullptr ? data : "", len);
   if (buf.find('\0') != std::string::npos) {
-    api->ThrowTypedError(api, "ValueError", "pty.read: output contains NUL bytes (use readBytes)");
+    RaiseErr(api, "ValueError", "pty.read: output contains NUL bytes (use readBytes)");
     return api->MakeString(api, "", 0);
   }
   std::string residual;

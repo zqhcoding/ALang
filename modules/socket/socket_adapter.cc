@@ -22,6 +22,29 @@ typedef int socklen_t;
 #include <arpa/inet.h>
 #include <unistd.h>
 
+// RaiseError wrappers: assemble the length-prefixed report on the stack and
+// hand it to the VM's error channel (the report fires as a typed exception
+// at the call boundary; the caller returns right after).
+static void RaiseErr(LangModuleApi *api, const char *typeName, const char *msg) {
+  LangErrorInfo info{};
+  info.structSize = sizeof(LangErrorInfo);
+  info.typeName = typeName;
+  info.msg = msg;
+  api->RaiseError(api, &info);
+}
+
+static void RaiseErrEx(LangModuleApi *api, const char *typeName, const char *msg, const char *const *attrNames,
+                       const LangSlot *attrValues, int attrCount) {
+  LangErrorInfo info{};
+  info.structSize = sizeof(LangErrorInfo);
+  info.typeName = typeName;
+  info.msg = msg;
+  info.attrNames = attrNames;
+  info.attrValues = attrValues;
+  info.attrCount = attrCount;
+  api->RaiseError(api, &info);
+}
+
 static LangSlot NewFn(LangModuleApi *api, LangNativeFunc func, void *data, int argCount, const char *const *argNames) {
   LangSlot out = api->MakeVoid(api);
   if (api->NewFunction(api, func, data, argCount, argNames, &out) != LANG_OK) {
@@ -354,14 +377,15 @@ static const int kManualPendingCap = 16;
 // Keeps a typo'd maxBytes from turning into one huge allocation.
 static const int kRecvBytesMaxCap = 1 << 20;
 
-// Throw the typed connect/read error recorded on a coroutine-resumed ctx.
+// Report the typed connect/read error recorded on a coroutine-resumed ctx.
 // Chooses the exception subclass from the platform socket errno and attaches
 // the .peerHost/.peerPort (ConnectionError) or .timeoutSec (TimeoutError)
 // extension attributes. Drops the owner-side reference BEFORE
-// throwing (the throw unwinds past any later cleanup) - the posted
-// OnTcpConnectReady holds its own reference and, when it has not run yet,
-// sees cancelled=1 and closes the late fd + releases instead of watching.
-static void ThrowSocketCtxError(LangModuleApi *api, SocketContext *ctx) {
+// reporting (the caller returns right after, and the boundary raises the
+// error) - the posted OnTcpConnectReady holds its own reference and, when it
+// has not run yet, sees cancelled=1 and closes the late fd + releases
+// instead of watching.
+static void RaiseSocketCtxError(LangModuleApi *api, SocketContext *ctx) {
   int err = ctx->connectError;
   int soErr = ctx->firstErrcode;
   const char *peerHost = ctx->peerHost != nullptr ? ctx->peerHost : "";
@@ -374,7 +398,7 @@ static void ThrowSocketCtxError(LangModuleApi *api, SocketContext *ctx) {
   SocketContextRelease(ctx);
 
   if (err == SOCK_CONNECT_ERR_DNS) {
-    api->ThrowTypedError(api, "DnsError", "DNS resolution failed");
+    RaiseErr(api, "DnsError", "DNS resolution failed");
     return;
   }
 
@@ -407,20 +431,20 @@ static void ThrowSocketCtxError(LangModuleApi *api, SocketContext *ctx) {
   if (strcmp(typeName, "TimeoutError") == 0) {
     const char *names[] = {"timeoutSec", "errno"};
     LangSlot timeoutVals[] = {timeoutVal, errnoVal};
-    api->ThrowTypedErrorEx(api, typeName, "socket operation timed out", names, timeoutVals, 2);
+    RaiseErrEx(api, typeName, "socket operation timed out", names, timeoutVals, 2);
     return;
   }
 
   const char *names[] = {"peerHost", "peerPort", "errno"};
   LangSlot vals[] = {peerHostVal, peerPortVal, errnoVal};
-  api->ThrowTypedErrorEx(api, typeName, "socket connection error", names, vals, 3);
+  RaiseErrEx(api, typeName, "socket connection error", names, vals, 3);
 }
 
 // Throw a typed socket error carrying .errno for a synchronous failure, per
 // Maps the platform errno to the typed exception subclass the module
 // defines (PermissionError for EACCES; everything else OSError, including
 // EADDRINUSE under OSError). Frees nothing; the caller owns its context.
-static void ThrowSockErrno(LangModuleApi *api, const char *msg, int err) {
+static void RaiseSockErrno(LangModuleApi *api, const char *msg, int err) {
   const char *typeName = "OSError";
 #ifdef _WIN32
   if (err == WSAEACCES) {
@@ -433,7 +457,7 @@ static void ThrowSockErrno(LangModuleApi *api, const char *msg, int err) {
 #endif
   LangSlot errnoVal = api->MakeInt(api, err);
   const char *names[] = {"errno"};
-  api->ThrowTypedErrorEx(api, typeName, msg, names, &errnoVal, 1);
+  RaiseErrEx(api, typeName, msg, names, &errnoVal, 1);
 }
 
 // Fired by the event loop timer when a connect/recv timeout elapses.
@@ -560,7 +584,7 @@ LangSlot SocketTcpConnect(LangModuleApi *api, void *data, const LangSlot *args, 
     // Resume: connect completed, failed, or timed out.
     if (ctx->handle == nullptr && (ctx->connectError != 0 || ctx->firstErrcode != 0)) {
       // Connect failed (DNS, refused, timeout). Report as typed exception.
-      ThrowSocketCtxError(api, ctx);
+      RaiseSocketCtxError(api, ctx);
       return api->MakeVoid(api);
     }
     if (ctx->handle == nullptr) {
@@ -571,7 +595,7 @@ LangSlot SocketTcpConnect(LangModuleApi *api, void *data, const LangSlot *args, 
       // OnTcpConnectReady to fd-close + release instead of watch + unblock.
       ctx->cancelled = 1;
       SocketContextRelease(ctx);
-      api->ThrowTypedError(api, "OSError", "tcpConnect: connection did not complete");
+      RaiseErr(api, "OSError", "tcpConnect: connection did not complete");
       return api->MakeVoid(api);
     }
     // Success: return connection dict
@@ -584,20 +608,20 @@ LangSlot SocketTcpConnect(LangModuleApi *api, void *data, const LangSlot *args, 
   }
 
   if (argc < 2 || args[0].type != LANG_SLOT_STRING || args[1].type != LANG_SLOT_INT) {
-    api->ThrowTypedError(api, "TypeError", "tcpConnect requires (host: str, port: int[, timeout: num])");
+    RaiseErr(api, "TypeError", "tcpConnect requires (host: str, port: int[, timeout: num])");
     return api->MakeVoid(api);
   }
 
   const char *host = args[0].value.strVal;
   int port = (int)args[1].value.intVal;
   if (!SocketPortValid(port)) {
-    api->ThrowTypedError(api, "TypeError", "tcpConnect port must be within [1, 65535]");
+    RaiseErr(api, "TypeError", "tcpConnect port must be within [1, 65535]");
     return api->MakeVoid(api);
   }
   double timeoutSec = 0.0;
   if (argc >= 3 && args[2].type != LANG_SLOT_VOID) {
     if (args[2].type != LANG_SLOT_INT && args[2].type != LANG_SLOT_FLOAT) {
-      api->ThrowTypedError(api, "TypeError", "tcpConnect timeout must be a number");
+      RaiseErr(api, "TypeError", "tcpConnect timeout must be a number");
       return api->MakeVoid(api);
     }
     timeoutSec = args[2].type == LANG_SLOT_FLOAT ? args[2].value.floatVal : static_cast<double>(args[2].value.intVal);
@@ -902,7 +926,7 @@ static void OnTcpConnectReady(void *ctxVoid, int fd, int err) {
 LangSlot SocketTcpSend(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 2 || args[0].type != LANG_SLOT_OBJECT ||
       (args[1].type != LANG_SLOT_STRING && args[1].type != LANG_SLOT_BYTES)) {
-    api->ThrowTypedError(api, "TypeError", "tcpSend requires (conn: obj, payload: str|bytes)");
+    RaiseErr(api, "TypeError", "tcpSend requires (conn: obj, payload: str|bytes)");
     return api->MakeVoid(api);
   }
 
@@ -914,17 +938,17 @@ LangSlot SocketTcpSend(LangModuleApi *api, void *data, const LangSlot *args, int
     LangSlot closed = api->Get(api, ObjSlot(args[0].value.objVal), api->MakeString(api, kClosedKey, strlen(kClosedKey)),
                                LANG_READ_HAND_OUT);
     if (closed.type == LANG_SLOT_BOOL && closed.value.boolVal != 0) {
-      api->ThrowTypedError(api, "BrokenPipeError", "tcpSend: connection is closed");
+      RaiseErr(api, "BrokenPipeError", "tcpSend: connection is closed");
       return api->MakeVoid(api);
     }
-    api->ThrowTypedError(api, "TypeError", "tcpSend requires a connection object (from tcpConnect)");
+    RaiseErr(api, "TypeError", "tcpSend requires a connection object (from tcpConnect)");
     return api->MakeVoid(api);
   }
   SocketContext *ctx = static_cast<SocketContext *>(ctxSlot.value.ptrVal);
   if (ctx == nullptr || ctx->handle == nullptr) {
     // Connection already closed: a send on a dead peer maps
     // to BrokenPipeError.
-    api->ThrowTypedError(api, "BrokenPipeError", "tcpSend: connection is closed");
+    RaiseErr(api, "BrokenPipeError", "tcpSend: connection is closed");
     return api->MakeVoid(api);
   }
 
@@ -956,7 +980,7 @@ LangSlot SocketTcpSend(LangModuleApi *api, void *data, const LangSlot *args, int
       return api->MakeInt(api, 0);
     }
     if (err == WSAECONNRESET || err == WSAESHUTDOWN || err == WSAECONNABORTED) {
-      api->ThrowTypedError(api, "BrokenPipeError", "tcpSend: connection reset by peer");
+      RaiseErr(api, "BrokenPipeError", "tcpSend: connection reset by peer");
       return api->MakeVoid(api);
     }
 #else
@@ -967,11 +991,11 @@ LangSlot SocketTcpSend(LangModuleApi *api, void *data, const LangSlot *args, int
       return api->MakeInt(api, 0);
     }
     if (err == EPIPE || err == ECONNRESET) {
-      api->ThrowTypedError(api, "BrokenPipeError", "tcpSend: connection reset by peer");
+      RaiseErr(api, "BrokenPipeError", "tcpSend: connection reset by peer");
       return api->MakeVoid(api);
     }
 #endif
-    ThrowSockErrno(api, "tcpSend: send failed", err);
+    RaiseSockErrno(api, "tcpSend: send failed", err);
     return api->MakeVoid(api);
   }
   return api->MakeInt(api, sent);
@@ -1026,18 +1050,18 @@ LangSlot SocketTcpRecv(LangModuleApi *api, void *data, const LangSlot *args, int
         if (isTimeout) {
           const char *names[] = {"timeoutSec"};
           LangSlot tVal = api->MakeFloat(api, secs);
-          api->ThrowTypedErrorEx(api, "TimeoutError", "tcpRecv timed out", names, &tVal, 1);
+          RaiseErrEx(api, "TimeoutError", "tcpRecv timed out", names, &tVal, 1);
           return api->MakeVoid(api);
         }
         if (isClosed) {
-          api->ThrowTypedError(api, "ConnectionError", "connection was closed while receiving");
+          RaiseErr(api, "ConnectionError", "connection was closed while receiving");
           return api->MakeVoid(api);
         }
         if (isReset) {
-          api->ThrowTypedError(api, "ConnectionResetError", "connection reset by peer");
+          RaiseErr(api, "ConnectionResetError", "connection reset by peer");
           return api->MakeVoid(api);
         }
-        api->ThrowTypedError(api, "ConnectionError", "failed to receive data");
+        RaiseErr(api, "ConnectionError", "failed to receive data");
         return api->MakeVoid(api);
       }
     }
@@ -1050,7 +1074,7 @@ LangSlot SocketTcpRecv(LangModuleApi *api, void *data, const LangSlot *args, int
   }
 
   if (argc < 1 || args[0].type != LANG_SLOT_OBJECT) {
-    api->ThrowTypedError(api, "TypeError", "tcpRecv requires (conn: obj[, timeout: num])");
+    RaiseErr(api, "TypeError", "tcpRecv requires (conn: obj[, timeout: num])");
     return api->MakeVoid(api);
   }
 
@@ -1066,7 +1090,7 @@ LangSlot SocketTcpRecv(LangModuleApi *api, void *data, const LangSlot *args, int
     if (closed.type == LANG_SLOT_BOOL && closed.value.boolVal != 0) {
       return api->MakeVoid(api);
     }
-    api->ThrowTypedError(api, "TypeError", "tcpRecv requires a connection object (from tcpConnect or tcpAccept)");
+    RaiseErr(api, "TypeError", "tcpRecv requires a connection object (from tcpConnect or tcpAccept)");
     return api->MakeVoid(api);
   }
 
@@ -1078,14 +1102,14 @@ LangSlot SocketTcpRecv(LangModuleApi *api, void *data, const LangSlot *args, int
     // A listener or UDP handle carries a context too; recv needs a
     // connected socket. The syscall-level failure of a recv on a listening
     // fd (ENOTCONN) must not surface instead of the contract error.
-    api->ThrowTypedError(api, "TypeError", "tcpRecv requires a connection object (from tcpConnect or tcpAccept)");
+    RaiseErr(api, "TypeError", "tcpRecv requires a connection object (from tcpConnect or tcpAccept)");
     return api->MakeVoid(api);
   }
 
   double timeoutSec = 0.0;
   if (argc >= 2 && args[1].type != LANG_SLOT_VOID) {
     if (args[1].type != LANG_SLOT_INT && args[1].type != LANG_SLOT_FLOAT) {
-      api->ThrowTypedError(api, "TypeError", "tcpRecv timeout must be a number");
+      RaiseErr(api, "TypeError", "tcpRecv timeout must be a number");
       return api->MakeVoid(api);
     }
     timeoutSec = args[1].type == LANG_SLOT_FLOAT ? args[1].value.floatVal : static_cast<double>(args[1].value.intVal);
@@ -1200,11 +1224,11 @@ LangSlot SocketTcpRecvBytes(LangModuleApi *api, void *data, const LangSlot *args
 #endif
         const char *names[] = {"timeoutSec"};
         LangSlot tVal = api->MakeFloat(api, secs);
-        api->ThrowTypedErrorEx(api, "TimeoutError", "tcpRecvBytes timed out", names, &tVal, 1);
+        RaiseErrEx(api, "TimeoutError", "tcpRecvBytes timed out", names, &tVal, 1);
         return api->MakeVoid(api);
       }
       if (soErr == kSockErrClosed) {
-        api->ThrowTypedError(api, "ConnectionError", "connection was closed while receiving");
+        RaiseErr(api, "ConnectionError", "connection was closed while receiving");
         return api->MakeVoid(api);
       }
 #ifdef _WIN32
@@ -1212,10 +1236,10 @@ LangSlot SocketTcpRecvBytes(LangModuleApi *api, void *data, const LangSlot *args
 #else
       if (soErr == ECONNRESET) {
 #endif
-        api->ThrowTypedError(api, "ConnectionResetError", "connection reset by peer");
+        RaiseErr(api, "ConnectionResetError", "connection reset by peer");
         return api->MakeVoid(api);
       }
-      api->ThrowTypedError(api, "ConnectionError", "failed to receive data");
+      RaiseErr(api, "ConnectionError", "failed to receive data");
       return api->MakeVoid(api);
     }
     if (resultStr != nullptr) {
@@ -1227,7 +1251,7 @@ LangSlot SocketTcpRecvBytes(LangModuleApi *api, void *data, const LangSlot *args
   }
 
   if (argc < 1 || args[0].type != LANG_SLOT_OBJECT) {
-    api->ThrowTypedError(api, "TypeError", "tcpRecvBytes requires (conn: obj[, maxBytes: int][, timeout: num])");
+    RaiseErr(api, "TypeError", "tcpRecvBytes requires (conn: obj[, maxBytes: int][, timeout: num])");
     return api->MakeVoid(api);
   }
 
@@ -1241,7 +1265,7 @@ LangSlot SocketTcpRecvBytes(LangModuleApi *api, void *data, const LangSlot *args
     if (closed.type == LANG_SLOT_BOOL && closed.value.boolVal != 0) {
       return api->MakeVoid(api);
     }
-    api->ThrowTypedError(api, "TypeError", "tcpRecvBytes requires a connection object (from tcpConnect or tcpAccept)");
+    RaiseErr(api, "TypeError", "tcpRecvBytes requires a connection object (from tcpConnect or tcpAccept)");
     return api->MakeVoid(api);
   }
 
@@ -1251,20 +1275,20 @@ LangSlot SocketTcpRecvBytes(LangModuleApi *api, void *data, const LangSlot *args
   }
   if (ctx->kind != 0) {
     // Listener or UDP handle: recv needs a connected socket (see tcpRecv).
-    api->ThrowTypedError(api, "TypeError", "tcpRecvBytes requires a connection object (from tcpConnect or tcpAccept)");
+    RaiseErr(api, "TypeError", "tcpRecvBytes requires a connection object (from tcpConnect or tcpAccept)");
     return api->MakeVoid(api);
   }
 
   int maxBytes = 4096;
   if (argc >= 2 && args[1].type != LANG_SLOT_VOID) {
     if (args[1].type != LANG_SLOT_INT) {
-      api->ThrowTypedError(api, "TypeError", "tcpRecvBytes maxBytes must be an int");
+      RaiseErr(api, "TypeError", "tcpRecvBytes maxBytes must be an int");
       return api->MakeVoid(api);
     }
     if (args[1].value.intVal < 1 || args[1].value.intVal > kRecvBytesMaxCap) {
       char msg[96];
       snprintf(msg, sizeof(msg), "tcpRecvBytes maxBytes must be within [1, %d]", kRecvBytesMaxCap);
-      api->ThrowTypedError(api, "TypeError", msg);
+      RaiseErr(api, "TypeError", msg);
       return api->MakeVoid(api);
     }
     maxBytes = (int)args[1].value.intVal;
@@ -1273,7 +1297,7 @@ LangSlot SocketTcpRecvBytes(LangModuleApi *api, void *data, const LangSlot *args
   double timeoutSec = 0.0;
   if (argc >= 3 && args[2].type != LANG_SLOT_VOID) {
     if (args[2].type != LANG_SLOT_INT && args[2].type != LANG_SLOT_FLOAT) {
-      api->ThrowTypedError(api, "TypeError", "tcpRecvBytes timeout must be a number");
+      RaiseErr(api, "TypeError", "tcpRecvBytes timeout must be a number");
       return api->MakeVoid(api);
     }
     timeoutSec = args[2].type == LANG_SLOT_FLOAT ? args[2].value.floatVal : static_cast<double>(args[2].value.intVal);
@@ -1335,7 +1359,7 @@ LangSlot SocketTcpRecvBytes(LangModuleApi *api, void *data, const LangSlot *args
 
 LangSlot SocketTcpClose(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_OBJECT) {
-    api->ThrowTypedError(api, "TypeError", "tcpClose requires (conn: obj)");
+    RaiseErr(api, "TypeError", "tcpClose requires (conn: obj)");
     return api->MakeVoid(api);
   }
 
@@ -1350,7 +1374,7 @@ LangSlot SocketTcpClose(LangModuleApi *api, void *data, const LangSlot *args, in
     if (closed.type == LANG_SLOT_BOOL && closed.value.boolVal != 0) {
       return api->MakeVoid(api);
     }
-    api->ThrowTypedError(api, "TypeError", "tcpClose requires a connection object (from tcpConnect)");
+    RaiseErr(api, "TypeError", "tcpClose requires a connection object (from tcpConnect)");
     return api->MakeVoid(api);
   }
   SocketContext *ctx = static_cast<SocketContext *>(ctxSlot.value.ptrVal);
@@ -1578,21 +1602,21 @@ static void OnTcpAcceptEvent(LangModuleApi *api, void *ctxVoid, int listenFd, ui
 
 LangSlot SocketTcpListen(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 2 || args[0].type != LANG_SLOT_STRING || args[1].type != LANG_SLOT_INT) {
-    api->ThrowTypedError(api, "TypeError", "tcpListen requires (host: str, port: int[, manual: bool])");
+    RaiseErr(api, "TypeError", "tcpListen requires (host: str, port: int[, manual: bool])");
     return api->MakeVoid(api);
   }
 
   const char *host = args[0].value.strVal;
   int port = (int)args[1].value.intVal;
   if (!SocketBindPortValid(port)) {
-    api->ThrowTypedError(api, "TypeError", "tcpListen port must be within [0, 65535]");
+    RaiseErr(api, "TypeError", "tcpListen port must be within [0, 65535]");
     return api->MakeVoid(api);
   }
 
   int manual = 0;
   if (argc >= 3 && args[2].type != LANG_SLOT_VOID) {
     if (args[2].type != LANG_SLOT_BOOL) {
-      api->ThrowTypedError(api, "TypeError", "tcpListen manual must be a bool");
+      RaiseErr(api, "TypeError", "tcpListen manual must be a bool");
       return api->MakeVoid(api);
     }
     manual = args[2].value.boolVal != 0 ? 1 : 0;
@@ -1600,14 +1624,14 @@ LangSlot SocketTcpListen(LangModuleApi *api, void *data, const LangSlot *args, i
 
   int fd = SocketTcpListen(host, port);
   if (fd == -2) {
-    api->ThrowTypedError(api, "DnsError", "tcpListen: host resolution failed");
+    RaiseErr(api, "DnsError", "tcpListen: host resolution failed");
     return api->MakeVoid(api);
   }
   if (fd < 0) {
 #ifdef _WIN32
-    ThrowSockErrno(api, "tcpListen: bind/listen failed", WSAGetLastError());
+    RaiseSockErrno(api, "tcpListen: bind/listen failed", WSAGetLastError());
 #else
-    ThrowSockErrno(api, "tcpListen: bind/listen failed", errno);
+    RaiseSockErrno(api, "tcpListen: bind/listen failed", errno);
 #endif
     return api->MakeVoid(api);
   }
@@ -1629,7 +1653,7 @@ LangSlot SocketTcpListen(LangModuleApi *api, void *data, const LangSlot *args, i
   if (ctx->fdHandle == nullptr) {
     SOCK_CLOSE(fd);
     SocketContextRelease(ctx);
-    api->ThrowTypedError(api, "OSError", "tcpListen: failed to watch listener socket");
+    RaiseErr(api, "OSError", "tcpListen: failed to watch listener socket");
     return api->MakeVoid(api);
   }
 
@@ -1693,14 +1717,14 @@ LangSlot SocketTcpAccept(LangModuleApi *api, void *data, const LangSlot *args, i
 #endif
         const char *names[] = {"timeoutSec"};
         LangSlot tVal = api->MakeFloat(api, secs);
-        api->ThrowTypedErrorEx(api, "TimeoutError", "tcpAccept timed out", names, &tVal, 1);
+        RaiseErrEx(api, "TimeoutError", "tcpAccept timed out", names, &tVal, 1);
         return api->MakeVoid(api);
       }
       if (soErr == kSockErrClosed) {
-        api->ThrowTypedError(api, "ConnectionError", "listener was closed while accepting");
+        RaiseErr(api, "ConnectionError", "listener was closed while accepting");
         return api->MakeVoid(api);
       }
-      api->ThrowTypedError(api, "ConnectionError", "failed to accept connection");
+      RaiseErr(api, "ConnectionError", "failed to accept connection");
       return api->MakeVoid(api);
     }
     if (resultStatus == 1 && fd >= 0) {
@@ -1709,12 +1733,12 @@ LangSlot SocketTcpAccept(LangModuleApi *api, void *data, const LangSlot *args, i
     // Resume without a result or a recorded error: a spurious wakeup that
     // should not happen. Report a typed failure instead of silently
     // returning void (forbids silent-failure returns).
-    api->ThrowTypedError(api, "OSError", "tcpAccept: accept did not complete");
+    RaiseErr(api, "OSError", "tcpAccept: accept did not complete");
     return api->MakeVoid(api);
   }
 
   if (argc < 1 || args[0].type != LANG_SLOT_OBJECT) {
-    api->ThrowTypedError(api, "TypeError", "tcpAccept requires (listener: obj[, timeout: num])");
+    RaiseErr(api, "TypeError", "tcpAccept requires (listener: obj[, timeout: num])");
     return api->MakeVoid(api);
   }
 
@@ -1722,14 +1746,14 @@ LangSlot SocketTcpAccept(LangModuleApi *api, void *data, const LangSlot *args, i
   ctx = LiveUdpHandleCtx(api, args[0], &closed);
   if (ctx == nullptr) {
     if (closed) {
-      api->ThrowTypedError(api, "ConnectionError", "tcpAccept: listener is closed");
+      RaiseErr(api, "ConnectionError", "tcpAccept: listener is closed");
       return api->MakeVoid(api);
     }
-    api->ThrowTypedError(api, "TypeError", "tcpAccept requires a listener object (from tcpListen)");
+    RaiseErr(api, "TypeError", "tcpAccept requires a listener object (from tcpListen)");
     return api->MakeVoid(api);
   }
   if (!ctx->manualAccept) {
-    api->ThrowTypedError(api, "TypeError", "tcpAccept requires a manual-mode listener (tcpListen manual=true)");
+    RaiseErr(api, "TypeError", "tcpAccept requires a manual-mode listener (tcpListen manual=true)");
     return api->MakeVoid(api);
   }
 
@@ -1747,7 +1771,7 @@ LangSlot SocketTcpAccept(LangModuleApi *api, void *data, const LangSlot *args, i
   double timeoutSec = 0.0;
   if (argc >= 2 && args[1].type != LANG_SLOT_VOID) {
     if (args[1].type != LANG_SLOT_INT && args[1].type != LANG_SLOT_FLOAT) {
-      api->ThrowTypedError(api, "TypeError", "tcpAccept timeout must be a number");
+      RaiseErr(api, "TypeError", "tcpAccept timeout must be a number");
       return api->MakeVoid(api);
     }
     timeoutSec = args[1].type == LANG_SLOT_FLOAT ? args[1].value.floatVal : static_cast<double>(args[1].value.intVal);
@@ -1914,14 +1938,14 @@ static void OnUdpReadEvent(LangModuleApi *api, void *ctxVoid, int fd, uint32_t e
 
 LangSlot SocketUdpBind(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 2 || args[0].type != LANG_SLOT_STRING || args[1].type != LANG_SLOT_INT) {
-    api->ThrowTypedError(api, "TypeError", "udpBind requires (host: str, port: int)");
+    RaiseErr(api, "TypeError", "udpBind requires (host: str, port: int)");
     return api->MakeVoid(api);
   }
 
   const char *host = args[0].value.strVal;
   int port = (int)args[1].value.intVal;
   if (!SocketBindPortValid(port)) {
-    api->ThrowTypedError(api, "TypeError", "udpBind port must be within [0, 65535]");
+    RaiseErr(api, "TypeError", "udpBind port must be within [0, 65535]");
     return api->MakeVoid(api);
   }
 
@@ -1935,15 +1959,15 @@ LangSlot SocketUdpBind(LangModuleApi *api, void *data, const LangSlot *args, int
   int fd = SocketUdpBind(host, port);
   if (fd == -2) {
     SocketContextRelease(ctx);
-    api->ThrowTypedError(api, "DnsError", "udpBind: host resolution failed");
+    RaiseErr(api, "DnsError", "udpBind: host resolution failed");
     return api->MakeVoid(api);
   }
   if (fd < 0) {
     SocketContextRelease(ctx);
 #ifdef _WIN32
-    ThrowSockErrno(api, "udpBind: bind failed", WSAGetLastError());
+    RaiseSockErrno(api, "udpBind: bind failed", WSAGetLastError());
 #else
-    ThrowSockErrno(api, "udpBind: bind failed", errno);
+    RaiseSockErrno(api, "udpBind: bind failed", errno);
 #endif
     return api->MakeVoid(api);
   }
@@ -1969,7 +1993,7 @@ LangSlot SocketUdpBind(LangModuleApi *api, void *data, const LangSlot *args, int
 LangSlot SocketUdpSendto(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 4 || args[0].type != LANG_SLOT_OBJECT || args[1].type != LANG_SLOT_STRING ||
       args[2].type != LANG_SLOT_STRING || args[3].type != LANG_SLOT_INT) {
-    api->ThrowTypedError(api, "TypeError", "udpSendTo requires (handle: obj, payload: str, host: str, port: int)");
+    RaiseErr(api, "TypeError", "udpSendTo requires (handle: obj, payload: str, host: str, port: int)");
     return api->MakeVoid(api);
   }
 
@@ -1977,16 +2001,16 @@ LangSlot SocketUdpSendto(LangModuleApi *api, void *data, const LangSlot *args, i
   SocketContext *ctx = LiveUdpHandleCtx(api, args[0], &closed);
   if (ctx == nullptr) {
     if (closed) {
-      api->ThrowTypedError(api, "OSError", "udpSendTo: handle is closed");
+      RaiseErr(api, "OSError", "udpSendTo: handle is closed");
     } else {
-      api->ThrowTypedError(api, "TypeError", "udpSendTo requires a handle object (from udpBind)");
+      RaiseErr(api, "TypeError", "udpSendTo requires a handle object (from udpBind)");
     }
     return api->MakeVoid(api);
   }
   if (ctx->kind != 2) {
     // A connection or listener object carries a context of the wrong
     // family: datagram sends need the udpBind handle.
-    api->ThrowTypedError(api, "TypeError", "udpSendTo requires a handle object (from udpBind)");
+    RaiseErr(api, "TypeError", "udpSendTo requires a handle object (from udpBind)");
     return api->MakeVoid(api);
   }
 
@@ -1995,7 +2019,7 @@ LangSlot SocketUdpSendto(LangModuleApi *api, void *data, const LangSlot *args, i
   const char *host = args[2].value.strVal;
   int port = (int)args[3].value.intVal;
   if (!SocketPortValid(port)) {
-    api->ThrowTypedError(api, "TypeError", "udpSendTo port must be within [1, 65535]");
+    RaiseErr(api, "TypeError", "udpSendTo port must be within [1, 65535]");
     return api->MakeVoid(api);
   }
 
@@ -2010,14 +2034,14 @@ LangSlot SocketUdpSendto(LangModuleApi *api, void *data, const LangSlot *args, i
   if (sent == -2) {
     // Name resolution failure, distinguished from a send() error by the raw
     // layer (DnsError).
-    api->ThrowTypedError(api, "DnsError", "udpSendTo: host resolution failed");
+    RaiseErr(api, "DnsError", "udpSendTo: host resolution failed");
     return api->MakeVoid(api);
   }
   if (sent < 0) {
 #ifdef _WIN32
-    ThrowSockErrno(api, "udpSendTo: send failed", WSAGetLastError());
+    RaiseSockErrno(api, "udpSendTo: send failed", WSAGetLastError());
 #else
-    ThrowSockErrno(api, "udpSendTo: send failed", errno);
+    RaiseSockErrno(api, "udpSendTo: send failed", errno);
 #endif
     return api->MakeVoid(api);
   }
@@ -2047,7 +2071,7 @@ LangSlot SocketUdpRecvfrom(LangModuleApi *api, void *data, const LangSlot *args,
     SocketContextRelease(ctx);  // park reference (see the park path below)
     if (resultStr == nullptr && soErr != 0) {
       if (soErr == kSockErrClosed) {
-        api->ThrowTypedError(api, "ConnectionError", "handle was closed while receiving");
+        RaiseErr(api, "ConnectionError", "handle was closed while receiving");
         return api->MakeVoid(api);
       }
 #ifdef _WIN32
@@ -2057,10 +2081,10 @@ LangSlot SocketUdpRecvfrom(LangModuleApi *api, void *data, const LangSlot *args,
 #endif
         const char *names[] = {"timeoutSec"};
         LangSlot tVal = api->MakeFloat(api, secs);
-        api->ThrowTypedErrorEx(api, "TimeoutError", "udpRecvFrom timed out", names, &tVal, 1);
+        RaiseErrEx(api, "TimeoutError", "udpRecvFrom timed out", names, &tVal, 1);
         return api->MakeVoid(api);
       }
-      ThrowSockErrno(api, "udpRecvFrom: receive failed", soErr);
+      RaiseSockErrno(api, "udpRecvFrom: receive failed", soErr);
       return api->MakeVoid(api);
     }
     if (resultStr != nullptr) {
@@ -2077,32 +2101,32 @@ LangSlot SocketUdpRecvfrom(LangModuleApi *api, void *data, const LangSlot *args,
     }
     // No result and no error: a spurious resume that should not happen  --
     // report a typed failure instead of silently returning void.
-    api->ThrowTypedError(api, "OSError", "udpRecvFrom: no datagram received");
+    RaiseErr(api, "OSError", "udpRecvFrom: no datagram received");
     return api->MakeVoid(api);
   }
 
   if (argc < 1 || args[0].type != LANG_SLOT_OBJECT) {
-    api->ThrowTypedError(api, "TypeError", "udpRecvFrom requires (handle: obj[, timeout: num])");
+    RaiseErr(api, "TypeError", "udpRecvFrom requires (handle: obj[, timeout: num])");
     return api->MakeVoid(api);
   }
 
   int closed = 0;
   ctx = LiveUdpHandleCtx(api, args[0], &closed);
   if (ctx == nullptr) {
-    api->ThrowTypedError(api, "TypeError", "udpRecvFrom requires a valid UDP handle");
+    RaiseErr(api, "TypeError", "udpRecvFrom requires a valid UDP handle");
     return api->MakeVoid(api);
   }
   if (ctx->kind != 2) {
     // A connection or listener object: datagram receives need the udpBind
     // handle (same family check as udpSendTo).
-    api->ThrowTypedError(api, "TypeError", "udpRecvFrom requires a valid UDP handle");
+    RaiseErr(api, "TypeError", "udpRecvFrom requires a valid UDP handle");
     return api->MakeVoid(api);
   }
 
   double timeoutSec = 0.0;
   if (argc >= 2 && args[1].type != LANG_SLOT_VOID) {
     if (args[1].type != LANG_SLOT_INT && args[1].type != LANG_SLOT_FLOAT) {
-      api->ThrowTypedError(api, "TypeError", "udpRecvFrom timeout must be a number");
+      RaiseErr(api, "TypeError", "udpRecvFrom timeout must be a number");
       return api->MakeVoid(api);
     }
     timeoutSec = args[1].type == LANG_SLOT_FLOAT ? args[1].value.floatVal : static_cast<double>(args[1].value.intVal);
@@ -2173,7 +2197,7 @@ LangSlot SocketUdpRecvfrom(LangModuleApi *api, void *data, const LangSlot *args,
 
 LangSlot SocketUdpClose(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_OBJECT) {
-    api->ThrowTypedError(api, "TypeError", "udpClose requires (handle: obj)");
+    RaiseErr(api, "TypeError", "udpClose requires (handle: obj)");
     return api->MakeVoid(api);
   }
 
@@ -2185,7 +2209,7 @@ LangSlot SocketUdpClose(LangModuleApi *api, void *data, const LangSlot *args, in
       // no-op - the container keeps the __closed__ marker.
       return api->MakeVoid(api);
     }
-    api->ThrowTypedError(api, "TypeError", "udpClose requires a handle object (from udpBind or tcpListen)");
+    RaiseErr(api, "TypeError", "udpClose requires a handle object (from udpBind or tcpListen)");
     return api->MakeVoid(api);
   }
 
@@ -2268,12 +2292,12 @@ LangSlot SocketDnsResolve(LangModuleApi *api, void *data, const LangSlot *args, 
       return result;
     }
     SocketContextRelease(ctx);
-    api->ThrowTypedError(api, "DnsError", "DNS resolution failed");
+    RaiseErr(api, "DnsError", "DNS resolution failed");
     return api->MakeVoid(api);
   }
 
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
-    api->ThrowTypedError(api, "TypeError", "dnsResolve requires a hostname string");
+    RaiseErr(api, "TypeError", "dnsResolve requires a hostname string");
     return api->MakeVoid(api);
   }
 

@@ -54,6 +54,7 @@
 
 #include "vm/capability.h"
 #include "vm/gc.h"
+#include "vm/gc_collector.h"
 #include "vm/flat_hash_map.h"
 #include "vm/ordered_hash_map.h"
 #include "vm/sysmon.h"
@@ -140,9 +141,44 @@ struct ModuleApiState {
   void *heapFrame = nullptr;
   void *resumeContext = nullptr;
   // Status-form error of the current native call, consumed by the VM at the
-  // call boundary.
+  // call boundary. Every report lives in the *Owned fields: RaiseError copies
+  // the caller's strings (they may be transient locals), and reports converted
+  // from caught ALang exceptions (nested Call* boundaries) write the same
+  // fields. The borrowed pointers alias the owned buffers, so consumption
+  // must move or copy the strings out before emptying them.
   const char *pendingErrorTypeName = nullptr;
   const char *pendingErrorMsg = nullptr;
+  std::string pendingErrorTypeNameOwned;
+  std::string pendingErrorMsgOwned;
+  std::vector<std::pair<std::string, ExceptionAttrValue>> pendingErrorAttrs;
+  // A raw value thrown from a nested ALang call (throw "str" / 42 / a
+  // container): rides here so the boundary re-raises it as the catchable
+  // raw value instead of a RuntimeError object. Sweepable payloads are
+  // temp-rooted for the stash window and unrooted on every clear.
+  Slot pendingErrorPayload;
+
+  void ClearPendingError() {
+    pendingErrorTypeName = nullptr;
+    pendingErrorMsg = nullptr;
+    pendingErrorTypeNameOwned.clear();
+    pendingErrorMsgOwned.clear();
+    pendingErrorAttrs.clear();
+    switch (pendingErrorPayload.Type()) {
+      case SlotFunction:
+      case SlotGraph:
+      case SlotClass:
+      case SlotModule:
+      case SlotObject:
+      case SlotCoro: {
+        GcCollector::instance().RemoveTempRoot(reinterpret_cast<GcHeader *>(pendingErrorPayload.GetPtr()));
+        break;
+      }
+      default: {
+        break;
+      }
+    }
+    pendingErrorPayload = Slot();
+  }
 
   static ModuleApiState *From(LangModuleApi *api) { return reinterpret_cast<ModuleApiState *>(api); }
   static const ModuleApiState *From(const LangModuleApi *api) { return reinterpret_cast<const ModuleApiState *>(api); }
@@ -1562,6 +1598,12 @@ class VM {
                         bool *yielded) {
     return CallNative(nativeFunc, apiStruct, data, langArgs, argc, yielded);
   }
+  // Consume the api state's pending error report and raise the equivalent
+  // typed exception (className, message, ext attrs; SystemExit stays
+  // uncatchable under the capability gate) inside the VM's own frames at
+  // the native-call boundary. The caller has already cleaned up the call
+  // scope resources and discarded the returned value.
+  void RaisePendingNativeError(LangModuleApi *apiStruct);
   const std::string &GetScriptFilename() const { return scriptFilename_; }
   void SetScriptOpts(const std::vector<std::string> &opts) { scriptOpts_ = opts; }
   void SetScriptFilename(const std::string &fn) { scriptFilename_ = fn; }

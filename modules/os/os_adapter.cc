@@ -40,6 +40,29 @@ using lang::common::U8ToWide;
 #include <poll.h>
 #include <pwd.h>
 
+// RaiseError wrappers: assemble the length-prefixed report on the stack and
+// hand it to the VM's error channel (the report fires as a typed exception
+// at the call boundary; the caller returns right after).
+static void RaiseErr(LangModuleApi *api, const char *typeName, const char *msg) {
+  LangErrorInfo info{};
+  info.structSize = sizeof(LangErrorInfo);
+  info.typeName = typeName;
+  info.msg = msg;
+  api->RaiseError(api, &info);
+}
+
+static void RaiseErrEx(LangModuleApi *api, const char *typeName, const char *msg, const char *const *attrNames,
+                       const LangSlot *attrValues, int attrCount) {
+  LangErrorInfo info{};
+  info.structSize = sizeof(LangErrorInfo);
+  info.typeName = typeName;
+  info.msg = msg;
+  info.attrNames = attrNames;
+  info.attrValues = attrValues;
+  info.attrCount = attrCount;
+  api->RaiseError(api, &info);
+}
+
 static LangSlot NewFn(LangModuleApi *api, LangNativeFunc func, void *data, int argCount, const char *const *argNames) {
   LangSlot out = api->MakeVoid(api);
   if (api->NewFunction(api, func, data, argCount, argNames, &out) != LANG_OK) {
@@ -177,7 +200,7 @@ static std::string SystemCmdForCmd(std::string cmd) {
 
 LangSlot OsGetenv(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
-    api->ThrowTypedError(api, "TypeError", "getEnv requires (name: str[, default: any])");
+    RaiseErr(api, "TypeError", "getEnv requires (name: str[, default: any])");
     return api->MakeVoid(api);
   }
 #ifdef _WIN32
@@ -203,13 +226,14 @@ LangSlot OsGetenv(LangModuleApi *api, void *data, const LangSlot *args, int argc
   return MkStr(api, val);
 }
 
-// Throw a typed os error carrying .errno (and optionally .path)
-// sec.12.3.9 / sec.27.3.
-static void ThrowOsErrnoError(LangModuleApi *api, const char *typeName, const char *msg, int err) {
+// Report a typed os error carrying .errno (and optionally .path)
+// extension attributes; the caller returns right after the call and the
+// boundary raises the typed error.
+static void RaiseOsErrnoError(LangModuleApi *api, const char *typeName, const char *msg, int err) {
   LangSlot errnoVal = api->MakeInt(api, err);
   const char *names[] = {"errno"};
   LangSlot vals[] = {errnoVal};
-  api->ThrowTypedErrorEx(api, typeName, msg, names, vals, 1);
+  RaiseErrEx(api, typeName, msg, names, vals, 1);
 }
 
 // True when a VM-staged string argument carries an embedded NUL byte. os
@@ -226,7 +250,7 @@ static bool OsArgHasNul(const LangSlot &arg) {
 
 static void OsRejectNul(LangModuleApi *api, const char *what) {
   std::string msg = std::string(what) + " must not contain NUL bytes";
-  api->ThrowTypedError(api, "ValueError", msg.c_str());
+  RaiseErr(api, "ValueError", msg.c_str());
 }
 
 // Expand a leading ~ or ~user prefix to the matching home directory (HOME /
@@ -279,7 +303,7 @@ static std::string OsExpandTilde(const std::string &path) {
 
 LangSlot OsSetenv(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 2 || args[0].type != LANG_SLOT_STRING || args[1].type != LANG_SLOT_STRING) {
-    api->ThrowTypedError(api, "TypeError", "setEnv requires (name: str, value: str)");
+    RaiseErr(api, "TypeError", "setEnv requires (name: str, value: str)");
     return api->MakeVoid(api);
   }
   if (OsArgHasNul(args[0]) || OsArgHasNul(args[1])) {
@@ -288,7 +312,7 @@ LangSlot OsSetenv(LangModuleApi *api, void *data, const LangSlot *args, int argc
   }
   if (args[0].value.strVal[0] == '\0') {
     // empty name -> ValueError.
-    api->ThrowTypedError(api, "ValueError", "setEnv: variable name must not be empty");
+    RaiseErr(api, "ValueError", "setEnv: variable name must not be empty");
     return api->MakeVoid(api);
   }
 #ifdef _WIN32
@@ -308,7 +332,7 @@ LangSlot OsSetenv(LangModuleApi *api, void *data, const LangSlot *args, int argc
   bool ok = setenv(args[0].value.strVal, args[1].value.strVal, 1) == 0;
 #endif
   if (!ok) {
-    ThrowOsErrnoError(api, "OSError", "setEnv: failed to set environment variable", errno);
+    RaiseOsErrnoError(api, "OSError", "setEnv: failed to set environment variable", errno);
     return api->MakeVoid(api);
   }
   return api->MakeVoid(api);
@@ -316,7 +340,7 @@ LangSlot OsSetenv(LangModuleApi *api, void *data, const LangSlot *args, int argc
 
 LangSlot OsUnsetenv(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
-    api->ThrowTypedError(api, "TypeError", "unsetEnv requires a string name");
+    RaiseErr(api, "TypeError", "unsetEnv requires a string name");
     return api->MakeVoid(api);
   }
   if (OsArgHasNul(args[0])) {
@@ -325,7 +349,7 @@ LangSlot OsUnsetenv(LangModuleApi *api, void *data, const LangSlot *args, int ar
   }
   if (args[0].value.strVal[0] == '\0') {
     // empty name -> ValueError.
-    api->ThrowTypedError(api, "ValueError", "unsetEnv: variable name must not be empty");
+    RaiseErr(api, "ValueError", "unsetEnv: variable name must not be empty");
     return api->MakeVoid(api);
   }
 #ifdef _WIN32
@@ -338,7 +362,7 @@ LangSlot OsUnsetenv(LangModuleApi *api, void *data, const LangSlot *args, int ar
   bool ok = unsetenv(args[0].value.strVal) == 0;
 #endif
   if (!ok) {
-    ThrowOsErrnoError(api, "OSError", "unsetEnv: failed to remove environment variable", errno);
+    RaiseOsErrnoError(api, "OSError", "unsetEnv: failed to remove environment variable", errno);
     return api->MakeVoid(api);
   }
   return api->MakeVoid(api);
@@ -350,12 +374,11 @@ LangSlot OsSystem(LangModuleApi *api, void *data, const LangSlot *args, int argc
     OsAsyncContext *ctx = (OsAsyncContext *)api->Coro(api)->ResumeContext(api);
     int resultInt = static_cast<int>(ctx->resultInt);
     if (ctx->errorMsg != nullptr) {
-      // Throw paths bypass the call-end sweep: copy the message out, free the
-      // context (and its malloc'd message), then throw -- the tail free below
-      // is unreachable once ThrowError unwinds.
+      // Copy the message out, free the context (and its malloc'd message),
+      // then report; the boundary raises the typed error after this returns.
       std::string msg(ctx->errorMsg);
       OsAsyncContextFree(ctx);
-      api->ThrowTypedError(api, "RuntimeError", msg.c_str());
+      RaiseErr(api, "RuntimeError", msg.c_str());
       return api->MakeInt(api, resultInt);
     }
     LangSlot result = api->MakeInt(api, resultInt);
@@ -364,7 +387,7 @@ LangSlot OsSystem(LangModuleApi *api, void *data, const LangSlot *args, int argc
   }
 
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
-    api->ThrowTypedError(api, "TypeError", "system requires a command string");
+    RaiseErr(api, "TypeError", "system requires a command string");
     return api->MakeInt(api, -1);
   }
   if (OsArgHasNul(args[0])) {
@@ -399,9 +422,9 @@ LangSlot OsSystem(LangModuleApi *api, void *data, const LangSlot *args, int argc
       result = 128 + WTERMSIG(result);
     } else {
       // system() itself failed (e.g. fork failure, shell unavailable):
-      // Failures throw OSError, never a -1 return.
+      // Failures surface as OSError, never a -1 return.
       api->Vm(api)->EndNativeWait(api);
-      ThrowOsErrnoError(api, "OSError", "system: failed to run command", errno);
+      RaiseOsErrnoError(api, "OSError", "system: failed to run command", errno);
       return api->MakeInt(api, -1);
     }
 #endif
@@ -434,7 +457,7 @@ LangSlot OsSystem(LangModuleApi *api, void *data, const LangSlot *args, int argc
           oc->resultInt = 128 + WTERMSIG(raw);
         } else {
           // system() itself failed: record a typed error so the resume path
-          // throws OSError instead of returning -1.
+          // surfaces OSError instead of returning -1.
           oc->errorMsg = strdup("system: failed to run command");
           oc->resultInt = errno;
           oc->errorType = strdup("OSError");
@@ -463,8 +486,8 @@ LangSlot OsPopen(LangModuleApi *api, void *data, const LangSlot *args, int argc)
   if (api->Coro(api)->ResumeContext(api) != nullptr) {
     OsAsyncContext *ctx = (OsAsyncContext *)api->Coro(api)->ResumeContext(api);
     if (ctx->errorMsg != nullptr) {
-      // Typed resume error: ProcessError with .exitCode/.cmd (SPEC
-      // sec.12.3.9), or ValueError(.position) for invalid UTF-8 output.
+      // Typed resume error: ProcessError with .exitCode/.cmd, or
+      // ValueError(.position) for invalid UTF-8 output.
       std::string msgCopy = ctx->errorMsg;
       bool isUtf8Error = msgCopy.find("invalid UTF-8") != std::string::npos;
       bool isNulError = msgCopy.find("NUL bytes") != std::string::npos;
@@ -478,21 +501,21 @@ LangSlot OsPopen(LangModuleApi *api, void *data, const LangSlot *args, int argc)
         LangSlot posVal = api->MakeInt(api, -1);
         const char *names[] = {"position"};
         LangSlot vals[] = {posVal};
-        api->ThrowTypedErrorEx(api, "ValueError", msgCopy.c_str(), names, vals, 1);
+        RaiseErrEx(api, "ValueError", msgCopy.c_str(), names, vals, 1);
         return api->MakeString(api, "", 0);
       }
       LangSlot exitVal = api->MakeInt(api, exitCode);
       LangSlot cmdVal = api->MakeString(api, cmdCopy.data(), cmdCopy.size());
       const char *names[] = {"exitCode", "cmd"};
       LangSlot vals[] = {exitVal, cmdVal};
-      api->ThrowTypedErrorEx(api, "ProcessError", msgCopy.c_str(), names, vals, 2);
+      RaiseErrEx(api, "ProcessError", msgCopy.c_str(), names, vals, 2);
       return api->MakeString(api, "", 0);
     }
     LangSlot result;
     if (ctx->resultStr != nullptr) {
       if (!lang::common::IsValidUtf8(ctx->resultStr, static_cast<size_t>(ctx->resultStrLen))) {
         OsAsyncContextFree(ctx);
-        api->ThrowTypedError(api, "ValueError", "popen: command output contains invalid UTF-8 bytes");
+        RaiseErr(api, "ValueError", "popen: command output contains invalid UTF-8 bytes");
         return api->MakeString(api, "", 0);
       }
       result = MkStr(api, ctx->resultStr);
@@ -506,7 +529,7 @@ LangSlot OsPopen(LangModuleApi *api, void *data, const LangSlot *args, int argc)
   // Contract: popen(cmd, mode="r") -- default mode.
   // Validate the command first, independently of the mode argument.
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
-    api->ThrowTypedError(api, "TypeError", "popen requires (command: str[, mode: str])");
+    RaiseErr(api, "TypeError", "popen requires (command: str[, mode: str])");
     return api->MakeString(api, "", 0);
   }
   if (OsArgHasNul(args[0])) {
@@ -516,22 +539,22 @@ LangSlot OsPopen(LangModuleApi *api, void *data, const LangSlot *args, int argc)
   const char *modeStr = "r";
   if (argc >= 2 && args[1].type != LANG_SLOT_VOID) {
     if (args[1].type != LANG_SLOT_STRING) {
-      api->ThrowTypedError(api, "TypeError", "popen requires (command: str[, mode: str])");
+      RaiseErr(api, "TypeError", "popen requires (command: str[, mode: str])");
       return api->MakeString(api, "", 0);
     }
     modeStr = args[1].value.strVal;
   }
 
   if (!IsValidPopenMode(modeStr)) {
-    api->ThrowTypedError(api, "ValueError",
-                         "popen: mode must be \"r\" or \"w\" (pipes are byte channels; use popenBytes for bytes)");
+    RaiseErr(api, "ValueError",
+             "popen: mode must be \"r\" or \"w\" (pipes are byte channels; use popenBytes for bytes)");
     return api->MakeString(api, "", 0);
   }
 
   // Not in coroutine context - synchronous fallback (finalizer or embedder
   // thread): popen+drain+pclose blocks the calling thread for the command's
   // full lifetime - native wait point across the syscall span, no module-API
-  // calls inside (the throw paths End first).
+  // calls inside (the error paths End first).
   if (api->Coro(api)->Frame(api) == nullptr) {
     api->Vm(api)->BeginNativeWait(api);
 #ifdef _WIN32
@@ -549,7 +572,7 @@ LangSlot OsPopen(LangModuleApi *api, void *data, const LangSlot *args, int argc)
 #endif
     if (fp == nullptr) {
       api->Vm(api)->EndNativeWait(api);
-      ThrowOsErrnoError(api, "ProcessError", "popen: failed to spawn command", errno);
+      RaiseOsErrnoError(api, "ProcessError", "popen: failed to spawn command", errno);
       return api->MakeString(api, "", 0);
     }
     std::string output;
@@ -579,11 +602,11 @@ LangSlot OsPopen(LangModuleApi *api, void *data, const LangSlot *args, int argc)
 #endif
     api->Vm(api)->EndNativeWait(api);
     if (output.find('\0') != std::string::npos) {
-      api->ThrowTypedError(api, "ValueError", "popen: command output contains NUL bytes (use popenBytes)");
+      RaiseErr(api, "ValueError", "popen: command output contains NUL bytes (use popenBytes)");
       return api->MakeString(api, "", 0);
     }
     if (!lang::common::IsValidUtf8(output.data(), output.size())) {
-      api->ThrowTypedError(api, "ValueError", "popen: command output contains invalid UTF-8 bytes");
+      RaiseErr(api, "ValueError", "popen: command output contains invalid UTF-8 bytes");
       return api->MakeString(api, "", 0);
     }
     return api->MakeString(api, output.data(), output.size());
@@ -670,8 +693,8 @@ LangSlot OsPopenBytes(LangModuleApi *api, void *data, const LangSlot *args, int 
   if (api->Coro(api)->ResumeContext(api) != nullptr) {
     OsAsyncContext *ctx = (OsAsyncContext *)api->Coro(api)->ResumeContext(api);
     if (ctx->errorMsg != nullptr) {
-      // Typed resume error: ProcessError with .exitCode/.cmd (SPEC
-      // sec.12.3.9). Mirrors OsPopen's resume path.
+      // Typed resume error: ProcessError with .exitCode/.cmd. Mirrors
+      // OsPopen's resume path.
       std::string msgCopy = ctx->errorMsg;
       int exitCode = ctx->resultInt;
       std::string cmdCopy = ctx->cmd != nullptr ? ctx->cmd : "";
@@ -680,7 +703,7 @@ LangSlot OsPopenBytes(LangModuleApi *api, void *data, const LangSlot *args, int 
       LangSlot cmdVal = api->MakeString(api, cmdCopy.data(), cmdCopy.size());
       const char *names[] = {"exitCode", "cmd"};
       LangSlot vals[] = {exitVal, cmdVal};
-      api->ThrowTypedErrorEx(api, "ProcessError", msgCopy.c_str(), names, vals, 2);
+      RaiseErrEx(api, "ProcessError", msgCopy.c_str(), names, vals, 2);
       return api->MakeBytes(api, "", 0);
     }
     LangSlot result;
@@ -696,7 +719,7 @@ LangSlot OsPopenBytes(LangModuleApi *api, void *data, const LangSlot *args, int 
   // Contract: popenBytes(cmd, mode="r") -- default mode.
   // Validate the command first, independently of the mode argument.
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
-    api->ThrowTypedError(api, "TypeError", "popenBytes requires (command: str[, mode: str])");
+    RaiseErr(api, "TypeError", "popenBytes requires (command: str[, mode: str])");
     return api->MakeBytes(api, "", 0);
   }
   if (OsArgHasNul(args[0])) {
@@ -706,20 +729,19 @@ LangSlot OsPopenBytes(LangModuleApi *api, void *data, const LangSlot *args, int 
   const char *modeStr = "r";
   if (argc >= 2 && args[1].type != LANG_SLOT_VOID) {
     if (args[1].type != LANG_SLOT_STRING) {
-      api->ThrowTypedError(api, "TypeError", "popenBytes requires (command: str[, mode: str])");
+      RaiseErr(api, "TypeError", "popenBytes requires (command: str[, mode: str])");
       return api->MakeBytes(api, "", 0);
     }
     modeStr = args[1].value.strVal;
   }
   if (!IsValidPopenMode(modeStr)) {
-    api->ThrowTypedError(api, "ValueError",
-                         "popenBytes: mode must be \"r\" or \"w\" (already a byte channel, no \"b\" modifier)");
+    RaiseErr(api, "ValueError", "popenBytes: mode must be \"r\" or \"w\" (already a byte channel, no \"b\" modifier)");
     return api->MakeBytes(api, "", 0);
   }
 
   // Not in coroutine context - synchronous fallback (native wait point
   // across the popen+drain+pclose span, no module-API calls inside; the
-  // throw path Ends first).
+  // error path Ends first).
   if (api->Coro(api)->Frame(api) == nullptr) {
     api->Vm(api)->BeginNativeWait(api);
 #ifdef _WIN32
@@ -737,7 +759,7 @@ LangSlot OsPopenBytes(LangModuleApi *api, void *data, const LangSlot *args, int 
       api->Vm(api)->EndNativeWait(api);
       // popen failure is a ProcessError, never a silent
       // empty-bytes return.
-      ThrowOsErrnoError(api, "ProcessError", "popenBytes: failed to spawn command", errno);
+      RaiseOsErrnoError(api, "ProcessError", "popenBytes: failed to spawn command", errno);
       return api->MakeBytes(api, "", 0);
     }
     std::string output;
@@ -824,7 +846,7 @@ LangSlot OsGetcwd(LangModuleApi *api, void *data, const LangSlot *args, int argc
   if (getcwd(buf, sizeof(buf)) == nullptr) {
     // getCwd failure (path > buffer, cwd deleted) is an
     // OSError, never a silent "".
-    ThrowOsErrnoError(api, "OSError", "getCwd: cannot determine current directory", errno);
+    RaiseOsErrnoError(api, "OSError", "getCwd: cannot determine current directory", errno);
     return api->MakeVoid(api);
   }
   return MkStr(api, buf);
@@ -832,7 +854,7 @@ LangSlot OsGetcwd(LangModuleApi *api, void *data, const LangSlot *args, int argc
 
 LangSlot OsChdir(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
-    api->ThrowTypedError(api, "TypeError", "chDir requires a string path");
+    RaiseErr(api, "TypeError", "chDir requires a string path");
     return api->MakeVoid(api);
   }
   if (OsArgHasNul(args[0])) {
@@ -849,20 +871,20 @@ LangSlot OsChdir(LangModuleApi *api, void *data, const LangSlot *args, int argc)
   // Check with stat to give the correct NotADirectoryError.
   struct _stat64 st;
   if (_stat64(path, &st) == 0 && !(st.st_mode & _S_IFDIR)) {
-    api->ThrowTypedError(api, "NotADirectoryError", "chDir: path is not a directory");
+    RaiseErr(api, "NotADirectoryError", "chDir: path is not a directory");
     return api->MakeVoid(api);
   }
 #endif
   if (chdir(path) != 0) {
     int err = errno;
     if (err == ENOENT) {
-      ThrowOsErrnoError(api, "FileNotFoundError", "chDir: directory does not exist", err);
+      RaiseOsErrnoError(api, "FileNotFoundError", "chDir: directory does not exist", err);
     } else if (err == EACCES) {
-      ThrowOsErrnoError(api, "PermissionError", "chDir: permission denied", err);
+      RaiseOsErrnoError(api, "PermissionError", "chDir: permission denied", err);
     } else if (err == ENOTDIR) {
-      ThrowOsErrnoError(api, "NotADirectoryError", "chDir: path is not a directory", err);
+      RaiseOsErrnoError(api, "NotADirectoryError", "chDir: path is not a directory", err);
     } else {
-      ThrowOsErrnoError(api, "OSError", "chDir: failed to change directory", err);
+      RaiseOsErrnoError(api, "OSError", "chDir: failed to change directory", err);
     }
     return api->MakeVoid(api);
   }
@@ -891,7 +913,7 @@ static bool OsResolveTempBase(LangModuleApi *api, std::filesystem::path &out) {
   std::error_code ec;
   std::filesystem::path base = std::filesystem::temp_directory_path(ec);
   if (ec || base.empty()) {
-    ThrowOsErrnoError(api, "OSError", "tmpDir: cannot resolve the system temporary directory",
+    RaiseOsErrnoError(api, "OSError", "tmpDir: cannot resolve the system temporary directory",
                       ec ? ec.value() : ENOENT);
     return false;
   }
@@ -914,7 +936,7 @@ static bool OsTmpPrefixArg(LangModuleApi *api, const LangSlot *args, int argc, s
   prefix = "al_";
   if (argc >= 1 && args[0].type != LANG_SLOT_VOID) {
     if (args[0].type != LANG_SLOT_STRING) {
-      api->ThrowTypedError(api, "TypeError", "mkTmpDir/mkTmpFile prefix must be a string");
+      RaiseErr(api, "TypeError", "mkTmpDir/mkTmpFile prefix must be a string");
       return false;
     }
     if (OsArgHasNul(args[0])) {
@@ -923,7 +945,7 @@ static bool OsTmpPrefixArg(LangModuleApi *api, const LangSlot *args, int argc, s
     }
     prefix = args[0].value.strVal;
     if (prefix.find('/') != std::string::npos || prefix.find('\\') != std::string::npos) {
-      api->ThrowTypedError(api, "ValueError", "mkTmpDir/mkTmpFile prefix must not contain path separators");
+      RaiseErr(api, "ValueError", "mkTmpDir/mkTmpFile prefix must not contain path separators");
       return false;
     }
   }
@@ -973,12 +995,12 @@ LangSlot OsMkTmpDir(LangModuleApi *api, void *data, const LangSlot *args, int ar
       continue;
     }
     if (ec != std::errc::file_exists) {
-      ThrowOsErrnoError(api, "OSError", "mkTmpDir: failed to create the temporary directory", ec.value());
+      RaiseOsErrnoError(api, "OSError", "mkTmpDir: failed to create the temporary directory", ec.value());
       return api->MakeVoid(api);
     }
     // file_exists: retry with a fresh suffix.
   }
-  api->ThrowTypedError(api, "OSError", "mkTmpDir: could not allocate a unique directory name");
+  RaiseErr(api, "OSError", "mkTmpDir: could not allocate a unique directory name");
   return api->MakeVoid(api);
 }
 
@@ -1004,7 +1026,7 @@ LangSlot OsMkTmpFile(LangModuleApi *api, void *data, const LangSlot *args, int a
     }
     DWORD werr = GetLastError();
     if (werr != ERROR_FILE_EXISTS) {
-      ThrowOsErrnoError(api, "OSError", "mkTmpFile: failed to create the temporary file", (int)werr);
+      RaiseOsErrnoError(api, "OSError", "mkTmpFile: failed to create the temporary file", (int)werr);
       return api->MakeVoid(api);
     }
 #else
@@ -1015,13 +1037,13 @@ LangSlot OsMkTmpFile(LangModuleApi *api, void *data, const LangSlot *args, int a
     }
     int err = errno;
     if (err != EEXIST) {
-      ThrowOsErrnoError(api, "OSError", "mkTmpFile: failed to create the temporary file", err);
+      RaiseOsErrnoError(api, "OSError", "mkTmpFile: failed to create the temporary file", err);
       return api->MakeVoid(api);
     }
 #endif
     // Name collision: retry with a fresh suffix.
   }
-  api->ThrowTypedError(api, "OSError", "mkTmpFile: could not allocate a unique file name");
+  RaiseErr(api, "OSError", "mkTmpFile: could not allocate a unique file name");
   return api->MakeVoid(api);
 }
 
@@ -1160,7 +1182,7 @@ LangSlot OsGetTermSize(LangModuleApi *api, void *data, const LangSlot *args, int
   // a failed terminal-size query is an error, never a fake
   // default size (80x24 would silently corrupt any layout logic).
   if (argc > 0) {
-    api->ThrowTypedError(api, "TypeError", "getTermSize takes no arguments");
+    RaiseErr(api, "TypeError", "getTermSize takes no arguments");
     return api->NewContainer(api, LANG_CONTAINER_DICT);
   }
   LangSlot dict = api->NewContainer(api, LANG_CONTAINER_DICT);
@@ -1168,7 +1190,7 @@ LangSlot OsGetTermSize(LangModuleApi *api, void *data, const LangSlot *args, int
   CONSOLE_SCREEN_BUFFER_INFO csbi;
   HANDLE hConsole = GetStdHandle(STD_OUTPUT_HANDLE);
   if (hConsole == INVALID_HANDLE_VALUE || !GetConsoleScreenBufferInfo(hConsole, &csbi)) {
-    api->ThrowTypedError(api, "OSError", "getTermSize: cannot determine terminal size");
+    RaiseErr(api, "OSError", "getTermSize: cannot determine terminal size");
     return dict;
   }
   api->Set(api, dict, MkStr(api, "cols"),
@@ -1178,7 +1200,7 @@ LangSlot OsGetTermSize(LangModuleApi *api, void *data, const LangSlot *args, int
 #else
   struct winsize ws;
   if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) == -1) {
-    ThrowOsErrnoError(api, "OSError", "getTermSize: cannot determine terminal size", errno);
+    RaiseOsErrnoError(api, "OSError", "getTermSize: cannot determine terminal size", errno);
     return dict;
   }
   api->Set(api, dict, MkStr(api, "cols"), api->MakeInt(api, static_cast<long>(ws.ws_col)), LANG_SET_PUT);
@@ -1202,24 +1224,24 @@ static void __cdecl OsSilentInvalidParamHandler(const wchar_t *, const wchar_t *
 
 LangSlot OsIsatty(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc > 1) {
-    api->ThrowTypedError(api, "TypeError", "isatty takes at most one argument (fd)");
+    RaiseErr(api, "TypeError", "isatty takes at most one argument (fd)");
     return api->MakeVoid(api);
   }
   int fd = 0;
   if (argc == 1) {
     if (args[0].type != LANG_SLOT_INT) {
-      api->ThrowTypedError(api, "TypeError", "isatty: fd must be an int");
+      RaiseErr(api, "TypeError", "isatty: fd must be an int");
       return api->MakeVoid(api);
     }
     // Narrow in the int64 domain: a 64-bit fd spelling truncated through
     // int wraps 2^32 to 0 and reports stdin's tty verdict for it.
     if (args[0].value.intVal > 2147483647LL) {
-      api->ThrowTypedError(api, "ValueError", "isatty: fd out of range (the kernel takes a 32-bit descriptor)");
+      RaiseErr(api, "ValueError", "isatty: fd out of range (the kernel takes a 32-bit descriptor)");
       return api->MakeVoid(api);
     }
     fd = static_cast<int>(args[0].value.intVal);
     if (fd < 0) {
-      api->ThrowTypedError(api, "ValueError", "isatty: fd must be >= 0");
+      RaiseErr(api, "ValueError", "isatty: fd must be >= 0");
       return api->MakeVoid(api);
     }
   }
@@ -1243,7 +1265,7 @@ LangSlot OsIsatty(LangModuleApi *api, void *data, const LangSlot *args, int argc
 // os.isatty already reports -- so the answer there is always false.
 LangSlot OsConsoleOwned(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc != 0) {
-    api->ThrowTypedError(api, "TypeError", "consoleOwned takes no arguments");
+    RaiseErr(api, "TypeError", "consoleOwned takes no arguments");
     return api->MakeVoid(api);
   }
 #ifdef _WIN32
@@ -1263,7 +1285,7 @@ LangSlot OsConsoleOwned(LangModuleApi *api, void *data, const LangSlot *args, in
 static LangSlot UnsupportedOnWindows(LangModuleApi *api, const char *fn) {
   std::string msg = std::string(fn) + " is not supported on Windows";
   // Windows-unsupported calls carry .errno = ENOSYS.
-  ThrowOsErrnoError(api, "OSError", msg.c_str(), ENOSYS);
+  RaiseOsErrnoError(api, "OSError", msg.c_str(), ENOSYS);
   return api->MakeVoid(api);
 }
 #endif
@@ -1289,7 +1311,7 @@ LangSlot OsGid(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
 // chmod(path, mode) — mode is a POSIX octal permission int (e.g. 420 = 0o644)
 LangSlot OsChmod(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 2 || args[0].type != LANG_SLOT_STRING || args[1].type != LANG_SLOT_INT) {
-    api->ThrowTypedError(api, "TypeError", "chmod requires (path: str, mode: int)");
+    RaiseErr(api, "TypeError", "chmod requires (path: str, mode: int)");
     return api->MakeVoid(api);
   }
   if (OsArgHasNul(args[0])) {
@@ -1303,18 +1325,18 @@ LangSlot OsChmod(LangModuleApi *api, void *data, const LangSlot *args, int argc)
   if (::chmod(expanded.c_str(), static_cast<mode_t>(args[1].value.intVal)) != 0) {
     int err = errno;
     if (err == ENOENT) {
-      ThrowOsErrnoError(api, "FileNotFoundError", "chmod: path does not exist", err);
+      RaiseOsErrnoError(api, "FileNotFoundError", "chmod: path does not exist", err);
     } else if (err == EACCES) {
-      ThrowOsErrnoError(api, "PermissionError", "chmod: permission denied", err);
+      RaiseOsErrnoError(api, "PermissionError", "chmod: permission denied", err);
     } else {
-      ThrowOsErrnoError(api, "OSError", "chmod: failed to change permissions", err);
+      RaiseOsErrnoError(api, "OSError", "chmod: failed to change permissions", err);
     }
     return api->MakeVoid(api);
   }
   return api->MakeVoid(api);
 #else
   std::string msg = "chmod is not supported on Windows";
-  api->ThrowTypedError(api, "OSError", msg.c_str());
+  RaiseErr(api, "OSError", msg.c_str());
   return api->MakeVoid(api);
 #endif
 }
@@ -1325,7 +1347,7 @@ LangSlot OsKill(LangModuleApi *api, void *data, const LangSlot *args, int argc) 
   return UnsupportedOnWindows(api, "kill");
 #else
   if (argc < 1 || args[0].type != LANG_SLOT_INT || (argc >= 2 && args[1].type != LANG_SLOT_INT)) {
-    api->ThrowTypedError(api, "TypeError", "kill requires (pid: int[, signal: int])");
+    RaiseErr(api, "TypeError", "kill requires (pid: int[, signal: int])");
     return api->MakeVoid(api);
   }
   int64_t pid = args[0].value.intVal;
@@ -1339,29 +1361,28 @@ LangSlot OsKill(LangModuleApi *api, void *data, const LangSlot *args, int argc) 
   // (the caller's whole process group), 2^31 truncates to INT32_MIN. Refuse
   // out-of-range spellings outright.
   if (pid < INT32_MIN || pid > INT32_MAX) {
-    api->ThrowTypedError(api, "ValueError", "kill: pid out of range (the kernel takes a 32-bit process id)");
+    RaiseErr(api, "ValueError", "kill: pid out of range (the kernel takes a 32-bit process id)");
     return api->MakeVoid(api);
   }
   if (sig < INT32_MIN || sig > INT32_MAX) {
-    api->ThrowTypedError(api, "ValueError", "kill: signal out of range (the kernel takes a 32-bit signal number)");
+    RaiseErr(api, "ValueError", "kill: signal out of range (the kernel takes a 32-bit signal number)");
     return api->MakeVoid(api);
   }
   if (pid <= 0) {
     // pid 0 (own process group) and negative pids (interpreted as process
     // groups, -1 as every signalable process of the user) broadcast beyond
     // the named target; process-group semantics are not exposed here.
-    api->ThrowTypedError(api, "ValueError",
-                         "kill: pid must be a positive process id (process-group forms are not available)");
+    RaiseErr(api, "ValueError", "kill: pid must be a positive process id (process-group forms are not available)");
     return api->MakeVoid(api);
   }
   if (kill(static_cast<pid_t>(pid), static_cast<int>(sig)) != 0) {
     int err = errno;
     if (err == ESRCH) {
-      ThrowOsErrnoError(api, "FileNotFoundError", "kill: no such process", err);
+      RaiseOsErrnoError(api, "FileNotFoundError", "kill: no such process", err);
     } else if (err == EPERM) {
-      ThrowOsErrnoError(api, "PermissionError", "kill: operation not permitted", err);
+      RaiseOsErrnoError(api, "PermissionError", "kill: operation not permitted", err);
     } else {
-      ThrowOsErrnoError(api, "OSError", "kill: failed to send signal", err);
+      RaiseOsErrnoError(api, "OSError", "kill: failed to send signal", err);
     }
     return api->MakeVoid(api);
   }
@@ -1426,12 +1447,12 @@ LangSlot OsSleep(LangModuleApi *api, void *data, const LangSlot *args, int argc)
     return api->MakeVoid(api);
   }
   if (argc < 1 || (args[0].type != LANG_SLOT_INT && args[0].type != LANG_SLOT_FLOAT)) {
-    api->ThrowTypedError(api, "TypeError", "sleep requires a number of seconds");
+    RaiseErr(api, "TypeError", "sleep requires a number of seconds");
     return api->MakeVoid(api);
   }
   double secs = args[0].type == LANG_SLOT_FLOAT ? args[0].value.floatVal : static_cast<double>(args[0].value.intVal);
   if (secs < 0) {
-    api->ThrowTypedError(api, "ValueError", "sleep: delay must not be negative");
+    RaiseErr(api, "ValueError", "sleep: delay must not be negative");
     return api->MakeVoid(api);
   }
 
@@ -1489,20 +1510,20 @@ LangSlot OsHostname(LangModuleApi *api, void *data, const LangSlot *args, int ar
   wchar_t name[MAX_COMPUTERNAME_LENGTH + 1];
   DWORD size = MAX_COMPUTERNAME_LENGTH + 1;
   if (!GetComputerNameW(name, &size)) {
-    ThrowOsErrnoError(api, "OSError", "hostname: failed to query computer name", static_cast<int>(GetLastError()));
+    RaiseOsErrnoError(api, "OSError", "hostname: failed to query computer name", static_cast<int>(GetLastError()));
     return api->MakeVoid(api);
   }
   char buf[MAX_COMPUTERNAME_LENGTH * 4 + 1];
   int len = WideCharToMultiByte(CP_UTF8, 0, name, -1, buf, static_cast<int>(sizeof(buf)), nullptr, nullptr);
   if (len <= 0) {
-    ThrowOsErrnoError(api, "OSError", "hostname: conversion failed", static_cast<int>(GetLastError()));
+    RaiseOsErrnoError(api, "OSError", "hostname: conversion failed", static_cast<int>(GetLastError()));
     return api->MakeVoid(api);
   }
   return MkStr(api, buf);
 #else
   char buf[256];
   if (gethostname(buf, sizeof(buf)) != 0) {
-    ThrowOsErrnoError(api, "OSError", "hostname: failed to query host name", errno);
+    RaiseOsErrnoError(api, "OSError", "hostname: failed to query host name", errno);
     return api->MakeVoid(api);
   }
   return MkStr(api, buf);
@@ -1603,7 +1624,7 @@ LangSlot OsSpawnWrite(LangModuleApi *api, void *data, const LangSlot *args, int 
     return SpawnWritePayload(api, api->Receiver(api), "", 0);
   }
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
-    api->ThrowTypedError(api, "TypeError", "spawn.write requires a string");
+    RaiseErr(api, "TypeError", "spawn.write requires a string");
     return api->MakeVoid(api);
   }
   // write() is the TEXT contract: the native slot boundary flattens strings
@@ -1617,7 +1638,7 @@ LangSlot OsSpawnWriteBytes(LangModuleApi *api, void *data, const LangSlot *args,
     return SpawnWritePayload(api, api->Receiver(api), "", 0);
   }
   if (argc < 1 || args[0].type != LANG_SLOT_BYTES) {
-    api->ThrowTypedError(api, "TypeError", "spawn.writeBytes requires bytes");
+    RaiseErr(api, "TypeError", "spawn.writeBytes requires bytes");
     return api->MakeVoid(api);
   }
   const auto *buf = static_cast<const LangBytesBuffer *>(args[0].value.ptrVal);
@@ -1633,14 +1654,14 @@ static LangSlot SpawnWritePayload(LangModuleApi *api, void *self, const char *da
     }
     OsAsyncContextFree(ctx);
     if (!msgCopy.empty()) {
-      api->ThrowTypedError(api, "OSError", msgCopy.c_str());
+      RaiseErr(api, "OSError", msgCopy.c_str());
       return api->MakeVoid(api);
     }
     return api->MakeVoid(api);
   }
   int inFd = SpawnFd(api, self, "__stdinFd");
   if (inFd < 0) {
-    api->ThrowTypedError(api, "OSError", "spawn.write: stdin is closed");
+    RaiseErr(api, "OSError", "spawn.write: stdin is closed");
     return api->MakeVoid(api);
   }
   if (total == 0) {
@@ -1664,9 +1685,9 @@ static LangSlot SpawnWritePayload(LangModuleApi *api, void *self, const char *da
     }
     api->Vm(api)->EndNativeWait(api);
     if (writeErr == 1) {
-      api->ThrowTypedError(api, "OSError", "spawn.write: broken pipe (child exited)");
+      RaiseErr(api, "OSError", "spawn.write: broken pipe (child exited)");
     } else if (writeErr == 2) {
-      api->ThrowTypedError(api, "OSError", "spawn.write: write failed");
+      RaiseErr(api, "OSError", "spawn.write: write failed");
     }
     return api->MakeVoid(api);
   }
@@ -1719,7 +1740,7 @@ static LangSlot SpawnWritePayload(LangModuleApi *api, void *self, const char *da
 LangSlot OsSpawnWait(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   void *self = api->Receiver(api);
   if (argc != 0) {
-    api->ThrowTypedError(api, "TypeError", "spawn.wait takes no arguments");
+    RaiseErr(api, "TypeError", "spawn.wait takes no arguments");
     return api->MakeVoid(api);
   }
   // Resume: the worker reaped the child; commit the verdict to the object.
@@ -1728,7 +1749,7 @@ LangSlot OsSpawnWait(LangModuleApi *api, void *data, const LangSlot *args, int a
     if (ctx->errorMsg != nullptr) {
       std::string msg(ctx->errorMsg);
       OsAsyncContextFree(ctx);
-      api->ThrowTypedError(api, "OSError", msg.c_str());
+      RaiseErr(api, "OSError", msg.c_str());
       return api->MakeInt(api, -1);
     }
     int code = static_cast<int>(ctx->resultInt);
@@ -1750,7 +1771,7 @@ LangSlot OsSpawnWait(LangModuleApi *api, void *data, const LangSlot *args, int a
   }
   pid_t childPid = SpawnPid(api, self);
   if (childPid <= 0) {
-    api->ThrowTypedError(api, "OSError", "spawn.wait: no running child");
+    RaiseErr(api, "OSError", "spawn.wait: no running child");
     return api->MakeInt(api, -1);
   }
   if (api->Coro(api)->Frame(api) == nullptr) {
@@ -1762,7 +1783,7 @@ LangSlot OsSpawnWait(LangModuleApi *api, void *data, const LangSlot *args, int a
     } while (r == -1 && errno == EINTR);
     api->Vm(api)->EndNativeWait(api);
     if (r != childPid) {
-      api->ThrowTypedError(api, "OSError", "spawn.wait: waitpid failed");
+      RaiseErr(api, "OSError", "spawn.wait: waitpid failed");
       return api->MakeInt(api, -1);
     }
     int code = WIFEXITED(status) ? WEXITSTATUS(status) : (WIFSIGNALED(status) ? 128 + WTERMSIG(status) : -1);
@@ -1900,7 +1921,7 @@ static LangSlot SpawnDrain(LangModuleApi *api, void *obj, bool decode) {
     if (clean.find('\0') != std::string::npos) {
       // The text view cannot carry an embedded NUL (MakeString is C-string
       // bounded); refuse instead of silently truncating the stream.
-      api->ThrowTypedError(api, "ValueError", "spawn read: output contains NUL bytes (use readBytes)");
+      RaiseErr(api, "ValueError", "spawn read: output contains NUL bytes (use readBytes)");
       return api->MakeString(api, "", 0);
     }
     return api->MakeString(api, clean.data(), clean.size());
@@ -2008,7 +2029,7 @@ LangSlot OsSpawnFinalize(LangModuleApi *api, void *data, const LangSlot *args, i
 #endif  // _POSIX spawn block
 bool BuildSpawnArgv(LangModuleApi *api, const LangSlot *args, int argc, std::vector<std::string> &argv) {
   if (argc < 1 || args[0].type != LANG_SLOT_OBJECT) {
-    api->ThrowTypedError(api, "TypeError", "spawn requires (argv: [str])");
+    RaiseErr(api, "TypeError", "spawn requires (argv: [str])");
     return false;
   }
   struct ArgvCtx {
@@ -2050,7 +2071,7 @@ bool BuildSpawnArgv(LangModuleApi *api, const LangSlot *args, int argc, std::vec
     return false;
   }
   if (actx.hasError || argv.empty()) {
-    api->ThrowTypedError(api, "TypeError", "spawn: argv must be a non-empty array of strings");
+    RaiseErr(api, "TypeError", "spawn: argv must be a non-empty array of strings");
     return false;
   }
   return true;
@@ -2068,7 +2089,7 @@ LangSlot OsSpawn(LangModuleApi *api, void *data, const LangSlot *args, int argc)
   int inPipe[2];
   int outPipe[2];
   if (pipe(inPipe) != 0 || pipe(outPipe) != 0) {
-    api->ThrowTypedError(api, "OSError", "spawn: pipe failed");
+    RaiseErr(api, "OSError", "spawn: pipe failed");
     return api->MakeVoid(api);
   }
   // All four ends carry close-on-exec: a later child (spawn/pty/system)
@@ -2091,7 +2112,7 @@ LangSlot OsSpawn(LangModuleApi *api, void *data, const LangSlot *args, int argc)
     close(inPipe[1]);
     close(outPipe[0]);
     close(outPipe[1]);
-    api->ThrowTypedError(api, "OSError", "spawn: fork failed");
+    RaiseErr(api, "OSError", "spawn: fork failed");
     return api->MakeVoid(api);
   }
   if (childPid == 0) {
@@ -2170,17 +2191,17 @@ LangSlot OsSpawn(LangModuleApi *api, void *data, const LangSlot *args, int argc)
 // executable, permission denied) surfaces synchronously as OSError.
 LangSlot OsOpenUrl(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
-    api->ThrowTypedError(api, "TypeError", "openUrl requires (url: str)");
+    RaiseErr(api, "TypeError", "openUrl requires (url: str)");
     return api->MakeVoid(api);
   }
   std::string url(args[0].value.strVal, LangSlotStrLen(&args[0]));
   if (url.empty()) {
-    api->ThrowTypedError(api, "ValueError", "openUrl: url must not be empty");
+    RaiseErr(api, "ValueError", "openUrl: url must not be empty");
     return api->MakeVoid(api);
   }
   for (unsigned char c : url) {
     if (c < 0x20 || c == 0x7f) {
-      api->ThrowTypedError(api, "ValueError", "openUrl: url must not contain control characters");
+      RaiseErr(api, "ValueError", "openUrl: url must not contain control characters");
       return api->MakeVoid(api);
     }
   }
@@ -2198,7 +2219,7 @@ LangSlot OsOpenUrl(LangModuleApi *api, void *data, const LangSlot *args, int arg
   // exec, so a synchronously readable errno means the opener did not start.
   int fds[2];
   if (::pipe(fds) != 0) {
-    api->ThrowTypedError(api, "OSError", "openUrl: failed to create the status pipe");
+    RaiseErr(api, "OSError", "openUrl: failed to create the status pipe");
     return api->MakeVoid(api);
   }
   ::fcntl(fds[1], F_SETFD, FD_CLOEXEC);
@@ -2206,7 +2227,7 @@ LangSlot OsOpenUrl(LangModuleApi *api, void *data, const LangSlot *args, int arg
   if (middle < 0) {
     ::close(fds[0]);
     ::close(fds[1]);
-    api->ThrowTypedError(api, "OSError", "openUrl: failed to start the URL opener");
+    RaiseErr(api, "OSError", "openUrl: failed to start the URL opener");
     return api->MakeVoid(api);
   }
   if (middle == 0) {
@@ -2240,7 +2261,7 @@ LangSlot OsOpenUrl(LangModuleApi *api, void *data, const LangSlot *args, int arg
   while (::waitpid(middle, &status, 0) < 0) {
     if (errno != EINTR) {
       ::close(fds[0]);
-      api->ThrowTypedError(api, "OSError", "openUrl: failed to reap the URL opener launcher");
+      RaiseErr(api, "OSError", "openUrl: failed to reap the URL opener launcher");
       return api->MakeVoid(api);
     }
   }
@@ -2252,7 +2273,7 @@ LangSlot OsOpenUrl(LangModuleApi *api, void *data, const LangSlot *args, int arg
   ::close(fds[0]);
   if (got == static_cast<ssize_t>(sizeof(startErr))) {
     std::string msg = std::string("openUrl: cannot start the URL opener '") + opener + "': " + ::strerror(startErr);
-    api->ThrowTypedError(api, "OSError", msg.c_str());
+    RaiseErr(api, "OSError", msg.c_str());
   }
   return api->MakeVoid(api);
 #endif

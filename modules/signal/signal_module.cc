@@ -41,6 +41,17 @@
 #include <string>
 #include <vector>
 
+// RaiseError wrappers: assemble the length-prefixed report on the stack and
+// hand it to the VM's error channel (the report fires as a typed exception
+// at the call boundary; the caller returns right after).
+static void RaiseErr(LangModuleApi *api, const char *typeName, const char *msg) {
+  LangErrorInfo info{};
+  info.structSize = sizeof(LangErrorInfo);
+  info.typeName = typeName;
+  info.msg = msg;
+  api->RaiseError(api, &info);
+}
+
 namespace alsignal {
 
 namespace {
@@ -439,29 +450,29 @@ int DisableElementCb(LangModuleApi *api, LangSlot *elem, void *userCtx) {
 
 // Throw for a recorded iteration error. installFailed marks the
 // handler-installation failure case (OSError instead of ValueError).
-void ThrowNameIterError(LangModuleApi *api, const NameIterState &st) {
+void RaiseNameIterError(LangModuleApi *api, const NameIterState &st) {
   if (st.err == kNameGated) {
     if (st.gateDenial != nullptr && strcmp(st.gateDenial, "protected") == 0) {
-      api->ThrowTypedError(api, "CapabilityError",
-                           ("signal: '" + st.rawName +
-                            "' is a protected termination/forensics signal -- it cannot be re-armed or waited on in "
-                            "gated mode")
-                             .c_str());
+      RaiseErr(api, "CapabilityError",
+               ("signal: '" + st.rawName +
+                "' is a protected termination/forensics signal -- it cannot be re-armed or waited on in "
+                "gated mode")
+                 .c_str());
     } else {
-      api->ThrowTypedError(api, "CapabilityError",
-                           ("signal: '" + st.rawName + "' requires the 'signal' capability (--allow-signal)").c_str());
+      RaiseErr(api, "CapabilityError",
+               ("signal: '" + st.rawName + "' requires the 'signal' capability (--allow-signal)").c_str());
     }
     return;
   }
   if (st.installFailed) {
-    api->ThrowTypedError(api, "OSError", ("signal: failed to install handler for " + st.rawName).c_str());
+    RaiseErr(api, "OSError", ("signal: failed to install handler for " + st.rawName).c_str());
     return;
   }
   if (st.err == kNameUnknown) {
-    api->ThrowTypedError(api, "ValueError", ("signal: unknown signal name '" + st.rawName + "'").c_str());
+    RaiseErr(api, "ValueError", ("signal: unknown signal name '" + st.rawName + "'").c_str());
     return;
   }
-  api->ThrowTypedError(api, "ValueError", ("signal: '" + st.rawName + "' cannot be waited on this platform").c_str());
+  RaiseErr(api, "ValueError", ("signal: '" + st.rawName + "' cannot be waited on this platform").c_str());
 }
 
 // VM shutdown with a coroutine abandoned in CORO_WAITING (also the
@@ -563,12 +574,12 @@ namespace {
 
 LangSlot SigEnableSignals(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 1 || !IsListArg(api, &args[0])) {
-    api->ThrowTypedError(api, "TypeError", "signal.EnableSignals requires a list of signal names");
+    RaiseErr(api, "TypeError", "signal.EnableSignals requires a list of signal names");
     return api->MakeVoid(api);
   }
   Hub().Initialize(api);
   if (!StartBackend(api)) {
-    api->ThrowTypedError(api, "OSError", "signal.EnableSignals: failed to start the signal watcher");
+    RaiseErr(api, "OSError", "signal.EnableSignals: failed to start the signal watcher");
     return api->MakeVoid(api);
   }
 
@@ -586,11 +597,11 @@ LangSlot SigEnableSignals(LangModuleApi *api, void *data, const LangSlot *args, 
     }
   };
   if (st.failed && st.err == kNameUnknown && st.rawName == "<non-string>") {
-    api->ThrowTypedError(api, "TypeError", "signal.EnableSignals: signal names must be strings");
+    RaiseErr(api, "TypeError", "signal.EnableSignals: signal names must be strings");
     return api->MakeVoid(api);
   }
   if (st.failed) {
-    ThrowNameIterError(api, st);
+    RaiseNameIterError(api, st);
     return api->MakeVoid(api);
   }
 
@@ -612,7 +623,7 @@ LangSlot SigEnableSignals(LangModuleApi *api, void *data, const LangSlot *args, 
     for (int num : st.appliedNums) {
       r.enabled[num].store(false);
     }
-    ThrowNameIterError(api, st);
+    RaiseNameIterError(api, st);
     return api->MakeVoid(api);
   }
   return api->MakeVoid(api);
@@ -620,7 +631,7 @@ LangSlot SigEnableSignals(LangModuleApi *api, void *data, const LangSlot *args, 
 
 LangSlot SigDisableSignals(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 1 || !IsListArg(api, &args[0])) {
-    api->ThrowTypedError(api, "TypeError", "signal.DisableSignals requires a list of signal names");
+    RaiseErr(api, "TypeError", "signal.DisableSignals requires a list of signal names");
     return api->MakeVoid(api);
   }
 
@@ -636,11 +647,11 @@ LangSlot SigDisableSignals(LangModuleApi *api, void *data, const LangSlot *args,
     }
   };
   if (st.failed && st.err == kNameUnknown && st.rawName == "<non-string>") {
-    api->ThrowTypedError(api, "TypeError", "signal.DisableSignals: signal names must be strings");
+    RaiseErr(api, "TypeError", "signal.DisableSignals: signal names must be strings");
     return api->MakeVoid(api);
   }
   if (st.failed) {
-    ThrowNameIterError(api, st);
+    RaiseNameIterError(api, st);
     return api->MakeVoid(api);
   }
   return api->MakeVoid(api);
@@ -659,13 +670,13 @@ LangSlot SigWaitSignal(LangModuleApi *api, void *data, const LangSlot *args, int
   }
 
   if (argc < 1 || args[0].type != LANG_SLOT_STRING || args[0].value.strVal == nullptr) {
-    api->ThrowTypedError(api, "TypeError", "signal.WaitSignal requires a signal name string");
+    RaiseErr(api, "TypeError", "signal.WaitSignal requires a signal name string");
     return api->MakeVoid(api);
   }
   int64_t timeoutMs = -1;
   if (argc >= 2) {
     if (args[1].type != LANG_SLOT_INT) {
-      api->ThrowTypedError(api, "TypeError", "signal.WaitSignal: timeoutMs must be an int");
+      RaiseErr(api, "TypeError", "signal.WaitSignal: timeoutMs must be an int");
       return api->MakeVoid(api);
     }
     timeoutMs = args[1].value.intVal;
@@ -674,9 +685,8 @@ LangSlot SigWaitSignal(LangModuleApi *api, void *data, const LangSlot *args, int
     // immediate timeout (and 2^32+N into N), so out-of-range values are
     // refused instead of silently waking early.
     if (timeoutMs > 4294967295LL) {
-      api->ThrowTypedError(
-        api, "ValueError",
-        "signal.WaitSignal: timeoutMs out of range (the wait timer is a 32-bit millisecond countdown)");
+      RaiseErr(api, "ValueError",
+               "signal.WaitSignal: timeoutMs out of range (the wait timer is a 32-bit millisecond countdown)");
       return api->MakeVoid(api);
     }
   }
@@ -686,33 +696,32 @@ LangSlot SigWaitSignal(LangModuleApi *api, void *data, const LangSlot *args, int
   std::string canonical;
   NameError err = ResolveName(raw, &signum, &canonical);
   if (err == kNameUnknown) {
-    api->ThrowTypedError(api, "ValueError", ("signal: unknown signal name '" + raw + "'").c_str());
+    RaiseErr(api, "ValueError", ("signal: unknown signal name '" + raw + "'").c_str());
     return api->MakeVoid(api);
   }
   if (err == kNameNotWaitable) {
-    api->ThrowTypedError(api, "ValueError", ("signal: '" + canonical + "' cannot be waited on this platform").c_str());
+    RaiseErr(api, "ValueError", ("signal: '" + canonical + "' cannot be waited on this platform").c_str());
     return api->MakeVoid(api);
   }
   const char *gateDenial = SignalGateDenial(api, canonical);
   if (gateDenial != nullptr) {
     if (strcmp(gateDenial, "protected") == 0) {
-      api->ThrowTypedError(api, "CapabilityError",
-                           ("signal: '" + canonical +
-                            "' is a protected termination/forensics signal -- it cannot be re-armed or waited on in "
-                            "gated mode")
-                             .c_str());
+      RaiseErr(api, "CapabilityError",
+               ("signal: '" + canonical +
+                "' is a protected termination/forensics signal -- it cannot be re-armed or waited on in "
+                "gated mode")
+                 .c_str());
     } else {
-      api->ThrowTypedError(api, "CapabilityError",
-                           ("signal: '" + canonical + "' requires the 'signal' capability (--allow-signal)").c_str());
+      RaiseErr(api, "CapabilityError",
+               ("signal: '" + canonical + "' requires the 'signal' capability (--allow-signal)").c_str());
     }
     return api->MakeVoid(api);
   }
 
   SignalRegistry &r = Registry();
   if (!r.enabled[signum].load()) {
-    api->ThrowTypedError(
-      api, "ValueError",
-      ("signal.WaitSignal: '" + canonical + "' is not enabled; call signal.enableSignals first").c_str());
+    RaiseErr(api, "ValueError",
+             ("signal.WaitSignal: '" + canonical + "' is not enabled; call signal.enableSignals first").c_str());
     return api->MakeVoid(api);
   }
 
@@ -768,7 +777,7 @@ LangSlot SigWaitSignal(LangModuleApi *api, void *data, const LangSlot *args, int
     w->timerHandle = Hub().AddTimer(static_cast<uint32_t>(timeoutMs), OnWaitTimer, w);
     if (w->timerHandle == nullptr) {
       RemoveAndFreeWaiter(w);
-      api->ThrowTypedError(api, "OSError", "signal.WaitSignal: failed to add the timeout timer");
+      RaiseErr(api, "OSError", "signal.WaitSignal: failed to add the timeout timer");
       return api->MakeVoid(api);
     }
   }
@@ -789,14 +798,14 @@ LangSlot SigWaitSignal(LangModuleApi *api, void *data, const LangSlot *args, int
 
 LangSlot SigNumber(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_STRING || args[0].value.strVal == nullptr) {
-    api->ThrowTypedError(api, "TypeError", "signal.Number requires a signal name string");
+    RaiseErr(api, "TypeError", "signal.Number requires a signal name string");
     return api->MakeInt(api, 0);
   }
   std::string raw = args[0].value.strVal;
   bool waitable = false;
   int num = LookupSignalName(CanonicalName(raw), &waitable);
   if (num < 0) {
-    api->ThrowTypedError(api, "ValueError", ("signal: unknown signal name '" + raw + "'").c_str());
+    RaiseErr(api, "ValueError", ("signal: unknown signal name '" + raw + "'").c_str());
     return api->MakeInt(api, 0);
   }
   return api->MakeInt(api, num);

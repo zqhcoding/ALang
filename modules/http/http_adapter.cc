@@ -19,6 +19,29 @@
 #include <sys/types.h>
 #include <filesystem>
 
+// RaiseError wrappers: assemble the length-prefixed report on the stack and
+// hand it to the VM's error channel (the report fires as a typed exception
+// at the call boundary; the caller returns right after).
+static void RaiseErr(LangModuleApi *api, const char *typeName, const char *msg) {
+  LangErrorInfo info{};
+  info.structSize = sizeof(LangErrorInfo);
+  info.typeName = typeName;
+  info.msg = msg;
+  api->RaiseError(api, &info);
+}
+
+static void RaiseErrEx(LangModuleApi *api, const char *typeName, const char *msg, const char *const *attrNames,
+                       const LangSlot *attrValues, int attrCount) {
+  LangErrorInfo info{};
+  info.structSize = sizeof(LangErrorInfo);
+  info.typeName = typeName;
+  info.msg = msg;
+  info.attrNames = attrNames;
+  info.attrValues = attrValues;
+  info.attrCount = attrCount;
+  api->RaiseError(api, &info);
+}
+
 static LangSlot NewFn(LangModuleApi *api, LangNativeFunc func, void *data, int argCount, const char *const *argNames) {
   LangSlot out = api->MakeVoid(api);
   if (api->NewFunction(api, func, data, argCount, argNames, &out) != LANG_OK) {
@@ -67,9 +90,10 @@ static const double kHttpMaxTimeoutSec = 65535.0;
 // non-finite, non-positive, or over-range value is a ValueError: the
 // transport cannot honor it, and silently clamping would run the request
 // under a different budget than the caller asked for.
-static double HttpTimeoutSeconds(LangModuleApi *api, const LangSlot &slot, const char *verb) {
+static bool HttpTimeoutSeconds(LangModuleApi *api, const LangSlot &slot, const char *verb, double &out) {
   if (slot.type == LANG_SLOT_VOID) {
-    return kHttpDefaultTimeoutSec;
+    out = kHttpDefaultTimeoutSec;
+    return true;
   }
   double secs = 0.0;
   if (slot.type == LANG_SLOT_INT) {
@@ -78,17 +102,18 @@ static double HttpTimeoutSeconds(LangModuleApi *api, const LangSlot &slot, const
     secs = slot.value.floatVal;
   } else {
     std::string msg = std::string(verb) + ": timeout must be a number (seconds)";
-    api->ThrowTypedError(api, "TypeError", msg.c_str());
-    return kHttpDefaultTimeoutSec;
+    RaiseErr(api, "TypeError", msg.c_str());
+    return false;
   }
   if (!(secs > 0.0) || secs > kHttpMaxTimeoutSec) {
     // NaN fails `> 0.0`; infinities and values over the transport cap land
     // in the same branch.
     std::string msg = std::string(verb) + ": timeout must be a finite number of seconds within (0, 65535]";
-    api->ThrowTypedError(api, "ValueError", msg.c_str());
-    return kHttpDefaultTimeoutSec;
+    RaiseErr(api, "ValueError", msg.c_str());
+    return false;
   }
-  return secs;
+  out = secs;
+  return true;
 }
 
 // Reads the TLS keyword arguments shared by every request verb: `verify`
@@ -97,22 +122,23 @@ static double HttpTimeoutSeconds(LangModuleApi *api, const LangSlot &slot, const
 // keep the defaults; a present slot of the wrong type is a TypeError -
 // silently treating `verify=1` or a non-string caBundle as its default
 // would flip the security posture the caller asked for.
-static void HttpVerifyKwArgs(LangModuleApi *api, const LangSlot *args, int argc, int verifyIdx, int caBundleIdx,
+static bool HttpVerifyKwArgs(LangModuleApi *api, const LangSlot *args, int argc, int verifyIdx, int caBundleIdx,
                              bool &verifyPeer, std::string &caBundle) {
   if (argc > verifyIdx && args[verifyIdx].type != LANG_SLOT_VOID) {
     if (args[verifyIdx].type != LANG_SLOT_BOOL) {
-      api->ThrowTypedError(api, "TypeError", "verify must be a bool");
-      return;
+      RaiseErr(api, "TypeError", "verify must be a bool");
+      return false;
     }
     verifyPeer = args[verifyIdx].value.boolVal;
   }
   if (argc > caBundleIdx && args[caBundleIdx].type != LANG_SLOT_VOID) {
     if (args[caBundleIdx].type != LANG_SLOT_STRING) {
-      api->ThrowTypedError(api, "TypeError", "caBundle must be a string path");
-      return;
+      RaiseErr(api, "TypeError", "caBundle must be a string path");
+      return false;
     }
     caBundle = args[caBundleIdx].value.strVal;
   }
+  return true;
 }
 
 // Per-call cleanup functions passed to CoroBlockWithCleanup. VM shutdown
@@ -125,7 +151,7 @@ static void HttpContextCleanup(void *ctx) { HttpContextFree(static_cast<HttpCont
 // URL has no peer - falling back to a transport default host would silently
 // send the request somewhere the caller did not name. Rejects anything that
 // does not carry an http:// or https:// scheme with a non-empty host.
-static void HttpValidateUrl(LangModuleApi *api, const char *url, const char *verb) {
+static bool HttpValidateUrl(LangModuleApi *api, const char *url, const char *verb) {
   bool ok = false;
   if (url != nullptr) {
     const char *rest = nullptr;
@@ -139,15 +165,17 @@ static void HttpValidateUrl(LangModuleApi *api, const char *url, const char *ver
   }
   if (!ok) {
     std::string msg = std::string(verb) + ": url must be an absolute http:// or https:// URL naming a host";
-    api->ThrowTypedError(api, "ValueError", msg.c_str());
+    RaiseErr(api, "ValueError", msg.c_str());
+    return false;
   }
+  return true;
 }
 
 // Request headers go onto the wire verbatim between the request line and
 // the body, so a CR or LF inside a name or value would let the caller forge
 // extra header lines or terminate the header section early. Both parts are
 // checked; a violation is a ValueError, and the collected strdup'd pairs are
-// freed before the throw (the exception path skips the caller's cleanup).
+// freed before the failure report (error paths bypass the caller's cleanup).
 static bool HttpHeaderLineSafe(const char *s) {
   for (const char *p = s; p != nullptr && *p != '\0'; ++p) {
     if (*p == '\r' || *p == '\n') {
@@ -165,15 +193,16 @@ static void HttpFreeHeaders(std::vector<HttpHvHeader> &headers) {
   headers.clear();
 }
 
-static void HttpValidateHeaders(LangModuleApi *api, std::vector<HttpHvHeader> &headers, const char *verb) {
+static bool HttpValidateHeaders(LangModuleApi *api, std::vector<HttpHvHeader> &headers, const char *verb) {
   for (const auto &h : headers) {
     if (!HttpHeaderLineSafe(h.name) || !HttpHeaderLineSafe(h.value)) {
       HttpFreeHeaders(headers);
       std::string msg = std::string(verb) + ": header names and values must not contain CR or LF";
-      api->ThrowTypedError(api, "ValueError", msg.c_str());
-      return;
+      RaiseErr(api, "ValueError", msg.c_str());
+      return false;
     }
   }
+  return true;
 }
 
 static void HttpResumeCoro(void *api, void *hf, void *ioContext) {
@@ -265,7 +294,7 @@ static void HttpOnResponse(void *ctxPtr, HttpHvResult *result) {
     ctx->resultType = 0;
     ctx->resultStatus = 0;
 
-    // Record the failure classification so the resume path can throw the
+    // Record the failure classification so the resume path can report the
     // typed exception contract (DnsError, ConnectionRefused
     // Error, TimeoutError, OSError) instead of silently returning void.
     if (result != nullptr) {
@@ -296,16 +325,16 @@ static void HttpOnResponse(void *ctxPtr, HttpHvResult *result) {
 // Throw the typed request failure:
 // TimeoutError(.timeoutSec), DnsError, ConnectionRefusedError(.peerHost/
 // .peerPort), OSError(.errno).
-static void ThrowHttpError(LangModuleApi *api, int errClass, int errcode, const std::string &host, int port,
+static void RaiseHttpError(LangModuleApi *api, int errClass, int errcode, const std::string &host, int port,
                            double timeoutSec) {
   if (errClass == kHttpErrTimeout) {
     const char *names[] = {"timeoutSec"};
     LangSlot tVal = api->MakeFloat(api, timeoutSec);
-    api->ThrowTypedErrorEx(api, "TimeoutError", "http request timed out", names, &tVal, 1);
+    RaiseErrEx(api, "TimeoutError", "http request timed out", names, &tVal, 1);
     return;
   }
   if (errClass == kHttpErrDns) {
-    api->ThrowTypedError(api, "DnsError", "http request: host resolution failed");
+    RaiseErr(api, "DnsError", "http request: host resolution failed");
     return;
   }
   if (errClass == kHttpErrRefused) {
@@ -313,7 +342,7 @@ static void ThrowHttpError(LangModuleApi *api, int errClass, int errcode, const 
     LangSlot portVal = api->MakeInt(api, port);
     const char *names[] = {"peerHost", "peerPort"};
     LangSlot vals[] = {hostVal, portVal};
-    api->ThrowTypedErrorEx(api, "ConnectionRefusedError", "http request: connection refused", names, vals, 2);
+    RaiseErrEx(api, "ConnectionRefusedError", "http request: connection refused", names, vals, 2);
     return;
   }
   if (errClass == kHttpErrTls) {
@@ -326,18 +355,18 @@ static void ThrowHttpError(LangModuleApi *api, int errClass, int errcode, const 
     LangSlot portVal = api->MakeInt(api, port);
     const char *names[] = {"peerHost", "peerPort"};
     LangSlot vals[] = {hostVal, portVal};
-    api->ThrowTypedErrorEx(api, "VerifyError", msg, names, vals, 2);
+    RaiseErrEx(api, "VerifyError", msg, names, vals, 2);
     return;
   }
   LangSlot errnoVal = api->MakeInt(api, errcode);
   const char *names[] = {"errno"};
-  api->ThrowTypedErrorEx(api, "OSError", "http request failed", names, &errnoVal, 1);
+  RaiseErrEx(api, "OSError", "http request failed", names, &errnoVal, 1);
 }
 
-// Throw the typed request failure recorded on a coroutine-resumed context,
-// Frees the context BEFORE throwing (the throw unwinds
-// past any later cleanup).
-static void ThrowHttpCtxError(LangModuleApi *api, HttpContext *ctx) {
+// Report the typed request failure recorded on a coroutine-resumed context.
+// Frees the context first; the report copies the recorded strings, so the
+// caller returns right after the call and the boundary raises the error.
+static void RaiseHttpCtxError(LangModuleApi *api, HttpContext *ctx) {
   int errClass = ctx->errClass;
   int errcode = ctx->errcode;
   double secs = ctx->timeoutSec;
@@ -349,7 +378,7 @@ static void ThrowHttpCtxError(LangModuleApi *api, HttpContext *ctx) {
     HttpContextFree(ctx);
   }
 
-  ThrowHttpError(api, errClass, errcode, host, port, secs);
+  RaiseHttpError(api, errClass, errcode, host, port, secs);
 }
 
 // -----------------------------------------------------------------------------
@@ -552,10 +581,10 @@ static LangSlot HttpMakeResponseObject(LangModuleApi *api, HttpContext *ctx) {
 LangSlot HttpGet(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   HttpContext *ctx = (HttpContext *)api->Coro(api)->ResumeContext(api);
   if (ctx != nullptr) {
-    // Request failed before any HTTP response: throw the typed exception
-    // The transport failure throws its typed exception instead of returning a null response.
+    // Request failed before any HTTP response: the transport failure
+    // surfaces as its typed error instead of returning a null response.
     if (ctx->errcode != 0) {
-      ThrowHttpCtxError(api, ctx);
+      RaiseHttpCtxError(api, ctx);
       return api->MakeVoid(api);
     }
     hlogd("[HttpAdapter] GET resume: status=%d bodyLen=%ld", ctx->resultStatus, ctx->resultInt);
@@ -572,19 +601,23 @@ LangSlot HttpGet(LangModuleApi *api, void *data, const LangSlot *args, int argc)
   double connectTimeoutSec = kHttpDefaultTimeoutSec;
   bool verifyPeer = true;
   std::string caBundle;
-  if (argc >= 2) {
-    timeoutSec = HttpTimeoutSeconds(api, args[1], "http.get");
-  }
-  if (argc >= 3) {
-    connectTimeoutSec = HttpTimeoutSeconds(api, args[2], "http.get");
-  }
-  HttpVerifyKwArgs(api, args, argc, 3, 4, verifyPeer, caBundle);
-  if (url == nullptr) {
-    // argument type mismatches throw TypeError.
-    api->ThrowTypedError(api, "TypeError", "http.get requires (url: str[, timeout: num[, connectTimeout: num]])");
+  if (argc >= 2 && !HttpTimeoutSeconds(api, args[1], "http.get", timeoutSec)) {
     return api->MakeVoid(api);
   }
-  HttpValidateUrl(api, url, "http.get");
+  if (argc >= 3 && !HttpTimeoutSeconds(api, args[2], "http.get", connectTimeoutSec)) {
+    return api->MakeVoid(api);
+  }
+  if (!HttpVerifyKwArgs(api, args, argc, 3, 4, verifyPeer, caBundle)) {
+    return api->MakeVoid(api);
+  }
+  if (url == nullptr) {
+    // argument type mismatches throw TypeError.
+    RaiseErr(api, "TypeError", "http.get requires (url: str[, timeout: num[, connectTimeout: num]])");
+    return api->MakeVoid(api);
+  }
+  if (!HttpValidateUrl(api, url, "http.get")) {
+    return api->MakeVoid(api);
+  }
 
   hlogd("[HttpAdapter] GET %s timeout=%.1fs connectTimeout=%.1fs verify=%d", url, timeoutSec, connectTimeoutSec,
         (int)verifyPeer);
@@ -630,12 +663,12 @@ LangSlot HttpPost(LangModuleApi *api, void *data, const LangSlot *args, int argc
   // chunks) actually yield instead of returning 1 (resume-no-op).
   api->Coro(api)->SetResumeContext(api, nullptr);
   if (ctx != nullptr) {
-    // Request failed before any HTTP response: throw the typed exception
-    // The transport failure throws its typed exception instead of returning a null response. This
-    // check runs before the streaming drain — a failure recorded here means
-    // no stream state was ever created.
+    // Request failed before any HTTP response: the transport failure
+    // surfaces as its typed error instead of returning a null response.
+    // This check runs before the streaming drain - a failure recorded here
+    // means no stream state was ever created.
     if (ctx->errcode != 0) {
-      ThrowHttpCtxError(api, ctx);
+      RaiseHttpCtxError(api, ctx);
       return api->MakeVoid(api);
     }
     // ===== Streaming resume: drain queued chunks, call chunkCb, maybe finish =====
@@ -695,7 +728,7 @@ LangSlot HttpPost(LangModuleApi *api, void *data, const LangSlot *args, int argc
         HttpContextFree(ctx);
         // Same orphaned-wakeup drain as the done||abort path below: the
         // worker may have posted a final chunk wakeup (or a rejected-wait
-        // retry) while this resume was executing the throwing chunkCb. With
+        // retry) while this resume was executing a failing chunkCb. With
         // active already false the drained wakeups release themselves and
         // the shared state instead of lingering in the posted queue.
         api->Loop(api)->RunOnce(api);
@@ -750,11 +783,11 @@ LangSlot HttpPost(LangModuleApi *api, void *data, const LangSlot *args, int argc
         api->Loop(api)->RunOnce(api);
         if (!errorMsg.empty()) {
           // Request failed before any response head was received: nothing to
-          // return a Response from. Throw the typed exception SPEC
-          // sec.12.3.3 promises instead of silently returning void.
+          // return a Response from. Report the typed transport failure
+          // instead of silently returning void.
           hloge("[HttpAdapter] streaming failed: %s", errorMsg.c_str());
-          ThrowHttpError(api, errClass, errcode, errHost, errPort, timeoutSec);
-          return api->MakeVoid(api);  // unreachable: ThrowHttpError always throws
+          RaiseHttpError(api, errClass, errcode, errHost, errPort, timeoutSec);
+          return api->MakeVoid(api);
         }
         if (abort) {
           // a chunkCb returning false aborts the stream and
@@ -840,21 +873,25 @@ LangSlot HttpPost(LangModuleApi *api, void *data, const LangSlot *args, int argc
     postBody = buf->data;
     postLen = (int)buf->len;
   }
-  if (argc >= 5) {
-    timeoutSec = HttpTimeoutSeconds(api, args[4], "http.post");
+  if (argc >= 5 && !HttpTimeoutSeconds(api, args[4], "http.post", timeoutSec)) {
+    return api->MakeVoid(api);
   }
-  if (argc >= 6) {
-    connectTimeoutSec = HttpTimeoutSeconds(api, args[5], "http.post");
+  if (argc >= 6 && !HttpTimeoutSeconds(api, args[5], "http.post", connectTimeoutSec)) {
+    return api->MakeVoid(api);
   }
   bool verifyPeer = true;
   std::string caBundle;
-  HttpVerifyKwArgs(api, args, argc, 6, 7, verifyPeer, caBundle);
-  if (url == nullptr || postBody == nullptr) {
-    // argument type mismatches throw TypeError.
-    api->ThrowTypedError(api, "TypeError", "http.post requires (url: str, body: str[, headers: dict[, chunkCb: fn]])");
+  if (!HttpVerifyKwArgs(api, args, argc, 6, 7, verifyPeer, caBundle)) {
     return api->MakeVoid(api);
   }
-  HttpValidateUrl(api, url, "http.post");
+  if (url == nullptr || postBody == nullptr) {
+    // argument type mismatches throw TypeError.
+    RaiseErr(api, "TypeError", "http.post requires (url: str, body: str[, headers: dict[, chunkCb: fn]])");
+    return api->MakeVoid(api);
+  }
+  if (!HttpValidateUrl(api, url, "http.post")) {
+    return api->MakeVoid(api);
+  }
 
   std::vector<HttpHvHeader> headers;
   if (argc >= 3 && args[2].type == LANG_SLOT_OBJECT) {
@@ -876,8 +913,10 @@ LangSlot HttpPost(LangModuleApi *api, void *data, const LangSlot *args, int argc
       }
     };
   }
-  // CR/LF injection check; a violation frees the pairs and throws.
-  HttpValidateHeaders(api, headers, "http.post");
+  // CR/LF injection check; a violation frees the pairs and reports.
+  if (!HttpValidateHeaders(api, headers, "http.post")) {
+    return api->MakeVoid(api);
+  }
 
   ctx = HttpContextNew();
   ctx->langCoro = api->Coro(api)->Frame(api);
@@ -1206,11 +1245,11 @@ static HttpStreamCtx *HttpStreamCtxOf(void *data) { return static_cast<HttpStrea
 LangSlot HttpStreamObjWrite(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   HttpStreamCtx *sctx = HttpStreamCtxOf(data);
   if (sctx == nullptr || sctx->req == nullptr) {
-    api->ThrowTypedError(api, "OSError", "stream.write: stream is no longer available");
+    RaiseErr(api, "OSError", "stream.write: stream is no longer available");
     return api->MakeVoid(api);
   }
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
-    api->ThrowTypedError(api, "TypeError", "stream.write requires a string argument");
+    RaiseErr(api, "TypeError", "stream.write requires a string argument");
     return api->MakeVoid(api);
   }
   const char *payload = args[0].value.strVal;
@@ -1219,7 +1258,7 @@ LangSlot HttpStreamObjWrite(LangModuleApi *api, void *data, const LangSlot *args
   int dataLen = (int)LangSlotStrLen(&args[0]);
   hlogd("[HttpAdapter] stream.write %d bytes", dataLen);
   if (!HttpHvStreamWrite(sctx->req, payload, dataLen)) {
-    api->ThrowTypedError(api, "OSError", "stream.write: stream already ended");
+    RaiseErr(api, "OSError", "stream.write: stream already ended");
     return api->MakeVoid(api);
   }
   return api->MakeVoid(api);
@@ -1230,7 +1269,7 @@ LangSlot HttpStreamObjEnd(LangModuleApi *api, void *data, const LangSlot *args, 
   (void)argc;
   HttpStreamCtx *sctx = HttpStreamCtxOf(data);
   if (sctx == nullptr || sctx->req == nullptr) {
-    api->ThrowTypedError(api, "OSError", "stream.end: stream is no longer available");
+    RaiseErr(api, "OSError", "stream.end: stream is no longer available");
     return api->MakeVoid(api);
   }
   hlogi("[HttpAdapter] stream.end");
@@ -1478,7 +1517,7 @@ static void HttpServerServeCtxAbandon(void *ctx) {
 LangSlot HttpServerNew(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 3 || args[0].type != LANG_SLOT_STRING || args[1].type != LANG_SLOT_INT ||
       args[2].type != LANG_SLOT_FUNCTION) {
-    api->ThrowTypedError(api, "TypeError", "http.server requires (host: str, port: int, handler: fn)");
+    RaiseErr(api, "TypeError", "http.server requires (host: str, port: int, handler: fn)");
     return api->MakeVoid(api);
   }
   const char *host = args[0].value.strVal;
@@ -1486,7 +1525,7 @@ LangSlot HttpServerNew(LangModuleApi *api, void *data, const LangSlot *args, int
   if (portInt < 0 || portInt > 65535) {
     // Same 16-bit port contract as the socket module: a wider value would
     // wrap at the htons boundary and bind a port the caller did not name.
-    api->ThrowTypedError(api, "TypeError", "http.server port must be within [0, 65535]");
+    RaiseErr(api, "TypeError", "http.server port must be within [0, 65535]");
     return api->MakeVoid(api);
   }
   int port = (int)portInt;
@@ -1498,20 +1537,20 @@ LangSlot HttpServerNew(LangModuleApi *api, void *data, const LangSlot *args, int
   const char *keyFile = nullptr;
   if (argc >= 4 && args[3].type != LANG_SLOT_VOID) {
     if (args[3].type != LANG_SLOT_STRING) {
-      api->ThrowTypedError(api, "TypeError", "http.server cert must be a PEM string path");
+      RaiseErr(api, "TypeError", "http.server cert must be a PEM string path");
       return api->MakeVoid(api);
     }
     certFile = args[3].value.strVal;
   }
   if (argc >= 5 && args[4].type != LANG_SLOT_VOID) {
     if (args[4].type != LANG_SLOT_STRING) {
-      api->ThrowTypedError(api, "TypeError", "http.server key must be a PEM string path");
+      RaiseErr(api, "TypeError", "http.server key must be a PEM string path");
       return api->MakeVoid(api);
     }
     keyFile = args[4].value.strVal;
   }
   if ((certFile != nullptr) != (keyFile != nullptr)) {
-    api->ThrowTypedError(api, "TypeError", "http.server: cert and key must be provided together");
+    RaiseErr(api, "TypeError", "http.server: cert and key must be provided together");
     return api->MakeVoid(api);
   }
 
@@ -1521,7 +1560,7 @@ LangSlot HttpServerNew(LangModuleApi *api, void *data, const LangSlot *args, int
   if (srv->handlerFunc.type != LANG_SLOT_FUNCTION) {
     hloge("[HttpAdapter] server: invalid handler function");
     delete srv;
-    api->ThrowTypedError(api, "TypeError", "http.server: handler must be a function");
+    RaiseErr(api, "TypeError", "http.server: handler must be a function");
     return api->MakeVoid(api);
   }
 
@@ -1532,7 +1571,7 @@ LangSlot HttpServerNew(LangModuleApi *api, void *data, const LangSlot *args, int
     hloge("[HttpAdapter] server start failed %s:%d", host, port);
     api->FreeFunction(api, srv->handlerFunc);
     delete srv;
-    api->ThrowTypedError(api, "OSError", "http.server: failed to bind/listen (port in use?)");
+    RaiseErr(api, "OSError", "http.server: failed to bind/listen (port in use?)");
     return api->MakeVoid(api);
   }
 
@@ -1565,7 +1604,7 @@ static LangSlot HttpServerServe(LangModuleApi *api, void *data, const LangSlot *
   (void)argc;
   auto *localData = HttpServerDataFor(api, api->Receiver(api));
   if (localData == nullptr) {
-    api->ThrowTypedError(api, "TypeError", "Server.serve: unknown server object");
+    RaiseErr(api, "TypeError", "Server.serve: unknown server object");
     return api->MakeVoid(api);
   }
   if (localData->queueServer == nullptr) {
@@ -1607,7 +1646,7 @@ static LangSlot HttpServerServe(LangModuleApi *api, void *data, const LangSlot *
       HttpServerDataTeardown(localData);
       return api->MakeVoid(api);
     }
-    api->ThrowTypedError(api, "RuntimeError", "Server.serve: server is already being served");
+    RaiseErr(api, "RuntimeError", "Server.serve: server is already being served");
     return api->MakeVoid(api);
   }
 
@@ -1633,7 +1672,7 @@ static LangSlot HttpServerStop(LangModuleApi *api, void *data, const LangSlot *a
   (void)argc;
   auto *localData = HttpServerDataFor(api, api->Receiver(api));
   if (localData == nullptr) {
-    api->ThrowTypedError(api, "TypeError", "Server.stop: unknown server object");
+    RaiseErr(api, "TypeError", "Server.stop: unknown server object");
     return api->MakeVoid(api);
   }
   if (localData->queueServer == nullptr) {
@@ -1761,13 +1800,13 @@ static const char *HttpStaticMimeType(const std::string &path) {
 
 LangSlot HttpStaticFile(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 2 || args[0].type != LANG_SLOT_OBJECT || args[1].type != LANG_SLOT_STRING) {
-    api->ThrowTypedError(api, "TypeError", "http.staticFile requires (req: dict, rootDir: str)");
+    RaiseErr(api, "TypeError", "http.staticFile requires (req: dict, rootDir: str)");
     return api->MakeVoid(api);
   }
   LangSlot pathSlot =
     api->Get(api, ObjSlot(args[0].value.objVal), api->MakeString(api, "path", strlen("path")), LANG_READ_HAND_OUT);
   if (pathSlot.type != LANG_SLOT_STRING) {
-    api->ThrowTypedError(api, "TypeError", "http.staticFile: req.path must be a string");
+    RaiseErr(api, "TypeError", "http.staticFile: req.path must be a string");
     return api->MakeVoid(api);
   }
 
@@ -1927,12 +1966,15 @@ static bool ParseMethodArgs(LangModuleApi *api, const LangSlot *args, int argc, 
   int hdrIdx = hasBody ? 2 : 1;
 
   if (argc < (hasBody ? 2 : 1)) {
+    RaiseErr(api, "TypeError", "http request requires (url: str[, body: str|bytes][, headers: dict])");
     return false;
   }
   if (args[urlIdx].type != LANG_SLOT_STRING) {
+    RaiseErr(api, "TypeError", "http request requires (url: str[, body: str|bytes][, headers: dict])");
     return false;
   }
   if (hasBody && args[bodyIdx].type != LANG_SLOT_STRING && args[bodyIdx].type != LANG_SLOT_BYTES) {
+    RaiseErr(api, "TypeError", "http request requires (url: str[, body: str|bytes][, headers: dict])");
     return false;
   }
 
@@ -1950,7 +1992,9 @@ static bool ParseMethodArgs(LangModuleApi *api, const LangSlot *args, int argc, 
     call.body = nullptr;
     call.bodyLen = 0;
   }
-  HttpValidateUrl(api, call.url, "http.request");
+  if (!HttpValidateUrl(api, call.url, "http.request")) {
+    return false;
+  }
 
   if (argc > hdrIdx && args[hdrIdx].type == LANG_SLOT_OBJECT) {
     LangSlot iterSlot12 = api->Iter(api, args[hdrIdx], LANG_READ_HAND_OUT);
@@ -1971,19 +2015,23 @@ static bool ParseMethodArgs(LangModuleApi *api, const LangSlot *args, int argc, 
       }
     };
   }
-  // CR/LF injection check; a violation frees the pairs and throws.
-  HttpValidateHeaders(api, call.headers, "http.request");
+  // CR/LF injection check; a violation frees the pairs and reports.
+  if (!HttpValidateHeaders(api, call.headers, "http.request")) {
+    return false;
+  }
 
   // Optional timeouts follow the headers slot (timeout, connectTimeout).
-  if (argc > hdrIdx + 1) {
-    call.timeoutSec = HttpTimeoutSeconds(api, args[hdrIdx + 1], "http.request");
+  if (argc > hdrIdx + 1 && !HttpTimeoutSeconds(api, args[hdrIdx + 1], "http.request", call.timeoutSec)) {
+    return false;
   }
-  if (argc > hdrIdx + 2) {
-    call.connectTimeoutSec = HttpTimeoutSeconds(api, args[hdrIdx + 2], "http.request");
+  if (argc > hdrIdx + 2 && !HttpTimeoutSeconds(api, args[hdrIdx + 2], "http.request", call.connectTimeoutSec)) {
+    return false;
   }
 
   // TLS keyword arguments (verify, caBundle) follow the timeouts.
-  HttpVerifyKwArgs(api, args, argc, hdrIdx + 3, hdrIdx + 4, call.verifyPeer, call.caBundle);
+  if (!HttpVerifyKwArgs(api, args, argc, hdrIdx + 3, hdrIdx + 4, call.verifyPeer, call.caBundle)) {
+    return false;
+  }
 
   return true;
 }
@@ -1994,7 +2042,7 @@ static LangSlot HttpDoMethod(LangModuleApi *api, const LangSlot *args, int argc,
     // Request failed before any HTTP response: throw the typed exception
     // The transport failure throws its typed exception instead of returning a null response.
     if (ctx->errcode != 0) {
-      ThrowHttpCtxError(api, ctx);
+      RaiseHttpCtxError(api, ctx);
       return api->MakeVoid(api);
     }
     hlogd("[HttpAdapter] %s resume: status=%d bodyLen=%ld", method, ctx->resultStatus, ctx->resultInt);
@@ -2005,8 +2053,8 @@ static LangSlot HttpDoMethod(LangModuleApi *api, const LangSlot *args, int argc,
 
   HttpMethodCall call;
   if (!ParseMethodArgs(api, args, argc, call, hasBody)) {
-    // argument type mismatches throw TypeError.
-    api->ThrowTypedError(api, "TypeError", "http request requires (url: str[, body: str|bytes][, headers: dict])");
+    // ParseMethodArgs reported the specific failure (argument shape,
+    // URL scheme, header injection, timeout type).
     return api->MakeVoid(api);
   }
 
@@ -2085,13 +2133,13 @@ LangSlot HttpRequest(LangModuleApi *api, void *data, const LangSlot *args, int a
     return HttpDoMethod(api, args, argc, "REQUEST", true);
   }
   if (argc < 2 || args[0].type != LANG_SLOT_STRING) {
-    api->ThrowTypedError(api, "TypeError", "http.request requires (method: str, url: str, ...)");
+    RaiseErr(api, "TypeError", "http.request requires (method: str, url: str, ...)");
     return api->MakeVoid(api);
   }
   const char *methodName = args[0].value.strVal;
   if (!IsHttpToken(methodName)) {
-    api->ThrowTypedError(api, "ValueError",
-                         "http.request: method must be a non-empty HTTP token without spaces or control characters");
+    RaiseErr(api, "ValueError",
+             "http.request: method must be a non-empty HTTP token without spaces or control characters");
     return api->MakeVoid(api);
   }
   // Resolve to the spelling the request line carries: known methods are sent
@@ -2100,7 +2148,7 @@ LangSlot HttpRequest(LangModuleApi *api, void *data, const LangSlot *args, int a
   const char *method = HttpHvCanonicalMethod(methodName);
   if (method == nullptr) {
     std::string msg = std::string("http.request: unsupported HTTP method '") + methodName + "'";
-    api->ThrowTypedError(api, "ValueError", msg.c_str());
+    RaiseErr(api, "ValueError", msg.c_str());
     return api->MakeVoid(api);
   }
   if (argc > 2 && args[2].type != LANG_SLOT_VOID) {

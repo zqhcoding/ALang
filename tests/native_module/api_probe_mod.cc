@@ -11,9 +11,9 @@
 //   list_consume     -> Set(args[0], value, append flag)   (container consumption route)
 //   dict_put_into    -> Set(args[0], key, value)            (dict write event route)
 //   set_add_into     -> Set(args[0], value)                 (set write event route)
-//   throw_plain      -> ThrowError                          (plain RuntimeError)
-//   throw_typed      -> ThrowTypedError "ProbeError"        (typed, MRO matching)
-//   throw_ex         -> ThrowTypedErrorEx + INT/FLOAT/STR extAttrs
+//   raise_plain      -> RaiseError no typeName               (plain RuntimeError)
+//   raise_typed      -> RaiseError "ProbeError"              (typed, MRO matching)
+//   raise_ex         -> RaiseError with INT/FLOAT/STR extAttrs
 //   call_cb          -> MakeFunction + CallFunction(x2) + FreeFunction (retainer set)
 //   cb_into_gc_churn -> CallFunction into an ALang callback that allocates heavily
 //   hold_object      -> MakeObject + RetainObject, parked in a static (GC survival)
@@ -29,6 +29,29 @@
 #include <string>
 
 #include "lang_module.h"
+
+// RaiseError wrappers: assemble the length-prefixed report on the stack and
+// hand it to the VM's error channel (the report fires as a typed exception
+// at the call boundary; the caller returns right after).
+static void RaiseErr(LangModuleApi *api, const char *typeName, const char *msg) {
+  LangErrorInfo info{};
+  info.structSize = sizeof(LangErrorInfo);
+  info.typeName = typeName;
+  info.msg = msg;
+  api->RaiseError(api, &info);
+}
+
+static void RaiseErrEx(LangModuleApi *api, const char *typeName, const char *msg, const char *const *attrNames,
+                       const LangSlot *attrValues, int attrCount) {
+  LangErrorInfo info{};
+  info.structSize = sizeof(LangErrorInfo);
+  info.typeName = typeName;
+  info.msg = msg;
+  info.attrNames = attrNames;
+  info.attrValues = attrValues;
+  info.attrCount = attrCount;
+  api->RaiseError(api, &info);
+}
 
 // Borrows a raw Object pointer as a container slot for the Get/Set protocol
 // entries. The container argument is never consumed, so no pin is taken.
@@ -209,17 +232,17 @@ static LangSlot ProbeWeightedSumArgs(LangModuleApi *api, void *data, const LangS
   return out;
 }
 
-static LangSlot ProbeThrowPlain(LangModuleApi *api, void *, const LangSlot *, int) {
-  api->ThrowTypedError(api, "RuntimeError", "probe-plain-error");
+static LangSlot ProbeRaisePlain(LangModuleApi *api, void *, const LangSlot *, int) {
+  RaiseErr(api, "RuntimeError", "probe-plain-error");
   return api->MakeVoid(api);
 }
 
-static LangSlot ProbeThrowTyped(LangModuleApi *api, void *, const LangSlot *, int) {
-  api->ThrowTypedError(api, "ProbeError", "probe-typed-msg");
+static LangSlot ProbeRaiseTyped(LangModuleApi *api, void *, const LangSlot *, int) {
+  RaiseErr(api, "ProbeError", "probe-typed-msg");
   return api->MakeVoid(api);
 }
 
-static LangSlot ProbeThrowEx(LangModuleApi *api, void *, const LangSlot *, int) {
+static LangSlot ProbeRaiseEx(LangModuleApi *api, void *, const LangSlot *, int) {
   static const char *kNames[] = {"code", "ratio", "tag"};
   LangSlot vals[3];
   vals[0].type = LANG_SLOT_INT;
@@ -228,7 +251,7 @@ static LangSlot ProbeThrowEx(LangModuleApi *api, void *, const LangSlot *, int) 
   vals[1].value.floatVal = 1.5;
   vals[2].type = LANG_SLOT_STRING;
   vals[2].value.strVal = "tagval";
-  api->ThrowTypedErrorEx(api, "ProbeEx", "probe-ex-msg", kNames, vals, 3);
+  RaiseErrEx(api, "ProbeEx", "probe-ex-msg", kNames, vals, 3);
   return api->MakeVoid(api);
 }
 
@@ -300,7 +323,7 @@ static LangSlot ProbeFreeFunctionAfterSetAttr(LangModuleApi *api, void *data, co
   (void)args;
   (void)argc;
   if (argc < 1 || args[0].type != LANG_SLOT_FUNCTION) {
-    api->ThrowTypedError(api, "TypeError", "freeFunctionAfterSetAttr requires a function");
+    RaiseErr(api, "TypeError", "freeFunctionAfterSetAttr requires a function");
     return api->MakeVoid(api);
   }
   LangSlot obj = api->NewContainer(api, LANG_CONTAINER_NONE);
@@ -312,7 +335,7 @@ static LangSlot ProbeFreeFunctionAfterSetAttr(LangModuleApi *api, void *data, co
 
 static LangSlot ProbeEnsureModule(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
-    api->ThrowTypedError(api, "TypeError", "ensureModule requires a module name string");
+    RaiseErr(api, "TypeError", "ensureModule requires a module name string");
     return api->MakeVoid(api);
   }
   api->EnsureNativeModuleLoaded(api, args[0].value.strVal);
@@ -325,7 +348,7 @@ static LangSlot ProbeEnsureModule(LangModuleApi *api, void *data, const LangSlot
 // list through Get.
 static LangSlot ProbeListReadSum(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_OBJECT) {
-    api->ThrowTypedError(api, "TypeError", "listReadSum requires a list");
+    RaiseErr(api, "TypeError", "listReadSum requires a list");
     return api->MakeVoid(api);
   }
   const int count = api->Len(api, args[0]);
@@ -341,7 +364,7 @@ static LangSlot ProbeListReadSum(LangModuleApi *api, void *data, const LangSlot 
 
 static LangSlot ProbeListGetAt(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 2 || args[1].type != LANG_SLOT_INT) {
-    api->ThrowTypedError(api, "TypeError", "listGetAt requires a list and an index");
+    RaiseErr(api, "TypeError", "listGetAt requires a list and an index");
     return api->MakeVoid(api);
   }
   return api->Get(api, args[0], api->MakeInt(api, static_cast<int>(args[1].value.intVal)), LANG_READ_HAND_OUT);
@@ -352,7 +375,7 @@ static LangSlot ProbeListGetAt(LangModuleApi *api, void *data, const LangSlot *a
 // function's result, the way a module hands a stored value back to ALang.
 static LangSlot ProbeListIterChild(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_OBJECT) {
-    api->ThrowTypedError(api, "TypeError", "listIterChild requires a list");
+    RaiseErr(api, "TypeError", "listIterChild requires a list");
     return api->MakeVoid(api);
   }
   LangSlot found = api->MakeVoid(api);
@@ -386,7 +409,7 @@ struct DictChildSearch {
 
 static LangSlot ProbeDictIterChild(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 2 || args[0].type != LANG_SLOT_OBJECT || args[1].type != LANG_SLOT_STRING) {
-    api->ThrowTypedError(api, "TypeError", "dictIterChild requires a dict and a key");
+    RaiseErr(api, "TypeError", "dictIterChild requires a dict and a key");
     return api->MakeVoid(api);
   }
   DictChildSearch search;
@@ -418,7 +441,7 @@ static LangSlot ProbeDictIterChild(LangModuleApi *api, void *data, const LangSlo
 // the attribute read entry (Get on a plain object).
 static LangSlot ProbeDictGetAttr(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 2 || args[0].type != LANG_SLOT_OBJECT || args[1].type != LANG_SLOT_STRING) {
-    api->ThrowTypedError(api, "TypeError", "dictGetAttr requires a dict and a key");
+    RaiseErr(api, "TypeError", "dictGetAttr requires a dict and a key");
     return api->MakeVoid(api);
   }
   return api->Get(api, ObjSlot(args[0].value.objVal),
@@ -550,7 +573,7 @@ static LangSlot ProbeIterVisitsAll(LangModuleApi *api, void *, const LangSlot *,
 static LangSlot ProbeCallFnNegativeArgc(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   (void)argc;
   if (argc < 1 || args[0].type != LANG_SLOT_FUNCTION) {
-    api->ThrowTypedError(api, "TypeError", "callFnNegativeArgc requires a function");
+    RaiseErr(api, "TypeError", "callFnNegativeArgc requires a function");
     return api->MakeVoid(api);
   }
   LangSlot fn{};
@@ -608,7 +631,7 @@ static LangSlot ProbeHoldObject(LangModuleApi *api, void *, const LangSlot *, in
 // Returns a dict of the reads; void fields stay void in the dict.
 static LangSlot ProbeReadFields(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_OBJECT) {
-    api->ThrowTypedError(api, "TypeError", "readFields requires an object");
+    RaiseErr(api, "TypeError", "readFields requires an object");
     return api->MakeVoid(api);
   }
   void *obj = args[0].value.objVal;
@@ -697,16 +720,16 @@ static LangSlot ProbeIterDestroyed(LangModuleApi *api, void *, const LangSlot *,
   return api->MakeInt(api, g_iterDestroys);
 }
 
-// Status-form error reporting: report via SetPendingError and
+// Status-form error reporting: report via RaiseError and
 // return normally - the VM raises the equivalent typed exception at the call
 // boundary. No C++ exception leaves this translation unit.
 static LangSlot ProbeStatusPlain(LangModuleApi *api, void *, const LangSlot *, int) {
-  api->SetPendingError(api, nullptr, "status plain failure");
+  RaiseErr(api, nullptr, "status plain failure");
   return api->MakeVoid(api);
 }
 
 static LangSlot ProbeStatusTyped(LangModuleApi *api, void *, const LangSlot *, int) {
-  api->SetPendingError(api, "ProbeStatusError", "status typed failure");
+  RaiseErr(api, "ProbeStatusError", "status typed failure");
   return api->MakeInt(api, -1);  // return value is discarded by the boundary
 }
 
@@ -736,9 +759,9 @@ static const LangFunctionReg kApiProbeModFunctions[] = {
   {"dictGetAttr", ProbeDictGetAttr, nullptr, 2, nullptr},
   {"sumArgs", ProbeSumArgs, nullptr, -1, nullptr},
   {"weightedSumArgs", ProbeWeightedSumArgs, nullptr, -1, nullptr},
-  {"throwPlain", ProbeThrowPlain, nullptr, 0, nullptr},
-  {"throwTyped", ProbeThrowTyped, nullptr, 0, nullptr},
-  {"throwEx", ProbeThrowEx, nullptr, 0, nullptr},
+  {"raisePlain", ProbeRaisePlain, nullptr, 0, nullptr},
+  {"raiseTyped", ProbeRaiseTyped, nullptr, 0, nullptr},
+  {"raiseEx", ProbeRaiseEx, nullptr, 0, nullptr},
   {"callCb", ProbeCallCb, nullptr, 1, nullptr},
   {"cbIntoGcChurn", ProbeCbIntoGcChurn, nullptr, 1, nullptr},
   {"holdObject", ProbeHoldObject, nullptr, 0, nullptr},

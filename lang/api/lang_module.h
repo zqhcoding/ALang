@@ -145,6 +145,26 @@ typedef struct LangBytesBuffer {
 #pragma warning(pop)
 #endif
 
+// ---------- Error report ----------
+// Length-prefixed description of one error report, passed to RaiseError and
+// filled by PendingError. structSize must be set by the caller (the VM
+// reads only the fields the size covers, so future fields can be appended
+// without breaking older modules). typeName may be nullptr for the plain
+// RuntimeError shape. attrNames/attrValues are parallel arrays of length
+// attrCount; each value's LangSlot type determines the exposed attribute
+// type (INT -> int, FLOAT -> float, STRING -> str). Strings handed to
+// RaiseError are copied at call time (transient locals qualify); strings
+// filled by PendingError are VM-held copies that stay readable until the
+// next PendingError call or VM call entry on the same thread.
+typedef struct LangErrorInfo {
+  size_t structSize;
+  const char *typeName;
+  const char *msg;
+  const char *const *attrNames;
+  const LangSlot *attrValues;
+  int attrCount;
+} LangErrorInfo;
+
 // ---------- ALang function reference (opaque to native modules) ----------
 // Created by MakeFunction from a LANG_SLOT_FUNCTION argument slot; freed
 // with FreeFunction. The layout is VM-internal - native modules only carry
@@ -637,33 +657,28 @@ struct LangModuleApi {
 
   // === Error reporting ===
 
-  // Report a typed error from a native function.
-  // Throws a catchable exception with className set to typeName (e.g.
-  // "FileNotFoundError", "DnsError"), carrying the current source location.
-  // The exception supports MRO-based catch matching (catch e : FileNotFoundError).
-  void (*ThrowTypedError)(LangModuleApi *api, const char *typeName, const char *msg);
+  // Report an error from a native function WITHOUT a C++ exception crossing
+  // the module boundary. info describes the failure (see LangErrorInfo);
+  // the VM copies the type name, message and attributes at call time, so
+  // transient locals (e.g. a std::string's c_str()) qualify. The VM raises the
+  // equivalent typed exception at the call boundary, inside its own frames;
+  // the report is consumed there. The slot is per invocation: reset before
+  // every native call, consumed only when the call completes - do not
+  // combine with coroutine parks (a yielded call discards the slot; the
+  // re-dispatched invocation reports again). The function returns normally
+  // right after reporting (typically api->MakeVoid(api)).
+  void (*RaiseError)(LangModuleApi *api, const LangErrorInfo *info);
 
-  // Report a typed error with extension attributes (e.g. OSError .path/.errno,
-  // JSONDecodeError .position/.line/.col). attrNames/attrValues are parallel
-  // arrays of length attrCount; each value's LangSlot type determines the
-  // exposed attribute type (INT -> int, FLOAT -> float, STRING -> str).
-  void (*ThrowTypedErrorEx)(LangModuleApi *api, const char *typeName, const char *msg, const char *const *attrNames,
-                            const LangSlot *attrValues, int attrCount);
-
-  // Status-form error reporting: report a failure WITHOUT a
-  // C++ exception crossing the module boundary. A native function stores a
-  // pending error here and returns normally (the return value is
-  // discarded); the VM raises the equivalent typed exception at the call
-  // boundary, inside its own frames - usable from pure C modules or modules
-  // built with a toolchain whose exception ABI differs from the VM's.
-  // typeName may be nullptr (plain RuntimeError shape - the
-  // ThrowTypedError("RuntimeError", msg) equivalent).
-  // The strings are read once at the call boundary and must stay valid
-  // until the native function returns (string literals qualify). The slot
-  // is per invocation: reset before every native call, consumed only when
-  // the call completes - do not combine with coroutine parks (a yielded
-  // call discards the slot; the re-dispatched invocation reports again).
-  void (*SetPendingError)(LangModuleApi *api, const char *typeName, const char *msg);
+  // Query and consume the error reported for the current call. Returns true
+  // when the call in progress reported an error - a nested RaiseError
+  // reachable through CallFunction/CallModuleFunction, or an ALang exception
+  // escaping a nested ALang call (those land here instead of crossing the
+  // boundary as C++ exceptions). out may be nullptr (query only); when
+  // filled, its strings are VM-held copies that stay readable until the
+  // next PendingError call or VM call entry on the same thread. The report
+  // is consumed (cleared) either way, so an error a module decides to
+  // handle does not also fire at the outer call boundary.
+  bool (*PendingError)(LangModuleApi *api, LangErrorInfo *out);
 
   // === Calls into other modules ===
 
@@ -676,7 +691,7 @@ struct LangModuleApi {
   // Look up `funcName` in module `moduleName`'s namespace and call it with
   // the given positional args. Returns the result, or a void slot if the
   // module/function is not found (callers that need a typed error should
-  // detect the void and throw via ThrowTypedError).
+  // detect the void and report the failure via RaiseError).
   // OWNERSHIP: 'args' is a BORROW - the callee receives deep copies (fresh
   // string/bytes/function/object resources) and the caller's array stays
   // intact for reuse across calls; CallFunction is the consuming variant.

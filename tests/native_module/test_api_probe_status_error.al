@@ -1,10 +1,10 @@
 #!al
-# Status-form native error reporting: SetPendingError stores a
+# Status-form native error reporting: RaiseError stores a
 # pending failure instead of throwing a C++ exception across the module
 # boundary; the VM raises the equivalent typed exception at the call
 # boundary, inside its own frames. Pure-C or foreign-toolchain modules can
 # report errors through this form.
-#   - statusPlain -> nullptr type: plain RuntimeError shape (ThrowError parity)
+#   - statusPlain -> nullptr type: plain RuntimeError shape (raisePlain parity)
 #   - statusTyped -> "ProbeStatusError" type: typed catch matches by name/MRO
 #   - statusClean -> no report: the per-invocation slot must not leak a stale
 #     error from an earlier invocation on the same thread's api struct

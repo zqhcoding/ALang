@@ -16866,7 +16866,7 @@ ALang VM 主线程是单线程的，字节码解释执行、JIT 编译、GC 收�
 | **执行治理** | `CheckCapability` / `EnforceCapability` / `GetQuota` | 对模块内部算出的资源查询/强制能力判定（审计模式记录事件行后放行；保护信号向调用方返回受保护判定），并读取当前配额上限（fs 写量核算） |
 | **调试** | `api->Debug(api)` | 取调试表（见下文“领域表”）。trace 钩子的安装与清除、断点、单步、帧信息、表达式求值的入口都在表内（详见 §16.15 debug 模块） |
 | **脚本环境** | `api->Vm(api)` | 取虚拟机环境表（见下文“领域表”）。`sys.argv` 列表与 `sys.opts` 字典（详见 §16.14）、入口目录、已加载模块、协程 id 与线程 id、阻塞系统调用前后的原生等待登记、控制台窗口大小变化钩子都在表内 |
-| **错误** | `ThrowTypedError(api, cls, msg)` | 抛出可被 `try/catch` 捕获的指定异常类错误（`cls` 传 `"RuntimeError"` 即普通运行时错误） |
+| **错误** | `RaiseError(api, info)` / `PendingError(api, out)` | 以「存储 + 返回」报告失败（无 C++ 异常跨界）：`info` 是带长度前缀的 `LangErrorInfo`（类型名可为 `nullptr` 即普通运行时错误，可带扩展属性数组），VM 在调用边界内以等价类型化异常抛出；`PendingError` 查询并消费当前调用的挂起错误——嵌套 `CallFunction`/`CallModuleFunction` 里 ALang 函数抛出的异常也落在挂起槽，模块检查后可取出（类型名、消息、扩展属性）或让其在外层边界照常抛出 |
 | **函数引用** | `MakeFunction` | 用现有 Slot 创建可调用函数引用 |
 
 调用上下文：结构体里没有公开的数据字段。原生调用运行期间模块通过函数取得上下文：`Receiver(api)` 是当前调用的接收对象，`Module(api)` 是模块命名空间，协程表里的 `Frame(api)` 是当前协程的 HeapFrame（非协程上下文中为 `nullptr`），`ResumeContext(api)` 是 VM 在协程恢复时交给本次调用的上下文指针（首次调用为 `nullptr`）。这些值随每次原生调用变化；并行运行时每个线程使用自己的一份接口结构体。
@@ -16917,20 +16917,12 @@ AL_API int LangModuleInit(LangModuleApi *api) {
 
 `LangModuleInit` 在模块被 `import` 时调用一次。模块把对外暴露的函数写进一张以空名字结尾的 `LangFunctionReg` 表，用 `RegisterFunctions` 一次注册。
 
-> 工具链一致性要求：原生模块与 VM 之间通过 C++ 异常传递错误
-> （ThrowTypedError 以 C++ 异常跨越 dlopen 模块边界，
-> §22.10），异常展开（unwinding）要求两端使用兼容的 C++ 工具链与
-> 标准库 ABI。模块必须与 VM 使用同一编译器家族及主版本构建
-> （如 clang↔clang、MSVC↔MSVC、同版本 libstdc++）；把 clang 构建的模块加载进
-> MSVC 构建的 VM、混载不同 libstdc++ 版本等组合属于未定义行为。发布原生模块
-> 时应随附其构建工具链说明。
->
-> status 形态错误通道（无异常跨界）：`SetPendingError(api, typeName,
-> msg)` 以「存储 + 返回」报告失败，VM 在调用边界内（自身栈帧）抛出等价
-> 类型化异常：纯 C 模块或异常 ABI 与 VM 不同的模块可经此通道报错，
-> 免除上述工具链一致性约束（该约束仅约束 throw 形态通道）。pending 槽
-> 以一次调用为周期：每次原生调用开始前先清除，调用完成时消费；与协程停泊（`CoroBlockWithCleanup`）
-> 不可并用（已停车的调用会丢弃 pending 槽，重新派发的调用再次报告）。
+> 错误通道约定：模块用 `RaiseError` 报告失败并正常返回，VM 在原生调用
+> 边界（自身栈帧）抛出等价类型化异常——没有 C++ 异常跨越模块边界，模块
+> 与 VM 可以使用不同编译器家族与标准库 ABI 构建。pending 槽以一次调用为
+> 周期：每次原生调用开始前先清除，调用完成时消费；与协程停泊
+> （`CoroBlockWithCleanup`）不可并用（已停车的调用会丢弃 pending 槽，
+> 重新派发的调用再次报告）。
 >
 > 模块 ABI 布局契约：`LangModuleApi` 和各领域表都以 `structSize` 开头
 > （`LangModuleApi` 里是前两个成员 `structSize` 与 `version`），值是 VM
@@ -17292,42 +17284,44 @@ yield 路径说明：
 
 ### 22.10 错误处理
 
-使用 `api->ThrowTypedError` 抛出可捕获的错误，`typeName` 传 `"RuntimeError"` 即普通运行时错误：
+模块用 `RaiseError(api, info)` 报告错误并正常返回；`info` 是带长度前缀的
+`LangErrorInfo`（`structSize` + 类型名 + 消息 + 扩展属性数组，类型名传
+`nullptr` 即普通 RuntimeError 形态）。VM 在该次原生调用的完成边界消费
+报告，在自己的栈帧内抛出等价类型化异常；ALang 侧捕获行为与旧 throw
+形态完全相同（类型化 catch、异常属性、位置信息）。
 
 ```cpp
-static LangSlot SafeDivide(LangModuleApi *api, LangSlot *args, int argc) {
+static LangSlot SafeDivide(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 2 || args[0].type != LANG_SLOT_INT || args[1].type != LANG_SLOT_INT) {
-    api->ThrowTypedError(api, "RuntimeError", "divide requires two integers");
-    return api->MakeVoid(api);  // ThrowTypedError 不返回，此行不会执行
+    const char *msg = "divide requires two integers";
+    LangErrorInfo info{};
+    info.structSize = sizeof(LangErrorInfo);
+    info.msg = msg;
+    api->RaiseError(api, &info);  // VM 在调用边界抛出等价异常
+    return api->MakeVoid(api);
   }
   if (args[1].value.intVal == 0) {
-    api->ThrowTypedError(api, "RuntimeError", "division by zero");
+    LangErrorInfo info{};
+    info.structSize = sizeof(LangErrorInfo);
+    info.typeName = "ZeroDivisionError";
+    info.msg = "division by zero";
+    api->RaiseError(api, &info);
     return api->MakeVoid(api);
   }
   return api->MakeInt(api, args[0].value.intVal / args[1].value.intVal);
 }
 ```
 
-`ThrowTypedError` 会抛出一个可在 ALang 侧通过 `try`/`catch` 捕获的异常。
+带扩展属性的错误（如 OSError `.path`/`.errno`）把属性名数组与值数组填进
+`LangErrorInfo` 的 `attrNames`/`attrValues`/`attrCount`；值的 LangSlot 类型
+决定暴露的属性类型（INT/FLOAT/STRING）。
 
-status 形态（无异常跨界）：不能或不愿以 C++ 异常跨越模块边界报错的
-模块（纯 C 模块、异常 ABI 与 VM 不同的工具链）改用 `SetPendingError`：
-
-```cpp
-static LangSlot SafeDivide(LangModuleApi *api, LangSlot *args, int argc) {
-  if (argc < 2 || args[1].value.intVal == 0) {
-    api->SetPendingError(api, "ZeroDivisionError", "division by zero");
-    return api->MakeVoid(api);  // 返回值被丢弃：VM 在调用边界抛出等价异常
-  }
-  return api->MakeInt(api, args[0].value.intVal / args[1].value.intVal);
-}
-```
-
-`SetPendingError(api, typeName, msg)` 存储挂起错误并正常返回；VM 在
-该次原生调用的完成边界消费槽位，在自己的栈帧内抛出等价类型化异常
-（`typeName` 为 `nullptr` 时为普通 RuntimeError 形态，即 `ThrowTypedError`
-的 `"RuntimeError"` 形态）。ALang 侧捕获行为与 throw 形态完全相同（类型化 catch、异常属性、
-位置信息）。pending 槽以调用为周期，不可与协程停泊（`CoroBlockWithCleanup`）并用。
+`PendingError(api, out)` 查询并消费当前调用的挂起报告，返回是否报过错。
+两个用途：其一，模块在调用返回后显式检查并自行处置（处置后报告已消费，
+外层边界不再抛出）；其二，嵌套 `CallFunction`/`CallModuleFunction` 里
+ALang 函数抛出的异常不再以 C++ 异常跨界，而是落在挂起槽——模块用
+`PendingError` 取出（类型名、消息、扩展属性借自调用状态，下一次 VM 调用
+进入前有效），或让其在外层调用边界照常抛出。
 
 ### 22.11 完整示例
 

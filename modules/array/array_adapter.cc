@@ -11,12 +11,35 @@
 #include <utility>
 #include <vector>
 
+// RaiseError wrappers: assemble the length-prefixed report on the stack and
+// hand it to the VM's error channel (the report fires as a typed exception
+// at the call boundary; the caller returns right after).
+static void RaiseErr(LangModuleApi *api, const char *typeName, const char *msg) {
+  LangErrorInfo info{};
+  info.structSize = sizeof(LangErrorInfo);
+  info.typeName = typeName;
+  info.msg = msg;
+  api->RaiseError(api, &info);
+}
+
 static LangSlot NewFn(LangModuleApi *api, LangNativeFunc func, void *data, int argCount, const char *const *argNames) {
   LangSlot out = api->MakeVoid(api);
   if (api->NewFunction(api, func, data, argCount, argNames, &out) != LANG_OK) {
     return api->MakeVoid(api);
   }
   return out;
+}
+
+static void RaiseErrEx(LangModuleApi *api, const char *typeName, const char *msg, const char *const *attrNames,
+                       const LangSlot *attrValues, int attrCount) {
+  LangErrorInfo info{};
+  info.structSize = sizeof(LangErrorInfo);
+  info.typeName = typeName;
+  info.msg = msg;
+  info.attrNames = attrNames;
+  info.attrValues = attrValues;
+  info.attrCount = attrCount;
+  api->RaiseError(api, &info);
 }
 
 // Borrows a raw Object pointer as a container slot for the Get/Set protocol
@@ -452,11 +475,12 @@ static NdArray *FromList(LangModuleApi *api, const LangSlot *listSlot, std::stri
   return out;
 }
 
-// Throw a typed error (ValueError/ArithmeticError/TypeError/...) and return void.
+// Report a typed error (ValueError/ArithmeticError/TypeError/...) and return
+// a void slot for the caller to return; the boundary raises the error.
 // msg should already carry context (e.g. "matmul: ...").
 static LangSlot Fail(LangModuleApi *api, const char *className, const std::string &msg) {
-  api->ThrowTypedError(api, className, msg.c_str());
-  return api->MakeVoid(api);  // unreachable
+  RaiseErr(api, className, msg.c_str());
+  return api->MakeVoid(api);
 }
 
 // Convenience wrappers by error class
@@ -1692,27 +1716,35 @@ LangSlot NdArrayApply(LangModuleApi *api, void *data, const LangSlot *args, int 
   LangSlot fn{};
   api->MakeFunction(api, args[0], &fn);
   std::unique_ptr<NdArray> out(Clone(self));
-  // A user callback can throw (TypeError from the callee, budget errors):
-  // without the try/catch the clone's buffer and the function reference
-  // would leak - the throw unwinds past both free points.
-  try {
-    for (size_t i = 0; i < out->data.size(); i++) {
-      LangSlot arg = api->MakeFloat(api, out->data[i]);
-      LangSlot r = api->CallFunction(api, fn, &arg, 1);
-      if (r.type == LANG_SLOT_INT) {
-        out->data[i] = static_cast<double>(r.value.intVal);
-      } else if (r.type == LANG_SLOT_FLOAT) {
-        out->data[i] = r.value.floatVal;
-      } else {
-        api->FreeFunction(api, fn);
-        return FailType(api, "apply: function must return a number");
-      }
+  // A user callback failure (TypeError from the callee, budget errors) no
+  // longer crosses the boundary as a C++ exception: the nested CallFunction
+  // reports it as the current call's pending error, which apply reads here
+  // (the read consumes the report) and re-reports so the VM raises it at the
+  // outer boundary with the original type and message - FailType would mask
+  // it with TypeError. The clone and the function reference are freed on
+  // the way out.
+  LangErrorInfo info{};
+  bool callbackFailed = false;
+  for (size_t i = 0; i < out->data.size(); i++) {
+    LangSlot arg = api->MakeFloat(api, out->data[i]);
+    LangSlot r = api->CallFunction(api, fn, &arg, 1);
+    if (api->PendingError(api, &info)) {
+      callbackFailed = true;
+      break;
     }
-  } catch (...) {
-    api->FreeFunction(api, fn);
-    throw;
+    if (r.type == LANG_SLOT_INT) {
+      out->data[i] = static_cast<double>(r.value.intVal);
+    } else if (r.type == LANG_SLOT_FLOAT) {
+      out->data[i] = r.value.floatVal;
+    } else {
+      api->FreeFunction(api, fn);
+      return FailType(api, "apply: function must return a number");
+    }
   }
   api->FreeFunction(api, fn);
+  if (callbackFailed) {
+    RaiseErrEx(api, info.typeName, info.msg, info.attrNames, info.attrValues, info.attrCount);
+  }
   return MakeNdArrayObject(api, out.release());
 }
 

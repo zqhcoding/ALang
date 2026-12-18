@@ -133,7 +133,7 @@ class Exception : public std::exception {
   std::string filename_;
   std::string className_;  // Exception subclass name (empty = default)
   // Extension attributes for typed errors (.path, .errno, .position, ...).
-  // Populated by ThrowTypedErrorEx; copied into ExceptionInfo when routed.
+  // Populated from RaiseError extension attributes; copied into ExceptionInfo when routed.
   std::unordered_map<std::string, ExceptionAttrValue> extAttrs_;
 
  public:
@@ -154,6 +154,10 @@ class Exception : public std::exception {
   void setFilename(const std::string &f) { filename_ = f; }
   const std::string &className() const noexcept { return className_; }
   void setClassName(const std::string &name) { className_ = name; }
+  // Re-attach a caught payload (a raw thrown value transported through the
+  // native-call pending-error slot): the handler search keeps a non-void
+  // value as the catchable raw value, exactly like the original throw.
+  void setPayload(const Slot &v) { value_ = v; }
   const std::unordered_map<std::string, ExceptionAttrValue> &extAttrs() const noexcept { return extAttrs_; }
   void setExtAttr(const std::string &name, ExceptionAttrValue val) { extAttrs_[name] = std::move(val); }
   virtual bool isRuntimeError() const noexcept { return false; }
@@ -575,7 +579,7 @@ inline bool IsExceptionSubclassOf(const std::string &className, const std::strin
   return false;
 }
 
-// Spec sec.18.1.6 / sec.26.1: typed exception string representations include the
+// Typed exception string representations include the
 // class name ("<file:line:col>: <TypeName>: <message>") so caught-str output
 // matches the top-level ReportException rendering. Only the root Exception
 // class and user-thrown plain values render bare ("<file:line:col>: <message>").

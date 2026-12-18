@@ -19,6 +19,17 @@
 #include <string>
 #include <vector>
 
+// RaiseError wrappers: assemble the length-prefixed report on the stack and
+// hand it to the VM's error channel (the report fires as a typed exception
+// at the call boundary; the caller returns right after).
+static void RaiseErr(LangModuleApi *api, const char *typeName, const char *msg) {
+  LangErrorInfo info{};
+  info.structSize = sizeof(LangErrorInfo);
+  info.typeName = typeName;
+  info.msg = msg;
+  api->RaiseError(api, &info);
+}
+
 static LangSlot NewFn(LangModuleApi *api, LangNativeFunc func, void *data, int argCount, const char *const *argNames) {
   LangSlot out = api->MakeVoid(api);
   if (api->NewFunction(api, func, data, argCount, argNames, &out) != LANG_OK) {
@@ -163,7 +174,7 @@ LangSlot OsSpawnWinWrite(LangModuleApi *api, void *data, const LangSlot *args, i
     return SpawnWinWritePayload(api, api->Receiver(api), "", 0);
   }
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
-    api->ThrowTypedError(api, "TypeError", "spawn.write requires a string");
+    RaiseErr(api, "TypeError", "spawn.write requires a string");
     return api->MakeVoid(api);
   }
   return SpawnWinWritePayload(api, api->Receiver(api), args[0].value.strVal, strlen(args[0].value.strVal));
@@ -174,7 +185,7 @@ LangSlot OsSpawnWinWriteBytes(LangModuleApi *api, void *data, const LangSlot *ar
     return SpawnWinWritePayload(api, api->Receiver(api), "", 0);
   }
   if (argc < 1 || args[0].type != LANG_SLOT_BYTES) {
-    api->ThrowTypedError(api, "TypeError", "spawn.writeBytes requires bytes");
+    RaiseErr(api, "TypeError", "spawn.writeBytes requires bytes");
     return api->MakeVoid(api);
   }
   const auto *buf = static_cast<const LangBytesBuffer *>(args[0].value.ptrVal);
@@ -190,14 +201,14 @@ static LangSlot SpawnWinWritePayload(LangModuleApi *api, void *self, const char 
     }
     OsAsyncContextFree(ctx);
     if (!msgCopy.empty()) {
-      api->ThrowTypedError(api, "OSError", msgCopy.c_str());
+      RaiseErr(api, "OSError", msgCopy.c_str());
       return api->MakeVoid(api);
     }
     return api->MakeVoid(api);
   }
   HANDLE inWr = SpawnHandle(api, self, "__stdinWr");
   if (inWr == nullptr) {
-    api->ThrowTypedError(api, "OSError", "spawn.write: stdin is closed");
+    RaiseErr(api, "OSError", "spawn.write: stdin is closed");
     return api->MakeVoid(api);
   }
   if (total == 0) {
@@ -219,9 +230,9 @@ static LangSlot SpawnWinWritePayload(LangModuleApi *api, void *self, const char 
     }
     api->Vm(api)->EndNativeWait(api);
     if (writeErr == 1) {
-      api->ThrowTypedError(api, "OSError", "spawn.write: broken pipe (child exited)");
+      RaiseErr(api, "OSError", "spawn.write: broken pipe (child exited)");
     } else if (writeErr == 2) {
-      api->ThrowTypedError(api, "OSError", "spawn.write: write failed");
+      RaiseErr(api, "OSError", "spawn.write: write failed");
     }
     return api->MakeVoid(api);
   }
@@ -276,7 +287,7 @@ static LangSlot SpawnWinWritePayload(LangModuleApi *api, void *self, const char 
 LangSlot OsSpawnWinWait(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   void *self = api->Receiver(api);
   if (argc != 0) {
-    api->ThrowTypedError(api, "TypeError", "spawn.wait takes no arguments");
+    RaiseErr(api, "TypeError", "spawn.wait takes no arguments");
     return api->MakeVoid(api);
   }
   // Resume: the worker reaped the child; commit the verdict to the object.
@@ -285,7 +296,7 @@ LangSlot OsSpawnWinWait(LangModuleApi *api, void *data, const LangSlot *args, in
     if (ctx->errorMsg != nullptr) {
       std::string msg(ctx->errorMsg);
       OsAsyncContextFree(ctx);
-      api->ThrowTypedError(api, "OSError", msg.c_str());
+      RaiseErr(api, "OSError", msg.c_str());
       return api->MakeInt(api, -1);
     }
     int code = static_cast<int>(ctx->resultInt);
@@ -307,7 +318,7 @@ LangSlot OsSpawnWinWait(LangModuleApi *api, void *data, const LangSlot *args, in
   }
   HANDLE hProc = SpawnHandle(api, self, "__proc");
   if (hProc == nullptr) {
-    api->ThrowTypedError(api, "OSError", "spawn.wait: no running child");
+    RaiseErr(api, "OSError", "spawn.wait: no running child");
     return api->MakeInt(api, -1);
   }
   if (api->Coro(api)->Frame(api) == nullptr) {
@@ -316,7 +327,7 @@ LangSlot OsSpawnWinWait(LangModuleApi *api, void *data, const LangSlot *args, in
     api->Vm(api)->EndNativeWait(api);
     DWORD code = 0;
     if (!GetExitCodeProcess(hProc, &code)) {
-      api->ThrowTypedError(api, "OSError", "spawn.wait: exit code query failed");
+      RaiseErr(api, "OSError", "spawn.wait: exit code query failed");
       return api->MakeInt(api, -1);
     }
     api->Set(api, ObjSlot(self), api->MakeString(api, "__childPid", strlen("__childPid")), api->MakeInt(api, -1),
@@ -532,7 +543,7 @@ LangSlot OsSpawnWin(LangModuleApi *api, void *data, const LangSlot *args, int ar
   HANDLE outRd = nullptr;
   HANDLE outWr = nullptr;
   if (!CreatePipe(&inRd, &inWr, &inherit, 0) || !CreatePipe(&outRd, &outWr, &inherit, 0)) {
-    api->ThrowTypedError(api, "OSError", "spawn: pipe failed");
+    RaiseErr(api, "OSError", "spawn: pipe failed");
     return api->MakeVoid(api);
   }
   // The parent-side ends must NOT leak into the child.
@@ -557,7 +568,7 @@ LangSlot OsSpawnWin(LangModuleApi *api, void *data, const LangSlot *args, int ar
   if (!ok) {
     CloseHandle(inWr);
     CloseHandle(outRd);
-    api->ThrowTypedError(api, "OSError", "spawn: CreateProcess failed");
+    RaiseErr(api, "OSError", "spawn: CreateProcess failed");
     return api->MakeVoid(api);
   }
 
@@ -609,14 +620,14 @@ LangSlot OsSpawnWin(LangModuleApi *api, void *data, const LangSlot *args, int ar
 // default handler. Values <= 32 are documented failure codes.
 LangSlot OsOpenUrlWin(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
-    api->ThrowTypedError(api, "TypeError", "openUrl requires (url: str)");
+    RaiseErr(api, "TypeError", "openUrl requires (url: str)");
     return api->MakeVoid(api);
   }
   std::wstring wurl = U8ToWide(args[0].value.strVal);
   HINSTANCE rc = ShellExecuteW(nullptr, L"open", wurl.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
   if (reinterpret_cast<intptr_t>(rc) <= 32) {
     std::string msg = "openUrl: ShellExecuteW failed with code " + std::to_string(reinterpret_cast<intptr_t>(rc));
-    api->ThrowTypedError(api, "OSError", msg.c_str());
+    RaiseErr(api, "OSError", msg.c_str());
   }
   return api->MakeVoid(api);
 }

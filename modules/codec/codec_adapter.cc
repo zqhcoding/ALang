@@ -4,6 +4,17 @@
 #include <cstdint>
 #include <string>
 
+// RaiseError wrappers: assemble the length-prefixed report on the stack and
+// hand it to the VM's error channel (the report fires as a typed exception
+// at the call boundary; the caller returns right after).
+static void RaiseErr(LangModuleApi *api, const char *typeName, const char *msg) {
+  LangErrorInfo info{};
+  info.structSize = sizeof(LangErrorInfo);
+  info.typeName = typeName;
+  info.msg = msg;
+  api->RaiseError(api, &info);
+}
+
 // NUL-terminated literal or buffer to a length-carried string slot.
 static LangSlot MkStr(LangModuleApi *api, const char *s) { return api->MakeString(api, s, strlen(s)); }
 
@@ -391,13 +402,13 @@ bool KnownName(const std::string &name) {
 
 LangSlot CodecDecode(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 2 || args[0].type != LANG_SLOT_BYTES || args[1].type != LANG_SLOT_STRING) {
-    api->ThrowTypedError(api, "TypeError", "codec.decode requires (bytes, str)");
+    RaiseErr(api, "TypeError", "codec.decode requires (bytes, str)");
     return api->MakeVoid(api);
   }
   const auto *buf = static_cast<const LangBytesBuffer *>(args[0].value.ptrVal);
   std::string name(args[1].value.strVal, LangSlotStrLen(&args[1]));
   if (!KnownName(name)) {
-    api->ThrowTypedError(api, "ValueError", ("codec: unknown encoding '" + name + "'").c_str());
+    RaiseErr(api, "ValueError", ("codec: unknown encoding '" + name + "'").c_str());
     return api->MakeVoid(api);
   }
   std::string raw(buf->data, buf->len);
@@ -423,12 +434,12 @@ LangSlot CodecDecode(LangModuleApi *api, void *data, const LangSlot *args, int a
 
 LangSlot CodecEncode(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 2 || args[0].type != LANG_SLOT_STRING || args[1].type != LANG_SLOT_STRING) {
-    api->ThrowTypedError(api, "TypeError", "codec.encode requires (str, str)");
+    RaiseErr(api, "TypeError", "codec.encode requires (str, str)");
     return api->MakeVoid(api);
   }
   std::string name(args[1].value.strVal, LangSlotStrLen(&args[1]));
   if (!KnownName(name)) {
-    api->ThrowTypedError(api, "ValueError", ("codec: unknown encoding '" + name + "'").c_str());
+    RaiseErr(api, "ValueError", ("codec: unknown encoding '" + name + "'").c_str());
     return api->MakeVoid(api);
   }
   // Stage the payload through the VM-recorded byte length (LangSlotStrLen):
@@ -487,7 +498,7 @@ LangSlot CodecEncode(LangModuleApi *api, void *data, const LangSlot *args, int a
 
 LangSlot CodecNames(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc != 0) {
-    api->ThrowTypedError(api, "TypeError", "codec.names requires no arguments");
+    RaiseErr(api, "TypeError", "codec.names requires no arguments");
     return api->MakeVoid(api);
   }
   LangSlot list = api->NewContainer(api, LANG_CONTAINER_LIST);

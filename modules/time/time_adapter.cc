@@ -11,6 +11,17 @@
 #include <string>
 #include <thread>
 
+// RaiseError wrappers: assemble the length-prefixed report on the stack and
+// hand it to the VM's error channel (the report fires as a typed exception
+// at the call boundary; the caller returns right after).
+static void RaiseErr(LangModuleApi *api, const char *typeName, const char *msg) {
+  LangErrorInfo info{};
+  info.structSize = sizeof(LangErrorInfo);
+  info.typeName = typeName;
+  info.msg = msg;
+  api->RaiseError(api, &info);
+}
+
 // NUL-terminated literal or buffer to a length-carried string slot.
 static LangSlot MkStr(LangModuleApi *api, const char *s) { return api->MakeString(api, s, strlen(s)); }
 
@@ -48,7 +59,7 @@ static void TimeParkAbandon(void *ctx) {
 static bool CheckNoArgs(LangModuleApi *api, const LangSlot *args, int argc, const char *fn) {
   if (argc > 0) {
     std::string msg = std::string(fn) + " takes no arguments";
-    api->ThrowTypedError(api, "TypeError", msg.c_str());
+    RaiseErr(api, "TypeError", msg.c_str());
     return false;
   }
   return true;
@@ -111,11 +122,11 @@ LangSlot TimeSleep(LangModuleApi *api, void *data, const LangSlot *args, int arg
   }
 
   if (argc < 1 || (args[0].type != LANG_SLOT_INT && args[0].type != LANG_SLOT_FLOAT)) {
-    api->ThrowTypedError(api, "TypeError", "sleep requires a number of seconds");
+    RaiseErr(api, "TypeError", "sleep requires a number of seconds");
     return api->MakeVoid(api);
   }
   if (argc > 1) {
-    api->ThrowTypedError(api, "TypeError", "sleep takes exactly one argument");
+    RaiseErr(api, "TypeError", "sleep takes exactly one argument");
     return api->MakeVoid(api);
   }
   // SPEC fix: BOTH int and float mean SECONDS (old impl treated int as ms)
@@ -125,11 +136,11 @@ LangSlot TimeSleep(LangModuleApi *api, void *data, const LangSlot *args, int arg
   // (0ms timer that never fires, or an immediate return depending on the
   // path), silently turning the sleep into a no-op or a hang.
   if (!std::isfinite(secs)) {
-    api->ThrowTypedError(api, "ValueError", "sleep: delay must be finite");
+    RaiseErr(api, "ValueError", "sleep: delay must be finite");
     return api->MakeVoid(api);
   }
   if (secs < 0) {
-    api->ThrowTypedError(api, "ValueError", "sleep: delay must not be negative");
+    RaiseErr(api, "ValueError", "sleep: delay must not be negative");
     return api->MakeVoid(api);
   }
 
@@ -229,7 +240,7 @@ LangSlot TimeSleep(LangModuleApi *api, void *data, const LangSlot *args, int arg
 
 // Common failure message for out-of-range timestamps. Declared before
 // GetTimestampArg so the NaN/inf check can reuse the same ValueError shape.
-static void ThrowTimestampRange(LangModuleApi *api, const char *fn);
+static void RaiseTimestampRange(LangModuleApi *api, const char *fn);
 
 // Accept int|float epoch seconds (SPEC fix: int timestamps were rejected).
 // NaN/inf spellings fail the finite check and surface as the same
@@ -238,12 +249,12 @@ static void ThrowTimestampRange(LangModuleApi *api, const char *fn);
 // garbage dictionaries on the successful-looking path.
 static double GetTimestampArg(LangModuleApi *api, const LangSlot *args, int argc, int idx, const char *fn) {
   if (argc <= idx || (args[idx].type != LANG_SLOT_INT && args[idx].type != LANG_SLOT_FLOAT)) {
-    api->ThrowTypedError(api, "TypeError", fn);
+    RaiseErr(api, "TypeError", fn);
     return 0;
   }
   double v = args[idx].type == LANG_SLOT_INT ? static_cast<double>(args[idx].value.intVal) : args[idx].value.floatVal;
   if (!std::isfinite(v)) {
-    ThrowTimestampRange(api, fn);
+    RaiseTimestampRange(api, fn);
     return 0;
   }
   return v;
@@ -270,9 +281,9 @@ static bool ConvertGmtime(time_t ts, tm *out) {
 }
 
 // Common failure message for out-of-range timestamps.
-static void ThrowTimestampRange(LangModuleApi *api, const char *fn) {
+static void RaiseTimestampRange(LangModuleApi *api, const char *fn) {
   std::string msg = std::string(fn) + ": timestamp out of range";
-  api->ThrowTypedError(api, "ValueError", msg.c_str());
+  RaiseErr(api, "ValueError", msg.c_str());
 }
 
 // Renders `lt` through strftime with a dynamically grown buffer. POSIX
@@ -306,18 +317,18 @@ static std::string StrftimeDynamic(const char *format, const tm &lt) {
 
 LangSlot TimeStrftime(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 2 || args[0].type != LANG_SLOT_STRING) {
-    api->ThrowTypedError(api, "TypeError", "strftime requires (format: str, timestamp: num)");
+    RaiseErr(api, "TypeError", "strftime requires (format: str, timestamp: num)");
     return api->MakeString(api, "", 0);
   }
   if (argc > 2) {
-    api->ThrowTypedError(api, "TypeError", "strftime takes exactly two arguments");
+    RaiseErr(api, "TypeError", "strftime takes exactly two arguments");
     return api->MakeString(api, "", 0);
   }
   double tsd = GetTimestampArg(api, args, argc, 1, "strftime requires a numeric timestamp");
   time_t ts = static_cast<time_t>(tsd);
   tm lt;
   if (!ConvertLocaltime(ts, &lt)) {
-    ThrowTimestampRange(api, "strftime");
+    RaiseTimestampRange(api, "strftime");
     return api->MakeString(api, "", 0);
   }
   std::string out = StrftimeDynamic(args[0].value.strVal, lt);
@@ -340,14 +351,14 @@ static LangSlot MakeTimeDict(LangModuleApi *api, tm *lt) {
 
 LangSlot TimeLocaltime(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc > 1) {
-    api->ThrowTypedError(api, "TypeError", "localTime takes exactly one argument");
+    RaiseErr(api, "TypeError", "localTime takes exactly one argument");
     return api->NewContainer(api, LANG_CONTAINER_DICT);
   }
   double tsd = GetTimestampArg(api, args, argc, 0, "localTime requires a numeric timestamp");
   time_t ts = static_cast<time_t>(tsd);
   tm lt;
   if (!ConvertLocaltime(ts, &lt)) {
-    ThrowTimestampRange(api, "localTime");
+    RaiseTimestampRange(api, "localTime");
     return api->NewContainer(api, LANG_CONTAINER_DICT);
   }
   return MakeTimeDict(api, &lt);
@@ -355,14 +366,14 @@ LangSlot TimeLocaltime(LangModuleApi *api, void *data, const LangSlot *args, int
 
 LangSlot TimeGmtime(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc > 1) {
-    api->ThrowTypedError(api, "TypeError", "gmTime takes exactly one argument");
+    RaiseErr(api, "TypeError", "gmTime takes exactly one argument");
     return api->NewContainer(api, LANG_CONTAINER_DICT);
   }
   double tsd = GetTimestampArg(api, args, argc, 0, "gmTime requires a numeric timestamp");
   time_t ts = static_cast<time_t>(tsd);
   tm gt;
   if (!ConvertGmtime(ts, &gt)) {
-    ThrowTimestampRange(api, "gmTime");
+    RaiseTimestampRange(api, "gmTime");
     return api->NewContainer(api, LANG_CONTAINER_DICT);
   }
   return MakeTimeDict(api, &gt);

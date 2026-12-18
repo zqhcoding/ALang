@@ -13,6 +13,29 @@
 #include <vector>
 #include <algorithm>
 
+// RaiseError wrappers: assemble the length-prefixed report on the stack and
+// hand it to the VM's error channel (the report fires as a typed exception
+// at the call boundary; the caller returns right after).
+static void RaiseErr(LangModuleApi *api, const char *typeName, const char *msg) {
+  LangErrorInfo info{};
+  info.structSize = sizeof(LangErrorInfo);
+  info.typeName = typeName;
+  info.msg = msg;
+  api->RaiseError(api, &info);
+}
+
+static void RaiseErrEx(LangModuleApi *api, const char *typeName, const char *msg, const char *const *attrNames,
+                       const LangSlot *attrValues, int attrCount) {
+  LangErrorInfo info{};
+  info.structSize = sizeof(LangErrorInfo);
+  info.typeName = typeName;
+  info.msg = msg;
+  info.attrNames = attrNames;
+  info.attrValues = attrValues;
+  info.attrCount = attrCount;
+  api->RaiseError(api, &info);
+}
+
 // NUL-terminated literal or buffer to a length-carried string slot.
 static LangSlot MkStr(LangModuleApi *api, const char *s) { return api->MakeString(api, s, strlen(s)); }
 
@@ -99,7 +122,7 @@ static inline size_t SlotStrLen(const LangSlot *s) {
 // ============================================================
 // Error helper: JSONDecodeError with .position/.line/.col/.doc
 // ============================================================
-static LangSlot ThrowJsonDecodeError(LangModuleApi *api, const std::string &text, size_t byteOffset, const char *msg) {
+static LangSlot RaiseJsonDecodeError(LangModuleApi *api, const std::string &text, size_t byteOffset, const char *msg) {
   if (byteOffset > text.size()) {
     byteOffset = text.size();
   }
@@ -166,7 +189,7 @@ static LangSlot ThrowJsonDecodeError(LangModuleApi *api, const std::string &text
   LangSlot docSlot = api->MakeString(api, text.data(), text.size());
   const char *names[] = {"position", "line", "col", "doc"};
   LangSlot vals[] = {posSlot, lineSlot, colSlot, docSlot};
-  api->ThrowTypedErrorEx(api, "JSONDecodeError", located.c_str(), names, vals, 4);
+  RaiseErrEx(api, "JSONDecodeError", located.c_str(), names, vals, 4);
   return api->MakeVoid(api);
 }
 
@@ -646,8 +669,8 @@ static void EncodeValue(LangModuleApi *api, const LangSlot *slot, const std::str
                         std::vector<const void *> &seen, std::string &out);
 
 // Throw ValueError when a container re-entered itself during encoding.
-static void ThrowCircularRef(LangModuleApi *api) {
-  api->ThrowTypedError(api, "ValueError", "stringify: circular reference detected");
+static void RaiseCircularRef(LangModuleApi *api) {
+  RaiseErr(api, "ValueError", "stringify: circular reference detected");
 }
 
 void JsonEscapeJsonString(std::string_view in, std::string &out) {
@@ -788,13 +811,14 @@ static void ListElemToString(LangModuleApi *api, LangSlot *elem, void *userCtx) 
 static void EncodeValue(LangModuleApi *api, const LangSlot *slot, const std::string &unit, int depth, bool sortKeys,
                         std::vector<const void *> &seen, std::string &out) {
   if (depth >= kMaxEncodeDepth) {
-    api->ThrowTypedError(api, "ValueError", "stringify: nesting deeper than 1000 levels");
+    RaiseErr(api, "ValueError", "stringify: nesting deeper than 1000 levels");
+    return;
   }
   // Cycle guard: a container that contains itself would recurse forever.
   if (slot->type == LANG_SLOT_OBJECT && slot->value.objVal != nullptr) {
     for (const void *p : seen) {
       if (p == slot->value.objVal) {
-        ThrowCircularRef(api);
+        RaiseCircularRef(api);
         return;
       }
     }
@@ -937,7 +961,7 @@ static void EncodeValue(LangModuleApi *api, const LangSlot *slot, const std::str
 
 LangSlot JsonParse(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
-    api->ThrowTypedError(api, "TypeError", "parse requires a string argument");
+    RaiseErr(api, "TypeError", "parse requires a string argument");
     return api->MakeVoid(api);
   }
   std::string text(args[0].value.strVal, SlotStrLen(&args[0]));
@@ -945,7 +969,7 @@ LangSlot JsonParse(LangModuleApi *api, void *data, const LangSlot *args, int arg
   bool jsonc = true;
   if (argc >= 2 && args[1].type != LANG_SLOT_VOID) {
     if (args[1].type != LANG_SLOT_BOOL) {
-      api->ThrowTypedError(api, "TypeError", "parse: jsonc must be a bool");
+      RaiseErr(api, "TypeError", "parse: jsonc must be a bool");
       return api->MakeVoid(api);
     }
     jsonc = args[1].value.boolVal != 0;
@@ -956,7 +980,7 @@ LangSlot JsonParse(LangModuleApi *api, void *data, const LangSlot *args, int arg
   size_t noiseFailOffset = 0;
   if (jsonc) {
     if (!StripJsoncNoise(text, effective, &effToText, &noiseFailOffset)) {
-      return ThrowJsonDecodeError(api, text, noiseFailOffset, "parse: NaN/Infinity are not valid JSON");
+      return RaiseJsonDecodeError(api, text, noiseFailOffset, "parse: NaN/Infinity are not valid JSON");
     }
   }
 
@@ -973,7 +997,7 @@ LangSlot JsonParse(LangModuleApi *api, void *data, const LangSlot *args, int arg
         mapped = effToText[mapped];
       }
     }
-    return ThrowJsonDecodeError(api, text, mapped, tokenErr);
+    return RaiseJsonDecodeError(api, text, mapped, tokenErr);
   }
 
   // Number-fidelity pass: swap literals whose faithful decode needs the
@@ -1050,7 +1074,7 @@ LangSlot JsonParse(LangModuleApi *api, void *data, const LangSlot *args, int arg
     g_intMarker = nullptr;
     g_floatMarker = nullptr;
     g_nulMarkerUtf8.clear();
-    return ThrowJsonDecodeError(api, text, offset, "parse: invalid JSON");
+    return RaiseJsonDecodeError(api, text, offset, "parse: invalid JSON");
   }
   (void)usedSubstituted;
   LangSlot result = CjsonItemToSlot(api, root);
@@ -1063,14 +1087,14 @@ LangSlot JsonParse(LangModuleApi *api, void *data, const LangSlot *args, int arg
 
 LangSlot JsonStringify(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 1) {
-    api->ThrowTypedError(api, "TypeError", "stringify requires a value argument");
+    RaiseErr(api, "TypeError", "stringify requires a value argument");
     return api->MakeString(api, "", 0);
   }
   // Signature: stringify(value, indent=void, sortKeys=false)
   int indent = 0;
   if (argc >= 2 && args[1].type != LANG_SLOT_VOID) {
     if (args[1].type != LANG_SLOT_INT) {
-      api->ThrowTypedError(api, "TypeError", "stringify: indent must be an int or void");
+      RaiseErr(api, "TypeError", "stringify: indent must be an int or void");
       return api->MakeString(api, "", 0);
     }
     indent = args[1].value.intVal > 0 ? static_cast<int>(args[1].value.intVal) : 0;
@@ -1078,7 +1102,7 @@ LangSlot JsonStringify(LangModuleApi *api, void *data, const LangSlot *args, int
   bool sortKeys = false;
   if (argc >= 3 && args[2].type != LANG_SLOT_VOID) {
     if (args[2].type != LANG_SLOT_BOOL) {
-      api->ThrowTypedError(api, "TypeError", "stringify: sortKeys must be a bool");
+      RaiseErr(api, "TypeError", "stringify: sortKeys must be a bool");
       return api->MakeString(api, "", 0);
     }
     sortKeys = args[2].value.boolVal != 0;
@@ -1091,7 +1115,7 @@ LangSlot JsonStringify(LangModuleApi *api, void *data, const LangSlot *args, int
   if (top.type == LANG_SLOT_FUNCTION || top.type == LANG_SLOT_ITERATOR ||
       (top.type == LANG_SLOT_OBJECT && top.value.objVal != nullptr &&
        api->ContainerKind(api, top.value.objVal) == LANG_CONTAINER_NONE)) {
-    api->ThrowTypedError(api, "TypeError", "stringify: value is not JSON serializable");
+    RaiseErr(api, "TypeError", "stringify: value is not JSON serializable");
     return api->MakeString(api, "", 0);
   }
 

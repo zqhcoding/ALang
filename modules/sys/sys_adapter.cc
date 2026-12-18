@@ -17,6 +17,29 @@
 #include <psapi.h>
 #endif
 
+// RaiseError wrappers: assemble the length-prefixed report on the stack and
+// hand it to the VM's error channel (the report fires as a typed exception
+// at the call boundary; the caller returns right after).
+static void RaiseErr(LangModuleApi *api, const char *typeName, const char *msg) {
+  LangErrorInfo info{};
+  info.structSize = sizeof(LangErrorInfo);
+  info.typeName = typeName;
+  info.msg = msg;
+  api->RaiseError(api, &info);
+}
+
+static void RaiseErrEx(LangModuleApi *api, const char *typeName, const char *msg, const char *const *attrNames,
+                       const LangSlot *attrValues, int attrCount) {
+  LangErrorInfo info{};
+  info.structSize = sizeof(LangErrorInfo);
+  info.typeName = typeName;
+  info.msg = msg;
+  info.attrNames = attrNames;
+  info.attrValues = attrValues;
+  info.attrCount = attrCount;
+  api->RaiseError(api, &info);
+}
+
 // NUL-terminated literal or buffer to a length-carried string slot.
 static LangSlot MkStr(LangModuleApi *api, const char *s) { return api->MakeString(api, s, strlen(s)); }
 
@@ -24,7 +47,7 @@ LangSlot SysSetTrace(LangModuleApi *api, void *data, const LangSlot *args, int a
   if (argc < 1 || args[0].type != LANG_SLOT_FUNCTION) {
     // TypeError when the argument is not a function (a
     // generic RuntimeError is not catchable as `catch e : TypeError`).
-    api->ThrowTypedError(api, "TypeError", "sys.setTrace expects a function argument");
+    RaiseErr(api, "TypeError", "sys.setTrace expects a function argument");
     return api->MakeVoid(api);
   }
   api->Debug(api)->SetTraceHook(api, args[0]);
@@ -42,7 +65,7 @@ LangSlot SysFrame(LangModuleApi *api, void *data, const LangSlot *args, int argc
   // depth past the bottom clamps to the bottom frame, and depth < 0 returns
   // void.
   if (argc >= 1 && args[0].type != LANG_SLOT_VOID && args[0].type != LANG_SLOT_INT) {
-    api->ThrowTypedError(api, "TypeError", "sys.frame: depth must be an int");
+    RaiseErr(api, "TypeError", "sys.frame: depth must be an int");
     return api->MakeVoid(api);
   }
   int skip = 0;
@@ -79,14 +102,14 @@ LangSlot SysExit(LangModuleApi *api, void *data, const LangSlot *args, int argc)
   int code = 0;
   if (argc >= 1 && args[0].type != LANG_SLOT_VOID) {
     if (args[0].type != LANG_SLOT_INT) {
-      api->ThrowTypedError(api, "TypeError", "sys.exit expects an int exit code (void keeps the default 0)");
+      RaiseErr(api, "TypeError", "sys.exit expects an int exit code (void keeps the default 0)");
       return api->MakeVoid(api);
     }
     code = static_cast<int>(args[0].value.intVal);
   }
   LangSlot codeVal = api->MakeInt(api, code);
   const char *names[] = {"code"};
-  api->ThrowTypedErrorEx(api, "SystemExit", "sys.exit", names, &codeVal, 1);
+  RaiseErrEx(api, "SystemExit", "sys.exit", names, &codeVal, 1);
   return api->MakeVoid(api);  // unreachable
 }
 
@@ -120,19 +143,19 @@ LangSlot SysTid(LangModuleApi *api, void *data, const LangSlot *args, int argc) 
 // cannot be queried (missing pid, permission).
 LangSlot SysProcessMemory(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_INT) {
-    api->ThrowTypedError(api, "TypeError", "processMemory expects an integer pid");
+    RaiseErr(api, "TypeError", "processMemory expects an integer pid");
     return api->MakeVoid(api);
   }
   // The kernel takes a 32-bit pid; macOS proc_pidinfo narrows through int.
   // Narrowing in the int64 domain first would turn 2^32+5 into pid 5 and
   // query the WRONG process, so out-of-range spellings are refused outright.
   if (args[0].value.intVal > 2147483647LL) {
-    api->ThrowTypedError(api, "TypeError", "processMemory: pid out of range (the kernel takes a 32-bit process id)");
+    RaiseErr(api, "TypeError", "processMemory: pid out of range (the kernel takes a 32-bit process id)");
     return api->MakeVoid(api);
   }
   const long pid = static_cast<long>(args[0].value.intVal);
   if (pid <= 0) {
-    api->ThrowTypedError(api, "TypeError", "processMemory: pid must be positive");
+    RaiseErr(api, "TypeError", "processMemory: pid must be positive");
     return api->MakeVoid(api);
   }
 
@@ -194,7 +217,7 @@ LangSlot SysProcessMemory(LangModuleApi *api, void *data, const LangSlot *args, 
 #endif
   if (!ok) {
     const std::string errMsg = "processMemory: cannot query process " + std::to_string(pid);
-    api->ThrowTypedError(api, "OSError", errMsg.c_str());
+    RaiseErr(api, "OSError", errMsg.c_str());
     return api->MakeVoid(api);
   }
 

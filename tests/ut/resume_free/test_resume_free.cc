@@ -125,18 +125,44 @@ LangSlot StubMakeBytes(LangModuleApi *api, const char *data, size_t len) {
   return s;
 }
 
-void StubThrowTypedError(LangModuleApi *api, const char *typeName, const char *msg) {
+// Latest RaiseError report held by the stub (never thrown; PendingError
+// reads and clears it). Declared before the stubs that use them.
+std::string g_raiseErrorTypeName;
+std::string g_raiseErrorMsg;
+
+// The resume-free stub keeps the error channel record-only: RaiseError
+// stores the report (never throwing), and the UT asserts on it via
+// PendingError, mirroring the real boundary conversion.
+void StubRaiseError(LangModuleApi *api, const LangErrorInfo *info) {
   (void)api;
-  throw ResumeThrow(std::string(typeName != nullptr ? typeName : "?") + "|" + (msg != nullptr ? msg : ""));
+  g_raiseErrorTypeName = info != nullptr && info->typeName != nullptr ? info->typeName : "";
+  g_raiseErrorMsg = info != nullptr && info->msg != nullptr ? info->msg : "";
 }
 
-void StubThrowTypedErrorEx(LangModuleApi *api, const char *typeName, const char *msg, const char *const *attrNames,
-                           const LangSlot *attrValues, int attrCount) {
+bool StubPendingError(LangModuleApi *api, LangErrorInfo *out) {
   (void)api;
-  (void)attrNames;
-  (void)attrValues;
-  (void)attrCount;
-  throw ResumeThrow(std::string(typeName != nullptr ? typeName : "?") + "|" + (msg != nullptr ? msg : ""));
+  if (g_raiseErrorMsg.empty() && g_raiseErrorTypeName.empty()) {
+    return false;
+  }
+  if (out != nullptr) {
+    // The consumed report's strings must stay readable after the globals
+    // clear: hand out copies held in static storage, alive until the next
+    // PendingError call on this thread (the same stability window the VM's
+    // PendingError contract gives modules).
+    static std::string typeNameCopy;
+    static std::string msgCopy;
+    typeNameCopy = g_raiseErrorTypeName;
+    msgCopy = g_raiseErrorMsg;
+    out->structSize = sizeof(LangErrorInfo);
+    out->typeName = typeNameCopy.c_str();
+    out->msg = msgCopy.c_str();
+    out->attrNames = nullptr;
+    out->attrValues = nullptr;
+    out->attrCount = 0;
+  }
+  g_raiseErrorTypeName.clear();
+  g_raiseErrorMsg.clear();
+  return true;
 }
 
 // The stub has no executor and no GC, so the native-wait registration pair is
@@ -204,8 +230,8 @@ LangModuleApi *MakeStubApi() {
   api->MakeBytes = StubMakeBytes;
   api->Set = StubSet;
   api->Get = StubGet;
-  api->ThrowTypedError = StubThrowTypedError;
-  api->ThrowTypedErrorEx = StubThrowTypedErrorEx;
+  api->RaiseError = StubRaiseError;
+  api->PendingError = StubPendingError;
   api->Coro = StubCoro;
   api->Vm = StubVm;
   api->Receiver = StubReceiver;
@@ -245,17 +271,13 @@ void PtyResumeErrorCase(LangModuleApi *api, NativeFn fn, const char *tag) {
   auto *ctx = static_cast<PtyAsyncContext *>(calloc(1, sizeof(PtyAsyncContext)));
   ctx->errorMsg = strdup(tag);
   g_resumeContext = ctx;
-  bool threw = false;
-  std::string what;
-  try {
-    fn(api, nullptr, nullptr, 0);
-  } catch (const ResumeThrow &e) {
-    threw = true;
-    what = e.what();
-  } catch (...) {
-  }
-  CHECK(threw);
-  CHECK(what == std::string("OSError|") + tag);
+  fn(api, nullptr, nullptr, 0);
+  LangErrorInfo info{};
+  CHECK(api->PendingError(api, &info));
+  CHECK(std::string(info.typeName != nullptr ? info.typeName : "RuntimeError") + "|" +
+          (info.msg != nullptr ? info.msg : "") ==
+        std::string("OSError|") + tag);
+  CHECK(!api->PendingError(api, nullptr));
   CHECK(CtxReleased(ctx));
   g_resumeContext = nullptr;
 }
@@ -312,17 +334,13 @@ void OsResumeErrorCase(LangModuleApi *api) {
   auto *ctx = static_cast<OsAsyncContext *>(calloc(1, sizeof(OsAsyncContext)));
   ctx->errorMsg = strdup("system: failed to run command");
   g_resumeContext = ctx;
-  bool threw = false;
-  std::string what;
-  try {
-    OsSystem(api, nullptr, nullptr, 0);
-  } catch (const ResumeThrow &e) {
-    threw = true;
-    what = e.what();
-  } catch (...) {
-  }
-  CHECK(threw);
-  CHECK(what == "RuntimeError|system: failed to run command");
+  OsSystem(api, nullptr, nullptr, 0);
+  LangErrorInfo info{};
+  CHECK(api->PendingError(api, &info));
+  CHECK(std::string(info.typeName != nullptr ? info.typeName : "RuntimeError") + "|" +
+          (info.msg != nullptr ? info.msg : "") ==
+        "RuntimeError|system: failed to run command");
+  CHECK(!api->PendingError(api, nullptr));
   CHECK(CtxReleased(ctx));
   g_resumeContext = nullptr;
 }
@@ -347,17 +365,13 @@ void FsWriteRecordedErrorCase(LangModuleApi *api, const char *errorType, const s
   ctx->errorMsg = strdup("writeFile: device full");
   ctx->errorType = errorType;
   g_resumeContext = ctx;
-  bool threw = false;
-  std::string what;
-  try {
-    FsWriteFile(api, nullptr, nullptr, 0);
-  } catch (const ResumeThrow &e) {
-    threw = true;
-    what = e.what();
-  } catch (...) {
-  }
-  CHECK(threw);
-  CHECK(what == expected);
+  FsWriteFile(api, nullptr, nullptr, 0);
+  LangErrorInfo info{};
+  CHECK(api->PendingError(api, &info));
+  CHECK(std::string(info.typeName != nullptr ? info.typeName : "RuntimeError") + "|" +
+          (info.msg != nullptr ? info.msg : "") ==
+        expected);
+  CHECK(!api->PendingError(api, nullptr));
   CHECK(CtxReleased(ctx));
   g_resumeContext = nullptr;
 }
@@ -367,17 +381,13 @@ void FsWritePartialWriteCase(LangModuleApi *api) {
   auto *ctx = static_cast<FsAsyncContext *>(calloc(1, sizeof(FsAsyncContext)));
   ctx->resultBool = 0;
   g_resumeContext = ctx;
-  bool threw = false;
-  std::string what;
-  try {
-    FsWriteFile(api, nullptr, nullptr, 0);
-  } catch (const ResumeThrow &e) {
-    threw = true;
-    what = e.what();
-  } catch (...) {
-  }
-  CHECK(threw);
-  CHECK(what == "OSError|writeFile: partial write");
+  FsWriteFile(api, nullptr, nullptr, 0);
+  LangErrorInfo info{};
+  CHECK(api->PendingError(api, &info));
+  CHECK(std::string(info.typeName != nullptr ? info.typeName : "RuntimeError") + "|" +
+          (info.msg != nullptr ? info.msg : "") ==
+        "OSError|writeFile: partial write");
+  CHECK(!api->PendingError(api, nullptr));
   CHECK(CtxReleased(ctx));
   g_resumeContext = nullptr;
 }
@@ -401,17 +411,13 @@ void FsCopyIoErrorCase(LangModuleApi *api) {
   auto *ctx = static_cast<FsAsyncContext *>(calloc(1, sizeof(FsAsyncContext)));
   ctx->resultBool = 0;
   g_resumeContext = ctx;
-  bool threw = false;
-  std::string what;
-  try {
-    FsCopy(api, nullptr, nullptr, 0);
-  } catch (const ResumeThrow &e) {
-    threw = true;
-    what = e.what();
-  } catch (...) {
-  }
-  CHECK(threw);
-  CHECK(what == "OSError|copyFile: I/O error during copy");
+  FsCopy(api, nullptr, nullptr, 0);
+  LangErrorInfo info{};
+  CHECK(api->PendingError(api, &info));
+  CHECK(std::string(info.typeName != nullptr ? info.typeName : "RuntimeError") + "|" +
+          (info.msg != nullptr ? info.msg : "") ==
+        "OSError|copyFile: I/O error during copy");
+  CHECK(!api->PendingError(api, nullptr));
   CHECK(CtxReleased(ctx));
   g_resumeContext = nullptr;
 }
@@ -435,18 +441,18 @@ void FsCopySuccessCase(LangModuleApi *api) {
 // (error carries a copy of the message past the context release; success
 // surfaces nothing and still releases). The wait resume branch commits
 // through a Set store and needs a fuller api stub, so only write is driven here;
-// the wait arm shares the same free-before-throw shape by inspection.
+// the wait arm shares the same free-before-report shape by inspection.
 void OsSpawnWriteErrorCase(LangModuleApi *api) {
   auto *ctx = static_cast<OsAsyncContext *>(calloc(1, sizeof(OsAsyncContext)));
   ctx->errorMsg = strdup("spawn.write: broken pipe (child exited)");
   g_resumeContext = ctx;
-  bool threw = false;
-  try {
-    OsSpawnWrite(api, nullptr, nullptr, 0);
-  } catch (...) {
-    threw = true;
-  }
-  CHECK(threw);
+  OsSpawnWrite(api, nullptr, nullptr, 0);
+  LangErrorInfo info{};
+  CHECK(api->PendingError(api, &info));
+  CHECK(std::string(info.typeName != nullptr ? info.typeName : "RuntimeError") + "|" +
+          (info.msg != nullptr ? info.msg : "") ==
+        "OSError|spawn.write: broken pipe (child exited)");
+  CHECK(!api->PendingError(api, nullptr));
   CHECK(CtxReleased(ctx));
   g_resumeContext = nullptr;
 }

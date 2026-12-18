@@ -10,6 +10,17 @@
 #include <cstdlib>
 #include <cstring>
 
+// RaiseError wrappers: assemble the length-prefixed report on the stack and
+// hand it to the VM's error channel (the report fires as a typed exception
+// at the call boundary; the caller returns right after).
+static void RaiseErr(LangModuleApi *api, const char *typeName, const char *msg) {
+  LangErrorInfo info{};
+  info.structSize = sizeof(LangErrorInfo);
+  info.typeName = typeName;
+  info.msg = msg;
+  api->RaiseError(api, &info);
+}
+
 static LangSlot NewFn(LangModuleApi *api, LangNativeFunc func, void *data, int argCount, const char *const *argNames) {
   LangSlot out = api->MakeVoid(api);
   if (api->NewFunction(api, func, data, argCount, argNames, &out) != LANG_OK) {
@@ -547,13 +558,13 @@ static LangSlot NativeNsPeekOk(LangModuleApi *api, void *data, const LangSlot *a
 }
 
 // make_throwing_finalizer_obj() -- creates an object whose native __finalize
-// throws a catchable RuntimeError (ThrowError). The finalizer's exception
+// reports a catchable RuntimeError. The finalizer's exception
 // must never escape the destroy cascade: the collector reports a diagnostic
 // and the script continues, with collection still working afterwards.
 static LangSlot NativeThrowingFinalize(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   (void)args;
   (void)argc;
-  api->ThrowTypedError(api, "RuntimeError", "finalizer exploded");
+  RaiseErr(api, "RuntimeError", "finalizer exploded");
   return api->MakeVoid(api);
 }
 

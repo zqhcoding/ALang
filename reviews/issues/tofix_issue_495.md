@@ -130,3 +130,47 @@
   324/324、GC 三轮 87/87；唯一失败 mem 套件 `string_join` 在隔离 A/B 复跑（基线提交与本次
   二进制）与整套 mem 套件复跑（30/30）均 PASS，判定为套件内环境性瞬态而非回归。守卫与
   合同测试 exit=0。
+
+### T3c 错误通道
+
+- 新增 `LangErrorInfo`（structSize 前缀：类型名 + 消息 + 扩展属性数组）与
+  `RaiseError(api, info)`、`PendingError(api, out)`；删除 `ThrowTypedError`、
+  `ThrowTypedErrorEx`、`SetPendingError`。核心表 40→39。
+- `RaiseError` 存储挂起报告（扩展属性复制进状态自有存储，报告存活过原生函数返回），
+  VM 在原生调用完成边界消费并以等价类型化异常抛出（`RaisePendingNativeError` 助手，
+  CallNative 与 CallMethod 两条边界共用；属性经 `ExceptionAttrValue` 附加，
+  SystemExit 在能力门下保持不可捕获）。
+- 嵌套调用纪律：`CallFunction`/`CallModuleFunction` 捕获 ALang 异常转为当前调用的挂起
+  报告（模块经 `PendingError` 取出），并保存/恢复外层已挂起的报告（外层优先）；
+  挂起槽的类型名/消息增加 owned 字符串存储承接异常转换。
+- 554 处报错调用迁移为每文件 `RaiseErr`/`RaiseErrEx` 助手；审计确认全部为
+  "报错后立即返回"形状（errno 分类链的链尾均有 return，仅 2 处预处理行误报）；
+  抛出式辅助函数（ThrowFsError 族等）沿用原语义——报错后调用方即返回。
+- array 的 `apply` 用户回调错误从 try/catch 改为 `PendingError` 检查 + 原样重报
+  （类型与消息不被 TypeError 掩盖）；json 编码器的 catch(...)=纯 C++ 防御（无 ALang
+  调用），保留；resume_free UT 的错误用例从 catch(ResumeThrow) 改为 PendingError 断言。
+- gen_stubs 与两个测试模块同步；SPEC §22 中英文重写错误处理节并删除"模块必须与 VM
+  同编译器家族"约束（无异常跨界后不再需要）。
+- 实现期发现并修复的三个正确性问题（均已加测试覆盖或由现有测试守卫）：
+  1. 挂起字符串悬空：`RaisePendingNativeError` 先 `ClearPendingError` 再从借用指针
+     构造异常，读到的全是空串（`RuntimeError` 空消息、类型名丢失）；`PendingError`
+     取出侧同样在清除后交出悬空指针。修复为先搬移/复制 owned 字符串再清除；取出侧
+     改为 thread_local 稳定副本，`PendingError` 的借用窗口改为"下一次 PendingError
+     调用或本线程下一次 VM 调用入口"。
+  2. 报错后继续执行：抛出式辅助函数改为报告式后，靠抛出中止的控制流失效——
+     copyTree 递归步行器在报告符号链接环（ELOOP）后继续递归直至栈溢出（SIGSEGV）、
+     写配额检查报告后继续写盘、http 校验助手报告后继续发起传输（DnsError 覆盖
+     ValueError）、math 参数助手返回 0 哨兵被后续域检查覆盖（TypeError 变
+     ValueError）、json 编码深度护栏报告后继续递归。修复：copyTree 四个步行器与
+     `FsCheckWriteBudget`、math `GetNumArg`/`GetIntArg`/`GetNumList`/`RequireNonEmpty`、
+     http 四个校验助手全部改为返回状态（bool + 出参），全部调用方报错即返回；
+     `ParseMethodArgs` 的形状错误改为就地报告，外层不再用通用 TypeError 覆盖；
+     json 深度护栏补 `return`。21 个 `Throw*` 助手整体更名为 `Raise*`（不再抛出，
+     名称与语义一致），探针模块 `throwPlain/throwTyped/throwEx` 更名为
+     `raisePlain/raiseTyped/raiseEx`。全库审计脚本（else 分支与预处理行感知）复核
+     226 处调用点均为报错即返回形状，其余 10 处为助手尾部/预处理误报并逐一人工核实。
+  3. 原生值抛出保真：嵌套 ALang 调用抛出裸值（`throw "str"`）经挂起报告转换后，
+     边界重抛的 `RuntimeError` 把裸值变成异常对象（catch 绑定异常而非原值）。
+     修复：状态新增 `pendingErrorPayload` 槽承载裸值（可清扫类型加临时根，清除时
+     解根），边界重抛时经 `Exception::setPayload` 重新挂载，处理机搜索按原值绑定；
+     类型化异常实例仍走类名/消息/属性转换路径。

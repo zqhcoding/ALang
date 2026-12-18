@@ -173,8 +173,7 @@ Slot VM::CallNative(LangNativeFunc nativeFunc, LangModuleApi *apiStruct, void *d
   }
   // Status-form error slot: per invocation (the thread's api clone is reused
   // across calls, so a stale pending error must never leak into this one).
-  apiState->pendingErrorTypeName = nullptr;
-  apiState->pendingErrorMsg = nullptr;
+  apiState->ClearPendingError();
 
   // Call native function. GcGuard protects GC objects referenced only by C++
   // locals inside the native function (and the returned resultSlot while it is
@@ -189,7 +188,10 @@ Slot VM::CallNative(LangNativeFunc nativeFunc, LangModuleApi *apiStruct, void *d
     resultSlot = nativeFunc(apiStruct, data, langArgs, argc);
   } catch (const Exception &) {
     LOG_D << "NATIVE-CALL< CallNative THREW native=" << (void *)nativeFunc << CoroTag();
-    // Designed ALang error flow (api->ThrowTypedError & friends): rethrow as-is.
+    // Designed ALang error flow (the VM's own raises): rethrow as-is; drop a
+    // mixed-mode RaiseError report raised before the throw so the boundary
+    // conversion never fires twice.
+    apiState->ClearPendingError();
     CleanupUnconsumedArgs(langArgs, static_cast<size_t>(argc));
     throw;
   } catch (const std::exception &e) {
@@ -240,36 +242,20 @@ Slot VM::CallNative(LangNativeFunc nativeFunc, LangModuleApi *apiStruct, void *d
     return Slot::Void();
   }
 
-  // Status-form error (SetPendingError): the native function reported a
+  // Status-form error (RaiseError): the native function reported a
   // failure without throwing. Consume the slot and raise the equivalent
   // typed exception HERE - inside the VM's own frames, so no C++ exception
   // crossed the module boundary (the whole point of the status form; pure-C
   // or foreign-toolchain modules can report errors this way). Discard the
   // returned value and clean up the call scope exactly like the throw path.
   if (apiState->pendingErrorMsg != nullptr || apiState->pendingErrorTypeName != nullptr) {
-    const char *pendingTypeName = apiState->pendingErrorTypeName;
-    const char *pendingMsg = apiState->pendingErrorMsg;
-    apiState->pendingErrorTypeName = nullptr;
-    apiState->pendingErrorMsg = nullptr;
     if (resultSlot.type == LANG_SLOT_STRING) {
       FreeLangSlotString(resultSlot.value.strVal);
     }
     FreeLangSlotFunction(resultSlot);
     ConsumeLangSlotGCRef(resultSlot, langArgs, static_cast<size_t>(argc));
     CleanupUnconsumedArgs(langArgs, static_cast<size_t>(argc));
-    std::string filename;
-    int lineno = 0;
-    int colStart = 0;
-    int colLen = 1;
-    filename = GetCurrentFileName();
-    lineno = GetCurrentLineno();
-    colStart = GetCurrentColStart();
-    colLen = GetCurrentColLen();
-    RuntimeError err(pendingMsg != nullptr ? pendingMsg : "native function failed", filename, lineno, colStart, colLen);
-    if (pendingTypeName != nullptr) {
-      err.setClassName(pendingTypeName);
-    }
-    throw err;
+    RaisePendingNativeError(apiStruct);
   }
 
   // Convert result back to VM Slot
@@ -279,6 +265,51 @@ Slot VM::CallNative(LangNativeFunc nativeFunc, LangModuleApi *apiStruct, void *d
 
   CleanupUnconsumedArgs(langArgs, static_cast<size_t>(argc));
   return vmResult;
+}
+
+// Raise the api state's pending error report as a typed exception (see
+// vm.h RaisePendingNativeError). Consumes the report; called only after
+// the boundary has cleaned up the call scope, so throwing here leaks
+// nothing.
+void VM::RaisePendingNativeError(LangModuleApi *apiStruct) {
+  auto *apiState = ModuleApiState::From(apiStruct);
+  // Move the owned strings out before ClearPendingError empties them: the
+  // borrowed pointers alias those buffers, and every report (module-raised
+  // or converted from a caught ALang exception) lives in the owned storage.
+  // A raw thrown value rides the payload slot; the local copy holds its
+  // reference across the clear.
+  Slot payload = apiState->pendingErrorPayload;
+  std::string typeNameStr = std::move(apiState->pendingErrorTypeNameOwned);
+  std::string msgStr = std::move(apiState->pendingErrorMsgOwned);
+  auto pendingAttrs = std::move(apiState->pendingErrorAttrs);
+  apiState->ClearPendingError();
+  std::string filename = GetCurrentFileName();
+  int lineno = GetCurrentLineno();
+  int colStart = GetCurrentColStart();
+  int colLen = GetCurrentColLen();
+  RuntimeError err(msgStr.empty() ? "native function failed" : msgStr.c_str(), filename, lineno, colStart, colLen);
+  if (!typeNameStr.empty()) {
+    err.setClassName(typeNameStr);
+    // Gated mode: SystemExit reported by native modules (sys.exit) is the
+    // host's termination handle, exactly like the exit() intrinsic - script
+    // catch blocks cannot intercept it (only finally blocks run), while the
+    // uncaught path keeps the .code exit-code contract.
+    if (typeNameStr == "SystemExit" && CapabilityGateEnabled()) {
+      err.setUncatchable(true);
+    }
+  }
+  if (payload.Type() != SlotInvalid) {
+    // A raw thrown value rides the payload slot: the handler search keeps a
+    // real value as the catchable value, exactly like the original ALang
+    // throw. Absent payload = the default-constructed invalid slot, which
+    // must leave the exception's void value intact (the search rebuilds the
+    // typed exception info from it).
+    err.setPayload(payload);
+  }
+  for (const auto &attr : pendingAttrs) {
+    err.setExtAttr(attr.first, attr.second);
+  }
+  throw err;
 }
 
 Slot VM::CallNativeKw(NativeFuncExt *nativeFuncExt, const std::vector<Slot> &posArgs,
@@ -2027,8 +2058,7 @@ void VM::InstCallMethod(ssize_t offset) {
       }
       // Status-form error slot: per invocation (the thread's api clone is
       // reused across calls, so a stale pending error must never leak).
-      apiState->pendingErrorTypeName = nullptr;
-      apiState->pendingErrorMsg = nullptr;
+      apiState->ClearPendingError();
 
       // Convert args to LangSlot array
       LangSlotScopeGuard lsg;
@@ -2091,27 +2121,18 @@ void VM::InstCallMethod(ssize_t offset) {
         return;
       }
 
-      // Status-form error (SetPendingError): consume the slot and raise the
+      // Status-form error (RaiseError): consume the slot and raise the
       // equivalent typed exception here, inside the VM's own frames (no C++
       // exception crossed the module boundary). Same cleanup as the throw
       // path, and the returned value is discarded.
       if (apiState->pendingErrorMsg != nullptr || apiState->pendingErrorTypeName != nullptr) {
-        const char *pendingTypeName = apiState->pendingErrorTypeName;
-        const char *pendingMsg = apiState->pendingErrorMsg;
-        apiState->pendingErrorTypeName = nullptr;
-        apiState->pendingErrorMsg = nullptr;
         if (resultSlot.type == LANG_SLOT_STRING) {
           FreeLangSlotString(resultSlot.value.strVal);
         }
         FreeLangSlotFunction(resultSlot);
         ConsumeLangSlotGCRef(resultSlot, langArgs.data(), argsSize);
         CleanupUnconsumedArgs(langArgs.data(), argsSize);
-        RuntimeError err(pendingMsg != nullptr ? pendingMsg : "native method failed", GetCurrentFileName(),
-                         GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-        if (pendingTypeName != nullptr) {
-          err.setClassName(pendingTypeName);
-        }
-        throw err;
+        RaisePendingNativeError(apiStruct);
       }
 
       Slot vmResult = ConvertLangSlotToVmSlot(this, resultSlot);

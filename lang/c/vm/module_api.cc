@@ -42,6 +42,17 @@ static LangSlot MkStr(LangModuleApi *api, const char *s) { return api->MakeStrin
 namespace lang {
 namespace vm {
 
+// RaiseError wrapper for the VM-side module functions (gc/capability and
+// friends): assemble the length-prefixed report on the stack and hand it to
+// the error channel; the caller returns right after.
+static void RaiseErr(LangModuleApi *api, const char *typeName, const char *msg) {
+  LangErrorInfo info{};
+  info.structSize = sizeof(LangErrorInfo);
+  info.typeName = typeName;
+  info.msg = msg;
+  api->RaiseError(api, &info);
+}
+
 // VM-internal layout of the function reference declared opaque in
 // lang_module.h. Native modules only carry the pointer inside
 // LANG_SLOT_FUNCTION slots; this file is the only place that constructs,
@@ -519,8 +530,8 @@ LangSlot ConvertVmSlotToLangSlot(VM *vm, const Slot &slot) {
     }
     case SlotString: {
       result.type = LANG_SLOT_STRING;
-      // Length-preserving staging: ALang strings carry embedded NULs (SPEC
-      // sec.10.1) and strdup would truncate the payload at the first NUL
+      // Length-preserving staging: ALang strings carry embedded NULs and
+      // strdup would truncate the payload at the first NUL
       // byte. malloc+memcpy keeps every byte; the buffer stays NUL-terminated
       // so strlen-based consumers are unchanged, and strLen records the true
       // byte length for length-aware consumers (LangSlotStrLen).
@@ -823,7 +834,7 @@ static LangSlot ApiMakeString(LangModuleApi *api, const char *data, size_t len) 
   // a VM slot) frees and unregisters it; CleanupUnconsumedArgs frees whatever is
   // left when the native call ends - on return AND on throw - which closes the
   // orphan-MakeString leak class: slots used only as intermediates (e.g. module
-  // init paths) or as ThrowTypedErrorEx extension attributes never reach a
+  // init paths) or as RaiseError extension attributes never reach a
   // converting sink and previously leaked their strdup.
   // A fresh allocation can land on an address an earlier buffer freed in this
   // call scope; the freed-guard set still names the OLD buffer there, so the
@@ -1732,12 +1743,113 @@ static std::mutex gRetainerMutex;
 // still used it (the dangling-iterator family).
 static std::unordered_map<Object *, size_t> gRetainedCallResults;
 
+// Stash a caught ALang exception as the current call's pending report (the
+// module reads it through PendingError). A user-thrown exception instance
+// carries its class name, message and attributes in the Slot::Exception
+// payload - the C++ wrapper only records the ToString rendering - so the
+// payload is read first; VM-raised internal errors fall back to the wrapper
+// fields. The strings and attrs are copied into the state's owned storage
+// (the exception object dies here).
+static void StashExceptionAsPending(ModuleApiState *state, const Exception &e) {
+  Slot value = e.value();
+  if (value.Type() == SlotException) {
+    auto *info = value.GetException();
+    if (info != nullptr) {
+      // SweepPhase frees non-string/bytes objects regardless of refcount, so
+      // root the payload before the string copies below can allocate.
+      GcCollector::TempRootGuard infoGuard(reinterpret_cast<GcHeader *>(info));
+      state->pendingErrorTypeNameOwned = info->className.empty() ? std::string("RuntimeError") : info->className;
+      state->pendingErrorMsgOwned = info->message;
+      for (const auto &attr : info->extAttrs) {
+        state->pendingErrorAttrs.emplace_back(attr.first, attr.second);
+      }
+    } else {
+      state->pendingErrorTypeNameOwned = "RuntimeError";
+      state->pendingErrorMsgOwned = e.what();
+    }
+  } else if (value.Type() != SlotVoid) {
+    // A raw thrown value (throw "str" / 42 / a container): the report's msg
+    // carries the rendering and the value itself rides the state's payload
+    // slot, so the boundary re-raises it as the catchable value - the catch
+    // binds the raw value exactly like an ALang throw. Sweepable payloads
+    // are temp-rooted until the boundary consumes or clears the report.
+    state->pendingErrorMsgOwned = e.what();
+    state->pendingErrorPayload = value;
+    switch (value.Type()) {
+      case SlotFunction:
+      case SlotGraph:
+      case SlotClass:
+      case SlotModule:
+      case SlotObject:
+      case SlotCoro: {
+        GcCollector::instance().AddTempRoot(reinterpret_cast<GcHeader *>(value.GetPtr()));
+        break;
+      }
+      default: {
+        break;
+      }
+    }
+  } else {
+    state->pendingErrorTypeNameOwned = e.className().empty() ? std::string("RuntimeError") : e.className();
+    state->pendingErrorMsgOwned = e.what();
+    for (const auto &attr : e.extAttrs()) {
+      state->pendingErrorAttrs.emplace_back(attr.first, attr.second);
+    }
+  }
+  state->pendingErrorTypeName = state->pendingErrorTypeNameOwned.c_str();
+  state->pendingErrorMsg = state->pendingErrorMsgOwned.c_str();
+}
+
 static LangSlot ApiCallFunction(LangModuleApi *api, LangSlot func, const LangSlot *args, int argc) {
   if (func.type != LANG_SLOT_FUNCTION) {
     auto *vm = ApiVm(api);
     throw TypeError("CallFunction requires a LANG_SLOT_FUNCTION", vm->GetCurrentFileName(), vm->GetCurrentLineno(),
                     vm->GetCurrentColStart(), vm->GetCurrentColLen());
   }
+
+  // Nested-call pending discipline: an error this call reported before the
+  // nested ALang run must survive it, and an ALang exception escaping the
+  // nested run lands here as the current call's pending report (the module
+  // reads it through PendingError) instead of crossing the boundary as a
+  // C++ exception.
+  auto *state = ModuleApiState::From(api);
+  const char *savedTypeName = state->pendingErrorTypeName;
+  const char *savedMsg = state->pendingErrorMsg;
+  auto savedAttrs = std::move(state->pendingErrorAttrs);
+  std::string savedTypeNameOwned = std::move(state->pendingErrorTypeNameOwned);
+  std::string savedMsgOwned = std::move(state->pendingErrorMsgOwned);
+  const bool hadOuterPending = savedTypeName != nullptr || savedMsg != nullptr;
+  state->ClearPendingError();
+  struct PendingRestore {
+    ModuleApiState *state;
+    const char *typeName;
+    const char *msg;
+    std::vector<std::pair<std::string, ExceptionAttrValue>> attrs;
+    std::string typeNameOwned;
+    std::string msgOwned;
+    bool had;
+    bool failed;
+    ~PendingRestore() {
+      // A failure escaping the nested run supersedes the outer report (same
+      // mixed-mode rule as a throw at the boundary): the exception-derived
+      // report the catch wrote stays current.
+      if (!had || failed) {
+        return;
+      }
+      state->pendingErrorTypeName = typeName;
+      state->pendingErrorMsg = msg;
+      state->pendingErrorTypeNameOwned = std::move(typeNameOwned);
+      state->pendingErrorMsgOwned = std::move(msgOwned);
+      state->pendingErrorAttrs = std::move(attrs);
+    }
+  } pendingRestore{state,
+                   savedTypeName,
+                   savedMsg,
+                   std::move(savedAttrs),
+                   std::move(savedTypeNameOwned),
+                   std::move(savedMsgOwned),
+                   hadOuterPending,
+                   false};
 
   auto *ref = static_cast<LangFuncRef *>(func.value.ptrVal);
   if (ref == nullptr) {
@@ -1770,7 +1882,16 @@ static LangSlot ApiCallFunction(LangModuleApi *api, LangSlot func, const LangSlo
     anchorCallable->retain();
   }
   Slot closureAnchor = Slot::Function(anchorCallable);
-  Slot result = vm->CallFunctionAndReturn(ref->codeIndex, moduleObj, upvalues, vmArgs, std::move(closureAnchor));
+  Slot result;
+  try {
+    result = vm->CallFunctionAndReturn(ref->codeIndex, moduleObj, upvalues, vmArgs, std::move(closureAnchor));
+  } catch (const Exception &e) {
+    // An ALang exception escaping the nested run becomes the current call's
+    // pending report; the module checks PendingError after the call.
+    pendingRestore.failed = true;
+    StashExceptionAsPending(state, e);
+    return api->MakeVoid(api);
+  }
 
   // Convert result back to LangSlot
   LangSlot langResult = ConvertVmSlotToLangSlot(vm, result);
@@ -2023,73 +2144,46 @@ void SnapshotNativeHeldSites(std::vector<std::pair<GcHeader *, const char *>> &o
   }
 }
 
-// ========== ApiThrowTypedError ==========
+// ========== Error channel ==========
 
-static void ApiThrowTypedError(LangModuleApi *api, const char *typeName, const char *msg) {
-  auto *vm = ApiVm(api);
-  std::string filename;
-  int lineno = 0;
-  int colStart = 0;
-  int colLen = 1;
-  if (vm != nullptr) {
-    filename = vm->GetCurrentFileName();
-    lineno = vm->GetCurrentLineno();
-    colStart = vm->GetCurrentColStart();
-    colLen = vm->GetCurrentColLen();
-  }
-  RuntimeError err(msg, filename, lineno, colStart, colLen);
-  err.setClassName(typeName);
-  throw err;
-}
-
-// Status-form error report: store the failure on the api state; the VM's
-// native-call boundary converts it into the same typed exception the throw
-// form produces, raised inside the VM's own frames (no C++ exception crosses
-// the module boundary). See lang_module.h SetPendingError for the contract.
-static void ApiSetPendingError(LangModuleApi *api, const char *typeName, const char *msg) {
+// Report the failure without a C++ exception crossing the module boundary:
+// copy the description into the api state's owned storage (type name, msg
+// and attrs - the caller's strings and arrays may be transient locals), and
+// the VM's native-call boundary converts the stored report into the same
+// typed exception the old throw form produced, raised inside the VM's own
+// frames. See lang_module.h RaiseError for the contract.
+static void ApiRaiseError(LangModuleApi *api, const LangErrorInfo *info) {
   auto *state = ModuleApiState::From(api);
-  state->pendingErrorTypeName = typeName;
-  state->pendingErrorMsg = msg;
-}
-
-static void ApiThrowTypedErrorEx(LangModuleApi *api, const char *typeName, const char *msg,
-                                 const char *const *attrNames, const LangSlot *attrValues, int attrCount) {
-  auto *vm = ApiVm(api);
-  std::string filename;
-  int lineno = 0;
-  int colStart = 0;
-  int colLen = 1;
-  if (vm != nullptr) {
-    filename = vm->GetCurrentFileName();
-    lineno = vm->GetCurrentLineno();
-    colStart = vm->GetCurrentColStart();
-    colLen = vm->GetCurrentColLen();
+  if (info == nullptr) {
+    state->ClearPendingError();
+    return;
   }
-  RuntimeError err(msg, filename, lineno, colStart, colLen);
-  err.setClassName(typeName);
-  // Gated mode: SystemExit thrown by native modules (sys.exit) is the
-  // host's termination handle, exactly like the exit() intrinsic - script
-  // catch blocks cannot intercept it (only finally blocks run), while the
-  // uncaught path keeps the .code exit-code contract.
-  if (vm != nullptr && typeName != nullptr && strcmp(typeName, "SystemExit") == 0 && vm->CapabilityGateEnabled()) {
-    err.setUncatchable(true);
+  state->pendingErrorTypeNameOwned = info->typeName != nullptr ? info->typeName : "";
+  state->pendingErrorMsgOwned = info->msg != nullptr ? info->msg : "";
+  state->pendingErrorTypeName = info->typeName != nullptr ? state->pendingErrorTypeNameOwned.c_str() : nullptr;
+  state->pendingErrorMsg = state->pendingErrorMsgOwned.c_str();
+  state->pendingErrorAttrs.clear();
+  if (info->attrCount <= 0) {
+    return;
   }
-  for (int i = 0; i < attrCount; ++i) {
-    if (attrNames == nullptr || attrValues == nullptr || attrNames[i] == nullptr) {
+  for (int i = 0; i < info->attrCount; ++i) {
+    if (info->attrNames == nullptr || info->attrValues == nullptr || info->attrNames[i] == nullptr) {
       continue;
     }
-    const LangSlot &v = attrValues[i];
+    const LangSlot &v = info->attrValues[i];
     switch (v.type) {
       case LANG_SLOT_INT: {
-        err.setExtAttr(attrNames[i], ExceptionAttrValue::FromInt(v.value.intVal));
+        state->pendingErrorAttrs.emplace_back(info->attrNames[i], ExceptionAttrValue::FromInt(v.value.intVal));
         break;
       }
       case LANG_SLOT_FLOAT: {
-        err.setExtAttr(attrNames[i], ExceptionAttrValue::FromFloat(v.value.floatVal));
+        state->pendingErrorAttrs.emplace_back(info->attrNames[i], ExceptionAttrValue::FromFloat(v.value.floatVal));
         break;
       }
       case LANG_SLOT_STRING: {
-        err.setExtAttr(attrNames[i], ExceptionAttrValue::FromStr(v.value.strVal != nullptr ? v.value.strVal : ""));
+        state->pendingErrorAttrs.emplace_back(
+          info->attrNames[i],
+          ExceptionAttrValue::FromStr(v.value.strVal != nullptr ? std::string(v.value.strVal) : std::string()));
         break;
       }
       default: {
@@ -2097,7 +2191,66 @@ static void ApiThrowTypedErrorEx(LangModuleApi *api, const char *typeName, const
       }
     }
   }
-  throw err;
+}
+
+// Query and consume the pending report (see lang_module.h PendingError).
+// The filled-out strings are thread_local copies and stay readable until
+// the next PendingError call or VM call entry on this thread; the attr
+// arrays follow the same window. Consuming clears the report even when
+// out is nullptr, so a later PendingError call returns false.
+static bool ApiPendingError(LangModuleApi *api, LangErrorInfo *out) {
+  auto *state = ModuleApiState::From(api);
+  if (state->pendingErrorMsg == nullptr && state->pendingErrorTypeName == nullptr) {
+    return false;
+  }
+  if (out != nullptr) {
+    out->structSize = sizeof(LangErrorInfo);
+    // The consumed report's strings must stay readable after ClearPendingError
+    // empties the state's owned storage: hand out copies held in thread_local
+    // storage, alive until the next PendingError call or VM call entry on
+    // this thread (same stability window as the attr arrays below).
+    static thread_local std::string pendingTypeNameCopy;
+    static thread_local std::string pendingMsgCopy;
+    pendingTypeNameCopy = state->pendingErrorTypeNameOwned;
+    pendingMsgCopy = state->pendingErrorMsgOwned;
+    out->typeName = state->pendingErrorTypeName != nullptr ? pendingTypeNameCopy.c_str() : nullptr;
+    out->msg = pendingMsgCopy.c_str();
+    // Present the owned attr storage through borrowed parallel arrays; the
+    // static vectors keep the names alive until the next call entry.
+    static thread_local std::vector<const char *> pendingAttrNamePtrs;
+    static thread_local std::vector<LangSlot> pendingAttrSlots;
+    pendingAttrNamePtrs.clear();
+    pendingAttrSlots.clear();
+    for (const auto &attr : state->pendingErrorAttrs) {
+      pendingAttrNamePtrs.push_back(attr.first.c_str());
+      const ExceptionAttrValue &v = attr.second;
+      LangSlot slot = {};
+      if (v.kind == ExceptionAttrValue::INT) {
+        slot.type = LANG_SLOT_INT;
+        slot.value.intVal = v.intVal;
+      } else if (v.kind == ExceptionAttrValue::FLOAT) {
+        slot.type = LANG_SLOT_FLOAT;
+        slot.value.floatVal = v.floatVal;
+      } else {
+        // The attr string must outlive the consumer's read: hand out a
+        // heap copy tracked in the call-scope string set, same lifetime
+        // discipline as MakeString handouts.
+        char *copy = static_cast<char *>(malloc(v.strVal.size() + 1));
+        memcpy(copy, v.strVal.c_str(), v.strVal.size());
+        copy[v.strVal.size()] = '\0';
+        slot.type = LANG_SLOT_STRING;
+        slot.value.strVal = copy;
+        slot.strLen = v.strVal.size();
+        s_langSlotOwnedStrings.insert(copy);
+      }
+      pendingAttrSlots.push_back(slot);
+    }
+    out->attrNames = pendingAttrNamePtrs.data();
+    out->attrValues = pendingAttrSlots.data();
+    out->attrCount = static_cast<int>(pendingAttrSlots.size());
+  }
+  state->ClearPendingError();
+  return true;
 }
 
 // ========== Event loop handle layer (LangLoopApi) ==========
@@ -2680,13 +2833,13 @@ static bool CapabilityCheckGranted(VM *vm, const CapabilityKind kind, const std:
 static bool CapabilityArgsToStrings(LangModuleApi *api, const LangSlot *args, int argc, std::string &cap,
                                     std::string &resource) {
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
-    api->ThrowTypedError(api, "TypeError", "capability functions require (cap: str, resource: str = void)");
+    RaiseErr(api, "TypeError", "capability functions require (cap: str, resource: str = void)");
     return false;
   }
   cap = std::string(args[0].value.strVal, args[0].strLen);
   if (argc >= 2) {
     if (args[1].type != LANG_SLOT_STRING) {
-      api->ThrowTypedError(api, "TypeError", "capability resource must be a string");
+      RaiseErr(api, "TypeError", "capability resource must be a string");
       return false;
     }
     resource = std::string(args[1].value.strVal, args[1].strLen);
@@ -2703,7 +2856,7 @@ static LangSlot CapabilityQueryFn(LangModuleApi *api, void *data, const LangSlot
   auto *vm = ApiVm(api);
   CapabilityKind kind;
   if (!CapabilityKindFromName(cap, kind)) {
-    api->ThrowTypedError(api, "ValueError", ("capability.query: unknown capability '" + cap + "'").c_str());
+    RaiseErr(api, "ValueError", ("capability.query: unknown capability '" + cap + "'").c_str());
     return api->MakeVoid(api);
   }
   return api->MakeBool(api, CapabilityCheckGranted(vm, kind, resource) ? 1 : 0);
@@ -2718,7 +2871,7 @@ static LangSlot CapabilityRequestFn(LangModuleApi *api, void *data, const LangSl
   auto *vm = ApiVm(api);
   CapabilityKind kind;
   if (!CapabilityKindFromName(cap, kind)) {
-    api->ThrowTypedError(api, "ValueError", ("capability.request: unknown capability '" + cap + "'").c_str());
+    RaiseErr(api, "ValueError", ("capability.request: unknown capability '" + cap + "'").c_str());
     return api->MakeVoid(api);
   }
   const CapabilityPolicy policy = vm->SnapshotCapabilityPolicy();
@@ -2741,7 +2894,7 @@ static LangSlot CapabilityRevokeFn(LangModuleApi *api, void *data, const LangSlo
   auto *vm = ApiVm(api);
   CapabilityKind kind;
   if (!CapabilityKindFromName(cap, kind)) {
-    api->ThrowTypedError(api, "ValueError", ("capability.revoke: unknown capability '" + cap + "'").c_str());
+    RaiseErr(api, "ValueError", ("capability.revoke: unknown capability '" + cap + "'").c_str());
     return api->MakeVoid(api);
   }
   vm->RevokeCapability(kind, resource);
@@ -2768,33 +2921,32 @@ static bool RuntimeQuotaFromName(const std::string &name, RuntimeQuota &out) {
 static LangSlot CapabilitySetQuotaFn(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   auto *vm = ApiVm(api);
   if (argc < 2 || args[0].type != LANG_SLOT_STRING || args[1].type != LANG_SLOT_INT) {
-    api->ThrowTypedError(api, "TypeError", "capability.setQuota requires (kind: str, ceiling: int)");
+    RaiseErr(api, "TypeError", "capability.setQuota requires (kind: str, ceiling: int)");
     return api->MakeVoid(api);
   }
   const std::string kind = std::string(args[0].value.strVal, args[0].strLen);
   RuntimeQuota quota;
   if (!RuntimeQuotaFromName(kind, quota)) {
-    api->ThrowTypedError(
-      api, "ValueError",
-      ("capability.setQuota: unknown quota '" + kind + "' (valid kinds: output, fs, coroutines, heap)").c_str());
+    RaiseErr(api, "ValueError",
+             ("capability.setQuota: unknown quota '" + kind + "' (valid kinds: output, fs, coroutines, heap)").c_str());
     return api->MakeVoid(api);
   }
   const long long raw = args[1].value.intVal;
   if (raw < 1) {
-    api->ThrowTypedError(api, "ValueError",
-                         "capability.setQuota: the ceiling must be >= 1; unlimited is the default, not a value "
-                         "this call accepts");
+    RaiseErr(api, "ValueError",
+             "capability.setQuota: the ceiling must be >= 1; unlimited is the default, not a value "
+             "this call accepts");
     return api->MakeVoid(api);
   }
   if (raw > static_cast<long long>(std::numeric_limits<long>::max())) {
-    api->ThrowTypedError(api, "ValueError", "capability.setQuota: the ceiling is out of range");
+    RaiseErr(api, "ValueError", "capability.setQuota: the ceiling is out of range");
     return api->MakeVoid(api);
   }
   if (!vm->NarrowQuota(quota, static_cast<long>(raw))) {
-    api->ThrowTypedError(api, "ValueError",
-                         ("capability.setQuota: the ceiling can only be lowered, never raised or repeated (current " +
-                          std::to_string(vm->RuntimeQuotaCeiling(quota)) + ", 0 = unlimited)")
-                           .c_str());
+    RaiseErr(api, "ValueError",
+             ("capability.setQuota: the ceiling can only be lowered, never raised or repeated (current " +
+              std::to_string(vm->RuntimeQuotaCeiling(quota)) + ", 0 = unlimited)")
+               .c_str());
     return api->MakeVoid(api);
   }
   return api->MakeVoid(api);
@@ -2803,15 +2955,14 @@ static LangSlot CapabilitySetQuotaFn(LangModuleApi *api, void *data, const LangS
 static LangSlot CapabilityQuotaFn(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   auto *vm = ApiVm(api);
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
-    api->ThrowTypedError(api, "TypeError", "capability.quota requires (kind: str)");
+    RaiseErr(api, "TypeError", "capability.quota requires (kind: str)");
     return api->MakeVoid(api);
   }
   const std::string kind = std::string(args[0].value.strVal, args[0].strLen);
   RuntimeQuota quota;
   if (!RuntimeQuotaFromName(kind, quota)) {
-    api->ThrowTypedError(
-      api, "ValueError",
-      ("capability.quota: unknown quota '" + kind + "' (valid kinds: output, fs, coroutines, heap)").c_str());
+    RaiseErr(api, "ValueError",
+             ("capability.quota: unknown quota '" + kind + "' (valid kinds: output, fs, coroutines, heap)").c_str());
     return api->MakeVoid(api);
   }
   return api->MakeInt(api, vm->RuntimeQuotaCeiling(quota));
@@ -2919,7 +3070,7 @@ static void ApiEnforceCapability(LangModuleApi *api, const char *capability, con
     // Fail loudly instead. The query side (CheckCapability) stays lenient
     // for allow/deny-list probing.
     const std::string name = capability != nullptr ? capability : "(null)";
-    api->ThrowTypedError(api, "TypeError", ("EnforceCapability: unknown capability name '" + name + "'").c_str());
+    RaiseErr(api, "TypeError", ("EnforceCapability: unknown capability name '" + name + "'").c_str());
     return;
   }
   if (CheckCapabilityVerdict(vm, capability, resource) == 0) {
@@ -2955,12 +3106,12 @@ static LangSlot ApiGetEntryDirectory(LangModuleApi *api) {
 static LangSlot CapabilityShortenTimeoutFn(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   auto *vm = ApiVm(api);
   if (argc < 1 || args[0].type != LANG_SLOT_INT) {
-    api->ThrowTypedError(api, "TypeError", "capability.shortenTimeout requires (ms: int)");
+    RaiseErr(api, "TypeError", "capability.shortenTimeout requires (ms: int)");
     return api->MakeVoid(api);
   }
   const long long raw = args[0].value.intVal;
   if (raw < 1 || raw > static_cast<long long>(std::numeric_limits<long>::max())) {
-    api->ThrowTypedError(api, "ValueError", "capability.shortenTimeout: ms must be a positive duration");
+    RaiseErr(api, "ValueError", "capability.shortenTimeout: ms must be a positive duration");
     return api->MakeVoid(api);
   }
   vm->ShortenRunBudget(static_cast<long>(raw));
@@ -2970,16 +3121,16 @@ static LangSlot CapabilityShortenTimeoutFn(LangModuleApi *api, void *data, const
 static LangSlot CapabilitySetSliceBudgetFn(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   auto *vm = ApiVm(api);
   if (argc < 1 || args[0].type != LANG_SLOT_INT) {
-    api->ThrowTypedError(api, "TypeError", "capability.setSliceBudget requires (ms: int)");
+    RaiseErr(api, "TypeError", "capability.setSliceBudget requires (ms: int)");
     return api->MakeVoid(api);
   }
   const int ms = static_cast<int>(args[0].value.intVal);
   if (!vm->LowerSliceBudget(ms)) {
-    api->ThrowTypedError(api, "ValueError",
-                         ("capability.setSliceBudget: the slice budget can only be lowered, never raised or "
-                          "repeated (current " +
-                          std::to_string(vm->SliceBudgetMs()) + " ms, floor 1 ms)")
-                           .c_str());
+    RaiseErr(api, "ValueError",
+             ("capability.setSliceBudget: the slice budget can only be lowered, never raised or "
+              "repeated (current " +
+              std::to_string(vm->SliceBudgetMs()) + " ms, floor 1 ms)")
+               .c_str());
     return api->MakeVoid(api);
   }
   return api->MakeVoid(api);
@@ -3528,7 +3679,6 @@ void PopulateModuleApi(ModuleApiState *state, VM *vm, Object *namespaceObj) {
   api->structSize = sizeof(LangModuleApi);
   api->version = LANG_MODULE_API_VERSION;
   api->RegisterFunctions = ApiRegisterFunctions;
-  api->SetPendingError = ApiSetPendingError;
   api->MakeInt = ApiMakeInt;
   api->MakeFloat = ApiMakeFloat;
   api->MakeBool = ApiMakeBool;
@@ -3543,6 +3693,8 @@ void PopulateModuleApi(ModuleApiState *state, VM *vm, Object *namespaceObj) {
   api->Get = ApiGet;
   api->IsVmShuttingDown = ApiIsVmShuttingDown;
   api->NewFunction = ApiNewFunction;
+  api->RaiseError = ApiRaiseError;
+  api->PendingError = ApiPendingError;
   api->Iter = ApiIter;
   api->Next = ApiNext;
   api->Has = ApiHas;
@@ -3553,8 +3705,6 @@ void PopulateModuleApi(ModuleApiState *state, VM *vm, Object *namespaceObj) {
   api->RetainObject = ApiRetainObject;
   api->ReleaseObject = ApiReleaseObject;
   api->FreeFunction = ApiFreeFunction;
-  api->ThrowTypedError = ApiThrowTypedError;
-  api->ThrowTypedErrorEx = ApiThrowTypedErrorEx;
   api->ContainerKind = ApiContainerKind;
   api->CallModuleFunction = [](LangModuleApi *api, const char *moduleName, const char *funcName, const LangSlot *args,
                                int argc) -> LangSlot {
@@ -3580,6 +3730,45 @@ void PopulateModuleApi(ModuleApiState *state, VM *vm, Object *namespaceObj) {
     LangNativeFunc nativeFunc = reinterpret_cast<LangNativeFunc>(nf->func);
     auto *apiStruct = static_cast<LangModuleApi *>(nf->api);
     bool yielded = false;
+    // Nested-call pending discipline, same as ApiCallFunction: an error the
+    // module reported before this call must survive it (the nested call's
+    // entry reset would otherwise swallow it), and a failure escaping the
+    // nested call lands as the current call's pending report.
+    auto *state = ModuleApiState::From(api);
+    const char *savedTypeName = state->pendingErrorTypeName;
+    const char *savedMsg = state->pendingErrorMsg;
+    auto savedAttrs = std::move(state->pendingErrorAttrs);
+    std::string savedTypeNameOwned = std::move(state->pendingErrorTypeNameOwned);
+    std::string savedMsgOwned = std::move(state->pendingErrorMsgOwned);
+    const bool hadOuterPending = savedTypeName != nullptr || savedMsg != nullptr;
+    state->ClearPendingError();
+    struct PendingRestore {
+      ModuleApiState *state;
+      const char *typeName;
+      const char *msg;
+      std::vector<std::pair<std::string, ExceptionAttrValue>> attrs;
+      std::string typeNameOwned;
+      std::string msgOwned;
+      bool had;
+      bool failed;
+      ~PendingRestore() {
+        if (!had || failed) {
+          return;
+        }
+        state->pendingErrorTypeName = typeName;
+        state->pendingErrorMsg = msg;
+        state->pendingErrorTypeNameOwned = std::move(typeNameOwned);
+        state->pendingErrorMsgOwned = std::move(msgOwned);
+        state->pendingErrorAttrs = std::move(attrs);
+      }
+    } pendingRestore{state,
+                     savedTypeName,
+                     savedMsg,
+                     std::move(savedAttrs),
+                     std::move(savedTypeNameOwned),
+                     std::move(savedMsgOwned),
+                     hadOuterPending,
+                     false};
     // The call consumes its argument slots at call end; hand it deep copies
     // so the caller's array stays intact for reuse across calls.
     std::vector<LangSlot> ownedArgs;
@@ -3587,7 +3776,17 @@ void PopulateModuleApi(ModuleApiState *state, VM *vm, Object *namespaceObj) {
     for (int i = 0; i < argc; ++i) {
       ownedArgs.push_back(CloneLangSlotArg(args[i]));
     }
-    Slot result = vm->CallNativePublic(nativeFunc, apiStruct, nf->data, ownedArgs.data(), argc, &yielded);
+    Slot result;
+    try {
+      result = vm->CallNativePublic(nativeFunc, apiStruct, nf->data, ownedArgs.data(), argc, &yielded);
+    } catch (const Exception &e) {
+      // The nested native call's failure (its boundary raised the report or
+      // the module threw) becomes the current call's pending report; the
+      // module checks PendingError after the call.
+      pendingRestore.failed = true;
+      StashExceptionAsPending(state, e);
+      return api->MakeVoid(api);
+    }
     if (yielded) {
       return api->MakeVoid(api);
     }
@@ -3621,8 +3820,7 @@ void PopulateModuleApi(ModuleApiState *state, VM *vm, Object *namespaceObj) {
   state->receiver = namespaceObj;
   state->heapFrame = nullptr;
   state->resumeContext = nullptr;
-  state->pendingErrorTypeName = nullptr;
-  state->pendingErrorMsg = nullptr;
+  state->ClearPendingError();
 }
 
 }  // namespace vm
