@@ -565,9 +565,13 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
       int receiverChainDepth = 0;
       const ssize_t receiverChainIdx =
         objIndex == -1 ? FindSymbolInScopeChain(entityName, receiverChainCodeIndex, receiverChainDepth) : -1;
-      const bool receiverChainCapturesSlot = receiverChainIdx != -1 && receiverChainDepth > 0 &&
-                                             codes_[receiverChainCodeIndex].type != CodeClass &&
-                                             codes_[receiverChainCodeIndex].localDeclNames.count(entityName) > 0;
+      // The chain mapped the name in an enclosing non-class scope: that
+      // binding is a local of that scope and shadows a same-name module
+      // binding (the same order CompileName's read path applies).
+      const bool receiverChainMappedLocal =
+        receiverChainIdx != -1 && receiverChainDepth > 0 && codes_[receiverChainCodeIndex].type != CodeClass;
+      const bool receiverChainCapturesSlot =
+        receiverChainMappedLocal && codes_[receiverChainCodeIndex].localDeclNames.count(entityName) > 0;
       bool fwdCapturedEntity = false;
       if (objIndex == -1 && !receiverChainCapturesSlot && !IsEnclosingClassMember(entityName) &&
           CurrentCode().type == CodeFunction) {
@@ -595,7 +599,14 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
       // name (attr 'input' vs builtin input()) would otherwise win it, emit
       // a bogus LoadGlobal and NameError at runtime. The scope-chain class
       // branch below loads the member via this.attr.
-      if (!fwdCapturedEntity && objIndex == -1 && !IsEnclosingClassMember(entityName)) {
+      // A same-name module binding must not shadow an enclosing local
+      // either: when the chain mapped the receiver in an enclosing function
+      // scope, skip the global tier entirely -- the chain branch below
+      // captures that local by frame slot (or defers it), and a LoadGlobal
+      // here would silently read the module binding instead (a closure
+      // capturing a function local that a later statement re-binds read
+      // void this way whenever a same-name module binding existed).
+      if (!fwdCapturedEntity && objIndex == -1 && !receiverChainMappedLocal && !IsEnclosingClassMember(entityName)) {
         objIndex = FindGlobalSymbolIndex(entityName);
         if (objIndex != -1 && NameExpired(0, entityName)) {
           if (objIndex >= static_cast<ssize_t>(intrinsicSize_)) {
