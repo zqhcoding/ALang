@@ -8,6 +8,8 @@
 
 #include "da1_handshake.h"
 
+#include <cstdio>
+#include <cstdlib>
 #include <map>
 #include <mutex>
 #include <utility>
@@ -18,11 +20,20 @@ const char kDa1Response[] = "\x1b[?6c";
 // The ConPTY query this registry answers: ESC [ c (primary device attributes).
 const char kDa1Query[3] = {'\x1b', '[', 'c'};
 
+// Set PTY_DA1_DBG=1 to trace every response-write decision to stderr: which
+// writer fired, what it saw, and what it skipped. Captures the second-response
+// pollution timeline (which writer emitted the response ConPTY passed
+// through).
+const bool gDa1Dbg = std::getenv("PTY_DA1_DBG") != nullptr;
+
 struct Da1Entry {
-  std::shared_ptr<std::atomic<bool>> cancel;  // stops the startup burst
-  HANDLE pipe = nullptr;                      // registry-owned duplicate of the pty input pipe
-  char tail[2] = {0, 0};                      // trailing bytes of the previous output chunk
-  int tailLen = 0;                            // 0..2; carries a query split across two reads
+  HANDLE pipe = nullptr;  // registry-owned duplicate of the pty input pipe
+  char tail[2] = {0, 0};  // trailing bytes of the previous output chunk
+  int tailLen = 0;        // 0..2; carries a query split across two reads
+  // ConPTY consumes only the first DA1 response; every later one passes
+  // through into the child's console input buffer as raw keystroke bytes.
+  // The entry answers at most once (see da1_handshake.h).
+  bool answered = false;
 };
 
 std::mutex g_mutex;
@@ -30,14 +41,17 @@ std::map<void *, Da1Entry> g_entries;
 
 }  // namespace
 
-void Da1Register(void *key, void *pipeDup, std::shared_ptr<std::atomic<bool>> cancel) {
+void Da1Register(void *key, void *pipeDup) {
   std::lock_guard<std::mutex> lock(g_mutex);
   Da1Entry &e = g_entries[key];
-  e.cancel = std::move(cancel);
   e.pipe = static_cast<HANDLE>(pipeDup);
   e.tail[0] = 0;
   e.tail[1] = 0;
   e.tailLen = 0;
+  e.answered = false;
+  if (gDa1Dbg) {
+    std::fprintf(stderr, "[DA1] register key=%p\n", key);
+  }
 }
 
 void Da1Unregister(void *key) {
@@ -48,62 +62,15 @@ void Da1Unregister(void *key) {
     if (it == g_entries.end()) {
       return;
     }
-    if (it->second.cancel) {
-      it->second.cancel->store(true, std::memory_order_relaxed);
-    }
     pipe = it->second.pipe;
     g_entries.erase(it);
   }
+  if (gDa1Dbg) {
+    std::fprintf(stderr, "[DA1] unregister key=%p\n", key);
+  }
   if (pipe != nullptr) {
     CloseHandle(pipe);
   }
-}
-
-void Da1CancelBurst(void *key) {
-  std::lock_guard<std::mutex> lock(g_mutex);
-  auto it = g_entries.find(key);
-  if (it != g_entries.end() && it->second.cancel) {
-    it->second.cancel->store(true, std::memory_order_relaxed);
-  }
-}
-
-bool Da1BurstTick(void *key) {
-  HANDLE pipe = nullptr;
-  {
-    std::lock_guard<std::mutex> lock(g_mutex);
-    auto it = g_entries.find(key);
-    if (it == g_entries.end() || !it->second.cancel) {
-      return false;
-    }
-    if (it->second.cancel->load(std::memory_order_relaxed)) {
-      return false;
-    }
-    // Duplicate under the registry lock: the unregister path closes the
-    // registry's handle right after removing the entry, and Windows recycles
-    // handle values immediately, so writing through the raw value outside
-    // the lock can land in an unrelated object. The private duplicate stays
-    // valid until we close it ourselves; only the copy (non-blocking) runs
-    // under the lock, never the WriteFile.
-    if (it->second.pipe != nullptr) {
-      HANDLE dup = nullptr;
-      if (DuplicateHandle(GetCurrentProcess(), static_cast<HANDLE>(it->second.pipe), GetCurrentProcess(), &dup, 0,
-                          FALSE, DUPLICATE_SAME_ACCESS)) {
-        pipe = dup;
-      }
-    }
-  }
-  // The write stays OUTSIDE the registry mutex: a WriteFile into ConPTY's
-  // input pipe can block on backpressure (the child has not started reading
-  // console input yet), and holding the registry mutex across that wait
-  // would freeze every user write parking on the same mutex. User writes
-  // cancel the burst under the mutex before writing keystrokes, so a burst
-  // response that races user data is bounded to this one in-flight write.
-  if (pipe != nullptr) {
-    DWORD written = 0;
-    WriteFile(pipe, kDa1Response, sizeof(kDa1Response) - 1, &written, nullptr);
-    CloseHandle(pipe);
-  }
-  return true;
 }
 
 bool Da1OnOutputChunk(void *key, const char *buf, int n) {
@@ -171,33 +138,34 @@ bool Da1OnOutputChunk(void *key, const char *buf, int n) {
   }
 
   if (hits > 0) {
+    // The pty answers at most once: ConPTY consumes the first response and
+    // passes every later one through into the child's input buffer. Later
+    // hits write nothing.
+    const bool firstAnswer = !e.answered;
+    e.answered = true;
     HANDLE pipe = nullptr;
-    // The answer writes stay OUTSIDE the registry mutex (same backpressure
-    // deadlock as Da1BurstTick): a WriteFile into a full ConPTY input pipe
-    // must not pin the mutex every user write parks on. Duplicate the
-    // handle under the lock; a concurrent unregister may close the
-    // registry's copy as soon as the entry is erased, and the raw value
-    // would then be reusable by an unrelated object.
-    if (e.pipe != nullptr) {
+    // The answer write stays OUTSIDE the registry mutex (backpressure: a
+    // WriteFile into a full ConPTY input pipe must not pin the mutex every
+    // user write parks on). Duplicate the handle under the lock; a
+    // concurrent unregister may close the registry's copy as soon as the
+    // entry is erased, and the raw value would then be reusable by an
+    // unrelated object.
+    if (firstAnswer && e.pipe != nullptr) {
       HANDLE dup = nullptr;
       if (DuplicateHandle(GetCurrentProcess(), static_cast<HANDLE>(e.pipe), GetCurrentProcess(), &dup, 0, FALSE,
                           DUPLICATE_SAME_ACCESS)) {
         pipe = dup;
       }
     }
-    if (e.cancel != nullptr) {
-      // The deterministic answer is out: remaining blind burst writes
-      // would only risk landing next to user keystrokes inside ConPTY's
-      // input parser.
-      e.cancel->store(true, std::memory_order_relaxed);
-    }
     lock.unlock();
     if (pipe != nullptr) {
-      for (int i = 0; i < hits; ++i) {
-        DWORD written = 0;
-        WriteFile(pipe, kDa1Response, sizeof(kDa1Response) - 1, &written, nullptr);
-      }
+      DWORD written = 0;
+      WriteFile(pipe, kDa1Response, sizeof(kDa1Response) - 1, &written, nullptr);
       CloseHandle(pipe);
+    }
+    if (gDa1Dbg) {
+      std::fprintf(stderr, "[DA1] query key=%p hits=%d firstAnswer=%d wrote=%d\n", key, hits, (int)firstAnswer,
+                   (int)(pipe != nullptr));
     }
   }
   return hits > 0;

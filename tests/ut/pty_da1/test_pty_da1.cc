@@ -1,13 +1,13 @@
 // Unit tests for the ConPTY DA1 handshake registry (modules/pty/da1_handshake.cc).
 //
-// Background: ConPTY does not deliver pty input to the child until the
-// terminal host answers its device-attributes query. The historical
-// implementation answered blindly (10 x 100ms burst after spawn); under load
-// every answer landed outside that window and the child never received any
-// input. These tests pin the replacement: a DA1 query (ESC[c) observed in the
-// pty OUTPUT stream - including a query split across two read chunks - is
-// answered once (ESC[?6c) on the pty input pipe, and the blind burst is
-// stopped once the query-driven answer is out.
+// Contract: a DA1 query (ESC[c) observed in the pty OUTPUT stream - including
+// a query split across two read chunks - is answered exactly once (ESC[?6c)
+// on the pty input pipe. ConPTY consumes only the first response and passes
+// every later one through into the child's console input buffer as raw
+// keystroke bytes, so a second answer is always pollution; the registry
+// answers at most once per pty. The blind startup burst this module used to
+// run is removed (its post-parser writes were the pollution source); there
+// is no burst API anymore.
 //
 // Each case registers a fresh anonymous pipe pair as the "pty input pipe":
 // the registry writes through the write end, the test asserts on the bytes
@@ -23,10 +23,8 @@
 
 #include "../../../modules/pty/da1_handshake.h"
 
-#include <atomic>
 #include <cstdio>
 #include <cstring>
-#include <memory>
 #include <string>
 
 static int g_failures = 0;
@@ -44,7 +42,6 @@ static const char kDa1Response[] = "\x1b[?6c";
 // A registered pipe pair keyed by a unique stack address per case.
 struct Fixture {
   HANDLE readEnd = nullptr;
-  std::shared_ptr<std::atomic<bool>> cancel;
   void *key = nullptr;
 
   explicit Fixture(int id) {
@@ -54,9 +51,8 @@ struct Fixture {
     sa.lpSecurityDescriptor = nullptr;
     HANDLE writeEnd = nullptr;
     CHECK(CreatePipe(&readEnd, &writeEnd, &sa, 0));
-    cancel = std::make_shared<std::atomic<bool>>(false);
     key = &id;  // unique per case (each case has its own stack slot)
-    Da1Register(key, writeEnd, cancel);
+    Da1Register(key, writeEnd);
   }
   ~Fixture() { Da1Unregister(key); }
 };
@@ -121,56 +117,36 @@ static void TestUnregisteredKeyIsSafe() {
   int unused = 0;
   void *key = &unused;
   CHECK(!Da1OnOutputChunk(key, "\x1b[c", 3));
-  CHECK(!Da1BurstTick(key));
-  Da1CancelBurst(key);
   Da1Unregister(key);  // double unregister must not crash either
   CHECK(true);
 }
 
-static void TestTwoQueriesTwoAnswers() {
+static void TestTwoQueriesOneAnswer() {
+  // Two query hits in one chunk: ConPTY consumes only the first response;
+  // the registry answers exactly once (a second answer would pass through
+  // into the child's input buffer as raw bytes).
   Fixture fx(6);
   const char chunk[] = "\x1b[cA\x1b[c";
   CHECK(Da1OnOutputChunk(fx.key, chunk, (int)sizeof(chunk) - 1));
   std::string got = DrainReadable(fx.readEnd);
-  CHECK(got.size() == 10);  // ESC [ ? 6 c -> 5 bytes per answer
-  CHECK(got == std::string(kDa1Response) + kDa1Response);
+  CHECK(got == kDa1Response);  // exactly one 5-byte answer
 }
 
-static void TestAnswerStopsTheBurst() {
+static void TestSecondQuerySuppressed() {
+  // A later query hit (a re-emit, or a child query) must not produce a
+  // second response: it would pass through ConPTY's consumed handshake gate.
   Fixture fx(7);
   CHECK(Da1OnOutputChunk(fx.key, "\x1b[c", 3));
-  CHECK(fx.cancel->load());
-  DrainReadable(fx.readEnd);
-  CHECK(!Da1BurstTick(fx.key));  // burst worker must stop after the answer
+  CHECK(DrainReadable(fx.readEnd) == kDa1Response);
+  CHECK(Da1OnOutputChunk(fx.key, "xx\x1b[cyy", 7));
   CHECK(DrainReadable(fx.readEnd).empty());
-}
-
-static void TestBurstTickWritesWhileArmed() {
-  Fixture fx(8);
-  CHECK(!fx.cancel->load());
-  CHECK(Da1BurstTick(fx.key));
-  CHECK(DrainReadable(fx.readEnd) == kDa1Response);
-  CHECK(Da1BurstTick(fx.key));  // the burst repeats until cancelled
-  CHECK(DrainReadable(fx.readEnd) == kDa1Response);
-}
-
-static void TestCancelBurstStopsTicks() {
-  Fixture fx(9);
-  Da1CancelBurst(fx.key);
-  CHECK(fx.cancel->load());
-  CHECK(!Da1BurstTick(fx.key));
-  CHECK(DrainReadable(fx.readEnd).empty());
-  // Query-driven answering stays armed after a burst cancel (user input
-  // flowing must not disable answering of later child queries).
-  CHECK(Da1OnOutputChunk(fx.key, "\x1b[c", 3));
-  CHECK(DrainReadable(fx.readEnd) == kDa1Response);
 }
 
 static void TestTailDoesNotDoubleCount() {
   // The 3-byte query cannot fit inside the 2-byte tail, so a match found
   // must consume at least one byte of the new chunk - a chunk boundary
   // must never turn one query into two answers.
-  Fixture fx(10);
+  Fixture fx(8);
   CHECK(!Da1OnOutputChunk(fx.key, "\x1b[", 2));
   CHECK(Da1OnOutputChunk(fx.key, "c", 1));
   CHECK(DrainReadable(fx.readEnd) == kDa1Response);  // exactly one answer
@@ -183,13 +159,11 @@ int main() {
   TestQuerySplitTwoByteTail();
   TestResponseEchoIsNotAQuery();
   TestUnregisteredKeyIsSafe();
-  TestTwoQueriesTwoAnswers();
-  TestAnswerStopsTheBurst();
-  TestBurstTickWritesWhileArmed();
-  TestCancelBurstStopsTicks();
+  TestTwoQueriesOneAnswer();
+  TestSecondQuerySuppressed();
   TestTailDoesNotDoubleCount();
   if (g_failures == 0) {
-    std::printf("PASS: pty_da1 handshake registry (%d cases)\n", 11);
+    std::printf("PASS: pty_da1 handshake registry (%d cases)\n", 9);
     return 0;
   }
   std::printf("FAILED: pty_da1 handshake registry, %d check(s) failed\n", g_failures);

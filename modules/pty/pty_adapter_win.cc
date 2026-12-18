@@ -138,33 +138,6 @@ static void TerminateChild(LangModuleApi *api, void *obj) {
   api->SetAttr(api, obj, "__childPid", api->MakeInt(-1));
 }
 
-// ========== Startup DA1 response burst (fallback) ==========
-
-// Burst worker state. Owned exclusively by the work queue (allocated in
-// PtySpawn, deleted in Da1BurstWorker). The registry (da1_handshake) owns
-// the pipe and the cancel flag; the worker only keeps its own cancel copy
-// so a pty closed (or even a handle value reused by a later spawn) stops
-// this burst instead of redirecting it.
-struct Da1BurstWorkerCtx {
-  void *key = nullptr;  // registry key: the ORIGINAL inWrite handle value
-  std::shared_ptr<std::atomic<bool>> cancel;
-};
-
-// Fallback for the window before the host reads any output: write the DA1
-// response once per ~100ms tick over ~1s after spawn. The deterministic
-// path is query-driven - the output read path answers any DA1 query it
-// sees (Da1OnOutputChunk) - and it stops this burst as soon as it fires.
-static void Da1BurstWorker(void *ctx) {
-  auto *w = static_cast<Da1BurstWorkerCtx *>(ctx);
-  for (int i = 0; i < 10; ++i) {
-    Sleep(100);
-    if (w->cancel->load(std::memory_order_relaxed) || !Da1BurstTick(w->key)) {
-      break;
-    }
-  }
-  delete w;
-}
-
 // ========== PtySpawn ==========
 
 LangSlot PtySpawn(LangModuleApi *api, LangSlot *args, int argc) {
@@ -302,30 +275,20 @@ LangSlot PtySpawn(LangModuleApi *api, LangSlot *args, int argc) {
   DeleteProcThreadAttributeList(si.lpAttributeList);
   free(si.lpAttributeList);
 
-  // ConPTY arms its input parser for DA1 responses some time after spawn
-  // and discards everything written before that, so the response must be
-  // delivered after the parser is up. Two mechanisms cover both timing
-  // extremes:
-  //   - query-driven (deterministic): the output read path answers any DA1
-  //     query (ESC[c) it sees in the stream, so the response lands exactly
-  //     when ConPTY shows the query - see Da1OnOutputChunk.
-  //   - a short blind burst on a worker thread (~1s) as the fallback for
-  //     the window before the host reads output at all.
-  // The registry writes through its own duplicate of the input pipe, so
-  // PtyClose may close the original at any time; PtyWrite and the
-  // query-driven answer both cancel the burst via the shared flag.
+  // DA1 handshake (query-driven only). Conhost builds differ: some emit the
+  // DA1 query (ESC[c) into the output stream at first client attach, some
+  // never emit it. The read path answers a query at most once per pty
+  // (Da1OnOutputChunk); an unanswered pty is correct on the never-query
+  // builds - their input path opens on client attach, and any response they
+  // did not ask for passes through into the child's console input buffer as
+  // raw bytes (the ESC[?6c pollution that shadowed injected keys). The blind
+  // startup burst this module used to write is gone for exactly that reason:
+  // it cannot know whether a write lands before or after the parser arms,
+  // and every post-arm write is child-visible pollution.
   {
     HANDLE pipeDup = nullptr;
     if (DuplicateHandle(GetCurrentProcess(), inWrite, GetCurrentProcess(), &pipeDup, 0, FALSE, DUPLICATE_SAME_ACCESS)) {
-      auto *w = new Da1BurstWorkerCtx();
-      w->key = inWrite;
-      w->cancel = std::make_shared<std::atomic<bool>>(false);
-      Da1Register(inWrite, pipeDup, w->cancel);
-      BlockingWorkQueue::Instance().Submit({
-        .func = Da1BurstWorker,
-        .ctx = w,
-        .onComplete = nullptr,
-      });
+      Da1Register(inWrite, pipeDup);
     }
   }
 
@@ -393,12 +356,6 @@ LangSlot PtyWrite(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeInt(0);
   }
 
-  // A user write means input delivery is already flowing: stop the startup
-  // DA1 burst so its late responses cannot race the keystrokes inside
-  // ConPTY's input parser (a key written next to a late DA1 response can be
-  // swallowed). Query-driven answering stays armed, so later DA1 queries
-  // from the child still get answered.
-  //
   // The swallow window is broader than DA1: any sustained child output can
   // drop input bytes before they ever become console input records (measured
   // ~25% loss per injected key against a 50fps repaint storm, reproducible
@@ -408,7 +365,6 @@ LangSlot PtyWrite(LangModuleApi *api, LangSlot *args, int argc) {
   // cannot close it; there is no in-process detection or recovery (the write
   // always reports success, no ACK channel exists). Downstream TUI harnesses
   // that need lossless injection must apply an application-level ack+retry.
-  Da1CancelBurst(inWrite);
 
   size_t total = 0;
   while (total < len) {
