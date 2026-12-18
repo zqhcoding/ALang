@@ -795,6 +795,11 @@ class Compiler {
       // A live binding (re-created after an earlier block expired the name,
       // or a fresh one) is authoritative: a stale expiry must not gate reads.
       expiredNamesByCode_[CurrentCodeIndex()].erase(pool[static_cast<size_t>(symIdx)]);
+      // The binding this registration creates is the one forward-local
+      // captures of this name have been waiting for: rewrite their
+      // RuntimeLookup records to a slot-based capture before anything else
+      // can observe them.
+      ResolveForwardCapturedSlots(pool[static_cast<size_t>(symIdx)], symIdx);
     }
     if (blockOwnedScopes_.empty()) {
       return;
@@ -1030,6 +1035,50 @@ class Compiler {
     auto it = captureNamesByCode_.find(codeIndex);
     return it != captureNamesByCode_.end() && it->second.count(name) > 0;
   }
+
+  // Forward-local captures waiting for their defining binding to compile.
+  // A closure reading a name the enclosing body assigns LATER registers
+  // here (keyed by the defining code): no slot exists at capture time, so
+  // the record stays RuntimeLookup and the runtime name search would bind
+  // whichever same-name pool entry it finds first -- under block scoping a
+  // re-bound name has several entries and the search picks an earlier
+  // block's dead slot, leaving the closure reading void. When the later
+  // assignment compiles and creates the binding, ResolveForwardCapturedSlots
+  // rewrites the waiting records to EnclosingLocal on that slot.
+  struct PendingForwardCapture {
+    std::string name;
+    size_t closureCodeIndex;
+    size_t recordIndex;
+  };
+  std::unordered_map<size_t, std::vector<PendingForwardCapture>> pendingForwardCapturesByCode_;
+
+  void ResolveForwardCapturedSlots(const std::string &name, ssize_t slotIdx) {
+    auto iter = pendingForwardCapturesByCode_.find(CurrentCodeIndex());
+    if (iter == pendingForwardCapturesByCode_.end() || slotIdx < 0) {
+      return;
+    }
+    auto &pending = iter->second;
+    for (size_t k = 0; k < pending.size();) {
+      if (pending[k].name != name) {
+        ++k;
+        continue;
+      }
+      auto &closureCode = codes_[pending[k].closureCodeIndex];
+      if (pending[k].recordIndex < closureCode.freeVarSources.size()) {
+        closureCode.freeVarSources[pending[k].recordIndex] =
+          CaptureSource{CaptureSourceKind::EnclosingLocal, static_cast<uint32_t>(slotIdx)};
+      }
+      pending.erase(pending.begin() + static_cast<ptrdiff_t>(k));
+    }
+    if (pending.empty()) {
+      pendingForwardCapturesByCode_.erase(iter);
+    }
+  }
+
+  // Drops a code's unresolved forward-capture registrations at its compile
+  // end: a name the body never binds leaves its records as RuntimeLookup,
+  // which the runtime resolves as before, and nothing leaks across codes.
+  void ClearPendingForwardCaptures(size_t codeIndex) { pendingForwardCapturesByCode_.erase(codeIndex); }
 
   size_t SnapshotCapturedSlots() {
     auto iter = captureLogByCode_.find(CurrentCodeIndex());

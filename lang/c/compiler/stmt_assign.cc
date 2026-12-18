@@ -1779,6 +1779,10 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
     // Snapshot free variables for this function
     codes_[codeStack_.top()].freeVarNames = std::move(CurrentOuterScopeSymbols());
     codes_[codeStack_.top()].freeVarSources = std::move(CurrentOuterScopeSources());
+    // Every binding this body was going to create has compiled: whatever
+    // forward captures stayed unresolved (the body never binds the name)
+    // keep their runtime lookup records and must not fire for a later code.
+    ClearPendingForwardCaptures(codeStack_.top());
     outerScopeSymbolVec_.pop_back();
     outerScopeSymbolIndex_.pop_back();
     outerScopeSourceVec_.pop_back();

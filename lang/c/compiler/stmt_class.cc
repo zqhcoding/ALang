@@ -912,6 +912,10 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
         // Snapshot free variables for this method
         codes_[methodCodeIdx].freeVarNames = std::move(CurrentOuterScopeSymbols());
         codes_[methodCodeIdx].freeVarSources = std::move(CurrentOuterScopeSources());
+        // Every binding this method body was going to create has compiled:
+        // unresolved forward captures keep their runtime lookup records and
+        // must not fire for a later code.
+        ClearPendingForwardCaptures(methodCodeIdx);
         outerScopeSymbolVec_.pop_back();
         outerScopeSymbolIndex_.pop_back();
         outerScopeSourceVec_.pop_back();
@@ -1056,6 +1060,9 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
 
       codes_[methodCodeIdx].freeVarNames = std::move(CurrentOuterScopeSymbols());
       codes_[methodCodeIdx].freeVarSources = std::move(CurrentOuterScopeSources());
+      // Unresolved forward captures of this accessor body keep their runtime
+      // lookup records and must not fire for a later code.
+      ClearPendingForwardCaptures(methodCodeIdx);
       outerScopeSymbolVec_.pop_back();
       outerScopeSymbolIndex_.pop_back();
       outerScopeSourceVec_.pop_back();

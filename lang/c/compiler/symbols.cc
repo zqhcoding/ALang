@@ -273,6 +273,27 @@ void Compiler::PropagateFreeVar(const std::string &name, int foundDepth, ssize_t
       if (chainPos < scopeChain.size()) {
         captureNamesByCode_[scopeChain[chainPos]].insert(name);
       }
+      // The direct descendant scope (foundDepth + 1) holds the RuntimeLookup
+      // record the runtime name search would consume. Register it with the
+      // defining code: when the later assignment compiles and creates the
+      // binding, its registration rewrites this record to a slot-based
+      // capture instead of leaving an ambiguous by-name search alive (a
+      // re-bound block-scoped name has several same-name pool entries and
+      // the search picks an earlier block's dead slot).
+      const size_t descendantPos = scopeChain.size() - 2 - static_cast<size_t>(foundDepth);
+      const size_t descendantScope = static_cast<size_t>(foundDepth) + 1;
+      if (chainPos < scopeChain.size() && descendantPos < scopeChain.size() &&
+          descendantScope < outerScopeSymbolIndex_.size()) {
+        auto &descendantIndexMap = outerScopeSymbolIndex_[descendantScope];
+        auto descIter = descendantIndexMap.find(name);
+        if (descIter != descendantIndexMap.end()) {
+          // Keyed by the DEFINING code (the code whose later assignment
+          // creates the binding); the value points at the descendant
+          // closure's record to rewrite.
+          pendingForwardCapturesByCode_[scopeChain[chainPos]].push_back(
+            {name, scopeChain[descendantPos], static_cast<size_t>(descIter->second)});
+        }
+      }
       continue;
     }
     CaptureSource src;

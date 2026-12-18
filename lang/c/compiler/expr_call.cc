@@ -551,14 +551,26 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
           RejectMaybeUnassignedRead(entityName, funcNameExpr->lineStart, funcNameExpr->columnStart, 1);
         }
       }
-      // Forward-local capture: an entity an enclosing function
-      // assigns later in its body is a parent local regardless of statement
-      // order -- same rule as CompileName's read path, and the capture
-      // precedes the module tier so the parent local shadows a same-name
-      // module binding. The upvalue aliases the parent's frame slot; the
-      // slot is filled when the assignment executes.
+      // Scope-chain hit first (the same order CompileName's read path
+      // applies): a name an enclosing scope currently maps captures by
+      // frame slot. The forward-local path below is only for names no
+      // enclosing scope maps yet -- the enclosing body assigns them later
+      // in its body, so the capture precedes the module tier and the
+      // parent local shadows a same-name module binding. Taking the
+      // forward path for a mapped name would bind by NAME at closure
+      // creation, and a re-bound block-scoped name has several same-name
+      // pool entries: the runtime search picks an earlier block's dead
+      // slot and the closure reads void.
+      size_t receiverChainCodeIndex = 0;
+      int receiverChainDepth = 0;
+      const ssize_t receiverChainIdx =
+        objIndex == -1 ? FindSymbolInScopeChain(entityName, receiverChainCodeIndex, receiverChainDepth) : -1;
+      const bool receiverChainCapturesSlot = receiverChainIdx != -1 && receiverChainDepth > 0 &&
+                                             codes_[receiverChainCodeIndex].type != CodeClass &&
+                                             codes_[receiverChainCodeIndex].localDeclNames.count(entityName) > 0;
       bool fwdCapturedEntity = false;
-      if (objIndex == -1 && !IsEnclosingClassMember(entityName) && CurrentCode().type == CodeFunction) {
+      if (objIndex == -1 && !receiverChainCapturesSlot && !IsEnclosingClassMember(entityName) &&
+          CurrentCode().type == CodeFunction) {
         int fwdDepth = FindForwardLocalDepth(entityName);
         if (fwdDepth > 0) {
           int callColLen = expr->columnEnd - expr->columnStart;
@@ -599,9 +611,9 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
         // Entity already pushed via the forward-local upvalue.
       } else if (objIndex == -1) {
         // Check scope chain for symbols from outer scopes (e.g., module imports in parent function)
-        size_t foundCodeIndex;
-        int depth;
-        auto scopeChainIndex = FindSymbolInScopeChain(entityName, foundCodeIndex, depth);
+        const auto scopeChainIndex = receiverChainIdx;
+        size_t foundCodeIndex = receiverChainCodeIndex;
+        int depth = receiverChainDepth;
         if (scopeChainIndex != -1 && depth > 0) {
           // Check if the found scope is a class -- class attributes are on the object instance,
           // accessible via this.attr, not as upvalues (init frame is temporary and destroyed).
