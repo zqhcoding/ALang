@@ -51,7 +51,16 @@ ALLOC_TRACE_MS=""
 # observation held the gate for 39+ minutes). ASan runs get more headroom
 # (the sanitizer multiplies the churn cases' cost); AL_MEM_SUITE_BUDGET
 # overrides for local experiments.
+#
+# The bigstring_container_churn case runs the json stringify/parse pipeline
+# several-fold slower on the Linux hosts than on the macOS development host
+# (measured 263-264s vs 85s at the same commit, verdict clean - the workload
+# is host-speed-bound, not leak-bound; the Windows runner widens its budget
+# for the same reason). Linux gets the correspondingly wider release budget.
 CASE_BUDGET="240"
+if [ "$(uname -s)" = "Linux" ]; then
+  CASE_BUDGET="480"
+fi
 if grep -iq '^ENABLE_ASAN:BOOL=ON' "$PROJECT_ROOT/build/CMakeCache.txt" 2>/dev/null; then
   CASE_BUDGET="600"
   MONITOR_ARGS=(--verdict-mode asan)

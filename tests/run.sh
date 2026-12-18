@@ -1067,6 +1067,25 @@ run_test_round() {
                         fi
                     fi
                     if [ -z "$OPENSSL_INC_DIR" ]; then
+                        # Follow the main build: CMakeCache.txt records the
+                        # resolved OpenSSL include dir and library path from
+                        # find_package, so a host whose OpenSSL lives outside
+                        # the pkg-config/default probe chain (a conda env, a
+                        # custom prefix) needs no env cooperation in the shell
+                        # that runs this suite.
+                        cacheInc="$(sed -n 's/^OPENSSL_INCLUDE_DIR:PATH=//p' "$PROJECT_ROOT/build/CMakeCache.txt" 2>/dev/null | head -1)"
+                        cacheSsl="$(sed -n 's/^OPENSSL_SSL_LIBRARY:FILEPATH=//p' "$PROJECT_ROOT/build/CMakeCache.txt" 2>/dev/null | head -1)"
+                        if [ -n "$cacheInc" ] && [ -f "$cacheInc/openssl/ssl.h" ]; then
+                            OPENSSL_INC_DIR="-I$cacheInc"
+                            if [ -n "$cacheSsl" ]; then
+                                cacheLibDir="$(dirname "$cacheSsl")"
+                                if [ -d "$cacheLibDir" ]; then
+                                    OPENSSL_LIB_DIR="-L$cacheLibDir"
+                                fi
+                            fi
+                        fi
+                    fi
+                    if [ -z "$OPENSSL_INC_DIR" ]; then
                         OPENSSL_INC_DIR="$(pkg-config --cflags-only-I openssl 2>/dev/null || true)"
                         OPENSSL_LIB_DIR="$(pkg-config --libs-only-L openssl 2>/dev/null || true)"
                     fi
