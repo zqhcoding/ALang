@@ -5,7 +5,7 @@
 #include <string>
 
 // NUL-terminated literal or buffer to a length-carried string slot.
-static LangSlot MkStr(LangModuleApi *api, const char *s) { return api->MakeString(s, strlen(s)); }
+static LangSlot MkStr(LangModuleApi *api, const char *s) { return api->MakeString(api, s, strlen(s)); }
 
 namespace {
 
@@ -392,13 +392,13 @@ bool KnownName(const std::string &name) {
 LangSlot CodecDecode(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 2 || args[0].type != LANG_SLOT_BYTES || args[1].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "codec.decode requires (bytes, str)");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   const auto *buf = static_cast<const LangBytesBuffer *>(args[0].value.ptrVal);
   std::string name(args[1].value.strVal, LangSlotStrLen(&args[1]));
   if (!KnownName(name)) {
     api->ThrowTypedError(api, "ValueError", ("codec: unknown encoding '" + name + "'").c_str());
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   std::string raw(buf->data, buf->len);
   std::string out;
@@ -418,18 +418,18 @@ LangSlot CodecDecode(LangModuleApi *api, LangSlot *args, int argc) {
   // Length-carried return: decoded text keeps embedded U+0000 bytes and the
   // slot records the true byte length (the encode side is bytes-safe as
   // well, so text with NULs round-trips through the pair).
-  return api->MakeString(out.data(), out.size());
+  return api->MakeString(api, out.data(), out.size());
 }
 
 LangSlot CodecEncode(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 2 || args[0].type != LANG_SLOT_STRING || args[1].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "codec.encode requires (str, str)");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   std::string name(args[1].value.strVal, LangSlotStrLen(&args[1]));
   if (!KnownName(name)) {
     api->ThrowTypedError(api, "ValueError", ("codec: unknown encoding '" + name + "'").c_str());
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   // Stage the payload through the VM-recorded byte length (LangSlotStrLen):
   // ALang strings carry embedded NULs and a C-string staging
@@ -482,18 +482,18 @@ LangSlot CodecEncode(LangModuleApi *api, LangSlot *args, int argc) {
   } else {
     EncodeGb18030(utf8, out);
   }
-  return api->MakeBytes(out.data(), out.size());
+  return api->MakeBytes(api, out.data(), out.size());
 }
 
 LangSlot CodecNames(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc != 0) {
     api->ThrowTypedError(api, "TypeError", "codec.names requires no arguments");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   LangSlot list = api->NewContainer(api, LANG_CONTAINER_LIST);
   const char *names[] = {"utf-8", "utf-16le", "utf-16be", "latin-1", "gb18030"};
   for (const char *n : names) {
-    api->Set(api, list, api->MakeVoid(), MkStr(api, n), LANG_SET_APPEND);
+    api->Set(api, list, api->MakeVoid(api), MkStr(api, n), LANG_SET_APPEND);
   }
   return list;
 }

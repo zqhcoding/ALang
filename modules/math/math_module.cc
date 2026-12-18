@@ -16,7 +16,7 @@ static void RegisterConst(LangModuleApi *api, const char *name, double value) {
   LangSlot slot;
   slot.type = LANG_SLOT_FLOAT;
   slot.value.floatVal = value;
-  api->Set(api, ObjSlot(api->Module(api)), api->MakeString(name, strlen(name)), slot, LANG_SET_PUT);
+  api->Set(api, ObjSlot(api->Module(api)), api->MakeString(api, name, strlen(name)), slot, LANG_SET_PUT);
 }
 
 static const LangFunctionReg kMathFunctions[] = {
@@ -103,7 +103,7 @@ AL_API int LangModuleInit(LangModuleApi *api) {
     LangSlot nanSlot;
     nanSlot.type = LANG_SLOT_FLOAT;
     nanSlot.value.floatVal = std::numeric_limits<double>::quiet_NaN();
-    api->Set(api, ObjSlot(api->Module(api)), api->MakeString("nan", strlen("nan")), nanSlot, LANG_SET_PUT);
+    api->Set(api, ObjSlot(api->Module(api)), api->MakeString(api, "nan", strlen("nan")), nanSlot, LANG_SET_PUT);
   }
 
   return 0;

@@ -63,7 +63,8 @@ struct ResumeThrow : std::runtime_error {
 std::vector<char *> g_stringCopies;
 std::vector<LangBytesBuffer *> g_bytesBuffers;
 
-LangSlot StubMakeString(const char *data, size_t len) {
+LangSlot StubMakeString(LangModuleApi *api, const char *data, size_t len) {
+  (void)api;
   char *copy = static_cast<char *>(malloc(len + 1));
   if (len > 0 && data != nullptr) {
     memcpy(copy, data, len);
@@ -77,14 +78,16 @@ LangSlot StubMakeString(const char *data, size_t len) {
   return s;
 }
 
-LangSlot StubMakeInt(int64_t v) {
+LangSlot StubMakeInt(LangModuleApi *api, int64_t v) {
+  (void)api;
   LangSlot s;
   s.type = LANG_SLOT_INT;
   s.value.intVal = v;
   return s;
 }
 
-LangSlot StubMakeVoid(void) {
+LangSlot StubMakeVoid(LangModuleApi *api) {
+  (void)api;
   LangSlot s;
   s.type = LANG_SLOT_VOID;
   return s;
@@ -105,7 +108,8 @@ void StubSet(LangModuleApi *api, LangSlot container, LangSlot key, LangSlot val,
   }
 }
 
-LangSlot StubMakeBytes(const char *data, size_t len) {
+LangSlot StubMakeBytes(LangModuleApi *api, const char *data, size_t len) {
+  (void)api;
   auto *buf = static_cast<LangBytesBuffer *>(malloc(sizeof(LangBytesBuffer) + (len > 0 ? len : 1)));
   buf->len = len;
   if (len > 0) {

@@ -23,7 +23,7 @@ static LangSlot ObjSlot(void *obj) {
 
 // NUL-terminated literal or buffer to a length-carried string slot. Lives
 // outside the platform branch so the Windows branch sees it too.
-static LangSlot MkStr(LangModuleApi *api, const char *s) { return api->MakeString(s, std::strlen(s)); }
+static LangSlot MkStr(LangModuleApi *api, const char *s) { return api->MakeString(api, s, std::strlen(s)); }
 
 namespace fs = std::filesystem;
 
@@ -77,21 +77,21 @@ static bool PathArgsHaveNul(LangModuleApi *api, const char *fn, const LangSlot *
 
 LangSlot PathJoin(LangModuleApi *api, LangSlot *args, int argc) {
   if (PathArgsHaveNul(api, "join", args, argc)) {
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   if (argc < 1) {
     api->ThrowTypedError(api, "TypeError", "join requires at least one argument");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   fs::path result;
   for (int i = 0; i < argc; ++i) {
     if (args[i].type != LANG_SLOT_STRING) {
       api->ThrowTypedError(api, "TypeError", "join arguments must be strings");
-      return api->MakeVoid();
+      return api->MakeVoid(api);
     }
     if (args[i].value.strVal[0] == '\0') {
       api->ThrowTypedError(api, "ValueError", "join: path components must not be empty");
-      return api->MakeVoid();
+      return api->MakeVoid(api);
     }
     result /= fs::path(args[i].value.strVal);
   }
@@ -101,11 +101,11 @@ LangSlot PathJoin(LangModuleApi *api, LangSlot *args, int argc) {
 // path.normalize(p) — collapse . and .., normalize separators
 LangSlot PathNormalize(LangModuleApi *api, LangSlot *args, int argc) {
   if (PathArgsHaveNul(api, "normalize", args, argc)) {
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   if (argc != 1 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "normalize requires a string argument");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   // Convert to forward slashes BEFORE trimming: on Windows lexically_normal
   // emits backslash separators, so the trailing-separator strip below must
@@ -124,20 +124,20 @@ LangSlot PathNormalize(LangModuleApi *api, LangSlot *args, int argc) {
     result.pop_back();
   }
 #endif
-  return api->MakeString(result.data(), result.size());
+  return api->MakeString(api, result.data(), result.size());
 }
 
 // path.resolve(...) — resolve to absolute path (lexical, prepends cwd if relative)
 LangSlot PathResolve(LangModuleApi *api, LangSlot *args, int argc) {
   if (PathArgsHaveNul(api, "resolve", args, argc)) {
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   fs::path result;
   bool foundAbsolute = false;
   for (int i = argc - 1; i >= 0; --i) {
     if (args[i].type != LANG_SLOT_STRING) {
       api->ThrowTypedError(api, "TypeError", "resolve arguments must be strings");
-      return api->MakeVoid();
+      return api->MakeVoid(api);
     }
     fs::path p(args[i].value.strVal);
     if (!foundAbsolute && p.is_relative()) {
@@ -154,7 +154,7 @@ LangSlot PathResolve(LangModuleApi *api, LangSlot *args, int argc) {
     fs::path cwd = fs::current_path(ec);
     if (ec) {
       api->ThrowTypedError(api, "RuntimeError", "resolve: cannot determine the current working directory");
-      return api->MakeVoid();
+      return api->MakeVoid(api);
     }
     result = cwd / result;
   }
@@ -170,17 +170,17 @@ LangSlot PathResolve(LangModuleApi *api, LangSlot *args, int argc) {
     resultStr.pop_back();
   }
 #endif
-  return api->MakeString(resultStr.data(), resultStr.size());
+  return api->MakeString(api, resultStr.data(), resultStr.size());
 }
 
 // path.relative(from, to) — compute relative path
 LangSlot PathRelative(LangModuleApi *api, LangSlot *args, int argc) {
   if (PathArgsHaveNul(api, "relative", args, argc)) {
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   if (argc != 2 || args[0].type != LANG_SLOT_STRING || args[1].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "relative requires exactly two string arguments");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   fs::path from(args[0].value.strVal);
   fs::path to(args[1].value.strVal);
@@ -197,11 +197,11 @@ LangSlot PathRelative(LangModuleApi *api, LangSlot *args, int argc) {
 // path.dirname(p) — parent directory
 LangSlot PathDirName(LangModuleApi *api, LangSlot *args, int argc) {
   if (PathArgsHaveNul(api, "dirName", args, argc)) {
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   if (argc != 1 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "dirname requires a string argument");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   fs::path p(args[0].value.strVal);
   std::string result = ToSlash(p.parent_path().string());
@@ -210,41 +210,41 @@ LangSlot PathDirName(LangModuleApi *api, LangSlot *args, int argc) {
   while (result.size() > 1 && result.back() == '/') {
     result.pop_back();
   }
-  return api->MakeString(result.data(), result.size());
+  return api->MakeString(api, result.data(), result.size());
 }
 
 // path.basename(p[, ext]) — filename, optionally strip ext
 LangSlot PathBaseName(LangModuleApi *api, LangSlot *args, int argc) {
   if (PathArgsHaveNul(api, "baseName", args, argc)) {
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   if (argc < 1 || argc > 2 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "basename requires (path[, ext])");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   fs::path p(args[0].value.strVal);
   std::string name = p.filename().string();
   if (argc == 2) {
     if (args[1].type != LANG_SLOT_STRING) {
       api->ThrowTypedError(api, "TypeError", "basename ext must be a string");
-      return api->MakeVoid();
+      return api->MakeVoid(api);
     }
     std::string ext(args[1].value.strVal);
     if (!ext.empty() && name.size() >= ext.size() && name.compare(name.size() - ext.size(), ext.size(), ext) == 0) {
       name = name.substr(0, name.size() - ext.size());
     }
   }
-  return api->MakeString(name.data(), name.size());
+  return api->MakeString(api, name.data(), name.size());
 }
 
 // path.extname(p) — extension (with leading dot)
 LangSlot PathExtName(LangModuleApi *api, LangSlot *args, int argc) {
   if (PathArgsHaveNul(api, "extName", args, argc)) {
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   if (argc != 1 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "extname requires a string argument");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   fs::path p(args[0].value.strVal);
   return MkStr(api, p.extension().string().c_str());
@@ -253,11 +253,11 @@ LangSlot PathExtName(LangModuleApi *api, LangSlot *args, int argc) {
 // path.parse(p) — return dict with {root, dir, base, name, ext}
 LangSlot PathParse(LangModuleApi *api, LangSlot *args, int argc) {
   if (PathArgsHaveNul(api, "parse", args, argc)) {
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   if (argc != 1 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "parse requires a string argument");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   fs::path p(args[0].value.strVal);
 
@@ -275,7 +275,7 @@ LangSlot PathParse(LangModuleApi *api, LangSlot *args, int argc) {
 // Fetch a dict field as a string. Missing key -> absent (present=false);
 // present but non-string -> ValueError
 static bool GetFormatField(LangModuleApi *api, void *parts, const char *name, std::string &out, bool &present) {
-  LangSlot slot = api->Get(api, ObjSlot(parts), api->MakeString(name, strlen(name)), LANG_READ_HAND_OUT);
+  LangSlot slot = api->Get(api, ObjSlot(parts), api->MakeString(api, name, strlen(name)), LANG_READ_HAND_OUT);
   if (slot.type == LANG_SLOT_VOID) {
     present = false;
     out.clear();
@@ -299,13 +299,13 @@ static bool GetFormatField(LangModuleApi *api, void *parts, const char *name, st
 LangSlot PathFormat(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc != 1 || args[0].type != LANG_SLOT_OBJECT) {
     api->ThrowTypedError(api, "TypeError", "format requires exactly one dict argument");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   // Lists and sets are objects too but not dicts: their fields all read void
   // and the result silently degraded to "".
   if (api->ContainerKind(api, args[0].value.objVal) != LANG_CONTAINER_DICT) {
     api->ThrowTypedError(api, "TypeError", "format requires exactly one dict argument");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
 
   void *parts = args[0].value.objVal;
@@ -313,16 +313,16 @@ LangSlot PathFormat(LangModuleApi *api, LangSlot *args, int argc) {
   std::string base, dir, name, ext;
   bool hasBase = false, hasDir = false, hasName = false, hasExt = false;
   if (!GetFormatField(api, parts, "base", base, hasBase)) {
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   if (!GetFormatField(api, parts, "dir", dir, hasDir)) {
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   if (!GetFormatField(api, parts, "name", name, hasName)) {
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   if (!GetFormatField(api, parts, "ext", ext, hasExt)) {
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   // The fields assemble into a path, so they reject embedded NULs like the
   // direct path arguments do.
@@ -330,7 +330,7 @@ LangSlot PathFormat(LangModuleApi *api, LangSlot *args, int argc) {
   for (const std::string *f : fields) {
     if (f->find('\0') != std::string::npos) {
       api->ThrowTypedError(api, "ValueError", "format: path fields must not contain NUL bytes");
-      return api->MakeVoid();
+      return api->MakeVoid(api);
     }
   }
 
@@ -340,7 +340,7 @@ LangSlot PathFormat(LangModuleApi *api, LangSlot *args, int argc) {
       fs::path result = fs::path(dir) / base;
       return MkStr(api, ToSlash(result.string()).c_str());
     }
-    return api->MakeString(base.data(), base.size());
+    return api->MakeString(api, base.data(), base.size());
   }
 
   // Otherwise, reconstruct from name + ext
@@ -355,30 +355,30 @@ LangSlot PathFormat(LangModuleApi *api, LangSlot *args, int argc) {
     fs::path result = fs::path(dir) / filename;
     return MkStr(api, ToSlash(result.string()).c_str());
   }
-  return api->MakeString(filename.data(), filename.size());
+  return api->MakeString(api, filename.data(), filename.size());
 }
 
 // path.isAbsolute(p) — check if path is absolute
 LangSlot PathIsAbsolute(LangModuleApi *api, LangSlot *args, int argc) {
   if (PathArgsHaveNul(api, "isAbsolute", args, argc)) {
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   if (argc != 1 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "isAbsolute requires a string argument");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   fs::path p(args[0].value.strVal);
-  return api->MakeBool(p.is_absolute());
+  return api->MakeBool(api, p.is_absolute());
 }
 
 // path.toSlash(p) — convert OS-native to forward slash
 LangSlot PathToSlash(LangModuleApi *api, LangSlot *args, int argc) {
   if (PathArgsHaveNul(api, "toSlash", args, argc)) {
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   if (argc != 1 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "toSlash requires a string argument");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   return MkStr(api, ToSlash(args[0].value.strVal).c_str());
 }
@@ -386,11 +386,11 @@ LangSlot PathToSlash(LangModuleApi *api, LangSlot *args, int argc) {
 // path.fromSlash(p) — convert forward slash to OS-native
 LangSlot PathFromSlash(LangModuleApi *api, LangSlot *args, int argc) {
   if (PathArgsHaveNul(api, "fromSlash", args, argc)) {
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   if (argc != 1 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "fromSlash requires a string argument");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   return MkStr(api, ToNative(args[0].value.strVal).c_str());
 }
@@ -398,11 +398,11 @@ LangSlot PathFromSlash(LangModuleApi *api, LangSlot *args, int argc) {
 // path.expanduser(p) — expand ~ to home directory (pure getenv, no fs access)
 LangSlot PathExpandUser(LangModuleApi *api, LangSlot *args, int argc) {
   if (PathArgsHaveNul(api, "expandUser", args, argc)) {
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   if (argc != 1 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "expandUser requires a string argument");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   const char *path = args[0].value.strVal;
   if (path == nullptr || path[0] != '~') {
@@ -433,14 +433,14 @@ LangSlot PathExpandUser(LangModuleApi *api, LangSlot *args, int argc) {
       // no silent passthrough when the home directory
       // cannot be determined.
       api->ThrowTypedError(api, "OSError", "expandUser: cannot determine home directory");
-      return api->MakeString("", 0);
+      return api->MakeString(api, "", 0);
     }
     homeDir = home;
   } else {
 #ifdef _WIN32
     // ~user lookup requires the POSIX passwd database.
     api->ThrowTypedError(api, "OSError", "expandUser: ~user expansion is not supported on Windows");
-    return api->MakeString("", 0);
+    return api->MakeString(api, "", 0);
 #else
     // Reentrant lookup: getpwnam returns a static buffer that two workers
     // expanding ~user concurrently would tear (fs/os use _r for the same
@@ -452,7 +452,7 @@ LangSlot PathExpandUser(LangModuleApi *api, LangSlot *args, int argc) {
         pw.pw_dir == nullptr || pw.pw_dir[0] == '\0') {
       std::string msg = "expandUser: unknown user '" + userPart + "'";
       api->ThrowTypedError(api, "OSError", msg.c_str());
-      return api->MakeString("", 0);
+      return api->MakeString(api, "", 0);
     }
     homeDir = pw.pw_dir;
 #endif
@@ -491,17 +491,17 @@ static std::vector<std::string> SplitSegments(const std::string &p) {
 // omitted so the value composes with path.join.
 LangSlot PathCommonPath(LangModuleApi *api, LangSlot *args, int argc) {
   if (PathArgsHaveNul(api, "commonPath", args, argc)) {
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   if (argc < 2) {
     api->ThrowTypedError(api, "TypeError", "commonPath requires at least two paths");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   std::vector<std::vector<std::string>> all;
   for (int i = 0; i < argc; ++i) {
     if (args[i].type != LANG_SLOT_STRING) {
       api->ThrowTypedError(api, "TypeError", "commonPath requires string paths");
-      return api->MakeVoid();
+      return api->MakeVoid(api);
     }
     all.push_back(SplitSegments(args[i].value.strVal));
   }
@@ -526,7 +526,7 @@ LangSlot PathCommonPath(LangModuleApi *api, LangSlot *args, int argc) {
     }
   }
   if (anyAbsolute && anyRelative) {
-    return api->MakeString("", 0);
+    return api->MakeString(api, "", 0);
   }
   bool allAbsolute = anyAbsolute;
   if (common.empty()) {
@@ -539,7 +539,7 @@ LangSlot PathCommonPath(LangModuleApi *api, LangSlot *args, int argc) {
         return MkStr(api, "/");
       }
     }
-    return api->MakeString("", 0);
+    return api->MakeString(api, "", 0);
   }
   std::string out;
   if (allAbsolute) {
@@ -558,17 +558,17 @@ LangSlot PathCommonPath(LangModuleApi *api, LangSlot *args, int argc) {
   if (out.size() == 2 && out[1] == ':') {
     out += '/';
   }
-  return api->MakeString(out.data(), out.size());
+  return api->MakeString(api, out.data(), out.size());
 }
 
 // sameFile(a, b) — canonical comparison (resolves symlinks/relative paths)
 LangSlot PathSameFile(LangModuleApi *api, LangSlot *args, int argc) {
   if (PathArgsHaveNul(api, "sameFile", args, argc)) {
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   if (argc != 2 || args[0].type != LANG_SLOT_STRING || args[1].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "sameFile requires two string paths");
-    return api->MakeBool(0);
+    return api->MakeBool(api, 0);
   }
   // Use separate error_code variables: a shared one would let cb's success
   // clear ca's failure, then ca (in an unspecified state) would be compared.
@@ -576,20 +576,20 @@ LangSlot PathSameFile(LangModuleApi *api, LangSlot *args, int argc) {
   auto ca = fs::weakly_canonical(fs::path(args[0].value.strVal), ecA);
   auto cb = fs::weakly_canonical(fs::path(args[1].value.strVal), ecB);
   if (ecA || ecB) {
-    return api->MakeBool(0);
+    return api->MakeBool(api, 0);
   }
-  return api->MakeBool(ca == cb ? 1 : 0);
+  return api->MakeBool(api, ca == cb ? 1 : 0);
 }
 
 // isLink(p) — checks whether the path is a symbolic link (lstat-based).
 LangSlot PathIsLink(LangModuleApi *api, LangSlot *args, int argc) {
   if (PathArgsHaveNul(api, "isLink", args, argc)) {
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   if (argc != 1 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "isLink requires a string path");
-    return api->MakeBool(0);
+    return api->MakeBool(api, 0);
   }
   std::error_code ec;
-  return api->MakeBool(std::filesystem::is_symlink(args[0].value.strVal, ec) ? 1 : 0);
+  return api->MakeBool(api, std::filesystem::is_symlink(args[0].value.strVal, ec) ? 1 : 0);
 }

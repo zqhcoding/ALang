@@ -22,7 +22,7 @@
 #include <vector>
 
 // NUL-terminated literal or buffer to a length-carried string slot.
-static LangSlot MkStr(LangModuleApi *api, const char *s) { return api->MakeString(s, strlen(s)); }
+static LangSlot MkStr(LangModuleApi *api, const char *s) { return api->MakeString(api, s, strlen(s)); }
 
 using lang::common::U8ToWide;
 
@@ -50,7 +50,7 @@ static void PtyAsyncContextFree(PtyAsyncContext *ctx) {
 static void PtyCoroContextCleanup(void *ctx) { PtyAsyncContextFree(static_cast<PtyAsyncContext *>(ctx)); }
 
 static HANDLE GetHandleAttr(LangModuleApi *api, void *obj, const char *name) {
-  LangSlot s = api->Get(api, ObjSlot(obj), api->MakeString(name, strlen(name)), LANG_READ_HAND_OUT);
+  LangSlot s = api->Get(api, ObjSlot(obj), api->MakeString(api, name, strlen(name)), LANG_READ_HAND_OUT);
   if (s.type != LANG_SLOT_PTR) {
     return nullptr;
   }
@@ -58,12 +58,12 @@ static HANDLE GetHandleAttr(LangModuleApi *api, void *obj, const char *name) {
 }
 
 static void SetHandleAttr(LangModuleApi *api, void *obj, const char *name, HANDLE h) {
-  api->Set(api, ObjSlot(obj), api->MakeString(name, strlen(name)), api->MakePtr(h), LANG_SET_PUT);
+  api->Set(api, ObjSlot(obj), api->MakeString(api, name, strlen(name)), api->MakePtr(api, h), LANG_SET_PUT);
 }
 
 static long GetChildPid(LangModuleApi *api, void *obj) {
   LangSlot pidSlot =
-    api->Get(api, ObjSlot(obj), api->MakeString("__childPid", strlen("__childPid")), LANG_READ_HAND_OUT);
+    api->Get(api, ObjSlot(obj), api->MakeString(api, "__childPid", strlen("__childPid")), LANG_READ_HAND_OUT);
   if (pidSlot.type != LANG_SLOT_INT) {
     return -1;
   }
@@ -120,7 +120,8 @@ static void TerminateChild(LangModuleApi *api, void *obj) {
   }
   HANDLE hProcess = GetHandleAttr(api, obj, "__hProcess");
   if (hProcess == nullptr) {
-    api->Set(api, ObjSlot(obj), api->MakeString("__childPid", strlen("__childPid")), api->MakeInt(-1), LANG_SET_PUT);
+    api->Set(api, ObjSlot(obj), api->MakeString(api, "__childPid", strlen("__childPid")), api->MakeInt(api, -1),
+             LANG_SET_PUT);
     return;
   }
 
@@ -136,7 +137,8 @@ static void TerminateChild(LangModuleApi *api, void *obj) {
     TerminateProcess(hProcess, 1);
     WaitForSingleObject(hProcess, 1000);
   }
-  api->Set(api, ObjSlot(obj), api->MakeString("__childPid", strlen("__childPid")), api->MakeInt(-1), LANG_SET_PUT);
+  api->Set(api, ObjSlot(obj), api->MakeString(api, "__childPid", strlen("__childPid")), api->MakeInt(api, -1),
+           LANG_SET_PUT);
 }
 
 // ========== PtySpawn ==========
@@ -144,7 +146,7 @@ static void TerminateChild(LangModuleApi *api, void *obj) {
 LangSlot PtySpawn(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_OBJECT) {
     api->ThrowTypedError(api, "TypeError", "pty.spawn: first argument must be an array of strings");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
 
   int rows = kDefaultRows;
@@ -155,7 +157,7 @@ LangSlot PtySpawn(LangModuleApi *api, LangSlot *args, int argc) {
     // silent default), and the effective pair must fit the console window.
     if (args[nextArg].type != LANG_SLOT_INT) {
       api->ThrowTypedError(api, "TypeError", "pty.spawn: rows must be an int");
-      return api->MakeVoid();
+      return api->MakeVoid(api);
     }
     rows = static_cast<int>(args[nextArg].value.intVal);
     ++nextArg;
@@ -163,19 +165,19 @@ LangSlot PtySpawn(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc > nextArg) {
     if (args[nextArg].type != LANG_SLOT_INT) {
       api->ThrowTypedError(api, "TypeError", "pty.spawn: cols must be an int");
-      return api->MakeVoid();
+      return api->MakeVoid(api);
     }
     cols = static_cast<int>(args[nextArg].value.intVal);
     ++nextArg;
   }
   if (PtyValidateSizeRange(api, static_cast<long long>(rows), static_cast<long long>(cols)) != 0) {
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
 
   std::vector<std::string> argv;
   if (BuildArgvFromList(api, &args[0], argv) != 0) {
     api->ThrowTypedError(api, "TypeError", "pty.spawn: argv must be a non-empty array of strings");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   std::string cmdline = BuildCommandLine(argv);
 
@@ -193,7 +195,7 @@ LangSlot PtySpawn(LangModuleApi *api, LangSlot *args, int argc) {
 
   if (!CreatePipe(&inRead, &inWrite, &sa, 0) || !CreatePipe(&outRead, &outWrite, &sa, 0)) {
     api->ThrowTypedError(api, "RuntimeError", "pty.spawn: CreatePipe failed");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   if (!SetHandleInformation(inWrite, HANDLE_FLAG_INHERIT, 0) ||
       !SetHandleInformation(outRead, HANDLE_FLAG_INHERIT, 0)) {
@@ -202,7 +204,7 @@ LangSlot PtySpawn(LangModuleApi *api, LangSlot *args, int argc) {
     CloseHandle(outRead);
     CloseHandle(outWrite);
     api->ThrowTypedError(api, "RuntimeError", "pty.spawn: SetHandleInformation failed");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
 
   COORD size;
@@ -215,7 +217,7 @@ LangSlot PtySpawn(LangModuleApi *api, LangSlot *args, int argc) {
     CloseHandle(outRead);
     CloseHandle(outWrite);
     api->ThrowTypedError(api, "RuntimeError", "pty.spawn: CreatePseudoConsole failed");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
 
   // Attach the child to the pseudo console via the thread attribute list and
@@ -240,7 +242,7 @@ LangSlot PtySpawn(LangModuleApi *api, LangSlot *args, int argc) {
     CloseHandle(outWrite);
     ClosePseudoConsole(hpc);
     api->ThrowTypedError(api, "RuntimeError", "pty.spawn: InitializeProcThreadAttributeList failed");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   if (!UpdateProcThreadAttribute(si.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, hpc, sizeof(hpc), nullptr,
                                  nullptr)) {
@@ -252,7 +254,7 @@ LangSlot PtySpawn(LangModuleApi *api, LangSlot *args, int argc) {
     free(si.lpAttributeList);
     ClosePseudoConsole(hpc);
     api->ThrowTypedError(api, "RuntimeError", "pty.spawn: UpdateProcThreadAttribute failed");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
 
   std::wstring wcmdline = U8ToWide(cmdline.c_str());
@@ -267,7 +269,7 @@ LangSlot PtySpawn(LangModuleApi *api, LangSlot *args, int argc) {
     free(si.lpAttributeList);
     ClosePseudoConsole(hpc);
     api->ThrowTypedError(api, "RuntimeError", "pty.spawn: CreateProcess failed");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
 
   CloseHandle(inRead);
@@ -300,18 +302,18 @@ LangSlot PtySpawn(LangModuleApi *api, LangSlot *args, int argc) {
     CloseHandle(inWrite);
     CloseHandle(outRead);
     ClosePseudoConsole(hpc);
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
 
   SetHandleAttr(api, obj.value.objVal, "__hpc", hpc);
   SetHandleAttr(api, obj.value.objVal, "__inWrite", inWrite);
   SetHandleAttr(api, obj.value.objVal, "__outRead", outRead);
   SetHandleAttr(api, obj.value.objVal, "__hProcess", pi.hProcess);
-  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString("__childPid", strlen("__childPid")),
-           api->MakeInt(static_cast<long>(pi.dwProcessId)), LANG_SET_PUT);
-  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString("__rows", strlen("__rows")), api->MakeInt(rows),
+  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "__childPid", strlen("__childPid")),
+           api->MakeInt(api, static_cast<long>(pi.dwProcessId)), LANG_SET_PUT);
+  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "__rows", strlen("__rows")), api->MakeInt(api, rows),
            LANG_SET_PUT);
-  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString("__cols", strlen("__cols")), api->MakeInt(cols),
+  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "__cols", strlen("__cols")), api->MakeInt(api, cols),
            LANG_SET_PUT);
 
   api->RegisterObjectMethod(api, obj.value.objVal, "write", PtyWrite, 1, nullptr);
@@ -336,14 +338,14 @@ LangSlot PtyWrite(LangModuleApi *api, LangSlot *args, int argc) {
   HANDLE inWrite = GetHandleAttr(api, obj, "__inWrite");
   if (inWrite == nullptr) {
     api->ThrowTypedError(api, "RuntimeError", "pty.write: PTY is not open");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
 
   // Same payload contract as the POSIX arm: str or bytes (a terminal can
   // carry escape sequences with NUL bytes that the text view cannot).
   if (argc < 1 || (args[0].type != LANG_SLOT_STRING && args[0].type != LANG_SLOT_BYTES)) {
     api->ThrowTypedError(api, "RuntimeError", "pty.write: argument must be str or bytes");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
 
   const char *data = nullptr;
@@ -357,7 +359,7 @@ LangSlot PtyWrite(LangModuleApi *api, LangSlot *args, int argc) {
     len = payload != nullptr ? static_cast<size_t>(payload->len) : 0;
   }
   if (len == 0) {
-    return api->MakeInt(0);
+    return api->MakeInt(api, 0);
   }
 
   // The swallow window is broader than DA1: any sustained child output can
@@ -375,12 +377,12 @@ LangSlot PtyWrite(LangModuleApi *api, LangSlot *args, int argc) {
     DWORD written = 0;
     if (!WriteFile(inWrite, data + total, static_cast<DWORD>(len - total), &written, nullptr) || written == 0) {
       api->ThrowTypedError(api, "RuntimeError", "pty.write: write failed");
-      return api->MakeInt(0);
+      return api->MakeInt(api, 0);
     }
     total += written;
   }
 
-  return api->MakeInt(static_cast<long>(total));
+  return api->MakeInt(api, static_cast<long>(total));
 }
 
 // ========== PtyRead ==========
@@ -439,7 +441,7 @@ LangSlot PtyRead(LangModuleApi *api, LangSlot *args, int argc) {
       std::string msg(ctx->errorMsg);
       PtyAsyncContextFree(ctx);
       api->ThrowTypedError(api, "RuntimeError", msg.c_str());
-      return api->MakeString("", 0);
+      return api->MakeString(api, "", 0);
     }
     LangSlot result;
     if (ctx->resultStr != nullptr) {
@@ -447,7 +449,7 @@ LangSlot PtyRead(LangModuleApi *api, LangSlot *args, int argc) {
       // decode (a ConPTY frame boundary can split a UTF-8 sequence).
       result = PtyMakeReadString(api, api->Receiver(api), ctx->resultStr, strlen(ctx->resultStr));
     } else {
-      result = api->MakeString("", 0);
+      result = api->MakeString(api, "", 0);
     }
     PtyAsyncContextFree(ctx);
     return result;
@@ -457,7 +459,7 @@ LangSlot PtyRead(LangModuleApi *api, LangSlot *args, int argc) {
   HANDLE outRead = GetHandleAttr(api, obj, "__outRead");
   if (outRead == nullptr) {
     api->ThrowTypedError(api, "RuntimeError", "pty.read: PTY is not open");
-    return api->MakeString("", 0);
+    return api->MakeString(api, "", 0);
   }
   HANDLE inWrite = GetHandleAttr(api, obj, "__inWrite");
 
@@ -465,14 +467,14 @@ LangSlot PtyRead(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc >= 1) {
     if (args[0].type != LANG_SLOT_INT) {
       api->ThrowTypedError(api, "TypeError", "pty.read: timeout must be an int");
-      return api->MakeString("", 0);
+      return api->MakeString(api, "", 0);
     }
     // Range check BEFORE the cast: a truncating cast turns 2^32 into 0
     // (instant empty return) and 2^31 into a negative (infinite wait) -
     // both contradict the documented contract for non-negative timeouts.
     if (args[0].value.intVal > 2147483647LL) {
       api->ThrowTypedError(api, "ValueError", "pty.read: timeout out of range (max 2147483647)");
-      return api->MakeString("", 0);
+      return api->MakeString(api, "", 0);
     }
     timeoutMs = static_cast<int>(args[0].value.intVal);
     if (timeoutMs < 0) {
@@ -491,7 +493,7 @@ LangSlot PtyRead(LangModuleApi *api, LangSlot *args, int argc) {
       Da1OnOutputChunk(inWrite, buf, n);
       return PtyMakeReadString(api, api->Receiver(api), buf, static_cast<size_t>(n));
     }
-    return api->MakeString("", 0);
+    return api->MakeString(api, "", 0);
   }
 
   CoroCompletionHub::Instance().Initialize(api);
@@ -499,7 +501,7 @@ LangSlot PtyRead(LangModuleApi *api, LangSlot *args, int argc) {
   PtyAsyncContext *ctx = static_cast<PtyAsyncContext *>(calloc(1, sizeof(PtyAsyncContext)));
   if (ctx == nullptr) {
     api->ThrowTypedError(api, "RuntimeError", "pty.read: allocation failed");
-    return api->MakeString("", 0);
+    return api->MakeString(api, "", 0);
   }
   ctx->langCoro = api->Coro(api)->Frame(api);
   ctx->langApi = api;
@@ -536,7 +538,7 @@ LangSlot PtyRead(LangModuleApi *api, LangSlot *args, int argc) {
   });
 
   api->Coro(api)->CoroBlockWithCleanup(api, ctx, PtyCoroContextCleanup);
-  return api->MakeString("", 0);
+  return api->MakeString(api, "", 0);
 }
 
 // ========== PtyReadBytes (bytes-returning read; mirrors the POSIX arm) ==========
@@ -554,12 +556,12 @@ LangSlot PtyReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
       std::string msg(ctx->errorMsg);
       PtyAsyncContextFree(ctx);
       api->ThrowTypedError(api, "OSError", msg.c_str());
-      return api->MakeBytes("", 0);
+      return api->MakeBytes(api, "", 0);
     }
     if (ctx->resultStr != nullptr && ctx->resultStrLen > 0) {
       result = PtyMakeReadBytes(api, api->Receiver(api), ctx->resultStr, static_cast<size_t>(ctx->resultStrLen));
     } else {
-      result = api->MakeBytes("", 0);
+      result = api->MakeBytes(api, "", 0);
     }
     PtyAsyncContextFree(ctx);
     return result;
@@ -569,7 +571,7 @@ LangSlot PtyReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
   HANDLE outRead = GetHandleAttr(api, obj, "__outRead");
   if (outRead == nullptr) {
     api->ThrowTypedError(api, "OSError", "pty.readBytes: PTY is not open");
-    return api->MakeBytes("", 0);
+    return api->MakeBytes(api, "", 0);
   }
   HANDLE inWrite = GetHandleAttr(api, obj, "__inWrite");
 
@@ -577,13 +579,13 @@ LangSlot PtyReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc >= 1) {
     if (args[0].type != LANG_SLOT_INT) {
       api->ThrowTypedError(api, "TypeError", "pty.readBytes: timeout must be an int");
-      return api->MakeBytes("", 0);
+      return api->MakeBytes(api, "", 0);
     }
     // Same range contract as pty.read: no truncating cast (2^32 would read
     // as an instant poll, 2^31 as an infinite wait).
     if (args[0].value.intVal > 2147483647LL) {
       api->ThrowTypedError(api, "ValueError", "pty.readBytes: timeout out of range (max 2147483647)");
-      return api->MakeBytes("", 0);
+      return api->MakeBytes(api, "", 0);
     }
     timeoutMs = static_cast<int>(args[0].value.intVal);
     if (timeoutMs < 0) {
@@ -602,7 +604,7 @@ LangSlot PtyReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
       Da1OnOutputChunk(inWrite, buf, n);
       return PtyMakeReadBytes(api, api->Receiver(api), buf, static_cast<size_t>(n));
     }
-    return api->MakeBytes("", 0);
+    return api->MakeBytes(api, "", 0);
   }
 
   // Coroutine context: dispatch the blocking read to the worker pool so the
@@ -612,7 +614,7 @@ LangSlot PtyReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
   PtyAsyncContext *ctx = static_cast<PtyAsyncContext *>(calloc(1, sizeof(PtyAsyncContext)));
   if (ctx == nullptr) {
     api->ThrowTypedError(api, "OSError", "pty.readBytes: allocation failed");
-    return api->MakeBytes("", 0);
+    return api->MakeBytes(api, "", 0);
   }
   ctx->langCoro = api->Coro(api)->Frame(api);
   ctx->langApi = api;
@@ -654,7 +656,7 @@ LangSlot PtyReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
   });
 
   api->Coro(api)->CoroBlockWithCleanup(api, ctx, PtyCoroContextCleanup);
-  return api->MakeBytes("", 0);
+  return api->MakeBytes(api, "", 0);
 }
 
 // ========== PtyPoll ==========
@@ -664,23 +666,23 @@ LangSlot PtyReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
 LangSlot PtyPoll(LangModuleApi *api, LangSlot *args, int argc) {
   void *obj = api->Receiver(api);
   if (GetChildPid(api, obj) < 0) {
-    return api->MakeBool(0);  // already reaped
+    return api->MakeBool(api, 0);  // already reaped
   }
   HANDLE hProcess = GetHandleAttr(api, obj, "__hProcess");
   if (hProcess == nullptr) {
-    return api->MakeBool(0);
+    return api->MakeBool(api, 0);
   }
   DWORD r = WaitForSingleObject(hProcess, 0);
   // WAIT_OBJECT_0 means the process has exited; anything else (WAIT_TIMEOUT)
   // means it is still running.
-  return api->MakeBool(r != WAIT_OBJECT_0);
+  return api->MakeBool(api, r != WAIT_OBJECT_0);
 }
 
 // ========== PtyPid ==========
 
 LangSlot PtyPid(LangModuleApi *api, LangSlot *args, int argc) {
   void *obj = api->Receiver(api);
-  return api->MakeInt(GetChildPid(api, obj));
+  return api->MakeInt(api, GetChildPid(api, obj));
 }
 
 // ========== PtyWait ==========
@@ -780,10 +782,10 @@ LangSlot PtyWait(LangModuleApi *api, LangSlot *args, int argc) {
     if (ctx->drainedOutput != nullptr) {
       if (ctx->drainedOutputLen > 0 &&
           memchr(ctx->drainedOutput, '\0', static_cast<size_t>(ctx->drainedOutputLen)) != nullptr) {
-        api->Set(api, ObjSlot(obj), api->MakeString("__drainedOutput", strlen("__drainedOutput")),
-                 api->MakeBytes(ctx->drainedOutput, static_cast<size_t>(ctx->drainedOutputLen)), LANG_SET_PUT);
+        api->Set(api, ObjSlot(obj), api->MakeString(api, "__drainedOutput", strlen("__drainedOutput")),
+                 api->MakeBytes(api, ctx->drainedOutput, static_cast<size_t>(ctx->drainedOutputLen)), LANG_SET_PUT);
       } else {
-        api->Set(api, ObjSlot(obj), api->MakeString("__drainedOutput", strlen("__drainedOutput")),
+        api->Set(api, ObjSlot(obj), api->MakeString(api, "__drainedOutput", strlen("__drainedOutput")),
                  MkStr(api, ctx->drainedOutput), LANG_SET_PUT);
       }
     }
@@ -791,24 +793,25 @@ LangSlot PtyWait(LangModuleApi *api, LangSlot *args, int argc) {
     const bool reaped = ctx->waitState == 1;
     if (reaped) {
       code = ctx->waitStatus;
-      api->Set(api, ObjSlot(obj), api->MakeString("__childPid", strlen("__childPid")), api->MakeInt(-1), LANG_SET_PUT);
+      api->Set(api, ObjSlot(obj), api->MakeString(api, "__childPid", strlen("__childPid")), api->MakeInt(api, -1),
+               LANG_SET_PUT);
     }
     PtyAsyncContextFree(ctx);
-    return api->MakeInt(code);
+    return api->MakeInt(api, code);
   }
 
   if (GetChildPid(api, obj) < 0) {
-    return api->MakeInt(-1);
+    return api->MakeInt(api, -1);
   }
   HANDLE hProcess = GetHandleAttr(api, obj, "__hProcess");
   if (hProcess == nullptr) {
-    return api->MakeInt(-1);
+    return api->MakeInt(api, -1);
   }
 
   PtyAsyncContext *ctx = static_cast<PtyAsyncContext *>(calloc(1, sizeof(PtyAsyncContext)));
   if (ctx == nullptr) {
     api->ThrowTypedError(api, "RuntimeError", "wait: allocation failed");
-    return api->MakeInt(-1);
+    return api->MakeInt(api, -1);
   }
   ctx->langCoro = api->Coro(api)->Frame(api);
   ctx->langApi = api;
@@ -835,7 +838,7 @@ LangSlot PtyWait(LangModuleApi *api, LangSlot *args, int argc) {
         },
     });
     api->Coro(api)->CoroBlockWithCleanup(api, ctx, PtyCoroContextCleanup);
-    return api->MakeInt(-1);
+    return api->MakeInt(api, -1);
   }
 
   // Finalizer/embedder context: run the blocking core inline on the
@@ -844,20 +847,21 @@ LangSlot PtyWait(LangModuleApi *api, LangSlot *args, int argc) {
   if (ctx->drainedOutput != nullptr) {
     if (ctx->drainedOutputLen > 0 &&
         memchr(ctx->drainedOutput, '\0', static_cast<size_t>(ctx->drainedOutputLen)) != nullptr) {
-      api->Set(api, ObjSlot(obj), api->MakeString("__drainedOutput", strlen("__drainedOutput")),
-               api->MakeBytes(ctx->drainedOutput, static_cast<size_t>(ctx->drainedOutputLen)), LANG_SET_PUT);
+      api->Set(api, ObjSlot(obj), api->MakeString(api, "__drainedOutput", strlen("__drainedOutput")),
+               api->MakeBytes(api, ctx->drainedOutput, static_cast<size_t>(ctx->drainedOutputLen)), LANG_SET_PUT);
     } else {
-      api->Set(api, ObjSlot(obj), api->MakeString("__drainedOutput", strlen("__drainedOutput")),
+      api->Set(api, ObjSlot(obj), api->MakeString(api, "__drainedOutput", strlen("__drainedOutput")),
                MkStr(api, ctx->drainedOutput), LANG_SET_PUT);
     }
   }
   int code = -1;
   if (ctx->waitState == 1) {
     code = ctx->waitStatus;
-    api->Set(api, ObjSlot(obj), api->MakeString("__childPid", strlen("__childPid")), api->MakeInt(-1), LANG_SET_PUT);
+    api->Set(api, ObjSlot(obj), api->MakeString(api, "__childPid", strlen("__childPid")), api->MakeInt(api, -1),
+             LANG_SET_PUT);
   }
   PtyAsyncContextFree(ctx);
-  return api->MakeInt(code);
+  return api->MakeInt(api, code);
 }
 
 // ========== PtyKill ==========
@@ -865,7 +869,7 @@ LangSlot PtyWait(LangModuleApi *api, LangSlot *args, int argc) {
 LangSlot PtyKill(LangModuleApi *api, LangSlot *args, int argc) {
   void *obj = api->Receiver(api);
   TerminateChild(api, obj);
-  return api->MakeVoid();
+  return api->MakeVoid(api);
 }
 
 // ========== PtyClose / PtyFinalize ==========
@@ -897,14 +901,14 @@ static LangSlot PtyFinalize(LangModuleApi *api, LangSlot *args, int argc) {
   void *obj = api->Receiver(api);
   TerminateChild(api, obj);
   CloseHandles(api, obj);
-  return api->MakeVoid();
+  return api->MakeVoid(api);
 }
 
 LangSlot PtyClose(LangModuleApi *api, LangSlot *args, int argc) {
   void *obj = api->Receiver(api);
   TerminateChild(api, obj);
   CloseHandles(api, obj);
-  return api->MakeVoid();
+  return api->MakeVoid(api);
 }
 
 // ========== PtySetSize ==========
@@ -914,15 +918,15 @@ LangSlot PtySetSize(LangModuleApi *api, LangSlot *args, int argc) {
   HPCON hpc = static_cast<HPCON>(GetHandleAttr(api, obj, "__hpc"));
   if (hpc == nullptr) {
     api->ThrowTypedError(api, "RuntimeError", "pty.setSize: PTY is not open");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
 
   if (argc < 2 || args[0].type != LANG_SLOT_INT || args[1].type != LANG_SLOT_INT) {
     api->ThrowTypedError(api, "RuntimeError", "pty.setSize: arguments must be (rows, cols)");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   if (PtyValidateSizeRange(api, args[0].value.intVal, args[1].value.intVal) != 0) {
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
 
   int rows = static_cast<int>(args[0].value.intVal);
@@ -933,12 +937,12 @@ LangSlot PtySetSize(LangModuleApi *api, LangSlot *args, int argc) {
   HRESULT hr = ResizePseudoConsole(hpc, size);
   if (FAILED(hr)) {
     api->ThrowTypedError(api, "RuntimeError", "pty.setSize: ResizePseudoConsole failed");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
 
-  api->Set(api, ObjSlot(obj), api->MakeString("__rows", strlen("__rows")), api->MakeInt(rows), LANG_SET_PUT);
-  api->Set(api, ObjSlot(obj), api->MakeString("__cols", strlen("__cols")), api->MakeInt(cols), LANG_SET_PUT);
-  return api->MakeVoid();
+  api->Set(api, ObjSlot(obj), api->MakeString(api, "__rows", strlen("__rows")), api->MakeInt(api, rows), LANG_SET_PUT);
+  api->Set(api, ObjSlot(obj), api->MakeString(api, "__cols", strlen("__cols")), api->MakeInt(api, cols), LANG_SET_PUT);
+  return api->MakeVoid(api);
 }
 
 // ========== PtyGetSize ==========
@@ -947,17 +951,17 @@ LangSlot PtyGetSize(LangModuleApi *api, LangSlot *args, int argc) {
   void *obj = api->Receiver(api);
   if (GetHandleAttr(api, obj, "__hpc") == nullptr) {
     api->ThrowTypedError(api, "RuntimeError", "pty.getSize: PTY is not open");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
 
-  LangSlot rowsSlot = api->Get(api, ObjSlot(obj), api->MakeString("__rows", strlen("__rows")), LANG_READ_HAND_OUT);
-  LangSlot colsSlot = api->Get(api, ObjSlot(obj), api->MakeString("__cols", strlen("__cols")), LANG_READ_HAND_OUT);
+  LangSlot rowsSlot = api->Get(api, ObjSlot(obj), api->MakeString(api, "__rows", strlen("__rows")), LANG_READ_HAND_OUT);
+  LangSlot colsSlot = api->Get(api, ObjSlot(obj), api->MakeString(api, "__cols", strlen("__cols")), LANG_READ_HAND_OUT);
   int rows = (rowsSlot.type == LANG_SLOT_INT) ? static_cast<int>(rowsSlot.value.intVal) : kDefaultRows;
   int cols = (colsSlot.type == LANG_SLOT_INT) ? static_cast<int>(colsSlot.value.intVal) : kDefaultCols;
 
   LangSlot dict = api->NewContainer(api, LANG_CONTAINER_DICT);
-  api->Set(api, dict, MkStr(api, "cols"), api->MakeInt(cols), LANG_SET_PUT);
-  api->Set(api, dict, MkStr(api, "rows"), api->MakeInt(rows), LANG_SET_PUT);
+  api->Set(api, dict, MkStr(api, "cols"), api->MakeInt(api, cols), LANG_SET_PUT);
+  api->Set(api, dict, MkStr(api, "rows"), api->MakeInt(api, rows), LANG_SET_PUT);
   return dict;
 }
 

@@ -13,7 +13,7 @@
 #include <vector>
 
 // NUL-terminated literal or buffer to a length-carried string slot.
-static LangSlot MkStr(LangModuleApi *api, const char *s) { return api->MakeString(s, strlen(s)); }
+static LangSlot MkStr(LangModuleApi *api, const char *s) { return api->MakeString(api, s, strlen(s)); }
 
 // ============================================================
 // Text-level JSONC edit API: scan / locate / edit / modify.
@@ -464,13 +464,13 @@ JsoncTree ScanText(const std::string &text) {
 // ============================================================
 void PutInt(LangModuleApi *api, LangSlot *d, const char *k, size_t v) {
   LangSlot key = MkStr(api, k);
-  api->Set(api, *d, key, api->MakeInt(static_cast<int64_t>(v)), LANG_SET_PUT);
+  api->Set(api, *d, key, api->MakeInt(api, static_cast<int64_t>(v)), LANG_SET_PUT);
 }
 
 LangSlot NodeToSlot(LangModuleApi *api, const JsoncTree &tree, const EditNode *n) {
   LangSlot d = api->NewContainer(api, LANG_CONTAINER_DICT);
   LangSlot kindKey = MkStr(api, "kind");
-  api->Set(api, d, kindKey, api->MakeString(n->kind.data(), n->kind.size()), LANG_SET_PUT);
+  api->Set(api, d, kindKey, api->MakeString(api, n->kind.data(), n->kind.size()), LANG_SET_PUT);
   PutInt(api, &d, "triviaStart", tree.CpOfByte(n->triviaStart));
   if (n->kind == "value") {
     PutInt(api, &d, "start", tree.CpOfByte(n->start));
@@ -481,22 +481,22 @@ LangSlot NodeToSlot(LangModuleApi *api, const JsoncTree &tree, const EditNode *n
   PutInt(api, &d, "close", tree.CpOfByte(n->close));
   if (n->unsafe) {
     LangSlot unsafeKey = MkStr(api, "unsafe");
-    api->Set(api, d, unsafeKey, api->MakeBool(1), LANG_SET_PUT);
+    api->Set(api, d, unsafeKey, api->MakeBool(api, 1), LANG_SET_PUT);
   }
   LangSlot arr = api->NewContainer(api, LANG_CONTAINER_LIST);
   if (n->kind == "object") {
     for (const EditMember &m : n->entries) {
       LangSlot e = api->NewContainer(api, LANG_CONTAINER_DICT);
       LangSlot k1 = MkStr(api, "key");
-      api->Set(api, e, k1, api->MakeString(m.key.data(), m.key.size()), LANG_SET_PUT);
+      api->Set(api, e, k1, api->MakeString(api, m.key.data(), m.key.size()), LANG_SET_PUT);
       PutInt(api, &e, "keyStart", tree.CpOfByte(m.keyStart));
       PutInt(api, &e, "triviaStart", tree.CpOfByte(m.triviaStart));
       LangSlot k4 = MkStr(api, "val");
       api->Set(api, e, k4, NodeToSlot(api, tree, m.val.get()), LANG_SET_PUT);
       long long comma = m.comma < 0 ? -1 : static_cast<long long>(tree.CpOfByte(static_cast<size_t>(m.comma)));
       LangSlot k5 = MkStr(api, "comma");
-      api->Set(api, e, k5, api->MakeInt(comma), LANG_SET_PUT);
-      api->Set(api, arr, api->MakeVoid(), e, LANG_SET_APPEND);
+      api->Set(api, e, k5, api->MakeInt(api, comma), LANG_SET_PUT);
+      api->Set(api, arr, api->MakeVoid(api), e, LANG_SET_APPEND);
     }
     LangSlot ek = MkStr(api, "entries");
     api->Set(api, d, ek, arr, LANG_SET_PUT);
@@ -508,8 +508,8 @@ LangSlot NodeToSlot(LangModuleApi *api, const JsoncTree &tree, const EditNode *n
       api->Set(api, e, k2, NodeToSlot(api, tree, it.val.get()), LANG_SET_PUT);
       long long comma = it.comma < 0 ? -1 : static_cast<long long>(tree.CpOfByte(static_cast<size_t>(it.comma)));
       LangSlot k3 = MkStr(api, "comma");
-      api->Set(api, e, k3, api->MakeInt(comma), LANG_SET_PUT);
-      api->Set(api, arr, api->MakeVoid(), e, LANG_SET_APPEND);
+      api->Set(api, e, k3, api->MakeInt(api, comma), LANG_SET_PUT);
+      api->Set(api, arr, api->MakeVoid(api), e, LANG_SET_APPEND);
     }
     LangSlot ek = MkStr(api, "items");
     api->Set(api, d, ek, arr, LANG_SET_PUT);
@@ -1119,10 +1119,10 @@ LangSlot ApplyModifyOp(LangModuleApi *api, const std::string &text, const Modify
   std::string prefix = "modify: op " + std::to_string(opNo) + " (" + op.op + " " + PathToString(op.path) + "): ";
   try {
     std::string out = ApplyModifyOpInner(api, text, op);
-    return api->MakeString(out.data(), out.size());
+    return api->MakeString(api, out.data(), out.size());
   } catch (const ScanError &err) {
     api->ThrowTypedError(api, "JsonEditError", (prefix + err.msg).c_str());
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
 }
 
@@ -1158,24 +1158,24 @@ bool CheckListArg(LangModuleApi *api, LangSlot *args, int argc, int index, const
 
 LangSlot JsonScan(LangModuleApi *api, LangSlot *args, int argc) {
   if (!CheckTextArg(api, args, argc, "scan")) {
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   std::string text = args[0].value.strVal;
   try {
     JsoncTree tree = ScanText(text);
     LangSlot d = NodeToSlot(api, tree, tree.root.get());
     LangSlot k = MkStr(api, "indentUnit");
-    api->Set(api, d, k, api->MakeString(tree.indentUnit.data(), tree.indentUnit.size()), LANG_SET_PUT);
+    api->Set(api, d, k, api->MakeString(api, tree.indentUnit.data(), tree.indentUnit.size()), LANG_SET_PUT);
     return d;
   } catch (const ScanError &err) {
     api->ThrowTypedError(api, "JsonEditError", ("scan: " + err.msg).c_str());
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
 }
 
 LangSlot JsonLocate(LangModuleApi *api, LangSlot *args, int argc) {
   if (!CheckTextArg(api, args, argc, "locate") || !CheckListArg(api, args, argc, 1, "locate", "path")) {
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   std::string text = args[0].value.strVal;
   bool failed = false;
@@ -1183,7 +1183,7 @@ LangSlot JsonLocate(LangModuleApi *api, LangSlot *args, int argc) {
   std::vector<PathSeg> path = ParsePathSlot(api, &args[1], &failed, &errMsg);
   if (failed) {
     api->ThrowTypedError(api, "TypeError", ("locate: " + errMsg).c_str());
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   try {
     JsoncTree tree = ScanText(text);
@@ -1198,7 +1198,7 @@ LangSlot JsonLocate(LangModuleApi *api, LangSlot *args, int argc) {
     }
     LangSlot d = api->NewContainer(api, LANG_CONTAINER_DICT);
     LangSlot kindKey = MkStr(api, "kind");
-    api->Set(api, d, kindKey, api->MakeString(n->kind.data(), n->kind.size()), LANG_SET_PUT);
+    api->Set(api, d, kindKey, api->MakeString(api, n->kind.data(), n->kind.size()), LANG_SET_PUT);
     PutInt(api, &d, "triviaStart", tree.CpOfByte(triviaStart));
     if (n->kind == "value") {
       PutInt(api, &d, "start", tree.CpOfByte(n->start));
@@ -1212,7 +1212,7 @@ LangSlot JsonLocate(LangModuleApi *api, LangSlot *args, int argc) {
     return d;
   } catch (const ScanError &err) {
     api->ThrowTypedError(api, "JsonEditError", ("locate: " + err.msg).c_str());
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
 }
 
@@ -1297,7 +1297,7 @@ void EditElemCb(LangModuleApi *api, LangSlot *elem, void *userCtx) {
 
 LangSlot JsonEdit(LangModuleApi *api, LangSlot *args, int argc) {
   if (!CheckTextArg(api, args, argc, "edit") || !CheckListArg(api, args, argc, 1, "edit", "edits")) {
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   std::string text = args[0].value.strVal;
   EditCollectCtx ec{api, {}, false, ""};
@@ -1311,7 +1311,7 @@ LangSlot JsonEdit(LangModuleApi *api, LangSlot *args, int argc) {
   }
   if (ec.failed) {
     api->ThrowTypedError(api, "TypeError", ("edit: " + ec.errMsg).c_str());
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   try {
     JsoncTree tree;
@@ -1332,16 +1332,16 @@ LangSlot JsonEdit(LangModuleApi *api, LangSlot *args, int argc) {
       bedits.push_back(std::move(be));
     }
     std::string out = ApplyByteEdits(text, bedits);
-    return api->MakeString(out.data(), out.size());
+    return api->MakeString(api, out.data(), out.size());
   } catch (const ScanError &err) {
     api->ThrowTypedError(api, "JsonEditError", ("edit: " + err.msg).c_str());
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
 }
 
 LangSlot JsonModify(LangModuleApi *api, LangSlot *args, int argc) {
   if (!CheckTextArg(api, args, argc, "modify") || !CheckListArg(api, args, argc, 1, "modify", "ops")) {
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   std::string text = args[0].value.strVal;
 
@@ -1393,7 +1393,7 @@ LangSlot JsonModify(LangModuleApi *api, LangSlot *args, int argc) {
   }
   if (oc.failed) {
     api->ThrowTypedError(api, "TypeError", ("modify: " + oc.errMsg).c_str());
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
 
   std::string cur = text;
@@ -1401,9 +1401,9 @@ LangSlot JsonModify(LangModuleApi *api, LangSlot *args, int argc) {
     LangSlot r = ApplyModifyOp(api, cur, ops[i], i + 1);
     // ApplyModifyOp either throws or returns a string slot.
     if (r.type != LANG_SLOT_STRING) {
-      return api->MakeVoid();
+      return api->MakeVoid(api);
     }
     cur = r.value.strVal;
   }
-  return api->MakeString(cur.data(), cur.size());
+  return api->MakeString(api, cur.data(), cur.size());
 }

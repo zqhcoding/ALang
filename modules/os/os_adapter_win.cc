@@ -72,7 +72,7 @@ static std::string SpawnBuildCommandLine(const std::vector<std::string> &argv) {
 }
 
 static HANDLE SpawnHandle(LangModuleApi *api, void *obj, const char *name) {
-  LangSlot s = api->Get(api, ObjSlot(obj), api->MakeString(name, strlen(name)), LANG_READ_HAND_OUT);
+  LangSlot s = api->Get(api, ObjSlot(obj), api->MakeString(api, name, strlen(name)), LANG_READ_HAND_OUT);
   if (s.type != LANG_SLOT_PTR) {
     return nullptr;
   }
@@ -80,12 +80,12 @@ static HANDLE SpawnHandle(LangModuleApi *api, void *obj, const char *name) {
 }
 
 static void SpawnSetHandle(LangModuleApi *api, void *obj, const char *name, HANDLE h) {
-  api->Set(api, ObjSlot(obj), api->MakeString(name, strlen(name)), api->MakePtr(h), LANG_SET_PUT);
+  api->Set(api, ObjSlot(obj), api->MakeString(api, name, strlen(name)), api->MakePtr(api, h), LANG_SET_PUT);
 }
 
 static long SpawnChildPid(LangModuleApi *api, void *obj) {
   LangSlot pidSlot =
-    api->Get(api, ObjSlot(obj), api->MakeString("__childPid", strlen("__childPid")), LANG_READ_HAND_OUT);
+    api->Get(api, ObjSlot(obj), api->MakeString(api, "__childPid", strlen("__childPid")), LANG_READ_HAND_OUT);
   if (pidSlot.type != LANG_SLOT_INT) {
     return -1;
   }
@@ -96,9 +96,9 @@ static long SpawnChildPid(LangModuleApi *api, void *obj) {
 // timeout); caches the verdict on the object. Returns -1 while running.
 static int SpawnProbeExit(LangModuleApi *api, void *obj) {
   LangSlot codeSlot =
-    api->Get(api, ObjSlot(obj), api->MakeString("__exitCode", strlen("__exitCode")), LANG_READ_HAND_OUT);
+    api->Get(api, ObjSlot(obj), api->MakeString(api, "__exitCode", strlen("__exitCode")), LANG_READ_HAND_OUT);
   if (codeSlot.type == LANG_SLOT_INT &&
-      api->Get(api, ObjSlot(obj), api->MakeString("__exited", strlen("__exited")), LANG_READ_HAND_OUT).type ==
+      api->Get(api, ObjSlot(obj), api->MakeString(api, "__exited", strlen("__exited")), LANG_READ_HAND_OUT).type ==
         LANG_SLOT_INT) {
     long pidNow = SpawnChildPid(api, obj);
     if (pidNow <= 0) {
@@ -117,10 +117,11 @@ static int SpawnProbeExit(LangModuleApi *api, void *obj) {
   if (!GetExitCodeProcess(hProc, &code)) {
     return -1;
   }
-  api->Set(api, ObjSlot(obj), api->MakeString("__childPid", strlen("__childPid")), api->MakeInt(-1), LANG_SET_PUT);
-  api->Set(api, ObjSlot(obj), api->MakeString("__exited", strlen("__exited")), api->MakeInt(1), LANG_SET_PUT);
-  api->Set(api, ObjSlot(obj), api->MakeString("__exitCode", strlen("__exitCode")),
-           api->MakeInt(static_cast<long>(code)), LANG_SET_PUT);
+  api->Set(api, ObjSlot(obj), api->MakeString(api, "__childPid", strlen("__childPid")), api->MakeInt(api, -1),
+           LANG_SET_PUT);
+  api->Set(api, ObjSlot(obj), api->MakeString(api, "__exited", strlen("__exited")), api->MakeInt(api, 1), LANG_SET_PUT);
+  api->Set(api, ObjSlot(obj), api->MakeString(api, "__exitCode", strlen("__exitCode")),
+           api->MakeInt(api, static_cast<long>(code)), LANG_SET_PUT);
   return static_cast<int>(code);
 }
 
@@ -155,7 +156,7 @@ LangSlot OsSpawnWinWrite(LangModuleApi *api, LangSlot *args, int argc) {
   }
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "spawn.write requires a string");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   return SpawnWinWritePayload(api, api->Receiver(api), args[0].value.strVal, strlen(args[0].value.strVal));
 }
@@ -166,7 +167,7 @@ LangSlot OsSpawnWinWriteBytes(LangModuleApi *api, LangSlot *args, int argc) {
   }
   if (argc < 1 || args[0].type != LANG_SLOT_BYTES) {
     api->ThrowTypedError(api, "TypeError", "spawn.writeBytes requires bytes");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   const auto *buf = static_cast<const LangBytesBuffer *>(args[0].value.ptrVal);
   return SpawnWinWritePayload(api, api->Receiver(api), buf->data, buf->len);
@@ -182,17 +183,17 @@ static LangSlot SpawnWinWritePayload(LangModuleApi *api, void *self, const char 
     OsAsyncContextFree(ctx);
     if (!msgCopy.empty()) {
       api->ThrowTypedError(api, "OSError", msgCopy.c_str());
-      return api->MakeVoid();
+      return api->MakeVoid(api);
     }
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   HANDLE inWr = SpawnHandle(api, self, "__stdinWr");
   if (inWr == nullptr) {
     api->ThrowTypedError(api, "OSError", "spawn.write: stdin is closed");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   if (total == 0) {
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   if (api->Coro(api)->Frame(api) == nullptr) {
     api->Vm(api)->BeginNativeWait(api);
@@ -214,7 +215,7 @@ static LangSlot SpawnWinWritePayload(LangModuleApi *api, void *self, const char 
     } else if (writeErr == 2) {
       api->ThrowTypedError(api, "OSError", "spawn.write: write failed");
     }
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   // Coroutine context: blocking write on a worker, then resume. malloc+copy
   // (not strdup): the payload may carry NULs (the writeBytes contract).
@@ -260,7 +261,7 @@ static LangSlot SpawnWinWritePayload(LangModuleApi *api, void *self, const char 
       },
   });
   api->Coro(api)->CoroBlockWithCleanup(api, ctx, OsCoroContextCleanup);
-  return api->MakeVoid();
+  return api->MakeVoid(api);
 }
 
 // The reaper: blocking WaitForSingleObject + exit code, dual-mode.
@@ -268,7 +269,7 @@ LangSlot OsSpawnWinWait(LangModuleApi *api, LangSlot *args, int argc) {
   void *self = api->Receiver(api);
   if (argc != 0) {
     api->ThrowTypedError(api, "TypeError", "spawn.wait takes no arguments");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   // Resume: the worker reaped the child; commit the verdict to the object.
   if (api->Coro(api)->ResumeContext(api) != nullptr) {
@@ -277,26 +278,29 @@ LangSlot OsSpawnWinWait(LangModuleApi *api, LangSlot *args, int argc) {
       std::string msg(ctx->errorMsg);
       OsAsyncContextFree(ctx);
       api->ThrowTypedError(api, "OSError", msg.c_str());
-      return api->MakeInt(-1);
+      return api->MakeInt(api, -1);
     }
     int code = static_cast<int>(ctx->resultInt);
     OsAsyncContextFree(ctx);
-    api->Set(api, ObjSlot(self), api->MakeString("__childPid", strlen("__childPid")), api->MakeInt(-1), LANG_SET_PUT);
-    api->Set(api, ObjSlot(self), api->MakeString("__exited", strlen("__exited")), api->MakeInt(1), LANG_SET_PUT);
-    api->Set(api, ObjSlot(self), api->MakeString("__exitCode", strlen("__exitCode")), api->MakeInt(code), LANG_SET_PUT);
+    api->Set(api, ObjSlot(self), api->MakeString(api, "__childPid", strlen("__childPid")), api->MakeInt(api, -1),
+             LANG_SET_PUT);
+    api->Set(api, ObjSlot(self), api->MakeString(api, "__exited", strlen("__exited")), api->MakeInt(api, 1),
+             LANG_SET_PUT);
+    api->Set(api, ObjSlot(self), api->MakeString(api, "__exitCode", strlen("__exitCode")), api->MakeInt(api, code),
+             LANG_SET_PUT);
     SpawnCloseFds(api, self);
-    return api->MakeInt(code);
+    return api->MakeInt(api, code);
   }
   // Fast path: already reaped (exited() or wait() ran earlier).
   int probed = SpawnProbeExit(api, self);
   if (probed >= 0) {
     SpawnCloseFds(api, self);
-    return api->MakeInt(probed);
+    return api->MakeInt(api, probed);
   }
   HANDLE hProc = SpawnHandle(api, self, "__proc");
   if (hProc == nullptr) {
     api->ThrowTypedError(api, "OSError", "spawn.wait: no running child");
-    return api->MakeInt(-1);
+    return api->MakeInt(api, -1);
   }
   if (api->Coro(api)->Frame(api) == nullptr) {
     api->Vm(api)->BeginNativeWait(api);
@@ -305,14 +309,16 @@ LangSlot OsSpawnWinWait(LangModuleApi *api, LangSlot *args, int argc) {
     DWORD code = 0;
     if (!GetExitCodeProcess(hProc, &code)) {
       api->ThrowTypedError(api, "OSError", "spawn.wait: exit code query failed");
-      return api->MakeInt(-1);
+      return api->MakeInt(api, -1);
     }
-    api->Set(api, ObjSlot(self), api->MakeString("__childPid", strlen("__childPid")), api->MakeInt(-1), LANG_SET_PUT);
-    api->Set(api, ObjSlot(self), api->MakeString("__exited", strlen("__exited")), api->MakeInt(1), LANG_SET_PUT);
-    api->Set(api, ObjSlot(self), api->MakeString("__exitCode", strlen("__exitCode")),
-             api->MakeInt(static_cast<long>(code)), LANG_SET_PUT);
+    api->Set(api, ObjSlot(self), api->MakeString(api, "__childPid", strlen("__childPid")), api->MakeInt(api, -1),
+             LANG_SET_PUT);
+    api->Set(api, ObjSlot(self), api->MakeString(api, "__exited", strlen("__exited")), api->MakeInt(api, 1),
+             LANG_SET_PUT);
+    api->Set(api, ObjSlot(self), api->MakeString(api, "__exitCode", strlen("__exitCode")),
+             api->MakeInt(api, static_cast<long>(code)), LANG_SET_PUT);
     SpawnCloseFds(api, self);
-    return api->MakeInt(static_cast<int>(code));
+    return api->MakeInt(api, static_cast<int>(code));
   }
   // Coroutine context: blocking wait on a worker, then resume.
   OsAsyncContext *ctx = OsAsyncContextNew();
@@ -348,7 +354,7 @@ LangSlot OsSpawnWinWait(LangModuleApi *api, LangSlot *args, int argc) {
   // Suspension point: the resume re-enters at the top with resumeContext
   // and everything below never runs on the normal path.
   api->Coro(api)->CoroBlockWithCleanup(api, ctx, OsCoroContextCleanup);
-  return api->MakeVoid();
+  return api->MakeVoid(api);
 }
 
 // Non-blocking drain of the child's stdout. Returns "" when nothing is
@@ -359,7 +365,7 @@ LangSlot OsSpawnWinWait(LangModuleApi *api, LangSlot *args, int argc) {
 static LangSlot SpawnWinDrain(LangModuleApi *api, void *obj, bool decode) {
   HANDLE outRd = SpawnHandle(api, obj, "__stdoutRd");
   if (outRd == nullptr) {
-    return decode ? api->MakeString("", 0) : api->MakeBytes("", 0);
+    return decode ? api->MakeString(api, "", 0) : api->MakeBytes(api, "", 0);
   }
   std::string out;
   char buf[8192];
@@ -390,7 +396,7 @@ static LangSlot SpawnWinDrain(LangModuleApi *api, void *obj, bool decode) {
     out.append(buf, static_cast<size_t>(n));
   }
   if (out.empty()) {
-    return decode ? api->MakeString("", 0) : api->MakeBytes("", 0);
+    return decode ? api->MakeString(api, "", 0) : api->MakeBytes(api, "", 0);
   }
   if (decode) {
     // Lenient decode: protocol framing can split a UTF-8 sequence across
@@ -427,9 +433,9 @@ static LangSlot SpawnWinDrain(LangModuleApi *api, void *obj, bool decode) {
         i += 1;
       }
     }
-    return api->MakeString(clean.data(), clean.size());
+    return api->MakeString(api, clean.data(), clean.size());
   }
-  return api->MakeBytes(out.data(), out.size());
+  return api->MakeBytes(api, out.data(), out.size());
 }
 
 static LangSlot OsSpawnWinRead(LangModuleApi *api, LangSlot *args, int argc) {
@@ -447,7 +453,7 @@ static LangSlot OsSpawnWinCloseStdin(LangModuleApi *api, LangSlot *args, int arg
     CloseHandle(inWr);
     SpawnSetHandle(api, obj, "__stdinWr", nullptr);
   }
-  return api->MakeVoid();
+  return api->MakeVoid(api);
 }
 
 static LangSlot OsSpawnWinExited(LangModuleApi *api, LangSlot *args, int argc) {
@@ -455,28 +461,28 @@ static LangSlot OsSpawnWinExited(LangModuleApi *api, LangSlot *args, int argc) {
   // Report the reaped verdict from the attribute, not from the probed code:
   // a fail-fast death on Windows carries the 0xC0000409 status, which is
   // negative as an int32 and would read as "still running".
-  LangSlot exited =
-    api->Get(api, ObjSlot(api->Receiver(api)), api->MakeString("__exited", strlen("__exited")), LANG_READ_HAND_OUT);
-  return api->MakeBool(exited.type == LANG_SLOT_INT && exited.value.intVal != 0 ? 1 : 0);
+  LangSlot exited = api->Get(api, ObjSlot(api->Receiver(api)), api->MakeString(api, "__exited", strlen("__exited")),
+                             LANG_READ_HAND_OUT);
+  return api->MakeBool(api, exited.type == LANG_SLOT_INT && exited.value.intVal != 0 ? 1 : 0);
 }
 
 static LangSlot OsSpawnWinExitCode(LangModuleApi *api, LangSlot *args, int argc) {
   SpawnProbeExit(api, api->Receiver(api));
-  LangSlot exited =
-    api->Get(api, ObjSlot(api->Receiver(api)), api->MakeString("__exited", strlen("__exited")), LANG_READ_HAND_OUT);
+  LangSlot exited = api->Get(api, ObjSlot(api->Receiver(api)), api->MakeString(api, "__exited", strlen("__exited")),
+                             LANG_READ_HAND_OUT);
   if (!(exited.type == LANG_SLOT_INT && exited.value.intVal != 0)) {
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
-  LangSlot code =
-    api->Get(api, ObjSlot(api->Receiver(api)), api->MakeString("__exitCode", strlen("__exitCode")), LANG_READ_HAND_OUT);
+  LangSlot code = api->Get(api, ObjSlot(api->Receiver(api)), api->MakeString(api, "__exitCode", strlen("__exitCode")),
+                           LANG_READ_HAND_OUT);
   if (code.type != LANG_SLOT_INT) {
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
-  return api->MakeInt(code.value.intVal);
+  return api->MakeInt(api, code.value.intVal);
 }
 
 static LangSlot OsSpawnWinPid(LangModuleApi *api, LangSlot *args, int argc) {
-  return api->MakeInt(SpawnChildPid(api, api->Receiver(api)));
+  return api->MakeInt(api, SpawnChildPid(api, api->Receiver(api)));
 }
 
 // Finalize: close pipe handles and make sure no zombie survives a collected
@@ -492,22 +498,24 @@ static LangSlot OsSpawnWinFinalize(LangModuleApi *api, LangSlot *args, int argc)
       WaitForSingleObject(hProc, 2000);
       DWORD code = 0;
       GetExitCodeProcess(hProc, &code);
-      api->Set(api, ObjSlot(obj), api->MakeString("__childPid", strlen("__childPid")), api->MakeInt(-1), LANG_SET_PUT);
-      api->Set(api, ObjSlot(obj), api->MakeString("__exited", strlen("__exited")), api->MakeInt(1), LANG_SET_PUT);
-      api->Set(api, ObjSlot(obj), api->MakeString("__exitCode", strlen("__exitCode")),
-               api->MakeInt(static_cast<long>(code)), LANG_SET_PUT);
+      api->Set(api, ObjSlot(obj), api->MakeString(api, "__childPid", strlen("__childPid")), api->MakeInt(api, -1),
+               LANG_SET_PUT);
+      api->Set(api, ObjSlot(obj), api->MakeString(api, "__exited", strlen("__exited")), api->MakeInt(api, 1),
+               LANG_SET_PUT);
+      api->Set(api, ObjSlot(obj), api->MakeString(api, "__exitCode", strlen("__exitCode")),
+               api->MakeInt(api, static_cast<long>(code)), LANG_SET_PUT);
     }
     CloseHandle(hProc);
     SpawnSetHandle(api, obj, "__proc", nullptr);
   }
   SpawnCloseFds(api, obj);
-  return api->MakeVoid();
+  return api->MakeVoid(api);
 }
 
 LangSlot OsSpawnWin(LangModuleApi *api, LangSlot *args, int argc) {
   std::vector<std::string> argv;
   if (!BuildSpawnArgv(api, args, argc, argv)) {
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
 
   SECURITY_ATTRIBUTES inherit = {sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
@@ -517,7 +525,7 @@ LangSlot OsSpawnWin(LangModuleApi *api, LangSlot *args, int argc) {
   HANDLE outWr = nullptr;
   if (!CreatePipe(&inRd, &inWr, &inherit, 0) || !CreatePipe(&outRd, &outWr, &inherit, 0)) {
     api->ThrowTypedError(api, "OSError", "spawn: pipe failed");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   // The parent-side ends must NOT leak into the child.
   SetHandleInformation(inWr, HANDLE_FLAG_INHERIT, 0);
@@ -542,7 +550,7 @@ LangSlot OsSpawnWin(LangModuleApi *api, LangSlot *args, int argc) {
     CloseHandle(inWr);
     CloseHandle(outRd);
     api->ThrowTypedError(api, "OSError", "spawn: CreateProcess failed");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
 
   LangSlot obj = api->NewContainer(api, LANG_CONTAINER_NONE);
@@ -552,17 +560,17 @@ LangSlot OsSpawnWin(LangModuleApi *api, LangSlot *args, int argc) {
     CloseHandle(pi.hThread);
     CloseHandle(inWr);
     CloseHandle(outRd);
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   SpawnSetHandle(api, obj.value.objVal, "__stdinWr", inWr);
   SpawnSetHandle(api, obj.value.objVal, "__stdoutRd", outRd);
   SpawnSetHandle(api, obj.value.objVal, "__proc", pi.hProcess);
-  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString("__childPid", strlen("__childPid")),
-           api->MakeInt(static_cast<long>(pi.dwProcessId)), LANG_SET_PUT);
-  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString("__exited", strlen("__exited")), api->MakeInt(0),
+  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "__childPid", strlen("__childPid")),
+           api->MakeInt(api, static_cast<long>(pi.dwProcessId)), LANG_SET_PUT);
+  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "__exited", strlen("__exited")), api->MakeInt(api, 0),
            LANG_SET_PUT);
-  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString("__exitCode", strlen("__exitCode")), api->MakeInt(-1),
-           LANG_SET_PUT);
+  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "__exitCode", strlen("__exitCode")),
+           api->MakeInt(api, -1), LANG_SET_PUT);
   CloseHandle(pi.hThread);
 
   api->RegisterObjectMethod(api, obj.value.objVal, "write", OsSpawnWinWrite, 1, nullptr);
@@ -584,7 +592,7 @@ LangSlot OsSpawnWin(LangModuleApi *api, LangSlot *args, int argc) {
 LangSlot OsOpenUrlWin(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "openUrl requires (url: str)");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   std::wstring wurl = U8ToWide(args[0].value.strVal);
   HINSTANCE rc = ShellExecuteW(nullptr, L"open", wurl.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
@@ -592,7 +600,7 @@ LangSlot OsOpenUrlWin(LangModuleApi *api, LangSlot *args, int argc) {
     std::string msg = "openUrl: ShellExecuteW failed with code " + std::to_string(reinterpret_cast<intptr_t>(rc));
     api->ThrowTypedError(api, "OSError", msg.c_str());
   }
-  return api->MakeVoid();
+  return api->MakeVoid(api);
 }
 
 #endif  // _WIN32

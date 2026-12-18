@@ -16720,7 +16720,7 @@ Each native module is a dynamic library exporting `LangModuleInit` as its entry 
 #include "lang_module.h"
 
 static LangSlot MyFunc(LangModuleApi *api, LangSlot *args, int argc) {
-  return api->MakeInt(args[0].value.intVal + args[1].value.intVal);
+  return api->MakeInt(api, args[0].value.intVal + args[1].value.intVal);
 }
 
 static const LangFunctionReg kMyModuleFunctions[] = {
@@ -16811,15 +16811,15 @@ A native function's return value must be created through the `api->Make*` factor
 ```cpp
 // correct: create return values through the Make* factories
 static LangSlot MyFunc(LangModuleApi *api, LangSlot *args, int argc) {
-  return api->MakeInt(42);                          // an integer
-  return api->MakeFloat(3.14);                      // a float
-  return api->MakeString("hello", strlen("hello"));                  // a string
-  return api->MakeBool(true);                       // a bool
-  return api->MakeVoid();                           // void
+  return api->MakeInt(api, 42);                          // an integer
+  return api->MakeFloat(api, 3.14);                      // a float
+  return api->MakeString(api, "hello", strlen("hello"));                  // a string
+  return api->MakeBool(api, true);                       // a bool
+  return api->MakeVoid(api);                           // void
   return api->NewContainer(api, LANG_CONTAINER_LIST);  // a new list
   return api->NewContainer(api, LANG_CONTAINER_DICT);  // a new dict
   return api->NewContainer(api, LANG_CONTAINER_SET);   // a new set
-  return api->MakePtr(ptr);                         // an opaque pointer
+  return api->MakePtr(api, ptr);                         // an opaque pointer
 }
 ```
 
@@ -16831,7 +16831,7 @@ static LangSlot BadReturn(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc > 0 && args[0].type == LANG_SLOT_OBJECT) {
     return args[0];  // copies the LangSlot directly, bypassing reference-count management!
   }
-  return api->MakeVoid();
+  return api->MakeVoid(api);
 }
 ```
 
@@ -16855,13 +16855,13 @@ The following `LangModuleApi` functions safely accept `args[i]`, because interna
 
 ```cpp
 // safe: Set calls ConvertLangSlotToVmSlot internally (+1 GcRef for objects, strdup for strings)
-api->Set(api, ObjSlot(obj.value.objVal), api->MakeString("ref", strlen("ref")), args[0], LANG_SET_PUT);
+api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "ref", strlen("ref")), args[0], LANG_SET_PUT);
 
 // safe: the Set store path handles it the same way (consumes the caller's pin by default)
-api->Set(api, list, api->MakeVoid(), args[1], LANG_SET_APPEND);
+api->Set(api, list, api->MakeVoid(api), args[1], LANG_SET_APPEND);
 
 // safe: a Set store of a dict entry likewise
-api->Set(api, dict, api->MakeString("key", strlen("key")), args[2], LANG_SET_PUT);
+api->Set(api, dict, api->MakeString(api, "key", strlen("key")), args[2], LANG_SET_PUT);
 
 // safe: a Set store of a set member likewise (pass the member as both key and value)
 api->Set(api, set, args[3], args[3], LANG_SET_PUT);
@@ -16875,7 +16875,7 @@ The sink functions above consume their input: besides storing an independent ref
 // LANG_SET_BORROW: identical storage semantics to the consuming default
 // (the stored slot owns an independent GcRef), but releases no pin from
 // val - intended for raw borrows such as api->Receiver(api).
-api->Set(api, ObjSlot(matchObj), api->MakeString("re", strlen("re")), selfSlot, LANG_SET_BORROW);
+api->Set(api, ObjSlot(matchObj), api->MakeString(api, "re", strlen("re")), selfSlot, LANG_SET_BORROW);
 ```
 
 #### The correct way to return an argument's value
@@ -16884,22 +16884,22 @@ To return an argument's value, create a new one through `Make*`:
 
 ```cpp
 static LangSlot ReturnArgSafely(LangModuleApi *api, LangSlot *args, int argc) {
-  if (argc < 1) return api->MakeVoid();
+  if (argc < 1) return api->MakeVoid(api);
 
   switch (args[0].type) {
     case LANG_SLOT_INT:
-      return api->MakeInt(args[0].value.intVal);
+      return api->MakeInt(api, args[0].value.intVal);
     case LANG_SLOT_FLOAT:
-      return api->MakeFloat(args[0].value.floatVal);
+      return api->MakeFloat(api, args[0].value.floatVal);
     case LANG_SLOT_BOOL:
-      return api->MakeBool(args[0].value.boolVal);
+      return api->MakeBool(api, args[0].value.boolVal);
     case LANG_SLOT_STRING:
-      return api->MakeString(args[0].value.strVal, strlen(args[0].value.strVal));  // MakeString copies by len
+      return api->MakeString(api, args[0].value.strVal, strlen(args[0].value.strVal));  // MakeString copies by len
     case LANG_SLOT_OBJECT:
       // to return an object, create a new one and copy attributes
-      return api->MakeVoid();  // or return through other means
+      return api->MakeVoid(api);  // or return through other means
     default:
-      return api->MakeVoid();
+      return api->MakeVoid(api);
   }
 }
 ```
@@ -16911,8 +16911,8 @@ static LangSlot ReturnArgSafely(LangModuleApi *api, LangSlot *args, int argc) {
 ```cpp
 static LangSlot MakePerson(LangModuleApi *api, LangSlot *args, int argc) {
   LangSlot obj = api->NewContainer(api, LANG_CONTAINER_NONE);
-  api->Set(api, obj, api->MakeString("name", strlen("name")), api->MakeString("Alice", strlen("Alice")), LANG_SET_PUT);
-  api->Set(api, obj, api->MakeString("age", strlen("age")), api->MakeInt(30), LANG_SET_PUT);
+  api->Set(api, obj, api->MakeString(api, "name", strlen("name")), api->MakeString(api, "Alice", strlen("Alice")), LANG_SET_PUT);
+  api->Set(api, obj, api->MakeString(api, "age", strlen("age")), api->MakeInt(api, 30), LANG_SET_PUT);
   return obj;
 }
 ```
@@ -16924,7 +16924,7 @@ static LangSlot MakeNumberList(LangModuleApi *api, LangSlot *args, int argc) {
   long n = (argc > 0 && args[0].type == LANG_SLOT_INT) ? args[0].value.intVal : 10;
   LangSlot list = api->NewContainer(api, LANG_CONTAINER_LIST);
   for (long i = 0; i < n; ++i) {
-    api->Set(api, list, api->MakeVoid(), api->MakeInt(i), LANG_SET_APPEND);
+    api->Set(api, list, api->MakeVoid(api), api->MakeInt(api, i), LANG_SET_APPEND);
   }
   return list;
 }
@@ -16935,8 +16935,8 @@ static LangSlot MakeNumberList(LangModuleApi *api, LangSlot *args, int argc) {
 ```cpp
 static LangSlot MakeConfig(LangModuleApi *api, LangSlot *args, int argc) {
   LangSlot dict = api->NewContainer(api, LANG_CONTAINER_DICT);
-  api->Set(api, dict, api->MakeString("host", strlen("host")), api->MakeString("localhost", strlen("localhost")), LANG_SET_PUT);
-  api->Set(api, dict, api->MakeString("port", strlen("port")), api->MakeInt(8080), LANG_SET_PUT);
+  api->Set(api, dict, api->MakeString(api, "host", strlen("host")), api->MakeString(api, "localhost", strlen("localhost")), LANG_SET_PUT);
+  api->Set(api, dict, api->MakeString(api, "port", strlen("port")), api->MakeInt(api, 8080), LANG_SET_PUT);
   return dict;
 }
 ```
@@ -16947,7 +16947,7 @@ static LangSlot MakeConfig(LangModuleApi *api, LangSlot *args, int argc) {
 static LangSlot MakeIdSet(LangModuleApi *api, LangSlot *args, int argc) {
   LangSlot set = api->NewContainer(api, LANG_CONTAINER_SET);
   for (long i = 1; i <= 3; ++i) {
-    LangSlot member = api->MakeInt(i);
+    LangSlot member = api->MakeInt(api, i);
     api->Set(api, set, member, member, LANG_SET_PUT);
   }
   return set;
@@ -16961,10 +16961,10 @@ keep embedded NULs and record the true byte length in the `strLen` tail field;
 the buffer stays NUL-terminated, so strlen-based consumers are unchanged). The
 ownership rules:
 
-1. `api->MakeString(data, len)`: internally copies `len` bytes from `data` and appends a trailing NUL (strlen-based consumers unaffected; `strLen = len`; `data` may contain embedded NULs); the returned LangSlot owns that copy. The VM frees the copy when converting the result. NUL-terminated literals and buffers pass `strlen(data)` as `len`
+1. `api->MakeString(api, data, len)`: internally copies `len` bytes from `data` and appends a trailing NUL (strlen-based consumers unaffected; `strLen = len`; `data` may contain embedded NULs); the returned LangSlot owns that copy. The VM frees the copy when converting the result. NUL-terminated literals and buffers pass `strlen(data)` as `len`
 2. Strings in arguments: `args[i].value.strVal` is a length-preserving copy the VM created (embedded NULs preserved); the module may read it safely. Get the byte length via `LangSlotStrLen(&args[i])` and stage payloads as a `(ptr, len)` pair (e.g. `std::string(ptr, len)`)
 3. Modules must not free argument strings directly: argument cleanup is `CleanupLangSlotArgs`'s job
-4. Returning an argument string: must go through `api->MakeString(args[i].value.strVal, strlen(args[i].value.strVal))` to create a new copy — never return `args[i]` directly. Text with embedded NULs must travel as a `(data, len)` pair carrying the true byte length
+4. Returning an argument string: must go through `api->MakeString(api, args[i].value.strVal, strlen(args[i].value.strVal))` to create a new copy — never return `args[i]` directly. Text with embedded NULs must travel as a `(data, len)` pair carrying the true byte length
 
 Call-scope ownership tracking: on entering each native call the VM empties and archives the thread-local "slot holding set" (`PushLangSlotScope`); buffers created by `MakeString`/`MakeBytes` register into it automatically. At call end `CleanupUnconsumedArgs` frees buffers in the holding set that were not consumed — giving MakeString buffers three consumption paths:
 
@@ -16991,8 +16991,9 @@ Modules can call ALang functions via `api->CallFunction`:
 ```cpp
 static LangSlot CallLangFunc(LangModuleApi *api, LangSlot *args, int argc) {
   // args[0] is an ALang function
-  LangSlot func = api->MakeFunction(api, args[0]);
-  LangSlot callArgs[2] = { api->MakeInt(1), api->MakeInt(2) };
+  LangSlot func = LangSlot fnResult{};
+  api->MakeFunction(api, args[0], &fnResult);
+  LangSlot callArgs[2] = { api->MakeInt(api, 1), api->MakeInt(api, 2) };
   LangSlot result = api->CallFunction(api, func, callArgs, 2);
   api->FreeFunction(api, func);
   return result;
@@ -17027,7 +17028,7 @@ LangSlot result = api->CallFunction(api, func, callArgs, 2);
 if (result.type == LANG_SLOT_OBJECT) {
   // result already carries 1 ref + GC trace protection; usable immediately, no RetainObject needed
   // ... access result.value.objVal's attributes ...
-  LangSlot name = api->Get(api, result, api->MakeString("name", strlen("name")), LANG_READ_HAND_OUT);
+  LangSlot name = api->Get(api, result, api->MakeString(api, "name", strlen("name")), LANG_READ_HAND_OUT);
   // ... use name ...
   api->ReleaseObject(api, result.value.objVal);    // release the caller-owned ref
   // result.value.objVal is unusable from here on
@@ -17059,7 +17060,7 @@ static LangSlot MyAsyncFunc(LangModuleApi *api, LangSlot *args, int argc) {
   // the resume path: return the result
   if (api->Coro(api)->ResumeContext(api) != nullptr) {
     auto *ctx = (MyAsyncCtx *)api->Coro(api)->ResumeContext(api);
-    LangSlot result = ctx->someData ? api->MakeString("done", strlen("done")) : api->MakeString("", 0);
+    LangSlot result = ctx->someData ? api->MakeString(api, "done", strlen("done")) : api->MakeString(api, "", 0);
     delete ctx;
     return result;
   }
@@ -17068,7 +17069,7 @@ static LangSlot MyAsyncFunc(LangModuleApi *api, LangSlot *args, int argc) {
   auto *ctx = new MyAsyncCtx{api->Coro(api)->Frame(api), 42};
   StartAsyncOperation(ctx);            // start async
   api->Coro(api)->CoroBlockWithCleanup(api, ctx, nullptr);  // yield
-  return api->MakeVoid();              // the yield path's return value (discarded)
+  return api->MakeVoid(api);              // the yield path's return value (discarded)
 }
 ```
 
@@ -17085,13 +17086,13 @@ Use `api->ThrowTypedError` to throw a catchable error; pass `"RuntimeError"` as 
 static LangSlot SafeDivide(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 2 || args[0].type != LANG_SLOT_INT || args[1].type != LANG_SLOT_INT) {
     api->ThrowTypedError(api, "RuntimeError", "divide requires two integers");
-    return api->MakeVoid();  // ThrowTypedError does not return; this line never runs
+    return api->MakeVoid(api);  // ThrowTypedError does not return; this line never runs
   }
   if (args[1].value.intVal == 0) {
     api->ThrowTypedError(api, "RuntimeError", "division by zero");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
-  return api->MakeInt(args[0].value.intVal / args[1].value.intVal);
+  return api->MakeInt(api, args[0].value.intVal / args[1].value.intVal);
 }
 ```
 
@@ -17103,9 +17104,9 @@ The status form (no exceptions crossing the boundary): modules that cannot or wi
 static LangSlot SafeDivide(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 2 || args[1].value.intVal == 0) {
     api->SetPendingError(api, "ZeroDivisionError", "division by zero");
-    return api->MakeVoid();  // the return value is discarded: the VM throws the equivalent exception at the call boundary
+    return api->MakeVoid(api);  // the return value is discarded: the VM throws the equivalent exception at the call boundary
   }
-  return api->MakeInt(args[0].value.intVal / args[1].value.intVal);
+  return api->MakeInt(api, args[0].value.intVal / args[1].value.intVal);
 }
 ```
 
@@ -17125,14 +17126,14 @@ static LangSlot Hello(LangModuleApi *api, LangSlot *args, int argc) {
                      ? args[0].value.strVal : "world";
   char buf[256];
   snprintf(buf, sizeof(buf), "Hello, %s!", name);
-  return api->MakeString(buf, strlen(buf));
+  return api->MakeString(api, buf, strlen(buf));
 }
 
 static LangSlot MakePerson(LangModuleApi *api, LangSlot *args, int argc) {
   LangSlot obj = api->NewContainer(api, LANG_CONTAINER_NONE);
-  api->Set(api, obj, api->MakeString("name", strlen("name")),
-           (argc > 0) ? args[0] : api->MakeString("unknown", strlen("unknown")), LANG_SET_PUT);
-  api->Set(api, obj, api->MakeString("score", strlen("score")), api->MakeInt(100), LANG_SET_PUT);
+  api->Set(api, obj, api->MakeString(api, "name", strlen("name")),
+           (argc > 0) ? args[0] : api->MakeString(api, "unknown", strlen("unknown")), LANG_SET_PUT);
+  api->Set(api, obj, api->MakeString(api, "score", strlen("score")), api->MakeInt(api, 100), LANG_SET_PUT);
   return obj;
 }
 

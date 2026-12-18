@@ -11,7 +11,7 @@ static LangSlot ObjSlot(void *obj) {
 }
 
 // NUL-terminated literal or buffer to a length-carried string slot.
-static LangSlot MkStr(LangModuleApi *api, const char *s) { return api->MakeString(s, strlen(s)); }
+static LangSlot MkStr(LangModuleApi *api, const char *s) { return api->MakeString(api, s, strlen(s)); }
 
 static const LangFunctionReg kPathFunctions[] = {
   // Register functions (all variadic where needed)
@@ -50,8 +50,9 @@ AL_API int LangModuleInit(LangModuleApi *api) {
 #else
   LangSlot delimSlot = MkStr(api, ":");
 #endif
-  api->Set(api, ObjSlot(api->Module(api)), api->MakeString("sep", strlen("sep")), sepSlot, LANG_SET_PUT);
-  api->Set(api, ObjSlot(api->Module(api)), api->MakeString("delimiter", strlen("delimiter")), delimSlot, LANG_SET_PUT);
+  api->Set(api, ObjSlot(api->Module(api)), api->MakeString(api, "sep", strlen("sep")), sepSlot, LANG_SET_PUT);
+  api->Set(api, ObjSlot(api->Module(api)), api->MakeString(api, "delimiter", strlen("delimiter")), delimSlot,
+           LANG_SET_PUT);
 
   api->RegisterFunctions(api, kPathFunctions);
 

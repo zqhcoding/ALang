@@ -77,29 +77,29 @@ struct NativeRegistry {
 
 NativeRegistry *gRegistry = nullptr;
 
-LangSlot StubMakeInt(int64_t) {
+LangSlot StubMakeInt(LangModuleApi *, int64_t) {
   LangSlot s{};
   s.type = LANG_SLOT_INT;
   return s;
 }
-LangSlot StubMakeFloat(double) {
+LangSlot StubMakeFloat(LangModuleApi *, double) {
   LangSlot s{};
   s.type = LANG_SLOT_FLOAT;
   return s;
 }
-LangSlot StubMakeBool(int) {
+LangSlot StubMakeBool(LangModuleApi *, int) {
   LangSlot s{};
   s.type = LANG_SLOT_BOOL;
   return s;
 }
-LangSlot StubMakeString(const char *data, size_t len) {
+LangSlot StubMakeString(LangModuleApi *, const char *data, size_t len) {
   (void)len;
   LangSlot s{};
   s.type = LANG_SLOT_STRING;
   s.value.strVal = data;
   return s;
 }
-LangSlot StubMakeVoid() {
+LangSlot StubMakeVoid(LangModuleApi *) {
   LangSlot s{};
   s.type = LANG_SLOT_VOID;
   return s;
@@ -126,7 +126,7 @@ LangSlot StubNewIteratorStub(LangModuleApi *api, void *, bool (*)(LangModuleApi 
                              void (*)(LangModuleApi *, void *)) {
   return StubContainerVoidSlot(api);
 }
-LangSlot StubMakePtr(void *) {
+LangSlot StubMakePtr(LangModuleApi *, void *) {
   LangSlot s{};
   s.type = LANG_SLOT_PTR;
   return s;

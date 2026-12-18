@@ -16898,7 +16898,7 @@ ALang VM 主线程是单线程的，字节码解释执行、JIT 编译、GC 收�
 #include "lang_module.h"
 
 static LangSlot MyFunc(LangModuleApi *api, LangSlot *args, int argc) {
-  return api->MakeInt(args[0].value.intVal + args[1].value.intVal);
+  return api->MakeInt(api, args[0].value.intVal + args[1].value.intVal);
 }
 
 static const LangFunctionReg kMyModuleFunctions[] = {
@@ -17006,15 +17006,15 @@ C-string 指针无法表达长度）。VM 在分期原生调用参数（`Convert
 ```cpp
 // ✓ 正确：通过 Make* 工厂函数创建返回值
 static LangSlot MyFunc(LangModuleApi *api, LangSlot *args, int argc) {
-  return api->MakeInt(42);                          // 整数
-  return api->MakeFloat(3.14);                      // 浮点
-  return api->MakeString("hello");                  // 字符串
-  return api->MakeBool(true);                       // 布尔
-  return api->MakeVoid();                           // 空
+  return api->MakeInt(api, 42);                          // 整数
+  return api->MakeFloat(api, 3.14);                      // 浮点
+  return api->MakeString(api, "hello");                  // 字符串
+  return api->MakeBool(api, true);                       // 布尔
+  return api->MakeVoid(api);                           // 空
   return api->NewContainer(api, LANG_CONTAINER_LIST);  // 新列表
   return api->NewContainer(api, LANG_CONTAINER_DICT);  // 新字典
   return api->NewContainer(api, LANG_CONTAINER_SET);   // 新集合
-  return api->MakePtr(ptr);                         // 不透明指针
+  return api->MakePtr(api, ptr);                         // 不透明指针
 }
 ```
 
@@ -17026,7 +17026,7 @@ static LangSlot BadReturn(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc > 0 && args[0].type == LANG_SLOT_OBJECT) {
     return args[0];  // 直接复制 LangSlot，绕过了引用计数管理！
   }
-  return api->MakeVoid();
+  return api->MakeVoid(api);
 }
 ```
 
@@ -17050,13 +17050,13 @@ static LangSlot BadReturn(LangModuleApi *api, LangSlot *args, int argc) {
 
 ```cpp
 // ✓ 安全：Set 内部调用 ConvertLangSlotToVmSlot（为对象 +1 GcRef，为字符串 strdup）
-api->Set(api, ObjSlot(obj.value.objVal), api->MakeString("ref", strlen("ref")), args[0], LANG_SET_PUT);
+api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "ref", strlen("ref")), args[0], LANG_SET_PUT);
 
 // ✓ 安全：Set 的存储路径内部同样处理（默认消费调用方 pin）
-api->Set(api, list, api->MakeVoid(), args[1], LANG_SET_APPEND);
+api->Set(api, list, api->MakeVoid(api), args[1], LANG_SET_APPEND);
 
 // ✓ 安全：Set 写 dict 条目内部同样处理
-api->Set(api, dict, api->MakeString("key"), args[2], LANG_SET_PUT);
+api->Set(api, dict, api->MakeString(api, "key"), args[2], LANG_SET_PUT);
 
 // ✓ 安全：Set 写 set 成员内部同样处理（key 与 value 都传成员）
 api->Set(api, set, args[3], args[3], LANG_SET_PUT);
@@ -17069,7 +17069,7 @@ api->Set(api, set, args[3], args[3], LANG_SET_PUT);
 ```cpp
 // LANG_SET_BORROW：存储语义与默认写入相同（容器内槽位持有独立 GcRef），
 // 但不释放 val 的任何 pin，专用于 api->Receiver(api) 等裸借用。
-api->Set(api, ObjSlot(matchObj), api->MakeString("re", strlen("re")), selfSlot, LANG_SET_BORROW);
+api->Set(api, ObjSlot(matchObj), api->MakeString(api, "re", strlen("re")), selfSlot, LANG_SET_BORROW);
 ```
 
 #### 正确返回参数值的方法
@@ -17078,22 +17078,22 @@ api->Set(api, ObjSlot(matchObj), api->MakeString("re", strlen("re")), selfSlot, 
 
 ```cpp
 static LangSlot ReturnArgSafely(LangModuleApi *api, LangSlot *args, int argc) {
-  if (argc < 1) return api->MakeVoid();
+  if (argc < 1) return api->MakeVoid(api);
 
   switch (args[0].type) {
     case LANG_SLOT_INT:
-      return api->MakeInt(args[0].value.intVal);
+      return api->MakeInt(api, args[0].value.intVal);
     case LANG_SLOT_FLOAT:
-      return api->MakeFloat(args[0].value.floatVal);
+      return api->MakeFloat(api, args[0].value.floatVal);
     case LANG_SLOT_BOOL:
-      return api->MakeBool(args[0].value.boolVal);
+      return api->MakeBool(api, args[0].value.boolVal);
     case LANG_SLOT_STRING:
-      return api->MakeString(args[0].value.strVal, strlen(args[0].value.strVal));  // MakeString 按 len 复制
+      return api->MakeString(api, args[0].value.strVal, strlen(args[0].value.strVal));  // MakeString 按 len 复制
     case LANG_SLOT_OBJECT:
       // 需要返回对象时，创建一个新对象并复制属性
-      return api->MakeVoid();  // 或通过其他方式返回
+      return api->MakeVoid(api);  // 或通过其他方式返回
     default:
-      return api->MakeVoid();
+      return api->MakeVoid(api);
   }
 }
 ```
@@ -17105,8 +17105,8 @@ static LangSlot ReturnArgSafely(LangModuleApi *api, LangSlot *args, int argc) {
 ```cpp
 static LangSlot MakePerson(LangModuleApi *api, LangSlot *args, int argc) {
   LangSlot obj = api->NewContainer(api, LANG_CONTAINER_NONE);
-  api->Set(api, obj, api->MakeString("name", strlen("name")), api->MakeString("Alice", strlen("Alice")), LANG_SET_PUT);
-  api->Set(api, obj, api->MakeString("age", strlen("age")), api->MakeInt(30), LANG_SET_PUT);
+  api->Set(api, obj, api->MakeString(api, "name", strlen("name")), api->MakeString(api, "Alice", strlen("Alice")), LANG_SET_PUT);
+  api->Set(api, obj, api->MakeString(api, "age", strlen("age")), api->MakeInt(api, 30), LANG_SET_PUT);
   return obj;
 }
 ```
@@ -17118,7 +17118,7 @@ static LangSlot MakeNumberList(LangModuleApi *api, LangSlot *args, int argc) {
   long n = (argc > 0 && args[0].type == LANG_SLOT_INT) ? args[0].value.intVal : 10;
   LangSlot list = api->NewContainer(api, LANG_CONTAINER_LIST);
   for (long i = 0; i < n; ++i) {
-    api->Set(api, list, api->MakeVoid(), api->MakeInt(i), LANG_SET_APPEND);
+    api->Set(api, list, api->MakeVoid(api), api->MakeInt(api, i), LANG_SET_APPEND);
   }
   return list;
 }
@@ -17129,8 +17129,8 @@ static LangSlot MakeNumberList(LangModuleApi *api, LangSlot *args, int argc) {
 ```cpp
 static LangSlot MakeConfig(LangModuleApi *api, LangSlot *args, int argc) {
   LangSlot dict = api->NewContainer(api, LANG_CONTAINER_DICT);
-  api->Set(api, dict, api->MakeString("host"), api->MakeString("localhost"), LANG_SET_PUT);
-  api->Set(api, dict, api->MakeString("port"), api->MakeInt(8080), LANG_SET_PUT);
+  api->Set(api, dict, api->MakeString(api, "host"), api->MakeString(api, "localhost"), LANG_SET_PUT);
+  api->Set(api, dict, api->MakeString(api, "port"), api->MakeInt(api, 8080), LANG_SET_PUT);
   return dict;
 }
 ```
@@ -17141,7 +17141,7 @@ static LangSlot MakeConfig(LangModuleApi *api, LangSlot *args, int argc) {
 static LangSlot MakeIdSet(LangModuleApi *api, LangSlot *args, int argc) {
   LangSlot set = api->NewContainer(api, LANG_CONTAINER_SET);
   for (long i = 1; i <= 3; ++i) {
-    LangSlot member = api->MakeInt(i);
+    LangSlot member = api->MakeInt(api, i);
     api->Set(api, set, member, member, LANG_SET_PUT);
   }
   return set;
@@ -17154,14 +17154,14 @@ static LangSlot MakeIdSet(LangModuleApi *api, LangSlot *args, int argc) {
 NUL 并在 `strLen` 尾域记录真实字节长度；缓冲区仍 NUL 终止，`strlen` 消费方
 行为不变）。所有权规则：
 
-1. `api->MakeString(data, len)`：内部按 `len` 复制 `data` 并追加 NUL 结尾（兼容 strlen 消费方；
+1. `api->MakeString(api, data, len)`：内部按 `len` 复制 `data` 并追加 NUL 结尾（兼容 strlen 消费方；
    `strLen = len`，`data` 可含内嵌 NUL），返回的 LangSlot 拥有该副本的所有权。VM 在转换结果时
    会释放这个副本；C-string 有界的字面量与缓冲区传 `strlen(data)` 作为 `len`
 2. 参数中的字符串：`args[i].value.strVal` 是 VM 创建的长度保全副本（内嵌
    NUL 完整保留），模块可以安全读取；字节长度经 `LangSlotStrLen(&args[i])`
    取得，以 `(ptr, len)` 对分期载荷（如 `std::string(ptr, len)`）
 3. 模块不应直接释放参数字符串：参数清理由 VM 的 `CleanupLangSlotArgs` 自动处理
-4. 返回参数字符串：必须通过 `api->MakeString(args[i].value.strVal, strlen(args[i].value.strVal))`
+4. 返回参数字符串：必须通过 `api->MakeString(api, args[i].value.strVal, strlen(args[i].value.strVal))`
    创建新的副本，不要直接返回 `args[i]`；含内嵌 NUL 的文本以 `(data, len)` 对传递真实字节长度
 
 调用作用域追踪（call-scope ownership tracking）：每次原生调用进入时，VM 将
@@ -17202,8 +17202,9 @@ fs/json 错误辅助函数）。后台线程/任务对象中的原生缓冲区�
 ```cpp
 static LangSlot CallLangFunc(LangModuleApi *api, LangSlot *args, int argc) {
   // args[0] 是一个 ALang 函数
-  LangSlot func = api->MakeFunction(api, args[0]);
-  LangSlot callArgs[2] = { api->MakeInt(1), api->MakeInt(2) };
+  LangSlot func = LangSlot fnResult{};
+  api->MakeFunction(api, args[0], &fnResult);
+  LangSlot callArgs[2] = { api->MakeInt(api, 1), api->MakeInt(api, 2) };
   LangSlot result = api->CallFunction(api, func, callArgs, 2);
   api->FreeFunction(api, func);
   return result;
@@ -17238,7 +17239,7 @@ LangSlot result = api->CallFunction(api, func, callArgs, 2);
 if (result.type == LANG_SLOT_OBJECT) {
   // result 已自带 1 ref + GC trace 保护，立即可用，无需 RetainObject
   // ... 访问 result.value.objVal 的属性 ...
-  LangSlot name = api->Get(api, result, api->MakeString("name", strlen("name")), LANG_READ_HAND_OUT);
+  LangSlot name = api->Get(api, result, api->MakeString(api, "name", strlen("name")), LANG_READ_HAND_OUT);
   // ... 使用 name ...
   api->ReleaseObject(api, result.value.objVal);    // 释放 caller-owned ref
   // 此后 result.value.objVal 不可再用
@@ -17269,7 +17270,7 @@ static LangSlot MyAsyncFunc(LangModuleApi *api, LangSlot *args, int argc) {
   // 恢复路径：返回结果
   if (api->Coro(api)->ResumeContext(api) != nullptr) {
     auto *ctx = (MyAsyncCtx *)api->Coro(api)->ResumeContext(api);
-    LangSlot result = ctx->someData ? api->MakeString("done", strlen("done")) : api->MakeString("", 0);
+    LangSlot result = ctx->someData ? api->MakeString(api, "done", strlen("done")) : api->MakeString(api, "", 0);
     delete ctx;
     return result;
   }
@@ -17278,7 +17279,7 @@ static LangSlot MyAsyncFunc(LangModuleApi *api, LangSlot *args, int argc) {
   auto *ctx = new MyAsyncCtx{api->Coro(api)->Frame(api), 42};
   StartAsyncOperation(ctx);            // 启动异步
   api->Coro(api)->CoroBlockWithCleanup(api, ctx, nullptr);  // yield
-  return api->MakeVoid();              // yield 路径的返回值（会被丢弃）
+  return api->MakeVoid(api);              // yield 路径的返回值（会被丢弃）
 }
 ```
 
@@ -17295,13 +17296,13 @@ yield 路径说明：
 static LangSlot SafeDivide(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 2 || args[0].type != LANG_SLOT_INT || args[1].type != LANG_SLOT_INT) {
     api->ThrowTypedError(api, "RuntimeError", "divide requires two integers");
-    return api->MakeVoid();  // ThrowTypedError 不返回，此行不会执行
+    return api->MakeVoid(api);  // ThrowTypedError 不返回，此行不会执行
   }
   if (args[1].value.intVal == 0) {
     api->ThrowTypedError(api, "RuntimeError", "division by zero");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
-  return api->MakeInt(args[0].value.intVal / args[1].value.intVal);
+  return api->MakeInt(api, args[0].value.intVal / args[1].value.intVal);
 }
 ```
 
@@ -17314,9 +17315,9 @@ status 形态（无异常跨界）：不能或不愿以 C++ 异常跨越模块�
 static LangSlot SafeDivide(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 2 || args[1].value.intVal == 0) {
     api->SetPendingError(api, "ZeroDivisionError", "division by zero");
-    return api->MakeVoid();  // 返回值被丢弃：VM 在调用边界抛出等价异常
+    return api->MakeVoid(api);  // 返回值被丢弃：VM 在调用边界抛出等价异常
   }
-  return api->MakeInt(args[0].value.intVal / args[1].value.intVal);
+  return api->MakeInt(api, args[0].value.intVal / args[1].value.intVal);
 }
 ```
 
@@ -17340,14 +17341,14 @@ static LangSlot Hello(LangModuleApi *api, LangSlot *args, int argc) {
                      ? args[0].value.strVal : "world";
   char buf[256];
   snprintf(buf, sizeof(buf), "Hello, %s!", name);
-  return api->MakeString(buf, strlen(buf));
+  return api->MakeString(api, buf, strlen(buf));
 }
 
 static LangSlot MakePerson(LangModuleApi *api, LangSlot *args, int argc) {
   LangSlot obj = api->NewContainer(api, LANG_CONTAINER_NONE);
-  api->Set(api, obj, api->MakeString("name", strlen("name")),
-           (argc > 0) ? args[0] : api->MakeString("unknown", strlen("unknown")), LANG_SET_PUT);
-  api->Set(api, obj, api->MakeString("score", strlen("score")), api->MakeInt(100), LANG_SET_PUT);
+  api->Set(api, obj, api->MakeString(api, "name", strlen("name")),
+           (argc > 0) ? args[0] : api->MakeString(api, "unknown", strlen("unknown")), LANG_SET_PUT);
+  api->Set(api, obj, api->MakeString(api, "score", strlen("score")), api->MakeInt(api, 100), LANG_SET_PUT);
   return obj;
 }
 

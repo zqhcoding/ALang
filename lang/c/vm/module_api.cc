@@ -37,7 +37,7 @@
 #endif
 
 // NUL-terminated literal or buffer to a length-carried string slot.
-static LangSlot MkStr(LangModuleApi *api, const char *s) { return api->MakeString(s, strlen(s)); }
+static LangSlot MkStr(LangModuleApi *api, const char *s) { return api->MakeString(api, s, strlen(s)); }
 
 namespace lang {
 namespace vm {
@@ -734,28 +734,32 @@ static void ApiRegisterFunctions(LangModuleApi *api, const LangFunctionReg *regs
   }
 }
 
-static LangSlot ApiMakeInt(int64_t val) {
+static LangSlot ApiMakeInt(LangModuleApi *api, int64_t val) {
+  (void)api;
   LangSlot result = {};  // zero strLen: every Make* leaves the tail field defined
   result.type = LANG_SLOT_INT;
   result.value.intVal = val;
   return result;
 }
 
-static LangSlot ApiMakeFloat(double val) {
+static LangSlot ApiMakeFloat(LangModuleApi *api, double val) {
+  (void)api;
   LangSlot result = {};
   result.type = LANG_SLOT_FLOAT;
   result.value.floatVal = val;
   return result;
 }
 
-static LangSlot ApiMakeBool(int val) {
+static LangSlot ApiMakeBool(LangModuleApi *api, int val) {
+  (void)api;
   LangSlot result = {};
   result.type = LANG_SLOT_BOOL;
   result.value.boolVal = val;
   return result;
 }
 
-static LangSlot ApiMakeString(const char *data, size_t len) {
+static LangSlot ApiMakeString(LangModuleApi *api, const char *data, size_t len) {
+  (void)api;
   LangSlot result = {};
   result.type = LANG_SLOT_STRING;
   // Heap copy to avoid stack-use-after-return: InternString in
@@ -786,7 +790,8 @@ static LangSlot ApiMakeString(const char *data, size_t len) {
   return result;
 }
 
-static LangSlot ApiMakeBytes(const char *data, size_t len) {
+static LangSlot ApiMakeBytes(LangModuleApi *api, const char *data, size_t len) {
+  (void)api;
   LangSlot result = {};
   result.type = LANG_SLOT_BYTES;
   auto *buf = static_cast<LangBytesBuffer *>(malloc(sizeof(LangBytesBuffer) + (len > 0 ? len : 0)));
@@ -807,13 +812,15 @@ static LangSlot ApiMakeBytes(const char *data, size_t len) {
   return result;
 }
 
-static LangSlot ApiMakeVoid(void) {
+static LangSlot ApiMakeVoid(LangModuleApi *api) {
+  (void)api;
   LangSlot result = {};
   result.type = LANG_SLOT_VOID;
   return result;
 }
 
-static LangSlot ApiMakePtr(void *ptr) {
+static LangSlot ApiMakePtr(LangModuleApi *api, void *ptr) {
+  (void)api;
   LangSlot result = {};
   result.type = LANG_SLOT_PTR;
   result.value.ptrVal = ptr;
@@ -846,7 +853,7 @@ static LangSlot ApiNewContainer(LangModuleApi *api, int kind) {
     obj->className = "set";
     obj->SetSetData(GcNew<Set>());
   } else {
-    return ApiMakeVoid();
+    return ApiMakeVoid(api);
   }
 
   LangSlot result = {};
@@ -1048,17 +1055,17 @@ static int ApiLen(LangModuleApi *api, LangSlot container) {
 static LangSlot ApiGet(LangModuleApi *api, LangSlot container, LangSlot key, uint32_t flags) {
   auto *vm = ApiVm(api);
   if (container.type != LANG_SLOT_OBJECT || container.value.objVal == nullptr) {
-    return ApiMakeVoid();
+    return ApiMakeVoid(api);
   }
   auto *obj = static_cast<Object *>(container.value.objVal);
   bool handOut = (flags & LANG_READ_CONSUME) == 0;
   if (obj->listData != nullptr) {
     if (key.type != LANG_SLOT_INT) {
-      return ApiMakeVoid();
+      return ApiMakeVoid(api);
     }
     ssize_t idx = static_cast<ssize_t>(key.value.intVal);
     if (idx < 0 || static_cast<size_t>(idx) >= obj->listData->Len()) {
-      return ApiMakeVoid();
+      return ApiMakeVoid(api);
     }
     // Same lock discipline as the interpreter's subscript read: copy the
     // element out under the container lock (a concurrent append may realloc).
@@ -1074,14 +1081,14 @@ static LangSlot ApiGet(LangModuleApi *api, LangSlot container, LangSlot key, uin
       }
       // The read callback runs user code, which may have shrunk the list.
       if (static_cast<size_t>(idx) >= obj->listData->Len()) {
-        return ApiMakeVoid();
+        return ApiMakeVoid(api);
       }
       elem = obj->listData->intMode ? Slot::Int(obj->listData->intElements[static_cast<size_t>(idx)])
                                     : obj->listData->elements[static_cast<size_t>(idx)];
       return ConvertVmSlotToLangSlot(vm, elem);
     }
     if (obj->listData->intMode) {
-      return ApiMakeInt(obj->listData->intElements[static_cast<size_t>(idx)]);
+      return ApiMakeInt(api, obj->listData->intElements[static_cast<size_t>(idx)]);
     }
     return ConvertVmSlotToLangSlot(vm, obj->listData->elements[static_cast<size_t>(idx)]);
   }
@@ -1098,7 +1105,7 @@ static LangSlot ApiGet(LangModuleApi *api, LangSlot container, LangSlot key, uin
         }
       }
       if (found == nullptr) {
-        return ApiMakeVoid();
+        return ApiMakeVoid(api);
       }
       if (handOut && obj->dictData != nullptr) {
         Slot valueCopy = *found;
@@ -1124,7 +1131,7 @@ static LangSlot ApiGet(LangModuleApi *api, LangSlot container, LangSlot key, uin
   if (key.type == LANG_SLOT_STRING && key.value.strVal != nullptr) {
     return ApiGetAttr(api, obj, key.value.strVal);
   }
-  return ApiMakeVoid();
+  return ApiMakeVoid(api);
 }
 
 static int ApiCoroBlockWithCleanup(LangModuleApi *api, void *ioContext, void (*cleanup)(void *ctx)) {
@@ -1462,7 +1469,7 @@ static void ApiDelete(LangModuleApi *api, LangSlot container, LangSlot key) {
 
 static LangSlot ApiIter(LangModuleApi *api, LangSlot container, uint32_t flags) {
   if (container.type != LANG_SLOT_OBJECT || container.value.objVal == nullptr) {
-    return ApiMakeVoid();
+    return ApiMakeVoid(api);
   }
   auto *obj = static_cast<Object *>(container.value.objVal);
   IteratorKind kind = IteratorInvalid;
@@ -1475,7 +1482,7 @@ static LangSlot ApiIter(LangModuleApi *api, LangSlot container, uint32_t flags) 
   } else {
     // Plain objects have no iterator in this protocol stage; use Get with
     // the attribute names a module tracks instead.
-    return ApiMakeVoid();
+    return ApiMakeVoid(api);
   }
   // The iterator's container is the list/dict/set DATA header (the same
   // GcHeader the VM's iter() intrinsic passes); the object rides along as
@@ -1530,7 +1537,7 @@ static bool ApiNextContainerPair(LangModuleApi *api, Iterator *it, LangSlot *key
     }
     elem =
       lst->intMode ? Slot::Int(lst->intElements[static_cast<size_t>(idx)]) : lst->elements[static_cast<size_t>(idx)];
-    *key = ApiMakeInt(idx);
+    *key = ApiMakeInt(api, idx);
     *val = ConvertVmSlotToLangSlot(vm, elem);
     ++it->index;
     return true;
@@ -1624,11 +1631,13 @@ static bool ApiNext(LangModuleApi *api, LangSlot iter, LangSlot *key, LangSlot *
 
 // ========== Function Reference API ==========
 
-static LangSlot ApiMakeFunction(LangModuleApi *api, LangSlot funcSlot) {
+static LangStatus ApiMakeFunction(LangModuleApi *api, LangSlot funcSlot, LangSlot *out) {
+  if (out != nullptr) {
+    *out = LangSlot{};
+    out->type = LANG_SLOT_VOID;
+  }
   if (funcSlot.type != LANG_SLOT_FUNCTION) {
-    LangSlot result = {};
-    result.type = LANG_SLOT_VOID;
-    return result;
+    return LANG_TYPE_ERROR;
   }
   // The funcSlot already contains a LangFuncRef* in ptrVal.
   // We need to create a new copy so the caller owns it.
@@ -1647,7 +1656,10 @@ static LangSlot ApiMakeFunction(LangModuleApi *api, LangSlot funcSlot) {
   LangSlot result = {};
   result.type = LANG_SLOT_FUNCTION;
   result.value.ptrVal = newRef;
-  return result;
+  if (out != nullptr) {
+    *out = result;
+  }
+  return LANG_OK;
 }
 
 // Shared auto-retainer for objects returned by ApiCallFunction: prevents GC
@@ -2449,9 +2461,9 @@ static LangSlot ApiGetScriptArgv(LangModuleApi *api) {
   auto *vm = ApiVm(api);
   LangSlot list = ApiNewContainer(api, LANG_CONTAINER_LIST);
   const std::string scriptFile = vm->GetScriptFilename();
-  ApiSet(api, list, ApiMakeVoid(), ApiMakeString(scriptFile.data(), scriptFile.size()), LANG_SET_APPEND);
+  ApiSet(api, list, ApiMakeVoid(api), ApiMakeString(api, scriptFile.data(), scriptFile.size()), LANG_SET_APPEND);
   for (const auto &arg : vm->GetScriptOpts()) {
-    ApiSet(api, list, ApiMakeVoid(), ApiMakeString(arg.data(), arg.size()), LANG_SET_APPEND);
+    ApiSet(api, list, ApiMakeVoid(api), ApiMakeString(api, arg.data(), arg.size()), LANG_SET_APPEND);
   }
   return list;
 }
@@ -2471,17 +2483,17 @@ static LangSlot ApiGetScriptOpts(LangModuleApi *api) {
       if (eqPos != std::string::npos) {
         key = opts[i].substr(2, eqPos - 2);
         value = opts[i].substr(eqPos + 1);
-        ApiSet(api, dict, ApiMakeString(key.data(), key.size()), ApiMakeString(value.data(), value.size()),
+        ApiSet(api, dict, ApiMakeString(api, key.data(), key.size()), ApiMakeString(api, value.data(), value.size()),
                LANG_SET_PUT);
       } else {
         key = opts[i].substr(2);
         if (i + 1 < opts.size() && (opts[i + 1].empty() || opts[i + 1][0] != '-')) {
           value = opts[i + 1];
           ++i;
-          ApiSet(api, dict, ApiMakeString(key.data(), key.size()), ApiMakeString(value.data(), value.size()),
+          ApiSet(api, dict, ApiMakeString(api, key.data(), key.size()), ApiMakeString(api, value.data(), value.size()),
                  LANG_SET_PUT);
         } else {
-          ApiSet(api, dict, ApiMakeString(key.data(), key.size()), ApiMakeBool(1), LANG_SET_PUT);
+          ApiSet(api, dict, ApiMakeString(api, key.data(), key.size()), ApiMakeBool(api, 1), LANG_SET_PUT);
         }
       }
     }
@@ -2631,28 +2643,28 @@ static LangSlot CapabilityQueryFn(LangModuleApi *api, LangSlot *args, int argc) 
   std::string cap;
   std::string resource;
   if (!CapabilityArgsToStrings(api, args, argc, cap, resource)) {
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   auto *vm = ApiVm(api);
   CapabilityKind kind;
   if (!CapabilityKindFromName(cap, kind)) {
     api->ThrowTypedError(api, "ValueError", ("capability.query: unknown capability '" + cap + "'").c_str());
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
-  return api->MakeBool(CapabilityCheckGranted(vm, kind, resource) ? 1 : 0);
+  return api->MakeBool(api, CapabilityCheckGranted(vm, kind, resource) ? 1 : 0);
 }
 
 static LangSlot CapabilityRequestFn(LangModuleApi *api, LangSlot *args, int argc) {
   std::string cap;
   std::string resource;
   if (!CapabilityArgsToStrings(api, args, argc, cap, resource)) {
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   auto *vm = ApiVm(api);
   CapabilityKind kind;
   if (!CapabilityKindFromName(cap, kind)) {
     api->ThrowTypedError(api, "ValueError", ("capability.request: unknown capability '" + cap + "'").c_str());
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   const CapabilityPolicy policy = vm->SnapshotCapabilityPolicy();
   // Ungated runs grant everything that is not revoked (a revoke narrows
@@ -2660,25 +2672,25 @@ static LangSlot CapabilityRequestFn(LangModuleApi *api, LangSlot *args, int argc
   // permission broker arrives with the host integration), so a request
   // fails closed there.
   if (!policy.enabled || policy.allowAll) {
-    return api->MakeBool(CapabilityCheckGranted(vm, kind, resource) ? 1 : 0);
+    return api->MakeBool(api, CapabilityCheckGranted(vm, kind, resource) ? 1 : 0);
   }
-  return api->MakeBool(0);
+  return api->MakeBool(api, 0);
 }
 
 static LangSlot CapabilityRevokeFn(LangModuleApi *api, LangSlot *args, int argc) {
   std::string cap;
   std::string resource;
   if (!CapabilityArgsToStrings(api, args, argc, cap, resource)) {
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   auto *vm = ApiVm(api);
   CapabilityKind kind;
   if (!CapabilityKindFromName(cap, kind)) {
     api->ThrowTypedError(api, "ValueError", ("capability.revoke: unknown capability '" + cap + "'").c_str());
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   vm->RevokeCapability(kind, resource);
-  return api->MakeVoid();
+  return api->MakeVoid(api);
 }
 
 // Runtime quota names for capability.setQuota / capability.quota: aligned
@@ -2702,7 +2714,7 @@ static LangSlot CapabilitySetQuotaFn(LangModuleApi *api, LangSlot *args, int arg
   auto *vm = ApiVm(api);
   if (argc < 2 || args[0].type != LANG_SLOT_STRING || args[1].type != LANG_SLOT_INT) {
     api->ThrowTypedError(api, "TypeError", "capability.setQuota requires (kind: str, ceiling: int)");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   const std::string kind = std::string(args[0].value.strVal, args[0].strLen);
   RuntimeQuota quota;
@@ -2710,34 +2722,34 @@ static LangSlot CapabilitySetQuotaFn(LangModuleApi *api, LangSlot *args, int arg
     api->ThrowTypedError(
       api, "ValueError",
       ("capability.setQuota: unknown quota '" + kind + "' (valid kinds: output, fs, coroutines, heap)").c_str());
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   const long long raw = args[1].value.intVal;
   if (raw < 1) {
     api->ThrowTypedError(api, "ValueError",
                          "capability.setQuota: the ceiling must be >= 1; unlimited is the default, not a value "
                          "this call accepts");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   if (raw > static_cast<long long>(std::numeric_limits<long>::max())) {
     api->ThrowTypedError(api, "ValueError", "capability.setQuota: the ceiling is out of range");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   if (!vm->NarrowQuota(quota, static_cast<long>(raw))) {
     api->ThrowTypedError(api, "ValueError",
                          ("capability.setQuota: the ceiling can only be lowered, never raised or repeated (current " +
                           std::to_string(vm->RuntimeQuotaCeiling(quota)) + ", 0 = unlimited)")
                            .c_str());
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
-  return api->MakeVoid();
+  return api->MakeVoid(api);
 }
 
 static LangSlot CapabilityQuotaFn(LangModuleApi *api, LangSlot *args, int argc) {
   auto *vm = ApiVm(api);
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "capability.quota requires (kind: str)");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   const std::string kind = std::string(args[0].value.strVal, args[0].strLen);
   RuntimeQuota quota;
@@ -2745,9 +2757,9 @@ static LangSlot CapabilityQuotaFn(LangModuleApi *api, LangSlot *args, int argc) 
     api->ThrowTypedError(
       api, "ValueError",
       ("capability.quota: unknown quota '" + kind + "' (valid kinds: output, fs, coroutines, heap)").c_str());
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
-  return api->MakeInt(vm->RuntimeQuotaCeiling(quota));
+  return api->MakeInt(api, vm->RuntimeQuotaCeiling(quota));
 }
 
 // ========== Module-side capability gate (CheckCapability/EnforceCapability) ==========
@@ -2876,35 +2888,35 @@ static int64_t ApiGetQuota(LangModuleApi *api, const char *kind) {
 static LangSlot ApiGetEntryDirectory(LangModuleApi *api) {
   auto *vm = ApiVm(api);
   if (vm == nullptr) {
-    return api->MakeString("", 0);
+    return api->MakeString(api, "", 0);
   }
   // Refreshed per call: the import resolver owns the authoritative value
   // (set once at startup), and the fresh MakeString copy is handed to the
   // VM as the return value, so no shared buffer or lifetime is exposed.
   std::string entryDir = vm->EntryDirectory();
-  return api->MakeString(entryDir.data(), entryDir.size());
+  return api->MakeString(api, entryDir.data(), entryDir.size());
 }
 
 static LangSlot CapabilityShortenTimeoutFn(LangModuleApi *api, LangSlot *args, int argc) {
   auto *vm = ApiVm(api);
   if (argc < 1 || args[0].type != LANG_SLOT_INT) {
     api->ThrowTypedError(api, "TypeError", "capability.shortenTimeout requires (ms: int)");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   const long long raw = args[0].value.intVal;
   if (raw < 1 || raw > static_cast<long long>(std::numeric_limits<long>::max())) {
     api->ThrowTypedError(api, "ValueError", "capability.shortenTimeout: ms must be a positive duration");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   vm->ShortenRunBudget(static_cast<long>(raw));
-  return api->MakeVoid();
+  return api->MakeVoid(api);
 }
 
 static LangSlot CapabilitySetSliceBudgetFn(LangModuleApi *api, LangSlot *args, int argc) {
   auto *vm = ApiVm(api);
   if (argc < 1 || args[0].type != LANG_SLOT_INT) {
     api->ThrowTypedError(api, "TypeError", "capability.setSliceBudget requires (ms: int)");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   const int ms = static_cast<int>(args[0].value.intVal);
   if (!vm->LowerSliceBudget(ms)) {
@@ -2913,14 +2925,14 @@ static LangSlot CapabilitySetSliceBudgetFn(LangModuleApi *api, LangSlot *args, i
                           "repeated (current " +
                           std::to_string(vm->SliceBudgetMs()) + " ms, floor 1 ms)")
                            .c_str());
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
-  return api->MakeVoid();
+  return api->MakeVoid(api);
 }
 
 static LangSlot CapabilitySliceBudgetFn(LangModuleApi *api, LangSlot *args, int argc) {
   auto *vm = ApiVm(api);
-  return api->MakeInt(vm->SliceBudgetMs());
+  return api->MakeInt(api, vm->SliceBudgetMs());
 }
 
 static LangSlot GcCollectFn(LangModuleApi *api, LangSlot *args, int argc) {
@@ -2936,7 +2948,7 @@ static LangSlot GcCollectFn(LangModuleApi *api, LangSlot *args, int argc) {
                        vm->GetCurrentColLen());
   }
   vm->RequestExplicitCollect(kind);
-  return api->MakeVoid();
+  return api->MakeVoid(api);
 }
 
 static LangSlot GcStatsFn(LangModuleApi *api, LangSlot *args, int argc) {
@@ -2949,7 +2961,7 @@ static LangSlot GcStatsFn(LangModuleApi *api, LangSlot *args, int argc) {
   for (size_t i = 0; i < kGcTypeBucketCount; ++i) {
     const uint64_t n = gc.LiveCountOfType(kGcTypeBuckets[i].type);
     known += n;
-    api->Set(api, dict, MkStr(api, kGcTypeBuckets[i].name), api->MakeInt(static_cast<int64_t>(n)), LANG_SET_PUT);
+    api->Set(api, dict, MkStr(api, kGcTypeBuckets[i].name), api->MakeInt(api, static_cast<int64_t>(n)), LANG_SET_PUT);
   }
   uint64_t other = 0;
   for (int t = 0; t < GcType_Count; ++t) {
@@ -2957,21 +2969,22 @@ static LangSlot GcStatsFn(LangModuleApi *api, LangSlot *args, int argc) {
   }
   other -= known;
   live = known + other;
-  api->Set(api, dict, MkStr(api, "other"), api->MakeInt(static_cast<int64_t>(other)), LANG_SET_PUT);
-  api->Set(api, dict, MkStr(api, "live"), api->MakeInt(static_cast<int64_t>(live)), LANG_SET_PUT);
-  api->Set(api, dict, MkStr(api, "slabPages"), api->MakeInt(static_cast<int64_t>(gc.slab().PageCount())), LANG_SET_PUT);
+  api->Set(api, dict, MkStr(api, "other"), api->MakeInt(api, static_cast<int64_t>(other)), LANG_SET_PUT);
+  api->Set(api, dict, MkStr(api, "live"), api->MakeInt(api, static_cast<int64_t>(live)), LANG_SET_PUT);
+  api->Set(api, dict, MkStr(api, "slabPages"), api->MakeInt(api, static_cast<int64_t>(gc.slab().PageCount())),
+           LANG_SET_PUT);
   api->Set(api, dict, MkStr(api, "mallocLive"),
-           api->MakeInt(static_cast<int64_t>(gc.slab().MallocAllocBytes() - gc.slab().MallocFreeBytes())),
+           api->MakeInt(api, static_cast<int64_t>(gc.slab().MallocAllocBytes() - gc.slab().MallocFreeBytes())),
            LANG_SET_PUT);
   // Bookkeeping counters: intern pool occupancy, the prune's abandoned-newborn
   // running total, and the currently queued deferred data-child releases.
   auto *statsVm = ApiVm(api);
-  api->Set(api, dict, MkStr(api, "internPoolSize"), api->MakeInt(static_cast<int64_t>(statsVm->InternedStringCount())),
-           LANG_SET_PUT);
-  api->Set(api, dict, MkStr(api, "abandonedNewborns"), api->MakeInt(static_cast<int64_t>(gc.AbandonedNewbornCount())),
-           LANG_SET_PUT);
+  api->Set(api, dict, MkStr(api, "internPoolSize"),
+           api->MakeInt(api, static_cast<int64_t>(statsVm->InternedStringCount())), LANG_SET_PUT);
+  api->Set(api, dict, MkStr(api, "abandonedNewborns"),
+           api->MakeInt(api, static_cast<int64_t>(gc.AbandonedNewbornCount())), LANG_SET_PUT);
   api->Set(api, dict, MkStr(api, "pendingDataReleases"),
-           api->MakeInt(static_cast<int64_t>(gc.PendingDataReleaseCount())), LANG_SET_PUT);
+           api->MakeInt(api, static_cast<int64_t>(gc.PendingDataReleaseCount())), LANG_SET_PUT);
   switch (GcCollectorMode()) {
     case GcMode::kRc:
       api->Set(api, dict, MkStr(api, "mode"), MkStr(api, "rc"), LANG_SET_PUT);
@@ -3002,9 +3015,9 @@ static LangSlot GcStatsFn(LangModuleApi *api, LangSlot *args, int argc) {
       break;
   }
   api->Set(api, last, MkStr(api, "kind"), MkStr(api, kindName), LANG_SET_PUT);
-  api->Set(api, last, MkStr(api, "rounds"), api->MakeInt(lc.rounds), LANG_SET_PUT);
-  api->Set(api, last, MkStr(api, "freed"), api->MakeInt(static_cast<int64_t>(lc.freed)), LANG_SET_PUT);
-  api->Set(api, last, MkStr(api, "durationMs"), api->MakeInt(lc.durationMs), LANG_SET_PUT);
+  api->Set(api, last, MkStr(api, "rounds"), api->MakeInt(api, lc.rounds), LANG_SET_PUT);
+  api->Set(api, last, MkStr(api, "freed"), api->MakeInt(api, static_cast<int64_t>(lc.freed)), LANG_SET_PUT);
+  api->Set(api, last, MkStr(api, "durationMs"), api->MakeInt(api, lc.durationMs), LANG_SET_PUT);
   api->Set(api, dict, MkStr(api, "lastCollect"), last, LANG_SET_PUT);
   return dict;
 }
@@ -3012,7 +3025,7 @@ static LangSlot GcStatsFn(LangModuleApi *api, LangSlot *args, int argc) {
 static LangSlot GcLiveCountFn(LangModuleApi *api, LangSlot *args, int argc) {
   auto &gc = GcCollector::instance();
   if (argc == 0 || args[0].type == LANG_SLOT_VOID) {
-    return api->MakeInt(static_cast<int64_t>(gc.LiveObjectCount()));
+    return api->MakeInt(api, static_cast<int64_t>(gc.LiveObjectCount()));
   }
   if (args[0].type != LANG_SLOT_STRING || args[0].value.strVal == nullptr) {
     auto *vm = ApiVm(api);
@@ -3021,11 +3034,11 @@ static LangSlot GcLiveCountFn(LangModuleApi *api, LangSlot *args, int argc) {
   }
   const std::string name(args[0].value.strVal);
   if (name == "live") {
-    return api->MakeInt(static_cast<int64_t>(gc.LiveObjectCount()));
+    return api->MakeInt(api, static_cast<int64_t>(gc.LiveObjectCount()));
   }
   const GcTypeBucket bucket = GcBucketOf(name);
   if (bucket.type != GcType_Count) {
-    return api->MakeInt(static_cast<int64_t>(gc.LiveCountOfType(bucket.type)));
+    return api->MakeInt(api, static_cast<int64_t>(gc.LiveCountOfType(bucket.type)));
   }
   if (name == "other") {
     uint64_t known = 0;
@@ -3036,14 +3049,14 @@ static LangSlot GcLiveCountFn(LangModuleApi *api, LangSlot *args, int argc) {
     for (int t = 0; t < GcType_Count; ++t) {
       all += gc.LiveCountOfType(static_cast<GcType>(t));
     }
-    return api->MakeInt(static_cast<int64_t>(all - known));
+    return api->MakeInt(api, static_cast<int64_t>(all - known));
   }
   // User-defined class: resolve through the per-class counters (see
   // classCounterId on Object). Unresolved names keep the guiding TypeError.
   auto *clsVm = ApiVm(api);
   uint32_t clsId = 0;
   if (clsVm->ResolveClassCounterId(name, clsId)) {
-    return api->MakeInt(static_cast<int64_t>(gc.ClassLiveCount(clsId)));
+    return api->MakeInt(api, static_cast<int64_t>(gc.ClassLiveCount(clsId)));
   }
   auto *vm = ApiVm(api);
   throw TypeError("unknown gc.liveCount class name: " + name, vm->GetCurrentFileName(), vm->GetCurrentLineno(),
@@ -3135,88 +3148,90 @@ static LangSlot GcDiagReportToLang(LangModuleApi *api, const GcDiagResult &r) {
   LangSlot dict = api->NewContainer(api, LANG_CONTAINER_DICT);
   api->Set(api, dict, MkStr(api, "op"), MkStr(api, opName), LANG_SET_PUT);
   if (!r.ok) {
-    api->Set(api, dict, MkStr(api, "error"), api->MakeString(r.error.data(), r.error.size()), LANG_SET_PUT);
+    api->Set(api, dict, MkStr(api, "error"), api->MakeString(api, r.error.data(), r.error.size()), LANG_SET_PUT);
     return dict;
   }
   if (r.op == GcDiagOp::kRetainers || r.op == GcDiagOp::kAuditObject) {
-    api->Set(api, dict, MkStr(api, "refcount"), api->MakeInt(static_cast<int64_t>(r.refcount)), LANG_SET_PUT);
-    api->Set(api, dict, MkStr(api, "expectedIn"), api->MakeInt(r.expectedIn), LANG_SET_PUT);
+    api->Set(api, dict, MkStr(api, "refcount"), api->MakeInt(api, static_cast<int64_t>(r.refcount)), LANG_SET_PUT);
+    api->Set(api, dict, MkStr(api, "expectedIn"), api->MakeInt(api, r.expectedIn), LANG_SET_PUT);
     LangSlot holders = api->NewContainer(api, LANG_CONTAINER_LIST);
     for (const auto &hd : r.holders) {
       LangSlot d = api->NewContainer(api, LANG_CONTAINER_DICT);
-      api->Set(api, d, api->MakeString(hd.kind.data(), hd.kind.size()),
-               api->MakeString(hd.detail.data(), hd.detail.size()), LANG_SET_PUT);
-      api->Set(api, holders, api->MakeVoid(), d, LANG_SET_APPEND);
+      api->Set(api, d, api->MakeString(api, hd.kind.data(), hd.kind.size()),
+               api->MakeString(api, hd.detail.data(), hd.detail.size()), LANG_SET_PUT);
+      api->Set(api, holders, api->MakeVoid(api), d, LANG_SET_APPEND);
     }
     api->Set(api, dict, MkStr(api, "holders"), holders, LANG_SET_PUT);
     return dict;
   }
   if (r.op == GcDiagOp::kFindCycles) {
-    api->Set(api, dict, MkStr(api, "islandCount"), api->MakeInt(static_cast<int64_t>(r.islandCount)), LANG_SET_PUT);
+    api->Set(api, dict, MkStr(api, "islandCount"), api->MakeInt(api, static_cast<int64_t>(r.islandCount)),
+             LANG_SET_PUT);
     LangSlot islands = api->NewContainer(api, LANG_CONTAINER_LIST);
     for (const auto &is : r.islands) {
       LangSlot d = api->NewContainer(api, LANG_CONTAINER_DICT);
-      api->Set(api, d, MkStr(api, "members"), api->MakeInt(static_cast<int64_t>(is.members)), LANG_SET_PUT);
+      api->Set(api, d, MkStr(api, "members"), api->MakeInt(api, static_cast<int64_t>(is.members)), LANG_SET_PUT);
       LangSlot buckets = api->NewContainer(api, LANG_CONTAINER_DICT);
       for (const auto &tc : is.byType) {
         const std::string key = std::string(GcDiagTypeName(tc.type)) + (tc.className.empty() ? "" : ":" + tc.className);
-        api->Set(api, buckets, api->MakeString(key.data(), key.size()), api->MakeInt(static_cast<int64_t>(tc.count)),
-                 LANG_SET_PUT);
+        api->Set(api, buckets, api->MakeString(api, key.data(), key.size()),
+                 api->MakeInt(api, static_cast<int64_t>(tc.count)), LANG_SET_PUT);
       }
       api->Set(api, d, MkStr(api, "byType"), buckets, LANG_SET_PUT);
-      api->Set(api, islands, api->MakeVoid(), d, LANG_SET_APPEND);
+      api->Set(api, islands, api->MakeVoid(api), d, LANG_SET_APPEND);
     }
     api->Set(api, dict, MkStr(api, "islands"), islands, LANG_SET_PUT);
     return dict;
   }
   if (r.op == GcDiagOp::kRcAudit) {
-    api->Set(api, dict, MkStr(api, "audited"), api->MakeInt(static_cast<int64_t>(r.rcAudited)), LANG_SET_PUT);
-    api->Set(api, dict, MkStr(api, "unaccounted"), api->MakeInt(static_cast<int64_t>(r.rcUnaccounted)), LANG_SET_PUT);
-    api->Set(api, dict, MkStr(api, "corrupt"), api->MakeInt(static_cast<int64_t>(r.rcCorrupt)), LANG_SET_PUT);
-    api->Set(api, dict, MkStr(api, "edges"), api->MakeInt(static_cast<int64_t>(r.rcEdges)), LANG_SET_PUT);
+    api->Set(api, dict, MkStr(api, "audited"), api->MakeInt(api, static_cast<int64_t>(r.rcAudited)), LANG_SET_PUT);
+    api->Set(api, dict, MkStr(api, "unaccounted"), api->MakeInt(api, static_cast<int64_t>(r.rcUnaccounted)),
+             LANG_SET_PUT);
+    api->Set(api, dict, MkStr(api, "corrupt"), api->MakeInt(api, static_cast<int64_t>(r.rcCorrupt)), LANG_SET_PUT);
+    api->Set(api, dict, MkStr(api, "edges"), api->MakeInt(api, static_cast<int64_t>(r.rcEdges)), LANG_SET_PUT);
     LangSlot buckets = api->NewContainer(api, LANG_CONTAINER_DICT);
     for (const auto &tc : r.histogram) {
       const std::string key = std::string(GcDiagTypeName(tc.type)) + (tc.className.empty() ? "" : ":" + tc.className);
-      api->Set(api, buckets, api->MakeString(key.data(), key.size()), api->MakeInt(static_cast<int64_t>(tc.count)),
-               LANG_SET_PUT);
+      api->Set(api, buckets, api->MakeString(api, key.data(), key.size()),
+               api->MakeInt(api, static_cast<int64_t>(tc.count)), LANG_SET_PUT);
     }
     api->Set(api, dict, MkStr(api, "unaccountedByType"), buckets, LANG_SET_PUT);
     LangSlot corrupt = api->NewContainer(api, LANG_CONTAINER_DICT);
     for (const auto &tc : r.rcCorruptHist) {
       const std::string key = std::string(GcDiagTypeName(tc.type)) + (tc.className.empty() ? "" : ":" + tc.className);
-      api->Set(api, corrupt, api->MakeString(key.data(), key.size()), api->MakeInt(static_cast<int64_t>(tc.count)),
-               LANG_SET_PUT);
+      api->Set(api, corrupt, api->MakeString(api, key.data(), key.size()),
+               api->MakeInt(api, static_cast<int64_t>(tc.count)), LANG_SET_PUT);
     }
     api->Set(api, dict, MkStr(api, "corruptByType"), corrupt, LANG_SET_PUT);
     LangSlot samples = api->NewContainer(api, LANG_CONTAINER_LIST);
     for (const auto &s : r.rcUnaccountedSamples) {
       LangSlot d = api->NewContainer(api, LANG_CONTAINER_DICT);
       const std::string typeName = std::string(GcDiagTypeName(s.type)) + (s.className.empty() ? "" : ":" + s.className);
-      api->Set(api, d, MkStr(api, "type"), api->MakeString(typeName.data(), typeName.size()), LANG_SET_PUT);
-      api->Set(api, d, MkStr(api, "rc"), api->MakeInt(s.rc), LANG_SET_PUT);
-      api->Set(api, d, MkStr(api, "expected"), api->MakeInt(s.expected), LANG_SET_PUT);
-      api->Set(api, d, MkStr(api, "flags"), api->MakeInt(static_cast<int64_t>(s.flags & 0xFFFF)), LANG_SET_PUT);
+      api->Set(api, d, MkStr(api, "type"), api->MakeString(api, typeName.data(), typeName.size()), LANG_SET_PUT);
+      api->Set(api, d, MkStr(api, "rc"), api->MakeInt(api, s.rc), LANG_SET_PUT);
+      api->Set(api, d, MkStr(api, "expected"), api->MakeInt(api, s.expected), LANG_SET_PUT);
+      api->Set(api, d, MkStr(api, "flags"), api->MakeInt(api, static_cast<int64_t>(s.flags & 0xFFFF)), LANG_SET_PUT);
       LangSlot holders = api->NewContainer(api, LANG_CONTAINER_LIST);
       for (const auto &hd : s.holders) {
-        api->Set(api, holders, api->MakeVoid(), api->MakeString(hd.data(), hd.size()), LANG_SET_APPEND);
+        api->Set(api, holders, api->MakeVoid(api), api->MakeString(api, hd.data(), hd.size()), LANG_SET_APPEND);
       }
       api->Set(api, d, MkStr(api, "holders"), holders, LANG_SET_PUT);
-      api->Set(api, samples, api->MakeVoid(), d, LANG_SET_APPEND);
+      api->Set(api, samples, api->MakeVoid(api), d, LANG_SET_APPEND);
     }
     api->Set(api, dict, MkStr(api, "unaccountedSamples"), samples, LANG_SET_PUT);
     LangSlot corruptSamples = api->NewContainer(api, LANG_CONTAINER_LIST);
     for (const auto &s : r.rcCorruptSamples) {
       LangSlot d = api->NewContainer(api, LANG_CONTAINER_DICT);
       const std::string typeName = std::string(GcDiagTypeName(s.type)) + (s.className.empty() ? "" : ":" + s.className);
-      api->Set(api, d, MkStr(api, "type"), api->MakeString(typeName.data(), typeName.size()), LANG_SET_PUT);
-      api->Set(api, d, MkStr(api, "rc"), api->MakeInt(s.rc), LANG_SET_PUT);
-      api->Set(api, d, MkStr(api, "expected"), api->MakeInt(s.expected), LANG_SET_PUT);
+      api->Set(api, d, MkStr(api, "type"), api->MakeString(api, typeName.data(), typeName.size()), LANG_SET_PUT);
+      api->Set(api, d, MkStr(api, "rc"), api->MakeInt(api, s.rc), LANG_SET_PUT);
+      api->Set(api, d, MkStr(api, "expected"), api->MakeInt(api, s.expected), LANG_SET_PUT);
       LangSlot holders = api->NewContainer(api, LANG_CONTAINER_LIST);
       for (const auto &hd : s.holders) {
-        api->Set(api, holders, api->MakeVoid(), api->MakeString(hd.data(), hd.size()), LANG_SET_APPEND);
+        api->Set(api, holders, api->MakeVoid(api), api->MakeString(api, hd.data(), hd.size()), LANG_SET_APPEND);
       }
       api->Set(api, d, MkStr(api, "holders"), holders, LANG_SET_PUT);
-      api->Set(api, corruptSamples, api->MakeVoid(), d, LANG_SET_APPEND);
+      api->Set(api, corruptSamples, api->MakeVoid(api), d, LANG_SET_APPEND);
     }
     api->Set(api, dict, MkStr(api, "corruptSamples"), corruptSamples, LANG_SET_PUT);
     return dict;
@@ -3226,13 +3241,13 @@ static LangSlot GcDiagReportToLang(LangModuleApi *api, const GcDiagResult &r) {
   LangSlot buckets = api->NewContainer(api, LANG_CONTAINER_DICT);
   for (const auto &tc : r.histogram) {
     const std::string key = std::string(GcDiagTypeName(tc.type)) + (tc.className.empty() ? "" : ":" + tc.className);
-    api->Set(api, buckets, api->MakeString(key.data(), key.size()), api->MakeInt(static_cast<int64_t>(tc.count)),
-             LANG_SET_PUT);
+    api->Set(api, buckets, api->MakeString(api, key.data(), key.size()),
+             api->MakeInt(api, static_cast<int64_t>(tc.count)), LANG_SET_PUT);
   }
-  api->Set(api, dict, MkStr(api, "total"), api->MakeInt(static_cast<int64_t>(r.unreachable)), LANG_SET_PUT);
+  api->Set(api, dict, MkStr(api, "total"), api->MakeInt(api, static_cast<int64_t>(r.unreachable)), LANG_SET_PUT);
   api->Set(api, dict, MkStr(api, "byType"), buckets, LANG_SET_PUT);
   if (r.op == GcDiagOp::kSnapshot) {
-    api->Set(api, dict, MkStr(api, "id"), api->MakeInt(static_cast<int64_t>(r.snapshotId)), LANG_SET_PUT);
+    api->Set(api, dict, MkStr(api, "id"), api->MakeInt(api, static_cast<int64_t>(r.snapshotId)), LANG_SET_PUT);
   }
   return dict;
 }
@@ -3252,7 +3267,7 @@ static LangSlot GcResultFn(LangModuleApi *api, LangSlot *args, int argc) {
     }
     // The round has not run yet (the cadence window is still a few
     // instructions ahead): void - the caller re-issues gc.result().
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   return GcDiagReportToLang(api, r);
 }
@@ -3272,7 +3287,7 @@ static LangSlot GcDiagIssue(LangModuleApi *api, GcDiagOp op, GcHeader *target, u
                        vm->GetCurrentColLen());
   }
   vm->RequestDiagRound();
-  return api->MakeVoid();
+  return api->MakeVoid(api);
 }
 
 // The argument object for retainers/auditObject: an object-typed slot, its
@@ -3384,11 +3399,11 @@ static LangSlot ApiGetLoadedModules(LangModuleApi *api) {
   if (vm != nullptr) {
     // ALang source modules
     for (const auto &kv : vm->GetModuleRegistry()) {
-      api->Set(api, list, api->MakeVoid(), api->MakeString(kv.first.data(), kv.first.size()), LANG_SET_APPEND);
+      api->Set(api, list, api->MakeVoid(api), api->MakeString(api, kv.first.data(), kv.first.size()), LANG_SET_APPEND);
     }
     // Native .so modules
     for (const auto &kv : vm->GetNativeModuleCache()) {
-      api->Set(api, list, api->MakeVoid(), api->MakeString(kv.first.data(), kv.first.size()), LANG_SET_APPEND);
+      api->Set(api, list, api->MakeVoid(api), api->MakeString(api, kv.first.data(), kv.first.size()), LANG_SET_APPEND);
     }
   }
   return list;
@@ -3396,10 +3411,14 @@ static LangSlot ApiGetLoadedModules(LangModuleApi *api) {
 
 // Coroutine id for log correlation (0 outside a coroutine). Reads the same
 // thread_local the native logger stamps into Full-format lines.
-static uint64_t ApiGetCoroutineId() { return lang::log::GetCoroutineId(); }
+static uint64_t ApiGetCoroutineId(LangModuleApi *api) {
+  (void)api;
+  return lang::log::GetCoroutineId();
+}
 
 // Per-process-stable thread id (same hash the native logger uses).
-static uint64_t ApiGetThreadId() {
+static uint64_t ApiGetThreadId(LangModuleApi *api) {
+  (void)api;
   return static_cast<uint64_t>(std::hash<std::thread::id>{}(std::this_thread::get_id()));
 }
 
@@ -3486,21 +3505,21 @@ void PopulateModuleApi(ModuleApiState *state, VM *vm, Object *namespaceObj) {
                                int argc) -> LangSlot {
     auto *vm = ApiVm(api);
     if (vm == nullptr || moduleName == nullptr || funcName == nullptr) {
-      return api->MakeVoid();
+      return api->MakeVoid(api);
     }
     auto &cache = vm->GetNativeModuleCache();
     auto it = cache.find(moduleName);
     if (it == cache.end()) {
-      return api->MakeVoid();
+      return api->MakeVoid(api);
     }
     Object *ns = it->second.namespaceObj;
     if (ns == nullptr) {
-      return api->MakeVoid();
+      return api->MakeVoid(api);
     }
     uint32_t nameId = vm->FindNameId(funcName);
     auto *slotPtr = ns->attrs.Find(nameId);
     if (slotPtr == nullptr || slotPtr->Type() != SlotNativeFunc) {
-      return api->MakeVoid();
+      return api->MakeVoid(api);
     }
     auto *nf = slotPtr->GetNativeFunc();
     LangNativeFunc nativeFunc = reinterpret_cast<LangNativeFunc>(nf->func);
@@ -3515,7 +3534,7 @@ void PopulateModuleApi(ModuleApiState *state, VM *vm, Object *namespaceObj) {
     }
     Slot result = vm->CallNativePublic(nativeFunc, apiStruct, ownedArgs.data(), argc, &yielded);
     if (yielded) {
-      return api->MakeVoid();
+      return api->MakeVoid(api);
     }
     return vm::ConvertVmSlotToLangSlot(vm, result);
   };

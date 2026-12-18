@@ -50,7 +50,7 @@ static LangSlot ObjSlot(void *obj) {
 
 // NUL-terminated literal or buffer to a length-carried string slot. Lives
 // outside the platform branch so the Windows branch sees it too.
-static LangSlot MkStr(LangModuleApi *api, const char *s) { return api->MakeString(s, std::strlen(s)); }
+static LangSlot MkStr(LangModuleApi *api, const char *s) { return api->MakeString(api, s, std::strlen(s)); }
 
 // Per-call cleanup passed to CoroBlockWithCleanup. VM shutdown invokes this
 // for HeapFrames abandoned in WAITING state, detaching the coroutine side of
@@ -478,7 +478,7 @@ static char *ReadWholeStreamUntilEof(FILE *fp, size_t *outLen) {
 
 static FsContext *GetFileCtx(LangModuleApi *api) {
   LangSlot ctxSlot =
-    api->Get(api, ObjSlot(api->Receiver(api)), api->MakeString("__ctx", strlen("__ctx")), LANG_READ_HAND_OUT);
+    api->Get(api, ObjSlot(api->Receiver(api)), api->MakeString(api, "__ctx", strlen("__ctx")), LANG_READ_HAND_OUT);
   if (ctxSlot.type != LANG_SLOT_PTR) {
     return nullptr;
   }
@@ -488,15 +488,15 @@ static FsContext *GetFileCtx(LangModuleApi *api) {
 // Throw a typed filesystem error carrying .path (and optionally .errno)
 // extension attributes
 static void ThrowFsError(LangModuleApi *api, const char *typeName, const char *msg, const std::string &path) {
-  LangSlot pathVal = api->MakeString(path.data(), path.size());
+  LangSlot pathVal = api->MakeString(api, path.data(), path.size());
   const char *names[] = {"path"};
   api->ThrowTypedErrorEx(api, typeName, msg, names, &pathVal, 1);
 }
 
 static void ThrowFsErrnoError(LangModuleApi *api, const char *typeName, const char *msg, const std::string &path,
                               int err) {
-  LangSlot pathVal = api->MakeString(path.data(), path.size());
-  LangSlot errnoVal = api->MakeInt(err);
+  LangSlot pathVal = api->MakeString(api, path.data(), path.size());
+  LangSlot errnoVal = api->MakeInt(api, err);
   const char *names[] = {"path", "errno"};
   LangSlot vals[] = {pathVal, errnoVal};
   api->ThrowTypedErrorEx(api, typeName, msg, names, vals, 2);
@@ -551,7 +551,7 @@ static void RethrowAsyncError(LangModuleApi *api, FsAsyncContext *ctx) {
 // Throw ValueError for invalid UTF-8 content at a known byte offset,
 // carrying .position
 static void ThrowUtf8ValueErrorAt(LangModuleApi *api, const char *funcName, size_t pos) {
-  LangSlot posVal = api->MakeInt(static_cast<long>(pos));
+  LangSlot posVal = api->MakeInt(api, static_cast<long>(pos));
   std::string msg = std::string(funcName) + ": content contains invalid UTF-8 bytes";
   const char *names[] = {"position"};
   api->ThrowTypedErrorEx(api, "ValueError", msg.c_str(), names, &posVal, 1);
@@ -607,15 +607,15 @@ static void RecordOpenFailure(FsAsyncContext *ac, const char *funcName, const ch
 
 static LangSlot FsFileFinalize(LangModuleApi *api, LangSlot *args, int argc) {
   LangSlot ctxSlot =
-    api->Get(api, ObjSlot(api->Receiver(api)), api->MakeString("__ctx", strlen("__ctx")), LANG_READ_HAND_OUT);
+    api->Get(api, ObjSlot(api->Receiver(api)), api->MakeString(api, "__ctx", strlen("__ctx")), LANG_READ_HAND_OUT);
   if (ctxSlot.type != LANG_SLOT_PTR) {
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   FsContext *ctx = (FsContext *)ctxSlot.value.ptrVal;
   if (ctx != nullptr) {
     FsContextFree(ctx);
   }
-  return api->MakeVoid();
+  return api->MakeVoid(api);
 }
 
 static void FsInitCoro(LangModuleApi *api) { CoroCompletionHub::Instance().Initialize(api); }
@@ -760,13 +760,13 @@ static LangSlot MakeFileObject(LangModuleApi *api, FsContext *ctx) {
   if (obj.type != LANG_SLOT_OBJECT) {
     // never silently return void -- surface the failure.
     api->ThrowTypedError(api, "OSError", "fs.open: failed to create file object");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
 
   LangSlot ctxSlot;
   ctxSlot.type = LANG_SLOT_PTR;
   ctxSlot.value.ptrVal = ctx;
-  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString("__ctx", strlen("__ctx")), ctxSlot, LANG_SET_PUT);
+  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "__ctx", strlen("__ctx")), ctxSlot, LANG_SET_PUT);
 
   // read: (size: int = void) -> str|bytes -- variadic with optional size
   {
@@ -851,12 +851,12 @@ static bool IsValidOpenMode(const char *mode) {
 
 LangSlot FsOpen(LangModuleApi *api, LangSlot *args, int argc) {
   if (FsPathArgsHaveNul(api, "open", args, argc, 1)) {
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
 
   if (argc < 2 || args[0].type != LANG_SLOT_STRING || args[1].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "open requires (path: str, mode: str)");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   std::string resolvedPath = ResolvePath(args[0].value.strVal);
   std::string origPath = args[0].value.strVal;
@@ -869,7 +869,7 @@ LangSlot FsOpen(LangModuleApi *api, LangSlot *args, int argc) {
   if (!IsValidOpenMode(mode)) {
     std::string msg = std::string("open: invalid mode '") + mode + "'";
     api->ThrowTypedError(api, "ValueError", msg.c_str());
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
 
   // Explicit directory check -- POSIX fopen("dir","r") succeeds, but SPEC
@@ -878,7 +878,7 @@ LangSlot FsOpen(LangModuleApi *api, LangSlot *args, int argc) {
     struct stat st;
     if (PlatformStat(resolvedPath.c_str(), &st) == 0 && S_ISDIR(st.st_mode)) {
       ThrowFsError(api, "IsADirectoryError", "open: path is a directory", origPath);
-      return api->MakeVoid();
+      return api->MakeVoid(api);
     }
   }
 
@@ -944,14 +944,14 @@ LangSlot FsOpen(LangModuleApi *api, LangSlot *args, int argc) {
     } else {
       ThrowFsErrnoError(api, "OSError", "open: failed to open file", origPath, errno);
     }
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
 
   FsContext *ctx = FsContextNew(resolvedPath.c_str(), mode);
   if (ctx == nullptr) {
     fclose(fp);
     api->ThrowTypedError(api, "OSError", "open: failed to allocate context");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   ctx->fileHandle = fp;
   ctx->isOpen = 1;
@@ -962,42 +962,42 @@ LangSlot FsOpen(LangModuleApi *api, LangSlot *args, int argc) {
 
 LangSlot FsFileClose(LangModuleApi *api, LangSlot *args, int argc) {
   LangSlot ctxSlot =
-    api->Get(api, ObjSlot(api->Receiver(api)), api->MakeString("__ctx", strlen("__ctx")), LANG_READ_HAND_OUT);
+    api->Get(api, ObjSlot(api->Receiver(api)), api->MakeString(api, "__ctx", strlen("__ctx")), LANG_READ_HAND_OUT);
   if (ctxSlot.type != LANG_SLOT_PTR) {
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   FsContext *ctx = (FsContext *)ctxSlot.value.ptrVal;
   if (ctx != nullptr) {
     FsContextFree(ctx);
     LangSlot nullSlot;
     nullSlot.type = LANG_SLOT_VOID;
-    api->Set(api, ObjSlot(api->Receiver(api)), api->MakeString("__ctx", strlen("__ctx")), nullSlot, LANG_SET_PUT);
+    api->Set(api, ObjSlot(api->Receiver(api)), api->MakeString(api, "__ctx", strlen("__ctx")), nullSlot, LANG_SET_PUT);
   }
-  return api->MakeVoid();
+  return api->MakeVoid(api);
 }
 
 LangSlot FsFileReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
   FsContext *ctx = GetFileCtx(api);
   if (ctx == nullptr || !ctx->isOpen) {
     api->ThrowTypedError(api, "OSError", "file.readBytes: file is not open");
-    return api->MakeBytes("", 0);
+    return api->MakeBytes(api, "", 0);
   }
 
   if (argc >= 1 && args[0].type != LANG_SLOT_VOID && args[0].type != LANG_SLOT_INT) {
     // size must be an int when provided.
     api->ThrowTypedError(api, "TypeError", "file.readBytes: size must be an int");
-    return api->MakeBytes("", 0);
+    return api->MakeBytes(api, "", 0);
   }
   if (argc >= 1 && args[0].type == LANG_SLOT_INT) {
     int64_t count = args[0].value.intVal;
     if (count <= 0) {
       api->ThrowTypedError(api, "ValueError", "file.readBytes: size must be positive");
-      return api->MakeBytes("", 0);
+      return api->MakeBytes(api, "", 0);
     }
     char *buf = (char *)malloc(static_cast<size_t>(count));
     if (buf == nullptr) {
       api->ThrowTypedError(api, "OSError", "file.readBytes: out of memory");
-      return api->MakeBytes("", 0);
+      return api->MakeBytes(api, "", 0);
     }
     // A blocking handle (FIFO/pipe/tty) makes fread wait for data - hold a
     // native wait point across the syscall; errors are classified after End.
@@ -1008,9 +1008,9 @@ LangSlot FsFileReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
       clearerr(ctx->fileHandle);
       free(buf);
       api->ThrowTypedError(api, "OSError", "file.readBytes: read failed");
-      return api->MakeBytes("", 0);
+      return api->MakeBytes(api, "", 0);
     }
-    LangSlot result = api->MakeBytes(buf, nRead);
+    LangSlot result = api->MakeBytes(api, buf, nRead);
     free(buf);
     return result;
   }
@@ -1024,27 +1024,27 @@ LangSlot FsFileReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
     char *buf = ReadWholeStreamUntilEof(ctx->fileHandle, &nRead);
     if (buf == nullptr) {
       api->ThrowTypedError(api, "OSError", "file.readBytes: read failed");
-      return api->MakeBytes("", 0);
+      return api->MakeBytes(api, "", 0);
     }
-    LangSlot result = api->MakeBytes(buf, nRead);
+    LangSlot result = api->MakeBytes(api, buf, nRead);
     free(buf);
     return result;
   }
   if (fseek(ctx->fileHandle, 0, SEEK_END) != 0) {
     api->ThrowTypedError(api, "OSError", "file.readBytes: seek failed");
-    return api->MakeBytes("", 0);
+    return api->MakeBytes(api, "", 0);
   }
   long long endPos = PlatformFileSize(ctx->fileHandle);
   long long remaining = endPos - curPos;
   if (remaining <= 0) {
     PlatformSeek(ctx->fileHandle, curPos, SEEK_SET);
-    return api->MakeBytes("", 0);
+    return api->MakeBytes(api, "", 0);
   }
   PlatformSeek(ctx->fileHandle, curPos, SEEK_SET);
   char *buf = (char *)malloc(static_cast<size_t>(remaining));
   if (buf == nullptr) {
     api->ThrowTypedError(api, "OSError", "file.readBytes: out of memory");
-    return api->MakeBytes("", 0);
+    return api->MakeBytes(api, "", 0);
   }
   api->Vm(api)->BeginNativeWait(api);
   size_t nRead = fread(buf, 1, static_cast<size_t>(remaining), ctx->fileHandle);
@@ -1053,9 +1053,9 @@ LangSlot FsFileReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
     clearerr(ctx->fileHandle);
     free(buf);
     api->ThrowTypedError(api, "OSError", "file.readBytes: read failed");
-    return api->MakeBytes("", 0);
+    return api->MakeBytes(api, "", 0);
   }
-  LangSlot result = api->MakeBytes(buf, nRead);
+  LangSlot result = api->MakeBytes(api, buf, nRead);
   free(buf);
   return result;
 }
@@ -1065,7 +1065,7 @@ LangSlot FsFileRead(LangModuleApi *api, LangSlot *args, int argc) {
   FsContext *ctx = GetFileCtx(api);
   if (ctx == nullptr || !ctx->isOpen) {
     api->ThrowTypedError(api, "OSError", "file.read: file is not open");
-    return api->MakeString("", 0);
+    return api->MakeString(api, "", 0);
   }
 
   bool binary = IsBinaryMode(ctx->mode);
@@ -1073,14 +1073,14 @@ LangSlot FsFileRead(LangModuleApi *api, LangSlot *args, int argc) {
   // Helper to validate UTF-8 and return string, or bytes in binary mode
   auto makeResult = [&](char *buf, size_t nRead) -> LangSlot {
     if (binary) {
-      LangSlot result = api->MakeBytes(buf, nRead);
+      LangSlot result = api->MakeBytes(api, buf, nRead);
       free(buf);
       return result;
     }
     // Text mode: validate UTF-8
     if (!lang::common::IsValidUtf8(buf, nRead)) {
       ThrowUtf8ValueErrorCleanup(api, "file.read", buf, nRead, [buf]() { free(buf); });
-      return api->MakeString("", 0);
+      return api->MakeString(api, "", 0);
     }
     buf[nRead] = '\0';
     LangSlot result = MkStr(api, buf);
@@ -1091,18 +1091,18 @@ LangSlot FsFileRead(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc >= 1 && args[0].type != LANG_SLOT_VOID && args[0].type != LANG_SLOT_INT) {
     // size must be an int when provided.
     api->ThrowTypedError(api, "TypeError", "file.read: size must be an int");
-    return api->MakeString("", 0);
+    return api->MakeString(api, "", 0);
   }
   if (argc >= 1 && args[0].type == LANG_SLOT_INT) {
     int64_t count = args[0].value.intVal;
     if (count <= 0) {
       api->ThrowTypedError(api, "ValueError", "file.read: size must be positive");
-      return api->MakeString("", 0);
+      return api->MakeString(api, "", 0);
     }
     char *buf = (char *)malloc(static_cast<size_t>(count) + 1);
     if (buf == nullptr) {
       api->ThrowTypedError(api, "OSError", "file.read: out of memory");
-      return api->MakeString("", 0);
+      return api->MakeString(api, "", 0);
     }
     api->Vm(api)->BeginNativeWait(api);
     size_t nRead = fread(buf, 1, static_cast<size_t>(count), ctx->fileHandle);
@@ -1111,7 +1111,7 @@ LangSlot FsFileRead(LangModuleApi *api, LangSlot *args, int argc) {
       clearerr(ctx->fileHandle);
       free(buf);
       api->ThrowTypedError(api, "OSError", "file.read: read failed");
-      return api->MakeString("", 0);
+      return api->MakeString(api, "", 0);
     }
     return makeResult(buf, nRead);
   }
@@ -1124,7 +1124,7 @@ LangSlot FsFileRead(LangModuleApi *api, LangSlot *args, int argc) {
     char *buf = ReadWholeStreamUntilEof(ctx->fileHandle, &nRead);
     if (buf == nullptr) {
       api->ThrowTypedError(api, "OSError", "file.read: read failed");
-      return api->MakeString("", 0);
+      return api->MakeString(api, "", 0);
     }
     char *content = StripUtf8BomView(buf, &nRead);
     LangSlot result = makeResult(content, nRead);
@@ -1133,19 +1133,19 @@ LangSlot FsFileRead(LangModuleApi *api, LangSlot *args, int argc) {
   }
   if (fseek(ctx->fileHandle, 0, SEEK_END) != 0) {
     api->ThrowTypedError(api, "OSError", "file.read: seek failed");
-    return api->MakeString("", 0);
+    return api->MakeString(api, "", 0);
   }
   long long endPos = PlatformFileSize(ctx->fileHandle);
   long long remaining = endPos - curPos;
   if (remaining <= 0) {
     PlatformSeek(ctx->fileHandle, curPos, SEEK_SET);
-    return binary ? api->MakeBytes("", 0) : api->MakeString("", 0);
+    return binary ? api->MakeBytes(api, "", 0) : api->MakeString(api, "", 0);
   }
   PlatformSeek(ctx->fileHandle, curPos, SEEK_SET);
   char *buf = (char *)malloc(static_cast<size_t>(remaining) + 1);
   if (buf == nullptr) {
     api->ThrowTypedError(api, "OSError", "file.read: out of memory");
-    return api->MakeString("", 0);
+    return api->MakeString(api, "", 0);
   }
   api->Vm(api)->BeginNativeWait(api);
   size_t nRead = fread(buf, 1, static_cast<size_t>(remaining), ctx->fileHandle);
@@ -1154,7 +1154,7 @@ LangSlot FsFileRead(LangModuleApi *api, LangSlot *args, int argc) {
     clearerr(ctx->fileHandle);
     free(buf);
     api->ThrowTypedError(api, "OSError", "file.read: read failed");
-    return api->MakeString("", 0);
+    return api->MakeString(api, "", 0);
   }
   return makeResult(buf, nRead);
 }
@@ -1163,11 +1163,11 @@ LangSlot FsFileWriteBytes(LangModuleApi *api, LangSlot *args, int argc) {
   FsContext *ctx = GetFileCtx(api);
   if (ctx == nullptr || !ctx->isOpen) {
     api->ThrowTypedError(api, "OSError", "file.writeBytes: file is not open");
-    return api->MakeInt(0);
+    return api->MakeInt(api, 0);
   }
   if (argc < 1) {
     api->ThrowTypedError(api, "TypeError", "file.writeBytes requires (data: bytes)");
-    return api->MakeInt(0);
+    return api->MakeInt(api, 0);
   }
   const char *data = nullptr;
   size_t dataLen = 0;
@@ -1179,7 +1179,7 @@ LangSlot FsFileWriteBytes(LangModuleApi *api, LangSlot *args, int argc) {
     dataLen = LangSlotStrLen(&args[0]);
   } else {
     api->ThrowTypedError(api, "TypeError", "file.writeBytes: data must be bytes or str");
-    return api->MakeInt(0);
+    return api->MakeInt(api, 0);
   }
   // Handle writes carry no capability metadata of their own (authorization
   // happened at open time), but the per-call write quota still applies.
@@ -1195,9 +1195,9 @@ LangSlot FsFileWriteBytes(LangModuleApi *api, LangSlot *args, int argc) {
   if ((written < dataLen && ferror(ctx->fileHandle)) || flushFailed) {
     clearerr(ctx->fileHandle);
     api->ThrowTypedError(api, "OSError", "file.writeBytes: write failed");
-    return api->MakeInt(0);
+    return api->MakeInt(api, 0);
   }
-  return api->MakeInt(static_cast<long>(written));
+  return api->MakeInt(api, static_cast<long>(written));
 }
 
 LangSlot FsFileWrite(LangModuleApi *api, LangSlot *args, int argc) {
@@ -1205,11 +1205,11 @@ LangSlot FsFileWrite(LangModuleApi *api, LangSlot *args, int argc) {
   FsContext *ctx = GetFileCtx(api);
   if (ctx == nullptr || !ctx->isOpen) {
     api->ThrowTypedError(api, "OSError", "file.write: file is not open");
-    return api->MakeInt(0);
+    return api->MakeInt(api, 0);
   }
   if (argc < 1) {
     api->ThrowTypedError(api, "TypeError", "file.write requires (data: str|bytes)");
-    return api->MakeInt(0);
+    return api->MakeInt(api, 0);
   }
   bool binary = IsBinaryMode(ctx->mode);
   const char *data = nullptr;
@@ -1221,13 +1221,13 @@ LangSlot FsFileWrite(LangModuleApi *api, LangSlot *args, int argc) {
     if (!binary) {
       // text mode write accepts str only; bytes require writeBytes
       api->ThrowTypedError(api, "TypeError", "file.write: text mode does not accept bytes, use writeBytes");
-      return api->MakeInt(0);
+      return api->MakeInt(api, 0);
     }
     data = ((LangBytesBuffer *)args[0].value.ptrVal)->data;
     dataLen = ((LangBytesBuffer *)args[0].value.ptrVal)->len;
   } else {
     api->ThrowTypedError(api, "TypeError", "file.write: data must be str or bytes");
-    return api->MakeInt(0);
+    return api->MakeInt(api, 0);
   }
   // Handle writes carry no capability metadata of their own (authorization
   // happened at open time), but the per-call write quota still applies.
@@ -1241,9 +1241,9 @@ LangSlot FsFileWrite(LangModuleApi *api, LangSlot *args, int argc) {
   if ((written < dataLen && ferror(ctx->fileHandle)) || flushFailed) {
     clearerr(ctx->fileHandle);
     api->ThrowTypedError(api, "OSError", "file.write: write failed");
-    return api->MakeInt(0);
+    return api->MakeInt(api, 0);
   }
-  return api->MakeInt(static_cast<long>(written));
+  return api->MakeInt(api, static_cast<long>(written));
 }
 
 LangSlot FsFileSeek(LangModuleApi *api, LangSlot *args, int argc) {
@@ -1251,36 +1251,36 @@ LangSlot FsFileSeek(LangModuleApi *api, LangSlot *args, int argc) {
   FsContext *ctx = GetFileCtx(api);
   if (ctx == nullptr || !ctx->isOpen) {
     api->ThrowTypedError(api, "OSError", "file.seek: file is not open");
-    return api->MakeInt(-1);
+    return api->MakeInt(api, -1);
   }
   if (argc < 1 || args[0].type != LANG_SLOT_INT) {
     api->ThrowTypedError(api, "TypeError", "file.seek requires (offset: int[, whence: int])");
-    return api->MakeInt(-1);
+    return api->MakeInt(api, -1);
   }
   int64_t offset = args[0].value.intVal;
   int whence = SEEK_SET;
   if (argc >= 2) {
     if (args[1].type != LANG_SLOT_INT) {
       api->ThrowTypedError(api, "TypeError", "file.seek: whence must be int");
-      return api->MakeInt(-1);
+      return api->MakeInt(api, -1);
     }
     whence = static_cast<int>(args[1].value.intVal);
     if (whence != 0 && whence != 1 && whence != 2) {
       api->ThrowTypedError(api, "ValueError", "file.seek: whence must be 0 (SEEK_SET), 1 (SEEK_CUR), or 2 (SEEK_END)");
-      return api->MakeInt(-1);
+      return api->MakeInt(api, -1);
     }
   }
   // Negative offset only valid for SEEK_CUR (1) and SEEK_END (2)
   if (whence == SEEK_SET && offset < 0) {
     api->ThrowTypedError(api, "ValueError", "file.seek: offset must be non-negative for SEEK_SET");
-    return api->MakeInt(-1);
+    return api->MakeInt(api, -1);
   }
   if (PlatformSeek(ctx->fileHandle, offset, whence) != 0) {
     api->ThrowTypedError(api, "OSError", "file.seek: seek failed");
-    return api->MakeInt(-1);
+    return api->MakeInt(api, -1);
   }
   // Return new position (seek returns new position)
-  return api->MakeInt(PlatformFileSize(ctx->fileHandle));
+  return api->MakeInt(api, PlatformFileSize(ctx->fileHandle));
 }
 
 LangSlot FsFileTell(LangModuleApi *api, LangSlot *args, int argc) {
@@ -1288,9 +1288,9 @@ LangSlot FsFileTell(LangModuleApi *api, LangSlot *args, int argc) {
   FsContext *ctx = GetFileCtx(api);
   if (ctx == nullptr || !ctx->isOpen) {
     api->ThrowTypedError(api, "OSError", "file.tell: file is not open");
-    return api->MakeInt(-1);
+    return api->MakeInt(api, -1);
   }
-  return api->MakeInt(PlatformFileSize(ctx->fileHandle));
+  return api->MakeInt(api, PlatformFileSize(ctx->fileHandle));
 }
 
 LangSlot FsFileReadline(LangModuleApi *api, LangSlot *args, int argc) {
@@ -1298,12 +1298,12 @@ LangSlot FsFileReadline(LangModuleApi *api, LangSlot *args, int argc) {
   FsContext *ctx = GetFileCtx(api);
   if (ctx == nullptr || !ctx->isOpen) {
     api->ThrowTypedError(api, "OSError", "file.readLine: file is not open");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   bool keepNewline = true;
   if (argc >= 1 && args[0].type != LANG_SLOT_VOID && args[0].type != LANG_SLOT_BOOL) {
     api->ThrowTypedError(api, "TypeError", "file.readLine: keepNewline must be a bool");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   if (argc >= 1 && args[0].type == LANG_SLOT_BOOL) {
     keepNewline = args[0].value.boolVal != 0;
@@ -1323,11 +1323,11 @@ LangSlot FsFileReadline(LangModuleApi *api, LangSlot *args, int argc) {
       // EOF or error
       if (ferror(ctx->fileHandle)) {
         api->ThrowTypedError(api, "OSError", "file.readLine: read error");
-        return api->MakeVoid();
+        return api->MakeVoid(api);
       }
       // EOF: if we have partial data, return it; otherwise return void
       if (line.empty()) {
-        return api->MakeVoid();
+        return api->MakeVoid(api);
       }
       break;
     }
@@ -1345,7 +1345,7 @@ LangSlot FsFileReadline(LangModuleApi *api, LangSlot *args, int argc) {
   // Validate UTF-8
   if (!lang::common::IsValidUtf8(line.data(), line.size())) {
     api->ThrowTypedError(api, "ValueError", "file.readLine: line contains invalid UTF-8 bytes");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
 
   if (!keepNewline) {
@@ -1362,7 +1362,7 @@ LangSlot FsFileReadline(LangModuleApi *api, LangSlot *args, int argc) {
     }
   }
 
-  return api->MakeString(line.data(), line.size());
+  return api->MakeString(api, line.data(), line.size());
 }
 
 LangSlot FsFileReadlines(LangModuleApi *api, LangSlot *args, int argc) {
@@ -1406,7 +1406,7 @@ LangSlot FsFileReadlines(LangModuleApi *api, LangSlot *args, int argc) {
           api->ThrowTypedError(api, "ValueError", "file.readLines: line contains invalid UTF-8 bytes");
           return api->NewContainer(api, LANG_CONTAINER_LIST);
         }
-        api->Set(api, list, api->MakeVoid(), api->MakeString(line.data(), line.size()), LANG_SET_APPEND);
+        api->Set(api, list, api->MakeVoid(api), api->MakeString(api, line.data(), line.size()), LANG_SET_APPEND);
       }
       break;
     }
@@ -1428,7 +1428,7 @@ LangSlot FsFileReadlines(LangModuleApi *api, LangSlot *args, int argc) {
         api->ThrowTypedError(api, "ValueError", "file.readLines: line contains invalid UTF-8 bytes");
         return api->NewContainer(api, LANG_CONTAINER_LIST);
       }
-      api->Set(api, list, api->MakeVoid(), api->MakeString(line.data(), line.size()), LANG_SET_APPEND);
+      api->Set(api, list, api->MakeVoid(api), api->MakeString(api, line.data(), line.size()), LANG_SET_APPEND);
       line.clear();
     }
   }
@@ -1437,7 +1437,7 @@ LangSlot FsFileReadlines(LangModuleApi *api, LangSlot *args, int argc) {
 
 LangSlot FsReadFile(LangModuleApi *api, LangSlot *args, int argc) {
   if (FsPathArgsHaveNul(api, "readFile", args, argc, 1)) {
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
 
   // Resume: fread completed, return string (strict UTF-8 validated)
@@ -1445,7 +1445,7 @@ LangSlot FsReadFile(LangModuleApi *api, LangSlot *args, int argc) {
     FsAsyncContext *ctx = (FsAsyncContext *)api->Coro(api)->ResumeContext(api);
     if (ctx->errorMsg != nullptr) {
       RethrowAsyncError(api, ctx);  // frees ctx, then throws
-      return api->MakeString("", 0);
+      return api->MakeString(api, "", 0);
     }
     LangSlot result;
     if (ctx->content != nullptr) {
@@ -1453,11 +1453,11 @@ LangSlot FsReadFile(LangModuleApi *api, LangSlot *args, int argc) {
       char *content = StripUtf8BomView(ctx->content, &contentLen);
       if (!lang::common::IsValidUtf8(content, contentLen)) {
         ThrowUtf8ValueErrorCleanup(api, "readFile", content, contentLen, [ctx]() { FsAsyncContextFree(ctx); });
-        return api->MakeString("", 0);
+        return api->MakeString(api, "", 0);
       }
       result = MkStr(api, content);
     } else {
-      result = api->MakeString("", 0);
+      result = api->MakeString(api, "", 0);
     }
     FsAsyncContextFree(ctx);
     return result;
@@ -1465,7 +1465,7 @@ LangSlot FsReadFile(LangModuleApi *api, LangSlot *args, int argc) {
 
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "readFile requires a string path");
-    return api->MakeString("", 0);
+    return api->MakeString(api, "", 0);
   }
 
   std::string resolvedPath = ResolvePath(args[0].value.strVal);
@@ -1478,7 +1478,7 @@ LangSlot FsReadFile(LangModuleApi *api, LangSlot *args, int argc) {
       struct stat st;
       if (PlatformStat(resolvedPath.c_str(), &st) == 0 && S_ISDIR(st.st_mode)) {
         ThrowFsError(api, "IsADirectoryError", "readFile: path is a directory", origPath);
-        return api->MakeString("", 0);
+        return api->MakeString(api, "", 0);
       }
     }
     FILE *fp = PlatformFopen(resolvedPath.c_str(), "rb");
@@ -1492,7 +1492,7 @@ LangSlot FsReadFile(LangModuleApi *api, LangSlot *args, int argc) {
       } else {
         ThrowFsErrnoError(api, "OSError", "readFile: cannot open file", origPath, errno);
       }
-      return api->MakeString("", 0);
+      return api->MakeString(api, "", 0);
     }
     if (!StreamIsRegularFile(fp)) {
       // Non-seekable stream (FIFO, pipe): read until EOF instead of probing
@@ -1502,14 +1502,14 @@ LangSlot FsReadFile(LangModuleApi *api, LangSlot *args, int argc) {
       fclose(fp);
       if (buf == nullptr) {
         ThrowFsErrnoError(api, "OSError", "readFile: read failed", origPath, errno);
-        return api->MakeString("", 0);
+        return api->MakeString(api, "", 0);
       }
       // BOM strip before validation so .position offsets match the returned
       // string; buf itself stays the free() base.
       char *content = StripUtf8BomView(buf, &nRead);
       if (!lang::common::IsValidUtf8(content, nRead)) {
         ThrowUtf8ValueErrorCleanup(api, "readFile", content, nRead, [buf]() { free(buf); });
-        return api->MakeString("", 0);
+        return api->MakeString(api, "", 0);
       }
       LangSlot result = MkStr(api, content);
       free(buf);
@@ -1518,24 +1518,24 @@ LangSlot FsReadFile(LangModuleApi *api, LangSlot *args, int argc) {
     if (fseek(fp, 0, SEEK_END) != 0) {
       fclose(fp);
       ThrowFsErrnoError(api, "OSError", "readFile: seek failed", origPath, errno);
-      return api->MakeString("", 0);
+      return api->MakeString(api, "", 0);
     }
     long long fileSize = PlatformFileSize(fp);
     if (fileSize < 0) {
       fclose(fp);
       ThrowFsErrnoError(api, "OSError", "readFile: cannot determine file size", origPath, errno);
-      return api->MakeString("", 0);
+      return api->MakeString(api, "", 0);
     }
     if (fileSize == 0) {
       fclose(fp);
-      return api->MakeString("", 0);
+      return api->MakeString(api, "", 0);
     }
     fseek(fp, 0, SEEK_SET);
     char *buf = (char *)malloc(static_cast<size_t>(fileSize) + 1);
     if (buf == nullptr) {
       fclose(fp);
       ThrowFsErrnoError(api, "OSError", "readFile: out of memory", origPath, ENOMEM);
-      return api->MakeString("", 0);
+      return api->MakeString(api, "", 0);
     }
     size_t nRead = fread(buf, 1, static_cast<size_t>(fileSize), fp);
     buf[nRead] = '\0';
@@ -1545,7 +1545,7 @@ LangSlot FsReadFile(LangModuleApi *api, LangSlot *args, int argc) {
     char *content = StripUtf8BomView(buf, &nRead);
     if (!lang::common::IsValidUtf8(content, nRead)) {
       ThrowUtf8ValueErrorCleanup(api, "readFile", content, nRead, [buf]() { free(buf); });
-      return api->MakeString("", 0);
+      return api->MakeString(api, "", 0);
     }
     LangSlot result = MkStr(api, content);
     free(buf);
@@ -1629,12 +1629,12 @@ LangSlot FsReadFile(LangModuleApi *api, LangSlot *args, int argc) {
   });
 
   api->Coro(api)->CoroBlockWithCleanup(api, actx, FsCoroContextCleanup);
-  return api->MakeString("", 0);
+  return api->MakeString(api, "", 0);
 }
 
 LangSlot FsReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
   if (FsPathArgsHaveNul(api, "readBytes", args, argc, 1)) {
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
 
   // Resume: fread completed, return raw bytes (no decode)
@@ -1642,13 +1642,13 @@ LangSlot FsReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
     FsAsyncContext *ctx = (FsAsyncContext *)api->Coro(api)->ResumeContext(api);
     if (ctx->errorMsg != nullptr) {
       RethrowAsyncError(api, ctx);  // frees ctx, then throws
-      return api->MakeBytes("", 0);
+      return api->MakeBytes(api, "", 0);
     }
     LangSlot result;
     if (ctx->content != nullptr) {
-      result = api->MakeBytes(ctx->content, static_cast<size_t>(ctx->contentLen));
+      result = api->MakeBytes(api, ctx->content, static_cast<size_t>(ctx->contentLen));
     } else {
-      result = api->MakeBytes("", 0);
+      result = api->MakeBytes(api, "", 0);
     }
     FsAsyncContextFree(ctx);
     return result;
@@ -1656,7 +1656,7 @@ LangSlot FsReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
 
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "readBytes requires a string path");
-    return api->MakeBytes("", 0);
+    return api->MakeBytes(api, "", 0);
   }
 
   std::string resolvedPath = ResolvePath(args[0].value.strVal);
@@ -1669,7 +1669,7 @@ LangSlot FsReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
     struct stat st;
     if (PlatformStat(resolvedPath.c_str(), &st) == 0 && S_ISDIR(st.st_mode)) {
       ThrowFsErrnoError(api, "IsADirectoryError", "readBytes: path is a directory", args[0].value.strVal, EISDIR);
-      return api->MakeBytes("", 0);
+      return api->MakeBytes(api, "", 0);
     }
     FILE *fp = PlatformFopen(resolvedPath.c_str(), "rb");
     if (fp == nullptr) {
@@ -1688,7 +1688,7 @@ LangSlot FsReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
         msg = "readBytes: path is a directory";
       }
       ThrowFsErrnoError(api, typeName, msg, origPath, err);
-      return api->MakeBytes("", 0);
+      return api->MakeBytes(api, "", 0);
     }
     if (!StreamIsRegularFile(fp)) {
       // Non-seekable stream (FIFO, pipe): read until EOF instead of probing
@@ -1699,32 +1699,32 @@ LangSlot FsReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
       fclose(fp);
       if (buf == nullptr) {
         ThrowFsErrnoError(api, "OSError", "readBytes: read failed", args[0].value.strVal, errno);
-        return api->MakeBytes("", 0);
+        return api->MakeBytes(api, "", 0);
       }
-      LangSlot result = api->MakeBytes(buf, nRead);
+      LangSlot result = api->MakeBytes(api, buf, nRead);
       free(buf);
       return result;
     }
     if (fseek(fp, 0, SEEK_END) != 0) {
       fclose(fp);
       ThrowFsErrnoError(api, "OSError", "readBytes: seek failed", args[0].value.strVal, errno);
-      return api->MakeBytes("", 0);
+      return api->MakeBytes(api, "", 0);
     }
     long long fileSize = PlatformFileSize(fp);
     if (fileSize <= 0) {
       fclose(fp);
-      return api->MakeBytes("", 0);
+      return api->MakeBytes(api, "", 0);
     }
     fseek(fp, 0, SEEK_SET);
     char *buf = (char *)malloc(static_cast<size_t>(fileSize));
     if (buf == nullptr) {
       fclose(fp);
       api->ThrowTypedError(api, "OSError", "readBytes: out of memory");
-      return api->MakeBytes("", 0);
+      return api->MakeBytes(api, "", 0);
     }
     size_t nRead = fread(buf, 1, static_cast<size_t>(fileSize), fp);
     fclose(fp);
-    LangSlot result = api->MakeBytes(buf, nRead);
+    LangSlot result = api->MakeBytes(api, buf, nRead);
     free(buf);
     return result;
   }
@@ -1808,12 +1808,12 @@ LangSlot FsReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
   });
 
   api->Coro(api)->CoroBlockWithCleanup(api, actx, FsCoroContextCleanup);
-  return api->MakeBytes("", 0);
+  return api->MakeBytes(api, "", 0);
 }
 
 LangSlot FsWriteFile(LangModuleApi *api, LangSlot *args, int argc) {
   if (FsPathArgsHaveNul(api, "writeFile", args, argc, 1)) {
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
 
   // Resume: fwrite completed
@@ -1821,7 +1821,7 @@ LangSlot FsWriteFile(LangModuleApi *api, LangSlot *args, int argc) {
     FsAsyncContext *ctx = (FsAsyncContext *)api->Coro(api)->ResumeContext(api);
     if (ctx->errorMsg != nullptr) {
       RethrowAsyncError(api, ctx);  // frees ctx, then throws
-      return api->MakeVoid();
+      return api->MakeVoid(api);
     }
     // Throw paths bypass the call-end sweep: free the context before the
     // partial-write throw (the tail free below would be unreachable).
@@ -1830,12 +1830,12 @@ LangSlot FsWriteFile(LangModuleApi *api, LangSlot *args, int argc) {
     if (partialWrite) {
       api->ThrowTypedError(api, "OSError", "writeFile: partial write");
     }
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
 
   if (argc < 2 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "writeFile requires (path: str, content: str|bytes)");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
 
   std::string resolvedPath = ResolvePath(args[0].value.strVal);
@@ -1851,7 +1851,7 @@ LangSlot FsWriteFile(LangModuleApi *api, LangSlot *args, int argc) {
     dataLen = ((LangBytesBuffer *)args[1].value.ptrVal)->len;
   } else {
     api->ThrowTypedError(api, "TypeError", "writeFile: content must be str or bytes");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   FsCheckWriteBudget(api, "writeFile", dataLen);
 
@@ -1869,16 +1869,16 @@ LangSlot FsWriteFile(LangModuleApi *api, LangSlot *args, int argc) {
       } else {
         ThrowFsErrnoError(api, "OSError", "writeFile: cannot open file for writing", origPath, errno);
       }
-      return api->MakeVoid();
+      return api->MakeVoid(api);
     }
     size_t written = fwrite(data, 1, dataLen, fp);
     bool closeFailed = (std::fflush(fp) != 0) || (fclose(fp) != 0);
     if (written != dataLen || closeFailed) {
       // disk-full at flush/close time is an OSError.
       ThrowFsErrnoError(api, "OSError", "writeFile: write failed", origPath, written != dataLen ? EIO : errno);
-      return api->MakeVoid();
+      return api->MakeVoid(api);
     }
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
 
   // First call: dispatch writeFile to background thread, yield
@@ -1891,7 +1891,7 @@ LangSlot FsWriteFile(LangModuleApi *api, LangSlot *args, int argc) {
   if (actx->content == nullptr) {
     FsAsyncContextFree(actx);
     api->ThrowTypedError(api, "OSError", "writeFile: out of memory");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   memcpy(actx->content, data, dataLen);
   actx->contentLen = static_cast<long>(dataLen);
@@ -1924,32 +1924,32 @@ LangSlot FsWriteFile(LangModuleApi *api, LangSlot *args, int argc) {
   });
 
   api->Coro(api)->CoroBlockWithCleanup(api, actx, FsCoroContextCleanup);
-  return api->MakeVoid();
+  return api->MakeVoid(api);
 }
 
 // NOTE: Synchronous - metadata ops are fast (< 1ms). Convert to async if profiling shows stalls.
 LangSlot FsExists(LangModuleApi *api, LangSlot *args, int argc) {
   if (FsPathArgsHaveNul(api, "exists", args, argc, 1)) {
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
 
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "exists requires a string path");
-    return api->MakeBool(0);
+    return api->MakeBool(api, 0);
   }
   std::string resolvedPath = ResolvePath(args[0].value.strVal);
   struct stat st;
-  return api->MakeBool(PlatformStat(resolvedPath.c_str(), &st) == 0);
+  return api->MakeBool(api, PlatformStat(resolvedPath.c_str(), &st) == 0);
 }
 
 LangSlot FsRemove(LangModuleApi *api, LangSlot *args, int argc) {
   if (FsPathArgsHaveNul(api, "removeFile", args, argc, 1)) {
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
 
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "removeFile requires a string path");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   std::string origPath = args[0].value.strVal;
   // A symlink is removed as the link itself (POSIX unlink semantics):
@@ -1974,16 +1974,16 @@ LangSlot FsRemove(LangModuleApi *api, LangSlot *args, int argc) {
       } else {
         ThrowFsErrnoError(api, "OSError", "removeFile: failed to remove file", origPath, errno);
       }
-      return api->MakeVoid();
+      return api->MakeVoid(api);
     }
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   std::string resolvedPath = ResolvePath(args[0].value.strVal);
   // Check if path is a directory -- removeFile only removes files (SPEC fix)
   struct stat st;
   if (PlatformStat(resolvedPath.c_str(), &st) == 0 && S_ISDIR(st.st_mode)) {
     ThrowFsError(api, "IsADirectoryError", "removeFile: path is a directory, use removeTree instead", origPath);
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   if (PlatformRemove(resolvedPath.c_str()) != 0) {
     if (errno == ENOENT) {
@@ -1995,19 +1995,19 @@ LangSlot FsRemove(LangModuleApi *api, LangSlot *args, int argc) {
     } else {
       ThrowFsErrnoError(api, "OSError", "removeFile: failed to remove file", origPath, errno);
     }
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
-  return api->MakeVoid();
+  return api->MakeVoid(api);
 }
 
 LangSlot FsRename(LangModuleApi *api, LangSlot *args, int argc) {
   if (FsPathArgsHaveNul(api, "rename", args, argc, 2)) {
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
 
   if (argc < 2 || args[0].type != LANG_SLOT_STRING || args[1].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "rename requires (old: str, new: str)");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   std::string origOld = args[0].value.strVal;
   // rename acts on the directory entry: keep the leaf raw (a symbolic link
@@ -2030,9 +2030,9 @@ LangSlot FsRename(LangModuleApi *api, LangSlot *args, int argc) {
     } else {
       ThrowFsErrnoError(api, "OSError", "rename: failed to rename", origOld, errno);
     }
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
-  return api->MakeVoid();
+  return api->MakeVoid(api);
 }
 
 // Combine a whole-second count and its nanosecond remainder into fractional
@@ -2159,7 +2159,7 @@ static void CopyXattrsBestEffort(const std::string &srcPath, const std::string &
 
 LangSlot FsCopy(LangModuleApi *api, LangSlot *args, int argc) {
   if (FsPathArgsHaveNul(api, "copyFile", args, argc, 2)) {
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
 
   // Resume: copy completed
@@ -2167,7 +2167,7 @@ LangSlot FsCopy(LangModuleApi *api, LangSlot *args, int argc) {
     FsAsyncContext *ctx = (FsAsyncContext *)api->Coro(api)->ResumeContext(api);
     if (ctx->errorMsg != nullptr) {
       RethrowAsyncError(api, ctx);  // frees ctx, then throws
-      return api->MakeVoid();
+      return api->MakeVoid(api);
     }
     // Throw paths bypass the call-end sweep: free the context before the
     // I/O-error throw (the tail free below would be unreachable).
@@ -2178,12 +2178,12 @@ LangSlot FsCopy(LangModuleApi *api, LangSlot *args, int argc) {
     if (ioError) {
       ThrowFsErrnoError(api, "OSError", "copyFile: I/O error during copy", pathCopy, errCopy != 0 ? errCopy : EIO);
     }
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
 
   if (argc < 2 || args[0].type != LANG_SLOT_STRING || args[1].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "copyFile requires (src: str, dst: str)");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   // preserveMeta must be a boolean (TypeError otherwise).
   // false (the default) keeps the plain-copy behavior: the destination gets
@@ -2192,7 +2192,7 @@ LangSlot FsCopy(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc >= 3 && args[2].type != LANG_SLOT_VOID) {
     if (args[2].type != LANG_SLOT_BOOL) {
       api->ThrowTypedError(api, "TypeError", "copyFile: preserveMeta must be a bool");
-      return api->MakeVoid();
+      return api->MakeVoid(api);
     }
     preserveMeta = args[2].value.boolVal;
   }
@@ -2209,11 +2209,11 @@ LangSlot FsCopy(LangModuleApi *api, LangSlot *args, int argc) {
     int err = errno;
     const char *typeName = (err == EACCES || err == EPERM) ? "PermissionError" : "FileNotFoundError";
     ThrowFsErrnoError(api, typeName, "copyFile: cannot stat source", origSrc, err);
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   if (S_ISDIR(srcStat.st_mode)) {
     ThrowFsError(api, "IsADirectoryError", "copyFile: source is a directory, use copyTree instead", origSrc);
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
 
   // Same file must refuse BEFORE opening the destination: the copy opens dst
@@ -2226,7 +2226,7 @@ LangSlot FsCopy(LangModuleApi *api, LangSlot *args, int argc) {
   // stays 0) keep the string comparison only.
   if (!resolvedSrc.empty() && resolvedSrc == resolvedDst) {
     ThrowFsErrnoError(api, "OSError", "copyFile: source and destination are the same file", origSrc, EINVAL);
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   if (srcStat.st_ino != 0) {
     struct stat dstStat;
@@ -2234,7 +2234,7 @@ LangSlot FsCopy(LangModuleApi *api, LangSlot *args, int argc) {
         dstStat.st_ino == srcStat.st_ino) {
       ThrowFsErrnoError(api, "OSError", "copyFile: source and destination are the same file", args[1].value.strVal,
                         EINVAL);
-      return api->MakeVoid();
+      return api->MakeVoid(api);
     }
   }
 
@@ -2247,7 +2247,7 @@ LangSlot FsCopy(LangModuleApi *api, LangSlot *args, int argc) {
     FILE *src = PlatformFopen(resolvedSrc.c_str(), "rb");
     if (src == nullptr) {
       ThrowFsErrnoError(api, "OSError", "copyFile: cannot open source file", origSrc, errno);
-      return api->MakeVoid();
+      return api->MakeVoid(api);
     }
     FILE *dst = PlatformFopen(resolvedDst.c_str(), "wb");
     if (dst == nullptr) {
@@ -2258,7 +2258,7 @@ LangSlot FsCopy(LangModuleApi *api, LangSlot *args, int argc) {
       } else {
         ThrowFsErrnoError(api, "OSError", "copyFile: cannot create destination file", args[1].value.strVal, errno);
       }
-      return api->MakeVoid();
+      return api->MakeVoid(api);
     }
     bool ok = true;
     char buf[4096];
@@ -2288,7 +2288,7 @@ LangSlot FsCopy(LangModuleApi *api, LangSlot *args, int argc) {
     }
     if (!ok || closeErr != 0) {
       ThrowFsErrnoError(api, "OSError", "copyFile: I/O error during copy", origSrc, closeErr != 0 ? closeErr : EIO);
-      return api->MakeVoid();
+      return api->MakeVoid(api);
     }
     if (preserveMeta) {
       long long atimeSec = 0;
@@ -2302,11 +2302,11 @@ LangSlot FsCopy(LangModuleApi *api, LangSlot *args, int argc) {
       int err = ApplyCopyMeta(resolvedDst, srcStat.st_mode & 07777, atimeSec, atimeNsec, mtimeSec, mtimeNsec, &errMsg);
       if (err != 0) {
         ThrowFsErrnoError(api, "OSError", errMsg, origSrc, err);
-        return api->MakeVoid();
+        return api->MakeVoid(api);
       }
       CopyXattrsBestEffort(resolvedSrc, resolvedDst);
     }
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
 
   // First call: dispatch copy to background thread, yield
@@ -2394,7 +2394,7 @@ LangSlot FsCopy(LangModuleApi *api, LangSlot *args, int argc) {
   });
 
   api->Coro(api)->CoroBlockWithCleanup(api, actx, FsCoroContextCleanup);
-  return api->MakeVoid();
+  return api->MakeVoid(api);
 }
 
 // NOTE: Synchronous - metadata ops are fast (< 1ms).
@@ -2505,12 +2505,12 @@ static void MkdirAllPosix(LangModuleApi *api, const std::string &resolvedPath, c
 
 LangSlot FsMkdir(LangModuleApi *api, LangSlot *args, int argc) {
   if (FsPathArgsHaveNul(api, "mkDir", args, argc, 1)) {
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
 
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "mkDir requires a string path");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   std::string resolvedPath = ResolvePath(args[0].value.strVal);
   std::string origPath = args[0].value.strVal;
@@ -2521,14 +2521,14 @@ LangSlot FsMkdir(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc >= 2 && args[1].type != LANG_SLOT_VOID) {
     if (args[1].type != LANG_SLOT_BOOL) {
       api->ThrowTypedError(api, "TypeError", "mkDir: recursive must be a bool");
-      return api->MakeVoid();
+      return api->MakeVoid(api);
     }
     recursive = args[1].value.boolVal;
   }
   if (argc >= 3 && args[2].type != LANG_SLOT_VOID) {
     if (args[2].type != LANG_SLOT_BOOL) {
       api->ThrowTypedError(api, "TypeError", "mkDir: existOk must be a bool");
-      return api->MakeVoid();
+      return api->MakeVoid(api);
     }
     existOk = args[2].value.boolVal;
   }
@@ -2538,12 +2538,12 @@ LangSlot FsMkdir(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc >= 4 && args[3].type != LANG_SLOT_VOID) {
     if (args[3].type != LANG_SLOT_INT) {
       api->ThrowTypedError(api, "TypeError", "mkDir: mode must be an int");
-      return api->MakeVoid();
+      return api->MakeVoid(api);
     }
     long long m = args[3].value.intVal;
     if (m < 0 || m > 07777) {
       api->ThrowTypedError(api, "ValueError", "mkDir: mode out of range (0..0o7777)");
-      return api->MakeVoid();
+      return api->MakeVoid(api);
     }
     mode = (unsigned int)m;
   }
@@ -2558,11 +2558,11 @@ LangSlot FsMkdir(LangModuleApi *api, LangSlot *args, int argc) {
         if (!existOk) {
           ThrowFsErrnoError(api, "FileExistsError", "mkDir: directory already exists", origPath, EEXIST);
         }
-        return api->MakeVoid();
+        return api->MakeVoid(api);
       }
       // Path exists but is not a directory (a file) -- always an error
       ThrowFsErrnoError(api, "FileExistsError", "mkDir: path exists and is not a directory", origPath, EEXIST);
-      return api->MakeVoid();
+      return api->MakeVoid(api);
     }
   }
 
@@ -2582,24 +2582,24 @@ LangSlot FsMkdir(LangModuleApi *api, LangSlot *args, int argc) {
       // a file means the path traverses a file -> NotADirectoryError.
       if (NearestExistingAncestorIsFile(resolvedPath)) {
         ThrowFsErrnoError(api, "NotADirectoryError", "mkDir: a path component is not a directory", origPath, ENOTDIR);
-        return api->MakeVoid();
+        return api->MakeVoid(api);
       }
       ThrowFsErrnoError(api, "FileNotFoundError", "mkDir: parent directory does not exist", origPath, ENOENT);
-      return api->MakeVoid();
+      return api->MakeVoid(api);
     }
     if (ec == std::errc::not_a_directory) {
       ThrowFsErrnoError(api, "NotADirectoryError", "mkDir: a path component is not a directory", origPath, ENOTDIR);
-      return api->MakeVoid();
+      return api->MakeVoid(api);
     }
     if (ec == std::errc::permission_denied) {
       ThrowFsErrnoError(api, "PermissionError", "mkDir: permission denied", origPath, EACCES);
-      return api->MakeVoid();
+      return api->MakeVoid(api);
     }
     ThrowFsErrnoError(api, "OSError", "mkDir: failed to create directory", origPath, ec.value());
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   (void)created;
-  return api->MakeVoid();
+  return api->MakeVoid(api);
 #else
   if (!recursive) {
     if (::mkdir(resolvedPath.c_str(), (mode_t)mode) != 0) {
@@ -2612,33 +2612,33 @@ LangSlot FsMkdir(LangModuleApi *api, LangSlot *args, int argc) {
           if (!existOk) {
             ThrowFsErrnoError(api, "FileExistsError", "mkDir: directory already exists", origPath, EEXIST);
           }
-          return api->MakeVoid();
+          return api->MakeVoid(api);
         }
         ThrowFsErrnoError(api, "FileExistsError", "mkDir: path exists and is not a directory", origPath, EEXIST);
-        return api->MakeVoid();
+        return api->MakeVoid(api);
       }
       if (err == ENOENT) {
         ThrowFsErrnoError(api, "FileNotFoundError", "mkDir: parent directory does not exist", origPath, ENOENT);
-        return api->MakeVoid();
+        return api->MakeVoid(api);
       }
       ThrowMkdirErrno(api, origPath, err);
-      return api->MakeVoid();
+      return api->MakeVoid(api);
     }
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   MkdirAllPosix(api, resolvedPath, origPath, mode);
-  return api->MakeVoid();
+  return api->MakeVoid(api);
 #endif
 }
 
 LangSlot FsRmdir(LangModuleApi *api, LangSlot *args, int argc) {
   if (FsPathArgsHaveNul(api, "removeDir", args, argc, 1)) {
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
 
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "removeDir requires a string path");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   std::string origPath = args[0].value.strVal;
   // A symbolic link root must fail like rmdir(2), which does not accept a
@@ -2653,7 +2653,7 @@ LangSlot FsRmdir(LangModuleApi *api, LangSlot *args, int argc) {
                  "removeDir: refusing a symbolic link path (POSIX rmdir does not accept links); remove the link "
                  "itself with removeFile",
                  origPath);
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   std::string resolvedPath = ResolvePath(args[0].value.strVal);
 #ifdef _WIN32
@@ -2664,7 +2664,7 @@ LangSlot FsRmdir(LangModuleApi *api, LangSlot *args, int argc) {
   struct _stat64 st;
   if (_wstat64(wpath.c_str(), &st) == 0 && (st.st_mode & _S_IFDIR) == 0) {
     ThrowFsError(api, "NotADirectoryError", "removeDir: path is not a directory", origPath);
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   int rmResult = _wrmdir(wpath.c_str());
 #else
@@ -2682,14 +2682,14 @@ LangSlot FsRmdir(LangModuleApi *api, LangSlot *args, int argc) {
     } else {
       ThrowFsErrnoError(api, "OSError", "removeDir: failed to remove directory", origPath, errno);
     }
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
-  return api->MakeVoid();
+  return api->MakeVoid(api);
 }
 
 LangSlot FsListdir(LangModuleApi *api, LangSlot *args, int argc) {
   if (FsPathArgsHaveNul(api, "listDir", args, argc, 1)) {
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
 
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
@@ -2742,7 +2742,7 @@ LangSlot FsListdir(LangModuleApi *api, LangSlot *args, int argc) {
       std::string name(static_cast<size_t>(bufLen) - 1, '\0');
       int len = WideCharToMultiByte(CP_UTF8, 0, findData.cFileName, -1, &name[0], bufLen, nullptr, nullptr);
       if (len > 0) {
-        api->Set(api, list, api->MakeVoid(), api->MakeString(name.data(), name.size()), LANG_SET_APPEND);
+        api->Set(api, list, api->MakeVoid(api), api->MakeString(api, name.data(), name.size()), LANG_SET_APPEND);
       }
     }
   } while (FindNextFileW(hFind, &findData));
@@ -2786,7 +2786,7 @@ LangSlot FsListdir(LangModuleApi *api, LangSlot *args, int argc) {
       if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0) {
         continue;
       }
-      api->Set(api, list, api->MakeVoid(), MkStr(api, name), LANG_SET_APPEND);
+      api->Set(api, list, api->MakeVoid(api), MkStr(api, name), LANG_SET_APPEND);
       continue;
     }
     readErr = errno;
@@ -2807,46 +2807,46 @@ LangSlot FsListdir(LangModuleApi *api, LangSlot *args, int argc) {
 
 LangSlot FsIsdir(LangModuleApi *api, LangSlot *args, int argc) {
   if (FsPathArgsHaveNul(api, "isDir", args, argc, 1)) {
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
 
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "isDir requires a string path");
-    return api->MakeBool(0);
+    return api->MakeBool(api, 0);
   }
   std::string resolvedPath = ResolvePath(args[0].value.strVal);
   struct stat st;
   if (PlatformStat(resolvedPath.c_str(), &st) != 0) {
-    return api->MakeBool(0);
+    return api->MakeBool(api, 0);
   }
-  return api->MakeBool(S_ISDIR(st.st_mode));
+  return api->MakeBool(api, S_ISDIR(st.st_mode));
 }
 
 LangSlot FsIsfile(LangModuleApi *api, LangSlot *args, int argc) {
   if (FsPathArgsHaveNul(api, "isFile", args, argc, 1)) {
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
 
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "isFile requires a string path");
-    return api->MakeBool(0);
+    return api->MakeBool(api, 0);
   }
   std::string resolvedPath = ResolvePath(args[0].value.strVal);
   struct stat st;
   if (PlatformStat(resolvedPath.c_str(), &st) != 0) {
-    return api->MakeBool(0);
+    return api->MakeBool(api, 0);
   }
-  return api->MakeBool(S_ISREG(st.st_mode));
+  return api->MakeBool(api, S_ISREG(st.st_mode));
 }
 
 LangSlot FsSize(LangModuleApi *api, LangSlot *args, int argc) {
   if (FsPathArgsHaveNul(api, "size", args, argc, 1)) {
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
 
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "size requires a string path");
-    return api->MakeInt(-1);
+    return api->MakeInt(api, -1);
   }
   std::string resolvedPath = ResolvePath(args[0].value.strVal);
   std::string origPath = args[0].value.strVal;
@@ -2859,23 +2859,23 @@ LangSlot FsSize(LangModuleApi *api, LangSlot *args, int argc) {
     } else {
       ThrowFsErrnoError(api, "OSError", "size: cannot stat file", origPath, errno);
     }
-    return api->MakeInt(-1);
+    return api->MakeInt(api, -1);
   }
   // Directory returns -1 (impl-defined)
   if (S_ISDIR(st.st_mode)) {
-    return api->MakeInt(-1);
+    return api->MakeInt(api, -1);
   }
-  return api->MakeInt(static_cast<long>(st.st_size));
+  return api->MakeInt(api, static_cast<long>(st.st_size));
 }
 
 LangSlot FsRealpath(LangModuleApi *api, LangSlot *args, int argc) {
   if (FsPathArgsHaveNul(api, "realpath", args, argc, 1)) {
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
 
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "realpath requires a string argument");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   const std::string &input = args[0].value.strVal;
   // realpath no longer expands ~ (path.expandUser handles that).
@@ -2910,19 +2910,19 @@ LangSlot FsRealpath(LangModuleApi *api, LangSlot *args, int argc) {
   if (result.empty()) {
     result = input;
   }
-  return api->MakeString(result.data(), result.size());
+  return api->MakeString(api, result.data(), result.size());
 }
 
 // ========== New function implementations ==========
 
 LangSlot FsWriteBytes(LangModuleApi *api, LangSlot *args, int argc) {
   if (FsPathArgsHaveNul(api, "writeBytes", args, argc, 1)) {
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
 
   if (argc < 2 || args[0].type != LANG_SLOT_STRING || args[1].type != LANG_SLOT_BYTES) {
     api->ThrowTypedError(api, "TypeError", "writeBytes requires (path: str, data: bytes)");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   std::string origPath = args[0].value.strVal;
   std::string resolvedPath = ResolvePath(args[0].value.strVal);
@@ -2947,25 +2947,25 @@ LangSlot FsWriteBytes(LangModuleApi *api, LangSlot *args, int argc) {
       msg = "writeBytes: path is a directory";
     }
     ThrowFsErrnoError(api, typeName, msg, origPath, err);
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   size_t written = fwrite(data, 1, dataLen, fp);
   bool closeFailed = (std::fflush(fp) != 0) || (fclose(fp) != 0);
   if (written != dataLen || closeFailed) {
     ThrowFsErrnoError(api, "OSError", "writeBytes: write failed", origPath, written != dataLen ? EIO : errno);
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
-  return api->MakeVoid();
+  return api->MakeVoid(api);
 }
 
 LangSlot FsAppendFile(LangModuleApi *api, LangSlot *args, int argc) {
   if (FsPathArgsHaveNul(api, "appendFile", args, argc, 1)) {
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
 
   if (argc < 2 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "appendFile requires (path: str, content: str|bytes)");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   std::string origPath = args[0].value.strVal;
   std::string resolvedPath = ResolvePath(args[0].value.strVal);
@@ -2980,7 +2980,7 @@ LangSlot FsAppendFile(LangModuleApi *api, LangSlot *args, int argc) {
     dataLen = ((LangBytesBuffer *)args[1].value.ptrVal)->len;
   } else {
     api->ThrowTypedError(api, "TypeError", "appendFile: content must be str or bytes");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   FsCheckWriteBudget(api, "appendFile", dataLen);
   FILE *fp = PlatformFopen(resolvedPath.c_str(), "ab");
@@ -2999,46 +2999,46 @@ LangSlot FsAppendFile(LangModuleApi *api, LangSlot *args, int argc) {
       msg = "appendFile: path is a directory";
     }
     ThrowFsErrnoError(api, typeName, msg, origPath, err);
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   size_t written = fwrite(data, 1, dataLen, fp);
   bool closeFailed = (std::fflush(fp) != 0) || (fclose(fp) != 0);
   if (written != dataLen || closeFailed) {
     ThrowFsErrnoError(api, "OSError", "appendFile: write failed", origPath, written != dataLen ? EIO : errno);
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
-  return api->MakeVoid();
+  return api->MakeVoid(api);
 }
 
 LangSlot FsRemoveTree(LangModuleApi *api, LangSlot *args, int argc) {
   if (FsPathArgsHaveNul(api, "removeTree", args, argc, 1)) {
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
 
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "removeTree requires a string path");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   std::string origPath = args[0].value.strVal;
   if (RefuseSymlinkRoot(api, origPath, "removeTree")) {
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   std::string resolvedPath = ResolvePath(args[0].value.strVal);
   std::error_code ec;
   if (!std::filesystem::exists(resolvedPath, ec)) {
     if (ec) {
       ThrowFsErrnoError(api, "OSError", "removeTree: cannot inspect path", origPath, ec.value());
-      return api->MakeVoid();
+      return api->MakeVoid(api);
     }
     ThrowFsErrnoError(api, "FileNotFoundError", "removeTree: path does not exist", origPath, ENOENT);
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   std::filesystem::remove_all(resolvedPath, ec);
   if (ec) {
     ThrowFsErrnoError(api, "OSError", "removeTree: failed to remove path", origPath, ec.value());
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
-  return api->MakeVoid();
+  return api->MakeVoid(api);
 }
 
 // ========== copyTree: controlled recursive copy ==========
@@ -3248,25 +3248,25 @@ static long long CopyTreeMeasure(CopyTreeState &st, const std::filesystem::path 
 
 LangSlot FsCopyTree(LangModuleApi *api, LangSlot *args, int argc) {
   if (FsPathArgsHaveNul(api, "copyTree", args, argc, 2)) {
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
 
   if (argc < 2 || args[0].type != LANG_SLOT_STRING || args[1].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "copyTree requires (src: str, dst: str)");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   bool followLinks = false;
   if (argc >= 3 && args[2].type != LANG_SLOT_VOID) {
     if (args[2].type != LANG_SLOT_BOOL) {
       api->ThrowTypedError(api, "TypeError", "copyTree: followLinks must be a bool");
-      return api->MakeVoid();
+      return api->MakeVoid(api);
     }
     followLinks = args[2].value.boolVal;
   }
   std::string origSrc = args[0].value.strVal;
   std::string origDst = args[1].value.strVal;
   if (RefuseSymlinkRoot(api, origSrc, "copyTree") || RefuseSymlinkRoot(api, origDst, "copyTree")) {
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   std::string srcPath = ResolvePath(args[0].value.strVal);
   std::string dstPath = ResolvePath(args[1].value.strVal);
@@ -3274,22 +3274,22 @@ LangSlot FsCopyTree(LangModuleApi *api, LangSlot *args, int argc) {
   if (!std::filesystem::exists(srcPath, ec)) {
     if (ec) {
       ThrowFsErrnoError(api, "OSError", "copyTree: cannot inspect source", origSrc, ec.value());
-      return api->MakeVoid();
+      return api->MakeVoid(api);
     }
     ThrowFsErrnoError(api, "FileNotFoundError", "copyTree: source does not exist", origSrc, ENOENT);
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   if (!std::filesystem::is_directory(srcPath, ec)) {
     // A file source would fail mid-walk with ENOTDIR AFTER the destination
     // root was already created; refuse before any destination side effect.
     ThrowFsErrnoError(api, "NotADirectoryError", "copyTree: source is not a directory (use copyFile)", origSrc,
                       ENOTDIR);
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   if (std::filesystem::exists(dstPath, ec) && !std::filesystem::is_empty(dstPath, ec)) {
     ThrowFsErrnoError(api, "FileExistsError", "copyTree: destination exists and is not empty", args[1].value.strVal,
                       EEXIST);
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   // A destination inside the source would recurse into itself while copying.
   std::error_code srcCanonEc;
@@ -3299,7 +3299,7 @@ LangSlot FsCopyTree(LangModuleApi *api, LangSlot *args, int argc) {
   if (srcCanonEc || dstCanonEc) {
     ThrowFsErrnoError(api, "OSError", "copyTree: cannot canonicalize src/dst", origSrc,
                       (srcCanonEc ? srcCanonEc : dstCanonEc).value());
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   auto srcBytes = srcCanon.u8string();
   auto dstBytes = dstCanon.u8string();
@@ -3309,7 +3309,7 @@ LangSlot FsCopyTree(LangModuleApi *api, LangSlot *args, int argc) {
       (dstStr.size() > srcStr.size() && dstStr.compare(0, srcStr.size(), srcStr) == 0 &&
        (dstStr[srcStr.size()] == '/' || dstStr[srcStr.size()] == std::filesystem::path::preferred_separator))) {
     ThrowFsErrnoError(api, "OSError", "copyTree: destination is inside the source tree", origSrc, EINVAL);
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
 
   CopyTreeState st;
@@ -3331,7 +3331,7 @@ LangSlot FsCopyTree(LangModuleApi *api, LangSlot *args, int argc) {
     long long total = CopyTreeMeasure(st, std::filesystem::u8path(srcPath));
     if (total > budget) {
       ThrowFsWriteBudgetExceeded(api, "copyTree");
-      return api->MakeVoid();
+      return api->MakeVoid(api);
     }
   }
 
@@ -3340,21 +3340,21 @@ LangSlot FsCopyTree(LangModuleApi *api, LangSlot *args, int argc) {
     std::filesystem::create_directory(dstPath, std::filesystem::u8path(srcPath), mkRootEc);
     if (mkRootEc) {
       ThrowFsErrnoError(api, "OSError", "copyTree: failed to create the destination", origDst, mkRootEc.value());
-      return api->MakeVoid();
+      return api->MakeVoid(api);
     }
   }
   CopyTreeWalk(st, std::filesystem::u8path(srcPath), std::filesystem::u8path(dstPath));
-  return api->MakeVoid();
+  return api->MakeVoid(api);
 }
 
 LangSlot FsIslink(LangModuleApi *api, LangSlot *args, int argc) {
   if (FsPathArgsHaveNul(api, "isLink", args, argc, 1)) {
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
 
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "isLink requires a string path");
-    return api->MakeBool(0);
+    return api->MakeBool(api, 0);
   }
   // Expand the tilde prefix like every other fs probe, but do NOT resolve:
   // ResolvePath's weakly_canonical follows symlinks, so is_symlink on the
@@ -3362,17 +3362,17 @@ LangSlot FsIslink(LangModuleApi *api, LangSlot *args, int argc) {
   std::string origPath = args[0].value.strVal;
   ExpandTildePrefix(origPath);
   std::error_code ec;
-  return api->MakeBool(std::filesystem::is_symlink(origPath, ec) ? 1 : 0);
+  return api->MakeBool(api, std::filesystem::is_symlink(origPath, ec) ? 1 : 0);
 }
 
 LangSlot FsStat(LangModuleApi *api, LangSlot *args, int argc) {
   if (FsPathArgsHaveNul(api, "stat", args, argc, 1)) {
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
 
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "stat requires a string path");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   std::string origPath = args[0].value.strVal;
   std::string resolvedPath = ResolvePath(args[0].value.strVal);
@@ -3382,7 +3382,7 @@ LangSlot FsStat(LangModuleApi *api, LangSlot *args, int argc) {
     int err = errno;
     const char *typeName = (err == EACCES || err == EPERM) ? "PermissionError" : "FileNotFoundError";
     ThrowFsErrnoError(api, typeName, "stat: cannot stat path", origPath, err);
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   // Determine whether the ORIGINAL path is a symlink (stat follows symlinks,
   // so st_mode from PlatformStat reflects the target, not the link). The
@@ -3422,38 +3422,38 @@ LangSlot FsStat(LangModuleApi *api, LangSlot *args, int argc) {
   atime = UnixSecondsOf(atimeSec, atimeNsec);
 #endif
   LangSlot result = api->NewContainer(api, LANG_CONTAINER_DICT);
-  api->Set(api, result, MkStr(api, "size"), api->MakeInt(S_ISDIR(st.st_mode) ? -1 : static_cast<long>(st.st_size)),
+  api->Set(api, result, MkStr(api, "size"), api->MakeInt(api, S_ISDIR(st.st_mode) ? -1 : static_cast<long>(st.st_size)),
            LANG_SET_PUT);
-  api->Set(api, result, MkStr(api, "isDir"), api->MakeBool(S_ISDIR(st.st_mode) ? 1 : 0), LANG_SET_PUT);
-  api->Set(api, result, MkStr(api, "isFile"), api->MakeBool(S_ISREG(st.st_mode) ? 1 : 0), LANG_SET_PUT);
-  api->Set(api, result, MkStr(api, "isLink"), api->MakeBool(isLink ? 1 : 0), LANG_SET_PUT);
-  api->Set(api, result, MkStr(api, "hidden"), api->MakeBool(fileInfo.hidden ? 1 : 0), LANG_SET_PUT);
-  api->Set(api, result, MkStr(api, "system"), api->MakeBool(fileInfo.system ? 1 : 0), LANG_SET_PUT);
-  api->Set(api, result, MkStr(api, "mode"), api->MakeInt(static_cast<long>(st.st_mode)), LANG_SET_PUT);
-  api->Set(api, result, MkStr(api, "mtime"), api->MakeFloat(mtime), LANG_SET_PUT);
-  api->Set(api, result, MkStr(api, "ctime"), api->MakeFloat(ctime), LANG_SET_PUT);
-  api->Set(api, result, MkStr(api, "atime"), api->MakeFloat(atime), LANG_SET_PUT);
+  api->Set(api, result, MkStr(api, "isDir"), api->MakeBool(api, S_ISDIR(st.st_mode) ? 1 : 0), LANG_SET_PUT);
+  api->Set(api, result, MkStr(api, "isFile"), api->MakeBool(api, S_ISREG(st.st_mode) ? 1 : 0), LANG_SET_PUT);
+  api->Set(api, result, MkStr(api, "isLink"), api->MakeBool(api, isLink ? 1 : 0), LANG_SET_PUT);
+  api->Set(api, result, MkStr(api, "hidden"), api->MakeBool(api, fileInfo.hidden ? 1 : 0), LANG_SET_PUT);
+  api->Set(api, result, MkStr(api, "system"), api->MakeBool(api, fileInfo.system ? 1 : 0), LANG_SET_PUT);
+  api->Set(api, result, MkStr(api, "mode"), api->MakeInt(api, static_cast<long>(st.st_mode)), LANG_SET_PUT);
+  api->Set(api, result, MkStr(api, "mtime"), api->MakeFloat(api, mtime), LANG_SET_PUT);
+  api->Set(api, result, MkStr(api, "ctime"), api->MakeFloat(api, ctime), LANG_SET_PUT);
+  api->Set(api, result, MkStr(api, "atime"), api->MakeFloat(api, atime), LANG_SET_PUT);
   return result;
 }
 
 LangSlot FsChmod(LangModuleApi *api, LangSlot *args, int argc) {
   if (FsPathArgsHaveNul(api, "chmod", args, argc, 1)) {
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
 
   if (argc < 2 || args[0].type != LANG_SLOT_STRING || args[1].type != LANG_SLOT_INT) {
     api->ThrowTypedError(api, "TypeError", "chmod requires (path: str, mode: int)");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   if (args[1].value.intVal < 0 || args[1].value.intVal > 07777) {
     api->ThrowTypedError(api, "ValueError", "chmod: mode out of range (0..07777)");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   std::string origPath = args[0].value.strVal;
   std::string resolvedPath = ResolvePath(args[0].value.strVal);
 #ifdef _WIN32
   api->ThrowTypedError(api, "OSError", "chmod is not supported on Windows");
-  return api->MakeVoid();
+  return api->MakeVoid(api);
 #else
   if (chmod(resolvedPath.c_str(), static_cast<mode_t>(args[1].value.intVal)) != 0) {
     // ENOENT -> FileNotFoundError, EACCES -> PermissionError.
@@ -3468,20 +3468,20 @@ LangSlot FsChmod(LangModuleApi *api, LangSlot *args, int argc) {
       msg = "chmod: permission denied";
     }
     ThrowFsErrnoError(api, typeName, msg, origPath, err);
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
-  return api->MakeVoid();
+  return api->MakeVoid(api);
 #endif
 }
 
 LangSlot FsTouch(LangModuleApi *api, LangSlot *args, int argc) {
   if (FsPathArgsHaveNul(api, "touch", args, argc, 1)) {
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
 
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "touch requires a string path");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   std::string origPath = args[0].value.strVal;
   std::string resolvedPath = ResolvePath(args[0].value.strVal);
@@ -3489,7 +3489,7 @@ LangSlot FsTouch(LangModuleApi *api, LangSlot *args, int argc) {
   // does exactly that (also for directories); only when nothing exists yet
   // fall back to creating it via fopen "a", which stamps fresh times itself.
   if (PlatformUtime(resolvedPath.c_str()) == 0) {
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   int err = errno;
   if (err == ENOENT) {
@@ -3499,37 +3499,37 @@ LangSlot FsTouch(LangModuleApi *api, LangSlot *args, int argc) {
       err = errno;
       const char *typeName = (err == EACCES || err == EPERM) ? "PermissionError" : "OSError";
       ThrowFsErrnoError(api, typeName, "touch: cannot create file", origPath, err);
-      return api->MakeVoid();
+      return api->MakeVoid(api);
     }
     fclose(fp);
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   const char *typeName = (err == EACCES || err == EPERM) ? "PermissionError" : "OSError";
   ThrowFsErrnoError(api, typeName, "touch: cannot update file times", origPath, err);
-  return api->MakeVoid();
+  return api->MakeVoid(api);
 }
 
 LangSlot FsIsWritable(LangModuleApi *api, LangSlot *args, int argc) {
   if (FsPathArgsHaveNul(api, "isWritable", args, argc, 1)) {
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
 
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "isWritable requires a string path");
-    return api->MakeBool(0);
+    return api->MakeBool(api, 0);
   }
   std::string resolvedPath = ResolvePath(args[0].value.strVal);
-  return api->MakeBool(PlatformIsWritable(resolvedPath.c_str()) ? 1 : 0);
+  return api->MakeBool(api, PlatformIsWritable(resolvedPath.c_str()) ? 1 : 0);
 }
 
 LangSlot FsScanDir(LangModuleApi *api, LangSlot *args, int argc) {
   if (FsPathArgsHaveNul(api, "scanDir", args, argc, 1)) {
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
 
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "scanDir requires a string path");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   std::string origPath = args[0].value.strVal;
   std::string resolvedPath = ResolvePath(args[0].value.strVal);
@@ -3617,14 +3617,14 @@ LangSlot FsScanDir(LangModuleApi *api, LangSlot *args, int argc) {
     const std::filesystem::directory_entry &entry = *it;
     LangSlot item = api->NewContainer(api, LANG_CONTAINER_DICT);
     std::string name = PathToU8(entry.path().filename());
-    api->Set(api, item, MkStr(api, "name"), api->MakeString(name.data(), name.size()), LANG_SET_PUT);
-    api->Set(api, item, MkStr(api, "isDir"), api->MakeBool(entry.is_directory(ec) ? 1 : 0), LANG_SET_PUT);
-    api->Set(api, item, MkStr(api, "isFile"), api->MakeBool(entry.is_regular_file(ec) ? 1 : 0), LANG_SET_PUT);
-    api->Set(api, item, MkStr(api, "isLink"), api->MakeBool(entry.is_symlink(ec) ? 1 : 0), LANG_SET_PUT);
+    api->Set(api, item, MkStr(api, "name"), api->MakeString(api, name.data(), name.size()), LANG_SET_PUT);
+    api->Set(api, item, MkStr(api, "isDir"), api->MakeBool(api, entry.is_directory(ec) ? 1 : 0), LANG_SET_PUT);
+    api->Set(api, item, MkStr(api, "isFile"), api->MakeBool(api, entry.is_regular_file(ec) ? 1 : 0), LANG_SET_PUT);
+    api->Set(api, item, MkStr(api, "isLink"), api->MakeBool(api, entry.is_symlink(ec) ? 1 : 0), LANG_SET_PUT);
     // Per-entry hidden attribute (Windows: GetFileAttributesW; POSIX: false,
     // mirroring fs.stat so downstreams do not need per-entry stat calls).
     PlatformFileInfo entryInfo = PlatformFileInfoOf(PathToU8(entry.path()).c_str());
-    api->Set(api, item, MkStr(api, "hidden"), api->MakeBool(entryInfo.hidden ? 1 : 0), LANG_SET_PUT);
+    api->Set(api, item, MkStr(api, "hidden"), api->MakeBool(api, entryInfo.hidden ? 1 : 0), LANG_SET_PUT);
     auto fsize = entry.file_size(ec);
     // directories report size -1.
     long sizeVal;
@@ -3633,8 +3633,8 @@ LangSlot FsScanDir(LangModuleApi *api, LangSlot *args, int argc) {
     } else {
       sizeVal = fsize != static_cast<uintmax_t>(-1) ? static_cast<long>(fsize) : -1;
     }
-    api->Set(api, item, MkStr(api, "size"), api->MakeInt(sizeVal), LANG_SET_PUT);
-    api->Set(api, result, api->MakeVoid(), item, LANG_SET_APPEND);
+    api->Set(api, item, MkStr(api, "size"), api->MakeInt(api, sizeVal), LANG_SET_PUT);
+    api->Set(api, result, api->MakeVoid(api), item, LANG_SET_APPEND);
     ec.clear();
     it.increment(ec);
     if (ec) {
@@ -3684,9 +3684,11 @@ static void FsWalkBuildEntry(LangModuleApi *api, LangSlot *out, const std::files
   for (auto &child : std::filesystem::directory_iterator(dir, childEc)) {
     std::string childName = PathToU8(child.path().filename());
     if (child.is_directory(childEc)) {
-      api->Set(api, dirs, api->MakeVoid(), api->MakeString(childName.data(), childName.size()), LANG_SET_APPEND);
+      api->Set(api, dirs, api->MakeVoid(api), api->MakeString(api, childName.data(), childName.size()),
+               LANG_SET_APPEND);
     } else {
-      api->Set(api, files, api->MakeVoid(), api->MakeString(childName.data(), childName.size()), LANG_SET_APPEND);
+      api->Set(api, files, api->MakeVoid(api), api->MakeString(api, childName.data(), childName.size()),
+               LANG_SET_APPEND);
     }
   }
 
@@ -3696,9 +3698,9 @@ static void FsWalkBuildEntry(LangModuleApi *api, LangSlot *out, const std::files
 #ifdef _WIN32
   std::replace(dirStr.begin(), dirStr.end(), '\\', '/');
 #endif
-  api->Set(api, item, api->MakeVoid(), api->MakeString(dirStr.data(), dirStr.size()), LANG_SET_APPEND);
-  api->Set(api, item, api->MakeVoid(), dirs, LANG_SET_APPEND);
-  api->Set(api, item, api->MakeVoid(), files, LANG_SET_APPEND);
+  api->Set(api, item, api->MakeVoid(api), api->MakeString(api, dirStr.data(), dirStr.size()), LANG_SET_APPEND);
+  api->Set(api, item, api->MakeVoid(api), dirs, LANG_SET_APPEND);
+  api->Set(api, item, api->MakeVoid(api), files, LANG_SET_APPEND);
   // dirs/files are now owned by item's element list.
   api->ReleaseObject(api, dirs.value.objVal);
   api->ReleaseObject(api, files.value.objVal);
@@ -3743,12 +3745,12 @@ static void FsWalkDestroy(LangModuleApi *, void *userCtx) { delete static_cast<F
 
 LangSlot FsWalk(LangModuleApi *api, LangSlot *args, int argc) {
   if (FsPathArgsHaveNul(api, "walk", args, argc, 1)) {
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
 
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "walk requires a string path");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   std::string origPath = args[0].value.strVal;
   std::string resolvedPath = ResolvePath(args[0].value.strVal);
@@ -3768,11 +3770,11 @@ LangSlot FsWalk(LangModuleApi *api, LangSlot *args, int argc) {
       } else {
         ThrowFsErrnoError(api, "OSError", "walk: cannot inspect path", origPath, err);
       }
-      return api->MakeVoid();
+      return api->MakeVoid(api);
     }
     if (!S_ISDIR(st.st_mode)) {
       ThrowFsErrnoError(api, "NotADirectoryError", "walk: path is not a directory", origPath, ENOTDIR);
-      return api->MakeVoid();
+      return api->MakeVoid(api);
     }
 #ifndef _WIN32
     // A permission-denied ROOT must be reported, not silently skipped:
@@ -3787,7 +3789,7 @@ LangSlot FsWalk(LangModuleApi *api, LangSlot *args, int argc) {
       } else {
         ThrowFsErrnoError(api, "OSError", "walk: cannot open directory", origPath, err);
       }
-      return api->MakeVoid();
+      return api->MakeVoid(api);
     }
 #endif
   }
@@ -3825,7 +3827,7 @@ LangSlot FsWalk(LangModuleApi *api, LangSlot *args, int argc) {
       ThrowFsErrnoError(api, "OSError", "walk: cannot open directory", origPath, err);
     }
 #endif
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   ctx->rootPath = resolvedPath;
   ctx->rootPending = true;
@@ -3841,7 +3843,7 @@ LangSlot FsFileFlush(LangModuleApi *api, LangSlot *args, int argc) {
   FsContext *ctx = GetFileCtx(api);
   if (ctx == nullptr || !ctx->isOpen) {
     api->ThrowTypedError(api, "OSError", "file.flush: file is not open");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   // fflush can block on a full pipe or slow handle - hold a native wait
   // point across it; the failure throw stays outside the region.
@@ -3852,21 +3854,21 @@ LangSlot FsFileFlush(LangModuleApi *api, LangSlot *args, int argc) {
   if (flushFailed) {
     // flush failure (disk full) throws OSError.
     api->ThrowTypedError(api, "OSError", "file.flush: flush failed");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
-  return api->MakeVoid();
+  return api->MakeVoid(api);
 }
 
 LangSlot FsFileTruncate(LangModuleApi *api, LangSlot *args, int argc) {
   FsContext *ctx = GetFileCtx(api);
   if (ctx == nullptr || !ctx->isOpen) {
     api->ThrowTypedError(api, "OSError", "file.truncate: file is not open");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   if (argc >= 1 && args[0].type != LANG_SLOT_VOID && args[0].type != LANG_SLOT_INT) {
     // size must be an int when provided.
     api->ThrowTypedError(api, "TypeError", "file.truncate: size must be an int");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   long newSize = -1;
   if (argc >= 1 && args[0].type == LANG_SLOT_INT) {
@@ -3876,7 +3878,7 @@ LangSlot FsFileTruncate(LangModuleApi *api, LangSlot *args, int argc) {
   }
   if (newSize < 0) {
     api->ThrowTypedError(api, "ValueError", "file.truncate: invalid size");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   // A growing truncate writes (newSize - current) bytes of zeros: the growth
   // amount is the per-call write the quota ceiling covers.
@@ -3894,7 +3896,7 @@ LangSlot FsFileTruncate(LangModuleApi *api, LangSlot *args, int argc) {
   long prePos = ftell(ctx->fileHandle);
   if (fflush(ctx->fileHandle) != 0) {
     api->ThrowTypedError(api, "OSError", "file.truncate: flush failed");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   int rc;
 #ifdef _WIN32
@@ -3905,7 +3907,7 @@ LangSlot FsFileTruncate(LangModuleApi *api, LangSlot *args, int argc) {
   if (rc != 0) {
     // truncate failure (disk full, permissions) throws OSError.
     api->ThrowTypedError(api, "OSError", "file.truncate: truncate failed");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   // Re-clamp the stdio position to the (possibly shrunk) end so a following
   // read sees the truncated file, not the pre-truncate buffer position.
@@ -3913,7 +3915,7 @@ LangSlot FsFileTruncate(LangModuleApi *api, LangSlot *args, int argc) {
   if (ftell(ctx->fileHandle) > clamped) {
     fseek(ctx->fileHandle, clamped, SEEK_SET);
   }
-  return api->MakeVoid();
+  return api->MakeVoid(api);
 }
 
 // ========== file.iter(): lazy line iterator ==========
@@ -3946,7 +3948,7 @@ LangSlot FsFileIter(LangModuleApi *api, LangSlot *args, int argc) {
   FsContext *ctx = GetFileCtx(api);
   if (ctx == nullptr || !ctx->isOpen) {
     api->ThrowTypedError(api, "OSError", "file.iter: file is not open");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   auto *itCtx = new FsFileIterCtx();
   itCtx->api = api;
@@ -3966,7 +3968,7 @@ LangSlot FsFileIter(LangModuleApi *api, LangSlot *args, int argc) {
         clearerr(ctx->fileHandle);
         delete itCtx;
         api->ThrowTypedError(api, "OSError", "file.iter: read failed");
-        return api->MakeVoid();
+        return api->MakeVoid(api);
       }
       if (!current.empty()) {
         itCtx->lines.push_back(current);
@@ -3986,9 +3988,9 @@ LangSlot FsFileFileno(LangModuleApi *api, LangSlot *args, int argc) {
   FsContext *ctx = GetFileCtx(api);
   if (ctx == nullptr || !ctx->isOpen) {
     api->ThrowTypedError(api, "OSError", "file.fileno: file is not open");
-    return api->MakeInt(-1);
+    return api->MakeInt(api, -1);
   }
-  return api->MakeInt(fileno(ctx->fileHandle));
+  return api->MakeInt(api, fileno(ctx->fileHandle));
 }
 
 // ---- fs.watch / fs.waitChange / fs.unwatch (in-process file-change
@@ -4039,37 +4041,37 @@ static bool FsWatchKeyInside(const std::string &key, const std::string &rootKey)
 LangSlot FsWatch(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1) {
     api->ThrowTypedError(api, "TypeError", "watch requires a string path or a list of paths");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   std::vector<std::string> roots;
   if (args[0].type == LANG_SLOT_STRING) {
     if (FsPathArgsHaveNul(api, "watch", args, 1, 1)) {
-      return api->MakeVoid();
+      return api->MakeVoid(api);
     }
     roots.emplace_back(args[0].value.strVal, args[0].strLen != 0 ? args[0].strLen : strlen(args[0].value.strVal));
   } else if (args[0].type == LANG_SLOT_OBJECT) {
     const int count = api->Len(api, args[0]);
     if (count <= 0) {
       api->ThrowTypedError(api, "TypeError", "watch requires a non-empty list of paths");
-      return api->MakeVoid();
+      return api->MakeVoid(api);
     }
     for (int i = 0; i < count; ++i) {
-      LangSlot elem = api->Get(api, args[0], api->MakeInt(i), LANG_READ_HAND_OUT);
+      LangSlot elem = api->Get(api, args[0], api->MakeInt(api, i), LANG_READ_HAND_OUT);
       if (elem.type != LANG_SLOT_STRING || elem.value.strVal == nullptr) {
         api->ThrowTypedError(api, "TypeError",
                              ("watch: every path must be a string, got " + std::to_string(elem.type)).c_str());
-        return api->MakeVoid();
+        return api->MakeVoid(api);
       }
       const size_t len = elem.strLen != 0 ? elem.strLen : strlen(elem.value.strVal);
       if (memchr(elem.value.strVal, '\0', len) != nullptr) {
         api->ThrowTypedError(api, "ValueError", "watch: path must not contain NUL bytes");
-        return api->MakeVoid();
+        return api->MakeVoid(api);
       }
       roots.emplace_back(elem.value.strVal, len);
     }
   } else {
     api->ThrowTypedError(api, "TypeError", "watch requires a string path or a list of paths");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
 
   // Every root must exist; one missing path leaves no watch registered.
@@ -4077,7 +4079,7 @@ LangSlot FsWatch(LangModuleApi *api, LangSlot *args, int argc) {
     struct stat st;
     if (PlatformStat(root.c_str(), &st) != 0) {
       api->ThrowTypedError(api, "FileNotFoundError", ("watch: path does not exist: " + root).c_str());
-      return api->MakeVoid();
+      return api->MakeVoid(api);
     }
   }
   // Dedup: keep the outermost root of every overlapping group (a root
@@ -4113,9 +4115,9 @@ LangSlot FsWatch(LangModuleApi *api, LangSlot *args, int argc) {
   if (rc != 0) {
     fswatch::WatchRegistry::Instance().Take(entry->id);
     api->ThrowTypedError(api, "OSError", ("watch failed: " + errText).c_str());
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
-  return api->MakeInt(entry->id);
+  return api->MakeInt(api, entry->id);
 }
 
 namespace {
@@ -4164,7 +4166,7 @@ void FsWaitChangeAbandon(void *rawCtx) { FsWaitChangeCleanup(rawCtx); }
 LangSlot FsWaitChange(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1 || (args[0].type != LANG_SLOT_INT && args[0].type != LANG_SLOT_OBJECT)) {
     api->ThrowTypedError(api, "TypeError", "waitChange requires the watch id (or id list) returned by watch");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   std::vector<int> ids;
   if (args[0].type == LANG_SLOT_INT) {
@@ -4172,11 +4174,11 @@ LangSlot FsWaitChange(LangModuleApi *api, LangSlot *args, int argc) {
   } else {
     const int count = api->Len(api, args[0]);
     for (int i = 0; i < count; ++i) {
-      LangSlot elem = api->Get(api, args[0], api->MakeInt(i), LANG_READ_HAND_OUT);
+      LangSlot elem = api->Get(api, args[0], api->MakeInt(api, i), LANG_READ_HAND_OUT);
       if (elem.type != LANG_SLOT_INT) {
         api->ThrowTypedError(api, "TypeError",
                              ("waitChange: every watch id must be an int, got " + std::to_string(elem.type)).c_str());
-        return api->MakeVoid();
+        return api->MakeVoid(api);
       }
       const int id = static_cast<int>(elem.value.intVal);
       if (std::find(ids.begin(), ids.end(), id) == ids.end()) {
@@ -4185,7 +4187,7 @@ LangSlot FsWaitChange(LangModuleApi *api, LangSlot *args, int argc) {
     }
     if (ids.empty()) {
       api->ThrowTypedError(api, "TypeError", "waitChange requires at least one watch id");
-      return api->MakeVoid();
+      return api->MakeVoid(api);
     }
   }
   bool hasTimeout = false;
@@ -4204,12 +4206,12 @@ LangSlot FsWaitChange(LangModuleApi *api, LangSlot *args, int argc) {
     if (start == fswatch::WaitStart::UnknownWatch) {
       FsWaitChangeCtxRelease(ctx);
       api->ThrowTypedError(api, "OSError", "waitChange: unknown watch id");
-      return api->MakeVoid();
+      return api->MakeVoid(api);
     }
     if (start == fswatch::WaitStart::Ready) {
       std::string path = std::move(ctx->path);
       FsWaitChangeCtxRelease(ctx);
-      return api->MakeString(path.c_str(), path.size());
+      return api->MakeString(api, path.c_str(), path.size());
     }
     if (hasTimeout) {
       LangLoopTimerOpts to;
@@ -4222,14 +4224,14 @@ LangSlot FsWaitChange(LangModuleApi *api, LangSlot *args, int argc) {
     try {
       if (api->Coro(api)->CoroBlockWithAbandon(api, ctx, FsWaitChangeCleanup, FsWaitChangeAbandon) != 0) {
         FsWaitChangeCleanup(ctx);
-        return api->MakeVoid();
+        return api->MakeVoid(api);
       }
     } catch (...) {
       FsWaitChangeCleanup(ctx);
       throw;
     }
     fswatch::WaiterPublish(ctx);
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
 
   // Resume: read the staged result, detach the timeout timer (the wait is
@@ -4245,9 +4247,9 @@ LangSlot FsWaitChange(LangModuleApi *api, LangSlot *args, int argc) {
   fswatch::WaiterRemove(ctx);
   FsWaitChangeCtxRelease(ctx);
   if (timedOut || watchGone || path.empty()) {
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
-  return api->MakeString(path.c_str(), path.size());
+  return api->MakeString(api, path.c_str(), path.size());
 }
 
 // fs.unwatch(id) -> bool. Stops the watch, releases its state and wakes
@@ -4255,13 +4257,13 @@ LangSlot FsWaitChange(LangModuleApi *api, LangSlot *args, int argc) {
 LangSlot FsUnwatch(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_INT) {
     api->ThrowTypedError(api, "TypeError", "unwatch requires the watch id returned by watch");
-    return api->MakeBool(0);
+    return api->MakeBool(api, 0);
   }
   const int id = static_cast<int>(args[0].value.intVal);
   auto entry = fswatch::WatchRegistry::Instance().Take(id);
   if (entry == nullptr) {
-    return api->MakeBool(0);
+    return api->MakeBool(api, 0);
   }
   fswatch::BackendStop(entry.get());
-  return api->MakeBool(1);
+  return api->MakeBool(api, 1);
 }

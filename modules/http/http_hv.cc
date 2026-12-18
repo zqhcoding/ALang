@@ -125,7 +125,7 @@ LangSlot HttpHvPendingMarshalSweep(LangModuleApi *api, LangSlot *args, int argc)
     delete m;
   }
   g_pendingMarshals.clear();
-  return api->MakeVoid();
+  return api->MakeVoid(api);
 }
 
 // Register the namespace __finalize that sweeps unconsumed marshal ctxs at VM

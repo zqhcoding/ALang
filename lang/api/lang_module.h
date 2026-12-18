@@ -64,6 +64,20 @@
 #define LANG_SET_APPEND 0x1
 #define LANG_SET_BORROW 0x2
 
+// Status codes for the fallible table entries. A fallible entry returns one
+// of these and delivers its result through an out parameter; LANG_OK means
+// the out parameter is filled. Entries whose only failure mode is a pending
+// ALang exception keep their C++-throw channel until the error-channel stage
+// replaces it, so LANG_EXCEPTION_PENDING is reserved for the entries that
+// already report through the pending-error state.
+typedef enum LangStatus {
+  LANG_OK = 0,
+  LANG_INVALID_ARG = 1,
+  LANG_TYPE_ERROR = 2,
+  LANG_ERROR = 3,
+  LANG_EXCEPTION_PENDING = 4
+} LangStatus;
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -301,10 +315,10 @@ typedef struct LangVmApi {
   LangSlot (*GetLoadedModules)(struct LangModuleApi *api);
 
   // Return the current coroutine id (0 when not running inside a coroutine).
-  uint64_t (*GetCoroutineId)(void);
+  uint64_t (*GetCoroutineId)(LangModuleApi *api);
 
   // Return a per-process-stable thread id for log correlation.
-  uint64_t (*GetThreadId)(void);
+  uint64_t (*GetThreadId)(LangModuleApi *api);
 
   // Wrap a long BLOCKING syscall executed inline on an executor thread (no
   // coroutine park available): BeginNativeWait registers the calling executor
@@ -450,23 +464,23 @@ struct LangModuleApi {
   // === Value construction ===
 
   // Create LangSlot values from primitive types
-  LangSlot (*MakeInt)(int64_t val);
-  LangSlot (*MakeFloat)(double val);
-  LangSlot (*MakeBool)(int val);
+  LangSlot (*MakeInt)(LangModuleApi *api, int64_t val);
+  LangSlot (*MakeFloat)(LangModuleApi *api, double val);
+  LangSlot (*MakeBool)(LangModuleApi *api, int val);
   // Create a length-carried string slot from an explicit (data, len) pair.
   // data is copied and may contain embedded NULs; len is the byte length
   // (0 for an empty string) and is recorded in the slot's strLen, so a
   // MakeString result carries its true length instead of a strlen guess.
   // NUL-terminated literals and buffers pass strlen(data) as len.
-  LangSlot (*MakeString)(const char *data, size_t len);
-  LangSlot (*MakeVoid)(void);
+  LangSlot (*MakeString)(LangModuleApi *api, const char *data, size_t len);
+  LangSlot (*MakeVoid)(LangModuleApi *api);
 
   // Create a bytes slot from raw data (may contain embedded NULs).
   // data is copied into a LangBytesBuffer; the VM frees it when converting.
-  LangSlot (*MakeBytes)(const char *data, size_t len);
+  LangSlot (*MakeBytes)(LangModuleApi *api, const char *data, size_t len);
 
   // Create an opaque pointer slot - stores a raw void* without GC management.
-  LangSlot (*MakePtr)(void *ptr);
+  LangSlot (*MakePtr)(LangModuleApi *api, void *ptr);
 
   // === Containers (generic protocol) ===
 
@@ -565,9 +579,10 @@ struct LangModuleApi {
   // === ALang function calls from native code ===
 
   // Create a function reference from a LangSlot obtained from arguments.
-  // Returns a new LangSlot with type LANG_SLOT_FUNCTION.
-  // The reference remains valid until freed.
-  LangSlot (*MakeFunction)(LangModuleApi *api, LangSlot funcSlot);
+  // The new LangSlot (type LANG_SLOT_FUNCTION) is delivered through out and
+  // LANG_OK returned; a non-function slot yields LANG_TYPE_ERROR and a void
+  // out slot. The reference remains valid until freed.
+  LangStatus (*MakeFunction)(LangModuleApi *api, LangSlot funcSlot, LangSlot *out);
 
   // Call an ALang function and return its result.
   // 'func' must be a LANG_SLOT_FUNCTION obtained from MakeFunction.

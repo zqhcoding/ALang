@@ -18,23 +18,23 @@
 #endif
 
 // NUL-terminated literal or buffer to a length-carried string slot.
-static LangSlot MkStr(LangModuleApi *api, const char *s) { return api->MakeString(s, strlen(s)); }
+static LangSlot MkStr(LangModuleApi *api, const char *s) { return api->MakeString(api, s, strlen(s)); }
 
 LangSlot SysSetTrace(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_FUNCTION) {
     // TypeError when the argument is not a function (a
     // generic RuntimeError is not catchable as `catch e : TypeError`).
     api->ThrowTypedError(api, "TypeError", "sys.setTrace expects a function argument");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   api->Debug(api)->SetTraceHook(api, args[0]);
-  return api->MakeVoid();
+  return api->MakeVoid(api);
 }
 
 LangSlot SysClearTrace(LangModuleApi *api, LangSlot *args, int argc) {
-  LangSlot voidSlot = api->MakeVoid();
+  LangSlot voidSlot = api->MakeVoid(api);
   api->Debug(api)->SetTraceHook(api, voidSlot);
-  return api->MakeVoid();
+  return api->MakeVoid(api);
 }
 
 LangSlot SysFrame(LangModuleApi *api, LangSlot *args, int argc) {
@@ -43,7 +43,7 @@ LangSlot SysFrame(LangModuleApi *api, LangSlot *args, int argc) {
   // void.
   if (argc >= 1 && args[0].type != LANG_SLOT_VOID && args[0].type != LANG_SLOT_INT) {
     api->ThrowTypedError(api, "TypeError", "sys.frame: depth must be an int");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   int skip = 0;
   if (argc >= 1 && args[0].type == LANG_SLOT_INT) {
@@ -54,7 +54,7 @@ LangSlot SysFrame(LangModuleApi *api, LangSlot *args, int argc) {
     long long depth = static_cast<long long>(args[0].value.intVal);
     if (depth < 0) {
       // depth < 0 -> void.
-      return api->MakeVoid();
+      return api->MakeVoid(api);
     }
     if (depth > INT32_MAX) {
       depth = INT32_MAX;  // clamps to the bottom frame below
@@ -63,7 +63,7 @@ LangSlot SysFrame(LangModuleApi *api, LangSlot *args, int argc) {
   }
   int totalDepth = api->Debug(api)->GetFrameDepth(api);
   if (totalDepth <= 0) {
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   int frameIndex = totalDepth - 1 - skip;
   if (frameIndex < 0) {
@@ -80,14 +80,14 @@ LangSlot SysExit(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc >= 1 && args[0].type != LANG_SLOT_VOID) {
     if (args[0].type != LANG_SLOT_INT) {
       api->ThrowTypedError(api, "TypeError", "sys.exit expects an int exit code (void keeps the default 0)");
-      return api->MakeVoid();
+      return api->MakeVoid(api);
     }
     code = static_cast<int>(args[0].value.intVal);
   }
-  LangSlot codeVal = api->MakeInt(code);
+  LangSlot codeVal = api->MakeInt(api, code);
   const char *names[] = {"code"};
   api->ThrowTypedErrorEx(api, "SystemExit", "sys.exit", names, &codeVal, 1);
-  return api->MakeVoid();  // unreachable
+  return api->MakeVoid(api);  // unreachable
 }
 
 // sys.coroId() - current coroutine id for log correlation (0 outside a
@@ -96,9 +96,9 @@ LangSlot SysCoroId(LangModuleApi *api, LangSlot *args, int argc) {
   (void)args;
   (void)argc;
   if (api->Vm(api)->GetCoroutineId == nullptr) {
-    return api->MakeInt(0);
+    return api->MakeInt(api, 0);
   }
-  return api->MakeInt(static_cast<long long>(api->Vm(api)->GetCoroutineId()));
+  return api->MakeInt(api, static_cast<long long>(api->Vm(api)->GetCoroutineId(api)));
 }
 
 // sys.tid() - per-process-stable thread id for log correlation.
@@ -106,9 +106,9 @@ LangSlot SysTid(LangModuleApi *api, LangSlot *args, int argc) {
   (void)args;
   (void)argc;
   if (api->Vm(api)->GetThreadId == nullptr) {
-    return api->MakeInt(0);
+    return api->MakeInt(api, 0);
   }
-  return api->MakeInt(static_cast<long long>(api->Vm(api)->GetThreadId()));
+  return api->MakeInt(api, static_cast<long long>(api->Vm(api)->GetThreadId(api)));
 }
 
 // sys.modules() — list of loaded module names
@@ -121,19 +121,19 @@ LangSlot SysTid(LangModuleApi *api, LangSlot *args, int argc) {
 LangSlot SysProcessMemory(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_INT) {
     api->ThrowTypedError(api, "TypeError", "processMemory expects an integer pid");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   // The kernel takes a 32-bit pid; macOS proc_pidinfo narrows through int.
   // Narrowing in the int64 domain first would turn 2^32+5 into pid 5 and
   // query the WRONG process, so out-of-range spellings are refused outright.
   if (args[0].value.intVal > 2147483647LL) {
     api->ThrowTypedError(api, "TypeError", "processMemory: pid out of range (the kernel takes a 32-bit process id)");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   const long pid = static_cast<long>(args[0].value.intVal);
   if (pid <= 0) {
     api->ThrowTypedError(api, "TypeError", "processMemory: pid must be positive");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
 
   long rssKb = 0;
@@ -195,13 +195,13 @@ LangSlot SysProcessMemory(LangModuleApi *api, LangSlot *args, int argc) {
   if (!ok) {
     const std::string errMsg = "processMemory: cannot query process " + std::to_string(pid);
     api->ThrowTypedError(api, "OSError", errMsg.c_str());
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
 
   LangSlot dict = api->NewContainer(api, LANG_CONTAINER_DICT);
-  api->Set(api, dict, MkStr(api, "rssKb"), api->MakeInt(rssKb), LANG_SET_PUT);
-  api->Set(api, dict, MkStr(api, "dataKb"), api->MakeInt(dataKb), LANG_SET_PUT);
-  api->Set(api, dict, MkStr(api, "sizeKb"), api->MakeInt(sizeKb), LANG_SET_PUT);
+  api->Set(api, dict, MkStr(api, "rssKb"), api->MakeInt(api, rssKb), LANG_SET_PUT);
+  api->Set(api, dict, MkStr(api, "dataKb"), api->MakeInt(api, dataKb), LANG_SET_PUT);
+  api->Set(api, dict, MkStr(api, "sizeKb"), api->MakeInt(api, sizeKb), LANG_SET_PUT);
   return dict;
 }
 
@@ -258,7 +258,7 @@ LangSlot SysPath(LangModuleApi *api, LangSlot *args, int argc) {
   // resolution does not depend on where the program is launched from).
   LangSlot entryDir = api->Vm(api)->GetEntryDirectory(api);
   if (entryDir.type == LANG_SLOT_STRING && entryDir.strLen > 0) {
-    api->Set(api, list, api->MakeVoid(), entryDir, LANG_SET_APPEND);
+    api->Set(api, list, api->MakeVoid(api), entryDir, LANG_SET_APPEND);
   }
   // AL_MODULE_PATH entries
   const char *alangPath = std::getenv("AL_MODULE_PATH");
@@ -276,7 +276,7 @@ LangSlot SysPath(LangModuleApi *api, LangSlot *args, int argc) {
         start);
       std::string entry = (end == std::string::npos) ? paths.substr(start) : paths.substr(start, end - start);
       if (!entry.empty()) {
-        api->Set(api, list, api->MakeVoid(), api->MakeString(entry.data(), entry.size()), LANG_SET_APPEND);
+        api->Set(api, list, api->MakeVoid(api), api->MakeString(api, entry.data(), entry.size()), LANG_SET_APPEND);
       }
       if (end == std::string::npos) {
         break;
@@ -291,10 +291,10 @@ LangSlot SysPath(LangModuleApi *api, LangSlot *args, int argc) {
     size_t slash = exeDir.find_last_of("/\\");
     if (slash != std::string::npos) {
       exeDir = exeDir.substr(0, slash) + "/../lib";
-      api->Set(api, list, api->MakeVoid(), api->MakeString(exeDir.data(), exeDir.size()), LANG_SET_APPEND);
+      api->Set(api, list, api->MakeVoid(api), api->MakeString(api, exeDir.data(), exeDir.size()), LANG_SET_APPEND);
     }
   }
   // POSIX system module directory (the loader appends it unconditionally)
-  api->Set(api, list, api->MakeVoid(), MkStr(api, "/usr/lib/alang"), LANG_SET_APPEND);
+  api->Set(api, list, api->MakeVoid(api), MkStr(api, "/usr/lib/alang"), LANG_SET_APPEND);
   return list;
 }

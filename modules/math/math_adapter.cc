@@ -73,20 +73,20 @@ static bool IntMulOverflow(int64_t a, int64_t b, int64_t *result) {
 LangSlot MathSqrt(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc != 1) {
     api->ThrowTypedError(api, "TypeError", "sqrt requires exactly 1 numeric argument");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   double x = GetNumArg(api, args, argc, 0, "sqrt requires a numeric argument");
   if (x < 0) {
     ThrowDomain(api, "sqrt: negative input");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
-  return api->MakeFloat(sqrt(x));
+  return api->MakeFloat(api, sqrt(x));
 }
 
 LangSlot MathPow(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc != 2) {
     api->ThrowTypedError(api, "TypeError", "pow requires exactly 2 numeric arguments");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   double x = GetNumArg(api, args, argc, 0, "pow requires numeric arguments");
   double y = GetNumArg(api, args, argc, 1, "pow requires numeric arguments");
@@ -95,96 +95,96 @@ LangSlot MathPow(LangModuleApi *api, LangSlot *args, int argc) {
   // (trunc(NaN) != NaN is always true).
   if (x < 0 && !std::isnan(y) && y != trunc(y)) {
     ThrowDomain(api, "pow: negative base with fractional exponent");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   double r = pow(x, y);
   if (std::isinf(r)) {
     ThrowOverflow(api, "pow: result overflow");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
-  return api->MakeFloat(r);
+  return api->MakeFloat(api, r);
 }
 
 LangSlot MathSin(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc != 1) {
     api->ThrowTypedError(api, "TypeError", "sin requires exactly 1 numeric argument");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
-  return api->MakeFloat(sin(GetNumArg(api, args, argc, 0, "sin requires a numeric argument")));
+  return api->MakeFloat(api, sin(GetNumArg(api, args, argc, 0, "sin requires a numeric argument")));
 }
 
 LangSlot MathCos(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc != 1) {
     api->ThrowTypedError(api, "TypeError", "cos requires exactly 1 numeric argument");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
-  return api->MakeFloat(cos(GetNumArg(api, args, argc, 0, "cos requires a numeric argument")));
+  return api->MakeFloat(api, cos(GetNumArg(api, args, argc, 0, "cos requires a numeric argument")));
 }
 
 LangSlot MathTan(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc != 1) {
     api->ThrowTypedError(api, "TypeError", "tan requires exactly 1 numeric argument");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
-  return api->MakeFloat(tan(GetNumArg(api, args, argc, 0, "tan requires a numeric argument")));
+  return api->MakeFloat(api, tan(GetNumArg(api, args, argc, 0, "tan requires a numeric argument")));
 }
 
 LangSlot MathAsin(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc != 1) {
     api->ThrowTypedError(api, "TypeError", "asin requires exactly 1 numeric argument");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   double x = GetNumArg(api, args, argc, 0, "asin requires a numeric argument");
   if (x < -1.0 || x > 1.0) {
     ThrowDomain(api, "asin: input out of range [-1, 1]");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
-  return api->MakeFloat(asin(x));
+  return api->MakeFloat(api, asin(x));
 }
 
 LangSlot MathAcos(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc != 1) {
     api->ThrowTypedError(api, "TypeError", "acos requires exactly 1 numeric argument");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   double x = GetNumArg(api, args, argc, 0, "acos requires a numeric argument");
   if (x < -1.0 || x > 1.0) {
     ThrowDomain(api, "acos: input out of range [-1, 1]");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
-  return api->MakeFloat(acos(x));
+  return api->MakeFloat(api, acos(x));
 }
 
 LangSlot MathAtan(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc != 1) {
     api->ThrowTypedError(api, "TypeError", "atan requires exactly 1 numeric argument");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
-  return api->MakeFloat(atan(GetNumArg(api, args, argc, 0, "atan requires a numeric argument")));
+  return api->MakeFloat(api, atan(GetNumArg(api, args, argc, 0, "atan requires a numeric argument")));
 }
 
 LangSlot MathAtan2(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc != 2) {
     api->ThrowTypedError(api, "TypeError", "atan2 requires exactly 2 numeric arguments");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   double y = GetNumArg(api, args, argc, 0, "atan2 requires numeric arguments");
   double x = GetNumArg(api, args, argc, 1, "atan2 requires numeric arguments");
-  return api->MakeFloat(atan2(y, x));
+  return api->MakeFloat(api, atan2(y, x));
 }
 
 LangSlot MathExp(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc != 1) {
     api->ThrowTypedError(api, "TypeError", "exp requires exactly 1 numeric argument");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   double x = GetNumArg(api, args, argc, 0, "exp requires a numeric argument");
   double r = exp(x);
   if (std::isinf(r)) {
     ThrowOverflow(api, "exp: result overflow");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
-  return api->MakeFloat(r);
+  return api->MakeFloat(api, r);
 }
 
 // Shared log domain check: x < 0 -> DomainError; x == 0 returns -inf
@@ -199,78 +199,78 @@ static bool CheckLogDomain(LangModuleApi *api, double x, const char *name) {
 LangSlot MathLog(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc != 1) {
     api->ThrowTypedError(api, "TypeError", "log requires exactly 1 numeric argument");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   double x = GetNumArg(api, args, argc, 0, "log requires a numeric argument");
   if (!CheckLogDomain(api, x, "log: negative input")) {
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
-  return api->MakeFloat(log(x));  // log(0) -> -inf (not thrown)
+  return api->MakeFloat(api, log(x));  // log(0) -> -inf (not thrown)
 }
 
 LangSlot MathLog2(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc != 1) {
     api->ThrowTypedError(api, "TypeError", "log2 requires exactly 1 numeric argument");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   double x = GetNumArg(api, args, argc, 0, "log2 requires a numeric argument");
   if (!CheckLogDomain(api, x, "log2: negative input")) {
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
-  return api->MakeFloat(log2(x));
+  return api->MakeFloat(api, log2(x));
 }
 
 LangSlot MathLog10(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc != 1) {
     api->ThrowTypedError(api, "TypeError", "log10 requires exactly 1 numeric argument");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   double x = GetNumArg(api, args, argc, 0, "log10 requires a numeric argument");
   if (!CheckLogDomain(api, x, "log10: negative input")) {
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
-  return api->MakeFloat(log10(x));
+  return api->MakeFloat(api, log10(x));
 }
 
 LangSlot MathCeil(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc != 1) {
     api->ThrowTypedError(api, "TypeError", "ceil requires exactly 1 numeric argument");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
-  return api->MakeFloat(ceil(GetNumArg(api, args, argc, 0, "ceil requires a numeric argument")));
+  return api->MakeFloat(api, ceil(GetNumArg(api, args, argc, 0, "ceil requires a numeric argument")));
 }
 
 LangSlot MathFloor(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc != 1) {
     api->ThrowTypedError(api, "TypeError", "floor requires exactly 1 numeric argument");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
-  return api->MakeFloat(floor(GetNumArg(api, args, argc, 0, "floor requires a numeric argument")));
+  return api->MakeFloat(api, floor(GetNumArg(api, args, argc, 0, "floor requires a numeric argument")));
 }
 
 LangSlot MathRound(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc != 1) {
     api->ThrowTypedError(api, "TypeError", "round requires exactly 1 numeric argument");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   // C round(): round half away from zero (NOT banker's)
-  return api->MakeFloat(round(GetNumArg(api, args, argc, 0, "round requires a numeric argument")));
+  return api->MakeFloat(api, round(GetNumArg(api, args, argc, 0, "round requires a numeric argument")));
 }
 
 LangSlot MathTrunc(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc != 1) {
     api->ThrowTypedError(api, "TypeError", "trunc requires exactly 1 numeric argument");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
-  return api->MakeFloat(trunc(GetNumArg(api, args, argc, 0, "trunc requires a numeric argument")));
+  return api->MakeFloat(api, trunc(GetNumArg(api, args, argc, 0, "trunc requires a numeric argument")));
 }
 
 LangSlot MathFabs(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc != 1) {
     api->ThrowTypedError(api, "TypeError", "fabs requires exactly 1 numeric argument");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
-  return api->MakeFloat(fabs(GetNumArg(api, args, argc, 0, "fabs requires a numeric argument")));
+  return api->MakeFloat(api, fabs(GetNumArg(api, args, argc, 0, "fabs requires a numeric argument")));
 }
 
 // div(a, b): the exact integer quotient, truncating toward zero. Truncation
@@ -280,19 +280,19 @@ LangSlot MathFabs(LangModuleApi *api, LangSlot *args, int argc) {
 LangSlot MathDiv(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc != 2) {
     api->ThrowTypedError(api, "TypeError", "div requires exactly 2 int arguments");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   const int64_t a = GetIntArg(api, args, argc, 0, "div requires int arguments");
   const int64_t b = GetIntArg(api, args, argc, 1, "div requires int arguments");
   if (b == 0) {
     api->ThrowTypedError(api, "ZeroDivisionError", "div: division by zero");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   if (a == INT64_MIN && b == -1) {
     ThrowOverflow(api, "div: quotient out of int64 range (INT64_MIN / -1)");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
-  return api->MakeInt(a / b);
+  return api->MakeInt(api, a / b);
 }
 
 // Per-thread mt19937 state for random()/seed(): the process-level instance
@@ -307,45 +307,45 @@ static std::mt19937 &Rng() {
 
 LangSlot MathRandom(LangModuleApi *api, LangSlot *args, int argc) {
   static thread_local std::uniform_real_distribution<double> dist(0.0, 1.0);
-  return api->MakeFloat(dist(Rng()));
+  return api->MakeFloat(api, dist(Rng()));
 }
 
 // seed(n): reset the generator for reproducible sequences
 LangSlot MathSeed(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc != 1 || args[0].type != LANG_SLOT_INT) {
     api->ThrowTypedError(api, "TypeError", "seed requires exactly 1 int argument");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   Rng().seed(static_cast<unsigned>(args[0].value.intVal));
-  return api->MakeVoid();
+  return api->MakeVoid(api);
 }
 
 LangSlot MathMin(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc != 2 || (args[0].type != LANG_SLOT_INT && args[0].type != LANG_SLOT_FLOAT) ||
       (args[1].type != LANG_SLOT_INT && args[1].type != LANG_SLOT_FLOAT)) {
     api->ThrowTypedError(api, "TypeError", "min requires exactly 2 numeric arguments");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   if (IsIntSlot(args, 0) && IsIntSlot(args, 1)) {
-    return api->MakeInt(std::min(args[0].value.intVal, args[1].value.intVal));
+    return api->MakeInt(api, std::min(args[0].value.intVal, args[1].value.intVal));
   }
   double a = GetNumArg(api, args, argc, 0, "min");
   double b = GetNumArg(api, args, argc, 1, "min");
-  return api->MakeFloat(std::min(a, b));
+  return api->MakeFloat(api, std::min(a, b));
 }
 
 LangSlot MathMax(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc != 2 || (args[0].type != LANG_SLOT_INT && args[0].type != LANG_SLOT_FLOAT) ||
       (args[1].type != LANG_SLOT_INT && args[1].type != LANG_SLOT_FLOAT)) {
     api->ThrowTypedError(api, "TypeError", "max requires exactly 2 numeric arguments");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   if (IsIntSlot(args, 0) && IsIntSlot(args, 1)) {
-    return api->MakeInt(std::max(args[0].value.intVal, args[1].value.intVal));
+    return api->MakeInt(api, std::max(args[0].value.intVal, args[1].value.intVal));
   }
   double a = GetNumArg(api, args, argc, 0, "max");
   double b = GetNumArg(api, args, argc, 1, "max");
-  return api->MakeFloat(std::max(a, b));
+  return api->MakeFloat(api, std::max(a, b));
 }
 
 // ---------- Classification functions ----------
@@ -353,28 +353,28 @@ LangSlot MathMax(LangModuleApi *api, LangSlot *args, int argc) {
 LangSlot MathIsinf(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc != 1) {
     api->ThrowTypedError(api, "TypeError", "isinf requires exactly 1 numeric argument");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   double x = GetNumArg(api, args, argc, 0, "isinf requires a numeric argument");
-  return api->MakeBool(std::isinf(x) ? 1 : 0);
+  return api->MakeBool(api, std::isinf(x) ? 1 : 0);
 }
 
 LangSlot MathIsnan(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc != 1) {
     api->ThrowTypedError(api, "TypeError", "isnan requires exactly 1 numeric argument");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   double x = GetNumArg(api, args, argc, 0, "isnan requires a numeric argument");
-  return api->MakeBool(std::isnan(x) ? 1 : 0);
+  return api->MakeBool(api, std::isnan(x) ? 1 : 0);
 }
 
 LangSlot MathIsfinite(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc != 1) {
     api->ThrowTypedError(api, "TypeError", "isfinite requires exactly 1 numeric argument");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   double x = GetNumArg(api, args, argc, 0, "isfinite requires a numeric argument");
-  return api->MakeBool(std::isfinite(x) ? 1 : 0);
+  return api->MakeBool(api, std::isfinite(x) ? 1 : 0);
 }
 
 // ---------- Hyperbolic functions ----------
@@ -382,59 +382,59 @@ LangSlot MathIsfinite(LangModuleApi *api, LangSlot *args, int argc) {
 LangSlot MathSinh(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc != 1) {
     api->ThrowTypedError(api, "TypeError", "sinh requires exactly 1 numeric argument");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
-  return api->MakeFloat(sinh(GetNumArg(api, args, argc, 0, "sinh requires a numeric argument")));
+  return api->MakeFloat(api, sinh(GetNumArg(api, args, argc, 0, "sinh requires a numeric argument")));
 }
 
 LangSlot MathCosh(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc != 1) {
     api->ThrowTypedError(api, "TypeError", "cosh requires exactly 1 numeric argument");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
-  return api->MakeFloat(cosh(GetNumArg(api, args, argc, 0, "cosh requires a numeric argument")));
+  return api->MakeFloat(api, cosh(GetNumArg(api, args, argc, 0, "cosh requires a numeric argument")));
 }
 
 LangSlot MathTanh(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc != 1) {
     api->ThrowTypedError(api, "TypeError", "tanh requires exactly 1 numeric argument");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
-  return api->MakeFloat(tanh(GetNumArg(api, args, argc, 0, "tanh requires a numeric argument")));
+  return api->MakeFloat(api, tanh(GetNumArg(api, args, argc, 0, "tanh requires a numeric argument")));
 }
 
 LangSlot MathAsinh(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc != 1) {
     api->ThrowTypedError(api, "TypeError", "asinh requires exactly 1 numeric argument");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
-  return api->MakeFloat(asinh(GetNumArg(api, args, argc, 0, "asinh requires a numeric argument")));
+  return api->MakeFloat(api, asinh(GetNumArg(api, args, argc, 0, "asinh requires a numeric argument")));
 }
 
 LangSlot MathAcosh(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc != 1) {
     api->ThrowTypedError(api, "TypeError", "acosh requires exactly 1 numeric argument");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   double x = GetNumArg(api, args, argc, 0, "acosh requires a numeric argument");
   if (x < 1.0) {
     ThrowDomain(api, "acosh: input out of domain [1, +inf)");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
-  return api->MakeFloat(acosh(x));
+  return api->MakeFloat(api, acosh(x));
 }
 
 LangSlot MathAtanh(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc != 1) {
     api->ThrowTypedError(api, "TypeError", "atanh requires exactly 1 numeric argument");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   double x = GetNumArg(api, args, argc, 0, "atanh requires a numeric argument");
   if (x <= -1.0 || x >= 1.0) {
     ThrowDomain(api, "atanh: input out of domain (-1, 1)");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
-  return api->MakeFloat(atanh(x));
+  return api->MakeFloat(api, atanh(x));
 }
 
 // ---------- Utility functions ----------
@@ -442,34 +442,34 @@ LangSlot MathAtanh(LangModuleApi *api, LangSlot *args, int argc) {
 LangSlot MathHypot(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1) {
     api->ThrowTypedError(api, "TypeError", "hypot requires at least 1 numeric argument");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   long double sumSq = 0.0L;
   for (int i = 0; i < argc; ++i) {
     double x = GetNumArg(api, args, argc, i, "hypot requires numeric arguments");
     sumSq += static_cast<long double>(x) * static_cast<long double>(x);
   }
-  return api->MakeFloat(static_cast<double>(sqrtl(sumSq)));
+  return api->MakeFloat(api, static_cast<double>(sqrtl(sumSq)));
 }
 
 LangSlot MathCopysign(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc != 2) {
     api->ThrowTypedError(api, "TypeError", "copysign requires exactly 2 numeric arguments");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   double x = GetNumArg(api, args, argc, 0, "copysign requires numeric arguments");
   double y = GetNumArg(api, args, argc, 1, "copysign requires numeric arguments");
-  return api->MakeFloat(copysign(x, y));
+  return api->MakeFloat(api, copysign(x, y));
 }
 
 LangSlot MathFmod(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc != 2) {
     api->ThrowTypedError(api, "TypeError", "fmod requires exactly 2 numeric arguments");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   double x = GetNumArg(api, args, argc, 0, "fmod requires numeric arguments");
   double y = GetNumArg(api, args, argc, 1, "fmod requires numeric arguments");
-  return api->MakeFloat(fmod(x, y));
+  return api->MakeFloat(api, fmod(x, y));
 }
 
 static int64_t GcdPair(int64_t a, int64_t b) {
@@ -487,77 +487,77 @@ static int64_t GcdPair(int64_t a, int64_t b) {
 LangSlot MathGcd(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1) {
     api->ThrowTypedError(api, "TypeError", "gcd requires at least 1 int argument");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   int64_t g = 0;
   for (int i = 0; i < argc; ++i) {
     int64_t v = GetIntArg(api, args, argc, i, "gcd requires int arguments");
     if (v == 0) {
       api->ThrowTypedError(api, "ValueError", "gcd: zero argument");
-      return api->MakeVoid();
+      return api->MakeVoid(api);
     }
     if (v == INT64_MIN) {
       api->ThrowTypedError(api, "ValueError", "gcd: argument out of range (INT64_MIN)");
-      return api->MakeVoid();
+      return api->MakeVoid(api);
     }
     g = GcdPair(g, v);
   }
-  return api->MakeInt(g);
+  return api->MakeInt(api, g);
 }
 
 LangSlot MathLcm(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1) {
     api->ThrowTypedError(api, "TypeError", "lcm requires at least 1 int argument");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   int64_t l = 1;
   for (int i = 0; i < argc; ++i) {
     int64_t v = GetIntArg(api, args, argc, i, "lcm requires int arguments");
     if (v == 0) {
       api->ThrowTypedError(api, "ValueError", "lcm: zero argument");
-      return api->MakeVoid();
+      return api->MakeVoid(api);
     }
     if (v == INT64_MIN) {
       api->ThrowTypedError(api, "ValueError", "lcm: argument out of range (INT64_MIN)");
-      return api->MakeVoid();
+      return api->MakeVoid(api);
     }
     int64_t vAbs = v < 0 ? -v : v;
     int64_t g = GcdPair(l, vAbs);
     if (g == 0) {
-      return api->MakeInt(l);
+      return api->MakeInt(api, l);
     }
     int64_t next = 0;
     if (IntMulOverflow(l / g, vAbs, &next)) {
       ThrowOverflow(api, "lcm: result out of int64 range");
-      return api->MakeVoid();
+      return api->MakeVoid(api);
     }
     l = next;
   }
-  return api->MakeInt(l);
+  return api->MakeInt(api, l);
 }
 
 LangSlot MathDegrees(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc != 1) {
     api->ThrowTypedError(api, "TypeError", "degrees requires exactly 1 numeric argument");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   double x = GetNumArg(api, args, argc, 0, "degrees requires a numeric argument");
-  return api->MakeFloat(x * 180.0 / M_PI);
+  return api->MakeFloat(api, x * 180.0 / M_PI);
 }
 
 LangSlot MathRadians(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc != 1) {
     api->ThrowTypedError(api, "TypeError", "radians requires exactly 1 numeric argument");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   double x = GetNumArg(api, args, argc, 0, "radians requires a numeric argument");
-  return api->MakeFloat(x * M_PI / 180.0);
+  return api->MakeFloat(api, x * M_PI / 180.0);
 }
 
 LangSlot MathCbrt(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc != 1) {
     api->ThrowTypedError(api, "TypeError", "cbrt requires exactly 1 numeric argument");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   // cbrt accepts negative input (unlike sqrt)
   double x = GetNumArg(api, args, argc, 0, "cbrt requires a numeric argument");
@@ -575,22 +575,22 @@ LangSlot MathCbrt(LangModuleApi *api, LangSlot *args, int argc) {
       r = rounded;
     }
   }
-  return api->MakeFloat(r);
+  return api->MakeFloat(api, r);
 }
 
 LangSlot MathSign(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc != 1) {
     api->ThrowTypedError(api, "TypeError", "sign requires exactly 1 numeric argument");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   double x = GetNumArg(api, args, argc, 0, "sign requires a numeric argument");
   if (x > 0) {
-    return api->MakeInt(1);
+    return api->MakeInt(api, 1);
   }
   if (x < 0) {
-    return api->MakeInt(-1);
+    return api->MakeInt(api, -1);
   }
-  return api->MakeInt(0);
+  return api->MakeInt(api, 0);
 }
 
 LangSlot MathClamp(LangModuleApi *api, LangSlot *args, int argc) {
@@ -598,7 +598,7 @@ LangSlot MathClamp(LangModuleApi *api, LangSlot *args, int argc) {
       (args[1].type != LANG_SLOT_INT && args[1].type != LANG_SLOT_FLOAT) ||
       (args[2].type != LANG_SLOT_INT && args[2].type != LANG_SLOT_FLOAT)) {
     api->ThrowTypedError(api, "TypeError", "clamp requires exactly 3 numeric arguments");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   // All-int arguments clamp in int64 arithmetic: the double round-trip lost
   // bits past 2^53 and cast UB near INT64_MAX.
@@ -607,20 +607,20 @@ LangSlot MathClamp(LangModuleApi *api, LangSlot *args, int argc) {
     int64_t hi64 = args[2].value.intVal;
     if (lo64 > hi64) {
       api->ThrowTypedError(api, "ValueError", "clamp: lo must not exceed hi");
-      return api->MakeVoid();
+      return api->MakeVoid(api);
     }
     int64_t x64 = args[0].value.intVal;
-    return api->MakeInt(x64 < lo64 ? lo64 : (x64 > hi64 ? hi64 : x64));
+    return api->MakeInt(api, x64 < lo64 ? lo64 : (x64 > hi64 ? hi64 : x64));
   }
   double lo = GetNumArg(api, args, argc, 1, "clamp");
   double hi = GetNumArg(api, args, argc, 2, "clamp");
   if (lo > hi) {
     api->ThrowTypedError(api, "ValueError", "clamp: lo must not exceed hi");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   double x = GetNumArg(api, args, argc, 0, "clamp");
   double r = x < lo ? lo : (x > hi ? hi : x);
-  return api->MakeFloat(r);
+  return api->MakeFloat(api, r);
 }
 
 // ---------- Statistics functions ----------
@@ -695,7 +695,7 @@ LangSlot MathSum(LangModuleApi *api, LangSlot *args, int argc) {
     for (double x : v) {
       s += x;
     }
-    return api->MakeFloat(s);
+    return api->MakeFloat(api, s);
   }
   // Exact int64 accumulation: the double round-trip lost bits past 2^53 and
   // cast UB near INT64_MAX; the ints vector carries the original values.
@@ -703,10 +703,10 @@ LangSlot MathSum(LangModuleApi *api, LangSlot *args, int argc) {
   for (int64_t xi : ints) {
     if (IntAddOverflow(s, xi, &s)) {
       ThrowOverflow(api, "sum: integer overflow");
-      return api->MakeVoid();
+      return api->MakeVoid(api);
     }
   }
-  return api->MakeInt(s);  // empty list returns 0
+  return api->MakeInt(api, s);  // empty list returns 0
 }
 
 LangSlot MathProd(LangModuleApi *api, LangSlot *args, int argc) {
@@ -718,16 +718,16 @@ LangSlot MathProd(LangModuleApi *api, LangSlot *args, int argc) {
     for (double x : v) {
       p *= x;
     }
-    return api->MakeFloat(p);
+    return api->MakeFloat(api, p);
   }
   int64_t p = 1;
   for (int64_t xi : ints) {
     if (IntMulOverflow(p, xi, &p)) {
       ThrowOverflow(api, "prod: integer overflow");
-      return api->MakeVoid();
+      return api->MakeVoid(api);
     }
   }
-  return api->MakeInt(p);  // empty list returns 1
+  return api->MakeInt(api, p);  // empty list returns 1
 }
 
 LangSlot MathMean(LangModuleApi *api, LangSlot *args, int argc) {
@@ -738,7 +738,7 @@ LangSlot MathMean(LangModuleApi *api, LangSlot *args, int argc) {
   for (double x : v) {
     s += x;
   }
-  return api->MakeFloat(s / static_cast<double>(v.size()));
+  return api->MakeFloat(api, s / static_cast<double>(v.size()));
 }
 
 LangSlot MathVariance(LangModuleApi *api, LangSlot *args, int argc) {
@@ -755,7 +755,7 @@ LangSlot MathVariance(LangModuleApi *api, LangSlot *args, int argc) {
     double d = x - mean;
     acc += d * d;
   }
-  return api->MakeFloat(acc / static_cast<double>(v.size()));  // population variance
+  return api->MakeFloat(api, acc / static_cast<double>(v.size()));  // population variance
 }
 
 LangSlot MathStddev(LangModuleApi *api, LangSlot *args, int argc) {
@@ -772,7 +772,7 @@ LangSlot MathStddev(LangModuleApi *api, LangSlot *args, int argc) {
     double d = x - mean;
     acc += d * d;
   }
-  return api->MakeFloat(sqrt(acc / static_cast<double>(v.size())));
+  return api->MakeFloat(api, sqrt(acc / static_cast<double>(v.size())));
 }
 
 LangSlot MathMedian(LangModuleApi *api, LangSlot *args, int argc) {
@@ -782,9 +782,9 @@ LangSlot MathMedian(LangModuleApi *api, LangSlot *args, int argc) {
   std::sort(v.begin(), v.end());
   size_t n = v.size();
   if (n % 2 == 1) {
-    return api->MakeFloat(v[n / 2]);
+    return api->MakeFloat(api, v[n / 2]);
   }
-  return api->MakeFloat((v[n / 2 - 1] + v[n / 2]) / 2.0);  // even count: mean of middles
+  return api->MakeFloat(api, (v[n / 2 - 1] + v[n / 2]) / 2.0);  // even count: mean of middles
 }
 
 // ---------- Special functions ----------
@@ -793,78 +793,78 @@ LangSlot MathLdexp(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc != 2 || args[1].type != LANG_SLOT_INT ||
       (args[0].type != LANG_SLOT_INT && args[0].type != LANG_SLOT_FLOAT)) {
     api->ThrowTypedError(api, "TypeError", "ldexp requires (num, int)");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   double x = GetNumArg(api, args, argc, 0, "ldexp");
   int64_t i = args[1].value.intVal;
   if (i < INT_MIN || i > INT_MAX) {
     ThrowOverflow(api, "ldexp: exponent out of range");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   double r = ldexp(x, static_cast<int>(i));
   if (std::isinf(r)) {
     ThrowOverflow(api, "ldexp: result overflow");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
-  return api->MakeFloat(r);
+  return api->MakeFloat(api, r);
 }
 
 LangSlot MathFrexp(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc != 1) {
     api->ThrowTypedError(api, "TypeError", "frexp requires exactly 1 numeric argument");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   double x = GetNumArg(api, args, argc, 0, "frexp requires a numeric argument");
   int expVal = 0;
   double mantissa = frexp(x, &expVal);
   LangSlot list = api->NewContainer(api, LANG_CONTAINER_LIST);
-  api->Set(api, list, api->MakeVoid(), api->MakeFloat(mantissa), LANG_SET_APPEND);
-  api->Set(api, list, api->MakeVoid(), api->MakeInt(expVal), LANG_SET_APPEND);
+  api->Set(api, list, api->MakeVoid(api), api->MakeFloat(api, mantissa), LANG_SET_APPEND);
+  api->Set(api, list, api->MakeVoid(api), api->MakeInt(api, expVal), LANG_SET_APPEND);
   return list;
 }
 
 LangSlot MathModf(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc != 1) {
     api->ThrowTypedError(api, "TypeError", "modf requires exactly 1 numeric argument");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   double x = GetNumArg(api, args, argc, 0, "modf requires a numeric argument");
   double intPart = 0.0;
   double fracPart = modf(x, &intPart);
   LangSlot list = api->NewContainer(api, LANG_CONTAINER_LIST);
-  api->Set(api, list, api->MakeVoid(), api->MakeFloat(fracPart), LANG_SET_APPEND);  // [frac, int] list
-  api->Set(api, list, api->MakeVoid(), api->MakeFloat(intPart), LANG_SET_APPEND);
+  api->Set(api, list, api->MakeVoid(api), api->MakeFloat(api, fracPart), LANG_SET_APPEND);  // [frac, int] list
+  api->Set(api, list, api->MakeVoid(api), api->MakeFloat(api, intPart), LANG_SET_APPEND);
   return list;
 }
 
 LangSlot MathErf(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc != 1) {
     api->ThrowTypedError(api, "TypeError", "erf requires exactly 1 numeric argument");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
-  return api->MakeFloat(erf(GetNumArg(api, args, argc, 0, "erf requires a numeric argument")));
+  return api->MakeFloat(api, erf(GetNumArg(api, args, argc, 0, "erf requires a numeric argument")));
 }
 
 LangSlot MathErfc(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc != 1) {
     api->ThrowTypedError(api, "TypeError", "erfc requires exactly 1 numeric argument");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
-  return api->MakeFloat(erfc(GetNumArg(api, args, argc, 0, "erfc requires a numeric argument")));
+  return api->MakeFloat(api, erfc(GetNumArg(api, args, argc, 0, "erfc requires a numeric argument")));
 }
 
 LangSlot MathTgamma(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc != 1) {
     api->ThrowTypedError(api, "TypeError", "tgamma requires exactly 1 numeric argument");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
-  return api->MakeFloat(tgamma(GetNumArg(api, args, argc, 0, "tgamma requires a numeric argument")));
+  return api->MakeFloat(api, tgamma(GetNumArg(api, args, argc, 0, "tgamma requires a numeric argument")));
 }
 
 LangSlot MathLgamma(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc != 1) {
     api->ThrowTypedError(api, "TypeError", "lgamma requires exactly 1 numeric argument");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
-  return api->MakeFloat(lgamma(GetNumArg(api, args, argc, 0, "lgamma requires a numeric argument")));
+  return api->MakeFloat(api, lgamma(GetNumArg(api, args, argc, 0, "lgamma requires a numeric argument")));
 }

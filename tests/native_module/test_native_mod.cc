@@ -19,15 +19,15 @@ static LangSlot ObjSlot(void *obj) {
 }
 
 // NUL-terminated literal or buffer to a length-carried string slot.
-static LangSlot MkStr(LangModuleApi *api, const char *s) { return api->MakeString(s, strlen(s)); }
+static LangSlot MkStr(LangModuleApi *api, const char *s) { return api->MakeString(api, s, strlen(s)); }
 
 static LangSlot NativeAdd(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc != 2) {
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   int64_t a = (argc > 0 && args[0].type == LANG_SLOT_INT) ? args[0].value.intVal : 0;
   int64_t b = (argc > 1 && args[1].type == LANG_SLOT_INT) ? args[1].value.intVal : 0;
-  return api->MakeInt(a + b);
+  return api->MakeInt(api, a + b);
 }
 
 static LangSlot NativeGreet(LangModuleApi *api, LangSlot *args, int argc) {
@@ -42,9 +42,9 @@ static LangSlot NativeGreet(LangModuleApi *api, LangSlot *args, int argc) {
 
 static LangSlot NativeMakeList(LangModuleApi *api, LangSlot *args, int argc) {
   LangSlot list = api->NewContainer(api, LANG_CONTAINER_LIST);
-  api->Set(api, list, api->MakeVoid(), api->MakeInt(1), LANG_SET_APPEND);
-  api->Set(api, list, api->MakeVoid(), api->MakeInt(2), LANG_SET_APPEND);
-  api->Set(api, list, api->MakeVoid(), api->MakeInt(3), LANG_SET_APPEND);
+  api->Set(api, list, api->MakeVoid(api), api->MakeInt(api, 1), LANG_SET_APPEND);
+  api->Set(api, list, api->MakeVoid(api), api->MakeInt(api, 2), LANG_SET_APPEND);
+  api->Set(api, list, api->MakeVoid(api), api->MakeInt(api, 3), LANG_SET_APPEND);
   return list;
 }
 
@@ -53,7 +53,8 @@ static LangSlot NativeMakeObject(LangModuleApi *api, LangSlot *args, int argc) {
   (void)args;
   (void)argc;
   LangSlot obj = api->NewContainer(api, LANG_CONTAINER_NONE);
-  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString("value", strlen("value")), api->MakeInt(42), LANG_SET_PUT);
+  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "value", strlen("value")), api->MakeInt(api, 42),
+           LANG_SET_PUT);
   return obj;
 }
 
@@ -88,7 +89,7 @@ static void NativeIterDestroy(LangModuleApi *, void *userCtx) {
 
 static LangSlot NativeMakeIter(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_INT) {
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   auto *c = static_cast<NativeIterCtx *>(malloc(sizeof(NativeIterCtx)));
   c->cur = 0;
@@ -103,14 +104,14 @@ static LangSlot NativeIterCreated(LangModuleApi *api, LangSlot *args, int argc) 
   (void)api;
   (void)args;
   (void)argc;
-  return api->MakeInt(g_iterCreated);
+  return api->MakeInt(api, g_iterCreated);
 }
 
 static LangSlot NativeIterDestroyed(LangModuleApi *api, LangSlot *args, int argc) {
   (void)api;
   (void)args;
   (void)argc;
-  return api->MakeInt(g_iterDestroyed);
+  return api->MakeInt(api, g_iterDestroyed);
 }
 
 // make_big_list(n) -- creates a list with n elements (GC/memory test)
@@ -118,7 +119,7 @@ static LangSlot NativeMakeBigList(LangModuleApi *api, LangSlot *args, int argc) 
   int64_t n = (argc > 0 && args[0].type == LANG_SLOT_INT) ? args[0].value.intVal : 10;
   LangSlot list = api->NewContainer(api, LANG_CONTAINER_LIST);
   for (int64_t i = 0; i < n; ++i) {
-    api->Set(api, list, api->MakeVoid(), api->MakeInt(i), LANG_SET_APPEND);
+    api->Set(api, list, api->MakeVoid(api), api->MakeInt(api, i), LANG_SET_APPEND);
   }
   return list;
 }
@@ -128,7 +129,7 @@ static LangSlot NativeMakeBigString(LangModuleApi *api, LangSlot *args, int argc
   int64_t n = (argc > 0 && args[0].type == LANG_SLOT_INT) ? args[0].value.intVal : 10;
   char *buf = (char *)malloc((size_t)(n + 1));
   if (buf == nullptr) {
-    return api->MakeString("", 0);
+    return api->MakeString(api, "", 0);
   }
   memset(buf, 'x', (size_t)n);
   buf[n] = '\0';
@@ -144,7 +145,7 @@ static LangSlot NativeMakeDict(LangModuleApi *api, LangSlot *args, int argc) {
   for (int64_t i = 0; i < n; ++i) {
     char key[32];
     snprintf(key, sizeof(key), "k%lld", (long long)i);
-    api->Set(api, dict, MkStr(api, key), api->MakeInt(i * 10), LANG_SET_PUT);
+    api->Set(api, dict, MkStr(api, key), api->MakeInt(api, i * 10), LANG_SET_PUT);
   }
   return dict;
 }
@@ -154,7 +155,7 @@ static LangSlot NativeMakeSet(LangModuleApi *api, LangSlot *args, int argc) {
   int64_t n = (argc > 0 && args[0].type == LANG_SLOT_INT) ? args[0].value.intVal : 5;
   LangSlot set = api->NewContainer(api, LANG_CONTAINER_SET);
   for (int64_t i = 0; i < n; ++i) {
-    api->Set(api, set, api->MakeInt(i), api->MakeInt(i), LANG_SET_PUT);
+    api->Set(api, set, api->MakeInt(api, i), api->MakeInt(api, i), LANG_SET_PUT);
   }
   return set;
 }
@@ -168,26 +169,26 @@ static LangSlot NativeReturnArg(LangModuleApi *api, LangSlot *args, int argc) {
       return MkStr(api, src.value.strVal);
     }
     if (src.type == LANG_SLOT_INT) {
-      return api->MakeInt(src.value.intVal);
+      return api->MakeInt(api, src.value.intVal);
     }
     if (src.type == LANG_SLOT_FLOAT) {
-      return api->MakeFloat(src.value.floatVal);
+      return api->MakeFloat(api, src.value.floatVal);
     }
     if (src.type == LANG_SLOT_BOOL) {
-      return api->MakeBool(src.value.boolVal);
+      return api->MakeBool(api, src.value.boolVal);
     }
     if (src.type == LANG_SLOT_OBJECT) {
       // Create a new object and copy .value attribute as a demonstration
       LangSlot obj = api->NewContainer(api, LANG_CONTAINER_NONE);
       LangSlot val =
-        api->Get(api, ObjSlot(src.value.objVal), api->MakeString("value", strlen("value")), LANG_READ_HAND_OUT);
+        api->Get(api, ObjSlot(src.value.objVal), api->MakeString(api, "value", strlen("value")), LANG_READ_HAND_OUT);
       if (val.type != LANG_SLOT_VOID) {
-        api->Set(api, ObjSlot(obj.value.objVal), api->MakeString("value", strlen("value")), val, LANG_SET_PUT);
+        api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "value", strlen("value")), val, LANG_SET_PUT);
       }
       return obj;
     }
   }
-  return api->MakeVoid();
+  return api->MakeVoid(api);
 }
 
 // return_arg_as_object(obj) -- returns the same object arg (defensive test:
@@ -223,9 +224,10 @@ static LangSlot NativeReturnBytes(LangModuleApi *api, LangSlot *args, int argc) 
 // make_linked_obj(obj) -- creates a new object, links args[0] as .ref, returns new object.
 static LangSlot NativeMakeLinkedObject(LangModuleApi *api, LangSlot *args, int argc) {
   LangSlot obj = api->NewContainer(api, LANG_CONTAINER_NONE);
-  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString("value", strlen("value")), api->MakeInt(99), LANG_SET_PUT);
+  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "value", strlen("value")), api->MakeInt(api, 99),
+           LANG_SET_PUT);
   if (argc > 0 && args[0].type == LANG_SLOT_OBJECT) {
-    api->Set(api, ObjSlot(obj.value.objVal), api->MakeString("ref", strlen("ref")), args[0], LANG_SET_PUT);
+    api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "ref", strlen("ref")), args[0], LANG_SET_PUT);
   }
   return obj;
 }
@@ -237,10 +239,11 @@ static LangSlot NativeMakeTempObjects(LangModuleApi *api, LangSlot *args, int ar
   int64_t count = (argc > 0 && args[0].type == LANG_SLOT_INT) ? args[0].value.intVal : 10;
   for (int64_t i = 0; i < count; ++i) {
     LangSlot tmp = api->NewContainer(api, LANG_CONTAINER_NONE);
-    api->Set(api, ObjSlot(tmp.value.objVal), api->MakeString("n", strlen("n")), api->MakeInt(i), LANG_SET_PUT);
+    api->Set(api, ObjSlot(tmp.value.objVal), api->MakeString(api, "n", strlen("n")), api->MakeInt(api, i),
+             LANG_SET_PUT);
     // tmp goes out of scope -- GcRef from ApiMakeObject leaks until next GC sweep
   }
-  return api->MakeInt(count);
+  return api->MakeInt(api, count);
 }
 
 // yield_make_object() -- yields (CoroBlock), then creates and returns an object
@@ -263,7 +266,8 @@ static LangSlot NativeYieldMakeObject(LangModuleApi *api, LangSlot *args, int ar
   if (api->Coro(api)->ResumeContext(api) != nullptr) {
     auto *ctx = static_cast<YieldObjCtx *>(api->Coro(api)->ResumeContext(api));
     LangSlot obj = api->NewContainer(api, LANG_CONTAINER_NONE);
-    api->Set(api, ObjSlot(obj.value.objVal), api->MakeString("value", strlen("value")), api->MakeInt(42), LANG_SET_PUT);
+    api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "value", strlen("value")), api->MakeInt(api, 42),
+             LANG_SET_PUT);
     delete ctx;
     return obj;
   }
@@ -272,7 +276,7 @@ static LangSlot NativeYieldMakeObject(LangModuleApi *api, LangSlot *args, int ar
   auto *ctx = new YieldObjCtx{api->Coro(api)->Frame(api)};
   api->Loop(api)->Post(api, OnYieldPostUnblock, ctx);
   api->Coro(api)->CoroBlockWithCleanup(api, ctx, nullptr);
-  return api->MakeVoid();
+  return api->MakeVoid(api);
 }
 
 // kw(a, b, c) -- registered via RegisterFunction to enable keyword args.
@@ -318,16 +322,17 @@ static LangSlot NativeKwYield(LangModuleApi *api, LangSlot *args, int argc) {
   }
   api->Loop(api)->Post(api, OnKwYieldUnblock, ctx);
   api->Coro(api)->CoroBlockWithCleanup(api, ctx, nullptr);
-  return api->MakeVoid();
+  return api->MakeVoid(api);
 }
 
 // call_func(func, ...) -- calls an ALang function (args[0]) with remaining
 // args. Tests the CallFunction API.
 static LangSlot NativeCallFunc(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_FUNCTION) {
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
-  LangSlot func = api->MakeFunction(api, args[0]);
+  LangSlot func{};
+  api->MakeFunction(api, args[0], &func);
   LangSlot *callArgs = (argc > 1) ? &args[1] : nullptr;
   int callArgc = (argc > 1) ? (argc - 1) : 0;
   LangSlot result = api->CallFunction(api, func, callArgs, callArgc);
@@ -344,16 +349,17 @@ static LangSlot NativeSaveFunc(LangModuleApi *api, LangSlot *args, int argc) {
   }
   if (argc < 1 || args[0].type != LANG_SLOT_FUNCTION) {
     s_savedFunction.type = LANG_SLOT_VOID;
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
-  s_savedFunction = api->MakeFunction(api, args[0]);
-  return api->MakeVoid();
+  s_savedFunction = LangSlot{};
+  api->MakeFunction(api, args[0], &s_savedFunction);
+  return api->MakeVoid(api);
 }
 
 // call_saved(x) -- call the function retained by save_func.
 static LangSlot NativeCallSaved(LangModuleApi *api, LangSlot *args, int argc) {
   if (s_savedFunction.type != LANG_SLOT_FUNCTION) {
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   return api->CallFunction(api, s_savedFunction, args, argc);
 }
@@ -363,7 +369,8 @@ static LangSlot NativeMakeObj42(LangModuleApi *api, LangSlot *args, int argc) {
   (void)args;
   (void)argc;
   LangSlot obj = api->NewContainer(api, LANG_CONTAINER_NONE);
-  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString("value", strlen("value")), api->MakeInt(42), LANG_SET_PUT);
+  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "value", strlen("value")), api->MakeInt(api, 42),
+           LANG_SET_PUT);
   return obj;
 }
 
@@ -379,9 +386,11 @@ static LangSlot NativeMakeFinalizingPair(LangModuleApi *api, LangSlot *args, int
   (void)argc;
   LangSlot aSlot = api->NewContainer(api, LANG_CONTAINER_NONE);
   LangSlot bSlot = api->NewContainer(api, LANG_CONTAINER_NONE);
-  api->Set(api, ObjSlot(aSlot.value.objVal), api->MakeString("value", strlen("value")), api->MakeInt(1), LANG_SET_PUT);
-  api->Set(api, ObjSlot(bSlot.value.objVal), api->MakeString("value", strlen("value")), api->MakeInt(2), LANG_SET_PUT);
-  api->Set(api, ObjSlot(aSlot.value.objVal), api->MakeString("ref", strlen("ref")), bSlot, LANG_SET_PUT);
+  api->Set(api, ObjSlot(aSlot.value.objVal), api->MakeString(api, "value", strlen("value")), api->MakeInt(api, 1),
+           LANG_SET_PUT);
+  api->Set(api, ObjSlot(bSlot.value.objVal), api->MakeString(api, "value", strlen("value")), api->MakeInt(api, 2),
+           LANG_SET_PUT);
+  api->Set(api, ObjSlot(aSlot.value.objVal), api->MakeString(api, "ref", strlen("ref")), bSlot, LANG_SET_PUT);
   // __finalize is a native function that clears A's "ref" slot.
   // When called during GC sweep, this drops B's refcount; with the pin
   // fix, B stays alive (refcount pinned). Without it, B is freed
@@ -393,14 +402,14 @@ static LangSlot NativeMakeFinalizingPair(LangModuleApi *api, LangSlot *args, int
     if (obj != nullptr) {
       LangSlot v;
       v.type = LANG_SLOT_VOID;
-      api->Set(api, ObjSlot(obj), api->MakeString("ref", strlen("ref")), v, LANG_SET_PUT);
+      api->Set(api, ObjSlot(obj), api->MakeString(api, "ref", strlen("ref")), v, LANG_SET_PUT);
     }
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   };
   api->RegisterObjectMethod(api, aSlot.value.objVal, "__finalize", (LangNativeFunc)finalizeFunc, 0, nullptr);
   LangSlot result = api->NewContainer(api, LANG_CONTAINER_LIST);
-  api->Set(api, result, api->MakeVoid(), aSlot, LANG_SET_APPEND);
-  api->Set(api, result, api->MakeVoid(), bSlot, LANG_SET_APPEND);
+  api->Set(api, result, api->MakeVoid(api), aSlot, LANG_SET_APPEND);
+  api->Set(api, result, api->MakeVoid(api), bSlot, LANG_SET_APPEND);
   return result;
 }
 
@@ -424,16 +433,17 @@ static LangSlot NativeResurrectFinalize(LangModuleApi *api, LangSlot *args, int 
     ranSlot.type = LANG_SLOT_INT;
     ranSlot.value.intVal = 1;
     ranSlot.strLen = 0;
-    api->Set(api, ObjSlot(g_resurrectHolder), api->MakeString("finalized", strlen("finalized")), ranSlot, LANG_SET_PUT);
+    api->Set(api, ObjSlot(g_resurrectHolder), api->MakeString(api, "finalized", strlen("finalized")), ranSlot,
+             LANG_SET_PUT);
     api->RetainObject(api, self);
     LangSlot selfSlot;
     selfSlot.type = LANG_SLOT_OBJECT;
     selfSlot.value.objVal = self;
     selfSlot.strLen = 0;
-    api->Set(api, ObjSlot(g_resurrectHolder), api->MakeString("resurrected", strlen("resurrected")), selfSlot,
+    api->Set(api, ObjSlot(g_resurrectHolder), api->MakeString(api, "resurrected", strlen("resurrected")), selfSlot,
              LANG_SET_BORROW);
   }
-  return api->MakeVoid();
+  return api->MakeVoid(api);
 }
 
 // release_resurrected(obj) -- releases the retainer unit the resurrecting
@@ -441,10 +451,10 @@ static LangSlot NativeResurrectFinalize(LangModuleApi *api, LangSlot *args, int 
 // it back through this helper once it no longer stores the object).
 static LangSlot NativeReleaseResurrected(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_OBJECT || args[0].value.objVal == nullptr) {
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   api->ReleaseObject(api, args[0].value.objVal);
-  return api->MakeVoid();
+  return api->MakeVoid(api);
 }
 
 // make_selfstore_obj() -- creates an object O (value=9) whose native
@@ -463,17 +473,17 @@ static LangSlot NativeSelfStoreFinalize(LangModuleApi *api, LangSlot *args, int 
     selfSlot.type = LANG_SLOT_OBJECT;
     selfSlot.value.objVal = self;
     selfSlot.strLen = 0;
-    api->Set(api, ObjSlot(self), api->MakeString("selfref", strlen("selfref")), selfSlot, LANG_SET_BORROW);
+    api->Set(api, ObjSlot(self), api->MakeString(api, "selfref", strlen("selfref")), selfSlot, LANG_SET_BORROW);
     if (g_resurrectHolder != nullptr) {
       LangSlot holderSlot;
       holderSlot.type = LANG_SLOT_OBJECT;
       holderSlot.value.objVal = self;
       holderSlot.strLen = 0;
-      api->Set(api, ObjSlot(g_resurrectHolder), api->MakeString("resurrected", strlen("resurrected")), holderSlot,
+      api->Set(api, ObjSlot(g_resurrectHolder), api->MakeString(api, "resurrected", strlen("resurrected")), holderSlot,
                LANG_SET_BORROW);
     }
   }
-  return api->MakeVoid();
+  return api->MakeVoid(api);
 }
 static LangSlot NativeMakeSelfStoreObj(LangModuleApi *api, LangSlot *args, int argc) {
   (void)args;
@@ -481,12 +491,13 @@ static LangSlot NativeMakeSelfStoreObj(LangModuleApi *api, LangSlot *args, int a
   LangSlot holder = api->NewContainer(api, LANG_CONTAINER_NONE);
   g_resurrectHolder = holder.value.objVal;
   LangSlot o = api->NewContainer(api, LANG_CONTAINER_NONE);
-  api->Set(api, ObjSlot(o.value.objVal), api->MakeString("value", strlen("value")), api->MakeInt(9), LANG_SET_PUT);
+  api->Set(api, ObjSlot(o.value.objVal), api->MakeString(api, "value", strlen("value")), api->MakeInt(api, 9),
+           LANG_SET_PUT);
   api->RegisterObjectMethod(api, o.value.objVal, "__finalize", (LangNativeFunc)NativeSelfStoreFinalize, 0, nullptr);
   // Park the object under the holder's "obj" attr (the consuming Set store
   // hands the creation pin to the attr slot): the script drops holder.obj
   // and the destroy cascade reaches the finalizer while the holder is alive.
-  api->Set(api, ObjSlot(holder.value.objVal), api->MakeString("obj", strlen("obj")), o, LANG_SET_PUT);
+  api->Set(api, ObjSlot(holder.value.objVal), api->MakeString(api, "obj", strlen("obj")), o, LANG_SET_PUT);
   return holder;
 }
 
@@ -501,21 +512,22 @@ static LangSlot NativeMakePeekObj(LangModuleApi *api, LangSlot *args, int argc) 
   (void)argc;
   LangSlot holder = api->NewContainer(api, LANG_CONTAINER_NONE);
   LangSlot o = api->NewContainer(api, LANG_CONTAINER_NONE);
-  api->Set(api, ObjSlot(o.value.objVal), api->MakeString("value", strlen("value")), api->MakeInt(13), LANG_SET_PUT);
+  api->Set(api, ObjSlot(o.value.objVal), api->MakeString(api, "value", strlen("value")), api->MakeInt(api, 13),
+           LANG_SET_PUT);
   static LangNativeFunc peekNs = [](LangModuleApi *api2, LangSlot *args2, int argc2) -> LangSlot {
     (void)args2;
     (void)argc2;
-    return api2->MakeVoid();
+    return api2->MakeVoid(api2);
   };
   api->RegisterObjectMethod(api, o.value.objVal, "peekNs", peekNs, 0, nullptr);
-  api->Set(api, ObjSlot(holder.value.objVal), api->MakeString("obj", strlen("obj")), o, LANG_SET_PUT);
+  api->Set(api, ObjSlot(holder.value.objVal), api->MakeString(api, "obj", strlen("obj")), o, LANG_SET_PUT);
   return holder;
 }
 
 static LangSlot NativeNsPeekOk(LangModuleApi *api, LangSlot *args, int argc) {
   (void)args;
   (void)argc;
-  return api->MakeInt(api->Receiver(api) == g_moduleNamespace ? 1 : 0);
+  return api->MakeInt(api, api->Receiver(api) == g_moduleNamespace ? 1 : 0);
 }
 
 // make_throwing_finalizer_obj() -- creates an object whose native __finalize
@@ -526,19 +538,20 @@ static LangSlot NativeThrowingFinalize(LangModuleApi *api, LangSlot *args, int a
   (void)args;
   (void)argc;
   api->ThrowTypedError(api, "RuntimeError", "finalizer exploded");
-  return api->MakeVoid();
+  return api->MakeVoid(api);
 }
 
 static LangSlot NativeMakeThrowingFinalizerObj(LangModuleApi *api, LangSlot *args, int argc) {
   (void)args;
   (void)argc;
   LangSlot o = api->NewContainer(api, LANG_CONTAINER_NONE);
-  api->Set(api, ObjSlot(o.value.objVal), api->MakeString("value", strlen("value")), api->MakeInt(11), LANG_SET_PUT);
+  api->Set(api, ObjSlot(o.value.objVal), api->MakeString(api, "value", strlen("value")), api->MakeInt(api, 11),
+           LANG_SET_PUT);
   api->RegisterObjectMethod(api, o.value.objVal, "__finalize", (LangNativeFunc)NativeThrowingFinalize, 0, nullptr);
   // Park the object under a wrapper the script can drop (the consuming
   // Set store hands the creation pin to the attr slot).
   LangSlot holder = api->NewContainer(api, LANG_CONTAINER_NONE);
-  api->Set(api, ObjSlot(holder.value.objVal), api->MakeString("obj", strlen("obj")), o, LANG_SET_PUT);
+  api->Set(api, ObjSlot(holder.value.objVal), api->MakeString(api, "obj", strlen("obj")), o, LANG_SET_PUT);
   return holder;
 }
 
@@ -548,12 +561,13 @@ static LangSlot NativeMakeResurrectObj(LangModuleApi *api, LangSlot *args, int a
   LangSlot holder = api->NewContainer(api, LANG_CONTAINER_NONE);
   g_resurrectHolder = holder.value.objVal;
   LangSlot o = api->NewContainer(api, LANG_CONTAINER_NONE);
-  api->Set(api, ObjSlot(o.value.objVal), api->MakeString("value", strlen("value")), api->MakeInt(7), LANG_SET_PUT);
+  api->Set(api, ObjSlot(o.value.objVal), api->MakeString(api, "value", strlen("value")), api->MakeInt(api, 7),
+           LANG_SET_PUT);
   api->RegisterObjectMethod(api, o.value.objVal, "__finalize", (LangNativeFunc)NativeResurrectFinalize, 0, nullptr);
   // Park the object under the holder's "obj" attr (the consuming Set store
   // hands the creation pin to the attr slot): the script drops holder.obj
   // and the destroy cascade runs the finalizer while the holder is alive.
-  api->Set(api, ObjSlot(holder.value.objVal), api->MakeString("obj", strlen("obj")), o, LANG_SET_PUT);
+  api->Set(api, ObjSlot(holder.value.objVal), api->MakeString(api, "obj", strlen("obj")), o, LANG_SET_PUT);
   return holder;
 }
 
@@ -564,7 +578,7 @@ static LangSlot NativeSetDebugCb(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc >= 1) {
     api->Debug(api)->SetDebugCallback(api, args[0]);
   }
-  return api->MakeVoid();
+  return api->MakeVoid(api);
 }
 
 // get_debug_cb() -- returns current debug callback.
@@ -590,31 +604,32 @@ static LangSlot NativeGetDebugCb(LangModuleApi *api, LangSlot *args, int argc) {
 // failure (wrong arg type, no object returned, or attr missing).
 static LangSlot NativeCallAndChurn(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_FUNCTION) {
-    return api->MakeInt(-1);
+    return api->MakeInt(api, -1);
   }
   // Pass args[0] directly: ApiCallFunction only reads ref->{vm,moduleObj,
   // upvalues} during the call, and CleanupLangSlotArgs releases args[0]
   // after we return. Safe without MakeFunction/FreeFunction.
   LangSlot result = api->CallFunction(api, args[0], nullptr, 0);
   if (result.type != LANG_SLOT_OBJECT) {
-    return api->MakeInt(-1);
+    return api->MakeInt(api, -1);
   }
   // Churn: create many temporary objects, triggering GC sweeps. If the
   // retainer set's trace protection is broken, result.value.objVal would
   // be freed by SweepPhase (refcount=1 doesn't protect non-string/bytes).
   for (int i = 0; i < 100; ++i) {
     LangSlot tmp = api->NewContainer(api, LANG_CONTAINER_NONE);
-    api->Set(api, ObjSlot(tmp.value.objVal), api->MakeString("n", strlen("n")), api->MakeInt(i), LANG_SET_PUT);
+    api->Set(api, ObjSlot(tmp.value.objVal), api->MakeString(api, "n", strlen("n")), api->MakeInt(api, i),
+             LANG_SET_PUT);
     // tmp goes out of scope; its GcRef is reclaimed by next GC sweep.
   }
   // Read the result's attribute -- UAF if retainer protection is broken.
   LangSlot val =
-    api->Get(api, ObjSlot(result.value.objVal), api->MakeString("value", strlen("value")), LANG_READ_HAND_OUT);
+    api->Get(api, ObjSlot(result.value.objVal), api->MakeString(api, "value", strlen("value")), LANG_READ_HAND_OUT);
   api->ReleaseObject(api, result.value.objVal);
   if (val.type == LANG_SLOT_INT) {
     return val;
   }
-  return api->MakeInt(-1);
+  return api->MakeInt(api, -1);
 }
 
 // call_retain_release(func) -- calls an ALang function returning an object,
@@ -624,17 +639,17 @@ static LangSlot NativeCallAndChurn(LangModuleApi *api, LangSlot *args, int argc)
 // Returns 1 on success, 0 on wrong arg type.
 static LangSlot NativeCallRetainRelease(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_FUNCTION) {
-    return api->MakeInt(0);
+    return api->MakeInt(api, 0);
   }
   LangSlot result = api->CallFunction(api, args[0], nullptr, 0);
   if (result.type != LANG_SLOT_OBJECT) {
-    return api->MakeInt(0);
+    return api->MakeInt(api, 0);
   }
   api->RetainObject(api, result.value.objVal);   // no-op for CallFunction results
   api->ReleaseObject(api, result.value.objVal);  // releases caller-owned ref
   // After ReleaseObject, result.value.objVal is dangling -- we MUST NOT
   // dereference it. Return success.
-  return api->MakeInt(1);
+  return api->MakeInt(api, 1);
 }
 
 // call_make_churn_release(func, churn_n) -- calls an ALang function returning
@@ -645,12 +660,12 @@ static LangSlot NativeCallRetainRelease(LangModuleApi *api, LangSlot *args, int 
 // Returns 1 on success, 0 on wrong arg type.
 static LangSlot NativeCallMakeChurnRelease(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_FUNCTION) {
-    return api->MakeInt(0);
+    return api->MakeInt(api, 0);
   }
   int64_t churnN = (argc > 1 && args[1].type == LANG_SLOT_INT) ? args[1].value.intVal : 50;
   LangSlot result = api->CallFunction(api, args[0], nullptr, 0);
   if (result.type != LANG_SLOT_OBJECT) {
-    return api->MakeInt(0);
+    return api->MakeInt(api, 0);
   }
   // RetainObject is a no-op for CallFunction results -- the object is
   // already in the retainer set, so insert returns false and no GcRef
@@ -660,20 +675,21 @@ static LangSlot NativeCallMakeChurnRelease(LangModuleApi *api, LangSlot *args, i
   // Churn: trigger GC sweeps. Object must survive via retainer trace.
   for (int64_t i = 0; i < churnN; ++i) {
     LangSlot tmp = api->NewContainer(api, LANG_CONTAINER_NONE);
-    api->Set(api, ObjSlot(tmp.value.objVal), api->MakeString("n", strlen("n")), api->MakeInt((int)i), LANG_SET_PUT);
+    api->Set(api, ObjSlot(tmp.value.objVal), api->MakeString(api, "n", strlen("n")), api->MakeInt(api, (int)i),
+             LANG_SET_PUT);
   }
   // Verify the object's attribute is intact (would be UAF or garbage if
   // the retainer didn't protect it).
   LangSlot val =
-    api->Get(api, ObjSlot(result.value.objVal), api->MakeString("value", strlen("value")), LANG_READ_HAND_OUT);
+    api->Get(api, ObjSlot(result.value.objVal), api->MakeString(api, "value", strlen("value")), LANG_READ_HAND_OUT);
   if (val.type != LANG_SLOT_INT || val.value.intVal != 42) {
     api->ReleaseObject(api, result.value.objVal);
-    return api->MakeInt(0);
+    return api->MakeInt(api, 0);
   }
   // ReleaseObject removes from retainer set and GcUnref's the caller-owned
   // ref. After this, result.value.objVal MUST NOT be touched.
   api->ReleaseObject(api, result.value.objVal);
-  return api->MakeInt(1);
+  return api->MakeInt(api, 1);
 }
 
 static const char *const kNativeKwArgNames[] = {"a", "b", "c"};

@@ -114,3 +114,19 @@
 - 验证：聚焦套件 21 类目四轮加套件，主轮除 `ut/resume_free`（本轮漏迁移的桩，已修复）外
   全绿，mem 套件 PASS；修复后续跑 7 轮全绿（1668/1668、1634/1634、1633/1633、324/324、
   GC 三轮 87/87），守卫与合同测试 exit=0。
+
+## 修复记录（macOS arm64，2026-12-18，统一约定段）
+
+- 剩余非 api 首参入口清零：核心表 `MakeInt`/`MakeFloat`/`MakeBool`/`MakeString`/`MakeVoid`/
+  `MakeBytes`/`MakePtr` 与虚拟机表 `GetCoroutineId`/`GetThreadId` 全部加 api 首参，正则迁移
+  28 个源文件约 1841 处（模块、测试模块、VM 内部直调、LSP 与 resume_free 桩签名、SPEC 双语
+  示例），一处 lambda 别名参数（`api2`）正则漏网手工补齐。
+- 定义 `LangStatus` 五值（`LANG_OK`/`LANG_INVALID_ARG`/`LANG_TYPE_ERROR`/`LANG_ERROR`/
+  `LANG_EXCEPTION_PENDING`）；`MakeFunction` 改为 `LangStatus(api, funcSlot, LangSlot *out)`
+  （非函数槽返回 `LANG_TYPE_ERROR`），9 处调用点手工迁移。
+- 原生函数返回值保持 `LangSlot`；`CallFunction`/`CallModuleFunction`/`RegisterFunctions` 的
+  失败通道是 C++ 异常/初始化语义，留到错误通道阶段统一转换。
+- 验证：聚焦套件 21 类目四轮加套件，主轮 679/680、单 worker 646/646、并行 645/645、压力
+  324/324、GC 三轮 87/87；唯一失败 mem 套件 `string_join` 在隔离 A/B 复跑（基线提交与本次
+  二进制）与整套 mem 套件复跑（30/30）均 PASS，判定为套件内环境性瞬态而非回归。守卫与
+  合同测试 exit=0。

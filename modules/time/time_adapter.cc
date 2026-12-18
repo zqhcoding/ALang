@@ -12,7 +12,7 @@
 #include <thread>
 
 // NUL-terminated literal or buffer to a length-carried string slot.
-static LangSlot MkStr(LangModuleApi *api, const char *s) { return api->MakeString(s, strlen(s)); }
+static LangSlot MkStr(LangModuleApi *api, const char *s) { return api->MakeString(api, s, strlen(s)); }
 
 // Free a TimeAsyncContext held in a HeapFrame's coroNativeContext. Passed to
 // CoroBlockWithCleanup so VM shutdown can free timer contexts from coroutines
@@ -56,20 +56,20 @@ static bool CheckNoArgs(LangModuleApi *api, LangSlot *args, int argc, const char
 
 LangSlot TimeTime(LangModuleApi *api, LangSlot *args, int argc) {
   if (!CheckNoArgs(api, args, argc, "time.time")) {
-    return api->MakeFloat(0);
+    return api->MakeFloat(api, 0);
   }
   auto now = std::chrono::system_clock::now();
   double secs = std::chrono::duration<double>(now.time_since_epoch()).count();
-  return api->MakeFloat(secs);
+  return api->MakeFloat(api, secs);
 }
 
 LangSlot TimeTimeMs(LangModuleApi *api, LangSlot *args, int argc) {
   if (!CheckNoArgs(api, args, argc, "time.timeMs")) {
-    return api->MakeInt(0);
+    return api->MakeInt(api, 0);
   }
   auto now = std::chrono::system_clock::now();
   auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count();
-  return api->MakeInt(static_cast<long long>(ms));
+  return api->MakeInt(api, static_cast<long long>(ms));
 }
 
 // Epoch nanoseconds (~1.7e18) fit comfortably in a full int64. The VM now
@@ -77,12 +77,12 @@ LangSlot TimeTimeMs(LangModuleApi *api, LangSlot *args, int argc) {
 // so timeNs can return the exact integer count instead of a lossy float.
 LangSlot TimeTimeNs(LangModuleApi *api, LangSlot *args, int argc) {
   if (!CheckNoArgs(api, args, argc, "time.timeNs")) {
-    return api->MakeInt(0);
+    return api->MakeInt(api, 0);
   }
   auto now = std::chrono::system_clock::now();
   long long ns =
     static_cast<long long>(std::chrono::duration_cast<std::chrono::nanoseconds>(now.time_since_epoch()).count());
-  return api->MakeInt(ns);
+  return api->MakeInt(api, ns);
 }
 
 // Timer callback for lang::EventLoop mode — called when timer expires, resumes coroutine
@@ -107,16 +107,16 @@ LangSlot TimeSleep(LangModuleApi *api, LangSlot *args, int argc) {
       CoroCompletionHub::Instance().DelTimer(ctx->handle.exchange(nullptr));
     }
     TimeAsyncContextFree(ctx);
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
 
   if (argc < 1 || (args[0].type != LANG_SLOT_INT && args[0].type != LANG_SLOT_FLOAT)) {
     api->ThrowTypedError(api, "TypeError", "sleep requires a number of seconds");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   if (argc > 1) {
     api->ThrowTypedError(api, "TypeError", "sleep takes exactly one argument");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   // SPEC fix: BOTH int and float mean SECONDS (old impl treated int as ms)
   double secs = args[0].type == LANG_SLOT_FLOAT ? args[0].value.floatVal : static_cast<double>(args[0].value.intVal);
@@ -126,11 +126,11 @@ LangSlot TimeSleep(LangModuleApi *api, LangSlot *args, int argc) {
   // path), silently turning the sleep into a no-op or a hang.
   if (!std::isfinite(secs)) {
     api->ThrowTypedError(api, "ValueError", "sleep: delay must be finite");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   if (secs < 0) {
     api->ThrowTypedError(api, "ValueError", "sleep: delay must not be negative");
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
 
   // time.sleep(0) / time.sleep(0.0) return immediately WITHOUT
@@ -138,13 +138,13 @@ LangSlot TimeSleep(LangModuleApi *api, LangSlot *args, int argc) {
   // block forever (AddTimer(0) never fires / event loop already stopped), so
   // short-circuit before CoroBlock in both main and coroutine contexts.
   if (secs == 0.0) {
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
 
   // Not in coroutine context — synchronous fallback
   if (api->Coro(api)->Frame(api) == nullptr) {
     std::this_thread::sleep_for(std::chrono::duration<double>(secs));
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
 
   // Coroutine timer path uses a uint32 millisecond timer. Sleeps longer than
@@ -180,7 +180,7 @@ LangSlot TimeSleep(LangModuleApi *api, LangSlot *args, int argc) {
         },
     });
     api->Coro(api)->CoroBlockWithCleanup(api, ctxLong, TimeCoroContextCleanup);
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   // Preserve sub-millisecond sleeps: round instead of truncating so e.g.
   // 0.5ms doesn't silently collapse to a 0ms immediate wakeup.
@@ -200,7 +200,7 @@ LangSlot TimeSleep(LangModuleApi *api, LangSlot *args, int argc) {
     // lang::EventLoop mode: use AddTimer for zero-thread overhead
     ctx->handle = CoroCompletionHub::Instance().AddTimer(delayMs, OnTimeSleepExpired, ctx);
     api->Coro(api)->CoroBlockWithAbandon(api, ctx, TimeCoroContextCleanup, TimeParkAbandon);
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
 
   // Standalone mode: submit sleep_for to thread pool
@@ -224,7 +224,7 @@ LangSlot TimeSleep(LangModuleApi *api, LangSlot *args, int argc) {
   });
 
   api->Coro(api)->CoroBlockWithCleanup(api, ctx, TimeCoroContextCleanup);
-  return api->MakeVoid();
+  return api->MakeVoid(api);
 }
 
 // Common failure message for out-of-range timestamps. Declared before
@@ -307,34 +307,34 @@ static std::string StrftimeDynamic(const char *format, const tm &lt) {
 LangSlot TimeStrftime(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 2 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "strftime requires (format: str, timestamp: num)");
-    return api->MakeString("", 0);
+    return api->MakeString(api, "", 0);
   }
   if (argc > 2) {
     api->ThrowTypedError(api, "TypeError", "strftime takes exactly two arguments");
-    return api->MakeString("", 0);
+    return api->MakeString(api, "", 0);
   }
   double tsd = GetTimestampArg(api, args, argc, 1, "strftime requires a numeric timestamp");
   time_t ts = static_cast<time_t>(tsd);
   tm lt;
   if (!ConvertLocaltime(ts, &lt)) {
     ThrowTimestampRange(api, "strftime");
-    return api->MakeString("", 0);
+    return api->MakeString(api, "", 0);
   }
   std::string out = StrftimeDynamic(args[0].value.strVal, lt);
-  return api->MakeString(out.data(), out.size());
+  return api->MakeString(api, out.data(), out.size());
 }
 
 static LangSlot MakeTimeDict(LangModuleApi *api, tm *lt) {
   LangSlot dict = api->NewContainer(api, LANG_CONTAINER_DICT);
-  api->Set(api, dict, MkStr(api, "year"), api->MakeInt(static_cast<long>(lt->tm_year + 1900)), LANG_SET_PUT);
-  api->Set(api, dict, MkStr(api, "month"), api->MakeInt(static_cast<long>(lt->tm_mon + 1)), LANG_SET_PUT);
-  api->Set(api, dict, MkStr(api, "day"), api->MakeInt(static_cast<long>(lt->tm_mday)), LANG_SET_PUT);
-  api->Set(api, dict, MkStr(api, "hour"), api->MakeInt(static_cast<long>(lt->tm_hour)), LANG_SET_PUT);
-  api->Set(api, dict, MkStr(api, "min"), api->MakeInt(static_cast<long>(lt->tm_min)), LANG_SET_PUT);
-  api->Set(api, dict, MkStr(api, "sec"), api->MakeInt(static_cast<long>(lt->tm_sec)), LANG_SET_PUT);
-  api->Set(api, dict, MkStr(api, "wday"), api->MakeInt(static_cast<long>(lt->tm_wday)), LANG_SET_PUT);
-  api->Set(api, dict, MkStr(api, "yday"), api->MakeInt(static_cast<long>(lt->tm_yday)), LANG_SET_PUT);
-  api->Set(api, dict, MkStr(api, "isdst"), api->MakeInt(static_cast<long>(lt->tm_isdst)), LANG_SET_PUT);
+  api->Set(api, dict, MkStr(api, "year"), api->MakeInt(api, static_cast<long>(lt->tm_year + 1900)), LANG_SET_PUT);
+  api->Set(api, dict, MkStr(api, "month"), api->MakeInt(api, static_cast<long>(lt->tm_mon + 1)), LANG_SET_PUT);
+  api->Set(api, dict, MkStr(api, "day"), api->MakeInt(api, static_cast<long>(lt->tm_mday)), LANG_SET_PUT);
+  api->Set(api, dict, MkStr(api, "hour"), api->MakeInt(api, static_cast<long>(lt->tm_hour)), LANG_SET_PUT);
+  api->Set(api, dict, MkStr(api, "min"), api->MakeInt(api, static_cast<long>(lt->tm_min)), LANG_SET_PUT);
+  api->Set(api, dict, MkStr(api, "sec"), api->MakeInt(api, static_cast<long>(lt->tm_sec)), LANG_SET_PUT);
+  api->Set(api, dict, MkStr(api, "wday"), api->MakeInt(api, static_cast<long>(lt->tm_wday)), LANG_SET_PUT);
+  api->Set(api, dict, MkStr(api, "yday"), api->MakeInt(api, static_cast<long>(lt->tm_yday)), LANG_SET_PUT);
+  api->Set(api, dict, MkStr(api, "isdst"), api->MakeInt(api, static_cast<long>(lt->tm_isdst)), LANG_SET_PUT);
   return dict;
 }
 
@@ -370,11 +370,11 @@ LangSlot TimeGmtime(LangModuleApi *api, LangSlot *args, int argc) {
 
 LangSlot TimeClock(LangModuleApi *api, LangSlot *args, int argc) {
   if (!CheckNoArgs(api, args, argc, "time.clock")) {
-    return api->MakeFloat(0);
+    return api->MakeFloat(api, 0);
   }
   auto now = std::chrono::steady_clock::now();
   double secs = std::chrono::duration<double>(now.time_since_epoch()).count();
-  return api->MakeFloat(secs);
+  return api->MakeFloat(api, secs);
 }
 
 // ============================================================
@@ -387,11 +387,11 @@ LangSlot TimeMonotonic(LangModuleApi *api, LangSlot *args, int argc) { return Ti
 // monotonicMs() — steady clock milliseconds as int
 LangSlot TimeMonotonicMs(LangModuleApi *api, LangSlot *args, int argc) {
   if (!CheckNoArgs(api, args, argc, "time.monotonicMs")) {
-    return api->MakeInt(0);
+    return api->MakeInt(api, 0);
   }
   auto now = std::chrono::steady_clock::now();
   auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count();
-  return api->MakeInt(static_cast<long long>(ms));
+  return api->MakeInt(api, static_cast<long long>(ms));
 }
 
 // monotonicNs() — steady clock nanoseconds as int64. Uptime nanoseconds
@@ -399,12 +399,12 @@ LangSlot TimeMonotonicMs(LangModuleApi *api, LangSlot *args, int argc) {
 // wider int64 values, so the exact integer count is safe to return.
 LangSlot TimeMonotonicNs(LangModuleApi *api, LangSlot *args, int argc) {
   if (!CheckNoArgs(api, args, argc, "time.monotonicNs")) {
-    return api->MakeInt(0);
+    return api->MakeInt(api, 0);
   }
   auto now = std::chrono::steady_clock::now();
   long long ns =
     static_cast<long long>(std::chrono::duration_cast<std::chrono::nanoseconds>(now.time_since_epoch()).count());
-  return api->MakeInt(ns);
+  return api->MakeInt(api, ns);
 }
 
 // now() — wall-clock split into {sec: int, nsec: int}
@@ -417,7 +417,7 @@ LangSlot TimeNow(LangModuleApi *api, LangSlot *args, int argc) {
   int64_t sec = total / 1000000000LL;
   int64_t nsec = total % 1000000000LL;
   LangSlot dict = api->NewContainer(api, LANG_CONTAINER_DICT);
-  api->Set(api, dict, MkStr(api, "sec"), api->MakeInt(sec), LANG_SET_PUT);
-  api->Set(api, dict, MkStr(api, "nsec"), api->MakeInt(nsec), LANG_SET_PUT);
+  api->Set(api, dict, MkStr(api, "sec"), api->MakeInt(api, sec), LANG_SET_PUT);
+  api->Set(api, dict, MkStr(api, "nsec"), api->MakeInt(api, nsec), LANG_SET_PUT);
   return dict;
 }

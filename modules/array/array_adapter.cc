@@ -21,7 +21,7 @@ static LangSlot ObjSlot(void *obj) {
 }
 
 // NUL-terminated literal or buffer to a length-carried string slot.
-static LangSlot MkStr(LangModuleApi *api, const char *s) { return api->MakeString(s, strlen(s)); }
+static LangSlot MkStr(LangModuleApi *api, const char *s) { return api->MakeString(api, s, strlen(s)); }
 
 // ============================================================
 // Internal ndarray data.
@@ -91,7 +91,7 @@ static double GetNum(LangSlot *args, int argc, int idx, double def) {
 
 static NdArray *GetSelf(LangModuleApi *api) {
   LangSlot ctxSlot =
-    api->Get(api, ObjSlot(api->Receiver(api)), api->MakeString("__ctx", strlen("__ctx")), LANG_READ_HAND_OUT);
+    api->Get(api, ObjSlot(api->Receiver(api)), api->MakeString(api, "__ctx", strlen("__ctx")), LANG_READ_HAND_OUT);
   if (ctxSlot.type != LANG_SLOT_PTR) {
     return nullptr;
   }
@@ -103,7 +103,7 @@ static NdArray *GetArrayArg(LangModuleApi *api, LangSlot slot) {
     return nullptr;
   }
   LangSlot ctxSlot =
-    api->Get(api, ObjSlot(slot.value.objVal), api->MakeString("__ctx", strlen("__ctx")), LANG_READ_HAND_OUT);
+    api->Get(api, ObjSlot(slot.value.objVal), api->MakeString(api, "__ctx", strlen("__ctx")), LANG_READ_HAND_OUT);
   if (ctxSlot.type != LANG_SLOT_PTR) {
     return nullptr;
   }
@@ -126,7 +126,7 @@ static int CountListElem(LangModuleApi *api, LangSlot *elem, void *userCtx) {
 static LangSlot MakeNdArrayObjectWithT(LangModuleApi *api, NdArray *arr, LangSlot backRef);
 
 static LangSlot MakeNdArrayObject(LangModuleApi *api, NdArray *arr) {
-  LangSlot voidSlot = api->MakeVoid();
+  LangSlot voidSlot = api->MakeVoid(api);
   return MakeNdArrayObjectWithT(api, arr, voidSlot);
 }
 
@@ -134,25 +134,25 @@ static LangSlot MakeNdArrayObjectWithT(LangModuleApi *api, NdArray *arr, LangSlo
   LangSlot obj = api->NewContainer(api, LANG_CONTAINER_NONE);
   if (obj.type != LANG_SLOT_OBJECT) {
     delete arr;
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
 
   LangSlot ctxSlot;
   ctxSlot.type = LANG_SLOT_PTR;
   ctxSlot.value.ptrVal = arr;
-  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString("__ctx", strlen("__ctx")), ctxSlot, LANG_SET_PUT);
+  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "__ctx", strlen("__ctx")), ctxSlot, LANG_SET_PUT);
 
   LangSlot shapeSlot = api->NewContainer(api, LANG_CONTAINER_LIST);
-  api->Set(api, shapeSlot, api->MakeVoid(), api->MakeInt(static_cast<int64_t>(arr->rows)), LANG_SET_APPEND);
+  api->Set(api, shapeSlot, api->MakeVoid(api), api->MakeInt(api, static_cast<int64_t>(arr->rows)), LANG_SET_APPEND);
   if (arr->ndim == 2) {
-    api->Set(api, shapeSlot, api->MakeVoid(), api->MakeInt(static_cast<int64_t>(arr->cols)), LANG_SET_APPEND);
+    api->Set(api, shapeSlot, api->MakeVoid(api), api->MakeInt(api, static_cast<int64_t>(arr->cols)), LANG_SET_APPEND);
   }
-  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString("shape", strlen("shape")), shapeSlot, LANG_SET_PUT);
-  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString("ndim", strlen("ndim")), api->MakeInt(arr->ndim),
+  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "shape", strlen("shape")), shapeSlot, LANG_SET_PUT);
+  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "ndim", strlen("ndim")), api->MakeInt(api, arr->ndim),
            LANG_SET_PUT);
-  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString("size", strlen("size")),
-           api->MakeInt(static_cast<int64_t>(arr->data.size())), LANG_SET_PUT);
-  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString("dtype", strlen("dtype")), MkStr(api, "float64"),
+  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "size", strlen("size")),
+           api->MakeInt(api, static_cast<int64_t>(arr->data.size())), LANG_SET_PUT);
+  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "dtype", strlen("dtype")), MkStr(api, "float64"),
            LANG_SET_PUT);
 
   api->RegisterObjectMethod(api, obj.value.objVal, "toList", NdArrayToList, 0, nullptr);
@@ -187,7 +187,7 @@ static LangSlot MakeNdArrayObjectWithT(LangModuleApi *api, NdArray *arr, LangSlo
 
   // .T attribute: eager transpose with involution back-reference
   if (backRef.type == LANG_SLOT_OBJECT) {
-    api->Set(api, ObjSlot(obj.value.objVal), api->MakeString("T", strlen("T")), backRef, LANG_SET_PUT);
+    api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "T", strlen("T")), backRef, LANG_SET_PUT);
   } else {
     NdArray *t = new NdArray();
     if (arr->ndim == 2) {
@@ -208,7 +208,7 @@ static LangSlot MakeNdArrayObjectWithT(LangModuleApi *api, NdArray *arr, LangSlo
       t->data = arr->data;
     }
     LangSlot tObj = MakeNdArrayObjectWithT(api, t, obj);
-    api->Set(api, ObjSlot(obj.value.objVal), api->MakeString("T", strlen("T")), tObj, LANG_SET_PUT);
+    api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "T", strlen("T")), tObj, LANG_SET_PUT);
   }
 
   return obj;
@@ -425,7 +425,7 @@ static NdArray *FromList(LangModuleApi *api, LangSlot *listSlot, std::string &er
 // msg should already carry context (e.g. "matmul: ...").
 static LangSlot Fail(LangModuleApi *api, const char *className, const std::string &msg) {
   api->ThrowTypedError(api, className, msg.c_str());
-  return api->MakeVoid();  // unreachable
+  return api->MakeVoid(api);  // unreachable
 }
 
 // Convenience wrappers by error class
@@ -883,7 +883,7 @@ static LangSlot MakeRowList(LangModuleApi *api, const NdArray *arr, size_t row) 
   LangSlot list = api->NewContainer(api, LANG_CONTAINER_LIST);
   size_t base = row * arr->cols;
   for (size_t j = 0; j < arr->cols; j++) {
-    api->Set(api, list, api->MakeVoid(), api->MakeFloat(arr->data[base + j]), LANG_SET_APPEND);
+    api->Set(api, list, api->MakeVoid(api), api->MakeFloat(api, arr->data[base + j]), LANG_SET_APPEND);
   }
   return list;
 }
@@ -899,11 +899,11 @@ LangSlot NdArrayToList(LangModuleApi *api, LangSlot *args, int argc) {
   if (self->ndim == 2) {
     for (size_t i = 0; i < self->rows; i++) {
       LangSlot row = MakeRowList(api, self, i);
-      api->Set(api, list, api->MakeVoid(), row, LANG_SET_APPEND);
+      api->Set(api, list, api->MakeVoid(api), row, LANG_SET_APPEND);
     }
   } else {
     for (size_t i = 0; i < self->rows; i++) {
-      api->Set(api, list, api->MakeVoid(), api->MakeFloat(self->data[i]), LANG_SET_APPEND);
+      api->Set(api, list, api->MakeVoid(api), api->MakeFloat(api, self->data[i]), LANG_SET_APPEND);
     }
   }
   return list;
@@ -922,7 +922,7 @@ static LangSlot DoMatmul(LangModuleApi *api, const NdArray *a, const NdArray *b,
     for (size_t i = 0; i < a->rows; i++) {
       acc += a->data[i] * b->data[i];
     }
-    return api->MakeFloat(acc);
+    return api->MakeFloat(api, acc);
   }
   if (a->ndim == 2 && b->ndim == 2) {
     if (a->cols != b->rows) {
@@ -1176,7 +1176,7 @@ LangSlot NdArrayDet(LangModuleApi *api, LangSlot *args, int argc) {
       }
     }
     if (best == 0.0) {
-      return api->MakeFloat(0.0);
+      return api->MakeFloat(api, 0.0);
     }
     if (pivot != col) {
       for (size_t j = 0; j < n; j++) {
@@ -1196,7 +1196,7 @@ LangSlot NdArrayDet(LangModuleApi *api, LangSlot *args, int argc) {
       }
     }
   }
-  return api->MakeFloat(det);
+  return api->MakeFloat(api, det);
 }
 
 // Binary elementwise ops with broadcasting:
@@ -1367,7 +1367,7 @@ LangSlot NdArraySum(LangModuleApi *api, LangSlot *args, int argc) {
   for (double v : self->data) {
     acc += v;
   }
-  return api->MakeFloat(acc);
+  return api->MakeFloat(api, acc);
 }
 
 LangSlot NdArrayMean(LangModuleApi *api, LangSlot *args, int argc) {
@@ -1381,7 +1381,7 @@ LangSlot NdArrayMean(LangModuleApi *api, LangSlot *args, int argc) {
   for (double v : self->data) {
     acc += v;
   }
-  return api->MakeFloat(acc / (double)self->data.size());
+  return api->MakeFloat(api, acc / (double)self->data.size());
 }
 
 LangSlot NdArrayMax(LangModuleApi *api, LangSlot *args, int argc) {
@@ -1394,13 +1394,13 @@ LangSlot NdArrayMax(LangModuleApi *api, LangSlot *args, int argc) {
   double best = self->data[0];
   for (double v : self->data) {
     if (std::isnan(v)) {
-      return api->MakeFloat(v);  // NaN propagates (numpy semantics)
+      return api->MakeFloat(api, v);  // NaN propagates (numpy semantics)
     }
     if (v > best) {
       best = v;
     }
   }
-  return api->MakeFloat(best);
+  return api->MakeFloat(api, best);
 }
 
 LangSlot NdArrayMin(LangModuleApi *api, LangSlot *args, int argc) {
@@ -1413,13 +1413,13 @@ LangSlot NdArrayMin(LangModuleApi *api, LangSlot *args, int argc) {
   double best = self->data[0];
   for (double v : self->data) {
     if (std::isnan(v)) {
-      return api->MakeFloat(v);  // NaN propagates (numpy semantics)
+      return api->MakeFloat(api, v);  // NaN propagates (numpy semantics)
     }
     if (v < best) {
       best = v;
     }
   }
-  return api->MakeFloat(best);
+  return api->MakeFloat(api, best);
 }
 
 LangSlot NdArrayAbs(LangModuleApi *api, LangSlot *args, int argc) {
@@ -1479,7 +1479,7 @@ LangSlot NdArrayNorm(LangModuleApi *api, LangSlot *args, int argc) {
   for (double v : self->data) {
     acc += std::pow(std::fabs(v), p);
   }
-  return api->MakeFloat(std::pow(acc, 1.0 / p));
+  return api->MakeFloat(api, std::pow(acc, 1.0 / p));
 }
 
 // trace() — sum of diagonal (square matrix)
@@ -1494,7 +1494,7 @@ LangSlot NdArrayTrace(LangModuleApi *api, LangSlot *args, int argc) {
   for (size_t i = 0; i < self->rows; i++) {
     acc += self->data[i * self->cols + i];
   }
-  return api->MakeFloat(acc);
+  return api->MakeFloat(api, acc);
 }
 
 // fill(val) — in-place fill
@@ -1509,7 +1509,7 @@ LangSlot NdArrayFill(LangModuleApi *api, LangSlot *args, int argc) {
   for (auto &x : self->data) {
     x = v;
   }
-  return api->MakeVoid();
+  return api->MakeVoid(api);
 }
 
 // flatten() — copy as 1D
@@ -1552,7 +1552,7 @@ LangSlot NdArrayAt(LangModuleApi *api, LangSlot *args, int argc) {
     if (i < 0 || (size_t)i >= self->rows) {
       return FailValue(api, "at: index out of range");
     }
-    return api->MakeFloat(self->data[(size_t)i]);
+    return api->MakeFloat(api, self->data[(size_t)i]);
   }
   // 2D: at(i, j)
   if (argc < 2 || args[1].type != LANG_SLOT_INT) {
@@ -1562,7 +1562,7 @@ LangSlot NdArrayAt(LangModuleApi *api, LangSlot *args, int argc) {
   if (i < 0 || (size_t)i >= self->rows || j < 0 || (size_t)j >= self->cols) {
     return FailValue(api, "at: index out of range");
   }
-  return api->MakeFloat(self->data[(size_t)i * self->cols + (size_t)j]);
+  return api->MakeFloat(api, self->data[(size_t)i * self->cols + (size_t)j]);
 }
 
 // set(i[, j], val) — element assignment with bounds check
@@ -1590,7 +1590,7 @@ LangSlot NdArraySet(LangModuleApi *api, LangSlot *args, int argc) {
       return FailValue(api, "set: index out of range");
     }
     self->data[(size_t)i] = toDouble(args[1]);
-    return api->MakeVoid();
+    return api->MakeVoid(api);
   }
   // 2D: set(i, j, val)
   if (argc < 3 || args[1].type != LANG_SLOT_INT) {
@@ -1602,7 +1602,7 @@ LangSlot NdArraySet(LangModuleApi *api, LangSlot *args, int argc) {
     return FailValue(api, "set: index out of range");
   }
   self->data[(size_t)i * self->cols + (size_t)j] = toDouble(args[2]);
-  return api->MakeVoid();
+  return api->MakeVoid(api);
 }
 
 // row(i) — extract row as 1D ndarray
@@ -1656,14 +1656,15 @@ LangSlot NdArrayApply(LangModuleApi *api, LangSlot *args, int argc) {
   if (self == nullptr || argc < 1 || (args[0].type != LANG_SLOT_FUNCTION && args[0].type != LANG_SLOT_PTR)) {
     return FailType(api, "apply requires a function argument");
   }
-  LangSlot fn = api->MakeFunction(api, args[0]);
+  LangSlot fn{};
+  api->MakeFunction(api, args[0], &fn);
   std::unique_ptr<NdArray> out(Clone(self));
   // A user callback can throw (TypeError from the callee, budget errors):
   // without the try/catch the clone's buffer and the function reference
   // would leak - the throw unwinds past both free points.
   try {
     for (size_t i = 0; i < out->data.size(); i++) {
-      LangSlot arg = api->MakeFloat(out->data[i]);
+      LangSlot arg = api->MakeFloat(api, out->data[i]);
       LangSlot r = api->CallFunction(api, fn, &arg, 1);
       if (r.type == LANG_SLOT_INT) {
         out->data[i] = static_cast<double>(r.value.intVal);
@@ -1684,7 +1685,7 @@ LangSlot NdArrayApply(LangModuleApi *api, LangSlot *args, int argc) {
 
 LangSlot NdArrayFinalize(LangModuleApi *api, LangSlot *args, int argc) {
   LangSlot ctxSlot =
-    api->Get(api, ObjSlot(api->Receiver(api)), api->MakeString("__ctx", strlen("__ctx")), LANG_READ_HAND_OUT);
+    api->Get(api, ObjSlot(api->Receiver(api)), api->MakeString(api, "__ctx", strlen("__ctx")), LANG_READ_HAND_OUT);
   if (ctxSlot.type == LANG_SLOT_PTR) {
     NdArray *ctx = (NdArray *)ctxSlot.value.ptrVal;
     if (ctx != nullptr) {
@@ -1692,7 +1693,7 @@ LangSlot NdArrayFinalize(LangModuleApi *api, LangSlot *args, int argc) {
     }
     LangSlot nullSlot;
     nullSlot.type = LANG_SLOT_VOID;
-    api->Set(api, ObjSlot(api->Receiver(api)), api->MakeString("__ctx", strlen("__ctx")), nullSlot, LANG_SET_PUT);
+    api->Set(api, ObjSlot(api->Receiver(api)), api->MakeString(api, "__ctx", strlen("__ctx")), nullSlot, LANG_SET_PUT);
   }
-  return api->MakeVoid();
+  return api->MakeVoid(api);
 }

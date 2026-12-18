@@ -147,5 +147,5 @@ LangSlot FsAsyncShutdownSweep(LangModuleApi *api, LangSlot *args, int argc) {
     // so drop it now. The worker keeps its own reference until completion.
     FsAsyncContextReleaseCoroRef(ctx);
   }
-  return api->MakeVoid();
+  return api->MakeVoid(api);
 }

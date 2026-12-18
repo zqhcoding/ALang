@@ -22,7 +22,7 @@ static void RegisterFlag(LangModuleApi *api, const char *name, long value) {
   LangSlot slot;
   slot.type = LANG_SLOT_INT;
   slot.value.intVal = value;
-  api->Set(api, ObjSlot(api->Module(api)), api->MakeString(name, strlen(name)), slot, LANG_SET_PUT);
+  api->Set(api, ObjSlot(api->Module(api)), api->MakeString(api, name, strlen(name)), slot, LANG_SET_PUT);
 }
 
 static const LangFunctionReg kReFunctions[] = {
