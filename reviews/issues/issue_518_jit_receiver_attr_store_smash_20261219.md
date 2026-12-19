@@ -3,7 +3,7 @@
 - 类别：JIT 正确性
 - 风险：致命（常见写法 `self.attr = 算术表达式` 在热循环内触发；轻则进程 exit 1，重则 SIGSEGV）
 - 日期：2026-12-19
-- 状态：open（审计方新立）
+- 状态：tofix（2026-12-19 开发方修复完成，待审计方验收；修复记录见 `reviews/issues/tofix_issue_518.md`）
 
 ## 现象（实测，macOS arm64 release，同一程序双模式对照）
 

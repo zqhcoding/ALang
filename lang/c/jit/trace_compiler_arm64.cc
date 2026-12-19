@@ -2048,9 +2048,10 @@ void TraceCompilerArm64::CompileStoreAttr(const IrNode &node) {
     emitter_.EmitMovRegImm64(Arm64Emitter::X9, reinterpret_cast<uint64_t>(JitStoreAttrInt));
     emitter_.EmitBlrReg(Arm64Emitter::X9);
   } else {
-    // JitStoreAttrFloat(objPtr, flatIdx, value, status)
-    // X0 = objPtr, X1 = flatIdx, D0 = value (double), X2 = status ptr. Same
-    // raw-result object operand as the int branch above.
+    // JitStoreAttrFloat(objPtr X0, flatIdx X1, value D0, recordedClassCodeIndex
+    // X2, status X3). The double value occupies D0, so the trailing integer
+    // parameters sit one slot lower than in the int variant above; X2/X3 are
+    // the class-index and status parameters of that signature.
     EmitLoadObjectArgFromRegOrSpill(Arm64Emitter::X0, objReg);
     emitter_.EmitMovRegImm64(Arm64Emitter::X1, static_cast<uint64_t>(flatIdx));
     // Value: operandB is in a D reg that may be caller-saved (spilled).
@@ -2065,8 +2066,8 @@ void TraceCompilerArm64::CompileStoreAttr(const IrNode &node) {
       // ascending) - the redo stub reads the 64 double bits back from there.
       redo.valSpillOff = 320 + static_cast<int32_t>(valDReg - Arm64Emitter::D8) * 8;
     }
-    emitter_.EmitMovRegImm64(Arm64Emitter::X3, static_cast<uint64_t>(node.runtimeFuncId));
-    emitter_.EmitAddRegRegImm(Arm64Emitter::X4, Arm64Emitter::SP, kStatusOff);
+    emitter_.EmitMovRegImm64(Arm64Emitter::X2, static_cast<uint64_t>(node.runtimeFuncId));
+    emitter_.EmitAddRegRegImm(Arm64Emitter::X3, Arm64Emitter::SP, kStatusOff);
     emitter_.EmitMovRegImm64(Arm64Emitter::X9, reinterpret_cast<uint64_t>(JitStoreAttrFloat));
     emitter_.EmitBlrReg(Arm64Emitter::X9);
   }
@@ -2074,10 +2075,13 @@ void TraceCompilerArm64::CompileStoreAttr(const IrNode &node) {
   // Status check: a failed store (out-of-range flat index or a
   // different-class receiver) must not silently drop or misdirect the write
   // - the redo stub re-arms the operands and the interpreter re-executes
-  // the store with its full semantics. Inlined-method stores (no redo exit)
-  // keep the old unchecked shape.
+  // the store with its full semantics. The helper writes a 32-bit status,
+  // so the read must be the 32-bit LDR W: a 64-bit load would fold stale
+  // stack bytes above the status field into the compare and fire the redo
+  // on successful stores. Inlined-method stores (no redo exit) keep the
+  // old unchecked shape.
   if (checkStatus) {
-    emitter_.EmitLdrRegRegImm(Arm64Emitter::X17, Arm64Emitter::SP, kStatusOff);
+    emitter_.EmitLdrWRegRegImm(Arm64Emitter::X17, Arm64Emitter::SP, kStatusOff);
     emitter_.EmitCmpRegImm(Arm64Emitter::X17, 0);
     size_t statusPatch = codeBuf_.size();
     emitter_.EmitBcond(Arm64Emitter::COND_NE, 0);
@@ -2108,6 +2112,18 @@ void TraceCompilerArm64::EmitAttrRedoStubs() {
       } else {
         emitter_.EmitMovRegReg(Arm64Emitter::X0, static_cast<Arm64Emitter::Reg>(stub.objReg));
       }
+      // The IR register holds the tag-stripped receiver (object loads strip
+      // at the load), while the replay contract re-arms a tagged slot
+      // (FromRawAdoptRef decodes the tag). Rebuild the object tag; a null
+      // receiver stays null so the re-executed store reports it itself.
+      emitter_.EmitMovRegImm64(Arm64Emitter::X17, lang::vm::Slot::kPtrMask);
+      emitter_.EmitAndRegReg(Arm64Emitter::X0, Arm64Emitter::X0, Arm64Emitter::X17);
+      emitter_.EmitCmpRegImm(Arm64Emitter::X0, 0);
+      size_t nullPatch = codeBuf_.size();
+      emitter_.EmitBcond(Arm64Emitter::COND_EQ, 0);
+      emitter_.EmitMovRegImm64(Arm64Emitter::X17, lang::vm::Slot::kTagObject);
+      emitter_.EmitOrrRegReg(Arm64Emitter::X0, Arm64Emitter::X0, Arm64Emitter::X17);
+      emitter_.PatchBcondOffset(nullPatch, static_cast<int32_t>(codeBuf_.size()));
     } else {
       emitter_.EmitMovRegImm64(Arm64Emitter::X0, 0);
     }

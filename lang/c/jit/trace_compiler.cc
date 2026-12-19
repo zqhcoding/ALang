@@ -3163,6 +3163,19 @@ void TraceCompiler::EmitAttrRedoStubs() {
       } else {
         emitter_.EmitMovRegReg(X86Emitter::RDI, static_cast<X86Emitter::Reg>(stub.objReg));
       }
+      // The IR register may hold the tag-stripped receiver (object loads
+      // strip at the load), while the replay contract re-arms a tagged slot
+      // (FromRawAdoptRef decodes the tag). Rebuild the object tag; a null
+      // receiver stays null so the re-executed store reports it itself.
+      emitter_.EmitMovRegImm64(X86Emitter::R11, lang::vm::Slot::kPtrMask);
+      emitter_.EmitAndRegReg(X86Emitter::RDI, X86Emitter::R11);
+      emitter_.EmitTestRegReg(X86Emitter::RDI, X86Emitter::RDI);
+      size_t nullPatch = emitter_.CurrentOffset() + 2;
+      emitter_.EmitJcc(0x04, 0);  // JE -> skip retag (null receiver)
+      emitter_.EmitMovRegImm64(X86Emitter::R11, lang::vm::Slot::kTagObject);
+      emitter_.EmitOrRegReg(X86Emitter::RDI, X86Emitter::R11);
+      emitter_.PatchJccOffset(nullPatch,
+                              static_cast<int32_t>(emitter_.CurrentOffset()) - static_cast<int32_t>(nullPatch) - 4);
     } else {
       emitter_.EmitMovRegImm64(X86Emitter::RDI, 0);
     }
