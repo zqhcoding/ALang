@@ -812,17 +812,24 @@ ExprPtr Parser::ParseDict() {
     return MakeDictExpr(start, end, keys, values);
   }
 
-  // Try parsing first key expression
-  ExprPtr firstKey = ParseExpr();
-  if (firstKey == nullptr) {
-    // Not a dict (could be a code block)
-    SetTokenPos(savedPos);
-    return nullptr;
+  // Try parsing first key expression (the glued-suffix spelling first: the
+  // lexer cannot tell the dict's key-value colon from the conversion-spelling
+  // colon, so the pair parser splits it)
+  ExprPtr firstKey = nullptr;
+  ExprPtr firstValue = nullptr;
+  if (!TryParseGluedDictPair(firstKey, firstValue)) {
+    firstKey = ParseExpr();
+    if (firstKey == nullptr) {
+      // Not a dict (could be a code block)
+      SetTokenPos(savedPos);
+      return nullptr;
+    }
   }
 
   // Check if next token after key is : (dict key-value separator)
   TokenConstPtr colonTok = CurrentToken();
-  if (colonTok == nullptr || colonTok->type != TokenType_Separator || colonTok->data.sp != SpId_Colon) {
+  bool gluedPair = firstValue != nullptr;
+  if (!gluedPair && (colonTok == nullptr || colonTok->type != TokenType_Separator || colonTok->data.sp != SpId_Colon)) {
     // No colon — this is a set literal {expr, expr, ...}
     Exprs elements;
     elements.emplace_back(firstKey);
@@ -852,9 +859,12 @@ ExprPtr Parser::ParseDict() {
     return MakeSetExpr(start, end, elements);
   }
 
-  // This is a dict literal. Consume : and parse value
-  RemoveToken();  // consume :
-  ExprPtr firstValue = ParseExpr();
+  // This is a dict literal. Consume : and parse value (the glued pair already
+  // carries its value expression)
+  if (!gluedPair) {
+    RemoveToken();  // consume :
+    firstValue = ParseExpr();
+  }
   if (firstValue == nullptr) {
     std::stringstream ss;
     ss << "warning: invalid dict literal, expected value after ':' ";
@@ -870,7 +880,14 @@ ExprPtr Parser::ParseDict() {
   // Parse remaining key: value pairs
   while (!Finish() && CurrentToken()->type == TokenType_Separator && CurrentToken()->data.sp == SpId_Comma) {
     RemoveToken();  // consume ,
-    ExprPtr key = ParseExpr();
+    ExprPtr key = nullptr;
+    ExprPtr val = nullptr;
+    if (TryParseGluedDictPair(key, val)) {
+      keys.emplace_back(key);
+      values.emplace_back(val);
+      continue;
+    }
+    key = ParseExpr();
     if (key == nullptr) {
       std::stringstream ss;
       ss << "warning: invalid dict literal, expected key after ',' ";
@@ -885,7 +902,7 @@ ExprPtr Parser::ParseDict() {
       FatalError(ss.str());
     }
     RemoveToken();  // consume :
-    ExprPtr val = ParseExpr();
+    val = ParseExpr();
     if (val == nullptr) {
       std::stringstream ss;
       ss << "warning: invalid dict literal, expected value after ':' ";
@@ -907,6 +924,46 @@ ExprPtr Parser::ParseDict() {
 
   TokenConstPtr end = GetToken();  // consume }
   return MakeDictExpr(start, end, keys, values);
+}
+
+bool Parser::TryParseGluedDictPair(ExprPtr &keyOut, ExprPtr &valueOut) {
+  // A glued numeric suffix in dict-key position ("{1:int}") is the key-value
+  // colon: the lexer cannot tell it apart from the conversion spelling
+  // ("5:int"), so the token swallows the separator and the pair parse would
+  // misread the entry as a set element. When the key token is a glued
+  // literal and the next token ends the element (',' or '}'), the parser
+  // splits the pair itself: the numeric part is the key and the suffix type
+  // name is the value expression, matching the spaced spelling "{1 : int}".
+  keyOut = nullptr;
+  valueOut = nullptr;
+  TokenConstPtr cur = CurrentToken();
+  if (cur == nullptr || cur->type != TokenType_Literal || !cur->gluedTypeSuffix || cur->name.empty()) {
+    return false;
+  }
+  TokenConstPtr next =
+    CurrentToken() != nullptr && TokenPos() + 1 < lexer_->Tokens().size() ? &lexer_->Tokens()[TokenPos() + 1] : nullptr;
+  if (next == nullptr || next->type != TokenType_Separator ||
+      (next->data.sp != SpId_RightBrace && next->data.sp != SpId_Comma)) {
+    return false;
+  }
+  // The suffix type name comes from the glued token's matched literal type
+  // (the lexer recorded it in data.lt; the token span text is not a stable
+  // source pointer).
+  const char *suffix = ToStr(cur->data.lt);
+  if (suffix == nullptr || *suffix == '\0') {
+    return false;
+  }
+  // The key literal keeps the numeric part's own kind: a "1.5:str" key is a
+  // float literal, not the suffix's kind.
+  Token *keyTok = new Token(*cur);
+  keyTok->gluedTypeSuffix = false;
+  bool hasDotOrExp = keyTok->name.find('.') != std::string::npos || keyTok->name.find('e') != std::string::npos ||
+                     keyTok->name.find('E') != std::string::npos;
+  keyTok->data.lt = hasDotOrExp ? LiteralId_float : LiteralId_int;
+  RemoveToken();  // consume the glued literal
+  keyOut = MakeLiteralExpr(keyTok);
+  valueOut = MakeNameExpr(suffix, cur->lineStart, cur->lineEnd);
+  return true;
 }
 
 ExprPtr Parser::ParsePrimary() {

@@ -90,6 +90,9 @@ class Parser {
   ExprPtr ParseGroupedExpr();  // Parse (expr) grouping
   ExprPtr ParseList(bool allowGrouping = false);
   ExprPtr ParseDict();
+  // Splits a glued-suffix numeric literal in dict-key position back into the
+  // key/value pair ("{1:int}" - see the definition for the shape rules).
+  bool TryParseGluedDictPair(ExprPtr &keyOut, ExprPtr &valueOut);
   ExprPtr ParsePrimary();
   ExprPtr ParseIdentifier();
   ExprPtr ParseCo();
