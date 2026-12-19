@@ -1254,7 +1254,7 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
 | 516 | 中 |resolved（2026-12-19 审计方验收通过）：8 例 FAIL_CRASH 实为 TSan runtime 报告 1 条数据竞争后终止进程（rc=139），非解释器崩溃；竞争=全模式 sweep 法证扫描 SweepLiveRawScanEmit 逐字读取模块 .data（主线程 safepoint 内）vs sysmon 线程 g_dumpRequested 原子交换（屏障外），同一数据段地址；"单跑不复现"系复现命令漏套件 env（无 AL_CO_MN=1 无 sysmon 并发）；修复=扫描函数插桩退出扩展 no_sanitize("thread")（与既有 ASan 退出同理由），8 例 workload 复跑全绿；弱引用守卫同二进制零报告；剩余 FAIL_BUDGET 为减速环境项 |
 | 517 | 高 | open（2026-12-18 开发方取证立案）：cycle 模式下容器批量滞留——记账列表 Object 包装层销毁后其原始 List 子节点经 DeferDataChildRelease 延迟释放，rc 在屏障轮 sweep 窗口内到 0 转延迟销毁，该销毁被 EndSweep drain 按 swept 集票据混淆永久跳过，rc=0 + kDestroyDeferredFlag 节点滞留且 2000 个元素单位永不释放，环判定正确但被真实外部单位保守救活、整批滞留到进程结束（实测一批 2000 环 10/10 存活、另一批健康，时序相关）；复现命令、backtrace 证据与三处修复方向见问题单；#493 按本单结论定性收口（收集器闭包边规则正确，non-issue） |
 | 518 | 致命 | **tofix（2026-12-19 开发方修复，待审计方验收）**：jit receiver store smash：编译后的 this 属性存储污染接收者槽位，整型假 TypeError、浮点 SIGSEGV（守卫 tests/jit/test_jit_receiver_attr_store.al 转绿） |
-| 519 | 高 | open（2026-12-19 审计方新立，守卫 RED）：jit exception replay：编译 trace 内方法调用抛异常时被调方副作用重放一次（守卫 tests/jit/test_jit_exception_replay_once.al RED） |
+| 519 | 高 | **tofix（2026-12-19 开发方修复，待审计方验收）**：jit exception replay：编译 trace 内方法调用抛异常时被调方副作用重放一次（帮助函数接通三态异常通道，JIT 与解释器同为恰一次 2501；守卫期望常量 5001 与发现单记录的解释器基准 2501 矛盾，待验收修正） |
 | 520 | 高 | open（2026-12-19 审计方新立，守卫 RED）：jit global rebind replay：跨协程全局重绑后 park 恢复多消费一次旧值（守卫 tests/jit/test_jit_global_rebind_across_park.al RED） |
 | 521 | 高 | open（2026-12-19 审计方新立，守卫 RED）：fs.watch 150ms 同路径合并窗口永久丢弃窗口内最后一次写入且未入 SPEC（守卫 tests/fs/test_fs_watch_merge_window.al RED；#507 验收不通过） |
 | 522 | 高 | **tofix（2026-12-19 开发方修复，待审计方验收）**：exit handler 窗口内 spawn 走已拆除调度器 SIGSEGV（守卫 tests/io/test_exit_handler_spawn_scheduler.al 转绿；SPEC 退出钩子一节补写窗口语义） |

@@ -429,6 +429,17 @@ int64_t JitCallMethodRuntime(int64_t objPtr, int64_t methodNameId, int64_t argCo
   Slot result;
   try {
     result = vm->CallFunctionAndReturn(*methodCodeIdx, moduleObject, nullptr, callArgs, Slot());
+  } catch (lang::vm::Exception &ex) {
+    // The callee was entered - the throw unwound its frames after its side
+    // effects ran, so the call is committed. Stash the exception and report
+    // the exception status: the compiled site branches to the exception
+    // stub, which resumes the interpreter past the call and re-raises with
+    // the callee's side effects executed exactly once. A plain failure
+    // status here would resume at the loop head and re-run the committed
+    // window, replaying the callee a second time.
+    StashJitException(std::move(ex));
+    *status = kJitExceptionStatus;
+    return 0;
   } catch (...) {
     *status = 1;
     return 0;
