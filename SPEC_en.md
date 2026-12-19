@@ -7655,7 +7655,7 @@ Limitation: the code table only grows. Each reload appends a new copy of the cod
 
 Semantics:
 
-- Each hook runs in an independent child coroutine, so it may await coroutines/network etc. internally (isolated from the main coroutine).
+- Each hook runs in an independent child coroutine, so it may await coroutines/network etc. internally (isolated from the main coroutine). The hook window runs after the scheduler has been torn down: coroutines spawned inside the window are driven inline by the main executor (no M:N promotion), and `wait` on them returns normally.
 - Hooks may read main-module globals (running on a mirror of the globals); by documented/tested convention hooks must not write globals.
 - Hook return values and thrown exceptions are discarded (a thrown error prints `exit handler '<name>' raised: <err>` to stderr, and later hooks still run).
 - Registering multiple hooks, or registering the same function repeatedly, runs each registration in order.

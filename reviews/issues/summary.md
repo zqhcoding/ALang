@@ -1257,7 +1257,7 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
 | 519 | 高 | open（2026-12-19 审计方新立，守卫 RED）：jit exception replay：编译 trace 内方法调用抛异常时被调方副作用重放一次（守卫 tests/jit/test_jit_exception_replay_once.al RED） |
 | 520 | 高 | open（2026-12-19 审计方新立，守卫 RED）：jit global rebind replay：跨协程全局重绑后 park 恢复多消费一次旧值（守卫 tests/jit/test_jit_global_rebind_across_park.al RED） |
 | 521 | 高 | open（2026-12-19 审计方新立，守卫 RED）：fs.watch 150ms 同路径合并窗口永久丢弃窗口内最后一次写入且未入 SPEC（守卫 tests/fs/test_fs_watch_merge_window.al RED；#507 验收不通过） |
-| 522 | 高 | open（2026-12-19 审计方新立，守卫 RED）：exit handler 窗口内 spawn 走已拆除调度器 SIGSEGV（守卫 tests/io/test_exit_handler_spawn_scheduler.al RED） |
+| 522 | 高 | **tofix（2026-12-19 开发方修复，待审计方验收）**：exit handler 窗口内 spawn 走已拆除调度器 SIGSEGV（守卫 tests/io/test_exit_handler_spawn_scheduler.al 转绿；SPEC 退出钩子一节补写窗口语义） |
 | 523 | 高 | open（2026-12-19 审计方新立，守卫 RED）：嵌套捕获环拒绝误伤同名遮蔽/隔层同名两个合法形状（守卫 tests/error/test_capture_ring_acceptance.al RED；#487 验收不通过） |
 | 524 | 高 | open（2026-12-19 审计方新立，守卫 RED）：匿名函数自引用环绕过环守卫，每次创建约 130B 进程内存线性滞留（守卫 tests/error/test_anon_capture_ring_leak_free.al RED） |
 | 525 | 中高 | open（2026-12-19 审计方新立，守卫 RED）：通道孤儿值派发给普通停靠 recv 后被取消即销毁（守卫 tests/coroutine/test_co_channel_orphan_plain_recv_cancel.al RED；#476 验收不通过） |

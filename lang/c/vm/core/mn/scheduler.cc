@@ -370,6 +370,14 @@ void VM::MnPromote() {
   if (!mnLazy_ || mnParallel_) {
     return;
   }
+  // The exit-handler window runs after MnShutdownWorkers deleted the
+  // scheduler: no workers can be started anymore, and the handler's
+  // coroutines are driven inline off the main executor's ready queue.
+  // Stay unpromoted instead of touching the torn-down scheduler (the
+  // lazy flag stays set so later spawns in the same window skip again).
+  if (sched_ == nullptr) {
+    return;
+  }
   mnLazy_ = false;
   mnWorkers_ = mnCeiling_;
   mnParallel_ = mnWorkers_ > 1;
@@ -509,6 +517,9 @@ void VM::RunFatalPanicExit() {
   sysmonActive_ = false;
   MnShutdownWorkers(false);
   RunExitHandlers();
+  HeapFrame *anchoredMain = mainCoro_.load(std::memory_order_relaxed);
+  mainCoro_ = nullptr;
+  ReleaseExitHandlerAnchor(anchoredMain);
   EmergencyReleaseAll();
   exit(1);  // an unrecovered panic kills the process with status 1
 }

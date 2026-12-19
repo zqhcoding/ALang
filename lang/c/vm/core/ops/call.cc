@@ -5007,8 +5007,10 @@ Result VM::Run(const std::vector<Argument> &args) {
   // must still come from the return value, never from reading
   // mainCoro->result after the call (the frame's slots are torn down at
   // completion regardless).
-  mainCoro_ = nullptr;  // mainCoro was freed above; the sync-partner path must not see a dangling frame
-  ReleaseExitHandlerAnchor(mainCoro);
+  // The anchor release moved below RunExitHandlers: the handler window must
+  // see the main frame anchored (the same containment contract the
+  // exit()/fault paths install), and the anchor release points stay after
+  // the handler join on every path.
   // Quiescent pipeline flush (before the scheduler dismantles): the
   // round-deferred data-child pin releases stay pinned until a barrier
   // round, so a script that ends mid-pipeline would carry its last
@@ -5060,12 +5062,16 @@ Result VM::Run(const std::vector<Argument> &args) {
   // a moment after the fault completes.
   if (unobservedFault_.load(std::memory_order_acquire)) {
     RunExitHandlers();
+    mainCoro_ = nullptr;
+    ReleaseExitHandlerAnchor(mainCoro);
     ::ReportException(unobservedFaultFile_, unobservedFaultLine_, unobservedFaultCol_, 1, unobservedFaultClass_,
                       unobservedFaultMsg_);
     EmergencyReleaseAll();
     exit(EXIT_FAILURE);
   }
   RunExitHandlers();
+  mainCoro_ = nullptr;
+  ReleaseExitHandlerAnchor(mainCoro);
   // Bytecode dump at Run END (AL_DUMP_CODE): every module's codes are loaded
   // by now, so the dump covers the full code table - the start-of-Run dump
   // only ever showed the entry module, useless for mapping a dead-object
