@@ -252,10 +252,12 @@ bool Compiler::CompileName(ExprConstPtr expr) {
   }
 
   // A named NESTED function's own name inside its own body denotes the
-  // running closure (the named-function-expression rule): a plain scope-chain
-  // read would capture the enclosing binding that holds this closure, and the
-  // closure holding itself through its upvalue is a reference cycle nothing
-  // can break. The read needs the running frame's closure identity
+  // running closure (the named-function-expression rule); an anonymous
+  // literal assigned to a simple local takes the holder as its code name, so
+  // the holder form follows the same rule. A plain scope-chain read would
+  // capture the enclosing binding that holds this closure, and the closure
+  // holding itself through its upvalue is a reference cycle nothing can
+  // break. The read needs the running frame's closure identity
   // (retainedCallable), which every entry path that can run a nested
   // function's code anchors. Local/parameter shadows and method bodies
   // resolve earlier (a method's own name goes through the class member path

@@ -154,8 +154,19 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
     }
   }
 
+  // Anonymous-function holder name: an anonymous function literal assigned
+  // to a simple local name takes the holder as its code name (consumed by
+  // the function compiler below). The body's read of the holder then
+  // denotes the running closure instead of capturing the enclosing binding,
+  // and the holder registration feeds the nested capture-cycle check.
+  if (target->type == ExprType_Name && stmt->stmt.Assign.value != nullptr &&
+      stmt->stmt.Assign.value->type == ExprType_AnonFunc) {
+    pendingAnonHolderName_ = *target->expr.Name.identifier;
+  }
+
   // Handle value first (push to stack)
   CallExprHandler(stmt->stmt.Assign.value);
+  pendingAnonHolderName_.clear();
 
   // Track class aliases: if target is a name and value is a class name (NameExpr referencing declared class)
   if (target->type == ExprType_Name && stmt->stmt.Assign.value != nullptr &&
@@ -1484,6 +1495,14 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
     // Synthetic name: codes_.size() is monotonically increasing during
     // compilation, so the name is unique across the module.
     funcName = "__anon_" + std::to_string(codes_.size());
+    if (!pendingAnonHolderName_.empty()) {
+      // The literal is the value of an assignment to a simple local name:
+      // take the holder as the code name. The body's read of the holder then
+      // denotes the running closure (the named-function rule) instead of
+      // capturing the enclosing binding - that capture would make the
+      // closure hold itself through its upvalue, an un-freeable ring.
+      funcName = pendingAnonHolderName_;
+    }
     lineno = stmt->lineStart;
     funcColStart = stmt->columnStart;
     funcColEnd = stmt->columnEnd;
@@ -1557,7 +1576,11 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
     // reserved-but-unconstructed surfaced as the downstream 17-function
     // compile SIGSEGV and the container-overflow.
     codes_.emplace_back(std::move(code));
-    if (isNestedFunction && !isAnonymous) {
+    if (isNestedFunction && (!isAnonymous || !pendingAnonHolderName_.empty())) {
+      // Named nested functions register under their own name; an anonymous
+      // literal with a holder registers under the holder name so the
+      // capture-cycle check sees the holder binding (a pair of anonymous
+      // holders capturing each other is rejected like the named forms).
       codes_[parentCodeIndex].nestedFuncDefs.emplace_back(funcName, codes_.size() - 1);
     }
     outerScopeSymbolVec_.emplace_back();

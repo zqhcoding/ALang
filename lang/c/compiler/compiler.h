@@ -1052,6 +1052,14 @@ class Compiler {
   };
   std::unordered_map<size_t, std::vector<PendingForwardCapture>> pendingForwardCapturesByCode_;
 
+  // The assignment target an anonymous function literal is being compiled
+  // for (set by the assignment compiler just before the value compiles,
+  // consumed by the function compiler). The literal takes the holder as its
+  // code name: the body's read of the holder then denotes the running
+  // closure (the named-function rule) instead of capturing the enclosing
+  // binding, which would make the closure hold itself through its upvalue.
+  std::string pendingAnonHolderName_;
+
   void ResolveForwardCapturedSlots(const std::string &name, ssize_t slotIdx) {
     auto iter = pendingForwardCapturesByCode_.find(CurrentCodeIndex());
     if (iter == pendingForwardCapturesByCode_.end() || slotIdx < 0) {
