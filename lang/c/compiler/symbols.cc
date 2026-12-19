@@ -237,6 +237,16 @@ void Compiler::PropagateFreeVar(const std::string &name, int foundDepth, ssize_t
   if (foundDepth == 0 && !captureModuleLocal) {
     return;  // Module-level variable, accessed via LoadGlobal -- no closure propagation needed
   }
+  // scopeChain[0] is the capturing code (the innermost scope compiling now);
+  // the same mapping the forward branch documents: the scope at foundDepth
+  // sits at scopeChain[scopeChain.size() - 1 - foundDepth] (depth 0 is the
+  // module code).
+  std::vector<size_t> scopeChain;
+  std::stack<size_t> tempStack = codeStack_;
+  while (!tempStack.empty()) {
+    scopeChain.push_back(tempStack.top());
+    tempStack.pop();
+  }
   for (size_t d = static_cast<size_t>(foundDepth) + 1; d < outerScopeSymbolVec_.size(); ++d) {
     auto &scope = outerScopeSymbolVec_[d];
     auto &indexMap = outerScopeSymbolIndex_[d];
@@ -259,12 +269,6 @@ void Compiler::PropagateFreeVar(const std::string &name, int foundDepth, ssize_t
       // capture. Loop-exit keeps and back-edge closes consult the name set
       // so a forward-captured binding stays live per iteration exactly like
       // a slot-logged one.
-      std::vector<size_t> scopeChain;
-      std::stack<size_t> tempStack = codeStack_;
-      while (!tempStack.empty()) {
-        scopeChain.push_back(tempStack.top());
-        tempStack.pop();
-      }
       // scopeChain[0] is the current (innermost) code; the scope at
       // foundDepth sits at scopeChain[scopeChain.size() - 1 - foundDepth]
       // (the same mapping FindForwardLocalDepth consumes as depth; depth 0
@@ -311,6 +315,13 @@ void Compiler::PropagateFreeVar(const std::string &name, int foundDepth, ssize_t
       src.index = innerIter != innerMap.end() ? static_cast<uint32_t>(innerIter->second) : 0;
     }
     sources[static_cast<size_t>(index)] = src;
+  }
+  if (symIndex >= 0 && !scopeChain.empty()) {
+    // Capture-time resolution: record which code's scope held the binding
+    // when this capture compiled. The capture-cycle check resolves captured
+    // names through these records; a later same-name definition (a shadow
+    // compiled after the capturing body) must not redefine the edge.
+    captureDefiners_[scopeChain[0]].emplace_back(name, definingCodeIndex);
   }
 }
 
@@ -527,11 +538,11 @@ bool CompilerIsCompiling() { return Compiler::IsCompiling(); }
 // cycle (two siblings referencing each other's names, a deeper chain closing
 // back, or a function capturing its own binding through extern): each member
 // holds the next through a closed upvalue, so the whole ring can never be
-// freed - functions cannot be weakly referenced, and rc-mode reclamation has
-// no cycle collector. The check resolves a captured name to the code that
-// defines its binding by walking the compile-time scope chain (the same
-// nearest-binding rule the runtime applies), builds the capture edges over
-// the just-finished code's subtree plus itself, and raises on the first
+// freed - rc-mode reclamation has no cycle collector. Capture edges come from
+// the capture-time records (which code's scope held each captured binding
+// when the capture compiled); a name captured before its binding existed
+// falls back to the check-time chain resolution. The check builds the edges
+// over the just-finished code's subtree plus itself and raises on the first
 // back edge with the ring spelled out.
 void Compiler::RejectNestedCaptureCycles(size_t selfCodeIndex, int lineno, int colStart) {
   std::vector<size_t> chain;
@@ -565,9 +576,42 @@ void Compiler::RejectNestedCaptureCycles(size_t selfCodeIndex, int lineno, int c
     }
   };
   collect(selfCodeIndex);
+  std::unordered_set<size_t> inSubtree(nodes.begin(), nodes.end());
+  // Edge target of one capture-time record: the defining code's own nested
+  // definition of the name (the function the binding held). A record whose
+  // binding is not a function definition produces no edge - only closure
+  // captures can form an un-freeable ring.
+  auto recordTarget = [&](const std::string &name, size_t defCode) -> ssize_t {
+    if (defCode >= codes_.size()) {
+      return -1;
+    }
+    for (const auto &def : codes_[defCode].nestedFuncDefs) {
+      if (def.first == name) {
+        return static_cast<ssize_t>(def.second);
+      }
+    }
+    return -1;
+  };
   std::unordered_map<size_t, std::vector<size_t>> edges;
   for (size_t x : nodes) {
+    auto defIter = captureDefiners_.find(x);
+    std::unordered_set<std::string> recorded;
+    if (defIter != captureDefiners_.end()) {
+      for (const auto &rec : defIter->second) {
+        recorded.insert(rec.first);
+        ssize_t y = recordTarget(rec.first, rec.second);
+        if (y != -1 && inSubtree.count(static_cast<size_t>(y)) > 0) {
+          edges[x].push_back(static_cast<size_t>(y));
+        }
+      }
+    }
+    // Names captured before their binding existed have no capture-time
+    // record (the binding's slot resolved later or never); resolve them
+    // against the check-time chain as before.
     for (const auto &name : codes_[x].freeVarNames) {
+      if (recorded.count(name) > 0) {
+        continue;
+      }
       ssize_t y = resolve(name);
       if (y != -1) {
         edges[x].push_back(static_cast<size_t>(y));
@@ -599,9 +643,20 @@ void Compiler::RejectNestedCaptureCycles(size_t selfCodeIndex, int lineno, int c
             path += " -> ";
           }
         }
+        // A single-name cycle is the own-name relay: a descendant reads the
+        // enclosing function's own name, and the value can only reach it
+        // through that function's closure, which therefore holds itself via
+        // its relay upvalue (the defining slot holds the closure). Name the
+        // mechanism so the message matches the real holding chain.
+        std::string mechanism = "; ";
+        if (cycle.size() == 2 && cycle[0] == cycle[1]) {
+          mechanism =
+            ": the function carries its own binding to the descendant that reads it, so its closure holds "
+            "itself through the relay upvalue; ";
+        }
         frontend::RaiseFrontendFatal(parser_->filename(), lineno, colStart, 1,
-                                     "nested function closures capture each other (" + path +
-                                       "); the closures can never be freed. Define them at module scope, or pass "
+                                     "nested function closures capture each other (" + path + ")" + mechanism +
+                                       "the closures can never be freed. Define them at module scope, or pass "
                                        "one to the other as a parameter.");
       }
       if (cit == color.end()) {

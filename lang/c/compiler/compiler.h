@@ -1052,6 +1052,15 @@ class Compiler {
   };
   std::unordered_map<size_t, std::vector<PendingForwardCapture>> pendingForwardCapturesByCode_;
 
+  // Capture-time defining code per captured name, keyed by the capturing
+  // code. The nested capture-cycle check resolves a captured name through
+  // these records instead of re-resolving it against the check-time scope
+  // chain: a same-name definition compiled AFTER the capturing body would
+  // otherwise invent capture edges that do not exist (a shadow defined later
+  // is not what the earlier capture bound). A name captured before its
+  // binding existed records here when the binding's slot resolves.
+  std::unordered_map<size_t, std::vector<std::pair<std::string, size_t>>> captureDefiners_;
+
   // The assignment target an anonymous function literal is being compiled
   // for (set by the assignment compiler just before the value compiles,
   // consumed by the function compiler). The literal takes the holder as its
@@ -1076,6 +1085,10 @@ class Compiler {
         closureCode.freeVarSources[pending[k].recordIndex] =
           CaptureSource{CaptureSourceKind::EnclosingLocal, static_cast<uint32_t>(slotIdx)};
       }
+      // The capture resolves here: record the defining code for the nested
+      // capture-cycle check (the capture compiled before the binding existed,
+      // so only this rewrite knows where it landed).
+      captureDefiners_[pending[k].closureCodeIndex].emplace_back(name, CurrentCodeIndex());
       pending.erase(pending.begin() + static_cast<ptrdiff_t>(k));
     }
     if (pending.empty()) {
