@@ -1277,4 +1277,4 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
 | 539 | 低中 | open（2026-12-19 审计方新立，守卫 RED）：字符串行尾反斜杠被拒 + 诊断列号 uint64 下溢（守卫 tests/lexer/test_string_line_continuation.al RED） |
 | 540 | 低 | open（2026-12-19 审计方新立，守卫 RED）：域授权旗标裸值绑定吞脚本路径，无入口程序落入 code-string 通道（守卫 tests/cli/test_cli_flag_value_script.al RED） |
 | 541 | 低 | open（2026-12-19 审计方新立，守卫 RED）：re/codec 对齐残留：split 吞 UTF-8 错误、group(2^32) 截断、bytes.decode 放行 F5-F7（守卫 tests/re/test_re_error_alignment.al 与 tests/codec/test_bytes_decode_utf8_table_parity.al RED） |
-| 542 | 低 | open（2026-12-19 审计方新立，守卫 RED）：copyTree 目标侧子目录创建失败归因源路径（守卫 tests/fs/test_fs_copytree_error_attribution.al RED） |
+| 542 | 低 | **tofix（2026-12-19 开发方修复，待审计方验收）**：copyTree 目标侧子目录创建失败归因源路径（create_directory 失败站点改附目标路径，与文件拷贝/符号链接两路对齐，守卫转绿） |

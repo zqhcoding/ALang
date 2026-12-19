@@ -3157,7 +3157,11 @@ static void CopyTreeWalk(CopyTreeState &st, const std::filesystem::path &src, co
       // copy behavior this walker replaces).
       std::filesystem::create_directory(to, from, mkEc);
       if (mkEc) {
-        ThrowCopyTreeError(st.api, *st.origSrc, "copyTree: failed to create a directory", mkEc.value());
+        // Target-side attribution: the destination directory is where the
+        // creation failed (read-only parent, existing non-directory), the
+        // same rule the file-copy and symlink-create paths follow.
+        ThrowFsErrnoError(st.api, "OSError", "copyTree: failed to create a directory", CopyTreePathKey(to),
+                          mkEc.value());
       }
       CopyTreeWalk(st, from, to);
       continue;
