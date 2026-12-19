@@ -1260,7 +1260,7 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
 | 522 | 高 | **tofix（2026-12-19 开发方修复，待审计方验收）**：exit handler 窗口内 spawn 走已拆除调度器 SIGSEGV（守卫 tests/io/test_exit_handler_spawn_scheduler.al 转绿；SPEC 退出钩子一节补写窗口语义） |
 | 523 | 高 | open（2026-12-19 审计方新立，守卫 RED）：嵌套捕获环拒绝误伤同名遮蔽/隔层同名两个合法形状（守卫 tests/error/test_capture_ring_acceptance.al RED；#487 验收不通过） |
 | 524 | 高 | open（2026-12-19 审计方新立，守卫 RED）：匿名函数自引用环绕过环守卫，每次创建约 130B 进程内存线性滞留（守卫 tests/error/test_anon_capture_ring_leak_free.al RED） |
-| 525 | 中高 | open（2026-12-19 审计方新立，守卫 RED）：通道孤儿值派发给普通停靠 recv 后被取消即销毁（守卫 tests/coroutine/test_co_channel_orphan_plain_recv_cancel.al RED；#476 验收不通过） |
+| 525 | 中高 | **tofix（2026-12-19 开发方修复，待审计方验收）**：通道孤儿值派发给普通停靠 recv 后被取消即销毁（ChannelDetachParked 的 recv 分支改按送达序号回填孤儿队列，与 select 拆除同纪律；守卫场景前提实测存在环境依赖——对照实验证明 r 在 cancel 前已恢复消费值，待审计方复核守卫确定性） |
 | 526 | 中高 | open（2026-12-19 审计方新立，守卫 RED）：循环体内函数定义缺前向捕获回填与逐轮重绑：运行期 NameError/跨轮错值（守卫 tests/control_flow/test_loop_function_def_capture.al RED） |
 | 527 | 中高 | open（2026-12-19 审计方新立，守卫 RED）：plain stress 调度下 yield 停泊取消被 2s 冻结阀扣住并以未捕获故障浮出（守卫 tests/coroutine/test_co_cancel_yield_park_stress.al，AL_CO_SCHED_STRESS=on 下约 50% 红） |
 | 528 | 中高 | open（2026-12-19 审计方新立，守卫 RED）：http handler req[body] 首个 NUL 截断二进制请求体（守卫 tests/http/test_http_req_body_nul.al RED） |

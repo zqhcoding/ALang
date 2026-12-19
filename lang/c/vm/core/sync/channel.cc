@@ -292,14 +292,32 @@ void VM::ChannelDetachParked(HeapFrame *hf) {
       ++it;
     }
   }
-  for (auto it = data->recvWaiters.begin(); it != data->recvWaiters.end();) {
-    if (it->hf == hf) {
-      if (it->hasValue) {
-        ChannelUnpin(it->value);
+  bool removed = true;
+  while (removed) {
+    removed = false;
+    for (auto it = data->recvWaiters.begin(); it != data->recvWaiters.end(); ++it) {
+      if (it->hf != hf) {
+        continue;
       }
-      it = data->recvWaiters.erase(it);
-    } else {
-      ++it;
+      if (it->hasValue) {
+        // A handed-off value's sending peer already completed: the value
+        // must stay receivable. Requeue it by its delivery sequence (the
+        // same contract the select teardown applies) instead of destroying
+        // it - the no-loss contract says a cancelled receiver must not eat
+        // a delivered value. The requeue dispatches to other parked
+        // receivers under the same lock, so the scan breaks and rescans
+        // instead of holding the iterator across the mutation.
+        Slot value = it->value;
+        uint64_t seq = it->deliverSeq;
+        it->value = Slot::Void();
+        it->hasValue = false;
+        data->recvWaiters.erase(it);
+        ChannelRequeueOrphanValue(this, data, value, seq);
+      } else {
+        data->recvWaiters.erase(it);
+      }
+      removed = true;
+      break;
     }
   }
 }
