@@ -357,12 +357,73 @@ void JitReplayStoreAttr(int64_t objRawSlot, int64_t valueRawSlot, int32_t isFloa
   vm->JitReplayStoreAttrFromJit(static_cast<uint64_t>(objRawSlot), static_cast<uint64_t>(valueRawSlot), isFloat);
 }
 
+// Delegate a fallback method dispatch to the interpreter's own
+// InstCallMethod: every dispatch form the flat method table does not cover
+// (native module methods, container/weak/coro/exception methods, dynamic
+// attrs) is implemented there, and duplicating it here would let the compiled
+// trace disagree with the interpreter. The operands are re-pushed in the
+// interpreter's stack layout ([obj, methodName, args...]), dispatched, and
+// the result read back. A park inside the dispatch follows the interpreter's
+// own park contract (pc rewound to the call, operands left on the stack), so
+// the re-dispatch continues exactly where the interpreter would.
+int64_t JitDelegateMethodDispatch(VM *vm, uint32_t internId, int64_t argCount, int64_t argValuesPtr, int32_t *status) {
+  auto &stack = vm->CurrentStack();
+  try {
+    // Slot::String adopts its own reference on the interned name; the dispatch
+    // pops obj + name + args off the stack on every completed path.
+    stack.PushBack(Slot::String(vm->InternString(vm->NameFromId(internId).c_str())));
+    if (argCount > 0 && argValuesPtr != 0) {
+      uint64_t *rawArgs = reinterpret_cast<uint64_t *>(argValuesPtr);
+      for (int64_t i = 0; i < argCount; ++i) {
+        stack.PushBack(Slot::FromRawAdoptRef(rawArgs[i]));
+      }
+    }
+    vm->CallMethodFromJit(static_cast<ssize_t>(argCount));
+  } catch (lang::vm::Exception &ex) {
+    // The dispatch committed its side effects before raising (the same
+    // exactly-once contract as the bytecode path): stash and report the
+    // exception status so the compiled site resumes past the call and
+    // re-raises. Leftover operand slots are reclaimed by the handler
+    // landing's stack restore (or by the unwind on an uncaught throw).
+    StashJitException(std::move(ex));
+    *status = kJitExceptionStatus;
+    return 0;
+  } catch (...) {
+    *status = 1;
+    return 0;
+  }
+  if (vm->E().coroYieldRequested_) {
+    // The dispatch parked the coroutine (rendezvous send/recv, waitGroup
+    // wait, native blocking): the interpreter rewound the traced frame's pc
+    // to the call and left the operands on the stack for the re-dispatch.
+    // Report the park status so the compiled site exits via the park stub,
+    // which keeps the trace cached and does not rewrite the pc.
+    *status = kJitParkStatus;
+    return 0;
+  }
+  if (stack.Empty()) {
+    *status = 1;
+    return 0;
+  }
+  Slot result = std::move(stack.Back());
+  stack.PopBack();
+  *status = 0;
+  // Same reference discipline as the bytecode path below: the trace gets its
+  // own adopted reference; a discarded result leaves it to the sweep.
+  Slot traceResult = Slot::FromRawAdoptRef(result.data_);
+  uint64_t raw = traceResult.data_;
+  traceResult.data_ = Slot::kTagMisc;
+  return static_cast<int64_t>(raw);
+}
+
 // JitCallMethodRuntime: called from JIT-compiled code to execute a method call.
-// Performs the method lookup and full dispatch via CallFunctionAndReturn.
-// Returns the raw Slot data_ (NaN-boxed value).
-// status: 0 = success, non-zero = failure (triggers side exit).
+// Bytecode methods dispatch through the flat method table; every other form
+// delegates to the interpreter's InstCallMethod. Returns the raw Slot data_
+// (NaN-boxed value).
+// status: 0 = success, kJitParkStatus = the dispatch parked, kJitExceptionStatus
+// = the dispatch raised (stashed exception), other non-zero = failure.
 int64_t JitCallMethodRuntime(int64_t objPtr, int64_t methodNameId, int64_t argCount, int64_t argValuesPtr,
-                             int32_t *status) {
+                             int32_t *status, int64_t resumePc) {
   VM *vm = VM::GetCurrentVmForJit();
   Object *obj = reinterpret_cast<Object *>(objPtr);
 
@@ -379,9 +440,17 @@ int64_t JitCallMethodRuntime(int64_t objPtr, int64_t methodNameId, int64_t argCo
   uint32_t internId = static_cast<uint32_t>(methodNameId);
   auto *methodCodeIdx = vm->codes()[obj->classCodeIndex].methodTableFlat.Find(internId);
   if (methodCodeIdx == nullptr) {
-    *status = 1;
-    return 0;
+    // Not a bytecode method: native module methods, builtin container/coro/
+    // exception methods and dynamic attribute callables all live outside the
+    // flat table. Delegate to the interpreter's dispatch instead of failing -
+    // a failure here would side-exit to the loop head and replay the
+    // committed window (observed as a rendezvous channel send applied twice).
+    return JitDelegateMethodDispatch(vm, internId, argCount, argValuesPtr, status);
   }
+  // The traced frame: CallFunctionAndReturn pushes callee frames above it and
+  // leaves a parked callee's continuation inside those frames, so the caller
+  // pointer must be captured before the call.
+  Frame *callerFrame = vm->E().frame_;
 
   // Get module object from the class that OWNS the method. For own and
   // same-module-inherited methods that is the receiver's class; for
@@ -442,6 +511,15 @@ int64_t JitCallMethodRuntime(int64_t objPtr, int64_t methodNameId, int64_t argCo
     return 0;
   } catch (...) {
     *status = 1;
+    return 0;
+  }
+  if (vm->E().coroYieldRequested_) {
+    // The callee parked: its frames stay pushed with its own continuation pc
+    // inside them. Point the traced frame past the call - resuming at the
+    // loop head would re-run the committed loop window when the callee
+    // completes (observed as a stale-value accumulator applied twice).
+    callerFrame->pc = static_cast<uint32_t>(resumePc);
+    *status = kJitParkStatus;
     return 0;
   }
 

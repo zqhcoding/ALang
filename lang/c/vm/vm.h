@@ -68,10 +68,14 @@
 #include "common/stable_vector.h"
 
 namespace lang {
+namespace vm {
+class VM;
+}  // namespace vm
 namespace jit {
 struct Trace;
 struct TraceRecorder;
-int64_t JitCallMethodRuntime(int64_t, int64_t, int64_t, int64_t, int32_t *);
+int64_t JitCallMethodRuntime(int64_t, int64_t, int64_t, int64_t, int32_t *, int64_t);
+int64_t JitDelegateMethodDispatch(vm::VM *, uint32_t, int64_t, int64_t, int32_t *);
 int64_t JitLoadGlobal(int64_t, int32_t *);
 int64_t JitNewObject(int64_t, int64_t, int64_t, int32_t *);
 void JitSideExitHandler(size_t, uint32_t, uint32_t, uint32_t);
@@ -1474,7 +1478,8 @@ class VM {
   // NotifyContainerRead, which raises the event alone.
   void NotifyContainerElementRead(Object *container, const Slot &key, const Slot &element);
 
-  friend int64_t lang::jit::JitCallMethodRuntime(int64_t, int64_t, int64_t, int64_t, int32_t *);
+  friend int64_t lang::jit::JitCallMethodRuntime(int64_t, int64_t, int64_t, int64_t, int32_t *, int64_t);
+  friend int64_t lang::jit::JitDelegateMethodDispatch(lang::vm::VM *, uint32_t, int64_t, int64_t, int32_t *);
   friend int64_t lang::jit::JitLoadGlobal(int64_t, int32_t *);
   friend int64_t lang::jit::JitNewObject(int64_t, int64_t, int64_t, int32_t *);
   friend void lang::jit::JitSideExitHandler(size_t, uint32_t, uint32_t, uint32_t);
@@ -2438,6 +2443,15 @@ class VM {
   // resolve the scheduler through it: module threads that never ran a slice
   // (work queues) resolve to null and their wait points are no-ops.
   static thread_local VM *t_boundVm;
+
+  // JIT fallback dispatch entry: runs the interpreter's own method dispatch
+  // over the operand layout [obj, methodName, args...] already on the current
+  // stack (the fallback helper re-pushed them). Exposes InstCallMethod's
+  // dispatch to the fallback helper without widening the instruction-handler
+  // surface; native module methods, builtin container/coro/exception methods
+  // and dynamic attribute callables all resolve here exactly as they do in
+  // the interpreter.
+  void CallMethodFromJit(ssize_t argsSize) { InstCallMethod(argsSize); }
 
   // Native wait-point protocol (see native_wait.h and the LangModuleApi
   // BeginNativeWait/EndNativeWait surface) - free functions defined in

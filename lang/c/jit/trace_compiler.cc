@@ -1668,7 +1668,15 @@ void TraceCompiler::CompileCallMethodRuntime(const IrNode &node, IrRef result) {
   // ≡ 8 (mod 16) so the call target's rsp stays 16-byte aligned (the 9 pushes
   // above already reduced rsp by 72 ≡ 8 mod 16).
   uint32_t argCount = node.localIndex;
-  uint32_t reserved = 0x30 + argCount * 8;
+  // Win64 needs two stack slots (status at 0x20, resumePc at 0x28) before the
+  // argv buffer at 0x30; SysV fits everything in registers. The reserved amount
+  // is kept at 8 (mod 16) so the call target's rsp stays 16-byte aligned (the
+  // 9 pushes above already reduced rsp by 72, i.e. 8 mod 16).
+  uint32_t argvBase = 0x28;
+#ifdef _WIN32
+  argvBase = 0x30;
+#endif
+  uint32_t reserved = argvBase + argCount * 8;
   if (reserved % 16 == 0) {
     reserved += 8;
   }
@@ -1733,10 +1741,10 @@ void TraceCompiler::CompileCallMethodRuntime(const IrNode &node, IrRef result) {
 #endif
 
   // Spill each argument value to the argv buffer as a raw NaN-boxed Slot
-  // data_ value at [rsp + 0x28 + i*8].
+  // data_ value at [rsp + argvBase + i*8].
   for (size_t i = 0; i < node.argRefs.size(); ++i) {
     const IrRef &arg = node.argRefs[i];
-    int32_t argOff = 0x28 + static_cast<int32_t>(i) * 8;
+    int32_t argOff = static_cast<int32_t>(argvBase) + static_cast<int32_t>(i) * 8;
     if (arg.type == IR_FLOAT) {
       X86Emitter::XmmReg xmm = GetXmmReg(arg);
       EmitMovsdMemXmm(X86Emitter::RSP, argOff, xmm);
@@ -1789,17 +1797,23 @@ void TraceCompiler::CompileCallMethodRuntime(const IrNode &node, IrRef result) {
 
   // Set up remaining call arguments. The status slot at [rsp+0x20] is separate
   // from the result slot, so the status stays readable after the call.
+  // resumePc = the call's post-call pc (6th helper argument): the park path
+  // points the traced frame there so the interpreter continues after the call
+  // instead of replaying the committed loop-head window.
 #ifdef _WIN32
   emitter_.EmitMovRegImm64(X86Emitter::RDX, static_cast<uint64_t>(node.constIntVal));
   emitter_.EmitMovRegImm32(X86Emitter::R8, argCount);
-  emitter_.EmitLeaRegRegImm8(X86Emitter::R9, X86Emitter::RSP, 0x28);  // argValuesPtr
+  emitter_.EmitLeaRegRegImm8(X86Emitter::R9, X86Emitter::RSP, static_cast<int32_t>(argvBase));  // argValuesPtr
   emitter_.EmitLeaRegRegImm8(X86Emitter::R10, X86Emitter::RSP, 0x20);
   emitter_.EmitMovMemReg(X86Emitter::RSP, 0x20, X86Emitter::R10);
+  emitter_.EmitMovRegImm32(X86Emitter::R10, static_cast<uint32_t>(node.srcPc + 1));
+  emitter_.EmitMovMemReg(X86Emitter::RSP, 0x28, X86Emitter::R10);
 #else
   emitter_.EmitMovRegImm64(X86Emitter::RSI, static_cast<uint64_t>(node.constIntVal));
   emitter_.EmitMovRegImm32(X86Emitter::RDX, argCount);
-  emitter_.EmitLeaRegRegImm8(X86Emitter::RCX, X86Emitter::RSP, 0x28);  // argValuesPtr
-  emitter_.EmitLeaRegRegImm8(X86Emitter::R8, X86Emitter::RSP, 0x20);   // status
+  emitter_.EmitLeaRegRegImm8(X86Emitter::RCX, X86Emitter::RSP, 0x28);               // argValuesPtr
+  emitter_.EmitLeaRegRegImm8(X86Emitter::R8, X86Emitter::RSP, 0x20);                // status
+  emitter_.EmitMovRegImm32(X86Emitter::R9, static_cast<uint32_t>(node.srcPc + 1));  // resumePc
 #endif
   emitter_.EmitMovRegImm64(X86Emitter::RAX, reinterpret_cast<uint64_t>(JitCallMethodRuntime));
   emitter_.EmitCallReg(X86Emitter::RAX);

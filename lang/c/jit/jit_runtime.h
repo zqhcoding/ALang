@@ -167,8 +167,20 @@ struct JitMethodResult {
   int64_t slotData;
 };
 
+// Fallback method call: full dispatch. Bytecode methods run through the flat
+// method table; every other form (native module methods, container/weak/coro/
+// exception methods, dynamic attrs) delegates to the interpreter's own
+// dispatch with the operands re-pushed on the interpreter stack, so the
+// fallback and the interpreter agree on every method shape. Returns the raw
+// Slot data_ (NaN-boxed value).
+// status: 0 = success, kJitParkStatus = the dispatch parked (resume the
+// interpreter per the park contract), kJitExceptionStatus = the dispatch
+// raised (stashed exception), other non-zero = failure (guard exit).
+// resumePc = the traced frame's post-call pc: the park path points the traced
+// frame there so the interpreter continues after the call instead of
+// replaying the committed loop-head window.
 int64_t JitCallMethodRuntime(int64_t objPtr, int64_t methodNameId, int64_t argCount, int64_t argValuesPtr,
-                             int32_t *status);
+                             int32_t *status, int64_t resumePc);
 
 int64_t JitLoadGlobal(int64_t symIdx, int32_t *status);
 

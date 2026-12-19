@@ -1903,7 +1903,7 @@ bool TraceRecorder::RecordInstructionImpl(const InstCall &inst, ssize_t offset) 
         if (recordedTrue) {
           EmitGuardCmpInt(localRef, constRef, cmpOp, jumpTarget);
         } else {
-          EmitGuardCmpInt(localRef, constRef, InvertIrCmpInt(cmpOp), startPc_);
+          EmitGuardCmpInt(localRef, constRef, InvertIrCmpInt(cmpOp), currentPc_);
         }
         // Same continuity contract as the numeric branches below.
         if (!recordedTrue) {
@@ -1942,7 +1942,7 @@ bool TraceRecorder::RecordInstructionImpl(const InstCall &inst, ssize_t offset) 
         if (recordedTrue) {
           EmitGuardCmpInt(localRef, constRef, cmpOp, jumpTarget);
         } else {
-          EmitGuardCmpInt(localRef, constRef, InvertIrCmpInt(cmpOp), startPc_);
+          EmitGuardCmpInt(localRef, constRef, InvertIrCmpInt(cmpOp), currentPc_);
         }
         // The recording followed the jump when the compare was false at
         // record time: the next recorded instruction must land on the jump
@@ -1969,7 +1969,7 @@ bool TraceRecorder::RecordInstructionImpl(const InstCall &inst, ssize_t offset) 
         if (recordedTrue) {
           EmitGuardCmpFloat(localRef, constRef, cmpOp, jumpTarget);
         } else {
-          EmitGuardCmpFloat(localRef, constRef, InvertIrCmpFloat(cmpOp), startPc_);
+          EmitGuardCmpFloat(localRef, constRef, InvertIrCmpFloat(cmpOp), currentPc_);
         }
         // Same continuity contract as the int branch above.
         if (!recordedTrue) {
@@ -2031,7 +2031,7 @@ bool TraceRecorder::RecordInstructionImpl(const InstCall &inst, ssize_t offset) 
         if (recordedTrue) {
           EmitGuardCmpInt(aRef, bRef, cmpOp, jumpTarget);
         } else {
-          EmitGuardCmpInt(aRef, bRef, InvertIrCmpInt(cmpOp), startPc_);
+          EmitGuardCmpInt(aRef, bRef, InvertIrCmpInt(cmpOp), currentPc_);
         }
         // Same continuity contract as the fused local-const compare.
         if (!recordedTrue) {
@@ -2050,7 +2050,7 @@ bool TraceRecorder::RecordInstructionImpl(const InstCall &inst, ssize_t offset) 
         if (recordedTrue) {
           EmitGuardCmpFloat(aRef, bRef, cmpOp, jumpTarget);
         } else {
-          EmitGuardCmpFloat(aRef, bRef, InvertIrCmpFloat(cmpOp), startPc_);
+          EmitGuardCmpFloat(aRef, bRef, InvertIrCmpFloat(cmpOp), currentPc_);
         }
         // Same continuity contract as the int branch above.
         if (!recordedTrue) {

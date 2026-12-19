@@ -1291,8 +1291,12 @@ void TraceCompilerArm64::CompileCallRuntime(const IrNode &node) {
 void TraceCompilerArm64::CompileCallMethodRuntime(const IrNode &node, IrRef result) {
   EmitSaveCallerSavedRegs();
 
-  // JitCallMethodRuntime(objPtr, methodNameId, argCount, argValuesPtr, status)
-  // AAPCS64: X0=objPtr, X1=methodNameId, X2=argCount, X3=argValuesPtr, X4=status
+  // JitCallMethodRuntime(objPtr, methodNameId, argCount, argValuesPtr, status,
+  // resumePc)
+  // AAPCS64: X0=objPtr, X1=methodNameId, X2=argCount, X3=argValuesPtr, X4=status,
+  // X5=resumePc (the call's post-call pc: the park path points the traced
+  // frame there so the interpreter continues after the call instead of
+  // replaying the committed loop-head window).
   //
   // methodNameId = node.constIntVal (intern id), argCount = node.localIndex.
   // After EmitSaveCallerSavedRegs the live caller-saved values (X0-X15, X18,
@@ -1361,8 +1365,9 @@ void TraceCompilerArm64::CompileCallMethodRuntime(const IrNode &node, IrRef resu
     }
   }
 
-  emitter_.EmitAddRegRegImm(Arm64Emitter::X3, Arm64Emitter::SP, kArgsBufBase);  // argValuesPtr
-  emitter_.EmitAddRegRegImm(Arm64Emitter::X4, Arm64Emitter::SP, kStatusOff);    // status
+  emitter_.EmitAddRegRegImm(Arm64Emitter::X3, Arm64Emitter::SP, kArgsBufBase);        // argValuesPtr
+  emitter_.EmitAddRegRegImm(Arm64Emitter::X4, Arm64Emitter::SP, kStatusOff);          // status
+  emitter_.EmitMovRegImm64(Arm64Emitter::X5, static_cast<uint64_t>(node.srcPc + 1));  // resumePc
   emitter_.EmitMovRegImm64(Arm64Emitter::X9, reinterpret_cast<uint64_t>(JitCallMethodRuntime));
   emitter_.EmitBlrReg(Arm64Emitter::X9);
 
