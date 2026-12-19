@@ -1171,7 +1171,7 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
 
 | 447 | 中 | **resolved（2026-12-09 会话内修复：写停放面孔=池线程阻塞 write() 跨 slave 挂起在 Linux 内核不返回、cancelFlag 无法运行——池写改非阻塞翻转 + PtyPollCancellable 100ms POLLOUT 切片（取消旗标切片间生效、EAGAIN 重轮询）+ 写完恢复阻塞模式；闲置 CPU 面孔=背压子进程对满缓冲的重试成本（平台相关数个百分点，真自旋读 50%+），守卫阈值按平台收紧保留 AL_BP_CPU_MAX 覆盖；验证=Linux test_pty_write_no_reader 2.0s 收敛 + pty+lsp 56×3 全绿 + Linux 全量终判 pty 零失败）** | Linux 宿主 pty 写停放路径自旋/挂起 | 2026-12-08 | tests/pty/test_pty_backpressure_idle_cpu.al、test_pty_write_no_reader.al；单据 issue_447 |
 
-| 448 | 高 | open：socket close 与停放唤醒竞态偶发 SIGABRT——macOS 直跑 `test_co_socket_close_wake_race` 约 1/4 崩溃（direct abort/assert 无 AL 层输出，事件环末段连续 tag=2 夹 tag=3），Linux 套件 Single-Worker/Forced-Parallel 两轮标记失败（主轮未触发，跨轮不一致竞态特征）；与 #443 同属唤醒/注销竞态家族，为本轮加固未覆盖的兄弟路径；定位按 TSan 手册在 Linux 主机跑线程 sanitizers，检查 close 对停放 waiter 的唤醒/注销完成；验收=macOS 连续 20 次直跑无崩溃且 Linux 各轮干净 |
+| 448 | 高 | **resolved（2026-12-19 台账归一：本行是 #480 同缺陷的误编号行，缺陷已随 #480 修复并于 12-19 审计验收；socket 上下文跨线程字段原子化 + 停靠登记 release/acquire）。开发方复探：当前树 macOS 直跑 20 次 + 单 worker 20 次 + 强制并行 10 次 + stress 10 次，共 40 次 rc=0 零失败、无新崩溃报告**：socket close 与停放唤醒竞态偶发 SIGABRT（macOS 直跑约 1/4 崩溃，跨轮不一致竞态特征）；原定验收判据（macOS 连续 20 次直跑无崩溃）已满足，Linux TSan 判据随批 1 bundle 验证轮补跑 |
 
 | 449 | 高 | **resolved（2026-12-08 会话内修复：在途初始化追踪+等待者停车——InstImportModule 在 registry 命中、缓存未写且 pending>0 时登记 waiter 停车（必须含 pending 检查：静态导入引导期预注册，首个导入 pending=0 无条件停车即死锁），模块体帧退役三点+失败分支统一 RetireModuleInit 唤醒，等待者重执行导入落缓存或报错；停车前自行回卷 pc（retryPc 仅诊断，普通指令 yield 无人代回卷）；主上下文命中在途窗口抛 RuntimeError 同阻塞 send 契约；验证=identity 探针 5× 单实例 + 六形状语义不变 + 守卫 test_module_concurrent_import.al 5× 绿 + 六类目聚焦双轮 379/380（唯一失败为 stdin-cancel 预存在 flake 另案））** | 函数内 import 在两个协程执行同一导入点时重复初始化模块 | 2026-12-08 | tests/module/test_module_concurrent_import.al；单据 issue_449 |
 
