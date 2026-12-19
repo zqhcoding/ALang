@@ -1714,10 +1714,10 @@ LangSlot NdArrayApply(LangModuleApi *api, void *data, const LangSlot *args, int 
     return FailType(api, "apply requires a function argument");
   }
   LangSlot fn{};
-  api->MakeFunction(api, args[0], &fn);
+  api->Retain(api, args[0], &fn);
   std::unique_ptr<NdArray> out(Clone(self));
   // A user callback failure (TypeError from the callee, budget errors) no
-  // longer crosses the boundary as a C++ exception: the nested CallFunction
+  // longer crosses the boundary as a C++ exception: the nested Call
   // reports it as the current call's pending error, which apply reads here
   // (the read consumes the report) and re-reports so the VM raises it at the
   // outer boundary with the original type and message - FailType would mask
@@ -1727,7 +1727,7 @@ LangSlot NdArrayApply(LangModuleApi *api, void *data, const LangSlot *args, int 
   bool callbackFailed = false;
   for (size_t i = 0; i < out->data.size(); i++) {
     LangSlot arg = api->MakeFloat(api, out->data[i]);
-    LangSlot r = api->CallFunction(api, fn, &arg, 1);
+    LangSlot r = api->Call(api, fn, &arg, 1);
     if (api->PendingError(api, &info)) {
       callbackFailed = true;
       break;
@@ -1737,11 +1737,11 @@ LangSlot NdArrayApply(LangModuleApi *api, void *data, const LangSlot *args, int 
     } else if (r.type == LANG_SLOT_FLOAT) {
       out->data[i] = r.value.floatVal;
     } else {
-      api->FreeFunction(api, fn);
+      api->Release(api, fn);
       return FailType(api, "apply: function must return a number");
     }
   }
-  api->FreeFunction(api, fn);
+  api->Release(api, fn);
   if (callbackFailed) {
     RaiseErrEx(api, info.typeName, info.msg, info.attrNames, info.attrValues, info.attrCount);
   }

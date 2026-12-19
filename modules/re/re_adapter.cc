@@ -302,7 +302,7 @@ static LangSlot BuildMatchObject(LangModuleApi *api, StrView text, pcre2_match_d
   // non-consuming sink; a consuming Set store would release a handout pin nobody took and
   // drift the regex refcount toward a premature free.
   if (srcRegex.type == LANG_SLOT_OBJECT) {
-    api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "re", strlen("re")), srcRegex, LANG_SET_BORROW);
+    api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "re", strlen("re")), srcRegex, LANG_SET_PUT);
   }
 
   // Store group count
@@ -1338,7 +1338,7 @@ LangSlot ReRegexFindAll(LangModuleApi *api, void *data, const LangSlot *args, in
 
 // Compiled-regex lazy findIter. Same state as the module-level version, plus
 // the source regex object for m.re back-references. The regex is pinned via
-// RetainObject for the iterator's lifetime: nativeCtx must not rely on GC
+// Retain for the iterator's lifetime: nativeCtx must not rely on GC
 // reachability (the NewIterator contract), and between next() calls the
 // only owners may be user locals that can go out of scope.
 struct ReRegexFindIterCtx {
@@ -1386,7 +1386,10 @@ static void ReRegexFindIterDestroy(LangModuleApi *api, void *userCtx) {
     pcre2_code_free(c->re);
   }
   if (c->regexObj != nullptr) {
-    api->ReleaseObject(api, c->regexObj);
+    LangSlot selfSlot;
+    selfSlot.type = LANG_SLOT_OBJECT;
+    selfSlot.value.objVal = c->regexObj;
+    api->Release(api, selfSlot);
   }
   free(c->text);
   delete c;
@@ -1416,8 +1419,12 @@ LangSlot ReRegexFindIter(LangModuleApi *api, void *data, const LangSlot *args, i
 
   // Pin the source regex for the iterator's lifetime (released in
   // ReRegexFindIterDestroy): the iterator ctx stores a raw pointer, and
-  // nothing else guarantees the regex outlives the lazy iteration.
-  api->RetainObject(api, regexObj);
+  // nothing else guarantees the regex outlives the lazy iteration. Retain
+  // adds its own reference to the raw receiver borrow.
+  LangSlot retainSlot;
+  retainSlot.type = LANG_SLOT_OBJECT;
+  retainSlot.value.objVal = regexObj;
+  api->Retain(api, retainSlot, nullptr);
 
   auto *ctx = new ReRegexFindIterCtx();
   ctx->api = api;

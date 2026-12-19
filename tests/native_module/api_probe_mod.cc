@@ -14,13 +14,13 @@
 //   raise_plain      -> RaiseError no typeName               (plain RuntimeError)
 //   raise_typed      -> RaiseError "ProbeError"              (typed, MRO matching)
 //   raise_ex         -> RaiseError with INT/FLOAT/STR extAttrs
-//   call_cb          -> MakeFunction + CallFunction(x2) + FreeFunction (retainer set)
-//   cb_into_gc_churn -> CallFunction into an ALang callback that allocates heavily
-//   hold_object      -> MakeObject + RetainObject, parked in a static (GC survival)
-//   release_held     -> ReleaseObject the parked object and return it
+//   call_cb          -> Retain + Call(x2) + Release (borrow model)
+//   cb_into_gc_churn -> Call into an ALang callback that allocates heavily
+//   hold_object      -> NewContainer + Retain, parked in a static (GC survival)
+//   release_held     -> Release the parked object and return it
 //   held_attr        -> read .tag of the parked object
 //   yield_probe      -> CoroBlock + posted-callback resume, returns MakeInt(777)
-//   call_yielder     -> CallFunction(args[0]); the callback calls yield_probe
+//   call_yielder     -> Call(args[0]); the callback calls yield_probe
 //                       nested inside a native call -> VM must reject (RuntimeError)
 //   make_iter        -> NewIterator with a destroy-once counter
 //   iter_destroyed   -> MakeInt(destroy count)
@@ -89,7 +89,7 @@ static void IterDestroy(LangModuleApi *, void *ctx) {
   g_iterDestroys += 1;
 }
 
-// Object parked via RetainObject across GC churn.
+// Object parked via Retain across GC churn.
 static void *g_heldObject = nullptr;
 
 struct YieldCtx {
@@ -118,9 +118,11 @@ static LangSlot ProbeStructSizesMatch(LangModuleApi *api, void *, const LangSlot
   return api->MakeBool(api, coreOk && coroOk && debugOk && vmOk && loopOk ? 1 : 0);
 }
 
-// Returning args[i] directly is forbidden by the module contract. The VM documents a
-// pointer-identity defense for objects returned verbatim; these probes check
-// whether string/bytes/function arg slots survive the same round trip.
+// Returning args[i] directly is legal under the borrow model: object/iterator/
+// function slots are call-scope borrows the VM self-references in the return
+// conversion, and string/bytes staging is consumed exactly once behind a
+// by-pointer release guard. These probes pin the round trip for string/bytes/
+// function arg slots.
 static LangSlot ProbeRetArgString(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   (void)api;
   if (argc < 1) {
@@ -260,34 +262,34 @@ static LangSlot ProbeCallCb(LangModuleApi *api, void *data, const LangSlot *args
     return api->MakeVoid(api);
   }
   LangSlot fn{};
-  api->MakeFunction(api, args[0], &fn);
+  api->Retain(api, args[0], &fn);
   int64_t sum = 0;
   for (int i = 1; i <= 2; ++i) {
     LangSlot arg;
     arg.type = LANG_SLOT_INT;
     arg.value.intVal = i;
-    LangSlot r = api->CallFunction(api, fn, &arg, 1);
+    LangSlot r = api->Call(api, fn, &arg, 1);
     if (r.type == LANG_SLOT_INT) {
       sum += r.value.intVal;
     }
   }
-  api->FreeFunction(api, fn);
+  api->Release(api, fn);
   return api->MakeInt(api, sum);
 }
 
 // Calls the ALang callback; the callback allocates a large string so the
-// CallFunction result (auto-retained) crosses GC churn before transfer.
+// Call result (scope borrow) crosses GC churn before transfer.
 static LangSlot ProbeCbIntoGcChurn(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_FUNCTION) {
     return api->MakeVoid(api);
   }
   LangSlot fn{};
-  api->MakeFunction(api, args[0], &fn);
+  api->Retain(api, args[0], &fn);
   LangSlot arg;
   arg.type = LANG_SLOT_INT;
   arg.value.intVal = 5000;
-  LangSlot r = api->CallFunction(api, fn, &arg, 1);
-  api->FreeFunction(api, fn);
+  LangSlot r = api->Call(api, fn, &arg, 1);
+  api->Release(api, fn);
   return r;
 }
 
@@ -297,10 +299,10 @@ static LangSlot ProbeCbIntoGcChurn(LangModuleApi *api, void *data, const LangSlo
 // with an unref, so a borrow-returning hit path would consume the cache's
 // own unit and free the cached namespace (the second on-demand load crash).
 // callModuleSameArray(cb) -- calls another module's function through
-// CallModuleFunction passing THE SAME argument array twice. The call path
-// consumes its argument slots at call end, so CallModuleFunction must hand
-// deep copies: the caller's array (built from Make* slots) stays intact
-// and reusable. Returns 1 when both calls produced the expected result.
+// Call passing THE SAME argument array twice. Under the borrow model the
+// call takes its own references and the caller's array (built from a raw
+// literal slot) stays intact and reusable. Returns 1 when both calls
+// produced the expected result.
 static LangSlot ProbeCallModuleSameArray(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   (void)args;
   (void)argc;
@@ -309,16 +311,18 @@ static LangSlot ProbeCallModuleSameArray(LangModuleApi *api, void *data, const L
   strArg.value.strVal = "41";
   strArg.strLen = 2;
   LangSlot callArgs[1] = {strArg};
-  LangSlot r1 = api->CallModuleFunction(api, "json", "parse", callArgs, 1);
-  LangSlot r2 = api->CallModuleFunction(api, "json", "parse", callArgs, 1);
+  LangSlot parseFn{};
+  api->GetExport(api, "json", "parse", &parseFn);
+  LangSlot r1 = api->Call(api, parseFn, callArgs, 1);
+  LangSlot r2 = api->Call(api, parseFn, callArgs, 1);
   int ok = r1.type == LANG_SLOT_INT && r2.type == LANG_SLOT_INT && r1.value.intVal == 41 && r2.value.intVal == 41;
   return api->MakeInt(api, ok ? 1 : 0);
 }
 
-// freeFunctionAfterSetAttr(cb) -- makes a function ref, SetAttrs it onto an
-// object (the storing conversion consumes the ref), then FreeFunctions the
-// same ref slot. The second release must be skipped (freed-set guard), not
-// a double delete.
+// freeFunctionAfterSetAttr(cb) -- stores a function slot onto an object
+// (the store takes its own reference; the caller's slot is a borrow), then
+// Releases the borrow twice. The slot carries no module reference, so both
+// releases are safe no-ops - never a double delete.
 static LangSlot ProbeFreeFunctionAfterSetAttr(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   (void)args;
   (void)argc;
@@ -328,8 +332,8 @@ static LangSlot ProbeFreeFunctionAfterSetAttr(LangModuleApi *api, void *data, co
   }
   LangSlot obj = api->NewContainer(api, LANG_CONTAINER_NONE);
   api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "cb", strlen("cb")), args[0], LANG_SET_PUT);
-  api->FreeFunction(api, args[0]);
-  api->FreeFunction(api, args[0]);
+  api->Release(api, args[0]);
+  api->Release(api, args[0]);
   return api->MakeVoid(api);
 }
 
@@ -338,8 +342,11 @@ static LangSlot ProbeEnsureModule(LangModuleApi *api, void *data, const LangSlot
     RaiseErr(api, "TypeError", "ensureModule requires a module name string");
     return api->MakeVoid(api);
   }
-  api->EnsureNativeModuleLoaded(api, args[0].value.strVal);
-  return api->MakeVoid(api);
+  // The on-demand load now lives in GetExport; loading without naming an
+  // export is spelled as looking up any known function of the module.
+  LangSlot fn{};
+  LangStatus st = api->GetExport(api, args[0].value.strVal, "parse", &fn);
+  return api->MakeInt(api, st == LANG_OK ? 1 : 0);
 }
 
 // listReadSum(l) -- walks the caller's list the way a native module does,
@@ -379,24 +386,30 @@ static LangSlot ProbeListIterChild(LangModuleApi *api, void *data, const LangSlo
     return api->MakeVoid(api);
   }
   LangSlot found = api->MakeVoid(api);
+  LangSlot retained{};
   LangSlot iterSlot9 = api->Iter(api, args[0], LANG_READ_HAND_OUT);
   LangSlot iterKey9{};
   iterKey9.type = LANG_SLOT_VOID;
   LangSlot iterVal9{};
   iterVal9.type = LANG_SLOT_VOID;
   while (api->Next(api, iterSlot9, &iterKey9, &iterVal9)) {
-    if ([](LangModuleApi *cbApi, LangSlot *elem, void *ctx) {
+    if ([&](LangModuleApi *cbApi, LangSlot *elem, void *ctx) {
           if (elem->type != LANG_SLOT_OBJECT) {
             return 0;
           }
-          LangSlot *out = static_cast<LangSlot *>(ctx);
-          cbApi->RetainObject(cbApi, elem->value.objVal);
-          *out = *elem;
+          // A real module-owned reference keeps the object alive through the
+          // rest of the walk; released below before the hand-back (the
+          // returned slot's conversion takes its own reference).
+          cbApi->Retain(cbApi, *elem, &retained);
+          *static_cast<LangSlot *>(ctx) = *elem;
           return 1;
         }(api, &iterVal9, &found) != 0) {
       break;
     }
   };
+  if (retained.type == LANG_SLOT_OBJECT) {
+    api->Release(api, retained);
+  }
   return found;
 }
 
@@ -415,25 +428,29 @@ static LangSlot ProbeDictIterChild(LangModuleApi *api, void *data, const LangSlo
   DictChildSearch search;
   search.wanted = args[1].value.strVal;
   search.found = api->MakeVoid(api);
+  LangSlot retained{};
   LangSlot iterSlot10 = api->Iter(api, args[0], LANG_READ_HAND_OUT);
   LangSlot iterKey10{};
   iterKey10.type = LANG_SLOT_VOID;
   LangSlot iterVal10{};
   iterVal10.type = LANG_SLOT_VOID;
   while (api->Next(api, iterSlot10, &iterKey10, &iterVal10)) {
-    if ([](LangModuleApi *cbApi, LangSlot *key, LangSlot *val, void *ctx) {
+    if ([&](LangModuleApi *cbApi, LangSlot *key, LangSlot *val, void *ctx) {
           auto *search = static_cast<DictChildSearch *>(ctx);
           if (search->found.type != LANG_SLOT_VOID || val->type != LANG_SLOT_OBJECT || key->type != LANG_SLOT_STRING ||
               strcmp(key->value.strVal, search->wanted) != 0) {
             return 0;
           }
-          cbApi->RetainObject(cbApi, val->value.objVal);
+          cbApi->Retain(cbApi, *val, &retained);
           search->found = *val;
           return 1;
         }(api, &iterKey10, &iterVal10, &search) != 0) {
       break;
     }
   };
+  if (retained.type == LANG_SLOT_OBJECT) {
+    api->Release(api, retained);
+  }
   return search.found;
 }
 
@@ -567,7 +584,7 @@ static LangSlot ProbeIterVisitsAll(LangModuleApi *api, void *, const LangSlot *,
   return api->MakeInt(api, visited == 8 && listVisited == 8 ? 1 : 0);
 }
 
-// callFnNegativeArgc: CallFunction with a negative argc must raise a
+// callFnNegativeArgc: Call with a negative argc must raise a
 // script-catchable TypeError, not a huge allocation (std::length_error
 // escaped as a crash-shaped failure before the guard).
 static LangSlot ProbeCallFnNegativeArgc(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
@@ -577,9 +594,9 @@ static LangSlot ProbeCallFnNegativeArgc(LangModuleApi *api, void *data, const La
     return api->MakeVoid(api);
   }
   LangSlot fn{};
-  api->MakeFunction(api, args[0], &fn);
-  api->CallFunction(api, fn, nullptr, -1);
-  api->FreeFunction(api, fn);
+  api->Retain(api, args[0], &fn);
+  api->Call(api, fn, nullptr, -1);
+  api->Release(api, fn);
   return api->MakeVoid(api);
 }
 
@@ -622,7 +639,7 @@ static LangSlot ProbeHoldObject(LangModuleApi *api, void *, const LangSlot *, in
   api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "tag", strlen("tag")), MkStr(api, "held"),
            LANG_SET_PUT);
   g_heldObject = obj.value.objVal;
-  api->RetainObject(api, g_heldObject);
+  api->Retain(api, obj, nullptr);
   return api->MakeVoid(api);
 }
 
@@ -660,9 +677,11 @@ static LangSlot ProbeReleaseHeld(LangModuleApi *api, void *, const LangSlot *, i
   obj.type = LANG_SLOT_OBJECT;
   obj.value.objVal = g_heldObject;
   g_heldObject = nullptr;
-  // Transfer the parked reference out; the caller-owned ref from
-  // RetainObject becomes the returned slot's ref.
-  return obj;
+  // Deref gives up the module-owned pin and hands back a call-scope borrow:
+  // the returned slot's conversion takes the VM's own reference.
+  LangSlot borrow{};
+  api->Deref(api, obj, &borrow);
+  return borrow;
 }
 
 static LangSlot ProbeYieldProbe(LangModuleApi *api, void *, const LangSlot *, int) {
@@ -692,18 +711,18 @@ static LangSlot ProbeCallYielder(LangModuleApi *api, void *data, const LangSlot 
     return api->MakeVoid(api);
   }
   LangSlot fn{};
-  api->MakeFunction(api, args[0], &fn);
-  // CallFunction propagates the callback's RuntimeError as a C++ exception,
+  api->Retain(api, args[0], &fn);
+  // Call propagates the callback's RuntimeError as a C++ exception,
   // which bypasses the call-end sweep - FreeFunction must run on the throw
   // path too (ownership rules).
   LangSlot r;
   try {
-    r = api->CallFunction(api, fn, nullptr, 0);
+    r = api->Call(api, fn, nullptr, 0);
   } catch (...) {
-    api->FreeFunction(api, fn);
+    api->Release(api, fn);
     throw;
   }
-  api->FreeFunction(api, fn);
+  api->Release(api, fn);
   return r;
 }
 
@@ -737,6 +756,151 @@ static LangSlot ProbeStatusTyped(LangModuleApi *api, void *, const LangSlot *, i
 // an earlier invocation reported must run cleanly (no stale pending error
 // leaking across calls on the same thread's api struct).
 static LangSlot ProbeStatusClean(LangModuleApi *api, void *, const LangSlot *, int) { return api->MakeInt(api, 7); }
+
+// scopeBatch(n) -- OpenScope, hand out n strings into a list, read two
+// back inside the scope, CloseScope (batch release), then create one more
+// string after the close. Returns 1 when the in-scope reads and the
+// post-close creation both work, 0 otherwise.
+static LangSlot ProbeScopeBatch(LangModuleApi *api, void *, const LangSlot *args, int argc) {
+  int64_t n = argc > 0 && args[0].type == LANG_SLOT_INT ? args[0].value.intVal : 8;
+  if (api->OpenScope(api) != LANG_OK) {
+    return api->MakeInt(api, 0);
+  }
+  LangSlot list = api->NewContainer(api, LANG_CONTAINER_LIST);
+  for (int64_t i = 0; i < n; ++i) {
+    std::string text = "scope-item-" + std::to_string(i);
+    api->Set(api, list, api->MakeVoid(api), api->MakeString(api, text.data(), text.size()), LANG_SET_APPEND);
+  }
+  LangSlot first = api->Get(api, list, api->MakeInt(api, 0), LANG_READ_HAND_OUT);
+  LangSlot last = api->Get(api, list, api->MakeInt(api, n - 1), LANG_READ_HAND_OUT);
+  bool ok = first.type == LANG_SLOT_STRING && last.type == LANG_SLOT_STRING;
+  api->CloseScope(api);
+  // The batch is released here; the module keeps working afterwards.
+  LangSlot after = api->MakeString(api, "after-scope", strlen("after-scope"));
+  if (ok && after.type == LANG_SLOT_STRING) {
+    return api->MakeInt(api, 1);
+  }
+  return api->MakeInt(api, 0);
+}
+
+// scopeNested() -- open two nested scopes, churn handouts inside the inner
+// one, close the inner scope, verify an outer-scope string's payload stays
+// readable, then close the outer scope. Returns 1/0.
+static LangSlot ProbeScopeNested(LangModuleApi *api, void *, const LangSlot *, int) {
+  if (api->OpenScope(api) != LANG_OK) {
+    return api->MakeInt(api, 0);
+  }
+  LangSlot outerItem = api->MakeString(api, "outer", 5);
+  if (api->OpenScope(api) != LANG_OK) {
+    api->CloseScope(api);
+    return api->MakeInt(api, 0);
+  }
+  LangSlot churn = api->MakeVoid(api);
+  for (int i = 0; i < 100; ++i) {
+    churn = api->MakeInt(api, i);
+  }
+  api->CloseScope(api);
+  // Only the inner scope released; the outer handout must still be live.
+  bool payloadOk = outerItem.type == LANG_SLOT_STRING && outerItem.value.strVal != nullptr &&
+                   strncmp(outerItem.value.strVal, "outer", 5) == 0;
+  api->CloseScope(api);
+  return api->MakeInt(api, payloadOk && churn.type == LANG_SLOT_INT ? 1 : 0);
+}
+
+// Cross-call retained string: the handle parks in a static; a second native
+// call reads the payload, proving the handing call's sweep did not free it.
+static LangSlot g_retainedString{};
+
+static LangSlot ProbeRetainStringCrossCall(LangModuleApi *api, void *, const LangSlot *args, int argc) {
+  if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
+    return api->MakeInt(api, 0);
+  }
+  LangSlot handle{};
+  if (api->Retain(api, args[0], &handle) != LANG_OK) {
+    return api->MakeInt(api, 0);
+  }
+  g_retainedString = handle;
+  return api->MakeInt(api, 1);
+}
+
+static LangSlot ProbeReadRetainedString(LangModuleApi *api, void *, const LangSlot *, int) {
+  if (g_retainedString.type != LANG_SLOT_STRING || g_retainedString.value.strVal == nullptr) {
+    return api->MakeString(api, "", 0);
+  }
+  return api->MakeString(api, g_retainedString.value.strVal, LangSlotStrLen(&g_retainedString));
+}
+
+static LangSlot ProbeReleaseRetainedString(LangModuleApi *api, void *, const LangSlot *, int) {
+  if (g_retainedString.type == LANG_SLOT_STRING) {
+    api->Release(api, g_retainedString);
+    g_retainedString = LangSlot{};
+  }
+  return api->MakeInt(api, 1);
+}
+
+// callSameStringTwice(cb, s) -- Call the callback twice with THE SAME
+// string slot; Call deep-copies arguments, so both calls must see the full
+// payload. The callback returns the byte length it saw; the probe returns
+// 1 when the sum equals twice the slot's length, 0 otherwise.
+static LangSlot ProbeCallSameStringTwice(LangModuleApi *api, void *, const LangSlot *args, int argc) {
+  if (argc < 2 || args[0].type != LANG_SLOT_FUNCTION || args[1].type != LANG_SLOT_STRING) {
+    return api->MakeInt(api, -1);
+  }
+  size_t len = LangSlotStrLen(&args[1]);
+  int64_t total = 0;
+  for (int i = 0; i < 2; ++i) {
+    LangSlot r = api->Call(api, args[0], &args[1], 1);
+    if (r.type == LANG_SLOT_INT) {
+      total += r.value.intVal;
+    }
+  }
+  return api->MakeInt(api, total == static_cast<int64_t>(2 * len) ? 1 : 0);
+}
+
+// spawnWait(fn, n) -- spawn the ALang function on the parallel scheduler,
+// park the calling coroutine, and return the child's result on resume. The
+// completion CoroUnblocks the parked caller (thread-safe, the same
+// discipline the yield probe uses with a posted callback); the result slot
+// is a borrow of the completion's own scope, consumed into the wait ctx
+// before the unblock. The resume path delivers the result; faulted maps to
+// -2. Blocking the caller is also what gives the child executor time under
+// the single-executor form (a parked main hands the executor to the child).
+struct SpawnWaitCtx {
+  void *coro;
+  int64_t result;
+};
+
+static void OnSpawnWaitDone(LangModuleApi *api, void *ctx, LangSlot *result, bool faulted) {
+  auto *wc = static_cast<SpawnWaitCtx *>(ctx);
+  wc->result = (!faulted && result != nullptr && result->type == LANG_SLOT_INT) ? result->value.intVal : -2;
+  api->Coro(api)->CoroUnblock(api, wc->coro, wc);
+}
+
+static LangSlot ProbeSpawnWait(LangModuleApi *api, void *, const LangSlot *args, int argc) {
+  if (api->Coro(api)->ResumeContext(api) != nullptr) {
+    auto *wc = static_cast<SpawnWaitCtx *>(api->Coro(api)->ResumeContext(api));
+    api->Coro(api)->SetResumeContext(api, nullptr);
+    LangSlot out = api->MakeInt(api, wc->result);
+    delete wc;
+    return out;
+  }
+  if (argc < 2 || args[0].type != LANG_SLOT_FUNCTION || args[1].type != LANG_SLOT_INT) {
+    return api->MakeInt(api, 0);
+  }
+  auto *wc = new SpawnWaitCtx{api->Coro(api)->Frame(api), 0};
+  LangStatus st = api->Spawn(api, args[0], &args[1], 1, wc, OnSpawnWaitDone);
+  if (st != LANG_OK) {
+    delete wc;
+    return api->MakeInt(api, 0);
+  }
+  try {
+    api->Coro(api)->CoroBlockWithCleanup(api, wc, nullptr);
+  } catch (...) {
+    delete wc;
+    throw;
+  }
+  return api->MakeVoid(api);
+}
 
 static const LangFunctionReg kApiProbeModFunctions[] = {
   {"statusPlain", ProbeStatusPlain, nullptr, 0, nullptr},
@@ -783,6 +947,13 @@ static const LangFunctionReg kApiProbeModFunctions[] = {
   {"callYielder", ProbeCallYielder, nullptr, 1, nullptr},
   {"makeIter", ProbeMakeIter, nullptr, 1, nullptr},
   {"iterDestroyed", ProbeIterDestroyed, nullptr, 0, nullptr},
+  {"scopeBatch", ProbeScopeBatch, nullptr, 1, nullptr},
+  {"scopeNested", ProbeScopeNested, nullptr, 0, nullptr},
+  {"retainStringCrossCall", ProbeRetainStringCrossCall, nullptr, 1, nullptr},
+  {"readRetainedString", ProbeReadRetainedString, nullptr, 0, nullptr},
+  {"releaseRetainedString", ProbeReleaseRetainedString, nullptr, 0, nullptr},
+  {"callSameStringTwice", ProbeCallSameStringTwice, nullptr, 2, nullptr},
+  {"spawnWait", ProbeSpawnWait, nullptr, 2, nullptr},
   {nullptr, nullptr, nullptr, 0, nullptr},
 };
 

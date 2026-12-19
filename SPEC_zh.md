@@ -14985,7 +14985,7 @@ ALang 的内存管理在生产环境中仅以引用计数（pure RC）作为回�
 
 对象可以定义 `__finalize` 方法，析构时自动调用（至多一次），用于归还原生资源（句柄、socket、临时文件）。两种形态语义一致：类内方法形式经延迟终结队列在下一个 mutator 安全点运行（队列的保留单元在运行期间钉住对象及其属性可达子图）；原生注册形式（attrs 注册的 `__finalize`，原生句柄对象的形态）在归零析构路径内联运行。
 
-复活规则：终结器内对对象自身建立新的强引用（如原生模块在 `__finalize` 里 `RetainObject` 自存，或把对象自身写回自身/其他可达对象的属性槽），使引用计数恢复为正时，本次析构被取消，对象复活并继续可用；该终结器本次生命周期内已运行完毕（至多一次），对象下次真正失去全部引用时直接析构，不再再次运行终结器。注意：属性槽持有真实引用，把对象写回自身即构成一个单节点自环（与用户自建环一样，纯 RC 模式不可回收，需自行解除自引用）。
+复活规则：终结器内对对象自身建立新的强引用（如原生模块在 `__finalize` 里 `Retain` 自存，或把对象自身写回自身/其他可达对象的属性槽），使引用计数恢复为正时，本次析构被取消，对象复活并继续可用；该终结器本次生命周期内已运行完毕（至多一次），对象下次真正失去全部引用时直接析构，不再再次运行终结器。注意：属性槽持有真实引用，把对象写回自身即构成一个单节点自环（与用户自建环一样，纯 RC 模式不可回收，需自行解除自引用）。
 
 终结器抛出的异常会被忽略并记录诊断（终结器上下文中的异常无法被用户代码捕获）。
 
@@ -16847,27 +16847,26 @@ ALang VM 主线程是单线程的，字节码解释执行、JIT 编译、GC 收�
 
 原生模块是用 C/C++ 编写的动态链接库（`.so`），通过 `import` 语法加载到 ALang 中。原生模块可以提供高性能计算、系统调用、网络操作等能力。
 
-原生模块通过 C API 与 VM 交互，API 版本 `LANG_MODULE_API_VERSION = 1`（`lang/api/lang_module.h`）。模块入口为 `AL_API int LangModuleInit(LangModuleApi *api)`，在 `dlopen` 后由 VM 调用。完整 API 的函数指针按功能分组列出如下。核心表 `LangModuleApi` 有 40 个函数指针；协程、调试、脚本环境和事件循环这四类入口放在各自的领域表里，经核心表的取表函数取得，见下文“领域表”。该分组只是功能概览，各函数的细节见本章后续小节：
+原生模块通过 C API 与 VM 交互，API 版本 `LANG_MODULE_API_VERSION = 1`（`lang/api/lang_module.h`）。模块入口为 `AL_API int LangModuleInit(LangModuleApi *api)`，在 `dlopen` 后由 VM 调用。完整 API 的函数指针按功能分组列出如下。核心表 `LangModuleApi` 有 39 个函数指针；协程、调试、脚本环境和事件循环这四类入口放在各自的领域表里，经核心表的取表函数取得，见下文“领域表”。该分组只是功能概览，各函数的细节见本章后续小节：
 
 | 分组 | 函数 | 用途 |
 |------|------|------|
 | **值创建** | `MakeInt` / `MakeFloat` / `MakeBool` / `MakeString` / `MakeVoid` / `MakePtr` / `MakeBytes` | 创建基本类型 Slot（返回值必须由这些函数创建，不能直接以别名方式返回 args[i]，见 §22.4） |
-| **容器协议** | `NewContainer` / `ContainerKind` / `Len` / `Get` / `Set` / `Has` / `Delete` / `Iter` / `Next` | 一套协议覆盖 list/dict/set/plain object：list 的 key 是下标，dict 的 key 是键名，set 的 key 与 value 都是成员，plain object 的 key 是属性名；全部键值都是 LangSlot。`NewContainer` 按种类码创建空容器（`LANG_CONTAINER_NONE` 创建 plain object，属性用属性名作 key 经 `Get`/`Set` 读写）；`Set` 默认消费调用方 pin，`LANG_SET_BORROW` 保留引用、`LANG_SET_APPEND` 走列表追加；`Iter` 返回迭代器、`Next` 逐条产出键值对并触发读事件。`Next` 每次推进释放上一次交接的键值引用（回调作用域纪律，要保留更久需复制或 `RetainObject`）；迭代器槽在创建它的原生调用结束前有效（返回给 VM 或被 `RetainObject` 除外） |
+| **容器协议** | `NewContainer` / `ContainerKind` / `Len` / `Get` / `Set` / `Has` / `Delete` / `Iter` / `Next` | 一套协议覆盖 list/dict/set/plain object：list 的 key 是下标，dict 的 key 是键名，set 的 key 与 value 都是成员，plain object 的 key 是属性名；全部键值都是 LangSlot。`NewContainer` 按种类码创建空容器（`LANG_CONTAINER_NONE` 创建 plain object，属性用属性名作 key 经 `Get`/`Set` 读写）；`Set` 存储时容器自己取引用：对象/迭代器/函数槽按借用存入（借用的参数槽可直接存），字符串/字节槽一次性消费（每次存入都要新造的 `MakeString`/`MakeBytes` 槽）；`Iter` 返回迭代器、`Next` 逐条产出键值对并触发读事件。`Next` 每次推进释放上一次交接的键值引用（回调作用域纪律，要保留更久需复制或 `Retain`）；迭代器槽在创建它的原生调用结束前有效（返回给 VM 或被 `Retain` 除外） |
 | **原生迭代器** | `NewIterator` | 将 C 回调（next/destroy 函数对）包装为 ALang 惰性迭代器（`LANG_SLOT_ITERATOR`），for-in 与 `Next` 均可消费 |
 | **函数注册** | `RegisterFunctions` | 按表在模块命名空间注册函数。表的每一行是一个 `LangFunctionReg`（函数名、C 函数、绑定上下文指针、参数个数、参数名数组），以函数名为空的行结尾。行上的 `data` 指针在每次调用时作为原生函数的 `data` 实参传入（模块级状态经它到达函数，不再依赖全局变量）；`argNames` 为 C 字符串数组，仅位置参数的函数传 `nullptr`；函数名重复或为空时抛出 `RuntimeError` |
-| **函数值** | `NewFunction` | 用 C 回调创建函数值（`LANG_SLOT_FUNCTION`）：`NewFunction(api, 回调, data, argCount, argNames, &out)`，`data` 绑定进值并在每次调用时作为 `data` 实参交给回调。典型用法是用 `Set` 把函数值存为对象属性，使其成为方法（调用时 `api->Receiver(api)` 返回该对象）；`argCount`/`argNames` 携带与 `LangFunctionReg` 相同的关键字实参元数据（无命名参数传 `0`/`nullptr`）。回调签名为 `(api, data, args, argc)`，`args` 只读，返回 `LangSlot` |
+| **函数值** | `NewFunction` | 用 C 回调创建函数值（`LANG_SLOT_FUNCTION`）：`NewFunction(api, 回调, data, argCount, argNames, &out)`，`data` 绑定进值并在每次调用时作为 `data` 实参交给回调。典型用法是用 `Set` 把函数值存为对象属性，使其成为方法（调用时 `api->Receiver(api)` 返回该对象）；`argCount`/`argNames` 携带与 `LangFunctionReg` 相同的关键字实参元数据（无命名参数传 `0`/`nullptr`）。回调签名为 `(api, data, args, argc)`，`args` 只读，返回 `LangSlot`。函数值槽是调用作用域借用：调用结束前未交给 VM 的槽由调用末清理释放，跨调用保留需 `Retain` |
 | **调用上下文** | `Receiver` / `Module` | 当前原生调用的接收对象（方法调用时是接收者，终结器运行时是被终结的对象，模块级函数和 `LangModuleInit` 期间是模块命名空间）/ 注册当前函数的模块的命名空间 |
-| **函数调用** | `CallFunction` | 调用 ALang 函数（同步，阻塞当前协程） |
-| **函数释放** | `FreeFunction` | 释放函数引用 |
-| **GC 引用计数** | `RetainObject` / `ReleaseObject` | 防止 GC 回收 / 释放保留对象 |
+| **函数调用** | `Call` / `Spawn` | `Call` 调用 ALang 函数并返回结果（func 与实参槽都是借用，调用自取引用，结果是调用作用域借用，仅限 VM 主线程）；`Spawn` 在并行调度器上派生子协程，完成回调携带完成线程的 api 与结果槽（faulted 标记未捕获异常结束） |
+| **引用与作用域** | `Retain` / `Release` / `Deref` / `OpenScope` / `CloseScope` | `Retain` 给 GC 背书的值加一个模块自有的引用，值跨调用存活（保留的字符串/字节载荷越过交接调用仍可读），返回持久句柄槽；`Release` 按值递减（不成对的释放是安全 no-op）；`Deref` 交还一个持久引用并取回调用作用域借用（不泄漏 pin 地返回/存储保留值）；`OpenScope`/`CloseScope` 在调用内开/关释放作用域，CloseScope 批量释放自 OpenScope 起交接的值（大量中间值的调用内存峰值平坦），作用域可嵌套 |
 | **协程** | `api->Coro(api)` | 取协程表（见下文“领域表”）。停泊协程等待 I/O、I/O 完成后恢复协程、按等待上下文唤醒（不持有帧指针）、读取当前协程帧与恢复上下文的入口都在表内 |
 | **关机闩锁** | `IsVmShuttingDown(api)` | VM 销毁开始后置位的进程级标志；后台线程在投递前检查该标志，防止在 VM 销毁之后触碰 api 与事件循环 |
 | **事件循环** | `api->Loop(api)` | 取事件循环表（见下文“领域表”）。定时器、文件描述符监听、活动源、回调投递、非阻塞处理与停止的入口都在表内 |
 | **执行治理** | `CheckCapability` / `EnforceCapability` / `GetQuota` | 对模块内部算出的资源查询/强制能力判定（审计模式记录事件行后放行；保护信号向调用方返回受保护判定），并读取当前配额上限（fs 写量核算） |
 | **调试** | `api->Debug(api)` | 取调试表（见下文“领域表”）。trace 钩子的安装与清除、断点、单步、帧信息、表达式求值的入口都在表内（详见 §16.15 debug 模块） |
 | **脚本环境** | `api->Vm(api)` | 取虚拟机环境表（见下文“领域表”）。`sys.argv` 列表与 `sys.opts` 字典（详见 §16.14）、入口目录、已加载模块、协程 id 与线程 id、阻塞系统调用前后的原生等待登记、控制台窗口大小变化钩子都在表内 |
-| **错误** | `RaiseError(api, info)` / `PendingError(api, out)` | 以「存储 + 返回」报告失败（无 C++ 异常跨界）：`info` 是带长度前缀的 `LangErrorInfo`（类型名可为 `nullptr` 即普通运行时错误，可带扩展属性数组），VM 在调用边界内以等价类型化异常抛出；`PendingError` 查询并消费当前调用的挂起错误——嵌套 `CallFunction`/`CallModuleFunction` 里 ALang 函数抛出的异常也落在挂起槽，模块检查后可取出（类型名、消息、扩展属性）或让其在外层边界照常抛出 |
-| **函数引用** | `MakeFunction` | 用现有 Slot 创建可调用函数引用 |
+| **错误** | `RaiseError(api, info)` / `PendingError(api, out)` | 以「存储 + 返回」报告失败（无 C++ 异常跨界）：`info` 是带长度前缀的 `LangErrorInfo`（类型名可为 `nullptr` 即普通运行时错误，可带扩展属性数组），VM 在调用边界内以等价类型化异常抛出；`PendingError` 查询并消费当前调用的挂起错误——嵌套 `Call` 里 ALang 函数抛出的异常也落在挂起槽，模块检查后可取出（类型名、消息、扩展属性）或让其在外层边界照常抛出 |
+| **跨模块调用** | `GetExport` | 按名加载原生模块（未缓存时）并在其命名空间查找函数，成功返回函数槽（调用作用域借用，保留需 `Retain`）；模块加载失败抛可捕获 ImportError、无此函数抛可捕获 NameError，均返回 `LANG_EXCEPTION_PENDING`；拿到的槽交给 `Call` 调用 |
 
 调用上下文：结构体里没有公开的数据字段。原生调用运行期间模块通过函数取得上下文：`Receiver(api)` 是当前调用的接收对象，`Module(api)` 是模块命名空间，协程表里的 `Frame(api)` 是当前协程的 HeapFrame（非协程上下文中为 `nullptr`），`ResumeContext(api)` 是 VM 在协程恢复时交给本次调用的上下文指针（首次调用为 `nullptr`）。这些值随每次原生调用变化；并行运行时每个线程使用自己的一份接口结构体。
 
@@ -16975,7 +16974,7 @@ C-string 指针无法表达长度）。VM 在分期原生调用参数（`Convert
 `strVal` 非空而 `strLen == 0` 表示 NUL 终止文本，消费方回退到 `strlen`（与编译器
 常量池 `Constant::strLen` 的约定相同）。参数槽的长度应通过 `LangSlotStrLen(&args[i])`
 读取，该函数按上述语义取值。注意：`strLen` 仅在 VM 分期的参数槽与 `MakeString`
-结果上权威；模块手工构造的 `LANG_SLOT_STRING` 槽（错误扩展属性、`CallFunction` 实参）
+结果上权威；模块手工构造的 `LANG_SLOT_STRING` 槽（错误扩展属性、`Call` 实参）
 保持 `strLen` 为 0，VM 消费这类槽时按 `strlen` 处理。
 
 可用的类型常量：
@@ -16991,9 +16990,11 @@ C-string 指针无法表达长度）。VM 在分期原生调用参数（`Convert
 - `LANG_SLOT_BYTES` — 字节串（`value.ptrVal` 指向 `LangBytesBuffer`；`MakeBytes` 创建，VM 在消费返回值时释放）
 - `LANG_SLOT_ITERATOR` — 原生迭代器（`value.ptrVal`；`NewIterator` 创建）
 
-### 22.4 创建返回值：必须使用 Make* 函数
+### 22.4 返回值：Make* 工厂与借用交接
 
-原生函数的返回值必须通过 `api->Make*` 工厂函数创建，这是本章最重要的一条规则。
+返回新造的值必须通过 `api->Make*` 工厂函数创建；返回调用期间已有的值（实参
+`args[i]`、`Get`/`Next` 结果、`Call` 结果）直接返回该槽即可——借用模型下这些都是
+调用作用域借用，返回交接不改变所有权，VM 在返回转换里自取引用。
 
 #### 正确的做法
 
@@ -17012,80 +17013,55 @@ static LangSlot MyFunc(LangModuleApi *api, void *data, const LangSlot *args, int
 }
 ```
 
-#### 错误的做法
+#### 直接返回实参（借用交接）
 
 ```cpp
-// ✗ 错误：直接返回 args[i]
-static LangSlot BadReturn(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
-  if (argc > 0 && args[0].type == LANG_SLOT_OBJECT) {
-    return args[0];  // 直接复制 LangSlot，绕过了引用计数管理！
+// ✓ 正确：把实参原样返回——借用交接，对象/迭代器/函数/字符串槽都安全
+static LangSlot EchoArg(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
+  if (argc < 1) {
+    return api->MakeVoid(api);
   }
-  return api->MakeVoid(api);
+  return args[0];
 }
 ```
 
 #### 风险说明
 
-`LangSlot` 是一个没有析构函数的 C 结构体。当它被复制、传递或返回时，不会自动调整 GC 引用计数。`Make*` 函数内部会正确设置引用计数（`GcRef`），确保 GC 对象在原生函数调用期间不被回收。
+`LangSlot` 是没有析构函数的 C 结构体，复制它不会调整 GC 引用计数；所有权由 VM 侧边界统一管理，模块按值类别区分对待：
 
-直接返回 `args[i]`（不经过 `Make*`）的风险：
+1. 对象/迭代器/函数槽是调用作用域借用：参数分期时 VM 已加临时 pin 并登记进交接登记表，返回转换（`ConvertLangSlotToVmSlot`）为 VM 值自取引用，调用结束清扫释放借用 pin。直接返回 `args[i]` 既不会过早释放，也不会双重释放。
+2. 字符串/字节槽是一次性载荷：`MakeString`/`MakeBytes` 造出的暂存和 VM 交接的实参暂存，在跨界转换（返回、`Set` 存入、`Call` 实参深拷贝）时被消费释放。释放按资源指针去重——同一缓冲被两条路径触碰（例如直接返回的 `args[i]` 与实参清扫）时只释放一次。槽被消费后不得再读：复用已消费的字符串槽读到的是已释放内存。
+3. 跨调用保留必须走 `Retain`（见 §22.8）：借用槽在调用结束后无效，把借用存进模块自有状态、下一次调用再读，是 use-after-free。
 
-1. 对象过早释放：返回的 LangSlot 不拥有独立的 GC 引用。VM 的 `ConvertLangSlotToVmSlot` 在转换结果时会通过 `Slot::MakeObject` 添加 `GcRef`，但 VM 会假设此 `GcRef` 是唯一的引用。如果该对象原本只被 `args[i]` 的 LangSlot 引用（引用计数为 1），转换后的 VM Slot 会将其增加到 2。然而当 `CleanupLangSlotArgs` 释放 `args[i]` 的引用时，引用计数降为 1，导致对象泄漏（直到 GC 扫描回收）。更严重的是，defensive `GcUnref` 逻辑会把此引用过度递减：引用计数归零后 RC 立即释放对象，后续的 VM Slot 成为悬空指针，最终触发 use-after-free 崩溃。
+#### 存储语义按值类别区分
 
-2. 字符串双重释放：直接返回 `args[i]`（类型 `LANG_SLOT_STRING`）会使字符串的 `strdup` 指针被两个 LangSlot 共享。当两个 LangSlot 都被清理时，会调用 `free()` 两次，形成 double-free。
-
-3. 函数引用双重释放：直接返回 `args[i]`（类型 `LANG_SLOT_FUNCTION`）会使 `LangFuncRef*` 被两个 LangSlot 共享，导致 `delete` 执行两次，形成 double-free。
-
-本质原因：`LangSlot` 是纯 C 结构体，没有所有权语义。`Make*` 函数通过 `LangModuleApi` 内部机制（`GcRef`、`strdup`、`new`）为返回值建立独立的资源所有权。绕过 `Make*` 意味着绕过所有权管理，导致资源生命周期混乱。
-
-#### 安全使用 `args[i]` 的例外：容器操作函数
-
-以下 `LangModuleApi` 函数可以安全地接受 `args[i]`，因为它们在内部通过 `ConvertLangSlotToVmSlot` 正确处理了引用计数和字符串所有权：
+所有取值的入口（`Set` 存入、`Call` 实参、返回交接）都经 `ConvertLangSlotToVmSlot` 统一处理引用与字符串所有权，`args[i]` 可以直接作为值传入。对象/迭代器/函数槽按借用存入——容器自己取独立引用，调用方的槽保持有效可复用（借用的参数槽可直接存储）；字符串/字节槽是一次性载荷，在存入时被消费释放，所以每次存入都要传一个新造的 `MakeString`/`MakeBytes` 槽（复用一个已消费的字符串槽读到的是已释放内存）。因此把方法回调里经 `api->Receiver(api)` 拿到的接收者直接 `Set` 到属性上是安全的——存储不消耗借用：
 
 ```cpp
-// ✓ 安全：Set 内部调用 ConvertLangSlotToVmSlot（为对象 +1 GcRef，为字符串 strdup）
-api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "ref", strlen("ref")), args[0], LANG_SET_PUT);
-
-// ✓ 安全：Set 的存储路径内部同样处理（默认消费调用方 pin）
-api->Set(api, list, api->MakeVoid(api), args[1], LANG_SET_APPEND);
-
-// ✓ 安全：Set 写 dict 条目内部同样处理
-api->Set(api, dict, api->MakeString(api, "key"), args[2], LANG_SET_PUT);
-
-// ✓ 安全：Set 写 set 成员内部同样处理（key 与 value 都传成员）
-api->Set(api, set, args[3], args[3], LANG_SET_PUT);
+// 借用存储：容器持有独立引用，selfSlot 在存储后仍可继续使用
+api->Set(api, ObjSlot(matchObj), api->MakeString(api, "re", strlen("re")), selfSlot, LANG_SET_PUT);
+// 字符串载荷一次性：每次存入新造槽
+api->Set(api, list, api->MakeVoid(api), api->MakeString(api, text, len), LANG_SET_APPEND);
 ```
 
-这些函数是例外，因为它们不返回 `LangSlot`，而是将参数值存入容器。容器中存储的 `Slot` 拥有独立的 `GcRef`，而原始 `args[i]` 的引用由 `CleanupLangSlotArgs` 正常释放。
+#### 返回参数值
 
-注意上述容器写入函数是消费型的：除在容器内存下独立引用外，它们还会释放 `val` 所携带的 pin（Make* 发放的 pin 或参数 pin，见 `ConsumeLangSlotGCRef`）。向这类函数传入裸借用槽（模块不持有其 pin 的对象，例如方法回调里经 `api->Receiver(api)` 拿到的接收者）会多释放一次引用，使对象的引用计数漂移并提前释放（use-after-free）。裸借用必须传 `LANG_SET_BORROW`，它不释放 `val` 的任何 pin：
-
-```cpp
-// LANG_SET_BORROW：存储语义与默认写入相同（容器内槽位持有独立 GcRef），
-// 但不释放 val 的任何 pin，专用于 api->Receiver(api) 等裸借用。
-api->Set(api, ObjSlot(matchObj), api->MakeString(api, "re", strlen("re")), selfSlot, LANG_SET_BORROW);
-```
-
-#### 正确返回参数值的方法
-
-如果需要返回参数值，必须通过 `Make*` 创建新值：
+返回实参本身用直接返回（借用交接；字符串/字节实参槽在返回转换中被消费）；需要副本时用 `Make*` 造新值：
 
 ```cpp
-static LangSlot ReturnArgSafely(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
+static LangSlot ReturnArg(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 1) return api->MakeVoid(api);
-
   switch (args[0].type) {
     case LANG_SLOT_INT:
-      return api->MakeInt(api, args[0].value.intVal);
+      return api->MakeInt(api, args[0].value.intVal);      // 新 int 值
     case LANG_SLOT_FLOAT:
-      return api->MakeFloat(api, args[0].value.floatVal);
+      return api->MakeFloat(api, args[0].value.floatVal);  // 新 float 值
     case LANG_SLOT_BOOL:
-      return api->MakeBool(api, args[0].value.boolVal);
+      return api->MakeBool(api, args[0].value.boolVal);    // 新 bool 值
     case LANG_SLOT_STRING:
-      return api->MakeString(api, args[0].value.strVal, strlen(args[0].value.strVal));  // MakeString 按 len 复制
+      return args[0];                                      // 借用交接：实参暂存随返回消费
     case LANG_SLOT_OBJECT:
-      // 需要返回对象时，创建一个新对象并复制属性
-      return api->MakeVoid(api);  // 或通过其他方式返回
+      return args[0];                                      // 借用交接：同一对象
     default:
       return api->MakeVoid(api);
   }
@@ -17159,17 +17135,23 @@ NUL 并在 `strLen` 尾域记录真实字节长度；缓冲区仍 NUL 终止，`
    创建新的副本，不要直接返回 `args[i]`；含内嵌 NUL 的文本以 `(data, len)` 对传递真实字节长度
 
 调用作用域追踪（call-scope ownership tracking）：每次原生调用进入时，VM 将
-thread-local 的「slot 持有集」清空并存档（`PushLangSlotScope`）；`MakeString`/
-`MakeBytes` 创建的缓冲区自动登记到持有集。调用结束时 `CleanupUnconsumedArgs` 释放
-持有集中未被消费的缓冲区，因此 MakeString 缓冲区有三条消费路径：
+thread-local 的「handout 登记表」清空并存档（`PushLangSlotScope`）；
+`MakeString`/`MakeBytes` 创建的缓冲区与 VM 交接的对象/迭代器/函数借用都自动登记。
+调用结束时 `CleanupUnconsumedArgs` 释放登记表中未被消费的资源，因此 MakeString
+缓冲区有三条消费路径：
 
-5. 返回给 VM（函数返回值、`Set` 存入容器、容器元素）：转换即移交，由 VM 的字符串
-   释放机制接管，持有集登记随之解除
+5. 交给 VM（函数返回值、`Set` 存入容器、容器元素）：字符串/字节载荷在转换时
+   一次性消费释放，由 VM 的字符串释放机制接管，登记随之解除；对象/迭代器/函数槽
+   按借用交接，登记在调用末释放 VM 侧临时 pin
 6. 调用结束时仍未消费：由调用结束时的统一清理释放（不会泄漏，但属于设计不良，见纪律 7）
 7. 异常抛出：VM 的原生调用分发在 `catch (...)` 中同样执行调用末的清理，抛出路径
-   与返回路径一致地释放持有集中未消费的缓冲区（历史上 throw 曾绕过该清理、需要错误辅助
+   与返回路径一致地释放登记中未消费的资源（历史上 throw 曾绕过该清理、需要错误辅助
    函数手动释放，这一缺陷类已经闭合）。用 `std::string` 组装消息、只在抛出边界转换，
    仍是推荐的纪律：避免中间缓冲区依赖调用结束时的清理
+
+调用内还需要一个批量释放点时（一次调用里产生大量中间值，如 json 解析），
+`OpenScope`/`CloseScope` 在调用内开/关释放作用域：作用域开启后交接的值在
+`CloseScope` 批量释放，不等到调用末（见 §22.8）。
 
 所有权纪律（必须遵守）：不交给 VM 的值不过 `MakeString`。仅在值到达
 VM 可见存储的边界（返回值、属性、容器元素）使用 `MakeString`/`MakeBytes`；纯
@@ -17179,67 +17161,101 @@ native 内部使用的值（日志组装、路径拼接、错误消息构造）�
 fs/json 错误辅助函数）。后台线程/任务对象中的原生缓冲区同样不受调用作用域
 保护，必须自带明确的所有权与释放点。
 
-### 22.7 GC 引用计数规则
+### 22.7 对象借用与引用规则
 
-`LANG_SLOT_OBJECT` 类型的对象由 GC 管理。引用计数规则：
+`LANG_SLOT_OBJECT` 类型的对象由 GC 管理。T4a 借用模型下（对象/迭代器/函数槽
+按借用交接）引用由 VM 统一管理，模块不再手动加減 GC 引用：
 
-1. `api->NewContainer(api, LANG_CONTAINER_NONE)`（或任一容器种类）：创建新对象并增加一次 GC 引用（`GcRef`）。返回的 LangSlot 拥有此引用
-2. 参数中的对象：`args[i].value.objVal` 已由 VM 的 `ConvertVmSlotToLangSlot` 增加了 `GcRef`，模块可以安全使用
-3. 模块内部临时对象：通过 `NewContainer` 创建的临时对象如果不返回给调用方，其 GC 引用不会被显式释放。这些对象会在下次 GC 扫描时被回收
-4. GC 安全性：`NewContainer` 创建的对象在返回调用方之前保持活跃。如果在 `NewContainer` 和 `return` 之间触发了 GC（例如通过大量容器 `Set` 追加分配），新对象可能被回收。但 `NewContainer` 在创建时设置 `marked = true`，GC 扫描不会回收标记为 true 的对象。重要：如果模块在 `NewContainer` 之后长时间持有对象引用而不返回，且期间触发了 GC 扫描，对象可能被取消标记，并在下次扫描时被回收。对于这种情况，应使用 `api->RetainObject`/`api->ReleaseObject`（见 20.8 节）
-5. 不要直接使用 `GcRef`/`GcUnref`：这些是内部 API，模块不应直接调用。所有引用管理通过 `Make*` 和 `CleanupLangSlotArgs` 自动完成
+1. 参数中的对象：`args[i].value.objVal` 是调用作用域借用——VM 在参数分期时加了
+   临时 pin 并登记，调用结束（返回/让出/抛出）时统一释放，期间 GC 不会回收该对象。
+   模块可以安全读取、存储（`Set` 借用存入）、或跨调用保留（`Retain`）
+2. `NewContainer` 创建的对象：创建即持有一次引用并登记为 handout。把对象交给 VM
+   （返回值/`Set`）后，VM 侧的引用接管生命周期；调用内临时创建又未交给 VM 的
+   中间对象由调用末清理统一释放
+3. 迭代器槽：`Iter` 返回的迭代器在创建它的原生调用结束前有效（返回给 VM 或被
+   `Retain` 除外），遍历必须在创建迭代器的调用内完成
+4. 跨调用/异步保留：用 `Retain` 取持久句柄（见 §22.8），用完 `Release` 或
+   `Deref` 交还；不要直接使用 `GcRef`/`GcUnref`——它们是内部 API，模块不应直接调用
 
-### 22.8 CallFunction 和 RetainObject/ReleaseObject
+### 22.8 Call/Spawn 与 Retain/Release/Deref
 
-模块可以通过 `api->CallFunction` 调用 ALang 函数：
+模块用 `api->Call` 调用 ALang 函数，用 `api->Spawn` 派生子协程，用
+`api->GetExport` 跨模块取函数：
 
 ```cpp
 static LangSlot CallLangFunc(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
-  // args[0] 是一个 ALang 函数
-  LangSlot func = LangSlot fnResult{};
-  api->MakeFunction(api, args[0], &fnResult);
+  // args[0] 是一个 ALang 函数（借用槽可直接调用）
   LangSlot callArgs[2] = { api->MakeInt(api, 1), api->MakeInt(api, 2) };
-  LangSlot result = api->CallFunction(api, func, callArgs, 2);
-  api->FreeFunction(api, func);
+  LangSlot result = api->Call(api, args[0], callArgs, 2);
+  // callArgs 的字符串槽已被 Call 的实参深复制消费，result 是调用作用域借用
   return result;
 }
 ```
 
-重要：`CallFunction` 返回的 `LangSlot` 自带 1 个 caller-owned GC 引用（由 `ConvertVmSlotToLangSlot` 添加），且对象被注册到 thread-local retainer 集中作为 GC trace 根。因此 `CallFunction` 返回的对象无需立即调用 `RetainObject` 即可在原生代码中安全使用。但若要在跨多次 GC 周期或异步路径中长期持有，仍建议使用 `RetainObject`/`ReleaseObject` 显式管理引用。
+所有权契约（借用模型）：`func` 与实参数组里的每个槽都是借用——`Call` 自取引用，
+调用方的槽保持有效、可跨多次 `Call` 复用；结果是调用作用域借用，调用结束前有效，
+要保留更久用 `Retain`。字符串实参槽是一次性载荷：`Call` 深复制实参数组，
+原槽在调用返回后已消费，不得复用（对象/迭代器/函数槽是借用，复用安全）。
 
-线程与 GC safepoint 契约（跨线程调用）：`CallFunction` 可在任意原生线程上调用。非执行器线程（非主线程、非调度 worker）的首次调用会惰性绑定一个私有执行上下文，并在该调用的整个执行期间加入 GC safepoint quorum：调用入口先加入 quorum 再到达屏障，字节码派发循环每 64 条指令检查一次屏障请求并停泊，调用退出（返回/让出/异常展开）时退出 quorum。由此：
-
-1. 非执行器线程执行的 ALang 代码与 GC mark 阶段互斥，回调内变异容器是安全的；
-2. 调用者不得在持有任何原生互斥量的状态下进入 `CallFunction`：停泊等待期间持有原生锁，会与收集路径之外的持锁者形成死锁（收集路径刻意不获取原语 payload 锁）；
-3. 回调内的原生调用不得无限阻塞，quorum 会等待该线程到达（内建方法作用域内的 GC 守卫会推迟到达，但仅限指令粒度）；
-`SpawnFunctionCoro` 是派生子协程的对应入口；宿主必须在 `Run()` 返回后、VM 析构前停止其线程上的 ALang 调用。
-
-`RetainObject`/`ReleaseObject` 的两种语义：
-
-1. 对不是来自 `CallFunction` 的对象（例如长期持有的 `NewContainer` 结果）：
-   - `RetainObject` 通过 `GcRef` 加 1 引用
-   - `ReleaseObject` 通过 `GcUnref` 减 1 引用
-   - 标准的加/减配对模式
-
-2. 对 `CallFunction` 的结果对象：
-   - `RetainObject` 是 no-op（对象已在 retainer 集中，`insert` 返回 false，不调用 `GcRef`）
-   - `ReleaseObject` 从 retainer 集移除对象并调用 `GcUnref` 一次，释放 `ConvertVmSlotToLangSlot` 添加的 caller-owned 引用
-   - 调用 `ReleaseObject` 后，`result.value.objVal` 不可再被解引用，对象可能立即被释放（refcount=0）或被下一次 GC sweep 回收
-
-如果需要从 `CallFunction` 返回的结果中提取属性，可以使用如下模式（仍然正确，意图不变，用完即释放）：
+跨模块取函数（替代旧的 `EnsureNativeModuleLoaded` + `CallModuleFunction`）：
 
 ```cpp
-LangSlot result = api->CallFunction(api, func, callArgs, 2);
-if (result.type == LANG_SLOT_OBJECT) {
-  // result 已自带 1 ref + GC trace 保护，立即可用，无需 RetainObject
-  // ... 访问 result.value.objVal 的属性 ...
-  LangSlot name = api->Get(api, result, api->MakeString(api, "name", strlen("name")), LANG_READ_HAND_OUT);
-  // ... 使用 name ...
-  api->ReleaseObject(api, result.value.objVal);    // 释放 caller-owned ref
-  // 此后 result.value.objVal 不可再用
+LangSlot fn{};
+if (api->GetExport(api, "json", "parse", &fn) != LANG_OK) {
+  // ImportError/NameError 已落挂起槽（LANG_EXCEPTION_PENDING），外层边界会抛出
+  return api->MakeVoid(api);
 }
-return result;  // 正常返回 result，VM 会处理引用
+LangSlot parsed = api->Call(api, fn, args, argc);
 ```
+
+派生子协程：`Spawn(api, func, args, argc, onCompleteCtx, onComplete)` 在并行调度器上
+启动 `func`，完成回调恰好触发一次（CORO_DONE 时），第一个参数是运行完最后一段的线程
+的 api 克隆（回调内可直接调用 api 各入口），结果槽是回调自身作用域的借用；
+`faulted` 为 true 表示协程以未捕获异常结束（结果槽不可用作值）。负的 `argc`
+返回 TypeError 而不是向分配器请求超大实参数组。
+
+完成回调的投递纪律：不要从完成回调里直接 `Call` 回 ALang——完成线程对外来 api 克隆
+执行 `Call` 会加入 GC safepoint quorum 等待，与停泊中的调用方互等（进程挂死）。
+投递用 `CoroUnblock` 恢复停泊的调用方协程（停泊期间结果先存进自有上下文，恢复路径
+经 `ResumeContext` 取回），或经事件循环 `Post` 投递到主线程。停泊调用方同时把执行器
+让给子协程，是单执行器形态下子协程获得运行的途径。
+
+`Retain`/`Release`/`Deref` 的契约：
+
+1. `Retain(api, slot, &out)`：给 GC 背书的值（对象、容器、迭代器、函数、字符串、
+   字节）加一个模块自有的引用，值跨调用存活；保留的字符串/字节载荷越过交接调用仍可读。
+   返回 `LANG_OK` 并经 `out` 交付持久句柄槽（喂给 `Release`/`Deref`/`Call`）；
+   非 GC 槽（int/float/bool/void/ptr）接受且 no-op（句柄即原槽）
+2. `Release(api, slot)`：按值递减一个 `Retain` 加的引用（释放必须与保留成对）。
+   对没有未结引用的值释放是安全 no-op
+3. `Deref(api, slot, &out)`：交还一个持久引用并把同一个值取回为调用作用域借用
+   （有效到调用结束）——不泄漏持久 pin 地返回或存储保留值。
+   槽上没有模块引用时返回 `LANG_TYPE_ERROR`
+
+典型模式：模块要长期持有的对象在 `Retain` 后存入自有状态，返回给 VM 或转存属性前
+用 `Deref` 交还持久引用：
+
+```cpp
+// 长期持有：Retain 后存进自有上下文
+LangSlot handle{};
+api->Retain(api, args[0], &handle);
+ctx->heldObj = handle;                 // 持久句柄存入模块上下文
+
+// 交还：返回保留值而不泄漏 pin
+LangSlot borrow{};
+if (api->Deref(api, ctx->heldObj, &borrow) == LANG_OK) {
+  return borrow;                       // 借用槽交给 VM，持久引用已解除
+}
+```
+
+`OpenScope`/`CloseScope` 在调用内开/关释放作用域：作用域开启后交接的值
+（Make*/Get/Next/Call 的结果）在 `CloseScope` 批量释放而不是等到调用末——
+一次调用里创建大量中间值的模块（json 解析）内存峰值保持平坦。作用域可嵌套，
+`CloseScope` 关闭最内层未闭合的作用域并释放其 handout。
+
+线程与 GC safepoint 契约：`Call` 必须在 VM 主线程上调用（不要从 libhv 工作线程等
+非执行器线程调用）；派生的协程由 `Spawn` 负责，后台线程的完成回调经事件循环投递。
+宿主必须在 `Run()` 返回后、VM 析构前停止其线程上的 ALang 调用。
 
 ### 22.9 协程支持（yield）
 
@@ -17318,7 +17334,7 @@ static LangSlot SafeDivide(LangModuleApi *api, void *data, const LangSlot *args,
 
 `PendingError(api, out)` 查询并消费当前调用的挂起报告，返回是否报过错。
 两个用途：其一，模块在调用返回后显式检查并自行处置（处置后报告已消费，
-外层边界不再抛出）；其二，嵌套 `CallFunction`/`CallModuleFunction` 里
+外层边界不再抛出）；其二，嵌套 `Call` 里
 ALang 函数抛出的异常不再以 C++ 异常跨界，而是落在挂起槽——模块用
 `PendingError` 取出（类型名、消息、扩展属性借自调用状态，下一次 VM 调用
 进入前有效），或让其在外层调用边界照常抛出。

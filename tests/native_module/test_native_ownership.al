@@ -22,46 +22,45 @@ for i : range(200) {
 }
 assert(testNativeMod.call_saved() == "captured-value")
 
-# ---- CallFunction retainer-set semantics regressions ----
-# After the GC/RC ownership fix, ApiCallFunction registers the result in a
-# thread-local retainer set (GC trace root) WITHOUT adding a GcRef. The
-# caller-owned ref comes from ConvertVmSlotToLangSlot. This makes:
-#   - RetainObject a no-op on CallFunction results
-#   - ReleaseObject release the caller-owned ref
-# These tests verify both behaviors under GC pressure.
+# ---- Call borrow-model regressions ----
+# A Call result is a call-scope borrow: the handout pin releases with the
+# call-end sweep, and its trace protection keeps the result alive across GC
+# sweeps inside the call. Retain/Release add and drop real module-owned
+# references for values the module keeps longer. These tests verify both
+# behaviors under GC pressure.
 
 # Helper: an ALang function returning an object with .value = 42.
 function makeObj42() {
     return testNativeMod.make_obj_42()
 }
 
-# Test A: CallFunction result must survive GC churn without RetainObject.
-# The retainer set's GC trace protection is the only thing keeping the
-# object alive (its only ref is the caller-owned ref from the LangSlot,
-# which doesn't help against SweepPhase for non-string/bytes objects).
+# Test A: a Call result must survive GC churn without Retain. The
+# call-scope borrow's trace protection is the only thing keeping the
+# object alive (its refcount alone does not protect non-string/bytes
+# objects during SweepPhase).
 for i : range(50) {
     v = testNativeMod.call_and_churn(makeObj42)
     assert(v == 42, "call_and_churn: result survived GC churn iter=" + str(i))
 }
-<: "OK: call_and_churn x50 (retainer protects across GC sweeps)\n"
+<: "OK: call_and_churn x50 (call-scope borrow protects across GC sweeps)\n"
 
-# Test B: RetainObject (no-op) + ReleaseObject (release caller-owned ref).
-# Verifies the no-op + release pattern is balanced: no crash, no premature
-# free, no leak. After ReleaseObject, the native code must not touch the
-# object pointer — the test verifies by simply checking the return code.
+# Test B: Retain + Release balanced. Retain takes a real module-owned
+# reference and Release drops it: no crash, no premature free, no leak.
+# After Release, the native code must not touch the object pointer --
+# the test verifies by simply checking the return code.
 for i : range(50) {
     ok = testNativeMod.call_retain_release(makeObj42)
     assert(ok == 1, "call_retain_release: no-op+release pattern iter=" + str(i))
 }
-<: "OK: call_retain_release x50 (no-op+release pattern balanced)\n"
+<: "OK: call_retain_release x50 (retain/release pattern balanced)\n"
 
-# Test C: Combined — CallFunction + RetainObject (no-op) + GC churn +
-# verify attr intact + ReleaseObject. Stresses both behaviors together
+# Test C: Combined -- Call + Retain + GC churn + verify attr intact +
+# Release. Stresses both behaviors together
 # under AL_GC_THRESHOLD (when set via .env, every alloc fires Collect).
 for i : range(50) {
     ok = testNativeMod.call_make_churn_release(makeObj42, 30)
     assert(ok == 1, "call_make_churn_release: combined pattern iter=" + str(i))
 }
-<: "OK: call_make_churn_release x50 (combined retainer+retain/release)\n"
+<: "OK: call_make_churn_release x50 (combined borrow+retain/release)\n"
 
 <: "Native ownership regressions passed"

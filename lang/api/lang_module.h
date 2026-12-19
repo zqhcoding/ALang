@@ -58,11 +58,11 @@
 #define LANG_READ_CONSUME 0x1
 
 // Write flags for Set. LANG_SET_APPEND gives list append semantics (the
-// key is ignored); LANG_SET_BORROW keeps the caller's reference instead of
-// the default consuming store (transitional until the borrow model).
+// key is ignored). Storing never consumes the caller's reference: the
+// container takes its own reference and the caller's borrow stays valid
+// until the call ends.
 #define LANG_SET_PUT 0
 #define LANG_SET_APPEND 0x1
-#define LANG_SET_BORROW 0x2
 
 // Status codes for the fallible table entries. A fallible entry returns one
 // of these and delivers its result through an out parameter; LANG_OK means
@@ -166,9 +166,10 @@ typedef struct LangErrorInfo {
 } LangErrorInfo;
 
 // ---------- ALang function reference (opaque to native modules) ----------
-// Created by MakeFunction from a LANG_SLOT_FUNCTION argument slot; freed
-// with FreeFunction. The layout is VM-internal - native modules only carry
-// the pointer inside LANG_SLOT_FUNCTION slots and never dereference it.
+// The VM-internal representation behind every LANG_SLOT_FUNCTION handout
+// (arguments, Call results, GetExport). Native modules only carry the
+// pointer inside the slot and never dereference it; Retain/Release manage
+// the reference.
 typedef struct LangFuncRef LangFuncRef;
 
 // ---------- Native function signature ----------
@@ -524,15 +525,15 @@ struct LangModuleApi {
   // Read one element. A missing key yields a Void slot. flags: LANG_READ_*.
   LangSlot (*Get)(LangModuleApi *api, LangSlot container, LangSlot key, uint32_t flags);
 
-  // Store one element. The default is a consuming store: the stored slot
-  // takes its own reference and the caller's handout pin is released (pass
-  // LANG_SET_BORROW to keep it). For a set, key and value are both the
+  // Store one element. The container takes its own reference to the value:
+  // object/iterator/function slots are borrows (the caller's slot stays
+  // valid until the call ends - a borrowed argument may be stored
+  // directly); string/bytes staging is one-shot and consumed at the store,
+  // so a fresh MakeString/MakeBytes slot goes into every store (the
+  // universal module pattern). For a set, key and value are both the
   // member. For a plain object, the key is the attribute name and the
   // store resolves declared flat fields first, then dynamic attributes.
-  // LANG_SET_BORROW is mandatory for raw borrows the module does not own -
-  // e.g. a receiver handed back through Receiver() - feeding one to the
-  // consuming default would steal a reference from the object's legitimate
-  // owners. flags: LANG_SET_*.
+  // flags: LANG_SET_*.
   void (*Set)(LangModuleApi *api, LangSlot container, LangSlot key, LangSlot val, uint32_t flags);
 
   // Membership: dict key or set member exists, list index in range, object
@@ -547,7 +548,7 @@ struct LangModuleApi {
   // pairs. A non-container yields a Void slot. flags: LANG_READ_*.
   //
   // The iterator slot stays alive until the end of the current native call
-  // unless the function returns it or RetainObject keeps it; a walk must
+  // unless the function returns it or Retain keeps it; a walk must
   // finish inside the call that created the iterator.
   LangSlot (*Iter)(LangModuleApi *api, LangSlot container, uint32_t flags);
 
@@ -559,7 +560,7 @@ struct LangModuleApi {
   // Each Next releases the pair the previous call handed out, so the pins
   // stay valid until the next Next call, the end of the current native call,
   // or iterator destruction (callback-scope discipline). A module that keeps
-  // a value longer must copy it or RetainObject it. String payloads are
+  // a value longer must copy it or Retain it. String payloads are
   // call-scope staged and freed with the call.
   bool (*Next)(LangModuleApi *api, LangSlot iter, LangSlot *key, LangSlot *val);
 
@@ -578,13 +579,17 @@ struct LangModuleApi {
   // === Calls from native code ===
 
   // Spawn a child coroutine on the parallel scheduler. The completion
-  // callback fires exactly once at CORO_DONE with the result slot; 'faulted'
-  // is true when the coroutine ended with an uncaught exception (the result
-  // slot is then meaningless and must not be used as a value). A negative
-  // argc throws a TypeError instead of asking the allocator for a huge
-  // argument vector.
-  LangSlot (*SpawnFunctionCoro)(LangModuleApi *api, LangSlot func, const LangSlot *args, int argc, void *onCompleteCtx,
-                                void (*onComplete)(void *ctx, LangSlot *result, bool faulted));
+  // callback fires exactly once at CORO_DONE with the api pointer (the
+  // clone of the thread that ran the final slice - safe to call api
+  // entries from inside the callback) and the result slot; 'faulted' is
+  // true when the coroutine ended with an uncaught exception (the result
+  // slot is then meaningless and must not be used as a value). The result
+  // is a call-scope borrow of the callback's own scope: Retain keeps it
+  // longer. A negative argc reports a TypeError instead of asking the
+  // allocator for a huge argument vector. func and args are borrows, the
+  // same contract as Call.
+  LangStatus (*Spawn)(LangModuleApi *api, LangSlot func, const LangSlot *args, int argc, void *onCompleteCtx,
+                      void (*onComplete)(LangModuleApi *api, void *ctx, LangSlot *result, bool faulted));
 
   // Process-wide VM teardown latch for detached background threads: a
   // module's bg thread (async connect, DNS, work-queue completion) outlives
@@ -604,56 +609,53 @@ struct LangModuleApi {
   // same keyword-argument metadata as LangFunctionReg (pass 0/nullptr when
   // the function takes no named parameters; the strings are copied). On
   // success LANG_OK is returned and the new slot is delivered through out;
-  // a null func yields LANG_INVALID_ARG and a void out slot. The value
-  // stays alive while the stored attribute or holder keeps it, and is
-  // released with FreeFunction when handed out unconsumed.
+  // a null func yields LANG_INVALID_ARG and a void out slot. The value is a
+  // call-scope borrow: keep it longer with Retain before the call ends.
   LangStatus (*NewFunction)(LangModuleApi *api, LangNativeFunc func, void *data, int argCount,
                             const char *const *argNames, LangSlot *out);
 
-  // Create a function reference from a LangSlot obtained from arguments.
-  // The new LangSlot (type LANG_SLOT_FUNCTION) is delivered through out and
-  // LANG_OK returned; a non-function slot yields LANG_TYPE_ERROR and a void
-  // out slot. The reference remains valid until freed.
-  LangStatus (*MakeFunction)(LangModuleApi *api, LangSlot funcSlot, LangSlot *out);
+  // Call an ALang function and return its result. func is any function
+  // slot: a borrowed argument, a slot taken from GetExport, or a retained
+  // one. OWNERSHIP: func and every slot in args are BORROWS - the call
+  // takes its own references, the caller's slots stay valid and reusable
+  // across calls, and the result is a call-scope borrow (Retain keeps it
+  // longer). Must be called on the main VM thread (not from libhv worker
+  // threads).
+  LangSlot (*Call)(LangModuleApi *api, LangSlot func, const LangSlot *args, int argc);
 
-  // Call an ALang function and return its result.
-  // 'func' must be a LANG_SLOT_FUNCTION obtained from MakeFunction.
-  // 'args' is an array of LangSlot arguments. OWNERSHIP: the call CONSUMES
-  // the argument array - string/bytes/function payloads are released at
-  // call end (the freed-set guard makes an in-scope double release safe,
-  // but a REUSED array across calls still names freed buffers), and object
-  // slots' handout pins drop. Build fresh slots per call; CallModuleFunction
-  // is the borrow-safe variant.
-  // Must be called on the main VM thread (not from libhv worker threads).
-  LangSlot (*CallFunction)(LangModuleApi *api, LangSlot func, const LangSlot *args, int argc);
+  // === References and scopes ===
 
-  // Free a function reference created by MakeFunction. Idempotent-safe: a
-  // reference another release path already consumed is skipped.
-  void (*FreeFunction)(LangModuleApi *api, LangSlot func);
+  // Add one module-owned reference to a GC-backed value: objects,
+  // containers, iterators, functions, strings and bytes. The value survives
+  // across calls until Release balances it; a retained string or bytes
+  // keeps its payload buffer readable past the call that handed it out.
+  // Non-GC slots (int/float/bool/void/ptr) are accepted and no-op. On
+  // success LANG_OK is returned and the persistent handle slot (feed it to
+  // Release/Deref/Call) is delivered through out; for primitives the handle
+  // is the input slot unchanged.
+  LangStatus (*Retain)(LangModuleApi *api, LangSlot slot, LangSlot *out);
 
-  // Retain an object returned by CallFunction to prevent GC from collecting it.
-  // CallFunction returns a LangSlot whose underlying GC object has refcount=1
-  // (a caller-owned ref added by ConvertVmSlotToLangSlot) AND is registered
-  // in a thread-local retainer set used as a GC trace root, so the object is
-  // safe to use immediately without calling RetainObject.
-  //
-  // RetainObject/ReleaseObject provide balanced reference management:
-  //   - For an object that is NOT from CallFunction (e.g., NewContainer held
-  //     across GC sweeps): RetainObject adds a ref via GcRef, ReleaseObject
-  //     removes it via GcUnref. Standard add/remove pattern.
-  //   - For a CallFunction result: the object is already in the retainer
-  //     set (registered by CallFunction), so RetainObject is a no-op
-  //     (insert returns false, no GcRef). ReleaseObject removes the object
-  //     from the retainer set AND calls GcUnref once, releasing the
-  //     caller-owned ref that ConvertVmSlotToLangSlot added. After
-  //     ReleaseObject, result.value.objVal MUST NOT be dereferenced again
-  //     - the underlying object may be freed immediately (refcount=0) or
-  //     collected by the next GC sweep.
-  // Pass LANG_SLOT_OBJECT to retain, other types are no-ops.
-  void (*RetainObject)(LangModuleApi *api, void *objPtr);
-  // Release a previously retained object. Safe to call on objects that were
-  // not retained (no-op if the object is not in the retainer set).
-  void (*ReleaseObject)(LangModuleApi *api, void *objPtr);
+  // Drop one module-owned reference added by Retain (per-value counting;
+  // releases must balance retains). Releasing a value with no outstanding
+  // module reference is a safe no-op.
+  LangStatus (*Release)(LangModuleApi *api, LangSlot slot);
+
+  // Give up one module-owned reference on a retained value and take the
+  // same value back as a call-scope borrow through out (valid until the
+  // call ends). Use it to return or store a retained value without leaking
+  // the persistent pin: Deref(retained, &borrow), then return borrow or
+  // Set with borrow. LANG_TYPE_ERROR when the slot holds no module
+  // reference (nothing to give up).
+  LangStatus (*Deref)(LangModuleApi *api, LangSlot slot, LangSlot *out);
+
+  // Open a release scope inside the current call: values handed out after
+  // this point (Make*/Get/Next/Call results) join the scope instead of the
+  // call-end sweep, and CloseScope releases them in one batch - a module
+  // that creates many intermediate values inside one call (json parsing)
+  // keeps its memory peak flat. Scopes nest; CloseScope closes the
+  // innermost open scope and releases its handouts.
+  LangStatus (*OpenScope)(LangModuleApi *api);
+  LangStatus (*CloseScope)(LangModuleApi *api);
 
   // === Error reporting ===
 
@@ -671,7 +673,7 @@ struct LangModuleApi {
 
   // Query and consume the error reported for the current call. Returns true
   // when the call in progress reported an error - a nested RaiseError
-  // reachable through CallFunction/CallModuleFunction, or an ALang exception
+  // reachable through Call, or an ALang exception
   // escaping a nested ALang call (those land here instead of crossing the
   // boundary as C++ exceptions). out may be nullptr (query only); when
   // filled, its strings are VM-held copies that stay readable until the
@@ -682,21 +684,14 @@ struct LangModuleApi {
 
   // === Calls into other modules ===
 
-  // Load a native module by name if it is not cached yet (no-op on a cache
-  // hit), so a module can depend on another module without the user
-  // importing it first (e.g. http Response.json() -> json.parse). Throws a
-  // catchable ImportError when the module cannot be loaded.
-  void (*EnsureNativeModuleLoaded)(LangModuleApi *api, const char *moduleName);
-
-  // Look up `funcName` in module `moduleName`'s namespace and call it with
-  // the given positional args. Returns the result, or a void slot if the
-  // module/function is not found (callers that need a typed error should
-  // detect the void and report the failure via RaiseError).
-  // OWNERSHIP: 'args' is a BORROW - the callee receives deep copies (fresh
-  // string/bytes/function/object resources) and the caller's array stays
-  // intact for reuse across calls; CallFunction is the consuming variant.
-  LangSlot (*CallModuleFunction)(LangModuleApi *api, const char *moduleName, const char *funcName, const LangSlot *args,
-                                 int argc);
+  // Load a native module by name if it is not cached yet and look up
+  // funcName in its namespace. On success LANG_OK is returned and the
+  // function slot (a call-scope borrow; keep it longer with Retain) is
+  // delivered through out. A module that cannot be loaded raises a
+  // catchable ImportError and yields LANG_EXCEPTION_PENDING; a module
+  // without that function raises a catchable NameError and yields
+  // LANG_EXCEPTION_PENDING. Modules then pass the slot to Call.
+  LangStatus (*GetExport)(LangModuleApi *api, const char *moduleName, const char *funcName, LangSlot *out);
 
   // === Execution governance (capability gate + quotas) ===
 

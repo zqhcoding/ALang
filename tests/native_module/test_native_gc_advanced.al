@@ -150,8 +150,8 @@ ret = coResult.result
 assert(ret.value == 42)
 
 # ============================================================
-# 13. CallFunction: native module calls an ALang function
-# Tests the CallFunction API with a function that returns an object.
+# 13. Call: native module calls an ALang function
+# Tests the Call API with a function that returns an object.
 # ============================================================
 function makeObj42() {
     return testNativeMod.make_obj_42()

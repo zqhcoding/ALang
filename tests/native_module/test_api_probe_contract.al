@@ -5,10 +5,10 @@
 #   - NewContainer + Set round-trips attributes into ALang
 #   - container consumption route: the append-flag Set inside a native call
 #     mutates the caller's list (the documented hand-off exception)
-#   - MakeFunction + CallFunction invoke ALang callbacks; results are valid
-#     across GC churn (retainer set, 21.8)
-#   - RetainObject parks an object across heavy GC churn; ReleaseObject hands
-#     it back alive (21.8)
+#   - MakeFunction + Call invoke ALang callbacks; results are valid across
+#     GC churn (the call-scope retainer set)
+#   - Retain parks an object across heavy GC churn; Release hands it back
+#     alive
 #   - NewIterator drives for-in
 #   - Make* values that never reach the VM are reclaimed by the call-end sweep
 #     (no crash; leak behavior is verified by the ASan/LSan gate, not here)
@@ -33,13 +33,13 @@ lst = [1]
 probe.listConsume(lst)
 assert(str(lst) == "[1, pushed-by-native]", %"append consumption route, got {lst}")
 
-# -- 4. CallFunction retainer set ------------------------------------------------
+# -- 4. Call retainer set ------------------------------------------------
 sum = probe.callCb(function(x) {
   return x * 10
 })
-assert(sum == 30, %"CallFunction must sum callback results, got {sum}")
+assert(sum == 30, %"Call must sum callback results, got {sum}")
 
-# -- 5. CallFunction result across GC churn --------------------------------------
+# -- 5. Call result across GC churn ----------------------------------------------
 big = probe.cbIntoGcChurn(function(n) {
   acc = []
   for i : range(n) {
@@ -49,7 +49,7 @@ big = probe.cbIntoGcChurn(function(n) {
 })
 assert(big == "churn-done-5000", %"string result must survive GC churn, got {big[0:20]}...")
 
-# -- 6. RetainObject / ReleaseObject lifecycle ------------------------------------
+# -- 6. Retain / Release lifecycle -----------------------------------------------
 probe.holdObject()
 for i : range(50) {
   junk = []

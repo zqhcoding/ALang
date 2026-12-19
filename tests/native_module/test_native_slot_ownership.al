@@ -1,6 +1,6 @@
 #!al
 # Guard: module-api slot ownership contract.
-# 1. CallModuleFunction borrows the caller's argument array: the same array
+# 1. Call deep-copies the caller's argument slots: the same array
 #    passed twice must both land (the call path consumes its argument slots,
 #    so the callee hands deep copies - the pre-fix shape freed the caller's
 #    Make* buffers on the first call and the reuse read freed memory).
@@ -9,10 +9,10 @@
 import api_probe_mod
 import json
 
-# 1: same array twice through CallModuleFunction (string argument built
+# 1: same array twice through Call (string argument built
 # inside the module, reused across both calls).
 ok = api_probe_mod.callModuleSameArray()
-assert(ok == 1, %"CallModuleFunction with a reused argument array must succeed, got: {ok}")
+assert(ok == 1, %"Call with a reused argument array must succeed, got: {ok}")
 
 # The json module must still be healthy after the deep-copy calls.
 r = json.parse("41")

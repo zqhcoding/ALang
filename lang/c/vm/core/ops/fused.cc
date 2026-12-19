@@ -137,7 +137,12 @@ Object *VM::EnsureNativeModuleLoaded(const std::string &moduleName) {
   PopulateModuleApi(moduleState, this, namespaceObj);
   auto *api = moduleState->Public();
 
+  // The import path runs outside any native-call boundary: wrap the init in
+  // a scope so its handouts (registered function slots, setup containers)
+  // release here instead of accumulating for the process lifetime.
+  LangSlotScopeGuard initScope;
   int initResult = initFunc(api);
+  CleanupUnconsumedArgs(nullptr, 0);
   if (initResult != 0) {
     delete moduleState;
 #ifdef _WIN32

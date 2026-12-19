@@ -1593,7 +1593,7 @@ class VM {
   // namespace pointer; throws ImportError on failure.
   Object *EnsureNativeModuleLoaded(const std::string &moduleName);
   // Public wrapper around the private CallNative for module-api helpers
-  // (e.g. CallModuleFunction bridges into another native module's function).
+  // (e.g. GetExport plus Call bridges into another native module's function).
   Slot CallNativePublic(LangNativeFunc nativeFunc, LangModuleApi *apiStruct, void *data, LangSlot *langArgs, int argc,
                         bool *yielded) {
     return CallNative(nativeFunc, apiStruct, data, langArgs, argc, yielded);
@@ -2030,7 +2030,7 @@ class VM {
   void CoroForceWake(HeapFrame *hf);
 
   // Call a function and collect its return value (local execution loop)
-  // Made public for native module API (CallFunction).
+  // Made public for native module API (Call).
   // closureAnchor is the called closure's slot; a generator target anchors it
   // into the suspended frame (the frame borrows the closure's upvalue array),
   // other targets just hold the extra reference for the call's duration.
@@ -3448,9 +3448,7 @@ LangSlot ConvertVmSlotToLangSlot(VM *vm, const Slot &slot);
 Slot ConvertLangSlotToVmSlot(VM *vm, const LangSlot &aslot);
 void CleanupUnconsumedArgs(LangSlot *args, size_t count);
 void FreeLangSlotString(const char *str);
-void ConsumeLangSlotGCRef(const LangSlot &resultSlot, const LangSlot *langArgs, size_t argsSize);
 void ConsumeIteratorProducedRef(const LangSlot &out);
-void FreeLangSlotFunction(LangSlot &slot);
 void SnapshotCallResultRetainers(std::vector<Object *> &out);
 void ClearCallResultRetainers();
 void SnapshotNativeHeldRefs(std::vector<GcHeader *> &out);

@@ -389,8 +389,9 @@ void VM::ForEachRootSlot(Sink &&sink) {
     }
   }
 
-  // CallFunction auto-retainer objects (thread_local in module_api.cc) and
-  // native-held GC references (module api handouts). Native threads register
+  // Native Call (ApiCall) auto-retainer objects (thread_local in
+  // module_api.cc) and native-held GC references (module api handouts). Native
+  // threads register
   // and release without parking at the barrier, so both registries are
   // snapshotted under their own mutexes.
   std::vector<Object *> retainedResults;

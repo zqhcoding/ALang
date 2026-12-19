@@ -1,16 +1,13 @@
 #!al
-# Current-state pin for arg-return violation shapes: a native function that
-# returns args[i] DIRECTLY instead of routing through Make* factories.
+# Round-trip pin for direct argument returns: a native function that returns
+# args[i] verbatim instead of routing through Make* factories.
 #
-# Returning args[i] directly is prohibited (premature GC
-# release / double-free). Empirically the VM's pointer-identity sweep handles
-# the STRING/BYTES/FUNCTION round trip today (values arrive intact, no crash
-# in release builds); ASan/LSan runs are the authority for the memory-safety
-# side. This file pins the observable contract so a regression (crash or
-# corrupted value) turns the suite red.
-#
-# Note: the pointer-identity defense means the violating module "works" --
-# the pin documents that, it does not endorse the pattern.
+# Under the borrow model a direct return is legal: object/iterator/function
+# slots are call-scope borrows the VM self-references in the return conversion,
+# and string/bytes staging is consumed exactly once behind a by-pointer release
+# guard, so the return path and the argument sweep cannot double-free. This
+# file pins the observable contract - values arrive intact - so a regression
+# (crash or corrupted value) turns the suite red.
 
 import api_probe_mod as probe
 
@@ -36,4 +33,4 @@ for i : range(20) {
 
 }
 
-<: "PASS: direct-return violation shapes pinned"
+<: "PASS: direct-arg-return round trips pinned"

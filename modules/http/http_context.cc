@@ -51,8 +51,8 @@ void HttpContextFree(HttpContext *ctx) {
     // the streaming resume path could free it (mirrors HttpHandlerCtxCleanup).
     if (s->chunkCb.type == LANG_SLOT_FUNCTION && s->chunkCb.value.ptrVal != nullptr) {
       auto *api = static_cast<LangModuleApi *>(ctx->langApi);
-      if (api != nullptr && api->FreeFunction != nullptr) {
-        api->FreeFunction(api, s->chunkCb);
+      if (api != nullptr && api->Release != nullptr) {
+        api->Release(api, s->chunkCb);
       }
       s->chunkCb.value.ptrVal = nullptr;
     }

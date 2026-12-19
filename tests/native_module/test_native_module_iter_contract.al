@@ -8,7 +8,7 @@
 # 2. A zero-return callback still visits every entry.
 # 3. Function registration rejects an empty name and a duplicate name with a
 #    RuntimeError instead of silently overwriting.
-# 4. CallFunction with a negative argc raises a TypeError instead of
+# 4. Call with a negative argc raises a TypeError instead of
 #    building a huge argument vector.
 import api_probe_mod
 
@@ -59,6 +59,6 @@ try {
   ok = true
   assert(%"{e}".contains("negative argument count"), %"negative argc error text, got: {e}")
 }
-assert(ok, "CallFunction with negative argc must raise a TypeError")
+assert(ok, "Call with negative argc must raise a TypeError")
 
 <: "PASS: module-api iteration contract and registration guards"

@@ -1,14 +1,14 @@
 #!al
 # Guard: native __finalize resurrection contract (module_api registered
 # form). A native finalizer that re-references the dying object cancels the
-# destroy: the new references (RetainObject unit or attribute slots that own
+# destroy: the new references (a Retain unit or attribute stores that own
 # real references) lift the refcount past zero and the object stays usable
 # through them; the finalizer still runs exactly once per lifetime, and the
 # destroy completes cleanly once those references are dropped again.
 import testNativeMod
 import gc
 
-# Form 1: RetainObject self-store. The finalizer takes a real reference on
+# Form 1: Retain self-store. The finalizer takes a real reference on
 # the dying object and stores it into the holder; the script reads it back.
 holder = testNativeMod.make_resurrect_obj()
 holder.obj = void

@@ -461,7 +461,7 @@ struct Iterator {
   // so the handout pins stay valid until the next Next call, the call-end
   // sweep, or iterator destruction - the same callback-scope discipline the
   // per-kind module-api iteration entries used before the container
-  // protocol. A module that keeps a value longer must copy it or RetainObject
+  // protocol. A module that keeps a value longer must copy it or Retain
   // it. Zeroed by the call-end sweep, so the destructor only ever sees pins
   // from the scope that still owns them.
   LangSlot pendingKey{};

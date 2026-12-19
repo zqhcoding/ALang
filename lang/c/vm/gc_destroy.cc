@@ -885,7 +885,7 @@ bool GcCollector::FinalizeOrDefer(GcHeader *obj) {
     obj->sweepGrace.fetch_or(kFinalizeRanFlag, std::memory_order_acq_rel);
     RunNativeFinalizer(o, *found);
     if (obj->refcount.load(std::memory_order_relaxed) > 0) {
-      // The finalizer resurrected the object (RetainObject took a real
+      // The finalizer resurrected the object (Retain took a real
       // reference past zero): cancel the destroy - the next real drop owns
       // the full cascade, and the ran flag above keeps that drop from
       // re-running the finalizer. Same resurrection contract as the

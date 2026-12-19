@@ -416,7 +416,7 @@ enum class NativeRefSite : uint8_t {
   IteratorRelease = 2,   // UnrefChildSlots iterator case / explicit iterator teardown
   SweepRelease = 3,      // sweep-path UnrefChildSlots / grace / EndSweep drains
   ModuleApiPin = 4,      // ConvertVmSlotToLangSlot / ApiMake* handout pins
-  ModuleApiRelease = 5,  // ConsumeLangSlotGCRef / CleanupLangSlotArgs / ApiReleaseObject
+  ModuleApiRelease = 5,  // scope sweep / CleanupLangSlotArgs / ApiRelease
   ChannelOp = 6,         // channel send/recv/select slot pins
   CoroLifeCycle = 7,     // coro spawn/park/resume/finish slot transfers
   EventLoopTimer = 8,    // event-loop timer/post teardown slot releases

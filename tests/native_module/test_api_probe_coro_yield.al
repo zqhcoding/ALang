@@ -3,7 +3,7 @@
 #   - CoroBlock + posted-callback CoroUnblock yields and resumes the native
 #     call; the resumed call returns its value into the coroutine
 #   - a CoroBlock attempted inside a NESTED native call (an ALang callback
-#     invoked through CallFunction that itself yields) is rejected by the VM
+#     invoked through Call that itself yields) is rejected by the VM
 #     with a catchable RuntimeError -- nested native frames cannot park
 
 import api_probe_mod as probe

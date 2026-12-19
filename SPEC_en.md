@@ -16668,28 +16668,26 @@ Data races:
 
 A native module is a dynamic library (`.so`) written in C/C++, loaded into ALang via `import`. Native modules can provide high-performance computation, system calls, networking, and similar capabilities.
 
-Native modules talk to the VM through the C API, version `LANG_MODULE_API_VERSION = 1` (`lang/api/lang_module.h`). The module entry is `AL_API int LangModuleInit(LangModuleApi *api)`, called by the VM after `dlopen`. The API's function pointers are grouped by purpose below. The core table `LangModuleApi` has 40 function pointers; the coroutine, debug, script-environment and event-loop entries live in their own domain tables, reached through table getters in the core table (see "Domain tables" below). The grouping is only an overview; per-function details appear in this chapter's later sections:
+Native modules talk to the VM through the C API, version `LANG_MODULE_API_VERSION = 1` (`lang/api/lang_module.h`). The module entry is `AL_API int LangModuleInit(LangModuleApi *api)`, called by the VM after `dlopen`. The API's function pointers are grouped by purpose below. The core table `LangModuleApi` has 39 function pointers; the coroutine, debug, script-environment and event-loop entries live in their own domain tables, reached through table getters in the core table (see "Domain tables" below). The grouping is only an overview; per-function details appear in this chapter's later sections:
 
 | Group | Functions | Purpose |
 |------|------|------|
 | **Value creation** | `MakeInt` / `MakeFloat` / `MakeBool` / `MakeString` / `MakeVoid` / `MakePtr` / `MakeBytes` | create basic-type Slots (always use these to return values; never alias args[i] directly, see §22.4) |
-| **Value creation** | `MakeInt` / `MakeFloat` / `MakeBool` / `MakeString` / `MakeVoid` / `MakePtr` / `MakeBytes` | create basic-type Slots (always use these to return values; never alias args[i] directly, see §22.4) |
-| **Container protocol** | `NewContainer` / `ContainerKind` / `Len` / `Get` / `Set` / `Has` / `Delete` / `Iter` / `Next` | one protocol covers list/dict/set/plain object: a list's key is the index, a dict's key is the key name, a set's key and value are both the member, and a plain object's key is the attribute name; keys and values are all LangSlots. `NewContainer` creates an empty container of a kind (`LANG_CONTAINER_NONE` creates a plain object whose attributes are read and written through `Get`/`Set` with the attribute name as the key); `Set` consumes the caller's pin by default, `LANG_SET_BORROW` keeps the reference and `LANG_SET_APPEND` appends to a list; `Iter` returns an iterator and `Next` produces key-value pairs with read events. Each `Next` releases the pair the previous call handed out (callback-scope discipline; copy or `RetainObject` anything kept longer); an iterator slot stays alive until the native call that created it ends, unless returned to the VM or `RetainObject`'d |
+| **Container protocol** | `NewContainer` / `ContainerKind` / `Len` / `Get` / `Set` / `Has` / `Delete` / `Iter` / `Next` | one protocol covers list/dict/set/plain object: a list's key is the index, a dict's key is the key name, a set's key and value are both the member, and a plain object's key is the attribute name; keys and values are all LangSlots. `NewContainer` creates an empty container of a kind (`LANG_CONTAINER_NONE` creates a plain object whose attributes are read and written through `Get`/`Set` with the attribute name as the key); `Set` stores with the container taking its own reference: object/iterator/function slots store as borrows (a borrowed argument slot may be stored directly) and string/bytes staging is one-shot (every store takes a fresh `MakeString`/`MakeBytes` slot); `Iter` returns an iterator and `Next` produces key-value pairs with read events. Each `Next` releases the pair the previous call handed out (callback-scope discipline; copy or `Retain` anything kept longer); an iterator slot stays alive until the native call that created it ends, unless returned to the VM or `Retain`'d |
 | **Native iterators** | `NewIterator` | wraps a C callback pair (next/destroy functions) into an ALang lazy iterator (`LANG_SLOT_ITERATOR`), consumable by for-in and by `Next` |
 | **Function registration** | `RegisterFunctions` | register functions in the module namespace from a table. Each row is a `LangFunctionReg` (function name, C function, bound context pointer, argument count, argument-name array) and the table ends with a row whose name is empty. The row's `data` pointer reaches the function as its `data` argument on every call (module-level state arrives through it instead of globals). `argNames` is a C-string array or `nullptr` for positional-only functions; an empty or duplicate name raises `RuntimeError` |
-| **Function values** | `NewFunction` | create a function value (`LANG_SLOT_FUNCTION`) from a C callback: `NewFunction(api, callback, data, argCount, argNames, &out)`; `data` is bound into the value and handed to the callback as its `data` argument on every call. The typical use stores the value on an object with `Set`, making it a method (`api->Receiver(api)` then returns the object during the call); `argCount`/`argNames` carry the same keyword-argument metadata as `LangFunctionReg` (pass `0`/`nullptr` when the function takes no named parameters). The callback signature is `(api, data, args, argc)` with read-only `args` and a `LangSlot` return |
+| **Function values** | `NewFunction` | create a function value (`LANG_SLOT_FUNCTION`) from a C callback: `NewFunction(api, callback, data, argCount, argNames, &out)`; `data` is bound into the value and handed to the callback as its `data` argument on every call. The typical use stores the value on an object with `Set`, making it a method (`api->Receiver(api)` then returns the object during the call); `argCount`/`argNames` carry the same keyword-argument metadata as `LangFunctionReg` (pass `0`/`nullptr` when the function takes no named parameters). The callback signature is `(api, data, args, argc)` with read-only `args` and a `LangSlot` return. The function-value slot is a call-scope borrow: a slot not handed to the VM by the call's end is freed by the call-end sweep; keep one across calls with `Retain` |
 | **Call context** | `Receiver` / `Module` | the object the current native call is invoked on (the receiver of a method call, the object a finalizer runs for, the module namespace for a module-level call and while `LangModuleInit` runs) / the namespace of the module that registered the running function |
-| **Function calls** | `CallFunction` | call an ALang function (synchronously, blocking the current coroutine) |
-| **Function release** | `FreeFunction` | release a function reference |
-| **GC reference counting** | `RetainObject` / `ReleaseObject` | keep an object from GC / release a retained one |
+| **Function calls** | `Call` / `Spawn` | `Call` invokes an ALang function and returns its result (func and argument slots are borrows; the call takes its own references and the result is a call-scope borrow; main VM thread only); `Spawn` starts a child coroutine on the parallel scheduler, and the completion callback receives the completing thread's api and the result slot (`faulted` marks an uncaught-exception end) |
+| **References and scopes** | `Retain` / `Release` / `Deref` / `OpenScope` / `CloseScope` | `Retain` adds one module-owned reference to a GC-backed value so it survives across calls (a retained string or bytes keeps its payload readable past the handing call) and returns a persistent handle slot; `Release` drops one reference per value (an unpaired release is a safe no-op); `Deref` gives up a persistent reference and returns the same value as a call-scope borrow; `OpenScope`/`CloseScope` open and close a release scope inside the call, where CloseScope releases the values handed out since OpenScope in one batch (scopes nest) |
 | **Coroutines** | `api->Coro(api)` | returns the coroutine table (see "Domain tables"). Parking a coroutine to wait for I/O, resuming it when the I/O completes, waking by wait context without a frame pointer, and reading the current coroutine frame and resume context are all entries of that table |
 | **The shutdown latch** | `IsVmShuttingDown(api)` | the process-level flag set once VM destruction begins; background threads check it before posting, preventing post-destruction touches of the api/event loop |
 | **The event loop** | `api->Loop(api)` | returns the event-loop table (see "Domain tables"). Timer, fd watch, activity source, callback posting, non-blocking processing and stop entries live in the table |
 | **Execution governance** | `CheckCapability` / `EnforceCapability` / `GetQuota` | query or enforce a capability verdict for a resource the module computed itself (audit mode logs the event line and proceeds; protected signals return the protected verdict to the caller), and read the current quota ceiling for fs write accounting |
 | **Debugging** | `api->Debug(api)` | returns the debug table (see "Domain tables"): installing and clearing the trace hook, breakpoints, stepping, frame info and expression evaluation (details in §16.15's debug module) |
 | **Script environment** | `api->Vm(api)` | returns the VM environment table (see "Domain tables"): the `sys.argv` list and the `sys.opts` dict (details in §16.14), the entry directory, the loaded module names, the coroutine id and thread id, the native-wait bracket around blocking system calls, and the console window-resize hook |
-| **Errors** | `RaiseError(api, info)` / `PendingError(api, out)` | report a failure via "store + return" (no C++ exception crosses the boundary): `info` is the length-prefixed `LangErrorInfo` (a `nullptr` type name gives the plain RuntimeError shape; extension attributes ride the struct's arrays), and the VM raises the equivalent typed exception within its own frames at the call boundary; `PendingError` queries and consumes the current call's pending report — an ALang exception escaping a nested `CallFunction`/`CallModuleFunction` also lands there, and the module reads it out (type name, message, extension attributes) or lets the outer boundary raise it as usual |
-| **Function references** | `MakeFunction` | create a callable function reference from an existing Slot |
+| **Errors** | `RaiseError(api, info)` / `PendingError(api, out)` | report a failure via "store + return" (no C++ exception crosses the boundary): `info` is the length-prefixed `LangErrorInfo` (a `nullptr` type name gives the plain RuntimeError shape; extension attributes ride the struct's arrays), and the VM raises the equivalent typed exception within its own frames at the call boundary; `PendingError` queries and consumes the current call's pending report — an ALang exception escaping a nested `Call` also lands there, and the module reads it out (type name, message, extension attributes) or lets the outer boundary raise it as usual |
+| **Cross-module calls** | `GetExport` | load a native module by name (when not cached) and look up a function in its namespace; success returns the function slot (a call-scope borrow; keep it with `Retain`); a module that cannot be loaded raises a catchable ImportError and a module without the function raises a catchable NameError, both with `LANG_EXCEPTION_PENDING`; pass the slot to `Call` |
 
 Call context: the struct has no public data fields. A module reaches the context of the running native call through functions: `Receiver(api)` is the object the call is invoked on, `Module(api)` is the module namespace, `Frame(api)` in the coroutine table is the HeapFrame of the current coroutine (`nullptr` outside a coroutine context), and `ResumeContext(api)` is the context pointer the VM hands to the call when it resumes a parked native function (`nullptr` on the first call). These values change with every native call; under the parallel runtime each thread works with its own copy of the API struct.
 
@@ -16785,7 +16783,7 @@ and in `MakeString` (which records the `len` it is given). A non-NULL `strVal` w
 fall back to `strlen` (the same convention as the compiler's `Constant::strLen`).
 Read argument lengths through `LangSlotStrLen(&args[i])`, which applies these rules.
 Note: `strLen` is authoritative only on VM-staged argument slots and `MakeString`
-results; slots a module hand-builds (error extension attributes, `CallFunction`
+results; slots a module hand-builds (error extension attributes, `Call`
 arguments) keep `strLen` at 0, and the VM consumes such slots with `strlen` semantics.
 
 The available type constants:
@@ -16801,9 +16799,9 @@ The available type constants:
 - `LANG_SLOT_BYTES` — a byte string (`value.ptrVal` pointing at a `LangBytesBuffer`; created by `MakeBytes`, freed by the VM when consuming the return value)
 - `LANG_SLOT_ITERATOR` — a native iterator (`value.ptrVal`; created by `NewIterator`)
 
-### 22.4 Creating Return Values: Always Use the Make* Functions
+### 22.4 Return Values: Make* Factories and Borrow Hand-off
 
-A native function's return value must be created through the `api->Make*` factories. This is the most important rule in this chapter.
+Values created for the return must go through the `api->Make*` factories; returning a value that already exists inside the call (the `args[i]` arguments, `Get`/`Next` results, `Call` results) returns the slot directly — under the borrow model these are call-scope borrows, the hand-off transfers no ownership, and the VM takes its own reference in the return conversion.
 
 #### The correct way
 
@@ -16822,81 +16820,57 @@ static LangSlot MyFunc(LangModuleApi *api, void *data, const LangSlot *args, int
 }
 ```
 
-#### The wrong way
+#### Returning an argument directly (borrow hand-off)
 
 ```cpp
-// wrong: returning args[i] directly
-static LangSlot BadReturn(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
-  if (argc > 0 && args[0].type == LANG_SLOT_OBJECT) {
-    return args[0];  // copies the LangSlot directly, bypassing reference-count management!
+// correct: return the argument as-is — a borrow hand-off; object, iterator,
+// function and string slots are all safe
+static LangSlot EchoArg(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
+  if (argc < 1) {
+    return api->MakeVoid(api);
   }
-  return api->MakeVoid(api);
+  return args[0];
 }
 ```
 
-#### Why it is dangerous
+#### Why the value kinds differ
 
-`LangSlot` is a C struct with no destructor. Copying, passing, or returning it does not adjust GC reference counts. The `Make*` functions set up the counts correctly inside (`GcRef`), ensuring GC objects survive the native call.
+`LangSlot` is a C struct with no destructor; copying it does not adjust GC reference counts. Ownership is managed at the VM-side boundary, and the module treats the value kinds differently:
 
-The risks of returning `args[i]` directly (bypassing `Make*`):
+1. Object/iterator/function slots are call-scope borrows: the VM adds a temporary pin and registers it in the handout registry when the arguments are staged, the return conversion (`ConvertLangSlotToVmSlot`) takes the reference for the VM value itself, and the call-end sweep releases the borrow pin. Returning `args[i]` directly neither releases the object early nor double-frees it.
+2. String/bytes slots carry one-shot staging: buffers created by `MakeString`/`MakeBytes` and the staging behind VM-handed argument slots are consumed and released by any boundary conversion (a return, a `Set` store, the deep-copy of `Call` arguments). Releases are deduplicated by resource pointer — when one buffer is touched by two paths (say a directly returned `args[i]` and the argument sweep), it is freed once. A consumed slot must not be read again: reusing a consumed string slot reads freed memory.
+3. Keeping a value across calls goes through `Retain` (see §22.8): a borrow slot is invalid after the call ends; storing a borrow into module-owned state and reading it in the next call is a use-after-free.
 
-1. Premature object release: the returned LangSlot owns no independent GC reference. The VM's `ConvertLangSlotToVmSlot` adds a `GcRef` via `Slot::MakeObject` when converting the result, but assumes that `GcRef` is the only reference. If the object was referenced only by `args[i]`'s LangSlot (refcount 1), the converted VM Slot raises it to 2 — then when `CleanupLangSlotArgs` releases `args[i]`'s reference the count falls to 1, leaking the object (until a GC sweep). Worse, the defensive `GcUnref` logic over-decrements this reference: the refcount reaches zero, RC frees the object immediately, the later VM Slot dangles, and the result is a use-after-free crash.
+#### Storage semantics differ by value kind
 
-2. A string double-free: returning `args[i]` (a `LANG_SLOT_STRING`) directly shares the string's `strdup` pointer between two LangSlots; cleaning both calls `free()` twice, producing a double-free.
-
-3. A function-reference double-free: returning `args[i]` (a `LANG_SLOT_FUNCTION`) directly shares the `LangFuncRef*` between two LangSlots, `delete`-ing twice and producing a double-free.
-
-The root cause: `LangSlot` is a pure C struct with no ownership semantics. The `Make*` functions establish independent resource ownership for the return value through `LangModuleApi`'s internal machinery (`GcRef`, `strdup`, `new`). Bypassing `Make*` bypasses ownership management, scrambling resource lifetimes.
-
-#### The safe exception for using args[i]: container-operation functions
-
-The following `LangModuleApi` functions safely accept `args[i]`, because internally they route through `ConvertLangSlotToVmSlot`, which handles reference counts and string ownership correctly:
+Every value-taking entry (`Set` stores, `Call` arguments, the return hand-off) routes through `ConvertLangSlotToVmSlot`, which handles references and string ownership uniformly, so `args[i]` can be passed as a value directly. Object/iterator/function slots store as borrows — the container takes its own reference and the caller's slot stays valid and reusable (a borrowed argument slot may be stored directly); string/bytes slots carry one-shot staging consumed at the store, so every store takes a freshly created `MakeString`/`MakeBytes` slot (reusing an already-consumed string slot reads freed memory). Storing a receiver obtained through `api->Receiver(api)` directly onto an attribute is therefore safe — the store consumes no borrow:
 
 ```cpp
-// safe: Set calls ConvertLangSlotToVmSlot internally (+1 GcRef for objects, strdup for strings)
-api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "ref", strlen("ref")), args[0], LANG_SET_PUT);
-
-// safe: the Set store path handles it the same way (consumes the caller's pin by default)
-api->Set(api, list, api->MakeVoid(api), args[1], LANG_SET_APPEND);
-
-// safe: a Set store of a dict entry likewise
-api->Set(api, dict, api->MakeString(api, "key", strlen("key")), args[2], LANG_SET_PUT);
-
-// safe: a Set store of a set member likewise (pass the member as both key and value)
-api->Set(api, set, args[3], args[3], LANG_SET_PUT);
+// Borrow store: the container holds an independent reference and selfSlot
+// stays usable after the store.
+api->Set(api, ObjSlot(matchObj), api->MakeString(api, "re", strlen("re")), selfSlot, LANG_SET_PUT);
+// One-shot string payload: a fresh slot for every store.
+api->Set(api, list, api->MakeVoid(api), api->MakeString(api, text, len), LANG_SET_APPEND);
 ```
 
-These are exceptions because they do not return a `LangSlot` — they store the argument's value into a container. The `Slot` stored in the container owns an independent `GcRef`, while the original `args[i]`'s reference releases normally via `CleanupLangSlotArgs`.
+#### Returning an argument's value
 
-The sink functions above consume their input: besides storing an independent reference in the container, they also release the pin carried by `val` (a Make* handout pin or an argument pin, via `ConsumeLangSlotGCRef`). Feeding them a raw borrow slot (an object the module holds no pin for, such as a receiver obtained through `api->Receiver(api)` in a method callback) releases one reference too many, drifting the object's refcount toward a premature free (use-after-free). Raw borrows must pass LANG_SET_BORROW, which releases no pin from val:
-
-```cpp
-// LANG_SET_BORROW: identical storage semantics to the consuming default
-// (the stored slot owns an independent GcRef), but releases no pin from
-// val - intended for raw borrows such as api->Receiver(api).
-api->Set(api, ObjSlot(matchObj), api->MakeString(api, "re", strlen("re")), selfSlot, LANG_SET_BORROW);
-```
-
-#### The correct way to return an argument's value
-
-To return an argument's value, create a new one through `Make*`:
+Return the argument itself by returning the slot directly (a borrow hand-off; string/bytes argument staging is consumed by the return conversion); create a copy through `Make*` when a new value is needed:
 
 ```cpp
-static LangSlot ReturnArgSafely(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
+static LangSlot ReturnArg(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 1) return api->MakeVoid(api);
-
   switch (args[0].type) {
     case LANG_SLOT_INT:
-      return api->MakeInt(api, args[0].value.intVal);
+      return api->MakeInt(api, args[0].value.intVal);      // a new int value
     case LANG_SLOT_FLOAT:
-      return api->MakeFloat(api, args[0].value.floatVal);
+      return api->MakeFloat(api, args[0].value.floatVal);  // a new float value
     case LANG_SLOT_BOOL:
-      return api->MakeBool(api, args[0].value.boolVal);
+      return api->MakeBool(api, args[0].value.boolVal);    // a new bool value
     case LANG_SLOT_STRING:
-      return api->MakeString(api, args[0].value.strVal, strlen(args[0].value.strVal));  // MakeString copies by len
+      return args[0];                                      // borrow hand-off: staging consumed on return
     case LANG_SLOT_OBJECT:
-      // to return an object, create a new one and copy attributes
-      return api->MakeVoid(api);  // or return through other means
+      return args[0];                                      // borrow hand-off: the same object
     default:
       return api->MakeVoid(api);
   }
@@ -16965,75 +16939,82 @@ ownership rules:
 3. Modules must not free argument strings directly: argument cleanup is `CleanupLangSlotArgs`'s job
 4. Returning an argument string: must go through `api->MakeString(api, args[i].value.strVal, strlen(args[i].value.strVal))` to create a new copy — never return `args[i]` directly. Text with embedded NULs must travel as a `(data, len)` pair carrying the true byte length
 
-Call-scope ownership tracking: on entering each native call the VM empties and archives the thread-local "slot holding set" (`PushLangSlotScope`); buffers created by `MakeString`/`MakeBytes` register into it automatically. At call end `CleanupUnconsumedArgs` frees buffers in the holding set that were not consumed — giving MakeString buffers three consumption paths:
+Call-scope ownership tracking: on entering each native call the VM empties and archives the thread-local "handout registry" (`PushLangSlotScope`); buffers created by `MakeString`/`MakeBytes` and the object/iterator/function borrows the VM hands out register into it automatically. At call end `CleanupUnconsumedArgs` releases the registry's unconsumed resources — giving MakeString buffers three consumption paths:
 
-5. Returned to the VM (a function return value, a `Set` store, a container element): conversion hands ownership over to the VM's string-free mechanism, releasing the holding-set registration
+5. Handed to the VM (a function return value, a `Set` store, a container element): string/bytes payloads are consumed and freed at the conversion, owned by the VM's string-free mechanism from there; object/iterator/function slots hand out as borrows and the registration releases the VM's temporary pin at call end
 6. Unconsumed at call end: the end-of-call sweep frees them as a backstop (no leak, but poor design; see discipline 7)
-7. An exception throw: the VM's native-call dispatch runs the same end-of-call sweep inside `catch (...)`, so the throw path releases unconsumed holding-set buffers exactly like the return path (historically throw bypassed the sweep and error helpers had to free manually — that defect class is closed). Assembling messages as `std::string` and converting only at the throw boundary remains the recommended discipline: intermediate buffers should not lean on the sweep as a backstop
+7. An exception throw: the VM's native-call dispatch runs the same end-of-call sweep inside `catch (...)`, so the throw path releases unconsumed registered resources exactly like the return path (historically throw bypassed the sweep and error helpers had to free manually — that defect class is closed). Assembling messages as `std::string` and converting only at the throw boundary remains the recommended discipline: intermediate buffers should not lean on the sweep as a backstop
+
+When one call also needs a batch release point (many intermediate values inside one call, as in json parsing), `OpenScope`/`CloseScope` open and close a release scope inside the call: values handed out after OpenScope release in one batch at CloseScope instead of waiting for the call's end (see §22.8).
 
 The ownership discipline (mandatory): values never handed to the VM do not go through `MakeString`. Use `MakeString`/`MakeBytes` only at the boundary where a value reaches VM-visible storage (return values, attributes, container elements); values used purely inside native code (log assembly, path joining, error-message construction) always use `std::string` — never MakeString-then-read-`strVal` "for convenience", since such buffers lean on the sweep as a backstop, needlessly complicating lifetimes and readily leaking again on new dispatch paths (historical cases: the sys module's init and the fs/json error helpers). Native buffers in background threads/task objects are likewise outside call-scope protection and must carry their own explicit ownership and release points.
 
-### 22.7 GC Reference-Counting Rules
+### 22.7 Object Borrows and References
 
-`LANG_SLOT_OBJECT` objects are GC-managed. The reference-counting rules:
+`LANG_SLOT_OBJECT` objects are GC-managed. Under the borrow model (object/iterator/function slots hand out as borrows) the VM manages references uniformly and the module no longer adjusts GC references by hand:
 
-1. `api->NewContainer(api, LANG_CONTAINER_NONE)` (or any container kind): creates a new object and adds one GC reference (`GcRef`). The returned LangSlot owns that reference
-2. Objects in arguments: `args[i].value.objVal` already carries a `GcRef` added by the VM's `ConvertVmSlotToLangSlot`; the module may use it safely
-3. Temporary objects inside the module: a temporary from `NewContainer` that is not returned to the caller has its GC reference released only implicitly; such objects are reclaimed at the next GC scan
-4. GC safety: an object from `NewContainer` stays alive until returned to the caller. If a GC fires between `NewContainer` and `return` (e.g. via many container `Set` append allocations), the new object could be collected — but `NewContainer` sets `marked = true` at creation, and GC scans do not collect marked objects. Important: if the module holds an object reference long after `NewContainer` without returning, and a GC scan fires meanwhile, the object may be unmarked and collected at the next scan. For that case use `api->RetainObject`/`api->ReleaseObject` (see §22.8)
-5. Never call `GcRef`/`GcUnref` directly: they are internal APIs; modules should not call them. All reference management completes automatically through `Make*` and `CleanupLangSlotArgs`
+1. Objects in arguments: `args[i].value.objVal` is a call-scope borrow — the VM adds a temporary pin at argument staging and registers it; the call's end (return/yield/throw) releases it in the unified sweep, and GC cannot collect the object in between. Reading, storing (`Set` borrow store) and keeping across calls (`Retain`) are all safe
+2. Objects from `NewContainer`: creation holds one reference and registers the handout. Once the object reaches the VM (return value / `Set`), the VM side owns the lifecycle; intermediate objects created and never handed out within the call are released by the call-end sweep
+3. Iterator slots: an iterator from `Iter` stays valid until the native call that created it ends (unless returned to the VM or `Retain`'d); a walk must finish inside the call that created the iterator
+4. Keeping across calls or on async paths: take a persistent handle with `Retain` (see §22.8) and give it back with `Release` or `Deref`; never call `GcRef`/`GcUnref` directly — they are internal APIs
 
-### 22.8 CallFunction and RetainObject/ReleaseObject
+### 22.8 Call/Spawn and Retain/Release/Deref
 
-Modules can call ALang functions via `api->CallFunction`:
+A module calls ALang functions through `api->Call`, spawns child coroutines through `api->Spawn`, and reaches other modules' functions through `api->GetExport`:
 
 ```cpp
 static LangSlot CallLangFunc(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
-  // args[0] is an ALang function
-  LangSlot func = LangSlot fnResult{};
-  api->MakeFunction(api, args[0], &fnResult);
+  // args[0] is an ALang function (a borrow slot, callable directly)
   LangSlot callArgs[2] = { api->MakeInt(api, 1), api->MakeInt(api, 2) };
-  LangSlot result = api->CallFunction(api, func, callArgs, 2);
-  api->FreeFunction(api, func);
+  LangSlot result = api->Call(api, args[0], callArgs, 2);
+  // Call deep-copied the arguments (string staging consumed); the result is
+  // a call-scope borrow
   return result;
 }
 ```
 
-Important: the `LangSlot` returned by `CallFunction` carries one caller-owned GC reference (added by `ConvertVmSlotToLangSlot`), and the object registers into the thread-local retainer set as a GC trace root. So objects returned by `CallFunction` are safe to use in native code without an immediate `RetainObject`. But for holding across multiple GC cycles or on async paths, still manage references explicitly with `RetainObject`/`ReleaseObject`.
+Ownership contract (the borrow model): `func` and every slot in the argument array are borrows — the call takes its own references, the caller's slots stay valid and reusable across calls, and the result is a call-scope borrow (keep it longer with `Retain`). String argument slots are one-shot: `Call` deep-copies the argument array and the original slots are consumed after the call returns (object/iterator/function slots are borrows and reuse safely).
 
-The thread and GC-safepoint contract (cross-thread calls): `CallFunction` may be called from any native thread. A non-executor thread's (not the main thread, not a scheduler worker) first call lazily binds a private execution context and joins the GC safepoint quorum for the call's whole execution: the entry joins the quorum before arriving at the barrier, the bytecode dispatch loop checks the barrier request every 64 instructions and parks, and the call's exit (return/yield/exception unwind) leaves the quorum. From this:
-
-1. ALang code executed on non-executor threads is mutually exclusive with the GC's mark phase, so mutating containers inside callbacks is safe;
-2. The caller must not enter `CallFunction` while holding any native mutex: holding a native lock during the park wait deadlocks against lock holders other than the collection path (which deliberately takes no primitive payload locks);
-3. Native calls inside the callback must not block indefinitely — the quorum waits for the thread to arrive (GC guards inside built-in method scopes defer arrival, but only at instruction granularity);
-`SpawnFunctionCoro` is the coroutine-spawning counterpart: the host must stop its threads' ALang calls after `Run()` returns and before VM destruction.
-
-`RetainObject`/`ReleaseObject`'s two semantics:
-
-1. For objects that do not come from `CallFunction` (e.g. a `NewContainer` result held long-term):
-   - `RetainObject` adds one reference via `GcRef`
-   - `ReleaseObject` removes one via `GcUnref`
-   - the standard add/remove pairing
-
-2. For `CallFunction`'s result objects:
-   - `RetainObject` is a no-op (the object is already in the retainer set; `insert` returns false and no `GcRef` runs)
-   - `ReleaseObject` removes the object from the retainer set and calls `GcUnref` once, releasing the caller-owned reference `ConvertVmSlotToLangSlot` added
-   - After `ReleaseObject`, `result.value.objVal` must not be dereferenced again — the object may free immediately (refcount 0) or be collected by the next GC sweep
-
-To extract attributes from a `CallFunction` result, use this pattern (still correct, intent unchanged; release after use):
+Reaching a function in another module (replacing the old `EnsureNativeModuleLoaded` + `CallModuleFunction`):
 
 ```cpp
-LangSlot result = api->CallFunction(api, func, callArgs, 2);
-if (result.type == LANG_SLOT_OBJECT) {
-  // result already carries 1 ref + GC trace protection; usable immediately, no RetainObject needed
-  // ... access result.value.objVal's attributes ...
-  LangSlot name = api->Get(api, result, api->MakeString(api, "name", strlen("name")), LANG_READ_HAND_OUT);
-  // ... use name ...
-  api->ReleaseObject(api, result.value.objVal);    // release the caller-owned ref
-  // result.value.objVal is unusable from here on
+LangSlot fn{};
+if (api->GetExport(api, "json", "parse", &fn) != LANG_OK) {
+  // ImportError/NameError landed in the pending slot (LANG_EXCEPTION_PENDING);
+  // the outer boundary raises it
+  return api->MakeVoid(api);
 }
-return result;  // return result normally; the VM handles the references
+LangSlot parsed = api->Call(api, fn, args, argc);
 ```
+
+Spawning a child coroutine: `Spawn(api, func, args, argc, onCompleteCtx, onComplete)` starts `func` on the parallel scheduler. The completion callback fires exactly once (at CORO_DONE); its first parameter is the api clone of the thread that ran the final slice (safe to call api entries from inside the callback), and the result slot is a borrow of the callback's own scope; `faulted` is true when the coroutine ended with an uncaught exception (the result slot must not be used as a value). A negative `argc` returns a TypeError instead of asking the allocator for a huge argument vector.
+
+Delivery discipline for the completion callback: do not `Call` back into ALang directly from the completion — a `Call` on a foreign thread's api clone joins the GC safepoint quorum and mutual-waits with the parked caller (the process hangs). Deliver by `CoroUnblock`-ing the parked caller coroutine (store the result in the wait context while parked; the resume path reads it back through `ResumeContext`), or post the delivery through the event loop's `Post`. Parking the caller also yields the executor to the child, which is how the child gets runtime under the single-executor form.
+
+The `Retain`/`Release`/`Deref` contracts:
+
+1. `Retain(api, slot, &out)`: adds one module-owned reference to a GC-backed value (objects, containers, iterators, functions, strings, bytes) so the value survives across calls; a retained string or bytes keeps its payload readable past the call that handed it out. Returns `LANG_OK` and delivers the persistent handle slot (feed it to `Release`/`Deref`/`Call`) through `out`; non-GC slots (int/float/bool/void/ptr) are accepted and no-op (the handle is the input slot)
+2. `Release(api, slot)`: drops one module-owned reference added by `Retain`, per-value counting (releases must balance retains). Releasing a value with no outstanding module reference is a safe no-op
+3. `Deref(api, slot, &out)`: gives up one module-owned reference on a retained value and takes the same value back as a call-scope borrow (valid until the call ends) — return or store a retained value without leaking the persistent pin. `LANG_TYPE_ERROR` when the slot holds no module reference
+
+The typical pattern: a module keeps an object across calls by storing the `Retain` handle in its own state, and uses `Deref` to give the persistent reference back before returning or storing the value:
+
+```cpp
+// Keep long-term: Retain, then store the handle in the module's context
+LangSlot handle{};
+api->Retain(api, args[0], &handle);
+ctx->heldObj = handle;                 // persistent handle in module state
+
+// Give back: return a retained value without leaking the pin
+LangSlot borrow{};
+if (api->Deref(api, ctx->heldObj, &borrow) == LANG_OK) {
+  return borrow;                       // the borrow slot goes to the VM
+}
+```
+
+`OpenScope`/`CloseScope` open and close a release scope inside the call: values handed out after OpenScope (Make*/Get/Next/Call results) release in one batch at CloseScope instead of waiting for the call's end — a module that creates many intermediate values inside one call (json parsing) keeps its memory peak flat. Scopes nest; CloseScope closes the innermost open scope and releases its handouts.
+
+The thread and GC-safepoint contract: `Call` must run on the main VM thread (not from libhv worker threads or other non-executor threads); coroutine spawning goes through `Spawn`, and background threads' completion callbacks post through the event loop. The host must stop its threads' ALang calls after `Run()` returns and before VM destruction.
 
 ### 22.9 Coroutine Support (yield)
 
@@ -17104,7 +17085,7 @@ static LangSlot SafeDivide(LangModuleApi *api, void *data, const LangSlot *args,
 
 Errors with extension attributes (OSError `.path`/`.errno`, JSONDecodeError `.position`) fill the struct's `attrNames`/`attrValues`/`attrCount`; each value's LangSlot type determines the exposed attribute type (INT/FLOAT/STRING).
 
-`PendingError(api, out)` queries and consumes the current call's pending report and returns whether one was reported. Two uses: a module may check after a call and handle the failure itself (handling consumes the report, so the outer boundary does not raise), and an ALang exception escaping a nested `CallFunction`/`CallModuleFunction` no longer crosses the boundary as a C++ exception — it lands in the pending slot, where the module reads it out through `PendingError` (the type name, message and extension attributes borrow the call state and stay valid until the next VM call entry on the same thread) or lets the outer call boundary raise it as usual.
+`PendingError(api, out)` queries and consumes the current call's pending report and returns whether one was reported. Two uses: a module may check after a call and handle the failure itself (handling consumes the report, so the outer boundary does not raise), and an ALang exception escaping a nested `Call` no longer crosses the boundary as a C++ exception — it lands in the pending slot, where the module reads it out through `PendingError` (the type name, message and extension attributes borrow the call state and stay valid until the next VM call entry on the same thread) or lets the outer call boundary raise it as usual.
 
 ### 22.11 A Complete Example
 

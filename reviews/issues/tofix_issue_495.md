@@ -174,3 +174,70 @@
      修复：状态新增 `pendingErrorPayload` 槽承载裸值（可清扫类型加临时根，清除时
      解根），边界重抛时经 `Exception::setPayload` 重新挂载，处理机搜索按原值绑定；
      类型化异常实例仍走类名/消息/属性转换路径。
+
+### T4a 所有权与调用
+
+- **借用模型。** 原生调用期间，模块持有的每个 LangSlot（实参、Get/Next 结果、Call 结果、
+  Make* 结果）都是调用作用域的借用，由调用结束清扫统一释放；模块的持久引用只能通过
+  `Retain` 获得。VM 侧操作全部自取引用：对象/迭代器/函数槽非消耗转换（VM 值自加引用，
+  函数引用不再消耗），字符串/字节槽保持「转换即释放」的一次性语义；`Set` 存储时
+  VM 自取引用、不再消耗调用方 pin，`LANG_SET_BORROW` 随借用模型退役（裸借用存入接收者
+  的多释放隐患按构造消除）；`Call`/`Spawn` 实参经 `CloneLangSlotArg` 深拷贝（拷贝自持
+  新鲜暂存，调用方槽保持有效）；直接返回 `args[i]` 合法（对象/迭代器/函数为借用交接，
+  VM 值自持引用；字符串/字节实参槽在返回转换中被消费，释放按资源指针去重防双释放）。
+- **交接登记表。** 边界清扫从分散的字符串集/迭代器表/实参数组统一为每作用域交接登记表：
+  所有 VM→模块交接（Make*、Get/Next、Call 结果、实参交接）登记进当前作用域，调用结束
+  （或 CloseScope）统一释放；`s_freedLangResources`、`s_langSlotOwnedStrings`、
+  `s_callScopeIterators` 收敛进该登记表（防双释放按资源指针去重）。
+- **引用。** `Retain(api, slot)` 给 GC 背书的值加一枚模块自有引用并登记进持久 pin 注册表
+  （GC 根），存活跨调用；`Release(api, slot)` 按值计数减引用；`Deref(api, slot, out)`
+  交还一枚模块自有引用、取回同一值的调用作用域借用（把保留值干净地返回/存储）。
+  三个入口取代 `RetainObject`/`ReleaseObject`（两种语义合一）与 `MakeFunction`/
+  `FreeFunction`（函数槽直接 Retain，`Call` 直接收函数槽）。
+- **作用域。** `OpenScope`/`CloseScope` 记录/回卷交接登记表水位：一次调用里创建大量值的
+  模块（典型 `json.loads`）按批提前释放内部值，避免内存峰值翻倍。
+- **调用。** `Call` 取代 `CallFunction`；`GetExport(api, moduleName, funcName, out)` 取代
+  `EnsureNativeModuleLoaded` 与 `CallModuleFunction` 的查找半边（按需加载模块，返回函数
+  槽借用，失败走状态码 + 挂起 ImportError）；`SpawnFunctionCoro` 更名 `Spawn`，完成回调
+  首参加 `api`。
+
+验证：ASan 构建、`tests/gc/mem_suite`、native_module、json、http、array 类目。
+
+#### T4a 实现修正（实现期间实测纠正设计）
+
+- **实参深拷贝恢复。** 设计稿写「`Call` 不再深拷贝」，实现期间发现字符串/字节暂存
+  仍是消耗式转换（延迟释放会撕裂分配器与 GC slab，见下），`Call` 的实参转换会把
+  调用方的字符串暂存消耗掉，复用同一槽的第二次调用读到已释放内存。最终 `Call` 与
+  `Spawn` 均经 `CloneLangSlotArg` 深拷贝实参（拷贝自持新鲜暂存，调用方槽保持有效）；
+  `CloneLangSlotArg` 恢复并登记进作用域。SPEC §22.8 的契约按最终实现写。
+- **字符串/字节保持一次性消耗。** 设计稿曾把字符串暂存并入调用末清扫，实测
+  bigstring 搅动负载 RSS 5 倍增长（6.2GB 对 1.2GB）：延迟释放撕裂分配器与 GC slab。
+  字符串/字节恢复「转换即释放」的旧语义；对象/迭代器/函数保持借用。
+- **上游合入。** T4a 基于重放后的 master（上游审计轮 + T 系列重放，`4af8dafb9`）；
+  上游 5 个 RED 守卫（issue_521/528/536/541/542）与 gc 类目 2 个 RED 守卫
+  （issue_529/530）按上游口径保持红，非本工单缺陷。
+
+#### T4a 验证期间发现并修复的两个泄漏类
+
+1. **回收地址的 freed-guard 压制（bigstring_container_churn 6.2GB 峰值）。**
+   `ReleaseLangSlotHandout` 释放字符串缓冲时把地址插入 `s_freedLangResources`；
+   分配器把刚释放的 80KB 块立即复用给下一次暂存拷贝，而
+   `ConvertVmSlotToLangSlot` 的字符串/字节臂没有为新缓冲清 guard——调用末清扫
+   读到陈旧 guard 跳过释放，每个回收地址漏一份暂存拷贝（malloc_history 实证
+   5400×80KB 泄漏在 `ConvertVmSlotToLangSlot`）。修复：所有「分配后登记」的站点
+   （字符串/字节转换臂、`ApiNewContainer`、`ApiIter`）为新建资源清 guard
+   （`ApiMakeString`/`ApiMakeBytes`/`CloneLangSlotArg`/`ApiNewFunction` 原有此纪律）。
+   修复后与 master 同环境同负载峰值持平（1188MB 对 1187MB）。
+2. **`ApiNewFunction` 包装器泄漏（fs_finalize 376MB 对 36MB）。** 文件对象每
+   open 经 `api->NewFunction` 创建约 14 个方法闭包包装器（`LangFuncRef`，malloc），
+   `Set` 把函数值存进 VM 对象时 VM 只存裸 native-func ext（不持有包装器），而
+   `ApiNewFunction` 从未登记作用域——200k 次 open 漏 280 万个包装器。
+   修复：`ApiNewFunction` 把新建的函数值槽登记为调用作用域 handout（跨调用保留
+   需 `Retain`，与借用模型一致）。修复后同环境持平（36MB 对 37MB）。
+
+验证：mem_suite 30/30（bigstring 斜率 -0.05kB/sample、fs_finalize 0.02kB/sample），
+native_module 27/27×4 轮（含新增 `test_api_probe_scope_retain`：作用域批释放/嵌套、
+跨调用保留字符串载荷、`Call` 同槽字符串深拷贝、`Spawn` 完成回调经 CoroUnblock 恢复），
+gc/json/http/fs/array/re/os 聚焦套件仅上游 RED 守卫红。`Spawn` 完成回调的投递纪律
+（不得从完成线程直接 `Call`——外来线程 quorum 等待与停泊主协程互等；用
+`CoroUnblock` 恢复停泊调用方）已入 SPEC §22.8 与探针。

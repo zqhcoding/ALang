@@ -78,8 +78,8 @@ struct LangFuncRef {
 // closure's captured values only through REACHABLE closures, so each
 // native-held closure is itself a root and must be enumerable. The registry
 // mirrors the handout refcounts: each LangFuncRef creation adds one unit
-// (ConvertVmSlotToLangSlot's function arm, the arg-copy duplicate,
-// ApiMakeFunction), LangFreeFunctionRef drops it. Snapshotted under the
+// (ConvertVmSlotToLangSlot's function arm, Retain's persistent clone,
+// Deref's fresh handout), LangFreeFunctionRef drops it. Snapshotted under the
 // mutex by the root walk: native threads register and release without
 // parking at the safepoint barrier.
 static std::mutex gNativeCallableMutex;
@@ -133,8 +133,8 @@ static void LangFreeFunctionRef(LangFuncRef *ref) {
 // ConvertLangSlotToVmSlot. After a native function call, CleanupUnconsumedArgs
 // checks this set to free any leftover (unconsumed) resources without double-free.
 // It is ALSO the single mutual guard for OBJECT/ITERATOR GC releases across
-// the three release helpers (CleanupLangSlotArgs / ConsumeLangSlotGCRef /
-// ApiReleaseObject): a struct-copied LangSlot shares one handout pin across
+// the scope release helpers (CleanupLangSlotArgs, the scope sweep,
+// ApiRelease): a struct-copied LangSlot shares one handout pin across
 // copies, so a release through one helper must make every other helper skip
 // that pointer - a repeat release would drop a reference a surviving VM slot
 // still owns (the freed-node-under-live-holder family). Every actual GcUnref
@@ -151,16 +151,20 @@ static thread_local std::unordered_set<const void *> s_freedLangResources;
 // strings are freed after each native function call to prevent leaks.
 static thread_local std::unordered_set<const void *> s_langSlotOwnedStrings;
 
-// Thread-local list of iterator slots created during the current native call
-// (api->Iter / api->NewIterator). A module usually walks the iterator inside
-// the creating call and drops the local; without a sweep the iterator's
-// handout pin would keep the iterator, its container and its owner object
-// alive forever (the registry entry can never reach refcount 0). At call end
-// every unconsumed iterator releases its pending Next handouts and its own
-// pin; iterators returned to the VM were consumed by ConsumeLangSlotGCRef
-// first and are skipped via the shared freed-guard set. Iterators kept
-// longer by a module must be RetainObject'd before the call ends.
-static thread_local std::vector<LangSlot> s_callScopeIterators;
+// Ordered per-scope handout registry: every VM->module value handout
+// registers here (strings, bytes, objects, iterators, function refs). The
+// registry is released in one batch at call end - or at CloseScope for the
+// entries created after an OpenScope mark - which is what makes every
+// module-held slot a call-scope borrow under the borrow model. The
+// s_langSlotOwnedStrings / s_freedLangResources sets keep their guard roles
+// (membership + single-release); this vector supplies the release ORDER the
+// scopes need.
+static thread_local std::vector<LangSlot> s_scopeHandouts;
+static thread_local std::vector<size_t> s_scopeMarks;
+// One pin per pointer per scope: a repeated handout of the same object or
+// iterator (a walk re-reading one child) aliases the existing pin instead
+// of taking another, so registration count and release count stay equal.
+static thread_local std::unordered_set<const void *> s_scopeHandoutPtrs;
 
 // Thread-local stack to scope tracking sets across nested native calls.
 // Inner calls must not free strings owned by outer calls' ConvertVmSlotToLangSlot.
@@ -168,6 +172,9 @@ static thread_local std::vector<LangSlot> s_callScopeIterators;
 struct LangSlotScope {
   std::unordered_set<const void *> savedStrings;
   std::unordered_set<const void *> savedFreed;
+  std::vector<LangSlot> savedHandouts;
+  std::vector<size_t> savedMarks;
+  std::unordered_set<const void *> savedHandoutPtrs;
 };
 static thread_local std::vector<LangSlotScope> s_langSlotScopeStack;
 
@@ -178,9 +185,8 @@ static thread_local std::vector<LangSlotScope> s_langSlotScopeStack;
 // refcount, so a native-held object was swept under its holder (the
 // dead-object unref / stale-receiver crash family). Every site that takes a
 // native-side GC reference registers here; the entry clears when that
-// reference is released (ConsumeLangSlotGCRef / ReleaseObject) or at VM
-// teardown. Counts mirror the refcount bumps so objects held through
-// several handles stay marked until the last one releases.
+// reference is released by the scope sweep, by Release, or at VM teardown. Counts mirror the refcount bumps so objects
+// held through several handles stay marked until the last one releases.
 static std::mutex gNativeHeldMutex;
 struct NativeHeldEntry {
   size_t count;
@@ -268,11 +274,14 @@ void PushLangSlotScope() {
   // them: scopes are strictly nested (RAII LangSlotScopeGuard), and a long
   // native call that accumulates many owned strings made every nested
   // callback pay an O(n) hash-table copy (25s+ stalls under parallel load).
-  s_langSlotScopeStack.push_back(LangSlotScope{std::move(s_langSlotOwnedStrings), std::move(s_freedLangResources)});
+  s_langSlotScopeStack.push_back(LangSlotScope{std::move(s_langSlotOwnedStrings), std::move(s_freedLangResources),
+                                               std::move(s_scopeHandouts), std::move(s_scopeMarks),
+                                               std::move(s_scopeHandoutPtrs)});
   // Moved-from sets are valid but unspecified; clear() guarantees the inner
   // scope starts with empty tracking sets.
   s_langSlotOwnedStrings.clear();
   s_freedLangResources.clear();
+  s_scopeHandoutPtrs.clear();
 }
 
 void PopLangSlotScope() {
@@ -283,42 +292,104 @@ void PopLangSlotScope() {
   s_langSlotScopeStack.pop_back();
   s_langSlotOwnedStrings = std::move(scope.savedStrings);
   s_freedLangResources = std::move(scope.savedFreed);
+  s_scopeHandouts = std::move(scope.savedHandouts);
+  s_scopeMarks = std::move(scope.savedMarks);
+  s_scopeHandoutPtrs = std::move(scope.savedHandoutPtrs);
 }
 
 // Mutable on purpose: the array is the VM-side staging buffer (never the
 // module-facing const args), and consumed entries are nulled in place so a
 // later sweep pass cannot release them twice.
+// Release one handout resource exactly once (the freed-guard set makes a
+// struct-copied LangSlot's shared pin safe: the first release inserts the
+// pointer, every later release skips it). Primitive slots release nothing.
+// Iterator entries release their pending Next handouts first (same guard
+// discipline), then their own pin.
+static void ReleaseHandoutResource(const LangSlot &s) {
+  memdbg::NativeRefSiteGuard siteGuard(memdbg::NativeRefSite::ModuleApiRelease);
+  switch (s.type) {
+    case LANG_SLOT_STRING: {
+      if (s.value.strVal == nullptr) {
+        break;
+      }
+      s_langSlotOwnedStrings.erase(s.value.strVal);
+      if (s_freedLangResources.find(s.value.strVal) == s_freedLangResources.end()) {
+        s_freedLangResources.insert(s.value.strVal);
+        free((void *)s.value.strVal);
+      }
+      break;
+    }
+    case LANG_SLOT_BYTES: {
+      if (s.value.ptrVal == nullptr) {
+        break;
+      }
+      s_langSlotOwnedStrings.erase(s.value.ptrVal);
+      if (s_freedLangResources.find(s.value.ptrVal) == s_freedLangResources.end()) {
+        s_freedLangResources.insert(s.value.ptrVal);
+        free(s.value.ptrVal);
+      }
+      break;
+    }
+    case LANG_SLOT_OBJECT: {
+      if (s.value.objVal == nullptr) {
+        break;
+      }
+      // The dedup set intentionally KEEPS naming a released pointer: a
+      // re-staged handout must not re-pin (the re-pin would land after the
+      // freed-guard entry and its sweep release would be suppressed), and a
+      // recycled slab address skipping its pin stays protected by the VM's
+      // own reference for the call's duration.
+      if (s_freedLangResources.find(s.value.objVal) == s_freedLangResources.end()) {
+        NativeHeldRefsRemove(reinterpret_cast<GcHeader *>(s.value.objVal));
+        GcUnref(reinterpret_cast<GcHeader *>(s.value.objVal));
+        s_freedLangResources.insert(s.value.objVal);
+      }
+      break;
+    }
+    case LANG_SLOT_ITERATOR: {
+      if (s.value.ptrVal == nullptr) {
+        break;
+      }
+      auto *it = static_cast<Iterator *>(s.value.ptrVal);
+      ReleaseHandoutResource(it->pendingKey);
+      ReleaseHandoutResource(it->pendingVal);
+      it->pendingKey = LangSlot{};
+      it->pendingVal = LangSlot{};
+      // The dedup set keeps naming the released pointer (same reasoning as
+      // the object arm: a re-staged handout must not re-pin after the
+      // freed-guard entry exists).
+      if (s_freedLangResources.find(s.value.ptrVal) == s_freedLangResources.end()) {
+        NativeHeldRefsRemove(reinterpret_cast<GcHeader *>(s.value.ptrVal));
+        GcUnref(reinterpret_cast<GcHeader *>(s.value.ptrVal));
+        s_freedLangResources.insert(s.value.ptrVal);
+      }
+      break;
+    }
+    case LANG_SLOT_FUNCTION: {
+      if (s.value.ptrVal == nullptr) {
+        break;
+      }
+      if (s_freedLangResources.find(s.value.ptrVal) == s_freedLangResources.end()) {
+        s_freedLangResources.insert(s.value.ptrVal);
+        LangFreeFunctionRef(static_cast<LangFuncRef *>(s.value.ptrVal));
+      }
+      break;
+    }
+    default: {
+      break;
+    }
+  }
+}
+
+// Public alias kept for the callers outside this file (the iterator advance
+// engine releases the previous pair's handouts through it).
+void ReleaseLangSlotHandout(const LangSlot &s) { ReleaseHandoutResource(s); }
+
 void CleanupLangSlotArgs(LangSlot *args, size_t count) {
   memdbg::NativeRefSiteGuard siteGuard(memdbg::NativeRefSite::ModuleApiRelease);
   for (size_t i = 0; i < count; ++i) {
-    if (args[i].type == LANG_SLOT_STRING && args[i].value.strVal != nullptr) {
-      s_langSlotOwnedStrings.erase(args[i].value.strVal);
-      if (s_freedLangResources.find(args[i].value.strVal) == s_freedLangResources.end()) {
-        free((void *)args[i].value.strVal);
-      }
-      args[i].value.strVal = nullptr;
-    } else if (args[i].type == LANG_SLOT_FUNCTION && args[i].value.ptrVal != nullptr) {
-      if (s_freedLangResources.find(args[i].value.ptrVal) == s_freedLangResources.end()) {
-        LangFreeFunctionRef(static_cast<LangFuncRef *>(args[i].value.ptrVal));
-      }
-      args[i].value.ptrVal = nullptr;
-    } else if (args[i].type == LANG_SLOT_BYTES && args[i].value.ptrVal != nullptr) {
-      if (s_freedLangResources.find(args[i].value.ptrVal) == s_freedLangResources.end()) {
-        free(args[i].value.ptrVal);
-      }
-      s_freedLangResources.insert(args[i].value.ptrVal);
-      s_langSlotOwnedStrings.erase(args[i].value.ptrVal);
-      args[i].value.ptrVal = nullptr;
-    } else if (args[i].type == LANG_SLOT_OBJECT && args[i].value.objVal != nullptr) {
-      if (s_freedLangResources.find(args[i].value.objVal) == s_freedLangResources.end()) {
-        NativeHeldRefsRemove(reinterpret_cast<GcHeader *>(args[i].value.objVal));
-        GcUnref(reinterpret_cast<GcHeader *>(args[i].value.objVal));
-        // Mark the pointer released so the other release helpers skip it: a
-        // struct-copied LangSlot shares this one pin across copies.
-        s_freedLangResources.insert(args[i].value.objVal);
-      }
-      args[i].value.objVal = nullptr;
-    }
+    ReleaseHandoutResource(args[i]);
+    args[i] = LangSlot{};
   }
 }
 
@@ -329,51 +400,44 @@ void FreeLangSlotString(const char *str) {
   }
 }
 
-void ReleaseLangSlotHandout(const LangSlot &s) {
-  if (s.type == LANG_SLOT_STRING && s.value.strVal != nullptr) {
-    s_langSlotOwnedStrings.erase(s.value.strVal);
-    if (s_freedLangResources.find(s.value.strVal) == s_freedLangResources.end()) {
-      free((void *)s.value.strVal);
+// Register one handout in the current scope's ordered registry (the
+// per-kind tracking sets keep their guard roles).
+static void RegisterScopeHandout(const LangSlot &s) {
+  switch (s.type) {
+    case LANG_SLOT_STRING:
+    case LANG_SLOT_BYTES:
+    case LANG_SLOT_OBJECT:
+    case LANG_SLOT_ITERATOR:
+    case LANG_SLOT_FUNCTION: {
+      s_scopeHandouts.push_back(s);
+      break;
     }
-  } else if (s.type == LANG_SLOT_OBJECT && s.value.objVal != nullptr) {
-    if (s_freedLangResources.find(s.value.objVal) == s_freedLangResources.end()) {
-      GcUnref(reinterpret_cast<GcHeader *>(s.value.objVal));
-      NativeHeldRefsRemove(reinterpret_cast<GcHeader *>(s.value.objVal));
+    default: {
+      break;
     }
   }
 }
 
-// Releases the pins of every iterator created in the current call scope and
-// not consumed by a return (see s_callScopeIterators). Pending Next handouts
-// go first: their string entries must leave the tracking set while it is
-// still current, before CleanupUnconsumedArgs' bulk string free runs. The
-// iterator pin release happens last - refcount zero frees the iterator, and
-// its destructor sees zeroed pending slots.
-static void ReleaseCallScopeIterators() {
-  for (const LangSlot &s : s_callScopeIterators) {
-    if (s.type != LANG_SLOT_ITERATOR || s.value.ptrVal == nullptr) {
-      continue;
-    }
-    auto *it = static_cast<Iterator *>(s.value.ptrVal);
-    ReleaseLangSlotHandout(it->pendingKey);
-    ReleaseLangSlotHandout(it->pendingVal);
-    it->pendingKey = LangSlot{};
-    it->pendingVal = LangSlot{};
-    if (s_freedLangResources.find(s.value.ptrVal) == s_freedLangResources.end()) {
-      NativeHeldRefsRemove(reinterpret_cast<GcHeader *>(s.value.ptrVal));
-      GcUnref(reinterpret_cast<GcHeader *>(s.value.ptrVal));
-    }
+// Release every handout registered at or after mark (the OpenScope
+// boundaries live in s_scopeMarks). The freed-guard set makes repeated
+// registration of one resource safe.
+static void ReleaseScopeRange(size_t mark) {
+  if (mark > s_scopeHandouts.size()) {
+    return;
   }
-  s_callScopeIterators.clear();
+  for (size_t i = mark; i < s_scopeHandouts.size(); ++i) {
+    ReleaseHandoutResource(s_scopeHandouts[i]);
+  }
+  s_scopeHandouts.resize(mark);
 }
 
 void CleanupUnconsumedArgs(LangSlot *args, size_t count) {
-  CleanupLangSlotArgs(args, count);
-  // Release unconsumed call-scope iterators before the string sweep: their
-  // pending Next handouts hold string buffers tracked in this scope's set
-  // (see ReleaseCallScopeIterators).
-  ReleaseCallScopeIterators();
-  // Also free any strdup'd strings created during the call that were not consumed
+  // The unified scope sweep: every handout (arguments included - they were
+  // registered at the boundary's conversion) releases here exactly once.
+  ReleaseScopeRange(0);
+  // Also free any strdup'd strings created during the call that were not registered
+  // through the ordered path (defensive: the sets and the registry are kept in
+  // sync, so this is normally empty).
   for (auto *ptr : s_langSlotOwnedStrings) {
     if (s_freedLangResources.find(ptr) == s_freedLangResources.end()) {
       free(const_cast<void *>(ptr));
@@ -390,12 +454,12 @@ void CleanupUnconsumedArgs(LangSlot *args, size_t count) {
 // scope, so an insert there would outlive its scope and - once the slab
 // reuses the address - suppress a legitimate release of an unrelated later
 // object.
-// Deep-copy one argument slot for CallModuleFunction: the call path
-// consumes its argument slots at call end (CleanupUnconsumedArgs), so the
-// copies must own fresh resources and the caller's array stays a borrow it
-// can reuse across calls - strings get a fresh buffer, bytes a fresh
-// payload, function refs a fresh wrapper holding its own CallableExt
-// retain, objects their own handout pin.
+// Deep-copy one argument slot for the nested native call in Call: the
+// boundary's argument conversion consumes string/bytes staging, so the
+// copies must own fresh resources and the caller's borrow array stays
+// intact - strings get a fresh staged buffer, bytes a fresh payload,
+// functions a fresh ref wrapper holding its own CallableExt retain,
+// objects their own scope-registered pin.
 static LangSlot CloneLangSlotArg(const LangSlot &src) {
   LangSlot copy = src;
   copy.strLen = 0;
@@ -409,7 +473,9 @@ static LangSlot CloneLangSlotArg(const LangSlot &src) {
       buf[len] = '\0';
       copy.value.strVal = buf;
       copy.strLen = len;
+      s_freedLangResources.erase(buf);
       s_langSlotOwnedStrings.insert(buf);
+      RegisterScopeHandout(copy);
       break;
     }
     case LANG_SLOT_BYTES: {
@@ -421,6 +487,9 @@ static LangSlot CloneLangSlotArg(const LangSlot &src) {
         memcpy(nb->data, b->data, blen);
       }
       copy.value.ptrVal = nb;
+      s_freedLangResources.erase(nb);
+      s_langSlotOwnedStrings.insert(nb);
+      RegisterScopeHandout(copy);
       break;
     }
     case LANG_SLOT_FUNCTION: {
@@ -433,14 +502,18 @@ static LangSlot CloneLangSlotArg(const LangSlot &src) {
           NativeHeldCallablesAdd(static_cast<CallableExt *>(ref->callable));
         }
         copy.value.ptrVal = dup;
+        RegisterScopeHandout(copy);
       }
       break;
     }
     case LANG_SLOT_OBJECT: {
       if (src.value.objVal != nullptr) {
-        auto *h = reinterpret_cast<GcHeader *>(src.value.objVal);
-        GcRef(h);
-        NativeHeldRefsAdd(h, "call-module-arg");
+        copy.value.objVal = src.value.objVal;
+        if (s_scopeHandoutPtrs.insert(src.value.objVal).second) {
+          GcRef(reinterpret_cast<GcHeader *>(src.value.objVal));
+          NativeHeldRefsAdd(reinterpret_cast<GcHeader *>(src.value.objVal), "call-arg");
+          RegisterScopeHandout(copy);
+        }
       }
       break;
     }
@@ -457,47 +530,6 @@ void ConsumeIteratorProducedRef(const LangSlot &out) {
   } else if (out.type == LANG_SLOT_ITERATOR && out.value.ptrVal != nullptr) {
     NativeHeldRefsRemove(reinterpret_cast<GcHeader *>(out.value.ptrVal));
     GcUnref(reinterpret_cast<GcHeader *>(out.value.ptrVal));
-  }
-}
-
-void ConsumeLangSlotGCRef(const LangSlot &resultSlot, const LangSlot *langArgs, size_t argsSize) {
-  memdbg::NativeRefSiteGuard siteGuard(memdbg::NativeRefSite::ModuleApiRelease);
-  if (resultSlot.type == LANG_SLOT_OBJECT && resultSlot.value.objVal != nullptr) {
-    bool isNewObject = true;
-    for (size_t ai = 0; ai < argsSize; ++ai) {
-      if (langArgs[ai].type == LANG_SLOT_OBJECT && langArgs[ai].value.objVal == resultSlot.value.objVal) {
-        isNewObject = false;
-        break;
-      }
-    }
-    // Shared freed-guard set instead of a consume-private one: a pointer
-    // released by CleanupLangSlotArgs or ApiReleaseObject earlier in this
-    // scope must not be released again here (the insert below also marks it
-    // for the other helpers).
-    if (isNewObject && s_freedLangResources.insert(resultSlot.value.objVal).second) {
-      NativeHeldRefsRemove(reinterpret_cast<GcHeader *>(resultSlot.value.objVal));
-      GcUnref(reinterpret_cast<GcHeader *>(resultSlot.value.objVal));
-    }
-  }
-  if (resultSlot.type == LANG_SLOT_ITERATOR && resultSlot.value.ptrVal != nullptr) {
-    // MakeNativeIterator pinned the iterator with the initial GC reference;
-    // ConvertLangSlotToVmSlot added the VM value's own reference. Release the
-    // api-side pin here, mirroring the OBJECT case above - without it the
-    // iterator can never reach refcount 0 and only a full sweep reclaims it.
-    // Identity check mirrors OBJECT: an iterator handed back verbatim from
-    // the arguments is still owned by the caller's slot, not by us.
-    bool isNewIterator = true;
-    for (size_t ai = 0; ai < argsSize; ++ai) {
-      if (langArgs[ai].type == LANG_SLOT_ITERATOR && langArgs[ai].value.ptrVal == resultSlot.value.ptrVal) {
-        isNewIterator = false;
-        break;
-      }
-    }
-    // Same shared freed-guard set as the OBJECT branch above.
-    if (isNewIterator && s_freedLangResources.insert(resultSlot.value.ptrVal).second) {
-      NativeHeldRefsRemove(reinterpret_cast<GcHeader *>(resultSlot.value.ptrVal));
-      GcUnref(reinterpret_cast<GcHeader *>(resultSlot.value.ptrVal));
-    }
   }
 }
 
@@ -544,7 +576,15 @@ LangSlot ConvertVmSlotToLangSlot(VM *vm, const Slot &slot) {
       copy[byteLen] = '\0';
       result.value.strVal = copy;
       result.strLen = byteLen;
+      // A fresh staging copy can land on an address an earlier buffer freed
+      // in this call scope (the sweep releases the iterator's previous
+      // advance pair mid-call); the stale freed-guard entry must not keep
+      // naming the address for the old buffer, or the call-end sweep skips
+      // this buffer's release and every recycled address leaks one staging
+      // copy. Reset the guard for the new owner (same rule as ApiMakeString).
+      s_freedLangResources.erase(result.value.strVal);
       s_langSlotOwnedStrings.insert(result.value.strVal);
+      RegisterScopeHandout(result);
       break;
     }
     case SlotBytes: {
@@ -557,6 +597,10 @@ LangSlot ConvertVmSlotToLangSlot(VM *vm, const Slot &slot) {
         memcpy(buf->data, bytes->data.data(), byteLen);
       }
       result.value.ptrVal = buf;
+      // Same recycled-address guard reset as the string arm above.
+      s_freedLangResources.erase(result.value.ptrVal);
+      s_langSlotOwnedStrings.insert(result.value.ptrVal);
+      RegisterScopeHandout(result);
       break;
     }
     case SlotPtr: {
@@ -570,11 +614,15 @@ LangSlot ConvertVmSlotToLangSlot(VM *vm, const Slot &slot) {
       // The reference crosses into native ownership: pin the refcount AND
       // set the native-retained flag - the sweep frees unmarked non-string
       // objects regardless of refcount, and the holder lives in C++ memory
-      // GcMarkRoots cannot see. Cleared when the reference is released
-      // (ConsumeLangSlotGCRef / ReleaseObject) or at VM teardown; the sweep
-      // keeps the object alive via the native-held registry.
-      GcRef(reinterpret_cast<GcHeader *>(slot.GetObject()));
-      NativeHeldRefsAdd(reinterpret_cast<GcHeader *>(slot.GetObject()), "pin-arg");
+      // GcMarkRoots cannot see. The pin releases at the call-end scope sweep
+      // (or when the module Retains the value, which outlives the scope).
+      // One pin per pointer per scope: a repeated handout of the same
+      // object aliases the existing pin (the sweep releases once).
+      if (s_scopeHandoutPtrs.insert(slot.GetObject()).second) {
+        GcRef(reinterpret_cast<GcHeader *>(slot.GetObject()));
+        NativeHeldRefsAdd(reinterpret_cast<GcHeader *>(slot.GetObject()), "pin-arg");
+        RegisterScopeHandout(result);
+      }
       break;
     }
     case SlotFunction: {
@@ -590,6 +638,7 @@ LangSlot ConvertVmSlotToLangSlot(VM *vm, const Slot &slot) {
       NativeHeldCallablesAdd(c);
       result.type = LANG_SLOT_FUNCTION;
       result.value.ptrVal = ref;
+      RegisterScopeHandout(result);
       break;
     }
     case SlotNativeFunc: {
@@ -607,6 +656,7 @@ LangSlot ConvertVmSlotToLangSlot(VM *vm, const Slot &slot) {
       }
       result.type = LANG_SLOT_FUNCTION;
       result.value.ptrVal = ref;
+      RegisterScopeHandout(result);
       break;
     }
     case SlotVoid: {
@@ -633,8 +683,12 @@ Slot ConvertLangSlotToVmSlot(VM *vm, const LangSlot &aslot) {
       return Slot::Float(aslot.value.floatVal);
     }
     case LANG_SLOT_STRING: {
-      // Copy before free: route through MakeDataString so large runtime
-      // strings stay GC-reclaimable instead of interning permanently.
+      // Copy + free: the string staging stays EPHEMERAL (freed at the
+      // conversion, exactly like the pre-borrow model) - deferring the frees
+      // to the call-end sweep fragments the allocator and the GC slab under
+      // string-churn workloads. Only object/iterator/function handouts are
+      // call-scope borrows; a string slot's buffer must not be reused after
+      // the slot crossed into VM ownership (the old consuming contract).
       // Length-carried semantics: a slot whose strLen is set (MakeString
       // results, VM-staged argument slots) carries the true byte length and
       // may contain embedded NULs. Hand-built slots keep strLen 0 and fall
@@ -657,6 +711,7 @@ Slot ConvertLangSlotToVmSlot(VM *vm, const LangSlot &aslot) {
     case LANG_SLOT_BYTES: {
       auto *buf = static_cast<LangBytesBuffer *>(aslot.value.ptrVal);
       Slot result = Slot::Bytes(GcNew<GcBytes>(buf != nullptr ? buf->data : "", buf != nullptr ? buf->len : 0));
+      // Consuming sink, same discipline as the string arm above.
       if (buf != nullptr && s_freedLangResources.find(buf) == s_freedLangResources.end()) {
         s_freedLangResources.insert(buf);
         s_langSlotOwnedStrings.erase(buf);
@@ -670,11 +725,11 @@ Slot ConvertLangSlotToVmSlot(VM *vm, const LangSlot &aslot) {
     case LANG_SLOT_OBJECT: {
       auto *obj = static_cast<Object *>(aslot.value.objVal);
       // Borrow semantics: the native caller may hold and REUSE the same
-      // LangSlot across calls (Set stores, CallFunction arguments), so
+      // LangSlot across calls (Set stores, Call arguments), so
       // the native-retained flag MUST survive this conversion - clearing it
       // here would strip the sweep keep-alive from an object the native
       // still references (observed as the TerminalBackend stale-receiver
-      // SIGSEGV). The flag clears on ReleaseObject / VM teardown only.
+      // SIGSEGV). The flag clears on Release / VM teardown only.
       return Slot::MakeObject(obj);
     }
     case LANG_SLOT_ITERATOR: {
@@ -692,9 +747,12 @@ Slot ConvertLangSlotToVmSlot(VM *vm, const LangSlot &aslot) {
       if (ref == nullptr) {
         return Slot::Void();
       }
-      // Consuming sink with the freed-set guard (same shape as the string
-      // arm): a ref another helper already released must not be released a
-      // second time.
+      // Non-consuming conversion (borrow model): the callable gains its own
+      // reference for the VM value; the module's handout ref stays a
+      // call-scope borrow the sweep releases, so the same slot can feed
+      // several Call invocations inside one native call. A ref another
+      // release path already consumed (degenerate hand-built refs only) is
+      // skipped via the freed-set guard.
       if (s_freedLangResources.find(ref) != s_freedLangResources.end()) {
         return Slot::Void();
       }
@@ -704,30 +762,23 @@ Slot ConvertLangSlotToVmSlot(VM *vm, const LangSlot &aslot) {
         // exists behind it. The ext carries the api pointer saved with the
         // ref (the master table pointer, same as RegisterFunctions rows -
         // per-thread clones happen at dispatch like every native call).
-        s_freedLangResources.insert(ref);
-        void *fnPtr = reinterpret_cast<void *>(ref->nativeFunc);
-        void *fnApi = ref->nativeApi;
-        void *fnData = ref->nativeData;
-        int fnArgCount = ref->argCount;
-        std::vector<std::string> fnArgNames = ref->argNames;
-        LangFreeFunctionRef(ref);
-        return Slot::NativeFunc(fnPtr, fnApi, fnData, fnArgCount, std::move(fnArgNames));
+        return Slot::NativeFunc(reinterpret_cast<void *>(ref->nativeFunc), ref->nativeApi, ref->nativeData,
+                                ref->argCount, ref->argNames);
       }
-      auto *c = new CallableExt();
       if (ref->callable != nullptr) {
-        delete c;
-        c = static_cast<CallableExt *>(ref->callable);
+        auto *c = static_cast<CallableExt *>(ref->callable);
         c->retain();
-        s_freedLangResources.insert(ref);
-        LangFreeFunctionRef(ref);
         return Slot::MakeCallable(c, Slot::kTagFunction);
       }
+      auto *c = new CallableExt();
       c->codeIndex = ref->codeIndex;
       c->module = static_cast<Object *>(ref->moduleObj);
       c->upvalues = static_cast<Upvalue **>(ref->upvalues);
       // Derive upvalueCount from the authoritative Code (freeVarNames size)
       // rather than trusting a count carried through the opaque LangFuncRef,
       // so a malformed/externally-constructed ref cannot desync the GC walk.
+      // Degenerate path (no callable behind the ref): the freshly built ext
+      // is the value's only owner, so the ref consumes here.
       c->upvalueCount = static_cast<int>(vm->GetFreeVarCount(ref->codeIndex));
       s_freedLangResources.insert(ref);
       LangFreeFunctionRef(ref);
@@ -843,6 +894,7 @@ static LangSlot ApiMakeString(LangModuleApi *api, const char *data, size_t len) 
   // Make* result leaks (the json parse-churn growth).
   s_freedLangResources.erase(result.value.strVal);
   s_langSlotOwnedStrings.insert(result.value.strVal);
+  RegisterScopeHandout(result);
   return result;
 }
 
@@ -865,6 +917,7 @@ static LangSlot ApiMakeBytes(LangModuleApi *api, const char *data, size_t len) {
   // as the ApiMakeString arm).
   s_freedLangResources.erase(result.value.ptrVal);
   s_langSlotOwnedStrings.insert(result.value.ptrVal);
+  RegisterScopeHandout(result);
   return result;
 }
 
@@ -894,7 +947,13 @@ static LangSlot ApiNewContainer(LangModuleApi *api, int kind) {
     result.type = LANG_SLOT_OBJECT;
     result.value.objVal = obj;
     GcRef(reinterpret_cast<GcHeader *>(obj));
+    // Recycled-address guard reset: an earlier mid-call release may have left
+    // the freed-guard naming this slab address for a released container; a
+    // stale entry would make the sweep skip this container's release and
+    // retain the fresh container with its subtree (same rule as ApiMakeString).
+    s_freedLangResources.erase(reinterpret_cast<void *>(obj));
     NativeHeldRefsAdd(reinterpret_cast<GcHeader *>(obj), "make");
+    RegisterScopeHandout(result);
     return result;
   }
   auto *obj = GcNew<Object>();
@@ -916,7 +975,10 @@ static LangSlot ApiNewContainer(LangModuleApi *api, int kind) {
   result.type = LANG_SLOT_OBJECT;
   result.value.objVal = obj;
   GcRef(reinterpret_cast<GcHeader *>(obj));
+  // Recycled-address guard reset (same reason as the plain-object arm).
+  s_freedLangResources.erase(reinterpret_cast<void *>(obj));
   NativeHeldRefsAdd(reinterpret_cast<GcHeader *>(obj), "make");
+  RegisterScopeHandout(result);
   return result;
 }
 
@@ -970,7 +1032,7 @@ static LangSlot ApiNewIterator(LangModuleApi *api, void *nativeCtx,
   result.value.ptrVal = it;
   GcRef(reinterpret_cast<GcHeader *>(it));
   NativeHeldRefsAdd(reinterpret_cast<GcHeader *>(it), "make-iterator");
-  s_callScopeIterators.push_back(result);
+  RegisterScopeHandout(result);
   return result;
 }
 
@@ -979,7 +1041,6 @@ static LangSlot ApiNewIterator(LangModuleApi *api, void *nativeCtx,
 // attribute access folded into Get/Set.
 static LangSlot ApiGetAttr(LangModuleApi *api, void *objPtr, const char *attrName);
 static void ApiSetAttr(LangModuleApi *api, void *objPtr, const char *attrName, LangSlot val);
-static void ApiSetAttrBorrow(LangModuleApi *api, void *objPtr, const char *attrName, LangSlot val);
 
 static void ApiSet(LangModuleApi *api, LangSlot container, LangSlot key, LangSlot val, uint32_t flags) {
   auto *vm = ApiVm(api);
@@ -987,7 +1048,10 @@ static void ApiSet(LangModuleApi *api, LangSlot container, LangSlot key, LangSlo
     return;
   }
   auto *obj = static_cast<Object *>(container.value.objVal);
-  bool borrow = (flags & LANG_SET_BORROW) != 0;
+  // Borrow model: the container takes its own reference (the conversion
+  // adds one); the caller's slot is never consumed and stays valid until
+  // the call ends. Storing a raw borrow the module does not own (e.g. the
+  // Receiver() slot) is safe - nobody's pin is dropped.
   // Same container-lock discipline as the interpreter's guarded ops: the
   // Insert may rehash the entry storage while a guarded for-in advance is
   // still reading it (recursive; no-op when not parallel).
@@ -1007,9 +1071,6 @@ static void ApiSet(LangModuleApi *api, LangSlot container, LangSlot key, LangSlo
         }
       } else {
         obj->listData->elements.emplace_back(std::move(vmVal));
-      }
-      if (!borrow) {
-        ConsumeLangSlotGCRef(val, nullptr, 0);
       }
       vm->NotifyContainerWrite(obj, "append", Slot::Int(static_cast<ssize_t>(obj->listData->Len() - 1)), notifyVal,
                                Slot::Void());
@@ -1033,9 +1094,6 @@ static void ApiSet(LangModuleApi *api, LangSlot container, LangSlot key, LangSlo
     } else {
       obj->listData->elements[static_cast<size_t>(idx)] = std::move(vmVal);
     }
-    if (!borrow) {
-      ConsumeLangSlotGCRef(val, nullptr, 0);
-    }
     vm->NotifyContainerWrite(obj, "set", Slot::Int(idx), notifyVal, oldValue);
     return;
   }
@@ -1047,9 +1105,6 @@ static void ApiSet(LangModuleApi *api, LangSlot container, LangSlot key, LangSlo
       vm->ContainerTracked(reinterpret_cast<GcHeader *>(obj)) ? obj->dictData->entries.Find(vmKey) : nullptr;
     Slot oldValue = oldEntry != nullptr ? *oldEntry : Slot::Void();
     obj->dictData->entries.Insert(vmKey, std::move(vmVal));
-    if (!borrow) {
-      ConsumeLangSlotGCRef(val, nullptr, 0);
-    }
     vm->NotifyContainerWrite(obj, oldEntry != nullptr ? "set" : "add", vmKey, notifyVal, oldValue);
     return;
   }
@@ -1058,9 +1113,6 @@ static void ApiSet(LangModuleApi *api, LangSlot container, LangSlot key, LangSlo
     Slot vmElem = ConvertLangSlotToVmSlot(vm, val);
     Slot notifyElem = vmElem;
     bool inserted = obj->setData->members.Insert(std::move(vmElem));
-    if (!borrow) {
-      ConsumeLangSlotGCRef(val, nullptr, 0);
-    }
     if (inserted) {
       vm->NotifyContainerWrite(obj, "add", notifyElem, notifyElem, Slot::Void());
     }
@@ -1070,11 +1122,7 @@ static void ApiSet(LangModuleApi *api, LangSlot container, LangSlot key, LangSlo
   // dynamic attributes otherwise), the same path the removed attribute
   // entries took. Attr writes fire no observation events.
   if (key.type == LANG_SLOT_STRING && key.value.strVal != nullptr) {
-    if (borrow) {
-      ApiSetAttrBorrow(api, obj, key.value.strVal, val);
-    } else {
-      ApiSetAttr(api, obj, key.value.strVal, val);
-    }
+    ApiSetAttr(api, obj, key.value.strVal, val);
   }
 }
 
@@ -1383,25 +1431,8 @@ static void ApiSetAttr(LangModuleApi *api, void *objPtr, const char *attrName, L
   // the authoritative flatAttrs slot (a hash-only write would be invisible
   // to ALang reads of the same name), dynamic names land in the attrs hash,
   // and the cycle insertion probe plus the attr GC note run like every
-  // other store shape.
-  vm->SetObjectAttr(obj, attrName, ConvertLangSlotToVmSlot(vm, val));
-  // Consuming sink (see ApiDictPut): the stored attribute slot owns its
-  // reference, so the Make*-handout pin must be released here or attr-set
-  // objects keep their pin and sweep-visibility entry until teardown.
-  ConsumeLangSlotGCRef(val, nullptr, 0);
-}
-
-static void ApiSetAttrBorrow(LangModuleApi *api, void *objPtr, const char *attrName, LangSlot val) {
-  auto *vm = ApiVm(api);
-  auto *obj = static_cast<Object *>(objPtr);
-  // Non-consuming sink: the stored attribute slot takes its own reference
-  // via ConvertLangSlotToVmSlot (objects +1 GcRef), but `val` is a raw
-  // borrow the caller does not own - releasing a "handout pin" here would
-  // steal a reference from the object's legitimate owners and drift the
-  // refcount toward a premature free (see ApiSetAttr for the consuming
-  // counterpart and lang_module.h for the contract).
-  // Same store discipline as ApiSetAttr: declared names are authoritative
-  // in flatAttrs, dynamic names in the attrs hash.
+  // other store shape. Borrow model: the conversion gives the attribute its
+  // own reference; the caller's slot is never consumed.
   vm->SetObjectAttr(obj, attrName, ConvertLangSlotToVmSlot(vm, val));
 }
 
@@ -1528,8 +1559,12 @@ static LangSlot ApiIter(LangModuleApi *api, LangSlot container, uint32_t flags) 
   result.type = LANG_SLOT_ITERATOR;
   result.value.ptrVal = it;
   GcRef(reinterpret_cast<GcHeader *>(it));
+  // Recycled-address guard reset: a released iterator's freed-guard entry
+  // must not keep naming this slab address, or the sweep skips the fresh
+  // iterator's release (same rule as ApiMakeString).
+  s_freedLangResources.erase(reinterpret_cast<void *>(it));
   NativeHeldRefsAdd(reinterpret_cast<GcHeader *>(it), "iter");
-  s_callScopeIterators.push_back(result);
+  RegisterScopeHandout(result);
   return result;
 }
 
@@ -1539,7 +1574,7 @@ static LangSlot ApiIter(LangModuleApi *api, LangSlot container, uint32_t flags) 
 // flag, and each Next releases the pair the previous call handed out - the
 // handout pins stay valid until the next Next call, the call-end sweep, or
 // iterator destruction (callback-scope discipline; a module that keeps a
-// value longer must copy it or RetainObject it).
+// value longer must copy it or Retain it).
 static bool ApiNextContainerPair(LangModuleApi *api, Iterator *it, LangSlot *key, LangSlot *val) {
   auto *vm = ApiVm(api);
   auto *obj = it->ownerObj;
@@ -1690,44 +1725,20 @@ static LangStatus ApiNewFunction(LangModuleApi *api, LangNativeFunc func, void *
   LangSlot result = {};
   result.type = LANG_SLOT_FUNCTION;
   result.value.ptrVal = ref;
+  // The wrapper is a call-scope handout: the VM stores only the raw
+  // native-func ext when the slot crosses into VM ownership (Set/return),
+  // so nothing owns the wrapper after conversion. Registering it makes the
+  // call-end sweep free it; a module that keeps calling the slot within the
+  // call uses it before the sweep, and a module that needs it to outlive
+  // the call must Retain it (which clones a persistent handle).
+  RegisterScopeHandout(result);
   if (out != nullptr) {
     *out = result;
   }
   return LANG_OK;
 }
 
-static LangStatus ApiMakeFunction(LangModuleApi *api, LangSlot funcSlot, LangSlot *out) {
-  if (out != nullptr) {
-    *out = LangSlot{};
-    out->type = LANG_SLOT_VOID;
-  }
-  if (funcSlot.type != LANG_SLOT_FUNCTION) {
-    return LANG_TYPE_ERROR;
-  }
-  // The funcSlot already contains a LangFuncRef* in ptrVal.
-  // We need to create a new copy so the caller owns it.
-  auto *srcRef = static_cast<LangFuncRef *>(funcSlot.value.ptrVal);
-  auto *newRef = new LangFuncRef();
-  newRef->codeIndex = srcRef->codeIndex;
-  newRef->moduleObj = srcRef->moduleObj;
-  newRef->upvalues = srcRef->upvalues;
-  newRef->vm = srcRef->vm;
-  newRef->callable = srcRef->callable;
-  if (newRef->callable != nullptr) {
-    static_cast<CallableExt *>(newRef->callable)->retain();
-    NativeHeldCallablesAdd(static_cast<CallableExt *>(newRef->callable));
-  }
-
-  LangSlot result = {};
-  result.type = LANG_SLOT_FUNCTION;
-  result.value.ptrVal = newRef;
-  if (out != nullptr) {
-    *out = result;
-  }
-  return LANG_OK;
-}
-
-// Shared auto-retainer for objects returned by ApiCallFunction: prevents GC
+// Shared auto-retainer for objects returned by ApiCall: prevents GC
 // collection while the native caller still has a LangSlot pointing at the
 // object. The set MUST be shared (mutex-protected), not thread_local: the
 // barrier collector runs on ONE thread, and a thread_local set made every
@@ -1736,12 +1747,17 @@ static LangStatus ApiMakeFunction(LangModuleApi *api, LangSlot funcSlot, LangSlo
 // stale-receiver crash family; the same cross-thread blindness the
 // temp-root registry fix closed for intrinsic temporaries).
 static std::mutex gRetainerMutex;
-// True per-holder counting: RetainObject/CallFunction each own one reference
-// and ReleaseObject drops exactly the references its own retains added. The
-// former set semantics made a second retain of one object a no-op, so the
-// first holder's release dropped the only reference while the second holder
-// still used it (the dangling-iterator family).
-static std::unordered_map<Object *, size_t> gRetainedCallResults;
+// The module's persistent pins (Retain): true per-holder counting keyed by
+// the value's resource pointer. kind selects the release shape; handle
+// carries the persistent backing (a function slot's cloned ref; other kinds
+// keep the original resource). Two holders retaining one value carry their
+// own counts, and either one's release leaves the other's intact.
+struct RetainedPin {
+  size_t count;
+  int kind;  // LangSlot type of the retained value
+  LangSlot handle;
+};
+static std::unordered_map<const void *, RetainedPin> gRetainedPins;
 
 // Stash a caught ALang exception as the current call's pending report (the
 // module reads it through PendingError). A user-thrown exception instance
@@ -1800,11 +1816,10 @@ static void StashExceptionAsPending(ModuleApiState *state, const Exception &e) {
   state->pendingErrorMsg = state->pendingErrorMsgOwned.c_str();
 }
 
-static LangSlot ApiCallFunction(LangModuleApi *api, LangSlot func, const LangSlot *args, int argc) {
+static LangSlot ApiCall(LangModuleApi *api, LangSlot func, const LangSlot *args, int argc) {
   if (func.type != LANG_SLOT_FUNCTION) {
-    auto *vm = ApiVm(api);
-    throw TypeError("CallFunction requires a LANG_SLOT_FUNCTION", vm->GetCurrentFileName(), vm->GetCurrentLineno(),
-                    vm->GetCurrentColStart(), vm->GetCurrentColLen());
+    RaiseErr(api, "TypeError", "Call requires a function slot");
+    return api->MakeVoid(api);
   }
 
   // Nested-call pending discipline: an error this call reported before the
@@ -1853,95 +1868,130 @@ static LangSlot ApiCallFunction(LangModuleApi *api, LangSlot func, const LangSlo
 
   auto *ref = static_cast<LangFuncRef *>(func.value.ptrVal);
   if (ref == nullptr) {
-    auto *vm = ApiVm(api);
-    throw RuntimeError("CallFunction: null function reference", vm->GetCurrentFileName(), vm->GetCurrentLineno(),
-                       vm->GetCurrentColStart(), vm->GetCurrentColLen());
+    RaiseErr(api, "TypeError", "Call: null function reference");
+    return api->MakeVoid(api);
   }
 
   auto *vm = static_cast<VM *>(ref->vm);
 
   if (argc < 0) {
-    throw TypeError("CallFunction: negative argument count", vm->GetCurrentFileName(), vm->GetCurrentLineno(),
-                    vm->GetCurrentColStart(), vm->GetCurrentColLen());
-  }
-
-  // Convert LangSlot arguments to internal Slot arguments
-  std::vector<Slot> vmArgs(static_cast<size_t>(argc));
-  for (int i = 0; i < argc; ++i) {
-    vmArgs[static_cast<size_t>(i)] = ConvertLangSlotToVmSlot(vm, args[i]);
-  }
-
-  // Call the function through the VM
-  auto *moduleObj = static_cast<Object *>(ref->moduleObj);
-  auto *upvalues = static_cast<Upvalue **>(ref->upvalues);
-  // The ref owns a reference on the callable; the anchor copy retains its own
-  // so a generator target keeps the closure (and its borrowed upvalue array)
-  // alive for the suspended frame's lifetime.
-  auto *anchorCallable = static_cast<CallableExt *>(ref->callable);
-  if (anchorCallable != nullptr) {
-    anchorCallable->retain();
-  }
-  Slot closureAnchor = Slot::Function(anchorCallable);
-  Slot result;
-  try {
-    result = vm->CallFunctionAndReturn(ref->codeIndex, moduleObj, upvalues, vmArgs, std::move(closureAnchor));
-  } catch (const Exception &e) {
-    // An ALang exception escaping the nested run becomes the current call's
-    // pending report; the module checks PendingError after the call.
-    pendingRestore.failed = true;
-    StashExceptionAsPending(state, e);
+    RaiseErr(api, "TypeError", "Call: negative argument count");
     return api->MakeVoid(api);
   }
 
-  // Convert result back to LangSlot
-  LangSlot langResult = ConvertVmSlotToLangSlot(vm, result);
-
-  // ConvertVmSlotToLangSlot transfers one GC reference to the returned
-  // LangSlot. Keep that reference rooted until the native caller releases it.
-  if (result.Type() == SlotObject) {
-    Object *obj = result.GetObject();
-    std::lock_guard<std::mutex> lock(gRetainerMutex);
-    ++gRetainedCallResults[obj];
+  // Convert LangSlot arguments to internal Slot arguments. The conversion
+  // consumes string/bytes staging, so the args pass through deep copies and
+  // the caller's borrow array stays intact for reuse across calls.
+  std::vector<Slot> vmArgs(static_cast<size_t>(argc));
+  for (int i = 0; i < argc; ++i) {
+    vmArgs[static_cast<size_t>(i)] = ConvertLangSlotToVmSlot(vm, CloneLangSlotArg(args[i]));
   }
 
-  return langResult;
+  // Nested-run scope: the nested boundary's sweep must release only this
+  // call's own handouts - the caller's handouts (the function slot, the
+  // argument slots) are saved on the scope stack and restored by the pop.
+  Slot result;
+  {
+    LangSlotScopeGuard lsg;
+    if (ref->isNative) {
+      // Nested native call (a GetExport-ed module function): the same nested
+      // pending discipline wraps the boundary raise.
+      LangNativeFunc nativeFunc = ref->nativeFunc;
+      auto *apiStruct = static_cast<LangModuleApi *>(ref->nativeApi);
+      bool yielded = false;
+      // The nested boundary's argument conversion consumes string/bytes
+      // staging: hand it deep copies so the caller's borrow array stays
+      // intact (the copies register in this scope and release with it).
+      std::vector<LangSlot> ownedArgs;
+      ownedArgs.reserve(argc > 0 ? static_cast<size_t>(argc) : 0);
+      for (int i = 0; i < argc; ++i) {
+        ownedArgs.push_back(CloneLangSlotArg(args[i]));
+      }
+      try {
+        result = vm->CallNativePublic(nativeFunc, apiStruct, ref->nativeData, ownedArgs.data(), argc, &yielded);
+      } catch (const Exception &e) {
+        pendingRestore.failed = true;
+        StashExceptionAsPending(state, e);
+        return api->MakeVoid(api);
+      }
+      if (yielded) {
+        return api->MakeVoid(api);
+      }
+    } else {
+      // Call the function through the VM
+      auto *moduleObj = static_cast<Object *>(ref->moduleObj);
+      auto *upvalues = static_cast<Upvalue **>(ref->upvalues);
+      // The ref owns a reference on the callable; the anchor copy retains
+      // its own so a generator target keeps the closure (and its borrowed
+      // upvalue array) alive for the suspended frame's lifetime.
+      auto *anchorCallable = static_cast<CallableExt *>(ref->callable);
+      if (anchorCallable != nullptr) {
+        anchorCallable->retain();
+      }
+      Slot closureAnchor = Slot::Function(anchorCallable);
+      try {
+        result = vm->CallFunctionAndReturn(ref->codeIndex, moduleObj, upvalues, vmArgs, std::move(closureAnchor));
+      } catch (const Exception &e) {
+        // An ALang exception escaping the nested run becomes the current
+        // call's pending report; the module checks PendingError after the
+        // call.
+        pendingRestore.failed = true;
+        StashExceptionAsPending(state, e);
+        return api->MakeVoid(api);
+      }
+    }
+    // Release the nested run's own handouts before the scope pops; the
+    // caller's handouts come back with the pop.
+    CleanupUnconsumedArgs(nullptr, 0);
+  }
+
+  // Convert result back to LangSlot OUTSIDE the nested scope: the returned
+  // slot is a borrow of the CALLER's scope (the handout releases with the
+  // module's call-end sweep; Retain keeps it longer).
+  return ConvertVmSlotToLangSlot(vm, result);
 }
 
 // Spawn a child coroutine on the parallel scheduler running `func(args...)`.
 // The completion callback (optional) fires exactly once at CORO_DONE with
 // the result slot, on the thread that ran the final slice.
-static LangSlot ApiSpawnFunctionCoro(LangModuleApi *api, LangSlot func, const LangSlot *args, int argc,
-                                     void *onCompleteCtx,
-                                     void (*onComplete)(void *ctx, LangSlot *result, bool faulted)) {
+static LangStatus ApiSpawn(LangModuleApi *api, LangSlot func, const LangSlot *args, int argc, void *onCompleteCtx,
+                           void (*onComplete)(LangModuleApi *cbApi, void *ctx, LangSlot *result, bool faulted)) {
   auto *vm = ApiVm(api);
   auto *ref = static_cast<LangFuncRef *>(func.value.ptrVal);
   if (func.type != LANG_SLOT_FUNCTION || ref == nullptr) {
-    throw TypeError("SpawnFunctionCoro requires a LANG_SLOT_FUNCTION", vm->GetCurrentFileName(), vm->GetCurrentLineno(),
-                    vm->GetCurrentColStart(), vm->GetCurrentColLen());
+    RaiseErr(api, "TypeError", "Spawn requires a function slot");
+    return LANG_TYPE_ERROR;
   }
 
   if (argc < 0) {
-    throw TypeError("SpawnFunctionCoro: negative argument count", vm->GetCurrentFileName(), vm->GetCurrentLineno(),
-                    vm->GetCurrentColStart(), vm->GetCurrentColLen());
+    RaiseErr(api, "TypeError", "Spawn: negative argument count");
+    return LANG_INVALID_ARG;
   }
 
+  // Borrow model: func and args are borrows (the conversion takes its own
+  // references); the caller's slots stay valid. The deep copy mirrors Call:
+  // the boundary's string/bytes conversion consumes staging, so the copies
+  // own fresh resources and a reused argument slot survives the spawn.
   std::vector<Slot> vmArgs(static_cast<size_t>(argc));
   for (int i = 0; i < argc; ++i) {
-    vmArgs[static_cast<size_t>(i)] = ConvertLangSlotToVmSlot(vm, args[i]);
+    vmArgs[static_cast<size_t>(i)] = ConvertLangSlotToVmSlot(vm, CloneLangSlotArg(args[i]));
   }
 
   std::function<void(Slot &, bool)> doneFn = nullptr;
   if (onComplete != nullptr) {
-    doneFn = [vm, onCompleteCtx, onComplete](Slot &result, bool faulted) {
+    doneFn = [vm, api, onCompleteCtx, onComplete](Slot &result, bool faulted) {
       // The completion fires outside any native-call scope (at CORO_DONE, on
       // the thread that ran the final slice). Without a scope the strings
       // ConvertVmSlotToLangSlot registers stay in the thread-local tracking
       // set forever and leak. Wrap the callback like CallNative does: the
       // callback consumes the result synchronously, then the leftover
-      // registrations are freed before the scope pops.
+      // registrations are freed before the scope pops. The callback's api is
+      // this thread's clone of the module table (CloneApiForThread caches
+      // per thread), so api entries are safe to call from inside.
       LangSlotScopeGuard lsg;
       LangSlot langResult = ConvertVmSlotToLangSlot(vm, result);
-      onComplete(onCompleteCtx, &langResult, faulted);
+      LangModuleApi *cbApi = vm->CloneApiForThread(api);
+      onComplete(cbApi, onCompleteCtx, &langResult, faulted);
       CleanupUnconsumedArgs(nullptr, 0);
     };
   }
@@ -1956,98 +2006,403 @@ static LangSlot ApiSpawnFunctionCoro(LangModuleApi *api, LangSlot func, const La
     anchorCallable->retain();
   }
   Slot closureAnchor = Slot::Function(anchorCallable);
-  Slot handle = vm->SpawnFunctionCoro(ref->codeIndex, moduleObj, upvalues, vmArgs, doneFn, std::move(closureAnchor));
-  return ConvertVmSlotToLangSlot(vm, handle);
+  vm->SpawnFunctionCoro(ref->codeIndex, moduleObj, upvalues, vmArgs, doneFn, std::move(closureAnchor));
+  return LANG_OK;
 }
 
-static void ApiFreeFunction(LangModuleApi *api, LangSlot func) {
+// Add one module-owned reference to a GC-backed value (see lang_module.h
+// Retain). Function slots get a persistent clone of the handout ref; string
+// and bytes slots transfer their staged buffer out of the call-scope sweep.
+// The out slot is the persistent handle: pass it to Release/Deref/Call.
+static LangStatus ApiRetain(LangModuleApi *api, LangSlot slot, LangSlot *out) {
   (void)api;
-  if (func.type == LANG_SLOT_FUNCTION) {
-    auto *ref = static_cast<LangFuncRef *>(func.value.ptrVal);
-    if (ref != nullptr && s_freedLangResources.find(ref) == s_freedLangResources.end()) {
-      s_freedLangResources.insert(ref);
-      LangFreeFunctionRef(ref);
+  if (out != nullptr) {
+    *out = slot;
+  }
+  switch (slot.type) {
+    case LANG_SLOT_OBJECT: {
+      if (slot.value.objVal == nullptr) {
+        return LANG_INVALID_ARG;
+      }
+      auto *h = reinterpret_cast<GcHeader *>(slot.value.objVal);
+      GcRef(h);
+      NativeHeldRefsAdd(h, "retain");
+      std::lock_guard<std::mutex> lock(gRetainerMutex);
+      ++gRetainedPins[slot.value.objVal].count;
+      gRetainedPins[slot.value.objVal].kind = slot.type;
+      gRetainedPins[slot.value.objVal].handle = slot;
+      return LANG_OK;
+    }
+    case LANG_SLOT_ITERATOR: {
+      if (slot.value.ptrVal == nullptr) {
+        return LANG_INVALID_ARG;
+      }
+      auto *h = reinterpret_cast<GcHeader *>(slot.value.ptrVal);
+      GcRef(h);
+      NativeHeldRefsAdd(h, "retain");
+      std::lock_guard<std::mutex> lock(gRetainerMutex);
+      ++gRetainedPins[slot.value.ptrVal].count;
+      gRetainedPins[slot.value.ptrVal].kind = slot.type;
+      gRetainedPins[slot.value.ptrVal].handle = slot;
+      return LANG_OK;
+    }
+    case LANG_SLOT_STRING: {
+      if (slot.value.strVal == nullptr) {
+        return LANG_INVALID_ARG;
+      }
+      {
+        std::lock_guard<std::mutex> lock(gRetainerMutex);
+        ++gRetainedPins[slot.value.strVal].count;
+        gRetainedPins[slot.value.strVal].kind = slot.type;
+        gRetainedPins[slot.value.strVal].handle = slot;
+      }
+      // The staged buffer leaves the call-scope sweep: the guard set marks
+      // it handled, so the sweep's release skips it while the module owns
+      // the buffer. Release frees it (and clears the guard).
+      s_langSlotOwnedStrings.erase(slot.value.strVal);
+      s_freedLangResources.insert(slot.value.strVal);
+      return LANG_OK;
+    }
+    case LANG_SLOT_BYTES: {
+      if (slot.value.ptrVal == nullptr) {
+        return LANG_INVALID_ARG;
+      }
+      {
+        std::lock_guard<std::mutex> lock(gRetainerMutex);
+        ++gRetainedPins[slot.value.ptrVal].count;
+        gRetainedPins[slot.value.ptrVal].kind = slot.type;
+        gRetainedPins[slot.value.ptrVal].handle = slot;
+      }
+      s_langSlotOwnedStrings.erase(slot.value.ptrVal);
+      s_freedLangResources.insert(slot.value.ptrVal);
+      return LANG_OK;
+    }
+    case LANG_SLOT_FUNCTION: {
+      auto *ref = static_cast<LangFuncRef *>(slot.value.ptrVal);
+      if (ref == nullptr) {
+        return LANG_INVALID_ARG;
+      }
+      // The persistent handle owns a fresh ref clone (its own callable
+      // retain); the module's handout ref stays a call-scope borrow the
+      // sweep releases.
+      auto *clone = new LangFuncRef(*ref);
+      s_freedLangResources.erase(clone);
+      if (ref->callable != nullptr) {
+        static_cast<CallableExt *>(ref->callable)->retain();
+        NativeHeldCallablesAdd(static_cast<CallableExt *>(ref->callable));
+      }
+      LangSlot handle = slot;
+      handle.value.ptrVal = clone;
+      std::lock_guard<std::mutex> lock(gRetainerMutex);
+      ++gRetainedPins[clone].count;
+      gRetainedPins[clone].kind = slot.type;
+      gRetainedPins[clone].handle = handle;
+      *out = handle;
+      return LANG_OK;
+    }
+    default: {
+      // Non-GC primitives need no pin.
+      return LANG_OK;
     }
   }
 }
 
-static void ApiRetainObject(LangModuleApi *api, void *objPtr) {
-  if (objPtr == nullptr) {
-    return;
-  }
+// Drop one module-owned reference (see lang_module.h Release). Releasing a
+// value with no outstanding module reference is a safe no-op.
+static LangStatus ApiRelease(LangModuleApi *api, LangSlot slot) {
   (void)api;
-  auto *obj = static_cast<Object *>(objPtr);
-  // One reference per holder: two iterators retaining one regex each carry
-  // their own count, and either one's release leaves the other's intact.
-  std::lock_guard<std::mutex> lock(gRetainerMutex);
-  ++gRetainedCallResults[obj];
-  GcRef(reinterpret_cast<GcHeader *>(obj));
-  NativeHeldRefsAdd(reinterpret_cast<GcHeader *>(obj), "retain-object");
-}
-
-static void ApiReleaseObject(LangModuleApi *api, void *objPtr) {
+  const void *key = nullptr;
+  switch (slot.type) {
+    case LANG_SLOT_OBJECT: {
+      key = slot.value.objVal;
+      break;
+    }
+    case LANG_SLOT_ITERATOR:
+    case LANG_SLOT_BYTES:
+    case LANG_SLOT_FUNCTION: {
+      key = slot.value.ptrVal;
+      break;
+    }
+    case LANG_SLOT_STRING: {
+      key = slot.value.strVal;
+      break;
+    }
+    default: {
+      return LANG_OK;  // primitives carry no pin
+    }
+  }
+  if (key == nullptr) {
+    return LANG_INVALID_ARG;
+  }
   memdbg::NativeRefSiteGuard siteGuard(memdbg::NativeRefSite::ModuleApiRelease);
-  if (objPtr == nullptr) {
-    return;
-  }
-  (void)api;
-  auto *obj = static_cast<Object *>(objPtr);
   {
     std::lock_guard<std::mutex> lock(gRetainerMutex);
-    auto it = gRetainedCallResults.find(obj);
-    if (it != gRetainedCallResults.end()) {
-      // A retain is its own reference, independent of the creation handout:
-      // a consuming sink (ListAppend/SetAttr) may already have dropped the
-      // handout pin and marked the freed-guard set, which must not suppress
-      // this release - the walk builder's retain/release pairs would leak
-      // one list per retained intermediate otherwise.
-      if (--(it->second) == 0) {
-        gRetainedCallResults.erase(it);
-        GcUnref(reinterpret_cast<GcHeader *>(obj));
+    auto it = gRetainedPins.find(key);
+    if (it == gRetainedPins.end()) {
+      return LANG_TYPE_ERROR;  // no outstanding module reference
+    }
+    if (--(it->second.count) != 0) {
+      return LANG_OK;
+    }
+    LangSlot handle = it->second.handle;
+    int kind = it->second.kind;
+    gRetainedPins.erase(it);
+    // Release the persistent backing outside the lock (it may run user
+    // destructors / GC work).
+    switch (kind) {
+      case LANG_SLOT_OBJECT: {
+        auto *h = reinterpret_cast<GcHeader *>(handle.value.objVal);
+        NativeHeldRefsRemove(h);
+        GcUnref(h);
+        break;
       }
-      NativeHeldRefsRemove(reinterpret_cast<GcHeader *>(obj));
-      return;
+      case LANG_SLOT_ITERATOR: {
+        auto *h = reinterpret_cast<GcHeader *>(handle.value.ptrVal);
+        NativeHeldRefsRemove(h);
+        GcUnref(h);
+        break;
+      }
+      case LANG_SLOT_STRING: {
+        s_freedLangResources.erase(handle.value.strVal);
+        free((void *)handle.value.strVal);
+        break;
+      }
+      case LANG_SLOT_BYTES: {
+        s_freedLangResources.erase(handle.value.ptrVal);
+        free(handle.value.ptrVal);
+        break;
+      }
+      case LANG_SLOT_FUNCTION: {
+        LangFreeFunctionRef(static_cast<LangFuncRef *>(handle.value.ptrVal));
+        break;
+      }
+      default: {
+        break;
+      }
     }
   }
-  // Borrow-style handle (no retainer entry): a pointer another helper
-  // (CleanupLangSlotArgs / ConsumeLangSlotGCRef) already released in this
-  // scope must not be released again here - a struct-copied LangSlot shares
-  // one handout pin.
-  if (s_freedLangResources.find(obj) != s_freedLangResources.end()) {
-    return;
-  }
-  // Drop one sweep-visibility entry per release call (balanced with the
-  // per-retain adds) even when no unref happens (a GetAttr-style handle
-  // never unref'd anything): the native side no longer holds the object, so
-  // the registry must not keep it marked.
-  NativeHeldRefsRemove(reinterpret_cast<GcHeader *>(obj));
+  return LANG_OK;
 }
 
-void FreeLangSlotFunction(LangSlot &slot) {
-  if (slot.type == LANG_SLOT_FUNCTION && slot.value.ptrVal != nullptr) {
-    auto *ref = static_cast<LangFuncRef *>(slot.value.ptrVal);
-    if (s_freedLangResources.find(ref) == s_freedLangResources.end()) {
-      LangFreeFunctionRef(ref);
-    }
-    slot.value.ptrVal = nullptr;
+// Give up one module-owned reference and take the same value back as a
+// call-scope borrow (see lang_module.h Deref). The borrow is a fresh scope
+// handout; the persistent backing releases when its count reaches zero.
+static LangStatus ApiDeref(LangModuleApi *api, LangSlot slot, LangSlot *out) {
+  (void)api;
+  if (out == nullptr) {
+    return LANG_INVALID_ARG;
   }
+  *out = api->MakeVoid(api);
+  const void *key = nullptr;
+  switch (slot.type) {
+    case LANG_SLOT_OBJECT: {
+      key = slot.value.objVal;
+      break;
+    }
+    case LANG_SLOT_ITERATOR:
+    case LANG_SLOT_BYTES:
+    case LANG_SLOT_FUNCTION: {
+      key = slot.value.ptrVal;
+      break;
+    }
+    case LANG_SLOT_STRING: {
+      key = slot.value.strVal;
+      break;
+    }
+    default: {
+      *out = slot;  // primitives: the value itself is the borrow
+      return LANG_OK;
+    }
+  }
+  if (key == nullptr) {
+    return LANG_INVALID_ARG;
+  }
+  LangSlot handle;
+  int kind = 0;
+  size_t count = 0;
+  {
+    std::lock_guard<std::mutex> lock(gRetainerMutex);
+    auto it = gRetainedPins.find(key);
+    if (it == gRetainedPins.end()) {
+      return LANG_TYPE_ERROR;
+    }
+    count = --(it->second.count);
+    handle = it->second.handle;
+    kind = it->second.kind;
+    if (count == 0) {
+      gRetainedPins.erase(it);
+    }
+  }
+  // Build the fresh scope handout, then release the persistent backing at
+  // zero (outside the lock).
+  switch (slot.type) {
+    case LANG_SLOT_OBJECT: {
+      auto *h = reinterpret_cast<GcHeader *>(slot.value.objVal);
+      GcRef(h);
+      NativeHeldRefsAdd(h, "deref");
+      *out = slot;
+      RegisterScopeHandout(*out);
+      break;
+    }
+    case LANG_SLOT_ITERATOR: {
+      auto *h = reinterpret_cast<GcHeader *>(slot.value.ptrVal);
+      GcRef(h);
+      NativeHeldRefsAdd(h, "deref");
+      *out = slot;
+      RegisterScopeHandout(*out);
+      break;
+    }
+    case LANG_SLOT_STRING: {
+      size_t len = LangSlotStrLen(&handle);
+      auto *buf = static_cast<char *>(malloc(len + 1));
+      if (len > 0 && handle.value.strVal != nullptr) {
+        memcpy(buf, handle.value.strVal, len);
+      }
+      buf[len] = '\0';
+      out->type = LANG_SLOT_STRING;
+      out->value.strVal = buf;
+      out->strLen = len;
+      s_freedLangResources.erase(buf);
+      s_langSlotOwnedStrings.insert(buf);
+      RegisterScopeHandout(*out);
+      break;
+    }
+    case LANG_SLOT_BYTES: {
+      auto *b = static_cast<LangBytesBuffer *>(handle.value.ptrVal);
+      size_t blen = b != nullptr ? b->len : 0;
+      auto *nb = static_cast<LangBytesBuffer *>(malloc(sizeof(LangBytesBuffer) + blen));
+      nb->len = blen;
+      if (blen > 0 && b != nullptr) {
+        memcpy(nb->data, b->data, blen);
+      }
+      out->type = LANG_SLOT_BYTES;
+      out->value.ptrVal = nb;
+      s_freedLangResources.erase(nb);
+      s_langSlotOwnedStrings.insert(nb);
+      RegisterScopeHandout(*out);
+      break;
+    }
+    case LANG_SLOT_FUNCTION: {
+      auto *ref = static_cast<LangFuncRef *>(handle.value.ptrVal);
+      auto *fresh = new LangFuncRef(*ref);
+      s_freedLangResources.erase(fresh);
+      if (ref->callable != nullptr) {
+        static_cast<CallableExt *>(ref->callable)->retain();
+        NativeHeldCallablesAdd(static_cast<CallableExt *>(ref->callable));
+      }
+      out->type = LANG_SLOT_FUNCTION;
+      out->value.ptrVal = fresh;
+      RegisterScopeHandout(*out);
+      break;
+    }
+    default: {
+      break;
+    }
+  }
+  if (count == 0) {
+    memdbg::NativeRefSiteGuard siteGuard(memdbg::NativeRefSite::ModuleApiRelease);
+    switch (kind) {
+      case LANG_SLOT_OBJECT:
+      case LANG_SLOT_ITERATOR: {
+        auto *h = reinterpret_cast<GcHeader *>(kind == LANG_SLOT_OBJECT ? handle.value.objVal : handle.value.ptrVal);
+        NativeHeldRefsRemove(h);
+        GcUnref(h);
+        break;
+      }
+      case LANG_SLOT_STRING: {
+        s_freedLangResources.erase(handle.value.strVal);
+        free((void *)handle.value.strVal);
+        break;
+      }
+      case LANG_SLOT_BYTES: {
+        s_freedLangResources.erase(handle.value.ptrVal);
+        free(handle.value.ptrVal);
+        break;
+      }
+      case LANG_SLOT_FUNCTION: {
+        LangFreeFunctionRef(static_cast<LangFuncRef *>(handle.value.ptrVal));
+        break;
+      }
+      default: {
+        break;
+      }
+    }
+  }
+  return LANG_OK;
 }
 
 void SnapshotCallResultRetainers(std::vector<Object *> &out) {
-  // Snapshot under the mutex: retained results are inserted/erased from
-  // native threads that are NOT parked at the barrier (CallFunction quorum
-  // members park only inside the call, not while releasing its result).
+  // Snapshot under the mutex: retained values are inserted/erased from
+  // native threads that are NOT parked at the barrier.
   out.clear();
   std::lock_guard<std::mutex> lock(gRetainerMutex);
-  out.reserve(gRetainedCallResults.size());
-  for (const auto &entry : gRetainedCallResults) {
-    out.push_back(entry.first);
+  out.reserve(gRetainedPins.size());
+  for (const auto &entry : gRetainedPins) {
+    if (entry.second.kind == LANG_SLOT_OBJECT) {
+      out.push_back(static_cast<Object *>(const_cast<void *>(entry.first)));
+    }
   }
 }
 
 void ClearCallResultRetainers() {
   std::lock_guard<std::mutex> lock(gRetainerMutex);
-  gRetainedCallResults.clear();
+  gRetainedPins.clear();
+}
+
+// Open a release scope inside the current call (see lang_module.h
+// OpenScope): values handed out after this point join the scope and
+// CloseScope releases them in one batch instead of waiting for call end.
+static LangStatus ApiOpenScope(LangModuleApi *api) {
+  (void)api;
+  s_scopeMarks.push_back(s_scopeHandouts.size());
+  return LANG_OK;
+}
+
+// Close the innermost open scope and release its handouts.
+static LangStatus ApiCloseScope(LangModuleApi *api) {
+  (void)api;
+  if (s_scopeMarks.empty()) {
+    return LANG_INVALID_ARG;
+  }
+  size_t mark = s_scopeMarks.back();
+  s_scopeMarks.pop_back();
+  ReleaseScopeRange(mark);
+  return LANG_OK;
+}
+
+// Load a native module on demand and hand out one of its functions as a
+// call-scope borrow (see lang_module.h GetExport). Load failures and
+// missing exports land as pending typed errors (the module reads them via
+// PendingError) so no C++ exception crosses the module boundary.
+static LangStatus ApiGetExport(LangModuleApi *api, const char *moduleName, const char *funcName, LangSlot *out) {
+  auto *vm = ApiVm(api);
+  if (out == nullptr || moduleName == nullptr || funcName == nullptr) {
+    return LANG_INVALID_ARG;
+  }
+  *out = api->MakeVoid(api);
+  if (moduleName[0] == '\0' || funcName[0] == '\0') {
+    RaiseErr(api, "TypeError", "GetExport requires a module name and a function name");
+    return LANG_EXCEPTION_PENDING;
+  }
+  try {
+    Object *ns = vm->EnsureNativeModuleLoaded(moduleName);
+    if (ns == nullptr) {
+      RaiseErr(api, "ImportError", "module not found");
+      return LANG_EXCEPTION_PENDING;
+    }
+    uint32_t nameId = vm->FindNameId(funcName);
+    auto *slotPtr = ns->attrs.Find(nameId);
+    if (slotPtr == nullptr || slotPtr->Type() != SlotNativeFunc) {
+      std::string msg = std::string(moduleName) + " has no function " + funcName;
+      RaiseErr(api, "NameError", msg.c_str());
+      return LANG_EXCEPTION_PENDING;
+    }
+    *out = ConvertVmSlotToLangSlot(vm, *slotPtr);
+    return LANG_OK;
+  } catch (const Exception &e) {
+    StashExceptionAsPending(ModuleApiState::From(api), e);
+    return LANG_EXCEPTION_PENDING;
+  }
 }
 
 // Weak-registry probe support (AL_RAWHOLDER_PROBE): true when the object still
@@ -2288,7 +2643,12 @@ struct LoopActivityHandle {
 // post again or close handles, but never reaches this wrapper).
 void LoopPostedAdapter(void *wctx) {
   auto *w = static_cast<LoopPostedWrap *>(wctx);
+  // The loop thread runs no native-call boundary of its own: wrap the
+  // callback in a scope so its Make*/Get handouts release here instead of
+  // accumulating on the thread for the process lifetime.
+  LangSlotScopeGuard lsg;
   w->cb(w->api, w->ctx);
+  CleanupUnconsumedArgs(nullptr, 0);
   delete w;
 }
 
@@ -2300,7 +2660,10 @@ void LoopPostedAdapter(void *wctx) {
 // the wrapper is freed under its feet.
 void LoopTimerAdapter(void *hctx, int, uint32_t) {
   auto *h = static_cast<LoopTimerHandle *>(hctx);
+  // Scope wrap: see LoopPostedAdapter.
+  LangSlotScopeGuard lsg;
   h->cb(h->api, h->ctx);
+  CleanupUnconsumedArgs(nullptr, 0);
 }
 
 // fd listener handle. claim counts references on top of the
@@ -2390,7 +2753,11 @@ static void LoopFdDispatch(void *wctx, int fd, uint32_t events) {
     }
   }
   for (LoopFdListener *l : snapshot) {
+    // Scope wrap: see LoopPostedAdapter (the loop thread has no native
+    // boundary of its own).
+    LangSlotScopeGuard lsg;
     l->cb(l->api, l->ctx, fd, events);
+    CleanupUnconsumedArgs(nullptr, 0);
   }
   {
     std::lock_guard<std::mutex> lock(g_loopFdDataMutex);
@@ -3699,113 +4066,15 @@ void PopulateModuleApi(ModuleApiState *state, VM *vm, Object *namespaceObj) {
   api->Next = ApiNext;
   api->Has = ApiHas;
   api->Delete = ApiDelete;
-  api->MakeFunction = ApiMakeFunction;
-  api->CallFunction = ApiCallFunction;
-  api->SpawnFunctionCoro = ApiSpawnFunctionCoro;
-  api->RetainObject = ApiRetainObject;
-  api->ReleaseObject = ApiReleaseObject;
-  api->FreeFunction = ApiFreeFunction;
+  api->Call = ApiCall;
+  api->Spawn = ApiSpawn;
+  api->Retain = ApiRetain;
+  api->Release = ApiRelease;
+  api->Deref = ApiDeref;
+  api->OpenScope = ApiOpenScope;
+  api->CloseScope = ApiCloseScope;
+  api->GetExport = ApiGetExport;
   api->ContainerKind = ApiContainerKind;
-  api->CallModuleFunction = [](LangModuleApi *api, const char *moduleName, const char *funcName, const LangSlot *args,
-                               int argc) -> LangSlot {
-    auto *vm = ApiVm(api);
-    if (vm == nullptr || moduleName == nullptr || funcName == nullptr) {
-      return api->MakeVoid(api);
-    }
-    auto &cache = vm->GetNativeModuleCache();
-    auto it = cache.find(moduleName);
-    if (it == cache.end()) {
-      return api->MakeVoid(api);
-    }
-    Object *ns = it->second.namespaceObj;
-    if (ns == nullptr) {
-      return api->MakeVoid(api);
-    }
-    uint32_t nameId = vm->FindNameId(funcName);
-    auto *slotPtr = ns->attrs.Find(nameId);
-    if (slotPtr == nullptr || slotPtr->Type() != SlotNativeFunc) {
-      return api->MakeVoid(api);
-    }
-    auto *nf = slotPtr->GetNativeFunc();
-    LangNativeFunc nativeFunc = reinterpret_cast<LangNativeFunc>(nf->func);
-    auto *apiStruct = static_cast<LangModuleApi *>(nf->api);
-    bool yielded = false;
-    // Nested-call pending discipline, same as ApiCallFunction: an error the
-    // module reported before this call must survive it (the nested call's
-    // entry reset would otherwise swallow it), and a failure escaping the
-    // nested call lands as the current call's pending report.
-    auto *state = ModuleApiState::From(api);
-    const char *savedTypeName = state->pendingErrorTypeName;
-    const char *savedMsg = state->pendingErrorMsg;
-    auto savedAttrs = std::move(state->pendingErrorAttrs);
-    std::string savedTypeNameOwned = std::move(state->pendingErrorTypeNameOwned);
-    std::string savedMsgOwned = std::move(state->pendingErrorMsgOwned);
-    const bool hadOuterPending = savedTypeName != nullptr || savedMsg != nullptr;
-    state->ClearPendingError();
-    struct PendingRestore {
-      ModuleApiState *state;
-      const char *typeName;
-      const char *msg;
-      std::vector<std::pair<std::string, ExceptionAttrValue>> attrs;
-      std::string typeNameOwned;
-      std::string msgOwned;
-      bool had;
-      bool failed;
-      ~PendingRestore() {
-        if (!had || failed) {
-          return;
-        }
-        state->pendingErrorTypeName = typeName;
-        state->pendingErrorMsg = msg;
-        state->pendingErrorTypeNameOwned = std::move(typeNameOwned);
-        state->pendingErrorMsgOwned = std::move(msgOwned);
-        state->pendingErrorAttrs = std::move(attrs);
-      }
-    } pendingRestore{state,
-                     savedTypeName,
-                     savedMsg,
-                     std::move(savedAttrs),
-                     std::move(savedTypeNameOwned),
-                     std::move(savedMsgOwned),
-                     hadOuterPending,
-                     false};
-    // The call consumes its argument slots at call end; hand it deep copies
-    // so the caller's array stays intact for reuse across calls.
-    std::vector<LangSlot> ownedArgs;
-    ownedArgs.reserve(argc > 0 ? static_cast<size_t>(argc) : 0);
-    for (int i = 0; i < argc; ++i) {
-      ownedArgs.push_back(CloneLangSlotArg(args[i]));
-    }
-    Slot result;
-    try {
-      result = vm->CallNativePublic(nativeFunc, apiStruct, nf->data, ownedArgs.data(), argc, &yielded);
-    } catch (const Exception &e) {
-      // The nested native call's failure (its boundary raised the report or
-      // the module threw) becomes the current call's pending report; the
-      // module checks PendingError after the call.
-      pendingRestore.failed = true;
-      StashExceptionAsPending(state, e);
-      return api->MakeVoid(api);
-    }
-    if (yielded) {
-      return api->MakeVoid(api);
-    }
-    return vm::ConvertVmSlotToLangSlot(vm, result);
-  };
-  // Load a native module on demand (cache hit = no-op) so a module can
-  // depend on another module without the user importing it first.
-  api->EnsureNativeModuleLoaded = [](LangModuleApi *api, const char *moduleName) -> void {
-    auto *vm = ApiVm(api);
-    if (vm == nullptr || moduleName == nullptr) {
-      return;
-    }
-    // Throws ImportError (catchable in ALang) when the module cannot load.
-    // The loader hands back the creation-owned reference; this wrapper is
-    // content with success/failure, so it releases immediately.
-    Object *ns = vm->EnsureNativeModuleLoaded(moduleName);
-    (void)ns;
-    GcUnref(reinterpret_cast<GcHeader *>(ns));
-  };
   api->CheckCapability = ApiCheckCapability;
   api->EnforceCapability = ApiEnforceCapability;
   api->GetQuota = ApiGetQuota;

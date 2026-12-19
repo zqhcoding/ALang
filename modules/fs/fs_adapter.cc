@@ -3774,17 +3774,15 @@ struct FsWalkCtx {
 };
 
 // Build [dirPath, dirs[], files[]] for one directory. The intermediate
-// dirs/files lists are pinned with RetainObject until the parent list takes
-// ownership (released right after the appends); the produced tuple itself
+// dirs/files lists are stored into the parent list (the store takes its own
+// reference under the borrow model); the produced tuple itself
 // keeps only its NewContainer creation reference, which transfers to the VM
 // value through the iterator next-result conversion (same handoff as
 // NewContainer results through CallNative).
 static void FsWalkBuildEntry(LangModuleApi *api, LangSlot *out, const std::filesystem::path &dir) {
   LangSlot item = api->NewContainer(api, LANG_CONTAINER_LIST);
   LangSlot dirs = api->NewContainer(api, LANG_CONTAINER_LIST);
-  api->RetainObject(api, dirs.value.objVal);
   LangSlot files = api->NewContainer(api, LANG_CONTAINER_LIST);
-  api->RetainObject(api, files.value.objVal);
 
   std::error_code childEc;
   for (auto &child : std::filesystem::directory_iterator(dir, childEc)) {
@@ -3807,9 +3805,8 @@ static void FsWalkBuildEntry(LangModuleApi *api, LangSlot *out, const std::files
   api->Set(api, item, api->MakeVoid(api), api->MakeString(api, dirStr.data(), dirStr.size()), LANG_SET_APPEND);
   api->Set(api, item, api->MakeVoid(api), dirs, LANG_SET_APPEND);
   api->Set(api, item, api->MakeVoid(api), files, LANG_SET_APPEND);
-  // dirs/files are now owned by item's element list.
-  api->ReleaseObject(api, dirs.value.objVal);
-  api->ReleaseObject(api, files.value.objVal);
+  // Borrow model: the stores took their own references; dirs/files stay
+  // call-scope borrows released with the sweep.
   *out = item;  // item keeps its creation reference; the VM value owns it
                 // (non-string objects are sweep-managed, matching how
                 // NewContainer results flow through CallNative).

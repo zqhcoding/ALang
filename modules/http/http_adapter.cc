@@ -478,10 +478,14 @@ static LangSlot HttpResponseJson(LangModuleApi *api, void *data, const LangSlot 
   // The http module owns its json dependency: load json on demand so
   // Response.json() works without the user importing json first. The body
   // is the sanitized UTF-8 text view (invalid sequences became U+FFFD).
-  api->EnsureNativeModuleLoaded(api, "json");
   std::string bodyText = HttpUtf8Sanitize(rc->bodyStr, rc->bodyLen);
   LangSlot bodyArg = api->MakeString(api, bodyText.data(), bodyText.size());
-  LangSlot parseResult = api->CallModuleFunction(api, "json", "parse", &bodyArg, 1);
+  // GetExport loads json on demand and hands out parse as a borrow; a load
+  // failure or a missing export lands as a pending ImportError/NameError the
+  // boundary raises after this call returns.
+  LangSlot parseFn{};
+  api->GetExport(api, "json", "parse", &parseFn);
+  LangSlot parseResult = api->Call(api, parseFn, &bodyArg, 1);
   return parseResult;
 }
 
@@ -697,7 +701,7 @@ LangSlot HttpPost(LangModuleApi *api, void *data, const LangSlot *args, int argc
             s->deliveredBody += chunk;
           }
           LangSlot chunkSlot = api->MakeBytes(api, chunk.data(), (int)chunk.size());
-          LangSlot cbRes = api->CallFunction(api, s->chunkCb, &chunkSlot, 1);
+          LangSlot cbRes = api->Call(api, s->chunkCb, &chunkSlot, 1);
           // Contract: chunkCb returning bool false aborts the stream early.
           // Stop draining immediately so trailing already-queued chunks are not
           // delivered to the callback; mark inactive so any in-flight wakeup
@@ -720,7 +724,7 @@ LangSlot HttpPost(LangModuleApi *api, void *data, const LangSlot *args, int argc
           s->active = false;
         }
         if (s->chunkCb.type == LANG_SLOT_FUNCTION && s->chunkCb.value.ptrVal != nullptr) {
-          api->FreeFunction(api, s->chunkCb);
+          api->Release(api, s->chunkCb);
           s->chunkCb.value.ptrVal = nullptr;
         }
         delete ssp;
@@ -769,7 +773,7 @@ LangSlot HttpPost(LangModuleApi *api, void *data, const LangSlot *args, int argc
           streamHeaders = s->responseHeaders;
         }
         if (s->chunkCb.type == LANG_SLOT_FUNCTION && s->chunkCb.value.ptrVal != nullptr) {
-          api->FreeFunction(api, s->chunkCb);
+          api->Release(api, s->chunkCb);
           s->chunkCb.value.ptrVal = nullptr;
         }
         delete ssp;
@@ -933,7 +937,7 @@ LangSlot HttpPost(LangModuleApi *api, void *data, const LangSlot *args, int argc
     s->httpCtx = ctx;
     s->active = true;
     s->isShuttingDown = api->IsVmShuttingDown;
-    api->MakeFunction(api, args[3], &s->chunkCb);
+    api->Retain(api, args[3], &s->chunkCb);
     if (s->chunkCb.type != LANG_SLOT_FUNCTION) {
       delete ssp;
       HttpContextFree(ctx);
@@ -1007,8 +1011,8 @@ struct HttpServerData {
   uint64_t id{0};                    // registry key (also stored on the handle object)
   void *queueServer{nullptr};        // HttpHvServeQueue handle (nulled at close)
   LangModuleApi *langApi{nullptr};   // session-stable original api (vtable only)
-  LangSlot handlerFunc;              // MakeFunction ref (VM-owned closure)
-  void *selfObj{nullptr};            // the Server object (RetainObject-pinned)
+  LangSlot handlerFunc;              // Retained ref (VM-owned closure)
+  void *selfObj{nullptr};            // the Server object (Retain-pinned)
   HttpServerCtx *serveCtx{nullptr};  // non-null while a serve() is parked
   void *serveCoro{nullptr};          // parked serve coroutine handle
   std::atomic<bool> stopping{false};
@@ -1096,11 +1100,14 @@ static void HttpServerDataTeardown(HttpServerData *data) {
   }
   if (data->handlerFunc.type == LANG_SLOT_FUNCTION) {
     // Release the VM-owned closure retain together with the opaque reference.
-    data->langApi->FreeFunction(data->langApi, data->handlerFunc);
+    data->langApi->Release(data->langApi, data->handlerFunc);
     data->handlerFunc.value.ptrVal = nullptr;
   }
   if (data->selfObj != nullptr) {
-    data->langApi->ReleaseObject(data->langApi, data->selfObj);
+    LangSlot selfSlot;
+    selfSlot.type = LANG_SLOT_OBJECT;
+    selfSlot.value.objVal = data->selfObj;
+    data->langApi->Release(data->langApi, selfSlot);
     data->selfObj = nullptr;
   }
   delete data->serveCtx;
@@ -1124,11 +1131,14 @@ static void HttpServersShutdownAll() {
       data->queueServer = nullptr;
     }
     if (data->handlerFunc.type == LANG_SLOT_FUNCTION) {
-      data->langApi->FreeFunction(data->langApi, data->handlerFunc);
+      data->langApi->Release(data->langApi, data->handlerFunc);
       data->handlerFunc.value.ptrVal = nullptr;
     }
     if (data->selfObj != nullptr) {
-      data->langApi->ReleaseObject(data->langApi, data->selfObj);
+      LangSlot selfSlot;
+      selfSlot.type = LANG_SLOT_OBJECT;
+      selfSlot.value.objVal = data->selfObj;
+      data->langApi->Release(data->langApi, selfSlot);
       data->selfObj = nullptr;
     }
     delete data->serveCtx;
@@ -1377,24 +1387,24 @@ static void HttpProcessQueuedRequests(LangModuleApi *api, void *rawCtx) {
     HttpHvRequestReleasePayload(req);
 
     struct SpawnCtx {
-      LangModuleApi *api;
       HttpQueueRequestPtr req;
       HttpServerData *data;
     };
-    auto *sc = new SpawnCtx{api, req, data};
+    auto *sc = new SpawnCtx{req, data};
     data->inFlight.fetch_add(1, std::memory_order_acq_rel);
-    api->SpawnFunctionCoro(api, data->handlerFunc, &reqDict, 1, sc, [](void *userData, LangSlot *result, bool faulted) {
-      auto *sc2 = static_cast<SpawnCtx *>(userData);
-      bool stopRequested = HttpApplyHandlerResult(sc2->api, sc2->data, sc2->req, *result, faulted);
-      if (stopRequested) {
-        HttpServerBeginStop(sc2->data);
-      }
-      int remaining = sc2->data->inFlight.fetch_sub(1, std::memory_order_acq_rel) - 1;
-      if (sc2->data->stopping.load(std::memory_order_acquire) && remaining == 0) {
-        HttpServerMaybeFinishStop(sc2->data);
-      }
-      delete sc2;
-    });
+    api->Spawn(api, data->handlerFunc, &reqDict, 1, sc,
+               [](LangModuleApi *cbApi, void *userData, LangSlot *result, bool faulted) {
+                 auto *sc2 = static_cast<SpawnCtx *>(userData);
+                 bool stopRequested = HttpApplyHandlerResult(cbApi, sc2->data, sc2->req, *result, faulted);
+                 if (stopRequested) {
+                   HttpServerBeginStop(sc2->data);
+                 }
+                 int remaining = sc2->data->inFlight.fetch_sub(1, std::memory_order_acq_rel) - 1;
+                 if (sc2->data->stopping.load(std::memory_order_acquire) && remaining == 0) {
+                   HttpServerMaybeFinishStop(sc2->data);
+                 }
+                 delete sc2;
+               });
   }
   if (data->stopping.load(std::memory_order_acquire) && data->inFlight.load(std::memory_order_acquire) == 0 &&
       HttpHvPendingCount(data->queueServer) == 0) {
@@ -1556,7 +1566,7 @@ LangSlot HttpServerNew(LangModuleApi *api, void *data, const LangSlot *args, int
 
   auto *srv = new HttpServerData();
   srv->langApi = api;
-  api->MakeFunction(api, args[2], &srv->handlerFunc);
+  api->Retain(api, args[2], &srv->handlerFunc);
   if (srv->handlerFunc.type != LANG_SLOT_FUNCTION) {
     hloge("[HttpAdapter] server: invalid handler function");
     delete srv;
@@ -1569,7 +1579,7 @@ LangSlot HttpServerNew(LangModuleApi *api, void *data, const LangSlot *args, int
     // bind failure (port in use, EADDRINUSE) -> OSError,
     // thrown synchronously from the constructor.
     hloge("[HttpAdapter] server start failed %s:%d", host, port);
-    api->FreeFunction(api, srv->handlerFunc);
+    api->Release(api, srv->handlerFunc);
     delete srv;
     RaiseErr(api, "OSError", "http.server: failed to bind/listen (port in use?)");
     return api->MakeVoid(api);
@@ -1584,7 +1594,7 @@ LangSlot HttpServerNew(LangModuleApi *api, void *data, const LangSlot *args, int
   }
   LangSlot obj = api->NewContainer(api, LANG_CONTAINER_NONE);
   srv->selfObj = obj.value.objVal;
-  api->RetainObject(api, srv->selfObj);  // server outlives the user's handle
+  api->Retain(api, obj, nullptr);  // server outlives the user's handle
   api->Set(api, ObjSlot(srv->selfObj), api->MakeString(api, "__srvId", strlen("__srvId")),
            api->MakeInt(api, (int64_t)srv->id), LANG_SET_PUT);
   api->Set(api, ObjSlot(srv->selfObj), api->MakeString(api, "serve", strlen("serve")),
@@ -1623,13 +1633,13 @@ static LangSlot HttpServerServe(LangModuleApi *api, void *data, const LangSlot *
       }
       LangSlot reqDict = BuildRequestDict(api, req);
       HttpHvRequestReleasePayload(req);
-      LangSlot result = api->CallFunction(api, localData->handlerFunc, &reqDict, 1);
+      LangSlot result = api->Call(api, localData->handlerFunc, &reqDict, 1);
       if (result.type == LANG_SLOT_OBJECT) {
-        api->RetainObject(api, result.value.objVal);
+        api->Retain(api, result, nullptr);
       }
       bool stopRequested = HttpApplyHandlerResult(api, localData, req, result, false);
       if (result.type == LANG_SLOT_OBJECT) {
-        api->ReleaseObject(api, result.value.objVal);
+        api->Release(api, result);
       }
       if (stopRequested) {
         HttpServerBeginStop(localData);

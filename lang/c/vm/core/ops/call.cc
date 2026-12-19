@@ -225,14 +225,13 @@ Slot VM::CallNative(LangNativeFunc nativeFunc, LangModuleApi *apiStruct, void *d
   // check.
   if (E().currentCoro_ != nullptr &&
       (E().currentCoro_->state == CORO_WAITING || E().currentCoro_->parkTeardown.load(std::memory_order_seq_cst))) {
-    // The native function returned a result before yielding (typically
-    // MakeString("", 0) / MakeVoid()). ConvertLangSlotToVmSlot would free the
-    // strdup'd string - but since we skip conversion, free it here.
+    // String staging is ephemeral (freed at conversion) and no conversion
+    // runs on the yield path: free the returned slot's staging explicitly.
+    // Bytes buffers and function refs are scope registrations - the sweep
+    // below releases them.
     if (resultSlot.type == LANG_SLOT_STRING) {
       FreeLangSlotString(resultSlot.value.strVal);
     }
-    FreeLangSlotFunction(resultSlot);
-    ConsumeLangSlotGCRef(resultSlot, langArgs, static_cast<size_t>(argc));
     CleanupUnconsumedArgs(langArgs, static_cast<size_t>(argc));
     // ~LangSlotScopeGuard (in the caller) calls PopLangSlotScope()
     E().ip_ = E().frame_->instsBase + E().frame_->pc - 1;
@@ -243,25 +242,26 @@ Slot VM::CallNative(LangNativeFunc nativeFunc, LangModuleApi *apiStruct, void *d
   }
 
   // Status-form error (RaiseError): the native function reported a
-  // failure without throwing. Consume the slot and raise the equivalent
-  // typed exception HERE - inside the VM's own frames, so no C++ exception
-  // crossed the module boundary (the whole point of the status form; pure-C
-  // or foreign-toolchain modules can report errors this way). Discard the
+  // failure without throwing. Raise the equivalent typed exception HERE -
+  // inside the VM's own frames, so no C++ exception crossed the module
+  // boundary (the whole point of the status form; pure-C or
+  // foreign-toolchain modules can report errors this way). Discard the
   // returned value and clean up the call scope exactly like the throw path.
   if (apiState->pendingErrorMsg != nullptr || apiState->pendingErrorTypeName != nullptr) {
+    // The result is discarded without conversion: free its ephemeral string
+    // staging explicitly; bytes buffers and function refs release with the
+    // sweep.
     if (resultSlot.type == LANG_SLOT_STRING) {
       FreeLangSlotString(resultSlot.value.strVal);
     }
-    FreeLangSlotFunction(resultSlot);
-    ConsumeLangSlotGCRef(resultSlot, langArgs, static_cast<size_t>(argc));
     CleanupUnconsumedArgs(langArgs, static_cast<size_t>(argc));
     RaisePendingNativeError(apiStruct);
   }
 
-  // Convert result back to VM Slot
+  // Convert result back to VM Slot (the conversion takes its own reference;
+  // the module's object/function handout pins release with the scope sweep
+  // below; string/bytes staging frees inside the conversion)
   Slot vmResult = ConvertLangSlotToVmSlot(this, resultSlot);
-
-  ConsumeLangSlotGCRef(resultSlot, langArgs, static_cast<size_t>(argc));
 
   CleanupUnconsumedArgs(langArgs, static_cast<size_t>(argc));
   return vmResult;
@@ -2108,11 +2108,6 @@ void VM::InstCallMethod(ssize_t offset) {
       // only at the slice-end teardown - it keeps this check true in that window.
       if (E().currentCoro_ != nullptr &&
           (E().currentCoro_->state == CORO_WAITING || E().currentCoro_->parkTeardown.load(std::memory_order_seq_cst))) {
-        if (resultSlot.type == LANG_SLOT_STRING) {
-          FreeLangSlotString(resultSlot.value.strVal);
-        }
-        FreeLangSlotFunction(resultSlot);
-        ConsumeLangSlotGCRef(resultSlot, langArgs.data(), argsSize);
         CleanupUnconsumedArgs(langArgs.data(), argsSize);
         // ~LangSlotScopeGuard calls PopLangSlotScope()
         E().ip_ = E().frame_->instsBase + E().frame_->pc - 1;
@@ -2121,23 +2116,16 @@ void VM::InstCallMethod(ssize_t offset) {
         return;
       }
 
-      // Status-form error (RaiseError): consume the slot and raise the
-      // equivalent typed exception here, inside the VM's own frames (no C++
-      // exception crossed the module boundary). Same cleanup as the throw
-      // path, and the returned value is discarded.
+      // Status-form error (RaiseError): raise the equivalent typed
+      // exception here, inside the VM's own frames (no C++ exception
+      // crossed the module boundary). Same cleanup as the throw path, and
+      // the returned value is discarded.
       if (apiState->pendingErrorMsg != nullptr || apiState->pendingErrorTypeName != nullptr) {
-        if (resultSlot.type == LANG_SLOT_STRING) {
-          FreeLangSlotString(resultSlot.value.strVal);
-        }
-        FreeLangSlotFunction(resultSlot);
-        ConsumeLangSlotGCRef(resultSlot, langArgs.data(), argsSize);
         CleanupUnconsumedArgs(langArgs.data(), argsSize);
         RaisePendingNativeError(apiStruct);
       }
 
       Slot vmResult = ConvertLangSlotToVmSlot(this, resultSlot);
-
-      ConsumeLangSlotGCRef(resultSlot, langArgs.data(), argsSize);
 
       CleanupUnconsumedArgs(langArgs.data(), argsSize);
       // ~LangSlotScopeGuard calls PopLangSlotScope()
