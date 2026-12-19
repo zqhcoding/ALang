@@ -7717,6 +7717,7 @@ fresh = []         # 重新执行时命名空间没有 fresh，命名空间创�
 | 源文件有语法错误 | `reload: syntax error` |
 | 源文件编译失败 | `reload: compile error` |
 | 类的结构发生变化 | `changed structurally` |
+| 旧版有而新版删除了整个类 | `was removed`（删除类是结构变更，同样要求重启） |
 
 一种限制：`fs.waitChange` 返回的路径包含目录路径本身（macOS 的目录形式事件）和非模块文件，调用方按 `.al` 后缀过滤，不匹配的路径传给 `reload` 会抛 `RuntimeError`，调用方自行捕获。
 

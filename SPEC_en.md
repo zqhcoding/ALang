@@ -7640,6 +7640,7 @@ The following conditions raise `RuntimeError` without changing anything:
 | The source file has a syntax error | `reload: syntax error` |
 | The source file fails to compile | `reload: compile error` |
 | The structure of a class changed | `changed structurally` |
+| A whole class present in the old version is missing from the new one | `was removed` (a deleted class is a structural change and requires a restart too) |
 
 One restriction: the paths `fs.waitChange` returns include the directory itself (macOS directory-form events) and non-module files; the caller filters by the `.al` suffix, and passing a non-matching path to `reload` raises `RuntimeError` for the caller to catch.
 

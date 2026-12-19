@@ -1267,7 +1267,7 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
 | 529 | 中 | open（2026-12-19 审计方新立，守卫 RED）：fs.walk/scanDir 搅动滞留爬坡约 36 对象/轮，显式 collect 不回收（守卫 tests/gc/test_gc_walk_churn_retention.al RED） |
 | 530 | 中 | **tofix（2026-12-19 开发方修复，待审计方验收）**：反射读取对非 weak 声明属性也无条件解包（getattr/vars/原生 GetAttr/方法回退四类解包点全部补上 WeakAttrOn 类声明门控，WeakAttrOn 移入公开段；守卫转绿，gc 六模式轮零失败） |
 | 531 | 中 | open（2026-12-19 审计方新立，守卫 RED）：reload 使 exit handler 逐代累积（守卫 tests/module/hotreload/test_hot_reload_exit_handler_dedup.al RED） |
-| 532 | 中低 | open（2026-12-19 审计方新立，守卫 RED）：reload 结构门漏检整个类被删除（守卫 tests/module/hotreload/test_hot_reload_class_deletion_gate.al RED） |
+| 532 | 中低 | **tofix（2026-12-19 开发方修复，待审计方验收）**：reload 结构门漏检整个类被删除（补旧版 CodeClass 回查，删除即引导性 was removed 拒绝；SPEC §15.2 补行；守卫的两次子进程场景删除发生在进程边界前、单进程探针实测门生效，待审计方复核守卫构造） |
 | 533 | 中 | **tofix（2026-12-19 开发方修复，待审计方验收）**：字典字面量 {1:int} 被类型胶水吞冒号静默变集合（字典解析器键位置拆分胶水 token，按空格拼写语义重建键值对；转换拼写与集合字面量不回归，守卫转绿） |
 | 534 | 中 | open（2026-12-19 审计方新立，守卫 RED）：跨模块类继承布局下删源仅存 .alc 回退执行损坏字节码（守卫 tests/cache/test_cache_alc_only_inherited_layout.al RED） |
 | 535 | 中低 | open（2026-12-19 审计方新立，守卫 RED）：eval 向调用方 env 字典写入 c_str 截断影子键（守卫 tests/basic/test_eval_env_purity.al RED） |

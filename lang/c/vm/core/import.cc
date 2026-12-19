@@ -801,6 +801,29 @@ void VM::CheckModuleStructureCompatible(const std::vector<compiler::Code> &oldCo
                          GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
   }
+  // A class present in the old version but missing from the new one is a
+  // structural change too: the old generation's class value would stay in
+  // the namespace with no new-generation definition, and every later binding
+  // through the name diverges from the source. Symmetric with the
+  // new-version walk above.
+  for (const auto &oc : oldCodes) {
+    if (oc.type != CodeClass) {
+      continue;
+    }
+    bool found = false;
+    for (const auto &nc : newCodes) {
+      if (nc.type == CodeClass && nc.name == oc.name) {
+        found = true;
+        break;
+      }
+    }
+    if (!found) {
+      throw RuntimeError("reload: class '" + oc.name + "' in module '" + moduleName +
+                           "' was removed (a deleted class is a structural change); "
+                           "hot reload requires a restart to apply structural changes",
+                         GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
+  }
 }
 
 std::string VM::ResolveLoadedModuleByPath(const std::string &arg) {
