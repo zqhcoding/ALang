@@ -14,34 +14,38 @@ namespace {
 
 std::atomic<int> gActiveWatches{0};
 
-// Window during which a repeat notification for the same change path is
-// treated as the trailing fan-out of one OS-visible write and dropped. One
+// Quiet gap separating one write's notification batch from the next. One
 // fs.writeFile emits CREATE, MODIFY and CLOSE_WRITE on Linux (ADDED plus
-// MODIFIED on Windows) within milliseconds; without the window the trailing
-// duplicates land in pendingPaths and a later fs.waitChange consumes the
-// stale path instead of a different watch tree's fresh event. The anchor
-// refreshes only on actual reports: a path is reported at most once per
-// window, and any write after the window since the last report is reported
-// again.
-constexpr int kSamePathMergeMs = 150;
+// MODIFIED on Windows, EVFILT_VNODE notes on macOS) within microseconds; a
+// second fs.writeFile call arrives after a real gap. A same-path arrival
+// inside the gap of the path's last arrival belongs to the current write's
+// fan-out and is absorbed (the batch's first notification already delivered);
+// an arrival after the gap is a new write batch and reports normally. The
+// criterion is arrival-to-arrival, so every genuine later write is reported
+// no matter how close it lands to the previous one - the old report-anchored
+// window dropped a second real write inside the window permanently.
+constexpr int kBatchGapMs = 20;
 
-// Caller holds the registry mutex. Returns true when this path was already
-// reported inside the merge window (the caller drops the notification);
-// otherwise records the report anchor and returns false.
-bool RecentlyReportedLocked(WatchEntry *entry, const std::string &changePath) {
+// Caller holds the registry mutex. Returns true when this arrival belongs to
+// the same write batch as the path's previous arrival (the caller absorbs the
+// duplicate); otherwise records the arrival and returns false.
+bool SameBatchArrivalLocked(WatchEntry *entry, const std::string &changePath) {
   auto now = std::chrono::steady_clock::now();
   auto found = entry->recentReports.find(changePath);
   if (found != entry->recentReports.end()) {
     auto ageMs = std::chrono::duration_cast<std::chrono::milliseconds>(now - found->second).count();
-    if (ageMs < kSamePathMergeMs) {
+    if (ageMs < kBatchGapMs) {
+      // Extend the batch's trailing edge: the fan-out may span several
+      // notifications and each one is part of the same write.
+      found->second = now;
       return true;
     }
   }
-  // Opportunistic prune: the map only needs anchors newer than the window;
+  // Opportunistic prune: the map only needs anchors newer than the gap;
   // cap growth for long-lived watches over churning trees.
   if (entry->recentReports.size() > 256) {
     for (auto it = entry->recentReports.begin(); it != entry->recentReports.end();) {
-      if (std::chrono::duration_cast<std::chrono::milliseconds>(now - it->second).count() >= kSamePathMergeMs) {
+      if (std::chrono::duration_cast<std::chrono::milliseconds>(now - it->second).count() >= kBatchGapMs) {
         it = entry->recentReports.erase(it);
       } else {
         ++it;
@@ -281,10 +285,12 @@ void BackendArrived(int watchId, const std::string &changePath) {
     if (entry == nullptr) {
       return;
     }
-    // Same-path burst coalescing: the trailing notifications of one
-    // OS-visible write are dropped before they can shadow a different
-    // path's event on the next fs.waitChange (see WatchEntry::recentReports).
-    if (RecentlyReportedLocked(entry, changePath)) {
+    // Same-path burst coalescing: one OS-visible write fans out into several
+    // same-path notifications; arrivals inside the batch gap of the path's
+    // last arrival are absorbed so they cannot shadow a different path's
+    // event on the next fs.waitChange (see kBatchGapMs). A later real write
+    // to the same path starts a new batch and reports normally.
+    if (SameBatchArrivalLocked(entry, changePath)) {
       return;
     }
     auto queueIt = gWaitersByWatch.find(watchId);

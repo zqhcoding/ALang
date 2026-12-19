@@ -13,12 +13,13 @@
 // wait and forwards change paths onto the VM thread through
 // PostEventLoopCallback (notify-then-drain). One OS-visible write fans out
 // into several same-path notifications on Linux and Windows; only the first
-// notification of a burst is reported - same-path repeats inside a short
-// merge window are dropped, so a path never shadows a different path's event
-// on the next fs.waitChange. Paths that arrive with no waiter parked
-// accumulate on the watch and are handed to the next fs.waitChange
-// immediately. Any number of watches may be active at the same time; each
-// carries its own id.
+// notification of such a write batch is reported - same-path repeats inside
+// the batch gap are absorbed, so a path never shadows a different path's
+// event on the next fs.waitChange, while any later real write to the same
+// path starts a new batch and reports normally. Paths that arrive with no
+// waiter parked accumulate on the watch and are handed to the next
+// fs.waitChange immediately. Any number of watches may be active at the same
+// time; each carries its own id.
 //
 // The thread owns its backend state and never dereferences the registry's
 // WatchEntry: it copies the watch id and the two API function pointers it
@@ -59,14 +60,13 @@ struct WatchEntry {
   std::vector<std::string> pendingPaths;
   // Same-path burst coalescing: one OS-visible write fans out into several
   // notifications (Linux reports CREATE, MODIFY and CLOSE_WRITE for a single
-  // fs.writeFile; Windows reports ADDED plus MODIFIED). Only the first
-  // notification of such a burst reaches a waiter or the pending queue; the
-  // trailing same-path notifications inside the merge window are dropped, so
-  // a path cannot shadow a different path's event on the next fs.waitChange.
-  // Maps each reported change path to the time of its most recent report;
-  // suppressed duplicates do not refresh the anchor, so a genuine later write
-  // to the same path is reported once the window since the last report has
-  // passed. Guarded by mu.
+  // fs.writeFile; Windows reports ADDED plus MODIFIED). Arrivals inside the
+  // batch gap of a path's previous arrival belong to the same write's
+  // fan-out and are absorbed after the first one delivered; an arrival after
+  // the gap is a new write batch and reports normally, so every genuine later
+  // write is reported no matter how close it lands. Maps each change path to
+  // the time of its most recent arrival (the batch's trailing edge). Guarded
+  // by mu.
   std::unordered_map<std::string, std::chrono::steady_clock::time_point> recentReports;
 };
 

@@ -1256,7 +1256,7 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
 | 518 | 致命 | **tofix（2026-12-19 开发方修复，待审计方验收）**：jit receiver store smash：编译后的 this 属性存储污染接收者槽位，整型假 TypeError、浮点 SIGSEGV（守卫 tests/jit/test_jit_receiver_attr_store.al 转绿） |
 | 519 | 高 | **tofix（2026-12-19 开发方修复，待审计方验收）**：jit exception replay：编译 trace 内方法调用抛异常时被调方副作用重放一次（帮助函数接通三态异常通道，JIT 与解释器同为恰一次 2501；守卫期望常量 5001 与发现单记录的解释器基准 2501 矛盾，待验收修正） |
 | 520 | 高 | **tofix（2026-12-19 开发方修复，待审计方验收）**：jit global rebind replay：跨协程全局重绑后恢复多消费一次旧值（真根因=五个融合比较跳转的翻转出口回落循环头重放已提交窗口，改恢复到 then 体入口；回退调用帮助函数同步接通 park 三态与非字节码方法委托派发，守卫转绿） |
-| 521 | 高 | open（2026-12-19 审计方新立，守卫 RED）：fs.watch 150ms 同路径合并窗口永久丢弃窗口内最后一次写入且未入 SPEC（守卫 tests/fs/test_fs_watch_merge_window.al RED；#507 验收不通过） |
+| 521 | 高 | **tofix（2026-12-19 开发方修复，待审计方验收）**：fs.watch 合并窗口丢弃窗口内最后一次写入（判据改写入批次间隙 20ms 按到达间隔划分，批次外真实写入不丢；SPEC §16.7 补写；#507 守卫保持绿，随本单重新提请验收） |
 | 522 | 高 | **tofix（2026-12-19 开发方修复，待审计方验收）**：exit handler 窗口内 spawn 走已拆除调度器 SIGSEGV（守卫 tests/io/test_exit_handler_spawn_scheduler.al 转绿；SPEC 退出钩子一节补写窗口语义） |
 | 523 | 高 | open（2026-12-19 审计方新立，守卫 RED）：嵌套捕获环拒绝误伤同名遮蔽/隔层同名两个合法形状（守卫 tests/error/test_capture_ring_acceptance.al RED；#487 验收不通过） |
 | 524 | 高 | open（2026-12-19 审计方新立，守卫 RED）：匿名函数自引用环绕过环守卫，每次创建约 130B 进程内存线性滞留（守卫 tests/error/test_anon_capture_ring_leak_free.al RED） |
