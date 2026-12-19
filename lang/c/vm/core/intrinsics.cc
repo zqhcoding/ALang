@@ -3422,9 +3422,11 @@ Slot VM::IntrSeq(size_t argsSize, size_t posCount, size_t kwPairCount, const Slo
             continue;
           }
           // Snapshot values resolve weak-declared fields to their targets
-          // like getattr does; the entry copy owns its own reference and
-          // the upgraded slot's unit releases with this local.
-          Slot entryVal = WeakAttrUnwrap(it.Value());
+          // like getattr does - gated on the class's weak declaration, so a
+          // user-built weakref in an ordinary attribute snapshots the holder
+          // itself; the entry copy owns its own reference and the upgraded
+          // slot's unit releases with this local.
+          Slot entryVal = WeakAttrOn(o, it.Key()) ? WeakAttrUnwrap(it.Value()) : it.Value();
           dictData->entries.Insert(Slot::InternedString(stringPool_.Intern(name)), entryVal);
         }
       }
@@ -3985,8 +3987,11 @@ Slot VM::IntrAttr(size_t argsSize, size_t posCount, size_t kwPairCount, const Sl
           }
         } else if (FindObjectAttr(o, attrName, val)) {
           // Reflection reads resolve weak-declared fields to their target,
-          // matching the dot-read path; a dead target reads void.
-          resultSlot = WeakAttrUnwrap(val);
+          // matching the dot-read path; a dead target reads void. The gate
+          // is the class's weak declaration: a user-built weakref stored in
+          // an ordinary attribute reads back the holder itself, the same
+          // answer the dot read gives.
+          resultSlot = WeakAttrOn(o, InternName(attrName)) ? WeakAttrUnwrap(val) : val;
         } else if (argsSize == 3) {
           resultSlot = CurrentStack()[CurrentStack().Size() - argsSize + 2];
         } else {

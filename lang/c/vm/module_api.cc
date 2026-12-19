@@ -1098,7 +1098,10 @@ static LangSlot ApiGetAttr(LangModuleApi *api, void *objPtr, const char *attrNam
   // before a later store.
   Slot flatSlot;
   if (vm->FlatFieldOn(obj, attrName, flatSlot)) {
-    Slot upgraded = vm->WeakAttrUnwrap(flatSlot);
+    // The unwrap gate is the class's weak declaration: a user-built weakref
+    // stored in an ordinary attribute reads back the holder itself, the same
+    // answer the interpreter's dot read gives.
+    Slot upgraded = vm->WeakAttrOn(obj, vm->InternName(attrName)) ? vm->WeakAttrUnwrap(flatSlot) : flatSlot;
     return ConvertVmSlotToLangSlot(vm, upgraded);
   }
 
@@ -1111,9 +1114,10 @@ static LangSlot ApiGetAttr(LangModuleApi *api, void *objPtr, const char *attrNam
   bool haveAttr = false;
   {
     VM::ContainerGuard containerGuard(*vm);
-    auto *found = obj->attrs.Find(vm->InternName(attrName));
+    uint32_t attrId = vm->InternName(attrName);
+    auto *found = obj->attrs.Find(attrId);
     if (found != nullptr) {
-      Slot upgraded = vm->WeakAttrUnwrap(*found);
+      Slot upgraded = vm->WeakAttrOn(obj, attrId) ? vm->WeakAttrUnwrap(*found) : *found;
       attrResult = ConvertVmSlotToLangSlot(vm, upgraded);
       haveAttr = true;
     }

@@ -2088,14 +2088,6 @@ class VM {
   // slot stores a WeakRef-shaped holder (MakeWeakRefHolder) instead of the
   // value itself; reads upgrade the holder back to the target (void once
   // the target is gone), so the attribute never keeps the value alive.
-  // Whether the receiver's class declares this attr weak (attr-id form,
-  // used by the name-keyed load/store paths).
-  bool WeakAttrOn(const Object *obj, uint32_t attrId) const {
-    if (obj->classCodeIndex == 0 || obj->classCodeIndex >= codes_.size()) {
-      return false;
-    }
-    return codes_[obj->classCodeIndex].weakAttrInternIds.Find(attrId) != nullptr;
-  }
   // High bit of the accessor dispatch handle: set = the value is the
   // accessor's Code index (shared closure), clear = the instance's flat
   // slot index. Flat slot indexes stay far below this bit (symbol pools
@@ -2161,6 +2153,17 @@ class VM {
   // Public because the reflection readers and the native module API's
   // GetAttr resolve weak-declared fields to their targets, same as the
   // interpreter's attribute paths.
+  // Whether the receiver's class declares this attr weak (attr-id form,
+  // used by the name-keyed load/store paths). Public because the native
+  // module API's GetAttr and the module-API consumers share the same
+  // weak-declaration gate as the interpreter's read paths.
+  bool WeakAttrOn(const Object *obj, uint32_t attrId) const {
+    if (obj->classCodeIndex == 0 || obj->classCodeIndex >= codes_.size()) {
+      return false;
+    }
+    return codes_[obj->classCodeIndex].weakAttrInternIds.Find(attrId) != nullptr;
+  }
+
   static Slot WeakAttrUnwrap(Slot s);
 
   // Store-side wrap for a `weak` attr: heap values (object/string/bytes/

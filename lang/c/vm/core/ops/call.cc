@@ -2153,13 +2153,16 @@ void VM::InstCallMethod(ssize_t offset) {
       // FindAttrForCall returns dangles once a concurrent dynamic-attr
       // Insert on the shared receiver rehashes the map. A weak-declared
       // attr unwraps to its target like the value-read paths do; a dead
-      // target leaves void, which the callable check below rejects.
+      // target leaves void, which the callable check below rejects. The
+      // unwrap gate is the class's weak declaration: a user-built weakref
+      // callable in an ordinary attribute is invoked as the holder (the
+      // not-callable error), not silently upgraded to its target.
       Slot callableSlot;
       {
         ContainerGuard containerGuard(*this);
         auto *foundAttr = FindAttrForCall(obj, methodId);
         if (foundAttr != nullptr) {
-          callableSlot = WeakAttrUnwrap(*foundAttr);
+          callableSlot = WeakAttrOn(obj, methodId) ? WeakAttrUnwrap(*foundAttr) : *foundAttr;
         }
       }
       if (callableSlot.Type() == SlotFunction || callableSlot.Type() == SlotGraph) {
@@ -3717,7 +3720,7 @@ void VM::InstCallMethodKw(ssize_t offset) {
     ContainerGuard containerGuard(*this);
     auto *foundAttr = FindAttrForCall(obj, methodId);
     if (foundAttr != nullptr) {
-      callableSlot = WeakAttrUnwrap(*foundAttr);
+      callableSlot = WeakAttrOn(obj, methodId) ? WeakAttrUnwrap(*foundAttr) : *foundAttr;
     }
   }
   if (callableSlot.Type() == SlotNativeFunc) {

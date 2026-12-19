@@ -1265,10 +1265,10 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
 | 527 | 中高 | open（2026-12-19 审计方新立，守卫 RED）：plain stress 调度下 yield 停泊取消被 2s 冻结阀扣住并以未捕获故障浮出（守卫 tests/coroutine/test_co_cancel_yield_park_stress.al，AL_CO_SCHED_STRESS=on 下约 50% 红） |
 | 528 | 中高 | open（2026-12-19 审计方新立，守卫 RED）：http handler req[body] 首个 NUL 截断二进制请求体（守卫 tests/http/test_http_req_body_nul.al RED） |
 | 529 | 中 | open（2026-12-19 审计方新立，守卫 RED）：fs.walk/scanDir 搅动滞留爬坡约 36 对象/轮，显式 collect 不回收（守卫 tests/gc/test_gc_walk_churn_retention.al RED） |
-| 530 | 中 | open（2026-12-19 审计方新立，守卫 RED）：反射读取对非 weak 声明属性也无条件解包：getattr/vars/原生与点号两种答案（守卫 tests/gc/test_gc_weak_attr_reflection_parity.al RED；#501 验收不通过） |
+| 530 | 中 | **tofix（2026-12-19 开发方修复，待审计方验收）**：反射读取对非 weak 声明属性也无条件解包（getattr/vars/原生 GetAttr/方法回退四类解包点全部补上 WeakAttrOn 类声明门控，WeakAttrOn 移入公开段；守卫转绿，gc 六模式轮零失败） |
 | 531 | 中 | open（2026-12-19 审计方新立，守卫 RED）：reload 使 exit handler 逐代累积（守卫 tests/module/hotreload/test_hot_reload_exit_handler_dedup.al RED） |
 | 532 | 中低 | open（2026-12-19 审计方新立，守卫 RED）：reload 结构门漏检整个类被删除（守卫 tests/module/hotreload/test_hot_reload_class_deletion_gate.al RED） |
-| 533 | 中 | open（2026-12-19 审计方新立，守卫 RED）：字典字面量 {1:int} 被类型胶水吞冒号静默变集合（守卫 tests/lexer/test_dict_literal_type_glue.al RED） |
+| 533 | 中 | **tofix（2026-12-19 开发方修复，待审计方验收）**：字典字面量 {1:int} 被类型胶水吞冒号静默变集合（字典解析器键位置拆分胶水 token，按空格拼写语义重建键值对；转换拼写与集合字面量不回归，守卫转绿） |
 | 534 | 中 | open（2026-12-19 审计方新立，守卫 RED）：跨模块类继承布局下删源仅存 .alc 回退执行损坏字节码（守卫 tests/cache/test_cache_alc_only_inherited_layout.al RED） |
 | 535 | 中低 | open（2026-12-19 审计方新立，守卫 RED）：eval 向调用方 env 字典写入 c_str 截断影子键（守卫 tests/basic/test_eval_env_purity.al RED） |
 | 536 | 中低 | open（2026-12-19 审计方新立，守卫 RED）：ndarray 二级转置返回活源对象（守卫 tests/array/test_array_transpose_snapshot_chain.al RED） |
