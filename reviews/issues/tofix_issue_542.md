@@ -19,3 +19,10 @@
 
 修复前守卫 RED（target-side failure attributed the wrong path）；修复后守卫
 PASS；fs 类目聚焦套件零新增失败（此前一轮 fs 聚焦除本单守卫外已全绿）。
+
+## 平台注记（2026-12-19 批 1 bundle 验证轮）
+
+Windows x64（MSVC）实机：守卫在 `fs.chmod(dst, 493)` 处抛 `OSError: chmod is not
+supported on Windows`——守卫自身的 chmod 前提在 Windows 不成立（#215 家族：
+Windows 面夹具前提），非本修复缺陷；macOS 守卫 PASS 为本票验收判据，Windows
+臂待守卫按平台收窄后补跑。

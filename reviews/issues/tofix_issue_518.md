@@ -52,5 +52,9 @@
   崩溃报告。
 - 聚焦回归：`bash tests/run.sh --only jit` 88 项中 86 过，仅剩两张与本修复无关、
   独立立案的 RED 守卫（异常重放、跨协程全局重绑重放），零意外失败。
-- 平台维度：Linux x86_64（gcc）与 Windows x64（MSVC）的复跑在修复批次 bundle
-  验证轮执行（本票在 gcc 构建下原为双形状 SIGSEGV，预期随本修复消除）。
+- 平台维度（2026-12-19 批 1 bundle 验证轮）：Windows x64（MSVC）实机构建 rc=0，
+  守卫 `test_jit_receiver_attr_store.al` PASS（原 MSVC 形态不触发的差异随之收敛）；
+  守卫复跑同时覆盖 #519/#520/#521/#522/#524/#530/#533 的守卫，除两守卫的场景前提
+  问题（见各自 tofix 档案）外全部 PASS。Linux x86_64（gcc）构建被宿主
+  libssl-dev 缺失阻塞（CMake configure 失败，与审计轮 O-4 记录同源），本票在
+  gcc 构建下原为双形状 SIGSEGV，待宿主补装 libssl-dev 后补跑。
