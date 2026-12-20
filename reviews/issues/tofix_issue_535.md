@@ -28,3 +28,9 @@
 - 守卫修复前 RED（2 → 3），修复后 PASS。
 - 既有 exec 契约回归：`test_eval_complex.al` 全部 24 组直跑通过（含 exec 写回组）；
   basic、builtin 类目聚焦套件 `--fresh` 六轮全绿。
+
+## 平台维度（2026-12-20，Windows 实机轮）
+
+Windows 主机（MSVC x64，bundle b3）守卫直跑：`test_eval_env_purity.al` PASS、
+`test_eval_complex.al`（含 exec 写回契约 24 组）随类目轮通过（basic 类目聚焦 Windows
+臂在本轮未单独跑全类目，复杂契约组直跑见 run_b3 日志）；O-5 文案面无平台差。

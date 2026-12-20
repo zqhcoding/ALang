@@ -32,3 +32,8 @@ finalize 队列排空腿（`DrainPendingFinalizes` 的复活分支）。本分�
 
 - 守卫 PASS（修复前后同绿，原因见上）；gc 类目聚焦套件 `--fresh` 六轮除
   `test_gc_walk_churn_retention.al`（#529 open 红守卫）外全绿。
+
+## 平台维度（2026-12-20，Windows 实机轮）
+
+Windows 主机（MSVC x64，bundle b3）守卫直跑：`test_gc_native_finalize_revive_weak.al`
+PASS；#442 的复活契约守卫（relaxed 断言）同轮 PASS。

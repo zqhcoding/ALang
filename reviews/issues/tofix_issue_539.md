@@ -32,3 +32,7 @@
 - 守卫修复前 RED（`unexpected string literal` + 垃圾列号）、修复后 PASS。
 - lexer、string、parser、basic 类目聚焦套件 `--fresh` 六轮全绿（既有转义/多行/
   负控用例零回归——`\n`/`\t`/`\\`/`\xNN` 等转义表形态不受影响）。
+
+## 平台维度（2026-12-20，Windows 实机轮）
+
+Windows 主机（MSVC x64，bundle b3）守卫直跑：`test_string_line_continuation.al` PASS。

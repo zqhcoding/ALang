@@ -43,3 +43,12 @@
 ## 待审计方
 
 - 两台远端主机的 module 类目复跑在修复批次 bundle 验证轮执行。
+
+## 平台维度（2026-12-20，Windows 实机轮）
+
+Windows 主机（MSVC x64，bundle b3 = `555a92ac5`）构建 rc=0；守卫直跑：
+`test_hot_reload_exit_handler_dedup.al` PASS、`test_import_failed_exit_handler.al`
+PASS、#522 的 `test_exit_handler_spawn_scheduler.al` PASS（撤销机制与延迟派发共存的
+回归面）、#525 的 `test_co_channel_select_orphan_order.al` PASS、
+`test_gc_weak_attr_reflection_parity.al` PASS、`test_fs_watch_multi.al` PASS、
+dict 胶水守卫 PASS——撤销面未破坏同批已验的守卫面。

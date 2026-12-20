@@ -35,3 +35,8 @@
 
 - 两张守卫修复前 RED、修复后 PASS。
 - re、codec、string 类目聚焦套件 `--fresh` 六轮全绿。
+
+## 平台维度（2026-12-20，Windows 实机轮）
+
+Windows 主机（MSVC x64，bundle b3）守卫直跑：`test_re_error_alignment.al` PASS、
+`test_bytes_decode_utf8_table_parity.al` PASS。

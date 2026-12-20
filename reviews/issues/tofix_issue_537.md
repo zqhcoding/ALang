@@ -37,3 +37,8 @@
 ## 待审计方
 
 - 两台远端主机的 list/dict/set 类目复跑在修复批次 bundle 验证轮执行。
+
+## 平台维度（2026-12-20，Windows 实机轮）
+
+Windows 主机（MSVC x64，bundle b3）守卫直跑：`test_container_observe_read_throw_parity.al`
+PASS、`test_container_observe_reentrancy.al` PASS（程序化重入门契约在 Windows 臂不回归）。

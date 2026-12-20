@@ -41,3 +41,8 @@ pop/remove 的删除事件把**被移除的元素**作为 newValue 传入——�
 ## 待审计方
 
 - 两台远端主机的 list/dict/set 类目复跑在修复批次 bundle 验证轮执行。
+
+## 平台维度（2026-12-20，Windows 实机轮）
+
+Windows 主机（MSVC x64，bundle b3）守卫直跑：`test_container_observe_detach_ghost.al`
+PASS（脱离语义在 Windows 臂成立）。

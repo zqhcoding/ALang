@@ -27,3 +27,7 @@ import 的失败展开路径（`vm.h` PopFrame 展开分支的 module-frame 臂�
 
 - 手工探针（/tmp 草案目录）与守卫均：修复前 `GHOST-EH` 触发一次，修复后零触发。
 - module 类目聚焦套件 `--fresh` 六轮全绿。
+
+## 平台维度（2026-12-20，Windows 实机轮）
+
+Windows 主机（MSVC x64，bundle b3）守卫直跑：`test_import_failed_exit_handler.al` PASS。
