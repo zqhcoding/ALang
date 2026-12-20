@@ -233,6 +233,28 @@ bool Compiler::CompileBinary(ExprConstPtr expr) {
     case OpId_LessThan:
     case OpId_GreaterEqual:
     case OpId_LessEqual: {
+      // The chained-comparison trap: a relational operator whose left
+      // operand is itself a relational comparison evaluates as (a < b) < c,
+      // ordering a bool against the right operand, which yields unreliable
+      // results. Reject the chain at compile time; the parenthesized form
+      // reaches here too (the parser keeps no paren node). Equality chains
+      // stay allowed.
+      if (expr->expr.Binary.op == OpId_GreaterThan || expr->expr.Binary.op == OpId_LessThan ||
+          expr->expr.Binary.op == OpId_GreaterEqual || expr->expr.Binary.op == OpId_LessEqual) {
+        const ExprConstPtr &left = expr->expr.Binary.left;
+        if (left->type == ExprType_Binary) {
+          const OpId leftOp = left->expr.Binary.op;
+          if (leftOp == OpId_GreaterThan || leftOp == OpId_LessThan || leftOp == OpId_GreaterEqual ||
+              leftOp == OpId_LessEqual) {
+            int cmpColLen = expr->columnEnd - expr->columnStart;
+            if (cmpColLen < 1) {
+              cmpColLen = 1;
+            }
+            frontend::RaiseFrontendFatal(parser_->filename(), expr->lineStart, expr->columnStart, cmpColLen,
+                                         "chained comparison is not supported; combine comparisons with '&&'");
+          }
+        }
+      }
       AddInstruction({.inst = Inst_Compare,
                       .offset = expr->expr.Binary.op,
                       .lineno = lineno,

@@ -2,7 +2,7 @@
 # JIT/interpreter equivalence for comparisons and short-circuit operators in
 # hot loops (comparison rules, 4.5 short-circuit): int/float
 # promotion inside the recorded compare, cross-type equality silence,
-# the documented chained-comparison form, and && / || return-value contract.
+# the &&-composed range check, and && / || return-value contract.
 
 function CmpLoop(iters) {
     hits = 0
@@ -16,7 +16,7 @@ function CmpLoop(iters) {
                 if 1 != "1" {
                     hits = hits + 1
                 }
-                if 0 < i < 10 {
+                if 0 < i && i < 10 {
                     hits = hits + 2
                 }
             }
@@ -27,11 +27,9 @@ function CmpLoop(iters) {
 }
 
 r = CmpLoop(2000)
-# chained comparison is (0 < i) < 10: for i >= 10 the LHS
-# bool true compares false against 10 -> never taken; for i < 10 it is
-# true < 10 -> also cross-type false. So the branch never fires and the
-# 1 != "1" add is the only contributor.
-assert(r == 2000, "CmpLoop interpreter contract, got " + str(r))
+# the range check composes with &&: true for i in 1..9 (+2 each);
+# 1 != "1" adds 1 per iteration. Total = 2000 + 18.
+assert(r == 2018, "CmpLoop interpreter contract, got " + str(r))
 
 function LogicLoop(iters) {
     acc = 0

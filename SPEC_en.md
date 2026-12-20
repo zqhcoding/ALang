@@ -933,7 +933,7 @@ y = 15
 in_range = y >= 10 && y <= 20  # true
 ```
 
-Warning: chained comparisons are not supported. The chained form `0 < x < 10` does not evaluate as `(0 < x) && (x < 10)` but as `(0 < x) < 10`: the bool on the left is compared for ordering against the int on the right, which gives an unreliable result (in practice it returns `false` even for an `x` that satisfies the range, and it fails without any error). Range checks must use `&&`.
+Chained comparisons are a compile error. The chained form `0 < x < 10` does not evaluate as `(0 < x) && (x < 10)` but as `(0 < x) < 10`: the bool on the left is compared for ordering against the int on the right, which gives an unreliable result. The compiler rejects the chained form outright and asks for `&&`; the explicitly parenthesized form `(0 < x) < 10` (a bool result used as an ordering operand) is rejected the same way. Range checks must use `&&`.
 
 ### 4.5 Logical Operators
 

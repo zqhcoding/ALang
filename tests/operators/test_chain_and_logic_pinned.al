@@ -1,19 +1,16 @@
 #!al
 # Pins for documented/ambiguous operator semantics discovered by the audit.
 #
-# 1. Chained comparison: chained forms evaluate as
-#    "(0 < x) < 10" and are documented as unreliable - pinned here as the
-#    current contract; range checks must use &&.
+# 1. Chained comparison: a compile error now. The old evaluation ((0 < x) < 10,
+#    a bool ordered against the right operand) produced unreliable results and
+#    was rejected; the rejection itself is pinned by
+#    test_compare_chained_reject.al. Range checks compose with &&.
 # 2. && / || return values (bool operands only): the
 #    short-circuit path yields a constant bool, the taken path yields the
 #    right operand value. Pinned as the current contract.
 #
-# chained comparison evaluates as (0 < x) < 10 -> false for x = 5
-x = 5
-assert(!(0 < x < 10), "chained comparison is (0<x)<10 = false, not a range check")
-assert(0 < x && x < 10, "the && form is the documented range check")
-y = -1
-assert(!(0 < y < 10))
+# the && form is the documented range check
+assert(0 < 5 && 5 < 10, "the && form is the documented range check")
 
 # short-circuit skips the RHS side effect
 calls = 0
