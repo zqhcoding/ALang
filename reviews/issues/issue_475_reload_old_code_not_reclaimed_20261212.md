@@ -55,3 +55,17 @@ print(sys.processMemory(os.pid()))
 ```
 
 运行 `<checkout>/output/bin/al <tmp>/main.al`，比较两次输出的 `rssKb`。
+
+## 2026-12-20 开发方进展
+
+设计前置问题的现状盘点：代码表 `codes_`（`vm.h`）为 append-only StableVector；引用面
+包括栈帧（frame->code 下标）、闭包/类方法表（callable->codeIndex）、JIT trace 与
+inline cache（按 code 下标+pc 键控）、reload 快照。按代回收需回答两个前置问题
+（单内已列）：旧代代码何时无引用（需要逐引用面的存活扫描，JIT trace 的失效回调是
+额外复杂点——trace 引用的 code 释放后 trace 必须先失效）；释放后下标复用会破坏
+所有按 code 下标键控的映射（需要句柄化或完整重映射，后者即 ReloadModule 已有的
+LoadModuleCodes 重映射机制的推广）。
+
+本单维持 open（设计项，SPEC §15.2 已钉"代码表只增不减"限制）。安全子集（reload 失败
+回滚时立即释放当次追加代）已在 #531 批次核销前评估：回滚代无引用者成立，但回滚代
+的释放同样需要下标复用机制，暂无独立收益，随本单一并排期。

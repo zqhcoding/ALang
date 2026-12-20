@@ -40,3 +40,13 @@ al                 lang::vm::VM::InstCallMethodKw(long)
 ## 复现
 
 没有稳定的复现步骤。最接近当时条件的做法是：用 release 构建，在一个临时端口上启动 `tests/SPEC/support/delay_server.al`，在它开始监听之前运行一个向同一端口发起带关键字参数的 `http.get` 的脚本，重复多次。中止时的退出码是 134，标准错误里有 `POINTER_BEING_FREED_WAS_NOT_ALLOCATED`。
+
+## 2026-12-20 开发方取证更新
+
+单内修复方向的前提（"上下文以 malloc 分配、失败分支字段未清"）与树内实现不符：
+`HttpContextNew`（`modules/http/http_context.cc:8`）自引入即以 `calloc(1, sizeof(HttpContext))`
+分配，`HttpContextFree` 的各指针释放均带非空判空——分配/清零前提不成立。单次
+SIGABRT 的 `HttpContextFree+512` 面（"pointer being freed was not allocated"）需要
+新的归因方向（候选：字段在生命周期中途被换入非 malloc 指针、或与 libhv 内部
+`HttpContext` 结构定义的跨边界字段混淆）；约 1800 次连接失败复现零命中。本单维持
+open，需要再现窗口（首次观测的负载形态）或下一下探方向后再动。
