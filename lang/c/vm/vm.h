@@ -1469,7 +1469,13 @@ class VM {
   // pop, remove). Callbacks that declare fewer parameters simply do not
   // receive the trailing arguments.
   void NotifyContainerWrite(Object *container, const char *op, const Slot &key, const Slot &newValue,
-                            const Slot &oldValue);
+                            const Slot &oldValue, bool detachChild = false);
+  // A pop/remove hands the removed child out of the container: the observers
+  // the child inherited from this parent detach (mainstream detach semantics
+  // - a detached subtree stops reporting to the old parent's watcher).
+  // Observer functions the child registered directly (different function
+  // objects from the parent's) stay in effect.
+  void DetachObserversFromChild(Object *parent, Object *child);
   // Fire the read observer: callback([container, key]).
   void NotifyContainerRead(Object *container, const Slot &key);
   // One read event for a length/size dependency, keyed "#len": len(c) and

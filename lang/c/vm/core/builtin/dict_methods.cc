@@ -123,7 +123,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
       result = std::move(*found);
       entries.Erase(args[0]);
       // A removal write carries the removed element as its value.
-      NotifyContainerWrite(dictObj, "pop", args[0], result, Slot::Void());
+      NotifyContainerWrite(dictObj, "pop", args[0], result, Slot::Void(), true);
     }
   } else if (method == "remove") {
     if (args.empty()) {
@@ -135,7 +135,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
       Slot removed = *found;
       entries.Erase(args[0]);
       // A removal write carries the removed element as its value.
-      NotifyContainerWrite(dictObj, "remove", args[0], removed, Slot::Void());
+      NotifyContainerWrite(dictObj, "remove", args[0], removed, Slot::Void(), true);
     }
     result = Slot::MakeObject(dictObj);
   } else if (method == "clear") {

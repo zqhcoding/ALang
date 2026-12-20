@@ -68,8 +68,56 @@ void VM::SetContainerTracked(GcHeader *h, bool on) {
   }
 }
 
+void VM::DetachObserversFromChild(Object *parent, Object *child) {
+  if (parent == nullptr || child == nullptr || !ContainerTracked(reinterpret_cast<GcHeader *>(child))) {
+    return;
+  }
+  ContainerGuard containerGuard(*this);
+  ContainerObservers *pobs = nullptr;
+  if (parent->listData != nullptr) {
+    pobs = parent->listData->observers;
+  } else if (parent->dictData != nullptr) {
+    pobs = parent->dictData->observers;
+  } else if (parent->setData != nullptr) {
+    pobs = parent->setData->observers;
+  }
+  if (pobs == nullptr) {
+    return;
+  }
+  ContainerObservers *cobs = nullptr;
+  if (child->listData != nullptr) {
+    cobs = child->listData->observers;
+  } else if (child->dictData != nullptr) {
+    cobs = child->dictData->observers;
+  } else if (child->setData != nullptr) {
+    cobs = child->setData->observers;
+  }
+  if (cobs == nullptr) {
+    return;
+  }
+  // Clear exactly the inherited copies: the propagated fill-if-absent wrote
+  // the parent's function objects into the child's empty slots, so identity
+  // comparison separates inherited copies from the child's own registrations.
+  bool anyLeft = false;
+  if (cobs->writeFn.Type() == SlotFunction && cobs->writeFn.GetCallable() == pobs->writeFn.GetCallable()) {
+    cobs->writeFn = Slot::Void();
+  }
+  if (cobs->writeFn.Type() == SlotFunction) {
+    anyLeft = true;
+  }
+  if (cobs->readFn.Type() == SlotFunction && cobs->readFn.GetCallable() == pobs->readFn.GetCallable()) {
+    cobs->readFn = Slot::Void();
+  }
+  if (cobs->readFn.Type() == SlotFunction) {
+    anyLeft = true;
+  }
+  if (!anyLeft) {
+    SetContainerTracked(reinterpret_cast<GcHeader *>(child), false);
+  }
+}
+
 void VM::NotifyContainerWrite(Object *container, const char *op, const Slot &key, const Slot &newValue,
-                              const Slot &oldValue) {
+                              const Slot &oldValue, bool detachChild) {
   if (container == nullptr || !ContainerTracked(reinterpret_cast<GcHeader *>(container))) {
     return;
   }
@@ -95,8 +143,16 @@ void VM::NotifyContainerWrite(Object *container, const char *op, const Slot &key
       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
   // Deep state tracking: a container value written INTO a tracked parent
-  // joins the observation set (the parent's callbacks propagate).
-  PropagateObserversToChild(container, newValue);
+  // joins the observation set (the parent's callbacks propagate). A removal
+  // event carries the REMOVED value - the detach semantics clear the
+  // observers the child inherited from this parent instead of re-attaching
+  // them to a value that just left the container.
+  if (detachChild) {
+    DetachObserversFromChild(container,
+                             newValue.Type() == SlotObject ? static_cast<Object *>(newValue.GetPtr()) : nullptr);
+  } else {
+    PropagateObserversToChild(container, newValue);
+  }
   std::vector<Slot> args;
   args.emplace_back(Slot::MakeObject(container));
   args.emplace_back(Slot::String(InternString(op)));

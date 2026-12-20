@@ -141,7 +141,7 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
                         GetCurrentColStart(), GetCurrentColLen());
       }
     }
-    NotifyContainerWrite(arr, "pop", Slot::Int(popIndex), result, Slot::Void());
+    NotifyContainerWrite(arr, "pop", Slot::Int(popIndex), result, Slot::Void(), true);
     return result;
   }
   // For all remaining methods, flush intElements and operate on elements.
@@ -213,7 +213,7 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
     }
     result = Slot::MakeObject(arr);
     // The removal write carries the removed element as its value.
-    NotifyContainerWrite(arr, "remove", args[0], removed, Slot::Void());
+    NotifyContainerWrite(arr, "remove", args[0], removed, Slot::Void(), true);
   } else if (method == "contains") {
     if (args.empty()) {
       throw TypeError("list.contains() requires an argument", GetCurrentFileName(), GetCurrentLineno(),

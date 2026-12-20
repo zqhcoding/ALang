@@ -84,7 +84,7 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const SlotAr
     members.Erase(args[0]);
     if (existed) {
       // A removal write carries the removed element as its value.
-      NotifyContainerWrite(setObj, "remove", args[0], args[0], Slot::Void());
+      NotifyContainerWrite(setObj, "remove", args[0], args[0], Slot::Void(), true);
     }
     result = Slot::MakeObject(setObj);
   } else if (method == "pop") {
@@ -100,7 +100,7 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const SlotAr
     result = popped;
     members.Erase(popped);
     // A removal write carries the removed element as its value.
-    NotifyContainerWrite(setObj, "pop", popped, popped, Slot::Void());
+    NotifyContainerWrite(setObj, "pop", popped, popped, Slot::Void(), true);
   } else if (method == "clear") {
     members.Clear();
     NotifyContainerWrite(setObj, "clear", Slot::Void(), Slot::Void(), Slot::Void());
