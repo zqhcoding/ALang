@@ -890,6 +890,10 @@ static void InstallAbortForensics() {
 int main(int argc, char **argv) {
 #if !defined(_WIN32)
   InstallAbortForensics();
+  // Preresolve the crash-dump dir before any VM work: the signal handlers
+  // read the cached path (getenv/std::filesystem inside a signal handler
+  // allocate and are async-signal-unsafe).
+  lang::vm::CrashDumpPreresolveDir();
   // Startup pruning keeps the crash-dump dir bounded across a long-lived
   // installation (normal context: opendir/unlink, not signal-safe - hence
   // here, not in the handlers).

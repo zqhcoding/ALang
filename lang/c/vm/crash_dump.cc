@@ -266,6 +266,18 @@ void ResolveDumpDir(char *out, size_t cap) {
   std::filesystem::create_directories(out, mkEc);
 }
 
+// Pre-resolved dump directory: main() resolves it before any VM work, so the
+// signal handlers copy the cached path instead of running getenv and
+// std::filesystem inside a signal context (both allocate). The static
+// default covers a crash before startup init ran - ResolveDumpDir's own
+// fallback contract.
+static char gPreresolvedDumpDir[448] = "/tmp";
+
+void CrashDumpPreresolveDir() {
+  ResolveDumpDir(gPreresolvedDumpDir, sizeof(gPreresolvedDumpDir));
+  mkdir(gPreresolvedDumpDir, 0755);  // EEXIST is the steady state
+}
+
 // One safe qword read: the platform primitive returns an error code instead
 // of raising on unmapped addresses, so the dump cannot re-fault. Declared in
 // the header: the dead-object holder census walks memory around a fault with
@@ -334,8 +346,10 @@ bool CrashDumpBegin(const char *why) {
   // dying in raw mode (no echo, no line discipline) strands their shell.
   CrashRestoreTerminal();
 
-  char dir[448];
-  ResolveDumpDir(dir, sizeof(dir));
+  // Startup-preresolved path (see CrashDumpPreresolveDir): getenv and
+  // std::filesystem inside a signal handler allocate and are
+  // async-signal-unsafe. mkdir stays - it is a direct syscall.
+  const char *dir = gPreresolvedDumpDir;
   mkdir(dir, 0755);  // EEXIST is the steady state; open below decides failure
 
   int64_t year = 0;
@@ -638,8 +652,10 @@ void CrashDumpSymbolizePc(uintptr_t pc, char *out, size_t cap) {
 }
 
 void EmitAsanReportIfAny() {
-  char dir[448];
-  ResolveDumpDir(dir, sizeof(dir));
+  // Runs inside the crash handlers: use the startup-preresolved directory
+  // (see CrashDumpPreresolveDir) - resolving here would allocate in a
+  // signal context.
+  const char *dir = gPreresolvedDumpDir;
   char path[512];
   std::snprintf(path, sizeof(path), "%s/asan.%d", dir, (int)getpid());
   const int fd = open(path, O_RDONLY);

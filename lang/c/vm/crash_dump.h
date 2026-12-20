@@ -83,6 +83,14 @@ void PruneCrashDumps(size_t keep);
 // lands in the same out-of-tree location instead of a CWD-relative file.
 void ResolveDumpDir(char *out, size_t cap);
 
+// Resolves the dump directory once at startup into a static buffer (and
+// creates it), so the signal handlers can use the cached path without
+// running getenv/std::filesystem inside a signal context - both allocate,
+// and allocation inside a signal handler is async-signal-unsafe (TSan
+// flags every such write as signal-unsafe and the allocation can deadlock
+// against the allocator state that caused the crash).
+void CrashDumpPreresolveDir();
+
 // Path of the crash file opened by the last CrashDumpBegin ("" when none or
 // already closed).
 const char *LastCrashDumpPath();
