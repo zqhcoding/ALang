@@ -101,7 +101,20 @@ vAccessorSet = 'class Helper {
     }
 }
 '
-vSelfReload = 'reload("lib")
+# The self-reload revision keeps the v2 structure (same Helper class) and only
+# adds the self reload call: a revision that dropped the class would be
+# rejected by the structural gate before the body ever ran, and the self-reload
+# gate would never be exercised.
+vSelfReload = 'class Helper {
+    tag = 1
+    property scaled = 1 {
+        get { return tag * 2 }
+    }
+    function Twice() {
+        return tag * 2
+    }
+}
+reload("lib")
 '
 
 driver = 'import fs
