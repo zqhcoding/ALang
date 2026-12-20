@@ -1261,7 +1261,7 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
 | 523 | 高 | tofix（2026-12-19 开发方处置完成，待审计方验收；守卫前提待审计方复核）：嵌套捕获环拒绝误伤同名遮蔽/隔层同名两个合法形状——开发方实测两形状的环均真实（捕获绑定预登记兄弟槽位、跳过转递实测 NameError），维持编译期拒绝并改为捕获时环检测与新错误文本，SPEC §6.5 补段（修复记录见 reviews/issues/tofix_issue_523.md）；守卫 tests/error/test_capture_ring_acceptance.al 断言两形状可编译运行，与维持拒绝的处置冲突，前提复核待审计方 |
 | 524 | 高 | tofix（2026-12-19 开发方修复完成，待审计方验收）：匿名函数自引用环绕过环守卫，每次创建约 130B 进程内存线性滞留——匿名函数持有者读持有名解析为运行闭包（LoadSelf，与具名规则一致），匿名定义经 pendingAnonHolderName 登记持有者名进环检测（修复记录见 reviews/issues/tofix_issue_524.md）；守卫 tests/error/test_anon_capture_ring_leak_free.al 转 PASS |
 | 525 | 中高 | **tofix（2026-12-19 开发方修复，待审计方验收）**：通道孤儿值派发给普通停靠 recv 后被取消即销毁（ChannelDetachParked 的 recv 分支改按送达序号回填孤儿队列，与 select 拆除同纪律；守卫场景前提实测存在环境依赖——对照实验证明 r 在 cancel 前已恢复消费值，待审计方复核守卫确定性） |
-| 526 | 中高 | open（2026-12-19 审计方新立，守卫 RED）：循环体内函数定义缺前向捕获回填与逐轮重绑：运行期 NameError/跨轮错值（守卫 tests/control_flow/test_loop_function_def_capture.al RED） |
+| 526 | 中高 | tofix（2026-12-20 开发方修复完成，待审计方验收）：循环体内函数定义缺前向捕获回填与逐轮重绑——预扫描纳入具名定义、定义点补 RegisterBlockOwned（与赋值形式同契约：块内新建/逐轮重建/迭代边界冻结）、迭代起点重置候选纳入定义（见 reviews/issues/tofix_issue_526.md）；审计守卫 tests/control_flow/test_loop_function_def_capture.al 转绿，与赋值形式的形状对齐探针全部一致，分支混合形状经实测为纯赋值形式同样存在的既有块级绑定限制（未入本单处理面）；SPEC §3.4 中英补句 |
 | 527 | 中高 | open（2026-12-19 审计方新立，守卫 RED）：plain stress 调度下 yield 停泊取消被 2s 冻结阀扣住并以未捕获故障浮出（守卫 tests/coroutine/test_co_cancel_yield_park_stress.al，AL_CO_SCHED_STRESS=on 下约 50% 红） |
 | 528 | 中高 | open（2026-12-19 审计方新立，守卫 RED）：http handler req[body] 首个 NUL 截断二进制请求体（守卫 tests/http/test_http_req_body_nul.al RED） |
 | 529 | 中 | open（2026-12-19 审计方新立，守卫 RED）：fs.walk/scanDir 搅动滞留爬坡约 36 对象/轮，显式 collect 不回收（守卫 tests/gc/test_gc_walk_churn_retention.al RED） |

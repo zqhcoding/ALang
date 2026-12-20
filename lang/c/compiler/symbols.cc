@@ -386,6 +386,15 @@ void Compiler::ScanForwardLocalNamesStmt(StmtConstPtr stmt, std::unordered_set<s
     case StmtType_Block:
       ScanForwardLocalNamesBody(stmt->stmt.Block.body, stmt->stmt.Block.len, locals, externs);
       break;
+    case StmtType_Function:
+      // A named function definition binds its name in this scope exactly like
+      // an assignment: the pre-scan collects it so a closure compiled before
+      // the definition captures the future binding (per-iteration inside a
+      // loop body) instead of falling to a deferred runtime name lookup.
+      if (!stmt->stmt.Function.isAnonymous && stmt->stmt.Function.name != nullptr) {
+        AddTarget(locals, stmt->stmt.Function.name);
+      }
+      break;
     default:
       // Function/Class/Graph bodies are their own scopes; the remaining
       // statements bind nothing in this scope.

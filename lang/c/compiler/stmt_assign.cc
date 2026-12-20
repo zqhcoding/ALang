@@ -1526,6 +1526,12 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
         if (funcSymIndex == -1) {
           funcSymIndex = AddSymbol(funcName);
           CurrentCode().localDeclNames.insert(funcName);
+          // Same binding contract as the assignment form: inside an open
+          // block the definition owns a per-scope binding that dies at block
+          // exit (re-created per iteration in a loop body), and the
+          // registration resolves the forward-local captures waiting for
+          // this name.
+          RegisterBlockOwned(funcSymIndex);
         }
       } else {
         // Top-level function: register in global symbol table

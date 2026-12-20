@@ -364,6 +364,13 @@ void Compiler::ScanLoopBodyResetCandidates(const StmtConstPtr *body, size_t len,
           targets.push_back(*body[k]->stmt.MultiAssign.targets[t]->expr.Name.identifier);
         }
       }
+    } else if (body[k]->type == StmtType_Function && !body[k]->stmt.Function.isAnonymous &&
+               body[k]->stmt.Function.name != nullptr && body[k]->stmt.Function.name->expr.Name.identifier != nullptr) {
+      // A named function definition creates its binding at this statement the
+      // same way an assignment does: reads before it need the same
+      // iteration-start reset (a stale prior-iteration binding must not leak
+      // into this iteration's read-before-definition).
+      targets.push_back(*body[k]->stmt.Function.name->expr.Name.identifier);
     }
     for (const auto &name : targets) {
       if (createdSoFar.count(name) > 0) {
