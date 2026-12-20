@@ -1273,7 +1273,7 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
 | 532 | 中低 | **tofix（2026-12-19 开发方修复，待审计方验收）**：reload 结构门漏检整个类被删除（补旧版 CodeClass 回查，删除即引导性 was removed 拒绝；SPEC §15.2 补行；守卫的两次子进程场景删除发生在进程边界前、单进程探针实测门生效，待审计方复核守卫构造） |
 | 533 | 中 | **tofix（2026-12-19 开发方修复，待审计方验收）**：字典字面量 {1:int} 被类型胶水吞冒号静默变集合（字典解析器键位置拆分胶水 token，按空格拼写语义重建键值对；转换拼写与集合字面量不回归，守卫转绿） |
 | 534 | 中 | open（2026-12-19 审计方新立，守卫 RED；2026-12-20 开发方取证定界）：跨模块类继承布局下删源仅存 .alc 回退执行损坏字节码——取证：加载布局两态完全一致（child@1/base@3），唯一差异是 base 走两参独立 .alc 分支；失败序列为 base 类定义后 child 体内的 import 绑定 LoadAttr 读到 <invalid>（base 命名空间缺 Base），child 以无效父类静默定义、继承成员丢失（见发现单取证节）；修复方向 = 对齐两分支镜像/绑定行为或引导性拒绝，继续 open |
-| 535 | 中低 | open（2026-12-19 审计方新立，守卫 RED）：eval 向调用方 env 字典写入 c_str 截断影子键（守卫 tests/basic/test_eval_env_purity.al RED） |
+| 535 | 中低 | tofix（2026-12-20 开发方修复完成，待审计方验收）：eval env 影子键——读入键改长度保全（NUL 前缀键帧内不坍缩），写回按 isEval 门控（eval 环境只读零写入、exec 保留既有写回契约）；守卫 tests/basic/test_eval_env_purity.al 转绿，既有 exec 契约回归全绿，basic/builtin 聚焦六轮全绿（见 reviews/issues/tofix_issue_535.md） |
 | 536 | 中低 | open（2026-12-19 审计方新立，守卫 RED）：ndarray 二级转置返回活源对象（守卫 tests/array/test_array_transpose_snapshot_chain.al RED） |
 | 537 | 中低 | open（2026-12-19 审计方新立，守卫 RED）：observeRead 回调内 str(容器) 构造错误时用户异常被重入门错误替换（守卫 tests/list/test_container_observe_read_throw_parity.al RED） |
 | 538 | 中低 | open（2026-12-19 审计方新立，守卫 RED）：pop/remove 交出的子容器永久携带父观察器（守卫 tests/dict/test_container_observe_detach_ghost.al RED） |

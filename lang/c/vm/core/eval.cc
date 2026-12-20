@@ -896,8 +896,11 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
         return;
       }
       dict->dictData->entries.ForEach([&](const Slot &key, Slot &val) {
-        if (key.Type() == SlotString && key.GetString()->c_str() != nullptr) {
-          f->Names()[key.GetString()->c_str()] = val;
+        if (key.Type() == SlotString) {
+          // Length-carrying key copy: a c_str hop truncates keys at the first
+          // NUL, collapsing distinct NUL-prefixed env names onto one shadow
+          // entry inside the eval frame.
+          f->Names()[std::string(key.GetString()->data.data(), key.GetString()->data.size())] = val;
         }
       });
     };
@@ -997,8 +1000,12 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
       }
     }
     if (globalDict != nullptr || localDict != nullptr) {
-      Object *target = localDict ? localDict : globalDict;
-      SyncNamesToDict(target);
+      // exec writes assigned names back into the env dict (the exec
+      // contract); eval's environment is read-only - the frame's names die
+      // with the frame and nothing writes into the caller's dict.
+      if (!isEval) {
+        SyncNamesToDict(localDict ? localDict : globalDict);
+      }
     } else {
       SyncNamesToGlobalVars(savedDepth);
     }
@@ -1081,8 +1088,12 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
       }
       result = std::move(frameResult);
       if (globalDict != nullptr || localDict != nullptr) {
-        Object *target = localDict ? localDict : globalDict;
-        SyncNamesToDict(target);
+        // exec writes assigned names back into the env dict (the exec
+        // contract); eval's environment is read-only - the frame's names
+        // die with the frame and nothing writes into the caller's dict.
+        if (!isEval) {
+          SyncNamesToDict(localDict ? localDict : globalDict);
+        }
       } else {
         SyncNamesToGlobalVars(savedDepth);
       }
@@ -1131,8 +1142,12 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
       }
       result = std::move(frameResult);
       if (globalDict != nullptr || localDict != nullptr) {
-        Object *target = localDict ? localDict : globalDict;
-        SyncNamesToDict(target);
+        // exec writes assigned names back into the env dict (the exec
+        // contract); eval's environment is read-only - the frame's names
+        // die with the frame and nothing writes into the caller's dict.
+        if (!isEval) {
+          SyncNamesToDict(localDict ? localDict : globalDict);
+        }
       } else {
         SyncNamesToGlobalVars(savedDepth);
       }
