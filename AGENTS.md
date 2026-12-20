@@ -198,7 +198,8 @@ once, silently.
 - **PascalCase**: function definitions/calls, class methods (`ParseAction`, `SetName`).
 - **camelCase**: locals, params, class attributes (`actionPos`).
 - **camelCase**: built-in type methods (`.toString()`, `.append()`) and module functions
-  (`socket.tcpConnect`, `http.get`). Exception: `str.rfind` / `str.rstrip` are all-lowercase.
+  (`socket.tcpConnect`, `http.get`). Exception: `str.rfind` / `str.rstrip` are all-lowercase,
+  as is the C-standard-library name `time.strftime`.
 - **camelCase (enforced)**: every function/method exported by a builtin module — native
   modules via `RegisterFunction`/`RegisterFunctionN` in `LangModuleInit`, and stdlib source
   modules — MUST be camelCase (multi-word: `waitSignal`, `getTermSize`; single word:

@@ -9458,8 +9458,8 @@ import math
 | 基础（21 个） | `math.random()` | `() -> float` | 返回 `[0.0, 1.0)` 随机浮点数 |
 | 基础（21 个） | `math.min(a, b)` | `(num, num) -> int\|float` | 取两数中较小的一个；两个参数都是 `int` 时返回 `int`，混合类型或都是 `float` 时返回 `float` |
 | 基础（21 个） | `math.max(a, b)` | `(num, num) -> int\|float` | 取两数中较大的一个；类型规则与 `min` 相同 |
-| 分类检查 | `math.isinf(x)` | `(num) -> bool` | 判断是否为正负无穷 |
-| 分类检查 | `math.isnan(x)` | `(num) -> bool` | 判断是否为 NaN |
+| 分类检查 | `math.isinf(x)` | `(num) -> bool` | 判断是否为正负无穷（camelCase 别名 `math.isInf`） |
+| 分类检查 | `math.isnan(x)` | `(num) -> bool` | 判断是否为 NaN（camelCase 别名 `math.isNaN`） |
 | 分类检查 | `math.isfinite(x)` | `(num) -> bool` | 判断是否为有限数（非 inf 且非 nan） |
 | 双曲 | `math.sinh(x)` | `(num) -> float` | 双曲正弦 |
 | 双曲 | `math.cosh(x)` | `(num) -> float` | 双曲余弦 |
@@ -9594,8 +9594,11 @@ assert(r >= 0.0 && r < 1.0)
 | 函数 | 签名 | 行为 |
 |---|---|---|
 | `math.isinf(x)` | `(num) -> bool` | 是否为正负无穷 |
+| `math.isInf(x)` | `(num) -> bool` | 同 `isinf`（camelCase 别名） |
 | `math.isnan(x)` | `(num) -> bool` | 是否为 NaN |
+| `math.isNaN(x)` | `(num) -> bool` | 同 `isnan`（camelCase 别名） |
 | `math.isfinite(x)` | `(num) -> bool` | 是否为有限数（非 inf 且非 nan） |
+| `math.isFinite(x)` | `(num) -> bool` | 同 `isfinite`（camelCase 别名） |
 
 用例：
 ```al
@@ -12593,7 +12596,7 @@ import os
 | `os.pid()` | `() -> int` | 同步 | 返回当前进程 ID |
 | `os.ppid()` | `() -> int` | 同步 | 返回父进程 ID |
 | `os.getTermSize()` | `() -> dict` | 同步 | 返回终端尺寸 dict `{cols, rows}`；非 TTY 抛 `OSError` |
-| `os.isatty([fd])` | `([int]) -> bool` | 同步 | fd 是否为终端（fd 默认 0 = stdin）。从不抛 OSError：关闭/越界 fd 返回 false；负数 fd 抛 `ValueError`，非 int 抛 `TypeError` |
+| `os.isatty([fd])` | `([int]) -> bool` | 同步 | fd 是否为终端（fd 默认 0 = stdin）。从不抛 OSError：关闭/越界 fd 返回 false；负数 fd 抛 `ValueError`，非 int 抛 `TypeError`。camelCase 别名 `os.isAtty` |
 | `os.consoleOwned()` | `() -> bool` | 同步 | Windows：控制台是否为本进程新建（双击 console 子系统可执行文件的场景；`GetConsoleProcessList` 恰好 1 项）；POSIX 上始终为 false（无控制台归属概念） |
 | `os.uid()` | `() -> int` | 同步 | 返回当前用户 ID（仅 POSIX；Windows 抛 `OSError`） |
 | `os.gid()` | `() -> int` | 同步 | 返回当前组 ID（仅 POSIX；Windows 抛 `OSError`） |
@@ -13850,6 +13853,8 @@ import sys
 | `sys.clearTrace()` | `() -> void` |
 | `sys.exit(code)` | `(int=0) -> void` |
 | `sys.frame(depth)` | `(int=0) -> dict\|void` |
+| `sys.coroId()` | `() -> int`，当前协程的调度 id（主协程为 1，派发顺序递增；无协程上下文时返回 0） |
+| `sys.tid()` | `() -> int`，当前操作系统线程 id（worker 线程各自不同） |
 | `sys.modules()` | `() -> list[str]` |
 | `sys.processMemory(pid)` | `(int) -> dict` |
 
@@ -17690,7 +17695,7 @@ function Foo() {
 | 模块函数 | camelCase | `socket.tcpConnect`、`http.get`、`fs.readFile`、`time.timeNs`、`os.getEnv`、`signal.waitSignal` |
 | 模块常量 | 按模块实际形态（小写驼峰或大写蛇形） | `math.pi`、`math.e`、`logging.DEBUG`、`logging.INFO` |
 
-约束（新增原生/stdlib 模块时必须遵守）：通过 `LangModuleInit` 的 `RegisterFunction`（原生模块）或 stdlib 源码模块导出的函数与方法名一律使用 camelCase（多词时首个词小写，如 `waitSignal`、`getTermSize`）；单个单词则全小写（如 `names`、`kill`）。不得使用 PascalCase 或 snake_case 导出内置 API。
+约束（新增原生/stdlib 模块时必须遵守）：通过 `LangModuleInit` 的 `RegisterFunction`（原生模块）或 stdlib 源码模块导出的函数与方法名一律使用 camelCase（多词时首个词小写，如 `waitSignal`、`getTermSize`）；单个单词则全小写（如 `names`、`kill`）。不得使用 PascalCase 或 snake_case 导出内置 API。全小写例外：沿用 C 标准库名的 `time.strftime`，以及字符串方法 `str.rfind`、`str.rstrip`。
 
 ### 24.6 保留字
 

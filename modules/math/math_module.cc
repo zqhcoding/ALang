@@ -43,6 +43,12 @@ AL_API int LangModuleInit(LangModuleApi *api) {
   api->RegisterFunction(api, "isinf", MathIsinf, 1, nullptr);
   api->RegisterFunction(api, "isnan", MathIsnan, 1, nullptr);
   api->RegisterFunction(api, "isfinite", MathIsfinite, 1, nullptr);
+  // camelCase spellings of the classification names (the naming rule for
+  // module functions): the snake_case originals predate the rule and stay as
+  // aliases.
+  api->RegisterFunction(api, "isInf", MathIsinf, 1, nullptr);
+  api->RegisterFunction(api, "isNaN", MathIsnan, 1, nullptr);
+  api->RegisterFunction(api, "isFinite", MathIsfinite, 1, nullptr);
 
   // Hyperbolic
   api->RegisterFunction(api, "sinh", MathSinh, 1, nullptr);

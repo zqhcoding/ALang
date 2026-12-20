@@ -9357,8 +9357,8 @@ import math
 | Basic (21) | `math.random()` | `() -> float` | a random float in `[0.0, 1.0)` |
 | Basic (21) | `math.min(a, b)` | `(num, num) -> int\|float` | the lesser of the two numbers; when both arguments are `int` the result is `int`, and for mixed arguments or two `float` arguments it is `float` |
 | Basic (21) | `math.max(a, b)` | `(num, num) -> int\|float` | the greater of the two numbers; the type rules are the same as for `min` |
-| Classification | `math.isinf(x)` | `(num) -> bool` | whether the value is ±infinity |
-| Classification | `math.isnan(x)` | `(num) -> bool` | whether the value is NaN |
+| Classification | `math.isinf(x)` | `(num) -> bool` | whether the value is ±infinity (camelCase alias `math.isInf`) |
+| Classification | `math.isnan(x)` | `(num) -> bool` | whether the value is NaN (camelCase alias `math.isNaN`) |
 | Classification | `math.isfinite(x)` | `(num) -> bool` | whether the value is finite (not inf and not nan) |
 | Hyperbolic | `math.sinh(x)` | `(num) -> float` | hyperbolic sine |
 | Hyperbolic | `math.cosh(x)` | `(num) -> float` | hyperbolic cosine |
@@ -9493,8 +9493,11 @@ assert(r >= 0.0 && r < 1.0)
 | Function | Signature | Behavior |
 |---|---|---|
 | `math.isinf(x)` | `(num) -> bool` | whether the value is ±infinity |
+| `math.isInf(x)` | `(num) -> bool` | same as `isinf` (camelCase alias) |
 | `math.isnan(x)` | `(num) -> bool` | whether the value is NaN |
+| `math.isNaN(x)` | `(num) -> bool` | same as `isnan` (camelCase alias) |
 | `math.isfinite(x)` | `(num) -> bool` | whether the value is finite (not inf and not nan) |
+| `math.isFinite(x)` | `(num) -> bool` | same as `isfinite` (camelCase alias) |
 
 Examples:
 ```al
@@ -12465,7 +12468,7 @@ import os
 | `os.pid()` | `() -> int` | sync | the current process ID |
 | `os.ppid()` | `() -> int` | sync | the parent process ID |
 | `os.getTermSize()` | `() -> dict` | sync | the terminal size `{cols, rows}`; non-TTY throws `OSError` |
-| `os.isatty([fd])` | `([int]) -> bool` | sync | whether fd is a terminal (fd defaults to 0 = stdin). Never throws `OSError`: closed or out-of-range fds return `false`; a negative fd throws `ValueError`, a non-int throws `TypeError` |
+| `os.isatty([fd])` | `([int]) -> bool` | sync | whether fd is a terminal (fd defaults to 0 = stdin). Never throws `OSError`: closed or out-of-range fds return `false`; a negative fd throws `ValueError`, a non-int throws `TypeError`. camelCase alias `os.isAtty` |
 | `os.consoleOwned()` | `() -> bool` | sync | Windows: whether the console was created for this process (the double-click launch of a console-subsystem executable; `GetConsoleProcessList` returns exactly 1); POSIX always `false` (no console-ownership concept) |
 | `os.uid()` | `() -> int` | sync | the current user ID (POSIX only; Windows throws `OSError`) |
 | `os.gid()` | `() -> int` | sync | the current group ID (POSIX only; Windows throws `OSError`) |
@@ -13674,6 +13677,8 @@ import sys
 | `sys.clearTrace()` | `() -> void` |
 | `sys.exit(code)` | `(int=0) -> void` |
 | `sys.frame(depth)` | `(int=0) -> dict\|void` |
+| `sys.coroId()` | `() -> int` - the scheduling id of the current coroutine (the main coroutine is 1, ids increment per spawn; 0 outside a coroutine context) |
+| `sys.tid()` | `() -> int` - the OS thread id of the calling thread (distinct per worker) |
 | `sys.modules()` | `() -> list[str]` |
 | `sys.processMemory(pid)` | `(int) -> dict` |
 
@@ -17472,7 +17477,7 @@ Identifiers starting with `_` (including the `__` double-underscore form) are pr
 | Module functions | camelCase | `socket.tcpConnect`, `http.get`, `fs.readFile`, `time.timeNs`, `os.getEnv`, `signal.waitSignal` |
 | Module constants | lowercase camelCase | `math.pi`, `math.e`, `logging.DEBUG`, `logging.INFO` |
 
-The constraint (mandatory for new native/stdlib modules): functions and methods exported via `LangModuleInit`'s `RegisterFunction` (native modules) or by stdlib source modules must use camelCase (multi-word: a lowercase first word, e.g. `waitSignal`, `getTermSize`); single words all-lowercase (e.g. `names`, `kill`). Never export built-in APIs in PascalCase or snake_case.
+The constraint (mandatory for new native/stdlib modules): functions and methods exported via `LangModuleInit`'s `RegisterFunction` (native modules) or by stdlib source modules must use camelCase (multi-word: a lowercase first word, e.g. `waitSignal`, `getTermSize`); single words all-lowercase (e.g. `names`, `kill`). Never export built-in APIs in PascalCase or snake_case. All-lowercase exceptions: `time.strftime` (a C standard-library name) and the string methods `str.rfind` and `str.rstrip`.
 
 ### 24.6 Reserved Words
 

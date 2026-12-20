@@ -37,6 +37,9 @@ AL_API int LangModuleInit(LangModuleApi *api) {
   api->RegisterFunction(api, "ppid", OsPpid, 0, nullptr);
   api->RegisterFunction(api, "getTermSize", OsGetTermSize, 0, nullptr);
   api->RegisterFunction(api, "isatty", OsIsatty, -1, nullptr);
+  // camelCase spelling (the naming rule for module functions): the snake_case
+  // original predates the rule and stays as an alias.
+  api->RegisterFunction(api, "isAtty", OsIsatty, -1, nullptr);
   api->RegisterFunction(api, "consoleOwned", OsConsoleOwned, 0, nullptr);
   api->RegisterFunction(api, "uid", OsUid, 0, nullptr);
   api->RegisterFunction(api, "gid", OsGid, 0, nullptr);
