@@ -167,6 +167,9 @@ int HttpHvPendingCount(void *server);
 const char *HttpHvRequestMethod(const HttpQueueRequestPtr &req);
 const char *HttpHvRequestPath(const HttpQueueRequestPtr &req);
 const char *HttpHvRequestBody(const HttpQueueRequestPtr &req);
+// Exact request body length in bytes: the body may contain NUL bytes, so a
+// strlen-based consumer truncates it silently.
+int HttpHvRequestBodyLen(const HttpQueueRequestPtr &req);
 int HttpHvRequestNumHeaders(const HttpQueueRequestPtr &req);
 const char *HttpHvRequestHeaderName(const HttpQueueRequestPtr &req, int i);
 const char *HttpHvRequestHeaderValue(const HttpQueueRequestPtr &req, int i);

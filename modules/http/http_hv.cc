@@ -1247,6 +1247,13 @@ const char *HttpHvRequestBody(const HttpQueueRequestPtr &req) {
   return req->body.c_str();
 }
 
+int HttpHvRequestBodyLen(const HttpQueueRequestPtr &req) {
+  if (req == nullptr) {
+    return 0;
+  }
+  return static_cast<int>(req->body.size());
+}
+
 int HttpHvRequestNumHeaders(const HttpQueueRequestPtr &req) {
   if (req == nullptr) {
     return 0;

@@ -809,7 +809,10 @@ LangSlot HttpPost(LangModuleApi *api, LangSlot *args, int argc) {
   }
   if (argc >= 2 && args[1].type == LANG_SLOT_STRING) {
     postBody = args[1].value.strVal;
-    postLen = (int)strlen(postBody);
+    // Length-aware read (the same accessor the fs/socket write paths use):
+    // a str body may contain NUL bytes and a strlen here silently truncated
+    // binary bodies at the first NUL.
+    postLen = (int)LangSlotStrLen(&args[1]);
   } else if (argc >= 2 && args[1].type == LANG_SLOT_BYTES) {
     // A bytes body is sent byte-for-byte (NUL bytes included), matching the
     // http.request contract.
@@ -1186,7 +1189,9 @@ LangSlot HttpStreamObjWrite(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeVoid();
   }
   const char *data = args[0].value.strVal;
-  int dataLen = (int)strlen(data);
+  // Length-aware read: a stream.write payload may contain NUL bytes and a
+  // strlen here silently truncated it at the first NUL.
+  int dataLen = (int)LangSlotStrLen(&args[0]);
   hlogd("[HttpAdapter] stream.write %d bytes", dataLen);
   if (!HttpHvStreamWrite(sctx->req, data, dataLen)) {
     api->ThrowTypedError(api, "OSError", "stream.write: stream already ended");
@@ -1249,8 +1254,9 @@ static LangSlot BuildRequestDict(LangModuleApi *api, const HttpQueueRequestPtr &
   // body
   {
     const char *body = HttpHvRequestBody(req);
+    const int bodyLen = HttpHvRequestBodyLen(req);
     LangSlot key = MkStr(api, "body");
-    LangSlot val = MkStr(api, body ? body : "");
+    LangSlot val = api->MakeString(body != nullptr ? body : "", body != nullptr ? bodyLen : 0);
     api->DictPut(api, &dict, key, val);
   }
 
