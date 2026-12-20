@@ -33,6 +33,7 @@ This file is loaded into every agent session. Detailed reference material lives 
 | **Repro/probe cases only under `tests/`** (see Repro Case Placement); the `agent/` directory is removed and stays removed | `.githooks/pre-commit` blocks any `agent/**` staging; placement/standalone rules reviewed per commit |
 | **NEVER leave `TODO`/`FIXME`/`XXX` or any pending-work marker in code or comments** (see Code Style); every session closes its work — open defects are tracked in `reviews/issues/` tickets, never in comments | manual: strict, no exemption |
 | **NEVER file an unanalyzed ticket or write unconfirmed ticket info** (see Issue Intake); every ticket states only what was actually run and fully read, and an unfinished investigation is reported to the operator instead of committed as an open ticket | manual: strict, no exemption |
+| **Filing is intake, not closure** (see Issue Intake): every filed issue is driven to a closed state — root cause, fix, green guard, ticket resolved — whenever that is reachable with the probes and builds available to the session; "recorded and committed" is never the terminal state of a defect | manual: strict, no exemption |
 | **Consult industry best practice before choosing a design or fix** when unsure of the route — look up how established systems solved the same problem, decide the design and implementation from that reference, and avoid asking the user for direction the literature answers | manual: strict, no exemption |
 
 Git hooks are active on any machine after its first `build.sh`/`build.ps1` run (sets
@@ -404,6 +405,18 @@ VM/compiler/runtime problems found during internal work or reported by downstrea
    measured conclusion, or report to the operator in chat instead of filing. Tickets
    already committed get corrected in the same session that discovers the error — never
    left for the reader to discover.
+6. **Filing is intake, not closure (enforced)**: an open ticket is never a finished
+   deliverable. Every issue a session files or works on must be driven toward a closed
+   state — root cause located from measured evidence, fix implemented, guard green,
+   ticket resolved — and the session commits that closure when it is reachable with the
+   probes and builds available to it. Committing the ticket itself while the next
+   decisive probe or the fix is still available to run is the lazy path this rule
+   forbids; a session that must stop with the ticket open hands the state over in chat
+   (what was measured, what the next probe is), never as "filed, work done". The only
+   sanctioned exit that leaves a ticket open is a conflict only the audit side can
+   adjudicate — a guard premise dispute or a guard-vs-SPEC contradiction — recorded per
+   the Code Style rule; for those the recorded conflict plus the handover IS the
+   closure, and the implementation keeps running per SPEC.
 
 ## Performance Work
 
