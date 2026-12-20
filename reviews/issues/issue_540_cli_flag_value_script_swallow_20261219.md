@@ -29,3 +29,24 @@ al --permission --allow-net script.al
 ## 修复方向
 
 值选项绑定位置参数前先核对剩余位置参数是否构成入口脚本（存在入口则旗标走无值/`=` 语义并报 requires a value）；无入口程序时报告 "no script given" 而非进入 code-string 通道。
+
+## 2026-12-20 开发方分析（守卫前提与既有已验收守卫直接冲突，待审计方裁定，未动码）
+
+#540 守卫（`tests/cli/test_cli_flag_value_script.al`）与既有已验收守卫
+`tests/cli/test_allow_flag_value_optional.al`（#328 修复批次的验收资产）对**同一形状**
+断言相反：
+
+- #540 守卫：`--allow-net app.al`（裸值 + 已存在脚本）**必须运行脚本**
+  （`out2.contains("script-ran")`）。
+- #328 守卫：`--allow-fs-read child.al`（裸值 + 已存在脚本）**必须不运行脚本**
+  （`!out2.contains("grant-all-ok")`，"The value is mandatory: the space form takes
+  the script path as its value"），且其头注明言 "Both --help and SPEC now state this
+  contract"——#328 修复批次的 SPEC/帮助文本同步钉的就是"空格形态取值"契约。
+
+两种契约不可并存：入口脚本优先（#540 意图）与取值强制（#328 钉定）必须二选一。
+开发方实现了入口脚本优先面并实测：#540 守卫转绿、#328 守卫转红——按"守卫资产
+不改、冲突待裁定"纪律回退实现，SPEC §18.1 的同款补条一并撤回。
+
+裁定要点（待审计方）：其一，两份守卫何者代表现行契约；其二，若采入口脚本优先，
+#328 守卫与对应 SPEC/帮助文本需同步修订；其三，裁定后开发方按结论实现并让胜出
+守卫转绿。#401/#328 的修复记录与 #540 的"设计内"表述同列对照。

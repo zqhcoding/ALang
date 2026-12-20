@@ -1278,6 +1278,6 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
 | 537 | 中低 | tofix（2026-12-20 开发方修复完成，待审计方验收）：observeRead 回调内 str(容器) 构造错误时用户异常被重入门错误替换——整体渲染通知在重入窗口内静默（不发事件不抛错，回调异常原样传播），程序化读取的重入门 RuntimeError 契约不变（reentrancy 守卫全绿）；守卫 parity 转绿，SPEC §12.4 中英补条（见 reviews/issues/tofix_issue_537.md） |
 | 538 | 中低 | tofix（2026-12-20 开发方修复完成，待审计方验收）：pop/remove 交出的子容器永久携带父观察器——删除类事件改走 DetachObserversFromChild（按函数对象身份清继承副本，自登记观察器保留，tracked 旗标随清），12 个删除事件点接线；守卫 tests/dict/test_container_observe_detach_ghost.al 转绿，list/dict/set 聚焦六轮全绿，SPEC §12.4 子容器节中英补条（见 reviews/issues/tofix_issue_538.md） |
 | 539 | 低中 | tofix（2026-12-20 开发方修复完成，待审计方验收）：字符串行尾反斜杠被拒 + 诊断列号 uint64 下溢——转义处理器对反斜杠+换行采用内容语义（与扫描循环对齐，守卫常量 14 的口径），escError 列回退钳到 1；守卫转绿，lexer/string/parser/basic 聚焦六轮全绿，SPEC §10.5 中英补条（见 reviews/issues/tofix_issue_539.md） |
-| 540 | 低 | open（2026-12-19 审计方新立，守卫 RED）：域授权旗标裸值绑定吞脚本路径，无入口程序落入 code-string 通道（守卫 tests/cli/test_cli_flag_value_script.al RED） |
+| 540 | 低 | open（2026-12-19 审计方新立，守卫 RED；2026-12-20 开发方守卫冲突分析）：域授权旗标裸值绑定吞脚本路径——#540 守卫与既有已验收守卫 test_allow_flag_value_optional.al（#328 批次资产，钉定空格形态取值强制契约）对同一形状断言相反，实现入口脚本优先会使 #328 守卫转红；按守卫资产不改纪律回退实现，待审计方裁定现行契约（见发现单冲突分析节） |
 | 541 | 低 | open（2026-12-19 审计方新立，守卫 RED）：re/codec 对齐残留：split 吞 UTF-8 错误、group(2^32) 截断、bytes.decode 放行 F5-F7（守卫 tests/re/test_re_error_alignment.al 与 tests/codec/test_bytes_decode_utf8_table_parity.al RED） |
 | 542 | 低 | **tofix（2026-12-19 开发方修复，待审计方验收）**：copyTree 目标侧子目录创建失败归因源路径（create_directory 失败站点改附目标路径，与文件拷贝/符号链接两路对齐，守卫转绿） |
