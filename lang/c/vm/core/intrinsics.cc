@@ -3492,7 +3492,23 @@ Slot VM::IntrLifecycle(size_t argsSize, size_t posCount, size_t kwPairCount, con
                      GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
         throw ex;
       }
-      exitHandlers_.push_back(arg);
+      // Tag the registration with the module body that is executing: the
+      // innermost CodeModule frame's namespace. A reload re-runs that body
+      // and revokes the previous generation's body-level handlers, so the
+      // re-executed registerExitHandler replaces rather than accumulates.
+      Object *ownerNs = nullptr;
+      for (auto fit = E().frameStack_.rbegin(); fit != E().frameStack_.rend(); ++fit) {
+        if (fit->type == CodeModule) {
+          ownerNs = fit->moduleObject;
+          break;
+        }
+      }
+      uint64_t nsGen = 0;
+      if (ownerNs != nullptr) {
+        auto genIt = exitHandlerGenByNs_.find(ownerNs);
+        nsGen = genIt != exitHandlerGenByNs_.end() ? genIt->second : 0;
+      }
+      exitHandlers_.push_back(ExitHandlerEntry{arg, ownerNs, nsGen});
       resultSlot = Slot::Void();
       break;
     }

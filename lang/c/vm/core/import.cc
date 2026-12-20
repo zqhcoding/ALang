@@ -1033,6 +1033,16 @@ void VM::ReloadModule(const std::string &moduleName) {
   // handler re-binds callables and pops the failure snapshot. The frame holds the namespace reference the exit
   // path releases (same ownership as an import body frame; the cache entry
   // moved above keeps its own).
+  // Body-level registrations from the previous generation revoke here: the
+  // body re-run legitimately re-executes registerExitHandler, and without
+  // the revocation every reload accumulated one more exit invocation. The
+  // namespace object is the stable identity across reloads, so the entries
+  // tagged with it (any generation - the new body has not run yet) are
+  // precisely the old body's registrations. Handlers registered outside the
+  // module body carry no namespace tag and are untouched.
+  RevokeExitHandlersForNs(namespaceObj, UINT64_MAX);
+  exitHandlerGenByNs_[namespaceObj] += 1;
+
   GcRef(reinterpret_cast<GcHeader *>(namespaceObj));
   E().frame_ = PushFrame(newBaseIdx);
   E().frame_->type = CodeModule;
@@ -1077,6 +1087,14 @@ void VM::RollbackReloadBody(Frame *frame) {
   std::lock_guard<std::mutex> importLock(moduleImportMutex_);
   auto snapIter = reloadSnapshots_.find(nsObj);
   auto oldIter = reloadOldBaseByNs_.find(nsObj);
+  // The aborted body's registrations revoke with the rest of the rollback:
+  // the generation counter bumps before the body re-runs, so entries tagged
+  // with the bumped generation are exactly the failed body's registrations.
+  auto genIter = exitHandlerGenByNs_.find(nsObj);
+  if (genIter != exitHandlerGenByNs_.end() && genIter->second > 0) {
+    RevokeExitHandlersForNs(nsObj, genIter->second);
+    genIter->second -= 1;
+  }
   if (snapIter == reloadSnapshots_.end() || oldIter == reloadOldBaseByNs_.end()) {
     return;
   }

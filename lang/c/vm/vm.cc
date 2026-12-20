@@ -949,6 +949,16 @@ void AppendSlotStrRecursive(const Slot &slot, std::string &result, int depth) {
   }
 }
 
+void VM::RevokeExitHandlersForNs(Object *ns, uint64_t maxGen) {
+  if (ns == nullptr) {
+    return;
+  }
+  exitHandlers_.erase(
+    std::remove_if(exitHandlers_.begin(), exitHandlers_.end(),
+                   [ns, maxGen](const ExitHandlerEntry &e) { return e.ownerNs == ns && e.nsGen <= maxGen; }),
+    exitHandlers_.end());
+}
+
 void VM::RunExitHandlers() {
   // Release the parked-coroutine pins before the heap goes away so exit-time
   // teardown never double-frees a parked frame.
@@ -959,7 +969,7 @@ void VM::RunExitHandlers() {
   auto &codesRef = codes();
   // LIFO order: handlers exit in reverse registration order.
   for (auto it = exitHandlers_.rbegin(); it != exitHandlers_.rend(); ++it) {
-    const Slot &handlerSlot = *it;
+    const Slot &handlerSlot = it->fn;
     if (handlerSlot.Type() != SlotFunction) {
       std::cerr << "exit handler is not a function, got: " << GetSlotTypeStr(handlerSlot) << std::endl;
       continue;

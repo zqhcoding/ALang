@@ -7615,6 +7615,8 @@ While the body runs again:
 - A name that the module body does not assign reads the existing value from the namespace. A change to the object such a name refers to is kept, for example appending an element to an existing list.
 - Side effects that do not go through a name run again, for example output, file writes, and function calls.
 
+A body-level `registerExitHandler` registration is revoked per generation: a reload revokes the previous module body's exit-handler registrations before re-running the body, so the re-executed registration replaces rather than accumulates - after any number of reloads, each live registration runs exactly once at exit. When the re-run fails and rolls back, the failed execution's registrations are revoked too. Exit handlers registered outside a module body (user code, function bodies) are unaffected by reloads.
+
 ```al
 # module lib.al, whose body has already run once at the first import
 loads = 0          # the namespace already holds loads, so it keeps the previous value

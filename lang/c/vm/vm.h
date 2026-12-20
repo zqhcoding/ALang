@@ -914,7 +914,22 @@ class VM {
   // LIFO order by RunExitHandlers() from VM::Run's three exit paths (normal
   // return, SystemExit, unhandled exception) before GC release.
   void RunExitHandlers();
-  std::vector<Slot> exitHandlers_;
+  // A body-level registration carries the module body that registered it:
+  // ownerNs is that module's namespace object (stable across reloads), nsGen
+  // the body-execution generation the registration belongs to. ReloadModule
+  // revokes the previous generation's body-level handlers before re-running
+  // the body, so a re-executed registerExitHandler replaces - not accumulates.
+  // Handlers registered outside any module body (user code, nested frames of
+  // functions) carry ownerNs == nullptr and are never revoked.
+  struct ExitHandlerEntry {
+    Slot fn;
+    Object *ownerNs{nullptr};
+    uint64_t nsGen{0};
+  };
+  void RevokeExitHandlersForNs(Object *ns, uint64_t maxGen);
+  std::vector<ExitHandlerEntry> exitHandlers_;
+  // Current body-execution generation per namespace (bumped by ReloadModule).
+  std::unordered_map<Object *, uint64_t> exitHandlerGenByNs_;
 
   // lang::EventLoop - self-hosted event loop for VM-internal I/O (stdin, timers)
   lang::EventLoop *eventLoop_{nullptr};

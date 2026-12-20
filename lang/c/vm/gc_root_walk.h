@@ -324,7 +324,7 @@ void VM::ForEachRootSlot(Sink &&sink) {
   // handler runs must not reclaim the registered functions or the mirrored
   // module values.
   for (auto &h : exitHandlers_) {
-    sink.Slot(h);
+    sink.Slot(h.fn);
   }
   for (auto &v : moduleVarsMirror_) {
     sink.Slot(v);
