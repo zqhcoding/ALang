@@ -168,3 +168,9 @@ AL_MODULE_PATH=../atui/native/lib FA_START_DIR=$PWD \
    re-dispatch 竞态窗口（#189/#200 同族嫌疑方向）；现场排查用本会话增强的 USR2 转储
    （`69b35f98`），协程身份 + 帧名 + worker 栈一次抓全。
 4. 本单维持 open（新形态未修）；原机制部分的验收可与 #195 验收合并。
+
+## 2026-12-20 复核（当前 HEAD）
+
+复现驱动需 FreeAccess 宿主应用检出（AL_APP/AL_MODULE_PATH 前置），本会话按"仓库内
+独立复现"纪律未运行宿主侧探针；最近一次双臂复测（2026-10-12，当前 HEAD A/B user
+0.23s/0.34s / 38s real，空转未复现）记录仍有效，维持 open 待下游会话复核。
