@@ -24,3 +24,7 @@ fs_watch.h 头注释的合并契约一致。三个平台后端共用这一层，
   通过——本机只能验证不回归，跨平台生效以 Linux/Windows 套件轮次为准。
 - fs 类目聚焦套件 51/51（含 watch wait/dir snapshot/shutdown 与 SPEC watch 用例）。
 - Linux/Windows 主机构建与套件轮次的验收记录待审计方执行（修复代码已随工作树同步到两主机）。
+
+## 2026-12-19 重新送验
+
+2026-12-19 审计方验收退回：150ms 合并窗口会永久丢弃窗口内最后一次写入，且窗口语义未入 SPEC（`issue_521_fs_watch_merge_window_data_loss_20261219.md`）。合并语义已按 #521 重做：同路径重复通知按 20ms 写入批次间隙合并（`SameBatchArrivalLocked`/`kBatchGapMs`），批次间仍各报一次，窗口语义写入 SPEC §16.7 中英文。修复记录见 `reviews/issues/tofix_issue_521.md`，本单待随 #521 一并由审计方重新验收。

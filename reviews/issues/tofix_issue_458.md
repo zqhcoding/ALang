@@ -157,3 +157,7 @@ reloadSnapshots_/reloadOldBaseByNs_/reloadMovedPathKeys_）、`vm_exec.h`（intr
 - `tests/SPEC/15_builtin_functions/2_builtin/test_reload_spec.al`：源文件不变时的重载语义。
 - 两个 `tests/module/hotreload` 用例在测试脚本旁的临时目录中生成夹具，用子解释器运行，结束后删除临时
   目录，不改写任何被跟踪的文件。
+
+## 2026-12-19 退回原因复核（开发方）
+
+需求方 2026-12-14 验收退回的唯一未过项是"进程内的文件变更通知没有交付（fs 无监听函数）"。该前提已不再成立：fs.watch 已交付（`modules/fs/fs_watch.cc`，三平台 OS 通知后端，递归监视、变更路径上报、20ms 批间隙合并、CapabilityError 门控、注册监视计入空闲唤醒豁免，SPEC §16.7 中英文均已写明），端到端用例 `tests/fs/test_fs_watch_wait.al` 以另一进程写文件、等待方在超时前收到变更路径，三平台证据见 `docs/agents/baselines.md` 的 2026-12-18 三平台轮记录。fs.watch 的合并窗口缺陷由 #521 重做修复（`tofix_issue_521.md`）。reload 本体此前已核对通过的部分不变，待需求方复验。

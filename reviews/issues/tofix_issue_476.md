@@ -20,3 +20,7 @@
 ASan 构建单 worker 压力环境（`AL_CO_MN=0 AL_GC_THRESHOLD=1 AL_CO_SCHED_STRESS=on`）下原复现用例连续 12 次通过；`bash tests/run.sh --only coroutine,gc` 通过。
 
 2026-12-16 开发方复验补充：ASan 构建下守卫 `test_co_channel_select_orphan_order.al` 连续 3 轮通过；ASan 单 worker 压力下审计方守卫 `test_gc_slab_cache_walk_select_cancel.al` 跑 census 压力 11 次均无 FIFO 违例（0/11），其中 2 次命中该守卫自身的取消窗口时序断言（守卫第 76 行，重跑即过，属审计侧守卫的时序窗口而非 FIFO 语义）。macOS Release 全量门三轮守卫均通过；Windows 全量门 r1/r2 守卫通过。
+
+## 2026-12-19 重新送验
+
+2026-12-19 审计方验收退回的阻塞面（孤儿值派发给普通停靠 recv 后被取消即销毁，`issue_525_orphan_plain_recv_cancel_loss_20261219.md`）已修复：`ChannelDetachParked` 的 recv 分支取消时按送达序号把值回填孤儿队列，不再销毁。修复记录见 `reviews/issues/tofix_issue_525.md`。本单待随 #525 一并由审计方重新验收。
