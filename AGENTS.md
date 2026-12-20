@@ -34,6 +34,7 @@ This file is loaded into every agent session. Detailed reference material lives 
 | **NEVER leave `TODO`/`FIXME`/`XXX` or any pending-work marker in code or comments** (see Code Style); every session closes its work — open defects are tracked in `reviews/issues/` tickets, never in comments | manual: strict, no exemption |
 | **NEVER file an unanalyzed ticket or write unconfirmed ticket info** (see Issue Intake); every ticket states only what was actually run and fully read, and an unfinished investigation is reported to the operator instead of committed as an open ticket | manual: strict, no exemption |
 | **Filing is intake, not closure** (see Issue Intake): every filed issue is driven to a closed state — root cause, fix, green guard, ticket resolved — whenever that is reachable with the probes and builds available to the session; "recorded and committed" is never the terminal state of a defect | manual: strict, no exemption |
+| **SPEC is the authority for implementation-vs-test disputes** (see Tests): a session analyzes and fixes every regression or new defect it finds, whoever introduced it — "pre-existing" is never a reason to skip; a guard contradicting SPEC is corrected with recorded evidence, and a SPEC-silent topic is settled in SPEC first | manual: strict, no exemption |
 | **Consult industry best practice before choosing a design or fix** when unsure of the route — look up how established systems solved the same problem, decide the design and implementation from that reference, and avoid asking the user for direction the literature answers | manual: strict, no exemption |
 
 Git hooks are active on any machine after its first `build.sh`/`build.ps1` run (sets
@@ -249,8 +250,19 @@ Always run ALang from `output/bin/al` (`output/bin/al.exe` on Windows), NEVER fr
   (`test_audit_*`, `test_cfg_*`, `test_init2` are rejected).
 - **Every test case validates with `assert()`** — never rely on `FAIL`/`PASS` prints alone;
   every `FAIL` path must `assert(false)` (non-zero exit). Print-only-FAIL tests are rejected.
-- **Fix the implementation, NOT the test**: never modify a test to avoid a failure. Keep tests
-  for unimplemented features as syntax-parsing tests; add unsupported features to the ticket backlog.
+- **Fix the implementation, NOT the test** — the premise is that the test agrees with
+  SPEC. SPEC is the sole authority for implementation-vs-test disputes: a guard that
+  contradicts SPEC is corrected to match SPEC, and the correction is recorded in its
+  ticket with the SPEC location and measured evidence. Where SPEC is silent, settle the
+  SPEC first (industry best practice for the topic, preserving deliberate ALang-specific
+  designs), then decide implementation vs test per the settled SPEC. Never modify a test
+  merely to avoid a failure. Keep tests for unimplemented features as syntax-parsing
+  tests; add unsupported features to the ticket backlog.
+- **Evolution items are adopted only on need**: a language/stdlib evolution item is
+  implemented only when the current syntax or implementation cannot satisfy a real user
+  scenario. Matching other languages for alignment's sake is not a goal; an
+  ALang-specific documented design is kept unless it produces silent wrong values or
+  crashes.
 - Only delete tests for features explicitly NOT supported (e.g. `do_while`).
 - Use a timeout to avoid infinite loops: `timeout 120 bash tests/run.sh`.
 - **Focused regression for partial changes**: `--only <cats>` / `--skip <cats>` /
