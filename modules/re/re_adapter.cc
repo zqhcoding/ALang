@@ -772,6 +772,16 @@ LangSlot ReSplit(LangModuleApi *api, LangSlot *args, int argc) {
     int rc = pcre2_match(re, (PCRE2_SPTR)text.ptr, textLen, startOffset, matchOpts, md, NULL);
 
     if (rc < 0) {
+      // No-match ends the split; every other negative rc is an error the
+      // other scan functions raise - the UTF-validation failure above all
+      // (the first match validates the subject, later iterations skip it).
+      // A silent break here returned the whole invalid subject as one
+      // element while findAll/search/fullMatch/sub raised RegexError.
+      if (rc != PCRE2_ERROR_NOMATCH) {
+        pcre2_match_data_free(md);
+        ThrowRegexRuntimeError(api, std::string(pattern.ptr, pattern.len).c_str(), rc, "split");
+        return MakeVoidResult();
+      }
       pcre2_match_data_free(md);
       break;
     }
@@ -874,6 +884,13 @@ LangSlot ReMatchGroup(LangModuleApi *api, LangSlot *args, int argc) {
       api->ThrowTypedError(api, "TypeError", "match.group() requires a non-negative int group index");
       return MakeVoidResult();
     }
+    // Range-check in int64 BEFORE the narrowing cast: a group index of 2^32
+    // silently truncated to 0 and returned the whole match.
+    if (args[0].value.intVal > static_cast<int64_t>(INT32_MAX)) {
+      api->ThrowTypedError(api, "IndexError",
+                           ("match.group() index out of range: " + std::to_string(args[0].value.intVal)).c_str());
+      return MakeVoidResult();
+    }
     groupIdx = (int)args[0].value.intVal;
   }
 
@@ -954,6 +971,13 @@ LangSlot ReMatchStart(LangModuleApi *api, LangSlot *args, int argc) {
 
   int groupIdx = 0;
   if (argc >= 1 && args[0].type == LANG_SLOT_INT) {
+    // Range-check in int64 BEFORE the narrowing cast: a group index of 2^32
+    // silently truncated to 0 and returned the whole match.
+    if (args[0].value.intVal > static_cast<int64_t>(INT32_MAX)) {
+      api->ThrowTypedError(api, "IndexError",
+                           ("match.group() index out of range: " + std::to_string(args[0].value.intVal)).c_str());
+      return MakeVoidResult();
+    }
     groupIdx = (int)args[0].value.intVal;
   }
 
@@ -984,6 +1008,13 @@ LangSlot ReMatchEnd(LangModuleApi *api, LangSlot *args, int argc) {
 
   int groupIdx = 0;
   if (argc >= 1 && args[0].type == LANG_SLOT_INT) {
+    // Range-check in int64 BEFORE the narrowing cast: a group index of 2^32
+    // silently truncated to 0 and returned the whole match.
+    if (args[0].value.intVal > static_cast<int64_t>(INT32_MAX)) {
+      api->ThrowTypedError(api, "IndexError",
+                           ("match.group() index out of range: " + std::to_string(args[0].value.intVal)).c_str());
+      return MakeVoidResult();
+    }
     groupIdx = (int)args[0].value.intVal;
   }
 
@@ -1014,6 +1045,13 @@ LangSlot ReMatchSpan(LangModuleApi *api, LangSlot *args, int argc) {
 
   int groupIdx = 0;
   if (argc >= 1 && args[0].type == LANG_SLOT_INT) {
+    // Range-check in int64 BEFORE the narrowing cast: a group index of 2^32
+    // silently truncated to 0 and returned the whole match.
+    if (args[0].value.intVal > static_cast<int64_t>(INT32_MAX)) {
+      api->ThrowTypedError(api, "IndexError",
+                           ("match.group() index out of range: " + std::to_string(args[0].value.intVal)).c_str());
+      return MakeVoidResult();
+    }
     groupIdx = (int)args[0].value.intVal;
   }
 

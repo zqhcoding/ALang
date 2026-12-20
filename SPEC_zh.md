@@ -8117,6 +8117,8 @@ import re
 
 行为：
 - 模式编译失败时抛 `RegexError`
+- 运行期匹配错误（扫描/替换阶段的非法 UTF-8 主体等）同样抛 `RegexError`，所有 `re` 扫描函数（`findAll`/`search`/`fullMatch`/`split`/`sub`/`subn`/`findIter`）口径一致
+- `m.group(i)` 的越界索引抛 `IndexError`（索引在 64 位域内比较，不截断）
 - `re.match("", "hello")` 返回 Match 对象，其 `m.group()` 返回 `""`
 - 参数类型错误时抛 `TypeError`
 

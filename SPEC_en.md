@@ -8041,6 +8041,8 @@ Exceptions:
 
 Behavior:
 - A pattern compile failure throws `RegexError`
+- Runtime scan errors (an illegal UTF-8 subject found during scanning, etc.) also throw `RegexError`, uniformly across every `re` scan function (`findAll`/`search`/`fullMatch`/`split`/`sub`/`subn`/`findIter`)
+- An out-of-range `m.group(i)` index throws `IndexError` (compared in the 64-bit domain, never truncated)
 - `re.match("", "hello")` returns a Match whose `m.group()` is `""`
 - Type errors throw `TypeError`
 
@@ -8140,6 +8142,8 @@ Exceptions:
 Behavior:
 - The `flags` parameter applies (pattern and replacement interpreted per the flag combination)
 - A pattern compile failure throws `RegexError`
+- Runtime scan errors (an illegal UTF-8 subject found during scanning, etc.) also throw `RegexError`, uniformly across every `re` scan function (`findAll`/`search`/`fullMatch`/`split`/`sub`/`subn`/`findIter`)
+- An out-of-range `m.group(i)` index throws `IndexError` (compared in the 64-bit domain, never truncated)
 - The output buffer grows on demand (two-pass substitution): replacement output arbitrarily larger than the input is never truncated
 - Substitution-time errors (illegal backreferences etc.) throw `RegexError` rather than silently returning the original
 

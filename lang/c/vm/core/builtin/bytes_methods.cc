@@ -63,7 +63,8 @@ bool DecodeUtf8Bytes(const std::string_view &raw, GcStrData &out, bool strict, i
                   !(c0 == 0xED && c1 > 0x9F);    // reject surrogate D800-DFFF
         } else if (seqLen == 4) {
           unsigned char c1 = static_cast<unsigned char>(raw[i + 1]);
-          valid = !(c0 == 0xF0 && c1 < 0x90) &&  // reject overlong
+          valid = c0 <= 0xF4 &&                  // reject > U+10FFFF heads (F5-F7, RFC 3629)
+                  !(c0 == 0xF0 && c1 < 0x90) &&  // reject overlong
                   !(c0 == 0xF4 && c1 > 0x8F);    // reject > U+10FFFF
         }
       }
