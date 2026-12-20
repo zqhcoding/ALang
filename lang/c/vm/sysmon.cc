@@ -402,6 +402,15 @@ void SysMon::Start(uint64_t timeoutMs, VM *vm) {
     std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
   lastProgressMs_.store(now, std::memory_order_relaxed);
 
+  // Pre-warm the watchdog knobs' static reads before the thread starts: the
+  // first call runs getenv, and the sysmon thread's calls would race any
+  // concurrent os.setEnv from a mutator (the TSan setenv/getenv pair the
+  // upvalue-trigger guard surfaced). One call each here pins the statics
+  // before a second thread can reach them.
+  (void)WatchdogEnabled();
+  (void)WatchdogFull();
+  (void)WatchdogTimeoutSec();
+
   running_.store(true, std::memory_order_relaxed);
   active_.store(true, std::memory_order_relaxed);
   thread_ = std::thread(&SysMon::SysmonLoop, this);
