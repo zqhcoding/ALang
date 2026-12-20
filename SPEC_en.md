@@ -598,7 +598,7 @@ In interactive environments (REPL/eval), a lone name still displays its value an
 
 ### 3.5 const Read-Only Bindings
 
-Writing `const` before a variable declaration creates a read-only binding: after that declaration, every write to the name is a compile error. The supported forms are `const x = value`, `const x : T = value`, `const x : T` (a declaration with no initializer; reading such a const before it has been given a value is handled like reading an undefined variable), and `const a, b = list`. Class attributes and the remaining forms, for example `const function`, are not supported yet and are silently ignored.
+Writing `const` before a variable declaration creates a read-only binding: after that declaration, every write to the name is a compile error. The supported forms are `const x = value`, `const x : T = value`, and `const a, b = list`. A const declaration requires an initializer: the declare-only form `const x : T` is a compile error (every later write is a compile error, so the name could never receive a value); drop the `const` when the assignment must come later. Class attributes and the remaining forms, for example `const function`, are not supported yet and are silently ignored.
 
 ```al
 const PI = 3.14

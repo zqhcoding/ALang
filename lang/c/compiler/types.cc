@@ -345,7 +345,13 @@ bool Compiler::CompileTypeDecl(StmtConstPtr stmt) {
   NoteModuleFuncRebind(varName);
   RegisterBlockOwned(symIndex);
   if (stmt->stmt.TypeDecl.isConst) {
-    MarkSymbolConst(CurrentCodeIndex(), symIndex);
+    // A const type declaration never carries an initializer (the initializing
+    // forms `const x = v` / `const x : T = v` parse as assignments), and every
+    // later write to a const name is a compile error - the binding could never
+    // receive a value. Reject the dead form with guidance.
+    frontend::RaiseFrontendFatal(parser_->filename(), lineno, name->columnStart, 1,
+                                 "a const declaration requires an initializer; write 'const x : T = value', "
+                                 "or drop const to assign the value later");
   }
   if (CurrentCode().type == CodeFunction && OuterNameWasRead(varName)) {
     frontend::RaiseFrontendFatal(parser_->filename(), lineno, name->columnStart,
