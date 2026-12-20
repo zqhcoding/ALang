@@ -93,10 +93,12 @@ void GcCollector::EndSweep() {
   uint64_t dbgEntries = 0;
   uint64_t dbgDup = 0;
   uint64_t dbgSwept = 0;
+  uint64_t dbgSweptAlive = 0;
   uint64_t dbgProbe = 0;
   uint64_t dbgRcNonZero = 0;
   uint64_t dbgFreed = 0;
   uint64_t dbgStale = 0;
+  std::vector<DeferredFreeEntry> requeued;
   for (const auto &entry : pending) {
     GcHeader *h = entry.header;
     if (!drainSeen.insert(h).second) {
@@ -105,7 +107,26 @@ void GcCollector::EndSweep() {
     }
     ++dbgEntries;
     if (sweptSet.find(h) != sweptSet.end()) {
-      ++dbgSwept;
+      // The set holds only the members THIS round's body freed: EndSweep
+      // clears the buffer (below), and a round without a refill - drain-only,
+      // diagnostic, conservatively dropped island - leaves it empty instead
+      // of carrying the previous round's members. A slot freed by this
+      // round's island/sweep loop carries a bumped generation, and reuse
+      // preserves that bump (placement-new), so a matching generation names
+      // a still-live object whose destroy must not be dropped: requeue it
+      // for the next round's drain. Dropping it here used to strand the
+      // object with its deferred-destroy flag forever, pinning everything it
+      // referenced.
+      if (memdbg::MemDebugOn() && slab().AsanProbeRangePublic(reinterpret_cast<char *>(h) + 8, sizeof(uint64_t))) {
+        ++dbgSwept;
+        continue;
+      }
+      if (CandidateGenOf(h) != entry.gen) {
+        ++dbgSwept;
+        continue;
+      }
+      ++dbgSweptAlive;
+      requeued.push_back(entry);
       continue;
     }
     // Stale-entry guard FIRST: an entry whose slot was already freed (poisoned
@@ -151,12 +172,16 @@ void GcCollector::EndSweep() {
     }
   }
   if (drainDebugOn) {
-    std::fprintf(
-      stderr,
-      "[DRAINDBG] entries=%llu dup=%llu swept=%llu probe=%llu rcNonZero=%llu freed=%llu stale=%llu sweptSetSize=%zu\n",
-      (unsigned long long)dbgEntries, (unsigned long long)dbgDup, (unsigned long long)dbgSwept,
-      (unsigned long long)dbgProbe, (unsigned long long)dbgRcNonZero, (unsigned long long)dbgFreed,
-      (unsigned long long)dbgStale, sweptSet.size());
+    std::fprintf(stderr,
+                 "[DRAINDBG] entries=%llu dup=%llu swept=%llu sweptAlive=%llu probe=%llu rcNonZero=%llu freed=%llu "
+                 "stale=%llu sweptSetSize=%zu\n",
+                 (unsigned long long)dbgEntries, (unsigned long long)dbgDup, (unsigned long long)dbgSwept,
+                 (unsigned long long)dbgSweptAlive, (unsigned long long)dbgProbe, (unsigned long long)dbgRcNonZero,
+                 (unsigned long long)dbgFreed, (unsigned long long)dbgStale, sweptSet.size());
+  }
+  if (!requeued.empty()) {
+    std::lock_guard<std::mutex> lock(deferMutex_);
+    deferredFrees_.insert(deferredFrees_.end(), requeued.begin(), requeued.end());
   }
   t_endSweepDeadSet = nullptr;
   std::vector<GcHeader *> parked;
@@ -190,6 +215,13 @@ void GcCollector::EndSweep() {
       sentinel_.next = h;
     }
   }
+  // The drained-set snapshot must never outlive its round: the next round
+  // rebuilds it from its own freed members only. A buffer left holding the
+  // previous round's members turns every round without a refill (drain-only,
+  // diagnostic, conservatively dropped island) into a wrongful permanent
+  // skip for any deferred entry whose slot address matches a long-freed
+  // member.
+  sweepBuffer_.clear();
 }
 
 namespace {
