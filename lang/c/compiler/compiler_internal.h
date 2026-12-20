@@ -18,6 +18,34 @@ namespace compiler {
 
 using ExprConstPtr = lang::parser::ExprConstPtr;
 
+// True when the literal text is a valid integer literal whose value is exactly
+// 2^63 - the magnitude of INT64_MIN. Such a literal is out of int64's positive
+// range on its own, but as the direct operand of unary minus it folds to
+// INT64_MIN (the C-family spelling), so it is admitted only there.
+inline bool IsInt64MinMagnitudeLiteral(const std::string &value) {
+  size_t digitStart = (!value.empty() && (value[0] == '-' || value[0] == '+')) ? 1 : 0;
+  int base = 10;
+  size_t digitsBegin = digitStart;
+  if (value.size() >= digitStart + 2 && value[digitStart] == '0') {
+    const char radixChar = value[digitStart + 1];
+    if (radixChar == 'x' || radixChar == 'X') {
+      base = 16;
+      digitsBegin = digitStart + 2;
+    } else if (radixChar == 'o' || radixChar == 'O') {
+      base = 8;
+      digitsBegin = digitStart + 2;
+    } else if (radixChar == 'b' || radixChar == 'B') {
+      base = 2;
+      digitsBegin = digitStart + 2;
+    }
+  }
+  try {
+    return std::stoull(value.substr(digitsBegin), nullptr, base) == 9223372036854775808ULL;
+  } catch (...) {
+    return false;
+  }
+}
+
 inline int64_t ParseIntLiteralOrDie(const std::string &value, const std::string &filename, int line, int col,
                                     int colLen) {
   size_t digitStart = (!value.empty() && (value[0] == '-' || value[0] == '+')) ? 1 : 0;

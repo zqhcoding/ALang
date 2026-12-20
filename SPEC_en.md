@@ -219,11 +219,10 @@ bin2 = 0B11111111    # 255
 > Integer range: the `int` type uses NaN-boxing, and a value carries one of two representations, an inline Int47 or a heap box. A value inside `[-2^47, 2^47-1]` is stored inline in the 8-byte Slot. A value outside that range but still inside the full int64 range `[-2^63, 2^63-1]` is automatically switched to a heap box (`kTagInt64Box`), so arithmetic stays exact and never truncates. int64 arithmetic wraps in two's complement, for example `INT64_MAX + 1 == INT64_MIN`. See §21.3.
 >
 > Literal validation:
-> - A literal whose value is beyond uint64 range, such as `99999999999999999999`, is a compile error and reports `integer literal out of range for int64`
+> - A literal whose value is beyond int64 range (above `9223372036854775807`, including forms beyond uint64) is a compile error and reports `integer literal out of range for int64`. The one exception: the literal `9223372036854775808` (or the same magnitude written as `0x8000000000000000`) directly under unary minus denotes `INT64_MIN`, since the folded value is exactly representable
 > - A decimal literal with a leading zero, such as `0123` or `09`, is a compile error and reports `leading zeros are not allowed`. Octal, binary, and hexadecimal are written with the `0o`/`0b`/`0x` prefixes, so the language has no leading-zero decimal form
 > - A base prefix must be followed by at least one digit of that base, so `0x`, `0o`, and `0b` on their own are errors. The report is `invalid numeric literal '0o': expected octal digits after the prefix`, and hexadecimal and binary are reported the same way
 > - Digits followed directly by identifier characters (`123abc`, `1e`, `1excel`), or an invalid character after a base prefix (`0x1G`, `0o18`, `0b129`, `0b12x`), produce `invalid numeric literal`. The input is never split into a "truncated number plus a bare name statement"
-> - A literal beyond int64 but still within uint64 wraps in two's complement: `9223372036854775808` yields `INT64_MIN`
 > - The `int()` conversion of a string is a separate matter: it parses strictly, accepting only a single literal, with no implicit octal and with the `0o` prefix read as octal (see §15.2), and its rules are not the literal rules of this section
 
 ### 2.2 Float Literals

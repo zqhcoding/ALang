@@ -18,6 +18,7 @@
 // expression compilation, extracted verbatim from compiler.cc.
 
 #include "compiler/compiler.h"
+#include "compiler_internal.h"
 #include "cache/bytecode_cache.h"  // BytecodeCache implementation
 #include "compiler/cache/module_path.h"
 #include "compiler/pass/bytecode_passes.h"
@@ -324,6 +325,36 @@ bool Compiler::CompileUnary(ExprConstPtr expr) {
   const auto &operand = expr->expr.Unary.operand;
   const auto op = expr->expr.Unary.op;
   const auto lineno = expr->lineStart;
+
+  // Fold the negated INT64_MIN literal: -9223372036854775808 (and the radix
+  // forms of the same magnitude) is the standard spelling of INT64_MIN in
+  // C-family languages. The magnitude does not fit int64's positive range, so
+  // compiling the operand as a literal would reject it; negated it is exactly
+  // representable.
+  if (op == OpId_Sub && operand->type == ExprType_Literal && operand->expr.Literal.kind == LiteralId_int &&
+      IsInt64MinMagnitudeLiteral(*operand->expr.Literal.value)) {
+    int litColLen = expr->columnEnd - expr->columnStart;
+    if (litColLen < 1) {
+      litColLen = 1;
+    }
+    const std::string negated = "-9223372036854775808";
+    const auto index = FindConstantIndex(negated, LiteralId_int);
+    InstCall load = {.inst = Inst_LoadConst,
+                     .offset = index != -1 ? index : static_cast<ssize_t>(constantPool(CurrentCodeIndex()).size()),
+                     .lineno = expr->lineStart,
+                     .colStart = expr->columnStart,
+                     .colLen = litColLen};
+    if (index == -1) {
+      Constant cons = {.type = static_cast<ConstType>(LiteralId_int)};
+      // Set the value directly: ParseIntLiteralOrDie strips the sign and
+      // parses the magnitude, which is out of int64's positive range. The
+      // folded value is INT64_MIN - the one negated magnitude that fits.
+      cons.value.int_ = -9223372036854775807LL - 1;
+      constantPool(CurrentCodeIndex()).emplace_back(cons);
+    }
+    AddInstruction(load);
+    return true;
+  }
 
   // Compile operand
   CallExprHandler(operand);
