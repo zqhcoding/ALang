@@ -28,3 +28,23 @@ proj/base.al（class Base { level = 42; function lv() }）、proj/child.al（cla
 ## 修复方向
 
 仅缓存装载对继承布局做完整性校验（基类属性布局槽位与子类合并记录一致），不一致即拒绝并给出引导性错误（"缓存过期，源码缺失"）；SPEC 补定论。
+
+## 2026-12-20 开发方取证（部分推进，守卫仍红，修复未落地）
+
+守卫场景逐帧日志（AL_LOG_LEVEL=debug）定界：
+
+- 加载布局完全一致：warm 与删源运行都是 child@1（2 codes）、base@3（3 codes）——
+  不是索引漂移。
+- 唯一差异是 base 的加载分支：warm 走 `import.cc:238`（带源 cache 路径），删源走
+  `import.cc:185`（`LoadAlcBytecode(alcFile, moduleName)` 两参独立 .alc 路径）。
+- 失败序列：base 的类定义执行、`StoreGlobal Base = class` 落在 base 模块全局之后，
+  child 体内 `import base.Base as Base` 的绑定 LoadAttr 读到 `<invalid>`
+  （`attr.cc:788 Loaded attr: Base = <invalid>`）——base 命名空间此刻没有 `Base`；
+  child 的 `class Child(Base)` 以无效父类**静默**定义（无继承成员），随后
+  `this.level` 报 AttributeError。warm 运行同一序列绑定成功。
+- 定位结论：两参独立加载分支的模块体全局→命名空间 attrs 镜像（或 import 绑定
+  指令的模块解析面）与带源 cache 分支存在行为差，绑定读空后父类静默丢失是
+  "no attribute" 错误的直接机制。
+
+修复方向（未落地）：对齐两分支的镜像/绑定行为（根因面），或按单内建议在
+cache-only 加载校验继承布局完整性后给引导性拒绝（防御面）。继续 open。
