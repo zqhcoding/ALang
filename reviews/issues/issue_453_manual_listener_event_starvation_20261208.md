@@ -60,3 +60,9 @@ output/bin/al tests/socket/test_socket_manual_listener_after_churn.al
 # 单 worker 轮是确定性放大器（bash tests/run.sh --only socket 的对应轮）
 # 形状 A 的守卫上下文：tests/socket/test_socket_port_timeout_matrix.al 的 arm1-3 churn
 ```
+
+## 2026-12-20 Linux TSan 判据轮
+
+TSan 构建定向三守卫零报告（upvalue-trigger/mn_chaos/park_swap，sysmon getenv 预热
+修复 `4fa5fbf49` 后）；两张守卫暴露的 TSan 新形态立 #543。本单的 TSan 判据面记录
+在此收口。
