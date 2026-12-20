@@ -2160,7 +2160,9 @@ static LangSlot CapabilitySetQuotaFn(LangModuleApi *api, LangSlot *args, int arg
   }
   const long long raw = args[1].value.intVal;
   if (raw < 1) {
-    api->ThrowTypedError(api, "ValueError", "capability.setQuota: the ceiling must be >= 1 (0 means unlimited)");
+    api->ThrowTypedError(api, "ValueError",
+                         "capability.setQuota: the ceiling must be >= 1; unlimited is the default, not a value "
+                         "this call accepts");
     return api->MakeVoid();
   }
   if (raw > static_cast<long long>(std::numeric_limits<long>::max())) {

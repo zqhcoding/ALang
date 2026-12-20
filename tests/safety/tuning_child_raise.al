@@ -35,7 +35,8 @@ for bad : ["bogus", "time", "heapBytes"] {
   }
 }
 
-# 6. Non-positive ceilings are rejected (0 means unlimited, never lower).
+# 6. Non-positive ceilings are rejected (unlimited is the default, never a
+# value this call accepts; the ceiling can only be lowered).
 try {
   capability.setQuota("heap", 0)
   assert(false, "a zero ceiling must throw")
