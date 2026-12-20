@@ -82,3 +82,19 @@ SetDataChild detach 排队、也没走 UnrefChildSlots 排队，其子 List 的�
 的实际死亡路径（rc 路径 UnrefChildSlots / sweep toFree ClearChildSlots / 其他绕行 free），在缺失
 的路径上补子释放或孤儿入队；修复后普查应在压力环境转零，`tests/gc/test_gc_native_pinned_leaks.al`
 census 臂的 stress env 跳过随之解除。
+
+## 2026-12-20 开发方进展（同族三诱因修复落地，普查面继续 open）
+
+同族（fs.walk 元组的原生持有生命周期）三处诱因修复随 #529 批次落地（见
+`issue_529_walk_churn_retention_ramp_20261219.md` 的 2026-12-20 进展节）：
+
+1. newborn 触发按未决量计（原 TLS 批深度触发在原生搅动下从不点火）；
+2. 解释派发节奏补安全点到达（长脚本 mid-slice 从不到达，自动轮整脚本饿死——
+   stress 组合下 M:N 轮的到达面不受此影响，但单 worker 复验轮受益）；
+3. drain 轮管线定点收敛（每轮一环改为整链收敛）。
+
+对本单的影响面：stress 组合下的 census 漏计（walk 元组单成员 island）与运行期滞留
+共享"fs.walk 元组实际死亡路径缺失"这一根因（2026-12-16 结论：多数元组 Object 不经
+SetDataChild 分离队列/UnrefChildSlots 队列死亡，子 List 挂载 pin 落空）。三处修复
+改善的是轮次驱动的排空面；死亡路径本身的归因（需要 REFREC 会话定位元组 Object 的
+实际析构分支）继续 open。守卫普查臂的 stress 跳过在本单闭合时一并移除。
