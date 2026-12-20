@@ -264,8 +264,14 @@ void VM::CoroForceWake(HeapFrame *hf) {
   // to READY - forcing it would let a second runner enter the live frame.
   // The cancelRequested flag set by the caller is delivered at the coroutine's
   // next dispatch regardless (slice start / blocking-call entry), so a lost
-  // force here never loses the cancellation.
+  // force here never loses the cancellation. The wake marker is set before
+  // the state publish: the dispatching slice consumes it to deliver the
+  // cancellation at its first instruction (the interrupted park's
+  // continuation must not run - unlike a suspended frame's resume, the
+  // post-park path has no defined cancelled-wake semantics).
+  hf->cancelWakePending = true;
   if (!hf->TryTransition(CORO_WAITING, CORO_READY)) {
+    hf->cancelWakePending = false;
     return;
   }
   // Same Dekker handoff as CoroUnblock: publish before reading parkTeardown,

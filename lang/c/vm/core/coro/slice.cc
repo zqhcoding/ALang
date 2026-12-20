@@ -123,6 +123,39 @@ void VM::BustConcatLength(const Slot &lhs, const Slot &rhs, size_t lhsBytes, siz
   abort();
 }
 
+void VM::CancelDetachParkedState(HeapFrame *hf) {
+  ChannelDetachParked(hf);
+  // A select parked when the cancel arrived still carries its poll-timer
+  // state: without teardown the timer keeps firing at the (never-resumed)
+  // coroutine and the state leaks; worse, a catch-and-retry channelSelect
+  // would misread the stale state as a resume (see the resumed path's
+  // deadline reuse).
+  ChannelSelectTeardown(hf);
+  // A wg.wait(timeout) timer armed by the cancelled coroutine is disposed
+  // the same way: the frame never resumes the wait, so the pending timer
+  // must not fire at it afterwards.
+  WgWaitTeardown(hf);
+  // A worker-context waitAny park timer is disposed the same way.
+  WaitAnyParkTeardown(hf);
+  // The parked native call will never re-dispatch: consume its context
+  // entry now (it must not reach a later native call as a bogus
+  // resumeContext - that type-confused the module's context struct). Parks
+  // registered with an abandon hook release immediately; others defer to
+  // the shutdown drain.
+  ConsumeAbandonedNativePark(hf);
+  MutexDetachParked(hf);
+  WgDetachParked(hf);
+  // A stdin park registered by the cancelled frame must leave the
+  // blocked-reader registry now (catch-and-continue or fault - in both
+  // shapes the entry would otherwise dangle or steal a wake once the frame
+  // is reclaimed). Same for the stdout park state (blocked writer entry and
+  // the write lock the frame may hold), and for a result-wait registration
+  // on another coroutine.
+  EraseStdinBlockedCoro(hf);
+  StdoutTeardown(hf);
+  DetachResultWait(hf);
+}
+
 int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   // Skip I/O-blocked coroutines - they must wait for event loop resume
   if (hf->state == CORO_WAITING) {
@@ -293,6 +326,17 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   // longjmp reason as instCount: the fast landing re-enters the dispatch
   // and must not re-observe the pre-injection register image.
   volatile bool cancelInjectPending = hf->cancelRequested.exchange(false, std::memory_order_acq_rel);
+  // Delivery-defer budget: zero delivers at this slice's first instruction
+  // (the pre-defer contract); one hands delivery to the coroutine's next
+  // bare `yield` instead. Set after the parked handlers restore below: the
+  // resume pc of a frame parked OUTSIDE every try region (stress preemption
+  // parks mid-iteration) would fault a body that clearly catches its yields,
+  // so that shape defers to the yield - the body's own cancellation point,
+  // where its catch applies. A frame parked INSIDE a try (handlers active at
+  // park time) keeps the immediate delivery: the injection is catchable
+  // right there, and a body that never yields again must still observe the
+  // cancel at its next dispatch. Volatile for the same longjmp reason.
+  volatile int cancelDeferSlicesLeft = 0;
   // A cancel that landed before the FIRST dispatch must not fire at
   // instruction zero: the body's try frames are not installed yet, so the
   // handler search cannot see the coroutine's catch and the cancellation
@@ -353,6 +397,18 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   E().storeCache_.Clear();
   // Restore exception handlers from previous slice (persisted in HeapFrame)
   E().exceptionHandlers_ = std::move(hf->exceptionHandlers);
+  if (cancelInjectPending) {
+    // The wake marker forces the immediate delivery (an interrupted
+    // primitive park must not run its post-park continuation); otherwise
+    // the parked handlers decide: no active try region at park time means
+    // the first-instruction throw would be uncatchable, so defer to the
+    // yield point.
+    if (hf->cancelWakePending) {
+      hf->cancelWakePending = false;
+    } else if (E().exceptionHandlers_.empty()) {
+      cancelDeferSlicesLeft = 1;
+    }
+  }
   E().thrownValue_ = std::move(hf->thrownValue);
   hf->thrownValue = Slot();
 
@@ -773,38 +829,27 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
               cancelInjectWaiting = false;
               cancelInjectPending = true;
             }
+            if (cancelInjectPending && cancelDeferSlicesLeft > 0) {
+              // Defer the delivery to the coroutine's own cancellation
+              // point: the instruction boundary here can sit between the
+              // body's iterations, outside every try region (stress
+              // preemption parks mid-iteration), so an immediate throw
+              // faults a body that clearly catches its yields. The next
+              // bare `yield` delivers the CancelledError at the yield
+              // site, where the body's catch applies. The defer is bounded
+              // to this slice: without a further yield the next slice
+              // delivers at its first instruction exactly like the
+              // pre-defer contract, so a compute-bound body still observes
+              // the cancel within one extra slice. The flag rides the
+              // frame so a park (which re-checks it and force-wakes) and a
+              // post-slice completion still honor the cancel() contract.
+              cancelInjectPending = false;
+              cancelDeferSlicesLeft = 0;
+              hf->cancelRequested.store(true, std::memory_order_release);
+            }
             if (cancelInjectPending) {
               cancelInjectPending = false;
-              ChannelDetachParked(hf);
-              // A select parked when the cancel arrived still carries its
-              // poll-timer state: without teardown the timer keeps firing at
-              // the (never-resumed) coroutine and the state leaks; worse, a
-              // catch-and-retry channelSelect would misread the stale state
-              // as a resume (see the resumed path's deadline reuse).
-              ChannelSelectTeardown(hf);
-              // A wg.wait(timeout) timer armed by the cancelled coroutine is
-              // disposed the same way: the frame never resumes the wait, so
-              // the pending timer must not fire at it afterwards.
-              WgWaitTeardown(hf);
-              // A worker-context waitAny park timer is disposed the same way.
-              WaitAnyParkTeardown(hf);
-              // The parked native call will never re-dispatch: consume its
-              // context entry now (it must not reach a later native call as
-              // a bogus resumeContext - that type-confused the module's
-              // context struct). Parks registered with an abandon hook
-              // release immediately; others defer to the shutdown drain.
-              ConsumeAbandonedNativePark(hf);
-              MutexDetachParked(hf);
-              WgDetachParked(hf);
-              // A stdin park registered by the cancelled frame must leave the
-              // blocked-reader registry now (catch-and-continue or fault - in
-              // both shapes the entry would otherwise dangle or steal a wake
-              // once the frame is reclaimed). Same for the stdout park state
-              // (blocked writer entry and the write lock the frame may hold),
-              // and for a result-wait registration on another coroutine.
-              EraseStdinBlockedCoro(hf);
-              StdoutTeardown(hf);
-              DetachResultWait(hf);
+              CancelDetachParkedState(hf);
               // Same C++ frame as the landing (inlined dispatch): fast transport
               // is safe here and routes the injection through the handler search.
               TrThrow(CancelledError("coroutine cancelled", GetCurrentFileName(), GetCurrentLineno(),

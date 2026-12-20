@@ -452,6 +452,19 @@ void VM::InstCo(ssize_t offset) {
 
 void VM::InstYield(ssize_t offset) {
   HeapFrame *hf = E().currentCoro_;
+  // Cancellation point: a pending cancel() delivered at the bare `yield`
+  // surfaces as the yield's own exception, so the try region the body
+  // wrapped around its yields catches it (the SPEC's catchable-delivery
+  // contract). The instruction-boundary injection path cannot guarantee
+  // that: a stress preemption parks the coroutine between iterations, and
+  // the resume pc sits outside every try region. The slice-injection defer
+  // hands delivery here; coroutines without a further yield fall back to
+  // the instruction-boundary delivery within one extra slice.
+  if (hf != nullptr && offset == 0 && hf->cancelRequested.exchange(false, std::memory_order_acq_rel)) {
+    CancelDetachParkedState(hf);
+    TrThrow(CancelledError("coroutine cancelled", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                           GetCurrentColLen()));
+  }
   // Generator yield (`yield expr`, emitted with offset=1): the compiler left
   // the yielded value on the stack top - move it into the frame's result and
   // stop the step driver. Bare `yield` (offset=0) keeps the pure coroutine

@@ -3,7 +3,7 @@
 - 类别：协程调度
 - 风险：中高（SPEC 承诺取消 ≤1 slice；实际 2.0s 且 CancelledError 以 unhandled fault 形态逃出 body 的 catch）
 - 日期：2026-12-19
-- 状态：open（审计方新立）
+- 状态：tofix（2026-12-20 开发方修复完成，待审计方验收；修复记录见 reviews/issues/tofix_issue_527.md）
 
 ## 现象（实测，macOS arm64 release，`AL_CO_SCHED_STRESS=on`（无 AL_CO_MN=2），仓库守卫 6 跑 3 失败）
 

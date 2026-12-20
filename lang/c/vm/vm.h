@@ -744,6 +744,13 @@ class VM {
   // Deadline check cadence (instruction iterations between wall-clock reads).
   static constexpr int kCoroSliceTimeCheckInterval = 64;
   int RunCoroSlice(HeapFrame *hf, int maxInsts);
+  // Detach every parked-primitive state a cancelled coroutine may still
+  // carry (channel wait/select, wg wait, mutex/waitAny parks, native park
+  // contexts, stdin/stdout registries, result waits) before the
+  // CancelledError is delivered: the frame never resumes those waits, so
+  // their parked state must not fire at it afterwards. Shared by the
+  // instruction-boundary injection and the yield-site delivery.
+  void CancelDetachParkedState(HeapFrame *hf);
   Slot RunCoroUntilDone(HeapFrame *hf) { return RunCoroUntilDone(hf, nullptr); }
   // Deadline-bounded variant: throws TimeoutError (catchable) when the
   // deadline passes before hf completes. The coroutine itself keeps running

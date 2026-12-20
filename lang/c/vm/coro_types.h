@@ -459,6 +459,17 @@ struct HeapFrame : public GcHeader {
   // abandoned frames stay collectable and no yield-parked coroutine can be
   // starved into a wedged observation chain).
   int64_t yieldParkedAtMs{0};
+  // Cancelled-park wake marker: CoroForceWake sets it when a cancel()
+  // interrupts a primitive park (channel/wg/stdin/IO/mutex/native waits) -
+  // the wake unwinds that park, so the next slice must deliver the
+  // CancelledError at its first instruction, before the body's post-park
+  // continuation runs. A cancel() on a suspended frame (yield-parked or
+  // stress-preempted) sets only cancelRequested: its next slice defers the
+  // delivery to the body's own cancellation point (the next bare `yield`,
+  // inside the try the body wrapped around it), bounded to one extra slice.
+  // Set BEFORE the WAITING->READY publish so a dispatcher that observes the
+  // READY state also observes the marker.
+  bool cancelWakePending{false};
   // Unobserved-fault accounting state shared by the mark paths (FinishCoro
   // DONE bookkeeping, pump-contain classify) and the consuming observation
   // (ThrowCoroFault). The two sides used to be plain flags read on
