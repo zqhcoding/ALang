@@ -2726,6 +2726,12 @@ class VM {
           // object immediately), and the failed-set is keyed by the import
           // name the className carries.
           std::string failedName = dead.moduleObject->className;
+          // The failed body's exit-handler registrations revoke with the
+          // failure: the body's other side effects roll back (the namespace
+          // dies below), so a registerExitHandler executed by a body whose
+          // import failed must not fire at exit either.
+          RevokeExitHandlersForNs(dead.moduleObject, UINT64_MAX);
+          exitHandlerGenByNs_.erase(dead.moduleObject);
           GcUnref(reinterpret_cast<GcHeader *>(dead.moduleObject));
           // The namespace object's className is the import name the registry
           // and the failed-set are keyed by (the module code's name is the
