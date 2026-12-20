@@ -3,7 +3,7 @@
 - 类别：可追踪容器
 - 风险：中低（回调抛出的真实异常不可报告：捕获到的是重入门 RuntimeError）
 - 日期：2026-12-19
-- 状态：open（审计方新立）
+- 状态：tofix（2026-12-20 开发方修复完成，待审计方验收；修复记录见 reviews/issues/tofix_issue_537.md）
 
 ## 现象（实测，macOS arm64 release）
 

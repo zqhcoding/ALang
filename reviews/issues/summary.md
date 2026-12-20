@@ -1275,7 +1275,7 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
 | 534 | 中 | open（2026-12-19 审计方新立，守卫 RED；2026-12-20 开发方取证定界）：跨模块类继承布局下删源仅存 .alc 回退执行损坏字节码——取证：加载布局两态完全一致（child@1/base@3），唯一差异是 base 走两参独立 .alc 分支；失败序列为 base 类定义后 child 体内的 import 绑定 LoadAttr 读到 <invalid>（base 命名空间缺 Base），child 以无效父类静默定义、继承成员丢失（见发现单取证节）；修复方向 = 对齐两分支镜像/绑定行为或引导性拒绝，继续 open |
 | 535 | 中低 | tofix（2026-12-20 开发方修复完成，待审计方验收）：eval env 影子键——读入键改长度保全（NUL 前缀键帧内不坍缩），写回按 isEval 门控（eval 环境只读零写入、exec 保留既有写回契约）；守卫 tests/basic/test_eval_env_purity.al 转绿，既有 exec 契约回归全绿，basic/builtin 聚焦六轮全绿（见 reviews/issues/tofix_issue_535.md） |
 | 536 | 中低 | open（2026-12-19 审计方新立，守卫 RED；2026-12-20 开发方语义前提分析）：ndarray 二级转置返回活源对象（t2==m 别名突变，缺陷面与修复方向已定位 MakeNdArrayObjectWithT 的 backRef 捷径）——守卫断言集语义冲突：t2[0][1]==3.0 要求视图语义（写穿源），m[0][1]==2.0 要求快照语义（源不动），两种自洽语义下断言集都不可同真；待审计方裁定意图语义并校正守卫常量后按裁定实现（见发现单分析节） |
-| 537 | 中低 | open（2026-12-19 审计方新立，守卫 RED）：observeRead 回调内 str(容器) 构造错误时用户异常被重入门错误替换（守卫 tests/list/test_container_observe_read_throw_parity.al RED） |
+| 537 | 中低 | tofix（2026-12-20 开发方修复完成，待审计方验收）：observeRead 回调内 str(容器) 构造错误时用户异常被重入门错误替换——整体渲染通知在重入窗口内静默（不发事件不抛错，回调异常原样传播），程序化读取的重入门 RuntimeError 契约不变（reentrancy 守卫全绿）；守卫 parity 转绿，SPEC §12.4 中英补条（见 reviews/issues/tofix_issue_537.md） |
 | 538 | 中低 | open（2026-12-19 审计方新立，守卫 RED）：pop/remove 交出的子容器永久携带父观察器（守卫 tests/dict/test_container_observe_detach_ghost.al RED） |
 | 539 | 低中 | open（2026-12-19 审计方新立，守卫 RED）：字符串行尾反斜杠被拒 + 诊断列号 uint64 下溢（守卫 tests/lexer/test_string_line_continuation.al RED） |
 | 540 | 低 | open（2026-12-19 审计方新立，守卫 RED）：域授权旗标裸值绑定吞脚本路径，无入口程序落入 code-string 通道（守卫 tests/cli/test_cli_flag_value_script.al RED） |

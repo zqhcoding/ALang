@@ -155,6 +155,16 @@ void VM::NotifyContainerContentRead(Object *container) {
   if (container == nullptr || !ContainerTracked(reinterpret_cast<GcHeader *>(container))) {
     return;
   }
+  // Diagnostic rendering of a container inside its own observeRead callback
+  // (building an error message with str(container), the mainstream shape)
+  // cannot deliver per-element read events: each one would re-enter the
+  // callback and the re-entrancy guard would replace the callback's own
+  // exception with the re-entrancy error. Render silently instead - the
+  // programmatic re-entrant read contract (the guiding RuntimeError) stays
+  // with the subscript/get/len read paths.
+  if (E().notifyingContainers_.count(container) > 0) {
+    return;
+  }
   ContainerGuard containerGuard(*this);
   if (container->listData != nullptr) {
     container->listData->FlushIntElements();

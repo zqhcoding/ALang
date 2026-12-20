@@ -6262,6 +6262,7 @@ Every element read raises one read event. The arguments of a read observer are `
 
 - A callback runs synchronously inside the operation that raised the event. For a write raised through a native module interface, the callback runs inside that native call, so a callback must not block.
 - While a callback runs, an event that the callback raises again for the same container raises `RuntimeError`. The operation that raised this event has already taken effect; the error is raised when the event is raised.
+- Diagnostic rendering of the container inside its own observeRead callback (`str(c)` / `repr(c)` style whole-content rendering) raises no read events and no re-entrancy error: rendering cannot deliver events recursively, and callbacks build error text by rendering the container. The render proceeds silently over the current content and the callback's own exception propagates unchanged. The re-entrancy `RuntimeError` contract for programmatic reads (subscript, `get`, `len`) is unchanged.
 - A callback may read and write other containers, and observers registered on those containers fire as usual.
 
 ```al
