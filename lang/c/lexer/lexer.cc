@@ -904,7 +904,13 @@ std::string Lexer::UnescapeLiteral(const std::string &str, bool isBytes, const c
   // closing quote, so back off by the remaining raw content and the opening
   // quote.
   auto escError = [&](size_t escPos, const std::string &head) {
-    auto colPos = column_ - (str.size() - escPos) - 1;
+    // The column math mirrors the historical standalone-\x implementation:
+    // column_ points just past the closing quote, so back off by the
+    // remaining raw content and the opening quote. Clamped to 1: a column
+    // underflow (size_t wrap at the source's first line) rendered as
+    // 18446744073709551616-scale garbage and made the diagnostic useless.
+    size_t back = (str.size() - escPos) + 1;
+    size_t colPos = column_ >= back + 1 ? column_ - back : 1;
     std::stringstream es;
     es << head << ": '" << str << "', position: " << escPos << ", col: " << colPos;
     frontend::RaiseFrontendFatal(filename_, lineno_, static_cast<int>(colPos), 1, es.str());
@@ -922,6 +928,15 @@ std::string Lexer::UnescapeLiteral(const std::string &str, bool isBytes, const c
       escError(escPos, std::string("unexpected ") + kind);
     }
     const char esc = *it++;
+    if (esc == '\n' || esc == '\r') {
+      // Backslash at end of line: content, not an escape (the string-scan
+      // loop already treats the trailing backslash as content, so the
+      // processor must agree - the backslash and the line break both stay
+      // in the value, matching the multi-line string contract).
+      ss << '\\';
+      ss << esc;
+      continue;
+    }
     // https://en.cppreference.com/w/cpp/language/escape
     switch (esc) {
       case '\'':

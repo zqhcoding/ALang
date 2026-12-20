@@ -5319,6 +5319,8 @@ b = "第一行
 ```
 
 Both quote styles support literal newlines in the source to build multi-line strings; the newline counts as string content in the length.
+
+A backslash at the end of a line inside string content is not an escape introducer - it is content. The backslash and the line break that follows both stay in the value verbatim (the escape table only covers a backslash followed by an escape character).
 The two forms are equivalent:
 ```al
 x = "line1\nline2\nline3"
