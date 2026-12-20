@@ -3130,8 +3130,15 @@ void TraceCompiler::CompileStoreAttr(const IrNode &node) {
     StageObjectArg(X86Emitter::RDI, objReg);
     emitter_.EmitMovRegImm64(X86Emitter::RSI, static_cast<uint64_t>(flatIdx));
     EmitMovsdXmmMem(X86Emitter::XMM0, X86Emitter::RSP, 0);
-    emitter_.EmitMovRegImm64(X86Emitter::RCX, static_cast<uint64_t>(node.runtimeFuncId));
-    emitter_.EmitLeaRegRegImm8(X86Emitter::R8, X86Emitter::RSP, 8);
+    // SysV: the double argument takes XMM0 without shifting the integer
+    // slots - after objPtr (RDI) and flatIdx (RSI) the helper's
+    // recordedClassCodeIndex lands in RDX and its status pointer in RCX,
+    // the same order the arm64 backend emits (X2/X3) and the Win64 path
+    // (R9/[rsp+0x20]). Putting the class index in RCX made the helper
+    // dereference it as the status pointer (a fault at the small index
+    // value); putting the status in R8 left it unread.
+    emitter_.EmitMovRegImm64(X86Emitter::RDX, static_cast<uint64_t>(node.runtimeFuncId));
+    emitter_.EmitLeaRegRegImm8(X86Emitter::RCX, X86Emitter::RSP, 8);
     emitter_.EmitMovRegImm64(X86Emitter::RAX, reinterpret_cast<uint64_t>(JitStoreAttrFloat));
     emitter_.EmitCallReg(X86Emitter::RAX);
     redo.objSpillOff = pushedGpSlotOffset(objReg, 24);
