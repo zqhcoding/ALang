@@ -936,8 +936,14 @@ bool GcCollector::DeferSweepFinalize(GcHeader *obj, const std::unordered_set<GcH
       // Resurrected during the sweep leg: clear the slots that name partners
       // this round already freed (the same rule the method-form queue
       // applies) and cancel the destroy - the next real drop owns the
-      // cascade, and the ran flag prevents a second dispatch.
+      // cascade, and the ran flag prevents a second dispatch. The weak-dying
+      // flag was raised before the destroy was claim-deferred; with the
+      // object alive again, drop it so NEW weak references upgrade normally
+      // (the old ones stay cleared, matching the mainstream resurrection
+      // semantics) - the same clear the inline leg and the finalize-queue
+      // drain apply on their revive paths.
       ClearDeadPartnerSlots(obj, dead);
+      obj->sweepGrace.fetch_and(~kWeakDyingFlag, std::memory_order_acq_rel);
       return false;
     }
     return true;
