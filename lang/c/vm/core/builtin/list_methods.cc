@@ -598,11 +598,29 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
     result = Slot::MakeObject(newObj);
     GcUnref(reinterpret_cast<GcHeader *>(newObj));
   } else if (method == "unique") {
-    // Deduplicate while preserving order with typed equality, mirroring the
-    // set membership semantics (distinct types stay
-    // distinct). The old ToString key merged 2 and "2" (and 1 and 1.0)
-    // into one element.
-    FlatHashSet<Slot, SlotHash, SlotEqual, SlabAlloc> seen;
+    // Deduplicate while preserving order under the interpreter's ==: the free
+    // operator promotes int to double for mixed comparison, so 1 and 1.0 merge
+    // (the first-seen spelling survives), while cross-tag comparisons (2 vs
+    // "2") stay false and object elements keep identity equality. The hash
+    // must be consistent with that equality: ints hash as their double value
+    // (the promotion the equality uses), everything else keeps the identity
+    // hash of its tagged bits. Note set.add keeps the type-distinct membership
+    // semantics - unique deliberately follows == instead.
+    struct UniqueElemHash {
+      size_t operator()(const Slot &s) const {
+        if (s.Type() == SlotFloat) {
+          return std::hash<double>{}(s.GetFloat());
+        }
+        if (s.Type() == SlotInt) {
+          return std::hash<double>{}(static_cast<double>(s.GetInt()));
+        }
+        return SlotHash{}(s);
+      }
+    };
+    struct UniqueElemEqual {
+      bool operator()(const Slot &a, const Slot &b) const { return a == b; }
+    };
+    FlatHashSet<Slot, UniqueElemHash, UniqueElemEqual, SlabAlloc> seen;
     Object *newObj = GcNew<Object>();
     GcRef(reinterpret_cast<GcHeader *>(newObj));
     GcCollector::TempRootGuard newObjGuard15(reinterpret_cast<GcHeader *>(newObj));

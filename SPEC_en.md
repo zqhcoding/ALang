@@ -4977,14 +4977,13 @@ arr = [[1, 2], [3, 4], [5]]
 
 #### 9.7.18 unique
 
-Removes duplicate elements, preserves the order of first occurrences, and returns a new list.
+Removes duplicate elements, preserves the order of first occurrences, and returns a new list. Equality follows the scalar `==` of §4.2: numeric comparison promotes across int and float, so `1` and `1.0` merge and the first-seen spelling survives, while cross-tag comparisons stay independent (`2` and `"2"` do not merge) and object elements compare by instance identity. Elements must be hashable value types; containers raise `TypeError` (same as `set.add`). Note that `set` membership keeps its type-distinct semantics (§10.1/§11.1) - `unique` deliberately follows `==` instead.
 
 ```al
 arr = [1, 2, 2, 3, 3, 4]
 <: arr.unique().len  # 4
+<: [1, 1.0, 2, "2"].unique()  # [1, 2, "2"] (1 and 1.0 merge, 2 and "2" stay distinct)
 ```
-
-> Duplicate removal keeps different types independent: `[1, 2, "2"].unique()` returns `[1, 2, "2"]`, and `1` stays distinct from `1.0` (equality follows the `==` semantics of §4.2). Elements must be hashable value types; containers raise `TypeError`.
 
 #### 9.7.19 map
 
