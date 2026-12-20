@@ -1199,22 +1199,22 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
 - **编号空洞（2026-12-16 盘点）**：#174、#175、#307 三个号从未发放（历史号段残留空洞，无对应发现单与修复单）；台账与文件两侧编号其余完全对齐（每张单一行，469 张对 469 行）。取号一律按数字最大值加一，空洞不回填。
 - **主流偏离审计批次（2026-12-10 全量审计）**：306 项偏离清单定稿入库（A 类真离群 66 / B 类阵营 153 / C 类文档已有明确规定的刻意设计 87），分组登记为 #459–#474（2026-12-16 由单行拆为逐号行）；整体方法论、逐项细节与设计决定见 `reviews/mainstream_deviation_audit_20261210.md`；#454/#455/#457/#458 已实现并各有 tofix 记录。
 
-| 459 | 高 | open：比较运算静默错值族——链式比较按 (0<x)<10 求值结果不可靠、跨类型/void 排序静默 false；主流（Python 抛 TypeError、静态语言编译期拒绝）无静默形态；修复方向=真链式或编译期拒绝 + 跨类型排序 TypeError（§4.4.7、§4.2） |
-| 460 | 高 | open：`const x : T` 死绑定——const 声明绑定后不可更新，赋值静默无效；修复方向=按主流语义重定义或编译期拒绝（§3.5）；细节见 `reviews/mainstream_deviation_audit_20261210.md` |
-| 461 | 中 | open：`>:` 语义族——`x = >:input` 静默丢赋值已改为编译拒绝（已落），`>:` 无视类型注解仍静默；细节见 `reviews/mainstream_deviation_audit_20261210.md`（§4.8.2） |
-| 462 | 中 | open：数字字面量族——无数字下划线分隔符、`5.`/`.5` 拒绝、uint64 内字面量静默环绕；细节见 `reviews/mainstream_deviation_audit_20261210.md` |
-| 463 | 中 | open：无整数除法运算符——整除需显式转换；修复方向=新增整除运算符或文档定界；细节见 `reviews/mainstream_deviation_audit_20261210.md` |
-| 464 | 高 | open：结构相等缺失——对象 `==` 恒指针同一性且无结构相等通道；修复方向=结构相等协议（主流 Python/Java 语义）；细节见 `reviews/mainstream_deviation_audit_20261210.md` |
-| 465 | 中 | open：排序一致性——typeRank 混合排序、unique 跨类型独立，跨类型容器排序/去重行为与主流偏离；细节见 `reviews/mainstream_deviation_audit_20261210.md`（§4.2） |
-| 466 | 中 | open：列表下标越界自动扩容填 0（上限 1M）——静默改容器长度，主流为 IndexError；细节见 `reviews/mainstream_deviation_audit_20261210.md` |
-| 467 | 中 | open：OOP 解析族——方法内裸名内置压方法、DFS MRO 非 C3、首参名 this 注入协议、无构造方法模型；细节见 `reviews/mainstream_deviation_audit_20261210.md` |
-| 468 | 中 | open：私有可见性——`_` 硬隔离仅限 this 接收者；细节见 `reviews/mainstream_deviation_audit_20261210.md` |
-| 469 | 中 | open：容器/模块 API 族——容器禁作键/成员、d.join/d.slice/同构 map、import 路径+点符号形态、index 返 -1 与 remove 抛错混搭、re.sub 参数序颠倒、http.get 无 headers；细节见 `reviews/mainstream_deviation_audit_20261210.md` |
-| 470 | 高 | open：并发/内存安全族——无同步数据竞争可破坏引用计数致崩溃（§14.5）、未观察故障退出码 1 延迟补报、co 裸 spawn 无结构化默认、取消先于派发 catch 不可达；细节见 `reviews/mainstream_deviation_audit_20261210.md` |
-| 471 | 中 | open：yield 一键双义（生成器产出与协程让出共用关键字）；细节见 `reviews/mainstream_deviation_audit_20261210.md` |
-| 472 | 中 | open：mutex 释放不对称——异常路径释放、正常路径保持持有权；细节见 `reviews/mainstream_deviation_audit_20261210.md` |
-| 473 | 低 | open：内建/stdlib 命名族——graph/ops 关键字 + ops.* snake_case 违反自家 camelCase 强制、time 模块命名策略混用、math.isinf/isnan/isfinite 与 os.isatty snake_case、正典 push 与主导用法 append 倒挂、fstr 第三构造途径、sys.coroId/tid 未载 SPEC、rfind/rstrip 例外；细节见 `reviews/mainstream_deviation_audit_20261210.md` |
-| 474 | 低 | open：缺失特性族（主流有而 ALang 缺）——switch/match、in 成员运算符、`?.`/`??`、`**`、*args/kwargs、推导式、元组、运算符重载（明文不做）、泛型、f-string 格式说明符、raw string、标签 break/continue、random 完整族、日期解析、base64/hash/uuid/csv/压缩/sqlite/测试框架；细节见 `reviews/mainstream_deviation_audit_20261210.md` |
+| 459 | 高 | open（2026-12-20 甄别：部分采纳）——链式比较改编译期报错（含显式括号形式，§4.4.7 警告升级）；跨类型/void 排序返回 false 为 §4.2 明文设计保留；见甄别结论 |
+| 460 | 高 | open（2026-12-20 甄别：采纳）——`const x : T` 只声明改为编译期报错（规格自相矛盾：合法写法但永不可写）；不采纳 definite-assignment 方向 |
+| 461 | 中 | open（2026-12-20 甄别：采纳）——`>:` 目标带注解按注解解析不符抛 ValueError，无注解保持内容推断（§4.8.2 与卷首注解校验冲突，注解为准）；input()/>: EOF 形态差异保留 |
+| 462 | 中 | open（2026-12-20 甄别：部分采纳）——超 int64 字面量静默环绕改编译期报错；下划线分隔符、`5.`/`.5` 不做（现有写法可表达） |
+| 463 | 中 | open（2026-12-20 甄别：采纳）——新增 `math.div(a,b)`（int(a/b) 经 float 超 2^53 不精确）；取整与 % 恒等式对齐，SPEC 先行 |
+| 464 | 高 | open（2026-12-20 甄别：采纳）——类可定义 `__equals(other)`（`__finalize` 同族钩子），`==`/`!=`/unique/成员判断按其结果，未定义保持身份比较；容器 `==` 不改；`__hash` 与字典按值作键本轮不做；配套 #468 |
+| 465 | 中 | open（2026-12-20 甄别：部分采纳）——`unique()` 改与 `==` 一致（1 与 1.0 合并保留首次出现，§9.7.18 与 §4.2 矛盾统一到 `==`）；类型分级全序排序保留；同级对象地址序实施时核实 |
+| 466 | 中 | non-issue（按设计维持）——越界自动扩容填 0、上限 1M 为 §9.4 明文设计，负向越界抛 IndexError 不变 |
+| 467 | 中 | non-issue（按设计维持）——裸名内置优先 §7.5.7、DFS MRO §7.9.3 均明文设计；自定义异常经 throw 类实例 + 类型 catch 已满足；嵌套类前向引用有等价写法 |
+| 468 | 中 | open（2026-12-20 甄别：采纳，随 #464）——同类方法内经同类实例访问私有成员放行（编译期推断类型 + 运行期类链），跨类硬隔离维持 |
+| 469 | 中 | non-issue（按设计维持）——d.join/d.slice/同构 map、重复常量键报错、容器禁作键均为 §11/§12 明文自有接口 |
+| 470 | 高 | non-issue（按设计维持）——无同步共享 UB 为 §14.5/§14.14 明文（Go 同族声明）；竞态排查用 TSan 构建；检测器登记可选后续；"取消先于派发"子项单独核实 |
+| 471 | 中 | non-issue（按设计维持）——裸 yield 让出与 `yield expr` 生成器为 §14.9 明文 ALang 语法设计 |
+| 472 | 中 | non-issue（按设计维持）——异常展开释放/正常返回持有为 §14.13.1 明文契约，改任一对称形态都破坏现行契约 |
+| 473 | 低 | open（2026-12-20 甄别：部分采纳）——math.isInf/isNaN/isFinite、os.isAtty 别名 + sys.coroId/tid 载 SPEC + strftime 入全小写例外；push/append、ops.*、fstr 不动 |
+| 474 | 低 | open（2026-12-20 甄别：采纳）——本轮实施 strptime/mkTime、digest、codec base64/hex、uuid、random；语法类缺口现有写法可满足不做；测试框架等登记待排期 |
 | 475 | 中 | open（2026-12-20 进展盘点）：reload 追加的旧代码不回收（约 200 KB/次，SPEC 15.2 钉定限制）——按代回收的两个前置（无引用判定需逐引用面存活扫描含 JIT trace 失效回调；下标复用破坏按 code 下标键控的映射需句柄化/重映射推广）维持 open 为设计项；安全子集（回滚代释放）经评估因同样依赖下标复用机制暂无独立收益，随本单排期（见发现单进展节） |
 | 476 | 中 |tofix（2026-12-19 审计方验收不通过：孤儿值派发给普通 recv 后被取消即销毁，见 issue_525_orphan_plain_recv_cancel_loss_20261219.md）：通道改为按送达序号维护孤儿队列，`recv`/`tryRecv`/`channelSelect`/`len` 在缓冲区之前先取孤儿队列，close 后仍可接收；守卫 `tests/coroutine/test_co_channel_select_orphan_order.al` 含确定性孤儿工厂与统计多读者两段，三种调度模式通过；发现单的 ASan 单 worker 压力复验待审计方执行；阻塞子单 #525 已于 2026-12-19 修复（`ChannelDetachParked` 的 recv 分支按送达序号回填孤儿队列，见 reviews/issues/tofix_issue_525.md），本单待随子单重新送验 |
 | 477 | 中 |resolved（2026-12-19 审计方验收通过）：`sysmonActive_` 与 `mainCoro_` 改为原子成员（VM 对象在 main 栈上，故 TSan 报"stack of main thread"），切片路径一次原子读出 mainCoro_；TSan 下发现单三张用例各 10 次与 `--only coroutine` 的验收待审计方执行 |
