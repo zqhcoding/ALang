@@ -343,7 +343,15 @@ void GcCollector::DrainOnlyRound() {
   }
   const int64_t drainStart = SteadyNowMs2();
   slab_.DrainDeferredFrees();
-  DrainPendingDataReleases();
+  // Pipeline convergence: the prune's releases and the data-child releases
+  // cascade one link per pass (a released child's own destroy defers into
+  // this same sweeping window), so a single drain-only round otherwise left
+  // each garbage generation's deeper links to future rounds - the backlog
+  // between rounds scaled with the cascade depth under native-churn shapes
+  // (fs.walk entry builders). The loop converges the whole chain here; the
+  // round carries no mark-sweep verdict bookkeeping, so the multi-pass
+  // drain runs against plain deferred entries.
+  DrainPipelinesToFixpoint();
   roundAcc_.drainMs = SteadyNowMs2() - drainStart;
   slab_.ReleaseTrappedPages();
   roundAcc_.totalMs = SteadyNowMs2() - roundStart;

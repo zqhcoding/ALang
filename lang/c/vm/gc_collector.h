@@ -162,6 +162,11 @@ class GcCollector {
   // throttle that keeps VM::HandleGcThreshold's mutex off the allocation hot
   // path; the VM request path re-coalesces on top of this).
   static constexpr int64_t kGcRequestIntervalFloorMs = 100;
+  // Explicit-collect convergence bound: how many pipeline-drain passes one
+  // collect runs before leftover chain links wait for the next round. Deep
+  // data-child chains beyond the bound self-heal exactly as they did before
+  // the convergence existed.
+  static constexpr int kExplicitCollectDrainPasses = 8;
   // Timestamp of the last guarded-region round request (steady-clock ms):
   // collector-side throttle for OnAlloc's guarded trip, see above.
   std::atomic<int64_t> lastDeferredRequestMs_{0};
@@ -684,6 +689,22 @@ class GcCollector {
   bool SweepInProgress() const { return sweeping_.load(std::memory_order_acquire); }
   void BeginSweep() { sweeping_.store(true, std::memory_order_release); }
   void EndSweep();
+  // The EndSweep drain body, callable on its own: the explicit full collect
+  // converges the deferred-destroy + data-release pipelines within one call
+  // (a drained entry's cascade defers the next pipeline link, so one pass
+  // per round otherwise leaves the chain to the following rounds). The
+  // caller owns the t_endSweepDeadSet thread_local around the call.
+  void DrainDeferredDestroys();
+  // Loop both pipelines to a fixed point (bounded passes): every automatic
+  // round body and the explicit collect converge their whole deferred chain
+  // instead of advancing one link per round. The caller owns the
+  // t_endSweepDeadSet thread_local around the call (nullptr outside a
+  // mark-sweep round: no freed-member set applies).
+  void DrainPipelinesToFixpoint();
+  // The drain's active freed-member set (degrade-to-clear for slot releases
+  // naming partners the sweep freed this round). Defined in gc_destroy.cc;
+  // EndSweep and the explicit collect's convergence passes own it.
+  static thread_local const std::unordered_set<GcHeader *> *t_endSweepDeadSet;
   void DeferFree(GcHeader *h);
 
   void OnAlloc();  // Defined in gc.cc (needs full VM type)

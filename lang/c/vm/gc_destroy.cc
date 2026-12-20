@@ -56,14 +56,31 @@ void GcCollector::DeferFree(GcHeader *h) {
 // owner's rc-destroy was claim-deferred). Unrefing freed memory is the
 // dead-object bust family; the ref is moot anyway (the target's memory is
 // gone), so the release degrades to clearing the slot.
-thread_local const std::unordered_set<GcHeader *> *t_endSweepDeadSet = nullptr;
+// Definition for the collector-header declaration: EndSweep and the
+// explicit collect's convergence passes own the drained-set lifetime.
+thread_local const std::unordered_set<GcHeader *> *GcCollector::t_endSweepDeadSet = nullptr;
 
-void GcCollector::EndSweep() {
+void GcCollector::DrainPipelinesToFixpoint() {
+  for (int pass = 0; pass < kExplicitCollectDrainPasses; ++pass) {
+    DrainPendingDataReleases();
+    DrainDeferredDestroys();
+    if (pendingDataReleases_.empty() && deferredFrees_.empty()) {
+      break;
+    }
+  }
+}
+
+// Drain the deferred-destroy queue: entries whose refcount reached zero
+// inside a sweep window. Split out of EndSweep so the explicit full collect
+// can converge the pipeline within one call (a drained entry's own cascade
+// defers the next link; the sweep-phase frees land here too). The caller
+// sets t_endSweepDeadSet to the round's freed-member set first (EndSweep
+// builds it from sweepBuffer_; Collect from its toFree buffer).
+void GcCollector::DrainDeferredDestroys() {
   std::vector<DeferredFreeEntry> pending;
   {
     std::lock_guard<std::mutex> lock(deferMutex_);
     pending.swap(deferredFrees_);
-    sweeping_.store(false, std::memory_order_release);
   }
   // Drain deferred frees now that the sweep no longer iterates the
   // all-objects list. Each entry's refcount already reached zero; a pinned
@@ -79,7 +96,7 @@ void GcCollector::EndSweep() {
   // churn (thousands of both) and stalled the barrier round past the
   // sysmon's safepoint budget.
   std::unordered_set<GcHeader *> sweptSet(sweepBuffer_.begin(), sweepBuffer_.end());
-  t_endSweepDeadSet = &sweptSet;
+  GcCollector::t_endSweepDeadSet = &sweptSet;
   // Duplicate-defer suppression: the same header must never appear twice in
   // one drain (a resurrect-then-redefer sequence lands two entries; the first
   // frees the slot, the second would read poisoned memory). The deferred-
@@ -183,7 +200,14 @@ void GcCollector::EndSweep() {
     std::lock_guard<std::mutex> lock(deferMutex_);
     deferredFrees_.insert(deferredFrees_.end(), requeued.begin(), requeued.end());
   }
-  t_endSweepDeadSet = nullptr;
+  GcCollector::t_endSweepDeadSet = nullptr;
+}
+void GcCollector::EndSweep() {
+  {
+    std::lock_guard<std::mutex> lock(deferMutex_);
+    sweeping_.store(false, std::memory_order_release);
+  }
+  DrainDeferredDestroys();
   std::vector<GcHeader *> parked;
   {
     std::lock_guard<std::mutex> lock(pendingRegMutex_);
@@ -241,13 +265,13 @@ void ReleaseChildSlot(Slot &s) {
   if (type != SlotFunction && type != SlotGraph && type != SlotClass) {
     GcHeader *h = s.GcPtr();
     if (h != nullptr && !IsInterned(h) &&
-        (t_endSweepDeadSet == nullptr || t_endSweepDeadSet->find(h) == t_endSweepDeadSet->end())) {
+        (GcCollector::t_endSweepDeadSet == nullptr ||
+         GcCollector::t_endSweepDeadSet->find(h) == GcCollector::t_endSweepDeadSet->end())) {
       GcUnref(h);
     }
   }
   Slot::ReleaseAndClear(s);
 }
-
 }  // namespace
 
 void GcCollector::NoteRcDestroyFrame() {
@@ -941,8 +965,8 @@ void GcCollector::ClearDeadPartnerSlots(GcHeader *obj, const std::unordered_set<
   // installs the round set for its whole loop; the full-mode extraction
   // calls this helper directly, so install the set around the walk here and
   // restore whatever was active before.
-  const std::unordered_set<GcHeader *> *previous = t_endSweepDeadSet;
-  t_endSweepDeadSet = &dead;
+  const std::unordered_set<GcHeader *> *previous = GcCollector::t_endSweepDeadSet;
+  GcCollector::t_endSweepDeadSet = &dead;
   o->attrs.ForEach([&dead, obj](uint32_t, Slot &val) {
     const SlotType t = val.Type();
     if (t == SlotFunction || t == SlotGraph || t == SlotClass) {
@@ -963,7 +987,7 @@ void GcCollector::ClearDeadPartnerSlots(GcHeader *obj, const std::unordered_set<
       ReleaseChildSlot(v);
     }
   }
-  t_endSweepDeadSet = previous;
+  GcCollector::t_endSweepDeadSet = previous;
 }
 
 std::vector<GcHeader *> GcCollector::SnapshotPendingFinalizeRoots() {

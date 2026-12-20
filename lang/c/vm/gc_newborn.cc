@@ -42,9 +42,15 @@ void GcCollector::RegisterNewborn(GcHeader *h) {
   // exit's wrapper destructor).
   NewbornBatch().batch.push_back(NewbornRec{h, CandidateGenOf(h)});
   newbornPending_.fetch_add(1, std::memory_order_relaxed);
-  if (NewbornBatch().batch.size() > kNewbornPruneThreshold && vm_ != nullptr) {
-    // Prune rides a drain-only round: cheap, and it must not wait for a
-    // collect-level trigger since every lingering entry pins its object.
+  // Prune rides a drain-only round: cheap, and it must not wait for a
+  // collect-level trigger since every lingering entry pins its object. Fire
+  // on the OUTSTANDING VOLUME, not the TLS batch depth: the safepoint
+  // arrival splices the batch on every rotation, so a native-churn shape
+  // (the fs.walk entry builders allocate under the module-API guard) never
+  // lets the batch reach the threshold and the pending list ramps unbounded
+  // between unrelated rounds. The scheduler's request pacing bounds the
+  // request rate; the prune resets the volume.
+  if (newbornPending_.load(std::memory_order_relaxed) > kNewbornPruneThreshold && vm_ != nullptr) {
     vm_->HandleGcThreshold(true);
   }
 }

@@ -659,6 +659,16 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
           // bounded response of at most kCoroSliceTimeCheckInterval
           // instructions.
           if ((instCount & (kCoroSliceTimeCheckInterval - 1)) == 0) {
+            // GC safepoint arrival, folded into the cadence check: the drive
+            // loop tops arrive only at slice boundaries, and a slice whose
+            // wall-clock budget never fires (the production budget arms per
+            // slice; a churn loop inside one long slice) otherwise never
+            // consumes a pending barrier request - automatic rounds starved
+            // for whole scripts of native-churn shapes (fs.walk builders)
+            // and the deferred pipelines ramped unbounded. One relaxed load
+            // per window; the arrival body runs only when a request is
+            // pending.
+            MnEnterSafepointIfRequested();
             // Instruction-scoped temp-root drain, folded into the cadence check:
             // draining only REMOVES over-retaining roots, so delaying it by up
             // to kCoroSliceTimeCheckInterval-1 instructions is safe - a thrown
