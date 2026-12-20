@@ -1,9 +1,11 @@
 # Issue #543: [tsan/Linux x86_64] TSan 构建两处新发现：jit attr-store SIGSEGV（20 报告）+ reload 自身重载拒绝失效
 
 - **分类**: vm/jit × TSan（新立，#448/#453 的 Linux TSan 判据轮产出）
-- **风险**: 中（rc=139 SIGSEGV 面 + 门控失效面；TSan 构建限定）
+- **风险**: 中（rc=139 SIGSEGV 面 + 门控失效面 + 信号安全面）
 - **日期**: 2026-12-20
-- **状态**: open（取证立案；两形态均确定性复现于 TSan 构建，release 构建全绿）
+- **状态**: tofix（三形态开发方修复完成并验证，待审计方验收；修复记录见
+  `reviews/issues/tofix_issue_543.md`。发现 2 的"TSan 构建"归因已更正：守卫
+  失败与构建模式无关，任何平台任何构建均复现）
 
 ## 环境
 
@@ -12,38 +14,58 @@ Linux x86_64（gcc 12.3 / TSan 构建，`build.sh -T`，bundle b4 = `4fa5fbf49`�
 （`test_gc_upvalue_alloc_trigger`、`test_co_mn_chaos`、`test_co_park_swap_invariant`，
 sysmon getenv 预热修复 `4fa5fbf49` 后）；两张守卫暴露新发现：
 
-## 发现 1：jit attr-store 在 TSan 构建 SIGSEGV（rc=139，20 报告）
+## 发现 1：jit attr-store 在 TSan 构建 SIGSEGV（rc=139，20 报告）——已修复
 
-`tests/jit/test_jit_receiver_attr_store.al`（#518 守卫）rc=139，20 条 TSan 报告，
-形式为 **signal-unsafe call inside of a signal**：
+`tests/jit/test_jit_receiver_attr_store.al`（#518 守卫）rc=139。根因
+（崩溃转储 + addr2line 实证）：x86_64 SysV float-store 编译站点的整数实参
+寄存器错位——double 实参占 XMM0 但**不占用整数槽**，`JitStoreAttrFloat` 的
+recordedClassCodeIndex 应落 RDX、status 指针应落 RCX；实际发射把类索引放进
+RCX、status 放进 R8（后者被助手忽略）。类索引值 1 被当作 status 指针解引用，
+fault 指令 `movl $0x2,(%rax)`、fault addr=0x1（崩溃转储 fault pc=文件偏移
+0x6fa750 = JitStoreAttrFloat 类翻转守卫分支）。arm64（X2/X3）与 Win64
+（R9/[rsp+0x20]）映射正确，仅 SysV float store 分支错位。
 
-- `AlangSigSegvHandler`（main.cc:819）→ `CrashDumpBegin`（crash_dump.cc:338）→
-  `ResolveDumpDir`（crash_dump.cc:266）在 SIGSEGV 处理器内经 `std::filesystem::path`
-  构造分配内存（operator new）——TSan 判 signal-unsafe。
-- SIGSEGV 本体（139）在 TSan 构建下发生、release 构建不发生（release 该守卫 rc=0），
-  需甄别：TSan 可见性放大的真竞态（JIT attr-store 路径，#324 家族邻面）还是
-  TSan 插桩自身的行为差。崩溃处理器的分配面是既有设计（best-effort dump），
-  与本 139 的触发源是两个问题，本单先立取证。
+release 构建不触发的原因：kHotThreshold=1021 回边后开始记录、解释执行到循环
+自然退出才编译，编译出的 trace 无回边可再入（坏站点不执行）；TSan 构建解释器
+慢约 10 倍，sysmon 抢占落在记录中段使 trace 提前编译，剩余回边进入已编译码。
+坏站点本身是确定性的 ABI 错误，任何执行到该站点的构建都崩。
 
-## 发现 2：reload 自身重载拒绝在 TSan 构建失效（确定性 rc=1）
+## 发现 2：reload 自身重载拒绝失效——归因更正 + 已修复
 
-`tests/module/hotreload/test_hot_reload_basic.al`（driver 第 93 行）：
-"a body reloading its own module is rejected, got: /h..."——`cannot reload itself`
-门（moduleInitPending_ 面的检测）在 TSan 构建下未命中，reload 走了别的路径
-（返回文本以路径开头）。连续两跑确定性复现；release 构建守卫 rc=0。
-嫌疑：TSan 调度下的 moduleInitPending_ 计时差或门控读面竞态。
+`tests/module/hotreload/test_hot_reload_basic.al` 守卫 RED：driver 93 行
+selfReload 拿到的是 `reload: class 'Helper' in module 'lib' was removed`。
+**与 TSan 无关**：macOS release 二进制完全相同地失败（原始归因错误，此处更正）。
+根因：守卫夹具 `v_self_reload` 版本只含 `reload("lib")`、丢了 Helper 类，
+`377dc905d`（类删除结构门）生效后 reload 在结构检查处即被正确拒绝（符合 SPEC），
+自重载框架走查（import.cc 帧 walk）根本到不了。本会话各 release 轮均为定向
+守卫选择、未跑过该守卫，红到 TSan 轮才暴露。实现正确，修夹具：v_self_reload
+保持与 v2 相同的 Helper 结构、只追加 reload 调用，让体真正运行、走查真正拦截
+（"cannot reload itself" 文本只有框架走查能产出）。
+
+## 发现 3：崩溃处理器内分配（20 条 signal-unsafe 报告）——已修复
+
+`AlangSigSegvHandler` → `CrashDumpBegin` → `ResolveDumpDir` 在 SIGSEGV
+处理器内经 `std::filesystem::path` 构造分配（operator new）。修复：启动期
+`CrashDumpPreresolveDir()`（main 装完信号处理器后立即解析并 mkdir 到静态
+缓冲），处理器路径（CrashDumpBegin / EmitAsanReportIfAny）改读缓存目录，
+仅剩直接系统调用（mkdir/open/write）。修复后 TSan 构建下同一守卫
+signal-unsafe 报告 20 → 0。
 
 ## 复现命令
 
 ```bash
 OPENSSL_ROOT_DIR=<conda-prefix> bash build.sh -T
-output/bin/al tests/jit/test_jit_receiver_attr_store.al     # rc=139 + 20 报告
-output/bin/al tests/module/hotreload/test_hot_reload_basic.al  # rc=1 确定性
+output/bin/al tests/jit/test_jit_receiver_attr_store.al     # 修复前 rc=139 + 20 报告
+output/bin/al tests/module/hotreload/test_hot_reload_basic.al  # 修复前 rc=1（与构建模式无关）
 ```
 
-## 修复方向
+## 验证记录（Linux x86_64 TSan 构建 + macOS arm64 release，2026-12-20）
 
-1. 发现 1：先甄别 139 的触发源（TSan 构建下 jit attr-store 的真竞态取证会话）；
-   崩溃处理器内的分配面（ResolveDumpDir 的 path 构造）按 async-signal-safe 约束
-   评估预解析/固定缓冲方案。
-2. 发现 2：moduleInitPending_ 的门控读在 TSan 下的竞态甄别（原子面/锁面审读）。
+- 修复 1：float_only 变体 rc=0，AL_JITSTATS=1 显示 compileOk=1、
+  traceEntries=1（编译后的 float trace 真实执行且断言通过）；int_only rc=0；
+  全量 jit 守卫 rc=0。
+- 修复 2：夹具修正后 macOS release 与 Linux TSan 均 rc=0，自重载门真正被
+  行使（错误文本 "cannot reload itself" 只有框架走查产出），回滚断言
+  （被拒自重载后回到 v2）通过。
+- 修复 3：TSan 构建下 signal-unsafe 报告 20 → 0；AL_CRASH_DUMP_SELFTEST
+  在 macOS 与 Linux 均产出完整转储文件（缓存目录管线完好）。
