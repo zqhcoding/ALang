@@ -21,6 +21,7 @@ LangSlot MathFloor(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot MathRound(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot MathTrunc(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot MathFabs(LangModuleApi *api, LangSlot *args, int argc);
+LangSlot MathDiv(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot MathRandom(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot MathSeed(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot MathMin(LangModuleApi *api, LangSlot *args, int argc);

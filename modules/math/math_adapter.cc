@@ -273,6 +273,28 @@ LangSlot MathFabs(LangModuleApi *api, LangSlot *args, int argc) {
   return api->MakeFloat(fabs(GetNumArg(api, args, argc, 0, "fabs requires a numeric argument")));
 }
 
+// div(a, b): the exact integer quotient, truncating toward zero. Truncation
+// keeps the identity a == b * div(a, b) + a % b with the VM's C-style % (the
+// remainder takes the dividend's sign). The float round-trip int(a / b) loses
+// precision for magnitudes above 2^53 and cannot provide this.
+LangSlot MathDiv(LangModuleApi *api, LangSlot *args, int argc) {
+  if (argc != 2) {
+    api->ThrowTypedError(api, "TypeError", "div requires exactly 2 int arguments");
+    return api->MakeVoid();
+  }
+  const int64_t a = GetIntArg(api, args, argc, 0, "div requires int arguments");
+  const int64_t b = GetIntArg(api, args, argc, 1, "div requires int arguments");
+  if (b == 0) {
+    api->ThrowTypedError(api, "ZeroDivisionError", "div: division by zero");
+    return api->MakeVoid();
+  }
+  if (a == INT64_MIN && b == -1) {
+    ThrowOverflow(api, "div: quotient out of int64 range (INT64_MIN / -1)");
+    return api->MakeVoid();
+  }
+  return api->MakeInt(a / b);
+}
+
 // Per-thread mt19937 state for random()/seed(): the process-level instance
 // was an unlocked data race under M:N scheduling (UB and torn sequences),
 // and seed(n) could not hold per-thread. Each thread lazily time-seeds its

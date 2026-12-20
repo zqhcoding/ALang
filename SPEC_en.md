@@ -722,6 +722,8 @@ rem_div = 10 / 3            # true division (float): 3.333...
 chain_div = 100 / 10 / 2    # chained division: 5.0
 ```
 
+`/` is always true division (`int / int` yields a float). For an exact integer quotient use `math.div(a, b)` (see the math module section): it truncates toward zero, satisfies `a == b * div(a, b) + a % b`, and stays exact for large magnitudes - `int(a / b)` round-trips through a float and can be off by one above 2^53.
+
 #### 4.1.5 Modulo (%)
 
 ```al
@@ -9349,6 +9351,7 @@ import math
 | Basic (21) | `math.log10(x)` | `(num) -> float` | base-10 log; edge behavior matches `log` |
 | Basic (21) | `math.ceil(x)` | `(num) -> float` | ceiling (returns float) |
 | Basic (21) | `math.floor(x)` | `(num) -> float` | floor (returns float) |
+| Basic (21) | `math.div(a, b)` | `(int, int) -> int` | integer division: the quotient truncated toward zero (satisfies `a == b * div(a, b) + a % b` with `%`), exact for large magnitudes; a zero divisor raises `ZeroDivisionError`, `INT64_MIN / -1` raises `OverflowError` |
 | Basic (21) | `math.round(x)` | `(num) -> float` | round half away from zero (C `round()`, not banker's) |
 | Basic (21) | `math.trunc(x)` | `(num) -> float` | truncates the fraction toward zero |
 | Basic (21) | `math.fabs(x)` | `(num) -> float` | absolute value |
@@ -9412,6 +9415,7 @@ Signatures and return values:
 | `math.log10(x)` | `(num) -> float` | base-10 log; edge behavior matches `log` |
 | `math.ceil(x)` | `(num) -> float` | ceiling (returns float) |
 | `math.floor(x)` | `(num) -> float` | floor (returns float) |
+| `math.div(a, b)` | `(int, int) -> int` | integer division: quotient truncated toward zero, identity with `%`; a zero divisor raises `ZeroDivisionError`, `INT64_MIN / -1` raises `OverflowError` |
 | `math.round(x)` | `(num) -> float` | round half away from zero (C `round()`, not banker's) |
 | `math.trunc(x)` | `(num) -> float` | truncates the fraction toward zero |
 | `math.fabs(x)` | `(num) -> float` | absolute value |

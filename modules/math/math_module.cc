@@ -33,6 +33,7 @@ AL_API int LangModuleInit(LangModuleApi *api) {
   api->RegisterFunction(api, "round", MathRound, 1, nullptr);
   api->RegisterFunction(api, "trunc", MathTrunc, 1, nullptr);
   api->RegisterFunction(api, "fabs", MathFabs, 1, nullptr);
+  api->RegisterFunction(api, "div", MathDiv, 2, nullptr);
   api->RegisterFunction(api, "random", MathRandom, 0, nullptr);
   api->RegisterFunction(api, "seed", MathSeed, 1, nullptr);
   api->RegisterFunction(api, "min", MathMin, 2, nullptr);

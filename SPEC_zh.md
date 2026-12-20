@@ -739,6 +739,8 @@ rem_div = 10 / 3            # 真除法（浮点除法）: 3.333...
 chain_div = 100 / 10 / 2    # 链式除法: 5.0
 ```
 
+`/` 恒为真除法（`int / int` 得 float）。需要精确的整数商时使用 `math.div(a, b)`（见 math 模块一节）：它向零取整、与 `%` 满足 `a == b * div(a, b) + a % b`，且大数值保持精确——`int(a / b)` 经 float 中转，操作数超过 2^53 时结果可能差一。
+
 #### 4.1.5 模运算 (%)
 
 ```al
@@ -9450,6 +9452,7 @@ import math
 | 基础（21 个） | `math.round(x)` | `(num) -> float` | 四舍五入（**round half away from zero**，C `round()`，非 banker's） |
 | 基础（21 个） | `math.trunc(x)` | `(num) -> float` | 向零截断小数部分 |
 | 基础（21 个） | `math.fabs(x)` | `(num) -> float` | 绝对值 |
+| 基础（21 个） | `math.div(a, b)` | `(int, int) -> int` | 整数除法：返回向零取整的整数商（与 `%` 满足 `a == b * div(a, b) + a % b`），大数值保持精确；除零抛 `ZeroDivisionError`，`INT64_MIN / -1` 抛 `OverflowError` |
 | 基础（21 个） | `math.random()` | `() -> float` | 返回 `[0.0, 1.0)` 随机浮点数 |
 | 基础（21 个） | `math.min(a, b)` | `(num, num) -> int\|float` | 取两数中较小的一个；两个参数都是 `int` 时返回 `int`，混合类型或都是 `float` 时返回 `float` |
 | 基础（21 个） | `math.max(a, b)` | `(num, num) -> int\|float` | 取两数中较大的一个；类型规则与 `min` 相同 |
@@ -9513,6 +9516,7 @@ import math
 | `math.round(x)` | `(num) -> float` | 四舍五入（**round half away from zero**，C `round()`，非 banker's） |
 | `math.trunc(x)` | `(num) -> float` | 截断小数部分（向零） |
 | `math.fabs(x)` | `(num) -> float` | 绝对值 |
+| `math.div(a, b)` | `(int, int) -> int` | 整数除法：向零取整的整数商，与 `%` 满足恒等式；除零抛 `ZeroDivisionError`，`INT64_MIN / -1` 抛 `OverflowError` |
 | `math.random()` | `() -> float` | `[0.0, 1.0)` 区间内的随机浮点数 |
 | `math.min(a, b)` | `(num, num) -> int\|float` | 两个参数都是 `int` 时返回 `int`；混合类型或都是 `float` 时返回 `float` |
 | `math.max(a, b)` | `(num, num) -> int\|float` | 与 `min` 相同 |
