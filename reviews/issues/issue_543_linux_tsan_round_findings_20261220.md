@@ -69,3 +69,22 @@ output/bin/al tests/module/hotreload/test_hot_reload_basic.al  # 修复前 rc=1�
   （被拒自重载后回到 v2）通过。
 - 修复 3：TSan 构建下 signal-unsafe 报告 20 → 0；AL_CRASH_DUMP_SELFTEST
   在 macOS 与 Linux 均产出完整转储文件（缓存目录管线完好）。
+
+## 2026-12-20 发现 2 收口（macOS release 复盘，非 TSan 竞态）
+
+发现 2 的门未命中与 moduleInitPending_/TSan 无关，release 构建同样确定性失败
+（A/B：上游 HEAD `b6a76f12f` worktree 构建后复跑同守卫 rc=1，同文本）。
+
+真实根因：守卫的自重载体（`v_self_reload.al`）内容只有 `reload("lib")`，与在役
+修订结构不兼容（缺 class Helper）。#532 的类删除结构门（`377dc905d`）在体运行
+**之前**拒绝安装（CheckModuleStructureCompatible 位于 ReloadModule 入口帧扫描
+之后、体帧压栈之前），自重载检测根本没有执行机会——driver 的 CatchReload 捕到
+的是结构门报错，文本以路径开头即源于此。自重载门本身工作正常：结构兼容的自重载
+体（含 Helper + 末尾 reload("lib")）安装后体真实运行，嵌套 reload 被
+"cannot reload itself while its body is still running" 确定性拒绝（最小复现实测）。
+
+修复：`tests/module/hotreload/test_hot_reload_basic.al` 的自重载体改为与在役修订
+结构兼容（保留 Helper 形状，末尾追加 reload("lib")），场景回到门的真实路径，
+守卫转绿。上游同日以 `cb0032182` 落地了同一夹具修正（独立收敛到同一根因与修法），
+修复记录见 `reviews/issues/tofix_issue_543.md`；本会话在该修正落地后的合入树上
+复跑守卫转绿。发现 2 从本单移除，按已修归档。
