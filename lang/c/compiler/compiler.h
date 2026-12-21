@@ -261,6 +261,9 @@ struct Code {
   // one-time link, so the idempotent lazy store races benignly (aligned
   // 64-bit stores on the supported platforms).
   ssize_t finalizeMethodIndex_{-1};
+  // The same lazy per-class cache for the __equals method (see
+  // VM::ObjectEquals): -1 unresolved, -2 no method, otherwise the code index.
+  ssize_t equalsMethodIndex_{-1};
   vm::StableVector<std::string> stringPool;  // Stable string storage for Constant::value.str
   std::vector<std::string> freeVarNames;     // Free variables captured from enclosing scopes
   // Directly nested named function definitions of this code (name -> the

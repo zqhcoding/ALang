@@ -2071,7 +2071,23 @@ class VM {
   // 1 when a native-handle registration occupies the slot (the cascade's
   // inline CallFinalizer leg handles it), 2 when a method dispatch was
   // resolved into (codeIndex, module, upvalues).
-  int ResolveFinalizer(Object *obj, uint32_t attrId, ssize_t &codeIndex, Object *&module, Upvalue **&upvalues);
+  // cacheSlot names the per-class Code field that remembers the verdict
+  // (the finalizer slot by default; the __equals slot for value equality).
+  int ResolveFinalizer(Object *obj, uint32_t attrId, ssize_t &codeIndex, Object *&module, Upvalue **&upvalues,
+                       ssize_t Code::*cacheSlot = &Code::finalizeMethodIndex_);
+
+  // Value equality. Two objects are equal when they are the same instance, or
+  // when the left operand's class declares __equals and it returns true; any
+  // other pair of objects compares by identity, and every other value keeps
+  // the built-in == semantics.
+  bool ValuesEqual(const Slot &lhs, const Slot &rhs);
+  // CompareSlots with the object rule of ValuesEqual applied to == and !=.
+  bool CompareValues(const Slot &lhs, const Slot &rhs, ssize_t compareOp);
+  bool ObjectEquals(Object *lhs, Object *rhs);
+  // True when the object's class declares __equals (or an instance attribute
+  // holds a callable one); resolves the per-class cache on first use.
+  bool ObjectHasEquals(Object *obj);
+  bool ResolveEquals(Object *obj, ssize_t &codeIndex, Object *&module, Upvalue **&upvalues);
 
   // Run a function to completion as a fresh child coroutine and return its
   // result. Unlike CallFunctionAndReturn (which executes on the caller's

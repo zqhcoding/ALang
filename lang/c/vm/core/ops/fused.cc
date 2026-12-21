@@ -644,11 +644,11 @@ void VM::InstBinaryDivConstInt(ssize_t offset) {
     } else {                                                                                                   \
       switch (compareOp) {                                                                                     \
         case OpId_Equal: {                                                                                     \
-          res = lhs == rhs;                                                                                    \
+          res = ValuesEqual(lhs, rhs);                                                                         \
           break;                                                                                               \
         }                                                                                                      \
         case OpId_NotEqual: {                                                                                  \
-          res = lhs != rhs;                                                                                    \
+          res = !ValuesEqual(lhs, rhs);                                                                        \
           break;                                                                                               \
         }                                                                                                      \
         case OpId_GreaterThan: {                                                                               \
@@ -1572,7 +1572,7 @@ void __attribute__((always_inline)) VM::InstCompareLocalLocalJumpFalse(ssize_t o
                     GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
-  bool res = CompareSlots(lhs, rhs, compareOp);
+  bool res = CompareValues(lhs, rhs, compareOp);
 
   if (!res) {
     // Same claimed-dispatch exemption as InstCompareLocalConstJumpFalse.

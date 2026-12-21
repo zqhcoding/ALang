@@ -2508,7 +2508,8 @@ const Slot *VM::FindAttrForCall(Object *obj, uint32_t attrId) {
   return nullptr;
 }
 
-int VM::ResolveFinalizer(Object *obj, uint32_t attrId, ssize_t &codeIndex, Object *&module, Upvalue **&upvalues) {
+int VM::ResolveFinalizer(Object *obj, uint32_t attrId, ssize_t &codeIndex, Object *&module, Upvalue **&upvalues,
+                         ssize_t Code::*cacheSlot) {
   // Dynamic attribute override: a closure (or a native-handle registration)
   // assigned to the instance at runtime.
   auto *dynAttr = obj->attrs.Find(attrId);
@@ -2533,7 +2534,7 @@ int VM::ResolveFinalizer(Object *obj, uint32_t attrId, ssize_t &codeIndex, Objec
   // one dynamic-attrs Find - exactly the pre-pipeline CallFinalizer cost.
   if (obj->classCodeIndex != 0 && obj->classCodeIndex < codes_.size()) {
     auto &classCode = codes_[obj->classCodeIndex];
-    ssize_t cached = classCode.finalizeMethodIndex_;
+    ssize_t cached = classCode.*cacheSlot;
     if (cached == -2) {
       return 0;
     }
@@ -2547,7 +2548,7 @@ int VM::ResolveFinalizer(Object *obj, uint32_t attrId, ssize_t &codeIndex, Objec
         CallableExt *c = flatSlot.GetCallable();
         if (c != nullptr && c->codeIndex >= 0 && static_cast<size_t>(c->codeIndex) < codes_.size()) {
           if (cached == -1) {
-            classCode.finalizeMethodIndex_ = c->codeIndex;
+            classCode.*cacheSlot = c->codeIndex;
           }
           codeIndex = c->codeIndex;
           module = static_cast<Object *>(c->module);
@@ -2563,9 +2564,9 @@ int VM::ResolveFinalizer(Object *obj, uint32_t attrId, ssize_t &codeIndex, Objec
       auto *methodVal = classCode.methodTableFlat.Find(attrId);
       if (methodVal != nullptr && *methodVal < codes_.size() && codes_[*methodVal].type == CodeFunction) {
         cached = static_cast<ssize_t>(*methodVal);
-        classCode.finalizeMethodIndex_ = cached;
+        classCode.*cacheSlot = cached;
       } else {
-        classCode.finalizeMethodIndex_ = -2;
+        classCode.*cacheSlot = -2;
         return 0;
       }
     }
@@ -2588,6 +2589,76 @@ int VM::ResolveFinalizer(Object *obj, uint32_t attrId, ssize_t &codeIndex, Objec
     return 2;
   }
   return 0;
+}
+
+bool VM::ResolveEquals(Object *obj, ssize_t &codeIndex, Object *&module, Upvalue **&upvalues) {
+  return ResolveFinalizer(obj, InternName("__equals"), codeIndex, module, upvalues, &Code::equalsMethodIndex_) == 2;
+}
+
+bool VM::ObjectHasEquals(Object *obj) {
+  if (obj->classCodeIndex == 0 || obj->classCodeIndex >= codes_.size()) {
+    return false;
+  }
+  if (codes_[obj->classCodeIndex].equalsMethodIndex_ == -2) {
+    return false;
+  }
+  ssize_t codeIndex = -1;
+  Object *module = nullptr;
+  Upvalue **upvalues = nullptr;
+  return ResolveEquals(obj, codeIndex, module, upvalues);
+}
+
+bool VM::ObjectEquals(Object *lhs, Object *rhs) {
+  if (lhs == rhs) {
+    return true;
+  }
+  if (lhs->classCodeIndex == 0 || lhs->classCodeIndex >= codes_.size()) {
+    return false;
+  }
+  // Classes without __equals answer by identity after one load of the cache.
+  if (codes_[lhs->classCodeIndex].equalsMethodIndex_ == -2) {
+    return false;
+  }
+  ssize_t codeIndex = -1;
+  Object *module = nullptr;
+  Upvalue **upvalues = nullptr;
+  if (!ResolveEquals(lhs, codeIndex, module, upvalues)) {
+    return false;
+  }
+  // A class-declared method receives the left operand as self, exactly like
+  // the inline method dispatch binds it; a closure stored on the instance
+  // receives it only when its first parameter is named this.
+  std::vector<Slot> callArgs;
+  if (codeIndex >= 0 && static_cast<size_t>(codeIndex) < codes_.size()) {
+    const auto &methodCode = codes_[static_cast<size_t>(codeIndex)];
+    if (methodCode.parentClassCodeIndex != 0 || (!methodCode.argNames.empty() && methodCode.argNames[0] == "this")) {
+      callArgs.push_back(Slot::MakeObject(lhs));
+    }
+  }
+  callArgs.push_back(Slot::MakeObject(rhs));
+  Slot result = CallFunctionAndReturn(static_cast<size_t>(codeIndex), module, upvalues, callArgs, Slot());
+  // A non-bool result includes the void a yielded callee leaves behind: the
+  // comparison cannot wait for it.
+  if (result.Type() != SlotBool) {
+    throw TypeError(std::string("__equals must return a bool, got ") + GetSlotTypeStr(result), GetCurrentFileName(),
+                    GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+  return result.GetBool();
+}
+
+bool VM::ValuesEqual(const Slot &lhs, const Slot &rhs) {
+  if (lhs.Type() == SlotObject && rhs.Type() == SlotObject) {
+    return ObjectEquals(static_cast<Object *>(lhs.GetPtr()), static_cast<Object *>(rhs.GetPtr()));
+  }
+  return lhs == rhs;
+}
+
+bool VM::CompareValues(const Slot &lhs, const Slot &rhs, ssize_t compareOp) {
+  if ((compareOp == OpId_Equal || compareOp == OpId_NotEqual) && lhs.Type() == SlotObject && rhs.Type() == SlotObject) {
+    const bool equal = ObjectEquals(static_cast<Object *>(lhs.GetPtr()), static_cast<Object *>(rhs.GetPtr()));
+    return compareOp == OpId_Equal ? equal : !equal;
+  }
+  return CompareSlots(lhs, rhs, compareOp);
 }
 
 // Resolve the per-instance method closure that carries captured upvalues.

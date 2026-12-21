@@ -794,6 +794,8 @@ Note: `&&` and `||` are two separate precedence levels; `&&` binds tighter than 
 
 > `and`/`or` are not ALang operators: writing `a and b` produces a compile error that points to the right operator, `'and' is not an operator; use '&&'` (and `or` likewise points to `||`). The unary `not` is a keyword operator; this asymmetry is intentional.
 
+Equality of class instances: when both operands of `==` or `!=` are class instances, two references to the same instance are equal and no method runs. When the left operand's class defines an `__equals(other)` method, `==` calls it with the right operand as the argument and the method's answer is the result; `!=` negates it. When the left operand's class defines no `__equals`, the comparison is by identity and the right operand's method is never called. `__equals` must return a `bool`; any other answer (including the `void` left behind by a yield) raises `TypeError`, and an exception thrown by the method propagates unchanged. `==` between containers keeps its rules, and dict and set keys still distinguish instances by identity.
+
 ### 4.3 Bitwise Operators
 
 #### 4.3.1 Bitwise AND (&)
@@ -3810,6 +3812,7 @@ Rules:
 - Compile-time rule: a receiver spelled `this`/`self` (or the implicit bare name) is accepted. A receiver with no static type information (an unannotated variable, a call result, ...) is accepted too and the runtime check decides. A parameter annotated with a class that provably is neither the current class nor derived from it is a compile error
 - `obj._attr` and `obj._method()` from outside every class (module top-level code, a function that belongs to no class) are compile errors; through reflection (`hasattr`, `getattr`, `dir`, ...) private members stay hidden from outside the class
 - `_`-prefixed identifiers still follow the naming rules; they only carry access restrictions
+- `__equals` is a conventional method name: once a class defines `__equals(other)`, `==` between its instances compares through it, see §4.2
 
 ### 7.11 Native Classes
 
@@ -4978,7 +4981,7 @@ arr = [[1, 2], [3, 4], [5]]
 
 #### 9.7.18 unique
 
-Removes duplicate elements, preserves the order of first occurrences, and returns a new list. Equality follows the scalar `==` of §4.2: numeric comparison promotes across int and float, so `1` and `1.0` merge and the first-seen spelling survives, while cross-tag comparisons stay independent (`2` and `"2"` do not merge) and object elements compare by instance identity. Elements must be hashable value types; containers raise `TypeError` (same as `set.add`). Note that `set` membership keeps its type-distinct semantics (§10.1/§11.1) - `unique` deliberately follows `==` instead.
+Removes duplicate elements, preserves the order of first occurrences, and returns a new list. Equality follows the scalar `==` of §4.2: numeric comparison promotes across int and float, so `1` and `1.0` merge and the first-seen spelling survives, while cross-tag comparisons stay independent (`2` and `"2"` do not merge) and object elements compare by instance identity, except instances of a class that defines `__equals`, which compare through that method (§4.2). A list holding such an instance is deduplicated by comparing each element with the ones kept so far, keeping the first element of every equal group; other lists use a hash set. `contains()`, `index()`, `count()` and `remove()` compare elements with the same rules as `==`. Elements must be hashable value types; containers raise `TypeError` (same as `set.add`). Note that `set` membership keeps its type-distinct semantics (§10.1/§11.1) - `unique` deliberately follows `==` instead.
 
 ```al
 arr = [1, 2, 2, 3, 3, 4]

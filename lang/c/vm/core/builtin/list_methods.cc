@@ -194,7 +194,7 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
                       elements[i].GetString()->data == args[0].GetString()->data));
             break;
           case SlotObject:
-            match = elements[i].GetPtr() == args[0].GetPtr();
+            match = ValuesEqual(elements[i], args[0]);
             break;
           default:
             break;
@@ -240,7 +240,7 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
                       elem.GetString()->data == args[0].GetString()->data));
             break;
           case SlotObject:
-            found = elem.GetPtr() == args[0].GetPtr();
+            found = ValuesEqual(elem, args[0]);
             break;
           default:
             break;
@@ -278,7 +278,7 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
                       elements[i].GetString()->data == args[0].GetString()->data));
             break;
           case SlotObject:
-            match = elements[i].GetPtr() == args[0].GetPtr();
+            match = ValuesEqual(elements[i], args[0]);
             break;
           default:
             break;
@@ -318,7 +318,7 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
                       elem.GetString()->data == args[0].GetString()->data));
             break;
           case SlotObject:
-            match = elem.GetPtr() == args[0].GetPtr();
+            match = ValuesEqual(elem, args[0]);
             break;
           default:
             break;
@@ -630,6 +630,16 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
     newObj->SetListData(newData);
     newData->intMode = false;
 
+    // An element whose class declares __equals compares through it, and a
+    // hash cannot stand in for a user-defined equality: such lists dedupe
+    // by comparing each element with the ones kept so far.
+    bool usesEquals = false;
+    for (const auto &elem : elements) {
+      if (elem.Type() == SlotObject && ObjectHasEquals(static_cast<Object *>(elem.GetPtr()))) {
+        usesEquals = true;
+        break;
+      }
+    }
     for (size_t uniqIdx = 0; uniqIdx < elements.size(); ++uniqIdx) {
       NotifyContainerRead(arr, Slot::Int(static_cast<ssize_t>(uniqIdx)));
       auto &elem = elements[uniqIdx];
@@ -640,7 +650,18 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
             std::string(GetSlotTypeStr(elem)),
           GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
-      if (!seen.Contains(elem)) {
+      if (usesEquals) {
+        bool duplicate = false;
+        for (const auto &kept : newData->elements) {
+          if (ValuesEqual(elem, kept)) {
+            duplicate = true;
+            break;
+          }
+        }
+        if (!duplicate) {
+          newData->elements.emplace_back(elem);
+        }
+      } else if (!seen.Contains(elem)) {
         seen.Insert(elem);
         newData->elements.emplace_back(elem);
       }

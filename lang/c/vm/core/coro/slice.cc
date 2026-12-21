@@ -1115,7 +1115,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
                 TrThrow(NameError("variable '" + LocalSyms()[bIdx] + "' used before initialization.",
                                   GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen()));
               }
-              bool res = CompareSlots(lhs, rhs, compareOp);
+              bool res = CompareValues(lhs, rhs, compareOp);
               if (!res) {
                 e->frame_->pc = jumpTarget;
                 e->AnchorIP();

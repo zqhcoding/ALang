@@ -621,11 +621,11 @@ void VM::InstCompare(ssize_t offset) {
   try {
     switch (offset) {
       case OpId_Equal: {
-        res = lhs == rhs;
+        res = ValuesEqual(lhs, rhs);
         break;
       }
       case OpId_NotEqual: {
-        res = lhs != rhs;
+        res = !ValuesEqual(lhs, rhs);
         break;
       }
       case OpId_GreaterThan: {
