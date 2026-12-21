@@ -2435,7 +2435,7 @@ Native module functions (`module.func(...)`) do not support keyword arguments by
 - A parameter that is not provided is passed as `void` in its slot, and the native function detects the absence through `LANG_SLOT_VOID`
 - An unknown name, a duplicate binding (a positional argument and a keyword argument hitting the same parameter), or too many positional arguments all fail at runtime
 - Using a keyword argument on a native function that has no registered parameter names reports `native functions do not support keyword arguments`
-- A native function called with keyword arguments may yield its coroutine through a park (`CoroBlockWithCleanup`, for example for network I/O). After the coroutine resumes, the instruction is dispatched again and behaves like a positional call
+- A native function called with keyword arguments may yield its coroutine through a park (the coroutine table's `Park`, for example for network I/O). After the coroutine resumes, the instruction is dispatched again and behaves like a positional call
 
 ### 6.4 Recursive Functions
 
@@ -7006,7 +7006,7 @@ The standard library's blocking functions (network, files, processes, sleep, etc
 | Main coroutine (top-level code) | Cooperative blocking: the main coroutine suspends while the event loop keeps running (timers, network I/O, other coroutines all proceed); this coroutine resumes automatically when the I/O completes or times out. Effectively synchronous blocking, but the rest of the program never freezes |
 | Inside a `co` coroutine | Suspend and yield: the calling coroutine suspends and the scheduler runs other coroutines; it resumes automatically when the I/O completes |
 
-Both contexts share one underlying path (`CoroBlockWithCleanup` parks the caller's frame + an event-loop completion callback `CoroUnblock` resumes it), so semantic consistency is guaranteed by the runtime: any blocking call that works inside a `co` also completes correctly in the main coroutine, and vice versa.
+Both contexts share one underlying path (the coroutine table's `Park` parks the caller's frame + an event-loop completion callback `Wake` resumes it), so semantic consistency is guaranteed by the runtime: any blocking call that works inside a `co` also completes correctly in the main coroutine, and vice versa.
 
 Mode annotation. Each module's function-overview table marks every function in a "mode" column (the annotation convention is defined in §16.1):
 
@@ -8353,7 +8353,7 @@ m = r.search("USER@EXAMPLE")
 
 ### 16.3 The socket Module (TCP/UDP/DNS)
 
-The `socket` module provides cross-platform coroutine-asynchronous I/O (Linux/macOS/Windows) built on `lang::EventLoop` (epoll/kqueue/WSAPoll). All blocking I/O is non-blocking via `LANG_LOOP_FD` watch handles plus coroutine parks (`CoroBlockWithCleanup`). The client functions (`dnsResolve`/`tcpConnect`/`tcpRecv`/`tcpRecvBytes`/`tcpAccept`/`udpRecvFrom`) are dual-mode: called from the main coroutine (top-level code) they block cooperatively to completion (or throw on timeout); inside `co` they suspend the coroutine and resume automatically on completion. `tcpListen`/`tcpSend`/`tcpClose`/`udpBind`/`udpSendTo`/`udpClose` are synchronous, callable from any context.
+The `socket` module provides cross-platform coroutine-asynchronous I/O (Linux/macOS/Windows) built on `lang::EventLoop` (epoll/kqueue/WSAPoll). All blocking I/O is non-blocking via `LANG_LOOP_FD` watch handles plus coroutine parks (the coroutine table's `Park`). The client functions (`dnsResolve`/`tcpConnect`/`tcpRecv`/`tcpRecvBytes`/`tcpAccept`/`udpRecvFrom`) are dual-mode: called from the main coroutine (top-level code) they block cooperatively to completion (or throw on timeout); inside `co` they suspend the coroutine and resume automatically on completion. `tcpListen`/`tcpSend`/`tcpClose`/`udpBind`/`udpSendTo`/`udpClose` are synchronous, callable from any context.
 
 Import:
 ```al
@@ -14249,7 +14249,7 @@ Re-entrancy safety during callbacks: `debugPaused_ = true` is set during the cal
 
 ### 16.16 The signal Module (Signal Events)
 
-The module provides coroutine-friendly asynchronous signal waiting. POSIX/macOS/Linux implement it via `sigaction(SA_RESTART)`, a self-pipe, and a daemon watcher thread; Windows implements it via `SetConsoleCtrlHandler` (`SIGINT`→`CTRL_C_EVENT`, `SIGBREAK`→`CTRL_BREAK_EVENT`), with `SIGWINCH` as a Windows-synthesized signal: when a module registers a resize callback, the VM event loop enables `ENABLE_WINDOW_INPUT` on the console input source and intercepts `WINDOW_BUFFER_SIZE_EVENT` each polling round (both the stdin path and the event-loop polling path consume the record and forward it to the registered callback), feeding the same pending/delivery mechanism. On signal arrival the watcher thread does exactly two things: it sets the per-signal pending atomic flag and posts the delivery callback to the VM event-loop thread. All waiter-list operations and `CoroUnblock` happen only on the VM thread.
+The module provides coroutine-friendly asynchronous signal waiting. POSIX/macOS/Linux implement it via `sigaction(SA_RESTART)`, a self-pipe, and a daemon watcher thread; Windows implements it via `SetConsoleCtrlHandler` (`SIGINT`→`CTRL_C_EVENT`, `SIGBREAK`→`CTRL_BREAK_EVENT`), with `SIGWINCH` as a Windows-synthesized signal: when a module registers a resize callback, the VM event loop enables `ENABLE_WINDOW_INPUT` on the console input source and intercepts `WINDOW_BUFFER_SIZE_EVENT` each polling round (both the stdin path and the event-loop polling path consume the record and forward it to the registered callback), feeding the same pending/delivery mechanism. On signal arrival the watcher thread does exactly two things: it sets the per-signal pending atomic flag and posts the delivery callback to the VM event-loop thread. All waiter-list operations and wakes happen only on the VM thread.
 
 ##### Functions
 
@@ -15373,14 +15373,14 @@ Typical scenarios:
 | A ConPTY pipe's `ReadFile` blocking | `NtWaitForSingleObject` (Windows) | the ConPTY parser mid-conversion |
 | A VT-input `ReadFile` blocking | `NtWaitForSingleObject` (Windows) | a signal-only record with no character bytes |
 | `epoll_wait`/`kevent` blocking | `epoll_wait` / `kevent` (POSIX) | normal I/O waits (not a hang; the watchdog timeout must exceed the longest normal wait) |
-| A native module blocking | `read`/`recv`/`connect` etc. | a blocking native call that never parks via `CoroBlockWithCleanup` |
+| A native module blocking | `read`/`recv`/`connect` etc. | a blocking native call that never parks via the coroutine table's `Park` |
 
 False-positive protection:
 
 - The default 30-second timeout — normal I/O waits (50ms WSAPoll polls, event-loop iterations) are far shorter
 - The heartbeat-stall detection skips while the VM thread resides in a blocking pump — an armed watcher (an interactive stdin wait) may legitimately exceed any timeout; hangs inside a pump residence are the quiescent-pump detection's job, and that detection requires no registered wakeup at the pump entry, which an armed wait violates
 - The quiescent-pump detection keys on coroutine zero-progress duration — in normal operation any wait with watchers/timers assembled or coroutines rotating is not quiescent; only the pure standstill of "no runnable coroutine and no registered wakeup at the pump entry" triggers (`tests/watchdog/test_watchdog_hang_channel_deadlock.al` pins that contract; `test_watchdog_default_no_false_alarm.al` covers timer-driven `time.sleep` not triggering; the thread pool's in-flight tasks carry the completion-probe timer keeping `os.system`/`os.sleep` pool waits non-quiescent; `tests/watchdog/test_watchdog_pool_wait_kill.al` covers a timeout child surviving)
-- The heartbeat updates on every `RunCoroUntilDone` iteration — the VM thread blocking in one long native call past the threshold may false-positive the heartbeat: such operations should park through `CoroBlockWithCleanup`, raise `AL_VM_WATCHDOG_TIMEOUT`, or disable detection with `AL_VM_WATCHDOG=off`
+- The heartbeat updates on every `RunCoroUntilDone` iteration — the VM thread blocking in one long native call past the threshold may false-positive the heartbeat: such operations should park through the coroutine table's `Park`, raise `AL_VM_WATCHDOG_TIMEOUT`, or disable detection with `AL_VM_WATCHDOG=off`
 - `time.sleep()` registers a future one-shot timer — an unexpired timer is not stale, so the stale-timer detection does not false-positive; only a timer overdue and still unfiring (a lost wakeup) counts as a hang
 
 Internal forensics switches (a non-public contract): the following environment variables serve memory/scheduling forensics and are not expanded here; their behavior may change between versions, such as `AL_FRAME_LEAK_SCAN`, `AL_GC_CENSUS` (and `_DEBUG`), `AL_GC_FAULTINJ_PHANTOM_EDGES`, `AL_GC_SWEEP_DEBUG`, `AL_SLAB_FREELIST_SCAN`, `AL_SLAB_THREAD_TRACE`, `AL_VM_STRAGGLER_SIM_COUNT`. Consult the sources (`memdbg.h`, `gc*.cc`, `scheduler.cc`) before use.
@@ -16641,8 +16641,8 @@ ALang supports cooperative concurrency through the `co`/`yield` keywords and an 
 - Coroutine creation: a `co` expression creates a HeapFrame (a GC-managed independent call stack, preallocating 32 frames)
 - The scheduling policy: the VM slices coroutine execution on a 2ms wall-clock budget (`kCoroSliceTimeBudgetMs`, see §14.3), with `RunCoroUntilDone` round-robining `readyQueue_`; under M:N the SysMon service thread handles timeout preemption and reclaim (see §19.3.1)
 - The 5 coroutine states (via `.state`): `ready` / `running` / `suspended` (slice exhaustion or `yield`) / `waiting` (I/O or `waitGroup.wait()`) / `done`
-- Blocking I/O: native modules park the coroutine via `CoroBlockWithCleanup(api, ctx, nullptr)` (setting `CORO_WAITING` + a resume PC) and the I/O's readiness restores it via `CoroUnblock(api, hf, ctx)` to `CORO_READY` and re-queueing. `CoroUnblock` returns the delivery result: `0` delivered; `1` refused (the coroutine is not in `CORO_WAITING`, or its parked native wait context does not match `ctx` — e.g. the coroutine is blocked on a cooperative stdout wait inside an outer call's callback). A refused wakeup must not be lost: the originating module must re-deliver (e.g. the HTTP streaming callback) or drop it once that operation has definitively ended
-- Nested blocking is forbidden: a coroutine has exactly one wait slot (`retryPc` + `coroNativeContext`). An ALang callback executing nested inside a native call (e.g. `http.post`'s `chunkCb`, running on the caller's stack via `CallFunctionAndReturn`) that blocks again would overwrite the outer call's parked wait, re-dispatching on resume with the wrong PC/context (presenting as stack underflow, a coroutine fault, or a dangling wakeup writing a freed frame). Therefore coroutine parks (`CoroBlockWithCleanup`/`CoroBlockWithAbandon`) throw `RuntimeError` in nested contexts, and cooperative stdout writes degrade to synchronous waits there (no park, no wait-slot overwrite)
+- Blocking I/O: native modules park the coroutine via the coroutine table's `Park` (setting `CORO_WAITING` + a resume PC; `LangParkOpts` in §22's domain tables) and the I/O's readiness restores it via `Wake` to `CORO_READY` and re-queueing. `Wake` reports the delivery result through `delivered`: `LANG_WAKE_DELIVERED`; `LANG_WAKE_REJECTED` (the coroutine is not in `CORO_WAITING`, or its parked native wait context does not match `ioContext` — e.g. the coroutine is blocked on a cooperative stdout wait inside an outer call's callback). A refused wakeup must not be lost: the originating module must re-deliver (e.g. the HTTP streaming callback) or drop it once that operation has definitively ended
+- Nested blocking is forbidden: a coroutine has exactly one wait slot (`retryPc` + `coroNativeContext`). An ALang callback executing nested inside a native call (e.g. `http.post`'s `chunkCb`, running on the caller's stack via `CallFunctionAndReturn`) that blocks again would overwrite the outer call's parked wait, re-dispatching on resume with the wrong PC/context (presenting as stack underflow, a coroutine fault, or a dangling wakeup writing a freed frame). Therefore a coroutine park raises a catchable `RuntimeError` and reports `LANG_EXCEPTION_PENDING` in nested contexts, and cooperative stdout writes degrade to synchronous waits there (no park, no wait-slot overwrite)
 - The event loop: the VM maintains a `lang::EventLoop` (self-hosted epoll/kqueue/WSAPoll) managing stdin, timers, fd watchers, and posted completion events. When all coroutines are `waiting`, the scheduler calls `RunEventLoop` to pump
 - Exception propagation: an uncaught exception inside a coroutine stores into `coroExceptionValue_`, rethrown on `.result` access as `RuntimeError("unhandled exception in coroutine: " + msg)` (preserving the original class name), catchable by an outer `try/catch`
 - Inter-coroutine communication: shared module-level globals (the main module's vars sync into the coroutine root frame before each slice). Note that read-modify-write compounds are not atomic and concurrent writes may lose increments (see §14.5)
@@ -16655,7 +16655,7 @@ The ALang VM's main thread is single-threaded: bytecode interpretation, JIT comp
 Native modules and threads:
 - Native modules may run blocking I/O in the background via the `BlockingWorkQueue` (4 background worker threads) (e.g. `socket.tcpRecv`, `fs.readFile`, `pty.read`)
 - `CoroCompletionHub::PostCompletion` posts completion callbacks back to the VM thread through the loop table's `Post` entry — that entry is thread-safe and callable from any thread
-- `CoroUnblock` is thread-safe by implementation (a state CAS + lock-protected field publication), callable from any thread; but modules must not cache coroutine frame pointers across park lifetimes — the frame may free after the coroutine completes and sweeps. Close-style paths (e.g. `socket.tcpClose` waking a recv parked on the same connection) use `CoroUnblockByContext(api, ctx)`: it scans the parked registry (`CoroBlockWithCleanup` registers and GcRef-pins the frame at park time) for parked coroutines matching `ctx` and wakes them, never touching the module's in-memory frame pointer
+- `Wake` is thread-safe by implementation (a state CAS + lock-protected field publication), callable from any thread; but modules must not cache coroutine frame pointers across park lifetimes — the frame may free after the coroutine completes and sweeps. Close-style paths (e.g. `socket.tcpClose` waking a recv parked on the same connection) use the frame-free `Wake` (`opts->frame == nullptr`): it scans the parked registry (`Park` registers and GcRef-pins the frame at park time) for parked coroutines matching `ioContext` and wakes them, never touching the module's in-memory frame pointer
 - The native module's other APIs (`MakeInt`/`MakeString`/`Set` etc.) are not callable from non-VM threads
 
 Data races:
@@ -16691,14 +16691,14 @@ Native modules talk to the VM through the C API, version `LANG_MODULE_API_VERSIO
 
 Call context: the struct has no public data fields. A module reaches the context of the running native call through functions: `Receiver(api)` is the object the call is invoked on, `Module(api)` is the module namespace, `Frame(api)` in the coroutine table is the HeapFrame of the current coroutine (`nullptr` outside a coroutine context), and `ResumeContext(api)` is the context pointer the VM hands to the call when it resumes a parked native function (`nullptr` on the first call). These values change with every native call; under the parallel runtime each thread works with its own copy of the API struct.
 
-Domain tables: besides the core table there are four domain tables, `LangCoroApi` (8 entries), `LangDebugApi` (13 entries), `LangVmApi` (12 entries) and `LangLoopApi` (5 entries). Each table starts with `structSize`, the number of bytes of the table the VM filled in. A module gets a table with `api->Coro(api)`, `api->Debug(api)`, `api->Vm(api)` or `api->Loop(api)`, and the entries of a table still take `api` as their first parameter:
+Domain tables: besides the core table there are four domain tables, `LangCoroApi` (6 entries), `LangDebugApi` (13 entries), `LangVmApi` (12 entries) and `LangLoopApi` (5 entries). Each table starts with `structSize`, the number of bytes of the table the VM filled in. A module gets a table with `api->Coro(api)`, `api->Debug(api)`, `api->Vm(api)` or `api->Loop(api)`, and the entries of a table still take `api` as their first parameter:
 
 | Table | Entries | Purpose |
 |---|---|---|
 | `LangCoroApi` | `Frame` / `ResumeContext` / `SetResumeContext` | the HeapFrame of the current coroutine; the resume context carried by the current call; replacing it. A native function that handled a resume and parks again in the same invocation clears it to `nullptr` first, otherwise the park entries treat the call as the resume of the earlier wait |
-| `LangCoroApi` | `CoroBlockWithCleanup` / `CoroBlockWithAbandon` | park the coroutine awaiting I/O (`cleanup` may be `nullptr` for a borrowed context); park with cleanup and abandon callbacks (safely giving up the native wait on cancellation) |
-| `LangCoroApi` | `CoroUnblock` / `CoroUnblockByContext` | resume on I/O completion; wake by wait context, holding no frame pointer |
-| `LangCoroApi` | `CancelStagedNativeWake` | before freeing a wait context, drop the staged wake matching (coroutine frame, context) |
+| `LangCoroApi` | `Park` | park the coroutine awaiting I/O: `LangParkOpts` (`ioContext`, the release callbacks `cleanup` and `abandon`, both nullable), `LANG_OK` + `resumed` reports `LANG_PARKED` (yielded - save state and return promptly) or `LANG_RESUMED` (the wait completed; the context comes back through `ResumeContext`); a park inside a nested native call raises a catchable `RuntimeError` and reports `LANG_EXCEPTION_PENDING`. `cleanup` runs when VM teardown reaches a still-parked coroutine, `abandon` when the coroutine was cancelled (revoking the module's wake sources); both receive the `api` captured at Park time and a `LangParkInfo` |
+| `LangCoroApi` | `Wake` | resume on I/O completion: a non-null `frame` wakes that one coroutine (`LANG_WAKE_DELIVERED` / `LANG_WAKE_REJECTED` - a rejected wakeup must be re-delivered or dropped), a null `frame` wakes every coroutine parked on `ioContext`, holding no frame pointer |
+| `LangCoroApi` | `CancelWake` | before freeing a wait context, drop the staged wake matching (coroutine frame, context) |
 | `LangDebugApi` | `SetTraceHook` | install or clear the `sys.setTrace` callback (the `frame`/`event`/`arg` triple) |
 | `LangDebugApi` | `SetBreakPoint` / `ClearBreakPoint` / `ClearAllBreakPoints` / `GetBreakPointCount` / `GetBreakPointAt` / `GetFrameDepth` / `GetPausedFrameDepth` / `GetFrameInfo` / `EvalInFrame` / `SetDebugStepMode` / `SetDebugCallback` / `GetDebugCallback` | breakpoints, stepping, frame info, expression evaluation (details in §16.15's debug module) |
 | `LangVmApi` | `GetScriptArgv` / `GetScriptOpts` / `GetEntryDirectory` / `GetLoadedModules` | the `sys.argv` list, the `sys.opts` dict, the entry directory of the script and the names of the loaded modules |
@@ -16740,7 +16740,7 @@ AL_API int LangModuleInit(LangModuleApi *api) {
 
 The VM calls `LangModuleInit` once when the module is imported. The module lists its exposed functions in a `LangFunctionReg` table that ends with an empty name and registers them with one `RegisterFunctions` call.
 
-> Error-channel contract: modules report failures with `RaiseError` and return normally, and the VM raises the equivalent typed exception at the native-call boundary within its own frames — no C++ exception crosses the module boundary, so a module may build with a compiler family and standard-library ABI different from the VM's. The pending slot is per-call: cleared before each native call and consumed at call completion; it cannot combine with a coroutine park (`CoroBlockWithCleanup`: a parked call discards the pending slot, and the re-dispatched call reports again).
+> Error-channel contract: modules report failures with `RaiseError` and return normally, and the VM raises the equivalent typed exception at the native-call boundary within its own frames — no C++ exception crosses the module boundary, so a module may build with a compiler family and standard-library ABI different from the VM's. The pending slot is per-call: cleared before each native call and consumed at call completion; it cannot combine with a coroutine park (the coroutine table's `Park`: a parked call discards the pending slot, and the re-dispatched call reports again).
 >
 > The module ABI layout contract: `LangModuleApi` and every domain table start with `structSize` (in `LangModuleApi` it is the first member, followed by `version`), holding the number of bytes of the structure the VM filled in. A module built against a newer header compares `api->structSize` with `sizeof(LangModuleApi)` in `LangModuleInit`, and likewise for a domain table; when the VM's structure is shorter the module refuses to load instead of reading members the VM never set. The core table stays frozen: new capability is expressed with flags and length-prefixed option structs first, then by appending entries at the end of a domain table, never by adding an entry to the core table. The `LangSlot` layout is defined in the same header and a module compiles against that header.
 
@@ -16992,7 +16992,7 @@ LangSlot parsed = api->Call(api, fn, args, argc);
 
 Spawning a child coroutine: `Spawn(api, func, args, argc, onCompleteCtx, onComplete)` starts `func` on the parallel scheduler. The completion callback fires exactly once (at CORO_DONE); its first parameter is the api clone of the thread that ran the final slice (safe to call api entries from inside the callback), and the result slot is a borrow of the callback's own scope; `faulted` is true when the coroutine ended with an uncaught exception (the result slot must not be used as a value). A negative `argc` returns a TypeError instead of asking the allocator for a huge argument vector.
 
-Delivery discipline for the completion callback: do not `Call` back into ALang directly from the completion — a `Call` on a foreign thread's api clone joins the GC safepoint quorum and mutual-waits with the parked caller (the process hangs). Deliver by `CoroUnblock`-ing the parked caller coroutine (store the result in the wait context while parked; the resume path reads it back through `ResumeContext`), or post the delivery through the event loop's `Post`. Parking the caller also yields the executor to the child, which is how the child gets runtime under the single-executor form.
+Delivery discipline for the completion callback: do not `Call` back into ALang directly from the completion — a `Call` on a foreign thread's api clone joins the GC safepoint quorum and mutual-waits with the parked caller (the process hangs). Deliver by waking the parked caller coroutine with the coroutine table's `Wake` (store the result in the wait context while parked; the resume path reads it back through `ResumeContext`), or post the delivery through the event loop's `Post`. Parking the caller also yields the executor to the child, which is how the child gets runtime under the single-executor form.
 
 The `Retain`/`Release`/`Deref` contracts:
 
@@ -17034,7 +17034,12 @@ struct MyAsyncCtx {
 // the callback: resumes the coroutine when the operation completes
 static void OnComplete(LangModuleApi *api, void *ctx) {
   auto *mc = (MyAsyncCtx *)ctx;
-  api->Coro(api)->CoroUnblock(api, mc->coro, mc);
+  LangWakeOpts wakeOpts{};
+  wakeOpts.structSize = sizeof(LangWakeOpts);
+  wakeOpts.frame = mc->coro;
+  wakeOpts.ioContext = mc;
+  int delivered = LANG_WAKE_REJECTED;
+  api->Coro(api)->Wake(api, &wakeOpts, &delivered);
   api->Loop(api)->Stop(api);
 }
 
@@ -17051,13 +17056,17 @@ static LangSlot MyAsyncFunc(LangModuleApi *api, LangSlot *args, int argc) {
   // the first call: start the async operation and yield
   auto *ctx = new MyAsyncCtx{api->Coro(api)->Frame(api), 42};
   StartAsyncOperation(ctx);            // start async
-  api->Coro(api)->CoroBlockWithCleanup(api, ctx, nullptr);  // yield
-  return api->MakeVoid(api);              // the yield path's return value (discarded)
+  LangParkOpts parkOpts{};
+  parkOpts.structSize = sizeof(LangParkOpts);
+  parkOpts.ioContext = ctx;
+  int resumed = LANG_RESUMED;
+  api->Coro(api)->Park(api, &parkOpts, &resumed);  // LANG_PARKED = yielded
+  return api->MakeVoid(api);              // the yield path's return value
 }
 ```
 
 How the yield path works:
-- `CoroBlockWithCleanup` sets the coroutine state to `CORO_WAITING`, pausing the current coroutine
+- `Park` sets the coroutine state to `CORO_WAITING`, pausing the current coroutine
 - The `LangSlot` returned afterwards (usually `MakeVoid()` or `MakeString("", 0)`) is discarded by the VM (the yield path). When the coroutine resumes, the instruction re-dispatches and the function is called again
 - On the second call `api->Coro(api)->ResumeContext(api) != nullptr`, so the function takes the resume path and returns the real result
 

@@ -86,10 +86,40 @@ static LangSlot ObjSlot(void *obj) {
 // outside the platform branch so the Windows branch sees it too.
 static LangSlot MkStr(LangModuleApi *api, const char *s) { return api->MakeString(api, s, std::strlen(s)); }
 
-// Per-call cleanup passed to CoroBlockWithCleanup. VM shutdown invokes this
+// Park release callback (LangParkOpts::cleanup). VM shutdown invokes this
 // for HeapFrames abandoned in CORO_WAITING state, freeing the OsAsyncContext
 // that would otherwise leak at process exit.
-void OsCoroContextCleanup(void *ctx) { OsAsyncContextFree(static_cast<OsAsyncContext *>(ctx)); }
+void OsCoroContextCleanup(LangModuleApi *api, const LangParkInfo *info) {
+  (void)api;
+  OsAsyncContextFree(static_cast<OsAsyncContext *>(info->ctx));
+}
+
+using OsParkReleaseFn = void (*)(LangModuleApi *api, const LangParkInfo *info);
+
+// Park (cleanup-only release): yields the coroutine; the native
+// function returns right after and re-enters through its resume branch on
+// wake. A nested-native park refusal raises the pending RuntimeError at the
+// call boundary - returning here lets that happen with no further VM calls.
+static void OsParkAndYield(LangModuleApi *api, void *ioContext, OsParkReleaseFn cleanup) {
+  LangParkOpts opts{};
+  opts.structSize = sizeof(LangParkOpts);
+  opts.ioContext = ioContext;
+  opts.cleanup = cleanup;
+  int resumed = LANG_RESUMED;
+  if (api->Coro(api)->Park(api, &opts, &resumed) != LANG_OK) {
+    return;
+  }
+}
+
+// Wake (frame form); the delivered verdict is fire-and-forget here.
+static void OsWake(LangModuleApi *api, void *frame, void *ioContext) {
+  LangWakeOpts opts{};
+  opts.structSize = sizeof(LangWakeOpts);
+  opts.frame = frame;
+  opts.ioContext = ioContext;
+  int delivered = LANG_WAKE_REJECTED;
+  api->Coro(api)->Wake(api, &opts, &delivered);
+}
 
 #ifdef _WIN32
 // Console input mode is shared kernel state across every process attached to
@@ -471,13 +501,13 @@ LangSlot OsSystem(LangModuleApi *api, void *data, const LangSlot *args, int argc
           [](void *c2) {
             auto *oc = (OsAsyncContext *)c2;
             auto *api = (LangModuleApi *)oc->langApi;
-            api->Coro(api)->CoroUnblock(api, oc->langCoro, oc);
+            OsWake(api, oc->langCoro, oc);
           },
           c);
       },
   });
 
-  api->Coro(api)->CoroBlockWithCleanup(api, ctx, OsCoroContextCleanup);
+  OsParkAndYield(api, ctx, OsCoroContextCleanup);
   return api->MakeInt(api, -1);
 }
 
@@ -678,13 +708,13 @@ LangSlot OsPopen(LangModuleApi *api, void *data, const LangSlot *args, int argc)
           [](void *c2) {
             auto *oc = (OsAsyncContext *)c2;
             auto *api = (LangModuleApi *)oc->langApi;
-            api->Coro(api)->CoroUnblock(api, oc->langCoro, oc);
+            OsWake(api, oc->langCoro, oc);
           },
           c);
       },
   });
 
-  api->Coro(api)->CoroBlockWithCleanup(api, ctx, OsCoroContextCleanup);
+  OsParkAndYield(api, ctx, OsCoroContextCleanup);
   return api->MakeString(api, "", 0);
 }
 
@@ -831,13 +861,13 @@ LangSlot OsPopenBytes(LangModuleApi *api, void *data, const LangSlot *args, int 
           [](void *c2) {
             auto *oc = (OsAsyncContext *)c2;
             auto *api = (LangModuleApi *)oc->langApi;
-            api->Coro(api)->CoroUnblock(api, oc->langCoro, oc);
+            OsWake(api, oc->langCoro, oc);
           },
           c);
       },
   });
 
-  api->Coro(api)->CoroBlockWithCleanup(api, ctx, OsCoroContextCleanup);
+  OsParkAndYield(api, ctx, OsCoroContextCleanup);
   return api->MakeString(api, "", 0);
 }
 
@@ -1400,7 +1430,7 @@ LangSlot OsKill(LangModuleApi *api, void *data, const LangSlot *args, int argc) 
 static void OnOsSleepExpired(void *ctx) {
   auto *oc = (OsAsyncContext *)ctx;
   auto *api = (LangModuleApi *)oc->langApi;
-  api->Coro(api)->CoroUnblock(api, oc->langCoro, oc);
+  OsWake(api, oc->langCoro, oc);
   // Stop the event loop so the blocking pump returns to RunCoroUntilDone.
   // The timer handle stays in oc->timerHandle: a fired one-shot still owns
   // its handle, and the resume/cleanup paths below DelTimer it (which frees
@@ -1410,8 +1440,9 @@ static void OnOsSleepExpired(void *ctx) {
 
 // Normal-exit cleanup (frame died while parked): cancel the armed wake
 // source and free.
-static void OsSleepCoroContextCleanup(void *ctx) {
-  auto *oc = (OsAsyncContext *)ctx;
+static void OsSleepCoroContextCleanup(LangModuleApi *api, const LangParkInfo *info) {
+  (void)api;
+  auto *oc = (OsAsyncContext *)info->ctx;
   if (oc == nullptr) {
     return;
   }
@@ -1423,8 +1454,8 @@ static void OsSleepCoroContextCleanup(void *ctx) {
 
 // Cancel-time abandon: the timer owns this sleep's single wake source -
 // cancel it and free (mirrors TimeParkAbandon).
-static void OsSleepParkAbandon(void *ctx) {
-  auto *oc = (OsAsyncContext *)ctx;
+static void OsSleepParkAbandon(LangModuleApi *api, const LangParkInfo *info) {
+  auto *oc = (OsAsyncContext *)info->ctx;
   if (oc == nullptr) {
     return;
   }
@@ -1475,7 +1506,17 @@ LangSlot OsSleep(LangModuleApi *api, void *data, const LangSlot *args, int argc)
   if (CoroCompletionHub::Instance().IsEventLoopMode()) {
     // Event-loop mode: a zero-worker timer, exactly like time.sleep.
     ctx->timerHandle = CoroCompletionHub::Instance().AddTimer(delayMs, OnOsSleepExpired, ctx);
-    api->Coro(api)->CoroBlockWithAbandon(api, ctx, OsSleepCoroContextCleanup, OsSleepParkAbandon);
+    LangParkOpts sleepOpts{};
+    sleepOpts.structSize = sizeof(LangParkOpts);
+    sleepOpts.ioContext = ctx;
+    sleepOpts.cleanup = OsSleepCoroContextCleanup;
+    sleepOpts.abandon = OsSleepParkAbandon;
+    int sleepResumed = LANG_RESUMED;
+    if (api->Coro(api)->Park(api, &sleepOpts, &sleepResumed) != LANG_OK) {
+      // A nested-native park refusal: the pending RuntimeError is raised at
+      // the call boundary; return MakeVoid without further VM calls.
+      return api->MakeVoid(api);
+    }
     return api->MakeVoid(api);
   }
 
@@ -1495,12 +1536,12 @@ LangSlot OsSleep(LangModuleApi *api, void *data, const LangSlot *args, int argc)
           [](void *c2) {
             auto *oc = (OsAsyncContext *)c2;
             auto *api = (LangModuleApi *)oc->langApi;
-            api->Coro(api)->CoroUnblock(api, oc->langCoro, oc);
+            OsWake(api, oc->langCoro, oc);
           },
           c);
       },
   });
-  api->Coro(api)->CoroBlockWithCleanup(api, ctx, OsCoroContextCleanup);
+  OsParkAndYield(api, ctx, OsCoroContextCleanup);
   return api->MakeVoid(api);
 }
 
@@ -1727,12 +1768,12 @@ static LangSlot SpawnWritePayload(LangModuleApi *api, void *self, const char *da
           [](void *c2) {
             auto *oc = (OsAsyncContext *)c2;
             auto *api = (LangModuleApi *)oc->langApi;
-            api->Coro(api)->CoroUnblock(api, oc->langCoro, oc);
+            OsWake(api, oc->langCoro, oc);
           },
           c);
       },
   });
-  api->Coro(api)->CoroBlockWithCleanup(api, ctx, OsCoroContextCleanup);
+  OsParkAndYield(api, ctx, OsCoroContextCleanup);
   return api->MakeVoid(api);
 }
 
@@ -1824,14 +1865,14 @@ LangSlot OsSpawnWait(LangModuleApi *api, void *data, const LangSlot *args, int a
           [](void *c2) {
             auto *oc = (OsAsyncContext *)c2;
             auto *api = (LangModuleApi *)oc->langApi;
-            api->Coro(api)->CoroUnblock(api, oc->langCoro, oc);
+            OsWake(api, oc->langCoro, oc);
           },
           c);
       },
   });
   // Suspension point: the resume re-enters at the top with resumeContext
   // and everything below never runs on the normal path.
-  api->Coro(api)->CoroBlockWithCleanup(api, ctx, OsCoroContextCleanup);
+  OsParkAndYield(api, ctx, OsCoroContextCleanup);
   return api->MakeVoid(api);
 }
 

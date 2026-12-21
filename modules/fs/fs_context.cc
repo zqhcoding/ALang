@@ -12,7 +12,7 @@
 // the coroutine is abandoned in WAITING), one to the in-flight work item
 // while it is queued or running on BlockingWorkQueue. Two windows escape the
 // normal resume path: the worker still in flight at process exit, and the
-// span between CoroUnblock (which unwraps the frame's cleanup entry, handing
+// span between the wake (which unwraps the frame's cleanup entry, handing
 // the ctx back to the module) and the resume handler actually running. The
 // registry tracks live contexts so the module-namespace __finalize sweep
 // (FsAsyncShutdownSweep, registered by module init) can drop the

@@ -34,7 +34,7 @@ typedef struct HttpContext {
   // http.post(url, body, headers, chunkCb) streaming call is in flight.
   void *streamShared{nullptr};
   // Set when the calling coroutine abandoned this context without parking on
-  // it (a nested-native park refusal throws past CoroBlockWithCleanup, and
+  // it (a nested-native park refusal reports through the status channel, and
   // the worker thread still holds the raw pointer for the completion
   // callback). HttpOnResponse frees such a context instead of resuming the
   // dead coroutine, so the abandoned wait neither leaks nor dereferences.

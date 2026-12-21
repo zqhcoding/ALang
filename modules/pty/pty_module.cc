@@ -19,6 +19,10 @@ AL_API int LangModuleInit(LangModuleApi *api) {
     return 1;
   }
 
+  if (!LangTableReady(api->Coro(api), sizeof(LangCoroApi))) {
+    return 1;
+  }
+
   // Register the native wait-point hooks on this module copy of the work
   // queue: the saturation fallback runs work items inline on the
   // submitting executor, and those blocking syscalls must be registered

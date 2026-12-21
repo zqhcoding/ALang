@@ -47,6 +47,10 @@ AL_API int LangModuleInit(LangModuleApi *api) {
     return 1;
   }
 
+  if (!LangTableReady(api->Coro(api), sizeof(LangCoroApi))) {
+    return 1;
+  }
+
   api->RegisterFunctions(api, kSocketFunctions);
 
   return 0;

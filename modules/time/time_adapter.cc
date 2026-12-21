@@ -25,21 +25,24 @@ static void RaiseErr(LangModuleApi *api, const char *typeName, const char *msg) 
 // NUL-terminated literal or buffer to a length-carried string slot.
 static LangSlot MkStr(LangModuleApi *api, const char *s) { return api->MakeString(api, s, strlen(s)); }
 
-// Free a TimeAsyncContext held in a HeapFrame's coroNativeContext. Passed to
-// CoroBlockWithCleanup so VM shutdown can free timer contexts from coroutines
-// abandoned in CORO_WAITING state (otherwise leaked at process exit).
-// Shutdown may also be reached with the thread-pool fallback in flight;
-// nothing pumps the loop after shutdown begins, so the queued completion
-// never dereferences the freed context.
-static void TimeCoroContextCleanup(void *ctx) { TimeAsyncContextFree(static_cast<TimeAsyncContext *>(ctx)); }
+// Free a TimeAsyncContext held in a HeapFrame's coroNativeContext. The park
+// release callback (LangParkOpts::cleanup) - VM shutdown frees timer contexts
+// from coroutines abandoned in CORO_WAITING state (otherwise leaked at
+// process exit). Shutdown may also be reached with the thread-pool fallback
+// in flight; nothing pumps the loop after shutdown begins, so the queued
+// completion never dereferences the freed context.
+static void TimeCoroContextCleanup(LangModuleApi *api, const LangParkInfo *info) {
+  (void)api;
+  TimeAsyncContextFree(static_cast<TimeAsyncContext *>(info->ctx));
+}
 
 // Cancel-time abandon: timer-mode sleeps (handle set) own their single wake
 // source - cancel it and free. Pool-fallback sleeps (no handle, a
 // BlockingWorkQueue completion is in flight) cannot free mid-run: the queued
 // completion still dereferences the context, so it is left allocated (a
 // bounded leak on a rare path - sleeps beyond the timer range).
-static void TimeParkAbandon(void *ctx) {
-  auto *tc = static_cast<TimeAsyncContext *>(ctx);
+static void TimeParkAbandon(LangModuleApi *api, const LangParkInfo *info) {
+  auto *tc = static_cast<TimeAsyncContext *>(info->ctx);
   if (tc == nullptr) {
     return;
   }
@@ -100,7 +103,12 @@ LangSlot TimeTimeNs(LangModuleApi *api, void *data, const LangSlot *args, int ar
 static void OnTimeSleepExpired(void *ctx) {
   auto *tc = (TimeAsyncContext *)ctx;
   auto *api = (LangModuleApi *)tc->langApi;
-  api->Coro(api)->CoroUnblock(api, tc->langCoro, tc);
+  LangWakeOpts wakeOpts{};
+  wakeOpts.structSize = sizeof(LangWakeOpts);
+  wakeOpts.frame = tc->langCoro;
+  wakeOpts.ioContext = tc;
+  int delivered = LANG_WAKE_REJECTED;
+  api->Coro(api)->Wake(api, &wakeOpts, &delivered);
   // Stop the event loop so the blocking pump returns to RunCoroUntilDone.
   // The fired one-shot still owns tc->handle; the resume/cleanup paths
   // DelTimer it (which frees it) before the context is released.
@@ -185,12 +193,28 @@ LangSlot TimeSleep(LangModuleApi *api, void *data, const LangSlot *args, int arg
             [](void *c2) {
               auto *tc = (TimeAsyncContext *)c2;
               auto *api2 = (LangModuleApi *)tc->langApi;
-              api2->Coro(api2)->CoroUnblock(api2, tc->langCoro, tc);
+              LangWakeOpts wakeOpts{};
+              wakeOpts.structSize = sizeof(LangWakeOpts);
+              wakeOpts.frame = tc->langCoro;
+              wakeOpts.ioContext = tc;
+              int delivered = LANG_WAKE_REJECTED;
+              api2->Coro(api2)->Wake(api2, &wakeOpts, &delivered);
             },
             c);
         },
     });
-    api->Coro(api)->CoroBlockWithCleanup(api, ctxLong, TimeCoroContextCleanup);
+    {
+      LangParkOpts parkOpts{};
+      parkOpts.structSize = sizeof(LangParkOpts);
+      parkOpts.ioContext = ctxLong;
+      parkOpts.cleanup = TimeCoroContextCleanup;
+      int resumed = LANG_RESUMED;
+      if (api->Coro(api)->Park(api, &parkOpts, &resumed) != LANG_OK) {
+        // A nested-native park refusal: the pending RuntimeError is raised at
+        // the call boundary; return MakeVoid without further VM calls.
+        return api->MakeVoid(api);
+      }
+    }
     return api->MakeVoid(api);
   }
   // Preserve sub-millisecond sleeps: round instead of truncating so e.g.
@@ -210,7 +234,17 @@ LangSlot TimeSleep(LangModuleApi *api, void *data, const LangSlot *args, int arg
   if (CoroCompletionHub::Instance().IsEventLoopMode()) {
     // lang::EventLoop mode: use AddTimer for zero-thread overhead
     ctx->handle = CoroCompletionHub::Instance().AddTimer(delayMs, OnTimeSleepExpired, ctx);
-    api->Coro(api)->CoroBlockWithAbandon(api, ctx, TimeCoroContextCleanup, TimeParkAbandon);
+    {
+      LangParkOpts sleepOpts{};
+      sleepOpts.structSize = sizeof(LangParkOpts);
+      sleepOpts.ioContext = ctx;
+      sleepOpts.cleanup = TimeCoroContextCleanup;
+      sleepOpts.abandon = TimeParkAbandon;
+      int sleepResumed = LANG_RESUMED;
+      if (api->Coro(api)->Park(api, &sleepOpts, &sleepResumed) != LANG_OK) {
+        return api->MakeVoid(api);
+      }
+    }
     return api->MakeVoid(api);
   }
 
@@ -228,13 +262,27 @@ LangSlot TimeSleep(LangModuleApi *api, void *data, const LangSlot *args, int arg
           [](void *c2) {
             auto *tc = (TimeAsyncContext *)c2;
             auto *api = (LangModuleApi *)tc->langApi;
-            api->Coro(api)->CoroUnblock(api, tc->langCoro, tc);
+            LangWakeOpts wakeOpts{};
+            wakeOpts.structSize = sizeof(LangWakeOpts);
+            wakeOpts.frame = tc->langCoro;
+            wakeOpts.ioContext = tc;
+            int delivered = LANG_WAKE_REJECTED;
+            api->Coro(api)->Wake(api, &wakeOpts, &delivered);
           },
           c);
       },
   });
 
-  api->Coro(api)->CoroBlockWithCleanup(api, ctx, TimeCoroContextCleanup);
+  {
+    LangParkOpts parkOpts{};
+    parkOpts.structSize = sizeof(LangParkOpts);
+    parkOpts.ioContext = ctx;
+    parkOpts.cleanup = TimeCoroContextCleanup;
+    int resumed = LANG_RESUMED;
+    if (api->Coro(api)->Park(api, &parkOpts, &resumed) != LANG_OK) {
+      return api->MakeVoid(api);
+    }
+  }
   return api->MakeVoid(api);
 }
 

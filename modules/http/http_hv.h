@@ -123,7 +123,7 @@ struct HttpStreamState {
 
 // Streaming POST: sends the request in a detached worker thread and delivers
 // each decoded body chunk to the coroutine via event-loop wakeups (one wakeup
-// per chunk). The caller blocks on CoroBlockWithCleanup until the stream is
+// per chunk). The caller parks on the coroutine table's Park until the stream is
 // done or aborted. state must have api/langCoro/httpCtx/active/chunkCb set.
 void HttpHvPostStreamAsync(const char *url, const char *body, int bodyLen, HttpHvHeader *headers, int numHeaders,
                            double timeoutSec, double connectTimeoutSec, bool verifyPeer, const char *caBundle,

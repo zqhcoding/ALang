@@ -124,25 +124,65 @@ static SocketContext *UnwrapSocketCtx(LangModuleApi *api, LangSlot obj) {
 // timer. Used by the park cleanups below.
 static void CancelSocketTimer(LangModuleApi *api, SocketContext *ctx);
 
-// Per-call cleanup passed to CoroBlockWithCleanup. VM shutdown invokes this
-// for HeapFrames abandoned in CORO_WAITING state, freeing the SocketContext.
+using ParkReleaseFn = void (*)(LangModuleApi *api, const LangParkInfo *info);
+
+// Park through the LangParkOpts table. LANG_OK with *resumed = LANG_PARKED
+// (the yield happened) or LANG_RESUMED (the wait completed / synchronous
+// fallback); LANG_EXCEPTION_PENDING for a nested-native park - the VM raises
+// the pending RuntimeError at the call boundary, and the caller releases its
+// park reference and returns MakeVoid without further VM calls.
+static LangStatus SocketPark(LangModuleApi *api, void *ioContext, ParkReleaseFn cleanup, ParkReleaseFn abandon,
+                             int *resumed) {
+  LangParkOpts opts{};
+  opts.structSize = sizeof(LangParkOpts);
+  opts.ioContext = ioContext;
+  opts.cleanup = cleanup;
+  opts.abandon = abandon;
+  return api->Coro(api)->Park(api, &opts, resumed);
+}
+
+// Wake (frame form). Returns the delivered verdict: LANG_WAKE_DELIVERED (0)
+// or LANG_WAKE_REJECTED (1) - re-posting callers branch on it.
+static int SocketWake(LangModuleApi *api, void *frame, void *ioContext) {
+  LangWakeOpts opts{};
+  opts.structSize = sizeof(LangWakeOpts);
+  opts.frame = frame;
+  opts.ioContext = ioContext;
+  int delivered = LANG_WAKE_REJECTED;
+  api->Coro(api)->Wake(api, &opts, &delivered);
+  return delivered;
+}
+
+// Frame-free wake (close paths that stage the completion marker first; a
+// not-yet-registered park observes the marker via its own post-park check).
+static void SocketWakeByContext(LangModuleApi *api, void *ioContext) {
+  LangWakeOpts opts{};
+  opts.structSize = sizeof(LangWakeOpts);
+  opts.frame = nullptr;
+  opts.ioContext = ioContext;
+  int delivered = LANG_WAKE_REJECTED;
+  api->Coro(api)->Wake(api, &opts, &delivered);
+}
+
+// Park release callback (LangParkOpts::cleanup / ::abandon). VM shutdown
+// invokes this for HeapFrames abandoned in CORO_WAITING state, freeing the
+// SocketContext.
 // Used ONLY at call sites where the ctx is freshly allocated for this call and
 // owned by nobody else (TcpConnect, DnsResolve). NOT used where a container
 // object owns the ctx via __finalize (TcpRead, UdpRecvfrom) - the cleanup and
 // the finalizer would both free the same ctx during ReleaseAll.
 // VM-shutdown teardown AND cancel-time abandon of a coroutine parked in
-// CoroBlockWithCleanup. A posted OnTcpConnectReady may still be queued: mark
+// Park release callback. A posted OnTcpConnectReady may still be queued: mark
 // cancelled so it closes the late fd and releases instead of
 // watching/unblocking the dead coroutine. The abandon additionally cancels
 // the connect timeout timer and unwatches/closes an in-progress connect fd
 // (the EPOLLOUT-wait state) so no late dispatch fires on the released ctx.
-static void SocketCoroContextCleanup(void *ctx) {
-  auto *sc = static_cast<SocketContext *>(ctx);
+static void SocketCoroContextCleanup(LangModuleApi *api, const LangParkInfo *info) {
+  auto *sc = static_cast<SocketContext *>(info->ctx);
   if (sc == nullptr) {
     return;
   }
   sc->cancelled = 1;
-  LangModuleApi *api = static_cast<LangModuleApi *>(static_cast<void *>(sc->langApi));
   if (api != nullptr) {
     CancelSocketTimer(api, sc);
     if (sc->handle != nullptr) {
@@ -164,14 +204,13 @@ static void SocketCoroContextCleanup(void *ctx) {
 // PARK reference - the container's __finalize owns the container reference,
 // so both sides release exactly once. No ctx access after the cancel calls
 // (the dispatch-wait escape may release a concurrent closer mid-cleanup).
-static void SocketRecvParkCleanup(void *ctx) {
-  auto *sc = static_cast<SocketContext *>(ctx);
+static void SocketRecvParkCleanup(LangModuleApi *api, const LangParkInfo *info) {
+  auto *sc = static_cast<SocketContext *>(info->ctx);
   if (sc == nullptr) {
     return;
   }
   sc->cancelled = 1;
   sc->recvArmed = 0;
-  LangModuleApi *api = static_cast<LangModuleApi *>(static_cast<void *>(sc->langApi));
   if (api != nullptr) {
     CancelSocketTimer(api, sc);
     if (sc->handle != nullptr) {
@@ -530,7 +569,7 @@ static void OnSocketTimeout(LangModuleApi *api, void *ctxVoid) {
     ctx->cancelled = 1;
   } else if (ctx->op == 2 && ctx->handle != nullptr) {
     // Recv timeout: unwatch the fd so a late OnTcpReadEvent does not fire on
-    // a ctx that has already resumed (spurious CoroUnblock / state corruption).
+    // a ctx that has already resumed (spurious wake / state corruption).
     // The fd stays open; the next tcpRecv re-watches it. Mark cancelled so a
     // stale event already in the epoll/kqueue batch is ignored by OnTcpReadEvent.
     ctx->cancelled = 1;
@@ -553,7 +592,7 @@ static void OnSocketTimeout(LangModuleApi *api, void *ctxVoid) {
     ctx->recvArmed = 0;
   }
   // For recv (op==2) the connection stays open; a later recv may still succeed.
-  api->Coro(api)->CoroUnblock(api, langCoro, ctx);
+  SocketWake(api, langCoro, ctx);
   api->Loop(api)->Stop(api);
 }
 
@@ -682,7 +721,12 @@ LangSlot SocketTcpConnect(LangModuleApi *api, void *data, const LangSlot *args, 
     ctx->timerHandle = SocketArmTimer(api, ctx, delayMs);
   }
 
-  api->Coro(api)->CoroBlockWithAbandon(api, ctx, SocketCoroContextCleanup, SocketCoroContextCleanup);
+  int resumed = LANG_RESUMED;
+  // A nested-native park refusal raises the pending RuntimeError at the call
+  // boundary: return MakeVoid without further VM calls (the connect/dns
+  // completion paths release their own park references through the abandon
+  // callback and the reject bookkeeping).
+  (void)SocketPark(api, ctx, SocketCoroContextCleanup, SocketCoroContextCleanup, &resumed);
   return api->MakeVoid(api);
 }
 
@@ -711,7 +755,7 @@ static void OnTcpConnectEvent(LangModuleApi *api, void *ctxVoid, int fd, uint32_
     CancelSocketTimer(api, ctx);
     api->Loop(api)->Close(api, ctx->fdHandle.exchange(nullptr));
     SOCK_CLOSE(fd);
-    api->Coro(api)->CoroUnblock(api, langCoro, ctx);
+    SocketWake(api, langCoro, ctx);
     api->Loop(api)->Stop(api);
     return;
   }
@@ -728,7 +772,7 @@ static void OnTcpConnectEvent(LangModuleApi *api, void *ctxVoid, int fd, uint32_
   ctx->fdHandle = SocketRewatchFd(api, ctx, fd, LANG_EVENT_READ, OnTcpReadEvent);
 
   // Unblock the coroutine and stop event loop so scheduler can resume it
-  api->Coro(api)->CoroUnblock(api, langCoro, ctx);
+  SocketWake(api, langCoro, ctx);
   api->Loop(api)->Stop(api);
 }
 
@@ -798,7 +842,7 @@ static void OnTcpReadEvent(LangModuleApi *api, void *ctxVoid, int fd, uint32_t e
       ctx->firstErrcode = ENOMEM;
       ctx->handle = nullptr;
       CancelSocketTimer(api, ctx);
-      api->Coro(api)->CoroUnblock(api, langCoro, ctx);
+      SocketWake(api, langCoro, ctx);
       api->Loop(api)->Stop(api);
       return;
     }
@@ -819,7 +863,7 @@ static void OnTcpReadEvent(LangModuleApi *api, void *ctxVoid, int fd, uint32_t e
       ctx->firstErrcode = ENOMEM;
       ctx->handle = nullptr;
       CancelSocketTimer(api, ctx);
-      api->Coro(api)->CoroUnblock(api, langCoro, ctx);
+      SocketWake(api, langCoro, ctx);
       api->Loop(api)->Stop(api);
       return;
     }
@@ -838,7 +882,7 @@ static void OnTcpReadEvent(LangModuleApi *api, void *ctxVoid, int fd, uint32_t e
     ctx->resultStatus = 1;
     ctx->recvArmed = 0;
     CancelSocketTimer(api, ctx);
-    api->Coro(api)->CoroUnblock(api, langCoro, ctx);
+    SocketWake(api, langCoro, ctx);
     api->Loop(api)->Stop(api);
   } else if (n == 0) {
     // Connection closed by peer: return an empty result to signal EOF
@@ -856,7 +900,7 @@ static void OnTcpReadEvent(LangModuleApi *api, void *ctxVoid, int fd, uint32_t e
     CancelSocketTimer(api, ctx);
     api->Loop(api)->Close(api, ctx->fdHandle.exchange(nullptr));
     SOCK_CLOSE(fd);
-    api->Coro(api)->CoroUnblock(api, langCoro, ctx);
+    SocketWake(api, langCoro, ctx);
     api->Loop(api)->Stop(api);
   } else {
     // read() error
@@ -887,7 +931,7 @@ static void OnTcpReadEvent(LangModuleApi *api, void *ctxVoid, int fd, uint32_t e
     CancelSocketTimer(api, ctx);
     api->Loop(api)->Close(api, ctx->fdHandle.exchange(nullptr));
     SOCK_CLOSE(fd);
-    api->Coro(api)->CoroUnblock(api, langCoro, ctx);
+    SocketWake(api, langCoro, ctx);
     api->Loop(api)->Stop(api);
   }
 }
@@ -900,7 +944,7 @@ static void OnTcpConnectReady(void *ctxVoid, int fd, int err) {
   if (ctx->cancelled) {
     // Connect was cancelled by timeout/error on resume; ctx was not freed by
     // the resume path (it deferred to us). Close the late-arriving fd and
-    // free ctx. Do not WatchFd/CoroUnblock -- the coroutine already resumed.
+    // free ctx. Do not watch or wake -- the coroutine already resumed.
     if (fd >= 0) {
       SOCK_CLOSE(fd);
     }
@@ -921,7 +965,7 @@ static void OnTcpConnectReady(void *ctxVoid, int fd, int err) {
       ctx->connectError = SOCK_CONNECT_ERR_START;
       ctx->firstErrcode = err;
     }
-    api->Coro(api)->CoroUnblock(api, ctx->langCoro, ctx);
+    SocketWake(api, ctx->langCoro, ctx);
     api->Loop(api)->Stop(api);
     // Drop the post's reference LAST: the resumed coroutine may release (and
     // with it destroy) the ctx concurrently on its worker thread.
@@ -937,7 +981,7 @@ static void OnTcpConnectReady(void *ctxVoid, int fd, int err) {
     SOCK_CLOSE(fd);
     ctx->handle = nullptr;
     ctx->connectError = SOCK_CONNECT_ERR_START;
-    api->Coro(api)->CoroUnblock(api, ctx->langCoro, ctx);
+    SocketWake(api, ctx->langCoro, ctx);
     api->Loop(api)->Stop(api);
     SocketContextRelease(ctx);
     return;
@@ -1155,7 +1199,7 @@ LangSlot SocketTcpRecv(LangModuleApi *api, void *data, const LangSlot *args, int
   ctx->op = 2;
   ctx->timerHandle = nullptr;
 
-  // Park reference: the wake stores this ctx in the parked frame (CoroUnblock
+  // Park reference: the wake stores this ctx in the parked frame (Wake
   // -> resumeContext) and the resumed call re-reads it after an arbitrary
   // scheduling delay - a concurrent tcpClose dropping the container
   // reference in that window must not free the ctx under the pending resume
@@ -1182,7 +1226,7 @@ LangSlot SocketTcpRecv(LangModuleApi *api, void *data, const LangSlot *args, int
     ctx->timerHandle = SocketArmTimer(api, ctx, delayMs);
   }
 
-  // NOTE: CoroBlockWithAbandon parks this recv: the
+  // NOTE: Park (with abandon) parks this recv: the
   // registration pins the frame for its whole park (fire-and-forget coros
   // parked in a recv are GC-safe) and lets tcpClose's context-keyed wake
   // find it. Ownership is two references - the conn object's wrap finalize
@@ -1190,14 +1234,12 @@ LangSlot SocketTcpRecv(LangModuleApi *api, void *data, const LangSlot *args, int
   // one - so each side releases exactly once.
   // CoroBlock's rejection paths (sync fallback / nested-native throw)
   // release the park reference here because no resume will ever come.
-  int blocked;
-  try {
-    blocked = api->Coro(api)->CoroBlockWithAbandon(api, ctx, SocketRecvParkCleanup, SocketRecvParkCleanup);
-  } catch (...) {
-    SocketContextRelease(ctx);
-    throw;
-  }
-  if (blocked != 0) {
+  int resumed = LANG_RESUMED;
+  // A nested-native park refusal (LANG_EXCEPTION_PENDING) raises the pending
+  // RuntimeError at the call boundary: release the park reference and return
+  // without further VM calls, exactly what the old throw-through path did.
+  if (SocketPark(api, ctx, SocketRecvParkCleanup, SocketRecvParkCleanup, &resumed) != LANG_OK ||
+      resumed != LANG_PARKED) {
     SocketContextRelease(ctx);
     return api->MakeVoid(api);
   }
@@ -1207,7 +1249,7 @@ LangSlot SocketTcpRecv(LangModuleApi *api, void *data, const LangSlot *args, int
     // scan's registry lock orders the marker write before this check, so
     // observing it here is authoritative: self-wake instead of parking on
     // the torn-down fd with no wake source left.
-    api->Coro(api)->CoroUnblock(api, api->Coro(api)->Frame(api), ctx);
+    SocketWake(api, api->Coro(api)->Frame(api), ctx);
   }
   return api->MakeVoid(api);
 }
@@ -1358,19 +1400,17 @@ LangSlot SocketTcpRecvBytes(LangModuleApi *api, void *data, const LangSlot *args
   }
 
   // Same park contract as tcpRecv (see there).
-  int blocked;
-  try {
-    blocked = api->Coro(api)->CoroBlockWithAbandon(api, ctx, SocketRecvParkCleanup, SocketRecvParkCleanup);
-  } catch (...) {
-    SocketContextRelease(ctx);
-    throw;
-  }
-  if (blocked != 0) {
+  int resumed = LANG_RESUMED;
+  // A nested-native park refusal (LANG_EXCEPTION_PENDING) raises the pending
+  // RuntimeError at the call boundary: release the park reference and return
+  // without further VM calls, exactly what the old throw-through path did.
+  if (SocketPark(api, ctx, SocketRecvParkCleanup, SocketRecvParkCleanup, &resumed) != LANG_OK ||
+      resumed != LANG_PARKED) {
     SocketContextRelease(ctx);
     return api->MakeVoid(api);
   }
   if (ctx->cancelled) {
-    api->Coro(api)->CoroUnblock(api, api->Coro(api)->Frame(api), ctx);
+    SocketWake(api, api->Coro(api)->Frame(api), ctx);
   }
   return api->MakeVoid(api);
 }
@@ -1423,7 +1463,7 @@ LangSlot SocketTcpClose(LangModuleApi *api, void *data, const LangSlot *args, in
       ctx->cancelled = 1;
       ctx->recvArmed = 0;
       ctx->firstErrcode = kSockErrClosed;
-      api->Coro(api)->CoroUnblockByContext(api, ctx);
+      SocketWakeByContext(api, ctx);
     }
     SocketContextRelease(ctx);
   }
@@ -1592,7 +1632,7 @@ static void OnTcpAcceptEvent(LangModuleApi *api, void *ctxVoid, int listenFd, ui
       ctx->resultStatus = 1;
       ctx->recvArmed = 0;
       CancelSocketTimer(api, ctx);
-      api->Coro(api)->CoroUnblock(api, langCoro, ctx);
+      SocketWake(api, langCoro, ctx);
       api->Loop(api)->Stop(api);
       return;
     }
@@ -1827,17 +1867,15 @@ LangSlot SocketTcpAccept(LangModuleApi *api, void *data, const LangSlot *args, i
     ctx->timerHandle = SocketArmTimer(api, ctx, delayMs);
   }
 
-  // Same park contract as tcpRecv (see there): CoroBlockWithAbandon pins
+  // Same park contract as tcpRecv (see there): the park with abandon pins
   // the frame and lets udpClose's context-keyed wake find it; rejection
   // paths release the park reference here because no resume will ever come.
-  int blocked;
-  try {
-    blocked = api->Coro(api)->CoroBlockWithAbandon(api, ctx, SocketRecvParkCleanup, SocketRecvParkCleanup);
-  } catch (...) {
-    SocketContextRelease(ctx);
-    throw;
-  }
-  if (blocked != 0) {
+  int resumed = LANG_RESUMED;
+  // A nested-native park refusal (LANG_EXCEPTION_PENDING) raises the pending
+  // RuntimeError at the call boundary: release the park reference and return
+  // without further VM calls, exactly what the old throw-through path did.
+  if (SocketPark(api, ctx, SocketRecvParkCleanup, SocketRecvParkCleanup, &resumed) != LANG_OK ||
+      resumed != LANG_PARKED) {
     SocketContextRelease(ctx);
     return api->MakeVoid(api);
   }
@@ -1847,7 +1885,7 @@ LangSlot SocketTcpAccept(LangModuleApi *api, void *data, const LangSlot *args, i
     // scan's registry lock orders the marker write before this check, so
     // observing it here is authoritative: self-wake instead of parking on
     // the torn-down listener with no wake source left.
-    api->Coro(api)->CoroUnblock(api, api->Coro(api)->Frame(api), ctx);
+    SocketWake(api, api->Coro(api)->Frame(api), ctx);
   }
   return api->MakeVoid(api);
 }
@@ -1911,7 +1949,7 @@ static void OnUdpReadEvent(LangModuleApi *api, void *ctxVoid, int fd, uint32_t e
     ctx->recvArmed = 0;
     CancelSocketTimer(api, ctx);
     api->Loop(api)->Close(api, ctx->fdHandle.exchange(nullptr));
-    api->Coro(api)->CoroUnblock(api, langCoro, ctx);
+    SocketWake(api, langCoro, ctx);
     api->Loop(api)->Stop(api);
     return;
   }
@@ -1923,7 +1961,7 @@ static void OnUdpReadEvent(LangModuleApi *api, void *ctxVoid, int fd, uint32_t e
     ctx->recvArmed = 0;
     CancelSocketTimer(api, ctx);
     api->Loop(api)->Close(api, ctx->fdHandle.exchange(nullptr));
-    api->Coro(api)->CoroUnblock(api, langCoro, ctx);
+    SocketWake(api, langCoro, ctx);
     api->Loop(api)->Stop(api);
     return;
   }
@@ -1948,7 +1986,7 @@ static void OnUdpReadEvent(LangModuleApi *api, void *ctxVoid, int fd, uint32_t e
   ctx->recvArmed = 0;
   CancelSocketTimer(api, ctx);
   api->Loop(api)->Close(api, ctx->fdHandle.exchange(nullptr));
-  api->Coro(api)->CoroUnblock(api, langCoro, ctx);
+  SocketWake(api, langCoro, ctx);
   api->Loop(api)->Stop(api);
 }
 
@@ -2183,28 +2221,26 @@ LangSlot SocketUdpRecvfrom(LangModuleApi *api, void *data, const LangSlot *args,
     ctx->timerHandle = SocketArmTimer(api, ctx, delayMs);
   }
 
-  // NOTE: CoroBlockWithAbandon parks this recvfrom:
+  // NOTE: Park (with abandon) parks this recvfrom:
   // the registration pins the frame for its whole park and lets udpClose's
   // context-keyed wake find it (see the tcpRecv park path). Ownership is two
   // references - the handle container's wrap finalize drops the container
   // one, the park cleanup/resume branch drops this park one.
   // CoroBlock's rejection paths (sync fallback / nested-native throw)
   // release the park reference here because no resume will ever come.
-  int blocked;
-  try {
-    blocked = api->Coro(api)->CoroBlockWithAbandon(api, ctx, SocketRecvParkCleanup, SocketRecvParkCleanup);
-  } catch (...) {
-    SocketContextRelease(ctx);
-    throw;
-  }
-  if (blocked != 0) {
+  int resumed = LANG_RESUMED;
+  // A nested-native park refusal (LANG_EXCEPTION_PENDING) raises the pending
+  // RuntimeError at the call boundary: release the park reference and return
+  // without further VM calls, exactly what the old throw-through path did.
+  if (SocketPark(api, ctx, SocketRecvParkCleanup, SocketRecvParkCleanup, &resumed) != LANG_OK ||
+      resumed != LANG_PARKED) {
     SocketContextRelease(ctx);
     return api->MakeVoid(api);
   }
   if (ctx->cancelled) {
     // A concurrent udpClose staged its marker but its context scan could
     // not find this frame yet - self-wake (see the tcpRecv park path).
-    api->Coro(api)->CoroUnblock(api, api->Coro(api)->Frame(api), ctx);
+    SocketWake(api, api->Coro(api)->Frame(api), ctx);
   }
   return api->MakeVoid(api);
 }
@@ -2247,7 +2283,7 @@ LangSlot SocketUdpClose(LangModuleApi *api, void *data, const LangSlot *args, in
     ctx->cancelled = 1;
     ctx->recvArmed = 0;
     ctx->firstErrcode = kSockErrClosed;
-    api->Coro(api)->CoroUnblockByContext(api, ctx);
+    SocketWakeByContext(api, ctx);
   }
   if (ctx->manualAccept) {
     while (ctx->pendingCount > 0) {
@@ -2290,7 +2326,7 @@ static void OnDnsResolved(void *ctxPtr, const char *result) {
     ctx->resultStr = nullptr;
   }
 
-  api->Coro(api)->CoroUnblock(api, ctx->langCoro, ctx);
+  SocketWake(api, ctx->langCoro, ctx);
   api->Loop(api)->Stop(api);
   // Resolver-thread reference (see the park path): the resume branch (or,
   // for an abandoned park, the release bookkeeping) drops the other one.
@@ -2331,6 +2367,11 @@ LangSlot SocketDnsResolve(LangModuleApi *api, void *data, const LangSlot *args, 
 
   SocketDnsResolve(hostname, api, OnDnsResolved, ctx);
 
-  api->Coro(api)->CoroBlockWithAbandon(api, ctx, SocketCoroContextCleanup, SocketCoroContextCleanup);
+  int resumed = LANG_RESUMED;
+  // A nested-native park refusal raises the pending RuntimeError at the call
+  // boundary: return MakeVoid without further VM calls (the connect/dns
+  // completion paths release their own park references through the abandon
+  // callback and the reject bookkeeping).
+  (void)SocketPark(api, ctx, SocketCoroContextCleanup, SocketCoroContextCleanup, &resumed);
   return api->MakeVoid(api);
 }

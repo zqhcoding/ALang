@@ -141,10 +141,13 @@ static bool HttpVerifyKwArgs(LangModuleApi *api, const LangSlot *args, int argc,
   return true;
 }
 
-// Per-call cleanup functions passed to CoroBlockWithCleanup. VM shutdown
+// Park release callbacks (LangParkOpts::cleanup). VM shutdown
 // invokes these for HeapFrames abandoned in CORO_WAITING state, freeing the
 // native contexts that would otherwise leak at process exit.
-static void HttpContextCleanup(void *ctx) { HttpContextFree(static_cast<HttpContext *>(ctx)); }
+static void HttpContextCleanup(LangModuleApi *api, const LangParkInfo *info) {
+  (void)api;
+  HttpContextFree(static_cast<HttpContext *>(info->ctx));
+}
 
 // The client functions take an absolute URL by contract: the scheme selects
 // plain or TLS transport and the host names the peer. A relative or empty
@@ -207,7 +210,12 @@ static bool HttpValidateHeaders(LangModuleApi *api, std::vector<HttpHvHeader> &h
 
 static void HttpResumeCoro(void *api, void *hf, void *ioContext) {
   auto *langApi = static_cast<LangModuleApi *>(api);
-  langApi->Coro(langApi)->CoroUnblock(langApi, hf, ioContext);
+  LangWakeOpts wakeOpts{};
+  wakeOpts.structSize = sizeof(LangWakeOpts);
+  wakeOpts.frame = hf;
+  wakeOpts.ioContext = ioContext;
+  int delivered = LANG_WAKE_REJECTED;
+  langApi->Coro(langApi)->Wake(langApi, &wakeOpts, &delivered);
   langApi->Loop(langApi)->Stop(langApi);
 }
 
@@ -649,7 +657,18 @@ LangSlot HttpGet(LangModuleApi *api, void *data, const LangSlot *args, int argc)
   }
 
   try {
-    api->Coro(api)->CoroBlockWithCleanup(api, ctx, HttpContextCleanup);
+    {
+      LangParkOpts parkOpts{};
+      parkOpts.structSize = sizeof(LangParkOpts);
+      parkOpts.ioContext = ctx;
+      parkOpts.cleanup = HttpContextCleanup;
+      int resumed = LANG_RESUMED;
+      if (api->Coro(api)->Park(api, &parkOpts, &resumed) != LANG_OK) {
+        // A nested-native park refusal: the pending RuntimeError is raised at
+        // the call boundary; return MakeVoid without further VM calls.
+        return api->MakeVoid(api);
+      }
+    }
   } catch (...) {
     // A nested-native park refusal throws past the block: no resume will
     // ever come. Mark abandoned so the worker's completion callback releases
@@ -662,7 +681,7 @@ LangSlot HttpGet(LangModuleApi *api, void *data, const LangSlot *args, int argc)
 
 LangSlot HttpPost(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   HttpContext *ctx = (HttpContext *)api->Coro(api)->ResumeContext(api);
-  // Clear resumeContext so CoroBlockWithCleanup calls made later in this
+  // Clear resumeContext so Park calls made later in this
   // native invocation (e.g. the streaming resume path re-blocking between
   // chunks) actually yield instead of returning 1 (resume-no-op).
   api->Coro(api)->SetResumeContext(api, nullptr);
@@ -847,7 +866,18 @@ LangSlot HttpPost(LangModuleApi *api, void *data, const LangSlot *args, int argc
       }
 
       // Not finished yet -- block again until the next chunk or completion.
-      api->Coro(api)->CoroBlockWithCleanup(api, ctx, HttpContextCleanup);
+      {
+        LangParkOpts parkOpts{};
+        parkOpts.structSize = sizeof(LangParkOpts);
+        parkOpts.ioContext = ctx;
+        parkOpts.cleanup = HttpContextCleanup;
+        int resumed = LANG_RESUMED;
+        if (api->Coro(api)->Park(api, &parkOpts, &resumed) != LANG_OK) {
+          // A nested-native park refusal: the pending RuntimeError is raised at
+          // the call boundary; return MakeVoid without further VM calls.
+          return api->MakeVoid(api);
+        }
+      }
       return api->MakeVoid(api);
     }
 
@@ -958,7 +988,18 @@ LangSlot HttpPost(LangModuleApi *api, void *data, const LangSlot *args, int argc
     }
 
     try {
-      api->Coro(api)->CoroBlockWithCleanup(api, ctx, HttpContextCleanup);
+      {
+        LangParkOpts parkOpts{};
+        parkOpts.structSize = sizeof(LangParkOpts);
+        parkOpts.ioContext = ctx;
+        parkOpts.cleanup = HttpContextCleanup;
+        int resumed = LANG_RESUMED;
+        if (api->Coro(api)->Park(api, &parkOpts, &resumed) != LANG_OK) {
+          // A nested-native park refusal: the pending RuntimeError is raised at
+          // the call boundary; return MakeVoid without further VM calls.
+          return api->MakeVoid(api);
+        }
+      }
     } catch (...) {
       // Nested-native park refusal: no resume will ever come. The stream
       // state survives through the worker's shared_ptr; freeing the context
@@ -981,7 +1022,18 @@ LangSlot HttpPost(LangModuleApi *api, void *data, const LangSlot *args, int argc
   }
 
   try {
-    api->Coro(api)->CoroBlockWithCleanup(api, ctx, HttpContextCleanup);
+    {
+      LangParkOpts parkOpts{};
+      parkOpts.structSize = sizeof(LangParkOpts);
+      parkOpts.ioContext = ctx;
+      parkOpts.cleanup = HttpContextCleanup;
+      int resumed = LANG_RESUMED;
+      if (api->Coro(api)->Park(api, &parkOpts, &resumed) != LANG_OK) {
+        // A nested-native park refusal: the pending RuntimeError is raised at
+        // the call boundary; return MakeVoid without further VM calls.
+        return api->MakeVoid(api);
+      }
+    }
   } catch (...) {
     // Nested-native park refusal (see the GET path): the worker's completion
     // callback releases the abandoned context.
@@ -1002,7 +1054,7 @@ LangSlot HttpPost(LangModuleApi *api, void *data, const LangSlot *args, int argc
 
 struct HttpServerData;
 
-// CoroBlockWithCleanup payload for a parked serve() call.
+// Park payload (LangParkOpts::ioContext) for a parked serve() call.
 struct HttpServerCtx {
   HttpServerData *data;
 };
@@ -1116,9 +1168,9 @@ static void HttpServerDataTeardown(HttpServerData *data) {
 }
 
 // VM-shutdown sweep: close every live server. Parked serve coroutines are
-// abandoned by the VM teardown right after this (their CoroBlockWithCleanup
+// abandoned by the VM teardown right after this (their park release
 // cleanup sees the nulled queueServer and only frees the ctx), so no
-// CoroUnblock is attempted here - the VM thread no longer pumps the loop.
+// The wake is attempted here - the VM thread no longer pumps the loop.
 static void HttpServersShutdownAll() {
   std::vector<HttpServerData *> servers;
   {
@@ -1445,7 +1497,12 @@ static void HttpServerBeginStop(HttpServerData *data) {
     data->queueServer = nullptr;
     if (data->serveCtx != nullptr && data->serveCoro != nullptr) {
       // Data stays alive until the resumed serve() tears it down.
-      data->langApi->Coro(data->langApi)->CoroUnblock(data->langApi, data->serveCoro, data->serveCtx);
+      LangWakeOpts serveWake{};
+      serveWake.structSize = sizeof(LangWakeOpts);
+      serveWake.frame = data->serveCoro;
+      serveWake.ioContext = data->serveCtx;
+      int serveDelivered = LANG_WAKE_REJECTED;
+      data->langApi->Coro(data->langApi)->Wake(data->langApi, &serveWake, &serveDelivered);
     } else {
       HttpServerDataTeardown(data);
     }
@@ -1465,7 +1522,12 @@ static void HttpServerFinishStop(LangModuleApi *api, void *rawCtx) {
   }
   if (data->serveCtx != nullptr && data->serveCoro != nullptr) {
     // Data stays alive until the resumed serve() tears it down.
-    api->Coro(api)->CoroUnblock(api, data->serveCoro, data->serveCtx);
+    LangWakeOpts serveWake2{};
+    serveWake2.structSize = sizeof(LangWakeOpts);
+    serveWake2.frame = data->serveCoro;
+    serveWake2.ioContext = data->serveCtx;
+    int serveDelivered2 = LANG_WAKE_REJECTED;
+    api->Coro(api)->Wake(api, &serveWake2, &serveDelivered2);
   } else {
     // Nobody parked in serve(): tear down here (un-served stop).
     HttpServerDataTeardown(data);
@@ -1488,8 +1550,9 @@ static void HttpServerMaybeFinishStop(HttpServerData *data) {
 
 // serve() ctx cleanup (VM shutdown while parked): the sweep already closed
 // and destroyed the server data - free only the ctx shell.
-static void HttpServerServeCtxCleanup(void *ctx) {
-  auto *ctxp = static_cast<HttpServerCtx *>(ctx);
+static void HttpServerServeCtxCleanup(LangModuleApi *api, const LangParkInfo *info) {
+  (void)api;
+  auto *ctxp = static_cast<HttpServerCtx *>(info->ctx);
   if (ctxp == nullptr) {
     return;
   }
@@ -1506,8 +1569,9 @@ static void HttpServerServeCtxCleanup(void *ctx) {
 // coroutine or reject with "already being served"). Cancelling the serving
 // loop acts as an implicit graceful stop: accept closes, in-flight requests
 // drain, and the server object stays reusable.
-static void HttpServerServeCtxAbandon(void *ctx) {
-  auto *ctxp = static_cast<HttpServerCtx *>(ctx);
+static void HttpServerServeCtxAbandon(LangModuleApi *api, const LangParkInfo *info) {
+  (void)api;
+  auto *ctxp = static_cast<HttpServerCtx *>(info->ctx);
   if (ctxp == nullptr) {
     return;
   }
@@ -1663,14 +1727,23 @@ static LangSlot HttpServerServe(LangModuleApi *api, void *data, const LangSlot *
   auto *ctx = new HttpServerCtx{localData};
   localData->serveCtx = ctx;
   localData->serveCoro = api->Coro(api)->Frame(api);
-  try {
-    api->Coro(api)->CoroBlockWithAbandon(api, ctx, HttpServerServeCtxCleanup, HttpServerServeCtxAbandon);
-  } catch (...) {
-    // Nested-native park refusal: the serve coroutine never parks, so the
-    // serving marker must be released here exactly as the cancel-time
-    // abandonment would (implicit graceful stop, reusable server object).
-    HttpServerServeCtxAbandon(ctx);
-    throw;
+  {
+    LangParkOpts servePark{};
+    servePark.structSize = sizeof(LangParkOpts);
+    servePark.ioContext = ctx;
+    servePark.cleanup = HttpServerServeCtxCleanup;
+    servePark.abandon = HttpServerServeCtxAbandon;
+    int resumed = LANG_RESUMED;
+    if (api->Coro(api)->Park(api, &servePark, &resumed) != LANG_OK) {
+      // Nested-native park refusal: the serve coroutine never parks, so the
+      // serving marker must be released here exactly as the cancel-time
+      // abandonment would (implicit graceful stop, reusable server object).
+      LangParkInfo refuseInfo{};
+      refuseInfo.structSize = sizeof(LangParkInfo);
+      refuseInfo.ctx = ctx;
+      HttpServerServeCtxAbandon(api, &refuseInfo);
+      return api->MakeVoid(api);
+    }
   }
   return api->MakeVoid(api);
 }
@@ -2085,7 +2158,18 @@ static LangSlot HttpDoMethod(LangModuleApi *api, const LangSlot *args, int argc,
   }
 
   try {
-    api->Coro(api)->CoroBlockWithCleanup(api, ctx, HttpContextCleanup);
+    {
+      LangParkOpts parkOpts{};
+      parkOpts.structSize = sizeof(LangParkOpts);
+      parkOpts.ioContext = ctx;
+      parkOpts.cleanup = HttpContextCleanup;
+      int resumed = LANG_RESUMED;
+      if (api->Coro(api)->Park(api, &parkOpts, &resumed) != LANG_OK) {
+        // A nested-native park refusal: the pending RuntimeError is raised at
+        // the call boundary; return MakeVoid without further VM calls.
+        return api->MakeVoid(api);
+      }
+    }
   } catch (...) {
     // Nested-native park refusal (see the GET path): the worker's completion
     // callback releases the abandoned context.

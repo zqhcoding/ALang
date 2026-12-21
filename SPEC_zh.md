@@ -2457,7 +2457,7 @@ g4 = Greet("Bob", greeting="Hey")  # "Hey, Bob!"
 - 调用时未提供的参数，其参数槽会传入 `void`，原生函数通过 `LANG_SLOT_VOID` 检测参数是否缺失
 - 未知的参数名、重复的参数（位置参数和关键字参数指向同一个参数）、位置参数过多，这些情况都会在运行时报错
 - 未注册参数名的原生函数使用关键字参数报错：`native functions do not support keyword arguments`
-- 使用关键字参数调用的原生函数可以通过协程停泊让出（`CoroBlockWithCleanup`，如网络 I/O）；协程恢复后指令会重新分派，行为与位置参数调用一致
+- 使用关键字参数调用的原生函数可以通过协程停泊让出（协程表的 `Park`，如网络 I/O）；协程恢复后指令会重新分派，行为与位置参数调用一致
 
 ### 6.4 递归函数
 
@@ -7062,7 +7062,7 @@ z = recover()              # 无在途 panic → void
 | 主协程（顶层代码） | 协作式阻塞：挂起主协程，事件循环持续运转（定时器、网络 I/O、其他协程照常调度），本协程在 I/O 完成或超时后自动恢复。效果等同同步阻塞，但不冻结程序其余部分 |
 | `co` 协程中 | 挂起让出：挂起发起调用的协程，调度器继续运行其他协程；I/O 完成后该协程自动恢复 |
 
-两个上下文使用同一条底层路径（`CoroBlockWithCleanup` 挂起调用者帧 + 事件循环完成回调 `CoroUnblock` 恢复），因此语义一致性由运行时保证：任何在 `co` 中通过的阻塞调用，在主协程中也必然正确完成，反之亦然。
+两个上下文使用同一条底层路径（协程表的 `Park` 挂起调用者帧 + 事件循环完成回调 `Wake` 恢复），因此语义一致性由运行时保证：任何在 `co` 中通过的阻塞调用，在主协程中也必然正确完成，反之亦然。
 
 各模块的「函数总览」表用「模式」列标注每个函数（标注约定详见 §16.1）：
 
@@ -8430,7 +8430,7 @@ m = r.search("USER@EXAMPLE")
 
 ### 16.3 socket 模块（TCP/UDP/DNS）
 
-`socket` 模块提供跨平台的协程异步 I/O 功能（Linux/macOS/Windows），底层使用 `lang::EventLoop`（epoll/kqueue/WSAPoll）。所有阻塞型 I/O 操作通过事件循环表的 `LANG_LOOP_FD` 监听句柄加协程停泊（`CoroBlockWithCleanup`）实现非阻塞。客户端函数（`dnsResolve`/`tcpConnect`/`tcpRecv`/`tcpRecvBytes`/`tcpAccept`/`udpRecvFrom`）为双模式：主协程（顶层代码）直接调用时协作式阻塞至完成（或超时抛错），`co` 中调用时挂起该协程、完成后自动恢复；`tcpListen`/`tcpSend`/`tcpClose`/`udpBind`/`udpSendTo`/`udpClose` 为同步函数，可在任意上下文调用。
+`socket` 模块提供跨平台的协程异步 I/O 功能（Linux/macOS/Windows），底层使用 `lang::EventLoop`（epoll/kqueue/WSAPoll）。所有阻塞型 I/O 操作通过事件循环表的 `LANG_LOOP_FD` 监听句柄加协程停泊（协程表的 `Park`）实现非阻塞。客户端函数（`dnsResolve`/`tcpConnect`/`tcpRecv`/`tcpRecvBytes`/`tcpAccept`/`udpRecvFrom`）为双模式：主协程（顶层代码）直接调用时协作式阻塞至完成（或超时抛错），`co` 中调用时挂起该协程、完成后自动恢复；`tcpListen`/`tcpSend`/`tcpClose`/`udpBind`/`udpSendTo`/`udpClose` 为同步函数，可在任意上下文调用。
 
 导入方式：
 ```al
@@ -14425,7 +14425,7 @@ assert(hook != void)
 
 ### 16.16 signal 模块（信号事件）
 
-提供协程友好的异步信号等待。POSIX/macOS/Linux 通过 `sigaction(SA_RESTART)`、自管道（self-pipe）和一个守护观察线程实现；启用某信号时，调用线程只解除该信号自身的阻塞（内核投递因此总能到达装了 handler 的线程，且不覆盖嵌入宿主设置的信号掩码）。Windows 通过 `SetConsoleCtrlHandler` 实现（`SIGINT`→`CTRL_C_EVENT`，`SIGBREAK`→`CTRL_BREAK_EVENT`）：handler 只在信号已启用时返回 TRUE（抑制默认终止）；未启用时返回 FALSE，Ctrl+C/Ctrl+Break 保持默认的进程终止语义——导入本模块不改变控制台行为。并把 `SIGWINCH` 作为 Windows 合成信号：当有模块注册 resize 回调时，VM 事件循环为控制台输入源开启 `ENABLE_WINDOW_INPUT`，并在每轮轮询中截获 `WINDOW_BUFFER_SIZE_EVENT`（stdin 路径与事件循环轮询两条路径都会消费该记录并转发给注册回调），进入同一套 pending 与投递机制。信号到达时，观察线程只做两件事：把对应信号的 pending 原子标志置位，并把投递回调投递到 VM 事件循环线程执行；所有等待者列表操作与 `CoroUnblock` 都只在 VM 线程发生。
+提供协程友好的异步信号等待。POSIX/macOS/Linux 通过 `sigaction(SA_RESTART)`、自管道（self-pipe）和一个守护观察线程实现；启用某信号时，调用线程只解除该信号自身的阻塞（内核投递因此总能到达装了 handler 的线程，且不覆盖嵌入宿主设置的信号掩码）。Windows 通过 `SetConsoleCtrlHandler` 实现（`SIGINT`→`CTRL_C_EVENT`，`SIGBREAK`→`CTRL_BREAK_EVENT`）：handler 只在信号已启用时返回 TRUE（抑制默认终止）；未启用时返回 FALSE，Ctrl+C/Ctrl+Break 保持默认的进程终止语义——导入本模块不改变控制台行为。并把 `SIGWINCH` 作为 Windows 合成信号：当有模块注册 resize 回调时，VM 事件循环为控制台输入源开启 `ENABLE_WINDOW_INPUT`，并在每轮轮询中截获 `WINDOW_BUFFER_SIZE_EVENT`（stdin 路径与事件循环轮询两条路径都会消费该记录并转发给注册回调），进入同一套 pending 与投递机制。信号到达时，观察线程只做两件事：把对应信号的 pending 原子标志置位，并把投递回调投递到 VM 事件循环线程执行；所有等待者列表操作与唤醒都只在 VM 线程发生。
 
 ##### 函数
 
@@ -15548,14 +15548,14 @@ Aborting. Set AL_VM_WATCHDOG=off to disable.
 | ConPTY 管道 `ReadFile` 阻塞 | `NtWaitForSingleObject` (Windows) | ConPTY parser mid-conversion |
 | VT-input `ReadFile` 阻塞 | `NtWaitForSingleObject` (Windows) | signal-only 记录，无字符字节 |
 | `epoll_wait`/`kevent` 阻塞 | `epoll_wait` / `kevent` (POSIX) | 正常 I/O 等待（非卡死，看门狗的超时需设为大于最长正常等待时间） |
-| Native 模块阻塞 | `read`/`recv`/`connect` 等 | 从未经过 `CoroBlockWithCleanup` 停泊的阻塞式 native 调用 |
+| Native 模块阻塞 | `read`/`recv`/`connect` 等 | 从未经协程表 `Park` 停泊的阻塞式 native 调用 |
 
 假阳性防护：
 
 - 默认 30 秒超时，正常 I/O 等待（50ms WSAPoll 轮询、事件循环迭代）远短于此
 - 心跳停摆检测在 VM 线程阻塞泵驻留期间跳过：armed watcher（交互式 stdin 等待）可以合法超过任意超时；泵驻留内的卡死由静默泵检测报告，而该检测要求泵入口处无任何已注册唤醒，armed 等待不满足
 - 静默泵检测以协程零进度时长为准，正常运行中任何有 watcher/定时器装配或协程轮转的等待都不静默；仅"无可运行协程且泵入口处无任何注册唤醒"的纯停驻会触发（`tests/watchdog/test_watchdog_hang_channel_deadlock.al` 固化该契约；`test_watchdog_default_no_false_alarm.al` 覆盖定时器驱动的 `time.sleep` 不触发）；线程池在飞任务携带的完成探测定时器令 `os.system`/`os.sleep` 等池等待不静默（`tests/watchdog/test_watchdog_pool_wait_kill.al` 覆盖超时子进程存活）
-- 心跳在 `RunCoroUntilDone` 每次迭代更新，VM 线程在单个长原生调用中阻塞超过阈值可能触发心跳误报：此类操作应通过 `CoroBlockWithCleanup` 停泊异步化，或通过 `AL_VM_WATCHDOG_TIMEOUT` 提高超时，或 `AL_VM_WATCHDOG=off` 关闭检测
+- 心跳在 `RunCoroUntilDone` 每次迭代更新，VM 线程在单个长原生调用中阻塞超过阈值可能触发心跳误报：此类操作应通过协程表 `Park` 停泊异步化，或通过 `AL_VM_WATCHDOG_TIMEOUT` 提高超时，或 `AL_VM_WATCHDOG=off` 关闭检测
 - `time.sleep()` 注册未来到期的一次性定时器，定时器未到期即不陈旧，陈旧定时器检测不会误报；仅当定时器已超期仍不触发（唤醒丢失）才判定卡死
 
 内部排查开关（非公开契约）：以下环境变量服务于内存/调度问题排查，不在本节逐项展开，行为可能随版本调整，如 `AL_FRAME_LEAK_SCAN`、`AL_SLAB_FREELIST_SCAN`、`AL_SLAB_THREAD_TRACE`、`AL_VM_STRAGGLER_SIM_COUNT`。使用前以源码（`memdbg.h`、`gc*.cc`、`scheduler.cc`）为准。（GC 观测族的 `AL_GC_CENSUS(_DEBUG)`/`AL_GC_SWEEP_DEBUG`/`AL_GC_FANOUT_DEBUG` 已并入 `AL_GC_STATS` 令牌值域，见 §19.2；`AL_GC_FAULTINJ_PHANTOM_EDGES` 已在 §19.2 表内文档化。）
@@ -16820,8 +16820,8 @@ ALang 支持 协作式并发（Cooperative Concurrency），通过 `co`/`yield` 
 - 协程创建：`co` 表达式创建一个 HeapFrame（GC 管理的独立调用栈，预分配 32 帧容量）
 - 调度策略：VM 以 2ms 墙上时间预算为切片（`kCoroSliceTimeBudgetMs`，见 §14.3）分片执行各协程，`RunCoroUntilDone` 以 round-robin 轮转 `readyQueue_`；M:N 模式下 SysMon 服务线程负责超时抢占与回收（见 §19.3.1）
 - 5 种协程状态（`.state` 查询）：`ready` / `running` / `suspended`（时间片耗尽或 `yield`）/ `waiting`（I/O 或 `waitGroup.wait()`）/ `done`
-- I/O 阻塞：原生模块通过 `CoroBlockWithCleanup(api, ctx, nullptr)` 停泊协程（设置 `CORO_WAITING` + 回退 PC），I/O 就绪时通过 `CoroUnblock(api, hf, ctx)` 恢复为 `CORO_READY` 入队。`CoroUnblock` 返回投递结果：`0` 已投递；`1` 已拒绝（协程不在 `CORO_WAITING`，或其挂起的原生等待上下文与 `ctx` 不匹配，例如协程正阻塞在外层调用回调内部的协作式 stdout 等待上）。拒绝的唤醒不得丢失：发起方模块必须重新投递（如 HTTP 流式回调），或在该次操作已确定结束时丢弃
-- 嵌套阻塞禁止：协程的等待槽（`retryPc` + `coroNativeContext`）只有一份。在原生调用内部嵌套执行的 ALang 回调（如 `http.post` 的 `chunkCb`，经 `CallFunctionAndReturn` 跑在调用者栈上）中再次阻塞会覆写外层调用的挂起等待，恢复时以错误的 PC/上下文重派发（表现为栈下溢、协程 fault、悬挂唤醒写已释放帧）。因此嵌套上下文中协程停泊（`CoroBlockWithCleanup`/`CoroBlockWithAbandon`）抛出 `RuntimeError`；协作式 stdout 写在嵌套上下文下降级为同步等待（不 park、不覆盖等待槽）
+- I/O 阻塞：原生模块通过协程表的 `Park` 停泊协程（设置 `CORO_WAITING` + 回退 PC，选项 `LangParkOpts` 见 §22 领域表），I/O 就绪时通过 `Wake` 恢复为 `CORO_READY` 入队。`Wake` 经 `delivered` 报告投递结果：`LANG_WAKE_DELIVERED` 已投递；`LANG_WAKE_REJECTED` 已拒绝（协程不在 `CORO_WAITING`，或其挂起的原生等待上下文与 `ioContext` 不匹配，例如协程正阻塞在外层调用回调内部的协作式 stdout 等待上）。拒绝的唤醒不得丢失：发起方模块必须重新投递（如 HTTP 流式回调），或在该次操作已确定结束时丢弃
+- 嵌套阻塞禁止：协程的等待槽（`retryPc` + `coroNativeContext`）只有一份。在原生调用内部嵌套执行的 ALang 回调（如 `http.post` 的 `chunkCb`，经 `CallFunctionAndReturn` 跑在调用者栈上）中再次阻塞会覆写外层调用的挂起等待，恢复时以错误的 PC/上下文重派发（表现为栈下溢、协程 fault、悬挂唤醒写已释放帧）。因此嵌套上下文中协程停泊挂起可捕获的 `RuntimeError` 并返回 `LANG_EXCEPTION_PENDING`（异常在调用边界抛出）；协作式 stdout 写在嵌套上下文下降级为同步等待（不 park、不覆盖等待槽）
 - 事件循环：VM 维护 `lang::EventLoop`（自托管 epoll/kqueue/WSAPoll），管理 stdin、定时器、文件描述符 watcher 和 posted 完成事件。当所有协程都 `waiting` 时调度器调用 `RunEventLoop` 完成事件泵送
 - 异常传播：协程内未捕获异常被存入 `coroExceptionValue_`，访问 `.result` 时以 `RuntimeError("unhandled exception in coroutine: " + msg)` 重新抛出（保留原异常类名），可被外层 `try/catch` 捕获
 - 协程间通信：共享模块级全局变量（每次协程分片前同步主模块 vars 到协程根帧）。注意"读-改-写"复合操作非原子，并发写入可能丢失增量（见 §14.5）
@@ -16834,7 +16834,7 @@ ALang VM 主线程是单线程的，字节码解释执行、JIT 编译、GC 收�
 原生模块与线程：
 - 原生模块可通过 `BlockingWorkQueue`（4 个后台工作线程）在后台执行阻塞 I/O（如 `socket.tcpRecv`、`fs.readFile`、`pty.read`）
 - `CoroCompletionHub::PostCompletion` 通过事件循环表的 `Post` 入口将完成回调投递回 VM 线程执行，该入口是线程安全的，可从任意线程调用
-- `CoroUnblock` 按线程安全实现（状态 CAS + 锁保护的字段发布），可从任意线程调用；但模块侧不应缓存协程帧指针跨 park 生命周期使用，帧在协程完成并被清扫后可能释放。close 类路径（如 `socket.tcpClose` 唤醒同一连接上挂起的 recv）使用 `CoroUnblockByContext(api, ctx)`：它按挂起注册表（`CoroBlockWithCleanup` 挂起时登记并用 GcRef 固定帧）扫描匹配 `ctx` 的挂起协程并唤醒，不接触模块内存中的帧指针
+- `Wake` 按线程安全实现（状态 CAS + 锁保护的字段发布），可从任意线程调用；但模块侧不应缓存协程帧指针跨 park 生命周期使用，帧在协程完成并被清扫后可能释放。close 类路径（如 `socket.tcpClose` 唤醒同一连接上挂起的 recv）使用 `frame` 为空的 `Wake`：它按挂起注册表（`Park` 挂起时登记并用 GcRef 固定帧）扫描匹配 `ioContext` 的挂起协程并唤醒，不接触模块内存中的帧指针
 - 原生模块的其他 API（`MakeInt`/`MakeString`/`Set` 等）不可从非 VM 线程调用
 
 数据竞争：
@@ -16870,14 +16870,14 @@ ALang VM 主线程是单线程的，字节码解释执行、JIT 编译、GC 收�
 
 调用上下文：结构体里没有公开的数据字段。原生调用运行期间模块通过函数取得上下文：`Receiver(api)` 是当前调用的接收对象，`Module(api)` 是模块命名空间，协程表里的 `Frame(api)` 是当前协程的 HeapFrame（非协程上下文中为 `nullptr`），`ResumeContext(api)` 是 VM 在协程恢复时交给本次调用的上下文指针（首次调用为 `nullptr`）。这些值随每次原生调用变化；并行运行时每个线程使用自己的一份接口结构体。
 
-领域表：核心表之外有四张领域表，`LangCoroApi`（8 个入口）、`LangDebugApi`（13 个入口）、`LangVmApi`（12 个入口）和 `LangLoopApi`（5 个入口）。每张表以 `structSize` 开头，是 VM 填写的那部分表的字节数。模块用 `api->Coro(api)`、`api->Debug(api)`、`api->Vm(api)`、`api->Loop(api)` 取表，表内入口的第一个参数仍是 `api`：
+领域表：核心表之外有四张领域表，`LangCoroApi`（6 个入口）、`LangDebugApi`（13 个入口）、`LangVmApi`（12 个入口）和 `LangLoopApi`（5 个入口）。每张表以 `structSize` 开头，是 VM 填写的那部分表的字节数。模块用 `api->Coro(api)`、`api->Debug(api)`、`api->Vm(api)`、`api->Loop(api)` 取表，表内入口的第一个参数仍是 `api`：
 
 | 领域表 | 入口 | 用途 |
 |---|---|---|
 | `LangCoroApi` | `Frame` / `ResumeContext` / `SetResumeContext` | 当前协程的 HeapFrame；本次调用携带的恢复上下文；替换它。原生函数处理完一次恢复后要在同一次调用里再次停泊时，先把它清为 `nullptr`，否则停泊入口把这次调用当作上一次等待的恢复 |
-| `LangCoroApi` | `CoroBlockWithCleanup` / `CoroBlockWithAbandon` | 停泊协程等待 I/O（`cleanup` 可传 `nullptr` 表示借用上下文）；带清理与弃置回调的停泊（取消时安全放弃原生等待） |
-| `LangCoroApi` | `CoroUnblock` / `CoroUnblockByContext` | I/O 完成后恢复协程；按等待上下文唤醒，不持有帧指针 |
-| `LangCoroApi` | `CancelStagedNativeWake` | 释放等待上下文之前，撤销与（协程帧，上下文）匹配的暂存唤醒 |
+| `LangCoroApi` | `Park` | 停泊协程等待 I/O：选项 `LangParkOpts`（`ioContext`、释放回调 `cleanup` 与 `abandon`，都可空），`LANG_OK` + `resumed` 报告 `LANG_PARKED`（已让出，保存状态后立即返回）或 `LANG_RESUMED`（等待完成，经 `ResumeContext` 取回上下文）；嵌套原生调用里停泊挂起可捕获 `RuntimeError` 并返回 `LANG_EXCEPTION_PENDING`。`cleanup` 在进程退出而协程仍停泊时运行，`abandon` 在协程被取消时运行（撤销模块的唤醒源），都收到 `Park` 时捕获的 `api` 和 `LangParkInfo` |
+| `LangCoroApi` | `Wake` | I/O 完成后恢复协程：`frame` 非空时唤醒指定协程（结果 `LANG_WAKE_DELIVERED` / `LANG_WAKE_REJECTED`，被拒的唤醒必须重投或明确丢弃），`frame` 为空时按上下文唤醒所有停泊在该上下文上的协程（不持有帧指针） |
+| `LangCoroApi` | `CancelWake` | 释放等待上下文之前，撤销与（协程帧，上下文）匹配的暂存唤醒 |
 | `LangDebugApi` | `SetTraceHook` | 安装或清除 `sys.setTrace` 回调（`frame`/`event`/`arg` 三参数） |
 | `LangDebugApi` | `SetBreakPoint` / `ClearBreakPoint` / `ClearAllBreakPoints` / `GetBreakPointCount` / `GetBreakPointAt` / `GetFrameDepth` / `GetPausedFrameDepth` / `GetFrameInfo` / `EvalInFrame` / `SetDebugStepMode` / `SetDebugCallback` / `GetDebugCallback` | 断点、单步、帧信息、表达式求值（详见 §16.15 debug 模块） |
 | `LangVmApi` | `GetScriptArgv` / `GetScriptOpts` / `GetEntryDirectory` / `GetLoadedModules` | 返回 `sys.argv` 列表、`sys.opts` 字典、脚本的入口目录和已加载模块的名字列表 |
@@ -16923,7 +16923,7 @@ AL_API int LangModuleInit(LangModuleApi *api) {
 > 边界（自身栈帧）抛出等价类型化异常——没有 C++ 异常跨越模块边界，模块
 > 与 VM 可以使用不同编译器家族与标准库 ABI 构建。pending 槽以一次调用为
 > 周期：每次原生调用开始前先清除，调用完成时消费；与协程停泊
-> （`CoroBlockWithCleanup`）不可并用（已停车的调用会丢弃 pending 槽，
+> （协程表 `Park`）不可并用（已停车的调用会丢弃 pending 槽，
 > 重新派发的调用再次报告）。
 >
 > 模块 ABI 布局契约：`LangModuleApi` 和各领域表都以 `structSize` 开头
@@ -17219,7 +17219,7 @@ LangSlot parsed = api->Call(api, fn, args, argc);
 
 完成回调的投递纪律：不要从完成回调里直接 `Call` 回 ALang——完成线程对外来 api 克隆
 执行 `Call` 会加入 GC safepoint quorum 等待，与停泊中的调用方互等（进程挂死）。
-投递用 `CoroUnblock` 恢复停泊的调用方协程（停泊期间结果先存进自有上下文，恢复路径
+投递用协程表 `Wake` 恢复停泊的调用方协程（停泊期间结果先存进自有上下文，恢复路径
 经 `ResumeContext` 取回），或经事件循环 `Post` 投递到主线程。停泊调用方同时把执行器
 让给子协程，是单执行器形态下子协程获得运行的途径。
 
@@ -17274,7 +17274,12 @@ struct MyAsyncCtx {
 // 回调函数：操作完成时恢复协程
 static void OnComplete(LangModuleApi *api, void *ctx) {
   auto *mc = (MyAsyncCtx *)ctx;
-  api->Coro(api)->CoroUnblock(api, mc->coro, mc);
+  LangWakeOpts wakeOpts{};
+  wakeOpts.structSize = sizeof(LangWakeOpts);
+  wakeOpts.frame = mc->coro;
+  wakeOpts.ioContext = mc;
+  int delivered = LANG_WAKE_REJECTED;
+  api->Coro(api)->Wake(api, &wakeOpts, &delivered);
   api->Loop(api)->Stop(api);
 }
 
@@ -17291,13 +17296,17 @@ static LangSlot MyAsyncFunc(LangModuleApi *api, LangSlot *args, int argc) {
   // 首次调用：启动异步操作并 yield
   auto *ctx = new MyAsyncCtx{api->Coro(api)->Frame(api), 42};
   StartAsyncOperation(ctx);            // 启动异步
-  api->Coro(api)->CoroBlockWithCleanup(api, ctx, nullptr);  // yield
-  return api->MakeVoid(api);              // yield 路径的返回值（会被丢弃）
+  LangParkOpts parkOpts{};
+  parkOpts.structSize = sizeof(LangParkOpts);
+  parkOpts.ioContext = ctx;
+  int resumed = LANG_RESUMED;
+  api->Coro(api)->Park(api, &parkOpts, &resumed);  // LANG_PARKED = 已让出
+  return api->MakeVoid(api);              // yield 路径的返回值
 }
 ```
 
 yield 路径说明：
-- `CoroBlockWithCleanup` 设置协程状态为 `CORO_WAITING`，暂停当前协程
+- `Park` 设置协程状态为 `CORO_WAITING`，暂停当前协程
 - 之后返回的 `LangSlot`（通常是 `MakeVoid()` 或 `MakeString("", 0)`）会被 VM 丢弃（即 yield 路径）。协程恢复后，指令重新派发，函数被再次调用
 - 第二次调用时 `api->Coro(api)->ResumeContext(api) != nullptr`，函数进入恢复路径，返回真正的结果
 

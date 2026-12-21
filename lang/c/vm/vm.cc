@@ -283,8 +283,12 @@ void VM::CleanupCoroNativeContexts() {
         // Teardown path (same containment contract as RunExitHandlers): a
         // throwing module cleanup is reported and must not abort the
         // release sweep it runs inside.
+        LangParkInfo info{};
+        info.structSize = sizeof(LangParkInfo);
+        info.ctx = entry->ctx;
+        info.reason = LANG_PARK_RELEASE_SHUTDOWN;
         try {
-          entry->cleanup(entry->ctx);
+          entry->cleanup(entry->ownerApi, &info);
         } catch (const std::exception &e) {
           std::fprintf(stderr, "[FATAL] coroutine native cleanup failed: %s\n", e.what());
         } catch (...) {
@@ -306,8 +310,12 @@ void VM::CleanupCoroNativeContexts() {
   }
   for (auto *entry : deferred) {
     if (entry->cleanup != nullptr) {
+      LangParkInfo info{};
+      info.structSize = sizeof(LangParkInfo);
+      info.ctx = entry->ctx;
+      info.reason = LANG_PARK_RELEASE_SHUTDOWN;
       try {
-        entry->cleanup(entry->ctx);
+        entry->cleanup(entry->ownerApi, &info);
       } catch (const std::exception &e) {
         std::fprintf(stderr, "[FATAL] coroutine native cleanup failed: %s\n", e.what());
       } catch (...) {

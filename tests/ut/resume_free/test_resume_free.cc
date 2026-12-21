@@ -188,7 +188,7 @@ void *StubFrame(LangModuleApi *api) {
 const LangCoroApi *StubCoro(LangModuleApi *api) {
   (void)api;
   static const LangCoroApi kCoroApi = {
-    sizeof(LangCoroApi), StubFrame, StubResumeContext, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+    sizeof(LangCoroApi), StubFrame, StubResumeContext, nullptr, nullptr, nullptr, nullptr,
   };
   return &kCoroApi;
 }

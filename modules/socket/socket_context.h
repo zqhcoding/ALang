@@ -7,8 +7,8 @@
 // Fields touched by more than one thread class (event-loop callbacks, worker
 // coroutines doing recv/send/close, the background connect thread) are
 // std::atomic. Everything else is written by one owner before any handoff.
-// Loads and stores use default sequencing; the wake paths (CoroUnblock /
-// CoroUnblockByContext) still provide the ordering edge for outcome data,
+// Loads and stores use default sequencing; the wake paths (the coroutine
+// table's Wake entry) still provide the ordering edge for outcome data,
 // the atomics close the unsynchronized windows (close-vs-recv, timeout-vs-
 // recv, wake-vs-park-setup).
 typedef struct SocketContext {

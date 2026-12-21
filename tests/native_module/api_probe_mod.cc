@@ -103,7 +103,12 @@ struct YieldCtx {
 
 static void OnProbeYieldUnblock(LangModuleApi *api, void *ctx) {
   auto *data = static_cast<YieldCtx *>(ctx);
-  api->Coro(api)->CoroUnblock(api, data->coro, data);
+  LangWakeOpts wakeOpts{};
+  wakeOpts.structSize = sizeof(LangWakeOpts);
+  wakeOpts.frame = data->coro;
+  wakeOpts.ioContext = data;
+  int delivered = LANG_WAKE_REJECTED;
+  api->Coro(api)->Wake(api, &wakeOpts, &delivered);
   api->Loop(api)->Stop(api);
 }
 
@@ -697,14 +702,18 @@ static LangSlot ProbeYieldProbe(LangModuleApi *api, void *, const LangSlot *, in
   }
   auto *ctx = new YieldCtx{api->Coro(api)->Frame(api)};
   api->Loop(api)->Post(api, OnProbeYieldUnblock, ctx);
-  // A nested-block rejection unwinds out of CoroBlock before the resume ever
-  // delivered ctx back (the posted callback's CoroUnblock is then rejected),
-  // so the ctx would leak without cleanup on the throw path.
-  try {
-    api->Coro(api)->CoroBlockWithCleanup(api, ctx, nullptr);
-  } catch (...) {
-    delete ctx;
-    throw;
+  // A nested-block refusal reports through the status channel before the
+  // resume ever delivered ctx back (the posted callback's Wake is then
+  // rejected), so the ctx would leak without the release here.
+  {
+    LangParkOpts parkOpts{};
+    parkOpts.structSize = sizeof(LangParkOpts);
+    parkOpts.ioContext = ctx;
+    int resumed = LANG_RESUMED;
+    if (api->Coro(api)->Park(api, &parkOpts, &resumed) != LANG_OK) {
+      delete ctx;
+      return api->MakeVoid(api);
+    }
   }
   return api->MakeVoid(api);
 }
@@ -864,7 +873,7 @@ static LangSlot ProbeCallSameStringTwice(LangModuleApi *api, void *, const LangS
 
 // spawnWait(fn, n) -- spawn the ALang function on the parallel scheduler,
 // park the calling coroutine, and return the child's result on resume. The
-// completion CoroUnblocks the parked caller (thread-safe, the same
+// completion wakes the parked caller (thread-safe, the same
 // discipline the yield probe uses with a posted callback); the result slot
 // is a borrow of the completion's own scope, consumed into the wait ctx
 // before the unblock. The resume path delivers the result; faulted maps to
@@ -878,7 +887,12 @@ struct SpawnWaitCtx {
 static void OnSpawnWaitDone(LangModuleApi *api, void *ctx, LangSlot *result, bool faulted) {
   auto *wc = static_cast<SpawnWaitCtx *>(ctx);
   wc->result = (!faulted && result != nullptr && result->type == LANG_SLOT_INT) ? result->value.intVal : -2;
-  api->Coro(api)->CoroUnblock(api, wc->coro, wc);
+  LangWakeOpts wakeOpts{};
+  wakeOpts.structSize = sizeof(LangWakeOpts);
+  wakeOpts.frame = wc->coro;
+  wakeOpts.ioContext = wc;
+  int delivered = LANG_WAKE_REJECTED;
+  api->Coro(api)->Wake(api, &wakeOpts, &delivered);
 }
 
 static LangSlot ProbeSpawnWait(LangModuleApi *api, void *, const LangSlot *args, int argc) {
@@ -898,11 +912,15 @@ static LangSlot ProbeSpawnWait(LangModuleApi *api, void *, const LangSlot *args,
     delete wc;
     return api->MakeInt(api, 0);
   }
-  try {
-    api->Coro(api)->CoroBlockWithCleanup(api, wc, nullptr);
-  } catch (...) {
-    delete wc;
-    throw;
+  {
+    LangParkOpts parkOpts{};
+    parkOpts.structSize = sizeof(LangParkOpts);
+    parkOpts.ioContext = wc;
+    int resumed = LANG_RESUMED;
+    if (api->Coro(api)->Park(api, &parkOpts, &resumed) != LANG_OK) {
+      delete wc;
+      return api->MakeVoid(api);
+    }
   }
   return api->MakeVoid(api);
 }
@@ -1078,6 +1096,51 @@ static LangSlot ProbeWrapOnPlainDict(LangModuleApi *api, void *, const LangSlot 
   return api->MakeInt(api, static_cast<int64_t>(st));
 }
 
+// parkNested() -> called inside a native call nested in an ALang callback:
+// the Park must report LANG_EXCEPTION_PENDING (4) with a catchable
+// RuntimeError, instead of the old C++-throw channel. Reached via callYielder
+// below; the ALang guard catches the error and asserts its type.
+static LangSlot ProbeParkNestedStatus(LangModuleApi *api, void *, const LangSlot *, int) {
+  LangParkOpts opts{};
+  opts.structSize = sizeof(LangParkOpts);
+  int resumed = LANG_RESUMED;
+  const LangStatus st = api->Coro(api)->Park(api, &opts, &resumed);
+  return api->MakeInt(api, static_cast<int64_t>(st));
+}
+
+// parkBadFlags() -> Wrap-style flags validation on Park: LANG_INVALID_ARG.
+static LangSlot ProbeParkBadFlags(LangModuleApi *api, void *, const LangSlot *, int) {
+  LangParkOpts opts{};
+  opts.structSize = sizeof(LangParkOpts);
+  opts.flags = 1;
+  int resumed = LANG_RESUMED;
+  return api->MakeInt(api, static_cast<int64_t>(api->Coro(api)->Park(api, &opts, &resumed)));
+}
+
+// wakeNoContext() -> Wake without ioContext: LANG_INVALID_ARG.
+static LangSlot ProbeWakeNoContext(LangModuleApi *api, void *, const LangSlot *, int) {
+  LangWakeOpts opts{};
+  opts.structSize = sizeof(LangWakeOpts);
+  int delivered = LANG_WAKE_REJECTED;
+  return api->MakeInt(api, static_cast<int64_t>(api->Coro(api)->Wake(api, &opts, &delivered)));
+}
+
+// wakeFrameFree(ctxValue) -> the frame-free Wake: wakes every coroutine
+// parked on the context value the caller passes (an int here - no park can
+// match it, so the delivered verdict is LANG_WAKE_DELIVERED with zero
+// coroutines woken; the assertion point is that the entry accepts it).
+static LangSlot ProbeWakeFrameFree(LangModuleApi *api, void *, const LangSlot *args, int argc) {
+  if (argc < 1 || args[0].type != LANG_SLOT_INT) {
+    return api->MakeInt(api, -1);
+  }
+  LangWakeOpts opts{};
+  opts.structSize = sizeof(LangWakeOpts);
+  opts.ioContext = reinterpret_cast<void *>(static_cast<uintptr_t>(args[0].value.intVal));
+  int delivered = LANG_WAKE_REJECTED;
+  const LangStatus st = api->Coro(api)->Wake(api, &opts, &delivered);
+  return api->MakeInt(api, st == LANG_OK ? delivered : -static_cast<int64_t>(st));
+}
+
 static const LangFunctionReg kApiProbeModFunctions[] = {
   {"statusPlain", ProbeStatusPlain, nullptr, 0, nullptr},
   {"statusTyped", ProbeStatusTyped, nullptr, 0, nullptr},
@@ -1141,6 +1204,10 @@ static const LangFunctionReg kApiProbeModFunctions[] = {
   {"wrapFree", ProbeWrapFree, nullptr, 1, nullptr},
   {"wrapFinalizeCount", ProbeWrapFinalizeCount, nullptr, 0, nullptr},
   {"wrapOnPlainDict", ProbeWrapOnPlainDict, nullptr, 0, nullptr},
+  {"parkNestedStatus", ProbeParkNestedStatus, nullptr, 0, nullptr},
+  {"parkBadFlags", ProbeParkBadFlags, nullptr, 0, nullptr},
+  {"wakeNoContext", ProbeWakeNoContext, nullptr, 0, nullptr},
+  {"wakeFrameFree", ProbeWakeFrameFree, nullptr, 1, nullptr},
   {nullptr, nullptr, nullptr, 0, nullptr},
 };
 

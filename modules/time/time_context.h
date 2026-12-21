@@ -7,7 +7,7 @@
 
 typedef struct TimeAsyncContext {
   void *langCoro{nullptr};              // HeapFrame* — coroutine to resume
-  void *langApi{nullptr};               // LangModuleApi* — for CoroUnblock call
+  void *langApi{nullptr};               // LangModuleApi* — for the wake call
   uint32_t delayMs{0};                  // sleep duration in ms (timer path)
   double longSecs{0.0};                 // sleep duration in seconds (thread-pool fallback for >49.7 days)
   std::atomic<void *> handle{nullptr};  // CoroCompletionHub timer handle; exchanged on release

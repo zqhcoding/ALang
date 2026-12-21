@@ -224,6 +224,46 @@ static inline int LangTableReady(const void *table, size_t expected) {
   return table != 0 && ((const LangTableHead *)table)->structSize >= expected;
 }
 
+// ---------- Native coroutine park / wake ----------
+// Park results, reported through Park's `resumed` out parameter when
+// LANG_OK is returned.
+#define LANG_PARKED 0
+#define LANG_RESUMED 1
+// Wake results, reported through Wake's `delivered` out parameter when
+// LANG_OK is returned.
+#define LANG_WAKE_DELIVERED 0
+#define LANG_WAKE_REJECTED 1
+
+// Park release reasons, delivered through LangParkInfo::reason.
+#define LANG_PARK_RELEASE_CANCEL 1   /* the wake will never come (coroutine cancelled) */
+#define LANG_PARK_RELEASE_SHUTDOWN 2 /* VM teardown reached a coroutine still parked */
+
+// Information handed to the Park release callbacks. Grows at the end: a
+// newer VM appends fields, an older module reads only what it knows.
+typedef struct LangParkInfo {
+  size_t structSize;
+  void *ctx;       /* the ioContext the module parked with */
+  uint32_t reason; /* LANG_PARK_RELEASE_* */
+  uint32_t flags;  /* reserved, 0 */
+} LangParkInfo;
+
+typedef struct LangParkOpts {
+  size_t structSize;
+  void *ioContext; /* opaque wait context, handed back through ResumeContext on the re-dispatch */
+  void (*cleanup)(struct LangModuleApi *api, const LangParkInfo *info); /* may be nullptr: borrowed context */
+  void (*abandon)(struct LangModuleApi *api, const LangParkInfo *info); /* may be nullptr: keep until shutdown */
+  uint32_t flags;                                                       /* reserved, pass 0 */
+  uint32_t reserved;
+} LangParkOpts;
+
+typedef struct LangWakeOpts {
+  size_t structSize;
+  void *frame; /* Frame()'s coroutine handle, or nullptr to wake every coroutine parked on ioContext */
+  void *ioContext;
+  uint32_t flags; /* reserved, pass 0 */
+  uint32_t reserved;
+} LangWakeOpts;
+
 // Coroutine state of the native call in progress, and the park/wake entries
 // for native functions that wait on I/O.
 typedef struct LangCoroApi {
@@ -241,67 +281,67 @@ typedef struct LangCoroApi {
 
   // Replace the resume context of the current native call. A function that
   // handles a resume and then parks again in the same invocation clears it
-  // first (pass nullptr): the block entries treat a set resume context as
-  // the resume of the earlier wait and return without parking.
+  // first (pass nullptr): Park treats a set resume context as the resume of
+  // the earlier wait and returns without parking.
   void (*SetResumeContext)(struct LangModuleApi *api, void *ioContext);
 
   // Park the calling coroutine until an I/O completion resumes it
   // (Go-style automatic yield). Call from a native function when it needs to
-  // wait for I/O. ioContext: opaque pointer saved for resume - native func
-  // can store state here. Returns: 0 on first call (yield happened), 1 on
-  // resume (I/O ready). On first call: native func should save state in
-  // ioContext and return MakeVoid(). On resume: the native func is re-called,
-  // and ResumeContext returns the previously saved ioContext.
-  // cleanup pairs the park with a per-call cleanup function: the VM invokes
-  // cleanup(ctx) on shutdown if the coroutine is abandoned in CORO_WAITING
-  // state. Use it whenever ioContext is heap-allocated and owned by the
-  // module (otherwise it leaks at process exit); pass nullptr when the
-  // context is only borrowed.
-  int (*CoroBlockWithCleanup)(struct LangModuleApi *api, void *ioContext, void (*cleanup)(void *ctx));
+  // wait for I/O. opts->ioContext: opaque pointer saved for resume - the
+  // native func stores its state there and reads it back through
+  // ResumeContext on the re-dispatch.
+  //
+  // Results (LangStatus + *resumed): LANG_OK with LANG_PARKED - the yield
+  // happened; save the state in ioContext and return promptly (MakeVoid).
+  // LANG_OK with LANG_RESUMED - the wait completed; the re-dispatched call
+  // takes the resume branch. LANG_EXCEPTION_PENDING - a park inside a nested
+  // native call was refused: a catchable RuntimeError is pending and the VM
+  // raises it at the call boundary. LANG_INVALID_ARG - opts is shorter than
+  // the VM knows or opts->flags != 0. Outside a coroutine context, or with a
+  // resume context already set, the entry returns LANG_OK with LANG_RESUMED
+  // without parking (the caller proceeds on its resume branch).
+  //
+  // Release callbacks (both may be nullptr), each receiving the api captured
+  // at Park time and a LangParkInfo whose ctx is opts->ioContext:
+  // cleanup - VM shutdown with the coroutine still parked in CORO_WAITING;
+  // use it whenever ioContext is heap-allocated and owned by the module
+  // (otherwise it leaks at process exit). abandon - the parked coroutine was
+  // cancelled and the wake will never come; cancel the module's wake sources
+  // (timers / fd watchers) and drop the park reference immediately. It runs
+  // on any thread and must not throw. When abandon is nullptr the binding
+  // stays registered until shutdown and cleanup applies then - for a context
+  // the module cannot safely release mid-run.
+  LangStatus (*Park)(struct LangModuleApi *api, const LangParkOpts *opts, int *resumed);
 
-  // Like CoroBlockWithCleanup, plus a cancel-time hook: abandon runs when
-  // the parked coroutine is cancelled (the resume will never come), letting
-  // the module cancel its wake sources (timers / fd watchers) and drop its
-  // park reference immediately. Runs on any thread; must not throw. Pass
-  // nullptr when the module cannot safely release mid-run (the shutdown
-  // cleanup then applies, and the context stays alive until then). The
-  // entry is consumed either way - it is never reinterpreted as a resume
-  // context by a later native call.
-  int (*CoroBlockWithAbandon)(struct LangModuleApi *api, void *ioContext, void (*cleanup)(void *ctx),
-                              void (*abandon)(void *ctx));
+  // Wake the coroutine(s) waiting on a completed I/O operation, called from
+  // an event-loop or completion callback. opts->frame selects one coroutine
+  // (the Frame() handle stored at park time); opts->frame == nullptr wakes
+  // every coroutine parked on opts->ioContext - use the frame-free form when
+  // the wake fires long after the park (close vs parked recv), since a
+  // cached frame pointer has no lifetime guarantee once the parked coroutine
+  // resumed and completed. The close path stages its completion marker on
+  // the context FIRST, then calls Wake - a park that is not yet registered
+  // observes the marker via its own post-park check.
+  //
+  // LANG_OK with *delivered = LANG_WAKE_DELIVERED when the coroutine was
+  // readied; LANG_WAKE_REJECTED when the wake was foreign/stale: the
+  // coroutine is not in CORO_WAITING, or its pending native wait does not
+  // match ioContext (it is parked on a different wait, e.g. an inner
+  // cooperative-stdout park inside a callback invoked by an earlier resume).
+  // A rejected wakeup MUST be re-posted by the module (or dropped when the
+  // operation is known finished) - otherwise the chunk/event it announces is
+  // lost. LANG_INVALID_ARG when opts->ioContext is nullptr or opts is
+  // shorter than the VM knows.
+  LangStatus (*Wake)(struct LangModuleApi *api, const LangWakeOpts *opts, int *delivered);
 
-  // Unblock(Resume) a coroutine from I/O-waiting state.
-  // Called inside an event-loop callback when an I/O event completes.
-  // Sets hf->state = CORO_READY, adds hf back to readyQueue_.
-  // Returns 0 when the wakeup was delivered, 1 when it was REJECTED as a
-  // foreign/stale wakeup: the coroutine is not in CORO_WAITING, or its
-  // pending native wait (coroNativeContext) does not match ioContext (it is
-  // parked on a different wait, e.g. an inner cooperative-stdout park inside
-  // a callback invoked by an earlier resume). A rejected wakeup MUST be
-  // re-posted by the module (or dropped when the operation is known
-  // finished) - otherwise the chunk/event it announces is lost.
-  int (*CoroUnblock)(struct LangModuleApi *api, void *hf, void *ioContext);
-
-  // Frame-pointer-free wake: unblock every coroutine whose registered native
-  // park (CoroBlockWithCleanup) holds ioContext. Use this instead of caching
-  // a frame pointer in module memory when the wake fires long after the park
-  // (close vs parked recv): a cached frame pointer has no lifetime guarantee
-  // once the parked coroutine resumed and completed. The close path stages
-  // its completion marker on the context FIRST, then calls this - a park
-  // that is not yet registered observes the marker via its own post-park
-  // check. Requires the park to have used CoroBlockWithCleanup.
-  int (*CoroUnblockByContext)(struct LangModuleApi *api, void *ioContext);
-
-  // Drop every staged early wake matching (heapFrame, ioContext) - the
+  // Drop every staged early wake matching (frame, ioContext) - the
   // revocation hook for freeing a coroutine wait context. A completion that
   // arrived while the coroutine was RUNNING mid-native is staged in the VM
   // with the raw context pointer; once the module frees that context, a
   // replay against a future wait whose context reuses the address would
   // deliver freed memory as the resume context. Call this BEFORE freeing the
-  // context (the coroutine frame pointer the module parked with, plus the
-  // context pointer itself). Unclaimed completions re-arm by module protocol
-  // (re-post on rejection) or are intentionally dropped (the wait is over).
-  void (*CancelStagedNativeWake)(struct LangModuleApi *api, void *heapFrame, void *ioContext);
+  // context. LANG_INVALID_ARG when frame or ioContext is nullptr.
+  LangStatus (*CancelWake)(struct LangModuleApi *api, void *frame, void *ioContext);
 } LangCoroApi;
 
 // Breakpoints, stepping, frame inspection and the trace hook.

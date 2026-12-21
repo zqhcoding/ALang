@@ -727,7 +727,13 @@ static void HttpStreamResumeCallback(LangModuleApi *, void *ctx) {
     // callback). Re-post so the chunk is not lost; the coroutine returns to
     // its stream wait once the foreign wait resolves (or active flips false
     // on completion/abort, which stops the retries).
-    if (state->api->Coro(state->api)->CoroUnblock(state->api, state->langCoro, state->httpCtx) != 0) {
+    LangWakeOpts wakeOpts{};
+    wakeOpts.structSize = sizeof(LangWakeOpts);
+    wakeOpts.frame = state->langCoro;
+    wakeOpts.ioContext = state->httpCtx;
+    int delivered = LANG_WAKE_REJECTED;
+    state->api->Coro(state->api)->Wake(state->api, &wakeOpts, &delivered);
+    if (delivered != LANG_WAKE_DELIVERED) {
       auto *retry = new HttpStreamWakeup{w->state};
       state->api->Loop(state->api)->Post(state->api, HttpStreamResumeCallback, retry);
       // The posted callback owns its ctx (ProcessPostedCallbacks never

@@ -295,12 +295,28 @@ static LangSlot SpawnWinWritePayload(LangModuleApi *api, void *self, const char 
           [](void *c2) {
             auto *oc = (OsAsyncContext *)c2;
             auto *api = (LangModuleApi *)oc->langApi;
-            api->Coro(api)->CoroUnblock(api, oc->langCoro, oc);
+            LangWakeOpts wakeOpts{};
+            wakeOpts.structSize = sizeof(LangWakeOpts);
+            wakeOpts.frame = oc->langCoro;
+            wakeOpts.ioContext = oc;
+            int delivered = LANG_WAKE_REJECTED;
+            api->Coro(api)->Wake(api, &wakeOpts, &delivered);
           },
           c);
       },
   });
-  api->Coro(api)->CoroBlockWithCleanup(api, ctx, OsCoroContextCleanup);
+  {
+    LangParkOpts parkOpts{};
+    parkOpts.structSize = sizeof(LangParkOpts);
+    parkOpts.ioContext = ctx;
+    parkOpts.cleanup = OsCoroContextCleanup;
+    int resumed = LANG_RESUMED;
+    if (api->Coro(api)->Park(api, &parkOpts, &resumed) != LANG_OK) {
+      // A nested-native park refusal: the pending RuntimeError is raised at
+      // the call boundary; return MakeVoid without further VM calls.
+      return api->MakeVoid(api);
+    }
+  }
   return api->MakeVoid(api);
 }
 
@@ -386,14 +402,30 @@ LangSlot OsSpawnWinWait(LangModuleApi *api, void *data, const LangSlot *args, in
           [](void *c2) {
             auto *oc = (OsAsyncContext *)c2;
             auto *api = (LangModuleApi *)oc->langApi;
-            api->Coro(api)->CoroUnblock(api, oc->langCoro, oc);
+            LangWakeOpts wakeOpts{};
+            wakeOpts.structSize = sizeof(LangWakeOpts);
+            wakeOpts.frame = oc->langCoro;
+            wakeOpts.ioContext = oc;
+            int delivered = LANG_WAKE_REJECTED;
+            api->Coro(api)->Wake(api, &wakeOpts, &delivered);
           },
           c);
       },
   });
   // Suspension point: the resume re-enters at the top with resumeContext
   // and everything below never runs on the normal path.
-  api->Coro(api)->CoroBlockWithCleanup(api, ctx, OsCoroContextCleanup);
+  {
+    LangParkOpts parkOpts{};
+    parkOpts.structSize = sizeof(LangParkOpts);
+    parkOpts.ioContext = ctx;
+    parkOpts.cleanup = OsCoroContextCleanup;
+    int resumed = LANG_RESUMED;
+    if (api->Coro(api)->Park(api, &parkOpts, &resumed) != LANG_OK) {
+      // A nested-native park refusal: the pending RuntimeError is raised at
+      // the call boundary; return MakeVoid without further VM calls.
+      return api->MakeVoid(api);
+    }
+  }
   return api->MakeVoid(api);
 }
 

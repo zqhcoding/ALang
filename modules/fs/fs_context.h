@@ -19,7 +19,7 @@ void FsContextFree(FsContext *ctx);
 // Async operation context for CoroBlock pattern
 typedef struct FsAsyncContext {
   void *langCoro;  // HeapFrame* -- coroutine to resume
-  void *langApi;   // LangModuleApi* -- for CoroUnblock call
+  void *langApi;   // LangModuleApi* -- for the wake call
   // Operation parameters and results
   char *path;             // strdup'd path (for readFile/writeFile/copy/open)
   char *mode;             // strdup'd mode (for open)

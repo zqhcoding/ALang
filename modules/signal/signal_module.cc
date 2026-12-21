@@ -26,7 +26,7 @@
 // Cross-thread model: the platform backend (POSIX self-pipe watcher thread /
 // Windows console ctrl handler thread) only flips atomic flags and posts a
 // completion onto the VM thread via the event loop. All waiter-list mutation,
-// CoroUnblock calls and timer management run on the VM thread, the same
+// wake calls and timer management run on the VM thread, the same
 // no-race invariant the pty module relies on. Typed errors are recorded while
 // iterating VM containers and thrown only after the iteration returns, so C++
 // exceptions never unwind through VM frames.
@@ -215,7 +215,7 @@ NameError ResolveName(const std::string &raw, int *numOut, std::string *canonica
   return kNameOk;
 }
 
-// CoroUnblock a completed waiter. On a rejected wakeup (the coroutine is
+// Wake a completed waiter. On a rejected wakeup (the coroutine is
 // temporarily parked elsewhere, e.g. on the cooperative stdout lock) the
 // waiter stays registered and the pump is re-posted until delivered, the
 // waiter dies (resume/abandon consumed it), or removal at VM shutdown.
@@ -227,8 +227,13 @@ void PumpWaiter(SignalWaiter *w) {
     SignalWaiterRelease(w);
     return;
   }
-  int rc = w->api->Coro(w->api)->CoroUnblock(w->api, w->heapFrame, w);
-  if (rc == 0) {
+  LangWakeOpts wakeOpts{};
+  wakeOpts.structSize = sizeof(LangWakeOpts);
+  wakeOpts.frame = w->heapFrame;
+  wakeOpts.ioContext = w;
+  int delivered = LANG_WAKE_REJECTED;
+  w->api->Coro(w->api)->Wake(w->api, &wakeOpts, &delivered);
+  if (delivered == LANG_WAKE_DELIVERED) {
     {
       SignalRegistry &r = Registry();
       std::lock_guard<std::mutex> lk(r.mu);
@@ -479,8 +484,9 @@ void RaiseNameIterError(LangModuleApi *api, const NameIterState &st) {
 // cancel-time abandon hook): unregister the waiter, mark it dead so
 // in-flight pumps stop re-posting, and drop the parked call's reference -
 // a pump still in the hub keeps its own reference and drains cleanly.
-void WaiterCleanup(void *ctx) {
-  auto *dead = static_cast<SignalWaiter *>(ctx);
+void WaiterCleanup(LangModuleApi *api, const LangParkInfo *info) {
+  (void)api;
+  auto *dead = static_cast<SignalWaiter *>(info->ctx);
   SignalRegistry &r = Registry();
   {
     std::lock_guard<std::mutex> lk(r.mu);
@@ -499,7 +505,7 @@ void WaiterCleanup(void *ctx) {
 }
 
 // Unregister and free a waiter whose parking never took effect (timer
-// allocation failure or CoroBlockWithCleanup rejection).
+// allocation failure or a park refusal).
 void RemoveAndFreeWaiter(SignalWaiter *w) {
   SignalRegistry &r = Registry();
   {
@@ -658,7 +664,7 @@ LangSlot SigDisableSignals(LangModuleApi *api, void *data, const LangSlot *args,
 }
 
 LangSlot SigWaitSignal(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
-  // Resume path: the VM re-entered this native function after CoroUnblock.
+  // Resume path: the VM re-entered this native function after the wake.
   if (api->Coro(api)->ResumeContext(api) != nullptr) {
     auto *w = static_cast<SignalWaiter *>(api->Coro(api)->ResumeContext(api));
     bool timedOut = w->timedOut;
@@ -760,7 +766,7 @@ LangSlot SigWaitSignal(LangModuleApi *api, void *data, const LangSlot *args, int
     }
   }
 
-  // Coroutine context: park via CoroBlockWithCleanup; woken by the delivery
+  // Coroutine context: park via the coroutine table's Park; woken by the delivery
   // callback (signal) or the event loop timer (timeout), both on VM thread.
   auto *w = new SignalWaiter();
   w->api = api;
@@ -785,13 +791,19 @@ LangSlot SigWaitSignal(LangModuleApi *api, void *data, const LangSlot *args, int
   // The park can refuse (nested native call): the waiter and its timer are
   // already registered at that point, and leaving them behind makes the
   // timer an orphan that pumps a coroutine already running (permanent
-  // repost churn burning a core). Tear the registration down and let the
-  // refusal propagate.
-  try {
-    api->Coro(api)->CoroBlockWithAbandon(api, w, WaiterCleanup, WaiterCleanup);
-  } catch (...) {
-    RemoveAndFreeWaiter(w);
-    throw;
+  // repost churn burning a core). Tear the registration down; the pending
+  // RuntimeError is raised at the call boundary.
+  {
+    LangParkOpts parkOpts{};
+    parkOpts.structSize = sizeof(LangParkOpts);
+    parkOpts.ioContext = w;
+    parkOpts.cleanup = WaiterCleanup;
+    parkOpts.abandon = WaiterCleanup;
+    int resumed = LANG_RESUMED;
+    if (api->Coro(api)->Park(api, &parkOpts, &resumed) != LANG_OK) {
+      RemoveAndFreeWaiter(w);
+      return api->MakeVoid(api);
+    }
   }
   return api->MakeVoid(api);
 }
@@ -836,6 +848,13 @@ static const LangFunctionReg kSignalFunctions[] = {
 AL_API int LangModuleInit(LangModuleApi *api) {
   if (api->version != LANG_MODULE_API_VERSION) {
     return -1;
+  }
+
+  // Domain-table readiness: this module reads the coroutine table (Park /
+  // Wake / CancelWake). A VM built against an older header has a shorter
+  // table; refuse to load instead of reading entries it never set.
+  if (!LangTableReady(api->Coro(api), sizeof(LangCoroApi))) {
+    return 1;
   }
 
   api->RegisterFunctions(api, kSignalFunctions);

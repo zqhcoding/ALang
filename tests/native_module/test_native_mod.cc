@@ -275,7 +275,12 @@ struct YieldObjCtx {
 
 static void OnYieldPostUnblock(LangModuleApi *api, void *ctx) {
   auto *data = static_cast<YieldObjCtx *>(ctx);
-  api->Coro(api)->CoroUnblock(api, data->coro, data);
+  LangWakeOpts wakeOpts{};
+  wakeOpts.structSize = sizeof(LangWakeOpts);
+  wakeOpts.frame = data->coro;
+  wakeOpts.ioContext = data;
+  int delivered = LANG_WAKE_REJECTED;
+  api->Coro(api)->Wake(api, &wakeOpts, &delivered);
   api->Loop(api)->Stop(api);
 }
 
@@ -295,7 +300,15 @@ static LangSlot NativeYieldMakeObject(LangModuleApi *api, void *data, const Lang
   // the loop's non-blocking RunOnce, no timer needed) and yield.
   auto *ctx = new YieldObjCtx{api->Coro(api)->Frame(api)};
   api->Loop(api)->Post(api, OnYieldPostUnblock, ctx);
-  api->Coro(api)->CoroBlockWithCleanup(api, ctx, nullptr);
+  {
+    LangParkOpts parkOpts{};
+    parkOpts.structSize = sizeof(LangParkOpts);
+    parkOpts.ioContext = ctx;
+    int resumed = LANG_RESUMED;
+    if (api->Coro(api)->Park(api, &parkOpts, &resumed) != LANG_OK) {
+      return api->MakeVoid(api);
+    }
+  }
   return api->MakeVoid(api);
 }
 
@@ -322,7 +335,12 @@ struct KwYieldCtx {
 
 static void OnKwYieldUnblock(LangModuleApi *api, void *ctx) {
   auto *data = static_cast<KwYieldCtx *>(ctx);
-  api->Coro(api)->CoroUnblock(api, data->coro, data);
+  LangWakeOpts wakeOpts{};
+  wakeOpts.structSize = sizeof(LangWakeOpts);
+  wakeOpts.frame = data->coro;
+  wakeOpts.ioContext = data;
+  int delivered = LANG_WAKE_REJECTED;
+  api->Coro(api)->Wake(api, &wakeOpts, &delivered);
   api->Loop(api)->Stop(api);
 }
 
@@ -341,7 +359,15 @@ static LangSlot NativeKwYield(LangModuleApi *api, void *data, const LangSlot *ar
     snprintf(ctx->x, sizeof(ctx->x), "%s", args[0].value.strVal);
   }
   api->Loop(api)->Post(api, OnKwYieldUnblock, ctx);
-  api->Coro(api)->CoroBlockWithCleanup(api, ctx, nullptr);
+  {
+    LangParkOpts parkOpts{};
+    parkOpts.structSize = sizeof(LangParkOpts);
+    parkOpts.ioContext = ctx;
+    int resumed = LANG_RESUMED;
+    if (api->Coro(api)->Park(api, &parkOpts, &resumed) != LANG_OK) {
+      return api->MakeVoid(api);
+    }
+  }
   return api->MakeVoid(api);
 }
 

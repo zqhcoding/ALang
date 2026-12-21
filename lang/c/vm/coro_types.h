@@ -374,14 +374,19 @@ struct Frame {
 // when a coroutine is abandoned in CORO_WAITING at process exit.
 struct CoroNativeContextEntry {
   void *ctx{nullptr};
-  void (*cleanup)(void *ctx){nullptr};
+  // The api clone the module parked with (captured at Park time): the
+  // release callbacks receive it back, the same capture rule the event-loop
+  // callbacks follow. Clones are never freed, so the pointer stays valid at
+  // shutdown.
+  LangModuleApi *ownerApi{nullptr};
+  void (*cleanup)(LangModuleApi *api, const LangParkInfo *info){nullptr};
   // Cancel-time release: the coroutine abandoned this park (the resume will
-  // never come). Set via CoroBlockWithAbandon. May run on any thread and
+  // never come). Set via LangParkOpts::abandon. May run on any thread and
   // must not throw: the module cancels its wake sources (timers / fd
   // watchers) and drops the park's own reference. When null, the cancel
   // consume defers to the shutdown cleanup (the context stays alive - the
   // module could not safely release it mid-run).
-  void (*abandon)(void *ctx){nullptr};
+  void (*abandon)(LangModuleApi *api, const LangParkInfo *info){nullptr};
 };
 
 // Pending stdout write of a coroutine parked on a full output buffer

@@ -63,6 +63,13 @@ AL_API int LangModuleInit(LangModuleApi *api) {
     return -1;
   }
 
+  // Domain-table readiness: this module reads the coroutine table (Park /
+  // Wake / CancelWake). A VM built against an older header has a shorter
+  // table; refuse to load instead of reading entries it never set.
+  if (!LangTableReady(api->Coro(api), sizeof(LangCoroApi))) {
+    return 1;
+  }
+
   // The file-change watcher threads check shutdown through this probe (the
   // module API's IsVmShuttingDown with this api captured) before touching VM
   // state during teardown.

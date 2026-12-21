@@ -102,7 +102,7 @@ static int PtyPollFd(struct pollfd *pfd, int timeoutMs) {
 }
 
 // Free a PtyAsyncContext (resultStr + errorMsg + struct). Shared by the
-// resume path and the per-call cleanup passed to CoroBlockWithCleanup so
+// resume path and the park release callback so
 // VM shutdown can free contexts from coroutines abandoned in CORO_WAITING.
 // The staged-wake release must precede the free (same protocol as the http
 // module's context teardown): a staged (frame, ctx) wake entry keyed to
@@ -114,8 +114,8 @@ static void PtyAsyncContextFree(PtyAsyncContext *ctx) {
   }
   if (ctx->langCoro != nullptr && ctx->langApi != nullptr) {
     auto *api = static_cast<LangModuleApi *>(ctx->langApi);
-    if (api->Coro(api)->CancelStagedNativeWake != nullptr) {
-      api->Coro(api)->CancelStagedNativeWake(api, ctx->langCoro, ctx);
+    {
+      api->Coro(api)->CancelWake(api, ctx->langCoro, ctx);
     }
     ctx->langCoro = nullptr;
   }
@@ -223,10 +223,13 @@ static int PtyPollCancellable(struct pollfd *pfd, int timeoutMs, PtyAsyncContext
   }
 }
 
-// Per-call cleanup passed to CoroBlockWithCleanup. VM shutdown invokes this
+// Park release callback (LangParkOpts::cleanup). VM shutdown invokes this
 // for HeapFrames abandoned in CORO_WAITING state, freeing the
 // PtyAsyncContext that would otherwise leak at process exit.
-static void PtyCoroContextCleanup(void *ctx) { PtyAsyncContextFree(static_cast<PtyAsyncContext *>(ctx)); }
+static void PtyCoroContextCleanup(LangModuleApi *api, const LangParkInfo *info) {
+  (void)api;
+  PtyAsyncContextFree(static_cast<PtyAsyncContext *>(info->ctx));
+}
 
 static int GetMasterFd(LangModuleApi *api, void *obj) {
   LangSlot fdSlot =
@@ -687,13 +690,29 @@ LangSlot PtyWrite(LangModuleApi *api, void *data, const LangSlot *args, int argc
             [](void *c2) {
               auto *pc = static_cast<PtyAsyncContext *>(c2);
               auto *api2 = static_cast<LangModuleApi *>(pc->langApi);
-              api2->Coro(api2)->CoroUnblock(api2, pc->langCoro, pc);
+              LangWakeOpts wakeOpts{};
+              wakeOpts.structSize = sizeof(LangWakeOpts);
+              wakeOpts.frame = pc->langCoro;
+              wakeOpts.ioContext = pc;
+              int delivered = LANG_WAKE_REJECTED;
+              api2->Coro(api2)->Wake(api2, &wakeOpts, &delivered);
             },
             c);
         },
     });
 
-    api->Coro(api)->CoroBlockWithCleanup(api, ctx, PtyCoroContextCleanup);
+    {
+      LangParkOpts parkOpts{};
+      parkOpts.structSize = sizeof(LangParkOpts);
+      parkOpts.ioContext = ctx;
+      parkOpts.cleanup = PtyCoroContextCleanup;
+      int resumed = LANG_RESUMED;
+      if (api->Coro(api)->Park(api, &parkOpts, &resumed) != LANG_OK) {
+        // A nested-native park refusal: the pending RuntimeError is raised at
+        // the call boundary; return MakeVoid without further VM calls.
+        return api->MakeVoid(api);
+      }
+    }
     return api->MakeInt(api, 0);
   }
 
@@ -914,13 +933,29 @@ LangSlot PtyRead(LangModuleApi *api, void *data, const LangSlot *args, int argc)
           [](void *c2) {
             auto *pc = static_cast<PtyAsyncContext *>(c2);
             auto *api = static_cast<LangModuleApi *>(pc->langApi);
-            api->Coro(api)->CoroUnblock(api, pc->langCoro, pc);
+            LangWakeOpts wakeOpts{};
+            wakeOpts.structSize = sizeof(LangWakeOpts);
+            wakeOpts.frame = pc->langCoro;
+            wakeOpts.ioContext = pc;
+            int delivered = LANG_WAKE_REJECTED;
+            api->Coro(api)->Wake(api, &wakeOpts, &delivered);
           },
           c);
       },
   });
 
-  api->Coro(api)->CoroBlockWithCleanup(api, ctx, PtyCoroContextCleanup);
+  {
+    LangParkOpts parkOpts{};
+    parkOpts.structSize = sizeof(LangParkOpts);
+    parkOpts.ioContext = ctx;
+    parkOpts.cleanup = PtyCoroContextCleanup;
+    int resumed = LANG_RESUMED;
+    if (api->Coro(api)->Park(api, &parkOpts, &resumed) != LANG_OK) {
+      // A nested-native park refusal: the pending RuntimeError is raised at
+      // the call boundary; return MakeVoid without further VM calls.
+      return api->MakeVoid(api);
+    }
+  }
   return api->MakeString(api, "", 0);
 }
 
@@ -1232,12 +1267,28 @@ LangSlot PtyWait(LangModuleApi *api, void *data, const LangSlot *args, int argc)
             [](void *c2) {
               auto *pc = static_cast<PtyAsyncContext *>(c2);
               auto *api2 = static_cast<LangModuleApi *>(pc->langApi);
-              api2->Coro(api2)->CoroUnblock(api2, pc->langCoro, pc);
+              LangWakeOpts wakeOpts{};
+              wakeOpts.structSize = sizeof(LangWakeOpts);
+              wakeOpts.frame = pc->langCoro;
+              wakeOpts.ioContext = pc;
+              int delivered = LANG_WAKE_REJECTED;
+              api2->Coro(api2)->Wake(api2, &wakeOpts, &delivered);
             },
             c);
         },
     });
-    api->Coro(api)->CoroBlockWithCleanup(api, ctx, PtyCoroContextCleanup);
+    {
+      LangParkOpts parkOpts{};
+      parkOpts.structSize = sizeof(LangParkOpts);
+      parkOpts.ioContext = ctx;
+      parkOpts.cleanup = PtyCoroContextCleanup;
+      int resumed = LANG_RESUMED;
+      if (api->Coro(api)->Park(api, &parkOpts, &resumed) != LANG_OK) {
+        // A nested-native park refusal: the pending RuntimeError is raised at
+        // the call boundary; return MakeVoid without further VM calls.
+        return api->MakeVoid(api);
+      }
+    }
     return api->MakeInt(api, -1);
   }
 
@@ -1487,13 +1538,29 @@ LangSlot PtyReadBytes(LangModuleApi *api, void *data, const LangSlot *args, int 
             [](void *c2) {
               auto *pc = static_cast<PtyAsyncContext *>(c2);
               auto *api2 = static_cast<LangModuleApi *>(pc->langApi);
-              api2->Coro(api2)->CoroUnblock(api2, pc->langCoro, pc);
+              LangWakeOpts wakeOpts{};
+              wakeOpts.structSize = sizeof(LangWakeOpts);
+              wakeOpts.frame = pc->langCoro;
+              wakeOpts.ioContext = pc;
+              int delivered = LANG_WAKE_REJECTED;
+              api2->Coro(api2)->Wake(api2, &wakeOpts, &delivered);
             },
             c);
         },
     });
 
-    api->Coro(api)->CoroBlockWithCleanup(api, ctx, PtyCoroContextCleanup);
+    {
+      LangParkOpts parkOpts{};
+      parkOpts.structSize = sizeof(LangParkOpts);
+      parkOpts.ioContext = ctx;
+      parkOpts.cleanup = PtyCoroContextCleanup;
+      int resumed = LANG_RESUMED;
+      if (api->Coro(api)->Park(api, &parkOpts, &resumed) != LANG_OK) {
+        // A nested-native park refusal: the pending RuntimeError is raised at
+        // the call boundary; return MakeVoid without further VM calls.
+        return api->MakeVoid(api);
+      }
+    }
     return api->MakeBytes(api, "", 0);
   }
 

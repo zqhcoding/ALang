@@ -80,7 +80,12 @@ void CtxRelease(FsWaitCtx *ctx) {
 // staged the path or the timeout marker on the context.
 void WakePosted(LangModuleApi *api, void *rawCtx) {
   auto *ctx = static_cast<FsWaitCtx *>(rawCtx);
-  api->Coro(api)->CoroUnblockByContext(api, ctx);
+  LangWakeOpts wakeOpts{};
+  wakeOpts.structSize = sizeof(LangWakeOpts);
+  wakeOpts.frame = nullptr;
+  wakeOpts.ioContext = ctx;
+  int delivered = LANG_WAKE_REJECTED;
+  api->Coro(api)->Wake(api, &wakeOpts, &delivered);
   CtxRelease(ctx);
 }
 

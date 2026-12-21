@@ -83,11 +83,14 @@ static LangSlot ObjSlot(void *obj) {
 // outside the platform branch so the Windows branch sees it too.
 static LangSlot MkStr(LangModuleApi *api, const char *s) { return api->MakeString(api, s, std::strlen(s)); }
 
-// Per-call cleanup passed to CoroBlockWithCleanup. VM shutdown invokes this
+// Park release callback (LangParkOpts::cleanup). VM shutdown invokes this
 // for HeapFrames abandoned in WAITING state, detaching the coroutine side of
 // the FsAsyncContext: the worker keeps its own reference until completion and
 // the context is freed when the last reference drops.
-static void FsCoroContextCleanup(void *ctx) { FsAsyncContextReleaseCoroRef(static_cast<FsAsyncContext *>(ctx)); }
+static void FsCoroContextCleanup(LangModuleApi *api, const LangParkInfo *info) {
+  (void)api;
+  FsAsyncContextReleaseCoroRef(static_cast<FsAsyncContext *>(info->ctx));
+}
 
 // Shared onComplete for async fs work items. The completion is only posted
 // while the coroutine side is alive; the work-item reference is dropped
@@ -99,11 +102,32 @@ static void FsWorkerComplete(void *c) {
       [](void *c2) {
         auto *ac2 = (FsAsyncContext *)c2;
         auto *api = (LangModuleApi *)ac2->langApi;
-        api->Coro(api)->CoroUnblock(api, ac2->langCoro, ac2);
+        LangWakeOpts wakeOpts{};
+        wakeOpts.structSize = sizeof(LangWakeOpts);
+        wakeOpts.frame = ac2->langCoro;
+        wakeOpts.ioContext = ac2;
+        int delivered = LANG_WAKE_REJECTED;
+        api->Coro(api)->Wake(api, &wakeOpts, &delivered);
       },
       c);
   }
   FsAsyncContextFree(ac);
+}
+
+// Park (the CoroBlockWithCleanup shape): yields the coroutine; the native
+// function returns right after and re-enters through its resume branch on
+// wake. A nested-native park refusal raises the pending RuntimeError at the
+// call boundary - returning here lets that happen with no further VM calls.
+static void FsParkAndYield(LangModuleApi *api, void *ioContext,
+                           void (*cleanup)(LangModuleApi *, const LangParkInfo *)) {
+  LangParkOpts opts{};
+  opts.structSize = sizeof(LangParkOpts);
+  opts.ioContext = ioContext;
+  opts.cleanup = cleanup;
+  int resumed = LANG_RESUMED;
+  if (api->Coro(api)->Park(api, &opts, &resumed) != LANG_OK) {
+    return;
+  }
 }
 
 static FILE *PlatformFopen(const char *path, const char *mode) {
@@ -1674,7 +1698,7 @@ LangSlot FsReadFile(LangModuleApi *api, void *data, const LangSlot *args, int ar
     .onComplete = FsWorkerComplete,
   });
 
-  api->Coro(api)->CoroBlockWithCleanup(api, actx, FsCoroContextCleanup);
+  FsParkAndYield(api, actx, FsCoroContextCleanup);
   return api->MakeString(api, "", 0);
 }
 
@@ -1853,7 +1877,7 @@ LangSlot FsReadBytes(LangModuleApi *api, void *data, const LangSlot *args, int a
     .onComplete = FsWorkerComplete,
   });
 
-  api->Coro(api)->CoroBlockWithCleanup(api, actx, FsCoroContextCleanup);
+  FsParkAndYield(api, actx, FsCoroContextCleanup);
   return api->MakeBytes(api, "", 0);
 }
 
@@ -1970,7 +1994,7 @@ LangSlot FsWriteFile(LangModuleApi *api, void *data, const LangSlot *args, int a
     .onComplete = FsWorkerComplete,
   });
 
-  api->Coro(api)->CoroBlockWithCleanup(api, actx, FsCoroContextCleanup);
+  FsParkAndYield(api, actx, FsCoroContextCleanup);
   return api->MakeVoid(api);
 }
 
@@ -2441,7 +2465,7 @@ LangSlot FsCopy(LangModuleApi *api, void *data, const LangSlot *args, int argc) 
     .onComplete = FsWorkerComplete,
   });
 
-  api->Coro(api)->CoroBlockWithCleanup(api, actx, FsCoroContextCleanup);
+  FsParkAndYield(api, actx, FsCoroContextCleanup);
   return api->MakeVoid(api);
 }
 
@@ -4239,12 +4263,13 @@ void FsWaitChangeTimeout(LangModuleApi *, void *rawCtx) {
   fswatch::WaiterTimeout(static_cast<FsWaitChangeCtx *>(rawCtx));
 }
 
-void FsWaitChangeCleanup(void *rawCtx) {
+// Release a waitChange park: shutdown cleanup and cancel-time abandon both
+// land here (the wait will never resume). Detach the timer and drop the park
+// hold. The watcher side cannot deliver to this context anymore once dead is
+// set (the arrival path stages under the registry mutex and skips dead
+// contexts); the queue borrows end here too.
+static void FsWaitChangeRelease(void *rawCtx) {
   auto *ctx = static_cast<FsWaitChangeCtx *>(rawCtx);
-  // Shutdown cleanup: the wait will never resume. Detach the timer and drop
-  // the park hold. The watcher side cannot deliver to this context anymore
-  // once dead is set (the arrival path stages under the registry mutex and
-  // skips dead contexts); the queue borrows end here too.
   ctx->dead.store(true, std::memory_order_release);
   if (ctx->timerHandle != nullptr) {
     ctx->api->Loop(ctx->api)->Close(ctx->api, ctx->timerHandle.exchange(nullptr));
@@ -4253,7 +4278,12 @@ void FsWaitChangeCleanup(void *rawCtx) {
   FsWaitChangeCtxRelease(ctx);
 }
 
-void FsWaitChangeAbandon(void *rawCtx) { FsWaitChangeCleanup(rawCtx); }
+void FsWaitChangeCleanup(LangModuleApi *api, const LangParkInfo *info) {
+  (void)api;
+  FsWaitChangeRelease(info->ctx);
+}
+
+void FsWaitChangeAbandon(LangModuleApi *api, const LangParkInfo *info) { FsWaitChangeCleanup(api, info); }
 
 }  // namespace
 
@@ -4320,14 +4350,22 @@ LangSlot FsWaitChange(LangModuleApi *api, void *data, const LangSlot *args, int 
       to.ctx = ctx;
       ctx->timerHandle = api->Loop(api)->Open(api, LANG_LOOP_TIMER, &to);
     }
-    try {
-      if (api->Coro(api)->CoroBlockWithAbandon(api, ctx, FsWaitChangeCleanup, FsWaitChangeAbandon) != 0) {
-        FsWaitChangeCleanup(ctx);
+    {
+      // A nested-native park refusal raises the pending RuntimeError at the
+      // call boundary: run the release callback and return without further
+      // VM calls, exactly what the old throw-through path did. On resume
+      // (or the synchronous fallback) the release callback already ran.
+      LangParkOpts parkOpts{};
+      parkOpts.structSize = sizeof(LangParkOpts);
+      parkOpts.ioContext = ctx;
+      parkOpts.cleanup = FsWaitChangeCleanup;
+      parkOpts.abandon = FsWaitChangeAbandon;
+      int resumed = LANG_RESUMED;
+      const bool needRelease = api->Coro(api)->Park(api, &parkOpts, &resumed) != LANG_OK || resumed != LANG_PARKED;
+      if (needRelease) {
+        FsWaitChangeRelease(ctx);
         return api->MakeVoid(api);
       }
-    } catch (...) {
-      FsWaitChangeCleanup(ctx);
-      throw;
     }
     fswatch::WaiterPublish(ctx);
     return api->MakeVoid(api);

@@ -1474,10 +1474,13 @@ bool VM::WriteStdoutCooperative(StdoutWriteState *st) {
       // across the park; no other coroutine's write can interleave.
       auto *entry = new CoroNativeContextEntry();
       entry->ctx = st;
-      entry->cleanup = [](void *ctx) {
+      entry->ownerApi = nullptr;  // VM-internal park: the cleanup uses no module api
+      entry->cleanup = [](LangModuleApi *api, const LangParkInfo *info) {
+        (void)api;
         // The park's teardown owner: validate against the lifecycle audit
         // before freeing - a state already freed on another path must not
         // abort the process here (same contract as the shutdown sweep).
+        void *ctx = info->ctx;
         if (!StdoutStateAuditIsLive(ctx)) {
           StdoutStateAuditReportStale(ctx, "park-cleanup");
           return;

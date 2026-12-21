@@ -89,7 +89,7 @@ void CoroCompletionHub::PostCompletion(void (*cb)(void *ctx), void *ctx) {
     }
     // Route completion through the VM event loop.
     // The posted callback executes inside the loop run. After it runs
-    // (which calls CoroUnblock), we need to stop the loop so the blocking
+    // (which wakes the parked caller), we need to stop the loop so the blocking
     // wait returns to its drive loop.
     // Wrap user callback: execute it, then stop the loop. Late-running code
     // here only uses the captured table pointer; the api value is passed

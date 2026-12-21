@@ -7,7 +7,7 @@
 
 typedef struct OsAsyncContext {
   void *langCoro{nullptr};                   // HeapFrame* — coroutine to resume
-  void *langApi{nullptr};                    // LangModuleApi* — for CoroUnblock call
+  void *langApi{nullptr};                    // LangModuleApi* — for the wake call
   char *cmd{nullptr};                        // strdup'd command string
   char *mode{nullptr};                       // popen mode ("r"/"w")
   long resultInt{0};                         // system() exit code / pclose() status

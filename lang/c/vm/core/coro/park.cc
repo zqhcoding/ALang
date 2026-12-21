@@ -501,7 +501,11 @@ void VM::ConsumeAbandonedNativePark(HeapFrame *hf) {
   if (entry->abandon != nullptr) {
     // The module can release mid-run: cancel its wake sources and drop its
     // park reference now (must not throw; runs on this runner thread).
-    entry->abandon(entry->ctx);
+    LangParkInfo info{};
+    info.structSize = sizeof(LangParkInfo);
+    info.ctx = entry->ctx;
+    info.reason = LANG_PARK_RELEASE_CANCEL;
+    entry->abandon(entry->ownerApi, &info);
     delete entry;
     return;
   }

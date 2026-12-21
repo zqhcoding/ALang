@@ -1395,39 +1395,60 @@ static LangSlot ApiGet(LangModuleApi *api, LangSlot container, LangSlot key, uin
   return ApiMakeVoid(api);
 }
 
-static int ApiCoroBlockWithCleanup(LangModuleApi *api, void *ioContext, void (*cleanup)(void *ctx)) {
+static LangStatus ApiPark(LangModuleApi *api, const LangParkOpts *opts, int *resumed) {
   auto *state = ModuleApiState::From(api);
+  if (resumed != nullptr) {
+    *resumed = LANG_RESUMED;
+  }
+  if (opts == nullptr || opts->structSize < sizeof(LangParkOpts) || opts->flags != 0 || opts->reserved != 0 ||
+      resumed == nullptr) {
+    return LANG_INVALID_ARG;
+  }
   auto *hf = static_cast<HeapFrame *>(state->heapFrame);
   auto *vm = state->vm;
   if (hf == nullptr) {
-    // Not in coroutine context — synchronous fallback. Caller retains
-    // ownership of ioContext, so do NOT call cleanup here (caller will free
-    // it via its normal synchronous error path).
-    return 1;
+    // Not in coroutine context - synchronous fallback. Caller retains
+    // ownership of ioContext, so do NOT run the release callbacks here (the
+    // caller frees the context via its normal synchronous error path).
+    *resumed = LANG_RESUMED;
+    return LANG_OK;
   }
 
-  // Resume path: VM has re-entered the native function with the resume context
-  // set to the raw ioContext (CoroUnblock unwraps the entry before resuming).
-  // The native function takes ownership and frees it via its normal resume path.
+  // Resume path: the VM re-entered the native function with the resume
+  // context set to the raw ioContext (Wake unwraps the binding before
+  // resuming). The native function takes ownership and frees it via its
+  // normal resume path - running a release callback here would double-free.
   if (state->resumeContext != nullptr) {
-    return 1;
+    *resumed = LANG_RESUMED;
+    return LANG_OK;
   }
 
-  // First call: wrap (ioContext, cleanup) in a CoroNativeContextEntry so VM
-  // shutdown can dispatch the correct cleanup if this coroutine is abandoned
-  // in CORO_WAITING state. CoroUnblock unwraps the entry on resume, passing
-  // the raw ioContext back through the resume context - the native function
-  // then frees it via its normal resume path (calling cleanup would
+  // First call: wrap (ioContext, cleanup, abandon) in a CoroNativeContextEntry
+  // so VM shutdown can dispatch the release callbacks if this coroutine is
+  // abandoned in CORO_WAITING state, and cancel-time abandons can revoke the
+  // wake sources. Wake unwraps the entry on resume, passing the raw ioContext
+  // back through the resume context - the native function then frees it via
+  // its normal resume path (running a release callback there would
   // double-free).
   if (vm->nestedNativeDepth() > 0) {
-    throw RuntimeError(
+    // Status-form report (the throw channel left the API in the
+    // error-channel stage): a park inside a nested native call would corrupt
+    // the pending wait of the outer call. The VM raises the equivalent
+    // catchable RuntimeError at the call boundary.
+    state->pendingErrorTypeNameOwned = "RuntimeError";
+    state->pendingErrorMsgOwned =
       "cannot yield coroutine inside a nested native call: blocking in a callback invoked by a "
-      "native function would corrupt the pending wait of the outer call",
-      vm->GetCurrentFileName(), vm->GetCurrentLineno(), vm->GetCurrentColStart(), vm->GetCurrentColLen());
+      "native function would corrupt the pending wait of the outer call";
+    state->pendingErrorTypeName = state->pendingErrorTypeNameOwned.c_str();
+    state->pendingErrorMsg = state->pendingErrorMsgOwned.c_str();
+    state->pendingErrorAttrs.clear();
+    return LANG_EXCEPTION_PENDING;
   }
   auto *entry = new CoroNativeContextEntry();
-  entry->ctx = ioContext;
-  entry->cleanup = cleanup;
+  entry->ctx = opts->ioContext;
+  entry->ownerApi = api;
+  entry->cleanup = opts->cleanup;
+  entry->abandon = opts->abandon;
   // Release store: a wake scanner that observes the entry pointer pairs with
   // this publish and therefore also observes the field writes above (the
   // frame can already be listed in nativeParkedCoros_ from a previous park,
@@ -1436,7 +1457,7 @@ static int ApiCoroBlockWithCleanup(LangModuleApi *api, void *ioContext, void (*c
   hf->coroNativeContextWrapped.store(true, std::memory_order_relaxed);
   // Wait-slot install revocation: drop staged module wakes keyed to an older
   // context before the WAITING publish.
-  vm->RevokeStaleModuleWakes(hf, ioContext);
+  vm->RevokeStaleModuleWakes(hf, opts->ioContext);
   // Arm the teardown flush BEFORE publishing WAITING (same ordering contract
   // as VM::CoroBlock).
   hf->parkTeardown.store(true, std::memory_order_seq_cst);
@@ -1446,72 +1467,47 @@ static int ApiCoroBlockWithCleanup(LangModuleApi *api, void *ioContext, void (*c
   if (hf->cancelRequested.load(std::memory_order_acquire)) {
     vm->CoroForceWake(hf);
   }
-  return 0;
+  *resumed = LANG_PARKED;
+  return LANG_OK;
 }
 
-static int ApiCoroBlockWithAbandon(LangModuleApi *api, void *ioContext, void (*cleanup)(void *ctx),
-                                   void (*abandon)(void *ctx)) {
-  auto *state = ModuleApiState::From(api);
-  auto *hf = static_cast<HeapFrame *>(state->heapFrame);
-  auto *vm = state->vm;
-  if (hf == nullptr) {
-    return 1;
-  }
-  if (state->resumeContext != nullptr) {
-    return 1;
-  }
-  if (vm->nestedNativeDepth() > 0) {
-    throw RuntimeError(
-      "cannot yield coroutine inside a nested native call: blocking in a callback invoked by a "
-      "native function would corrupt the pending wait of the outer call",
-      vm->GetCurrentFileName(), vm->GetCurrentLineno(), vm->GetCurrentColStart(), vm->GetCurrentColLen());
-  }
-  auto *entry = new CoroNativeContextEntry();
-  entry->ctx = ioContext;
-  entry->cleanup = cleanup;
-  entry->abandon = abandon;
-  // Release store: see ApiCoroBlockWithCleanup - the wake scanner may read
-  // this frame's entry without any lock edge from this park.
-  hf->coroNativeContext.store(entry, std::memory_order_release);
-  hf->coroNativeContextWrapped.store(true, std::memory_order_relaxed);
-  // Wait-slot install revocation: drop staged module wakes keyed to an older
-  // context before the WAITING publish.
-  vm->RevokeStaleModuleWakes(hf, ioContext);
-  hf->parkTeardown.store(true, std::memory_order_seq_cst);
-  hf->ForceState(CORO_WAITING);
-  vm->ParkNativeCoro(hf);
-  // Cancel-window re-check (same contract as VM::CoroBlock).
-  if (hf->cancelRequested.load(std::memory_order_acquire)) {
-    vm->CoroForceWake(hf);
-  }
-  return 0;
-}
-
-static int ApiCoroUnblock(LangModuleApi *api, void *hfPtr, void *ioContext) {
+static LangStatus ApiWake(LangModuleApi *api, const LangWakeOpts *opts, int *delivered) {
   auto *vm = ApiVm(api);
-  auto *hf = static_cast<HeapFrame *>(hfPtr);
-  if (hf == nullptr) {
-    // A module context whose coroutine pointer was cleared (cancel-time
-    // abandon): nobody to wake - report rejected so the caller drops it.
-    return 1;
+  if (delivered != nullptr) {
+    *delivered = LANG_WAKE_REJECTED;
   }
-  // 0 = delivered; 1 = rejected as a foreign/stale wakeup (the module must
-  // re-post the wakeup or drop it when the operation is known finished).
-  return vm->CoroUnblock(hf, ioContext);
+  if (opts == nullptr || opts->structSize < sizeof(LangWakeOpts) || opts->flags != 0 || opts->reserved != 0 ||
+      opts->ioContext == nullptr || delivered == nullptr) {
+    return LANG_INVALID_ARG;
+  }
+  if (opts->frame != nullptr) {
+    auto *hf = static_cast<HeapFrame *>(opts->frame);
+    if (hf == nullptr) {
+      // A module context whose coroutine pointer was cleared (cancel-time
+      // abandon): nobody to wake - report rejected so the caller drops it.
+      return LANG_OK;
+    }
+    // 0 = delivered; 1 = rejected as a foreign/stale wakeup (the module must
+    // re-post the wakeup or drop it when the operation is known finished).
+    *delivered = vm->CoroUnblock(hf, opts->ioContext);
+    return LANG_OK;
+  }
+  // Frame-free form: wake every coroutine parked on ioContext. Return value
+  // mirrors the frame form's delivered result (close paths stage their
+  // completion marker first and proceed either way - a not-yet-registered
+  // park observes the marker via its own post-park check).
+  vm->WakeCorosParkedOn(opts->ioContext);
+  *delivered = LANG_WAKE_DELIVERED;
+  return LANG_OK;
 }
 
-static int ApiCoroUnblockByContext(LangModuleApi *api, void *ioContext) {
+static LangStatus ApiCancelWake(LangModuleApi *api, void *frame, void *ioContext) {
   auto *vm = ApiVm(api);
-  // Return value unused today (close paths stage their completion marker
-  // first and ignore whether a park was found - a not-yet-registered park
-  // observes the marker via its own post-park check).
-  vm->WakeCorosParkedOn(ioContext);
-  return 0;
-}
-
-static void ApiCancelStagedNativeWake(LangModuleApi *api, void *hfPtr, void *ioContext) {
-  auto *vm = ApiVm(api);
-  vm->CancelStagedNativeWake(static_cast<HeapFrame *>(hfPtr), ioContext);
+  if (frame == nullptr || ioContext == nullptr) {
+    return LANG_INVALID_ARG;
+  }
+  vm->CancelStagedNativeWake(static_cast<HeapFrame *>(frame), ioContext);
+  return LANG_OK;
 }
 
 static LangSlot ApiGetAttr(LangModuleApi *api, void *objPtr, const char *attrName) {
@@ -4172,8 +4168,7 @@ static void *ApiReceiver(LangModuleApi *api) { return ModuleApiState::From(api)-
 static void *ApiModule(LangModuleApi *api) { return ModuleApiState::From(api)->moduleNamespace; }
 
 static const LangCoroApi kCoroApi = {
-  sizeof(LangCoroApi),     ApiCoroFrame,   ApiCoroResumeContext,    ApiSetResumeContext,       ApiCoroBlockWithCleanup,
-  ApiCoroBlockWithAbandon, ApiCoroUnblock, ApiCoroUnblockByContext, ApiCancelStagedNativeWake,
+  sizeof(LangCoroApi), ApiCoroFrame, ApiCoroResumeContext, ApiSetResumeContext, ApiPark, ApiWake, ApiCancelWake,
 };
 
 static const LangDebugApi kDebugApi = {

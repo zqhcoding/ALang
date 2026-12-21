@@ -271,3 +271,43 @@ gc/json/http/fs/array/re/os 聚焦套件仅上游 RED 守卫红。`Spawn` 完成
    203 用例，唯一红为 #536 既档 expected-red 守卫（test_array_transpose_snapshot_chain.al，快照/视图语义
    待裁定），其余全绿；wrap 守卫与接口契约探针直跑 PASS。迁移前按代码阅读怀疑字典形态容器上的
    `__finalize` 不被派发（回收器只查对象属性表）；迁移后终结以对象为键，该疑点对 socket 句柄不再适用。
+
+## 修复记录（macOS arm64，2026-12-21，协程表段）
+
+实施顺序第 9 项：协程表定稿——`Park` / `Wake` / `CancelWake` 替换旧的
+`CoroBlockWithCleanup` / `CoroBlockWithAbandon` / `CoroUnblock` /
+`CoroUnblockByContext` / `CancelStagedNativeWake`，入口数 8 → 6。
+
+1. **接口**（`lang/api/lang_module.h`）：`Park` 用带 `structSize` 前缀的 `LangParkOpts`
+   （`ioContext`、`cleanup`、`abandon`、保留 `flags`），`LangStatus` + `resumed` 输出参数报告
+   `LANG_PARKED` / `LANG_RESUMED`；嵌套原生调用里的停泊不再抛 C++ 异常，改为挂起可捕获
+   `RuntimeError` 并返回 `LANG_EXCEPTION_PENDING`（第 6 阶段的错误通道纪律）。`Wake` 用
+   `LangWakeOpts`：`frame` 非空唤醒指定协程、为空按 `ioContext` 唤醒全部（合并两个旧唤醒入口），
+   结果经 `delivered` 给出；`CancelWake` 对应旧撤销入口，改返回状态码。两个释放回调
+   （`cleanup` / `abandon`）签名统一为 `api` + `LangParkInfo`（带 `structSize` 前缀，
+   携带 `ctx` 与释放原因 `LANG_PARK_RELEASE_CANCEL` / `_SHUTDOWN`）。
+2. **VM**（`module_api.cc` / `coro_types.h` / `vm.cc` / `park.cc` / `core/io/stdio.cc`）：
+   `CoroNativeContextEntry` 增加 `ownerApi`（停泊时捕获的 api，克隆永不释放故关闭时仍有效），
+   两个 VM 内部回调调用点改为构造 `LangParkInfo` 传递；协作式 stdout 停泊的内部 lambda 适配新签名。
+   `ApiPark` 合并两个旧停泊入口（`abandon` 可空即旧的 cleanup-only 形态），嵌套拒绝走挂起错误槽；
+   `ApiWake` 按帧指针有无分流到 `VM::CoroUnblock` / `WakeCorosParkedOn`；`ApiCancelWake` 保持
+   `VM::CancelStagedNativeWake` 语义并加空参校验。
+3. **迁移**（七个模块 + 两个测试模块 + resume_free 存根，停泊 37、唤醒 47、撤销 2、
+   回调签名约 15 个）：fs / os / signal / socket / time / http / pty（POSIX 与 Windows 适配）全部
+   改走新入口；每个文件加了本地的 Park/Wake 薄封装，调用点机械替换。三处为旧 throw 通道包的
+   `try/catch`（socket recv、fs.waitChange、api_probe yield_probe/spawnWait）改为按返回值释放；
+   http serve 的拒绝分支改为显式调用 `HttpServerServeCtxAbandon`（旧 catch 里的释放纪律）。
+   socket 的两个停泊回调直接使用回调参数里的 `api`（与 `ownerApi` 同源）。
+4. **表检查**：使用协程表的模块（fs/http/signal/socket/time/pty/os）初始化补
+   `LangTableReady(api->Coro(api), sizeof(LangCoroApi))`；`structSizesMatch` 契约探针自动覆盖新表长度；
+   resume_free 单元测试存根表随新入口数更新。
+5. **SPEC**：§22 领域表（6 个入口）、§21.8 的 I/O 阻塞与嵌套禁止两条、§21.9 线程安全、
+   §22.8 完成回调投递纪律、§22.9 协程示例、§16.8/16.9/16.14/16.16 socket/time/os/signal 各处
+   旧入口名，中英文同步全部改写；核心示例代码块改为 `LangParkOpts` / `LangWakeOpts` 形态。
+6. **守卫**：`tests/native_module/test_api_probe_park_contract.al`（flags/空 ioContext 校验、
+   frame-free Wake 接受无人停泊的上下文、嵌套停泊 `LANG_EXCEPTION_PENDING` 且异常可捕获、
+   park/resume 往返仍 777）；`yield_probe` 既有往返守卫保持。
+7. **验证**：`bash tests/run.sh --only native_module,http,socket,fs,pty,os,time,signal,coroutine
+   --spec --fresh` 四轮 451 用例，唯一红为 #525 既档 expected-red 守卫
+   （test_co_channel_orphan_plain_recv_cancel.al，与本段无关），其余全绿；park 契约、wrap 契约
+   与接口契约三探针直跑 PASS。
