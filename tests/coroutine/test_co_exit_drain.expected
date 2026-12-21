@@ -1,0 +1,3 @@
+exit-drain-ran
+PASS exit drain
+//EXIT_CODE=0

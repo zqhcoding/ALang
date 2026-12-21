@@ -352,9 +352,13 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
     // Hand delivery over to the window marker: the pending path must not
     // fire at instruction zero, and the frame flag stays set so a park
     // (which re-checks it and force-wakes) or a post-slice completion
-    // (result discard) still honors the cancel() contract.
+    // (result discard) still honors the cancel() contract. The window is
+    // this cancel's one deferral: a body that installs no try during the
+    // whole first slice gets the injection at the next slice's first
+    // instruction, so delivery never exceeds two dispatch points.
     cancelInjectPending = false;
     cancelInjectWaiting = true;
+    hf->cancelDeferred.store(true, std::memory_order_release);
     hf->cancelRequested.store(true, std::memory_order_release);
   }
   hf->yieldParked = false;  // dispatched again - no longer parked at its yield
@@ -405,7 +409,19 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
     // yield point.
     if (hf->cancelWakePending) {
       hf->cancelWakePending = false;
-    } else if (E().exceptionHandlers_.empty()) {
+    } else if (E().exceptionHandlers_.empty() && !hf->cancelDeferred.load(std::memory_order_acquire) &&
+               hf->parkedChannel == nullptr) {
+      // One deferral per cancel request: a frame that already spent it (the
+      // flag below) delivers at this slice's first instruction instead. The
+      // deferral used to be re-armed at every such slice start, so a body
+      // with no try region at all never reached a delivery.
+      //
+      // A frame that still names the channel it parked on was woken by a
+      // hand-off and has not re-dispatched its receive yet: the next
+      // instruction is the receive's continuation, which takes the delivered
+      // value, and the cancel then discards the completed result - the value
+      // would be lost. It delivers immediately, so the parked-state detach
+      // ahead of the injection returns the value to the channel.
       cancelDeferSlicesLeft = 1;
     }
   }
@@ -855,6 +871,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
               // post-slice completion still honor the cancel() contract.
               cancelInjectPending = false;
               cancelDeferSlicesLeft = 0;
+              hf->cancelDeferred.store(true, std::memory_order_release);
               hf->cancelRequested.store(true, std::memory_order_release);
             }
             if (cancelInjectPending) {

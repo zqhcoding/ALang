@@ -1171,8 +1171,17 @@ class VM {
   // every form: the executor count (main included) the runtime may grow to.
   bool mnEnabled_{false};   // form != single
   bool mnParallel_{false};  // enabled && executor count > 1
-  bool mnLazy_{false};      // form == lazy: promotion pending until first spawn
-  int mnCeiling_{1};        // AL_CO_MAXPROCS: the post-promotion executor count
+  // Exit drain (AL_CO_EXIT_DRAIN, default on): when the drive target is the
+  // main coroutine and it finished, run the still-runnable coroutines on
+  // readyQueue_ round-robin until none is runnable - the same guarantees the
+  // parallel form's worker drain gives its queues (a spawned child that is
+  // runnable runs to completion or its next block; children blocked on I/O
+  // stay parked and the process exits; a cancelled child runs and gets its
+  // cancellation delivered like on a worker). AL_CO_EXIT_DRAIN=0 restores
+  // the drop-at-exit behavior.
+  bool exitDrain_{true};
+  bool mnLazy_{false};  // form == lazy: promotion pending until first spawn
+  int mnCeiling_{1};    // AL_CO_MAXPROCS: the post-promotion executor count
   // AL_CO_SCHED_STRESS=on: shrink slices + force worker hand-offs to widen race
   // windows (repro amplifier for low-probability M:N scheduling races).
   bool mnStress_{false};

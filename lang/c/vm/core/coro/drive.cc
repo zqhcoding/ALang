@@ -732,6 +732,7 @@ Slot VM::HandleCoroMethod(HeapFrame *hf, const std::string &method, const SlotAr
     if (hf->state == CORO_DONE) {
       return Slot::Bool(false);
     }
+    hf->cancelDeferred.store(false, std::memory_order_release);
     hf->cancelRequested.store(true, std::memory_order_release);
     if (hf->state == CORO_WAITING) {
       // Force-wake: cancellation is not an I/O completion, so the wakeup
@@ -1474,6 +1475,60 @@ depthCapResolved:
   // never reach this point, so this cannot double-deliver.
   if (hf->faulted) {
     ThrowCoroFault(hf);
+  }
+  // Exit drain (single-executor form; the parallel form drains its worker
+  // queues in MnShutdownWorkers). The drive target is the main coroutine and
+  // it finished: run the still-runnable coroutines on readyQueue_ round-robin
+  // until a full sweep makes no progress, so a spawned child that is runnable
+  // keeps the parallel form's guarantee (runs to completion or its next
+  // block). Frames blocked on I/O stay parked (the process exits, the same
+  // abandonment the parallel form applies). A frame with a requested
+  // cancellation runs like any other runnable frame: the cancellation is
+  // delivered at its first handler point, the same way the parallel form's
+  // workers deliver it. A frame parked at its own bare `yield` runs as well:
+  // main has finished, no handle can observe it any more, so the yield-park
+  // freeze that keeps the "suspended" observation deterministic on this form
+  // has nothing left to protect (a worker resumes such a frame too).
+  // Slices run like the round-robin pump above, not as an observation drive:
+  // a fault is contained on the handle and counted by FinishCoro. A
+  // suspended generator stays out: its iterator drives it, and the parallel
+  // form's exit drain leaves it suspended as well.
+  // AL_CO_EXIT_DRAIN=0 restores the drop-at-exit behavior.
+  if (!mnParallel_ && exitDrain_ && hf == mainCoro_.load(std::memory_order_acquire)) {
+    bool progress = true;
+    while (progress) {
+      progress = false;
+      for (size_t ri = 0; ri < readyQueue_.size();) {
+        auto *other = readyQueue_[ri];
+        if (other == nullptr || other == hf) {
+          ++ri;
+          continue;
+        }
+        if (other->state == CORO_DONE) {
+          FinishCoro(other);
+          readyQueue_[ri] = readyQueue_.back();
+          readyQueue_.pop_back();
+          progress = true;
+          continue;
+        }
+        const bool tearingDown = other->parkTeardown.load(std::memory_order_seq_cst);
+        const bool dispatchable =
+          !tearingDown && (other->state == CORO_READY || (other->state == CORO_SUSPENDED && !other->isGenerator));
+        if (!dispatchable) {
+          ++ri;
+          continue;
+        }
+        RunCoroSlice(other, StressSliceSize());
+        if (other->state == CORO_DONE) {
+          FinishCoro(other);
+          readyQueue_[ri] = readyQueue_.back();
+          readyQueue_.pop_back();
+        } else {
+          ++ri;
+        }
+        progress = true;
+      }
+    }
   }
   // Clean up only DONE coroutines from readyQueue_ (preserve READY/SUSPENDED ones such
   // as mainCoro which may still be running in an outer RunCoroUntilDone context).

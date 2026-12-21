@@ -22,7 +22,17 @@ func Leaf() {
     return 1
 }
 
+# The deepest failed wait leaves its already-spawned child behind. When the
+# single-worker form's exit drain runs that child, it would continue the
+# chain and hit the same budget a second time, after main returned, where
+# the fault has no observer. The catch block raises this flag so the
+# leftover ends at its first slice instead.
+aborted = false
+
 func Chain(depth) {
+    if aborted {
+        return 0
+    }
     if depth <= 0 {
         l = co Leaf()
         return l.wait(2000)
@@ -44,6 +54,7 @@ try {
     }
 } catch e {
     deepErr = true
+    aborted = true
 }
 assert(deepOk || deepErr)
 print("PASS")

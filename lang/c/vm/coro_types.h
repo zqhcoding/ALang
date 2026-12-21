@@ -475,6 +475,14 @@ struct HeapFrame : public GcHeader {
   // Set BEFORE the WAITING->READY publish so a dispatcher that observes the
   // READY state also observes the marker.
   bool cancelWakePending{false};
+  // The one-slice delivery deferral described above was already spent on
+  // the cancel currently requested on this frame. A slice start used to
+  // re-arm the deferral whenever no try region was active, so a body
+  // without any try that never parks or yields (a plain busy loop) deferred
+  // in every slice and never received its cancel. Reset by each new
+  // cancel() request. Atomic like cancelRequested: the request is raised
+  // on the caller's thread and spent on the frame's executing thread.
+  std::atomic<bool> cancelDeferred{false};
   // Unobserved-fault accounting state shared by the mark paths (FinishCoro
   // DONE bookkeeping, pump-contain classify) and the consuming observation
   // (ThrowCoroFault). The two sides used to be plain flags read on

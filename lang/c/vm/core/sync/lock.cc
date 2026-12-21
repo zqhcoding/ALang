@@ -467,6 +467,7 @@ Slot VM::HandleScopeMethod(Object *sc, const std::string &method, const SlotArgs
     }
     for (HeapFrame *child : allChildren) {
       if (child->state != CORO_DONE) {
+        child->cancelDeferred.store(false, std::memory_order_release);
         child->cancelRequested.store(true, std::memory_order_release);
         if (child->state == CORO_WAITING) {
           CoroForceWake(child);

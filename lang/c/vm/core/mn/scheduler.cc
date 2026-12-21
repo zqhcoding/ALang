@@ -197,6 +197,11 @@ void VM::MnConfigure() {
   }
   const char *stressEnv = std::getenv("AL_CO_SCHED_STRESS");
   mnStress_ = mnEnabled_ && stressEnv != nullptr && std::string_view(stressEnv) == "on";
+  // AL_CO_EXIT_DRAIN (default on): run still-runnable readyQueue_ coroutines
+  // when the main coroutine finishes, matching the parallel form's worker
+  // drain; 0 restores the drop-at-exit behavior.
+  const char *exitDrainEnv = std::getenv("AL_CO_EXIT_DRAIN");
+  exitDrain_ = exitDrainEnv == nullptr || std::atoi(exitDrainEnv) != 0;
   // The wait-drive depth budget is mode-dependent: an M:N nested pump pins
   // giant assist frames (~90KB/level; 91 levels exhausted the 8MB main
   // stack - the 48/64 default stays), while the legacy single-worker pump

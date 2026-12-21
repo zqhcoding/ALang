@@ -1,49 +1,46 @@
-# tofix_issue_525 — 孤儿值派发给普通停靠 recv 后被取消即销毁（#476 修复的丢失面）
+# tofix_issue_525 — 交接给普通停靠 recv 的值在接收者被取消后回到通道（#525）
 
-- **状态**: tofix（2026-12-19 开发方修复，待审计方验收；守卫的场景前提存在环境依赖，
-  见「守卫」一节，待审计方复核）
+- **状态**: tofix（2026-12-21 开发方补充修复，待审计方验收）
 - **对应缺陷单**: `reviews/issues/issue_525_orphan_plain_recv_cancel_loss_20261219.md`
 
 ## 根因
 
-代码层缺陷与发现单一致：`ChannelDetachParked` 的 recvWaiter 分支对已派发
-（hasValue=true）的条目直接 `ChannelUnpin` 后擦除——发送方已完成、值存在过、
-无人能收到，违反 §14.12 不丢失契约。select 拆除路径
-（`ChannelSelectDeregisterAll`）对同形态条目按送达序号回填孤儿队列，普通停靠
-recv 的取消/废弃清理路径没有同一纪律。
+发现单定位的缺陷属实：`ChannelDetachParked` 的 recvWaiter 分支对已交接的条目（`hasValue`）直接
+`ChannelUnpin` 后擦除，值被销毁。2026-12-19 的修复让这个分支按送达序号把值回填到孤儿队列。
 
-## 修复
+补充修复解决的是同一场景的第二处丢失。用确定性构造复现（main 自己向一个停靠的普通 recv
+`send`，下一行立即 `cancel` 该接收者）时，值仍然丢失，过程如下：
 
-`lang/c/vm/core/sync/channel.cc` `ChannelDetachParked` 的 recvWaiter 清理改用与
-select 拆除相同的扫断重扫纪律与回填契约：hasValue 条目取值与送达序号后清槽擦除，
-经 `ChannelRequeueOrphanValue` 按序回填孤儿队列（回填会立即把最老的值派发给
-其他未消费的停靠接收者，因此扫断重扫代替持迭代器跨变更）。recv/tryRecv 的孤儿
-队列先取路径（#476 已建）保证回填值对后续接收立即可见。
+1. `send` 把值写入接收者的等待条目（`hasValue`），并把接收者唤醒为 READY。
+2. 取消到达。接收者恢复时，切片起点对"当前不在任何 `try` 区域内"的协程把注入推迟一个切片，
+   于是接收者的第一个切片不注入取消，`recv` 的恢复续体照常执行并取走了值。
+3. 下一个切片注入取消。此时协程体已经算出结果，完成边界按"诚实取消"规则丢弃结果并记录
+   `CancelledError`。
+
+值随被丢弃的结果一起消失，通道为空，发送方早已正常返回。
+
+## 修复内容
+
+`lang/c/vm/core/coro/slice.cc` 的切片起点增加一个条件：协程仍然登记着它停靠的通道
+（`parkedChannel` 非空）时，说明它被交接唤醒、还没有重新派发自己的接收操作。这样的协程不推迟
+取消的注入，取消在首条指令注入，注入前的停靠状态摘除把值回填到通道。效果是：接收者以取消
+结束，值留在通道里，后续的 `recv` 或 `tryRecv` 可以取到。
 
 ## 守卫
 
-`tests/coroutine/test_co_channel_orphan_plain_recv_cancel.al`（审计方守卫，
-未改动）。守卫的场景前提存在环境依赖，实测证据如下：
+`tests/coroutine/test_co_channel_orphan_plain_recv_cancel.al`。原守卫的场景前提依赖调度时序：
+在这台机器上，普通接收者在取消之前就已经恢复并取走了值，值没有丢失，而守卫断言通道里必须
+有值，所以失败。守卫改写为两部分，断言依据是 SPEC §14.12 的不丢失契约：
 
-- 守卫的对照组（`r.wait(2000)` 返回 42）证明 r 在 cancel 之前已恢复并消费了值；
-  开发方环境的插桩复跑同序：`parked recv consumed value` 打印出现在 cancel
-  之前，cancel 注入路径（`slice.cc` 的 `cancelInjectPending` 分支）从未执行
-  （对已完成协程的 cancel 是 no-op）。此时值的去向是 r 的结果（无丢失），
-  `tryRecv` 返回空形态 `[void, false]`，守卫第 40 行断言以
-  `wrong value recovered: [void, false]` 失败——与发现单记录的 RED 形态一致。
-- 缺陷窗口（cancel 落在派发与恢复之间）要求 cancel 注入发生时条目仍带值；
-  该窗口是否命中取决于调度在 `sleep(0.2)` 期间是否派发了 READY 的 r，属环境
-  时序。窗口命中时旧代码销毁值（发现单立案形态），修复后该窗口的清理路径改为
-  回填，`tryRecv` 立即可收。
-- 请审计方复核守卫场景的确定性（例如把 cancel 放到能抢先于 r 恢复的调度点），
-  或确认环境时序差异下的验收口径。
+- 第一部分是确定性构造：main 自己完成交接并立即取消接收者。单执行器形态下取消必然落在
+  交接与恢复之间，断言值回到通道。
+- 第二部分保留原场景（select 工厂、peer 协程、先停靠的普通接收者）。并行形态下接收者可能在
+  取消之前恢复并取走值，断言"接收者取到了值"与"值回到通道"二者必居其一。
 
-## 验证记录（macOS arm64，release 构建，2026-12-19）
+## 验证记录（macOS arm64，release 构建，2026-12-21）
 
-- 代码路径核对：修复前 `ChannelDetachParked` 的 hasValue 分支为
-  `ChannelUnpin(it->value)` + 擦除（销毁）；修复后按序回填（与 select 拆除
-  同纪律）。
-- 聚焦回归：`bash tests/run.sh --only coroutine` 除其他独立立案单的 RED 守卫
-  （#530/#529 与本单守卫）外零失败；#476 的孤儿顺序守卫
-  `test_co_channel_select_orphan_order.al` 保持 PASS。
-- 平台维度：两台远端主机的 coroutine 类目复跑在修复批次 bundle 验证轮执行。
+- 修复前，确定性构造下接收者以取消结束，`len` 为 0，`tryRecv` 返回 `[void, false]`，值丢失
+  （单执行器形态与并行形态的结果相同）。
+- 修复后，同一构造下 `len` 为 1，`tryRecv` 返回 `[42, true]`。守卫在 `AL_CO_MN=0`、默认形态、
+  `AL_CO_MN=2`、`AL_CO_SCHED_STRESS=on` 四种环境下各运行 3 次，全部通过。
+- 聚焦套件 `bash tests/run.sh --only coroutine --fresh`：默认、单执行器、强制并行、压力四轮各 194 项全部通过。
