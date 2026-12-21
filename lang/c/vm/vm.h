@@ -552,6 +552,7 @@ class VM {
   void InstCallDirect(ssize_t offset);
   void InstCallDirectLocalConstSub(ssize_t offset);
   void InstStdCin(ssize_t offset);
+  void ParseTypedInputLine(std::string &line, ssize_t symIdx, Slot *slot);
   void InstStdCout(ssize_t offset);
   // Cooperative stdout: writes st->data[st->off..] to fd 1 without ever
   // blocking the VM thread. On a full output buffer the current coroutine

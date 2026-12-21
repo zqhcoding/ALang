@@ -1220,7 +1220,7 @@ Note: `print()` is a built-in function equivalent to `<:`; both write to standar
 
 `>:` is an input statement: the target variable name immediately follows `>:`, and one line of standard input is stored into it.
 
-> Parsing rule (by content, not by declared type): `>:` ignores the target variable's type annotation and parses the line by content: quoted text parses as str, text containing `.` parses as float, otherwise int. The type annotation is documentation only.
+> Parsing rule: when the target variable carries a basic type annotation (`x : int`, `x : float`, `x : str`, `x : bool` declarations or annotated assignments), the line parses as that type and a mismatching line raises `ValueError`. A numeric target requires the whole line to be one literal of that type (surrounding whitespace allowed); a str target takes the whole line verbatim, quotes included. Without a basic-type annotation the line parses by content: quoted text parses as str, text containing `.` parses as float, otherwise int.
 
 ```al
 name = ""
@@ -1229,11 +1229,11 @@ name = ""
 age = 0
 >: age                  # input "25" -> int 25; input "3.5" -> float 3.5
 
-height = 0.0
->: height               # input "3" -> int 3 (content wins over the target type)
+height : float = 0.0
+>: height               # input "3" -> float 3.0 (the annotation wins)
 ```
 
-EOF raises `EOFError`; a numeric parse failure raises `ValueError`. The target variable needs no prior type declaration.
+EOF raises `EOFError`; a numeric parse failure raises `ValueError`. A blank line counts as end of input for an unannotated target and as an empty line for an annotated one (a str target stores the empty string; numeric and bool targets raise `ValueError`). The target variable needs no prior type declaration.
 
 Note: the form `x = >:input` is unavailable, because the read target of `>:` is the variable name after it rather than an expression value; the assignment target is silently dropped and `x` is never assigned.
 
@@ -1257,7 +1257,7 @@ Differences between `input()` and `>: x`:
 
 | Behavior | `input()` (expression) | `>: x` (statement) |
 |------|--------------------|----------------|
-| Type | always str; the content is not parsed | inferred from line content (quoted → str, contains `.` → float, otherwise int); the declared type is ignored |
+| Type | always str; the content is not parsed | with a basic type annotation: that type; otherwise inferred from line content (quoted → str, contains `.` → float, otherwise int) |
 | EOF | returns void | raises `EOFError` |
 | Parse failure | not applicable; `input()` does not parse the content | raises `ValueError` |
 

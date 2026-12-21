@@ -668,6 +668,18 @@ static size_t LineTerminatorLen(const std::string &line, size_t pos) {
   return 1;
 }
 
+// ASCII whitespace around a converted literal: the same set the int() and
+// float() conversions tolerate around the value (" \t\n\r\f\v").
+std::string TrimInputWhitespace(const std::string &line) {
+  static const char *kWhitespace = " \t\n\r\f\v";
+  const size_t begin = line.find_first_not_of(kWhitespace);
+  if (begin == std::string::npos) {
+    return std::string();
+  }
+  const size_t end = line.find_last_not_of(kWhitespace);
+  return line.substr(begin, end - begin + 1);
+}
+
 }  // namespace
 
 // Consume a line from the input queue. Console input arrives as one queue
@@ -947,6 +959,112 @@ std::string VM::SyncReadLineKeepTerminator() {
   return line + streamPart;
 }
 
+// Parse one input line into the target slot of a `>:` read. When the target
+// variable was declared with a basic type annotation (varTypes records the
+// declared type for both `x : T` and `x : T = value` forms), the line parses
+// as that type and a mismatching line raises ValueError: numeric and bool
+// targets require the whole line to be one literal of that type (surrounding
+// whitespace tolerated, trailing garbage rejected), a str target takes the
+// line verbatim. Without a basic-type annotation (none at all, or a non-basic
+// one) the line parses by content (quoted -> str, contains '.' -> float, else
+// int) - the documented untyped `>:` behavior; a blank line keeps reading as
+// end of input there, while an annotated target takes it as an ordinary line.
+void VM::ParseTypedInputLine(std::string &line, ssize_t symIdx, Slot *slot) {
+  ConstType targetType = End;
+  if (symIdx >= 0 && E().frame_ != nullptr && E().frame_->code < codes_.size()) {
+    const auto &varTypes = codes_[E().frame_->code].varTypes;
+    if (static_cast<size_t>(symIdx) < varTypes.size()) {
+      targetType = varTypes[static_cast<size_t>(symIdx)];
+    }
+  }
+  if (targetType == ConstType_str) {
+    // The raw line, no quote handling: an annotated str target takes the
+    // line verbatim, quotes included; a blank line reads as the empty str.
+    *slot = Slot::String(MakeDataString(std::move(line)));
+    return;
+  }
+  if (targetType == ConstType_float) {
+    const std::string body = TrimInputWhitespace(line);
+    double value = 0.0;
+    size_t consumed = 0;
+    bool ok = false;
+    try {
+      value = std::stod(body, &consumed);
+      ok = consumed == body.size();
+    } catch (std::invalid_argument &) {
+      ok = false;
+    } catch (std::out_of_range &) {
+      throw ValueError("out of range as float type: " + line, GetCurrentFileName(), GetCurrentLineno(),
+                       GetCurrentColStart(), GetCurrentColLen());
+    }
+    if (!ok) {
+      throw ValueError("invalid input for float type: " + line, GetCurrentFileName(), GetCurrentLineno(),
+                       GetCurrentColStart(), GetCurrentColLen());
+    }
+    *slot = Slot::Float(value);
+    return;
+  }
+  if (targetType == ConstType_int) {
+    const std::string body = TrimInputWhitespace(line);
+    int64_t value = 0;
+    size_t consumed = 0;
+    bool ok = false;
+    try {
+      value = ParseInt64Literal(body, 0, &consumed);
+      ok = consumed == body.size();
+    } catch (std::invalid_argument &) {
+      ok = false;
+    } catch (std::out_of_range &) {
+      throw ValueError("out of range as int type: " + line, GetCurrentFileName(), GetCurrentLineno(),
+                       GetCurrentColStart(), GetCurrentColLen());
+    }
+    if (!ok) {
+      throw ValueError("invalid input for int type: " + line, GetCurrentFileName(), GetCurrentLineno(),
+                       GetCurrentColStart(), GetCurrentColLen());
+    }
+    *slot = Slot::Int(value);
+    return;
+  }
+  if (targetType == ConstType_bool) {
+    const std::string body = TrimInputWhitespace(line);
+    if (body == "true" || body == "false") {
+      *slot = Slot::Bool(body == "true");
+      return;
+    }
+    throw ValueError("invalid input for bool type: " + line, GetCurrentFileName(), GetCurrentLineno(),
+                     GetCurrentColStart(), GetCurrentColLen());
+  }
+  if (line.empty()) {
+    // Untyped (or non-basic-annotated) target: a blank line has no content
+    // to infer from and keeps the existing end-of-input contract.
+    throw EOFError("end of input while reading a typed value", GetCurrentFileName(), GetCurrentLineno(),
+                   GetCurrentColStart(), GetCurrentColLen());
+  }
+  if ((line.front() == '\'' && line.back() == '\'') || (line.front() == '\"' && line.back() == '\"')) {
+    *slot = Slot::String(MakeDataString(line.substr(1, line.size() - 2)));
+  } else if (line.find('.') != std::string::npos) {
+    try {
+      *slot = Slot::Float(std::stod(line));
+    } catch (std::invalid_argument &) {
+      throw ValueError("invalid input for float type: " + line, GetCurrentFileName(), GetCurrentLineno(),
+                       GetCurrentColStart(), GetCurrentColLen());
+    } catch (std::out_of_range &) {
+      throw ValueError("out of range as float type: " + line, GetCurrentFileName(), GetCurrentLineno(),
+                       GetCurrentColStart(), GetCurrentColLen());
+    }
+  } else {
+    try {
+      *slot = Slot::Int(ParseInt64Literal(line));
+    } catch (std::invalid_argument &) {
+      throw ValueError("invalid input for int type: " + line, GetCurrentFileName(), GetCurrentLineno(),
+                       GetCurrentColStart(), GetCurrentColLen());
+    } catch (std::out_of_range &) {
+      throw ValueError("out of range as int type: " + line, GetCurrentFileName(), GetCurrentLineno(),
+                       GetCurrentColStart(), GetCurrentColLen());
+    }
+  }
+}
+
 // Input from standard input stream.
 void VM::InstStdCin(ssize_t offset) {
   auto *slot = &LocalVars()[offset];
@@ -956,8 +1074,10 @@ void VM::InstStdCin(ssize_t offset) {
   // fragments and reports kBlock so this coroutine blocks until more input
   // (or EOF) arrives instead of parsing an unterminated fragment.
   std::string str;
+  bool lineSeen = false;
   if (E().currentCoro_ != nullptr) {
-    if (ConsumeInputQueueLine(str) == QueueLineResult::kBlock) {
+    QueueLineResult queueResult = ConsumeInputQueueLine(str);
+    if (queueResult == QueueLineResult::kBlock) {
       // Coroutine context: no data available - CoroBlock regardless of epoll support
       bool inputClosed = false;
       {
@@ -982,41 +1102,23 @@ void VM::InstStdCin(ssize_t offset) {
       // outside their guards too.
       if (StdinReadsSync()) {
         std::string line = ReadInputLine();
-        // input() strips the line terminator on every other path (the
-        // intrinsic strips explicitly; the queue path hands typed-parse
-        // a terminator-kept line) -- strip here too or ParseInt64Literal
-        // / std::stod would reject "42\n" on redirected Linux stdin.
-        while (!line.empty() && (line.back() == '\n' || line.back() == '\r')) {
-          line.pop_back();
-        }
         if (line.empty()) {
-          // EOF with no bytes on the redirected file.
+          // Zero bytes (EOF with nothing read, or a drained closed stream):
+          // the typed slot read fails explicitly with the reserved EOFError
+          // -- the same exception Python's int(input()) surfaces at EOF.
+          // Empty input is NOT silently coerced into the slot.
           throw EOFError("end of input while reading a typed value", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
         }
-        if ((line.front() == '\'' && line.back() == '\'') || (line.front() == '\"' && line.back() == '\"')) {
-          *slot = Slot::String(MakeDataString(line.substr(1, line.size() - 2)));
-        } else if (line.find('.') != std::string::npos) {
-          try {
-            *slot = Slot::Float(std::stod(line));
-          } catch (std::invalid_argument &ex) {
-            throw ValueError("invalid input for float type: " + line, GetCurrentFileName(), GetCurrentLineno(),
-                             GetCurrentColStart(), GetCurrentColLen());
-          } catch (std::out_of_range &ex) {
-            throw ValueError("out of range as float type: " + line, GetCurrentFileName(), GetCurrentLineno(),
-                             GetCurrentColStart(), GetCurrentColLen());
-          }
-        } else {
-          try {
-            *slot = Slot::Int(ParseInt64Literal(line));
-          } catch (std::invalid_argument &ex) {
-            throw ValueError("invalid input for int type: " + line, GetCurrentFileName(), GetCurrentLineno(),
-                             GetCurrentColStart(), GetCurrentColLen());
-          } catch (std::out_of_range &ex) {
-            throw ValueError("out of range as int type: " + line, GetCurrentFileName(), GetCurrentLineno(),
-                             GetCurrentColStart(), GetCurrentColLen());
-          }
+        // input() strips the line terminator on every other path (the
+        // intrinsic strips explicitly; the queue path hands typed-parse
+        // a terminator-kept line, stripped by the shared tail below) --
+        // strip here too or the strict numeric parse would reject "42\n"
+        // on redirected Linux stdin.
+        while (!line.empty() && (line.back() == '\n' || line.back() == '\r')) {
+          line.pop_back();
         }
+        ParseTypedInputLine(line, offset, slot);
         return;
       }
 #endif
@@ -1050,7 +1152,11 @@ void VM::InstStdCin(ssize_t offset) {
             park = true;
           }
         } else {
-          // kLine: parse below; kEof: reLine is empty -> EOFError below.
+          // kLine hands the line over (a blank line arrives empty); kEof
+          // hands nothing - the shared mapping below turns a lineless empty
+          // read into EOFError while a consumed blank line reaches the
+          // typed parse.
+          lineSeen = reResult == QueueLineResult::kLine;
           str = std::move(reLine);
         }
       }
@@ -1067,41 +1173,35 @@ void VM::InstStdCin(ssize_t offset) {
       }
       // kLine/kEof from the re-check: fall through to the shared parse /
       // EOF mapping below.
+    } else {
+      // kLine hands the line over (a blank line arrives empty); kEof hands
+      // nothing - the shared mapping below tells them apart.
+      lineSeen = queueResult == QueueLineResult::kLine;
     }
   } else {
     str = ReadInputLine();
   }
   CHECK_IF_NULL(slot);
-  if (str.empty()) {
-    // Empty input at EOF (stream closed, queue drained): the typed slot
-    // read fails explicitly with the reserved EOFError instead of touching
-    // str.front() on an empty string (UB).
+  // Every source hands typed-parse a terminator-kept line (the queue helper
+  // and the sync reader both follow readLine's keep-terminator contract):
+  // strip it so the strict numeric parse and the annotated str target see
+  // the bare line. A stripped terminator marks a really consumed blank line,
+  // not end of input.
+  while (!str.empty() && (str.back() == '\n' || str.back() == '\r')) {
+    str.pop_back();
+    lineSeen = true;
+  }
+  if (str.empty() && !lineSeen) {
+    // Empty read without a consumed line boundary (kEof / zero stream
+    // bytes): end of input - the reserved EOFError, never a coerced value.
+    // A really consumed blank line (kLine / a stripped terminator) reaches
+    // the typed parse below: annotated targets take it as a line (str ->
+    // "", numeric -> ValueError), unannotated targets keep raising
+    // EOFError there.
     throw EOFError("end of input while reading a typed value", GetCurrentFileName(), GetCurrentLineno(),
                    GetCurrentColStart(), GetCurrentColLen());
   }
-  if ((str.front() == '\'' && str.back() == '\'') || (str.front() == '\"' && str.back() == '\"')) {
-    *slot = Slot::String(MakeDataString(str.substr(1, str.size() - 2)));
-  } else if (str.find('.') != std::string::npos) {
-    try {
-      *slot = Slot::Float(std::stod(str));
-    } catch (std::invalid_argument &ex) {
-      throw ValueError("invalid input for float type: " + str, GetCurrentFileName(), GetCurrentLineno(),
-                       GetCurrentColStart(), GetCurrentColLen());
-    } catch (std::out_of_range &ex) {
-      throw ValueError("out of range as float type: " + str, GetCurrentFileName(), GetCurrentLineno(),
-                       GetCurrentColStart(), GetCurrentColLen());
-    }
-  } else {
-    try {
-      *slot = Slot::Int(ParseInt64Literal(str));
-    } catch (std::invalid_argument &ex) {
-      throw ValueError("invalid input for int type: " + str, GetCurrentFileName(), GetCurrentLineno(),
-                       GetCurrentColStart(), GetCurrentColLen());
-    } catch (std::out_of_range &ex) {
-      throw ValueError("out of range as int type: " + str, GetCurrentFileName(), GetCurrentLineno(),
-                       GetCurrentColStart(), GetCurrentColLen());
-    }
-  }
+  ParseTypedInputLine(str, offset, slot);
 }
 
 bool VM::StdoutOwnershipWait() {
