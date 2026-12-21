@@ -7874,9 +7874,9 @@ Weak-side constraint: keys of `WeakKeyDict` and `WeakDict` must be registry-atta
 
 ## 16. Standard Library Modules
 
-The standard library has two kinds of modules. A native module is a `.so` dynamic library written in C/C++, loaded through `dlopen` at runtime and installed together with the interpreter. A built-in source module is ALang source code shipped with the library (see 16.18). Both kinds are imported with `import` and called in the form `module.function()`, and each kind has its own namespace. Unlike both kinds of modules, built-in functions need no import to be usable.
+The standard library has two kinds of modules. A native module is a `.so` dynamic library written in C/C++, loaded through `dlopen` at runtime and installed together with the interpreter. A built-in source module is ALang source code shipped with the library (see 16.21). Both kinds are imported with `import` and called in the form `module.function()`, and each kind has its own namespace. Unlike both kinds of modules, built-in functions need no import to be usable.
 
-The native modules are re, socket, http, math, array, fs, path, time, os, json, pty, sys, debug, signal, and codec. The only source module is logging.
+The native modules are re, socket, http, math, array, fs, path, time, os, json, pty, sys, debug, signal, codec, digest, uuid, and random. The only source module is logging.
 
 ### 16.1 Module Conventions
 
@@ -14390,7 +14390,96 @@ fs.writeBytes("/tmp/out.txt", codec.encode(text, "gb18030"))
 
 ---
 
-### 16.18 Built-in Source Modules (stdlib)
+### 16.18 The digest Module (Message Digests)
+
+`digest` is a native module that computes message digests and HMAC values. Every result is a lowercase hexadecimal string. The implementation uses OpenSSL.
+
+| API | Signature | Description |
+|---|---|---|
+| `digest.md5(data)` | `(str\|bytes) -> str` | the MD5 digest |
+| `digest.sha1(data)` | `(str\|bytes) -> str` | the SHA-1 digest |
+| `digest.sha256(data)` | `(str\|bytes) -> str` | the SHA-256 digest |
+| `digest.sha512(data)` | `(str\|bytes) -> str` | the SHA-512 digest |
+| `digest.hmacSha256(key, data)` | `(str\|bytes, str\|bytes) -> str` | HMAC-SHA256 under `key` |
+| `digest.hmacSha512(key, data)` | `(str\|bytes, str\|bytes) -> str` | HMAC-SHA512 under `key` |
+
+`data` and `key` may be `str` or `bytes`; a `str` is hashed as its UTF-8 bytes, embedded NUL bytes included. A wrong argument count or type raises `TypeError`.
+
+```al
+import digest
+
+<: digest.sha256("abc")   # ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad
+<: digest.hmacSha256("key", "The quick brown fox jumps over the lazy dog")
+                          # f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8
+```
+
+---
+
+### 16.19 The uuid Module (UUIDs)
+
+`uuid` is a native module that produces and converts RFC 4122 version 4 UUIDs.
+
+| API | Signature | Description |
+|---|---|---|
+| `uuid.v4()` | `() -> str` | a new version 4 UUID in canonical form: lowercase hexadecimal in five groups of 8-4-4-4-12 digits |
+| `uuid.parse(str)` | `(str) -> bytes` | the UUID text as 16 `bytes`. Accepts the canonical form with hyphens and the 32-digit form, in either letter case |
+| `uuid.format(bytes)` | `(bytes) -> str` | 16 `bytes` as canonical text |
+
+The random bits come from the operating system; the version field is fixed at 4 and the variant field at `10`.
+
+| Exception | Trigger |
+|---|---|
+| `ValueError` | the text given to `parse` is not 32 or 36 characters long, contains a non-hexadecimal character, or has a hyphen in the wrong place; the bytes given to `format` are not 16 bytes long |
+| `TypeError` | an argument has the wrong type, or the argument count is wrong |
+
+```al
+import uuid
+
+id = uuid.v4()                       # like "3f2504e0-4f89-41d3-9a0c-0305e82c3301"
+assert(uuid.format(uuid.parse(id)) == id)
+```
+
+---
+
+### 16.20 The random Module (Pseudorandom Numbers)
+
+`random` is a native module with general-purpose pseudorandom numbers. They are not for security purposes; use `uuid.v4()` when a value must be unpredictable.
+
+| API | Signature | Description |
+|---|---|---|
+| `random.seed([n])` | `([int]) -> void` | seeds the calling thread's generator with the integer `n`; without an argument the generator is reseeded from the operating system |
+| `random.int(min, max)` | `(int, int) -> int` | an integer in the closed interval `[min, max]` |
+| `random.float()` | `() -> float` | a float in `[0, 1)` |
+| `random.bytes(n)` | `(int) -> bytes` | `n` random bytes |
+| `random.choice(list)` | `(list) -> any` | one element of the list |
+| `random.shuffle(list)` | `(list) -> list` | shuffles the list in place and returns the list itself |
+
+Every thread has its own generator, so coroutines on different threads do not disturb each other. The generator is SplitMix64: the state is one 64-bit integer, and for every number the state first advances by `0x9E3779B97F4A7C15` and then passes through fixed exclusive-or, multiply and shift steps. The same seed therefore yields the same sequence on every platform. A thread that was never seeded initializes its generator from the operating system on first use.
+
+- `random.float()` takes the top 53 bits of an output into `[0, 1)`, so the result never equals 1.
+- `random.int(min, max)` draws with rejection sampling, so every integer of the interval is equally likely.
+- `random.shuffle` is a Fisher-Yates shuffle, so every permutation is equally likely.
+
+`math.random` and `math.seed` keep a state of their own (see 16.5) and share nothing with this module.
+
+| Exception | Trigger |
+|---|---|
+| `ValueError` | `min` greater than `max` in `int`; `n` negative or above 16777216 in `bytes`; an empty list in `choice` |
+| `TypeError` | an argument has the wrong type or count |
+
+```al
+import random
+
+random.seed(42)
+assert(random.int(1, 6) >= 1 && random.int(1, 6) <= 6)
+list = [1, 2, 3, 4, 5]
+random.shuffle(list)
+assert(str(sorted(list)) == "[1, 2, 3, 4, 5]")
+```
+
+---
+
+### 16.21 Built-in Source Modules (stdlib)
 
 Built-in source modules are standard-library modules written in ALang itself, compiled to `.alc` bytecode and packaged into `output/lib/`. Unlike native `.so` modules, they are implemented in ALang; after `import module_name` they behave exactly like native modules, and users need not care how a module is implemented.
 
@@ -14400,7 +14489,7 @@ import logging
 logging.warning("message")
 ```
 
-#### 16.18.1 The logging Module (Log Output)
+#### 16.21.1 The logging Module (Log Output)
 
 The `logging` module is ALang's built-in source stdlib module (implemented in `.al`, compiled to `.alc` bytecode packaged into `output/lib/`), providing leveled logging. It supports the debug/info/warning/error/critical levels, hierarchical logger naming, propagation, and multiple output targets (terminal, file, rotating file, network, etc.). The API is deliberately minimal: it covers only levels, hierarchical naming, propagation, and the common handlers; filters and other advanced facilities are not included.
 

@@ -75,7 +75,7 @@ $categories = @(
     "fs", "time", "os", "json", "math", "sys", "signal", "debug", "path",
     "io", "exception", "graph", "error", "integration", "cache", "void", "builtin", "repl", "safety",
     "coroutine", "socket", "http", "pty", "gc", "re", "lsp", "error_lineno", "jit", "native", "cli",
-    "native_module", "module_dedup", "watchdog", "codec", "eventloop", "fuzz"
+    "native_module", "module_dedup", "watchdog", "codec", "eventloop", "fuzz", "digest", "random", "uuid"
 )
 
 # Checkpointed runs (mirror tests/run.sh): every verdict is appended to a

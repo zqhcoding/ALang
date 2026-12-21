@@ -15,7 +15,7 @@ The project is under active development. The authoritative language specificatio
 - Pure reference-counting memory management with deterministic, immediate object destruction; cycle collectors exist only as optional diagnostic tools
 - `try` / `catch` / `finally` / `throw` exception handling with type filtering; runtime errors are classified into built-in exception classes
 - Strings stored as UTF-8 and indexed by codepoint; identifiers accept Unicode
-- A standard library of 15 native C/C++ modules plus one source module (logging), covering regex, networking, filesystem, processes, codecs, and more
+- A standard library of 18 native C/C++ modules plus one source module (logging), covering regex, networking, filesystem, processes, codecs, and more
 
 ## A Quick Look
 
@@ -94,7 +94,7 @@ flowchart TB
     subgraph LANG["Language layer"]
         intrin["Built-in functions (no import needed)"]
         subgraph STDLIB["Standard library"]
-            native["Native modules: re socket http math array fs path time os json pty sys debug signal codec"]
+            native["Native modules: re socket http math array fs path time os json pty sys debug signal codec digest uuid random"]
             srcmod["logging (source module)"]
         end
     end

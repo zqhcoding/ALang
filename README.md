@@ -15,7 +15,7 @@ ALang 是一门字节码解释型语言：源代码先编译为字节码，由�
 - 内存管理采用纯引用计数，对象销毁时机确定、即时；环收集器仅作为可选的诊断手段
 - `try` / `catch` / `finally` / `throw` 异常处理，支持按异常类型过滤，运行时错误分类为内置异常类
 - 字符串按 UTF-8 编码存储、按码点索引与迭代，标识符支持 Unicode
-- 标准库包含 15 个 C/C++ 原生模块与 1 个源码模块（logging），覆盖正则、网络、文件系统、进程、编解码等
+- 标准库包含 18 个 C/C++ 原生模块与 1 个源码模块（logging），覆盖正则、网络、文件系统、进程、编解码等
 
 ## 代码速览
 
@@ -94,7 +94,7 @@ flowchart TB
     subgraph LANG["语言层"]
         intrin["内置函数（免导入）"]
         subgraph STDLIB["标准库"]
-            native["原生模块：re socket http math array fs path time os json pty sys debug signal codec"]
+            native["原生模块：re socket http math array fs path time os json pty sys debug signal codec digest uuid random"]
             srcmod["logging（源码模块）"]
         end
     end

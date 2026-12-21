@@ -347,7 +347,7 @@ $currentPath = Get-Location
 $buildDir = Join-Path $currentPath "build"
 $outputDir = Join-Path $currentPath "output"
 $stdlibDir = Join-Path $currentPath "stdlib"
-$moduleTargets = @("socket", "http", "re", "math", "array", "fs", "time", "os", "json", "pty", "sys", "debug", "path", "signal", "codec")
+$moduleTargets = @("socket", "http", "re", "math", "array", "fs", "time", "os", "json", "pty", "sys", "debug", "path", "signal", "codec", "digest", "random", "uuid")
 
 # Point core.hooksPath at the tracked hooks so cloned repos get the same
 # commit-msg / pre-commit enforcement after their first build (idempotent).
@@ -724,7 +724,7 @@ foreach ($targetDir in $targetDirs) {
     # scan is deliberately imprecise.
     $dllNamePattern = '[a-zA-Z0-9_\-.]+\.dll'
     $importNames = @{}
-    foreach ($dll in @("$targetDir\lib\http.dll", "$targetDir\lib\hv.dll")) {
+    foreach ($dll in @("$targetDir\lib\http.dll", "$targetDir\lib\hv.dll", "$targetDir\lib\digest.dll")) {
         if (-not (Test-Path $dll)) { continue }
         $selfName = [IO.Path]::GetFileName($dll)
         $peImports = Get-PeImports $dll

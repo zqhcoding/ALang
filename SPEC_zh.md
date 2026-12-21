@@ -7958,9 +7958,9 @@ big = void           # 键 "cache" 仍被容器强持有
 
 ## 16. 标准库模块
 
-标准库分为两类。一类是原生模块，也就是用 C/C++ 编写、运行时通过 `dlopen` 加载、随解释器一起安装的 `.so` 动态库；另一类是内置源码模块，也就是随库一起分发的 ALang 源码（见 16.18）。两类模块都要用 `import` 导入，都以 `模块名.函数()` 的形式调用，各自拥有独立的命名空间。与这两类模块不同，内置函数不需要导入就能直接使用。
+标准库分为两类。一类是原生模块，也就是用 C/C++ 编写、运行时通过 `dlopen` 加载、随解释器一起安装的 `.so` 动态库；另一类是内置源码模块，也就是随库一起分发的 ALang 源码（见 16.21）。两类模块都要用 `import` 导入，都以 `模块名.函数()` 的形式调用，各自拥有独立的命名空间。与这两类模块不同，内置函数不需要导入就能直接使用。
 
-原生模块包括 re、socket、http、math、array、fs、path、time、os、json、pty、sys、debug、signal、codec；源码模块只有 logging。
+原生模块包括 re、socket、http、math、array、fs、path、time、os、json、pty、sys、debug、signal、codec、digest、uuid、random；源码模块只有 logging。
 
 ### 16.1 模块通用约定
 
@@ -14570,7 +14570,96 @@ fs.writeBytes("/tmp/out.txt", codec.encode(text, "gb18030"))
 
 ---
 
-### 16.18 内置源码模块（stdlib）
+### 16.18 digest 模块（消息摘要）
+
+`digest` 是原生模块，计算消息摘要和 HMAC，结果是小写十六进制字符串。底层使用 OpenSSL。
+
+| API | 签名 | 说明 |
+|---|---|---|
+| `digest.md5(data)` | `(str\|bytes) -> str` | MD5 摘要 |
+| `digest.sha1(data)` | `(str\|bytes) -> str` | SHA-1 摘要 |
+| `digest.sha256(data)` | `(str\|bytes) -> str` | SHA-256 摘要 |
+| `digest.sha512(data)` | `(str\|bytes) -> str` | SHA-512 摘要 |
+| `digest.hmacSha256(key, data)` | `(str\|bytes, str\|bytes) -> str` | 以 `key` 为密钥的 HMAC-SHA256 |
+| `digest.hmacSha512(key, data)` | `(str\|bytes, str\|bytes) -> str` | 以 `key` 为密钥的 HMAC-SHA512 |
+
+`data` 和 `key` 可以是 `str` 或 `bytes`；`str` 按 UTF-8 编码后的字节计算，内嵌的 NUL 字节计入。参数个数或类型不符时抛出 `TypeError`。
+
+```al
+import digest
+
+<: digest.sha256("abc")   # ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad
+<: digest.hmacSha256("key", "The quick brown fox jumps over the lazy dog")
+                          # f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8
+```
+
+---
+
+### 16.19 uuid 模块（UUID）
+
+`uuid` 是原生模块，生成和转换 RFC 4122 的版本 4 UUID。
+
+| API | 签名 | 说明 |
+|---|---|---|
+| `uuid.v4()` | `() -> str` | 新的版本 4 UUID，规范形式：小写十六进制，用连字符分成 8-4-4-4-12 五段 |
+| `uuid.parse(str)` | `(str) -> bytes` | UUID 文本转为 16 字节的 `bytes`。接受带连字符的规范形式和 32 位十六进制的形式，字母大小写均可 |
+| `uuid.format(bytes)` | `(bytes) -> str` | 16 字节的 `bytes` 转为规范形式的文本 |
+
+随机位来自操作系统的随机源；版本位固定为 4，变体位固定为 `10`。
+
+| 异常 | 触发条件 |
+|---|---|
+| `ValueError` | `parse` 的文本长度不是 32 或 36，含非十六进制字符，或连字符位置不对；`format` 的字节数不是 16 |
+| `TypeError` | 参数类型不符，或参数个数不符 |
+
+```al
+import uuid
+
+id = uuid.v4()                       # 形如 "3f2504e0-4f89-41d3-9a0c-0305e82c3301"
+assert(uuid.format(uuid.parse(id)) == id)
+```
+
+---
+
+### 16.20 random 模块（伪随机数）
+
+`random` 是原生模块，提供通用的伪随机数。它不用于安全用途；需要不可预测的随机值时使用 `uuid.v4()`。
+
+| API | 签名 | 说明 |
+|---|---|---|
+| `random.seed([n])` | `([int]) -> void` | 用整数 `n` 设置当前线程的种子。省略参数时用操作系统的随机源重新设置 |
+| `random.int(min, max)` | `(int, int) -> int` | 闭区间 `[min, max]` 内的整数 |
+| `random.float()` | `() -> float` | `[0, 1)` 内的浮点数 |
+| `random.bytes(n)` | `(int) -> bytes` | `n` 个随机字节 |
+| `random.choice(list)` | `(list) -> any` | 列表中的一个元素 |
+| `random.shuffle(list)` | `(list) -> list` | 原地打乱列表，返回列表本身 |
+
+每个线程有自己的发生器，各线程上的协程互不影响。发生器是 SplitMix64：状态是一个 64 位整数，每产生一个数，状态先加上 `0x9E3779B97F4A7C15`，再经过固定的异或、乘法和移位得到输出。因此同一个种子在所有平台上得到同一个序列。线程没有设置种子时，在第一次使用时用操作系统的随机源初始化。
+
+- `random.float()` 取输出的高 53 位换算到 `[0, 1)`，所以结果不会等于 1。
+- `random.int(min, max)` 用拒绝采样在区间内取值，区间内每个整数的概率相同。
+- `random.shuffle` 使用 Fisher-Yates 洗牌，每个排列出现的概率相同。
+
+`math.random` 和 `math.seed` 有自己的状态（见 16.5），与这个模块互不相干。
+
+| 异常 | 触发条件 |
+|---|---|
+| `ValueError` | `int` 的 `min` 大于 `max`；`bytes` 的 `n` 为负数或超过 16777216；`choice` 的列表为空 |
+| `TypeError` | 参数类型或个数不符 |
+
+```al
+import random
+
+random.seed(42)
+assert(random.int(1, 6) >= 1 && random.int(1, 6) <= 6)
+list = [1, 2, 3, 4, 5]
+random.shuffle(list)
+assert(str(sorted(list)) == "[1, 2, 3, 4, 5]")
+```
+
+---
+
+### 16.21 内置源码模块（stdlib）
 
 内置源码模块是以 ALang 语言本身编写的标准库模块，编译为 `.alc` 字节码后打包到 `output/lib/` 目录中。与原生 `.so` 模块不同，内置源码模块使用 ALang 语言实现，通过 `import module_name` 导入后与原生模块行为一致，用户无需关心模块的实现方式。
 
@@ -14580,7 +14669,7 @@ import logging
 logging.warning("message")
 ```
 
-#### 16.18.1 logging 模块（日志输出）
+#### 16.21.1 logging 模块（日志输出）
 
 `logging` 模块是 ALang 的内置源码 stdlib 模块（用 `.al` 语言实现，编译为 `.alc` 字节码打包到 `output/lib/`），提供分级日志输出功能。支持 debug、info、warning、error、critical 五个级别，支持日志器层级命名、日志传播、多种输出目标（终端、文件、循环文件、网络等）。API 是精简版本：仅覆盖级别、层级命名、传播与常用 handler，未包含过滤器等高级设施。
 

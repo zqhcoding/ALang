@@ -379,6 +379,7 @@ collect_to_dir() {
   cp "${BUILD_DIR}/modules/array/libarray${SHARED_LIB_EXT}" "${target_dir}/lib/libarray${SHARED_LIB_EXT}"
   cp "${BUILD_DIR}/modules/codec/libcodec${SHARED_LIB_EXT}" "${target_dir}/lib/libcodec${SHARED_LIB_EXT}"
   cp "${BUILD_DIR}/modules/debug/libdebug${SHARED_LIB_EXT}" "${target_dir}/lib/libdebug${SHARED_LIB_EXT}"
+  cp "${BUILD_DIR}/modules/digest/libdigest${SHARED_LIB_EXT}" "${target_dir}/lib/libdigest${SHARED_LIB_EXT}"
   cp "${BUILD_DIR}/modules/fs/libfs${SHARED_LIB_EXT}" "${target_dir}/lib/libfs${SHARED_LIB_EXT}"
   cp "${BUILD_DIR}/modules/http/libhttp${SHARED_LIB_EXT}" "${target_dir}/lib/libhttp${SHARED_LIB_EXT}"
   cp "${BUILD_DIR}/modules/json/libjson${SHARED_LIB_EXT}" "${target_dir}/lib/libjson${SHARED_LIB_EXT}"
@@ -386,11 +387,13 @@ collect_to_dir() {
   cp "${BUILD_DIR}/modules/os/libos${SHARED_LIB_EXT}" "${target_dir}/lib/libos${SHARED_LIB_EXT}"
   cp "${BUILD_DIR}/modules/path/libpath${SHARED_LIB_EXT}" "${target_dir}/lib/libpath${SHARED_LIB_EXT}"
   cp "${BUILD_DIR}/modules/pty/libpty${SHARED_LIB_EXT}" "${target_dir}/lib/libpty${SHARED_LIB_EXT}"
+  cp "${BUILD_DIR}/modules/random/librandom${SHARED_LIB_EXT}" "${target_dir}/lib/librandom${SHARED_LIB_EXT}"
   cp "${BUILD_DIR}/modules/re/libre${SHARED_LIB_EXT}" "${target_dir}/lib/libre${SHARED_LIB_EXT}"
   cp "${BUILD_DIR}/modules/signal/libsignal${SHARED_LIB_EXT}" "${target_dir}/lib/libsignal${SHARED_LIB_EXT}"
   cp "${BUILD_DIR}/modules/socket/libsocket${SHARED_LIB_EXT}" "${target_dir}/lib/libsocket${SHARED_LIB_EXT}"
   cp "${BUILD_DIR}/modules/sys/libsys${SHARED_LIB_EXT}" "${target_dir}/lib/libsys${SHARED_LIB_EXT}"
   cp "${BUILD_DIR}/modules/time/libtime${SHARED_LIB_EXT}" "${target_dir}/lib/libtime${SHARED_LIB_EXT}"
+  cp "${BUILD_DIR}/modules/uuid/libuuid${SHARED_LIB_EXT}" "${target_dir}/lib/libuuid${SHARED_LIB_EXT}"
 
   # libhv is built by FetchContent or from http module's libhv-src
   if [ -f "${BUILD_DIR}/lib/libhv${SHARED_LIB_EXT}" ]; then
@@ -434,7 +437,7 @@ collect_to_dir() {
   if [ "$OS_TYPE" = "macos" ]; then
     openssl_copied=""
     # Collect all non-self imports from http.dylib and hv.dylib via otool
-    dylib_deps=$(for dylib in "${target_dir}/lib/libhttp.dylib" "${target_dir}/lib/libhv.dylib"; do
+    dylib_deps=$(for dylib in "${target_dir}/lib/libhttp.dylib" "${target_dir}/lib/libhv.dylib" "${target_dir}/lib/libdigest.dylib"; do
       [ -f "$dylib" ] || continue
       otool -L "$dylib" 2>/dev/null | awk 'NR>1{print $1}'
     done | sort -u)
@@ -446,7 +449,7 @@ collect_to_dir() {
         /usr/lib/*|/System/Library/*) continue ;;
       esac
       dep_name=$(basename "$dep_path")
-      [ "$dep_name" = "libhttp.dylib" ] || [ "$dep_name" = "libhv.dylib" ] && continue
+      [ "$dep_name" = "libhttp.dylib" ] || [ "$dep_name" = "libhv.dylib" ] || [ "$dep_name" = "libdigest.dylib" ] && continue
       # Skip if already present in target
       [ -f "${target_dir}/lib/${dep_name}" ] && continue
 
@@ -520,7 +523,7 @@ collect_to_dir() {
       # NOT rewritten: their @rpath reference resolves through each image's
       # own @executable_path-first rpath to the single bin/ copy above.
       if command -v install_name_tool &>/dev/null; then
-        for target_dylib in "${target_dir}/lib/libhv.dylib" "${target_dir}/lib/libhttp.dylib"; do
+        for target_dylib in "${target_dir}/lib/libhv.dylib" "${target_dir}/lib/libhttp.dylib" "${target_dir}/lib/libdigest.dylib"; do
           [ -f "$target_dylib" ] || continue
           case "$dep_name" in
             libclang_rt.*)
@@ -548,7 +551,7 @@ collect_to_dir() {
   else
     # Collect transitive .so dependencies of http and hv (excluding self)
     ld_conflict=""
-    non_self_deps=$(for so in "${target_dir}/lib/libhttp.so" "${target_dir}/lib/libhv.so"; do
+    non_self_deps=$(for so in "${target_dir}/lib/libhttp.so" "${target_dir}/lib/libhv.so" "${target_dir}/lib/libdigest.so"; do
       [ -f "$so" ] || continue
       # Exclude libcrypt.so (legacy libcrypt), NOT libcrypto.so (OpenSSL) —
       # an unanchored /libcrypt/ pattern would wrongly drop libcrypto too.
@@ -642,6 +645,10 @@ collect_to_dir() {
       install_name_tool -change "@rpath/libhv.dylib" "@loader_path/libhv.dylib" "${target_dir}/lib/libhttp${SHARED_LIB_EXT}" 2>/dev/null || true
     elif command -v patchelf &>/dev/null; then
       patchelf --set-rpath '$ORIGIN' "${target_dir}/lib/libhttp${SHARED_LIB_EXT}"
+    fi
+    # The digest module imports the crypto library the same way http does.
+    if command -v patchelf &>/dev/null; then
+      patchelf --set-rpath '$ORIGIN' "${target_dir}/lib/libdigest${SHARED_LIB_EXT}" 2>/dev/null || true
     fi
   fi
 
