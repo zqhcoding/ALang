@@ -15,6 +15,8 @@ static const LangFunctionReg kTimeFunctions[] = {
   {"monotonicMs", TimeMonotonicMs, nullptr, 0, nullptr},
   {"monotonicNs", TimeMonotonicNs, nullptr, 0, nullptr},
   {"now", TimeNow, nullptr, 0, nullptr},
+  {"strptime", TimeStrptime, nullptr, 2, nullptr},
+  {"mkTime", TimeMkTime, nullptr, 1, nullptr},
   {nullptr, nullptr, nullptr, 0, nullptr},
 };
 

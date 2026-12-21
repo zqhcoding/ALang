@@ -15,5 +15,7 @@ LangSlot TimeMonotonic(LangModuleApi *api, void *data, const LangSlot *args, int
 LangSlot TimeMonotonicMs(LangModuleApi *api, void *data, const LangSlot *args, int argc);
 LangSlot TimeMonotonicNs(LangModuleApi *api, void *data, const LangSlot *args, int argc);
 LangSlot TimeNow(LangModuleApi *api, void *data, const LangSlot *args, int argc);
+LangSlot TimeStrptime(LangModuleApi *api, void *data, const LangSlot *args, int argc);
+LangSlot TimeMkTime(LangModuleApi *api, void *data, const LangSlot *args, int argc);
 
 #endif  // __TIME_ADAPTER_H__

@@ -12188,8 +12188,52 @@ import time
 | `time.monotonicMs()` | `() -> int` | sync | monotonic milliseconds (int64) |
 | `time.monotonicNs()` | `() -> int` | sync | monotonic nanoseconds (int64, exact) |
 | `time.now()` | `() -> dict` | sync | a `{"sec": int, "nsec": int}` high-resolution wall-clock dict |
+| `time.strptime(text, format)` | `(str, str) -> dict` | sync | parses time text under a format into a dict with the fields of `localTime` |
+| `time.mkTime(dict)` | `(dict) -> int` | sync | reads the dict as local time and returns epoch seconds; the inverse of `localTime` |
 
 ---
+
+##### `time.strptime(text, format)`
+
+Signature:
+- `time.strptime(text, format) -> dict` - parses the text under the format into a dict with the fields of `time.localTime`
+
+Supported format directives:
+
+| Directive | Meaning |
+|---|---|
+| `%Y` | the year, up to 4 decimal digits |
+| `%y` | the two-digit year: 00 to 68 mean 2000 to 2068, 69 to 99 mean 1969 to 1999 |
+| `%m` | the month, 1 to 12 |
+| `%d` | the day of the month, 1 to 31 |
+| `%H` | the hour, 0 to 23 |
+| `%M` | the minute, 0 to 59 |
+| `%S` | the second, 0 to 59 |
+| `%j` | the day of the year, 1 to 366; fixes the date together with `%Y` |
+| `%b`, `%B` | the abbreviated or the full month name, in any letter case |
+| `%a`, `%A` | the abbreviated or the full weekday name, in any letter case. When the format gives the whole date, the name must match it; otherwise the result's `wday` comes from the name |
+| `%p` | `AM` or `PM`, in any letter case; with `%H` it turns 1 to 12 into 0 to 11 or 12 to 23 |
+| `%z` | a timezone offset written `+HH:MM`, `+HHMM` or `Z`; the result describes the same instant in local time |
+| `%%` | a literal percent sign |
+
+A whitespace character in the format matches any run of whitespace in the text; every other ordinary character must match itself. A field the format does not mention takes its default: year 1900, month 1, day 1 and zero for the rest. `wday` and `yday` follow from the parsed date. The parser is written in the module, so all platforms behave the same.
+
+When the text does not match the format, or a field is not a valid date and time, the call raises `ValueError` with the position or the reason in its message.
+
+##### `time.mkTime(dict)`
+
+Signature:
+- `time.mkTime(dict) -> int` - reads the dict as local time and returns epoch seconds
+
+The dict's keys are `year`, `month`, `day`, `hour`, `min` and `sec`, and their values must be `int`. A missing key takes the same default as in `strptime`. The function accepts the results of `time.localTime` and `time.strptime`. An invalid date (February 30, for example) or a year outside 1900 to 9999 raises `ValueError`; a non-dict argument or a non-`int` field raises `TypeError`.
+
+```al
+import time
+
+stamp = 1766324147
+text = time.strftime("%Y-%m-%d %H:%M:%S", stamp)
+assert(time.mkTime(time.strptime(text, "%Y-%m-%d %H:%M:%S")) == stamp)
+```
 
 ##### `time.time()` / `time.timeMs()` / `time.timeNs()` / `time.now()`
 

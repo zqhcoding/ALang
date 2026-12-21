@@ -12320,8 +12320,52 @@ import time
 | `time.monotonicMs()` | `() -> int` | 同步 | 单调时钟毫秒数（int64） |
 | `time.monotonicNs()` | `() -> int` | 同步 | 单调时钟纳秒数（int64，精确计数） |
 | `time.now()` | `() -> dict` | 同步 | 返回 `{"sec": int, "nsec": int}` 高精度墙钟字典 |
+| `time.strptime(text, format)` | `(str, str) -> dict` | 同步 | 按格式解析时间文本，返回字段与 `localTime` 相同的字典 |
+| `time.mkTime(dict)` | `(dict) -> int` | 同步 | 把时间字典当作本地时间，返回纪元秒；是 `localTime` 的逆运算 |
 
 ---
+
+##### `time.strptime(text, format)`
+
+签名：
+- `time.strptime(text, format) -> dict` — 按格式解析文本，返回字段与 `time.localTime` 相同的字典
+
+支持的格式符：
+
+| 格式符 | 含义 |
+|---|---|
+| `%Y` | 年份，最多 4 位十进制数 |
+| `%y` | 两位年份：00 到 68 表示 2000 到 2068，69 到 99 表示 1969 到 1999 |
+| `%m` | 月份，1 到 12 |
+| `%d` | 日，1 到 31 |
+| `%H` | 小时，0 到 23 |
+| `%M` | 分钟，0 到 59 |
+| `%S` | 秒，0 到 59 |
+| `%j` | 一年中的第几天，1 到 366；与 `%Y` 一起确定日期 |
+| `%b`、`%B` | 月份名称的缩写或全称，不区分大小写 |
+| `%a`、`%A` | 星期名称的缩写或全称，不区分大小写。格式给出完整日期时，名称必须与日期相符；否则结果里的 `wday` 取自名称 |
+| `%p` | `AM` 或 `PM`，不区分大小写；与 `%H` 一起使用时把 1 到 12 换算为 0 到 11 或 12 到 23 |
+| `%z` | 时区偏移，`+HH:MM`、`+HHMM` 或 `Z`。解析结果按该偏移换算为同一时刻的本地时间 |
+| `%%` | 百分号本身 |
+
+格式里的空白字符匹配文本中连续的若干个空白字符，其他普通字符必须逐字相同。格式中没有出现的字段取默认值：年为 1900，月为 1，日为 1，其余为 0。`wday` 和 `yday` 由解析出的日期计算。解析器是模块自己实现的，三个平台的行为相同。
+
+文本与格式不符，或字段的取值不是有效的日期和时间时，抛出 `ValueError`，消息里给出出错的位置或原因。
+
+##### `time.mkTime(dict)`
+
+签名：
+- `time.mkTime(dict) -> int` — 把时间字典当作本地时间，返回纪元秒
+
+字典的键是 `year`、`month`、`day`、`hour`、`min`、`sec`，取值必须是 `int`。缺少的键取与 `strptime` 相同的默认值。它接受 `time.localTime` 和 `time.strptime` 的结果。日期无效（例如 2 月 30 日）或者年份不在 1900 到 9999 之间时抛出 `ValueError`；参数不是字典，或者字段的值不是 `int` 时抛出 `TypeError`。
+
+```al
+import time
+
+stamp = 1766324147
+text = time.strftime("%Y-%m-%d %H:%M:%S", stamp)
+assert(time.mkTime(time.strptime(text, "%Y-%m-%d %H:%M:%S")) == stamp)
+```
 
 ##### `time.time()` / `time.timeMs()` / `time.timeNs()` / `time.now()`
 

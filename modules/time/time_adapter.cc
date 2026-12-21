@@ -3,6 +3,7 @@
 #include "blocking_queue.h"
 #include "coro_completion.h"
 
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -481,4 +482,425 @@ LangSlot TimeNow(LangModuleApi *api, void *data, const LangSlot *args, int argc)
   api->Set(api, dict, MkStr(api, "sec"), api->MakeInt(api, sec), LANG_SET_PUT);
   api->Set(api, dict, MkStr(api, "nsec"), api->MakeInt(api, nsec), LANG_SET_PUT);
   return dict;
+}
+
+// ============================================================
+// strptime / mkTime
+// ============================================================
+
+namespace {
+
+// Days since 1970-01-01 of a civil date (proleptic Gregorian).
+int64_t DaysFromCivil(int64_t y, int m, int d) {
+  y -= m <= 2;
+  const int64_t era = (y >= 0 ? y : y - 399) / 400;
+  const int yoe = static_cast<int>(y - era * 400);
+  const int doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+  const int doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+  return era * 146097 + doe - 719468;
+}
+
+bool IsLeap(int64_t y) { return y % 4 == 0 && (y % 100 != 0 || y % 400 == 0); }
+
+int DaysInMonth(int64_t y, int m) {
+  static const int kDays[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+  if (m == 2 && IsLeap(y)) {
+    return 29;
+  }
+  return kDays[m - 1];
+}
+
+const char *const kMonthShort[12] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                                     "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+const char *const kMonthLong[12] = {"January", "February", "March",     "April",   "May",      "June",
+                                    "July",    "August",   "September", "October", "November", "December"};
+const char *const kWdayShort[7] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
+const char *const kWdayLong[7] = {"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"};
+
+bool StartsWithNoCase(const std::string &text, size_t pos, const char *prefix) {
+  const size_t len = strlen(prefix);
+  if (pos + len > text.size()) {
+    return false;
+  }
+  for (size_t i = 0; i < len; i++) {
+    if (std::tolower(static_cast<unsigned char>(text[pos + i])) !=
+        std::tolower(static_cast<unsigned char>(prefix[i]))) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// Reads up to `maxDigits` decimal digits at pos into value; false when the
+// field is absent.
+bool ReadNumber(const std::string &text, size_t &pos, int maxDigits, int64_t &value) {
+  if (pos >= text.size() || !isdigit(static_cast<unsigned char>(text[pos]))) {
+    return false;
+  }
+  int digits = 0;
+  value = 0;
+  while (pos < text.size() && digits < maxDigits && isdigit(static_cast<unsigned char>(text[pos]))) {
+    value = value * 10 + (text[pos] - '0');
+    pos++;
+    digits++;
+  }
+  return true;
+}
+
+// The fields strptime fills, with the defaults of a format that leaves them
+// out: 1900-01-01 00:00:00.
+struct ParsedTime {
+  int64_t year = 1900;
+  int month = 1;
+  int day = 1;
+  int hour = 0;
+  int min = 0;
+  int sec = 0;
+  int yday = 0;          // set by %j
+  int weekdayName = -1;  // set by %a / %A
+  bool seenYear = false;
+  bool seenMonth = false;
+  bool seenDay = false;
+  bool pm = false;
+  bool hasAmPm = false;
+  bool hasOffset = false;
+  int64_t offsetSeconds = 0;
+};
+
+bool TimeInRange(const ParsedTime &t) {
+  if (t.month < 1 || t.month > 12 || t.day < 1 || t.day > DaysInMonth(t.year, t.month)) {
+    return false;
+  }
+  if (t.hasAmPm) {
+    return t.hour >= 1 && t.hour <= 12 && t.min >= 0 && t.min <= 59 && t.sec >= 0 && t.sec <= 59;
+  }
+  return t.hour >= 0 && t.hour <= 23 && t.min >= 0 && t.min <= 59 && t.sec >= 0 && t.sec <= 59;
+}
+
+}  // namespace
+
+// time.strptime(text, fmt) -> dict with the fields of time.localTime.
+// The parser is written here rather than taken from the C library, which has
+// no strptime on Windows, so every platform behaves the same.
+LangSlot TimeStrptime(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
+  (void)data;
+  if (argc != 2 || args[0].type != LANG_SLOT_STRING || args[1].type != LANG_SLOT_STRING) {
+    RaiseErr(api, "TypeError", "strptime requires (text, str) of type str");
+    return api->MakeVoid(api);
+  }
+  const std::string text(args[0].value.strVal, LangSlotStrLen(&args[0]));
+  const std::string fmt(args[1].value.strVal, LangSlotStrLen(&args[1]));
+  ParsedTime t;
+  size_t pos = 0;
+  auto fail = [&](size_t at, const std::string &what) {
+    const std::string message = "strptime: " + what + " at position " + std::to_string(at);
+    RaiseErr(api, "ValueError", message.c_str());
+  };
+  for (size_t fi = 0; fi < fmt.size(); fi++) {
+    const char fc = fmt[fi];
+    if (fc != '%') {
+      if (isspace(static_cast<unsigned char>(fc))) {
+        while (pos < text.size() && isspace(static_cast<unsigned char>(text[pos]))) {
+          pos++;
+        }
+        continue;
+      }
+      if (pos >= text.size() || text[pos] != fc) {
+        fail(pos, "expected '" + std::string(1, fc) + "'");
+        return api->MakeVoid(api);
+      }
+      pos++;
+      continue;
+    }
+    fi++;
+    if (fi >= fmt.size()) {
+      fail(fi - 1, "stray '%' at the end of the format");
+      return api->MakeVoid(api);
+    }
+    int64_t value = 0;
+    int matched = -1;
+    switch (fmt[fi]) {
+      case '%':
+        if (pos >= text.size() || text[pos] != '%') {
+          fail(pos, "expected '%'");
+          return api->MakeVoid(api);
+        }
+        pos++;
+        break;
+      case 'Y':
+        if (!ReadNumber(text, pos, 4, value)) {
+          fail(pos, "expected a year");
+          return api->MakeVoid(api);
+        }
+        t.year = value;
+        t.seenYear = true;
+        break;
+      case 'y':
+        if (!ReadNumber(text, pos, 2, value)) {
+          fail(pos, "expected a two-digit year");
+          return api->MakeVoid(api);
+        }
+        t.year = value <= 68 ? 2000 + value : 1900 + value;
+        t.seenYear = true;
+        break;
+      case 'm':
+        if (!ReadNumber(text, pos, 2, value)) {
+          fail(pos, "expected a month");
+          return api->MakeVoid(api);
+        }
+        t.month = static_cast<int>(value);
+        t.seenMonth = true;
+        break;
+      case 'd':
+        if (!ReadNumber(text, pos, 2, value)) {
+          fail(pos, "expected a day of the month");
+          return api->MakeVoid(api);
+        }
+        t.day = static_cast<int>(value);
+        t.seenDay = true;
+        break;
+      case 'H':
+        if (!ReadNumber(text, pos, 2, value)) {
+          fail(pos, "expected an hour");
+          return api->MakeVoid(api);
+        }
+        t.hour = static_cast<int>(value);
+        break;
+      case 'M':
+        if (!ReadNumber(text, pos, 2, value)) {
+          fail(pos, "expected a minute");
+          return api->MakeVoid(api);
+        }
+        t.min = static_cast<int>(value);
+        break;
+      case 'S':
+        if (!ReadNumber(text, pos, 2, value)) {
+          fail(pos, "expected a second");
+          return api->MakeVoid(api);
+        }
+        t.sec = static_cast<int>(value);
+        break;
+      case 'j': {
+        if (!ReadNumber(text, pos, 3, value) || value < 1 || value > 366) {
+          fail(pos, "expected a day of the year");
+          return api->MakeVoid(api);
+        }
+        // Resolved against the year once the whole format has been read.
+        t.yday = static_cast<int>(value);
+        t.seenMonth = true;
+        t.seenDay = true;
+        break;
+      }
+      case 'b':
+      case 'B':
+        for (int i = 0; i < 12; i++) {
+          const char *name = fmt[fi] == 'b' ? kMonthShort[i] : kMonthLong[i];
+          if (StartsWithNoCase(text, pos, name)) {
+            matched = i;
+            pos += strlen(name);
+            break;
+          }
+        }
+        if (matched < 0) {
+          fail(pos, "expected a month name");
+          return api->MakeVoid(api);
+        }
+        t.month = matched + 1;
+        t.seenMonth = true;
+        break;
+      case 'a':
+      case 'A':
+        // The weekday name is checked against the date after the parse.
+        for (int i = 0; i < 7; i++) {
+          const char *name = fmt[fi] == 'a' ? kWdayShort[i] : kWdayLong[i];
+          if (StartsWithNoCase(text, pos, name)) {
+            matched = i;
+            pos += strlen(name);
+            break;
+          }
+        }
+        if (matched < 0) {
+          fail(pos, "expected a weekday name");
+          return api->MakeVoid(api);
+        }
+        t.weekdayName = matched;
+        break;
+      case 'p':
+        if (StartsWithNoCase(text, pos, "AM")) {
+          t.hasAmPm = true;
+          pos += 2;
+        } else if (StartsWithNoCase(text, pos, "PM")) {
+          t.hasAmPm = true;
+          t.pm = true;
+          pos += 2;
+        } else {
+          fail(pos, "expected 'AM' or 'PM'");
+          return api->MakeVoid(api);
+        }
+        break;
+      case 'z': {
+        if (pos < text.size() && (text[pos] == 'Z' || text[pos] == 'z')) {
+          pos++;
+          t.hasOffset = true;
+          break;
+        }
+        // "+HHMM" and "+HH:MM" are both accepted.
+        if (pos + 4 >= text.size() || (text[pos] != '+' && text[pos] != '-') ||
+            !isdigit(static_cast<unsigned char>(text[pos + 1])) ||
+            !isdigit(static_cast<unsigned char>(text[pos + 2]))) {
+          fail(pos, "expected a timezone offset such as +05:30, +0530 or Z");
+          return api->MakeVoid(api);
+        }
+        size_t mmPos = pos + 3;
+        if (text[pos + 3] == ':') {
+          mmPos = pos + 4;
+        }
+        if (mmPos + 1 >= text.size() || !isdigit(static_cast<unsigned char>(text[mmPos])) ||
+            !isdigit(static_cast<unsigned char>(text[mmPos + 1]))) {
+          fail(pos, "expected a timezone offset such as +05:30, +0530 or Z");
+          return api->MakeVoid(api);
+        }
+        const int hh = (text[pos + 1] - '0') * 10 + (text[pos + 2] - '0');
+        const int mm = (text[mmPos] - '0') * 10 + (text[mmPos + 1] - '0');
+        if (hh > 23 || mm > 59) {
+          fail(pos, "invalid timezone offset");
+          return api->MakeVoid(api);
+        }
+        t.offsetSeconds = hh * 3600 + mm * 60;
+        if (text[pos] == '-') {
+          t.offsetSeconds = -t.offsetSeconds;
+        }
+        t.hasOffset = true;
+        pos = mmPos + 2;
+        break;
+      }
+      default:
+        fail(fi - 1, std::string("unsupported format directive '%") + fmt[fi] + "'");
+        return api->MakeVoid(api);
+    }
+  }
+  while (pos < text.size() && isspace(static_cast<unsigned char>(text[pos]))) {
+    pos++;
+  }
+  if (pos != text.size()) {
+    fail(pos, "unconverted text remains");
+    return api->MakeVoid(api);
+  }
+  // %j fixes the date from the year and the day of the year.
+  if (t.yday != 0) {
+    int yday = t.yday;
+    if ((yday > 365 && !IsLeap(t.year)) || yday < 1) {
+      const std::string message =
+        "strptime: day of the year " + std::to_string(yday) + " is out of range for " + std::to_string(t.year);
+      RaiseErr(api, "ValueError", message.c_str());
+      return api->MakeVoid(api);
+    }
+    t.month = 1;
+    t.day = 1;
+    while (yday > DaysInMonth(t.year, t.month)) {
+      yday -= DaysInMonth(t.year, t.month);
+      t.month++;
+    }
+    t.day = yday;
+  }
+  if (!TimeInRange(t)) {
+    RaiseErr(api, "ValueError", "strptime: the fields are not a valid date and time");
+    return api->MakeVoid(api);
+  }
+  if (t.hasAmPm) {
+    t.hour = t.hour % 12 + (t.pm ? 12 : 0);
+  }
+  if (t.hasOffset) {
+    // The instant is the wall-clock fields read in the given offset; the
+    // result describes it in local time, like time.localTime does.
+    const int64_t utc =
+      DaysFromCivil(t.year, t.month, t.day) * 86400 + t.hour * 3600 + t.min * 60 + t.sec - t.offsetSeconds;
+    time_t when = static_cast<time_t>(utc);
+    tm lt{};
+    if (!ConvertLocaltime(when, &lt)) {
+      RaiseErr(api, "OSError", "strptime: the time is out of range");
+      return api->MakeVoid(api);
+    }
+    return MakeTimeDict(api, &lt);
+  }
+  tm lt{};
+  lt.tm_year = static_cast<int>(t.year - 1900);
+  lt.tm_mon = t.month - 1;
+  lt.tm_mday = t.day;
+  lt.tm_hour = t.hour;
+  lt.tm_min = t.min;
+  lt.tm_sec = t.sec;
+  lt.tm_isdst = -1;
+  // The weekday follows from the date once the format gives the whole date;
+  // then a weekday name in the format must agree with it. Without the whole
+  // date the weekday name itself is what the result reports.
+  int wday = static_cast<int>(((DaysFromCivil(t.year, t.month, t.day) + 4) % 7 + 7) % 7);
+  if (t.weekdayName >= 0 && !(t.seenYear && t.seenMonth && t.seenDay)) {
+    wday = t.weekdayName;
+  }
+  if (t.weekdayName >= 0 && t.seenYear && t.seenMonth && t.seenDay && t.weekdayName != wday) {
+    RaiseErr(api, "ValueError", "strptime: the weekday name does not match the date");
+    return api->MakeVoid(api);
+  }
+  lt.tm_wday = wday;
+  lt.tm_yday = static_cast<int>(DaysFromCivil(t.year, t.month, t.day) - DaysFromCivil(t.year, 1, 1));
+  return MakeTimeDict(api, &lt);
+}
+
+// time.mkTime(dict) -> int epoch seconds. The dictionary is read as local
+// time; it is the inverse of time.localTime.
+LangSlot TimeMkTime(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
+  (void)data;
+  if (argc != 1 || args[0].type != LANG_SLOT_OBJECT) {
+    RaiseErr(api, "TypeError", "mkTime requires a dict with year, month, day, hour, min and sec");
+    return api->MakeVoid(api);
+  }
+  auto field = [&](const char *name, int64_t fallback, int64_t &out) -> bool {
+    const LangSlot value = api->Get(api, args[0], MkStr(api, name), 0);
+    if (value.type == LANG_SLOT_VOID || value.type == LANG_SLOT_INVALID) {
+      out = fallback;
+      return true;
+    }
+    if (value.type != LANG_SLOT_INT) {
+      return false;
+    }
+    out = value.value.intVal;
+    return true;
+  };
+  ParsedTime t;
+  int64_t year = 0;
+  int64_t month = 0;
+  int64_t day = 0;
+  int64_t hour = 0;
+  int64_t min = 0;
+  int64_t sec = 0;
+  if (!field("year", 1900, year) || !field("month", 1, month) || !field("day", 1, day) || !field("hour", 0, hour) ||
+      !field("min", 0, min) || !field("sec", 0, sec)) {
+    RaiseErr(api, "TypeError", "mkTime: the fields of the dict must be int values");
+    return api->MakeVoid(api);
+  }
+  t.year = year;
+  t.month = static_cast<int>(month);
+  t.day = static_cast<int>(day);
+  t.hour = static_cast<int>(hour);
+  t.min = static_cast<int>(min);
+  t.sec = static_cast<int>(sec);
+  if (t.year < 1900 || t.year > 9999 || !TimeInRange(t)) {
+    RaiseErr(api, "ValueError", "mkTime: the fields are not a valid date and time between 1900 and 9999");
+    return api->MakeVoid(api);
+  }
+  tm lt{};
+  lt.tm_year = static_cast<int>(t.year - 1900);
+  lt.tm_mon = t.month - 1;
+  lt.tm_mday = t.day;
+  lt.tm_hour = t.hour;
+  lt.tm_min = t.min;
+  lt.tm_sec = t.sec;
+  lt.tm_isdst = -1;
+  const time_t when = mktime(&lt);
+  if (when == static_cast<time_t>(-1) && (t.year != 1969 || t.month != 12 || t.day != 31)) {
+    RaiseErr(api, "OSError", "mkTime: the time cannot be represented");
+    return api->MakeVoid(api);
+  }
+  return api->MakeInt(api, static_cast<int64_t>(when));
 }
