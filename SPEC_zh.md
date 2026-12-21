@@ -14558,7 +14558,7 @@ assert(signal.waitSignal("SIGHUP", 0) == false)
 
 ---
 
-### 16.17 codec 模块（字符集转码）
+### 16.17 codec 模块（字符集转码与字节编码）
 
 `codec` 是原生模块，提供非 UTF-8 字符集与字符串之间的双向转码。内置的 `bytes.decode` 仅支持 UTF-8（SPEC §10.8）；`codec` 补齐 UTF-16 与单字节/多字节编码族，用于"按指定编码读写文件"这类场景。命名空间为 `codec`，通过 `import codec` 导入。
 

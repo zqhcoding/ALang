@@ -14378,7 +14378,7 @@ assert(signal.waitSignal("SIGHUP", 0) == false)
 
 ---
 
-### 16.17 The codec Module (Character-Set Transcoding)
+### 16.17 The codec Module (Character-Set Transcoding and Byte Encodings)
 
 `codec` is a native module providing bidirectional transcoding between non-UTF-8 character sets and strings. The built-in `bytes.decode` supports UTF-8 only (SPEC §10.8); `codec` completes the UTF-16 and single/multi-byte encoding families for "read/write files in a specified encoding" scenarios. The namespace is `codec`, imported with `import codec`.
 
