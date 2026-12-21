@@ -71,16 +71,21 @@ struct NdArray {
   // M:N scheduling, so a reader (sum) racing a writer (fill) on the same
   // array would tear. Writers take the exclusive side, readers share.
   mutable std::shared_mutex mu;
+  // Snapshots whose buffers mirror this one's writes (set is the only
+  // in-place mutation). The array's ".T" object holds `mirrorT` in the
+  // transposed layout, and the ".T" of that object holds `mirrorC` in this
+  // layout. Both objects stay reachable through the attribute chain rooted
+  // at the array, so they outlive this payload. Set once at construction.
+  NdArray *mirrorT{nullptr};
+  NdArray *mirrorC{nullptr};
 };
 
 // Reader lock for one op's whole data access. Multi-array ops take shared
-// locks only, so no lock ordering can deadlock.
+// locks only, so no lock ordering can deadlock. The mutating ops (fill/set)
+// take MirrorLocks instead, which covers the mirrors of their writes.
 static std::shared_lock<std::shared_mutex> LockRead(const NdArray *a) {
   return std::shared_lock<std::shared_mutex>(a->mu);
 }
-
-// Writer lock for the mutating ops (fill/set).
-static std::unique_lock<std::shared_mutex> LockWrite(NdArray *a) { return std::unique_lock<std::shared_mutex>(a->mu); }
 
 // Strict getters: a present-but-wrong-typed argument must
 // raise TypeError, never be silently truncated to a default value.
@@ -155,17 +160,11 @@ static int CountListElem(LangModuleApi *api, LangSlot *elem, void *userCtx) {
   return 0;
 }
 
-// Core constructor. backRef: when it holds an Object, that object becomes the
-// new array's ".T" (involution: m.T.T == m) instead of building yet another
-// transpose. Pass a Void slot at top level to eagerly build the transpose.
-static LangSlot MakeNdArrayObjectWithT(LangModuleApi *api, NdArray *arr, LangSlot backRef);
+static NdArray *Clone(const NdArray *src);
 
-static LangSlot MakeNdArrayObject(LangModuleApi *api, NdArray *arr) {
-  LangSlot voidSlot = api->MakeVoid(api);
-  return MakeNdArrayObjectWithT(api, arr, voidSlot);
-}
-
-static LangSlot MakeNdArrayObjectWithT(LangModuleApi *api, NdArray *arr, LangSlot backRef) {
+// Core constructor: installs the payload binding, the shape attributes and
+// the method table. The ".T" attribute is attached by MakeNdArrayObject.
+static LangSlot MakeNdArrayObjectBase(LangModuleApi *api, NdArray *arr) {
   LangSlot obj = api->NewContainer(api, LANG_CONTAINER_NONE);
   if (obj.type != LANG_SLOT_OBJECT) {
     delete arr;
@@ -251,32 +250,59 @@ static LangSlot MakeNdArrayObjectWithT(LangModuleApi *api, NdArray *arr, LangSlo
   api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "__finalize", strlen("__finalize")),
            NewFn(api, NdArrayFinalize, arr, 0, nullptr), LANG_SET_PUT);
 
-  // .T attribute: eager transpose with involution back-reference
-  if (backRef.type == LANG_SLOT_OBJECT) {
-    api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "T", strlen("T")), backRef, LANG_SET_PUT);
-  } else {
-    NdArray *t = new NdArray();
-    if (arr->ndim == 2) {
-      t->ndim = 2;
-      t->rows = arr->cols;
-      t->cols = arr->rows;
-      t->data.assign(arr->rows * arr->cols, 0.0);
-      for (size_t i = 0; i < arr->rows; i++) {
-        for (size_t j = 0; j < arr->cols; j++) {
-          t->data[j * arr->rows + i] = arr->data[i * arr->cols + j];
-        }
-      }
-    } else {
-      // 1D transpose is itself
-      t->ndim = 1;
-      t->rows = arr->rows;
-      t->cols = 1;
-      t->data = arr->data;
-    }
-    LangSlot tObj = MakeNdArrayObjectWithT(api, t, obj);
-    api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "T", strlen("T")), tObj, LANG_SET_PUT);
-  }
+  return obj;
+}
 
+// A new NdArray holding the transposed copy of `arr` (a plain copy in 1D).
+static NdArray *TransposeData(const NdArray *arr) {
+  NdArray *t = new NdArray();
+  if (arr->ndim == 2) {
+    t->ndim = 2;
+    t->rows = arr->cols;
+    t->cols = arr->rows;
+    t->data.assign(arr->rows * arr->cols, 0.0);
+    for (size_t i = 0; i < arr->rows; i++) {
+      for (size_t j = 0; j < arr->cols; j++) {
+        t->data[j * arr->rows + i] = arr->data[i * arr->cols + j];
+      }
+    }
+  } else {
+    // 1D transpose is itself
+    t->ndim = 1;
+    t->rows = arr->rows;
+    t->cols = 1;
+    t->data = arr->data;
+  }
+  return t;
+}
+
+// ".T" of every array is an independent snapshot of the array's data taken
+// when the array is built, the same contract as row()/col() extraction: a
+// transposed copy whose own ".T" is in turn an independent copy of the
+// original layout. The chain alternates between those two snapshots and
+// never reaches back to the live array, so nothing obtained through ".T"
+// aliases the array it was taken from.
+static LangSlot MakeNdArrayObject(LangModuleApi *api, NdArray *arr) {
+  LangSlot obj = MakeNdArrayObjectBase(api, arr);
+  if (obj.type != LANG_SLOT_OBJECT) {
+    return obj;
+  }
+  NdArray *t = TransposeData(arr);
+  NdArray *c = Clone(arr);
+  LangSlot tObj = MakeNdArrayObjectBase(api, t);
+  LangSlot cObj = MakeNdArrayObjectBase(api, c);
+  LangSlot nameT = api->MakeString(api, "T", strlen("T"));
+  if (tObj.type == LANG_SLOT_OBJECT && cObj.type == LANG_SLOT_OBJECT) {
+    // Writes through set are mirrored, so a.T always equals the transpose
+    // of a's current data and a.T.T always equals a's data.
+    arr->mirrorT = t;
+    arr->mirrorC = c;
+    t->mirrorT = c;
+    c->mirrorT = t;
+    api->Set(api, tObj, nameT, cObj, LANG_SET_PUT);
+    api->Set(api, cObj, nameT, tObj, LANG_SET_PUT);
+    api->Set(api, obj, nameT, tObj, LANG_SET_PUT);
+  }
   return obj;
 }
 
@@ -1566,17 +1592,69 @@ LangSlot NdArrayTrace(LangModuleApi *api, void *data, const LangSlot *args, int 
   return api->MakeFloat(api, acc);
 }
 
+// Exclusive locks on a buffer and the mirrors of its writes, acquired
+// together so two mutating calls on mirrored arrays cannot lock them in
+// opposite orders. Set once at construction, the mirror pointers are read
+// before the locks are taken.
+struct MirrorLocks {
+  std::unique_lock<std::shared_mutex> selfLock;
+  NdArray *mirrorT;
+  NdArray *mirrorC;
+
+  explicit MirrorLocks(NdArray *a) : selfLock(a->mu, std::defer_lock), mirrorT(a->mirrorT), mirrorC(a->mirrorC) {
+    std::unique_lock<std::shared_mutex> lockT, lockC;
+    if (mirrorT != nullptr) {
+      lockT = std::unique_lock<std::shared_mutex>(mirrorT->mu, std::defer_lock);
+    }
+    if (mirrorC != nullptr) {
+      lockC = std::unique_lock<std::shared_mutex>(mirrorC->mu, std::defer_lock);
+    }
+    if (mirrorT != nullptr && mirrorC != nullptr) {
+      std::lock(selfLock, lockT, lockC);
+    } else if (mirrorT != nullptr) {
+      std::lock(selfLock, lockT);
+    } else if (mirrorC != nullptr) {
+      std::lock(selfLock, lockC);
+    } else {
+      selfLock.lock();
+    }
+  }
+};
+
+// Write v at (i, j) of the locked buffer and at the matching positions of
+// its mirrors: the same-layout mirror stores it at (i, j), the transposed
+// one at (j, i). A 1D buffer has cols == 1 and both positions coincide.
+static void WriteMirrored(const MirrorLocks &locks, NdArray *self, size_t i, size_t j, double v) {
+  self->data[i * self->cols + j] = v;
+  if (locks.mirrorC != nullptr) {
+    locks.mirrorC->data[i * self->cols + j] = v;
+  }
+  if (locks.mirrorT != nullptr) {
+    locks.mirrorT->data[j * self->rows + i] = v;
+  }
+}
+
 // fill(val) — in-place fill
 LangSlot NdArrayFill(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   NdArray *self = GetSelf(data);
-  // fill/set mutates the buffer: exclusive for the whole op.
-  std::unique_lock<std::shared_mutex> wlock = LockWrite(self);
+  // fill/set mutates the buffer and its mirrors: exclusive for the whole op.
+  MirrorLocks locks(self);
   if (self == nullptr || argc < 1 || (args[0].type != LANG_SLOT_INT && args[0].type != LANG_SLOT_FLOAT)) {
     return FailType(api, "fill requires a numeric argument");
   }
   double v = args[0].type == LANG_SLOT_INT ? static_cast<double>(args[0].value.intVal) : args[0].value.floatVal;
   for (auto &x : self->data) {
     x = v;
+  }
+  if (locks.mirrorC != nullptr) {
+    for (auto &x : locks.mirrorC->data) {
+      x = v;
+    }
+  }
+  if (locks.mirrorT != nullptr) {
+    for (auto &x : locks.mirrorT->data) {
+      x = v;
+    }
   }
   return api->MakeVoid(api);
 }
@@ -1637,8 +1715,8 @@ LangSlot NdArrayAt(LangModuleApi *api, void *data, const LangSlot *args, int arg
 // set(i[, j], val) — element assignment with bounds check
 LangSlot NdArraySet(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   NdArray *self = GetSelf(data);
-  // fill/set mutates the buffer: exclusive for the whole op.
-  std::unique_lock<std::shared_mutex> wlock = LockWrite(self);
+  // set mutates the buffer and its mirrors: exclusive for the whole op.
+  MirrorLocks locks(self);
   if (self == nullptr || args[0].type != LANG_SLOT_INT) {
     return FailType(api, "set requires (index, value)");
   }
@@ -1658,7 +1736,7 @@ LangSlot NdArraySet(LangModuleApi *api, void *data, const LangSlot *args, int ar
     if (i < 0 || (size_t)i >= self->rows) {
       return FailValue(api, "set: index out of range");
     }
-    self->data[(size_t)i] = toDouble(args[1]);
+    WriteMirrored(locks, self, (size_t)i, 0, toDouble(args[1]));
     return api->MakeVoid(api);
   }
   // 2D: set(i, j, val)
@@ -1670,7 +1748,7 @@ LangSlot NdArraySet(LangModuleApi *api, void *data, const LangSlot *args, int ar
   if (i < 0 || (size_t)i >= self->rows || j < 0 || (size_t)j >= self->cols) {
     return FailValue(api, "set: index out of range");
   }
-  self->data[(size_t)i * self->cols + (size_t)j] = toDouble(args[2]);
+  WriteMirrored(locks, self, (size_t)i, (size_t)j, toDouble(args[2]));
   return api->MakeVoid(api);
 }
 

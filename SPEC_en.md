@@ -10062,8 +10062,9 @@ Signature: `a.transpose() -> ndarray`
 Return values:
 - 1D: a copy (same shape)
 - 2D: the transposed matrix, shape `[c, r]`
+- The result is an independent copy of the array's data, like the results of `row()` and `col()`: later writes to the array do not reach a result already obtained, and writes to the result do not reach the array. Taking the transpose of a result again yields another independent copy, never the original array object itself
 
-`.T` is a property alias of `transpose()`.
+`.T` is a property alias of `transpose()`. Each call of `transpose()` works from the array's current data; the result of `a.T` is determined when `a` is built as a snapshot of its data at that time, and writes made through `set` are mirrored into it, so `a.T` always equals the transpose of `a`'s current data.
 
 ##### `a.inverse()` / `a.det()`
 
