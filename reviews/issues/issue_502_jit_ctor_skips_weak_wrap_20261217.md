@@ -3,7 +3,7 @@
 - **分类**: 语言运行时（JIT / 对象构造；弱引用机制正确性）。
 - **风险**: 中。解释路径弱、JIT 路径强的行为分裂，弱引用出路在热点代码下静默失效且无提示。
 - **日期**: 2026-12-17
-- **状态**: tofix（2026-12-17 开发方修复，待审计方验收。修复记录见 `reviews/issues/tofix_issue_502.md`）
+- **状态**: resolved（2026-12-19 审计方验收通过，见 `reviews/issues/tofix_issue_502_resolved.md`）。原状态记录：tofix（2026-12-17 开发方修复，待审计方验收。修复记录见 `reviews/issues/tofix_issue_502.md`）
 
 ## 现象
 

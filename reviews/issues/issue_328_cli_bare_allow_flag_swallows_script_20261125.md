@@ -6,7 +6,7 @@
   PATH 值吸收掉，脚本永不执行（实测落入 REPL 形态，报 `<code-string>` token 错，
   rc=1）。用户按帮助文档书写的授权全部失效，且失效时没有任何提示。
 - **日期**: 2026-11-25（审计方审计 defb1138c capability 批）
-- **状态**: tofix（2026-11-27，待审计方验收；定论 b，帮助文案对齐 SPEC）
+- **状态**: resolved（2026-12-07 审计方验收通过，见 `reviews/issues/tofix_issue_328_resolved.md`）。原状态记录：tofix（2026-11-27，待审计方验收；定论 b，帮助文案对齐 SPEC）
 
 ## 现象（实测）
 
@@ -33,3 +33,7 @@ output/bin/al --permission --allow-fs-read child.al
   审计方倾向 (b)（两个平台的解析器差异小），(a) 需要 Windows 实机补验。
 
 验收标准：守卫按定论方向转为通过；`--help`、SPEC 与实际行为三方一致。
+
+## 开发方备注（2026-12-21）
+
+裸旗标形式的契约与 #540 的守卫冲突，冲突在 #540 中处理。

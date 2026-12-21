@@ -4,7 +4,7 @@
 - **风险**: 中。full 是诊断模式，生产默认的 rc 模式按设计不回收环，不受影响。依据 full 模式做泄漏
   判断时，自引用对象会被误报为残留。
 - **日期**: 2026-12-16
-- **状态**: tofix（2026-12-16 开发方修复，待审计方验收。修复记录见 `reviews/issues/tofix_issue_492.md`）
+- **状态**: resolved（2026-12-19 审计方验收通过，见 `reviews/issues/tofix_issue_492_resolved.md`）。原状态记录：tofix（2026-12-16 开发方修复，待审计方验收。修复记录见 `reviews/issues/tofix_issue_492.md`）
 
 ## 现象（实测）
 

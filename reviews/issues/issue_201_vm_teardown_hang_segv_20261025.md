@@ -3,7 +3,7 @@
 - **类别**：VM 退出路径（teardown）/ native 模块引用计数
 - **风险**：中（应用可正常完成全部工作并打印 quit 请求，进程却在 VM teardown 阶段挂起或 SEGV；宿主侧 pty 会话将其观测为 SIGHUP(129)/SIGSEGV(139)；普通短会话未复现，需重负载输入形态）
 - **日期**：2026-10-25
-- **状态**：open（登记待修；未最小化）
+- **状态**: resolved（2026-12-19 审计方验收通过，见 `reviews/issues/tofix_issue_201_resolved.md`）。原状态记录：open（登记待修；未最小化）
 
 ## 观测行为（实测）
 

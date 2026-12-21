@@ -7,7 +7,7 @@
   任何深层事件，例如 `for row : state["rows"] { row["name"] }`：每一行都是经迭代交出的
   子容器，行内字段的读取与写入都不触发事件，界面更新静默失效。
 - **日期**: 2026-12-16
-- **状态**: tofix（2026-12-16 开发方修复，待审计方验收。修复记录见 `reviews/issues/tofix_issue_485.md`）
+- **状态**: resolved（2026-12-19 审计方验收通过，见 `reviews/issues/tofix_issue_485_resolved.md`）。原状态记录：tofix（2026-12-16 开发方修复，待审计方验收。修复记录见 `reviews/issues/tofix_issue_485.md`）
 
 ## 症状
 
@@ -77,3 +77,7 @@ SPEC §12.4「子容器」节规定"从已登记观察器的容器中读出一�
 
 已随本单提交：`tests/SPEC/12_set/4_trackable/test_observe_child_handout_propagation_spec.al`
 （自包含，仅内建容器观察，无第三方模块；断言失败即复现）。
+
+## 开发方备注（2026-12-21）
+
+修复记录里提到的遗留项（模块接口的迭代入口交出元素时不传播观察器）已由 #496 立单并修复，#496 等待审计方验收。

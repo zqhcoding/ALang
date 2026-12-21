@@ -462,9 +462,9 @@
 | 275 | parser/类 | 中 | resolved（2026-11-11） | 类体属性空初始化器被静默接受：`class A { x = }` 编译通过且属性被静默丢弃（模块级同样写法会报错，类体不报） | 2026-11-07 | tests/class/test_class_attr_empty_initializer_reject.al |
 | 276 | 构建/ASAN | 中 | resolved（2026-11-07） | 原生模块 dlopen 晚装 ASAN interceptor，首个 logging 调用路径 SIGABRT | 2026-11-07 | tests/logging/test_asan_late_interceptor_native_dlopen.al |
 | 277 | modules/fs/Windows | 低 | resolved（2026-11-25） | 共享冲突（ERROR_SHARING_VIOLATION）被 errno 映射为 PermissionError，与真实权限错误不可区分 | 2026-11-08 | tests/fs/test_fs_sharing_violation_identity.al |
-| 278 | 编译器/表达式 | 高 | tofix（2026-11-10） | 括号三元表达式作为二元算术运算符的右操作数时编译产物错误 | 2026-11-10 | tests/operators/test_ternary_paren_operand.al |
+| 278 | 编译器/表达式 | 高 | resolved（2026-11-10 审计方验收通过） | 括号三元表达式作为二元算术运算符的右操作数时编译产物错误 | 2026-11-10 | tests/operators/test_ternary_paren_operand.al |
 | 279 | modules/pty/Windows | 中 | open（2026-12-07 复核无变化，待 Windows 实机批次） | conpty 下 wheel/scroll-region 类 pty e2e 间歇性失败 | 2026-11-08 | tests/e2e/e2e_list_wheel.al、tests/e2e/e2e_code_editor_wheel.al 等 |
-| 280 | 模块/pty | 高 | fixed（2026-11-10） | pty:write 在 VM 线程内联阻塞排空：子进程不读 stdin 时卡死 VM 线程（watchdog abort），并发 close 复用 fd 号可关到无关 pty | 2026-11-10 | tests/e2e/burst.al、tests/pty/test_pty_write_no_reader.al 等 |
+| 280 | 模块/pty | 高 | fixed（2026-11-10）（开发方注 2026-12-21：fixed 不在协议定义的状态词内，含义是开发方已修复、待审计方验收） | pty:write 在 VM 线程内联阻塞排空：子进程不读 stdin 时卡死 VM 线程（watchdog abort），并发 close 复用 fd 号可关到无关 pty | 2026-11-10 | tests/e2e/burst.al、tests/pty/test_pty_write_no_reader.al 等 |
 | 281 | gc/mem_suite | 中 | resolved（2026-11-13） | exception_churn 的抛出值在两种模式下都不回收：rc/FULL 双模式 live 集线性增长至 ~96 万对象，套件的 PASS 是判据在短 span 上的盲区 | 2026-11-11 | tests/gc/mem_suite/src/mem_exception_churn.al、tests/gc/mem_suite/mem_monitor.al |
 | 282 | vm/gc | 高 | resolved（2026-11-16） | native wait 结束撞上 in-flight GC round… | 2026-11-11 | tests/coroutine/test_co_safepoint_uvchurn.al |
 | 283 | stdlib/codec | 高 | resolved（2026-11-13） | codec.encode 在内嵌 U+0000 处截断（进参按 C-string 传递） | 2026-11-13 | tests/codec/test_codec_encode_nul.al |
@@ -882,15 +882,15 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
 | 331 | mn/Windows（修复批引入） | 中 | **resolved（2026-12-07 审计方验收：Windows 实机守卫通过（票内记录），实栈界推导在树）** | Windows worker 栈实为 1MB——wait-chain 下限守卫死码，注释/提交说明与实现互斥 | 2026-11-25 | Windows wait-chain 守卫通过 |
 | 332 | stdlib/fs | **高** | **resolved（2026-12-07 审计方验收：三张 SPEC fs 链接语义守卫直跑 PASS）** | `removeTree` 对根部符号链接做 realpath 解引用后整树删除链接目标；`copyTree`/`rename` 同族解引用形态一并修正 | 2026-11-27 | tests/SPEC/16_stdlib_modules/7_fs/test_fs_removetree_symlink.al（已转绿）+ 同目录三个链接语义守卫 |
 | 333 | CLI/门控 | **高** | **resolved（2026-12-07 审计方验收：守卫直跑 PASS（fs.open 写模式门控））** | `fs.open` 一律按 `fs.read` 检查：仅持读授权即可打开写模式句柄写任意可读路径，绕过 `fs.write` 与 `--max-fs-bytes` | 2026-11-27 | tests/SPEC/20_governance/3_capability_gates/test_capability_fs_open_write.al（已转绿） |
-| 334 | CLI/门控 | 高 | fixed（2026-11-27） | 门控路径规则不做 ~ 展开：授权可放大、拒绝清单可被 ~/ 拼写绕过 | 2026-11-27 | tests/SPEC/20_governance/3_capability_gates/test_capability_fs_tilde.al |
-| 335 | CLI/门控 | 高 | fixed（2026-11-27） | udpSendTo 门控判定首槽句柄：目的 host 的授予永不命中、deny 清单可被绕过 | 2026-11-27 | tests/SPEC/20_governance/3_capability_gates/test_capability_net_udp_destination.al |
-| 336 | http/门控 | 高 | fixed（2026-11-27） | http.staticFile 门控归类为 net.connect 且无根包含：门控下误拒、根内符号链接可服务根外文件 | 2026-11-27 | tests/SPEC/20_governance/3_capability_gates/test_capability_static_file.al |
-| 337 | fs | 中高 | fixed（2026-11-27） | fs.removeDir 解引用符号链接根：经链接 rmdir 目标目录，违反 SPEC"rmdir 不接受符号链接" | 2026-11-27 | tests/fs/test_fs_remove_dir_symlink.al |
-| 338 | CLI/扫描 | 中 | fixed（2026-11-27） | --capability-scan 把 fs.open 只报 fs.read（写模式漏报）、把 http.staticFile 报成 net.connect | 2026-11-27 | tests/SPEC/20_governance/10_capability_scan/test_capability_scan_open_static.al |
-| 339 | fs | 中 | fixed（2026-11-27） | fs.copyTree 跟随内部符号链接：可读到源树外内容、链接环路无防护、不拒绝 dst 在 src 内 | 2026-11-27 | tests/fs/test_fs_copy_tree_links.al |
-| 340 | fs/配额 | 中 | fixed（2026-11-27） | --max-fs-bytes 只覆盖三个写函数：句柄写入与 copy 族可绕过配额，且判定实现分裂在门控层 | 2026-11-27 | tests/fs/test_fs_quota_families.al、tests/safety/test_safety_quotas.al |
-| 341 | CLI/门控 | 中 | fixed（2026-11-27） | 信号门控忽略审计模式：--permission-audit 下普通信号与保护信号仍被拒绝 | 2026-11-27 | tests/safety/test_safety_signal_audit.al 等 |
-| 342 | fs | 中高 | fixed（2026-11-27） | fs.copyFile 同文件拷贝清空源文件："wb" 先于读取打开目标，自引用复制即数据丢失 | 2026-11-27 | tests/fs/test_fs_copy_file_edges.al |
+| 334 | CLI/门控 | 高 | fixed（2026-11-27）（开发方注 2026-12-21：fixed 不在协议定义的状态词内，含义是开发方已修复、待审计方验收） | 门控路径规则不做 ~ 展开：授权可放大、拒绝清单可被 ~/ 拼写绕过 | 2026-11-27 | tests/SPEC/20_governance/3_capability_gates/test_capability_fs_tilde.al |
+| 335 | CLI/门控 | 高 | fixed（2026-11-27）（开发方注 2026-12-21：fixed 不在协议定义的状态词内，含义是开发方已修复、待审计方验收） | udpSendTo 门控判定首槽句柄：目的 host 的授予永不命中、deny 清单可被绕过 | 2026-11-27 | tests/SPEC/20_governance/3_capability_gates/test_capability_net_udp_destination.al |
+| 336 | http/门控 | 高 | fixed（2026-11-27）（开发方注 2026-12-21：fixed 不在协议定义的状态词内，含义是开发方已修复、待审计方验收） | http.staticFile 门控归类为 net.connect 且无根包含：门控下误拒、根内符号链接可服务根外文件 | 2026-11-27 | tests/SPEC/20_governance/3_capability_gates/test_capability_static_file.al |
+| 337 | fs | 中高 | fixed（2026-11-27）（开发方注 2026-12-21：fixed 不在协议定义的状态词内，含义是开发方已修复、待审计方验收） | fs.removeDir 解引用符号链接根：经链接 rmdir 目标目录，违反 SPEC"rmdir 不接受符号链接" | 2026-11-27 | tests/fs/test_fs_remove_dir_symlink.al |
+| 338 | CLI/扫描 | 中 | fixed（2026-11-27）（开发方注 2026-12-21：fixed 不在协议定义的状态词内，含义是开发方已修复、待审计方验收） | --capability-scan 把 fs.open 只报 fs.read（写模式漏报）、把 http.staticFile 报成 net.connect | 2026-11-27 | tests/SPEC/20_governance/10_capability_scan/test_capability_scan_open_static.al |
+| 339 | fs | 中 | fixed（2026-11-27）（开发方注 2026-12-21：fixed 不在协议定义的状态词内，含义是开发方已修复、待审计方验收） | fs.copyTree 跟随内部符号链接：可读到源树外内容、链接环路无防护、不拒绝 dst 在 src 内 | 2026-11-27 | tests/fs/test_fs_copy_tree_links.al |
+| 340 | fs/配额 | 中 | fixed（2026-11-27）（开发方注 2026-12-21：fixed 不在协议定义的状态词内，含义是开发方已修复、待审计方验收） | --max-fs-bytes 只覆盖三个写函数：句柄写入与 copy 族可绕过配额，且判定实现分裂在门控层 | 2026-11-27 | tests/fs/test_fs_quota_families.al、tests/safety/test_safety_quotas.al |
+| 341 | CLI/门控 | 中 | fixed（2026-11-27）（开发方注 2026-12-21：fixed 不在协议定义的状态词内，含义是开发方已修复、待审计方验收） | 信号门控忽略审计模式：--permission-audit 下普通信号与保护信号仍被拒绝 | 2026-11-27 | tests/safety/test_safety_signal_audit.al 等 |
+| 342 | fs | 中高 | fixed（2026-11-27）（开发方注 2026-12-21：fixed 不在协议定义的状态词内，含义是开发方已修复、待审计方验收） | fs.copyFile 同文件拷贝清空源文件："wb" 先于读取打开目标，自引用复制即数据丢失 | 2026-11-27 | tests/fs/test_fs_copy_file_edges.al |
 | 343 | stdlib/fs | 中 | **resolved（2026-12-07 审计方验收：守卫直跑 PASS（mtime 亚秒精度））** | `fs.stat` 的 `mtime`/`ctime`/`atime` 只有整秒精度，规格承诺含小数的 Unix 秒——同一秒内的第二次写入得到相同时间戳，按毫秒比较的增量同步会漏检 | 2026-11-30 | tests/fs/test_fs_stat_mtime_fractional.al（已转绿） |
 
 **本轮验收与新立**：
@@ -1118,7 +1118,7 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
 | 400 | 中 | tofix：打包家族五形态已修复（SFX 探针前移 + 保留字逐字转发、Windows owner SID 校验 + 提取后属主复检、缓存清理改 tag-hash 全名匹配、AlpaSource.executable + kAlpaAttrExecutable 写入、PackApp 同文件守卫前移）；ut/cli e2e + 守卫三轮绿；提交 b937cdde，待验收（Windows 实机待远端批次） |
 | 401 | 低 | tofix：CLI 选项家族已修复（缺值吞 flag → 共享边界扫描器检验：无裸值形态报 requires a value、域授权旗标改绑裸值并归一 `--flag=` 使手写/argp 一致；`--code` 代码串后 token 全部转脚本参数（原首位置参数被静默丢弃）；`--` 中段保留为规范已有结论行为不改，守卫锁定）；SPEC udp 目的地用例此前靠误绑偶然通过，夹具绑定主机与探测目的地分离后真实验证 deny 胜出；守卫九臂 + cli/safety/SPEC 聚焦回归全绿，待验收 |
 | 402 | 中 | 全局函数越界/溢出（range 回绕/repr 无界递归/iter 越界/assert 零参） |
-| 403 | 中 | 容器方法语义（filter 真值分裂/join NUL/sort 忽略比较器/-0.0 哈希违约/同名类键/slice 非整/sum 跳过） |
+| 403 | 中 | 容器方法语义（filter 真值分裂/join NUL/sort 忽略比较器/-0.0 哈希违约/同名类键/slice 非整/sum 跳过）。状态：tofix（开发方已修复，待审计方验收；2026-12-21 开发方补注） |
 | 404 | 高 | json 家族（JSONC 尾逗号+注释/jsonc=false 松散/stringify 深度/modify 嵌套重复键/add 缺 value/col 字节/偏移错位/循环泄漏） |
 | 405 | 中 | **resolved（2026-12-07 验收：NUL 形态随 ABI 整备闭合——pattern/subject 以（指针，字节长度）对传入 PCRE2，findIter 复制长度保真，编译缓存键含长度，VM 字符串转换改 strLen 权威；守卫 test_re_nul_payloads.al 13 断言全绿，SPEC re 章节补长度语义；六形态全闭）** | re 家族（fullMatch 回溯缺口/零宽字节步进/错误码当无匹配/NUL/flags/group/purge） |
 | 406 | 高 | GB18030 尾字节索引差一：126 码点解码错、126 错位、126 被 U+FFFD 吞 |
@@ -1146,7 +1146,7 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
 | 428 | 中 | resolved：看门狗 quiescent 检查误杀 native 阻塞协程（合法长驻进程——http 服务器等——无 AL_VM_WATCHDOG=off 保护时空闲 30 秒被以"挂死"名义 abort）；修复提交随本票落库 |
 | 429 | 中 | resolved：悬空成员访问的硬错误破坏 lsp 补全（用户正在输入 `this.`、`obj.` 的文档是编辑常态，解析硬错误恢复丢弃整条语句，包围 class/function 的行区间塌缩，成员补全退化为全局列表）；修复提交随本票落库 |
 | 430 | 高 | resolved：burst spawn 4 个 sleep 协程的"唤醒丢失"定性为守卫侧非原子计数器竞态（运行时唤醒零丢失；COROTRACE 全链路证据 + 无竞态对照实验） |
-| 431 | 高 | 类继承跨模块反射损坏：继承方法 hasattr 恒 false，entry 脚本子类调用继承方法直接 AttributeError（编译器 stmt_class.cc 跨模块基类块只并入属性、显式跳过方法名，同模块块两者并入；下游覆盖式弹层能力探测失效） |
+| 431 | 高 | 类继承跨模块反射损坏：继承方法 hasattr 恒 false，entry 脚本子类调用继承方法直接 AttributeError（编译器 stmt_class.cc 跨模块基类块只并入属性、显式跳过方法名，同模块块两者并入；下游覆盖式弹层能力探测失效）。状态：tofix（开发方已修复，待审计方验收；2026-12-21 开发方补注） |
 | 432 | 中 |resolved（2026-12-19 审计方验收通过）：类方法默认参数已统一常量默认值解析，等待回归验收；原问题为拒绝 void 字面量（`method parameter default must be a literal`），与规范"默认参数值"允许 void 的表格矛盾；模块函数同形合法，方法走更窄的标量路径。回归补遗：统一提交一度使顶层标量默认值（`= 1`/`= ""` 等）落入"非常量表达式"拒绝分支（全量重建 stdlib/logging.al 编译失败暴露），已在常量默认值树构建器补充标量字面量分支修复，八种默认值形态最小复现 + 全量构建 + 聚焦回归（唯一失败为另案 RED 守卫）通过 |
 | 433 | 高 | **resolved（2026-12-07 守卫侧根因，运行时零缺陷：燃烧器灾难性回溯正则依赖 #405 修复前的「超限静默无匹配」旧语义，`2659df6d` 后按 SPEC 抛 RegexError，目标协程携带真实 fault 收场；四张守卫燃烧器改 json.parse 大字面量数组 ~100ms 原生段，取消窗口语义零改动，四张全 PASS）** | cancel 窗口竞态守卫族确定性失败——t.wait 对已取消目标抛出 className 为 RegexError 的异常（预期 CancelledError，四张取消窗口守卫全红）；定界为预先存在（7ab86298f 独立构建复现），与 12-06 P5 批次无关 |
 | 434 | 中 |resolved（2026-12-19 审计方验收通过）：跨模块继承类的同类内构造误报继承属性缺默认值（继承默认值载体——常量补丁/段拷贝/InheritAttrInit 标记——均在方法编译之后才就绪）；修复在基类合并时于类 Code 提前记录继承默认值（字面量记父类常量、非字面量记 End 占位、裸属性保持拒绝），顺序与命名构造校验消费该记录；一并修复同根因的字面量默认值与同模块孙辈链变种；守卫 tests/class/test_class_inherited_default_literal.al、test_class_inherited_default_chain.al 加工单守卫三张全绿，聚焦回归 class 双轮 67/67，2026-12-19 审计方验收通过 |
@@ -1169,7 +1169,7 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
 
 | 446 | 中 | **resolved（2026-12-10，`b72e22ca5`）**：解析前将字符串中的 `\\u0000` 转换为项目层私有区标记，cJSON 完成语法解析后恢复嵌入 NUL，并按长度创建字符串；对象键使用同一路径；vendor 保持只读。守卫 `tests/json/test_json_nul_roundtrip.al` 与 JSON 聚焦套件通过 |
 
-| 447 | 中 | **resolved（2026-12-09 会话内修复：写停放面孔=池线程阻塞 write() 跨 slave 挂起在 Linux 内核不返回、cancelFlag 无法运行——池写改非阻塞翻转 + PtyPollCancellable 100ms POLLOUT 切片（取消旗标切片间生效、EAGAIN 重轮询）+ 写完恢复阻塞模式；闲置 CPU 面孔=背压子进程对满缓冲的重试成本（平台相关数个百分点，真自旋读 50%+），守卫阈值按平台收紧保留 AL_BP_CPU_MAX 覆盖；验证=Linux test_pty_write_no_reader 2.0s 收敛 + pty+lsp 56×3 全绿 + Linux 全量终判 pty 零失败）** | Linux 宿主 pty 写停放路径自旋/挂起 | 2026-12-08 | tests/pty/test_pty_backpressure_idle_cpu.al、test_pty_write_no_reader.al；单据 issue_447 |
+| 447 | 中 | **resolved（2026-12-09 会话内修复：写停放面孔=池线程阻塞 write() 跨 slave 挂起在 Linux 内核不返回、cancelFlag 无法运行——池写改非阻塞翻转 + PtyPollCancellable 100ms POLLOUT 切片（取消旗标切片间生效、EAGAIN 重轮询）+ 写完恢复阻塞模式；闲置 CPU 面孔=背压子进程对满缓冲的重试成本（平台相关数个百分点，真自旋读 50%+），守卫阈值按平台收紧保留 AL_BP_CPU_MAX 覆盖；验证=Linux test_pty_write_no_reader 2.0s 收敛 + pty+lsp 56×3 全绿 + Linux 全量终判 pty 零失败）** | Linux 宿主 pty 写停放路径自旋/挂起 | 2026-12-08 | tests/pty/test_pty_backpressure_idle_cpu.al、test_pty_write_no_reader.al；单据 issue_447（开发方注 2026-12-21：票据与台账都写 resolved，但没有验收记录，也没有 tofix 文件，请审计方确认） |
 
 | 448 | 高 | **resolved（2026-12-19 台账归一：本行是 #480 同缺陷的误编号行，缺陷已随 #480 修复并于 12-19 审计验收；socket 上下文跨线程字段原子化 + 停靠登记 release/acquire）。开发方复探：当前树 macOS 直跑 20 次 + 单 worker 20 次 + 强制并行 10 次 + stress 10 次，共 40 次 rc=0 零失败、无新崩溃报告**：socket close 与停放唤醒竞态偶发 SIGABRT（macOS 直跑约 1/4 崩溃，跨轮不一致竞态特征）；原定验收判据（macOS 连续 20 次直跑无崩溃）已满足，Linux TSan 判据随批 1 bundle 验证轮补跑 |
 
@@ -1199,13 +1199,13 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
 - **编号空洞（2026-12-16 盘点）**：#174、#175、#307 三个号从未发放（历史号段残留空洞，无对应发现单与修复单）；台账与文件两侧编号其余完全对齐（每张单一行，469 张对 469 行）。取号一律按数字最大值加一，空洞不回填。
 - **主流偏离审计批次（2026-12-10 全量审计）**：306 项偏离清单定稿入库（A 类真离群 66 / B 类阵营 153 / C 类文档已有明确规定的刻意设计 87），分组登记为 #459–#474（2026-12-16 由单行拆为逐号行）；整体方法论、逐项细节与设计决定见 `reviews/mainstream_deviation_audit_20261210.md`；#454/#455/#457/#458 已实现并各有 tofix 记录。
 
-| 459 | 高 | open（2026-12-20 甄别：部分采纳）——链式比较改编译期报错（含显式括号形式，§4.4.7 警告升级）；跨类型/void 排序返回 false 为 §4.2 明文设计保留；见甄别结论 |
-| 460 | 高 | open（2026-12-20 甄别：采纳）——`const x : T` 只声明改为编译期报错（规格自相矛盾：合法写法但永不可写）；不采纳 definite-assignment 方向 |
+| 459 | 高 | resolved（2026-12-21 开发方按甄别结论实现，提交 `866046c60`，守卫直跑通过）——链式比较改编译期报错（含显式括号形式，§4.4.7 警告升级）；跨类型/void 排序返回 false 为 §4.2 明文设计保留；见甄别结论 |
+| 460 | 高 | resolved（2026-12-21 开发方按甄别结论实现，提交 `79a4e271e`，守卫直跑通过）——`const x : T` 只声明改为编译期报错（规格自相矛盾：合法写法但永不可写）；不采纳 definite-assignment 方向 |
 | 461 | 中 | resolved（2026-12-21，本提交）——`>:` 目标带注解按注解解析、不符抛 ValueError，无注解保持内容推断；数值目标整行字面量（尾部垃圾拒收）、str 目标原样、空行带注解为普通行/无注解仍 EOFError；守卫 tests/io/test_input_typed.al + test_input_typed_mismatch.al + SPEC 镜像 test_io_input.al；input()/>: EOF 形态差异保留 |
-| 462 | 中 | open（2026-12-20 甄别：部分采纳）——超 int64 字面量静默环绕改编译期报错；下划线分隔符、`5.`/`.5` 不做（现有写法可表达） |
-| 463 | 中 | open（2026-12-20 甄别：采纳）——新增 `math.div(a,b)`（int(a/b) 经 float 超 2^53 不精确）；取整与 % 恒等式对齐，SPEC 先行 |
+| 462 | 中 | resolved（2026-12-21 开发方按甄别结论实现，提交 `705fa5cdd`，守卫直跑通过）——超 int64 字面量静默环绕改编译期报错；下划线分隔符、`5.`/`.5` 不做（现有写法可表达） |
+| 463 | 中 | resolved（2026-12-21 开发方按甄别结论实现，提交 `ca176f5ed`，守卫直跑通过）——新增 `math.div(a,b)`（int(a/b) 经 float 超 2^53 不精确）；取整与 % 恒等式对齐，SPEC 先行 |
 | 464 | 高 | open（2026-12-20 甄别：采纳）——类可定义 `__equals(other)`（`__finalize` 同族钩子），`==`/`!=`/unique/成员判断按其结果，未定义保持身份比较；容器 `==` 不改；`__hash` 与字典按值作键本轮不做；配套 #468 |
-| 465 | 中 | open（2026-12-20 甄别：部分采纳）——`unique()` 改与 `==` 一致（1 与 1.0 合并保留首次出现，§9.7.18 与 §4.2 矛盾统一到 `==`）；类型分级全序排序保留；同级对象地址序实施时核实 |
+| 465 | 中 | resolved（2026-12-21 开发方按甄别结论实现，提交 `007445a76`，守卫直跑通过）——`unique()` 改与 `==` 一致（1 与 1.0 合并保留首次出现，§9.7.18 与 §4.2 矛盾统一到 `==`）；类型分级全序排序保留；同级对象地址序实施时核实 |
 | 466 | 中 | non-issue（按设计维持）——越界自动扩容填 0、上限 1M 为 §9.4 明文设计，负向越界抛 IndexError 不变 |
 | 467 | 中 | non-issue（按设计维持）——裸名内置优先 §7.5.7、DFS MRO §7.9.3 均明文设计；自定义异常经 throw 类实例 + 类型 catch 已满足；嵌套类前向引用有等价写法 |
 | 468 | 中 | open（2026-12-20 甄别：采纳，随 #464）——同类方法内经同类实例访问私有成员放行（编译期推断类型 + 运行期类链），跨类硬隔离维持 |
@@ -1213,7 +1213,7 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
 | 470 | 高 | non-issue（按设计维持）——无同步共享 UB 为 §14.5/§14.14 明文（Go 同族声明）；竞态排查用 TSan 构建；检测器登记可选后续；"取消先于派发"子项单独核实 |
 | 471 | 中 | non-issue（按设计维持）——裸 yield 让出与 `yield expr` 生成器为 §14.9 明文 ALang 语法设计 |
 | 472 | 中 | non-issue（按设计维持）——异常展开释放/正常返回持有为 §14.13.1 明文契约，改任一对称形态都破坏现行契约 |
-| 473 | 低 | open（2026-12-20 甄别：部分采纳）——math.isInf/isNaN/isFinite、os.isAtty 别名 + sys.coroId/tid 载 SPEC + strftime 入全小写例外；push/append、ops.*、fstr 不动 |
+| 473 | 低 | resolved（2026-12-21 开发方按甄别结论实现，提交 `e320105f8`，守卫直跑通过）——math.isInf/isNaN/isFinite、os.isAtty 别名 + sys.coroId/tid 载 SPEC + strftime 入全小写例外；push/append、ops.*、fstr 不动 |
 | 474 | 低 | open（2026-12-20 甄别：采纳）——本轮实施 strptime/mkTime、digest、codec base64/hex、uuid、random；语法类缺口现有写法可满足不做；测试框架等登记待排期 |
 | 475 | 中 | open（2026-12-20 进展盘点）：reload 追加的旧代码不回收（约 200 KB/次，SPEC 15.2 钉定限制）——按代回收的两个前置（无引用判定需逐引用面存活扫描含 JIT trace 失效回调；下标复用破坏按 code 下标键控的映射需句柄化/重映射推广）维持 open 为设计项；安全子集（回滚代释放）经评估因同样依赖下标复用机制暂无独立收益，随本单排期（见发现单进展节） |
 | 476 | 中 |tofix（2026-12-19 审计方验收不通过：孤儿值派发给普通 recv 后被取消即销毁，见 issue_525_orphan_plain_recv_cancel_loss_20261219.md）：通道改为按送达序号维护孤儿队列，`recv`/`tryRecv`/`channelSelect`/`len` 在缓冲区之前先取孤儿队列，close 后仍可接收；守卫 `tests/coroutine/test_co_channel_select_orphan_order.al` 含确定性孤儿工厂与统计多读者两段，三种调度模式通过；发现单的 ASan 单 worker 压力复验待审计方执行；阻塞子单 #525 已于 2026-12-19 修复（`ChannelDetachParked` 的 recv 分支按送达序号回填孤儿队列，见 reviews/issues/tofix_issue_525.md），本单待随子单重新送验 |

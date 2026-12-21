@@ -3,7 +3,7 @@
 - **分类**: 语言运行时（debug 模块 / 回调持有对称性）。
 - **风险**: 低。单个回调槽位，持有上界为一次注册。
 - **日期**: 2026-12-17
-- **状态**: tofix（2026-12-17 开发方修复，待审计方验收。修复记录见 `reviews/issues/tofix_issue_503.md`）
+- **状态**: resolved（2026-12-19 审计方验收通过，见 `reviews/issues/tofix_issue_503_resolved.md`）。原状态记录：tofix（2026-12-17 开发方修复，待审计方验收。修复记录见 `reviews/issues/tofix_issue_503.md`）
 
 ## 现象
 

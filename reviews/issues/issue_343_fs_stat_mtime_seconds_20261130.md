@@ -3,7 +3,7 @@
 - **分类**: fs 模块（`FsStat` 的 mtime/ctime/atime 精度）
 - **风险**: 中（按 mtime 毫秒做增量同步的调用方会在同一秒内的第二次修改上漏检；不损坏文件）
 - **日期**: 2026-11-30
-- **状态**: tofix（2026-11-30，待审计方验收。`FsStat` 的 `mtime`/`ctime`/`atime` 改为“秒 + 纳秒 / 1e9”的浮点值：POSIX 读 `st_mtim`/`st_ctim`/`st_atim`（macOS 为 `st_*timespec`），Windows 读 `PlatformFileInfoOf` 的 Win32 `ftLastWriteTime`/`ftCreationTime`/`ftLastAccessTime`（`GetFileAttributesExW` 失败时 mtime 回退 `st.st_mtime`）。SPEC 的 ctime/atime 字段行同步注明含小数。回归：`tests/fs/test_fs_stat_mtime_fractional.al`）
+- **状态**: resolved（2026-12-07 审计方验收通过，见 `reviews/issues/tofix_issue_343_resolved.md`）。原状态记录：tofix（2026-11-30，待审计方验收。`FsStat` 的 `mtime`/`ctime`/`atime` 改为“秒 + 纳秒 / 1e9”的浮点值：POSIX 读 `st_mtim`/`st_ctim`/`st_atim`（macOS 为 `st_*timespec`），Windows 读 `PlatformFileInfoOf` 的 Win32 `ftLastWriteTime`/`ftCreationTime`/`ftLastAccessTime`（`GetFileAttributesExW` 失败时 mtime 回退 `st.st_mtime`）。SPEC 的 ctime/atime 字段行同步注明含小数。回归：`tests/fs/test_fs_stat_mtime_fractional.al`）
 
 ## 现象
 

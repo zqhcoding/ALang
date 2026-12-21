@@ -6,7 +6,7 @@
   但这条规程只保护知道规矩的人。本轮 Linux 主机在实机上确认：同源文件
   「命中陈旧缓存 = 崩、无缓存 = 绿」。
 - **日期**: 2026-11-20（审计轮 Linux 主机聚焦套件甄别）
-- **状态**: tofix（2026-11-23 开发方修复已提交进树，待验收）。缓存头 Build ID
+- **状态**: resolved（2026-12-07 审计方验收通过，见 `reviews/issues/tofix_issue_306_resolved.md`）。原状态记录：tofix（2026-11-23 开发方修复已提交进树，待验收）。缓存头 Build ID
   的种子从「opcode 表哈希」扩为「opcode 表哈希 + 编译器语义版本常量
   （kCompilerSemanticsVersion，首版即翻为 2）」。只改发射行为、不动
   opcode 表的编译器变更（参数注解实约束/图参数/模块符号绑定/return

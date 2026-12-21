@@ -4,7 +4,7 @@
 - **风险**: 中。生产默认的 rc 模式按设计不回收环，不受影响。受影响的是 cycle 与 full 两个诊断模式
   对这类环的回收，以及依据这两个模式得出的泄漏判断。
 - **日期**: 2026-12-16
-- **状态**: tofix（2026-12-16 开发方修复，待审计方验收。修复面为 full 模式；cycle 模式另行定性，见 `reviews/issues/issue_493_cycle_mode_closure_cycle_uncharacterized_20261217.md`。修复记录见 `reviews/issues/tofix_issue_483.md`）
+- **状态**: resolved（2026-12-19 审计方验收通过，见 `reviews/issues/tofix_issue_483_resolved.md`）。原状态记录：tofix（2026-12-16 开发方修复，待审计方验收。修复面为 full 模式；cycle 模式另行定性，见 `reviews/issues/issue_493_cycle_mode_closure_cycle_uncharacterized_20261217.md`。修复记录见 `reviews/issues/tofix_issue_483.md`）
 
 ## 现象（实测）
 

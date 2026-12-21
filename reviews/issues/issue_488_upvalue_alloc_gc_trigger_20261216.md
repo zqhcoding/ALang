@@ -5,7 +5,7 @@
   轮次目前只由容器分片分配推动，闭包密集而容器分配稀少的程序看不到回收轮次，捕获值的滞留时长
   不可预期。
 - **日期**: 2026-12-16
-- **状态**: tofix（2026-12-16 开发方修复，待审计方验收。修复记录见 `reviews/issues/tofix_issue_488.md`）
+- **状态**: resolved（2026-12-19 审计方验收通过，见 `reviews/issues/tofix_issue_488_resolved.md`）。原状态记录：tofix（2026-12-16 开发方修复，待审计方验收。修复记录见 `reviews/issues/tofix_issue_488.md`）
 
 ## 现象（实测）
 

@@ -4,7 +4,7 @@
 - **风险**: 高（外围函数局部被同名模块绑定遮蔽，闭包内方法调用抛 TypeError 或读到错误值；
   gc 套件的 weakref callable 守卫被上游 db58bbc3c 引入此回归后必挂）
 - **日期**: 2026-12-18
-- **状态**: tofix（2026-12-18 开发方修复，待审计方验收）
+- **状态**: resolved（2026-12-19 审计方验收通过，见 `reviews/issues/tofix_issue_514_resolved.md`）。原状态记录：tofix（2026-12-18 开发方修复，待审计方验收）
 
 ## 实测行为（macOS arm64，bisect 已定位）
 

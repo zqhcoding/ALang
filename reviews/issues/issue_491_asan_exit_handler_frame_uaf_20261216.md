@@ -4,7 +4,7 @@
 - **风险**: 中。仅 ASan（Debug+sanitizer）构建必现，release 构建未观察到崩溃；存在静默内存破坏的
   可能。退出路径（exit handler + 停泊协程）是每个进程都会走的面。
 - **日期**: 2026-12-16（2026-12-18 开发方定位并修复，纠正本单最初的根因方向）
-- **状态**: tofix（开发方已修复，待审计方验收；根因与修复记录见
+- **状态**: resolved（2026-12-19 审计方验收通过，见 `reviews/issues/tofix_issue_491_resolved.md`）。原状态记录：tofix（开发方已修复，待审计方验收；根因与修复记录见
   `reviews/issues/tofix_issue_491.md`）
 
 ## 现象（实测）

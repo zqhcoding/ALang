@@ -10,7 +10,7 @@
   SIGSEGV 原形态（gcc 大帧教训在 MSVC 帧上无对应实测）。提交说明与代码注释
   的"workers explicit"与实现不符。
 - **日期**: 2026-11-25（审计方审计 a8bab69e8/de8ceca3c/b20922f55 批次）
-- **状态**: **tofix（2026-11-27，待审计方验收；Windows 实机守卫通过）**
+- **状态**: resolved（2026-12-07 审计方验收通过，见 `reviews/issues/tofix_issue_331_resolved.md`）。原状态记录：**tofix（2026-11-27，待审计方验收；Windows 实机守卫通过）**
 
 ## 复现测试用例
 
