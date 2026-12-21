@@ -1230,6 +1230,12 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
                 uint64_t key = JitHotKey(e->frame_->code, static_cast<size_t>(offset));
                 auto *tracePtr2 = e->jitTraceCache_.Find(key);
                 if (tracePtr2 != nullptr) {
+                  // An eviction requested from another thread is applied
+                  // here, before the cached trace can run.
+                  JitSyncEviction();
+                  tracePtr2 = e->jitTraceCache_.Find(key);
+                }
+                if (tracePtr2 != nullptr) {
                   auto *trace = *tracePtr2;
                   if (trace != nullptr && trace->isCompiled && trace->nativeCode != nullptr) {
                     // Ensure E().frameStack_ has capacity for nested method calls during JIT execution

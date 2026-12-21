@@ -340,6 +340,10 @@ struct VMExec {
   // when exits approach entries (every-iteration deopt churn). Reset on
   // eviction and re-record.
   std::unordered_map<uint64_t, std::pair<uint64_t, uint64_t>> jitTraceFitness_;
+  // The VM's jitEvictEpoch_ this executor's trace caches are synced to. A
+  // mismatch means an eviction was requested since the last sync; the owner
+  // thread applies it in VM::JitSyncEviction.
+  uint64_t jitEvictEpochSeen_{0};
 
   // Coroutine exception info - preserved across stack swap for diagnostic
   // propagation (per-executor: faults are recorded and rethrown on the

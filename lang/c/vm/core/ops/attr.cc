@@ -57,12 +57,17 @@ struct ContainerNotifyGuard {
 
 void VM::SetContainerTracked(GcHeader *h, bool on) {
   if (on) {
-    h->sweepGrace.fetch_or(kContainerTrackedFlag, std::memory_order_relaxed);
+    const bool alreadyTracked =
+      (h->sweepGrace.fetch_or(kContainerTrackedFlag, std::memory_order_relaxed) & kContainerTrackedFlag) != 0;
     // Compiled subscript traces bypass the observation layer (they read and
     // write storage directly). A container becoming tracked invalidates
-    // every compiled trace; registration is rare, and eviction is
-    // conservative-but-correct.
-    EvictJitTracesForDebug();
+    // every compiled trace. Registration is rare, and eviction is
+    // conservative-but-correct; a container that is already tracked (a
+    // child inheriting its parent's observers a second time) changes
+    // nothing and requests no eviction.
+    if (!alreadyTracked) {
+      EvictJitTracesForDebug();
+    }
   } else {
     h->sweepGrace.fetch_and(~kContainerTrackedFlag, std::memory_order_relaxed);
   }

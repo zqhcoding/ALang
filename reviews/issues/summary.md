@@ -1285,4 +1285,6 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
 | 542 | 低 | **tofix（2026-12-19 开发方修复，待审计方验收）**：copyTree 目标侧子目录创建失败归因源路径（create_directory 失败站点改附目标路径，与文件拷贝/符号链接两路对齐，守卫转绿） |
 | 543 | 中 | tofix（2026-12-20 三形态修复完成待验收，见 reviews/issues/tofix_issue_543.md）：①SysV float-store 编译站点整数实参错位（类索引落 RCX 被当作 status 解引用，fault addr=0x1；double 占 XMM0 不占整数槽，arm64/Win64 映射本正确）→ RDX/RCX 修正，TSan 构建 rc=0 且 JITSTATS 证明编译码执行；②reload 自重载守卫夹具丢 Helper 类触发类删除结构门（归因更正：与 TSan 无关，macOS release 同样失败）→ 夹具保持 v2 结构，双平台 rc=0；③SIGSEGV 处理器内 getenv/std::filesystem 分配 → 启动期 CrashDumpPreresolveDir 缓存目录，signal-unsafe 报告 20→0，双平台自测完好 |
 | 544 | 中 | tofix（2026-12-21 开发方修复，待审计方验收，见 reviews/issues/tofix_issue_544.md）：单执行器形态的退出规则——主协程结束后排空仍可运行的协程，与并行形态一致（AL_CO_EXIT_DRAIN=0 恢复直接丢弃）；不阻塞的主协程由既有的 2ms 时间片预算让出；SPEC §14.3 补充单执行器形态的调度语义与退出规则 |
+| 545 | 高 | tofix（2026-12-21 开发方修复，待审计方验收，见 reviews/issues/tofix_issue_545.md）：持容器锁的线程不再进入 GC 屏障——挂起的回收请求推迟到达，进行中的轮次在等待期间放锁；观察器回调引起的 GC 安全点死锁消除，复现用例及三种观察器变体连续运行均正常结束 |
+| 546 | 高 | tofix（2026-12-21 开发方立单并修复，待审计方验收，见 reviews/issues/tofix_issue_546.md）：容器成为观察目标时，当前线程直接清空其他执行者的 JIT 缓存（ASan heap-use-after-free）；驱逐改为按纪元计数，各执行者在自己的线程上完成 |
 | 547 | 中 | tofix（2026-12-21 开发方立单并修复，待审计方验收，见 reviews/issues/tofix_issue_547.md）：没有任何 try 且永不让出的协程体收不到取消；每个取消请求最多推迟一个切片，投递不超过两个派发点 |

@@ -1500,12 +1500,34 @@ void VM::MnEnterSafepointIfRequested() {
   // needs to keep alive are covered by the native-held refs registry
   // (gc_root_walk.h SnapshotNativeHeldRefs), so this neither creates a new
   // sweep hazard nor sweeps the caller's C++ locals.
-  if (GcCollector::DisableDepth() > 0) {
+  // The container lock gets the same treatment. The collector walks
+  // containers under that lock (ForEachGcChild), so a thread that sits in
+  // the barrier while holding it blocks the very round it waits for; and
+  // with the quorum still open, every other executor that needs a container
+  // op blocks on the lock behind it instead of arriving, so the quorum never
+  // completes. The lock is held across the observer callbacks a container
+  // read or write invokes, which reach this check through their nested
+  // dispatch loop. A merely pending round cannot start without this thread,
+  // so deferring the arrival is safe: the thread arrives at its first check
+  // past the lock. An in-flight round is waited out with this thread's
+  // container-lock holds given up for the wait and taken back afterwards.
+  const size_t containerLockHolds = E().lockLedger_.size();
+  if (GcCollector::DisableDepth() > 0 || containerLockHolds > 0) {
     if (!sched_->collecting_) {
       return;
     }
-    std::unique_lock<std::mutex> lock(sched_->mu_);
-    sched_->gcCv_.wait(lock, [this] { return !sched_->collecting_ || sched_->shutdown_; });
+    for (size_t i = 0; i < containerLockHolds; ++i) {
+      containerMutex_.unlock();
+    }
+    E().lockLedger_.clear();
+    {
+      std::unique_lock<std::mutex> lock(sched_->mu_);
+      sched_->gcCv_.wait(lock, [this] { return !sched_->collecting_ || sched_->shutdown_; });
+    }
+    for (size_t i = 0; i < containerLockHolds; ++i) {
+      containerMutex_.lock();
+      E().lockLedger_.push_back(&containerMutex_);
+    }
     return;
   }
   // Thread-cache integrity at the barrier: each arriving thread walks its

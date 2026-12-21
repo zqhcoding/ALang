@@ -309,6 +309,12 @@ void VM::InstJump(ssize_t offset) {
 
     auto *tracePtr = E().jitTraceCache_.Find(key);
     if (tracePtr != nullptr) {
+      // An eviction requested from another thread is applied here, before
+      // the cached trace can run.
+      JitSyncEviction();
+      tracePtr = E().jitTraceCache_.Find(key);
+    }
+    if (tracePtr != nullptr) {
       auto *trace = *tracePtr;
       if (trace != nullptr && trace->isCompiled && trace->nativeCode != nullptr) {
         // Ensure E().frameStack_ has capacity for nested method calls during JIT execution
@@ -365,38 +371,53 @@ void VM::InstJump(ssize_t offset) {
   }
 }
 
-// Debug attach: a callback with breakpoints or step mode needs every line
-// to run interpreted (CheckDebugBreak fires per instruction in the
-// interpreter only), so compiled traces must go. Evict every cached trace
-// on every executor. Park instead of delete: another worker may be
-// executing a trace right now and the mmap cannot go away under it - the
-// same protocol the side-exit eviction uses.
-void VM::EvictJitTracesForDebug() {
-  auto evictExec = [&](VMExec *exec) {
-    if (exec == nullptr) {
-      return;
-    }
-    exec->jitTraceCache_.ForEach([&](const uint64_t &key, jit::Trace *&trace) {
-      if (trace != nullptr) {
-        trace->isCompiled = false;
-        {
-          std::lock_guard<std::mutex> orphanLock(jitOrphanMutex_);
-          orphanedTraces_.push_back(trace);
-        }
-        trace = nullptr;
-        if (jit::JitStatsEnabled()) {
-          jit::JitStatsInstance().evictions.fetch_add(1, std::memory_order_relaxed);
-        }
-      }
-    });
-    exec->jitTraceCache_.Clear();
-    exec->hotCounters_.clear();
-    exec->jitTraceFitness_.clear();
-  };
-  evictExec(&E());
-  for (VMExec *exec : RegisteredExecs()) {
-    evictExec(exec);
+// Eviction request (debug attach, a container becoming observed). Debug
+// attach needs every line to run interpreted (CheckDebugBreak fires per
+// instruction in the interpreter only); compiled traces bypass the container
+// observation layer. The request is published by bumping the epoch; the
+// calling executor drops its own caches here and every other executor drops
+// its own in JitSyncEviction, on the thread that owns the caches. The caches
+// are plain containers, so clearing another executor's from here raced that
+// thread's own inserts (a freed hash node read by its owner). Park instead
+// of delete: another worker may be executing a trace right now and the mmap
+// cannot go away under it - the same protocol the side-exit eviction uses.
+void VM::EvictJitTracesOnExec(VMExec *exec) {
+  if (exec == nullptr) {
+    return;
   }
+  exec->jitTraceCache_.ForEach([&](const uint64_t &key, jit::Trace *&trace) {
+    if (trace != nullptr) {
+      trace->isCompiled = false;
+      {
+        std::lock_guard<std::mutex> orphanLock(jitOrphanMutex_);
+        orphanedTraces_.push_back(trace);
+      }
+      trace = nullptr;
+      if (jit::JitStatsEnabled()) {
+        jit::JitStatsInstance().evictions.fetch_add(1, std::memory_order_relaxed);
+      }
+    }
+  });
+  exec->jitTraceCache_.Clear();
+  exec->hotCounters_.clear();
+  exec->jitTraceFitness_.clear();
+}
+
+void VM::EvictJitTracesForDebug() {
+  jitEvictEpoch_.fetch_add(1, std::memory_order_release);
+  VMExec &exec = E();
+  EvictJitTracesOnExec(&exec);
+  exec.jitEvictEpochSeen_ = jitEvictEpoch_.load(std::memory_order_relaxed);
+}
+
+void VM::JitSyncEviction() {
+  VMExec &exec = E();
+  const uint64_t epoch = jitEvictEpoch_.load(std::memory_order_acquire);
+  if (exec.jitEvictEpochSeen_ == epoch) {
+    return;
+  }
+  EvictJitTracesOnExec(&exec);
+  exec.jitEvictEpochSeen_ = epoch;
 }
 
 // Re-arm a failed compiled attr store (JitReplayStoreAttr): pushes the

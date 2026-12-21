@@ -3115,9 +3115,22 @@ class VM {
     return disabled;
   }
   bool IsJitTraceableLoop(size_t codeIndex, size_t loopPc);
-  // Debug attach: evict every cached trace on every executor (parked like
-  // side-exit evictions) so breakpoint/step execution stays interpreted.
+  // Eviction request: bumps jitEvictEpoch_ and drops the calling executor's
+  // cached traces (parked like side-exit evictions). Debug attach and a
+  // container becoming observed both need every compiled trace gone: a
+  // debug callback needs each line interpreted, and compiled traces bypass
+  // the container observation layer. The other executors drop theirs in
+  // JitSyncEviction, each on its own thread.
   void EvictJitTracesForDebug();
+  // Drop the trace caches of one executor. Only ever called on that
+  // executor's own thread: the caches are plain containers.
+  void EvictJitTracesOnExec(VMExec *exec);
+  // Bring the calling executor's trace caches up to date with
+  // jitEvictEpoch_. An eviction requested from another thread is applied
+  // here, on the thread that owns the caches. Called before a cached trace
+  // is entered, so a trace invalidated by an eviction never runs again.
+  void JitSyncEviction();
+  std::atomic<uint64_t> jitEvictEpoch_{1};
 
  public:
   static VM *GetCurrentVmForJit() { return currentVmForJit_; }
