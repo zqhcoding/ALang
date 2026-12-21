@@ -795,9 +795,6 @@ static LangSlot MakeFileObject(LangModuleApi *api, FsContext *ctx) {
     return api->MakeVoid(api);
   }
 
-  LangSlot ctxSlot;
-  ctxSlot.type = LANG_SLOT_PTR;
-  ctxSlot.value.ptrVal = ctx;
   // read: (size: int = void) -> str|bytes -- variadic with optional size
   {
     static const char *names[] = {"size"};

@@ -127,31 +127,70 @@ static void PtyAsyncContextFree(PtyAsyncContext *ctx) {
 }
 
 // Signal an in-flight pool write on this pty to stop draining. The write
-// context is registered on the object (__writeCtx) for the duration of the
-// park; close/kill/terminate paths flag it BEFORE closing the master fd so
-// the drain stops at the next iteration boundary instead of racing the fd
-// number into a recycled pty. Registration is single-slot: with concurrent
-// writers only the latest registered drain is cancellable (the burst e2e
-// harness and TUI drivers are single-writer; document, don't queue).
-static void PtyCancelInFlightWrite(LangModuleApi *api, void *obj) {
-  LangSlot ctxSlot =
-    api->Get(api, ObjSlot(obj), api->MakeString(api, "__writeCtx", strlen("__writeCtx")), LANG_READ_HAND_OUT);
-  if (ctxSlot.type == LANG_SLOT_PTR && ctxSlot.value.ptrVal != nullptr) {
-    static_cast<PtyAsyncContext *>(ctxSlot.value.ptrVal)->cancelFlag.store(1, std::memory_order_relaxed);
-  }
+// Wrap tags for the in-flight drain registrations. The addresses of these
+// file-statics are unique per loaded module instance, so an Unwrap with them
+// can only ever match this module's own bindings. Write and read use
+// separate tags: one pty can have a drain and a pool read in flight at the
+// same time (single slot per tag, symmetric to the old one-attr-per-side
+// registration).
+static uint64_t PtyWriteCtxTag() {
+  static const char tagStorage = 0;
+  return reinterpret_cast<uint64_t>(&tagStorage);
+}
+static uint64_t PtyReadCtxTag() {
+  static const char tagStorage = 0;
+  return reinterpret_cast<uint64_t>(&tagStorage);
 }
 
-// Cancel an in-flight pool READ on this pty (single-slot registration on
-// __readCtx, symmetric to the write side). A parked poll/read holds the
-// master's open-file description alive past close(), which delays the tty
-// hangup a close relies on to unblock a stuck child - the read job must
-// stop promptly when close/kill/terminate runs.
-static void PtyCancelInFlightRead(LangModuleApi *api, void *obj) {
-  LangSlot ctxSlot =
-    api->Get(api, ObjSlot(obj), api->MakeString(api, "__readCtx", strlen("__readCtx")), LANG_READ_HAND_OUT);
-  if (ctxSlot.type == LANG_SLOT_PTR && ctxSlot.value.ptrVal != nullptr) {
-    static_cast<PtyAsyncContext *>(ctxSlot.value.ptrVal)->cancelFlag.store(1, std::memory_order_relaxed);
+// Register an in-flight drain on the pty object so the close/kill/terminate
+// paths can flag it. Re-registration under the same tag replaces the
+// previous binding (RemoveWrap first), matching the single-slot attr
+// semantics this registration replaced. The binding carries no finalize: the
+// drain context's lifetime is owned by the park cleanup and the completion
+// path, which detach it before freeing.
+static void PtyBindInFlightCtx(LangModuleApi *api, LangSlot obj, uint64_t tag, void *ctx) {
+  LangWrapOpts opts{};
+  opts.structSize = sizeof(LangWrapOpts);
+  opts.data = ctx;
+  opts.tag = tag;
+  void *dropped = nullptr;
+  api->Vm(api)->RemoveWrap(api, obj, tag, &dropped);
+  api->Vm(api)->Wrap(api, obj, &opts);
+}
+
+// Drop the in-flight registration BEFORE the context is freed: the binding
+// must never name freed memory (a close racing this resume would flag a
+// dead context otherwise).
+static void PtyDetachInFlightCtx(LangModuleApi *api, LangSlot obj, uint64_t tag) {
+  void *dropped = nullptr;
+  api->Vm(api)->RemoveWrap(api, obj, tag, &dropped);
+}
+
+// context is registered on the object for the duration of the park; close/
+// kill/terminate paths flag it BEFORE closing the master fd so the drain
+// stops at the next iteration boundary instead of racing the fd number into
+// a recycled pty. Registration is single-slot: with concurrent writers only
+// the latest registered drain is cancellable (the burst e2e harness and TUI
+// drivers are single-writer; document, don't queue).
+static void PtyCancelInFlightWrite(LangModuleApi *api, void *obj) {
+  void *ptr = nullptr;
+  if (api->Vm(api)->Unwrap(api, ObjSlot(obj), PtyWriteCtxTag(), &ptr) != LANG_OK || ptr == nullptr) {
+    return;
   }
+  static_cast<PtyAsyncContext *>(ptr)->cancelFlag.store(1, std::memory_order_relaxed);
+}
+
+// Cancel an in-flight pool READ on this pty (single-slot registration,
+// symmetric to the write side). A parked poll/read holds the master's
+// open-file description alive past close(), which delays the tty hangup a
+// close relies on to unblock a stuck child - the read job must stop
+// promptly when close/kill/terminate runs.
+static void PtyCancelInFlightRead(LangModuleApi *api, void *obj) {
+  void *ptr = nullptr;
+  if (api->Vm(api)->Unwrap(api, ObjSlot(obj), PtyReadCtxTag(), &ptr) != LANG_OK || ptr == nullptr) {
+    return;
+  }
+  static_cast<PtyAsyncContext *>(ptr)->cancelFlag.store(1, std::memory_order_relaxed);
 }
 
 // poll() with a cancellation escape: long and indefinite waits are sliced
@@ -481,10 +520,9 @@ LangSlot PtyWrite(LangModuleApi *api, void *data, const LangSlot *args, int argc
     int writeErr = ctx->writeErr;
     int writeErrno = ctx->writeErrno;
     // Drop the in-flight-write registration BEFORE freeing the context: the
-    // attribute must never name freed memory (a close racing this resume
+    // binding must never name freed memory (a close racing this resume
     // would flag a dead context otherwise).
-    api->Set(api, ObjSlot(api->Receiver(api)), api->MakeString(api, "__writeCtx", strlen("__writeCtx")),
-             api->MakeVoid(api), LANG_SET_PUT);
+    PtyDetachInFlightCtx(api, ObjSlot(api->Receiver(api)), PtyWriteCtxTag());
     PtyAsyncContextFree(ctx);
     if (writeErr == 1) {
       std::string msg = "pty.write: write failed";
@@ -572,8 +610,7 @@ LangSlot PtyWrite(LangModuleApi *api, void *data, const LangSlot *args, int argc
     // Register the in-flight write on the object so the close/kill/terminate
     // paths can flag the drain before they recycle the master fd (see the
     // cancelFlag notes in pty_context.h and PtyCancelInFlightWrite).
-    api->Set(api, ObjSlot(obj), api->MakeString(api, "__writeCtx", strlen("__writeCtx")), api->MakePtr(api, ctx),
-             LANG_SET_PUT);
+    PtyBindInFlightCtx(api, ObjSlot(obj), PtyWriteCtxTag(), ctx);
 
     BlockingWorkQueue::Instance().Submit({
       .func =
@@ -715,10 +752,9 @@ LangSlot PtyRead(LangModuleApi *api, void *data, const LangSlot *args, int argc)
   if (api->Coro(api)->ResumeContext(api) != nullptr) {
     PtyAsyncContext *ctx = static_cast<PtyAsyncContext *>(api->Coro(api)->ResumeContext(api));
     // Drop the in-flight-read registration BEFORE freeing the context: the
-    // attribute must never name freed memory (a close racing this resume
+    // binding must never name freed memory (a close racing this resume
     // would flag a dead context otherwise).
-    api->Set(api, ObjSlot(api->Receiver(api)), api->MakeString(api, "__readCtx", strlen("__readCtx")),
-             api->MakeVoid(api), LANG_SET_PUT);
+    PtyDetachInFlightCtx(api, ObjSlot(api->Receiver(api)), PtyReadCtxTag());
     if (ctx->errorMsg != nullptr) {
       // Copy the message out, free the context (and its malloc'd message),
       // then report; the boundary raises the typed error after this returns.
@@ -838,9 +874,8 @@ LangSlot PtyRead(LangModuleApi *api, void *data, const LangSlot *args, int argc)
   // Register the in-flight read on the object so the close/kill/terminate
   // paths can flag it: a pool poll parked past close() holds the master's
   // open-file description and delays the tty hangup (see
-  // PtyCancelInFlightRead). Single slot, symmetric to __writeCtx.
-  api->Set(api, ObjSlot(obj), api->MakeString(api, "__readCtx", strlen("__readCtx")), api->MakePtr(api, ctx),
-           LANG_SET_PUT);
+  // PtyCancelInFlightRead). Single slot, symmetric to the write side.
+  PtyBindInFlightCtx(api, ObjSlot(obj), PtyReadCtxTag(), ctx);
 
   BlockingWorkQueue::Instance().Submit({
     .func =
@@ -1320,10 +1355,9 @@ LangSlot PtyReadBytes(LangModuleApi *api, void *data, const LangSlot *args, int 
   if (api->Coro(api)->ResumeContext(api) != nullptr) {
     PtyAsyncContext *ctx = static_cast<PtyAsyncContext *>(api->Coro(api)->ResumeContext(api));
     // Drop the in-flight-read registration BEFORE freeing the context: the
-    // attribute must never name freed memory (a close racing this resume
+    // binding must never name freed memory (a close racing this resume
     // would flag a dead context otherwise).
-    api->Set(api, ObjSlot(api->Receiver(api)), api->MakeString(api, "__readCtx", strlen("__readCtx")),
-             api->MakeVoid(api), LANG_SET_PUT);
+    PtyDetachInFlightCtx(api, ObjSlot(api->Receiver(api)), PtyReadCtxTag());
     if (ctx->errorMsg != nullptr) {
       // Copy the message out, free the context (and its malloc'd message),
       // then report; the boundary raises the typed error after this returns.
@@ -1408,9 +1442,8 @@ LangSlot PtyReadBytes(LangModuleApi *api, void *data, const LangSlot *args, int 
     // Register the in-flight read on the object so the close/kill/terminate
     // paths can flag it: a pool poll parked past close() holds the master's
     // open-file description and delays the tty hangup (see
-    // PtyCancelInFlightRead). Single slot, symmetric to __writeCtx.
-    api->Set(api, ObjSlot(obj), api->MakeString(api, "__readCtx", strlen("__readCtx")), api->MakePtr(api, ctx),
-             LANG_SET_PUT);
+    // PtyCancelInFlightRead). Single slot, symmetric to the write side.
+    PtyBindInFlightCtx(api, ObjSlot(obj), PtyReadCtxTag(), ctx);
 
     BlockingWorkQueue::Instance().Submit({
       .func =

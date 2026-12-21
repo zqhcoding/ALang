@@ -90,16 +90,37 @@ static std::string SpawnBuildCommandLine(const std::vector<std::string> &argv) {
   return cmdline;
 }
 
+// Tag for a spawn handle binding: the module-unique static's address mixed
+// with an FNV-1a of the attribute name, so each name keys its own binding
+// and no other module's Unwrap can match.
+static uint64_t SpawnHandleTag(const char *name) {
+  static const char tagSpace = 0;
+  uint64_t h = reinterpret_cast<uint64_t>(&tagSpace);
+  for (const char *p = name; *p != '\0'; ++p) {
+    h ^= static_cast<uint64_t>(static_cast<unsigned char>(*p));
+    h *= 0x100000001B3ULL;
+  }
+  return h;
+}
+
 static HANDLE SpawnHandle(LangModuleApi *api, void *obj, const char *name) {
-  LangSlot s = api->Get(api, ObjSlot(obj), api->MakeString(api, name, strlen(name)), LANG_READ_HAND_OUT);
-  if (s.type != LANG_SLOT_PTR) {
+  void *ptr = nullptr;
+  if (api->Vm(api)->Unwrap(api, ObjSlot(obj), SpawnHandleTag(name), &ptr) != LANG_OK) {
     return nullptr;
   }
-  return static_cast<HANDLE>(s.value.ptrVal);
+  return static_cast<HANDLE>(ptr);
 }
 
 static void SpawnSetHandle(LangModuleApi *api, void *obj, const char *name, HANDLE h) {
-  api->Set(api, ObjSlot(obj), api->MakeString(api, name, strlen(name)), api->MakePtr(api, h), LANG_SET_PUT);
+  LangWrapOpts opts{};
+  opts.structSize = sizeof(LangWrapOpts);
+  opts.data = h;
+  opts.tag = SpawnHandleTag(name);
+  void *dropped = nullptr;
+  // Set semantics: a re-registration under the same name replaces the
+  // previous binding.
+  api->Vm(api)->RemoveWrap(api, ObjSlot(obj), opts.tag, &dropped);
+  api->Vm(api)->Wrap(api, ObjSlot(obj), &opts);
 }
 
 static long SpawnChildPid(LangModuleApi *api, void *obj) {

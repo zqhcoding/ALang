@@ -635,6 +635,17 @@ class GcCollector {
   // pass; EndSweep-drain entries may already name freed partners) keep the
   // native inline behavior and are counted as diagnostic skips.
   bool FinalizeOrDefer(GcHeader *obj);
+  // Route the destroy after the __finalize forms have run: dispatch the
+  // object's native-data wrap bindings (the module API's Wrap entry -
+  // CallFinalizer is the single dispatch point) and cancel the destroy when
+  // a binding resurrected the object (a Retain took a real reference past
+  // zero). With module attribute locks engaged the destroy defers to the
+  // finalize drain - wrap finalizers call module API entries that take the
+  // container lock, and running them inline inverts the fixed
+  // container-then-globals lock order (the same rule the native __finalize
+  // form applies). Objects without the kNativeWrapFlag header bit pay one
+  // relaxed load and cascade straight through.
+  bool RouteDestroyAfterFinalize(GcHeader *obj);
   // Native-handle __finalize leg (extracted from CallFinalizer so the
   // cascade hook can dispatch on an already-resolved slot without a second
   // attrs Find).

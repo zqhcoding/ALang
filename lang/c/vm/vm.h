@@ -190,6 +190,15 @@ inline VM *ApiVm(LangModuleApi *api) { return ModuleApiState::From(api)->vm; }
 
 // Module API population (defined in module_api.cc)
 void PopulateModuleApi(ModuleApiState *state, VM *vm, Object *namespaceObj);
+// Dispatch the finalize callbacks of the native-data wrap bindings carried
+// by a dying object (the module API's Wrap entry, see LangWrapOpts in
+// lang/api/lang_module.h). Called from the GC destroy paths before the
+// object memory is freed. Each dispatch removes its binding, so a binding
+// runs exactly once no matter how many destroy paths reach the object.
+// Returns true when at least one binding existed; the caller re-checks the
+// refcount afterwards - a finalize that Retains the dying object
+// resurrects it and the destroy must be cancelled. Defined in module_api.cc.
+bool RunNativeWrapFinalizers(VM *vm, GcHeader *header);
 // Binds a VM-internal built-in module's functions through the standard
 // module-api machinery (no shared library; see
 // VM::EnsureNativeModuleLoaded's built-in branch). Defined in module_api.cc

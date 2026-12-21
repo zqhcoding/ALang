@@ -809,6 +809,12 @@ void GcCollector::CallFinalizer(GcHeader *obj) {
       RunNativeFinalizer(o, *found);
     }
   }
+  // Native-data wrap bindings (the module API's Wrap entry) dispatch after
+  // the object's own __finalize form. Each dispatch removes its binding, so
+  // a binding runs exactly once no matter which destroy path reaches the
+  // object first - this function is the one dispatch point the refcount-zero
+  // path, the finalize-queue drain and VM teardown all route through.
+  RunNativeWrapFinalizers(vm_, obj);
 }
 
 // ================== deferred method-finalize pipeline ==================
@@ -864,8 +870,9 @@ bool GcCollector::FinalizeOrDefer(GcHeader *obj) {
   if (found != nullptr && found->Type() == SlotNativeFunc) {
     if ((obj->sweepGrace.load(std::memory_order_relaxed) & kFinalizeRanFlag) != 0) {
       // Already ran once (a resurrection cancelled that destroy); the
-      // object dies now without a second dispatch.
-      return true;
+      // object dies now without a second __finalize dispatch. Wrap bindings
+      // still dispatch here - CallFinalizer is the single dispatch point.
+      return RouteDestroyAfterFinalize(obj);
     }
     // Parallel runtime: a native finalizer runs module API calls (attr reads,
     // fd teardown) that take the container lock, and the destroying store
@@ -896,16 +903,16 @@ bool GcCollector::FinalizeOrDefer(GcHeader *obj) {
       obj->sweepGrace.fetch_and(~kWeakDyingFlag, std::memory_order_acq_rel);
       return false;
     }
-    return true;
+    return RouteDestroyAfterFinalize(obj);
   }
   ssize_t codeIndex = -1;
   Object *module = nullptr;
   Upvalue **upvalues = nullptr;
   if ((found == nullptr || found->Type() != SlotFunction) &&
       vm_->ResolveFinalizer(o, key, codeIndex, module, upvalues) != 2) {
-    // No finalizer anywhere: nothing to run, the caller cascades straight
-    // through.
-    return true;
+    // No finalizer anywhere: only the native-data wrap bindings may still
+    // need a dispatch before the caller cascades straight through.
+    return RouteDestroyAfterFinalize(obj);
   }
   // Method form: park the whole cascade (finalizer + child unrefs + free).
   // The earlier inline attempt dead-locked the frame-release ordering - the
@@ -913,6 +920,35 @@ bool GcCollector::FinalizeOrDefer(GcHeader *obj) {
   // drain completes the destruction at the next mutator safe point.
   EnqueueFinalizeEntry(obj);
   return false;
+}
+
+bool GcCollector::RouteDestroyAfterFinalize(GcHeader *obj) {
+  if (vm_ == nullptr || (obj->sweepGrace.load(std::memory_order_relaxed) & kNativeWrapFlag) == 0) {
+    // No VM surface or no wrap binding: the caller cascades straight
+    // through (one relaxed load on the no-binding shape).
+    return true;
+  }
+  if (vm_->ModuleAttrLocksEngaged()) {
+    // Wrap finalizers call module API entries that take the container lock;
+    // running them inline with the module attribute locks engaged inverts
+    // the fixed container-then-globals lock order (the same hazard the
+    // native __finalize form defers for). Park the destroy behind the
+    // finalize drain: the drain's completion cascade re-enters through the
+    // pending-flag branch and dispatches the bindings via CallFinalizer.
+    EnqueueFinalizeEntry(obj);
+    return false;
+  }
+  CallFinalizer(obj);
+  if (obj->refcount.load(std::memory_order_relaxed) > 0) {
+    // A wrap finalize resurrected the object (Retain took a real reference
+    // past zero): cancel the destroy - the next real drop owns the full
+    // cascade, and the dispatched bindings never run twice. The weak-dying
+    // flag was raised before the destroy started; with the object alive
+    // again, drop it so NEW weak references upgrade normally.
+    obj->sweepGrace.fetch_and(~kWeakDyingFlag, std::memory_order_acq_rel);
+    return false;
+  }
+  return true;
 }
 
 bool GcCollector::DeferSweepFinalize(GcHeader *obj, const std::unordered_set<GcHeader *> &dead) {
@@ -929,6 +965,15 @@ bool GcCollector::DeferSweepFinalize(GcHeader *obj, const std::unordered_set<GcH
   const Slot *found = o->attrs.Find(key);
   if (found != nullptr && found->Type() == SlotNativeFunc) {
     if ((obj->sweepGrace.load(std::memory_order_relaxed) & kFinalizeRanFlag) != 0) {
+      // Already ran once; wrap bindings still dispatch on this leg.
+      if ((obj->sweepGrace.load(std::memory_order_relaxed) & kNativeWrapFlag) != 0) {
+        CallFinalizer(obj);
+        if (obj->refcount.load(std::memory_order_relaxed) > 0) {
+          ClearDeadPartnerSlots(obj, dead);
+          obj->sweepGrace.fetch_and(~kWeakDyingFlag, std::memory_order_acq_rel);
+          return false;
+        }
+      }
       return true;
     }
     obj->sweepGrace.fetch_or(kFinalizeRanFlag, std::memory_order_acq_rel);
@@ -947,6 +992,15 @@ bool GcCollector::DeferSweepFinalize(GcHeader *obj, const std::unordered_set<GcH
       obj->sweepGrace.fetch_and(~kWeakDyingFlag, std::memory_order_acq_rel);
       return false;
     }
+    // Wrap bindings still dispatch on this leg (CallFinalizer is the single
+    // dispatch point); a binding that resurrects the object takes the same
+    // revival treatment as the __finalize form above.
+    CallFinalizer(obj);
+    if (obj->refcount.load(std::memory_order_relaxed) > 0) {
+      ClearDeadPartnerSlots(obj, dead);
+      obj->sweepGrace.fetch_and(~kWeakDyingFlag, std::memory_order_acq_rel);
+      return false;
+    }
     return true;
   }
   ssize_t codeIndex = -1;
@@ -954,6 +1008,18 @@ bool GcCollector::DeferSweepFinalize(GcHeader *obj, const std::unordered_set<GcH
   Upvalue **upvalues = nullptr;
   if ((found == nullptr || found->Type() != SlotFunction) &&
       vm_->ResolveFinalizer(o, key, codeIndex, module, upvalues) != 2) {
+    // No __finalize anywhere: only the native-data wrap bindings may still
+    // need a dispatch before the sweep cascade frees the object. A binding
+    // that resurrects the object takes the same revival treatment as the
+    // __finalize form above.
+    if ((obj->sweepGrace.load(std::memory_order_relaxed) & kNativeWrapFlag) != 0) {
+      CallFinalizer(obj);
+      if (obj->refcount.load(std::memory_order_relaxed) > 0) {
+        ClearDeadPartnerSlots(obj, dead);
+        obj->sweepGrace.fetch_and(~kWeakDyingFlag, std::memory_order_acq_rel);
+        return false;
+      }
+    }
     return true;
   }
   // This entry's slots may name partners the round's sweep already freed

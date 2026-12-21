@@ -14983,7 +14983,7 @@ ALang 的内存管理在生产环境中仅以引用计数（pure RC）作为回�
 
 #### 17.1.2 生命周期与终结器
 
-对象可以定义 `__finalize` 方法，析构时自动调用（至多一次），用于归还原生资源（句柄、socket、临时文件）。两种形态语义一致：类内方法形式经延迟终结队列在下一个 mutator 安全点运行（队列的保留单元在运行期间钉住对象及其属性可达子图）；原生注册形式（attrs 注册的 `__finalize`，原生句柄对象的形态）在归零析构路径内联运行。
+对象可以定义 `__finalize` 方法，析构时自动调用（至多一次），用于归还原生资源（句柄、socket、临时文件）。两种形态语义一致：类内方法形式经延迟终结队列在下一个 mutator 安全点运行（队列的保留单元在运行期间钉住对象及其属性可达子图）；原生注册形式（attrs 注册的 `__finalize`，原生句柄对象的形态）在归零析构路径内联运行。原生模块还可用接口表的 `Wrap`（§22 领域表 `LangVmApi`）把自有原生数据绑定到对象上并给出终结回调：回调在对象死亡或进程退出时对每个绑定恰好运行一次，`RemoveWrap` 解除绑定不触发回调；回调内只可调用值构造与 `Release`，异常被忽略并记录诊断。
 
 复活规则：终结器内对对象自身建立新的强引用（如原生模块在 `__finalize` 里 `Retain` 自存，或把对象自身写回自身/其他可达对象的属性槽），使引用计数恢复为正时，本次析构被取消，对象复活并继续可用；该终结器本次生命周期内已运行完毕（至多一次），对象下次真正失去全部引用时直接析构，不再再次运行终结器。注意：属性槽持有真实引用，把对象写回自身即构成一个单节点自环（与用户自建环一样，纯 RC 模式不可回收，需自行解除自引用）。
 
@@ -16864,13 +16864,13 @@ ALang VM 主线程是单线程的，字节码解释执行、JIT 编译、GC 收�
 | **事件循环** | `api->Loop(api)` | 取事件循环表（见下文“领域表”）。定时器、文件描述符监听、活动源、回调投递、非阻塞处理与停止的入口都在表内 |
 | **执行治理** | `CheckCapability` / `EnforceCapability` / `GetQuota` | 对模块内部算出的资源查询/强制能力判定（审计模式记录事件行后放行；保护信号向调用方返回受保护判定），并读取当前配额上限（fs 写量核算） |
 | **调试** | `api->Debug(api)` | 取调试表（见下文“领域表”）。trace 钩子的安装与清除、断点、单步、帧信息、表达式求值的入口都在表内（详见 §16.15 debug 模块） |
-| **脚本环境** | `api->Vm(api)` | 取虚拟机环境表（见下文“领域表”）。`sys.argv` 列表与 `sys.opts` 字典（详见 §16.14）、入口目录、已加载模块、协程 id 与线程 id、阻塞系统调用前后的原生等待登记、控制台窗口大小变化钩子都在表内 |
+| **脚本环境** | `api->Vm(api)` | 取虚拟机环境表（见下文“领域表”）。`sys.argv` 列表与 `sys.opts` 字典（详见 §16.14）、入口目录、已加载模块、协程 id 与线程 id、阻塞系统调用前后的原生等待登记、控制台窗口大小变化钩子都在表内；`Wrap` / `Unwrap` / `RemoveWrap` 把模块自有的原生数据绑定到对象上并在对象死亡时得到通知（见下文「原生数据」） |
 | **错误** | `RaiseError(api, info)` / `PendingError(api, out)` | 以「存储 + 返回」报告失败（无 C++ 异常跨界）：`info` 是带长度前缀的 `LangErrorInfo`（类型名可为 `nullptr` 即普通运行时错误，可带扩展属性数组），VM 在调用边界内以等价类型化异常抛出；`PendingError` 查询并消费当前调用的挂起错误——嵌套 `Call` 里 ALang 函数抛出的异常也落在挂起槽，模块检查后可取出（类型名、消息、扩展属性）或让其在外层边界照常抛出 |
 | **跨模块调用** | `GetExport` | 按名加载原生模块（未缓存时）并在其命名空间查找函数，成功返回函数槽（调用作用域借用，保留需 `Retain`）；模块加载失败抛可捕获 ImportError、无此函数抛可捕获 NameError，均返回 `LANG_EXCEPTION_PENDING`；拿到的槽交给 `Call` 调用 |
 
 调用上下文：结构体里没有公开的数据字段。原生调用运行期间模块通过函数取得上下文：`Receiver(api)` 是当前调用的接收对象，`Module(api)` 是模块命名空间，协程表里的 `Frame(api)` 是当前协程的 HeapFrame（非协程上下文中为 `nullptr`），`ResumeContext(api)` 是 VM 在协程恢复时交给本次调用的上下文指针（首次调用为 `nullptr`）。这些值随每次原生调用变化；并行运行时每个线程使用自己的一份接口结构体。
 
-领域表：核心表之外有四张领域表，`LangCoroApi`（8 个入口）、`LangDebugApi`（13 个入口）、`LangVmApi`（9 个入口）和 `LangLoopApi`（5 个入口）。每张表以 `structSize` 开头，是 VM 填写的那部分表的字节数。模块用 `api->Coro(api)`、`api->Debug(api)`、`api->Vm(api)`、`api->Loop(api)` 取表，表内入口的第一个参数仍是 `api`：
+领域表：核心表之外有四张领域表，`LangCoroApi`（8 个入口）、`LangDebugApi`（13 个入口）、`LangVmApi`（12 个入口）和 `LangLoopApi`（5 个入口）。每张表以 `structSize` 开头，是 VM 填写的那部分表的字节数。模块用 `api->Coro(api)`、`api->Debug(api)`、`api->Vm(api)`、`api->Loop(api)` 取表，表内入口的第一个参数仍是 `api`：
 
 | 领域表 | 入口 | 用途 |
 |---|---|---|
@@ -16884,8 +16884,11 @@ ALang VM 主线程是单线程的，字节码解释执行、JIT 编译、GC 收�
 | `LangVmApi` | `GetCoroutineId` / `GetThreadId` | 当前的协程 id（不在协程里时为 0）和进程内稳定的线程 id，用于日志关联 |
 | `LangVmApi` | `BeginNativeWait` / `EndNativeWait` | 包住执行线程上内联执行的长阻塞系统调用：阻塞期间该线程计入 GC 安全点的静默配额，结束后先处理这段时间里触发或请求的回收轮次 |
 | `LangVmApi` | `SetWindowResizeHook` | 登记控制台窗口大小变化的回调（Windows 上由 VM 的控制台输入读取路径触发；POSIX 上不触发） |
+| `LangVmApi` | `Wrap` / `Unwrap` / `RemoveWrap` | 把模块自有的原生数据绑定到 `NewContainer` 创建的对象上（键为「对象加模块自定义的类型标记」，一个对象可按不同标记绑定多份），按标记取回（不匹配返回 `LANG_TYPE_ERROR`，不挂起异常），`RemoveWrap` 解除绑定不触发终结回调（详见下文「原生数据」） |
 | `LangLoopApi` | `Open` / `Close` | 按种类打开一个句柄并释放它：`LANG_LOOP_TIMER`（一次性定时器，选项 `LangLoopTimerOpts`）、`LANG_LOOP_FD`（非阻塞 fd 监听，选项 `LangLoopFdOpts`，同一 fd 可叠多个句柄，回调收到的是登记兴趣的并集）、`LANG_LOOP_ACTIVITY`（无 fd 活动源，选项 `LangLoopActivityOpts`）。选项结构体以 `structSize` 开头；打开失败返回空。关闭已触发的一次性定时器只释放句柄 |
 | `LangLoopApi` | `Post` / `RunOnce` / `Stop` | 把回调投递进事件循环（线程安全，回调收到投递时捕获的 `api`）；不带阻塞地处理已投递的回调；停止事件循环让阻塞等待返回驱动循环。所有回调运行在事件循环线程上，收到 `Open`/`Post` 时捕获的 `api` |
+
+原生数据：`Wrap` 把模块自有的原生数据绑定到 `NewContainer` 创建的对象上。绑定以「对象加类型标记」为键——一个对象可按不同标记绑定多份数据，重复使用同一「对象，标记」对返回 `LANG_INVALID_ARG`，`flags` 非 0 或选项结构体比 VM 认识的短同样拒绝。数据不参与 GC 追踪：数据里引用 GC 值时模块须用 `Retain` 持有，并在终结回调里 `Release`。`Unwrap` 按标记取回数据；对象没有该标记的绑定时返回 `LANG_TYPE_ERROR`（不挂起异常，因此也可作查询用）——这正是「不是本模块句柄」时的答案。`RemoveWrap` 解除绑定并交出数据，不触发终结回调：显式关闭路径用它取回指针自行释放。终结回调在对象死亡（引用计数归零、环回收或清扫释放）或进程退出时对每个绑定恰好运行一次，可能在任意工作线程上运行；回调收到以 `structSize` 开头的 `LangWrapInfo`（数据与绑定时的 hint），内部只可调用值构造与 `Release`，不得 `Call`、`Park` 或对正在死亡的对象 `Retain`，异常被忽略并记录诊断。模块不要用 `MakePtr` 把指针存进对象属性——属性是 ALang 代码可见的形状，也没有类型校验；原生数据一律走 `Wrap`。
 
 事件循环集成：`LangLoopApi` 的所有入口都驱动 VM 默认事件循环。`Open` 按 `LANG_LOOP_TIMER` / `LANG_LOOP_FD` / `LANG_LOOP_ACTIVITY` 三种句柄打开定时器、fd 监听（`LANG_EVENT_READ` / `LANG_EVENT_WRITE`）或活动源，`Close` 释放句柄（最后一个 fd 句柄关闭时该 fd 从循环注销）；`Post` 是线程安全的，可从后台线程提交回调到事件循环线程。
 

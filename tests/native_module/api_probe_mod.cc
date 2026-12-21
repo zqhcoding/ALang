@@ -24,6 +24,11 @@
 //                       nested inside a native call -> VM must reject (RuntimeError)
 //   make_iter        -> NewIterator with a destroy-once counter
 //   iter_destroyed   -> MakeInt(destroy count)
+//   wrap*            -> Wrap/Unwrap/RemoveWrap contract probes (native data
+//                       on objects: bind by (object, tag), peek/bump the
+//                       payload, duplicate-tag and foreign-tag rejections,
+//                       flags/structSize validation, explicit detach vs
+//                       run-once finalize counting)
 
 #include <cstring>
 #include <string>
@@ -902,6 +907,177 @@ static LangSlot ProbeSpawnWait(LangModuleApi *api, void *, const LangSlot *args,
   return api->MakeVoid(api);
 }
 
+// ===== Wrap / Unwrap / RemoveWrap probes (native data on objects) =====
+//
+// Payload for wrap bindings: a heap int whose finalize deletes it and bumps
+// a process-wide counter, so an ALang guard can assert the run-once and the
+// explicit-detach contracts through wrapFinalizeCount().
+
+static int gWrapFinalizeCount = 0;
+
+struct ProbeWrapPayload {
+  int value;
+};
+
+// Two module-private tags: the addresses of distinct file-statics, so no
+// other module's Unwrap can match them.
+static uint64_t ProbeWrapTagA() {
+  static const char tagStorage = 0;
+  return reinterpret_cast<uint64_t>(&tagStorage);
+}
+static uint64_t ProbeWrapTagB() {
+  static const char tagStorage = 0;
+  return reinterpret_cast<uint64_t>(&tagStorage);
+}
+
+static void ProbeWrapFinalize(LangModuleApi *api, const LangWrapInfo *info) {
+  (void)api;
+  delete static_cast<ProbeWrapPayload *>(info->data);
+  ++gWrapFinalizeCount;
+}
+
+// wrapNew() -> object bound under tag A (payload value 41, finalize set).
+static LangSlot ProbeWrapNew(LangModuleApi *api, void *, const LangSlot *, int) {
+  LangSlot obj = api->NewContainer(api, LANG_CONTAINER_NONE);
+  if (obj.type != LANG_SLOT_OBJECT) {
+    return api->MakeVoid(api);
+  }
+  auto *payload = new ProbeWrapPayload{41};
+  LangWrapOpts opts{};
+  opts.structSize = sizeof(LangWrapOpts);
+  opts.data = payload;
+  opts.tag = ProbeWrapTagA();
+  opts.finalize = ProbeWrapFinalize;
+  if (api->Vm(api)->Wrap(api, obj, &opts) != LANG_OK) {
+    delete payload;
+    return api->MakeVoid(api);
+  }
+  return obj;
+}
+
+// wrapPeek(obj) -> the bound value under tag A, or -1 when unbound.
+static LangSlot ProbeWrapPeek(LangModuleApi *api, void *, const LangSlot *args, int argc) {
+  void *data = nullptr;
+  if (argc < 1 || api->Vm(api)->Unwrap(api, args[0], ProbeWrapTagA(), &data) != LANG_OK) {
+    return api->MakeInt(api, -1);
+  }
+  return api->MakeInt(api, static_cast<ProbeWrapPayload *>(data)->value);
+}
+
+// wrapBump(obj) -> ++value under tag A; -1 when unbound.
+static LangSlot ProbeWrapBump(LangModuleApi *api, void *, const LangSlot *args, int argc) {
+  void *data = nullptr;
+  if (argc < 1 || api->Vm(api)->Unwrap(api, args[0], ProbeWrapTagA(), &data) != LANG_OK) {
+    return api->MakeInt(api, -1);
+  }
+  return api->MakeInt(api, ++static_cast<ProbeWrapPayload *>(data)->value);
+}
+
+// wrapDoubleBind(obj) -> the status of a second Wrap under tag A
+// (LANG_INVALID_ARG = 1 expected).
+static LangSlot ProbeWrapDoubleBind(LangModuleApi *api, void *, const LangSlot *args, int argc) {
+  if (argc < 1) {
+    return api->MakeInt(api, -1);
+  }
+  LangWrapOpts opts{};
+  opts.structSize = sizeof(LangWrapOpts);
+  opts.tag = ProbeWrapTagA();
+  return api->MakeInt(api, static_cast<int64_t>(api->Vm(api)->Wrap(api, args[0], &opts)));
+}
+
+// wrapBindSecondTag(obj) -> bind under tag B (value 7, finalize set) and
+// return both values as valueA * 100 + valueB (4107), or -1. Several tags
+// coexist on one object.
+static LangSlot ProbeWrapBindSecondTag(LangModuleApi *api, void *, const LangSlot *args, int argc) {
+  if (argc < 1) {
+    return api->MakeInt(api, -1);
+  }
+  auto *second = new ProbeWrapPayload{7};
+  LangWrapOpts opts{};
+  opts.structSize = sizeof(LangWrapOpts);
+  opts.data = second;
+  opts.tag = ProbeWrapTagB();
+  opts.finalize = ProbeWrapFinalize;
+  if (api->Vm(api)->Wrap(api, args[0], &opts) != LANG_OK) {
+    delete second;
+    return api->MakeInt(api, -1);
+  }
+  void *a = nullptr;
+  void *b = nullptr;
+  if (api->Vm(api)->Unwrap(api, args[0], ProbeWrapTagA(), &a) != LANG_OK ||
+      api->Vm(api)->Unwrap(api, args[0], ProbeWrapTagB(), &b) != LANG_OK) {
+    return api->MakeInt(api, -1);
+  }
+  return api->MakeInt(api, static_cast<ProbeWrapPayload *>(a)->value * 100 + static_cast<ProbeWrapPayload *>(b)->value);
+}
+
+// wrapForeignTagPeek(obj) -> the status of an Unwrap under a tag the object
+// does not carry (LANG_TYPE_ERROR = 2 expected; also the not-this-module's-
+// handle answer).
+static LangSlot ProbeWrapForeignTagPeek(LangModuleApi *api, void *, const LangSlot *args, int argc) {
+  void *data = nullptr;
+  if (argc < 1) {
+    return api->MakeInt(api, -1);
+  }
+  return api->MakeInt(api, static_cast<int64_t>(api->Vm(api)->Unwrap(api, args[0], ProbeWrapTagB(), &data)));
+}
+
+// wrapBadFlags() -> Wrap with flags != 0 (LANG_INVALID_ARG = 1 expected).
+static LangSlot ProbeWrapBadFlags(LangModuleApi *api, void *, const LangSlot *, int) {
+  LangSlot obj = api->NewContainer(api, LANG_CONTAINER_NONE);
+  LangWrapOpts opts{};
+  opts.structSize = sizeof(LangWrapOpts);
+  opts.flags = 1;
+  return api->MakeInt(api, static_cast<int64_t>(api->Vm(api)->Wrap(api, obj, &opts)));
+}
+
+// wrapShortOpts() -> Wrap with a truncated opts struct (an older header's
+// shape; LANG_INVALID_ARG = 1 expected).
+static LangSlot ProbeWrapShortOpts(LangModuleApi *api, void *, const LangSlot *, int) {
+  LangSlot obj = api->NewContainer(api, LANG_CONTAINER_NONE);
+  struct ShortOpts {
+    size_t structSize;
+    void *data;
+  } shortOpts{};
+  shortOpts.structSize = sizeof(ShortOpts);
+  return api->MakeInt(
+    api, static_cast<int64_t>(api->Vm(api)->Wrap(api, obj, reinterpret_cast<const LangWrapOpts *>(&shortOpts))));
+}
+
+// wrapFree(obj) -> RemoveWrap under tag A (the explicit-close analog), then
+// delete the payload. Returns 1 when a binding was detached, 0 otherwise.
+// The finalize counter must not move for this path.
+static LangSlot ProbeWrapFree(LangModuleApi *api, void *, const LangSlot *args, int argc) {
+  void *data = nullptr;
+  if (argc < 1 || api->Vm(api)->RemoveWrap(api, args[0], ProbeWrapTagA(), &data) != LANG_OK) {
+    return api->MakeInt(api, 0);
+  }
+  delete static_cast<ProbeWrapPayload *>(data);
+  return api->MakeInt(api, 1);
+}
+
+// wrapFinalizeCount() -> how many wrap finalize callbacks have run.
+static LangSlot ProbeWrapFinalizeCount(LangModuleApi *api, void *, const LangSlot *, int) {
+  return api->MakeInt(api, gWrapFinalizeCount);
+}
+
+// wrapOnPlainDict() -> the status of Wrap on a DICT container (LANG_OK = 0;
+// the socket handle shape).
+static LangSlot ProbeWrapOnPlainDict(LangModuleApi *api, void *, const LangSlot *, int) {
+  LangSlot obj = api->NewContainer(api, LANG_CONTAINER_DICT);
+  auto *payload = new ProbeWrapPayload{0};
+  LangWrapOpts opts{};
+  opts.structSize = sizeof(LangWrapOpts);
+  opts.data = payload;
+  opts.tag = ProbeWrapTagA();
+  opts.finalize = ProbeWrapFinalize;
+  const LangStatus st = api->Vm(api)->Wrap(api, obj, &opts);
+  if (st != LANG_OK) {
+    delete payload;
+  }
+  return api->MakeInt(api, static_cast<int64_t>(st));
+}
+
 static const LangFunctionReg kApiProbeModFunctions[] = {
   {"statusPlain", ProbeStatusPlain, nullptr, 0, nullptr},
   {"statusTyped", ProbeStatusTyped, nullptr, 0, nullptr},
@@ -954,6 +1130,17 @@ static const LangFunctionReg kApiProbeModFunctions[] = {
   {"releaseRetainedString", ProbeReleaseRetainedString, nullptr, 0, nullptr},
   {"callSameStringTwice", ProbeCallSameStringTwice, nullptr, 2, nullptr},
   {"spawnWait", ProbeSpawnWait, nullptr, 2, nullptr},
+  {"wrapNew", ProbeWrapNew, nullptr, 0, nullptr},
+  {"wrapPeek", ProbeWrapPeek, nullptr, 1, nullptr},
+  {"wrapBump", ProbeWrapBump, nullptr, 1, nullptr},
+  {"wrapDoubleBind", ProbeWrapDoubleBind, nullptr, 1, nullptr},
+  {"wrapBindSecondTag", ProbeWrapBindSecondTag, nullptr, 1, nullptr},
+  {"wrapForeignTagPeek", ProbeWrapForeignTagPeek, nullptr, 1, nullptr},
+  {"wrapBadFlags", ProbeWrapBadFlags, nullptr, 0, nullptr},
+  {"wrapShortOpts", ProbeWrapShortOpts, nullptr, 0, nullptr},
+  {"wrapFree", ProbeWrapFree, nullptr, 1, nullptr},
+  {"wrapFinalizeCount", ProbeWrapFinalizeCount, nullptr, 0, nullptr},
+  {"wrapOnPlainDict", ProbeWrapOnPlainDict, nullptr, 0, nullptr},
   {nullptr, nullptr, nullptr, 0, nullptr},
 };
 

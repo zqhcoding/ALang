@@ -205,6 +205,25 @@ typedef struct LangFunctionReg {
 // refuses to load when the VM's table is shorter, instead of reading
 // entries the VM never set.
 
+// First member of every domain table. LangTableReady casts a table pointer
+// to it for the structSize check below; the cast is safe because structSize
+// is the first member of every domain table.
+typedef struct LangTableHead {
+  size_t structSize;
+} LangTableHead;
+
+// Check that the VM filled at least `expected` bytes of a domain table the
+// module is about to use. A module built against a newer header calls this
+// in its init for every table it touches and refuses to load when it fails,
+// instead of reading entries an older VM never set:
+//
+//   if (!LangTableReady(api->Vm(api), sizeof(LangVmApi))) { return 1; }
+//
+// Pass exactly sizeof(<the table type the module was built against>).
+static inline int LangTableReady(const void *table, size_t expected) {
+  return table != 0 && ((const LangTableHead *)table)->structSize >= expected;
+}
+
 // Coroutine state of the native call in progress, and the park/wake entries
 // for native functions that wait on I/O.
 typedef struct LangCoroApi {
@@ -323,6 +342,45 @@ typedef struct LangDebugApi {
 
 // Script environment, thread identity and the native-wait bracket of the
 // running VM.
+// ---------- Native data wrapped on an object ----------
+// Wrap attaches module-owned native memory to an object created with
+// NewContainer. The association is keyed by (object, tag): one object can
+// carry several payloads under different tags, and a second Wrap with the
+// same (object, tag) pair is LANG_INVALID_ARG. The payload is not traced by
+// the GC; when it references GC values the module holds them with Retain and
+// releases them in finalize. finalize runs exactly once per binding - on the
+// refcount-zero destroy path, on the cycle/sweep free path, or at VM
+// teardown for an object still alive - and RemoveWrap detaches a binding
+// without running finalize, which is how an explicit close takes the pointer
+// back before freeing it. Inside finalize only the value constructors and
+// Release may be used; Call, Park and Retain on the dying object are
+// forbidden. The callback may run on any worker thread. The payload is never
+// visible to ALang code: Unwrap requires the module's own tag, so a handle
+// of one module passed to another module's function reports LANG_TYPE_ERROR
+// instead of handing out a pointer.
+typedef struct LangWrapInfo {
+  size_t structSize;
+  void *data;     /* the data bound at Wrap time */
+  void *hint;     /* the hint bound at Wrap time */
+  uint32_t flags; /* reserved, 0 */
+  uint32_t reserved;
+} LangWrapInfo;
+
+// Finalize callback for a wrapped binding. Runs once per binding when the
+// object dies (or at VM teardown); info->data and info->hint are the values
+// bound at Wrap time.
+typedef void (*LangWrapFinalize)(struct LangModuleApi *api, const LangWrapInfo *info);
+
+typedef struct LangWrapOpts {
+  size_t structSize;
+  void *data;     /* module-owned native payload */
+  uint64_t tag;   /* module-defined kind tag (a static's address or a hashed module-qualified name) */
+  void *hint;     /* copied into the binding, handed back through info */
+  uint32_t flags; /* reserved, pass 0 */
+  uint32_t reserved;
+  LangWrapFinalize finalize; /* may be nullptr: the binding then carries no destroy callback */
+} LangWrapOpts;
+
 typedef struct LangVmApi {
   size_t structSize;
 
@@ -370,6 +428,23 @@ typedef struct LangVmApi {
   // Never fires on POSIX (SIGWINCH arrives through the kernel); the entry is
   // populated there too but stays inert.
   void (*SetWindowResizeHook)(struct LangModuleApi *api, void (*cb)(void *ctx), void *ctx);
+
+  // ---------- Native data on objects (LangWrapOpts / LangWrapInfo above) ----------
+  // Bind opts->data to obj under opts->tag, replacing nothing: a binding for
+  // (obj, opts->tag) that already exists yields LANG_INVALID_ARG (detach it
+  // with RemoveWrap first). obj must be a container created by NewContainer
+  // and opts->structSize must cover everything the VM knows, else
+  // LANG_INVALID_ARG; opts->flags must be 0.
+  LangStatus (*Wrap)(struct LangModuleApi *api, LangSlot obj, const LangWrapOpts *opts);
+  // Deliver the data bound under tag through out. LANG_OK when the binding
+  // exists; LANG_TYPE_ERROR when obj carries no binding under tag (also the
+  // "not this module's handle" answer) or obj is not a container. No
+  // exception is pending on LANG_TYPE_ERROR, so Unwrap doubles as a query.
+  LangStatus (*Unwrap)(struct LangModuleApi *api, LangSlot obj, uint64_t tag, void **out);
+  // Detach the binding under tag without running its finalize and deliver
+  // the data through out: the explicit-close path takes the pointer back and
+  // frees it itself. LANG_TYPE_ERROR when no binding exists under tag.
+  LangStatus (*RemoveWrap)(struct LangModuleApi *api, LangSlot obj, uint64_t tag, void **out);
 } LangVmApi;
 
 // Handle kinds for LangLoopApi::Open. kind selects which option struct opts

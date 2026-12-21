@@ -124,16 +124,25 @@ static double GetNum(const LangSlot *args, int argc, int idx, double def) {
 // their data pointer (NewFunction), so the context arrives per call.
 static NdArray *GetSelf(void *data) { return static_cast<NdArray *>(data); }
 
+// Wrap tag for the NdArray payload of every array object this module
+// creates. The address of this file-static is unique per loaded module
+// instance, so an Unwrap with it can only ever match this module's own
+// bindings. Lifetime note: the binding carries no finalize - the current
+// per-object NdArray teardown is unchanged by this stage.
+static uint64_t ArrayCtxTag() {
+  static const char tagStorage = 0;
+  return reinterpret_cast<uint64_t>(&tagStorage);
+}
+
 static NdArray *GetArrayArg(LangModuleApi *api, LangSlot slot) {
   if (slot.type != LANG_SLOT_OBJECT) {
     return nullptr;
   }
-  LangSlot ctxSlot =
-    api->Get(api, ObjSlot(slot.value.objVal), api->MakeString(api, "__ctx", strlen("__ctx")), LANG_READ_HAND_OUT);
-  if (ctxSlot.type != LANG_SLOT_PTR) {
+  void *ctxPtr = nullptr;
+  if (api->Vm(api)->Unwrap(api, slot, ArrayCtxTag(), &ctxPtr) != LANG_OK) {
     return nullptr;
   }
-  return static_cast<NdArray *>(ctxSlot.value.ptrVal);
+  return static_cast<NdArray *>(ctxPtr);
 }
 
 // ============================================================
@@ -163,10 +172,13 @@ static LangSlot MakeNdArrayObjectWithT(LangModuleApi *api, NdArray *arr, LangSlo
     return api->MakeVoid(api);
   }
 
-  LangSlot ctxSlot;
-  ctxSlot.type = LANG_SLOT_PTR;
-  ctxSlot.value.ptrVal = arr;
-  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "__ctx", strlen("__ctx")), ctxSlot, LANG_SET_PUT);
+  {
+    LangWrapOpts opts{};
+    opts.structSize = sizeof(LangWrapOpts);
+    opts.data = arr;
+    opts.tag = ArrayCtxTag();
+    api->Vm(api)->Wrap(api, obj, &opts);
+  }
 
   LangSlot shapeSlot = api->NewContainer(api, LANG_CONTAINER_LIST);
   api->Set(api, shapeSlot, api->MakeVoid(api), api->MakeInt(api, static_cast<int64_t>(arr->rows)), LANG_SET_APPEND);

@@ -41,6 +41,13 @@ AL_API int LangModuleInit(LangModuleApi *api) {
     return -1;
   }
 
+  // Domain-table readiness: this module reads the VM environment table
+  // (Wrap/Unwrap). A VM built against an older header has a shorter table;
+  // refuse to load instead of reading entries it never set.
+  if (!LangTableReady(api->Vm(api), sizeof(LangVmApi))) {
+    return 1;
+  }
+
   // Register the native wait-point hooks on this module copy of the work
   // queue: the saturation fallback runs work items inline on the
   // submitting executor, and those blocking syscalls must be registered

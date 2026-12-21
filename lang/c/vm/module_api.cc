@@ -232,6 +232,163 @@ static void NativeHeldRefsRemove(GcHeader *h) {
   }
 }
 
+// ========== native data wrapped on objects (Wrap / Unwrap / RemoveWrap) ==========
+//
+// Bindings live in one process-wide registry keyed by (object header, tag);
+// one object carries one binding per tag and several tags side by side. The
+// GC destroy paths dispatch the finalize callbacks through
+// RunNativeWrapFinalizers below, and RemoveWrap detaches without running
+// one. The kNativeWrapFlag bit on the object header lets every destroy path
+// skip the registry lookup for objects that carry no binding, and FreeObject
+// clears it so a recycled slot never inherits a stale flag.
+
+static std::mutex gNativeWrapMutex;
+struct NativeWrapKey {
+  GcHeader *obj;
+  uint64_t tag;
+  bool operator==(const NativeWrapKey &o) const { return obj == o.obj && tag == o.tag; }
+};
+struct NativeWrapKeyHash {
+  size_t operator()(const NativeWrapKey &k) const {
+    size_t h = std::hash<GcHeader *>()(k.obj);
+    return h ^ (std::hash<uint64_t>()(k.tag) + 0x9E3779B97F4A7C15ULL + (h << 6) + (h >> 2));
+  }
+};
+struct NativeWrapEntry {
+  void *data;
+  void *hint;
+  LangWrapFinalize finalize;
+  LangModuleApi *ownerApi;  // the api the Wrap call ran on; CloneApiForThread's base at dispatch
+};
+static std::unordered_map<NativeWrapKey, NativeWrapEntry, NativeWrapKeyHash> gNativeWraps;
+
+static bool NativeWrapHasBindingsFor(GcHeader *header) {
+  for (const auto &binding : gNativeWraps) {
+    if (binding.first.obj == header) {
+      return true;
+    }
+  }
+  return false;
+}
+
+static LangStatus ApiWrap(LangModuleApi *api, LangSlot obj, const LangWrapOpts *opts) {
+  if (opts == nullptr || opts->structSize < sizeof(LangWrapOpts) || opts->flags != 0 || opts->reserved != 0) {
+    return LANG_INVALID_ARG;
+  }
+  if (obj.type != LANG_SLOT_OBJECT || obj.value.objVal == nullptr) {
+    return LANG_INVALID_ARG;
+  }
+  auto *header = reinterpret_cast<GcHeader *>(static_cast<Object *>(obj.value.objVal));
+  NativeWrapEntry entry{opts->data, opts->hint, opts->finalize, api};
+  {
+    std::lock_guard<std::mutex> lock(gNativeWrapMutex);
+    if (!gNativeWraps.emplace(NativeWrapKey{header, opts->tag}, entry).second) {
+      // A binding for (obj, tag) already exists: detach it with RemoveWrap
+      // before rebinding.
+      return LANG_INVALID_ARG;
+    }
+  }
+  header->sweepGrace.fetch_or(kNativeWrapFlag, std::memory_order_acq_rel);
+  return LANG_OK;
+}
+
+static LangStatus ApiUnwrap(LangModuleApi *api, LangSlot obj, uint64_t tag, void **out) {
+  (void)api;
+  if (out == nullptr || obj.type != LANG_SLOT_OBJECT || obj.value.objVal == nullptr) {
+    return LANG_INVALID_ARG;
+  }
+  auto *header = reinterpret_cast<GcHeader *>(static_cast<Object *>(obj.value.objVal));
+  std::lock_guard<std::mutex> lock(gNativeWrapMutex);
+  auto it = gNativeWraps.find(NativeWrapKey{header, tag});
+  if (it == gNativeWraps.end()) {
+    // No binding under this tag: also the "not this module's handle" answer.
+    return LANG_TYPE_ERROR;
+  }
+  *out = it->second.data;
+  return LANG_OK;
+}
+
+static LangStatus ApiRemoveWrap(LangModuleApi *api, LangSlot obj, uint64_t tag, void **out) {
+  (void)api;
+  if (out == nullptr || obj.type != LANG_SLOT_OBJECT || obj.value.objVal == nullptr) {
+    return LANG_INVALID_ARG;
+  }
+  auto *header = reinterpret_cast<GcHeader *>(static_cast<Object *>(obj.value.objVal));
+  {
+    std::lock_guard<std::mutex> lock(gNativeWrapMutex);
+    auto it = gNativeWraps.find(NativeWrapKey{header, tag});
+    if (it == gNativeWraps.end()) {
+      return LANG_TYPE_ERROR;
+    }
+    *out = it->second.data;
+    gNativeWraps.erase(it);
+    if (!NativeWrapHasBindingsFor(header)) {
+      header->sweepGrace.fetch_and(~kNativeWrapFlag, std::memory_order_acq_rel);
+    }
+  }
+  return LANG_OK;
+}
+
+bool RunNativeWrapFinalizers(VM *vm, GcHeader *header) {
+  if (vm == nullptr || header == nullptr ||
+      (header->sweepGrace.load(std::memory_order_relaxed) & kNativeWrapFlag) == 0) {
+    return false;
+  }
+  std::vector<NativeWrapEntry> entries;
+  {
+    std::lock_guard<std::mutex> lock(gNativeWrapMutex);
+    for (auto it = gNativeWraps.begin(); it != gNativeWraps.end();) {
+      if (it->first.obj == header) {
+        entries.push_back(it->second);
+        it = gNativeWraps.erase(it);
+      } else {
+        ++it;
+      }
+    }
+    if (entries.empty()) {
+      // Stale flag (every binding was detached): drop it so later destroy
+      // paths skip the lookup.
+      header->sweepGrace.fetch_and(~kNativeWrapFlag, std::memory_order_acq_rel);
+      return false;
+    }
+  }
+  // Same per-call discipline as RunNativeFinalizer: the callbacks run on
+  // this thread's api clone with the dying object as the receiver and the
+  // per-call fields restored afterwards; GcGuard keeps a sweep triggered by
+  // an allocating finalize from corrupting the destroy iteration we run in.
+  for (const auto &entry : entries) {
+    if (entry.finalize == nullptr) {
+      continue;
+    }
+    auto *api = vm->CloneApiForThread(entry.ownerApi);
+    auto *apiState = ModuleApiState::From(api);
+    void *savedHeapFrame = apiState->heapFrame;
+    void *savedResumeContext = apiState->resumeContext;
+    void *savedReceiver = apiState->receiver;
+    apiState->heapFrame = nullptr;
+    apiState->resumeContext = nullptr;
+    apiState->receiver = header;
+    LangWrapInfo info{};
+    info.structSize = sizeof(LangWrapInfo);
+    info.data = entry.data;
+    info.hint = entry.hint;
+    GcGuard guard;
+    try {
+      entry.finalize(api, &info);
+    } catch (const Exception &ex) {
+      std::fprintf(stderr, "[FATAL] native wrap finalizer failed: %s\n", ex.what());
+    } catch (const std::exception &e) {
+      std::fprintf(stderr, "[FATAL] native wrap finalizer failed: %s\n", e.what());
+    } catch (...) {
+      std::fprintf(stderr, "[FATAL] native wrap finalizer failed: unknown error\n");
+    }
+    apiState->heapFrame = savedHeapFrame;
+    apiState->resumeContext = savedResumeContext;
+    apiState->receiver = savedReceiver;
+  }
+  return true;
+}
+
 // Process-wide teardown latch for detached module background threads (see
 // LangModuleApi::IsVmShuttingDown). They capture the API function pointer
 // into their task at submit time; after the latch is set they must not
@@ -4028,6 +4185,7 @@ static const LangDebugApi kDebugApi = {
 static const LangVmApi kVmApi = {
   sizeof(LangVmApi), ApiGetScriptArgv, ApiGetScriptOpts,   ApiGetEntryDirectory, ApiGetLoadedModules,
   ApiGetCoroutineId, ApiGetThreadId,   ApiBeginNativeWait, ApiEndNativeWait,     ApiSetWindowResizeHook,
+  ApiWrap,           ApiUnwrap,        ApiRemoveWrap,
 };
 
 static const LangLoopApi kLoopApi = {

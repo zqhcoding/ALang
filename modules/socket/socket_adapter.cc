@@ -80,9 +80,45 @@ static LangSlot ObjSlot(void *obj) {
 // outside the platform branch so the Windows branch sees it too.
 static LangSlot MkStr(LangModuleApi *api, const char *s) { return api->MakeString(api, s, std::strlen(s)); }
 
-static const char kCtxKey[] = "__ctx__";
 static const char kClosedKey[] = "__closed__";
 static const char kListenerRegistryKey[] = "__listeners__";
+
+// Wrap tag for every SocketContext-carrying container this module creates
+// (connection dicts, UDP handles, listener containers). The address of this
+// file-static is unique per loaded module instance, so an Unwrap with it can
+// only ever match this module's own bindings: a connection object passed to
+// another module's function reports LANG_TYPE_ERROR there instead of
+// handing out the pointer.
+static uint64_t SocketCtxTag() {
+  static const char tagStorage = 0;
+  return reinterpret_cast<uint64_t>(&tagStorage);
+}
+
+// Bind ctx to a container object. finalize == nullptr for containers whose
+// context is torn down only by an explicit close or by the namespace
+// registry sweep (listeners): a GC-collected listener must keep accepting.
+static void BindSocketCtx(LangModuleApi *api, LangSlot obj, SocketContext *ctx, LangWrapFinalize finalize) {
+  LangWrapOpts opts{};
+  opts.structSize = sizeof(LangWrapOpts);
+  opts.data = ctx;
+  opts.tag = SocketCtxTag();
+  opts.finalize = finalize;
+  api->Vm(api)->Wrap(api, obj, &opts);
+}
+
+// Resolve the SocketContext wrapped on a handle object; nullptr when the
+// object carries no live binding (never a handle, or closed and detached).
+// Callers distinguish the two shapes through the __closed__ marker attr.
+static SocketContext *UnwrapSocketCtx(LangModuleApi *api, LangSlot obj) {
+  if (obj.type != LANG_SLOT_OBJECT || obj.value.objVal == nullptr) {
+    return nullptr;
+  }
+  void *ctxPtr = nullptr;
+  if (api->Vm(api)->Unwrap(api, obj, SocketCtxTag(), &ctxPtr) != LANG_OK) {
+    return nullptr;
+  }
+  return static_cast<SocketContext *>(ctxPtr);
+}
 
 // Defined near the timeout handler; cancels a ctx's pending event-loop
 // timer. Used by the park cleanups below.
@@ -195,11 +231,13 @@ static void *SocketArmTimer(LangModuleApi *api, SocketContext *ctx, uint32_t del
 }
 static void OnDnsResolved(void *ctx, const char *result);
 
-// The finalize is registered with the SocketContext bound as its data
-// pointer (NewFunction) and runs once per object through the collector's
-// finalizer pass.
-static LangSlot SocketTcpFinalize(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
-  SocketContext *ctx = static_cast<SocketContext *>(data);
+// Wrap finalize for connection containers (tcpConnect / tcpAccept): the
+// object was collected or VM teardown reached it without an explicit close,
+// so the fd and the context are torn down here - the same work tcpClose
+// does, minus the container marker writes (the object is dying, and the
+// binding is dispatched-and-removed before this runs).
+static void SocketTcpCtxFinalize(LangModuleApi *api, const LangWrapInfo *info) {
+  auto *ctx = static_cast<SocketContext *>(info->data);
   if (ctx != nullptr) {
     // GC sweep / shutdown: a still-armed recv timeout timer would fire on
     // the freed ctx (same contract as SocketTcpClose).
@@ -212,16 +250,12 @@ static LangSlot SocketTcpFinalize(LangModuleApi *api, void *data, const LangSlot
     }
     SocketContextRelease(ctx);
   }
-  return api->MakeVoid(api);
 }
 
-// UDP counterpart of SocketTcpFinalize: registered as __finalize on the
-// container object returned by udpBind, so a handle that is still alive at VM
-// shutdown (or collected by the GC after its last reference is dropped) has
-// its fd unwatched, closed and its SocketContext freed. Closes through
-// RawUdpClose so the WSA-aware teardown path matches udpClose exactly.
-static LangSlot SocketUdpFinalize(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
-  SocketContext *ctx = static_cast<SocketContext *>(data);
+// Wrap finalize for UDP handles: same contract as SocketTcpCtxFinalize with
+// the WSA-aware teardown path (RawUdpClose) matching udpClose exactly.
+static void SocketUdpCtxFinalize(LangModuleApi *api, const LangWrapInfo *info) {
+  auto *ctx = static_cast<SocketContext *>(info->data);
   if (ctx != nullptr) {
     // GC sweep / shutdown: cancel a pending udpRecvFrom timeout timer
     // before freeing (same contract as udpClose).
@@ -234,10 +268,9 @@ static LangSlot SocketUdpFinalize(LangModuleApi *api, void *data, const LangSlot
     }
     SocketContextRelease(ctx);
   }
-  return api->MakeVoid(api);
 }
 
-// Listener registry. tcpListen containers carry NO __finalize on purpose: the
+// Listener registry. tcpListen containers carry NO finalize binding on purpose: the
 // fire-and-forget pattern creates a listener as a bare
 // expression and drops the handle while the listener keeps accepting in the
 // background; a GC finalizer would close the fd on the first collection after
@@ -252,16 +285,16 @@ static LangSlot SocketUdpFinalize(LangModuleApi *api, void *data, const LangSlot
 // embedding) never see stale entries.
 
 // Free the SocketContext behind a listener container: unwatch the fd, close
-// it and free the ctx, then clear the container's __ctx__ attr. Idempotent.
-// Manual listeners also drop their queued connections (nothing can consume
-// them after teardown).
+// it and free the ctx, then detach the wrap binding. Idempotent (a second
+// RemoveWrap reports LANG_TYPE_ERROR and the call returns). Manual listeners
+// also drop their queued connections (nothing can consume them after
+// teardown).
 static void TearDownListenerCtx(LangModuleApi *api, void *containerObj) {
-  LangSlot ctxSlot =
-    api->Get(api, ObjSlot(containerObj), api->MakeString(api, kCtxKey, strlen(kCtxKey)), LANG_READ_HAND_OUT);
-  if (ctxSlot.type != LANG_SLOT_PTR) {
+  void *ctxPtr = nullptr;
+  if (api->Vm(api)->RemoveWrap(api, ObjSlot(containerObj), SocketCtxTag(), &ctxPtr) != LANG_OK) {
     return;
   }
-  SocketContext *ctx = static_cast<SocketContext *>(ctxSlot.value.ptrVal);
+  auto *ctx = static_cast<SocketContext *>(ctxPtr);
   if (ctx != nullptr) {
     if (ctx->handle != nullptr) {
       int fd = SocketCtxFd(ctx);
@@ -275,8 +308,6 @@ static void TearDownListenerCtx(LangModuleApi *api, void *containerObj) {
     }
     SocketContextRelease(ctx);
   }
-  api->Set(api, ObjSlot(containerObj), api->MakeString(api, kCtxKey, strlen(kCtxKey)), api->MakeVoid(api),
-           LANG_SET_PUT);
 }
 
 // Namespace __finalize: VM shutdown sweep for listeners still held (or
@@ -463,7 +494,7 @@ static void RaiseSockErrno(LangModuleApi *api, const char *msg, int err) {
 // Fired by the event loop timer when a connect/recv timeout elapses.
 // Ctx discipline: after the first timer/watch close below, a concurrent
 // plain canceller released by the dispatch-wait escape (tcpClose /
-// SocketTcpFinalize on another thread) may drop the last container reference
+// the connection's wrap finalize on another thread) may drop the last container reference
 // and free the ctx - everything needed past that point is cached into locals
 // first, and all ctx field writes happen before the cancel calls.
 static void OnSocketTimeout(LangModuleApi *api, void *ctxVoid) {
@@ -535,19 +566,19 @@ static void CancelSocketTimer(LangModuleApi *api, SocketContext *ctx) {
 }
 
 // Resolve the SocketContext behind a udp handle object (the container object
-// returned by udpBind, carrying the raw ctx pointer under __ctx__). Returns
+// returned by udpBind, carrying the ctx as its wrapped native data). Returns
 // nullptr when there is no live context. *closed is set to 1 when the object
-// was a handle that has already been closed (udpClose clears __ctx__ and sets
-// __closed__, or the ctx is present but its fd was already torn down), so
-// callers can report "closed" distinctly from "never was a handle".
+// was a handle that has already been closed (udpClose detaches the binding
+// and sets __closed__, or the ctx is present but its fd was already torn
+// down), so callers can report "closed" distinctly from "never was a
+// handle".
 static SocketContext *LiveUdpHandleCtx(LangModuleApi *api, const LangSlot &slot, int *closed) {
   *closed = 0;
   if (slot.type != LANG_SLOT_OBJECT) {
     return nullptr;
   }
-  LangSlot ctxSlot =
-    api->Get(api, ObjSlot(slot.value.objVal), api->MakeString(api, kCtxKey, strlen(kCtxKey)), LANG_READ_HAND_OUT);
-  if (ctxSlot.type != LANG_SLOT_PTR) {
+  SocketContext *ctx = UnwrapSocketCtx(api, slot);
+  if (ctx == nullptr) {
     LangSlot closedSlot = api->Get(api, ObjSlot(slot.value.objVal),
                                    api->MakeString(api, kClosedKey, strlen(kClosedKey)), LANG_READ_HAND_OUT);
     if (closedSlot.type == LANG_SLOT_BOOL && closedSlot.value.boolVal != 0) {
@@ -555,8 +586,7 @@ static SocketContext *LiveUdpHandleCtx(LangModuleApi *api, const LangSlot &slot,
     }
     return nullptr;
   }
-  SocketContext *ctx = static_cast<SocketContext *>(ctxSlot.value.ptrVal);
-  if (ctx == nullptr || ctx->handle == nullptr) {
+  if (ctx->handle == nullptr) {
     // Defensive: a detached ctx is treated as closed.
     *closed = 1;
     return nullptr;
@@ -600,10 +630,7 @@ LangSlot SocketTcpConnect(LangModuleApi *api, void *data, const LangSlot *args, 
     }
     // Success: return connection dict
     LangSlot connObj = api->NewContainer(api, LANG_CONTAINER_DICT);
-    api->Set(api, ObjSlot(connObj.value.objVal), api->MakeString(api, kCtxKey, strlen(kCtxKey)), api->MakePtr(api, ctx),
-             LANG_SET_PUT);
-    api->Set(api, ObjSlot(connObj.value.objVal), api->MakeString(api, "__finalize", strlen("__finalize")),
-             NewFn(api, SocketTcpFinalize, ctx, 0, nullptr), LANG_SET_PUT);
+    BindSocketCtx(api, connObj, ctx, SocketTcpCtxFinalize);
     return connObj;
   }
 
@@ -707,8 +734,8 @@ static void OnTcpConnectEvent(LangModuleApi *api, void *ctxVoid, int fd, uint32_
 
 // Read-ready dispatch for a parked tcpRecv. Ctx discipline: after the first
 // CancelSocketTimer/watch-close call, a concurrent plain canceller released by
-// dispatch-wait escape (tcpClose / SocketTcpFinalize on another thread) may
-// drop the container reference - the recv's park reference plus the cached
+// dispatch-wait escape (tcpClose / the connection's wrap finalize on another
+// thread) may drop the container reference - the recv's park reference plus the cached
 // langCoro cover everything this callback does past that point, and all ctx
 // field writes are staged before the cancel calls.
 static void OnTcpReadEvent(LangModuleApi *api, void *ctxVoid, int fd, uint32_t events) {
@@ -930,9 +957,8 @@ LangSlot SocketTcpSend(LangModuleApi *api, void *data, const LangSlot *args, int
     return api->MakeVoid(api);
   }
 
-  LangSlot ctxSlot =
-    api->Get(api, ObjSlot(args[0].value.objVal), api->MakeString(api, kCtxKey, strlen(kCtxKey)), LANG_READ_HAND_OUT);
-  if (ctxSlot.type != LANG_SLOT_PTR) {
+  SocketContext *ctx = UnwrapSocketCtx(api, args[0]);
+  if (ctx == nullptr) {
     // Distinguish an already-closed connection (BrokenPipeError per the
     // typed-error mapping) from an object that never was a connection (TypeError).
     LangSlot closed = api->Get(api, ObjSlot(args[0].value.objVal), api->MakeString(api, kClosedKey, strlen(kClosedKey)),
@@ -944,8 +970,7 @@ LangSlot SocketTcpSend(LangModuleApi *api, void *data, const LangSlot *args, int
     RaiseErr(api, "TypeError", "tcpSend requires a connection object (from tcpConnect)");
     return api->MakeVoid(api);
   }
-  SocketContext *ctx = static_cast<SocketContext *>(ctxSlot.value.ptrVal);
-  if (ctx == nullptr || ctx->handle == nullptr) {
+  if (ctx->handle == nullptr) {
     // Connection already closed: a send on a dead peer maps
     // to BrokenPipeError.
     RaiseErr(api, "BrokenPipeError", "tcpSend: connection is closed");
@@ -1078,12 +1103,11 @@ LangSlot SocketTcpRecv(LangModuleApi *api, void *data, const LangSlot *args, int
     return api->MakeVoid(api);
   }
 
-  LangSlot ctxSlot =
-    api->Get(api, ObjSlot(args[0].value.objVal), api->MakeString(api, kCtxKey, strlen(kCtxKey)), LANG_READ_HAND_OUT);
-  if (ctxSlot.type != LANG_SLOT_PTR) {
-    // Either a previously closed connection (tcpClose cleared __ctx__ and
-    // marked __closed__: idempotent no-op) or an object that never was a
-    // connection (plain dict, listener handle, numbers): the closed mark
+  ctx = UnwrapSocketCtx(api, args[0]);
+  if (ctx == nullptr) {
+    // Either a previously closed connection (tcpClose detached the binding
+    // and marked __closed__: idempotent no-op) or an object that never was
+    // a connection (plain dict, listener handle, numbers): the closed mark
     // separates the two shapes.
     LangSlot closed = api->Get(api, ObjSlot(args[0].value.objVal), api->MakeString(api, kClosedKey, strlen(kClosedKey)),
                                LANG_READ_HAND_OUT);
@@ -1093,9 +1117,7 @@ LangSlot SocketTcpRecv(LangModuleApi *api, void *data, const LangSlot *args, int
     RaiseErr(api, "TypeError", "tcpRecv requires a connection object (from tcpConnect or tcpAccept)");
     return api->MakeVoid(api);
   }
-
-  ctx = static_cast<SocketContext *>(ctxSlot.value.ptrVal);
-  if (ctx == nullptr || ctx->handle == nullptr) {
+  if (ctx->handle == nullptr) {
     return api->MakeString(api, "", 0);
   }
   if (ctx->kind != 0) {
@@ -1163,9 +1185,9 @@ LangSlot SocketTcpRecv(LangModuleApi *api, void *data, const LangSlot *args, int
   // NOTE: CoroBlockWithAbandon parks this recv: the
   // registration pins the frame for its whole park (fire-and-forget coros
   // parked in a recv are GC-safe) and lets tcpClose's context-keyed wake
-  // find it. Ownership is two references - the conn object's __finalize
-  // (SocketTcpFinalize) drops the container one, the park cleanup/resume
-  // branch drops this park one - so each side releases exactly once.
+  // find it. Ownership is two references - the conn object's wrap finalize
+  // drops the container one, the park cleanup/resume branch drops this park
+  // one - so each side releases exactly once.
   // CoroBlock's rejection paths (sync fallback / nested-native throw)
   // release the park reference here because no resume will ever come.
   int blocked;
@@ -1255,9 +1277,8 @@ LangSlot SocketTcpRecvBytes(LangModuleApi *api, void *data, const LangSlot *args
     return api->MakeVoid(api);
   }
 
-  LangSlot ctxSlot =
-    api->Get(api, ObjSlot(args[0].value.objVal), api->MakeString(api, kCtxKey, strlen(kCtxKey)), LANG_READ_HAND_OUT);
-  if (ctxSlot.type != LANG_SLOT_PTR) {
+  ctx = UnwrapSocketCtx(api, args[0]);
+  if (ctx == nullptr) {
     // Closed connection (idempotent no-op) or never-a-connection object
     // (TypeError), same shape distinction as tcpRecv.
     LangSlot closed = api->Get(api, ObjSlot(args[0].value.objVal), api->MakeString(api, kClosedKey, strlen(kClosedKey)),
@@ -1269,8 +1290,7 @@ LangSlot SocketTcpRecvBytes(LangModuleApi *api, void *data, const LangSlot *args
     return api->MakeVoid(api);
   }
 
-  ctx = static_cast<SocketContext *>(ctxSlot.value.ptrVal);
-  if (ctx == nullptr || ctx->handle == nullptr) {
+  if (ctx->handle == nullptr) {
     return api->MakeBytes(api, "", 0);
   }
   if (ctx->kind != 0) {
@@ -1363,12 +1383,11 @@ LangSlot SocketTcpClose(LangModuleApi *api, void *data, const LangSlot *args, in
     return api->MakeVoid(api);
   }
 
-  LangSlot ctxSlot =
-    api->Get(api, ObjSlot(args[0].value.objVal), api->MakeString(api, kCtxKey, strlen(kCtxKey)), LANG_READ_HAND_OUT);
-  if (ctxSlot.type != LANG_SLOT_PTR) {
-    // No live context: either an already-closed connection (tcpClose clears
-    // __ctx__ and sets __closed__ -- idempotent no-op) or an object
-    // that never was a connection (TypeError).
+  SocketContext *ctx = UnwrapSocketCtx(api, args[0]);
+  if (ctx == nullptr) {
+    // No live context: either an already-closed connection (tcpClose
+    // detached the binding and sets __closed__ -- idempotent no-op) or an
+    // object that never was a connection (TypeError).
     LangSlot closed = api->Get(api, ObjSlot(args[0].value.objVal), api->MakeString(api, kClosedKey, strlen(kClosedKey)),
                                LANG_READ_HAND_OUT);
     if (closed.type == LANG_SLOT_BOOL && closed.value.boolVal != 0) {
@@ -1377,7 +1396,6 @@ LangSlot SocketTcpClose(LangModuleApi *api, void *data, const LangSlot *args, in
     RaiseErr(api, "TypeError", "tcpClose requires a connection object (from tcpConnect)");
     return api->MakeVoid(api);
   }
-  SocketContext *ctx = static_cast<SocketContext *>(ctxSlot.value.ptrVal);
   if (ctx != nullptr) {
     // Cancel a pending recv timeout timer before freeing (same contract as
     // udpClose): an abandoned timer fires on its own after the free - the
@@ -1409,8 +1427,10 @@ LangSlot SocketTcpClose(LangModuleApi *api, void *data, const LangSlot *args, in
     }
     SocketContextRelease(ctx);
   }
-  api->Set(api, ObjSlot(args[0].value.objVal), api->MakeString(api, kCtxKey, strlen(kCtxKey)), api->MakeVoid(api),
-           LANG_SET_PUT);
+  // Detach the binding (no finalize: the context is already freed) and mark
+  // the container closed.
+  void *detachedCtx = nullptr;
+  api->Vm(api)->RemoveWrap(api, args[0], SocketCtxTag(), &detachedCtx);
   api->Set(api, ObjSlot(args[0].value.objVal), api->MakeString(api, kClosedKey, strlen(kClosedKey)),
            api->MakeBool(api, 1), LANG_SET_PUT);
 
@@ -1636,10 +1656,10 @@ LangSlot SocketTcpListen(LangModuleApi *api, void *data, const LangSlot *args, i
     return api->MakeVoid(api);
   }
 
-  // Wrap the listener fd in a SocketContext so udpClose(handle) can close the
-  // + close + free it uniformly, and so the returned container's __finalize
-  // has a single payload to tear down (udpClose dereferences the __ctx__ attr
-  // of the container as a SocketContext*).
+  // Wrap the listener fd in a SocketContext so udpClose(handle) can close
+  // + free it uniformly, and so the returned container carries the ctx as
+  // its wrapped native data (udpClose unwraps the binding as a
+  // SocketContext*).
   SocketContext *ctx = SocketContextNew();
   ctx->langCoro = nullptr;
   ctx->langApi = api;
@@ -1665,8 +1685,7 @@ LangSlot SocketTcpListen(LangModuleApi *api, void *data, const LangSlot *args, i
   // either by an explicit udpClose or by the namespace __finalize sweep at VM
   // shutdown - a listener held to exit no longer leaks its ctx and fd.
   LangSlot handleObj = api->NewContainer(api, LANG_CONTAINER_DICT);
-  api->Set(api, ObjSlot(handleObj.value.objVal), api->MakeString(api, kCtxKey, strlen(kCtxKey)), api->MakePtr(api, ctx),
-           LANG_SET_PUT);
+  BindSocketCtx(api, handleObj, ctx, nullptr);
   RegisterListenerContainer(api, handleObj);
   return handleObj;
 }
@@ -1674,7 +1693,7 @@ LangSlot SocketTcpListen(LangModuleApi *api, void *data, const LangSlot *args, i
 // ========== TCP Accept (manual listener) ==========
 
 // Build the connection container for an accepted fd (the same shape
-// tcpConnect returns: __ctx__ SocketContext + __finalize teardown).
+// tcpConnect returns: a wrapped SocketContext with a finalize binding).
 static LangSlot MakeConnObject(LangModuleApi *api, int fd) {
   SocketContext *conn = SocketContextNew();
   conn->langCoro = nullptr;
@@ -1684,10 +1703,7 @@ static LangSlot MakeConnObject(LangModuleApi *api, int fd) {
   conn->handle = reinterpret_cast<void *>(static_cast<intptr_t>(fd));
   conn->kind = 0;
   LangSlot connObj = api->NewContainer(api, LANG_CONTAINER_DICT);
-  api->Set(api, ObjSlot(connObj.value.objVal), api->MakeString(api, kCtxKey, strlen(kCtxKey)), api->MakePtr(api, conn),
-           LANG_SET_PUT);
-  api->Set(api, ObjSlot(connObj.value.objVal), api->MakeString(api, "__finalize", strlen("__finalize")),
-           NewFn(api, SocketTcpFinalize, conn, 0, nullptr), LANG_SET_PUT);
+  BindSocketCtx(api, connObj, conn, SocketTcpCtxFinalize);
   return connObj;
 }
 
@@ -1977,16 +1993,14 @@ LangSlot SocketUdpBind(LangModuleApi *api, void *data, const LangSlot *args, int
   // No persistent watch here: udpRecvFrom watches the fd for the duration of
   // each call (same on-demand pattern as tcpRecv), so datagrams that arrive
   // between calls stay buffered in the socket.
-  // Return a GC-tracked container object (not a bare ptr): __finalize
-  // (SocketUdpFinalize) unwatch/closes the fd and frees the ctx when the
-  // handle is still alive at VM shutdown or is collected after its last
-  // reference is dropped, so a handle held to exit without udpClose no longer
-  // leaks. udpSendTo/udpRecvFrom/udpClose dereference the same __ctx__ attr.
+  // Return a GC-tracked container object (not a bare ptr): the wrapped
+  // context's finalize (SocketUdpCtxFinalize) unwatch/closes the fd and
+  // frees the ctx when the handle is still alive at VM shutdown or is
+  // collected after its last reference is dropped, so a handle held to exit
+  // without udpClose no longer leaks. udpSendTo/udpRecvFrom/udpClose unwrap
+  // the same binding.
   LangSlot handleObj = api->NewContainer(api, LANG_CONTAINER_DICT);
-  api->Set(api, ObjSlot(handleObj.value.objVal), api->MakeString(api, kCtxKey, strlen(kCtxKey)), api->MakePtr(api, ctx),
-           LANG_SET_PUT);
-  api->Set(api, ObjSlot(handleObj.value.objVal), api->MakeString(api, "__finalize", strlen("__finalize")),
-           NewFn(api, SocketUdpFinalize, ctx, 0, nullptr), LANG_SET_PUT);
+  BindSocketCtx(api, handleObj, ctx, SocketUdpCtxFinalize);
   return handleObj;
 }
 
@@ -2172,8 +2186,8 @@ LangSlot SocketUdpRecvfrom(LangModuleApi *api, void *data, const LangSlot *args,
   // NOTE: CoroBlockWithAbandon parks this recvfrom:
   // the registration pins the frame for its whole park and lets udpClose's
   // context-keyed wake find it (see the tcpRecv park path). Ownership is two
-  // references - the handle container's __finalize (SocketUdpFinalize) drops
-  // the container one, the park cleanup/resume branch drops this park one.
+  // references - the handle container's wrap finalize drops the container
+  // one, the park cleanup/resume branch drops this park one.
   // CoroBlock's rejection paths (sync fallback / nested-native throw)
   // release the park reference here because no resume will ever come.
   int blocked;
@@ -2205,7 +2219,7 @@ LangSlot SocketUdpClose(LangModuleApi *api, void *data, const LangSlot *args, in
   SocketContext *ctx = LiveUdpHandleCtx(api, args[0], &closed);
   if (ctx == nullptr) {
     if (closed) {
-      // Already closed (a previous udpClose cleared __ctx__): idempotent
+      // Already closed (a previous udpClose detached the binding): idempotent
       // no-op - the container keeps the __closed__ marker.
       return api->MakeVoid(api);
     }
@@ -2243,8 +2257,10 @@ LangSlot SocketUdpClose(LangModuleApi *api, void *data, const LangSlot *args, in
   }
 
   SocketContextRelease(ctx);
-  api->Set(api, ObjSlot(args[0].value.objVal), api->MakeString(api, kCtxKey, strlen(kCtxKey)), api->MakeVoid(api),
-           LANG_SET_PUT);
+  // Detach the binding (no finalize: the context is already freed) and mark
+  // the container closed.
+  void *detachedCtx = nullptr;
+  api->Vm(api)->RemoveWrap(api, args[0], SocketCtxTag(), &detachedCtx);
   api->Set(api, ObjSlot(args[0].value.objVal), api->MakeString(api, kClosedKey, strlen(kClosedKey)),
            api->MakeBool(api, 1), LANG_SET_PUT);
   // Listeners are additionally rooted in the namespace registry; drop them

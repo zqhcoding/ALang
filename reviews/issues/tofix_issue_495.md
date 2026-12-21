@@ -241,3 +241,33 @@ native_module 27/27×4 轮（含新增 `test_api_probe_scope_retain`：作用域
 gc/json/http/fs/array/re/os 聚焦套件仅上游 RED 守卫红。`Spawn` 完成回调的投递纪律
 （不得从完成线程直接 `Call`——外来线程 quorum 等待与停泊主协程互等；用
 `CoroUnblock` 恢复停泊调用方）已入 SPEC §22.8 与探针。
+
+## 修复记录（macOS arm64，2026-12-21，原生数据段）
+
+实施顺序第 8 项：原生数据 `Wrap` / `Unwrap` / `RemoveWrap`，模块不再用属性存放原生指针。
+
+1. **接口**（`lang/api/lang_module.h`）：`LangVmApi` 末尾追加三个入口（9 → 12）；新增 `LangWrapOpts`
+   （`structSize` 前缀，`data` / `tag` / `hint` / 保留 `flags` / `finalize`）与 `LangWrapInfo`（`data` / `hint`）。
+   绑定以「对象加类型标记」为键，一个对象可按不同标记绑定多份数据；核心表未动，接口版本号保持 1。
+   头文件新增内联辅助 `LangTableReady`（领域表 `structSize` 就绪检查）。
+2. **VM**（`module_api.cc` / `gc_destroy.cc` / `gc_collector.h` / `gc_types.h` / `gc_registry.cc`）：绑定表以
+   （对象头，标记）为键（进程级 + 互斥）；`GcHeader::sweepGrace` 第 14 位 `kNativeWrapFlag` 作快速跳过位，
+   `FreeObject` 随其他存活标记一并清除。终结回调统一在 `CallFinalizer` 派发——引用计数归零路径
+   （`FinalizeOrDefer` 内联与延迟）、清扫路径（`DeferSweepFinalize`）与进程退出（`ReleaseAll`）全部到达；
+   每次派发即摘除绑定，跨路径恰好一次。模块属性锁持有期间不内联运行，与原生 `__finalize` 同规则延迟到
+   终结队列排空。派发以 `CloneApiForThread` 取本线程克隆、`GcGuard` 防重入清扫、异常吞并记 `[FATAL]`
+   （与 `RunNativeFinalizer` 同纪律）。
+3. **迁移**：socket（连接/UDP 句柄的 `__ctx__` + `__finalize` 改为带终结回调的绑定；tcpListen 听监容器改为
+   无终结回调的绑定；close 路径 `RemoveWrap` 取回指针自行释放；`__closed__` 标记保留）、array（`__ctx` 改绑定，
+   `finalize` 传空保持现行生命周期语义——NdArray 无共享；收集后疑似无释放，另案核实）、pty
+   （`__writeCtx`/`__readCtx` 改停泊期间绑定、完成时摘除，写与读各一个标记）、os/pty Windows 适配
+   （HANDLE 属性改按名字哈希标记的绑定，重设即替换）、fs（删除一段未使用的指针槽构造死代码）。
+   socket/array/pty/os 四个模块初始化补 `LangTableReady(api->Vm(api), sizeof(LangVmApi))` 检查。
+4. **守卫**：`tests/native_module/test_api_probe_native_wrap.al`（往返、重复绑定拒、异标记拒、多标记共存、
+   `RemoveWrap` 不触发 finalize、收集时恰好一次、`flags`/`structSize` 校验、字典形态容器绑定）+
+   `api_probe_mod` 新增 11 个探针；`structSizesMatch` 自动覆盖新表长度。
+5. **SPEC**：§22 中英文新增「原生数据」段与领域表行，`LangVmApi` 条目数 9 → 12；§17.1.2 补 Wrap 终结形态。
+6. **验证**：`bash tests/run.sh --only socket,array,pty,os,http,native_module --spec --fresh` 四轮
+   203 用例，唯一红为 #536 既档 expected-red 守卫（test_array_transpose_snapshot_chain.al，快照/视图语义
+   待裁定），其余全绿；wrap 守卫与接口契约探针直跑 PASS。迁移前按代码阅读怀疑字典形态容器上的
+   `__finalize` 不被派发（回收器只查对象属性表）；迁移后终结以对象为键，该疑点对 socket 句柄不再适用。
