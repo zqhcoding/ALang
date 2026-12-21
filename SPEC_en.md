@@ -14386,9 +14386,13 @@ assert(signal.waitSignal("SIGHUP", 0) == false)
 |---|---|---|
 | `codec.decode(b, name)` | `(bytes, str) -> str` | decodes the byte sequence per the `name` encoding into a string; invalid sequences take replacement semantics. The result is length-carried — an embedded U+0000 survives intact and `len` reports the true byte length — and round-trips losslessly through the bytes-safe `encode` |
 | `codec.encode(s, name)` | `(str, str) -> bytes` | encodes the string into the `name` encoding's byte sequence; unmappable codepoints take replacement semantics |
-| `codec.names()` | `() -> list[str]` | the supported encoding names: `["utf-8", "utf-16le", "utf-16be", "latin-1", "gb18030"]` |
+| `codec.names()` | `() -> list[str]` | the supported encoding names: `["utf-8", "utf-16le", "utf-16be", "latin-1", "gb18030", "base64", "hex"]` |
+| `codec.encode(name, b)` | `(str, bytes) -> str` | for `name` `base64` or `hex`: encodes the bytes as text |
+| `codec.decode(name, s)` | `(str, str) -> bytes` | for `name` `base64` or `hex`: decodes the text into bytes; invalid input raises `ValueError` with the position in its message |
 
-Replacement semantics (the only error policy; there is no strict mode; callers needing strict validation should probe validity with `bytes.decode("utf-8", "strict")` first):
+base64 and hex are byte encodings rather than character sets, and their argument order is the reverse of a character-set conversion: the name comes first, `encode` takes `bytes` and returns text, and `decode` takes text and returns `bytes`. base64 uses the standard alphabet with `=` padding and skips whitespace while decoding; any other malformed input raises `ValueError`. hex is written in lower case and decodes either letter case.
+
+Replacement semantics are the only error policy of character-set transcoding (there is no strict mode; callers needing strict validation should probe validity with `bytes.decode("utf-8", "strict")` first):
 
 - Decoding: each byte position that cannot form a valid sequence yields one U+FFFD (on the UTF-8 side, byte-identical to `bytes.decode`'s replace behavior).
 - Encoding: unmappable codepoints encode as the U+FFFD counterpart form under UTF-16/GB18030; latin-1 has no U+FFFD form and encodes them as `'?'` (0x3F).

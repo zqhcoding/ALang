@@ -14566,9 +14566,13 @@ assert(signal.waitSignal("SIGHUP", 0) == false)
 |---|---|---|
 | `codec.decode(b, name)` | `(bytes, str) -> str` | 将字节序列按 `name` 编码解码为字符串；无效序列按替换语义处理。结果字符串按长度承载，内嵌 U+0000 完整保留（`len` 为真实字节长度），与字节安全的 `encode` 构成无损往返 |
 | `codec.encode(s, name)` | `(str, str) -> bytes` | 将字符串编码为 `name` 编码的字节序列；不可映射码位按替换语义处理 |
-| `codec.names()` | `() -> list[str]` | 支持的编码名列表：`["utf-8", "utf-16le", "utf-16be", "latin-1", "gb18030"]` |
+| `codec.names()` | `() -> list[str]` | 支持的编码名列表：`["utf-8", "utf-16le", "utf-16be", "latin-1", "gb18030", "base64", "hex"]` |
+| `codec.encode(name, b)` | `(str, bytes) -> str` | `name` 为 `base64` 或 `hex` 时使用：把字节序列编码为文本 |
+| `codec.decode(name, s)` | `(str, str) -> bytes` | `name` 为 `base64` 或 `hex` 时使用：把文本解码为字节序列；输入不合法时抛出 `ValueError`，消息给出出错的位置 |
 
-替换（replace）语义是唯一的错误策略，没有 strict 模式；需要严格校验的调用方先用 `bytes.decode("utf-8", "strict")` 探测有效性：
+base64 和 hex 是字节编码而不是字符集，参数顺序与字符集转码相反：名字在前，`encode` 接受 `bytes` 并返回文本，`decode` 接受文本并返回 `bytes`。base64 使用标准字母表和 `=` 填充，解码时忽略空白字符，其余不符合规范的输入抛出 `ValueError`；hex 输出小写，解码时大小写均可。
+
+替换（replace）语义是字符集转码唯一的错误策略，没有 strict 模式；需要严格校验的调用方先用 `bytes.decode("utf-8", "strict")` 探测有效性：
 
 - 解码：无法构成合法序列的字节位置各产生一个 U+FFFD（UTF-8 侧与 `bytes.decode` 的 replace 行为逐字节一致）。
 - 编码：不可映射的码位在 UTF-16/GB18030 下编码为 U+FFFD 的对应形式；latin-1 没有 U+FFFD 的对应形式，编码为 `'?'`（0x3F）。

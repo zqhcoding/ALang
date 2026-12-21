@@ -1,6 +1,7 @@
 #include "codec_adapter.h"
 #include "gb18030_tables.h"
 
+#include <cctype>
 #include <cstdint>
 #include <string>
 
@@ -395,14 +396,190 @@ void EncodeGb18030(const std::string &utf8, std::string &out) {
 
 bool KnownName(const std::string &name) {
   return name == "utf-8" || name == "utf8" || name == "utf-16le" || name == "utf-16be" || name == "latin-1" ||
-         name == "gb18030";
+         name == "gb18030" || name == "base64" || name == "hex";
+}
+
+// base64 and hex are byte encodings rather than character sets: their
+// argument order puts the name first, because encode takes bytes and decode
+// takes text, the opposite of a character-set conversion.
+bool IsByteEncoding(const std::string &name) { return name == "base64" || name == "hex"; }
+
+std::string EncodeBase64(const std::string &raw) {
+  static const char *kAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  std::string out;
+  out.reserve((raw.size() + 2) / 3 * 4);
+  size_t i = 0;
+  while (i + 3 <= raw.size()) {
+    const uint32_t triple = (static_cast<unsigned char>(raw[i]) << 16) | (static_cast<unsigned char>(raw[i + 1]) << 8) |
+                            static_cast<unsigned char>(raw[i + 2]);
+    out += kAlphabet[(triple >> 18) & 0x3F];
+    out += kAlphabet[(triple >> 12) & 0x3F];
+    out += kAlphabet[(triple >> 6) & 0x3F];
+    out += kAlphabet[triple & 0x3F];
+    i += 3;
+  }
+  const size_t rest = raw.size() - i;
+  if (rest == 1) {
+    const uint32_t triple = static_cast<unsigned char>(raw[i]) << 16;
+    out += kAlphabet[(triple >> 18) & 0x3F];
+    out += kAlphabet[(triple >> 12) & 0x3F];
+    out += "==";
+  } else if (rest == 2) {
+    const uint32_t triple = (static_cast<unsigned char>(raw[i]) << 16) | (static_cast<unsigned char>(raw[i + 1]) << 8);
+    out += kAlphabet[(triple >> 18) & 0x3F];
+    out += kAlphabet[(triple >> 12) & 0x3F];
+    out += kAlphabet[(triple >> 6) & 0x3F];
+    out += '=';
+  }
+  return out;
+}
+
+int Base64Value(char c) {
+  if (c >= 'A' && c <= 'Z') {
+    return c - 'A';
+  }
+  if (c >= 'a' && c <= 'z') {
+    return c - 'a' + 26;
+  }
+  if (c >= '0' && c <= '9') {
+    return c - '0' + 52;
+  }
+  if (c == '+') {
+    return 62;
+  }
+  if (c == '/') {
+    return 63;
+  }
+  return -1;
+}
+
+// Strict decoding: whitespace is skipped, every other character outside the
+// alphabet is an error, and the padding must complete the last group.
+bool DecodeBase64(const std::string &text, std::string &out, size_t &errorPos) {
+  out.clear();
+  uint32_t group = 0;
+  int digits = 0;
+  int padding = 0;
+  for (size_t i = 0; i < text.size(); i++) {
+    const char c = text[i];
+    if (isspace(static_cast<unsigned char>(c))) {
+      continue;
+    }
+    if (c == '=') {
+      padding++;
+      if (padding > 2 || digits < 2) {
+        errorPos = i;
+        return false;
+      }
+      continue;
+    }
+    if (padding > 0) {
+      errorPos = i;
+      return false;
+    }
+    const int value = Base64Value(c);
+    if (value < 0) {
+      errorPos = i;
+      return false;
+    }
+    group = (group << 6) | static_cast<uint32_t>(value);
+    digits++;
+    if (digits == 4) {
+      out += static_cast<char>((group >> 16) & 0xFF);
+      out += static_cast<char>((group >> 8) & 0xFF);
+      out += static_cast<char>(group & 0xFF);
+      group = 0;
+      digits = 0;
+    }
+  }
+  if (digits == 1) {
+    errorPos = text.size();
+    return false;
+  }
+  if (digits == 2) {
+    if (padding != 2) {
+      errorPos = text.size();
+      return false;
+    }
+    out += static_cast<char>((group >> 4) & 0xFF);
+  } else if (digits == 3) {
+    if (padding != 1) {
+      errorPos = text.size();
+      return false;
+    }
+    out += static_cast<char>((group >> 10) & 0xFF);
+    out += static_cast<char>((group >> 2) & 0xFF);
+  }
+  return true;
+}
+
+std::string EncodeHex(const std::string &raw) {
+  static const char *kHex = "0123456789abcdef";
+  std::string out;
+  out.reserve(raw.size() * 2);
+  for (unsigned char c : raw) {
+    out += kHex[c >> 4];
+    out += kHex[c & 0x0F];
+  }
+  return out;
+}
+
+int HexValue(char c) {
+  if (c >= '0' && c <= '9') {
+    return c - '0';
+  }
+  if (c >= 'a' && c <= 'f') {
+    return c - 'a' + 10;
+  }
+  if (c >= 'A' && c <= 'F') {
+    return c - 'A' + 10;
+  }
+  return -1;
+}
+
+bool DecodeHex(const std::string &text, std::string &out, size_t &errorPos) {
+  out.clear();
+  if (text.size() % 2 != 0) {
+    errorPos = text.size();
+    return false;
+  }
+  for (size_t i = 0; i < text.size(); i += 2) {
+    const int hi = HexValue(text[i]);
+    if (hi < 0) {
+      errorPos = i;
+      return false;
+    }
+    const int lo = HexValue(text[i + 1]);
+    if (lo < 0) {
+      errorPos = i + 1;
+      return false;
+    }
+    out += static_cast<char>((hi << 4) | lo);
+  }
+  return true;
 }
 
 }  // namespace
 
 LangSlot CodecDecode(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
+  // Byte encodings: codec.decode(name, text) -> bytes.
+  if (argc >= 2 && args[0].type == LANG_SLOT_STRING && args[1].type == LANG_SLOT_STRING) {
+    const std::string name(args[0].value.strVal, LangSlotStrLen(&args[0]));
+    if (IsByteEncoding(name)) {
+      const std::string text(args[1].value.strVal, LangSlotStrLen(&args[1]));
+      std::string out;
+      size_t errorPos = 0;
+      const bool ok = name == "base64" ? DecodeBase64(text, out, errorPos) : DecodeHex(text, out, errorPos);
+      if (!ok) {
+        RaiseErr(api, "ValueError",
+                 ("codec: invalid " + name + " input at position " + std::to_string(errorPos)).c_str());
+        return api->MakeVoid(api);
+      }
+      return api->MakeBytes(api, out.data(), out.size());
+    }
+  }
   if (argc < 2 || args[0].type != LANG_SLOT_BYTES || args[1].type != LANG_SLOT_STRING) {
-    RaiseErr(api, "TypeError", "codec.decode requires (bytes, str)");
+    RaiseErr(api, "TypeError", "codec.decode requires (bytes, str), or a byte encoding name and text");
     return api->MakeVoid(api);
   }
   const auto *buf = static_cast<const LangBytesBuffer *>(args[0].value.ptrVal);
@@ -433,8 +610,20 @@ LangSlot CodecDecode(LangModuleApi *api, void *data, const LangSlot *args, int a
 }
 
 LangSlot CodecEncode(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
+  // Byte encodings: codec.encode(name, bytes) -> text.
+  if (argc >= 2 && args[0].type == LANG_SLOT_STRING && args[1].type == LANG_SLOT_BYTES) {
+    const std::string name(args[0].value.strVal, LangSlotStrLen(&args[0]));
+    if (!IsByteEncoding(name)) {
+      RaiseErr(api, "TypeError", "codec.encode: a character-set name takes (str, str)");
+      return api->MakeVoid(api);
+    }
+    const auto *buf = static_cast<const LangBytesBuffer *>(args[1].value.ptrVal);
+    const std::string raw(buf->data, buf->len);
+    const std::string out = name == "base64" ? EncodeBase64(raw) : EncodeHex(raw);
+    return api->MakeString(api, out.data(), out.size());
+  }
   if (argc < 2 || args[0].type != LANG_SLOT_STRING || args[1].type != LANG_SLOT_STRING) {
-    RaiseErr(api, "TypeError", "codec.encode requires (str, str)");
+    RaiseErr(api, "TypeError", "codec.encode requires (str, str), or a byte encoding name and bytes");
     return api->MakeVoid(api);
   }
   std::string name(args[1].value.strVal, LangSlotStrLen(&args[1]));
@@ -502,7 +691,7 @@ LangSlot CodecNames(LangModuleApi *api, void *data, const LangSlot *args, int ar
     return api->MakeVoid(api);
   }
   LangSlot list = api->NewContainer(api, LANG_CONTAINER_LIST);
-  const char *names[] = {"utf-8", "utf-16le", "utf-16be", "latin-1", "gb18030"};
+  const char *names[] = {"utf-8", "utf-16le", "utf-16be", "latin-1", "gb18030", "base64", "hex"};
   for (const char *n : names) {
     api->Set(api, list, api->MakeVoid(api), MkStr(api, n), LANG_SET_APPEND);
   }

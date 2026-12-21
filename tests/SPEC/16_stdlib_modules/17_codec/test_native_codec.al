@@ -8,9 +8,10 @@ import fs
 
 # -- names() --------------------------------------------------------
 ns = codec.names()
-assert(ns.len == 5 && ns[0] == "utf-8" && ns[1] == "utf-16le" &&
-    ns[2] == "utf-16be" && ns[3] == "latin-1" && ns[4] == "gb18030",
-    "names() must list the five documented encodings")
+assert(ns.len == 7 && ns[0] == "utf-8" && ns[1] == "utf-16le" &&
+    ns[2] == "utf-16be" && ns[3] == "latin-1" && ns[4] == "gb18030" &&
+    ns[5] == "base64" && ns[6] == "hex",
+    "names() must list the seven documented encodings")
 
 # -- gb18030 shortest-form encoding (ASCII -> euro -> 2-byte -> 4-byte) ------
 assert(codec.encode("abc", "gb18030").hex() == "616263", "ASCII single bytes")

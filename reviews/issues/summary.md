@@ -1214,7 +1214,7 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
 | 471 | 中 | non-issue（按设计维持）——裸 yield 让出与 `yield expr` 生成器为 §14.9 明文 ALang 语法设计 |
 | 472 | 中 | non-issue（按设计维持）——异常展开释放/正常返回持有为 §14.13.1 明文契约，改任一对称形态都破坏现行契约 |
 | 473 | 低 | resolved（2026-12-21 开发方按甄别结论实现，提交 `e320105f8`，守卫直跑通过）——math.isInf/isNaN/isFinite、os.isAtty 别名 + sys.coroId/tid 载 SPEC + strftime 入全小写例外；push/append、ops.*、fstr 不动 |
-| 474 | 低 | open（2026-12-20 甄别：采纳）——本轮实施 strptime/mkTime、digest、codec base64/hex、uuid、random；语法类缺口现有写法可满足不做；测试框架等登记待排期 |
+| 474 | 低 | tofix（2026-12-21 开发方实现标准库五项，待审计方验收，见 reviews/issues/tofix_issue_474.md）——本轮实施 strptime/mkTime、digest、codec base64/hex、uuid、random；语法类缺口现有写法可满足不做；测试框架等登记待排期 |
 | 475 | 中 | open（2026-12-20 进展盘点）：reload 追加的旧代码不回收（约 200 KB/次，SPEC 15.2 钉定限制）——按代回收的两个前置（无引用判定需逐引用面存活扫描含 JIT trace 失效回调；下标复用破坏按 code 下标键控的映射需句柄化/重映射推广）维持 open 为设计项；安全子集（回滚代释放）经评估因同样依赖下标复用机制暂无独立收益，随本单排期（见发现单进展节） |
 | 476 | 中 |tofix（2026-12-19 审计方验收不通过：孤儿值派发给普通 recv 后被取消即销毁，见 issue_525_orphan_plain_recv_cancel_loss_20261219.md）：通道改为按送达序号维护孤儿队列，`recv`/`tryRecv`/`channelSelect`/`len` 在缓冲区之前先取孤儿队列，close 后仍可接收；守卫 `tests/coroutine/test_co_channel_select_orphan_order.al` 含确定性孤儿工厂与统计多读者两段，三种调度模式通过；发现单的 ASan 单 worker 压力复验待审计方执行；阻塞子单 #525 已于 2026-12-19 修复（`ChannelDetachParked` 的 recv 分支按送达序号回填孤儿队列，见 reviews/issues/tofix_issue_525.md），本单待随子单重新送验 |
 | 477 | 中 |resolved（2026-12-19 审计方验收通过）：`sysmonActive_` 与 `mainCoro_` 改为原子成员（VM 对象在 main 栈上，故 TSan 报"stack of main thread"），切片路径一次原子读出 mainCoro_；TSan 下发现单三张用例各 10 次与 `--only coroutine` 的验收待审计方执行 |

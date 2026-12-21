@@ -7,9 +7,10 @@ import codec
 
 # -- 1. names() -----------------------------------------------------------------
 ns = codec.names()
-assert(ns.len == 5 && ns[0] == "utf-8" && ns[1] == "utf-16le" &&
-    ns[2] == "utf-16be" && ns[3] == "latin-1" && ns[4] == "gb18030",
-    "names() lists the supported encodings in order")
+assert(ns.len == 7 && ns[0] == "utf-8" && ns[1] == "utf-16le" &&
+    ns[2] == "utf-16be" && ns[3] == "latin-1" && ns[4] == "gb18030" &&
+    ns[5] == "base64" && ns[6] == "hex",
+    "names() lists the supported encodings in order, byte encodings last")
 
 # -- 2. type errors ----------------------------------------------------------------
 threw = ""
