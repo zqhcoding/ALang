@@ -543,6 +543,14 @@ class Compiler {
   // entityName: the object/module name (e.g., "status" or "obj")
   // memberName: the attribute/method name (e.g., "_running" or "_helper")
   bool IsPrivateAccess(const std::string &entityName, const std::string &memberName, std::string &errorMsg);
+  // True unless the receiver names a parameter annotated with a class the
+  // compiling method provably does not belong to. An unannotated receiver has
+  // no static class and the runtime check decides; an annotated one is
+  // compatible when it is the method's own class or derives from it.
+  bool ReceiverAllowsPrivateAccess(const std::string &entityName);
+  // True when the class chain that starts at `className` is known to contain
+  // `target`; an unresolvable name anywhere in the chain answers true.
+  bool ClassNameChainContains(const std::string &className, const std::string &target, int depth);
   InstType StoreInst() { return UseDictAccess() ? Inst_StoreName : Inst_StoreLocal; }
 
  private:

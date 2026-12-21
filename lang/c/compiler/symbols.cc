@@ -65,14 +65,55 @@ bool Compiler::IsPrivateAccess(const std::string &entityName, const std::string 
     return false;
   }
 
-  // Check class/object-level private: entityName is NOT this/self
+  // Class/object-level private: entityName is NOT this/self
   if (entityName != "this" && entityName != "self") {
+    if (ReceiverAllowsPrivateAccess(entityName)) {
+      return false;
+    }
     errorMsg = "cannot access private member '" + memberName + "'";
     return true;
   }
 
   // this._attr inside a method - allowed
   return false;
+}
+
+bool Compiler::ClassNameChainContains(const std::string &className, const std::string &target, int depth) {
+  if (className == target) {
+    return true;
+  }
+  if (depth >= 16) {
+    return true;  // A malformed chain is the runtime's concern, not a compile error.
+  }
+  for (const auto &code : codes_) {
+    if (code.type != CodeClass || code.name != className) {
+      continue;
+    }
+    for (const auto &baseName : code.baseClassNames) {
+      if (ClassNameChainContains(baseName, target, depth + 1)) {
+        return true;
+      }
+    }
+    return false;
+  }
+  return true;  // Not defined in this compilation unit: the relation is unknown here.
+}
+
+bool Compiler::ReceiverAllowsPrivateAccess(const std::string &entityName) {
+  const Code &cur = CurrentCode();
+  if (cur.parentClassCodeIndex == 0 || cur.parentClassCodeIndex >= codes_.size()) {
+    return false;  // Outside a class method nothing but this/self reaches a private member.
+  }
+  for (size_t i = 0; i < cur.argNames.size() && i < cur.argClassTypes.size(); ++i) {
+    if (cur.argNames[i] != entityName) {
+      continue;
+    }
+    if (cur.argClassTypes[i].empty()) {
+      return true;  // No class annotation: no static class to check against.
+    }
+    return ClassNameChainContains(cur.argClassTypes[i], codes_[cur.parentClassCodeIndex].name, 0);
+  }
+  return true;  // Not an annotated parameter (a local, a call result, ...).
 }
 
 ssize_t Compiler::FindSymbolIndex(const std::string &name) {

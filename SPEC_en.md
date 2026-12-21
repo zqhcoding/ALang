@@ -3806,8 +3806,9 @@ acc.SetId(42)
 Rules:
 - Class-level private: attributes and methods starting with `_` (including `__`) are accessible only inside class methods
 - Inside a class method, `_attr` is accessible directly (no `this` prefix) or as `this._attr`
-- The access check accepts only `this`/`self` (or the implicit bare name) as the receiver: even inside a method of the same class, accessing the member through another instance (e.g. `other._balance`) is a compile error
-- `obj._attr` and `obj._method()` from outside are compile errors
+- Same-class instances: inside a method of a class, the private members of another instance of the same class are reachable (e.g. `other._balance`, for reading, assignment and method calls). "The same class" means the receiver's class chain contains the class the running method belongs to: a base-class method may reach the private members of a subclass instance, while a subclass method reaching a base-class instance is a runtime error that raises `AttributeError`
+- Compile-time rule: a receiver spelled `this`/`self` (or the implicit bare name) is accepted. A receiver with no static type information (an unannotated variable, a call result, ...) is accepted too and the runtime check decides. A parameter annotated with a class that provably is neither the current class nor derived from it is a compile error
+- `obj._attr` and `obj._method()` from outside every class (module top-level code, a function that belongs to no class) are compile errors; through reflection (`hasattr`, `getattr`, `dir`, ...) private members stay hidden from outside the class
 - `_`-prefixed identifiers still follow the naming rules; they only carry access restrictions
 
 ### 7.11 Native Classes

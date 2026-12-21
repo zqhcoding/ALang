@@ -57,6 +57,7 @@
 #endif
 #include <functional>
 #include <numeric>
+#include <set>
 #include <string_view>
 #include <unordered_map>
 #include <unordered_set>
@@ -1346,9 +1347,30 @@ void VM::SyncModuleAttr(const std::string &name, const Slot &slot) {
   E().frame_->moduleObject->attrs.Insert(nameId, slot);
 }
 
-// True when the current frame owns the target object: same module namespace
-// or the method receiver itself (this). Mirrors the allow-list of the
-// attribute instructions so reflection builtins agree on privacy.
+// True when `classCodeIndex` or one of its base classes is `target`. The same
+// bounded breadth-first walk the parameter class check uses.
+static bool ClassChainContains(const StableVector<Code> &codes, size_t classCodeIndex, size_t target) {
+  std::vector<size_t> toVisit{classCodeIndex};
+  std::set<size_t> visited;
+  for (size_t qi = 0; qi < toVisit.size() && qi < 64; ++qi) {
+    const size_t cur = toVisit[qi];
+    if (cur >= codes.size() || !visited.insert(cur).second) {
+      continue;
+    }
+    if (cur == target) {
+      return true;
+    }
+    for (size_t baseIdx : codes[cur].baseClassCodeIndexes) {
+      toVisit.push_back(baseIdx);
+    }
+  }
+  return false;
+}
+
+// True when the current frame owns the target object: same module namespace,
+// the method receiver itself (this), or an instance of the class the running
+// method belongs to. Mirrors the allow-list of the attribute instructions so
+// reflection builtins agree on privacy.
 bool VM::IsInternalObjectAccess(Object *obj) {
   if (obj == nullptr) {
     return false;
@@ -1356,10 +1378,22 @@ bool VM::IsInternalObjectAccess(Object *obj) {
   if (E().frame_->moduleObject == obj) {
     return true;  // Same module, internal access allowed
   }
-  if (!LocalVars().empty() && LocalVars()[0].Type() == SlotObject) {
-    Object *thisObj = static_cast<Object *>(LocalVars()[0].GetPtr());
-    if (thisObj == obj) {
-      return true;  // Same object (this._attr), internal access allowed
+  // Slot 0 is the receiver only in a class method; in a plain function it is
+  // the first parameter, which owns nothing.
+  const size_t methodClass = codes_[E().frame_->code].parentClassCodeIndex;
+  if (methodClass > 0 && methodClass < codes_.size()) {
+    if (!LocalVars().empty() && LocalVars()[0].Type() == SlotObject) {
+      Object *thisObj = static_cast<Object *>(LocalVars()[0].GetPtr());
+      if (thisObj == obj) {
+        return true;  // Same object (this._attr), internal access allowed
+      }
+    }
+    // A method may reach the private members of any instance whose class chain
+    // contains the method's own class: sibling instances of the same class from
+    // its methods, and subclass instances from a base-class method. A
+    // base-class instance reached from a subclass method is not on that chain.
+    if (obj->classCodeIndex < codes_.size()) {
+      return ClassChainContains(codes_, obj->classCodeIndex, methodClass);
     }
   }
   return false;
