@@ -24,15 +24,28 @@
 #include <windows.h>
 #include <ws2tcpip.h>
 #include <io.h>
+#include <timeapi.h>
 #pragma comment(lib, "ws2_32.lib")
+#pragma comment(lib, "winmm.lib")
 #ifndef STDIN_FILENO
 #define STDIN_FILENO 0
 #endif
+
+// The Windows scheduler's default tick is ~15.6ms and every blocking wait
+// (WSAPoll timeouts included) rounds to it, so sub-16ms event-loop timers
+// fire one to two ticks late. Raise the resolution to 1ms for the loop's
+// lifetime - the same trade Chrome and ffmpeg make - and let the OS restore
+// it when the guard unwinds (timeBeginPeriod nests by process-wide count).
+struct TimerResolutionGuard {
+  TimerResolutionGuard() { timeBeginPeriod(1); }
+  ~TimerResolutionGuard() { timeEndPeriod(1); }
+  TimerResolutionGuard(const TimerResolutionGuard &) = delete;
+  TimerResolutionGuard &operator=(const TimerResolutionGuard &) = delete;
+};
 #ifndef STDERR_FILENO
 #define STDERR_FILENO 2
 #endif
 #endif
-
 #include <atomic>
 #include <vector>
 #include <list>
@@ -829,6 +842,11 @@ void RunEventLoop(EventLoop *loop) {
   if (loop == nullptr) {
     return;
   }
+#ifdef _WIN32
+  // Covers every exit path of the loop; the OS reference-counts the raised
+  // resolution across nested RunEventLoop calls.
+  TimerResolutionGuard timerResolutionGuard;
+#endif
   loop->running.store(true);
   loop->stopped.store(false);
   size_t initialWatchers = 0;

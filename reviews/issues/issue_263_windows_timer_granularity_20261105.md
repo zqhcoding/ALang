@@ -6,7 +6,7 @@
   select/sleep 负载把墙钟时间放大 5-16 倍，可能耗尽套件 30s 预算；语义层违反
   SPEC「timeoutMs 毫秒」的承诺）
 - **日期**: 2026-11-05
-- **状态**: open（开发方现场排查后登记；#256 修复在 Windows 主机验证上暴露）
+- **状态**: tofix（timeBeginPeriod 方案已落库，待 Windows 验证补记与审计方验收）
 
 ## 观测行为（实测，Windows 主机 vs macOS arm64 对照）
 
@@ -63,3 +63,19 @@ park（挂起等待））：
 ## 复核（2026-12-07）
 
 审计方复核：本机（macOS arm64）无法驱动 Windows 宿主症状面，状态无变化；随 Windows 实机验证批次一并处理。
+
+## 2026-12-23 开发方修复记录
+
+按业界通行做法（Chrome、ffmpeg 对 Windows 调度粒度的处理）在事件循环生命周期内把定时器
+分辨率提升到 1ms：`RunEventLoop` 入口挂 `TimerResolutionGuard`（RAII，`timeBeginPeriod(1)`/
+`timeEndPeriod(1)`，OS 按进程引用计数嵌套），`winmm.lib` 经 `#pragma comment` 链接。循环的
+全部退出路径由析构覆盖；嵌套 `RunEventLoop` 由 OS 计数正确恢复。
+
+评估记录：高精度可等待定时器（`CREATE_WAITABLE_TIMER_HIGH_RESOLUTION`，Win10 1803+）需要
+改造 WSAPoll 的等待结构（超时改由定时器句柄等待提供），侵入面大；`timeBeginPeriod` 一行
+RAII 即覆盖全部阻塞等待（WSAPoll 超时、Sleep、条件变量定时等待同受益），先落此方案。
+
+验收：macOS 侧事件循环+coroutine 聚焦套件全绿（改动均在 `_WIN32` 分支内）。Windows 上
+的定时器粒度测量与 15ms 以内定时用例随下一轮 Windows 验证补记。
+
+状态改为 tofix：修复已落库，待 Windows 验证补记与审计方验收。
