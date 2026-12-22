@@ -58,7 +58,18 @@ function Closer(conn, jitterSec) {
 
 rounds = 160
 for r : range(rounds) {
-    conn = socket.tcpConnect(host, port, 2.0)
+    # A connect can transiently fail on a loaded host (the accumulated
+    # per-round connection containers plus scheduling pressure stretch the
+    # 2s budget). The race premise is close-vs-recv, not connect success, so
+    # retry a bounded number of times before failing the round.
+    conn = void
+    for attempt : range(3) {
+        conn = socket.tcpConnect(host, port, 2.0)
+        if conn != void {
+            break
+        }
+        time.sleep(0.05)
+    }
     assert(conn != void, "connect failed")
     socket.tcpSend(conn, "wake-" + str(r))
     jitter = 0.0002 * (r % 10)
