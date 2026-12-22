@@ -52,4 +52,7 @@
   七轮（默认、单执行器、强制并行、调度压力、GC 压力、GC 环收集、GC 全量取证）中，与本次改动有关的
   类目全部通过；SPEC 套件 460 项在 gc 的各轮里通过。失败只有两项，都与本次改动无关：`codec.names()`
   的两个既有测试需要随 #474 更新（已更新），以及 #529 的 `fs.walk` 泄漏守卫。
-- 基准测试的结果见提交前的最终记录。
+- 基准对照（`bash benchmark/run.sh --al-only --c-only`，同一台 macOS arm64 机器，修复前后的
+  二进制各跑一次，前一个数是修复前）：对象比较所在的热点项没有变慢。`loop/for_range_n`
+  7 毫秒对 5 毫秒，`func/recursive_local` 1979 毫秒对 999 毫秒，`list_index` 65 毫秒对 65 毫秒，
+  `class_instantiate` 388 毫秒对 388 毫秒。

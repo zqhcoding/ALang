@@ -72,4 +72,7 @@
 ## 验证记录（macOS arm64，release 构建，2026-12-21）
 
 - 上述守卫直接运行全部通过。摘要的期望值与 `openssl dgst` 的输出逐项核对一致。
-- 聚焦套件的结果见提交前的最终记录。
+- 聚焦套件 `bash tests/run.sh --only gc,array,jit,class,list,operators,time,codec,digest,uuid,random --spec --fresh`
+  七轮：新增类目 `digest`、`uuid`、`random` 以及 `time`、`codec` 全部通过。当时的失败只有两类：
+  `codec.names()` 的两个既有测试需要随本次改动更新期望值（已更新，之后通过），以及 #529 的
+  `fs.walk` 泄漏守卫（与本单无关，2026-12-22 由该单的修复转绿）。

@@ -1,6 +1,6 @@
 # tofix_issue_532 — reload 结构门漏检「整个类被删除」（#531/#532 热重载批次）
 
-- **状态**: tofix（2026-12-19 开发方修复，待审计方验收；守卫场景前提待复核，见下）
+- **状态**: tofix（2026-12-19 开发方修复，待审计方验收；守卫已改为单进程形态并转绿，见下）
 - **对应缺陷单**: `reviews/issues/issue_532_reload_class_deletion_gate_20261219.md`
 
 ## 根因与修复
@@ -24,7 +24,10 @@ reload1-ok 之后改源删除类，第二次 reload 得到
 `reload: class 'Helper' in module 'lib' was removed ...`。守卫的场景构造需
 审计方复核（两次子进程改为单进程两段 reload，或先 import v1 再改源重载）。
 
-## 验证记录（macOS arm64，release 构建，2026-12-19）
+2026-12-22 补记：审计方已把守卫改为单进程形态（子进程内先导入 v1，再改写源码并
+reload），守卫直跑 PASS，上文的场景前提问题不再存在。
+
+## 验证记录（macOS arm64，release 构建）
 
 - 单进程探针：v1 导入 + reload 成功 → 源改 v2（删类）→ reload 抛
   `was removed` 引导性错误（探针源码内嵌本档案复现命令）。
