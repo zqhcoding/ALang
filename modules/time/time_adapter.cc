@@ -314,7 +314,14 @@ static double GetTimestampArg(LangModuleApi *api, const LangSlot *args, int argc
 // conversion - never return an uninitialized tm filled with garbage.
 static bool ConvertLocaltime(time_t ts, tm *out) {
 #ifdef _WIN32
-  return localtime_s(out, &ts) == 0;
+  if (localtime_s(out, &ts) == 0) {
+    return true;
+  }
+  // The Windows CRT refuses anything before 1970; the documented 1900..9999
+  // contract falls back to the civil conversion with the current zone
+  // offset (see the days-from-civil helpers above).
+  FillTmFromEpochWithOffset(static_cast<int64_t>(ts), CurrentZoneOffsetSeconds(), out);
+  return true;
 #else
   return localtime_r(&ts, out) != nullptr;
 #endif
@@ -328,6 +335,83 @@ static bool ConvertGmtime(time_t ts, tm *out) {
   return gmtime_r(&ts, out) != nullptr;
 #endif
 }
+
+#ifdef _WIN32
+// Civil-time conversion helpers (Howard Hinnant's days-from-civil
+// algorithms): valid over the whole documented 1900..9999 year range, where
+// the Windows CRT conversion refuses anything before 1970. The fallback
+// below derives the zone offset from the CURRENT local time (the OS cannot
+// reconstruct historical DST rules), so a dict and the epoch it maps to stay
+// roundtrip-consistent through the same offset on both directions.
+static int64_t DaysFromCivil(int64_t y, unsigned m, unsigned d) {
+  y -= m <= 2;
+  const int64_t era = (y >= 0 ? y : y - 399) / 400;
+  const unsigned yoe = static_cast<unsigned>(y - era * 400);
+  const unsigned doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+  const unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+  return era * 146097 + static_cast<int64_t>(doe) - 719468;
+}
+
+static void CivilFromDays(int64_t z, int *year, unsigned *month, unsigned *day) {
+  z += 719468;
+  const int64_t era = (z >= 0 ? z : z - 146096) / 146097;
+  const unsigned doe = static_cast<unsigned>(z - era * 146097);
+  const unsigned yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+  const int64_t yy = static_cast<int64_t>(yoe) + era * 400;
+  const unsigned doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+  const unsigned mp = (5 * doy + 2) / 153;
+  const unsigned dd = doy - (153 * mp + 2) / 5 + 1;
+  const unsigned mm = mp + (mp < 10 ? 3 : -9);
+  *year = static_cast<int>(yy + (mm <= 2));
+  *month = mm;
+  *day = dd;
+}
+
+// The zone offset the fallback conversions use: seconds east of UTC at the
+// current moment (the same value on both directions keeps the roundtrip
+// consistent).
+static int64_t CurrentZoneOffsetSeconds() {
+  const int64_t now = static_cast<int64_t>(time(nullptr));
+  tm utcNow{};
+  tm localNow{};
+  if (!ConvertGmtime(static_cast<time_t>(now), &utcNow) || !ConvertLocaltime(static_cast<time_t>(now), &localNow)) {
+    return 0;
+  }
+  const int64_t localAsUtc = DaysFromCivil(localNow.tm_year + 1900, static_cast<unsigned>(localNow.tm_mon + 1),
+                                           static_cast<unsigned>(localNow.tm_mday)) *
+                               86400 +
+                             localNow.tm_hour * 3600 + localNow.tm_min * 60 + localNow.tm_sec;
+  return localAsUtc - now;
+}
+
+static void FillTmFromEpochWithOffset(int64_t epoch, int64_t offset, tm *out) {
+  const int64_t local = epoch + offset;
+  int64_t days = local / 86400;
+  int64_t rem = local % 86400;
+  if (rem < 0) {
+    rem += 86400;
+    days -= 1;
+  }
+  int y = 0;
+  unsigned m = 0;
+  unsigned d = 0;
+  CivilFromDays(days, &y, &m, &d);
+  out->tm_year = y - 1900;
+  out->tm_mon = static_cast<int>(m) - 1;
+  out->tm_mday = static_cast<int>(d);
+  out->tm_hour = static_cast<int>(rem / 3600);
+  out->tm_min = static_cast<int>((rem % 3600) / 60);
+  out->tm_sec = static_cast<int>(rem % 60);
+  int64_t wday = (days + 4) % 7;
+  if (wday < 0) {
+    wday += 7;
+  }
+  out->tm_wday = static_cast<int>(wday);
+  const int64_t janFirst = DaysFromCivil(y, 1, 1);
+  out->tm_yday = static_cast<int>(days - janFirst);
+  out->tm_isdst = 0;
+}
+#endif  // _WIN32 civil-time fallback helpers
 
 // Common failure message for out-of-range timestamps.
 static void RaiseTimestampRange(LangModuleApi *api, const char *fn) {
@@ -897,10 +981,20 @@ LangSlot TimeMkTime(LangModuleApi *api, void *data, const LangSlot *args, int ar
   lt.tm_min = t.min;
   lt.tm_sec = t.sec;
   lt.tm_isdst = -1;
-  const time_t when = mktime(&lt);
+  time_t when = mktime(&lt);
   if (when == static_cast<time_t>(-1) && (t.year != 1969 || t.month != 12 || t.day != 31)) {
+#ifdef _WIN32
+    // The Windows CRT refuses anything before 1970; the documented
+    // 1900..9999 contract falls back to the civil conversion with the
+    // current zone offset (no historical DST reconstruction - the OS cannot
+    // provide it), keeping the strptime roundtrip self-consistent.
+    when =
+      static_cast<time_t>(DaysFromCivil(t.year, static_cast<unsigned>(t.month), static_cast<unsigned>(t.day)) * 86400 +
+                          t.hour * 3600 + t.min * 60 + t.sec - CurrentZoneOffsetSeconds());
+#else
     RaiseErr(api, "OSError", "mkTime: the time cannot be represented");
     return api->MakeVoid(api);
+#endif
   }
   return api->MakeInt(api, static_cast<int64_t>(when));
 }
