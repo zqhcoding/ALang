@@ -1668,14 +1668,19 @@ void TraceCompiler::CompileCallMethodRuntime(const IrNode &node, IrRef result) {
   // ≡ 8 (mod 16) so the call target's rsp stays 16-byte aligned (the 9 pushes
   // above already reduced rsp by 72 ≡ 8 mod 16).
   uint32_t argCount = node.localIndex;
-  // Win64 needs two stack slots (status at 0x20, resumePc at 0x28) before the
-  // argv buffer at 0x30; SysV fits everything in registers. The reserved amount
-  // is kept at 8 (mod 16) so the call target's rsp stays 16-byte aligned (the
-  // 9 pushes above already reduced rsp by 72, i.e. 8 mod 16).
-  uint32_t argvBase = 0x28;
-#ifdef _WIN32
-  argvBase = 0x30;
-#endif
+  // Both ABIs keep the status slot at 0x20 (Win64 also passes resumePc at
+  // 0x28) and start the argv buffer at 0x30. SysV passes everything else in
+  // registers, but the result staging below writes [rsp + reserved - 8],
+  // which lands ON the status slot when argCount == 0 and argvBase is 0x28
+  // (reserved == 0x28): the returned slot bits overwrite the status dword,
+  // the post-call status check reads them as a failure, and the trace
+  // side-exits to the loop head - replaying the committed loop body once
+  // per fallback call (observed as an accumulator applied twice under a
+  // zero-argument method call). Starting argv at 0x30 keeps the staged
+  // result at argv[n-1] (a dead post-call slot) or above the status slot
+  // for argCount == 0. The reserved amount stays congruent to 8 modulo 16
+  // (the 9 pushes above already reduced rsp by 72, i.e. 8 mod 16).
+  uint32_t argvBase = 0x30;
   uint32_t reserved = argvBase + argCount * 8;
   if (reserved % 16 == 0) {
     reserved += 8;
@@ -1796,7 +1801,8 @@ void TraceCompiler::CompileCallMethodRuntime(const IrNode &node, IrRef result) {
   }
 
   // Set up remaining call arguments. The status slot at [rsp+0x20] is separate
-  // from the result slot, so the status stays readable after the call.
+  // from the result slot (argvBase 0x30 keeps the staged result off it even
+  // for argCount == 0), so the status stays readable after the call.
   // resumePc = the call's post-call pc (6th helper argument): the park path
   // points the traced frame there so the interpreter continues after the call
   // instead of replaying the committed loop-head window.
@@ -1811,9 +1817,9 @@ void TraceCompiler::CompileCallMethodRuntime(const IrNode &node, IrRef result) {
 #else
   emitter_.EmitMovRegImm64(X86Emitter::RSI, static_cast<uint64_t>(node.constIntVal));
   emitter_.EmitMovRegImm32(X86Emitter::RDX, argCount);
-  emitter_.EmitLeaRegRegImm8(X86Emitter::RCX, X86Emitter::RSP, 0x28);               // argValuesPtr
-  emitter_.EmitLeaRegRegImm8(X86Emitter::R8, X86Emitter::RSP, 0x20);                // status
-  emitter_.EmitMovRegImm32(X86Emitter::R9, static_cast<uint32_t>(node.srcPc + 1));  // resumePc
+  emitter_.EmitLeaRegRegImm8(X86Emitter::RCX, X86Emitter::RSP, static_cast<int32_t>(argvBase));  // argValuesPtr
+  emitter_.EmitLeaRegRegImm8(X86Emitter::R8, X86Emitter::RSP, 0x20);                             // status
+  emitter_.EmitMovRegImm32(X86Emitter::R9, static_cast<uint32_t>(node.srcPc + 1));               // resumePc
 #endif
   emitter_.EmitMovRegImm64(X86Emitter::RAX, reinterpret_cast<uint64_t>(JitCallMethodRuntime));
   emitter_.EmitCallReg(X86Emitter::RAX);
