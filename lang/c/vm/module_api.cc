@@ -588,10 +588,19 @@ static void ReleaseScopeRange(size_t mark) {
   s_scopeHandouts.resize(mark);
 }
 
-void CleanupUnconsumedArgs(LangSlot *args, size_t count) {
-  // The unified scope sweep: every handout (arguments included - they were
-  // registered at the boundary's conversion) releases here exactly once.
-  ReleaseScopeRange(0);
+// Release every handout of the current scope, except the one an iterator
+// advance produced. The callback-scope sweep and the iterator advance sweep
+// share this body.
+static void SweepScopeHandouts(const LangSlot *produced) {
+  const bool keepProduced =
+    produced != nullptr && (produced->type == LANG_SLOT_OBJECT || produced->type == LANG_SLOT_ITERATOR);
+  for (const LangSlot &handout : s_scopeHandouts) {
+    if (keepProduced && handout.type == produced->type && handout.value.ptrVal == produced->value.ptrVal) {
+      continue;
+    }
+    ReleaseHandoutResource(handout);
+  }
+  s_scopeHandouts.clear();
   // Also free any strdup'd strings created during the call that were not registered
   // through the ordered path (defensive: the sets and the registry are kept in
   // sync, so this is normally empty).
@@ -602,6 +611,26 @@ void CleanupUnconsumedArgs(LangSlot *args, size_t count) {
   }
   s_langSlotOwnedStrings.clear();
   s_freedLangResources.clear();
+}
+
+void CleanupUnconsumedArgs(LangSlot *args, size_t count) {
+  // The unified scope sweep: every handout (arguments included - they were
+  // registered at the boundary's conversion) releases here exactly once.
+  (void)args;
+  (void)count;
+  SweepScopeHandouts(nullptr);
+}
+
+void CleanupIteratorAdvanceHandouts(const LangSlot *produced) {
+  // The advance opened its own scope (the native next callback runs outside
+  // every native call). Everything the callback built on the way to the
+  // produced value releases now. The produced object or iterator is the one
+  // exception: its creation reference stays with the caller, which consumes
+  // it through ConsumeIteratorProducedRef once the value is rooted. A
+  // produced string, bytes value or function reference is swept like any
+  // other handout, because the conversion already gave the VM value a
+  // resource of its own.
+  SweepScopeHandouts(produced);
 }
 
 // Consume a native-iterator produced value's handout (the advance engine's

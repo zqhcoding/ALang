@@ -246,8 +246,27 @@ void VM::AdvanceIterator(Iterator *it, Slot &valueSlot, LangSlot *producedHandou
       if (it->nativeNext != nullptr) {
         LangSlot out;
         out.type = LANG_SLOT_VOID;
-        if (it->nativeNext(it->nativeCtx, &out)) {
-          valueSlot = ConvertLangSlotToVmSlot(this, out);
+        bool produced = false;
+        {
+          // The callback runs outside every native call scope, so the
+          // advance opens one: the containers and strings the callback
+          // builds on the way to the produced value release when the
+          // advance ends. Registered in the enclosing scope, nothing ever
+          // released them and every walked entry kept its intermediate
+          // lists alive.
+          LangSlotScopeGuard advanceScope;
+          try {
+            produced = it->nativeNext(it->nativeCtx, &out);
+          } catch (...) {
+            CleanupIteratorAdvanceHandouts(nullptr);
+            throw;
+          }
+          if (produced) {
+            valueSlot = ConvertLangSlotToVmSlot(this, out);
+          }
+          CleanupIteratorAdvanceHandouts(produced ? &out : nullptr);
+        }
+        if (produced) {
           // The produced value carries a native handout pin (its creation
           // reference). Hand it to the caller: consuming HERE would drop the
           // object's last pin while the value is still a bare C++ local -

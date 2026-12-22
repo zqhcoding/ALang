@@ -2553,7 +2553,8 @@ class VM {
   void GrowFrameVars(size_t slotIdx);
   // Binds one closure upvalue from its compile-time record (slot-accurate
   // capture): EnclosingLocal aliases the executing frame's slot, EnclosingUpvalue
-  // shares the executing frame's own upvalue. Returns nullptr when the record
+  // shares the executing frame's own upvalue, EnclosingSelf closes a cell on the
+  // executing frame's running closure. Returns nullptr when the record
   // cannot be honored; the caller falls back to BindUpvalueByName.
   Upvalue *BindUpvalueFromSource(const compiler::CaptureSource &src);
   // Name-based binding fallback: current frame slot, the frame's own
@@ -3496,6 +3497,10 @@ Slot ConvertLangSlotToVmSlot(VM *vm, const LangSlot &aslot);
 void CleanupUnconsumedArgs(LangSlot *args, size_t count);
 void FreeLangSlotString(const char *str);
 void ConsumeIteratorProducedRef(const LangSlot &out);
+// Sweep of the scope a native iterator advance opened (see
+// VM::AdvanceIterator): releases every handout of the advance except the
+// produced object or iterator, whose creation reference the caller consumes.
+void CleanupIteratorAdvanceHandouts(const LangSlot *produced);
 void SnapshotCallResultRetainers(std::vector<Object *> &out);
 void ClearCallResultRetainers();
 void SnapshotNativeHeldRefs(std::vector<GcHeader *> &out);
