@@ -27,6 +27,14 @@
 #include <dlfcn.h>
 #else
 #include <windows.h>
+// wingdi.h maps GetObject to the GetObjectA/W entry points, and the VM's
+// Slot accessor shares the name. Whether windows.h lands before or after
+// slot.h depends on the include order of each translation unit, so drop the
+// macro at the header that pulls windows.h into the executor chain; nothing
+// in the tree calls the Win32 GetObject entry point.
+#if defined(GetObject)
+#undef GetObject
+#endif
 #endif
 
 #include "rt/runtime/kernel.h"
