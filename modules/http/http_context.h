@@ -38,7 +38,9 @@ typedef struct HttpContext {
   // the worker thread still holds the raw pointer for the completion
   // callback). HttpOnResponse frees such a context instead of resuming the
   // dead coroutine, so the abandoned wait neither leaks nor dereferences.
-  int cancelled{0};
+  // Atomic: the abandoning thread and the completion side read it without a
+  // common lock.
+  std::atomic<int> cancelled{0};
   // Overall-deadline timer (the event-loop handle) and the resolution marker:
   // the adapter arms a timer at the requested total timeout while the pool
   // worker runs the libhv sync request, and on Windows the transport's own
@@ -46,10 +48,14 @@ typedef struct HttpContext {
   // lands first). Whoever resolves first wins. When the timer wins it resumes
   // the coroutine with deferredFree=1 - the context stays alive for the
   // worker's late delivery, which frees it (the resolved marker makes that
-  // delivery drop the result and reclaim the context).
+  // delivery drop the result and reclaim the context). resolved and
+  // deferredFree are atomic for the same cross-thread visibility reason as
+  // cancelled; freed makes HttpContextFree itself reclaim-once so a repeated
+  // or racing release can never double-free the owned pointers.
   std::atomic<void *> timerHandle{nullptr};  // exchanged on release so a racing closer frees the handle exactly once
-  int resolved{0};
-  int deferredFree{0};
+  std::atomic<int> resolved{0};
+  std::atomic<int> deferredFree{0};
+  std::atomic<int> freed{0};
 } HttpContext;
 
 HttpContext *HttpContextNew(void);

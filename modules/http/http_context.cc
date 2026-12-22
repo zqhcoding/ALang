@@ -15,7 +15,19 @@ void HttpContextFree(HttpContext *ctx) {
   if (ctx == nullptr) {
     return;
   }
-  hlogd("[HttpContext] free %p (stream=%s)", ctx, ctx->streamShared ? "yes" : "no");
+  hlogd("[HttpContext] free %p (stream=%s resolved=%d cancelled=%d deferred=%d errcode=%d)", ctx,
+        ctx->streamShared ? "yes" : "no", ctx->resolved.load(), ctx->cancelled.load(), ctx->deferredFree.load(),
+        ctx->errcode);
+  // Reclaim guards against a repeated or racing call: two threads can hold a
+  // legitimate reason to release the same context (a late worker delivery
+  // against a shutdown-time park cleanup, a delivered resume racing an
+  // abandonment). The first caller runs the teardown; every later caller
+  // returns without touching the fields.
+  int expected = 0;
+  if (!ctx->freed.compare_exchange_strong(expected, 1)) {
+    hlogw("[HttpContext] free %p suppressed: already reclaimed", ctx);
+    return;
+  }
   // Delete an armed overall-deadline timer: a free before the timer fired
   // (the worker's completion won, or an abandoned wait) must not leave a
   // callback pointing at freed memory on the event loop.
@@ -63,6 +75,7 @@ void HttpContextFree(HttpContext *ctx) {
   }
   if (ctx->resultStr != nullptr) {
     free((void *)ctx->resultStr);
+    ctx->resultStr = nullptr;
   }
   if (ctx->errHost != nullptr) {
     free(ctx->errHost);
@@ -73,12 +86,15 @@ void HttpContextFree(HttpContext *ctx) {
       free(ctx->resultHeaderNames[i]);
     }
     free(ctx->resultHeaderNames);
+    ctx->resultHeaderNames = nullptr;
   }
   if (ctx->resultHeaderValues != nullptr) {
     for (int i = 0; i < ctx->resultNumHeaders; ++i) {
       free(ctx->resultHeaderValues[i]);
     }
     free(ctx->resultHeaderValues);
+    ctx->resultHeaderValues = nullptr;
   }
+  ctx->resultNumHeaders = 0;
   delete ctx;
 }

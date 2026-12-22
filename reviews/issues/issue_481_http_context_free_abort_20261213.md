@@ -3,7 +3,7 @@
 - **分类**: 原生模块（http 客户端 / 错误路径）
 - **风险**: 低，暂按低评估。目前只见到一次，之后约 1800 次同类调用没有再出现。出现时的中止信息是 malloc 报告“释放了一个未分配的指针”，说明某个上下文字段在没有有效值的时候被释放。
 - **日期**: 2026-12-13
-- **状态**: open
+- **状态**: tofix（开发方已加固，待审计方验收）
 
 ## 现象（实测）
 
@@ -50,3 +50,30 @@ SIGABRT 的 `HttpContextFree+512` 面（"pointer being freed was not allocated"�
 新的归因方向（候选：字段在生命周期中途被换入非 malloc 指针、或与 libhv 内部
 `HttpContext` 结构定义的跨边界字段混淆）；约 1800 次连接失败复现零命中。本单维持
 open，需要再现窗口（首次观测的负载形态）或下一下探方向后再动。
+
+## 2026-12-22 开发方加固记录
+
+逐项审计排除了字段中途被换入非 malloc 指针的可能：上下文自引入即 calloc 分配；响应
+body、header 双数组、errHost 均从 worker 结果窃取并在结果侧同步置空；header 双数组由
+同一循环填充并以实际填充数回写 `numHeaders`。未发现单调用路径上的坏指针来源。
+
+遗留的两个机制面已按防御式修复收口：
+
+1. 等待旗标 `resolved`/`cancelled`/`deferredFree` 此前是普通 int，被事件循环、worker
+   完成回调与放弃方线程无同步读写；`HttpHvDoAsync` 的 null-URL 分支还会在调用线程上
+   直接执行完成回调（事件循环上的定时器回调与之并发）。三个旗标改为 `std::atomic<int>`。
+2. `HttpContextFree` 此前可重入：`resultStr`、`resultHeaderNames`、`resultHeaderValues`
+   释放后不清空，任何重复或竞争的释放调用都会精确复现 "pointer being freed was not
+   allocated"。释放函数加 `freed` CAS 一次性守卫（后到方直接返回），各字段释放后置空，
+   入口日志带 `resolved/cancelled/deferred/errcode` 诊断态，被吸收的重复释放打
+   `suppressed` 警告行。
+
+验收材料：
+
+- 加固后本机全量 http+socket 类目与 gc 类目回归通过（2026-12-22，提交随本记录）。
+- 浸泡探针 `tests/handover/http_free_soak/soak.al`（README 附环境变量与观察项）：
+  本机 200 对连接失败调用全绿。两台构建主机在下一轮验证中随套件各跑一轮。
+- 复现窗口若再次出现：优先取 `AL_HTTP_LOG=0` 下含 `suppressed` 或中止点前后的
+  `[HttpContext]` 日志窗口。
+
+状态改为 tofix：加固已落库，等待审计方验收；两台构建主机的浸泡结果随验证轮补记。
