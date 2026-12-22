@@ -1013,6 +1013,18 @@ void VM::FinishCoroTeardownOnly(HeapFrame *hf) {
 }
 
 void VM::FinishCoro(HeapFrame *hf) {
+  // Defer while the completing slice is inside its DONE-path ownership
+  // window (HeapFrame::sliceFinishing): the unref below would free and
+  // slab-poison the frame under the runner's remaining DONE-path writes.
+  // The window only guards cross-thread finishers, so the deferral is gated
+  // to the parallel scheduler - the single-executor form finishes frames on
+  // the completing thread itself and never races the window. The runner's
+  // own post-slice FinishCoro runs after the window closed and proceeds; a
+  // deferred caller drops out without claiming, so the window does not
+  // wedge the exactly-once bookkeeping.
+  if (mnParallel_ && hf->sliceFinishing.load(std::memory_order_acquire)) {
+    return;
+  }
   memdbg::NativeRefSiteGuard siteGuard(memdbg::NativeRefSite::CoroLifeCycle);
   if (CoroTraceEnabled()) {
     std::fprintf(stderr, "[COROTRACE] finish-coro hf=%p id=%llu faulted=%d msg=%.80s resultType=%d rcBefore=%d\n",

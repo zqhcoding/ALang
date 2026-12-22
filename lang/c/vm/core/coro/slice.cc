@@ -1818,6 +1818,11 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   // Save coroutine stack before restoring main
   if (exceptionHit) {
     hf->ForceState(CORO_DONE);
+    // Open the DONE-path ownership window (see HeapFrame::sliceFinishing):
+    // cross-thread finishers defer until the window closes at the end of
+    // this path, so the ownership unref cannot free the frame under the
+    // remaining DONE-path writes.
+    hf->sliceFinishing.store(true, std::memory_order_release);
     E().frameStack_.clear();
     // The coroutine stack stays swapped-out (empty): keep the (stack, depth)
     // pair self-consistent so a late slice attempt on the finished frame is
@@ -1852,6 +1857,9 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
       }
       hf->onComplete = nullptr;
     }
+    // Close the ownership window: the frame is fully written; finishers may
+    // proceed (the runner's own post-slice FinishCoro included).
+    hf->sliceFinishing.store(false, std::memory_order_release);
   } else if (E().frameDepth_ == 0 ||
              (E().frameDepth_ == 1 && E().frameStack_[0].type == CodeModule && E().frameStack_[0].instsCount == 0)) {
     // DONE also when the only frame left is a coroutine root shell (CodeModule
@@ -1867,6 +1875,9 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
       hf->result = std::move(E().frameStack_[0].slots.Back());
     }
     hf->ForceState(CORO_DONE);
+    // Open the DONE-path ownership window (see HeapFrame::sliceFinishing) -
+    // same contract as the fault path above.
+    hf->sliceFinishing.store(true, std::memory_order_release);
     // Honest cancel delivery: a cancel() that landed after the body finished
     // computing but before DONE would otherwise never inject (no dispatch
     // point remains) while cancel() already returned true - the caller would
@@ -1910,6 +1921,8 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
       }
       hf->onComplete = nullptr;
     }
+    // Close the ownership window (same contract as the fault path above).
+    hf->sliceFinishing.store(false, std::memory_order_release);
   } else {
     // Swap E().frameStack_ directly into hf->stack - avoids frame-by-frame copy
     // and redundant clear()+resize(32) that destroys+recreates 30 empty frames.

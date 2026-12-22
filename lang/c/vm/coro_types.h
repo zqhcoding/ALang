@@ -501,6 +501,15 @@ struct HeapFrame : public GcHeader {
   // accounting must each run exactly once. Atomic: concurrent completers
   // (two assist drivers racing the final slice) exchange for the win.
   std::atomic<bool> finishBookkeeping{false};
+  // DONE-path ownership window: set by the completing slice at the DONE
+  // transition, cleared at the end of the same DONE path. FinishCoro defers
+  // while it reads true, so a cross-thread finisher (a duplicate queue entry
+  // popped mid-DONE-path, a coordinator sweep) cannot run the ownership
+  // unref and free the frame under the runner's remaining DONE-path writes
+  // (the M:N stress use-after-poison on the stackDepth reset). The runner's
+  // own post-slice FinishCoro runs after the window closed and proceeds
+  // normally. Atomic: finishers read it cross-thread.
+  std::atomic<bool> sliceFinishing{false};
   // Slice ownership: true while a runner holds this frame's stack swapped
   // into its own frameStack_. Set after the claim + swap, cleared after the
   // swap-back. The RunCoroSlice entry exemption (same-thread JIT nested

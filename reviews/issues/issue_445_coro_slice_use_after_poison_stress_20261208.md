@@ -1,6 +1,6 @@
 # 445 — M:N stress 下 RunCoroSlice 写入 GC-poisoned 槽内存（ASan use-after-poison）
 
-分类为 VM 并发/GC 边界（释放后写）。风险为高。2026-12-08 登记，状态为 open（2026-12-21 开发方对齐台账：票据与台账都没有修复记录，统一为 open），待开发方定位修复、审计方验收。
+分类为 VM 并发/GC 边界（释放后写）。风险为高。2026-12-08 登记，状态为 open（2026-12-21 开发方对齐台账：票据与台账都没有修复记录，统一为 open），开发方已定位修复（见 2026-12-22 记录），待审计方验收。
 
 ## 观测行为（实测）
 
@@ -76,3 +76,41 @@ Iterator::slots/attrs store 一类），不是发现单猜测的"帧 LocalVars �
 切片经 handler 直写（如 `lhs = ...` 到容器缓冲）时持有一个引用计数已归零的容器裸指针。写入帧
 `RunCoroSlice+0x1b05c` 的行级符号化被 LTO 阻断（atos 无 inline 映射），需一次关 LTO 的 ASan 构建
 重抓转储后定位到具体 handler 与失效容器。
+
+## 2026-12-22 开发方根因定位与修复记录
+
+ASan 构建（arm64）复现后经 lldb 寄存器取证与反汇编比对定位根因：故障写入发生在
+`RunCoroSlice` 的 DONE 路径 `hf->stackDepth = 0`，目标地址 = `*(执行器 currentCoro_) + 0x40`
+（lldb 两次命中：`*(x19+0x940)` 与故障目标基址完全一致，+0x608 与 `onComplete` 成员吻合），
+即帧本身已被 GC 释放并毒化。机制：重复队列条目（唤醒竞争跨队列入队）被另一个 worker 弹出，
+看到 `CORO_DONE`（原 runner 刚在 DONE 路径开头 ForceState）走 `finishPopped` 分支调用
+`FinishCoro`，其所有权 `GcUnref` 把引用计数降到 0 → 帧被释放进 quarantine 毒化 → 原 runner
+继续执行 DONE 路径剩余写入时命中毒化内存。
+
+修复（take-6）：`HeapFrame` 新增 `sliceFinishing` 旗标，DONE 转换处置位、DONE 路径结束处
+清零；`FinishCoro` 入口在该窗口内让路（`mnParallel_` 门控——窗口只保护跨线程完成者，单执行
+器形态在完成线程自身上完成帧，永不竞争窗口）。让路者不认领 exactly-once 门，runner 自己的
+post-slice `FinishCoro` 照常完成簿记，不会搁浅。
+
+验收证据：
+
+- 复现循环：修复前 ASan+stress 下 1/3～1/5 必现中止；修复后 `test_co_anonymous_forms`
+  12 次 + 10 次 + 8 次共 30 次复现循环零中止（`AL_CO_SCHED_STRESS=on AL_CO_MN=2
+  AL_MARK_VERIFY=1`）。
+- 扩展矩阵：cancel 窗口竞争、generator 重入取消、channel select 四个 stress 用例各 4 次
+  ASan 循环零失败。
+- 聚焦套件（Release 构建）：coroutine+gc 七轮 1522/1522 全绿，与改动前基线一致。
+- 中间形态（给 runner 加完成引用守卫的方案）在单执行器形态引入回归，已整体撤销并改用
+  窗口旗标方案；最终形态在 61 失败 → 0 新增回归的迭代后收敛。
+
+### ASan 构建的既有失败面（A/B 证实与本次无关）
+
+AL_CO_MN=0/AL_GC_MODE=full 等 ASan 模式轮在改动前基线上同样失败（stash 重建后 5/5、
+3/3 复现）：`test_gc_refbalance_churn`、`test_gc_coro_rethrow_queue_ref`、
+`test_gc_mn_channel_forin_park`、`test_gc_list_method_receiver_park_churn`、
+`test_gc_slab_trap_churn`（MarkPush 读毒化对象，GC 根引用了已释放对象）、
+`test_co_shutdown_result_wedge`（readyQueue_ 容器溢出）、`test_gc_closure_container_churn`
+（stress 轮超时）。这些属于 ASan 敏感度暴露的既有缺陷家族，不阻塞 Release 门（Release 全绿），
+登记为独立观察项。修复记录以 Release 套件为验收门。
+
+状态改为 tofix：修复已落库，等待审计方验收。
