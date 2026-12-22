@@ -201,11 +201,42 @@ void *StubReceiver(LangModuleApi *api) {
   return nullptr;
 }
 
+// The stub has no object model, so no binding ever exists under any tag:
+// Wrap accepts (the pty bind path stores through the stub's attribute
+// writer), Unwrap and RemoveWrap answer the documented "no binding" status
+// with a null data pointer.
+LangStatus StubWrap(LangModuleApi *api, LangSlot obj, const LangWrapOpts *opts) {
+  (void)api;
+  (void)obj;
+  (void)opts;
+  return LANG_OK;
+}
+
+LangStatus StubUnwrap(LangModuleApi *api, LangSlot obj, uint64_t tag, void **out) {
+  (void)api;
+  (void)obj;
+  (void)tag;
+  if (out != nullptr) {
+    *out = nullptr;
+  }
+  return LANG_TYPE_ERROR;
+}
+
+LangStatus StubRemoveWrap(LangModuleApi *api, LangSlot obj, uint64_t tag, void **out) {
+  (void)api;
+  (void)obj;
+  (void)tag;
+  if (out != nullptr) {
+    *out = nullptr;
+  }
+  return LANG_TYPE_ERROR;
+}
+
 const LangVmApi *StubVm(LangModuleApi *api) {
   (void)api;
   static const LangVmApi kVmApi = {
-    sizeof(LangVmApi),   nullptr,           nullptr, nullptr, nullptr, nullptr, nullptr,
-    StubBeginNativeWait, StubEndNativeWait, nullptr,
+    sizeof(LangVmApi),   nullptr,           nullptr, nullptr,  nullptr,    nullptr,        nullptr,
+    StubBeginNativeWait, StubEndNativeWait, nullptr, StubWrap, StubUnwrap, StubRemoveWrap,
   };
   return &kVmApi;
 }
