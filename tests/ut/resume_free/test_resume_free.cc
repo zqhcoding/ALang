@@ -362,7 +362,7 @@ void PtyResumeEmptyCase(LangModuleApi *api, NativeFn fn, bool bytes) {
 }
 
 void OsResumeErrorCase(LangModuleApi *api) {
-  auto *ctx = static_cast<OsAsyncContext *>(calloc(1, sizeof(OsAsyncContext)));
+  auto *ctx = OsAsyncContextNew();
   ctx->errorMsg = strdup("system: failed to run command");
   g_resumeContext = ctx;
   OsSystem(api, nullptr, nullptr, 0);
@@ -377,7 +377,7 @@ void OsResumeErrorCase(LangModuleApi *api) {
 }
 
 void OsResumeResultCase(LangModuleApi *api) {
-  auto *ctx = static_cast<OsAsyncContext *>(calloc(1, sizeof(OsAsyncContext)));
+  auto *ctx = OsAsyncContextNew();
   ctx->resultInt = 7;
   g_resumeContext = ctx;
   LangSlot r = OsSystem(api, nullptr, nullptr, 0);
@@ -474,7 +474,7 @@ void FsCopySuccessCase(LangModuleApi *api) {
 // through a Set store and needs a fuller api stub, so only write is driven here;
 // the wait arm shares the same free-before-report shape by inspection.
 void OsSpawnWriteErrorCase(LangModuleApi *api) {
-  auto *ctx = static_cast<OsAsyncContext *>(calloc(1, sizeof(OsAsyncContext)));
+  auto *ctx = OsAsyncContextNew();
   ctx->errorMsg = strdup("spawn.write: broken pipe (child exited)");
   g_resumeContext = ctx;
   OsSpawnWrite(api, nullptr, nullptr, 0);
@@ -489,7 +489,7 @@ void OsSpawnWriteErrorCase(LangModuleApi *api) {
 }
 
 void OsSpawnWriteSuccessCase(LangModuleApi *api) {
-  auto *ctx = static_cast<OsAsyncContext *>(calloc(1, sizeof(OsAsyncContext)));
+  auto *ctx = OsAsyncContextNew();
   g_resumeContext = ctx;
   bool threw = false;
   try {
