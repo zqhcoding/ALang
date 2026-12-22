@@ -817,6 +817,11 @@ run_test_round() {
             esac
             if [ "$category" = "gc" ] && [ "$test_budget" -lt 90 ]; then
                 test_budget=90
+            elif [ "$category" = "coroutine" ] && [ "$test_budget" -lt 90 ]; then
+                # The wait-point storm soaks measure ~28s standalone on the
+                # Linux build host and cross the 30s/60s ceilings inside a
+                # loaded suite (the budget covers the spawned child too).
+                test_budget=90
             elif [ "$category" = "http" ] && [ "$test_budget" -lt 60 ]; then
                 test_budget=60
             elif [ "$category" = "io" ]; then

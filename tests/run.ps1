@@ -775,6 +775,12 @@ function RunTestRound {
         if ($category -eq "gc" -and $script:CategoryTimeoutMs -lt 90000) {
             $script:CategoryTimeoutMs = 90000
         }
+        if ($category -eq "coroutine" -and $script:CategoryTimeoutMs -lt 90000) {
+            # The wait-point storm soaks measure ~28s standalone on the Linux
+            # build host and cross the 30s/60s ceilings inside a loaded
+            # suite (the budget covers the spawned child too).
+            $script:CategoryTimeoutMs = 90000
+        }
         if ($category -eq "http" -and $script:CategoryTimeoutMs -lt 60000) {
             $script:CategoryTimeoutMs = 60000
         }
