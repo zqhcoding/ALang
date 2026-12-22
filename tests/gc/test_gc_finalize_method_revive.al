@@ -2,15 +2,13 @@
 # Guard: method-form __finalize revival. A class __finalize that stores
 # `self` into a module-level container at eager destruction cancels the
 # destroy the same way the native forms do: the container's slot owns a real
-# reference, the object stays usable through it, the finalizer ran exactly
-# once for that death, and the later drop does not re-store (the
-# per-lifetime store flag keeps a revived object from resurrecting itself
-# forever). Method-finalize dispatch drains at the next mutator safe point,
-# so every death is followed by a bounded collect-until-observed loop
-# instead of a single collect. The revived object's SECOND destruction does
-# not complete dispatch yet - the dispatch result container pins it (open
-# defect, reviews/issues/issue_442_method_finalize_second_death_dispatch_20261208.md) -
-# so this guard pins the surviving contract and no re-store.
+# reference, the object stays usable through it, and the finalizer ran
+# exactly once for that lifetime. Method-finalize dispatch drains at the
+# next mutator safe point, so every death is followed by a bounded
+# collect-until-observed loop instead of a single collect. Dropping the
+# holder afterwards is the object's second death: it destroys the object
+# without running the finalizer again (one run per lifetime) and nothing
+# re-stores the object.
 import gc
 
 holderBox = [void]
@@ -50,6 +48,7 @@ function Birth() {
     return [r]
 }
 
+gc.collect("full")
 base = finalized[0]
 birth = Birth()
 assert(birth[0].bump(0) == 5, "the object must be usable before its first death")
@@ -68,12 +67,15 @@ gc.collect("full")
 assert(holderBox[0].v == 5, "the revived object must survive further collections")
 assert(finalized[0] == before + 1, "no second finalize while the holder pins the object")
 assert(holderBox[0].bump(2) == 7, "the revived object must stay fully usable")
+revivedRef = weakref(holderBox[0])
 
-# Drop the holder: no re-store may happen (the per-lifetime store flag; the
-# second dispatch completes the destruction without reviving again).
+# Drop the holder: the second death destroys the revived object without
+# running the finalizer again, and nothing re-stores it.
 holderBox[0] = void
-assert(WaitFinalize(before + 1) || holderBox[0] == void, "the holder must stay cleared after the second drop")
+assert(!WaitFinalize(before + 1), %"the second death must not run the finalizer again, got: {finalized[0]}")
+assert(finalized[0] == before + 1, %"exactly one finalize run per object lifetime, got: {finalized[0]}")
 assert(holderBox[0] == void, "the second death must not re-store the object")
+assert(revivedRef.get() == void, "the revived object must be destroyed after its second death")
 
 # A fresh instance still revives (the per-instance store flag, not a global
 # latch), and the whole cycle completes cleanly under collection pressure.

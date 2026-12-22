@@ -495,22 +495,32 @@ void VM::RunMethodFinalizer(Object *obj, ssize_t codeIndex, Object *module, Upva
   struct FinalizerBaseGuard {
     VMExec *e;
     bool active;
+    size_t entryDepth;
     ~FinalizerBaseGuard() {
-      if (!active) {
+      if (active) {
+        // Drop the whole temporary stack: the base and the callee frame are
+        // both synthetic to this depth-0 call, and the callee's vars still hold
+        // the dying object as self. Leaving that stale frame in the stack would
+        // keep a dangling reference alive after the finalize queue frees the
+        // object.
+        e->frameStack_.clear();
+        e->frameDepth_ = 0;
+        e->frame_ = nullptr;
+        e->ip_ = nullptr;
+        e->ipEnd_ = nullptr;
         return;
       }
-      // Drop the whole temporary stack: the base and the callee frame are
-      // both synthetic to this depth-0 call, and the callee's vars still hold
-      // the dying object as self. Leaving that stale frame in the stack would
-      // keep a dangling reference alive after the finalize queue frees the
-      // object.
-      e->frameStack_.clear();
-      e->frameDepth_ = 0;
-      e->frame_ = nullptr;
-      e->ip_ = nullptr;
-      e->ipEnd_ = nullptr;
+      // Popping only rewinds the depth: the frames the finalizer call pushed
+      // keep their vars until a later call reuses the same index, and the
+      // finalizer frame's self slot goes on holding the finalized object as
+      // a root. An object the finalizer revived then survives its second
+      // death for as long as no call reaches that depth. Release the residue
+      // of every frame above the entry depth here.
+      for (size_t i = entryDepth; i < e->frameStack_.size(); ++i) {
+        VM::ClearDeadFrame(e->frameStack_[i]);
+      }
     }
-  } baseGuard{&E(), pushedBase};
+  } baseGuard{&E(), pushedBase, E().frameDepth_};
   std::vector<Slot> callArgs;
   // Class-declared method code receives the dying object as self in
   // vars[0] (the same binding the inline method dispatch does); a closure
