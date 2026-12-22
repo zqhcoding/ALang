@@ -312,6 +312,12 @@ static double GetTimestampArg(LangModuleApi *api, const LangSlot *args, int argc
 // Convert an epoch timestamp to local time. Returns false (leaving *out
 // untouched) when the timestamp is out of range for the platform's time_t
 // conversion - never return an uninitialized tm filled with garbage.
+#ifdef _WIN32
+// The fallback below calls these civil-time helpers; their definitions sit
+// after ConvertGmtime (they call it back), so declare them up front.
+static int64_t CurrentZoneOffsetSeconds();
+static void FillTmFromEpochWithOffset(int64_t epoch, int64_t offset, tm *out);
+#endif
 static bool ConvertLocaltime(time_t ts, tm *out) {
 #ifdef _WIN32
   if (localtime_s(out, &ts) == 0) {
