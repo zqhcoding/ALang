@@ -1274,7 +1274,7 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
 | O-1 | 低 | tofix（2026-12-20 开发方修复，待审计方验收）：DeferSweepFinalize 原生复活分支漏清 kWeakDyingFlag（#515 家族对称面，宿主/嵌入注册的原生析构器复活后新弱引用 upgrade 被拒）——补齐与内联腿/排空腿同语义的清旗；ALang 面契约由绿色回归钉保护（原生分支形态 ALang 不可构造，见 reviews/issues/issue_o1_defersweepfinalize_weak_flag.md） |
 | 532 | 中低 | **tofix（2026-12-19 开发方修复，待审计方验收；2026-12-22 守卫单进程形态直跑 PASS）**：reload 结构门漏检整个类被删除（补旧版 CodeClass 回查，删除即引导性 was removed 拒绝；SPEC §15.2 补行） |
 | 533 | 中 | **tofix（2026-12-19 开发方修复，待审计方验收）**：字典字面量 {1:int} 被类型胶水吞冒号静默变集合（字典解析器键位置拆分胶水 token，按空格拼写语义重建键值对；转换拼写与集合字面量不回归，守卫转绿） |
-| 534 | 中 | open（2026-12-19 审计方新立，守卫 RED；2026-12-20 开发方取证定界）：跨模块类继承布局下删源仅存 .alc 回退执行损坏字节码——取证：加载布局两态完全一致（child@1/base@3），唯一差异是 base 走两参独立 .alc 分支；失败序列为 base 类定义后 child 体内的 import 绑定 LoadAttr 读到 <invalid>（base 命名空间缺 Base），child 以无效父类静默定义、继承成员丢失（见发现单取证节）；修复方向 = 对齐两分支镜像/绑定行为或引导性拒绝，继续 open |
+| 534 | 中 | **tofix（2026-12-22 开发方修复完成，待审计方验收）**：删源仅存 .alc 回退执行损坏字节码——取证更正为编译器对无源 .alc 模块只登记最小信息、跨模块继承属性合并在编译期被跳过；修复为该分支完整加载缓存并登记类代码与指纹，守卫转绿（修复记录见 reviews/issues/tofix_issue_534.md） |
 | 535 | 中低 | tofix（2026-12-20 开发方修复完成，待审计方验收）：eval env 影子键——读入键改长度保全（NUL 前缀键帧内不坍缩），写回按 isEval 门控（eval 环境只读零写入、exec 保留既有写回契约）；守卫 tests/basic/test_eval_env_purity.al 转绿，既有 exec 契约回归全绿，basic/builtin 聚焦六轮全绿（见 reviews/issues/tofix_issue_535.md） |
 | 536 | 中低 | tofix（2026-12-21 开发方按定稿的 SPEC 修复，待审计方验收，见 reviews/issues/tofix_issue_536.md；SPEC 规定转置结果是与 row()/col() 一致的独立快照，守卫常量按此更正）：ndarray 二级转置返回活源对象（t2==m 别名突变，缺陷面与修复方向已定位 MakeNdArrayObjectWithT 的 backRef 捷径）——守卫断言集语义冲突：t2[0][1]==3.0 要求视图语义（写穿源），m[0][1]==2.0 要求快照语义（源不动），两种自洽语义下断言集都不可同真；待审计方裁定意图语义并校正守卫常量后按裁定实现（见发现单分析节） |
 | 537 | 中低 | tofix（2026-12-20 开发方修复完成，待审计方验收）：observeRead 回调内 str(容器) 构造错误时用户异常被重入门错误替换——整体渲染通知在重入窗口内静默（不发事件不抛错，回调异常原样传播），程序化读取的重入门 RuntimeError 契约不变（reentrancy 守卫全绿）；守卫 parity 转绿，SPEC §12.4 中英补条（见 reviews/issues/tofix_issue_537.md） |
@@ -1288,3 +1288,6 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
 | 545 | 高 | tofix（2026-12-21 开发方修复，待审计方验收，见 reviews/issues/tofix_issue_545.md）：持容器锁的线程不再进入 GC 屏障——挂起的回收请求推迟到达，进行中的轮次在等待期间放锁；观察器回调引起的 GC 安全点死锁消除，复现用例及三种观察器变体连续运行均正常结束 |
 | 546 | 高 | tofix（2026-12-21 开发方立单并修复，待审计方验收，见 reviews/issues/tofix_issue_546.md）：容器成为观察目标时，当前线程直接清空其他执行者的 JIT 缓存（ASan heap-use-after-free）；驱逐改为按纪元计数，各执行者在自己的线程上完成 |
 | 547 | 中 | tofix（2026-12-21 开发方立单并修复，待审计方验收，见 reviews/issues/tofix_issue_547.md）：没有任何 try 且永不让出的协程体收不到取消；每个取消请求最多推迟一个切片，投递不超过两个派发点 |
+| 548 | 高 | **tofix（2026-12-22 开发方修复完成，待审计方验收）**：x86_64 SysV 零参回退调用的结果槽覆盖状态字——每次零参回退调用确定性重放一次循环体（guardExits 与多余迭代一一对应）；argv 基址统一为 0x30，守卫钉住重放形状（见 reviews/issues/issue_548_jit_fallback_call_status_slot_20261222.md） |
+| 549 | 中 | **tofix（2026-12-22 开发方修复完成，待审计方验收）**：协程 id 首片分配使"主协程为 1"在并行调度下不成立（sys_ids 守卫 1/6 失败）、sys.tid 64 位哈希读为负——id 移到创建时分配并以 dispatchedOnce 标志承担"未派发"语义，tid 回到 logger 同款 32 位截断（见 reviews/issues/issue_549_coro_id_spawn_order_tid_positive_20261222.md） |
+| 550 | 中 | **tofix（2026-12-22 开发方修复完成，待审计方验收）**：signatureHelp 按裸名取首个 stub 命中，path/uuid/json 的同名函数使签名随清单顺序漂移——限定调用先按接收者的 import 绑定过滤 containerName，裸名回退优先携带参数名的条目（见 reviews/issues/issue_550_lsp_signature_stub_container_20261222.md） |
