@@ -3,7 +3,7 @@
 - **分类**: GC（M:N 调度 + 阈值收集 + 新生代登记的交互）
 - **风险**: 中（仅 GC stress 轮环境出现；串行与常规模式全部干净；普查可见但 exit canary 的 leak 判定为 islands 而非 dangling 泄漏域外的真持有）
 - **日期**: 2026-11-30
-- **状态**: open（2026-12-08 审计方深查：根因面定界到 **M:N stress 下未配对的 Slot 拷贝/赋值保留 + teardown 清理遗漏**，引用操作级证据入内；三张既有修复方向逐一证伪/证实。2026-12-07 审计方复探：当前树仍复现——同环境普查 leak=237 components=237 danglingRoots=128，形态一致（单成员 List island，rc=1 margin=1）；普查首次把 holder 归因到 "newborn pending list (birth pin)"。2026-11-30，从原生持有引用生命周期修复（reviews/issues/issue_356_native_pin_leak_family_20261130.md）的验证中分离；该票的串行语义修复与功能守卫已落地）
+- **状态**: tofix（2026-12-22 开发方修复完成，待审计方验收。触发条件重新定界为低 GC 阈值，与 M:N 迁移无关；根因是退出时 `ReleaseAll` 只排空一次延迟的数据子对象引用，级联出的下一层条目留在普查之前；修复为退出时循环排空到两条管线为空，守卫普查臂按修复方向 3 解除 stress 跳过，修复记录见 reviews/issues/tofix_issue_418.md）
 
 ## 现象
 

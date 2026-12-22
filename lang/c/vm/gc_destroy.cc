@@ -64,7 +64,11 @@ void GcCollector::DrainPipelinesToFixpoint() {
   for (int pass = 0; pass < kExplicitCollectDrainPasses; ++pass) {
     DrainPendingDataReleases();
     DrainDeferredDestroys();
-    if (pendingDataReleases_.empty() && deferredFrees_.empty()) {
+    // The exit test covers the calling thread's detach batch as well: a
+    // release or a destroy of this pass cascades into new data-child
+    // detaches, which land in that batch and would otherwise wait for a
+    // drain that never comes.
+    if (!HasPendingDataReleases() && deferredFrees_.empty()) {
       break;
     }
   }

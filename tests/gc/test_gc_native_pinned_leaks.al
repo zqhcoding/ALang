@@ -65,24 +65,19 @@ if child == "work" {
   #    reclaimed, so any surviving pin leak lands here as leak objects /
   #    dangling roots. The locals dicts self-reference through the frame's
   #    own local binding, which only a full round reclaims - rc mode would
-  #    census those islands by design. Skipped under the GC stress round's
-  #    env (AL_CO_SCHED_STRESS + AL_GC_THRESHOLD): there the census still
-  #    names walk tuples as single-member islands after their pins are
-  #    verifiably consumed - an M:N migration + newborn-registry interaction
-  #    tracked in reviews/issues/issue_418_stress_census_walk_islands_20261130.md.
-  if os.getEnv("AL_GC_THRESHOLD", "") != "" || os.getEnv("AL_CO_SCHED_STRESS", "") != "" {
-    print("SKIP: census arm under GC stress env (see the walk-islands ticket)")
-  } else {
-    os.setEnv("AL_PINS_CHILD", "work")
-    os.setEnv("AL_GC_MODE", "full")
-    os.setEnv("AL_GC_LEAKCANARY", "1")
-    os.setEnv("AL_CRASH_DUMP_DIR", base + "/work")
-    r = os.system(%"{sys.executable} {sys.argv[0]} > {base}/work.out 2>&1")
-    rep = fs.readFile(base + "/work/alang_gc_leakcanary.log")
-    assert(rep.contains("# alang gc leak canary v1"), %"report must carry the frozen version header:\n{rep}")
-    assert(rep.contains("leak objects=0 components=0"), %"the pinned workload must census zero leaks:\n{rep}")
-    assert(rep.contains("danglingRoots=0"), %"no object may survive with a native-only holder:\n{rep}")
-  }
+  #    census those islands by design. The GC stress round's env
+  #    (AL_CO_SCHED_STRESS + AL_GC_THRESHOLD) reaches the child as well: a
+  #    low threshold used to leave the walk tuples' children alive with a
+  #    dangling pin, because the exit drain released one pin layer only.
+  os.setEnv("AL_PINS_CHILD", "work")
+  os.setEnv("AL_GC_MODE", "full")
+  os.setEnv("AL_GC_LEAKCANARY", "1")
+  os.setEnv("AL_CRASH_DUMP_DIR", base + "/work")
+  r = os.system(%"{sys.executable} {sys.argv[0]} > {base}/work.out 2>&1")
+  rep = fs.readFile(base + "/work/alang_gc_leakcanary.log")
+  assert(rep.contains("# alang gc leak canary v1"), %"report must carry the frozen version header:\n{rep}")
+  assert(rep.contains("leak objects=0 components=0"), %"the pinned workload must census zero leaks:\n{rep}")
+  assert(rep.contains("danglingRoots=0"), %"no object may survive with a native-only holder:\n{rep}")
 
   # 2) The functional matrix: two live iterators over one compiled regex.
   #    The old set-semantics retainer dropped the regex when the FIRST

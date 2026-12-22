@@ -541,9 +541,23 @@ void GcCollector::ReleaseAll() {
   // Retired container buffers (deferred slab frees) must land before the
   // leak gates read the allocator state at exit. Deferred data-child pin
   // releases drain here too: every object is pinned below, so the releases
-  // cannot cascade and the batch free proceeds uniformly.
+  // cannot cascade into the wholesale free and the batch free proceeds
+  // uniformly. The drain runs to a fixed point: releasing one pin can destroy
+  // its container, whose own data-child pins join the pipeline during the
+  // same pass, and a single pass left those children alive with a dangling
+  // pin for the census to report (the walk tuple children under a low GC
+  // threshold). The loop has no pass bound: the heap is quiesced, every
+  // pass consumes the whole pending list, and new entries come only from
+  // containers whose destroy this pass caused, so it ends after at most one
+  // pass per nesting level of the deepest garbage chain.
   slab_.DrainDeferredFrees();
-  DrainPendingDataReleases();
+  for (;;) {
+    DrainPendingDataReleases();
+    DrainDeferredDestroys();
+    if (!HasPendingDataReleases() && deferredFrees_.empty()) {
+      break;
+    }
+  }
   // Exit leak canary (AL_GC_LEAKCANARY=1): the residual registered heap at
   // this point is the precise leak set on the normal-completion path - the
   // candidate/deferred drains above are done and the registry invalidation
