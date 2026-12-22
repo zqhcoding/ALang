@@ -21,24 +21,7 @@
 #include <string>
 #include <vector>
 
-// RaiseError wrappers: assemble the length-prefixed report on the stack and
-// hand it to the VM's error channel (the report fires as a typed exception
-// at the call boundary; the caller returns right after).
-static void RaiseErr(LangModuleApi *api, const char *typeName, const char *msg) {
-  LangErrorInfo info{};
-  info.structSize = sizeof(LangErrorInfo);
-  info.typeName = typeName;
-  info.msg = msg;
-  api->RaiseError(api, &info);
-}
-
-static LangSlot ObjSlot(void *obj) {
-  LangSlot s{};
-  s.type = LANG_SLOT_OBJECT;
-  s.value.objVal = obj;
-  return s;
-}
-
+// The error helpers and the object slot borrow come from pty_util.h.
 static LangSlot NewFn(LangModuleApi *api, LangNativeFunc func, void *data, int argCount, const char *const *argNames) {
   LangSlot out = api->MakeVoid(api);
   if (api->NewFunction(api, func, data, argCount, argNames, &out) != LANG_OK) {
