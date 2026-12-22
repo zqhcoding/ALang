@@ -22,6 +22,20 @@ typedef int socklen_t;
 #include <arpa/inet.h>
 #include <unistd.h>
 
+#define SOCK_READ(fd, buf, len) read(fd, buf, len)
+// Linux has no SO_NOSIGPIPE; MSG_NOSIGNAL on each send is the per-call
+// equivalent (a write after an RST would otherwise raise SIGPIPE and kill
+// the whole process). The raw layer mirrors this for its own write path.
+#ifdef __linux__
+#define SOCK_WRITE(fd, buf, len) send(fd, (buf), (size_t)(len), MSG_NOSIGNAL)
+#else
+#define SOCK_WRITE(fd, buf, len) write(fd, buf, len)
+#endif
+#define SOCK_CLOSE(fd) close(fd)
+#define SOCK_RECVFROM(fd, buf, len, fl, addr, alen) recvfrom(fd, buf, len, fl, addr, alen)
+#define SOCK_GETSOCKOPT(fd, level, optname, optval, optlen) getsockopt(fd, level, optname, optval, optlen)
+#endif
+
 // RaiseError wrappers: assemble the length-prefixed report on the stack and
 // hand it to the VM's error channel (the report fires as a typed exception
 // at the call boundary; the caller returns right after).
@@ -61,20 +75,6 @@ static LangSlot ObjSlot(void *obj) {
   s.value.objVal = obj;
   return s;
 }
-
-#define SOCK_READ(fd, buf, len) read(fd, buf, len)
-// Linux has no SO_NOSIGPIPE; MSG_NOSIGNAL on each send is the per-call
-// equivalent (a write after an RST would otherwise raise SIGPIPE and kill
-// the whole process). The raw layer mirrors this for its own write path.
-#ifdef __linux__
-#define SOCK_WRITE(fd, buf, len) send(fd, (buf), (size_t)(len), MSG_NOSIGNAL)
-#else
-#define SOCK_WRITE(fd, buf, len) write(fd, buf, len)
-#endif
-#define SOCK_CLOSE(fd) close(fd)
-#define SOCK_RECVFROM(fd, buf, len, fl, addr, alen) recvfrom(fd, buf, len, fl, addr, alen)
-#define SOCK_GETSOCKOPT(fd, level, optname, optval, optlen) getsockopt(fd, level, optname, optval, optlen)
-#endif
 
 // NUL-terminated literal or buffer to a length-carried string slot. Lives
 // outside the platform branch so the Windows branch sees it too.

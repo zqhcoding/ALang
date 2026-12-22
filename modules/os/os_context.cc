@@ -1,5 +1,7 @@
 #include "os_context.h"
 
+#include <cstdlib>
+
 OsAsyncContext *OsAsyncContextNew(void) { return new OsAsyncContext(); }
 
 void OsAsyncContextFree(OsAsyncContext *ctx) {
